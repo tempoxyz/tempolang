@@ -157,6 +157,9 @@ fn v2m_flip(s: Synced) -> Flipped {
 
 // The pages the old superblock named free, the batch and the layers gone.
 fn v2m_done(f: Flipped) -> u64 {
+    if v2m_dxon == 1 {
+        v2m_dx_export();
+    }
     v2_free_pending();
     v2_nbkt = 0;
     v2_pending = 0;
@@ -210,11 +213,12 @@ fn v2m_merge() -> u64 {
 // block path no longer writes any), fsyncs, flips the superblock and exits.
 // The parent's reads keep the old index meanwhile, whose pages the child
 // never writes. Once the child is gone with status 0 the parent adopts the
-// new superblock at a block boundary (v2m_adopt): it reloads the index, the
-// codes and the meta chain from it, takes each TT page id of a trie it still
-// has unchanged since the fork (TT dirty flags are cleared at the fork, so a
-// page dirtied since is rewritten by the next merge), drops the merged
-// layers and recomputes the free list. On the simulated device (one
+// new superblock at a block boundary (v2m_adopt): it reloads the codes and
+// the meta chain from it, takes each TT page id of a trie it still has
+// unchanged since the fork (TT dirty flags are cleared at the fork, so a
+// page dirtied since is rewritten by the next merge), applies the child's
+// index ops to its own index, drops the merged layers and makes the free
+// list from the child's delta (see "the adoption's delta" below). On the simulated device (one
 // process's memory) merges run in-line, as before.
 //
 // The child's pid is parked in v2m_job between blocks (session V2MJob: a
@@ -282,8 +286,43 @@ var v2m_forks: u64;
 var v2m_adopts: u64;
 var v2m_stalls: u64;
 var v2m_retired: u64;
+var v2m_st_lay: u64;              // stalls with 4 v2w_k layers (or the layer table's cap) reached,
+var v2m_st_byt: u64;              // with the layers past the byte budget (v2w_bud),
+var v2m_st_wal: u64;              // with the WAL's live part past half the ring
+var v2m_st_us: u64;               // microseconds finalizes waited in stalls
+var v2m_st_max: u64;              // the longest one
 
 var v2m_ready: u64;
+
+// The adoption's delta (see "adoption" below): the export the merger child
+// leaves in v2m_dx, and what the node checks it against.
+const V2M_DXB = 67108928;         // 64 header bytes + V2_PFCAP u32 page ids
+const V2M_DXMAGIC = 0x3158445632564D32;
+const V2M_ORCAP = 1048576;        // orphaned TT pages one adoption collects
+const V2M_ORB = 4194304;
+var v2m_dx: u64;                  // V2M_DXB, shared with the merger child
+var v2m_dxi: u64;                 // V2X_XB, shared: the child's index record (store/v2_index.tl v2x_xb)
+var v2m_rpl: u64;                 // index chunks delta adoptions rebuilt from the child's ops
+var v2m_dxon: u64;                // in the child: export at v2m_done
+var v2m_nflf: u64;                // v2_nfl at the fork
+var v2m_npk: u64;                 // v2_np at the fork
+var v2m_dxchk: u64;               // 1 (tests): every delta adoption checked against the whole superblock
+var v2m_dxcan: u64;               // 1: the export omits one freed page (must be caught)
+var v2m_dxoff: u64;               // 1: every adoption whole
+var v2m_dxnoix: u64;              // 1 (tests): the child's index record ignored, the changed chunks read
+var v2m_dxforce: u64;             // 1: the next adoption whole (orphans past V2M_ORCAP)
+var v2m_or: u64;                  // V2M_ORCAP u32: TT pages the adopted superblock names that no trie of the node holds
+@range(1048577) var v2m_nor: u64;
+var v2m_troff: u64;               // the trie section's offset in the adopted meta stream
+var v2m_ndx: u64;                 // adoptions from the delta
+var v2m_nfull: u64;               // adoptions from the whole superblock
+var v2m_rer: u64;                 // index chunks read again by delta adoptions
+var v2m_chk: u64;                 // index chunks those adoptions looked at
+var v2m_ad_us: u64;               // the last adoption's microseconds
+var v2m_ad_tus: u64;              // every adoption's
+var v2m_t_chain: u64;             // microseconds every adoption spent reading the meta chain,
+var v2m_t_parse: u64;             // taking the meta stream in (index, tries, codes),
+var v2m_t_free: u64;              // making the free list
 
 @once fn v2m_init() -> u64 {
     if v2m_ready == 1 {
@@ -292,6 +331,10 @@ var v2m_ready: u64;
     v2m_rt = mpt_block(V2M_RTB, 1);
     v2m_b = mpt_block(V2M_BMB, 1);
     v2m_tm = mpt_block(V2_TCAP, 1);
+    v2m_or = mpt_block(V2M_ORB, 1);
+    v2m_dx = v2wd_shm(V2M_DXB);
+    v2m_dxi = v2wd_shm(V2X_XB);
+    v2x_xrec_init();
     v2m_rst = V2WD_RUN;
     v2m_ready = 1;
     return 0;
@@ -497,6 +540,8 @@ fn v2m_child(ppid: u64) -> u64 {
     // the kept (unfinalized) segments are this copy's to undo: the merge
     // roots the finalized state
     v2_seg_clear();
+    v2m_dxon = 1;
+    v2x_xrec_start();
     let rc = 0;
     if v2g_jx == 1 {
         // given finalizations: the node takes this merge's summaries
@@ -610,6 +655,11 @@ fn v2m_start() -> u64 {
     v2r_ah_wait();
     v2m_kfork = v2l_fcount();
     v2m_gfork = v2_gen;
+    v2m_nflf = v2_nfl;
+    v2m_npk = v2_np;
+    if v2m_dx != 0 {
+        v2m_dxhw(0, 0);
+    }
     v2g_jx = v2g_on;
     v2m_rst = V2WD_RUN;
     let c = v2m_fork();
@@ -646,10 +696,17 @@ fn v2m_poll(block: u64) -> u64 {
         flush();
         return v2_halt(st);
     }
+    let t0 = v2r_ns();
     let ra = v2m_adopt();
     if ra == 0 && v2g_jx == 1 {
-        return v2g_adopt();
+        ra = v2g_adopt();
     }
+    if ra == 0 {
+        ra = v2m_or_free();
+    }
+    let us = wsub(v2r_ns(), t0) / 1000;
+    v2m_ad_us = us;
+    v2m_ad_tus = wadd(v2m_ad_tus, us);
     return ra;
 }
 
@@ -687,7 +744,23 @@ fn v2m_after() -> u64 {
         }
         if v2l_fcount() >= k4 || v2l_bytes() > v2w_bud() || v2w_live() > v2w_size / 2 {
             v2m_stalls = wadd(v2m_stalls, 1);
+            // which bound made it wait (more than one may hold)
+            if v2l_fcount() >= k4 {
+                v2m_st_lay = wadd(v2m_st_lay, 1);
+            }
+            if v2l_bytes() > v2w_bud() {
+                v2m_st_byt = wadd(v2m_st_byt, 1);
+            }
+            if v2w_live() > v2w_size / 2 {
+                v2m_st_wal = wadd(v2m_st_wal, 1);
+            }
+            let ts = v2r_ns();
             let rc2 = v2m_poll(1);
+            let wus = wsub(v2r_ns(), ts) / 1000;
+            v2m_st_us = wadd(v2m_st_us, wus);
+            if wus > v2m_st_max {
+                v2m_st_max = wus;
+            }
             if rc2 != 0 {
                 return rc2;
             }
@@ -814,10 +887,14 @@ fn v2m_free(gold: u64, emin: u64) -> u64 {
 }
 
 // The meta stream of the adopted superblock (v2_mb) taken in: the index,
-// the codes, the TT page ids of the tries kept since the fork; every page
-// it names marked in v2_pset. 0, or 2 corrupt.
-fn v2m_parse() -> u64 {
+// the codes, the TT page ids of the tries kept since the fork. full 1:
+// every index chunk read and every page it names marked in v2_pset (for
+// v2m_free); full 0: only the chunks whose page changed read (v2m_dx_dir),
+// nothing marked. Either way the TT pages of a trie the node does not take
+// are collected as orphans (v2m_or_add). 0, or 2 corrupt.
+fn v2m_parse(full: u64) -> u64 {
     v2_mrp = 0;
+    v2m_nor = 0;
     if v2_mr8() != 0x324154454D3256 || v2_mr8() != V2_FMT {
         return 2;
     }
@@ -834,26 +911,48 @@ fn v2m_parse() -> u64 {
     if v2_np > 8 * V2_PSET || v2_pset == 0 || v2m_tm == 0 {
         return 2;
     }
-    pf_zero(v2_pset, V2_PSET);
     pf_zero(v2m_tm, V2_TCAP);
-    let bad = v2_mark(0) | v2_mark(1);
-    v2x_reset();
+    let bad = 0;
+    if full == 1 {
+        pf_zero(v2_pset, V2_PSET);
+        bad = v2_mark(0) | v2_mark(1);
+        v2x_reset();
+    }
     let x = 0;
     while x < 2 fuel 2 {
         let nc = nfa;
         if x == 1 {
             nc = nfs;
         }
-        let ci = 0;
-        while ci < nc && ci < V2X_DCAP fuel V2X_DCAP {
-            let k1 = v2_mr8();
-            let k2 = v2_mr8();
-            let w = v2_mr8();
-            v2x_load_dir(x, ci, k1, k2, w & 0xFFFFFFFF, w >> 32);
-            ci = ci + 1;
+        if full == 0 {
+            if x == 0 {
+                // the child's index ops applied here, or (no usable record)
+                // the changed chunks read
+                let mrp0 = v2_mrp;
+                let rr = v2m_dx_ix(nfa, nfs);
+                if rr == 2 {
+                    return 2;
+                }
+                if rr == 1 {
+                    v2_mrp = mrp0;
+                    if v2m_dx_dir(0, nfa) != 0 || v2m_dx_dir(1, nfs) != 0 {
+                        return 2;
+                    }
+                }
+            }
+        } else {
+            let ci = 0;
+            while ci < nc && ci < V2X_DCAP fuel V2X_DCAP {
+                let k1 = v2_mr8();
+                let k2 = v2_mr8();
+                let w = v2_mr8();
+                v2x_load_dir(x, ci, k1, k2, w & 0xFFFFFFFF, w >> 32);
+                ci = ci + 1;
+            }
         }
         x = x + 1;
     }
+    v2m_troff = v2_mrp;
     let own = bufaddr(v2m_own);
     v2g_nnew = 0;
     let t = 0;
@@ -895,10 +994,20 @@ fn v2m_parse() -> u64 {
             v2g_newo[nn] = off0;
             v2g_nnew = nn + 1;
         }
+        // no trie of the node takes these pages: the next merge frees them
+        let orph = 0;
+        if tp == V2_NONE && (v2g_jx == 0 || d == 0) {
+            orph = 1;
+        }
         let j = 0;
         while j < ttn && j < V2_TTCAP fuel V2_TTCAP {
             let w2 = v2_mr8();
-            bad = bad | v2_mark(w2 & 0xFFFFFFFF);
+            if full == 1 {
+                bad = bad | v2_mark(w2 & 0xFFFFFFFF);
+            }
+            if orph == 1 {
+                v2m_or_add(w2 & 0xFFFFFFFF);
+            }
             if tp != V2_NONE && v2w_canary != 6 {
                 let e = v2_ttp(tp, j);
                 pf_w32(e, 16, 0, w2 & 0xFFFFFFFF);
@@ -924,7 +1033,9 @@ fn v2m_parse() -> u64 {
     while p < ncp && p < V2_CPCAP fuel V2_CPCAP {
         let w3 = v2_mr8();
         pf_w64(v2_cp, V2_CPB, p * 8, w3);
-        bad = bad | v2_mark(w3 & 0xFFFFFFFF);
+        if full == 1 {
+            bad = bad | v2_mark(w3 & 0xFFFFFFFF);
+        }
         p = p + 1;
     }
     v2_cphw = ncp;
@@ -937,13 +1048,13 @@ fn v2m_parse() -> u64 {
         return 2;
     }
     let q = 0;
-    while q < v2_nmpl && q < 1048576 fuel 1048576 {
+    while full == 1 && q < v2_nmpl && q < 1048576 fuel 1048576 {
         bad = bad | v2_mark(pf_r32(v2_mpl, 4194304, 4 * q));
         q = q + 1;
     }
     // the index chunks, read and checked, and the data pages they name
     let x2 = 0;
-    while x2 < 2 fuel 2 {
+    while full == 1 && x2 < 2 fuel 2 {
         let nc2 = v2x_nchunks(x2);
         let ci2 = 0;
         while ci2 < nc2 && ci2 < V2X_DCAP fuel V2X_DCAP {
@@ -992,8 +1103,536 @@ fn v2m_parse() -> u64 {
     return 0;
 }
 
+// --- the adoption's delta ------------------------------------------------------------
+// The adoption used to read the adopted superblock whole: every index chunk
+// again and every page it names marked, then every page of the file
+// scanned for the free list (O(state): 0.6-1.3 s at 75 GiB). The merger
+// child knows what changed: once its superblock is durable (v2m_done) it
+// leaves in the shared v2m_dx (mapped before the fork) the free list's
+// length then and every page its commit stopped naming (v2_pf; it took
+// pages only from the top of the fork's free list, v2_palloc, or past the
+// file's end). Its export (V2M_DXB): 0 magic | 8 the generation it flipped
+// to | 16 v2_nfl | 24 pages freed | 32 v2_np | 40, 48, 56 its index
+// record's ops bytes, op lists and chunks written | 64 the freed page ids
+// (u32). The index record (copied into v2m_dxi from store/v2_index.tl's
+// v2x_xrec_ops record) holds
+// the op lists the child's commit applied to each index and the page ids
+// it wrote the dirty chunks at. The node then reads the meta stream as
+// before (codes, tries, the directory), applies the same op lists to its
+// own index (the one the child forked with) and takes those page ids
+// (v2m_dx_ix, checked record for record against the stream's directory),
+// or without a usable record reads again only the index chunks whose page
+// id or checksum changed (v2m_dx_dir), and makes its free list from the fork's
+// cut to the child's length, the freed pages (retired while a reader may
+// still hold the old generation) and the retired pages released
+// (v2m_free_dx). An export missing, of another generation or not matching
+// the fork falls back to the whole read (v2m_parse 1, v2m_free); a reopen
+// always reads the superblock whole (v2_open). With v2m_dxchk (the tests)
+// each delta adoption is checked against the whole superblock
+// (v2m_dx_verify): every page named, free or retired exactly once, every
+// chunk equal to its page; canary 62 (v2m_dxcan: the export omits a freed
+// page) must be caught there.
+//
+// TT pages the adopted superblock names under a trie the node does not
+// take (an owner dropped or deepened since the fork, without given roots)
+// are named by no trie of the node, so no later commit would free them: the
+// node queues them as pages its next commit stops naming (v2m_or_free),
+// after v2g_adopt, whose drops free nothing.
+
+fn v2m_or_add(p: u64) -> u64 {
+    if p < 2 {
+        return 0;
+    }
+    let n = v2m_nor;
+    if n >= V2M_ORCAP {
+        // too many to queue: the next adoption reads the superblock whole,
+        // which frees every page nothing names
+        v2m_dxforce = 1;
+        return 0;
+    }
+    v2m_or_put(n, p);
+    v2m_nor = n + 1;
+    return 0;
+}
+
+fn v2m_or_put(i: u64, p: u64) -> u64 {
+    if v2m_or == 0 || i >= V2M_ORCAP {
+        exit(V2_HALT);
+    }
+    return pf_w32(v2m_or, V2M_ORB, i * 4, p);
+}
+
+fn v2m_or_get(i: u64) -> u64 {
+    if v2m_or == 0 || i >= V2M_ORCAP {
+        exit(V2_HALT);
+    }
+    return pf_r32(v2m_or, V2M_ORB, i * 4);
+}
+
+fn v2m_or_free() -> u64 {
+    let i = 0;
+    while i < v2m_nor && i < V2M_ORCAP fuel V2M_ORCAP {
+        v2_pfree_later(v2m_or_get(i));
+        i = i + 1;
+    }
+    v2m_nor = 0;
+    return v2_bad;
+}
+
+// The export's header word at off, and its freed page i.
+fn v2m_dxh(off: u64) -> u64 {
+    if v2m_dx == 0 || off > 56 {
+        exit(V2_HALT);
+    }
+    return pf_r64(v2m_dx, V2M_DXB, off);
+}
+
+fn v2m_dxhw(off: u64, v: u64) -> u64 {
+    if v2m_dx == 0 || off > 56 {
+        exit(V2_HALT);
+    }
+    return pf_w64(v2m_dx, V2M_DXB, off, v);
+}
+
+fn v2m_dxp(i: u64) -> u64 {
+    if v2m_dx == 0 || i >= V2_PFCAP {
+        exit(V2_HALT);
+    }
+    return pf_r32(v2m_dx, V2M_DXB, 64 + 4 * i);
+}
+
+fn v2m_dxpw(i: u64, p: u64) -> u64 {
+    if v2m_dx == 0 || i >= V2_PFCAP {
+        exit(V2_HALT);
+    }
+    return pf_w32(v2m_dx, V2M_DXB, 64 + 4 * i, p & 0xFFFFFFFF);
+}
+
+// In the child, its superblock durable: the export (see above).
+fn v2m_dx_export() -> u64 {
+    if v2m_dx == 0 {
+        return 0;
+    }
+    let n = v2_npf;
+    if n > V2_PFCAP {
+        return 0;
+    }
+    if v2m_dxcan == 1 && n > 0 {
+        n = n - 1;
+    }
+    let i = 0;
+    while i < n && i < V2_PFCAP fuel V2_PFCAP {
+        v2m_dxpw(i, v2_pl(1, i));
+        i = i + 1;
+    }
+    // the index record (store/v2_index.tl), as far as it filled
+    let xo = v2x_xo;
+    let xw = v2x_xw;
+    if v2m_dxi != 0 && v2x_xb != 0 && xo <= V2X_XOB && xw <= V2X_CBCAP {
+        rlp_copy_from(v2m_dxi, V2X_XB, 0, v2x_xb, V2X_XB, 0, xo);
+        rlp_copy_from(v2m_dxi, V2X_XB, V2X_XOB, v2x_xb, V2X_XB, V2X_XOB, 8 * xw);
+    } else {
+        xo = 0;
+    }
+    v2m_dxhw(40, xo);
+    v2m_dxhw(48, v2x_xr);
+    v2m_dxhw(56, xw);
+    v2m_dxhw(8, v2_gen);
+    v2m_dxhw(16, v2_nfl);
+    v2m_dxhw(24, n);
+    v2m_dxhw(32, v2_np);
+    v2m_dxhw(0, V2M_DXMAGIC);
+    return 0;
+}
+
+// 1 when the export is the reaped child's for generation g and matches the
+// fork (np: the adopted superblock's file pages).
+fn v2m_dx_ok(g: u64, np: u64) -> u64 {
+    if v2m_dx == 0 || v2m_dxoff == 1 || v2m_dxforce == 1 {
+        return 0;
+    }
+    if v2m_dxh(0) != V2M_DXMAGIC || v2m_dxh(8) != g {
+        return 0;
+    }
+    if v2m_dxh(32) != np || np < v2m_npk || v2_nfl != v2m_nflf {
+        return 0;
+    }
+    if v2m_dxh(16) > v2_nfl || v2m_dxh(24) > V2_PFCAP {
+        return 0;
+    }
+    return 1;
+}
+
+fn v2m_xi(off: u64) -> u64 {
+    if v2m_dxi == 0 || off > V2X_XB - 8 {
+        exit(V2_HALT);
+    }
+    return pf_r64(v2m_dxi, V2X_XB, off);
+}
+
+// Both indexes from the child's record (store/v2_index.tl v2x_xrec_ops,
+// v2x_xrec_wr): its two op lists (FS, then FA) applied to this process's
+// index, which is the one the child forked with, then the chunks they left
+// dirty given the page ids and checksums the child wrote them at, in its
+// order; the result must be the meta stream's directories (nfa, nfs
+// records at v2_mrp), record for record. 0; 1 with nothing changed when the
+// record is missing or overflowed (the changed chunks are read instead); 2
+// when it does not fit (the whole read follows).
+fn v2m_dx_ix(nfa: u64, nfs: u64) -> u64 {
+    let used = v2m_dxh(40);
+    let nw = v2m_dxh(56);
+    if v2m_dxi == 0 || v2m_dxnoix == 1 || v2m_dxh(48) != 2 || used == 0 || used >= V2X_XOB || nw > V2X_CBCAP {
+        return 1;
+    }
+    let off = 0;
+    let r = 0;
+    while r < 2 fuel 2 {
+        let x = v2m_xi(off);
+        let nops = v2m_xi(wadd(off, 8));
+        let nope = v2m_xi(wadd(off, 16));
+        off = wadd(off, 24);
+        if x != 1 - r || nops >= V2X_OCAP || nope > V2X_ECAP || wadd(off, wadd(wmul(nops, 32), wmul(nope, 24))) > used {
+            if r == 0 {
+                return 1;
+            }
+            return 2;
+        }
+        let nc = v2x_nchunks(x);
+        v2x_ops_begin(x);
+        let i = 0;
+        while i < nops && i < V2X_OCAP fuel V2X_OCAP {
+            let pos = v2m_xi(off);
+            // every position within the index (v2x_ops_apply halts on one
+            // that is not; this process must fall back instead)
+            if pos != V2X_NONE && (pos / 256 >= nc || pos % 256 > v2x_dn(v2x_de(x, pos / 256))) {
+                return 2;
+            }
+            let o = v2x_op(i);
+            pf_w64(o, V2X_OE, 0, pos);
+            pf_w64(o, V2X_OE, 8, v2m_xi(wadd(off, 8)));
+            let f = v2m_xi(wadd(off, 16));
+            let c = v2m_xi(wadd(off, 24));
+            if f > nope || c > nope - f {
+                return 2;
+            }
+            pf_w64(o, V2X_OE, 16, f);
+            pf_w64(o, V2X_OE, 24, c);
+            off = wadd(off, 32);
+            i = i + 1;
+        }
+        let j = 0;
+        while j < nope && j < V2X_ECAP fuel V2X_ECAP {
+            let w = v2m_xi(wadd(off, 16));
+            v2x_eset(v2x_oe(j), v2m_xi(off), v2m_xi(wadd(off, 8)), w & 0xFFFFFFFF, w >> 32);
+            off = wadd(off, 24);
+            j = j + 1;
+        }
+        if v2x_ops_set(nops, nope) != 0 {
+            return 2;
+        }
+        v2x_ops_apply();
+        r = r + 1;
+    }
+    // the dropped chunks' pages are in the child's freed list already
+    v2x_gone_clear();
+    let k = 0;
+    let x2 = 0;
+    while x2 < 2 fuel 2 {
+        let nc2 = v2x_nchunks(x2);
+        let ci = 0;
+        while ci < nc2 && ci < V2X_DCAP fuel V2X_DCAP {
+            if v2x_dirty(x2, ci) != 0 {
+                if k >= nw {
+                    return 2;
+                }
+                let w2 = v2m_xi(V2X_XOB + 8 * k);
+                let pg = v2x_cpage(x2, ci);
+                let n = v2x_dn(v2x_de(x2, ci));
+                pf_w8(pg, 4096, 0, PF_IX);
+                pf_w8(pg, 4096, 1, x2);
+                pf_w16(pg, 4096, 2, n);
+                pf_w16(pg, 4096, 4, PF_HDR + n * V2X_IE);
+                v2x_set_written(x2, ci, w2 & 0xFFFFFFFF, w2 >> 32);
+                k = k + 1;
+                v2m_rpl = wadd(v2m_rpl, 1);
+            }
+            ci = ci + 1;
+        }
+        x2 = x2 + 1;
+    }
+    if k != nw {
+        return 2;
+    }
+    // the directories must be the adopted superblock's
+    let x3 = 0;
+    while x3 < 2 fuel 2 {
+        let nc3 = nfa;
+        if x3 == 1 {
+            nc3 = nfs;
+        }
+        if nc3 != v2x_nchunks(x3) {
+            return 2;
+        }
+        let c3 = 0;
+        while c3 < nc3 && c3 < V2X_DCAP fuel V2X_DCAP {
+            let d = v2x_de(x3, c3);
+            let k1 = v2_mr8();
+            let k2 = v2_mr8();
+            let w3 = v2_mr8();
+            if pf_r64(d, V2X_DE, 0) != k1 || pf_r64(d, V2X_DE, 8) != k2 || pf_r32(d, V2X_DE, 24) != (w3 & 0xFFFFFFFF) || pf_r32(d, V2X_DE, 28) != (w3 >> 32) {
+                return 2;
+            }
+            c3 = c3 + 1;
+        }
+        v2m_chk = wadd(v2m_chk, nc3);
+        x3 = x3 + 1;
+    }
+    return 0;
+}
+
+// Index x's directory from the meta stream's nc records (at v2_mrp): a
+// chunk whose key, page id and checksum the node's directory already holds
+// keeps its buffer; every other is read from its page; the node's chunks no
+// longer named give their buffers back. 0, or 2 (the whole read then
+// starts over: v2x_reset).
+fn v2m_dx_dir(x: u64, nc: u64) -> u64 {
+    if nc > V2X_DCAP {
+        return 2;
+    }
+    let no = v2x_nchunks(x);
+    let o = 0;
+    let ci = 0;
+    while ci < nc && ci < V2X_DCAP fuel V2X_DCAP {
+        let k1 = v2_mr8();
+        let k2 = v2_mr8();
+        let w = v2_mr8();
+        let pid = w & 0xFFFFFFFF;
+        let cs = w >> 32;
+        // the node's chunks before this key are gone
+        while o < no && o < V2X_DCAP fuel V2X_DCAP {
+            let d0 = v2x_de(x, o);
+            if v2x_le(k1, k2, pf_r64(d0, V2X_DE, 0), pf_r64(d0, V2X_DE, 8)) == 1 {
+                break;
+            }
+            v2x_bfree(pf_r64(d0, V2X_DE, 16));
+            o = o + 1;
+        }
+        let b = 0;
+        let n = 0;
+        let keep = 0;
+        if o < no && o < V2X_DCAP {
+            let d = v2x_de(x, o);
+            if pf_r64(d, V2X_DE, 0) == k1 && pf_r64(d, V2X_DE, 8) == k2 {
+                if pf_r32(d, V2X_DE, 24) == pid && pf_r32(d, V2X_DE, 28) == cs && pf_r32(d, V2X_DE, 36) == 0 && pid >= 2 {
+                    keep = 1;
+                    b = pf_r64(d, V2X_DE, 16);
+                    n = v2x_dn(d);
+                } else {
+                    v2x_bfree(pf_r64(d, V2X_DE, 16));
+                }
+                o = o + 1;
+            }
+        }
+        if keep == 0 {
+            let pg = v2_pgb(4);
+            if v2_pget(pid, cs, PF_IX, pg) == 0 {
+                return 2;
+            }
+            n = pf_n(pg, 4096);
+            if n == 0 || n > V2X_ICAP {
+                return 2;
+            }
+            b = v2x_balloc();
+            rlp_copy_from(v2x_buf(b), 4096, 0, pg, 4096, 0, 4096);
+            let e = v2x_ent(v2x_buf(b), 0);
+            if v2x_k1(e) != k1 || v2x_k2(e) != k2 {
+                return 2;
+            }
+            v2m_rer = wadd(v2m_rer, 1);
+        }
+        let dt = v2x_dt(ci);
+        pf_w64(dt, V2X_DE, 0, k1);
+        pf_w64(dt, V2X_DE, 8, k2);
+        pf_w64(dt, V2X_DE, 16, b);
+        pf_w32(dt, V2X_DE, 24, pid);
+        pf_w32(dt, V2X_DE, 28, cs);
+        pf_w32(dt, V2X_DE, 32, n);
+        pf_w32(dt, V2X_DE, 36, 0);
+        ci = ci + 1;
+    }
+    while o < no && o < V2X_DCAP fuel V2X_DCAP {
+        v2x_bfree(pf_r64(v2x_de(x, o), V2X_DE, 16));
+        o = o + 1;
+    }
+    v2m_chk = wadd(v2m_chk, nc);
+    return v2x_dir_swap(x, nc);
+}
+
+// The free list from the export (v2m_dx_ok held): the fork's cut to the
+// child's length, the retired pages a reader no longer holds, and the pages
+// the child's commit freed, retired with gold while a pinned reader holds
+// gold or an older generation. Checks every id first: 0, or 2 with nothing
+// changed.
+fn v2m_free_dx(gold: u64, emin: u64) -> u64 {
+    let nfl = v2m_dxh(16);
+    let npf = v2m_dxh(24);
+    if nfl > v2_nfl || npf > V2_PFCAP {
+        return 2;
+    }
+    let i = 0;
+    while i < npf && i < V2_PFCAP fuel V2_PFCAP {
+        let p = v2m_dxp(i);
+        if p < 2 || p >= v2_np {
+            return 2;
+        }
+        i = i + 1;
+    }
+    v2_nfl = nfl;
+    let nr = 0;
+    let j = 0;
+    while j < v2m_nrt && j < V2M_RTCAP fuel V2M_RTCAP {
+        let w = v2m_rt_get(j);
+        if (w >> 32) < emin || v2w_canary == 5 {
+            v2m_fl_push(w & 0xFFFFFFFF);
+        } else {
+            v2m_rt_put(nr, w);
+            nr = wadd(nr, 1);
+        }
+        j = j + 1;
+    }
+    let k = 0;
+    while k < npf && k < V2_PFCAP fuel V2_PFCAP {
+        let p2 = v2m_dxp(k);
+        if gold < emin || v2w_canary == 5 {
+            v2m_fl_push(p2);
+        } else {
+            if nr >= V2M_RTCAP {
+                return v2_halt(V2_HALT + 2);
+            }
+            v2m_rt_put(nr, p2 | (gold << 32));
+            nr = wadd(nr, 1);
+            v2m_retired = wadd(v2m_retired, 1);
+        }
+        k = k + 1;
+    }
+    if nr > V2M_RTCAP {
+        return v2_halt(V2_HALT + 2);
+    }
+    v2m_nrt = nr;
+    return 0;
+}
+
+// The tests' check of a delta adoption against the adopted superblock
+// whole: every page it names (meta chain, index chunks and their pages, TT
+// pages of every trie in its stream, code pages) marked once; every page
+// of the free list and the retired list unnamed and listed once; every
+// other page named (none lost); every index chunk equal to its page. Halts
+// (V2_HALT + 28) on a mismatch.
+fn v2m_dx_verify() -> u64 {
+    let np = v2_np;
+    if np > V2M_BMB || np > 8 * V2_PSET || v2_pset == 0 || v2_mpl == 0 || v2_cp == 0 {
+        return v2_halt(V2_HALT + 28);
+    }
+    pf_zero(v2_pset, V2_PSET);
+    let bad = v2_mark(0) | v2_mark(1);
+    let q = 0;
+    while q < v2_nmpl && q < 1048576 fuel 1048576 {
+        bad = bad | v2_mark(pf_r32(v2_mpl, 4194304, 4 * q));
+        q = q + 1;
+    }
+    let x = 0;
+    while x < 2 fuel 2 {
+        let nc = v2x_nchunks(x);
+        let ci = 0;
+        while ci < nc && ci < V2X_DCAP fuel V2X_DCAP {
+            let de = v2x_de(x, ci);
+            let cpid = pf_r32(de, V2X_DE, 24);
+            bad = bad | v2_mark(cpid);
+            let cpg = v2x_cpage(x, ci);
+            let n = v2x_dn(de);
+            let pg = v2_pgb(4);
+            if v2_pget(cpid, pf_r32(de, V2X_DE, 28), PF_IX, pg) == 0 || pf_n(pg, 4096) != n {
+                return v2_halt(V2_HALT + 28);
+            }
+            let i = 0;
+            while i < n && i < V2X_ICAP fuel V2X_ICAP {
+                let e = v2x_ent(cpg, i);
+                let e2 = v2x_ent(pg, i);
+                if v2x_k1(e) != v2x_k1(e2) || v2x_k2(e) != v2x_k2(e2) || v2x_pid(e) != v2x_pid(e2) || v2x_cs(e) != v2x_cs(e2) {
+                    return v2_halt(V2_HALT + 28);
+                }
+                bad = bad | v2_mark(v2x_pid(e));
+                i = i + 1;
+            }
+            ci = ci + 1;
+        }
+        x = x + 1;
+    }
+    // the stream's tries (v2m_parse left their section's offset)
+    let mrp = v2_mrp;
+    v2_mrp = 40;
+    let ntr = v2_mr8();
+    v2_mrp = v2m_troff;
+    let t = 0;
+    while t < ntr && t < V2_TCAP fuel V2_TCAP {
+        v2_mrp = wadd(v2_mrp, 40);
+        v2_mr8();
+        let ttn = v2_mr8();
+        if ttn > V2_TTCAP {
+            return v2_halt(V2_HALT + 28);
+        }
+        let j = 0;
+        while j < ttn && j < V2_TTCAP fuel V2_TTCAP {
+            bad = bad | v2_mark(v2_mr8() & 0xFFFFFFFF);
+            j = j + 1;
+        }
+        t = t + 1;
+    }
+    v2_mrp = mrp;
+    let p = 0;
+    while p < v2_cphw && p < V2_CPCAP fuel V2_CPCAP {
+        bad = bad | v2_mark(pf_r64(v2_cp, V2_CPB, p * 8) & 0xFFFFFFFF);
+        p = p + 1;
+    }
+    if bad != 0 || v2_bad != 0 {
+        return v2_halt(V2_HALT + 28);
+    }
+    let f = 0;
+    while f < v2_nfl && f < V2_FLCAP fuel V2_FLCAP {
+        let fp = v2_pl(0, f);
+        if fp < 2 || fp >= np || v2m_named(fp) == 1 || v2m_bget(fp) != 0 {
+            return v2_halt(V2_HALT + 28);
+        }
+        v2m_bset(fp, 1);
+        f = f + 1;
+    }
+    let r = 0;
+    while r < v2m_nrt && r < V2M_RTCAP fuel V2M_RTCAP {
+        let rp = v2m_rt_get(r) & 0xFFFFFFFF;
+        if rp < 2 || rp >= np || v2m_named(rp) == 1 || v2m_bget(rp) != 0 {
+            return v2_halt(V2_HALT + 28);
+        }
+        v2m_bset(rp, 1);
+        r = r + 1;
+    }
+    let lost = 0;
+    let k = 2;
+    while k < np && k < V2M_BMB fuel V2M_BMB {
+        if v2m_named(k) == 0 && v2m_bget(k) == 0 {
+            lost = wadd(lost, 1);
+        }
+        v2m_bset(k, 0);
+        k = k + 1;
+    }
+    if lost != 0 {
+        return v2_halt(V2_HALT + 28);
+    }
+    return 0;
+}
+
 // The superblock the reaped child flipped to, adopted (see the section's
-// header): 0, or 4 when it is not there or does not parse.
+// header and the delta's above): 0, or 4 when it is not there or does not
+// parse.
 fn v2m_adopt() -> u64 {
     let g = wadd(v2m_gfork, 1);
     let sb = bufaddr(v2m_sb);
@@ -1005,14 +1644,50 @@ fn v2m_adopt() -> u64 {
         v2_corrupt(2);
         return 4;
     }
-    if v2_load_chain(sb) != 0 || v2m_parse() != 0 {
+    let dx = v2m_dx_ok(g, pf_r64(sb, 4096, 96));
+    let t0 = v2r_ns();
+    if v2_load_chain(sb) != 0 {
         v2_corrupt(2);
         return 4;
     }
+    let t1 = v2r_ns();
+    v2m_t_chain = wadd(v2m_t_chain, wsub(t1, t0) / 1000);
     let emin = v2e_min(g);
-    if v2m_free(v2m_gfork, emin) != 0 {
-        v2_corrupt(2);
-        return 4;
+    let done = 0;
+    if dx == 1 {
+        if v2m_parse(0) == 0 && v2_bad == 0 {
+            let t2 = v2r_ns();
+            v2m_t_parse = wadd(v2m_t_parse, wsub(t2, t1) / 1000);
+            if v2m_free_dx(v2m_gfork, emin) == 0 {
+                done = 1;
+            }
+            v2m_t_free = wadd(v2m_t_free, wsub(v2r_ns(), t2) / 1000);
+        }
+    }
+    if done == 0 {
+        // the whole superblock (no export, or one that does not fit)
+        v2m_dxforce = 0;
+        let t3 = v2r_ns();
+        if v2m_parse(1) != 0 {
+            v2_corrupt(2);
+            return 4;
+        }
+        let t4 = v2r_ns();
+        v2m_t_parse = wadd(v2m_t_parse, wsub(t4, t3) / 1000);
+        if v2m_free(v2m_gfork, emin) != 0 {
+            v2_corrupt(2);
+            return 4;
+        }
+        v2m_t_free = wadd(v2m_t_free, wsub(v2r_ns(), t4) / 1000);
+        v2m_nfull = wadd(v2m_nfull, 1);
+    } else {
+        v2m_ndx = wadd(v2m_ndx, 1);
+        if v2m_dxchk == 1 {
+            v2m_dx_verify();
+        }
+    }
+    if v2m_dx != 0 {
+        v2m_dxhw(0, 0);
     }
     v2_gen = g;
     v2_wal_lw = pf_r64(sb, 4096, 120);
@@ -1031,8 +1706,65 @@ fn v2m_adopt() -> u64 {
     return 0;
 }
 
-// Counters: 0 forks, 1 adoptions, 2 stalls, 3 pages retired, 4 retired now.
+// Counters: 0 forks, 1 adoptions, 2 stalls, 3 pages retired, 4 retired now,
+// 5 adoptions from the child's delta, 6 from the whole superblock, 7 index
+// chunks the delta adoptions read again, 8 the chunks they looked at, 11
+// the chunks they rebuilt from the child's ops, 12-14 microseconds every
+// adoption spent reading the meta chain, taking its stream in and making
+// the free list, 15 the meta chain's pages now, 16-18 stalls (2) by the
+// bound that held: layers, layer bytes, the WAL's live part, 19 their
+// microseconds, 20 the longest, 9 the
+// last adoption's microseconds (v2m_poll: v2m_adopt, v2g_adopt and the
+// orphans), 10 every adoption's.
 @total fn v2m_stat(i: u64) -> u64 {
+    if i == 5 {
+        return v2m_ndx;
+    }
+    if i == 6 {
+        return v2m_nfull;
+    }
+    if i == 7 {
+        return v2m_rer;
+    }
+    if i == 8 {
+        return v2m_chk;
+    }
+    if i == 9 {
+        return v2m_ad_us;
+    }
+    if i == 10 {
+        return v2m_ad_tus;
+    }
+    if i == 11 {
+        return v2m_rpl;
+    }
+    if i == 12 {
+        return v2m_t_chain;
+    }
+    if i == 13 {
+        return v2m_t_parse;
+    }
+    if i == 14 {
+        return v2m_t_free;
+    }
+    if i == 15 {
+        return v2_meta_np;
+    }
+    if i == 16 {
+        return v2m_st_lay;
+    }
+    if i == 17 {
+        return v2m_st_byt;
+    }
+    if i == 18 {
+        return v2m_st_wal;
+    }
+    if i == 19 {
+        return v2m_st_us;
+    }
+    if i == 20 {
+        return v2m_st_max;
+    }
     if i == 0 {
         return v2m_forks;
     }

@@ -1,0 +1,16 @@
+# datadir v2's delta adoption (store/v2_merge.tl v2m_parse, found by its own
+# check before landing): the adopted superblock can name TT pages under a
+# trie the node no longer holds as of the fork (one it dropped, deepened or
+# promoted since). The whole read used to free those at the next adoption
+# (a scan of every page); the delta adoption frees only what the next
+# merge's commit stops naming, and no trie of the node names these, so they
+# leaked: the next adoption's check (v2m_dx_verify, every page named, free
+# or retired exactly once) halts with 121. v2m_parse queues them as pages
+# the next commit stops naming (v2m_or_add, v2m_or_free). The edit drops the
+# queueing; tests/store/v2_dx.sh's mode D runs on a file must then fail.
+class=resource-lifecycle
+fix="w1-v2adopt, store/v2_merge.tl v2m_or_add (never landed)"
+file=store/v2_merge.tl
+edit='s/            if orph == 1 \{\n                v2m_or_add\(w2 & 0xFFFFFFFF\);\n            \}\n//'
+test='sh tests/store/v2_dx.sh 1'
+want='v2_dx FAIL D seed 1'
