@@ -131,6 +131,17 @@ What it changes in the model:
 - **The front's largest item is sendto** (11.05 of 16.61 us/tx of syscalls): one HTTP answer per transaction. Batched requests (row 14) cut it by the batch size.
 - **Recovery is ~1.6x its full-batch cost** at this offer *(est.)*: keeping batches full is worth ~4 us/tx of front CPU before any new code.
 
+### ADMIT's per-process split (superseded until rerun past 1812e072)
+
+Bench box, 24G, load.sh tip20 150k, bloat1gf, binaries before 1812e072; the verifier was a plain STATE_FILES=full validator without r3, all_ok on all six chains. xe (TL_XE=3 TL_XE_SRC=1, 4 r3 workers, TL_RPCW=8) 80,551 / 81,291 / 81,301 tx/s against the full node's 36,784 / 37,531 / 37,550.
+
+| Arm | Node CPU per tx, cores | Front workers | Consensus process (L, admission, RPC) | r3 workers |
+|---|---|---|---|---|
+| 2 front workers, ~48.5k (c6412a3a) | 35.7 us, 1.75 | 10.3 each (~20.6 in all; ~1/3 kernel, the loopback answer) | 7.9 (38% busy) | 3.4 each |
+| 6 front workers, ~72k | 43.7 us, 3.2 | 4.7-5.6 each (~31 in all; 0.34-0.41 core each) | 7.7 (56% busy) | |
+
+Intake in user space (offline, box): xe_fe's parse 1.16, four keccaks 0.44, recovery 7.3; admission 0.20 (batch) + fin 0.04. Landed tx/s was bound by answer latency x requests in flight while admission ran between L's steps; SHARD's admission process took the answer's p50 from 516 ms to 0.6 ms on a Hand.
+
 ### Not covered yet
 
 - The general segment: public-mix's ~9% of transactions that are not the hot shape. On the serial segment they would take the whole reserve by themselves (9% x ~5 us = 0.45 us/tx); at 1M they need footprint scheduling (section 3).
