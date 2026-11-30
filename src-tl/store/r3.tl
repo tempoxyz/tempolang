@@ -149,7 +149,9 @@ var r3_nk: [u64; 8];      // live nodes by kind (r3_wstat 17 + kind - 1)
 //   tail @128 | p1 @192 | p2 @256 | p3 @320 (worker 0) | err @384 |
 //   stats @448 (16 words, the worker's) | warm-ups done @640 | write set
 //   applied @704 (the mark of the last WSR it finished: r3_ws_done) |
-//   write-set entries skipped by kind @712 (r3_wstat 16)
+//   write-set entries skipped by kind @712 (r3_wstat 16) | split
+//   table applied @768, split ns @776..799 (R3_C_MV, R3_C_SPT) | waits
+//   and wakes @800..871 (R3_C_SLEEP and the rest, below)
 // rings: R3_RCAP records of R3_RE bytes per worker
 // exports: worker w, parity q at R3_XOFF + (2 w + q) * R3_XB: count @0,
 //   records of R3_XE bytes from @64
@@ -232,12 +234,47 @@ var r3_isw: u64;          // 1 in a worker (or the inline parent while it works)
 var r3_pid: [u64; 16];
 var r3_started: u64;
 var r3_err: u64;
-var r3_canary: u64;       // tests: 25 a move ships no region's content below its node, 26 each worker's last region item left out of the slots it builds; 1 skips a dirty-mask bit, 2 keeps a stale eref, 3 drops an export, 12 no bucket records, 13 bucket counts never change, 14 each area's first record dropped, 8 skips the close's walk of the hot leaves, 20 a lazy child's stub keeps the walk's nibble (not its own) at depth d - 1, 21 a repack drops the references it should move, 22 a hot leaf's count goes on from the 8-bit close number alone, 23 a close's export areas rewritten under the old block's tag
+var r3_canary: u64;       // tests: 25 a move ships no region's content below its node, 26 each worker's last region item left out of the slots it builds; 1 skips a dirty-mask bit, 2 keeps a stale eref, 3 drops an export, 12 no bucket records, 13 bucket counts never change, 14 each area's first record dropped, 8 skips the close's walk of the hot leaves, 20 a lazy child's stub keeps the walk's nibble (not its own) at depth d - 1, 21 a repack drops the references it should move, 22 a hot leaf's count goes on from the 8-bit close number alone, 23 a close's export areas rewritten under the old block's tag, 27 a publish never wakes a sleeping worker, 28 a worker never wakes the producer sleeping on its full ring
 var r3_flush_ops: u64;    // writes between flushes of the dirty slots (0: only at close)
-var r3_spin: u64;         // idle polls before a futex sleep
 var r3_onl: u64;          // 1: workers may run on the leader's core too (TL_FULL_R3_ONL, store/state_r3.tl; on by default)
+var r3_spin: u64;         // the most idle polls before a futex sleep (r3_config; R3_SPIN0 at a start)
+var r3_spin_cur: u64;     // a worker's idle polls before it sleeps now: adaptive within [r3_spin >> R3_SPIN_SH, r3_spin >> R3_IDLE_SH]
+var r3_bs: u64;           // the futex backstop of a sleep that has a wake (ns; r3_config_wait; R3_BS0 at a start)
+
+// ---- waiting and waking (docs/engine/r3.md "Waiting and waking") ----
+// Every wait polls with a pause instruction (xe/xe_sys.tl xo_pause), then
+// sleeps on a futex. A sleep that a publish ends (a worker's on its head,
+// the producer's on a full ring's tail) is announced in a word its waker
+// reads after its own store: the sleeper stores its flag, fences
+// (xo_fence: no later load passes the store), reads the word it waits on
+// again and sleeps only if it is unchanged (the futex compares it too); the
+// waker stores the word, reads the flag and makes the wake system call
+// only when it is set, once per announcement. A waker that also fences
+// between its store and its read never loses a wake (one of the two sees
+// the other's store): a worker's tail store (r3_tail_set) and the
+// producer's broadcasts (r3_wake_all: r3_close, r3_stop, r3_delacct,
+// r3_warm) do; a single record's publish (r3_wake_w) does not, since a
+// fence per record cost the producer ~0.5 us/tx, so an announcement made
+// while that head store is in flight waits for the next publish, the close
+// or the backstop. Worker w's words (its 1024-byte control block):
+const R3_C_SLEEP = 808;   // worker: its announcement's number (nonzero) while it may sleep on its head word, else 0
+const R3_C_SLEEPS = 816;  // worker: its futex sleeps on its head
+const R3_C_LATE = 824;    // worker: sleeps the backstop ended with records waiting (a wake lost: 0 unless a publish meets the backstop)
+const R3_C_PWAKES = 912;  // worker: wakes it sent the producer (room in a full ring)
+const R3_C_SPIN = 800;    // worker: its adaptive spin length at its last sleep
+const R3_C_PWAIT = 880;   // producer: 1 while it may sleep on this worker's tail (the ring full)
+const R3_C_WAKES = 888;   // producer: wakes it sent this worker
+const R3_C_PSLEEPS = 896; // producer: its sleeps on this worker's tail
+const R3_C_PLATE = 904;   // producer: of them the backstop ended with records freed (a wake lost)
+const R3_SPIN0 = 20000;   // r3_spin's default: idle polls before the first sleep
+const R3_SPIN_SH = 6;     // a worker's idle spin: at least r3_spin >> R3_SPIN_SH polls
+const R3_IDLE_SH = 3;     // and at most r3_spin >> R3_IDLE_SH (a publish wakes it, so it spins less than a wait for another worker)
+const R3_BS0 = 10000000;  // r3_bs's default (10 ms): every sleep it bounds has a wake (a single record's may come with the next publish or the close)
+const R3_ETIMEDOUT = 18446744073709551506; // -110
 
 // the producer's view (the parent)
+var r3_woke: [u64; 16];   // the sleep announcement (R3_C_SLEEP) the producer last woke, per worker
+var r3_ann: u64;          // a worker's sleep announcements so far (r3_idle_sleep: each one's number)
 var r3_head: [u64; 16];
 var r3_ptail: [u64; 16];
 
@@ -4829,6 +4866,7 @@ var r3_twait: u64;
                 return e;
             }
             it = it + 1;
+            xo_pause();
             if it > r3_spin {
                 r3s_wait(mpt_sl(r3_sh(), R3_SHB, off, 8), cur, 200000);
                 if r3_isw == 0 && it % 64 == 0 && r3_inline == 0 {
@@ -5337,7 +5375,7 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
             r3_nrec = wsub(r3_nrec, 1);
             let ws = r3_wsr_step(rp);
             if ws == 2 {
-                r3_shw(ro + 128, tail);
+                r3_tail_set(ro, tail);
                 return 2;
             }
             if ws == 1 {
@@ -5348,7 +5386,7 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
         } else if kind == R3Rec.Acct {
             if tail + 1 >= head {
                 // its ACCT2 is not published yet
-                r3_shw(ro + 128, tail);
+                r3_tail_set(ro, tail);
                 r3_stat[4] = wadd(r3_stat[4], wsub(wsub(r3s_now(), ta), tfl));
                 return 0;
             }
@@ -5374,7 +5412,7 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
         } else if kind == R3Rec.Close {
             let bn = pf_r64(bufaddr(r3_rec), 256, 8);
             tail = tail + 1;
-            r3_shw(ro + 128, tail);
+            r3_tail_set(ro, tail);
             r3_stat[4] = wadd(r3_stat[4], wsub(wsub(r3s_now(), ta), tfl));
             let e = r3_close_w(bn);
             if e != 0 {
@@ -5384,7 +5422,7 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
             return 1;
         } else if kind == R3Rec.Stop {
             tail = tail + 1;
-            r3_shw(ro + 128, tail);
+            r3_tail_set(ro, tail);
             return 2;
         } else {
             r3_shw(ro + 384, R3Err.Seq);
@@ -5406,10 +5444,10 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
             r3_stat[9] = wadd(r3_stat[9], df);
         }
         if (it & 63) == 0 {
-            r3_shw(ro + 128, tail);
+            r3_tail_set(ro, tail);
         }
     }
-    r3_shw(ro + 128, tail);
+    r3_tail_set(ro, tail);
     r3_stat[4] = wadd(r3_stat[4], wsub(wsub(r3s_now(), ta), tfl));
     return 0;
 }
@@ -5460,18 +5498,27 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
         r3p_pf_open();
     }
     let ro = 1024 * (w & 15);
+    r3_spin_cur = r3_spin >> R3_IDLE_SH;
     let idle = 0;
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
         it = it + 1;
+        let t0 = r3_shr(ro + 128);
         let r = r3_drain();
         if r == 2 {
-            // r3_stop sleeps on this word until it is 1: wake it
+            // r3_stop sleeps on this word until it is 1: wake it; and a
+            // producer asleep on this ring's tail (r3_slot_wait), which
+            // reads the err word a failed drain left
             r3_shw(ro + R3_C_GONE, 1);
             r3s_wake(mpt_sl(r3_sh(), R3_SHB, ro + R3_C_GONE, 8));
+            r3s_wake(mpt_sl(r3_sh(), R3_SHB, ro + 128, 8));
             return r3s_exit(0);
         }
-        if r == 1 {
+        if r == 1 || r3_shr(ro + 128) != t0 {
+            // work: found by the spin (idle > 0), which pays, so spin longer
+            if idle > 0 {
+                r3_spin_adapt(1);
+            }
             idle = 0;
         } else if r3_wq_i < r3_wq_n && r3_shr(ro) == r3_shr(ro + 128) {
             // nothing to apply: a step of the warm-up
@@ -5479,17 +5526,124 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
             idle = 0;
         } else {
             idle = wadd(idle, 1);
-            if idle > r3_spin {
-                let h = r3_shr(ro);
-                if h == r3_shr(ro + 128) {
-                    r3s_wait(mpt_sl(r3_sh(), R3_SHB, ro, 8), h, 1000000);
-                }
+            xo_pause();
+            if idle > r3_spin_cur {
+                // the spin found nothing: sleep until a publish (r3_wake_w),
+                // and spin less next time
+                r3_idle_sleep(ro);
+                r3_spin_adapt(0);
+                idle = 0;
             }
         }
     }
     return r3s_exit(0);
 }
 
+// The adaptive spin: longer (doubled, at most r3_spin >> R3_IDLE_SH) after
+// a spin that found work, shorter (halved, at least r3_spin >> R3_SPIN_SH) after one
+// that ended in a sleep, so a worker whose records come in bursts closer
+// than its spin keeps spinning between them and one whose ring stays empty
+// spins little before it sleeps.
+@total fn r3_spin_adapt(found: u64) -> u64 {
+    let lo = r3_spin >> R3_SPIN_SH;
+    if lo == 0 {
+        lo = 1;
+    }
+    let hi = r3_spin >> R3_IDLE_SH;
+    if hi < lo {
+        hi = lo;
+    }
+    let c = r3_spin_cur;
+    if found == 1 {
+        c = wmul(c, 2);
+        if c > hi || c == 0 {
+            c = hi;
+        }
+    } else {
+        c = c / 2;
+        if c < lo {
+            c = lo;
+        }
+    }
+    r3_spin_cur = c;
+    return 0;
+}
+
+// A worker with an empty ring sleeps on its head word until a publish wakes
+// it (r3_wake_w; at most the backstop r3_bs): its sleep flag first, a
+// fence, then the head read again, and the futex sleep only while it still
+// equals the tail. 1 when it slept.
+@total fn r3_idle_sleep(ro: u64) -> u64 {
+    if ro > R3_CTLB - 1024 {
+        return 0;
+    }
+    // the flag is this announcement's number (announcements so far, never
+    // 0; one that ends without a sleep counts too, so no two are alike),
+    // so the producer wakes each announcement once (r3_wake_w)
+    r3_ann = wadd(r3_ann, 1);
+    if r3_ann == 0 {
+        r3_ann = 1;
+    }
+    let n = r3_ann;
+    r3_shw(ro + R3_C_SLEEP, n);
+    xo_fence();
+    let h = r3_shr(ro);
+    let slept = 0;
+    if h == r3_shr(ro + 128) {
+        r3_shw(ro + R3_C_SLEEPS, wadd(r3_shr(ro + R3_C_SLEEPS), 1));
+        r3_shw(ro + R3_C_SPIN, r3_spin_cur);
+        let e = r3s_wait(mpt_sl(r3_sh(), R3_SHB, ro, 8), h, r3_bs);
+        if e == R3_ETIMEDOUT && r3_shr(ro) != h {
+            r3_shw(ro + R3_C_LATE, wadd(r3_shr(ro + R3_C_LATE), 1));
+        }
+        slept = 1;
+    }
+    r3_shw(ro + R3_C_SLEEP, 0);
+    return slept;
+}
+
+// A worker's tail store (records freed for the producer), then the
+// producer woken when it sleeps on this ring's tail (r3_slot_wait): a
+// fence between the store and the read of its flag, as r3_wake_w's.
+@insns(360)
+@total fn r3_tail_set(ro: u64, tail: u64) -> u64 {
+    if ro > R3_CTLB - 1024 {
+        return 0;
+    }
+    r3_shw(ro + 128, tail);
+    if r3_inline == 0 && r3_canary != 28 {
+        xo_fence();
+        if r3_shr(ro + R3_C_PWAIT) != 0 {
+            r3_shw(ro + R3_C_PWAKES, wadd(r3_shr(ro + R3_C_PWAKES), 1));
+            r3s_wake(mpt_sl(r3_sh(), R3_SHB, ro + 128, 8));
+        }
+    }
+    return 0;
+}
+
+// After a publish into worker w's ring (its head stored): the worker's
+// sleep flag, and the futex wake only when it is set (once per
+// announcement), so a publish to a worker that spins or works costs a load
+// and no system call. No fence here: a fence per record cost the producer
+// ~0.5 us/tx on the bench (its record stores drain before it goes on), so
+// a publish can miss an announcement made in the instant its head store is
+// still in flight; the worker then sleeps until the next publish, the
+// block's close (r3_close's r3_wake_all fences, so no close is missed) or
+// the backstop ("Waiting and waking" in docs/engine/r3.md).
+@insns(300)
+@total fn r3_wake_w(w: u64) -> u64 {
+    if r3_inline == 1 || w >= R3_WMAX || r3_canary == 27 {
+        return 0;
+    }
+    let ro = 1024 * w;
+    let a = r3_shr(ro + R3_C_SLEEP);
+    if a != 0 && a != r3_woke[w] {
+        r3_woke[w] = a;
+        r3_shw(ro + R3_C_WAKES, wadd(r3_shr(ro + R3_C_WAKES), 1));
+        r3s_wake(mpt_sl(r3_sh(), R3_SHB, ro, 8));
+    }
+    return 0;
+}
 
 // ---- load-based regions (r3_config_split; docs/engine/r3.md "Regions") ----
 //
@@ -6491,6 +6645,7 @@ var r3_nov: u64;
         let cur = r3_spr(R3_SP_SH + 8);
         while cur != v && it < 1099511627776 fuel 1099511627776 {
             it = it + 1;
+            xo_pause();
             if r3_shr(1024 * (giver & 15) + 384) != 0 {
                 return r3_spfail(R3Err.Dead);
             }
@@ -7026,11 +7181,11 @@ var r3_pl_w: [u64; 16];      // the worker of each child
         let at = r3_slot_at(w3);
         pf_w64(r3_sh(), R3_SHB, at, R3Rec.Move);
         pf_w64(r3_sh(), R3_SHB, at + 8, v);
-        r3_publish(w3, 1);
-        r3s_wake(mpt_sl(r3_sh(), R3_SHB, 1024 * w3, 8));
+        r3_publish0(w3, 1);
         w3 = w3 + 1;
     }
-    return 0;
+    // a broadcast, as r3_close's: one fence, then every sleeper woken
+    return r3_wake_all();
 }
 
 // Regions by load on (1) or forced at every close (2, tests), with a
@@ -7156,6 +7311,7 @@ var r3_pl_w: [u64; 16];      // the worker of each child
     while w < r3_r && w < R3_WMAX fuel 16 {
         r3_head[w] = 0;
         r3_ptail[w] = 0;
+        r3_woke[w] = 0;
         w = w + 1;
     }
     return 0;
@@ -7183,7 +7339,10 @@ var r3_pl_w: [u64; 16];      // the worker of each child
         r3_ahk = r3_ahcfg - 1;
     }
     if r3_spin == 0 {
-        r3_spin = 20000;
+        r3_spin = R3_SPIN0;
+    }
+    if r3_bs == 0 {
+        r3_bs = R3_BS0;
     }
     if r3_sh0 == 0 {
         r3_sh0 = r3s_shm(R3_SHB);
@@ -7270,7 +7429,10 @@ var r3_pl_w: [u64; 16];      // the worker of each child
         r3_ahk = r3_ahcfg - 1;
     }
     if r3_spin == 0 {
-        r3_spin = 20000;
+        r3_spin = R3_SPIN0;
+    }
+    if r3_bs == 0 {
+        r3_bs = R3_BS0;
     }
     let w = 0;
     while w < r && w < R3_WMAX fuel 16 {
@@ -7391,42 +7553,129 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
     return 0;
 }
 
+// The backstop of a sleep a publish ends (a worker's on its empty ring, the
+// producer's on a full one), in ns (0: R3_BS0); before r3_start (the workers
+// inherit it). Tests set it long, so a wake that never comes shows as a
+// sleep of that length.
+@total fn r3_config_wait(ns: u64) -> u64 {
+    r3_bs = ns;
+    return 0;
+}
+
+// Worker w's wait counter k: 0 its sleeps on an empty ring, 1 of them the
+// backstop ended with records waiting, 2 wakes it sent the producer, 3 the
+// producer's wakes to it, 4 the producer's sleeps on its full ring, 5 its
+// adaptive spin length at its last sleep, 6 the producer's sleeps on its
+// full ring that the backstop ended with records freed.
+@total fn r3_wait_stat(w: u64, k: u64) -> u64 {
+    if w >= R3_WMAX || r3_sh0 == 0 {
+        return 0;
+    }
+    let ro = 1024 * w;
+    if k == 0 {
+        return r3_shr(ro + R3_C_SLEEPS);
+    }
+    if k == 1 {
+        return r3_shr(ro + R3_C_LATE);
+    }
+    if k == 2 {
+        return r3_shr(ro + R3_C_PWAKES);
+    }
+    if k == 3 {
+        return r3_shr(ro + R3_C_WAKES);
+    }
+    if k == 4 {
+        return r3_shr(ro + R3_C_PSLEEPS);
+    }
+    if k == 5 {
+        return r3_shr(ro + R3_C_SPIN);
+    }
+    if k == 6 {
+        return r3_shr(ro + R3_C_PLATE);
+    }
+    return 0;
+}
+
+// 1 when worker w applied every record published to it (its tail reached
+// the producer's head), else 0.
+@total fn r3_drained(w: u64) -> u64 {
+    if w >= R3_WMAX || r3_sh0 == 0 {
+        return 1;
+    }
+    if r3_shr(1024 * w + 128) == r3_head[w] {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 while worker w announces a sleep on its empty ring (tests: a publish
+// after this must wake it).
+@total fn r3_sleeping(w: u64) -> u64 {
+    if w >= R3_WMAX || r3_sh0 == 0 {
+        return 0;
+    }
+    if r3_shr(1024 * w + R3_C_SLEEP) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
 // Room for one record in ring w: its shared offset (the producer waits;
 // inline, it applies the ring).
 // Worker w's ring full: wait until its worker frees a record (the inline
 // engine drains its rings itself). A cold path: the rings hold a block's
 // records, and the wait is the workers' time, not this process's work.
-// r3_slot, r3_acct, r3_delacct and r3_evict publish without a wake (a
-// syscall per write), so a worker napping on its head (r3_wmain) would
-// leave the ring full until its 1 ms timeout: the wait wakes it once
-// first (the futex call also drains this process's store of the head, so
-// a worker about to nap reads it and does not sleep).
+// A worker asleep on its head is woken by the publishes (r3_wake_w, when
+// it announced its sleep) and, before this wait sleeps, by r3_wake_w after
+// the fence below.
 @event("ring full: waits for r3's workers (the inline engine drains them)")
 @halts("unreviewed") fn r3_slot_wait(w: u64) -> u64 {
     if w >= R3_WMAX {
         return r3_halt(R3_HALT + 49);
     }
+    let ro = 1024 * w;
     let it = 0;
     while wsub(r3_head[w], r3_ptail[w]) >= R3_RCAP - 2 && it < 1099511627776 fuel 1099511627776 {
         it = it + 1;
-        if it == 1 && r3_inline == 0 {
-            r3s_wake(mpt_sl(r3_sh(), R3_SHB, 1024 * w, 8));
-        }
         if r3_inline == 1 {
             r3_isw = 1;
             r3_drain();
             r3_isw = 0;
         }
-        r3_ptail[w] = r3_shr(1024 * w + 128);
-        if r3_shr(1024 * w + 384) != 0 {
-            r3_err = R3Err(r3_shr(1024 * w + 384));
+        r3_ptail[w] = r3_shr(ro + 128);
+        if r3_shr(ro + 384) != 0 {
+            r3_err = R3Err(r3_shr(ro + 384));
             return r3_halt(R3_HALT + R3Err.Ring);
         }
-        // a worker that died without saying so (its provider halted, a
-        // kill) never drains its ring: stop instead of waiting forever
-        if r3_inline == 0 && it % 65536 == 0 && r3_wdead(w) == 1 {
-            r3_err = R3Err.Dead;
-            return r3_halt(R3_HALT + R3Err.Dead);
+        if r3_inline == 0 && wsub(r3_head[w], r3_ptail[w]) >= R3_RCAP - 2 {
+            xo_pause();
+            if it > r3_spin {
+                // sleep on the tail until the worker frees records
+                // (r3_tail_set wakes it): the flag, a fence, the tail again
+                r3_shw(ro + R3_C_PWAIT, 1);
+                xo_fence();
+                // the publish that filled the ring read the worker's flag
+                // without a fence (r3_wake_w), so it may have missed an
+                // announcement; after this fence it cannot: so the worker
+                // is not left asleep on records while this sleeps
+                r3_wake_w(w);
+                let t = r3_shr(ro + 128);
+                if wsub(r3_head[w], t) >= R3_RCAP - 2 {
+                    r3_shw(ro + R3_C_PSLEEPS, wadd(r3_shr(ro + R3_C_PSLEEPS), 1));
+                    let e = r3s_wait(mpt_sl(r3_sh(), R3_SHB, ro + 128, 8), t, r3_bs);
+                    if e == R3_ETIMEDOUT && r3_shr(ro + 128) != t {
+                        r3_shw(ro + R3_C_PLATE, wadd(r3_shr(ro + R3_C_PLATE), 1));
+                    }
+                }
+                r3_shw(ro + R3_C_PWAIT, 0);
+                // a worker that died without saying so (its provider
+                // halted, a kill) never drains its ring: stop instead of
+                // waiting forever
+                if it % 64 == 0 && r3_wdead(w) == 1 {
+                    r3_err = R3Err.Dead;
+                    return r3_halt(R3_HALT + R3Err.Dead);
+                }
+            }
         }
     }
     return 0;
@@ -7442,13 +7691,45 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
     return R3_ROFF + R3_RB * w + ((r3_head[w] & (R3_RCAP - 1)) << 7);
 }
 
-@insns(90)
+// k records into worker w's ring published (its head stored), the worker
+// woken if it sleeps (r3_wake_w).
+@insns(380)
 @total fn r3_publish(w: u64, k: u64) -> u64 {
+    r3_publish0(w, k);
+    return r3_wake_w(w);
+}
+
+// The head store alone: a broadcast (r3_delacct, r3_close, r3_warm,
+// r3_stop) publishes to every worker, then wakes the sleeping ones after
+// one fence (r3_wake_all).
+@insns(90)
+@total fn r3_publish0(w: u64, k: u64) -> u64 {
     if w >= R3_WMAX {
         return 0;
     }
     r3_head[w] = wadd(r3_head[w], k);
     r3_shw(1024 * w, r3_head[w]);
+    return 0;
+}
+
+// After a publish to every worker: one fence, then each worker's sleep
+// flag, and a futex wake for each that is set.
+@total fn r3_wake_all() -> u64 {
+    if r3_inline == 1 || r3_canary == 27 {
+        return 0;
+    }
+    xo_fence();
+    let w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        let ro = 1024 * w;
+        let a = r3_shr(ro + R3_C_SLEEP);
+        if a != 0 && a != r3_woke[w] {
+            r3_woke[w] = a;
+            r3_shw(ro + R3_C_WAKES, wadd(r3_shr(ro + R3_C_WAKES), 1));
+            r3s_wake(mpt_sl(r3_sh(), R3_SHB, ro, 8));
+        }
+        w = w + 1;
+    }
     return 0;
 }
 
@@ -7544,10 +7825,10 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
         let sh = r3_sh();
         pf_w64(sh, R3_SHB, at, R3Rec.Del);
         r3_cp32(mpt_sl(sh, R3_SHB, at + 16, 32), addr);
-        r3_publish(w, 1);
+        r3_publish0(w, 1);
         w = w + 1;
     }
-    return 0;
+    return r3_wake_all();
 }
 
 // Eviction (docs/engine/r3_bound.md "Eviction"): every worker, at this
@@ -7616,7 +7897,6 @@ var r3_nevict: u64;       // EVICT records the producer published
     pf_w64(sh, R3_SHB, at + 16, n);
     pf_w64(sh, R3_SHB, at + 24, mark);
     r3_publish(w, 1);
-    r3s_wake(mpt_sl(r3_sh(), R3_SHB, 1024 * w, 8));
     return 0;
 }
 
@@ -7782,10 +8062,10 @@ var r3_wq_steps: u64;      // stats: steps taken
         let sh = r3_sh();
         pf_w64(sh, R3_SHB, at, R3Rec.Warm);
         r3_cp32(mpt_sl(sh, R3_SHB, at + 16, 32), owner);
-        r3_publish(w, 1);
-        r3s_wake(mpt_sl(r3_sh(), R3_SHB, 1024 * w, 8));
+        r3_publish0(w, 1);
         w = w + 1;
     }
+    r3_wake_all();
     r3_wq_post = wadd(r3_wq_post, 1);
     return 0;
 }
@@ -7840,10 +8120,10 @@ var r3_wq_post: u64;       // warm-ups posted since the workers started
         let at = r3_slot_at(w);
         pf_w64(r3_sh(), R3_SHB, at, R3Rec.Close);
         pf_w64(r3_sh(), R3_SHB, at + 8, bn);
-        r3_publish(w, 1);
-        r3s_wake(mpt_sl(r3_sh(), R3_SHB, 1024 * w, 8));
+        r3_publish0(w, 1);
         w = w + 1;
     }
+    r3_wake_all();
     if r3_spl_on != 0 {
         r3_plan(bn);
     }
@@ -7883,6 +8163,7 @@ var r3p_n: u64;
 var r3p_wait: u64;
 var r3p_lat: u64;
 var r3p_last: [u64; 256];
+var r3p_wlast: [u64; 64];  // r3p_line's last wait counters: worker w's at 4 w ..
 var r3_stat_every: u64;
 
 @total fn r3p_line() -> u64 {
@@ -7933,6 +8214,43 @@ var r3_stat_every: u64;
     let pfr = r3p_dsum(32, 5);
     let pfn = r3p_dsum(33, 6);
     put(' '); put('p'); put('f'); put('='); put_num(pfr); put('/'); put_num(pfn / 1000000);
+    // the wait counters' change, summed over the workers (r3_wait_stat 0,
+    // 3, 4, 1 and 6): sleeps on an empty ring, the producer's wakes, its
+    // sleeps on a full ring, and sleeps the backstop ended with work waiting
+    let j = 0;
+    while j < 4 fuel 4 {
+        let k = 0;
+        if j == 1 {
+            k = 3;
+        } else if j == 2 {
+            k = 4;
+        } else if j == 3 {
+            k = 1;
+        }
+        let sum = 0;
+        let w = 0;
+        while w < r3_r && w < 16 fuel 16 {
+            let v = r3_wait_stat(w, k);
+            if j == 3 {
+                v = wadd(v, r3_wait_stat(w, 6));
+            }
+            sum = wadd(sum, wsub(v, r3p_wlast[(w << 2) + j]));
+            r3p_wlast[(w << 2) + j] = v;
+            w = w + 1;
+        }
+        put(' ');
+        if j == 0 {
+            put('s'); put('l');
+        } else if j == 1 {
+            put('w'); put('k');
+        } else if j == 2 {
+            put('p'); put('s');
+        } else {
+            put('l'); put('t');
+        }
+        put('='); put_num(sum);
+        j = j + 1;
+    }
     put(10);
     flush();
     r3p_n = 0;
@@ -7993,6 +8311,7 @@ var r3p_last2: [u64; 128];
             w = w + 1;
         }
         it = it + 1;
+        xo_pause();
         if it > r3_spin {
             r3s_wait(mpt_sl(r3_sh(), R3_SHB, 320, 8), cur, 200000);
             if r3_inline == 0 && it % 64 == 0 {
@@ -8074,10 +8393,10 @@ var r3p_last2: [u64; 128];
     while w < r3_r && w < R3_WMAX fuel 16 {
         let at = r3_slot_at(w);
         pf_w64(r3_sh(), R3_SHB, at, R3Rec.Stop);
-        r3_publish(w, 1);
-        r3s_wake(mpt_sl(r3_sh(), R3_SHB, 1024 * w, 8));
+        r3_publish0(w, 1);
         w = w + 1;
     }
+    r3_wake_all();
     w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         // until the worker left on the STOP (or is gone), at most about
@@ -8122,3 +8441,5 @@ unitless r3_plan_do.bn "the close's number as r3_close passed it, used for the p
 unitless r3_shr.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
 unitless r3_shw.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
 unitless r3_evict.view "the provider's own view token (disk3: a store generation; the test driver: a slot index), not a quantity";
+
+

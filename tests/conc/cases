@@ -142,8 +142,10 @@ v3_fork v3 4 f 1 0 2 0 2
 #   MODE R NA NS B SPIN PB RUNS TOUT SW SHOW NOORACLE
 # MODE 0 a producer and R workers, 1 plus a forked copy of the producer, 2
 # the copy calls r3_prod, 3 a warm-up first. No wait of r3 leans on its
-# futex timeouts (the full ring's was the last: r3_ring_nap), so its cases
-# run with TOUT 0: a lost wake deadlocks.
+# futex timeouts: the workers' sleeps on an empty ring and the producer's
+# on a full one have their wakes (r3_idle_sleep, r3_wake_w, r3_wake_all,
+# r3_slot_wait, r3_tail_set), so its cases run with TOUT 0: a lost wake
+# deadlocks.
 r3_r1_pb2 r3 4 0 1 1 1 1 1 2 0 0 1
 r3_r1_b2 r3 4 0 1 1 0 2 1 1 0 0 1
 r3_r2 r3 4 0 2 0 0 1 1 1 0 0 1
@@ -158,11 +160,11 @@ r3_stop_gone r3 1 0 1 1 1 1 1 0 0 0 1
 r3_bar_wake r3 2 0 2 1 0 1 1 1 0 0 1
 r3_p3_wake r3 2 0 1 1 1 1 1 1 0 0 1
 r3_warm_wake r3 1 3 1 1 0 1 1 0 0 0 1
-# rings of 4 records: the producer waits on a full ring (r3_slot_wait);
-# fixed: its worker napped on a head nobody woke (r3_slot, r3_acct and
-# r3_delacct publish without a wake) until its 1 ms timeout, and the wait
-# now wakes it once
-r3_ring_nap r3ring 4 0 1 1 3 1 1 1 0 0 1
+# rings of 4 records on the real code: the producer sleeps on a full
+# ring's tail and the worker that frees it wakes it (r3_slot_wait,
+# r3_tail_set)
+r3_ring r3ring 4 0 1 1 3 1 1 1 0 0 1
+r3_ring_pb2 r3ring 4 0 1 1 3 1 1 2 0 0 1
 # r3_prod halts a forked copy of the producer before it publishes (exit 100)
 !crash r3_fork_halt r3 1 2 1 1 0 1 1 0 0 1 1
 # planted bugs (tests/conc/r3m_*.files)
@@ -179,6 +181,13 @@ r3_wsr r3 4 4 2 1 2 1 1 1 0 0 1
 r3_wsr_b2 r3 2 4 1 2 1 2 1 1 0 0 1
 !race r3m_wsr_early r3m_wsrearly 2 4 1 1 2 1 1 2 0 1 1
 !assert r3m_wsr_nomark r3m_wsrnomark 1 4 1 1 2 1 1 1 0 1 1
+# the wake protocol's planted bugs: r3_wake_all reading the sleep flags
+# without its fence, every announcement numbered alike (the producer wakes
+# each number once), r3_tail_set reading the producer's flag without its
+# fence: each loses a wake (TOUT 0)
+!deadlock r3m_wakefence r3m_wakefence 2 0 1 1 0 1 1 1 0 0 1
+!deadlock r3m_wakeonce r3m_wakeonce 2 0 1 1 0 2 1 1 0 0 1
+!deadlock r3m_tailfence r3m_tailfence 4 0 1 1 3 1 1 2 0 0 1
 
 # xe_topo (src-tl/xe/xe_topo.tl, src-tl/tests/mc_xtopo.tl):
 #   MODE NS B N POLLS KIND PB RUNS TOUT DIE

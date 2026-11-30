@@ -235,6 +235,9 @@ fn main() -> u64 {
     if mode == 11 {
         return x_main(r, f_num(3, 0));
     }
+    if mode == 12 || mode == 13 {
+        return k_main(mode);
+    }
     if r > 16 {
         r = 16;
     }
@@ -696,6 +699,176 @@ fn x_main(r: u64, can: u64) -> u64 {
     put(10);
     flush();
     if bad != 0 || reads == 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// ---- modes 12 and 13: waking (docs/engine/r3.md "Waiting and waking") ----
+//
+//   r3_fork R 12 [CANARY]    a publish wakes a sleeping worker
+//   r3_fork 1 13 [CANARY]    a worker wakes the producer asleep on its full ring
+//
+// The futex backstop is 1 s (r3_config_wait), so a wake that never comes
+// shows as a sleep of a second. Mode 12: for each of 16 slot writes, the
+// driver waits until the write's worker announces its sleep (r3_sleeping),
+// publishes the one record and times until the worker's tail reaches the
+// head; every latency must stay under 250 ms and no sleep may end at the
+// backstop with records waiting. CANARY 27 (a publish never wakes) must
+// fail. Mode 13: one worker, a spin of 8 polls, and 4 rings' worth of slot
+// writes in one block, so the producer sleeps on the full ring; it must
+// have slept, and none of its sleeps may end at the backstop with records
+// freed. CANARY 28 (a worker never wakes the producer) must fail. Both
+// root the block (r3_root 0). Prints "r3_wake R= mode= trials= max_us=
+// sleeps= wakes= late= ok=".
+
+const K_BS = 1000000000;
+const K_LAT = 250000000;
+const K_T = 16;
+
+@total fn k_say(k: u64, v: u64) -> u64 {
+    put(' ');
+    if k == 0 {
+        put('R');
+    } else if k == 1 {
+        put('m'); put('o'); put('d'); put('e');
+    } else if k == 2 {
+        put('t'); put('r'); put('i'); put('a'); put('l'); put('s');
+    } else if k == 3 {
+        put('m'); put('a'); put('x'); put('_'); put('u'); put('s');
+    } else if k == 4 {
+        put('s'); put('l'); put('e'); put('e'); put('p'); put('s');
+    } else if k == 5 {
+        put('w'); put('a'); put('k'); put('e'); put('s');
+    } else if k == 6 {
+        put('l'); put('a'); put('t'); put('e');
+    } else {
+        put('o'); put('k');
+    }
+    put('=');
+    put_num(v);
+    return 0;
+}
+
+// The worker of slot j's first nibble (w_slot's key).
+fn k_wof(j: u64) -> u64 {
+    w_key(bufaddr(w_s), wadd(1000, j));
+    return r3_wof(w_s[0] >> 4);
+}
+
+fn k_main(mode: u64) -> u64 {
+    let r = f_num(1, 1);
+    if r < 1 {
+        r = 1;
+    }
+    if r > 16 {
+        r = 16;
+    }
+    let spin = 0;
+    if mode == 13 {
+        r = 1;
+        spin = 8;
+    }
+    keccak_use_jit();
+    r3_config(f_num(3, 0), spin);
+    r3_config_wait(K_BS);
+    w_key(bufaddr(w_ch), 777);
+    if r3_start(r, 0, 0) != 0 {
+        return 3;
+    }
+    w_accts();
+    r3_close(r3_prod(3), 1);
+    if r3_root(1, bufaddr(w_r1)) != 0 {
+        return 4;
+    }
+    let ok = 1;
+    let mx = 0;
+    let n = 0;
+    if mode == 12 {
+        let k = 0;
+        while k < K_T fuel 16 {
+            let w = k_wof(k) & 15;
+            let t0 = r3s_now();
+            let it = 0;
+            while r3_sleeping(w) == 0 && it < 100000000 fuel 100000000 {
+                if wsub(r3s_now(), t0) > 5000000000 {
+                    break;
+                }
+                it = it + 1;
+            }
+            if r3_sleeping(w) == 1 {
+                let t1 = r3s_now();
+                w_slot(0, k, wadd(k, 1));
+                let j = 0;
+                while r3_drained(w) == 0 && j < 1000000000 fuel 1000000000 {
+                    if wsub(r3s_now(), t1) > 5000000000 {
+                        break;
+                    }
+                    j = j + 1;
+                }
+                let d = wsub(r3s_now(), t1);
+                if d > mx {
+                    mx = d;
+                }
+                n = wadd(n, 1);
+            }
+            k = k + 1;
+        }
+    } else {
+        // keys made without hashing, so the producer outruns the worker
+        let p = r3_prod(6);
+        w_key(bufaddr(w_a), 1);
+        pf_zero(bufaddr(w_v), 32);
+        w_v[31] = 1;
+        let j = 0;
+        while j < 262144 fuel 262144 {
+            pf_zero(bufaddr(w_s), 32);
+            pf_w64(bufaddr(w_s), 32, 0, wmul(wadd(j, 1), 11400714819323198485));
+            pf_w64(bufaddr(w_s), 32, 8, j);
+            r3_slot(p, bufaddr(w_a), bufaddr(w_s), bufaddr(w_v));
+            j = j + 1;
+        }
+        n = 1;
+    }
+    r3_close(r3_prod(4), 2);
+    if r3_root(2, bufaddr(w_r1)) != 0 {
+        ok = 0;
+    }
+    let sleeps = 0;
+    let wakes = 0;
+    let late = 0;
+    let w = 0;
+    while w < r && w < 16 fuel 16 {
+        if mode == 12 {
+            sleeps = wadd(sleeps, r3_wait_stat(w, 0));
+            wakes = wadd(wakes, r3_wait_stat(w, 3));
+            late = wadd(late, r3_wait_stat(w, 1));
+        } else {
+            sleeps = wadd(sleeps, r3_wait_stat(w, 4));
+            wakes = wadd(wakes, r3_wait_stat(w, 2));
+            late = wadd(late, r3_wait_stat(w, 6));
+        }
+        w = w + 1;
+    }
+    r3_stop(r3_prod(5));
+    if late != 0 || mx >= K_LAT || sleeps == 0 || wakes == 0 {
+        ok = 0;
+    }
+    if mode == 12 && n != K_T {
+        ok = 0;
+    }
+    put('r'); put('3'); put('_'); put('w'); put('a'); put('k'); put('e');
+    k_say(0, r);
+    k_say(1, mode);
+    k_say(2, n);
+    k_say(3, mx / 1000);
+    k_say(4, sleeps);
+    k_say(5, wakes);
+    k_say(6, late);
+    k_say(7, ok);
+    put(10);
+    flush();
+    if ok == 0 {
         return 1;
     }
     return 0;

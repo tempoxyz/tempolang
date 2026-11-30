@@ -13,6 +13,7 @@ crypto/jit_bound.tl
 !rlp.tl
 store/mpt.tl
 !store/pages.tl
+xe/xe_sys.tl
 !store/r3_sys.tl
 !store/r3.tl
 store/r3_nostore.tl
@@ -27,4 +28,5 @@ edit store/r3_sys.tl s/(\@halts\("halt primitive: stops the process"\) fn r3s_ex
 # the instrumented load8 returns a u64: the region checker's byte range
 # (pf_r16 and the like build words from bytes) comes back with a mask
 edit store/pages.tl s/\bload8\(((?:[^()]++|\((?1)\))*)\)/(load8($1) & 255)/g
-edit store/r3.tl s/(        pf_w64\(r3_sh\(\), R3_SHB, at \+ 8, bn\);\n        r3_publish\(w, 1\);\n)        r3s_wake\(mpt_sl\(r3_sh\(\), R3_SHB, 1024 \* w, 8\)\);/$1        \/\/ no wake/
+# the planted bug: r3_close wakes no worker
+edit store/r3.tl s/(        pf_w64\(r3_sh\(\), R3_SHB, at \+ 8, bn\);\n        r3_publish0\(w, 1\);\n        w = w \+ 1;\n    \}\n)    r3_wake_all\(\);/$1    \/\/ no wake/

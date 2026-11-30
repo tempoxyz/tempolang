@@ -52,12 +52,14 @@
 // r3_wait_all's and r3_wait_p3's, which sleep on the value their check
 // read, and r3_warm_wait's, on a worker's warm-ups-done word, which the
 // worker wakes, need no timeout: r3_stop_gone, r3_bar_wake, r3_p3_wake,
-// r3_warm_wake). Nor does a full ring's: r3_slot, r3_acct and r3_delacct
-// publish without a wake, and r3_slot_wait wakes the worker once before it
-// spins on its tail (before, the ring waited out the worker's 1 ms nap: a
-// livelock to the model, depth). So the cases over the real code run with
-// TOUT 0. A ring that fills is only modelled in r3ring (rings of 4
-// records: r3_ring_nap).
+// r3_warm_wake). The workers' sleeps on an empty ring (r3_idle_sleep: the
+// announcement, xo_fence, the head read again) and the producer's on a
+// full one (r3_slot_wait) have their wakes (r3_wake_w after a publish,
+// r3_wake_all after a broadcast, r3_tail_set after a tail store), and
+// inst.pl makes xo_fence the model's fence, so the cases over the real code (TOUT 0) check that no wake is lost with no timeout; mutants
+// (tests/conc/r3m_wake*.files, r3m_tailfence) show each fence and the
+// announcement's number matter. A ring that fills is only modelled in
+// r3ring (rings of 4 records: r3_ring).
 
 var mr_mode: u64;
 var mr_r: u64;

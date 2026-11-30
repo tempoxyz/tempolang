@@ -640,7 +640,7 @@ fn d3e_dl_note(i: u64) -> u64 {
 // this, plus its own loop: unbounded until linear budgets; xc_undo's rebuilds
 // of destroyed accounts read the store). Budget: today's static bound;
 // target ~150 a slot entry (est.: two key-table loads and one r3 record).
-@insns(2585)
+@insns(3854)
 fn d3e_r3_one(p: R3Prod, i: u64, end: u64, old: u64) -> u64 {
     let kid = xw_kid(i);
     let k = xw_kind(i);

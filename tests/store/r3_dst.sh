@@ -65,6 +65,13 @@
 #    (r3_fork_workers) and they root both blocks again to the same root;
 #    canary 9 (their r3 map made read-only, so they die) must fail
 #    without hanging.
+#  - waking (r3_fork modes 12 and 13; docs/engine/r3.md "Waiting and
+#    waking"): with a 1 s futex backstop, a worker asleep on its empty ring
+#    applies a single published record in under 250 ms (16 records, at 1,
+#    2 and 4 workers), and the producer asleep on a full ring is woken by
+#    the worker that frees it, with no sleep ended by the backstop while
+#    work waited; canaries 27 (a publish never wakes) and 28 (a worker
+#    never wakes the producer) must fail.
 #  - write-set ranges (WS 1..3, docs/engine/r3.md "Write-set ranges"): the
 #    same operations with every slot write in an attached write set posted
 #    as WSR records (short ranges, ranges mixed with SLOT records, one
@@ -90,15 +97,15 @@ trap 'rm -rf "$T"' EXIT
 S=src-tl/store
 C="src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl"
 # shellcheck disable=SC2086
-"$TLC" build0 $C $S/mpt_mem.tl $S/r3_sys.tl $S/r3.tl $S/drivers/r3_dst.tl -o "$T/dst" >/dev/null || { echo "r3 build (dst) FAILED"; exit 1; }
+"$TLC" build0 $C $S/mpt_mem.tl src-tl/xe/xe_sys.tl $S/r3_sys.tl $S/r3.tl $S/drivers/r3_dst.tl -o "$T/dst" >/dev/null || { echo "r3 build (dst) FAILED"; exit 1; }
 # shellcheck disable=SC2086
-"$TLC" build0 $C $S/r3_sys.tl $S/r3.tl $S/r3_nostore.tl $S/drivers/r3_lines.tl -o "$T/lines" >/dev/null || { echo "r3 build (lines) FAILED"; exit 1; }
+"$TLC" build0 $C src-tl/xe/xe_sys.tl $S/r3_sys.tl $S/r3.tl $S/r3_nostore.tl $S/drivers/r3_lines.tl -o "$T/lines" >/dev/null || { echo "r3 build (lines) FAILED"; exit 1; }
 # shellcheck disable=SC2086
 "$TLC" build0 $(sed 's|^|src-tl/|' src-tl/tests/r3_fork.files) -o "$T/fork" >/dev/null || { echo "r3 build (fork) FAILED"; exit 1; }
 
 "$TLC" build0 src-tl/rt.tl src-tl/exec/span.tl src-tl/lib/json.tl $S/drivers/genesis_vec.tl -o "$T/gv" >/dev/null || { echo "r3 build (genesis_vec) FAILED"; exit 1; }
 # shellcheck disable=SC2086
-"$TLC" build0 $C $S/r3_sys.tl $S/r3.tl $S/r3_nostore.tl $S/drivers/r3_bmj_dst.tl -o "$T/bmj" >/dev/null || { echo "r3 build (bmj) FAILED"; exit 1; }
+"$TLC" build0 $C src-tl/xe/xe_sys.tl $S/r3_sys.tl $S/r3.tl $S/r3_nostore.tl $S/drivers/r3_bmj_dst.tl -o "$T/bmj" >/dev/null || { echo "r3 build (bmj) FAILED"; exit 1; }
 fail=0
 runs=0
 s=1
@@ -354,6 +361,22 @@ for r in 1 4 16; do
     timeout 120 "$T/fork" $r 9 >/dev/null 2>&1; rc=$?
     if [ $rc -eq 0 ] || [ $rc -eq 124 ]; then echo "r3 FAIL canary refork-ro R=$r (rc=$rc) was not caught"; fail=1; fi
 done
+# waking (store/drivers/r3_fork.tl modes 12 and 13; docs/engine/r3.md
+# "Waiting and waking"), with a 1 s futex backstop: a worker asleep on its
+# empty ring is woken by the next publish (each of 16 single records
+# applied in under 250 ms, no sleep ended by the backstop with records
+# waiting) at 1, 2 and 4 workers, and the producer asleep on a full ring is
+# woken by the worker that frees it; canaries 27 (a publish never wakes)
+# and 28 (a worker never wakes the producer) must fail
+for a in "1 12" "2 12" "4 12" "1 13"; do
+    out=$(timeout 120 "$T/fork" $a 2>&1); rc=$?
+    nfork=$((nfork + 1))
+    case "$out" in *" late=0 ok=1"*) [ $rc -eq 0 ] || { echo "r3 FAIL wake $a rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL wake $a rc=$rc: $out"; fail=1 ;; esac
+done
+for a in "2 12 27" "1 13 28"; do
+    timeout 120 "$T/fork" $a > /dev/null 2>&1; rc=$?
+    if [ $rc -eq 0 ] || [ $rc -eq 124 ]; then echo "r3 FAIL canary wake $a (rc=$rc) was not caught"; fail=1; fi
+done
 while read -r name root; do
     [ -f tests/store/vectors/$name.json ] || continue
     "$T/gv" - < tests/store/vectors/$name.json > "$T/$name.lines" || { echo "r3 FAIL genesis $name: convert"; fail=1; continue; }
@@ -362,5 +385,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges, $nwrap of 640 blocks with leaves written again 255..512 closes after a hot close, $nlong of 2000 blocks with restarts and a hot set, $nev with evictions, $nspl with regions split and moved), 35 canaries caught (22: the close number wraps, in r3_fork and the DST; 23: a close's exports rewritten under the old tag), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges, $nwrap of 640 blocks with leaves written again 255..512 closes after a hot close, $nlong of 2000 blocks with restarts and a hot set, $nev with evictions, $nspl with regions split and moved), 37 canaries caught (22: the close number wraps, in r3_fork and the DST; 23: a close's exports rewritten under the old tag; 27 and 28: a lost wake), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
 exit $fail

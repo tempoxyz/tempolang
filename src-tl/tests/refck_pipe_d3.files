@@ -29,6 +29,7 @@ store/v2_file_batch.tl
 store/v3_pf.tl
 store/seed.tl
 store/v3_rt.tl
+xe/xe_sys.tl
 store/r3_sys.tl
 store/r3.tl
 store/v3_r3p.tl
