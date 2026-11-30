@@ -2099,7 +2099,9 @@ fn main() -> u64 {
                 if vt_anchor(bufaddr(nb_g0), n0) != 0 {
                     px_exit(60);
                 }
-                xe_init();
+                if xe_init() != 0 {
+                    px_exit(60);             // TL_XE names no mode (xe/xe_nb.tl xe_mode_env): refused
+                }
                 anchored = 1;
                 if nb_chain == 1 {
                     put('B'); put(' '); put('0'); put(' '); nb_hex(bufaddr(vt_tip), 32); put(' '); put('0'); put('\n');

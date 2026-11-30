@@ -3183,6 +3183,11 @@ fn main() -> u64 {
         na_eflush();
         return 2;
     }
+    // the node's own refusal, before anything starts (node/val_glue.tl
+    // node_refuse: a TL_XE that names no mode in an xe build)
+    if node_refuse() != 0 {
+        return 2;
+    }
     let port = na_num(1);
     let sk = bufaddr(vd_skb);
     na_hex_s(2, sk, 32);

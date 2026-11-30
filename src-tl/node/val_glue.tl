@@ -1674,6 +1674,13 @@ fn vg_nsend() -> u64 {
     return q;
 }
 
+// 1 when the node must not start (drivers/sx_validator.tl asks before
+// node_start and exits 2): TL_XE names no mode (src-tl/xe/xe_nb.tl
+// xe_mode_bad; 0 without xe).
+fn node_refuse() -> u64 {
+    return xe_mode_bad();
+}
+
 fn node_start(gen: u64) -> u64 {
     // the consensus listener (drivers/sx_validator.tl np_listen, before
     // this): closed in every forked worker (node/hex.tl nd_lfd_drop)
