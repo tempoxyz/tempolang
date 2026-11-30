@@ -661,27 +661,33 @@ fn imp_body(blk: u64) -> u64 {
         imp_tx_root_checked = 1;
     } else if imp_pa_txok() == 1 {
         imp_tx_root_checked = 1;         // a TL_PARX worker matched it
-    } else if imp_list_root(txs, 1, imp_root_m()) == IfRes.Ok {
+    } else {
+        // a root that cannot be computed refuses the block, as a wrong one
+        if imp_list_root(txs, 1, imp_root_m()) != IfRes.Ok {
+            return ImpErr.TxRoot;
+        }
         if mem_eq(pool_span(txf, 32), imp_root_m(), 32) == 0 {
             return ImpErr.TxRoot;
         }
         imp_tx_root_checked = 1;
     }
     // withdrawals root: the body must carry the list when the header has a
-    // root (Shanghai), and its root must match.
+    // root (Shanghai), and its root must match. Tempo permits no
+    // withdrawals (tempo crates/evm/src/block.rs
+    // apply_pre_execution_changes: "withdrawals are not permitted"), so a
+    // body that carries any is refused whatever the header's root: with a
+    // root that differs the reference's body check refuses it
+    // (BodyWithdrawalsRootDiff), with the root of its list its executor.
     let wdf = fld(inner, I_WD_ROOT);
     if pool_l(blk) <= B_WDS {
         return ImpErr.WdRoot;
     }
     let wds = fld(blk, B_WDS);
-    if pool_l(wds) == 0 {
-        if mem_eq(pool_span(wdf, 32), imp_er_m(), 32) == 0 {
-            return ImpErr.WdRoot;
-        }
-    } else if imp_list_root(wds, 0, imp_root_m()) == IfRes.Ok {
-        if mem_eq(pool_span(wdf, 32), imp_root_m(), 32) == 0 {
-            return ImpErr.WdRoot;
-        }
+    if pool_l(wds) != 0 {
+        return ImpErr.WdRoot;
+    }
+    if mem_eq(pool_span(wdf, 32), imp_er_m(), 32) == 0 {
+        return ImpErr.WdRoot;
     }
     return 0;
 }
