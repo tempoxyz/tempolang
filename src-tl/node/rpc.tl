@@ -212,6 +212,7 @@ var rs_pn_save: u64;
     if rpc_on == 0 {
         return 0;
     }
+    lz_pend_finish();
     rs_pool_mark();
     let root = rs_decode(p, n);
     if root == RS_NONE {
@@ -253,14 +254,6 @@ var rs_pn_save: u64;
         rs_pool_release();
         return 0;
     }
-    // the receipts' log lists as stored (node/rpc_logz.tl: most encoded)
-    if rc != 0 {
-        if lz_stage_block(ntx, logs_n) != 0 || lz_used > logs_n {
-            rs_pool_release();
-            return 0; // never: imp_kept holds ntx in-order lists, none grows
-        }
-        logs_n = lz_used;
-    }
     let lgo = RS_HDR + ntx * RS_TX + n;
     let total = lgo + logs_n + certlen;
     let o = rs_alloc(total);
@@ -300,7 +293,7 @@ var rs_pn_save: u64;
     let raw2 = mem_sl(rec, total, RS_HDR + ntx * RS_TX, n);
     mem_copy(raw2, p, n);
     if rc != 0 && lz_stage != 0 {
-        mem_copy(mem_sl(rec, total, lgo, logs_n), mem_sl(lz_stage, IMP_KEPT_CAP, 0, logs_n), logs_n);
+        mem_copy(mem_sl(rec, total, lgo, logs_n), mem_sl(imp_kept_logs_m(), IMP_KEPT_CAP, 0, logs_n), logs_n);
     }
     store64(rec + 64, lgo + logs_n);
     store64(rec + 72, certlen);
@@ -336,8 +329,12 @@ var rs_pn_save: u64;
             store64(e + 88, load64(kr));
             store64(e + 96, load64(kr + 8));
             store64(e + 104, load64(kr + 16));
-            store64(e + 112, wadd(lgo, lz_toff(k)));
-            store64(e + 120, lz_tlen(k));
+            store64(e + 112, wadd(lgo, load64(kr + 24)));
+            let le = logs_n;
+            if k + 1 < ntx {
+                le = load64(mem_sl(imp_kept, IMP_MAX_TX * 32, (k + 1) * 32, 32) + 24);
+            }
+            store64(e + 120, wsub(le, load64(kr + 24)));
         } else {
             recover_sender(t, e);
         }
@@ -367,6 +364,10 @@ var rs_pn_save: u64;
     rpc_n_blocks = wadd(rpc_n_blocks, 1);
     rpool_on_block();
     rws_on_block(s);
+    // its lists encoded later (node/rpc_logz.tl lz_pend_step)
+    if rc != 0 && logs_n > 0 {
+        lz_pend_set(s, num);
+    }
     return 0;
 }
 

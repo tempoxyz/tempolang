@@ -4754,6 +4754,8 @@ fn node_idle(now: u64) -> u64 {
     if vg_sp_pend == 1 {
         vg_spec_run();
     }
+    // the stored block's receipt logs, encoded off the commit path
+    lz_pend_step(LZ_IDLE_TX);
     vg_co_send();
     if dw_on == 1 {
         dw_set_head(vgc_v32(VT_N), vt_tip_num);

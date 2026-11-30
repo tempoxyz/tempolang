@@ -735,39 +735,66 @@ var rs_lgenc: u64;           // 1: it is lz_scr's decoded copy (at lz_dp)
 }
 
 // ---- the store's writer -----------------------------------------------------------
+//
+// node/rpc.tl stores a block's lists raw (a copy, as before this file) and
+// marks the block pending; lz_pend_step encodes its lists into lz_stage a
+// slice at a time, from the validator's idle loop (node/val_glue.tl
+// node_idle: the encoder costs about 0.4 us a transfer, which on the commit
+// path took 3% of the xe arm's tx/s), and once all are staged rewrites the
+// record in place: the staged lists over the raw ones, the certificate
+// moved down after them, each tx's offset and length word, and the ring's
+// head pulled back to the record's new end. A record is rewritten only
+// while it is the ring's newest (node/rpc.tl finishes a pending block,
+// lz_pend_finish, before it stores the next one), and only bytes the
+// readers no longer reach move: every reader runs on this thread.
 
-var lz_used: u64;            // lz_stage's bytes
+const LZ_IDLE_TX = 2048;     // lists a lz_pend_step call encodes at most
 
-// Stages the kept logs of a block's ntx txs (imp_kept_logs, used bytes;
-// imp_kept per tx: its list's offset at + 24, the next tx's offset ending
-// it; imp_senders their senders): each list encoded, or raw when lz_enc
-// keeps it so. lz_used gives the bytes, lz_toff / lz_tlen each tx's.
-fn lz_stage_block(ntx: u64, used: u64) -> u64 {
-    lz_used = 0;
-    if lz_stage == 0 || lz_txw == 0 || lz_eb == 0 || ntx > IMP_MAX_TX || used > IMP_KEPT_CAP || imp_kept == 0 || imp_senders == 0 {
-        return 1;
+var lz_pend_on: u64;         // a block's lists wait to be encoded
+var lz_pend_s: u64;          // its slot, number + 1
+var lz_pend_num: u64;
+var lz_pend_k: u64;          // the next tx to stage, lz_stage's bytes so far
+var lz_pend_u: u64;
+var lz_n_pend: u64;          // blocks rewritten, and the blocks left raw (no longer the newest)
+var lz_n_left: u64;
+
+// Marks slot s (block num) pending (node/rpc.tl, after storing it raw).
+@total fn lz_pend_set(s: u64, num: u64) -> u64 {
+    lz_pend_on = 1;
+    lz_pend_s = s;
+    lz_pend_num = wadd(num, 1);
+    lz_pend_k = 0;
+    lz_pend_u = 0;
+    return 0;
+}
+
+// Encodes up to budget of the pending block's lists; rewrites the record
+// once all are staged. 1 while some remain.
+fn lz_pend_step(budget: u64) -> u64 {
+    if lz_pend_on == 0 {
+        return 0;
     }
-    let logs = imp_kept_logs_m();
-    let kp = imp_kept_m();
-    let sp = imp_senders_m();
-    let u = 0;
-    let k = 0;
-    while k < ntx && k < IMP_MAX_TX fuel IMP_MAX_TX {
-        let lo = load64(mem_sl(kp, IMP_KEPT_REC, k * 32 + 24, 8));
-        let le = used;
-        if k + 1 < ntx {
-            le = load64(mem_sl(kp, IMP_KEPT_REC, (k + 1) * 32 + 24, 8));
-        }
-        if lo > le || le > used {
-            return 1;                   // never: the lists lie in order
-        }
-        let n = le - lo;
-        let src = mem_sl(logs, IMP_KEPT_CAP, lo, n);
-        let snd = mem_sl(sp, IMP_KEPT_REC, k * 32, 20);
+    let s = lz_pend_s;
+    if s >= RS_SLOTS || rs_num[s] != lz_pend_num || lz_stage == 0 || lz_txw == 0 || lz_eb == 0 {
+        lz_pend_on = 0;             // dropped by a reorg: nothing to rewrite
+        return 0;
+    }
+    let ntx = load64(rs_rec(s) + 8);
+    if ntx > IMP_MAX_TX {
+        lz_pend_on = 0;
+        return 0;
+    }
+    let k = lz_pend_k;
+    let u = lz_pend_u;
+    let c = 0;
+    while k < ntx && c < budget && k < IMP_MAX_TX && c < IMP_MAX_TX fuel IMP_MAX_TX {
+        let e = rs_at(s, RS_HDR + k * RS_TX, RS_TX);
+        let n = load64(e + 120) & LZ_LEN;
+        let src = rs_at(s, load64(e + 112), n);
         let w = n;
         let m = LZ_NONE;
-        if n > 0 {
-            m = lz_enc(src, n, snd);
+        if n > 0 && n <= LZ_SCR {
+            m = lz_enc(src, n, mem_sl(e, RS_TX, 0, 20));
         }
         if m != LZ_NONE && m < n && m <= LZ_SCR && u <= IMP_KEPT_CAP && m <= IMP_KEPT_CAP - u && lz_stage != 0 && lz_eb != 0 {
             mem_copy(mem_sl(lz_stage, IMP_KEPT_CAP, u, m), mem_sl(lz_eb, LZ_SCRB, 0, m), m);
@@ -775,8 +802,9 @@ fn lz_stage_block(ntx: u64, used: u64) -> u64 {
             u = u + m;
             lz_enc_b = wadd(lz_enc_b, m);
         } else {
-            if u > IMP_KEPT_CAP || n > IMP_KEPT_CAP - u || lz_stage == 0 || lz_txw == 0 {
-                return 1;               // never: no list grows, so they fit as the kept ones did
+            if u > IMP_KEPT_CAP || n > IMP_KEPT_CAP - u || lz_stage == 0 {
+                lz_pend_on = 0;         // never: no list grows, so they fit as the kept ones did
+                return 0;
             }
             mem_copy(mem_sl(lz_stage, IMP_KEPT_CAP, u, n), src, n);
             u = u + n;
@@ -787,18 +815,68 @@ fn lz_stage_block(ntx: u64, used: u64) -> u64 {
         }
         lz_raw_b = wadd(lz_raw_b, n);
         if lz_txw == 0 {
-            return 1;
+            lz_pend_on = 0;
+            return 0;
         }
         let tw = mem_sl(lz_txw, LZ_TXWB, wmul(k, 16), 16);
         store64(tw, wsub(u, w & LZ_LEN));
         store64(tw + 8, w);
         k = k + 1;
+        c = c + 1;
     }
-    lz_used = u;
+    lz_pend_k = k;
+    lz_pend_u = u;
+    if k < ntx {
+        return 1;
+    }
+    lz_pend_on = 0;
+    lz_pend_apply(s, ntx, u);
     return 0;
 }
 
-// Tx k's staged offset and length word (lz_stage_block's).
+// Rewrites slot s's record (ntx txs) with the u staged bytes of lists,
+// while it is the ring's newest.
+fn lz_pend_apply(s: u64, ntx: u64, u: u64) -> u64 {
+    if s >= RS_SLOTS || ntx > IMP_MAX_TX || lz_stage == 0 || lz_txw == 0 {
+        return 0;
+    }
+    let l = rs_len[s];
+    let h = rs_rec(s);
+    let lgo = wadd(RS_HDR + ntx * RS_TX, load64(h + 16));
+    let co = load64(h + 64);        // the certificate: after the raw lists
+    let cl = load64(h + 72);
+    let rec = rs_at(s, 0, l);
+    if wadd(rs_off[s], l) != rs_head_off || lgo > co || co > l || cl > l - co || u > co - lgo || u > IMP_KEPT_CAP {
+        lz_n_left = wadd(lz_n_left, 1);
+        return 0;                   // no longer the newest record (or never: its layout)
+    }
+    mem_copy(mem_sl(rec, l, lgo, u), mem_sl(lz_stage, IMP_KEPT_CAP, 0, u), u);
+    if cl > 0 {
+        mem_copy(mem_sl(rec, l, wadd(lgo, u), cl), mem_sl(rec, l, co, cl), cl);
+    }
+    let k = 0;
+    while k < ntx && k < IMP_MAX_TX fuel IMP_MAX_TX {
+        let e = mem_sl(rec, l, RS_HDR + k * RS_TX, RS_TX);
+        store64(e + 112, wadd(lgo, lz_toff(k)));
+        store64(e + 120, lz_tlen(k));
+        k = k + 1;
+    }
+    let nl = wadd(wadd(lgo, u), cl);
+    store64(rs_rec(s) + 64, wadd(lgo, u));
+    rs_len[s] = nl;
+    rs_head_off = wadd(rs_off[s], nl);
+    lz_n_pend = wadd(lz_n_pend, 1);
+    return 0;
+}
+
+// The pending block's remaining lists, at once (before the next block is
+// stored, so its record is still the newest).
+fn lz_pend_finish() -> u64 {
+    lz_pend_step(IMP_MAX_TX);
+    return 0;
+}
+
+// Tx k's staged offset and length word (lz_pend_step's).
 @total fn lz_toff(k: u64) -> u64 {
     if lz_txw == 0 || k >= IMP_MAX_TX {
         return 0;
@@ -811,4 +889,3 @@ fn lz_stage_block(ntx: u64, used: u64) -> u64 {
     }
     return load64(mem_sl(lz_txw, LZ_TXWB, k * 16 + 8, 8));
 }
-
