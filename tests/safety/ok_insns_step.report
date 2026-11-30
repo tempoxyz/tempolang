@@ -23,8 +23,8 @@ insns w64 line 31 ins 21 + 29 * n / 64 budget 40 + 1 * n / 2 cycles 8 + 5 * n / 
 insns w136 line 44 ins 20 + 11 * n / 68 budget 40 + 1 * n / 4 cycles 7 + 1 * n / 17 top loop line 47 23068672
 insns le8 line 56 ins 32 + 15 * n / 8 budget 50 + 2 * n cycles 12 + 3 * n / 4 top loop line 59 15728640
 insns dn16 line 68 ins 16 + 15 * n / 16 budget 40 + 1 * n cycles 6 + 3 * n / 8 top loop line 71 15728640
-insns dn8 line 80 ins 16 + 1 * n budget 40 + 1 * n cycles 6 + 3 * n / 8 top loop line 83 8388608
-insns rest4 line 92 ins 34 + 15 * n / 4 budget 50 + 4 * n cycles 13 + 3 * n / 2 top loop line 96 15728640
+insns dn8 line 80 ins 16 + 3 * n / 4 budget 40 + 1 * n cycles 6 + 3 * n / 8 top loop line 83 6291456
+insns rest4 line 92 ins 33 + 15 * n / 4 budget 50 + 4 * n cycles 12 + 3 * n / 2 top loop line 96 15728640
 insns second line 105 ins 27 + 29 * n / 64 budget 40 + 1 * n / 2 cycles 10 + 5 * n / 32 top loop line 34 30408704
 insns all line 110 ins 2108 budget 2500 cycles 709 top loop line 34 1856, loop line 47 220
 insns budgets 9 over 0 unbounded 0 cost_assumed 0
