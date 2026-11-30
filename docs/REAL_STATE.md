@@ -18,6 +18,47 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe at 400k asked: the baseline row of record at 401256e05, two-box, Rust-replayed (2026-11-30)
+
+**xe includes 151,339 tx/s at 400k asked (7.2x Rust tempo, 2.9x the in-memory node): node-bound at ~266k offered, its leader busy 4.1 us per transaction.**
+Main 401256e05 (TL_XE_FULL=2 the default). The row of record's method (the f5c1d1db8 section below): one
+m4-metal-large node box in AMS, txgen on a second m4-metal-large (TXGEN_SSH, txgen_remote=1), bloat1gf, tip20 hot,
+`--max-pending 0`, node CPUS=0-7, MEM_CAP=24G (memory.max 25.77 GB), cold phase 30 s, N=3 interleaved (rounds
+rotating the arm order), gate_mhz 4,060 and valid in every tempolang run, memory.events 0 / 0 / 0 in all nine.
+At 400k the generator runs 8 pipes over the txgen box's 48 CPUs with LOAD_ACCOUNTS=625 per pipe (load.sh refuses
+2 x pipes x accounts over the dump's 10,000 funded senders); 150k-250k used 4 pipes of 1,250.
+
+- Same bundles and node arguments as the f5c1d1db8 row: xe (STATE_FILES=xe FULL_R3=1, TL_XE=3 TL_XE_SRC=1
+  TL_FULL_R3=1 TL_RPCW=8 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 ...), the in-memory node (STATE_FILES=full
+  FULL_R3=1), Rust tempo 1.19.0.
+- **Verifier**: every tempolang chain replayed by Rust tempo 1.19.0 block by block (rust_import_ok=1 for every
+  finalized block) and by a FULL_R3=0 mpt_mem validator (import_ok=1, import_self=0): 6 of 6, and both extra runs below.
+- **CPU / tx** and **cores** here are load.sh's counted-window figures (cpu_us_tx, cpu_cores), not the lifetime
+  formula of the rows below (which includes startup and drain and runs higher).
+- **Leader**: the median over full blocks (> 20) of the XP line's sel_us + exe_us + seal_us + fin_us over its n,
+  the leader's serial time per included transaction.
+- **Non-reclaimable**: peak anon + shmem + kernel - slab_reclaimable of the node's cgroup, sampled every 0.5 s.
+
+| 400k asked | Included tx/s (3 runs) | Median | Offered | Block p50 / p99 | CPU / tx | Cores | cgroup peak | Non-reclaimable | Chain import |
+|---|---|---|---|---|---|---|---|---|---|
+| **xe** | 150,607 / 151,339 / 151,693 | **151,339** | 265.3-267.2k | 188-191 / 402-423 ms | 39.2 us | 5.9 | 22.5-22.6 GB | 17.8-17.9 GB | Rust all_ok 3/3 |
+| in-memory node | 51,330 / 50,161 / 52,224 | **51,330** | 55.4-55.7k | 364-366 / 459-469 ms | 57.7-58.4 us | 2.9-3.0 | 23.0-23.1 GB | 19.7 GB | Rust all_ok 3/3 |
+| Rust tempo | 20,975 / 21,764 / 20,864 | **20,975** | 24.1-25.1k | 290-295 / 486-669 ms | 319-326 us | 6.8-6.9 | 13.2-13.6 GB | 9.6-10.0 GB | |
+
+| xe leader, serial us per tx | total | select | execute | seal | finalize |
+|---|---|---|---|---|---|
+| 400k (3 runs) | **4.06-4.12** | 0.014-0.015 | 3.49-3.51 | 0.50-0.55 | 0.008-0.009 |
+| 250k, one run (cf250k-xe-r1: 149,863 tx/s) | 4.14 | 0.014 | 3.56 | 0.55 | 0.008 |
+| 150k, one run (cf150k-xe-r1: 134,396 tx/s) | 3.46 | 0.014 | 2.88 | 0.55 | 0.008 |
+
+- xe is node-bound: it refused 3.17-3.21M sends at 400k; 250k (one run) is within 1% of 400k, so ~150k is the
+  lone-validator ceiling at this commit.
+- The leader's serial work is ~131 ms of a ~188 ms block (4.1 us x ~31.9k txs): about 70% of the block interval,
+  execution 85% of it. The rest of the interval is not on the leader's serial path.
+- Two-box at 150k includes 134,396 tx/s (one run) against 125,872 on-box at f5c1d1db8 (median of 3): the commits
+  and the generator's box both differ, so this is not an A/B.
+- The in-memory node and Rust took everything they were sent; their own intake paced the offer.
+
 ## xe milestone: the row of record at f5c1d1db8 (TL_XE_FULL=2): 150k on-box, 200k and 250k two-box, Rust-replayed (2026-11-30)
 
 **xe includes 139,478 tx/s at 250k asked (6.45x Rust tempo, 2.64x the in-memory node), 135,692 at 200k and 125,872 at 150k; Rust tempo 1.19.0 replayed every tempolang chain, block by block.**
