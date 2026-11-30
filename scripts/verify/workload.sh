@@ -59,7 +59,13 @@
 # again (the same transactions on a fresh chain; their output kept in
 # TAG.wl/setup.ndjson and compared with OUT.setup), then OUT streamed to bench
 # send, which signs each transaction as it sends (OUT.txgen/presets/
-# public-mix.prepared.yml). The checks key on (sender, nonce key, nonce).
+# public-mix.prepared.yml). The checks key on (sender, nonce key, nonce), as
+# a multiset (public-mix's zone and vault templates are expiring with nonce
+# 0). Funding: txgen fund asks the node's faucet (tempo_fundAddress), whose
+# transactions are expiring and signed by the node at request time; here
+# WL_FUND=signed (default) mints the same amounts by signed protocol-nonce
+# transactions from the same dev key instead (workload.py fund), the same
+# transactions on every node (WL_FUND=faucet keeps the node's faucet).
 #   [TPS=3000] [DURATION=ceil(N / TPS)] sudo -E bash scripts/verify/workload.sh record IMPL TAG OUT N
 # A run replaces load.sh's txgen generate with scripts/verify/replay-txgen,
 # which streams shard i of OUT to pipeline i (load.sh moves generate's seed
@@ -128,6 +134,8 @@ run)
     # DURATION, the setup through the real txgen, bench send signing
     PIPES=1; [ -z "${TPS:-}" ] || [ "$TPS" = "$(info "$out" tps)" ] || echo "workload: TPS=$TPS ignored: $out was recorded at $(info "$out" tps)" >&2
     export PRESET=public-mix TPS=$(info "$out" tps) DURATION=$(info "$out" duration) WL_SETUP=pass WL_SETUP_OUT=$wd/setup.ndjson WL_SPEC_OUT=$wd/spec.yml
+    # funding by signed mints (WL_FUND=signed, the default here; faucet: the node's tempo_fundAddress)
+    export WL_FUND=${WL_FUND:-signed} WL_FUND_OUT=$wd/fund.json WL_R=$R WL_TOKENS=$TOKENS
     export WL_LATE_SPEC=$out.txgen/presets/public-mix.prepared.yml WL_BENCH=${TXGEN_BENCH_BIN:-$SD/bin/bench} TXGEN_BENCH_BIN=$R/scripts/verify/replay-bench WL_FULL=full
     set -- "$@" PRESET=public-mix TXGEN_PIPES=1 PHASES=cold
   else
@@ -157,6 +165,7 @@ record)
   tx=${TXGEN_TEMPO_BIN:-$SD/bin/txgen-tempo}
   export WL_RECORD=$out WL_N=$n WL_TXGEN=$tx TXGEN_TEMPO_BIN=$R/scripts/verify/replay-txgen
   export PRESET=public-mix TPS=$tps DURATION=$dur TXGEN_PIPES=1 WL_FULL=full
+  export WL_FUND=${WL_FUND:-signed} WL_FUND_OUT=$wd/fund.json WL_R=$R WL_TOKENS=$TOKENS
   # the record node's chain (funding and setup only), for reference
   export LOAD_AFTER="bash '$R/scripts/verify/workload.sh' dump '$wd' '$out'"
   node_load "$impl" "$tag" "$@" PRESET=public-mix TXGEN_PIPES=1 PHASES=cold

@@ -10,6 +10,7 @@
 #   workload.py chain URL OUTDIR [FROM]                 every block's txs and receipts over RPC
 #   workload.py state URL OUTDIR ADDRS_FILE TOKENS      nonce and token balances per address
 #   workload.py compare SCANDIR CHAINDIR...             same tx set? same end state?
+#   workload.py fund URL ADDRS_FILE AMOUNT TOKENS MIN [OUT]   txgen fund without the node's faucet
 import collections, json, os, sys, hashlib, urllib.request, concurrent.futures as cf
 
 import rlp
@@ -325,6 +326,58 @@ def cmd_state(url, od, addrs_file, tokens, tag="latest"):
     print(json.dumps({"addresses": len(rows), "errors": sum(r.count("ERR") for r in rows)}))
 
 
+def cmd_fund(url, addrs_file, amount, tokens, minimum, out=None):
+    # txgen fund's work without the node's faucet (tempo_fundAddress): every
+    # address of ADDRS_FILE holding less than MINIMUM pathUSD gets one Tempo
+    # transaction from the dev genesis issuer (txgen's mnemonic index 0, the
+    # key load.sh gives the Rust node's --faucet.private-key) minting AMOUNT
+    # of each token to it, as the Rust faucet's transaction does, but on
+    # protocol nonces (nonce key 0) in address order, so every node gets the
+    # same funding transactions.
+    import time
+    from eth_account import Account
+    Account.enable_unaudited_hdwallet_features()
+    a = Account.from_mnemonic("test test test test test test test test test test test junk", account_path="m/44'/60'/0'/0/0")
+    key = ekeys.PrivateKey(bytes(a.key)); frm = key.public_key.to_checksum_address().lower()
+    toks = [bytes.fromhex(x[2:]) for x in tokens.split(",")]
+    amount = int(amount); minimum = int(minimum)
+    addrs = sorted(set(x.strip().lower() for x in open(addrs_file).read().split() if x.strip().startswith("0x")))
+
+    def bal(x):
+        r, e = rpc(url, "eth_call", [{"to": "0x" + toks[0].hex(), "data": "0x70a08231" + "0" * 24 + x[2:]}, "latest"])
+        return int(r, 16) if e is None and r and r != "0x" else -1
+    with cf.ThreadPoolExecutor(32) as ex:
+        bals = list(ex.map(bal, addrs))
+    short = [x for x, b in zip(addrs, bals) if b < minimum]
+    cid = int(must(url, "eth_chainId", []), 16)
+    base = int(must(url, "eth_getBlockByNumber", ["latest", False]).get("baseFeePerGas") or "0x0", 16)
+    n0 = int(must(url, "eth_getTransactionCount", [frm, "pending"]), 16)
+    sent = []
+    for k, x in enumerate(short):
+        calls = [[t_, b"", bytes.fromhex("40c10f19") + bytes(12) + bytes.fromhex(x[2:]) + amount.to_bytes(32, "big")] for t_ in toks]
+        items = [i2b(cid), i2b(1), i2b(2 * base + 1), i2b(313256 * len(toks)), calls, [], b"", i2b(n0 + k), b"", b"",
+                 toks[0], b"", [], b""]
+        items = sign(items, key)
+        r, e = rpc(url, "eth_sendRawTransaction", ["0x" + encode(items).hex()])
+        if e is not None:
+            die("fund: %s nonce %d: %s" % (x, n0 + k, e))
+        sent.append(r)
+    t0 = time.time()
+    while time.time() - t0 < 180:
+        if int(must(url, "eth_getTransactionCount", [frm, "latest"]), 16) >= n0 + len(short):
+            break
+        time.sleep(0.5)
+    with cf.ThreadPoolExecutor(32) as ex:
+        still = [x for x, b in zip(short, ex.map(bal, short)) if b < minimum]
+    rep_ = {"from": frm, "addresses": len(addrs), "funded": len(short), "first_nonce": n0, "base_fee": base,
+            "still_short": len(still), "secs": round(time.time() - t0, 1)}
+    if out:
+        json.dump(rep_, open(out, "w"))
+    print(json.dumps(rep_))
+    if still:
+        die("fund: %d addresses still short, e.g. %s" % (len(still), still[:3]))
+
+
 def load_state(p):
     d = {}
     for l in open(p):
@@ -454,6 +507,8 @@ def main():
         cmd_chain(a[1], a[2], int(a[3]) if len(a) > 3 else 1, len(a) > 4 and a[4] == "full")
     elif c == "state":
         cmd_state(a[1], a[2], a[3], a[4], a[5] if len(a) > 5 else "latest")
+    elif c == "fund":
+        cmd_fund(*a[1:7])
     elif c == "compare":
         cmd_compare(a[1], a[2:])
     else:

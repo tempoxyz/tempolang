@@ -52,4 +52,12 @@ if [ $g = 1 ]; then
   if [ "${WL_PIPES:-1}" = 1 ]; then exec cat "$WL_FILE"; fi
   exec cat "$WL_FILE.p$(( ${s:-99} - 99 )).of$WL_PIPES"
 fi
+# WL_FUND=signed (workload.sh, fixture presets): fund as txgen fund would,
+# with signed mints instead of the node's faucet (workload.py fund)
+if [ "${1:-}" = fund ] && [ "${WL_FUND:-}" = signed ]; then
+  af=$(mktemp); "$WL_TXGEN" addresses -s "$spec" -f plain > "$af" || exit 1
+  uv run -q --no-project --with eth-account==0.13.7 --with 'eth-hash[pycryptodome]' python3 -I "$WL_R/scripts/verify/workload.py" fund \
+    "$rpc" "$af" "${WL_FUND_AMOUNT:-1000000000000}" "$WL_TOKENS" 1000000000 "${WL_FUND_OUT:-}"
+  r=$?; rm -f "$af"; exit $r
+fi
 exec "$WL_TXGEN" "$@"
