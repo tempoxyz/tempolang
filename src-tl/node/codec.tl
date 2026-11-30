@@ -304,6 +304,72 @@ fn dec_txl_texp(t: u64) -> u64 {
     return 1;
 }
 
+// The gas limit of K_TXL slot t's transaction, read from its bytes without
+// decoding it: field 2 of a legacy list, 3 of a 0x01 or 0x76 payload, 4 of
+// the others (the field node/import.tl imp_tx_gaslim reads of a decoded
+// one). 2^64 - 1 when they do not parse that far or the field is longer
+// than 8 bytes (such a transaction fails where it is decoded).
+fn dec_txl_gaslim(t: u64) -> u64 {
+    if t >= POOL { exit(99); }
+    let bad = 18446744073709551615;
+    if pk[t] != K_TXL {
+        return bad;
+    }
+    let ty = pv[t];
+    let n = pl[t];
+    if n < 2 {
+        return bad;
+    }
+    let p = pool_span(t, n);
+    let e = wadd(p, n);
+    let fi = 4;
+    if ty == 0 {
+        fi = 2;
+        if rlp_hdr(p, e) != 0 || rd_list == 0 {
+            return bad;
+        }
+    } else {
+        if ty == 1 || ty == 0x76 {
+            fi = 3;
+        }
+        if rlp_hdr(p, e) != 0 || rd_list == 1 || rd_len < 2 {
+            return bad;
+        }
+        if rlp_hdr(wadd(rd_off, 1), e) != 0 || rd_list == 0 {
+            return bad;              // past the type byte: the payload list
+        }
+    }
+    let q = rd_off;
+    let le = rd_end;
+    let i = 0;
+    while i < fi fuel 4 {
+        if rlp_hdr(q, le) != 0 {
+            return bad;
+        }
+        q = rd_end;
+        i = i + 1;
+    }
+    if rlp_hdr(q, le) != 0 || rd_list == 1 || rd_len > 8 {
+        return bad;
+    }
+    let m = rd_len;
+    if m == 0 {
+        return 0;
+    }
+    let o = wsub(rd_off, p);
+    if o > n || n - o < m {
+        return bad;
+    }
+    let s = mem_sl(p, n, o, m);
+    let v = 0;
+    let k = 0;
+    while k < m fuel 8 {
+        v = (v << 8) | mem_ld8(s, m, k);
+        k = k + 1;
+    }
+    return v;
+}
+
 // The type byte read from K_TXL slot t's bytes (an item dec_listof's
 // rlp_hdr checked) without decoding it; 256 when they hold no type byte.
 fn dec_txl_tbyte(t: u64) -> u64 {

@@ -42,10 +42,18 @@ run() { name=$1; drv=$2; file=$3
 run bounds enc2 /dev/null
 # dec_field's fast paths against its strict path, over every short leaf.
 run leaves dec_fast /dev/null
+# The import driver with its gas-limit canary on (an L line, drivers/node_import.tl
+# gl_canary): on each vector's first block where a transaction's gas limit
+# can exceed the gas the block has left while its gas used fits, the block
+# with its gas limit one below what its transactions' gas limits need must be
+# refused with tx_gas_limit (evm2 EthBlockExecutor
+# validate_transaction_gas_limit) and import as before at exactly that need.
 for gz in $D/vectors/*.txt.gz; do
   n=$(basename "$gz" .txt.gz)
   gzip -dc "$gz" > "$OUT/$n.txt"
-  for d in import replay canary sighash; do run "$n" "$d" "$OUT/$n.txt"; done
+  { echo L; cat "$OUT/$n.txt"; } > "$OUT/$n.gl.txt"
+  run "$n" import "$OUT/$n.gl.txt"
+  for d in replay canary sighash; do run "$n" "$d" "$OUT/$n.txt"; done
 done
 # Gap canary: block 20636960 missing; reorder canary: 20636961 before 20636960.
 P=$OUT/presto_t4.txt
