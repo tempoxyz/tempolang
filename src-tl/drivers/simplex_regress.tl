@@ -26,6 +26,11 @@
 //  12 we never saw view 1's notarization (only its nullification); a
 //     proposal on view 1 far outside the window waits, and the fetched
 //     notarization of view 1 (a stale certificate) makes it valid
+// With an argument ("full"), only scenario 13, which must exit 70:
+//  13 a vote the full journal can't hold halts the voter: it is never
+//     counted toward a certificate or sent without its record (a voter
+//     that took it anyway counted its unsent notarize as the third of
+//     view 1's 2f+1 and left the view, prints FAIL 13 and exits 1)
 // n = 4, node 0 under test, round-robin leaders (view v: v mod 4).
 
 var rg_ver: u64;
@@ -354,7 +359,36 @@ fn sc_fetched_older_parent() -> u64 {
     return rg_report(12, ok);
 }
 
+fn sc_journal_full() -> u64 {
+    rg_init();
+    // no room for one more record
+    sx_jlen[0] = SX_JCAP;
+    // leader 1's proposal: we would notarize it (the voter halts here)
+    sx_on_vote(1, VoteKind.Notarize, 1, 0, 1, 0, rg_dig(41));
+    sx_on_vote(2, VoteKind.Notarize, 2, 0, 1, 0, rg_dig(41));
+    // reached only when the voter kept going without the vote's record
+    put('v');
+    put('i');
+    put('e');
+    put('w');
+    put(' ');
+    put_num(sx_view[0]);
+    put(' ');
+    put('s');
+    put('e');
+    put('n');
+    put('t');
+    put(' ');
+    put_num(rg_sent(VoteKind.Notarize, 1));
+    put(10);
+    return rg_report(13, 0);
+}
+
 fn main() -> u64 {
+    if argc() > 1 {
+        sc_journal_full();
+        return 1;
+    }
     sc_fin_pending();
     sc_null_then_certify();
     sc_long_null_run();

@@ -20,8 +20,9 @@
 //
 // Journal (persist before broadcast). Every own vote is appended to the
 // journal and journal_persist() is called before the vote enters the
-// outbound queue; sx_restore() rebuilds a crashed voter from its journal
-// alone, re-entering the latest view the journal shows (the model's
+// outbound queue; a record the journal has no room for halts the voter
+// (rt_fatal 70), so no vote counts or leaves without it. sx_restore()
+// rebuilds a crashed voter from its journal alone, re-entering the latest view the journal shows (the model's
 // restored_view), so a restarted node never votes twice in one view.
 //
 // Votes: one notarize and one finalize per signer and view (an equivocating
@@ -1240,7 +1241,11 @@ var sx_quiet: u64;
     }
     let j = sx_jlen[sx_inst];
     if j > SX_JLAST {
-        sx_fault(SX_F_FULL);
+        // No room for the record: halt, as commonware's voter does when a
+        // journal append fails, so a vote is never counted toward a
+        // certificate or sent without its record (and a restart never
+        // votes again in its view). The driver compacts long before.
+        rt_fatal(70);
         return 0;
     }
     let a = sx_jbuf_m() + sx_inst * SX_JCAP + j;

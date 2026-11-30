@@ -108,7 +108,6 @@ flowchart TB
 
 Each of these is a missing edge or an accepted state that no check rejects today. They are listed here so their owners can decide on a fix before their machine is typed. None has been changed.
 
-- With the vote journal full (sx_journal returns 0, SX_F_FULL), our partial stays counted in vt_* though it was neither journaled nor sent (BkSt, below).
 - TL_XE>=5 is accepted: xe_block_begin takes mode 1's path while the other readers treat it as x3-class (TL_XE, below).
 - x3_hot tests xe_mode before it calls xe_init, so on a node whose first import is its own first proposal, that block skips the hot segment (TL_XE, below).
 - TL_XE_VERIFY under TL_XE=4 or TL_XE!=3 and TL_XE_FULL=2 under TL_XE<3 are silently accepted (Modes, below).
@@ -888,7 +887,7 @@ At 3c2d60a0 (main). The paths are under src-tl/. "Typed" means a tl0c session, s
 | edge | where | typed? |
 |---|---|---|
 | journal_persist (write and fdatasync) before any vote send | sx_emit: sx_journal, then sx_queue; vd_flush:1346 sends later (np_bcast) | convention. journal_persist dies on a failed write (40) or fdatasync (42), so its return means durable; jr_fd == 0 (tests) skips it |
-| journal_persist before our partial enters a certificate | sx_vote_* writes vt_notar/vt_fin/vt_null[me] before sx_emit. That count is read only at the next sx_tally (sx_on_vote:1738 after sx_step, or :1885 after a deadline nullify), after the journal returned. cct_vote (certificate cache) gets our vote in vd_flush after np_bcast | convention (order inside one thread). Exception: when the journal is full (sx_journal returns 0, SX_F_FULL), our partial stays counted in vt_* but is neither journaled nor sent |
+| journal_persist before our partial enters a certificate | sx_vote_* writes vt_notar/vt_fin/vt_null[me] before sx_emit. That count is read only at the next sx_tally (sx_on_vote:1738 after sx_step, or :1885 after a deadline nullify), after the journal returned. cct_vote (certificate cache) gets our vote in vd_flush after np_bcast | convention (order inside one thread). A record the journal has no room for halts the voter (sx_journal, rt_fatal 70, as commonware's voter does when a journal append fails), so no partial is counted without its record (simplex_regress full) |
 | bs_durable before the state commit | vg_fin_state @after(bs_durable) (c0c4927, #848; bugrev/bs_commit_unsynced) | typed (132). It checks only that bs_durable was called; the sk_bad -> vd_die(66) check is a convention |
 | FIFO finalization order | sx_report walks the parent views back and reports oldest first (sx_stack); sx_reported is monotone; vg_commit and vt_node_finalized go down vt_path's chain in order; vt_apply and vt_set_tip take a VtLink | ancestor-before-descendant is typed by VtLink (115). Report order and exactly-once (sv_rep) are conventions |
 | Stored before Durable | the bs_put loop, then bs_durable (vg_commit) | convention |
@@ -898,7 +897,6 @@ At 3c2d60a0 (main). The paths are under src-tl/. "Typed" means a tl0c session, s
   - fn sx_queue_new @after(sx_journal) for new votes; retransmissions keep sx_queue (re = 1).
   - sealed JrOk = sx_journal == 1;, taken as a ghost by sx_queue_new.
   - sealed BsDur = bs_durable == 0;, taken as a ghost by vg_fin_state, so the success is typed too.
-  - Write our partial into vt_* only after sx_emit succeeded. That closes the SX_F_FULL case, but moves stores, so it needs a cmp and DST run.
 - If bookkeeping moves to a stage after L (cross-process): @after cannot follow an edge across processes. Durable then needs a published "durable through height H" word (writer side, written once) that the commit on L reads before vg_fin_state. Make it a minted unit (unit BsDurH = bs_dur_take) and test it in the DST with a crash between the stage's fdatasync and L's commit.
 
 ### Proposal cadence (held, due, proposing, full-cut)
@@ -1079,7 +1077,6 @@ At 3c2d60a0 (main). The paths are under src-tl/. "Typed" means a tl0c session, s
 - Proposed: Posted: pp_pend_full as a declared use, and enum PpWhy. Both are byte-identical.
 
 Open questions
-- With the journal full (SX_F_FULL), our partial stays in vt_* and can count toward a certificate while it is neither journaled nor sent. Should the vt_* store move after sx_emit succeeds?
 - @after(bs_durable) types only that bs_durable was called. Add sealed BsDur?
 - "Stored -> Durable by the TL_BS_W writer's fdatasync" differs from main, where L does the fdatasync after draining the writer. Does the stage take bs_sync too, and which word publishes the durable height to L's commit?
 - Can anything queued during sx_restore (sx_quiet) reach vd_flush?

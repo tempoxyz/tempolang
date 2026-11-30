@@ -3627,6 +3627,15 @@ fn main() -> u64 {
         }
         if jpath != 0 && sx_jlen[0] > SX_JCAP / 2 {
             jr_compact();
+        } else if sx_jlen[0] > SX_JCAP / 2 {
+            // no journal file: compact in memory, so the voter never
+            // fills its journal (a full one halts it)
+            let v0 = 0;
+            let sv = sx_view[0];
+            if sv > SX_W {
+                v0 = sv - SX_W;
+            }
+            sx_compact(0, v0);
         }
         vd_lu_add(19, wsub(sk_now_us(), ur));
         vd_lu_add(20, wsub(sk_now_us(), u0));
