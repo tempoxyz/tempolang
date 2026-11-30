@@ -2071,17 +2071,17 @@ fn tlg_account_keychain_get_remaining_limit(a: u64) -> u64 {
     return 0;
 }
 
+var tlg_account_keychain_wb: [u8; 1344];
 var tlg_account_keychain_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1344) fn tlg_account_keychain_ws() -> u64 {
+@once @span(return, 1344) fn tlg_account_keychain_ws() -> u64 {
     if tlg_account_keychain_w == 0 {
-        tlg_account_keychain_w = arena_alloc(1344);
-        lr_zero(tlg_account_keychain_w);
-        lr_set(tlg_account_keychain_w + 544, 18446744073709551615, 0, 0, 0);
-        lr_set(tlg_account_keychain_w + 576, 0, 0, 0, 0);
-        lr_set(tlg_account_keychain_w + 608, 3, 0, 0, 0);
+        tlg_account_keychain_w = 1;
+        lr_set(bufaddr(tlg_account_keychain_wb) + 544, 18446744073709551615, 0, 0, 0);
+        lr_set(bufaddr(tlg_account_keychain_wb) + 576, 0, 0, 0, 0);
+        lr_set(bufaddr(tlg_account_keychain_wb) + 608, 3, 0, 0, 0);
     }
-    return tlg_account_keychain_w;
+    return bufaddr(tlg_account_keychain_wb);
 }
 
 @pre(c < 3) @span(return, 32) fn tlg_account_keychain_const(c: u64) -> u64 {

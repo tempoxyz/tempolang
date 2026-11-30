@@ -214,14 +214,10 @@ fn tlg_tip20_core_set_supply_cap(a: u64) -> u64 {
     return 0;
 }
 
-var tlg_tip20_core_w: u64;
+var tlg_tip20_core_wb: [u8; 1152];
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1152) fn tlg_tip20_core_ws() -> u64 {
-    if tlg_tip20_core_w == 0 {
-        tlg_tip20_core_w = arena_alloc(1152);
-        lr_zero(tlg_tip20_core_w);
-    }
-    return tlg_tip20_core_w;
+@total @span(return, 1152) fn tlg_tip20_core_ws() -> u64 {
+    return bufaddr(tlg_tip20_core_wb);
 }
 
 @pre(c < 1) @span(return, 32) fn tlg_tip20_core_const(c: u64) -> u64 {

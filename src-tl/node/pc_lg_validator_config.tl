@@ -396,16 +396,16 @@ fn tlg_validator_config_validators_of(a: u64) -> u64 {
     return 0;
 }
 
+var tlg_validator_config_wb: [u8; 1152];
 var tlg_validator_config_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1152) fn tlg_validator_config_ws() -> u64 {
+@once @span(return, 1152) fn tlg_validator_config_ws() -> u64 {
     if tlg_validator_config_w == 0 {
-        tlg_validator_config_w = arena_alloc(1152);
-        lr_zero(tlg_validator_config_w);
-        lr_set(tlg_validator_config_w + 544, 0, 0, 0, 0);
-        lr_set(tlg_validator_config_w + 576, 0, 0, 0, 0);
+        tlg_validator_config_w = 1;
+        lr_set(bufaddr(tlg_validator_config_wb) + 544, 0, 0, 0, 0);
+        lr_set(bufaddr(tlg_validator_config_wb) + 576, 0, 0, 0, 0);
     }
-    return tlg_validator_config_w;
+    return bufaddr(tlg_validator_config_wb);
 }
 
 @pre(c < 2) @span(return, 32) fn tlg_validator_config_const(c: u64) -> u64 {

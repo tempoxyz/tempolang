@@ -814,26 +814,26 @@ fn tlg_tip20_node_set_next_quote(a: u64) -> u64 {
     return 0;
 }
 
+var tlg_tip20_node_wb: [u8; 1312];
 var tlg_tip20_node_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1312) fn tlg_tip20_node_ws() -> u64 {
+@once @span(return, 1312) fn tlg_tip20_node_ws() -> u64 {
     if tlg_tip20_node_w == 0 {
-        tlg_tip20_node_w = arena_alloc(1312);
-        lr_zero(tlg_tip20_node_w);
-        lr_set(tlg_tip20_node_w + 544, 6, 0, 0, 0);
-        lr_set(tlg_tip20_node_w + 576, 3328444978536309869, 10620572548717070639, 1215021117587684855, 1413049016455721321);
-        lr_set(tlg_tip20_node_w + 608, 14933282635796681902, 8923063111234609945, 15969231133622087461, 2763840232775782895);
-        lr_set(tlg_tip20_node_w + 640, 12232323844604076322, 1444987589810266671, 11065195199624687899, 1247062750668773401);
-        lr_set(tlg_tip20_node_w + 672, 15895650379246083246, 12453631875733864332, 3791656369918906728, 8361211712830733259);
-        lr_set(tlg_tip20_node_w + 704, 3169880457034140199, 17434514591442237391, 16911304037935886440, 4176787765337967352);
-        lr_set(tlg_tip20_node_w + 736, 0, 0, 0, 0);
-        lr_set(tlg_tip20_node_w + 768, 18446744073709551615, 18446744073709551615, 0, 0);
-        lr_set(tlg_tip20_node_w + 800, 0, 0, 4294967296, 0);
-        lr_set(tlg_tip20_node_w + 832, 0, 0, 0, 4294967296);
-        lr_set(tlg_tip20_node_w + 864, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615);
-        lr_set(tlg_tip20_node_w + 896, 1000000000000000000, 0, 0, 0);
+        tlg_tip20_node_w = 1;
+        lr_set(bufaddr(tlg_tip20_node_wb) + 544, 6, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip20_node_wb) + 576, 3328444978536309869, 10620572548717070639, 1215021117587684855, 1413049016455721321);
+        lr_set(bufaddr(tlg_tip20_node_wb) + 608, 14933282635796681902, 8923063111234609945, 15969231133622087461, 2763840232775782895);
+        lr_set(bufaddr(tlg_tip20_node_wb) + 640, 12232323844604076322, 1444987589810266671, 11065195199624687899, 1247062750668773401);
+        lr_set(bufaddr(tlg_tip20_node_wb) + 672, 15895650379246083246, 12453631875733864332, 3791656369918906728, 8361211712830733259);
+        lr_set(bufaddr(tlg_tip20_node_wb) + 704, 3169880457034140199, 17434514591442237391, 16911304037935886440, 4176787765337967352);
+        lr_set(bufaddr(tlg_tip20_node_wb) + 736, 0, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip20_node_wb) + 768, 18446744073709551615, 18446744073709551615, 0, 0);
+        lr_set(bufaddr(tlg_tip20_node_wb) + 800, 0, 0, 4294967296, 0);
+        lr_set(bufaddr(tlg_tip20_node_wb) + 832, 0, 0, 0, 4294967296);
+        lr_set(bufaddr(tlg_tip20_node_wb) + 864, 18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615);
+        lr_set(bufaddr(tlg_tip20_node_wb) + 896, 1000000000000000000, 0, 0, 0);
     }
-    return tlg_tip20_node_w;
+    return bufaddr(tlg_tip20_node_wb);
 }
 
 @pre(c < 12) @span(return, 32) fn tlg_tip20_node_const(c: u64) -> u64 {

@@ -1123,24 +1123,24 @@ fn tlg_stablecoin_dex_node_withdraw(a: u64) -> u64 {
 // require that reverted.
 var tlg_stablecoin_dex_node_rv: [u8; 32];
 
+var tlg_stablecoin_dex_node_wb: [u8; 1216];
 var tlg_stablecoin_dex_node_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1216) fn tlg_stablecoin_dex_node_ws() -> u64 {
+@once @span(return, 1216) fn tlg_stablecoin_dex_node_ws() -> u64 {
     if tlg_stablecoin_dex_node_w == 0 {
-        tlg_stablecoin_dex_node_w = arena_alloc(1216);
-        lr_zero(tlg_stablecoin_dex_node_w);
-        lr_set(tlg_stablecoin_dex_node_w + 544, 18446744073709549616, 18446744073709551615, 18446744073709551615, 18446744073709551615);
-        lr_set(tlg_stablecoin_dex_node_w + 576, 2000, 0, 0, 0);
-        lr_set(tlg_stablecoin_dex_node_w + 608, 0, 0, 0, 0);
-        lr_set(tlg_stablecoin_dex_node_w + 640, 10, 0, 0, 0);
-        lr_set(tlg_stablecoin_dex_node_w + 672, 100000, 0, 0, 0);
-        lr_set(tlg_stablecoin_dex_node_w + 704, 100000000, 0, 0, 0);
-        lr_set(tlg_stablecoin_dex_node_w + 736, 98000, 0, 0, 0);
-        lr_set(tlg_stablecoin_dex_node_w + 768, 102000, 0, 0, 0);
-        lr_set(tlg_stablecoin_dex_node_w + 800, 18446744073709451616, 18446744073709551615, 18446744073709551615, 18446744073709551615);
-        lr_set(tlg_stablecoin_dex_node_w + 832, 18446744073709486080, 18446744073709551615, 18446744073709551615, 18446744073709551615);
+        tlg_stablecoin_dex_node_w = 1;
+        lr_set(bufaddr(tlg_stablecoin_dex_node_wb) + 544, 18446744073709549616, 18446744073709551615, 18446744073709551615, 18446744073709551615);
+        lr_set(bufaddr(tlg_stablecoin_dex_node_wb) + 576, 2000, 0, 0, 0);
+        lr_set(bufaddr(tlg_stablecoin_dex_node_wb) + 608, 0, 0, 0, 0);
+        lr_set(bufaddr(tlg_stablecoin_dex_node_wb) + 640, 10, 0, 0, 0);
+        lr_set(bufaddr(tlg_stablecoin_dex_node_wb) + 672, 100000, 0, 0, 0);
+        lr_set(bufaddr(tlg_stablecoin_dex_node_wb) + 704, 100000000, 0, 0, 0);
+        lr_set(bufaddr(tlg_stablecoin_dex_node_wb) + 736, 98000, 0, 0, 0);
+        lr_set(bufaddr(tlg_stablecoin_dex_node_wb) + 768, 102000, 0, 0, 0);
+        lr_set(bufaddr(tlg_stablecoin_dex_node_wb) + 800, 18446744073709451616, 18446744073709551615, 18446744073709551615, 18446744073709551615);
+        lr_set(bufaddr(tlg_stablecoin_dex_node_wb) + 832, 18446744073709486080, 18446744073709551615, 18446744073709551615, 18446744073709551615);
     }
-    return tlg_stablecoin_dex_node_w;
+    return bufaddr(tlg_stablecoin_dex_node_wb);
 }
 
 @pre(c < 10) @span(return, 32) fn tlg_stablecoin_dex_node_const(c: u64) -> u64 {
