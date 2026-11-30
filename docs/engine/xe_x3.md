@@ -111,7 +111,15 @@ Per proposal, on the leader, after selection:
    entries and ring slots take their trie keys in the write
    (bk_state_sstore_h); x3_ring_need's reads prefetch the same way, and
    x3_keys skips each ring slot key x3_ring_need already hashed (x3_rkp)
-   and each evicted hash's seen key (x3_okp). Each ring slot keeps two
+   and each evicted hash's seen key (x3_okp). Nor does the ring's next
+   round hash them again: a slot's key, a function of its position, is
+   kept once hashed (x3_rkt, 32 bytes a slot), and each slot keeps the
+   hash it was last seen to hold with that hash's seen key (x3_ekt, 64
+   bytes a slot: the record's XR_REPLAY and XR_SEEN when the kernel wrote
+   it, x3_ring_sync's when it caught up), so the transaction that evicts
+   the hash XE_RN transactions later takes the key when the hash compares
+   equal and hashes it otherwise (x3_ring_need, x3_ring_sync and x3_keys
+   all look there first). Each ring slot keeps two
    record handles (x3_hdl, 16 bytes a slot, kept across epochs): its own
    record and the seen record of the hash it holds, from x3_ring_need's
    reads (xe_nst.tl xn_rdh) and emit's writes; emit's writes of the ring
