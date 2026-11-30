@@ -144,11 +144,21 @@
     return mmap(n);
 }
 
+// Shared anonymous mappings of at least ND_HUGE bytes ask for transparent
+// huge pages (madvise MADV_HUGEPAGE): the rings, staging and logs the
+// forked workers share are written and read at random across many MiB, and
+// 4 KiB pages cost a TLB miss per touch. The kernel gives shared anonymous
+// memory huge pages only when /sys/kernel/mm/transparent_hugepage/
+// shmem_enabled is advise (scripts/bench-box/setup.sh sets it) or always;
+// at its default (never) the hint changes nothing.
+const ND_HUGE = 2097152;
+
 // A shared anonymous mapping, made before a fork so the children share it
 // (node/rpc_memo.tl's partitions).
-@trusted("mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; halts when the mapping fails, else maps at least n bytes") @span(return, n) fn nd_mmap_shared(n: u64) -> u64 {
+@trusted("mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; halts when the mapping fails, else maps at least n bytes; then madvise(2) MADV_HUGEPAGE of a mapping of 2 MiB or more (ND_HUGE), a hint that changes no contents") @span(return, n) fn nd_mmap_shared(n: u64) -> u64 {
     let m = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
     if m > 18446744073709547520 { rt_fatal(97); return 0; }
+    if n >= ND_HUGE { syscall6(28, m, n, 14, 0, 0, 0); }
     return m;
 }
 
@@ -283,11 +293,10 @@ var nd_pp: [u8; 64];          // 1 once val_glue.tl printed the entry
 
 // Process control for the forked workers (node/vpx.tl, node/spv.tl,
 // node/fpx.tl, exec/par_ahead.tl, node/val_glue.tl): one copy each.
-@trusted("mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; 0 when the mapping fails") @span(return, n) fn nd_shm(n: u64) -> u64 {
+@trusted("mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; 0 when the mapping fails; then madvise(2) MADV_HUGEPAGE of a mapping of 2 MiB or more, a hint that changes no contents") @span(return, n) fn nd_shm(n: u64) -> u64 {
     let m = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-    if m > 18446744073709547520 {
-        return 0;
-    }
+    if m > 18446744073709547520 { return 0; }
+    if n >= ND_HUGE { syscall6(28, m, n, 14, 0, 0, 0); }
     return m;
 }
 @total fn nd_fork() -> u64 { return syscall6(57, 0, 0, 0, 0, 0, 0); }

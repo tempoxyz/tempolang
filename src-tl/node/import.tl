@@ -4453,7 +4453,7 @@ fn imp_px_init() -> u64 {
         return 0;
     }
     // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, read and write
-    imp_px_mem = nd_mmap_shared(PX_MEMSZ);
+    imp_px_mem = nd_mmap_shared(PX_MEMSZ);   // huge pages: node/hex.tl ND_HUGE
     nd_pool_note(imp_px_mem, PX_MEMSZ, ND_P_IMP_PX_MEM);
     imp_px_w = w;
     // private: zero in the committer, so each worker forks a clear table
