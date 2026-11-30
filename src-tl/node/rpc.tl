@@ -1344,6 +1344,7 @@ var rpc_fa_n: u64;
 var rpc_ft: u64;             // 4 x 16 x 32
 var rpc_ft_n: [u64; 4];      // 0: any
 var rpc_ft_k: u64;           // topic positions given
+var rpc_f_ok: u64;           // 1 once rpc_filter has read a filter (rpc_fa / rpc_ft are mapped at startup)
 
 // Element i of the last rq_elems over a[0..n]: its first m bytes (they
 // lie in a; halts otherwise).
@@ -1446,6 +1447,7 @@ var rpc_ft_k: u64;           // topic positions given
     return 0;
 }
 
+// rpc_fa and rpc_ft, at startup (node/val_glue.tl nd_warm) or on first use.
 @once @total fn rpc_fbuf() -> u64 {
     if rpc_fa == 0 {
         rpc_fa = nd_alloc(RPC_FAB);
@@ -1460,6 +1462,7 @@ var rpc_tp_o: [u64; 4];      // topic position j: its offset in the topics value
 var rpc_tp_n: [u64; 4];
 @total @span(o, n) fn rpc_filter(o: u64, n: u64) -> u64 {
     rpc_fbuf();
+    rpc_f_ok = 1;
     rpc_fa_n = 0;
     rpc_ft_k = 0;
     if rpc_fa == 0 {

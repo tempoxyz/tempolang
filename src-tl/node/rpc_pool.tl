@@ -79,8 +79,7 @@ var pl_new: [u64; PL_N];           // turned pending, not announced yet
 var pl_sub: [u64; PL_N];
 var pl_vb: [u64; PL_N];
 var pl_raw: u64;                   // PL_N x PL_SMALL
-var pl_big: [u64; PL_N];           // a longer transaction's own buffer
-var pl_bcap: [u64; PL_N];          // and its capacity
+var pl_bigm: u64;                  // PL_N x PL_MAXIN: a longer transaction's bytes, at its slot's PL_MAXIN
 var pl_hash: u64;                  // PL_N x 32
 var pl_from: u64;                  // PL_N x 32 (20 used)
 var pl_nk: u64;                    // PL_N x 32: the nonce key (zero for the account nonce)
@@ -248,7 +247,7 @@ fn pl_init() -> u64 {
     if pl_gpct > 100 {
         pl_gpct = 100;
     }
-    pl_raw = nd_mmap(PL_N * PL_SMALL); nd_pool_note(pl_raw, PL_N * PL_SMALL, ND_P_PL_RAW);
+    pl_maps();
     pl_ix_init();
     let f = 0;
     while f < sn && f < PL_N fuel PL_N {
@@ -257,22 +256,40 @@ fn pl_init() -> u64 {
     }
     pl_nfr = sn;
     pl_hw = 0;
-    pl_hash = nd_mmap(PL_N32);
-    pl_from = nd_mmap(PL_N32);
-    pl_nk = nd_mmap(PL_N32);
-    pl_buf = nd_mmap(PL_BUFCAP);
-    pl_txb = nd_mmap(PL_TXBN);
-    pl_w = nd_alloc(512);
-    pl_env = nd_alloc(BE_SIZE);
-    pl_xenv = nd_alloc(BE_SIZE);
-    pl_msg = nd_alloc(4096);
-    plf_nk = nd_alloc(32);
     // the store and the caps in effect, one line (lib/layout.tl)
     ly_pool_report_to(2, pl_n, pl_cap_p, rp, pl_cap_q, rq, mbp, mbq);
     return 0;
 }
 
-// The pool's buffers as spans (pl_init maps each once; 0 before it halts).
+// The pool's buffers, mapped at startup (pl_static_init, from node/val_glue.tl
+// nd_warm) or at the first pl_init in a build that does not call it: private
+// MAP_NORESERVE mappings left untouched until an entry uses them, and five
+// arena blocks, so only when the range is mapped changes. A process forked
+// later inherits them untouched, which reads as the zeroed buffers pl_init
+// made in it before; pl_init keeps the sizing and the index key, per
+// process. A longer transaction's bytes lie at its slot's PL_MAXIN bytes of
+// pl_bigm (pl_validate refuses more), on 4 KiB pages, so a slot touches the
+// pages its bytes cover, as an arena block of its own did.
+fn pl_maps() -> u64 {
+    if pl_raw == 0 {
+        pl_raw = nd_mmap(PL_N * PL_SMALL); nd_pool_note(pl_raw, PL_N * PL_SMALL, ND_P_PL_RAW);
+        pl_hash = nd_mmap(PL_N32);
+        pl_from = nd_mmap(PL_N32);
+        pl_nk = nd_mmap(PL_N32);
+        pl_buf = nd_mmap(PL_BUFCAP);
+        pl_txb = nd_mmap(PL_TXBN);
+        pl_bigm = nd_mmap_4k(PL_BIGB);
+        pl_w = nd_alloc(512);
+        pl_env = nd_alloc(BE_SIZE);
+        pl_xenv = nd_alloc(BE_SIZE);
+        pl_msg = nd_alloc(4096);
+        plf_nk = nd_alloc(32);
+    }
+    return 0;
+}
+const PL_BIGB = 68719476736;       // PL_N x PL_MAXIN
+
+// The pool's buffers as spans (pl_maps maps each once; 0 before it halts).
 @halts("unreviewed") @span(return, 512) fn pl_wp() -> u64 {
     if pl_w == 0 { exit(99); }
     return pl_w;
@@ -1367,12 +1384,20 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
     return pl_a64[s];
 }
 
-// The index tables and their key, drawn once at pl_init.
+// The index tables' key, drawn once at pl_init (per process), and the
+// tables, mapped at startup (pl_static_init) or here.
 @keyed(pl_hk) @total fn pl_ix_init() -> u64 {
     pl_hk = nd_random64();
-    pl_hx = nd_mmap(PL_HB);
-    pl_sx = nd_mmap(PL_HB);
-    pl_ax = nd_mmap(PL_HB);
+    pl_ix_map();
+    return 0;
+}
+
+@keyed(pl_hk) @total fn pl_ix_map() -> u64 {
+    if pl_hx == 0 {
+        pl_hx = nd_mmap(PL_HB);
+        pl_sx = nd_mmap(PL_HB);
+        pl_ax = nd_mmap(PL_HB);
+    }
     return 0;
 }
 
@@ -1583,38 +1608,31 @@ unitless pl_has_nonce "a 0/1 answer (the pool holds this nonce), not a nonce";
     return s;
 }
 
-// Entry i's raw bytes: in its PL_SMALL slot, or a buffer of its own when
+// Entry i's raw bytes: in its PL_SMALL slot, or its slot of pl_bigm when
 // longer.
 fn pl_rawp(i: u64) -> u64 {
     if i >= PL_N {
         exit(99);                  // never: slots are below PL_N
     }
     if pl_len[i] > PL_SMALL {
-        return pl_big[i];
+        return wadd(pl_bigm, wmul(i, PL_MAXIN));
     }
     return wadd(pl_raw, wmul(i, PL_SMALL));
 }
 // The same n = pl_len[i] bytes as a span, for the block builder's copy.
-@trusted("entry i's raw bytes: pl_big[i] maps pl_bcap[i] >= pl_len[i] bytes (pl_put allocates it when longer than PL_SMALL), else its PL_SMALL-byte slot of pl_raw (PL_N * PL_SMALL bytes); n == pl_len[i] and i < PL_N are checked here") @span(return, n) fn pl_rawn(i: u64, n: u64) -> u64 {
+@trusted("entry i's raw bytes: its PL_MAXIN-byte slot of pl_bigm (PL_N * PL_MAXIN bytes; pl_put refuses a longer one) when longer than PL_SMALL, else its PL_SMALL-byte slot of pl_raw (PL_N * PL_SMALL bytes); both mapped together with pl_raw (pl_maps); n == pl_len[i] and i < PL_N are checked here") @span(return, n) fn pl_rawn(i: u64, n: u64) -> u64 {
     if i >= PL_N || n != pl_len[i] || pl_raw == 0 {
         exit(99);
     }
     return pl_rawp(i);
 }
 
-@unspecced("pl_nonce[i] takes the decoded plf_nonce: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @mem_grow("pl_big[i] regrows to n + 64 bytes in the arena, which keeps every outgrown buffer: less than doubling (215), left for the block-path allocation work") @ensures(pl_count == old(pl_count) + 1 && pl_seqn == old(pl_seqn) + 1 && pl_nput == old(pl_nput) + 1) fn pl_put(i: u64, n: u64, h32: u64) -> u64 {
-    if i >= PL_N || pl_count >= PL_N || n > PL_BUFCAP {
-        exit(99);                  // never: slots are below PL_N, pl_count counts the used ones, n bytes came in pl_buf
+@unspecced("pl_nonce[i] takes the decoded plf_nonce: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @ensures(pl_count == old(pl_count) + 1 && pl_seqn == old(pl_seqn) + 1 && pl_nput == old(pl_nput) + 1) fn pl_put(i: u64, n: u64, h32: u64) -> u64 {
+    if i >= PL_N || pl_count >= PL_N || n > PL_MAXIN || pl_bigm == 0 {
+        exit(99);                  // never: slots are below PL_N, pl_count counts the used ones, pl_validate refused more than PL_MAXIN bytes, pl_init mapped pl_bigm
     }
     if pl_seqn == 18446744073709551615 || pl_nput == 18446744073709551615 {
         exit(99);                  // never: one put a nanosecond would take 584 years
-    }
-    if n > PL_SMALL {
-        if pl_big[i] == 0 || pl_bcap[i] < n {
-            let c = n + 64;
-            pl_big[i] = nd_alloc(c);
-            pl_bcap[i] = c;
-        }
     }
     pl_count = pl_count + 1;
     pl_used[i] = 1;
@@ -2634,6 +2652,14 @@ var pl_pfh: [u8; 32];
 var pl_n_pf: u64;                  // transactions posted
 
 
+// pl_pfb, mapped at startup (pl_static_init) or on first use.
+fn pl_pfb_map() -> u64 {
+    if pl_pfb == 0 {
+        pl_pfb = nd_mmap(PL_BUFCAP);
+    }
+    return 0;
+}
+
 @halts("unreviewed") @span(return, PL_BUFCAP) fn pl_pfbp() -> u64 {
     if pl_pfb == 0 { exit(99); }
     return pl_pfb;
@@ -2652,9 +2678,7 @@ var pl_n_pf: u64;                  // transactions posted
     if pl_nfr == 0 {
         return 0;                    // full: refused before recovery
     }
-    if pl_pfb == 0 {
-        pl_pfb = nd_mmap(PL_BUFCAP);
-    }
+    pl_pfb_map();
     let pf = pl_pfbp();
     pl_rec_batch();
     // count first: a short batch is not worth the workers' round trip
@@ -3607,6 +3631,17 @@ fn m_txpool_from() -> u64 {
     return rfr_reply();
 }
 
+
+// The pool's mappings at startup, before the node's first fork
+// (node/val_glue.tl nd_warm): pl_maps, the index tables and the prefetch
+// buffer, each untouched until used. pl_init still runs on first use, in
+// the process that uses the pool.
+@init fn pl_static_init() -> u64 {
+    pl_maps();
+    pl_ix_map();
+    pl_pfb_map();
+    return 0;
+}
 
 unitless pl_hash "the address of a table of PL_N 32-byte transaction hashes, not one hash";
 unitless pl_envw.off "a byte offset into the env, kept u64: this small accessor is inlined at callers passing const offsets, and tl0c binds a const argument only to a parameter spelled u64 (a unit here changes the ELF)";

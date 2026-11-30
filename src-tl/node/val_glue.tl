@@ -1565,6 +1565,9 @@ world node_host {
     pl_exec_bufs();
     pl_envsave_buf();
     pl_tmp_buf();
+    rpc_fbuf();
+    pl_static_init();
+    rjm_map();
     ra_bufs();
     rg_cache_buf();
     rq_buf_map();

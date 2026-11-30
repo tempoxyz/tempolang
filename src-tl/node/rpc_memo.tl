@@ -77,13 +77,26 @@ var rjm_b3: [u8; 32] = "trace_replayBlockTransactions";
 
 // The shared partitions, once, in the follower before any fork.
 fn rjm_init() -> u64 {
-    if rjm_mem != 0 || rjm_on == 0 {
+    if rjm_on == 0 {
         return 0;
     }
-    rjm_mem = nd_mmap_shared(RJM_MEM);
-    nd_pool_note(rjm_mem, RJM_MEM, ND_P_RJM_MEM);
-    rjm_scr = nd_mmap(RJM_MAXV);
-    rjm_kb = nd_mmap(RJM_KCAP);
+    rjm_map();
+    return 0;
+}
+
+// The mappings when the follower asked for the cache (rjm_on), else
+// nothing: only drivers/node_follow.tl sets rjm_on, so in a validator this
+// maps nothing, and node/val_glue.tl nd_warm calls it at startup so its
+// block path only tests the guard.
+fn rjm_map() -> u64 {
+    if rjm_scr == 0 {
+        if rjm_on == 1 {
+            rjm_scr = nd_mmap(RJM_MAXV);
+            rjm_kb = nd_mmap(RJM_KCAP);
+            rjm_mem = nd_mmap_shared(RJM_MEM);
+            nd_pool_note(rjm_mem, RJM_MEM, ND_P_RJM_MEM);
+        }
+    }
     return 0;
 }
 
