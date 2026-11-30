@@ -1,8 +1,7 @@
 # Per-case weights for tests/bugrev/run.sh's SHARD=i/n split: NAME seconds,
 # each case's wall time on a GitHub ubuntu-latest runner (4 cores, four
 # cases at once), from the light gate's "time bugrev/NAME Ns" lines. A case
-# not listed weighs run.sh's WDEF. d3h_owner_wipe's is its run measured
-# alone (its PART=b DESTROYS_ONLY=1 test).
+# not listed weighs run.sh's WDEF.
 stale_read_677 191
 policy_pad_672 181
 d3x_r3_zombie 133
@@ -202,4 +201,4 @@ fetch_retry_exit_669 1
 dw_live_unchecked 1
 dw_eth_unlive 1
 drv_fuel_nounit 1
-d3h_owner_wipe 600
+d3h_owner_wipe 400

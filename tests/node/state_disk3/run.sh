@@ -61,8 +61,8 @@
 # only these.
 # PART=a, b or c: only that third of the rest (no section above; the wrap
 # script runs in c); the three and every section above run what one run
-# without them does. DESTROYS_ONLY=1 with PART=b: only part b's nonce runs
-# with destroys (bugrev/d3h_owner_wipe's).
+# without them does. DESTROYS_ONLY=SEEDS with PART=b: only part b's nonce
+# runs with destroys, at those seeds (else 2 4; bugrev/d3h_owner_wipe's).
 # Usage: bash tests/node/state_disk3/run.sh [seeds (default 4)] [steps (default 400)]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -899,7 +899,7 @@ fi
 if part b; then
 # and with destroys of the precompile among the workload's (no chain makes
 # one): a committed one drops the tables (off 12), alike before and after
-for s in 2 4; do
+for s in ${DESTROYS_ONLY:-2 4}; do
   cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
   rf=0; rh=0
   "$W/sf" "$NS" "$s" 0 16 "$W/d2.bin" 1 2 400 < "$W/g.lines" > "$W/f.out" || rf=$?
