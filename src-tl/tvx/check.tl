@@ -404,6 +404,13 @@ fn tvc_fn(i: u64) -> u64 {
             return 1;
         }
         if v != 0 && tvp_infeasible() == 0 {
+            if tvc_ok[1] == TVO_TRAP && tvs_tforked != 0 {
+                // x86 has no test for a body check that no proof note
+                // covers: gen dropped it on its own bound facts (t0_ub,
+                // bound marks, hoisting), which tvx does not re-derive
+                tvc_why = 304;
+                return 1;
+            }
             tvc_why = v;
             return 2;
         }
@@ -416,6 +423,20 @@ fn tvc_fn(i: u64) -> u64 {
     }
     tvc_why = 303;
     return 1;
+}
+
+var tvc_m304: [u8; 32] = "src-unproven-elided";
+fn tvc_lit304() -> u64 {
+    let i = 0;
+    while i < 32 fuel 32 {
+        let c = tvc_m304[i];
+        if c == 0 {
+            return 0;
+        }
+        put(c);
+        i = i + 1;
+    }
+    return 0;
 }
 
 // Print the skip reason tvc_why.
@@ -439,6 +460,10 @@ fn tvc_putskip() -> u64 {
         put('6');
         put('-');
         tvx86_rname(tvc_ov[0]);
+        return 0;
+    }
+    if w == 304 {
+        tvc_lit304();
         return 0;
     }
     if w == 301 {

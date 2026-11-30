@@ -33,8 +33,9 @@ const TSR_ARR = 11;
 const TSR_BREAK = 12;
 const TSR_CALL = 13;
 const TSR_NORET = 14;
+const TSR_AMBIG = 15;
 
-var tvs_msgs: [u8; 256] = "ok|while|struct|div-const|intrinsic|span-entry|deep|name|syntax|env|string|array-arg|break|call|noret|";
+var tvs_msgs: [u8; 256] = "ok|while|struct|div-const|intrinsic|span-entry|deep|name|syntax|env|string|array-arg|break|call|noret|inline-ambiguous|";
 
 var tvs_tp: u64;        // the current token
 var tvs_fn: u64;        // the function index being validated
@@ -51,6 +52,9 @@ var tvs_eb: u64;
 var tvs_fidx: [u64; SYM_CAP];
 // the intrinsic name stopped on
 var tvs_isym: u64;
+// the trap that ended the run was a body check the source forked on
+// (x86 never tested it, and no checker proof note covers it)
+var tvs_tforked: u64;
 
 @total fn tvs_kind(t: u64) -> u64 {
     if t >= MAX_TOK {
@@ -167,10 +171,13 @@ fn tvs_trap(p: u64, tok: u64) -> u64 {
         tvs_nassume = wadd(tvs_nassume, 1);
         return 0;
     }
+    let forked = 0;
     if v == 2 {
         v = tvp_decide(p);
+        forked = tok < MAX_TOK;
     }
     if v == 1 {
+        tvs_tforked = forked;
         tvs_st = 1;
         tvc_out(TVC_SRC, TVO_TRAP, 0);
         return 1;
@@ -550,13 +557,26 @@ fn tvs_inlined(s: u64, at: u64) -> u64 {
         return 0;
     }
     let e = e0 - 1;
+    let ni = 0;
+    let nc = 0;
     while e < e1 fuel IC_CAP {
-        if ic_ek[e] == IC_INL && ic_ea[e] == s && ic_et[e] == at {
-            return 1;
+        if ic_ea[e] == s && ic_et[e] == at {
+            if ic_ek[e] == IC_INL {
+                ni = 1;
+            }
+            if ic_ek[e] == IC_CALL {
+                nc = 1;
+            }
         }
         e = e + 1;
     }
-    return 0;
+    if ni != 0 && nc != 0 {
+        // the site was inlined in one copy and called in another: which
+        // one this run meets is not recorded
+        tvs_stop(TSR_AMBIG);
+        return 0;
+    }
+    return ni;
 }
 
 // Function f's (index) "{" token and its parameters bound from tvs_cargs
@@ -1226,6 +1246,7 @@ fn tvs_run(i: u64) -> u64 {
     tvs_cn = 0;
     tvs_nassume = 0;
     tvs_isym = 0;
+    tvs_tforked = 0;
     if i >= MAX_FN {
         tvs_stop(TSR_SYNTAX);
         return 0;

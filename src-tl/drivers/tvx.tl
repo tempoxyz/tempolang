@@ -17,6 +17,8 @@ var tvx_pre: [u8; 16] = "src-tl/";
 var tvx_env_p: [u8; 24] = "/proc/self/environ\0";
 var tvx_env: [u8; 65536];
 var tvx_mut: u64;
+var tvx_mut_set: u64;
+var tvx_mut_fn: u64;
 var tvx_verbose: u64;
 
 @trusted("copies argv k into tvx_arg[0..511]")
@@ -179,6 +181,7 @@ fn tvx_read_env() -> u64 {
                 w = w + 1;
             }
             tvx_mut = v;
+            tvx_mut_set = 1;
             return 0;
         }
         i = i + 1;
@@ -206,8 +209,9 @@ fn tvx_mutate(k: u64) -> u64 {
         let at = asm_fix_at[f];
         if at >= 2 && at < ASM_CAP && asm_code[at - 2] == 0x0f && (asm_code[at - 1] & 0xf0) == 0x80 {
             c = wadd(c, 1);
-            if c == k {
+            if c == k && at < ASM_CAP - 4 {
                 asm_code[at - 1] = asm_code[at - 1] ^ 1;
+                let rel = asm_code[at] | asm_code[at + 1] | asm_code[at + 2] | asm_code[at + 3];
                 tvx_pfx();
                 put('m');
                 put('u');
@@ -224,10 +228,14 @@ fn tvx_mutate(k: u64) -> u64 {
                 put('n');
                 put(' ');
                 let g = tvx_fn_at(at - 2);
+                tvx_mut_fn = g;
                 if g != 0 {
                     tvx_put_fn(g - 1);
                 } else {
                     put('?');
+                }
+                if rel == 0 {
+                    tvx_lit(13);
                 }
                 put(10);
                 return 1;
@@ -235,14 +243,16 @@ fn tvx_mutate(k: u64) -> u64 {
         }
         f = f + 1;
     }
+    tvx_njcc = c;
     return 0;
 }
 
-var tvx_lits: [u8; 256] = " flips the jcc at offset | ok (| paths| assumed| FAIL | on path | skip |/| functions validated (| strict, | with checker facts assumed; | skipped, | failed; |";
+var tvx_njcc: u64;
+var tvx_lits: [u8; 320] = " flips the jcc at offset | ok (| paths| assumed| FAIL | on path | skip |/| functions validated (| strict, | with checker facts assumed; | skipped, | failed; | (equivalent: target is the fall-through)|jcc sites |";
 fn tvx_lit(k: u64) -> u64 {
     let n = 0;
     let i = 0;
-    while i < 256 fuel 256 {
+    while i < 320 fuel 320 {
         let c = tvx_lits[i];
         if c == 0 {
             return 0;
@@ -359,8 +369,19 @@ fn main() -> u64 {
             tvc_trap_pos = v - 1;
         }
     }
-    if tvx_mut != 0 {
-        tvx_mutate(tvx_mut);
+    if tvx_mut_set != 0 {
+        if tvx_mutate(tvx_mut) == 0 {
+            if tvx_mut == 0 {
+                tvx_pfx();
+                tvx_lit(14);
+                put_num(tvx_njcc);
+                put(10);
+                flush();
+                return 0;
+            }
+            flush();
+            exit(2);
+        }
     }
     tvs_init();
     let nv = 0;
@@ -371,62 +392,65 @@ fn main() -> u64 {
     let np = 0;
     let i = 0;
     while i < n_fl && i < MAX_FN fuel MAX_FN {
-        let r = tvc_fn(i);
-        tvx_pfx();
-        tvx_put_fn(i);
-        if r == 0 {
-            nv = wadd(nv, 1);
-            np = wadd(np, tvc_paths);
-            tvx_lit(1);
-            put_num(tvc_paths);
-            tvx_lit(2);
-            if tvc_assumed != 0 {
-                na = wadd(na, 1);
-                put(',');
-                put(' ');
-                put_num(tvc_assumed);
-                tvx_lit(3);
+        let doit = tvx_mut_set == 0 || wadd(i, 1) == tvx_mut_fn;
+        if doit {
+            let r = tvc_fn(i);
+            tvx_pfx();
+            tvx_put_fn(i);
+            if r == 0 {
+                nv = wadd(nv, 1);
+                np = wadd(np, tvc_paths);
+                tvx_lit(1);
+                put_num(tvc_paths);
+                tvx_lit(2);
+                if tvc_assumed != 0 {
+                    na = wadd(na, 1);
+                    put(',');
+                    put(' ');
+                    put_num(tvc_assumed);
+                    tvx_lit(3);
+                } else {
+                    ns = wadd(ns, 1);
+                }
+                put(')');
+            } else if r == 1 {
+                nk = wadd(nk, 1);
+                tvx_lit(6);
+                tvc_putskip();
             } else {
-                ns = wadd(ns, 1);
+                nf = wadd(nf, 1);
+                tvx_lit(4);
+                if tvc_why == TVF_X86 {
+                    put('x');
+                    put('8');
+                    put('6');
+                    put('-');
+                    tvx86_rname(tvc_ov[0]);
+                } else {
+                    tvc_putmsg(tvc_why);
+                }
+                if tvc_why == TVF_OUT {
+                    put(' ');
+                    put('x');
+                    put('8');
+                    put('6');
+                    put('=');
+                    put_num(tvc_ok[0]);
+                    put(' ');
+                    put('s');
+                    put('r');
+                    put('c');
+                    put('=');
+                    put_num(tvc_ok[1]);
+                }
+                tvx_lit(5);
+                tvp_put_path();
+                if tvx_verbose {
+                    tvx_dump();
+                }
             }
-            put(')');
-        } else if r == 1 {
-            nk = wadd(nk, 1);
-            tvx_lit(6);
-            tvc_putskip();
-        } else {
-            nf = wadd(nf, 1);
-            tvx_lit(4);
-            if tvc_why == TVF_X86 {
-                put('x');
-                put('8');
-                put('6');
-                put('-');
-                tvx86_rname(tvc_ov[0]);
-            } else {
-                tvc_putmsg(tvc_why);
-            }
-            if tvc_why == TVF_OUT {
-                put(' ');
-                put('x');
-                put('8');
-                put('6');
-                put('=');
-                put_num(tvc_ok[0]);
-                put(' ');
-                put('s');
-                put('r');
-                put('c');
-                put('=');
-                put_num(tvc_ok[1]);
-            }
-            tvx_lit(5);
-            tvp_put_path();
-            if tvx_verbose {
-                tvx_dump();
-            }
+            put(10);
         }
-        put(10);
         i = i + 1;
     }
     tvx_pfx();
