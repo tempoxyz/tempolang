@@ -130,6 +130,11 @@ var d3s_evcan: u64;
 var d3s_evgen: u64;                // the generation + 1 of the last eviction
 var d3s_n_evict: u64;              // evictions asked
 var d3s_k_evk: [u8; 16] = "TL_D3_R3_EVICT=";
+// TL_D3_R3_EVD=D: the eviction also makes stubs of cold clean subtrees at
+// nibble depth D or more inside the tries it keeps (store/r3.tl
+// r3_evict_sub); default 5, 0: whole tries only
+var d3s_evd: u64;
+var d3s_k_evd: [u8; 16] = "TL_D3_R3_EVD=";
 var d3s_k_eva: [u8; 16] = "TL_D3_R3_EVALL=";
 var d3s_m_ev0: [u8; 32] = "state_disk3: r3 evictions ";
 // TL_D3_R3_PROF=N (measurement): every N closes the workers print a
@@ -140,6 +145,8 @@ var d3s_k_prof: [u8; 16] = "TL_D3_R3_PROF=";
 var d3s_m_ev1: [u8; 8] = " tries ";
 var d3s_m_ev2: [u8; 16] = " refused ";
 var d3s_m_ev3: [u8; 24] = "state_disk3: r3 evict ";
+var d3s_m_ev4: [u8; 16] = " subtrees ";
+var d3s_m_ev5: [u8; 16] = " freed MiB ";
 var d3s_xu: u64;                   // tests: the budget in live units instead (0: TL_D3_R3_MIB's)
 var d3s_n_xrest: u64;              // restarts forked by the stager
 var d3s_n_xdefer: u64;             // idles past the budget whose restart waited (xe's seam: node/state_disk3_xe.tl d3e_xrs)
@@ -424,6 +431,7 @@ fn d3s_start() -> u64 {
     d3s_evk = d3s_env(bufaddr(d3s_k_evk), 15, n, 0);
     d3sf_on = d3s_env(bufaddr(d3sf_k), 8, n, 0);
     d3s_evall = d3s_env(bufaddr(d3s_k_eva), 15, n, 0);
+    d3s_evd = d3s_env(bufaddr(d3s_k_evd), 13, n, 5);
     d3s_prof = d3s_env(bufaddr(d3s_k_prof), 14, n, 0);
     // the test builds' canary (tests/d3_canary.tl d3t_r3_evcan)
     d3s_evcan = d3t_r3_evcan();
@@ -1717,7 +1725,7 @@ fn d3s_evict() -> u64 {
     if e >= d3s_bn {
         return 0;
     }
-    r3_evict(r3_prod(D3sProd.Evict), e, d3s_bn, d3s_evk, wsub(d3x_ggen, 1));
+    r3_evict(r3_prod(D3sProd.Evict), e, d3s_bn, d3s_evk, wsub(d3x_ggen, 1), d3s_evd);
     d3s_evgen = d3x_ggen;
     d3s_n_evict = wadd(d3s_n_evict, 1);
     // one line an eviction (at most one a generation): its number, the
@@ -1732,6 +1740,10 @@ fn d3s_evict() -> u64 {
     put_num(d3s_evstat(1));
     put(32);
     put_num(d3s_evstat(2));
+    put(32);
+    put_num(d3s_evstat(3));
+    put(32);
+    put_num(d3s_evstat(4) / 8192);
     put(10);
     flush();
     return 0;
@@ -1754,7 +1766,8 @@ fn d3s_near() -> u64 {
     return 0;
 }
 
-// Evictions asked, tries the workers freed, and evictions a worker refused.
+// Evictions asked, tries the workers freed, evictions a worker refused,
+// subtrees made stubs and the units they freed (store/r3.tl r3_wstat 24..27).
 fn d3s_evstat(i: u64) -> u64 {
     if i == 0 {
         return d3s_n_evict;
@@ -2185,6 +2198,10 @@ fn d3s_report() -> u64 {
         put_num(d3s_evstat(1));
         d3_say(bufaddr(d3s_m_ev2), 16);
         put_num(d3s_evstat(2));
+        d3_say(bufaddr(d3s_m_ev4), 16);
+        put_num(d3s_evstat(3));
+        d3_say(bufaddr(d3s_m_ev5), 16);
+        put_num(d3s_evstat(4) / 8192);
         put(10);
         flush();
     }
