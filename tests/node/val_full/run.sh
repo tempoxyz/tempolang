@@ -28,7 +28,11 @@
 #     verifies the held parent first: propose_held_match=50); every
 #     eighth is certified while only held (node_certify verifies it, as a
 #     validator restarted after its journaled notarize vote must:
-#     certify_held=25 of 25, 48 of 48 in the t15 run).
+#     certify_held=25 of 25, 48 of 48 in the t15 run). Every eighth
+#     verified block is certified with its timestamp an hour past the
+#     local clock, which must give 2 (not yet), then 1 at its own (the
+#     reference votes only once its clock reaches a block's timestamp):
+#     "clock 25 25 25", 48 of 48 in the t15 run.
 #     Then the same driver over tests/node/devnet's t15 run (380 blocks,
 #     290 with transactions): node_propose builds every block from its
 #     transactions in the mempool, fed with a signature mutant, a
@@ -200,7 +204,9 @@ grep -v '^R' "$OUT/in.txt" | head -3 > "$OUT/nogen.txt"
 run "$OUT/nogen.txt"
 if grep -q 'sx_validator: fail 60' "$OUT/e"; then echo "canary no genesis: caught"; else echo "canary no genesis: NOT caught"; fail=1; fi
 STATE_FILES=full TL0C=${TL0C:-$TLC} sh scripts/node-witness/build-voter.sh tests/crypto/tlc.sh "$OUT/voter" > /dev/null
-"$OUT/voter" < "$OUT/in.txt" | grep '^voter ' | tee "$OUT/v"
+"$OUT/voter" < "$OUT/in.txt" > "$OUT/vall" || :
+grep '^voter ' "$OUT/vall" | tee "$OUT/v"
+grep -q '^clock 25 25 25$' "$OUT/vall" || { echo "certify ahead of the clock: FAIL ($(grep '^clock ' "$OUT/vall"))"; fail=1; }
 grep -q ' valid=200 invalid=150 pending=200 final=200 finfail=0 .* propose_match=150 propose_held=50 propose_held_match=50 .* certify_held_tried=25 certify_held=25 nonce_stale=0 nonce_gap=0 ' "$OUT/v" || { echo "voter: FAIL"; fail=1; }
 awk -v f=$D/lowfee.txt '$1 == "B" && $2 == 20 { while ((getline l < f) > 0) print l } { print }' "$OUT/in.txt" | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
 grep -q ' propose_match=150 .* mp_in=1 .* mp_strike=0 .* build_skip=0 .* build_basefee=1' "$OUT/v" || { echo "base fee hold: FAIL"; fail=1; }
@@ -208,7 +214,9 @@ awk -v f=$D/gaslim.txt '$1 == "B" && $2 == 20 { while ((getline l < f) > 0) prin
 grep -q ' finfail=0 .* txs_built=8160 .* mp_in=60 .* mp_strike=0 .* build_skip=0 build_cut=0 .* propose_ok=150 ' "$OUT/v" || { echo "gas limit selection: FAIL"; fail=1; }
 awk -v f=$D/strike.txt -v g=$D/strike_again.txt '$1 == "B" && $2 == 20 { while ((getline l < f) > 0) print l } $1 == "B" && $2 == 40 { while ((getline l < g) > 0) print l } { print }' "$OUT/in.txt" | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
 grep -q ' finfail=0 .* txs_built=484 .* mp_in=5 .* mp_strike=1 .* nonce_gap=3 build_skip=12 build_cut=0 .* propose_ok=150 ' "$OUT/v" || { echo "later nonces after a strike: FAIL"; fail=1; }
-gzip -dc tests/node/devnet/t15.txt.gz | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
+gzip -dc tests/node/devnet/t15.txt.gz | "$OUT/voter" > "$OUT/vall" || :
+grep '^voter ' "$OUT/vall" | tee "$OUT/v"
+grep -q '^clock 48 48 48$' "$OUT/vall" || { echo "certify ahead of the clock, t15: FAIL ($(grep '^clock ' "$OUT/vall"))"; fail=1; }
 grep -q ' final=380 finfail=0 .* propose_tried=285 propose_match=285 propose_held=95 propose_held_match=95 txblock_tried=216 txblock_match=216 txs_built=280 build_retry=0 .* mp_inc=215 mp_bad=218 mp_seen=241 mp_strike=0 build_empty=0 certify_held_tried=48 certify_held=48 nonce_stale=284 nonce_gap=206 build_skip=0 build_cut=0 build_fee=8 build_time=0 build_expired=0 build_fallback=0 propose_ok=285 .* decoy_tried=36 decoy_built=36 decoy_match=36 .* journal_max=17 rcw_taken=0$' "$OUT/v" || { echo "builder: FAIL"; fail=1; }
 # each block executes once: our own builds are kept verified with their
 # build's state (self_kept: 285 proposals and 36 decoys), and verifying the

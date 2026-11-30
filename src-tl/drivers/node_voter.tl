@@ -60,6 +60,12 @@ var n_phtry: u64;
 var n_phmatch: u64;
 var n_chtry: u64;
 var n_chold: u64;
+// vo_ahead: verified blocks certified with their timestamp an hour ahead of
+// the local clock, those that gave 2 (pending), and those that gave 1 again
+// once it was back at their own.
+var n_atry: u64;
+var n_apend: u64;
+var n_aback: u64;
 
 var n_txtry: u64;
 var n_txmatch: u64;
@@ -508,12 +514,38 @@ fn kv(k: u64, v: u64) -> u64 {
     if vt_node_certify(b) == 1 {
         n_cert = wadd(n_cert, 1);
     }
+    if num % 8 == 2 {
+        vo_ahead(b);
+    }
     let lg = lag;
     if lg == 0 {
         vt_node_finalized(b, 0, num, 0, 0);
     } else if lg <= num && num - lg > first {
         let nl = num - lg;
         vt_node_finalized(bufaddr(ring) + (nl % 256) * 32, 0, nl, 0, 0);
+    }
+    return 0;
+}
+
+// A verified block is certified only once the local clock reaches its
+// timestamp, as tempo's consensus votes for a block only after its local
+// clock reaches the block's timestamp (wait_until_timestamp): block b's
+// kept timestamp moved an hour past the wall clock must give 2 (not yet),
+// and back at its own 1. Prints nothing; main's "clock" line counts them.
+@span(b, 32) fn vo_ahead(b: u64) -> u64 {
+    let s = vt_find(b);
+    if s >= VT_N || vt_st[s] != VT_VALID {
+        return 0;
+    }
+    n_atry = wadd(n_atry, 1);
+    let ms = vt_ms[s];
+    vt_ms[s] = wadd(vt_now_ms(), 3600000);
+    if vt_node_certify(b) == 2 {
+        n_apend = wadd(n_apend, 1);
+    }
+    vt_ms[s] = ms;
+    if vt_node_certify(b) == 1 {
+        n_aback = wadd(n_aback, 1);
     }
     return 0;
 }
@@ -684,6 +716,12 @@ fn main() -> u64 {
     kv(52, st_jmax);
     kv(53, vt_n_rcw_hit);
     imp_px_summary();            // with TL_PAR only
+    put('\n');
+    // vo_ahead's counts: "clock <tried> <pending while ahead> <certified back>"
+    put('c'); put('l'); put('o'); put('c'); put('k'); put(' ');
+    put_num(n_atry); put(' ');
+    put_num(n_apend); put(' ');
+    put_num(n_aback);
     put('\n');
     put('b'); put('e'); put('n'); put('c'); put('h'); put(' '); put('l'); put('a'); put('g'); put('=');
     put_num(lag);
