@@ -13,7 +13,14 @@
 var nbx_w: [u8; 128] = "xpipe xpipe_in xpipe_fin xpipe_drop xpipe_struck xpipe_cut xpipe_slow xpipe_dead xpipe_big xpipe_snd ";
 
 @span(parent, 32, out, 32) fn nb_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    // NB_EXTRA's extra data (a dealer log's stand-in) carried by
+    // TL_XE_DEFER's pipeline (src-tl/xe/xe_dfr.tl xdf_xok)
+    xdf_xok = 0;
+    if vt_extra_n != 0 {
+        xdf_xok = 1;
+    }
     let r = xg_propose(parent, view, ts_ms, out);
+    xdf_xok = 0;
     nb_blk = xpp_buf;
     nb_blk_n = xpp_len;
     return r;
@@ -50,6 +57,7 @@ fn nb_prop_summary() -> u64 {
     nbx_kw(8, xsv_n_big);
     nbx_kw(9, xsv_n_snd);
     x3_result();                     // TL_XE=3 (src-tl/xe/xe_x3.tl): x3_hot= x3_gen= ...
+    xdf_result(0);                   // TL_XE_DEFER=1 (src-tl/xe/xe_dfr.tl): xdf=1 xdf_piped= ...
     xfp_result();                    // footprints (src-tl/xe/xe_fp.tl): xfp_n= xfp_keys= ...
     return 0;
 }

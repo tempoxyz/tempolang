@@ -325,36 +325,142 @@ case (106-109 the fee part, 110-115 the call's configs and flags, 116-118
 TIP-1060 credits and overflow, 119 gas); 80 after a gas cut (back to the
 queue); 90 after the segment ended (TL_XE3_ARRIVAL=1).
 
-## The state root off the leader (deferred root): the store's half built
+## The state root off the leader (deferred root): TL_XE_DEFER=1
 
-What still waits on r3 is the leader itself: xg_propose executes a block and seals it in one call, and the seal
-needs the block's state root (the header holds it, the digest covers the header, and the candidate, the overlay,
-the kept receipts and the finalization keep are all keyed by the digest). Streaming earlier and more workers
-shorten the wait (docs/REAL_STATE.md "the root wait"); taking it off the leader needs the pipelined propose's shape
-(node/pipe.tl, docs/ARCHITECTURE.md "Pipelined propose"): block N + 1 executes on N's provisional post-state while
-r3 roots N, and N is sealed and returned once its root arrives. No consensus change for a lone validator, which is
-the only one xe's pipeline proposes for; what it takes:
+Status: built for TL_XE=3 and TL_XE=4 (the sealer process, docs/engine/xe_shard_exec.md: the roots stage's first
+form), off by default (TL_XE_DEFER=1 turns it on); the store's half is
+store/state_r3.tl's sr3_post / sr3_take (docs/engine/r3.md "Deferred root"). Code: src-tl/xe/xe_dfr.tl
+(prefix xdf_), its seams in src-tl/xe/xe_pipe.tl (xg_propose split into xpp_start, xpp_head: selection and
+execution, and xpp_tail: seal, finalization keep and the estimate; xe_seal_block's provisional mode, xpp_prov;
+xe_exec_run leaves a block ahead with nothing selected unexecuted; xe_sel_take's xpp_l_full), node/import.tl
+(imp_b_xdr: bit 1 a build with no state root, bit 2 a provisional parent), node/pipe_st_r3.tl (node/pipe.tl's
+store interface, pp_st_*, over store/state_r3.tl's sr3_post / sr3_take, with node/pipe_st_sf.tl's overlay rename:
+both linked into STATE_FILES=xe builds over the in-memory state by node/sources.sh), xe_nst.tl / xe_nst_d3.tl
+(xn_dfr_ok: over disk3 the pipeline stays sequential) and xe_glue.tl (cadence, extra data, the XP line). Test:
+tests/node/xe_dfr/run.sh (scripts/test.sh, groups xe and val_full).
 
-- Store (built): store/state_r3.tl's sr3_post (the root's stream and r3_close(N), no wait; a ticket) and
-  sr3_take(ticket, out32) (r3_root(N)), with every other root (state_root, sr3_mm_cur's catch-up for proofs and
-  images, sr3_cap's restart, loads) reading a posted one first, and a dropped block's posted root read and discarded
-  or left (a rewind only marks records dirty, so r3 needs no undo); its API note heads the file, docs/engine/r3.md
-  "Deferred root" has the rest. Not yet: over it the pipeline's store interface (pp_st_defer, pp_st_ready,
-  pp_st_attach, pp_st_drop) for the in-memory node with r3, whose only implementation today is the test fake
-  node/pipe_st_full.tl (it roots at once).
-- xe_pipe.tl: xg_propose split as pp_propose is: the pending block parked as posted; a call executes the next
-  block on its provisional digest (x3_hot's parent, x3_sealed and xe_fin_keep keyed by it, then renamed with the
-  candidate slot and the overlay, pp_st_rename), attaches the pending root, seals with this call's view and extra
-  data, rewrites the next block's EIP-2935 history slot to the real digest and executes it again when it read the
-  parent's hash (tp_bh_guard; the hot segment never does), then posts the next root.
-- Glue: xe_glue.tl and node/pipe_glue.tl both take val_glue_prop.tl's place, so one glue carrying the cadence
-  (ppg_cadence), the candidate journal kept before a proposal returns (pipe_cand.tl ppc_keep) and the extra-data
-  rule (pp_xok).
-- Checks: xe twins of tests/node/pipe (chains byte-identical with and without, BH=1/2 re-executions, decoys,
-  refused deferrals) and tests/node/pipe_devnet on a STATE_FILES=xe bundle.
+xg_propose executed a block and sealed it in one call, and the seal needs the block's state root (the header holds
+it, the digest covers the header, and the candidate, the overlay, the kept receipts and the finalization keep are
+keyed by the digest). With TL_XE_DEFER=1 it has node/pipe.tl's shape: a call with block N pending (executed in the
+call before, its root posted to r3, sealed provisionally: zero state root, its own digest d'_N, a verified
+candidate and overlay d'_N, its receipts kept, its refs in the finalization keep, x3's cache tagged d'_N)
 
-Returning N after N + 1's execution moves a block's latency from its own root wait to the next block's execution;
-the leader's busy time loses the wait.
+1. selects and executes N + 1 on d'_N (xpp_head with imp_b_xdr 3: no state root at its end, the parent's root not
+   checked, the BLOCKHASH ring's cell for N emptied and a read of N's hash, BLOCKHASH or the EIP-2935 history
+   contract, failing the build as under imp_b_defer; the hot segment never reads it), its timestamp the next one
+   after N's (max(now, N's + 1), or N's plus TL_XE_DEFER_TS ms for the builder's comparisons);
+2. takes N's root (pp_st_attach: sr3_take, the wait that is left), writes N's header with it and this call's
+   consensus context and extra data (xpp_block from N's kept refs and parent record), and renames d'_N to d_N in
+   the candidate slot (its bytes become the real block's), the overlay (pp_st_rename), the kept receipts and the
+   finalization keep, keeps N's parent record (vt_ad_built) and its hashes for its finalization (xe_seal_keep),
+   and puts d_N in the BLOCKHASH ring;
+3. rewrites N + 1's EIP-2935 slot of its parent from d'_N to d_N (xe_nst.tl's slot read and write), posts N + 1's
+   root (pp_st_defer: sr3_post, no wait) and seals it provisionally on d_N: the pending block for the next call;
+   when its first execution read N's hash it is executed again on d_N first (xdf_again);
+4. returns d_N, its bytes in xpp_buf, the state back at the tip.
+
+With no block pending, or one on another parent (a decoy, a nullified view: dropped first, its refs back to the
+queue before the finalization poll requeues the dead block's, so they keep their order), the call builds N at once
+(imp_b_xdr 1), posts its root, seals it provisionally, then runs 1-4. A block executed with a failure left in it
+is rooted at once and goes the sequential way, as do extra data the caller does not vouch for (xdf_xok: the glue
+vouches for our DKG dealer log, the builder for NB_EXTRA's) and vt_self_check; a next block that selected nothing
+is not executed ahead, so the next call builds with what arrived by then. The glue's cadence is
+node/pipe_glue.tl's (xdf_cadence: the pending block closed at its timestamp), and at once after a block whose
+selection stopped at a cap only with TL_XE_FULL=1, as the sequential pipeline's (proposing at once without it took
+the next block's selection before the pool refilled: on the box blocks alternated between the 8 MiB byte cap and
+what arrived meanwhile). x3's cache needs nothing new: it follows the block executed last, and its tag is the provisional
+digest the next block executes on.
+
+The sequential pipeline makes every block the deferred one does from the same transactions in the same order and
+timestamps: tests/node/xe_dfr/run.sh builds each input both ways on the offline builder and compares the chains
+byte for byte (the sequential one imported by the full validator, every root checked), the deferred one once
+under TL_XE=3 and once under TL_XE=4 (its sealer sealed blocks: x4_blk > 0), both against the TL_XE=3 sequential
+chain: TXG=1 with roots at once
+and over r3, the mix (struck and retried transactions), decoys (pending blocks dropped), a gas-limit cut (46
+blocks), extra data every third block, BH=1 and BH=2 (contracts reading BLOCKHASH and the history contract: every
+next block executed again on the real hash), a ring that has come round with arrivals block by block, and every
+third post refused. The deferred builder stops with the pool empty, where the sequential one adds empty blocks.
+Canaries on the r3 input under TL_XE=4 (TL_XE_DEFER_CANARY, read by the test-only seam src-tl/tests/xe_dfr_canary.tl,
+which the offline builder links with XE_DFR_CANARY=1 in the node's no-op xe/xe_dfr_canary_none.tl's place), each
+must change the chain: 1, the third root taken is
+the one taken before it (node/pipe_st_r3.tl: a take that read r3's root before block N's close); 2, the next
+block's EIP-2935 slot of its parent rewritten after its root's post (xe_dfr.tl: a write that misses its block's
+close). Both are caught (the chains differ from the third block on).
+
+r3's producer stays L, through store/state_r3.tl's sr3_post (r3's publish API: no write-set ranges), so r3's one
+producer rule holds; r3's workers are the stage's processes and r3's own root ring its output. A roots stage in
+processes of its own (r3's only producer there, fed per key from the write set as node/state_disk3_xe.tl's
+d3_r3_range feeds it over disk3) needs the emit stage's write set first (docs/engine/xe_shard_exec.md section 7).
+
+The box found one bug the builder could not: under TL_XE=4 the sealer died on its first general receipt with a log
+whenever L had mapped node/import.tl's 10 MiB bloom cache (imp_bm) before the sealer's fork: the kernel merged it
+into a neighbouring mapping of 16 MiB or more, which the fork's hygiene advises MADV_DONTFORK, so the sealer held
+a nonzero imp_bm with nothing mapped there (a segfault in imp_bloom_add, then L halts). tests/node/pipe_devnet's
+lone xe validator with blocks of protocol-nonce transfers only hit it at its third block; the sealer now hashes its
+blooms without the cache (imp_bm_skip).
+
+Counters: the XP line's dfr=1 dfr_piped=<the block returned executed in the call before> dfr_wait_us=<its root's
+wait> dfr_rseal_us=<its real seal> dfr_n=<its transactions> dfr_nt=<the next block's, 0 none pending>, then the
+totals xdf_piped= xdf_fresh= xdf_pre= (next blocks kept) xdf_drop= xdf_seq= xdf_local= (rooted at once: a refused
+post) xdf_lost= xdf_empty= xdf_reexec= xdf_r3post= (roots r3 computed while the leader went on: sr3_stat(13));
+the builder's RESULT line the same totals. With it on the XP line's n=, sel_us and exe_us are the block executed
+in this call, and the P line's t= the block returned, its root_us the wait (pr_pre=3 for a piped one).
+
+Not done: the candidate journal before a proposal returns (node/pipe_cand.tl ppc_keep; the sequential xe path
+keeps none either), disk3 (no sr3_* there: xn_dfr_ok 0). Under TL_XE=4 the provisional seal still waits for the
+sealer's receipts root (x3_after's x4_take: the digest covers it, and the kept receipts' log lists the RPC copies
+are the sealer's), which the root's wait used to hide.
+
+Measured (dev Hand, 5 shared vCPUs: direction only), the offline builder XE_PIPE=1 XE=3 FULL_R3=1 at this
+commit, TXG=1 VALID=25, 40,000 accounts x 4 (160,000 transactions), NB_MAXTX=20000 FEED=0 BMS=2000 (8 blocks),
+TL_FULL_R3=1 TL_FULL_R3_STATS=1, blocks 3-8 (120,000 transactions), two interleaved rounds; r3's wait from the
+"r3:" lines (w=, ms r3_root blocked, blocks 3-7), the leader's from the nb lines (prop_us: the whole propose call):
+
+| | r3 wait us/tx, seq / dfr | close to root ms a block, seq / dfr | prop_us/tx, seq / dfr |
+|---|---|---|---|
+| W=2, round 1 | 0.35 / **0** | 7 / 472 | 24.77 / 21.20 |
+| W=2, round 2 | 0.37 / **0** | 7 / 462 | 22.17 / 22.32 |
+| W=4, round 1 | 0.34 / **0** | 7 / 429 | 23.01 / 21.07 |
+| W=4, round 2 | 0.31 / **0** | 6 / 407 | 23.46 / 19.94 |
+
+Every take found its root made (w=0): r3 had the next block's whole execution (~0.4-0.5 s here) to finish it. The
+leader's call is 1.5-2.7 us/tx shorter in three of four pairs, more than the wait removed: the Hand's noise
+(another agent's jobs ran beside it) is larger than the effect, so the box A/B (load.sh txgen 150k, bloat1gf, the
+XP line's dfr_wait_us against x3_r3w_us, L's CPU from psamp) decides the default.
+
+**Box A/B (TL_XE=4, the default stays off).** m4-metal-large FRA2 (EPYC 9254; the node on CPUs 0-7, L on CPU 0,
+r3's 4 workers in 2-7, CPUs 0-5 one L3), scripts/engine/xe_box.sh run: txgen tip20 at 150k offered, bloat1gf,
+MEM_CAP=24G TL_XE=4 TL_XE_SRC=1 TL_RPCW=8 TL_FULL_R3=1 TL_FULL_R3_W=4 TL_PAR=0 TL_WARM_BUILD=0 TL_BS_W=1
+TL_RPC_HOLD=110000 TL_POOL_PENDING=120000, one STATE_FILES=xe FULL_R3=1 bundle per round run without (b) and
+with TL_XE_DEFER=1 (t), interleaved after a warm-up; this change's code at 0ad72d82 (rounds 1-3) and 4d425f7f
+(rounds 4-6: the block executed ahead stamped with the call's timestamp, no difference). Per landed transaction
+(us) over the busy phase: L's CPU from psamp (breakdown.py serial_us_tx), the rest from the XP lines over blocks
+of 5,000+ transactions; landed tx/s is breakdown.py's busy-phase rate.
+
+| arm | landed tx/s | tx a block | L CPU | exec window (exe_us) | r3's wait | L waits for Z | real seal | pace wait |
+|---|---|---|---|---|---|---|---|---|
+| b, 5 runs | 113,993-116,031 | 27,749-28,421 | 5.18-5.29 | 4.99-5.14 | 2.84-2.99 | 0 | - | 0.70-1.09 |
+| **t**, 6 runs | 99,795-105,924 | 27,364-29,193 | 5.81-6.06 | 3.61-3.85 | **0.03-0.10** | 1.11-1.32 | 0.23-0.25 | 3.16-3.47 |
+| b, TL_XE_FULL=1, 2 runs | 111,652-114,272 | 27,079-27,433 | 5.28-5.29 | 5.01-5.14 | 2.85-3.02 | 0 | - | 0.99-1.02 |
+| t, TL_XE_FULL=1, 2 runs | 95,977-96,994 | 25,744-26,422 | 6.05-6.08 | 3.55-3.80 | 0.01-0.02 | 1.05-1.16 | 0.23-0.24 | 3.24-3.68 |
+
+r3's wait goes to ~0 (L's r3s_wait sleep, 29-30% of its time, is gone) but landed falls 10-12%: (1) the provisional
+seal now waits for the sealer's receipts root (x4_wait, 1.1-1.3 us/tx, 10-12% of L's time), which the root's wait
+hid; (2) L's CPU rises 0.6-0.8 us/tx: the real seal (0.24) and execution itself (exe_us less the sealer's wait,
+2.5-2.7 against 2.1-2.2), with r3's workers now hashing beside it on L's L3 (CPUs 2-5 share CPU 0's); (3) at the
+node's 400 ms cadence (node/val_glue.tl vg_pace_wait: the next call due at the parent's timestamp plus 400 less
+the last call's length, capped at half) a shorter call buys a longer pace wait (3.2-3.5 against 0.7-1.1 us/tx),
+so the time freed leaves as idle rather than throughput; blocks stay at ~28k (the byte cap: 31,890 at most), and
+TL_XE_FULL=1 changes nothing here (blocks are not full). It stays off until the sealer's wait moves to the real
+seal and r3's workers leave L's L3.
+
+The backlog run (tests/node/pipe_devnet steps 1 and 2 on the box: the lone STATE_FILES=xe FULL_R3=1 validator,
+TL_XE=4 TL_FULL_R3=1, 60,000 protocol and 1,000 expiring transfers fed 3,000 a step, a 20 ms build deadline,
+VAL_K=20): with and without TL_XE_DEFER=1 every one of the 61,000 transfers is included (50 blocks with
+transactions by height 54 sequential, 63 by height 67 deferred: xdf_piped=62 xdf_pre=62 xdf_empty=6, nothing
+lost or struck), and the full validator (STATE_FILES=full, its roots inline: no r3) imports both chains over RPC
+and from the block store with every root checked. An earlier run of this shape that stopped short of the
+transfers was the sealer's bloom-cache crash above (the sequential arm died at its third block).
 
 ## Running it
 
