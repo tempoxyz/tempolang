@@ -8,6 +8,8 @@ load on one lone validator each.
 
 **Nov 29 2026, 1812e072:** r3 (the state-root workers xe, the in-memory node and disk3 share) computed wrong state roots on long runs: a leaf's 8-bit block tag aliased every 256 blocks, so long-lived r3 workers missed dirty leaves. Every result below measured on a binary older than 1812e072 does not count, verified or not, until rerun on 1812e072 or later. That covers M2f (630a535a), X1 (f049e15b), X-M3a (be06ba86), the networked N3 matrix (d31c6a21) and everything before them.
 
+**Nov 30 2026, what verified means:** a row is verified when Rust tempo replayed its chain block by block, every block the run finalized, with every header, root, gas and receipts check passing (scripts/engine/xe_box.sh verify runs scripts/verify/rust_replay.sh; the row has rust_import_ok=1 and rust_blocks equal to its finalized height, and xe_box.sh show prints tps=N). A chain only tempolang's own validator imported all_ok (a STATE_FILES=full bundle, or disk3's replayer) is TL_ONLY (show: tps=TL_ONLY:N). Every row below dated before Nov 30 that says verified, import-verified or all_ok was checked by tempolang's own validator only.
+
 ## xe over disk3 against xe in memory at X-M4's settings: the disk tier costs L 4.7 µs/tx (2026-11-30)
 
 One m4-metal-large (AMS, EPYC 9254; clock gate 4,059-4,060 MHz before every run), main 8202b934, scripts/engine/xe_box.sh
