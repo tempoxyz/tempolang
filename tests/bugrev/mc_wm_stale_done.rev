@@ -8,5 +8,5 @@ class=resource-lifecycle
 fix="pxstall (fix(node): warm builds leave only their own generation)"
 file=node/import.tl
 edit='s/        store64\(bx \+ 16, imp_wm_g\);/        store64(bx + 16, load64(bx + 8));/'
-test='sh tests/conc/run.sh px_wm_stale'
+test='CONC_LAX=1 sh tests/conc/run.sh px_wm_stale'
 want='mc: error assert harness:0 p0 chek 40 '

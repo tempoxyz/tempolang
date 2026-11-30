@@ -8,5 +8,5 @@ class=resource-lifecycle
 fix="#654 (84af7b17)"
 file=node/import.tl
 edit='s/    if imp_px_on == 2 && st == 0 \{\n        \/\/ Any pending fallback may race a live worker, including a WAIT exit\n        \/\/ after sibling loss\. Resolve its eventual writes before later records\.\n        imp_po_push\(wadd\(imp_pa_g, k\)\);\n    \}\n//'
-test='sh tests/conc/run.sh px_ahead_exit'
+test='CONC_LAX=1 sh tests/conc/run.sh px_ahead_exit'
 want='mc: error assert harness:0 p0 chek 31 '

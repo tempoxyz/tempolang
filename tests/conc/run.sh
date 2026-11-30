@@ -16,7 +16,8 @@
 #
 #   tests/conc/run.sh [NAME...]     env: TL0C (default seed/tlc), CONC_ONLY,
 #                                   JOBS (default nproc), CONC_SHARD=i/n
-#                                   (every n-th case, the i-th), COV=1 (the futex
+#                                   (every n-th case, the i-th), CONC_LAX=1
+#                                   (an edit may apply nowhere), COV=1 (the futex
 #                                   functions the passing cases reached,
 #                                   compared with tests/conc/covered.txt;
 #                                   UPDATE=1 rewrites it)
@@ -54,8 +55,10 @@ build() {
           perl -0pi -e "$e" "$T/$h.$fid.tl"
           # an edit must change the copy, but for a guard ($_ = "message"
           # unless /text/: it replaces the copy when the text is gone)
+          # (CONC_LAX=1: it may not apply, for tests/bugrev cases whose own
+          # edit of the real file takes the place of the harness's canary)
           case $e in '$_ = "'*) ;; *)
-            if cmp -s "$T/$h.prev" "$T/$h.$fid.tl"; then echo "conc: $h: an edit did not apply to $f: $e"; return 1; fi ;;
+            if cmp -s "$T/$h.prev" "$T/$h.$fid.tl" && [ "${CONC_LAX:-0}" != 1 ]; then echo "conc: $h: an edit did not apply to $f: $e"; return 1; fi ;;
           esac
         done < "$T/$h.edits"
         perl "$C/inst.pl" "$fid" "$T/$h.$fid.tl" > "$T/$h.$fid.i" || return 1

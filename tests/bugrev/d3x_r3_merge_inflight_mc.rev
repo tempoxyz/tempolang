@@ -10,6 +10,6 @@
 class=out-of-order-state
 fix="W1 review of W2's r3 restart under the stager (never landed)"
 file=node/state_disk3_stx.tl
-edit='s/    d3x_rc\(v2m_poll\(1\), 9\);\n    if v2l_fcount\(\) != 0 \{\n        if v2wd_can_fork\(\) == 0 \{/    if v2l_fcount() != 0 {\n        if v2wd_can_fork() == 1 {/'
+edit='s/    let t0 = r3s_now\(\);\n    d3x_mwait\(\);\n    let t1 = r3s_now\(\);\n    let k = v2l_fcount\(\);\n    if v2l_fcount\(\) != 0 \{\n        if v2wd_can_fork\(\) == 0 \{/    let t0 = r3s_now();\n    let t1 = r3s_now();\n    let k = v2l_fcount();\n    if v2l_fcount() != 0 {\n        if v2wd_can_fork() == 1 {/'
 test='sh tests/conc/run.sh d3x_restart'
 want='mc: error assert harness:0 p1 chek 9 '

@@ -8,5 +8,5 @@ class=unbounded-cost
 fix="pxstall (fix(node): the committer stops waiting once the block's workers are given up)"
 file=node/import.tl
 edit='s/if imp_px_on == 1 && imp_px_dall == 1 \{/if imp_px_on == 1 \&\& imp_px_dall == 7 {/'
-test='sh tests/conc/run.sh px_dead'
+test='CONC_LAX=1 sh tests/conc/run.sh px_dead'
 want='mc: error assert harness:0 p0 chek 11 '
