@@ -21,7 +21,18 @@
 # first pipelined call turned it off for good, so every count was 0/0
 # (bugrev/pipe_spec_multi is the compile rule that keeps it there).
 # With SPEC_MIN=0 the last check only prints the counts (the old build, to
-# show the bug). With VAL_STATE=disk3 the validators are that
+# show the bug).
+# A pipelined disk3 network does pipeline: the next view's leader builds
+# its block on the block it verifies while r3 roots that block
+# (node/pipe_glue.tl vgl_verify, "ahead"), each such verification's root
+# attached on a PD line and each proposal built that way on a PP line
+# (ahead=1, pre=4 on its P line). The child is built only once the
+# cadence allows (node/val_glue.tl vg_pace_wait: the parent's timestamp
+# plus "T" less the lead), which on loopback comes after the verification,
+# so BLOCK_MS=0 ("T 0": no cadence) makes every such verification build
+# ahead; AHEAD_MIN=1 then requires PD and PP lines and no root a deferral
+# lost or got wrong (the PP lines' again= and bad= 0).
+# With VAL_STATE=disk3 the validators are that
 # backend's build: each opens its own copy of one datadir v2 that the V2
 # datadir tool imported from the genesis and a small state-bloat dump
 # (tests/store/temposb_gen.py, PAIRS pairs a block, as
@@ -31,7 +42,9 @@
 #      from this tree), VAL_ENV (its environment, default "TL_PIPE=1"; ""
 #      for a plain build), FIN (30), NONCES (240), CHUNK (8), FEED_MS (300),
 #      WAIT (seconds, 240), PORT (RPC base port, 18980), SPEC_MIN (1),
-#      KEEP (copy the logs there on failure), VAL_STATE (full or disk3; disk2 is retired:
+#      KEEP (copy the logs there on failure), BLOCK_MS (a "T" line on
+#      each input; none by default), AHEAD_MIN (0; 1: the ahead checks
+#      above), VAL_STATE (full or disk3; disk2 is retired:
 #      TLNET_BIN's backend), DT (the V2 datadir tool for disk3;
 #      default built, scripts/harness/build-datadir.sh V2=1), PAIRS (2000)
 #      (the consensus ports are the localnet's 8200..8600: one run per
@@ -61,6 +74,8 @@ N=${NONCES:-240}
 CH=${CHUNK:-8}
 FMS=${FEED_MS:-300}
 SMIN=${SPEC_MIN:-1}
+BMS=${BLOCK_MS:-}
+AMIN=${AHEAD_MIN:-0}
 gzip -dc $D/genesis.json.gz > "$OUT/genesis.json"
 gzip -dc $D/node0.txt.gz > "$OUT/node0.txt"
 SLOTS="2 3 4 5 6"
@@ -91,10 +106,10 @@ done
 for i in $SLOTS; do
   : > "$OUT/m$i"
   J=$OUT/j$i
-  if [ "$ST" = full ]; then { echo "M $OUT/m$i"; echo "H $((B + i))"; echo "G *"; cat "$OUT/node0.txt"; } > "$OUT/in$i"
+  if [ "$ST" = full ]; then { echo "M $OUT/m$i"; echo "H $((B + i))"; echo "G *"; [ -z "$BMS" ] || echo "T $BMS"; cat "$OUT/node0.txt"; } > "$OUT/in$i"
   else
     cp -a "$OUT/dd" "$OUT/dd$i"; J=$(tld run-dir --datadir "$OUT/dd$i")/journal
-    { echo "M $OUT/m$i"; echo "H $((B + i))"; echo "G *"; tld node-input --datadir "$OUT/dd$i"; } > "$OUT/in$i"
+    { echo "M $OUT/m$i"; echo "H $((B + i))"; echo "G *"; [ -z "$BMS" ] || echo "T $BMS"; tld node-input --datadir "$OUT/dd$i"; } > "$OUT/in$i"
   fi
   env $SV $VE "$V" "8${i}00" "$(cat "$OUT/key$i")" "$OUT/share$i" "$OUT/genesis.json" 1000 "$J" 2000 0 < "$OUT/in$i" >> "$OUT/o$i" 2>> "$OUT/e$i" &
   PIDS="$PIDS $!"
@@ -130,26 +145,32 @@ bad=$(cat "$OUT"/o? | awk '$1 == "F" { n = ""; for (i = 4; i <= NF; i++) if ($i 
 check "digests agree" $r "($bad heights)"
 [ "$ld" = 5 ] && r=ok || r=bad
 check "every transfer included ($N of each of 5 keys)" $r "($ld of 5 keys at nonce $N)"
-nb=0; nx=0; nv=0; sb=0; su=0; sf=0; np=0; npp=0; ntx=0
+nb=0; nx=0; nv=0; sb=0; su=0; sf=0; np=0; npp=0; ntx=0; npd=0; nag=0
 for i in $SLOTS; do
   vl=$(grep -ao 'verify ok/invalid/pending [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $3 }')
   sp=$(grep -ao 'spec built/used [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $3 }')
   fk=$(grep -ao 'spec forks/waits/lost [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $3 }')
   ol=$(grep -ao 'spec other leader [0-9]*' "$OUT/e$i" | tail -1 | awk '{ print $4 }')
   x=$(grep -c '^X ' "$OUT/o$i" || :); p=$(grep -c '^P ' "$OUT/o$i" || :); pp=$(grep -c '^PP ' "$OUT/o$i" || :)
+  pd=$(grep -c '^PD ' "$OUT/o$i" || :)
+  ag=$(awk '$1 == "PP" { for (f = 4; f <= NF; f++) if ($f ~ /^(again|bad)=/) { split($f, a, "="); v[a[1]] = a[2] } } END { print (v["again"] + v["bad"]) + 0 }' "$OUT/o$i")
   tx=$(awk '$1 == "P" { for (f = 5; f <= NF; f++) if ($f ~ /^t=/) s += substr($f, 3) } END { print s + 0 }' "$OUT/o$i")
-  echo "  slot $i: verify ok/invalid/pending ${vl:-none} spec built/used ${sp:-none} forks/waits/lost ${fk:-none} other leader ${ol:-none} P=$p (txs $tx) PP=$pp X=$x"
+  echo "  slot $i: verify ok/invalid/pending ${vl:-none} spec built/used ${sp:-none} forks/waits/lost ${fk:-none} other leader ${ol:-none} P=$p (txs $tx) PP=$pp PD=$pd X=$x"
   nv=$((nv + $(echo "${vl:-0/0/0}" | cut -d/ -f1))); nb=$((nb + $(echo "${vl:-0/1/0}" | cut -d/ -f2))); nx=$((nx + x))
   sb=$((sb + $(echo "${sp:-0/0}" | cut -d/ -f1))); su=$((su + $(echo "${sp:-0/0}" | cut -d/ -f2))); sf=$((sf + $(echo "${fk:-0/0/0}" | cut -d/ -f1)))
-  np=$((np + p)); npp=$((npp + pp)); ntx=$((ntx + tx))
+  np=$((np + p)); npp=$((npp + pp)); ntx=$((ntx + tx)); npd=$((npd + pd)); nag=$((nag + ag))
 done
-echo "  total: verified $nv, proposals $np (txs $ntx), pipelined (PP lines) $npp, spec built/used $sb/$su, spec forks $sf"
+echo "  total: verified $nv, proposals $np (txs $ntx), pipelined (PP lines) $npp, roots attached (PD lines) $npd, spec built/used $sb/$su, spec forks $sf"
 [ "$nb" = 0 ] && [ "$nx" = 0 ] && [ "$nv" -gt 0 ] && r=ok || r=bad
 check "every proposal verified ($nv verified)" $r "($nb invalid, $nx X lines)"
 if [ "$SMIN" != 0 ]; then
   # full forks the child (pr_fork); disk3 builds it inline
   [ "$sb" -gt 0 ] && [ "$su" -gt 0 ] && { [ "$sf" -gt 0 ] || [ "$ST" != full ]; } && r=ok || r=bad
   check "speculative blocks built and proposed (spec built/used $sb/$su, forks $sf)" $r
+fi
+if [ "$AMIN" != 0 ]; then
+  [ "$npd" -gt 0 ] && [ "$npp" -gt 0 ] && [ "$nag" = 0 ] && r=ok || r=bad
+  check "blocks built ahead of their parent's root (PD $npd, PP $npp, verified again or wrong $nag)" $r
 fi
 [ $fail = 0 ] || [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o? "$OUT"/e? "$KEEP"/ 2> /dev/null || :; }
 [ $fail = 0 ] && echo "tlnet pipe_spec: ok" || echo "tlnet pipe_spec: FAIL"

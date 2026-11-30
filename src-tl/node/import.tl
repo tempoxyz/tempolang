@@ -1883,6 +1883,22 @@ fn imp_b_clock(k: u64) -> Millis {
 // ring.
 var imp_b_defer: u64;
 var imp_b_preal: u64;     // 32: the real hash of the parent, 0 not yet known
+// A verified block's root deferred by its caller (node/pipe_glue.tl
+// vgl_verify, TL_PIPE=1 on a network: the next view's leader builds its
+// child while r3 roots it). imp_v_defer 1 asks for it, and vt_at sets
+// imp_v_last 1 around the path's last block only when that block stays
+// open after the verdict (an overlay sealed after the vote, voter.tl
+// vt_ds); that block then skips its state root and its check, leaving the
+// header's root in imp_v_hroot and its number + 1 in imp_v_dfr, and the
+// caller posts the root (pp_st_defer), checks it (pp_st_attach) and
+// judges the block before its verdict leaves the node. imp_v_pdef 1: the
+// parent's root is such a deferred one, so a block begun on it names no
+// parent root (as under imp_b_defer); the caller's attach checks it.
+var imp_v_defer: u64;
+var imp_v_last: u64;
+var imp_v_dfr: u64;
+var imp_v_pdef: u64;
+var imp_v_hroot: [u8; 32];
 var imp_skip: u64;        // 1 byte per tx
 var imp_n_skip: u64;
 var imp_clk: u64;         // 16
@@ -6397,7 +6413,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     if_bh_miss = 0;
     // after a deferred root the parent's root was never computed
     let proot = imp_p_state_root;
-    if imp_root_deferred == 1 || imp_b_defer == 1 {
+    if imp_root_deferred == 1 || imp_b_defer == 1 || imp_v_pdef == 1 {
         proot = 0;
     }
     if imp_st_begin(num, proot) != IfRes.Ok {
@@ -6672,11 +6688,16 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     if imp_gas_sum != imp_u(hdr, I_GAS_USED) {
         return ImpErr.GasSum;
     }
+    // the caller defers this block's root (imp_v_defer above)
+    let vd = 0;
+    if imp_v_defer == 1 && imp_v_last == 1 && imp_root_every <= 1 && imp_build == 0 {
+        vd = 1;
+    }
     if imp_rq_on == 0 {
         imp_trie_open = 0;
         // the state's close first when this block's root is taken (as in
         // build mode above)
-        if imp_root_every <= 1 || imp_u(hdr, I_NUMBER) % imp_root_every == 0 {
+        if vd == 0 && (imp_root_every <= 1 || imp_u(hdr, I_NUMBER) % imp_root_every == 0) {
             state_root_pre();
         }
         if trie_root(imp_root_m()) != IfRes.Ok {
@@ -6695,6 +6716,12 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         return 0;
     }
     imp_root_deferred = 0;
+    if vd == 1 {
+        mem_copy(bufaddr(imp_v_hroot), pool_span(fld(inner, I_STATE_ROOT), 32), 32);
+        imp_v_dfr = wadd(imp_u(hdr, I_NUMBER), 1);
+        imp_exec_reached = 3;
+        return 0;
+    }
     imp_st_mark(ST_RROOT);
     if imp_st_root(imp_root_m()) != IfRes.Ok {
         return ImpErr.UnavStateRoot;

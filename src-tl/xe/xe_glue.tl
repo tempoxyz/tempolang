@@ -236,3 +236,6 @@ var xgg_k22: [u8; 8] = "fhx";
     xo_jit_init();
     return 0;
 }
+
+// node/val_glue.tl node_verify's verification (node/pipe_glue.tl defers its root ahead of a child; xe does not)
+@span(parent, 32, digest, 32) fn vgl_verify(parent: u64, digest: u64, view: u64) -> u64 { return vt_node_verify(parent, digest); }

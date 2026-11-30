@@ -65,7 +65,10 @@
 #                             indexes) fault 2 MiB at a time in every forked reader;
 #                             the node logs the setting at its start
 #   TL_PIPE                   defaults to 1 for a pipelined bundle (bin/PIPE:
-#                             pack.sh with PIPE_PROPOSE=1)
+#                             pack.sh with PIPE_PROPOSE=1); on a network the
+#                             next view's leader then builds its block while
+#                             r3 roots the parent (TL_PIPE_AHEAD=0: not;
+#                             node/pipe_glue.tl vgl_verify, PD and PP lines)
 #   TL_NSEND                  1: a sender process seals and writes every peer's
 #                             records off the consensus thread (net/peers.tl,
 #                             docs/engine/sender.md; the wire is the same); off

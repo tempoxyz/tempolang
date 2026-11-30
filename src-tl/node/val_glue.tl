@@ -4077,7 +4077,7 @@ fn vg_inf_pub() -> u64 {
         vg_vx_snap();
     }
     vt_ds_want = 1;                  // its seal after the vote (voter.tl vt_ds)
-    let r = vt_node_verify(parent, digest);
+    let r = vgl_verify(parent, digest, sx_hook_view);
     vt_ds_want = 0;
     if vg_vx != 0 && vt_vx_n > vx0 {
         vg_vx_vline(digest, r);

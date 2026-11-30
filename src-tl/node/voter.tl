@@ -1811,7 +1811,14 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
             cx = 1;
         }
         let t0 = imp_now_us();
+        // the last block stays open after its verdict (vt_ds below): its
+        // root may be deferred by the caller (node/import.tl imp_v_defer)
+        imp_v_last = 0;
+        if ov == 1 && mark == 1 && vt_ds_want == 1 && i + 1 == n {
+            imp_v_last = 1;
+        }
         let e = vt_apply(c, cx);
+        imp_v_last = 0;
         let t1 = imp_now_us();
         if t1 < t0 {
             px_exit(70);       // imp_now_us went back
