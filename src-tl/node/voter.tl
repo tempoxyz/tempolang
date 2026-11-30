@@ -2084,7 +2084,7 @@ var vt_n_rxhit: u64;
 // IMP_MAX_TX, u <= IMP_KEPT_CAP: 2 * IMP_KEPT_REC + IMP_KEPT_CAP + 8),
 // mapped once (its pages are touched only as used).
 const VT_RXCAP = 71303176;
-@trusted("vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init and vt_rx_save, to nd_mmap(VT_RXCAP) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e]") @span(return, k) fn vtx_rxm(e: u64, off: u64, k: u64) -> u64 {
+@trusted("vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init, to nd_mmap(VT_RXCAP) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e]") @span(return, k) fn vtx_rxm(e: u64, off: u64, k: u64) -> u64 {
     if e >= VT_RXN || vt_rx_mem[e] == 0 || off > vt_rx_cap[e] || k > vt_rx_cap[e] - off { rt_fatal(70); return 0; }
     return vt_rx_mem[e] + off;
 }
@@ -2111,12 +2111,7 @@ fn vt_rx_save(d32: u64, reached: u64) -> u64 {
     }
     vt_rx_ok[e] = 0;
     if VT_RXCAP > vt_rx_cap[e] {
-        let m = nd_mmap(VT_RXCAP);
-        if m == 0 {
-            return 0;
-        }
-        vt_rx_mem[e] = m;
-        vt_rx_cap[e] = VT_RXCAP;
+        return 0;           // never: vt_init maps every entry at VT_RXCAP
     }
     let k = n * 32;
     vt_copy(vtx_rxm(e, 0, k), imp_senders_m(), IMP_KEPT_REC, k);

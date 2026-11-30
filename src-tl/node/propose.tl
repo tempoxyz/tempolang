@@ -391,9 +391,7 @@ var pr_rhx: [u8; 64] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b
     pr_ccgen = 1;
     hd_aa_init();
     mp_init();
-    if vt_fee_recipient == 0 {
-        vt_fee_recipient = nd_alloc(32);
-    }
+    pr_fee_buf();
     let i = 0;
     while i < 32 fuel 32 {
         mem_st8(bufaddr(pr_rh), 32, i, (hex_val(pr_rhx[2 * i]) * 16 + hex_val(pr_rhx[2 * i + 1])) & 255);
@@ -3045,6 +3043,15 @@ var pr_rt_n: u64;
 // State and parent record at parent: the tip, or a verified candidate
 // with its unfinalized ancestors applied. The number of those ancestors,
 // else VT_NONE with vt_propose_code set (the state rewound).
+// vt_fee_recipient on first use (pr_init and node/val_glue.tl nd_warm make
+// it at startup).
+@total fn pr_fee_buf() -> u64 {
+    if vt_fee_recipient == 0 {
+        vt_fee_recipient = nd_alloc(32);
+    }
+    return 0;
+}
+
 @span(parent, 32) fn pr_at_parent(parent: u64, ts_ms: Millis) -> u64 {
     let n = 0;
     let c = 0;
@@ -3116,9 +3123,7 @@ fn pr_fee_own(ts_ms: u64, ok: u64) -> u64 {
     if hd_iszero(bufaddr(vt_ctx_leader), 32) == 1 {
         return 0;
     }
-    if vt_fee_recipient == 0 {
-        vt_fee_recipient = nd_alloc(32);
-    }
+    pr_fee_buf();
     let r = dkg_fee_recipient(wadd(imp_p_number, 1), bufaddr(vt_ctx_leader), mem_sl(bufaddr(pr_fr), 32, 0, 20));
     if r != 0 {
         vt_n_fee_none = wadd(vt_n_fee_none, 1);
