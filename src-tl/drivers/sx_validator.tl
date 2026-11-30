@@ -3365,7 +3365,17 @@ fn main() -> u64 {
         i = i + 1;
     }
     npv_init(sk, ns, 17, bufaddr(vd_keys), vd_npeer, gme);
-    if np_listen(port) == 0 {
+    // a port the previous validator on it still holds for a moment: a
+    // child sharing its file table (the network sender, CLONE_FILES) or
+    // tearing down its mappings at exit keeps the listener open until it is
+    // gone (the kernel releases files after memory), so try again for up
+    // to 5 s before failing 8
+    let lt = 0;
+    while lt < 50 && np_listen(port) == 0 fuel 50 {
+        sk_sleep_ms(100);
+        lt = lt + 1;
+    }
+    if lt == 50 {
         vd_die(8);
     }
     // blocks and votes
