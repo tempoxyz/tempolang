@@ -533,14 +533,74 @@ fn tn_call(n: u64, base: u64, na: u64, line: u64) -> u64 {
     return 0;
 }
 
-// safety.tl sf_while: the loop whose condition is [cs, ce) runs at most n
-// times (its fuel, or the proven iteration bound when smaller).
-fn tn_loop(cs: u64, ce: u64, n: u64, line: u64) -> u64 {
+// The mask of the loop's trip count, condition [cs, ce) and body from bs:
+// what sets the count of each counted conjunct (sf_iters' shapes: T in
+// x < T or x <= T with x a local the body only steps up, x itself in T < x
+// or T <= x with x stepped down), since another conjunct of a top-level &&
+// can only end the loop sooner; the whole condition when it has none. A
+// wait on a ring counted by its own step is then counted by that step,
+// whatever its other conjuncts read.
+fn tn_trip(cs: u64, ce: u64, bs: u64) -> u64 {
+    if bs >= MAX_TOK || ce >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let be = sf_match(bs);
+    let m = 0;
+    let any = 0;
+    let d = 0;
+    let a = cs;
+    let t = cs;
+    while t <= ce fuel MAX_TOK {
+        if t < ce && (sf_isp(t, P_LP) || sf_isp(t, P_LS)) {
+            if d >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            d = d + 1;
+        } else if t < ce && (sf_isp(t, P_RP) || sf_isp(t, P_RS)) {
+            if d > 0 {
+                d = d - 1;
+            }
+        } else if t == ce || (d == 0 && sf_isp(t, P_ANDAND)) {
+            if t >= a && t - a == 3 && un_tk(a + 1) == TK_P {
+                let op = un_tv(a + 1);
+                let xt = a;
+                let tt = a + 2;
+                if op == P_GT || op == P_GE {
+                    xt = a + 2;
+                    tt = a;
+                    op = sf_flip(op);
+                }
+                if op == P_LT || op == P_LE {
+                    if un_tk(xt) == TK_IDENT && sf_loc[sf_ts(xt)] != 0 && sf_inc_ok(un_tv(xt), bs, be, 0) != 0 {
+                        m = m | tn_emask(tt, tt + 1);
+                        any = 1;
+                    } else if un_tk(tt) == TK_IDENT && sf_loc[sf_ts(tt)] != 0 && sf_inc_ok(un_tv(tt), bs, be, 1) != 0 {
+                        // stepped down from its value on entry, which
+                        // sets the count (T only ends it sooner)
+                        m = m | tn_emask(tt, tt + 1);
+                        any = 1;
+                    }
+                }
+            }
+            a = t + 1;
+        }
+        t = t + 1;
+    }
+    if any {
+        return m;
+    }
+    return tn_emask(cs, ce);
+}
+
+// safety.tl sf_while: the loop whose condition is [cs, ce) and whose body
+// starts at bs runs at most n times (its fuel, or the proven iteration
+// bound when smaller).
+fn tn_loop(cs: u64, ce: u64, bs: u64, n: u64, line: u64) -> u64 {
     if tn_live() == 0 {
         return 0;
     }
     tn_ensure();
-    return tn_check(tn_emask(cs, ce), n, 211, line);
+    return tn_check(tn_trip(cs, ce, bs), n, 211, line);
 }
 
 // ---- tlc check0 ----

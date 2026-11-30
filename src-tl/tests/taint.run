@@ -16,6 +16,10 @@
 !1 build0 < tests/taint/reject_global_order.tl => tests/taint/reject_global_order.out
 !1 build0 < tests/taint/reject_guard_tainted.tl => tests/taint/reject_guard_tainted.out
 !1 build0 < tests/taint/reject_loop.tl => tests/taint/reject_loop.out
+!1 build0 < tests/taint/reject_loop_both.tl => tests/taint/reject_loop_both.out
+!1 build0 < tests/taint/reject_loop_down.tl => tests/taint/reject_loop_down.out
+!1 build0 < tests/taint/reject_loop_flip.tl => tests/taint/reject_loop_flip.out
+!1 build0 < tests/taint/reject_loop_uncounted.tl => tests/taint/reject_loop_uncounted.out
 !1 build0 < tests/taint/reject_mmap.tl => tests/taint/reject_mmap.out
 !1 build0 < tests/taint/reject_mmap_intrinsic.tl => tests/taint/reject_mmap_intrinsic.out
 !1 build0 < tests/taint/reject_mul.tl => tests/taint/reject_mul.out
@@ -27,6 +31,8 @@ build0 < tests/taint/ok_auth_fresh.tl
 build0 < tests/taint/ok_cap_edge.tl
 build0 < tests/taint/ok_capacity.tl
 build0 < tests/taint/ok_guard.tl
+build0 < tests/taint/ok_loop_param.tl
+build0 < tests/taint/ok_loop_wait.tl
 build0 < tests/taint/ok_pre.tl
 build0 < tests/taint/ok_span.tl
 build0 < tests/taint/ok_span_region.tl

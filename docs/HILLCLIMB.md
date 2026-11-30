@@ -2301,7 +2301,7 @@ bound for its value at that point:
 | error | rule |
 |---|---|
 | 210 | a tainted value (or arithmetic over one, a product included) whose proven upper bound is above 2^32 sizes arena_alloc, arena_reserve, mmap or an mmap syscall6, is write's length, or is the argument for a callee's sink parameter |
-| 211 | a loop whose condition is tainted runs more than 2^32 times: the smaller of its fuel and its proven iteration bound is above 2^32 |
+| 211 | a loop whose trip count is tainted runs more than 2^32 times: the smaller of its fuel and its proven iteration bound is above 2^32. The trip count is what sets each counted conjunct of a top-level && (sf_iters' shapes: T in x < T with x stepped up, x itself in T < x with x stepped down); another conjunct only ends the loop sooner. With no counted conjunct, the whole condition |
 
 A callee's sink parameters are found on the same walk (postorder, so a
 callee is done before its callers): a parameter whose value reaches a sink
@@ -2338,10 +2338,15 @@ snappy block's declared length), node/rpc_json.tl's rq_qty and rq_elems
 (a JSON-RPC quantity and an array's element count) and node/witness.tl's
 wt_be.
 
-tlc check0 on the validator: 11 sources, 4,615 sinks checked, 115 tainted
-sinks proven bounded, 83 functions with sink parameters (the arena and
+tlc check0 on the validator: 11 sources, 4,635 sinks checked, 109 tainted
+sinks proven bounded, 70 functions with sink parameters (the arena and
 mapping wrappers, the hash and copy helpers, the block keeper), 0 flagged;
-on the follower: 7, 3,469, 104, 47, 0. Every size from those readers
+on the follower: 7, 3,435, 97, 42, 0. The one site a first version
+flagged, once drivers/node_follow.tl became checked code, was the
+follower's Y sender waiting for room in its ring for a block's records
+(nt from pool_l, already guarded by nt * YS_REC <= YS_HREG): the wait is
+counted by its own step (s3 < 2^40) and the tainted conjunct only ends it
+sooner, which is why the trip count is taken from the counted conjuncts. Every size from those readers
 reaches its sinks through a guard that was already there (rlp_hdr's checks
 against the enclosing item, the callees' @pre caps, snappy's 2^32 @range,
 rx_open_hdr's 24 bits), so no real bug was found and no node code changed
@@ -2360,19 +2365,23 @@ marked.
 ### Tests
 
 - tests/taint (src-tl/tests/taint.run, the drivers group, built with
-  src-tl/tests/taint.files; scripts/test.sh runs the ok programs): 17
+  src-tl/tests/taint.files; scripts/test.sh runs the ok programs): 21
   reject programs (210: an allocation through a sink parameter, directly,
   under a guard against another tainted value, a product of guarded
   factors, mmap, an mmap syscall6, arena_reserve, write, a span function's
   other parameter, one past 2^32, a flow through a result, a scalar global,
   a second argument and a sink parameter two calls deep, a global whose
   writer the summaries see after its reader, a local tainted by a later
-  assignment; 211: a loop over an unchecked count; 60: @untrusted with
+  assignment, a loop with no counted conjunct through its parameter; 211: a
+  loop over an unchecked count, counted down, written n > i, and counted
+  by both a tainted count and a large constant; 60: @untrusted with
   arguments, before a const, and another function attribute alone before
-  a var) and 8 ok programs that build and run to exit 0 (a constant guard,
-  a @capacity bound, a callee's @pre, a @span length, a @span length
-  against a region of any size, exactly 2^32, an unrelated local, a size
-  not from input), plus two check0 goldens for the counts.
+  a var) and 10 ok programs that build and run to exit 0 (a constant
+  guard, a @capacity bound, a callee's @pre, a @span length, a @span
+  length against a region of any size, exactly 2^32, an unrelated local, a
+  size not from input, a wait counted by its own step with a tainted
+  conjunct, the same in a function called with input), plus two check0
+  goldens for the counts.
 - bugrev/pool_al_taint (docs/BUGS.md, the pool intrinsic gas row): the
   access-list walk of node/rpc_pool.tl pl_intrinsic bounded by the count
   alone (k < na, na from pool_l) under a fuel too large to run out has no
@@ -2387,13 +2396,19 @@ marked.
   index guard no input reaches (fail_at's arguments, n >= SYM_CAP made >),
   a flag set to 2 instead of 1, a fixed point that runs more rounds
   (deleting "ch = 0" or reporting a change always), or a redundant clear.
+  The trip-count conjuncts (one site per line, 18 mutants): 7 killed at
+  first; reject_loop_down, reject_loop_flip, reject_loop_uncounted and
+  ok_loop_param were added for the survivors that were not equivalent (the
+  flipped and stepped-down forms, the fallback with no counted conjunct, a
+  stray parameter bit); the rest are index guards and a depth count for
+  parentheses no test shape tells apart.
 
 ### Measured
 
 - The validator, the xe validator, the follower and the full-state
   follower built by this compiler from this tree (with the attributes) are
-  byte-identical to main's (8ec68d95) built by main's seed (sha256
-  3a4418f7..., a33b010f..., 1abe88a6..., 7ca2da32...).
+  byte-identical to main's (cbec8957) built by main's seed (sha256
+  d738f939..., e6355822..., e4d99e9a..., b13a43ca...).
 - The analysis is within the noise of the validator's check0 on the shared
   Hand: 6.9, 7.4, 7.3 s with it against 7.2, 11.6, 7.5 s for main's seed
   on main's source, interleaved.
@@ -2454,7 +2469,7 @@ without changing code. No session or subscription state outlives a key in
 the node (the RPC's subscriptions hold filters, not keys). check0: 0
 violations on the follower and validator builds; the validator, the xe
 validator, the follower and the full-state follower are byte-identical to
-main's (8ec68d95) with and without the declarations.
+main's (cbec8957).
 
 ### Tests
 

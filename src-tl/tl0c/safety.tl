@@ -8291,7 +8291,7 @@ fn sf_while() -> u64 {
     sf_opt = ce;
     sf_pv_note(it <= fv, 0);
     let n = sf_min(fv, it);
-    tn_loop(cs, ce, n, line);
+    tn_loop(cs, ce, bs, n, line);
     // the loop's trip bound for @insns (tl0c/cost.tl), from real walks
     if sf_quiet == 0 && sf_infer == 0 && sf_kmode == 0 {
         ic_trip_note(cs, sf_min(n, ic_itn), it != SF_NONE || ic_itn != SF_NONE);
