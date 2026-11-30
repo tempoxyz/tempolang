@@ -702,7 +702,7 @@ fn xk_hseal(o: XsOwn) -> u64 {
 // kid is already freed, n is 0 or n is below an earlier free's block.
 @ensures(result <= 1)
 @modifies(xs_fh, xs_flast)
-@insns(99)
+@insns(91)
 @total fn xk_free(o: XsOwn, kid: u64, n: u64) -> u64 {
     if n == 0 || xk_freed(kid) != 0 || n < xs_flast {
         return 1;
@@ -857,7 +857,7 @@ session XwBlock {
 // Open block n's range (the token is n + 1; 0 when the ring is full).
 // the owner opens a range: only its own range start moves
 @modifies(xs_boff)
-@insns(54)
+@insns(48)
 @total fn xw_begin(o: XsOwn, n: u64) -> XwOpen {
     if wsub(xw_head(), xw_tail()) >= xs_wcap || n >= 18446744073709551615 {
         return 0;
@@ -919,7 +919,7 @@ session XwBlock {
 // an entry lands in the shared ring: the emitter's own count besides
 @ensures(result <= 1)
 @modifies(xs_wunc)
-@insns(180)
+@insns(178)
 @total @span(val32, 32, old32, 32) fn xw_put(b: XwOpen, kid: u64, kind: XsKind, val32: u64, old32: u64) -> u64 {
     // the control page once: the ring's head and tail
     let ctl = xs_ctlp();
@@ -936,7 +936,7 @@ session XwBlock {
 }
 
 @modifies()
-@insns(24)
+@insns(22)
 @total fn xw_end(b: XwOpen) -> u64 {
     return wsub(xw_head(), xs_boff);
 }
@@ -948,7 +948,7 @@ session XwBlock {
 
 // Release every ring entry before index i (a committed or dropped block's
 // range end). 0, or 1 when i is past the head or before the tail.
-@insns(50) @ensures(result <= 1)
+@insns(42) @ensures(result <= 1)
 @modifies()
 @total fn xw_release(o: XsOwn, i: u64) -> u64 {
     if i > xw_head() || i < xw_tail() {
@@ -979,7 +979,7 @@ const XS_SLE = 128;
 // a shard writes its ring slot and its own count, nothing of the owner's
 @ensures(result <= 1)
 @modifies(xs_wunc)
-@insns(112)
+@insns(110)
 @total @span(e, XS_SLE, val32, 32, old32, 32) fn xw_se_set(e: u64, kid: u64, kind: XsKind, val32: u64, old32: u64) -> u64 {
     if kid == 0 || kid >= xs_kcap || kind > XsKind.Del {
         store64(e + XS_W_KK, 0);
