@@ -17,31 +17,31 @@ const TVT_HT = 2097152;
 const TVT_HMASK = 2097151;
 
 // kinds
-const TK_PF = 1;      // predicate false (id 0)
-const TK_PT = 2;      // predicate true (id 1)
-const TK_CONST = 3;   // a = value
-const TK_VAR = 4;     // a = class (TVV_*), b, c = its indexes
-const TK_LIN = 5;     // a = coeff, b = atom, c = rest (LIN or CONST); atom ids increase along the chain
-const TK_MUL = 6;     // a * b, both non-constant (a <= b)
-const TK_AND = 7;     // commutative, a <= b
-const TK_OR = 8;
-const TK_XOR = 9;
-const TK_SHL = 10;    // a << b, b not constant (by a constant: linear)
-const TK_SHR = 11;
-const TK_SAR = 12;
-const TK_UDIV = 13;
-const TK_UREM = 14;
-const TK_MULHI = 15;  // commutative
-const TK_ROTL = 16;
-const TK_ROTR = 17;
-const TK_BSWAP = 18;
-const TK_BOOL = 19;   // a = predicate: 1 if it holds else 0
-const TK_ULT = 20;    // predicate a < b
-const TK_EQ = 21;     // predicate a == 0 (a linear, leading coeff normalized)
-const TK_CADD = 22;   // predicate a + b >= 2^64 (a <= b)
-const TK_CMUL = 23;   // predicate high half of a * b != 0 (a <= b)
-const TK_NOTP = 24;   // predicate: not a
-const TK_SLT = 25;    // predicate a < b signed
+const TVK_PF = 1;      // predicate false (id 0)
+const TVK_PT = 2;      // predicate true (id 1)
+const TVK_CONST = 3;   // a = value
+const TVK_VAR = 4;     // a = class (TVV_*), b, c = its indexes
+const TVK_LIN = 5;     // a = coeff, b = atom, c = rest (LIN or CONST); atom ids increase along the chain
+const TVK_MUL = 6;     // a * b, both non-constant (a <= b)
+const TVK_AND = 7;     // commutative, a <= b
+const TVK_OR = 8;
+const TVK_XOR = 9;
+const TVK_SHL = 10;    // a << b, b not constant (by a constant: linear)
+const TVK_SHR = 11;
+const TVK_SAR = 12;
+const TVK_UDIV = 13;
+const TVK_UREM = 14;
+const TVK_MULHI = 15;  // commutative
+const TVK_ROTL = 16;
+const TVK_ROTR = 17;
+const TVK_BSWAP = 18;
+const TVK_BOOL = 19;   // a = predicate: 1 if it holds else 0
+const TVK_ULT = 20;    // predicate a < b
+const TVK_EQ = 21;     // predicate a == 0 (a linear, leading coeff normalized)
+const TVK_CADD = 22;   // predicate a + b >= 2^64 (a <= b)
+const TVK_CMUL = 23;   // predicate high half of a * b != 0 (a <= b)
+const TVK_NOTP = 24;   // predicate: not a
+const TVK_SLT = 25;    // predicate a < b signed
 
 // VAR classes
 const TVV_PARAM = 1;   // b = parameter index k (0-based, non-ghost)
@@ -68,8 +68,8 @@ fn tvt_reset() -> u64 {
     tvt_gen = wadd(tvt_gen, 1);
     tvt_n = 0;
     tvt_ovf = 0;
-    tvt_node(TK_PF, 0, 0, 0);
-    tvt_node(TK_PT, 0, 0, 0);
+    tvt_node(TVK_PF, 0, 0, 0);
+    tvt_node(TVK_PT, 0, 0, 0);
     return 0;
 }
 
@@ -139,16 +139,16 @@ fn tvt_node(k: u64, a: u64, b: u64, c: u64) -> u64 {
 // ---- constructors ----
 
 fn tvt_k(v: u64) -> u64 {
-    return tvt_node(TK_CONST, v, 0, 0);
+    return tvt_node(TVK_CONST, v, 0, 0);
 }
 
 @total fn tvt_isk(t: u64) -> u64 {
-    return tvt_kind(t) == TK_CONST;
+    return tvt_kind(t) == TVK_CONST;
 }
 
 // The value of constant t (0 if t is not a constant).
 @total fn tvt_kval(t: u64) -> u64 {
-    if tvt_kind(t) == TK_CONST {
+    if tvt_kind(t) == TVK_CONST {
         return tvt_ta(t);
     }
     return 0;
@@ -156,11 +156,11 @@ fn tvt_k(v: u64) -> u64 {
 
 @total fn tvt_ispred(t: u64) -> u64 {
     let k = tvt_kind(t);
-    return k == TK_PF || k == TK_PT || (k >= TK_ULT && k <= TK_SLT);
+    return k == TVK_PF || k == TVK_PT || (k >= TVK_ULT && k <= TVK_SLT);
 }
 
 fn tvt_var(cls: u64, x: u64, y: u64) -> u64 {
-    return tvt_node(TK_VAR, cls, x, y);
+    return tvt_node(TVK_VAR, cls, x, y);
 }
 
 // Parameter k (0-based, counting non-ghost parameters) of the function.
@@ -215,14 +215,14 @@ fn tvt_ldec(t: u64, w: u64) -> u64 {
     let q = 0;
     while q < TVT_LMAX1 fuel TVT_LMAX1 {
         let kd = tvt_kind(x);
-        if kd == TK_CONST {
+        if kd == TVK_CONST {
             k = tvt_ta(x);
             break;
         }
         if n >= TVT_LMAX {
             return 1;
         }
-        if kd == TK_LIN {
+        if kd == TVK_LIN {
             if w == 0 {
                 tvl_c0[n] = tvt_ta(x);
                 tvl_t0[n] = tvt_tb(x);
@@ -271,7 +271,7 @@ fn tvt_lbuild(k: u64) -> u64 {
     let i = n;
     while i > 0 fuel TVT_LMAX {
         i = i - 1;
-        r = tvt_node(TK_LIN, tvl_c2[i], tvl_t2[i], r);
+        r = tvt_node(TVK_LIN, tvl_c2[i], tvl_t2[i], r);
     }
     return r;
 }
@@ -371,7 +371,7 @@ fn tvt_mul(a: u64, b: u64) -> u64 {
     if tvt_isk(b) {
         return tvt_scale(a, tvt_ta(b));
     }
-    return tvt_c2(TK_MUL, a, b);
+    return tvt_c2(TVK_MUL, a, b);
 }
 
 fn tvt_and(a: u64, b: u64) -> u64 {
@@ -395,20 +395,20 @@ fn tvt_and(a: u64, b: u64) -> u64 {
             return a;
         }
         // BOOL & 1
-        if tvt_kind(a) == TK_BOOL && (m & 1) == 1 {
+        if tvt_kind(a) == TVK_BOOL && (m & 1) == 1 {
             return a;
         }
         // (x & m1) & m
-        if tvt_kind(a) == TK_AND && tvt_isk(tvt_tb(a)) {
+        if tvt_kind(a) == TVK_AND && tvt_isk(tvt_tb(a)) {
             let m2 = tvt_ta(tvt_tb(a)) & m;
             if m2 == 0 {
                 return tvt_k(0);
             }
-            return tvt_node(TK_AND, tvt_ta(a), tvt_k(m2), 0);
+            return tvt_node(TVK_AND, tvt_ta(a), tvt_k(m2), 0);
         }
-        return tvt_node(TK_AND, a, b, 0);
+        return tvt_node(TVK_AND, a, b, 0);
     }
-    return tvt_c2(TK_AND, a, b);
+    return tvt_c2(TVK_AND, a, b);
 }
 
 fn tvt_or(a: u64, b: u64) -> u64 {
@@ -430,9 +430,9 @@ fn tvt_or(a: u64, b: u64) -> u64 {
         if tvt_ta(b) == TVT_MAXK {
             return b;
         }
-        return tvt_node(TK_OR, a, b, 0);
+        return tvt_node(TVK_OR, a, b, 0);
     }
-    return tvt_c2(TK_OR, a, b);
+    return tvt_c2(TVK_OR, a, b);
 }
 
 fn tvt_xor(a: u64, b: u64) -> u64 {
@@ -455,12 +455,12 @@ fn tvt_xor(a: u64, b: u64) -> u64 {
             return tvt_not(a);
         }
         // BOOL(p) ^ 1 = BOOL(not p)
-        if tvt_ta(b) == 1 && tvt_kind(a) == TK_BOOL {
+        if tvt_ta(b) == 1 && tvt_kind(a) == TVK_BOOL {
             return tvt_bool(tvt_notp(tvt_ta(a)));
         }
-        return tvt_node(TK_XOR, a, b, 0);
+        return tvt_node(TVK_XOR, a, b, 0);
     }
-    return tvt_c2(TK_XOR, a, b);
+    return tvt_c2(TVK_XOR, a, b);
 }
 
 // a << b (wrapping; the caller checks b < 64 where the source traps)
@@ -468,11 +468,11 @@ fn tvt_shl(a: u64, b: u64) -> u64 {
     if tvt_isk(b) {
         let s = tvt_ta(b);
         if s > 63 {
-            return tvt_node(TK_SHL, a, b, 0);
+            return tvt_node(TVK_SHL, a, b, 0);
         }
         return tvt_scale(a, 1 << s);
     }
-    return tvt_node(TK_SHL, a, b, 0);
+    return tvt_node(TVK_SHL, a, b, 0);
 }
 
 fn tvt_shr(a: u64, b: u64) -> u64 {
@@ -484,11 +484,11 @@ fn tvt_shr(a: u64, b: u64) -> u64 {
         if s <= 63 && tvt_isk(a) {
             return tvt_k(tvt_ta(a) >> s);
         }
-        if s <= 63 && tvt_kind(a) == TK_BOOL {
+        if s <= 63 && tvt_kind(a) == TVK_BOOL {
             return tvt_k(0);
         }
     }
-    return tvt_node(TK_SHR, a, b, 0);
+    return tvt_node(TVK_SHR, a, b, 0);
 }
 
 fn tvt_sar(a: u64, b: u64) -> u64 {
@@ -499,7 +499,7 @@ fn tvt_sar(a: u64, b: u64) -> u64 {
     if tvt_isk(a) && tvt_isk(b) && sb <= 63 {
         return tvt_k(sar(tvt_ta(a), sb));
     }
-    return tvt_node(TK_SAR, a, b, 0);
+    return tvt_node(TVK_SAR, a, b, 0);
 }
 
 fn tvt_udiv(a: u64, b: u64) -> u64 {
@@ -510,7 +510,7 @@ fn tvt_udiv(a: u64, b: u64) -> u64 {
     if tvt_isk(b) && tvt_ta(b) == 1 {
         return a;
     }
-    return tvt_node(TK_UDIV, a, b, 0);
+    return tvt_node(TVK_UDIV, a, b, 0);
 }
 
 fn tvt_urem(a: u64, b: u64) -> u64 {
@@ -518,7 +518,7 @@ fn tvt_urem(a: u64, b: u64) -> u64 {
     if tvt_isk(a) && tvt_isk(b) && db != 0 {
         return tvt_k(tvt_ta(a) % db);
     }
-    return tvt_node(TK_UREM, a, b, 0);
+    return tvt_node(TVK_UREM, a, b, 0);
 }
 
 fn tvt_mulhi(a: u64, b: u64) -> u64 {
@@ -528,7 +528,7 @@ fn tvt_mulhi(a: u64, b: u64) -> u64 {
     if (tvt_isk(a) && tvt_ta(a) <= 1) || (tvt_isk(b) && tvt_ta(b) <= 1) {
         return tvt_k(0);
     }
-    return tvt_c2(TK_MULHI, a, b);
+    return tvt_c2(TVK_MULHI, a, b);
 }
 
 fn tvt_rotl(a: u64, b: u64) -> u64 {
@@ -539,9 +539,9 @@ fn tvt_rotl(a: u64, b: u64) -> u64 {
         return tvt_k(rotl(tvt_ta(a), tvt_ta(b) & 63));
     }
     if tvt_isk(b) {
-        return tvt_node(TK_ROTL, a, tvt_k(tvt_ta(b) & 63), 0);
+        return tvt_node(TVK_ROTL, a, tvt_k(tvt_ta(b) & 63), 0);
     }
-    return tvt_node(TK_ROTL, a, b, 0);
+    return tvt_node(TVK_ROTL, a, b, 0);
 }
 
 // rotr by k is rotl by 64 - k (mod 64)
@@ -549,17 +549,17 @@ fn tvt_rotr(a: u64, b: u64) -> u64 {
     if tvt_isk(b) {
         return tvt_rotl(a, tvt_k(wsub(64, tvt_ta(b)) & 63));
     }
-    return tvt_node(TK_ROTR, a, b, 0);
+    return tvt_node(TVK_ROTR, a, b, 0);
 }
 
 fn tvt_bswap(a: u64) -> u64 {
     if tvt_isk(a) {
         return tvt_k(bswap(tvt_ta(a)));
     }
-    if tvt_kind(a) == TK_BSWAP {
+    if tvt_kind(a) == TVK_BSWAP {
         return tvt_ta(a);
     }
-    return tvt_node(TK_BSWAP, a, 0, 0);
+    return tvt_node(TVK_BSWAP, a, 0, 0);
 }
 
 // a & 0xffffffff (a 32-bit mov or load)
@@ -587,19 +587,19 @@ fn tvt_notp(p: u64) -> u64 {
     if p == 1 {
         return 0;
     }
-    if tvt_kind(p) == TK_NOTP {
+    if tvt_kind(p) == TVK_NOTP {
         return tvt_ta(p);
     }
-    return tvt_node(TK_NOTP, p, 0, 0);
+    return tvt_node(TVK_NOTP, p, 0, 0);
 }
 
 // 1 if p is a negation (NOTP); its base is tvt_pbase(p).
 @total fn tvt_isneg(p: u64) -> u64 {
-    return tvt_kind(p) == TK_NOTP;
+    return tvt_kind(p) == TVK_NOTP;
 }
 
 @total fn tvt_pbase(p: u64) -> u64 {
-    if tvt_kind(p) == TK_NOTP {
+    if tvt_kind(p) == TVK_NOTP {
         return tvt_ta(p);
     }
     return p;
@@ -613,12 +613,12 @@ fn tvt_bool(p: u64) -> u64 {
     if p == 1 {
         return tvt_k(1);
     }
-    return tvt_node(TK_BOOL, p, 0, 0);
+    return tvt_node(TVK_BOOL, p, 0, 0);
 }
 
 // The leading coefficient of linear d is "negative" (> 2^63)?
 fn tvt_lneg(d: u64) -> u64 {
-    if tvt_kind(d) == TK_LIN {
+    if tvt_kind(d) == TVK_LIN {
         return tvt_ta(d) > 0x8000000000000000;
     }
     return 0;
@@ -637,7 +637,7 @@ fn tvt_eq(a: u64, b: u64) -> u64 {
         d = tvt_neg(d);
     }
     // c * BOOL(p) + k == 0
-    if tvt_kind(d) == TK_LIN && tvt_kind(tvt_tb(d)) == TK_BOOL && tvt_isk(tvt_tc(d)) {
+    if tvt_kind(d) == TVK_LIN && tvt_kind(tvt_tb(d)) == TVK_BOOL && tvt_isk(tvt_tc(d)) {
         let c = tvt_ta(d);
         let k = tvt_ta(tvt_tc(d));
         let p = tvt_ta(tvt_tb(d));
@@ -649,10 +649,10 @@ fn tvt_eq(a: u64, b: u64) -> u64 {
         }
         return 0;
     }
-    if tvt_kind(d) == TK_BOOL {
+    if tvt_kind(d) == TVK_BOOL {
         return tvt_notp(tvt_ta(d));
     }
-    return tvt_node(TK_EQ, d, 0, 0);
+    return tvt_node(TVK_EQ, d, 0, 0);
 }
 
 fn tvt_ne(a: u64, b: u64) -> u64 {
@@ -685,10 +685,10 @@ fn tvt_ult(a: u64, b: u64) -> u64 {
             return tvt_ne(b, tvt_k(0));
         }
     }
-    if tvt_kind(a) == TK_BOOL && tvt_isk(b) {
+    if tvt_kind(a) == TVK_BOOL && tvt_isk(b) {
         return tvt_pk(tvt_ta(b) > 1);
     }
-    return tvt_node(TK_ULT, a, b, 0);
+    return tvt_node(TVK_ULT, a, b, 0);
 }
 
 fn tvt_ule(a: u64, b: u64) -> u64 {
@@ -711,7 +711,7 @@ fn tvt_slt(a: u64, b: u64) -> u64 {
     if tvt_isk(a) && tvt_isk(b) {
         return tvt_pk(slt(tvt_ta(a), tvt_ta(b)));
     }
-    return tvt_node(TK_SLT, a, b, 0);
+    return tvt_node(TVK_SLT, a, b, 0);
 }
 
 // a + b carries out of 64 bits
@@ -733,9 +733,9 @@ fn tvt_cadd(a: u64, b: u64) -> u64 {
         return tvt_notp(tvt_ult(b, tvt_k(wsub(0, tvt_ta(a)))));
     }
     if a > b {
-        return tvt_node(TK_CADD, b, a, 0);
+        return tvt_node(TVK_CADD, b, a, 0);
     }
-    return tvt_node(TK_CADD, a, b, 0);
+    return tvt_node(TVK_CADD, a, b, 0);
 }
 
 // a - b borrows: a < b
@@ -761,9 +761,9 @@ fn tvt_cmul(a: u64, b: u64) -> u64 {
         return tvt_ult(tvt_k(TVT_MAXK / ka), b);
     }
     if a > b {
-        return tvt_node(TK_CMUL, b, a, 0);
+        return tvt_node(TVK_CMUL, b, a, 0);
     }
-    return tvt_node(TK_CMUL, a, b, 0);
+    return tvt_node(TVK_CMUL, a, b, 0);
 }
 
 // The source's checked shift: count > 63 traps.
