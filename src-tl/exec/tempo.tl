@@ -134,7 +134,7 @@ fn tp_init() -> u64 {
     return 0;
 }
 
-@total @pre(k < 16) fn tp_tw(k: u64) -> u64 {
+@total @span(return, 32) @pre(k < 16) fn tp_tw(k: u64) -> u64 {
     return tp_tg() + 32 * k;
 }
 
@@ -290,7 +290,7 @@ var tp_bh_hit: u64;
 @span(addr20, 20, k32, 32, v32, 32) fn tp_if_sstore(addr20: u64, k32: u64, v32: u64) -> u64 {
     return state_sstore(addr20, k32, v32);
 }
-@trusted("node seam: the embedder's tempo_precompile_call") fn tp_if_precompile_call(a20: u64, c20: u64, v32: u64, inp: u64, n: u64, gas: Gas, env: u64) -> u64 {
+@span(a20, 20, c20, 20, v32, 32, inp, n, env, 64) fn tp_if_precompile_call(a20: u64, c20: u64, v32: u64, inp: u64, n: u64, gas: Gas, env: u64) -> u64 {
     return tempo_precompile_call(a20, c20, v32, inp, n, gas, env);
 }
 @total fn tp_if_precompile_set(a: u64) -> u64 {
@@ -757,9 +757,14 @@ fn tp_op_ef() -> u64 {
     return b + 12;
 }
 
-fn tp_env_rec() -> u64 {
+@trusted("tp_env_ext is 0 or the env exec_block_begin was given (its only assignment, under that function's @span(env, TPE_SIZE)); halts on 0") @span(return, TPE_SIZE) fn tp_envx() -> u64 {
+    if tp_env_ext == 0 { rt_fatal(93); return 0; }
+    return tp_env_ext;
+}
+
+@span(return, TPE_SIZE) fn tp_env_rec() -> u64 {
     if tp_env_ext != 0 {
-        return tp_env_ext;
+        return tp_envx();
     }
     let e = tp_envg();                // TPE_SIZE bytes: TPE_WORDS words
     span_st64(e, TPE_WORDS, TPE_NUMBER / 8, w_low64(ev_env + 32 * ENV_NUMBER));
@@ -792,7 +797,7 @@ fn tp_env_rec() -> u64 {
     return ev_pc_delegate;
 }
 
-fn tp_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> EvStatus {
+@span(inp, n) fn tp_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> EvStatus {
     let caller = cf_self;
     if tp_caller != 0 {
         caller = tp_caller - 1;
