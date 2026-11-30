@@ -220,6 +220,15 @@ fn tvp_linb(t: u64) -> u64 {
     if xl > xh {
         return 0;
     }
+    if c == 1 && k > 0x8000000000000000 {
+        // x - m with m = -k: no wrap when x >= m
+        let m1 = wsub(0, k);
+        if xl >= m1 {
+            tvp_l2 = xl - m1;
+            tvp_h2 = wsub(xh, m1);
+            return 0;
+        }
+    }
     if c >= 1 && c < 4294967296 {
         if xh <= (TVT_MAXK - k) / c {
             tvp_l2 = wadd(wmul(xl, c), k);
@@ -513,6 +522,18 @@ fn tvp_infeasible() -> u64 {
                     return 1;
                 }
             }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Is base predicate b among the path's first n facts?
+fn tvp_among(b: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n && i < TVP_DV fuel TVP_DV {
+        if tvp_lp[i] == b {
+            return 1;
         }
         i = i + 1;
     }

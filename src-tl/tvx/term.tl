@@ -953,3 +953,24 @@ fn tvt_puthex(v: u64) -> u64 {
     return 0;
 }
 
+
+// Does term t (to depth dep) read memory (a LOAD unknown)?
+@rec(8) fn tvt_hasload(dep: u64, t: u64) -> u64 {
+    let k = tvt_kind(t);
+    if k == TVK_VAR {
+        return tvt_ta(t) == TVV_LOAD;
+    }
+    if k == TVK_CONST || k == TVK_PF || k == TVK_PT || k == 0 || dep == 0 {
+        return 0;
+    }
+    if tvt_hasload(dep - 1, tvt_ta(t)) {
+        return 1;
+    }
+    if k == TVK_LIN || k == TVK_BOOL || k == TVK_NOTP || k == TVK_EQ || k == TVK_BSWAP {
+        if k == TVK_LIN {
+            return tvt_hasload(dep - 1, tvt_tb(t)) || tvt_hasload(dep - 1, tvt_tc(t));
+        }
+        return 0;
+    }
+    return tvt_hasload(dep - 1, tvt_tb(t));
+}

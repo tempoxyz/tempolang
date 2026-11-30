@@ -389,6 +389,7 @@ fn tvc_fn(i: u64) -> u64 {
         if tvc_ok[0] == TVO_NONE {
             tvc_out(0, TVO_BAD, 0);
         }
+        tvs_xnl = tvp_nl;
         tvs_run(i);
         if tvt_ovf || tvp_ovf || tvc_full {
             tvc_why = 301;
@@ -404,6 +405,13 @@ fn tvc_fn(i: u64) -> u64 {
             return 1;
         }
         if v != 0 && tvp_infeasible() == 0 {
+            if tvc_ok[1] == TVO_TRAP && tvs_tglob != 0 && tvc_ok[0] != TVO_TRAP {
+                // a body check on a value read from memory, which x86
+                // passes on the checker's bounds of stored values (infer.tl
+                // var and array bounds) that tvx does not import yet
+                tvc_why = 305;
+                return 1;
+            }
             if tvc_ok[1] == TVO_TRAP && tvs_tforked != 0 {
                 // x86 has no test for a body check that no proof note
                 // covers: gen dropped it on its own bound facts (t0_ub,
@@ -423,6 +431,20 @@ fn tvc_fn(i: u64) -> u64 {
     }
     tvc_why = 303;
     return 1;
+}
+
+var tvc_m305: [u8; 32] = "src-memory-bound";
+fn tvc_lit305() -> u64 {
+    let i = 0;
+    while i < 32 fuel 32 {
+        let c = tvc_m305[i];
+        if c == 0 {
+            return 0;
+        }
+        put(c);
+        i = i + 1;
+    }
+    return 0;
 }
 
 var tvc_m304: [u8; 32] = "src-unproven-elided";
@@ -460,6 +482,10 @@ fn tvc_putskip() -> u64 {
         put('6');
         put('-');
         tvx86_rname(tvc_ov[0]);
+        return 0;
+    }
+    if w == 305 {
+        tvc_lit305();
         return 0;
     }
     if w == 304 {

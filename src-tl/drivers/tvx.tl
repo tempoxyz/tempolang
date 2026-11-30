@@ -322,6 +322,13 @@ fn tvx_dump() -> u64 {
         }
         sd = sd + 1;
     }
+    put(10);
+    put(' ');
+    put(' ');
+    put('x');
+    put('n');
+    put(' ');
+    put_num(tvs_xnl);
     let f = 0;
     while f < tvp_nl && f < TVP_DV fuel TVP_DV {
         put(10);

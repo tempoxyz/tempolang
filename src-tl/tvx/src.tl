@@ -55,6 +55,10 @@ var tvs_isym: u64;
 // the trap that ended the run was a body check (an operator, index or
 // intrinsic check, which no checker proof note covers), not an entry check
 var tvs_tforked: u64;
+// the path's facts the x86 run left (tvp_lp[0..tvs_xnl))
+var tvs_xnl: u64;
+// the trap that ended the run was a body check on a value loaded from memory
+var tvs_tglob: u64;
 
 @total fn tvs_kind(t: u64) -> u64 {
     if t >= MAX_TOK {
@@ -157,6 +161,56 @@ fn tvs_local(s: u64) -> u64 {
     return 0;
 }
 
+// Global scalar loads of this path (symbol, value), for the checker's
+// bound on each global (@range, or infer.tl's bound on every store:
+// safety.tl sf_ghi), which gen.tl's elided checks may rest on.
+const TVS_GL = 64;
+var tvs_gls: [u64; TVS_GL];
+var tvs_glv: [u64; TVS_GL];
+var tvs_gln: u64;
+var tvs_glused: u64;
+
+fn tvs_glnote(s: u64, v: u64) -> u64 {
+    let n = tvs_gln;
+    if n >= TVS_GL {
+        return 0;
+    }
+    tvs_gls[n] = s;
+    tvs_glv[n] = v;
+    tvs_gln = n + 1;
+    return 0;
+}
+
+// Assume the checker's bound of every global loaded so far (each counted):
+// 1 if one contradicts the path (the path is not a run: TVO_DEAD).
+fn tvs_glassume() -> u64 {
+    let n = tvs_gln;
+    let i = tvs_glused;
+    while i < n && i < TVS_GL fuel TVS_GL {
+        let g = tvs_gls[i];
+        if g < SYM_CAP {
+            let hi = sf_ghi(g);
+            if hi < TVT_MAXK {
+                let p = tvt_ult(tvs_glv[i], tvt_k(hi + 1));
+                let kv = tvp_known(p);
+                if kv == 0 {
+                    tvs_nassume = wadd(tvs_nassume, 1);
+                    tvs_st = 1;
+                    tvc_out(TVC_SRC, TVO_DEAD, 0);
+                    return 1;
+                }
+                if kv == 2 {
+                    tvp_assume(p);
+                    tvs_nassume = wadd(tvs_nassume, 1);
+                }
+            }
+        }
+        i = i + 1;
+    }
+    tvs_glused = n;
+    return 0;
+}
+
 // ---- traps ----
 
 // The source traps when p holds at token tok (the checker's proof note
@@ -166,6 +220,13 @@ fn tvs_trap(p: u64, tok: u64) -> u64 {
         return 1;
     }
     let v = tvp_known(p);
+    if v != 0 && tvs_glused < tvs_gln {
+        // the globals' checker bounds first
+        if tvs_glassume() {
+            return 1;
+        }
+        v = tvp_known(p);
+    }
     if v == 2 && tok < MAX_TOK && sf_pvs[tok] == 4 {
         tvp_assume(tvt_notp(p));
         tvs_nassume = wadd(tvs_nassume, 1);
@@ -176,7 +237,10 @@ fn tvs_trap(p: u64, tok: u64) -> u64 {
     }
     if v == 1 {
         // a body check (not an @pre/@span entry check)
-        tvs_tforked = tok < MAX_TOK;
+        // and x86 never tested it (its predicate is not among the facts
+        // of the x86 run: a flipped or wrong check still fails)
+        tvs_tforked = tok < MAX_TOK && tvp_among(tvt_pbase(p), tvs_xnl) == 0;
+        tvs_tglob = tok < MAX_TOK && tvt_hasload(6, tvt_pbase(p));
         tvs_st = 1;
         tvc_out(TVC_SRC, TVO_TRAP, 0);
         return 1;
@@ -466,7 +530,9 @@ var tvs_esz: u64;
     if s < SYM_CAP && gv_def[s] != 0 {
         let ty = gv_ty[s];
         if ty == TY_U64 {
-            return tvc_load(TVC_SRC, tvt_k(gv_addr[s]), 8);
+            let gv = tvc_load(TVC_SRC, tvt_k(gv_addr[s]), 8);
+            tvs_glnote(s, gv);
+            return gv;
         }
         if ty == TY_U8 {
             return tvc_load(TVC_SRC, tvt_k(gv_addr[s]), 1);
@@ -1246,6 +1312,9 @@ fn tvs_run(i: u64) -> u64 {
     tvs_nassume = 0;
     tvs_isym = 0;
     tvs_tforked = 0;
+    tvs_tglob = 0;
+    tvs_gln = 0;
+    tvs_glused = 0;
     if i >= MAX_FN {
         tvs_stop(TSR_SYNTAX);
         return 0;
