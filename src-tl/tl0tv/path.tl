@@ -1,0 +1,462 @@
+// tl0tv/path.tl: the paths of one side of a tl0tv check (the tl0 source or the
+// machine code), enumerated depth first by running the side again with a
+// prefix of fork decisions fixed (as tv0 does): each run follows the
+// decisions recorded so far, takes 0 at every new fork, and records the
+// condition and the decision in its path condition; after the run the last
+// 0 decision becomes 1 and the decisions after it are dropped. A fork whose
+// condition is a constant, or a condition (or its negation) the path has
+// already decided, takes no decision. So every run is one path, the paths
+// of a side partition its inputs, and a side's runs end when no 0 decision
+// is left or a budget is spent (out of scope).
+//
+// A run records its stores to memory (tvp_store: address, value, size; the
+// number of stores so far is the memory version a load reads, tvp_ver) and
+// ends with an outcome (tvp_end): it returned a value, trapped (tl0's one
+// trap), faulted (the machine divided by zero) or went out of scope (an
+// operation tl0tv does not model; tvp_why says which).
+
+const TVP_DEC = 4096;
+const TVP_PATHS = 8192;
+// paths one side may take before its function is out of scope
+const TVP_SIDE_MAX = 2048;
+const TVP_PCRUN = 2048;
+const TVP_STRUN = 512;
+const TVP_PCPOOL = 2097152;
+const TVP_STPOOL = 1048576;
+
+const TVP_RET = 1;
+const TVP_TRAP = 2;
+const TVP_OOS = 3;
+const TVP_FAULT = 4;
+const TVP_EXIT = 5;
+// the source broke a callee's unchecked contract: nothing to compare
+const TVP_UB = 6;
+const TVP_PBUDGET = 20000;
+
+var tvp_dec: [u8; TVP_DEC];
+var tvp_ndec: u64;
+var tvp_nfix: u64;
+
+// The trap kind a source run halted with (tl0tv/src.tl tvq_chk).
+var tvp_tkind: u64;
+
+// The current run: its path condition (term, decision) and stores.
+var tvp_pct: [u64; TVP_PCRUN];
+var tvp_pcv: [u8; TVP_PCRUN];
+var tvp_npc: u64;
+var tvp_sta: [u64; TVP_STRUN];
+var tvp_stv: [u64; TVP_STRUN];
+var tvp_sts: [u64; TVP_STRUN];
+var tvp_nst: u64;
+// Why the run went out of scope (0: it did not) and where.
+var tvp_why: u64;
+var tvp_why_at: u64;
+
+// The finished paths of side 0 (source) and side 1 (machine code): path p
+// of side s is index s * TVP_PATHS + p.
+var tvp_pk: [u8; 16384];
+var tvp_pret: [u64; 16384];
+var tvp_pconv: [u64; 16384];
+var tvp_pcy: [u64; 16384];
+var tvp_ptk: [u8; 16384];
+var tvp_ppc: [u64; 16384];
+var tvp_ppn: [u64; 16384];
+var tvp_pst: [u64; 16384];
+var tvp_psn: [u64; 16384];
+var tvp_np: [u64; 2];
+var tvp_poolt: [u64; TVP_PCPOOL];
+var tvp_poolv: [u8; TVP_PCPOOL];
+var tvp_npool: u64;
+var tvp_spa: [u64; TVP_STPOOL];
+var tvp_spv: [u64; TVP_STPOOL];
+var tvp_sps: [u64; TVP_STPOOL];
+var tvp_nspool: u64;
+// A side ran past a budget or a table: its paths are incomplete.
+var tvp_over: u64;
+
+// What the checker assumes of global scalars (tl0c/safety.tl sf_ghi: a
+// @range, a u8, or the bound inference found every store to keep): at
+// address tvp_ga[h], loads of size tvp_gn[h] are at most tvp_gh[h]. The
+// checker proves every store keeps it, so it holds in every memory
+// version; tvp_ld adds it to tvp_facts for each load it makes.
+const TVP_GCAP = 65536;
+const TVP_GMASK = 65535;
+var tvp_ga: [u64; TVP_GCAP];
+var tvp_gh: [u64; TVP_GCAP];
+var tvp_gn: [u8; TVP_GCAP];
+var tvp_facts: u64;
+
+@total fn tvp_gslot(a: u64) -> u64 {
+    return (wmul(a, 0x9e3779b97f4a7c15) >> 40) & TVP_GMASK;
+}
+
+// Fill the table from the globals tl0c laid out (after its passes).
+@total fn tvp_globals() -> u64 {
+    let s = 0;
+    while s < SYM_CAP fuel SYM_CAP {
+        if gv_def[s] != 0 {
+            let t = gv_ty[s];
+            if t < MAX_TY && (ty_kind[t] == TYK_U64 || ty_kind[t] == TYK_U8) {
+                let n = 8;
+                let top = TVT_ALL;
+                if ty_kind[t] == TYK_U8 {
+                    n = 1;
+                    top = 255;
+                }
+                let hi = sf_ghi(s);
+                let a = gv_addr[s];
+                if hi < top && a != 0 {
+                    let h = tvp_gslot(a);
+                    let k = 0;
+                    while k < TVP_GCAP && tvp_ga[h] != 0 && tvp_ga[h] != a fuel TVP_GCAP {
+                        h = (h + 1) & TVP_GMASK;
+                        k = k + 1;
+                    }
+                    if tvp_ga[h] == 0 || tvp_ga[h] == a {
+                        tvp_ga[h] = a;
+                        tvp_gh[h] = hi;
+                        tvp_gn[h] = n;
+                    }
+                }
+            }
+        }
+        s = s + 1;
+    }
+    return 0;
+}
+
+// A load of n bytes at a in memory version ver, with its global fact.
+@total fn tvp_ld(n: u64, ver: u64, a: u64) -> u64 {
+    if tvp_conc != 0 && tvt_isk(a) {
+        return tvt_k(tvp_cm_rd(tvt_v(a), n));
+    }
+    let l = tvt_ld(n, ver, a);
+    if tvt_isk(a) && l != 0 {
+        let v = tvt_v(a);
+        let h = tvp_gslot(v);
+        let k = 0;
+        while k < TVP_GCAP && tvp_ga[h] != 0 fuel TVP_GCAP {
+            if tvp_ga[h] == v {
+                if tvp_gn[h] == n {
+                    let f = tvt_ule(l, tvt_k(tvp_gh[h]));
+                    if tvp_facts == 0 {
+                        tvp_facts = f;
+                    } else {
+                        tvp_facts = tvt_band(tvp_facts, f);
+                    }
+                }
+                return l;
+            }
+            h = (h + 1) & TVP_GMASK;
+            k = k + 1;
+        }
+    }
+    return l;
+}
+
+// Concrete memory (tvp_conc 1): bytes by address in an open-addressed
+// table, 0 where never written; tl0tv fills it from a counterexample's
+// model before running both sides on it.
+const TVP_CMCAP = 65536;
+const TVP_CMMASK = 65535;
+var tvp_conc: u64;
+var tvp_cma: [u64; TVP_CMCAP];
+var tvp_cmv: [u8; TVP_CMCAP];
+var tvp_cmu: [u8; TVP_CMCAP];
+
+@total fn tvp_cm_clear() -> u64 {
+    let i = 0;
+    while i < TVP_CMCAP fuel TVP_CMCAP {
+        tvp_cmu[i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+@total fn tvp_cm_slot(a: u64) -> u64 {
+    let h = (wmul(a, 0x9e3779b97f4a7c15) >> 40) & TVP_CMMASK;
+    let k = 0;
+    while k < TVP_CMCAP && tvp_cmu[h] != 0 && tvp_cma[h] != a fuel TVP_CMCAP {
+        h = (h + 1) & TVP_CMMASK;
+        k = k + 1;
+    }
+    return h;
+}
+@total fn tvp_cm_rd(a: u64, n: u64) -> u64 {
+    let v = 0;
+    let i = 0;
+    while i < n && i < 8 fuel 8 {
+        let h = tvp_cm_slot(wadd(a, i));
+        if tvp_cmu[h] != 0 {
+            v = v | (tvp_cmv[h] << (8 * i));
+        }
+        i = i + 1;
+    }
+    return v;
+}
+// A write of n bytes of v at a (keep 1: an initial byte, not over one
+// already there).
+@total fn tvp_cm_put(a: u64, v: u64, n: u64, keep: u64) -> u64 {
+    let i = 0;
+    while i < n && i < 8 fuel 8 {
+        let h = tvp_cm_slot(wadd(a, i));
+        if !(keep != 0 && tvp_cmu[h] != 0) {
+            tvp_cma[h] = wadd(a, i);
+            tvp_cmv[h] = (v >> (8 * i)) & 255;
+            tvp_cmu[h] = 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+@total fn tvp_cm_wr(a: u64, v: u64, n: u64) -> u64 {
+    return tvp_cm_put(a, v, n, 0);
+}
+
+// Pruning at forks: the assumptions of the function being checked, so a
+// fork that the path condition (with them and the facts so far) already
+// decides takes no decision (tl0tv/blast.tl answers).
+var tvp_asm: u64;
+var tvp_prune: u64;
+// The side being run, and the paths it may enumerate before forks prune.
+@range(2) var tvp_side: u64;
+const TVP_PRUNE_AFTER = 48;
+var tvp_nprune: u64;
+
+// The path condition so far, with the assumptions and facts, as a term.
+@total fn tvp_pcterm() -> u64 {
+    let a = tvt_k(1);
+    if tvp_asm != 0 {
+        a = tvp_asm;
+    }
+    if tvp_facts != 0 {
+        a = tvt_band(a, tvp_facts);
+    }
+    let i = 0;
+    let n = tvp_npc;
+    while i < n && i < TVP_PCRUN fuel TVP_PCRUN {
+        let c = tvp_pct[i];
+        if tvp_pcv[i] == 0 {
+            c = tvt_bnot(c);
+        }
+        a = tvt_band(a, c);
+        i = i + 1;
+    }
+    return a;
+}
+
+@total fn tvp_reset() -> u64 {
+    tvp_facts = 0;
+    tvp_np[0] = 0;
+    tvp_np[1] = 0;
+    tvp_npool = 0;
+    tvp_nspool = 0;
+    tvp_over = 0;
+    return 0;
+}
+
+// Before a side's first run.
+@total fn tvp_side_begin() -> u64 {
+    tvp_ndec = 0;
+    tvp_nfix = 0;
+    return 0;
+}
+
+@total fn tvp_run_begin() -> u64 {
+    tvp_ndec = 0;
+    tvp_npc = 0;
+    tvp_nst = 0;
+    tvp_why = 0;
+    tvp_why_at = 0;
+    tvp_tkind = 0;
+    return 0;
+}
+
+// Give up on this run: an operation out of tl0tv's scope (why, at).
+@total fn tvp_oos(why: u64, at: u64) -> u64 {
+    if tvp_why == 0 {
+        tvp_why = why;
+        tvp_why_at = at;
+    }
+    return 0;
+}
+
+// The decision already recorded on this path for condition c, or 2.
+@total fn tvp_known(c: u64) -> u64 {
+    let neg = 0;
+    let x = c;
+    // c is x ^ 1 for a boolean x: look x up and flip it.
+    if tvt_op(c) == TO_XOR && tvt_is1(tvt_b(c)) && tvt_isbool(tvt_a(c)) {
+        x = tvt_a(c);
+        neg = 1;
+    }
+    let i = 0;
+    let n = tvp_npc;
+    while i < n && i < TVP_PCRUN fuel TVP_PCRUN {
+        if tvp_pct[i] == x {
+            return tvp_pcv[i] ^ neg;
+        }
+        i = i + 1;
+    }
+    return 2;
+}
+
+// The branch a run takes on boolean condition c (1 when c holds).
+@total fn tvp_fork(c: u64) -> u64 {
+    if c == 0 {
+        tvp_oos(1, 0);
+        return 0;
+    }
+    if tvt_isk(c) {
+        return tvt_v(c) != 0;
+    }
+    let kd = tvp_known(c);
+    if kd != 2 {
+        return kd;
+    }
+    if tvp_npc >= TVP_PCRUN {
+        tvp_oos(2, 0);
+        return 0;
+    }
+    if tvp_prune != 0 && tvp_conc == 0 && tvp_np[tvp_side] >= TVP_PRUNE_AFTER {
+        // a side the path condition rules out: no decision, kept as a fact
+        let pc = tvp_pcterm();
+        let forced = 2;
+        if tvb_sat(tvt_band(pc, c), TVP_PBUDGET) == 0 {
+            forced = 0;
+        } else if tvb_sat(tvt_band(pc, tvt_bnot(c)), TVP_PBUDGET) == 0 {
+            forced = 1;
+        }
+        if forced != 2 {
+            let j = tvp_npc;
+            if j < TVP_PCRUN {
+                tvp_pct[j] = c;
+                tvp_pcv[j] = forced & 1;
+                tvp_npc = j + 1;
+            }
+            tvp_nprune = wadd(tvp_nprune, 1);
+            return forced;
+        }
+    }
+    let k = tvp_ndec;
+    if k >= TVP_DEC || tvp_npc >= TVP_PCRUN {
+        tvp_oos(2, 0);
+        return 0;
+    }
+    let d = 0;
+    if k < tvp_nfix {
+        d = tvp_dec[k];
+    } else {
+        tvp_dec[k] = 0;
+    }
+    tvp_ndec = k + 1;
+    let j = tvp_npc;
+    tvp_pct[j] = c;
+    tvp_pcv[j] = d & 1;
+    tvp_npc = j + 1;
+    return d & 1;
+}
+
+// After a run: the next decision prefix (1), or none is left (0).
+@total fn tvp_next() -> u64 {
+    let k = tvp_ndec;
+    if k > TVP_DEC {
+        return 0;
+    }
+    while k > 0 fuel TVP_DEC {
+        k = k - 1;
+        if tvp_dec[k] == 0 {
+            tvp_dec[k] = 1;
+            tvp_nfix = k + 1;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+@total fn tvp_ver() -> u64 {
+    return tvp_nst;
+}
+
+// A store of size n (8 or 1) of value v at address a.
+@total fn tvp_store(a: u64, v: u64, n: u64) -> u64 {
+    if tvp_conc != 0 && tvt_isk(a) && tvt_isk(v) {
+        tvp_cm_wr(tvt_v(a), tvt_v(v), n);
+    }
+    let j = tvp_nst;
+    if j >= TVP_STRUN {
+        tvp_oos(3, 0);
+        return 0;
+    }
+    tvp_sta[j] = a;
+    tvp_stv[j] = v;
+    tvp_sts[j] = n;
+    tvp_nst = j + 1;
+    return 0;
+}
+
+// The run ends on side s with outcome kind (TVP_*), its return value and,
+// for the machine, the term that its calling convention held.
+// The carry state at entry: r11, which holds 0 or 1 in a program that
+// uses adc, sbb or carry (tl0c keeps the carry there and no local in it),
+// else an ordinary register the function must give back.
+@total fn tvp_cy0() -> u64 {
+    if cy_used != 0 {
+        return tvt_and(tvt_var(64 + 11), tvt_k(1));
+    }
+    return tvt_var(64 + 11);
+}
+
+// The carry state a run ends with.
+var tvp_cy: u64;
+
+@total fn tvp_end(s: u64, kind: u64, ret: u64, conv: u64) -> u64 {
+    if s > 1 {
+        return 0;
+    }
+    let p = tvp_np[s];
+    let npc = tvp_npc;
+    let nst = tvp_nst;
+    if p >= TVP_PATHS || npc > TVP_PCRUN || nst > TVP_STRUN || tvp_npool > TVP_PCPOOL - npc || tvp_nspool > TVP_STPOOL - nst {
+        tvp_over = 1;
+        return 0;
+    }
+    let k = kind;
+    if tvp_why != 0 {
+        k = TVP_OOS;
+    }
+    let i = s * TVP_PATHS + p;
+    tvp_pk[i] = k & 255;
+    tvp_pret[i] = ret;
+    tvp_pconv[i] = conv;
+    tvp_pcy[i] = tvp_cy;
+    tvp_ptk[i] = tvp_tkind & 255;
+    tvp_ppc[i] = tvp_npool;
+    tvp_ppn[i] = npc;
+    tvp_pst[i] = tvp_nspool;
+    tvp_psn[i] = nst;
+    let j = 0;
+    while j < npc && j < TVP_PCRUN fuel TVP_PCRUN {
+        let q = tvp_npool;
+        if q >= TVP_PCPOOL {
+            return 0;
+        }
+        tvp_poolt[q] = tvp_pct[j];
+        tvp_poolv[q] = tvp_pcv[j];
+        tvp_npool = q + 1;
+        j = j + 1;
+    }
+    j = 0;
+    while j < nst && j < TVP_STRUN fuel TVP_STRUN {
+        let q = tvp_nspool;
+        if q >= TVP_STPOOL {
+            return 0;
+        }
+        tvp_spa[q] = tvp_sta[j];
+        tvp_spv[q] = tvp_stv[j];
+        tvp_sps[q] = tvp_sts[j];
+        tvp_nspool = q + 1;
+        j = j + 1;
+    }
+    tvp_np[s] = p + 1;
+    return 0;
+}
