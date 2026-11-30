@@ -150,7 +150,7 @@ var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
 const SF_WBUF = 320;     // sf_words's bytes
-var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined ";
+var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined entry ";
 // @modifies_assumed("reason") per function symbol, and the pending one: the
 // function's call2 sites run generated code assumed to store no tl0 global
 // (tests/jit_stores checks the generated code; scripts/scorecard.sh counts
@@ -546,6 +546,7 @@ fn sf_attrs() -> u64 {
     sf_pc2 = 0;
     sf_prf = 0;
     cy_pn = 0;
+    je_reset_p();
     gn_reset_p();
     dt_reset_p();
     let any = 0;
@@ -780,6 +781,9 @@ fn sf_attrs() -> u64 {
                 t0_fail(60);
             }
             sf_prf = 1;
+        } else if w == 43 {
+            // @entry(B, M) or @entry(B, M, G): tl0c/jitent.tl
+            je_attr();
         }
     }
     if any && tk_is_p(P_SEMI) {
@@ -806,8 +810,8 @@ fn sf_attrs() -> u64 {
         }
         // @range alone before a var; the others before a fn.
         let want = S_FN;
-        if sf_pr != 0 || cy_pn != 0 || gn_pcache != 0 {
-            if sf_pr != 0 && cy_pn != 0 {
+        if sf_pr != 0 || cy_pn != 0 || gn_pcache != 0 || je_pm != 0 {
+            if (sf_pr != 0 && cy_pn != 0) || (je_pm != 0 && (sf_pr != 0 || cy_pn != 0)) {
                 t0_fail(60);
             }
             want = S_VAR;
@@ -845,6 +849,7 @@ fn sf_attrs() -> u64 {
     sf_vrng[name] = sf_pr;
     sf_pr = 0;
     cy_attr_var(name);
+    je_attr_var(name);
     dt_attr_var(name);
     return 0;
 }
@@ -5336,6 +5341,10 @@ fn sf_call(n: u64) -> u64 {
             fail_at(1, 0);
         }
         sf_ncall = c_ncall + 1;
+        if n == S_CALL2 {
+            // before the havoc below: a JIT entry's guard (tl0c/jitent.tl)
+            je_pre(base, na);
+        }
         es_call_pre(n, base, na);
         es_mcall(n);
         sf_gh_call(n);
@@ -5500,7 +5509,10 @@ fn sf_call(n: u64) -> u64 {
             cy_reset();
             sf_cy_keep(cm);
         }
-        sf_raw(line);
+        // a call2 into a JIT entry is a call of its model (tl0c/jitent.tl)
+        if n != S_CALL2 || je_site(base, na, line) == 0 {
+            sf_raw(line);
+        }
     } else if n == S_READ || n == S_WRITE || n == S_ARGV || n == S_MPROTECT || n == S_ARENA || n == S_MMAP || n == S_ARENA_RESERVE {
         sf_sitek((n == S_READ || n == S_WRITE) && na == 4 && sf_rw_ok(rwb, base, rwx), line, 12);
     }
@@ -8032,6 +8044,7 @@ fn sf_check() -> u64 {
     af_check();
     es_check();
     cy_check();
+    je_check();
     sf_once_reach();
     sf_once_assigns();
     sf_dfs();
@@ -8641,6 +8654,7 @@ fn sf_report() -> u64 {
     es_report();
     sf_roots_report();
     cy_report();
+    je_report();
     flush();
     return 0;
 }

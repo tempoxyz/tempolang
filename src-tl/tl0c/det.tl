@@ -951,7 +951,9 @@ var dt_cur: u64;                // the walked function (fl_*)
             } else if s == S_CALL2 {
                 if trusted {
                     dt_ntc2 = wadd(dt_ntc2, 1);
-                } else {
+                } else if je_call_at(t) == 0 {
+                    // a JIT entry's code computes its checked model
+                    // (tl0c/jitent.tl)
                     dt_viol(209, t);
                 }
             }
