@@ -155,7 +155,7 @@ var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
 const SF_WBUF = 320;     // sf_words's bytes
-var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined ";
+var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined untrusted ";
 // @modifies_assumed("reason") per function symbol, and the pending one: the
 // function's call2 sites run generated code assumed to store no tl0 global
 // (tests/jit_stores checks the generated code; scripts/scorecard.sh counts
@@ -552,7 +552,8 @@ var sf_usl: [u64; SF_US];
 }
 
 // The attribute word symbol s spells: 1 init .. 6 consensus .. 10 trusted,
-// 11 legacy .. 30 jit, 31 modifies_assumed, or 0.
+// 11 legacy .. 30 jit, 31 modifies_assumed, 32 deterministic .. 36 sorts,
+// 37 mode .. 40 ghost, 41 refines, 42 unrefined, 43 untrusted, or 0.
 @total fn sf_word_of(s: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
@@ -609,6 +610,7 @@ fn sf_attrs() -> u64 {
     cy_pn = 0;
     gn_reset_p();
     dt_reset_p();
+    tn_p = 0;
     let any = 0;
     let seen = 0;
     let tq = tp;
@@ -853,10 +855,13 @@ fn sf_attrs() -> u64 {
                 t0_fail(60);
             }
             sf_prf = 1;
+        } else if w == 43 {
+            // @untrusted: tl0c/taint.tl.
+            tn_attr();
         }
     }
     if any && tk_is_p(P_SEMI) {
-        if es_pe != 0 || es_pm != 0 || sf_prf != 0 {
+        if es_pe != 0 || es_pm != 0 || sf_prf != 0 || tn_p != 0 {
             t0_fail(60);
         }
         bg_not_fn();
@@ -894,7 +899,7 @@ fn sf_attrs() -> u64 {
             want = S_VAR;
         }
         // @stage alone may come before a var or a const (tl0c/gens.tl).
-        if want == S_FN && sf_pa == 0 && sf_prf == 0 && sf_pon == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && sf_proot == 0 && rg_pspan == 0 && sf_psl == 0 && bg_n == bg_p0 && ic_pending() == 0 && gn_want(j) != 0 {
+        if want == S_FN && sf_pa == 0 && sf_prf == 0 && sf_pon == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && sf_proot == 0 && rg_pspan == 0 && sf_psl == 0 && bg_n == bg_p0 && ic_pending() == 0 && (gn_want(j) != 0 || tn_want(j) != 0) {
             want = sf_tv(j);
         }
         // @slots alone may also come before a const (tl0c/own.tl).
@@ -6129,6 +6134,7 @@ fn sf_call(n: u64) -> u64 {
         rg_av[sf_asp] = rg_xv;
         rg_ar[sf_asp] = rg_xr;
         rg_at[sf_asp] = ast;
+        tn_arg_end(sf_asp, tp);
         sf_asp = sf_asp + 1;
         if na >= T0_U64_MAX {
             fail_at(1, 0);
@@ -6148,6 +6154,8 @@ fn sf_call(n: u64) -> u64 {
             break;
         }
     }
+    // sizes from input (tl0c/taint.tl)
+    tn_call(n, base, na, line);
     if sf_user(n) || n == S_CALL2 {
         let c_ncall = sf_ncall;
         if c_ncall >= T0_U64_MAX {
@@ -8283,6 +8291,7 @@ fn sf_while() -> u64 {
     sf_opt = ce;
     sf_pv_note(it <= fv, 0);
     let n = sf_min(fv, it);
+    tn_loop(cs, ce, n, line);
     // the loop's trip bound for @insns (tl0c/cost.tl), from real walks
     if sf_quiet == 0 && sf_infer == 0 && sf_kmode == 0 {
         ic_trip_note(cs, sf_min(n, ic_itn), it != SF_NONE || ic_itn != SF_NONE);
@@ -8856,6 +8865,8 @@ fn sf_check() -> u64 {
     sf_sccs();
     sf_infer_ranges();
     sf_param_ranges();
+    // Size taint's summaries (tl0c/taint.tl), which the walks' sinks read.
+    tn_prep();
     // Callers first: each parameter's join over its calls (tl0c/infer.tl).
     in_prepass();
     let k = 0;
@@ -9478,6 +9489,7 @@ fn sf_report() -> u64 {
     dt_report();
     gn_report();
     md_report();
+    tn_report();
     af_report();
     es_report();
     sf_roots_report();

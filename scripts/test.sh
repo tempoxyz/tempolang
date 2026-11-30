@@ -90,7 +90,7 @@ x86_elf    rt.tl elf.tl drivers/x86_elf.tl
 x86_exe    rt.tl x86.tl elf.tl drivers/x86_exe.tl
 interp     rt.tl u256.tl num.tl lex.tl parse.tl interp.tl drivers/interp.tl drivers/interp_main.tl
 dst        rt.tl sys.tl u256.tl num.tl lex.tl parse.tl interp.tl errs.tl prover.tl lin.tl aara.tl costw.tl gen0.tl dst/rng.tl dst/store.tl dst/native_g0.tl dst/modes.tl dst/steer2.tl dst/main.tl dst/stdin.tl
-tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl x86dec.tl tl0c/target_zen4.tl tl0c/gen.tl tl0c/safety.tl tl0c/region.tl tl0c/units.tl tl0c/session.tl tl0c/gens.tl tl0c/modes.tl tl0c/capck.tl tl0c/effects.tl tl0c/cost.tl tl0c/det.tl tl0c/after.tl tl0c/ensures.tl tl0c/pure.tl tl0c/own.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
+tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl x86dec.tl tl0c/target_zen4.tl tl0c/gen.tl tl0c/safety.tl tl0c/region.tl tl0c/units.tl tl0c/session.tl tl0c/gens.tl tl0c/modes.tl tl0c/taint.tl tl0c/capck.tl tl0c/effects.tl tl0c/cost.tl tl0c/det.tl tl0c/after.tl tl0c/ensures.tl tl0c/pure.tl tl0c/own.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
 progs      rt.tl tests/lib/progs.tl sys.tl drivers/progs.tl
 u256       rt.tl u256.tl ../tests/drivers/u256_limbs.tl
 parse_tables rt.tl u256.tl lex.tl parse.tl drivers/parse_tables.tl
@@ -617,6 +617,16 @@ done
 if [ -n "$drivers" ]; then
   took drivers
   echo "slowest drivers (s): $(sort -rn "$T/driver_times" | head -n 12 | tr '\n' ' ')"
+fi
+# tests/taint (src-tl/tl0c/taint.tl): each ok_X.tl, built by the drivers'
+# tlc (t_taint), runs to exit 0: a size from input bounded by a guard, a
+# @capacity counter, a callee's @pre or a @span, or not from input at all.
+if [ -x "$T/t_taint" ]; then
+  for f in tests/taint/ok_*.tl; do
+    "$T/t_taint" build0 < "$f" > "$T/taint_ok" 2> "$T/taint_ok.err" && chmod +x "$T/taint_ok" && "$T/taint_ok"
+    code=$?
+    if [ $code = 0 ]; then ok "tests/taint run ${f##*/}"; else bad "tests/taint run ${f##*/}" "exit $code: $(head -c 200 "$T/taint_ok.err")"; fi
+  done
 fi
 # tests/gens (src-tl/tl0c/gens.tl): each ok_X.tl, built by the drivers' tlc
 # (t_gens), runs to exit 0: a memo, a cache the ender empties or a stage

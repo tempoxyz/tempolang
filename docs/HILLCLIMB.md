@@ -2270,3 +2270,130 @@ BUILD_JOBS=2); the tests below were run again after the rebase onto them:
   straight line; tests/modes/ok_unique.tl's addto 112 to 108. No node
   function is annotated unique (see Uniqueness), so no production code
   changes and no box run was made.
+## Implemented: size taint
+
+Status: on main. A length, count or depth read from outside the program
+reaches an allocation, a mapping, a write or a long loop only after a guard
+bounds it. The check is src-tl/tl0c/taint.tl, with hooks in safety.tl
+(the attribute word, the summaries before the walks, and one call each in
+sf_call and sf_while, where the interval prover has already turned every
+dominating guard into a range) and parse.tl (the item hooks). It adds no
+code: every ELF is byte for byte what it was.
+
+### Syntax
+
+    @untrusted fn rq_qty(a: u64, n: u64) -> u64    its result is read from input
+    @untrusted var rd_val: u64;                     every read of the global is
+
+Annotations are needed only at the sources: the few primitive readers.
+Everything else is inferred.
+
+### Rules and error numbers (210-211)
+
+Taint flows through lets and assignments (each local joined over all its
+assignments, to a fixed point), arithmetic and the arithmetic intrinsics,
+calls (a function's result summary: tainted, and which parameters flow to
+it, solved over the call graph to a fixed point), scalar globals (a global
+assigned a tainted value, "g = e;", is tainted in every function) and
+returns. A sink is checked on the safety walk against the prover's upper
+bound for its value at that point:
+
+| error | rule |
+|---|---|
+| 210 | a tainted value (or arithmetic over one, a product included) whose proven upper bound is above 2^32 sizes arena_alloc, arena_reserve, mmap or an mmap syscall6, is write's length, or is the argument for a callee's sink parameter |
+| 211 | a loop whose condition is tainted runs more than 2^32 times: the smaller of its fuel and its proven iteration bound is above 2^32 |
+
+A callee's sink parameters are found on the same walk (postorder, so a
+callee is done before its callers): a parameter whose value reaches a sink
+(an intrinsic above, a long loop, or a callee's sink parameter) with no
+bound below 2^32 at that point. A @pre on it, or a guard in the callee,
+bounds it there, so it is not one; nor is the length of a @span(p, n) pair,
+which every call proves to be bytes that exist. A guard against a constant
+(if n > MAX { return E; }) or a @capacity counter's bound gives the range;
+a guard against another tainted value does not. @untrusted takes no
+arguments and stands before a fn or alone before a var; anything else is
+60. check0 prints "taint: S sources, K sinks, P tainted proven, F
+sink-parameter functions, V flagged" when the program names a source.
+
+Not followed, so their readers are marked instead: a load (the readers that
+load input are the sources), a table element or memory a tainted value is
+stored into, and a global a callee stores one of its parameters into.
+Followed, that last one spread the taint of lengths already bounded by
+bytes in memory into the RLP decoder's and the block keeper's scratch
+globals (rd_off, rd_end, vt_tip_cap): 8 sinks on the validator, all false
+(hashes and copies of bytes that exist, an arena block grown to a block
+already received). Table indexes and raw memory offsets are not sinks: in
+checked code the safety walk already proves each in bounds (65), tainted or
+not.
+
+### Applied to the node
+
+Sources (13): rlp.tl's rd_len and rd_val (every RLP length and integer),
+node/codec.tl's pool_l (a decoded item's length or element count),
+consensus/codec.tl's cw_uint_s, net/p2p.tl's pp_varint and
+net/p2p_fetch.tl's pf_varint (commonware varints), net/stream.tl's
+ns_v0_len and ns_v1_open_hdr (frame lengths read before the frame),
+net/rlpx.tl's rx_open_hdr (the RLPx frame size), net/snappy.tl's sn_v (a
+snappy block's declared length), node/rpc_json.tl's rq_qty and rq_elems
+(a JSON-RPC quantity and an array's element count) and node/witness.tl's
+wt_be.
+
+tlc check0 on the validator: 11 sources, 4,615 sinks checked, 115 tainted
+sinks proven bounded, 83 functions with sink parameters (the arena and
+mapping wrappers, the hash and copy helpers, the block keeper), 0 flagged;
+on the follower: 7, 3,469, 104, 47, 0. Every size from those readers
+reaches its sinks through a guard that was already there (rlp_hdr's checks
+against the enclosing item, the callees' @pre caps, snappy's 2^32 @range,
+rx_open_hdr's 24 bits), so no real bug was found and no node code changed
+but the 13 attributes. tests/node/check0/run.sh: 0 violations on all four
+builds.
+
+EVM words are left to gas: with exec/word.tl's w_low64 and
+exec/pc_modexp.tl's pcm_word marked, three sites are flagged, all bounded
+by gas rather than by a constant: KECCAK256's and CREATE2's lengths (the
+memory expansion checked them against EV_MEMCAP and charged before, on a
+read of the same stack word the prover does not connect) and modexp's
+exponent walk (es < 2^40 by its mask, its cost charged before the walk).
+Those are charge-before-touch questions, not size bounds, and are not
+marked.
+
+### Tests
+
+- tests/taint (src-tl/tests/taint.run, the drivers group, built with
+  src-tl/tests/taint.files; scripts/test.sh runs the ok programs): 17
+  reject programs (210: an allocation through a sink parameter, directly,
+  under a guard against another tainted value, a product of guarded
+  factors, mmap, an mmap syscall6, arena_reserve, write, a span function's
+  other parameter, one past 2^32, a flow through a result, a scalar global,
+  a second argument and a sink parameter two calls deep, a global whose
+  writer the summaries see after its reader, a local tainted by a later
+  assignment; 211: a loop over an unchecked count; 60: @untrusted with
+  arguments, before a const, and another function attribute alone before
+  a var) and 8 ok programs that build and run to exit 0 (a constant guard,
+  a @capacity bound, a callee's @pre, a @span length, a @span length
+  against a region of any size, exactly 2^32, an unrelated local, a size
+  not from input), plus two check0 goldens for the counts.
+- bugrev/pool_al_taint (docs/BUGS.md, the pool intrinsic gas row): the
+  access-list walk of node/rpc_pool.tl pl_intrinsic bounded by the count
+  alone (k < na, na from pool_l) under a fuel too large to run out has no
+  open trap site for 65 to see, and is 211 at that line.
+- scripts/mutate.sh gains a taint area (tests/taint against the mutant
+  compiler). The tool cannot drop a mutant of a loop's step (the build
+  fails with 65 at the while, not at the mutated line), so the runs used
+  SITES lists without them. Two samples of 70 lines: 54 mutants, 35 killed
+  after the test additions (from 27); 56 mutants, 30 killed. Every survivor
+  is equivalent: the result of a function its callers ignore (tn_attr_var,
+  tn_local, tn_locals_clear, the report's), an internal-error code or an
+  index guard no input reaches (fail_at's arguments, n >= SYM_CAP made >),
+  a flag set to 2 instead of 1, a fixed point that runs more rounds
+  (deleting "ch = 0" or reporting a change always), or a redundant clear.
+
+### Measured
+
+- The validator, the xe validator, the follower and the full-state
+  follower built by this compiler from this tree (with the attributes) are
+  byte-identical to main's (4a011b6f) built by main's seed (sha256
+  b9d49fa5..., 327830d3..., e8cd8bb3..., 3ce666ac...).
+- The analysis is within the noise of the validator's check0 on the shared
+  Hand: 6.9, 7.4, 7.3 s with it against 7.2, 11.6, 7.5 s for main's seed
+  on main's source, interleaved.

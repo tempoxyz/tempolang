@@ -686,7 +686,7 @@ fn rx_body_len(size: u64) -> u64 {
     return on;
 }
 
-@span(c, RX_SIZE, in, 32) fn rx_open_hdr(c: u64, in: u64) -> u64 {
+@untrusted @span(c, RX_SIZE, in, 32) fn rx_open_hdr(c: u64, in: u64) -> u64 {
     let k = rx_ld(c, RX_IMAC);
     rx_mac_hdr(c, k, in);
     let d = 0;
