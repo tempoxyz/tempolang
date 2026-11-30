@@ -1,0 +1,6 @@
+# Lane 2 to depth 5: 20M steps (about 5 minutes on one core).
+2 5
+# Lane 3 to blocks of 4: 1.4M pool runs (about 2 minutes).
+3 4
+# Lane 5: 200,000 random 16-step sequences a root (about 2 minutes).
+5 200000
