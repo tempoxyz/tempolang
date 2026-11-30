@@ -96,6 +96,9 @@ const HD_FTC_S7 = 2;       // the token's slot 7 (transfer_policy_id)
 const HD_FTC_BIND = 3;     // the registry's token_transfer_policies[token]
 const HD_FTC_BFM = 4;      // the token's balances[fee manager]
 const HD_FTC_COLL = 5;     // the fee manager's collected_fees[coinbase][token]
+// A kept slot's index: every caller proves it below HD_FTC_N (tl0c/modes.tl,
+// 198), so hd_ftc_e[c] needs no bounds check.
+type FtcIx = u64 where self < HD_FTC_N;
 @cache(Sx) var hd_ftc_e: [SxEnt; 6];   // entry + 1, 0 none
 @cache(Sx) var hd_ftc_tv: u64;   // 1: the token group is for the token at hd_ftcb()
 @cache(Sx) var hd_ftc_cv: u64;   // 1: collected_fees is for the coinbase at hd_ftcb() + 32
@@ -114,7 +117,7 @@ var hd_ftc_b: u64;
     return hd_ftc_b;
 }
 
-@pre(c < HD_FTC_N) fn hd_ftc_drop(c: u64) -> u64 {
+fn hd_ftc_drop(c: FtcIx) -> u64 {
     hd_ftc_e[c] = 0;
     return 0;
 }
@@ -180,11 +183,11 @@ fn hd_ftg_take(e1: SxEnt) -> SxEnt {
 
 // The kept entry of slot c (after the group's check of the key's inputs),
 // or SX_MAXS: then the caller looks it up and keeps it (hd_ftc_put).
-@pre(c < HD_FTC_N) fn hd_ftc_get(c: u64) -> SxEnt {
+fn hd_ftc_get(c: FtcIx) -> SxEnt {
     return hd_ftg_take(hd_ftc_e[c]);
 }
 
-@pre(c < HD_FTC_N) fn hd_ftc_put(c: u64, e: SxEnt) -> u64 {
+fn hd_ftc_put(c: FtcIx, e: SxEnt) -> u64 {
     if e < SX_MAXS {
         hd_ftc_e[c] = e + 1;
     }
@@ -226,7 +229,7 @@ fn hd_ftg_take(e1: SxEnt) -> SxEnt {
 // The entry + 1 of slot (account word aw, key word kw) as state.tl's tables
 // hold it now, or 0 when there is none yet: sx_lookup's probe for the
 // account and sx_slookup's for the entry, without sx_slookup's create.
-@pure_in(Sx) @span(aw, 32, kw, 32) fn hd_ftg_find(aw: u64, kw: u64) -> SxEnt {
+@zero_alloc @pure_in(Sx) @span(aw, 32, kw, 32) fn hd_ftg_find(aw: u64, kw: u64) -> SxEnt {
     let ah = sx_ahash_of(aw) & SX_AMASK;
     let ai = SX_MAXA;
     let p = 0;
@@ -274,7 +277,7 @@ fn hd_ftg_take(e1: SxEnt) -> SxEnt {
 var hd_ftg_s: [u8; 160];
 
 // The NonceManager's expiring_nonce_ring_ptr (slot 3): entry + 1, or 0.
-@pure_in(Sx) fn hd_ftg_ring() -> SxEnt {
+@zero_alloc @pure_in(Sx) fn hd_ftg_ring() -> SxEnt {
     let s = bufaddr(hd_ftg_s);
     store64(s + 96, 0);
     store64(s + 104, HD_FTG_NM1);
@@ -314,7 +317,7 @@ var hd_ftg_s: [u8; 160];
 
 // Limb k (0..2) of the address word of the 20 bytes at a20 (w_from_be's
 // 20-byte form): the block's coinbase, read once per transaction.
-@stage(return: block) @span(a20, 20) fn hd_ftg_limb(a20: u64, k: u64) -> u64 {
+@zero_alloc @stage(return: block) @span(a20, 20) fn hd_ftg_limb(a20: u64, k: u64) -> u64 {
     if k == 0 {
         return bswap(load64(a20 + 12));
     }
@@ -729,12 +732,15 @@ var hd_ringk: [u8; 32];
 // transfer lane took.
 var hd_ft_c: [u64; 4];
 
-@total @pre(k < 4) fn hd_ft_count(k: u64) -> u64 {
+// A lane's counter: 0 the generic path, 1 to 3 the lanes (198 proves it).
+type FtLane = u64 where self < 4;
+
+@total fn hd_ft_count(k: FtLane) -> u64 {
     hd_ft_c[k] = wadd(hd_ft_c[k], 1);
     return 0;
 }
 
-@total @pre(k < 4) fn hd_ft_take(k: u64) -> u64 {
+@total fn hd_ft_take(k: FtLane) -> u64 {
     let v = hd_ft_c[k];
     hd_ft_c[k] = 0;
     return v;
@@ -1531,7 +1537,7 @@ var hd_ftp_pl: u64;   // and the payload's field bytes (the list's less the sign
 
 // hd_ftp_sigpay's checks of tx's kept bytes: 1 when they hold its payload
 // (hd_ftp_hb, hd_ftp_pl set), else 0.
-fn hd_ftp_parse(tx: u64) -> u64 {
+@zero_alloc fn hd_ftp_parse(tx: u64) -> u64 {
     if enc_fault != 0 || TxType(pool_o(tx)) != TxType.Tempo {
         return 0;
     }

@@ -95,7 +95,7 @@ const PAX_HW = 9;            // words per header (PX_HDR / 8)
 const PAX_BAD = 96;          // exit code of the halting checks below
 @range(64) var pax_w: u64;   // workers (0: off)
 @range(65536) var pax_win: u64;  // blocks per window
-@range(140737488355328) var pax_tab: u64;  // the shared mapping
+@range(140737488355328) @mode(contended) var pax_tab: u64;  // the shared mapping (MAP_SHARED: contended, tl0c/modes.tl)
 @range(140737488355328) var pax_stg: u64;  // the two staging buffers
 @range(140737488355328) var pax_lgm: u64;  // the two write logs
 var pax_off: u64;            // per window block: offset, length (worker: in its staging buffer)
@@ -231,7 +231,7 @@ fn pax_bad() -> u64 {
 
 // The shared and per-process tables as spans of their lengths. Each halts
 // while its table is unmapped (0).
-@trusted("pax_tab is 0 or the nd_shm map pax_init makes (its only assignment) of PAX_REG0 + w * PAX_WREG bytes, at least PAX_TABW * 8; halts on 0") @span(return, PAX_TABW * 8) fn pax_g_tab() -> u64 {
+@trusted("pax_tab is 0 or the nd_shm map pax_init makes (its only assignment) of PAX_REG0 + w * PAX_WREG bytes, at least PAX_TABW * 8; halts on 0") @span(return, PAX_TABW * 8) @mode(return: contended) @atomic fn pax_g_tab() -> u64 {
     if pax_tab == 0 {
         return pax_bad();
     }
@@ -260,31 +260,48 @@ fn pax_bad() -> u64 {
 }
 
 // Word o / 8 (o a multiple of 8) of the control page and headers.
-@pre(o < 75501568) fn pax_tld(o: u64) -> u64 {
+@atomic @pre(o < 75501568) fn pax_tld(o: u64) -> u64 {
     return span_ld64(pax_g_tab(), PAX_TABW, o / 8);
 }
 
-@pre(o < 75501568) fn pax_tst(o: u64, v: u64) -> u64 {
+@atomic @pre(o < 75501568) fn pax_tst(o: u64, v: u64) -> u64 {
     return span_st64(pax_g_tab(), PAX_TABW, o / 8, v);
 }
 
 // Word f of transaction header gk (import.tl's PX_HDR layout).
-@pre(gk < PAX_CAP && f < PAX_HW) fn pax_hld(gk: u64, f: u64) -> u64 {
+@atomic @pre(gk < PAX_CAP && f < PAX_HW) fn pax_hld(gk: u64, f: u64) -> u64 {
     return span_ld64(pax_g_tab(), PAX_TABW, PAX_HDR0 / 8 + PAX_HW * gk + f);
 }
 
-@pre(gk < PAX_CAP && f < PAX_HW) fn pax_hst(gk: u64, f: u64, v: u64) -> u64 {
+@atomic @pre(gk < PAX_CAP && f < PAX_HW) fn pax_hst(gk: u64, f: u64, v: u64) -> u64 {
     return span_st64(pax_g_tab(), PAX_TABW, PAX_HDR0 / 8 + PAX_HW * gk + f, v);
 }
 
 // Word f of header gk's entry in the senders helper's table (pax_rhelp):
 // the sender in words 0 to 2 (20 bytes), the window it is for plus 1 in 3.
-@pre(gk < PAX_CAP && f < 4) fn pax_sld(gk: u64, f: u64) -> u64 {
+@atomic @pre(gk < PAX_CAP && f < 4) fn pax_sld(gk: u64, f: u64) -> u64 {
     return span_ld64(pax_g_tab(), PAX_TABW, PAX_SIDE0 / 8 + 4 * gk + f);
 }
 
-@pre(gk < PAX_CAP && f < 4) fn pax_sst(gk: u64, f: u64, v: u64) -> u64 {
+@atomic @pre(gk < PAX_CAP && f < 4) fn pax_sst(gk: u64, f: u64, v: u64) -> u64 {
     return span_st64(pax_g_tab(), PAX_TABW, PAX_SIDE0 / 8 + 4 * gk + f, v);
+}
+
+// An owned slice of the shared mapping at byte o (tl0c/modes.tl: an @atomic
+// accessor's declared result is its audited claim): worker w's record
+// region and its senders' slots (only w writes them, by the partition
+// g % n == w), the headers worker 0 groups between the phase-1 barrier and
+// PAX_SCHED's publish, and the committer's reads of headers the workers
+// published (import.tl imp_pa_*). Everything else goes through the word
+// accessors above.
+@mode(return: uncontended) @atomic fn pax_own(o: u64) -> u64 {
+    return pax_tab + o;
+}
+
+// The same claim over the whole table, as a span (the summary's counters,
+// which only the committer reads after the window's barrier).
+@span(return, PAX_TABW * 8) @mode(return: uncontended) @atomic fn pax_g_own() -> u64 {
+    return pax_g_tab();
 }
 
 // The node codec's pool (node/codec.tl) as the block decoder left it: a
@@ -1318,8 +1335,8 @@ fn pax_before() -> u64 {
     }
     imp_pa_on = 1;
     dec_lazy = 1;
-    imp_pa_tab = pax_tab;
-    imp_pa_hdr = pax_tab + PAX_HDR0;
+    imp_pa_tab = pax_own(0);
+    imp_pa_hdr = pax_own(PAX_HDR0);
     imp_pa_g = pax_g;
     imp_pa_cap = PAX_CAP;
     imp_pa_gen = pax_gen;
@@ -1817,7 +1834,7 @@ fn pax_rwin(t: u64) -> u64 {
             let tx = fld(txs, k);
             if gk < PAX_CAP && pax_hld(gk, 8) != t && dec_txl(tx) == 0 && (imp_px_meta(tx, 0) & 1) == 0 {
                 pax_sst(gk, 3, 0);
-                let rq = pax_recover_q(tx, pax_tab + PAX_SIDE0 + 32 * gk, arm);
+                let rq = pax_recover_q(tx, pax_own(PAX_SIDE0 + 32 * gk), arm);
                 if rq >= 256 && pax_sqn < 256 {
                     pax_sq_g[pax_sqn] = gk;
                     pax_sq_p[pax_sqn] = rq - 256;
@@ -2441,7 +2458,7 @@ fn pax_sq_resolve() -> u64 {
                     if nb > 1 && pax_sqn < 256 {
                         arm = 1;
                     }
-                    let rq = pax_recover_q(t, pax_tab + PAX_HDR0 + PX_HDR * gk + 32, arm);
+                    let rq = pax_recover_q(t, pax_own(PAX_HDR0 + PX_HDR * gk + 32), arm);
                     if rq >= 256 && pax_sqn < 256 {
                         pax_sq_g[pax_sqn] = gk;
                         pax_sq_p[pax_sqn] = rq - 256;
@@ -2534,7 +2551,7 @@ fn pax_sq_resolve() -> u64 {
         }
         if gk < PAX_CAP && gk >= past && pax_hld(gk, 3) == w + 1 {
             let c0 = pax_us();
-            sx_bytes_copy(pax_snd, pax_tab + PAX_HDR0 + PX_HDR * gk + 32, 20);
+            sx_bytes_copy(pax_snd, pax_own(PAX_HDR0 + PX_HDR * gk + 32), 20);
             let z = 0;
             while z < 12 fuel 12 {
                 span_st8(pax_g_snd(), 64, 20 + z, 0);
@@ -2553,7 +2570,7 @@ fn pax_sq_resolve() -> u64 {
             exec_par_sync();
             let pos = pax_pos;
             if PAX_WREG - pos > 65536 {
-                len = pax_par_run(fld(txs, k), pax_snd, env, pax_tab + ro + pos, PAX_WREG - pos);
+                len = pax_par_run(fld(txs, k), pax_snd, env, pax_own(ro + pos), PAX_WREG - pos);
             }
             if len == 0 {
                 pax_hst(gk, 2, exec_par_rok());   // 1: ran with its writes kept (window owners)
@@ -2916,11 +2933,11 @@ fn pax_blk(keys: u64, root: u64) -> u64 {
 }
 
 @trusted("import.tl's imp_px_sched: owners for window transactions [g, g + n) from their headers and side-table entries") fn pax_sslice(g: u64, n: u64) -> u64 {
-    return imp_px_sched(pax_tab + PAX_HDR0, pax_skm, g, n, pax_w, pax_scap, pax_gen, pax_tab, pax_sched);
+    return imp_px_sched(pax_own(PAX_HDR0), pax_skm, g, n, pax_w, pax_scap, pax_gen, pax_own(0), pax_sched);
 }
 
 fn pax_sched_put() -> u64 {
-    return imp_px_sched_put(pax_g_tab());
+    return imp_px_sched_put(pax_g_own());
 }
 
 // 1 for a system transaction; with TL_PAR_XPTR, 2 for an expiring-nonce

@@ -156,7 +156,7 @@ const W_CDR = 93;
     return w_add_c_s(d, a, b);
 }
 
-@span(d, 32, a, 32, b, 32) fn w_add_c_s(d: u64, a: u64, b: u64) -> u64 {
+@zero_alloc(strict) @span(d, 32, a, 32, b, 32) fn w_add_c_s(d: u64, a: u64, b: u64) -> u64 {
     let a0 = load64(a);
     let a1 = load64(a + 8);
     let a2 = load64(a + 16);
@@ -192,7 +192,7 @@ const W_CDR = 93;
     return w_sub_s(d, a, b);
 }
 
-@span(d, 32, a, 32, b, 32) fn w_sub_s(d: u64, a: u64, b: u64) -> u64 {
+@zero_alloc(strict) @span(d, 32, a, 32, b, 32) fn w_sub_s(d: u64, a: u64, b: u64) -> u64 {
     let a0 = load64(a);
     let a1 = load64(a + 8);
     let a2 = load64(a + 16);
@@ -319,7 +319,7 @@ const W_CDR = 93;
 // d = a * b mod 2^256, straight-line over 32-bit digits (generated): column
 // k sums the low halves of the digit products a_i b_j with i + j = k and
 // the high halves of those with i + j = k - 1, then carries propagate.
-@total @span(d, 32, a, 32, b, 32) fn w_mul(d: u64, a: u64, b: u64) -> u64 {
+@zero_alloc(strict) @total @span(d, 32, a, 32, b, 32) fn w_mul(d: u64, a: u64, b: u64) -> u64 {
     let x0 = w_ld(a, 0);
     let x1 = w_ld(a, 1);
     let x2 = w_ld(a, 2);
@@ -587,7 +587,7 @@ const W_CDR = 93;
     return 0;
 }
 
-@span(s, 1024) @pre(m <= 18 && n >= 1 && n <= 8 && n <= m) fn w_divcore_s(s: u64, m: u64, n: u64) -> u64 {
+@zero_alloc(strict) @span(s, 1024) @pre(m <= 18 && n >= 1 && n <= 8 && n <= m) fn w_divcore_s(s: u64, m: u64, n: u64) -> u64 {
     w_zerodig(W_CDQ, 17);
     w_zerodig(W_CDR, 8);
     if n == 1 {
@@ -928,7 +928,7 @@ const W_CDR = 93;
     return fill;
 }
 
-@total @span(d, 32, shift, 32, v, 32) fn w_shl(d: u64, shift: u64, v: u64) -> u64 {
+@zero_alloc(strict) @total @span(d, 32, shift, 32, v, 32) fn w_shl(d: u64, shift: u64, v: u64) -> u64 {
     if w_fits64(shift) == 0 {
         return w_zero(d);
     }
@@ -959,7 +959,7 @@ const W_CDR = 93;
 }
 
 // Logical (fill 0) or arithmetic (fill all ones) right shift.
-@total @span(d, 32, shift, 32, v, 32) fn w_shr_fill(d: u64, shift: u64, v: u64, fill: u64) -> u64 {
+@zero_alloc(strict) @total @span(d, 32, shift, 32, v, 32) fn w_shr_fill(d: u64, shift: u64, v: u64, fill: u64) -> u64 {
     if w_fits64(shift) == 0 {
         return w_store4(d, fill, fill, fill, fill);
     }

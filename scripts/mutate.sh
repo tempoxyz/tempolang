@@ -61,6 +61,11 @@ area() {
       # reject and ok programs, the ok ones run, and the memo fuzz
       MFILES="src-tl/tl0c/gens.tl"
       PROGS="tlc=@tlc"; TEST=t_gens ;;
+    modes)
+      # modes, zero_alloc, ghosts and refinements (tl0c/modes.tl): tests/modes'
+      # reject and ok programs, the ok ones run, and the ghost erasure
+      MFILES="src-tl/tl0c/modes.tl"
+      PROGS="tlc=@tlc"; TEST=t_modes ;;
     gen0)
       MFILES="src-tl/gen0.tl src-tl/errs.tl"
       PROGS="gen0=rt.tl,sys.tl,u256.tl,num.tl,lex.tl,parse.tl,prover.tl,check.tl,flow.tl,errs.tl,lin.tl,aara.tl,costw.tl,gen0.tl,drivers/gen0.tl tv0=rt.tl,sys.tl,u256.tl,lex.tl,parse.tl,tv0.tl,drivers/tv0.tl dst=@tests:dst"; TEST=t_gen0 ;;
@@ -68,7 +73,7 @@ area() {
       MFILES="src-tl/proto/simplex.tl src-tl/consensus/simplex.tl src-tl/consensus/codec.tl src-tl/consensus/verify.tl"
       PROGS="simplex_codec=@tests:simplex_codec simplex_dst=@tests:simplex_dst simplex_elect=@tests:simplex_elect proto_dst=@tests:proto_dst proto_mc=@tests:proto_mc proto_mc_sym=@tests:proto_mc_sym proto_ext_dst=@tests:proto_ext_dst"
       TEST=t_tltests ;;
-    *) echo "mutate: unknown area $1 (areas: exec fee store tl0c gens gen0 consensus)" >&2; exit 2 ;;
+    *) echo "mutate: unknown area $1 (areas: exec fee store tl0c gens modes gen0 consensus)" >&2; exit 2 ;;
   esac
 }
 
@@ -328,6 +333,22 @@ t_gens() {
     timeout 60 "$MB/tlc" build0 < "$f" > "$W/gk.$TLMUT" 2> /dev/null && chmod +x "$W/gk.$TLMUT" && timeout 60 "$W/gk.$TLMUT" || { echo "gens run ${f##*/}"; return 1; }
   done
   timeout 600 python3 "$ROOT/tests/gens/fuzz_memo.py" "$MB/tlc" 30 3 > "$W/gf.$TLMUT" 2>&1 || { echo "gens fuzz_memo: $(tail -1 "$W/gf.$TLMUT")"; return 1; }
+}
+
+# tests/modes against the mutant compiler: its reject programs stop with
+# their errors, its ok programs build and run to exit 0, ok_ghost.tl and
+# ghost_plain.tl compile to the same bytes, and the stage axis agrees with
+# the seed's gens.tl on random staged programs (tests/modes/fuzz_stage.py)
+# (FAST=1: the reject and ok builds only).
+t_modes() {
+  local f
+  runlines modes "$MB/tlc" || return 1
+  [ "${FAST:-0}" = 0 ] || return 0
+  for f in "$ROOT"/tests/modes/ok_*.tl; do
+    timeout 60 "$MB/tlc" build0 < "$f" > "$W/mk.$TLMUT" 2> /dev/null && chmod +x "$W/mk.$TLMUT" && timeout 60 "$W/mk.$TLMUT" || { echo "modes run ${f##*/}"; return 1; }
+  done
+  timeout 60 "$MB/tlc" build0 < "$ROOT/tests/modes/ok_ghost.tl" > "$W/mg1.$TLMUT" 2> /dev/null && timeout 60 "$MB/tlc" build0 < "$ROOT/tests/modes/ghost_plain.tl" > "$W/mg2.$TLMUT" 2> /dev/null && cmp -s "$W/mg1.$TLMUT" "$W/mg2.$TLMUT" || { echo "modes ghost erasure"; return 1; }
+  timeout 600 python3 "$ROOT/tests/modes/fuzz_stage.py" "$MB/tlc" 40 7 > "$W/mf.$TLMUT" 2>&1 || { echo "modes fuzz_stage: $(tail -1 "$W/mf.$TLMUT")"; return 1; }
 }
 
 # gen0's modules of the node's programs (src-tl/node/pc_lg_*.tl): the
