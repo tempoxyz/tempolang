@@ -11074,10 +11074,16 @@ facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
 - Caveats, stated rather than checked: effects before a trap are not
   compared (a trap ends the process); the call-depth guard is a resource
   trap, so a path where only the x86 traps by depth is accepted (partial
-  correctness modulo call depth); a callee may write any memory (each call
+  correctness modulo call depth), but only when the trap is reached through
+  the guard's own compare of the depth at entry (a flipped or misplaced
+  guard jump fails); a callee may write any memory (each call
   starts a new epoch); assumed facts are the checker's, counted per function
   and metered apart (tvx_strict); paths and terms are capped per function (a
-  function past a cap is skipped).
+  function past a cap is skipped). A path where the source traps on a body
+  check the code has no test for, because gen relied on bounds tvx does not
+  import yet (stored values' checker bounds, gen's own bound facts), skips
+  the function, but only after every other path is checked: a definite
+  mismatch on any path still fails it.
 - Gate (scripts/tvx.sh in group tv): tvx builds from tvx.files; the
   expected results of tests/tvx/run.sh hold (each program's header names
   the verdicts of its functions); every function of the full, disk3 and xe
@@ -11088,8 +11094,10 @@ facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
   validator's code (TVX_MUT=k flips the k-th conditional jump; the sites are
   spread evenly over the jcc sites of the functions tvx validated, from
   TVX_MUT=0 -v's site map) each fail in the function they name, a mutant
-  whose function tvx then skips not counting and a jump that targets its own
-  fall-through being an equivalent edit, left out (TVX_MUT past the last
+  whose function tvx then skips not counting; two kinds are equivalent
+  edits and reported as such: a jump that targets its own fall-through
+  (left out up front) and one no path of the validated function executes
+  (code after a return or a never-returning call) (TVX_MUT past the last
   site exits 2); and the two past miscompiles above, put back into
   tl0c/gen.tl, change their witnesses' code (tests/tl0/pv_index_trap,
   pv_trusted_chain_trap, pv_trusted_spanlen_trap,
@@ -11099,14 +11107,34 @@ facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
 - Cost: building tvx takes about as long as building tlc; making the three
   inputs about 6 s each. The validators' run times and path counts are
   measured by the gate and recorded here with the ratchets.
+- Measured (main + tvx at the commit that sets the ratchets, seed/tlc,
+  scripts/tvx.sh on a 4-CPU Hand):
+
+  | validator | validated / functions | strict | assumed | skipped | failed | paths | run time |
+  |---|---|---|---|---|---|---|---|
+  | full | 4172 / 8355 | 2366 | 1806 | 4183 | 0 | 53873 | 35.0 s |
+  | disk3 | 4926 / 9647 (51.0%) | 2788 | 2138 | 4721 | 0 | 68231 | 33.1 s |
+  | xe | 4552 / 9007 | 2563 | 1989 | 4455 | 0 | 56545 | 33.8 s |
+
+  Top skip reasons (full / disk3 / xe): a while loop (src-while) 2734 /
+  3053 / 2829; syscall6 396 / 525 / 440; arena_alloc 207 / 206 / 260;
+  vcopy 189 / 191 / 190; viszero 138 / 139 / 138; vzero 109 / 123 / 110;
+  mmap 100 / 116 / 151; division by a constant (src-div-const) 85 / 100 /
+  90. jcc mutants: 49/49 refuted (every 479th of the 23989 sites in
+  validated disk3 functions, of 167792; 23 sites jump to their
+  fall-through; 1 more equivalent, no path reaching it, in m_call; 0
+  skipped). Planted tl0c edits: 4/4 refuted (179f9a92 on pv_index_trap
+  and pv_trusted_chain_trap, 00520437 on pv_trusted_spanlen_trap and
+  pv_trusted_spanlen_const_trap: each "FAIL outcome x86=1 src=2 on path
+  0"). Building tvx: 2.2 s (tlc 2.9 s); the whole gate 380 s (validators 2 at a time, then 50 mutants). Run times vary by about 15% between runs on the shared Hand.
 - Meter (scripts/meter.d/tvx.sh, reusing the gate's kept output when the
   input's and tvx's sha256 match): tvx, the disk3 validator's functions
   validated (strict and assumed); tvx_strict, those with no fact assumed;
   tvx_share, the validated share in tenths of a percent.
 
-Translation validation ratchet: tvx >= 0 functions of the disk3 validator validated (0 until the first measured run sets it)
-Translation validation strict ratchet: tvx_strict >= 0 functions validated with no checker fact assumed (0 until the first measured run sets it)
-Translation validation share ratchet: tvx_share >= 0 tenths of a percent of the disk3 validator's functions (0 until the first measured run sets it)
+Translation validation ratchet: tvx >= 4926 functions of the disk3 validator validated (of 9647 at the first measured run; it only rises)
+Translation validation strict ratchet: tvx_strict >= 2788 functions validated with no checker fact assumed (at the first measured run; it only rises)
+Translation validation share ratchet: tvx_share >= 510 tenths of a percent of the disk3 validator's functions (4926 of 9647 at the first measured run; it only rises)
 
 ## Oracle
 
