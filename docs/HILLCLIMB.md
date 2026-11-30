@@ -1928,3 +1928,345 @@ and a fixed point.
   errors); latent corruption is an option that finds the expected double
   vote. The full node (execution, state, the resolver) is not in it.
 - rpc_pool.tl is keyed but not a root (still @legacy).
+
+## Implemented: modes (OxCaml and vox)
+
+Status: in tl0c on main (brought over from hillclimb/modes onto main's
+checked compiler; "On main" below says what changed). OxCaml's mode axes (locality,
+uniqueness, contention, linearity), its zero_alloc checker and the vox
+fork's ghosts, refinements and disjoint sub-spans, checked locally, relied
+on at every call and, where the fact allows better code, consumed by the
+code generator. The pass is src-tl/tl0c/modes.tl (checked: no @legacy, no
+@trusted; every one of its trap sites proven), with hooks in safety.tl
+(attributes, the call-site refinement proof, sf_md_refine), gens.tl (the
+stage axis, items and attribute binding), parse.tl (one hunk: the items)
+and gen.tl (erased ghosts, refined parameters' bounds, kept loads of unique
+spans). The compiler's own sources use none of the new syntax, and the seed
+is rebuilt with modes.tl to a fixed point.
+
+### The framework
+
+A mode is a property of a value's use, not of its type: every value stays
+a u64. Each binding (parameter, let, global, result) carries one mode per
+axis; each axis is a lattice; a value flows only where its mode is at most
+what the destination allows (submoding, actual <= expected). Modes are
+inferred inside bodies (a let's mode is the join of everything assigned to
+it, to a fixed point, as gens.tl did for stages) and declared at signatures,
+so a caller relies on the callee's @mode without looking inside it. All
+axes are bit sets in one word (md_ev): join is OR, actual <= expected is
+(actual & ~expected) == 0, a chain a < b < c is the down-closed masks
+1 < 3 < 7. Locality also carries, per value, the parameters it derives from
+(md_ep), from which the per-function escape summaries are computed over the
+call graph.
+
+gens.tl's @stage is now the framework's stage axis (bits 0..5, const <
+fork < chain < block < tx < dynamic): md_stage_flow replaces gn_stages and
+gn_estage with the same sinks, the same join rules and the same error 156
+(tests/gens: 27 of 27 unchanged; tests/modes/fuzz_stage.py: 2,300 random
+staged programs, of which 1,775 are rejected, give the same exit, error and
+line under main's seed, whose gens.tl runs the checked gn_stages, and under
+modes.tl).
+
+### Syntax and errors (190-198; 156 stays the stage axis's)
+
+    region Tx allocs by tx_alloc ends by tx_reset;      a scoped arena
+    @mode(p: local, q: unique, r: contended, t: once, return: local) fn ...
+    @mode(contended) var g;  @mode(shared) var g;       memory shared across forks
+    @atomic fn ...                                      a contended memory accessor
+    @zero_alloc fn ...   @zero_alloc(strict) fn ...
+    @ghost(cap) fn f(..., cap: u64)    let m = ghost(n + 1);
+    type Idx = u64 where self < N;     (<, <=, >, >= joined by &&)
+
+| error | rule |
+|---|---|
+| 190 | a malformed mode, region, type or ghost list: an unknown word, two modes of one axis, unique on a parameter without a @span, once on a parameter that is not a linear session token or many on one, a region naming no function, an empty refinement |
+| 191 | locality: a value local to a region (from its allocator, or a parameter declared local) stored in a global or in memory, returned from a function not declared to return local, or passed to a parameter that lets it escape (declared global, or inferred: the escape summaries) |
+| 192 | locality: a local value read after a call that may reach its region's ender (text order; a loop whose body may reach it makes a value from before the loop stale throughout it), or passed to a call that may reach the ender unless the parameter is declared local |
+| 193 | uniqueness: at a call, a unique span argument may overlap another span argument (proven only from distinct roots, a global array or a fresh allocation, the caller's own unique parameter, or offsets that end before the other begins: f(p, k, p + k, m)) |
+| 194 | contention: a load or store through a contended address (or a store through a shared one), an element of a contended global array, or a contended address given to a syscall or call2, outside an @atomic function |
+| 195 | contention: a contended value into an uncontended global, parameter, result or memory |
+| 196 | zero_alloc: an allocation (arena_alloc, arena_reserve, mmap, syscall6 mmap/brk/mremap or a non-constant number, call2) reachable from the function, on any path (strict) or on a path that does not end in a call that never returns (relaxed) |
+| 197 | a ghost in real code (a branch, an address, a store, a real argument), a ghost argument or ghost let that could have an effect (a call that is not pure arithmetic, a load), a ghost let's name declared again |
+| 198 | an argument for a refined parameter not proven in range by the interval prover, in any function, checked or @legacy |
+
+### Table
+
+| OxCaml/vox feature | tl0 syntax | local check | global guarantee | codegen it unlocks | status |
+|---|---|---|---|---|---|
+| modes: lattices, submoding, inference in bodies, modes at signatures | modes.tl's engine (md_begin, md_expr) | joins over a body's assignments; sinks against declarations | a callee's declared mode holds at every call | (per axis below) | done |
+| binding times (gens' @stage) | @stage(...) | 156 | as before | memoisation (gens) | re-hosted as the stage axis, behaviour unchanged |
+| locality (local/global, regions) | region R allocs by f ends by e; @mode(p: local, return: local) | 191, 192 with per-function escape summaries | no pointer into R is live when e returns | e resets R with one store; allocation is a bump with no growth path | checked and tested; not applied in the node (below) |
+| uniqueness (unique/aliased) | @mode(p: unique) on a @span parameter | 193 at every call | p's bytes overlap no other span argument | loads through p kept in registers across stores through the other spans | done; micro-benchmark -10.5% instructions |
+| contention (uncontended/shared/contended) | @mode(contended) var, @mode(shared) var, @atomic fn | 194, 195 | shared memory is touched only by its declared accessors | (none: x86 word accesses are already atomic; the accessors are the audit list) | done on exec/par_ahead.tl's shared table |
+| linearity (once/many) | @mode(t: once) | 190: once only on a linear session token | tl0c/session.tl's tokens (120-127) are the linear values | none | mapped onto sessions, not duplicated |
+| zero_alloc (strict, relaxed) | @zero_alloc, @zero_alloc(strict) | 196, summaries over the call graph | nothing reachable allocates | none (a check) | done; applied to word arithmetic and the fast lane's lookups |
+| vox ghost mode | @ghost(p) parameters, let x = ghost(e) | 197 (a ghost is never a local of the generated code) | ghosts feed @pre and other ghosts only | erased: no register, slot or argument; same bytes as without | done |
+| vox refinement types | type Idx = u64 where self < N | 198 at every call, assumed in the body | the parameter is in range wherever it is used | the parameter starts with its bound: a[i] with N <= len(a) has no bounds check | done; applied to handler_ft.tl |
+| vox borrows and slices | split_at as f(p, k, p + k, m) with a unique span | 193 proves the two halves disjoint | parallel use of disjoint sub-spans | as uniqueness | partial (below) |
+| layouts (void kind, unboxed pairs) | | | | | skipped (below) |
+
+### Locality
+
+A region item names its allocators and its ender. A value is local to R
+when it comes from an allocator of R (or a function declared to return
+local, from local arguments); a parameter declared local is local to every
+region inside its function. Memory never holds a local pointer (a store of
+one is 191), so a loaded word is always global and the analysis needs no
+heap model. The escape summaries (md_summaries) find, for every function,
+the parameters that may reach a global, memory, a non-local result or an
+escaping parameter of a callee, to a fixed point over the call graph, so a
+helper that only reads a buffer needs no annotation to take a local one.
+Together with 192 this is the invariant a bump arena needs: when the ender
+returns no pointer into the region is live, so the reset is a single store
+of the bump pointer and nothing is ever freed piecemeal
+(tests/modes/ok_region.tl's tx_reset). Not applied in the node: the
+transaction handler's scratch (hd_w, hd_b, hd_x, ...) is fixed buffers
+allocated once and reused, not an arena that a transaction fills and resets,
+so there is no region to declare without first redesigning that scratch.
+
+### Uniqueness and the kept loads
+
+At every call of a function with a unique span parameter the argument is
+proven disjoint from every other span argument (md_unique_call): distinct
+global arrays, a fresh allocation (arena_alloc, mmap, a region's
+allocator) against anything else, the caller's own unique parameter
+against its other span parameters, or one root with offsets that end
+before the other starts (constants, or the split f(p, k, p + k, m)). The
+code generator relies on it (md_cse_*, gen.tl gen_call): in such a function
+each load64(P) or load64(P + C) inside P's constant span that the body names
+twice gets a hidden local; the first load keeps its value there and a later
+one reads it back, unless a call, a store to a global, a syscall, call2 or
+read, a store that is not provably inside another span parameter's bytes,
+a store through P, or a label (a join) came since. Only the noalias fact
+makes the stores through the other spans harmless.
+
+tests/modes/ok_unique_mac.tl, a 4-word schoolbook multiply-accumulate into d
+written plainly (each word of a and b loaded where it is used): with
+@mode(a: unique, b: unique) mac4 is 323 instructions, without (the same
+body) 361, -38 (-10.5%); the code is straight-line, so that is also the
+count executed per call, and both give the same sums. On the node's own hot
+word and field routines (exec/word.tl's w_add_c_s, w_sub_s, w_mul, the
+crypto field code) the kept loads find nothing to keep: their authors
+already load every word once into a let, which is the transformation the
+noalias fact makes safe, and a scan of src-tl for functions that load the
+same span word twice around a store found none on a hot path. So no node
+function is annotated unique and no production code changes.
+
+### Contention
+
+exec/par_ahead.tl's shared mapping (MAP_SHARED, forked into the TL_PARX
+workers) is @mode(contended) var pax_tab. Its word accessors (pax_g_tab,
+pax_tld, pax_tst, pax_hld, pax_hst, pax_sld, pax_sst) are @atomic: on x86
+each is one aligned 8-byte access, single-copy atomic under TSO, and they
+are the audit list for the control page and the headers. The four places
+that hand a worker or the committer a slice it owns by partition (a
+worker's record region and its senders' slots, written only by the worker
+g % n == w; the headers worker 0 groups between the phase-1 barrier and
+PAX_SCHED; import.tl's imp_pa_tab and imp_pa_hdr, the committer's view of
+published headers) go through pax_own, an @atomic accessor whose declared
+uncontended result is that claim; pax_g_own is the same claim over the
+whole table as a span, for the summary's counters (main's checked
+imp_px_sched_put takes the table as a span). Any other plain load or store
+through pax_tab is now 194, and the address flowing anywhere else is 195.
+The follower's check0: 3 moded functions, 9 atomic accessors, 0
+violations. Not covered:
+import.tl's own loads through imp_pa_hdr (they are behind pax_own's claim),
+store/r3.tl's rings and store/v3_rt.tl's record table (their writers are
+already units minted by MADV_WIPEONFORK handles, 118).
+
+### zero_alloc
+
+As OxCaml's checker: a per-function summary, composed over the call graph
+to a fixed point, strict (any path) or relaxed (paths that do not end in a
+call that never returns, as OxCaml's relaxed meaning exempts paths that
+raise; never-returning functions come from safety.tl's divergence facts).
+tlc check0 lists every offending call of an annotated function, not only
+the first. Applied: @zero_alloc(strict) on exec/word.tl's w_add_c_s,
+w_sub_s, w_mul, w_divcore_s, w_shl and w_shr_fill (the EVM's word
+arithmetic), @zero_alloc on handler_ft.tl's hd_ftg_find, hd_ftg_ring,
+hd_ftg_limb (the memoised lookups) and hd_ftp_parse. Found, and left
+unannotated: the TIP-20 fast lane's entries (hd_ftf_pre, hd_ftf_post,
+hd_ftt_call) are not allocation-free. Every scratch getter allocates on
+first use (hd_ftfb, hd_fttb, hd_ftcb, hd_ftb behind hd_map, hd_fp_init,
+np_init, np_noncred_init: if g == 0 { g = nd_alloc(..) }), a new state entry
+grows the tables (hd_ftf_ent, hd_ftt_ent), a log grows its buffer
+(hd_lg_add), and keccak256 (hd_ftk_hh, hd_ftk_seen, hd_ftn_seen_slot)
+allocates in its own setup. The first-use allocations happen once per
+process; making the lane zero_alloc means moving them to init or to static
+arrays and pre-sizing the entry tables.
+
+### Ghosts
+
+@ghost(p) marks parameters and let x = ghost(e) marks lets that exist only
+for proofs: @pre, other ghosts, ghost arguments. The code generator erases
+them (no register, no frame slot, no argument pushed or passed; a call
+evaluates no ghost argument, an inlined call binds none), so ghostliness is
+checked where the code generator resolves names: a ghost named in real code
+has no place to load from and is 197. Because the argument is not
+evaluated, a ghost argument or initializer must be effect-free and total
+(pure arithmetic, no call, no load: 197). The interval prover values
+ghost(e) as e, so a ghost let proves a @pre at a call. A @pre that names a
+ghost must be proven at every call: an unproven @pre becomes a check on
+entry, which would read the ghost, so it is 197. tests/modes/ok_ghost.tl
+and ghost_plain.tl (the same program with the ghosts removed, its @pre
+naming the ghost's value: a function with a @pre compiles differently from
+one without) compile to the same bytes, inlined calls included
+(scripts/test.sh checks it). Struct
+fields are not done: tl0 has one struct, and node records are pv/fld arrays
+typed at their accessors.
+
+### Refinements
+
+type Idx = u64 where self < N declares a refined u64 (to the units pass a
+unit, so it does not mix with other units; a plain u64 or literal flows in
+when proven). An argument for a parameter of type Idx is proven in range at
+every call by safety.tl's interval prover (md_ty_site, from the call's
+argument intervals), in every function, checked or @legacy: unlike @pre,
+whose unproven sites become a check on entry, a refinement is a hard error,
+because the code generator relies on it. The body assumes it
+(sf_md_refine) and gen.tl starts the parameter (and an inlined copy's) with
+the bound, so the existing bound marks drop the a[i] check. Applied:
+handler_ft.tl's kept-slot index (type FtcIx = u64 where self < HD_FTC_N on
+hd_ftc_get, hd_ftc_put, hd_ftc_drop, replacing their @pre) and lane counter
+(type FtLane = u64 where self < 4 on hd_ft_count, hd_ft_take).
+
+### Borrows and slices
+
+Partial. A split is proven, not trusted: f(p, k, p + k, m) passes the two
+halves of a span to a function whose @mode(a: unique) parameter takes one
+of them, and 193 proves [p, p + k) and [p + k, p + k + m) disjoint from the
+offsets (tests/modes/ok_unique.tl's split, reject_unique_split.tl). The
+parent is frozen while the children live because the children exist only
+for the call; there is no borrow that outlives a call, no rejoin operation
+and no ghost model of the contents (vox's Slice.current/final). The
+parallel workers' slices of the shared buffer (a worker's record region at
+PAX_REG0 + w * PAX_WREG) are disjoint across processes, by w, which a
+call-site proof cannot see; they stay behind pax_own's audited claim.
+
+### On main
+
+modes came over from hillclimb/modes (on hillclimb/all) after main had made
+the compiler checked and gens had been ported and made checked there. What
+changed on the way:
+
+- The attribute words: main's @budget, @insns and @cost sit before gens'
+  words and the determinism pass's five words follow them, so @mode,
+  @atomic, @zero_alloc and @ghost are words 32 to 35 of sf_words (256
+  bytes, 246 used). Error
+  numbers stay apart: sugar 180-184, modes 190-198, determinism 200-209.
+- The stage axis replaces main's checked gn_stages; main's version differed
+  from the branch's only in halting guards, so md_stage_flow keeps its
+  rules and adds the same guard on gn_nsites (a @capacity counter on main).
+- The inliner: main binds a lone number or const argument to its parameter
+  (il_sa 2). A ghost argument now uses its own mark (il_sa 3) and is
+  decided first, so a constant ghost argument is erased, not bound.
+- gen_func_body: the kept loads' hidden locals are taken after main's check
+  of an unproven @pre on entry (t0_pre_entry).
+- Ghosts and main's @pre check on entry: the interval prover values ghost(e)
+  as e (md_ghost_fn), so tests/modes/ok_ghost.tl's @pre is proven at both
+  calls, and ghost_plain.tl keeps a @pre with the ghost's value, since a
+  function with a @pre compiles differently from one without.
+- exec/par_ahead.tl: main made pax_sched_put checked, with imp_px_sched_put
+  taking the table as a span, so it goes through pax_g_own (a checked
+  @atomic accessor whose uncontended span result is the claim) instead of
+  the branch's @trusted wrapper over pax_own. Every other annotation of the
+  branch applies to main's node files as it was (exec/word.tl, handler_ft.tl:
+  none dropped).
+- tests/crypto/ctlint/run.sh and src-tl/tests/modes.files list
+  tl0c/modes.tl with main's file lists (errs.tl).
+
+### Layouts (skipped)
+
+A void kind: ghosts already have no layout (no register, slot or argument),
+which is the use the task names. Session tokens are not zero-size in tl0:
+a token is a handle or flag whose 0 means the step failed (127 checks it),
+so erasing them would change the protocol's code. Unboxed two-word results
+in rax:rdx: tl0c returns one word in rax at every call site, inlined bodies
+included (il_call's return slots), and the language has no pair type or
+two-value let; adding them touches the parser, both calling conventions
+(stack and register arguments), the inliner and the safety walk's return
+intervals, which is more than a cheap change, so it is left out.
+
+### Tests
+
+- tests/modes (src-tl/tests/modes.run, scripts/test.sh's drivers group):
+  43 reject programs, one per rule and form (190 malformed words, axes,
+  unique without a span, once and many, a region naming no function, an
+  empty refinement, an unknown ghost; 191 global, memory, return, inferred
+  escaping parameter, declared local parameter, a local result from
+  elsewhere; 192 read after the ender, in a loop, through a callee, a local
+  parameter; 193 same array, overlap, two plain parameters, a wrong split;
+  194 load, shared store, contended array; 195 escape to a parameter, a
+  shared global, a result; 196 direct, through callees, strict, raw mmap
+  syscall, a loop; 197 branch, store, real value, effectful argument,
+  loading ghost let; 198 unproven, one past the bound, below the lower
+  bound; 156 through an unstaged helper), and 9 ok programs that also run
+  to exit 0 (ok_region, ok_contended, ok_unique, ok_unique_mac,
+  ok_unique_kept, ok_once, ok_zero_alloc, ok_ghost, ok_refine, and
+  ghost_plain); scripts/test.sh also checks that ok_ghost.tl and
+  ghost_plain.tl compile to the same bytes.
+- tests/gens: 27 of 27 with the stage axis re-hosted.
+- tests/modes/fuzz_stage.py: random staged programs against main's seed
+  (gens.tl's checked gn_stages, REF): 2,300 programs (seeds 11 and 3),
+  1,775 rejected with 156, 0 differences in exit, error or line. Once the
+  seed carries modes.tl, REF must name a compiler built before it.
+- tests/modes/mutants.py, hand mutants of modes.tl and gen.tl's hooks,
+  each built and run against tests/modes, tests/gens, the ghost erasure
+  and the stage fuzz: 23 mutants, 23 killed (subsumption always true, the
+  escape check and its summaries, the loop and call forms of 192, shared
+  stores, contended loads, the disjointness of one root and of two
+  parameters, the adjacency bound, both refinement bounds, both ghost purity
+  checks, the exit-path rule, the mmap syscall, strict read as relaxed, the
+  kept load across a store through the span itself, across a join, across
+  a call, across a store to a global, the stage join through unstaged
+  calls, the inliner evaluating a ghost argument). The kept loads' mutants are killed
+  because ok_unique_kept.tl puts main first (so its calls are not inlined
+  away) and md_cse_begin binds a label, so every hit is decided on the
+  pass that emits it, not against a bind left by gen_func's rewound first
+  pass.
+- scripts/mutate.sh gains a modes area; its schemata cannot run on a
+  checked file yet (a dropped loop step breaks the fuel proof, so every
+  build fails at that line), which is why the mutants above are by hand.
+
+### Measured
+
+On main before sugar and determinism (base e15c154, the hosted Hand,
+BUILD_JOBS=2); the tests below were run again after the rebase onto them:
+
+- The compiler: the seed rebuilds to a fixed point with modes.tl
+  (1,760,099 to 1,871,075 bytes, sha256 32ae3c82...; sh
+  scripts/bootstrap.sh: seed == stage1 == stage2).
+- Zero cost where nothing is declared: main's sources (seed/FILES) built by
+  the new compiler give main's seed byte for byte (sha256 69c860e5...), and
+  main's follower (scripts/node-follow/build.sh) and validator
+  (scripts/node-devnet/build-validator.sh) built by main's seed and by the
+  new one are identical (5,835,997 bytes, 53da3669...; 6,755,389 bytes,
+  ae2999ef...). The kept loads run only in a function with a
+  @mode(unique) parameter, ghosts and refinements only where declared.
+- With the annotations the follower and the validator keep their sizes
+  (5,835,997 and 6,755,389 bytes) and change code: the refined FtcIx and
+  FtLane parameters drop their bounds checks and pax_own's slices are
+  calls. tests/node/check0/run.sh: follow, follow_full, validator and
+  validator_xe 0 violations each; the follower's modes line: 3 moded
+  functions, 9 atomic, 10 zero_alloc, 2 refined types.
+  tests/node/par/sched.sh (TL_PARX 2 and 3 with TL_PX_SCHED 0, 1 and 2 on
+  the mixed devnet run and the synthetic one-ring and mint/burn chains,
+  through pax_own and pax_g_own): all_ok on every run, both canaries
+  caught, "par sched: ok".
+- scripts/test.sh: ONLY=modes GROUP=drivers 63 passed, 0 failed; ONLY=gens
+  27 passed; ONLY=safety 605 passed; the tests/tl0 programs 305 passed.
+  scripts/meter.sh --check ok (checked 91.8%, trusted table current, no
+  @trusted added); scripts/scorecard.sh --check ok, with the same counts
+  as the base (modes moves none).
+- After the rebase onto sugar and determinism (a compiler built from the
+  sources to a fixed point, stage2 == stage3): ONLY=modes 63 passed,
+  ONLY=gens 27, ONLY=det 46, ONLY=safety 609, the tests/tl0 programs 305,
+  0 failed each; the determinism branch's sources build to the same bytes
+  with it as with their own compiler; fuzz_stage 2,000 programs against
+  the pre-modes seed, 0 differences; scripts/scorecard.sh --check reports
+  the same counts as the determinism branch alone.
+- Kept loads (uniqueness), from the branch: tests/modes/ok_unique_mac.tl's
+  4-word multiply-accumulate, 361 to 323 instructions per call (-10.5%),
+  straight line; tests/modes/ok_unique.tl's addto 112 to 108. No node
+  function is annotated unique (see Uniqueness), so no production code
+  changes and no box run was made.
