@@ -585,7 +585,7 @@ fn x4_take(t0: X4Fin) -> u64 {
     if gc == 0 {
         return 0;
     }
-    if xe_x4 == 1 && x3_hln >= XE_RN {
+    if (xe_x4 == 1 || x3r_cov_on() == 1) && x3_hln >= XE_RN {
         return 1;
     }
     return 0;

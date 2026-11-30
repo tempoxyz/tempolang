@@ -157,6 +157,47 @@ var xn_gxz: [u8; 96];
     return mem_eq(a20, bufaddr(d3h_naddr), 20);
 }
 
+// The ring's dump for x3's arenas (xe/xe_x3r.tl), served by disk3's
+// feeder off L (node/state_disk3_hot.tl d3hd_*): request n tuples from ring
+// index i0 on (1 asked, 0 not: tables not adopted, a request still out);
+// the answer (0 not yet, 1 still, 2 ask again), with info's words the
+// tuples written and P, the committed ring pointer they hold; tuple j
+// (i + 1 | h | seen[h], 96 bytes). Never waits.
+@total fn xn_ring_dump_has() -> u64 {
+    return 1;
+}
+
+fn xn_ring_dump_req(i0: u64, n: u64) -> u64 {
+    return d3hd_req(i0, n);
+}
+
+@span(info, 16) fn xn_ring_dump_get(info: u64) -> u64 {
+    let r = d3hd_get();
+    if r == 1 {
+        pf_w64(info, 16, 0, d3hd_cnt());
+        pf_w64(info, 16, 8, d3hd_ptr());
+    }
+    return r;
+}
+
+// Tests (TL_X3R_WAIT=1): wait for the dump's answer, up to 60 s. 1 once
+// answered, 0 not.
+fn xn_ring_dump_wait() -> u64 {
+    let n = 0;
+    while n < 60000 fuel 60000 {
+        if d3hd_get() != 0 {
+            return 1;
+        }
+        v2wd_nap(1000);
+        n = n + 1;
+    }
+    return 0;
+}
+
+@span(return, 96) fn xn_ring_dump_at(j: u64) -> u64 {
+    return d3hd_t(j);
+}
+
 @total fn xn_hpf(h: u64) -> u64 {
     return 0;
 }

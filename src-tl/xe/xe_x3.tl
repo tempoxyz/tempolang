@@ -1964,6 +1964,7 @@ fn x3_ring_need(nc: u64) -> u64 {
     if x4_covered() == 1 {
         return x4_ring_skip(nc);     // TL_XE=4: the ring and seen table exact in the arenas (xe_x4.tl)
     }
+    x3r_need_reads();                // TL_X3_STRICT=1: a covered epoch reads nothing here (xe_x3r.tl)
     let mm = xe_mm();
     let nm = xe_fixa_nm();
     let pf = xn_pf_on();
@@ -2702,6 +2703,10 @@ fn x3_keys(h: u64) -> u64 {
     if nc > 0 && xe_x4 == 1 && x4_loaded == 0 {
         x4_ring_load();              // TL_XE=4: the whole ring once (xe_x4.tl), a one-time cost
         lus = x4_l_lus;
+    }
+    if nc > 0 {
+        x3r_step();                  // TL_X3_COV=1: the ring loaded off L's reads (xe_x3r.tl), a one-time cost
+        lus = wadd(lus, x3r_l_us);
     }
     if nc > 0 {
         let tr0 = imp_now_us();
@@ -3714,6 +3719,7 @@ fn x3_summary() -> u64 {
     x3_kv(32, ge);
     x3_wprint(0);
     x4_print(0);
+    x3r_print(0);
     return 0;
 }
 
@@ -3802,6 +3808,7 @@ fn x3_result() -> u64 {
     x3_kv(35, x3_n_gxn);
     x3_wprint(1);
     x4_print(1);
+    x3r_print(1);
     return 0;
 }
 unitless x3_arm_off "disarms the next import (arm off): us is the microseconds the import waited and its result a status (0), not an offset";
