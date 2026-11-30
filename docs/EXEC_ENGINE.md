@@ -18,7 +18,7 @@ Terms used below:
 
 ### Milestones
 
-A milestone is landed tx/s of txgen's tip20 shape in memory on one bench box, N >= 3 interleaved runs on one commit, and **every run's chain imported by a full validator with identical roots** (scripts/engine/xe_box.sh verify: all_ok). A run whose chain does not verify is not a milestone, whatever its tx/s. This table is updated as lanes post verified numbers.
+A milestone is landed tx/s of txgen's tip20 shape in memory on one bench box, N >= 3 interleaved runs on one commit, and **every run's chain imported by a full validator with identical roots** (scripts/engine/xe_box.sh verify: all_ok). A run whose chain does not verify is not a milestone, whatever its tx/s. This table is updated as lanes post verified numbers. The bench's X-M4 three-arm row at 29a20b37 becomes the 100k row of record when it lands.
 
 Rules for every row (the lead's decisions, 2026-11-30):
 
@@ -38,6 +38,7 @@ Rules for every row (the lead's decisions, 2026-11-30):
 | best so far, admission in its own process | scoreboard, TL_XE_ADM_PROC=1 (SHARD) | | L 7.9 us/tx serial, 90% busy | 10 s | 105.7k (N=1), **UNVERIFIED** | 4619a824 (before 1812e072: does not count) | **no**: not import-verified |
 | 100k | scoreboard: CPUS=0-7 (8 cores), MEM_CAP=24G; txgen on the same box | <= 80 core-us | 10 / 7 us | 10 s | **105,257 [104,862, 105,257, 107,916]**, TL_RPCW=6 TL_XE_ADM_PROC=1, against 79,035 with admission in the leader; 50k offered: 48,027 against 43,544 (LAT50) | 519fa95a (688a339e + the admission process, past 1812e072), branch; the admission process is **on main since 326484ca, the default since 29a20b37** (a verified row on 29a20b37 itself is pending, SHARD) | **yes**: every chain all_ok; gate 4,060 MHz |
 | 100k (second verified row) | scoreboard: CPUS=0-7, MEM_CAP=24G; txgen on the same box | <= 80 core-us | 10 / 7 us | 10 s | **110,064 [109,266, 110,522, 110,064]**, TL_RPCW=8 TL_XE_ADM_PROC=1 TL_FULL_R3_W=4 TL_BS_W=1, perf attached to L (SCHED) | 386fc444 + 4619a824, past 1812e072, branch; the admission process is **on main since 326484ca, the default since 29a20b37** (a verified row on 29a20b37 itself is pending, SHARD) | **yes**: every chain all_ok |
+| 100k (third verified row) | scoreboard: CPUS=0-7, MEM_CAP=24G; txgen on the same box; gate 4,060 MHz | 90-95 us/tx measured | | 10 s | **108,138 [107,656, 108,138, 109,273]**, TL_RPCW=6, admission process on; block p50 / p99 239-241 / 423-428 ms; cgroup peak at the 24 GiB memory.max within 250 KB, oom=0, RSS 20.7 GB. 100k offered: 95,549 on against 64,334 off, with 0.5-1.2% refused at the front (SHARD, TPC) (LAT50) | 519fa95a, the code on main since 29a20b37 | **yes**: every chain all_ok |
 | 200k | scoreboard: CPUS=0-7 (8 cores), MEM_CAP=24G | <= 40 core-us | 5 / 3.5 us | 10 s | - | - | - |
 | 500k | whole box: 24 cores / 48 threads | <= 96 thread-us (~60 core-us, est.) | 2 / 1.4 us | **<= 6 s** | - | - | - |
 | 1M | whole box: 24 cores / 48 threads | **<= 48 thread-us (~30 core-us, est.)** | **1 / 0.7 us** | **<= 3 s** | - | - | - |
@@ -149,7 +150,7 @@ Intake in user space (offline, box): xe_fe's parse 1.16, four keccaks 0.44, reco
 
 326484ca puts xe's admission in a process of its own and 29a20b37 makes it the default (TL_XE_ADM_PROC=0 keeps the old path in the consensus process). Verified A/B at 519fa95a (the same code on 688a339e), 150k offered, 24G, m4-metal-large, every chain all_ok, TL_RPCW=8: off 80,642 / 79,840 / 80,257, on 106,103 / 105,462 (N=2); LAT50's TL_RPCW=6 N=3: 105,257 against 79,035. L is 86% busy in both arms, at 7.9 us/tx with the process against 10.3 without: the old path spent its time polling, with a pace wait of 235 ms a block against 3-6. This is TigerBeetle row 16 (order requests as they arrive): adopted.
 
-LAT50's stage costs at 519fa95a with the admission process (gate 4,060 MHz, 150k offered, 24G, N=3, verified): L's build takes 130-132 ms per 27.5k-transaction block, 4.8 us/tx serial (exec 3.6, the state root 1.6 with 4 r3 workers, seal 1.0); the cadence is 242-246 ms with L busy back to back; the whole node uses 90-95 us/tx of CPU on CPUS=0-7; landed 107.7k / 108.1k / 109.3k (a second set of runs; the milestone row keeps load.sh's 105,257). At 50k offered the answer's p99 is 2.4-3.0 ms, against 72 ms with admission between L's steps.
+LAT50's stage costs at 519fa95a with the admission process (gate 4,060 MHz, 150k offered, 24G, N=3, verified): L's build takes 130-132 ms per 27.5k-transaction block, 4.8 us/tx serial (exec 3.6, the state root 1.6 with 4 r3 workers, seal 1.0); the cadence is 242-246 ms with L busy back to back; the whole node uses 90-95 us/tx of CPU on CPUS=0-7; landed 107,656 / 108,138 / 109,273 by load.sh (a second set of runs; the third verified 100k row). At 50k offered the answer's p99 is 2.4-3.0 ms, against 72 ms with admission between L's steps.
 
 ### SCHED: the leader at 110k landed, and TigerBeetle's one core measured (past 1812e072)
 
