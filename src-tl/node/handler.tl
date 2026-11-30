@@ -4333,4 +4333,3 @@ unitless hd_set_len "a status (0, or 1 + a helper code) of loading a checked len
     fk_rt_alloc();
     return 0;
 }
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");
