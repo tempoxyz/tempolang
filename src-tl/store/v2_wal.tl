@@ -24,7 +24,9 @@
 // second half (as v1's mirrored log: a copy that rots after its
 // acknowledgment is read from the other, so recovery never takes a
 // damaged acknowledged record for the torn end of the log); records [low
-// water, write position) are the live ones.
+// water, write position) are the live ones. A record that would reach
+// them is refused (v2b_log); one that goes to 0 with nothing live starts
+// the ring and the low water again there.
 //
 // Recovery (v2w_open after store/v2.tl's v2_open): from the superblock's
 // low water (v2_wal_lw) and its seq (v2_wal_seq), every record whose id,
@@ -366,11 +368,32 @@ fn v2b_log(r: Rooted) -> Logged {
         return 0;
     }
     let at = v2w_pos;
+    let skip = 0;
     if n > wsub(v2w_size, at) || at > v2w_size {
         at = 0;
+        if v2w_live() == 0 {
+            // nothing live (every record merged): the ring starts again at
+            // 0 and the low water with it, so a record of over half the
+            // ring still fits. The superblock names the old low water
+            // until the next merge; recovery reads there, then at 0, and
+            // takes 0 as the low water when the first record is there.
+            v2_wal_lw = 0;
+            v2w_pos = 0;
+        } else {
+            // the tail [pos, size) is skipped (all of the ring when pos is
+            // past it)
+            skip = v2w_size;
+            if v2w_pos <= v2w_size {
+                skip = v2w_size - v2w_pos;
+            }
+        }
     }
-    // it must not reach the live records (v2_finalize merges first)
-    if v2w_live() > 0 && at < v2_wal_lw && wadd(at, n) > v2_wal_lw {
+    // it must not reach the live records [low water, pos) (v2_finalize
+    // merges first): the live bytes, the skipped tail and the record stay
+    // below the ring's size, so the record ends before the low water and
+    // never at it (pos == low water reads as an empty ring), wrapped or
+    // not, at low water 0 too (tests/store/v2_ring.sh)
+    if wadd(wadd(v2w_live(), skip), n) >= v2w_size {
         v2w_rc = 9;
         return 0;
     }
@@ -1482,6 +1505,11 @@ fn v2w_recover() -> u64 {
         let ap = v2b_apply(d);
         if ap == 0 {
             return 4;
+        }
+        if it == 1 && at == 0 && v2_wal_lw != 0 {
+            // the first record at 0: the ring started again there with
+            // nothing live (v2b_log), and the low water with it
+            v2_wal_lw = 0;
         }
         pos = wadd(at, n);
         seq = wadd(seq, 1);
