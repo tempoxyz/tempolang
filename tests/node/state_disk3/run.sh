@@ -479,6 +479,13 @@ xrest_runs() {
 # validator's own view lags on a loaded host; idle: counted only), busy
 # alike too, and canary 3 (the mempool process installs banks all the
 # same) caught by its miss check (exit) or a differing run.
+# Late (canary 4: the stager publishes every other bank from the entry
+# after its adoption on, so the validator runs a block over its older
+# view): the validator's view stays where it is until the bank is there,
+# its slot pinning its pages, and takes the bank then (deferred advances
+# counted, dfr; an advance an eviction forces before the bank is counted
+# in dto and loads the index itself); alike, most generations still from
+# a bank.
 # TL_V3_RT_POP=2 populates the account and slot slabs to their budgets at
 # the open: alike, and the L line's pop_mib= past TL_V3_RT_POP=1's.
 ltv() { grep '^state_disk3 L: ' "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
@@ -486,7 +493,7 @@ sxv() { grep '^v2sx ' "$1" | tail -1 | tr ' ' '
 ' | sed -n "s/^$2=//p"; }
 sx_runs() {
 "$W/sf" "$STEPS" 1 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
-for c in 0 1 2 off idle idle-own own own3; do
+for c in 0 1 2 off idle idle-own own own3 late; do
   cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
   e="TL_V2SX_CAN=$c"
   case $c in
@@ -496,6 +503,7 @@ for c in 0 1 2 off idle idle-own own own3; do
   idle-own) e="TL_V3_PF_SPLIT=0 TL_D3R_SXOWN=1" ;;
   own) e="TL_D3R_SXOWN=1" ;;
   own3) e="TL_D3R_SXOWN=1 TL_V2SX_CAN=3" ;;
+  late) e="TL_V2SX_CAN=4" ;;
   esac
   rx=0
   # shellcheck disable=SC2086
@@ -514,6 +522,7 @@ for c in 0 1 2 off idle idle-own own own3; do
   idle) if [ "$rx" = 0 ] && [ "$same" = 1 ]; then ok "$t (alike)"; else bad "$t (alike $same)"; fi ;;
   idle-own|own) if [ "$rx" = 0 ] && [ "$same" = 1 ] && [ "$(sxv "$W/x.out" inst)" -ge 10 ] 2> /dev/null && [ "$(sxv "$W/x.out" pub)" -ge 20 ] 2> /dev/null && [ "$(( $(sxv "$W/x.out" skip) * 10 ))" -le "$(sxv "$W/x.out" pub)" ] 2> /dev/null && [ "$(sxv "$W/x.out" bad)" = 0 ]; then ok "$t (alike)"; else bad "$t (alike $same)"; fi ;;
   own3) if [ "$rx" != 0 ] || [ "$same" = 0 ]; then ok "shared index canary 3 caught: exit $rx alike $same"; else bad "shared index canary 3 not caught: $t"; fi ;;
+  late) if [ "$rx" = 0 ] && [ "$same" = 1 ] && [ "$(sxv "$W/x.out" inst)" -ge 10 ] 2> /dev/null && [ "$(sxv "$W/x.out" dfr)" -ge 5 ] 2> /dev/null && [ "$(sxv "$W/x.out" bad)" = 0 ]; then ok "$t (late bank: alike)"; else bad "$t (late bank: alike $same)"; fi ;;
   esac
 done
 # TL_V3_RT_POP=2 at a 512 MiB budget: the account and slot slabs present

@@ -237,24 +237,25 @@ var d3x_n_punched: u64;            // bytes given back
 var d3x_lastn: u64;                // the last entry built's bytes (the window covers two)
 var d3x_kpunch: [u8; 16] = "TL_D3X_PUNCH=";
 var d3x_kwarm: [u8; 16] = "TL_D3X_WARM=";
-// TL_D3X_RING=N (MiB, 64..1024; default 512; 0 off): the ring wraps at N
-// MiB of the mapping, populated whole at the open (before anything forks)
-// and never given back, so the block path's entry writes fault no page and
-// the node's thread makes no madvise between blocks (d3x_reclaim does
-// nothing); N MiB stay resident. Off: the ring is the whole mapping, given
-// back as above.
+// TL_D3X_RING=N (MiB, 64..1024; default the record budget's MiB / 16
+// within 512..1024; 0 off): the ring wraps at N MiB of the mapping,
+// populated whole at the open (before anything forks) and never given
+// back, so the block path's entry writes fault no page and the node's
+// thread makes no madvise between blocks (d3x_reclaim does nothing); N MiB
+// stay resident. Off: the ring is the whole mapping, given back as above.
 var d3x_kring: [u8; 16] = "TL_D3X_RING=";
 // TL_V2_SHX (default 1; 0 off): the stager publishes each adopted
-// generation's index in shared memory and the validator's view advance
-// takes it instead of loading it (store/v2.tl v2sx_*); an advance after an
-// adoption waits, up to D3X_SXW ns, for the stager to have handled the
-// generation (d3x_sx_ready)
+// generation's index in shared memory, right after the adoption, and the
+// validator's view advance takes it instead of loading it (store/v2.tl
+// v2sx_*); the view stays where it is, its slot pinning its pages, until
+// the stager handled the generation (d3x_sx_ready: no timeout)
 var d3x_ksx: [u8; 16] = "TL_V2_SHX=";
-var d3x_sxt0: u64;                 // the first deferred advance's time (0: none)
-var d3x_n_sxdfr: u64;              // advances deferred, and given up waiting
+var d3x_sxt0: u64;                 // 1: an advance is deferred now
+var d3x_n_sxdfr: u64;              // advances deferred, and taken before the bank (an eviction's, a sync's)
 var d3x_n_sxto: u64;
 var d3x_sxns: u64;                 // the stager: ns publishing
-const D3X_SXW = 250000000;
+var d3x_sxlg: u64;                 // canary 4: the generation + 1 held back, and the entry it was adopted in
+var d3x_sxlq: u64;
 var d3x_sxw: [u8; 64] = "v2sx inst=| fall=| bad=| pub=| skip=| pubus=| dfr=| dto=|";
 var d3x_rb: u64;                   // the ring's bytes in use: D3X_AB, or TL_D3X_RING's
 var d3x_res: u64;                  // 1: resident (TL_D3X_RING set)
@@ -681,6 +682,19 @@ fn d3x_sx_pub() -> u64 {
     if v2sx_on() == 0 || v2sx_handled() == wadd(v2_gen, 1) {
         return 0;
     }
+    if v2sx_canary == 4 && v2_gen % 2 == 0 {
+        // tests: every other bank late, published from the next entry on
+        // (or never, when the next entry adopts again): the validator runs
+        // a block or more over its older view first
+        if d3x_sxlg != wadd(v2_gen, 1) {
+            d3x_sxlg = wadd(v2_gen, 1);
+            d3x_sxlq = d3x_q;
+            return 0;
+        }
+        if d3x_sxlq == d3x_q {
+            return 0;
+        }
+    }
     let t0 = r3s_now();
     v2sx_publish(d3x_sx_min(v2_gen));
     d3x_sxns = wadd(d3x_sxns, wsub(r3s_now(), t0));
@@ -690,23 +704,19 @@ fn d3x_sx_pub() -> u64 {
 
 // The validator, before a view advance an adoption asks for: 1 when it
 // may advance now (the stager handled the newest generation, or the
-// shared index is off), 0 to keep the view a while (at most D3X_SXW ns
-// from the first such answer), so the advance takes the published index.
+// shared index is off), else 0: the view stays (its slot pins its layers
+// and pages, so its reads stay valid; the eviction limit stays with it),
+// so the advance takes the published index and never loads it itself. The
+// stager handles a generation right after its adoption (d3x_apply), so
+// the wait is its copy; a bank published late (canary 4) only defers it.
 fn d3x_sx_ready() -> u64 {
     if v2sx_view_ready() == 1 {
         d3x_sxt0 = 0;
         return 1;
     }
-    let now = r3s_now();
     if d3x_sxt0 == 0 {
-        d3x_sxt0 = now;
+        d3x_sxt0 = 1;
         d3x_n_sxdfr = wadd(d3x_n_sxdfr, 1);
-        return 0;
-    }
-    if wsub(now, d3x_sxt0) > D3X_SXW {
-        d3x_sxt0 = 0;
-        d3x_n_sxto = wadd(d3x_n_sxto, 1);
-        return 1;
     }
     return 0;
 }
@@ -714,6 +724,11 @@ fn d3x_sx_ready() -> u64 {
 fn d3x_advance() -> u64 {
     if d3x_on != 1 {
         return 0;
+    }
+    if d3x_sxt0 != 0 {
+        // deferred, and taken before the stager handled the generation
+        d3x_sxt0 = 0;
+        d3x_n_sxto = wadd(d3x_n_sxto, 1);
     }
     let d = d3x_cr(D3X_DONE);
     d3x_vadopt = v2e_adoptions();
@@ -1962,6 +1977,10 @@ fn d3x_apply(q: u64) -> u64 {
     let t0 = r3s_now();
     d3x_q = q;
     d3x_adopt_pre();
+    // a generation it adopted: its index published now, before this
+    // entry's staging and finalization, so the validator's view advance
+    // need not wait for them (d3x_sx_ready)
+    d3x_sx_pub();
     let pos = d3x_er(q, 0);
     let h = bufaddr(d3x_hd);
     d3x_get_at(pos, h, D3X_HB, 0, D3X_HB);
@@ -2629,6 +2648,9 @@ fn d3x_open() -> u64 {
     v2l_set_owner(pid);
     d3x_on = 1;
     sd2r_start(slot);
+    // an adoption moves the view between blocks (d3x_tick, d3x_pre), never
+    // on a read: the slot's pin keeps the view's pages
+    sd2r_hold = 1;
     d3x_v = ep;
     d3x_vadopt = v2e_adoptions();
     v3t_evict_lim(v3t_own(D3Site.Evlim), wadd(ep, 1));
@@ -2851,7 +2873,8 @@ unitless d3x_cmax.off "an offset in the stager control page, kept u64: callers p
 unitless d3x_adtimed "a 0/1 flag (the adoption d3x_mnote sees was timed), not a time";
 unitless d3x_cwp.off "an offset in the stager control page, kept u64: callers pass D3X_* consts and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
 // The shared index's line (store/v2.tl v2sx_stat; dfr and dto the view
-// advances deferred and given up waiting), when it is on.
+// advances deferred, and those taken before the stager handled the
+// generation: an eviction's or a sync's), when it is on.
 fn d3x_sx_report() -> u64 {
     if v2sx_on() == 0 {
         return 0;

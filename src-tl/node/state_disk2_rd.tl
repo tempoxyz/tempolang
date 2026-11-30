@@ -27,6 +27,7 @@ var sd2r_on: u64;                 // 1: this process is a reader
 var sd2r_again: u64;              // reads run again after an advance
 var sd2r_slot_id: u64;            // the reader slot it holds (v2e_reserve's id + 1)
 var sd2r_adopt: u64;              // the node's adoptions at its last advance
+var sd2r_hold: u64;               // 1: a read never moves the view on (the caller does, node/state_disk3_stx.tl)
 // counters: advances, ns in them, and of them those a read made (sd2r_begin)
 var sd2r_n_adv: u64;
 var sd2r_ns_adv: u64;
@@ -77,7 +78,7 @@ fn sd2r_start(slot: u64) -> u64 {
 // moves its view on once the node adopted a merge since its last move.
 fn sd2r_begin() -> u64 {
     if sd2r_on == 1 {
-        if v2e_adoptions() != sd2r_adopt && sd2r_ready() == 1 {
+        if v2e_adoptions() != sd2r_adopt && sd2r_hold == 0 && sd2r_ready() == 1 {
             let n0 = sd2r_ns_adv;
             sd2r_advance();
             sd2r_n_radv = wadd(sd2r_n_radv, 1);
