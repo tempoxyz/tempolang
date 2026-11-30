@@ -49,6 +49,7 @@ const UR_SYS_SETUP = 425;
 const UR_SYS_ENTER = 426;
 const UR_OP_READ = 22;
 const UR_ENTER_GETEVENTS = 1;
+const UR_ENTER_EXT_ARG = 8;
 const UR_SETUP_SUBMIT_ALL = 128;
 const UR_SETUP_SINGLE_ISSUER = 4096;
 const UR_SETUP_DEFER_TASKRUN = 8192;
@@ -139,8 +140,8 @@ world uring_os { disk: ur_sys_setup, ur_sys_enter, ur_map_ring, ur_map_sqes, ur_
     return syscall6(UR_SYS_SETUP, entries, bufaddr(ur_p), 0, 0, 0, 0);
 }
 
-@trusted("raw syscall: io_uring_enter(fd, to_submit, min_complete, flags) with no signal mask; the kernel reads the SQEs this file wrote, reads or writes the buffers they name (ur_push: a caller page of UR_PAGE bytes; ur_sk_push: its checked span, only inside this call) and writes CQEs into the ring mapping") fn ur_sys_enter(fd: u64, sub: u64, minc: u64, fl: u64) -> u64 {
-    return syscall6(UR_SYS_ENTER, fd, sub, minc, fl, 0, 0);
+@trusted("raw syscall: io_uring_enter(fd, to_submit, min_complete, flags) with no signal mask, or (flags has UR_ENTER_EXT_ARG) with the 24-byte getevents argument ur_ga naming the 16-byte timeout ur_ts; the kernel reads the SQEs this file wrote, reads or writes the buffers they name (ur_push: a caller page of UR_PAGE bytes; ur_sk_push: its checked span, only inside this call; ur_ep_push: the caller's events array, a global it keeps until the wait completes) and writes CQEs into the ring mapping") fn ur_sys_enter(fd: u64, sub: u64, minc: u64, fl: u64) -> u64 {
+    return syscall6(UR_SYS_ENTER, fd, sub, minc, fl, ((fl >> 3) & 1) * bufaddr(ur_ga), ((fl >> 3) & 1) * 24);
 }
 
 // mmap(MAP_SHARED, read and write) of the ring fd's SQ and CQ rings at
@@ -832,12 +833,15 @@ fn ur_sk_room() -> u64 {
 }
 
 @span(p, n) fn ur_sk_push(op: u64, fd: u64, p: u64, n: u64, ud: u64) -> u64 {
-    if ur_sqes == 0 || ur_sk_n >= UR_N || n > UR_M32 || (op != UR_OP_SEND && op != UR_OP_RECV) {
+    if ur_sqes == 0 || ur_sk_n >= UR_N || n > UR_M32 || (op != UR_OP_SEND && op != UR_OP_RECV && op != UR_OP_WRITE) {
         exit(77);
     }
     let fl = 64;
     if op == UR_OP_SEND {
         fl = 16448;
+    }
+    if op == UR_OP_WRITE {
+        fl = 0;
     }
     let s = ur_sqes + 64 * (ur_tail & UR_MASK);
     store64(s, op | wmul(fd & UR_M32, 4294967296));
@@ -862,32 +866,27 @@ fn ur_sk_run() -> u64 {
     if want == 0 {
         return 0;
     }
-    if want > UR_N {
+    ur_n_sk = wadd(ur_n_sk, 1);
+    return ur_sk_more(want, 0);
+}
+
+// want queued socket ops, got of them collected (ur_sk_ud, ur_sk_res):
+// io_uring_enter until the rest completed and every queued SQE went in,
+// collecting them (ur_sk_reap). Returns want.
+fn ur_sk_more(want: u64, got0: u64) -> u64 {
+    if want > UR_N || got0 > want {
         exit(77);
     }
-    ur_n_sk = wadd(ur_n_sk, 1);
-    let got = 0;
+    let got = got0;
     let loops = 0;
-    while got < want && loops < UR_LOOPS fuel 1048577 {
+    while (got < want || ur_tosub != 0) && loops < UR_LOOPS fuel 1048577 {
         loops = loops + 1;
-        ur_enter(want - got);
-        let tail = ur_ld32(ur_cq_tail_off);
-        let h = 0;
-        while ur_cqh != tail && h < UR_CQ_N fuel 513 {
-            h = h + 1;
-            let ud = ur_cqe_ud(ur_cqh);
-            let res = ur_cqe_res(ur_cqh);
-            ur_cqh = wadd(ur_cqh, 1) & UR_M32;
-            ur_n_cqe = wadd(ur_n_cqe, 1);
-            if (ud & UR_SK_TAG) == 0 || got >= want {
-                ur_n_stale = wadd(ur_n_stale, 1);
-            } else {
-                ur_sk_ud[got] = ud & UR_M32;
-                ur_sk_res[got] = res;
-                got = got + 1;
-            }
+        let m = 0;
+        if got < want {
+            m = want - got;
         }
-        ur_st32(ur_cq_head_off, ur_cqh);
+        ur_enter(m);
+        got = ur_sk_reap(want, got);
     }
     if got != want || ur_tosub != 0 {
         exit(77);
@@ -895,6 +894,163 @@ fn ur_sk_run() -> u64 {
     return got;
 }
 
+// The completion queue drained: the socket ops' results stored from slot
+// got on (at most want), the epoll wait's taken (ur_ep_got), any other
+// counted stale. Returns the socket results collected so far.
+fn ur_sk_reap(want: u64, got0: u64) -> u64 {
+    let got = got0;
+    let tail = ur_ld32(ur_cq_tail_off);
+    let h = 0;
+    while ur_cqh != tail && h < UR_CQ_N fuel 513 {
+        h = h + 1;
+        let ud = ur_cqe_ud(ur_cqh);
+        let res = ur_cqe_res(ur_cqh);
+        ur_cqh = wadd(ur_cqh, 1) & UR_M32;
+        ur_n_cqe = wadd(ur_n_cqe, 1);
+        if (ud & UR_EP_TAG) != 0 && (ud & UR_SK_TAG) == 0 {
+            ur_ep_got(res);
+        } else if (ud & UR_SK_TAG) == 0 || got >= want || got >= UR_N {
+            ur_n_stale = wadd(ur_n_stale, 1);
+        } else {
+            ur_sk_ud[got] = ud & UR_M32;
+            ur_sk_res[got] = res;
+            got = got + 1;
+        }
+    }
+    ur_st32(ur_cq_head_off, ur_cqh);
+    return got;
+}
+
 unitless ur_env_says_off "1 when the environment turns io_uring off (a switch), not an offset";
 unitless ur_force_off "turns io_uring off and returns 0, not an offset";
 unitless ur_p32.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
+
+// ---- a front worker's one wait per loop (node/rpc_fw.tl, TL_FW_ZC=1) ----
+//
+// ur_sk_wait(ep, ev, n, ms) submits every queued socket op (and eventfd
+// write, UR_OP_WRITE) and an IORING_OP_EPOLL_WAIT on the epoll set ep
+// (its events, at most n of 12 bytes, into ev) when none is in flight,
+// in ONE io_uring_enter that waits up to ms milliseconds
+// (IORING_ENTER_EXT_ARG's timeout) for all of them: the socket results as
+// ur_sk_run's (ur_sk_ud, ur_sk_res; returns their count) and the epoll
+// wait's in ur_ep_take. The epoll wait stays in flight across calls until
+// events come (ev must stay mapped: the caller's global), so a loop that
+// timed out does not submit another. A kernel without the opcode (before
+// 6.15) fails it with -EINVAL: ur_ep_bad is then Bad and the caller waits in
+// epoll_wait(2) as before. Its completion can come inside any later
+// enter of this ring (ur_sk_run takes it too: ur_ep_got).
+const UR_OP_WRITE = 23;
+const UR_OP_EPOLL_WAIT = 59;
+const UR_EP_TAG = 2305843009213693952;   // 2^61: the epoll wait's user data
+const UR_ETIME = 62;
+// The ring's epoll wait (machines): none, in flight (ur_ep_push), or
+// completed with its result in ur_ep_res (ur_ep_got) until ur_ep_take;
+// and whether the kernel took the opcode (Bad: refused, epoll_wait(2)
+// from then on).
+enum UrEpWait {
+    Idle,
+    Armed,
+    Done,
+}
+enum UrEpOp {
+    Ok,
+    Bad,
+}
+var ur_ep: UrEpWait;
+var ur_ep_res: u64;
+var ur_ep_bad: UrEpOp;
+var ur_ga: [u8; 32];           // struct io_uring_getevents_arg (24 bytes)
+var ur_ts: [u8; 16];           // struct __kernel_timespec
+
+// The epoll wait's completion (res, sign-extended).
+fn ur_ep_got(res: u64) -> u64 {
+    if ur_ep == UrEpWait.Armed {
+        ur_ep = UrEpWait.Idle;
+    }
+    if res == wsub(0, UR_EINVAL) || res == wsub(0, 95) {
+        ur_ep_bad = UrEpOp.Bad;
+        return 0;
+    }
+    ur_ep = UrEpWait.Done;
+    ur_ep_res = res;
+    return 0;
+}
+
+// The epoll wait's event count once it completed (then it is re-armed by
+// the next ur_sk_wait), else 0.
+fn ur_ep_take() -> u64 {
+    if ur_ep != UrEpWait.Done {
+        return 0;
+    }
+    ur_ep = UrEpWait.Idle;
+    if ur_ep_res >= 0xfffffffffffff000 {   // a -errno (lib/mem.tl sk_bad: not linked by every ring user)
+        return 0;
+    }
+    return ur_ep_res;
+}
+
+@span(ev, n * 12) fn ur_ep_push(ep: u64, ev: u64, n: u64) -> u64 {
+    if ur_sqes == 0 || ur_tosub >= UR_N || n == 0 || n > 65536 {
+        ur_ep_bad = UrEpOp.Bad;  // no epoll wait in the ring: epoll_wait(2) instead
+        return 0;
+    }
+    let s = ur_sqes + 64 * (ur_tail & UR_MASK);
+    store64(s, UR_OP_EPOLL_WAIT | wmul(ep & UR_M32, 4294967296));
+    store64(s + 8, 0);
+    store64(s + 16, ev);
+    store64(s + 24, n);
+    store64(s + 32, UR_EP_TAG);
+    store64(s + 40, 0);
+    store64(s + 48, 0);
+    store64(s + 56, 0);
+    ur_tail = wadd(ur_tail, 1) & UR_M32;
+    ur_tosub = wadd(ur_tosub, 1);
+    ur_ep = UrEpWait.Armed;
+    return 0;
+}
+
+@span(ev, n * 12) fn ur_sk_wait(ep: u64, ev: u64, n: u64, ms: Millis) -> u64 {
+    let want = ur_sk_n;
+    ur_sk_n = 0;
+    ur_n_sk = wadd(ur_n_sk, 1);
+    if want > UR_N || ur_sqes == 0 {
+        ur_ep_bad = UrEpOp.Bad;
+        return ur_sk_more(want, 0);
+    }
+    // the epoll wait needs an SQE of its own beside a full batch: then next loop
+    if ur_ep == UrEpWait.Idle && ur_ep_bad == UrEpOp.Ok && ur_tosub < UR_N {
+        ur_ep_push(ep, ev, n);
+    }
+    let minc = want;
+    if ur_ep == UrEpWait.Armed && ms != 0 {
+        minc = want + 1;
+    }
+    let t = ms;
+    if t > 3600000 {
+        t = 3600000;
+    }
+    store64(bufaddr(ur_ts), t / 1000);
+    store64(bufaddr(ur_ts) + 8, (t % 1000) * 1000000);
+    store64(bufaddr(ur_ga), 0);
+    store64(bufaddr(ur_ga) + 8, 0);
+    store64(bufaddr(ur_ga) + 16, bufaddr(ur_ts));
+    ur_st32(ur_sq_tail_off, ur_tail);
+    ur_n_enter = wadd(ur_n_enter, 1);
+    let r = ur_sys_enter(ur_fd, ur_tosub, minc, UR_ENTER_GETEVENTS | UR_ENTER_EXT_ARG);
+    if slt(r, 0) == 0 && r <= ur_tosub {
+        ur_tosub = ur_tosub - r;
+    } else if r != wsub(0, UR_ETIME) && r != wsub(0, UR_EINTR) && r != wsub(0, UR_EAGAIN) && r != wsub(0, UR_EBUSY) {
+        // this enter refused (a kernel without IORING_ENTER_EXT_ARG): the
+        // caller waits in epoll_wait(2) from now on, and the socket ops go
+        // in through ur_enter as ur_sk_run's do (whose errors halt there)
+        ur_errno = wsub(0, r);
+        ur_ep_bad = UrEpOp.Bad;
+    }
+    // every socket op's result (they complete inside the enter that
+    // submits them: MSG_DONTWAIT), as ur_sk_run collects them
+    let got = ur_sk_reap(want, 0);
+    if got >= want && ur_tosub == 0 {
+        return got;
+    }
+    return ur_sk_more(want, got);
+}
