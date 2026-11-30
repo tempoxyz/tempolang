@@ -72,13 +72,16 @@ const DK_PUBCAP = 6400;
 @slots(fe, 1) const DK_PR = 8643;
 @slots(fe, 1) const DK_SUM = 8644;
 
-// dk_why
-const DK_W_NOPLAYER = 1;
-const DK_W_DEALER = 2;
-const DK_W_MISSING = 3;
-const DK_W_LAGRANGE = 4;
-const DK_W_CHECK = 5;
-const DK_W_ROUND = 6;
+// dk_why: why dk_finish gave no share
+enum DkWhy {
+    None,
+    Noplayer,
+    Dealer,
+    Missing,
+    Lagrange,
+    Check,
+    Round,
+}
 
 var dk_ns: [u8; 40] = "_COMMONWARE_CRYPTOGRAPHY_BLS12381_DKG";
 var dk_app: [u8; 8] = "TEMPO";
@@ -102,7 +105,7 @@ var dk_jfd: u64;
 var dk_jrec: [u8; 6464];    // DK_JRECN: one journal record
 
 var dk_on: u64;
-var dk_epoch: u64;
+var dk_epoch: Epoch;
 var dk_full: u64;
 var dk_pcoef: u64;
 var dk_pcn: u64;
@@ -116,7 +119,7 @@ var dk_playersn: u64;
 var dk_me: u64;
 var dk_q: u64;
 var dk_new: u64;
-var dk_why: u64;
+var dk_why: DkWhy;
 
 var dk_got: [u64; DK_MAXD];
 @range(DK_PUBCAP) var dk_publen: [u64; DK_MAXD];
@@ -266,6 +269,7 @@ fn dk_hexval(c: u64) -> u64 {
     if dk_r == 0 { rt_fatal(70); return 0; }
     return dk_r;
 }
+// ct-secret: return
 @trusted("dk_share is 0 or the 32-byte mapping dk_init made (its only assignment); halts on 0") @span(return, 32) fn dk_share_m() -> u64 {
     if dk_share == 0 { rt_fatal(70); return 0; }
     return dk_share;
@@ -278,6 +282,7 @@ fn dk_hexval(c: u64) -> u64 {
     if dk_pub == 0 { rt_fatal(70); return 0; }
     return dk_pub;
 }
+// ct-secret: return
 @trusted("dk_priv is 0 or the DK_32N-byte mapping dk_init made (its only assignment); halts on 0") @span(return, DK_32N) fn dk_priv_m() -> u64 {
     if dk_priv == 0 { rt_fatal(70); return 0; }
     return dk_priv;
@@ -352,6 +357,7 @@ fn dk_quorum(n: u64) -> u64 {
 // Projective G2 point p compressed into out (96 bytes).
 @slots(fe, p) @span(out, 96)
 fn dk_g2_out(p: u64, out: u64) -> u64 {
+    // ct-declassify: the points it compresses are published (commitments and public keys)
     let inf = cwx_ct_g2_to_affine(DK_AFF, p);
     cwx_g2_compress(DK_RAW, DK_AFF, inf);
     cws_raw_bytes(DK_RAW, out, 48);
@@ -447,19 +453,23 @@ fn dk_g2_in(d: u64, a: u64) -> u64 {
     return 0;
 }
 
-// 1 when the 32-byte big-endian scalar at s is in 1..r-1.
+// 1 when the 32-byte big-endian scalar at s is in 1..r-1, in constant time
+// (s is a dealer's private share): s - r over all 32 bytes from the last
+// (its final borrow is s < r) and the OR of every byte (s != 0), decided
+// once at the end.
 @span(s, 32) fn dk_scalar_ok(s: u64) -> u64 {
-    if ep_cmp(s, dk_r_m(), 32) != 0 {
-        return 0;
-    }
+    let r = dk_r_m();
+    let w = 0;
+    let nz = 0;
     let i = 0;
     while i < 32 fuel 32 {
-        if mem_ld8(s, 32, i) != 0 {
-            return 1;
-        }
+        let k = 31 - i;
+        let x = mem_ld8(s, 32, k);
+        w = wsub(wsub(x, mem_ld8(r, 32, k)), w) >> 63;
+        nz = nz | x;
         i = i + 1;
     }
-    return 0;
+    return w & ((nz | wsub(0, nz)) >> 63);
 }
 
 // UInt at buf + pos of the end-byte buf (canonical, 32 bits); sets cw_pos past it.
@@ -519,7 +529,7 @@ fn dk_g2_in(d: u64, a: u64) -> u64 {
 }
 
 // The first len bytes of the round's player keys.
-@span(return, len) fn dk_pkn(len: u64) -> u64 {
+@span(return, len) fn dk_pkn(len: Len) -> u64 {
     let sn = dk_playersn;
     return ep_set_kn(dk_playersw(sn), sn, 0, len);
 }
@@ -714,11 +724,13 @@ fn dk_persist(d: u64) -> u64 {
 }
 
 // A dealing (commitment c, n bytes; scalar s) from dealer d: 1 accepted.
+// ct-secret: s
 @pre(d < DK_MAXD) @span(c, n, s, 32)
 fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
     if n > DK_PUBCAP {
         return 0;
     }
+    // ct-declassify: the share's validity: the dealer learns it from our ack or its absence
     if dk_scalar_ok(s) == 0 {
         return 0;
     }
@@ -774,12 +786,27 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    if ep_eq(mem_sl(m, n, 1, pl), dk_pub_m() + DK_PUBCAP * d, pl) == 0 || ep_eq(mem_sl(m, n, sp, 32), dk_priv_m() + 32 * d, 32) == 0 {
+    // the share against ours in constant time (ep_eq stops at the first
+    // byte that differs)
+    // ct-declassify: whether the resent dealing is the one we hold: the dealer learns it from our ack or its absence
+    if ep_eq(mem_sl(m, n, 1, pl), dk_pub_m() + DK_PUBCAP * d, pl) == 0 || dk_share_eq(mem_sl(m, n, sp, 32), dk_priv_m() + 32 * d) == 0 {
         dk_n_bad = dk_inc(dk_n_bad);
         return 0;
     }
     dk_n_ack = dk_inc(dk_n_ack);
     return dk_put_ack(d);
+}
+
+// 1 when the 32 bytes at a and b are equal, in constant time (b is a share
+// we hold).
+@span(a, 32, b, 32) fn dk_share_eq(a: u64, b: u64) -> u64 {
+    let x = 0;
+    let i = 0;
+    while i < 32 fuel 32 {
+        x = x | (mem_ld8(a, 32, i) ^ mem_ld8(b, 32, i));
+        i = i + 1;
+    }
+    return ((x | wsub(0, x)) >> 63) ^ 1;
 }
 
 // The first dealing m (n bytes) from dealer d: acked once dk_take checked
@@ -1002,14 +1029,14 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
 }
 
 @span(coef, cn, dealers, dn, players, pn) fn dk_finish(coef: u64, cn: u64, t: u64, dealers: u64, dn: u64, nd: u64, players: u64, pn: u64, np: u64) -> u64 {
-    dk_why = 0;
+    dk_why = DkWhy.None;
     if dk_on == 0 {
-        dk_why = DK_W_ROUND;
+        dk_why = DkWhy.Round;
         return 0;
     }
     let me = ep_set_find(players, pn, np, dk_pk_m());
     if me == U64_ALL || nd == 0 || nd > TH_MAX {
-        dk_why = DK_W_NOPLAYER;
+        dk_why = DkWhy.Noplayer;
         return 0;
     }
     // ep_set_find gives an index below EP_MAXSET
@@ -1022,7 +1049,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
     while i < nd && i < DK_MAXD fuel DK_MAXD {
         let d = dk_dfind(ep_set_key(dealers, dn, i));
         if d == U64_ALL {
-            dk_why = DK_W_DEALER;
+            dk_why = DkWhy.Dealer;
             return 0;
         }
         if d >= EP_MAXSET {
@@ -1038,7 +1065,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
         return 0;
     }
     if dk_full == 0 && dkx_lagrange0(nd) == 0 {
-        dk_why = DK_W_LAGRANGE;
+        dk_why = DkWhy.Lagrange;
         return 0;
     }
     dkx_fr_from_u64(DK_SUM, 0);
@@ -1066,7 +1093,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
             dk_n_used_rev = dk_inc(dk_n_used_rev);
         }
         if s == 0 {
-            dk_why = DK_W_MISSING;
+            dk_why = DkWhy.Missing;
             return 0;
         }
         // s is d's private share slot or its revealed one
@@ -1087,12 +1114,12 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
     dkx_fr_from_mont(DK_S, DK_SUM);
     cws_raw_bytes(DK_S, dk_share_m(), 32);
     if dk_g2_eval(coef, cn, t, me + 1, dk_e1_m()) == 0 {
-        dk_why = DK_W_CHECK;
+        dk_why = DkWhy.Check;
         return 0;
     }
     dk_g2_base(dk_share_m(), dk_e2_m());
     if ep_eq(dk_e1_m(), dk_e2_m(), 96) == 0 {
-        dk_why = DK_W_CHECK;
+        dk_why = DkWhy.Check;
         return 0;
     }
     return 1;
@@ -1138,6 +1165,7 @@ var dk_dmsg: u64;
 var dk_n_dacks: u64;
 var dk_n_dackbad: u64;
 
+// ct-secret: return
 @trusted("dk_dpoly is 0 or the DK_32N-byte mapping dk_deal_start made (its only assignment); halts on 0") @span(return, DK_32N) fn dk_dpoly_m() -> u64 {
     if dk_dpoly == 0 { rt_fatal(70); return 0; }
     return dk_dpoly;
@@ -1146,6 +1174,7 @@ var dk_n_dackbad: u64;
     if dk_dcom == 0 { rt_fatal(70); return 0; }
     return dk_dcom;
 }
+// ct-secret: return
 @trusted("dk_dpriv is 0 or the DK_32N-byte mapping dk_deal_start made (its only assignment); halts on 0") @span(return, DK_32N) fn dk_dpriv_m() -> u64 {
     if dk_dpriv == 0 { rt_fatal(70); return 0; }
     return dk_dpriv;
@@ -1218,6 +1247,7 @@ var dk_n_dackbad: u64;
     return 0;
 }
 
+// ct-secret: share
 @span(share, 32) fn dk_deal_start(hs: u64, share: u64) -> u64 {
     dk_d_on = 0;
     let q = dk_q;
@@ -1306,6 +1336,7 @@ fn dk_deal_msg(j: u64) -> u64 {
     let cn = dk_dcomn;
     mem_st8(dk_dmsg_m(), DK_MSGN, 0, 0);
     ep_cpy(dk_dmsg_m() + 1, dk_dcom_m(), cn);
+    // ct-declassify: player j's share goes to j alone, sealed by the transport (ChaCha20-Poly1305 under the session key)
     ep_cpy(dk_dmsg_m() + 1 + cn, dk_dpriv_m() + 32 * j, 32);
     return 1 + cn + 32;
 }
@@ -1381,6 +1412,7 @@ fn dk_deal_msg(j: u64) -> u64 {
                 p = p + 65;
             } else {
                 ep_put8(out, DK_LOGCAP, p, 1);
+                // ct-declassify: a reveal: the log publishes the share of a player that did not acknowledge, as the protocol does
                 ep_cpy(mem_sl(out, DK_LOGCAP, p + 1, 32), dk_dpriv_m() + 32 * j, 32);
                 p = p + 33;
             }

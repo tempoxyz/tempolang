@@ -108,7 +108,8 @@
 // their step and kind (1-6 account fields and aexists, 7 a slot, 11-12
 // the position, 13-20 an operation's result, 21 live versions or wipes
 // left after every block was dropped, 22 entries left after evicting
-// everything). Exit status 1 when N > 0.
+// everything, 33 an idle eviction pass right after one that ended over
+// budget walked instead of skipping). Exit status 1 when N > 0.
 
 const RD_NA = 12;
 const RD_NS = 24;
@@ -340,7 +341,7 @@ fn rd_zw(m: u64) -> u64 {
 }
 
 // rd_bb + off := model words m..m+3
-fn rd_tobb(off: u64, m: u64) -> u64 {
+fn rd_tobb(off: Off, m: u64) -> u64 {
     let p = bufaddr(rd_bb);
     pf_w64(p, 128, off, rd_mg(m));
     pf_w64(p, 128, wadd(off, 8), rd_mg(wadd(m, 1)));
@@ -434,7 +435,7 @@ fn rd_bad(kind: u64, a: u64, s: u64, got: u64, want: u64) -> u64 {
 }
 
 // rd_bb[off..off + 32)
-@span(return, 32) fn rd_bbp(off: u64) -> u64 {
+@span(return, 32) fn rd_bbp(off: Off) -> u64 {
     return mpt_sl(bufaddr(rd_bb), 128, off, 32);
 }
 
@@ -1119,6 +1120,17 @@ fn rd_commit() -> u64 {
 fn rd_evict(abud: u64, sbud: u64) -> u64 {
     rr_lag_lim();
     rd_evicted = wadd(rd_evicted, v3t_evict(v3t_own(0), abud, sbud));
+    if v3t_open == V3T_NONE && (v3t_stat(0) > abud || v3t_stat(1) > sbud) {
+        // over budget: what is left is pinned or was referenced in the
+        // pass's first round, so the idle pass at once skips (no walk)
+        let k = v3t_stat(14);
+        let g = v3t_evict_idle(v3t_own(0), abud, sbud);
+        if g != 0 || v3t_stat(14) != wadd(k, 1) {
+            rd_bad(33, abud, sbud, g, v3t_stat(14));
+        }
+    } else {
+        rd_evicted = wadd(rd_evicted, v3t_evict_idle(v3t_own(0), abud, sbud));
+    }
     rd_xe_chk();
     return 0;
 }
@@ -2016,7 +2028,7 @@ fn rr_child() -> u64 {
     return 0;
 }
 
-fn rr_child_lag() -> u64 {
+fn rr_child_lag() -> ! {
     let ev = v3t_rd_epoch();
     rr_lagd = rr_c(12);
     let left = 0;
@@ -2365,7 +2377,7 @@ fn rd_dir(dc: u64) -> u64 {
 
 // The reader of READER 3: one read of K (case 4: K's slot 0) at the
 // table's epoch once it has the turn, armed for its case's park point.
-fn rr_child_dir() -> u64 {
+fn rr_child_dir() -> ! {
     v3t_grole = 1;
     rr_lagd = rr_c(12);
     v3t_gate_turn();
@@ -2627,3 +2639,6 @@ fn rd_report(seed: u64, steps: u64) -> u64 {
     }
     return 0;
 }
+
+unitless rd_ms "sets model word k (model store) and returns 0, not milliseconds";
+unitless rr_lag_view "1 when the reader's pinned commit epoch reached need, else 0; not a consensus view";

@@ -44,6 +44,10 @@ var xq_mis: u64;
 var xq_prn: u64;
 var xq_chk: u64;
 var xq_adm: [u64; 16];               // admitted general ops by kind
+// The loops over xq_adm count kinds from XrKind.Mint as plain numbers.
+const XQ_K0 = XrKind.Mint;
+// The loop over xf_why counts the scheduler's reasons from XrWhy.GStat as plain numbers.
+const XQ_G0 = XrWhy.GStat;
 var xq_c: [u64; 16];
 var xq_chain: u64;
 var xq_seed: u64;
@@ -201,7 +205,7 @@ fn xq_ngen(b: u64, n: u64) -> u64 {
     let g = 0;
     let j = 0;
     while j < n && j < XR_MN fuel XR_MN {
-        if xr_f(b, j, XF_KIND) != XK_HOT {
+        if xr_f(b, j, XF_KIND) != XrKind.Hot {
             g = wadd(g, 1);
         }
         j = j + 1;
@@ -209,7 +213,7 @@ fn xq_ngen(b: u64, n: u64) -> u64 {
     return g;
 }
 
-fn xq_raw(mutant: u64) -> u64 {
+fn xq_raw(mutant: XrFMut) -> u64 {
     let b = XQ_B_RAW;
     let n = xr_len(b);
     xr_seq_block(XQ_ST_C, XQ_ST_S, b, XQ_R_S);
@@ -246,7 +250,7 @@ fn xq_raw(mutant: u64) -> u64 {
 }
 
 // The built block; leaves its sequential result in XQ_ST_S.
-fn xq_built(mutant: u64) -> u64 {
+fn xq_built(mutant: XrFMut) -> u64 {
     let b = XQ_B_OUT;
     let n = xr_len(b);
     let seg = xf_seg;
@@ -265,7 +269,7 @@ fn xq_built(mutant: u64) -> u64 {
     let j = 0;
     while j < seg && j < XR_MN fuel XR_MN {
         let kind = xr_f(b, j, XF_KIND);
-        if kind != XK_HOT && kind < 16 {
+        if kind != XrKind.Hot && kind < 16 {
             xq_adm[kind] = wadd(xq_adm[kind], 1);
         }
         j = j + 1;
@@ -294,7 +298,7 @@ fn xq_built(mutant: u64) -> u64 {
     return 0;
 }
 
-fn xq_summary(nb: u64, mutant: u64) -> u64 {
+fn xq_summary(nb: u64, mutant: XrFMut) -> u64 {
     xq_word(0);
     xq_kv(1, nb);
     xq_kv(2, mutant);
@@ -304,9 +308,9 @@ fn xq_summary(nb: u64, mutant: u64) -> u64 {
     put('\n');
     xq_word(5);
     let tot = 0;
-    let k = XK_MINT;
-    while k <= XK_ROLE fuel 8 {
-        xq_kv(wadd(6, wsub(k, XK_MINT)), xq_adm[k]);
+    let k = XQ_K0;
+    while k <= XrKind.Role fuel 8 {
+        xq_kv(wadd(6, wsub(k, XrKind.Mint)), xq_adm[k]);
         tot = wadd(tot, xq_adm[k]);
         k = k + 1;
     }
@@ -314,14 +318,14 @@ fn xq_summary(nb: u64, mutant: u64) -> u64 {
     xq_kv(14, xq_get(XQ_N_MIXED));
     put('\n');
     xq_word(15);
-    xq_kv(16, xf_why[XR_F_GUNK]);
-    xq_kv(17, xf_why[XR_F_GEXACT]);
-    xq_kv(18, xf_why[XR_F_GORDER]);
-    xq_kv(19, xf_why[XR_F_GREADW]);
-    xq_kv(20, xf_why[XR_F_GWIN]);
-    xq_kv(21, xf_why[XR_F_GZERO]);
-    xq_kv(22, xf_why[XR_F_GSTAT]);
-    xq_kv(23, xf_why[XR_F_GFEE]);
+    xq_kv(16, xf_why[XrWhy.GUnk]);
+    xq_kv(17, xf_why[XrWhy.GExact]);
+    xq_kv(18, xf_why[XrWhy.GOrder]);
+    xq_kv(19, xf_why[XrWhy.GReadW]);
+    xq_kv(20, xf_why[XrWhy.GWin]);
+    xq_kv(21, xf_why[XrWhy.GZero]);
+    xq_kv(22, xf_why[XrWhy.GStat]);
+    xq_kv(23, xf_why[XrWhy.GFee]);
     put('\n');
     xq_word(24);
     xq_kv(25, xq_get(XQ_N_RAWOK));
@@ -350,8 +354,8 @@ fn xq_summary(nb: u64, mutant: u64) -> u64 {
 
 // 0, or the first missing case.
 fn xq_coverage() -> u64 {
-    let k = XK_MINT;
-    while k <= XK_ROLE fuel 8 {
+    let k = XQ_K0;
+    while k <= XrKind.Role fuel 8 {
         if xq_adm[k] == 0 {
             return k;
         }
@@ -360,9 +364,9 @@ fn xq_coverage() -> u64 {
     if xq_get(XQ_N_MIXED) == 0 || xq_get(XQ_N_RAWG) == 0 || xq_get(XQ_N_DEF) == 0 {
         return 20;
     }
-    let f = XR_F_GSTAT;
+    let f = XQ_G0;
     while f < XR_FG_N fuel 8 {
-        if xf_why[f] == 0 && f != XR_F_GFEE {
+        if xf_why[f] == 0 && f != XrWhy.GFee {
             return wadd(30, f);
         }
         f = f + 1;
@@ -372,7 +376,7 @@ fn xq_coverage() -> u64 {
 
 fn main() -> u64 {
     let nb = xq_arg(1, 2000);
-    let mutant = xq_arg(2, 0);
+    let mutant = XrFMut(xq_arg(2, 0));
     xr_xon = 1;
     xa_fp = 1;
     let done = 0;

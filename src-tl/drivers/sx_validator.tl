@@ -205,8 +205,13 @@ var vd_m_b3: [u8; 48] = " b3 sent/ahead_kb/max_kb/out_us/max_us ";
 //     each, so incl_us - incl_excl_us is a bucket's own time
 //   " bytes_in ch0-7 ..." and " bytes_out ch0-7 ..." message bytes per
 //     channel (7: any other), out once per member queued
-//   " sealed_all S at_ms M" every record sealed (those after a queue
-//     compaction are not in excl_n seal) and the wall clock (unix ms)
+//   " sealed_all S at_ms M" every record sealed (each also in excl_n seal
+//     now that outbound buffers wrap) and the wall clock (unix ms)
+//   with TL_NSEND (net/peers.tl np_nq_stat), " nsend_us seal/wr/enq S/W/E"
+//     and " nsend_n seal/wr/enq ...": the sender process's seals and
+//     writes (off this thread; excl seal and wr here stay 0) and this
+//     thread's enqueue (NP_PF_ENQ: framing straight into the ring, so
+//     excl frame stays 0), and " nsend_sealed S" the records it sealed
 var vd_m_np: [u8; 24] = " netprof wall_us/tip ";
 var vd_m_np_c: [u8; 16] = " clock_ns ";
 var vd_m_np_xu: [u8; 48] = " excl_us seal/open/wr/rd/poll/frame ";
@@ -218,6 +223,20 @@ var vd_m_np_bi: [u8; 16] = " bytes_in ch0-7 ";
 var vd_m_np_bo: [u8; 24] = " bytes_out ch0-7 ";
 var vd_m_np_s: [u8; 16] = " sealed_all ";
 var vd_m_np_w: [u8; 8] = " at_ms ";
+var vd_m_nq_u: [u8; 32] = " nsend_us seal/wr/enq ";
+var vd_m_nq_n: [u8; 32] = " nsend_n seal/wr/enq ";
+var vd_m_nq_s: [u8; 16] = " nsend_sealed ";
+// TL_NSEND (net/peers.tl np_nq_stat), on every stat line: frames dropped
+// (a member's full outbound buffer in the sender, or the full ring here),
+// members dropped as stuck, members the sender gave up (stuck or a failed
+// write), frames the full ring refused, the sender's sleeps, its sleeps
+// that timed out with entries waiting (lost wake-ups) and the wake-ups this
+// thread sent it (eventfd writes)
+var vd_m_nq: [u8; 48] = " nsend drops/stuck/dead/full/sleeps/lost/kicks ";
+// and " nsend_senders/faults/wraps S/F/W": the sender processes, their
+// minor page faults since their start-up (0 in a steady state: nothing is
+// allocated or first touched after it) and their outbound buffers' wraps
+var vd_m_nq2: [u8; 32] = " nsend_senders/faults/wraps ";
 @pre(a < 11 && b <= 11) fn vd_np_us(a: u64, b: u64) -> u64 {
     let i = a;
     while i < b fuel 11 {
@@ -287,6 +306,22 @@ fn vd_np_stats() -> u64 {
     na_enum(np_sent);
     na_eputs(bufaddr(vd_m_np_w), 8);
     na_enum(now / 1000);
+    if np_nq == 1 {
+        na_eputs(bufaddr(vd_m_nq_u), 32);
+        na_enum(np_nq_stat(0));
+        na_eput(47);
+        na_enum(np_nq_stat(2));
+        na_eput(47);
+        na_enum(np_pf_us[NP_PF_ENQ]);
+        na_eputs(bufaddr(vd_m_nq_n), 32);
+        na_enum(np_nq_stat(1));
+        na_eput(47);
+        na_enum(np_nq_stat(3));
+        na_eput(47);
+        na_enum(np_pf_n[NP_PF_ENQ]);
+        na_eputs(bufaddr(vd_m_nq_s), 16);
+        na_enum(np_nq_stat(7));
+    }
     return 0;
 }
 @total fn vd_div(a: u64, b: u64) -> u64 {
@@ -577,7 +612,7 @@ var vd_share: [u8; 32];
 const VD_DCAP = 1048576;
 var vd_dbuf: [u8; VD_DCAP];
 
-fn vd_die(code: u64) -> u64 {
+fn vd_die(code: u64) -> ! {
     na_eputs(bufaddr(vd_m_die), 32);
     na_enum(code);
     na_eput(10);
@@ -628,20 +663,6 @@ fn vd_die(code: u64) -> u64 {
         i = i + 1;
     }
     return U64_ALL;
-}
-
-// The n hex digits at s decoded into dst (dn bytes); the bytes written.
-@span(s, n, dst, dn) @pre(dn <= 1048576) fn vd_unhex(s: u64, n: u64, dst: u64, dn: u64) -> u64 {
-    let k = 0;
-    while k < dn fuel 1048576 {
-        let q = 2 * k;
-        if q >= n || n - q < 2 {
-            break;
-        }
-        store8(dst + k, (na_nib(load8(s + q)) * 16 + na_nib(load8(s + q + 1))) & 255);
-        k = k + 1;
-    }
-    return k;
 }
 
 // --- blocks (channel 3): the RLP execution block, TempoHeader ---------------
@@ -1294,6 +1315,8 @@ fn vd_seed_drain(now: u64) -> u64 {
 // once we hold the view's notarization); val_glue adds the rest.
 var vd_tr: u64;
 var vd_trts: [u8; 16];
+// The driver's world seam (tl0c/det.tl): its clock read.
+world sx_validator_os { clock: vd_clock; }
 @total @span(ts, 16) fn vd_clock(ts: u64) -> u64 {
     return syscall6(228, 0, ts, 0, 0, 0, 0);
 }
@@ -1677,7 +1700,7 @@ var vd_dv_last: u64;
     return mem_sl(rv_sy_digg(), RV_SY_DIGN, wsub(rv_sy_d, rv_sy_digg()), 32);
 }
 
-fn vd_sync(now: u64) -> u64 {
+@run(report) fn vd_sync(now: u64) -> u64 {
     if vd_sy_later != 0 && vd_sy_later <= vd_epoch {
         vd_sy_later = 0;
         node_sync_later(vd_epoch, 0, now);
@@ -1998,7 +2021,7 @@ fn vd_dv_tick(max: u64) -> u64 {
     return 0;
 }
 
-@span(b, n) fn vd_on_block(now: u64, b: u64, n: u64) -> u64 {
+@run @span(b, n) fn vd_on_block(now: u64, b: u64, n: u64) -> u64 {
     let e = sb_next % VD_NB;
     sb_len[e] = 0;
     if sb_parse(e, b, n) == 0 {
@@ -2521,7 +2544,7 @@ fn vd_not_next() -> u64 {
         vd_sp_v[spi] = 0;
         spi = spi + 1;
     }
-    sx_elector(0, SX_EL_V1);
+    sx_elector(0, SxElect.V1);
     let pnb = wmul(n, 32);
     sx_participants(0, mem_sl(pset, pn, 1, pnb), pnb);
     sx_now[0] = now;
@@ -2670,7 +2693,7 @@ fn vd_transition(now: u64, c: u64) -> u64 {
             ok = 1;
             ep_cpy(dk_share_m(), bufaddr(vd_share), 32);
         }
-        dk_why = DK_W_ROUND;
+        dk_why = DkWhy.Round;
     } else {
         let ocn = ep_o_cn;
         let opn2088 = ep_o_playersn;
@@ -3110,6 +3133,28 @@ fn vd_stats() -> u64 {
         na_enum(vd_lu[li] / 1000);
         li = li + 1;
     }
+    if np_nq == 1 {
+        na_eputs(bufaddr(vd_m_nq), 48);
+        na_enum(wadd(np_nq_stat(4), np_nq_stat(11)));
+        let qk = 5;
+        while qk < 11 fuel 6 {
+            na_eput(47);
+            if qk == 7 {
+                na_enum(np_nq_stat(10));
+            } else if qk == 10 {
+                na_enum(np_nq_stat(12));
+            } else {
+                na_enum(np_nq_stat(qk));
+            }
+            qk = qk + 1;
+        }
+        na_eputs(bufaddr(vd_m_nq2), 32);
+        na_enum(np_nq_stat(14));
+        na_eput(47);
+        na_enum(np_nq_stat(13));
+        na_eput(47);
+        na_enum(np_nq_stat(15));
+    }
     if np_pf_on == 1 {
         vd_np_stats();
     }
@@ -3193,7 +3238,7 @@ fn main() -> u64 {
     if xl / 2 > VD_OCAP {
         vd_die(3);
     }
-    let un = vd_unhex(x, xn, bufaddr(vd_cur), VD_OCAP);
+    let un = na_unhex(x, xn, bufaddr(vd_cur), VD_OCAP);
     if un > VD_OCAP {
         vd_die(3);
         return 0;
@@ -3260,7 +3305,10 @@ fn main() -> u64 {
             if shn < 68 {
                 vd_die(5);
             }
-            vd_unhex(sh + 2, 66, raw, 40);
+            // a share file whose key is not 33 bytes of hex is refused
+            if na_unhex(sh + 2, 66, raw, 40) != 33 {
+                vd_die(5);
+            }
             if load8(raw) != gme {
                 vd_die(6);
             }
@@ -3574,3 +3622,4 @@ fn main() -> u64 {
     }
     return 0;
 }
+@halts("a test or tool: bad input or a failed check stops it");

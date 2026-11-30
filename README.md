@@ -48,12 +48,15 @@ flowchart LR
   once on every path, so a skipped, repeated or forgotten step or an
   undeclared operation is a compile error (120-126). Zero-cost like units
   (docs/TYPESTATE.md); being applied to the node's protocols.
-- **Checks on by default (in progress)**: tl0c checks every function as
-  `@total` (trap sites proven unreachable) unless it is `@trusted("reason")`
-  or its file still carries the transitional `@legacy;` marker. Today 34.9%
-  of src-tl function lines are checked and 62.0% are legacy; tl-ledger and
-  tl0 are still two languages. `scripts/meter.sh` measures it and CI holds
-  the ratchet (docs/ARCHITECTURE.md, "Checks on by default").
+- **Checks on by default**: tl0c checks every function as `@total` (trap
+  sites proven unreachable) unless it is `@trusted("reason")`. 97.9% of
+  src-tl function lines are checked, 2.1% (1,110 functions) are
+  `@trusted`, and no file is `@legacy;` any more. `@total` proves trap
+  sites unreachable (overflow, bounds, loop fuel, recursion depth), not that
+  a function is right; the types that remove bug classes beyond that are
+  in docs/TYPES_LEDGER.md. `scripts/meter.sh` prints every class's meter in
+  one block and `--check` holds their ratchets (scripts/test.sh's core
+  group runs it; docs/ARCHITECTURE.md, "Checks on by default").
 - **tl0 sum types**: enums, exhaustive `match` and enum-indexed string tables
   ([src-tl/tl0c/enum.tl](src-tl/tl0c/enum.tl)), checked at compile time where
   they are used (trace halts and frame kinds, Tempo forks); the rest of tl0 still passes
@@ -122,9 +125,14 @@ takes from git history.
 
 The native backend, tl0 and the DST need x86-64 Linux.
 
-There is no test CI. Whoever opens a pull request runs `bash scripts/test.sh`
-and `sh scripts/scorecard.sh --check` (the ratchet in docs/scorecard.txt) on
-the branch rebased onto main, then squash-merges it. Nothing gates a merge.
+A light gate (.github/workflows/light-gate.yml) runs on every push to main
+and every pull request: `sh scripts/meter.sh --check`, `sh
+scripts/scorecard.sh --check` and `sh scripts/lint-tree.sh` in one job, and
+`tests/bugrev/run.sh` in six shards (`SHARD=i/6`). It is non-blocking: no
+branch rule requires it. The full suite still runs locally: whoever opens a
+pull request runs `bash scripts/test.sh` and `sh scripts/scorecard.sh
+--check` (the ratchet in docs/scorecard.txt) on the branch rebased onto
+main, then squash-merges it. Nothing gates a merge.
 
 ## Layout
 

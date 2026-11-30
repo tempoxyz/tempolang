@@ -44,7 +44,7 @@ var ws: [u8; 8];
     return syscall6(110, 0, 0, 0, 0, 0, 0);
 }
 
-@total fn spawn() -> u64 {
+@halts("stops the process") fn spawn() -> u64 {
     let pid = syscall6(56, CLONE_FILES_SIGCHLD, 0, 0, 0, 0, 0);
     if pid == 0 {
         exit(0);

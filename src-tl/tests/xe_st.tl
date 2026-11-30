@@ -2,14 +2,16 @@
 // model: the key table under random interns, frees, revivals and reclaims
 // (a kid is stable until its free block is committed, reused only after,
 // never shared by two live keys; the index finds every live key after any
-// churn; every live slot kid's low nibble is its r3 trie key's first
-// nibble, keccak(slot)'s; a new key's entry is pending, with its kind
-// read right, until the owner's xk_hseal, which hashes exactly the pending
-// kids (a revived kid keeps its state, a reclaimed pending kid leaves the
-// list) and after which its hashed keys are keccak's), and the write
-// set: a block's range from the owner's entries and
-// shard slices filled by forked processes, in order, with old values; an
-// owner call in a forked child halts (exit 93). Mode 2: the index's probe
+// churn; a new key's entry is pending, with its kind read right, until
+// the owner's xk_hseal, which hashes exactly the pending kids (a revived
+// kid keeps its state, a reclaimed pending kid leaves the list) and after
+// which its hashed keys are keccak's; a slot's write-set entry carries
+// its r3 trie key's first nibble, keccak(slot)'s, once its kid is sealed,
+// and none while it is pending (counted: xw_uncarried), in L and in a
+// forked shard reading the shared table), and the write set: a block's
+// range from the owner's entries and shard slices filled by forked
+// processes, in order, with old values and word 0 (its nibble) copied
+// through; an owner call in a forked child halts (exit 93). Mode 2: the index's probe
 // cap, on a cluster of 9 keys of one home cell in a small table: the first
 // 8 interned, the 9th refused until one of them is reclaimed.
 //
@@ -19,9 +21,7 @@
 const XT_NA = 16;
 const XT_NS = 64;
 const XT_NU = 1040;       // XT_NA * (XT_NS + 1): slot keys, then one account key per address
-// kids: 256 a class (xe_st.tl kid classes). The 16 addresses share the 64
-// slots, so a slot's class holds 16 keys and the classes are uneven (up to
-// ~10 slots of 64 share a first nibble): 2048 kids left a class full.
+// kids: one counter and one free stack (xe_st.tl), 4x the keys
 const XT_KCAP = 4096;
 const XT_NAS = 1024;      // XT_NA * XT_NS
 
@@ -44,6 +44,9 @@ var xt_reused: u64;
 var xt_revived: u64;
 var xt_recl: u64;
 var xt_preclaimed: u64;   // pending kids reclaimed before a seal
+var xt_se: [u8; 128];     // a scratch shard entry (xw_se_set)
+var xt_unc: u64;          // the model's slot entries with no nibble (pending kids)
+var xt_forkpend: u64;     // pending kids when the forked shard checked them
 
 fn xt_fail(what: u64, a: u64, b: u64) -> u64 {
     if xt_bad < 10 {
@@ -70,11 +73,11 @@ fn xt_fail(what: u64, a: u64, b: u64) -> u64 {
 
 // Key u's address, slot (zero for an account) and kind.
 @pre(u < XT_NU) fn xt_a(u: u64) -> u64 { return u / (XT_NS + 1); }
-@pre(u < XT_NU) fn xt_kind(u: u64) -> u64 {
+@pre(u < XT_NU) fn xt_kind(u: u64) -> XsKind {
     if u % (XT_NS + 1) == XT_NS {
-        return XS_K_ABAL;
+        return XsKind.ABal;
     }
-    return XS_K_SLOT;
+    return XsKind.Slot;
 }
 @span(return, 32) @pre(u < XT_NU) fn xt_slotp(u: u64) -> u64 {
     let s = u % (XT_NS + 1);
@@ -106,14 +109,34 @@ var xt_st: [u8; 8];
     return (s >> 8) & 255;
 }
 
-// 1 when a slot kid's low nibble is the first nibble of key u's r3 trie
-// key (keccak(slot), hashed here); an account's kid may take any class.
-@pre(u < XT_NU) fn xt_class_ok(u: u64, kid: u64) -> u64 {
-    if xt_kind(u) != XS_K_SLOT {
+// 1 when key u's shard entry (xw_se_set into a scratch slot) carries the
+// right nibble in word 0: a sealed slot's keccak(slot)[0] >> 4, plus 1; a
+// pending slot's 0, not carried, counted (xw_uncarried); an account's 0.
+@pre(u < XT_NU) fn xt_nib_ok(u: u64, kid: u64) -> u64 {
+    let k = xt_kind(u);
+    if xw_se_set(bufaddr(xt_se), kid, k, bufaddr(xt_v), bufaddr(xt_o)) != 0 {
+        return 0;
+    }
+    let kk = load64(bufaddr(xt_se));
+    if (kk & 4294967295) != kid || ((kk >> 32) & 255) != k {
+        return 0;
+    }
+    let nb = kk >> XS_W_NIB_SHIFT;
+    if k != XsKind.Slot {
+        if nb != 0 {
+            return 0;
+        }
+        return 1;
+    }
+    if xk_hsealed(kid) == 0 {
+        xt_unc = wadd(xt_unc, 1);
+        if nb != 0 || xw_uncarried() != xt_unc {
+            return 0;
+        }
         return 1;
     }
     keccak256(xt_slotp(u), 32, bufaddr(xt_h));
-    if (xt_h[0] >> 4) != (kid & 15) {
+    if nb != (xt_h[0] >> 4) + 1 || xw_uncarried() != xt_unc {
         return 0;
     }
     return 1;
@@ -126,7 +149,7 @@ var xt_st: [u8; 8];
     if xt_eq32(bufaddr(xt_h), xk_hown(kid)) == 0 {
         return 0;
     }
-    if xt_kind(u) == XS_K_SLOT {
+    if xt_kind(u) == XsKind.Slot {
         keccak256(xt_slotp(u), 32, bufaddr(xt_h));
     } else {
         xs_zero32(bufaddr(xt_h));
@@ -151,7 +174,7 @@ fn xt_seal() -> u64 {
     while u < XT_NU fuel 1040 {
         let kid = xt_kid[u];
         if xt_pd[u] == 1 {
-            if kid == 0 || xk_hsealed(kid) != 1 || xk_kind(kid) != xt_kind(u) || xt_hashed_ok(u, kid) == 0 {
+            if kid == 0 || xk_hsealed(kid) != 1 || xk_kind(kid) != xt_kind(u) || xt_hashed_ok(u, kid) == 0 || xt_nib_ok(u, kid) == 0 {
                 xt_fail(71, u, kid);
             }
             xt_pd[u] = 0;
@@ -177,15 +200,36 @@ fn xt_hashed_all() -> u64 {
     return 0;
 }
 
-// After the churn: every key xe holds has a kid of its class.
-fn xt_classes() -> u64 {
+// Every key xe holds: its entry's nibble (sealed: keccak's; pending:
+// none, counted).
+fn xt_nibs() -> u64 {
     let u = 0;
     while u < XT_NU fuel 1040 {
         let kid = xt_kid[u];
-        if kid != 0 && xt_class_ok(u, kid) == 0 {
+        if kid != 0 && xt_nib_ok(u, kid) == 0 {
             xt_fail(16, u, kid);
         }
         u = u + 1;
+    }
+    return 0;
+}
+
+// The same from a forked process (a shard: no owner handle), which reads
+// the shared key table: exit 0 when every nibble is right.
+fn xt_nibs_fork() -> u64 {
+    xt_forkpend = xt_npd;
+    let pid = xt_fork();
+    if pid == 0 {
+        let b0 = xt_bad;
+        xt_nibs();
+        if xt_bad != b0 {
+            exit(1);
+        }
+        exit(0);
+    }
+    let st = xt_wait(pid);
+    if st != 0 {
+        xt_fail(19, st, 0);
     }
     return 0;
 }
@@ -230,7 +274,8 @@ fn xt_classes() -> u64 {
     if load64(xk_addr(kid)) != load64(xt_ap(a)) {
         return xt_fail(7, u, kid);
     }
-    if xt_class_ok(u, kid) == 0 {
+    // pending: its slot entry carries no nibble (counted)
+    if xt_nib_ok(u, kid) == 0 {
         return xt_fail(15, u, kid);
     }
     xt_kid[u] = kid;
@@ -327,15 +372,21 @@ fn xt_keys(ops: u64) -> u64 {
         }
         xt_ops = wadd(xt_ops, 1);
         i = i + 1;
+        if i == ops / 2 {
+            xt_nibs();
+        }
     }
-    xt_classes();
+    xt_nibs();
+    // a forked child reads the same nibbles (once, after the loop: one
+    // child, so mem0 bounds the test's process tree)
+    xt_nibs_fork();
     xt_seal();
     xt_hashed_all();
     xt_reclaim(n);
     if xk_stat(1) != xt_recl {
         xt_fail(14, xk_stat(1), xt_recl);
     }
-    if xt_preclaimed == 0 || xt_revived == 0 {
+    if xt_preclaimed == 0 || xt_revived == 0 || xt_unc == 0 || (ops >= 1000 && xt_forkpend == 0) {
         xt_fail(18, xt_preclaimed, xt_revived);
     }
     return 0;
@@ -388,7 +439,7 @@ fn xt_shard(s: u64, blocks: u64) -> u64 {
         while j < m fuel 64 {
             xt_word(bufaddr(xt_v), wadd(wmul(n, 1000000), wadd(wmul(s, 1000), j)));
             xt_word(bufaddr(xt_o), wsub(0, j));
-            xw_se_set(xq_slot(p, f, j, XS_SLE), 1 + (wadd(wmul(s, 31), j)) % 1000, XS_K_SLOT, bufaddr(xt_v), bufaddr(xt_o));
+            xw_se_set(xq_slot(p, f, j, XS_SLE), 1 + (wadd(wmul(s, 31), j)) % 1000, XsKind.Slot, bufaddr(xt_v), bufaddr(xt_o));
             j = j + 1;
         }
         xq_pub(p, f, m);
@@ -423,7 +474,7 @@ fn xt_ws(blocks: u64) -> u64 {
         // the owner's own entries first: kid 1000 + n, old value n
         xt_word(bufaddr(xt_v), n);
         xt_word(bufaddr(xt_o), wadd(n, 7));
-        if xw_put(b, 1000 + n, XS_K_ABAL, bufaddr(xt_v), bufaddr(xt_o)) != 0 {
+        if xw_put(b, 1000 + n, XsKind.ABal, bufaddr(xt_v), bufaddr(xt_o)) != 0 {
             xt_fail(21, n, 0);
         }
         let s = 0;
@@ -441,7 +492,7 @@ fn xt_ws(blocks: u64) -> u64 {
         let cnt = xw_end(b);
         // check the range: the owner's entry, then each slice in order
         let i = off;
-        if xw_kid(i) != 1000 + n || xw_kind(i) != XS_K_ABAL || xt_wv(xw_val(i)) != n || xt_wv(xw_oldp(i)) != n + 7 {
+        if xw_kid(i) != 1000 + n || xw_kind(i) != XsKind.ABal || xt_wv(xw_val(i)) != n || xt_wv(xw_oldp(i)) != n + 7 {
             xt_fail(25, n, i);
         }
         i = wadd(i, 1);
@@ -451,8 +502,13 @@ fn xt_ws(blocks: u64) -> u64 {
             let j = 0;
             while j < m fuel 64 {
                 let v = wadd(wmul(n, 1000000), wadd(wmul(s, 1000), j));
-                if xw_kid(i) != 1 + (wadd(wmul(s, 31), j)) % 1000 || xt_wv(xw_val(i)) != v || xt_wv(xw_oldp(i)) != wsub(0, j) {
+                let kid = 1 + (wadd(wmul(s, 31), j)) % 1000;
+                if xw_kid(i) != kid || xt_wv(xw_val(i)) != v || xt_wv(xw_oldp(i)) != wsub(0, j) {
                     xt_fail(26, n, i);
+                }
+                // word 0 copied through: the nibble the shard read
+                if xw_kind(i) != XsKind.Slot || xw_nib(i) != load8(xk_ent(kid) + XS_K_NIB) {
+                    xt_fail(29, n, i);
                 }
                 i = wadd(i, 1);
                 j = j + 1;
@@ -488,7 +544,7 @@ var xt_fk: [u8; 384];
 
 @span(e, 128) fn xt_fpfind(e: u64) -> u64 {
     let o = xs_own(7);
-    return xk_find(o, e + 32, e, XS_K_SLOT);
+    return xk_find(o, e + 32, e, XsKind.Slot);
 }
 
 fn xt_footprint() -> u64 {
@@ -562,7 +618,7 @@ fn xt_adopt() -> u64 {
             exit(4);
         }
         let o = xs_own(4);
-        if xk_intern(o, xt_ap(0), xt_sp(0), XS_K_SLOT) == 0 {
+        if xk_intern(o, xt_ap(0), xt_sp(0), XsKind.Slot) == 0 {
             exit(5);
         }
         exit(0);
@@ -628,7 +684,7 @@ fn xt_cap() -> u64 {
             store64(p + 8 * w, kvr_next(bufaddr(xt_rng)));
             w = w + 1;
         }
-        let hm = xk_hash(a, p, XS_K_SLOT) & m;
+        let hm = xk_hash(a, p, XsKind.Slot) & m;
         if got == 0 {
             home = hm;
             got = 1;
@@ -643,14 +699,14 @@ fn xt_cap() -> u64 {
     let o = xs_own(9);
     let j = 0;
     while j < 8 fuel 8 {
-        xt_ck[j] = xk_intern(o, a, xt_csp(j), XS_K_SLOT);
+        xt_ck[j] = xk_intern(o, a, xt_csp(j), XsKind.Slot);
         if xt_ck[j] == 0 {
             xt_fail(82, j, 0);
         }
         j = j + 1;
     }
     let o2 = xs_own(10);
-    if xk_intern(o2, a, xt_csp(8), XS_K_SLOT) != 0 || xk_find(o2, a, xt_csp(8), XS_K_SLOT) != 0 {
+    if xk_intern(o2, a, xt_csp(8), XsKind.Slot) != 0 || xk_find(o2, a, xt_csp(8), XsKind.Slot) != 0 {
         xt_fail(83, 0, 0);
     }
     if xk_pending() != 8 {
@@ -661,16 +717,16 @@ fn xt_cap() -> u64 {
         xt_fail(85, 0, 0);
     }
     xs_set_committed(o2, 1);
-    if xk_reclaim(o2, 1) != 1 || xk_pending() != 7 || xk_find(o2, a, xt_csp(3), XS_K_SLOT) != 0 {
+    if xk_reclaim(o2, 1) != 1 || xk_pending() != 7 || xk_find(o2, a, xt_csp(3), XsKind.Slot) != 0 {
         xt_fail(86, xk_pending(), 0);
     }
-    xt_ck[8] = xk_intern(o2, a, xt_csp(8), XS_K_SLOT);
+    xt_ck[8] = xk_intern(o2, a, xt_csp(8), XsKind.Slot);
     if xt_ck[8] == 0 {
         xt_fail(87, 0, 0);
     }
     j = 0;
     while j < 9 fuel 9 {
-        let k = xk_find(o2, a, xt_csp(j), XS_K_SLOT);
+        let k = xk_find(o2, a, xt_csp(j), XsKind.Slot);
         if j == 3 {
             if k != 0 {
                 xt_fail(88, j, k);
@@ -692,25 +748,26 @@ fn xt_cap() -> u64 {
                 xt_fail(90, j, k);
             }
             keccak256(xt_csp(j), 32, bufaddr(xt_h));
-            if xt_eq32(bufaddr(xt_h), xk_hslot(k)) == 0 || (xt_h[0] >> 4) != (k & 15) {
+            xw_se_set(bufaddr(xt_se), k, XsKind.Slot, bufaddr(xt_v), bufaddr(xt_o));
+            if xt_eq32(bufaddr(xt_h), xk_hslot(k)) == 0 || (load64(bufaddr(xt_se)) >> XS_W_NIB_SHIFT) != (xt_h[0] >> 4) + 1 {
                 xt_fail(91, j, k);
             }
         }
         j = j + 1;
     }
     // a revival keeps the kid's state: pending, then (after a seal) sealed
-    let kz = xk_intern(o2, xt_ap(1), bufaddr(xt_zero), XS_K_ABAL);
-    if kz == 0 || xk_hsealed(kz) != 0 || xk_pending() != 1 || xk_kind(kz) != XS_K_ABAL {
+    let kz = xk_intern(o2, xt_ap(1), bufaddr(xt_zero), XsKind.ABal);
+    if kz == 0 || xk_hsealed(kz) != 0 || xk_pending() != 1 || xk_kind(kz) != XsKind.ABal {
         xt_fail(92, kz, xk_pending());
     }
-    if xk_free(o2, kz, 2) != 0 || xk_intern(o2, xt_ap(1), bufaddr(xt_zero), XS_K_ABAL) != kz || xk_hsealed(kz) != 0 || xk_pending() != 1 {
+    if xk_free(o2, kz, 2) != 0 || xk_intern(o2, xt_ap(1), bufaddr(xt_zero), XsKind.ABal) != kz || xk_hsealed(kz) != 0 || xk_pending() != 1 {
         xt_fail(93, kz, xk_pending());
     }
     keccak256(xt_ap(1), 20, bufaddr(xt_h));
     if xk_hseal(o2) != 1 || xk_hsealed(kz) != 1 || xt_eq32(bufaddr(xt_h), xk_hown(kz)) == 0 || xt_eq32(bufaddr(xt_zero), xk_hslot(kz)) == 0 {
         xt_fail(94, kz, 0);
     }
-    if xk_free(o2, kz, 3) != 0 || xk_intern(o2, xt_ap(1), bufaddr(xt_zero), XS_K_ABAL) != kz || xk_hsealed(kz) != 1 || xk_pending() != 0 {
+    if xk_free(o2, kz, 3) != 0 || xk_intern(o2, xt_ap(1), bufaddr(xt_zero), XsKind.ABal) != kz || xk_hsealed(kz) != 1 || xk_pending() != 0 {
         xt_fail(95, kz, xk_pending());
     }
     mv_put('c'); mv_put('a'); mv_put('p'); mv_put(' '); mv_num(t); mv_put(' '); mv_num(xt_bad); mv_put(10);
@@ -765,7 +822,7 @@ fn main() -> u64 {
     xt_keys(ops);
     xt_ws(60);
     xt_footprint();
-    xt_classes();
+    xt_nibs();
     xt_child_owner();
     mv_puts_lit();
     mv_num(seed);
@@ -775,6 +832,7 @@ fn main() -> u64 {
     mv_put(' '); mv_put('r'); mv_put('e'); mv_put('v'); mv_put('i'); mv_put('v'); mv_put('e'); mv_put('d'); mv_put('='); mv_num(xk_stat(2));
     mv_put(' '); mv_put('s'); mv_put('e'); mv_put('a'); mv_put('l'); mv_put('e'); mv_put('d'); mv_put('='); mv_num(xk_stat(3));
     mv_put(' '); mv_put('p'); mv_put('r'); mv_put('e'); mv_put('c'); mv_put('l'); mv_put('='); mv_num(xt_preclaimed);
+    mv_put(' '); mv_put('u'); mv_put('n'); mv_put('c'); mv_put('='); mv_num(xw_uncarried());
     mv_put(' '); mv_put('m'); mv_put('i'); mv_put('s'); mv_put('m'); mv_put('a'); mv_put('t'); mv_put('c'); mv_put('h'); mv_put('e'); mv_put('s'); mv_put('='); mv_num(xt_bad);
     mv_put(10);
     mv_flush();

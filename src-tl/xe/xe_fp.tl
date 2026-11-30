@@ -17,7 +17,7 @@
 // The kids' lifecycle (xe_st.tl's epoch rule): once the block is sealed,
 // every kid it interned is freed with its number (xfp_keep), and once
 // blocks up to n are finalized the watermark moves to n and the kids freed
-// in blocks <= n go back to their classes (xfp_fin: xs_set_committed, then
+// in blocks <= n go back to the free stack (xfp_fin: xs_set_committed, then
 // xk_reclaim). A key interned again before that (the next block, a dead
 // block's key in a live one) revives its kid, which the free queue then
 // skips. A block interned but never sealed (its execution or seal failed)
@@ -54,17 +54,18 @@
 // table beside the slab, never in the record: bytes 252-255 are
 // XR_FP_SLOT's.)
 
+@deterministic;
+
 const XFP_KN = 262144;               // kids a block keeps: XFP_RN x XFP_EMAX
 const XFP_RN = 32768;                // general records a block (PR_MAXTX)
 const XFP_SITE = 1401;               // xs_own's site
 // The leader's key table (xe_st.tl xs_plan / xs_open, xe_in.tl xin_init).
-// XFP_KCAP keys: 16 kid classes of 8,192 each. A block's general segment
-// at ~9% of 20k transactions x ~5 keys is ~9k keys over the 16 classes,
-// and a few blocks wait for finalization before their kids come back, so
-// even a class 4x its share holds several blocks. Shared: the table 128 B
+// XFP_KCAP keys. A block's general segment at ~9% of 20k transactions x
+// ~5 keys is ~9k keys, and a few blocks wait for finalization before their
+// kids come back, so the table holds many blocks. Shared: the table 128 B
 // a key (16 MiB) and its index 64 B a key (8 MiB: 8 cells a key, load at
 // most 1/8); private to the owner: the freed queue 16 B and the free
-// stacks 8 B a key (3 MiB).
+// stack 8 B a key (3 MiB).
 // XFP_WCAP: the write-set ring's entries, which footprints don't use yet:
 // the smallest useful ring (640 KiB + 512 KiB of old values, each region
 // on its own 2 MiB pages, as is the 4 KiB control page). xm_open prefaults
@@ -167,8 +168,8 @@ var xfp_touched: u64;                // 1 once xfp_touch wrote the arrays' pages
 // hot record, and 0 counted as none for a record without a slot (or no
 // region).
 // budget: XFP_EMAX (8) interns at today's static bound (xk_intern
-// without keccak(addr), which the pipeline's xk_hseal batches)
-@insns(333521)
+// hashes nothing: the pipeline's xk_hseal batches every key's hashes)
+@insns(14626)
 @span(rec, XR_SZ) fn xfp_intern(o: XsOwn, rec: u64) -> u64 {
     if (xr_flags(rec) & XR_F_HOT) != 0 {
         return 0;                    // the hot shape: the word is its seen kid
@@ -253,7 +254,7 @@ var xfp_touched: u64;                // 1 once xfp_touch wrote the arrays' pages
 
 // Blocks up to num finalized: the committed watermark moves to num (never
 // back), then every kid freed in a block at or below it and not revived
-// since goes back to its class (xk_reclaim). The kids reclaimed (the
+// since goes back to the free stack (xk_reclaim). The kids reclaimed (the
 // block line's count is this poll's).
 @total fn xfp_fin(o: XsOwn, num: u64) -> u64 {
     xfp_l_recl = 0;

@@ -17,6 +17,8 @@
 // decoder and the encoder) carry a @rec(WT_REC) depth: a 64-nibble key's
 // path has at most 130 nodes, so WT_REC halts only on a corrupt trie.
 
+@deterministic;
+
 const WT_MAXN = 4194304;      // nodes per block
 const WT_DATA = 268435456;    // per-block bytes (paths, values, child arrays)
 const WT_TCAP = 4194304;      // witness table slots (power of two)
@@ -30,11 +32,13 @@ const WT_ENCN = 1300;         // a node's RLP (wt_enc's output)
 const WT_PAYN = 1200;         // its payload
 const WT_HALT = 91;           // a corrupt trie (a nibble above 15, a path past its key, too deep)
 
-const WK_EMPTY = 0;
-const WK_LEAF = 1;
-const WK_EXT = 2;
-const WK_BRANCH = 3;
-const WK_HASH = 4;
+enum WtKind {
+    Empty,
+    Leaf,
+    Ext,
+    Branch,
+    Hash,
+}
 
 var wt_ready: u64;
 @capacity(WT_MAXN, fatal) var wn_n: u64;
@@ -56,12 +60,13 @@ var wt_tdo: u64;              // bytes of wt_tdata in use
 @capacity(WT_THALF, fatal) var wt_tn: u64;   // witness table entries
 var wt_missing: u64;          // a needed node was not in the witness
 var wt_empty_root: u64;       // 32: keccak(0x80)
+unitless wt_empty_root "the address of keccak(0x80), the empty root of every trie, state and storage alike";
 const WT_NEEDS = 256;         // missing collapse siblings kept per block
 const WT_NEEDB = 16384;       // WT_NEEDS x 64 nibbles
 var wt_need: u64;             // WT_NEEDB: paths of the missing collapse siblings
 var wt_need_l: [u64; WT_NEEDS];   // their path lengths
 var wt_need_t: [u64; WT_NEEDS];   // a tag the caller sets (state_store: account index * 2 + storage)
-var wt_need_len: u64;         // the last one's path length (at wt_need + 64 * (wt_need_n - 1))
+var wt_need_len: Len;         // the last one's path length (at wt_need + 64 * (wt_need_n - 1))
 @capacity(WT_NEEDS, trusted) var wt_need_n: u64;           // missing collapse siblings this block (may exceed WT_NEEDS) // trusted: counts misses past WT_NEEDS on purpose; only the first WT_NEEDS get a slot, guarded at the store
 var wt_debug: u64;
 var wt_gv: u64;               // wt_get result value
@@ -88,7 +93,7 @@ fn wt_init() -> u64 {
 // Drops every node (a new block); the witness table stays.
 @total fn wt_reset() -> u64 {
     wn_n = 1;                 // node 0 = the empty trie
-    wn_kind[0] = WK_EMPTY;
+    wn_kind[0] = WtKind.Empty;
     wn_h[0] = 0;
     wt_dp = 0;
     wt_sp = 0;
@@ -98,35 +103,35 @@ fn wt_init() -> u64 {
 }
 
 // The blocks wt_init allocates (each global's only assignment; halts before it).
-@total @span(return, WT_DATA) fn wt_datap() -> u64 {
+@halts("unreviewed") @span(return, WT_DATA) fn wt_datap() -> u64 {
     if wt_data == 0 {
         exit(81);
     }
     return wt_data;
 }
 
-@total @span(return, WT_SCR) fn wt_scrp() -> u64 {
+@halts("unreviewed") @span(return, WT_SCR) fn wt_scrp() -> u64 {
     if wt_scr == 0 {
         exit(82);
     }
     return wt_scr;
 }
 
-@total @span(return, WT_TDATA) fn wt_tdatap() -> u64 {
+@halts("unreviewed") @span(return, WT_TDATA) fn wt_tdatap() -> u64 {
     if wt_tdata == 0 {
         exit(85);
     }
     return wt_tdata;
 }
 
-@total @span(return, 32) fn wt_emptyp() -> u64 {
+@halts("unreviewed") @span(return, 32) fn wt_emptyp() -> u64 {
     if wt_empty_root == 0 {
         exit(81);
     }
     return wt_empty_root;
 }
 
-@total @span(return, WT_NEEDB) fn wt_needp() -> u64 {
+@halts("unreviewed") @span(return, WT_NEEDB) fn wt_needp() -> u64 {
     if wt_need == 0 {
         exit(81);
     }
@@ -199,14 +204,14 @@ fn wt_dup(src: u64, n: u64) -> u64 {
 }
 
 // Child nib of a branch's 16-id array.
-@total @span(ch, 128) fn wt_chld(ch: u64, nib: u64) -> u64 {
+@halts("unreviewed") @span(ch, 128) fn wt_chld(ch: u64, nib: u64) -> u64 {
     if nib > 15 {
         exit(WT_HALT);
     }
     return load64(ch + 8 * nib);
 }
 
-@total @span(ch, 128) fn wt_chst(ch: u64, nib: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(ch, 128) fn wt_chst(ch: u64, nib: u64, v: u64) -> u64 {
     if nib > 15 {
         exit(WT_HALT);
     }
@@ -215,7 +220,7 @@ fn wt_dup(src: u64, n: u64) -> u64 {
 }
 
 // Nibble i of the n-nibble path at p.
-@total @span(p, n) fn wt_nib(p: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn wt_nib(p: u64, n: u64, i: u64) -> u64 {
     if i >= n {
         exit(WT_HALT);
     }
@@ -294,7 +299,7 @@ fn wt_item(p: u64, end: u64) -> u64 {
 }
 
 // The n <= 8 big-endian bytes at p.
-@span(p, n) fn wt_be(p: u64, n: u64) -> u64 {
+@untrusted @span(p, n) fn wt_be(p: u64, n: u64) -> u64 {
     if n > 8 {
         exit(WT_HALT);
     }
@@ -325,7 +330,7 @@ fn wt_item(p: u64, end: u64) -> u64 {
     if il == 32 {
         let h = wt_alloc(32);
         mem_copy(h, wt_ip, 32);
-        return wt_node(WK_HASH, h, 0, 0, 0);
+        return wt_node(WtKind.Hash, h, 0, 0, 0);
     }
     exit(87);
     return 0;
@@ -378,7 +383,7 @@ fn wt_item(p: u64, end: u64) -> u64 {
             v = wt_alloc(vl);
             mem_copy(v, wt_ip, vl);
         }
-        return wt_node(WK_BRANCH, ch, 0, v, vl);
+        return wt_node(WtKind.Branch, ch, 0, v, vl);
     }
     if cnt != 2 {
         exit(89);
@@ -412,10 +417,10 @@ fn wt_item(p: u64, end: u64) -> u64 {
     }
     wt_item(nx, qend);
     if leaf == 1 {
-        return wt_node(WK_LEAF, path, pl, wt_dup(wt_ip, wt_il), wt_il);
+        return wt_node(WtKind.Leaf, path, pl, wt_dup(wt_ip, wt_il), wt_il);
     }
     let c = wt_child(d - 1);
-    return wt_node(WK_EXT, path, pl, c, 0);
+    return wt_node(WtKind.Ext, path, pl, c, 0);
 }
 
 // A hash node's id resolved to its decoded node (from the witness table),
@@ -424,7 +429,7 @@ fn wt_resolve(id: u64) -> u64 {
     if id >= WT_MAXN {
         exit(83);
     }
-    if wn_kind[id] != WK_HASH {
+    if wn_kind[id] != WtKind.Hash {
         return id;
     }
     let h = wt_mem(wn_a[id], 32);
@@ -463,10 +468,11 @@ fn wt_resolve(id: u64) -> u64 {
     }
     let h = wt_alloc(32);
     mem_copy(h, root32, 32);
-    return wt_node(WK_HASH, h, 0, 0, 0);
+    return wt_node(WtKind.Hash, h, 0, 0, 0);
 }
 
 // ---- lookup ----
+unitless wt_trie.root32 "the address of any trie's 32-byte root: the state trie's or an account's storage trie's";
 
 // Value at key (kl nibbles at key, from pos): 1 found (wt_gv, wt_gvl),
 // 0 absent, 2 a node on the path is missing from the witness.
@@ -479,15 +485,15 @@ fn wt_resolve(id: u64) -> u64 {
     if n >= WT_MAXN || pos > kl || d == 0 {
         exit(WT_HALT);
     }
-    let k = wn_kind[n];
-    if k == WK_EMPTY {
+    let k = WtKind(wn_kind[n]);
+    if k == WtKind.Empty {
         return 0;
     }
-    if k == WK_HASH {
+    if k == WtKind.Hash {
         return 2;
     }
     let rest = kl - pos;
-    if k == WK_LEAF {
+    if k == WtKind.Leaf {
         if wn_b[n] == rest && mem_eq(wt_mem(wn_a[n], rest), mem_sl(key, kl, pos, rest), rest) == 1 {
             wt_gv = wn_c[n];
             wt_gvl = wn_d[n];
@@ -495,7 +501,7 @@ fn wt_resolve(id: u64) -> u64 {
         }
         return 0;
     }
-    if k == WK_EXT {
+    if k == WtKind.Ext {
         let pl = wn_b[n];
         if pl > rest || mem_eq(wt_mem(wn_a[n], pl), mem_sl(key, kl, pos, pl), pl) == 0 {
             return 0;
@@ -517,7 +523,7 @@ fn wt_resolve(id: u64) -> u64 {
 
 fn wt_leaf(path: u64, pl: u64, v: u64, vl: u64) -> u64 {
     let vv = wt_dup(v, vl);
-    return wt_node(WK_LEAF, wt_dup(path, pl), pl, vv, vl);
+    return wt_node(WtKind.Leaf, wt_dup(path, pl), pl, vv, vl);
 }
 
 // Two nibble paths' common prefix length; b is the rest of a 64-nibble key.
@@ -539,7 +545,7 @@ fn wt_branch0() -> u64 {
         store64(ch + 8 * k, 0);
         k = k + 1;
     }
-    return wt_node(WK_BRANCH, ch, 0, 0, 0);
+    return wt_node(WtKind.Branch, ch, 0, 0, 0);
 }
 
 // The ext over path (pl nibbles) to child c, merged with c when c is a leaf
@@ -552,8 +558,8 @@ fn wt_mkext(path: u64, pl: u64, c: u64) -> u64 {
     if r >= WT_MAXN {
         exit(83);
     }
-    let k = wn_kind[r];
-    if k == WK_LEAF || k == WK_EXT {
+    let k = WtKind(wn_kind[r]);
+    if k == WtKind.Leaf || k == WtKind.Ext {
         let rl = wn_b[r];
         if pl >= WT_DATA || rl >= WT_DATA {
             exit(81);
@@ -564,7 +570,7 @@ fn wt_mkext(path: u64, pl: u64, c: u64) -> u64 {
         mem_copy(mem_sl(np, tot, pl, rl), wn_a[r], rl);
         return wt_node(k, np, pl + rl, wn_c[r], wn_d[r]);
     }
-    return wt_node(WK_EXT, wt_dup(path, pl), pl, c, 0);
+    return wt_node(WtKind.Ext, wt_dup(path, pl), pl, c, 0);
 }
 
 // Sets key (kl nibbles at key, from pos) to the vl bytes at v; returns the
@@ -579,22 +585,22 @@ fn wt_mkext(path: u64, pl: u64, c: u64) -> u64 {
         exit(WT_HALT);
     }
     let rest = kl - pos;
-    let k = wn_kind[n];
-    if k == WK_EMPTY {
+    let k = WtKind(wn_kind[n]);
+    if k == WtKind.Empty {
         return wt_leaf(mem_sl(key, kl, pos, rest), rest, v, vl);
     }
-    if k == WK_HASH {
+    if k == WtKind.Hash {
         return id;
     }
-    if k == WK_BRANCH {
+    if k == WtKind.Branch {
         let ch = wt_alloc(128);
         mem_copy(ch, wn_a[n], 128);
         if pos >= kl {
-            return wt_node(WK_BRANCH, ch, 0, wt_dup(v, vl), vl);
+            return wt_node(WtKind.Branch, ch, 0, wt_dup(v, vl), vl);
         }
         let nib = wt_nib(key, kl, pos);
         wt_chst(ch, nib, wt_put_d(d - 1, wt_chld(ch, nib), key, kl, pos + 1, v, vl));
-        return wt_node(WK_BRANCH, ch, 0, wn_c[n], wn_d[n]);
+        return wt_node(WtKind.Branch, ch, 0, wn_c[n], wn_d[n]);
     }
     let path = wn_a[n];
     let pl = wn_b[n];
@@ -606,11 +612,11 @@ fn wt_mkext(path: u64, pl: u64, c: u64) -> u64 {
     if c > pl || c > rest {
         exit(WT_HALT);
     }
-    if k == WK_LEAF && c == pl && c == rest {
+    if k == WtKind.Leaf && c == pl && c == rest {
         return wt_leaf(ps, pl, v, vl);
     }
-    if k == WK_EXT && c == pl {
-        return wt_node(WK_EXT, path, pl, wt_put_d(d - 1, wn_c[n], key, kl, pos + pl, v, vl), 0);
+    if k == WtKind.Ext && c == pl {
+        return wt_node(WtKind.Ext, path, pl, wt_put_d(d - 1, wn_c[n], key, kl, pos + pl, v, vl), 0);
     }
     // split at c: a branch with the old node's rest and the new leaf
     let b = wt_branch0();
@@ -629,12 +635,12 @@ fn wt_mkext(path: u64, pl: u64, c: u64) -> u64 {
         }
         let tl = pl - c1;
         let nib = wt_nib(ps, pl, c);
-        if k == WK_LEAF {
+        if k == WtKind.Leaf {
             wt_chst(bch, nib, wt_leaf(mem_sl(ps, pl, c1, tl), tl, wn_c[n], wn_d[n]));
         } else if tl == 0 {
             wt_chst(bch, nib, wn_c[n]);
         } else {
-            wt_chst(bch, nib, wt_node(WK_EXT, wt_dup(mem_sl(ps, pl, c1, tl), tl), tl, wn_c[n], 0));
+            wt_chst(bch, nib, wt_node(WtKind.Ext, wt_dup(mem_sl(ps, pl, c1, tl), tl), tl, wn_c[n], 0));
         }
     }
     if c >= rest {
@@ -650,7 +656,7 @@ fn wt_mkext(path: u64, pl: u64, c: u64) -> u64 {
     if c == 0 {
         return b;
     }
-    return wt_node(WK_EXT, wt_dup(path, c), c, b, 0);
+    return wt_node(WtKind.Ext, wt_dup(path, c), c, b, 0);
 }
 
 // Deletes key; returns the new node id (0 for an empty trie).
@@ -663,18 +669,18 @@ fn wt_mkext(path: u64, pl: u64, c: u64) -> u64 {
     if n >= WT_MAXN || pos > kl || d == 0 {
         exit(WT_HALT);
     }
-    let k = wn_kind[n];
-    if k == WK_EMPTY || k == WK_HASH {
+    let k = WtKind(wn_kind[n]);
+    if k == WtKind.Empty || k == WtKind.Hash {
         return id;
     }
     let rest = kl - pos;
-    if k == WK_LEAF {
+    if k == WtKind.Leaf {
         if wn_b[n] == rest && mem_eq(wt_mem(wn_a[n], rest), mem_sl(key, kl, pos, rest), rest) == 1 {
             return 0;
         }
         return n;
     }
-    if k == WK_EXT {
+    if k == WtKind.Ext {
         let pl = wn_b[n];
         if pl > rest || mem_eq(wt_mem(wn_a[n], pl), mem_sl(key, kl, pos, pl), pl) == 0 {
             return n;
@@ -718,13 +724,13 @@ fn wt_mkext(path: u64, pl: u64, c: u64) -> u64 {
         j = j + 1;
     }
     if cnt >= 2 || (cnt == 1 && vl > 0) {
-        return wt_node(WK_BRANCH, ch, 0, vv, vl);
+        return wt_node(WtKind.Branch, ch, 0, vv, vl);
     }
     if cnt == 0 {
         if vl == 0 {
             return 0;
         }
-        return wt_node(WK_LEAF, wt_alloc(1), 0, vv, vl);
+        return wt_node(WtKind.Leaf, wt_alloc(1), 0, vv, vl);
     }
     let p1 = wt_alloc(1);
     store8(p1, last);
@@ -750,7 +756,7 @@ fn wt_mkext(path: u64, pl: u64, c: u64) -> u64 {
 // ---- hashing ----
 
 // HP-encoded path (pl <= 64 nibbles at path) as an RLP string at buf[off..].
-@span(buf, cap) fn wt_hp(buf: u64, cap: u64, off: u64, path: u64, pl: u64, leaf: u64) -> u64 {
+@span(buf, cap) fn wt_hp(buf: u64, cap: u64, off: Off, path: u64, pl: u64, leaf: u64) -> u64 {
     if pl > 64 || leaf > 1 {
         exit(90);
     }
@@ -785,15 +791,15 @@ fn wt_mkext(path: u64, pl: u64, c: u64) -> u64 {
     let save = wt_sp;
     let pay = wt_salloc(WT_PAYN);
     let p = 0;
-    let k = wn_kind[id];
-    if k == WK_LEAF {
+    let k = WtKind(wn_kind[id]);
+    if k == WtKind.Leaf {
         let lvl = wn_d[id];
         p = wt_hp(pay, WT_PAYN, p, wn_a[id], wn_b[id], 1);
         p = wadd(p, rlp_put_bytes_s(pay, WT_PAYN, p, wt_mem(wn_c[id], lvl), lvl));
-    } else if k == WK_EXT {
+    } else if k == WtKind.Ext {
         p = wt_hp(pay, WT_PAYN, p, wn_a[id], wn_b[id], 0);
         p = wadd(p, wt_ref_d(d - 1, wn_c[id], pay, WT_PAYN, p));
-    } else if k == WK_BRANCH {
+    } else if k == WtKind.Branch {
         let ch = wt_mem(wn_a[id], 128);
         let j = 0;
         while j < 16 fuel 16 {
@@ -823,19 +829,19 @@ fn wt_enc(id: u64, out: u64) -> u64 {
 
 // The reference to node id (embedded RLP under 32 bytes, else 0xa0 ++ keccak)
 // at buf[off..]; returns its length. 0x80 for the empty node.
-@span(buf, cap) @rec(WT_REC) fn wt_ref_d(d: u64, id: u64, buf: u64, cap: u64, off: u64) -> u64 {
+@span(buf, cap) @rec(WT_REC) fn wt_ref_d(d: u64, id: u64, buf: u64, cap: u64, off: Off) -> u64 {
     if id >= WT_MAXN || d == 0 {
         exit(90);
     }
-    let k = wn_kind[id];
-    if k == WK_EMPTY {
+    let k = WtKind(wn_kind[id]);
+    if k == WtKind.Empty {
         if off >= cap {
             exit(90);
         }
         store8(buf + off, 0x80);
         return 1;
     }
-    if k == WK_HASH {
+    if k == WtKind.Hash {
         return rlp_put_bytes_s(buf, cap, off, wt_mem(wn_a[id], 32), 32);
     }
     if wn_h[id] != 0 {
@@ -862,12 +868,12 @@ fn wt_root(id: u64, out32: u64) -> u64 {
     if id >= WT_MAXN {
         exit(90);
     }
-    let k = wn_kind[id];
-    if k == WK_EMPTY {
+    let k = WtKind(wn_kind[id]);
+    if k == WtKind.Empty {
         mem_copy(out32, wt_emptyp(), 32);
         return 0;
     }
-    if k == WK_HASH {
+    if k == WtKind.Hash {
         mem_copy(out32, wn_a[id], 32);
         return 0;
     }

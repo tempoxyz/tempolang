@@ -31,10 +31,13 @@
 //   rx_open_body(c, in, size) -> 0 | U64_ALL   checks the frame MAC and
 //       decrypts in place (frame-data at in[0..size])
 
-const RX_E_ECIES = 1;
-const RX_E_RLP = 2;
-const RX_E_SIG = 3;
-const RX_E_KEY = 4;
+enum RxErr {
+    None,           // ok
+    Ecies,
+    Rlp,
+    Sig,
+    Key,
+}
 
 const RX_PRIV = 0;       // 32 static private key
 const RX_PUB = 32;       // 64 static public key
@@ -54,6 +57,8 @@ const RX_IMAC = 480;     // u64 ingress keccak
 const RX_INIT = 488;     // u64 1 initiator, 0 recipient
 const RX_AUTHN = 496;    // u64 auth packet length
 const RX_ACKN = 504;     // u64 ack packet length
+field RX_AUTHN: Len;
+field RX_ACKN: Len;
 const RX_SNAPPY = 512;   // u64 messages after Hello are snappy-compressed
 const RX_AUTH = 520;     // auth packet (at most RX_PKT bytes)
 const RX_ACK = 1544;     // ack packet
@@ -183,6 +188,7 @@ var rx_sig: [u8; 65];
     return rx_cps(d, n, s + so, sn - so, n);
 }
 
+// ct-secret: priv
 @span(c, RX_SIZE, priv, 32, rpub, 64) fn rx_keys(c: u64, priv: u64, rpub: u64) -> u64 {
     let i = 0;
     while i < RX_AUTH fuel RX_AUTH {
@@ -206,6 +212,7 @@ var rx_sig: [u8; 65];
     return c;
 }
 
+// ct-secret: eph
 @span(c, RX_SIZE, eph, 32, nonce, 32) fn rx_set_eph(c: u64, eph: u64, nonce: u64) -> u64 {
     rx_cp(c + RX_EPRIV, eph, 32);
     ei_pub(c + RX_EPRIV, rx_at(c, RX_EPUB));
@@ -231,7 +238,7 @@ var rx_sig: [u8; 65];
 // remote static key at pkt; returns the packet's length.
 // plain is the n bytes at b[off..] (b maps bl bytes); pkt is a RX_PKT-byte
 // packet slot of c.
-@span(c, RX_SIZE, b, bl, rnd, RX_RND, pkt, RX_PKT) fn rx_wrap(c: u64, b: u64, bl: u64, off: u64, n: u64, rnd: u64, pkt: u64) -> u64 {
+@span(c, RX_SIZE, b, bl, rnd, RX_RND, pkt, RX_PKT) fn rx_wrap(c: u64, b: u64, bl: u64, off: Off, n: u64, rnd: u64, pkt: u64) -> u64 {
     if off > bl {
         rt_fatal(70);
         return 0;
@@ -418,67 +425,67 @@ fn rx_list(m: u64) -> u64 {
     return rx_cpo(dst, rx_pb, RX_PKT, rd_off - b, n);
 }
 
-@span(c, RX_SIZE, pkt, n) fn rx_read_ack(c: u64, pkt: u64, n: u64) -> u64 {
+@span(c, RX_SIZE, pkt, n) fn rx_read_ack(c: u64, pkt: u64, n: u64) -> RxErr {
     let m = rx_unwrap(c, pkt, n);
     if m == U64_ALL {
-        return RX_E_ECIES;
+        return RxErr.Ecies;
     }
     if n > RX_PKT {
         rt_fatal(70);
-        return 0;
+        return RxErr.None;
     }
     rx_cp(c + RX_ACK, pkt, n);
     rx_st(c, RX_ACKN, n);
     if rx_list(m) != 0 {
-        return RX_E_RLP;
+        return RxErr.Rlp;
     }
     let q = rd_off;
     let e = rd_end;
     if rlp_fixed(q, e, 64) != 0 {
-        return RX_E_RLP;
+        return RxErr.Rlp;
     }
     rx_take(c + RX_REPUB, 64);
     q = rd_end;
     if rlp_fixed(q, e, 32) != 0 {
-        return RX_E_RLP;
+        return RxErr.Rlp;
     }
     rx_take(c + RX_RNONCE, 32);
     return rx_derive(c);
 }
 
-@span(c, RX_SIZE, pkt, n) fn rx_read_auth(c: u64, pkt: u64, n: u64) -> u64 {
+@span(c, RX_SIZE, pkt, n) fn rx_read_auth(c: u64, pkt: u64, n: u64) -> RxErr {
     rx_st(c, RX_INIT, 0);
     let m = rx_unwrap(c, pkt, n);
     if m == U64_ALL {
-        return RX_E_ECIES;
+        return RxErr.Ecies;
     }
     if n > RX_PKT {
         rt_fatal(70);
-        return 0;
+        return RxErr.None;
     }
     rx_cp(c + RX_AUTH, pkt, n);
     rx_st(c, RX_AUTHN, n);
     if rx_list(m) != 0 {
-        return RX_E_RLP;
+        return RxErr.Rlp;
     }
     let q = rd_off;
     let e = rd_end;
     if rlp_fixed(q, e, 65) != 0 {
-        return RX_E_RLP;
+        return RxErr.Rlp;
     }
     rx_take(rx_sig, 65);
     q = rd_end;
     if rlp_fixed(q, e, 64) != 0 {
-        return RX_E_RLP;
+        return RxErr.Rlp;
     }
     rx_take(c + RX_RPUB, 64);
     q = rd_end;
     if rlp_fixed(q, e, 32) != 0 {
-        return RX_E_RLP;
+        return RxErr.Rlp;
     }
     rx_take(c + RX_RNONCE, 32);
     if rx_sigmsg(c, c + RX_RNONCE) == 0 {
-        return RX_E_KEY;
+        return RxErr.Key;
     }
     // recover the initiator's ephemeral key from the signature
     let i = 0;
@@ -492,14 +499,14 @@ fn rx_list(m: u64) -> u64 {
         i = i + 1;
     }
     if rx_sig[64] > 1 || rx_recover(rx_sig[64]) == 0 {
-        return RX_E_SIG;
+        return RxErr.Sig;
     }
     i = 0;
     while i < 64 fuel 64 {
         mem_st8(c, RX_SIZE, RX_REPUB + i, ec_out[i]);
         i = i + 1;
     }
-    return 0;
+    return RxErr.None;
 }
 
 // keccak256 of rx_h[0..n] into dst.
@@ -526,10 +533,10 @@ fn rx_list(m: u64) -> u64 {
     return k;
 }
 
-@span(c, RX_SIZE) fn rx_derive(c: u64) -> u64 {
+@span(c, RX_SIZE) fn rx_derive(c: u64) -> RxErr {
     let h = bufaddr(rx_h);
     if ei_ecdh(c + RX_EPRIV, rx_at(c, RX_REPUB), rx_h) == 0 {
-        return RX_E_KEY;
+        return RxErr.Key;
     }
     // h = ephemeral-key || keccak(recipient-nonce || initiator-nonce)
     let ro = RX_RNONCE;
@@ -557,7 +564,7 @@ fn rx_list(m: u64) -> u64 {
         rx_st(c, RX_EMAC, k);
         rx_st(c, RX_IMAC, a);
     }
-    return 0;
+    return RxErr.None;
 }
 
 // ---- frames ----
@@ -595,7 +602,7 @@ var rx_dg: [u8; 32];
     return 0;
 }
 
-fn rx_body_len(size: u64) -> u64 {
+fn rx_body_len(size: u64) -> Len {
     if size > RX_SZMAX {
         // the old arithmetic overflowed (trapped)
         rt_fatal(70);
@@ -622,7 +629,7 @@ fn rx_body_len(size: u64) -> u64 {
 }
 
 // The zero padding body[n..pn], body mapping bn bytes (pn <= bn).
-@span(body, bn) fn rx_pad(body: u64, bn: u64, n: u64, pn: u64) -> u64 {
+@span(body, bn) fn rx_pad(body: u64, bn: Len, n: u64, pn: u64) -> u64 {
     let i = 0;
     while i < 16 fuel 16 {
         let j = n + i;
@@ -659,12 +666,15 @@ fn rx_body_len(size: u64) -> u64 {
     mem_st8(out, on, 5, 0x80);
     let enc = rx_ld(c, RX_ENC);
     let k = rx_ld(c, RX_EMAC);
+    // ct-declassify: the header ciphertext goes on the wire
     ei_ctr(enc, out, 16);
     rx_mac_hdr(c, k, out);
+    // ct-declassify: the header-mac goes on the wire
     rx_cpd(out, on, 16, rx_dg, 16);
     let body = mem_at(out, on, 32);
     rx_cpd(out, on, 32, data, n);
     rx_pad(out + 32, on - 32, n, pn);
+    // ct-declassify: the body ciphertext goes on the wire
     ei_ctr(enc, body, pn);
     let tp = 32 + pn;
     if tp > on {
@@ -676,22 +686,26 @@ fn rx_body_len(size: u64) -> u64 {
         return 0;
     }
     rx_mac_body(c, k, out + 32, on - 32, pn);
+    // ct-declassify: the frame-mac goes on the wire
     rx_cpd(out, on, tp, rx_dg, 16);
     return on;
 }
 
-@span(c, RX_SIZE, in, 32) fn rx_open_hdr(c: u64, in: u64) -> u64 {
+@untrusted @span(c, RX_SIZE, in, 32) fn rx_open_hdr(c: u64, in: u64) -> u64 {
     let k = rx_ld(c, RX_IMAC);
     rx_mac_hdr(c, k, in);
     let d = 0;
     let i = 0;
     while i < 16 fuel 16 {
+        // ct-declassify: only its zero test is used (the header-mac
+        // check's verdict)
         d = d | (rx_dg[i] ^ mem_ld8(in, 32, 16 + i));
         i = i + 1;
     }
     if d != 0 {
         return U64_ALL;
     }
+    // ct-declassify: a frame header's plaintext (its size) is public
     ei_ctr(rx_ld(c, RX_DEC), in, 16);
     return ((mem_ld8(in, 32, 0) & 255) << 16) | ((mem_ld8(in, 32, 1) & 255) << 8) | mem_ld8(in, 32, 2);
 }
@@ -725,6 +739,8 @@ fn rx_body_len(size: u64) -> u64 {
         d = d | (rx_dg[i] ^ mem_ld8(t, tn, i));
         i = i + 1;
     }
+    // ct-declassify: only its zero test is used (the frame-mac check's
+    // verdict)
     return d;
 }
 
@@ -737,8 +753,16 @@ fn rx_body_len(size: u64) -> u64 {
     if rx_dgdiff(in + pn, e - pn) != 0 {
         return U64_ALL;
     }
+    // ct-declassify: a frame's plaintext is the peer's devp2p message
+    // (public chain data; the keys and the keystream stay secret)
     ei_ctr(rx_ld(c, RX_DEC), in, pn);
     return 0;
 }
 
+unitless rx_set_eph.nonce "the address of the 32 random bytes of the RLPx handshake nonce, not an account's Nonce";
+unitless rx_sigmsg.nonce "the address of the 32 random bytes of the RLPx handshake nonce, not an account's Nonce";
+unitless rx_macinit.nonce "the address of the 32 random bytes of the RLPx handshake nonce, not an account's Nonce";
+unitless rx_at.off "an Off into the connection record, kept u64: tl0c inlines rx_at and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless rx_st.off "an Off into the connection record, kept u64: tl0c inlines rx_st and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless rx_ld.off "an Off into the connection record, kept u64: tl0c inlines rx_ld and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
 @deterministic;

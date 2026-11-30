@@ -21,7 +21,7 @@ run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 
 # build OUT DIR: the canary driver from the store files (and rlp.tl)
 # in DIR.
 build() {
-    "$TLC" build0 src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl $2/rlp.tl $2/mpt.tl $2/mpt_mem.tl \
+    "$TLC" build0 src-tl/units.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl $2/rlp.tl $2/mpt.tl $2/mpt_mem.tl \
         $2/state_root.tl $2/lines.tl $2/kv_rng.tl $2/state.tl $2/state_r3_none.tl \
         $S/drivers/store_canaries.tl -o "$1.sc" >/dev/null 2>&1 || return 1
 }
@@ -61,13 +61,13 @@ mutant() {
 
 # The incremental trie descends into an extension whose path merely shares
 # a prefix with the key (not all of it), skipping the split for the new leaf.
-mutant ext_prefix_descend mpt_mem.tl 's/if t == MM_EXT && c == pl \{/if t == MM_EXT && c > 0 {/'
+mutant ext_prefix_descend mpt_mem.tl 's/if t == MmKind\.Ext && c == pl \{/if t == MmKind.Ext && c > 0 {/'
 # An insert does not invalidate the cached references on its path, so the
 # root keeps reflecting the pre-insert trie.
-mutant insert_keeps_cached_ref mpt_mem.tl 's/(let t = load64\(s\);\n)    store64\(s \+ 8 \* MM_DIRTY, 1\);\n(    if t == MM_BRANCH \{)/$1$2/'
+mutant insert_keeps_cached_ref mpt_mem.tl 's/(let t = MmKind\(load64\(s\)\);\n)    store64\(s \+ 8 \* MM_DIRTY, 1\);\n(    if t == MmKind\.Branch \{)/$1$2/'
 # A leaf's new value goes in its old buffer even when it is longer than
 # the buffer, over whatever the pool holds after it.
-mutant value_reuse_overflow mpt_mem.tl 's/if wadd\(vl, 8\) \/ 8 > wadd\(load64\(s \+ 8 \* MM_VL\), 8\) \/ 8 \|\| vp < mm_cow_lim \{/if vl > 1048576 || vp < mm_cow_lim {/'
+mutant value_reuse_overflow mpt_mem.tl 's/if vp == wadd\(n, MM_VIO\) \|\| wadd\(vl, 8\) \/ 8 > wadd\(load64\(s \+ 8 \* MM_VL\), 8\) \/ 8 \|\| vp < mm_cow_lim \{/if vp == wadd(n, MM_VIO) || vl > 1048576 || vp < mm_cow_lim {/'
 # The sync's prefault frees the pool from its start instead of populating
 # the pages above the high-water mark (live nodes read back as zero).
 # (Anchored on mm_prefault's own call: mm_cow_pop's comes first and the
@@ -75,7 +75,7 @@ mutant value_reuse_overflow mpt_mem.tl 's/if wadd\(vl, 8\) \/ 8 > wadd\(load64\(
 # mm_madv lets MADV_DONTNEED (4) through.)
 mutant prefault_frees_live mpt_mem.tl 's/mm_madv\(lo, hi - lo, 23\);\n    mm_popd = hi;/mm_madv(mm_pool, wsub(hi, mm_pool), 4);\n    mm_popd = hi;/; s/if adv != 10 && adv != 11 && adv != 23 \{/if adv != 4 && adv != 10 && adv != 11 && adv != 23 {/'
 # Path copying copies a branch as a leaf (its upper children are lost).
-mutant cow_branch_short mpt_mem.tl 's/    let sz = mm_nsz\(load64\(s\)\);\n    mm_pp/    let sz = 128;\n    mm_pp/'
+mutant cow_branch_short mpt_mem.tl 's/    let sz = mm_nsz\(MmKind\(load64\(s\)\)\);\n    mm_pp/    let sz = 128;\n    mm_pp/'
 # The batched flush encodes a height's nodes before the hashes of the
 # height below are written (parents embed stale child references).
 # A rebuild's grouped insert loses slots (every one lands on the first).
@@ -98,7 +98,7 @@ mutant inline_ref_short mpt_mem.tl 's/                    store8\(out \+ p \+ 32
 # An in-place path's string header counts one byte too many.
 mutant hp_inplace_len mpt_mem.tl 's/    store8\(h, 0x80 \+ o\);/    store8(h, 0x81 + o);/'
 # RLP: the declared length is not checked against the bytes present.
-mutant rlp_no_len_bound rlp.tl 's/    if len > lim - off \{\n        return RLP_E_SHORT;\n    \}\n//'
+mutant rlp_no_len_bound rlp.tl 's/    if off > n \|\| len > n - off \{/    if off > n {/'
 # (A bound computed as off + len cannot wrap here: rlp.tl rejects length
 # fields over 7 bytes, so it would be an equivalent mutant.)
 # RLP: no nesting bound (the walk's stack and both depth checks raised).

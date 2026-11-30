@@ -30,7 +30,7 @@ fn nv_invalid(id: u64, len: u64, gas: u64) -> u64 {
         nv_out[i] = 165;
         i = i + 1;
     }
-    nv_ck(id, np_sig_recover(bufaddr(nv_hash), bufaddr(nv_sig), len, bufaddr(nv_out)), NP_REV);
+    nv_ck(id, np_sig_recover(bufaddr(nv_hash), bufaddr(nv_sig), len, bufaddr(nv_out)), PcStatus.Rev);
     nv_ck(id + 1, cf_gas, gas);
     nv_ck(id + 2, np_sv_type, 99);
     nv_ck(id + 3, np_out_len, 4);
@@ -48,7 +48,7 @@ fn nv_byte(v: u64, want: u64) -> u64 {
     nv_ck(id, sig_normalize_v(v), want);
     nv_sig[64] = v;
     sg_par = 99;
-    sg_prim = 99;
+    sg_prim = SigType(99);
     sg_r = 0;
     sg_s = 0;
     sg_v = 999;
@@ -60,7 +60,7 @@ fn nv_byte(v: u64, want: u64) -> u64 {
     }
     nv_ck(id + 1, sig_prim(bufaddr(nv_sig), 65), rc);
     nv_ck(id + 2, sg_par, par);
-    nv_ck(id + 3, sg_prim, SG_SECP);
+    nv_ck(id + 3, sg_prim, SigType.Secp);
     nv_ck(id + 4, sg_r, bufaddr(nv_sig));
     nv_ck(id + 5, sg_s, bufaddr(nv_sig) + 32);
     nv_ck(id + 6, sg_v, v);
@@ -93,7 +93,7 @@ fn nv_real(id: u64, parity: u64) -> u64 {
             nv_out[i] = 165;
             i = i + 1;
         }
-        nv_ck(id + 10 + k * 10, np_sig_recover(bufaddr(nv_hash), bufaddr(nv_sig), 65, bufaddr(nv_out)), NP_OK);
+        nv_ck(id + 10 + k * 10, np_sig_recover(bufaddr(nv_hash), bufaddr(nv_sig), 65, bufaddr(nv_out)), PcStatus.Ok);
         nv_ck(id + 11 + k * 10, cf_gas, 1000);
         nv_ck(id + 12 + k * 10, np_sv_type, 0);
         nv_ck(id + 13 + k * 10, mem_eq(bufaddr(nv_out), bufaddr(nv_sender), 20), 1);
@@ -101,7 +101,7 @@ fn nv_real(id: u64, parity: u64) -> u64 {
     }
     // A valid format with insufficient gas is OOG, not InvalidFormat.
     cf_gas = 2999;
-    nv_ck(id + 60, np_sig_recover(bufaddr(nv_hash), bufaddr(nv_sig), 65, bufaddr(nv_out)), NP_OOG);
+    nv_ck(id + 60, np_sig_recover(bufaddr(nv_hash), bufaddr(nv_sig), 65, bufaddr(nv_out)), PcStatus.Oog);
     nv_ck(id + 61, cf_gas, 2999);
     return 0;
 }

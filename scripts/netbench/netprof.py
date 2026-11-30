@@ -18,12 +18,21 @@ them):
 and for each: us per included tx per bucket, calls per tx, each bucket's
 share of the validator thread's wall time, message bytes per tx per channel
 (3 blocks, 6 gossip, all), the clock's own cost (2 reads a timed span at the
-validator's clock_ns) and the seals not timed (after a queue compaction).
+validator's clock_ns) and the seals not timed (none since the outbound
+buffers wrap instead of compacting; older logs counted those after one).
 Exclusive buckets (seal open wr rd poll frame) are disjoint and add up;
 poll holds its wait. Inclusive buckets (gsend grecv bp ch3s ch3r) hold the
 exclusive buckets that ran inside them: "own" is incl less those, so
 exclusive + own of every inclusive bucket adds up without double counting.
 Also prints each validator's "node: cipher jit" start-up line.
+With TL_NSEND (on by default with peers: net/peers.tl's sender processes;
+docs/engine/sender.md) the line also has the senders' seal and wr (off the
+consensus thread: excl seal and wr there stay 0) and this thread's enq
+(framing straight into the senders' ring: excl frame stays 0), printed as
+"nsend", enq counted with the thread's exclusive buckets; their
+drops/stuck/dead/full/sleeps/lost/kicks, and senders/faults/wraps (the
+sender processes, their minor page faults since start-up, their outbound
+buffers' wraps).
 """
 import json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -47,7 +56,10 @@ def parse(s):
              xu=grp(s, 'excl_us seal/open/wr/rd/poll/frame'), xn=grp(s, 'excl_n seal/open/wr/rd/poll/frame'),
              iu=grp(s, 'incl_us gsend/grecv/bp/ch3s/ch3r'), inn=grp(s, 'incl_n gsend/grecv/bp/ch3s/ch3r'),
              il=grp(s, 'incl_excl_us gsend/grecv/bp/ch3s/ch3r'), bi=grp(s, 'bytes_in ch0-7'),
-             bo=grp(s, 'bytes_out ch0-7'), sealed=(grp(s, 'sealed_all') or [0])[0], at=(grp(s, 'at_ms') or [0])[0])
+             bo=grp(s, 'bytes_out ch0-7'), sealed=(grp(s, 'sealed_all') or [0])[0], at=(grp(s, 'at_ms') or [0])[0],
+             nu=grp(s, 'nsend_us seal/wr/enq'), nn=grp(s, 'nsend_n seal/wr/enq'),
+             nsealed=(grp(s, 'nsend_sealed') or [0])[0], nd=grp(s, 'nsend drops/stuck/dead/full/sleeps/lost/kicks'),
+             ns=grp(s, 'nsend_senders/faults/wraps'))
     if None in (d['xu'], d['xn'], d['iu'], d['inn'], d['il'], d['bi'], d['bo']):
         return None
     return d
@@ -59,7 +71,10 @@ def sub(a, b):
         return a
     o = {}
     for k, v in a.items():
-        o[k] = [x - y for x, y in zip(v, b[k])] if isinstance(v, list) else (v - b[k] if k not in ('cns', 'tip', 'at') else v)
+        if v is None or b.get(k) is None:
+            o[k] = v
+        else:
+            o[k] = [x - y for x, y in zip(v, b[k])] if isinstance(v, list) else (v - b[k] if k not in ('cns', 'tip', 'at') else v)
     return o
 
 
@@ -79,8 +94,18 @@ def show(tag, d, txs):
         o = d['iu'][i] - d['il'][i]
         own += o
         print(f"        incl {k:6} {pt(d['iu'][i])}  own {o / txs:7.3f} us/tx  {d['inn'][i] / txs:7.4f} calls/tx")
-    print(f"        sum excl (poll apart) + own: {pt(xs + own)}; poll {pt(d['xu'][4])}")
-    calls = sum(d['xn']) + sum(d['inn'])
+    nq = d.get('nu') and d.get('nn')
+    if nq:
+        xs += d['nu'][2]
+        print(f"        nsend  enq    {pt(d['nu'][2])}  {d['nn'][2] / txs:7.4f} calls/tx (this thread: framing into the ring)")
+        print(f"        nsend  seal   {d['nu'][0] / txs:7.3f} us/tx  {d['nn'][0] / txs:7.4f} calls/tx (the sender process)")
+        print(f"        nsend  wr     {d['nu'][1] / txs:7.3f} us/tx  {d['nn'][1] / txs:7.4f} calls/tx (the sender process)")
+    if d.get('nd'):
+        print("        nsend  drops/stuck/dead/full/sleeps/lost/kicks " + "/".join(str(x) for x in d['nd']))
+    if d.get('ns'):
+        print("        nsend  senders/faults/wraps " + "/".join(str(x) for x in d['ns']))
+    print(f"        sum excl (poll apart{', enq in' if nq else ''}) + own: {pt(xs + own)}; poll {pt(d['xu'][4])}")
+    calls = sum(d['xn']) + sum(d['inn']) + (d['nn'][2] if nq else 0)
     print(f"        clock: {calls / txs:.3f} timed spans/tx x 2 reads x {d['cns']} ns = {2 * calls * d['cns'] / 1000 / txs:.3f} us/tx; "
           f"seals not timed {max(0, d['sealed'] - d['xn'][0]):,} of {d['sealed']:,}")
     b = lambda v: f"{v / txs:8.1f}"

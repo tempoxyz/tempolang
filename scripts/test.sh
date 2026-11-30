@@ -22,9 +22,9 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh, tests/xe/big.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
-#              validators on tests/node/pipe_devnet: xe_d3, xe_rpc),
+#              validators on tests/node/pipe_devnet: xe_d3, xe_rpc, xe_x4),
 #              val_full (and par), sync_bench, fin_follow; tlnet, bloat and rpconly run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
 #              and CI gives them their own job)
@@ -90,7 +90,7 @@ x86_elf    rt.tl elf.tl drivers/x86_elf.tl
 x86_exe    rt.tl x86.tl elf.tl drivers/x86_exe.tl
 interp     rt.tl u256.tl num.tl lex.tl parse.tl interp.tl drivers/interp.tl drivers/interp_main.tl
 dst        rt.tl sys.tl u256.tl num.tl lex.tl parse.tl interp.tl errs.tl prover.tl lin.tl aara.tl costw.tl gen0.tl dst/rng.tl dst/store.tl dst/native_g0.tl dst/modes.tl dst/steer2.tl dst/main.tl dst/stdin.tl
-tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl x86dec.tl tl0c/target_zen4.tl tl0c/gen.tl tl0c/safety.tl tl0c/region.tl tl0c/units.tl tl0c/session.tl tl0c/gens.tl tl0c/modes.tl tl0c/capck.tl tl0c/effects.tl tl0c/cost.tl tl0c/det.tl tl0c/after.tl tl0c/ensures.tl tl0c/pure.tl tl0c/own.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
+tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl x86dec.tl tl0c/target_zen4.tl tl0c/gen.tl tl0c/safety.tl tl0c/region.tl tl0c/units.tl tl0c/session.tl tl0c/gens.tl tl0c/modes.tl tl0c/taint.tl tl0c/capck.tl tl0c/effects.tl tl0c/cost.tl tl0c/mem.tl tl0c/det.tl tl0c/after.tl tl0c/ensures.tl tl0c/pure.tl tl0c/own.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
 progs      rt.tl tests/lib/progs.tl sys.tl drivers/progs.tl
 u256       rt.tl u256.tl ../tests/drivers/u256_limbs.tl
 parse_tables rt.tl u256.tl lex.tl parse.tl drivers/parse_tables.tl
@@ -356,6 +356,73 @@ for b in $tl0s; do
 done
 took tl0
 
+# Code layout (tl0c/target_zen4.tl, "code layout"): every tests/tl0 program
+# that runs builds under TL_ALIGN_FN/TL_ALIGN_LOOP 32 with TL_TEXT_PAD 16
+# and under 64 with no pad, and runs with the same exit status and stdout
+# as its default build (the first differs from it in bytes: the options
+# took effect). Its @insns bounds (tlc build0 insns) are the same under
+# TL_ALIGN_FN=64 TL_ALIGN_LOOP=64 TL_TEXT_PAD=48 (cost.tl counts the
+# padding as nothing, ic_padnop).
+tl0lay_one() {
+  local f=$1 b line mode=run stdin= args= c0 c1 L k
+  b=lay_${f##*/}; b=${b%.tl}
+  while IFS= read -r line; do
+    case $line in
+      "// expect: trap"*) mode=trap ;;
+      "// expect: reject"*|"// expect: error "*) mode=reject ;;
+      "// expect: args "*) args=${line#// expect: args } ;;
+      "// expect: stdin "*) stdin=${line#// expect: stdin }; stdin=${stdin#\"}; stdin=${stdin%\"} ;;
+    esac
+  done < "$f"
+  [ $mode != reject ] || { echo "SKIP"; return; }
+  { cat "$f"; printf '\n\034'; } > "$T/$b.src"
+  printf '%b' "$stdin" > "$T/$b.stdin"
+  "$TL0C" build0 < "$T/$b.src" > "$T/$b.0" 2> /dev/null || { echo "SKIP"; return; }
+  chmod +x "$T/$b.0"
+  # shellcheck disable=SC2086
+  { (cd "$T" && exec "./$b.0" $args) < "$T/$b.stdin" > "$T/$b.0.out"; } 2> /dev/null
+  c0=$?
+  k=0
+  for L in "TL_ALIGN_FN=32 TL_ALIGN_LOOP=32 TL_TEXT_PAD=16" "TL_ALIGN_FN=64 TL_ALIGN_LOOP=64"; do
+    k=$((k + 1))
+    # shellcheck disable=SC2086
+    env $L "$TL0C" build0 < "$T/$b.src" > "$T/$b.$k" 2> "$T/$b.$k.err" || { echo "FAIL ${f##*/} ($L): compile failed: $(head -c 150 "$T/$b.$k.err" | tr '\n' ' ')"; return; }
+    chmod +x "$T/$b.$k"
+    # shellcheck disable=SC2086
+    { (cd "$T" && exec "./$b.$k" $args) < "$T/$b.stdin" > "$T/$b.$k.out"; } 2> /dev/null
+    c1=$?
+    [ "$c1" = "$c0" ] || { echo "FAIL ${f##*/} ($L): exit $c1, default $c0"; return; }
+    cmp -s "$T/$b.0.out" "$T/$b.$k.out" || { echo "FAIL ${f##*/} ($L): stdout differs"; return; }
+    if [ $k = 1 ] && cmp -s "$T/$b.0" "$T/$b.$k"; then echo "FAIL ${f##*/} ($L): same bytes as the default"; return; fi
+  done
+  "$TL0C" build0 insns < "$T/$b.src" > "$T/$b.i0" 2> /dev/null || { echo "PASS"; return; }
+  TL_ALIGN_FN=64 TL_ALIGN_LOOP=64 TL_TEXT_PAD=48 "$TL0C" build0 insns < "$T/$b.src" > "$T/$b.i1" 2> /dev/null
+  cmp -s "$T/$b.i0" "$T/$b.i1" || { echo "FAIL ${f##*/}: @insns bounds differ under TL_ALIGN_FN=64 TL_ALIGN_LOOP=64 TL_TEXT_PAD=48"; return; }
+  echo "PASS"
+}
+if want tl0layout; then
+  lays=
+  for f in tests/tl0/*.tl; do
+    [ -f "$f" ] || continue
+    b=${f##*/}; b=${b%.tl}
+    lays="$lays $b"
+    tl0lay_one "$f" > "$T/lay_$b.res" &
+    throttle
+  done
+  wait
+  np=0; lbad=
+  for b in $lays; do
+    read -r line < "$T/lay_$b.res"
+    case $line in
+      PASS) np=$((np + 1)) ;;
+      SKIP) ;;
+      *) lbad="$lbad ${line#FAIL };" ;;
+    esac
+  done
+  if [ -z "$lbad" ]; then ok "tl0layout ($np programs x 2 layouts)"; else bad tl0layout "$(echo $lbad | cut -c1-400)"; fi
+  took tl0layout
+fi
+
 # The @insns bound walk's self-check over the validator builds
 # (tests/insns_mono/run.sh, tlc build0 insnsck): no function's bound is
 # below a cost a reached call adds to it, but for the listed calls on paths
@@ -551,6 +618,16 @@ if [ -n "$drivers" ]; then
   took drivers
   echo "slowest drivers (s): $(sort -rn "$T/driver_times" | head -n 12 | tr '\n' ' ')"
 fi
+# tests/taint (src-tl/tl0c/taint.tl): each ok_X.tl, built by the drivers'
+# tlc (t_taint), runs to exit 0: a size from input bounded by a guard, a
+# @capacity counter, a callee's @pre or a @span, or not from input at all.
+if [ -x "$T/t_taint" ]; then
+  for f in tests/taint/ok_*.tl; do
+    "$T/t_taint" build0 < "$f" > "$T/taint_ok" 2> "$T/taint_ok.err" && chmod +x "$T/taint_ok" && "$T/taint_ok"
+    code=$?
+    if [ $code = 0 ]; then ok "tests/taint run ${f##*/}"; else bad "tests/taint run ${f##*/}" "exit $code: $(head -c 200 "$T/taint_ok.err")"; fi
+  done
+fi
 # tests/gens (src-tl/tl0c/gens.tl): each ok_X.tl, built by the drivers' tlc
 # (t_gens), runs to exit 0: a memo, a cache the ender empties or a stage
 # the compiler got wrong shows here, not only a build.
@@ -619,16 +696,58 @@ took mutants
 # compile rule yet, a test must catch it).
 # run.sh filters the cases by ONLY itself (bugrev/NAME).
 if [ -f tests/bugrev/run.sh ]; then
-  TL0C="$TL0C" ONLY="${ONLY:-}" sh tests/bugrev/run.sh > "$T/bugrev" 2>&1
+  SHARD= LIST= TL0C="$TL0C" ONLY="${ONLY:-}" sh tests/bugrev/run.sh > "$T/bugrev" 2>&1
   while IFS= read -r l; do
     case $l in "PASS "*) ok "${l#PASS }" ;; "FAIL "*) n=${l#FAIL }; bad "${n%%:*}" "${n#*: }" ;; esac
   done < "$T/bugrev"
-  # No line at all is a failure only when ONLY did not filter the cases out.
-  case ${ONLY:-bugrev} in *bugrev*)
-    grep -q '^\(PASS\|FAIL\) ' "$T/bugrev" || bad bugrev "$(tail -n 2 "$T/bugrev" | tr '\n' ' ' | cut -c1-200)" ;;
-  esac
+  # No line at all is a failure only when ONLY left some case to run (so
+  # ONLY=bugrev/shards, which names no case, is not one).
+  if [ -n "$(SHARD= LIST=1 ONLY="${ONLY:-}" sh tests/bugrev/run.sh)" ]; then
+    grep -q '^\(PASS\|FAIL\) ' "$T/bugrev" || bad bugrev "$(tail -n 2 "$T/bugrev" | tr '\n' ' ' | cut -c1-200)"
+  fi
 fi
 took bugrev
+# Its shards (the light CI gate, .github/workflows/light-gate.yml, runs
+# several) are disjoint and together every case, for 2, 3, 4 and 6 shards.
+if [ -f tests/bugrev/run.sh ] && want bugrev/shards; then
+  LIST=1 SHARD= ONLY= sh tests/bugrev/run.sh | sort > "$T/bsh.all"
+  r=""
+  for n in 2 3 4 6; do
+    i=0; : > "$T/bsh.$n"
+    while [ $i -lt $n ]; do i=$((i + 1)); LIST=1 SHARD=$i/$n ONLY= sh tests/bugrev/run.sh >> "$T/bsh.$n"; done
+    sort "$T/bsh.$n" | cmp -s - "$T/bsh.all" || r="$r $n"
+  done
+  if [ -s "$T/bsh.all" ] && [ -z "$r" ]; then ok "bugrev/shards ($(wc -l < "$T/bsh.all") cases in 2, 3, 4 and 6 shards)"; else bad bugrev/shards "the shards of$r are not every case once"; fi
+fi
+
+# The bench harness's refusals (tests/harness/guards.sh, docs/BUGS.md's
+# harness rows): a leader that roots inline, a verifier that is the
+# producer's build or root engine, tx/s from a chain that did not verify
+if want harness/guards; then
+  sh tests/harness/guards.sh > "$T/guards" 2>&1 || :
+  while IFS= read -r l; do
+    case $l in "PASS "*) ok "${l#PASS }" ;; "FAIL "*) n=${l#FAIL }; bad "${n%%:*}" "${n#*: }" ;; esac
+  done < "$T/guards"
+  grep -q '^PASS ' "$T/guards" || bad harness/guards "$(tail -n 2 "$T/guards" | tr '
+' ' ' | cut -c1-200)"
+fi
+took guards
+
+# The tree's own files (scripts/lint-tree.sh): long docs end with their end
+# line (a rewrite from a cut-off copy fails), no merge conflict markers
+if want lint/tree; then
+  if sh scripts/lint-tree.sh > "$T/lint_tree" 2>&1; then ok "lint/tree (doc ends, merge markers)"; else bad lint/tree "$(grep -v ': ok$' "$T/lint_tree" | head -3 | tr '\n' ' ' | cut -c1-300)"; fi
+fi
+# Memory bounds against configurations (tests/mem/run.sh, tl0c/mem.tl):
+# xe in memory's bound at bloat10gf is over 24 GiB, at bloat1gf within it.
+if [ -f tests/mem/run.sh ] && want mem; then
+  TL0C="$TL0C" sh tests/mem/run.sh > "$T/mem" 2>&1
+  while IFS= read -r l; do
+    case $l in "PASS "*) ok "${l#PASS }" ;; "FAIL "*) n=${l#FAIL }; bad "${n%%:*}" "${n#*: }" ;; esac
+  done < "$T/mem"
+  grep -q '^\(PASS\|FAIL\) ' "$T/mem" || bad mem "$(tail -n 2 "$T/mem" | tr '\n' ' ' | cut -c1-200)"
+fi
+took mem
 fi
 
 # HOOK: translation validation of gen0's modules (scripts/tv0.sh,
@@ -757,8 +876,11 @@ fi
 # beneficiary rule: the follower checks every block of the T15 devnet and
 # refuses a wrong beneficiary or an unregistered proposer, and each
 # proposer path (the default propose, the selector and sealer, xe's kernel
-# and xe's pipeline) seals its ValidatorConfigV2 fee recipient (benef); the built-in fork schedules equal Rust's pinned chainspecs (fork_schedule).
-for g in abi_boundary adm_fast benef ca chan check0 devnet difffuzz dkg fee fetch_blocks fetch_live fetch_witness fin fork_schedule ip_fmt_hex utf8_step keychain launcher load_offer loadgen_accounting mempool keyed mixnet mixnet_follow par parx_recovery paths replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc witness_fix pc pc/dex pc/p384 pcvec; do
+# and xe's pipeline) seals its ValidatorConfigV2 fee recipient (benef); the built-in fork schedules equal Rust's pinned chainspecs (fork_schedule);
+# the validator (full, xe and disk3 builds) refuses crafted bodies: a
+# transactions or withdrawals root that differs from its header's, any
+# withdrawal, and a transactions root that cannot be computed (body_roots).
+for g in abi_boundary adm_fast benef body_roots ca chan check0 devnet difffuzz dkg fee fetch_blocks fetch_live fetch_witness fin fork_schedule ip_fmt_hex utf8_step keychain launcher load_offer loadgen_accounting mempool keyed mixnet mixnet_follow par parx_recovery paths replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc witness_fix pc pc/dex pc/p384 pcvec; do
   case $g in
     fetch_blocks) set -- sh tests/node/fetch_blocks/run.sh --compiler "$TL0C" --out "$T/fetch-blocks" --phase all ;;
     fetch_live) set -- sh tests/node/fetch_live/run.sh "$TL0C" ;;
@@ -837,6 +959,17 @@ if [ -f tests/node/val_full/run.sh ] && grp val_full && want val_full; then
   took val_full
 fi
 
+# The split full validator's RPC with r3's roots (tests/node/spv_rpc/run.sh:
+# tests/node/pipe_devnet, TL_FULL_R3=1): a proof and calls at an older block
+# answered (unavailable in the mempool process, which cannot take r3's
+# roots, instead of halting it), eth_blockNumber within a second after
+# them, and the node stopping when its mempool process dies.
+if [ -f tests/node/spv_rpc/run.sh ] && grp val_full && want spv_rpc && command -v python3 > /dev/null; then
+  if bash tests/node/spv_rpc/run.sh > "$T/spv_rpc.log" 2>&1; then ok "spv_rpc ($(grep -c '^spv_rpc: ok ' "$T/spv_rpc.log") checks)"; else bad spv_rpc "$(grep FAIL "$T/spv_rpc.log" | head -n 3 | tr '
+' ' ')"; fi
+  took spv_rpc
+fi
+
 # In-block parallel execution (tests/node/par/run.sh): TL_PAR=2 and 3 import
 # the mixed devnet run with the same blk lines as the sequential import, the
 # unchecked canary breaks the chain, and tests/node/run.sh passes under TL_PAR.
@@ -905,6 +1038,20 @@ if [ -f tests/node/pipe_devnet/run.sh ] && grp xe && want xe_rpc && command -v p
   if VAL_STATE=xe VAL_ENV="TL_XE=3 TL_XE_SRC=1" RPC_CMP=1 STEPS="1 2" bash tests/node/pipe_devnet/run.sh > "$T/xe_rpc.log" 2>&1; then ok "xe_rpc ($(grep -c '^ok ' "$T/xe_rpc.log") checks)"
   else bad xe_rpc "$(grep FAIL "$T/xe_rpc.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_rpc
+fi
+
+# TL_XE=4 (src-tl/xe/xe_x4.tl: the forked sealer Z) at the scoreboard's node
+# arguments (scripts/engine/xe_box.sh run: r3 roots, 4 workers, 8 RPC
+# workers) on the in-memory xe validator built with FULL_R3=1
+# (tests/node/pipe_devnet VAL_STATE=xe_r3, steps 1 and 2; the v0 feed, so
+# hot segments): every transfer included, Z sealed blocks, the chain
+# imported by REF with every root checked. Z died on its first general
+# receipt with a log when L had mapped node/import.tl's bloom cache before
+# Z's fork (L halts, exit 91).
+if [ -f tests/node/pipe_devnet/run.sh ] && grp xe && want xe_x4 && command -v python3 > /dev/null; then
+  if VAL_STATE=xe_r3 VAL_ENV="TL_XE=4 TL_RPCW=8 TL_FULL_R3=1 TL_FULL_R3_W=4 TL_PAR=0 TL_WARM_BUILD=0 TL_BS_W=1" STEPS="1 2" bash tests/node/pipe_devnet/run.sh > "$T/xe_x4.log" 2>&1; then ok "xe_x4 ($(grep -c '^ok ' "$T/xe_x4.log") checks)"
+  else bad xe_x4 "$(grep FAIL "$T/xe_x4.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_x4
 fi
 
 # The xe kernel in the offline builder (tests/node/xe_m1/run.sh): with
@@ -1136,6 +1283,30 @@ if [ -f tests/xe/fe.sh ] && grp xe && want xe_fe; then
   took xe_fe
 fi
 
+# The intake's refinement check (tests/xe/refck_xein.sh: src-tl/tests/
+# refck_xein.tl over the STATE_FILES=xe validator's own source, a list a
+# NAME.files cannot give; its runs are src-tl/tests/refck_xein.run, and
+# refck_xein.heavy with TL_HEAVY=1): the facts the workers stage with, the
+# staged, ring and pooled records and admission's verdicts against the
+# node's view of each transaction at its head, exhaustive to depth 7.
+if [ -f tests/xe/refck_xein.sh ] && { grp xe || grp drivers; } && want refck_xein; then
+  if TL0C="$TL0C" sh tests/xe/refck_xein.sh > "$T/refck_xein.log" 2>&1; then ok "refck_xein ($(grep -c '^ok ' "$T/refck_xein.log") runs)"; else bad refck_xein "$(grep '^FAIL' "$T/refck_xein.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took refck_xein
+fi
+
+# TL_XE=3's refinement check (tests/xe/refck_x3.sh: src-tl/tests/refck_x3.tl
+# over the offline builder's own source with STATE_FILES=xe XE_PIPE=1, a
+# generated list a NAME.files cannot give; its runs are src-tl/tests/
+# refck_x3.run, and refck_x3.heavy with TL_HEAVY=1): each block step (the
+# hot segment on the kernel, x3_undo, x3_order, the general segment,
+# x3_after, the seal) against the node's generic import of the same block,
+# the node state, the RPC's receipts and senders and the kernel's cache
+# read back after every step, exhaustive to depth 3.
+if [ -f tests/xe/refck_x3.sh ] && { grp xe || grp drivers; } && want refck_x3; then
+  if TL0C="$TL0C" sh tests/xe/refck_x3.sh > "$T/refck_x3.log" 2>&1; then ok "refck_x3 ($(grep -c '^ok ' "$T/refck_x3.log") runs)"; else bad refck_x3 "$(grep '^FAIL' "$T/refck_x3.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took refck_x3
+fi
+
 # General-tier footprints (tests/xe/fp.sh: admission's footprint slots
 # against imp_fp_call, the leader's interning into the key table, the slot
 # accounting, and canaries).
@@ -1148,8 +1319,15 @@ fi
 # taking eth_sendRawTransaction over HTTP through xe_fe and xe_adm, its
 # answers against today's path's; tests/node/pipe_devnet step 1 twice).
 if [ -f tests/xe/in.sh ] && grp xe && want xe_in; then
-  if bash tests/xe/in.sh > "$T/xe_in.log" 2>&1; then ok "xe_in ($(tail -n 2 "$T/xe_in.log" | head -n 1 | cut -c1-200))"; else bad xe_in "$(grep FAIL "$T/xe_in.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  if bash tests/xe/in.sh > "$T/xe_in.log" 2>&1 && grep -q "admission's last stats line: .* ap cpu/" "$T/xe_in.log"; then ok "xe_in ($(tail -n 2 "$T/xe_in.log" | head -n 1 | cut -c1-200))"; else bad xe_in "$(grep FAIL "$T/xe_in.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_in
+fi
+# The same with admission in the consensus process (TL_XE_ADM_PROC=0, the
+# old path, src-tl/xe/xe_in.tl): the same answers and properties, and no
+# admission process ran (no " ap " fields on its stats line).
+if [ -f tests/xe/in.sh ] && grp xe && want xe_in_c; then
+  if XE_ENV=TL_XE_ADM_PROC=0 bash tests/xe/in.sh > "$T/xe_in_c.log" 2>&1 && grep -q "admission's last stats line" "$T/xe_in_c.log" && ! grep -q "admission's last stats line: .* ap cpu/" "$T/xe_in_c.log"; then ok "xe_in_c ($(tail -n 2 "$T/xe_in_c.log" | head -n 1 | cut -c1-200))"; else bad xe_in_c "$(grep FAIL "$T/xe_in_c.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_in_c
 fi
 
 # Blocks of 30,000+ transactions through xe's intake (tests/xe/big.sh: a
@@ -1161,14 +1339,45 @@ if [ -f tests/xe/big.sh ] && grp xe && want xe_big; then
   took xe_big
 fi
 
+# The verifier's regression test (tests/xe/vfy.sh): an xe chain's block store
+# replayed by a STATE_FILES=full FULL_R3=0 validator (xe_box.sh verify's,
+# no r3), clean, then with one block's state root corrupted twice: the
+# replay stops at that block, the self-consistent copy with E_STATE_ROOT
+if [ -f tests/xe/vfy.sh ] && grp xe && want xe_vfy; then
+  if bash tests/xe/vfy.sh > "$T/xe_vfy.log" 2>&1; then ok "xe_vfy ($(tail -n 1 "$T/xe_vfy.log" | cut -c1-200))"; else bad xe_vfy "$(grep FAIL "$T/xe_vfy.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_vfy
+fi
+
 # xe on every validator of a four-validator network (tests/xe/multi.sh:
-# TL_XE=3 TL_XE_MULTI=1 on each, load fed to two validators' mempools at
+# TL_XE=3 with TL_XE_MULTI on (its default) on each, load fed to two validators' mempools at
 # once; the same digests, the same chain over all four RPCs, every validator
 # proposing through xe, the full node importing the chain with every root
 # checked).
 if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi; then
   if bash tests/xe/multi.sh > "$T/xe_multi.log" 2>&1; then ok "xe_multi ($(grep 'xe proposals with' "$T/xe_multi.log" | head -n 1 | cut -c10-200))"; else bad xe_multi "$(grep FAIL "$T/xe_multi.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_multi
+fi
+# The same network with TL_XE_VERIFY=1 (tests/xe/multi.sh VERIFY=1: each
+# validator verifies the others' blocks through xe's kernel and keeps its
+# cache across them; the receipts of the biggest block the same over all
+# four RPCs), and NEG=1: one validator's canary block (a balance one
+# higher, so a wrong state root) refused by the other three through xe's
+# verify path with E_STATE_ROOT.
+if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi_verify; then
+  if VERIFY=1 bash tests/xe/multi.sh > "$T/xe_multi_verify.log" 2>&1; then ok "xe_multi_verify ($(grep 'xe verify (' "$T/xe_multi_verify.log" | head -n 1 | cut -c10-220))"; else bad xe_multi_verify "$(grep FAIL "$T/xe_multi_verify.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_multi_verify
+fi
+if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi_neg; then
+  if NEG=1 bash tests/xe/multi.sh > "$T/xe_multi_neg.log" 2>&1; then ok "xe_multi_neg ($(grep 'canary block' "$T/xe_multi_neg.log" | head -n 1 | cut -c20-220))"; else bad xe_multi_neg "$(grep FAIL "$T/xe_multi_neg.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_multi_neg
+fi
+# Hot transactions gossiped (tests/xe/multi.sh GOSSIP=1 VERIFY=1: xe's
+# intake with TL_XE_GOSSIP=1 on every validator, the hot transfers sent to
+# one validator's RPC only; every validator then leads blocks with hot
+# transactions, so the other three had them by gossip).
+if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi_gossip; then
+  if GOSSIP=1 VERIFY=1 bash tests/xe/multi.sh > "$T/xe_multi_gossip.log" 2>&1; then ok "xe_multi_gossip ($(grep 'xe proposals with' "$T/xe_multi_gossip.log" | head -n 1 | cut -c10-200))"; else bad xe_multi_gossip "$(grep FAIL "$T/xe_multi_gossip.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_multi_gossip
 fi
 
 # One keep-alive sender's answer latency through xe's intake (tests/xe/lat.sh:

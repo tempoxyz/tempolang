@@ -227,7 +227,7 @@ fn xp_phase_a(j: u64, q: u64) -> u64 {
 }
 
 // The raw candidates (block XP_B_RAW) on the committed state.
-fn xp_raw(mutant: u64) -> u64 {
+fn xp_raw(mutant: XrMut) -> u64 {
     let b = XP_B_RAW;
     let n = xr_len(b);
     xr_seq_block(XP_ST_C, XP_ST_S, b, XP_R_S);
@@ -302,7 +302,7 @@ fn xp_raw(mutant: u64) -> u64 {
 
 // The built block (XP_B_OUT) on the committed state; leaves its
 // sequential result in XP_ST_S.
-fn xp_built(mutant: u64) -> u64 {
+fn xp_built(mutant: XrMut) -> u64 {
     let b = XP_B_OUT;
     let n = xr_len(b);
     let seg = xr_segment(b);
@@ -335,7 +335,7 @@ fn xp_built(mutant: u64) -> u64 {
     return 0;
 }
 
-fn xp_summary(nb: u64, mutant: u64) -> u64 {
+fn xp_summary(nb: u64, mutant: XrMut) -> u64 {
     xp_word(0);
     xp_kv(1, nb);
     xp_kv(2, mutant);
@@ -410,7 +410,7 @@ fn xp_coverage() -> u64 {
 
 fn main() -> u64 {
     let nb = xp_arg(1, 2000);
-    let mutant = xp_arg(2, 0);
+    let mutant = XrMut(xp_arg(2, 0));
     let done = 0;
     let chain = 0;
     while done < nb && chain < 100000000 fuel 100000000 {

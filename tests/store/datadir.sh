@@ -42,9 +42,9 @@ build_oracle() {
   # and its if_root_here, which node/state_full.tl sets (TL_FULL_R3)
   echo 'var if_root_here: u64;' >> "$TD/sf_exec.tl"
   # shellcheck disable=SC2154
-  local SF; SF=$(echo " $ST " | sed "s| $S/node/state_full.tl | |; s| [^ ]*/sf_exec.tl | $TD/sf_exec.tl |")
+  local SF; SF=$(echo " $ST " | sed "s| $S/node/state_full_canary_none.tl | $S/tests/sf_canary.tl |; s| $S/node/state_full.tl | |; s| [^ ]*/sf_exec.tl | $TD/sf_exec.tl |")
   # shellcheck disable=SC2086
-  nice "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl \
+  nice "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl \
     $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/store/mpt.tl $S/store/state_root.tl $SF \
     $S/node/state_full.tl $S/node/state_api.tl $S/sys.tl $S/drivers/node_state_full.tl -o "$W/sf"
 }

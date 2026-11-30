@@ -1234,3 +1234,4 @@ fn cz_print() -> u64 {
     flush();
     return 0;
 }
+@kinds("a test or tool driver: compares its CK_ kinds as numbers");

@@ -420,14 +420,14 @@ var pe_x: u64;
     return tk_line[t];
 }
 
-@total fn fail_m(kind: u64, line: u64, msg: u64, t: u64, x: u64) -> u64 {
+@total fn fail_m(kind: u64, line: u64, msg: u64, t: u64, x: u64) -> ! {
     pe_msg = msg;
     pe_t = t;
     pe_x = x;
     return fail(kind, line);
 }
 
-@total fn fail(kind: u64, line: u64) -> u64 {
+@total fn fail(kind: u64, line: u64) -> ! {
     flush();
     put('e');
     put('r');
@@ -4518,3 +4518,4 @@ var fl_words: [u8; 40] = "secretzonedeclassifierdeclassify";
     fl_used = 1;
     return 1;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

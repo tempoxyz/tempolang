@@ -11,6 +11,8 @@
 // HD_FT = 0 builds the generic path only: node/sources.sh writes that copy
 // of this file when HD_FT=0 is set, which tests/node/ft/run.sh uses to
 // check blocks the lanes built against an importer without them.
+@deterministic;
+
 const HD_FT = 1;
 
 // 256 bytes of scratch: a mapping preimage (0..64), its digest (64..96), a
@@ -52,7 +54,7 @@ var hd_ft_b: u64;
 sealed FtTx = hd_ft_admit;
 
 fn hd_ft_admit(sender20: u64, keychain: u64, has_ka: u64, expiring: u64) -> FtTx {
-    if HD_FT != 1 || px_rec != 0 || hd_rpc != 0 || gas_tempo < Fork.T12 || expiring != 1 || keychain != 0 || has_ka != 0 {
+    if HD_FT != 1 || px_rec != 0 || hd_rpc != 0 || tempo_before(Fork.T12) || expiring != 1 || keychain != 0 || has_ka != 0 {
         return 0;
     }
     if hd_ncalls != 1 || hd_cto[0] == 0 || hd_ctol[0] != 20 || hd_clen[0] != 68 || hd_is_tip20(hd_cto_at(0)) == 0 || hd_get32be(hd_cdata_at(0, 4)) != 0xa9059cbb {
@@ -341,7 +343,7 @@ var hd_ftg_s: [u8; 160];
 // hd_aa takes a record's hash (hd_ftk_hh) only within the block it was made
 // for (the current serial, and hd_hx_t0 and hd_hx_n as hd_ftk_block set
 // them; it runs at every block's start), for the same pool slot (a block's
-// slots are not rewritten while it runs; only decoded slots, K_TX, are
+// slots are not rewritten while it runs; only decoded slots, FieldKind.Tx, are
 // hashed, never one dec_txl would still decode) and the same sender bytes;
 // hd_ftn_mark takes a seen slot (hd_ftk_seen) only for the same hash.
 // Anything else hashes as before. Nothing else changes: the encoder (its
@@ -454,7 +456,7 @@ var hd_ftk_nmk: u64;           // stats: records made
         let tx = wadd(t0, k);
         let ok = 0;
         if tx < POOL {
-            if pool_k(tx) == K_TX {
+            if pool_k(tx) == FieldKind.Tx {
                 ok = hd_ftp_parse(tx);
             }
         }
@@ -593,7 +595,7 @@ fn hd_ftk_pf(k: u64, stage: u64) -> u64 {
             store64(a + 8 * (2 * HD_FTK_B + i), mem_sl(q, HD_FTK_QB, 32 * i, 32));
             i = i + 1;
         }
-        keccak256_many(HD_FTK_RN, a, a + 8 * HD_FTK_B, a + 16 * HD_FTK_B);
+        keccak256_many_short(HD_FTK_RN, a, a + 8 * HD_FTK_B, a + 16 * HD_FTK_B, 64);
         hd_ftk_rb = ptr + 1;
         o = 0;
     } else {
@@ -824,8 +826,8 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
 
 // hd_resolve_token then hd_fee_check for admitted tx (ft: its payer is the
 // sender, its one call a transfer into a TIP-20), max_fee maxw: 0 not taken
-// (run both generically); 1 resolved and covered (both IF_OK); 2 the
-// payer's balance is below max_fee (hd_fee_check's IF_INVALID, hd_fc_last
+// (run both generically); 1 resolved and covered (both IfRes.Ok); 2 the
+// payer's balance is below max_fee (hd_fee_check's IfRes.Invalid, hd_fc_last
 // 3).
 @grant(rawstate) @effect(txstate) fn hd_ftf_resolve(ft: FtTx, tx: u64, maxw: AmountW) -> u64 {
     hd_ftf_on = 0;
@@ -1514,7 +1516,7 @@ fn hd_ftt_sld(e: u64) -> u64 {
     ev_r_out = ro;
     hd_ftt_n = wadd(hd_ftt_n, 1);
     hd_ft_count(3);
-    return EV_OK;
+    return EvStatus.Ok;
 }
 
 // ---- the replay hash's signing payload ------------------------------------
@@ -1648,7 +1650,7 @@ fn hd_ftp_sigpay(tx: u64) -> u64 {
 // ((x & 0x7f..7f) + 0x7f..7f) | x (each byte's sum is at most 0xfe, so no
 // byte carries into the next), the zero bytes' marks summed by the
 // multiply (at most 8, in the top byte).
-@total @span(a, n) @pre(n <= 16777216) fn hd_ft_tokens(a: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(a, n) @pre(n <= 16777216) fn hd_ft_tokens(a: u64, n: u64) -> u64 {
     let z = 0;
     let i = 0;
     while i < n && n - i >= 8 fuel 2097152 {

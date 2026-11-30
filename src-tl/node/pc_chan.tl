@@ -19,6 +19,8 @@
 // account word (persistent), TransientState at the same key (transient:
 // limbs [mode, budget, 0, pending_refunds]).
 
+@deterministic;
+
 const CH_GRACE = 900;
 const CH_E_NOT_FOUND = 0x1e07dd94;
 const CH_E_NOT_PAYER = 0x1435e357;
@@ -35,6 +37,11 @@ const CH_E_ROOT_RETIRED = 0x5eb7b977;    // RootKeyRetired(address)
 var ch_inited: u64;
 var ch_a: u64;           // 0x4d50.. (20 of 32 bytes), for the generated module; this file names ch_ab
 var ch_ab: [u8; 32];     // the reserve's address
+var ch_acb: [u8; 32];    // the same 32 bytes, ch_a's (the generated module's)
+
+@total @span(return, 32) fn ch_acb_at() -> u64 {
+    return bufaddr(ch_acb);
+}
 var ch_b_buf: [u8; 1024]; // scratch words (ch_bw)
 var ch_idb: [u8; 32];    // channel id
 var ch_skb: [u8; 32];    // channel state slot
@@ -59,7 +66,8 @@ var ch_domb: [u8; 160];  // domain_separator_inner's ABI encoding
         return 0;
     }
     ch_inited = 1;
-    ch_a = np_c20(0x4d505000);
+    np_put20(ch_acb_at(), 0x4d505000);
+    ch_a = ch_acb_at();
     store8(bufaddr(ch_ab), 0x4d);
     store8(bufaddr(ch_ab) + 1, 0x50);
     store8(bufaddr(ch_ab) + 2, 0x50);
@@ -118,7 +126,7 @@ var ch_cin: [u8; 324];   // 4 + 32 * 10
         nw = 2;
         um = 0x02;
     }
-    if nw == 0 || gas_tempo >= Fork.T11 || n < 4 + 32 * nw {
+    if nw == 0 || tempo_at(Fork.T11) || n < 4 + 32 * nw {
         return inp;
     }
     let c = bufaddr(ch_cin);
@@ -139,7 +147,7 @@ var ch_cin: [u8; 324];   // 4 + 32 * 10
 
 // compute_channel_id_inner over the descriptor (7 words at argument 0 of
 // inp) into bufaddr(ch_idb).
-@total fn ch_compute_id(inp: u64) -> u64 {
+@total fn ch_compute_id(inp: u64) -> PcStatus {
     let b = bufaddr(ch_cib);
     let i = 0;
     while i < 7 fuel 7 {
@@ -150,7 +158,7 @@ var ch_cin: [u8; 324];   // 4 + 32 * 10
 }
 
 // compute_channel_id_inner over the 7 words already in ch_cib into bufaddr(ch_idb).
-@total fn ch_hash_id() -> u64 {
+@total fn ch_hash_id() -> PcStatus {
     let b = bufaddr(ch_cib);
     hd_zero(b + 224, 12);
     hd_copy(b + 236, bufaddr(ch_ab), 20);
@@ -160,7 +168,7 @@ var ch_cin: [u8; 324];   // 4 + 32 * 10
 }
 
 // channel_states[bufaddr(ch_idb)] into bufaddr(ch_stb) (slot bufaddr(ch_skb)).
-@total fn ch_load() -> u64 {
+@total fn ch_load() -> PcStatus {
     hd_map(bufaddr(ch_skb), bufaddr(ch_idb), 32, 0);
     return np_sload(bufaddr(ch_ab), bufaddr(ch_skb), bufaddr(ch_stb));
 }
@@ -187,7 +195,7 @@ var ch_cin: [u8; 324];   // 4 + 32 * 10
 }
 
 // Stores word w (< 2^96) into bufaddr(ch_stb) bytes off..off+12.
-@total @pre(off <= 20) fn ch_put96(off: u64, w: u64) -> u64 {
+@total @pre(off <= 20) fn ch_put96(off: Off, w: u64) -> u64 {
     let t = ch_bw(24);
     w_to_be(t, 0, w);
     hd_copy(bufaddr(ch_stb) + off, t + 20, 12);
@@ -201,54 +209,54 @@ var ch_cin: [u8; 324];   // 4 + 32 * 10
 }
 
 // preserve_storage_credits(self) (T7+).
-@total fn ch_preserve() -> u64 {
-    if gas_tempo < Fork.T7 {
-        return NP_OK;
+@total fn ch_preserve() -> PcStatus {
+    if tempo_before(Fork.T7) {
+        return PcStatus.Ok;
     }
     return tlg_storage_credits_do_end_budget(bufaddr(ch_ab));
 }
 
 // ensure_transfer_authorized(from, to) (is_transfer_authorized).
-@total @span(tok, 20, from20, 20, to20, 20) fn ch_xfer_auth(tok: u64, from20: u64, to20: u64) -> u64 {
+@total @span(tok, 20, from20, 20, to20, 20) fn ch_xfer_auth(tok: u64, from20: u64, to20: u64) -> PcStatus {
     let r = tlg_tip403_registry_do_token_policy_id(tok);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let pid = tlg_tip403_registry_rd_view_out;
-    r = tlg_tip403_registry_do_is_authorized_as(pid, from20, NP_ROLE_SENDER);
-    if r != NP_OK {
+    r = tlg_tip403_registry_do_is_authorized_as(pid, from20, NpRole.Sender);
+    if r != PcStatus.Ok {
         return r;
     }
     let s = tlg_tip403_registry_rd_auth_out;
-    if gas_tempo >= Fork.T2 && s == 0 {
+    if tempo_at(Fork.T2) && s == 0 {
         return np_rev(E_POLICY_FORBIDS);
     }
-    r = tlg_tip403_registry_do_is_authorized_as(pid, to20, NP_ROLE_RECIPIENT);
-    if r != NP_OK {
+    r = tlg_tip403_registry_do_is_authorized_as(pid, to20, NpRole.Recipient);
+    if r != PcStatus.Ok {
         return r;
     }
     if s == 0 || tlg_tip403_registry_rd_auth_out == 0 {
         return np_rev(E_POLICY_FORBIDS);
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // ensure_receive_policy_authorized(sender, receiver).
-@total fn ch_recv_auth(tok: u64, sender20: u64, recv20: u64) -> u64 {
+@total fn ch_recv_auth(tok: u64, sender20: u64, recv20: u64) -> PcStatus {
     let r = tlg_tip403_registry_do_check_receive_policy(tok, sender20, recv20);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if tlg_tip403_registry_rd_view_out != 0 {
         return np_rev(E_POLICY_FORBIDS);
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // TIP20 channel_reserve_transfer(from, to, amount word, receive_policy_sender).
-fn ch_crt(tok: Tip20Addr, from20: u64, to20: u64, amount: u64, rps20: u64) -> u64 {
+fn ch_crt(tok: Tip20Addr, from20: u64, to20: u64, amount: u64, rps20: u64) -> PcStatus {
     let r = np_t20_paused(tok);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if np_flag {
@@ -261,14 +269,14 @@ fn ch_crt(tok: Tip20Addr, from20: u64, to20: u64, amount: u64, rps20: u64) -> u6
         return np_rev(E_INVALID_RECIPIENT);
     }
     r = np_kc_authorize(from20, tok, amount);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_eq(to20, np_a_guard, 20) {
         return np_rev(E_ADDRESS_RESERVED);
     }
     r = ch_recv_auth(tok, rps20, to20);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     return np_t20_move(tok, from20, to20, amount);
@@ -290,19 +298,19 @@ fn ch_crt(tok: Tip20Addr, from20: u64, to20: u64, amount: u64, rps20: u64) -> u6
 // ensure_transfer_authorized(auth20, target) when ck, channel_reserve_transfer to
 // the target (its Transfer names a virtual to), then the forwarding
 // Transfer(virtual, master).
-fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64, ck: u64) -> u64 {
+fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64, ck: u64) -> PcStatus {
     let r = np_t20_recipient(to20);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let t = np_t20_rto(to20);
     if ck != 0 {
         r = ch_xfer_auth(tok, auth20, t);
     }
-    if r == NP_OK {
+    if r == PcStatus.Ok {
         r = ch_crt(tok, bufaddr(ch_ab), t, amount, rps20);
     }
-    if r == NP_OK {
+    if r == PcStatus.Ok {
         r = np_t20_hop(tok, amount);
     }
     np_rv = 0;
@@ -319,7 +327,7 @@ fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64, ck
 
 // Event with topics (signature k, bufaddr(ch_idb), payer, payee) and n data bytes at
 // data.
-@total @span(payer20, 20, payee20, 20, data, n) @pre(k <= CH_T_OPENED && n <= 192) fn ch_emit(k: u64, payer20: u64, payee20: u64, data: u64, n: u64) -> u64 {
+@total @span(payer20, 20, payee20, 20, data, n) @pre(k <= CH_T_OPENED && n <= 192) fn ch_emit(k: u64, payer20: u64, payee20: u64, data: u64, n: u64) -> PcStatus {
     let tp = bufaddr(ch_evb);
     hd_copy(tp, bufaddr(ch_tb) + 32 * k, 32);
     hd_copy(tp + 32, bufaddr(ch_idb), 32);
@@ -331,38 +339,38 @@ fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64, ck
 }
 
 // The domain separator for the env's chain into out32.
-@total @span(out32, 32) fn ch_domain(out32: u64) -> u64 {
+@total @span(out32, 32) fn ch_domain(out32: u64) -> PcStatus {
     let c = np_chain;
     if c == 4217 {
         hd_copy(out32, bufaddr(ch_kb), 32);
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if c == 42431 {
         hd_copy(out32, bufaddr(ch_kb) + 32, 32);
-        return NP_OK;
+        return PcStatus.Ok;
     }
     // domain_separator_inner(chain_id): keccak(abi_encode(typehash, name,
     // version, chain_id, address)), unmetered.
     hd_put64be(bufaddr(ch_domb) + 120, c);
     keccak256(bufaddr(ch_domb), 160, out32);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // get_voucher_digest_inner(bufaddr(ch_idb)-like id32, cumulative word at cum32) into out32.
-@total @span(id32, 32, cum32, 32) fn ch_digest(id32: u64, cum32: u64, out32: u64) -> u64 {
+@total @span(id32, 32, cum32, 32) fn ch_digest(id32: u64, cum32: u64, out32: u64) -> PcStatus {
     let b = bufaddr(ch_dgb);
     hd_copy(b, bufaddr(ch_kb) + 64, 32);
     hd_copy(b + 32, id32, 32);
     hd_copy(b + 64, cum32, 32);
     let sh = ch_bw(25);
     let r = np_t20_keccak(b, 96, sh);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     store8(b, 0x19);
     store8(b + 1, 0x01);
     r = ch_domain(b + 2);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     hd_copy(b + 34, sh, 32);
@@ -372,7 +380,7 @@ fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64, ck
 // validate_voucher: the signature (bytes argument at head index si) over
 // (bufaddr(ch_idb), cum32) must recover the expected signer. raw is the call input as
 // sent, inp its canonical head (ch_cin or raw).
-@total @span(raw, n, cum32, 32) fn ch_voucher(inp: u64, raw: u64, n: u64, si: u64, cum32: u64) -> u64 {
+@total @span(raw, n, cum32, 32) fn ch_voucher(inp: u64, raw: u64, n: u64, si: u64, cum32: u64) -> PcStatus {
     let o = np_arg_boff(raw, n, si);
     let sl = np_dn;
     if o > n || sl > n - o {
@@ -380,7 +388,7 @@ fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64, ck
     }
     let dg = ch_bw(26);
     let r = ch_digest(bufaddr(ch_idb), cum32, dg);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let who = ch_bw(27);
@@ -388,10 +396,10 @@ fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64, ck
     // recover's errors all map to InvalidSignature, OutOfGas from its
     // base verification charge included (np_use spends nothing on failure,
     // as GasTracker::deduct_gas)
-    if r == NP_REV || r == NP_OOG {
+    if r == PcStatus.Rev || r == PcStatus.Oog {
         return np_rev(CH_E_INVALID_SIG);
     }
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let sg = ch_signer(inp);
@@ -399,12 +407,12 @@ fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64, ck
         if hd_eq(who, ch_payer(inp), 20) == 0 {
             return np_rev(CH_E_INVALID_SIG);
         }
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if hd_eq(who, sg, 20) == 0 {
         return np_rev(CH_E_INVALID_SIG);
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // The voucher signer: sg20, or dflt20 when sg20 is zero.
@@ -416,12 +424,12 @@ fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64, ck
 }
 
 // ensure_payee_or_operator(caller).
-@total @span(caller20, 20) fn ch_payee_or_op(inp: u64, caller20: u64) -> u64 {
+@total @span(caller20, 20) fn ch_payee_or_op(inp: u64, caller20: u64) -> PcStatus {
     if hd_eqs(caller20, ch_payee(inp), 20) {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if hd_iszero(ch_oper(inp), 20) == 0 && hd_eqs(caller20, ch_oper(inp), 20) {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     return np_rev(CH_E_NOT_PAYEE_OP);
 }
@@ -431,31 +439,31 @@ fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64, ck
 // stored word is above u64::MAX (as StorageCredits' balanceOf, tempolang#673;
 // gen0 checks its own cells so, tests/gen0/bad_narrow_ret.tl). The word at v
 // fits, or the call reverts with Panic(0x11).
-fn ch_credits_fit(v: u64) -> u64 {
+fn ch_credits_fit(v: u64) -> PcStatus {
     if hd_iszero(v, 24) == 1 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     np_rev(0x4e487b71);
     hd_zero(np_o() + 4, 32);
     store8(np_o() + 35, 0x11);
     np_out_len = 36;
-    return NP_REV;
+    return PcStatus.Rev;
 }
 
 // credit_channel_storage_slots(payer, slots).
-fn ch_credit_slots(payer20: u64, slots: u64) -> u64 {
+fn ch_credit_slots(payer20: u64, slots: u64) -> PcStatus {
     if slots == 0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let k = ch_bw(28);
     hd_map(k, payer20, 20, 1);
     let v = ch_bw(29);
     let r = np_sload(bufaddr(ch_ab), k, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = ch_credits_fit(v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let cur = np_be(v + 24, 8);
@@ -470,51 +478,51 @@ fn ch_credit_slots(payer20: u64, slots: u64) -> u64 {
     }
     // with_budget(self, 1, write): Direct with budget 1, measure, back to Preserve
     r = tlg_storage_credits_do_set_budget(bufaddr(ch_ab), 1);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = tlg_storage_credits_read_credits(bufaddr(ch_ab));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let before = tlg_storage_credits_rd_credits;
     r = np_sstore(bufaddr(ch_ab), k, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = tlg_storage_credits_read_credits(bufaddr(ch_ab));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let after = tlg_storage_credits_rd_credits;
     r = tlg_storage_credits_do_end_budget(bufaddr(ch_ab));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if before != wadd(after, 1) {      // after + 1 cannot wrap: the clear minted 1
         return np_uns(84);  // Fatal in the reference; unreachable: the clear minted 1, the write spends 1
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // delete_channel_state_and_credit_payer(bufaddr(ch_idb), payer).
-fn ch_delete(payer20: u64) -> u64 {
+fn ch_delete(payer20: u64) -> PcStatus {
     let z = ch_bw(30);
     hd_zero(z, 32);
-    if gas_tempo < Fork.T7 {
+    if tempo_before(Fork.T7) {
         return np_sstore(bufaddr(ch_ab), bufaddr(ch_skb), z);
     }
     let r = tlg_storage_credits_read_credits(bufaddr(ch_ab));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let before = tlg_storage_credits_rd_credits;
     r = np_sstore(bufaddr(ch_ab), bufaddr(ch_skb), z);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = tlg_storage_credits_read_credits(bufaddr(ch_ab));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if tlg_storage_credits_rd_credits < before {
@@ -530,49 +538,49 @@ fn ch_delete(payer20: u64) -> u64 {
 // withdraw) or system_transfer_from (topUp).
 
 // ensure_authorized_as([(who, role)]) on token tok.
-@total fn ch_auth_as(tok: u64, who20: u64, role: u64) -> u64 {
+@total fn ch_auth_as(tok: u64, who20: u64, role: NpRole) -> PcStatus {
     let r = tlg_tip403_registry_do_token_policy_id(tok);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = tlg_tip403_registry_do_is_authorized_as(tlg_tip403_registry_rd_view_out, who20, role);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if tlg_tip403_registry_rd_auth_out == 0 {
         return np_rev(E_POLICY_FORBIDS);
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // TIP20 transfer(self, {to, amount}): the reserve sends amount word.
-fn ch_send(tok: Tip20Addr, to20: u64, amount: u64) -> u64 {
+fn ch_send(tok: Tip20Addr, to20: u64, amount: u64) -> PcStatus {
     return np_t20_xfer(tok, bufaddr(ch_ab), to20, amount);
 }
 
 // Common prologue: preserve, channel id, existing state.
-@total fn ch_prologue(inp: u64) -> u64 {
+@total fn ch_prologue(inp: u64) -> PcStatus {
     let r = ch_preserve();
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = ch_compute_id(inp);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = ch_load();
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if ch_exists() == 0 {
         return np_rev(CH_E_NOT_FOUND);
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
-fn ch_top_up(caller20: u64, inp: u64) -> u64 {
+fn ch_top_up(caller20: u64, inp: u64) -> PcStatus {
     let r = ch_prologue(inp);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let payer = ch_payer(inp);
@@ -584,7 +592,7 @@ fn ch_top_up(caller20: u64, inp: u64) -> u64 {
     let had = ch_close_at() != 0;
     if w_is_zero(add) && had == 0 {
         np_out_len = 0;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let dep = np_tw(51);
     ch_deposit(dep);
@@ -592,7 +600,7 @@ fn ch_top_up(caller20: u64, inp: u64) -> u64 {
         // ensure_voucher_signer_active(expected_signer(descriptor))
         let sg = ch_signer_or(ch_signer(inp), payer);
         r = np_retired_root(sg);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if np_flag {
@@ -608,31 +616,31 @@ fn ch_top_up(caller20: u64, inp: u64) -> u64 {
             return np_rev(CH_E_INVALID_TOKEN);
         }
         r = np_t20_recipient(ch_payee(inp));             // Recipient::resolve(payee)
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         let payee = ch_target(ch_payee(inp));
-        if gas_tempo >= Fork.T12 {
+        if tempo_at(Fork.T12) {
             r = ch_xfer_auth(tok, caller20, payee);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 return r;
             }
             r = ch_recv_auth(tok, ch_rps(caller20), payee);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 return r;
             }
             r = ch_crt(tok, caller20, bufaddr(ch_ab), add, caller20);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 return r;
             }
         } else {
-            r = ch_auth_as(tok, payee, NP_ROLE_RECIPIENT);
-            if r != NP_OK {
+            r = ch_auth_as(tok, payee, NpRole.Recipient);
+            if r != PcStatus.Ok {
                 return r;
             }
             // system_transfer_from(self, payer, additional)
             r = np_t20_sys_move(tok, caller20, bufaddr(ch_ab), add);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 return r;
             }
         }
@@ -641,12 +649,12 @@ fn ch_top_up(caller20: u64, inp: u64) -> u64 {
         hd_zero(bufaddr(ch_stb) + 4, 4);
     }
     r = np_sstore(bufaddr(ch_ab), bufaddr(ch_skb), bufaddr(ch_stb));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if had {
         r = ch_emit(CH_T_CANCEL, payer, ch_payee(inp), bufaddr(ch_b_buf), 0);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
@@ -654,16 +662,16 @@ fn ch_top_up(caller20: u64, inp: u64) -> u64 {
     w_to_be(d, 0, add);
     w_to_be(d, 32, dep);
     r = ch_emit(CH_T_TOPUP, payer, ch_payee(inp), d, 64);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     np_out_len = 0;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
-fn ch_request_close(caller20: u64, inp: u64) -> u64 {
+fn ch_request_close(caller20: u64, inp: u64) -> PcStatus {
     let r = ch_prologue(inp);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let payer = ch_payer(inp);
@@ -672,7 +680,7 @@ fn ch_request_close(caller20: u64, inp: u64) -> u64 {
     }
     np_out_len = 0;
     if ch_close_at() != 0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let now = np_now;
     let n32 = now;
@@ -684,7 +692,7 @@ fn ch_request_close(caller20: u64, inp: u64) -> u64 {
     store8(bufaddr(ch_stb) + 6, (n32 >> 8) & 255);
     store8(bufaddr(ch_stb) + 7, n32 & 255);
     r = np_sstore(bufaddr(ch_ab), bufaddr(ch_skb), bufaddr(ch_stb));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let d = bufaddr(ch_db);
@@ -695,13 +703,13 @@ fn ch_request_close(caller20: u64, inp: u64) -> u64 {
     return r;
 }
 
-@span(raw, n) fn ch_settle(caller20: u64, inp: u64, raw: u64, n: u64) -> u64 {
+@span(raw, n) fn ch_settle(caller20: u64, inp: u64, raw: u64, n: u64) -> PcStatus {
     let r = ch_prologue(inp);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = ch_payee_or_op(inp, caller20);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let cum = np_tw(50);
@@ -717,7 +725,7 @@ fn ch_request_close(caller20: u64, inp: u64) -> u64 {
         return np_rev(CH_E_NOT_INCREASING);
     }
     r = ch_voucher(inp, raw, n, 8, np_arg(inp, 7));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let delta = np_tw(53);
@@ -728,28 +736,28 @@ fn ch_request_close(caller20: u64, inp: u64) -> u64 {
     }
     let payer = ch_payer(inp);
     let payee = ch_payee(inp);
-    if gas_tempo >= Fork.T12 {
+    if tempo_at(Fork.T12) {
         r = ch_payout(tok, payee, delta, ch_rps(payer), payer, 1);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         ch_put96(20, cum);
         r = np_sstore(bufaddr(ch_ab), bufaddr(ch_skb), bufaddr(ch_stb));
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     } else {
-        r = ch_auth_as(tok, payer, NP_ROLE_SENDER);
-        if r != NP_OK {
+        r = ch_auth_as(tok, payer, NpRole.Sender);
+        if r != PcStatus.Ok {
             return r;
         }
         ch_put96(20, cum);
         r = np_sstore(bufaddr(ch_ab), bufaddr(ch_skb), bufaddr(ch_stb));
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         r = ch_send(tok, payee, delta);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
@@ -762,13 +770,13 @@ fn ch_request_close(caller20: u64, inp: u64) -> u64 {
     return r;
 }
 
-@span(raw, n) fn ch_close(caller20: u64, inp: u64, raw: u64, n: u64) -> u64 {
+@span(raw, n) fn ch_close(caller20: u64, inp: u64, raw: u64, n: u64) -> PcStatus {
     let r = ch_prologue(inp);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = ch_payee_or_op(inp, caller20);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let cum = np_tw(50);
@@ -787,7 +795,7 @@ fn ch_request_close(caller20: u64, inp: u64) -> u64 {
     }
     if w_gt(cap, set) {
         r = ch_voucher(inp, raw, n, 9, np_arg(inp, 7));
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
@@ -798,27 +806,27 @@ fn ch_request_close(caller20: u64, inp: u64) -> u64 {
     let tok = ch_token(inp);
     let payer = ch_payer(inp);
     let payee = ch_payee(inp);
-    if gas_tempo < Fork.T12 {
+    if tempo_before(Fork.T12) {
         r = ch_delete(payer);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if np_is_tip20(tok) == 0 {
             return np_rev(CH_E_INVALID_TOKEN);
         }
         if w_is_zero(delta) == 0 {
-            r = ch_auth_as(tok, payer, NP_ROLE_SENDER);
-            if r != NP_OK {
+            r = ch_auth_as(tok, payer, NpRole.Sender);
+            if r != PcStatus.Ok {
                 return r;
             }
             r = ch_send(tok, payee, delta);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 return r;
             }
         }
         if w_is_zero(refund) == 0 {
             r = ch_send(tok, payer, refund);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 return r;
             }
         }
@@ -829,25 +837,25 @@ fn ch_request_close(caller20: u64, inp: u64) -> u64 {
     }
     if w_is_zero(delta) == 0 {
         r = ch_payout(tok, payee, delta, ch_rps(payer), payer, 1);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
     if w_is_zero(refund) == 0 {
         r = ch_payout(tok, payer, refund, bufaddr(ch_ab), bufaddr(ch_ab), 0);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
     r = ch_delete(payer);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     return ch_closed_ev(payer, payee, cap, refund);
 }
 
 // ChannelClosed(id, payer, payee; settledToPayee, refundedToPayer).
-@total @span(payer20, 20, payee20, 20) fn ch_closed_ev(payer20: u64, payee20: u64, settled: u64, refund: u64) -> u64 {
+@total @span(payer20, 20, payee20, 20) fn ch_closed_ev(payer20: u64, payee20: u64, settled: u64, refund: u64) -> PcStatus {
     w_to_be(bufaddr(ch_db), 0, settled);
     w_to_be(bufaddr(ch_db), 32, refund);
     let r = ch_emit(CH_T_CLOSED, payer20, payee20, bufaddr(ch_db), 64);
@@ -855,9 +863,9 @@ fn ch_request_close(caller20: u64, inp: u64) -> u64 {
     return r;
 }
 
-fn ch_withdraw(caller20: u64, inp: u64) -> u64 {
+fn ch_withdraw(caller20: u64, inp: u64) -> PcStatus {
     let r = ch_prologue(inp);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let payer = ch_payer(inp);
@@ -874,9 +882,9 @@ fn ch_withdraw(caller20: u64, inp: u64) -> u64 {
     ch_settled(set);
     let refund = np_tw(55);
     w_sub(refund, dep, set);
-    if gas_tempo < Fork.T12 {
+    if tempo_before(Fork.T12) {
         r = ch_delete(payer);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if w_is_zero(refund) == 0 {
@@ -885,7 +893,7 @@ fn ch_withdraw(caller20: u64, inp: u64) -> u64 {
                 return np_rev(CH_E_INVALID_TOKEN);
             }
             r = ch_send(t, payer, refund);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 return r;
             }
         }
@@ -897,12 +905,12 @@ fn ch_withdraw(caller20: u64, inp: u64) -> u64 {
             return np_rev(CH_E_INVALID_TOKEN);
         }
         r = ch_payout(tok, payer, refund, bufaddr(ch_ab), bufaddr(ch_ab), 0);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
     r = ch_delete(payer);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     return ch_closed_ev(payer, ch_payee(inp), set, refund);
@@ -933,19 +941,19 @@ const CH_CODEBUG = 0;     // 1: CO/COR lines per open (tests/node/chan)
 var ch_ow: [u8; 416];    // 7 id words (224) + event data (192)
 
 // write_channel_state_spending_credit(payer, bufaddr(ch_idb) slot bufaddr(ch_skb), bufaddr(ch_stb)).
-fn ch_write_spending(payer20: u64) -> u64 {
-    if gas_tempo < Fork.T7 {
+fn ch_write_spending(payer20: u64) -> PcStatus {
+    if tempo_before(Fork.T7) {
         return np_sstore(bufaddr(ch_ab), bufaddr(ch_skb), bufaddr(ch_stb));
     }
     let k = ch_bw(18);
     hd_map(k, payer20, 20, 1);
     let v = ch_bw(19);
     let r = np_sload(bufaddr(ch_ab), k, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = ch_credits_fit(v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let cur = np_be(v + 24, 8);
@@ -954,33 +962,33 @@ fn ch_write_spending(payer20: u64) -> u64 {
     }
     hd_zero(v, 32);
     r = np_sstore(bufaddr(ch_ab), k, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     // with_budget(self, cur, write): Direct with budget cur, measure, Preserve
     r = tlg_storage_credits_do_set_budget(bufaddr(ch_ab), cur);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = tlg_storage_credits_read_credits(bufaddr(ch_ab));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let before = tlg_storage_credits_rd_credits;
     let wr = np_sstore(bufaddr(ch_ab), bufaddr(ch_skb), bufaddr(ch_stb));
-    if wr == NP_OOG {
+    if wr == PcStatus.Oog {
         return wr;
     }
     r = tlg_storage_credits_read_credits(bufaddr(ch_ab));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let after = tlg_storage_credits_rd_credits;
     r = tlg_storage_credits_do_end_budget(bufaddr(ch_ab));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
-    if wr != NP_OK {
+    if wr != PcStatus.Ok {
         return wr;
     }
     let spent = 0;
@@ -994,9 +1002,9 @@ fn ch_write_spending(payer20: u64) -> u64 {
 }
 
 // open(payee, operator, token, uint96 deposit, bytes32 salt, authorizedSigner).
-@grant(rawstate) fn ch_open(caller20: u64, inp: u64) -> u64 {
+@grant(rawstate) fn ch_open(caller20: u64, inp: u64) -> PcStatus {
     let r = ch_preserve();
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let payee = np_arg_addr(inp, 0);
@@ -1017,7 +1025,7 @@ fn ch_write_spending(payer20: u64) -> u64 {
     // ensure_voucher_signer_active(authorizedSigner, else msg_sender)
     let sg = ch_signer_or(signer, caller20);
     r = np_retired_root(sg);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if np_flag {
@@ -1025,7 +1033,7 @@ fn ch_write_spending(payer20: u64) -> u64 {
     }
     // enclosing_channel_open_context_hash: t_read of slot 3
     r = np_use(gp(GP_WARM));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let ctx = hd_chctx_get();
@@ -1043,11 +1051,11 @@ fn ch_write_spending(payer20: u64) -> u64 {
     hd_copy(w + 192, ctx, 32);
     hd_copy(bufaddr(ch_cib), w, 224);
     r = ch_hash_id();
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = ch_load();
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if CH_CODEBUG == 1 {
@@ -1069,38 +1077,38 @@ fn ch_write_spending(payer20: u64) -> u64 {
     hd_map(tk, bufaddr(ch_idb), 32, 2);
     let tv = ch_bw(17);
     r = np_tload(bufaddr(ch_ab), tk, tv);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_iszero(tv, 32) == 0 {
         return np_rev(CH_E_EXISTS);
     }
     r = np_t20_recipient(payee);                       // Recipient::resolve(payee)
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let pt = ch_target(payee);
-    if gas_tempo >= Fork.T12 {
+    if tempo_at(Fork.T12) {
         r = ch_xfer_auth(tok, caller20, pt);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         r = ch_recv_auth(tok, caller20, pt);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         r = ch_crt(tok, caller20, bufaddr(ch_ab), dep, caller20);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     } else {
         // ensure_authorized_as([(payee, Recipient)])
         r = tlg_tip403_registry_do_token_policy_id(tok);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
-        r = tlg_tip403_registry_do_is_authorized_as(tlg_tip403_registry_rd_view_out, pt, NP_ROLE_RECIPIENT);
-        if r != NP_OK {
+        r = tlg_tip403_registry_do_is_authorized_as(tlg_tip403_registry_rd_view_out, pt, NpRole.Recipient);
+        if r != PcStatus.Ok {
             return r;
         }
         if tlg_tip403_registry_rd_auth_out == 0 {
@@ -1109,23 +1117,23 @@ fn ch_write_spending(payer20: u64) -> u64 {
         // system_transfer_from(self, payer, deposit); the reserve is on the
         // T5+ implicit approval list
         r = np_t20_sys_move(tok, caller20, bufaddr(ch_ab), dep);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
     hd_zero(bufaddr(ch_stb), 32);
     ch_put96(8, dep);
-    if gas_tempo >= Fork.T12 {
+    if tempo_at(Fork.T12) {
         store8(bufaddr(ch_stb) + 3, 1);
     }
     r = ch_write_spending(caller20);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     hd_zero(tv, 31);
     store8(tv + 31, 1);
     r = np_tstore(bufaddr(ch_ab), tk, tv);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     // ChannelOpened(id, payer, payee; operator, token, signer, salt, hash, deposit)
@@ -1137,7 +1145,7 @@ fn ch_write_spending(payer20: u64) -> u64 {
     hd_copy(d + 128, ctx, 32);
     hd_copy(d + 160, np_arg(inp, 3), 32);
     r = ch_emit(CH_T_OPENED, caller20, payee, d, 192);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     return np_ret32(bufaddr(ch_idb));
@@ -1149,9 +1157,9 @@ fn ch_write_spending(payer20: u64) -> u64 {
 // (pc_lg_tip20_channel_reserve_node.tl, examples/precompiles/
 // tip20_channel_reserve_node.tl) does not run: it has charged the input,
 // checked the selector's ABI and found sel none of its own.
-@span(caller20, 20, inp, n) fn np_chan_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+@span(caller20, 20, inp, n) fn np_chan_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> PcStatus {
     ch_init();
-    let r = NP_OK;
+    let r = PcStatus.Ok;
     let raw = inp;
     let ci = ch_canon(raw, n, sel);
     if sel == 0xdc48471e || sel == 0x675402e5 || sel == 0x97fb5104 || sel == 0x73b57f74 || sel == 0x41e2c664 {
@@ -1172,7 +1180,7 @@ fn ch_write_spending(payer20: u64) -> u64 {
             return np_rev_empty();
         }
         let ms = np_mut();
-        if ms != NP_OK {
+        if ms != PcStatus.Ok {
             return ms;
         }
         if sel == 0xdc48471e { return ch_top_up(caller20, ci); }
@@ -1187,11 +1195,11 @@ fn ch_write_spending(payer20: u64) -> u64 {
             return np_rev_empty();
         }
         r = np_mut();                           // mutate: static calls rejected
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         r = ch_open(caller20, ci);
-        if CH_CODEBUG == 1 && r == NP_REV {
+        if CH_CODEBUG == 1 && r == PcStatus.Rev {
             // "COR <block> <revert selector>" (tests/node/chan)
             put(67); put(79); put(82); put(32); put_num(load64(hd_envp() + BE_NUMBER)); put(32);
             hd_phex(np_o(), 4); put(10);
@@ -1204,11 +1212,11 @@ fn ch_write_spending(payer20: u64) -> u64 {
             return np_rev_empty();
         }
         r = ch_compute_id(ci);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         r = ch_load();
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         let npo1 = np_o();
@@ -1219,7 +1227,7 @@ fn ch_write_spending(payer20: u64) -> u64 {
         }
         ch_state_out(npo1 + 224);
         np_out_len = 320;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if sel == 0x185eeeac {
         // computeChannelId(payer, payee, operator, token, salt, signer, nonceHash)
@@ -1227,7 +1235,7 @@ fn ch_write_spending(payer20: u64) -> u64 {
             return np_rev_empty();
         }
         r = ch_compute_id(ci);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         return np_ret32(bufaddr(ch_idb));
@@ -1235,7 +1243,7 @@ fn ch_write_spending(payer20: u64) -> u64 {
     if sel == 0xf698da25 {
         // domainSeparator()
         r = ch_domain(ch_bw(31));
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         return np_ret32(ch_bw(31));
@@ -1246,7 +1254,7 @@ fn ch_write_spending(payer20: u64) -> u64 {
             return np_rev_empty();
         }
         r = ch_digest(np_arg(ci, 0), np_arg(ci, 1), ch_bw(31));
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         return np_ret32(ch_bw(31));
@@ -1284,7 +1292,7 @@ fn ch_write_spending(payer20: u64) -> u64 {
         while i < cnt fuel 174763 {             // NP_OUTCAP / 96 + 1
             hd_copy(bufaddr(ch_idb), mem_sl(raw, n, 4 + off + 32 + 32 * i, 32), 32);
             r = ch_load();
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 return r;
             }
             ch_state_out(mem_sl(np_o(), NP_OUTCAP, 64 + 96 * i, 96));
@@ -1295,7 +1303,7 @@ fn ch_write_spending(payer20: u64) -> u64 {
         store8(npo2 + 31, 32);
         hd_put64be(npo2 + 56, cnt);
         np_out_len = 64 + 96 * cnt;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     return np_unknown_sel(sel);
 }

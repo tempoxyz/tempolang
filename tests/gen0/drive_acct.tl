@@ -4,28 +4,28 @@
 
 const acct = 1;
 
-fn np_use(c: u64) -> u64 {
-    return NP_OK;
+fn np_use(c: u64) -> PcStatus {
+    return PcStatus.Ok;
 }
 
 fn np_input_cost(n: u64) -> u64 {
     return 0;
 }
 
-fn np_nosel() -> u64 {
-    return 99;
+fn np_nosel() -> PcStatus {
+    return PcStatus(99);
 }
 
-fn np_rev_empty() -> u64 {
-    return 98;
+fn np_rev_empty() -> PcStatus {
+    return PcStatus(98);
 }
 
-fn np_unknown_sel(sel: u64) -> u64 {
-    return 97;
+fn np_unknown_sel(sel: u64) -> PcStatus {
+    return PcStatus(97);
 }
 
-fn np_uns(why: u64) -> u64 {
-    return 96;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus(96);
 }
 
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 {
@@ -61,7 +61,7 @@ fn main() -> u64 {
     // Same slot, different accounts: the read must not see t_acct's 99.
     t_set(bufaddr(t_acct), 7, 11, 99);
     t_set(who, 7, 11, 42);
-    t_want(1, tla_do_copy(who), NP_OK);
+    t_want(1, tla_do_copy(who), PcStatus.Ok);
     t_want(2, t_sl, 1);
     t_want(3, t_la, 0x51);
     t_want(4, t_low(2), 42);

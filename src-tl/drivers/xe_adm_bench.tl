@@ -169,10 +169,12 @@ fn main() -> u64 {
         pool = 100000;
     }
     // the account index and the pool in xe_mem.tl's region, prefaulted
-    if xai_plan(262144) != 0 || xm_plan(XM_R_RECS, XAD_MEMB, 2097152) != 0 || xm_open(XO_POP) != 0 || xai_init(131072, 7) != 0 {
+    if xai_plan(262144) != 0 || xm_plan(XM_R_RECS, XAD_PMIN * XAD_SLOTB, 2097152) != 0 || xm_open(XO_POP) != 0 || xai_init(131072, 7) != 0 {
         return 2;
     }
-    xe_adm_init(xm_at(XM_R_RECS, XAD_MEMB));
+    if xe_adm_init(xm_at(XM_R_RECS, XAD_PMIN * XAD_SLOTB), XAD_PMIN * XAD_SLOTB, XAD_PMIN) != 0 {
+        return 2;
+    }
     xe_adm_touch();
     let now = 1000;
     xe_adm_head(now, 0, 0);

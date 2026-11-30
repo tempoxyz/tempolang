@@ -212,6 +212,8 @@ const XB_MEMO_TOK = 128;
     return 0;
 }
 
+// The invalid statuses' counters are summed as plain numbers from this one.
+const XB_INV0 = XeStat.InvPrice;
 @total @span(m, XE_BYTES) @pre(st < XE_NSTAT) fn xb_stat(m: u64, st: u64) -> u64 {
     return load64(m + XE_MISC + XM_STAT + 8 * st);
 }
@@ -374,7 +376,7 @@ fn xb_bench() -> u64 {
     }
     let m = xo_map(XE_BYTES, mopt);
     xb_hg = 0;
-    if xo_got == XO_GOT_HUGETLB {
+    if xo_got == XoGot.HugeTlb {
         xb_hg = 1;
     }
     xb_misc(m, na, parts);
@@ -433,13 +435,13 @@ fn xb_bench() -> u64 {
     xb_word(0); put_num(na); xb_word(1); put_num(n); xb_word(2); put_num(pf); xb_word(3); put_num(parts);
     xb_word(4); put_num(toks); xb_word(5); put_num(xb_hg); xb_word(21); put_num(mpct); xb_word(22); put_num(algo); xb_word(23); put_num(win); xb_word(6); xb_put2(wmul(ns, 100) / n);
     let inv = 0;
-    let st = XE_INV_PRICE;
-    while st <= XE_INV_RING fuel 8 {
+    let st = XB_INV0;
+    while st <= XeStat.InvRing fuel 8 {
         inv = wadd(inv, xb_stat(m, st));
         st = st + 1;
     }
-    xb_word(7); put_num(xb_stat(m, XE_OK)); xb_word(8); put_num(xb_stat(m, XE_REVERT));
-    xb_word(9); put_num(xb_stat(m, XE_SLOW)); xb_word(10); put_num(inv);
+    xb_word(7); put_num(xb_stat(m, XeStat.Ok)); xb_word(8); put_num(xb_stat(m, XeStat.Revert));
+    xb_word(9); put_num(xb_stat(m, XeStat.Slow)); xb_word(10); put_num(inv);
     put(10);
     flush();
     return 0;
@@ -472,7 +474,7 @@ var xb_kdsa: [u8; 12288];
 
 // keccak256 of messages of len bytes, per tx per transaction, n transactions:
 // ns per transaction * 100.
-@pre(per <= 6 && len <= 64) fn xb_kset(n: u64, per: u64, len: u64, way: u64) -> u64 {
+@pre(per <= 6 && len <= 64) fn xb_kset(n: u64, per: u64, len: Len, way: u64) -> u64 {
     let src = bufaddr(xb_ksrc);
     let lns = bufaddr(xb_klen);
     let dsa = bufaddr(xb_kdsa);
@@ -580,11 +582,11 @@ fn xb_keccak() -> u64 {
 var xb_res: [u8; 64];            // the check's result cell (one transaction a batch)
 var xb_ref0: [u8; 64];           // its ref: 0, the record at the front of xb_recs
 
-@total fn xb_st(r: u64) -> u64 {
-    return load64(bufaddr(xb_res)) & 255;
+@total fn xb_st(r: u64) -> XeStat {
+    return XeStat(load64(bufaddr(xb_res)) & 255);
 }
 
-@total fn xb_gas(r: u64) -> u64 {
+@total fn xb_gas(r: u64) -> Gas {
     return load64(bufaddr(xb_res)) >> 8;
 }
 
@@ -705,7 +707,7 @@ fn xb_check() -> u64 {
     xb_setbal(m, 0, 1, 500);
     xb_hrec(r, 0, 1, 0, 1000, now + 10, 1);
     let n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_OK, 101);
+    xb_ck(xb_st(r) == XeStat.Ok, 101);
     xb_ck(xb_gas(r) == 44230, 102);
     xb_ck(xb_fee(m, r) == 885, 103);
     xb_ck(xb_bal(m, 0, 0) == 1000000000 - 885 - 1000, 104);
@@ -713,9 +715,9 @@ fn xb_check() -> u64 {
     xb_ck(xb_bal(m, 0, fm) == 885 && xb_coll(m, 0) == 885, 106);
     xb_ck(xb_ptr(m) == 1 && xb_seen(m, r + XR_REPLAY) == now + 10, 107);
     xb_ck(n == 128, 108);
-    xb_ck(xb_wsw(w, 0, 0) == XW_NONCE && xb_wsw(w, 0, 1) == now + 10 && xb_wsw(w, 32, 0) == load64(r + XR_REPLAY), 109);
-    xb_ck(xb_wsw(w, 64, 0) == (XW_BAL | (1 << 32)) && xb_wsw(w, 64, 1) == 1500, 110);
-    xb_ck(xb_wsw(w, 96, 0) == XW_BAL && xb_wsw(w, 96, 1) == 1000000000 - 1885, 111);
+    xb_ck(xb_wsw(w, 0, 0) == XwKind.Nonce && xb_wsw(w, 0, 1) == now + 10 && xb_wsw(w, 32, 0) == load64(r + XR_REPLAY), 109);
+    xb_ck(xb_wsw(w, 64, 0) == (XwKind.Bal | (1 << 32)) && xb_wsw(w, 64, 1) == 1500, 110);
+    xb_ck(xb_wsw(w, 96, 0) == XwKind.Bal && xb_wsw(w, 96, 1) == 1000000000 - 1885, 111);
     let h1a = load64(r + XR_REPLAY);
     let h1b = load64(r + XR_REPLAY + 8);
     // 2: AlphaUSD 2 -> 3, fee in pathUSD: call gas 20,446, used 55,030, fee 1,101
@@ -723,36 +725,36 @@ fn xb_check() -> u64 {
     xb_setbal(m, 1, 3, 50);
     xb_hrec(r, 2, 3, 1, 7, now + 10, 2);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_OK && xb_gas(r) == 55030 && xb_fee(m, r) == 1101, 201);
+    xb_ck(xb_st(r) == XeStat.Ok && xb_gas(r) == 55030 && xb_fee(m, r) == 1101, 201);
     xb_ck(xb_bal(m, 1, 2) == 93 && xb_bal(m, 1, 3) == 57 && xb_bal(m, 0, 2) == 1000000000 - 1101, 202);
     xb_ck(xb_bal(m, 0, fm) == 1986 && xb_coll(m, 0) == 1986 && xb_ptr(m) == 2, 203);
-    xb_ck(n == 160 && xb_wsw(w, 64, 0) == (XW_BAL | (1 << 8) | (2 << 32)) && xb_wsw(w, 96, 0) == (XW_BAL | (1 << 8) | (3 << 32)) && xb_wsw(w, 128, 0) == (XW_BAL | (2 << 32)), 204);
+    xb_ck(n == 160 && xb_wsw(w, 64, 0) == (XwKind.Bal | (1 << 8) | (2 << 32)) && xb_wsw(w, 96, 0) == (XwKind.Bal | (1 << 8) | (3 << 32)) && xb_wsw(w, 128, 0) == (XwKind.Bal | (2 << 32)), 204);
     // 3: a failing debit (InsufficientBalance): the call reverts after
     // 2,790 gas, used 37,374, fee 748; the nonce is marked, the fee taken
     xb_setbal(m, 0, 4, 5000000);
     xb_hrec(r, 4, 1, 0, 10000000, now + 10, 3);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_REVERT && xb_gas(r) == 37374 && xb_fee(m, r) == 748, 301);
+    xb_ck(xb_st(r) == XeStat.Revert && xb_gas(r) == 37374 && xb_fee(m, r) == 748, 301);
     xb_ck(xb_bal(m, 0, 4) == 5000000 - 748 && xb_bal(m, 0, 1) == 1500 && xb_bal(m, 0, fm) == 2734 && xb_ptr(m) == 3, 302);
-    xb_ck(n == 96 && xb_wsw(w, 64, 0) == (XW_BAL | (4 << 32)), 303);
+    xb_ck(n == 96 && xb_wsw(w, 64, 0) == (XwKind.Bal | (4 << 32)), 303);
     // 4: a replay of 1's hash while it lives: invalid, nothing written
     xb_hrec(r, 6, 7, 0, 5, now + 10, 1);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_INV_REPLAY && n == 0 && xb_ptr(m) == 3 && xb_bal(m, 0, 6) == 1000000000, 401);
+    xb_ck(xb_st(r) == XeStat.InvReplay && n == 0 && xb_ptr(m) == 3 && xb_bal(m, 0, 6) == 1000000000, 401);
     // 5: the payer's balance below max fee (2,000): invalid
     xb_setbal(m, 0, 6, 1999);
     xb_hrec(r, 6, 7, 0, 5, now + 10, 5);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_INV_FEE && n == 0 && xb_ptr(m) == 3 && xb_bal(m, 0, 6) == 1999 && xb_seen(m, r + XR_REPLAY) == 0, 501);
+    xb_ck(xb_st(r) == XeStat.InvFee && n == 0 && xb_ptr(m) == 3 && xb_bal(m, 0, 6) == 1999 && xb_seen(m, r + XR_REPLAY) == 0, 501);
     // 6: a recipient with a receive policy: the generic path, nothing written
     xb_hrec(r, 7, 5, 0, 5, now + 10, 6);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_SLOW && n == 0 && xb_ptr(m) == 3 && xb_bal(m, 0, 7) == 1000000000 && xb_seen(m, r + XR_REPLAY) == 0, 601);
+    xb_ck(xb_st(r) == XeStat.Slow && n == 0 && xb_ptr(m) == 3 && xb_bal(m, 0, 7) == 1000000000 && xb_seen(m, r + XR_REPLAY) == 0, 601);
     // 7: the sender's balance to exactly 0 (a TIP-1060 credit): generic
     xb_setbal(m, 0, 7, 2000 + 5);
     xb_hrec(r, 7, 8, 0, 5, now + 10, 7);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_SLOW && n == 0 && xb_bal(m, 0, 7) == 2005 && xb_bal(m, 0, 8) == 1000000000, 701);
+    xb_ck(xb_st(r) == XeStat.Slow && n == 0 && xb_bal(m, 0, 7) == 2005 && xb_bal(m, 0, 8) == 1000000000, 701);
     // 8: a full ring at its last slot holding an expired hash: evicted,
     // the pointer wraps to 0
     store64(m + XE_MISC + XM_PTR, XE_RN - 1);
@@ -765,14 +767,14 @@ fn xb_check() -> u64 {
     xb_ck(xb_seen(m, oh) == now, 800);
     xb_hrec(r, 8, 9, 0, 1, now + 10, 8);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_OK && xb_ptr(m) == 0 && xb_gas(r) == 44230 && xb_fee(m, r) == 885, 801);
+    xb_ck(xb_st(r) == XeStat.Ok && xb_ptr(m) == 0 && xb_gas(r) == 44230 && xb_fee(m, r) == 885, 801);
     xb_ck(xb_seen(m, oh) == 0 && xb_seen(m, r + XR_REPLAY) == now + 10, 802);
     xb_ck(load64(m + XE_RING + 32 * (XE_RN - 1)) == load64(r + XR_REPLAY), 803);
-    xb_ck(n == 160 && xb_wsw(w, 0, 0) == (XW_NONCE | (1 << 8) | ((XE_RN - 1) << 32)) && xb_wsw(w, 64, 0) == load64(oh) && xb_wsw(w, 64, 3) == load64(oh + 24), 804);
+    xb_ck(n == 160 && xb_wsw(w, 0, 0) == (XwKind.Nonce | (1 << 8) | ((XE_RN - 1) << 32)) && xb_wsw(w, 64, 0) == load64(oh) && xb_wsw(w, 64, 3) == load64(oh + 24), 804);
     // 9: the pointer at slot 0, which holds 1's live hash: the ring is full
     xb_hrec(r, 10, 11, 0, 1, now + 10, 9);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_INV_RING && n == 0 && xb_ptr(m) == 0 && xb_bal(m, 0, 10) == 1000000000, 901);
+    xb_ck(xb_st(r) == XeStat.InvRing && n == 0 && xb_ptr(m) == 0 && xb_bal(m, 0, 10) == 1000000000, 901);
     // 10: past 1's expiry the same transaction evicts it
     now = now + 20;
     store64(m + XE_MISC + XM_NOW, now);
@@ -782,14 +784,14 @@ fn xb_check() -> u64 {
     store64(oh + 8, h1b);
     store64(oh + 16, 0);
     store64(oh + 24, 0);
-    xb_ck(xb_st(r) == XE_OK && xb_ptr(m) == 1 && xb_seen(m, oh) == 0 && xb_seen(m, r + XR_REPLAY) == now + 10, 1001);
+    xb_ck(xb_st(r) == XeStat.Ok && xb_ptr(m) == 1 && xb_seen(m, oh) == 0 && xb_seen(m, r + XR_REPLAY) == now + 10, 1001);
     // 11: valid_before past the 300 s window, or not after now: invalid
     xb_hrec(r, 10, 11, 0, 1, now + 301, 11);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_INV_TIME && n == 0, 1101);
+    xb_ck(xb_st(r) == XeStat.InvTime && n == 0, 1101);
     xb_hrec(r, 10, 11, 0, 1, now, 12);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_INV_TIME && n == 0 && xb_ptr(m) == 1, 1102);
+    xb_ck(xb_st(r) == XeStat.InvTime && n == 0 && xb_ptr(m) == 1, 1102);
     // 12: colliding seen cells (one home, different hashes): deleting the
     // first keeps the others findable (backward shift)
     let hx = bufaddr(xb_tmp);
@@ -816,7 +818,7 @@ fn xb_check() -> u64 {
     xb_ck(xb_seen(m, hx) == 0, 1203);   // the tag matches, the hash does not
     // 13: the block close: the fee manager's pathUSD balance, collected fees, pointer
     let cw = xe_close(m, w, 0);
-    xb_ck(cw == 96 && xb_wsw(w, 0, 0) == (XW_BAL | (fm << 32)) && xb_wsw(w, 32, 0) == XW_COLL && xb_wsw(w, 64, 0) == XW_PTR && xb_wsw(w, 64, 1) == 1, 1301);
+    xb_ck(cw == 96 && xb_wsw(w, 0, 0) == (XwKind.Bal | (fm << 32)) && xb_wsw(w, 32, 0) == XwKind.Coll && xb_wsw(w, 64, 0) == XwKind.Ptr && xb_wsw(w, 64, 1) == 1, 1301);
     xb_ck(xb_wsw(w, 32, 1) == xb_bal(m, 0, fm) && xb_bal(m, 0, fm) == 2734 + 885 + 885 && xb_coll(m, 0) == 1986 + 748 + 885 + 885, 1302);
     // 14: a hash in two ring slots (docs/engine/xe_parallel.md item 7): h
     // marked at slot a, expired, marked again at slot b; its one cell names
@@ -827,7 +829,7 @@ fn xb_check() -> u64 {
     store64(m + XE_MISC + XM_PTR, sa);
     xb_hrec(r, 12, 13, 0, 1, now + 10, 14);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_OK && xb_ptr(m) == sa + 1 && xb_seen(m, r + XR_REPLAY) == now + 10 && xb_seen_pos(m, r + XR_REPLAY) == sa + 1, 1401);
+    xb_ck(xb_st(r) == XeStat.Ok && xb_ptr(m) == sa + 1 && xb_seen(m, r + XR_REPLAY) == now + 10 && xb_seen_pos(m, r + XR_REPLAY) == sa + 1, 1401);
     store64(oh, load64(r + XR_REPLAY));
     store64(oh + 8, load64(r + XR_REPLAY + 8));
     store64(oh + 16, 0);
@@ -837,24 +839,24 @@ fn xb_check() -> u64 {
     store64(m + XE_MISC + XM_PTR, sb);
     xb_hrec(r, 12, 13, 0, 1, now + 10, 14);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_OK && n == 128 && xb_ptr(m) == sb + 1 && xb_seen(m, oh) == now + 10 && xb_seen_pos(m, oh) == sb + 1, 1402);
+    xb_ck(xb_st(r) == XeStat.Ok && n == 128 && xb_ptr(m) == sb + 1 && xb_seen(m, oh) == now + 10 && xb_seen_pos(m, oh) == sb + 1, 1402);
     xb_ck(xe_eq32(m + XE_RING + 32 * sa, oh) == 1 && xe_eq32(m + XE_RING + 32 * sb, oh) == 1, 1403);
     store64(m + XE_MISC + XM_PTR, sa);
     xb_hrec(r, 12, 13, 0, 1, now + 10, 15);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_INV_RING && n == 0 && xb_ptr(m) == sa && xb_seen(m, oh) == now + 10 && xb_seen(m, r + XR_REPLAY) == 0, 1404);
+    xb_ck(xb_st(r) == XeStat.InvRing && n == 0 && xb_ptr(m) == sa && xb_seen(m, oh) == now + 10 && xb_seen(m, r + XR_REPLAY) == 0, 1404);
     now = now + 20;
     store64(m + XE_MISC + XM_NOW, now);
     xb_hrec(r, 12, 13, 0, 1, now + 10, 15);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_OK && xb_ptr(m) == sa + 1 && xb_seen(m, oh) == 0 && xb_seen(m, r + XR_REPLAY) == now + 10 && xb_seen_pos(m, r + XR_REPLAY) == sa + 1, 1405);
-    xb_ck(n == 160 && xb_wsw(w, 0, 0) == (XW_NONCE | (1 << 8) | (sa << 32)) && xb_wsw(w, 64, 0) == load64(oh) && xb_wsw(w, 64, 1) == load64(oh + 8), 1406);
+    xb_ck(xb_st(r) == XeStat.Ok && xb_ptr(m) == sa + 1 && xb_seen(m, oh) == 0 && xb_seen(m, r + XR_REPLAY) == now + 10 && xb_seen_pos(m, r + XR_REPLAY) == sa + 1, 1405);
+    xb_ck(n == 160 && xb_wsw(w, 0, 0) == (XwKind.Nonce | (1 << 8) | (sa << 32)) && xb_wsw(w, 64, 0) == load64(oh) && xb_wsw(w, 64, 1) == load64(oh + 8), 1406);
     let h15 = load64(r + XR_REPLAY);
     store64(m + XE_MISC + XM_PTR, sb);
     xb_hrec(r, 12, 13, 0, 1, now + 10, 16);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_OK && xb_ptr(m) == sb + 1 && xb_seen(m, oh) == 0 && xb_seen(m, r + XR_REPLAY) == now + 10 && xb_seen_pos(m, r + XR_REPLAY) == sb + 1, 1407);
-    xb_ck(n == 160 && xb_wsw(w, 0, 0) == (XW_NONCE | (1 << 8) | (sb << 32)) && xb_wsw(w, 64, 0) == load64(oh), 1408);
+    xb_ck(xb_st(r) == XeStat.Ok && xb_ptr(m) == sb + 1 && xb_seen(m, oh) == 0 && xb_seen(m, r + XR_REPLAY) == now + 10 && xb_seen_pos(m, r + XR_REPLAY) == sb + 1, 1407);
+    xb_ck(n == 160 && xb_wsw(w, 0, 0) == (XwKind.Nonce | (1 << 8) | (sb << 32)) && xb_wsw(w, 64, 0) == load64(oh), 1408);
     xb_hrec(r, 12, 13, 0, 1, now + 10, 15);
     xb_ck(load64(r + XR_REPLAY) == h15 && xb_seen(m, r + XR_REPLAY) == now + 10 && xb_seen_pos(m, r + XR_REPLAY) == sa + 1, 1409);
     // 15: the layout: 2 MiB regions, the seen cell's pos + 1 fits 22 bits
@@ -873,9 +875,9 @@ fn xb_check() -> u64 {
     xb_setbal(m, 0, 12, 500);
     xb_mrec(r, 11, 12, 0, 1000, now + 10, 31);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_OK && xb_gas(r) == 46903 && xb_fee(m, r) == 939, 1601);
+    xb_ck(xb_st(r) == XeStat.Ok && xb_gas(r) == 46903 && xb_fee(m, r) == 939, 1601);
     xb_ck(xb_bal(m, 0, 11) == 1000000000 - 939 - 1000 && xb_bal(m, 0, 12) == 1500 && xb_ptr(m) == 3001 && xb_seen(m, r + XR_REPLAY) == now + 10, 1602);
-    xb_ck(n == 128 && xb_wsw(w, 0, 0) == (XW_NONCE | (3000 << 32)) && xb_wsw(w, 64, 0) == (XW_BAL | (12 << 32)) && xb_wsw(w, 64, 1) == 1500 && xb_wsw(w, 96, 0) == (XW_BAL | (11 << 32)) && xb_wsw(w, 96, 1) == 1000000000 - 1939, 1603);
+    xb_ck(n == 128 && xb_wsw(w, 0, 0) == (XwKind.Nonce | (3000 << 32)) && xb_wsw(w, 64, 0) == (XwKind.Bal | (12 << 32)) && xb_wsw(w, 64, 1) == 1500 && xb_wsw(w, 96, 0) == (XwKind.Bal | (11 << 32)) && xb_wsw(w, 96, 1) == 1000000000 - 1939, 1603);
     // 17: transferWithMemo of AlphaUSD 13 -> 14, fee in pathUSD: call gas
     // 20,446 + 2,161 = 22,607, used 57,703, fee 1,155
     xb_setbal(m, 0, 13, 1000000000);
@@ -883,18 +885,18 @@ fn xb_check() -> u64 {
     xb_setbal(m, 1, 14, 50);
     xb_mrec(r, 13, 14, 1, 7, now + 10, 32);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_OK && xb_gas(r) == 57703 && xb_fee(m, r) == 1155, 1701);
+    xb_ck(xb_st(r) == XeStat.Ok && xb_gas(r) == 57703 && xb_fee(m, r) == 1155, 1701);
     xb_ck(xb_bal(m, 1, 13) == 93 && xb_bal(m, 1, 14) == 57 && xb_bal(m, 0, 13) == 1000000000 - 1155 && xb_ptr(m) == 3002, 1702);
-    xb_ck(n == 160 && xb_wsw(w, 64, 0) == (XW_BAL | (1 << 8) | (13 << 32)) && xb_wsw(w, 96, 0) == (XW_BAL | (1 << 8) | (14 << 32)) && xb_wsw(w, 128, 0) == (XW_BAL | (13 << 32)), 1703);
+    xb_ck(n == 160 && xb_wsw(w, 64, 0) == (XwKind.Bal | (1 << 8) | (13 << 32)) && xb_wsw(w, 96, 0) == (XwKind.Bal | (1 << 8) | (14 << 32)) && xb_wsw(w, 128, 0) == (XwKind.Bal | (13 << 32)), 1703);
     // 18: transferWithMemo's failing debit in the fee token: the call
     // reverts after 2,790 + 30 = 2,820 (no log), used 37,916, fee 759
     xb_setbal(m, 0, 6, 5000000);
     xb_setbal(m, 0, 1, 1500);
     xb_mrec(r, 6, 1, 0, 10000000, now + 10, 33);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_REVERT && xb_gas(r) == 37916 && xb_fee(m, r) == 759, 1801);
+    xb_ck(xb_st(r) == XeStat.Revert && xb_gas(r) == 37916 && xb_fee(m, r) == 759, 1801);
     xb_ck(xb_bal(m, 0, 6) == 5000000 - 759 && xb_bal(m, 0, 1) == 1500 && xb_ptr(m) == 3003, 1802);
-    xb_ck(n == 96 && xb_wsw(w, 0, 0) == (XW_NONCE | (3002 << 32)) && xb_wsw(w, 64, 0) == (XW_BAL | (6 << 32)), 1803);
+    xb_ck(n == 96 && xb_wsw(w, 0, 0) == (XwKind.Nonce | (3002 << 32)) && xb_wsw(w, 64, 0) == (XwKind.Bal | (6 << 32)), 1803);
     // 19: the failing debit in another token (AlphaUSD), fee in pathUSD:
     // transfer reverts after 90 + 100 + 3 x 2,100 + 100 + 2,100 + 2,100 =
     // 10,790 (used 34,584 + 10,790 = 45,374, fee 908), transferWithMemo
@@ -904,11 +906,11 @@ fn xb_check() -> u64 {
     xb_setbal(m, 1, 1, 1000000);
     xb_hrec(r, 7, 1, 1, 10, now + 10, 34);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_REVERT && xb_gas(r) == 45374 && xb_fee(m, r) == 908, 1901);
+    xb_ck(xb_st(r) == XeStat.Revert && xb_gas(r) == 45374 && xb_fee(m, r) == 908, 1901);
     xb_ck(xb_bal(m, 0, 7) == 1000000000 - 908 && xb_bal(m, 1, 7) == 5 && xb_bal(m, 1, 1) == 1000000 && n == 96, 1902);
     xb_mrec(r, 7, 1, 1, 10, now + 10, 35);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_REVERT && xb_gas(r) == 45916 && xb_fee(m, r) == 919, 1903);
+    xb_ck(xb_st(r) == XeStat.Revert && xb_gas(r) == 45916 && xb_fee(m, r) == 919, 1903);
     xb_ck(xb_bal(m, 0, 7) == 1000000000 - 908 - 919 && xb_bal(m, 1, 7) == 5 && xb_bal(m, 1, 1) == 1000000 && n == 96 && xb_ptr(m) == 3005, 1904);
     // 20: records the kernel leaves to the generic path, nothing written:
     // a refusal code beside the memo kind, a kind past XR_K_MEMO or none,
@@ -918,10 +920,10 @@ fn xb_check() -> u64 {
     xb_mrec(r, 8, 9, 0, 5, now + 10, 36);
     xr_set_colf(r, 0, 0, XE_XF_WANT | (XR_K_MEMO << XR_K_SHIFT) | (1 << 8));
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_SLOW && n == 0 && xb_ptr(m) == 3005 && xb_seen(m, r + XR_REPLAY) == 0, 2001);
+    xb_ck(xb_st(r) == XeStat.Slow && n == 0 && xb_ptr(m) == 3005 && xb_seen(m, r + XR_REPLAY) == 0, 2001);
     xr_set_colf(r, 0, 0, XE_XF_WANT | (3 << XR_K_SHIFT));
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_SLOW && n == 0 && xb_ptr(m) == 3005 && xb_seen(m, r + XR_REPLAY) == 0, 2003);
+    xb_ck(xb_st(r) == XeStat.Slow && n == 0 && xb_ptr(m) == 3005 && xb_seen(m, r + XR_REPLAY) == 0, 2003);
     let bad = 0;
     while bad < 9 fuel 9 {
         xb_mrec(r, 8, 9, 0, 5, now + 10, 36);
@@ -950,14 +952,14 @@ fn xb_check() -> u64 {
             store64(r + XR_VA, now - 1);
         }
         n = xb_one(m, r);
-        xb_ck(xb_st(r) == XE_SLOW && n == 0 && xb_ptr(m) == 3005 && xb_seen(m, r + XR_REPLAY) == 0, 2010 + bad);
+        xb_ck(xb_st(r) == XeStat.Slow && n == 0 && xb_ptr(m) == 3005 && xb_seen(m, r + XR_REPLAY) == 0, 2010 + bad);
         bad = bad + 1;
     }
     // the bits the kernel ignores: the calldata's offset (16-27)
     xb_mrec(r, 8, 9, 0, 5, now + 10, 37);
     xr_set_colf(r, 0, 0, XE_XF_WANT | (XR_K_MEMO << XR_K_SHIFT) | (4095 << XR_CD_SHIFT));
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_OK && xb_gas(r) == 46903 && xb_fee(m, r) == 939 && xb_ptr(m) == 3006, 2020);
+    xb_ck(xb_st(r) == XeStat.Ok && xb_gas(r) == 46903 && xb_fee(m, r) == 939 && xb_ptr(m) == 3006, 2020);
     // the fee manager and collected fees took every fee of 16-20
     xb_ck(xb_bal(m, 0, fm) == wadd(fm0, 939 + 1155 + 759 + 908 + 919 + 939) && xb_coll(m, 0) == wadd(cl0, 939 + 1155 + 759 + 908 + 919 + 939), 2002);
     // 21: seen runs longer than XE_SK (xe_kern.tl's hot probes): XE_SK + 8
@@ -967,8 +969,8 @@ fn xb_check() -> u64 {
     // results are the uncapped kernel's, counted once
     let hh = 6000000;
     let sr0 = xb_srun(m);
-    let ok0 = xb_stat(m, XE_OK);
-    let rp0 = xb_stat(m, XE_INV_REPLAY);
+    let ok0 = xb_stat(m, XeStat.Ok);
+    let rp0 = xb_stat(m, XeStat.InvReplay);
     xb_ck(xb_cells_ok(m, hh - 8, hh + 80) == 0, 2100);
     let kp = 0;
     while kp < 40 fuel 40 {          // XE_SK + 8
@@ -995,24 +997,24 @@ fn xb_check() -> u64 {
     xb_phash(r + XR_REPLAY, hh, 1);
     store64(r + XR_REPLAY + 8, 5000);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_OK && xb_gas(r) == 44230 && xb_fee(m, r) == 885 && n == 128 && xb_ptr(m) == 2500001, 2102);
+    xb_ck(xb_st(r) == XeStat.Ok && xb_gas(r) == 44230 && xb_fee(m, r) == 885 && n == 128 && xb_ptr(m) == 2500001, 2102);
     xb_ck(xb_seen(m, r + XR_REPLAY) == now + 10 && xe_seen_find(m, r + XR_REPLAY) == hh + 41 && xb_seen_pos(m, r + XR_REPLAY) == 2500001, 2103);
-    xb_ck(xb_srun(m) == wadd(sr0, 1) && xb_spend(m) == 0 && xb_stat(m, XE_OK) == wadd(ok0, 1) && xb_cells_ok(m, hh - 8, hh + 80) == XE_SK + 9, 2104);
+    xb_ck(xb_srun(m) == wadd(sr0, 1) && xb_spend(m) == 0 && xb_stat(m, XeStat.Ok) == wadd(ok0, 1) && xb_cells_ok(m, hh - 8, hh + 80) == XE_SK + 9, 2104);
     xb_ck(xb_bal(m, 0, 20) == 1000000000 - 886 && xb_bal(m, 0, 21) == 1000000001, 2105);
     // b: a replay of planted hash 35 (live, cell hh + 35): invalid, nothing
     // written
     xb_hrec(r, 22, 23, 0, 1, now + 10, 41);
     xb_phash(r + XR_REPLAY, hh, 35);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_INV_REPLAY && n == 0 && xb_ptr(m) == 2500001 && xb_bal(m, 0, 22) == 1000000000, 2106);
-    xb_ck(xb_srun(m) == wadd(sr0, 2) && xb_stat(m, XE_INV_REPLAY) == wadd(rp0, 1) && xb_cells_ok(m, hh - 8, hh + 80) == XE_SK + 9, 2107);
+    xb_ck(xb_st(r) == XeStat.InvReplay && n == 0 && xb_ptr(m) == 2500001 && xb_bal(m, 0, 22) == 1000000000, 2106);
+    xb_ck(xb_srun(m) == wadd(sr0, 2) && xb_stat(m, XeStat.InvReplay) == wadd(rp0, 1) && xb_cells_ok(m, hh - 8, hh + 80) == XE_SK + 9, 2107);
     // c: evicting planted hash 1 (cell hh + 1, expired): the shift runs
     // over the 39 cells after it (deferred, with the new hash's insert);
     // every later cell of the run moves back one
     store64(m + XE_MISC + XM_PTR, 2000001);
     xb_hrec(r, 24, 25, 0, 1, now + 10, 42);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_OK && xb_gas(r) == 44230 && n == 160 && xb_ptr(m) == 2000002 && xb_seen(m, r + XR_REPLAY) == now + 10, 2108);
+    xb_ck(xb_st(r) == XeStat.Ok && xb_gas(r) == 44230 && n == 160 && xb_ptr(m) == 2000002 && xb_seen(m, r + XR_REPLAY) == now + 10, 2108);
     let oh2 = bufaddr(xb_tmp);
     xb_phash(oh2, hh, 1);
     xb_ck(xb_seen(m, oh2) == 0 && xb_srun(m) == wadd(sr0, 3) && xb_spend(m) == 0 && xb_cells_ok(m, hh - 8, hh + 80) == XE_SK + 8, 2109);
@@ -1023,11 +1025,11 @@ fn xb_check() -> u64 {
     store64(m + XE_MISC + XM_PTR, 2000036);
     xb_hrec(r, 26, 27, 0, 1, now + 10, 43);
     n = xb_one(m, r);
-    xb_ck(xb_st(r) == XE_OK && xb_gas(r) == 44230 && n == 160 && xb_ptr(m) == 2000037 && xb_seen(m, r + XR_REPLAY) == now + 10, 2111);
+    xb_ck(xb_st(r) == XeStat.Ok && xb_gas(r) == 44230 && n == 160 && xb_ptr(m) == 2000037 && xb_seen(m, r + XR_REPLAY) == now + 10, 2111);
     xb_phash(oh2, hh, 36);
     xb_ck(xb_seen(m, oh2) == 0 && xb_srun(m) == wadd(sr0, 4) && xb_cells_ok(m, hh - 8, hh + 80) == XE_SK + 7, 2112);
     xb_ck(xb_pcell(m, 35) == hh + 35 && xb_pcell(m, 37) == hh + 36 && xb_pcell(m, 39) == hh + 38 && xb_seen(m, oh2) == 0, 2113);
-    xb_ck(xb_stat(m, XE_OK) == wadd(ok0, 3) && xb_stat(m, XE_INV_REPLAY) == wadd(rp0, 1), 2114);
+    xb_ck(xb_stat(m, XeStat.Ok) == wadd(ok0, 3) && xb_stat(m, XeStat.InvReplay) == wadd(rp0, 1), 2114);
     xb_word(15); put_num(xb_fail); xb_word(16); put_num(xb_fail == 0); put(10);
     flush();
     if xb_fail != 0 {

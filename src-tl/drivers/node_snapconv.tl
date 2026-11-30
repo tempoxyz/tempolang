@@ -318,7 +318,7 @@ fn cvp_grow() -> u64 {
 }
 
 // Prints "no_preimage 0x<h32>" and exits 14.
-@span(h32, 32) fn cv_nopre(h32: u64) -> u64 {
+@span(h32, 32) fn cv_nopre(h32: u64) -> ! {
     flush();
     cv_word(13);
     sn_root(h32);
@@ -1346,6 +1346,12 @@ fn main() -> u64 {
         if tag == 'C' {
             chain = get_dec();
             nfin_chain = chain;
+        } else if tag == 'V' {
+            // the genesis chainspec's fork lines (node/genesis.sh): dropping
+            // them ran the chain id's built-in schedule (ba7b200d's class)
+            if imp_v_line() != 0 {
+                exit(41);
+            }
         } else if tag == 'E' {
             epoch_len = get_dec();
         } else if tag == 'M' {
@@ -1359,7 +1365,7 @@ fn main() -> u64 {
             skip_line();
         } else {
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 sf_init();
                 inited = 1;
             }
@@ -1370,7 +1376,7 @@ fn main() -> u64 {
                 }
                 pn = 1;
                 codec_err = 0;
-                let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, rb, rawlen);
+                let e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, 0, rb, rawlen);
                 if e != 0 || rd_end != rb + rawlen {
                     exit(10);
                 }

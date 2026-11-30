@@ -325,6 +325,171 @@ case (106-109 the fee part, 110-115 the call's configs and flags, 116-118
 TIP-1060 credits and overflow, 119 gas); 80 after a gas cut (back to the
 queue); 90 after the segment ended (TL_XE3_ARRIVAL=1).
 
+## A follower's import through xe (TL_XE_VERIFY=1)
+
+Status: built, Nov 30 2026. Code: src-tl/xe/xe_x3v.tl (prefix x3v_), its seams
+in node/voter.tl vt_apply (xe_vfy_begin before the block's imp_execute,
+xe_vfy_end after it; src-tl/xe/xe_none.tl's stubs elsewhere), node/import.tl
+(imp_execute1's plain verify branch, xok 2, and its loop's first position,
+xe_hot_skip) and xe_x3.tl (a record by ref through x3_srec and x3_sraw, the
+block's facts through x3_blk_at, xe_hot_put's verify case). Off by default;
+on with TL_XE=3 TL_XE_VERIFY=1 in a STATE_FILES=xe build (2: also an XVB
+line a block with its phases' us). TL_XE=4 keeps the generic import (its sealer
+process builds the leader's receipts only). Test: tests/xe/multi.sh VERIFY=1 and
+NEG=1 (scripts/test.sh GROUP=xe: xe_multi_verify, xe_multi_neg).
+
+Without it, a validator of several verifies another leader's block through
+the generic import (~30k tx/s measured on the bench box at 2,500 MHz), and
+the leader's cache is dropped at its next proposal, whose parent is that
+block. With it, vt_apply's import of a block (a peer's verification, a
+finalization's commit, the catch-up and the block store's replay):
+
+1. **The hot prefix** (xe_vfy_begin, after the body check and the senders'
+   hints): the block's leading run of 0x76 transactions (at most PR_MAXTX)
+   is copied into records of its own (a ref is the block position, never the
+   pipeline's slab), each sender the import's hint when it has one (the
+   mempool's, the sender cache's, a recovery worker's: senders recovered at
+   gossip are not recovered again). Then x3_hot's steps in arrival order: the
+   records completed (x3_prep: walk, the senders still missing in one batched
+   recovery, replay hashes and seen keys, indexes and columns), the cold cells
+   filled, the ring and seen entries read (a live replay hash refuses its
+   candidate), and the kernel over the candidates in block order until the
+   first it does not run to a plain success (XE_SLOW, invalid, a revert taken
+   back, a gas limit past the block's gas left). The block's facts are its
+   header's (timestamp, base fee, gas limit, beneficiary), which the header
+   checks compared with the parent already. The senders x3_prep recovered
+   become hints, so the import's sender loop recovers none of them again.
+2. **The import** (imp_execute1's plain verify branch: no TL_PAR workers,
+   staged receipts or per-transaction write-back) asks xe_hot_put after
+   exec_block_begin, as on the leader: the segment's writes, its receipts at
+   0 .. h - 1, gas and lanes. Its loop starts at position h and runs the rest
+   generically, so a transaction the kernel refused is the generic path's,
+   with its code. The gas used, receipts root, bloom and state root are
+   compared with the header's as for any block: a block whose header does
+   not match is refused with the generic path's code (E_STATE_ROOT for a
+   wrong balance). Any other branch writes nothing and runs every
+   transaction (the cache dropped).
+3. **The cache follows the block** (xe_vfy_end): imported, the cache catches
+   up with what the rest of the block wrote (x3_after1: the ring slots from
+   the kernel's pointer to the node's, then each cached cell the journal
+   shows written after the segment, x3_inv) and reflects the block (x3_tag
+   its digest): the next proposal on it, or the next peer block on it, finds
+   a warm cache. Refused: the cache is unkept (dropped at its next use) and
+   the node prints "XV <number> refused code=<import code> hot=<h>
+   n=<transactions>".
+
+The cache is used when it reflects the block's parent; otherwise it is
+dropped first when the block has candidates (as a proposal on another parent
+drops it). A block with no candidate on a cache that reflects its parent
+arms an empty segment, so the cache still follows it. The blocks xe's own
+proposal imports (its ancestors, a round's re-execution, a seal verified as a
+peer's) take the generic import (xe_pipe.tl xpp_busy). The XP line adds
+xv_blk= (blocks whose leading segment ran on the kernel), xv_hot=, xv_gen=,
+xv_keep= (blocks the cache followed), xv_drop=, xv_bad= (refused after a
+segment ran), xv_fall= (blocks the import's branch kept off it) and xv_us=.
+
+**Checks.** tests/xe/multi.sh VERIFY=1: four STATE_FILES=xe validators with
+TL_XE=3 TL_XE_MULTI=1 TL_XE_VERIFY=1: the same digest at every height, the
+same chain over the four RPCs, the receipts of the biggest block the same
+JSON over the four, the full validator importing the chain with every root
+checked, and on every validator peer blocks through the kernel (Hand run:
+24 to 29 blocks, 4,066 to 5,624 hot transactions each) with the cache kept
+across them: the proposals' x3_drop fell from 8, 14, 8 and 8 (TL_XE_MULTI
+alone) to 1, 0, 0 and 0, and their fills to 0 on warm proposals. NEG=1 runs
+one validator with TL_XE_CANARY=1 (its first hot block's recipient one
+higher, so a wrong state root): the other three refuse it through the verify
+path (XV code 27 after a 55-transaction hot segment, their X line), and the
+chain checks hold without it.
+
+**Local measurements** (the shared 5-vCPU Hand, direction only: the offline
+builder's chain, XE_PIPE=1 XE=3 TXG=1, 16,000 accounts x 4, FEED=16000: blocks
+of 32,000, 16,000 and 16,000 hot transfers, imported from genesis by
+node/val_glue.tl's catch-up, "node: vx" lines; scripts/node-build/bench.sh
+CHECK=1 with VBIN and VENV, three interleaved reps):
+
+| senders | full validator (TL_PAR=0) | xe, generic (TL_XE=3) | xe verify (TL_XE=3 TL_XE_VERIFY=1) |
+|---|---|---|---|
+| from the mempool (PREWARM=1: U 2, the pool's senders recovered first) | 13.2 - 13.9 us/tx (72k - 76k tx/s) | 13.0 - 13.6 us/tx (74k - 77k) | 7.2 - 8.1 us/tx (124k - 138k) |
+| recovered in the import (U 1) | 19.1 - 20.2 us/tx | 20.2 - 20.7 us/tx | 13.1 - 13.7 us/tx |
+
+(TL_FULL_R3=1 in both xe columns.) A warm 16,000-transaction block in the
+first row: 94 to 108 ms through xe against about 200 ms generic; its XVB line
+(TL_XE_VERIFY=2): records 1.1 ms, completion 10 ms (walk and two keccaks a
+transaction), warm fills 1.3 ms, ring and seen reads 10 ms (each candidate's
+seen entry: a peer's transactions were never in this cache), kernel and keys
+4 ms; the stages (TL_STAGES=1) put the execution with the segment's writes at
+75 ms of 64,000 (494 generic), the block end at 0 (136) and the state root at
+120 ms (159). The first block pays its cold fills (40,000 cells, 40 ms).
+
+**On the bench box**: scripts/engine/xe_verify_box.sh replays one xe_box.sh
+load's block store into the xe bundle with TL_XE_VERIFY=2, into the same
+bundle generic and into the full bundle, N=3 each, interleaved, and prints
+each arm's import tx/s (the catch-up's stage sums) beside the leader's (the
+load's tps and its XP lines' execution rate). Nov 30 2026, this code on
+192a5013: one m4-metal-large in FRA (EPYC 9254), cores 0-7 at 4,059-4,060
+MHz before, between and after. The leader, at X-M4's settings (150k
+offered; docs/REAL_STATE.md), included 106,729 tx/s: 335 blocks, 6,691,065
+transactions, its chain all_ok in xe_box.sh verify. Its senders are
+recovered in the import (U 1):
+
+| arm | import tx/s (3 replays) | median | all_ok |
+|---|---|---|---|
+| xe verify (TL_XE=3 TL_XE_VERIFY=2) | 58,965 / 59,176 / 59,187 | **59,176** | 3/3 |
+| xe, generic (TL_XE=3) | 44,117 / 44,208 / 44,223 | 44,208 | 3/3 |
+| full validator (its defaults) | 41,097 / 41,271 / 41,582 | 41,271 | 3/3 |
+
+The verify path ran 6,684,323 of the 6,691,065 transactions on the kernel
+and the execution stage fell from 36.7 s (generic) to 2.9 s, so the
+follower verifies at 1.34x the generic import but 0.55x the leader's rate.
+What is left is the senders (58 to 59 s in both xe arms, recovered on one
+core: x3_prep's batched recovery is 53 s of xe verify's 113 s; 0.4 s in the
+full validator, whose TL_PAR workers recover them) and the state root (35 s
+in xe verify).
+
+**Not done.** With xe's intake (TL_XE_SRC=1) the consensus process's
+mempool does not hold the transactions, so their senders come from the
+recovery workers' jobs or x3_prep's batched recovery, not from admission's
+records (no lookup by hash there yet). The import still hashes every 0x76
+transaction's replay hash for exec (hd_ftk_block) while x3_prep hashes the
+prefix's again. A block whose hot transactions are not its leading run (the
+old path's order) runs only its leading run on the kernel.
+
+## Hot transactions gossiped (TL_XE_GOSSIP=1)
+
+Status: built, Nov 30 2026, off by default. With xe's intake (TL_XE_SRC=1)
+a hot transaction a validator's RPC admitted stayed in that validator's
+admission pool, so with TL_XE_MULTI=1 it waited until that validator led.
+With TL_XE_GOSSIP=1, src-tl/xe/xe_src_adm.tl xsa_pump sends each hot record
+admission admitted (flags hot, sender, admitted; transfer or
+transferWithMemo) to the gossip peers as it reaches the leader's queue: its
+raw bytes and the sender its front worker recovered, in node/val_glue.tl's
+version 2 batch (node_gossip_tx), which a peer admits with that sender
+while its own recovery job runs. A peer pools it from its mempool as a
+general record (xe_in.tl xin_mfeed), whose walk finds it hot (x3_prep).
+Once a finalized block holds it, the sender's admitted copy is freed when
+the selection meets it (xe_src.tl xe_src_gone: mp_was_included), not
+proposed again. Records admission refused and the general tier are not
+gossiped from here, and a peer's copy never reaches its admission, so
+nothing echoes.
+
+Test: tests/xe/multi.sh GOSSIP=1 VERIFY=1 (scripts/test.sh xe_multi_gossip):
+every validator with TL_XE_SRC=1 TL_XE_GOSSIP=1 and admission in the
+consensus process (TL_XE_ADM_PROC=0), the hot transfers (6,400) sent to
+slot 2's RPC only: all admitted and included, and every validator led blocks
+with hot transactions (Hand run: 1,710, 2,133, 750 and 1,807 hot), the
+chain, receipts and full-node import checks as before. GOSSIP=0 sends them
+the same way without TL_XE_GOSSIP: only slot 2 proposes them.
+
+**Not done.** With admission in its own process (TL_XE_ADM_PROC=1, the
+default since 29a20b37) a validator's consensus process cannot index an
+address its own admission never saw (xe_idx.tl xi_get_ax: the account
+index has one writer, admission's process), so peers include the gossiped
+transfers on the generic path (x3_why 67), and TL_XE_VERIFY runs a peer
+block's transfers between such accounts generically too. Feeding gossiped
+records to the peer's admission (a ring from the consensus process to
+admission, as the front workers' staging) or a second index writer would
+lift it.
+
 ## The state root off the leader (deferred root): the store's half built
 
 What still waits on r3 is the leader itself: xg_propose executes a block and seals it in one call, and the seal

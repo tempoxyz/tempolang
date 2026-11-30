@@ -21,6 +21,7 @@ const AE_ONES = 18446744073709551615;
 const AE_ST = 120;
 
 var ae_w: [u64; 128];
+// ct-public
 var ae_nk: u64;
 var ae_blk: [u8; 64];
 var ae_mx: [u64; 16];

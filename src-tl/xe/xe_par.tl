@@ -76,9 +76,9 @@
 // writer and the barrier orders the writes before the reads.
 //
 // Write set (ws != 0). Each shard emits the final value of each key it
-// owns, once per block, into its own slice: XW_BAL (the kernel's entry) per
-// balance cell it wrote, XY_W_RING (ring slot, then the hash) per slot and
-// XY_W_SEEN (expiry, then the hash; 0 when evicted and not inserted again)
+// owns, once per block, into its own slice: XwKind.Bal (the kernel's entry) per
+// balance cell it wrote, XwKind.Ring (ring slot, then the hash) per slot and
+// XwKind.Seen (expiry, then the hash; 0 when evicted and not inserted again)
 // per seen key; L appends xe_close's entries (the fee manager's balance,
 // collected fees, ring pointer). xe_ser_block's slice is the kernel's own
 // per-transaction write set. Keys become xe_st.tl kids where L interns them.
@@ -88,9 +88,11 @@
 // (condition 5: the kernel checks each transaction's own limit; the builder
 // checks the sum).
 
+@deterministic;
+
 const XY_PMAX = 16;
 const XY_NMAX = 32768;            // transactions in a block, at most
-const XY_NSMAX = 131072;          // records a slab, at most (admission's pool, XAD_POOL)
+const XY_NSMAX = 524288;          // records a slab, at most (admission's pool at its largest, xe_adm.tl XAD_PMAX)
 const XY_ARB = 6291456;           // a shard's arena: header page, chunks, a slack page
 const XY_HDRB = 4096;
 const XY_CHB = 4096;              // a chunk: count, next chunk + 1, then entries
@@ -112,16 +114,20 @@ const XY_K_DEF2 = 5;              //  8: from B2
 const XY_H_FA = 1024;             // first phase A flag: j + 1, 0 none
 const XY_H_FM = 1032;             // first merge flag: j + 1, 0 none
 const XY_H_GAS = 1040;            // gas of its transactions
+field XY_H_GAS: Gas;
 const XY_H_DG = 1048;             // results digest (a sum over its transactions)
 const XY_H_NOK = 1056;            // transactions that passed phase A
+field XY_H_NOK: Len;
 const XY_H_WSO = 1064;            // write-set bytes in its slice
+field XY_H_WSO: Len;
 const XY_H_NDEF = 1072;           // seen ops deferred to L
+field XY_H_NDEF: Len;
 const XY_H_FEE = 1088;            // + 16 t: fees charged in token t (u128)
 const XY_H_FJ = 1152;             // + 8 t: first j + 1 paying in token t
 const XY_H_RC = 1216;             // + 8 r: flags for reason r
 
 // flag reasons
-const XY_F_STATIC = 1;            // the kernel would not run it here (XE_SLOW's cases)
+const XY_F_STATIC = 1;            // the kernel would not run it here (XeStat.Slow's cases)
 const XY_F_INV = 2;               // invalid without state: price, gas, window
 const XY_F_FEE = 3;               // the fee check fails on the lower bound
 const XY_F_AMT = 4;               // the transfer exceeds the lower bound
@@ -135,9 +141,7 @@ const XY_F_EVINS = 11;            // the evicted hash is inserted earlier in the
 const XY_F_FEEOVF = 12;           // the fee manager's balance or collected fees overflow
 const XY_NF = 16;
 
-// write-set kinds beyond the kernel's XW_*
-const XY_W_RING = 5;              // pos << 32 | kind; 0; 0; 0; then the hash
-const XY_W_SEEN = 6;              // kind; expiry; 0; 0; then the hash
+// write-set kinds beyond the kernel's: XwKind.Ring and XwKind.Seen (xe_kern.tl)
 
 // debits and credits (shared, one writer per cell: the account's owner):
 // per token a column of XE_MAXA 32-byte cells, D (u128) then C (u128),
@@ -209,7 +213,7 @@ var xy_novf: u64;                 // 1 once a credit sum overflowed
 var xy_rc: [u64; 16];             // flags by reason
 var xy_pfee: [u64; 8];            // fees per token (u128), this shard's transactions
 var xy_pfj: [u64; 4];             // first position + 1 paying in each token
-var xy_pgas: u64;
+var xy_pgas: Gas;
 var xy_pdg: u64;
 var xy_pnok: u64;
 var xy_fm: u64;                   // first merge flag (j + 1)
@@ -298,7 +302,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
     return a;
 }
 
-@trusted("the write-set slice of shard s from offset off, checked at most XY_SLWL so XE_WSB bytes follow inside the slice") @span(return, XE_WSB) fn xy_slw(s: u64, off: u64) -> u64 {
+@trusted("the write-set slice of shard s from offset off, checked at most XY_SLWL so XE_WSB bytes follow inside the slice") @span(return, XE_WSB) fn xy_slw(s: u64, off: Off) -> u64 {
     if off > XY_SLWL {
         exit(XY_HALT);
     }
@@ -422,7 +426,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
 // The offset in this shard's arena ar of the next entry (esz bytes) of
 // list (d, k); the caller checks it at most XY_ARB - 48 (it always is: a
 // chunk or the slack page follows every chunk).
-@total @span(ar, XY_ARB) fn xy_put(ar: u64, d: u64, k: u64, esz: u64) -> u64 {
+@halts("unreviewed") @span(ar, XY_ARB) fn xy_put(ar: u64, d: u64, k: u64, esz: u64) -> u64 {
     if d >= XY_PMAX || k >= 8 || esz == 0 || esz > 48 {
         exit(XY_HALT);
     }
@@ -505,7 +509,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
 
 // The entry of key, made (all zero, min j at its maximum) when absent;
 // always below XY_DE.
-@total @span(pv, XY_PVB) fn xy_dget(pv: u64, key: u64) -> u64 {
+@halts("unreviewed") @span(pv, XY_PVB) fn xy_dget(pv: u64, key: u64) -> u64 {
     let c = xy_dhash(key);
     let n = 0;
     while n < XY_DT fuel XY_DT {
@@ -557,7 +561,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
 // The cell holding the insert of hash h (32 bytes) + 1, or 0; when absent
 // and add != 0, the message a (position j) takes the empty cell and the
 // result is 0.
-@total @span(pv, XY_PVB, h, 32) fn xy_nfind(pv: u64, h: u64, a: u64, j: u64, add: u64) -> u64 {
+@halts("unreviewed") @span(pv, XY_PVB, h, 32) fn xy_nfind(pv: u64, h: u64, a: u64, j: u64, add: u64) -> u64 {
     let h0 = load64(h);
     let c = load64(h + 8) & XY_NTM;
     let n = 0;
@@ -592,7 +596,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
 
 // List the debit/credit cell at c (key tok << 24 | idx) when it is still
 // zero: B writes and clears exactly the listed cells.
-@total @span(pv, XY_PVB, c, 32) fn xy_touch(pv: u64, c: u64, key: u64) -> u64 {
+@halts("unreviewed") @span(pv, XY_PVB, c, 32) fn xy_touch(pv: u64, c: u64, key: u64) -> u64 {
     if (load64(c) | load64(c + 8) | load64(c + 16) | load64(c + 24)) != 0 {
         return 0;
     }
@@ -657,7 +661,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
 // Budget: ~150 ns/tx of one core (the kernel's own xe_tx is 144-172 ns on
 // the Hand with prefetch): its reads and checks, two map entries for its
 // writes, three list entries.
-@total @span(m, XE_BYTES, pv, XY_PVB, ar, XY_ARB, dc, XY_DCB) @pre(j < XY_NMAX) fn xy_txa(m: u64, pv: u64, ar: u64, dc: u64, j: u64) -> u64 {
+@halts("unreviewed") @span(m, XE_BYTES, pv, XY_PVB, ar, XY_ARB, dc, XY_DCB) @pre(j < XY_NMAX) fn xy_txa(m: u64, pv: u64, ar: u64, dc: u64, j: u64) -> u64 {
     let r = xy_rec(j);
     let mi = m + XE_MISC;
     let a0 = load64(r + XR_IDX);
@@ -785,7 +789,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
         xy_touch(pv, te, (tok << 24) | s);
         xy_add128(te, amlo, amhi);
     }
-    xe_out(xy_cell(j), XE_OK, used);
+    xe_out(xy_cell(j), XeStat.Ok, used);
     if unch == 0 {
         let co = xy_put(ar, xy_owner(t), XY_K_CRED, 32);
         if co > XY_ARB - 48 {
@@ -828,7 +832,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
         xy_pfj[ftk] = j + 1;
     }
     xy_pgas = wadd(xy_pgas, used);
-    xy_pdg = wadd(xy_pdg, xy_rmix(j, XE_OK | (used << 8)));
+    xy_pdg = wadd(xy_pdg, xy_rmix(j, XeStat.Ok | (used << 8)));
     xy_pnok = wadd(xy_pnok, 1);
     return 0;
 }
@@ -1226,7 +1230,7 @@ fn xy_ph_m(o: XhOwn) -> u64 {
 }
 
 // One write-set entry of four words into this shard's slice.
-@total fn xy_ws4(a: u64, b: u64, c: u64, dd: u64) -> u64 {
+@halts("unreviewed") fn xy_ws4(a: u64, b: u64, c: u64, dd: u64) -> u64 {
     let off = xy_wso;
     if off > XY_SLEL {
         exit(XY_HALT);               // a slice holds a block's worst case
@@ -1249,7 +1253,7 @@ fn xy_ph_m(o: XhOwn) -> u64 {
 // (list k, the message with bit 0 set when L is to emit seen[h] = 0). The
 // write set gets seen[h] = 0 when emit != 0: the owner passes 1 unless the
 // hash is inserted again in the block (it then emits the insert's value).
-@total @span(m, XE_BYTES, h, 32) fn xy_evict(m: u64, d: u64, h: u64, a: u64, k: u64, emit: u64) -> u64 {
+@halts("unreviewed") @span(m, XE_BYTES, h, 32) fn xy_evict(m: u64, d: u64, h: u64, a: u64, k: u64, emit: u64) -> u64 {
     if d != XY_PMAX && xy_safe(m, d, xe_seen_home(load64(h))) == 0 {
         let ar = xy_arena(d);
         let eo = xy_put(ar, 0, k, 8);
@@ -1263,7 +1267,7 @@ fn xy_ph_m(o: XhOwn) -> u64 {
     if c != 0 && c <= XE_SCAP {
         xe_seen_del(m, c - 1);
         if emit != 0 {
-            xy_ws4(XY_W_SEEN, 0, 0, 0);
+            xy_ws4(XwKind.Seen, 0, 0, 0);
             xy_ws_hash(h);
         }
     }
@@ -1272,7 +1276,7 @@ fn xy_ph_m(o: XhOwn) -> u64 {
 
 // Insert the hash at h (message a, position j, expiry vb) at its ring slot
 // (written first when ring != 0), when its run is safe, else defer it to L.
-@total @span(m, XE_BYTES, h, 32) fn xy_insert(m: u64, d: u64, h: u64, a: u64, j: u64, vb: u64, k: u64, ring: u64) -> u64 {
+@halts("unreviewed") @span(m, XE_BYTES, h, 32) fn xy_insert(m: u64, d: u64, h: u64, a: u64, j: u64, vb: u64, k: u64, ring: u64) -> u64 {
     let slot = xy_ptr0 + j;
     if slot >= XE_RN {
         slot = slot - XE_RN;
@@ -1287,9 +1291,9 @@ fn xy_ph_m(o: XhOwn) -> u64 {
         store64(rp + 16, load64(h + 16));
         store64(rp + 24, load64(h + 24));
         if xy_wsf != 0 {
-            xy_ws4(XY_W_RING | (slot << 32), 0, 0, 0);
+            xy_ws4(XwKind.Ring | (slot << 32), 0, 0, 0);
             xy_ws_hash(h);
-            xy_ws4(XY_W_SEEN, vb, 0, 0);
+            xy_ws4(XwKind.Seen, vb, 0, 0);
             xy_ws_hash(h);
         }
     }
@@ -1429,7 +1433,7 @@ fn xy_ph_b1(o: XhOwn) -> u64 {
             store64(cp + 16, 0);
             store64(cp + 24, 0);
             if xy_wsf != 0 {
-                xy_ws4(XW_BAL | (tok << 8) | (t << 32), lo, hi, 0);
+                xy_ws4(XwKind.Bal | (tok << 8) | (t << 32), lo, hi, 0);
             }
         }
         q = q + 1;
@@ -1761,7 +1765,7 @@ fn xy_close() -> u64 {
         }
         t = t + 1;
     }
-    let st = mi + XM_STAT + 8 * XE_OK;
+    let st = mi + XM_STAT + 8 * XeStat.Ok;
     store64(st, wadd(load64(st), xy_n));
     if xy_wsf != 0 {
         let off = xy_wso;
@@ -1822,7 +1826,7 @@ fn xy_wfaults(p: u64) -> u64 {
 // them). 0 when it ran (state, result cells, the write set when ws != 0,
 // the digest words at dg), else 1 + the first flagged position, with the
 // state untouched (the caller runs xe_ser_block or defers it).
-@span(slab, ns * XR_SZ, refs, n * 4, res, n * XE_RES, dg, 32) fn xe_par_block(slab: u64, ns: u64, refs: u64, n: u64, res: u64, ws: u64, dg: u64) -> u64 {
+@refines(rx_ref_block, rx_abs) @span(slab, ns * XR_SZ, refs, n * 4, res, n * XE_RES, dg, 32) fn xe_par_block(slab: u64, ns: u64, refs: u64, n: u64, res: u64, ws: u64, dg: u64) -> u64 {
     return xy_par(slab, ns, refs, n, res, ws, dg, xy_np);
 }
 
@@ -1916,7 +1920,7 @@ fn xy_wfaults(p: u64) -> u64 {
 // The same block (xe_par_block's arguments) on the kernel alone, one
 // core: xe_batch over it in batches of XE_BATCH (8 transactions prefetched
 // ahead), then xe_close when ws != 0 (the slice of shard 0 holds the
-// per-transaction write set). 0 when every transaction is XE_OK, else 1 +
+// per-transaction write set). 0 when every transaction is XeStat.Ok, else 1 +
 // the first that is not; the state holds the whole block either way. The
 // digest words as xe_par_block's (the fees: what the collected-fee words
 // gained).
@@ -1963,7 +1967,7 @@ fn xy_wfaults(p: u64) -> u64 {
         let k = 0;
         while k < nb && k < XE_BATCH fuel XE_BATCH {
             let w0 = load64(xy_cell(i + k));
-            if (w0 & 255) != XE_OK && first == 0 {
+            if (w0 & 255) != XeStat.Ok && first == 0 {
                 first = i + k + 1;
             }
             r = wadd(r, xy_rmix(i + k, w0));
@@ -1997,7 +2001,7 @@ fn xy_wfaults(p: u64) -> u64 {
 }
 
 // The write-set slice s's bytes after the last block, and its base.
-fn xy_ws_len(s: u64) -> u64 {
+fn xy_ws_len(s: u64) -> Len {
     if s >= xy_np {
         return 0;
     }

@@ -7,28 +7,28 @@ var np_out_len: u64;
 var t_out: [u8; 256];
 var t_in: [u8; 256];
 
-fn np_use(c: u64) -> u64 {
-    return NP_OK;
+fn np_use(c: u64) -> PcStatus {
+    return PcStatus.Ok;
 }
 
 fn np_input_cost(n: u64) -> u64 {
     return 0;
 }
 
-fn np_nosel() -> u64 {
-    return 99;
+fn np_nosel() -> PcStatus {
+    return PcStatus(99);
 }
 
-fn np_rev_empty() -> u64 {
-    return 98;
+fn np_rev_empty() -> PcStatus {
+    return PcStatus(98);
 }
 
-fn np_unknown_sel(sel: u64) -> u64 {
-    return 97;
+fn np_unknown_sel(sel: u64) -> PcStatus {
+    return PcStatus(97);
 }
 
-fn np_uns(why: u64) -> u64 {
-    return 96;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus(96);
 }
 
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 {
@@ -60,10 +60,10 @@ fn np_o() -> u64 {
     return bufaddr(t_out);
 }
 
-fn np_ret64(v: u64) -> u64 {
+fn np_ret64(v: u64) -> PcStatus {
     hd_u64_32(bufaddr(t_out), v);
     np_out_len = 32;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // calldata: selector sel, then words w0 and w1 (each a number, its low
@@ -91,11 +91,11 @@ fn main() -> u64 {
     hd_zero(me, 20);
     store8(me + 19, 5);
     // a write-only call stores both fields of the one word
-    t_want(1, t_call(me, 0x11111111, 7, 3, 2), NP_OK);
+    t_want(1, t_call(me, 0x11111111, 7, 3, 2), PcStatus.Ok);
     t_count(10, 0, 1, 1);
     // the struct getter: one sload for both fields, then the fields as
     // words (the number, the address right-aligned)
-    t_want(2, t_call(me, 0x22222222, 7, 0, 1), NP_OK);
+    t_want(2, t_call(me, 0x22222222, 7, 0, 1), PcStatus.Ok);
     t_count(20, 1, 0, 0);
     t_want(3, np_out_len, 64);
     t_want(4, t_outb(31), 3);
@@ -107,24 +107,24 @@ fn main() -> u64 {
     let a = arena_alloc(20);
     hd_zero(a, 20);
     store8(a + 19, 9);
-    t_want(8, tlq_do_credit(a, 50), NP_OK);
+    t_want(8, tlq_do_credit(a, 50), PcStatus.Ok);
     t_count(40, 1, 1, 1);
     t_want(9, tlq_pl + tlq_pd + tlq_m, 0);
     // a view and a read of the packed cell: one metered sload each
-    t_want(11, t_call(me, 0x33333333, 9, 0, 1), NP_OK);
+    t_want(11, t_call(me, 0x33333333, 9, 0, 1), PcStatus.Ok);
     t_count(50, 1, 0, 0);
     t_want(12, t_outb(31), 50);
-    t_want(13, tlq_read_bal(a), NP_OK);
+    t_want(13, tlq_read_bal(a), PcStatus.Ok);
     t_count(60, 1, 0, 0);
     t_want(14, tlq_rd_bal, 50);
     t_want(15, tlq_pl, 0);
     // the read's word was dropped: another read loads it again
-    t_want(16, tlq_read_bal(a), NP_OK);
+    t_want(16, tlq_read_bal(a), PcStatus.Ok);
     t_count(70, 1, 0, 0);
     // arg k = 4: make behind a second selector, k not in the calldata
-    t_want(17, t_call(me, 0x44444444, 12, 0, 1), NP_OK);
+    t_want(17, t_call(me, 0x44444444, 12, 0, 1), PcStatus.Ok);
     t_count(80, 0, 1, 1);
-    t_want(18, t_call(me, 0x22222222, 12, 0, 1), NP_OK);
+    t_want(18, t_call(me, 0x22222222, 12, 0, 1), PcStatus.Ok);
     t_count(90, 1, 0, 0);
     t_want(19, t_outb(31), 4);
     t_want(20, t_outb(63), 5);

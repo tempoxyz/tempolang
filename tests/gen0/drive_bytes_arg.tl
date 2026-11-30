@@ -11,24 +11,24 @@ var t_out: [u8; 256];
 var t_in: [u8; 256];
 var t_keys_seen: u64;
 
-fn np_use(c: u64) -> u64 {
-    return NP_OK;
+fn np_use(c: u64) -> PcStatus {
+    return PcStatus.Ok;
 }
 
 fn np_input_cost(n: u64) -> u64 {
     return 0;
 }
 
-fn np_nosel() -> u64 {
-    return 99;
+fn np_nosel() -> PcStatus {
+    return PcStatus(99);
 }
 
-fn np_rev_empty() -> u64 {
-    return 98;
+fn np_rev_empty() -> PcStatus {
+    return PcStatus(98);
 }
 
-fn np_uns(why: u64) -> u64 {
-    return 96;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus(96);
 }
 
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 {
@@ -78,20 +78,20 @@ fn np_o() -> u64 {
 
 // The host: a key from 1 to 32 bytes, its first byte the key's low byte;
 // 95 (a revert) when empty.
-fn t_key(d: u64) -> u64 {
+fn t_key(d: u64) -> PcStatus {
     t_keys_seen = t_keys_seen + 1;
     if np_dn == 0 {
-        return 95;
+        return PcStatus(95);
     }
     let b = arena_alloc(32);
     hd_zero(b, 32);
     store8(b + 31, load8(np_dp));
     w_from_be(d, b, 0, 32);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
-fn t_rest(c20: u64, inp: u64, n: u64, sel: u64) -> u64 {
-    return 94;
+fn t_rest(c20: u64, inp: u64, n: u64, sel: u64) -> PcStatus {
+    return PcStatus(94);
 }
 
 // calldata: selector sel, then the bytes argument's offset word, its length
@@ -126,13 +126,13 @@ fn main() -> u64 {
     w_init();
     t_seed(7, 42);
     // the key decoded by the host, one metered read, the balance returned
-    t_want(1, t_call(0x55555555, 32, 1, 7, 100), NP_OK);
+    t_want(1, t_call(0x55555555, 32, 1, 7, 100), PcStatus.Ok);
     t_count(10, 1, 0, 0);
     t_want(2, np_out_len, 32);
     t_want(3, load8(bufaddr(t_out) + 31), 42);
     t_want(4, t_keys_seen, 1);
     // an unknown key reads zero
-    t_want(5, t_call(0x55555555, 32, 1, 8, 100), NP_OK);
+    t_want(5, t_call(0x55555555, 32, 1, 8, 100), PcStatus.Ok);
     t_count(20, 1, 0, 0);
     t_want(6, load8(bufaddr(t_out) + 31), 0);
     // the host's revert: no read

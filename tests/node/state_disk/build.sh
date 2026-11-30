@@ -28,14 +28,16 @@ echo 'var if_root_here: u64;' >> "$TMPD/sf_exec.tl"
 # and its if_par_veto, which node/state_disk3.tl sets at the store's open
 echo 'var if_par_veto: u64;' >> "$TMPD/sf_exec.tl"
 # shellcheck disable=SC2154
-SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| [^ ]*/state_full.tl | |; s| $S/node/store_load[_a-z]*.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
+# (the driver sets sf_canary: src-tl/tests/sf_canary.tl in place of the
+# node's no-op seam)
+SF=$(echo " $ST " | sed "s| $S/node/state_full_canary_none.tl | $S/tests/sf_canary.tl |; s| $T/mpt.tl | |; s| [^ ]*/state_full.tl | |; s| $S/node/store_load[_a-z]*.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
 SFULL=$S/node/state_full.tl
 # eng_kept_fast: blocks the store finalized from a kept root (0 here; disk3
 # answers it below)
 echo 'fn eng_kept_fast() -> u64 { return 0; }' > "$TMPD/kept0.tl"
 # eng_root: the store's own root, which the driver reads only over a disk
 # store (st_fetch 1); full mode has none
-echo 'fn eng_root(out: u64) -> u64 { exit(88); return 0; }' >> "$TMPD/kept0.tl"
+echo 'fn eng_root(out: u64) -> ! { exit(88); return 0; }' >> "$TMPD/kept0.tl"
 # the pipelined validator's store interface (W3) for the driver's pipeline
 # phase: full roots at pp_st_defer and keep the root for
 # pp_st_attach
@@ -49,6 +51,7 @@ fn pp_st_drop(block: u64) -> u64 { if pp_fk_blk == wadd(block, 1) { pp_fk_blk = 
 fn d_pipe_kill() -> u64 { return 0; }
 fn d_pipe_stat() -> u64 { return 0; }
 fn d_seen_note(k32: u64) -> u64 { return 0; }
+@span(a20, 20, k32, 32, out32, 32) fn d_ring_rd(h: u64, a20: u64, k32: u64, out32: u64) -> u64 { return state_sload(a20, k32, out32); }
 fn d_kid(step: u64) -> u64 { return 0; }
 fn d_kid_end(step: u64) -> u64 { return 0; }
 PPEOF
@@ -73,9 +76,10 @@ fn imp_env(key: u64, klen: u64, def: u64) -> u64 { return def; }
 var sf_canary: u64;
 var d_hkb: [u8; 32];
 @span(k32, 32) fn d_seen_note(k32: u64) -> u64 { let s = mem_sl(bufaddr(hd_snk), 2097152, 32 * (load64(k32 + 24) & 65535), 32); let i = 0; while i < 32 fuel 32 { store8(s + i, load8(k32 + i)); i = i + 1; } st_keccak256(k32, 32, bufaddr(d_hkb)); st_hk_hint(k32, bufaddr(d_hkb)); return 0; }
+@span(a20, 20, k32, 32, out32, 32) fn d_ring_rd(h: u64, a20: u64, k32: u64, out32: u64) -> u64 { if h == 0 { return state_sload(a20, k32, out32); } st_cp32(bufaddr(hd_ringk), k32); hd_ringh = h; let r = state_sload(a20, k32, out32); hd_ringh = 0; return r; }
 fn sf_stats_applied() -> u64 { return 0; }
 fn sf_stats_records() -> u64 { return 0; }
-fn state_root_full(out32: u64) -> u64 { return IF_UNAVAILABLE; }
+fn state_root_full(out32: u64) -> u64 { return IfRes.Unavailable; }
 @span(a, n, b, n) @pre(n <= 512) fn st_eq(a: u64, b: u64, n: u64) -> u64 { return mem_eq(a, b, n); }
 @span(p, 32) fn st_zero32(p: u64) -> u64 { store64(p, 0); store64(p + 8, 0); store64(p + 16, 0); store64(p + 24, 0); return 0; }
 fn d_pipe_kill() -> u64 { return 0; }
@@ -87,17 +91,24 @@ fn d_pipe_stat() -> u64 {
     return 0;
 }
 EOF
-  SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
+  # the canaries tests/node/state_disk3 runs (TL_D3_R3_CANARY, TL_D3_R3_PCAN,
+  # TL_V3_PF=9, TL_D3P_CANARY, TL_D3C_CAN, TL_D3W_CAN, TL_D3X_PCAN,
+  # TL_D3S_XCAN, TL_D3H_HKCAN, TL_D3H_CHECK=2, TL_D3H_FEED=9; with D3_XE=1
+  # TL_D3E_CAN): src-tl/tests/d3_canary.tl (and d3xe_canary.tl) in place of
+  # the node's no-op seams
+  SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |; s| $S/node/state_disk3_canary_none.tl | $S/tests/d3_canary.tl |; s| $S/node/state_disk3_xe_canary_none.tl | $S/tests/d3xe_canary.tl |")
+  case " $SF " in *" $S/tests/d3_canary.tl "*) ;; *) echo "state_disk/build.sh: no node/state_disk3_canary_none.tl in sources.sh's disk3 list" >&2; exit 1;; esac
+  if [ "${D3_XE:-}" = 1 ]; then case " $SF " in *" $S/tests/d3xe_canary.tl "*) ;; *) echo "state_disk/build.sh: no node/state_disk3_xe_canary_none.tl in sources.sh's D3_XE=1 list" >&2; exit 1;; esac; fi
   # (the JIT keccak for r3, the roots of TL_D3_R3=1)
   # the front: node/state_api.tl's forwarders, and with TL_V3_PF=1 a
   # prefetch before every block of keys the workload reads
   # (src-tl/tests/d3pf_front.tl); no handler, so no transaction fields
   # (node/state_disk3_pfstub.tl)
   # shellcheck disable=SC2086
-  "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl $S/x86dec.tl $S/crypto/jit_bound.tl $T/mpt.tl $T/state_root.tl $SF \
+  "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl $S/x86dec.tl $S/crypto/jit_bound.tl $T/mpt.tl $T/state_root.tl $SF \
     $S/node/state_disk3_pfstub.tl $S/tests/d3pf_front.tl $S/tests/d3rs_front.tl $S/tests/d3c_front.tl $S/tests/d3w_front.tl "$TMPD/d3_shim.tl" $S/sys.tl ${XSHIM:-} "${DRIVER:-$S/drivers/node_state_disk.tl}" -o "$OUT"
   exit 0
 fi
 # shellcheck disable=SC2086
-"$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
+"$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
   "$SFULL" $S/node/state_api.tl $EXTRA $S/sys.tl ${XSHIM:+$T/pages.tl} ${XSHIM:-} "${DRIVER:-$S/drivers/node_state_disk.tl}" -o "$OUT"

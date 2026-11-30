@@ -58,20 +58,20 @@ const JT_REC = 513;
         return 0;
     }
     let t = js_tok;
-    if t == JS_STR {
+    if t == JsTok.Str {
         jt_str();
         js_next();
         return 0;
     }
-    if t == JS_NUM || t == JS_TRUE || t == JS_FALSE || t == JS_NULL {
+    if t == JsTok.Num || t == JsTok.True || t == JsTok.False || t == JsTok.Null {
         js_put_raw(js_s, js_e);
         js_next();
         return 0;
     }
-    if t == JS_LBRACK {
+    if t == JsTok.LBrack {
         put('[');
         js_next();
-        if js_tok == JS_RBRACK {
+        if js_tok == JsTok.RBrack {
             put(']');
             js_next();
             return 0;
@@ -80,20 +80,20 @@ const JT_REC = 513;
         while lp < JS_STEPS fuel JS_STEPS {
             lp = lp + 1;
             jt_value(dep - 1);
-            if js_tok == JS_COMMA {
+            if js_tok == JsTok.Comma {
                 put(',');
                 js_next();
                 continue;
             }
-            js_want(JS_RBRACK);
+            js_want(JsTok.RBrack);
             put(']');
             return 0;
         }
     }
-    if t == JS_LBRACE {
+    if t == JsTok.LBrace {
         put('{');
         js_next();
-        if js_tok == JS_RBRACE {
+        if js_tok == JsTok.RBrace {
             put('}');
             js_next();
             return 0;
@@ -101,21 +101,21 @@ const JT_REC = 513;
         let lp = 0;
         while lp < JS_STEPS fuel JS_STEPS {
             lp = lp + 1;
-            if js_tok != JS_STR {
+            if js_tok != JsTok.Str {
                 js_pos = js_t0;
                 js_fail();
             }
             jt_str();
             js_next();
-            js_want(JS_COLON);
+            js_want(JsTok.Colon);
             put(':');
             jt_value(dep - 1);
-            if js_tok == JS_COMMA {
+            if js_tok == JsTok.Comma {
                 put(',');
                 js_next();
                 continue;
             }
-            js_want(JS_RBRACE);
+            js_want(JsTok.RBrace);
             put('}');
             return 0;
         }

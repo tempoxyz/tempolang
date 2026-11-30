@@ -100,13 +100,36 @@ var un_mint: [u64; SYM_CAP];
 var un_pred: [u8; SYM_CAP];
 var un_predfn: [u64; SYM_CAP];
 var un_any: u64;
-var un_text: [u8; 32] = "unitsealeduntilfork";
+var un_text: [u8; 40] = "unitsealeduntilforkfieldunitless";
 // Symbols of the words "unit", "sealed", "until" and "fork", + 1 (0: never
 // spelled).
 var un_wunit: u64;
 var un_wseal: u64;
 var un_wuntil: u64;
 var un_wfork: u64;
+// Symbols of the words "field" and "unitless", + 1 (0: never spelled).
+var un_wfield: u64;
+var un_wless: u64;
+// Per const symbol: the unit symbol + 1 of the record field it is the
+// offset of ("field K: U;"): load64(E + K) is a U, and store64(E + K, v)
+// takes one (110).
+var un_fld: [u64; SYM_CAP];
+// Per unit symbol: a narrowed unit's full unit symbol + 1 ("unit W = U &
+// K;": W is U narrowed by a mask, the value U & K).
+var un_wal: [u64; SYM_CAP];
+// Per unit symbol: an affine unit's difference unit symbol + 1 ("unit Off
+// + Len;": Off + Len and Off - Len are Off, Off - Off is Len).
+var un_aff: [u64; SYM_CAP];
+// A narrowed value of unit U (a symbol + 1) has the unit UN_WRAP + U; an
+// equality of two narrowed values (it says the low bits agree, not that
+// the values do), or an order of two (views of different epochs), has
+// UN_WEQ until a conjunct joins it (147).
+const UN_WRAP = 1099511627776;
+const UN_WEQ = 2199023255552;
+// A disequality of two narrowed values: sound alone (values whose low
+// bits differ differ), but its else, and the code past a then block that
+// leaves, run on the equality (147).
+const UN_WNE = 2199023255553;
 // Per symbol: an until-fork unit ("unit NAME = f until fork;").
 var un_fk: [u8; SYM_CAP];
 // Per function symbol: a fork wrapper (its body returns a fork's result).
@@ -172,12 +195,12 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
     let b = sym_start[y];
     let k = 0;
     while k < n fuel 16 {
-        if k >= 16 || off >= 32 || b >= POOL_CAP {
+        if k >= 16 || off >= 40 || b >= POOL_CAP {
             fail_at(1, 0);
         }
         let p = b + k;
         let q = off + k;
-        if p >= POOL_CAP || q >= 32 {
+        if p >= POOL_CAP || q >= 40 {
             fail_at(1, 0);
         }
         if sym_pool[p] != un_text[q] {
@@ -198,11 +221,34 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
     if sl != 0 {
         return sl;
     }
-    if un_wunit == 0 && un_wseal == 0 {
+    if un_wunit == 0 && un_wseal == 0 && un_wfield == 0 && un_wless == 0 {
         return 0;
     }
     if t >= MAX_TOK {
         fail_at(1, 0);
+    }
+    // The domain-name rule's escapes, read by tlc meter0 (un_meter0):
+    // 'unitless "why";' (the file), 'unitless NAME "why";' (a global, or
+    // a function's parameters and result) and 'unitless F.P "why";' (one
+    // parameter).
+    if un_isword(t, un_wless) {
+        if un_tk(t + 1) == TK_STR && un_tp(t + 2, P_SEMI) {
+            return 3;
+        }
+        if un_tk(t + 1) == TK_IDENT && un_tk(t + 2) == TK_STR && un_tp(t + 3, P_SEMI) {
+            return 4;
+        }
+        if un_tk(t + 1) == TK_IDENT && un_tp(t + 2, P_DOT) && un_tk(t + 3) == TK_IDENT && un_tk(t + 4) == TK_STR && un_tp(t + 5, P_SEMI) {
+            return 6;
+        }
+        return 0;
+    }
+    // "field K: U;": the record field at offset K holds a U
+    if un_isword(t, un_wfield) {
+        if un_tk(t + 1) == TK_IDENT && un_tp(t + 2, P_COLON) && un_tk(t + 3) == TK_IDENT && un_tp(t + 4, P_SEMI) {
+            return 5;
+        }
+        return 0;
     }
     if un_tk(t) != TK_IDENT || un_tk(t + 1) != TK_IDENT {
         return 0;
@@ -220,6 +266,10 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
     if isu && un_tp(t + 2, P_AT) && un_tk(t + 3) == TK_IDENT && un_tp(t + 4, P_SEMI) {
         return 5;
     }
+    // "unit Off + Len;": a position and the unit of its differences
+    if isu && un_tp(t + 2, P_PLUS) && un_tk(t + 3) == TK_IDENT && un_tp(t + 4, P_SEMI) {
+        return 5;
+    }
     if un_tp(t + 2, P_EQ) == 0 || un_tk(t + 3) != TK_IDENT {
         return 0;
     }
@@ -232,7 +282,13 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
         }
         return 0;
     }
-    if un_isword(t + 4, un_wuntil) && un_isword(t + 5, un_wfork) && un_tp(t + 6, P_SEMI) {
+    // "unit NAME = f until fork;", or "until G;" for a generation G (an
+    // authorization that G's ender revokes: tl0c/taint.tl)
+    if un_isword(t + 4, un_wuntil) && un_tk(t + 5) == TK_IDENT && un_tp(t + 6, P_SEMI) {
+        return 7;
+    }
+    // "unit W = U & K;": U narrowed by the mask K (a number or const)
+    if un_tp(t + 4, P_AMP) && (un_tk(t + 5) == TK_NUM || un_tk(t + 5) == TK_IDENT) && un_tp(t + 6, P_SEMI) {
         return 7;
     }
     if un_tp(t + 4, P_STAR) == 0 {
@@ -282,11 +338,15 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
             un_wuntil = y + 1;
         } else if un_word(y, 15, 4) {
             un_wfork = y + 1;
+        } else if un_word(y, 19, 5) {
+            un_wfield = y + 1;
+        } else if un_word(y, 24, 8) {
+            un_wless = y + 1;
         }
         y = y + 1;
     }
     ses_words();
-    if un_wunit == 0 && un_wseal == 0 && ses_wsess == 0 {
+    if un_wunit == 0 && un_wseal == 0 && ses_wsess == 0 && un_wfield == 0 && un_wless == 0 {
         return 0;
     }
     let d = 0;
@@ -327,6 +387,21 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
                 }
                 un_ndecl = nd + 1;
                 skip = len - 1;
+            } else if len > 0 && un_isword(t, un_wless) {
+                skip = len - 1;
+            } else if len > 0 && un_isword(t, un_wfield) {
+                let k = un_tv(t + 1);
+                let fu = un_tv(t + 3);
+                if k >= SYM_CAP || fu >= SYM_CAP {
+                    fail_at(1, 0);
+                }
+                if un_fld[k] != 0 {
+                    fail_at(114, tok_line[t]);
+                }
+                un_fld[k] = fu + 1;
+                un_dtok[k] = t;
+                un_any = 1;
+                skip = len - 1;
             } else if len > 0 {
                 let n = un_tv(t + 1);
                 if n >= SYM_CAP {
@@ -340,11 +415,33 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
                 if ws != 0 && un_tv(t) == ws - 1 {
                     un_kind[n] = 2;
                 }
-                let uf = len == 7 && un_tp(t + 4, P_STAR) == 0;
-                if uf {
+                let uf = len == 7 && un_isword(t + 4, un_wuntil);
+                if uf && un_isword(t + 5, un_wfork) {
                     un_fk[n] = 1;
+                } else if uf {
+                    // "until G": sealed by f, a value of generation G
+                    // (tl0c/taint.tl's revocable authorizations)
+                    let gs = un_tv(t + 5);
+                    if gs >= SYM_CAP {
+                        fail_at(1, 0);
+                    }
+                    gn_ug[n] = gs + 1;
+                    tn_until_gen(n);
                 }
-                if len == 5 || len == 8 || uf {
+                let wa = len == 7 && un_tp(t + 4, P_AMP);
+                let af = len == 5 && un_tp(t + 2, P_PLUS);
+                if wa || af {
+                    let b = un_tv(t + 3);
+                    if b >= SYM_CAP {
+                        fail_at(1, 0);
+                    }
+                    if wa {
+                        un_wal[n] = b + 1;
+                    } else {
+                        un_aff[n] = b + 1;
+                    }
+                }
+                if (len == 5 && af == 0) || len == 8 || uf {
                     let m = un_tv(t + 3);
                     if m >= SYM_CAP {
                         fail_at(1, 0);
@@ -371,7 +468,7 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
                 if un_kind[n] == 2 {
                     un_nseal = ns + 1;
                 }
-                if len == 7 && uf == 0 {
+                if len == 7 && uf == 0 && wa == 0 {
                     let k = un_npr;
                     if k >= UN_PR {
                         t0_lim(19);
@@ -547,21 +644,28 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
     if un_inck {
         un_csites = nc + 1;
     }
-    if dst == src || dst == 0 {
+    // an equality of narrowed values passed on, stored or returned (147)
+    if src >= UN_WEQ || dst >= UN_WEQ {
+        un_fail(147, line);
         return 0;
     }
-    if src == 0 {
-        // A unit is a symbol + 1.
-        if dst > SYM_CAP {
-            fail_at(1, 0);
+    let d = un_cn(dst);
+    let s = un_cn(src);
+    if d == s || d == 0 {
+        return 0;
+    }
+    if s == 0 {
+        // plain into a narrowed unit
+        if d > SYM_CAP {
+            return 0;
         }
-        let u = dst - 1;
+        let u = d - 1;
         if un_kind[u] == 1 && un_mint[u] == 0 {
             return 0;
         }
         // a session state (tl0c/session.tl): made by its transitions only
         if un_kind[u] == 3 {
-            if ses_makes(un_cfn, dst) || ses_zero {
+            if ses_makes(un_cfn, d) || ses_zero {
                 return 0;
             }
             un_fail(121, line);
@@ -581,17 +685,111 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
         un_fail(115, line);
         return 0;
     }
+    // a narrowed value where its full unit (or another) goes, or the
+    // reverse
+    if s > SYM_CAP || d > SYM_CAP {
+        un_fail(code, line);
+        return 0;
+    }
     // a transition turns its own source token into its target
-    if ses_turns(un_cfn, src, dst) {
+    if ses_turns(un_cfn, s, d) {
         return 0;
     }
     un_fail(code, line);
     return 0;
 }
 
+// Whether token t is the function or global an escape item names
+// ("unitless NAME ..."): a name there is no use of it as a value.
+@total fn un_esc_name(t: u64) -> u64 {
+    return t >= 1 && un_isword(t - 1, un_wless);
+}
+
+// A unit as the checks compare it: a narrowed unit's name ("unit W = U &
+// K;") is U narrowed, UN_WRAP + U.
+@total fn un_cn(u: u64) -> u64 {
+    if u == 0 || u > SYM_CAP {
+        return u;
+    }
+    let w = un_wal[u - 1];
+    if w != 0 && w <= SYM_CAP {
+        return UN_WRAP + w;
+    }
+    return u;
+}
+
+// A unit as the session and generation passes see it: a narrowed value
+// and a narrowed equality are plain there.
+@total fn un_b(u: u64) -> u64 {
+    if u > SYM_CAP {
+        return 0;
+    }
+    return u;
+}
+
+// Whether c (canonical, un_cn) is a narrowed unit.
+@total fn un_isw(c: u64) -> u64 {
+    return c > UN_WRAP && c <= UN_WRAP + SYM_CAP;
+}
+
+// Whether a value of unit c (canonical) narrows to a narrowed unit: a
+// quantity (unit NAME; not sealed, minted, until fork, a generation's or
+// a refinement), or one already narrowed.
+@total fn un_nrw(c: u64) -> u64 {
+    if un_isw(c) {
+        return 1;
+    }
+    if c == 0 || c > SYM_CAP {
+        return 0;
+    }
+    let s = c - 1;
+    return un_kind[s] == 1 && un_mint[s] == 0 && un_fk[s] == 0 && gn_ug[s] == 0 && md_tyof[s] == 0;
+}
+
+@total fn un_wrap(c: u64) -> u64 {
+    if un_isw(c) {
+        return c;
+    }
+    if c == 0 || c > SYM_CAP {
+        return 0;
+    }
+    return UN_WRAP + c;
+}
+
+// Whether k is a mask of the low bits, 2^j - 1 for 0 < j < 64.
+@total fn un_lowmask(k: u64) -> u64 {
+    if k == 0 || k >= T0_U64_MAX {
+        return 0;
+    }
+    return (k & (k + 1)) == 0;
+}
+
+// x & M or M & x (M a number or const of the low bits, 2^j - 1) and x % N,
+// with x of a quantity unit U: the value is U narrowed (UN_WRAP + U), which
+// is not U (110 to 113 where U goes, 111 beside a U), and whose equality
+// with another narrowed U says only that the low bits agree (147). Any
+// other operation is un_binop's. l0: the left operand's one token (else
+// MAX_TOK); r0..r1: the right operand's tokens.
+@total fn un_mask(op: u64, a: u64, b: u64, l0: u64, r0: u64, r1: u64, line: u64) -> u64 {
+    if op == P_AMP || op == P_PCT {
+        let ca = un_cn(a);
+        let cb = un_cn(b);
+        if op == P_PCT && cb == 0 && un_nrw(ca) {
+            return un_wrap(ca);
+        }
+        if op == P_AMP && cb == 0 && un_nrw(ca) && r1 == r0 + 1 && un_kval(r0) && un_lowmask(un_kv) {
+            return un_wrap(ca);
+        }
+        if op == P_AMP && ca == 0 && un_nrw(cb) && l0 < MAX_TOK && un_kval(l0) && un_lowmask(un_kv) {
+            return un_wrap(cb);
+        }
+    }
+    return un_binop(op, a, b, line);
+}
+
 @total fn un_sealed(u: u64) -> u64 {
     if u > SYM_CAP {
-        fail_at(1, 0);
+        return 0;
     }
     return u != 0 && un_kind[u - 1] == 2;
 }
@@ -600,7 +798,7 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
 // ("unit NAME = f;"): arithmetic on it is plain.
 @total fn un_opaque(u: u64) -> u64 {
     if u > SYM_CAP {
-        fail_at(1, 0);
+        return 0;
     }
     return u != 0 && (un_kind[u - 1] >= 2 || un_mint[u - 1] != 0);
 }
@@ -608,7 +806,7 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
 // A predicate-sealed type ("sealed NAME = p(x);").
 @total fn un_ispred(u: u64) -> u64 {
     if u > SYM_CAP {
-        fail_at(1, 0);
+        return 0;
     }
     return u != 0 && un_pred[u - 1] != 0;
 }
@@ -617,7 +815,7 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
 // is plain.
 @total fn un_tagged(u: u64) -> u64 {
     if u > SYM_CAP {
-        fail_at(1, 0);
+        return 0;
     }
     return u != 0 && un_kind[u - 1] >= 2;
 }
@@ -649,7 +847,28 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
     return 0;
 }
 
-@total fn un_binop(op: u64, a: u64, b: u64, line: u64) -> u64 {
+@total fn un_binop(op: u64, a0: u64, b0: u64, line: u64) -> u64 {
+    let a = un_cn(a0);
+    let b = un_cn(b0);
+    // An equality of two narrowed values decides nothing alone: joined by
+    // && with another test it is one filter among several; || keeps a path
+    // on which it decides alone.
+    if op == P_ANDAND {
+        if a == UN_WEQ && b == UN_WEQ {
+            return UN_WEQ;
+        }
+        return 0;
+    }
+    if op == P_OROR {
+        if a == UN_WEQ || b == UN_WEQ {
+            return UN_WEQ;
+        }
+        return 0;
+    }
+    if a >= UN_WEQ || b >= UN_WEQ {
+        un_fail(147, line);
+        return 0;
+    }
     let cmp = op == P_EQEQ || op == P_NE || op == P_LT || op == P_LE || op == P_GT || op == P_GE;
     if cmp || op == P_PLUS || op == P_MINUS {
         if a != 0 || b != 0 {
@@ -659,11 +878,46 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
             }
             un_sites = ns + 1;
         }
+        // an affine pair ("unit Off + Len;"): Off + Len, Len + Off and
+        // Off - Len are Off, Len - Off is Len (what is left of a length
+        // past an offset), and Off compares with Len (a bound)
+        if a != 0 && b != 0 && a != b && a <= SYM_CAP && b <= SYM_CAP {
+            let da = un_aff[a - 1];
+            let db = un_aff[b - 1];
+            if da == b || db == a {
+                if cmp {
+                    return 0;
+                }
+                if op == P_PLUS && db == a {
+                    return b;
+                }
+                return a;
+            }
+        }
+        // x - (x & M), x - x % N: a quantity rounded down to a multiple
+        // is the same quantity
+        if op == P_MINUS && un_isw(b) && b == un_wrap(a) {
+            return a;
+        }
         if a != 0 && b != 0 && a != b && un_tagged(a) == 0 && un_tagged(b) == 0 {
             un_fail(111, line);
         }
+        // equal or ordered low bits say nothing of the full values
+        if op != P_NE && cmp && a == b && un_isw(a) {
+            return UN_WEQ;
+        }
+        if op == P_NE && a == b && un_isw(a) {
+            return UN_WNE;
+        }
         if cmp || un_opaque(a) || un_opaque(b) {
             return 0;
+        }
+        // Off - Off is Len
+        if op == P_MINUS && a == b && a != 0 && a <= SYM_CAP {
+            let d = un_aff[a - 1];
+            if d != 0 {
+                return d;
+            }
         }
         if a != 0 {
             return a;
@@ -715,6 +969,11 @@ fn un_expr(min: u64) -> u64 {
         fail_at(1, 0);
     }
     let u = un_unary_d(dep - 1);
+    // the left operand's one token, for un_mask's "M & x"
+    let l0 = MAX_TOK;
+    if tp == s0 + 1 {
+        l0 = s0;
+    }
     // A fresh session token (tl0c/session.tl) as an operand is dropped.
     let tm = ses_tmp;
     // Each operator takes a token, so the tokens bound the loop.
@@ -734,9 +993,11 @@ fn un_expr(min: u64) -> u64 {
         tp = t + 1;
         ses_barg(tm, line);
         tm = 0;
+        let r0 = tp;
         let v = un_expr_d(dep - 1, lv + 1);
         ses_barg(ses_tmp, line);
-        u = un_binop(op, u, v, line);
+        u = un_mask(op, u, v, l0, r0, tp, line);
+        l0 = MAX_TOK;
     }
     ses_tmp = tm;
     if it >= MAX_TOK {
@@ -849,6 +1110,9 @@ fn un_call(n: u64) -> u64 {
         fail_at(1, 0);
     }
     let user = un_isfn[n] != 0 && (n < S_EXIT || n > S_NW_LAST);
+    // a record field's unit: load64's result, store64's value (un_fld)
+    let fu = 0;
+    let sf = 0;
     let fk = 0;
     if t >= 2 {
         fk = un_fork_at(t - 2);
@@ -856,7 +1120,9 @@ fn un_call(n: u64) -> u64 {
     // Each argument takes a token, so the tokens bound the loop.
     let k = 0;
     while k < MAX_TOK && eat_p(P_RP) == 0 fuel MAX_TOK {
+        let a0 = tp;
         let a = un_expr_d(dep - 1, 1);
+        let a1 = tp;
         let ar = un_rname;
         let atm = ses_tmp;
         if user && k < fn_np[n] {
@@ -888,7 +1154,7 @@ fn un_call(n: u64) -> u64 {
             } else {
                 un_into(d, a, 112, line);
             }
-            ses_arg(n, d, a, ar, atm, line);
+            ses_arg(n, d, un_b(a), ar, atm, line);
             if un_sealed(d) && un_ispred(d) == 0 {
                 let f = un_cfn;
                 let r = un_rname;
@@ -901,8 +1167,19 @@ fn un_call(n: u64) -> u64 {
             }
         } else {
             ses_barg(atm, line);
-            if k == 1 && (n == S_STORE64 || n == S_STORE8) {
+            if k == 1 && (n == S_STORE64 || n == S_STORE8 || n == S_STORE32 || n == S_STORE64_NT) {
                 gn_store(0, a, line);
+            }
+            if k == 0 && (n == S_LOAD64 || n == S_STORE64) {
+                let f = un_fld_at(a0, a1);
+                if n == S_LOAD64 {
+                    fu = f;
+                } else {
+                    sf = f;
+                }
+            }
+            if k == 1 && n == S_STORE64 && sf != 0 {
+                un_into(sf, a, 110, line);
             }
         }
         k = k + 1;
@@ -920,6 +1197,65 @@ fn un_call(n: u64) -> u64 {
     gn_call_ends(n);
     if user {
         return un_ret[n];
+    }
+    return fu;
+}
+
+// The unit of the record field an address from token a to b (exclusive)
+// names: "E + K" or "K + E", K a const declared "field K: U;" (no local of
+// that name); else 0.
+@total fn un_fld_at(a: u64, b: u64) -> u64 {
+    if b >= MAX_TOK || a >= MAX_TOK {
+        return 0;
+    }
+    if b < a + 3 {
+        return 0;
+    }
+    let k = b - 1;
+    if un_tk(k) == TK_IDENT && un_tp(k - 1, P_PLUS) {
+        let s = un_tv(k);
+        if s < SYM_CAP && un_isl[s] == 0 && un_fld[s] != 0 {
+            return un_fld[s];
+        }
+    }
+    if un_tk(a) == TK_IDENT && un_tp(a + 1, P_PLUS) {
+        let s = un_tv(a);
+        if s < SYM_CAP && un_isl[s] == 0 && un_fld[s] != 0 {
+            return un_fld[s];
+        }
+    }
+    return 0;
+}
+
+// The field, narrowed and affine declarations name quantity units ("unit
+// NAME;"), and a narrowed or affine unit's is not itself narrowed (114).
+fn un_decls_ok() -> u64 {
+    let y = 0;
+    while y < n_sym && y < SYM_CAP fuel SYM_CAP {
+        let f = un_fld[y];
+        let w = un_wal[y];
+        let x = un_aff[y];
+        if w != 0 {
+            x = w;
+        }
+        if f != 0 {
+            x = f;
+        }
+        if x != 0 {
+            if x > SYM_CAP {
+                fail_at(1, 0);
+            }
+            let k = x - 1;
+            let ok = un_kind[k] == 1 && un_mint[k] == 0 && un_fk[k] == 0 && (f != 0 || un_wal[k] == 0);
+            if ok == 0 {
+                let t = un_dtok[y];
+                if t >= MAX_TOK {
+                    fail_at(1, 0);
+                }
+                fail_at(114, tok_line[t]);
+            }
+        }
+        y = y + 1;
     }
     return 0;
 }
@@ -987,11 +1323,8 @@ fn un_call(n: u64) -> u64 {
         fail_at(1, 0);
     }
     let u = un_lu[n];
-    if ses_lhs != 0 || u == 0 {
+    if ses_lhs != 0 || u == 0 || u > SYM_CAP {
         return 0;
-    }
-    if u > SYM_CAP {
-        fail_at(1, 0);
     }
     gn_stale(n, u, line);
     if un_fk[u - 1] != 0 && un_fg[n] < un_nfork {
@@ -1319,9 +1652,9 @@ fn un_stmt() -> u64 {
             un_into(d, u, 110, line);
             u = d;
         }
-        ses_let(n, u, r, tm, line);
+        ses_let(n, un_b(u), r, tm, line);
         un_bind(n, u);
-        ses_bind(n, u, line);
+        ses_bind(n, un_b(u), line);
         // a start that cannot fail (tl0c/session.tl ses_one_ret) made a
         // checked token
         if tm && ses_always[ses_tmpf] {
@@ -1341,7 +1674,9 @@ fn un_stmt() -> u64 {
             un_forked();
         }
         gn_loop_ends(tp);
-        un_expr(1);
+        if un_expr(1) == UN_WEQ {
+            un_fail(147, line);
+        }
         ses_barg(ses_tmp, line);
         want_kw(S_FUEL);
         let f = tp;
@@ -1403,7 +1738,7 @@ fn un_stmt() -> u64 {
         if tok_kind[t] == TK_IDENT && tg < SYM_CAP && un_isl[tg] == 0 && gv_def[tg] {
             gn_store(tg + 1, u, line);
         }
-        ses_assign(x, l, r, tm, line);
+        ses_assign(x, un_b(l), r, tm, line);
         if x != 0 && un_chk[x - 1] != 0 {
             un_set_chk(x - 1, 0);
         }
@@ -1563,7 +1898,13 @@ fn un_if() -> u64 {
         }
     }
     let line = tok_line[c];
-    un_expr(1);
+    // a narrowed equality as the whole decision (147); a narrowed
+    // disequality's else and the code past its leaving then block run on
+    // the equality (below)
+    let cu = un_expr(1);
+    if cu == UN_WEQ {
+        un_fail(147, line);
+    }
     ses_barg(ses_tmp, line);
     let m = un_nlog;
     // Session tokens (tl0c/session.tl): the branches' statuses joined; the
@@ -1592,6 +1933,9 @@ fn un_if() -> u64 {
     let lx = un_lastx;
     un_undo(m);
     ses_if_mid(sb, m);
+    if cu == UN_WNE && (lx || tk_is_kw(S_ELSE)) {
+        un_fail(147, line);
+    }
     if pos {
         ses_null(g);
     }
@@ -1702,6 +2046,7 @@ var un_csites: u64;
 // function's units, in every program (119 needs no unit declared).
 fn un_check() -> u64 {
     un_sigs();
+    un_decls_ok();
     un_forkers();
     ses_noret_all();
     ses_park_all();
@@ -1758,3 +2103,253 @@ fn un_check() -> u64 {
     }
     return 0;
 }
+
+// ---- tlc meter0: the domain-name rule (148) ----
+//
+// In node/, exec/, store/, xe/, consensus/ and net/ (scripts/meter.sh picks
+// the files by path; tl0c reads programs without their files' names), a
+// global, a parameter or a function's result whose name says it holds a
+// domain quantity has a unit (any type but u64: a unit, a sealed type, a
+// session state, a refinement), or a counted escape with its reason, else
+// it is error 148. The names, split into words at "_":
+//
+//     gas, nonce, root, hash, time,    anywhere in the name
+//     chainid, chain_id
+//     height, number, bn, epoch, view  a whole word
+//     ts, ms, off, len                 the last word
+//
+// A result counts when its function's last word is one of gas, nonce,
+// chainid, height, number, bn, epoch, view, time, ts, ms, off or len (a
+// function named for a hash or a root writes it through a pointer and
+// returns a status). Only u64 values are quantities: a u8 buffer is
+// bytes. The escapes: 'unitless "why";' (the whole file), 'unitless NAME
+// "why";' (a global, or every parameter and the result of the function
+// NAME) and 'unitless F.P "why";' (one parameter). meter0 prints
+// "U <typed> <escaped> <untyped>" and, per declaration without either,
+// "V <line> <name>" (F.P for a parameter, F() for a result).
+var un_pat: [u8; 72] = "gasnonceroothashchainidheightnumberbnepochviewtimetsmsofflenchain_id";
+var un_esc: [u8; SYM_CAP];
+const UN_EP = 65536;
+var un_escf: [u64; UN_EP];
+var un_escp: [u64; UN_EP];
+@capacity(UN_EP, fatal) var un_nesc: u64;
+var un_mod: u64;
+var un_mty: u64;
+var un_mes: u64;
+var un_mun: u64;
+
+// Byte i of symbol s's name (0 past it).
+@total fn un_nb(s: u64, i: u64) -> u64 {
+    if s >= SYM_CAP || i >= sym_len[s] {
+        return 0;
+    }
+    let p = sym_start[s] + i;
+    if p >= POOL_CAP {
+        return 0;
+    }
+    return sym_pool[p];
+}
+
+// Whether un_pat[o..o + n] is at byte i of symbol s's name.
+@total fn un_pat_at(s: u64, i: u64, o: u64, n: u64) -> u64 {
+    let k = 0;
+    while k < n && k < 16 fuel 16 {
+        let q = o + k;
+        if q >= 72 || i >= POOL_CAP {
+            return 0;
+        }
+        if un_nb(s, i + k) != un_pat[q] {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+// Whether symbol s's name holds un_pat[o..o + n]: anywhere (w 0), as a
+// whole word (w 1) or as its last word (w 2).
+@total fn un_has(s: u64, o: u64, n: u64, w: u64) -> u64 {
+    if s >= SYM_CAP {
+        return 0;
+    }
+    let l = sym_len[s];
+    if l < n || l > 4096 {
+        return 0;
+    }
+    let i = 0;
+    while i + n <= l && i < 4096 fuel 4096 {
+        let st = i == 0 || un_nb(s, i - 1) == '_';
+        let en = i + n == l || un_nb(s, i + n) == '_';
+        let ok = w == 0 || (w == 1 && st && en) || (w == 2 && st && i + n == l);
+        if ok && un_pat_at(s, i, o, n) {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Whether symbol s names a domain quantity: as a global or parameter (r
+// 0), or as a function whose result is one (r 1).
+@total fn un_dom(s: u64, r: u64) -> u64 {
+    let w = 0;
+    if r {
+        w = 2;
+    }
+    if un_has(s, 0, 3, w) || un_has(s, 3, 5, w) || un_has(s, 16, 7, w) || un_has(s, 60, 8, w) || un_has(s, 46, 4, w) {
+        return 1;
+    }
+    if r == 0 && (un_has(s, 8, 4, 0) || un_has(s, 12, 4, 0)) {
+        return 1;
+    }
+    let ww = 1;
+    if r {
+        ww = 2;
+    }
+    if un_has(s, 23, 6, ww) || un_has(s, 29, 6, ww) || un_has(s, 35, 2, ww) || un_has(s, 37, 5, ww) || un_has(s, 42, 4, ww) {
+        return 1;
+    }
+    return un_has(s, 50, 2, 2) || un_has(s, 52, 2, 2) || un_has(s, 54, 3, 2) || un_has(s, 57, 3, 2);
+}
+
+// Whether the declaration (function f's parameter p, or global or result
+// f with p SYM_CAP) is escaped.
+@total fn un_escaped(f: u64, p: u64) -> u64 {
+    if un_mod != 0 {
+        return 1;
+    }
+    if f < SYM_CAP && un_esc[f] != 0 {
+        return 1;
+    }
+    let k = 0;
+    while k < un_nesc fuel UN_EP {
+        if un_escf[k] == f && un_escp[k] == p {
+            return 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// One declaration of a domain name: its type at token ty (the elements'
+// type for an array), named f (and p for a parameter, else SYM_CAP; r for
+// a result) at line.
+@total fn un_mdecl(f: u64, p: u64, r: u64, ty: u64, line: u64) -> u64 {
+    let n = f;
+    if p < SYM_CAP {
+        n = p;
+    }
+    if un_tk(ty) != TK_IDENT || un_dom(n, r) == 0 {
+        return 0;
+    }
+    let v = un_tv(ty);
+    if v == S_U8 {
+        return 0;
+    }
+    if v != S_U64 {
+        un_mty = wadd(un_mty, 1);
+        return 0;
+    }
+    if un_escaped(f, p) {
+        un_mes = wadd(un_mes, 1);
+        return 0;
+    }
+    un_mun = wadd(un_mun, 1);
+    put('V');
+    put(' ');
+    put_num(line);
+    put(' ');
+    mt_sym_put(f);
+    if p < SYM_CAP {
+        put('.');
+        mt_sym_put(p);
+    }
+    if r {
+        put('(');
+        put(')');
+    }
+    put(10);
+    return 0;
+}
+
+// From tl0c_meter0 (tl0c/checked.tl), on the file's tokens: the rule's
+// lines (above).
+fn un_meter0() -> u64 {
+    let y = S_NW_LAST + 1;
+    while y < n_sym && y < SYM_CAP fuel SYM_CAP {
+        if un_word(y, 24, 8) {
+            un_wless = y + 1;
+        }
+        y = y + 1;
+    }
+    // the escapes
+    let t = 0;
+    let d = 0;
+    while t < MAX_TOK && tok_kind[t] != TK_EOF fuel MAX_TOK {
+        if un_tp(t, P_LB) && d < MAX_TOK {
+            d = d + 1;
+        } else if un_tp(t, P_RB) && d > 0 {
+            d = d - 1;
+        } else if d == 0 && un_isword(t, un_wless) {
+            let len = un_item_at(t);
+            let a = un_tv(t + 1);
+            if len == 3 {
+                un_mod = 1;
+            } else if len == 4 && a < SYM_CAP {
+                un_esc[a] = 1;
+            } else if len == 6 {
+                let k = un_nesc;
+                if k >= UN_EP {
+                    t0_lim(22);
+                }
+                un_escf[k] = a;
+                un_escp[k] = un_tv(t + 3);
+                un_nesc = k + 1;
+            }
+        }
+        t = t + 1;
+    }
+    // the declarations
+    t = 0;
+    d = 0;
+    while t < MAX_TOK && tok_kind[t] != TK_EOF fuel MAX_TOK {
+        if un_tp(t, P_LB) && d < MAX_TOK {
+            d = d + 1;
+        } else if un_tp(t, P_RB) && d > 0 {
+            d = d - 1;
+        } else if d == 0 && un_tk(t) == TK_IDENT && un_tv(t) == S_VAR && un_tk(t + 1) == TK_IDENT && un_tp(t + 2, P_COLON) {
+            let ty = t + 3;
+            if un_tp(ty, P_LS) {
+                ty = t + 4;
+            }
+            un_mdecl(un_tv(t + 1), SYM_CAP, 0, ty, tok_line[t]);
+        } else if d == 0 && un_tk(t) == TK_IDENT && un_tv(t) == S_FN && un_tk(t + 1) == TK_IDENT && un_tp(t + 2, P_LP) {
+            let f = un_tv(t + 1);
+            let line = tok_line[t];
+            let q = t + 3;
+            let pk = 0;
+            while pk < MAX_TOK && q < MAX_TOK && un_tk(q) == TK_IDENT && un_tp(q + 1, P_COLON) fuel MAX_TOK {
+                pk = pk + 1;
+                un_mdecl(f, un_tv(q), 0, q + 2, line);
+                q = q + 3;
+                if un_tp(q, P_COMMA) {
+                    q = q + 1;
+                }
+            }
+            if q < MAX_TOK && un_tp(q, P_RP) && un_tp(q + 1, P_ARROW) {
+                un_mdecl(f, SYM_CAP, 1, q + 2, line);
+            }
+        }
+        t = t + 1;
+    }
+    put('U');
+    put(' ');
+    put_num(un_mty);
+    put(' ');
+    put_num(un_mes);
+    put(' ');
+    put_num(un_mun);
+    put(10);
+    return 0;
+}
+@halts("the compiler: a bad program or a full table stops it with its error code");

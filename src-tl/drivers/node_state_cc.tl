@@ -108,15 +108,15 @@ fn ck(id: u64, got: u64, want: u64) -> u64 {
     return 0;
 }
 
-// The commitment of account k equals commitment j (status IF_OK).
+// The commitment of account k equals commitment j (status IfRes.Ok).
 @pre(k < 16 && j < 5) fn ck_cc(id: u64, k: u64, j: u64) -> u64 {
-    ck(id, state_config_commitment(cc_a(k), bufaddr(cc_got)), IF_OK);
+    ck(id, state_config_commitment(cc_a(k), bufaddr(cc_got)), IfRes.Ok);
     ck(wadd(id, 1), mem_eq(bufaddr(cc_got), cc_hh(j), 32), 1);
     return 0;
 }
 
 @pre(g < 4) fn ck_root(id: u64, g: u64) -> u64 {
-    ck(id, state_root(bufaddr(cc_got)), IF_OK);
+    ck(id, state_root(bufaddr(cc_got)), IfRes.Ok);
     ck(wadd(id, 1), mem_eq(bufaddr(cc_got), cc_g(g), 32), 1);
     return 0;
 }
@@ -129,15 +129,15 @@ fn ck(id: u64, got: u64, want: u64) -> u64 {
         exit(90);
         return 0;
     }
-    let k = wn_kind[id];
-    if k != WK_LEAF && k != WK_EXT && k != WK_BRANCH {
+    let k = WtKind(wn_kind[id]);
+    if k != WtKind.Leaf && k != WtKind.Ext && k != WtKind.Branch {
         return 0;
     }
     let n = wt_enc(id, bufaddr(cc_buf));
     wt_add(bufaddr(cc_buf), n);
-    if k == WK_EXT {
+    if k == WtKind.Ext {
         cc_dump(d - 1, wn_c[id]);
-    } else if k == WK_BRANCH {
+    } else if k == WtKind.Branch {
         let ch = wt_mem(wn_a[id], 128);
         let j = 0;
         while j < 16 fuel 16 {
@@ -320,7 +320,7 @@ fn cc_witness_blocks() -> u64 {
     ck(6, mem_eq(cc_g(0), cc_g(1), 32), 0);
 
     // block 1 (T14): decode, re-encode identically, write
-    ck(10, cc_begin(IF_HF_T14, bufaddr(cc_root_p)), IF_OK);
+    ck(10, cc_begin(IF_HF_T14, bufaddr(cc_root_p)), IfRes.Ok);
     ck_cc(11, CA, 1);
     ck_cc(13, CB, 0);
     ck_cc(15, CC, 2);
@@ -357,26 +357,26 @@ fn cc_witness_blocks() -> u64 {
     state_abort();
 
     // block 2 (T13): an extension before T14 is rejected
-    ck(50, cc_begin(IF_HF_T14 - 1, bufaddr(cc_root_p)), IF_OK);
-    ck(51, state_config_commitment(cc_a(CA), bufaddr(cc_got)), IF_INVALID);
+    ck(50, cc_begin(IF_HF_T14 - 1, bufaddr(cc_root_p)), IfRes.Ok);
+    ck(51, state_config_commitment(cc_a(CA), bufaddr(cc_got)), IfRes.Invalid);
     ck_cc(52, CB, 0);
-    ck(54, state_root(bufaddr(cc_got)), IF_UNAVAILABLE);
+    ck(54, state_root(bufaddr(cc_got)), IfRes.Unavailable);
     state_abort();
 
     // block 3 (T14): malformed extensions are rejected; the good ones read
-    ck(60, cc_begin(IF_HF_T14, bufaddr(cc_root_m)), IF_OK);
+    ck(60, cc_begin(IF_HF_T14, bufaddr(cc_root_m)), IfRes.Ok);
     ck_cc(61, CA, 1);
-    ck(63, state_root(bufaddr(cc_got)), IF_OK);
+    ck(63, state_root(bufaddr(cc_got)), IfRes.Ok);
     ck(64, mem_eq(bufaddr(cc_got), bufaddr(cc_root_m), 32), 1);
     state_abort();
-    ck(65, cc_begin(IF_HF_T14, bufaddr(cc_root_m)), IF_OK);
+    ck(65, cc_begin(IF_HF_T14, bufaddr(cc_root_m)), IfRes.Ok);
     let k = 0;
     while k < 8 fuel 8 {
-        ck(wadd(70, k), state_config_commitment(cc_a(CM + k), bufaddr(cc_got)), IF_INVALID);
+        ck(wadd(70, k), state_config_commitment(cc_a(CM + k), bufaddr(cc_got)), IfRes.Invalid);
         k = k + 1;
     }
     ck_cc(80, CA, 1);
-    ck(82, state_root(bufaddr(cc_got)), IF_UNAVAILABLE);
+    ck(82, state_root(bufaddr(cc_got)), IfRes.Unavailable);
     state_abort();
     return 0;
 }

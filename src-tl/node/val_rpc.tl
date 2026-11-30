@@ -39,8 +39,8 @@
 //                         found (node/val_glue.tl's intake queue).
 //   vr_poll_until(end)    vr_poll for at most until the clock passes end
 //                         (us): node/val_glue.tl node_intake.
-// With TL_RPCW=<k> in the environment (default VR_FR_K, VR_FR_KD over a
-// disk store; 0: none) k front worker
+// With TL_RPCW=<k> in the environment (default the pool's CPUs, lib/
+// layout.tl; 0: none) k front worker
 // processes (node/rpc_workers.tl rfr_*) own the listener: they read the
 // HTTP, parse the JSON and decode, hash and recover the sender of each
 // eth_sendRawTransaction call, and post the calls on their rings; vr_poll
@@ -55,6 +55,8 @@
 // time to live) and its other sources (the "M" file); a transaction it
 // drops comes back after the next block while the RPC pool holds it.
 // Builds without RPC link node/vt_commit_none.tl instead. Names vr_.
+
+@deterministic;
 
 var vr_on: u64;
 var vr_n_sink: u64;          // handed to the mempool
@@ -104,6 +106,7 @@ fn vr_listen(port: u64) -> u64 {
     if rh_listen(port) != 0 {
         return 1;
     }
+    nd_lfd_add(rh_lfd, ND_LFD_RPC);      // closed in forked workers (node/hex.tl)
     vr_on = 1;
     vr_hold_n = imp_env(bufaddr(vr_k_hold), 12, VR_HOLD);
     rfr_hold_ms = imp_env(bufaddr(vr_k_holdms), 15, VR_HOLD_MS);
@@ -119,20 +122,16 @@ fn vr_listen(port: u64) -> u64 {
 // Front workers by default (node/rpc_fw.tl): event-loop processes, each
 // owning many connections and never waiting on admission; their calls reach
 // the validator's thread through their rings (vr_fr_drain, between its
-// network polls). Over a disk store 4 (TL_RPCW, FW_MAX at most). The
+// network polls). As many as the pool's CPUs, 2 to FW_MAX (lib/layout.tl
+// ly_count; TL_RPCW overrides). The
 // blocking workers before held one request each until it was admitted, so
 // a disk store needed 32 of them (cold 1,548 -> 2,011 tx/s against 6 on the
 // 10 GiB real-state load, docs/REAL_STATE.md "Intake: 32 front workers",
 // 2026-11-23). The store is open by now (st_fetch).
-const VR_FR_K = 2;
-const VR_FR_KD = 4;
 var vr_fr_pend: u64;
 fn vr_fr_go() -> u64 {
-    let d = VR_FR_K;
-    if st_fetch != 0 {
-        d = VR_FR_KD;
-    }
-    vr_fr_k = imp_env(bufaddr(vr_k_rpcw), 8, d);
+    pl_init();                       // the RPC pool's buffers before the first admission (static allocation)
+    vr_fr_k = ly_use(LY_FRONT, imp_env(bufaddr(vr_k_rpcw), 8, ly_count(LY_FRONT)));
     if vr_fr_pend == 1 && spv_env() != 1 {
         vr_fr_n = rfr_start(vr_fr_k);
     }
@@ -148,12 +147,12 @@ fn vr_fr_go() -> u64 {
 // its answer's return in rpc_extra_ret.
 @grant(lanegap) @span(m, mn) fn pl_sink_more(m: u64, mn: u64) -> u64 {
     let k = vh_method(m, mn);
-    if k == 0 {
+    if k == VhMethod.None {
         return 0;
     }
     pl_init();
     let n = 0;
-    if k == VH_FUND {
+    if k == VhMethod.Fund {
         if rpc_np < 1 {
             rpc_extra_ret = flt_no_more();
             return 1;
@@ -175,7 +174,7 @@ fn vr_fr_go() -> u64 {
         }
         mem_copy(bufaddr(vh_hs), pl_tw(14), 32);
         n = 1;
-    } else if k != VH_CVER {
+    } else if k != VhMethod.Cver {
         // every pool entry removed, the block builder's copy too
         let i = 0;
         while i < PL_N fuel PL_N {
@@ -192,9 +191,9 @@ fn vr_fr_go() -> u64 {
 
 // The hold (TL_RPC_HOLD) from the pool's pending count: set at vr_hold_n,
 // cleared below three quarters of it. Each vr_poll and vr_poll_until.
-var vr_hold_msv: u64;              // the stats line's copies: time held (ms),
+var vr_hold_msv: Millis;              // the stats line's copies: time held (ms),
 var vr_hreq: u64;                  // requests the front workers held,
-var vr_hreq_ms: u64;               // their time held (ms),
+var vr_hreq_ms: Millis;               // their time held (ms),
 var vr_hshed: u64;                 // calls refused after the longest hold
 fn vr_hold_tick() -> u64 {
     vr_hold_msv = vr_hold_ms();
@@ -221,7 +220,7 @@ fn vr_hold_tick() -> u64 {
 }
 
 // The time held so far (ms), the current hold included.
-fn vr_hold_ms() -> u64 {
+fn vr_hold_ms() -> Millis {
     if vr_hold == 1 { return wadd(vr_hold_us, wsub(imp_now_us(), vr_hold_t)) / 1000; }
     return vr_hold_us / 1000;
 }
@@ -247,8 +246,7 @@ var vr_fr_s: u64;                  // vr_fr_e is rfr_ent(vr_fr_s, vr_fr_d)
 var vr_fr_d: u64;
 fn vr_fr_one(s: u64, d: u64) -> u64 {
     let e = rfr_ent(s, d);
-    pl_init();
-    let n = load64(e);
+    let n = load64(e);           // (the pool is up: vr_fr_go, the mempool process (node/spv.tl) or xe's intake (node/spv.tl spv_start, after xin_start) start it)
     mem_copy(pl_buf, e + RFR_EBYTES, n);
     rpc_eneg = 0;
     rpc_ecode = 0;
@@ -280,7 +278,7 @@ fn vr_fr_one(s: u64, d: u64) -> u64 {
     return 0;
 }
 
-fn vr_fr_drain(end: u64) -> u64 {
+@run fn vr_fr_drain(end: u64) -> u64 {
     if vr_fr_n == 0 {
         return 0;
     }
@@ -401,6 +399,28 @@ fn vr_poll_until(end: u64) -> u64 {
         return spv_post_block(raw, n, 0);
     }
     return rpc_after_block(raw, n, raw, 0);
+}
+
+// node/rpc.tl rpc_after_block: 1 when the pool's mp_hx holds the n
+// transaction hashes of block d32 (its seal's: node/pr_hx.tl pr_hx_seal,
+// xe/xe_pipe.tl xe_seal_keep, node/pipe.tl pp_hx_arm; or its verification's
+// or finalization's, node/mempool.tl mp_txh), so the RPC store copies them
+// (rs_hx_at) instead of hashing every transaction again.
+@span(d32, 32) fn rs_hx_has(d32: u64, n: u64) -> u64 {
+    if mp_hx_ok == 1 && mp_hx_n == n && n <= MP_HXN && mem_eq(bufaddr(mp_hx_d), d32, 32) == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// Transaction k's kept hash (rs_hx_has said 1 for its block) into out32.
+@span(out32, 32) fn rs_hx_at(k: u64, out32: u64) -> u64 {
+    if k >= mp_hx_n || k >= MP_HXN {
+        rt_fatal(99);                   // rs_hx_has checked the count
+        return 0;
+    }
+    mem_copy(out32, mp_hxp(k), 32);
+    return 0;
 }
 
 // 1 when each committed block's receipts must come from its own
@@ -580,7 +600,7 @@ fn pl_rec_batch() -> u64 {
         if (load64(e + 8) & 1) == 1 && mem_eq(e + 16, h32, 32) == 1 {
             mem_copy(out20, e + 48, 20);
             vr_n_fr_rec = wadd(vr_n_fr_rec, 1);
-            return IF_OK;
+            return IfRes.Ok;
         }
         return 99;
     }
@@ -631,7 +651,7 @@ fn pl_rec_batch() -> u64 {
 
 // A peer's transaction from the intake queue with the sender its pool
 // recovered (node/val_glue.tl, channel 6 batches of version 2): pl_admit
-// takes it (IF_OK) instead of recovering, else 99. It is the pool's alone:
+// takes it (IfRes.Ok) instead of recovering, else 99. It is the pool's alone:
 // it never reaches the builder's sender cache, and the recovery job posted
 // for the transaction (vr_claim_jp, linked to its mempool entry) gives the
 // builder the sender it recovers itself, before the block takes it.
@@ -648,18 +668,18 @@ var vr_n_claim: u64;
         vr_rec_jp = vr_claim_jp;
     }
     vr_n_claim = wadd(vr_n_claim, 1);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The builder's sender cache (node/mempool.tl sc_*) for pl_admit: the
-// sender it holds for hash h32 into out20 (IF_OK), else 99; and a sender
+// sender it holds for hash h32 into out20 (IfRes.Ok), else 99; and a sender
 // pl_admit found for decoded tx t (with the keychain fields recover_sender
 // left, for a 0x76 one), kept for the mempool entry's classification.
 @span(h32, 32, out20, 20) fn pl_sc_take(h32: u64, out20: u64) -> u64 {
     if sc_take20(h32, out20) == 0 {
         return 99;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 fn pl_sc_note(t: u64, h32: u64, from20: u64) -> u64 {
@@ -778,7 +798,7 @@ const SPV_C_GDROP = 96;       // gin records refused (consensus)
 const SPV_C_TIP = 104;        // the mempool process's RPC head
 const SPV_C_PID = 112;
 
-@total @span(base, cap, src, n) fn spv_cp(base: u64, cap: u64, p: u64, src: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(base, cap, src, n) fn spv_cp(base: u64, cap: u64, p: u64, src: u64, n: u64) -> u64 {
     if cap == 0 {
         exit(9);
     }
@@ -817,14 +837,14 @@ fn spv_map() -> u64 {
 // The shared words (SPV_C_*): spv_ctl is 0 or the 4096-byte mapping
 // spv_map made (drivers/engine_admit.tl: its own), never unmapped; read
 // only once the split runs.
-@total @span(return, 4096) fn spv_ctlp() -> u64 {
+@halts("unreviewed") @span(return, 4096) fn spv_ctlp() -> u64 {
     if spv_ctl == 0 {
         exit(72);
     }
     return spv_ctl;
 }
 
-@total @span(base, cap, dst, n) fn spv_cg(base: u64, cap: u64, p: u64, dst: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(base, cap, dst, n) fn spv_cg(base: u64, cap: u64, p: u64, dst: u64, n: u64) -> u64 {
     if cap == 0 {
         exit(9);
     }
@@ -909,7 +929,7 @@ var spv_rn: u64;
 // (type 1: flags u64 (1 gossip and announce it, 2 the sender cache entry
 // follows, 4 the pool's sender, 8 announce it only), hash 32, sender 20 (+4), sender cache
 // entry 80, its length u64, then its bytes).
-@span(p, n, h32, 32) fn spv_sink(p: u64, n: u64, h32: u64) -> u64 {
+@span(p, n, h32, 32) @run fn spv_sink(p: u64, n: u64, h32: u64) -> u64 {
     let rh = bufaddr(spv_rh);
     let f = 0;
     if pl_sink_new == 1 && pl_sink_peer == 0 {
@@ -1008,7 +1028,7 @@ var spv_rn: u64;
 
 // State op 6 in the mempool process: the block given to the RPC with its
 // receipts, as vt_committed gives it.
-@span(q, SPV_OB) fn spv_take_block(q: u64) -> u64 {
+@span(q, SPV_OB) @run fn spv_take_block(q: u64) -> u64 {
     let n = load64(q);
     let kn = load64(q + 16);
     let used = load64(q + 24);
@@ -1046,3 +1066,5 @@ var spv_rn: u64;
     return rpc_after_block(mem_sl(q, SPV_OB, 48, n), n, q, 0);
 }
 
+
+unitless spv_rput.bn "the byte length of payload b, kept u64: callers pass 0 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";

@@ -1,6 +1,6 @@
 // gen0 unit test (tests/gen0/run.sh): an abi group's prelude host ("node
 // abi_group G else F host H"), as the TIP-20's: H(c20, inp, n) runs after
-// the input's gas and before n < 4, np_abi_ok and the selector; NP_OK goes
+// the input's gas and before n < 4, np_abi_ok and the selector; PcStatus.Ok goes
 // on, any other status is the call's, with no storage read.
 
 ledger abi_host;

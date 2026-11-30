@@ -1171,15 +1171,16 @@ fn gn_fn_begin(i: u64) -> u64 {
 }
 
 // The intrinsics that write memory at their first argument (store64,
-// store8 and the wide forms vcopy and vzero) and those that read memory at
-// it (load64, load8, viszero, veq); vcopy and veq also read at their
-// second. Each is a store or a load of every summary and check here.
+// store8, store32, store64_nt and the wide forms vcopy and vzero) and
+// those that read memory at it (load64, load8, load32, viszero, veq);
+// vcopy and veq also read at their second. Each is a store or a load of
+// every summary and check here.
 @total fn gn_st(s: u64) -> u64 {
-    return s == S_STORE64 || s == S_STORE8 || s == S_VCOPY || s == S_VZERO;
+    return s == S_STORE64 || s == S_STORE8 || s == S_STORE32 || s == S_STORE64_NT || s == S_VCOPY || s == S_VZERO;
 }
 
 @total fn gn_ld(s: u64) -> u64 {
-    return s == S_LOAD64 || s == S_LOAD8 || s == S_VISZERO || s == S_VEQ;
+    return s == S_LOAD64 || s == S_LOAD8 || s == S_LOAD32 || s == S_VISZERO || s == S_VEQ;
 }
 
 @total fn gn_ld2(s: u64) -> u64 {
@@ -1187,7 +1188,7 @@ fn gn_fn_begin(i: u64) -> u64 {
 }
 
 fn gn_io(s: u64) -> u64 {
-    return s == S_READ || s == S_WRITE || s == S_ARENA || s == S_MMAP || s == S_ARGV || s == S_MPROTECT || s == S_CALL2 || s == S_SYSCALL6 || s == S_ARENA_RESERVE || s == S_ADC || s == S_SBB;
+    return s == S_READ || s == S_WRITE || s == S_ARENA || s == S_MMAP || s == S_ARGV || s == S_MPROTECT || s == S_CALL2 || s == S_SYSCALL6 || s == S_ARENA_RESERVE || s == S_ADC || s == S_SBB || s == S_MFENCE || s == S_SFENCE || s == S_PAUSE || s == S_RDTSC || s == S_FENCE_SL;
 }
 
 // One round of function i's summaries: 1 when one changed.
@@ -1917,7 +1918,8 @@ fn gn_fstart() -> u64 {
 @total fn gn_stale(n: u64, u: u64, line: u64) -> u64 {
     let g = gn_ugen(u);
     if g != 0 && g <= GN_MAX && n < SYM_CAP && gn_lgen[n] < gn_ngen[g - 1] {
-        un_fail(154, line);
+        // 212 for an authorization the ender revokes (tl0c/taint.tl)
+        un_fail(tn_auth_code(u, 154, 212), line);
     }
     return 0;
 }
@@ -1941,7 +1943,7 @@ fn gn_store(x: u64, u: u64, line: u64) -> u64 {
             return 0;
         }
     }
-    un_fail(155, line);
+    un_fail(tn_auth_code(u, 155, 213), line);
     return 0;
 }
 
@@ -1983,3 +1985,4 @@ fn gn_report() -> u64 {
     put(10);
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

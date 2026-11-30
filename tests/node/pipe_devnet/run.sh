@@ -54,7 +54,10 @@
 #   VAL        validator under test: an sx_validator ELF or a scripts/harness/pack.sh
 #              bundle (default: built from this tree with STATE_FILES=VAL_STATE)
 #   VAL_STATE  disk3 (default), full, xe (built STATE_FILES=xe, run as
-#              full) or xe_d3 (xe over disk3: built STATE_FILES=xe
+#              full), xe_r3 (the same built with FULL_R3=1, so VAL_ENV
+#              may root through r3, TL_FULL_R3=1: the scoreboard's xe;
+#              with TL_XE=4 its XP lines must show the sealer sealed
+#              blocks, x4_blk > 0) or xe_d3 (xe over disk3: built STATE_FILES=xe
 #              XE_COLD=disk3, run as disk3 with TL_XE=1 and TL_SPLITVAL=0,
 #              docs/engine/state_iface.md section 7; its XP lines must show
 #              the kernel ran, xe_tx > 0): VAL's backend (a bundle with
@@ -129,6 +132,17 @@ ok() { echo "ok   $*"; }
 bad() { echo "FAIL $*"; FAIL=$((FAIL + 1)); }
 die() { echo "pipe_devnet: $*" >&2; exit 1; }
 now_ms() { date +%s%3N; }
+# port_wait <port>...: until no socket listens on any of them (/proc/net/tcp
+# and tcp6, state 0A), 30 s at most: a validator stopped a moment ago (an
+# earlier run's, or its forked workers) can hold its port, and a process
+# started on it would fail to listen (sx_validator: fail 8)
+port_wait() {
+  local i=0 p hs=
+  for p in "$@"; do hs="$hs:$(printf '%04X' "$p") "; done
+  while [ $i -lt 150 ] && awk -v hs=" $hs" '$4 == "0A" && index(hs, " " substr($2, length($2) - 4) " ") { f = 1 } END { exit !f }' /proc/net/tcp /proc/net/tcp6 2> /dev/null; do
+    sleep 0.2; i=$((i + 1))
+  done
+}
 T00=$(now_ms)
 lap() { echo "  ($1: $(( ($(now_ms) - $2) / 1000 )) s)"; }
 cleanup() {
@@ -156,12 +170,13 @@ one "$LOAD" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.
 # and not, so a commit that changes nothing they read reuses the builds
 TREE=$( { git rev-parse HEAD:src-tl HEAD:seed HEAD:scripts/node-devnet HEAD:scripts/harness; git status --porcelain -- src-tl seed scripts/node-devnet scripts/harness
   git diff HEAD -- src-tl seed scripts/node-devnet scripts/harness; } | sha256sum | cut -c1-12)
-build_val() { # build_val <full|disk3|xe|xe_d3> -> path (cached per input tree)
-  local o=$CACHE/val-$1-$TREE st=$1 xc=
+build_val() { # build_val <full|disk3|xe|xe_r3|xe_d3> -> path (cached per input tree)
+  local o=$CACHE/val-$1-$TREE st=$1 xc= r3=${FULL_R3:-}
   [ "$1" = xe_d3 ] && st=xe && xc=disk3
+  [ "$1" = xe_r3 ] && st=xe && r3=1
   if [ ! -x "$o" ]; then
-    echo "pipe_devnet: building the STATE_FILES=$st${xc:+ XE_COLD=$xc} validator (scripts/node-devnet/build-validator.sh)" >&2
-    STATE_FILES=$st XE_COLD=$xc sh scripts/node-devnet/build-validator.sh seed/tlc "$o" >&2 ||
+    echo "pipe_devnet: building the STATE_FILES=$st${xc:+ XE_COLD=$xc}${r3:+ FULL_R3=$r3} validator (scripts/node-devnet/build-validator.sh)" >&2
+    FULL_R3=$r3 STATE_FILES=$st XE_COLD=$xc sh scripts/node-devnet/build-validator.sh seed/tlc "$o" >&2 ||
       die "build failed: the STATE_FILES=$st${xc:+ XE_COLD=$xc} validator (scripts/node-devnet/build-validator.sh)"
   fi
   [ -x "$o" ] || die "build failed: no validator at $o"
@@ -187,7 +202,9 @@ else
 fi
 # an xe validator (STATE_FILES=xe: the in-memory node proposing through
 # xe's pipeline, src-tl/xe/xe_glue.tl) runs the full state's datadirs
-[ "$VAL_STATE" = xe ] && VAL_STATE=full
+XE_X4=0
+[ "$VAL_STATE" = xe_r3 ] && echo " $VAL_ENV " | grep -q ' TL_XE=4 ' && XE_X4=1
+case $VAL_STATE in xe|xe_r3) VAL_STATE=full ;; esac
 # xe over disk3 runs on disk3's datadir v2, its kernel on (TL_XE=1) and its
 # mempool in the consensus process (TL_SPLITVAL=0: xe's v0 feed takes the
 # arrivals there, src-tl/xe/xe_src.tl xe_src_v0_feed)
@@ -247,6 +264,7 @@ done
 IMPORT_ROOT=$(sed -n 's/.* root=0x\([0-9a-f]*\).*/\1/p' "$W/master-disk2.import" "$W/master-disk3.import" 2> /dev/null | head -1 || :)
 # REF's own genesis root over the dump (E line: block 0 built from the alloc + dump)
 { cat "$W/g.lines"; echo "F $W/dump.bin"; } > "$W/ref_gen.in"
+port_wait "$XPORT" "$XRPC"
 "$REF" "$XPORT" "$NK" - "$G" 0 < "$W/ref_gen.in" > "$W/ref_gen.out" 2> "$W/ref_gen.err" || :
 # block 0's header carries the alloc's root (genesis built); the blocks
 # after it execute over the alloc + dump (state files root), as on a
@@ -286,6 +304,7 @@ start() {
   run=$(tld "$st" run-dir --datadir "$dd")
   node_input "$n" "$st" "$dd" "$rpc"
   ! v2st "$st" || sv="TL_SPLITVAL=${TL_SPLITVAL:-1}"
+  port_wait "$port" "$rpc"
   # shellcheck disable=SC2086
   setsid env $sv $e "$bin" "$port" "$sk" "$share" "$G" 1000000000 "$run/journal" 2000 0 0 300 0 5 20000 \
     < "$W/$n.in" >> "$W/$n.out" 2>> "$W/$n.err" &
@@ -389,6 +408,7 @@ verify() {
   local tag=$1 c=$2 dump=${3:-$W/dump.bin} n h
   n=$(tail -1 "$c" | awk '{ print $1 }'); h=$(tail -1 "$c" | awk '{ print substr($2, 3) }')
   { grep -v '^E ' "$W/g.lines"; echo "F $dump"; cat "$c.br"; } > "$W/$tag.vin"
+  port_wait "$XPORT" "$XRPC"
   "$REF" "$XPORT" "$NK" - "$G" 0 < "$W/$tag.vin" > "$W/$tag.vout" 2> "$W/$tag.verr" || :
   VERIFY_N=$n
   grep -q "^node: caught up to $n $h\$" "$W/$tag.vout"
@@ -405,6 +425,7 @@ verify_store() {
   rm -rf "$W/$tag.vs"; mkdir -p "$W/$tag.vs"
   cp "$(tld "$VAL_STATE" run-dir --datadir "$W/dd-$2")/journal.blocks" "$W/$tag.vs/journal.blocks"
   { echo "H $XRPC"; cat "$W/g.lines"; echo "F $W/dump.bin"; } > "$W/$tag.vin"
+  port_wait "$XPORT" "$XRPC"
   "$REF" "$XPORT" "$NK" - "$G" 60 "$W/$tag.vs/journal" < "$W/$tag.vin" > "$W/$tag.vout" 2> "$W/$tag.verr" &
   p=$!; end=$(( $(now_ms) + TIMEOUT * 1000 ))
   while ! grep -q '^node: caught up to ' "$W/$tag.vout" && kill -0 $p 2> /dev/null && [ "$(now_ms)" -lt $end ]; do sleep 0.2; done
@@ -498,6 +519,13 @@ xe_check() {
     local k
     k=$(awk '$1 == "XP" { for (i = 4; i <= NF; i++) { if ($i ~ /^xe_tx=/ && substr($i, 7) + 0 > m) m = substr($i, 7) + 0; if ($i ~ /^x3_hot=/ && substr($i, 8) + 0 > m) m = substr($i, 8) + 0 } } END { print m + 0 }' "$W/$1.out")
     [ "$k" -gt 0 ] && ok "$1: xe's kernel ran $k transactions over disk3" || bad "$1: xe's kernel ran no transaction over disk3 (xe_tx 0)"
+  fi
+  # TL_XE=4 (src-tl/xe/xe_x4.tl): the sealer Z must have sealed blocks
+  # (x4_blk, cumulative), or L could leave it unforked unseen
+  if [ "$XE_X4" = 1 ]; then
+    local zb
+    zb=$(awk '$1 == "XP" { for (i = 4; i <= NF; i++) if ($i ~ /^x4_blk=/ && substr($i, 8) + 0 > m) m = substr($i, 8) + 0 } END { print m + 0 }' "$W/$1.out")
+    [ "$zb" -gt 0 ] && ok "$1: TL_XE=4's sealer sealed $zb blocks" || bad "$1: TL_XE=4's sealer sealed no block (x4_blk 0)"
   fi
 }
 # ---------------------------------------------------------------- steps

@@ -4,7 +4,7 @@
 // Read at run time from src-tl/consensus/fixtures/devnet_t13_finalizations.txt (the
 // tests run from the repository root).
 var dvf_path: [u8; 64] = "src-tl/consensus/fixtures/devnet_t13_finalizations.txt";
-var dvf_len: u64;
+var dvf_len: Len;
 
 // The fixture text into dst (at most cap bytes); its length.
 @trusted("fixture file read: raw file I/O in sys_read_file") fn dvf_load(dst: u64, cap: u64) -> u64 {

@@ -48,7 +48,7 @@ var dz_hd: [u8; 32];             // the head's digest (ovl_open of the head)
     if dz_apply(num, ph, pd, pr, w, wb, n, out32) != 0 {
         return 1;
     }
-    if ovl_seal(d32) != IF_OK {
+    if ovl_seal(d32) != IfRes.Ok {
         dx_bad(81, num);
     }
     return 0;
@@ -72,7 +72,7 @@ var dz_hd: [u8; 32];             // the head's digest (ovl_open of the head)
     } else {
         r = ovl_open(pd);
     }
-    if r != IF_OK || state_begin_block(num, pr) != IF_OK {
+    if r != IfRes.Ok || state_begin_block(num, pr) != IfRes.Ok {
         dx_bad(80, num);
         return 1;
     }
@@ -150,14 +150,14 @@ fn dz_redo(x: u64) -> u64 {
 }
 
 @span(d32, 32) fn dz_commit(d32: u64) -> u64 {
-    if ovl_commit(d32) != IF_OK {
+    if ovl_commit(d32) != IfRes.Ok {
         dx_bad(82, 0);
     }
     return 0;
 }
 
 @span(d32, 32) fn dz_drop(d32: u64) -> u64 {
-    if ovl_drop(d32) != IF_OK {
+    if ovl_drop(d32) != IfRes.Ok {
         dx_bad(83, 0);
     }
     return 0;
@@ -239,3 +239,4 @@ fn dz_genesis() -> u64 {
     }
     return 0;
 }
+@kinds("a test or tool driver: compares its DX_ kinds as numbers");

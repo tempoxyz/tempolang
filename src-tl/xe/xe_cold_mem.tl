@@ -20,8 +20,10 @@
 //                             is not in the write set)
 //   xc_stat(i)                fills (0), entries applied (1), undone (2),
 //                             refused (3: a malformed account group)
-// Each returns IF_OK, or the backend's IF_UNAVAILABLE / IF_INVALID.
+// Each returns IfRes.Ok, or the backend's IfRes.Unavailable / IfRes.Invalid.
 // Roots and commits stay the caller's (state_root, the backend's commit).
+
+@deterministic;
 
 var xc_n: [u64; 4];
 var xc_bal: [u8; 32];
@@ -62,29 +64,29 @@ var xc_ch: [u8; 32];
     return v;
 }
 
-@total @span(out32, 32) fn xc_fill(o: XsOwn, kid: u64, k: u64, out32: u64) -> u64 {
+@total @span(out32, 32) fn xc_fill(o: XsOwn, kid: u64, k: XsKind, out32: u64) -> u64 {
     xc_count(0, 1);
-    if (k == XS_K_SLOT) != (xk_kind(kid) == XS_K_SLOT) {
+    if (k == XsKind.Slot) != (xk_kind(kid) == XsKind.Slot) {
         xs_zero32(out32);
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     let a = xk_addr(kid);
-    if k == XS_K_SLOT {
+    if k == XsKind.Slot {
         return bk_state_sload(a, xk_slot(kid), out32);
     }
-    if k == XS_K_ACC {
+    if k == XsKind.Acc {
         return bk_state_config_commitment(a, out32);
     }
     xs_zero32(out32);
-    if k == XS_K_DEL || bk_state_exists(a) == 0 {
+    if k == XsKind.Del || bk_state_exists(a) == 0 {
         // an absent account: every field zero, the code hash too (not
         // keccak of empty code), which is how xc_put knows to remove it
-        return IF_OK;
+        return IfRes.Ok;
     }
     let r = bk_state_account(a, bufaddr(xc_bal), bufaddr(xc_ch));
-    if k == XS_K_ABAL {
+    if k == XsKind.ABal {
         xs_cp32(out32, bufaddr(xc_bal));
-    } else if k == XS_K_ANONCE {
+    } else if k == XsKind.ANonce {
         xc_word(out32, if_nonce);
     } else {
         xs_cp32(out32, bufaddr(xc_ch));
@@ -110,61 +112,61 @@ var xc_ch: [u8; 32];
 // Write the value (old: 0, the entry's value; 1, its old value) of ring
 // entry i, or of the account group at i (ABAL, ANONCE, ACH of one kid),
 // to the backend. The entries it took (3 for a group), 0 when refused.
-@total fn xc_put(i: u64, old: u64) -> u64 {
+@refines(xck_ref, xck_abs) @total fn xc_put(i: u64, old: u64) -> u64 {
     let kid = xw_kid(i);
     let k = xw_kind(i);
     let v = xc_vp(i, old);
     let a = xk_addr(kid);
-    if k == XS_K_SLOT {
-        if bk_state_sstore(a, xk_slot(kid), v) != IF_OK {
+    if k == XsKind.Slot {
+        if bk_state_sstore(a, xk_slot(kid), v) != IfRes.Ok {
             return 0;
         }
         return 1;
     }
-    if k == XS_K_ACC {
+    if k == XsKind.Acc {
         // right after its group (docs/engine/state_iface.md section 3): when
         // the group leaves the account absent (ACH zero), the ACC carries
         // the old commitment for an undo and applies nothing (a commitment
         // write would re-create the account as an empty leaf)
         let p = wsub(i, 1);
-        if xw_kind(p) == XS_K_ACH && xw_kid(p) == kid && xc_z32(xc_vp(p, old)) == 1 {
+        if xw_kind(p) == XsKind.ACh && xw_kid(p) == kid && xc_z32(xc_vp(p, old)) == 1 {
             return 1;
         }
-        if bk_state_set_config_commitment(a, v) != IF_OK {
+        if bk_state_set_config_commitment(a, v) != IfRes.Ok {
             return 0;
         }
         return 1;
     }
-    if k == XS_K_DEL {
+    if k == XsKind.Del {
         if old == 1 {
             // a removed account's storage is not in the write set: only
             // the cold tier's own versions bring it back
             return 0;
         }
-        if bk_state_destroy(a) != IF_OK {
+        if bk_state_destroy(a) != IfRes.Ok {
             return 0;
         }
         return 1;
     }
-    if k != XS_K_ABAL || xw_kid(wadd(i, 1)) != kid || xw_kind(wadd(i, 1)) != XS_K_ANONCE || xw_kid(wadd(i, 2)) != kid || xw_kind(wadd(i, 2)) != XS_K_ACH {
+    if k != XsKind.ABal || xw_kid(wadd(i, 1)) != kid || xw_kind(wadd(i, 1)) != XsKind.ANonce || xw_kid(wadd(i, 2)) != kid || xw_kind(wadd(i, 2)) != XsKind.ACh {
         return 0;
     }
     let pn = xc_vp(wadd(i, 1), old);
     let pc = xc_vp(wadd(i, 2), old);
     if load64(pc) == 0 && load64(pc + 8) == 0 && load64(pc + 16) == 0 && load64(pc + 24) == 0 {
         // a zero code hash: the account is absent (an undone creation)
-        if bk_state_destroy(a) != IF_OK {
+        if bk_state_destroy(a) != IfRes.Ok {
             return 0;
         }
         return 3;
     }
-    if bk_state_set_account(a, xc_unword(pn), v, pc) != IF_OK {
+    if bk_state_set_account(a, xc_unword(pn), v, pc) != IfRes.Ok {
         return 0;
     }
     return 3;
 }
 
-@total fn xc_block(o: XsOwn, off: u64, n: u64) -> u64 {
+@refines(xck_ref, xck_abs) @total fn xc_block(o: XsOwn, off: Off, n: Len) -> u64 {
     let i = 0;
     let g = 0;
     while i < n && g < 268435456 fuel 268435456 {
@@ -172,16 +174,16 @@ var xc_ch: [u8; 32];
         let t = xc_put(wadd(off, i), 0);
         if t == 0 {
             xc_count(3, 1);
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
         i = wadd(i, t);
     }
     xc_count(1, n);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The range's old values, groups whole, from the last entry back.
-@total fn xc_undo(o: XsOwn, off: u64, n: u64) -> u64 {
+@refines(xck_ref, xck_abs) @total fn xc_undo(o: XsOwn, off: Off, n: Len) -> u64 {
     let j = n;
     let g = 0;
     while j > 0 && g < 268435456 fuel 268435456 {
@@ -190,25 +192,25 @@ var xc_ch: [u8; 32];
         let t = 1;
         // an ACC right after its group: the group's old values first (they
         // bring the account back), then the old commitment on it
-        if i >= 3 && xw_kind(wadd(off, i)) == XS_K_ACC && xw_kind(wadd(off, i - 1)) == XS_K_ACH && xw_kind(wadd(off, i - 2)) == XS_K_ANONCE && xw_kind(wadd(off, i - 3)) == XS_K_ABAL && xw_kid(wadd(off, i - 1)) == xw_kid(wadd(off, i)) {
+        if i >= 3 && xw_kind(wadd(off, i)) == XsKind.Acc && xw_kind(wadd(off, i - 1)) == XsKind.ACh && xw_kind(wadd(off, i - 2)) == XsKind.ANonce && xw_kind(wadd(off, i - 3)) == XsKind.ABal && xw_kid(wadd(off, i - 1)) == xw_kid(wadd(off, i)) {
             if xc_put(wadd(off, i - 3), 1) != 3 || xc_put(wadd(off, i), 1) != 1 {
                 xc_count(3, 1);
-                return IF_INVALID;
+                return IfRes.Invalid;
             }
             j = i - 3;
             continue;
         }
         // the last entry of an account group: undo the group from its ABAL
-        if i >= 2 && xw_kind(wadd(off, i)) == XS_K_ACH && xw_kind(wadd(off, i - 1)) == XS_K_ANONCE && xw_kind(wadd(off, i - 2)) == XS_K_ABAL {
+        if i >= 2 && xw_kind(wadd(off, i)) == XsKind.ACh && xw_kind(wadd(off, i - 1)) == XsKind.ANonce && xw_kind(wadd(off, i - 2)) == XsKind.ABal {
             i = i - 2;
             t = 3;
         }
         if xc_put(wadd(off, i), 1) != t {
             xc_count(3, 1);
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
         j = i;
     }
     xc_count(2, n);
-    return IF_OK;
+    return IfRes.Ok;
 }

@@ -1,4 +1,4 @@
-# Planted (the DST's SXM_FIN_AFTER_NULL as source): our finalize vote cast
+# Planted (the DST's SxMutant.FinAfterNull as source): our finalize vote cast
 # by slot, as before session SvFin, past a nullify of the same view when the
 # call site's own check is wrong (consensus/simplex.tl sx_step). A finalize
 # needs sx_open_f's token, which a slot holding our nullify (or finalize)

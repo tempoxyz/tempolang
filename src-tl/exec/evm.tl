@@ -8,10 +8,15 @@
 // the mark, so the caller keeps it as return data). The heap is reset per
 // transaction by tx.tl.
 
-const EV_OK = 0;
-const EV_REVERT = 1;
-const EV_ERR = 2;
-const EV_CONT = 3;
+enum EvStatus {
+    Ok,
+    Revert,
+    Err,
+    Cont,
+}
+
+@deterministic;
+
 const EV_FH = 8589934592;      // frame heap bytes (own MAP_NORESERVE mapping: 1024 frames of 1 MB memory fit)
 const EV_MEMCAP = 67108864;    // EVM memory above this is treated as out of gas
 const EV_NF = 22;
@@ -37,9 +42,9 @@ var ev_save: [u64; 22660];
 @range(67108864) var ev_moff: u64;     // <= EV_MEMCAP
 var ev_r_gas: Gas;
 var ev_r_out: u64;
-var ev_r_len: u64;
+var ev_r_len: Len;
 // The exceptional halt of a top-level frame (node/rpc_call.tl names its
-// reason for eth_call): set when a depth-0 frame ends in EV_ERR, with the
+// reason for eth_call): set when a depth-0 frame ends in EvStatus.Err, with the
 // opcode, gas left and stack height where ev_run stopped.
 var ev_halt_set: u64;
 var ev_halt_op: u64;
@@ -239,12 +244,12 @@ fn ev_pc_add(n: u64) -> u64 {
 
 // Byte i of the n-byte buffer at p (code, a JUMPDEST map, memory,
 // scratch), halting past n as an array index would.
-@total @span(p, n) fn ev_ld8(p: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn ev_ld8(p: u64, n: u64, i: u64) -> u64 {
     if i >= n { rt_fatal(99); }
     return load8(p + i);
 }
 
-@total @span(p, n) fn ev_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn ev_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n || v > 255 { rt_fatal(99); }
     store8(p + i, v);
     return 0;
@@ -571,7 +576,7 @@ fn ev_access(i: u64) -> u64 {
 
 // The same for address word a.
 fn ev_is_precompile_w(a: u64) -> u64 {
-    if gas_tempo != Fork.None && tp_is_precompile(a) {
+    if tempo_on() && tp_is_precompile(a) {
         return 1;                    // tempo.tl
     }
     if w_ld(a, 1) != 0 || w_ld(a, 2) != 0 || w_ld(a, 3) != 0 {
@@ -719,7 +724,7 @@ fn ev_is_precompile_w(a: u64) -> u64 {
 
 // ev_exec_frame's end: the frame's status st, gas left and output, then
 // the caller's frame back.
-@pre(depth <= 1025 && mark <= EV_FH) fn ev_frame_leave(st: u64, mark: u64, clen: u64, gas: Gas, depth: u64) -> u64 {
+@pre(depth <= 1025 && mark <= EV_FH) fn ev_frame_leave(st: EvStatus, mark: u64, clen: u64, gas: Gas, depth: u64) -> EvStatus {
     let b = depth * EV_NF;
     if ev_trace == 3 {
         tr_frame_end(st);            // trace.tl: the frame's last step's gas cost
@@ -727,7 +732,7 @@ fn ev_is_precompile_w(a: u64) -> u64 {
     let left = cf_gas;
     let oa = cf_oaddr;
     let ol = cf_olen;
-    if st == EV_ERR {
+    if st == EvStatus.Err {
         if depth == 0 {
             ev_halt_set = 1;
             let cn = ev_add(cf_clen, 40);
@@ -739,7 +744,7 @@ fn ev_is_precompile_w(a: u64) -> u64 {
             let h = cf_sp;
             let stk = cf_stk;
             if h > 1024 || stk >= 140737488355328 {
-                rt_fatal(99); return 0;      // a frame's stack: at most 1024 items, on the frame heap
+                rt_fatal(99); return EvStatus(0);      // a frame's stack: at most 1024 items, on the frame heap
             }
             let cn2 = ev_add(cf_clen, 40);
             tr_halt(ev_ld8(ev_cwin(cn2), cn2, cf_pc) & 255, cf_gas, h, cf_static, stk, cf_rdlen);   // trace.tl
@@ -760,7 +765,7 @@ fn ev_is_precompile_w(a: u64) -> u64 {
     return st;
 }
 
-@span(code, clen, value, 32) @rec(EV_REC) @pre(r >= 4 && self < SX_MAXA && caller < SX_MAXA && depth <= 1025) fn ev_exec_frame(r: u64, code: u64, clen: u64, self: u64, caller: u64, value: u64, data: u64, dlen: u64, stat: u64, gas: Gas, depth: u64) -> u64 {
+@span(code, clen, value, 32) @rec(EV_REC) @pre(r >= 4 && self < SX_MAXA && caller < SX_MAXA && depth <= 1025) fn ev_exec_frame(r: u64, code: u64, clen: u64, self: u64, caller: u64, value: u64, data: u64, dlen: u64, stat: u64, gas: Gas, depth: u64) -> EvStatus {
     let mark = ev_frame_enter(code, clen, self, caller, value, data, dlen, stat, gas, depth);
     let st = ev_run(r - 1);
     return ev_frame_leave(st, mark, clen, gas, depth);
@@ -789,7 +794,7 @@ var ev_lim: [u64; 256];
     let op = 0;
     while op < 256 fuel 256 {
         let t = op_gas[op];
-        if op_valid[op] == 0 || op_dyn[op] == DYN_ALL || t > EV_M32 {
+        if op_valid[op] == 0 || op_dyn[op] == DynKind.All || t > EV_M32 {
             t = EV_TBAD;
         } else {
             let ni = ev_in[op];
@@ -825,7 +830,7 @@ const EV_CHN = 16384;          // cache table entries (power of two)
 @range(67108864) var ev_chtop: u64;   // <= EV_CHB
 var ev_chgen: u64;
 var ev_ch_key: [u64; EV_CHN];
-var ev_ch_len: [u64; EV_CHN];
+var ev_ch_len: [Len; EV_CHN];
 var ev_ch_val: [u64; EV_CHN];
 var ev_ch_gen: [u64; EV_CHN];
 var ev_an_code: u64;
@@ -851,6 +856,11 @@ var ev_pac_val: [u64; EV_PAC_N];
 var ev_pac_used: u64;
 
 const EV_CODEMAX = 1073741824;   // longer code would run out of the analysis loops' fuel anyway
+// The longest code ev_pac_get_s analyses ahead and keeps: EIP-3860's
+// initcode limit (49,152 bytes; deployed code is at most EIP-170's 24,576,
+// exec/gas.tl GP_MAX_CODE). Longer code (a genesis allocation) is analysed
+// when it runs (ev_analyze), as a miss of the cache is.
+const EV_PAC_CODEMAX = 49152;
 
 fn ev_an_size(n: u64) -> u64 {
     if n > EV_CODEMAX { rt_fatal(99); return 0; }
@@ -968,13 +978,20 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
 
 // The padded code copy for code (n bytes) whose code hash is at h32,
 // analysed once and kept (see EV_PAC_BYTES); 0 when the cache is full.
-@trusted("first use maps the cache arena, key table and entry bitmap; passes them, the caller's 32-byte code hash and its n-byte code (both declared spans)") @span(h32, 32, code, n) fn ev_pac_get(h32: u64, code: u64, n: u64) -> u64 {
+// The cache arena, key table and entry bitmap, on first use or at startup
+// (node/handler.tl hd_static_init): arena blocks, untouched until a code is kept.
+fn ev_pac_init() -> u64 {
     if ev_pac == 0 {
-        ev_pac = arena_alloc(EV_PAC_BYTES);
-        ev_pac_keys = arena_alloc(EV_PAC_KEYB);
-        ev_pac_ent = arena_alloc(EV_PAC_ENTB);
+        ev_pac = rt_alloc(EV_PAC_BYTES);
+        ev_pac_keys = rt_alloc(EV_PAC_KEYB);
+        ev_pac_ent = rt_alloc(EV_PAC_ENTB);
         ev_pac_top = 0;
     }
+    return 0;
+}
+
+@trusted("ev_pac_init maps the cache arena, key table and entry bitmap; passes them, the caller's 32-byte code hash and its n-byte code (both declared spans)") @span(h32, 32, code, n) fn ev_pac_get(h32: u64, code: u64, n: u64) -> u64 {
+    ev_pac_init();
     return ev_pac_get_s(ev_pac, ev_pac_keys, ev_pac_ent, h32, code, n);
 }
 
@@ -985,10 +1002,14 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
         let e = (h + k) & (EV_PAC_N - 1);
         let v = ev_pac_val[e];
         if v == 0 {
-            let sz = 8 + ev_an_size(n);
+            if n > EV_PAC_CODEMAX {
+                return 0;
+            }
+            // ev_an_size(n) + 8, written out so its bound follows n
+            let sz = 8 + 2 * (8 + (n + 47) / 8 * 8);
             let t = ev_pac_top;
             let u = ev_pac_used;
-            if n > EV_CODEMAX || sz > EV_PAC_BYTES || t > EV_PAC_BYTES - sz || u > EV_PAC_N / 2 {
+            if sz > EV_PAC_BYTES || t > EV_PAC_BYTES - sz || u > EV_PAC_N / 2 {
                 return 0;
             }
             let w = (t + 16) / 8;        // the copy's word: t is a multiple of 8
@@ -1096,7 +1117,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
 // bytes each (ev_an_size), and the stack from EV_SLO bytes below cf_stk,
 // so DUP16 and SWAP16 operands of any height stay in the span (ev_tab
 // rejects an underflow before they are read).
-@trusted("dispatch entry: cf_code - 8 and cf_jd have 8 + (cf_clen + 47) / 8 * 8 bytes each (ev_an_size), cf_stk - EV_SLO has EV_STKB (ev_frame_enter)") @rec(EV_REC) @pre(r >= 3) fn ev_run(r: u64) -> u64 {
+@trusted("dispatch entry: cf_code - 8 and cf_jd have 8 + (cf_clen + 47) / 8 * 8 bytes each (ev_an_size), cf_stk - EV_SLO has EV_STKB (ev_frame_enter)") @rec(EV_REC) @pre(r >= 3) fn ev_run(r: u64) -> EvStatus {
     return ev_loop(r - 1, cf_code - 8, 8 + (cf_clen + 47) / 8 * 8, cf_jd, cf_stk - EV_SLO);
 }
 
@@ -1106,7 +1127,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
 // height is at most 1024. A mask (EV_PCM, EV_SPM) bounds pc and the height
 // where a compare would otherwise: it costs one instruction and changes no
 // value a frame reaches.
-@span(cb, cl, jd, cl, stk, EV_STKB) @rec(EV_REC) @pre(r >= 2 && cl >= 48) fn ev_loop(r: u64, cb: u64, cl: u64, jd: u64, stk: u64) -> u64 {
+@span(cb, cl, jd, cl, stk, EV_STKB) @rec(EV_REC) @pre(r >= 2 && cl >= 48) fn ev_loop(r: u64, cb: u64, cl: u64, jd: u64, stk: u64) -> EvStatus {
     let code = cb + 8;
     let sbase = stk + EV_SLO;
     let nst = 0;
@@ -1114,7 +1135,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
         nst = nst + 1;
         let pc = cf_pc & EV_PCM;
         if pc + 16 > cl {
-            return EV_ERR;           // never
+            return EvStatus.Err;           // never
         }
         let op = load8(code + pc);
         let t = ev_tab[op];
@@ -1122,7 +1143,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
             if ev_trace == 3 {
                 tr_step(pc, op);
             }
-            return EV_ERR;
+            return EvStatus.Err;
         }
         let g = t & EV_M32;
         if cf_gas < g {
@@ -1131,7 +1152,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
             } else if ev_trace == 3 {
                 tr_step(pc, op);
             }
-            return EV_ERR;
+            return EvStatus.Err;
         }
         if ev_trace != 0 {
             ev_trace_step(pc, op);
@@ -1139,7 +1160,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
         cf_gas = wsub(cf_gas, g);
         let sp = cf_sp;
         if sp < ((t >> 32) & 255) || sp > (t >> 40) {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         // A fused PUSH, DUP or SWAP whose next op is itself a PUSH, DUP or
         // SWAP goes round again, so a run of them (PUSH1 PUSH1 SHL, SWAP1
@@ -1157,7 +1178,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
                 let ip = pc & EV_PCM;
                 sp = sp & EV_SPM;
                 if ip + 48 > cl {
-                    return EV_ERR;       // never
+                    return EvStatus.Err;       // never
                 }
                 let itop = sbase + (sp << 5);
                 if op == 0x5b {
@@ -1202,16 +1223,16 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
                     // halt reads as InvalidJump, not a stack underflow
                     if !viszero(dj + 8, 24) {
                         cf_sp = sp;
-                        return EV_ERR;
+                        return EvStatus.Err;
                     }
                     let xj1 = load64(dj);
                     if xj1 >= cf_clen || xj1 >= cl || xj1 + 16 > cl {
                         cf_sp = sp;
-                        return EV_ERR;       // the last two never
+                        return EvStatus.Err;       // the last two never
                     }
                     if load8(jd + xj1) != 1 {
                         cf_sp = sp;
-                        return EV_ERR;
+                        return EvStatus.Err;
                     }
                     let jgj1 = ev_tab[0x5b] & EV_M32;
                     if ev_trace != 0 || cf_gas < jgj1 {
@@ -1284,7 +1305,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
                 // marked it (ev_an_build) and o2's own static checks pass here;
                 // otherwise o2 runs as its own step. Tracing sees every step.
                 if op < 0x5f || op >= 0x80 {
-                    return EV_ERR;       // never: the loop runs only these ops
+                    return EvStatus.Err;       // never: the loop runs only these ops
                 }
                 let nb = op - 0x5f;
                 let p2 = ip + 1 + nb;
@@ -1373,7 +1394,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
                                 break;
                             }
                             if xj2 >= cl || xj2 + 16 > cl {
-                                return EV_ERR;       // never
+                                return EvStatus.Err;       // never
                             }
                             cf_gas = wsub(cf_gas, jgj2);    // the JUMPDEST landed on, as its own step would
                             let py = xj2 + 1;
@@ -1428,7 +1449,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
             }
             sp = sp & EV_SPM;
             if pc >= cl {
-                return EV_ERR;           // never
+                return EvStatus.Err;           // never
             }
         }
         let top = sbase + (sp << 5);
@@ -1436,7 +1457,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
             if op < 0x80 {
                 // PUSH1..PUSH32: the immediate ends at e (code is padded)
                 if pc + 48 > cl {
-                    return EV_ERR;       // never
+                    return EvStatus.Err;       // never
                 }
                 let nq = op - 0x5f;
                 let e = code + pc + 1 + nq;
@@ -1633,15 +1654,15 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
                 continue;
             }
         }
-        let rs = ev_step(r - 1, op, stk);
-        if rs != EV_CONT {
-            if rs == EV_ERR {
+        let rs = EvStatus(ev_step(r - 1, op, stk));
+        if rs != EvStatus.Cont {
+            if rs == EvStatus.Err {
                 cf_pc = pc;          // ev_step's handlers step pc first: a halt names its own op
             }
             return rs;
         }
     }
-    return EV_ERR;
+    return EvStatus.Err;
 }
 
 
@@ -1723,7 +1744,7 @@ fn ev_trace_step(pc: u64, op: u64) -> u64 {
 }
 
 // PUSH1..PUSH32, DUP and SWAP when ev_run hands them to ev_step.
-@pre(op >= 0x60 && op <= 0x9f) fn ev_op_stack(op: u64) -> u64 {
+@pre(op >= 0x60 && op <= 0x9f) fn ev_op_stack(op: u64) -> EvStatus {
     if op >= 0x60 && op <= 0x7f {
         let n = op - 0x5f;
         let d = ev_slot();
@@ -1740,12 +1761,12 @@ fn ev_trace_step(pc: u64, op: u64) -> u64 {
         }
         cf_sp = ev_add(cf_sp, 1) & EV_SPM;
         ev_pc_add(1 + n);
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op >= 0x80 && op <= 0x8f {
         ev_pushw(ev_a(op - 0x80));
         ev_pc_add(1);
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op >= 0x90 && op <= 0x9f {
         let t = ev_tw(0);
@@ -1754,44 +1775,44 @@ fn ev_trace_step(pc: u64, op: u64) -> u64 {
         w_copy(ev_a(0), x);
         w_copy(x, t);
         ev_pc_add(1);
-        return EV_CONT;
+        return EvStatus.Cont;
     }
-    return EV_ERR;
+    return EvStatus.Err;
 }
 
 // LOG0..LOG4, RETURN and REVERT.
-fn ev_op_logret(op: u64) -> u64 {
+fn ev_op_logret(op: u64) -> EvStatus {
     if op >= 0xa0 && op <= 0xa4 {
         if cf_static {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         if ev_mem(ev_a(0), ev_a(1)) == 0 {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         let n = ev_size(ev_a(1));
         if ev_use(ev_mul(gp(GP_LOG_DATA), n)) == 0 {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         let la = ev_addrp(cf_self);
         lg_add(la, op - 0xa0, ev_mwin(ev_moff, n), n);
         ev_logs = ev_add(ev_logs, 1);
         ev_pop(op - 0xa0 + 2);
         ev_pc_add(1);
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0xf3 || op == 0xfd {
         if ev_mem(ev_a(0), ev_a(1)) == 0 {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         cf_olen = ev_size(ev_a(1));
         cf_oaddr = ev_add(cf_mem, ev_moff);
         ev_pop(2);
         if op == 0xf3 {
-            return EV_OK;
+            return EvStatus.Ok;
         }
-        return EV_REVERT;
+        return EvStatus.Revert;
     }
-    return EV_ERR;
+    return EvStatus.Err;
 }
 
 // stk: ev_loop's stack span (cf_stk - EV_SLO), whose heights ev_loop checked
@@ -1824,30 +1845,30 @@ fn ev_op_logret(op: u64) -> u64 {
     if op == 0xef {
         return tp_op_ef();           // tempo.tl (op_valid only T14+)
     }
-    return EV_ERR;
+    return EvStatus.Err;
 }
 
 // The operands are ev_a(0), ev_a(1) and ev_a(2) as slots of the span stk
 // (cf_stk = stk + EV_SLO): ev_a(k) = stk + EV_SLO - 32 * (k + 1) + 32 * cf_sp,
 // inside the span since cf_sp < 2048 and 32 * (k + 1) <= EV_SLO.
-@span(stk, EV_STKB) fn ev_arith(op: u64, stk: u64) -> u64 {
+@span(stk, EV_STKB) fn ev_arith(op: u64, stk: u64) -> EvStatus {
     ev_pc_add(1);
     if op == 0x00 {
         cf_olen = 0;
-        return EV_OK;
+        return EvStatus.Ok;
     }
     let a = stk + (EV_SLO - 32) + (cf_sp << 5);
     if op == 0x15 {
         w_set64(a, w_is_zero(a));
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x19 {
         w_not(a, a);
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x1e {
         w_clz(a, a);
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     let b = stk + (EV_SLO - 64) + (cf_sp << 5);
     if op == 0x08 || op == 0x09 {
@@ -1858,7 +1879,7 @@ fn ev_op_logret(op: u64) -> u64 {
             w_mulmod_s(w_s(), n, a, b, n);
         }
         ev_pop(2);
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x01 {
         w_add(b, a, b);
@@ -1876,7 +1897,7 @@ fn ev_op_logret(op: u64) -> u64 {
         w_smod_s(w_s(), b, a, b);
     } else if op == 0x0a {
         if ev_use(ev_mul(gp(GP_EXP_BYTE), w_bytelen(b))) == 0 {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         w_exp_s(w_s(), b, a, b);
     } else if op == 0x0b {
@@ -1906,10 +1927,10 @@ fn ev_op_logret(op: u64) -> u64 {
     } else if op == 0x1d {
         w_sar(b, a, b);
     } else {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     ev_pop(1);
-    return EV_CONT;
+    return EvStatus.Cont;
 }
 
 // CALLDATACOPY / CODECOPY / RETURNDATACOPY / MCOPY style: dst word, n bytes.
@@ -1954,29 +1975,29 @@ fn ev_env_op(op: u64) -> u64 {
     ev_pc_add(1);
     if op == 0x20 {
         if ev_mem(ev_a(0), ev_a(1)) == 0 {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         let n = ev_size(ev_a(1));
         if ev_use(ev_mul(gp(GP_KECCAK_WORD), ev_words(n))) == 0 {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         w_keccak(ev_a(1), cf_mem, ev_moff, n);
         ev_pop(1);
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x30 {
-        return ev_pushw(acct_addr(cf_self)) + EV_CONT;
+        return ev_pushw(acct_addr(cf_self)) + EvStatus.Cont;
     }
     if op == 0x31 || op == 0x3b || op == 0x3f {
         if ev_cold_acct_skip(0, gp(GP_WARM)) {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         let i = ev_addr_arg(0);
         if op == 0x3b {
             tp_code_load(i);         // tempo.tl: code missing from a lazy witness
         }
         if ev_use(ev_access(i)) == 0 {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         let d = ev_a(0);
         if op == 0x31 {
@@ -1990,28 +2011,28 @@ fn ev_env_op(op: u64) -> u64 {
                 w_keccak(d, sx_code[i], 0, sx_clen[i]);
             }
         }
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x32 {
-        return ev_pushw(acct_addr(ev_origin)) + EV_CONT;
+        return ev_pushw(acct_addr(ev_origin)) + EvStatus.Cont;
     }
     if op == 0x33 {
-        return ev_pushw(acct_addr(cf_caller)) + EV_CONT;
+        return ev_pushw(acct_addr(cf_caller)) + EvStatus.Cont;
     }
     if op == 0x34 {
-        return ev_pushw(cf_value) + EV_CONT;
+        return ev_pushw(cf_value) + EvStatus.Cont;
     }
     if op == 0x35 {
         ev_copy_pad(ev_buf, cf_data, cf_dlen, ev_a(0), 32);
         w_from_be(ev_a(0), ev_buf, 0, 32);
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x36 {
-        return ev_push64(cf_dlen) + EV_CONT;
+        return ev_push64(cf_dlen) + EvStatus.Cont;
     }
     if op == 0x37 || op == 0x39 {
         if ev_copy_cost(ev_a(0), ev_a(2)) == 0 {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         let n = ev_size(ev_a(2));
         if op == 0x37 {
@@ -2020,60 +2041,60 @@ fn ev_env_op(op: u64) -> u64 {
             ev_copy_pad(ev_add(cf_mem, ev_moff), cf_code, cf_clen, ev_a(1), n);
         }
         ev_pop(3);
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x38 {
-        return ev_push64(cf_clen) + EV_CONT;
+        return ev_push64(cf_clen) + EvStatus.Cont;
     }
     if op == 0x3a {
-        return ev_pushw(ev_price) + EV_CONT;
+        return ev_pushw(ev_price) + EvStatus.Cont;
     }
     if op == 0x3c {
         if ev_copy_cost(ev_a(1), ev_a(3)) == 0 {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         if ev_cold_acct_skip(0, gp(GP_WARM)) {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         let i = ev_addr_arg(0);
         tp_code_load(i);
         if ev_use(ev_access(i)) == 0 {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         let n = ev_size(ev_a(3));
         ev_copy_pad(ev_add(cf_mem, ev_moff), sx_code[i], sx_clen[i], ev_a(2), n);
         ev_pop(4);
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x3d {
-        return ev_push64(cf_rdlen) + EV_CONT;
+        return ev_push64(cf_rdlen) + EvStatus.Cont;
     }
     if op == 0x3e {
         let o = ev_a(1);
         let s = ev_a(2);
         if w_fits64(o) == 0 || w_fits64(s) == 0 {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         let off = w_low64(o);
         let n = w_low64(s);
         if off > cf_rdlen || n > cf_rdlen - off {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         if ev_copy_cost(ev_a(0), s) == 0 {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         if n > 0 {
             ev_move(ev_add(cf_mem, ev_moff), ev_add(cf_rd, off), n);
         }
         ev_pop(3);
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x40 {
         let d = ev_a(0);
         let num = w_low64(ev_env + 32 * ENV_NUMBER);
         if w_fits64(d) == 0 {
             w_zero(d);
-            return EV_CONT;
+            return EvStatus.Cont;
         }
         let n = w_low64(d);
         if n < num && num - n <= 256 {
@@ -2081,31 +2102,31 @@ fn ev_env_op(op: u64) -> u64 {
         } else {
             w_zero(d);
         }
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x41 {
-        return ev_pushw(ev_env + 32 * ENV_COINBASE) + EV_CONT;
+        return ev_pushw(ev_env + 32 * ENV_COINBASE) + EvStatus.Cont;
     }
     if op == 0x42 {
-        return ev_pushw(ev_env + 32 * ENV_TIMESTAMP) + EV_CONT;
+        return ev_pushw(ev_env + 32 * ENV_TIMESTAMP) + EvStatus.Cont;
     }
     if op == 0x43 {
-        return ev_pushw(ev_env + 32 * ENV_NUMBER) + EV_CONT;
+        return ev_pushw(ev_env + 32 * ENV_NUMBER) + EvStatus.Cont;
     }
     if op == 0x44 {
-        return ev_pushw(ev_env + 32 * ENV_PREVRANDAO) + EV_CONT;
+        return ev_pushw(ev_env + 32 * ENV_PREVRANDAO) + EvStatus.Cont;
     }
     if op == 0x45 {
-        return ev_pushw(ev_env + 32 * ENV_GASLIMIT) + EV_CONT;
+        return ev_pushw(ev_env + 32 * ENV_GASLIMIT) + EvStatus.Cont;
     }
     if op == 0x46 {
-        return ev_pushw(ev_env + 32 * ENV_CHAINID) + EV_CONT;
+        return ev_pushw(ev_env + 32 * ENV_CHAINID) + EvStatus.Cont;
     }
     if op == 0x47 {
-        return ev_pushw(acct_balance(cf_self)) + EV_CONT;
+        return ev_pushw(acct_balance(cf_self)) + EvStatus.Cont;
     }
     if op == 0x48 {
-        return ev_pushw(ev_env + 32 * ENV_BASEFEE) + EV_CONT;
+        return ev_pushw(ev_env + 32 * ENV_BASEFEE) + EvStatus.Cont;
     }
     if op == 0x49 {
         let d = ev_a(0);
@@ -2118,15 +2139,15 @@ fn ev_env_op(op: u64) -> u64 {
         } else {
             w_zero(d);
         }
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x4a {
-        return ev_pushw(ev_blobfee) + EV_CONT;
+        return ev_pushw(ev_blobfee) + EvStatus.Cont;
     }
     if op == 0x4f {
         return tp_op_millis();    // tempo.tl (op_valid only T0..T1B)
     }
-    return EV_ERR;
+    return EvStatus.Err;
 }
 
 fn ev_jump_ok(d: u64) -> u64 {
@@ -2152,9 +2173,9 @@ fn ev_jump_ok(d: u64) -> u64 {
         ev_pop(1);
         if ev_jump_ok(d) == 0 {
             cf_sp = h;
-            return EV_ERR;
+            return EvStatus.Err;
         }
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x57 {
         let d = ev_a(0);
@@ -2163,46 +2184,46 @@ fn ev_jump_ok(d: u64) -> u64 {
         ev_pop(2);
         if w_is_zero(c) {
             ev_pc_add(1);
-            return EV_CONT;
+            return EvStatus.Cont;
         }
         if ev_jump_ok(d) == 0 {
             cf_sp = h;
-            return EV_ERR;
+            return EvStatus.Err;
         }
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     ev_pc_add(1);
     if op == 0x50 {
         ev_pop(1);
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x51 {
         if ev_mem_u(ev_a(0), 32) == 0 {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         w_from_be(ev_a(0), cf_mem, ev_moff, 32);
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x52 {
         if ev_mem_u(ev_a(0), 32) == 0 {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         w_to_be(cf_mem, ev_moff, ev_a(1));
         ev_pop(2);
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x53 {
         if ev_mem_u(ev_a(0), 1) == 0 {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         let mn = ev_mul(cf_mwords, 32);
         ev_st8(ev_mwin(0, mn), mn, ev_moff, w_ld(stk + (EV_SLO - 64) + (cf_sp << 5), 0) & 255);
         ev_pop(2);
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x54 {
         if ev_cold_slot_skip(ev_a(0), ev_sub(gp(GP_COLD_SLOAD), gp(GP_WARM))) {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         let e1 = sx_sfind(0, cf_self, ev_a(0), 1);
         if e1 == 0 || e1 > SX_MAXS {
@@ -2214,25 +2235,25 @@ fn ev_jump_ok(d: u64) -> u64 {
             g = gp(GP_COLD_SLOAD);
         }
         if ev_use(g) == 0 {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         w_copy(ev_a(0), sx_ent(e) + 40);
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x55 {
         return ev_sstore();
     }
     if op == 0x58 {
-        return ev_push64(ev_sub(cf_pc, 1)) + EV_CONT;
+        return ev_push64(ev_sub(cf_pc, 1)) + EvStatus.Cont;
     }
     if op == 0x59 {
-        return ev_push64(ev_mul(cf_mwords, 32)) + EV_CONT;
+        return ev_push64(ev_mul(cf_mwords, 32)) + EvStatus.Cont;
     }
     if op == 0x5a {
-        return ev_push64(cf_gas) + EV_CONT;
+        return ev_push64(cf_gas) + EvStatus.Cont;
     }
     if op == 0x5b {
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x5c {
         let e = sx_sfind(1, cf_self, ev_a(0), 0);
@@ -2244,11 +2265,11 @@ fn ev_jump_ok(d: u64) -> u64 {
         } else {
             w_copy(ev_a(0), sx_tent(e - 1) + 40);
         }
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x5d {
         if cf_static {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         let e1 = sx_sfind(1, cf_self, ev_a(0), 1);
         if e1 == 0 || e1 > SX_MAXT {
@@ -2259,42 +2280,42 @@ fn ev_jump_ok(d: u64) -> u64 {
             sx_t_write(e, ev_a(1));
         }
         ev_pop(2);
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x5e {
         let dw = ev_a(0);
         let sw = ev_a(1);
         let zw = ev_a(2);
         if ev_mem(sw, zw) == 0 {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         let so = ev_moff;
         if ev_copy_cost(dw, zw) == 0 {
-            return EV_ERR;
+            return EvStatus.Err;
         }
         let n = ev_size(zw);
         if n > 0 {
             ev_move(ev_add(cf_mem, ev_moff), ev_add(cf_mem, so), n);
         }
         ev_pop(3);
-        return EV_CONT;
+        return EvStatus.Cont;
     }
     if op == 0x5f {
-        return ev_push64(0) + EV_CONT;
+        return ev_push64(0) + EvStatus.Cont;
     }
-    return EV_ERR;
+    return EvStatus.Err;
 }
 
 // EIP-2200 / 2929 / 3529 SSTORE.
 @grant(rawstate) fn ev_sstore() -> u64 {
     if cf_static {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     if cf_gas <= gp(GP_SSTORE_STIPEND) {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     if ev_cold_slot_skip(ev_a(0), gp(GP_COLD_SLOAD)) {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     let key = ev_a(0);
     let val = ev_a(1);
@@ -2341,10 +2362,10 @@ fn ev_jump_ok(d: u64) -> u64 {
         }
     }
     if ev_use(g) == 0 {
-        return EV_ERR;
+        return EvStatus.Err;
     }
-    if gas_tempo >= Fork.T7 && tp_sstore_credits(cf_self, cur, val) == 0 {
-        return EV_ERR;               // tempo.tl TIP-1060 storage credits
+    if tempo_at(Fork.T7) && tp_sstore_credits(cf_self, cur, val) == 0 {
+        return EvStatus.Err;               // tempo.tl TIP-1060 storage credits
     }
     if rf != 0 {
         sx_refund_add(rf);
@@ -2353,7 +2374,7 @@ fn ev_jump_ok(d: u64) -> u64 {
         sx_sto_write(e, val);
     }
     ev_pop(2);
-    return EV_CONT;
+    return EvStatus.Cont;
 }
 
 // Reclaim the previous return data buffer when it is the newest allocation.
@@ -2371,8 +2392,8 @@ fn ev_drop_rd() -> u64 {
 }
 
 // Precompile n on in[0..len) with gas: status as a frame's; sets ev_r_*.
-@span(inp, n) @pre(i < SX_MAXA) fn ev_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
-    if gas_tempo != Fork.None && tp_is_precompile(acct_addr(i)) {
+@span(inp, n) @pre(i < SX_MAXA) fn ev_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> EvStatus {
+    if tempo_on() && tp_is_precompile(acct_addr(i)) {
         return tp_precompile(i, inp, n, gas);   // tempo.tl
     }
     let p = w_ld(acct_addr(i), 0);
@@ -2384,13 +2405,13 @@ fn ev_drop_rd() -> u64 {
         ev_r_gas = 0;
         ev_r_out = 0;
         ev_r_len = 0;
-        return EV_ERR;
+        return EvStatus.Err;
     }
     ev_r_gas = ev_sub(gas, pc_gas);
     ev_r_len = pc_out_len;
     ev_r_out = ev_alloc_nz(pc_out_len);
     ev_move(ev_r_out, pc_out, pc_out_len);
-    return EV_OK;
+    return EvStatus.Ok;
 }
 
 // The tracer's frame for a call (trace.tl, revm's call inspector): from the
@@ -2414,7 +2435,7 @@ fn ev_drop_rd() -> u64 {
 
 // CALL CALLCODE DELEGATECALL STATICCALL.
 // CALL CALLCODE DELEGATECALL STATICCALL up to the frame: operands, memory
-// expansion, gas and the forwarded gas; EV_ERR, or EV_CONT with ec_* set
+// expansion, gas and the forwarded gas; EvStatus.Err, or EvStatus.Cont with ec_* set
 // for ev_call (which reads them before anything can run a frame).
 var ec_hasv: u64;
 var ec_nz: u64;
@@ -2437,15 +2458,15 @@ fn ev_call_pre(op: u64) -> u64 {
     }
     let nz = w_is_zero(vw) == 0;
     if op == 0xf1 && nz && cf_static {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     if ev_mem(ev_a(k), ev_a(k + 1)) == 0 {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     let ioff = ev_moff;
     let isz = ev_size(ev_a(k + 1));
     if ev_mem(ev_a(k + 2), ev_a(k + 3)) == 0 {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     let ooff = ev_moff;
     let osz = ev_size(ev_a(k + 3));
@@ -2454,7 +2475,7 @@ fn ev_call_pre(op: u64) -> u64 {
         pre = ev_add(pre, gp(GP_CALL_VALUE));
     }
     if ev_cold_acct_skip(1, pre) {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     let target = ev_addr_arg(1);
     tp_code_load(target);
@@ -2476,7 +2497,7 @@ fn ev_call_pre(op: u64) -> u64 {
         cost = ev_add(cost, ev_access(codei));
     }
     if ev_use(cost) == 0 {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     let avail = ev_sub(cf_gas, cf_gas / 64);
     let gw = ev_a(0);
@@ -2503,11 +2524,11 @@ fn ev_call_pre(op: u64) -> u64 {
     ec_target = target;
     ec_codei = codei;
     ec_send = send;
-    return EV_CONT;
+    return EvStatus.Cont;
 }
 
 // ev_call's end: gas back, the return data and its copy into memory.
-fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
+fn ev_call_out(st: EvStatus, ooff: u64, osz: u64) -> u64 {
     cf_gas = ev_add(cf_gas, ev_r_gas);
     cf_rd = ev_r_out;
     cf_rdlen = ev_r_len;
@@ -2518,12 +2539,12 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
     if n > 0 {
         ev_move(ev_add(cf_mem, ooff), cf_rd, n);
     }
-    return ev_push64(st == EV_OK) + EV_CONT;
+    return ev_push64(st == EvStatus.Ok) + EvStatus.Cont;
 }
 
 @rec(EV_REC) fn ev_call(r: u64, op: u64) -> u64 {
-    if ev_call_pre(op) != EV_CONT {
-        return EV_ERR;
+    if ev_call_pre(op) != EvStatus.Cont {
+        return EvStatus.Err;
     }
     let has_value = ec_hasv;
     let nz = ec_nz;
@@ -2545,10 +2566,10 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
             } else {
                 tr_fail(Halt.OutOfFunds);
             }
-            tr_exit(EV_ERR, send, 0, 0);
+            tr_exit(EvStatus.Err, send, 0, 0);
         }
         cf_gas = ev_add(cf_gas, send);
-        return ev_push64(0) + EV_CONT;
+        return ev_push64(0) + EvStatus.Cont;
     }
     let depth = cf_depth + 1;
     let snap = jr_n;
@@ -2567,10 +2588,10 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
         if sx_live[target] == 0 {
             if pre == 0 && nz == 0 {
                 if tr_on == 1 {
-                    tr_exit(EV_OK, send, 0, 0);
+                    tr_exit(EvStatus.Ok, send, 0, 0);
                 }
                 cf_gas = ev_add(cf_gas, send);
-                return ev_push64(1) + EV_CONT;
+                return ev_push64(1) + EvStatus.Cont;
             }
             sx_make_live(target);
         }
@@ -2588,7 +2609,7 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
             sx_touch_j(target);
         }
     }
-    let st = EV_OK;
+    let st = EvStatus.Ok;
     if pre {
         ev_pc_static = stat | cf_static;           // tempo seam: TIP-20 mutate() under STATICCALL
         ev_pc_delegate = op == 0xf2 || op == 0xf4;  // tempo seam: DelegateCallNotAllowed
@@ -2602,12 +2623,12 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
     } else {
         let ccl = sx_clen[codei];
         if op == 0xf4 {
-            st = ev_exec_frame(r - 1, ev_sxcode(codei, ccl), ccl, self, caller, ev_valp(), inp, isz, stat, send, depth);   // value is cf_value
+            st = EvStatus(ev_exec_frame(r - 1, ev_sxcode(codei, ccl), ccl, self, caller, ev_valp(), inp, isz, stat, send, depth));   // value is cf_value
         } else {
             st = ev_exec_frame(r - 1, ev_sxcode(codei, ccl), ccl, self, caller, vw, inp, isz, stat, send, depth);         // value is vw
         }
     }
-    if st != EV_OK {
+    if st != EvStatus.Ok {
         jr_revert(snap);
     }
     if tr_on == 1 {
@@ -2617,7 +2638,7 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
 }
 
 // Address of CREATE: keccak(rlp([sender, nonce]))[12:] into d.
-@span(d, 32) @pre(sender < SX_MAXA) fn ev_create_addr(d: u64, sender: u64, nonce: u64) -> u64 {
+@span(d, 32) @pre(sender < SX_MAXA) fn ev_create_addr(d: u64, sender: u64, nonce: Nonce) -> u64 {
     let b = ev_bufp();
     w_to_be(b, 128, acct_addr(sender));
     ev_st8(b, 256, 1, 0x94);
@@ -2679,10 +2700,10 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
 // is the gas left; on success t holds the code and ev_r_len is 0.
 var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's frame kind)
 
-// A creation frame's end: on EV_OK, EIP-170 size, EIP-3541 0xef and the
+// A creation frame's end: on EvStatus.Ok, EIP-170 size, EIP-3541 0xef and the
 // code deposit gas, then t's code; returns the status.
-@pre(t < SX_MAXA) fn ev_deposit(st: u64, t: u64, depth: u64) -> u64 {
-    if st != EV_OK {
+@pre(t < SX_MAXA) fn ev_deposit(st: EvStatus, t: u64, depth: u64) -> EvStatus {
+    if st != EvStatus.Ok {
         return st;
     }
     let cl = ev_r_len;
@@ -2709,7 +2730,7 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
         }
         ev_r_gas = 0;
         ev_r_len = 0;
-        return EV_ERR;
+        return EvStatus.Err;
     }
     ev_r_gas = ev_sub(ev_r_gas, ev_mul(gp(GP_CODE_DEPOSIT), cl));
     if cl > 0 {
@@ -2718,14 +2739,14 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
         sx_set_code(t, a, cl);
     }
     ev_r_len = 0;
-    return EV_OK;
+    return EvStatus.Ok;
 }
 
-@span(value, 32, init, n) @rec(EV_REC) @pre(r >= 6 && sender < SX_MAXA && t < SX_MAXA && depth <= 1025) fn ev_do_create(r: u64, sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> u64 {
+@span(value, 32, init, n) @rec(EV_REC) @pre(r >= 6 && sender < SX_MAXA && t < SX_MAXA && depth <= 1025) fn ev_do_create(r: u64, sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> EvStatus {
     if tr_on == 1 {
         tr_enter(TraceKind(TraceKind.Create + ev_tr_c2), acct_addr(sender), acct_addr(t), value, init, n, gas);
         let st = ev_do_create1(r - 1, sender, t, value, init, n, gas, depth);
-        if st == EV_OK {
+        if st == EvStatus.Ok {
             tr_exit(st, ev_r_gas, sx_code[t], sx_clen[t]);
         } else {
             tr_exit(st, ev_r_gas, ev_r_out, ev_r_len);
@@ -2735,28 +2756,28 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
     return ev_do_create1(r - 1, sender, t, value, init, n, gas, depth);
 }
 
-@span(value, 32, init, n) @rec(EV_REC) @pre(r >= 5 && sender < SX_MAXA && t < SX_MAXA && depth <= 1025) fn ev_do_create1(r: u64, sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> u64 {
+@span(value, 32, init, n) @rec(EV_REC) @pre(r >= 5 && sender < SX_MAXA && t < SX_MAXA && depth <= 1025) fn ev_do_create1(r: u64, sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> EvStatus {
     // EIP-7610 storage collision: Ethereum forks only. Tempo's EVM (evm2,
     // crates/evm2/src/evm/state/mod.rs:761-767 create_account) checks nonce
     // and code hash, never storage, and the chain follows it.
-    if sx_nonce[t] != 0 || sx_clen[t] != 0 || (gas_tempo == Fork.None && sx_has_storage(t)) {
+    if sx_nonce[t] != 0 || sx_clen[t] != 0 || (fork_is(gas_tempo, Fork.None) && sx_has_storage(t)) {
         if tr_on == 1 {
             tr_fail(Halt.Collision);
         }
         ev_r_gas = 0;
         ev_r_out = 0;
         ev_r_len = 0;
-        return EV_ERR;
+        return EvStatus.Err;
     }
     let snap = jr_n;
-    if gas_tempo != Fork.None {
+    if tempo_on() {
         sx_mask_created(t);
     }
     sx_mark_new(t);
     sx_set_nonce(t, 1);
     sx_touch_j(t);
     ev_transfer(sender, t, value);
-    let st = EV_OK;
+    let st = EvStatus.Ok;
     if n > 0 {
         st = ev_exec_frame(r - 1, init, n, t, sender, value, 0, 0, 0, gas, depth);
     } else {
@@ -2765,9 +2786,9 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
         ev_r_len = 0;
     }
     st = ev_deposit(st, t, depth);
-    if st != EV_OK {
+    if st != EvStatus.Ok {
         jr_revert(snap);
-        if st == EV_ERR {
+        if st == EvStatus.Err {
             ev_r_len = 0;
         }
     }
@@ -2775,31 +2796,31 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
 }
 
 // CREATE CREATE2 up to the depth and balance checks: operands, memory,
-// init code gas; EV_ERR, or EV_CONT with the init code at ecr_off, ecr_n.
-@range(67108864) var ecr_off: u64;
+// init code gas; EvStatus.Err, or EvStatus.Cont with the init code at ecr_off, ecr_n.
+@range(67108864) var ecr_off: Off;
 var ecr_n: u64;
 
-fn ev_create_pre(op: u64) -> u64 {
+fn ev_create_pre(op: u64) -> EvStatus {
     if cf_static {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     if tempo_create_allowed(cf_self) == 0 {
-        return EV_ERR;               // seam: zone CONTRACT_DEPLOYER_ALLOWLIST (halt NotActivated)
+        return EvStatus.Err;               // seam: zone CONTRACT_DEPLOYER_ALLOWLIST (halt NotActivated)
     }
     if ev_mem(ev_a(1), ev_a(2)) == 0 {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     let off = ev_moff;
     let n = ev_size(ev_a(2));
     if n > gp(GP_MAX_INITCODE) {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     let g = ev_mul(gp(GP_INITCODE_WORD), ev_words(n));
     if op == 0xf5 {
         g = ev_add(g, ev_mul(gp(GP_KECCAK_WORD), ev_words(n)));
     }
     if ev_use(g) == 0 {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     let vw = ev_tw(2);
     w_copy(vw, ev_a(0));
@@ -2814,25 +2835,25 @@ fn ev_create_pre(op: u64) -> u64 {
     ev_drop_rd();
     ecr_off = off;
     ecr_n = n;
-    return EV_CONT;
+    return EvStatus.Cont;
 }
 
 // ev_create's end: gas back, the return data of a revert, the result.
-@pre(t < SX_MAXA) fn ev_create_out(st: u64, t: u64) -> u64 {
+@pre(t < SX_MAXA) fn ev_create_out(st: EvStatus, t: u64) -> u64 {
     cf_gas = ev_add(cf_gas, ev_r_gas);
-    if st == EV_REVERT {
+    if st == EvStatus.Revert {
         cf_rd = ev_r_out;
         cf_rdlen = ev_r_len;
     }
-    if st == EV_OK {
-        return ev_pushw(acct_addr(t)) + EV_CONT;
+    if st == EvStatus.Ok {
+        return ev_pushw(acct_addr(t)) + EvStatus.Cont;
     }
-    return ev_push64(0) + EV_CONT;
+    return ev_push64(0) + EvStatus.Cont;
 }
 
 @rec(EV_REC) fn ev_create(r: u64, op: u64) -> u64 {
-    if ev_create_pre(op) != EV_CONT {
-        return EV_ERR;
+    if ev_create_pre(op) != EvStatus.Cont {
+        return EvStatus.Err;
     }
     let off = ecr_off;
     let n = ecr_n;
@@ -2851,14 +2872,14 @@ fn ev_create_pre(op: u64) -> u64 {
             } else {
                 tr_fail(Halt.OutOfFunds);
             }
-            tr_exit(EV_ERR, g0, 0, 0);
+            tr_exit(EvStatus.Err, g0, 0, 0);
         }
-        return ev_push64(0) + EV_CONT;
+        return ev_push64(0) + EvStatus.Cont;
     }
     let depth = cf_depth + 1;
     let nonce = sx_nonce[cf_self];
     if nonce == 18446744073709551615 {
-        return ev_push64(0) + EV_CONT;
+        return ev_push64(0) + EvStatus.Cont;
     }
     let aw = ev_tw(4);
     if op == 0xf5 {
@@ -2884,9 +2905,9 @@ fn ev_create_pre(op: u64) -> u64 {
 }
 
 // EIP-6780 SELFDESTRUCT.
-fn ev_selfdestruct() -> u64 {
+fn ev_selfdestruct() -> EvStatus {
     if cf_static {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     // A warm beneficiary costs nothing past the base 5000 (EIP-2929 adds
     // only the cold surcharge), so only a cold one needs gas left here.
@@ -2895,7 +2916,7 @@ fn ev_selfdestruct() -> u64 {
         pre = 0;
     }
     if ev_cold_acct_skip(0, pre) {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     let b = ev_addr_arg(0);
     let g = 0;
@@ -2908,7 +2929,7 @@ fn ev_selfdestruct() -> u64 {
         g = ev_add(g, gp(GP_SELFDESTRUCT_NEW));
     }
     if ev_use(g) == 0 {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     ev_pop(1);
     if tr_on == 1 {
@@ -2927,5 +2948,6 @@ fn ev_selfdestruct() -> u64 {
         sx_mark_dead(cf_self);
     }
     cf_olen = 0;
-    return EV_OK;
+    return EvStatus.Ok;
 }
+unitless ev_mwin.off "a byte offset into the frame's memory; kept u64: seed/tlc inlines this small helper and binds a literal or const argument as an immediate only for a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";

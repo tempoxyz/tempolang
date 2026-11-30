@@ -11,28 +11,28 @@ var t_in: [u8; 512];
 var t_lg: [u64; 128];
 var t_nl: u64;
 
-fn np_use(c: u64) -> u64 {
-    return NP_OK;
+fn np_use(c: u64) -> PcStatus {
+    return PcStatus.Ok;
 }
 
 fn np_input_cost(n: u64) -> u64 {
     return 0;
 }
 
-fn np_nosel() -> u64 {
-    return 99;
+fn np_nosel() -> PcStatus {
+    return PcStatus(99);
 }
 
-fn np_rev_empty() -> u64 {
-    return 98;
+fn np_rev_empty() -> PcStatus {
+    return PcStatus(98);
 }
 
-fn np_unknown_sel(sel: u64) -> u64 {
-    return 97;
+fn np_unknown_sel(sel: u64) -> PcStatus {
+    return PcStatus(97);
 }
 
-fn np_uns(why: u64) -> u64 {
-    return 96;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus(96);
 }
 
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 {
@@ -74,12 +74,12 @@ fn hd_iszero(a: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn np_rev(sel: u64) -> u64 {
-    return sel & 255;
+fn np_rev(sel: u64) -> PcStatus {
+    return PcStatus(sel & 255);
 }
 
-fn np_ret64(v: u64) -> u64 {
-    return NP_OK;
+fn np_ret64(v: u64) -> PcStatus {
+    return PcStatus.Ok;
 }
 
 fn hd_put64be(p: u64, v: u64) -> u64 {
@@ -91,9 +91,9 @@ fn hd_put64be(p: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
+fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> PcStatus {
     if t_nl >= 16 {
-        return 95;
+        return PcStatus(95);
     }
     let b = 8 * t_nl;
     t_lg[b] = ntop;
@@ -114,7 +114,7 @@ fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
         i = i + 1;
     }
     t_nl = t_nl + 1;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // add(kind, tag, [k0, k1]): the selector, kind, tag, the offset 96, the
@@ -153,7 +153,7 @@ fn main() -> u64 {
     store8(me + 19, 5);
     // kind 0, two elements: a log 0x11 per element (sender, element) data
     // tag, then the 0x33 log (made, sender) kind, made, 5
-    t_want(1, t_add(me, 0, 7, 2, 1, 2), NP_OK);
+    t_want(1, t_add(me, 0, 7, 2, 1, 2), PcStatus.Ok);
     t_want(2, t_nl, 3);
     t_want(3, t_l(0, 0), 3);
     t_want(4, t_l(0, 1), 32);
@@ -170,7 +170,7 @@ fn main() -> u64 {
     t_want(15, t_l(2, 6), 1);
     t_want(16, t_l(2, 7), 5);
     // kind 1: a log 0x22 per element (element, sender) data 1, then 0x33
-    t_want(20, t_add(me, 1, 7, 2, 3, 4), NP_OK);
+    t_want(20, t_add(me, 1, 7, 2, 3, 4), PcStatus.Ok);
     t_want(21, t_nl, 3);
     t_want(22, t_l(0, 2), 0x22);
     t_want(23, t_l(0, 3), 3);
@@ -180,7 +180,7 @@ fn main() -> u64 {
     t_want(27, t_l(2, 3), 2);
     t_want(28, t_l(2, 5), 1);
     // no elements: the 0x33 log alone
-    t_want(30, t_add(me, 0, 7, 0, 0, 0), NP_OK);
+    t_want(30, t_add(me, 0, 7, 0, 0, 0), PcStatus.Ok);
     t_want(31, t_nl, 1);
     t_want(32, t_l(0, 2), 0x33);
     t_want(33, t_l(0, 3), 3);

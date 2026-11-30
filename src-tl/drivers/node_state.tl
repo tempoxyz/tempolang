@@ -133,7 +133,7 @@ fn main() -> u64 {
                 n_st_noh = wadd(n_st_noh, 1);
             } else {
                 let r = state_root(bufaddr(sr_out));
-                if r != IF_OK {
+                if r != IfRes.Ok {
                     // one line per missing collapse sibling (or one bare
                     // line): "state_unavailable <n> <misses> <addr> <1 storage
                     // | 0 account trie> <nibble path>"

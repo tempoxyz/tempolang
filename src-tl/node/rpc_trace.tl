@@ -17,6 +17,8 @@
 // and answers "historical state unavailable" when the block's records are
 // gone or a read missed them.
 
+@deterministic;
+
 var rn_dtTx: [u8; 24] = "debug_traceTransaction";
 var rn_dtNum: [u8; 32] = "debug_traceBlockByNumber";
 var rn_dtHash: [u8; 32] = "debug_traceBlockByHash";
@@ -84,15 +86,17 @@ var rte_msgs: [u8; Halt] = {
 var rtp_msgs: [u8; 400] = "generic panic|assert(false)|arithmetic underflow or overflow|division or modulo by zero|enum overflow|invalid encoded storage byte array accessed|out-of-bounds array access; popping on an empty array|out-of-bounds access of an array or bytesN|out of memory|uninitialized function|";
 var rtp_unknown: [u8; 24] = "unknown panic code: 0x";
 
-const TRQ_STRUCT = 0;
-const TRQ_CALL = 1;
-const TRQ_PRE = 2;
-const TRQ_4B = 3;
-const TRQ_NOOP = 4;
-const TRQ_PARITY = 5;           // trace_* (node/rpc_trace_parity.tl)
-const TRQ_BAD = 9;
+enum Tracer {
+    Struct,
+    Call,
+    Pre,
+    FourByte,
+    Noop,
+    Parity,   // trace_* (node/rpc_trace_parity.tl)
+    Bad = 9,
+}
 
-var trq_t: u64;
+var trq_t: Tracer;
 var trq_log: u64;
 var trq_top: u64;
 var trq_diff: u64;
@@ -192,30 +196,30 @@ var rm_tracer_cfg: [u8; 24] = "invalid tracer config";
     return trq_flag(mem_sl(o, n, vo, vn), vn);
 }
 
-// The tracer the object o[0..n] names: TRQ_STRUCT without one.
-@span(o, n) fn trq_tracer(o: u64, n: u64) -> u64 {
+// The tracer the object o[0..n] names: Tracer.Struct without one.
+@span(o, n) fn trq_tracer(o: u64, n: u64) -> Tracer {
     if rq_get(o, n, rk_tracer) != 1 {
-        return TRQ_STRUCT;
+        return Tracer.Struct;
     }
     let vo = rq_voff;
     let vn = rq_vn;
     if vn > 268435456 {
-        return TRQ_BAD;
+        return Tracer.Bad;
     }
     let v = mem_sl(o, n, vo, vn);
     if rq_is_str(v, vn, rt_call) == 1 {
-        return TRQ_CALL;
+        return Tracer.Call;
     }
     if rq_is_str(v, vn, rt_pre) == 1 {
-        return TRQ_PRE;
+        return Tracer.Pre;
     }
     if rq_is_str(v, vn, rt_4b) == 1 {
-        return TRQ_4B;
+        return Tracer.FourByte;
     }
     if rq_is_str(v, vn, rt_noop) == 1 {
-        return TRQ_NOOP;
+        return Tracer.Noop;
     }
-    return TRQ_BAD;
+    return Tracer.Bad;
 }
 
 // The tracerConfig object of o[0..n], when there is one.
@@ -232,11 +236,11 @@ var rm_tracer_cfg: [u8; 24] = "invalid tracer config";
     if load8(c) != '{' {
         return 0;
     }
-    if trq_t == TRQ_CALL {
+    if trq_t == Tracer.Call {
         trq_log = trq_flag_at(c, vn, rk_withLog);
         trq_top = trq_flag_at(c, vn, rk_onlyTopCall);
     }
-    if trq_t == TRQ_PRE {
+    if trq_t == Tracer.Pre {
         trq_diff = trq_flag_at(c, vn, rk_diffMode);
         trq_nocode = trq_flag_at(c, vn, rk_disableCode);
         trq_nost = trq_flag_at(c, vn, rk_disableStorage);
@@ -246,7 +250,7 @@ var rm_tracer_cfg: [u8; 24] = "invalid tracer config";
 
 // Reads the options object (param i, when given).
 fn trq_parse(i: u64) -> u64 {
-    trq_t = TRQ_STRUCT;
+    trq_t = Tracer.Struct;
     trq_log = 0;
     trq_top = 0;
     trq_diff = 0;
@@ -307,7 +311,7 @@ fn trf_sacct(e: u64) -> u64 {
 }
 
 // Word w of log record l.
-@total fn trf_lw(l: u64, w: u64) -> u64 {
+@halts("unreviewed") fn trf_lw(l: u64, w: u64) -> u64 {
     if l >= TR_MAXL { rt_fatal(99); return 0; }
     if w >= TR_LSW { rt_fatal(99); return 0; }
     return span_ld64(tr_lm(), TR_LW, l * TR_LSW + w);
@@ -386,7 +390,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
     let err = 0;
     if imp_env == 0 {
         err = 1;
-    } else if exec_block_begin(imp_env) != IF_OK {
+    } else if exec_block_begin(imp_env) != IfRes.Ok {
         err = 1;
     }
     if block == 1 {
@@ -411,11 +415,11 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
             tr_begin();
             tr_on = 1;
             tr_st_vm = 0;
-            if trq_t == TRQ_STRUCT {
+            if trq_t == Tracer.Struct {
                 tr_steps_init();
                 ev_trace = 3;            // the struct logger's steps (node/rpc_trace_struct.tl)
             }
-            if trq_t == TRQ_PARITY && rpt_vm == 1 {
+            if trq_t == Tracer.Parity && rpt_vm == 1 {
                 tr_steps_init();         // vmTrace (node/rpc_trace_parity.tl)
                 tr_st_vm = 1;
                 tr_st_stack = 0;
@@ -424,18 +428,18 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
                 ev_trace = 3;
             }
         }
-        let r = IF_OK;
+        let r = IfRes.Ok;
         if imp_is_system(t) == 1 {
             if_success = 1;
             if_gas_used = 0;
         } else if imp_env == 0 {
-            r = IF_UNAVAILABLE;
+            r = IfRes.Unavailable;
         } else {
-            r = exec_tx(t, e, imp_env);
+            r = IfRes(exec_tx(t, e, imp_env));
         }
         tr_on = 0;
         ev_trace = 0;
-        if r != IF_OK || trs_miss == 1 || if_bh_miss == 1 {
+        if r != IfRes.Ok || trs_miss == 1 || if_bh_miss == 1 {
             err = 1;
         } else if if_success != load64(e + 88) || if_gas_used != load64(e + 104) {
             err = 2;
@@ -482,22 +486,30 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
 }
 
 fn trf_result() -> u64 {
-    if trq_t == TRQ_CALL {
+    // A transaction that opened more than TR_MAXF frames has no complete
+    // trace (exec/trace.tl tr_enter drops the rest): every tracer answers
+    // the size error, as reth does for a trace past --rpc.max-response-size,
+    // never a partial trace.
+    if tr_fdrop == 1 {
+        rj_full = 1;
+        return 0;
+    }
+    if trq_t == Tracer.Call {
         return trf_call_root();
     }
-    if trq_t == TRQ_PRE {
+    if trq_t == Tracer.Pre {
         if trq_diff == 1 {
             return trf_diff();
         }
         return trf_prestate();
     }
-    if trq_t == TRQ_4B {
+    if trq_t == Tracer.FourByte {
         return trf_4byte();
     }
-    if trq_t == TRQ_STRUCT {
+    if trq_t == Tracer.Struct {
         return trf_struct();
     }
-    if trq_t == TRQ_PARITY {
+    if trq_t == Tracer.Parity {
         return trf_parity();
     }
     rj_obj();
@@ -526,7 +538,7 @@ fn m_trace_tx() -> u64 {
     let k = rs_found_idx;
     trq_parse(1);
     trl_parse(1);
-    if trq_t == TRQ_BAD {
+    if trq_t == Tracer.Bad {
         return rpc_fail(1, 32603, rm_tracer, 32);
     }
     if trq_cfg_bad == 1 {
@@ -593,7 +605,7 @@ fn m_trace_block(by_hash: u64) -> u64 {
     }
     trq_parse(1);
     trl_parse(1);
-    if trq_t == TRQ_BAD {
+    if trq_t == Tracer.Bad {
         return rpc_fail(1, 32603, rm_tracer, 32);
     }
     if trq_cfg_bad == 1 {
@@ -736,7 +748,7 @@ fn trf_logs_visible(f: u64) -> u64 {
     let g = wadd(f, 1);
     let t = 0;
     while g != 0 && t < TR_MAXF fuel TR_MAXF {
-        let failed = tr_fw(g - 1, TRF_ST / 8) != EV_OK;
+        let failed = tr_fw(g - 1, TRF_ST / 8) != EvStatus.Ok;
         if g == 1 && tr_batch == 1 {
             failed = 0;
         }
@@ -772,12 +784,12 @@ fn trf_used(f: u64) -> u64 {
         return rj_null();
     }
     let kind = TraceKind(tr_fw(f, TRF_KIND / 8));
-    let st = tr_fw(f, TRF_ST / 8);
+    let st = EvStatus(tr_fw(f, TRF_ST / 8));
     if root == 1 && tr_batch == 1 {
-        st = EV_OK;
+        st = EvStatus.Ok;
     }
-    let ok = st == EV_OK;
-    let rev = st == EV_REVERT;
+    let ok = st == EvStatus.Ok;
+    let rev = st == EvStatus.Revert;
     rj_obj();
     rj_key(rk_from);
     rj_hex(trf_fb(f, TRF_FROM, 20), 20);
@@ -895,7 +907,7 @@ fn trf_used(f: u64) -> u64 {
 // ---- 4byteTracer -------------------------------------------------------------------
 
 // Frame f's input length less its 4-byte selector.
-fn trf_args_len(f: u64) -> u64 {
+fn trf_args_len(f: u64) -> Len {
     let n = tr_fw(f, TRF_INN / 8);
     if n < 4 {
         return 0;
@@ -1399,3 +1411,9 @@ fn trf_diff() -> u64 {
     }
     return rj_end_obj();
 }
+
+unitless trf_fb.off "a field offset in a frame record, kept u64: this small accessor is inlined at callers passing const offsets, and tl0c binds a const argument only to a parameter spelled u64 (a unit here changes the ELF)";
+unitless trf_ab.off "a field offset in an account record, kept u64: this small accessor is inlined at callers passing const offsets, and tl0c binds a const argument only to a parameter spelled u64 (a unit here changes the ELF)";
+unitless trf_sb.off "a field offset in a slot record, kept u64: this small accessor is inlined at callers passing const offsets, and tl0c binds a const argument only to a parameter spelled u64 (a unit here changes the ELF)";
+unitless m_trace_block.by_hash "a 0/1 flag: select the block by hash rather than by number, not a hash";
+unitless trf_call.root "a 0/1 flag: this is the outermost call frame, not a trie root";

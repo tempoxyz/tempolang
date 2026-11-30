@@ -2,6 +2,8 @@
 // state is known only for what the last block's prestate (A / S lines) and
 // writes hold; anything else would read as empty, so the RPC answers
 // "state unavailable" for it instead.
+@deterministic;
+
 @span(a20, 20) fn rpc_acct_known(a20: u64) -> u64 {
     sv_init();
     return sv_find(a20) != SV_NONE;

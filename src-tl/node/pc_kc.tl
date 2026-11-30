@@ -17,7 +17,7 @@
 //   isKeyAuthorizationWitnessBurned  T5+
 //   isAdminKey                       T6+
 // A selector outside its window reverts UnknownFunctionSelector. Not
-// modelled (NP_UNS): call-scope rows left over from earlier keys or targets,
+// modelled (PcStatus.Uns): call-scope rows left over from earlier keys or targets,
 // and T14 (TIP-1113 retired roots, TIP-1137, ConfigurableAccount grants).
 //
 // Storage (#[contract] field order):
@@ -32,6 +32,8 @@
 //   transient: transaction_key 4, tx_origin 5.
 // Before T4 every struct store loads its packed slot group first
 // (np_group_load): AuthorizedKey and the second SpendingLimitState word.
+
+@deterministic;
 
 const KC_E_UNAUTHORIZED = 0x5c427cd9;    // UnauthorizedCaller()
 const KC_E_NOT_FOUND = 0x5f3f479c;       // KeyNotFound()
@@ -56,7 +58,8 @@ var kc_t_admin: u64;     // AdminKeyAuthorized(address,address)
 var kc_t_limit: u64;     // SpendingLimitUpdated(address,address,address,uint256)
 var kc_t_wit: u64;       // KeyAuthorizationWitness(address,bytes32)
 var kc_t_burn: u64;      // KeyAuthorizationWitnessBurned(address,bytes32)
-var kc_len: u64;         // array length of the last kc_arr
+var kc_tb: [u8; 192];    // the six topics above, 32 bytes each
+var kc_len: Len;         // array length of the last kc_arr
 var kc_ka_lw: u64;       // decoded authorizeKey: words per limit (2 legacy, 3 TokenLimit)
 var kc_ka_calls: u64;    //   number of allowedCalls
 var kc_ka_any: u64;      //   allowAnyCalls
@@ -70,13 +73,24 @@ var kc_ka_loff: u64;     //   limits (length word): its offset in the input, or 
     }
     kc_inited = 1;
     kc_b = bufaddr(kc_b_buf);
-    kc_t_revoked = np_c32(0x14ce4f0c8c129364, 0x36b733974fb13d10, 0xfc13e8c41c06dc8e, 0x19d82001c93d7989);
-    kc_t_auth = np_c32(0x7c46af0758d3eca5, 0xe8195833bff1e515, 0x3f6249fc0f2968a8, 0x78fd28544315a03c);
-    kc_t_admin = np_c32(0x493bc0240c1da6c7, 0x92754dc5247d39ed, 0x76c71c99a43e1677, 0x7538687f8d05e88e);
-    kc_t_limit = np_c32(0x2ed96330c6ac81a9, 0x996d367bd5d4a227, 0xc02b9b3ca4c2b077, 0xcb943abc6342d00d);
-    kc_t_wit = np_c32(0x1f09d8956d18ea18, 0x5372a3f7f40aca24, 0xbb45f303920c37c5, 0xf0605f4871da41f6);
-    kc_t_burn = np_c32(0x90c05384a0773712, 0xc636a71fde10916a, 0xbfd2af82c26066b3, 0x3f082119b47786c2);
+    np_put32(bufaddr(kc_tb), 0x14ce4f0c8c129364, 0x36b733974fb13d10, 0xfc13e8c41c06dc8e, 0x19d82001c93d7989);
+    np_put32(bufaddr(kc_tb) + 32, 0x7c46af0758d3eca5, 0xe8195833bff1e515, 0x3f6249fc0f2968a8, 0x78fd28544315a03c);
+    np_put32(bufaddr(kc_tb) + 64, 0x493bc0240c1da6c7, 0x92754dc5247d39ed, 0x76c71c99a43e1677, 0x7538687f8d05e88e);
+    np_put32(bufaddr(kc_tb) + 96, 0x2ed96330c6ac81a9, 0x996d367bd5d4a227, 0xc02b9b3ca4c2b077, 0xcb943abc6342d00d);
+    np_put32(bufaddr(kc_tb) + 128, 0x1f09d8956d18ea18, 0x5372a3f7f40aca24, 0xbb45f303920c37c5, 0xf0605f4871da41f6);
+    np_put32(bufaddr(kc_tb) + 160, 0x90c05384a0773712, 0xc636a71fde10916a, 0xbfd2af82c26066b3, 0x3f082119b47786c2);
+    kc_t_revoked = kc_tat(0);
+    kc_t_auth = kc_tat(1);
+    kc_t_admin = kc_tat(2);
+    kc_t_limit = kc_tat(3);
+    kc_t_wit = kc_tat(4);
+    kc_t_burn = kc_tat(5);
     return 0;
+}
+
+// Topic k of kc_tb (a span return, so the kc_t_ globals are span globals).
+@total @span(return, 32) @pre(k < 6) fn kc_tat(k: u64) -> u64 {
+    return bufaddr(kc_tb) + 32 * k;
 }
 
 @total @span(return, 32) @pre(k <= 23) fn kc_w(k: u64) -> u64 {
@@ -89,16 +103,16 @@ var kc_ka_loff: u64;     //   limits (length word): its offset in the input, or 
 
 // The generated module's inputs: the block timestamp (its block_timestamp
 // extern), set before revokeKey and burnKeyAuthorizationWitness run.
-@total fn np_kc_host(a: u64) -> u64 {
+@total fn np_kc_host(a: u64) -> PcStatus {
     tlg_account_keychain_in_block_timestamp = kc_now();
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // updateSpendingLimit's inputs: the block timestamp and limit_key_of,
 // spending_limit_key(sender, key_id) = keccak256(sender || key_id), from
 // the call's arguments at a (sender, key_id, ...: words).
 var np_klb: [u8; 104];   // np_kc_host_limit: the two words, then sender || key_id
-@total fn np_kc_host_limit(a: u64) -> u64 {
+@total fn np_kc_host_limit(a: u64) -> PcStatus {
     tlg_account_keychain_in_block_timestamp = kc_now();
     let p = bufaddr(np_klb);
     w_to_be(p, 0, a);
@@ -106,7 +120,7 @@ var np_klb: [u8; 104];   // np_kc_host_limit: the two words, then sender || key_
     hd_copy(p + 64, p + 12, 20);
     hd_copy(p + 84, p + 44, 20);
     keccak256(p + 64, 40, bufaddr(tlg_account_keychain_in_limit_key_of));
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // getRemainingLimit[WithPeriod]'s inputs (node abi get_remaining_limit
@@ -116,7 +130,7 @@ var np_klb: [u8; 104];   // np_kc_host_limit: the two words, then sender || key_
 // unmetered and unwarmed; the op reads the word metered): period_end +
 // period * (elapsed / period + 1), each step saturating at u64::MAX; the
 // op reads it only when the period is nonzero and now >= period_end.
-@grant(rawstate) @total fn np_kc_host_rl(a: u64) -> u64 {
+@grant(rawstate) @total fn np_kc_host_rl(a: u64) -> PcStatus {
     np_kc_host_limit(a);
     tlg_account_keychain_in_next_end_of = 0;
     let p = np_pb(57);
@@ -132,7 +146,7 @@ var np_klb: [u8; 104];   // np_kc_host_limit: the two words, then sender || key_
     let pend = np_be(l1, 8);
     let now = kc_now();
     if period == 0 || now < pend {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let elapsed = now - pend;
     let pe = elapsed / period;
@@ -148,12 +162,12 @@ var np_klb: [u8; 104];   // np_kc_host_limit: the two words, then sender || key_
         next = wadd(pend, adv);       // no wrap: pend <= max - adv
     }
     tlg_account_keychain_in_next_end_of = next;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // The generated module's retired_root[k0] (k0 an address word): np_flag set
 // when the root key of k0 is retired (np_retired_root, metered).
-@total fn np_kc_retired_root(k0: u64) -> u64 {
+@total fn np_kc_retired_root(k0: u64) -> PcStatus {
     let p = np_pb(57);
     w_to_be(p, 0, k0);
     return np_retired_root(p + 12);
@@ -201,91 +215,91 @@ var kc_akb: [u8; 40];
 }
 
 // Struct store of one packed word: the pre-T4 group load, then SSTORE.
-@total @span(k32, 32, v32, 32) fn kc_put_group(k32: Packed, v32: u64) -> u64 {
+@total @span(k32, 32, v32, 32) fn kc_put_group(k32: Packed, v32: u64) -> PcStatus {
     return np_group_store(bufaddr(np_akc), k32, v32);
 }
 
 // is_admin_key(account, key) into np_flag: the root key itself (no retired
 // roots before T14), else an active stored key with is_admin (none from T14).
-@total @span(acct20, 20, key20, 20) fn kc_is_admin(acct20: u64, key20: u64) -> u64 {
+@total @span(acct20, 20, key20, 20) fn kc_is_admin(acct20: u64, key20: u64) -> PcStatus {
     if hd_eq(key20, acct20, 20) {
         let r0 = np_retired_root(acct20);
-        if r0 != NP_OK {
+        if r0 != PcStatus.Ok {
             return r0;
         }
         if np_flag == 0 {
             np_flag = 1;
-            return NP_OK;
+            return PcStatus.Ok;
         }
     }
     let ks = kc_w(4);
     kc_key_slot(acct20, key20, ks);
     let v = kc_w(5);
     let r = np_sload(bufaddr(np_akc), ks, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     np_flag = 0;
     let expiry = np_be(v + 23, 8);
     if load8(v + 21) != 0 || expiry == 0 || kc_now() >= expiry {
-        return NP_OK;
+        return PcStatus.Ok;
     }
-    if gas_tempo >= Fork.T14 {
-        return NP_OK;
+    if tempo_at(Fork.T14) {
+        return PcStatus.Ok;
     }
     np_flag = load8(v + 20) != 0;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // ensure_admin_caller(msg_sender).
-@total @span(caller20, 20) fn kc_admin_caller(caller20: u64) -> u64 {
+@total @span(caller20, 20) fn kc_admin_caller(caller20: u64) -> PcStatus {
     let k = kc_w(0);
     np_u64_32(k, 4);
     let tk = kc_w(1);
     let r = np_tload(np_a_kc, k, tk);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_iszero(tk, 32) == 0 {
-        if gas_tempo < Fork.T6 {
+        if tempo_before(Fork.T6) {
             return np_rev(KC_E_UNAUTHORIZED);
         }
         r = kc_is_admin(caller20, tk + 12);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if np_flag == 0 {
             return np_rev(KC_E_UNAUTHORIZED);
         }
     }
-    if gas_tempo >= Fork.T2 {
+    if tempo_at(Fork.T2) {
         np_u64_32(k, 5);
         let org = kc_w(2);
         r = np_tload(np_a_kc, k, org);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if hd_iszero(org, 32) || hd_eq(org + 12, caller20, 20) == 0 {
             return np_rev(KC_E_UNAUTHORIZED);
         }
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // load_active_key(account, key, now): the row into v32 (slot ks32), or the
 // revert KeyAlreadyRevoked / KeyNotFound / KeyExpired. From T14 (TIP-1137)
 // the loaded copy has is_admin cleared, and update_spending_limit writes
 // that copy back.
-@total @span(acct20, 20, key20, 20, ks32, 32, v32, 32) fn kc_active(acct20: u64, key20: u64, ks32: u64, v32: u64) -> u64 {
+@total @span(acct20, 20, key20, 20, ks32, 32, v32, 32) fn kc_active(acct20: u64, key20: u64, ks32: u64, v32: u64) -> PcStatus {
     kc_key_slot(acct20, key20, ks32);
     let r = np_sload(bufaddr(np_akc), ks32, v32);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if load8(v32 + 21) != 0 {
         return np_rev(KC_E_REVOKED);
     }
-    if gas_tempo >= Fork.T14 {
+    if tempo_at(Fork.T14) {
         store8(v32 + 20, 0);
     }
     let expiry = np_be(v32 + 23, 8);
@@ -295,7 +309,7 @@ var kc_akb: [u8; 40];
     if kc_now() >= expiry {
         return np_rev(KC_E_EXPIRED);
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 
@@ -309,18 +323,18 @@ var kc_akb: [u8; 40];
 }
 
 // ensure_key_authorization_witness_not_burned; leaves the slot in kc_w(11).
-@total @span(acct20, 20, wit32, 32) fn kc_wit_check(acct20: u64, wit32: u64) -> u64 {
+@total @span(acct20, 20, wit32, 32) fn kc_wit_check(acct20: u64, wit32: u64) -> PcStatus {
     let ws = kc_w(11);
     kc_wit_slot(acct20, wit32, ws);
     let wv = kc_w(12);
     let r = np_sload(bufaddr(np_akc), ws, wv);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_iszero(wv, 32) == 0 {
         return np_rev(KC_E_BURNED);
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 
@@ -451,15 +465,22 @@ const KC_MAXN = 4294967296;
     return c;
 }
 
-var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
+var kc_efh: u64;         // kc_efh_at() once kc_efh_once ran
+var kc_efh_ok: u64;      // 1 once kc_efh_once ran
+var kc_efhb: [u8; 33];   // keccak256([0xef]) (32), then the preimage byte
 
-// kc_efh and the buffers made with it, on first use.
+@total @span(return, 33) fn kc_efh_at() -> u64 {
+    return bufaddr(kc_efhb);
+}
+
+// kc_efh, hashed on first use.
 @total @once fn kc_efh_once() -> u64 {
-    if kc_efh == 0 {
-        kc_efh = nd_alloc(33);
-        if kc_efh == 0 { exit(99); }   // nd_alloc halts rather than return 0
-        store8(kc_efh + 32, 0xef);
-        keccak256(kc_efh + 32, 1, kc_efh);
+    if kc_efh_ok == 0 {
+        kc_efh_ok = 1;
+        let h = kc_efh_at();
+        store8(h + 32, 0xef);
+        keccak256(h + 32, 1, h);
+        kc_efh = kc_efh_at();
     }
     return 0;
 }
@@ -468,7 +489,7 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
 // commitment, else exactly [0xef]; for code the witness left out (its code
 // hash is never the empty one), that hash against keccak256([0xef]). Shared
 // with pc_ca.tl.
-@total fn kc_code_ok(i: u64) -> u64 {
+@halts("unreviewed") fn kc_code_ok(i: u64) -> u64 {
     if i >= SX_MAXA { exit(99); }   // an account slot
     if tp_cmiss[i] == 1 {
         if hd_iszero(tp_cc_ptr(i), 32) {
@@ -488,17 +509,17 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
 // enforceLimits, is_admin) for the call input [p, p + n): limits, witness
 // and allowedCalls at the offsets in kc_ka_* (np_kc_rest decoded and
 // bounded them: an out-of-range offset is unreachable, np_uns(96)).
-@total @span(caller20, 20, key20, 20, p, n) @pre(n <= KC_MAXN) fn kc_authorize(caller20: u64, key20: u64, p: u64, n: u64, sigty: u64, expiry: u64, enforce: u64, is_admin: u64) -> u64 {
+@total @span(caller20, 20, key20, 20, p, n) @pre(n <= KC_MAXN) fn kc_authorize(caller20: u64, key20: u64, p: u64, n: u64, sigty: u64, expiry: u64, enforce: u64, is_admin: u64) -> PcStatus {
     let any = kc_ka_any;
     if enforce > 1 || is_admin > 1 || any > 1 {
         return np_uns(96);                  // unreachable: kc_boolw / kc_bd words are 0 or 1
     }
     let akc = bufaddr(np_akc);
     let r = kc_admin_caller(caller20);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
-    if gas_tempo >= Fork.T14 {
+    if tempo_at(Fork.T14) {
         // with_warm_caller_info (no gas): a caller with a configuration
         // commitment must carry the configurable account code [0xef]
         let cw = kc_w(6);
@@ -512,7 +533,7 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
         }
     }
     // TIP-1111 delegate grant: a ConfigurableAccount keyId from T14
-    let deleg = sigty == 3 && gas_tempo >= Fork.T14;
+    let deleg = sigty == 3 && tempo_at(Fork.T14);
     if hd_iszero(key20, 20) {
         return np_rev(KC_E_ZERO_KEY);
     }
@@ -528,7 +549,7 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
             return np_rev(KC_E_BAD_KEY_ID);
         }
         r = np_acct_code(key20);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if kc_code_ok(sx_slot(dw)) == 0 {
@@ -544,7 +565,7 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
     kc_key_slot(caller20, key20, ks);
     let v = kc_w(5);
     r = np_sload(akc, ks, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_iszero(v + 23, 8) == 0 {
@@ -556,14 +577,14 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
     // TIP-1111: a migrated (retired) key only takes ConfigurableAccount grants
     if deleg == 0 {
         r = np_retired_root(key20);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if np_flag {
             return np_rev(KC_E_BAD_SIGTYPE);
         }
     }
-    if sigty > 3 || (sigty == 3 && gas_tempo < Fork.T14) {
+    if sigty > 3 || (sigty == 3 && tempo_before(Fork.T14)) {
         return np_rev(KC_E_BAD_SIGTYPE);        // try_from / ConfigurableAccount before T14
     }
     // the limits: nlim elements of lw bytes after the length word at lo
@@ -584,7 +605,7 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
     if kc_ka_lw == 3 {
         lw = 96;
     }
-    if gas_tempo >= Fork.T3 {
+    if tempo_at(Fork.T3) {
         // T3+ limits come from kc_restrictions
         if enforce == 1 && lo != KC_NOF {
             let fdup = kc_first_dup(p, n, lb + 44, nlim, lw, 20);
@@ -596,7 +617,7 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
             }
         }
         if any == 1 {
-            if gas_tempo >= Fork.T5 && kc_ka_calls != 0 {
+            if tempo_at(Fork.T5) && kc_ka_calls != 0 {
                 return np_rev(KC_E_BAD_SCOPE);
             }
         }
@@ -615,7 +636,7 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
     let wo = kc_ka_woff;
     if wo != KC_NOF {
         r = kc_wit_check(caller20, mem_sl(p, n, wo, 32));
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
@@ -626,7 +647,7 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
     store8(row + 22, enforce);
     store8(row + 20, is_admin);
     r = kc_put_group(ks, row);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if is_admin == 0 {
@@ -638,7 +659,7 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
                 let ls = kc_w(6);
                 kc_limit_slot(caller20, key20, mem_sl(p, n, e + 12, 20), ls);
                 let amt = mem_sl(p, n, e + 32, 32);
-                if gas_tempo >= Fork.T3 {
+                if tempo_at(Fork.T3) {
                     if hd_iszero(amt, 16) == 0 {
                         return np_rev(KC_E_BAD_LIMIT);
                     }
@@ -652,7 +673,7 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
                         }
                     }
                     r = np_sstore(akc, ls, amt);
-                    if r != NP_OK {
+                    if r != PcStatus.Ok {
                         return r;
                     }
                     let ls1: Packed = kc_w(8);
@@ -665,13 +686,13 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
                 } else {
                     r = np_sstore(akc, ls, amt);
                 }
-                if r != NP_OK {
+                if r != PcStatus.Ok {
                     return r;
                 }
                 i3 = i3 + 1;
             }
         }
-        if gas_tempo >= Fork.T3 {
+        if tempo_at(Fork.T3) {
             // replace_allowed_calls: clear_all_target_scopes (targets.read,
             // targets.delete), then is_scoped.write
             let ak = kc_w(14);
@@ -681,17 +702,17 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
             kc_sw(0);
             hd_copy(bufaddr(kc_sbb), base, 32);
             r = kc_clear_all();
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 return r;
             }
             let sv = kc_w(18);
             r = np_sload(akc, base, sv);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 return r;
             }
             store8(sv + 31, 1 - any);
             r = np_sstore(akc, base, sv);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 return r;
             }
             if any == 0 && kc_ka_calls != 0 {
@@ -699,13 +720,13 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
                 hd_copy(bufaddr(kc_sbb), base, 32);
                 let co = kc_ka_coff;
                 r = kc_validate_scopes(p, n, co);
-                if r != NP_OK {
+                if r != PcStatus.Ok {
                     return r;
                 }
                 let si = 0;
                 while si < kc_ka_calls fuel KC_FUEL {
                     r = kc_upsert(p, n, kc_elem(p, n, co, si, 2));
-                    if r != NP_OK {
+                    if r != PcStatus.Ok {
                         return r;
                     }
                     si = si + 1;
@@ -727,7 +748,7 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
         hd_copy(tp + 44, caller20, 20);
         hd_copy(tp + 64, mem_sl(p, n, wo, 32), 32);
         r = np_emit(akc, 3, tp, tp, 0);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
@@ -740,7 +761,7 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
     np_u64_32(d, sigty);
     np_u64_32(d + 32, expiry);
     r = np_emit(akc, 3, tp, d, 64);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if is_admin == 1 {
@@ -764,19 +785,19 @@ var kc_evd: [u8; 64];    //   and data
         return 1;
     }
     if sel == 0x980a6025 || sel == 0xf5456703 || sel == 0xf3941811 || sel == 0xa7f72cab || sel == 0x0163e7ec {
-        return t >= Fork.T3;
+        return fork_at(t, Fork.T3);
     }
     if sel == 0xe3c154d2 || sel == 0xcff31c46 || sel == 0x8e6c7e11 {
-        return t >= Fork.T5;
+        return fork_at(t, Fork.T5);
     }
     if sel == 0x9a424307 {
-        return t >= Fork.T6 && t < Fork.T14;
+        return fork_at(t, Fork.T6) && fork_before(t, Fork.T14);
     }
     if sel == 0x9009a18d {
-        return t >= Fork.T6;
+        return fork_at(t, Fork.T6);
     }
     if sel == 0x63b4290d {
-        return t < Fork.T3;
+        return fork_before(t, Fork.T3);
     }
     return 2;
 }
@@ -784,14 +805,14 @@ var kc_evd: [u8; 64];    //   and data
 // The selectors the generated module (pc_lg_account_keychain.tl, from
 // examples/precompiles/account_keychain.tl) does not dispatch: it has charged
 // the input, read the selector and checked its ABI (np_abi_ok PA_KC).
-@total @span(caller20, 20, inp, n) fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+@total @span(caller20, 20, inp, n) fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> PcStatus {
     kc_init();
     if n > KC_MAXN {
         return np_rev_empty();
     }
-    let r = NP_OK;
+    let r = PcStatus.Ok;
     let isauth = sel == 0x54063a55 || sel == 0x980a6025 || sel == 0xe3c154d2 || sel == 0x9a424307;
-    if isauth && gas_tempo >= Fork.T11 && gas_tempo < Fork.T14 && n >= 68 {
+    if isauth && tempo_at(Fork.T11) && tempo_before(Fork.T14) && n >= 68 {
         // rejects_configurable_account_type: signatureType word == 3
         if hd_iszero(inp + 36, 31) && load8(inp + 67) == 3 {
             return np_rev_empty();
@@ -822,7 +843,7 @@ var kc_evd: [u8; 64];    //   and data
         // before T11 the low byte; above 3 it is __Invalid, which reverts
         // InvalidSignatureType at try_from in kc_authorize
         let sigty = load8(np_arg(inp, 1) + 31);
-        if gas_tempo >= Fork.T11 && sigty > 3 {
+        if tempo_at(Fork.T11) && sigty > 3 {
             return np_rev_empty();              // strict enum decoding
         }
         let expiry = 0xffffffffffffffff;
@@ -837,7 +858,7 @@ var kc_evd: [u8; 64];    //   and data
                 return np_rev_empty();
             }
             kc_ka_loff = lim;
-            if gas_tempo >= Fork.T3 {
+            if tempo_at(Fork.T3) {
                 r = np_rev(KC_E_LEGACY_SEL);
                 let npo1 = np_o();
                 hd_zero(npo1 + 4, 32);
@@ -866,7 +887,7 @@ var kc_evd: [u8; 64];    //   and data
             }
         }
         r = np_mut();
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         return kc_authorize(caller20, np_arg_addr(inp, 0), inp, n, sigty, expiry, enforce, is_admin);
@@ -888,7 +909,7 @@ var kc_evd: [u8; 64];    //   and data
             return np_rev_empty();
         }
         r = np_mut();
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         return kc_set_allowed(caller20, np_arg_addr(inp, 0), inp, n, lo);
@@ -898,7 +919,7 @@ var kc_evd: [u8; 64];    //   and data
         return np_rev_empty();
     }
     r = np_mut();
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     return kc_remove_allowed(caller20, np_arg_addr(inp, 0), np_arg_addr(inp, 1));
@@ -1000,7 +1021,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
     return np_o();
 }
 
-@total @span(d, db) @pre(db <= KC_DDMAX) fn kc_dd_ld(d: u64, db: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(d, db) @pre(db <= KC_DDMAX) fn kc_dd_ld(d: u64, db: u64, i: u64) -> u64 {
     if i >= db {
         rt_fatal(97);                   // unreachable: callers index below db / 8
         return 0;
@@ -1008,7 +1029,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
     return mem_get_le64(mem_sl(d, db, 8 * i, 8));
 }
 
-@total @span(d, db) @pre(db <= KC_DDMAX) fn kc_dd_st(d: u64, db: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(d, db) @pre(db <= KC_DDMAX) fn kc_dd_st(d: u64, db: u64, i: u64, v: u64) -> u64 {
     if i >= db {
         rt_fatal(97);                   // unreachable: callers index below db / 8
         return 0;
@@ -1017,7 +1038,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
 }
 
 // Entry i: the key at offset off.
-@total @span(d, db) @pre(db <= KC_DDMAX) fn kc_dd_put(d: u64, db: u64, i: u64, off: u64) -> u64 {
+@halts("unreviewed") @span(d, db) @pre(db <= KC_DDMAX) fn kc_dd_put(d: u64, db: u64, i: u64, off: Off) -> u64 {
     if off >= KC_MAXN || i >= KC_MAXN {
         rt_fatal(97);                   // unreachable: both are below n <= KC_MAXN
         return 0;
@@ -1104,7 +1125,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
 
 // The first repeat among cnt keys of klen bytes at offsets base, base +
 // stride, ... of [p, p + n); KC_NOF past KC_DDN keys.
-@total @span(p, n) @pre(n <= KC_MAXN && klen <= 32) fn kc_first_dup(p: u64, n: u64, base: u64, cnt: u64, stride: u64, klen: u64) -> u64 {
+@halts("unreviewed") @span(p, n) @pre(n <= KC_MAXN && klen <= 32) fn kc_first_dup(p: u64, n: u64, base: u64, cnt: u64, stride: u64, klen: u64) -> u64 {
     if cnt < 2 {
         return cnt;
     }
@@ -1127,13 +1148,13 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
 
 // has_duplicates_metered: T11+ 20 gas per item; np_flag = 1 on a duplicate
 // among cnt items of klen bytes at offsets base, base + stride, ...
-@total @span(p, n) @pre(n <= KC_MAXN && klen <= 32) fn kc_dups(p: u64, n: u64, base: u64, cnt: u64, stride: u64, klen: u64) -> u64 {
-    if gas_tempo >= Fork.T11 {
+@total @span(p, n) @pre(n <= KC_MAXN && klen <= 32) fn kc_dups(p: u64, n: u64, base: u64, cnt: u64, stride: u64, klen: u64) -> PcStatus {
+    if tempo_at(Fork.T11) {
         if cnt > KC_USE20_MAX {
-            return NP_OOG;              // 20 * cnt past u64: out of gas
+            return PcStatus.Oog;              // 20 * cnt past u64: out of gas
         }
         let r = np_use(20 * cnt);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
@@ -1142,7 +1163,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
         return np_uns(99);              // past KC_DDN keys: unreachable by gas
     }
     np_flag = f < cnt;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // The validators and upsert below walk a CallScope[] kc_scopes_ok already
@@ -1151,7 +1172,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
 
 // validate_call_scope(scope at offset sc): target != 0, then
 // validate_selector_rules.
-@total @span(p, n) @pre(n <= KC_MAXN) fn kc_validate_scope(p: u64, n: u64, sc: u64) -> u64 {
+@total @span(p, n) @pre(n <= KC_MAXN) fn kc_validate_scope(p: u64, n: u64, sc: u64) -> PcStatus {
     if sc > n {
         return np_uns(97);                  // unreachable: a kc_scopes_ok-validated CallScope[]
     }
@@ -1164,15 +1185,15 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
     }
     let nr = kc_len;
     if nr == 0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
-    let r = NP_OK;
-    if gas_tempo >= Fork.T11 {
+    let r = PcStatus.Ok;
+    if tempo_at(Fork.T11) {
         if nr > KC_USE20_MAX {
-            return NP_OOG;              // 20 * nr past u64: out of gas
+            return PcStatus.Oog;              // 20 * nr past u64: out of gas
         }
         r = np_use(20 * nr);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
@@ -1195,7 +1216,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
         i = i + 1;
     }
     let fd = kc_dd_first(p, n, d, db, nr, 4);
-    if fd < nr && gas_tempo >= Fork.T11 {
+    if fd < nr && tempo_at(Fork.T11) {
         return np_rev(KC_E_BAD_SCOPE);
     }
     // pre-T11: the duplicate is found when its second copy is reached
@@ -1205,7 +1226,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
 // The per-rule checks of validate_selector_rules for rules 0..stop-1 (stop
 // = a duplicate's index: revert there; nr: none) of the nr rules at
 // offset rules.
-@total @span(p, n) @pre(n <= KC_MAXN) fn kc_validate_rules_upto(p: u64, n: u64, sc: u64, rules: u64, nr: u64, stop: u64) -> u64 {
+@total @span(p, n) @pre(n <= KC_MAXN) fn kc_validate_rules_upto(p: u64, n: u64, sc: u64, rules: u64, nr: u64, stop: u64) -> PcStatus {
     if sc > n {
         return np_uns(97);                  // unreachable: a kc_scopes_ok-validated CallScope[]
     }
@@ -1231,9 +1252,9 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
             }
             if tip20 == 2 {
                 tip20 = np_is_tip20(tg);
-                if tip20 == 1 && gas_tempo < Fork.T4 {
+                if tip20 == 1 && tempo_before(Fork.T4) {
                     let r0 = np_acct_code(tg);
-                    if r0 != NP_OK {
+                    if r0 != PcStatus.Ok {
                         return r0;
                     }
                     tip20 = np_flag;
@@ -1253,7 +1274,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
                 k = k + 1;
             }
             let r = kc_dups(p, n, rc + 44, k1, 32, 20);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 return r;
             }
             if np_flag == 1 {
@@ -1262,21 +1283,21 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
         }
         i = i + 1;
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // validate_call_scopes(scopes at offset l): T11+ target duplicates then
 // each scope; before T11 duplicates as they are reached, each scope
 // validated there from T4 (before T4 inside upsert_target_scope).
-@total @span(p, n) @pre(n <= KC_MAXN) fn kc_validate_scopes(p: u64, n: u64, l: u64) -> u64 {
+@total @span(p, n) @pre(n <= KC_MAXN) fn kc_validate_scopes(p: u64, n: u64, l: u64) -> PcStatus {
     let cnt = kc_wd(p, n, l);
-    let r = NP_OK;
-    if gas_tempo >= Fork.T11 {
+    let r = PcStatus.Ok;
+    if tempo_at(Fork.T11) {
         if cnt > KC_USE20_MAX {
-            return NP_OOG;              // 20 * cnt past u64: out of gas
+            return PcStatus.Oog;              // 20 * cnt past u64: out of gas
         }
         r = np_use(20 * cnt);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
@@ -1298,7 +1319,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
         i = i + 1;
     }
     let fd = kc_dd_first(p, n, d, db, cnt, 20);
-    if fd < cnt && gas_tempo >= Fork.T11 {
+    if fd < cnt && tempo_at(Fork.T11) {
         return np_rev(KC_E_BAD_SCOPE);
     }
     let i2 = 0;
@@ -1307,19 +1328,19 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
         if i2 == fd {
             return np_rev(KC_E_BAD_SCOPE);      // pre-T11: its second copy
         }
-        if gas_tempo >= Fork.T4 {
+        if tempo_at(Fork.T4) {
             r = kc_validate_scope(p, n, sc2);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 return r;
             }
         }
         i2 = i2 + 1;
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // Set::insert(el) for the set whose length slot is len32 (klen-byte keys).
-@total @span(len32, 32, el, klen) @pre(klen <= 32) fn kc_set_insert(len32: u64, el: u64, klen: u64) -> u64 {
+@total @span(len32, 32, el, klen) @pre(klen <= 32) fn kc_set_insert(len32: u64, el: u64, klen: u64) -> PcStatus {
     if klen == 0 {
         return np_uns(97);                      // unreachable: keys are bytes4 or addresses
     }
@@ -1329,14 +1350,14 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
     hd_map2(ps, el, klen, ps1);
     let v = kc_sw(12);
     let r = np_sload(bufaddr(np_akc), ps, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_iszero(v, 32) == 0 {
-        return NP_OK;                           // already present
+        return PcStatus.Ok;                           // already present
     }
     r = np_sload(bufaddr(np_akc), len32, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     // load_checked_len past u32, then checked_position(len): UnderOverflow
@@ -1347,12 +1368,12 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
     let pv = kc_sw(13);
     np_u64_32(pv, len + 1);
     r = np_sstore(bufaddr(np_akc), ps, pv);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     // values.push(el)
     r = np_sload(bufaddr(np_akc), len32, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if klen <= 16 && len >= 0xffffffff / klen {
@@ -1370,7 +1391,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
         let per = 8;
         kc_add(es, d, len / per);
         r = np_sload(bufaddr(np_akc), es, v);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         let off = (len % per) * klen;
@@ -1389,18 +1410,18 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
         hd_copy(v + 12, el, 20);
         r = np_sstore(bufaddr(np_akc), es, v);
     }
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     return np_sstore(bufaddr(np_akc), len32, pv);
 }
 
 // upsert_target_scope(ak, scope at offset sc) under kc_sbb.
-@total @span(p, n) @pre(n <= KC_MAXN) fn kc_upsert(p: u64, n: u64, sc: u64) -> u64 {
-    let r = NP_OK;
-    if gas_tempo < Fork.T4 {
+@total @span(p, n) @pre(n <= KC_MAXN) fn kc_upsert(p: u64, n: u64, sc: u64) -> PcStatus {
+    let r = PcStatus.Ok;
+    if tempo_before(Fork.T4) {
         r = kc_validate_scope(p, n, sc);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
@@ -1411,7 +1432,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
     let tl = kc_sw(0);
     kc_add(tl, bufaddr(kc_sbb), 1);
     r = kc_set_insert(tl, tg, 20);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let t3 = kc_sw(1);
@@ -1419,7 +1440,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
     let ts = kc_sw(2);
     hd_map2(ts, tg, 20, t3);
     r = kc_clear_target(tg);                    // clear_target_selectors
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let rules = kc_arr(p, n, sc, 32, 0);
@@ -1437,7 +1458,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
         }
         let sel = mem_sl(p, n, ru, 4);
         r = kc_set_insert(ts, sel, 4);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         let ss = kc_sw(4);
@@ -1448,9 +1469,9 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
         }
         let k1 = kc_len;
         if k1 == 0 {
-            if gas_tempo < Fork.T4 {
+            if tempo_before(Fork.T4) {
                 r = kc_set_delete(ss, 20);
-                if r != NP_OK {
+                if r != PcStatus.Ok {
                     return r;
                 }
             }
@@ -1462,7 +1483,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
             // the new values and positions, the length, the stale tail
             let v = kc_sw(5);
             r = kc_vlen(ss);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 return r;
             }
             let old = kc_n;
@@ -1475,13 +1496,13 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
             let k0 = 0;
             while k0 < old fuel KC_FUEL {
                 r = kc_vget(ss, k0, 20, v);
-                if r != NP_OK {
+                if r != PcStatus.Ok {
                     return r;
                 }
                 let ops = kc_sw(8);
                 hd_map2(ops, v, 20, p1);
                 r = np_sstore(bufaddr(np_akc), ops, z);
-                if r != NP_OK {
+                if r != PcStatus.Ok {
                     return r;
                 }
                 k0 = k0 + 1;
@@ -1493,7 +1514,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
                 hd_map2(ps, rcp, 20, p1);
                 np_u64_32(v, k + 1);
                 r = np_sstore(bufaddr(np_akc), ps, v);
-                if r != NP_OK {
+                if r != PcStatus.Ok {
                     return r;
                 }
                 let es = kc_sw(9);
@@ -1501,14 +1522,14 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
                 hd_zero(v, 12);                 // the address, canonical
                 hd_copy(v + 12, rcp, 20);
                 r = np_sstore(bufaddr(np_akc), es, v);
-                if r != NP_OK {
+                if r != PcStatus.Ok {
                     return r;
                 }
                 k = k + 1;
             }
             np_u64_32(v, k1);
             r = np_sstore(bufaddr(np_akc), ss, v);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 return r;
             }
             k = k1;
@@ -1516,7 +1537,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
                 let ts9 = kc_sw(9);
                 kc_add(ts9, d, k);
                 r = np_sstore(bufaddr(np_akc), ts9, z);
-                if r != NP_OK {
+                if r != PcStatus.Ok {
                     return r;
                 }
                 k = k + 1;
@@ -1524,14 +1545,14 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
         }
         i = i + 1;
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // key_scopes[ak].is_scoped.write(true).
-@total fn kc_set_scoped() -> u64 {
+@total fn kc_set_scoped() -> PcStatus {
     let v = kc_sw(5);
     let r = np_sload(bufaddr(np_akc), bufaddr(kc_sbb), v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     store8(v + 31, 1);
@@ -1540,18 +1561,18 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
 
 // set_allowed_calls(msg_sender, keyId, scopes at offset l of the input
 // [p, p + n), kc_scopes_ok-validated).
-@total @span(caller20, 20, key20, 20, p, n) @pre(n <= KC_MAXN) fn kc_set_allowed(caller20: u64, key20: u64, p: u64, n: u64, l: u64) -> u64 {
+@total @span(caller20, 20, key20, 20, p, n) @pre(n <= KC_MAXN) fn kc_set_allowed(caller20: u64, key20: u64, p: u64, n: u64, l: u64) -> PcStatus {
     let r = kc_admin_caller(caller20);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let ks: Packed = kc_w(3);
     let v = kc_w(5);
     r = kc_active(caller20, key20, ks, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
-    if load8(v + 20) != 0 && gas_tempo < Fork.T14 {
+    if load8(v + 20) != 0 && tempo_before(Fork.T14) {
         return np_rev(KC_E_BAD_KEY_ID);
     }
     let ak = kc_w(14);
@@ -1563,13 +1584,13 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
         return np_rev(KC_E_BAD_SCOPE);
     }
     r = kc_validate_scopes(p, n, l);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let i = 0;
     while i < cnt fuel KC_FUEL {
         r = kc_upsert(p, n, kc_elem(p, n, l, i, 2));
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         i = i + 1;
@@ -1597,22 +1618,22 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
 }
 
 // VecHandler::len of the vector whose length slot is len32 into kc_n.
-@total @span(len32, 32) fn kc_vlen(len32: u64) -> u64 {
+@total @span(len32, 32) fn kc_vlen(len32: u64) -> PcStatus {
     let v = kc_rw(0);
     let r = np_sload(bufaddr(np_akc), len32, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_iszero(v, 28) == 0 {
         return vc_panic(0x11);                    // load_checked_len: past u32
     }
     kc_n = np_be(v + 28, 4);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // The current value of keychain slot k32 into out32, unmetered: a slot
 // this call already read (a set element read again).
-@grant(rawstate) @total @span(k32, 32, out32, 32) fn kc_peek(k32: u64, out32: u64) -> u64 {
+@grant(rawstate) @halts("unreviewed") @span(k32, 32, out32, 32) fn kc_peek(k32: u64, out32: u64) -> u64 {
     let e = hd_ent(bufaddr(np_akc), k32);
     if e >= SX_MAXS {
         rt_fatal(95); return 0;
@@ -1641,7 +1662,7 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
 
 // values[i].read() of the set at len32 (klen 4: bytes4 packed eight to a
 // word from the right; 20: an address per word) into out (klen bytes).
-@total @span(len32, 32, out, 20) @pre(klen <= 32) fn kc_vget(len32: u64, i: u64, klen: u64, out: u64) -> u64 {
+@total @span(len32, 32, out, 20) @pre(klen <= 32) fn kc_vget(len32: u64, i: u64, klen: u64, out: u64) -> PcStatus {
     let d = kc_rw(1);
     keccak256(len32, 32, d);
     let es = kc_rw(2);
@@ -1649,26 +1670,26 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
     if klen == 4 {
         kc_add(es, d, i / 8);
         let r = np_sload(bufaddr(np_akc), es, v);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         hd_copy(out, v + 28 - (i % 8) * 4, 4);
-        return NP_OK;
+        return PcStatus.Ok;
     }
     kc_add(es, d, i);
     let r2 = np_sload(bufaddr(np_akc), es, v);
-    if r2 != NP_OK {
+    if r2 != PcStatus.Ok {
         return r2;
     }
     hd_copy(out, v + 12, 20);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // SetHandler::delete of the set at len32: every position cleared, then the
 // vector (Vec::delete: length re-read, zeroed, data slots zeroed).
-@total @span(len32, 32) @pre(klen <= 32) fn kc_set_delete(len32: u64, klen: u64) -> u64 {
+@total @span(len32, 32) @pre(klen <= 32) fn kc_set_delete(len32: u64, klen: u64) -> PcStatus {
     let r = kc_vlen(len32);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let n = kc_n;
@@ -1681,23 +1702,23 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
     let i = 0;
     while i < n fuel KC_FUEL {
         r = kc_vget(len32, i, klen, e);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         hd_map2(ps, e, klen, p1);
         r = np_sstore(bufaddr(np_akc), ps, z);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         i = i + 1;
     }
     r = kc_vlen(len32);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let n2 = kc_n;
     r = np_sstore(bufaddr(np_akc), len32, z);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let slots = n2;
@@ -1711,12 +1732,12 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
     while i < slots fuel KC_FUEL {
         kc_add(es, d, i);
         r = np_sstore(bufaddr(np_akc), es, z);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         i = i + 1;
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // target_scopes[target] base slot (selectors Set) under kc_sbase into ts32.
@@ -1729,11 +1750,11 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
 
 // clear_target_selectors(ak, target): selectors.read(), each selector's
 // recipients deleted, then the selectors set deleted.
-@total @span(target20, 20) fn kc_clear_target(target20: u64) -> u64 {
+@total @span(target20, 20) fn kc_clear_target(target20: u64) -> PcStatus {
     let ts = kc_rw(11);
     kc_ts_slot(target20, ts);
     let r = kc_vlen(ts);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let n = kc_n;
@@ -1741,7 +1762,7 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
     let i = 0;
     while i < n fuel KC_FUEL {
         r = kc_vget(ts, i, 4, sel);             // Set::read
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         i = i + 1;
@@ -1754,7 +1775,7 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
         kc_vpeek(ts, i, 4, sel);
         hd_map2(ss, sel, 4, ts2);
         r = kc_set_delete(ss, 20);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         i = i + 1;
@@ -1764,11 +1785,11 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
 
 // clear_all_target_scopes under kc_sbase: targets.read() (length, each
 // target), clear_target_selectors of each, then targets.delete().
-@total fn kc_clear_all() -> u64 {
+@total fn kc_clear_all() -> PcStatus {
     let tl = kc_rw(14);
     kc_add(tl, kc_sbase, 1);
     let r = kc_vlen(tl);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let n = kc_n;
@@ -1776,7 +1797,7 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
     let i = 0;
     while i < n fuel KC_FUEL {
         r = kc_vget(tl, i, 20, t);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         i = i + 1;
@@ -1785,7 +1806,7 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
     while i < n fuel KC_FUEL {
         kc_vpeek(tl, i, 20, t);
         r = kc_clear_target(t);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         i = i + 1;
@@ -1794,18 +1815,18 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
 }
 
 // remove_allowed_calls(msg_sender, keyId, target).
-@total @span(caller20, 20, key20, 20, target20, 20) fn kc_remove_allowed(caller20: u64, key20: u64, target20: u64) -> u64 {
+@total @span(caller20, 20, key20, 20, target20, 20) fn kc_remove_allowed(caller20: u64, key20: u64, target20: u64) -> PcStatus {
     let r = kc_admin_caller(caller20);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let ks: Packed = kc_w(3);
     let v = kc_w(5);
     r = kc_active(caller20, key20, ks, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
-    if load8(v + 20) != 0 && gas_tempo < Fork.T14 {
+    if load8(v + 20) != 0 && tempo_before(Fork.T14) {
         return np_rev(KC_E_BAD_KEY_ID);
     }
     np_out_len = 0;
@@ -1815,11 +1836,11 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
     hd_map(bufaddr(kc_sbb), ak, 32, 2);
     let sv = kc_rw(0);
     r = np_sload(bufaddr(np_akc), bufaddr(kc_sbb), sv);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_iszero(sv, 32) {
-        return NP_OK;                           // not scoped
+        return PcStatus.Ok;                           // not scoped
     }
     // targets.remove(&target): swap-and-pop
     let tl = kc_w(15);
@@ -1830,15 +1851,15 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
     hd_map2(ps, target20, 20, tp);
     let pv = kc_w(18);
     r = np_sload(bufaddr(np_akc), ps, pv);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_iszero(pv, 32) {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let pos = np_be(pv + 28, 4);
     r = kc_vlen(tl);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let len = kc_n;
@@ -1858,13 +1879,13 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
     if pos - 1 != last {
         kc_add(es, d, last);
         r = np_sload(bufaddr(np_akc), es, lv);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         let lps = kc_w(22);
         hd_map2(lps, lv + 12, 20, tp);
         r = np_sstore(bufaddr(np_akc), lps, pv);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         let lcopy = kc_rw(5);
@@ -1872,7 +1893,7 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
         hd_copy(lcopy + 12, lv + 12, 20);
         kc_add(es, d, pos - 1);
         r = np_sstore(bufaddr(np_akc), es, lcopy);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
@@ -1880,20 +1901,20 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
     hd_zero(z, 32);
     kc_add(es, d, last);
     r = np_sstore(bufaddr(np_akc), es, z);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     np_u64_32(lv, last);
     r = np_sstore(bufaddr(np_akc), tl, lv);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = np_sstore(bufaddr(np_akc), ps, z);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = kc_clear_target(target20);
-    if r == NP_OK {
+    if r == PcStatus.Ok {
         np_out_len = 0;
     }
     return r;
@@ -1944,26 +1965,26 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
 // word goes through kc_owd/kc_oadr/kc_osel, so each write is proven inside
 // the NP_OUTCAP buffer; the room checks ahead of them keep the reads (and
 // their gas) where they were.
-@total @span(acct20, 20, key20, 20) fn kc_get_allowed(acct20: u64, key20: u64) -> u64 {
+@total @span(acct20, 20, key20, 20) fn kc_get_allowed(acct20: u64, key20: u64) -> PcStatus {
     let o = np_o();
     let cap = NP_OUTCAP;
     hd_zero(o, 96);
     store8(o + 63, 0x40);
     np_out_len = 96;
     if hd_iszero(key20, 20) {
-        return NP_OK;                           // (false, [])
+        return PcStatus.Ok;                           // (false, [])
     }
     let ks: Packed = kc_w(3);
     kc_key_slot(acct20, key20, ks);
     let v = kc_w(5);
     let r = np_sload(bufaddr(np_akc), ks, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let expiry = np_be(v + 23, 8);
     if expiry == 0 || load8(v + 21) != 0 || kc_now() >= expiry {
         store8(o + 31, 1);                      // (true, [])
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let ak = kc_w(14);
     kc_ak(acct20, key20, ak);
@@ -1971,17 +1992,17 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
     hd_map(bufaddr(kc_sbb), ak, 32, 2);
     let sv = kc_rw(0);
     r = np_sload(bufaddr(np_akc), bufaddr(kc_sbb), sv);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_iszero(sv, 32) {
-        return NP_OK;                           // (false, [])
+        return PcStatus.Ok;                           // (false, [])
     }
     store8(o + 31, 1);
     let tl = kc_w(15);
     kc_add(tl, bufaddr(kc_sbb), 1);
     r = kc_vlen(tl);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let nt = kc_n;
@@ -2000,7 +2021,7 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
     let i = 0;
     while i < nt fuel KC_FUEL {
         r = kc_vget(tl, i, 20, tg);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         i = i + 1;
@@ -2020,7 +2041,7 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
         kc_owd(o, cap, p + 32, 0x40);
         kc_ts_slot(tg, ts);
         r = kc_vlen(ts);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         let m = kc_n;
@@ -2032,7 +2053,7 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
         let j = 0;
         while j < m fuel KC_FUEL {
             r = kc_vget(ts, j, 4, sel);         // selectors.read()
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 return r;
             }
             j = j + 1;
@@ -2050,7 +2071,7 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
             kc_owd(o, cap, q + 32, 0x40);
             hd_map2(ss, sel, 4, ts2);
             r = kc_vlen(ss);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 return r;
             }
             let k = kc_n;
@@ -2061,7 +2082,7 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
             let x = 0;
             while x < k fuel KC_FUEL {
                 r = kc_vget(ss, x, 20, adr);
-                if r != NP_OK {
+                if r != PcStatus.Ok {
                     return r;
                 }
                 kc_oadr(o, cap, q + 96 + 32 * x, adr);
@@ -2074,5 +2095,5 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
         i = i + 1;
     }
     np_out_len = p;
-    return NP_OK;
+    return PcStatus.Ok;
 }

@@ -4,37 +4,36 @@
 // next; an empty list; a failed load mid-walk.
 
 const walk_cells = 1;
-const NP_REV = 3;
 var np_out_len: u64;
 var t_out: [u8; 256];
 var t_in: [u8; 64];
 
-fn np_use(c: u64) -> u64 {
-    return NP_OK;
+fn np_use(c: u64) -> PcStatus {
+    return PcStatus.Ok;
 }
 
 fn np_input_cost(n: u64) -> u64 {
     return 0;
 }
 
-fn np_nosel() -> u64 {
-    return 99;
+fn np_nosel() -> PcStatus {
+    return PcStatus(99);
 }
 
-fn np_rev_empty() -> u64 {
-    return 98;
+fn np_rev_empty() -> PcStatus {
+    return PcStatus(98);
 }
 
-fn np_unknown_sel(sel: u64) -> u64 {
-    return 97;
+fn np_unknown_sel(sel: u64) -> PcStatus {
+    return PcStatus(97);
 }
 
-fn np_uns(why: u64) -> u64 {
-    return 96;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus(96);
 }
 
-fn np_rev(sel: u64) -> u64 {
-    return NP_REV;
+fn np_rev(sel: u64) -> PcStatus {
+    return PcStatus.Rev;
 }
 
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 {
@@ -164,7 +163,7 @@ fn main() -> u64 {
     t_rec(10, 20, 100);
     t_rec(20, 30, 200);
     t_rec(30, 0, 44);
-    t_want(1, t_call(1), NP_OK);
+    t_want(1, t_call(1), PcStatus.Ok);
     t_want(2, np_out_len, 32);
     // 344 = 0x158
     t_want(3, t_rb(0, 30), 1);
@@ -179,7 +178,7 @@ fn main() -> u64 {
     t_want(11, t_trace[5], 11);
     t_want(12, t_trace[29], 30);
     // an empty list: the head alone, total 0
-    t_want(20, t_call(2), NP_OK);
+    t_want(20, t_call(2), PcStatus.Ok);
     t_want(21, t_run(0, 0, 32, 0), 32);
     t_count(22, 1, 0, 0);
     // a failed load (the fourth, 10's next) is the call's failure

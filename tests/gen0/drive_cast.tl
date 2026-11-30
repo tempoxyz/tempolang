@@ -6,37 +6,36 @@
 // positive packed one); nothing stored.
 
 const cast_cells = 1;
-const NP_REV = 3;
 var np_out_len: u64;
 var t_out: [u8; 256];
 var t_in: [u8; 64];
 
-fn np_use(c: u64) -> u64 {
-    return NP_OK;
+fn np_use(c: u64) -> PcStatus {
+    return PcStatus.Ok;
 }
 
 fn np_input_cost(n: u64) -> u64 {
     return 0;
 }
 
-fn np_nosel() -> u64 {
-    return 99;
+fn np_nosel() -> PcStatus {
+    return PcStatus(99);
 }
 
-fn np_rev_empty() -> u64 {
-    return 98;
+fn np_rev_empty() -> PcStatus {
+    return PcStatus(98);
 }
 
-fn np_unknown_sel(sel: u64) -> u64 {
-    return 97;
+fn np_unknown_sel(sel: u64) -> PcStatus {
+    return PcStatus(97);
 }
 
-fn np_uns(why: u64) -> u64 {
-    return 96;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus(96);
 }
 
-fn np_rev(sel: u64) -> u64 {
-    return NP_REV;
+fn np_rev(sel: u64) -> PcStatus {
+    return PcStatus.Rev;
 }
 
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 {
@@ -145,7 +144,7 @@ fn main() -> u64 {
     store8(w0 + 7, 0x38);
     store8(w1 + 30, 0);
     store8(w1 + 31, 0x10);
-    t_want(1, t_call(5), NP_OK);
+    t_want(1, t_call(5), PcStatus.Ok);
     t_want(2, np_out_len, 224);
     // four loads: w0 whole, word 0's fields once, word 1's fields once, w1 whole
     t_count(3, 4, 0, 0);
@@ -180,7 +179,7 @@ fn main() -> u64 {
     // a positive cast tick: 0x7fff stays as is
     store8(w0 + 6, 0x7f);
     store8(w0 + 7, 0xff);
-    t_want(40, t_call(5), NP_OK);
+    t_want(40, t_call(5), PcStatus.Ok);
     t_want(41, t_run(3, 0, 30, 0), 30);
     t_want(42, t_rb(3, 30), 0x7f);
     t_want(43, t_rb(3, 31), 0xff);
@@ -188,7 +187,7 @@ fn main() -> u64 {
     // a negative packed tick (0x8000: -32768)
     store8(w1 + 30, 0x80);
     store8(w1 + 31, 0);
-    t_want(50, t_call(5), NP_OK);
+    t_want(50, t_call(5), PcStatus.Ok);
     t_want(51, t_run(4, 0, 30, 0xff), 30);
     t_want(52, t_rb(4, 30), 0x80);
     t_want(53, t_rb(4, 31), 0);
@@ -199,7 +198,7 @@ fn main() -> u64 {
     t_sl_fail = 0;
     t_count(61, 3, 0, 0);
     // an unknown id: zero words, the ticks 0
-    t_want(70, t_call(9), NP_OK);
+    t_want(70, t_call(9), PcStatus.Ok);
     t_want(71, t_run(3, 0, 32, 0), 32);
     t_want(72, t_run(0, 0, 32, 0), 32);
     t_count(73, 4, 0, 0);

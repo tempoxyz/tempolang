@@ -11,6 +11,7 @@
 var ec_addr: [u8; 20];
 
 // ec_addr = keccak256(ec_out[0..64])[12..32].
+// ct-public-fn: hashes a recovered public key into its address
 @total
 fn ec_hash_address() -> u64 {
     let i = 0;
@@ -27,6 +28,7 @@ fn ec_hash_address() -> u64 {
     return 0;
 }
 
+// ct-public-fn: the ecrecover precompile's address on public input
 @total
 fn ecrecover_address(v: u64) -> u64 {
     if ecrecover_bytes(v) == 0 {
@@ -41,6 +43,7 @@ fn ecrecover_address(v: u64) -> u64 {
 // key's address at ecb_addr + 20 i. Returns how many recovered (ecb_ok).
 var ecb_addr: [u8; 5120];
 
+// ct-public-fn: the ecrecover precompile's addresses on public input
 @total
 fn ecrecover_address_batch(n: u64) -> u64 {
     let got = ec_recover_batch(n);
@@ -76,6 +79,7 @@ var ec_pin: [u8; 128];
 var ec_pout: [u8; 32];
 
 // Runs the precompile on ec_pin; returns the output length (32 or 0).
+// ct-public-fn: the ecrecover precompile on public input
 fn ecrecover_precompile() -> u64 {
     let i = 0;
     while i < 32 fuel 32 {

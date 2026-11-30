@@ -21,7 +21,7 @@
 //
 // Preconditions (the store's side, at r3_start): state_root has just run
 // (every node on a walked path is clean; a dirty one halts the worker with
-// R3_E_PROV); the node pool, the account slab and st_atrie are private
+// R3Err.Prov); the node pool, the account slab and st_atrie are private
 // mappings the workers inherit (no MADV_DONTFORK around r3_start:
 // mpt_mem.tl mm_fork_skip / mm_fork_idle; no shared slab:
 // state.tl st_share_slab); st_fetch is 0 (the tables are the whole state).
@@ -47,13 +47,29 @@
 // a storage trie at its first storage question: open addressing over
 // XPM_IXCAP cells of BSS (untouched cells cost nothing), a cell holding the
 // entry number + 1 and 24 more bits of the hashed key; an entry (xpm_dk,
-// xpm_dn: the hashed key and the storage trie's root node) is copied from
-// the account record when the index is built, so a question reads no
-// account record (store/state_r3.tl builds the index in the node right
-// before it forks the workers, xpm_ix_build, and forks them without the
-// account slab). The index is of the base: an owner it lacks had no storage
-// at the base, so every prefix r3 asks about there is EMPTY. Cost: two
-// passes over the account slab (xpm_stat 6, 7).
+// xpm_dn, xpm_dr: the hashed key, the storage trie's root node and the
+// account record's number) is copied from the account record when the
+// index is built, so a worker's question reads no account record
+// (store/state_r3.tl builds the index in the node right before it forks the
+// workers, xpm_ix_build, and forks them without the account slab). The
+// index is of the base: an owner it lacks had no storage at the base, so
+// every prefix r3 asks about there is EMPTY. Cost: two passes over the
+// account slab (xpm_stat 6, 7).
+//
+// The inline engine reads the live tries, whose root nodes move: mpt_mem
+// inserts and deletes in place, but a split or collapse at a trie's top
+// gives it another root node (the old one then lies inside the trie, or
+// elsewhere), and a rebuild (state.tl st_compact, mm_reset) reuses the whole
+// pool. state_root moves them in a test that roots through mpt_mem;
+// store/state_r3.tl's catch-up (sr3_catchup) and rebuild move them in the
+// node. So inline, a storage trie's root is read from its account record at
+// each question (xpm_live: ST_A_SNODE now), never the index's copy from
+// the build, which a walk from the old node would follow into the wrong
+// subtrie (xe_r3p's inline seeds 2..5 did, from block 4). Records keep their
+// numbers (state.tl appends them; a load, which renumbers, halts an inline
+// engine: state_r3.tl sr3_rebase).
+
+@deterministic;
 
 const XPM_IXCAP = 268435456;      // index cells (2 GiB of BSS, touched as used)
 const XPM_IXLOW = 1099511627775;  // a cell's low 40 bits: entry number + 1
@@ -64,6 +80,7 @@ const XPM_REC = 140;              // r3p_leaves' recursion: a level per nibble a
 var xpm_ix: [u64; 268435456];
 var xpm_dk: [u64; 67108864];      // entry e's hashed key: words 4e..4e+3 (BSS, touched as used)
 var xpm_dn: [u64; 16777216];      // entry e's storage trie root node at the base
+var xpm_dr: [u64; 16777216];      // entry e's account record number (the inline engine's live root: xpm_live)
 var xpm_ixm: u64;                 // the built index's cells - 1
 var xpm_ixon: u64;                // 1: built (in this process; see xpm_ix_ok)
 var xpm_ixw: u64;                 // 1: built in a forked worker
@@ -76,7 +93,10 @@ var xpm_lvn: u64;                 // r3p_leaves: entries written
 // deepest branch it passed above d, so the next walk under the same prefix
 // starts there. xpm_cst: the trie's st, xpm_cown its owner (the root
 // lookup's cache).
-var xpm_croot: u64;
+// A memory trie node's id (store/mpt_mem.tl's, mm_at's argument): here a
+// trie's root node, never the address of a 32-byte root hash.
+unit XpmNode;
+var xpm_croot: XpmNode;
 var xpm_cgen: u64;
 var xpm_cok: u64;             // 1: the walk cache is set
 var xpm_cn: u64;              // the branch
@@ -85,7 +105,7 @@ var xpm_ck: [u8; 64];         // the key it was reached by, a nibble a byte
 var xpm_rok: u64;             // 1: the root cache is set
 var xpm_rst: u64;
 var xpm_rgen: u64;
-var xpm_rroot: u64;
+var xpm_rroot: XpmNode;
 var xpm_rown: [u64; 4];
 var xpm_canary: u64;              // tests: 1 a NODE answer's reference off by a bit, 2 a small branch answered as NODE (keccak of its inline encoding)
 // counters of this process: 0 sums, 1 NODE answers, 2 LEAF, 3 EMPTY,
@@ -113,9 +133,9 @@ var xpm_n: [u64; 8];
 
 // A question the store cannot answer (a dirty node, a malformed trie): the
 // worker stops with r3's provider error.
-@total fn xpm_bad() -> u64 {
-    r3_err = R3_E_PROV;
-    return r3_halt(R3_HALT + R3_E_PROV);
+@halts("halt primitive: stops the process") fn xpm_bad() -> ! {
+    r3_err = R3Err.Prov;
+    return r3_halt(R3_HALT + R3Err.Prov);
 }
 
 // ---- the hashed-owner index ----
@@ -178,6 +198,7 @@ fn xpm_ix_build() -> u64 {
             xpm_dk[4 * e + 2] = load64(a + ST_A_HKEY + 16);
             xpm_dk[4 * e + 3] = load64(a + ST_A_HKEY + 24);
             xpm_dn[e] = load64(a + ST_A_SNODE);
+            xpm_dr[e] = i;
             let h = k0 & m;
             let cell = wadd(e, 1) | ((k0 >> 40) << 40);
             let it = 0;
@@ -239,6 +260,22 @@ fn xpm_ix_build() -> u64 {
     return 0;
 }
 
+// The inline engine's storage trie root of account record i, whose hashed
+// key is owner: its root node now (0: none, or the account is gone).
+@span(owner, 32) fn xpm_live(i: u64, owner: u64) -> u64 {
+    if i >= st_an {
+        return xpm_bad();
+    }
+    let a = st_arec(i);
+    if load64(a + ST_A_HKEY) != load64(owner) || load64(a + ST_A_HKEY + 8) != load64(owner + 8) || load64(a + ST_A_HKEY + 16) != load64(owner + 16) || load64(a + ST_A_HKEY + 24) != load64(owner + 24) {
+        return xpm_bad();
+    }
+    if load64(a + ST_A_EXISTS) != 1 {
+        return 0;
+    }
+    return load64(a + ST_A_SNODE);
+}
+
 // The root node of the trie asked about (0: empty).
 // Budget: the static bound today; target 60 (est.): the last owner again,
 // else xpm_owner.
@@ -253,6 +290,9 @@ fn xpm_ix_build() -> u64 {
     let n = 0;
     if e != 0 && e <= XPM_DCAP {
         n = xpm_dn[e - 1];
+        if r3_inline == 1 {
+            n = xpm_live(xpm_dr[e - 1], owner);
+        }
     }
     xpm_rok = 1;
     xpm_rst = st;
@@ -356,8 +396,8 @@ var xpm_kp: u64;
     while n != 0 && it < 130 fuel 130 {
         it = it + 1;
         let s = xpm_node(n);
-        let t = load64(s);
-        if t == MM_BRANCH {
+        let t = MmKind(load64(s));
+        if t == MmKind.Branch {
             if pos >= d {
                 xpm_fd = pos;
                 return n;
@@ -382,11 +422,11 @@ var xpm_kp: u64;
             if xpm_same(p, pl, pos, m) == 0 {
                 return 0;
             }
-            if t == MM_LEAF || wadd(pos, pl) >= d {
+            if t == MmKind.Leaf || wadd(pos, pl) >= d {
                 xpm_fd = pos;
                 return n;
             }
-            if t != MM_EXT {
+            if t != MmKind.Ext {
                 return xpm_bad();
             }
             n = load64(s + 8 * MM_XC);
@@ -414,7 +454,7 @@ fn xpm_lcp(p: u64) -> u64 {
 // Branch n (its bytes s) at depth p on the walk from root: the walk cache.
 // A new branch's 16 children are loaded together once, so the misses of
 // the questions about them that follow overlap here.
-@span(s, MM_NB) fn xpm_keep(root: u64, n: u64, p: u64, s: u64) -> u64 {
+@span(s, MM_NB) fn xpm_keep(root: XpmNode, n: u64, p: u64, s: u64) -> u64 {
     if xpm_cok == 1 && xpm_cn == n && xpm_cgen == st_tgen {
         return 0;
     }
@@ -441,7 +481,7 @@ fn xpm_lcp(p: u64) -> u64 {
 }
 
 // The walk cache after xpm_find(root, ..): the last branch it passed.
-fn xpm_kept(root: u64) -> u64 {
+fn xpm_kept(root: XpmNode) -> u64 {
     if xpm_kn != 0 {
         xpm_keep(root, xpm_kn, xpm_kp, xpm_node(xpm_kn));
         xpm_kn = 0;
@@ -486,29 +526,29 @@ fn xpm_kept(root: u64) -> u64 {
 // Leaf node s (its path from depth pos) as a LEAF answer.
 // Budget: the static bound today; target 200 (est.): a LEAF answer: its key
 // and value.
-@insns(4501) @span(s, MM_NB, out, R3_SB) fn xpm_leaf_out(s: u64, pos: u64, out: u64) -> u64 {
+@insns(4501) @span(s, MM_NB, out, R3_SB) fn xpm_leaf_out(s: u64, pos: u64, out: u64) -> R3Sum {
     let pl = load64(s + 8 * MM_PL);
     if pl > 64 || wadd(pos, pl) != 64 {
-        return xpm_bad();
+        return R3Sum(xpm_bad());
     }
     xpm_set(mm_at(load64(s + 8 * MM_PA), pl), pl, pos);
     let vl = load64(s + 8 * MM_VL);
     if vl == 0 || vl > R3_VMAX {
-        return xpm_bad();
+        return R3Sum(xpm_bad());
     }
     xpm_pack(out, R3_SB, 0);
     pf_w64(out, R3_SB, 88, vl);
     xpm_vcopy(mpt_sl(out, R3_SB, 96, vl), mm_at(load64(s + 8 * MM_VA), vl), vl);
     xpm_count(2, 1);
-    return R3_LEAF;
+    return R3Sum.Leaf;
 }
 
 // Budget: the static bound today; target 700 (est.): one question: the
 // root, the key's nibbles, the walk and the answer.
-@insns(28454481574) @span(owner, 32, key, 32, out, 288) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> u64 {
+@insns(28454481574) @span(owner, 32, key, 32, out, 288) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> R3Sum {
     xpm_count(0, 1);
     if d == 0 || d > 64 {
-        return xpm_bad();
+        return R3Sum(xpm_bad());
     }
     let root = xpm_root(st, owner);
     xpm_unpack(key);
@@ -516,35 +556,35 @@ fn xpm_kept(root: u64) -> u64 {
     xpm_kept(root);
     if n == 0 {
         xpm_count(3, 1);
-        return R3_EMPTY;
+        return R3Sum.Empty;
     }
     let s = xpm_node(n);
-    let t = load64(s);
+    let t = MmKind(load64(s));
     let pos = xpm_fd;
-    if t == MM_LEAF {
+    if t == MmKind.Leaf {
         return xpm_leaf_out(s, pos, out);
     }
     let c = n;
     let b = pos;
-    if t == MM_EXT {
+    if t == MmKind.Ext {
         // the sample takes the extension's nibbles; its branch is below
         let pl = load64(s + 8 * MM_PL);
         if pl > 64 {
-            return xpm_bad();
+            return R3Sum(xpm_bad());
         }
         xpm_set(mm_at(load64(s + 8 * MM_PA), pl), pl, pos);
         b = wadd(pos, pl);
         c = load64(s + 8 * MM_XC);
     }
     let cs = xpm_node(c);
-    if load64(cs) != MM_BRANCH || b < d || b >= 64 {
-        return xpm_bad();
+    if load64(cs) != MmKind.Branch || b < d || b >= 64 {
+        return R3Sum(xpm_bad());
     }
     let rl = load64(cs + 8 * MM_RL);
     if rl != 33 && xpm_canary != 2 {
         // an inline branch: its leaves, so r3 makes the reference itself
         xpm_count(4, 1);
-        return R3_LEAVES;
+        return R3Sum.Leaves;
     }
     xpm_pack(out, R3_SB, 0);
     pf_w64(out, R3_SB, 32, b);
@@ -561,7 +601,7 @@ fn xpm_kept(root: u64) -> u64 {
     } else {
         // canary 2: a hash of the inline encoding, as a careless store might
         if rl == 0 || rl > 33 {
-            return xpm_bad();
+            return R3Sum(xpm_bad());
         }
         pf_w8(out, R3_SB, 48, 0xa0);
         xpm_k(mpt_sl(cs, MM_NB, 8 * MM_REF, rl), rl, mpt_sl(out, R3_SB, 49, 32));
@@ -570,7 +610,7 @@ fn xpm_kept(root: u64) -> u64 {
         pf_w8(out, R3_SB, 49, pf_r8(out, R3_SB, 49) ^ 1);
     }
     xpm_count(1, 1);
-    return R3_NODE;
+    return R3Sum.Node;
 }
 
 // Every leaf under node n (its path starting at depth pos) into buf's
@@ -580,8 +620,8 @@ fn xpm_kept(root: u64) -> u64 {
         return xpm_bad();
     }
     let s = xpm_node(n);
-    let t = load64(s);
-    if t == MM_BRANCH {
+    let t = MmKind(load64(s));
+    if t == MmKind.Branch {
         if pos >= 64 {
             return xpm_bad();
         }
@@ -601,10 +641,10 @@ fn xpm_kept(root: u64) -> u64 {
         return xpm_bad();
     }
     xpm_set(mm_at(load64(s + 8 * MM_PA), pl), pl, pos);
-    if t == MM_EXT {
+    if t == MmKind.Ext {
         return xpm_lv_r(r - 1, load64(s + 8 * MM_XC), wadd(pos, pl), buf, cap);
     }
-    if t != MM_LEAF || wadd(pos, pl) != 64 {
+    if t != MmKind.Leaf || wadd(pos, pl) != 64 {
         return xpm_bad();
     }
     let k = xpm_lvn;
@@ -647,3 +687,11 @@ fn xpm_kept(root: u64) -> u64 {
 @span(owner, 32, key, 32) fn r3p_cnt(st: u64, owner: u64, key: u64, d: u64) -> u64 {
     return 0;
 }
+unitless xpm_pack.off "a byte offset into out, left plain: its callers pass the literal 0 and tl0c folds that constant into the inlined body only for a u64 parameter, so an Off here changes the ELF";
+
+// r3's eviction (store/r3.tl r3_evict): this provider keeps one view, so
+// it refuses to move it and nothing is evicted.
+@total fn r3p_advance(view: u64) -> u64 {
+    return 1;
+}
+unitless r3p_advance.view "the provider's own view token (disk3: a store generation; the test driver: a slot index), not a quantity";

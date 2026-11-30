@@ -54,7 +54,7 @@ const P_AT = 31;
 const P_NONE = 99;
 
 // Symbols of kw_text's words: the keywords (S_CONST..S_CONTINUE), the type
-// names, main and the intrinsics (S_EXIT..S_CALLDEPTH).
+// names, main and the intrinsics (S_EXIT..S_STORE64_NT).
 const S_CONST = 0;
 const S_STRUCT = 1;
 const S_VAR = 2;
@@ -110,7 +110,17 @@ const S_VCOPY = 47;       // vcopy(d, s, n): n bytes s -> d, all read before any
 const S_VZERO = 48;       // vzero(d, n): n zero bytes at d; 0
 const S_VISZERO = 49;     // viszero(a, n): 1 when the n bytes at a are all zero, else 0
 const S_VEQ = 50;         // veq(a, b, n): 1 when the n bytes at a equal those at b, else 0
-const S_NW_LAST = S_VEQ;
+// Shared-memory forms (docs/ARCHITECTURE.md, tl0): one instruction or a
+// short fixed sequence each, inline.
+const S_MFENCE = 51;      // mfence(): a full fence (no later load passes an earlier store); 0
+const S_PAUSE = 52;       // pause(): one spin-wait hint; 0
+const S_RDTSC = 53;       // rdtsc(): lfence; rdtsc: the time-stamp counter
+const S_LOAD32 = 54;      // load32(a): the 4 bytes at a, little-endian
+const S_STORE32 = 55;     // store32(a, v): v (below 2^32, else a trap) into the 4 bytes at a; v
+const S_SFENCE = 56;      // sfence(): earlier stores (non-temporal ones too) before later ones; 0
+const S_STORE64_NT = 57;  // store64_nt(a, v): v into the 8 bytes at a past the caches (movnti); v
+const S_FENCE_SL = 58;    // fence_sl(): no later load passes an earlier store, for ordinary (write-back) memory: lock or [rsp], 0; 0
+const S_NW_LAST = S_FENCE_SL;
 
 const MAX_TOK = 2097152;
 const SYM_CAP = 131072;
@@ -138,7 +148,7 @@ var sym_pool: [u8; POOL_CAP];
 var str_pool: [u8; STR_CAP];
 @capacity(STR_CAP, fatal) var n_str: u64;
 
-var kw_text: [u8; 512] = "const struct var fn let if else while fuel return break continue u64 u8 main exit read write wadd wsub wmul sar slt neg arena_alloc mmap load64 load8 store64 store8 argc argv mprotect call2 syscall6 bufaddr arena_reserve mulhi adc sbb carry rotl rotr not bswap prefetch calldepth vcopy vzero viszero veq ";
+var kw_text: [u8; 512] = "const struct var fn let if else while fuel return break continue u64 u8 main exit read write wadd wsub wmul sar slt neg arena_alloc mmap load64 load8 store64 store8 argc argv mprotect call2 syscall6 bufaddr arena_reserve mulhi adc sbb carry rotl rotr not bswap prefetch calldepth vcopy vzero viszero veq mfence pause rdtsc load32 store32 sfence store64_nt fence_sl ";
 
 // ---- errors ----
 // A compile error writes "tl0c: error <code> line <line>" to stderr and
@@ -184,7 +194,7 @@ var err_dig: [u8; 20];
     return 0;
 }
 
-@total fn fail_at(code: u64, line: u64) -> u64 {
+@total fn fail_at(code: u64, line: u64) -> ! {
     let i = 0;
     while i < 12 fuel 12 {
         err_put(err_head[i]);
@@ -208,7 +218,7 @@ var lim_txt: [u8; 512] = "tokens|names|string bytes|files|types|structs|struct f
 
 // A program past one of tl0c's fixed tables (k: lim_txt's item): error
 // 45 naming it, "tl0c: error 45 line L: more T than tl0c holds".
-@total fn fail_lim(k: u64, line: u64) -> u64 {
+@total fn fail_lim(k: u64, line: u64) -> ! {
     let i = 0;
     while i < 12 fuel 12 {
         err_put(err_head[i]);
@@ -933,7 +943,7 @@ var ds0_eok: u64;
     return src[i];
 }
 
-@total fn ds0_fail(code: u64, line: u64, k: u64) -> u64 {
+@total fn ds0_fail(code: u64, line: u64, k: u64) -> ! {
     let i = 0;
     while i < 12 fuel 12 {
         err_put(err_head[i]);
@@ -2467,3 +2477,4 @@ var ds0_eok: u64;
     }
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

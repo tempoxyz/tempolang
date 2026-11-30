@@ -5,6 +5,8 @@
 // transaction (rpc_f_*), its effective gas price (rpc_eff_price) and
 // pool slot (rpc_tx_slot). rpc.tl keeps the store itself and its writers.
 
+@deterministic;
+
 // A refusal after rs_pool_mark (node/rpc_pool.tl pl_admit): the decoded
 // slots released, then the error set (rpc_fail); 1.
 @span(lit, cap) fn rs_refuse(code: u64, lit: u64, cap: u64) -> u64 {
@@ -61,10 +63,17 @@ var rpc_np: u64;
 // Copies the params array a[0..n] into rq_buf (mapping it the first time),
 // its elements' offsets and lengths into rpc_po/rpc_pl and their count into
 // rpc_np: 1, or 0 when malformed, past 64 elements or past RQ_CAP bytes.
-@span(a, n) fn rpc_params(a: u64, n: u64) -> u64 {
+// rpc_params' copy of the params, mapped on first use (at startup by
+// node/val_glue.tl nd_warm).
+@total fn rq_buf_map() -> u64 {
     if rq_buf == 0 {
         rq_buf = nd_mmap(RQ_CAP);
     }
+    return 0;
+}
+
+@span(a, n) fn rpc_params(a: u64, n: u64) -> u64 {
+    rq_buf_map();
     if n > RQ_CAP || rq_buf == 0 {
         return 0;
     }
@@ -465,3 +474,9 @@ var rpc_sel_pend: u64;       // 1: "pending"
     }
     return mf;
 }
+
+unitless rpc_sel0.by_hash "a 0/1 flag: the block parameter is a hash rather than a number or tag, not a hash";
+unitless rpc_sel_hash "a 0/1 flag: the block was selected by hash (EIP-1898), not a hash";
+unitless rpc_sel_val.hash "a 0/1 flag: the value is a block hash rather than a number or tag, not a hash";
+unitless rpc_sel_vrest.hash "a 0/1 flag: the value is a block hash rather than a number or tag, not a hash";
+unitless rpc_f_nonce "the index of the nonce field in the decoded transaction record of type ty, not a nonce";

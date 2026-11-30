@@ -53,8 +53,14 @@
 // no two validators stream one view):
 //   in this process (pr_sp_build: disk3, whose record table has one writer,
 //     or a fork that failed): pb_sp_begin before its pr_propose sets
-//     pb_spec, so pr_end's hooks stream it as they stream node_propose's
-//     build; pb_sp_end after it.
+//     pb_spec, so pr_end's hooks open its stream, but nothing goes out
+//     during the build (no ticks: it executes as an unstreamed build, as
+//     each part's seal and queueing to every peer cost the build thread
+//     ~1 us per transaction); pb_close keeps the sealed block's digest, and
+//     pb_sp_end, once pr_propose returned and the block is kept, sends the
+//     whole stream (pb_sp_send: pr_sel's transactions, then the final
+//     part) while the validator waits for view v + 1, still a view ahead
+//     of the block. A block not kept sends nothing.
 //   in the forked child (pr_fork, full state): pb_fx_fork arms the stream
 //     before the fork; the child (pb_fx_kid: pb_kid) writes what pb_open /
 //     pb_emit / pb_close / pb_abort would send into a shared mapping
@@ -88,6 +94,8 @@
 // is the one it read before, and its records only up to an end read while
 // that run's state stood.
 
+@deterministic;
+
 const PB_STEP = 64;                // imp_bp_k's stride (transactions)
 const PB_TXS = 512;                // emit after this many transactions ...
 const PB_MS = 10;                  // ... or this many ms
@@ -97,11 +105,11 @@ var pb_now: u64;                   // 1: node_propose builds the block it propos
 var pb_try: u64;                   // 1: this pr_end's build streams
 var pb_live: u64;                  // 1: its stream is open
 var pb_pid: u64;
-var pb_view: u64;
-var pb_ts: u64;
+var pb_view: View;
+var pb_ts: Millis;
 var pb_k: u64;                     // pr_sel[0..pb_k) emitted
-var pb_t: u64;                     // the last emit (ms)
-var pb_tf: u64;                    // the last part out (ms)
+var pb_t: Millis;                  // the last emit (ms)
+var pb_tf: Millis;                 // the last part out (ms)
 var pb_si: u64;                    // vg_bp_si then
 var pb_cfg: u64;
 var pb_cut: u64;                   // TL_BP_CUT
@@ -120,12 +128,15 @@ var pb_n_sp_seen: u64;
 var pb_spec_on: u64;               // TL_BP_SPEC (default 1)
 var pb_spec: u64;                  // 1: pr_sp_build's build in this process streams
 var pb_kid: u64;                   // 1: the forked build child, its stream into pb_xm
+var pb_dq: u64;                    // 1: pr_sp_build's sealed block's stream waits for pb_sp_end (digest pb_dd)
+var pb_dd: [u8; 32];
 const PBX_SZ = 33554432;           // the speculative child's stream mapping
 const PBX_W = 4194304;             // its words
 const PBX_ENV = 128;
 const PBX_REC = 131072;
 const PB_SP_GRACE = 500;           // ms past PR_SP_AGE_MS an unproposed stream waits
-var pb_xm: u64;                    // the mapping (pb_fx_fork: nd_mmap_shared(PBX_SZ), its only assignment)
+var pb_xm: u64;                    // the mapping (pb_xinit at startup: nd_region(PBX_SZ, 1), its only assignment)
+var pb_xext: u64;                  // the last child's stream end (word 4): the next child pre-faults that much
 @span(return, PBX_SZ) fn pb_xmap() -> u64 { if pb_xm == 0 { exit(95); } return pb_xm; }
 var pb_xrun: u64;                  // the child: its run,
 var pb_xoff: u64;                  // its records' end and
@@ -133,18 +144,18 @@ var pb_xn: u64;                    // the run's transactions
 var pb_fx_arm: u64;                // the validator: 1 while the child's stream may still send
 var pb_fx_run: u64;                // the run it sends
 var pb_fx_live: u64;               // 1: that stream is open
-var pb_fx_off: u64;                // the next record to send
-var pb_fx_ep: u64;                 // the build's epoch and view
-var pb_fx_view: u64;
-var pb_fx_t0: u64;                 // the fork (ms)
+var pb_fx_off: Off;                // the next record to send
+var pb_fx_ep: Epoch;               // the build's epoch and view
+var pb_fx_view: View;
+var pb_fx_t0: Millis;              // the fork (ms)
 var pb_fx_si: u64;
-var pb_fx_tf: u64;                 // the last part out (ms)
+var pb_fx_tf: Millis;              // the last part out (ms)
 var pb_sp_on: u64;                 // 1: a speculative stream ended, its block not proposed yet
-var pb_sp_ep: u64;
-var pb_sp_v: u64;
+var pb_sp_ep: Epoch;
+var pb_sp_v: View;
 var pb_sp_si: u64;
-var pb_sp_t: u64;                  // its build's start (ms)
-var pb_sp_t0: u64;                 // pb_sp_begin's
+var pb_sp_t: Millis;               // its build's start (ms)
+var pb_sp_t0: Millis;              // pb_sp_begin's
 var pb_n_sp_open: u64;             // speculative builds streamed
 var pb_n_sp_close: u64;            // ... ended with their final part
 var pb_n_sp_used: u64;             // ... and proposed
@@ -154,7 +165,7 @@ var pb_n_sp_unled: u64;            // speculative builds not streamed: their vie
 var pb_m2: [u8; 48] = " bp spec open/close/used/drop/abort/unled ";
 var pb_m: [u8; 48] = " bp build open/close/abort/again/cut ";
 
-@total fn pb_ms() -> u64 {
+@total fn pb_ms() -> Millis {
     return imp_now_us() / 1000;
 }
 
@@ -166,7 +177,7 @@ var pb_m: [u8; 48] = " bp build open/close/abort/again/cut ";
 }
 
 // Opens the stream (vg_bp_open's env from the build's context).
-fn pb_start(view: u64, ts_ms: u64) -> u64 {
+fn pb_start(view: View, ts_ms: Millis) -> u64 {
     if pb_kid == 1 {
         return pb_xstart(ts_ms);
     }
@@ -180,6 +191,9 @@ fn pb_start(view: u64, ts_ms: u64) -> u64 {
     pb_si = 0;
     imp_bp_k = PB_STEP;
     imp_bp_on = 1;
+    if pb_spec == 1 {
+        imp_bp_on = 0;               // pr_sp_build's: sent whole after it (pb_sp_send)
+    }
     return 1;
 }
 
@@ -194,7 +208,7 @@ fn pb_conf() -> u64 {
     return 0;
 }
 
-fn pb_open(view: u64, ts_ms: u64) -> u64 {
+fn pb_open(view: View, ts_ms: Millis) -> u64 {
     pb_try = 0;
     pb_force = 0;
     if pb_live == 1 {
@@ -235,7 +249,7 @@ fn pb_abort() -> u64 {
     return vg_bp_abort();
 }
 
-fn pb_again(view: u64, ts_ms: u64) -> u64 {
+fn pb_again(view: View, ts_ms: Millis) -> u64 {
     if pb_try == 0 {
         return 0;
     }
@@ -344,7 +358,16 @@ fn pb_built(e: u64) -> u64 {
     if pb_kid == 1 {
         return pb_xclose(out);
     }
-    if nd_getpid() != pb_pid || vg_bp_stot != pr_nsel {
+    if nd_getpid() != pb_pid {
+        return pb_abort();
+    }
+    if pb_spec == 1 {
+        pb_off();                    // nothing went out: pb_sp_end sends it
+        mem_copy(bufaddr(pb_dd), out, 32);
+        pb_dq = 1;
+        return 1;
+    }
+    if vg_bp_stot != pr_nsel {
         return pb_abort();
     }
     pb_off();
@@ -398,7 +421,7 @@ fn pb_stats() -> u64 {
 
 // 1 when this validator is view's known leader and TL_BP=1 streams its
 // speculative build (TL_BP_SPEC); counted unled when TL_BP=1 does not.
-fn pb_sp_lead(view: u64) -> u64 {
+fn pb_sp_lead(view: View) -> u64 {
     if vg_bp != 1 || nd_getpid() != vg_bp_pid {
         return 0;
     }
@@ -439,7 +462,7 @@ fn pb_sp_drop() -> u64 {
 
 // vt_node_propose (pr_fx_take, or pr_sp_build's block) proposes the
 // speculative block of view: its ended stream was the block's.
-fn pb_sp_used(view: u64) -> u64 {
+fn pb_sp_used(view: View) -> u64 {
     if pb_sp_on == 0 || pb_sp_v != view {
         return 0;
     }
@@ -453,7 +476,7 @@ fn pb_sp_used(view: u64) -> u64 {
 // still going out), every n-th does not take that block (vt_node_propose
 // builds the view's block again), so its stream is dropped: aborted after
 // its final part, or before it. 1: not taken.
-fn pb_sp_skip(view: u64) -> u64 {
+fn pb_sp_skip(view: View) -> u64 {
     if vg_bp != 1 || nd_getpid() != vg_bp_pid {
         return 0;
     }
@@ -472,7 +495,7 @@ fn pb_sp_skip(view: u64) -> u64 {
 
 // pr_sp_build, before its pr_propose for view: the last speculative block
 // is replaced; this one streams when we lead view.
-fn pb_sp_begin(view: u64) -> u64 {
+fn pb_sp_begin(view: View) -> u64 {
     pb_spec = 0;
     pb_fx_gone();
     pb_sp_drop();
@@ -494,6 +517,14 @@ fn pb_sp_end(kept: u64) -> u64 {
     if pb_live == 1 {
         pb_abort();
     }
+    if pb_dq == 1 {
+        pb_dq = 0;
+        if kept == 1 {
+            pb_sp_send();
+        } else {
+            vg_bp_abort();           // nothing went out
+        }
+    }
     if pb_sp_on == 0 {
         pb_n_sp_abort = wadd(pb_n_sp_abort, 1);
         return 0;
@@ -502,6 +533,27 @@ fn pb_sp_end(kept: u64) -> u64 {
         return pb_sp_drop();
     }
     return 1;
+}
+
+// pb_sp_end, its block kept: pr_sel's pr_nsel transactions (the sealed
+// block's, in order) into the open stream, its parts going out as they
+// fill, then the final part with the digest pb_close kept. 1 sent.
+fn pb_sp_send() -> u64 {
+    let k = 0;
+    while k < pr_nsel && k < PR_MAXTX fuel PR_MAXTX {
+        let s = pr_sel[k];
+        if s >= MP_N || vg_bp_put(mp_raw[s], mp_len[s]) == 0 {
+            vg_bp_abort();
+            return 0;
+        }
+        k = k + 1;
+    }
+    if vg_bp_stot != pr_nsel || vg_bp_close(bufaddr(pb_dd)) != 1 {
+        vg_bp_abort();
+        return 0;
+    }
+    pb_n_close = wadd(pb_n_close, 1);
+    return pb_sp_mark(vg_bp_sep, vg_bp_sv, vg_bp_si, pb_sp_t0);
 }
 
 // node_idle (node/val_glue.tl): the child's stream sent on; an ended
@@ -523,18 +575,31 @@ fn pb_idle() -> u64 {
 
 // -- the forked child (pr_fork) --
 
+// The stream mapping at startup (node/val_glue.tl, before any fork),
+// mapped and pre-faulted once (node/hex.tl nd_region).
+fn pb_xinit() -> u64 {
+    if pb_xm == 0 {
+        pb_xm = nd_region(PBX_SZ, 1);
+    }
+    return pb_xm;
+}
+
 // pr_fork, before it forks the child that builds view's block: armed when
 // we lead view.
-fn pb_fx_fork(view: u64) -> u64 {
+fn pb_fx_fork(view: View) -> u64 {
     pb_fx_gone();
     pb_sp_drop();
     if pb_sp_lead(view) == 0 {
         return 0;
     }
     if pb_xm == 0 {
-        pb_xm = nd_mmap_shared(PBX_SZ);
+        return 0;                      // no mapping (pb_xinit): the child does not stream
     }
     let m = pb_xmap();
+    pb_xext = mem_ld64(m, PBX_W, 4);
+    if pb_xext > PBX_SZ - PBX_REC {
+        pb_xext = PBX_SZ - PBX_REC;
+    }
     let i = 2;
     while i < 8 fuel 8 {
         mem_st64(m, PBX_W, i, 0);
@@ -554,6 +619,15 @@ fn pb_fx_fork(view: u64) -> u64 {
 // pr_fx_child, first: the child streams into the mapping when the fork was
 // armed, and never sends.
 fn pb_fx_kid() -> u64 {
+    if pb_fx_arm == 1 && pb_xm != 0 {
+        // the stream's pages, mapped in one call (a shared mapping's page
+        // tables are not copied at fork: docs/ENGINE.md 10.10)
+        let k = wadd(PBX_REC, pb_xext);
+        if k > PBX_SZ {
+            k = PBX_SZ;
+        }
+        nd_prefault(mem_sl(pb_xmap(), PBX_SZ, 0, k), k, 0);
+    }
     pb_kid = pb_fx_arm;
     pb_fx_arm = 0;
     pb_fx_live = 0;
@@ -569,7 +643,7 @@ fn pb_fx_kid() -> u64 {
 }
 
 // The child: a run opens (its env record into the mapping).
-fn pb_xstart(ts_ms: u64) -> u64 {
+fn pb_xstart(ts_ms: Millis) -> u64 {
     let m = pb_xmap();
     let x = vgb_bp_env(mem_sl(m, PBX_SZ, PBX_ENV, 136), mem_sl(m, PBX_SZ, PBX_ENV + 136, BP_XMAX), ts_ms);
     if x == 0 || x > BP_XMAX + 1 {
@@ -588,7 +662,7 @@ fn pb_xstart(ts_ms: u64) -> u64 {
     return 1;
 }
 
-fn pb_xopen(view: u64, ts_ms: u64) -> u64 {
+fn pb_xopen(view: View, ts_ms: Millis) -> u64 {
     if pb_xstart(ts_ms) == 0 {
         return 0;
     }
@@ -822,3 +896,5 @@ fn pb_fx_gone() -> u64 {
     return 0;
 }
 
+
+unitless pb_off "turns the stream off (a verb): clears pb_live and imp_bp_on and returns 0, not an offset";

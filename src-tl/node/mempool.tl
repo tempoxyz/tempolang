@@ -42,16 +42,19 @@ const MP_HOLD_MS = 10000;         // a full ring drops its oldest entry only pas
 const MP_INC = 65536;
 const MP_IXN = 262144;           // mp_ix: 2 * MP_N
 const MP_INCXN = 131072;          // mp_incx: 2 * MP_INC
-const MP_FREE = 0;
-const MP_NEW = 1;                 // not decoded yet
-const MP_OK = 2;                  // decodes as a transaction (node_propose)
+enum MpState {
+    Free,
+    New,  // not decoded yet
+    Ok,   // decodes as a transaction (node_propose)
+}
 
 var mp_ready: u64;
 var mp_fd: u64;                   // 0: no source
 var mp_on: u64;                   // 1: blocks are watched (mp_open, mp_enable)
+const MP_SLOT = 512;               // a slot's own buffer (mp_init's slab)
 var mp_raw: [u64; MP_N];
 var mp_cap: [u64; MP_N];
-var mp_len: [u64; MP_N];
+var mp_len: [Len; MP_N];
 var mp_st: [u64; MP_N];
 var mp_strk: [u64; MP_N];
 var mp_t: [u64; MP_N];
@@ -177,7 +180,7 @@ var mp_cmp_on: u64;               // 0 not read yet, 1 off, 2 on
 }
 
 // The included set: key k (nonzero) present, 1.
-@keyed(mp_hk) @total fn mp_incx_has(k: u64) -> u64 {
+@keyed(mp_hk) @halts("unreviewed") fn mp_incx_has(k: u64) -> u64 {
     let i = mp_home(k, MP_INCXN) & (MP_INCXN - 1);
     let n = 0;
     while n < MP_INCXN && mp_incx[i] != 0 fuel MP_INCXN {
@@ -265,7 +268,32 @@ var mp_cmp_on: u64;               // 0 not read yet, 1 off, 2 on
     mp_lb = nd_alloc(MP_LB);
     mp_tx = nd_alloc(MP_MAXTX);
     mp_hh = nd_alloc(32);
+    // every slot's buffer from one slab, at MP_SLOT bytes (a transfer's
+    // ~250 fit), so mp_add allocates only for a larger transaction
+    let slab = nd_alloc(MP_N * MP_SLOT);
+    mp_slab = slab;
+    let s = 0;
+    while s < MP_N fuel MP_N {
+        mp_raw[s] = wadd(slab, s * MP_SLOT);
+        mp_cap[s] = MP_SLOT;
+        s = s + 1;
+    }
     mp_ready = 1;
+    return 0;
+}
+
+// The slot buffers' pages faulted in now (the validator, before its
+// clock: node/val_glue.tl), not one first touch at a time as arrivals
+// first fill them: the ring cycles through every slot within its first
+// MP_N arrivals anyway, so the resident memory is the same.
+var mp_slab: u64;
+fn mp_touch() -> u64 {
+    mp_init();
+    let pg = 0;
+    while pg < 16384 fuel 16384 {    // MP_N * MP_SLOT / 4096
+        store8(mp_raw_of((pg * 4096) / MP_SLOT, MP_SLOT), 0);
+        pg = pg + 1;
+    }
     return 0;
 }
 
@@ -325,7 +353,7 @@ fn mp_enable() -> u64 {
 }
 
 // read(2) from the source into mp_lb's bytes [ll, MP_LB).
-@total fn mp_read_lb(ll: u64) -> u64 {
+@halts("unreviewed") fn mp_read_lb(ll: u64) -> u64 {
     if mp_lb == 0 || ll > MP_LB { rt_fatal(99); return 0; }
     return syscall6(0, mp_fd, mp_lb + ll, MP_LB - ll, 0, 0, 0);
 }
@@ -339,8 +367,8 @@ fn mp_drop(s: u64) -> u64 {
         rt_fatal(99);
         return 0;
     }
-    if mp_st[s] != MP_FREE {
-        mp_st[s] = MP_FREE;
+    if mp_st[s] != MpState.Free {
+        mp_st[s] = MpState.Free;
         let lv = mp_live;
         if lv == 0 {
             rt_fatal(99);                   // where the old decrement trapped
@@ -352,12 +380,12 @@ fn mp_drop(s: u64) -> u64 {
     let h = mp_head;
     let t = mp_tail;
     let c = 0;
-    while c < MP_N && h < t && mp_st[mp_slot(h)] == MP_FREE fuel MP_N {
+    while c < MP_N && h < t && mp_st[mp_slot(h)] == MpState.Free fuel MP_N {
         c = c + 1;
         h = h + 1;
     }
     mp_head = h;
-    if c == MP_N && h < t && mp_st[mp_slot(h)] == MP_FREE {
+    if c == MP_N && h < t && mp_st[mp_slot(h)] == MpState.Free {
         rt_fatal(97);                       // where the old loop ran out of fuel
     }
     return 0;
@@ -389,14 +417,14 @@ fn mp_compact() -> u64 {
         if tl - hd < MP_N {
             return 1;
         }
-        if mp_live >= MP_N || mp_st[mp_slot(hd)] == MP_FREE {
+        if mp_live >= MP_N || mp_st[mp_slot(hd)] == MpState.Free {
             return 0;                       // no hole to reclaim (mp_drop leaves a live head)
         }
         let t1 = wadd(tl, 1);
         mp_tail = t1;
         let h = wadd(hd, 1);
         let c = 0;
-        while c < MP_N && h < t1 && mp_st[mp_slot(h)] == MP_FREE fuel MP_N {
+        while c < MP_N && h < t1 && mp_st[mp_slot(h)] == MpState.Free fuel MP_N {
             c = c + 1;
             h = wadd(h, 1);
         }
@@ -463,7 +491,7 @@ fn mp_unseen(h32: u64) -> u64 {
 }
 
 // Adds n raw bytes at p. 1 added, 0 refused (counted).
-fn mp_add(p: u64, n: u64) -> u64 {
+@mem_grow("mp_raw[s] regrows to n + 64 bytes in the arena, which keeps every outgrown buffer: less than doubling (215), left for the block-path allocation work") @run(report) fn mp_add(p: u64, n: u64) -> u64 {
     mp_init();
     let hh = mp_hhp();
     if n == 0 || n > MP_MAXTX {
@@ -500,7 +528,7 @@ fn mp_add(p: u64, n: u64) -> u64 {
         // tx/s on the box), so the newcomer is refused instead and the
         // nonce chains already held stay whole.
         let h0 = mp_slot(hd);
-        if mp_st[h0] != MP_FREE {
+        if mp_st[h0] != MpState.Free {
             let t0 = mp_t[h0];
             let lim = MP_NONE - MP_HOLD_MS;
             if t0 > lim {
@@ -534,7 +562,7 @@ fn mp_add(p: u64, n: u64) -> u64 {
     }
     mem_copy(mp_raw[s], p, n);
     mp_len[s] = n;
-    mp_st[s] = MP_NEW;
+    mp_st[s] = MpState.New;
     mp_strk[s] = 0;
     mp_t[s] = mp_now;
     mp_h64[s] = load64(hh);
@@ -704,7 +732,7 @@ fn mp_expire(now: u64) -> u64 {
         c = c + 1;
         let hd = mp_head;
         let s = mp_slot(hd);
-        if mp_st[s] == MP_FREE {
+        if mp_st[s] == MpState.Free {
             if hd >= MP_NONE {
                 rt_fatal(99);               // hd < mp_tail
                 return 0;
@@ -1127,6 +1155,15 @@ fn sc_env() -> u64 {
     return 1;
 }
 
+// The sender cache's table on first use (reserved at startup by
+// node/val_glue.tl nd_warm; untouched unless the cache is on).
+@total fn sc_tab_buf() -> u64 {
+    if sc_tab == 0 {
+        sc_tab = nd_alloc(SC_N * SC_SZ);
+    }
+    return 0;
+}
+
 fn sc_enabled() -> u64 {
     if sc_on == 0 {
         sc_on = 1;
@@ -1137,13 +1174,11 @@ fn sc_enabled() -> u64 {
     if sc_on != 2 {
         return 0;
     }
-    if sc_tab == 0 {
-        sc_tab = nd_alloc(SC_N * SC_SZ);
-    }
+    sc_tab_buf();
     return 1;
 }
 
-@trusted("sc_tab is 0 or the SC_N * SC_SZ-byte arena block sc_enabled allocated (its only assignment; callers call sc_enabled first), halts on 0; the entry index is masked below SC_N; reads the first 8 bytes of the caller's 32-byte hash h32 (mp_key)") @span(return, SC_SZ) fn sc_slot(h32: u64) -> u64 {
+@trusted("sc_tab is 0 or the SC_N * SC_SZ-byte arena block sc_tab_buf allocated (its only assignment; callers call sc_enabled first), halts on 0; the entry index is masked below SC_N; reads the first 8 bytes of the caller's 32-byte hash h32 (mp_key)") @span(return, SC_SZ) fn sc_slot(h32: u64) -> u64 {
     if sc_tab == 0 { rt_fatal(99); return 0; }
     return sc_tab + (mp_key(h32) & (SC_N - 1)) * SC_SZ;
 }

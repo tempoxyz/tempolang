@@ -30,12 +30,12 @@ build() { out=$1; shift; "$TLC" build0 "$@" -o "$T/$out" >/dev/null || { echo "s
 build trie_vec src-tl/rt.tl src-tl/exec/span.tl src-tl/lib/json.tl $S/drivers/trie_vec.tl
 build genesis_vec src-tl/rt.tl src-tl/exec/span.tl src-tl/lib/json.tl $S/drivers/genesis_vec.tl
 build rlp_vec src-tl/rt.tl src-tl/exec/span.tl src-tl/lib/json.tl $S/drivers/rlp_vec.tl
-build trie src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/state_root.tl $S/lines.tl $S/drivers/trie.tl
-build rlp src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/drivers/rlp.tl
-build trie_dst src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/lines.tl $S/drivers/trie_dst.tl
-build mm_pool src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/lines.tl $S/drivers/mm_pool.tl
-build trie_gen $S/lines.tl $S/drivers/trie_gen.tl
-build keccak_test src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/drivers/keccak_test.tl
+build trie src-tl/units.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/state_root.tl $S/lines.tl $S/drivers/trie.tl
+build rlp src-tl/units.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/drivers/rlp.tl
+build trie_dst src-tl/units.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/lines.tl $S/drivers/trie_dst.tl
+build mm_pool src-tl/units.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/lines.tl $S/drivers/mm_pool.tl
+build trie_gen src-tl/units.tl $S/lines.tl $S/drivers/trie_gen.tl
+build keccak_test src-tl/units.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/drivers/keccak_test.tl
 # run BIN [args] < input, retrying a freshly written binary that is busy
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 tp=0; tn=0

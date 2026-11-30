@@ -27,6 +27,8 @@
 // inserts into it from here: a forked process that meets a new address
 // gets XI_NONE (the generic path).
 
+@deterministic;
+
 const XI_MAX = 1048576;          // accounts the index holds (below the kernel's XE_MAXA)
 const XI_NONE = 1048576;         // no index: the table is full
 const XI_REC = 256;              // bytes an account
@@ -147,7 +149,7 @@ var xi_wpid: u64;      // with xi_ax: the process that may insert into the accou
 }
 
 // Account i's record.
-@span(return, XI_REC) @pre(i < XI_MAX) fn xi_rec(i: u64) -> u64 {
+@insns(830) @span(return, XI_REC) @pre(i < XI_MAX) fn xi_rec(i: u64) -> u64 {
     return mem_sl(xi_accm(), XI_RB, XI_REC * i, XI_REC);
 }
 
@@ -262,7 +264,7 @@ var xi_wpid: u64;      // with xi_ax: the process that may insert into the accou
 }
 
 // Fills account i's record for the address at a20.
-@span(a20, 20) @pre(i < XI_MAX) fn xi_fill(i: u64, a20: u64) -> u64 {
+@insns(178500) @span(a20, 20) @pre(i < XI_MAX) fn xi_fill(i: u64, a20: u64) -> u64 {
     let r = xi_rec(i);
     xi_pad(r, a20);
     xi_map(r + XA_BKEY, r, HD_T20_BALANCES);
@@ -297,6 +299,18 @@ var xi_wpid: u64;      // with xi_ax: the process that may insert into the accou
         store8(p, 1);
     }
     return 1;
+}
+
+// With xi_ax: account i's balances[addr] slot (its record's XA_BKEY) when
+// its record is filled, else 0 (the caller hashes it).
+fn xi_bkey(i: u64) -> u64 {
+    if xi_ax != 1 || xi_okm == 0 || i >= XI_MAX {
+        return 0;
+    }
+    if load8(xi_okp(i)) == 0 {
+        return 0;
+    }
+    return xi_rec(i) + XA_BKEY;
 }
 
 // With xi_ax: the index of the address at a20 from the account index,
@@ -417,7 +431,7 @@ var xi_wpid: u64;      // with xi_ax: the process that may insert into the accou
 
 // The id of the TIP-20 at a20 (taken on first sight), or XE_NTOK when the
 // ids are spent. With xi_ax: admission's column (xe_adm_tcol).
-@span(a20, 20) fn xi_tokid(a20: u64) -> u64 {
+@insns(87000) @span(a20, 20) fn xi_tokid(a20: u64) -> u64 {
     if xi_ax == 1 {
         let c = xe_adm_tcol(a20);
         if xi_ax_tok(c, a20) == 1 {
@@ -467,7 +481,13 @@ fn xi_init() -> u64 {
         // indexes are the kernel's (the header)
         if xai_t != 0 && xai_cap != 0 {
             xi_ax = 1;
-            xi_wpid = xo_getpid();
+            // the inserting process: this one, unless xe_in.tl named
+            // admission's own process first (TL_XE_ADM_PROC=1: the leader
+            // then only finds, and its fee manager was indexed before the
+            // fork)
+            if xi_wpid == 0 {
+                xi_wpid = xo_getpid();
+            }
         }
     }
     let f = xi_fixm();

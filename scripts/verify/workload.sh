@@ -92,7 +92,7 @@ node_load() {
     rm -f "$SD/results/$_t.store"
     env "$@" DS=$DS CPUS=0-7 MEM_CAP=${MEM_CAP:-24G} COLD=1 DURATION=${DURATION:-60} TXGEN_CPUS=8-23,32-47 PROFILE=0 PHASES=cold \
       LOAD_STORE="$SD/results/$_t.store" TXGEN_SEND_ARGS="--max-pending 0" GROUP=$_t sh scripts/storage/stage100.sh load "$i" || echo "workload: load $_t failed" >&2
-    ls -t "$SD"/logs/load-$i-$DS-*.log | head -1 > "$SD/results/$_t.logname" ;;
+    ls -t "$SD"/logs/load-${i%%@*}-$DS-*.log | head -1 > "$SD/results/$_t.logname" ;;
   *) echo "workload: IMPL is reth, mem or disk3" >&2; exit 2 ;;
   esac
 }

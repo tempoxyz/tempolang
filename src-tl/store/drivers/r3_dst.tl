@@ -1,7 +1,7 @@
 // r3_dst.tl: the r3 root engine (store/r3.tl) against store/mpt_mem.tl's
 // root of a model, from scratch, every block.
 //
-//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [WS]]]]]
+//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [WS [WRAP [RESTART [HOT [EVICT [IDLE]]]]]]]]]]
 //
 // A random base state (accounts, some with large storage; keys random or
 // clustered under long shared prefixes, down to the last nibble, so tries
@@ -44,7 +44,33 @@
 // carried nibble; the rest carry none (r3 routes by kid & 15). CANARY 15
 // drops each range's last entry per worker. WS 4: as WS 1 with one carried
 // nibble wrong (the third range's first carried entry): r3 must stop with
-// R3_E_WS (r3_root's error: exit 3, the error printed as w0_hashes=14).
+// R3Err.Ws (r3_root's error: exit 3, the error printed as w0_hashes=14).
+// WRAP 1: a smaller base, and groups of leaves hot in one close and written
+// again 255, 256, 257, 511 and 512 closes later (d_wround below), so a
+// leaf's 8-bit close number has come round; run 600 blocks or more. CANARY
+// 22 (store/r3.tl: a leaf's count goes on from its close number alone) must
+// fail. Prints " whot= wgap=" (the groups' hot closes and closes GAP later).
+// RESTART K: every K blocks r3 stops and starts again (r3_respawn) over a
+// base frozen afresh from the model (a restart over the store at the
+// current state, as disk3's and the in-memory node's restarts are), so the
+// workers re-reveal what they held; needs LAG 0 and WS 0. HOT P: P% of the
+// operations on an account or entry pick it from a hot set (the first 8
+// accounts, the first 256 entries) instead of all of them, so a few keys
+// are written every block beside the cold rest. Prints " restarts=".
+// CANARY 90 (with RESTART): a restart keeps the old base (as eviction over
+// a view pinned at the workers' fork would read written prefixes at their
+// old content): a root must differ.
+// EVICT P (forked workers, LAG 0, no WS, WARM or RESTART): every P blocks
+// the base is frozen afresh from the model into one of two shared slots
+// (point i: slot i & 1, the model after that point's close), and r3 is
+// told to evict (store/r3.tl r3_evict) with the previous point's close as
+// e and its slot as the view: each worker copies that slot into its base
+// (r3p_advance) and frees every storage trie untouched since e and for IDLE
+// closes (default 1). The view so lags the newest close by P blocks, and an
+// owner written after e must stay. Prints " evicted=" (tries freed, every
+// worker). CANARY 91: the workers keep their view (r3p_advance copies
+// nothing), so tries come back at the base's content; CANARY 24
+// (store/r3.tl): eviction ignores e: each must make a root differ.
 
 const DA = 1024;          // accounts
 const DS = 262144;        // slot entries
@@ -69,6 +95,17 @@ var d_sn: [u64; 262144];  // next entry + 1
 var d_sdead: [u64; 262144]; // 1: off its account's list (wiped)
 @range(262144) var d_ns: u64;
 var d_akl: u64;           // account key shape
+var d_hotp: u64;          // HOT: percent of picks from the hot set
+var d_nrs: u64;           // RESTART: restarts made
+var d_evp: u64;           // EVICT: blocks between eviction points
+var d_evk: u64;           // IDLE closes
+var d_evi: u64;           // eviction points so far
+var d_evc: u64;           // the last point's close
+var d_snap: u64;          // the two shared base slots (D_SNB bytes each)
+var d_dcan: u64;          // this driver's canary (90, 91)
+var d_evn: u64;           // tries the workers evicted (r3_wstat 24, summed)
+var d_foot: u64;          // the largest worker's pool footprint at the end (units; printed " foot=" MiB)
+var d_flive: u64;         // the largest worker's live units at the end (printed " live=" MiB)
 
 // the base (the provider's): copies at the start, sorted
 var b_ak: [u8; 32768];
@@ -434,6 +471,147 @@ fn d_wr() -> u64 {
     return 0;
 }
 
+// ---- WRAP 1: a leaf's 8-bit close number comes round (store/r3.tl
+// r3_heat, R3_H_HL) ----
+//
+// Ten groups of three slot leaves (in two accounts of the base, one with
+// random keys, one with keys under a 20-nibble shared prefix) and, in the
+// even groups, one account's leaf: group g is hot in close s = g + 1 (each
+// leaf written twice, the two rounds apart in the block with random
+// operations before, between and after them), then written again GAP
+// closes later (once in even groups, twice in odd ones), GAP 255, 256,
+// 257, 511 or 512 by g / 2, and the cycle repeats every GAP + 3 + g / 2
+// closes. The random operations leave these accounts alone, so nothing
+// else writes the leaves in between: at GAP 256 and 512 a leaf's close
+// number in its header equals the close's again.
+const DWG = 10;
+var d_wrap: u64;            // WRAP
+var d_hot: [u64; 1024];     // 1: an account the random operations leave alone
+var d_wgs: [u64; 30];       // group g's slot entries, g * 3 + i
+var d_wga: [u64; 10];       // group g's account (DNONE: none)
+var d_wnh: u64;             // groups' hot closes
+var d_wnr: u64;             // groups' closes GAP later
+
+@total fn d_wgap(g: u64) -> u64 {
+    let k = (g / 2) % 5;
+    if k == 0 {
+        return 255;
+    }
+    if k == 1 {
+        return 256;
+    }
+    if k == 2 {
+        return 257;
+    }
+    if k == 3 {
+        return 511;
+    }
+    return 512;
+}
+
+// Group g's writes in block n: 2 hot, 1 GAP after a hot close, 0 none.
+@total fn d_wev(g: u64, n: u64) -> u64 {
+    let s = g + 1;
+    if n < s {
+        return 0;
+    }
+    let gap = d_wgap(g);
+    let t = (n - s) % (gap + 3 + g / 2);
+    if t == 0 {
+        return 2;
+    }
+    if t == gap {
+        return 1;
+    }
+    return 0;
+}
+
+// Round k (0, 1) of block n's writes to the groups' leaves.
+@total fn d_wround(n: u64, k: u64) -> u64 {
+    let g = 0;
+    while g < DWG fuel 10 {
+        let ev = d_wev(g, n);
+        if ev == 2 || (ev == 1 && (k == 0 || g % 2 == 1)) {
+            if k == 0 && ev == 2 {
+                d_wnh = wadd(d_wnh, 1);
+            } else if k == 0 {
+                d_wnr = wadd(d_wnr, 1);
+            }
+            let i = 0;
+            while i < 3 fuel 3 {
+                d_rval(bufaddr(d_val));
+                d_write(d_wgs[(g * 3 + i) % 30], bufaddr(d_val));
+                i = i + 1;
+            }
+            let a = d_wga[g % 10];
+            if a != DNONE {
+                d_an[a % DA] = wadd(d_an[a % DA], 1);
+                d_put_acct(a);
+            }
+        }
+        g = g + 1;
+    }
+    return 0;
+}
+
+// A new account of the base the random operations leave alone (slot keys
+// under an l-nibble shared prefix).
+@halts("unreviewed") fn d_wacct(l: u64) -> u64 {
+    let it = 0;
+    while it < 16 fuel 16 {
+        let a = d_new_acct();
+        if a != DNONE {
+            d_al[a % DA] = l;
+            d_hot[a % DA] = 1;
+            return a;
+        }
+        it = it + 1;
+    }
+    return pf_halt(75);
+}
+
+// The groups' accounts and leaves, in the base (before b_freeze).
+@halts("unreviewed") fn d_wsetup() -> u64 {
+    let h0 = d_wacct(0);
+    let h1 = d_wacct(20);
+    let i = 0;
+    while i < 30 fuel 30 {
+        let a = h0;
+        if i % 2 == 1 {
+            a = h1;
+        }
+        let s = d_new_slot(a);
+        if s == DNONE {
+            return pf_halt(75);
+        }
+        d_rval(d_svp(s));
+        d_wgs[i] = s;
+        i = i + 1;
+    }
+    // more slots around them, never written
+    i = 0;
+    while i < 80 fuel 80 {
+        let a2 = h0;
+        if i % 2 == 1 {
+            a2 = h1;
+        }
+        let s2 = d_new_slot(a2);
+        if s2 != DNONE {
+            d_rval(d_svp(s2));
+        }
+        i = i + 1;
+    }
+    let g = 0;
+    while g < DWG fuel 10 {
+        d_wga[g] = DNONE;
+        if g % 2 == 0 {
+            d_wga[g] = d_wacct(0);
+        }
+        g = g + 1;
+    }
+    return 0;
+}
+
 // ---- r3's v2 bucket records against the model ----
 
 var d_bkd: u64;               // BKD
@@ -604,7 +782,7 @@ var d_bkh: [u8; 32];
 
 // Every record of block bn checked, and every bucket the block touched
 // covered: the number of problems.
-@total fn d_check_bk(bn: u64) -> u64 {
+@total fn d_check_bk(bn: R3Close) -> u64 {
     if d_bkd == 0 {
         d_nt = 0;
         return 0;
@@ -731,7 +909,7 @@ var d_bkh: [u8; 32];
     return 0;
 }
 
-@total fn d_ref_sroot(a: u64) -> u64 {
+@halts("unreviewed") fn d_ref_sroot(a: u64) -> u64 {
     mm_reset();
     let n = 0;
     let e = d_ah[a % DA];
@@ -759,7 +937,7 @@ var d_bkh: [u8; 32];
 }
 
 // The account leaf of a (storage root sr) at d_tmp[1024 ..]: its length.
-@span(sr, 32) fn d_acct_rlp(a: u64, sr: u64, nonce: u64, bal: u64, code: u64, cc: u64) -> u64 {
+@span(sr, 32) fn d_acct_rlp(a: u64, sr: u64, nonce: Nonce, bal: u64, code: u64, cc: u64) -> u64 {
     let pay = 1024;
     let o = 0;
     o = rlp_put_u64_s(bufaddr(d_tmp), 4096, pay, nonce);
@@ -916,7 +1094,7 @@ var d_bkh: [u8; 32];
 
 // Freeze the model as the base: copies, storage roots, account values,
 // sorted orders.
-@total fn b_freeze() -> u64 {
+@halts("unreviewed") fn b_freeze() -> u64 {
     rlp_copy_from(bufaddr(b_ak), 32768, 0, bufaddr(d_ak), 32768, 0, 32768);
     rlp_copy_from(bufaddr(b_sk), 8388608, 0, bufaddr(d_sk), 8388608, 0, 8388608);
     rlp_copy_from(bufaddr(b_sv), 8388608, 0, bufaddr(d_sv), 8388608, 0, 8388608);
@@ -1056,7 +1234,7 @@ var r_t: u64;
 }
 
 // Leaf value of position i into buf[off ..] (cap bytes): its length.
-@span(buf, cap) fn r_val(buf: u64, cap: u64, off: u64, i: u64) -> u64 {
+@span(buf, cap) fn r_val(buf: u64, cap: u64, off: Off, i: u64) -> u64 {
     if r_t == DA {
         let a = b_aord[i % DA] % DA;
         let n = b_avl[a];
@@ -1077,13 +1255,13 @@ var r_t: u64;
     let lo = r_lo;
     let hi = r_hi;
     if hi <= lo {
-        return R3_EMPTY;
+        return R3Sum.Empty;
     }
     if hi - lo == 1 {
         rlp_copy_from(out, 288, 0, r_key(r_t, lo), 32, 0, 32);
         let vl = r_val(out, 288, 96, lo);
         pf_w64(out, 288, 88, vl);
-        return R3_LEAF;
+        return R3Sum.Leaf;
     }
     let b = pf_lcpn(r_key(r_t, lo), r_key(r_t, hi - 1));
     let pick = 0;
@@ -1096,7 +1274,7 @@ var r_t: u64;
         pick = 1;
     }
     if pick == 1 && hi - lo <= R3_LVCAP {
-        return R3_LEAVES;
+        return R3Sum.Leaves;
     }
     if b >= 64 {
         return pf_halt(71);
@@ -1119,7 +1297,7 @@ var r_t: u64;
     pf_w64(out, 288, 40, 33);
     pf_w8(out, 288, 48, 0xa0);
     mm_root(mpt_sl(out, 288, 49, 32));
-    return R3_NODE;
+    return R3Sum.Node;
 }
 
 // The v2 bucket depth of every trie (BKD), and a bucket's leaves at the
@@ -1162,7 +1340,7 @@ var d_nsr: u64;           // records checked
 // Every storage-root record of block bn against the model (d_ref_root just
 // computed the storage roots of the existing accounts): 0, or the number of
 // records that differ.
-@total fn d_check_sroots(bn: u64) -> u64 {
+@total fn d_check_sroots(bn: R3Close) -> u64 {
     let n = r3_sroot_n(bn);
     if n > 1048576 {
         return 1;
@@ -1240,6 +1418,12 @@ var d_mask: u64;           // argument 9: the operations allowed (bits, below; 0
         return 0;
     }
     let a2 = d_r() % d_na;
+    if d_hotp > 0 && d_r() % 100 < d_hotp {
+        a2 = d_r() % d_na % 8;
+    }
+    if d_hot[a2 % DA] == 1 {
+        return 0;
+    }
     if d_ae[a2 % DA] == 0 {
         // re-create a deleted account (empty storage)
         if k < 10 {
@@ -1253,7 +1437,10 @@ var d_mask: u64;           // argument 9: the operations allowed (bits, below; 0
     if k < 50 && d_ns > 0 {
         // an existing entry of a live account: overwrite, same value, or delete
         let s2 = d_r() % d_ns;
-        if d_ae[d_sa[s2 % DS] % DA] == 0 || d_sdead[s2 % DS] == 1 {
+        if d_hotp > 0 && d_r() % 100 < d_hotp {
+            s2 = d_r() % d_ns % 256;
+        }
+        if d_ae[d_sa[s2 % DS] % DA] == 0 || d_sdead[s2 % DS] == 1 || d_hot[d_sa[s2 % DS] % DA] == 1 {
             return 0;
         }
         let x = d_r() % 8;
@@ -1323,10 +1510,16 @@ var d_mask: u64;           // argument 9: the operations allowed (bits, below; 0
             }
             if i == 0 {
                 m = 20000;
+                if d_wrap != 0 {
+                    m = 300;
+                }
                 d_al[a] = 0;
             }
             if i == 1 {
                 m = 3000;
+                if d_wrap != 0 {
+                    m = 100;
+                }
                 d_al[a] = 1;
             }
             if d_al[a] >= 40 && m > 300 {
@@ -1388,9 +1581,40 @@ fn main() -> u64 {
     } else if ak == 2 {
         d_akl = 62;
     }
-    d_base_state(40 + d_r() % 80);
+    d_wrap = d_num(14, 0);
+    let rsk = d_num(15, 0);
+    d_hotp = d_num(16, 0);
+    d_evp = d_num(17, 0);
+    d_evk = d_num(18, 1);
+    d_dcan = canary;
+    if d_evp != 0 && (lag != 0 || d_ws != 0 || rsk != 0 || r == 0 || d_num(12, 0) != 0) {
+        put_num(96);
+        flush();
+        return 2;
+    }
+    if d_evp != 0 {
+        // shared before r3_start: the workers inherit the mapping
+        d_snap = r3s_shm(D_SNB2);
+    }
+    if rsk != 0 && (lag != 0 || d_ws != 0) {
+        put_num(97);
+        flush();
+        return 2;
+    }
+    let nb = 40 + d_r() % 80;
+    if d_wrap != 0 {
+        nb = 8 + nb % 16;
+    }
+    d_base_state(nb);
+    if d_wrap != 0 {
+        d_wsetup();
+    }
     b_freeze();
-    r3_config(canary, 0);
+    // CANARY 90 (this driver's): a restart keeps the old base, so the new
+    // workers reveal written prefixes at their old content
+    if canary != 90 && canary != 91 {
+        r3_config(canary, 0);
+    }
     let inl = 0;
     if r == 0 {
         inl = 1;
@@ -1415,14 +1639,45 @@ fn main() -> u64 {
     let bn = 1000;
     let n = 0;
     while n < blocks && n < 100000 fuel 100000 {
+        if rsk != 0 && n > 0 && n % rsk == 0 {
+            // a restart over the state now: the base frozen again, the
+            // workers started over it with nothing resident
+            r3_stop(r3_prod(0));
+            if canary != 90 {
+                b_freeze();
+            }
+            if r3_respawn(r, inl, flush) != 0 {
+                put_num(99);
+                flush();
+                return 2;
+            }
+            d_nrs = wadd(d_nrs, 1);
+        }
         let m = d_r() % (ops % 1000000 + 1);
         if n == 0 {
             m = 0;
         }
         let j = 0;
+        let wk = 0;
         while j < m && j < 1000000 fuel 1000000 {
+            // WRAP: the groups' two rounds at a third and two thirds
+            if d_wrap != 0 && wk == 0 && j == m / 3 {
+                d_wround(n, 0);
+                wk = 1;
+            }
+            if d_wrap != 0 && wk == 1 && j == (2 * m) / 3 {
+                d_wround(n, 1);
+                wk = 2;
+            }
             d_op();
             j = j + 1;
+        }
+        if d_wrap != 0 && wk == 0 {
+            d_wround(n, 0);
+            wk = 1;
+        }
+        if d_wrap != 0 && wk == 1 {
+            d_wround(n, 1);
         }
         total = wadd(total, m);
         d_ws_flush();
@@ -1465,6 +1720,9 @@ fn main() -> u64 {
                 ok = wadd(ok, 1);
             }
         }
+        if d_evp != 0 && n > 0 && n % d_evp == 0 {
+            d_evict_point(wadd(bn, n));
+        }
         n = n + 1;
     }
     if lag == 1 && blocks > 0 {
@@ -1493,6 +1751,18 @@ fn main() -> u64 {
         }
     }
     let hs = r3_wstat(0, 5);
+    // the largest worker's pool footprint and live units, MiB (r3_wstat 23, 7)
+    let fw = 0;
+    while fw < r && fw < 16 fuel 16 {
+        d_evn = wadd(d_evn, r3_wstat(fw, 24));
+        if r3_wstat(fw, 23) > d_foot {
+            d_foot = r3_wstat(fw, 23);
+        }
+        if r3_wstat(fw, 7) > d_flive {
+            d_flive = r3_wstat(fw, 7);
+        }
+        fw = fw + 1;
+    }
     r3_stop(r3_prod(0));
     d_print(seed, r, blocks, total, ok, bad, first, hs);
     if bad != 0 {
@@ -1560,7 +1830,130 @@ fn d_print(seed: u64, r: u64, blocks: u64, total: u64, ok: u64, bad: u64, first:
         put(' '); put('w'); put('s'); put('s'); put('k'); put('i'); put('p'); put('='); put_num(d_wsnoise);
         put(' '); put('w'); put('s'); put('c'); put('a'); put('r'); put('='); put_num(d_wcar);
     }
+    if d_evp != 0 {
+        put(' '); put('e'); put('v'); put('i'); put('c'); put('t'); put('e'); put('d'); put('='); put_num(d_evn);
+    }
+    if d_nrs != 0 {
+        put(' '); put('r'); put('e'); put('s'); put('t'); put('a'); put('r'); put('t'); put('s'); put('='); put_num(d_nrs);
+    }
+    if d_foot != 0 {
+        put(' '); put('f'); put('o'); put('o'); put('t'); put('='); put_num(d_foot / 8192);
+        put(' '); put('l'); put('i'); put('v'); put('e'); put('='); put_num(d_flive / 8192);
+    }
+    if d_wrap != 0 {
+        put(' '); put('w'); put('h'); put('o'); put('t'); put('='); put_num(d_wnh);
+        put(' '); put('w'); put('g'); put('a'); put('p'); put('='); put_num(d_wnr);
+    }
     put(10);
     flush();
     return 0;
 }
+
+// ---- EVICT: the base in two shared slots ----
+// A slot: b_ak | b_ae | b_av | b_avl | b_sk | b_sv | b_sa | b_ord | b_lo |
+// b_hi | b_aord | b_na, b_ns, b_nao (a word each).
+const D_SNB = 21241920;
+const D_SNB2 = 42483840;
+
+// The base into slot q (put 1) or slot q into the base (put 0).
+fn d_snap_io(q: u64, put: u64) -> u64 {
+    if d_snap == 0 {
+        return 1;
+    }
+    if (q & 1) == 1 {
+        return d_slot_io(mpt_sl(d_snap, D_SNB2, D_SNB, D_SNB), put);
+    }
+    return d_slot_io(mpt_sl(d_snap, D_SNB2, 0, D_SNB), put);
+}
+
+@span(sl, 21241920) fn d_slot_io(sl: u64, put: u64) -> u64 {
+    d_cpb(sl, 0, bufaddr(b_ak), 32768, put);
+    d_cpb(sl, 40960, bufaddr(b_av), 196608, put);
+    d_cpb(sl, 245760, bufaddr(b_sk), 8388608, put);
+    d_cpb(sl, 8634368, bufaddr(b_sv), 8388608, put);
+    // the word arrays, a word at a time
+    let k = 0;
+    while k < 1024 fuel 1024 {
+        if put == 1 {
+            pf_w64(sl, D_SNB, 32768 + 8 * k, b_ae[k]);
+            pf_w64(sl, D_SNB, 237568 + 8 * k, b_avl[k]);
+            pf_w64(sl, D_SNB, 21217280 + 8 * k, b_lo[k]);
+            pf_w64(sl, D_SNB, 21225472 + 8 * k, b_hi[k]);
+            pf_w64(sl, D_SNB, 21233664 + 8 * k, b_aord[k]);
+        } else {
+            b_ae[k] = pf_r64(sl, D_SNB, 32768 + 8 * k);
+            b_avl[k] = pf_r64(sl, D_SNB, 237568 + 8 * k);
+            b_lo[k] = pf_r64(sl, D_SNB, 21217280 + 8 * k);
+            b_hi[k] = pf_r64(sl, D_SNB, 21225472 + 8 * k);
+            b_aord[k] = pf_r64(sl, D_SNB, 21233664 + 8 * k);
+        }
+        k = k + 1;
+    }
+    let m = 0;
+    while m < 262144 fuel 262144 {
+        if put == 1 {
+            pf_w64(sl, D_SNB, 17022976 + 8 * m, b_sa[m]);
+            pf_w64(sl, D_SNB, 19120128 + 8 * m, b_ord[m]);
+        } else {
+            b_sa[m] = pf_r64(sl, D_SNB, 17022976 + 8 * m);
+            b_ord[m] = pf_r64(sl, D_SNB, 19120128 + 8 * m);
+        }
+        m = m + 1;
+    }
+    if put == 1 {
+        pf_w64(sl, D_SNB, 21241856, b_na);
+        pf_w64(sl, D_SNB, 21241864, b_ns);
+        pf_w64(sl, D_SNB, 21241872, b_nao);
+        return 0;
+    }
+    let na = pf_r64(sl, D_SNB, 21241856);
+    let ns = pf_r64(sl, D_SNB, 21241864);
+    let nao = pf_r64(sl, D_SNB, 21241872);
+    if na > 1024 || ns > 262144 || nao > 1025 {
+        return 1;
+    }
+    b_na = na;
+    b_ns = ns;
+    b_nao = nao;
+    return 0;
+}
+
+// n bytes between slot sl at off and the array at a (put 1: into the slot).
+@span(sl, 21241920, a, n) fn d_cpb(sl: u64, off: Off, a: u64, n: u64, put: u64) -> u64 {
+    if off > D_SNB || n > D_SNB - off {
+        return 1;
+    }
+    if put == 1 {
+        rlp_copy_from(sl, D_SNB, off, a, n, 0, n);
+    } else {
+        rlp_copy_from(a, n, 0, sl, D_SNB, off, n);
+    }
+    return 0;
+}
+
+// An eviction point after close c (LAG 0: its root read, every worker past
+// it): the base frozen from the model into this point's slot, then r3 told
+// to evict with the previous point's close and slot.
+fn d_evict_point(c: u64) -> u64 {
+    b_freeze();
+    d_snap_io(d_evi & 1, 1);
+    if d_evi >= 1 {
+        r3_evict(r3_prod(0), d_evc, wadd(c, 1), d_evk, (d_evi - 1) & 1);
+    }
+    d_evc = c;
+    d_evi = wadd(d_evi, 1);
+    return 0;
+}
+
+// r3's eviction (store/r3.tl r3_evict), in a worker: its base from slot
+// view (canary 91: kept).
+@total fn r3p_advance(view: u64) -> u64 {
+    if d_snap == 0 {
+        return 1;
+    }
+    if d_dcan != 91 {
+        return d_snap_io(view & 1, 0);
+    }
+    return 0;
+}
+unitless r3p_advance.view "the provider's own view token (disk3: a store generation; the test driver: a slot index), not a quantity";

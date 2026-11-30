@@ -3,28 +3,28 @@
 // duplicate tokens and every metered I/O failure are asserted below.
 const acct_write = 1;
 
-fn np_use(c: u64) -> u64 {
-    return NP_OK;
+fn np_use(c: u64) -> PcStatus {
+    return PcStatus.Ok;
 }
 
 fn np_input_cost(n: u64) -> u64 {
     return 0;
 }
 
-fn np_nosel() -> u64 {
-    return 99;
+fn np_nosel() -> PcStatus {
+    return PcStatus(99);
 }
 
-fn np_rev_empty() -> u64 {
-    return 98;
+fn np_rev_empty() -> PcStatus {
+    return PcStatus(98);
 }
 
-fn np_unknown_sel(sel: u64) -> u64 {
-    return 97;
+fn np_unknown_sel(sel: u64) -> PcStatus {
+    return PcStatus(97);
 }
 
-fn np_uns(why: u64) -> u64 {
-    return 96;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus(96);
 }
 
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 {
@@ -120,7 +120,7 @@ fn main() -> u64 {
     t_seed(a, 42);
     t_seed(b, 99);
     t_seed(bufaddr(t_acct), 73);
-    t_want(1, tlw_do_move(a), NP_OK);
+    t_want(1, tlw_do_move(a), PcStatus.Ok);
     t_want(2, t_sl, 3);
     t_want(3, t_ss, 2);
     t_want(4, t_nt, 6);
@@ -138,21 +138,21 @@ fn main() -> u64 {
     t_want(151, load8(t_binding(a) + 31), 42);
     // Repeated token: only the already-set binding is read, no token I/O.
     let before = t_nt;
-    t_want(152, tlw_do_move(a), NP_OK);
+    t_want(152, tlw_do_move(a), PcStatus.Ok);
     t_want(153, t_nt, before + 1);
     t_want(154, t_sl, 4);
     t_want(155, t_ss, 2);
-    t_want(156, tlw_do_move(b), NP_OK);
+    t_want(156, tlw_do_move(b), PcStatus.Ok);
     t_want(157, load8(t_binding(b) + 31), 99);
     t_want(158, load8(t_binding(a) + 31), 42);
     t_legacy(160, b, 0);
-    t_want(440, tlw_do_move(c), NP_OK);
+    t_want(440, tlw_do_move(c), PcStatus.Ok);
     t_want(441, load8(t_binding(c) + 31), 77);
     t_want(442, load8(t_binding(a) + 31), 42);
     t_legacy(450, c, 0);
     // The keyed account may even equal the precompile account. Its
     // literal slot 7 is still distinct from its hashed binding at slot 4.
-    t_want(484, tlw_do_move(bufaddr(t_acct)), NP_OK);
+    t_want(484, tlw_do_move(bufaddr(t_acct)), PcStatus.Ok);
     t_want(485, load8(t_binding(bufaddr(t_acct)) + 31), 73);
     t_legacy(486, bufaddr(t_acct), 0);
     // Nonzero bytes across the entire uint64 catch truncation, endian and
@@ -165,7 +165,7 @@ fn main() -> u64 {
         store8(wide + 4 + i, 132 + i);
         i = i + 1;
     }
-    t_want(700, tlw_do_move(a), NP_OK);
+    t_want(700, tlw_do_move(a), PcStatus.Ok);
     i = 0;
     while i < 8 fuel 8 {
         t_want(701 + i, load8(t_binding(a) + 24 + i), 132 + i);

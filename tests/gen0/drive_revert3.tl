@@ -5,47 +5,46 @@
 // the call's status (no revert data), and a transfer that fits.
 
 const revert3 = 1;
-const NP_REV = 3;
 var np_out_len: u64;
 var t_out: [u8; 256];
 var t_in: [u8; 256];
 
-fn np_use(c: u64) -> u64 {
-    return NP_OK;
+fn np_use(c: u64) -> PcStatus {
+    return PcStatus.Ok;
 }
 
 fn np_input_cost(n: u64) -> u64 {
     return 0;
 }
 
-fn np_nosel() -> u64 {
-    return 99;
+fn np_nosel() -> PcStatus {
+    return PcStatus(99);
 }
 
-fn np_rev_empty() -> u64 {
-    return 98;
+fn np_rev_empty() -> PcStatus {
+    return PcStatus(98);
 }
 
-fn np_unknown_sel(sel: u64) -> u64 {
-    return 97;
+fn np_unknown_sel(sel: u64) -> PcStatus {
+    return PcStatus(97);
 }
 
-fn np_uns(why: u64) -> u64 {
-    return 96;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus(96);
 }
 
-fn np_mut() -> u64 {
-    return NP_OK;
+fn np_mut() -> PcStatus {
+    return PcStatus.Ok;
 }
 
-fn np_rev(sel: u64) -> u64 {
+fn np_rev(sel: u64) -> PcStatus {
     let i = 0;
     while i < 4 fuel 4 {
         store8(bufaddr(t_out) + i, (sel >> (24 - 8 * i)) & 255);
         i = i + 1;
     }
     np_out_len = 4;
-    return NP_REV;
+    return PcStatus.Rev;
 }
 
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 {
@@ -165,21 +164,21 @@ fn main() -> u64 {
     store8(bufaddr(t_acct) + 19, 0xcc);
     t_set_bal(0x0a, 3);
     // the abi: 5 > 3 reverts InsufficientBalance(3, 5, account), one metered read
-    t_want(1, t_call(5), NP_REV);
+    t_want(1, t_call(5), PcStatus.Rev);
     t_want(2, t_shape(), 1);
     t_want(3, t_rw(0), 3);
     t_want(4, t_rw(1), 5);
     t_want(5, t_sl, 1);
     t_want(6, t_ss, 0);
     // 2 fits: balances 1 and 2
-    t_want(10, t_call(2), NP_OK);
+    t_want(10, t_call(2), PcStatus.Ok);
     t_want(11, t_bal(0x0a), 1);
     t_want(12, t_bal(0x0c), 2);
     t_want(13, np_out_len, 0);
     // the metered entry: 7 > 1 reverts InsufficientBalance(1, 7, account)
     hd_zero(bufaddr(t_out), 128);
     t_sl = 0;
-    t_want(20, tlr3_do_transfer(t_addr(0x0a), t_addr(0x0c), t_word(7)), NP_REV);
+    t_want(20, tlr3_do_transfer(t_addr(0x0a), t_addr(0x0c), t_word(7)), PcStatus.Rev);
     t_want(21, t_shape(), 1);
     t_want(22, t_rw(0), 1);
     t_want(23, t_rw(1), 7);
@@ -192,7 +191,7 @@ fn main() -> u64 {
     t_want(31, np_out_len, 0);
     t_sl_fail = 0;
     // the entry moves 1: balances 0 and 3
-    t_want(40, tlr3_do_transfer(t_addr(0x0a), t_addr(0x0c), t_word(1)), NP_OK);
+    t_want(40, tlr3_do_transfer(t_addr(0x0a), t_addr(0x0c), t_word(1)), PcStatus.Ok);
     t_want(41, t_bal(0x0a), 0);
     t_want(42, t_bal(0x0c), 3);
     exit(t_fail);

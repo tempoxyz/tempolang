@@ -42,6 +42,8 @@
 // process that opened the store may), 95 a table is full, 96 a code past
 // D3_CODE_CAP, 97 a storage check that needs slot preimages.
 
+@deterministic;
+
 const D3_NONE = 18446744073709551615;
 const D3_OV = 1040;                // v3t's overlay slots
 const D3_CODE_CAP = 16777216;      // one code
@@ -58,43 +60,51 @@ const D3_GSE = 96;                 // addr 20 (32) | slot 32 | value 32
 const D3_GAB = 6291456;            // D3_GA * D3_GAE
 const D3_GSB = 100663296;          // D3_GS * D3_GSE
 const D3_ENVB = 131072;
-const D3_DEF_MIB = 8192;
 const D3_MAX_MIB = 1048576;
 // v3t_own's sites (store/v3_rt.tl: its exit 92 message names one when a
 // process other than the table's owner gets there)
-const D3_O_ACCT = 1;               // d3_acct's miss
-const D3_O_SLOT = 2;               // d3_slot's miss
-const D3_O_CODE = 3;               // d3_code_get's miss (the shared code cache)
-const D3_O_SETCODE = 4;            // bk_state_set_code's d3_cadd
-const D3_O_PFA = 5;                // the prefetch's account fill (node/state_disk3_pfb.tl)
-const D3_O_PFS = 6;                // the prefetch's slot fill
-const D3_O_FEED = 7;               // the nonce feeder's adopt (node/state_disk3_hot.tl d3hf_adopt)
-// ... and its writes (every entry of store/v3_rt.tl that writes a shared
-// word takes the token too)
-const D3_O_APUT = 8;               // an account written (node/state_disk3_r3.tl d3s_aput)
-const D3_O_SPUT = 9;               // a slot written (d3s_sput)
-const D3_O_AKILL = 10;             // an account destroyed (d3s_akill)
-const D3_O_REVERT = 11;            // state_revert (d3s_revert)
-const D3_O_ABORT = 12;             // the open block dropped (d3s_abort)
-const D3_O_DROP = 13;              // sealed blocks dropped (d3s_drop)
-const D3_O_COMMIT = 14;            // a block committed (d3s_commit1)
-const D3_O_EVICT = 15;             // eviction (d3_evict_idle)
-const D3_O_SRNE = 16;              // an account's stored-storage emptiness learned (v3t_aset_srne)
-const D3_O_STORE = 17;             // the store's epoch published ahead (v3t_store_ahead)
-const D3_O_STAMP = 18;             // staging's dedup stamp (v3t_stamp)
-const D3_O_EVLIM = 19;             // eviction's stamp limit (v3t_evict_lim, node/state_disk3_stx.tl)
-const D3_O_KID = 20;               // the build child's export dedup (node/state_disk3_kid.tl d3c_export)
-const D3_O_LOAD = 21;              // a loaded write set's code (node/state_disk3_kid.tl ovl_load)
+enum D3Site {
+    Acct = 1,               // d3_acct's miss
+    Slot,               // d3_slot's miss
+    Code,               // d3_code_get's miss (the shared code cache)
+    Setcode,            // bk_state_set_code's d3_cadd
+    Pfa,                // the prefetch's account fill (node/state_disk3_pfb.tl)
+    Pfs,                // the prefetch's slot fill
+    Feed,               // the nonce feeder's adopt (node/state_disk3_hot.tl d3hf_adopt)
+    // ... and its writes (every entry of store/v3_rt.tl that writes a shared
+    // word takes the token too)
+    Aput,               // an account written (node/state_disk3_r3.tl d3s_aput)
+    Sput,               // a slot written (d3s_sput)
+    Akill,             // an account destroyed (d3s_akill)
+    Revert,            // state_revert (d3s_revert)
+    Abort,             // the open block dropped (d3s_abort)
+    Drop,              // sealed blocks dropped (d3s_drop)
+    Commit,            // a block committed (d3s_commit1)
+    Evict,             // eviction (d3_evict_idle)
+    Srne,              // an account's stored-storage emptiness learned (v3t_aset_srne)
+    Store,             // the store's epoch published ahead (v3t_store_ahead)
+    Stamp,             // staging's dedup stamp (v3t_stamp)
+    Evlim,             // eviction's stamp limit (v3t_evict_lim, node/state_disk3_stx.tl)
+    Kid,               // the build child's export dedup (node/state_disk3_kid.tl d3c_export)
+    Load,              // a loaded write set's code (node/state_disk3_kid.tl ovl_load)
+    // node/state_disk3_xe.tl's sites
+    Fill,
+    Rel,
+    XeCommit,
+    Fv,
+    Evall,
+}
 const D3_E_NORD = 92;              // a forked process's state call without a reader slot (d3_rd)
 
 var d3_ready: u64;
 var d3_pid: u64;                   // the process that opened the store
 var d3_store: u64;                 // 1: a store is open
 var d3_inblk: u64;                 // 1: a block is open
-var d3_number: u64;                // the open block's (last stacked) number
-var d3_first: u64;                 // the first block of the open stack
+var d3_number: BlockNum;                // the open block's (last stacked) number
+var d3_first: BlockNum;                 // the first block of the open stack
 var d3_ovopen: u64;                // 1: ovl_open positioned the state, no seal yet
 var d3_root_ok: u64;               // 1: d3_root is the root of the state as it stands
+unitless d3_root_ok "a 1/0 flag that d3_root holds the state's current root, not a root";
 var d3_root: [u8; 32];
 var d3_head: [u8; 32];             // the committed head's digest (ovl_head)
 var d3_kempty: [u8; 32];           // keccak("")
@@ -110,8 +120,9 @@ var d3_sv2: [u8; 32];
 var d3_dig: [u8; 33280];           // 32 per slot: its digest
 var d3_oroot: [u8; 33280];         // 32 per slot: its root
 var d3_oroot_ok: [u64; 1040];
-var d3_onum: [u64; 1040];          // its block number (the last of its stack)
-var d3_ofirst: [u64; 1040];
+unitless d3_oroot_ok "per overlay slot a 1/0 flag that its root word is kept, not a root";
+var d3_onum: [BlockNum; 1040];          // its block number (the last of its stack)
+var d3_ofirst: [BlockNum; 1040];
 // codes
 var d3_cix: u64;
 var d3_cent: u64;
@@ -141,7 +152,7 @@ var d3_n_keeps: u64;
 var d3_n_kfin: u64;
 var d3_n_kpops: u64;
 // counters
-var d3_n_roots: u64;
+var d3_n_roots: Len;
 var d3_n_cached: u64;
 var d3_n_commits: u64;
 var d3_n_fills_a: u64;
@@ -156,14 +167,19 @@ var d3_key: [u8; 16] = "TL_V3_RT_MIB=";
 var d3_spk: [u8; 16] = "TL_SPLITVAL=";
 var d3_pwk: [u8; 16] = "TL_V2_PREWRITE=";
 var d3_hck: [u8; 16] = "TL_D3H_CHECK=";
-var d3_hkk: [u8; 16] = "TL_D3H_HKCAN=";
 var d3_mkk: [u8; 16] = "TL_D3_MERGE_K=";
 var d3_ppk: [u8; 16] = "TL_V3_RT_POP=";
 var d3_shk: [u8; 16] = "TL_D3_SHINT=";
 var d3_sdk: [u8; 16] = "TL_V3_RT_SEED=";
 var d3_fdk: [u8; 16] = "TL_D3H_FEED=";
+var d3_fkk: [u8; 16] = "TL_D3HF_KEEP=";
+var d3_cfk: [u8; 16] = "TL_D3_CFUSE=";
 var d3_dwk: [u8; 16] = "TL_D3H_WAIT=";
+var d3_evk: u64;                   // tests (tests/d3_canary.tl d3t_sizes, TL_D3_EVK=k): only every k-th idle over budget evicts (its nonce sync first); 0 in a node
+var d3_evn: u64;
 var d3_rslot: u64;                 // the v2 reader slot reserved for the split mempool process (v2e_reserve's id + 1, 0 none)
+var d3_sxk: [u8; 16] = "TL_D3R_SXOWN=";
+var d3_sxown: u64;                 // 1: that slot never reads a shared index bank (node/state_disk3_rd.tl d3r_start, node/state_disk3_stx.tl d3x_sx_min)
 var d3_envb: [u8; 131072];
 var d3_m_store: [u8; 48] = "\nstate_disk3: no store (the F line) opened\n";
 var d3_m_fork: [u8; 56] = "\nstate_disk3: a forked process wrote the state\n";
@@ -171,15 +187,9 @@ var d3_m_nord: [u8; 80] = "\nstate_disk3: a forked process read the state with n
 var d3_m_pre: [u8; 64] = "\nstate_disk3: a storage check needs slot preimages\n";
 var d3_m_rc: [u8; 32] = "state_disk3: store call ";
 var d3_m_ev: [u8; 32] = "state_disk3: evicted ";
-// The record table's default budget under a memory cgroup (d3_env_mib): the
-// limit this process runs under, from /proc/self/cgroup's "0::" line and
-// that cgroup's memory.max (cgroup v2).
+// The record table's budget at open: TL_V3_RT_MIB, else lib/layout.tl's
+// d3tab budget (ly_budget), from the memory cgroup's limit.
 var d3_cgp: [u8; 4096];            // a path (NUL-terminated)
-var d3_cgb: [u8; 4096];            // a file read
-var d3_cgself: [u8; 24] = "/proc/self/cgroup";
-var d3_cgroot: [u8; 16] = "/sys/fs/cgroup";
-var d3_cgmax: [u8; 16] = "/memory.max";
-var d3_cgmib: u64;                 // the limit seen at open, MiB (0 none)
 // TL_D3_MEM: a "state_disk3 mem" line every that many idle passes between
 // blocks (default 64; 0 none): r3's workers' trie nodes in use (summed and
 // the largest worker's), the record table's entries, the stager's ring not
@@ -189,10 +199,24 @@ var d3_memev: u64;
 var d3_memn: u64;
 var d3_m_mem: [u8; 32] = "state_disk3 mem: r3 MiB ";
 var d3_m_mem1: [u8; 16] = " max ";
+var d3_m_mem8: [u8; 16] = " resident max ";
 var d3_m_mem2: [u8; 16] = " table MiB ";
 var d3_m_mem3: [u8; 16] = " ring MiB ";
 var d3_m_mem4: [u8; 16] = " freed MiB ";
+var d3_m_mem6: [u8; 16] = " pinned ";
+var d3_m_mem7: [u8; 16] = " skipped ";
+// L's store stages, ns so far (d3_lt; the memory line's "state_disk3 L:"
+// line): 0 d3x_pre (the view moved on at a block's begin), 1 d3x_build
+// (a kept slot's stager entry), 2 d3x_reclaim, 3 d3s_commit1 (the record
+// table's commit), 4 d3hf_step (the nonce feeder's window), 5 unused, 6
+// d3_commit_to (the commit, d3_idle included)
+var d3_lns: [u64; 8];
+var d3_m_lt: [u8; 128] = "state_disk3 L: commits=| pre_us=| build_us=| reclaim_us=| c1_us=| hf_us=| x_us=| commit_us=|";
+var d3_m_lt2: [u8; 128] = " views=| view_us=| sxi=| sxf=| sxb=| ld0_us=| ldm_us=| ldi_us=| sxpub=| sxskip=| hfb=| hfk=| hfr=| minflt=| majflt=| pop_mib=|";
 var d3_m_mem5: [u8; 16] = " budget MiB ";
+// the stager's counters on the node's log after the mem line (its
+// "stx built=" line, node/state_disk3_stx.tl d3x_report)
+var d3_m_stx: [u8; 16] = "state_disk3 ";
 
 // --- small helpers ---------------------------------------------------------------
 
@@ -209,7 +233,7 @@ var d3_m_mem5: [u8; 16] = " budget MiB ";
     return 0;
 }
 
-@total fn d3_die(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn d3_die(code: u64) -> ! {
     if code == 89 {
         d3_say(bufaddr(d3_m_store), 48);
     }
@@ -225,7 +249,7 @@ var d3_m_mem5: [u8; 16] = " budget MiB ";
 }
 
 // rc of store call tag: a message and exit 90 + rc % 10.
-@total fn d3_rc(rc: u64, tag: u64) -> u64 {
+@halts("unreviewed") fn d3_rc(rc: u64, tag: u64) -> u64 {
     if rc != 0 {
         flush();
         d3_say(bufaddr(d3_m_rc), 32);
@@ -253,6 +277,9 @@ fn d3_env_read() -> u64 {
     return d3_slurp(mpt_sl(bufaddr(d3_envb), D3_ENVB, 0, D3_ENVB), D3_ENVB);
 }
 
+// the world seam: thin syscall wrappers a simulation world replaces
+world state_disk3_os { env: d3_slurp; disk: d3_punch; }
+
 @trusted("raw syscalls: open(2) O_RDONLY of the path in its own 4096-byte d3_cgp (its callers end it with a NUL inside it), read(2) into the caller's cap-byte span dst at most cap bytes in all, close(2); returns the bytes read, at most cap") @span(dst, cap) fn d3_slurp(dst: u64, cap: u64) -> u64 {
     let fd = syscall6(2, bufaddr(d3_cgp), 0, 0, 0, 0, 0);
     if slt(fd, 0) == 1 {
@@ -263,10 +290,9 @@ fn d3_env_read() -> u64 {
     while t < 64 && k < cap fuel 65 {
         let r = syscall6(0, fd, dst + k, cap - k, 0, 0, 0);
         if r == 0 || slt(r, 0) == 1 || r > cap - k {
-            t = 64;
-        } else {
-            k = k + r;
+            break;
         }
+        k = k + r;
         t = t + 1;
     }
     syscall6(3, fd, 0, 0, 0, 0, 0);
@@ -278,103 +304,12 @@ fn d3_env_read() -> u64 {
     return 0;
 }
 
-// TL_V3_RT_MIB from the environment, in [1, D3_MAX_MIB], else the default:
-// D3_DEF_MIB, or under a memory cgroup a sixth of its limit when that is
-// less (at least 1024): 4096 at a 24 GiB cap, so the table (its entries
-// and its indexes, shared memory charged to the cgroup) leaves room for
-// r3's workers, the other processes and the page cache. At 8192 the
-// cold-heavy load filled it toward the budget beside r3 until the memory
-// cgroup killed the node (docs/REAL_STATE.md).
+// TL_V3_RT_MIB from the environment, in [1, D3_MAX_MIB], else the budget
+// lib/layout.tl gives the record table (ly_budget LY_M_D3TAB: 8192 MiB,
+// or under a memory cgroup a sixth of its limit when that is less, at
+// least 1024), kept for the startup line.
 fn d3_env_mib() -> u64 {
-    d3_cgmib = d3_cg_mib();
-    let dflt = D3_DEF_MIB;
-    if d3_cgmib > 0 && d3_cgmib / 6 < dflt {
-        dflt = d3_cgmib / 6;
-        if dflt < 1024 {
-            dflt = 1024;
-        }
-    }
-    return d3_env_num(bufaddr(d3_key), 13, dflt, 1);
-}
-
-// The file at d3_cgp into d3_cgb: the bytes read, at most 4095.
-fn d3_cg_read() -> u64 {
-    return d3_slurp(mpt_sl(bufaddr(d3_cgb), 4096, 0, 4095), 4095);
-}
-
-// The memory cgroup limit this process runs under, in MiB: cgroup v2's
-// "0::path" line of /proc/self/cgroup, then /sys/fs/cgroup/path/memory.max;
-// 0 when there is none ("max"), or either file cannot be read.
-fn d3_cg_mib() -> u64 {
-    let i = 0;
-    while i < 17 fuel 17 {
-        d3_cgp[i] = d3_cgself[i];
-        i = i + 1;
-    }
-    d3_cgp[17] = 0;
-    let n = d3_cg_read();
-    if n > 4095 {
-        return 0;
-    }
-    let st = 0;
-    let j = 0;
-    let nl = 1;
-    while j < n && j < 4093 fuel 4096 {
-        if nl == 1 && d3_cgb[j] == '0' && d3_cgb[j + 1] == ':' && d3_cgb[j + 2] == ':' {
-            st = j + 3;
-            break;
-        }
-        nl = 0;
-        if d3_cgb[j] == 10 {
-            nl = 1;
-        }
-        j = j + 1;
-    }
-    if st == 0 {
-        return 0;
-    }
-    let w = 0;
-    while w < 14 fuel 14 {
-        d3_cgp[w] = d3_cgroot[w];
-        w = w + 1;
-    }
-    let q = st;
-    while q < n && q < 4095 && w < 4000 fuel 4096 {
-        let c = d3_cgb[q];
-        if c == 10 {
-            break;
-        }
-        d3_cgp[w] = c;
-        w = w + 1;
-        q = q + 1;
-    }
-    let k = 0;
-    while k < 11 && w < 4080 fuel 11 {
-        d3_cgp[w] = d3_cgmax[k];
-        w = w + 1;
-        k = k + 1;
-    }
-    if w >= 4096 {
-        return 0;
-    }
-    d3_cgp[w] = 0;
-    let m = d3_cg_read();
-    let v = 0;
-    let got = 0;
-    let x = 0;
-    while x < m && x < 20 && x < 4095 fuel 20 {
-        let c2 = d3_cgb[x];
-        if c2 < '0' || c2 > '9' {
-            break;
-        }
-        v = wadd(wmul(v, 10), c2 - '0');
-        got = 1;
-        x = x + 1;
-    }
-    if got == 0 {
-        return 0;
-    }
-    return v / 1048576;
+    return ly_mem_use(LY_M_D3TAB, d3_env_num(bufaddr(d3_key), 13, ly_budget(LY_M_D3TAB), 1));
 }
 
 // Between blocks, every d3_memev passes: the "state_disk3 mem" line.
@@ -389,6 +324,7 @@ fn d3_memline() -> u64 {
     d3_memn = 0;
     let sum = 0;
     let mx = 0;
+    let rx = 0;
     if d3s_up == 1 && d3s_inl == 0 {
         let w = 0;
         while w < d3s_nw && w < 16 fuel 16 {
@@ -397,6 +333,9 @@ fn d3_memline() -> u64 {
             if u > mx {
                 mx = u;
             }
+            if r3_wstat(w, 23) > rx {
+                rx = r3_wstat(w, 23);
+            }
             w = w + 1;
         }
     }
@@ -404,6 +343,8 @@ fn d3_memline() -> u64 {
     put_num(sum / 8192);
     d3_say(bufaddr(d3_m_mem1), 16);
     put_num(mx / 8192);
+    d3_say(bufaddr(d3_m_mem8), 16);
+    put_num(rx / 8192);
     d3_say(bufaddr(d3_m_mem2), 16);
     put_num(wadd(wmul(v3t_stat(0), V3T_AE), wmul(v3t_stat(1), V3T_SE)) / 1048576);
     d3_say(bufaddr(d3_m_mem5), 16);
@@ -412,8 +353,87 @@ fn d3_memline() -> u64 {
     put_num(d3x_stat(16) / 1048576);
     d3_say(bufaddr(d3_m_mem4), 16);
     put_num(d3x_stat(15) / 1048576);
+    d3_say(bufaddr(d3_m_mem6), 16);
+    put_num(wadd(v3t_stat(12), v3t_stat(13)));
+    d3_say(bufaddr(d3_m_mem7), 16);
+    put_num(v3t_stat(14));
     put(10);
-    return flush();
+    d3_ltline();
+    flush();
+    if d3x_stat(0) == 1 {
+        d3_say(bufaddr(d3_m_stx), 16);
+        d3x_report();
+    }
+    return 0;
+}
+
+// Stage i's ns since t0 added (d3_lns).
+fn d3_lt(i: u64, t0: u64) -> u64 {
+    if i < 8 {
+        d3_lns[i] = wadd(d3_lns[i], wsub(r3s_now(), t0));
+    }
+    return 0;
+}
+
+fn d3_ltline() -> u64 {
+    let k = 0;
+    let i = 0;
+    while k < 8 fuel 8 {
+        while i < 128 && d3_m_lt[i] != '|' fuel 128 {
+            put(d3_m_lt[i]);
+            i = i + 1;
+        }
+        if i < 128 {
+            i = i + 1;
+        }
+        if k == 0 {
+            put_num(d3_n_commits);
+        } else {
+            put_num(d3_lns[k - 1] / 1000);
+        }
+        k = k + 1;
+    }
+    // the view advances (state_disk2_rd.tl), the shared index's counters
+    // (store/v2.tl v2sx_stat), the nonce feeder's, and this process's minor
+    // and major faults so far (/proc/<pid>/stat fields 10 and 12: over
+    // commits=, the faults a block), and the record table's MiB populated
+    k = 0;
+    i = 0;
+    while k < 16 fuel 16 {
+        while i < 128 && d3_m_lt2[i] != '|' fuel 128 {
+            put(d3_m_lt2[i]);
+            i = i + 1;
+        }
+        if i < 128 {
+            i = i + 1;
+        }
+        let v = 0;
+        if k < 2 {
+            v = sd2r_stat(k);
+        } else if k < 5 {
+            v = v2sx_stat(k - 2);
+        } else if k < 8 {
+            v = v2sx_stat(k + 2);
+        } else if k < 10 {
+            v = v2sx_stat(k - 4);
+        } else if k == 10 {
+            v = d3hf_nb;
+        } else if k == 11 {
+            v = d3hf_nk;
+        } else if k == 12 {
+            v = d3hf_nr;
+        } else if k == 13 {
+            v = d3x_pfld(d3_getpid(), 10);
+        } else if k == 14 {
+            v = d3x_pfld(d3_getpid(), 12);
+        } else {
+            v = v3t_stat(15) / 1048576;
+        }
+        put_num(v);
+        k = k + 1;
+    }
+    put(10);
+    return 0;
 }
 
 // The number after key (kn bytes, its '=' included) in the environment,
@@ -477,9 +497,14 @@ fn d3_getpid() -> u64 {
     }
     d3_mib = d3_env_mib();
     d3_memev = d3_env_num(bufaddr(d3_memk), 10, 64, 0);
-    // TL_V3_RT_POP=0 (tests, A/B): the table's pages fault in as touched
-    if d3_env_num(bufaddr(d3_ppk), 13, 1, 0) == 0 {
+    // TL_V3_RT_POP=0 (tests, A/B): the table's pages fault in as touched;
+    // 2: the account and slot slabs present to their budgets at the open
+    let pp = d3_env_num(bufaddr(d3_ppk), 13, 1, 0);
+    if pp == 0 {
         v3t_nopop = 1;
+    }
+    if pp == 2 {
+        v3t_set_popall();
     }
     // TL_D3_SHINT=0: no write-back hints (d3_slot_hinted)
     d3_shint_on = d3_env_num(bufaddr(d3_shk), 12, 1, 0);
@@ -560,7 +585,7 @@ fn d3_owner() -> u64 {
 }
 
 // The code entry of hash, or 0.
-@span(hash, 32) fn d3_cfind(hash: u64) -> u64 {
+@span(hash, 32) fn d3_cfind(hash: CodeHash) -> u64 {
     let h = load64(hash);
     let n = 0;
     while n < D3_CCELLS fuel D3_CCELLS {
@@ -577,7 +602,7 @@ fn d3_owner() -> u64 {
 }
 
 // len bytes of the code area at off.
-@span(return, len) fn d3_cbytes(off: u64, len: u64) -> u64 {
+@span(return, len) fn d3_cbytes(off: Off, len: u64) -> u64 {
     if d3_cb == 0 {
         exit(95);
     }
@@ -599,7 +624,7 @@ fn d3_cptr(c: u64) -> u64 {
 // Code (len bytes at p, hash) cached: its entry (the one there if any).
 // stored: 1 when the store holds it. The cache is shared memory with the
 // record table's one writer (o: store/v3_rt.tl v3t_own).
-@span(hash, 32, p, len) fn d3_cadd(o: V3Own, hash: u64, p: u64, len: u64, stored: u64) -> u64 {
+@span(hash, 32, p, len) fn d3_cadd(o: V3Own, hash: CodeHash, p: u64, len: Len, stored: u64) -> u64 {
     let f = d3_cfind(hash);
     if f != 0 {
         if stored == 1 {
@@ -655,7 +680,7 @@ fn d3_cptr(c: u64) -> u64 {
     return v2_slot(addr, slot, out);
 }
 
-@span(hash, 32, dst, cap) fn d3_v2_code(hash: u64, dst: u64, cap: u64) -> u64 {
+@span(hash, 32, dst, cap) fn d3_v2_code(hash: CodeHash, dst: u64, cap: u64) -> u64 {
     if d3x_on == 1 {
         return sd2r_code(hash, dst, cap);
     }
@@ -690,13 +715,13 @@ fn d3_kept_fins() -> u64 {
 }
 
 // The code with hash from the cache, else the store: its entry, or 0.
-@span(hash, 32) fn d3_code_get(hash: u64) -> u64 {
+@span(hash, 32) fn d3_code_get(hash: CodeHash) -> u64 {
     let c = d3_cfind(hash);
     if c != 0 || d3_store == 0 {
         return c;
     }
     // the store's bytes land in the shared cache: the owner's only
-    let o = v3t_own(D3_O_CODE);
+    let o = v3t_own(D3Site.Code);
     if d3_cn >= D3_CMAX || d3_cbn > D3_CBYTES - D3_CODE_CAP {
         return d3_die(95);
     }
@@ -722,7 +747,7 @@ fn d3_kept_fins() -> u64 {
     }
     // a miss fills the shared table: the owner's only (a forked process
     // halts here, exit 92, before it reads the store)
-    let o = v3t_own(D3_O_ACCT);
+    let o = v3t_own(D3Site.Acct);
     d3_n_fills_a = wadd(d3_n_fills_a, 1);
     let b = bufaddr(d3_v2a);
     let found = 0;
@@ -810,7 +835,7 @@ var d3_n_shint_miss: u64;          // hints given that no longer held
     if s != 0 {
         return s;
     }
-    let o = v3t_own(D3_O_SLOT);
+    let o = v3t_own(D3Site.Slot);
     let a = d3_acct(addr20);
     d3_n_fills_s = wadd(d3_n_fills_s, 1);
     let v = bufaddr(d3_sv);
@@ -952,7 +977,7 @@ fn d3_rd() -> u64 {
     return 1;
 }
 
-@total fn d3_nord() -> u64 {
+@halts("halt primitive: stops the process") fn d3_nord() -> ! {
     flush();
     d3_say(bufaddr(d3_m_nord), 80);
     put_num(d3_getpid());
@@ -974,7 +999,7 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     return 0;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_account(addr20, bal32, codehash32);
@@ -986,12 +1011,12 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
         if_nonce = 0;
         v3t_z32(bal32, 32, 0);
         v3t_cp32(codehash32, 32, 0, bufaddr(d3_kempty), 32, 0);
-        return IF_OK;
+        return IfRes.Ok;
     }
     if_nonce = v3t_r(b, 112, 8);
     v3t_cp32(bal32, 32, 0, b, 112, 16);
     v3t_cp32(codehash32, 32, 0, b, 112, 48);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // A cache prefetch ahead of a read of slot slot32 of addr20 (node/iface.tl;
@@ -1014,10 +1039,10 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     if d3_shint_on == 1 {
         if_shint = s;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
-@span(codehash32, 32) fn bk_state_code(codehash32: u64) -> u64 {
+@span(codehash32, 32) fn bk_state_code(codehash32: CodeHash) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_code(codehash32);
@@ -1025,17 +1050,17 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     if v3t_eq32(codehash32, 32, 0, bufaddr(d3_kempty), 32, 0) == 1 {
         if_code = bufaddr(d3_kempty);
         if_code_len = 0;
-        return IF_OK;
+        return IfRes.Ok;
     }
     let c = d3_code_get(codehash32);
     if c == 0 {
         if_code = 0;
         if_code_len = 0;
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     if_code = d3_cptr(c);
     if_code_len = v3t_r(d3_ce(c), D3_CE, 40);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20, out32, 32) fn bk_state_config_commitment(addr20: u64, out32: u64) -> u64 {
@@ -1050,7 +1075,7 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
         return v3t_z32(out32, 32, 0);
     }
     v3t_cp32(out32, 32, 0, b, 112, 80);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20) fn bk_state_exists(addr20: u64) -> u64 {
@@ -1085,7 +1110,7 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
         let k = 0;
         while u != 0 && k < V3T_SVMAX fuel V3T_SVMAX {
             let s = v3t_sv_ent(u);
-            if v3t_sacct(s) == e && v3t_stamp(v3t_own(D3_O_STAMP), 2, s, ep) == 1 {
+            if v3t_sacct(s) == e && v3t_stamp(v3t_own(D3Site.Stamp), 2, s, ep) == 1 {
                 v3t_sget(s, v);
                 if v3t_zero(v) == 0 {
                     return 1;
@@ -1118,7 +1143,7 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
                 st = 1 + d3_any_stored(v3t_aaddr(e));
             }
         }
-        v3t_aset_srne(v3t_own(D3_O_SRNE), e, st);
+        v3t_aset_srne(v3t_own(D3Site.Srne), e, st);
     }
     if st == 1 {
         return 0;
@@ -1196,13 +1221,13 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
 
 // --- the iface: writes --------------------------------------------------------------
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 {
+@refines(rs_set_account, rk_check_all) @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_set_account(addr20, nonce, bal32, codehash32);
     }
     if d3_need_block() == 1 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let e = d3_acct(addr20);
     let b = bufaddr(d3_ab);
@@ -1211,20 +1236,20 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     return d3s_aput(e, 1, nonce, bal32, codehash32, mpt_sl(b, 112, 80, 32));
 }
 
-@span(addr20, 20, slot32, 32, val32, 32) fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
+@refines(rs_sstore, rk_check_all) @span(addr20, 20, slot32, 32, val32, 32) fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_sstore(addr20, slot32, val32);
     }
     if d3_need_block() == 1 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let s = d3_slot_hinted(addr20, slot32);
     let a = v3t_sacct(s);
     let cur = bufaddr(d3_sv);
     v3t_sget(s, cur);
     if v3t_aexists(a) == 1 && v3t_eq32(cur, 32, 0, val32, 32, 0) == 1 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     d3_wrote();
     d3_touch(a);
@@ -1238,7 +1263,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
 }
 
 // 1 when entry e exists with exactly this code.
-@span(code, code_len) fn d3_code_same(e: u64, code: u64, code_len: u64) -> u64 {
+@span(code, code_len) fn d3_code_same(e: u64, code: u64, code_len: Len) -> u64 {
     let b = bufaddr(d3_ab2);
     v3t_aget(e, b);
     if v3t_r(b, 112, 0) == 0 {
@@ -1255,13 +1280,13 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     return mem_eq(d3_cbytes(v3t_r(d3_ce(c), D3_CE, 32), code_len), code, code_len);
 }
 
-@span(addr20, 20, code, code_len) fn bk_state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+@refines(rs_set_code, rk_check_all) @span(addr20, 20, code, code_len) fn bk_state_set_code(addr20: u64, code: u64, code_len: Len) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_set_code(addr20, code, code_len);
     }
     if d3_need_block() == 1 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if code_len > D3_CODE_CAP {
         return d3_die(96);
@@ -1274,7 +1299,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
         st_keccak256(code, code_len, ch);
     }
     if code_len > 0 {
-        d3_cadd(v3t_own(D3_O_SETCODE), ch, code, code_len, 0);
+        d3_cadd(v3t_own(D3Site.Setcode), ch, code, code_len, 0);
     }
     d3_wrote();
     d3_touch(e);
@@ -1283,13 +1308,13 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     return d3s_aput(e, 1, v3t_r(b, 112, 8), mpt_sl(b, 112, 16, 32), ch, mpt_sl(b, 112, 80, 32));
 }
 
-@span(addr20, 20, h32, 32) fn bk_state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
+@refines(rs_set_cc, rk_check_all) @span(addr20, 20, h32, 32) fn bk_state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_set_config_commitment(addr20, h32);
     }
     if d3_need_block() == 1 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let e = d3_acct(addr20);
     d3_wrote();
@@ -1299,41 +1324,41 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     return d3s_aput(e, 1, v3t_r(b, 112, 8), mpt_sl(b, 112, 16, 32), mpt_sl(b, 112, 48, 32), h32);
 }
 
-@span(addr20, 20) fn bk_state_destroy(addr20: u64) -> u64 {
+@refines(rs_destroy, rk_check_all) @span(addr20, 20) fn bk_state_destroy(addr20: u64) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_destroy(addr20);
     }
     if d3_need_block() == 1 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let e = d3_acct(addr20);
     if v3t_aexists(e) == 0 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     d3_wrote();
     return d3s_akill(e, bufaddr(d3_kempty));
 }
 
-fn state_checkpoint() -> u64 {
+@refines(rs_checkpoint, rk_check_all) fn state_checkpoint() -> u64 {
     if d3_rd() == 1 {
         return d3r_checkpoint();
     }
     return v3t_checkpoint();
 }
 
-fn state_revert(cp: u64) -> u64 {
+@refines(rs_revert, rk_check_all) fn state_revert(cp: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_revert(cp);
     }
     if d3_inblk == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if d3s_revert(cp) != 0 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     d3_wrote();
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // --- roots (the W2 seam: docs/engine/disk3.md) --------------------------------------
@@ -1396,7 +1421,7 @@ fn d3_stage_path(x: u64, stop: u64) -> u64 {
         let k = 0;
         while v != 0 && k < V3T_AVMAX fuel V3T_AVMAX {
             let e = v3t_av_ent(v);
-            if v3t_stamp(v3t_own(D3_O_STAMP), 1, e, ep) == 1 {
+            if v3t_stamp(v3t_own(D3Site.Stamp), 1, e, ep) == 1 {
                 d3_stage_a(e, ep);
             }
             v = v3t_av_next(v);
@@ -1412,7 +1437,7 @@ fn d3_stage_path(x: u64, stop: u64) -> u64 {
         let k2 = 0;
         while u != 0 && k2 < V3T_SVMAX fuel V3T_SVMAX {
             let s = v3t_sv_ent(u);
-            if v3t_stamp(v3t_own(D3_O_STAMP), 2, s, ep) == 1 {
+            if v3t_stamp(v3t_own(D3Site.Stamp), 2, s, ep) == 1 {
                 d3_stage_s(s);
             }
             u = v3t_sv_next(u);
@@ -1501,7 +1526,7 @@ fn d3_path_writes(x: u64) -> u64 {
 // the close d3_close would make, made now and remembered; state_root takes
 // that close's root when nothing moved or was written since (else it closes
 // again, the early close's root left unread). TL_D3_PRE=0: nothing early.
-var d3_pre_bn: u64;                // the early close's number + 1 (0: none)
+var d3_pre_bn: R3Close;                // the early close's number + 1 (0: none)
 var d3_pre_top: u64;
 var d3_pre_wv: u64;                // d3_wv then
 var d3_pre_rs: u64;                // r3's restarts then
@@ -1554,11 +1579,11 @@ fn d3_pre_ok(x: u64) -> u64 {
     return 1;
 }
 
-@span(out32, 32) fn state_root(out32: u64) -> u64 {
+@refines(rs_root, rk_check_all) @span(out32, 32) fn state_root(out32: u64) -> u64 {
     if d3_rd() == 1 {
         // the split mempool process roots nothing
         v3t_z32(out32, 32, 0);
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     d3_init();
     if d3_root_ok == 0 {
@@ -1573,7 +1598,7 @@ fn d3_pre_ok(x: u64) -> u64 {
 // The state-bloat alias (node/state_full.tl sf_parent_root): block 1's
 // parent root is block 0's header root (the alloc alone), its state the
 // store's.
-@span(parent_root32, 32) fn d3_parent_root(number: u64, parent_root32: u64) -> u64 {
+@span(parent_root32, 32) fn d3_parent_root(number: BlockNum, parent_root32: StateRoot) -> u64 {
     if number == 1 && d3_al_sealed == 1 && v3t_eq32(parent_root32, 32, 0, bufaddr(d3_al_from), 32, 0) == 1 {
         return bufaddr(d3_al_to);
     }
@@ -1587,11 +1612,11 @@ fn d3_pre_ok(x: u64) -> u64 {
     return v3t_eq32(r, 32, 0, want32, 32, 0);
 }
 
-fn bk_state_begin_block(number: u64, parent_root32_in: u64) -> u64 {
+@refines(rs_begin, rk_check_all) fn bk_state_begin_block(number: BlockNum, parent_root32_in: StateRoot) -> u64 {
     // no write-back hint crosses a block boundary (d3_slot_hinted)
     if_shint = 0;
     let r = d3_begin(number, parent_root32_in);
-    if r == IF_OK {
+    if r == IfRes.Ok {
         // the block's transactions' keys read ahead when node/import.tl
         // runs one (node/state_disk3_pftx.tl's d3pf_block; TL_V3_PF)
         d3pf_block();
@@ -1599,7 +1624,7 @@ fn bk_state_begin_block(number: u64, parent_root32_in: u64) -> u64 {
     return r;
 }
 
-fn d3_begin(number: u64, parent_root32_in: u64) -> u64 {
+fn d3_begin(number: BlockNum, parent_root32_in: StateRoot) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_begin_block(number);
@@ -1621,25 +1646,25 @@ fn d3_begin(number: u64, parent_root32_in: u64) -> u64 {
         if parent_root32_in != 0 {
             let p = d3_parent_root(number, d3_raw(parent_root32_in, 32));
             if d3_root_is(p) == 0 {
-                return IF_INVALID;
+                return IfRes.Invalid;
             }
         }
         if v3t_begin() == V3T_NONE {
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
         d3_inblk = 1;
         d3_number = number;
         d3_first = number;
-        return IF_OK;
+        return IfRes.Ok;
     }
     if parent_root32_in != 0 {
         let p2 = d3_parent_root(number, d3_raw(parent_root32_in, 32));
         if d3_root_is(p2) == 0 {
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
     }
     d3_number = number;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The root as the position stands after a move: the tip's kept root, or
@@ -1660,7 +1685,7 @@ fn d3_root_at_tip() -> u64 {
     return 0;
 }
 
-fn bk_state_abort() -> u64 {
+@refines(rs_abort, rk_check_all) fn bk_state_abort() -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_abort();
@@ -1674,7 +1699,7 @@ fn bk_state_abort() -> u64 {
         d3_root_at_tip();
         d3p_gone();
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The open block sealed as a slot: its root kept when it is the root of
@@ -1765,7 +1790,7 @@ fn d3_commit1(x: u64) -> u64 {
     let wipes = v3t_ov_wipes(x);
     if d3_nk > 0 && d3_kept[0] == x {
         // its rooted batch is the bottom kept layer: final without a root
-        v3t_store_ahead(v3t_own(D3_O_STORE));
+        v3t_store_ahead(v3t_own(D3Site.Store));
         if d3x_on == 1 {
             // its entry, built at the keep, to the stager
             // (node/state_disk3_stx.tl)
@@ -1794,7 +1819,7 @@ fn d3_commit1(x: u64) -> u64 {
             d3s_fin(x);
         } else {
             d3_stage_path(x, V3T_NONE);
-            v3t_store_ahead(v3t_own(D3_O_STORE));
+            v3t_store_ahead(v3t_own(D3Site.Store));
             v3p_note_staged();
             d3_rc(v2_finalize(d3_onum[x]), 6);
         }
@@ -1831,6 +1856,13 @@ fn d3_commit1(x: u64) -> u64 {
 // Every slot on the path from the committed head to x, oldest first,
 // committed. 0, or 1 when x is not sealed.
 fn d3_commit_to(x: u64) -> u64 {
+    let t0 = r3s_now();
+    let rc = d3_commit_to0(x);
+    d3_lt(6, t0);
+    return rc;
+}
+
+fn d3_commit_to0(x: u64) -> u64 {
     if x >= D3_OV || v3t_state(x) != 2 {
         return 1;
     }
@@ -1858,7 +1890,9 @@ fn d3_commit_to(x: u64) -> u64 {
 // Between blocks: the slabs' and the stager ring's pages ahead of their
 // allocation present, the record table back to its budget, then the nonce feeder's window inserted
 // (node/state_disk3_hot.tl d3hf_step: after the eviction, so it stays).
-fn d3_idle() -> u64 {
+// It maps and allocates nothing (tl0c/mem.tl, tlc mem0): the record table
+// is held to its budget by evicting, never by growing (bugrev/d3_evict_grow).
+@mem_budget(0) fn d3_idle() -> u64 {
     // the stager's view moved on (node/state_disk3_stx.tl): what the table
     // may evict
     d3x_tick();
@@ -1874,15 +1908,23 @@ fn d3_evict_idle() -> u64 {
     if v3t_stat(0) <= v3t_budget(1) && v3t_stat(1) <= v3t_budget(2) {
         return 0;
     }
+    if d3_evk > 1 {
+        // tests: several blocks' commits between two syncs of the nonce
+        // tables (a ring that comes round between them)
+        d3_evn = wadd(d3_evn, 1);
+        if d3_evn % d3_evk != 0 {
+            return 0;
+        }
+    }
     // the nonce ring's tables take what commits wrote first: an evicted
     // entry's committed value leaves the table
     d3h_sync();
-    let o = v3t_own(D3_O_EVICT);
-    let n = v3t_evict(o, v3t_budget(1), v3t_budget(2));
+    let o = v3t_own(D3Site.Evict);
+    let n = v3t_evict_idle(o, v3t_budget(1), v3t_budget(2));
     if d3x_on == 1 && (v3t_stat(0) > v3t_budget(1) || v3t_stat(1) > v3t_budget(2)) && d3x_v < v3t_epoch {
         // what the stager's view held back: the view moved on, again
         d3x_advance();
-        n = wadd(n, v3t_evict(o, v3t_budget(1), v3t_budget(2)));
+        n = wadd(n, v3t_evict_idle(o, v3t_budget(1), v3t_budget(2)));
     }
     d3h_after_evict();
     if n > 0 {
@@ -1896,19 +1938,19 @@ fn d3_evict_idle() -> u64 {
     return 0;
 }
 
-fn bk_state_commit() -> u64 {
+@refines(rs_commit, rk_check_all) fn bk_state_commit() -> u64 {
     d3_init();
     d3_owner();
     if d3_inblk == 0 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     let x = d3_seal_open();
     if x == V3T_NONE {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     d3_ovopen = 0;
     d3_commit_to(x);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // --- overlays (node/state_full.tl's header, node/iface.tl) -------------------------
@@ -1935,7 +1977,7 @@ fn d3_slot_of(d32: u64) -> u64 {
     return x;
 }
 
-fn ovl_open(d32: u64) -> u64 {
+@refines(rs_ovl_open, rk_check_all) fn ovl_open(d32: u64) -> u64 {
     d3_init();
     d3_owner();
     d3_gen_seal();
@@ -1945,15 +1987,15 @@ fn ovl_open(d32: u64) -> u64 {
     d3_ovopen = 0;
     let x = d3_slot_of(d32);
     if x == D3_NONE - 1 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     v3t_position(x);
     d3_root_at_tip();
     d3_ovopen = 1;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
-@span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
+@refines(rs_ovl_seal, rk_check_all) @span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
     d3_init();
     if d3c_kid == 1 || d3w_v[7] == 1 {
         // the forked build child or a verifier worker: its block keeps the
@@ -1961,29 +2003,29 @@ fn ovl_open(d32: u64) -> u64 {
         return d3c_seal(d32);
     }
     if d3_ovopen == 0 || d3_inblk == 0 || d3_find(d32) != D3_NONE {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     let x = d3_seal_open();
     if x == V3T_NONE {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     v3t_cp32(d3_digp(x), 32, 0, d32, 32, 0);
     d3_ovopen = 0;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
-fn ovl_drop(d32: u64) -> u64 {
+@refines(rs_ovl_drop, rk_check_all) fn ovl_drop(d32: u64) -> u64 {
     d3_init();
     if d32 == 0 {
         if d3_inblk == 1 {
             bk_state_abort();
         }
         d3_ovopen = 0;
-        return IF_OK;
+        return IfRes.Ok;
     }
     let x = d3_find(d3_raw(d32, 32));
     if x == D3_NONE || d3_inblk == 1 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     let i = 0;
     while i < d3_nk && i < 64 fuel 64 {
@@ -1999,25 +2041,25 @@ fn ovl_drop(d32: u64) -> u64 {
     if v3t_tip_slot() != t {
         d3_root_at_tip();
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
-fn ovl_commit(d32: u64) -> u64 {
+@refines(rs_ovl_commit, rk_check_all) fn ovl_commit(d32: u64) -> u64 {
     d3_init();
     d3_owner();
     let x = d3_find(d3_raw(d32, 32));
     if x == D3_NONE || d3_inblk == 1 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     d3_ovopen = 0;
     let t0 = r3s_now();
     d3_commit_to(x);
     d3p_commitns = wadd(d3p_commitns, wsub(r3s_now(), t0));
     v3t_cp32(bufaddr(d3_head), 32, 0, d3_raw(d32, 32), 32, 0);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
-fn ovl_home() -> u64 {
+@refines(rs_ovl_home, rk_check_all) fn ovl_home() -> u64 {
     d3_init();
     d3_gen_seal();
     if d3_inblk == 1 {
@@ -2026,7 +2068,7 @@ fn ovl_home() -> u64 {
     d3_ovopen = 0;
     v3t_position(V3T_NONE);
     d3_root_at_tip();
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @total fn ovl_on() -> u64 { return 1; }
@@ -2091,7 +2133,7 @@ fn d3_gen_seal() -> u64 {
     return 0;
 }
 
-@span(addr20, 20, bal32, 32, code, code_len) fn prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: u64) -> u64 {
+@span(addr20, 20, bal32, 32, code, code_len) fn prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: Len) -> u64 {
     d3_init();
     if d3_gen == 0 {
         return 0;
@@ -2238,9 +2280,23 @@ fn sb_store_load(path: u64) -> u64 {
     d3_init();
     d3h_init();
     d3h_check = d3_env_num(bufaddr(d3_hck), 13, 0, 0);
-    d3h_hkcan = d3_env_num(bufaddr(d3_hkk), 13, 0, 0);   // the hint canary (d3h_hk_chk)
+    // the test builds' canaries (tests/d3_canary.tl d3t_h_*)
+    d3t_h_env();
     // the nonce feeder (node/state_disk3_hot.tl d3hf_*; TL_D3H_FEED=0: off)
     d3hf_on = d3_env_num(bufaddr(d3_fdk), 12, 1, 0);
+    // the pre-T11 ring's capacity (node/state_disk3_hot.tl D3H_CAP0); the
+    // test builds make it, r3's kept records ring and the eviction cadence
+    // small (tests/d3_canary.tl d3t_sizes; a no-op in a node)
+    d3h_cap0 = D3H_CAP0;
+    d3t_sizes();
+    if d3h_cap0 == 0 || d3h_cap0 > D3H_CAP0 {
+        d3h_cap0 = D3H_CAP0;
+    }
+    d3hf_keep = d3_env_num(bufaddr(d3_fkk), 13, 0, 0);
+    v3t_cnofuse = 0;
+    if d3_env_num(bufaddr(d3_cfk), 12, 1, 0) == 0 {
+        v3t_cnofuse = 1;
+    }
     // a fresh WAL pre-written (store/v2_wal.tl v2w_prewrite; the front sets
     // TL_V2_PREWRITE=1 for v2 bundles)
     v2w_prewrite = d3_env_num(bufaddr(d3_pwk), 15, 0, 0);
@@ -2270,6 +2326,9 @@ fn sb_store_load(path: u64) -> u64 {
         d3_rslot = v2e_reserve();
         if d3_rslot != 0 {
             st_fork_rd = 1;
+            // set before the stager and the mempool process fork, so both
+            // see it (TL_D3R_SXOWN, docs/engine/disk3.md "The shared index")
+            d3_sxown = d3_env_num(bufaddr(d3_sxk), 13, 0, 0);
         }
     }
     // the cold-read prefetch's reads set up here, not in the block path
@@ -2374,3 +2433,11 @@ fn sf_store_block() -> u64 {
     }
     return d3_n_evict;
 }
+
+// The state tables' far probes since the last take (store/state.tl's; this
+// backend has none).
+@total fn bk_state_far_take() -> u64 {
+    return 0;
+}
+
+unitless d3_cbytes.len "a byte length, kept u64: callers pass D3_CODE_CAP and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";

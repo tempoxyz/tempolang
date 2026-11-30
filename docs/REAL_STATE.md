@@ -8,7 +8,474 @@ load on one lone validator each.
 
 **Nov 29 2026, 1812e072:** r3 (the state-root workers xe, the in-memory node and disk3 share) computed wrong state roots on long runs: a leaf's 8-bit block tag aliased every 256 blocks, so long-lived r3 workers missed dirty leaves. Every result below measured on a binary older than 1812e072 does not count, verified or not, until rerun on 1812e072 or later. That covers M2f (630a535a), X1 (f049e15b), X-M3a (be06ba86), the networked N3 matrix (d31c6a21) and everything before them.
 
+**Nov 30 2026, what verified means:** a row is verified when Rust tempo replayed its chain block by block, every block the run finalized, with every header, root, gas and receipts check passing (scripts/engine/xe_box.sh verify runs scripts/verify/rust_replay.sh; the row has rust_import_ok=1 and rust_blocks equal to its finalized height, and xe_box.sh show prints tps=N). A chain only tempolang's own validator imported all_ok (a STATE_FILES=full bundle, or disk3's replayer) is TL_ONLY (show: tps=TL_ONLY:N). Every row below dated before Nov 30 that says verified, import-verified or all_ok was checked by tempolang's own validator only.
+
+**Nov 30 2026, Rust cross-check ([VERIFICATION.md](VERIFICATION.md)):** Rust tempo 1.19.0 re-executed the chains behind the rows below, block by block (rust_replay.sh), and the rows were re-measured on the same boxes, interleaved, N=3. What holds and what does not:
+
+- **Chains:** every single-box xe, in-memory and disk3 chain replayed (tip20 at every tree of the rows below, the fixed workloads, public-mix) and all 20 networked disk3 tip20 phases are valid Rust chains. Not valid: networked disk3 public-mix chains (2,500 gas too much per first zone deposit under the newer ZonePortal; the storage-credit hook did not warm 0x1060, fixed in #818). The v0 (in-memory, xe) datadir's block 0 header differs from Rust's regenesis (0x6bdace.. vs 0x93e22e..; same state), so Rust follows those chains only from the merged genesis.
+- **xe 80-112k on tip20, bloat1gf, 60 s cold:** reproduces (xe 80,323; xe with the admission process 112,148 by load.sh, 115,975-120,261 by the busy window, which runs 3.4% high; full 37,010; Rust 21,122). It is a hot-path microbenchmark: 99.9% of the txs take xe's one hot shape; the same transfers with protocol nonces take it 0% (xe 36,925, offer-bound); xe never proposes a tx over 512 raw bytes, so it cannot run public-mix; the in-memory arms are OOM-killed in the warm phase at 24G (9 of 9) and cannot start on bloat10gf at 24G or 96G.
+- **disk3 vs Rust:** tip20 bloat10gf 46,441 vs 20,709 (2.2x) holds; on the cold-heavy load Rust leads (cold 13,446 vs 8,339 at 24G; 20,515 vs 8,383 at bench-e2e.nu's 16 CPUs / 60G); on public-mix at capacity Rust leads (bloat1gf 11,723 vs 10,686 at 24G, 16,083 vs 11,038 at 16 CPUs / 60G; bloat10gf 10,980 vs 5,354).
+- **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
+- **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
+
+## xe over disk3: the store-off-L landing by its knobs on one binary (main bfae3922), and three disk3 knobs (2026-11-30)
+
+**On one binary, the landing's knobs (stager ring resident, fused commit walk, the index banks) take L's page faults from 0.294 to 0.009 a transaction and L from 10.10 to 9.08 us/tx, and included tx/s from 85,469 to 93,182 (+9.0%, N=3). TL_D3X_RING=1024, TL_V3_RT_POP=2 and TL_D3R_SXOWN=1 are within noise (+0.9%, +0.3%, +1.3%); no default changed.**
+One m4-metal-large (FRA2, server sv_w8MVaoAwwN23g, EPYC 9254, performance governor, loopback NOTRACK), clock gate
+4,060-4,061 MHz before every run. scripts/engine/xe_box.sh d3run at bfae3922 (after f5c1d1db, TL_XE_FULL=2 xe's
+default), one bundle (pack.sh STATE_FILES=xe XE_COLD=disk3 FULL_R3=1) for every arm, bloat1gf, 150k offered,
+TXGEN_PIPES=4 TXGEN_CPUS=8-23,32-47, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s, VERIFY=0; run arguments TL_XE=3
+TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=8 TL_RPC_HOLD=110000
+TL_POOL_PENDING=120000. Five arms interleaved, three rounds, the order rotated each round. Every row: memory.events
+high/max/oom 0/0/0, no OOM, cgroup peak 17.5-21.1 GiB of 24. L us/tx: the validator's main thread's CPU (/proc, 0.5 s
+samples) over the busy blocks' transactions; L faults: that thread's minor faults over the same window; tx/s is
+load.sh's (show). "Before" is TL_D3X_RING=0 TL_D3_CFUSE=0 TL_V2_SHX=0 (the ring's punch and populate window, the old
+commit walk, no index banks).
+
+| arm | included tx/s (runs) | median | L us/tx (runs) | L faults / tx | block p50 / p99 |
+|---|---|---|---|---|---|
+| before | 85,394 / 85,469 / 85,595 | 85,469 | 10.10 / 10.14 / 10.08 | 0.293-0.296 | 329-332 / 512-534 ms |
+| **after (defaults)** | 93,182 / 94,173 / 92,943 | **93,182 (+9.0%)** | **9.02 / 9.08 / 9.10** | **0.009-0.010** | 297-298 / 520-554 ms |
+| defaults + TL_D3X_RING=1024 | 93,998 / 94,029 / 94,167 | 94,029 (+0.9%) | 9.14 / 9.13 / 9.06 | 0.008-0.010 | 294-298 / 511-551 ms |
+| defaults + TL_V3_RT_POP=2 | 93,462 / 94,820 / 93,233 | 93,462 (+0.3%) | 9.15 / 9.03 / 9.17 | 0.008 | 295-298 / 518-539 ms |
+| defaults + TL_D3R_SXOWN=1 | 94,380 / 94,439 / 92,867 | 94,380 (+1.3%) | 9.04 / 9.04 / 9.29 | 0.007-0.008 | 295-302 / 514-544 ms |
+
+- Rust tempo 1.19.0 replayed the first after-arm chain (w80c-a-1) block by block: 195 of 195 blocks, every header, root, gas and receipts check, all_ok. The other chains were not replayed (the box's lifetime), so their tx/s are UNVERIFIED in show.
+- The knob arms' gains are under 2%, below the 3-4% a node-level A/B at N=3 resolves (noise ~2%, layout ~1.4%), so
+  they read as within noise; none was run at N>=6 over K=4 layout pads.
+- The L line's stages before -> after, us per included transaction over the whole run: d3x_build 0.87 -> 0.17,
+  d3x_reclaim 0.24-0.26 -> 0, d3s_commit1 0.36 -> 0.19, d3_commit_to 1.00-1.23 -> 0.44-0.49, d3x_pre 0.07-0.26 ->
+  0.44-0.53 (view advances 0.41-0.44 -> 0.51-0.55: with the banks an advance after an adoption waits for the stager's
+  bank, up to 250 ms); the five sum 2.80-2.86 -> 1.34-1.38, -1.4 us/tx as expected. hf_us 0.21 either way.
+  Over commits 64..128 or 192 (after the open's faults) the L line's minflt is 0.289-0.295 -> 0.0064-0.0071 a
+  transaction, and 0.0024 with TL_D3R_SXOWN=1 (its tx/s and L unchanged).
+- TL_V3_RT_POP=2 populates 4,881-4,888 MiB at the open (pop_mib; 2,578-2,611 at the default) for +2.2 GiB of cgroup
+  peak and no change on L. TL_D3X_RING=1024 adds 0.5 GiB of peak and no change on L.
+- The stager ring takes 1,181-1,186 bytes a transaction (stx bytes= over the included transactions): the default at
+  bloat1gf's 4,096 MiB record budget, 512 MiB, holds about 15 blocks of 30k transactions (640 MiB at 10 GiB: ~19).
+- An earlier N=3 on the same box compared bundles of main 8202b934 and 2fbca997 (72,670 -> 90,512 tx/s, L 11.91 ->
+  9.07 us/tx, faults 0.307 -> 0.009 a transaction; both chains Rust-replayed all_ok, 190 and 183 blocks). That base
+  predates f5c1d1db, so its tx/s and L are not comparable with this table.
+
+## disk3 against xe over disk3, intake off and on, N=3, Rust-replayed (main 09dcae73, 2026-11-30)
+
+**At 10 GiB and 150k offered, xe over disk3 includes 88,347 tx/s with xe's intake (TL_XE_SRC=1) and 56,296 without it, against disk3's 48,619 (medians of 3); Rust tempo 1.19.0 replayed all nine chains.**
+Main 09dcae73, before TL_XE_FULL=2 (f5c1d1db8) became xe's default: xe rows here predate it. One m4-metal-large in AMS
+(EPYC 9254, performance governor, loopback NOTRACK), clock gate before every run (cores 0-7: 4,050-4,075 MHz;
+xe_box.sh gate_mhz 4,060-4,061, every row valid). scripts/engine/xe_box.sh d3run, bloat10gf, txgen tip20 on the node's
+box (4 pipes, TXGEN_CPUS=8-23), 150k offered, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s (DURATION=30, so nine
+Rust replays fit the box's lifetime). Three rounds rotating the arm order, 20 s apart; every load first, every chain
+verified after them.
+
+- **d3**: STATE_FILES=disk3 bundle at its defaults.
+- **xd0**: xe over disk3 (pack.sh STATE_FILES=xe XE_COLD=disk3) at its defaults (TL_XE_SRC=0).
+- **xd1**: the same bundle with TL_XE_SRC=1 (admission in its own process, the default).
+- **Verifier**: xe_box.sh verify: Rust's block-by-block replay (rust_replay.sh) of every block the run finalized, then
+  disk3's own validator on a copy of the run's datadir v2 import (VERIFY_STATE=disk3). That second check uses the same
+  root engine as the producer, so it ran as VERIFY_SELF=1 (import_self=1): a self-check, not a verification. Rust's
+  replay is what verifies these rows.
+
+CPU per transaction is the node's CPU over its lifetime divided by the transactions it included (startup and drain
+included).
+
+| bloat10gf, 150k | Included tx/s (3 runs) | Median | Offered | Block p50 / p99 | CPU / tx | cgroup peak | Rust replay |
+|---|---|---|---|---|---|---|---|
+| d3 | 46,000 / 48,799 / 48,619 | **48,619** | 50.1-54.7k | 285-294 / 437-442 ms | 91-92 us | 17.8-18.2 GB | all_ok 3/3 |
+| **xd0** | 57,412 / 55,581 / 56,296 | **56,296** (+15.8%) | 61.3-61.7k | 264-270 / 443-457 ms | 79-80 us | 18.7-18.8 GB | all_ok 3/3 |
+| **xd1** | 88,272 / 88,347 / 90,155 | **88,347** (+81.7% over d3, +56.9% over xd0) | 143.7-145.4k | 288-289 / 616-634 ms | 72-74 us | 21.3 GB | all_ok 3/3 |
+
+- memory.max 24 GiB in every run; memory.events high / max / oom 0 / 0 / 0 in all nine.
+- d3 and xd0 are bound by the node's own RPC intake: the generator's offer was paced to 50-62k of the 150k asked,
+  with no failed sends. xd1 took the offer (144k) and is node-bound (1.45-1.51M sends refused).
+- Against X2b's partial run (2d749dc7, N=1-2): d3 45,262, xd0 55,496, xd1 83,019; here 09dcae73 runs 1-7% higher.
+
+## disk3 against xe over disk3, xe's intake off and on: 10 GiB, 150k offered, Rust-replayed (main 2d749dc7, 2026-11-30)
+
+**xe over disk3 includes 83,019 tx/s with xe's intake (TL_XE_SRC=1) and 55,496 without it, against disk3's 45,262, on bloat10gf at 150k offered; every xe-over-disk3 chain replayed by Rust tempo 1.19.0.**
+One m4-metal-large in AMS (EPYC 9254, performance governor, loopback NOTRACK), clock gate before every run (cores 0-7:
+4,049-4,073 MHz). scripts/engine/xe_box.sh d3run, bloat10gf (SIZE_MIB=10240), txgen tip20 on the node's box, 150k
+offered, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase **30 s** (DURATION=30) so that the Rust replay of every chain
+(15-18 min each) fit the box's lifetime. Rounds rotated the arm order, 20 s apart.
+
+- **d3**: STATE_FILES=disk3 bundle at its defaults, VERIFY=0 (not replayed).
+- **xd0**: xe over disk3 (pack.sh STATE_FILES=xe XE_COLD=disk3) at its defaults (TL_XE_SRC=0).
+- **xd1**: the same bundle with TL_XE_SRC=1 (admission in its own process, the default).
+
+CPU per transaction is the node's CPU over its lifetime divided by the transactions it included (startup and drain
+included, so it runs high against a counted window).
+
+| bloat10gf, 150k | Included tx/s | Offered tx/s | Block p50 / p99 | CPU / tx | cgroup peak | Rust replay |
+|---|---|---|---|---|---|---|
+| d3 (N=1) | 45,262 | 49,799 | 277 / 447 ms | 94 us | 16.8 GB | not run |
+| **xd0** (N=2) | 55,862 / 55,130 (mean 55,496, +22.6%) | 60,240 / 60,119 | 272-273 / 452-458 ms | 80-81 us | 17.9 GB | all_ok 2/2 (187 blocks each) |
+| **xd1** (N=1) | **83,019** (+83% over d3, +50% over xd0) | 144,379 | 320 / 742 ms | 76 us | 19.6 GB | all_ok 1/1 (186 blocks) |
+
+- d3 and xd0 are bound by the node's own RPC intake: the generator's offer was paced to 50-60k of the 150k asked, with
+  no failed sends. xd1 took the full offer (144k) and is node-bound (1.67M sends refused); its block p99 rises to 742 ms.
+- No OOM and no node exit in the counted runs.
+- N is small: the box expired after the second round (one xd1 and one d3 run per arm missing), and node-level noise
+  here is about 2% per run, so read the xd0-d3 gap as roughly 20-25% and xd1's as a single run.
+- The first round (d3 46,681, xd0 54,500, xd1 exit 139 at block 11 before any transaction) ran at a commit since
+  reverted on main and is excluded; both bundles were rebuilt at 2d749dc7 before round two.
+- xe_box.sh verify's tempolang second check reported import_ok=0 (stopped at block 1) on every xe-over-disk3 chain:
+  it ran without VERIFY_STATE=disk3, so the full validator saw a different block 0. The Rust replay is the check
+  for these rows; a rerun should set VERIFY_STATE=disk3.
+
+## Review finding: admission's balance refresh from the kernel's cache (2026-11-30; measured, not landed)
+
+The finding: at each finalization the leader read each finalized sender's pathUSD balance again from the state
+for admission's balance cell (xe_in.tl xin_lref -> xe_seam_node.tl xsn_bal_read: the account, a keccak and a slot
+read), right after the kernel had written that balance. Real: on the bench box the refresh (xsa_flush, inclusive)
+was 1.16% of L's samples, 0.16 µs/tx at 13.7 µs/tx. Measured on one m4-metal-large (FRA), base bfebaec0 and that
+base + the change (both trees from its tarball), xe in memory, TL_XE_SRC=1 TL_RPCW=8 TL_XE=3 TL_FULL_R3=1
+TL_FULL_R3_W=4 TL_PAR=0 TL_WARM_BUILD=0 TL_BS_W=1, MEM_CAP=24G, tip20 150k offered on bloat1gf, cold phase 60 s,
+xe_box.sh run; tx/s landed from the P lines, L µs/tx from loadprof breakdown.py serial_us_tx, shares from perf -g
+on L's thread (25 s a run, every arm). All 21 runs' chains were replayed all_ok, every root checked, by a
+STATE_FILES=full verifier packed at the base with FULL_R3=0 and run without TL_FULL_R3. None of its logs has
+'state_full: r3 roots'.
+
+| arm (interleaved with base on the same box) | landed tx/s (runs) | L µs/tx (runs) | refresh share of L | refreshes from the cache |
+|---|---|---|---|---|
+| base bfebaec0 (9 runs) | 71,831 [69,026..72,947] | 13.74 [13.51..14.36] | 1.16% (0.16 µs/tx) | none |
+| as proposed: the cache's value taken as refs go back (3) | 71,426 [70,426, 71,564, 72,289] | 13.80 [13.64..13.98] | 1.16% | 0.1% of refs (x3_pubt 4.3M of 4.3M missed) |
+| seal-time snapshot per ref (3) | 73,093 [72,430..73,539] | 13.48 [13.38..13.60] | 0.90% (snapshot 0.72%) | 96-98% |
+| seal-time snapshot once a seal a sender (3) | 70,265 [67,951, 73,479, 69,366] | 14.09 [13.42, 14.26, 14.59] | 0.33% (0.05 µs/tx) | 96-99% |
+
+- The finding as proposed doesn't work under load. When a block's refs go back (the next proposal's
+  xe_fin_poll), the finalized tip is behind the block the cache reflects, so the cache's value is not the
+  committed one that xsn_bal_read reads at the finalized tip (voter.tl vt_rewind_rec) for 99.9% of refs. It only
+  held on the small lone tests (tests/xe/in.sh).
+- The change (branch xe-rv-bal, d2e42da0): at each seal, right after x3_sealed while the cache is that block's post-state (xin_lsealed), the
+  leader keeps each sender's balance from its pathUSD cell (once a seal a sender) when the cell is the state's:
+  filled this epoch and kept since, with the general segment's writes refreshed by x3_inv; no code, under 2^128, and
+  not a fixed account or the fee manager (xe_x3.tl x3_bal_pub). xin_lref publishes that balance when the ref's
+  block is the finalized tip (x3_ser_tip, by digest), and otherwise reads the state as before. That leaves
+  xsn_bal_read off the refresh path: refresh plus snapshot fell from 1.16% to 0.33% of L (-0.11 µs/tx).
+- End to end, the effect is below this box's run-to-run spread. Base L µs/tx spanned 13.51-14.36 over 9 runs, and
+  the deduped arm's three runs were 13.42, 14.26 and 14.59, so no tx/s or L µs/tx gain is claimed; the perf share
+  is the measurement that resolves it.
+- Correctness: TL_XE3_PUBCHK=1 compares every published balance with xsn_bal_read at the refresh and counts any
+  difference on the XP line (x3_pbad). The check-mode run of each arm compared 593,873 (per-ref) and 617,208
+  (deduped) refreshes; on the box that build still halted on a difference, and no run halted. As the refs go back
+  while the cache is the tip's, it also checks the cache against the state in the offline builder:
+  tests/node/xe_x3's mix, t15mix, noacct, decoy, cap, evm and r3mix compared 772-1,556 senders each, with 0
+  differences. tests/xe/in.sh passed with the check on.
+- Not landed: main's 72e6685d (#824) has since taken the keccak and the index lookup out of the same refresh (the record's XR_IDX and xi's XA_BKEY) and removed the leader's seal pass (xin_lsealed) that the snapshot used. Rebasing would add a per-seal pass over the block's refs back onto L, to save only the remaining two state reads. That remainder needs its own A/B against #824 before it is worth the code.
+
+## xe over disk3 against xe in memory at X-M4's settings: the disk tier costs L 4.7 µs/tx (2026-11-30)
+
+One m4-metal-large (AMS, EPYC 9254; clock gate 4,059-4,060 MHz before every run), main 8202b934, scripts/engine/xe_box.sh
+defaults (bloat1gf, 150k offered, TXGEN_PIPES=4, TXGEN_CPUS=8-23,32-47, CPUS=0-7, MEM_CAP=24G, cold 60 s), run arguments
+TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=8 TL_RPC_HOLD=110000
+TL_POOL_PENDING=120000 (admission in its own process by default). xe in memory packed with FULL_R3=1 (its r3 root
+workers: an earlier in-memory row of mine, ~70.5k, was packed without them and rooted on L); xe over disk3 packed
+STATE_FILES=xe XE_COLD=disk3. Interleaved M D | D M | M D.
+
+| | included tx/s | per block (~28-31k tx): interval, build (exec / root / seal) | verify |
+|---|---|---|---|
+| xe in memory | **109,204 [103,277, 109,204, 110,054]** | 236-242 ms; 132-134 ms (99-102 / 46-50, r3 wait 23-26 / 25-26) | full validator all_ok 3 of 3; again with an r3-free full validator all_ok 3 of 3 |
+| xe over disk3 | **78,987 [78,695, 78,987, 79,060]** (-27.7%) | 322-326 ms; 194-202 ms (150-156 / 25-27 / 38-42) | disk3's replayer all_ok 3 of 3: a self-check (same root engine, VERIFY_SELF=1), not a verification |
+| xe over disk3, bloat75gf, cold / warm 60 s each | 69,994 / **71,023** | | (below) |
+
+- A full validator cannot replay disk3 chains until the v0 importer's block-0 header matches v2's (and Rust's); until
+  then disk3 rows carry only the self-check.
+- bloat75gf: no OOM, cgroup at the 24 GiB cap (page cache), 131 / 438 device bytes per transaction cold / warm, block
+  p99 831 / 1,141 ms, L's store reads 0.0007 per transaction: the warm-phase drop of f049e15b (23.8k) is gone.
+- L, perf with call chains for 30 s in one more run of each arm (107,346 in memory, 75,808 over disk3): 7.36 against
+  12.07 µs/tx. Over disk3 L spends, beyond memory's: the ring and seen fill +1.61 (the same 3 reads per transaction,
+  ~70 ns each from xe's cache against ~1 µs through a record-table miss, the nonce tables' lookup and a fill), seal +1.06
+  (d3x_build staging the block for the stager, 1.52), block begin +1.05 (the v2 view's advance), finalize and commit
+  +1.03 (d3_commit_to 1.21), the general segment +1.06 and x3's nonce and balance puts +0.79 through the record table's
+  version chains (d3_slot 2.30, bk_state_sstore 1.36 across those rows), d3_idle 0.85.
+- Page faults on L (perf -e page-faults, 30 s): 684,951 over disk3 against 1,745 in memory; 99% in d3x_build writing the
+  stager's staging ring (the copy in d3x_put_at 353k, d3x_stage_s 312k): about 0.29 a transaction, most of L's 1.55 µs/tx
+  of kernel time.
+
+## xe over disk3 with xe's intake (TL_XE_SRC=1, admission in its own process): no store reads on L, 76.5k at bloat1gf 150k (2026-11-30)
+
+One m4-metal-large (EPYC 9254, clock gate passed: 8 busy cores at 4,060 MHz). Env for every xe arm: TL_XE=3 TL_XE_SRC=1
+TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 TL_RPCW=6
+TL_XE_ADM_PROC=1; 150k offered, 4 pipes, TXGEN_CPUS=8-23,32-47, CPUS=0-7, MEM_CAP=24G, cold phase 60 s. xe in memory:
+scripts/engine/xe_box.sh run; xe over disk3: xe_box.sh d3run. Every xe-over-disk3 chain replayed all_ok by disk3's
+replayer (xe_box.sh verify VERIFY_STATE=disk3); the full validator cannot take disk3 chains until the v0 importer's
+block-0 header is fixed. L's store reads: the XP lines' l_ss / l_sus (386fc444).
+
+| bloat1gf, 150k | included tx/s (runs) | store reads on L per tx, µs/tx | build per block (exec / seal) | verify |
+|---|---|---|---|---|
+| xe in memory, main 29a20b37 | 70,544 [67,089, 70,544, 71,535] | none | 267-285 ms (235-252 / 26) | full validator, all_ok 3 of 3 |
+| xe in memory, main fa3e71b5 | 71,370, 65,635 | none | 268-291 ms (235-256 / 25-29) | not run |
+| xe over disk3, 29a20b37 (ce507cee: the nonce tables adopted) | 63,841 [63,841, 66,429, 62,790] | 0.31-0.44, 1.9-2.6 | 254-289 ms (215-249 / 39) | all_ok 3 of 3 |
+| xe over disk3, fa3e71b5 (base) | 62,242 [62,242, 62,174, 63,065, 62,518, 61,851] | 0.44-0.47, 2.6-2.8 | 297-300 ms (257-259 / 38-39) | |
+| **xe over disk3, cce78930 (x3's ring reads carry their index)** | **76,541 [76,670, 76,416, 76,541]** (+23.0%) | **0.001, 0.01-0.02** | **189-191 ms (147-149 / 39-40)** | all_ok 3 of 3 |
+
+- bloat10gf, xe over disk3: 60,548 [59,844, 60,613, 60,548] at 29a20b37 (all_ok 3 of 3); 73,524 with cce78930 (N=1,
+  all_ok). xe in memory does not start there under 24G (OOM at startup).
+- The cause: x3's ring fill reads a whole block's ring slots ahead of the committed pointer, often past the nonce-ring
+  feeder's window, and disk3's miss answer knew only the committed pointer, so each such ring read went to the store
+  (434,156 of 434,157 traced store reads on L were ring slots). Before ce507cee the tables were never adopted at all
+  with xe's intake (no "nonce ring" line in the log).
+- TL_D3H_CHECK=1 runs (every nonce-table answer read from the store too, a difference halts): ran clean at 29a20b37 and
+  with cce78930 (both replayed all_ok); the check halves the rate, so they are not throughput rows.
+- No OOM or node exit. The in-memory arm's state root takes 186-204 ms of its build (x3_root) against 20-24 ms over
+  disk3's r3; xe over disk3 now builds its block in 190 ms against 268-291 ms in memory on this box.
+
+## xe milestone X-M4 (29a20b37): the verified 100k row (2026-11-29)
+
+*Rust cross-check (VERIFICATION.md): tip20 hot shape, lone validator, bloat1gf, 60 s cold only; the in-memory arms OOM in the warm phase at 24G and xe cannot run public-mix. Not rerun at 29a20b37; the neighbouring trees replay all_ok in Rust. CPU / tx here is the lifetime formula, ~45% high.*
+
+**xe includes 104,642 tx/s at 150k offered, every chain imported by a full validator that computes its roots without r3.**
+Main 29a20b37 (admission in a process of its own by default, past the r3 fix 1812e072). One m4-metal-large in AMS
+(EPYC 9254, performance governor, loopback NOTRACK), clock gate before every run (cores 0-7: 4,049-4,074 MHz, none
+dropped). xe_box.sh's method: bloat1gf, txgen tip20 on the node's box (TXGEN_PIPES=4, TXGEN_CPUS=8-23,32-47),
+cold phase 60 s, `--max-pending 0`, node CPUS=0-7, MEM_CAP=24G (memory.max 25.77 GB), COLD=1. Three rounds rotating
+the arm order.
+
+- **xe**: `FULL_R3=1 STATE_FILES=xe` bundle; TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144
+  TL_RPCW=8 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 (4 r3 workers, the default; the admission process, the default).
+- **in-memory node**: `STATE_FILES=full` at the same commit, its defaults plus TL_RPC_HOLD=110000 TL_POOL_PENDING=120000.
+- **Rust tempo** 1.19.0.
+- **Verifier**: every tempolang run's block store (LOAD_STORE) replayed block by block, every root checked, twice: by
+  xe_box.sh run's own verify (the run's STATE_FILES=full bundle, TL_FULL_R3 only a run argument), and again after the
+  load by a STATE_FILES=full bundle packed with FULL_R3=0 (store/state_r3_none.tl: r3 not linked) at 29a20b37 under
+  TL_FULL_R3=0. Both: all_ok in 12 of 12 runs, and no verify log contains 'state_full: r3 roots'.
+
+CPU per transaction is the node's CPU over the run divided by (tx/s x 60 s).
+
+| 150k offered | Included tx/s (3 runs) | Median | Block p50 / p99 | CPU / tx | cgroup peak | Chain import |
+|---|---|---|---|---|---|---|
+| **xe** | 104,082 / 104,642 / 105,022 | **104,642** (2.80x in-memory, 5.03x Rust) | 246-249 / 415-424 ms | 62-63 us | 25.77 GB (memory.max) | all_ok 3/3 |
+| in-memory node | 37,324 / 37,352 / 37,449 | **37,352** | 318-319 / 428 ms | 98 us | 25.77 GB (memory.max) | all_ok 3/3 |
+| Rust tempo | 20,697 / 20,823 / 21,223 | **20,823** | 290-291 / 475-476 ms | 370-379 us | 14.5-14.7 GB | |
+
+| 50k offered | Included tx/s (3 runs) | Median | Block p50 / p99 | CPU / tx | cgroup peak | Chain import |
+|---|---|---|---|---|---|---|
+| **xe** | 48,243 / 48,280 / 48,373 | **48,280** | 343-346 / 428-429 ms | 55-60 us | 24.0-24.3 GB | all_ok 3/3 |
+| in-memory node | 37,792 / 37,827 / 37,907 | **37,827** | 315-319 / 428 ms | 93 us | 25.77 GB (memory.max) | all_ok 3/3 |
+| Rust tempo | 20,650 / 21,184 / 21,824 | **21,184** | 287-290 / 475-512 ms | 357-384 us | 14.7-14.8 GB | |
+
+- No OOM and no node exit in any of the 18 runs.
+- Over X-M3b (688a339e, 81,498) xe gains +28% at 150k at 40% less CPU per transaction (62 against 102-108 us); its block
+  p50 falls from ~341 to ~248 ms. The 50k row is bound by what one 50k offer delivers.
+- xe is a lone-validator mode (multi-validator networks fall back to the current propose path).
+- The r3-free re-verify first failed at block 1 (validator exit 8, empty log) in every other run: replays started
+  back to back, before the previous replay's validator had released its port. Spaced 20 s apart, all six passed.
+
+### Two-box load: txgen off the node's box (xe at bfebaec0) (2026-11-29)
+
+scripts/storage/load.sh can run txgen on a second box (TXGEN_SSH, bfebaec0): the node binds its RPC and metrics on
+every address and each pipeline runs on the txgen box over ssh against the node's address, with the results marked
+load.txgen_remote. Two m4-metal-large boxes in AMS on the provider's public network (10 GbE, no private network between
+them), the txgen box's sshd key-only and reachable only from the node box, the node's RPC and metrics ports open only to
+the txgen box, conntrack off on those ports at both ends (and on loopback), clock gate before every run (cores 0-7:
+4,054-4,071 MHz). The same xe run as X-M4: `FULL_R3=1 STATE_FILES=xe` at bfebaec0 (before the 2ec3a3c7 codegen), TL_XE=3
+TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=8 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000,
+bloat1gf, 150k offered, 4 pipelines, cold 60 s, node CPUS=0-7, MEM_CAP=24G. On-box: txgen on TXGEN_CPUS=8-23,32-47 of the
+node's box; off-box: txgen on CPUs 0-31 of the txgen box. Three rounds alternating. Every chain imported by a
+STATE_FILES=full validator packed with FULL_R3=0 and run under TL_FULL_R3=0: all_ok 6/6, no r3 log line.
+
+| 150k offered | Included tx/s (3 runs) | Median | Offered (RPC answered) | Block p50 / p99 | Node CPU / tx | cgroup peak | txgen_remote |
+|---|---|---|---|---|---|---|---|
+| txgen on the node's box | 103,356 / 104,135 / 104,381 | **104,135** | 145.9-146.8k tx/s | 248-266 / 405-429 ms | 62-63 us | 24.75-24.81 GB | 0 |
+| txgen on a second box | 97,111 / 102,704 / 103,683 | **102,704** | 149.1-149.4k tx/s | 302-311 / 419-428 ms | 56-60 us | 24.41-24.86 GB | 1 |
+
+- At 150k both arms are bound by the node, not by txgen: each refuses 2.3-2.8M sends a run at its RPC hold. Off-box
+  txgen gets 2% closer to its 150k offer (149.4k against 146.6k), the node spends 7-10% less CPU per transaction without
+  txgen on its box, and included tx/s is within run-to-run spread (102.7k against 104.1k; the first off-box run, 97.1k,
+  is the outlier). Block p50 rises from ~255 to ~308 ms with txgen off-box.
+- So off-box txgen is usable for the rows that need more offer than one box's spare cores generate (the 200k and up
+  milestones); at 150k it changes included tx/s by less than its spread.
+
+## Review finding: the general segment's RLP round-trip and strike re-runs cost nothing measurable (2026-11-30; rejected, no change)
+
+Scope: a lone validator, tip20 hot shape, bloat1gf, 60 s cold phase at 150k offered.
+
+Finding (SCHED): `xpp_exec_once` (src-tl/xe/xe_pipe.tl) RLP-encodes the general segment into `xpp_buf` and `vt_decode`s it on every round, even when the segment is empty, and a struck round re-runs from `vt_at`. Proposed: feed `imp_execute` the refs' raw spans, skip when `b == xpp_n`, re-run from a journal mark. Rejected:
+
+- **Skipping an empty segment is not possible.** With `b == xpp_n` the import still runs the block: `xe_hot_put` (src-tl/xe/xe_x3.tl) writes the hot segment's state, receipts and gas inside `imp_execute` and sets the journal mark, and `x3_arm_on` arms it for a segment of 0 too. The encode writes only the bytes it needs (the header and the general items), not 8 MB.
+- **Strikes never happen on the bench.** 0 blocks with rounds > 1 and struck = 0 on all 2,091 XP lines of 6 runs, so the `vt_at` re-run path costs nothing here.
+- **The round-trip is ~13 us a block.** Measured with a diagnostic bundle that repeats `xpp_block` + `vt_decode` 1,000 more times a round (not committed).
+
+Box: m4-metal-large LON (FRA and FRA2 out of stock), EPYC 9254, 4,059 MHz all-core on CPUs 0-7 (gate). `xe_box.sh run`, MEM_CAP=24G TL_XE_SRC=1 TL_RPCW=8 TL_XE=3 TL_FULL_R3=1 TL_FULL_R3_W=4 TL_PAR=0 TL_WARM_BUILD=0 TL_BS_W=1, bundle `FULL_R3=1 STATE_FILES=xe` at main 9f2bd1fe. Runs w1 (warm-up), b1-b3 (base) and a1-a2 (amplified), with VERIFY=0 because no chain was changed. XP sums are over blocks of 5,000+ txs. L CPU is breakdown.py serial_us_tx.
+
+| run | landed tx/s (show) | tx a block | general a block | exe_us a block | x3_asm_us a block | x3_rest_us a block | L CPU us/tx |
+|---|---|---|---|---|---|---|---|
+| base b1 / b2 / b3 | 102,383 / 103,533 / 111,116 | 29,270 / 29,139 / 27,422 | 30.3 / 29.2 / 28.2 | 98,683 / 101,367 / 98,294 | 39.8 / 39.3 / 38.5 | 1,000 / 971 / 930 | 7.04 / 7.08 / 7.49 |
+| amplified x1,001 a1 / a2 | 106,890 / 105,703 | 27,244 / 27,316 | 27.7 / 27.8 | 109,045 / 108,651 | 13,326 / 13,358 | 14,232 / 14,238 | 7.89 / 7.94 |
+
+One encode and decode costs (13,342 - 39) / 1,000 = **13.3 us a block** of ~28 general txs (~0.48 us a general tx, the header's keccak included). That is 0.0005 us per landed tx: 0.013% of the exe window (~100 ms a block, 3.4-3.6 us/tx), and ~0.0007 of L's 7.0-7.5 us/tx by the CPU delta. The whole stretch from `x3_hot`'s end to the import (`xpp_fp`, assembly, decode and hints: x3_asm_us) is 39-41 us a block (0.0014 us/tx). Feeding `imp_execute` raw spans would need a second, decode-free entry into node/import.tl, for at most that saving.
+
+## xe milestone X-M3b (688a339e) on the bench: import-verified (2026-11-29)
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*
+
+Every tempolang run's chain imported by a full validator: scripts/engine/xe_box.sh run keeps the node's block store
+(LOAD_STORE) and verify replays it block by block in a STATE_FILES=full validator, every root checked. 12 of 12
+tempolang runs: all_ok. Main 688a339e (past the r3 fix 1812e072 and the verifier a1b957b51).
+Verifier: the STATE_FILES=full bundle of 688a339e (after 9dfdcc94; r3 linked but off: TL_FULL_R3 reached only the load as an xe_box.sh run argument, never the verifier's environment), and no verify log of the 12 contains 'state_full: r3 roots': the roots were computed without r3. Bench box 48: m4-metal-large
+AMS, EPYC 9254, performance governor, loopback NOTRACK, clock gate before every run (cores 0-7: 4,049-4,074 MHz, none
+dropped). xe_box.sh's method: bloat1gf, txgen tip20, cold phase 60 s, TXGEN_PIPES=4, txgen on the node's box
+(TXGEN_CPUS=8-23,32-47), `--max-pending 0`, node CPUS=0-7, MEM_CAP=24G, COLD=1. Three rounds rotating the arm order.
+
+- **xe**: `FULL_R3=1 STATE_FILES=xe` bundle; TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144
+  TL_RPCW=8 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 (4 r3 workers, the default).
+- **in-memory node**: `STATE_FILES=full` at the same commit, its defaults plus TL_RPC_HOLD=110000 TL_POOL_PENDING=120000.
+- **Rust tempo** 1.19.0 (same load, no chain check: not tempolang).
+
+CPU per transaction is the node's CPU over the run divided by (tx/s x 60 s).
+
+| 150k offered | Included tx/s (3 runs) | Median | Block p50 / p99 | CPU / tx | cgroup peak | Chain import |
+|---|---|---|---|---|---|---|
+| **xe** | 81,282 / 81,498 / 81,615 | **81,498** (2.16x in-memory, 3.76x Rust) | 339-343 / 428-448 ms | 102-108 us | 25.8 GB (the cap) | all_ok 3/3 |
+| in-memory node | 37,706 / 37,810 / 38,280 | **37,810** | 317-321 / 428 ms | 121 us | 25.8 GB (the cap) | all_ok 3/3 |
+| Rust tempo | 20,130 / 21,678 / 22,089 | **21,678** | 289-291 / 474-708 ms | 398-432 us | 15.0-15.5 GB | |
+
+| 50k offered | Included tx/s (3 runs) | Median | Block p50 / p99 | CPU / tx | cgroup peak | Chain import |
+|---|---|---|---|---|---|---|
+| **xe** | 44,810 / 45,266 / 45,425 | **45,266** | 376-377 / 428 ms | 98-99 us | 23.8-23.9 GB | all_ok 3/3 |
+| in-memory node | 38,015 / 38,144 / 38,432 | **38,144** | 315-317 / 428 ms | 112-119 us | 25.8 GB (the cap) | all_ok 3/3 |
+| Rust tempo | 20,807 / 20,885 / 21,541 | **20,885** | 288-294 / 475-692 ms | 410-419 us | 15.3-15.4 GB | |
+
+- No OOM and no node exit in any of the 18 runs.
+- This replaces X-M3a's withdrawn xe rows (below): verified, on a binary past the r3 fix, against the in-memory node at
+  the same commit. The 150k median matches the integrator's own verified box run (81,291 against 37,531).
+- xe is a lone-validator mode (multi-validator networks fall back to the current propose path); with TL_XE_SRC=1 only
+  RPC-submitted and mempool transactions are proposed through xe's source.
+
+## xe over disk3 with xe's intake and admission in its own process, against xe in memory: the disk tier's cost (2026-11-30; DIAGNOSTIC box)
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees; xe over disk3 on the dataset and phases given below. Not a node-vs-node comparison: xe has not run with peers.*
+
+DIAGNOSTIC, not a scoreboard row: the only box free (ASH m4-metal-large) ran 2,500 MHz all-core under load with the
+performance governor (a BIOS power limit, scaling_max_freq 2.9 GHz, package ~64 W), below the 3,900 MHz rule. Both arms
+on that box, same commit (wip/shard-v dfacc0b0: main 94ac7eb2 with TL_XE_ADM_PROC), same env: TL_XE=3 TL_XE_SRC=1
+TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 TL_RPCW=6
+TL_XE_ADM_PROC=1, 150k offered, 4 pipes, TXGEN_CPUS=8-23,32-47, CPUS=0-7, MEM_CAP=24G, cold phase 60 s, interleaved
+(mem, d3, d3, mem). xe in memory: scripts/engine/xe_box.sh run; xe over disk3: xe_box.sh d3run (the bundle's TL_V3_PF=4).
+L: per-block XP/P lines over the whole run.
+
+| bloat1gf, 150k | xe in memory | xe over disk3 | |
+|---|---|---|---|
+| included tx/s | 51,499 / 51,258 | 46,512 / 46,610 | **-9.6%** |
+| block interval, tx per block (medians) | 483 ms, 26.7k | 505 ms, 26.3k | |
+| build per block (execution / seal) | 339 ms (300 / 30) | 333 ms (284 / 45) | |
+| L outside the build per block | 144 ms | 174 ms | +30 ms (finalize, commit, block begin) |
+| store reads on L (l_ss) | none | 0.49-0.50 slots per tx, 3.66-3.69 µs/tx | inside execution |
+| cgroup peak | 23.9 GB | 22.1 GB | |
+| verify | all_ok, blocks 1..944 (full validator) | all_ok, blocks 1..292 (disk3 replayer, VERIFY_STATE=disk3) | |
+
+- bloat10gf: xe in memory is OOM-killed at startup under 24G (status 137); xe over disk3 ran 44,906 (511 blocks,
+  replayed all_ok by the disk3 replayer).
+- Admission in its own process works over disk3: 2.93M admitted, no exit.
+- A full validator cannot replay a disk3 chain on the bloat datasets: the v0 import's regenesis builds block 0 with
+  state root 7afc5fbe (hash 6bdace00), the v2 import's with 29c39c63 (hash 93e22e3c), from the same node input (G lines
+  alike) and the same pre-genesis state root 0e5f58bc. Until the importers agree, disk3 rows are verified by disk3's
+  own replayer (every block re-executed through imp_execute, every root checked), which checks x3 against disk3's
+  general path but not disk3's store or r3 against the full node's.
+- The gap's two parts: ~0.5 slot reads per transaction on L that go to the store (in memory nothing misses), and ~30 ms
+  a block of disk3's commit, finalize and view advance on L. With TL_XE_SRC=0 the same reads were 0.11-0.16 per
+  transaction (386fc444's counters, same box).
+
+## xe leader: finalize takes a sealed block's hashes from its refs (2026-11-30)
+
+*Scope: lone validator, tip20 hot shape, bloat1gf, 150k offered, TL_XE_FULL=1 (blocks proposed at once when full), 60 s cold. Not a node-vs-node comparison.*
+
+A counter build of main (finalize decodes, kept-hash hits and clock reads on the F line) found the pool's one-block
+hash slot (mp_hx) missing for 249 of 371 finalizations with TL_XE_FULL=1 (42 of 329 at the default cadence): the next
+seal (xe_seal_keep) takes the slot before the previous block finalizes, so vt_fin_ovl decoded the block and mp_txh
+hashed every transaction again (6.8M rehashes over the run). 3dea43ab (#783) fills the slot from the sealed block's refs
+(XR_HASH), still held until the next xe_fin_poll; the XP line's fhx= counts it (257-263 of 374 per run).
+
+m4-metal-large AMS (EPYC 9254, server sv_zrPm0d4860KOw), gate 4,060 MHz before every run; xe_box.sh run with the
+settings of "the RPC store's finalize work pruned" plus TL_XE_FULL=1; main 4b98620e (before #783) against 3c8f3561, the same mechanism with a per-ref ownership check (closed as #815 once #783 landed), each arm at
+text pads 0, 1024 and 2048 (one per round), rounds interleaved; every chain replayed all_ok by a STATE_FILES=full
+validator.
+
+| round (pad) | main: landed / L CPU / finalize us/tx | head: landed / L CPU / finalize us/tx |
+|---|---|---|
+| 1 (0) | 115,495 / 5.76 / 1.66 | 115,689 / 5.33 / 1.16 |
+| 2 (1024) | 115,371 / 5.71 / 1.64 | 116,098 / 5.34 / 1.16 |
+| 3 (2048) | 115,518 / 5.74 / 1.61 | 116,254 / 5.29 / 1.15 |
+
+L does 0.4 us/tx less (-7%); landed is flat to +0.6% because L is 70-75% busy and no longer the bound at 150k.
+
+**The same run's profile of L (perf, main at TL_XE_FULL=1, 5.77 us/tx, JIT samples given to their caller):** execution
+2.68 (x3_hot 1.31 of it: x3_ring_need 0.64, x3_put_nonce 0.34, x3_prep 0.34, x3_keys 0.10), finalize 1.42
+(rpc_after_block 0.64, receipt-log encoding lz_pend_step 0.43 since there is no idle loop at this pace, the decode and
+rehash above 0.39, ovl_commit 0.12), seal 0.85 (receipts root mpt_root 0.65 is in execution; xpp_txroot 0.29,
+vt_rewind_to/ovl_home 0.24), the next block's open (vt_at 0.16), admission's drain 0.13 (xin_lref 0.11),
+xin_lsealed 0.09. Syscalls on L in 8 s (strace -c): 18,317 clock_gettime (~520 a block, ~0.002 us/tx), 1,171
+getrusage, 1,164 poll, 944 futex, 542 madvise, 105 fdatasync.
+
+## disk3: the seal decodes only the header of the block it built (2026-11-30)
+
+*Scope: lone validator, disk3 (STATE_FILES=disk3), txgen tip20, bloat1gf, 150k offered, cold phase. Not a node-vs-node comparison.*
+
+m4-metal-large AMS (EPYC 9254, server sv_w8MVao18eN23g), clock gate 4,060 MHz on CPUs 0-7 before every run.
+scripts/engine/xe_box.sh d3run with TL_RPCW=6 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000, main 083e5c20 against the
+change on it, each arm built at text pads 0, 1024 and 2048 (one pad per round), rounds interleaved (base/head,
+head/base, base/head). P-line figures over the busy phase (P t >= 1000). Each chain replayed all_ok, every root
+checked, by disk3's replayer built from the other arm (xe_box.sh verify VERIFY_STATE=disk3 VERIFY_SELF=1: disk3's
+replayer roots with r3 like the producer, so the harness labels it a self-check; d3-head-3's first replay exited
+at start-up, code 8, before block 1, and passed on a rerun with each build).
+
+| round (pad) | main: landed / seal / build us/tx | head: landed / seal / build us/tx |
+|---|---|---|
+| 1 (0) | 47,049 / 1.93 / 15.49 | 49,873 / 1.60 / 14.87 |
+| 2 (1024) | 48,086 / 1.94 / 15.30 | 48,633 / 1.63 / 15.18 |
+| 3 (2048) | 48,301 / 1.94 / 15.35 | 48,278 / 1.61 / 15.13 |
+
+The seal is 0.31-0.34 us/tx cheaper in every round (-17%) and the build 0.17-0.62; landed tx/s is within noise
+(medians 48,086 against 48,633). The serial thread's psamp samples did not match the disk3 run's thread, so there is
+no L-CPU figure for these runs.
+
+## xe leader: the RPC store's finalize work pruned (2026-11-30)
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 150k offered, 60 s cold. Not a node-vs-node comparison.*
+
+**Run.** m4-metal-large FRA (EPYC 9254, server sv_ewOM5GjbnNp8E), 4,059-4,060 MHz all-core on CPUs 0-7 by
+xe_box.sh gate before each run (the first two runs' gates were not recorded), txgen on the same box
+(TXGEN_CPUS=8-23,32-47). Bundles `FULL_R3=1 STATE_FILES=xe`: main dc9da2e0 against the two commits on it
+(hash once: 2fd13409; hash once and read lazily: 6cb0d587; landed squashed as 2735524c). xe_box.sh run with MEM_CAP=24G
+TL_XE_SRC=1 TL_RPCW=8 TL_XE=3 TL_FULL_R3=1 TL_FULL_R3_W=4 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_BS_W=1
+TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 (admission in its own process, the default), rounds rotating the arm
+order, N=3 each. Every chain replayed by a STATE_FILES=full validator, every root checked: all_ok in all 16 runs.
+L's figures over the busy phase (P lines with t >= 1000): finalize = F fin_us per tx, CPU = psamp's serial thread.
+
+**What was redundant (counted).** node/rpc.tl rpc_after_block decoded the finalized block, copied it into its ring
+and decoded the copy again, then re-encoded every transaction and keccaked it for its hash, though xe_seal_keep
+(pr_hx_seal, pp_hx_arm on the other paths) had already left those hashes in the pool's mp_hx keyed to the digest.
+Counters on a lone xe validator with the env above (tests/node/pipe_devnet, tests/xe/lat_send.sh, 350
+transactions): per block 2 decodes and 350 of 350 hashes recomputed; after, 1 lazy decode (transactions kept as
+their bytes, a 0x76 one decoded only when its fee payer field is not empty) and 0 hashes (350 copied).
+
+| default cadence | landed tx/s (load.sh) | L CPU us/tx | L busy | L finalize us/tx | txs/block |
+|---|---|---|---|---|---|
+| main dc9da2e0 | 114,878 / 102,392 / 111,768 | 7.18-7.53 | 80-91% | 2.80-3.20 | 27.2-29.1k |
+| hash once | 104,911 / 102,558 / 102,906 | 5.52-5.55 | 63-65% | 1.10-1.12 | 30.7-30.9k |
+| hash once, lazy decode | 105,295 / 102,920 / 102,886 | 5.25-5.35 | 60-62% | 0.81-0.84 | 30.7-30.9k |
+
+| TL_XE_FULL=1 (cut when full) | landed tx/s (load.sh) | L CPU us/tx | L busy | L finalize us/tx | txs/block |
+|---|---|---|---|---|---|
+| main dc9da2e0 | 111,722 / 112,526 / 111,450 | 7.44-7.56 | 90-92% | 3.20-3.25 | 27.3k |
+| hash once, lazy decode | 116,810 / 116,019 / 116,843 (+4.6%) | 5.71-5.76 | 74-75% | 1.67-1.73 | 27.4-27.6k |
+
+- L does 1.8-2.2 us less CPU per transaction (-24 to -29%); finalize goes from ~3 to under 1 us/tx at the default
+  cadence.
+- At the default cadence the faster leader lands no more: its blocks reach the 8 MiB cap (31,890 tip20
+  transactions) and the pacer (node/val_glue.tl vg_pace_wait: due = parent timestamp + 400 ms - min(last build,
+  200 ms)) then waits up to ~150 ms, so its busy-phase interval is ~288 ms against main's ~235 ms, where the slower
+  leader is never paced. A faster leader is paced longer: every cut on L measures as no gain at the default
+  cadence until blocks are proposed at once when full (TL_XE_FULL=1, 4a86801d, opt-in), where the same change lands
+  +4.6% and L is no longer the bound (74-75% busy).
+- With TL_XE_FULL=1 finalize reads 1.7 us/tx rather than 0.8: b6154f5e encodes the receipts' logs from the idle
+  loop, and with no pacing there is no idle time, so the next rpc_after_block finishes them (lz_pend_finish)
+  inside the F line's time (not checked by a profile).
+
 ## xe leader at ~105k: build vs finalize (main 386fc444 + 4619a824, 2026-11-30)
+
+*Rust cross-check (VERIFICATION.md): the same tree measures 116,265 / 112,148 / 112,147 by load.sh (N=3, 422257c8 box); quote 112k, not the busy-window 113.7k. Chains replay all_ok in Rust 1.19.0.*
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*
 
 **Run.** m4-metal-large FRA (EPYC 9254), 4,060 MHz all-core on CPUs 0-7 (xe_box.sh gate, before and after), txgen on the same box
 (TXGEN_CPUS=8-23,32-47). Tree: main 386fc444 (past 1812e072's r3 fix) merged with 4619a824 (TL_XE_ADM_PROC=1, not
@@ -102,6 +569,8 @@ without perf (each run had perf attached; the busy-phase CPU 7.3-7.6 us/tx is in
 
 ## TigerBeetle's ideas against xe's kernel: the prefetch phase rejected, one core kept (2026-11-30)
 
+*Scope: offline kernel benches, and node rows as a lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold. Not a node-vs-node comparison: xe has not run with peers.*
+
 Analysis and the TigerBeetle source references: docs/engine/xe_tigerbeetle.md. Scripts: scripts/engine/xe_tb.sh (kern, par, node, tb). Box C: m4-metal-large FRA (EPYC 9254), performance governor, 4.035 GHz all-core / 4.134 GHz one core (memlat freq), 2 MiB pages, tree main 386fc444 (past 1812e072's r3 fix) plus this change's bench driver and scripts (no src-tl change outside src-tl/xe/drivers). Every config interleaved round by round, N=3, medians, ranges within 3% unless noted. Superseded first runs on main 0d54265 (before 1812e072; none of these binaries links r3): box A (FRA, 4.03 / 4.14 GHz) agreed within 2% in the kernel, 5% for the shards and 3% in the node; box B (FRA2, the same CPU held at 2.49 GHz by its firmware: acpi-cpufreq, scaling_max_freq 2.9 GHz) at 1.5-1.6x the times, every conclusion the same. TigerBeetle ran on box A (its binary does not depend on the tempolang base) and on box B.
 
 **Kernel: xe_batch's rolling prefetch (pf 8) against TigerBeetle's prefetch phase** (xe_kernbench ALGO 1: each window prefetched whole, then run; ALGO 2: the next window's phase before the current one runs), CPU 2, 1,000,000 transfers, ns/tx, box C [box B, 0d54265]:
@@ -151,7 +620,47 @@ On box A's root RAID1 (resyncing), before the move to a spare disk, the 10,000-a
 
 Reading: the kernel's own prefetch stays (TigerBeetle's prefetch phase costs 1.5-2.4x in the kernel at the same instructions, and in TL_XE=3 nothing better than the rounds' spread, +2.2% for whole blocks); one core executes the hot shape at 6.3-11.8M tx/s, while sharding it buys 1.7-2.45x for 2.8-5.7x the core time; TigerBeetle's whole single-threaded replica costs 1.9-3.3 us of CPU a transfer on the same CPU. docs/engine/xe_tigerbeetle.md has the analysis and the projection.
 
+## Stager timings and the streamed settle: A0 and A1 of docs/EXEC_ENGINE.md idea 6, 977fc18c + the timing change (2026-11-30)
+
+One m4-metal-large (clock gate passed: 8 busy cores at 4,050 MHz), stage100, CPUS=0-7, MEM_CAP=24G, COLD=1. Bundles
+built from 977fc18c with the stager timing change applied (default behaviour unchanged, TL_D3X_LOG=1 for the X
+lines). 150k rows: TPS=150000 TXGEN_PIPES=4 TXGEN_CPUS=8-23 LOAD_ACCOUNTS=1250 --max-pending 0, DURATION=90 per
+phase. Cold-heavy: WORKLOAD=cold PHASES=cold LOAD_ACCOUNTS=1000 DURATION=300 at 50k offered. N=1 per cell (the box
+was shared; xe over disk3 at 75 GiB and the N=2-3 repeats were not run). The X columns cover the node's whole log
+(setup, funding and every phase); tx/s and block p99 are the phase's.
+
+**A0 (default disk3 and xe over disk3):**
+
+| run | tx/s cold / warm | block p99 ms cold / warm | merges, longest | merge KB written per tx | adoption ms p50 / max | longest finalize gap while entries waited | pin waits of 10 ms+ |
+|---|---|---|---|---|---|---|---|
+| disk3, bloat10gf 150k | 49,481 / 49,190 | 372 / 697 | 67, 8.8 s | 1.75 | 110 / 276 | 6.6 s | 0 |
+| disk3, bloat75gf 150k | 46,841 / 46,317 | 527 / 802 | 58, 24.2 s | 1.9 | 501 / 780 | 22.2 s | 0 |
+| xe over disk3, bloat10gf 150k | 61,080 / 61,494 | 456 / 760 | 87, 13.7 s | 1.07 | 117 / 304 | 12.9 s | 0 |
+| disk3, cold-heavy (bloat10gf) | 9,605 | 568 | 34, 9.1 s | 12.6 | 226 / 419 | 0.8 s | 0 |
+
+- The cold-heavy run's 7 r3 restarts settled (`d3x_r3_settle`: the merge in flight waited for, then every layer
+  merged in-line) in 2.8-7.7 s (p50 5.7 s), and their blocks rooted in 4.0-9.5 s (52 s of root time in all).
+- The long gaps at 150k are `v2m_after`'s stall wait on a merge still running, not adoption.
+- d3x_pin_wait never waited (the split mempool process's rd line: waits=0, pinwait_ms=0).
+
+**A1, TL_D3X_SETTLE=stream against merge (fails; merge stays the default):**
+
+| run | settle | tx/s cold (warm) | r3 restarts | restart block root p50 / max | restart root sum | block p99 ms |
+|---|---|---|---|---|---|---|
+| cold-heavy, bloat10gf | merge | 9,605 | 7 | 7.3 s / 9.5 s | 52 s | 568 |
+| | stream | 8,406 (-12%) | 8 | 8.2 s / 11.3 s | 64 s | 7,126 |
+| bloat75gf 150k, TL_D3_R3_MIB=512 | merge | 2,187 (2,025) | 48 | 2.0 s / 4.7 s | 103 s | 2,243 |
+| | stream | 442 (543) | 80 | 2.1 s / 2.3 s | 150 s | 2,211 |
+
+- Streaming cuts the settle (cold-heavy 2.8-7.7 s to 0.05-0.39 s; 75 GiB 0.8-4.0 s to 0.003-0.63 s) but not the
+  restart block's root: what is left is the catch-up and the new workers' rewarm.
+- At 512 MiB the catch-up puts up to K finalized layers (14-49 at the restarts) into fresh pools, which pass the
+  budget at once: r3 restarts every block and merges stop finishing (9 against 50).
+- Neither mode gets a restart block's root under 1 s; that needs r3 bounded without restarts.
+
 ## xe over disk3 at its defaults (TL_XE_SRC=0 TL_V3_PF=4), main 68ca7088: 10 and 75 GiB, cold-heavy, TL_RPCW=6, the chain's import (2026-11-30)
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees; xe over disk3 on the dataset and phases given below. Not a node-vs-node comparison: xe has not run with peers.*
 
 One m4-metal-large (EPYC 9254, clock gate passed: 8 busy cores at 4,060 MHz), stage100 load, CPUS=0-7, MEM_CAP=24G,
 COLD=1; 150k offered with TXGEN_PIPES=4 TXGEN_CPUS=8-23 LOAD_ACCOUNTS=1250 --max-pending 0. The xe bundle ran at its
@@ -176,11 +685,18 @@ front defaults (read back from the node's environ). L's per-stage table from the
 
 ## xe, verified: every block imported by a full validator (2026-11-30)
 
+*Rust cross-check (VERIFICATION.md): rerun at main 422257c8, xe 80,323 and full 37,010 (N=3), every chain replayed all_ok by Rust 1.19.0; tip20 hot shape and 60 s cold only.*
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*
+
 **Superseded, pending a rerun:** these runs used binaries from before 1812e072, which fixed r3's dirty-leaf block tag
 (it aliased every 256 blocks, so long-lived r3 workers could miss dirty leaves). Runs on older binaries do not count.
-The verifying validator here was a plain `STATE_FILES=full` bundle (no FULL_R3: r3 is not linked), so its roots came
-from store/mpt_mem.tl, independent of r3, and its all_ok was a real check of the xe arm's roots; still, the row is
-rerun at 1812e072 or later (same arms, N=3) before it counts.
+Correction (audit): the verifying validator was a `STATE_FILES=full` bundle, and scripts/node-devnet/build-validator.sh
+exports FULL_R3=1 for full builds, so it linked r3 (store/state_r3.tl); r3 was off at run time only because its
+default at this commit (809f5648, after 9dfdcc94) is TL_FULL_R3=0 and the verify step (`bash xe_box.sh verify TAG`,
+which does not pass run's VAR=value arguments) had no TL_FULL_R3 in its environment. The replay logs are gone with the
+box, so 'r3 off in the verifier' rests on the code and the run script, not on a log line. The row is rerun at
+1812e072 or later with the fixed verifier (same arms, N=3) before it counts.
 
 m4-metal-large FRA (EPYC 9254, 4,060 MHz all-core on CPUs 0-7 under load, performance governor, loopback NOTRACK),
 main 809f5648 plus the verifier fix (a1b957b51), scripts/engine/xe_box.sh run (load.sh tempolang@mem, bloat1gf, txgen
@@ -197,6 +713,8 @@ xe lands **2.17x** the in-memory node on the same commit, every block verified. 
 below (its first hot block failed E_GAS_SUM; fixed in 8208c413).
 
 ## Where xe over disk3 beats disk3, and x3 in disk3's validator with disk3's intake: +20.5% at 150k (2026-11-29)
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees; xe over disk3 on the dataset and phases given below. Not a node-vs-node comparison: xe has not run with peers.*
 
 **Profile** (main 335d47ea, one m4-metal-large at 4,060 MHz, bloat10gf, cold phase, DURATION=60, CPUS=0-7,
 MEM_CAP=24G, 150k offered with TXGEN_PIPES=4 TXGEN_CPUS=8-23 LOAD_ACCOUNTS=1250 --max-pending 0, N=3 interleaved).
@@ -252,6 +770,8 @@ with 8f4f3866's change, same load as above (50k: TXGEN_PIPES=1 TXGEN_CPUS=8-15 L
 
 ## xe over disk3, scoreboard X1 at f049e15b: 10 and 75 GiB, 50k and 150k, N=3 (2026-11-29; xe rows UNVERIFIED)
 
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees; xe over disk3 on the dataset and phases given below. Not a node-vs-node comparison: xe has not run with peers.*
+
 **UNVERIFIED.** The bundle runs xe's intake (TL_XE=3 TL_XE_SRC=1), whose first block of hot transactions failed a
 full validator's import at be06ba86 (E_GAS_SUM, see X-M3a below); load.sh does not import the chain, so these rows
 stand until the intake fix lands and each run's chain is imported (scripts/engine/xe_box.sh verify).
@@ -290,7 +810,9 @@ refuses 0.44-0.56M sends a phase at 10 GiB and 1.0-1.1M at 75 GiB.
   against disk3's ~259 ms. Its CPU per transaction is the lowest measured (86 us against disk3's 112).
 - Import at 10 GiB: Rust 684 s, xe 72 s; at 75 GiB xe 609 s. Startup to ready: Rust 0.27 s, xe 4.77 s (75 GiB 5.60 s).
 
-## xe milestone X-M3a (be06ba86) on the bench: xe node vs the in-memory node vs Rust, N=3 interleaved, bloat1gf (2026-11-29)
+## xe milestone X-M3a (be06ba86) on the bench: xe vs the in-memory full node vs Rust tempo, lone validators, N=3 interleaved, bloat1gf (2026-11-29)
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*
 
 **INVALID pending a rerun (the xe rows).** At be06ba86 under TL_XE_SRC=1 TL_XE=3 the first block of hot transactions
 fails a full validator's import (E_GAS_SUM: the intake published its facts before its gas table was set), and load.sh
@@ -335,6 +857,8 @@ CPU per transaction is the node's CPU over the run divided by (tx/s x 60 s).
 
 ## xe over disk3 bundle (pack.sh STATE_FILES=xe XE_COLD=disk3) at 75 GiB and under the cold-heavy load (2026-11-29)
 
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees; xe over disk3 on the dataset and phases given below. Not a node-vs-node comparison: xe has not run with peers.*
+
 The scoreboard-ready bundle of 424b6ca0 (`STATE_FILES=xe XE_COLD=disk3 sh scripts/harness/pack.sh OUT`; the front
 runs it with TL_XE=3 TL_XE_SRC=1 TL_V3_PF=1 TL_PAR=0 TL_WARM_BUILD=0, read back from the node's /proc environ)
 built from tree 8ca14e00, against the disk3 bundle of the same tree, one m4-metal-large (EPYC 9254; clock gate
@@ -363,7 +887,9 @@ run (page cache included), as for disk3 before.
 - Cold-heavy at 75 GiB both are device-bound (~36 KB read per transfer) at ~2-3k tx/s; xe's warm phase answered
   1.14M sends "txpool is full" (-32003), its admission pool full behind the slow blocks.
 
-## xe milestone: the in-memory xe node under load.sh at the scoreboard's 24G, with its own intake (2026-11-29)
+## xe milestone: xe in memory, a lone validator, under load.sh at the scoreboard's 24G, with its own intake (2026-11-29)
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*
 
 **INVALID, pending a rerun (found after it landed):** under TL_XE_SRC=1 TL_XE=3 the first block of hot transactions
 was invalid (a full validator rejects it with E_GAS_SUM): xe_in.tl published the chain's facts to the front workers
@@ -399,6 +925,8 @@ bytes (xe_pipe.tl), with ROOTS' r3 workers computing the state root. Memory at ~
 10.95 GB, file 10.07 GB of which shmem 8.13 GB.
 
 ## xe over disk3 with xe's own intake (TL_XE_SRC=1) against disk3's default, and the RPC fix it needed (2026-11-29)
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees; xe over disk3 on the dataset and phases given below. Not a node-vs-node comparison: xe has not run with peers.*
 
 xe over disk3 (STATE_FILES=xe XE_COLD=disk3, packed as disk3) with xe's intake taking the RPC's transactions
 (TL_XE_SRC=1: front workers stage and recover them, admission runs in the consensus process, no mempool
@@ -457,6 +985,8 @@ m4-metal-large FRA (EPYC 9254), 4,060 MHz busy (turbostat), tree ec892527 (branc
 
 ## xe over disk3, rerun with the on-demand ring fill: TL_XE=3 holds, m4-metal-large at aa63aee5 (2026-11-29)
 
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees; xe over disk3 on the dataset and phases given below. Not a node-vs-node comparison: xe has not run with peers.*
+
 The rerun of the first xe-over-disk3 box run (below) on main aa63aee5, after xe's scheduler replaced
 TL_XE=3's whole-ring fill with an on-demand fill per block (fc6f985c): the ring slots a block reaches, the
 seen entries of the hashes they evict and each candidate's own seen entry, in prefetch rounds. One
@@ -514,6 +1044,8 @@ TL_XE=3's counters (medians over the 3 runs; per hot transaction where so stated
   27,505 there; disk3's default 35,936 vs 34,722): compare arms within a run.
 
 ## xe over disk3: first box run, m4-metal-large at af4f4aec (2026-11-29)
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees; xe over disk3 on the dataset and phases given below. Not a node-vs-node comparison: xe has not run with peers.*
 
 The first end-to-end run of the execution engine xe over disk3's state (STATE_FILES=xe XE_COLD=disk3,
 docs/engine/state_iface.md section 7, phase 1: disk3's overlay the one source of truth, xe's arenas a
@@ -574,6 +1106,8 @@ The serial thread per included transaction (median over full blocks past 20, fro
 
 ## xe end to end on the node: load.sh, TL_XE=1 vs the in-memory node (2026-11-29; DIAGNOSTIC, not a scoreboard row)
 
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*
+
 Not a scoreboard result: at the scoreboard's MEM_CAP=24G the xe arm is OOM-killed (3 of 3 runs), so these
 rows ran both arms at MEM_CAP=32G. m4-metal-large FRA (EPYC 9254, 4,057 MHz all-core on CPUs 0-7 under load,
 performance governor, loopback NOTRACK), main 7994e090, scripts/storage/load.sh tempolang@mem bloat1gf, tip20
@@ -603,6 +1137,8 @@ SCHED's trim (94343de) and a 512-byte raw cell in xe_src (applied locally) did n
 intake (front workers -> admission, no mirrored state) removes the second copy; the scoreboard row waits for it.
 
 ## xe leader (L): the root wait, the hot segment streamed to r3 in chunks, and r3's worker count (dev, 2026-11-29)
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*
 
 **Bench box (2026-11-29, later).** m4-metal-large FRA2, 4,059 MHz busy (turbostat), main at 20:57 UTC (with b5f9b071), FULL_R3=1 STATE_FILES=xe bundle, scripts/engine/xe_box.sh, tip20 at 150k offered, bloat1gf, CPUS=0-7, TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000. Root wait: the XP lines' x3_r3w_us per transaction over blocks of 1,000+ transactions; tx/s from load.sh.
 
@@ -657,6 +1193,8 @@ W=2 with and without the chunks (TL_XE3_R3E_N=99999999 for the old order) at 24G
 diagnostic, reading XP's x3_r3w_us, x3_emit_ns and the r3: lines.
 
 ## xe leader (L): the ring slots' record handles, the hashes' prefetch, admitted records skip the walk (2026-11-29)
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*
 
 m4-metal-large FRA (EPYC 9254), 4,060 MHz all-core on CPUs 0-7 (gate), scripts/engine/xe_box.sh run: load.sh txgen
 tip20 at 150k offered, bloat1gf, MEM_CAP=32G, bundle `FULL_R3=1 STATE_FILES=xe`, TL_XE=3 TL_FULL_R3=1 W=2 TL_PAR=0
@@ -719,6 +1257,8 @@ all_ok=1 on the mix (14 blocks) and txg (11).
 
 ### With xe's intake (TL_XE_SRC=1) at MEM_CAP=24G: admitted records skip prep (2026-11-29)
 
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*
+
 The same box model and recipe with TL_XE_SRC=1 and MEM_CAP=24G (the scoreboard's cap), no perf attached: base = main
 630a535 (just before this change), treatment = main 219a75d (this change). Runs w1 (treatment, warm-up with perf,
 dropped) t1 b1 t2 b2 t3 b3. Landed tx/s from the node's P lines (blocks of 1,000+ txs, first to last); the split from
@@ -738,6 +1278,8 @@ w1, against ~10% with the v0 feed), which is why emit is 0.69 here and 1.19 ther
 blocks).
 
 ### Admission's account indexes as the kernel's (TL_XE_SRC=1, MEM_CAP=24G) (2026-11-29)
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*
 
 **What was left in records prep.** With xe's intake, x3_prep skipped an admitted record's walk, recovery and hashes,
 but still mapped its accounts and tokens into xi's own index (src-tl/xe/xe_idx.tl): two xi_get probes (a hash, a
@@ -798,6 +1340,8 @@ applied locally (it is not in this change); on main that run fails in both arms.
 
 ## xe leader: the block store's writes on a forked writer (TL_BS_W=1) (2026-11-29)
 
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*
+
 m4-metal-large FRA (EPYC 9254), scripts/engine/xe_box.sh run as in the section below (load.sh txgen tip20 at
 150k offered, bloat1gf, MEM_CAP=32G, bundle `FULL_R3=1 STATE_FILES=xe`, TL_XE=3 TL_FULL_R3=1 W=2 TL_PAR=0
 TL_WARM_BUILD=0 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 TL_FULL_R3_STATS=100), psamp on every run and perf
@@ -838,6 +1382,8 @@ OOM). Default off: with STATE_FILES=disk3 the state's durable head could then pa
 kill (vg_store_replay exits 64); the in-memory node (full / xe) replays from the store and has no such order.
 
 ## xe leader (L): emit and the ring fill prefetch their slot-table cells (2026-11-29)
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*
 
 m4-metal-large FRA (EPYC 9254), 4,060 MHz all-core on CPUs 0-7 (gate), scripts/engine/xe_box.sh run as
 in the section below: load.sh txgen tip20 at 150k offered, bloat1gf, MEM_CAP=32G, bundle `FULL_R3=1
@@ -888,6 +1434,8 @@ past the prefetch), emit's writes (~1.1 without receipts), the record prep (0.75
 the receipts root and the r3 wait (~1.5).
 
 ## xe leader (L) split under TL_XE=3 + r3, and the early r3 stream (2026-11-29)
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*
 
 m4-metal-large FRA (EPYC 9254), 4,060 MHz all-core on CPUs 0-7 (gate), scripts/engine/xe_box.sh run: load.sh
 txgen tip20 at 150k offered, bloat1gf, MEM_CAP=32G, bundle `FULL_R3=1 STATE_FILES=xe`, TL_XE=3 TL_FULL_R3=1 W=2
@@ -947,6 +1495,8 @@ block), and the block store's checksum and copies on L (~0.6).
 
 ## xe e2e: TL_XE=1 vs TL_XE=3 under load (2026-11-29)
 
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*
+
 m4-metal-large (EPYC 9254), performance governor, 4.06 GHz all-core on CPUS=0-7 before and after, scripts/engine/xe_box.sh (load.sh txgen tip20 at 150k offered, bloat1gf, TXGEN_PIPES=4, --max-pending 0, COLD=1, 60 s cold phase, TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 TL_PAR=0 TL_WARM_BUILD=0), MEM_CAP=32G (diagnostic: the scoreboard's 24G waits on intake without the mirrored mempool process), STATE_FILES=xe bundle at main c1eaf09, r3 off, arms interleaved, N=3. Landed tx/s is load.sh's tps.
 
 | arm | tps (rounds 1-3) | block p50 / p99 ms | kernel txs / passed |
@@ -957,6 +1507,8 @@ m4-metal-large (EPYC 9254), performance governor, 4.06 GHz all-core on CPUS=0-7 
 With r3 roots (TL_FULL_R3=1, W=2; a second bench box, bundle FULL_R3=1 at 354a3559, N=2; landed counted from the node's P lines because load.sh's RPC summary times out at this rate, and the P-line count reads ~4.5% above load.sh where both exist): TL_XE=3 ~55.7k / ~56.1k, TL_XE=1 ~53.1k / ~52.3k; x3_hot 3,135,139 of 3,138,290 transactions (99.9%), x3_fill 20,000, leader exec window 7.5 us/tx including the root wait. Same box at 4be7d33b: full node + r3 40,499 / 40,700 / 40,128 (load.sh); TL_XE=1 without r3 40,004 / 39,711 / 39,891 (load.sh).
 
 ## xe TL_XE=3: the pipeline's hot segment on the kernel, builder bench (2026-11-29)
+
+*Scope: offline bench of xe's kernel or builder, tip20 hot shape, two tokens, pathUSD fees; no node.*
 
 m4-metal-large (EPYC 9254), performance governor, 4.04 GHz all-core on CPUs 0-7 (before and after), main 7994e09, scripts/node-build/bench.sh XE_PIPE=1 (the STATE_FILES=xe pipeline's propose path), TXG=1 ACCOUNTS=1000 PER=48 FEED=4000 VALID=25, TASKSET=4 (one core), 48,000 transfers, three arms interleaved, N=3:
 
@@ -970,6 +1522,8 @@ Chains are identical to TL_XE unset on every input of tests/node/xe_x3. With adm
 
 ## xe X-M1: the serial kernel inside the offline builder (2026-11-29)
 
+*Scope: offline bench of xe's kernel or builder, tip20 hot shape, two tokens, pathUSD fees; no node.*
+
 m4-metal-large (EPYC 9254), performance governor, ~4.06 GHz all-core on CPUs 0-7, main 6bab3e5, scripts/engine/xe_m1_bench.sh (A_CPU=4, N=3 interleaved, ACCOUNTS=1000 PER=48 FEED=4000 VALID=25, 48,000 transfers in 4,000-tx blocks), exec window = imp_execute less the state and receipts roots, microsecond timer. Chains with TL_XE=1 and unset are cmp-identical (tests/node/xe_m1), and the shadow mode agrees on all 48,000 transactions.
 
 | input | today's serial path (fast lanes) | xe (TL_XE=1) | xe: gather / kernel / write-back |
@@ -980,6 +1534,8 @@ m4-metal-large (EPYC 9254), performance governor, ~4.06 GHz all-core on CPUs 0-7
 Instructions (deterministic, development machine): TXG 64,882 -> 21,455 per tx (gather 6,262, kernel 1,371, write-back 3,557, the import's own ~10.3k). The rest of the 1.64 us is the import's loop, receipts and their trie puts. Analysis: docs/EXEC_ENGINE.md section 1; design: docs/engine/xe_m1.md.
 
 ## xe X-M0: microbenchmarks for the in-memory execution engine (2026-11-28)
+
+*Scope: offline bench of xe's kernel or builder, tip20 hot shape, two tokens, pathUSD fees; no node.*
 
 m4-metal-large (EPYC 9254), governor performance, 4.04 GHz all-core on CPUS=0-7 under load, 1,536 reserved 2 MiB hugepages, main e65bdd2, N=3 interleaved, medians. Scripts: scripts/engine/xe_kern.sh (CPU=2) and scripts/engine/xe_sys.sh (CPUS=0-7, RING_PAIRS='0:1 0:6'). Analysis and the cost model: docs/EXEC_ENGINE.md sections 1-3.
 
@@ -1616,6 +2172,8 @@ past a memory budget (TL_D3_R3_MIB, default 1,536 MiB per worker). Bench box
 
 ### public-mix on the bench box, Rust vs disk3 (2026-11-28)
 
+*Rust cross-check (VERIFICATION.md): 1.13x is at a 6k offer both nodes keep up with, not capacity. At one pipeline's ceiling (TPS=40000, e0265fd8, N=3) Rust leads: bloat1gf 11,723 vs 10,686 (24G), bloat10gf 10,980 vs 5,354.*
+
 **Matched offer, the scoreboard's public-mix row from 2026-11-28.** The
 offer is about 1.1x what each node includes under a flood, so both pools take
 the mix as offered rather than choosing it. Here that is TPS=6000 with
@@ -1725,6 +2283,56 @@ held at 2,500 MHz was rejected), two runs per arm alternating:
   compares them. Both refuse 81-85% of sends; which sends each pool keeps
   decides the mix.
 - Rust still stalls (block p99 7.6-8.8 s); disk3's p99 stays near 530 ms.
+
+### Node-level layout spread: xe over disk3 at 150k, K=4 pads (2026-11-30)
+
+How much code placement alone moves included tx/s at the node level. One m4-metal-large in AMS (EPYC 9254, server
+sv_mgWeN6wZO5Yd7, performance governor, loopback NOTRACK, clock gate before every run: cores 0-7 4,050-4,075 MHz). Main
+6abe7071, the xe-over-disk3 bundle (`STATE_FILES=xe XE_COLD=disk3`, its defaults) packed four times at TL_TEXT_PAD 0, 928,
+1824 and 2784 bytes (the whole program moved; the syms show every function shifted by the pad). scripts/engine/xe_box.sh
+d3run: bloat10gf, txgen tip20 at 150k offered (4 pipelines on TXGEN_CPUS=8-23), cold phase 60 s, node CPUS=0-7, MEM_CAP=24G.
+Two runs per pad, eight in a shuffled order. The first run's chain was replayed by Rust 1.19.0 (scripts/verify/rust_replay.sh:
+302 blocks, every header, root, receipt and bloom matched); the other seven ran without a replay (~20 min each), so this is
+a method measurement, not a scoreboard row.
+
+| Pad (bytes) | Included tx/s (2 runs) | Mean | Offered (RPC answered) | Block p50 / p99 | Node CPU / tx |
+|---|---|---|---|---|---|
+| 0 | 64,502 / 61,631 | 63,066 | 66.3-66.9k | 238-244 / 447-449 ms | 76-79 us |
+| 928 | 60,581 / 61,708 | 61,144 | 65.5-66.4k | 236-240 / 448 ms | 79 us |
+| 1824 | 62,126 / 61,166 | 61,646 | 65.5-67.1k | 236-242 / 448-454 ms | 79 us |
+| 2784 | 60,940 / 62,032 | 61,486 | 65.6-66.5k | 236 / 447-448 ms | 79 us |
+
+- Across pads: mean 61,836, sd_pads 847 (1.4%), range 3.1% (61,144-63,066). Within a pad the two runs differ by up to
+  2,870 (pooled noise_sd 1,206, 2.0%), larger than sd_pads: at N=2 per pad the layout effect is not separated from
+  run-to-run noise, and no pad stands out beyond it (pad 0's mean rests on one high run).
+- These runs are bound by the offer: txgen's four pipelines on 16 cores of the node's box deliver ~66k tx/s, of which the
+  node includes ~93%.
+- For node-level A/Bs on this method: run-to-run noise (~2%) is the larger term, so an A/B claiming under ~3-4% needs more
+  runs per arm (N >= 6, interleaved) whatever the layout; adding K=4 pads costs nothing extra at that N and covers the
+  ~1.4% placement term.
+
+### X2 at 386fc444: xe over disk3 (TL_XE_SRC=0 TL_V3_PF=4) vs disk3, UNVERIFIED (2026-11-29)
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees; xe over disk3 on the dataset and phases given below. Not a node-vs-node comparison: xe has not run with peers.*
+
+**Unverified and partial.** No chain check ran: the disk3 replayer (scripts/engine/xe_box.sh d3run, verify with VERIFY_STATE=disk3) landed after these runs, and the verified rerun (X2b) will use it. Bundles at main 386fc444 (past the r3 fix 1812e072): `STATE_FILES=xe XE_COLD=disk3` (its defaults TL_XE_SRC=0 TL_V3_PF=4 TL_PAR=0 TL_WARM_BUILD=0, no TL_* set) and `STATE_FILES=disk3`, alternating on the same box. Two m4-metal-large boxes in AMS (EPYC 9254, performance governor, loopback NOTRACK, clock gate before every 150k run: cores 0-7 4,050-4,071 MHz). Both phases, DURATION=90, MEM_CAP=24G, COLD=1. 50k: CPUS=0-7, one txgen pipeline, LOAD_ACCOUNTS=2000, N=3. 150k: W4's txgen (TXGEN_PIPES=8, LOAD_ACCOUNTS=625 each, `--max-pending 0`), node CPUS=0-7 (TXGEN_CPUS=8-23,32-47) or 0-15 (TXGEN_CPUS=16-23,32-47). The 150k cells are cut short: a harness bug repeated each 150k load three times back to back, and the boxes' 2 h ran out; the 16-core row has one 75 GiB run and none at 10 GiB. Rust's rows are M2f's (Rust does not use r3; 8 cores only).
+
+| Cell (cold / warm tx/s) | xe over disk3 | disk3 | Rust (M2f) |
+|---|---|---|---|
+| 10 GiB, 50k (N=3) | **40,596 / 40,964** [40,229-40,735] | 40,417 / 40,787 [40,082-40,421] | 22,054 / 22,469 |
+| 75 GiB, 50k (N=3) | **39,211 / 39,949** [39,032-39,251] | 38,516 / 39,050 [38,259-38,745] | 21,276 / 21,692 |
+| 10 GiB, 150k, 8 cores | **59,591 / 44,840 and 59,914 / 47,690** (N=2) | cut off | 18,247 / 18,923 |
+| 75 GiB, 150k, 8 cores | 55,208 / OOM-killed (N=1) | 46,059 / OOM-killed (N=1) | 15,864 / 15,848 |
+| 75 GiB, 150k, 16 cores | 55,037 / OOM-killed (N=1) | | |
+
+| Median | xe over disk3 10 GiB 50k | disk3 10 GiB 50k | xe over disk3 75 GiB 50k | disk3 75 GiB 50k |
+|---|---|---|---|---|
+| Block p50 / p99, cold | 337 / 428 ms | 287 / 428 ms | 341 / 428 ms | 289 / 429 ms |
+| Node CPU per tx | 96 us | 103 us | 101 us | 109 us |
+
+- At 50k both arms take what one pipeline offers (~42k); xe over disk3 leads by 0.4-1.8% at 7-8% less CPU per transaction.
+- At 150k with W4's txgen, xe over disk3 includes 59.6-59.9k cold at 10 GiB (W4 measured 59,023, also unverified), 305 ms block p50; its warm phase falls to 44.8-47.7k, with 43k sends a phase failing in receipt collection after the send.
+- At 75 GiB and 150k every warm phase was OOM-killed at MEM_CAP=24G (xe over disk3 at 8 and 16 cores, disk3 at 8): that cell does not fit 24G at this offered rate.
 
 ### m4-metal-large at 630a535a, disk3 M2f (2026-11-29)
 
@@ -2126,6 +2734,8 @@ r3-rust [46289644274](https://github.com/tempoxyz/tempo-multi-region-benchmark/a
   setup is its admission path. Networked runs use `--signing-workers 16`
   from N3 on.
 
+*Rust cross-check (VERIFICATION.md): N3b's Rust arm predates the benchmark repository's Rust tuning (default pools, no maxperf build, immediate consensus verification) and refused half its sends. Rerun at b803e214: this harness 29,228 vs 13,282 (2.20x); tuned Rust arm 28,949 vs 17,080 (**1.69x**). Rust 1.19.0 re-executed all 20 exported disk3 tip20 phases all_ok.*
+
 **N3b matrix, disk3 at acb97057 vs Rust 1.19.0** (2026-11-30, run by W2),
 the rerun of N3 past 1812e072 (N3 is withdrawn with every pre-fix result).
 4 validators in us-east-1, uncapped (`--max-pending 0`), 16 signing workers,
@@ -2432,6 +3042,22 @@ The load A/B again, now that intake is no longer the cap (admission prefetch off
 - Per-stage us/tx on the pipelined serial thread (scripts/engine/budget.py, full blocks after block 20; 150k / 50k): execute 16.83 / 13.54, select 4.50 / 3.44 (lane merge 3.74 / 2.77), finalize 2.75 / 2.25 (commit 1.88 / 1.54), attach 1.19 / 0.80 (all of it the keep into the stager: r3's wait is 0), broadcast 0.80 / 0.78, done 0.41, post 0.17, seal 0.13, glue 0.19. Total of stages 26.96 / 21.55. Every stage is within its ratchet.
 - What the pipeline saves on this config is small: r3's root wait (0 here; 5.6% of the plain thread in docs/engine/disk3_profile.md) and the seal (0.13). It pays the keep at attach (1.2 us/tx) and executes on a provisionally sealed overlay. The serial step is execution plus selection plus finalize, which no pipeline overlap removes on one thread. So pipelined disk3 stays off by default: pack.sh unchanged.
 
+
+## Pipelined disk3 at 150k offered, and the deferred root with peers (TL_PIPE_NET): both lose (2026-11-30)
+
+docs/engine/disk3.md section 10.1 has the method and the full tables. An m4-metal-large bench box (EPYC 9254,
+FRA, server sv_ogXka9rlX0JdB, 48 busy loops 3,572 MHz), main 807f595c, bloat10gf, 150k offered with
+TXGEN_PIPES=4 LOAD_ACCOUNTS=1250 --max-pending 0 (the disk3 M2c high-offered method), rotated, N=3:
+
+- **disk3 pipelined (TL_PIPE=1) -12.2% cold, -13.5% warm, no overlap**: 46,972 -> 41,234 cold
+  (worst d3 46,560 > best d3pp 41,658), 48,351 -> 41,807 warm. Root on the leader's path 20.6 -> 14.6 ms a
+  block, of it the attach's wait 17.1 ms (the stager keep); interval 309 -> 316 ms mean; txgen offered
+  ~51k -> ~43k.
+- **AWS, 4 validators, TL_PIPE_NET=1 (wip/w3-pipe-net) against TL_PIPE=1, both orders: -13.1% and -12.0%**
+  (32,576 -> 28,320 and 32,190 -> 28,314 tx/s; runs 46436808394, 46436835811). N's root wait falls to
+  ~3 ms and the proposer's roots halve (11.6-12.0 -> 6.0 ms), but the vote waits for the next block's
+  whole build (~280 ms p50), so pa_ms rises 384-409 -> 442-471 ms. Not landed.
+
 ## Method
 
 - Host: dev-georgios (32 cores, 62 GB RAM, NVMe md RAID). It is shared: other
@@ -2463,6 +3089,9 @@ The load A/B again, now that intake is no longer the cap (admission prefetch off
   same image without changing the governor. Compare rows across boxes or
   governors with that in mind; each row's Rust column, on the same box, is
   the matched reference.
+- Loopback conntrack (engine decision, 2026-11-29): conntrack/nftables on loopback costs ~1.9 us/tx in the front workers alone, so every bench arm (disk3, xe, xe over disk3, in-memory, Rust) runs with raw-table NOTRACK on lo (`iptables -t raw -A PREROUTING -i lo -j NOTRACK`, `-A OUTPUT -o lo -j NOTRACK`), set before the first run and recorded with the box's clock files. The bench boxes have done this since bench box 28 (public-mix at a3b1e341, 2026-11-28), and scripts/engine/xe_box.sh's setup always has. Earlier bench-box rows (M2d and before) and rows from stage100.sh or bench-box loads run elsewhere had conntrack on.
+- Chain-import verifier independence (engine decision, 2026-11-29): the verifier must compute roots without r3 (its own trie), or a bug in r3 would pass on both sides. Every STATE_FILES=full bundle packed with scripts/node-devnet/build-validator.sh's default links r3 (FULL_R3=1), and r3 runs in it only when TL_FULL_R3=1 is in the verifier process's own environment (the default between 2211b723 and 9dfdcc94). A verified row counts when its verify bundle's commit is after 9dfdcc94, TL_FULL_R3 reached the verifier at most as an xe_box.sh run argument (which verify does not inherit), and its verify logs do not contain 'state_full: r3 roots'. Until xe_box.sh pins this itself, bench verify bundles are packed fresh at the run's commit with FULL_R3=0 (store/state_r3_none.tl) and run with TL_FULL_R3=0; each verified row states its verifier's build and environment.
+- Code layout (engine decision, 2026-11-29, from docs/PERF.md's layout study at d159a072): where the linker places the text alone moves xe micro-benchmarks 2.5-6% (an A/A at K=8 pads: xe_kern 20k parts=7 range 2.46%, 1M parts=7 3.0-3.5%, 1M parts=0 5.4-6.0%) and replay 0.2-0.4% (sd_pads inside its ~1% run noise). So xe_kern, xe_sys and r3_bench A/Bs run scripts/bench-box/layout-ab.sh with K >= 8 text pads (TL_TEXT_PAD) and N >= 4 rounds per pad, interleaved and shuffled, and call a win or loss only when ci95_pads (the pad as a random effect) excludes 0. Replay A/Bs run scripts/bench-box/ab.sh with N=8, plus K >= 4 pads for effects under 0.5%. Every such row reports sd_pads, runs on a fast server (clock gate passed) and records the server id and MHz. Whether node-level included tx/s needs pads too is being measured (xe over disk3 at 150k, K=4 pads): until then a node-level A/B claiming under ~3% says it ran at one layout.
 - Per-transaction CPU budget (from 2026-11-27): every bench-box
   scoreboard runs `python3 -I scripts/bench-box/budget.py <results.jsonl>`,
   which derives node CPU per included transaction per load run (load.cpu_ms
@@ -2580,3 +3209,29 @@ on cores 0-7, syscall tracepoints, the node's P and F lines):
 
 Measured (dev-georgios, 
 [stdout cut after its first 131072 bytes: the command printed 169559 bytes in all, stdout and stderr together, and /tmp/nanocode/local/tasks/btj8l7n4x.output holds them]
+
+## Rust replay verify, first run: Rust tempo accepted every block of a 150k xe chain (2026-11-30)
+
+N=1, a verifier measurement, not a tx/s row. One m4-metal-large (FRA, server sv_XDO7NYJGD5Pgw, EPYC 9254; xe_box.sh gate
+4,060 MHz all-core on CPUs 0-7 before and after), main 3dea43ab (after da80e1c2, which made Rust's replay verify's
+default). scripts/bench-box/setup.sh, `sudo -E bash scripts/engine/xe_box.sh setup`, `FULL_R3=1 STATE_FILES=xe xe_box.sh
+pack`, then `xe_box.sh run` with MEM_CAP=24G and the xe scoreboard's env (TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0
+TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=8 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000), bloat1gf, 150k offered.
+
+| | blocks | result | wall |
+|---|---|---|---|
+| the run | finalized 324 (222 in the cold phase), 6,654,383 txs, up to 31,890 a block | tx/s 106,229 cold, block p50/p99 288/428 ms, no OOM | 60 s phase |
+| Rust's replay (tempo-reth 1.19.0, 697ea978, stage100's release) | rust_blocks 324 = verify_n 324 | rust_import_ok=1, all_ok, Rust's block 324 hash = the run's finalized 13d3b46b...; no first_bad | rust_wall_s 1,391 |
+| tempolang's full validator (mpt_mem against the producer's r3) | 324 | import_ok=1, all_ok | 119 s |
+
+- `xe_box.sh show` printed tps=106228.8 (no label): the first row Rust tempo verified.
+- Block 1 links to block 0 over the init alloc (rust_replay.sh's block0=merged), not to the devnet genesis's own header
+  (0x93e22e3c...): the merged-genesis path is the one a real xe chain takes.
+- Rust's wall: about 84 s importing bloat1gf into its base datadir (once per binary) and regenesis, 54 s for block 1
+  (the first pipeline run indexes the dump's history), then about 4 s a full block, one pipeline run each: about 12x
+  the tempolang validator's replay. RR_CHUNK would cut it at the cost of per-block state roots.
+- What the run exposed: `xe_box.sh setup` (root) left $SD root's after stage100 formats /data, so `xe_box.sh pack` as
+  the box user could not write its bundle. setup now hands $SD back to the sudo user, and pack refuses an unwritable
+  directory up front (tests/harness/guards.sh pack_owner).
+
+<!-- end: docs/REAL_STATE.md; add new rows and sections above this line -->

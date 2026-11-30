@@ -7,7 +7,7 @@
 class=out-of-order-state
 fix="planted (xe_st.tl: @modifies() on the shard-side entry write)"
 file=xe/xe_st.tl
-edit='s/(fn xw_se_set\(e: u64, kid: u64, kind: u64, val32: u64, old32: u64\) -> u64 \{\n)/$1    xs_boff = kid;\n/'
+edit='s/(fn xw_se_set\(e: u64, kid: u64, kind: XsKind, val32: u64, old32: u64\) -> u64 \{\n)/$1    xs_boff = kid;\n/'
 build=files:xe_st
 expect=131
 at='xs_boff = kid;'

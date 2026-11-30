@@ -12,6 +12,8 @@
 // must be the newest layer's: a merge that would make another state halts.
 // On a real file it runs in a forked process (the section below).
 
+@deterministic;
+
 session Merge {
     -> Planned by v2m_plan;
     Planned -> Written by v2m_write;
@@ -442,6 +444,42 @@ fn v2e_advance_lim(slot: u64, lim: u64) -> u64 {
     return 1;
 }
 
+// In a reader that reads the pages alone (a slot from v2e_reserve_gen: r3's
+// workers under given roots, store/v3_r3p.tl): its view moved to the
+// node's newest generation, pinned before it is loaded (v2_rd_load: the
+// index, meta chain and tries), no layer taken. A torn or changing view, or
+// a page freed before the pin was seen, is tried again. 0, or 1 when no
+// generation was taken in V2E_TRIES tries.
+fn v2e_advance_gen(slot: u64) -> u64 {
+    if slot == 0 || slot > V2E_SLOTS {
+        return 1;
+    }
+    let i = slot - 1;
+    let t = 0;
+    while t < V2E_TRIES fuel V2E_TRIES {
+        t = t + 1;
+        let s1 = v2l_view_seq();
+        if (s1 & 1) == 1 {
+            v2wd_nap(50);
+        } else {
+            let g = v2l_view_word(1);
+            pf_w64(v2e_sp(i), 16, 0, wadd(g, 1));
+            if v2l_view_seq() == s1 {
+                if g == v2e_rgen {
+                    return 0;
+                }
+                if v2_rd_load(g) == 0 {
+                    v2e_rgen = g;
+                    v2e_advances = wadd(v2e_advances, 1);
+                    return 0;
+                }
+                v2e_rgen = V2_NONE;
+            }
+        }
+    }
+    return 1;
+}
+
 // The view a reader holds (after v2e_advance) into out: 0 its superblock
 // generation | 8 layers | 16 finalized ones | 24 the pending layer's id + 1
 // (0: none; read it with store/v2_delta.tl's v2l_id_* accessors) | 32 its
@@ -490,7 +528,7 @@ fn v2e_adoptions() -> u64 {
 // --- the job ---------------------------------------------------------------------
 
 // In the child: the merge, then exit with its code (never returns).
-fn v2m_child(ppid: u64) -> u64 {
+fn v2m_child(ppid: u64) -> ! {
     v2wd_pdeath(ppid);
     // the kept (unfinalized) segments are this copy's to undo: the merge
     // roots the finalized state
@@ -563,7 +601,7 @@ fn v2m_kill(c: MjLive) -> u64 {
     return 0;
 }
 
-fn v2m_abort(code: u64) -> u64 {
+fn v2m_abort(code: u64) -> ! {
     let i = 0;
     while i < 1 fuel 1 {
         let c = v2m_unpark(i);
@@ -948,7 +986,7 @@ fn v2m_parse() -> u64 {
             let de = v2x_de(x2, ci2);
             let pg = v2_pgb(4);
             let cp = pf_r32(de, V2X_DE, 24);
-            if v2_pget(cp, pf_r32(de, V2X_DE, 28), PF_IX, pg) == 0 {
+            if v2_pget(cp, pf_r32(de, V2X_DE, 28), PageKind.Ix, pg) == 0 {
                 return 2;
             }
             if v2x_load_chunk(x2, ci2, pg) != 0 {
@@ -1071,7 +1109,7 @@ fn v2m_adopt() -> u64 {
 const V2G_MKB = 4194304;
 const V2G_MKCAP = 131071;         // (V2G_MKB - 32) / 32
 
-@total fn v2g_mk_off() -> u64 {
+@total fn v2g_mk_off() -> Off {
     return V2G_XB - V2G_MKB;
 }
 
@@ -1135,7 +1173,7 @@ fn v2g_export() -> u64 {
         rlp_copy_from(w, V2K_SE, 24, v2_trp(t), V2_TRE, 0, 32);
         v2_s_cp(mpt_sl(w, V2K_SE, 56, V2_SE), s);
         o = o + V2K_SE;
-        if v2_s_kind(s) == V2_LEAF && pf_r8(s, V2_SE, 66) == 1 {
+        if v2_s_kind(s) == V2Kind.Leaf && pf_r8(s, V2_SE, 66) == 1 {
             rlp_copy_from(mpt_sl(v2g_xb, V2G_XB, o, V2_VE), V2_VE, 0, v2_vp(pf_r64(s, V2_SE, 72)), V2_VE, 0, V2_VE);
             o = o + V2_VE;
         }
@@ -1187,7 +1225,7 @@ fn v2g_import(undo: u64) -> u64 {
         let i = pf_r64(e, V2K_SE, 16);
         let es = mpt_sl(e, V2K_SE, 56, V2_SE);
         let val = 0;
-        if v2_s_kind(es) == V2_LEAF && pf_r8(es, V2_SE, 66) == 1 {
+        if v2_s_kind(es) == V2Kind.Leaf && pf_r8(es, V2_SE, 66) == 1 {
             val = 1;
         }
         let ok = 0;
@@ -1204,13 +1242,13 @@ fn v2g_import(undo: u64) -> u64 {
                 let vi = v2_valloc();
                 rlp_copy_from(v2_vp(vi), V2_VE, 0, mpt_sl(v2g_xb, V2G_XB, o, V2_VE), V2_VE, 0, V2_VE);
                 pf_w64(s, V2_SE, 72, vi);
-            } else if v2_s_kind(s) == V2_LEAF {
+            } else if v2_s_kind(s) == V2Kind.Leaf {
                 pf_w64(s, V2_SE, 72, 0);
             }
             let old = v2_sp(t, k, i);
-            if un == 0 && v2_s_kind(old) == V2_LEAF && pf_r8(old, V2_SE, 66) != 1 {
+            if un == 0 && v2_s_kind(old) == V2Kind.Leaf && pf_r8(old, V2_SE, 66) != 1 {
                 // a LEAF not loaded holds no value slot to free
-                pf_w8(old, V2_SE, 64, V2_EMPTY);
+                pf_w8(old, V2_SE, 64, V2Kind.Empty);
             }
             v2_lv_put(t, k, i, s);
             v2g_isums = wadd(v2g_isums, 1);
@@ -1412,7 +1450,7 @@ fn v2g_tt_load(t: u64) -> u64 {
     while j < ttn && j < V2_TTCAP fuel V2_TTCAP {
         let e = v2_ttp(t, j);
         let pg2 = v2_pgb(4);
-        if v2_pget(pf_r32(e, 16, 0), pf_r32(e, 16, 4), PF_TT, pg2) == 0 {
+        if v2_pget(pf_r32(e, 16, 0), pf_r32(e, 16, 4), PageKind.Tt, pg2) == 0 {
             return 2;
         }
         let i = 0;
@@ -1495,7 +1533,9 @@ fn v2g_depth_ok() -> u64 {
 // here before the block's finalization, kept by it, installed by the
 // merges in place of rebuilding the buckets from their leaves (see
 // v2_root.tl). v2g_selfcheck 1 (every test driver) rebuilds and checks
-// at every merge; else every TL_V2_RECHECK-th (default 16).
+// at every merge; 0 every TL_V2_RECHECK-th (default 16, at most 64) and a
+// sample of the buckets in the merges between (v2f_samp); 2 (tests of the
+// install path) none.
 var v2g_selfcheck: u64;
 
 // Block's records (n bytes of V2F_RE-byte records at buf), for its next
@@ -1604,7 +1644,11 @@ fn v2g_flat_begin() -> u64 {
     v2f_use = 1;
     v2f_merge_start();
     let every = v2f_recheck();
-    if v2g_selfcheck == 1 || every <= 1 || wadd(v2_gen, 1) % every == 0 {
+    v2f_sampoff = 0;
+    if v2g_selfcheck == 2 {
+        v2f_sampoff = 1;
+    }
+    if v2g_selfcheck != 2 && (v2g_selfcheck == 1 || every <= 1 || wadd(v2_gen, 1) % every == 0) {
         v2f_chk = 1;
     }
     return 0;
@@ -1621,3 +1665,5 @@ fn v2e_reserve_gen() -> u64 {
     }
     return slot;
 }
+
+unitless v2e_view "writes the engine's counters into out (a snapshot) and returns 0; not a consensus view";

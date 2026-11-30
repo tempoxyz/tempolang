@@ -1,18 +1,21 @@
 // The node's state seam (src-tl/node/iface.tl: state_*) over tl-store, in
 // tl0. Prefix st_ (and the iface's state_* names). Build after
 // store/keccak.tl, store/rlp.tl, store/mpt.tl, store/mpt_mem.tl,
-// store/state_root.tl and after a file declaring IF_OK, IF_UNAVAILABLE,
-// IF_INVALID, if_nonce, if_code and if_code_len (node/iface.tl minus its
+// store/state_root.tl and after a file declaring IfRes.Ok, IfRes.Unavailable,
+// IfRes.Invalid, if_nonce, if_code and if_code_len (node/iface.tl minus its
 // state_* stubs, or a driver's shim). Memory only: the persisted path
 // (store/state_kv.tl) and its stub (drivers/state_kv_stub.tl) were deleted.
 //
 // Tables, journal, root and semantics: docs/ARCHITECTURE.md, "State
 // tables (store/state.tl)".
 
+@deterministic;
+
 // hot fields first: a read touches bytes 0..112
 const ST_A_ADDR = 0;      // table key: the address, zero padded to 32
 const ST_A_EXISTS = 32;
 const ST_A_NONCE = 40;
+field ST_A_NONCE: Nonce;
 const ST_A_BAL = 48;      // 32
 const ST_A_CH = 80;       // 32
 const ST_A_CC = 112;      // 32: TIP-1108 config commitment, zero when none
@@ -70,17 +73,19 @@ var st_fetch: u64;
 // store serves them, 3 in the split mempool process forked over it
 // (node/spv.tl), which reads it as one.
 var st_fork_rd: u64;
-const ST_BK_ACCT = 1;     // (addr20, cell): the account's record, created from the store
-const ST_BK_SLOT = 2;     // (a, e): fill new slot record e from the store
-const ST_BK_LOADALL = 3;  // (a, wipe): every stored slot of a into the tables
-const ST_BK_CODE = 4;     // (ch32, cell): the code entry from the store, or 0
-const ST_BK_DIRTY_A = 5;  // (a): account record a was written
-const ST_BK_DIRTY_S = 6;  // (s): slot record s was written
-const ST_BK_NEWCODE = 7;  // (e): code entry e was created by a write
-const ST_BK_FINAL = 8;    // (block): the state as it stands is final: commit it
-const ST_BK_BLOCK = 9;    // (): the store's last committed block
-const ST_BK_WARM = 10;    // (out, 0, 0) a reader's entries taken; (0, p, n) the owner keeps them (store/warm.tl)
-const ST_BK_IDLE = 11;    // (): a commit is over (st_commit_one, node/state_full.tl ovl_commit): disk2 may empty the tables
+enum StBack {
+    Acct = 1,            // (addr20, cell): the account's record, created from the store
+    Slot,                // (a, e): fill new slot record e from the store
+    LoadAll,             // (a, wipe): every stored slot of a into the tables
+    Code,                // (ch32, cell): the code entry from the store, or 0
+    DirtyA,              // (a): account record a was written
+    DirtyS,              // (s): slot record s was written
+    NewCode,             // (e): code entry e was created by a write
+    Final,               // (block): the state as it stands is final: commit it
+    Block,               // (): the store's last committed block
+    Warm,                // (out, 0, 0) a reader's entries taken; (0, p, n) the owner keeps them (store/warm.tl)
+    Idle,                // (): a commit is over (st_commit_one, node/state_full.tl ovl_commit): disk2 may empty the tables
+}
 // The table caps (st_acap, st_scap, st_ccap: powers of two at least twice
 // their slab's records) stay below ST_CAP_MAX, so the configured record
 // counts stay at most ST_CFG_MAX (st_init halts with exit 84 otherwise).
@@ -92,10 +97,13 @@ const ST_CAP_MASK = 1099511627775;
 const ST_CFG_MAX = 274877906944;    // 2^38
 const ST_LIST_MAX = 1099511627776;  // 2^40: an account's slot list is shorter (at most ST_CFG_MAX records)
 
-var st_cfg_acc: u64;
-var st_cfg_slots: u64;
-var st_cfg_codes: u64;
-var st_cfg_cbytes: u64;
+// The table capacities from the node input's L line or the state dump's
+// size (node/state_full.tl prestate_bloat_presize): inputs that size st_init's
+// slabs and tables, so tlc mem0's bound names them (tl0c/mem.tl).
+@mem_input("accounts") var st_cfg_acc: u64;
+@mem_input("slots") var st_cfg_slots: u64;
+@mem_input("codes") var st_cfg_codes: u64;
+@mem_input("code_bytes") var st_cfg_cbytes: u64;
 // The slabs' record capacities and bytes, fixed once by st_init before it
 // maps them (the configured counts plus one; SIZE * lim bytes), so each
 // slab is a span of its bytes and a record address in it is checked by two
@@ -135,7 +143,7 @@ var st_tmp: u64;      // scratch (st_tb, for the store backends)
 var st_kempty: u64;   // keccak("") (st_keb)
 var st_tb: [u8; 4096];
 var st_keb: [u8; 32];
-var st_root: u64;     // cached root (st_rootb, for the store backends)
+var st_root: StateRoot;     // cached root (st_rootb, for the store backends)
 var st_rootb: [u8; 32];
 var st_nibb: [u8; 64];
 var st_erb: [u8; 32];    // mpt_eroot, the empty trie's root
@@ -150,7 +158,7 @@ var st_tgen: u64;     // bumped whenever the tries change (node/state_full.tl sf
 // value r3 last took. Builds without the engine link store/state_r3_none.tl.
 var st_r3: u64;
 var st_in_block: u64;
-var st_number: u64;
+var st_number: BlockNum;
 var st_cnew: u64;     // code entries created since the last commit
 @capacity(ST_CN_CAP, drop) var st_cnewn: u64;
 var st_nwiped: u64;   // bk_state_destroy calls this block
@@ -204,6 +212,12 @@ const ST_FIX_AL = 1073741824;
 var st_fix: u64;
 var st_fixp: u64;
 
+// The store's memory and process system calls, each the syscall(s) with
+// argument and result handling only: anonymous and memfd mappings shared
+// with forked rebuild workers, munmap, prctl(PR_SET_PDEATHSIG) and wait4
+// (retried on EINTR).
+world state_os { spawn: st_mapat, st_shm_over, st_shm_back, st_shmap, st_unmap, st_pdeath, st_wait; }
+
 // n zeroed bytes (MAP_NORESERVE) at address a, else anywhere.
 @trusted("mmap(2) of n read-write private anonymous MAP_NORESERVE bytes at a with MAP_FIXED_NOREPLACE (never over an existing mapping; one the kernel placed elsewhere is unmapped), else the mmap builtin, which halts when the mapping fails: maps at least n bytes") @span(return, n) fn st_mapat(a: u64, n: u64) -> u64 {
     let p = syscall6(9, a, n, 3, 0x104022, wsub(0, 1), 0);
@@ -232,7 +246,7 @@ var st_fixp: u64;
 
 // The forked rebuilds' shared memory (st_share_slab, st_compact_par).
 var st_mfn: [u8; 16];      // a memfd's name
-@trusted("memfd_create(2) named by the 16-byte st_mfn, ftruncate(2) to len and mmap(2) MAP_SHARED | MAP_FIXED of it over [at, at + len), a range the caller mapped (the slot slab, the node pool): the range stays mapped, by the memfd's len bytes or, when a step fails (the fd closed, 0 returned), by its old mapping") fn st_shm_over(at: u64, len: u64, name: u64) -> u64 {
+@trusted("memfd_create(2) named by the 16-byte st_mfn, ftruncate(2) to len and mmap(2) MAP_SHARED | MAP_FIXED of it over [at, at + len), a range the caller mapped (the slot slab, the node pool): the range stays mapped, by the memfd's len bytes or, when a step fails (the fd closed, 0 returned), by its old mapping") fn st_shm_over(at: u64, len: Len, name: u64) -> u64 {
     store64(bufaddr(st_mfn), name);
     store64(bufaddr(st_mfn) + 8, 0);
     let fd = syscall6(319, bufaddr(st_mfn), 0, 0, 0, 0, 0);
@@ -246,7 +260,7 @@ var st_mfn: [u8; 16];      // a memfd's name
     return fd;
 }
 
-@trusted("mmap(2) MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE of memfd fd over [at, at + len), the range st_shm_over mapped from it: the same pages, copy on write, so it stays mapped; close(2) of fd, madvise(2) MADV_HUGEPAGE (a hint)") fn st_shm_back(at: u64, len: u64, fd: u64) -> u64 {
+@trusted("mmap(2) MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE of memfd fd over [at, at + len), the range st_shm_over mapped from it: the same pages, copy on write, so it stays mapped; close(2) of fd, madvise(2) MADV_HUGEPAGE (a hint)") fn st_shm_back(at: u64, len: Len, fd: u64) -> u64 {
     syscall6(9, at, len, 3, 0x4012, fd, 0);
     syscall6(3, fd, 0, 0, 0, 0, 0);
     syscall6(28, at, len, 14, 0, 0, 0);
@@ -612,7 +626,59 @@ var st_mfn: [u8; 16];      // a memfd's name
     return x ^ (x >> 32);
 }
 
+// The cells a table probe walks before it continues in its _far function
+// (@event: counted, outside @insns budgets): the tables are kept at most
+// half full, so a probe this long is a clustering the counter shows (as
+// disk3's record table's V3T_MAXP).
+const ST_MAXP = 1024;
+var st_n_far: u64;               // probes continued past ST_MAXP cells
+
+// The far probes since the last take (the validator's P line's far=, with
+// tl-exec's sx_far_take).
+@total fn bk_state_far_take() -> u64 {
+    let v = st_n_far;
+    st_n_far = 0;
+    return v;
+}
+
+// A probe past ST_MAXP cells (st_pa, st_pc, st_ps: key length kl, record
+// size es) continues here from cell h0, n0 cells walked: a table that
+// clustered this far, counted in st_n_far. Not budgeted (@event): at most
+// half full with st_hfold's spread, no probe reached it in any run.
+@event("probe overflow: counted, not budgeted") @span(tab, cap * 8, key, kl, slab, sb) @pre(kl >= 32 && kl <= 40 && es >= 40 && es <= 4096) fn st_p_far(tab: u64, cap: u64, key: u64, kl: u64, slab: u64, sb: u64, es: u64, h0: u64, n0: u64) -> u64 {
+    let k0 = load64(key);
+    let k1 = load64(key + 8);
+    let k2 = load64(key + 16);
+    let k3 = load64(key + 24);
+    let k4 = 0;
+    if kl == 40 {
+        k4 = load64(key + 32);
+    }
+    let m = wsub(cap, 1);
+    let h = h0 & m;
+    let n = n0;
+    st_n_far = wadd(st_n_far, 1);
+    while n < cap fuel 17592186044416 {
+        if h >= cap {
+            exit(81);
+        }
+        let c = load64(tab + 8 * h);
+        if c == 0 {
+            return h;
+        }
+        let e = st_sl(slab, sb, wsub(c, slab), es);
+        if load64(e) == k0 && load64(e + 8) == k1 && load64(e + 16) == k2 && load64(e + 24) == k3 && (kl == 32 || load64(e + 32) == k4) {
+            return h;
+        }
+        h = wadd(h, 1) & m;
+        n = n + 1;
+    }
+    exit(81);
+    return 0;
+}
+
 // st_probe over the accounts table (a 32-byte key).
+@insns(66665)
 @span(tab, cap * 8, key, 32, slab, sb) fn st_pa(tab: u64, cap: u64, key: u64, slab: u64, sb: u64) -> u64 {
     let k0 = load64(key);
     let k1 = load64(key + 8);
@@ -621,7 +687,7 @@ var st_mfn: [u8; 16];      // a memfd's name
     let m = wsub(cap, 1);
     let h = st_hfold(st_h4(k0, k1, k2, k3)) & m;
     let n = 0;
-    while n < cap fuel 17592186044416 {
+    while n < ST_MAXP fuel ST_MAXP {
         if h >= cap {
             exit(81);
         }
@@ -636,9 +702,12 @@ var st_mfn: [u8; 16];      // a memfd's name
         h = wadd(h, 1) & m;
         n = n + 1;
     }
-    exit(81);
-    return 0;
+    if n >= cap {
+        exit(81);
+    }
+    return st_p_far(tab, cap, key, 32, slab, sb, ST_A_SIZE, h, n);
 }
+
 @span(tab, cap * 8, key, 32) fn st_probe_a(tab: u64, cap: u64, key: u64) -> u64 {
     if st_aslab == 0 {
         exit(81);
@@ -647,6 +716,7 @@ var st_mfn: [u8; 16];      // a memfd's name
 }
 
 // st_probe over the codes table (a 32-byte key).
+@insns(66665)
 @span(tab, cap * 8, key, 32, slab, sb) fn st_pc(tab: u64, cap: u64, key: u64, slab: u64, sb: u64) -> u64 {
     let k0 = load64(key);
     let k1 = load64(key + 8);
@@ -655,7 +725,7 @@ var st_mfn: [u8; 16];      // a memfd's name
     let m = wsub(cap, 1);
     let h = st_hfold(st_h4(k0, k1, k2, k3)) & m;
     let n = 0;
-    while n < cap fuel 17592186044416 {
+    while n < ST_MAXP fuel ST_MAXP {
         if h >= cap {
             exit(81);
         }
@@ -670,9 +740,12 @@ var st_mfn: [u8; 16];      // a memfd's name
         h = wadd(h, 1) & m;
         n = n + 1;
     }
-    exit(81);
-    return 0;
+    if n >= cap {
+        exit(81);
+    }
+    return st_p_far(tab, cap, key, 32, slab, sb, ST_C_SIZE, h, n);
 }
+
 @span(tab, cap * 8, key, 32) fn st_probe_c(tab: u64, cap: u64, key: u64) -> u64 {
     if st_cslab == 0 {
         exit(81);
@@ -682,6 +755,7 @@ var st_mfn: [u8; 16];      // a memfd's name
 
 // st_probe over a slots table (the big one, the overlay or a small one: a
 // 40-byte key, the account record and the slot).
+@insns(72820)
 @span(tab, cap * 8, key, 40, slab, sb) fn st_ps(tab: u64, cap: u64, key: u64, slab: u64, sb: u64) -> u64 {
     let k0 = load64(key);
     let k1 = load64(key + 8);
@@ -692,7 +766,7 @@ var st_mfn: [u8; 16];      // a memfd's name
     let h = wmul(st_h4(k0, k1, k2, k3) ^ k4, 0x9E3779B97F4A7C15);
     h = st_hfold(h ^ (h >> 29)) & m;
     let n = 0;
-    while n < cap fuel 17592186044416 {
+    while n < ST_MAXP fuel ST_MAXP {
         if h >= cap {
             exit(81);
         }
@@ -707,9 +781,12 @@ var st_mfn: [u8; 16];      // a memfd's name
         h = wadd(h, 1) & m;
         n = n + 1;
     }
-    exit(81);
-    return 0;
+    if n >= cap {
+        exit(81);
+    }
+    return st_p_far(tab, cap, key, 40, slab, sb, ST_S_SIZE, h, n);
 }
+
 @span(tab, cap * 8, key, 40) fn st_probe_s(tab: u64, cap: u64, key: u64) -> u64 {
     if st_sslab == 0 {
         exit(81);
@@ -933,7 +1010,7 @@ var st_hs_n: u64;      // stats: offers taken
     let h = st_probe_a(st_atab, st_acap, bufaddr(st_tb));
     let e = st_aent(h);
     if e == 0 && st_fetch == 1 {
-        e = st_back(ST_BK_ACCT, addr20, h, 0);
+        e = st_back(StBack.Acct, addr20, h, 0);
     }
     if e != 0 {
         st_mem_set(e);
@@ -1065,7 +1142,7 @@ fn st_anew(h: u64) -> u64 {
     let h = st_probe_a(st_atab, st_acap, bufaddr(st_tb));
     let e = st_aent(h);
     if e == 0 && st_fetch == 1 {
-        e = st_back(ST_BK_ACCT, addr20, h, 0);
+        e = st_back(StBack.Acct, addr20, h, 0);
     }
     if e != 0 {
         st_mem_set(e);
@@ -1342,7 +1419,7 @@ fn st_x_flush() -> u64 {
 // present and writable in one call (madvise MADV_POPULATE_WRITE) when off
 // left chunk pc - 1, so a region written in order takes one call per 2 MiB
 // instead of a fault per 4 KiB page; the chunk + 1 (pc unchanged when off).
-@total fn st_ahead(base: u64, cap: u64, off: u64, pc: u64) -> u64 {
+@total fn st_ahead(base: u64, cap: u64, off: Off, pc: u64) -> u64 {
     if st_nocow == 0 || off >= cap {
         return pc;
     }
@@ -1407,7 +1484,7 @@ fn st_q_flush() -> u64 {
     if e != ST_FULL {
         st_hslot_o(slot32, st_sr(e) + ST_S_HSLOT);
         if st_fetch == 1 && load64(a + ST_A_PSEQ) == 0 {
-            st_back(ST_BK_SLOT, a, e, 0);
+            st_back(StBack.Slot, a, e, 0);
         }
     }
     return e;
@@ -1425,7 +1502,7 @@ fn st_q_flush() -> u64 {
     if e != ST_FULL {
         st_cp32(st_sr(e) + ST_S_HSLOT, hslot32);
         if st_fetch == 1 && load64(a + ST_A_PSEQ) == 0 {
-            st_back(ST_BK_SLOT, a, e, 0);
+            st_back(StBack.Slot, a, e, 0);
         }
     }
     return e;
@@ -1433,7 +1510,7 @@ fn st_q_flush() -> u64 {
 
 // A code entry for hash ch32 with room for len bytes, entered at cell h;
 // ST_FULL when the code slabs are used up.
-@span(ch32, 32) fn st_cnew_ent(ch32: u64, len: u64, h: u64) -> u64 {
+@span(ch32, 32) fn st_cnew_ent(ch32: u64, len: Len, h: u64) -> u64 {
     let n8 = wadd(len, 7) / 8 * 8;
     if n8 < len || st_cn >= st_cfg_codes || st_cbn > st_cfg_cbytes || n8 > st_cfg_cbytes - st_cbn {
         st_n_full = wadd(st_n_full, 1);
@@ -1579,38 +1656,38 @@ fn st_q_flush() -> u64 {
 // --- the iface ------------------------------------------------------------
 
 // st_begin_one without a parent root to check.
-fn st_begin_any(number: u64) -> u64 {
+fn st_begin_any(number: BlockNum) -> u64 {
     if st_ready == 0 || st_in_block == 1 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     st_in_block = 1;
     st_number = number;
     st_jn = 0;
     st_jep = wadd(st_jep, 1);
     st_nwiped = 0;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // Block number opens over the state whose root is the 32 bytes at
 // parent_root32 (0: no check, never read).
-@span(parent_root32, 32) fn st_begin_one(number: u64, parent_root32: u64) -> u64 {
+@span(parent_root32, 32) fn st_begin_one(number: BlockNum, parent_root32: StateRoot) -> u64 {
     if st_ready == 0 || st_in_block == 1 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     // (a process forked after r3's start cannot root: store/state_r3.tl)
     if parent_root32 != 0 && sr3_here() == 1 {
         let t = bufaddr(st_tb) + 256;
         state_root(t);
         if st_eq(t, parent_root32, 32) == 0 {
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
     }
     return st_begin_any(number);
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let a = 0;
     if st_want != 0 && st_hint_acct(st_want, addr20) == 1 {
@@ -1625,24 +1702,24 @@ fn st_begin_any(number: u64) -> u64 {
         if_nonce = 0;
         st_zero32(bal32);
         st_cp32(codehash32, bufaddr(st_keb));
-        return IF_OK;
+        return IfRes.Ok;
     }
     let r = st_ar(a);
     if load64(r + ST_A_EXISTS) == 0 {
         if_nonce = 0;
         st_zero32(bal32);
         st_cp32(codehash32, bufaddr(st_keb));
-        return IF_OK;
+        return IfRes.Ok;
     }
     if_nonce = load64(r + ST_A_NONCE);
     st_cp32(bal32, r + ST_A_BAL);
     st_cp32(codehash32, r + ST_A_CH);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
+@refines(rs_set_account, rk_check_all) @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let h = st_want;
     st_want = 0;
@@ -1657,7 +1734,7 @@ fn st_begin_any(number: u64) -> u64 {
         if_rec = st_amk(addr20);
     }
     if if_rec == ST_FULL {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let a = st_ar(if_rec);
     st_jacct(a);
@@ -1666,12 +1743,12 @@ fn st_begin_any(number: u64) -> u64 {
     st_cp32(a + ST_A_BAL, bal32);
     st_cp32(a + ST_A_CH, codehash32);
     st_dirty_a(a);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20, slot32, 32, out32, 32) fn bk_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let s = 0;
     if st_want != 0 && st_hint_slot(st_want, addr20, slot32) == 1 {
@@ -1684,21 +1761,21 @@ fn st_begin_any(number: u64) -> u64 {
         let a = st_aget(addr20);
         if a == 0 {
             st_zero32(out32);
-            return IF_OK;
+            return IfRes.Ok;
         }
         s = st_sget(st_ar(a), slot32);
     }
     if s == 0 {
         st_zero32(out32);
-        return IF_OK;
+        return IfRes.Ok;
     }
     st_cp32(out32, st_sr(s) + ST_S_VAL);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
-@span(addr20, 20, slot32, 32, val32, 32) fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
+@refines(rs_sstore, rk_check_all) @span(addr20, 20, slot32, 32, val32, 32) fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let h = st_want;
     st_want = 0;
@@ -1711,23 +1788,23 @@ fn st_begin_any(number: u64) -> u64 {
     } else {
         a0 = st_amk(addr20);
         if a0 == ST_FULL {
-            return IF_UNAVAILABLE;
+            return IfRes.Unavailable;
         }
         if_rec = st_smk(st_ar(a0), slot32);
         if if_rec == ST_FULL {
-            return IF_UNAVAILABLE;
+            return IfRes.Unavailable;
         }
     }
     let a = st_ar(a0);
     let s = st_sr(if_rec);
     if load64(a + ST_A_EXISTS) == 1 && st_eq(s + ST_S_VAL, val32, 32) == 1 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     st_touch(a);
     st_jslot(s);
     st_cp32(s + ST_S_VAL, val32);
     st_dirty_s(s);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // bk_state_sstore of a slot whose trie key hslot32 the caller already
@@ -1736,37 +1813,37 @@ fn st_begin_any(number: u64) -> u64 {
 // would take it from bk_state_hslot_offer's memo; no record hint.
 @span(addr20, 20, slot32, 32, val32, 32, hslot32, 32) fn bk_state_sstore_h(addr20: u64, slot32: u64, val32: u64, hslot32: u64) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     st_want = 0;
     let a0 = st_amk(addr20);
     if a0 == ST_FULL {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if_rec = st_smk_h(st_ar(a0), slot32, hslot32);
     if if_rec == ST_FULL {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let a = st_ar(a0);
     let s = st_sr(if_rec);
     if load64(a + ST_A_EXISTS) == 1 && st_eq(s + ST_S_VAL, val32, 32) == 1 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     st_touch(a);
     st_jslot(s);
     st_cp32(s + ST_S_VAL, val32);
     st_dirty_s(s);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
-@span(codehash32, 32) fn bk_state_code(codehash32: u64) -> u64 {
+@span(codehash32, 32) fn bk_state_code(codehash32: CodeHash) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if st_eq(codehash32, bufaddr(st_keb), 32) == 1 {
         if_code = st_kempty;
         if_code_len = 0;
-        return IF_OK;
+        return IfRes.Ok;
     }
     if st_ctab == 0 {
         exit(81);
@@ -1774,23 +1851,23 @@ fn st_begin_any(number: u64) -> u64 {
     let ch = st_probe_c(st_ctab, st_ccap, codehash32);
     let e = st_cent(ch);
     if e == 0 && st_fetch == 1 {
-        e = st_back(ST_BK_CODE, codehash32, ch, 0);
+        e = st_back(StBack.Code, codehash32, ch, 0);
     }
     if e == 0 {
         if_code = 0;
         if_code_len = 0;
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     let r = st_cr(e);
     if_code = load64(r + 32);
     if_code_len = load64(r + 40);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // 1 when account record a already has exactly this code: empty code under
 // the empty code hash, or the code table's entry for its code hash holding
 // these bytes (every entry is stored under its bytes' keccak).
-@span(a, ST_A_SIZE, code, code_len) fn st_code_same(a: u64, code: u64, code_len: u64) -> u64 {
+@span(a, ST_A_SIZE, code, code_len) fn st_code_same(a: u64, code: u64, code_len: Len) -> u64 {
     if load64(a + ST_A_EXISTS) == 0 {
         return 0;
     }
@@ -1827,13 +1904,13 @@ fn st_begin_any(number: u64) -> u64 {
     return 1;
 }
 
-@span(addr20, 20, code, code_len) fn bk_state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+@refines(rs_set_code, rk_check_all) @span(addr20, 20, code, code_len) fn bk_state_set_code(addr20: u64, code: u64, code_len: Len) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let a0 = st_amk(addr20);
     if a0 == ST_FULL {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let a = st_ar(a0);
     let ch = bufaddr(st_tb) + 320;
@@ -1852,11 +1929,11 @@ fn st_begin_any(number: u64) -> u64 {
         if st_cent(h) == 0 {
             let e = st_cnew_ent(ch, code_len, h);
             if e == ST_FULL {
-                return IF_UNAVAILABLE;
+                return IfRes.Unavailable;
             }
             rlp_copy(st_cbuf(load64(st_cr(e) + 32), code_len), code, code_len);
             if st_fetch == 1 {
-                st_back(ST_BK_NEWCODE, e, 0, 0);
+                st_back(StBack.NewCode, e, 0, 0);
             }
             if st_cnewn < ST_CN_CAP && st_cnew != 0 {
                 store64(st_cnew + 8 * st_cnewn, e);
@@ -1868,7 +1945,7 @@ fn st_begin_any(number: u64) -> u64 {
     st_jacct(a);
     st_cp32(a + ST_A_CH, ch);
     st_dirty_a(a);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // TIP-1108 config commitment (node/iface.tl): zero for a missing account.
@@ -1876,36 +1953,36 @@ fn st_begin_any(number: u64) -> u64 {
 // validate here (the extension rule applies where a leaf is decoded).
 @span(addr20, 20, out32, 32) fn bk_state_config_commitment(addr20: u64, out32: u64) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let a = st_aget(addr20);
     if a == 0 {
         st_zero32(out32);
-        return IF_OK;
+        return IfRes.Ok;
     }
     let r = st_ar(a);
     if load64(r + ST_A_EXISTS) == 0 {
         st_zero32(out32);
-        return IF_OK;
+        return IfRes.Ok;
     }
     st_cp32(out32, r + ST_A_CC);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
-@span(addr20, 20, h32, 32) fn bk_state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
+@refines(rs_set_cc, rk_check_all) @span(addr20, 20, h32, 32) fn bk_state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let a0 = st_amk(addr20);
     if a0 == ST_FULL {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let a = st_ar(a0);
     st_touch(a);
     st_jacct(a);
     st_cp32(a + ST_A_CC, h32);
     st_dirty_a(a);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The account leaf's extension item (alloy-trie account-ext, Tempo's
@@ -1923,21 +2000,21 @@ fn st_begin_any(number: u64) -> u64 {
 
 // SELFDESTRUCT: remove addr20's account and all of its storage (see the
 // header). A missing account is left alone.
-@span(addr20, 20) fn bk_state_destroy(addr20: u64) -> u64 {
+@refines(rs_destroy, rk_check_all) @span(addr20, 20) fn bk_state_destroy(addr20: u64) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let a0 = st_aget(addr20);
     if a0 == 0 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     let a = st_ar(a0);
     if load64(a + ST_A_EXISTS) == 0 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     if st_fetch == 1 {
         // the stored slots first, so the loop below clears every one
-        st_back(ST_BK_LOADALL, a, 1, 0);
+        st_back(StBack.LoadAll, a, 1, 0);
     }
     st_jacct(a);
     store64(a + ST_A_EXISTS, 0);
@@ -1949,7 +2026,7 @@ fn st_begin_any(number: u64) -> u64 {
     st_dirty_a(a);
     st_nwiped = wadd(st_nwiped, 1);
     if st_canary == 4 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     let s = load64(a + ST_A_SLOTS);
     let n = 0;
@@ -1963,7 +2040,7 @@ fn st_begin_any(number: u64) -> u64 {
         s = load64(r + ST_S_NEXT);
         n = n + 1;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // EIP-161: delete a touched empty account (and anything in its storage).
@@ -1971,24 +2048,24 @@ fn st_begin_any(number: u64) -> u64 {
     return bk_state_destroy(addr20);
 }
 
-@total fn state_checkpoint() -> u64 {
+@refines(rs_checkpoint, rk_check_all) @total fn state_checkpoint() -> u64 {
     st_jep = wadd(st_jep, 1);
     return st_jn;
 }
 
-fn state_revert(cp: u64) -> u64 {
+@refines(rs_revert, rk_check_all) fn state_revert(cp: u64) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if cp > st_jn {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     while st_jn > cp fuel 1099511627776 {
         st_jn = st_jn - 1;
         st_undo(st_jent(st_jn));
     }
     st_jep = wadd(st_jep, 1);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // Around the forks of workers that never touch the tries (node/import.tl
@@ -2011,9 +2088,9 @@ fn state_root_pre() -> u64 {
     return 0;
 }
 
-@span(out32, 32) fn state_root(out32: u64) -> u64 {
+@run @refines(rs_root, rk_check_all) @span(out32, 32) fn state_root(out32: u64) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if st_root_ok != 1 {
         if st_r3 == 1 {
@@ -2023,7 +2100,7 @@ fn state_root_pre() -> u64 {
         }
     }
     st_cp32(out32, bufaddr(st_rootb));
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The root from the mpt_mem tries: the dirty records inserted, the changed
@@ -2044,7 +2121,7 @@ fn st_root_mm() -> u64 {
 
 fn st_commit_one() -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if st_nwiped > 0 {
         let j = 0;
@@ -2061,13 +2138,13 @@ fn st_commit_one() -> u64 {
     st_jn = 0;
     st_jep = wadd(st_jep, 1);
     st_in_block = 0;
-    if st_fetch == 1 { st_back(ST_BK_IDLE, 0, 0, 0); }
-    return IF_OK;
+    if st_fetch == 1 { st_back(StBack.Idle, 0, 0, 0); }
+    return IfRes.Ok;
 }
 
-fn bk_state_abort() -> u64 {
+@refines(rs_abort, rk_check_all) fn bk_state_abort() -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if st_canary == 2 && st_jn > 0 {
         st_jn = st_jn - 1;
@@ -2075,7 +2152,7 @@ fn bk_state_abort() -> u64 {
     state_revert(0);
     st_nwiped = 0;
     st_in_block = 0;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // --- incremental root (memory mode) -----------------------------------------
@@ -2133,7 +2210,7 @@ fn bk_state_abort() -> u64 {
 // buf[0..cap); returns its length. Its
 // storage root comes from the storage trie root's cached reference, so an
 // account whose storage did not change re-encodes nothing there.
-@span(a, ST_A_SIZE, buf, cap) fn st_acct_enc(a: u64, buf: u64, cap: u64, off: u64) -> u64 {
+@span(a, ST_A_SIZE, buf, cap) fn st_acct_enc(a: u64, buf: u64, cap: u64, off: Off) -> u64 {
     let t = bufaddr(st_tb);
     let sroot = t + 1024;
     mm_root_at(load64(a + ST_A_SNODE), sroot);
@@ -2288,7 +2365,7 @@ fn st_sync() -> u64 {
 
 // The trie key of record e: a slot record's (off ST_S_HSLOT), else an
 // account record's.
-@span(return, 32) fn st_rkey(e: u64, off: u64) -> u64 {
+@span(return, 32) fn st_rkey(e: u64, off: Off) -> u64 {
     if off == ST_S_HSLOT {
         return st_sr(e) + ST_S_HSLOT;
     }
@@ -2303,7 +2380,7 @@ fn st_sync() -> u64 {
 // loaded or compacted from sorted keys keeps neighbours close); the trie is
 // the same in any order.
 const ST_SYNC_SORT = 512;
-@span(src, n * 8, return, n * 8) @pre(n <= ST_D_CAP) fn st_sync_order(src: u64, n: u64, off: u64) -> u64 {
+@span(src, n * 8, return, n * 8) @pre(n <= ST_D_CAP) fn st_sync_order(src: u64, n: u64, off: Off) -> u64 {
     if n < ST_SYNC_SORT {
         return src;
     }
@@ -2576,7 +2653,7 @@ fn st_unshare_slab() -> u64 {
     return st_hsrc;
 }
 
-fn st_hash_range(lo: u64, hi: u64) -> u64 {
+@run(report) fn st_hash_range(lo: u64, hi: u64) -> u64 {
     let hs = st_hb();
     let i = lo;
     let it = 0;
@@ -2612,7 +2689,7 @@ fn st_wait(pid: u64) -> u64 {
 }
 
 // 0: every slot hashed by nw workers.
-fn st_par_hash(nw0: u64) -> u64 {
+@nondeterministic("forks the slot-key hashing workers (getpid, fork, exit_group inline); each hashes a fixed contiguous range of the slot slab and a failed worker makes the caller hash in one process, so the keys are the same") fn st_par_hash(nw0: u64) -> u64 {
     let nw = nw0;
     if nw > ST_PAR_MAX {
         nw = ST_PAR_MAX;
@@ -2712,7 +2789,7 @@ fn st_load_count(a: u64, k: u64) -> u64 {
 
 // Worker w: its tasks' tries in its region, hashed in one flush; its bytes
 // used + 1 into pres (8 per worker).
-@span(tk, tsz, pres, 8 * ST_PAR_MAX) @pre(w < ST_PAR_MAX) fn st_par_work(w: u64, tk: u64, tsz: u64, pres: u64) -> u64 {
+@run(report) @span(tk, tsz, pres, 8 * ST_PAR_MAX) @pre(w < ST_PAR_MAX) fn st_par_work(w: u64, tk: u64, tsz: u64, pres: u64) -> u64 {
     mm_pp = st_preg[w];
     mm_hw = mm_pp;
     mm_lim = wadd(mm_pp, st_plen[w]);
@@ -2764,7 +2841,7 @@ fn st_load_count(a: u64, k: u64) -> u64 {
 // Once a process (a snapshot load's rebuild): a later call is not done, so
 // st_compact builds serially.
 var st_par_ran: u64;
-@once fn st_compact_par() -> u64 {
+@nondeterministic("forks the parallel storage-trie rebuild workers (getpid, fork, exit_group inline); tasks go to workers by a fixed least-loaded order over the account records, roots come from each trie's contents, and a failed worker falls back to the serial build") @once fn st_compact_par() -> u64 {
     if st_par_ran == 1 {
         return 1;
     }
@@ -2959,7 +3036,7 @@ var st_par_ran: u64;
                 g = g + 1;
             }
             if all == 1 {
-                let b = mm_node(MM_BRANCH);
+                let b = mm_node(MmKind.Branch);
                 g = 0;
                 while g < 16 fuel 16 {
                     mm_set(b, MM_CH + g, load64(st_task(tk, tsz, wadd(t, g)) + 24));
@@ -2984,7 +3061,7 @@ var st_par_ran: u64;
 // The same root recomputed from scratch over the tables (state_root.tl).
 @span(out32, 32) fn state_root_full(out32: u64) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     sr_begin();
     let i = 0;
@@ -3005,11 +3082,11 @@ var st_par_ran: u64;
         i = i + 1;
     }
     sr_root(out32);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // Counts for reports: accounts and slot records held, writes refused.
-@total fn st_stats_accounts() -> u64 { return st_an; }
+@halts("unreviewed") fn st_stats_accounts() -> u64 { return st_an; }
 @total fn st_stats_slots() -> u64 { return st_sn; }
 @total fn st_stats_full() -> u64 { return st_n_full; }
 
@@ -3018,7 +3095,7 @@ var st_par_ran: u64;
 // node/state_full.tl name it. (The persistence hooks st_persist_root,
 // st_persist_block and st_persist_abort, and st_pmode, were datadir v1's and
 // disk2's, both deleted.)
-fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
+fn st_back(op: StBack, x: u64, y: u64, z: u64)-> ! {
     exit(88);
     return 0;
 }
@@ -3094,7 +3171,7 @@ fn st_tab_reset() -> u64 {
 // so no hashing), a slot of account record a, a code blob. No journal, no
 // dirty marks: the caller runs st_load_done() once everything is loaded.
 // Each returns ST_FULL (0) when its slab is used up.
-@span(addr20, 20, hkey32, 32, bal32, 32, ch32, 32) fn st_load_acct(addr20: u64, hkey32: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
+@span(addr20, 20, hkey32, 32, bal32, 32, ch32, 32) fn st_load_acct(addr20: u64, hkey32: u64, nonce: Nonce, bal32: u64, ch32: u64) -> u64 {
     st_akey(addr20);
     if st_atab == 0 {
         exit(81);
@@ -3143,7 +3220,7 @@ fn st_tab_reset() -> u64 {
 
 // A code entry of len bytes for hash ch32; returns where to copy the code,
 // 0 when full.
-@span(ch32, 32) fn st_load_code(ch32: u64, len: u64) -> u64 {
+@span(ch32, 32) fn st_load_code(ch32: u64, len: Len) -> u64 {
     if st_ctab == 0 {
         exit(81);
     }
@@ -3160,7 +3237,7 @@ fn st_tab_reset() -> u64 {
 }
 
 // Loading done: block number; memory mode rebuilds every trie.
-fn st_load_done(number: u64) -> u64 {
+fn st_load_done(number: BlockNum) -> u64 {
     // r3's posted root read before the rebuild rewrites the tries its
     // workers read (store/state_r3.tl)
     if st_r3 == 1 {
@@ -3196,7 +3273,7 @@ fn st_load_done(number: u64) -> u64 {
 
 // Account addr20's fields as given (exists 0: missing), marked dirty; the
 // record, 0 when the slab is full.
-@span(addr20, 20, bal32, 32, ch32, 32, cc32, 32) fn st_delta_acct(addr20: u64, exists: u64, nonce: u64, bal32: u64, ch32: u64, cc32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, ch32, 32, cc32, 32) fn st_delta_acct(addr20: u64, exists: u64, nonce: Nonce, bal32: u64, ch32: u64, cc32: u64) -> u64 {
     let a0 = st_amk(addr20);
     if a0 == ST_FULL {
         return 0;
@@ -3421,3 +3498,7 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
     st_dirty_a(ar);
     return s0;
 }
+
+unitless st_root_ok "a flag (0, 1 or 2): whether st_rootb holds the tables' root, not a root";
+unitless st_need_hash "a flag: the loaded slots' trie keys are still to hash";
+unitless st_sl.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";

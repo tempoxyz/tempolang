@@ -52,6 +52,8 @@
 // u64 (0 or the block's transaction count), the raw block padded to 8, the
 // hints (21 bytes a transaction).
 
+@deterministic;
+
 const VPX_LOG = 536870912;       // mirror ring bytes (shared, touched as used)
 const VPX_BUF = 268435456;       // an entry's payload scratch
 const VPX_WAIT_MS = 400;         // the block handed before must be done by then
@@ -138,11 +140,11 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
 }
 // lib/mem.tl's span accessors, here for the builds that do not link it
 // (scripts/node-build/build.sh)
-@total @span(base, n * 8) @pre(i < n) fn vpx_ld64(base: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(base, n * 8) @pre(i < n) fn vpx_ld64(base: u64, n: u64, i: u64) -> u64 {
     if i >= n { rt_fatal(70); return 0; }
     return load64(base + i * 8);
 }
-@total @span(base, n * 8) @pre(i < n) fn vpx_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(base, n * 8) @pre(i < n) fn vpx_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n { rt_fatal(70); return 0; }
     store64(base + i * 8, v);
     return 0;
@@ -151,14 +153,16 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
     if off > n || k > n - off { rt_fatal(70); return 0; }
     return base + off;
 }
-@total @span(base, n) @pre(i <= n) fn vpx_at(base: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(base, n) @pre(i <= n) fn vpx_at(base: u64, n: u64, i: u64) -> u64 {
     if i > n { rt_fatal(70); return 0; }
     return base + i;
 }
 @trusted("mmap (tl's builtin) of n private bytes, at start-up only (vpx_init)") fn vpx_mmap(n: u64) -> u64 { return mmap(n); }
 @trusted("arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init)") fn vpx_alloc(n: u64) -> u64 { return arena_alloc(n); }
-@total fn vpx_exit(c: u64) -> u64 { return syscall6(60, c, 0, 0, 0, 0, 0); }
+@halts("halt primitive: stops the process") fn vpx_exit(c: u64) -> ! { return syscall6(60, c, 0, 0, 0, 0, 0); }
 
+// World seam (tl0c/det.tl): the sleep.
+world vpx_os { clock: vpx_nap; }
 // nanosleep(2) of us microseconds (callers pass 50), its timespec the
 // 16-byte vpx_ts (checked: tl0c/safety.tl sf_sys_ok).
 @total fn vpx_nap(us: u64) -> u64 {
@@ -307,7 +311,7 @@ fn vpx_stop() -> u64 {
     while w < vpx_n fuel 64 {
         let pid = nd_fork();
         if pid == 0 {
-            vpx_worker(w, imp_pdeath(vpx_ppid));
+            vpx_worker(w, imp_pdeath_lfd(vpx_ppid));
         }
         if slt(pid, 0) == 1 {
             break;
@@ -389,7 +393,7 @@ fn vpx_idle() -> u64 {
     if vpx_on == 1 && imp_px_pub == 1 && mem_eq(d, bufaddr(vpx_hd), 32) == 1 {
         return 1;
     }
-    if vt_st[s] != VT_HAVE || vtx_ovl_has(d) == 1 {
+    if vt_st[s] != VtSt.Have || vtx_ovl_has(d) == 1 {
         return 0;
     }
     let pd = vpx_vpar(s);
@@ -520,14 +524,14 @@ fn vpx_idle() -> u64 {
 // A sealed overlay of the verifier's: the same overlay here; 0 done.
 fn vpx_w_seal(wn: u64) -> u64 {
     let e = vpx_ehp();
-    if vtx_ovl_open(vpx_at(e, VPX_HDR, 48)) != IF_OK {
+    if vtx_ovl_open(vpx_at(e, VPX_HDR, 48)) != IfRes.Ok {
         return 1;
     }
-    if vpl_state_begin_block(vpx_ld64(e, VPX_HDR / 8, 10), 0) != IF_OK {
+    if vpl_state_begin_block(vpx_ld64(e, VPX_HDR / 8, 10), 0) != IfRes.Ok {
         vtx_ovl_drop(0);
         return 1;
     }
-    if ovl_load(vpx_bufp(), wn) != IF_OK || vtx_ovl_seal(vpx_at(e, VPX_HDR, 16)) != IF_OK {
+    if ovl_load(vpx_bufp(), wn) != IfRes.Ok || vtx_ovl_seal(vpx_at(e, VPX_HDR, 16)) != IfRes.Ok {
         vtx_ovl_drop(0);
         return 1;
     }
@@ -536,7 +540,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
 }
 
 // Its part of a handed block: 0 done, 1 stopped short.
-@grant(decode) fn vpx_w_exec(w: u64) -> u64 {
+@run(report) @grant(decode) fn vpx_w_exec(w: u64) -> u64 {
     let p = vpx_bufp();
     let rl = vpx_ld64(p, VPX_BUF / 8, 1);
     let nh = vpx_ld64(p, VPX_BUF / 8, 2);
@@ -544,7 +548,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
         return 1;                // not an entry vpx_hand wrote (24 + rl + hints <= VPX_BUF)
     }
     let pad = (rl + 7) / 8 * 8;
-    if vtx_ovl_open(vpx_at(vpx_ehp(), VPX_HDR, 48)) != IF_OK && (imp_px_vcan == 0 || vtx_ovl_open(0) != IF_OK) {
+    if vtx_ovl_open(vpx_at(vpx_ehp(), VPX_HDR, 48)) != IfRes.Ok && (tcy_vpx() == 0 || vtx_ovl_open(0) != IfRes.Ok) {
         return 1;
     }
     if vt_decode(vpx_at(p, VPX_BUF, 24), rl) != 0 {
@@ -586,7 +590,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
     }
     vtx_ovl_drop(0);
     state_par_settle();
-    if e == U_PXW {
+    if e == ImpErr.UnavPxw {
         return 0;
     }
     return 1;
@@ -599,7 +603,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
 }
 
 // Its part of a warm build (imp_wm_pay): 0 done, 1 stopped short.
-@grant(wmbox) fn vpx_w_build(w: u64) -> u64 {
+@run(report) @grant(wmbox) fn vpx_w_build(w: u64) -> u64 {
     let t0 = imp_now_us();
     let p = vpx_wpayp();
     let g = vpx_ld64(p, WM_PAY / 8, 0);
@@ -609,7 +613,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
         return 1;                // not a payload node/import.tl's imp_wm_hand wrote
     }
     let pad = (rl + 7) / 8 * 8;
-    if vtx_ovl_open(vpx_at(p, WM_PAY, 40)) != IF_OK {
+    if vtx_ovl_open(vpx_at(p, WM_PAY, 40)) != IfRes.Ok {
         return 1;
     }
     if vpx_w_decode(vpx_at(p, WM_PAY, WM_RAW), rl) != 0 {
@@ -675,7 +679,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
     }
     vtx_ovl_drop(0);
     state_par_settle();
-    if e == U_PXW {
+    if e == ImpErr.UnavPxw {
         return 0;
     }
     return 1;
@@ -713,7 +717,7 @@ fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
             bseen = bg;
             imp_px_beat(w);          // node/import.tl: the committer's wait sees progress
             let f = 1;
-            if vpx_stale == 0 && imp_px_vcan == 0 {
+            if vpx_stale == 0 && tcy_vpx() == 0 {
                 f = vpx_w_build(w);
             }
             vpx_done_st(w, wadd(wmul(2, bseen), f));
@@ -751,19 +755,19 @@ fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
         if op == 1 {
             // TL_VPX_CANARY=1 (tests): the seals are skipped, the worker
             // staying on its old state
-            if vpx_stale == 0 && imp_px_vcan == 0 && vpx_w_seal(pn) != 0 {
+            if vpx_stale == 0 && tcy_vpx() == 0 && vpx_w_seal(pn) != 0 {
                 vpx_stale = 1;
             }
-        } else if op == 2 && imp_px_vcan == 0 {
+        } else if op == 2 && tcy_vpx() == 0 {
             if vpx_stale == 0 {
-                if vtx_ovl_commit(vpx_at(eh, VPX_HDR, 16)) != IF_OK {
+                if vtx_ovl_commit(vpx_at(eh, VPX_HDR, 16)) != IfRes.Ok {
                     vpx_stale = 1;
                 }
                 state_par_settle();
             }
-        } else if op == 3 && imp_px_vcan == 0 {
+        } else if op == 3 && tcy_vpx() == 0 {
             if vpx_stale == 0 {
-                if vtx_ovl_drop(vpx_at(eh, VPX_HDR, 16)) != IF_OK {
+                if vtx_ovl_drop(vpx_at(eh, VPX_HDR, 16)) != IfRes.Ok {
                     vpx_stale = 1;
                 }
                 state_par_settle();
@@ -784,6 +788,9 @@ fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
 }
 
 // ---- calls into files not checked yet ----
-@trusted("the state front's state_begin_block with parent root 0 (none), which its @span(parent_root32, 32) cannot state") fn vpl_state_begin_block(number: u64, parent_root32: u64) -> u64 { return state_begin_block(number, parent_root32); }
+@trusted("the state front's state_begin_block with parent root 0 (none), which its @span(parent_root32, 32) cannot state") fn vpl_state_begin_block(number: BlockNum, parent_root32: u64) -> u64 { return state_begin_block(number, parent_root32); }
 fn vpl_imp_px_pdone(w: u64) -> u64 { return imp_px_pdone(w); }
 fn vpl_imp_px_hot(txs: u64, n: u64) -> u64 { return imp_px_hot(txs, n); }
+
+unitless vpx_sl.off "a byte offset in a span, kept u64: callers pass 24 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+unitless vpl_state_begin_block.parent_root32 "the parent state root, kept u64: callers pass 0 (none) and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";

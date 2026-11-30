@@ -664,4 +664,4 @@ fn store_invariants() -> u64 {
     }
     return a + b;
 }
-
+@halts("a test or tool: bad input or a failed check stops it");

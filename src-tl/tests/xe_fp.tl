@@ -70,7 +70,7 @@ var xt_k1: [u8; 384];                // part 4: a block's distinct kids
 var xt_k2: [u8; 384];
 var xt_frec: [u8; 256];              // part 5: a synthetic general record
 
-@total fn xt_fail(c: u64) -> u64 {
+@total fn xt_fail(c: u64) -> ! {
     put('x'); put('e'); put('_'); put('f'); put('p'); put(' ');
     put('F'); put('A'); put('I'); put('L'); put(' ');
     put_num(c);
@@ -324,6 +324,12 @@ var xt_frec: [u8; 256];              // part 5: a synthetic general record
 
 @span(a, 20) fn xe_adm_idx(a: u64) -> u64 {
     return load8(a + 19) | (load8(a + 18) << 8);
+}
+
+// xe_aix.tl's find (xe_adm_one looks a sender up before it pays): every
+// address has the index xe_adm_idx gives it, as before.
+@span(a, 20) fn xai_find(a: u64) -> u64 {
+    return xe_adm_idx(a);
 }
 
 @span(a, 20) fn xe_adm_col(a: u64) -> u64 {
@@ -642,7 +648,7 @@ fn xt_load() -> u64 {
         let kw = xfp_kid_at(f0 + i);
         let kid = kw & 4294967295;
         let en = base + 128 * i;
-        if kid == 0 || xk_kind(kid) != XS_K_SLOT || (kw >> 32) != (load64(en + 56) & 255) {
+        if kid == 0 || xk_kind(kid) != XsKind.Slot || (kw >> 32) != (load64(en + 56) & 255) {
             return xt_fail(22);
         }
         let ka = xk_addr(kid);
@@ -751,7 +757,7 @@ fn xt_life(o: XsOwn, k0: u64) -> u64 {
     i = 0;
     while i < d1 && i < 48 fuel 48 {
         let kid = load64(bufaddr(xt_k1) + 8 * i);
-        let f = xk_find(o, xk_addr(kid), xk_slot(kid), XS_K_SLOT);
+        let f = xk_find(o, xk_addr(kid), xk_slot(kid), XsKind.Slot);
         if xt_has(bufaddr(xt_k2), dv, kid) == 1 {
             if f != kid || xk_freed(kid) != 0 {
                 return xt_fail(47);
@@ -886,13 +892,15 @@ fn main() -> u64 {
         xt_load();
     }
     xt_vary = 1;
-    if xm_plan(XM_R_RECS, XAD_MEMB, 2097152) != 0 || xm_plan(XM_R_FP, XFP_REGB, 2097152) != 0 || xs_plan(65536, 1024) != 0 {
+    if xm_plan(XM_R_RECS, XAD_PMIN * XAD_SLOTB, 2097152) != 0 || xm_plan(XM_R_FP, XFP_REGB, 2097152) != 0 || xs_plan(65536, 1024) != 0 {
         return xt_fail(1);
     }
     if xm_open(XO_POP) != 0 || xs_open(65536, 1024) != 0 {
         return xt_fail(2);
     }
-    xe_adm_init(xm_at(XM_R_RECS, XAD_MEMB));
+    if xe_adm_init(xm_at(XM_R_RECS, XAD_PMIN * XAD_SLOTB), XAD_PMIN * XAD_SLOTB, XAD_PMIN) != 0 {
+        return xt_fail(3);
+    }
     if xe_adm_fp_init() != 0 || xe_adm_fpcount(3) != XFP_NS {
         return xt_fail(3);
     }
@@ -1038,3 +1046,4 @@ fn main() -> u64 {
     flush();
     return 0;
 }
+@halts("a test or tool: bad input or a failed check stops it");

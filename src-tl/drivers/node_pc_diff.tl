@@ -485,7 +485,7 @@ fn df_op() -> u64 {
     let st = tp_if_precompile_call(df_tok(), snd, z, inp, n, DF_GAS, bufaddr(df_envb));
     df_ops[op] = wadd(df_ops[op], 1);
     put(78); df_sp();
-    if st != IF_OK {
+    if st != IfRes.Ok {
         put(117); put(110); put(115); df_sp(); put_num(np_uns_why); put(10);
         return 1;
     }

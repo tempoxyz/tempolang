@@ -9,14 +9,26 @@
 // (state_full.tl's history: the records of every block since then written
 // back to their values before, state_root, and forward again after).
 
+@deterministic;
+
 var pf_nib: [u8; 64];      // 64 nibbles of the hashed key
 var pf_h: [u8; 64];        // scratch
 var pf_head_root: [u8; 32]; // the head's root (pf_ready)
 
+// A process that cannot take r3's roots (sr3_here 0: the split validator's
+// mempool process, node/spv.tl, forked after r3 started with TL_FULL_R3=1)
+// has no proofs and no older blocks: state_root there halts in r3_prod
+// (exit 100), which took the mempool process, and with it the whole RPC,
+// down on the first eth_getProof or call at an older block while the
+// consensus process went on finalizing. Such a request answers unavailable
+// (node/rpc.tl rh_goto: "historical state unavailable") instead.
 fn pf_ready() -> u64 {
+    if sr3_here() == 0 {
+        return 1;
+    }
     // a no-op after a block's own state_root; after an eth_call's abort it
     // replays the restored records (same values) into the tries
-    if state_root(bufaddr(pf_h)) != IF_OK {
+    if state_root(bufaddr(pf_h)) != IfRes.Ok {
         return 1;
     }
     // r3's roots (store/state_r3.tl): the tries brought up to this root
@@ -28,11 +40,11 @@ fn pf_ready() -> u64 {
 // Positions the state at block b, whose header names state root root32:
 // 0 done (the tries are b's), 1 unavailable (the history does not reach
 // it, or the root differs; the state is back at the head).
-@span(root32, 32) fn pf_goto(b: u64, root32: u64) -> u64 {
-    if sfh_goto(b) != 0 {
+@span(root32, 32) fn pf_goto(b: u64, root32: StateRoot) -> u64 {
+    if sr3_here() == 0 || sfh_goto(b) != 0 {
         return 1;
     }
-    if state_root(bufaddr(pf_h)) != IF_OK || mem_eq(bufaddr(pf_h), root32, 32) == 0 {
+    if state_root(bufaddr(pf_h)) != IfRes.Ok || mem_eq(bufaddr(pf_h), root32, 32) == 0 {
         pf_home();
         return 1;
     }
@@ -47,7 +59,7 @@ fn pf_home() -> u64 {
         return 0;
     }
     sfh_home();
-    if state_root(bufaddr(pf_h)) != IF_OK || mem_eq(bufaddr(pf_h), bufaddr(pf_head_root), 32) == 0 {
+    if state_root(bufaddr(pf_h)) != IfRes.Ok || mem_eq(bufaddr(pf_h), bufaddr(pf_head_root), 32) == 0 {
         exit(93);
     }
     return 0;
@@ -112,14 +124,14 @@ fn pf_oldest() -> u64 {
         }
         rj_hex(e, el);
         mpt_sp = save;
-        let t = mm_w(n, 0);
-        if t == MM_BRANCH {
+        let t = MmKind(mm_w(n, 0));
+        if t == MmKind.Branch {
             if d >= 64 {
                 return 0;
             }
             n = mm_w(n, MM_CH + pf_nib[d]);
             d = d + 1;
-        } else if t == MM_EXT {
+        } else if t == MmKind.Ext {
             let pl = mm_w(n, MM_PL);
             if d > 64 || pl > 64 - d || mem_eq(mm_at(mm_w(n, MM_PA), pl), mem_sl(bufaddr(pf_nib), 64, d, pl), pl) == 0 {
                 return 0;
@@ -138,7 +150,7 @@ fn pf_oldest() -> u64 {
 }
 
 @span(addr20, 20, key32, 32, out32, 32) fn pf_slot(addr20: u64, key32: u64, out32: u64) -> u64 {
-    if state_sload(addr20, key32, out32) != IF_OK {
+    if state_sload(addr20, key32, out32) != IfRes.Ok {
         return 1;
     }
     return 0;

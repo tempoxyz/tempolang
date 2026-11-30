@@ -32,6 +32,8 @@
 //
 // Checked.
 
+@deterministic;
+
 // A successful write on a backend that keeps no record handles.
 const XN_NOREC = 18446744073709551615;
 
@@ -107,7 +109,16 @@ fn xn_lreads() -> u64 {
 // answer the record table's misses (node/state_disk3_hot.tl, held: d3h_st
 // 1): its ring slots and seen entries are read from memory there, so a
 // prefetch would only read their pages from the device.
+// The tables are built by a forked builder (d3h_st 3) and adopted only by
+// a poll on their owner: disk3's own miss path polls (d3h_answer1), but
+// over disk3 x3 prefetches the precompile's keys while the tables are not
+// held, so no miss reaches that path and, with xe's intake (TL_XE_SRC=1:
+// no split mempool process), nothing else polls them. Polled here (once
+// the builder has finished, not waiting).
 @span(a20, 20) fn xn_d3h_holds(a20: u64) -> u64 {
+    if d3h_st == 3 && d3h_me() == 1 {
+        d3h_poll(0);
+    }
     if d3h_st != 1 {
         return 0;
     }
@@ -124,7 +135,7 @@ fn xn_lreads() -> u64 {
     if h != 0 && h != XN_NOREC {
         state_hint_set(h);
     }
-    if state_sload(a20, k32, out32) != IF_OK {
+    if state_sload(a20, k32, out32) != IfRes.Ok {
         return 0;
     }
     return 1;
@@ -138,13 +149,26 @@ var xn_lrec: u64;
     return xn_rd(a20, k32, h, out32);
 }
 
+// xe_nst.tl's xn_ring_rd: ring slot i read with its index offered, as
+// the handler's fast lane offers it (node/handler_ft.tl hd_ftn_mark), so a
+// record-table miss is answered from the nonce ring's tables
+// (node/state_disk3_hot.tl d3h_ring_at) whatever block x3's fill is ahead
+// of: the tables' own prediction knows only the committed pointer.
+@span(a20, 20, k32, 32, out32, 32) fn xn_ring_rd(i: u64, a20: u64, k32: u64, h: u64, out32: u64) -> u64 {
+    hd_copy(bufaddr(hd_ringk), k32, 32);
+    hd_ringh = wadd(i, 1);
+    let r = xn_rdh(a20, k32, h, out32);
+    hd_ringh = 0;
+    return r;
+}
+
 // Slot k32 of a20 takes v32; h a handle or 0. The record written (a handle
 // for the next time), or 0 when the state refused.
 @span(a20, 20, k32, 32, v32, 32) fn xn_wr(a20: u64, k32: u64, h: u64, v32: u64) -> u64 {
     if h != 0 && h != XN_NOREC {
         state_hint_set(h);
     }
-    if state_sstore(a20, k32, v32) != IF_OK {
+    if state_sstore(a20, k32, v32) != IfRes.Ok {
         return 0;
     }
     if if_rec == 0 {

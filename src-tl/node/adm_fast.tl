@@ -18,7 +18,7 @@
 //   inv 1 with base fee 0); gas <= the head's gas limit and the fork's
 //   per-tx cap (inv 2, 21); valid_after <= now < valid_before (inv 3, 4,
 //   16); one call, not a create, value 0 (inv 6, 7, 8); a plain secp256k1
-//   signature (sig_parse, sg_type SG_SECP, no keychain user: inv 9, 23,
+//   signature (sig_parse, sg_type SigType.Secp, no keychain user: inv 9, 23,
 //   no access-key paths); intrinsic gas (tp_aa_intrinsic for one call:
 //   GP_TX + calldata tokens * GP_TX_DATA_ZERO, plus HD_EXP_GAS, and the
 //   EIP-7623 floor; hd_intr_ok, inv 10); the fee token the tx's own
@@ -33,9 +33,9 @@
 //   the pointer is empty or holds an expired hash.
 // From T14 (TIP-1113/1114, handler.tl's validate_state block) the shape
 // adds one check: the sender's root key is not retired (tp_root_key_retired:
-// its config commitment, exec/tempo.tl tp_cc_load, is zero, read IF_OK, or
+// its config commitment, exec/tempo.tl tp_cc_load, is zero, read IfRes.Ok, or
 // exec_tx would make the tx unavailable, tp_cc_bad). Its roles add no gas:
-// no configurable signature (sg_prim SG_SECP), no keychain, key
+// no configurable signature (sg_prim SigType.Secp), no keychain, key
 // authorization or fee payer, so hd_ca_role and hd_t14_roles charge 0 and
 // the intrinsic gas is T12's; ca_seed only writes transient storage; one
 // call, so tp_aa_access_gas's T14 rule is not reached; gas_set_fork's T14
@@ -55,7 +55,7 @@
 // pl_head_env's head key (rpc_n_blocks + 1, rs_head + 1) and af_gen, which
 // node/spv.tl spv_apply bumps whenever the mempool process applies a
 // replayed write set: a new head or any replayed state change relearns.
-// From T14 also: the head's coinbase commitment read answers IF_OK (the
+// From T14 also: the head's coinbase commitment read answers IfRes.Ok (the
 // state answers commitments at all). Per transaction three state reads:
 // the sender's account, pathUSD balances[sender] and seen[replay hash], and
 // from T14 the sender's config commitment (once per sender and key, with
@@ -78,6 +78,8 @@
 // (a head that moved, a torn read of the published words, no entry) it
 // computes all of it itself, so its verdict is the same either way. A
 // worker never answers: every verdict is still pl_admit's.
+
+@deterministic;
 
 const AF_MAXCD = 65536;       // calldata bytes the fast path counts
 const AF_EXPIRY = 300;        // the nonce precompile's MAX_EXPIRY_SECS (T11+)
@@ -204,7 +206,7 @@ const AF_PUB = 62;
 // The pl_exec flags before exec_tx (moved from node/rpc_pool.tl): no
 // simulation, validation only unless TL_POOL_EXEC=1 (xmode), the halt and
 // return state cleared.
-@ensures(result == 0 && hd_rpc == 0 && tz_rpc == 0 && hd_inv_last == 0 && ev_halt_set == 0 && ev_halt_create == 0 && ev_r_out == 0 && ev_r_len == 0 && na_txerr == 0 && hd_fc_last == 0)
+@ensures(result == 0 && hd_rpc == 0 && tz_rpc == 0 && hd_inv_last == 0 && ev_halt_set == 0 && ev_halt_create == 0 && ev_r_out == 0 && ev_r_len == 0 && na_txerr == TxErr.None && hd_fc_last == 0)
 @modifies(hd_rpc, tz_rpc, hd_inv_last, hd_vonly, tz_vonly, ev_halt_set, ev_halt_create, ev_r_out, ev_r_len, na_txerr, hd_fc_last)
 fn af_pre(xmode: u64) -> u64 {
     hd_rpc = 0;
@@ -218,7 +220,7 @@ fn af_pre(xmode: u64) -> u64 {
     ev_halt_create = 0;
     ev_r_out = 0;
     ev_r_len = 0;
-    na_txerr = 0;
+    na_txerr = TxErr.None;
     hd_fc_last = 0;
     return 0;
 }
@@ -298,7 +300,7 @@ fn af_shape(t: u64) -> u64 {
     }
     let f = fld(s, T_SIG);
     let fl = pool_l(f);
-    if sig_parse(DEC_DEP, pool_span(f, fl), fl, SIGM_TEMPO) != 0 || sg_type != SG_SECP || sg_prim != SG_SECP || sg_user != 0 {
+    if sig_parse(DEC_DEP, pool_span(f, fl), fl, SigMode.Tempo) != 0 || sg_type != SigType.Secp || sg_prim != SigType.Secp || sg_user != 0 {
         return 0;
     }
     let gl: Gas = pool_v(fld(s, 3));
@@ -318,13 +320,13 @@ fn af_shape(t: u64) -> u64 {
 // The per-head facts for env (header above): 1 when they all hold.
 @ensures(result <= 1)
 @span(env, BE_SIZE) fn af_facts(env: u64) -> u64 {
-    let hf = load64(env + BE_HARDFORK);
+    let hf = hf_load(env + BE_HARDFORK);
     let fk = na_tempo(hf);
-    if hf == 0 || fk < Fork.T12 || fk > Fork.T15 {
+    if hf_is(hf, Hardfork.Genesis) || fork_before(fk, Fork.T12) || fork_after(fk, Fork.T15) {
         return 0;
     }
     af_t14 = 0;
-    if fk >= Fork.T14 {
+    if fork_at(fk, Fork.T14) {
         af_t14 = 1;
     }
     gas_set_fork(FORK_OSAKA, fk);
@@ -341,19 +343,19 @@ fn af_shape(t: u64) -> u64 {
     let v = bufaddr(af_v);
     // currency (slot 4): "USD", short form (length 3: last byte 6)
     hd_u64_32(sl, HD_T20_CURRENCY);
-    if tp_if_sload(pa, sl, v) != IF_OK || load8(v + 31) != 6 || load8(v) != 0x55 || load8(v + 1) != 0x53 || load8(v + 2) != 0x44 {
+    if tp_if_sload(pa, sl, v) != IfRes.Ok || load8(v + 31) != 6 || load8(v) != 0x55 || load8(v + 1) != 0x53 || load8(v + 2) != 0x44 {
         return 0;
     }
     // not paused (slot 12)
     hd_u64_32(sl, 12);
-    if tp_if_sload(pa, sl, v) != IF_OK || hd_iszero(v, 32) == 0 {
+    if tp_if_sload(pa, sl, v) != IfRes.Ok || hd_iszero(v, 32) == 0 {
         return 0;
     }
     // transfer policy ALLOW_ALL (1): the registry's binding (slot 4,
     // is_set byte 23, id bytes 24..31) when set, else the token's slot 7,
     // bytes 4..11
     af_map(sl, pa, 20, 4);
-    if tp_if_sload(bufaddr(af_403), sl, v) != IF_OK {
+    if tp_if_sload(bufaddr(af_403), sl, v) != IfRes.Ok {
         return 0;
     }
     if load8(v + 23) != 0 {
@@ -362,27 +364,27 @@ fn af_shape(t: u64) -> u64 {
         }
     } else {
         hd_u64_32(sl, 7);
-        if tp_if_sload(pa, sl, v) != IF_OK || np_be(v + 4, 8) != 1 {
+        if tp_if_sload(pa, sl, v) != IfRes.Ok || np_be(v + 4, 8) != 1 {
             return 0;
         }
     }
     // the beneficiary's validator token (fee manager slot 0): pathUSD
     af_map(sl, env + BE_COINBASE, 20, 0);
-    if tp_if_sload(bufaddr(af_fm), sl, v) != IF_OK {
+    if tp_if_sload(bufaddr(af_fm), sl, v) != IfRes.Ok {
         return 0;
     }
     if hd_iszero(v, 32) == 0 && af_is_path(v + 12) == 0 {
         return 0;
     }
     // T14+: the state answers the coinbase's config commitment (hd_aa loads
-    // the coinbase: a status other than IF_OK makes every tx unavailable)
-    if af_t14 == 1 && tp_if_cc(env + BE_COINBASE, v) != IF_OK {
+    // the coinbase: a status other than IfRes.Ok makes every tx unavailable)
+    if af_t14 == 1 && tp_if_cc(env + BE_COINBASE, v) != IfRes.Ok {
         return 0;
     }
     // the expiring-nonce ring slot at the pointer: empty, or its hash expired
     let an = bufaddr(af_non);
     hd_u64_32(sl, 3);
-    if tp_if_sload(an, sl, v) != IF_OK || hd_iszero(v, 28) == 0 {
+    if tp_if_sload(an, sl, v) != IfRes.Ok || hd_iszero(v, 28) == 0 {
         return 0;
     }
     let ptr = hd_be64(v);
@@ -392,12 +394,12 @@ fn af_shape(t: u64) -> u64 {
     let rk = bufaddr(af_rk);
     hd_u64_32(rk, ptr);
     af_map(sl, rk, 32, 2);
-    if tp_if_sload(an, sl, rk) != IF_OK {
+    if tp_if_sload(an, sl, rk) != IfRes.Ok {
         return 0;
     }
     if hd_iszero(rk, 32) == 0 {
         af_map(sl, rk, 32, 1);
-        if tp_if_sload(an, sl, v) != IF_OK || hd_iszero(v, 24) == 0 || hd_be64(v) > load64(env + BE_TIMESTAMP) {
+        if tp_if_sload(an, sl, v) != IfRes.Ok || hd_iszero(v, 24) == 0 || hd_be64(v) > load64(env + BE_TIMESTAMP) {
             return 0;
         }
     }
@@ -416,14 +418,14 @@ fn af_shape(t: u64) -> u64 {
         hd_copy(v, e + 32, 32);
         return 1;
     }
-    if tp_if_account(a20, bufaddr(af_bal), bufaddr(af_ch)) != IF_OK || hd_eq(bufaddr(af_ch), bufaddr(af_ke), 32) == 0 {
+    if tp_if_account(a20, bufaddr(af_bal), bufaddr(af_ch)) != IfRes.Ok || hd_eq(bufaddr(af_ch), bufaddr(af_ke), 32) == 0 {
         return 0;
     }
-    if af_t14 == 1 && (tp_if_cc(a20, v) != IF_OK || hd_iszero(v, 32) == 0) {
+    if af_t14 == 1 && (tp_if_cc(a20, v) != IfRes.Ok || hd_iszero(v, 32) == 0) {
         return 0;
     }
     af_map(sl, a20, 20, HD_T20_BALANCES);
-    if tp_if_sload(bufaddr(af_path), sl, v) != IF_OK {
+    if tp_if_sload(bufaddr(af_path), sl, v) != IfRes.Ok {
         return 0;
     }
     store64(e, af_sgen);
@@ -691,7 +693,7 @@ fn af_take() -> u64 {
     // (node/handler.tl hd_seen_note: disk3's mempool answers it from the
     // owner's seen set, node/state_disk3_rds.tl)
     hd_seen_note(sl);
-    if tp_if_sload(bufaddr(af_non), sl, v) != IF_OK || hd_iszero(v, 24) == 0 || hd_be64(v) > now {
+    if tp_if_sload(bufaddr(af_non), sl, v) != IfRes.Ok || hd_iszero(v, 24) == 0 || hd_be64(v) > now {
         return 0;
     }
     af_n_fast = wadd(af_n_fast, 1);

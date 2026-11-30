@@ -15,6 +15,8 @@
 // the word it waits on, against the writer's word store then its load of
 // the flag): put xo_fence() between the store and the load on both sides.
 
+@deterministic;
+
 const XO_HALT = 87;
 
 // xo_map options.
@@ -26,13 +28,15 @@ const XO_POP = 16;          // prefault every page (MADV_POPULATE_WRITE, else a 
 const XO_HUGE1G = 32;       // with XO_HUGETLB: 1 GiB hugetlb pages first, then 2 MiB, then plain
 
 // What the last xo_map got (xo_got): its pages.
-const XO_GOT_PLAIN = 0;     // plain pages, no hint (shared memory with shmem THP off: 4 KiB)
-const XO_GOT_HUGETLB = 1;   // 2 MiB hugetlb pages
-const XO_GOT_THP = 2;       // plain pages with MADV_HUGEPAGE accepted (huge only if the kernel's THP mode allows)
-const XO_GOT_4K = 3;        // plain pages with MADV_NOHUGEPAGE accepted
-const XO_GOT_HUGE1G = 4;    // 1 GiB hugetlb pages
+enum XoGot {
+    Plain, // plain pages, no hint (shared memory with shmem THP off: 4 KiB)
+    HugeTlb, // 2 MiB hugetlb pages
+    Thp, // plain pages with MADV_HUGEPAGE accepted (huge only if the kernel's THP mode allows)
+    Small4K, // plain pages with MADV_NOHUGEPAGE accepted
+    Huge1G, // 1 GiB hugetlb pages
+}
 const XO_MAXB = 1099511627776; // the largest mapping xo_map takes (1 TiB)
-var xo_got: u64;
+var xo_got: XoGot;
 var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 0 when it fell back to touching
 
 @total fn xo_bad(r: u64) -> u64 {
@@ -61,6 +65,16 @@ var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 
     return 0;
 }
 
+// The OS seam of xe's system leaves (tl0c/det.tl): each function named here
+// is its syscall(s) plus argument and result marshalling, so a call to one
+// ends a deterministic caller's reach; a simulation world defines the same.
+world xe_os {
+    clock: xo_now, xo_cpu, xo_tsc;
+    spawn: xo_map, xo_wof, xo_fork, xo_getpid, xo_pdeath, xo_reap, xo_kill, xo_wait4, xo_wait, xo_wake, xo_pin, xo_allowed, xo_mlock, xo_mbind;
+    disk: xo_unmap, xo_dontneed, xo_madv;
+    env: xo_environ, xo_readf, xo_faults;
+}
+
 // n bytes of zeroed memory, shared with every process forked after the
 // call unless XO_PRIV. With XO_HUGETLB it first asks for 2 MiB hugetlb
 // pages (no MAP_NORESERVE: the mmap fails at once when too few are
@@ -72,7 +86,7 @@ var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 
     if (opt & XO_PRIV) != 0 {
         share = 2;
     }
-    xo_got = XO_GOT_PLAIN;
+    xo_got = XoGot.Plain;
     xo_popok = 0;
     let p = 0;
     if (opt & XO_HUGETLB) != 0 && (opt & XO_HUGE1G) != 0 {
@@ -80,7 +94,7 @@ var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 
         let g = syscall6(9, 0, xo_r1g(n), 3, share | 32 | 262144 | 2013265920, 18446744073709551615, 0);
         if xo_bad(g) == 0 {
             p = g;
-            xo_got = XO_GOT_HUGE1G;
+            xo_got = XoGot.Huge1G;
         }
     }
     if p == 0 && (opt & XO_HUGETLB) != 0 {
@@ -88,7 +102,7 @@ var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 
         let q = syscall6(9, 0, xo_r2m(n), 3, share | 32 | 262144 | 1409286144, 18446744073709551615, 0);
         if xo_bad(q) == 0 {
             p = q;
-            xo_got = XO_GOT_HUGETLB;
+            xo_got = XoGot.HugeTlb;
         }
     }
     if p == 0 {
@@ -99,11 +113,11 @@ var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 
         }
         if (opt & (XO_THP | XO_HUGETLB)) != 0 {
             if syscall6(28, p, n, 14, 0, 0, 0) == 0 {
-                xo_got = XO_GOT_THP;
+                xo_got = XoGot.Thp;
             }
         } else if (opt & XO_NOTHP) != 0 {
             if syscall6(28, p, n, 15, 0, 0, 0) == 0 {
-                xo_got = XO_GOT_4K;
+                xo_got = XoGot.Small4K;
             }
         }
     }
@@ -113,10 +127,10 @@ var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 
     return p;
 }
 
-@trusted("raw syscall: munmap(a, len) of a mapping xo_map made with this n, len rounded to 2 MiB or 1 GiB as xo_map rounded it when got says hugetlb; the caller drops its span") @span(a, n) @pre(n < XO_MAXB) fn xo_unmap(a: u64, n: u64, got: u64) -> u64 {
-    if got == XO_GOT_HUGE1G {
+@trusted("raw syscall: munmap(a, len) of a mapping xo_map made with this n, len rounded to 2 MiB or 1 GiB as xo_map rounded it when got says hugetlb; the caller drops its span") @span(a, n) @pre(n < XO_MAXB) fn xo_unmap(a: u64, n: u64, got: XoGot) -> u64 {
+    if got == XoGot.Huge1G {
         syscall6(11, a, xo_r1g(n), 0, 0, 0, 0);
-    } else if got == XO_GOT_HUGETLB {
+    } else if got == XoGot.HugeTlb {
         syscall6(11, a, xo_r2m(n), 0, 0, 0, 0);
     } else {
         syscall6(11, a, n, 0, 0, 0, 0);
@@ -132,11 +146,23 @@ var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 
     return syscall6(149, a, n, 0, 0, 0, 0);
 }
 
-// madvise(2) MADV_DONTNEED of the caller's n bytes at a (a and n multiples
-// of 4096): a private anonymous mapping's pages there are freed and read
-// zero-filled again on the next touch. 0, or a negative errno.
-@trusted("raw syscall: madvise(a, n, MADV_DONTNEED) on the caller's n-byte span at a: private anonymous pages read back as zeros; no bytes outside the span") @span(a, n) fn xo_dontneed(a: u64, n: u64) -> u64 {
-    return syscall6(28, a, n, 4, 0, 0, 0);
+// madvise(2) of the caller's n bytes at a (a and n multiples of 4096),
+// advice adv: MADV_DONTNEED (4: a private anonymous mapping's pages there
+// are freed and read zero-filled again on the next touch), MADV_DONTFORK
+// (10: a child forked after it has no mapping there, so it inherits none of
+// the parent's big private memory; a child must never touch the range) or
+// MADV_DOFORK (11: undoes it). 0, or a negative errno.
+@trusted("raw syscall: madvise(a, n, how) on the caller's n-byte span at a, how DONTNEED 4 (pages read back as zeros), DONTFORK 10 or DOFORK 11 (only what a later fork inherits); no bytes outside the span") @span(a, n) @pre(how >= 4 && how <= 11 && how != 5 && how != 6 && how != 7 && how != 8 && how != 9) fn xo_madv(a: u64, n: u64, how: u64) -> u64 {
+    return syscall6(28, a, n, how, 0, 0, 0);
+}
+@total @span(a, n) fn xo_dontneed(a: u64, n: u64) -> u64 {
+    return xo_madv(a, n, 4);
+}
+@total @span(a, n) fn xo_dontfork(a: u64, n: u64) -> u64 {
+    return xo_madv(a, n, 10);
+}
+@total @span(a, n) fn xo_dofork(a: u64, n: u64) -> u64 {
+    return xo_madv(a, n, 11);
 }
 
 // mbind(2) MPOL_PREFERRED of the caller's n bytes at a to NUMA node
@@ -196,7 +222,7 @@ const XO_STKF = 2048;
     return syscall6(61, pid, 0, 0, 0, 0, 0);
 }
 
-@total fn xo_exit(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn xo_exit(code: u64) -> ! {
     exit(code);
     return 0;
 }
@@ -284,11 +310,12 @@ const XO_J_NTCPY = 64;
 const XO_J_NTLEN = 40;
 var xo_jit: u64;
 
-@trusted("raw mmap(2) of one 4096-byte private page, 104 constant code bytes stored into its first 104, then mprotect(2) to read+exec; the page's address goes to xo_jit, which only this function sets") fn xo_jit_init() -> u64 {
+@once @trusted("raw mmap(2) of one 4096-byte private page, 104 constant code bytes stored into its first 104, then mprotect(2) to read+exec; the page's address goes to xo_jit, which only this function sets") fn xo_jit_init() -> u64 {
     if xo_jit != 0 {
         return xo_jit;
     }
-    let p = mmap(4096);
+    xo_jit = mmap(4096);
+    let p = xo_jit;
     store64(p, 0xe2c148310fe8ae0f);
     store64(p + 8, 0x909090c3d0094820);
     store64(p + 16, 0x9090909090c390f3);
@@ -306,7 +333,6 @@ var xo_jit: u64;
     store64(p + 88, 0x08c7834808c68348);
     store64(p + 96, 0x90c3e5eb08ea8348);
     mprotect(p, 4096, 5);
-    xo_jit = p;
     return p;
 }
 

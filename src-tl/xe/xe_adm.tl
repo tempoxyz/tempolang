@@ -16,10 +16,15 @@
 //       sender or recipient with no index (the index full, or xe_aix's
 //       XAI_SLOW: an address in its stash) is admitted as the general tier
 //       (no hot bit or kind, no columns, XR_NOIDX), its debits keyed by its
-//       address (xad_dkey).
-// An admitted record is copied once into the pool (XAD_POOL slots of 256
-// bytes, then XAD_RAWC raw bytes per slot; the pooled record's raw_ref is the
-// raw bytes' offset in the pool's memory) and its slot ref (u32) written,
+//       address (xad_dkey). The checks find the sender's index (xai_find,
+//       xe_adm_bal gets XR_NOIDX for a new one); a new sender is inserted
+//       only once its transaction passed every check, and only with a
+//       committed balance above 0, and a recipient only for a sender with
+//       an index, so refused and unfunded senders never fill the index
+//       (which never frees an index).
+// An admitted record is copied once into the pool (xe_adm_init's cap slots:
+// cap records of 256 bytes, then XAD_RAWC raw bytes per slot; the pooled
+// record's raw_ref is the raw bytes' offset in the pool's memory) and its slot ref (u32) written,
 // in arrival order, to the caller's array and to the in-process ready
 // queue. Every record's verdict (XR_F_ADMIT, or a refusal code in flags bits
 // 8-15) is written into the caller's record, where its producer reads it.
@@ -29,8 +34,11 @@
 //
 // The interface is in-process and ring-free (the processes and rings around
 // it are the thread-per-core lane's):
-//   xe_adm_init(mem)                  mem: XAD_MEMB bytes the caller maps
-//                                     (shared, before forking readers)
+//   xe_adm_init(mem, memn, cap)       cap pool slots (XAD_PMIN0 .. XAD_PMAX,
+//                                     chosen at startup: xe_seam_node.tl
+//                                     xe_adm_size); mem: memn bytes the
+//                                     caller maps (shared, before forking
+//                                     readers), at least cap * XAD_SLOTB
 //   xe_adm_head(now, base_fee, cap)   the head's facts
 //   xe_adm_batch(recs, n, raw, rawn, out) -> admitted
 //                                     n contiguous XR records at recs; each
@@ -49,7 +57,12 @@
 //                                     the xe_adm_batch that admitted them
 //                                     (below)
 //   xe_adm_fp(ref)                    its footprint slot, or XR_FP_NONE
-// Single-threaded: one process (or thread) calls all of it.
+//   xe_adm_part(lo, hi, flo, fhi)     before any record: this process takes
+//                                     only pool slots lo..hi and footprint
+//                                     slots flo..fhi (two processes over one
+//                                     slab, src-tl/xe/xe_in.tl)
+// Single-threaded: one process (or thread) calls all of it; with
+// xe_adm_part, one per process over disjoint slots of one slab.
 //
 // Footprints (docs/engine/xe_state_iface.md "Footprints"). A general-tier
 // record (XR_F_HOT cleared) gets XR_FP_SLOT = XR_FP_NONE when admitted;
@@ -73,7 +86,7 @@
 //   xe_adm_seen(slot32) -> u64         committed seen value (2^64 - 1: wider)
 //   xe_adm_bal(sender20, idx, out16)   0 and the committed pathUSD balance
 //                                      (u128 LE, saturated) in out16, or a
-//                                      refusal code (XAD_R_ACCT)
+//                                      refusal code (XadRej.Acct)
 //   xe_adm_idx(addr20) -> u32          the account index (inserted when new),
 //                                      or none: any answer >= XAD_NOIX
 //                                      (XR_NOIDX when the index is full,
@@ -106,11 +119,12 @@
 // static bound when it was set, the largest over the builds that link this
 // file (the test and bench drivers' seams, xe_seam_node.tl's), a ratchet
 // that only goes down; nothing is priced on trust (no @cost). The pending
-// and debit tables (2^19 cells each, load <= 1/4) probe at most XAD_PCAP
+// and debit tables (XAD_PT cells each, the homes in use the power of two
+// at least 4 * cap: load <= 1/4) probe at most XAD_PCAP
 // (16) cells from a key's home, and every key lies within XAD_PCAP of its
 // home: an insert takes only such a cell, and a removal's backward shift
 // only moves keys toward their homes. A probe run of XAD_PCAP cells with
-// no free cell is refused as a full pool (XAD_R_FULL, counted:
+// no free cell is refused as a full pool (XadRej.Full, counted:
 // xe_adm_count(16)); a backward shift walks at most XAD_SCAP (16) cells and
 // otherwise leaves a tombstone (counted: xe_adm_count(17)), which probes
 // pass over and inserts reuse. At load <= 1/4 a run of 16 occupied cells
@@ -125,19 +139,36 @@
 // 53), fin 200 (xad_free: the static bound of its two capped probes and
 // shifts is the worst case; the expected walk is a few cells).
 
+@deterministic;
+
 const XAD_HALT = 90;
-const XAD_POOL = 131072;       // pool slots (2^17)
-const XAD_PMK = 131071;
-const XAD_SLABB = 33554432;    // XAD_POOL * XR_SZ
+// The pool's size is chosen at startup (xe_adm_init's cap, the node's
+// xe_seam_node.tl xe_adm_size); the private tables are sized here for the
+// largest, XAD_PMAX, and only the part a cap uses is ever touched.
+const XAD_PMAX = 524288;       // pool slots at most (2^19): every per-slot table's size
+const XAD_PMK = XAD_PMAX - 1;
+const XAD_PMIN = 262144;       // the node's pool slots at least (2^18)
+const XAD_PMIN0 = 1024;        // xe_adm_init's cap at least (drivers and tests)
 const XAD_RAWC = 512;          // raw bytes per slot
-const XAD_MEMB = 100663296;    // XAD_SLABB + XAD_POOL * XAD_RAWC
-const XAD_PT = 524288;         // pending table cells (2^19): key, ref + 1
-const XAD_PTM = 524287;
-const XAD_DT = 524288;         // debit table cells (2^19): idx + 1, count, lo, hi
-const XAD_DTM = 524287;
+const XAD_SLOTB = XR_SZ + XAD_RAWC;   // shared bytes a slot: its record, its raw bytes
+const XAD_MEMMAX = XAD_PMAX * XAD_SLOTB;
+// Bytes a slot costs at most, all processes together: the shared slab
+// (XAD_SLOTB) and the ready and fin rings (2 x 4 B, rounded up to a power
+// of two: 16), the pending and debit tables' homes in use (up to 8 cells a
+// slot at 16 + 32 B: 384), admission's per-slot tables (7 x 8 B: 56) and
+// the leader's (xe_src_adm.tl: 3 x 8 + 2 B: 26), rounded up. The node's
+// xe_adm_size spends at most a fraction of memory.max at this price.
+const XAD_SLOTCOST = 1280;
+const XAD_PT = 4 * XAD_PMAX;   // pending table cells (2^21): key, ref + 1
+const XAD_PTM = XAD_PT - 1;
+const XAD_PTW = 2 * XAD_PT;
+const XAD_DT = 4 * XAD_PMAX;   // debit table cells (2^21): idx + 1, count, lo, hi
+const XAD_DTM = XAD_DT - 1;
+const XAD_DTW = 4 * XAD_DT;
+const XAD_HSH = 43;            // the homes' hash: its top 21 bits (XAD_PT cells)
 const XAD_PCAP = 16;           // cells a probe reads at most (from the key's home)
 const XAD_SCAP = 16;           // cells a backward shift walks at most
-const XAD_PRUN = 1048576;      // xad_pfind: no match and no free cell in the probe run (2 * XAD_PT)
+const XAD_PRUN = 2 * XAD_PT;  // xad_pfind: no match and no free cell in the probe run
 const XAD_TOMB = 9223372036854775808;   // a tombstone: the pending cell's ref + 1, the debit cell's key
 const XAD_BMAX = 256;          // records per xe_adm_batch call (a front worker's batch)
 const XAD_EXPIRY = 300;
@@ -146,42 +177,56 @@ const XAD_NONE = 18446744073709551615;
 const XAD_NTOK = 4;            // token columns: the kernel's XE_NTOK (xe_kern.tl)
 
 // refusal codes (XR flags bits 8-15)
-const XAD_R_SHAPE = 1;         // not the hot shape, no sender, or raw bytes over XAD_RAWC or outside the batch's
-const XAD_R_DUP = 2;           // already pending
-const XAD_R_EARLY = 3;         // now < valid_after
-const XAD_R_EXPIRED = 4;       // valid_before <= now
-const XAD_R_WINDOW = 5;        // valid_before - now > 300
-const XAD_R_GAS = 6;           // gas limit below the intrinsic gas or over the cap
-const XAD_R_FEE = 7;           // max fee per gas below the base fee
-const XAD_R_SEEN = 8;          // committed seen[replay] > now
-const XAD_R_BAL = 9;           // balance below pending debits + this one
-const XAD_R_FULL = 10;         // the pool is full
-const XAD_R_IDX = 11;          // unused: a transaction with no account index is admitted as the general tier
+// The flags a verdict keeps: all but the admitted bit (2) and the refusal
+// code (bits 8-15); the calldata's offset (bits 16-27, XR_CD_SHIFT) and the
+// hot kind stay. 0xffff00fb.
+const XAD_FLKEEP = 4294902011;
+
+enum XadRej {
+    Shape = 1, // not the hot shape, no sender, or raw bytes over XAD_RAWC or outside the batch's
+    Dup, // already pending
+    Early, // now < valid_after
+    Expired, // valid_before <= now
+    Window, // valid_before - now > 300
+    Gas, // gas limit below the intrinsic gas or over the cap
+    Fee, // max fee per gas below the base fee
+    Seen, // committed seen[replay] > now
+    Bal, // balance below pending debits + this one
+    Full, // the pool is full
+    Idx, // unused: a transaction with no account index is admitted as the general tier
+    Acct, // the sender's account refused (code, unreadable)
+    Head, // no head facts yet
+    // xe_in.tl's own verdicts, in the same flags byte:
+    Incl, // the head shows it included (pl_admit's replay error)
+    Fwd, // today's path decided this transaction before
+}
 const XAD_NOIX = 4294967294;   // xe_adm_idx answers at or above it carry no index (XAI_SLOW, XR_NOIDX)
 const XAD_DKX = 4294967296;    // debit keys of senders with no index: XAD_DKX + a fold of the address
 const XAD_DKG = 4611686018427387904;   // xe_adm_put's records: live, with no debit cell (2^62)
-const XAD_R_ACCT = 12;         // the sender's account refused (code, unreadable)
-const XAD_R_HEAD = 13;         // no head facts yet
 
 var xad_ready: u64;
-var xad_mem0: u64;             // the pool's memory (XAD_MEMB, the caller's)
-var xad_pt: [u64; 1048576];    // pending: key (replay hash bytes 0..8), ref + 1
-var xad_dt: [u64; 2097152];    // debits: sender idx + 1, count, lo, hi
+var xad_mem0: u64;             // the pool's memory (xad_memn bytes, the caller's)
+var xad_memn: u64;             // its bytes: xad_pn * XAD_SLOTB
+@range(524288) var xad_pn: u64;    // pool slots (xe_adm_init's cap, at most XAD_PMAX)
+var xad_rawb: u64;             // the raw bytes' offset in the pool's memory: xad_pn * XR_SZ
+var xad_pt: [u64; XAD_PTW];    // pending: key (replay hash bytes 0..8), ref + 1
+var xad_dt: [u64; XAD_DTW];    // debits: sender idx + 1, count, lo, hi
 @range(16) var xad_pc: u64;    // the probe cap in use: XAD_PCAP (tests lower it)
 @range(16) var xad_sc: u64;    // the shift cap in use: XAD_SCAP (tests lower it)
-var xad_hmp: u64;              // the homes in use: XAD_PTM, XAD_DTM (tests narrow them)
+var xad_hmp: u64;              // the homes in use: xad_hm(cap) (tests narrow them)
+var xad_qmk: u64;              // the ready and requeue rings' mask: xad_p2m(cap), so they stay in the first pages
 var xad_hmd: u64;
 var xad_n_run: u64;            // refusals for a probe run with no free cell
 var xad_n_tomb: u64;           // tombstones a capped shift left
-var xad_fs: [u64; 131072];     // free slots (a stack)
-@range(131072) var xad_nf: u64;
-var xad_live: [u64; 131072];   // the debit cell's key while pooled (0: free)
-var xad_nlo: [u64; 131072];    // the debit each pooled tx holds
-var xad_nhi: [u64; 131072];
-var xad_rdq: [u64; 131072];    // the ready queue (FIFO of refs)
+var xad_fs: [u64; XAD_PMAX];   // free slots (a stack)
+@range(524288) var xad_nf: u64;
+var xad_live: [u64; XAD_PMAX]; // the debit cell's key while pooled (0: free)
+var xad_nlo: [u64; XAD_PMAX];  // the debit each pooled tx holds
+var xad_nhi: [u64; XAD_PMAX];
+var xad_rdq: [u64; XAD_PMAX];  // the ready queue (FIFO of refs)
 var xad_rh: u64;
 var xad_rt: u64;
-var xad_lq: [u64; 131072];     // requeued refs (FIFO, popped first)
+var xad_lq: [u64; XAD_PMAX];   // requeued refs (FIFO, popped first)
 var xad_lh: u64;
 var xad_lt: u64;
 var xad_bl: [u8; 16];          // xe_adm_bal's answer
@@ -191,6 +236,7 @@ var xad_cap: u64;
 var xad_hok: u64;
 var xad_hgen: u64;             // heads seen (xe_adm_head calls): a seam's per-head cache key
 var xad_fcol: u64;
+var xad_vb: u64;               // the record's valid_before while xe_adm_seen runs (a seam may read it)
 var xad_hk0: [u64; 8];        // xad_hotq's cache: token words 0..8, 8..16, 12..20
 var xad_hk1: [u64; 8];
 var xad_hk2: [u64; 8];
@@ -209,7 +255,7 @@ var xad_n_ref: [u64; 16];      // refusals by code
 var xad_fpon: u64;             // 1 once xe_adm_fp_init found region XM_R_FP
 var xad_fps: [u64; 16384];     // free footprint slots (a stack of XFP_NS)
 @range(16384) var xad_nfp: u64;
-var xad_fpr: [u64; 131072];    // per pool slot: its footprint slot + 1 (0: none)
+var xad_fpr: [u64; XAD_PMAX];  // per pool slot: its footprint slot + 1 (0: none)
 var xad_fpb: [u8; 6144];       // xe_adm_fpc's entries (at most 48)
 var xad_inb: [u8; 512];        // the call's input (XAD_RAWC)
 var xad_ho: u64;               // xad_rlp: the item's payload offset, length, kind (1 list)
@@ -224,6 +270,7 @@ var xad_n_fpfull: u64;         // general records without one because no slot wa
 
 // ---- 128-bit helpers ----
 var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
+@range(524288) var xad_ncap: u64;  // the pool slots this process's admission takes (xad_pn, or xe_adm_part's)
 
 // a * b: the low 64 bits; the high 64 in xad_hi.
 @insns(65)
@@ -282,32 +329,33 @@ var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
 
 @insns(16)
 @total fn xad_ph(key: u64) -> u64 {
-    return (wmul(key, 0x9E3779B97F4A7C15) >> 45) & xad_hmp & XAD_PTM;     // 2^19 cells
+    return (wmul(key, 0x9E3779B97F4A7C15) >> XAD_HSH) & xad_hmp & XAD_PTM;
 }
 
 @insns(16)
 @total fn xad_dh(key: u64) -> u64 {
-    return (wmul(key, 0xC2B2AE3D27D4EB4F) >> 45) & xad_hmd & XAD_DTM;
+    return (wmul(key, 0xC2B2AE3D27D4EB4F) >> XAD_HSH) & xad_hmd & XAD_DTM;
 }
 
-// The pool's memory: XAD_POOL records, then their raw bytes.
-@insns(17) @trusted("xad_mem0 is 0 or the XAD_MEMB-byte block passed to xe_adm_init (its @span, proven at that call; its only assignment), which its caller keeps mapped; halts on 0") @span(return, XAD_MEMB) fn xad_mem() -> u64 {
-    if xad_mem0 == 0 {
+// The k bytes at off of the pool's memory (xad_memn bytes: xad_pn records,
+// then their raw bytes).
+@insns(26) @trusted("xad_mem0 is 0 or the block passed to xe_adm_init (its @span(mem, memn), proven at that call) and xad_memn at most its memn (checked there; their only assignments), which its caller keeps mapped; off <= xad_memn and k <= xad_memn - off are checked; halts otherwise or on 0") @span(return, k) fn xad_at(off: Off, k: Len) -> u64 {
+    if xad_mem0 == 0 || off > xad_memn || k > xad_memn - off {
         exit(XAD_HALT);
     }
-    return xad_mem0;
+    return xad_mem0 + off;
 }
 
-// The pool record of slot ref.
-@insns(25)
+// The pool record of slot ref (a slot of the pool's: below xad_pn).
+@insns(32)
 @span(return, XR_SZ) fn xad_rec(ref: u64) -> u64 {
-    return xad_mem() + XR_SZ * (ref & XAD_PMK);
+    return xad_at(XR_SZ * (ref & XAD_PMK), XR_SZ);
 }
 
 // Its raw bytes (XAD_RAWC).
-@insns(27)
+@insns(37)
 @span(return, XAD_RAWC) fn xad_raw(ref: u64) -> u64 {
-    return xad_mem() + XAD_SLABB + XAD_RAWC * (ref & XAD_PMK);
+    return xad_at(wadd(xad_rawb, XAD_RAWC * (ref & XAD_PMK)), XAD_RAWC);
 }
 
 // 1 when the 32 bytes at a and b are equal.
@@ -322,7 +370,7 @@ var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
 // when its xad_pc cells from home hold neither (the caller refuses it as a
 // full pool, counted). A key not found within xad_pc cells is not pending
 // (xe_adm.tl's header).
-@insns(1577)
+@insns(1685)
 @span(r, XR_SZ) fn xad_pfind(r: u64) -> u64 {
     let key = load64(r + XR_REPLAY);
     let i = xad_ph(key);
@@ -524,32 +572,71 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 
 // ---- setup ----
 
-// Sets admission up over the caller's XAD_MEMB bytes (shared memory when
-// other processes read the pool). Once. Its own tables are faulted in by
-// the caller where it runs (xe_in.tl xin_pop_tables in the validator, after
-// the node's last fork; xe_adm_touch in a driver).
-@insns(786611)
-@span(mem, XAD_MEMB) fn xe_adm_init(mem: u64) -> u64 {
+// The power of two at least x (1 .. XAD_PT), less 1: a mask.
+@insns(30)
+@total fn xad_p2m(x: u64) -> u64 {
+    if x > XAD_PT {
+        return XAD_PTM;
+    }
+    if x <= 1 {
+        return 0;
+    }
+    x = x - 1;
+    x = x | (x >> 1);
+    x = x | (x >> 2);
+    x = x | (x >> 4);
+    x = x | (x >> 8);
+    x = x | (x >> 16);
+    return x & XAD_PTM;
+}
+
+// The pending and debit tables' homes for cap pool slots (at most
+// XAD_PMAX): a mask, the power of two at least 4 * cap (load <= 1/4), at
+// least 1,024 cells.
+@insns(36)
+@total fn xad_hm(cap: u64) -> u64 {
+    if cap > XAD_PMAX {
+        return XAD_PTM;
+    }
+    return xad_p2m(4 * cap) | 1023;
+}
+
+// Sets admission up with cap pool slots (XAD_PMIN0 .. XAD_PMAX) over the
+// first cap * XAD_SLOTB of the caller's memn bytes at mem (shared memory
+// when other processes read the pool). Once. 0, or 1 (cap out of range or
+// memn short). Its own tables are faulted
+// in by the caller where it runs (xe_in.tl xin_pop_tables in the validator,
+// after the node's last fork; xe_adm_touch in a driver).
+@insns(5243147)
+@span(mem, memn) fn xe_adm_init(mem: u64, memn: u64, cap: u64) -> u64 {
     if xad_ready == 1 {
         return 0;
     }
+    if cap < XAD_PMIN0 || cap > XAD_PMAX || memn < cap * XAD_SLOTB {
+        return 1;
+    }
     xad_ready = 1;
     xad_mem0 = mem;
+    xad_memn = cap * XAD_SLOTB;
+    xad_pn = cap;
+    xad_rawb = cap * XR_SZ;
     xad_pc = XAD_PCAP;
     xad_sc = XAD_SCAP;
-    xad_hmp = XAD_PTM;
-    xad_hmd = XAD_DTM;
+    xad_hmp = xad_hm(cap);
+    xad_hmd = xad_hm(cap);
+    xad_qmk = xad_p2m(cap) & XAD_PMK;
     let p = bufaddr(xad_path);
     store64(p, 0xc020);
     store64(p + 8, 0);
     store64(p + 16, 0);
     store64(p + 24, 0);
     let i = 0;
-    while i < XAD_POOL fuel 131072 {
-        xad_fs[i] = XAD_PMK - i;      // slot 0 on top
+    while i < XAD_PMAX && i < cap fuel XAD_PMAX {
+        xad_fs[i] = wsub(wsub(cap, 1), i);    // slot 0 on top
         i = i + 1;
     }
-    xad_nf = XAD_POOL;
+    xad_nf = cap;
+    xad_ncap = cap;
     // token columns 0 and 1: pathUSD and AlphaUSD (0x20c0..01)
     xad_tk0[0] = 0xc020;
     xad_tk0[1] = 0xc020;
@@ -563,20 +650,23 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 // its own value), so their faults happen here, not on the hot path: a
 // driver's, after xe_adm_init (the validator's are xe_in.tl's
 // xin_pop_tables, after its last fork).
-@insns(47382)
+@insns(189475)
 @total fn xe_adm_touch() -> u64 {
     let i = 0;
-    while i < 1048576 fuel 2048 {
+    let e = 2 * (xad_hmp + 1 + XAD_PCAP);    // the homes in use and a probe run past the last
+    while i < e && i < XAD_PTW fuel 8192 {
         xad_pt[i] = xad_pt[i];
         i = i + 512;
     }
     i = 0;
-    while i < 2097152 fuel 4096 {
+    e = 4 * (xad_hmd + 1 + XAD_PCAP);
+    while i < e && i < XAD_DTW fuel 16384 {
         xad_dt[i] = xad_dt[i];
         i = i + 512;
     }
     i = 0;
-    while i < XAD_POOL fuel 256 {
+    e = xad_pn;
+    while i < e && i < XAD_PMAX fuel 1024 {
         xad_live[i] = xad_live[i];
         xad_nlo[i] = xad_nlo[i];
         xad_nhi[i] = xad_nhi[i];
@@ -608,7 +698,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
 // The head admission checks against: its timestamp (s), base fee and the
 // per-transaction gas cap (0: none).
 @insns(67)
-@total fn xe_adm_head(now: u64, base_fee: u64, gas_cap: u64) -> u64 {
+@total fn xe_adm_head(now: Timestamp, base_fee: u64, gas_cap: Gas) -> u64 {
     xad_hgen = wadd(xad_hgen, 1);
     let i = 0;
     while i < 8 fuel 8 {
@@ -643,8 +733,8 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
 // ---- admission ----
 
 @insns(51)
-@total @span(r, XR_SZ) fn xad_refuse(r: u64, code: u64) -> u64 {
-    let f = (xr_flags(r) & 4294901755) | ((code & 255) << 8);
+@total @span(r, XR_SZ) fn xad_refuse(r: u64, code: XadRej) -> u64 {
+    let f = (xr_flags(r) & XAD_FLKEEP) | ((code & 255) << 8);
     store64(r + XR_COLF, (load64(r + XR_COLF) & 4294967295) | (f << 32));
     xad_n_ref[code & 15] = wadd(xad_n_ref[code & 15], 1);
     return XAD_NONE;
@@ -652,7 +742,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
 
 // Copies len bytes (len <= sn) from s to d.
 @insns(2288)
-@span(d, XAD_RAWC, s, sn) fn xad_copy(d: u64, s: u64, sn: u64, len: u64) -> u64 {
+@span(d, XAD_RAWC, s, sn) fn xad_copy(d: u64, s: u64, sn: u64, len: Len) -> u64 {
     if len > sn || len > XAD_RAWC {
         return 0;
     }
@@ -746,53 +836,54 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
 
 // One record r (its raw bytes at raw + raw_ref, rawn bytes there): its
 // verdict written into r; the pool ref, or XAD_NONE when refused.
-@span(r, XR_SZ, raw, rawn) fn xe_adm_one(r: u64, raw: u64, rawn: u64) -> u64 {
+@refines(rfxi_ref_admit, rfxi_abs_intake) @span(r, XR_SZ, raw, rawn) fn xe_adm_one(r: u64, raw: u64, rawn: u64) -> u64 {
     xad_n_in = wadd(xad_n_in, 1);
     let fl = xr_flags(r);
     let len = xr_raw_len(r);
     let off = load64(r + XR_RAW);
     if (fl & (XR_F_HOT | XR_F_SENDER)) != (XR_F_HOT | XR_F_SENDER) || len > XAD_RAWC || off > rawn || len > rawn - off {
-        return xad_refuse(r, XAD_R_SHAPE);
+        return xad_refuse(r, XadRej.Shape);
     }
     // (a) dedup
     let pc = xad_pfind(r);
     if pc < XAD_PT {
-        return xad_refuse(r, XAD_R_DUP);
+        return xad_refuse(r, XadRej.Dup);
     }
     // (b) the head's checks
     if xad_hok == 0 {
-        return xad_refuse(r, XAD_R_HEAD);
+        return xad_refuse(r, XadRej.Head);
     }
     let now = xad_now;
     let va = load64(r + XR_VA);
     let vb = load64(r + XR_VB);
     if va != 0 && now < va {
-        return xad_refuse(r, XAD_R_EARLY);
+        return xad_refuse(r, XadRej.Early);
     }
     if vb <= now {
-        return xad_refuse(r, XAD_R_EXPIRED);
+        return xad_refuse(r, XadRej.Expired);
     }
     if vb - now > XAD_EXPIRY {
-        return xad_refuse(r, XAD_R_WINDOW);
+        return xad_refuse(r, XadRej.Window);
     }
     let gl = load64(r + XR_GAS);
     if gl < xr_igas(r) || (xad_cap != 0 && gl > xad_cap) {
-        return xad_refuse(r, XAD_R_GAS);
+        return xad_refuse(r, XadRej.Gas);
     }
     let mf = load64(r + XR_MAXFEE);
     if mf < xad_base {
-        return xad_refuse(r, XAD_R_FEE);
+        return xad_refuse(r, XadRej.Fee);
     }
     // (c) seen
+    xad_vb = vb;
     if xe_adm_seen(r + XR_SEEN) > now {
-        return xad_refuse(r, XAD_R_SEEN);
+        return xad_refuse(r, XadRej.Seen);
     }
-    // (e) the sender's index (none: the general tier, debits by address)
-    let si = xe_adm_idx(r + XR_SENDER);
+    // (e) the sender's index if it has one: a new sender takes one only
+    // once admitted (below), so refused senders never fill the index
+    let si = xai_find(r + XR_SENDER);
     let noix = 0;
     if si >= XAD_NOIX {
         si = XR_NOIDX;
-        noix = 1;
     }
     // (d) balance: committed - pending >= fee (+ amount for pathUSD)
     let nlo = xad_fee(gl, mf);
@@ -808,7 +899,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
             h = wadd(h, 1);
         }
         if h < nhi || (h == nhi && l < nlo) {
-            return xad_refuse(r, XAD_R_BAL);
+            return xad_refuse(r, XadRej.Bal);
         }
         nlo = l;
         nhi = h;
@@ -826,27 +917,48 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
             thi = wadd(thi, 1);
         }
         if thi < nhi {
-            return xad_refuse(r, XAD_R_BAL);
+            return xad_refuse(r, XadRej.Bal);
         }
     }
     let bl = bufaddr(xad_bl);
     if xe_adm_bal(r + XR_SENDER, si, bl) != 0 {
-        return xad_refuse(r, XAD_R_ACCT);
+        return xad_refuse(r, XadRej.Acct);
     }
     let blo = load64(bl);
     let bhi = load64(bl + 8);
     if bhi < thi || (bhi == thi && blo < tlo) {
-        return xad_refuse(r, XAD_R_BAL);
+        return xad_refuse(r, XadRej.Bal);
     }
     // a pool slot
     if xad_nf == 0 {
-        return xad_refuse(r, XAD_R_FULL);
+        return xad_refuse(r, XadRej.Full);
+    }
+    // a new sender's index, now that it pays: none for a committed balance
+    // of 0 (a transaction that costs it nothing is the general tier)
+    if si == XR_NOIDX {
+        if blo != 0 || bhi != 0 {
+            si = xe_adm_idx(r + XR_SENDER);
+        }
+        if si >= XAD_NOIX {
+            si = XR_NOIDX;
+            noix = 1;
+        } else {
+            dk = xad_dkey(r + XR_SENDER, si);   // its debits by index from now on (a new index: none yet)
+            df = xad_dfind(dk);
+            dc = df & XAD_DTM;
+        }
     }
     if pc >= XAD_PRUN || df >= XAD_DT {
         xad_n_run = wadd(xad_n_run, 1);
-        return xad_refuse(r, XAD_R_FULL);     // a probe run with no free cell: counted, as a full pool
+        return xad_refuse(r, XadRej.Full);     // a probe run with no free cell: counted, as a full pool
     }
-    let ri = xe_adm_idx(r + XR_TO);
+    // the recipient's index (the kernel's column) only for a sender with one
+    let ri = XR_NOIDX;
+    if noix == 0 {
+        ri = xe_adm_idx(r + XR_TO);
+    } else {
+        ri = xai_find(r + XR_TO);
+    }
     if ri >= XAD_NOIX {
         ri = XR_NOIDX;
         noix = 1;
@@ -868,19 +980,19 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     }
     let top = xad_nf;
     if top == 0 {
-        return xad_refuse(r, XAD_R_FULL);     // never: the seams leave the pool alone
+        return xad_refuse(r, XadRej.Full);     // never: the seams leave the pool alone
     }
     xad_nf = top - 1;
     let ref = xad_fs[top - 1] & XAD_PMK;
     let d = xad_rec(ref);
-    let nf = (fl & 4294901755) | XR_F_ADMIT;
+    let nf = (fl & XAD_FLKEEP) | XR_F_ADMIT;
     if hot == 0 {
         nf = nf & 4294967054;               // the general tier: no hot bit, no hot kind (bits 4-7)
     }
     xr_set_colf(r, xr_token_col(r), xr_fee_col(r), nf);
     xad_copyr(d, r);
     xad_copy(xad_raw(ref), raw + off, rawn - off, len);
-    store64(d + XR_RAW, XAD_SLABB + XAD_RAWC * ref);
+    store64(d + XR_RAW, wadd(xad_rawb, XAD_RAWC * ref));
     xr_set_idx(d, si, ri);
     xr_set_colf(d, tc, fc, nf);
     if (nf & XR_F_HOT) == 0 {
@@ -891,7 +1003,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     xad_live[ref] = dk;
     xad_nlo[ref] = nlo;
     xad_nhi[ref] = nhi;
-    xad_rdq[xad_rt & XAD_PMK] = ref;
+    xad_rdq[xad_rt & xad_qmk & XAD_PMK] = ref;
     xad_rt = wadd(xad_rt, 1);
     xad_n_ok = wadd(xad_n_ok, 1);
     return ref;
@@ -904,13 +1016,13 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
 // index, no columns, no footprint yet (xe_adm_fps), and onto the ready
 // queue. Its len raw bytes at raw. The ref, or XAD_NONE when the pool is
 // full or the bytes do not fit a slot (XAD_RAWC).
-@insns(695 + 27 * len)
-@span(r, XR_SZ, raw, len) fn xe_adm_put(r: u64, raw: u64, len: u64) -> u64 {
+@insns(712 + 27 * len)
+@span(r, XR_SZ, raw, len) fn xe_adm_put(r: u64, raw: u64, len: Len) -> u64 {
     if len == 0 || len > XAD_RAWC {
         return XAD_NONE;
     }
     let top = xad_nf;
-    if top == 0 || top > XAD_POOL {
+    if top == 0 || top > XAD_PMAX {
         return XAD_NONE;
     }
     xad_nf = top - 1;
@@ -919,14 +1031,14 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     let nf = (xr_flags(r) & 4294967054) | XR_F_ADMIT;   // no hot bit, no hot kind (bits 4-7)
     xad_copyr(d, r);
     xad_copy(xad_raw(ref), raw, len, len);
-    store64(d + XR_RAW, XAD_SLABB + XAD_RAWC * ref);
+    store64(d + XR_RAW, wadd(xad_rawb, XAD_RAWC * ref));
     xr_set_idx(d, XR_NOIDX, XR_NOIDX);
     xr_set_colf(d, XR_NOCOL, XR_NOCOL, nf);
     xr_set_fp_slot(d, XR_FP_NONE);
     xad_live[ref] = XAD_DKG;
     xad_nlo[ref] = 0;
     xad_nhi[ref] = 0;
-    xad_rdq[xad_rt & XAD_PMK] = ref;
+    xad_rdq[xad_rt & xad_qmk & XAD_PMK] = ref;
     xad_rt = wadd(xad_rt, 1);
     xad_n_put = wadd(xad_n_put, 1);
     return ref;
@@ -954,7 +1066,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
 // pending cell, its debit and the slot. 0, or 1 when ref was not pooled.
 @insns(3329)
 fn xad_free(ref: u64) -> u64 {
-    if ref >= XAD_POOL {
+    if ref >= xad_pn || ref >= XAD_PMAX {
         return 1;
     }
     let dk = xad_live[ref];
@@ -975,7 +1087,7 @@ fn xad_free(ref: u64) -> u64 {
         }
     }
     let nf = xad_nf;
-    if nf < XAD_POOL {
+    if nf < XAD_PMAX {
         xad_fs[nf] = ref;
         xad_nf = nf + 1;
     }
@@ -996,7 +1108,7 @@ fn xe_adm_drop(ref: u64) -> u64 {
 @span(refs, n * 4) fn xe_adm_fin(refs: u64, n: u64) -> u64 {
     let k = 0;
     let i = 0;
-    while i < n && i < XAD_POOL fuel 131072 {
+    while i < n && i < XAD_PMAX fuel XAD_PMAX {
         if xad_free(xad_ld32(refs, n, i)) == 0 {
             k = wadd(k, 1);
         }
@@ -1009,12 +1121,12 @@ fn xe_adm_drop(ref: u64) -> u64 {
 @insns(23)
 @total fn xad_pop1() -> u64 {
     if xad_lh != xad_lt {
-        let r = xad_lq[xad_lh & XAD_PMK];
+        let r = xad_lq[xad_lh & xad_qmk & XAD_PMK];
         xad_lh = wadd(xad_lh, 1);
         return r;
     }
     if xad_rh != xad_rt {
-        let q = xad_rdq[xad_rh & XAD_PMK];
+        let q = xad_rdq[xad_rh & xad_qmk & XAD_PMK];
         xad_rh = wadd(xad_rh, 1);
         return q;
     }
@@ -1026,7 +1138,7 @@ fn xe_adm_drop(ref: u64) -> u64 {
 @insns(23 + 75 * max)
 @span(out, max * 4) fn xe_adm_pop(out: u64, max: u64) -> u64 {
     let k = 0;
-    while k < max && k < XAD_POOL fuel 131072 {
+    while k < max && k < XAD_PMAX fuel XAD_PMAX {
         let r = xad_pop1();
         if r == XAD_NONE {
             break;
@@ -1039,31 +1151,50 @@ fn xe_adm_drop(ref: u64) -> u64 {
 
 // A popped ref the kernel deferred: popped again before anything else.
 @insns(37)
-@total fn xe_adm_requeue(ref: u64) -> u64 {
-    if wsub(xad_lt, xad_lh) >= XAD_POOL {
-        exit(XAD_HALT);              // never: at most XAD_POOL refs exist
+@halts("unreviewed") fn xe_adm_requeue(ref: u64) -> u64 {
+    if wsub(xad_lt, xad_lh) > xad_qmk {
+        exit(XAD_HALT);              // never: at most xad_pn refs exist
     }
-    xad_lq[xad_lt & XAD_PMK] = ref & XAD_PMK;
+    xad_lq[xad_lt & xad_qmk & XAD_PMK] = ref & XAD_PMK;
     xad_lt = wadd(xad_lt, 1);
     xad_n_rq = wadd(xad_n_rq, 1);
     return 0;
 }
 
 // The pooled record and raw bytes of slot ref (the kernel, the sealer).
-@insns(25)
+@insns(32)
 @span(return, XR_SZ) fn xe_adm_rec(ref: u64) -> u64 {
     return xad_rec(ref);
 }
 
-@insns(27)
+@insns(37)
 @span(return, XAD_RAWC) fn xe_adm_raw(ref: u64) -> u64 {
     return xad_raw(ref);
 }
 
-// The bytes xe_adm_init takes.
+// The bytes xe_adm_init took (0 before it ran): xe_adm_cap() * XAD_SLOTB.
 @insns(10)
 @total fn xe_adm_bytes() -> u64 {
-    return XAD_MEMB;
+    return xad_memn;
+}
+
+// The pool's slots (xe_adm_init's cap; 0 before it ran).
+@insns(8)
+@total fn xe_adm_cap() -> u64 {
+    return xad_pn;
+}
+
+// The ready and requeue rings' mask (xe_src_adm.tl's queues take it too).
+@insns(8)
+@total fn xe_adm_qmk() -> u64 {
+    return xad_qmk;
+}
+
+// The raw bytes' offset in the pool's memory (a pooled record's XR_RAW is
+// it + XAD_RAWC * ref).
+@insns(8)
+@total fn xe_adm_rawb() -> u64 {
+    return xad_rawb;
 }
 
 // ---- footprints ----
@@ -1253,7 +1384,7 @@ fn xe_adm_fp_init() -> u64 {
     }
     let k = 0;
     let i = 0;
-    while i < n && i < XAD_POOL fuel 131072 {
+    while i < n && i < XAD_PMAX fuel XAD_PMAX {
         let ref = xad_ld32(refs, n, i) & XAD_PMK;
         if xad_live[ref] != 0 && xad_fpr[ref] == 0 && (xr_flags(xad_rec(ref)) & XR_F_HOT) == 0 {
             if xad_fp_take(ref, reg) != XR_FP_NONE {
@@ -1269,7 +1400,7 @@ fn xe_adm_fp_init() -> u64 {
 // XM_R_FP: xe_rec.tl's layout), or XR_FP_NONE.
 @insns(24)
 @total fn xe_adm_fp(ref: u64) -> u64 {
-    if ref >= XAD_POOL || xad_live[ref] == 0 {
+    if ref >= xad_pn || ref >= XAD_PMAX || xad_live[ref] == 0 {
         return XR_FP_NONE;
     }
     let v = xad_fpr[ref];
@@ -1333,13 +1464,13 @@ fn xe_adm_audit() -> u64 {
     let np = 0;
     let bad = 0;
     let i = 0;
-    while i < XAD_PT fuel 524288 {
+    while i < XAD_PT fuel XAD_PT {
         let v = xad_pt[2 * i + 1];
         if v != 0 && v != XAD_TOMB {
             np = wadd(np, 1);
             let j = xad_ph(xad_pt[2 * i]);
             let n = 0;
-            while j != i && n < XAD_PT fuel 524288 {
+            while j != i && n < XAD_PT fuel XAD_PT {
                 if xad_pt[2 * j + 1] == 0 || n + 1 >= xad_pc {
                     bad = wadd(bad, 1);
                     break;
@@ -1352,13 +1483,13 @@ fn xe_adm_audit() -> u64 {
     }
     let nd = 0;
     i = 0;
-    while i < XAD_DT fuel 524288 {
+    while i < XAD_DT fuel XAD_PT {
         let k = xad_dt[4 * i];
         if k != 0 && k != XAD_TOMB {
             nd = wadd(nd, 1);
             let j = xad_dh(k);
             let n = 0;
-            while j != i && n < XAD_DT fuel 524288 {
+            while j != i && n < XAD_DT fuel XAD_PT {
                 if xad_dt[4 * j] == 0 || n + 1 >= xad_pc {
                     bad = wadd(bad, 1);
                     break;
@@ -1380,9 +1511,59 @@ fn xe_adm_audit() -> u64 {
     return xad_hgen;
 }
 
-@insns(11)
+@insns(13)
 @total fn xe_adm_pooled() -> u64 {
-    return XAD_POOL - xad_nf;
+    return wsub(xad_pn, xad_nf);
+}
+
+// Admission in two processes over one slab (src-tl/xe/xe_in.tl,
+// TL_XE_ADM_PROC=1: the admission process admits the hot records, the
+// consensus process pools the general ones): this process takes only pool
+// slots lo..hi (lo first) and footprint slots flo..fhi, the other one the
+// rest, so the two never hand out the same slot. Once, after xe_adm_init
+// and xe_adm_fp_init, before any record. 0, or 1.
+fn xe_adm_part(lo: u64, hi: u64, flo: u64, fhi: u64) -> u64 {
+    if xad_ready != 1 || xad_nf != xad_ncap || lo >= hi || hi > xad_pn || flo > fhi || fhi > XFP_NS {
+        return 1;
+    }
+    let n = 0;
+    let s = hi;
+    while s > lo && n < XAD_PMAX fuel XAD_PMAX {
+        s = s - 1;
+        xad_fs[n] = s;
+        n = n + 1;
+    }
+    xad_nf = n;
+    xad_ncap = n;
+    if xad_fpon == 1 {
+        let m = 0;
+        let f = fhi;
+        while f > flo && m < XFP_NS fuel 16384 {
+            f = f - 1;
+            xad_fps[m] = f;
+            m = m + 1;
+        }
+        xad_nfp = m;
+    }
+    return 0;
+}
+
+// Admission in its own process (src-tl/xe/xe_in.tl): no token column past
+// the two xe_adm_init fixes (pathUSD 0, AlphaUSD 1) is taken here, since the
+// leader's x3 numbers the later ones in its own process (xe_idx.tl
+// xi_tokid): a hot record of another token is admitted as the general tier.
+@total fn xe_adm_tfix() -> u64 {
+    xad_ntk = XAD_NTOK;
+    return 0;
+}
+
+// Takes back the counters of a refusal its caller will decide again (src-
+// tl/xe/xe_in.tl: a record whose sender's balance the leader has not
+// published yet waits, and goes through xe_adm_one again once it has).
+@total fn xe_adm_unref(code: XadRej) -> u64 {
+    xad_n_in = wsub(xad_n_in, 1);
+    xad_n_ref[code & 15] = wsub(xad_n_ref[code & 15], 1);
+    return 0;
 }
 
 @insns(25)

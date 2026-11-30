@@ -3,26 +3,33 @@
 // file and takes iface.tl's (or the precompiles lane's) definitions;
 // tempo_account_call is new here and goes into iface.tl next to
 // tempo_precompile_call.
-const IF_OK = 0;
-const IF_UNAVAILABLE = 1;
-const IF_INVALID = 2;
-const IF_NOT_PRECOMPILE = 3;
+@deterministic;
+
+// The node/iface.tl seam's results (a state backend, the precompile
+// dispatch): node/iface.tl declares them, and a program that links a
+// stub in its place declares the same enum.
+enum IfRes {
+    Ok,
+    Unavailable,
+    Invalid,
+    NotPrecompile,
+}
 
 var if_pc_success: u64;   // 1 success, 0 revert, 2 halt (exceptional)
 var if_pc_out: u64;
-var if_pc_out_len: u64;
-var if_pc_gas: u64;
+var if_pc_out_len: Len;
+var if_pc_gas: Gas;
 
 // Test hook: tests/evm/tempo drivers point tps_mode at canned answers.
 var tps_mode: u64;        // 0: unavailable; 1: echo input, gas tps_gas; 2: revert
-var tps_gas: u64;
+var tps_gas: Gas;
 var tps_calls: u64;
 var tps_pre_fail: u64;    // nonzero: tempo_tx_pre rejects the tx (fee collection failed)
 
-@total fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_len: u64, gas: Gas, env: u64) -> u64 {
+@total fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_len: Len, gas: Gas, env: u64) -> u64 {
     tps_calls = wadd(tps_calls, 1);
     if tps_mode == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if_pc_success = 1;
     if tps_mode == 2 {
@@ -31,7 +38,7 @@ var tps_pre_fail: u64;    // nonzero: tempo_tx_pre rejects the tx (fee collectio
     if_pc_out = inp;
     if_pc_out_len = in_len;
     if_pc_gas = tps_gas;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // Build seams with their exec-build answers (the zone EVM's zevm_iface.tl
@@ -52,7 +59,7 @@ fn tempo_blockhash(d: u64, n: u64) -> u64 {
 
 // 0xef configurable-account shim (TIP-1114) on account20 with the frame's
 // input: same if_pc_* answers.
-@total fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: Gas, env: u64) -> u64 {
+@total fn tempo_account_call(account20: u64, inp: u64, in_len: Len, gas: Gas, env: u64) -> u64 {
     return tempo_precompile_call(account20, account20, 0, inp, in_len, gas, env);
 }
 
@@ -60,10 +67,10 @@ fn tempo_blockhash(d: u64, n: u64) -> u64 {
 // off in exec builds, so these are never reached there; tempotest turns on
 // tns_on for a small in-memory node state (64 accounts, 256 slots) to test
 // node_adapter's write-back (tempo.tl tp_write_back) and lazy loads.
-var if_nonce: u64;
+var if_nonce: Nonce;
 var if_code: u64;
 var if_shint: u64;
-var if_code_len: u64;
+var if_code_len: Len;
 
 const TNS_MAXA = 64;
 const TNS_AE = 128;       // account: addr20 (pad 32), bal32, codehash32, nonce, exists, code, code_len
@@ -234,9 +241,9 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
     return j;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     if tns_on == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let r = tns_rec(addr20);
     if r >= TNS_TOP {
@@ -246,24 +253,24 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
     if_nonce = span_ld64(r, 16, 12);
     tns_cp(bal32, r + 32, 32);
     tns_cp(codehash32, r + 64, 32);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20, slot32, 32, out32, 32) fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     if tns_on == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let i = tns_si(addr20, slot32, 0);
     tns_zero(out32, 32);
     if i < TNS_MAXS {
         tns_cp(out32, tns_sg() + TNS_SE * i + 40, 32);
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
-@span(codehash32, 32) fn state_code(codehash32: u64) -> u64 {
+@span(codehash32, 32) fn state_code(codehash32: CodeHash) -> u64 {
     if tns_on == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if_code_len = 0;
     let i = 0;
@@ -272,16 +279,16 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
         if span_ld64(r, 16, 15) != 0 && tns_eq(r + 64, codehash32, 32) == 1 {
             if_code = span_ld64(r, 16, 14);
             if_code_len = span_ld64(r, 16, 15);
-            return IF_OK;
+            return IfRes.Ok;
         }
         i = i + 1;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     if tns_on == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let r = tns_rec(addr20);
     if r >= TNS_TOP {
@@ -292,12 +299,12 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
     span_st64(r, 16, 13, 1);
     tns_cp(r + 32, bal32, 32);
     tns_cp(r + 64, codehash32, 32);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
-@span(addr20, 20, code, code_len) fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+@span(addr20, 20, code, code_len) fn state_set_code(addr20: u64, code: u64, code_len: Len) -> u64 {
     if tns_on == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if code_len > 1048576 {
         rt_fatal(99);
@@ -316,12 +323,12 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
     }
     span_st64(r, 16, 14, c);
     span_st64(r, 16, 15, code_len);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20, slot32, 32, val32, 32) fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     if tns_on == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let i = tns_si(addr20, slot32, 1);
     if i >= TNS_MAXS {
@@ -329,7 +336,7 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
         return 0;
     }
     tns_cp(tns_sg() + TNS_SE * i + 40, val32, 32);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The write-back's trie-key offer (exec/tempo.tl tp_hk): not taken here.
@@ -342,13 +349,13 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
 // later state_set_account / state_sstore re-creates it with empty storage.
 @span(addr20, 20) fn state_destroy(addr20: u64) -> u64 {
     if tns_on == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     tns_destroys = wadd(tns_destroys, 1);
     tns_cp(tns_dlg(), addr20, 20);
     let e = tns_find(addr20);
     if e == 0 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     if e > TNS_MAXA {
         rt_fatal(99);
@@ -368,7 +375,7 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
         }
         i = i + 1;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // node/iface.tl: the TIP-1108 config commitment of addr20. The stub state
@@ -376,11 +383,11 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
 // tempo_set_registered).
 @span(addr20, 20, out32, 32) fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
     tns_zero(out32, 32);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @total fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
-    return IF_UNAVAILABLE;
+    return IfRes.Unavailable;
 }
 
 // node/iface.tl: 1 when addr20 exists (in the parent state and not

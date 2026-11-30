@@ -5,7 +5,6 @@
 // ends the call with its status and no read; the else gets the rest.
 
 const abi_host = 1;
-const NP_REV = 5;
 var np_out_len: u64;
 var t_out: [u8; 256];
 var t_in: [u8; 256];
@@ -23,41 +22,41 @@ fn t_mark(k: u64) -> u64 {
     return 0;
 }
 
-fn np_use(c: u64) -> u64 {
+fn np_use(c: u64) -> PcStatus {
     t_mark(1);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn np_input_cost(n: u64) -> u64 {
     return 0;
 }
 
-fn t_pre(c20: u64, inp: u64, n: u64) -> u64 {
+fn t_pre(c20: u64, inp: u64, n: u64) -> PcStatus {
     t_mark(2);
-    return t_pre_st;
+    return PcStatus(t_pre_st);
 }
 
-fn t_rest(c20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+fn t_rest(c20: u64, inp: u64, n: u64, sel: u64) -> PcStatus {
     t_mark(4);
     t_rest_sel = sel;
-    return 91;
+    return PcStatus(91);
 }
 
-fn np_nosel() -> u64 {
+fn np_nosel() -> PcStatus {
     t_mark(5);
-    return 99;
+    return PcStatus(99);
 }
 
-fn np_rev_empty() -> u64 {
-    return 98;
+fn np_rev_empty() -> PcStatus {
+    return PcStatus(98);
 }
 
-fn np_unknown_sel(sel: u64) -> u64 {
-    return 97;
+fn np_unknown_sel(sel: u64) -> PcStatus {
+    return PcStatus(97);
 }
 
-fn np_uns(why: u64) -> u64 {
-    return 96;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus(96);
 }
 
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 {
@@ -94,14 +93,14 @@ fn np_o() -> u64 {
     return bufaddr(t_out);
 }
 
-fn np_ret64(v: u64) -> u64 {
+fn np_ret64(v: u64) -> PcStatus {
     hd_u64_32(bufaddr(t_out), v);
     np_out_len = 32;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
-fn np_mut() -> u64 {
-    return NP_OK;
+fn np_mut() -> PcStatus {
+    return PcStatus.Ok;
 }
 
 // call sel with n bytes of input (the selector, then the argument word 0xa0)
@@ -127,7 +126,7 @@ fn main() -> u64 {
     store8(k, 137);
     store8(bufaddr(t_vals) + 32 * t_ent(k) + 31, 7);
     // a declared selector: gas, host, np_abi_ok, then the op's one read
-    t_want(1, t_call(0x70a08231, 36), NP_OK);
+    t_want(1, t_call(0x70a08231, 36), PcStatus.Ok);
     t_want(2, t_no, 3);
     t_want(3, t_ord[0], 1);
     t_want(4, t_ord[1], 2);
@@ -148,13 +147,13 @@ fn main() -> u64 {
     t_want(42, t_ord[1], 2);
     t_want(43, t_ord[2], 5);
     // a failing host: its status, nothing after it, no read
-    t_pre_st = NP_REV;
-    t_want(50, t_call(0x70a08231, 36), NP_REV);
+    t_pre_st = PcStatus.Rev;
+    t_want(50, t_call(0x70a08231, 36), PcStatus.Rev);
     t_want(51, t_no, 2);
     t_count(60, 0, 0, 0);
-    t_want(52, t_call(0x70a08231, 3), NP_REV);
+    t_want(52, t_call(0x70a08231, 3), PcStatus.Rev);
     t_want(53, t_no, 2);
-    t_pre_st = NP_OK;
+    t_pre_st = PcStatus.Ok;
     exit(t_fail);
     return t_fail;
 }

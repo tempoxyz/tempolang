@@ -45,6 +45,14 @@ for f in src-tl/crypto/hooks.tl src-tl/store/trie_iface.tl src-tl/exec/node_adap
 done
 BASE=7b743db658ba00c3740e1b3b242a933a8c93cf98
 git show "$BASE:src-tl/node/import.tl" > "$WB_OUT/import-base.tl"
+# the canary hooks that frozen import still sets, which node code no longer
+# holds (the canaries are behind test-only seams: docs/ARCHITECTURE.md,
+# "Test-only code"); the verifier runs with TL_WBCANARY=0
+cat >> "$WB_OUT/import-base.tl" <<'EOF'
+var tp_bat_cn: u64;
+@total fn exec_par_canary(on: u64) -> u64 { return 0; }
+@total fn exec_par_trust_canary(on: u64) -> u64 { return 0; }
+EOF
 [ "$(grep -c '^fn main() -> u64 {' src-tl/drivers/node_build.tl)" = 1 ]
 sed 's/^fn main() -> u64 {/fn bw_driver_main() -> u64 {/' src-tl/drivers/node_build.tl > "$WB_OUT/node_build.tl"
 cat tests/node/builder_writeback/observe.tl >> "$WB_OUT/node_build.tl"
@@ -52,7 +60,7 @@ ADAPTER=$(realpath tests/node/builder_writeback/compiler.sh)
 # A shell entry point avoids requiring the checked-in adapter's executable bit.
 printf '#!/bin/sh\nexec sh "%s" "$@"\n' "$ADAPTER" > "$WB_OUT/tlc"
 chmod +x "$WB_OUT/tlc"
-timeout 300 sh scripts/node-build/build.sh "$WB_OUT/tlc" "$WB_OUT/nb" > "$WB_OUT/build.log" 2>&1
+CANARIES=1 timeout 300 sh scripts/node-build/build.sh "$WB_OUT/tlc" "$WB_OUT/nb" > "$WB_OUT/build.log" 2>&1
 WB_VERIFIER=1 timeout 300 sh scripts/node-follow/build.sh "$WB_OUT/tlc" "$WB_OUT/nf" > "$WB_OUT/follow-build.log" 2>&1
 cp "$IN" "$WB_OUT/input"
 

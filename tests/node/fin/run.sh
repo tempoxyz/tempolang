@@ -26,7 +26,7 @@ OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 FIN=0 . "$S/node/sources.sh" > /dev/null
 F="$C/sha256.tl"; for b in $FIN_BLS; do F="$F $C/$b.tl"; done
-"$TLC" build0 $S/rt.tl $S/world/os.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $F $S/consensus/vote.tl $S/consensus/codec.tl \
+"$TLC" build0 $S/rt.tl $S/world/os.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $F $S/consensus/vote.tl $S/consensus/codec.tl \
   $S/consensus/verify.tl $S/node/fin.tl $S/drivers/node_fin.tl -o "$OUT/fin" > /dev/null
 gzip -dc $D/boundary.txt.gz > "$OUT/b.txt"
 GX=$(gzip -dc tests/node/vectors/presto_genesis.txt.gz | awk '$1 == "G" { sub(/^0x/, "", $6); print $6 }')

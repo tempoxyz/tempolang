@@ -6,7 +6,6 @@
 // and no log.
 
 const ghost6 = 1;
-const NP_REV = 3;
 var np_out_len: u64;
 var t_out: [u8; 256];
 var t_in: [u8; 256];
@@ -17,36 +16,36 @@ var t_h_fail: u64;
 var t_lg: [u64; 32];
 var t_nl: u64;
 
-fn np_use(c: u64) -> u64 {
-    return NP_OK;
+fn np_use(c: u64) -> PcStatus {
+    return PcStatus.Ok;
 }
 
 fn np_input_cost(n: u64) -> u64 {
     return 0;
 }
 
-fn np_nosel() -> u64 {
-    return 99;
+fn np_nosel() -> PcStatus {
+    return PcStatus(99);
 }
 
-fn np_rev_empty() -> u64 {
-    return 98;
+fn np_rev_empty() -> PcStatus {
+    return PcStatus(98);
 }
 
-fn np_unknown_sel(sel: u64) -> u64 {
-    return 97;
+fn np_unknown_sel(sel: u64) -> PcStatus {
+    return PcStatus(97);
 }
 
-fn np_uns(why: u64) -> u64 {
-    return 96;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus(96);
 }
 
-fn np_mut() -> u64 {
-    return NP_OK;
+fn np_mut() -> PcStatus {
+    return PcStatus.Ok;
 }
 
-fn np_rev(sel: u64) -> u64 {
-    return NP_REV;
+fn np_rev(sel: u64) -> PcStatus {
+    return PcStatus.Rev;
 }
 
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 {
@@ -87,14 +86,14 @@ fn hd_put64be(p: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
+fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> PcStatus {
     if t_nl >= 16 {
-        return 95;
+        return PcStatus(95);
     }
     t_lg[2 * t_nl] = ntop;
     t_lg[2 * t_nl + 1] = load8(data + 31);
     t_nl = t_nl + 1;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // The low byte of word v.
@@ -104,13 +103,13 @@ fn t_lo(v: u64) -> u64 {
     return load8(b + 31);
 }
 
-fn t_h(v: u64) -> u64 {
+fn t_h(v: u64) -> PcStatus {
     t_event(10, bufaddr(t_z), bufaddr(t_z));
     t_h_v = t_lo(v);
     if t_h_fail {
-        return 81;
+        return PcStatus(81);
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // set(v) from caller 0x0a
@@ -151,7 +150,7 @@ fn t_ret(k: u64) -> u64 {
 fn main() -> u64 {
     w_init();
     // v 7: e 0, no log; the hook at h's write, then the balance's
-    t_want(1, t_call(7), NP_OK);
+    t_want(1, t_call(7), PcStatus.Ok);
     t_want(2, t_kinds(), 0xa2);
     t_want(3, t_h_v, 7);
     t_want(4, np_out_len, 160);
@@ -162,7 +161,7 @@ fn main() -> u64 {
     t_want(9, t_ret(4), 0);
     t_want(10, t_nl, 0);
     // v 5: e 1, logged as the data word
-    t_want(20, t_call(5), NP_OK);
+    t_want(20, t_call(5), PcStatus.Ok);
     t_want(21, t_h_v, 5);
     t_want(22, t_ret(4), 1);
     t_want(23, t_ret(3), 4);

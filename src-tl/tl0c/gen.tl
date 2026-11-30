@@ -55,6 +55,140 @@ var r_ty: u64;
     return 0;
 }
 
+// ---- code layout (tl0c/target_zen4.tl, "code layout") ----
+// t0_lay[k], k = T0_LAY_FN, T0_LAY_LOOP, T0_LAY_PAD: the option's value + 1
+// when tlc build0's environment gave it (tlc.tl tlc_env_layout), else 0
+// and the target's default.
+const T0_LAY_FN = 0;
+const T0_LAY_LOOP = 1;
+const T0_LAY_PAD = 2;
+const T0_LAY_N = 3;
+const T0_PAD_MAX = 65536;
+var t0_lay: [u64; 4];
+
+// Set option k to v: 1, or 0 when v is not a value it takes (an alignment
+// 0 or a power of two from 2 to 4096, a pad at most T0_PAD_MAX bytes).
+@total fn t0_lay_set(k: u64, v: u64) -> u64 {
+    if k >= T0_LAY_N {
+        return 0;
+    }
+    if k == T0_LAY_PAD {
+        if v > T0_PAD_MAX {
+            return 0;
+        }
+    } else if v != 0 {
+        if v < 2 || v > 4096 {
+            return 0;
+        }
+        if (v & (v - 1)) != 0 {
+            return 0;
+        }
+    }
+    if v > T0_PAD_MAX {
+        return 0;
+    }
+    t0_lay[k] = v + 1;
+    return 1;
+}
+
+// Option k's value: given, else d.
+@total fn t0_lay_get(k: u64, d: u64) -> u64 {
+    if k >= T0_LAY_N {
+        fail_at(1, 0);
+    }
+    let x = t0_lay[k];
+    if x == 0 {
+        return d;
+    }
+    return x - 1;
+}
+
+// One NOP of n bytes, 1 <= n <= TZ_NOP_MAX: 90; 0f 1f 00; 0f 1f 40 00;
+// 0f 1f 44 00 00; 0f 1f 80 disp32; 0f 1f 84 00 disp32; the 2, 6, 9, 10
+// and 11 byte forms with 66 prefixes ahead of the 1, 5 and 8 byte ones.
+@total fn t0_nop(n: u64) -> u64 {
+    if n == 0 || n > TZ_NOP_MAX {
+        fail_at(1, 0);
+    }
+    let p = 0;
+    let m = n;
+    if n >= 9 {
+        p = n - 8;
+        m = 8;
+    } else if n == 2 {
+        p = 1;
+        m = 1;
+    } else if n == 6 {
+        p = 1;
+        m = 5;
+    }
+    let i = 0;
+    while i < p && i < 3 fuel 3 {
+        asm_byte(0x66);
+        i = i + 1;
+    }
+    if m == 1 {
+        asm_byte(0x90);
+        return 0;
+    }
+    asm_byte(0x0f);
+    asm_byte(0x1f);
+    if m == 3 {
+        asm_byte(0x00);
+    } else if m == 4 {
+        asm_byte(0x40);
+        asm_byte(0x00);
+    } else if m == 5 {
+        asm_byte(0x44);
+        asm_byte(0x00);
+        asm_byte(0x00);
+    } else if m == 7 {
+        asm_byte(0x80);
+        asm_u32(0);
+    } else {
+        asm_byte(0x84);
+        asm_byte(0x00);
+        asm_u32(0);
+    }
+    return 0;
+}
+
+// n bytes of NOPs, the longest first. Emitted before a label is bound
+// (never between an instruction and a peephole that looks back at it: the
+// bind after them stops those), and each NOP is whole, so cost.tl's events
+// stay on instruction boundaries (ic_align); cost.tl counts them as
+// nothing (ic_padnop).
+@total fn t0_pad(n: u64) -> u64 {
+    if n > T0_PAD_MAX {
+        fail_at(1, 0);
+    }
+    let q = n / TZ_NOP_MAX;
+    let i = 0;
+    while i < q fuel T0_PAD_MAX {
+        t0_nop(TZ_NOP_MAX);
+        i = i + 1;
+    }
+    let r = n % TZ_NOP_MAX;
+    if r != 0 {
+        t0_nop(r);
+    }
+    return 0;
+}
+
+// Pad to a multiple of a (0: none; else a power of two up to 4096) in the
+// code's address: the code starts at ELF_TEXT_BASE + ELF_HDR (elf.tl), a
+// multiple of 16 only.
+@total fn t0_align(a: u64) -> u64 {
+    if a == 0 {
+        return 0;
+    }
+    if a > 4096 {
+        fail_at(1, 0);
+    }
+    t0_pad(wsub(0, ELF_HDR + asm_len) & (a - 1));
+    return 0;
+}
+
 var t0_g_trap: u64;
 var g_ret: u64;
 // A leaf (a function whose body, inlined bodies included, makes no call
@@ -417,7 +551,7 @@ var rc_nr: [u8; SYM_CAP];
 // The last instruction when it only loads rax (from t0_lt_at to t0_lt_end):
 // kind 1 mov rax, [ea] and 4 movzx eax, byte [ea] (t0_lt_b, _i, _s, _d as
 // t0_ea_emit takes them; [rax] is base 0), 3 mov rax, register t0_lt_b,
-// 6 mov rax, [rbp + t0_lt_d]. A local in a register stored right after
+// 6 mov rax, [rbp + t0_lt_d], 5 lea rax, [ea] (t0_lx_emit). A local in a register stored right after
 // takes the load itself (t0_lt_to): mov r, [ea] instead of mov rax, [ea];
 // mov r, rax.
 var t0_lt_end: u64;
@@ -500,6 +634,8 @@ var t0_ch_fo: [u64; T0_CH_N];
         t0_ea_emit(1, 0x8b, 0, r, t0_lt_b, t0_lt_i, t0_lt_s, t0_lt_d);
     } else if k == 4 {
         t0_ea_emit(0, 0x0f, 0xb6, r, t0_lt_b, t0_lt_i, t0_lt_s, t0_lt_d);
+    } else if k == 5 {
+        t0_ea_emit(1, 0x8d, 0, r, t0_lt_b, t0_lt_i, t0_lt_s, t0_lt_d);
     } else if k == 3 {
         if t0_lt_b != r {
             t0_mov_rr(r, t0_lt_b);
@@ -579,7 +715,7 @@ var t0_ch_fo: [u64; T0_CH_N];
         }
     }
     let k = t0_lt_k;
-    if k == 1 || k == 4 {
+    if k == 1 || k == 4 || k == 5 {
         if t0_lt_b > 16 || t0_lt_i > 16 || t0_lt_s > 3 {
             return 0;
         }
@@ -2082,12 +2218,17 @@ fn t0_bm_lt(d: u64, op: u64, c: u64) -> u64 {
 }
 
 // ---- raw loads and stores through [base + index * 2^s + disp] ----
-// load64, load8, store64 and store8 whose address is a sum of terms, each a
-// number or const, a local, a local times 1, 2, 4 or 8 (either side) or
-// (local << k) for k <= 3, with at most two locals and at most one of them
-// scaled, address [base + index * 2^s + disp] directly, the locals read in
-// their registers (or from the frame into a scratch register), instead of
-// forming the address in rax. Taken only when no part of the sum can trap:
+// load64, load8, store64, store8 and prefetch whose address is a sum of
+// terms, each a number or const, a local, a local times 2^k (either side)
+// or (local << k), with at most two locals and at most one of them scaled,
+// address [base + index * 2^s + disp] directly, the locals read in their
+// registers (or from the frame into a scratch register), instead of forming
+// the address in rax. A scale past 8 shifts the index in a scratch
+// register first. Loads and prefetch also take one term 2^k * (e) or
+// (e) * 2^k (an expression e, with at most one unscaled local beside it):
+// e is computed first, into rax, and is the index; its product gets the
+// check it would have had (t0_shl_mul's). A sum with such a term, or a
+// scaled local, as a whole expression is one lea (t0_lx_at). Taken only when no part of the sum can trap:
 // every + proven not to carry (t0_pv), every * by 2^k proven (t0_pv) or
 // bounded (the local's bound below 2^(64 - k)), and a shift by a constant
 // never traps. The sum is then exact, so its order does not matter and the
@@ -2104,6 +2245,16 @@ var t0_am_i: u64;
 var t0_am_s: u64;
 var t0_am_c: u64;
 var t0_am_e: u64;
+// The expression term: its first token + 1 (0 none) and its "*"; whether
+// one is allowed (t0_am_xok) and whether the sum ends an expression rather
+// than at a token (t0_am_at's end 0).
+var t0_am_x: u64;
+var t0_am_xt: u64;
+var t0_am_xok: u64;
+// The emitted address (t0_am_ea): base, index (16 none) and scale.
+var t0_am_rb: u64;
+var t0_am_ri: u64;
+var t0_am_rs: u64;
 // The largest displacement: a disp32 is sign-extended.
 const T0_AM_LIM = 0x7fff0000;
 
@@ -2132,7 +2283,7 @@ const T0_AM_LIM = 0x7fff0000;
         }
         if op == P_SHL {
             // (x << k): no trap, the bits above go as an address's do.
-            if p == 0 || k != 2 || sa_k != 1 || sa_v > 3 {
+            if p == 0 || k != 2 || sa_k != 1 || sa_v > 63 {
                 return 0;
             }
             sh = sa_v;
@@ -2146,7 +2297,7 @@ const T0_AM_LIM = 0x7fff0000;
                 v = sa_v;
             }
             sh = t0_log2(c);
-            if sh > 3 {
+            if sh > 63 {
                 return 0;
             }
             // As t0_shl_mul: no check when proven or bounded.
@@ -2169,8 +2320,76 @@ const T0_AM_LIM = 0x7fff0000;
     return o;
 }
 
-// Whether the address at t, ended by the punctuation end at depth 0, is of
-// the form above (t0_am_b, t0_am_i, t0_am_s, t0_am_c, t0_am_e).
+// The expression term at t, 2^k * (e) or (e) * 2^k: t0_am_k 3, t0_am_v
+// e's first token, t0_am_sh k, t0_am_xt the "*"; the token after it, or 0.
+@total fn t0_am_xterm(t: u64) -> u64 {
+    if t >= MAX_TOK - 8 {
+        return 0;
+    }
+    let a = 0;
+    let q = 0;
+    let st = 0;
+    let c = 0;
+    if tok_kind[t] == TK_P && tok_val[t] == P_LP {
+        a = t + 1;
+        q = t0_arg_end(a);
+        if q >= MAX_TOK - 3 || q == a || tok_kind[q] != TK_P || tok_val[q] != P_RP {
+            return 0;
+        }
+        st = q + 1;
+        if tok_kind[st] != TK_P || tok_val[st] != P_STAR || t0_simple_tok(st + 1) == 0 || sa_k != 1 {
+            return 0;
+        }
+        c = sa_v;
+        q = st + 2;
+    } else {
+        if t0_simple_tok(t) == 0 || sa_k != 1 {
+            return 0;
+        }
+        c = sa_v;
+        st = t + 1;
+        if tok_kind[st] != TK_P || tok_val[st] != P_STAR || tok_kind[t + 2] != TK_P || tok_val[t + 2] != P_LP {
+            return 0;
+        }
+        a = t + 3;
+        q = t0_arg_end(a);
+        if q >= MAX_TOK - 1 || q == a || tok_kind[q] != TK_P || tok_val[q] != P_RP {
+            return 0;
+        }
+        q = q + 1;
+    }
+    let sh = t0_log2(c);
+    if sh > 63 {
+        return 0;
+    }
+    t0_am_k = 3;
+    t0_am_v = a;
+    t0_am_sh = sh;
+    t0_am_xt = st;
+    return q;
+}
+
+// Whether the token at o ends a sum that is a whole operand at the level
+// of +: a token no operator of + or above continues (- and the lower
+// operators then take the sum as their left operand).
+@total fn t0_am_xend(o: u64) -> u64 {
+    if o >= MAX_TOK {
+        return 0;
+    }
+    let l = t0_level_at(o);
+    if l != 0 {
+        return l < 8 || (tok_kind[o] == TK_P && tok_val[o] == P_MINUS);
+    }
+    if tok_kind[o] != TK_P {
+        return 0;
+    }
+    let v = tok_val[o];
+    return v == P_RP || v == P_COMMA || v == P_SEMI || v == P_RS || v == P_LB;
+}
+
+// Whether the address at t, ended by the punctuation end at depth 0 (0:
+// by t0_am_xend), is of the form above (t0_am_b, t0_am_i, t0_am_s,
+// t0_am_x, t0_am_xt, t0_am_c, t0_am_e).
 @total fn t0_am_at(t: u64, end: u64) -> u64 {
     let n = 0;
     let d1 = 0;
@@ -2178,13 +2397,26 @@ const T0_AM_LIM = 0x7fff0000;
     let d2 = 0;
     let s2 = 0;
     let c = 0;
+    let x = 0;
+    let xs = 0;
+    let xt = 0;
     let i = 0;
     while i < 8 fuel 8 {
         let o = t0_am_term(t);
+        if o == 0 && t0_am_xok != 0 && x == 0 {
+            o = t0_am_xterm(t);
+        }
         if o == 0 || o >= MAX_TOK {
             return 0;
         }
-        if t0_am_k == 1 {
+        if t0_am_k == 3 {
+            if t0_am_v >= MAX_TOK {
+                return 0;
+            }
+            x = t0_am_v + 1;
+            xs = t0_am_sh;
+            xt = t0_am_xt;
+        } else if t0_am_k == 1 {
             let v = t0_am_v;
             if v >= T0_AM_LIM || c >= T0_AM_LIM - v {
                 return 0;
@@ -2201,17 +2433,47 @@ const T0_AM_LIM = 0x7fff0000;
         } else {
             return 0;
         }
-        if tok_kind[o] != TK_P {
-            return 0;
+        let fin = 0;
+        if end == 0 {
+            if tok_kind[o] == TK_P && tok_val[o] == P_PLUS {
+                fin = 0;
+            } else if t0_am_xend(o) {
+                fin = 1;
+            } else {
+                return 0;
+            }
+        } else {
+            if tok_kind[o] != TK_P {
+                return 0;
+            }
+            fin = tok_val[o] == end;
         }
-        if tok_val[o] == end {
+        if fin {
             // A frame displacement is a u32.
-            if n == 0 || (n == 2 && s1 != 0 && s2 != 0) || d1 > 0xffffffff || d2 > 0xffffffff {
+            if d1 > 0xffffffff || d2 > 0xffffffff {
                 return 0;
             }
             t0_am_b = 0;
             t0_am_i = 0;
             t0_am_s = 0;
+            t0_am_x = x;
+            t0_am_xt = xt;
+            t0_am_c = c;
+            t0_am_e = o;
+            if x != 0 {
+                // e is the index: beside it at most one local, unscaled
+                if n == 2 || (n == 1 && s1 != 0) {
+                    return 0;
+                }
+                if n == 1 {
+                    t0_am_b = d1 + 1;
+                }
+                t0_am_s = xs;
+                return 1;
+            }
+            if n == 0 || (n == 2 && s1 != 0 && s2 != 0) {
+                return 0;
+            }
             if n == 2 && s1 != 0 {
                 t0_am_b = d2 + 1;
                 t0_am_i = d1 + 1;
@@ -2226,8 +2488,6 @@ const T0_AM_LIM = 0x7fff0000;
                 t0_am_i = d1 + 1;
                 t0_am_s = s1;
             }
-            t0_am_c = c;
-            t0_am_e = o;
             return 1;
         }
         if tok_val[o] != P_PLUS || t0_pv(o) == 0 {
@@ -2239,7 +2499,8 @@ const T0_AM_LIM = 0x7fff0000;
     return 0;
 }
 
-// The register holding the address's local d + 1 (0 none: 16): its own, or
+// The register holding the address's local d + 1 (0 none: 16): its own,
+// rax when a store of rax to it just ended (t0_loc_load's case), or
 // scratch r (rax, rcx or rdx) loaded from the frame.
 @total fn t0_am_reg(d: u64, r: u64) -> u64 {
     if d == 0 {
@@ -2249,23 +2510,164 @@ const T0_AM_LIM = 0x7fff0000;
     if g != 0 {
         return g - 1;
     }
+    if t0_st_end != 0 && t0_st_end == asm_len && t0_st_d == d - 1 && asm_bound_at != asm_len + 1 {
+        return 0;
+    }
     // mov r, [rbp + d]
     asm_b3(0x48, 0x8b, 0x85 | (r << 3));
     asm_u32(d - 1);
     return r;
 }
 
+// The matched address's registers (t0_am_rb, t0_am_ri, t0_am_rs; its
+// displacement stays t0_am_c), scratch rb for the base and ri for the index
+// (an expression index is rax, its base then in rcx). Returns the
+// expression index's bound before scaling (T0_NOB without one).
+@rec(T0_DEPTH256) fn t0_am_ea(dep: u64, rb: u64, ri: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
+    // e may hold raw addresses of its own, which match again.
+    let ab = t0_am_b;
+    let ai = t0_am_i;
+    let as = t0_am_s;
+    let ax = t0_am_x;
+    let xt = t0_am_xt;
+    let ac = t0_am_c;
+    let ae = t0_am_e;
+    let u = T0_NOB;
+    let b = 16;
+    let ix = 16;
+    if ax != 0 {
+        tp = ax - 1;
+        gen_value(gen_expr(dep - 1, 1));
+        u = t0_ub_get();
+        want_p(P_RP);
+        t0_nc = t0_pv(xt);
+        if as > 3 {
+            t0_shl_mul(as, u);
+            as = 0;
+        } else {
+            t0_mul_chk(as, u);
+        }
+        t0_nc = 0;
+        ix = 0;
+        b = t0_am_reg(ab, 1);
+    } else {
+        b = t0_am_reg(ab, rb);
+        ix = t0_am_reg(ai, ri);
+        if as > 3 && ix < 16 {
+            // mov ri, ix; shl ri, s (the local's own register unchanged)
+            if ix != ri {
+                t0_mov_rr(ri, ix);
+                ix = ri;
+            }
+            asm_rex(1, 0, ri);
+            asm_b2(0xc1, 0xe0 | (ri & 7));
+            asm_byte(as);
+            as = 0;
+        }
+    }
+    if b == 16 && as == 0 {
+        b = ix;
+        ix = 16;
+    }
+    t0_am_rb = b;
+    t0_am_ri = ix;
+    t0_am_rs = as;
+    t0_am_c = ac;
+    t0_am_e = ae;
+    return u;
+}
+
 // load64 or load8 (n) of the matched address into rax.
-@total fn t0_am_load(n: u64) -> u64 {
-    let b = t0_am_reg(t0_am_b, 0);
-    let ix = t0_am_reg(t0_am_i, 1);
+@rec(T0_DEPTH256) fn t0_am_load(dep: u64, n: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
+    t0_am_ea(dep - 1, 0, 1);
     if n == S_LOAD64 {
-        t0_ea_emit(1, 0x8b, 0, 0, b, ix, t0_am_s, t0_am_c);
+        t0_ea_emit(1, 0x8b, 0, 0, t0_am_rb, t0_am_ri, t0_am_rs, t0_am_c);
     } else {
         // movzx eax, byte [...]
-        t0_ea_emit(0, 0x0f, 0xb6, 0, b, ix, t0_am_s, t0_am_c);
+        t0_ea_emit(0, 0x0f, 0xb6, 0, t0_am_rb, t0_am_ri, t0_am_rs, t0_am_c);
         t0_ub_set(255);
     }
+    return 0;
+}
+
+// Whether the tokens at tp are a sum the matcher takes as a whole operand
+// at the level of + that one lea computes in fewer instructions than the
+// operators would: one with an expression term and another term, a local
+// scaled by 2, 4 or 8 and another term, two locals and a constant, or a
+// local and a constant ending a statement.
+@total fn t0_lx_at() -> u64 {
+    t0_am_xok = 1;
+    let m = t0_am_at(tp, 0);
+    t0_am_xok = 0;
+    if m == 0 {
+        return 0;
+    }
+    if t0_am_x != 0 {
+        return t0_am_b != 0 || t0_am_c != 0;
+    }
+    if t0_am_s > 3 {
+        return 0;
+    }
+    if t0_am_s != 0 {
+        return t0_am_b != 0 || t0_am_c != 0;
+    }
+    if t0_am_b != 0 && t0_am_i == 0 && t0_am_c != 0 {
+        // local + C ending its statement (no load or store to take C as
+        // its displacement, t0_ad_take): lea, or lea r into a register
+        // local (t0_lt_to)
+        let e = t0_am_e;
+        return e < MAX_TOK && tok_kind[e] == TK_P && tok_val[e] == P_SEMI;
+    }
+    return t0_am_b != 0 && t0_am_i != 0 && t0_am_c != 0;
+}
+
+// rax = the sum t0_lx_at matched: lea rax, [base + index * 2^s + disp],
+// with its bound; tp past it.
+@rec(T0_DEPTH256) fn t0_lx_emit(dep: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
+    let u = t0_am_c;
+    if t0_am_b != 0 {
+        u = t0_ub_op(P_PLUS, u, t0_bm_get(t0_am_b - 1), 0);
+    }
+    let s0 = t0_am_s;
+    if s0 > 63 {
+        fail_at(1, 0);
+    }
+    let ui = T0_NOB;
+    if t0_am_i != 0 {
+        ui = t0_bm_get(t0_am_i - 1);
+    }
+    let x = t0_am_x;
+    let u2 = t0_am_ea(dep - 1, 0, 1);
+    if x != 0 {
+        ui = u2;
+    }
+    if s0 != 0 && ui != T0_NOB && (ui >> (64 - s0)) != 0 {
+        ui = T0_NOB;
+    }
+    if ui != T0_NOB {
+        ui = ui << s0;
+    }
+    u = t0_ub_op(P_PLUS, u, ui, 0);
+    let at = asm_len;
+    t0_ea_emit(1, 0x8d, 0, 0, t0_am_rb, t0_am_ri, t0_am_rs, t0_am_c);
+    t0_lt_note(at, 5, t0_am_rb, t0_am_ri, t0_am_rs, t0_am_c);
+    if u != T0_NOB {
+        t0_ub_set(u);
+    }
+    let e = t0_am_e;
+    if e >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    tp = e;
     return 0;
 }
 
@@ -2324,12 +2726,16 @@ const T0_AM_LIM = 0x7fff0000;
         asm_u32(255);
         asm_jcc(ASM_CC_A, t0_g_trap);
     }
-    let b = t0_am_reg(ab, rb);
-    let ix = t0_am_reg(ai, 2);
+    t0_am_b = ab;
+    t0_am_i = ai;
+    t0_am_s = as;
+    t0_am_x = 0;
+    t0_am_c = ac;
+    t0_am_ea(dep - 1, rb, 2);
     if n == S_STORE64 {
-        t0_ea_emit(1, 0x89, 0, vr, b, ix, as, ac);
+        t0_ea_emit(1, 0x89, 0, vr, t0_am_rb, t0_am_ri, t0_am_rs, t0_am_c);
     } else {
-        t0_ea_emit(0, 0x88, 0, vr, b, ix, as, ac);
+        t0_ea_emit(0, 0x88, 0, vr, t0_am_rb, t0_am_ri, t0_am_rs, t0_am_c);
     }
     if vr != 0 {
         // mov rax, the value's register (a statement drops it)
@@ -3380,9 +3786,10 @@ var t0_nc: u64;
     return 0;
 }
 
-// load64 / load8 / store64 / store8 at [base + v] (t0_ad_take's base: rax
-// or t0_ad_r - 1): kind 0 mov rax, [m]; 1 movzx eax, byte [m]; 2 mov [m],
-// rcx; 3 mov [m], cl.
+// load64 / load8 / store64 / store8 / load32 / store32 at [base + v]
+// (t0_ad_take's base: rax or t0_ad_r - 1): kind 0 mov rax, [m]; 1 movzx
+// eax, byte [m]; 2 mov [m], rcx; 3 mov [m], cl; 4 mov eax, [m]; 5 mov [m],
+// ecx; 6 movnti [m], rcx.
 @total fn t0_ad_emit(kind: u64, v: u64) -> u64 {
     let b = 0;
     if t0_ad_r != 0 {
@@ -3402,6 +3809,18 @@ var t0_nc: u64;
     } else if kind == 2 {
         asm_rex(1, 1, b);
         asm_byte(0x89);
+        t0_ad_mem(1, b, v);
+    } else if kind == 4 {
+        asm_rex(0, 0, b);
+        asm_byte(0x8b);
+        t0_ad_mem(0, b, v);
+    } else if kind == 5 {
+        asm_rex(0, 1, b);
+        asm_byte(0x89);
+        t0_ad_mem(1, b, v);
+    } else if kind == 6 {
+        asm_rex(1, 1, b);
+        asm_b2(0x0f, 0xc3);
         t0_ad_mem(1, b, v);
     } else {
         asm_rex(0, 1, b);
@@ -3629,6 +4048,7 @@ var t0_nc: u64;
     }
     if tl != 0 {
         asm_bind(tl);
+        ic_ev(IC_SC, 0);
     }
     return 0;
 }
@@ -3674,6 +4094,7 @@ var t0_nc: u64;
     }
     if lf != 0 {
         asm_bind(lf);
+        ic_ev(IC_SC, 0);
     }
     return 0;
 }
@@ -3717,11 +4138,32 @@ var t0_nc: u64;
     if k == 0 || k >= 64 {
         return 0;
     }
+    if k == 1 && (u >> 63) != 0 && t0_nc == 0 {
+        // add rax, rax; jc trap
+        asm_b3(0x48, 0x01, 0xc0);
+        asm_jcc(CC_B, t0_g_trap);
+        return 0;
+    }
+    t0_mul_chk(k, u);
+    // shl rax, k
+    asm_b3(0x48, 0xc1, 0xe0);
+    asm_byte(k);
+    return 0;
+}
+
+// The check of rax * 2^k (0 < k < 64) for rax at most u, rax unchanged: a
+// trap exactly when the product does not fit (rax >= 2^(64 - k)), none
+// when u proves it fits or the checks did (t0_nc).
+@total fn t0_mul_chk(k: u64, u: u64) -> u64 {
+    if k == 0 || k >= 64 {
+        return 0;
+    }
     let s = 64 - k;
     if (u >> s) != 0 && t0_nc == 0 {
         if k == 1 {
-            // add rax, rax; jc trap
-            asm_b3(0x48, 0x01, 0xc0);
+            // bt rax, 63; jc trap
+            asm_b3(0x48, 0x0f, 0xba);
+            asm_b2(0xe0, 63);
             asm_jcc(CC_B, t0_g_trap);
             return 0;
         }
@@ -3738,9 +4180,6 @@ var t0_nc: u64;
             asm_jcc(CC_NE, t0_g_trap);
         }
     }
-    // shl rax, k
-    asm_b3(0x48, 0xc1, 0xe0);
-    asm_byte(k);
     return 0;
 }
 
@@ -4230,6 +4669,212 @@ var r2_ot: u64;
     }
     tp = r2_end;
     return 0;
+}
+
+// ---- global elements as right operands ----
+// A binary operator's right operand g[i], g a global array of u64 or u8
+// below 2^31 and i a lone number, const or local (no postfix after the
+// "]", nothing binding tighter after it), is loaded straight into rcx while
+// rax keeps the left operand, instead of push rax / eval / mov rcx, rax /
+// pop rax: rcx = i; cmp rcx, n; jae trap (left out when i is known or
+// proven below n, as t0_index decides); mov rcx, [rcx * sz + g] (movzx for
+// u8). A constant index below n is [g + i * sz] with no check. Nothing
+// runs between the left operand and the element, so the check traps where
+// the pushed form's did (every trap is the same ud2) and the load is the
+// same one load.
+var el_k: u64;
+var el_v: u64;
+var el_g: u64;
+var el_n: u64;
+var el_sz: u64;
+var el_p: u64;
+var el_end: u64;
+var el_ka: u64;     // a constant index's address
+
+// Whether the tokens at tp are such an operand of an operator of level
+// lv: el_* hold its parts.
+@total fn t0_rhs_el(lv: u64) -> u64 {
+    let t = tp;
+    if t >= MAX_TOK - 5 {
+        fail_at(1, 0);
+    }
+    if tok_kind[t] != TK_IDENT || tok_val[t] <= S_CONTINUE {
+        return 0;
+    }
+    if tok_kind[t + 1] != TK_P || tok_val[t + 1] != P_LS || tok_kind[t + 3] != TK_P || tok_val[t + 3] != P_RS {
+        return 0;
+    }
+    let s = tok_val[t];
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if gen_local(s) != 0 || cn_def[s] || gv_def[s] == 0 {
+        return 0;
+    }
+    let gt = gv_ty[s];
+    if gt >= MAX_TY {
+        fail_at(1, 0);
+    }
+    if ty_kind[gt] != TYK_ARR {
+        return 0;
+    }
+    let a = ty_a[gt];
+    if a >= MAX_TY {
+        fail_at(1, 0);
+    }
+    let sz = 0;
+    if ty_kind[a] == TYK_U64 {
+        sz = 8;
+    } else if ty_kind[a] == TYK_U8 {
+        sz = 1;
+    } else {
+        return 0;
+    }
+    let n = ty_b[gt];
+    let g = gv_addr[s];
+    if n == 0 || n >= 0x80000000 || g >= 0x80000000 || g + n * sz >= 0x80000000 {
+        return 0;
+    }
+    if t0_simple_tok(t + 2) == 0 {
+        return 0;
+    }
+    let ik = sa_k;
+    let iv = sa_v;
+    if ik == 1 && (iv >= n || iv >= 0x80000000) {
+        return 0;
+    }
+    let e = t + 4;
+    if t0_postfix_at(e) || t0_level_at(e) > lv {
+        return 0;
+    }
+    el_k = ik;
+    el_v = iv;
+    el_g = g;
+    el_ka = 0;
+    if ik == 1 && iv < 0x80000000 && sz <= 8 {
+        // below g + n * sz < 2^31
+        el_ka = g + iv * sz;
+    }
+    el_n = n;
+    el_sz = sz;
+    el_p = t + 2;
+    el_end = e;
+    return 1;
+}
+
+// rcx = the element t0_rhs_el found; tp moves past it. Its bound (255 for
+// u8, else none).
+@total fn t0_gen_rhs_el() -> u64 {
+    let ru = T0_NOB;
+    if el_sz == 1 {
+        ru = 255;
+    }
+    if el_k == 1 {
+        // mov rcx, [g + i * sz] / movzx ecx, byte [g + i]
+        if el_sz == 8 {
+            asm_b3(0x48, 0x8b, 0x0c);
+        } else {
+            asm_b3(0x0f, 0xb6, 0x0c);
+        }
+        asm_byte(0x25);
+        asm_u32(el_ka);
+        tp = el_end;
+        return ru;
+    }
+    let v = el_v;
+    // the index's register: its own when the local lives in one, else rcx
+    let r = rc_use(v);
+    let ir = 1;
+    if r == 0 {
+        t0_loc_rcx(v);
+    } else {
+        ir = r - 1;
+    }
+    if ir >= 16 || ir == 4 {
+        fail_at(1, 0);
+    }
+    if t0_bm_get(v) >= el_n && t0_pv_ix(el_p) == 0 {
+        t0_bounds_reg(ir, el_n);
+        t0_bm_learn(wadd(v, 1), 1, 0, el_n);
+    }
+    // mov rcx, [ir * 8 + g] / movzx ecx, byte [ir + g] (SIB, no base)
+    let x = (ir >> 3) << 1;
+    if el_sz == 8 {
+        asm_b3(0x48 | x, 0x8b, 0x0c);
+        asm_byte(0xc5 | ((ir & 7) << 3));
+    } else {
+        if x != 0 {
+            asm_byte(0x40 | x);
+        }
+        asm_b3(0x0f, 0xb6, 0x0c);
+        asm_byte(0x05 | ((ir & 7) << 3));
+    }
+    asm_u32(el_g);
+    tp = el_end;
+    return ru;
+}
+
+// ---- constant operands folded ----
+// K1 op K2, both numbers or consts below 2^31 for the left (the imm32 just
+// loaded) and any number or const for the right, op one of + - & | ^ >>
+// and the comparisons, compiles to the one imm32 of its value when that
+// is what the runtime op would give without trapping (no carry, no
+// borrow, a shift count below 64); otherwise the op runs as before and
+// traps where it did.
+@total fn t0_cfold_at(lv: u64, op: u64, al: u64) -> u64 {
+    if t0_im_end == 0 || t0_im_end != al || asm_bound_at == al + 1 || al < 5 || asm_code[al - 5] != 0xb8 {
+        return 0;
+    }
+    let a = t0_im_v;
+    let save = r_sym;
+    if t0_simple_rhs(lv) != 1 {
+        r_sym = save;
+        return 0;
+    }
+    let b = r_sym;
+    r_sym = save;
+    let v = 0;
+    if op == P_PLUS {
+        if b > T0_U64_MAX - a {
+            return 0;
+        }
+        v = a + b;
+    } else if op == P_MINUS {
+        if b > a {
+            return 0;
+        }
+        v = a - b;
+    } else if op == P_AMP {
+        v = a & b;
+    } else if op == P_PIPE {
+        v = a | b;
+    } else if op == P_CARET {
+        v = a ^ b;
+    } else if op == P_SHR {
+        if b > 63 {
+            return 0;
+        }
+        v = a >> b;
+    } else if op == P_EQEQ {
+        v = a == b;
+    } else if op == P_NE {
+        v = a != b;
+    } else if op == P_LT {
+        v = a < b;
+    } else if op == P_LE {
+        v = a <= b;
+    } else if op == P_GT {
+        v = a > b;
+    } else if op == P_GE {
+        v = a >= b;
+    } else {
+        return 0;
+    }
+    t0_rewind(al - 5);
+    t0_im_end = 0;
+    t0_ub_end = 0;
+    t0_imm(v);
+    return 1;
 }
 
 // The condition code cc with its operands swapped (a cc b == b cc' a).
@@ -4818,8 +5463,18 @@ var r3_u: u64;
     let bm0 = T0_NOB;
     let cs = tp;
     let k = K_VAL;
-    let rot = t0_rot_at(min);
-    if rot != 0 {
+    let rot = 0;
+    let lx = 0;
+    if min <= 8 && t0_lx_at() {
+        // a sum one lea computes
+        lx = 1;
+        t0_lx_emit(dep - 1);
+    } else {
+        rot = t0_rot_at(min);
+    }
+    if lx {
+        k = K_VAL;
+    } else if rot != 0 {
         // rax = x; rol rax, k
         t0_loc_load(sa_v);
         asm_b3(0x48, 0xc1, 0xc0);
@@ -4890,6 +5545,7 @@ var r3_u: u64;
             }
             asm_jmp(end);
             asm_bind(short);
+            ic_ev(IC_SC, 0);
             if op == P_ANDAND {
                 asm_mov_imm(RAX, 0);
             } else {
@@ -4914,7 +5570,11 @@ var r3_u: u64;
                 gen_value(k);
                 lu = t0_ub_get();
                 let al = asm_len;
-                if op == P_STAR && t0_im_end != 0 && t0_im_end == al && asm_bound_at != al + 1 && al >= 5 && asm_code[al - 5] == 0xb8 {
+                if t0_cfold_at(lv, op, al) {
+                    // folded to one imm: only the operand's token is left
+                    sk = 3;
+                    pk = 64;
+                } else if op == P_STAR && t0_im_end != 0 && t0_im_end == al && asm_bound_at != al + 1 && al >= 5 && asm_code[al - 5] == 0xb8 {
                     pk = t0_log2(t0_im_v);
                     if pk < 64 {
                         t0_rewind(al - 5);
@@ -4922,7 +5582,7 @@ var r3_u: u64;
                         t0_ub_end = 0;
                     }
                 }
-                if pk == 64 {
+                if pk == 64 && sk != 3 {
                     sk = t0_simple_rhs(lv);
                 }
             } else {
@@ -5008,6 +5668,12 @@ var r3_u: u64;
                 }
                 t0_nc = 0;
                 t0_ub_fin(op, lu, r3_u, 0);
+            } else if sk == 0 && t0_rhs_el(lv) {
+                let ru = t0_gen_rhs_el();
+                t0_nc = t0_pvop(op) && t0_pv(ot);
+                gen_op(op);
+                t0_nc = 0;
+                t0_ub_fin(op, lu, ru, 0);
             } else if sk == 1 && op == P_PCT && t0_sr_n == 1 && t0_div_test(r_sym, min) {
                 // x % d == 0 or != 0: tp is past the 0
             } else if sk != 0 {
@@ -5022,21 +5688,44 @@ var r3_u: u64;
                     t0_ub_fin(op, lu, t0_bm_get(v), 0);
                 }
             } else {
-                asm_push_rax();
+                // A left operand that is an imm32 just loaded (a number or
+                // const, no effects) is dropped and comes back after the
+                // right operand: no push and pop.
+                let al = asm_len;
+                let kl = 0;
+                if t0_im_end != 0 && t0_im_end == al && asm_bound_at != al + 1 && al >= 5 && asm_code[al - 5] == 0xb8 && t0_im_v < 0x80000000 {
+                    kl = t0_im_v + 1;
+                    t0_rewind(al - 5);
+                    t0_im_end = 0;
+                    t0_ub_end = 0;
+                } else {
+                    asm_push_rax();
+                }
                 gen_value(gen_expr(dep - 1, lv + 1));
                 let ru = t0_ub_get();
                 // rax = left, rcx = right; an op whose operands commute
                 // (a comparison swapped) takes them the other way round:
                 // pop rcx, one instruction for mov rcx, rax; pop rax
                 let op2 = t0_op_comm(op);
-                if op2 != 0 {
-                    asm_pop_rcx();
-                } else {
-                    asm_bin_operands();
-                    op2 = op;
-                }
                 t0_nc = t0_pvop(op) && t0_pv(ot);
-                gen_op(op2);
+                if kl != 0 && op2 != 0 {
+                    // rax = right op2 K (op K, imm32 or rcx)
+                    t0_gen_op_simple(op2, 1, kl - 1, ru);
+                } else if kl != 0 {
+                    // mov rcx, rax; mov eax, K
+                    asm_mov_rcx_rax();
+                    asm_byte(0xb8);
+                    asm_u32(kl - 1);
+                    gen_op(op);
+                } else {
+                    if op2 != 0 {
+                        asm_pop_rcx();
+                    } else {
+                        asm_bin_operands();
+                        op2 = op;
+                    }
+                    gen_op(op2);
+                }
                 t0_nc = 0;
                 t0_ub_fin(op, lu, ru, 0);
             }
@@ -5078,6 +5767,8 @@ var r3_u: u64;
             gen_call(dep - 1, n);
             if n == S_LOAD8 {
                 t0_ub_set(255);
+            } else if n == S_LOAD32 {
+                t0_ub_set(4294967295);
             }
         } else {
             k = T0_K_NAME;
@@ -5387,10 +6078,12 @@ var sa_v: u64;
 // compiled again where the call is, as a block whose returns jump to its
 // end. A function is inlined (il_scan) when its body has at most IL_MAX
 // tokens, counting those of the calls inlined in it, and no typed let; at
-// a call site it is inlined only when it comes before the function being
-// compiled in the source (il_cur), so the inlined code was already
-// compiled once on its own (any compile error is still reported where it
-// was) and inlining cannot recurse. The arguments are evaluated in order,
+// a call site it is inlined when it comes before the function being
+// compiled in the source (il_cur), or after it when it is @total, on no
+// call-graph cycle and called in that function's own body (il_order):
+// inside an inlined body il_cur is the
+// body's function, so il_cur falls with each nested level past the first
+// and inlining cannot recurse. The arguments are evaluated in order,
 // each exactly once, into fresh frame slots that bind the parameters (an
 // argument that is a lone local of the caller, for a parameter the body
 // never assigns, binds the parameter to that local itself: nothing in the
@@ -5779,7 +6472,34 @@ var t0_mw_tp: u64;
         return 0;
     }
     // a memoised function or a generation's ender (tl0c/gens.tl) is called
-    return il_on && fn_def[n] && il_cost[n] != 0 && (il_cost[n] <= IL_SMALL || n_loops != 0) && il_fi[n] <= il_cur && sn + np <= IL_STK && gn_noinline(n) == 0;
+    return il_on && fn_def[n] && il_cost[n] != 0 && (il_cost[n] <= IL_SMALL || n_loops != 0) && il_order(n) && sn + np <= IL_STK && gn_noinline(n) == 0;
+}
+
+// Whether n's place in the source lets the function being compiled inline
+// it: n comes before it (il_cur), or n comes after it and this is a call
+// in the function's own body (not in an inlined one), and n is @total
+// (not @trusted), on no cycle of the call graph and has no @insns, @cost
+// or @event (tl0c/cost.tl bounds its calls by those). Inside an inlined
+// body il_cur is that body's function, and only functions before it are
+// inlined there, so il_cur falls with every level past the first and
+// inlining cannot recurse.
+@total fn il_order(n: u64) -> u64 {
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let f1 = il_fi[n];
+    if f1 == 0 || f1 > SF_FN {
+        return 0;
+    }
+    if f1 <= il_cur {
+        return 1;
+    }
+    // later: a @total function on no cycle of the call graph (sf_cyc),
+    // with no @insns, @cost or @event of its own (its calls keep those)
+    if ic_bud[n] != 0 || ic_cst[n] != 0 || ic_evf[n] != 0 {
+        return 0;
+    }
+    return il_lvl == 0 && f1 > il_cur + 1 && (sf_attr[n] & (SF_A_TOTAL | SF_A_TRUSTED)) == SF_A_TOTAL && sf_fi[n] == f1 && sf_cyc[f1 - 1] == 0;
 }
 
 // The inlined call's depth guard at level lv: depth + lv > MAX_DEPTH traps
@@ -6437,7 +7157,7 @@ const IL_KLVL = 4;
     }
     // too long to inline as it is: past IL_MAX (il_big), or past IL_SMALL
     // outside a loop (il_can)
-    if (il_big[n] == 0 && il_cost[n] <= IL_SMALL) || il_on == 0 || fn_def[n] == 0 || il_lvl >= IL_KLVL || il_fi[n] > il_cur || il_fi[n] == 0 {
+    if (il_big[n] == 0 && il_cost[n] <= IL_SMALL) || il_on == 0 || fn_def[n] == 0 || il_lvl >= IL_KLVL || il_order(n) == 0 {
         return 0;
     }
     let np = fn_np[n];
@@ -6593,6 +7313,7 @@ const IL_KLVL = 4;
 @total fn t0_vtest(l: u64) -> u64 {
     asm_b3(0xc4, 0xe2, 0x79 | ((l & 1) << 2));
     asm_b2(0x17, 0xc0);
+    t0_vzu(l);
     asm_setcc(CC_E);
     asm_movzx_eax_al();
     t0_cc_end = asm_len;
@@ -6603,6 +7324,83 @@ const IL_KLVL = 4;
 // asm_len after vcopy's or vzero's xor eax, eax (its value 0): an
 // expression statement drops it (gen_stmt).
 var t0_vz_end: u64;
+
+// Whether the program emits a wide form: _start then checks the CPU for
+// AVX2 (t0_cpu_check) before main.
+var t0_vused: u64;
+
+// vzeroupper after a ymm form when the machine description asks for it
+// (TZ_VZEROUPPER: Intel cores before Sapphire Rapids pay for a dirty upper
+// half in later SSE code and calls; Zen 4 does not). It leaves the flags,
+// so a vptest's ZF still decides the branch after it.
+@total fn t0_vzu(l: u64) -> u64 {
+    if TZ_VZEROUPPER != 0 && l == 1 {
+        asm_b3(0xc5, 0xf8, 0x77);
+    }
+    return 0;
+}
+
+// The AVX2 check _start calls (label t0_cpu_l): CPUID.1:ECX OSXSAVE and
+// AVX, XCR0 x87/SSE/AVX state enabled (xgetbv), CPUID.7.0:EBX AVX2; else
+// "tl: needs AVX2" on fd 2 and exit_group(1), rather than an illegal
+// instruction at the first wide form. A program with no wide form gets a
+// lone ret.
+var t0_cpu_l: u64;
+var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not have it\n";
+@total fn t0_cpu_check() -> u64 {
+    asm_bind(t0_cpu_l);
+    if t0_vused == 0 {
+        asm_byte(0xc3);
+        return 0;
+    }
+    let fail = asm_label();
+    asm_byte(0xb8);
+    asm_u32(1);                     // mov eax, 1
+    asm_b2(0x0f, 0xa2);             // cpuid
+    asm_b2(0x81, 0xe1);
+    asm_u32(0x18000000);            // and ecx, OSXSAVE | AVX
+    asm_b2(0x81, 0xf9);
+    asm_u32(0x18000000);            // cmp ecx, OSXSAVE | AVX
+    asm_jcc(CC_NE, fail);
+    asm_b2(0x31, 0xc9);             // xor ecx, ecx
+    asm_b3(0x0f, 0x01, 0xd0);       // xgetbv
+    asm_b3(0x83, 0xe0, 0x06);       // and eax, 6
+    asm_b3(0x83, 0xf8, 0x06);       // cmp eax, 6
+    asm_jcc(CC_NE, fail);
+    asm_byte(0xb8);
+    asm_u32(7);                     // mov eax, 7
+    asm_b2(0x31, 0xc9);             // xor ecx, ecx
+    asm_b2(0x0f, 0xa2);             // cpuid
+    asm_b2(0xf7, 0xc3);
+    asm_u32(0x20);                  // test ebx, AVX2
+    asm_jcc(CC_E, fail);
+    asm_byte(0xc3);                 // ret
+    asm_bind(fail);
+    let n = 0;
+    while n < 64 && t0_cpu_msg[n] != 0 fuel 64 {
+        n = n + 1;
+    }
+    asm_byte(0xbf);
+    asm_u32(2);                     // mov edi, 2
+    asm_b3(0x48, 0x8d, 0x35);
+    asm_u32(24);                    // lea rsi, [rip + 24]: the message
+    asm_byte(0xba);
+    asm_u32(n);                     // mov edx, n
+    asm_byte(0xb8);
+    asm_u32(1);                     // mov eax, 1 (write)
+    asm_b2(0x0f, 0x05);             // syscall
+    asm_byte(0xbf);
+    asm_u32(1);                     // mov edi, 1
+    asm_byte(0xb8);
+    asm_u32(231);                   // mov eax, 231 (exit_group)
+    asm_b2(0x0f, 0x05);             // syscall
+    let k = 0;
+    while k < n && k < 64 fuel 64 {
+        asm_byte(t0_cpu_msg[k]);
+        k = k + 1;
+    }
+    return 0;
+}
 
 // A wide form's call, tp after its "(" (see above).
 @rec(T0_DEPTH256) fn t0_vop(dep: u64, n: u64) -> u64 {
@@ -6684,6 +7482,7 @@ var t0_vz_end: u64;
     if cnt > 8 || cnt == 0 {
         fail_at(1, 0);
     }
+    t0_vused = 1;
     let i = 0;
     if n == S_VCOPY {
         // vmovdqu vI, [s + oI] for every chunk, then vmovdqu [d + oI], vI
@@ -6696,6 +7495,7 @@ var t0_vz_end: u64;
             t0_vxm(0, l, 2, 0x7f, i, b0, o0 + t0_vo(i, c, w));
             i = i + 1;
         }
+        t0_vzu(l);
         asm_b2(0x31, 0xc0);
         t0_vz_end = asm_len;
     } else if n == S_VZERO {
@@ -6706,6 +7506,7 @@ var t0_vz_end: u64;
             t0_vxm(0, l, 2, 0x7f, 0, b0, o0 + t0_vo(i, c, w));
             i = i + 1;
         }
+        t0_vzu(l);
         asm_b2(0x31, 0xc0);
         t0_vz_end = asm_len;
     } else if n == S_VISZERO {
@@ -6793,11 +7594,11 @@ var t0_vz_end: u64;
         kind = 2;
     } else if n == S_ADC || n == S_SBB {
         kind = 5;
-    } else if n == S_CARRY || n == S_CALLDEPTH {
+    } else if n == S_CARRY || n == S_CALLDEPTH || n == S_MFENCE || n == S_PAUSE || n == S_RDTSC || n == S_SFENCE || n == S_FENCE_SL {
         kind = 4;
-    } else if n == S_EXIT || n == S_NEG || n == S_ARENA || n == S_MMAP || n == S_LOAD64 || n == S_LOAD8 {
+    } else if n == S_EXIT || n == S_NEG || n == S_ARENA || n == S_MMAP || n == S_LOAD64 || n == S_LOAD8 || n == S_LOAD32 {
         kind = 1;
-    } else if n == S_WADD || n == S_WSUB || n == S_WMUL || n == S_SAR || n == S_SLT || n == S_STORE64 || n == S_STORE8 {
+    } else if n == S_WADD || n == S_WSUB || n == S_WMUL || n == S_SAR || n == S_SLT || n == S_STORE64 || n == S_STORE8 || n == S_STORE32 || n == S_STORE64_NT {
         kind = 2;
     } else if n == S_READ || n == S_WRITE || n == S_ARGV {
         kind = 3;
@@ -6812,11 +7613,38 @@ var t0_vz_end: u64;
     } else if fn_def[n] == 0 {
         t0_fail(43);
     }
-    if (n == S_LOAD64 || n == S_LOAD8) && t0_am_at(tp, P_RP) {
-        t0_am_load(n);
+    let amx = 0;
+    if n == S_LOAD64 || n == S_LOAD8 || n == S_PREFETCH {
+        t0_am_xok = 1;
+        amx = t0_am_at(tp, P_RP);
+        t0_am_xok = 0;
+    }
+    if amx {
         let e = t0_am_e;
         if e >= MAX_TOK - 1 {
             fail_at(1, 0);
+        }
+        if n == S_PREFETCH {
+            // prefetcht0 [...]; xor eax, eax unless the value is dropped. A
+            // dropped one writes no register: when nothing else was emitted
+            // rax still holds the local a store just left in it.
+            let a0 = asm_len;
+            let st = t0_st_end != 0 && t0_st_end == a0 && asm_bound_at != a0 + 1;
+            let sd = t0_st_d;
+            t0_am_ea(dep - 1, 0, 1);
+            st = st && asm_len == a0;
+            t0_ea_emit(0, 0x0f, 0x18, TZ_PREFETCH_HINT, t0_am_rb, t0_am_ri, t0_am_rs, t0_am_c);
+            if vd == 0 {
+                asm_b2(0x31, 0xc0);
+            } else {
+                t0_void_clear();
+                if st {
+                    t0_st_end = asm_len;
+                    t0_st_d = sd;
+                }
+            }
+        } else {
+            t0_am_load(dep - 1, n);
         }
         tp = e + 1;
         return 0;
@@ -6885,7 +7713,7 @@ var t0_vz_end: u64;
                 fast = 1;
             } else if kind == 2 && t0_simple_at(a1, P_RP) {
                 gen_value(gen_expr(dep - 1, 1));
-                if n == S_STORE64 || n == S_STORE8 {
+                if n == S_STORE64 || n == S_STORE8 || n == S_STORE32 || n == S_STORE64_NT {
                     sdisp = t0_ad_take();
                 }
                 want_p(P_COMMA);
@@ -7028,6 +7856,14 @@ var t0_vz_end: u64;
                 t0_loc_store(md_cse_disp(ck - 1));
                 md_cse_kept(ck - 1, asm_len);
             }
+        } else if n == S_LOAD32 {
+            // mov eax, [rax] (zero-extends)
+            let dv = t0_ad_take();
+            if dv != 0 {
+                t0_ad_emit(4, dv - 1);
+            } else {
+                asm_b2(0x8b, 0x00);
+            }
         } else if n == S_NOT {
             // not rax
             asm_b3(0x48, 0xf7, 0xd0);
@@ -7035,9 +7871,19 @@ var t0_vz_end: u64;
             // bswap rax
             asm_b3(0x48, 0x0f, 0xc8);
         } else if n == S_PREFETCH {
-            // prefetcht0 [rax]; xor eax, eax (a hint: no fault, no result;
-            // none when the result is dropped)
-            asm_b3(0x0f, 0x18, TZ_PREFETCH_HINT << 3);
+            // prefetcht0 [rax] (or [base + C], t0_ad_take); xor eax, eax (a
+            // hint: no fault, no result; none when the result is dropped)
+            let dv = t0_ad_take();
+            if dv != 0 {
+                let ab = 0;
+                if t0_ad_r != 0 {
+                    ab = t0_ad_r - 1;
+                }
+                t0_ad_r = 0;
+                t0_ea_emit(0, 0x0f, 0x18, TZ_PREFETCH_HINT, ab, 16, 0, dv - 1);
+            } else {
+                asm_b3(0x0f, 0x18, TZ_PREFETCH_HINT << 3);
+            }
             if vd == 0 {
                 asm_b2(0x31, 0xc0);
             } else {
@@ -7124,6 +7970,32 @@ var t0_vz_end: u64;
             } else {
                 asm_b3(0x48, 0xd3, 0xc8);
             }
+        } else if n == S_STORE64_NT {
+            // movnti [rax], rcx; mov rax, rcx
+            if sdisp != 0 {
+                t0_ad_emit(6, sdisp - 1);
+            } else {
+                asm_b2(0x48, 0x0f);
+                asm_b2(0xc3, 0x08);
+            }
+            asm_b3(0x48, 0x89, 0xc8);
+            t0_sv_end = asm_len;
+        } else if n == S_STORE32 {
+            // mov rdx, rcx; shr rdx, 32; jne trap (unless the value is
+            // known to be below 2^32); mov [rax], ecx; mov rax, rcx
+            if u1 > 4294967295 && t0_pv_call(cs0) == 0 {
+                asm_b3(0x48, 0x89, 0xca);
+                asm_b2(0x48, 0xc1);
+                asm_b2(0xea, 0x20);
+                asm_jcc(CC_NE, t0_g_trap);
+            }
+            if sdisp != 0 {
+                t0_ad_emit(5, sdisp - 1);
+            } else {
+                asm_b2(0x89, 0x08);
+            }
+            asm_b3(0x48, 0x89, 0xc8);
+            t0_sv_end = asm_len;
         } else if n == S_STORE64 {
             // mov [rax], rcx; mov rax, rcx (xchg rax, rcx is 3 uops)
             if sdisp != 0 {
@@ -7279,6 +8151,36 @@ var t0_vz_end: u64;
             t0_ncall = 1;
             // mov rax, r10
             asm_b3(0x4c, 0x89, 0xd0);
+        } else if n == S_SFENCE {
+            // sfence; xor eax, eax
+            asm_b3(0x0f, 0xae, 0xf8);
+            asm_b2(0x31, 0xc0);
+        } else if n == S_MFENCE {
+            // mfence; xor eax, eax
+            asm_b3(0x0f, 0xae, 0xf0);
+            asm_b2(0x31, 0xc0);
+        } else if n == S_FENCE_SL {
+            // lock or qword [rsp], 0; xor eax, eax: a locked read-modify-
+            // write of the stack's top word (its value unchanged) orders
+            // every earlier load and store before every later one on
+            // write-back memory, as mfence does, at a fraction of its cost
+            // (no wait for the write-combining buffers: non-temporal stores
+            // still take sfence first)
+            asm_b3(0xf0, 0x48, 0x83);
+            asm_b3(0x0c, 0x24, 0x00);
+            asm_b2(0x31, 0xc0);
+        } else if n == S_PAUSE {
+            // pause; xor eax, eax
+            asm_b2(0xf3, 0x90);
+            asm_b2(0x31, 0xc0);
+        } else if n == S_RDTSC {
+            // lfence; rdtsc; shl rdx, 32; or rax, rdx (rdx is never a
+            // local's register or a pending argument here: mulhi's rule)
+            asm_b3(0x0f, 0xae, 0xe8);
+            asm_b2(0x0f, 0x31);
+            asm_b2(0x48, 0xc1);
+            asm_b2(0xe2, 0x20);
+            asm_b3(0x48, 0x09, 0xd0);
         } else {
             asm_mov_imm(RCX, t0_rt_at(16));
             asm_b3(0x48, 0x8b, 0x01);
@@ -7813,7 +8715,11 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     let s0 = bm_n;
     // tl0c/cost.tl: a ct_ loop's condition runs trip + 1 times at the top
     let ct = t0_ct_fn();
+    let la = t0_lay_get(T0_LAY_LOOP, TZ_ALIGN_LOOP_DEFAULT);
     if ct {
+        // its back edge jumps to the head: the padding before it runs once,
+        // ahead of the condition's event
+        t0_align(la);
         ic_ev(IC_LOOPC, c0);
     }
     let lt0 = rc_loop_open();
@@ -7832,6 +8738,11 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     want_kw(S_FUEL);
     t0_adv();
     let body = asm_label();
+    if ct == 0 {
+        // the bottom condition's back edge jumps to the body: the padding
+        // runs once, after the top condition, in its cost segment
+        t0_align(la);
+    }
     asm_bind(body);
     if ct == 0 {
         ic_ev(IC_LOOP, c0);
@@ -8504,6 +9415,9 @@ fn gen_func(i: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
+    // its entry aligned (TL_ALIGN_FN): between functions, where nothing
+    // falls through, outside both functions' cost ranges (ic_fn)
+    t0_align(t0_lay_get(T0_LAY_FN, TZ_ALIGN_FN_DEFAULT));
     if gn_memo_on(s) {
         // its memo, then its body (tl0c/gens.tl)
         asm_bind(gn_emit_memo(s));
@@ -9011,6 +9925,9 @@ fn gen_program() -> u64 {
     l_arena = asm_label();
     l_mmap = asm_label();
     l_argv = asm_label();
+    // TL_TEXT_PAD: NOPs at the entry point, before _start's code, so the
+    // whole program moves by that many bytes (they run once).
+    t0_pad(t0_lay_get(T0_LAY_PAD, 0));
     // _start: save the initial rsp (only with the runtime); rax = main();
     // exit(rax); then the trap and the runtime routines.
     if rt_used {
@@ -9036,6 +9953,8 @@ fn gen_program() -> u64 {
         asm_b3(0x45, 0x31, 0xdb);
     }
     asm_b3(0x45, 0x31, 0xd2);   // the depth starts at 0: xor r10d, r10d
+    t0_cpu_l = asm_label();
+    asm_call(t0_cpu_l);         // the AVX2 check, or a lone ret
     asm_start(fn_label[S_MAIN], t0_g_trap);
     if rt_used {
         gen_runtime();
@@ -9047,6 +9966,8 @@ fn gen_program() -> u64 {
         gen_func(i);
         i = i + 1;
     }
+    t0_cpu_check();
     asm_finish();
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

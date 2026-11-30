@@ -32,9 +32,7 @@ fn dz_xk(k: u64) -> u64 {
 }
 
 fn dz_init() -> u64 {
-    // 8192 kids, 512 a class (xe_st.tl's kid classes): the driver's 40
-    // accounts share 12 slots, so a slot's class holds 40 keys a slot and
-    // the classes are uneven
+    // 8192 kids: the driver's 40 accounts and their slots, with room
     if xs_plan(8192, 1048576) != 0 || xm_open(XO_POP) != 0 || xs_open(8192, 1048576) != 0 {
         return pf_halt(DX_E);
     }
@@ -44,9 +42,9 @@ fn dz_init() -> u64 {
     while k < DX_NK fuel 520 {
         let a = dx_ap(dx_kacct(k));
         if k < DX_NA {
-            dz_kid[k] = xk_intern(o, a, z, XS_K_ABAL);
+            dz_kid[k] = xk_intern(o, a, z, XsKind.ABal);
         } else {
-            dz_kid[k] = xk_intern(o, a, dx_sp(dx_kslotj(k)), XS_K_SLOT);
+            dz_kid[k] = xk_intern(o, a, dx_sp(dx_kslotj(k)), XsKind.Slot);
         }
         if dz_kid[k] == 0 {
             return pf_halt(DX_E);
@@ -275,7 +273,7 @@ fn dz_fv_end() -> u64 {
 // then undone (xc_undo) without d3_block_ws.
 @span(pd, 32, pr, 32, w, wb, out32, 32) fn dz_reject(num: u64, ph: u64, pd: u64, pr: u64, w: u64, wb: u64, n: u64, out32: u64) -> u64 {
     dz_range(num, w, wb, n, out32);
-    if xc_undo(xs_own(7), dz_roff, dz_rn) != IF_OK {
+    if xc_undo(xs_own(7), dz_roff, dz_rn) != IfRes.Ok {
         dx_bad(85, num);
     }
     return 0;
@@ -302,8 +300,8 @@ var dz_rn: u64;
             break;
         }
         let e = mpt_sl(w, wb, at, DX_WE);
-        let kind = pf_r32(e, DX_WE, 4);
-        if kind == XS_K_SLOT && first == n {
+        let kind = XsKind(pf_r32(e, DX_WE, 4));
+        if kind == XsKind.Slot && first == n {
             first = k;
         }
         if xw_put(b, dz_xk(pf_r32(e, DX_WE, 0)), kind, mpt_sl(e, DX_WE, 8, 32), mpt_sl(e, DX_WE, 40, 32)) != 0 {
@@ -332,7 +330,7 @@ fn dz_undo(x: u64) -> u64 {
     if x >= DX_MB {
         return pf_halt(DX_E);
     }
-    if xc_undo(xs_own(3), dz_off[x], dz_n[x]) != IF_OK {
+    if xc_undo(xs_own(3), dz_off[x], dz_n[x]) != IfRes.Ok {
         dx_bad(84, x);
     }
     return 0;
@@ -346,7 +344,7 @@ fn dz_redo(x: u64) -> u64 {
 }
 
 @span(d32, 32) fn dz_commit(d32: u64) -> u64 {
-    if d3e_canary == 6 {
+    if d3t_ecan == 6 {
         dz_can6(d32);
     }
     return d3_commit(d32);
@@ -382,14 +380,14 @@ fn dz_redo(x: u64) -> u64 {
     let xo = xs_own(5);
     let xk = dz_xk(kid);
     if kid >= DX_NA {
-        return xc_fill(xo, xk, XS_K_SLOT, mpt_sl(o, 128, 0, 32));
+        return xc_fill(xo, xk, XsKind.Slot, mpt_sl(o, 128, 0, 32));
     }
-    xc_fill(xo, xk, XS_K_ABAL, mpt_sl(o, 128, 16, 32));
+    xc_fill(xo, xk, XsKind.ABal, mpt_sl(o, 128, 16, 32));
     let c = bufaddr(dz_c);
-    xc_fill(xo, xk, XS_K_ANONCE, c);
+    xc_fill(xo, xk, XsKind.ANonce, c);
     pf_w64(o, 128, 8, dx_bdec(c));
-    xc_fill(xo, xk, XS_K_ACH, mpt_sl(o, 128, 48, 32));
-    xc_fill(xo, xk, XS_K_ACC, mpt_sl(o, 128, 80, 32));
+    xc_fill(xo, xk, XsKind.ACh, mpt_sl(o, 128, 48, 32));
+    xc_fill(xo, xk, XsKind.Acc, mpt_sl(o, 128, 80, 32));
     if v3t_zero(mpt_sl(o, 128, 48, 32)) == 0 {
         pf_w64(o, 128, 0, 1);
     }

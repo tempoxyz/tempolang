@@ -525,13 +525,13 @@ var tl_vf: u64;
     return tl_on(c, tx, mx, out, mem_sl(buf, TL_BUF, tl_off, n), n, who, fi);
 }
 
-@span(sk, 32, lpk, 32) fn tr_child(who: u64, port: u64, sk: u64, lpk: u64) -> u64 {
+@span(sk, 32, lpk, 32) fn tr_child(who: u64, port: u64, sk: u64, lpk: u64) -> ! {
     let c = rt_alloc(NS_BYTES);
     let buf = rt_alloc(1048576);
     let tx = rt_alloc(1048576);
     let mx = rt_alloc(4096);
     tl_fd = sk_connect(2130706433, port);
-    if nc_dial(c, tl_fd, 0, 0, sk, bufaddr(tr_ns), 5, lpk) != 0 {
+    if nc_dial(c, tl_fd, 0, 0, sk, bufaddr(tr_ns), 5, lpk) != NsErr.None {
         exit(20);
     }
     let out = rt_alloc(4096);

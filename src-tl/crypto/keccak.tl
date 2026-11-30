@@ -45,13 +45,16 @@ var k_use_ref: u64;
 var kb: [u64; 25];
 var kc: [u64; 5];
 var k_jit_fn: u64;   // 0: ct_keccak_f; else x86_jit.tl's xj_keccak_build()
+// ct-public: the JIT's state; the lanes it computes are those ct_keccak_f computes beside it
 var k_jit_st: u64;   // its state (lanes || scratch || krc || count), then
                      // a 136-byte block at + 608 and zeros at + 744
 var k_jit_avx: u64;  // 0, or x86_jit.tl's AVX-512 xjk_build(): f(ctl, src)
+// ct-public: the JIT's control block (addresses, lengths, the padded last block it hashes as the tl0 sponge beside it does)
 var k_jit_ctl: u64;  // its control block (XJK_CTL bytes: iterations, dst,
                      // krc, the padded last block at + 208, mode, the
                      // last block's address, zeros at + 360)
 var k_jit8: u64;     // 0, or x86_jit.tl's 8-way xjk8_build(): f(ctl)
+// ct-public: the 8-way JIT's control block (addresses and lengths)
 var k8_ctl: u64;     // its control block (K8_CTL bytes), then the step
                      // table (K8_STEPS entries of 128 bytes)
 var k8_ord: [u64; 256];
@@ -184,6 +187,7 @@ fn ct_rotl(x: u64, n: u64) -> u64 {
 
 // kst through the generated code: in, permute (AVX-512) or absorb the
 // zero block and permute (plain), out.
+// ct-trusted: the keccak-f JIT (keccak_jit.tl: straight-line rounds, a block loop on the public length)
 @jit(KJ_C + KJ_K, "one permutation: the plain page on one block (1 at + 600) or the AVX-512 page in mode 1 (1 at + 400)") @modifies_assumed("x86_jit.tl's keccak pages (keccak_jit.tl) store only through their arguments and their own stack (tests/jit_stores)") @trusted("runs the generated permutation on kst through k_jit_st and k_jit_ctl, which keccak_jit maps at setup") fn keccak_permute_jit() -> u64 {
     let st = k_jit_st;
     let i = 0;
@@ -211,6 +215,7 @@ fn ct_rotl(x: u64, n: u64) -> u64 {
 
 // keccak256(src, n, dst) on the generated code: the whole blocks straight
 // from src, then the padded last block, built at st + 608.
+// ct-trusted: the keccak-f JIT (keccak_jit.tl: straight-line rounds, a block loop on the public length)
 @jit(KJ_C + KJ_K + KJ_KB * n, "each call runs at most n / 136 + 1 trips: the AVX-512 page n / 136 + 1 (n at + 0), the plain page n / 136 >= 1 blocks, then 1 (at + 600)") @modifies_assumed("x86_jit.tl's keccak pages (keccak_jit.tl) store only through their arguments and their own stack (tests/jit_stores)") @trusted("hashes n bytes at caller memory src into the 32 bytes at dst through the generated code and its state at k_jit_st/k_jit_ctl, mapped by keccak_jit at setup") fn keccak256_jit(src: u64, n: u64, dst: u64) -> u64 {
     if k_jit_avx != 0 {
         let c = k_jit_ctl;
@@ -261,6 +266,8 @@ fn ct_rotl(x: u64, n: u64) -> u64 {
 // The sponge (pad 0x01 keccak256, 0x06 sha3-256) on xjk_build()'s code
 // (mode 0), 32 digest bytes to arena dst: the state never leaves registers
 // and the generated code pads the last block itself.
+// ct-reset: dst: the generated sponge writes all 32 digest bytes at dst
+// ct-trusted: the keccak-f JIT (keccak_jit.tl: straight-line rounds, a block loop on the public length)
 @jit(KJ_C + KJ_K + KJ_KB * n, "the AVX-512 page in mode 0 runs n / 136 + 1 trips (n at + 0); one call on each path") @modifies_assumed("x86_jit.tl's keccak pages (keccak_jit.tl) store only through their arguments and their own stack (tests/jit_stores)") @trusted("runs the AVX-512 sponge on n bytes at caller memory src into 32 bytes at dst through the k_jit_ctl block") fn keccak_jit_sponge(src: u64, n: u64, dst: u64, pad: u64) -> u64 {
     let c = k_jit_ctl;
     store64(c, n);
@@ -353,6 +360,44 @@ fn ct_rotl(x: u64, n: u64) -> u64 {
             g = g + k;
         }
         base = base + m;
+    }
+    return 0;
+}
+
+// keccak256_many for at most 256 messages of len bytes each, one block
+// (len below KECCAK_RATE; every lens[i] the caller filled is len): the same
+// digests, and an instruction bound in cnt alone, since no length read from
+// memory sets a loop's count. All of one block count, they go through the
+// 8-way code in order, 8 at a time.
+@span(srcs, cnt * 8, lens, cnt * 8, dsts, cnt * 8) @pre(cnt <= 256 && len < KECCAK_RATE) fn keccak256_many_short(cnt: u64, srcs: u64, lens: u64, dsts: u64, len: u64) -> u64 {
+    if k_ready == 0 {
+        keccak_init();
+    }
+    let i = 0;
+    while i < cnt fuel 256 {
+        k8_ord[i] = i;
+        i = i + 1;
+    }
+    let g = 0;
+    while g < cnt fuel 32 {
+        let k = cnt - g;
+        if k > 8 {
+            k = 8;
+        }
+        if k < K8_MIN || k_jit8 == 0 || k_use_ref != 0 {
+            let j = 0;
+            while j < k fuel 8 {
+                let x = g + j;
+                if x >= cnt {
+                    break;
+                }
+                keccak256(load64(srcs + 8 * x), len, load64(dsts + 8 * x));
+                j = j + 1;
+            }
+        } else {
+            keccak8_group(srcs, lens, dsts, g, k);
+        }
+        g = g + 8;
     }
     return 0;
 }

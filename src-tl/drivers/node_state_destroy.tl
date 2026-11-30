@@ -126,15 +126,15 @@ fn ck(id: u64, got: u64, want: u64) -> u64 {
         exit(90);
         return 0;
     }
-    let k = wn_kind[id];
-    if k != WK_LEAF && k != WK_EXT && k != WK_BRANCH {
+    let k = WtKind(wn_kind[id]);
+    if k != WtKind.Leaf && k != WtKind.Ext && k != WtKind.Branch {
         return 0;
     }
     let n = wt_enc(id, bufaddr(sd_buf));
     wt_add(bufaddr(sd_buf), n);
-    if k == WK_EXT {
+    if k == WtKind.Ext {
         sd_dump(d - 1, wn_c[id]);
-    } else if k == WK_BRANCH {
+    } else if k == WtKind.Branch {
         let ch = wt_mem(wn_a[id], 128);
         let j = 0;
         while j < 16 fuel 16 {
@@ -293,7 +293,7 @@ fn sd_block() -> u64 {
 
     // destroy C inside a checkpoint, recreate it, revert
     let cp0 = state_checkpoint();
-    ck(120, state_destroy(sd_a(SC)), IF_OK);
+    ck(120, state_destroy(sd_a(SC)), IfRes.Ok);
     ck_acct(121, SC, 0, 0, 0);
     ck(124, sload(SC, 3), 0);
     ck(125, state_exists(sd_a(SC)), 0);
@@ -405,7 +405,7 @@ fn main() -> u64 {
     sd_block();
     let r = state_root(bufaddr(sd_got));
     let rs = 0;    // 0 skipped, 1 match, 2 mismatch
-    ck(200, r, IF_OK);
+    ck(200, r, IfRes.Ok);
     sd_exp_final(bufaddr(sd_exp));
     rs = 2;
     if mem_eq(bufaddr(sd_got), bufaddr(sd_exp), 32) == 1 {

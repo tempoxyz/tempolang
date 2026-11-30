@@ -54,6 +54,8 @@
 #   QLENS ["100:600 1000:3840"] arena record lengths  QARECORDS [1048576]  QASIZE [4194304]  QAB [64]
 #   QPS [2 4 6 8]  QKINDS [0 1] (flat central)  QBARPOLLS ["1000000000 2000"] (spin; futex after 2000 polls)  QROUNDS [200000]
 #   QWAKES [0 1] (futex spin)  QWROUNDS [2000]
+# TL_ALIGN_FN, TL_ALIGN_LOOP, TL_TEXT_PAD: the tl build's code layout
+# (scripts/build0.sh; the header prints it).
 # A full default run (2 sizes x 4 page modes, every variant) takes several
 # minutes per round; trim with the variables above. Set the cpufreq governor
 # to performance first (the header prints it).
@@ -106,7 +108,7 @@ fi
 thp=$(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null | sed 's/.*\[\(.*\)\].*/\1/')
 shthp=$(cat /sys/kernel/mm/transparent_hugepage/shmem_enabled 2>/dev/null | sed 's/.*\[\(.*\)\].*/\1/')
 head=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
-echo "xe_sys head=$head cpu=\"$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ //')\" cores=$(nproc) kernel=$(uname -r) governor=$(cat /sys/devices/system/cpu/cpu$A_CPU/cpufreq/scaling_governor 2>/dev/null || echo none) thp=${thp:-none} shmem_thp=${shthp:-none} nr_hugepages=$(cat /proc/sys/vm/nr_hugepages) hugepages_free=$(awk '/HugePages_Free/ { print $2 }' /proc/meminfo) cpus=\"$CPUL\" ring_pairs=\"$RING_PAIRS\" qpairs=\"${QPAIRS:-$RING_PAIRS}\" langs=\"$LANGS\" N=$N"
+echo "xe_sys head=$head cpu=\"$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ //')\" cores=$(nproc) kernel=$(uname -r) governor=$(cat /sys/devices/system/cpu/cpu$A_CPU/cpufreq/scaling_governor 2>/dev/null || echo none) thp=${thp:-none} shmem_thp=${shthp:-none} nr_hugepages=$(cat /proc/sys/vm/nr_hugepages) hugepages_free=$(awk '/HugePages_Free/ { print $2 }' /proc/meminfo) cpus=\"$CPUL\" ring_pairs=\"$RING_PAIRS\" qpairs=\"${QPAIRS:-$RING_PAIRS}\" langs=\"$LANGS\" N=$N layout=fn${TL_ALIGN_FN:-0}/loop${TL_ALIGN_LOOP:-0}/pad${TL_TEXT_PAD:-0}"
 
 # The config list: one line per run (pin or nopin, then the bench's arguments).
 C=$T/configs

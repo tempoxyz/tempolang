@@ -3,6 +3,8 @@
 // its n bytes (each walk takes @span(rec, n)): an entry's kind word and its
 // fixed fields only once they lie inside, the next entry at px_rnext.
 
+@deterministic;
+
 const PX_RMAX = 140737488355328;   // 2^47: records lie below it (the arena and mmap)
 const PX_NMAX = 1099511627776;     // 2^40: a record's length is below it
 const PX_EMAX = 141836999983104;   // PX_RMAX + PX_NMAX: an entry of a record lies below it
@@ -11,9 +13,9 @@ const PX_EMAX = 141836999983104;   // PX_RMAX + PX_NMAX: an entry of a record li
 // exec_par_run (worker): runs tx on exec's emptied caches, recording every
 // node read and write (exec/tempo.tl px_*) at rec, cap bytes: the record's
 // length, or 0 when the tx must run on the committer instead (not
-// recordable, not IF_OK, or it changed a block-wide flag). Record: status
+// recordable, not IfRes.Ok, or it changed a block-wide flag). Record: status
 // (1: run on a speculated nonce, below), if_success, if_gas_used, the
-// logs' offset, the ops to PX_END, the logs' length and bytes.
+// logs' offset, the ops to PxKind.End, the logs' length and bytes.
 //
 // Speculated nonces (TL_PARX workers, TL_PARX_SPEC=1, the default): a
 // legacy-typed tx refused only for its nonce, the tx's nonce above the one
@@ -27,7 +29,7 @@ const PX_EMAX = 141836999983104;   // PX_RMAX + PX_NMAX: an entry of a record li
 // (exec_par_commit: px_full, no fast path, no window-owner skips), so a
 // wrong guess is refused there and the tx runs on the committer as before.
 // The Moderato replay had about 6% of all transactions refused on their
-// worker this way (TXERR_NONCE), each then run on the committer.
+// worker this way (TxErr.Nonce), each then run on the committer.
 @span(sender, 20, rec, cap) fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     if cap < 8192 || cap >= PX_NMAX || rec >= PX_RMAX || tx >= POOL {
         return 0;
@@ -50,20 +52,20 @@ const PX_EMAX = 141836999983104;   // PX_RMAX + PX_NMAX: an entry of a record li
         px_begin(mem_sl(rec, cap, 32, bc), bc);
         r = px_exec_tx(tx, sender, env);
         n = px_end();
-        if att == 1 && r == IF_INVALID && px_spec_on == 1 && na_txerr == TXERR_NONCE && TxType(po[tx]) != TxType.Tempo && px_nonce_set(sender) == 1 {
+        if att == 1 && r == IfRes.Invalid && px_spec_on == 1 && na_txerr == TxErr.Nonce && TxType(po[tx]) != TxType.Tempo && px_nonce_set(sender) == 1 {
             sp = 1;
         } else {
             break;
         }
     }
     px_lr = r;
-    if r == IF_OK || sp == 1 {
+    if r == IfRes.Ok || sp == 1 {
         px_rok = 1;              // its writes are in this worker's state, recorded or not
     }
     if n > bc {
         return 0;
     }
-    if n == 0 || r != IF_OK || if_bh_miss != bh || tp_bh_hit != 0 || hd_nunsup != nu || tp_cc_bad != 0 {
+    if n == 0 || r != IfRes.Ok || if_bh_miss != bh || tp_bh_hit != 0 || hd_nunsup != nu || tp_cc_bad != 0 {
         return 0;
     }
     if px_hon == 1 {
@@ -91,6 +93,8 @@ const PX_EMAX = 141836999983104;   // PX_RMAX + PX_NMAX: an entry of a record li
 
 var px_lr: u64;               // the last exec_par_run's exec_tx status
 
+// World seam (tl0c/det.tl): the TL_PAR_TIME clock read (timings only).
+world handler_par_tail_os { clock: px_now; }
 fn px_now() -> u64 {
     if px_tim == 0 {
         return 0;
@@ -101,19 +105,43 @@ fn px_now() -> u64 {
 
 // The committer starts (on 1) or ends (0) a block run in parallel: from
 // the workers' fork on it notes every node write (exec/tempo.tl px_wnote).
-fn exec_par_begin(on: u64) -> u64 {
+// The committer's scratch, on first use or at startup (node/handler.tl
+// hd_static_init): arena blocks, untouched until a parallel block runs.
+fn px_fd_alloc() -> u64 {
     if px_fd == 0 {
         px_fd = nd_alloc(PX_FDB);
     }
-    px_fdclr();
+    return 0;
+}
+
+fn px_pn_alloc() -> u64 {
     if px_pn == 0 {
         px_pn = nd_alloc(PX_PNB);
     }
-    px_pnn = 0;
-    px_bw_clear();
+    return 0;
+}
+
+fn px_tf_alloc() -> u64 {
     if px_tf == 0 {
         px_tf = nd_alloc(PX_TFN);
     }
+    return 0;
+}
+
+fn px_t_alloc() -> u64 {
+    if px_t == 0 {
+        px_t = nd_alloc(PX_TB);
+    }
+    return 0;
+}
+
+fn exec_par_begin(on: u64) -> u64 {
+    px_fd_alloc();
+    px_fdclr();
+    px_pn_alloc();
+    px_pnn = 0;
+    px_bw_clear();
+    px_tf_alloc();
     let tf = px_tfg();
     let z = 0;
     while z < 16384 fuel 16384 {   // PX_TFN / 8 words
@@ -167,21 +195,21 @@ fn px_pn_flush() -> u64 {
         if off > n || n - off < 8 {
             exit(70);
         }
-        let k = load64(rec + off);
-        if k == PX_END {
+        let k = PxKind(load64(rec + off));
+        if k == PxKind.End {
             return 0;
         }
         if n - off < 40 {
             exit(70);
         }
         let p1 = rec + off;
-        if k == PX_W_DESTROY {
+        if k == PxKind.WDestroy {
             px_wnote(p1 + 8, 1);
-        } else if k == PX_W_CODE || k == PX_W_ACCT {
+        } else if k == PxKind.WCode || k == PxKind.WAcct {
             px_wnote(p1 + 8, 0);
-        } else if k == PX_W_CC {
+        } else if k == PxKind.WCc {
             px_wnote(p1 + 8, 2);
-        } else if k == PX_W_SLOT {
+        } else if k == PxKind.WSlot {
             if n - off < 104 {
                 exit(70);
             }
@@ -194,9 +222,9 @@ fn px_pn_flush() -> u64 {
     return 0;
 }
 
-// The offset after the entry at off (not PX_END) of record rec's n bytes;
+// The offset after the entry at off (not PxKind.End) of record rec's n bytes;
 // halts unless the entry lies inside them.
-@span(rec, n) fn px_rnext(rec: u64, n: u64, off: u64) -> u64 {
+@span(rec, n) fn px_rnext(rec: u64, n: u64, off: Off) -> u64 {
     if rec >= PX_RMAX || n >= PX_NMAX || off > n || n - off < 40 {
         exit(70);
     }
@@ -237,17 +265,19 @@ fn px_pn_flush() -> u64 {
     return px_bwe(ix - 1);
 }
 
-fn px_bw_clear() -> u64 {
+// The buffered writes and their table, on first use or at startup
+// (node/handler.tl hd_static_init). nd_alloc's bytes are zeroed, so the table
+// starts empty without a pass over its 4 MiB.
+fn px_bw_alloc() -> u64 {
     if px_bw == 0 {
         px_bw = nd_alloc(PX_BWB);
         px_bwt = nd_alloc(PX_BWTB);
-        let t = px_bwtg();
-        let z = 0;
-        while z < PX_BWTAB fuel PX_BWTAB {
-            store64(t + 8 * z, 0);
-            z = z + 1;
-        }
     }
+    return 0;
+}
+
+fn px_bw_clear() -> u64 {
+    px_bw_alloc();
     // empty the table through its entries, each at the slot px_bw_putw
     // recorded in it (at 136): no probe, so the order does not matter
     // (#432: probing again while emptying, an earlier entry's emptied slot
@@ -263,8 +293,8 @@ fn px_bw_clear() -> u64 {
     return 0;
 }
 
-@span(a20, 20, k32, 32) @pre(a20 < TP_ADDR_MAX) fn px_bw_hash(kind: u64, a20: u64, k32: u64) -> u64 {
-    if kind == PX_W_SLOT {
+@span(a20, 20, k32, 32) @pre(a20 < TP_ADDR_MAX) fn px_bw_hash(kind: PxKind, a20: u64, k32: u64) -> u64 {
+    if kind == PxKind.WSlot {
         return px_whk(a20, k32, 3);
     }
     return px_wha(a20, 1);
@@ -274,7 +304,7 @@ fn px_bw_clear() -> u64 {
 // one it would take. A table word is the hash's high half over the
 // entry's index + 1, so a probe past another key rarely loads its entry.
 // An account's key has k32 zero (px_zk).
-@effect(bwprobe) @span(a20, 20, k32, 32) fn px_bw_sloth(h: u64, kind: u64, a20: u64, k32: u64) -> u64 {
+@effect(bwprobe) @span(a20, 20, k32, 32) fn px_bw_sloth(h: u64, kind: PxKind, a20: u64, k32: u64) -> u64 {
     let t = px_bwtg();
     let i = h & (PX_BWTAB - 1);
     let tg = h >> 32;
@@ -296,7 +326,7 @@ fn px_bw_clear() -> u64 {
 
 
 // The key's entry index + 1 (h its px_bw_hash), 0 when it holds none.
-@grant(bwprobe) @span(a20, 20, k32, 32) fn px_bw_findh(h: u64, kind: u64, a20: u64, k32: u64) -> u64 {
+@grant(bwprobe) @span(a20, 20, k32, 32) fn px_bw_findh(h: u64, kind: PxKind, a20: u64, k32: u64) -> u64 {
     if px_bwn == 0 {
         return 0;
     }
@@ -305,11 +335,11 @@ fn px_bw_clear() -> u64 {
 
 // Keeps a write: the key's entry, where the caller puts a slot's value (at
 // 64, 32 bytes) or an account's nonce, balance and code hash (px_bw_acput).
-@span(a20, 20, k32, 32, return, PX_BWE) @pre(a20 < TP_ADDR_MAX) fn px_bw_put(kind: u64, a20: u64, k32: u64) -> u64 {
+@span(a20, 20, k32, 32, return, PX_BWE) @pre(a20 < TP_ADDR_MAX) fn px_bw_put(kind: PxKind, a20: u64, k32: u64) -> u64 {
     return px_bw_putw(kind, a20, k32, PX_WR_ANY);
 }
 
-@grant(bwprobe) @span(a20, 20, k32, 32, return, PX_BWE) @pre(a20 < TP_ADDR_MAX) fn px_bw_putw(kind: u64, a20: u64, k32: u64, wr: u64) -> u64 {
+@grant(bwprobe) @span(a20, 20, k32, 32, return, PX_BWE) @pre(a20 < TP_ADDR_MAX) fn px_bw_putw(kind: PxKind, a20: u64, k32: u64, wr: u64) -> u64 {
     if px_bwn >= PX_BWMAX {
         px_bw_flush();
         px_bwn = 0;
@@ -327,13 +357,13 @@ fn px_bw_clear() -> u64 {
         store64(px_bwtg() + 8 * i, ((h >> 32) << 32) | px_bwn);
         store64(e, kind);
         ev_move(e + 8, a20, 20);
-        if kind == PX_W_SLOT {
+        if kind == PxKind.WSlot {
             ev_move(e + 32, k32, 32);
         }
         store64(e + 128, wr);
         store64(e + 136, i);     // its table slot: px_bw_clear empties it without a probe
         px_tf_set(h);
-        if kind == PX_W_SLOT {
+        if kind == PxKind.WSlot {
             px_tf_set(px_wha(a20, 4));     // the account has storage written (px_wnote's tag 4)
         }
         return e;
@@ -359,7 +389,7 @@ fn px_bw_flush() -> u64 {
     let j = 0;
     while j < px_bwn && j < PX_BWMAX fuel PX_BWMAX {
         let e = px_bwe(j);
-        if load64(e) == PX_W_SLOT {
+        if load64(e) == PxKind.WSlot {
             tp_if_sstore(e + 8, e + 32, e + 64);
         } else {
             tp_if_set_account(e + 8, load64(e + 32), e + 64, e + 96);
@@ -389,8 +419,8 @@ fn px_fd_flush() -> u64 {
 }
 
 // 1 when a writer other than wr wrote the key (kind, a20, k32).
-@span(a20, 20, k32, 32) @pre(a20 < TP_ADDR_MAX) fn px_tr_other(kind: u64, a20: u64, k32: u64, wr: u64) -> u64 {
-    if px_bwn == 0 || px_tr_can == 1 {
+@span(a20, 20, k32, 32) @pre(a20 < TP_ADDR_MAX) fn px_tr_other(kind: PxKind, a20: u64, k32: u64, wr: u64) -> u64 {
+    if px_bwn == 0 || tcy_trust() == 1 {
         return 0;
     }
     let h = px_bw_hash(kind, a20, k32);
@@ -464,15 +494,15 @@ fn px_fd_flush() -> u64 {
     }
     if_logs_len = ln;
     if_logs = rec + lo + 8;
-    hd_txg(env, IF_OK);
-    return IF_OK;
+    hd_txg(env, IfRes.Ok);
+    return IfRes.Ok;
 }
 
 // px_why of the read at off (its diagnostics read 120 bytes: a shorter
 // entry near the record's end is refused without them).
-@span(rec, n) fn px_whyr(rec: u64, n: u64, off: u64) -> u64 {
+@span(rec, n) fn px_whyr(rec: u64, n: u64, off: Off) -> u64 {
     if off > n || n - off < 120 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     return px_why(rec + off);
 }
@@ -489,14 +519,14 @@ fn px_fd_flush() -> u64 {
 
 // Committer: the record at rec (n bytes) of worker wr - 1, with its
 // fast-commit index at fx (fxn bytes, exec_par_index), taken as above:
-// IF_OK as exec_par_commit's; else IF_INVALID with nothing written and
+// IfRes.Ok as exec_par_commit's; else IfRes.Invalid with nothing written and
 // trust off for the rest of the block. After exec_par_full(2) (an
 // expiring-nonce record on a guessed ring pointer) its read of the ring
 // pointer (px_tr_xkey) is checked by value against the buffer or node
 // instead (TL_PAR_TRUST=3, tests: not checked), and its plain slot writes
 // are taken: every other read is checked as any record's.
 @span(rec, n, env, 8, fx, fxn) fn exec_par_trust(rec: u64, n: u64, env: u64, wr: u64, fx: u64, fxn: u64) -> u64 {
-    if px_tr_off == 1 || px_fdn != 0 || fxn == 0 || px_canary != 0 || px_full == 1 {
+    if px_tr_off == 1 || px_fdn != 0 || fxn == 0 || tcy_par() != 0 || px_full == 1 {
         return px_tr_no();
     }
     if rec >= PX_RMAX || n >= PX_NMAX || n < 32 {
@@ -508,9 +538,7 @@ fn px_fd_flush() -> u64 {
     if ok == 0 {
         return px_tr_no();
     }
-    if px_t == 0 {
-        px_t = nd_alloc(PX_TB);
-    }
+    px_t_alloc();
     let t = px_tg();
     let dk = t + 128;
     let nd = px_fxw(0);
@@ -522,15 +550,15 @@ fn px_fd_flush() -> u64 {
         if off > n || n - off < 8 {
             exit(70);
         }
-        let k = load64(rec + off);
-        if k == PX_END {
+        let k = PxKind(load64(rec + off));
+        if k == PxKind.End {
             break;
         }
         if n - off < 40 {
             exit(70);
         }
         let p2 = rec + off;
-        if k == PX_W_ACCT {
+        if k == PxKind.WAcct {
             if n - off < 112 {
                 exit(70);
             }
@@ -538,7 +566,7 @@ fn px_fd_flush() -> u64 {
             if px_bw_acct(q2) == 0 {
                 return px_tr_no();
             }
-        } else if k != PX_W_SLOT {
+        } else if k != PxKind.WSlot {
             return px_tr_no();
         } else {
             if n - off < 104 {
@@ -562,8 +590,8 @@ fn px_fd_flush() -> u64 {
             exit(70);
         }
         let pr = rec + off;
-        let k = load64(pr);
-        if k == PX_R_SLOT {
+        let k = PxKind(load64(pr));
+        if k == PxKind.RSlot {
             if n - off < 160 {
                 exit(70);
             }
@@ -571,27 +599,27 @@ fn px_fd_flush() -> u64 {
             if (load64(q4 + 112) & 1) == 0 && px_full == 2 && px_tr_xkey(q4 + 16, q4 + 40) == 1 {
                 // the guessed ring pointer, which every worker writes: its
                 // value now (buffer, else node), whoever wrote it
-                if px_tr_can != 2 && px_rslot(q4, t, dk) != 0 {
+                if tcy_trust() != 2 && px_rslot(q4, t, dk) != 0 {
                     return px_tr_no();
                 }
-            } else if (load64(q4 + 112) & 1) == 0 && px_tr_other(PX_W_SLOT, q4 + 16, q4 + 40, wr) == 1 {
+            } else if (load64(q4 + 112) & 1) == 0 && px_tr_other(PxKind.WSlot, q4 + 16, q4 + 40, wr) == 1 {
                 return px_tr_no();
             }
-        } else if k == PX_R_ACCT || k == PX_R_EXISTS {
+        } else if k == PxKind.RAcct || k == PxKind.RExists {
             // an account another worker wrote; a missing one any slot
             // write may have made
             let miss = 0;
-            if (k == PX_R_ACCT && load64(pr + 32) != IF_OK) || (k == PX_R_EXISTS && load64(pr + 32) != 1) {
+            if (k == PxKind.RAcct && load64(pr + 32) != IfRes.Ok) || (k == PxKind.RExists && load64(pr + 32) != 1) {
                 miss = 1;
             }
-            if px_tr_other(PX_W_ACCT, pr + 8, bufaddr(px_zk), wr) == 1 || (miss == 1 && px_tf_has(px_wha(pr + 8, 4)) == 1) {
+            if px_tr_other(PxKind.WAcct, pr + 8, bufaddr(px_zk), wr) == 1 || (miss == 1 && px_tf_has(px_wha(pr + 8, 4)) == 1) {
                 return px_tr_no();
             }
-        } else if k == PX_R_HASST {
+        } else if k == PxKind.RHasst {
             if px_tf_has(px_wha(pr + 8, 4)) == 1 {
                 return px_tr_no();
             }
-        } else if k != PX_R_CC {
+        } else if k != PxKind.RCc {
             // a config commitment changes only by a W_CC, which ends the
             // trusted commit before it is written
             return px_tr_no();
@@ -608,16 +636,16 @@ fn px_fd_flush() -> u64 {
         let q = rec + o;
         let x = 0;
         if px_bwn != 0 {
-            let hq = px_bw_hash(PX_W_SLOT, q + 16, q + 40);
+            let hq = px_bw_hash(PxKind.WSlot, q + 16, q + 40);
             if px_tf_has(hq) == 1 {
-                x = px_bw_findh(hq, PX_W_SLOT, q + 16, q + 40);
+                x = px_bw_findh(hq, PxKind.WSlot, q + 16, q + 40);
             }
         }
-        if x != 0 && px_tr_can != 1 {
+        if x != 0 && tcy_trust() != 1 {
             let e = px_bwe(x - 1);
             if load64(e + 128) != wr {
                 ev_move(t, e + 64, 32);
-                if px_dchk(q, t, dk, IF_OK) != 0 {
+                if px_dchk(q, t, dk, IfRes.Ok) != 0 {
                     return px_tr_no();
                 }
             }
@@ -631,20 +659,20 @@ fn px_fd_flush() -> u64 {
         if off > n || n - off < 8 {
             exit(70);
         }
-        let k = load64(rec + off);
-        if k == PX_END {
+        let k = PxKind(load64(rec + off));
+        if k == PxKind.End {
             break;
         }
         if n - off < 40 {
             exit(70);
         }
         let p3 = rec + off;
-        if k == PX_W_ACCT {
+        if k == PxKind.WAcct {
             if n - off < 112 {
                 exit(70);
             }
             let q5 = rec + off;
-            px_bw_acput(px_bw_putw(PX_W_ACCT, q5 + 8, bufaddr(px_zk), wr), q5 + 32);
+            px_bw_acput(px_bw_putw(PxKind.WAcct, q5 + 8, bufaddr(px_zk), wr), q5 + 32);
         } else {
             if n - off < 104 {
                 exit(70);
@@ -660,7 +688,7 @@ fn px_fd_flush() -> u64 {
                 }
                 j = j + 1;
             }
-            ev_move(px_bw_putw(PX_W_SLOT, q6 + 8, q6 + 32, wr) + 64, v, 32);
+            ev_move(px_bw_putw(PxKind.WSlot, q6 + 8, q6 + 32, wr) + 64, v, 32);
         }
         off = px_rnext(rec, n, off);
     }
@@ -673,14 +701,14 @@ fn px_fd_flush() -> u64 {
 
 // A record's storage-slot read at p checked against the node state (t: 128
 // bytes of scratch): 0 when it still answers the same, a delta-window slot
-// (an additive one) noted in dk with its difference; else IF_INVALID.
+// (an additive one) noted in dk with its difference; else IfRes.Invalid.
 @span(p, 160, t, 128, dk, 1536) @pre(p < PX_EMAX) fn px_rslot(p: u64, t: u64, dk: u64) -> u64 {
-    let st = IF_OK;
+    let st = IfRes.Ok;
     let e = px_fd_find(p + 16, p + 40);
     if e != 0 {
         ev_move(t, e + 56, 32);
     } else {
-        let x = px_bw_findh(px_bw_hash(PX_W_SLOT, p + 16, p + 40), PX_W_SLOT, p + 16, p + 40);
+        let x = px_bw_findh(px_bw_hash(PxKind.WSlot, p + 16, p + 40), PxKind.WSlot, p + 16, p + 40);
         if x != 0 {
             ev_move(t, px_bwe(x - 1) + 64, 32);
         } else {
@@ -688,7 +716,7 @@ fn px_fd_flush() -> u64 {
                 state_hint_set(load64(p + 152));
                 px_hoff = wadd(px_hoff, 1);
             }
-            st = tp_if_sload(p + 16, p + 40, t);
+            st = IfRes(tp_if_sload(p + 16, p + 40, t));
         }
     }
     return px_dchk(p, t, dk, st);
@@ -696,9 +724,9 @@ fn px_fd_flush() -> u64 {
 
 // exec_par_commit (committer): replays the record at rec (n bytes) when
 // every read still answers the same from the node state (an additive
-// slot: any value below 2^192): IF_OK with if_success, if_gas_used and
-// if_logs set; else IF_INVALID with nothing written (run the tx here);
-// IF_UNAVAILABLE when a write failed.
+// slot: any value below 2^192): IfRes.Ok with if_success, if_gas_used and
+// if_logs set; else IfRes.Invalid with nothing written (run the tx here);
+// IfRes.Unavailable when a write failed.
 // A record run on a speculated nonce (status 1, exec_par_run) has every
 // read checked, whatever the window's notes or the block's writes say.
 @span(rec, n, env, 8) fn exec_par_commit(rec: u64, n: u64, env: u64) -> u64 {
@@ -718,7 +746,7 @@ fn px_fd_flush() -> u64 {
     px_fidx = 0;
     let r = exec_par_commit1(rec, n, env);
     px_full = full0;
-    if r != IF_OK {
+    if r != IfRes.Ok {
         px_nspecbad = wadd(px_nspecbad, 1);
     }
     return r;
@@ -728,20 +756,18 @@ fn px_fd_flush() -> u64 {
     if rec >= PX_RMAX || n >= PX_NMAX || n < 32 {
         exit(70);
     }
-    if px_t == 0 {
-        px_t = nd_alloc(PX_TB);
-    }
+    px_t_alloc();
     let t = px_tg();
     let dk = t + 128;
     let pt0 = px_now();
     px_dn = 0;
     let off = 32;
-    if px_canary == 1 {
+    if tcy_par() == 1 {
         off = px_skip_reads(rec, n, off);
     }
     let fast = px_fast;
     px_fast = 0;
-    if px_canary == 3 {
+    if tcy_par() == 3 {
         fast = 0;                // every read checked
     }
     if fast == 0 && px_pnn != 0 {
@@ -752,7 +778,7 @@ fn px_fd_flush() -> u64 {
     }
     let fx = px_fidx;
     px_fidx = 0;
-    if fast == 1 && fx != 0 && px_canary == 0 {
+    if fast == 1 && fx != 0 && tcy_par() == 0 {
         // the worker's index (exec_par_index, in px_fxb): only the
         // delta-window slot reads are checked, then straight to the writes
         let nd = px_fxw(0);
@@ -763,7 +789,7 @@ fn px_fd_flush() -> u64 {
                 exit(70);
             }
             if px_rslot(rec + o, t, dk) != 0 {
-                return IF_INVALID;
+                return IfRes.Invalid;
             }
             j = j + 1;
         }
@@ -775,8 +801,8 @@ fn px_fd_flush() -> u64 {
         if off > n || n - off < 8 {
             exit(70);
         }
-        let k = load64(rec + off);
-        if k == PX_END || k >= PX_W_DESTROY {
+        let k = PxKind(load64(rec + off));
+        if k == PxKind.End || k >= PxKind.WDestroy {
             break;               // the writes: a record's reads all come first (exec/tempo.tl px_rhead)
         }
         let kk4 = k;             // its kind (k is cleared below for a read taken as seen)
@@ -785,30 +811,30 @@ fn px_fd_flush() -> u64 {
         }
         let p4 = rec + off;
         let dw = 0;              // 1: a delta-window slot read
-        if k == PX_R_SLOT {
+        if k == PxKind.RSlot {
             if n - off < 160 {
                 exit(70);
             }
             let q7 = rec + off;
             dw = load64(q7 + 112) & 1;
         }
-        if fast == 1 && k < PX_W_DESTROY && (k != PX_R_SLOT || dw != 1 || px_canary == 4) {
+        if fast == 1 && k < PxKind.WDestroy && (k != PxKind.RSlot || dw != 1 || tcy_par() == 4) {
             // sharded commit: no other worker wrote the key (exec_par_cls;
             // TL_PAR_CANARY=4: its delta-window slots unchecked too, their
             // writes taken as recorded)
-            k = 0;
+            k = PxKind.None;
             px_nfast = wadd(px_nfast, 1);
-        } else if fast == 0 && k < PX_W_DESTROY && px_canary != 3 && px_full == 0 {
+        } else if fast == 0 && k < PxKind.WDestroy && tcy_par() != 3 && px_full == 0 {
             // a key no tx of this block wrote reads as the workers saw it
             // (a fast record's delta-window slots are always checked: the
             // writes of the fast records before it are not noted yet)
             let kind = k;
-            if k == PX_R_ACCT && load64(p4 + 32) != IF_OK {
-                kind = PX_R_EXISTS;      // a slot write may make a missing account
+            if k == PxKind.RAcct && load64(p4 + 32) != IfRes.Ok {
+                kind = PxKind.RExists;      // a slot write may make a missing account
             }
             let wd = 1;
             let od = 1;          // px_oread's answer, asked as before only when wd != 0
-            if kind == PX_R_SLOT {
+            if kind == PxKind.RSlot {
                 if n - off < 160 {
                     exit(70);
                 }
@@ -828,13 +854,13 @@ fn px_fd_flush() -> u64 {
                 }
             }
             if wd == 0 {
-                k = 0;
+                k = PxKind.None;
                 px_skip = wadd(px_skip, 1);
             } else if px_ow != 0 && dw != 1 && od == 0 {
                 // TL_PARX: nothing but this record's worker wrote the key
                 // since the window began (a delta-window slot read is
                 // always checked)
-                k = 0;
+                k = PxKind.None;
                 px_oskip = wadd(px_oskip, 1);
             } else {
                 px_nchk = wadd(px_nchk, 1);
@@ -843,7 +869,7 @@ fn px_fd_flush() -> u64 {
                 }
             }
         }
-        if k == PX_R_ACCT {
+        if k == PxKind.RAcct {
             if n - off < 136 {
                 exit(70);
             }
@@ -858,46 +884,46 @@ fn px_fd_flush() -> u64 {
             if st != load64(q9 + 32) || tp_load_failed != load64(q9 + 112) || tp_live_empty != load64(q9 + 120) {
                 return px_whyr(rec, n, off);
             }
-            if st == IF_OK && (if_nonce != load64(q9 + 40) || hd_eq(t, q9 + 48, 32) == 0 || hd_eq(t + 32, q9 + 80, 32) == 0) {
+            if st == IfRes.Ok && (if_nonce != load64(q9 + 40) || hd_eq(t, q9 + 48, 32) == 0 || hd_eq(t + 32, q9 + 80, 32) == 0) {
                 return px_whyr(rec, n, off);
             }
-        } else if k == PX_R_SLOT {
+        } else if k == PxKind.RSlot {
             if n - off < 160 {
                 exit(70);
             }
             let q10 = rec + off;
             if px_rslot(q10, t, dk) != 0 {
-                return IF_INVALID;
+                return IfRes.Invalid;
             }
-        } else if k == PX_R_EXISTS {
+        } else if k == PxKind.RExists {
             if px_fdn != 0 && px_fd_on(p4 + 8) == 1 {
                 px_fd_flush();
             }
             if tp_if_exists(p4 + 8) != load64(p4 + 32) {
                 return px_whyr(rec, n, off);
             }
-        } else if k == PX_R_HASST {
+        } else if k == PxKind.RHasst {
             if px_fdn != 0 && px_fd_on(p4 + 8) == 1 {
                 px_fd_flush();
             }
             if tp_if_has_storage(p4 + 8) != load64(p4 + 32) {
                 return px_whyr(rec, n, off);
             }
-        } else if k == PX_R_CC {
+        } else if k == PxKind.RCc {
             if n - off < 72 {
                 exit(70);
             }
             let q11 = rec + off;
             let st = tp_if_cc(q11 + 8, t);
-            if st != load64(q11 + 32) || px_cmp_word(st == IF_OK, t, q11 + 40) == 0 {
+            if st != load64(q11 + 32) || px_cmp_word(st == IfRes.Ok, t, q11 + 40) == 0 {
                 return px_whyr(rec, n, off);
             }
         }
         // the common kinds' lengths (exec/tempo.tl px_klen) without its calls
         let rm4 = wsub(n, off);  // off <= n (checked at the top)
-        if kk4 == PX_R_SLOT && rm4 >= 160 {
+        if kk4 == PxKind.RSlot && rm4 >= 160 {
             off = wadd(off, 160);       // at most n (checked)
-        } else if kk4 == PX_R_ACCT && rm4 >= 136 {
+        } else if kk4 == PxKind.RAcct && rm4 >= 136 {
             off = wadd(off, 136);       // at most n (checked)
         } else {
             off = px_rnext(rec, n, off);
@@ -918,8 +944,8 @@ fn px_fd_flush() -> u64 {
         if off > n || n - off < 8 {
             exit(70);
         }
-        let k = load64(rec + off);
-        if k == PX_END {
+        let k = PxKind(load64(rec + off));
+        if k == PxKind.End {
             break;
         }
         if n - off < 40 {
@@ -928,27 +954,27 @@ fn px_fd_flush() -> u64 {
         let kk5 = k;
         let p5 = rec + off;
         let ka = 0;
-        if k == PX_W_ACCT {
+        if k == PxKind.WAcct {
             if n - off < 112 {
                 exit(70);
             }
             let q12 = rec + off;
             ka = px_bw_acct(q12);
         }
-        if note == 0 && px_bwn != 0 && (k == PX_W_DESTROY || k == PX_W_CODE || k == PX_W_CC || (k == PX_W_ACCT && ka == 0)) {
+        if note == 0 && px_bwn != 0 && (k == PxKind.WDestroy || k == PxKind.WCode || k == PxKind.WCc || (k == PxKind.WAcct && ka == 0)) {
             px_bw_flush();       // written in order from here
         }
-        if k == PX_W_DESTROY {
+        if k == PxKind.WDestroy {
             if note == 1 {
                 px_wnote(p5 + 8, 1);
             }
             if px_fdn != 0 {
                 px_fd_flush();
             }
-            if tp_if_destroy(p5 + 8) == IF_UNAVAILABLE {
-                return IF_UNAVAILABLE;
+            if tp_if_destroy(p5 + 8) == IfRes.Unavailable {
+                return IfRes.Unavailable;
             }
-        } else if k == PX_W_CODE {
+        } else if k == PxKind.WCode {
             if note == 1 {
                 px_wnote(p5 + 8, 0);
             }
@@ -956,10 +982,10 @@ fn px_fd_flush() -> u64 {
             if cl > wsub(n - off, 40) || cl >= PX_RMAX {   // n - off >= 40 above
                 exit(70);
             }
-            if tp_if_set_code(p5 + 8, mem_sl(rec, n, wadd(off, 40), cl), cl) == IF_UNAVAILABLE {
-                return IF_UNAVAILABLE;
+            if tp_if_set_code(p5 + 8, mem_sl(rec, n, wadd(off, 40), cl), cl) == IfRes.Unavailable {
+                return IfRes.Unavailable;
             }
-        } else if k == PX_W_ACCT {
+        } else if k == PxKind.WAcct {
             if n - off < 112 {
                 exit(70);
             }
@@ -968,7 +994,7 @@ fn px_fd_flush() -> u64 {
                 px_wnote(q13 + 8, 0);
             }
             if note == 0 && ka == 1 {
-                px_bw_acput(px_bw_put(PX_W_ACCT, q13 + 8, bufaddr(px_zk)), q13 + 32);
+                px_bw_acput(px_bw_put(PxKind.WAcct, q13 + 8, bufaddr(px_zk)), q13 + 32);
             } else {
                 if px_hon == 1 && load64(q13 + 104) != 0 {
                     state_hint_set(load64(q13 + 104));
@@ -976,7 +1002,7 @@ fn px_fd_flush() -> u64 {
                 }
                 tp_if_set_account(q13 + 8, load64(q13 + 32), q13 + 40, q13 + 72);
             }
-        } else if k == PX_W_CC {
+        } else if k == PxKind.WCc {
             if n - off < 64 {
                 exit(70);
             }
@@ -984,10 +1010,10 @@ fn px_fd_flush() -> u64 {
             if note == 1 {
                 px_wnote(q14 + 8, 2);
             }
-            if tp_if_set_cc(q14 + 8, q14 + 32) == IF_UNAVAILABLE {
-                return IF_UNAVAILABLE;
+            if tp_if_set_cc(q14 + 8, q14 + 32) == IfRes.Unavailable {
+                return IfRes.Unavailable;
             }
-        } else if k == PX_W_SLOT {
+        } else if k == PxKind.WSlot {
             if n - off < 104 {
                 exit(70);
             }
@@ -1027,7 +1053,7 @@ fn px_fd_flush() -> u64 {
             if e != 0 {
                 ev_move(e + 56, v, 32);
             } else if note == 0 {
-                ev_move(px_bw_put(PX_W_SLOT, q15 + 8, q15 + 32) + 64, v, 32);
+                ev_move(px_bw_put(PxKind.WSlot, q15 + 8, q15 + 32) + 64, v, 32);
             } else {
                 if px_hon == 1 && load64(q15 + 96) != 0 {
                     state_hint_set(load64(q15 + 96));
@@ -1042,9 +1068,9 @@ fn px_fd_flush() -> u64 {
             px_ocur = ocs;
         }
         let rm5 = wsub(n, off);
-        if kk5 == PX_W_SLOT && rm5 >= 104 {
+        if kk5 == PxKind.WSlot && rm5 >= 104 {
             off = wadd(off, 104);       // at most n (checked)
-        } else if kk5 == PX_W_ACCT && rm5 >= 112 {
+        } else if kk5 == PxKind.WAcct && rm5 >= 112 {
             off = wadd(off, 112);       // at most n (checked)
         } else {
             off = px_rnext(rec, n, off);
@@ -1057,7 +1083,7 @@ fn px_fd_flush() -> u64 {
 }
 
 // The canary's record walk: the offset of the first write from off.
-@span(rec, n) fn px_skip_reads(rec: u64, n: u64, off: u64) -> u64 {
+@span(rec, n) fn px_skip_reads(rec: u64, n: u64, off: Off) -> u64 {
     if rec >= PX_RMAX || n >= PX_NMAX {
         exit(70);
     }
@@ -1068,8 +1094,8 @@ fn px_fd_flush() -> u64 {
         if o > n || n - o < 8 {
             exit(70);
         }
-        let k = load64(rec + o);
-        if k == PX_END || k >= PX_W_DESTROY {
+        let k = PxKind(load64(rec + o));
+        if k == PxKind.End || k >= PxKind.WDestroy {
             return o;
         }
         o = px_rnext(rec, n, o);
@@ -1123,15 +1149,15 @@ fn exec_par_sync() -> u64 {
         if off > n || n - off < 8 {
             exit(70);
         }
-        let k = load64(rec + off);
-        if k == PX_END {
+        let k = PxKind(load64(rec + off));
+        if k == PxKind.End {
             break;
         }
         if n - off < 40 {
             exit(70);
         }
         let p7 = rec + off;
-        if k == PX_R_SLOT && nd < 16 {
+        if k == PxKind.RSlot && nd < 16 {
             if n - off < 160 {
                 exit(70);
             }
@@ -1151,15 +1177,15 @@ fn exec_par_sync() -> u64 {
         if off > n || n - off < 8 {
             exit(70);
         }
-        let k = load64(rec + off);
-        if k == PX_END {
+        let k = PxKind(load64(rec + off));
+        if k == PxKind.End {
             break;
         }
         if n - off < 40 {
             exit(70);
         }
         let p8 = rec + off;
-        if k == PX_W_SLOT {
+        if k == PxKind.WSlot {
             if n - off < 104 {
                 exit(70);
             }
@@ -1175,11 +1201,11 @@ fn exec_par_sync() -> u64 {
             }
             c = px_kemit(out, ob, c, x | d);
             c = px_kemit(out, ob, c, px_kkey(px_wha(q17 + 8, 4)));
-        } else if k == PX_W_CC {
+        } else if k == PxKind.WCc {
             c = px_kemit(out, ob, c, px_kkey(px_wha(p8 + 8, 5)));
-        } else if k == PX_W_ACCT || k == PX_W_CODE {
+        } else if k == PxKind.WAcct || k == PxKind.WCode {
             c = px_kemit(out, ob, c, px_kkey(px_wha(p8 + 8, 1)));
-        } else if k == PX_W_DESTROY {
+        } else if k == PxKind.WDestroy {
             c = px_kemit(out, ob, c, px_kkey(px_wha(p8 + 8, 1)));
             c = px_kemit(out, ob, c, px_kkey(px_wha(p8 + 8, 2)));
             c = px_kemit(out, ob, c, px_kkey(px_wha(p8 + 8, 4)));
@@ -1293,7 +1319,7 @@ const PX_KCAP = 2097152;
 // TL_PAR_CANARY=4 marks every record 1 (and the committer leaves their
 // delta-window reads unchecked).
 @span(rec, n, tabs, tn) fn exec_par_cls(rec: u64, n: u64, tabs: u64, tn: u64, nw: u64, w: u64) -> u64 {
-    if px_canary == 4 {
+    if tcy_par() == 4 {
         return 1;
     }
     if rec >= PX_RMAX || n >= PX_NMAX {
@@ -1307,8 +1333,8 @@ const PX_KCAP = 2097152;
         if off > n || n - off < 8 {
             exit(70);
         }
-        let k = load64(rec + off);
-        if k == PX_END {
+        let k = PxKind(load64(rec + off));
+        if k == PxKind.End {
             break;
         }
         if n - off < 40 {
@@ -1316,24 +1342,24 @@ const PX_KCAP = 2097152;
         }
         let p11 = rec + off;
         let c = 0;
-        if k == PX_R_SLOT {
+        if k == PxKind.RSlot {
             if n - off < 160 {
                 exit(70);
             }
             let q18 = rec + off;
             c = px_kother(tabs, tn, nw, px_kkey(px_whk(q18 + 16, q18 + 40, 3)), om, 1 - (load64(q18 + 112) & 1));
             c = c | px_kother(tabs, tn, nw, px_kkey(px_wha(q18 + 16, 2)), om, 1);
-        } else if k == PX_R_ACCT {
+        } else if k == PxKind.RAcct {
             c = px_kother(tabs, tn, nw, px_kkey(px_wha(p11 + 8, 1)), om, 1);
-            if load64(p11 + 32) != IF_OK {
+            if load64(p11 + 32) != IfRes.Ok {
                 c = c | px_kother(tabs, tn, nw, px_kkey(px_wha(p11 + 8, 4)), om, 1);
             }
-        } else if k == PX_R_EXISTS {
+        } else if k == PxKind.RExists {
             c = px_kother(tabs, tn, nw, px_kkey(px_wha(p11 + 8, 1)), om, 1);
             c = c | px_kother(tabs, tn, nw, px_kkey(px_wha(p11 + 8, 4)), om, 1);
-        } else if k == PX_R_HASST {
+        } else if k == PxKind.RHasst {
             c = px_kother(tabs, tn, nw, px_kkey(px_wha(p11 + 8, 4)), om, 1);
-        } else if k == PX_R_CC {
+        } else if k == PxKind.RCc {
             c = px_kother(tabs, tn, nw, px_kkey(px_wha(p11 + 8, 5)), om, 1);
         }
         if c != 0 {
@@ -1362,31 +1388,31 @@ const PX_KCAP = 2097152;
         if off > n || n - off < 8 {
             exit(70);
         }
-        let k = load64(rec + off);
-        if k == PX_END {
+        let k = PxKind(load64(rec + off));
+        if k == PxKind.End {
             break;
         }
         if n - off < 40 {
             exit(70);
         }
         let dw = 0;
-        if k == PX_R_SLOT {
+        if k == PxKind.RSlot {
             if n - off < 160 {
                 exit(70);
             }
             let q19 = rec + off;
             dw = load64(q19 + 112) & 1;
         }
-        if k == PX_R_SLOT && dw == 1 {
+        if k == PxKind.RSlot && dw == 1 {
             let o = 16 + 8 * c;
             if c >= 16 || o >= room || room - o < 8 {
                 return 0;
             }
             store64(out + o, off);
             c = c + 1;
-        } else if k >= PX_W_DESTROY && w == 0 {
+        } else if k >= PxKind.WDestroy && w == 0 {
             w = off;
-        } else if k < PX_W_DESTROY && w != 0 {
+        } else if k < PxKind.WDestroy && w != 0 {
             return 0;                // a read after a write
         }
         off = px_rnext(rec, n, off);
@@ -1421,7 +1447,7 @@ const PX_KCAP = 2097152;
     return state_hint_find(a20, k32);
 }
 
-// The hints of the record at rec (n bytes), from its first entry to PX_END.
+// The hints of the record at rec (n bytes), from its first entry to PxKind.End.
 @span(rec, n) fn px_hints(rec: u64, n: u64) -> u64 {
     if rec >= PX_RMAX || n >= PX_NMAX {
         exit(70);
@@ -1433,33 +1459,33 @@ const PX_KCAP = 2097152;
         if off > n || n - off < 8 {
             exit(70);
         }
-        let k = load64(rec + off);
-        if k == PX_END {
+        let k = PxKind(load64(rec + off));
+        if k == PxKind.End {
             return 0;
         }
         if n - off < 40 {
             exit(70);
         }
         let p13 = rec + off;
-        if k == PX_R_ACCT {
+        if k == PxKind.RAcct {
             if n - off < 136 {
                 exit(70);
             }
             let q20 = rec + off;
             store64(q20 + 128, px_hint_find(q20 + 8, 0));
-        } else if k == PX_R_SLOT {
+        } else if k == PxKind.RSlot {
             if n - off < 160 {
                 exit(70);
             }
             let q21 = rec + off;
             store64(q21 + 152, px_hint_find(q21 + 16, q21 + 40));
-        } else if k == PX_W_ACCT {
+        } else if k == PxKind.WAcct {
             if n - off < 112 {
                 exit(70);
             }
             let q22 = rec + off;
             store64(q22 + 104, px_hint_find(q22 + 8, 0));
-        } else if k == PX_W_SLOT {
+        } else if k == PxKind.WSlot {
             if n - off < 104 {
                 exit(70);
             }
@@ -1535,7 +1561,7 @@ var px_odn: u64;              // 1: a destruction was noted this window (a slot 
 var px_oon: u64;              // 1: this window's notes hold
 var px_ocur: u64;             // writer of the node writes now (0: the committer)
 var px_ow: u64;               // the record being taken: its worker + 1 (0: check every read)
-var px_omode: u64;            // TL_PARX_OWN: 0 off, 1 on, 2 canary (every plain read skipped)
+var px_omode: u64;            // TL_PARX_OWN: 0 off, 1 on (2, the test builds' canary, tests/canary.tl tcy_own: on too)
 var px_oskip: u64;            // reads not checked (exec_par_ostat 0)
 var px_ochk: u64;             // reads checked under TL_PARX (1)
 var px_ooff: u64;             // windows whose notes went off (2)
@@ -1618,13 +1644,13 @@ var px_nsb: [u8; 64];         // px_nonce_set's scratch: balance 32, code hash 3
     }
     let want = w_low64(tn);
     let b = bufaddr(px_nsb);
-    if tp_if_account(sender, b, b + 32) != IF_OK {
+    if tp_if_account(sender, b, b + 32) != IfRes.Ok {
         return 0;
     }
     if if_nonce >= want {
         return 0;
     }
-    if tp_if_set_account(sender, want, b, b + 32) != IF_OK {
+    if tp_if_set_account(sender, want, b, b + 32) != IfRes.Ok {
         return 0;
     }
     return 1;
@@ -1944,17 +1970,17 @@ fn px_oother(h: u64, w1: u64) -> u64 {
 
 // 1 when a read of worker w1 - 1's record must be checked (px_wread's kinds;
 // a slot read's hint h)
-@span(a20, 20, k32, 32) @pre(a20 < TP_ADDR_MAX) fn px_oread(kind: u64, a20: u64, k32: u64, w1: u64, h: u64) -> u64 {
+@span(a20, 20, k32, 32) @pre(a20 < TP_ADDR_MAX) fn px_oread(kind: PxKind, a20: u64, k32: u64, w1: u64, h: u64) -> u64 {
     if px_oon == 0 || w1 == 0 {
         return 1;
     }
-    if px_omode == 2 {
+    if tcy_own() == 1 {
         return 0;                // the canary: every plain read taken as seen
     }
     if px_oqn != 0 {
         px_oq_flush();
     }
-    if kind == PX_R_SLOT {
+    if kind == PxKind.RSlot {
         if px_hon == 0 {
             h = px_hint_find(a20, k32);
         }
@@ -1972,13 +1998,13 @@ fn px_oother(h: u64, w1: u64) -> u64 {
         }
         return px_oother(px_wha(a20, 2), w1);
     }
-    if kind == PX_R_CC {
+    if kind == PxKind.RCc {
         return px_oother(px_wha(a20, 5), w1);
     }
-    if kind == PX_R_HASST {
+    if kind == PxKind.RHasst {
         return px_oother(px_wha(a20, 4), w1);
     }
-    if kind == PX_R_EXISTS {
+    if kind == PxKind.RExists {
         if px_oother(px_wha(a20, 1), w1) == 1 {
             return 1;
         }
@@ -2016,21 +2042,21 @@ fn px_oother(h: u64, w1: u64) -> u64 {
         if off > n || n - off < 8 {
             exit(70);
         }
-        let k = load64(rec + off);
-        if k == PX_END {
+        let k = PxKind(load64(rec + off));
+        if k == PxKind.End {
             break;
         }
         if n - off < 40 {
             exit(70);
         }
         let p14 = rec + off;
-        if k == PX_W_DESTROY {
+        if k == PxKind.WDestroy {
             px_onote_a(p14 + 8, 1);
-        } else if k == PX_W_CODE || k == PX_W_ACCT {
+        } else if k == PxKind.WCode || k == PxKind.WAcct {
             px_onote_a(p14 + 8, 0);
-        } else if k == PX_W_CC {
+        } else if k == PxKind.WCc {
             px_onote_a(p14 + 8, 2);
-        } else if k == PX_W_SLOT {
+        } else if k == PxKind.WSlot {
             if n - off < 104 {
                 exit(70);
             }

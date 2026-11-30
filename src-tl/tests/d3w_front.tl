@@ -189,7 +189,7 @@ fn dkw_worker(step: u64, w: u64, nw: u64) -> u64 {
 
 // Worker 0 of mode 1 after the driver executed the block: its write set
 // left for this process; it exits.
-fn dkw_kid_end(step: u64) -> u64 {
+fn dkw_kid_end(step: u64) -> ! {
     let c = dkc_c();
     let wn = ovl_dump(0, dkc_w(), DKC_WB);
     pf_w64(c, DKC_CB, 0, wn);
@@ -327,7 +327,7 @@ fn dkw_verify(step: u64) -> u64 {
     }
     let c = dkc_c();
     let wn = pf_r64(c, DKC_CB, 0);
-    if wn > DKC_WB || ovl_load(dkc_w(), wn) != IF_OK {
+    if wn > DKC_WB || ovl_load(dkc_w(), wn) != IfRes.Ok {
         put_num(step);
         put(10);
         flush();
@@ -457,7 +457,7 @@ fn dkw_scrib1(cp: u64) -> u64 {
 
 // The shared words: 0 the job, 8 its hand id, 16 stop, 24 keys, 32 workers;
 // 64 + 16 w: worker w's last job and its answer.
-fn dkw_pworker(w: u64) -> u64 {
+fn dkw_pworker(w: u64) -> ! {
     dkw_kid = 1;
     let c = dkw_c();
     let seen = 0;
@@ -641,7 +641,7 @@ fn dkw_bench1(k: u64, n: u64, step: u64) -> u64 {
     ovl_open(0);
     let b = 0;
     while b < k && b < 3 fuel 3 {
-        if bk_state_begin_block(wadd(step, b), 0) != IF_OK {
+        if bk_state_begin_block(wadd(step, b), 0) != IfRes.Ok {
             exit(77);
         }
         let i = 0;
@@ -663,7 +663,7 @@ fn dkw_bench1(k: u64, n: u64, step: u64) -> u64 {
         pf_w64(dg, 32, 0, 0xBE7C4B1E);
         pf_w64(dg, 32, 8, wadd(wmul(step, 4), b));
         state_root(mpt_sl(v, 96, 64, 32));
-        if ovl_seal(dg) != IF_OK || ovl_open(dg) != IF_OK {
+        if ovl_seal(dg) != IfRes.Ok || ovl_open(dg) != IfRes.Ok {
             exit(77);
         }
         b = b + 1;

@@ -5,7 +5,7 @@
 class=missing-validation
 fix="#145 (f5095bc7)"
 file=exec/tx.tl
-edit='s/    let chain = tz_chain_ok\(\);\n    if chain == 0 \{\n        return TXERR_OTHER;\n    \}\n/    let chain = tz_chain_ok();\n/'
+edit='s/    let chain = tz_chain_ok\(\);\n    if chain == 0 \{\n        return TxErr.Other;\n    \}\n/    let chain = tz_chain_ok();\n/'
 build=validator
 expect=116
 at='chain'

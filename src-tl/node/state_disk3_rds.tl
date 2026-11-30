@@ -83,6 +83,8 @@
 // (tests/node/state_disk3/run.sh catches both: the store check the first,
 // src-tl/tests/d3rs_front.tl's oracle the second).
 
+@deterministic;
+
 const D3RS_OFF = 2048;              // the published words in d3h's header page
 
 var d3rs_mode: u64;
@@ -257,7 +259,7 @@ fn d3rs_g0(nt: u64) -> u64 {
     }
     let p = d3rs_hd();
     let cg = 0;
-    if d3rs_mode == 3 || d3h_check == 2 {
+    if d3rs_mode == 3 || d3t_h_noted() == 1 {
         cg = 1;
     }
     if cg == 0 && (g == 0 || (g & 1) == 1 || pf_r64(p, 64, 8) != 1) {

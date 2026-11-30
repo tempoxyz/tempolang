@@ -202,16 +202,16 @@ fn tr_rlpx() -> u64 {
     // B reads Auth2 and Auth3
     let b2 = tr_conn(kb, bufaddr(tr_nokey));
     rx_set_eph(b2, eb, nb);
-    tr_check(rx_read_auth(b2, auth2, auth2n) == 0, 2);
+    tr_check(rx_read_auth(b2, auth2, auth2n) == RxErr.None, 2);
     tr_check(tr_eq(b2 + RX_RPUB, pa, 64) && tr_eq(b2 + RX_RNONCE, na, 32) && tr_eq(b2 + RX_REPUB, pea, 64), 3);
     let b3 = tr_conn(kb, bufaddr(tr_nokey));
     rx_set_eph(b3, eb, nb);
-    tr_check(rx_read_auth(b3, auth3, auth3n) == 0, 4);
+    tr_check(rx_read_auth(b3, auth3, auth3n) == RxErr.None, 4);
     tr_check(tr_eq(b3 + RX_RPUB, pa, 64) && tr_eq(b3 + RX_RNONCE, na, 32) && tr_eq(b3 + RX_REPUB, pea, 64), 5);
     // B's secrets for (Auth2, Ack2), and ingress-mac("foo")
     rx_cp(b2 + RX_ACK, ack2, ack2n);
     store64(b2 + RX_ACKN, ack2n);
-    tr_check(rx_derive(b2) == 0, 6);
+    tr_check(rx_derive(b2) == RxErr.None, 6);
     tr_check(tr_eq(b2 + RX_AESS, xaes, 32), 7);
     tr_check(tr_eq(b2 + RX_MACS, xmac, 32), 8);
     let d = rt_alloc(32);
@@ -224,7 +224,7 @@ fn tr_rlpx() -> u64 {
     store64(a2 + RX_INIT, 1);
     rx_cp(a2 + RX_AUTH, auth2, auth2n);
     store64(a2 + RX_AUTHN, auth2n);
-    tr_check(rx_read_ack(a2, ack2, ack2n) == 0, 10);
+    tr_check(rx_read_ack(a2, ack2, ack2n) == RxErr.None, 10);
     tr_check(tr_eq(a2 + RX_REPUB, peb, 64) && tr_eq(a2 + RX_RNONCE, nb, 32), 11);
     tr_check(tr_eq(a2 + RX_AESS, xaes, 32) && tr_eq(a2 + RX_MACS, xmac, 32), 12);
     rx_kxu(rx_ld(a2, RX_EMAC), bufaddr(tr_foo), 3);
@@ -233,13 +233,13 @@ fn tr_rlpx() -> u64 {
     let a3 = tr_conn(ka, peb);
     rx_set_eph(a3, ea, na);
     store64(a3 + RX_INIT, 1);
-    tr_check(rx_read_ack(a3, ack3, ack3n) == 0 && tr_eq(a3 + RX_REPUB, peb, 64) && tr_eq(a3 + RX_RNONCE, nb, 32), 14);
+    tr_check(rx_read_ack(a3, ack3, ack3n) == RxErr.None && tr_eq(a3 + RX_REPUB, peb, 64) && tr_eq(a3 + RX_RNONCE, nb, 32), 14);
     // wrong key, flipped byte
     let w = tr_conn(ka, bufaddr(tr_nokey));
-    tr_check(rx_read_auth(w, auth2, auth2n) == RX_E_ECIES, 15);
+    tr_check(rx_read_auth(w, auth2, auth2n) == RxErr.Ecies, 15);
     store8(auth2 + 100, load8(auth2 + 100) ^ 1);
     let b4 = tr_conn(kb, bufaddr(tr_nokey));
-    tr_check(rx_read_auth(b4, auth2, auth2n) == RX_E_ECIES, 16);
+    tr_check(rx_read_auth(b4, auth2, auth2n) == RxErr.Ecies, 16);
     // round trip between tl peers: A's auth, B's ack, frames both ways
     let rnd = rt_alloc(512);
     let i = 0;
@@ -256,10 +256,10 @@ fn tr_rlpx() -> u64 {
     tr_check(an == 2 + EI_OVER + 169 + 150, 17);
     let rb = tr_conn(kb, bufaddr(tr_nokey));
     rx_set_eph(rb, eb, nb);
-    tr_check(rx_read_auth(rb, ia + RX_AUTH, an) == 0 && tr_eq(rb + RX_RPUB, pa, 64) && tr_eq(rb + RX_REPUB, pea, 64), 18);
+    tr_check(rx_read_auth(rb, ia + RX_AUTH, an) == RxErr.None && tr_eq(rb + RX_RPUB, pa, 64) && tr_eq(rb + RX_REPUB, pea, 64), 18);
     let kn = rx_ack(rb, rnd, 120);
     tr_check(kn == 2 + EI_OVER + 102 + 120, 19);
-    tr_check(rx_read_ack(ia, rb + RX_ACK, kn) == 0, 20);
+    tr_check(rx_read_ack(ia, rb + RX_ACK, kn) == RxErr.None, 20);
     tr_check(tr_eq(ia + RX_AESS, rb + RX_AESS, 32) && tr_eq(ia + RX_MACS, rb + RX_MACS, 32), 21);
     let msg = rt_alloc(2048);
     let fr = rt_alloc(2048);
@@ -484,21 +484,21 @@ fn tr_forkid() -> u64 {
     tr_fid(m, 7987396, 0x668db0af, 0, 214);
     // validation
     let mx = 18446744073709551615;
-    tr_check(fi_validate(m, 0, 7987396, 0, 0x668db0af, 0) == FI_OK, 221);
-    tr_check(fi_validate(m, 0, 7987396, 0, 0x668db0af, mx) == FI_OK, 222);
-    tr_check(fi_validate(m, 0, 7279999, 0, 0xa00bc324, 0) == FI_OK, 223);
-    tr_check(fi_validate(m, 0, 7279999, 0, 0xa00bc324, 7280000) == FI_OK, 224);
-    tr_check(fi_validate(m, 0, 7279999, 0, 0xa00bc324, mx) == FI_OK, 225);
-    tr_check(fi_validate(m, 0, 7987396, 0, 0xa00bc324, 7280000) == FI_OK, 226);
-    tr_check(fi_validate(m, 0, 7987396, 0, 0x3edd5b10, 4370000) == FI_OK, 227);
-    tr_check(fi_validate(m, 0, 7279999, 0, 0x668db0af, 0) == FI_OK, 228);
-    tr_check(fi_validate(m, 0, 4369999, 0, 0xa00bc324, 0) == FI_OK, 229);
-    tr_check(fi_validate(m, 0, 7987396, 0, 0xa00bc324, 0) == FI_STALE, 230);
-    tr_check(fi_validate(m, 0, 7987396, 0, 0x5cddc0e1, 0) == FI_INCOMPAT, 231);
-    tr_check(fi_validate(m, 0, 7279999, 0, 0x5cddc0e1, 0) == FI_INCOMPAT, 232);
-    tr_check(fi_validate(m, 0, 7987396, 0, 0xafec6b27, 0) == FI_INCOMPAT, 233);
-    tr_check(fi_validate(m, 0, 88888888, 0, 0x668db0af, 88888888) == FI_INCOMPAT, 234);
-    tr_check(fi_validate(m, 0, 7279999, 0, 0xa00bc324, 7279999) == FI_INCOMPAT, 235);
+    tr_check(fi_validate(m, 0, 7987396, 0, 0x668db0af, 0) == ForkIdCheck.Ok, 221);
+    tr_check(fi_validate(m, 0, 7987396, 0, 0x668db0af, mx) == ForkIdCheck.Ok, 222);
+    tr_check(fi_validate(m, 0, 7279999, 0, 0xa00bc324, 0) == ForkIdCheck.Ok, 223);
+    tr_check(fi_validate(m, 0, 7279999, 0, 0xa00bc324, 7280000) == ForkIdCheck.Ok, 224);
+    tr_check(fi_validate(m, 0, 7279999, 0, 0xa00bc324, mx) == ForkIdCheck.Ok, 225);
+    tr_check(fi_validate(m, 0, 7987396, 0, 0xa00bc324, 7280000) == ForkIdCheck.Ok, 226);
+    tr_check(fi_validate(m, 0, 7987396, 0, 0x3edd5b10, 4370000) == ForkIdCheck.Ok, 227);
+    tr_check(fi_validate(m, 0, 7279999, 0, 0x668db0af, 0) == ForkIdCheck.Ok, 228);
+    tr_check(fi_validate(m, 0, 4369999, 0, 0xa00bc324, 0) == ForkIdCheck.Ok, 229);
+    tr_check(fi_validate(m, 0, 7987396, 0, 0xa00bc324, 0) == ForkIdCheck.Stale, 230);
+    tr_check(fi_validate(m, 0, 7987396, 0, 0x5cddc0e1, 0) == ForkIdCheck.Incompat, 231);
+    tr_check(fi_validate(m, 0, 7279999, 0, 0x5cddc0e1, 0) == ForkIdCheck.Incompat, 232);
+    tr_check(fi_validate(m, 0, 7987396, 0, 0xafec6b27, 0) == ForkIdCheck.Incompat, 233);
+    tr_check(fi_validate(m, 0, 88888888, 0, 0x668db0af, 88888888) == ForkIdCheck.Incompat, 234);
+    tr_check(fi_validate(m, 0, 7279999, 0, 0xa00bc324, 7279999) == ForkIdCheck.Incompat, 235);
     // Goerli: Petersburg at 0 (skipped), Istanbul at 1561651
     let g = bufaddr(tr_goerli);
     tr_hex_to(g, 'g', 6);
@@ -542,7 +542,7 @@ fn tr_hex_to(dst: u64, c: u64, n: u64) -> u64 {
 fn tr_msgs() -> u64 {
     let hv = tr_v('h', 'e', 'l', 'l', 'o', 0, 5);
     let hn = tr_n;
-    tr_check(dp_read_hello(hv, hn) == 0 && dp_pver == 55 && dp_cidn == 17 && dp_has68 == 0 && load8(mem_sl(hv, TR_VMAX, wsub(dp_rkey, hv), 64)) == 0xfd, 301);
+    tr_check(dp_read_hello(hv, hn) == DpErr.None && dp_pver == 55 && dp_cidn == 17 && dp_has68 == 0 && load8(mem_sl(hv, TR_VMAX, wsub(dp_rkey, hv), 64)) == 0xfd, 301);
     let b = rt_alloc(512);
     let pk = rt_alloc(64);
     let i = 0;
@@ -551,11 +551,11 @@ fn tr_msgs() -> u64 {
         i = i + 1;
     }
     let n = dp_hello(b, pk);
-    tr_check(dp_read_hello(b, n) == 0 && dp_pver == 5 && dp_cidn == 14 && dp_has68 == 1 && tr_eq(mem_sl(b, 512, wsub(dp_rkey, b), 64), pk, 64), 302);
+    tr_check(dp_read_hello(b, n) == DpErr.None && dp_pver == 5 && dp_cidn == 14 && dp_has68 == 1 && tr_eq(mem_sl(b, 512, wsub(dp_rkey, b), 64), pk, 64), 302);
     let gh = tr_v('m', 'a', 'i', 'n', 0, 0, 4);
     n = dp_status(b, 1337, pk, gh, 0xfc64ec04, 1150000);
-    tr_check(dp_read_status(b, n) == 0 && dp_sver == 68 && dp_snet == 1337 && tr_eq(mem_sl(b, 512, wsub(dp_shead, b), 32), pk, 32) && tr_eq(mem_sl(b, 512, wsub(dp_sgen, b), 32), gh, 32) && dp_fhash == 0xfc64ec04 && dp_fnext == 1150000, 303);
-    tr_check(n >= 1 && dp_read_status(b, n - 1) != 0, 304);
+    tr_check(dp_read_status(b, n) == DpErr.None && dp_sver == 68 && dp_snet == 1337 && tr_eq(mem_sl(b, 512, wsub(dp_shead, b), 32), pk, 32) && tr_eq(mem_sl(b, 512, wsub(dp_sgen, b), 32), gh, 32) && dp_fhash == 0xfc64ec04 && dp_fnext == 1150000, 303);
+    tr_check(n >= 1 && dp_read_status(b, n - 1) != DpErr.None, 304);
     // Disconnect reasons: [0x04], bare 0x08, []
     store8(b, 0xc1);
     store8(b + 1, 4);

@@ -6,7 +6,7 @@
 var buf: u64;
 var bcap: u64;
 
-fn keep(p: u64, n: u64) -> u64 {
+@mem_grow("the high-water idiom under test, not its growth (215)") fn keep(p: u64, n: u64) -> u64 {
     if bcap < n {
         buf = arena_alloc(n + 64);
         bcap = n + 64;

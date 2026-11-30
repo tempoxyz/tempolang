@@ -32,6 +32,8 @@
 // offsets of a real file, forced fallback, end-of-file short reads, and
 // injected EAGAIN, EINTR and short completions: ur_fault_pct).
 
+@deterministic;
+
 const UR_N = 256;
 const UR_MASK = 255;
 const UR_CQ_N = 512;
@@ -74,10 +76,10 @@ var ur_env_n: u64;
 var ur_ring: u64;
 var ur_rlen: u64;
 var ur_sqes: u64;
-var ur_sq_tail_off: u64;
-var ur_cq_head_off: u64;
-var ur_cq_tail_off: u64;
-var ur_cqes_off: u64;
+var ur_sq_tail_off: Off;
+var ur_cq_head_off: Off;
+var ur_cq_tail_off: Off;
+var ur_cqes_off: Off;
 // This process's copies of the SQ tail and CQ head (u32 counters), SQEs
 // queued but not yet taken by the kernel, and the window's generation
 // (in every user_data, so a completion of an older window is ignored).
@@ -120,6 +122,11 @@ var ur_n_eof: u64;
 var ur_n_stale: u64;
 var ur_n_faults: u64;
 
+// io_uring disk reads: the setup, enter and ring mappings, pread and close
+// are the syscalls with argument handling only; ur_env_read reads
+// /proc/self/environ; ur_ready compares getpid with the ring's owner.
+world uring_os { disk: ur_sys_setup, ur_sys_enter, ur_map_ring, ur_map_sqes, ur_sys_pread, ur_close; env: ur_env_read; spawn: ur_ready; }
+
 // ---- raw syscalls and the shared ring words ----
 
 @trusted("raw syscall: io_uring_setup(entries, ur_p): the kernel reads and writes the 120 bytes of struct io_uring_params in its own 128-byte ur_p") fn ur_sys_setup(entries: u64) -> u64 {
@@ -147,7 +154,7 @@ var ur_n_faults: u64;
 }
 
 // The u32 at off of the ring mapping.
-@trusted("ur_ring is 0 or ur_map_ring's ur_rlen bytes; off % 4 == 0 and off + 8 <= ur_rlen checked; halts otherwise") fn ur_ld32(off: u64) -> u64 {
+@trusted("ur_ring is 0 or ur_map_ring's ur_rlen bytes; off % 4 == 0 and off + 8 <= ur_rlen checked; halts otherwise") fn ur_ld32(off: Off) -> u64 {
     if ur_ring == 0 || off % 4 != 0 || off > ur_rlen || ur_rlen - off < 8 {
         exit(77);
     }
@@ -157,7 +164,7 @@ var ur_n_faults: u64;
 // Stores the u32 v at off: one 8-byte store of the aligned word that
 // holds it, its other half as it was (the kernel writes the ring only
 // inside this process's io_uring_enter under DEFER_TASKRUN).
-@trusted("ur_ring is 0 or ur_map_ring's ur_rlen bytes; off % 4 == 0 and off + 8 <= ur_rlen checked, so the aligned word holding the u32 lies inside; halts otherwise; no kernel write races it (DEFER_TASKRUN)") fn ur_st32(off: u64, v: u64) -> u64 {
+@trusted("ur_ring is 0 or ur_map_ring's ur_rlen bytes; off % 4 == 0 and off + 8 <= ur_rlen checked, so the aligned word holding the u32 lies inside; halts otherwise; no kernel write races it (DEFER_TASKRUN)") fn ur_st32(off: Off, v: u64) -> u64 {
     if ur_ring == 0 || off % 4 != 0 || off > ur_rlen || ur_rlen - off < 8 {
         exit(77);
     }
@@ -191,7 +198,7 @@ var ur_n_faults: u64;
 }
 
 // pread(fd) of n bytes at off into p + k.
-@trusted("raw syscall: pread(fd) of n bytes into the caller's buffer at p + k, k + n <= UR_PAGE checked; ur_get_batch's contract is that every bufs[i] has UR_PAGE bytes") fn ur_sys_pread(fd: u64, p: u64, k: u64, n: u64, off: u64) -> u64 {
+@trusted("raw syscall: pread(fd) of n bytes into the caller's buffer at p + k, k + n <= UR_PAGE checked; ur_get_batch's contract is that every bufs[i] has UR_PAGE bytes") fn ur_sys_pread(fd: u64, p: u64, k: u64, n: u64, off: Off) -> u64 {
     if k > UR_PAGE || n > UR_PAGE - k {
         exit(77);
     }
@@ -353,7 +360,7 @@ fn ur_try_setup(fl: u64) -> u64 {
 }
 
 // 1 when the ring is up in this process (set up on the first call).
-fn ur_on() -> u64 {
+@nondeterministic("sets up this process's io_uring (getpid, close inline) after reading the environment and the kernel's ring layout; it only picks how pages are read, the bytes read are the same with pread") fn ur_on() -> u64 {
     let pid = syscall6(39, 0, 0, 0, 0, 0, 0);
     if ur_state != 0 && ur_pid == pid {
         return ur_state & 1;
@@ -474,7 +481,7 @@ fn ur_layout(fd: u64) -> u64 {
 // UR_PAGE bytes at off into p by pread, from byte k0 on (EINTR and
 // EAGAIN retried, short reads continued); bytes past the end of the file
 // or an error are zero. 1 when the page was read whole.
-@pre(k0 <= 4096) fn ur_pread_from(fd: u64, p: u64, off: u64, k0: u64) -> u64 {
+@pre(k0 <= 4096) fn ur_pread_from(fd: u64, p: u64, off: Off, k0: u64) -> u64 {
     ur_n_pread = wadd(ur_n_pread, 1);
     let k = k0;
     let t = 0;
@@ -501,7 +508,7 @@ fn ur_layout(fd: u64) -> u64 {
     return 1;
 }
 
-fn ur_pread_page(fd: u64, p: u64, off: u64) -> u64 {
+fn ur_pread_page(fd: u64, p: u64, off: Off) -> u64 {
     return ur_pread_from(fd, p, off, 0);
 }
 
@@ -878,3 +885,6 @@ fn ur_sk_run() -> u64 {
     return got;
 }
 
+unitless ur_env_says_off "1 when the environment turns io_uring off (a switch), not an offset";
+unitless ur_force_off "turns io_uring off and returns 0, not an offset";
+unitless ur_p32.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";

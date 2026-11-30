@@ -10,28 +10,28 @@ var t_in: [u8; 512];
 var t_lg: [u64; 128];
 var t_nl: u64;
 
-fn np_use(c: u64) -> u64 {
-    return NP_OK;
+fn np_use(c: u64) -> PcStatus {
+    return PcStatus.Ok;
 }
 
 fn np_input_cost(n: u64) -> u64 {
     return 0;
 }
 
-fn np_nosel() -> u64 {
-    return 99;
+fn np_nosel() -> PcStatus {
+    return PcStatus(99);
 }
 
-fn np_rev_empty() -> u64 {
-    return 98;
+fn np_rev_empty() -> PcStatus {
+    return PcStatus(98);
 }
 
-fn np_unknown_sel(sel: u64) -> u64 {
-    return 97;
+fn np_unknown_sel(sel: u64) -> PcStatus {
+    return PcStatus(97);
 }
 
-fn np_uns(why: u64) -> u64 {
-    return 96;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus(96);
 }
 
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 {
@@ -73,12 +73,12 @@ fn hd_iszero(a: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn np_rev(sel: u64) -> u64 {
-    return sel & 255;
+fn np_rev(sel: u64) -> PcStatus {
+    return PcStatus(sel & 255);
 }
 
-fn np_ret64(v: u64) -> u64 {
-    return NP_OK;
+fn np_ret64(v: u64) -> PcStatus {
+    return PcStatus.Ok;
 }
 
 fn hd_put64be(p: u64, v: u64) -> u64 {
@@ -90,9 +90,9 @@ fn hd_put64be(p: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
+fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> PcStatus {
     if t_nl >= 16 {
-        return 95;
+        return PcStatus(95);
     }
     let b = 8 * t_nl;
     t_lg[b] = ntop;
@@ -113,7 +113,7 @@ fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
         i = i + 1;
     }
     t_nl = t_nl + 1;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn t_set(c20: u64, v: u64) -> u64 {
@@ -140,7 +140,7 @@ fn main() -> u64 {
     hd_zero(me, 20);
     store8(me + 19, 5);
     // a new value: written, one log (sender) v
-    t_want(1, t_set(me, 7), NP_OK);
+    t_want(1, t_set(me, 7), PcStatus.Ok);
     t_want(2, t_nl, 1);
     t_want(3, t_l(0, 0), 2);
     t_want(4, t_l(0, 2), 0x44);
@@ -148,10 +148,10 @@ fn main() -> u64 {
     t_want(6, t_l(0, 1), 32);
     t_want(7, t_l(0, 5), 7);
     // the same value: changed 0, no log
-    t_want(8, t_set(me, 7), NP_OK);
+    t_want(8, t_set(me, 7), PcStatus.Ok);
     t_want(9, t_nl, 0);
     // another: a log again
-    t_want(10, t_set(me, 9), NP_OK);
+    t_want(10, t_set(me, 9), PcStatus.Ok);
     t_want(11, t_nl, 1);
     t_want(12, t_l(0, 5), 9);
     exit(t_fail);

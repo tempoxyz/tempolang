@@ -16,7 +16,7 @@ fn t_call(f: u64, x: u64, y: u64) -> u64 {
     lr_set(a, x, 0, 0, 0);
     lr_set(a + 32, y, 0, 0, 0);
     tlf_m = 1;
-    tlf_err = NP_OK;
+    tlf_err = PcStatus.Ok;
     tlf_pl = 0;
     tlf_pd = 0;
     if f == 0 {
@@ -36,22 +36,22 @@ fn main() -> u64 {
     tlf_do_set(2, 1, 0, 1);
     t_sl = 0;
     // b == a: other, typ[1], and typ[1] again for the let; other kept
-    t_want(1, t_call(0, 1, 1), NP_OK);
+    t_want(1, t_call(0, 1, 1), PcStatus.Ok);
     t_want(2, t_sl, 3);
     t_want(3, t_low(6), 1);
     t_sl = 0;
     // b != a: other, typ[1], typ[2]
-    t_want(4, t_call(0, 1, 2), NP_OK);
+    t_want(4, t_call(0, 1, 2), PcStatus.Ok);
     t_want(5, t_sl, 3);
     t_want(6, t_low(6), 1);
     t_sl = 0;
     // the let forgets a kept word: typ[1], other, typ[1] again; other and
     // the condition's typ[1] after the let are not loaded again
-    t_want(7, t_call(1, 1, 1), NP_OK);
+    t_want(7, t_call(1, 1, 1), PcStatus.Ok);
     t_want(8, t_sl, 3);
     t_want(9, t_low(6), 1);
     t_sl = 0;
-    t_want(10, t_call(1, 1, 2), NP_OK);
+    t_want(10, t_call(1, 1, 2), PcStatus.Ok);
     t_want(11, t_sl, 3);
     t_want(12, t_low(6), 1);
     exit(t_fail);

@@ -87,7 +87,7 @@ const SUMMARY_EVERY = 100;
 const PEND_MAX = 256;          // blocks held for a descendant's proof
 const PEND_BYTES = 1048576;    // their blk lines
 
-var clbl: [u8; 512] = "ok millis shared_gas general_gas extra gas_used gas_limit_max base_fee_missing difficulty nonce ommers_hash wd_root_missing blob_fields parent_hash number gas_limit_delta gas_limit_min base_fee excess_blob timestamp ommers_body tx_root wd_root tx_invalid gas_sum receipts_root bloom state_root sender system_tx subblock_tx genesis genesis_state incentive_gas dkg_outcome beneficiary ";
+var clbl: [u8; 512] = "ok millis shared_gas general_gas extra gas_used gas_limit_max base_fee_missing difficulty nonce ommers_hash wd_root_missing blob_fields parent_hash number gas_limit_delta gas_limit_min base_fee excess_blob timestamp ommers_body tx_root wd_root tx_invalid gas_sum receipts_root bloom state_root sender system_tx subblock_tx genesis genesis_state incentive_gas dkg_outcome beneficiary tx_gas_limit ";
 var ulbl: [u8; 128] = "x u_sender u_state u_exec u_trie u_state_root u_cap ";
 var fw2: [u8; 128] = "pend desc fin_desc fin_pend fin_proof by result bad_cert unlinked cap eof stop deferred n ";
 var fw: [u8; 512] = "blk txs link hdr body txroot senders exec gas rcpt bloom state code us lag_ms ok bad na reorg gap anchor orphan decode_fail summary blocks hash_ok linked executed gas_ok rcpt_ok bloom_ok state_ok all_ok reorgs gaps wall_ms blocks_per_s_x100 import_us_avg lag_ms_avg txs_total exec_with_txs first last fin fin_ok fin_bad fin_na fin_us_avg fin_us_max fin_identity epoch kind new reshare full genesis pay nonpay sys dkg_checked boundary_ok ";
@@ -583,7 +583,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     codec_err = 0;
     cap_full = 0;
     let raw = bufaddr(rc_raw);
-    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, rawlen);
+    let e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, 0, raw, rawlen);
     let rend = wadd(raw, rawlen);
     if have_b == 0 {
         // An R line alone: the number is the header's (the previous block's
@@ -612,7 +612,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         w(22);
         if cap_full != 0 {
             put(' ');
-            put_code(U_CAP);
+            put_code(ImpErr.UnavCap);
         }
         put('\n');
         imp_have_parent = 0;
@@ -741,9 +741,9 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     }
     let gas_v = v;
     v = 2;
-    if e == E_RECEIPTS_ROOT {
+    if e == ImpErr.ReceiptsRoot {
         v = 1;
-    } else if e == 0 || e == E_BLOOM || e == E_STATE_ROOT || e == U_STATE_ROOT {
+    } else if e == 0 || e == ImpErr.Bloom || e == ImpErr.StateRoot || e == ImpErr.UnavStateRoot {
         v = 0;
         n_rcpt_ok = wadd(n_rcpt_ok, 1);
     }
@@ -771,7 +771,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         if wadd(num, 1) % bel == 0 {
             n_bnd_ok = wadd(n_bnd_ok, 1);
         }
-    } else if e == E_STATE_ROOT {
+    } else if e == ImpErr.StateRoot {
         v = 1;
     }
     let state_v = v;
@@ -801,7 +801,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     }
     // Same commit / abort rule as drivers/node_import.tl.
     let committed = 0;
-    if e == 0 || e == U_STATE_ROOT {
+    if e == 0 || e == ImpErr.UnavStateRoot {
         state_commit();
         committed = 1;
     } else if e > 100 && e < 107 {
@@ -1119,7 +1119,7 @@ fn main() -> u64 {
             nfin_chain = chain;
         } else if tag == 'B' {
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             num = get_dec();
@@ -1166,7 +1166,7 @@ fn main() -> u64 {
         } else if tag == 'G' {
             // G <nonce> <timestamp> <gas limit> <base fee> <extra> <mix> <coinbase>
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             get_hex(bufaddr(pa), 64);
@@ -1194,7 +1194,7 @@ fn main() -> u64 {
             sum_every = SUMMARY_EVERY;
         } else if tag == 'R' {
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             let n = get_hex(bufaddr(rc_raw), RAW_CAP);
@@ -1217,7 +1217,7 @@ fn main() -> u64 {
             // (snapshot_root=ok) or the run stops (exit 9). The next R line
             // is the snapshot block's child.
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             snap_get_path(1);

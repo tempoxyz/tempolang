@@ -11,9 +11,15 @@
 //
 //   xe_cold mode [seed] [blocks] [ops]
 
-const IF_OK = 0;
-const IF_UNAVAILABLE = 1;
-const IF_INVALID = 2;
+// The node/iface.tl seam's results (a state backend, the precompile
+// dispatch): node/iface.tl declares them, and a program that links a
+// stub in its place declares the same enum.
+enum IfRes {
+    Ok,
+    Unavailable,
+    Invalid,
+    NotPrecompile,
+}
 var if_nonce: u64;
 var if_rec: u64;
 var if_code: u64;
@@ -140,20 +146,20 @@ fn xd_emit(b: u64) -> u64 {
     while a < XC_NA fuel 12 {
         if xc_fa[a] == 1 {
             let z = bufaddr(xc_o);
-            let kb = xk_intern(o, xd_ap(a), bufaddr(xc_r), XS_K_ABAL);
+            let kb = xk_intern(o, xd_ap(a), bufaddr(xc_r), XsKind.ABal);
             let kn = kb;
             let kc = kb;
             if kb == 0 {
                 xw_end(w);
                 return 1;
             }
-            xc_fill(o, kb, XS_K_ABAL, z);
-            xw_put(w, kb, XS_K_ABAL, xd_fbp(a), z);
-            xc_fill(o, kn, XS_K_ANONCE, z);
+            xc_fill(o, kb, XsKind.ABal, z);
+            xw_put(w, kb, XsKind.ABal, xd_fbp(a), z);
+            xc_fill(o, kn, XsKind.ANonce, z);
             xc_word(bufaddr(xc_v), xc_fn[a]);
-            xw_put(w, kn, XS_K_ANONCE, bufaddr(xc_v), z);
-            xc_fill(o, kc, XS_K_ACH, z);
-            xw_put(w, kc, XS_K_ACH, bufaddr(st_keb), z);
+            xw_put(w, kn, XsKind.ANonce, bufaddr(xc_v), z);
+            xc_fill(o, kc, XsKind.ACh, z);
+            xw_put(w, kc, XsKind.ACh, bufaddr(st_keb), z);
         }
         a = a + 1;
     }
@@ -169,9 +175,9 @@ fn xd_emit(b: u64) -> u64 {
     let k = 0;
     while k < XC_NK fuel 96 {
         if xc_fs[k] == 1 && i < nf {
-            let kid = xk_intern(o, xd_ap(k / XC_NS), xd_sp(k % XC_NS), XS_K_SLOT);
-            xc_fill(o, kid, XS_K_SLOT, bufaddr(xc_o));
-            xw_se_set(xq_slot(p, f, i, XS_SLE), kid, XS_K_SLOT, xd_fvp(k), bufaddr(xc_o));
+            let kid = xk_intern(o, xd_ap(k / XC_NS), xd_sp(k % XC_NS), XsKind.Slot);
+            xc_fill(o, kid, XsKind.Slot, bufaddr(xc_o));
+            xw_se_set(xq_slot(p, f, i, XS_SLE), kid, XsKind.Slot, xd_fvp(k), bufaddr(xc_o));
             i = i + 1;
         }
         k = k + 1;
@@ -210,27 +216,27 @@ fn xd_acc() -> u64 {
         return xd_fail(20, 1);
     }
     let off = xw_off();
-    let kb = xk_intern(o, xd_ap(8), bufaddr(xc_r), XS_K_ABAL);
+    let kb = xk_intern(o, xd_ap(8), bufaddr(xc_r), XsKind.ABal);
     if kb == 0 {
         xw_end(w);
         return xd_fail(21, 1);
     }
     xk_hseal(o);
     xs_zero32(bufaddr(xc_v));
-    xc_fill(o, kb, XS_K_ABAL, bufaddr(xc_o));
-    xw_put(w, kb, XS_K_ABAL, bufaddr(xc_v), bufaddr(xc_o));
-    xc_fill(o, kb, XS_K_ANONCE, bufaddr(xc_o));
-    xw_put(w, kb, XS_K_ANONCE, bufaddr(xc_v), bufaddr(xc_o));
-    xc_fill(o, kb, XS_K_ACH, bufaddr(xc_o));
-    xw_put(w, kb, XS_K_ACH, bufaddr(xc_v), bufaddr(xc_o));
-    xc_fill(o, kb, XS_K_ACC, bufaddr(xc_o));
-    xw_put(w, kb, XS_K_ACC, bufaddr(xc_v), bufaddr(xc_o));
+    xc_fill(o, kb, XsKind.ABal, bufaddr(xc_o));
+    xw_put(w, kb, XsKind.ABal, bufaddr(xc_v), bufaddr(xc_o));
+    xc_fill(o, kb, XsKind.ANonce, bufaddr(xc_o));
+    xw_put(w, kb, XsKind.ANonce, bufaddr(xc_v), bufaddr(xc_o));
+    xc_fill(o, kb, XsKind.ACh, bufaddr(xc_o));
+    xw_put(w, kb, XsKind.ACh, bufaddr(xc_v), bufaddr(xc_o));
+    xc_fill(o, kb, XsKind.Acc, bufaddr(xc_o));
+    xw_put(w, kb, XsKind.Acc, bufaddr(xc_v), bufaddr(xc_o));
     let cnt = xw_end(w);
-    if xc_block(o, off, cnt) != IF_OK {
+    if xc_block(o, off, cnt) != IfRes.Ok {
         xd_fail(22, 1);
     }
     state_root(bufaddr(xd_r1));
-    if xc_undo(o, off, cnt) != IF_OK {
+    if xc_undo(o, off, cnt) != IfRes.Ok {
         xd_fail(23, 1);
     }
     state_root(bufaddr(xc_root));
@@ -331,19 +337,19 @@ fn main() -> u64 {
             let o = xs_own(2);
             let off = xw_off();
             let cnt = wsub(xw_head(), off);
-            if xc_block(o, off, cnt) != IF_OK {
+            if xc_block(o, off, cnt) != IfRes.Ok {
                 xd_fail(2, b);
             }
             state_root(bufaddr(xc_root));
             if b % 3 == 0 {
-                if xc_undo(o, off, cnt) != IF_OK {
+                if xc_undo(o, off, cnt) != IfRes.Ok {
                     xd_fail(3, b);
                 }
                 state_root(bufaddr(xc_r));
                 if xd_eq(bufaddr(xc_r), bufaddr(xc_prev)) == 0 {
                     xd_fail(4, b);
                 }
-                if xc_block(o, off, cnt) != IF_OK {
+                if xc_block(o, off, cnt) != IfRes.Ok {
                     xd_fail(5, b);
                 }
                 state_root(bufaddr(xc_r));
@@ -359,7 +365,7 @@ fn main() -> u64 {
             let j = 0;
             while j < cnt && j < 4096 fuel 4096 {
                 let kid = xw_kid(wadd(off, j));
-                if xw_kind(wadd(off, j)) == XS_K_SLOT && xk_freed(kid) == 0 {
+                if xw_kind(wadd(off, j)) == XsKind.Slot && xk_freed(kid) == 0 {
                     xk_free(o, kid, b);
                 }
                 j = j + 1;

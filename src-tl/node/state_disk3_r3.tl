@@ -61,29 +61,34 @@
 // Exits: 74 an r3 call failed (a worker died or halted), 73 a root r3 gave
 // differs from v2's for the same finalized block, 95 the capture is full.
 
+@deterministic;
+
 const D3S_CAP = 16777216;          // captured entries (an abort's or a revert's)
 const D3S_SLOT = 9223372036854775808; // bit 63: a slot entry
 const D3S_RB = 4611686018427387904;   // bit 62: an account to rebuild
 const D3S_E = 4611686018427387903;    // the entry
 // r3_prod's sites: which of this file's functions streamed (its exit 100
 // message names one when a process other than r3's producer gets there)
-const D3S_P_ACCT = 1;              // d3s_acct_e
-const D3S_P_SLOT = 2;              // d3s_slot_e
-const D3S_P_REBUILD = 3;           // d3s_rebuild
-const D3S_P_SYNC = 4;              // d3s_acct_sync
-const D3S_P_CLOSE = 5;             // d3s_post
-const D3S_P_STOP = 6;              // d3s_stop
-const D3S_P_WARM = 8;              // d3s_warm
-const D3S_P_XCATCH = 9;            // d3s_xcatch
+enum D3sProd {
+    Acct = 1,              // d3s_acct_e
+    Slot,              // d3s_slot_e
+    Rebuild,           // d3s_rebuild
+    Sync,              // d3s_acct_sync
+    Close,             // d3s_post
+    Stop,              // d3s_stop
+    Warm = 8,              // d3s_warm
+    Xcatch,            // d3s_xcatch
+    Evict,             // d3s_evict
+}
 
 var d3s_on: u64;
 var d3s_up: u64;                   // 1: r3 runs and roots
 var d3s_nw: u64;
 var d3s_inl: u64;
 var d3s_flush: u64;
-var d3s_epoch: u64;
+var d3s_epoch: Len;
 var d3s_fins: u64;                 // finalizations since r3 (re)started
-var d3s_bn: u64;                   // r3's next close
+var d3s_bn: R3Close;                   // r3's next close
 var d3s_top: u64;                  // r3's position: its top slot (V3T_NONE: the head)
 var d3s_p: [u64; 1040];            // the path to it, oldest first
 @range(1041) var d3s_np: u64;
@@ -106,13 +111,28 @@ var d3s_k_ep: [u8; 16] = "TL_D3_R3_EPOCH=";
 var d3s_k_mib: [u8; 16] = "TL_D3_R3_MIB=";
 var d3s_mib: u64;
 var d3s_k_xu: [u8; 16] = "TL_D3_R3_XU=";
+// r3's eviction under the stager (d3s_evict): TL_D3_R3_EVICT=K the idle
+// closes (0, the default: off), TL_D3_R3_EVALL=1 (tests) at every new
+// generation rather than past three quarters of the budget,
+// TL_D3_R3_EVCAN=1 (tests) the canary: the newest close named instead of
+// the generation's block's, so a trie written after the view is freed
+var d3s_evk: u64;
+var d3s_evall: u64;
+var d3s_evcan: u64;
+var d3s_evgen: u64;                // the generation + 1 of the last eviction
+var d3s_n_evict: u64;              // evictions asked
+var d3s_k_evk: [u8; 16] = "TL_D3_R3_EVICT=";
+var d3s_k_eva: [u8; 16] = "TL_D3_R3_EVALL=";
+var d3s_m_ev0: [u8; 32] = "state_disk3: r3 evictions ";
+var d3s_m_ev1: [u8; 8] = " tries ";
+var d3s_m_ev2: [u8; 16] = " refused ";
+var d3s_m_ev3: [u8; 24] = "state_disk3: r3 evict ";
 var d3s_xu: u64;                   // tests: the budget in live units instead (0: TL_D3_R3_MIB's)
 var d3s_n_xrest: u64;              // restarts forked by the stager
+var d3s_n_xdefer: u64;             // idles past the budget whose restart waited (xe's seam: node/state_disk3_xe.tl d3e_xrs)
 var d3s_n_xcatch: u64;             // records the catch-ups streamed
 var d3s_xo: [u8; 192];             // a catch-up op
 var d3s_xh: [u8; 128];             // its entry's header
-var d3s_k_cn: [u8; 16] = "TL_D3_R3_CANARY=";
-var d3s_k_pc: [u8; 16] = "TL_D3_R3_PCAN=";
 var d3s_k_st: [u8; 16] = "TL_D3_R3_STATS=";
 var d3s_k_wm: [u8; 16] = "TL_D3_R3_WARM=";
 var d3s_wm: u64;                   // the warm-up: 0 off, else ms the store's open waits for it (TL_D3_R3_WARM)
@@ -126,10 +146,11 @@ var d3s_m_wbg: [u8; 48] = "state_disk3: r3 warm-up in the background\n";
 var d3s_m_wbd: [u8; 48] = "state_disk3: r3 warm-up done (background) ms ";
 var d3s_m_wm: [u8; 40] = "state_disk3: r3 warm-up done ms ";
 var d3s_m_on: [u8; 40] = "state_disk3: r3 roots, workers ";
+var d3s_m_mib: [u8; 24] = " restart MiB a worker ";
 var d3s_m_err: [u8; 40] = "\nstate_disk3: r3 failed, error ";
 var d3s_m_fin: [u8; 64] = "\nstate_disk3: r3's root differs from the sealed one at block ";
 // counters
-var d3s_n_roots: u64;
+var d3s_n_roots: Len;
 var d3s_n_live: u64;
 var d3s_n_sync: u64;
 var d3s_n_skeys: u64;
@@ -139,10 +160,9 @@ var d3s_n_fin: u64;
 var d3s_n_keep: u64;
 var d3s_n_krefused: u64;
 var d3s_ns: u64;
-var d3s_canary: u64;
 var d3s_srs: [u8; 75497472];       // storage roots for v2 (V2G_SRCAP records of V2G_SRE bytes: r3_sroot_get's layout)
 var d3s_ctop: u64;                 // the position at r3's last close (d3_top then)
-var d3s_cbn: u64;                  // that close's number
+var d3s_cbn: R3Close;                  // that close's number
 var d3s_m_sr: [u8; 80] = "\nstate_disk3: r3's storage roots disagree with the store at block ";
 
 // The number after key (kn bytes, its '=' included) in the environment
@@ -204,7 +224,7 @@ var d3s_m_sr: [u8; 80] = "\nstate_disk3: r3's storage roots disagree with the st
     return def;
 }
 
-@total fn d3s_fail(e: u64) -> u64 {
+@halts("halt primitive: stops the process") fn d3s_fail(e: u64) -> ! {
     flush();
     d3_say(bufaddr(d3s_m_err), 40);
     put_num(e);
@@ -254,7 +274,7 @@ fn d3s_warm(wait: u64) -> u64 {
         return 0;
     }
     st_keccak256(bufaddr(d3h_naddr), 20, bufaddr(d3s_wo));
-    r3_warm(r3_prod(D3S_P_WARM), bufaddr(d3s_wo));
+    r3_warm(r3_prod(D3sProd.Warm), bufaddr(d3s_wo));
     if wait == 1 && d3s_wbg == 1 {
         // TL_D3_WARM_BG=1: the open goes on; the workers warm in their
         // idle time between records (it never touches the root block, so
@@ -298,7 +318,7 @@ fn d3s_warm_poll() -> u64 {
 fn d3s_go() -> u64 {
     let r = d3s_pins();
     if r3_start(r, d3s_inl, d3s_flush) != 0 {
-        return d3s_fail(R3_E_DEAD);
+        return d3s_fail(R3Err.Dead);
     }
     d3s_up = 1;
     v3p_catchup(v2l_fcount());
@@ -310,12 +330,12 @@ fn d3s_go() -> u64 {
 fn d3s_regp() -> u64 {
     let r = d3s_pins();
     if r3_respawn(r, d3s_inl, d3s_flush) != 0 {
-        return d3s_fail(R3_E_DEAD);
+        return d3s_fail(R3Err.Dead);
     }
     d3s_up = 1;
     // over the pages: the finalized layers above them first (the kept ones
     // are slots above the head, which the next sync streams)
-    if v3p_canary != 4 {
+    if d3t_nocatch() == 0 {
         v3p_catchup(v2l_fcount());
     }
     d3s_warm(0);
@@ -323,7 +343,7 @@ fn d3s_regp() -> u64 {
 }
 
 fn d3s_stop() -> u64 {
-    r3_stop(r3_prod(D3S_P_STOP));
+    r3_stop(r3_prod(D3sProd.Stop));
     let w = 0;
     while w < 16 fuel 16 {
         // under the stager the slots are its to release (d3x_r3_fork)
@@ -334,6 +354,26 @@ fn d3s_stop() -> u64 {
         w = w + 1;
     }
     return 0;
+}
+
+// TL_D3_R3_MIB's default, a worker's resident budget (its pool footprint):
+// a quarter of the memory the process has (cg MiB: its memory cgroup's
+// limit or the machine's RAM, the smaller, lib/layout.tl ly_mib) shared by
+// the nw workers, at least 384: 1536 at a 24 GiB cap and 4 workers, the
+// live budget the 10 GiB cold-heavy load ran with (3072 was OOM-killed in
+// its warm phase). The 75 GiB 150k load holds each worker at a 1,280 MiB
+// footprint, under it; a restart every few blocks there (a 768 MiB budget)
+// stopped the chain (docs/engine/r3_bound.md).
+fn d3s_mib_def(cg: u64, nw: u64) -> u64 {
+    let dv = wmul(nw, 4);
+    if cg == 0 || dv == 0 {
+        return 1536;
+    }
+    let m = cg / dv;
+    if m < 384 {
+        return 384;
+    }
+    return m;
 }
 
 // At store open (sb_store_load): r3 on unless TL_D3_R3=0 (finalization takes
@@ -347,19 +387,22 @@ fn d3s_start() -> u64 {
     if d3s_on != 1 {
         return 0;
     }
-    d3s_nw = d3s_env(bufaddr(d3s_k_w), 11, n, 4);
+    d3s_nw = d3s_env(bufaddr(d3s_k_w), 11, n, ly_count(LY_R3D3));
     if d3s_nw > R3_WMAX {
         d3s_nw = R3_WMAX;
     }
+    ly_use(LY_R3D3, d3s_nw);
     d3s_flush = d3s_env(bufaddr(d3s_k_fl), 15, n, 4096);
     d3s_epoch = d3s_env(bufaddr(d3s_k_ep), 15, n, 256);
-    d3s_mib = d3s_env(bufaddr(d3s_k_mib), 13, n, 1536);
+    d3s_mib = d3s_env(bufaddr(d3s_k_mib), 13, n, d3s_mib_def(ly_mib(), d3s_nw));
     d3s_xu = d3s_env(bufaddr(d3s_k_xu), 12, n, 0);
-    d3s_xcan = d3s_env(bufaddr(d3s_k_xcan), 12, n, 0);
-    // tests: the n-th finalization from staging handed a root off by a bit
-    d3s_canary = d3s_env(bufaddr(d3s_k_cn), 16, n, 0);
-    // tests: store/v3_r3p.tl's canaries (4: no layer streamed at a restart)
-    v3p_canary = d3s_env(bufaddr(d3s_k_pc), 14, n, 0);
+    d3s_evk = d3s_env(bufaddr(d3s_k_evk), 15, n, 0);
+    d3s_evall = d3s_env(bufaddr(d3s_k_eva), 15, n, 0);
+    // the test builds' canary (tests/d3_canary.tl d3t_r3_evcan)
+    d3s_evcan = d3t_r3_evcan();
+    // the test builds' canary knobs (tests/d3_canary.tl; a no-op in a node:
+    // node/state_disk3_canary_none.tl)
+    d3t_env(n);
     // an "r3:" line of root timings every that many roots (0: none)
     r3_stat_every = d3s_env(bufaddr(d3s_k_st), 15, n, 0);
     // the warm-up's wait at open, ms (0: no warm-up)
@@ -374,6 +417,8 @@ fn d3s_start() -> u64 {
     d3s_go();
     d3_say(bufaddr(d3s_m_on), 40);
     put_num(d3s_nw);
+    d3_say(bufaddr(d3s_m_mib), 24);
+    put_num(d3s_mib);
     put(10);
     return 0;
 }
@@ -383,7 +428,7 @@ fn d3s_start() -> u64 {
 // Account entry e at its visible state: r3_acct of its fields, or
 // r3_delacct when it does not exist.
 fn d3s_acct_e(e: u64) -> u64 {
-    let p = r3_prod(D3S_P_ACCT);
+    let p = r3_prod(D3sProd.Acct);
     let b = bufaddr(d3s_b);
     v3t_aget(e, b);
     let hk = v3t_ahk(e);
@@ -400,7 +445,7 @@ fn d3s_slot_e(s: u64) -> u64 {
     if v3t_aexists(a) == 0 {
         return 0;
     }
-    let p = r3_prod(D3S_P_SLOT);
+    let p = r3_prod(D3sProd.Slot);
     let v = bufaddr(d3s_v);
     v3t_sget(s, v);
     return r3_slot(p, v3t_ahk(a), v3t_shs(s), v);
@@ -410,7 +455,7 @@ fn d3s_slot_e(s: u64) -> u64 {
 // undone): gone, then made again with its storage.
 fn d3s_rebuild(e: u64) -> u64 {
     d3s_n_rebuild = wadd(d3s_n_rebuild, 1);
-    let p = r3_prod(D3S_P_REBUILD);
+    let p = r3_prod(D3sProd.Rebuild);
     let hk = v3t_ahk(e);
     r3_delacct(p, hk);
     if v3t_aexists(e) == 0 {
@@ -444,7 +489,7 @@ fn d3s_rebuild(e: u64) -> u64 {
         let k2 = 0;
         while u != 0 && k2 < V3T_SVMAX fuel V3T_SVMAX {
             let s = v3t_sv_ent(u);
-            if v3t_sacct(s) == e && v3t_stamp(v3t_own(D3_O_STAMP), 2, s, ep) == 1 {
+            if v3t_sacct(s) == e && v3t_stamp(v3t_own(D3Site.Stamp), 2, s, ep) == 1 {
                 d3s_slot_e(s);
             }
             u = v3t_sv_next(u);
@@ -486,7 +531,7 @@ fn d3s_acct_sync(e: u64, k: u64) -> u64 {
     if d3s_wiped(e, k, 0) == 1 && v3t_aexists(e) == 1 {
         // destroyed and made again on the new slots: its storage starts
         // empty there
-        r3_delacct(r3_prod(D3S_P_SYNC), v3t_ahk(e));
+        r3_delacct(r3_prod(D3sProd.Sync), v3t_ahk(e));
     }
     return d3s_acct_e(e);
 }
@@ -511,7 +556,7 @@ fn d3s_stream(k: u64) -> u64 {
             let j = 0;
             while v != 0 && j < V3T_AVMAX fuel V3T_AVMAX {
                 let e = v3t_av_ent(v);
-                if v3t_stamp(v3t_own(D3_O_STAMP), 1, e, ep) == 1 {
+                if v3t_stamp(v3t_own(D3Site.Stamp), 1, e, ep) == 1 {
                     d3s_acct_sync(e, k);
                     d3s_n_skeys = wadd(d3s_n_skeys, 1);
                 }
@@ -539,7 +584,7 @@ fn d3s_stream(k: u64) -> u64 {
             let j2 = 0;
             while u != 0 && j2 < V3T_SVMAX fuel V3T_SVMAX {
                 let s = v3t_sv_ent(u);
-                if v3t_stamp(v3t_own(D3_O_STAMP), 2, s, ep2) == 1 {
+                if v3t_stamp(v3t_own(D3Site.Stamp), 2, s, ep2) == 1 {
                     d3s_slot_e(s);
                     d3s_n_skeys = wadd(d3s_n_skeys, 1);
                 }
@@ -629,7 +674,7 @@ fn d3s_own() -> u64 {
 
 @span(bal, 32, ch, 32, cc, 32) fn d3s_aput(e: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
     d3s_own();
-    let rc = v3t_aput(v3t_own(D3_O_APUT), e, exists, nonce, bal, ch, cc);
+    let rc = v3t_aput(v3t_own(D3Site.Aput), e, exists, nonce, bal, ch, cc);
     if d3s_live() == 1 {
         d3s_acct_e(e);
     }
@@ -638,7 +683,7 @@ fn d3s_own() -> u64 {
 
 @span(val, 32) fn d3s_sput(s: u64, val: u64) -> u64 {
     d3s_own();
-    let rc = v3t_sput(v3t_own(D3_O_SPUT), s, val);
+    let rc = v3t_sput(v3t_own(D3Site.Sput), s, val);
     if d3s_live() == 1 {
         d3s_slot_e(s);
     }
@@ -647,7 +692,7 @@ fn d3s_own() -> u64 {
 
 @span(ch, 32) fn d3s_akill(e: u64, ch: u64) -> u64 {
     d3s_own();
-    let rc = v3t_akill(v3t_own(D3_O_AKILL), e, ch);
+    let rc = v3t_akill(v3t_own(D3Site.Akill), e, ch);
     if d3s_live() == 1 {
         d3s_acct_e(e);
     }
@@ -679,7 +724,7 @@ fn d3s_flush_cap() -> u64 {
     let i = 0;
     while i < n && i < D3S_CAP fuel D3S_CAP {
         let w = d3s_cap[i];
-        if (w & D3S_SLOT) == 0 && v3t_stamp(v3t_own(D3_O_STAMP), 1, w & D3S_E, ep) == 1 {
+        if (w & D3S_SLOT) == 0 && v3t_stamp(v3t_own(D3Site.Stamp), 1, w & D3S_E, ep) == 1 {
             if (w & D3S_RB) != 0 {
                 d3s_rebuild(w & D3S_E);
             } else {
@@ -692,7 +737,7 @@ fn d3s_flush_cap() -> u64 {
     i = 0;
     while i < n && i < D3S_CAP fuel D3S_CAP {
         let w2 = d3s_cap[i];
-        if (w2 & D3S_SLOT) != 0 && v3t_stamp(v3t_own(D3_O_STAMP), 2, w2 & D3S_E, ep2) == 1 {
+        if (w2 & D3S_SLOT) != 0 && v3t_stamp(v3t_own(D3Site.Stamp), 2, w2 & D3S_E, ep2) == 1 {
             d3s_slot_e(w2 & D3S_E);
         }
         i = i + 1;
@@ -705,7 +750,7 @@ fn d3s_flush_cap() -> u64 {
 // the undone writes touched; each is streamed at its restored value.
 fn d3s_revert(cp: u64) -> u64 {
     d3s_own();
-    let ow = v3t_own(D3_O_REVERT);
+    let ow = v3t_own(D3Site.Revert);
     if d3s_up == 0 || cp > v3t_jn {
         return v3t_revert(ow, cp);
     }
@@ -753,7 +798,7 @@ fn d3s_cap_slot(x: u64) -> u64 {
 // values.
 fn d3s_abort() -> u64 {
     d3s_own();
-    let ow = v3t_own(D3_O_ABORT);
+    let ow = v3t_own(D3Site.Abort);
     let o = v3t_open_slot();
     if d3s_up == 0 || o >= D3_OV {
         return v3t_abort(ow);
@@ -777,7 +822,7 @@ fn d3s_abort() -> u64 {
 // v3t_drop would), so r3 follows while x's slots still list their writes.
 fn d3s_drop(x: u64) -> u64 {
     d3s_own();
-    let ow = v3t_own(D3_O_DROP);
+    let ow = v3t_own(D3Site.Drop);
     if d3s_up == 1 && x < D3_OV && v3t_state(x) == 2 && v3t_open_slot() == V3T_NONE {
         let t = v3t_tip_slot();
         if t < D3_OV && v3t_under(t, x) == 1 {
@@ -792,8 +837,15 @@ fn d3s_drop(x: u64) -> u64 {
 // becomes the head (nothing changes for r3); another fork's position is
 // synced to x first.
 fn d3s_commit1(x: u64) -> u64 {
+    let t0 = r3s_now();
+    let rc = d3s_commit10(x);
+    d3_lt(3, t0);
+    return rc;
+}
+
+fn d3s_commit10(x: u64) -> u64 {
     d3s_own();
-    let ow = v3t_own(D3_O_COMMIT);
+    let ow = v3t_own(D3Site.Commit);
     if d3s_up == 0 {
         return v3t_commit1(ow, x);
     }
@@ -819,19 +871,26 @@ fn d3s_commit1(x: u64) -> u64 {
 
 // --- roots ----------------------------------------------------------------------------
 
-// 1 when a worker's resident tries passed TL_D3_R3_MIB (its live units of
-// 128 bytes, r3_wstat 7, as of its last close).
+// 1 when a worker's resident tries passed TL_D3_R3_MIB: its pool footprint
+// in units of 128 bytes (r3_wstat 23, store/r3.tl r3_foot: what its pages
+// hold, free lists and the prefaulted step included), as of its last close.
+// At 75 GiB, 150k offered, a worker's footprint (1,280 MiB) matched its
+// private dirty memory (1,324 MiB); the rest of its RSS (884 MiB) was pages
+// shared with the stager and its siblings, counted once. TL_D3_R3_XU
+// (tests) counts live units (r3_wstat 7) instead.
 fn d3s_over() -> u64 {
     if d3s_mib == 0 && d3s_xu == 0 {
         return 0;
     }
     let lim = wmul(d3s_mib, 8192);
+    let k = 23;
     if d3s_xu != 0 {
         lim = d3s_xu;
+        k = 7;
     }
     let w = 0;
     while w < d3s_nw && w < 16 fuel 16 {
-        if r3_wstat(w, 7) > lim {
+        if r3_wstat(w, k) > lim {
             return 1;
         }
         w = w + 1;
@@ -839,8 +898,9 @@ fn d3s_over() -> u64 {
     return 0;
 }
 
-// 1 when no published entry the stager has not taken is an xe block (its
-// writes are in xe's ring, which a catch-up does not read).
+// 1 when no published entry the stager has not taken is an xe block: xe's
+// seam restarts r3 itself between blocks (node/state_disk3_xe.tl d3e_xrs),
+// where it knows which of its pending blocks r3 holds above the head.
 fn d3s_xe_free() -> u64 {
     let q0 = d3x_cr(D3X_TAKEN);
     let h = bufaddr(d3s_xh);
@@ -856,12 +916,14 @@ fn d3s_xe_free() -> u64 {
 }
 
 // The published entries [a, b) streamed into r3 as its records: account
-// deletes and puts, slots by hashed key (codes are not r3's).
+// deletes and puts, slots by hashed key (codes are not r3's); an xe
+// block's from xe's ring (node/state_disk3_xe.tl d3e_xcatch).
 fn d3s_xcatch(a: u64, b: u64) -> u64 {
-    let p = r3_prod(D3S_P_XCATCH);
+    let p = r3_prod(D3sProd.Xcatch);
     let h = bufaddr(d3s_xh);
     let o = bufaddr(d3s_xo);
     let m = 0;
+    let bad = 0;
     let k = 0;
     while k < 1024 && wadd(a, k) < b fuel 1024 {
         let q = wadd(a, k);
@@ -875,88 +937,136 @@ fn d3s_xcatch(a: u64, b: u64) -> u64 {
             let kind = pf_r64(o, 192, 0);
             let n = pf_r64(o, 192, 8);
             if n < 16 || n > 192 {
-                return d3s_fail(D3S_E_XOP);
+                bad = 1;
+                break;
             }
             d3x_get_at(wadd(at, 16), o, 192, 16, n - 16);
-            if d3s_xcan == 1 {
-                kind = 0;
-            }
-            if kind == D3X_OPDEL {
+            // the test builds' canary: no record (tests/d3_canary.tl)
+            kind = d3t_s_kind(kind);
+            if kind == D3xOp.Del {
                 r3_delacct(p, mpt_sl(o, 192, 40, 32));
                 m = wadd(m, 1);
-            } else if kind == D3X_OPPUT {
+            } else if kind == D3xOp.Put {
                 r3_acct(p, mpt_sl(o, 192, 40, 32), pf_r64(o, 192, 72), mpt_sl(o, 192, 80, 32), mpt_sl(o, 192, 112, 32), mpt_sl(o, 192, 144, 32));
                 m = wadd(m, 1);
-            } else if kind == D3X_OPSLOT {
+            } else if kind == D3xOp.Slot {
                 r3_slot(p, mpt_sl(o, 192, 40, 32), mpt_sl(o, 192, 104, 32), mpt_sl(o, 192, 136, 32));
                 m = wadd(m, 1);
             }
             at = wadd(at, n);
             i = i + 1;
         }
+        if bad == 0 && (pf_r64(h, 128, 48) & D3X_FXE) != 0 && d3t_s_noxe() == 0 {
+            let c = d3e_xcatch(p, pf_r64(h, 128, 96), pf_r64(h, 128, 104));
+            if c == 18446744073709551615 {
+                bad = 1;
+            } else {
+                m = wadd(m, c);
+            }
+        }
+        if bad == 1 {
+            break;
+        }
         k = k + 1;
+    }
+    if bad == 1 {
+        return d3s_fail(D3S_E_XOP);
     }
     d3s_n_xcatch = wadd(d3s_n_xcatch, m);
     return m;
 }
 
-// TL_D3S_XCAN (tests): 1 the catch-up streams no record, 2 it
-// starts one entry late (P + 1); either must fail the run. 3: the stager
-// makes r3's own region read-only in the workers it forks, so they die and
-// the error line must name their signal.
-var d3s_xcan: u64;
+// The catch-up's canaries live in the test builds only
+// (tests/d3_canary.tl d3t_s_*, d3t_x_ro).
 // a restart under the stager that failed (the error line's number; exit 74):
-// a catch-up entry's op of a size no op has, r3_rings_reset refused, no ack
-// from the stager
+// a catch-up entry's op of a size no op has (or an xe block's range wider
+// than xe's ring), r3_rings_reset refused, no ack from the stager, xe's
+// pending blocks below r3's position not on a path to the head
 const D3S_E_XOP = 120;
 const D3S_E_XRESET = 121;
 const D3S_E_XACK = 122;
-var d3s_k_xcan: [u8; 16] = "TL_D3S_XCAN=";
+const D3S_E_XPATH = 123;
+const D3S_E_XVIEW = 124;           // TL_D3X_SETTLE=stream: the validator's view is not the store the workers forked over
 
 // r3 restarted under the stager between blocks: the workers stopped, the
 // rings reset, the stager forks the new ones over its store (every layer
-// merged into its pages, so they read the pages alone at entry P), and
-// the published entries from P stream in; the kept slots and the path
-// stream at the next sync, as after any restart.
+// merged into its pages, so they read the pages alone at entry P; with
+// TL_D3X_SETTLE=stream over the pages as they are, and the finalized
+// layers above them stream in first), and the published entries from P
+// stream in, then xe's pending blocks below r3's position
+// (node/state_disk3_xe.tl d3e_xpath); the kept slots and the path stream
+// at the next sync, as after any restart.
 fn d3s_xrestart() -> u64 {
-    r3_stop(r3_prod(D3S_P_STOP));
+    r3_stop(r3_prod(D3sProd.Stop));
+    // the first step that failed (one exit for them all)
+    let e = 0;
     if r3_rings_reset(d3s_nw, d3s_flush) != 0 {
-        return d3s_fail(D3S_E_XRESET);
+        e = D3S_E_XRESET;
     }
-    // the slots the validator reserved at open: the stager releases them
-    let w = 0;
-    while w < 16 fuel 16 {
-        if v3p_slot[w] != 0 {
-            r3_shw(1024 * w + R3_C_SLOT, v3p_slot[w]);
-            v3p_slot[w] = 0;
+    let pq = D3X_NONE;
+    if e == 0 {
+        // the slots the validator reserved at open: the stager releases them
+        let w = 0;
+        while w < 16 fuel 16 {
+            if v3p_slot[w] != 0 {
+                r3_shw(1024 * w + R3_C_SLOT, v3p_slot[w]);
+                v3p_slot[w] = 0;
+            }
+            w = w + 1;
         }
-        w = w + 1;
+        pq = d3x_r3_request(d3s_nw, d3s_flush);
+        if pq == D3X_NONE {
+            e = D3S_E_XACK;
+        }
     }
-    let pq = d3x_r3_request(d3s_nw, d3s_flush);
-    if pq == D3X_NONE {
-        return d3s_fail(D3S_E_XACK);
+    if e == 0 {
+        // the test builds' canary: one entry late (tests/d3_canary.tl)
+        pq = d3t_s_pq(pq);
+        d3s_up = 1;
+        // r3 holds nothing above the entries: the next sync streams the
+        // whole kept path (as d3s_pins resets it for a restart over the
+        // pages)
+        d3s_np = 0;
+        d3s_top = V3T_NONE;
+        d3s_fins = 0;
+        if d3x_stream == 1 {
+            // the workers read the pages as the stager had them: its
+            // finalized layers above them first (node/state_disk3_stx.tl
+            // d3x_r3_layers)
+            let lm = d3x_r3_layers();
+            if lm == D3X_NONE {
+                e = D3S_E_XVIEW;
+            } else {
+                d3s_n_xcatch = wadd(d3s_n_xcatch, lm);
+            }
+        }
     }
-    if d3s_xcan == 2 {
-        pq = wadd(pq, 1);
+    if e == 0 {
+        d3s_xcatch(pq, d3x_put);
+        let xp = d3e_xpath(r3_prod(D3sProd.Xcatch));
+        if xp == 18446744073709551615 {
+            e = D3S_E_XPATH;
+        } else {
+            d3s_n_xcatch = wadd(d3s_n_xcatch, xp);
+        }
     }
-    d3s_up = 1;
-    // r3 holds nothing above the entries: the next sync streams the whole
-    // kept path (as d3s_pins resets it for a restart over the pages)
-    d3s_np = 0;
-    d3s_top = V3T_NONE;
-    d3s_fins = 0;
-    d3s_xcatch(pq, d3x_put);
+    if e != 0 {
+        return d3s_fail(e);
+    }
     d3s_warm(0);
     d3s_n_xrest = wadd(d3s_n_xrest, 1);
     d3s_n_restart = wadd(d3s_n_restart, 1);
     // one line a restart (its number, the close it follows, the entries
-    // caught up), for the merges' history in a node log
+    // caught up, the idles past the budget whose restart waited so far: xe's
+    // seam, d3e_xrs), for the merges' history in a node log
     d3_say(bufaddr(d3s_m_xr), 32);
     put_num(d3s_n_xrest);
     put(32);
     put_num(d3s_bn);
     put(32);
     put_num(wsub(d3x_put, pq));
+    put(32);
+    put_num(d3s_n_xdefer);
     put(10);
     flush();
     return 0;
@@ -973,7 +1083,7 @@ var d3s_m_xr: [u8; 32] = "state_disk3: r3 restart ";
 }
 
 // The root of close bn made early (node/state_disk3.tl state_root_pre).
-@span(out32, 32) fn d3s_take_pre(bn: u64, out32: u64) -> u64 {
+@span(out32, 32) fn d3s_take_pre(bn: R3Close, out32: u64) -> u64 {
     d3s_take(bn, out32);
     d3s_ns = wadd(d3s_ns, wsub(r3s_now(), d3s_pt0));
     return 0;
@@ -984,7 +1094,7 @@ var d3s_m_xr: [u8; 32] = "state_disk3: r3 restart ";
 // number, for d3s_take. A root the pipeline deferred is collected first
 // when r3 restarts (a restart forgets its roots) or the close is 32 past
 // it (r3 keeps the last 64).
-fn d3s_post() -> u64 {
+fn d3s_post() -> R3Close {
     d3_owner();
     let dch = 0;
     if d3x_on == 1 {
@@ -1019,15 +1129,93 @@ fn d3s_post() -> u64 {
     d3s_pt0 = r3s_now();
     d3s_ctop = d3_top();
     d3s_cbn = d3s_bn;
-    r3_close(r3_prod(D3S_P_CLOSE), d3s_bn);
+    r3_close(r3_prod(D3sProd.Close), d3s_bn);
     let bn = d3s_bn;
     d3s_bn = wadd(d3s_bn, 1);
+    d3s_evict();
     return bn;
+}
+
+// After a close, under the stager with TL_D3_R3_EVICT=K: when the stager
+// published a generation newer than the last eviction's (node/
+// state_disk3_stx.tl d3x_gen_note: with the r3 close of the block its pages
+// hold) and some worker's pool footprint passed three quarters of its
+// budget (TL_D3_R3_EVALL=1: always), every worker moves its view to that
+// generation and frees the storage tries untouched since that close and
+// for K closes (store/r3.tl r3_evict). A worker that cannot move refuses
+// (r3_wstat 25). The restart past the budget (d3s_over) stays the fallback.
+fn d3s_evict() -> u64 {
+    if d3s_evk == 0 || d3x_on != 1 || d3s_inl == 1 || d3s_up != 1 {
+        return 0;
+    }
+    d3x_gen_read();
+    if d3x_ggen == 0 || d3x_gcl == 0 || d3x_ggen == d3s_evgen {
+        return 0;
+    }
+    if d3s_evall != 1 && d3s_near() == 0 {
+        return 0;
+    }
+    let e = wsub(d3x_gcl, 1);
+    if d3s_evcan == 1 {
+        e = wsub(d3s_bn, 1);
+    }
+    if e >= d3s_bn {
+        return 0;
+    }
+    r3_evict(r3_prod(D3sProd.Evict), e, d3s_bn, d3s_evk, wsub(d3x_ggen, 1));
+    d3s_evgen = d3x_ggen;
+    d3s_n_evict = wadd(d3s_n_evict, 1);
+    // one line an eviction (at most one a generation): its number, the
+    // close it names, the generation, the tries freed and refused so far
+    d3_say(bufaddr(d3s_m_ev3), 24);
+    put_num(d3s_n_evict);
+    put(32);
+    put_num(e);
+    put(32);
+    put_num(wsub(d3x_ggen, 1));
+    put(32);
+    put_num(d3s_evstat(1));
+    put(32);
+    put_num(d3s_evstat(2));
+    put(10);
+    flush();
+    return 0;
+}
+
+// 1 when some worker's pool footprint passed three quarters of
+// TL_D3_R3_MIB.
+fn d3s_near() -> u64 {
+    if d3s_mib == 0 {
+        return 0;
+    }
+    let lim = wmul(d3s_mib, 6144);
+    let w = 0;
+    while w < d3s_nw && w < 16 fuel 16 {
+        if r3_wstat(w, 23) > lim {
+            return 1;
+        }
+        w = w + 1;
+    }
+    return 0;
+}
+
+// Evictions asked, tries the workers freed, and evictions a worker refused.
+fn d3s_evstat(i: u64) -> u64 {
+    if i == 0 {
+        return d3s_n_evict;
+    }
+    let s = 0;
+    let w = 0;
+    while w < d3s_nw && w < 16 fuel 16 {
+        s = wadd(s, r3_wstat(w, 23 + i));
+        w = w + 1;
+    }
+    return s;
 }
 
 // Root bn (a close d3s_post made) into out32, waiting while r3's workers
 // root it; r3 failed: exit 74.
-@span(out32, 32) fn d3s_take(bn: u64, out32: u64) -> u64 {
+@span(out32, 32) fn d3s_take(bn: R3Close, out32: u64) -> u64 {
     let e = r3_root(bn, out32);
     if e != 0 {
         return d3s_fail(e);
@@ -1042,7 +1230,7 @@ var d3s_pt0: u64;                  // d3s_post's close time (ns)
 // the close before) into d3s_srs as v2 takes them (store/v2_wal.tl
 // v2_finalize_given's srs: hashed owner | storage root | exists): their
 // bytes, or D3_NONE when the export is gone or overflowed.
-fn d3s_give(bn: u64) -> u64 {
+fn d3s_give(bn: R3Close) -> u64 {
     let n = r3_sroot_n(bn);
     if n == R3_SR_NONE || n > V2G_SRCAP {
         return D3_NONE;
@@ -1177,7 +1365,7 @@ fn d3s_fin(x: u64) -> u64 {
         srn = d3s_give(d3s_cbn);
     }
     if srn > 75497472 {
-        return d3s_fail(R3_E_EXPORT);
+        return d3s_fail(R3Err.Export);
     }
     // the second close's bucket records (no kept layer is left: the arena's
     // start is free)
@@ -1197,25 +1385,22 @@ fn d3s_fin(x: u64) -> u64 {
         d3_stage_path(x, V3T_NONE);
     }
     d3s_n_fin = wadd(d3s_n_fin, 1);
-    if d3s_canary != 0 && d3s_n_fin == d3s_canary {
-        // the canary: a root off by a bit (the store's own checks, a merge's
-        // or the next block's parent check, must catch it)
-        d3s_fr[31] = d3s_fr[31] ^ 1;
-    }
+    // the test builds' canary: a root off by a bit (tests/d3_canary.tl)
+    d3t_fin(d3s_n_fin, bufaddr(d3s_fr));
     if d3x_on == 1 {
         // the stager stages and finalizes it (node/state_disk3_stx.tl)
-        v3t_store_ahead(v3t_own(D3_O_STORE));
+        v3t_store_ahead(v3t_own(D3Site.Store));
         let q = d3x_build(x, d3s_cbn, srn, 1, bufaddr(d3s_fr));
         d3x_publish(q, wadd(v3t_epoch, 1), bufaddr(d3s_fr));
         d3x_n_fpub = wadd(d3x_n_fpub, 1);
         return 0;
     }
-    v3t_store_ahead(v3t_own(D3_O_STORE));
+    v3t_store_ahead(v3t_own(D3Site.Store));
     d3s_bk_hand(d3_onum[x], 0, bkn);
     v3p_note_staged();
     let sn = srn;
     if sn > 75497472 {
-        return d3s_fail(R3_E_EXPORT);
+        return d3s_fail(R3Err.Export);
     }
     let rc = d3s_agree(v2_finalize_given(d3_onum[x], bufaddr(d3s_fr), mpt_sl(bufaddr(d3s_srs), 75497472, 0, sn), sn), d3_onum[x]);
     d3_rc(rc, 6);
@@ -1245,8 +1430,17 @@ var d3s_fr: [u8; 32];
 const D3S_BKA = 268435456;         // the records' arena (NORESERVE): kept slots' as a ring, a finalization's at 0
 const D3S_BKE = 296;               // one record (r3's R3_BKE, v2's V2F_RE)
 var d3s_bka: u64;
-var d3s_kbo: [u64; 1040];          // per kept slot: its records' offset in the arena
-var d3s_kbn: [u64; 1040];          //   and bytes (0: none)
+// Per kept slot: its records' position in the kept ring and their bytes (0:
+// none). Positions are absolute (64-bit, from 0 at an empty chain; the
+// offset in the arena is the position modulo the ring's size, d3s_bkring),
+// so the chain's span from its bottom slot's position to its top's end is a
+// difference at full width: a full ring (span = size) and an empty one
+// (span 0) never meet at one offset.
+var d3s_kbo: [u64; 1040];
+var d3s_kbn: [u64; 1040];
+var d3s_bkcap: u64;                // the kept ring's bytes: D3S_BKA (the test builds: TL_D3S_BKR records, tests/d3_canary.tl)
+var d3s_n_bkwrap: u64;             // keeps placed at the ring's start (the end had no room)
+var d3s_n_bkfull: u64;             // keeps that filled the ring exactly
 var d3s_loads: u64;                // v2's trie loads (v2g_stat 11) at r3's (re)start
 var d3s_n_bk: u64;                 // records handed to v2
 var d3s_n_bkx: u64;                // finalizations with none (gone, overflowed or no room)
@@ -1272,7 +1466,7 @@ var d3s_bkready: u64;
 
 // r3's records of close bn into the arena at off, when they fit in room
 // bytes: their bytes, or 0 (gone, overflowed, or no room).
-fn d3s_bk_copy(bn: u64, off: u64, room: u64) -> u64 {
+fn d3s_bk_copy(bn: R3Close, off: u64, room: u64) -> u64 {
     if d3s_bka == 0 {
         return 0;
     }
@@ -1289,18 +1483,15 @@ fn d3s_bk_copy(bn: u64, off: u64, room: u64) -> u64 {
         r3_bk_get(bn, k, d3s_bkat(wadd(off, wmul(k, D3S_BKE)), D3S_BKE));
         k = k + 1;
     }
-    if v3p_canary == 5 && n > 0 {
-        // the canary: the first record's leaf count off by one (a self-check
-        // merge must halt: V2_HALT + 26)
-        let c = d3s_bkat(wadd(off, 124), 1);
-        store8(c, load8(c) ^ 1);
-    }
+    // the test builds' canary: the first record's leaf count off by one
+    // (tests/d3_canary.tl)
+    d3t_bk(off, n);
     return bytes;
 }
 
 // Block's records (n bytes at off in the arena) pending for its next
 // finalization; n 0 clears any left pending.
-fn d3s_bk_hand(block: u64, off: u64, n: u64) -> u64 {
+fn d3s_bk_hand(block: BlockNum, off: u64, n: Len) -> u64 {
     if n == 0 || d3s_bka == 0 || off > D3S_BKA || n > D3S_BKA - off {
         d3s_n_bkx = wadd(d3s_n_bkx, 1);
         return v2g_buckets(block, bufaddr(d3s_k), 0);
@@ -1313,12 +1504,59 @@ fn d3s_bk_hand(block: u64, off: u64, n: u64) -> u64 {
     return 0;
 }
 
+// The kept ring's size in bytes: D3S_BKA, or the test size (TL_D3S_BKR).
+@total fn d3s_bkring() -> u64 {
+    if d3s_bkcap < D3S_BKE || d3s_bkcap > D3S_BKA {
+        return D3S_BKA;
+    }
+    return d3s_bkcap;
+}
+
+const D3S_NOPOS = 18446744073709551615;
+
+// Where bytes of records go in a kept ring of cap bytes after the chain
+// [b0, e) (absolute positions, e - b0 at most cap): e when they fit
+// between the chain's end and the ring's end (or up to the bottom slot's
+// records, when the chain wrapped), else the ring's next start when they
+// fit there below the bottom slot's records, else D3S_NOPOS. Every byte
+// placed is outside [b0, e) modulo cap: the span from b0 to the placed
+// end is at most cap.
+@total fn d3s_bk_place(e: u64, b0: u64, cap: u64, bytes: u64) -> u64 {
+    if cap == 0 || e < b0 || wsub(e, b0) > cap || bytes == 0 || bytes > cap {
+        return D3S_NOPOS;
+    }
+    let free = wsub(cap, wsub(e, b0));
+    let off = e % cap;
+    let room = wsub(cap, off);
+    if room > free {
+        room = free;
+    }
+    if bytes <= room {
+        return e;
+    }
+    if off > 0 && free > wsub(cap, off) && bytes <= wsub(free, wsub(cap, off)) {
+        return wadd(e, wsub(cap, off));
+    }
+    return D3S_NOPOS;
+}
+
+// The bytes of r3's records of close bn, or 0 (gone or overflowed).
+fn d3s_bk_bytes(bn: R3Close) -> u64 {
+    let n = r3_bk_n(bn);
+    if n == R3_SR_NONE || n > V2F_PCAP {
+        return 0;
+    }
+    return wmul(n, D3S_BKE);
+}
+
 // Kept slot x's records copied from close bn into the arena's ring, after
-// the kept chain's (x not yet on it; w 0: none).
-fn d3s_bk_keep(x: u64, bn: u64, w: u64) -> u64 {
+// the kept chain's (x not yet on it; w 0: none), where d3s_bk_place puts
+// them.
+fn d3s_bk_keep(x: u64, bn: R3Close, w: u64) -> u64 {
     if x >= D3_OV {
         return 0;
     }
+    let cap = d3s_bkring();
     let e = 0;
     let b0 = 0;
     if d3_nk > 0 && d3_nk <= 64 {
@@ -1331,23 +1569,26 @@ fn d3s_bk_keep(x: u64, bn: u64, w: u64) -> u64 {
     }
     d3s_kbo[x] = e;
     d3s_kbn[x] = 0;
-    if w == 0 || e > D3S_BKA {
+    if w == 0 || d3s_bka == 0 {
         return 0;
     }
-    if e >= b0 {
-        // live [b0, e): after it, else from 0 up to b0
-        let n = d3s_bk_copy(bn, e, D3S_BKA - e);
-        if n == 0 && b0 > 0 {
-            n = d3s_bk_copy(bn, 0, b0);
-            if n != 0 {
-                d3s_kbo[x] = 0;
-            }
-        }
-        d3s_kbn[x] = n;
+    let bytes = d3s_bk_bytes(bn);
+    let pos = d3s_bk_place(e, b0, cap, bytes);
+    if pos == D3S_NOPOS {
         return 0;
     }
-    // wrapped: live [b0, end) and [0, e)
-    d3s_kbn[x] = d3s_bk_copy(bn, e, b0 - e);
+    let n = d3s_bk_copy(bn, pos % cap, bytes);
+    if n == 0 {
+        return 0;
+    }
+    d3s_kbo[x] = pos;
+    d3s_kbn[x] = n;
+    if pos != e {
+        d3s_n_bkwrap = wadd(d3s_n_bkwrap, 1);
+    }
+    if wsub(wadd(pos, n), b0) == cap {
+        d3s_n_bkfull = wadd(d3s_n_bkfull, 1);
+    }
     return 0;
 }
 
@@ -1357,17 +1598,17 @@ fn d3s_bk_kept(x: u64) -> u64 {
     if d3s_up == 0 || x >= D3_OV {
         return 0;
     }
-    return d3s_bk_hand(d3_onum[x], d3s_kbo[x], d3s_kbn[x]);
+    return d3s_bk_hand(d3_onum[x], d3s_kbo[x] % d3s_bkring(), d3s_kbn[x]);
 }
 
 // "r3 roots= live= syncs= synced= rebuilt= restarts= finchecked= rootns="
 // (tests: tests/node/state_disk3/run.sh reads it).
-var d3s_words: [u8; 192] = "r3 roots=| live=| syncs=| synced=| rebuilt=| restarts=| finchecked=| rootns=| kept=| keeprefused=| bkrec=| bknone=| depthrestarts=| bkinst=| bkcmp=|";
+var d3s_words: [u8; 192] = "r3 roots=| live=| syncs=| synced=| rebuilt=| restarts=| finchecked=| rootns=| kept=| keeprefused=| bkrec=| bknone=| depthrestarts=| bkinst=| bkcmp=| bkwrap=| bkfull=|";
 
 fn d3s_report() -> u64 {
     let k = 0;
     let i = 0;
-    while k < 15 fuel 15 {
+    while k < 17 fuel 17 {
         while i < 192 && d3s_words[i] != '|' fuel 192 {
             put(d3s_words[i]);
             i = i + 1;
@@ -1380,6 +1621,17 @@ fn d3s_report() -> u64 {
     }
     put(10);
     flush();
+    if d3s_evk != 0 {
+        // "state_disk3: r3 evictions N tries T refused F"
+        d3_say(bufaddr(d3s_m_ev0), 32);
+        put_num(d3s_evstat(0));
+        d3_say(bufaddr(d3s_m_ev1), 8);
+        put_num(d3s_evstat(1));
+        d3_say(bufaddr(d3s_m_ev2), 16);
+        put_num(d3s_evstat(2));
+        put(10);
+        flush();
+    }
     // the stager's (node/state_disk3_stx.tl)
     return d3x_report();
 }
@@ -1389,7 +1641,8 @@ fn d3s_report() -> u64 {
 // from staging (each root checked against the sealed one), 8 ns from close
 // to root, 9 slots kept with r3's root, 10 keeps refused, 11 bucket records
 // handed to v2, 12 finalizations handed none, 13 restarts for a depth
-// change, 14 records v2's merges installed, 15 records they checked.
+// change, 14 records v2's merges installed, 15 records they checked, 16
+// keeps placed at the kept ring's start, 17 keeps that filled it exactly.
 @total fn d3s_stat(i: u64) -> u64 {
     if i == 0 {
         return d3s_up;
@@ -1436,5 +1689,16 @@ fn d3s_report() -> u64 {
     if i == 10 {
         return d3s_n_krefused;
     }
+    if i == 16 {
+        return d3s_n_bkwrap;
+    }
+    if i == 17 {
+        return d3s_n_bkfull;
+    }
     return d3s_ns;
 }
+
+unitless d3s_aput.nonce "the account nonce, kept u64: callers pass the literal 0 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+unitless d3s_bkat.off "an arena offset, kept u64: callers pass 0 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+unitless d3s_bk_copy.off "an arena offset, kept u64: callers pass 0 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+unitless d3s_bk_hand.off "an arena offset, kept u64: callers pass 0 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";

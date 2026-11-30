@@ -22,6 +22,8 @@
 // block's blob base fee from the head's excess and used blob gas
 // (LoadFee::blob_base_fee: node/rpc_fee.tl's Prague parameters).
 
+@deterministic;
+
 const RG_BLOCKS = 20;          // gpo.blocks
 const RG_PCT = 60;             // gpo.percentile
 const RG_SAMPLE = 3;           // SAMPLE_NUMBER
@@ -48,10 +50,17 @@ var rg_nv: u64;
 
 // The cache entry of store slot s (s < RS_SLOTS), filled from its block
 // when stale: its first word in rg_cache. A slot past RS_SLOTS halts.
-fn rg_block(s: u64) -> u64 {
+// rg_block's cache, mapped on first use (at startup by node/val_glue.tl
+// nd_warm).
+@total fn rg_cache_buf() -> u64 {
     if rg_cache == 0 {
         rg_cache = nd_mmap(RG_CN);
     }
+    return 0;
+}
+
+fn rg_block(s: u64) -> u64 {
+    rg_cache_buf();
     if s >= RS_SLOTS {
         exit(99);
     }
@@ -256,3 +265,5 @@ var rpc_gas_ret: u64;
     if rq_eq(m, mn, rn_blobBaseFee) == 1 { rpc_gas_ret = m_blob_base_fee(); return 1; }
     return 0;
 }
+
+unitless rpc_gas_ret "the return value of the gas method rpc_gas_dispatch ran (its status), not gas";

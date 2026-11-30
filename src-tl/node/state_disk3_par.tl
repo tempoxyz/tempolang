@@ -69,6 +69,8 @@
 //
 // Checked.
 
+@deterministic;
+
 const D3W_MAXW = 32;               // workers at most
 const D3W_KEEP = 8;                // v2 reader slots d3w_reserve leaves free
 const D3W_HN = 64;                 // hand descriptors (a ring)
@@ -141,7 +143,7 @@ var d3w_tok: [u64; 32];
 // ring's next byte (L, absolute), 4 and 5 the export being written: bytes,
 // ops (L), 6 hands made (L), 7 1 in a claimed worker, 8 its index, 9 its
 // base's last write position, 10 the hand of its block (0 none), 11
-// TL_D3W_CAN, 12 and 13 the base's ring bytes: lowest start, highest end.
+// unused (the test builds' canary knob was here), 12 and 13 the base's ring bytes: lowest start, highest end.
 var d3w_v: [u64; 16];
 var d3w_c: u64;                    // D3W_TB, shared (a span global: d3w_reserve)
 var d3w_xr: u64;                   // D3W_XB, shared
@@ -155,11 +157,8 @@ var d3w_hpn: [u64; 64];            // its path slots
 var d3w_hnc: [u64; 64];            // of them committed since
 var d3w_d: [u8; 2048];             // a descriptor copied
 var d3w_hd: [u8; 24];
-// TL_D3W_CAN (tests): 1 no base, 2 the base's wipes dropped, 3 the ring
-// moved under the reads (d3w_hand publishes a cut to 0 in the word of a
-// hand with ring segments), 4 the worker writes the table (92), 5 it
-// reaches r3's stream (100)
-var d3w_kcan: [u8; 16] = "TL_D3W_CAN=";
+// The worker's canaries live in the test builds only (tests/d3_canary.tl
+// d3t_w_*; node/state_disk3_canary_none.tl here).
 // counters (L's): hands, refusals, slots handed as ring entries, slots
 // exported, export ops, bytes and ns, hands marked, workers killed, arms,
 // arms refused; (the worker's) its last base's ns, ops, ring bytes, bases
@@ -317,7 +316,7 @@ fn d3w_reserve(n: u64) -> u64 {
     if v3t_isown() == 0 || d3_store != 1 || d3w_v[0] != 0 || d3w_c != 0 {
         return d3w_v[0];
     }
-    d3w_v[11] = d3_env_num(bufaddr(d3w_kcan), 11, 0, 0);
+    d3t_w_env();
     v2e_init();
     let free = 0;
     let i = 0;
@@ -457,10 +456,7 @@ fn d3w_hand(d32: u64) -> D3wHand {
         rops = wadd(rops, pf_r64(h, 24, 16));
         k = k + 1;
     }
-    if d3w_v[11] == 3 && k > 0 {
-        // the canary: a cut to position 0 published in its word
-        pf_w64(dp, D3W_HD, D3W_D_CUTLO, 0);
-    }
+    d3t_w_hand(dp, k);
     // the rest exported (with the open block's writes), its write bound
     // published first
     let t0 = r3s_now();
@@ -769,16 +765,7 @@ fn d3w_take(k: u64) -> u64 {
     d3w_v[8] = k;
     d3r_start(slot);
     v3t_rdhold_set();
-    if d3w_v[11] == 4 {
-        // a write to the table: the owner's token halts here (92)
-        v3t_own(D3_O_KID);
-        exit(D3W_X_BAD);
-    }
-    if d3w_v[11] == 5 && d3s_up == 1 {
-        // r3's stream: its producer's token halts here (100)
-        r3_prod(D3S_P_CLOSE);
-        exit(D3W_X_BAD);
-    }
+    d3t_w_claim();
     return 0;
 }
 
@@ -855,7 +842,7 @@ fn d3w_base(h: u64) -> u64 {
     }
     d3r_base_begin(wadd(pf_r64(dc, D3W_HD, D3W_D_ROPS), pf_r64(dc, D3W_HD, D3W_D_XO)));
     let rc = 0;
-    if d3w_v[11] != 1 {
+    if d3t_w_nobase() == 0 {
         rc = d3w_apply();
     }
     d3w_v[9] = d3r_base_end();
@@ -876,10 +863,7 @@ fn d3w_base(h: u64) -> u64 {
 fn d3w_apply() -> u64 {
     let dc = bufaddr(d3w_d);
     let nr = pf_r64(dc, D3W_HD, D3W_D_NR);
-    let nowipe = 0;
-    if d3w_v[11] == 2 {
-        nowipe = 1;
-    }
+    let nowipe = d3t_w_nowipe();
     d3w_v[12] = D3W_MAX;
     d3w_v[13] = 0;
     d3w_ct[12] = 0;
@@ -927,7 +911,7 @@ fn d3w_held(h: u64) -> u64 {
     if d3w_live(h) == 0 {
         return 0;
     }
-    if nr > 0 && (cl < d3w_v[13] || hm > wadd(d3w_v[12], D3X_AB)) {
+    if nr > 0 && (cl < d3w_v[13] || hm > wadd(d3w_v[12], d3x_ringb())) {
         return 0;
     }
     if xn > 0 && xe > wadd(xs, D3W_XB) {
@@ -935,3 +919,6 @@ fn d3w_held(h: u64) -> u64 {
     }
     return 1;
 }
+
+unitless d3w_cr.off "an offset in the workers control page, kept u64: callers pass D3W_C_* consts and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+unitless d3w_cw.off "an offset in the workers control page, kept u64: callers pass D3W_C_* consts and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";

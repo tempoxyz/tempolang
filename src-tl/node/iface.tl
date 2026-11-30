@@ -1,6 +1,6 @@
 // Block import interfaces (node lane). Each function here is a seam owned by
 // another lane; this file declares them and their result globals, and the
-// stub bodies (IF_UNAVAILABLE) live in node/iface_*_stub.tl so the
+// stub bodies (IfRes.Unavailable) live in node/iface_*_stub.tl so the
 // import pipeline (node/import.tl) runs end to end today and counts how far
 // each block gets. An owning lane replaces a stub by shipping a file that
 // defines the same function and dropping this one from the build list.
@@ -8,13 +8,20 @@
 // Conventions: every argument is a u64; byte strings are arena addresses
 // (an address is 20 bytes, a hash or U256 word 32 bytes, big-endian);
 // functions return a status, and further results go in the if_* globals.
-// tx is a codec pool slot of kind K_TX (node/tempo.tl): po[tx] = the type
+// tx is a codec pool slot of kind FieldKind.Tx (node/tempo.tl): po[tx] = the type
 // byte, pv[tx] = the struct slot of its fields.
 
-const IF_OK = 0;
-const IF_UNAVAILABLE = 1;   // stub: the owning lane has not implemented it
-const IF_INVALID = 2;       // the input is invalid (block must be rejected)
-const IF_NOT_PRECOMPILE = 3; // precompile dispatch: no precompile at that address
+@deterministic;
+
+// The node/iface.tl seam's results (a state backend, the precompile
+// dispatch): node/iface.tl declares them, and a program that links a
+// stub in its place declares the same enum.
+enum IfRes {
+    Ok,
+    Unavailable,  // stub: the owning lane has not implemented it
+    Invalid,  // the input is invalid (block must be rejected)
+    NotPrecompile,  // precompile dispatch: no precompile at that address
+}
 const XE_PASS = 1000;       // src-tl/xe's xe_run_tx: not run by xe, the import runs exec_tx
 
 // Block environment: an arena record of BE_SIZE bytes filled by
@@ -33,31 +40,41 @@ const BE_PREVRANDAO = 104;  // 32 bytes (mix hash)
 const BE_PARENT_HASH = 136; // 32 bytes
 const BE_BEACON_ROOT = 168; // 32 bytes (parent beacon block root, zero if absent)
 const BE_SIZE = 200;
+// The env record's quantity fields (tl0c/units.tl): load64(env + BE_NUMBER) is a
+// BlockNum, a store there takes one, and so on.
+field BE_NUMBER: BlockNum;
+field BE_TIMESTAMP: Timestamp;
+field BE_MILLIS: Millis;
+field BE_GAS_LIMIT: Gas;
+field BE_BASE_FEE: GasPrice;
+field BE_GENERAL_GAS: Gas;
+field BE_SHARED_GAS: Gas;
+field BE_CHAIN_ID: ChainId;
 
 // --- sender recovery (lane node-tx) ---------------------------------------
 // Recovers the signer of tx (secp256k1, P256 or WebAuthn for 0x76 per its
 // signature type; fee payer is separate) and writes its 20-byte address to
-// out20. IF_INVALID for a bad signature.
+// out20. IfRes.Invalid for a bad signature.
 // Implemented by node/sighash.tl (built in after node/sig.tl), with the
 // crypto primitives from src-tl/crypto/hooks.tl;
 // it answers with the same 0 / 1 unavailable / 2 invalid convention.
 
 // --- execution (lane tl-exec, agent 44) -----------------------------------
 // Executes tx from sender (20 bytes at sender) in env (BE_* record) against
-// the state behind the state_* functions, applying its writes. On IF_OK
+// the state behind the state_* functions, applying its writes. On IfRes.Ok
 // sets: if_success (1 success, 0 revert/halt), if_gas_used (gas charged to
 // this tx, refunds applied), if_logs / if_logs_len (the RLP list of its logs,
-// each [address, [topics...], data], as receipts encode them). IF_INVALID:
+// each [address, [topics...], data], as receipts encode them). IfRes.Invalid:
 // the tx is not includable (nonce, balance, gas limit), so the block is bad.
 var if_success: u64;
 var if_extra: u64;      // the block's header extra data (import.tl, before exec_block_end)
-var if_extra_len: u64;
-var if_epoch_len: u64;  // the chain's epoch length (the follower's E line; 0: 21600, presto)
+var if_extra_len: Len;
+var if_epoch_len: Len;  // the chain's epoch length (the follower's E line; 0: 21600, presto)
 var if_txquiet: u64;   // 1: exec_tx prints no TXG debug lines (replay)
 var if_nohist: u64;    // 1: commits file no history for older-block proofs (a replay with no RPC)
-var if_gas_used: u64;
+var if_gas_used: Gas;
 var if_logs: u64;
-var if_logs_len: u64;
+var if_logs_len: Len;
 // 0, or the receipt's tail the handler wrote with if_logs (node/handler.tl
 // hd_logs_build: import.tl imp_px_rt's layout, its bloom that list's), for
 // imp_receipt_put while if_logs is if_rtail + 267
@@ -67,10 +84,10 @@ var if_rtail: u64;
 // calls exec_par_run(tx, sender, env, rec, cap) -> the length of the record
 // it wrote at rec (the tx's node reads with their answers, its writes, its
 // result), or 0 when the tx must run on the committer. The committer calls
-// exec_par_commit(rec, n, env) -> IF_OK after replaying a record (n bytes:
+// exec_par_commit(rec, n, env) -> IfRes.Ok after replaying a record (n bytes:
 // every record call takes its length after it) whose reads
 // still hold (if_success, if_gas_used and if_logs set as exec_tx would),
-// IF_INVALID when one does not (nothing written), IF_UNAVAILABLE when a
+// IfRes.Invalid when one does not (nothing written), IfRes.Unavailable when a
 // write failed; exec_par_sync() before it runs exec itself; and
 // exec_par_begin(1) once the workers forked, exec_par_begin(0) after the
 // block (from then to there it notes every node write, so a record's read
@@ -88,6 +105,7 @@ var if_rtail: u64;
 // it to the committer with exec_par_fast(1); exec_par_trust(rec, n, env,
 // w, index, its bytes) takes a record on its index alone when it can.
 var if_root_here: u64; // 1: state roots only in this process (STATE_FILES=full with TL_FULL_R3=1: r3's producer, store/state_r3.tl): no build child
+unitless if_root_here "a 0/1 switch: state roots only in this process, not a root";
 var if_par_veto: u64;  // 1: every node read must happen in this process (trace capture; disk3's one-writer table): no workers, no build child
 
 
@@ -105,14 +123,14 @@ var if_par_veto: u64;  // 1: every node read must happen in this process (trace 
 
 // --- Tempo precompiles (lane precompiles, agent 45) -----------------------
 // Called by exec for a CALL to addr20 (20 bytes). Input is in_len bytes at
-// inp. IF_NOT_PRECOMPILE when addr20 is not a Tempo precompile. On IF_OK
+// inp. IfRes.NotPrecompile when addr20 is not a Tempo precompile. On IfRes.Ok
 // sets if_pc_success, if_pc_out / if_pc_out_len (return data, arena) and
 // if_pc_gas (gas used). caller20 and value32 are the call frame's caller and
 // value; state goes through the state_* functions.
 var if_pc_success: u64;
 var if_pc_out: u64;
-var if_pc_out_len: u64;
-var if_pc_gas: u64;
+var if_pc_out_len: Len;
+var if_pc_gas: Gas;
 
 
 // TIP-1114 configurable accounts (T14 0xef marker): exec calls this for a
@@ -181,7 +199,7 @@ var if_bh_miss: u64;
 // Account of addr20: sets if_nonce and writes balance (32) to bal32 and the
 // code hash (32) to codehash32. A missing account reads as nonce 0, balance
 // 0, code hash keccak("").
-var if_nonce: u64;
+var if_nonce: Nonce;
 // The record the full state (store/state.tl) last wrote for
 // bk_state_set_account or bk_state_sstore, maybe stale: exec/par_ahead.tl
 // logs it as a hint the workers take only when it holds that key
@@ -198,9 +216,9 @@ var if_rec: u64;
 //
 // fn state_config_commitment(addr20, out32) -> status
 // The commitment of addr20 into out32: zero when it has none or does not
-// exist. IF_UNAVAILABLE when the backend cannot tell (a witness node is
+// exist. IfRes.Unavailable when the backend cannot tell (a witness node is
 // missing; a prestate table at T14+, which never sees extensions);
-// IF_INVALID when the parent state's extension is not what Tempo decodes
+// IfRes.Invalid when the parent state's extension is not what Tempo decodes
 // (an empty fifth item, a tag other than 0x00, a length other than 33, an
 // explicit zero hash, extra items, or any extension before T14).
 //
@@ -230,7 +248,7 @@ var if_shint: u64;
 
 // Code for a code hash: sets if_code / if_code_len (arena).
 var if_code: u64;
-var if_code_len: u64;
+var if_code_len: Len;
 
 
 

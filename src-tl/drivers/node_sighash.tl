@@ -195,7 +195,7 @@ fn kv(w: u64, v: u64) -> u64 {
         let f = fld(s, T_SIG);
         let fl = pool_l(f);
         let fa = pool_span(f, fl);
-        e = sig_parse(DEC_DEP, fa, fl, SIGM_TEMPO);
+        e = sig_parse(DEC_DEP, fa, fl, SigMode.Tempo);
         if e != 0 {
             put_slbl(12);
             put(' ');
@@ -209,7 +209,7 @@ fn kv(w: u64, v: u64) -> u64 {
         }
         cnt_sig[st] = wadd(cnt_sig[st], 1);
         par = 0;
-        if sg_prim == SG_SECP {
+        if sg_prim == SigType.Secp {
             par = sg_par;
         }
         // r and s lie in the signature's bytes (sig_parse)
@@ -245,13 +245,13 @@ fn kv(w: u64, v: u64) -> u64 {
     put_h(sh_tmp, 32);
     put(' ');
     put_num(st);
-    if st == SG_KEYCHAIN || st == SG_KEYCHAIN2 {
+    if st == SigType.Keychain || st == SigType.Keychain2 {
         put(':');
         put_num(sg_prim);
     }
     put(' ');
     put_num(par);
-    if st == SG_CONFIG {
+    if st == SigType.Config {
         put(' ');
         put('-');
         put(' ');
@@ -320,7 +320,7 @@ fn do_block(num: u64, ntx: u64, rawlen: u64) -> u64 {
     if raw == 0 || rawlen > RAW_CAP {
         exit(4);
     }
-    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, rawlen);
+    let e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, 0, raw, rawlen);
     if e != 0 || rd_end != wadd(raw, rawlen) {
         n_bad_blocks = wadd(n_bad_blocks, 1);
         put_slbl(12);

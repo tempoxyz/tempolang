@@ -16,6 +16,8 @@
 // The record table (store/v3_rt.tl v3t_keys) takes its index hash keys
 // here; other keyed tables of the store take theirs the same way.
 
+@deterministic;
+
 var st_seed_v: u64;
 var st_seed_done: u64;
 var st_seed_rnd: [u8; 16];
@@ -53,6 +55,10 @@ fn st_seed64() -> u64 {
 fn st_seed_key(i: u64) -> u64 {
     return st_seed_mix(wadd(st_seed64(), wmul(wadd(i, 1), 0x9E3779B97F4A7C15)));
 }
+
+// The seed's source (kernel randomness, else clocks and pid): keyed tables
+// must not let it change a result (det.tl 206-208).
+world st_seed_os { rand: st_seed_draw; }
 
 fn st_seed_draw() -> u64 {
     let fd = sys_open(bufaddr(st_seed_path), 524288, 0);

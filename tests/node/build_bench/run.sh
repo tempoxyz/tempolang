@@ -99,9 +99,9 @@ run() { # run <name> <env...>: the bench's output in $o
   if [ -n "$keep" ]; then
     d=$keep/$(printf '%02d' "$scenario")
     mkdir "$d"
-    printf '%s\n' "$@" "W=$W" RCW=1 CHECK=1 "SIGNERS=$S" > "$d/settings"
+    printf '%s\n' "$@" "W=$W" RCW=1 CHECK=1 CANARIES=1 "SIGNERS=$S" > "$d/settings"
   fi
-  if o=$(env "$@" W=$W RCW=1 CHECK=1 SIGNERS=$S sh scripts/node-build/bench.sh 2>&1); then rc=0; else rc=$?; fi
+  if o=$(env "$@" W=$W RCW=1 CHECK=1 CANARIES=1 SIGNERS=$S sh scripts/node-build/bench.sh 2>&1); then rc=0; else rc=$?; fi
   capture
   [ "$rc" = 0 ] || { echo "$o"; echo "build_bench: FAIL ($n: bench)"; exit 1; }
   echo "== $n"; echo "$o"
@@ -125,7 +125,7 @@ want "pipelined check" '^RESULT check all_ok=1 blocks=[1-9]'
 run cold ACCOUNTS=4000 PER=8 FEED=0 BLOCKS=8 NB_BUILD_MS=20 VERBOSE=1
 want "cold cap" '^nb  blk=1 .* cap=4096$'
 want "cold builder" '^RESULT blocks=8 .* max_txs=[1-9][0-9]'
-want "cold check" '^RESULT check all_ok=1 blocks=8$'
+want "cold check" '^RESULT check all_ok=1 blocks=8 '
 run warm $B PAR=2 TL_PAR_MIN=1 TL_PAR_TIME=1 TL_WARM_BUILD=1
 want "warm builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* skip=0 cut=0 left=0 .* wm_hands=[1-9][0-9]* wm_miss=0 '
 want "warm check" '^RESULT check all_ok=1 blocks=[1-9]'
@@ -160,10 +160,10 @@ want "fuzz check" '^RESULT check all_ok=1 blocks=[1-9][0-9][0-9]'
 run crash ACCOUNTS=600 PER=3 FEED=200 BH=2 PIPE=1 NB_SEAL_KILL=5
 want "crash stop" '^nb fail blk=[0-9]* cod=99'
 want "crash builder" '^RESULT pipe=1 .* all_built=0 .* k_dead=1 '
-want "crash check" '^RESULT check all_ok=1 blocks=4$'
+want "crash check" '^RESULT check all_ok=1 blocks=4 '
 run "bad seal" ACCOUNTS=600 PER=3 FEED=200 BH=2 PIPE=2 PAR=2 TL_PAR_MIN=1 NB_SEAL_BAD=5
 want "bad seal stop" '^nb fail blk=[0-9]* cod=99'
 want "bad seal builder" '^RESULT pipe=2 .* all_built=0 .* k_bad=[1-9][0-9]* k_reorg=0 k_dead=0 '
-want "bad seal check" '^RESULT check all_ok=1 blocks=4$'
+want "bad seal check" '^RESULT check all_ok=1 blocks=4 '
 [ $fail = 0 ] && echo "build_bench: ok"
 exit $fail

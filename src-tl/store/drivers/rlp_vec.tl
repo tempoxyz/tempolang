@@ -18,12 +18,12 @@ const RV_REC = 513;
         js_fail();
         return 0;
     }
-    if js_tok == JS_NUM {
+    if js_tok == JsTok.Num {
         js_put_quantity(0);
         js_next();
         return 0;
     }
-    if js_tok == JS_STR {
+    if js_tok == JsTok.Str {
         let n = js_str();
         if n > JS_CAP {
             js_fail();
@@ -37,22 +37,22 @@ const RV_REC = 513;
         js_next();
         return 0;
     }
-    js_want(JS_LBRACK);
+    js_want(JsTok.LBrack);
     put('[');
-    if js_tok != JS_RBRACK {
+    if js_tok != JsTok.RBrack {
         let lp = 0;
         while lp < JS_STEPS fuel JS_STEPS {
             lp = lp + 1;
             put(' ');
             rv_tree(dep - 1);
-            if js_tok == JS_COMMA {
+            if js_tok == JsTok.Comma {
                 js_next();
                 continue;
             }
             break;
         }
     }
-    js_want(JS_RBRACK);
+    js_want(JsTok.RBrack);
     put(' ');
     put(']');
     return 0;
@@ -60,19 +60,19 @@ const RV_REC = 513;
 
 fn rv_test() -> u64 {
     let name = js_t0;
-    js_want(JS_STR);
-    js_want(JS_COLON);
+    js_want(JsTok.Str);
+    js_want(JsTok.Colon);
     let in_at = JS_NONE;
     let out_at = JS_NONE;
-    js_want(JS_LBRACE);
-    if js_tok != JS_RBRACE {
+    js_want(JsTok.LBrace);
+    if js_tok != JsTok.RBrace {
         let lp = 0;
         while lp < JS_STEPS fuel JS_STEPS {
             lp = lp + 1;
             let k_in = js_str_is(2, js_w('i', 'n', 0, 0, 0, 0, 0, 0));
             let k_out = js_str_is(3, js_w('o', 'u', 't', 0, 0, 0, 0, 0));
-            js_want(JS_STR);
-            js_want(JS_COLON);
+            js_want(JsTok.Str);
+            js_want(JsTok.Colon);
             if k_in {
                 in_at = js_t0;
             }
@@ -80,14 +80,14 @@ fn rv_test() -> u64 {
                 out_at = js_t0;
             }
             js_skip_value();
-            if js_tok == JS_COMMA {
+            if js_tok == JsTok.Comma {
                 js_next();
                 continue;
             }
             break;
         }
     }
-    js_want(JS_RBRACE);
+    js_want(JsTok.RBrace);
     let resume = js_t0;
     // in_at and out_at are JS_NONE or a js_t0 (<= JS_CAP).
     if in_at > JS_CAP || out_at > JS_CAP {
@@ -124,20 +124,20 @@ fn rv_test() -> u64 {
 
 fn main() -> u64 {
     js_init();
-    js_want(JS_LBRACE);
-    if js_tok != JS_RBRACE {
+    js_want(JsTok.LBrace);
+    if js_tok != JsTok.RBrace {
         let lp = 0;
         while lp < JS_STEPS fuel JS_STEPS {
             lp = lp + 1;
             rv_test();
-            if js_tok == JS_COMMA {
+            if js_tok == JsTok.Comma {
                 js_next();
                 continue;
             }
             break;
         }
     }
-    js_want(JS_RBRACE);
+    js_want(JsTok.RBrace);
     js_end();
     flush();
     return 0;

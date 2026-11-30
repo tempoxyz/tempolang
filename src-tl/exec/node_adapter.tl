@@ -13,16 +13,18 @@
 // tp_write_back). The EIP-7610 collision check asks state_has_storage for
 // addresses whose slots were never loaded.
 
+@deterministic;
+
 var na_inited: u64;
 var na_full_state: u64;    // 1 when the node answers account absence authoritatively (full state or witness):
                            // enables the EIP-2935 skip and the fork-marker deploys
-var na_genesis_fork: u64;  // Fork of the chain's genesis timestamp, set by the node; 0 (unknown)
+var na_genesis_fork: Fork; // Fork of the chain's genesis timestamp, set by the node; 0 (unknown)
                            // counts as pre-T13, so Zone runtime upgrades apply whenever live
 var na_w: u64;             // scratch words na_w + 32k, k < 16
 var na_b: u64;             // 64 scratch bytes
 var na_logs: u64;          // 8 bytes: the empty log list
 var na_pre: u64;          // accounts preloaded this block (count)
-var na_txerr: u64;        // tx.tl's TXERR_* of the last na_exec_tx that was not includable (0 otherwise)
+var na_txerr: TxErr;      // tx.tl's TxErr of the last na_exec_tx that was not includable (None otherwise)
 
 fn na_init() -> u64 {
     if na_inited == 1 {
@@ -94,7 +96,7 @@ fn na_init() -> u64 {
 // code trapped.
 const NA_BAD = 97;
 
-fn na_bad() -> u64 {
+fn na_bad() -> ! {
     rt_fatal(NA_BAD);
     return 0;
 }
@@ -120,7 +122,7 @@ fn na_p(i: u64) -> u64 {
     return rt_fatal(NA_BAD);
 }
 
-// Word d from the big-endian span of codec slot f (K_UINT / K_FIX).
+// Word d from the big-endian span of codec slot f (FieldKind.Uint / FieldKind.Fix).
 fn na_span(d: u64, f: u64) -> u64 {
     w_zero(d);
     if na_l(f) != 0 {
@@ -137,8 +139,8 @@ fn na_span(d: u64, f: u64) -> u64 {
 
 // Node hardfork ordinal (Genesis, T0, T1, T1A, ..., T13) to gas.tl Fork:
 // the same numbering from T0; Genesis runs T0 rules.
-@total fn na_tempo(hf: u64) -> Fork {
-    if hf == 0 {
+@total fn na_tempo(hf: Hardfork) -> Fork {
+    if hf == Hardfork.Genesis {
         return Fork.T0;
     }
     return Fork(hf);       // a hardfork ordinal past Genesis is the Fork of the same number
@@ -162,7 +164,7 @@ fn na_span(d: u64, f: u64) -> u64 {
     w_from_be(w, env, 104, 32);      // BE_PREVRANDAO
     env_set(ENV_PREVRANDAO, w);
     tx_set_fork(FORK_OSAKA);
-    tx_set_tempo(na_tempo(load64(env + TPE_HARDFORK)));
+    tx_set_tempo(na_tempo(hf_load(env + TPE_HARDFORK)));
     gas_genesis = 0;
     if load64(env + TPE_HARDFORK) == 0 {
         gas_genesis = 1;
@@ -176,7 +178,7 @@ fn na_span(d: u64, f: u64) -> u64 {
     na_eip2935(env);
     na_bh_note(env);
     na_fork_markers();
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // ---- tl-exec build seams (tempo_iface_stub.tl's, answered for the node) ----
@@ -219,7 +221,7 @@ fn tempo_blockhash(d: u64, n: u64) -> u64 {
         let k = na_hist_key(na_tw(6), n);
         let v = na_tw(7);
         na_zero32(v);
-        if tp_if_sload(a, k, v) == IF_OK && na_iszero32(v) == 0 {
+        if tp_if_sload(a, k, v) == IfRes.Ok && na_iszero32(v) == 0 {
             w_from_be(d, v, 0, 32);
             return 1;
         }
@@ -258,7 +260,7 @@ fn na_eip2935(env: u64) -> u64 {
     if na_full_state == 1 {
         let bal = na_tw(3);
         let ch = na_tw(4);
-        if fk_if_account(a, bal, ch) == IF_OK {
+        if fk_if_account(a, bal, ch) == IfRes.Ok {
             if tp_empty_hash_at(ch) == 1 {
                 return 0;
             }
@@ -288,8 +290,8 @@ fn na_fork_markers() -> u64 {
 // players) from the OnchainDkgOutcome in the header's extra data.
 @span(env, TPE_SIZE) fn exec_block_end(env: u64) -> u64 {
     // the block's batched write-back first (tempo.tl tp_bat_end)
-    if na_bat_end() != IF_OK {
-        return IF_UNAVAILABLE;
+    if na_bat_end() != IfRes.Ok {
+        return IfRes.Unavailable;
     }
     return na_committee(env);
 }
@@ -357,8 +359,8 @@ var na_cerr: u64;
 }
 
 @span(env, TPE_SIZE) fn na_committee(env: u64) -> u64 {
-    if tz_tempo < Fork.T8 {
-        return IF_OK;
+    if fork_before(tz_tempo, Fork.T8) {
+        return IfRes.Ok;
     }
     let el = if_epoch_len;
     if el == 0 {
@@ -369,7 +371,7 @@ var na_cerr: u64;
         return na_bad();           // n + 1 overflows
     }
     if (n + 1) % el != 0 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     // OnchainDkgOutcome: UInt epoch, Output (32-byte summary, sharing: mode
     // byte (v0), u32 total, UInt coefficient count, 96 bytes each; then the
@@ -395,12 +397,12 @@ var na_cerr: u64;
     }
     na_cp = q + 96 * c;
     if na_cerr != 0 || na_cp > na_ce {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     na_keyset(a, len);
     let np = na_keyset(a, len);
     if na_cerr != 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let r = na_cp;
     if np >= 4294967296 {
@@ -419,7 +421,7 @@ var na_cerr: u64;
 // writes it, through the raw entry of gen0's module of
 // examples/precompiles/current_committee.tl (node/pc_lg_current_committee.tl:
 // unmetered, unwarmed stores, from T5 the stale tail cleared first).
-@trusted("node/pc.tl's np_init and the generated committee entry: the np 32-byte keys at a + off of the header's extra data, a zeroed np_tw word as the sender") fn na_np_committee(epoch: u64, a: u64, off: u64, np: u64) -> u64 {
+@trusted("node/pc.tl's np_init and the generated committee entry: the np 32-byte keys at a + off of the header's extra data, a zeroed np_tw word as the sender") fn na_np_committee(epoch: Epoch, a: u64, off: Off, np: u64) -> u64 {
     np_init();
     let z = np_tw(48);
     hd_zero(z, 32);
@@ -429,7 +431,7 @@ var na_cerr: u64;
 // Loads addr (word) from the node state into state.tl unless already there.
 @total fn na_load(aw: u64) -> u64 {
     sx_slot(aw);                     // tp_miss_acct loads it on first sight
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // Field positions per type: nonce, gas price / max fee, max priority, gas
@@ -438,7 +440,7 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     let ty = TxType(na_o(tx));
     let s = na_v(tx);
     if ty == TxType.Tempo {
-        return IF_UNAVAILABLE;       // 0x76 batches: tp_aa_intrinsic exists, the call loop does not
+        return IfRes.Unavailable;       // 0x76 batches: tp_aa_intrinsic exists, the call loop does not
     }
     let fn_ = 0;
     let fgp = 1;
@@ -550,16 +552,16 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     na_load(ev_env + 32 * ENV_COINBASE);
     let r = tx_run();
     if evm_unsupported != 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     na_txerr = r;
-    if r != 0 {
-        return IF_INVALID;
+    if r != TxErr.None {
+        return IfRes.Invalid;
     }
     if tz_vonly == 1 {
-        return IF_OK;
+        return IfRes.Ok;
     }
-    if_success = tz_status == EV_OK;
+    if_success = tz_status == EvStatus.Ok;
     if_gas_used = tz_gas_used;
     // Receipt-form RLP log list (logs.tl; tx_run already ran lg_sync).
     if_logs_len = lg_rlp();

@@ -19,14 +19,16 @@
 // U+FFFD). Inputs are at most VC_STRCAP (8 MiB) bytes, inside every loop's
 // fuel.
 
+@deterministic;
+
 const IP_FAIL = 0xffffffffffffffff;
 
 var ip_inited: u64;
-var ip_o: u64;       // parsed address: 4 octets (V4) or 16 (V6); 16..19 an IPv4 tail
+var ip_o: [u8; 32];  // parsed address: 4 octets (V4) or 16 (V6); 16..19 an IPv4 tail
 var ip_port: u64;
 var ip_scope: u64;
-var ip_seg: u64;     // 8 IPv6 groups, 8 bytes each
-var ip_tl: u64;      // the groups after "::", 8 bytes each
+var ip_seg: [u8; 64]; // 8 IPv6 groups, 8 bytes each
+var ip_tl: [u8; 64];  // the groups after "::", 8 bytes each
 var ip_nv: u64;      // ip_num: the value read
 var ip_gn: u64;      // ip_groups: groups read
 var ip_g4: u64;      // ip_groups: 1 when an IPv4 tail ended them
@@ -36,47 +38,20 @@ var ip_g4: u64;      // ip_groups: 1 when an IPv4 tail ended them
         return 0;
     }
     ip_inited = 1;
-    ip_ob();
-    ip_segb();
-    ip_tlb();
     return 0;
 }
 
-// ip_o, ip_seg and ip_tl, allocated on first use.
-@once @span(return, 32) fn ip_ob() -> u64 {
-    if ip_o != 0 {
-        return ip_o;
-    }
-    ip_o = nd_alloc(32);
-    if ip_o != 0 {
-        return ip_o;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(32);
+// ip_o, ip_seg and ip_tl (static).
+@total @span(return, 32) fn ip_ob() -> u64 {
+    return bufaddr(ip_o);
 }
 
-@once @span(return, 64) fn ip_segb() -> u64 {
-    if ip_seg != 0 {
-        return ip_seg;
-    }
-    ip_seg = nd_alloc(64);
-    if ip_seg != 0 {
-        return ip_seg;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(64);
+@total @span(return, 64) fn ip_segb() -> u64 {
+    return bufaddr(ip_seg);
 }
 
-@once @span(return, 64) fn ip_tlb() -> u64 {
-    if ip_tl != 0 {
-        return ip_tl;
-    }
-    ip_tl = nd_alloc(64);
-    if ip_tl != 0 {
-        return ip_tl;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(64);
+@total @span(return, 64) fn ip_tlb() -> u64 {
+    return bufaddr(ip_tl);
 }
 
 // char::to_digit(radix) of byte c, or IP_FAIL.
@@ -346,7 +321,7 @@ var ip_g4: u64;      // ip_groups: 1 when an IPv4 tail ended them
 }
 
 // Ipv4Addr Display of the 4 octets at o into dst: the length (at most 15).
-@total @span(dst, 15, o, 4) fn ip_fmt4(dst: u64, o: u64) -> u64 {
+@halts("unreviewed") @span(dst, 15, o, 4) fn ip_fmt4(dst: u64, o: u64) -> u64 {
     let n = 0;
     let k = 0;
     while k < 4 fuel 4 {
@@ -388,7 +363,7 @@ var ip_g4: u64;      // ip_groups: 1 when an IPv4 tail ended them
 
 // Groups [a, b) of the parsed address colon-separated at dst + n (dst holds
 // 39 bytes): the new n.
-@total @span(dst, 39) fn ip_fmt_groups(dst: u64, n: u64, a: u64, b: u64) -> u64 {
+@halts("unreviewed") @span(dst, 39) fn ip_fmt_groups(dst: u64, n: u64, a: u64, b: u64) -> u64 {
     if b > 8 || a > b {
         return mem_bad();                       // unreachable: callers pass group ranges within the 8
     }
@@ -414,7 +389,7 @@ var ip_g4: u64;      // ip_groups: 1 when an IPv4 tail ended them
 
 // IpAddr Display of the parsed address (kind 4 or 6) into dst: the length
 // (at most 39).
-@total @span(dst, 39) fn ip_fmt(dst: u64, kind: u64) -> u64 {
+@halts("unreviewed") @span(dst, 39) fn ip_fmt(dst: u64, kind: u64) -> u64 {
     let o = ip_ob();
     if kind == 4 {
         return ip_fmt4(mem_sl(dst, 39, 0, 15), mem_sl(o, 32, 0, 4));

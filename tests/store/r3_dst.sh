@@ -34,6 +34,22 @@
 #    18 (the value a byte off) must fail; and r3_bown through the
 #    generated batch loop (r3_bbj) against its own loop over copies of the
 #    same branch jobs: canary 19 (a node left dirty) must fail;
+#  - a close's exports read across close bn + 2 (r3_fork mode 11): the
+#    readers' tag check (r3_tag_is) halts instead of returning another
+#    block's record; canary 23 (the old writer) gives one
+#  - the close number's wrap (WRAP 1): leaves hot in one close (written
+#    twice) and written again 255, 256, 257, 511 and 512 closes later, 640
+#    blocks with random operations around them, every root against the
+#    model's, at R = 0 .. 16, hash-ahead on and off; canary 22 (a leaf's
+#    count goes on from its 8-bit close number alone) must fail at close
+#    259;
+#  - long runs (RESTART, HOT): 2000 closes with restarts every 97 or 250
+#    blocks over a base frozen afresh and 60-80% of picks from a hot set,
+#    at 1, 4 and 16 workers; canary 90 (a restart over the old base) must
+#    fail;
+#  - eviction (EVICT): storage tries untouched since a lagging view's close
+#    freed and loaded again, at 1, 4 and 16 workers, up to 2000 closes;
+#    canaries 91 (the view kept) and 24 (the close ignored) must fail;
 #  - the pinned genesis roots (tests/store/vectors/state_roots.txt:
 #    mainnet, sepolia, holesky, tempo presto, moderato, dev) through
 #    store/drivers/r3_lines.tl, inline and with 4 workers.
@@ -61,7 +77,7 @@
 #    in word 0 (bits 40..44) over a kid of random low nibble, the rest
 #    none (routed by kid & 15); canary 15 (a worker drops its last entry of
 #    each range) must fail, and WS 4 (one carried nibble wrong) must stop
-#    with R3_E_WS.
+#    with R3Err.Ws.
 # Usage: sh tests/store/r3_dst.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -72,7 +88,7 @@ T=${TMPDIR:-/tmp}/tl-store-r3.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-C="src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl"
+C="src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl"
 # shellcheck disable=SC2086
 "$TLC" build0 $C $S/mpt_mem.tl $S/r3_sys.tl $S/r3.tl $S/drivers/r3_dst.tl -o "$T/dst" >/dev/null || { echo "r3 build (dst) FAILED"; exit 1; }
 # shellcheck disable=SC2086
@@ -138,11 +154,11 @@ for r in 0 4; do
     timeout 120 "$T/dst" 1 12 $r 3 15 800 1 0 0 2 0 0 3 >/dev/null 2>&1; rc=$?
     if [ $rc -eq 0 ]; then echo "r3 FAIL canary 15 at R=$r was not caught"; fail=1; fi
 done
-# WS 4: a wrong carried nibble stops with R3_E_WS (r3_root returns 14: the
+# WS 4: a wrong carried nibble stops with R3Err.Ws (r3_root returns 14: the
 # driver exits 3 and prints the error in place of w0_hashes)
 for r in 0 4 16; do
     out=$(timeout 120 "$T/dst" 2 12 $r 3 0 800 1 0 0 2 0 0 4 2>&1); rc=$?
-    case "$out" in *" w0_hashes=14 "*) [ $rc -eq 3 ] || { echo "r3 FAIL WS 4 rc=$rc R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL WS 4 (wrong carried nibble) not R3_E_WS rc=$rc R=$r: $out"; fail=1 ;; esac
+    case "$out" in *" w0_hashes=14 "*) [ $rc -eq 3 ] || { echo "r3 FAIL WS 4 rc=$rc R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL WS 4 (wrong carried nibble) not R3Err.Ws rc=$rc R=$r: $out"; fail=1 ;; esac
 done
 # 12-14: v2 bucket records (BKD 2): none made, counts that never change,
 # each area's first record dropped
@@ -213,6 +229,83 @@ for r in 0 1 4; do
 done
 timeout 120 "$T/fork" 1 10 256 22 > /dev/null 2>&1; rc=$?
 if [ $rc -eq 0 ] || [ $rc -eq 124 ]; then echo "r3 FAIL canary 22 (wrap) was not caught"; fail=1; fi
+# close bn's exports read across close bn + 2 (store/drivers/r3_fork.tl mode
+# 11): a forked reader keeps reading block bn's storage-root and bucket
+# records while bn + 1 and bn + 2 close; each read gives bn's record, finds
+# them gone or halts (the area's tag changed during the read, R3_HALT + 58),
+# never another block's record; canary 23 (the areas rewritten under the
+# old tag) must give a bad read
+for r in 1 2 4; do
+    out=$(timeout 120 "$T/fork" $r 11 2>&1); rc=$?
+    nfork=$((nfork + 1))
+    case "$out" in *" bad=0"*) [ $rc -eq 0 ] || { echo "r3 FAIL window R=$r rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL window R=$r rc=$rc: $out"; fail=1 ;; esac
+done
+out=$(timeout 120 "$T/fork" 2 11 23 2>&1); rc=$?
+case "$out" in *" bad=0"*) echo "r3 FAIL canary 23 (export window) was not caught: $out"; fail=1 ;; esac
+# the same wrap in the DST (WRAP 1): groups of slot and account leaves hot
+# in one close and written again 255, 256, 257, 511 and 512 closes later,
+# random operations around them, 640 blocks, every root against the
+# model's from scratch: inline and at 1, 4 and 16 workers, hashing at the
+# close or every 3 writes (hash-ahead), roots read at once or one block
+# behind, some with bucket records (BKD) and write sets (WS 2); canary 22
+# (the count goes on from the close number alone) must fail, from close
+# 259 (the first group written again 256 closes after its hot close)
+nwrap=0
+for s in 1 2; do
+    for r in 0 1 4 16; do
+        for f in 0 3; do
+            lag=$(( (s + r + f) % 2 ))
+            bkd=$(( (s + r) % 3 ))
+            ws=0
+            [ $s -eq 2 ] && [ $f -eq 3 ] && ws=2
+            out=$(timeout 300 "$T/dst" $s 640 $r $f 0 30 $(( (s + r) % 3 )) $lag 0 $(( 2 + f )) $bkd 0 $ws 1 2>&1); rc=$?
+            runs=$((runs + 1)); nwrap=$((nwrap + 1))
+            case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*" wgap=16"*) [ $rc -eq 0 ] || { echo "r3 FAIL wrap DST rc=$rc seed=$s R=$r flush=$f: $out"; fail=1; } ;; *) echo "r3 FAIL wrap DST rc=$rc seed=$s R=$r flush=$f lag=$lag bkd=$bkd ws=$ws: $out"; fail=1 ;; esac
+        done
+    done
+done
+for a in "0 0" "1 0" "4 3" "16 3"; do
+    set -- $a
+    out=$(timeout 300 "$T/dst" 1 640 $1 $2 22 30 1 0 0 5 0 0 0 1 2>&1); rc=$?
+    case "$out" in *" first_bad=259 "*) [ $rc -eq 1 ] || { echo "r3 FAIL canary 22 (wrap DST) R=$1 flush=$2 rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL canary 22 (wrap DST) R=$1 flush=$2 was not caught at close 259 (rc=$rc): $out"; fail=1 ;; esac
+done
+# long runs with restarts and a hot set (RESTART, HOT): 2000 closes, r3
+# stopped and started again every 97 or 250 blocks over a base frozen afresh
+# from the model (the workers re-reveal what they held), 60-80% of picks
+# from 8 hot accounts and 256 hot entries, every root against the model's,
+# at 1, 4 and 16 workers, hashing at the close or every 64 writes, some with
+# bucket records and one with WRAP's hot leaves; canary 90 (a restart keeps
+# the old base, as eviction over a view pinned at the fork would) must fail
+nlong=0
+for a in "1 1 64 0 0 97 60" "2 4 0 2 0 250 80" "3 16 64 0 1 97 50" "4 4 64 1 0 97 70"; do
+    set -- $a
+    out=$(timeout 600 "$T/dst" $1 2000 $2 $3 0 40 1 0 0 5 $4 0 0 $5 $6 $7 2>&1); rc=$?
+    runs=$((runs + 1)); nlong=$((nlong + 1))
+    case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*" restarts="*) [ $rc -eq 0 ] || { echo "r3 FAIL long DST rc=$rc ($a): $out"; fail=1; } ;; *) echo "r3 FAIL long DST rc=$rc ($a): $out"; fail=1 ;; esac
+done
+for r in 1 4; do
+    timeout 300 "$T/dst" 1 400 $r 64 90 40 1 0 0 5 0 0 0 0 97 60 >/dev/null 2>&1; rc=$?
+    if [ $rc -eq 0 ]; then echo "r3 FAIL canary 90 (restart over the old base) at R=$r was not caught"; fail=1; fi
+done
+# eviction (EVICT; store/r3.tl r3_evict): every P blocks the base frozen
+# afresh into one of two shared slots and r3 told to evict the storage
+# tries untouched since the previous point's close, its slot as the view
+# (so the view lags the newest close by P blocks), at 1, 4 and 16 workers,
+# with bucket records, a hot set, churn and WRAP's hot leaves, up to 2000
+# closes; canaries 91 (the workers keep their view) and 24 (eviction ignores
+# the close) must fail
+nev=0
+for a in "1 300 1 0 0 300 1 0 0 5 0 0 0 0 0 0 5 1" "2 300 4 64 0 300 2 0 0 5 2 0 0 0 0 60 4 1" "3 300 16 0 0 300 0 0 0 2 1 0 0 0 0 0 5 2" "4 2000 4 64 0 40 1 0 0 5 0 0 0 0 0 60 7 2" "5 640 4 3 0 30 1 0 0 5 1 0 0 1 0 0 5 1" "6 1000 16 0 0 300 0 0 0 2 2 0 0 0 0 0 9 3" "7 1500 1 64 0 100 2 0 19 5 0 0 0 0 0 70 4 1"; do
+    out=$(timeout 600 "$T/dst" $a 2>&1); rc=$?
+    runs=$((runs + 1)); nev=$((nev + 1))
+    case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*" evicted="[1-9]*) [ $rc -eq 0 ] || { echo "r3 FAIL evict DST rc=$rc ($a): $out"; fail=1; } ;; *) echo "r3 FAIL evict DST rc=$rc ($a): $out"; fail=1 ;; esac
+done
+for c in 91 24; do
+    for r in 1 4; do
+        timeout 300 "$T/dst" 1 200 $r 0 $c 300 1 0 0 5 0 0 0 0 0 0 5 1 >/dev/null 2>&1; rc=$?
+        if [ $rc -eq 0 ]; then echo "r3 FAIL canary $c (eviction) at R=$r was not caught"; fail=1; fi
+    done
+done
 # workers forked by another process (mode 8), and its canary (mode 9: the
 # workers' r3 map read-only, so they die; the parent must fail, not hang)
 for r in 1 4 16; do
@@ -230,5 +323,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges), 29 canaries caught (22: the close number wraps), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges, $nwrap of 640 blocks with leaves written again 255..512 closes after a hot close, $nlong of 2000 blocks with restarts and a hot set, $nev with evictions), 33 canaries caught (22: the close number wraps, in r3_fork and the DST; 23: a close's exports rewritten under the old tag), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
 exit $fail

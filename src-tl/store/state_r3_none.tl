@@ -4,7 +4,9 @@
 // 0, so state_root roots through the mpt_mem tries, sr3_root is never
 // reached, and this process always roots.
 
-fn sr3_root() -> u64 {
+@deterministic;
+
+fn sr3_root() -> ! {
     exit(88);
     return 0;
 }
@@ -19,7 +21,7 @@ var sr3_prt: [u8; 32];
 var sr3_seq: u64;
 
 fn sr3_post() -> u64 {
-    if state_root(bufaddr(sr3_prt)) != IF_OK {
+    if state_root(bufaddr(sr3_prt)) != IfRes.Ok {
         return 0;
     }
     sr3_seq = wadd(sr3_seq, 1);

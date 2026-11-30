@@ -138,7 +138,7 @@ fn vl_lines(tag_str: u64, values_str: u64) -> u64 {
 @total @span(suffix, n) @pre(n < LP_CAP)
 fn vl_suffix(node: u64, suffix: u64, n: u64) -> u64 {
     let m = j_len(node);
-    if j_kind(node) != J_STR || m < n { return 0; }
+    if j_kind(node) != JNode.Str || m < n { return 0; }
     return flb_eq(j_sptr(node, m - n, n), suffix, n);
 }
 
@@ -239,15 +239,15 @@ fn vl_json_project(mode: u64, root: u64, dst: u64, cap: u64) -> u64 {
         let result = j_get_buf(root, bufaddr(v_result), 6);
         if result == 0 { return U64_ALL; }
         let h = 0;
-        if j_kind(result) != J_NULL {
+        if j_kind(result) != JNode.Null {
             let number = j_get_buf(result, bufaddr(v_number), 6);
             if number != 0 { h = j_hex_u64(number); }
         }
         return vl_append_num(dst, cap, 0, h);
     }
     let timestamp = j_get_buf(root, bufaddr(v_timestamp), 9); let gt = 0;
-    if j_kind(timestamp) == J_STR { gt = j_hex_u64(timestamp); }
-    if j_kind(timestamp) == J_NUM { gt = j_num(timestamp); }
+    if j_kind(timestamp) == JNode.Str { gt = j_hex_u64(timestamp); }
+    if j_kind(timestamp) == JNode.Num { gt = j_num(timestamp); }
     let used = vl_append_num(dst, cap, 0, gt);
     if used == U64_ALL { return U64_ALL; }
     used = vl_append(dst, cap, used, bufaddr(v_space), 1);
@@ -258,7 +258,7 @@ fn vl_json_project(mode: u64, root: u64, dst: u64, cap: u64) -> u64 {
     if count > J_STEPS { return U64_ALL; }
     while i < count && i < J_STEPS fuel J_STEPS {
         let key = j_key(config, i); let value = j_val(config, i); i = i + 1;
-        if j_kind(value) != J_NUM { continue; }
+        if j_kind(value) != JNode.Num { continue; }
         let tag = 0;
         if vl_suffix(key, bufaddr(v_Block), 5) { tag = 1; }
         if vl_suffix(key, bufaddr(v_Time), 4) { tag = 2; }

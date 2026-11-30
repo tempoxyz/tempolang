@@ -2,7 +2,7 @@
 // v2_finalize_given, v2_keep_given; store/v2_merge.tl's export and import)
 // against a model rooted from scratch by store/mpt_mem.tl (tests/store/v2g.sh).
 //
-//   v2g_dst SEED BASE BLOCKS BUCKET PATH SRC R RESTART CANARY [BENCH BOPS NOREC PINNED]
+//   v2g_dst SEED BASE BLOCKS BUCKET PATH SRC R RESTART CANARY [BENCH BOPS NOREC PINNED NODEF]
 //
 // A datadir v2 (a file at PATH, or the simulated device when PATH is 0) grows
 // BASE blocks of random contents through v2's own roots, then switches to
@@ -49,7 +49,7 @@ const G_SVB = 3072000;            // GA * GS * 32
 
 var g_rng: u64;
 var g_fail: u64;
-var g_bn: u64;
+var g_bn: BlockNum;
 var g_src: u64;
 var g_r: u64;
 var g_addr: [u8; 5120];
@@ -116,7 +116,7 @@ var g_srs: [u8; 75497472];        // storage roots for v2 (hashed owner | root |
 var g_bench: u64;                 // BENCH 1: timings only (no model, no checks)
 var g_bops: u64;                  // BENCH: ops per block, on average (the 11th argument; 400: ~9k writes)
 var g_ns_stage: u64;
-var g_ns_root: u64;
+var g_ns_root: Nanos;
 var g_ns_fin: u64;
 var g_nwr: u64;                   // writes staged
 var g_ns_prep: u64;
@@ -572,7 +572,7 @@ fn g_r3_stop() -> u64 {
 // drop is 1: their bytes; g_left 1 when one was left out.
 var g_left: u64;
 
-@span(hk, 32, root, 32) fn g_rec(k: u64, hk: u64, root: u64, ex: u64) -> u64 {
+@span(hk, 32, root, 32) fn g_rec(k: u64, hk: u64, root: StorageRoot, ex: u64) -> u64 {
     let o = wmul(k, 72);
     if o > 75497472 - 72 {
         return pf_halt(70);
@@ -813,10 +813,11 @@ fn main() -> u64 {
     if g_pinned == 1 {
         g_norec = 1;
     }
-    if g_bench == 0 {
+    if g_bench == 0 && g_arg(14, 0) == 0 {
         // every given-roots merge checks the bucket records it would take
-        // (store/v2_root.tl's self-check); BENCH keeps the node's default
-        // (every TL_V2_RECHECK-th merge, 16)
+        // (store/v2_root.tl's self-check); BENCH, or NODEF 1 (the 14th
+        // argument), keeps the node's default (every TL_V2_RECHECK-th merge,
+        // 16, and a sample of the buckets in the merges between)
         v2g_selfcheck = 1;
     }
     g_bops = g_arg(11, 400);
@@ -1162,3 +1163,4 @@ fn g_bench_run(b0: u64, blocks: u64) -> u64 {
     flush();
     return g_fail;
 }
+

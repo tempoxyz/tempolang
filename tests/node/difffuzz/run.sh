@@ -59,7 +59,7 @@ if [ -z "$OUT" ]; then
   for x in rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl drivers/tx_sign.tl; do cat "$S/$x"; printf '\n'; done | "${TL0C:-$TLC}" build0 > "$OUT/sign"
   chmod +x "$OUT/sign"
   TL0C="${TL0C:-$TLC}" sh scripts/node-witness/build-valrpc.sh tests/crypto/tlc.sh "$OUT/vr" > /dev/null
-  TL0C="${TL0C:-$TLC}" STATE_FILES=full sh scripts/node-follow/build.sh tests/crypto/tlc.sh "$OUT/nf" > /dev/null
+  TL0C="${TL0C:-$TLC}" STATE_FILES=full CANARIES=1 sh scripts/node-follow/build.sh tests/crypto/tlc.sh "$OUT/nf" > /dev/null
   gzip -dc tests/node/rpc_pool/idle/input.txt.gz | awk '/^J /{exit} {print}' > "$OUT/genesis"
 fi
 EXTRA_X=

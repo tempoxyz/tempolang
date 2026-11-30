@@ -30,6 +30,14 @@
 !1 build0 < tests/units/reject_r3prod_fork.tl => tests/units/reject_r3prod_fork.out
 !1 build0 < tests/units/reject_fuel_range.tl => tests/units/reject_fuel_range.out
 !1 build0 < tests/units/reject_admok_unchecked.tl => tests/units/reject_admok_unchecked.out
+!1 build0 < tests/units/reject_wrap_eq.tl => tests/units/reject_wrap_eq.out
+!1 build0 < tests/units/reject_wrap_ne_else.tl => tests/units/reject_wrap_ne_else.out
+!1 build0 < tests/units/reject_wrap_full.tl => tests/units/reject_wrap_full.out
+!1 build0 < tests/units/reject_wrap_arg.tl => tests/units/reject_wrap_arg.out
+!1 build0 < tests/units/reject_field_load.tl => tests/units/reject_field_load.out
+!1 build0 < tests/units/reject_field_store.tl => tests/units/reject_field_store.out
+!1 build0 < tests/units/reject_off_len.tl => tests/units/reject_off_len.out
+!1 build0 < tests/units/reject_wrap_order.tl => tests/units/reject_wrap_order.out
 build0 < tests/units/ok_aa_cert.tl
 build0 < tests/units/ok_auth_role.tl
 build0 < tests/units/ok_t20_checked.tl
@@ -44,6 +52,12 @@ build0 < tests/units/ok_r3prod_fork.tl
 build0 < tests/units/ok_fuel_range.tl
 build0 < tests/units/ok_admok_ring.tl
 check0 < tests/units/ok_admok_ring.tl => tests/units/ok_admok_ring.report
+build0 < tests/units/ok_wrap_eq.tl
+build0 < tests/units/ok_field.tl
+build0 < tests/units/ok_off_len.tl
+build0 < tests/units/ok_wrap_order.tl
+build0 < tests/units/ok_round_down.tl
+meter0 < tests/units/meter_names.tl => tests/units/meter_names.meter
 # Session types (src-tl/tl0c/session.tl, docs/TYPESTATE.md): protocol misuse as
 # compile errors. Each tests/session/reject_X.tl names in its header the
 # "tl0c: error N line L" build0 stops with (its .out); each ok_X.tl builds

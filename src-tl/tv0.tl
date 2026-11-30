@@ -161,7 +161,9 @@ const W0_STATE = 18;
 const W0_NEST = 19;
 const W0_LOOPS = 20;
 
-var t0_kw: [u8; 224] = "fnletifelsereturnwhilefuelconstwacu64LR_FAULTlr_setlr_copylr_boollr_addlr_sublr_mullr_mulclr_divlr_divclr_cmplr_iszerolr_hi128bufaddroplr_zeroarena_allocw_from_be_ws_get_put_pfresh_pforget_rv_w_call_N_OPS_E__S__O__an_aj_ael";
+// The keywords, each at its offset << 8 | length below.
+const T0_KWN = 209;
+var t0_kw: [u8; T0_KWN] = "fnletifelsereturnwhilefuelconstwacu64LR_FAULTlr_setlr_copylr_boollr_addlr_sublr_mullr_mulclr_divlr_divclr_cmplr_iszerolr_hi128bufaddropw_from_be_ws_get_put_pfresh_pforget_rv_w_call_N_OPS_E__S__O__an_aj_ael_wb";
 const KW_FN = 2;
 const KW_LET = 515;
 const KW_IF = 1282;
@@ -189,24 +191,23 @@ const KW_LR_ISZERO = 27913;
 const KW_LR_HI128 = 30216;
 const KW_BUFADDR = 32263;
 const KW_OP = 34050;
-const KW_LR_ZERO = 34567;
-const KW_ARENA_ALLOC = 36363;
-const KW_W_FROM_BE = 39177;
-const KWP_WS = 41475;
-const KWP_GET = 42244;
-const KWP_PUT = 43268;
-const KWP_PFRESH = 44295;
-const KWP_PFORGET = 46088;
-const KWP_RV = 48131;
-const KWP_W = 48898;
-const KWP_CALL = 49413;
-const KWP_N_OPS = 50694;
-const KWP_E_ = 52227;
-const KWP_S_ = 52995;
-const KWP_O_ = 53763;
-const KWP_AN = 54531;
-const KWP_AJ = 55299;
-const KWP_AEL = 56068;
+const KW_W_FROM_BE = 34569;
+const KWP_WS = 36867;
+const KWP_GET = 37636;
+const KWP_PUT = 38660;
+const KWP_PFRESH = 39687;
+const KWP_PFORGET = 41480;
+const KWP_RV = 43523;
+const KWP_W = 44290;
+const KWP_CALL = 44805;
+const KWP_N_OPS = 46086;
+const KWP_E_ = 47619;
+const KWP_S_ = 48387;
+const KWP_O_ = 49155;
+const KWP_AN = 49923;
+const KWP_AJ = 50691;
+const KWP_AEL = 51460;
+const KWP_WB = 52483;
 
 var t0_msgs: [u8; 1024] = "ok|module: no function for the op|module: unexpected token|module: unsupported loop|module: bad word address|module: nesting too deep|module: writes a word P_ws sets|module: falls off its end|source: for loops and walks are not supported yet|source: unsupported expression|source: unsupported key|outcome differs|cell differs|path budget exceeded|term, fact or decision budget exceeded|nondeterministic run|lr_divc by 0|source: unsupported statement|module: bad state index|a loop inside a loop|loops differ|";
 
@@ -417,13 +418,13 @@ fn t0_lex() -> u64 {
 @total fn t0_mkw(p: u64, w: u64) -> u64 {
     let o = w >> 8;
     let n = w & 255;
-    if o >= 224 || n > 224 - o || p > T0_MB {
+    if o >= T0_KWN || n > T0_KWN - o || p > T0_MB {
         return 0;
     }
     let i = 0;
-    while i < n fuel 224 {
+    while i < n fuel T0_KWN {
         let j = o + i;
-        if j >= 224 {
+        if j >= T0_KWN {
             return 0;
         }
         if t0_mb(p + i) != t0_kw[j] {
@@ -629,9 +630,10 @@ var t0_pline: u64;
     return v;
 }
 
-// fn P_ws() -> u64 { if P_w == 0 { P_w = arena_alloc(N); lr_zero(P_w);
-// lr_set(P_w + K, l0, l1, l2, l3); ... } return P_w; }: the workspace's
-// size and its set words; 1 when the fn has another shape.
+// var P_wb: [u8; N]; ... fn P_ws() -> u64 { if P_w == 0 { P_w = 1;
+// lr_set(bufaddr(P_wb) + K, l0, l1, l2, l3); ... } return bufaddr(P_wb); }
+// (with no constants, only the return): the workspace's size (the static
+// array's) and its set words; 1 when the fn or the array has another shape.
 fn t0_pws() -> u64 {
     let t = t0_findfn(KWP_WS, 0, 0);
     if t == T0_ALL {
@@ -641,32 +643,7 @@ fn t0_pws() -> u64 {
     if t > T0_TOK8 {
         return 1;
     }
-    t0_p = t;
-    t0_adv();
-    t0_eat('(');
-    t0_eat(')');
-    t0_eat(MP_ARROW);
-    t0_eatw(KW_U64);
-    t0_eat('{');
-    t0_eatw(KW_IF);
-    t0_eatp(KWP_W);
-    t0_eat(MP_EQ);
-    if t0_num() != 0 {
-        t0_err(W0_TOKEN);
-    }
-    t0_eat('{');
-    t0_eatp(KWP_W);
-    t0_eat('=');
-    t0_eatw(KW_ARENA_ALLOC);
-    t0_eat('(');
-    let size = t0_num();
-    t0_eat(')');
-    t0_eat(';');
-    t0_eatw(KW_LR_ZERO);
-    t0_eat('(');
-    t0_eatp(KWP_W);
-    t0_eat(')');
-    t0_eat(';');
+    let size = t0_wbn();
     if size % 32 != 0 || size == 0 || size > T0_NW * 32 {
         return 1;
     }
@@ -684,38 +661,81 @@ fn t0_pws() -> u64 {
     t0_kl[3] = 0;
     t0_nk = 4;
     t0_wsc[0] = 1;
-    let it = 0;
-    while it < 64 && t0_perr == 0 && t0_is(t0_p, KW_LR_SET) fuel 64 {
+    t0_p = t;
+    t0_adv();
+    t0_eat('(');
+    t0_eat(')');
+    t0_eat(MP_ARROW);
+    t0_eatw(KW_U64);
+    t0_eat('{');
+    if t0_perr == 0 && t0_is(t0_p, KW_IF) {
         t0_adv();
-        t0_eat('(');
         t0_eatp(KWP_W);
-        let off = 0;
-        if t0_pu(t0_p, '+') {
-            t0_adv();
-            off = t0_num();
+        t0_eat(MP_EQ);
+        if t0_num() != 0 {
+            t0_err(W0_TOKEN);
         }
-        let wk = off / 32;
-        if off % 32 != 0 || wk >= t0_wsn || wk >= T0_NW || t0_nk > T0_KS - 4 {
-            return 1;
+        t0_eat('{');
+        t0_eatp(KWP_W);
+        t0_eat('=');
+        if t0_num() != 1 {
+            t0_err(W0_TOKEN);
         }
-        let j = 0;
-        while j < 4 fuel 4 {
-            t0_eat(',');
-            t0_kl[t0_nk + j] = t0_num();
-            j = j + 1;
-        }
-        t0_eat(')');
         t0_eat(';');
-        t0_wsc[wk] = t0_nk / 4 + 1;
-        t0_nk = t0_nk + 4;
-        it = it + 1;
+        let it = 0;
+        while it < 64 && t0_perr == 0 && t0_is(t0_p, KW_LR_SET) fuel 64 {
+            t0_adv();
+            t0_eat('(');
+            t0_eatwb();
+            let off = 0;
+            if t0_pu(t0_p, '+') {
+                t0_adv();
+                off = t0_num();
+            }
+            let wk = off / 32;
+            if off % 32 != 0 || wk >= t0_wsn || wk >= T0_NW || t0_nk > T0_KS - 4 {
+                return 1;
+            }
+            let j = 0;
+            while j < 4 fuel 4 {
+                t0_eat(',');
+                t0_kl[t0_nk + j] = t0_num();
+                j = j + 1;
+            }
+            t0_eat(')');
+            t0_eat(';');
+            t0_wsc[wk] = t0_nk / 4 + 1;
+            t0_nk = t0_nk + 4;
+            it = it + 1;
+        }
+        t0_eat('}');
     }
-    t0_eat('}');
     t0_eatw(KW_RETURN);
-    t0_eatp(KWP_W);
+    t0_eatwb();
     t0_eat(';');
     t0_eat('}');
     return t0_perr != 0;
+}
+
+// Consume bufaddr(P_wb).
+@total fn t0_eatwb() -> u64 {
+    t0_eatw(KW_BUFADDR);
+    t0_eat('(');
+    t0_eatp(KWP_WB);
+    return t0_eat(')');
+}
+
+// N of the module's "var P_wb: [u8; N];" (the workspace), or 0.
+fn t0_wbn() -> u64 {
+    let t = 0;
+    let n = t0_tn;
+    while t < n && t < T0_TOK8 fuel T0_TOK8 {
+        if t0_isp(t, KWP_WB) && t0_pu(t + 1, ':') && t0_pu(t + 2, '[') && t0_tk(t + 3) == MK_ID && t0_pu(t + 4, ';') && t0_tk(t + 5) == MK_NUM && t0_pu(t + 6, ']') {
+            return t0_tv(t + 5);
+        }
+        t = t + 1;
+    }
+    return 0;
 }
 
 // The op function's statements: kind, operands a..f, next statement,
@@ -3425,5 +3445,5 @@ fn t0_msg(k: u64) -> u64 {
     }
     return 0;
 }
-
-
+@halts("the compiler: a bad program or a full table stops it with its error code");
+@kinds("outside the node: compares its M0_, MC_, MK_, T0F_, T0N_ kinds as numbers");

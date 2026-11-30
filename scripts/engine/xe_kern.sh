@@ -40,6 +40,8 @@
 # HUGEPAGES (180) with sudo -n sysctl vm.nr_hugepages when fewer are free and
 # restoring the old count on exit; without sudo or pages the driver falls
 # back to 4 KiB pages and its lines say huge=0 or 1; 0: 4 KiB pages).
+# TL_ALIGN_FN, TL_ALIGN_LOOP, TL_TEXT_PAD: the build's code layout
+# (scripts/build0.sh; the header prints it).
 # Set the cpufreq governor to performance first (the header prints it).
 set -u
 cd "$(dirname "$0")/../.."
@@ -76,7 +78,7 @@ if [ "$HUGE" = 1 ]; then
     fi
 fi
 head=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
-echo "xe_kern head=$head host=$(hostname) cpu=\"$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ //')\" pin=$CPU governor=$(cat /sys/devices/system/cpu/cpu$CPU/cpufreq/scaling_governor 2>/dev/null || echo unknown) hugepages_free=$(awk '/HugePages_Free/ { print $2 }' /proc/meminfo) shmem_thp=$(cat /sys/kernel/mm/transparent_hugepage/shmem_enabled 2>/dev/null | sed 's/.*\[\(.*\)\].*/\1/') txs=$TXS"
+echo "xe_kern head=$head host=$(hostname) cpu=\"$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ //')\" pin=$CPU governor=$(cat /sys/devices/system/cpu/cpu$CPU/cpufreq/scaling_governor 2>/dev/null || echo unknown) hugepages_free=$(awk '/HugePages_Free/ { print $2 }' /proc/meminfo) shmem_thp=$(cat /sys/kernel/mm/transparent_hugepage/shmem_enabled 2>/dev/null | sed 's/.*\[\(.*\)\].*/\1/') txs=$TXS layout=fn${TL_ALIGN_FN:-0}/loop${TL_ALIGN_LOOP:-0}/pad${TL_TEXT_PAD:-0}"
 # the configs: one per line, "kernel A PF PARTS MEMO" or "keccak"
 m0=$(echo $MEMO | cut -d' ' -f1)
 for a in $ACCTS; do

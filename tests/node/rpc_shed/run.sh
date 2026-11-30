@@ -15,7 +15,10 @@
 #     14th refused, the rest shed; then C's c..c+4: all taken, each
 #     evicting B's backlog tail first, never A's: A keeps its 11 and B its
 #     first 8, each contiguous from its state nonce (txpool_content), no
-#     sender starved and none left a gap.
+#     sender starved and none left a gap;
+#  4. the startup line ("pool: slots= pending= queued= ..."): the store
+#     grows for caps past the default's 64,512 (TL_POOL_PENDING=120000 takes
+#     effect), and a cap past the most slots it takes is clamped and says so.
 # usage: tests/node/rpc_shed/run.sh <tlc>   (from the repository root)
 set -eu
 TLC=$1
@@ -93,5 +96,28 @@ lanes() { jq -r --arg a "0x${1#*:}" '[.result.pending | to_entries[] | select((.
 check "A keeps its 11, contiguous" "$(lanes $KA)" "11 $NA $((NA + 10))"
 check "B keeps its first 8, contiguous (its tail evicted first)" "$(lanes $KB)" "8 $NB $((NB + 7))"
 check "C holds its 5" "$(lanes $KC)" "5 $NC $((NC + 4))"
+# the pool's startup line (src-tl/node/rpc_pool.tl pl_init, lib/layout.tl
+# ly_slots): the store and the caps in effect
+check "startup line, small caps" "$(grep -m1 '^pool: ' "$OUT/log")" "pool: slots=131072 pending=24 queued=4 pending_mib=64 queued_mib=64"
+# 4. caps past the default store: it grows to hold them (no silent clamp at
+# 64,512), and one past the most slots it takes is clamped, saying so
+big() {
+  kill "$FP" "$FEEDER" 2> /dev/null || true
+  wait "$FP" "$FEEDER" 2> /dev/null || true
+  FP=; FEEDER=
+  rm -f "$OUT/in" "$OUT/log"; mkfifo "$OUT/in"
+  PORT=$((PORT + 1))
+  env TL_POOL_PENDING=$1 TL_POOL_QUEUED=$2 "$OUT/follow" < "$OUT/in" > "$OUT/log" 2>&1 &
+  FP=$!
+  { echo "H $PORT"; head -n 2 "$OUT/chain"; exec sleep 600; } > "$OUT/in" &
+  FEEDER=$!
+  k=0
+  while ! grep -q '^pool: ' "$OUT/log" 2> /dev/null && [ $k -lt 300 ]; do st > /dev/null 2>&1 || :; sleep 0.1; k=$((k + 1)); done
+  grep -m1 '^pool: ' "$OUT/log" > "$OUT/line" || echo "no pool line: $(tail -n 3 "$OUT/log" | tr '\n' ' ')" > "$OUT/line"
+}
+big 120000 50000
+check "a cap past 64,512 takes effect" "$(cat "$OUT/line")" "pool: slots=262144 pending=120000 queued=50000 pending_mib=64 queued_mib=64"
+big 900000 0
+check "a cap past the most slots is clamped, and says so" "$(cat "$OUT/line")" "pool: slots=524288 pending=261120(clamped TL_POOL_PENDING=900000) queued=1(clamped TL_POOL_QUEUED=0) pending_mib=64 queued_mib=64"
 [ $fail = 0 ] || exit 1
 echo "rpc_shed: ok"

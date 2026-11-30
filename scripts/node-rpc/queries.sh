@@ -20,7 +20,7 @@
 #      eth_getUncleBy*AndIndex, debug_getRawReceipts and eth_feeHistory up to
 #      4 blocks back, then eth_feeHistory over the window with percentile
 #      sets, null, none, [], count 0 and bad percentiles, web3_sha3,
-#      net_version and eth_syncing), ONLY (more: only those, the requests a
+#      net_version and eth_syncing), QUERIES_ONLY (more: only those, the requests a
 #      fixture recorded before them lacks; trace: only the TRACE requests),
 #      TRACE (1: also per block debug_traceBlockByNumber with callTracer and
 #      prestateTracer diffMode, debug_traceBlockByHash with 4byteTracer and
@@ -36,7 +36,7 @@
 #      and count, and unknown tx / block errors)
 set -eu
 RPC=$1; FIRST=$2; LAST=$3
-STATE=${STATE:-all}; SLOTS=${SLOTS:-400}; CONSENSUS=${CONSENSUS:-0}; MORE=${MORE:-1}; ONLY=${ONLY:-0}; TRACE=${TRACE:-0}
+STATE=${STATE:-all}; SLOTS=${SLOTS:-400}; CONSENSUS=${CONSENSUS:-0}; MORE=${MORE:-1}; ONLY=${QUERIES_ONLY:-0}; TRACE=${TRACE:-0}
 [ "$ONLY" = more ] && { ONLY=1; MORE=1; STATE=none; }
 [ "$ONLY" = trace ] && { ONLY=1; MORE=0; TRACE=1; STATE=none; }
 H=$(mktemp -d); trap 'rm -rf "$H"' EXIT

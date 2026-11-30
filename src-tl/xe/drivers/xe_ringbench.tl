@@ -133,7 +133,7 @@ var xv_first: u64;
     return sum;
 }
 
-@span(sh, shb) fn xv_spin_until(sh: u64, shb: u64, off: u64, v: u64) -> u64 {
+@span(sh, shb) fn xv_spin_until(sh: u64, shb: u64, off: Off, v: u64) -> u64 {
     let k = 0;
     while xb_r64(sh, shb, off) < v && k < XV_FUEL fuel XV_FUEL {
         xo_pause();
@@ -620,7 +620,7 @@ fn xv_qring() -> u64 {
 // ---- qarena ----
 
 // Write len bytes at w: whole words, then the tail bytes.
-@total @span(w, len) fn xv_fill(w: u64, len: u64, v: u64) -> u64 {
+@total @span(w, len) fn xv_fill(w: u64, len: Len, v: u64) -> u64 {
     let j = 0;
     while j + 64 <= len && j < 65536 fuel 65536 {
         let x = wadd(v, j);
@@ -645,7 +645,7 @@ fn xv_qring() -> u64 {
     return 0;
 }
 
-@total @span(w, len) fn xv_sum(w: u64, len: u64) -> u64 {
+@total @span(w, len) fn xv_sum(w: u64, len: Len) -> u64 {
     let s = 0;
     let j = 0;
     while j + 64 <= len && j < 65536 fuel 65536 {
@@ -665,13 +665,13 @@ fn xv_qring() -> u64 {
     return s;
 }
 
-@total @span(e, 16) fn xv_rec(e: u64, off: u64, len: u64) -> u64 {
+@total @span(e, 16) fn xv_rec(e: u64, off: Off, len: Len) -> u64 {
     store64(e, off);
     store64(e + 8, len);
     return 0;
 }
 
-@total @pre(len <= 4096) fn xv_aone(pa: XqP, len: u64, polls: u64, nt: u64) -> u64 {
+@total @pre(len <= 4096) fn xv_aone(pa: XqP, len: Len, polls: u64, nt: u64) -> u64 {
     let it = 0;
     while it < XV_FUEL fuel XV_FUEL {
         it = it + 1;
@@ -812,8 +812,8 @@ fn xv_aread(c: XqC, f: RgFull, n: u64, a: u64) -> u64 {
     return sum;
 }
 
-@span(e, 16) fn xv_off(e: u64) -> u64 { return load64(e); }
-@span(e, 16) fn xv_len(e: u64) -> u64 { return load64(e + 8); }
+@span(e, 16) fn xv_off(e: u64) -> Off { return load64(e); }
+@span(e, 16) fn xv_len(e: u64) -> Len { return load64(e + 8); }
 
 @span(res, 4096) fn xv_acons(q: u64, a: u64, n: u64, polls: u64, run: u64, res: u64) -> u64 {
     let c = xq_cons(q, 7);
@@ -1296,7 +1296,7 @@ fn xv_qloop() -> u64 {
 
 var xv_s_qaloop: [u8; 8] = "qaloop";
 
-fn xv_arec1(a: u64, off: u64, len: u64) -> u64 {
+fn xv_arec1(a: u64, off: Off, len: Len) -> u64 {
     if len >= 1 && len <= 65536 {
         return xv_sum(xq_ar(a, off, len), len);
     }

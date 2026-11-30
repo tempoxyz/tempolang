@@ -70,7 +70,7 @@ fn sender() -> u64 {
 }
 
 // Call tx of type ty from sender() to 'to' with data; returns tx_run's code.
-fn call(to: u64, data: u64, dlen: u64, gl: u64, ty: u64) -> u64 {
+fn call(to: u64, data: u64, dlen: u64, gl: u64, ty: u64) -> TxErr {
     let s = acct_get(sender());
     w_set64(acct_balance(s), 1000000000000);
     if tt_fresh == 0 && acct_nonce(s) == 0 {
@@ -105,7 +105,7 @@ fn tn_a20(w: u64) -> u64 {
     return b + 12;
 }
 
-@span(code, n) fn tn_put(w: u64, nonce: u64, bal: u64, code: u64, n: u64) -> u64 {
+@span(code, n) fn tn_put(w: u64, nonce: Nonce, bal: u64, code: u64, n: u64) -> u64 {
     let a = tn_a20(w);
     let b = rt_alloc(32);
     w_to_be(b, 0, w64(bal));
@@ -119,7 +119,7 @@ fn tn_a20(w: u64) -> u64 {
 }
 
 // tn_put with no code.
-fn tn_put0(w: u64, nonce: u64, bal: u64) -> u64 {
+fn tn_put0(w: u64, nonce: Nonce, bal: u64) -> u64 {
     return tn_put(w, nonce, bal, rt_alloc(8), 0);
 }
 
@@ -169,7 +169,7 @@ fn tn_begin() -> u64 {
 }
 
 // CREATE address of (w, nonce), computed on a throwaway state.
-fn tn_caddr(w: u64, nonce: u64) -> u64 {
+fn tn_caddr(w: u64, nonce: Nonce) -> u64 {
     let d = w_new();
     ev_create_addr(d, sx_slot(w), nonce);
     sx_reset();
@@ -184,7 +184,7 @@ fn tn_c2addr(w: u64, init: u64, n: u64) -> u64 {
 }
 
 // One tx of the block from sender() (price 0), then the write-back.
-fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: u64) -> u64 {
+fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: Nonce) -> TxErr {
     tx_reset();
     tx_set(TX_SENDER, sender());
     tx_set(TX_NONCE, w64(nonce));
@@ -200,7 +200,7 @@ fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: u64) -> 
         tx_set_data(data, 0, dlen);
     }
     let r = tx_run();
-    if r == 0 {
+    if r == TxErr.None {
         tp_write_back();
     }
     return r;
@@ -222,7 +222,7 @@ fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: u64) -> 
     tn_put0(x, 0, 7);
     tp_miss = 1;
     chk(1101, tn_tx(0, 1, bytes(3, 0x60, 0xbb, 0xff, 0, 0), 3, 0, 1), 0);
-    chk(1102, tz_status, EV_OK);
+    chk(1102, tz_status, EvStatus.Ok);
     chk(1103, tn_acct(x), 0);
     chk(1104, tn_acct(w64(0xbb)), 1070);
     // Two destroys: X, then the coinbase (fee 0 at price 0: touched and
@@ -250,7 +250,7 @@ fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: u64) -> 
     sx_touch_j(ei);
     sx_tx_end();
     chk(1202, acct_gone(ei), 1);
-    chk(1203, tp_write_back(), IF_OK);
+    chk(1203, tp_write_back(), IfRes.Ok);
     chk(1204, tn_acct(ea), 0);
     chk(1205, tn_sget(ea, 5), 0);
     chk(1206, acct_gone(ei), 0);
@@ -286,7 +286,7 @@ fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: u64) -> 
     tn_sset(t, 1, 1);
     tp_miss = 1;
     chk(1301, tn_tx(f, 0, 0, 0, 0, 1), 0);
-    chk(1302, tz_status, EV_OK);
+    chk(1302, tz_status, EvStatus.Ok);
     chk(1303, tn_sget(f, 0), 0);
     chk(1304, tn_acct(f), 1002);
     chk(1305, tn_acct(t), 0);
@@ -305,7 +305,7 @@ fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: u64) -> 
     tn_sset(y, 3, 4);
     tp_miss = 1;
     chk(1310, tn_tx(0, 1, bytes(1, 0x00, 0, 0, 0, 0), 1, 0, 1), 0);
-    chk(1311, tz_status == EV_OK, 0);
+    chk(1311, tz_status == EvStatus.Ok, 0);
     chk(1312, tn_acct(y), 0);
     chk(1313, tn_acct(sender()), 1000 + 10 * 1000000 + 2);   // price 0: balance unchanged
 
@@ -344,7 +344,7 @@ fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: u64) -> 
     tn_sset(tg, 2, 7);
     tp_miss = 1;
     chk(1401, tn_tx(g, 0, 0, 0, 0, 1), 0);
-    chk(1402, tz_status, EV_OK);
+    chk(1402, tz_status, EvStatus.Ok);
     chk(1403, tn_sget(g, 0) == w_low64(tg), 1);
     chk(1404, tn_acct(tg), 1001);
     chk(1405, tn_sget(tg, 10), 0);       // SLOAD(1) read empty
@@ -373,7 +373,7 @@ fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: u64) -> 
     chk(1501, tt_sval(cae), 9);
     tt_swrite(cae, w64(11));
     sx_tx_end();
-    chk(1502, tp_write_back(), IF_OK);
+    chk(1502, tp_write_back(), IfRes.Ok);
     chk(1503, tn_sget(ca, 5), 11);
     tp_miss = 0;                         // fresh addresses: nothing to load
     let round = 0;
@@ -389,7 +389,7 @@ fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: u64) -> 
             maxn = tt_acct_count();
         }
         sx_tx_end();
-        chk(1504, tp_write_back(), IF_OK);
+        chk(1504, tp_write_back(), IfRes.Ok);
         round = round + 1;
     }
     chk(1505, maxn < 65536, 1);
@@ -453,7 +453,7 @@ fn tf_vectors() -> u64 {
     let none = 0xc5d2460186f7233c;    // keccak256("")
     // (14) T9: the T2..T8 markers, no factory yet.
     tn_begin();
-    tempo_fork_markers(Fork.T9, 0);
+    tempo_fork_markers(Fork.T9, Fork.None);
     chk(1401, tfv_hash(0xcccccccc, 4, 1), ef);
     chk(1402, tfv_hash(0x51653, 3, 0), ef);
     chk(1403, tfv_hash(0xfdc0, 2, 0), ef);
@@ -466,7 +466,7 @@ fn tf_vectors() -> u64 {
     // T10: the factory (slot 0 = 1 | INITIAL_FACTORY_OWNER << 32) and the
     // initial runtimes (zone_factory.rs initial_zone_factory_state).
     tn_begin();
-    tempo_fork_markers(Fork.T10, 0);
+    tempo_fork_markers(Fork.T10, Fork.None);
     chk(1410, tfv_hash(0x5af2, 2, 0), ef);
     chk(1411, tfv_slot0(), 0xab327a1400000001);
     chk(1412, tfv_hash(0x5ad1, 2, 0), 0x109c27a83ea58d7b);
@@ -475,13 +475,13 @@ fn tf_vectors() -> u64 {
     chk(1415, tfv_hash(0xaacc, 2, 0), none);
     // T13 over a pre-T13 genesis: the T13 set (live on moderato / mainnet).
     tn_begin();
-    tempo_fork_markers(Fork.T13, 0);
+    tempo_fork_markers(Fork.T13, Fork.None);
     chk(1420, tfv_hash(0x5ad1, 2, 0), 0xbb0c0e14d5c2e15c);
     chk(1421, tfv_hash(0x5a56, 2, 0), 0xcf7b19d3c186e4fd);
     chk(1422, tfv_hash(0x5a4d, 2, 0), 0x526c5bb045b6229e);
     // A second block changes nothing (code hashes already match).
     let n = tns_na;
-    tempo_fork_markers(Fork.T13, 0);
+    tempo_fork_markers(Fork.T13, Fork.None);
     chk(1423, tns_na, n);
     chk(1424, tfv_hash(0x5ad1, 2, 0), 0xbb0c0e14d5c2e15c);
     // T14 over a T13 genesis: T14 portal, T13 verifier and messenger.
@@ -492,7 +492,7 @@ fn tf_vectors() -> u64 {
     chk(1432, tfv_hash(0xaacc, 2, 0), ef);
     // T15 over a pre-T13 genesis: T15 portal.
     tn_begin();
-    tempo_fork_markers(Fork.T15, 0);
+    tempo_fork_markers(Fork.T15, Fork.None);
     chk(1440, tfv_hash(0x5ad1, 2, 0), 0x632c7cec9ae5b13f);
     chk(1441, tfv_hash(0x5a4d, 2, 0), 0x526c5bb045b6229e);
     // T15 at genesis: no upgrade, so a factory installed after genesis gets
@@ -507,7 +507,7 @@ fn tf_vectors() -> u64 {
     let w = w_new();
     w_from_be(w, fk_ap(), 0, 20);
     tn_put(w, 0, 0, bytes(1, 0x00, 0, 0, 0, 0), 1);
-    tempo_fork_markers(Fork.T10, 0);
+    tempo_fork_markers(Fork.T10, Fork.None);
     chk(1450, tfv_hash(0x5af2, 2, 0), 0xbc36789e7a1e2814);   // keccak256(0x00)
     chk(1451, tfv_slot0(), 0);
     chk(1452, tfv_hash(0x5ad1, 2, 0), none);
@@ -516,7 +516,7 @@ fn tf_vectors() -> u64 {
     fk_addr(0xb10c, 2, 0);
     w_from_be(w, fk_ap(), 0, 20);
     tn_put0(w, 3, 5);
-    tempo_fork_markers(Fork.T6, 0);
+    tempo_fork_markers(Fork.T6, Fork.None);
     chk(1460, tfv_hash(0xb10c, 2, 0), ef);
     chk(1461, tn_acct(w), 1000 + 50 + 3);
     // Runtimes are decoded and hashed once (forks.tl fk_runtime): every
@@ -554,18 +554,18 @@ fn tf_vectors() -> u64 {
     setup(FORK_OSAKA, Fork.T0);
     mk(c, bytes(4, 0x4f, 0x60, 0x00, 0x55, 0), 4);
     chk(101, call(c, 0, 0, 1000000, 0), 0);
-    chk(102, tz_status, EV_OK);
+    chk(102, tz_status, EvStatus.Ok);
     chk(103, sto(c, 0), 1700000000123);
     chk(104, tz_gas_used, 21000 + 2 + 3 + 2100 + 20000);
     setup(FORK_OSAKA, Fork.T1C);    // removed at T1C (instructions.rs:26)
     mk(c, bytes(4, 0x4f, 0x60, 0x00, 0x55, 0), 4);
     call(c, 0, 0, 100000, 0);
-    chk(105, tz_status, EV_ERR);
+    chk(105, tz_status, EvStatus.Err);
     chk(106, tz_gas_used, 100000);
     setup(FORK_OSAKA, Fork.None);   // not an Ethereum opcode
     mk(c, bytes(4, 0x4f, 0x60, 0x00, 0x55, 0), 4);
     call(c, 0, 0, 100000, 0);
-    chk(107, tz_status, EV_ERR);
+    chk(107, tz_status, EvStatus.Err);
 
     // (2) TIP-1060 storage credits, accounting.rs:110. Code 6001 6000 55
     // (slot 0 := 1). Refund mode (default transient state, mod.rs:29):
@@ -574,7 +574,7 @@ fn tf_vectors() -> u64 {
     setup(FORK_OSAKA, Fork.T7);
     mk(c, bytes(5, 0x60, 0x01, 0x60, 0x00, 0x55), 5);
     call(c, 0, 0, 1000000, 0);
-    chk(201, tz_status, EV_OK);
+    chk(201, tz_status, EvStatus.Ok);
     chk(202, tz_gas_used, 21000 + 6 + 2100 + 5100 + 100 + 2000 + 245000);
     chk(203, sto(c, 0), 1);
     // Same with one credit: settlement (config.rs:445) burns it and refunds
@@ -595,7 +595,7 @@ fn tf_vectors() -> u64 {
     mk(c, bytes(5, 0x60, 0x00, 0x60, 0x00, 0x55), 5);
     sto_set(acct_get(c), w64(0), w64(5));
     call(c, 0, 0, 1000000, 0);
-    chk(206, tz_status, EV_OK);
+    chk(206, tz_status, EvStatus.Ok);
     chk(207, tz_gas_used, 21000 + 6 + 2100 + 2900 + 100 + 2000 + 2800);
     sto_get(acct_get(cr), c, ow);
     chk(208, w_low64(ow), 1);
@@ -620,11 +620,47 @@ fn tf_vectors() -> u64 {
     mk(c, c6, 10);
     sto_set(acct_get(c), w64(1), w64(5));
     call(c, 0, 0, 1000000, 0);
-    chk(210, tz_status, EV_OK);
+    chk(210, tz_status, EvStatus.Ok);
     chk(211, tz_gas_used, 21000 + 12 + 2100 + 5100 + 100 + 2000 + 245000 + 2100 + 2900 + 100 + 2800 - 245000);
     sto_get(acct_get(cr), c, ow);
     chk(212, w_low64(ow), 0);
     chk(213, wadd(wmul(sto(c, 0), 10), sto(c, 1)), 10);
+
+    // The credit hook's balance read warms the credits account 0x1060
+    // (evm2 load_account -> account.warm(), crates/evm/src/instructions.rs:59;
+    // precompile path storage/evm.rs:144 sload_journal). A zone portal's
+    // first deposit creates slots, then CALLs STORAGE_CREDITS.setBudget:
+    // Rust tempo 1.19.0 charges that call's account access warm (100).
+    // Code: 6001 6000 55 (0 -> x, Refund mode, no credit: no refund),
+    // 73 <0x1060..> 31 50 (BALANCE of 0x1060, POP): warm 100.
+    setup(FORK_OSAKA, Fork.T13);
+    let c7 = rt_alloc(28);
+    tt_code(c7, 28, 0, 0x60, 0x01, 0x60, 0x00);
+    tt_code(c7, 28, 4, 0x55, 0x73, 0x10, 0x60);
+    let z = 8;
+    while z < 24 fuel 4 {
+        tt_code(c7, 28, z, 0, 0, 0, 0);
+        z = z + 4;
+    }
+    tt_code(c7, 28, 24, 0, 0, 0x31, 0x50);
+    mk(c, c7, 28);
+    call(c, 0, 0, 1000000, 0);
+    chk(214, tz_status, EvStatus.Ok);
+    chk(215, tz_gas_used, 21000 + 6 + 2100 + 5100 + 100 + 2000 + 245000 + 3 + 100 + 2);
+    // Without a zero-crossing SSTORE first the account is cold: 2600.
+    setup(FORK_OSAKA, Fork.T13);
+    let c8 = rt_alloc(24);
+    tt_code(c8, 24, 0, 0x73, 0x10, 0x60, 0);
+    z = 4;
+    while z < 20 fuel 4 {
+        tt_code(c8, 24, z, 0, 0, 0, 0);
+        z = z + 4;
+    }
+    tt_code(c8, 24, 20, 0, 0x31, 0x50, 0);
+    mk(c, c8, 23);
+    call(c, 0, 0, 1000000, 0);
+    chk(216, tz_status, EvStatus.Ok);
+    chk(217, tz_gas_used, 21000 + 3 + 2600 + 2);
 
     // (3) 0xef configurable account, instructions.rs:140: code [0xef] at a
     // registered account runs the shim (stub: echo, 500 gas).
@@ -635,21 +671,21 @@ fn tf_vectors() -> u64 {
     tps_mode = 1;
     tps_gas = 500;
     call(e, bytes(4, 0xab, 0xab, 0xab, 0xab, 0), 4, 100000, 0);
-    chk(301, tz_status, EV_OK);
+    chk(301, tz_status, EvStatus.Ok);
     chk(302, tz_gas_used, 21000 + 4 * 16 + 500);
     tempo_set_registered(e, 0);
     setup(FORK_OSAKA, Fork.T14);    // unregistered: OpcodeNotFound
     mk(e, bytes(1, 0xef, 0, 0, 0, 0), 1);
     tps_mode = 1;
     call(e, 0, 0, 100000, 0);
-    chk(303, tz_status, EV_ERR);
+    chk(303, tz_status, EvStatus.Err);
     chk(304, tz_gas_used, 100000);
     setup(FORK_OSAKA, Fork.T13);    // before T14 0xef is invalid
     mk(e, bytes(1, 0xef, 0, 0, 0, 0), 1);
     tempo_set_registered(e, 1);
     tps_mode = 1;
     call(e, 0, 0, 100000, 0);
-    chk(305, tz_status, EV_ERR);
+    chk(305, tz_status, EvStatus.Err);
     tempo_set_registered(e, 0);
 
     // (4) EIP-7918, alloy-eips eip7840.rs:132. used = 7 blobs, excess 0:
@@ -722,7 +758,7 @@ fn tf_vectors() -> u64 {
     chk(601, ec_in[0] * 256 + ec_in[1], 0xd356);
     chk(602, ec_in[30] * 256 + ec_in[31], 0xd99f);
     chk(603, call(a1, 0, 0, 1000000, 4), 0);
-    chk(604, tz_status, EV_OK);
+    chk(604, tz_status, EvStatus.Ok);
     chk(605, sto(a1, 0), 42);
     chk(606, acct_code_len(acct_get(a1)), 23);
     chk(607, acct_nonce(acct_get(a1)), 1);
@@ -730,7 +766,7 @@ fn tf_vectors() -> u64 {
     chk(609, acct_nonce(acct_get(a2)), 1);
     chk(610, tz_gas_used, 21000 + 3 * 25000 + 6 + 2100 + 20000 - 12500);
     setup(FORK_PRAGUE, Fork.None);  // empty authorization list is invalid
-    chk(611, call(a1, 0, 0, 1000000, 4), TXERR_OTHER);
+    chk(611, call(a1, 0, 0, 1000000, 4), TxErr.Other);
 
     // (7) Tempo precompile routing, address.rs:141 + mod.rs:71.
     let t20 = wl(0, 0x20c00000, 0, 1);
@@ -750,7 +786,7 @@ fn tf_vectors() -> u64 {
     // non-AA tx whose sender nonce is 0 pays NEW_ACCOUNT_COST (250000).
     setup(FORK_OSAKA, Fork.T1);
     tt_fresh = 1;
-    chk(711, call(t20 + 0, 0, 0, 100000, 0), TXERR_INTRINSIC_GAS);
+    chk(711, call(t20 + 0, 0, 0, 100000, 0), TxErr.IntrinsicGas);
     setup(FORK_OSAKA, Fork.T0);
     tt_fresh = 1;
     chk(712, call(c, 0, 0, 100000, 0), 0);
@@ -827,7 +863,7 @@ fn tf_vectors() -> u64 {
     let sw9 = sender();
     setup(FORK_OSAKA, Fork.T14);
     tempo_set_registered(sw9, 1);
-    chk(901, call(c, 0, 0, 100000, 0), TXERR_OTHER);
+    chk(901, call(c, 0, 0, 100000, 0), TxErr.Other);
     setup(FORK_OSAKA, Fork.T13);
     chk(902, call(c, 0, 0, 100000, 0), 0);
     chk(903, tz_gas_used, 21000);
@@ -853,7 +889,7 @@ fn tf_vectors() -> u64 {
     // (10) No native value on Tempo (handler/config.rs:562): invalid.
     setup(FORK_OSAKA, Fork.T5);
     tx_set(TX_VALUE, w64(1));
-    chk(1001, call(c, 0, 0, 100000, 0), TXERR_OTHER);
+    chk(1001, call(c, 0, 0, 100000, 0), TxErr.Other);
     setup(FORK_OSAKA, Fork.None);
     tx_set(TX_VALUE, w64(1));
     chk(1002, call(c, 0, 0, 100000, 0), 0);
@@ -975,7 +1011,7 @@ fn tt_swrite(se: u64, w: u64) -> u64 {
     return sx_sto_write(se - 1, w);
 }
 
-@trusted("tempo.tl's tp_aa_access_gas, not checked yet: the per-call access gas of the n targets and create flags") fn tt_aa_access_gas(targets: u64, creates: u64, n: u64) -> u64 {
+@trusted("tempo.tl's tp_aa_access_gas, not checked yet: the per-call access gas of the n targets and create flags") fn tt_aa_access_gas(targets: u64, creates: u64, n: u64) -> Gas {
     return tp_aa_access_gas(targets, creates, n);
 }
 

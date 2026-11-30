@@ -168,7 +168,7 @@ fn cd_call_at(target: u64) -> u64 {
     ev_pc_static = stat;
     let r = tp_if_precompile_call(target, caller, bufaddr(cd_bb), inp, n, gas, bufaddr(cd_envb));
     ev_pc_static = 0;
-    if r != IF_OK {
+    if r != IfRes.Ok {
         put(82); put(32); put(85); put(32); put_num(np_uns_why); put(10);
         return 0;
     }
@@ -213,7 +213,7 @@ fn cd_node_view() -> u64 {
     put(78); put(32); put_num(nonce); put(32);
     cd_hex_or_dash(if_code, if_code_len);
     put(32);
-    if st != IF_OK {
+    if st != IfRes.Ok {
         put(63);
     } else {
         put_hex(d, 32);
@@ -255,7 +255,7 @@ fn cd_dec_tx() -> u64 {
         pn = 1;                      // slot 0 stands for none
     }
     let t = pool_alloc(1);
-    if dec_field(DEC_DEP, K_TX, 0, t, inp, n) != 0 {
+    if dec_field(DEC_DEP, FieldKind.Tx, 0, t, inp, n) != 0 {
         return 0;
     }
     return t;
@@ -292,7 +292,7 @@ fn cd_recover() -> u64 {
     }
     let f = fld(pool_v(t), T_SIG);
     let fl = pool_l(f);
-    if sig_parse(DEC_DEP, pool_span(f, fl), fl, SIGM_TEMPO) != 0 || sg_prim != SG_CONFIG || sg_user != 0 {
+    if sig_parse(DEC_DEP, pool_span(f, fl), fl, SigMode.Tempo) != 0 || sg_prim != SigType.Config || sg_user != 0 {
         return 0;
     }
     let c = sg_ca;
@@ -349,20 +349,20 @@ fn cd_tx() -> u64 {
     if_txquiet = 1;
     let r = exec_tx(t, d, env);
     put_num(r); put(32);
-    if r == IF_OK {
+    if r == IfRes.Ok {
         put_num(if_gas_used);
     } else {
         put(45);
     }
     put(32); put_hex(d, 20);
-    if r == IF_UNAVAILABLE {
+    if r == IfRes.Unavailable {
         put(32); put(85); put(32); put_num(hd_aa_unsup);
     }
-    if r == IF_INVALID {
+    if r == IfRes.Invalid {
         put(32); put(73); put(32); put_num(hd_inv_last);
     }
     put(10);
-    if r != IF_OK {
+    if r != IfRes.Ok {
         return 0;
     }
     put(83); put(32); put_num(if_success); put(32);
@@ -374,7 +374,7 @@ fn cd_tx() -> u64 {
 //   S <account> <gas> <calldata|->  the [0xef] account shim in account's frame: an R line
 //   Y <addr> <gas> <calldata>      any Tempo precompile, caller 0x80..08: an R line
 fn cd_r_line(r: u64) -> u64 {
-    if r != IF_OK {
+    if r != IfRes.Ok {
         put(82); put(32); put(85); put(32); put_num(np_uns_why); put(10);
         return 0;
     }
@@ -442,7 +442,7 @@ fn cd_any() -> u64 {
         } else if c == 84 {
             let o = cd_addr(a);
             let dd = cd_addr(c4);
-            ca_seed(o, dd, get_dec());
+            ca_seed(o, dd, CaElig(get_dec()));
         } else if c == 87 {
             get_hex(a, 64);
             w_from_be(b, a, 0, 20);

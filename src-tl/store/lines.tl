@@ -2,10 +2,12 @@
 // whole input in one buffer, space-separated tokens, hex decoding, and a
 // buffered stdout. Prefix mv_.
 
+@deterministic;
+
 const MV_IN = 33554432;
 const MV_OB = 4096;
 var mv_in: [u8; MV_IN];
-@range(MV_IN) var mv_len: u64;
+@range(MV_IN) var mv_len: Len;
 @range(MV_IN) var mv_pos: u64;
 var mv_name_s: u64;
 var mv_name_e: u64;
@@ -78,7 +80,7 @@ var mv_arg: [u8; 64];
     return 0;
 }
 
-@total fn mv_read_all() -> u64 {
+@halts("unreviewed") fn mv_read_all() -> u64 {
     let l = mv_len;
     let it = 0;
     while l < MV_IN && it < MV_IN fuel MV_IN {
@@ -151,7 +153,7 @@ var mv_arg: [u8; 64];
     return 0;
 }
 
-@total fn mv_hexv(c: u64) -> u64 {
+@halts("unreviewed") fn mv_hexv(c: u64) -> u64 {
     if c >= '0' && c <= '9' { return c - '0'; }
     if c >= 'a' && c <= 'f' { return c - 'a' + 10; }
     if c >= 'A' && c <= 'F' { return c - 'A' + 10; }
@@ -162,7 +164,7 @@ var mv_arg: [u8; 64];
 // Decode the current token as hex (optional 0x, "-" is empty, odd length
 // gets a leading zero nibble) into the cap-byte span dst; returns the byte
 // count. Exits 5 when it needs more than cap bytes.
-@total @span(dst, cap) fn mv_unhex(dst: u64, cap: u64) -> u64 {
+@halts("unreviewed") @span(dst, cap) fn mv_unhex(dst: u64, cap: u64) -> u64 {
     let s = mv_tok_s;
     let e = mv_tok_e;
     if e > MV_IN || s >= e || cap > MV_IN {
@@ -198,6 +200,9 @@ var mv_arg: [u8; 64];
     }
     return o;
 }
+
+// Program arguments.
+world lines_os { env: mv_argv, mv_argnum; }
 
 // Program argument i (at most 60 bytes) into mv_arg; its length.
 @trusted("the argv intrinsic: at most 60 bytes of argument i into the 64-byte mv_arg; its length") fn mv_argv(i: u64) -> u64 {

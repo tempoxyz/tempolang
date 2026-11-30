@@ -63,7 +63,7 @@ fn df_init() -> u64 {
 }
 
 fn dp_fee_before() -> u64 {
-    if dp_tempo == Fork.None {
+    if fork_is(dp_tempo, Fork.None) {
         return 0;
     }
     df_init();
@@ -71,7 +71,7 @@ fn dp_fee_before() -> u64 {
     hd_fp_init();
     let fk = tz_fork;
     if fk >= 4294967296 {
-        return TXERR_FUNDS;
+        return TxErr.Funds;
     }
     gas_set_fork(fk, tz_tempo);  // as tx_run will: the resolution reads gas_tempo
     let e = df_e();
@@ -98,8 +98,8 @@ fn dp_fee_before() -> u64 {
     }
     // the rest of resolve_fee_context, as hd_exec_tx runs it: TIP-20 USD fee
     // token and balance >= max fee (not only the effective-price collection)
-    if hd_fee_check(maxw) != IF_OK {
-        return TXERR_FUNDS;
+    if hd_fee_check(maxw) != IfRes.Ok {
+        return TxErr.Funds;
     }
     return 0;
 }
@@ -143,13 +143,13 @@ fn df_resolve(maxw: u64) -> u64 {
     if hasto {
         let s = df_sel(df_data(), tz_dlen);
         let ok = s == 0xa9059cbb || s == 0x95777d59;
-        if gas_tempo < Fork.T7 && s == 0x940a4e45 {
+        if tempo_before(Fork.T7) && s == 0x940a4e45 {
             ok = 1;
         }
         if ok {
             let vt = hd_valid_fee_token(to);
             if vt == 2 {
-                return TXERR_FUNDS;
+                return TxErr.Funds;
             }
             if vt == 1 {
                 df_hd_set_token(to, 0);
@@ -159,12 +159,12 @@ fn df_resolve(maxw: u64) -> u64 {
     }
     let dx = df_hd_dex_in(hasto, to, df_data(), tz_dlen);
     if dx == 2 {
-        return TXERR_FUNDS;
+        return TxErr.Funds;
     }
     if dx == 1 {
         return 0;
     }
-    if gas_tempo < Fork.T13 || w_is_zero(maxw) {
+    if tempo_before(Fork.T13) || w_is_zero(maxw) {
         df_hd_set_token(to, 1);
         return 0;
     }
@@ -182,13 +182,13 @@ fn df_resolve(maxw: u64) -> u64 {
         df_hd_set_token(to, 2);
         return 0;
     }
-    return TXERR_FUNDS;
+    return TxErr.Funds;
 }
 
 // The fee Transfer(payer, fee manager, actual) log handler.tl appends to
 // the receipt (hd_logs_build) after the tx's own logs.
 fn dp_fee_logs() -> u64 {
-    if dp_tempo == Fork.None {
+    if fork_is(dp_tempo, Fork.None) {
         return 0;
     }
     return hd_fee_log;

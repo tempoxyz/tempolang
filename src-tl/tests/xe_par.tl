@@ -13,7 +13,7 @@
 //   - a flagged run leaves its state as it was (digest), and the state
 //     then runs the block serially (the protocol);
 //   - an unflagged run's state digest and every transaction's status, gas
-//     and fee equal S's, and every serial transaction is XE_OK;
+//     and fee equal S's, and every serial transaction is XeStat.Ok;
 //   - before a flag, phase A's status, gas and fee equal the serial run's;
 //   - the write set (on alternate blocks) names each key once with its
 //     final value.
@@ -1070,9 +1070,9 @@ fn xpt_wscheck(k: u64, p: u64) -> u64 {
         while off + 32 <= len && g < 1000000 fuel 1000000 {
             let e = base + off;
             let w0 = load64(e);
-            let kind = w0 & 255;
+            let kind = XwKind(w0 & 255);
             xpt_inc(XPT_N_WS, 1);
-            if kind == XW_BAL {
+            if kind == XwKind.Bal {
                 let tok = (w0 >> 8) & 255;
                 let idx = w0 >> 32;
                 if tok >= XE_NTOK || idx >= XE_MAXA {
@@ -1093,12 +1093,12 @@ fn xpt_wscheck(k: u64, p: u64) -> u64 {
                     }
                 }
                 off = off + 32;
-            } else if kind == XW_COLL || kind == XW_PTR {
-                if kind == XW_PTR && load64(e + 8) != load64(m + XE_MISC + XM_PTR) {
+            } else if kind == XwKind.Coll || kind == XwKind.Ptr {
+                if kind == XwKind.Ptr && load64(e + 8) != load64(m + XE_MISC + XM_PTR) {
                     xpt_bad(24, p, s);
                 }
                 off = off + 32;
-            } else if kind == XY_W_RING {
+            } else if kind == XwKind.Ring {
                 let slot = w0 >> 32;
                 if slot >= XE_RN || off + 64 > len {
                     xpt_bad(25, p, s);
@@ -1108,7 +1108,7 @@ fn xpt_wscheck(k: u64, p: u64) -> u64 {
                     xpt_bad(26, p, slot);
                 }
                 off = off + 64;
-            } else if kind == XY_W_SEEN {
+            } else if kind == XwKind.Seen {
                 if off + 64 > len {
                     xpt_bad(25, p, s);
                     return 0;
@@ -1303,7 +1303,7 @@ fn xpt_block(n: u64) -> u64 {
         }
         let jj = 0;
         while jj < n && jj < XPT_MAXN fuel XPT_MAXN {
-            if (xpt_oget(0, jj, 0) & 255) != XE_OK {
+            if (xpt_oget(0, jj, 0) & 255) != XeStat.Ok {
                 xpt_bad(3, 0, jj);
             }
             if (xpt_old[4 * jj] | xpt_old[4 * jj + 1]) != 0 {
@@ -1340,7 +1340,7 @@ fn xpt_block(n: u64) -> u64 {
         // before the flag, phase A's outcome is the serial one
         let j3 = 0;
         while j3 < fj && j3 < XPT_MAXN fuel XPT_MAXN {
-            if (xpt_oget(0, j3, 0) & 255) != XE_OK {
+            if (xpt_oget(0, j3, 0) & 255) != XeStat.Ok {
                 xpt_bad(7, 0, j3);
             }
             let k3 = 1;
@@ -1354,7 +1354,7 @@ fn xpt_block(n: u64) -> u64 {
         }
         let j4 = 0;
         while j4 < n && j4 < XPT_MAXN fuel XPT_MAXN {
-            if (xpt_oget(0, j4, 0) & 255) == XE_REVERT {
+            if (xpt_oget(0, j4, 0) & 255) == XeStat.Revert {
                 xpt_inc(XPT_N_REVERT, 1);
             }
             j4 = j4 + 1;

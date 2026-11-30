@@ -7,28 +7,28 @@ const arr = 1;
 var np_out_len: u64;
 var t_in: [u8; 512];
 
-fn np_use(c: u64) -> u64 {
-    return NP_OK;
+fn np_use(c: u64) -> PcStatus {
+    return PcStatus.Ok;
 }
 
 fn np_input_cost(n: u64) -> u64 {
     return 0;
 }
 
-fn np_nosel() -> u64 {
-    return 99;
+fn np_nosel() -> PcStatus {
+    return PcStatus(99);
 }
 
-fn np_rev_empty() -> u64 {
-    return 98;
+fn np_rev_empty() -> PcStatus {
+    return PcStatus(98);
 }
 
-fn np_unknown_sel(sel: u64) -> u64 {
-    return 97;
+fn np_unknown_sel(sel: u64) -> PcStatus {
+    return PcStatus(97);
 }
 
-fn np_uns(why: u64) -> u64 {
-    return 96;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus(96);
 }
 
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 {
@@ -71,12 +71,12 @@ fn hd_iszero(a: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn np_rev(sel: u64) -> u64 {
-    return sel & 255;
+fn np_rev(sel: u64) -> PcStatus {
+    return PcStatus(sel & 255);
 }
 
-fn np_ret64(v: u64) -> u64 {
-    return NP_OK;
+fn np_ret64(v: u64) -> PcStatus {
+    return PcStatus.Ok;
 }
 
 // add(tag, [k0, k1, ...]): the selector, tag, the offset 64, the length,
@@ -134,21 +134,21 @@ fn main() -> u64 {
     hd_zero(me, 20);
     store8(me + 19, 5);
     // two elements: each one's mem is the tag (the stub holds 8 words)
-    t_want(1, t_add(me, 7, 64, 2, 1, 2, 0, 5), NP_OK);
+    t_want(1, t_add(me, 7, 64, 2, 1, 2, 0, 5), PcStatus.Ok);
     t_want(2, t_low(2), 1);
     t_want(3, t_mlow(4, 1), 7);
     t_want(4, t_mlow(4, 2), 7);
     // the empty array: cnt still counts
-    t_want(6, t_add(me, 8, 64, 0, 0, 0, 0, 3), NP_OK);
+    t_want(6, t_add(me, 8, 64, 0, 0, 0, 0, 3), PcStatus.Ok);
     t_want(7, t_low(2), 2);
     // a blocked element reverts (Blocked) before any write
-    t_want(8, t_block(me, 9), NP_OK);
+    t_want(8, t_block(me, 9), PcStatus.Ok);
     t_want(9, t_add(me, 9, 64, 2, 9, 1, 0, 5), 0x77);
     t_want(10, t_low(2), 2);
     t_want(11, t_mlow(4, 1), 7);
     // a length past the input reads as the empty array (in the node,
     // np_abi_ok rejects it first): no member, cnt still counts
-    t_want(12, t_add(me, 9, 64, 3, 6, 7, 0, 5), NP_OK);
+    t_want(12, t_add(me, 9, 64, 3, 6, 7, 0, 5), PcStatus.Ok);
     t_want(13, t_low(2), 3);
     t_want(14, t_mlow(4, 6), 0);
     // too short for the offset word: the empty revert

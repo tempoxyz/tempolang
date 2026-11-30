@@ -22,6 +22,8 @@
 // the inspector's depth-0 frame hook, so its answers list the sender, the
 // calls' destinations and precompiles like any other address.
 
+@deterministic;
+
 var rn_createAccessList: [u8; 24] = "eth_createAccessList";
 var rk_ra_al: [u8; 16] = "accessList";
 var rk_ra_addr: [u8; 8] = "address";
@@ -55,7 +57,7 @@ var ra_ki: u64;              // AL_KMAX u64: key indices, sorted by (address, ke
 
 // The address of key j (halts past the tables, never: al_add_key keeps its
 // owner an address index).
-@total @span(return, 20) fn ra_key_addr(j: u64) -> u64 {
+@halts("unreviewed") @span(return, 20) fn ra_key_addr(j: u64) -> u64 {
     if j >= AL_KMAX {
         rt_fatal(99);
         return al_aat(0);
@@ -144,7 +146,7 @@ fn ra_lt(x: u64, y: u64, kind: u64) -> u64 {
 }
 
 // The k-th sorted key's index (halts past the table, never).
-@total fn ra_kidx(k: u64) -> u64 {
+@halts("unreviewed") fn ra_kidx(k: u64) -> u64 {
     if k >= AL_KMAX {
         rt_fatal(99);
         return 0;
@@ -158,7 +160,7 @@ fn ra_lt(x: u64, y: u64, kind: u64) -> u64 {
 }
 
 // The i-th sorted address's index (halts past the table, never).
-@total fn ra_aidx(i: u64) -> u64 {
+@halts("unreviewed") fn ra_aidx(i: u64) -> u64 {
     if i >= AL_AMAX {
         rt_fatal(99);
         return 0;
@@ -181,7 +183,7 @@ fn ra_lt(x: u64, y: u64, kind: u64) -> u64 {
 }
 
 // The 32 bytes of the k-th sorted key.
-@total @span(return, 32) fn ra_kbytes(k: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn ra_kbytes(k: u64) -> u64 {
     let x = ra_kidx(k);
     if x >= AL_KMAX {
         rt_fatal(99);           // never: ra_kidx
@@ -191,7 +193,7 @@ fn ra_lt(x: u64, y: u64, kind: u64) -> u64 {
 }
 
 // The 20 bytes of the i-th sorted address.
-@total @span(return, 20) fn ra_abytes(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 20) fn ra_abytes(i: u64) -> u64 {
     let x = ra_aidx(i);
     if x >= AL_AMAX {
         rt_fatal(99);           // never: ra_aidx
@@ -200,11 +202,18 @@ fn ra_lt(x: u64, y: u64, kind: u64) -> u64 {
     return al_aat(x);
 }
 
-fn ra_sorted() -> u64 {
+// ra_sorted's index arrays, mapped on first use (at startup by
+// node/val_glue.tl nd_warm).
+@total fn ra_bufs() -> u64 {
     if ra_ai == 0 {
         ra_ai = nd_mmap(RA_AIB);
         ra_ki = nd_mmap(RA_KIB);
     }
+    return 0;
+}
+
+fn ra_sorted() -> u64 {
+    ra_bufs();
     let na = al_an;
     let nk = al_kn;
     if na > AL_AMAX || nk > AL_KMAX {
@@ -313,7 +322,7 @@ fn ra_write(used: u64, err: u64) -> u64 {
     return p;
 }
 
-// The error message of a failed run (k: RC_REVERT / RC_HALT) into rc_msg;
+// The error message of a failed run (k: RcOutcome.Revert / RcOutcome.Halt) into rc_msg;
 // eth_call's own error path builds it (the error it sets is not sent). A
 // Tempo precompile error prints as tempo's to_string of it: the Debug form
 // of the jsonrpsee ErrorObject (code 3, the message, the data).
@@ -321,8 +330,8 @@ var ra_m1: [u8; 48] = "ErrorObject { code: ServerError(3), message: ";
 var ra_m2: [u8; 32] = ", data: Some(RawValue(";
 var ra_m3: [u8; 8] = ")) }";
 var ra_bufb: [u8; 65536];
-fn ra_err_msg(k: u64, gl: u64) -> u64 {
-    if k != RC_REVERT {
+fn ra_err_msg(k: RcOutcome, gl: u64) -> u64 {
+    if k != RcOutcome.Revert {
         rc_fail_halt(rc_halt, gl);
         return 0;
     }
@@ -391,10 +400,10 @@ fn ra_err_msg(k: u64, gl: u64) -> u64 {
     rc_trace = 2;
     let k = rc_exec(gl);
     rc_trace = 0;
-    if k == RC_INVALID {
+    if k == RcOutcome.Invalid {
         return rc_fail_invalid();
     }
-    if k == RC_NA {
+    if k == RcOutcome.Na {
         return rpc_fail(1, 32603, rc_m_na, 40);
     }
     let used = rc_used;
@@ -421,7 +430,7 @@ fn ra_err_msg(k: u64, gl: u64) -> u64 {
         return rpc_fail(1, 32000, rm_ra_big, 32);
     }
     ra_sorted();
-    if k != RC_OK {
+    if k != RcOutcome.Ok {
         ra_err_msg(k, gl);
         return ra_write(used, 1);
     }
@@ -429,13 +438,13 @@ fn ra_err_msg(k: u64, gl: u64) -> u64 {
         return rpc_fail(1, 32000, rm_ra_big, 32);
     }
     let k2 = rc_exec(gl);
-    if k2 == RC_INVALID {
+    if k2 == RcOutcome.Invalid {
         return rc_fail_invalid();
     }
-    if k2 == RC_NA {
+    if k2 == RcOutcome.Na {
         return rpc_fail(1, 32603, rc_m_na, 40);
     }
-    if k2 != RC_OK {
+    if k2 != RcOutcome.Ok {
         ra_err_msg(k2, gl);
         return ra_write(rc_used, 1);
     }

@@ -123,6 +123,10 @@ const TZ_CPI_CC = 50;
 // 2.20].
 const TZ_WORD_BYTES = 8;
 const TZ_WIDE_BYTES = TZ_VEC_BITS / 8;          // 32: ymm
+// vzeroupper after each ymm wide form: 0 on Zen 4 (a dirty upper half costs
+// nothing there), 1 for Intel cores before Sapphire Rapids (Ice Lake and
+// Skylake pay a transition or a false dependency in later SSE code)
+const TZ_VZEROUPPER = 0;
 const TZ_ZMM_SPLIT = 1;                         // TZ_VEC_BITS < 512
 const TZ_WIDE_LOADS = 2;                        // 256-bit loads a cycle [AMD 2.11]
 
@@ -351,6 +355,25 @@ const TZ_IL_MAX_CEIL = TZ_OPCACHE * 100 / 109;
 // level, since the hinted line is used within the reorder window (TZ_ROB)
 // and is small against L1D [AMD 2.12].
 const TZ_PREFETCH_HINT = 1;
+
+// ---- code layout ----
+// Function entries (TZ_ALIGN_FN) and loop heads, the target of a while
+// loop's back edge (TZ_ALIGN_LOOP), padded to a multiple of that many
+// bytes in the code's address (gen.tl t0_align), 0 for none. The candidates
+// are TZ_FETCH (32, a fetch block) and TZ_LINE (64, a cache line) [AMD 2.9,
+// 2.9.1]; both stay 0 until scripts/bench-box/layout-ab.sh measures a gain
+// on the bench box. tlc build0 takes TL_ALIGN_FN, TL_ALIGN_LOOP (0 or a
+// power of two up to 4096) and TL_TEXT_PAD (bytes before the first
+// instruction, up to 65536) from its environment instead (tlc.tl
+// tlc_env_layout): a layout control for A/B runs.
+const TZ_ALIGN_FN_DEFAULT = 0;
+const TZ_ALIGN_LOOP_DEFAULT = 0;
+// The padding is multi-byte NOPs, longest first (0f 1f /0 with a ModRM,
+// SIB and displacement, then 66 prefixes: 3 to 11 bytes; 90 and 66 90 for
+// 1 and 2), so a fall-through into an aligned head runs as few as it can.
+// tl0c/cost.tl counts them as nothing (ic_padnop): @insns bounds and their
+// cycle estimates are the same under every layout.
+const TZ_NOP_MAX = 11;
 
 // The issue cost (hundredths of a cycle) of one instruction of class k.
 @total fn tz_cost(k: u64) -> u64 {

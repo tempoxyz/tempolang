@@ -9,23 +9,23 @@ var np_lg_ta: u64;
 var np_out_len: u64;
 var np_ob: [u8; 128];
 
-fn np_lg_ir(k0: u64) -> u64 {
-    return 0;
+fn np_lg_ir(k0: u64) -> PcStatus {
+    return PcStatus.Ok;
 }
 
-fn np_lg_bld(a20: u64, sl: u64, out: u64) -> u64 {
+fn np_lg_bld(a20: u64, sl: u64, out: u64) -> PcStatus {
     return np_sload(a20, sl, out);
 }
 
-fn np_lg_bst(a20: u64, sl: u64, v: u64) -> u64 {
+fn np_lg_bst(a20: u64, sl: u64, v: u64) -> PcStatus {
     return np_sstore(a20, sl, v);
 }
 
-fn np_lg_tsst(a20: u64, sl: u64, v: u64) -> u64 {
+fn np_lg_tsst(a20: u64, sl: u64, v: u64) -> PcStatus {
     return np_sstore(a20, sl, v);
 }
 
-fn np_lg_capld(a20: u64, sl: u64, out: u64) -> u64 {
+fn np_lg_capld(a20: u64, sl: u64, out: u64) -> PcStatus {
     return np_sload(a20, sl, out);
 }
 
@@ -33,12 +33,12 @@ fn np_lg_capld(a20: u64, sl: u64, out: u64) -> u64 {
     return bufaddr(np_ob);
 }
 
-fn np_rev(sel: u64) -> u64 {
-    return NP_REV;
+fn np_rev(sel: u64) -> PcStatus {
+    return PcStatus.Rev;
 }
 
-fn np_uns(why: u64) -> u64 {
-    return NP_REV;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus.Rev;
 }
 
 fn fz_call(op: u64, a: u64) -> u64 {
@@ -106,7 +106,7 @@ fn fz_keys() -> u64 {
     return 0;
 }
 
-fn main() -> u64 {
+@nondeterministic("the test mode comes from argv") fn main() -> u64 {
     w_init();
     store8(bufaddr(t_acct) + 19, 7);
     np_lg_ta = bufaddr(t_acct);

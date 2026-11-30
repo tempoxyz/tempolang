@@ -47,6 +47,7 @@ var cy_tru: u64;
 // them too).
 const CY_STRICT = 1;
 var cy_die: [u8; SF_FN];        // the function never returns: it exits or traps
+var cy_bang: [u8; SF_FN];       // the function is declared "fn f(..) -> !"
 // The @capacity counters a function may store, itself or through a callee: bit
 // k of cy_wa (k < 64) or cy_wb (k - 64 < 64) for the counter cy_list[k];
 // cy_wo when it stores one past the 128th or calls through a pointer.
@@ -213,6 +214,10 @@ fn cy_attr_var(name: u64) -> u64 {
         fail_at(1, 0);
     }
     if s == S_EXIT {
+        return 1;
+    }
+    // syscall6(60, ...) and syscall6(231, ...): exit and exit_group.
+    if s == S_SYSCALL6 && t <= MAX_TOK - 3 && tok_kind[t + 2] == TK_NUM && (tok_val[t + 2] == 60 || tok_val[t + 2] == 231) && sf_isp(t + 3, P_COMMA) {
         return 1;
     }
     // sf_fi holds a function's index + 1.
@@ -817,8 +822,11 @@ fn cy_check() -> u64 {
                     }
                     k = k + 1;
                 }
-                if k == n && cy_die[i] == 0 {
-                    sf_viol(183, ds0_nvline[r]);
+                if k == n {
+                    cy_bang[i] = 1;
+                    if cy_die[i] == 0 {
+                        sf_viol(183, ds0_nvline[r]);
+                    }
                 }
             }
             i = i + 1;
@@ -827,3 +835,4 @@ fn cy_check() -> u64 {
     }
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

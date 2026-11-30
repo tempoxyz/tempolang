@@ -33,7 +33,7 @@ var wf_fl: [u64; 8];
 var wf_digits: [u8; 64];
 var wf_number: [u8; 8];
 var wf_record: [u8; 152];
-fn wf_die(code: u64) -> u64 {
+fn wf_die(code: u64) -> ! {
     // No response bodies, command arguments or URL credentials in diagnostics.
     let p = bufaddr(wf_s0_text);
     syscall6(1, 2, p, 52, 0, 0, 0);

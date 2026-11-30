@@ -12,10 +12,11 @@
 #   build=   validator (scripts/node-devnet/build-validator.sh, the node that
 #            runs), validator_pipe (the same with PIPE_PROPOSE=1: the
 #            pipelined propose's files), validator_xe (STATE_FILES=xe: xe's
-#            files and glue), follow (scripts/node-follow/build.sh: the live
-#            follower), files:NAME (src-tl/tests/NAME.files, in order) or
-#            list:PATH (a list of repo-relative paths, such as
-#            src-tl/witness_fix/sources.list)
+#            files and glue), validator_disk3 (STATE_FILES=disk3: the
+#            datadir node over r3 and the v2 store), follow
+#            (scripts/node-follow/build.sh: the live follower), files:NAME
+#            (src-tl/tests/NAME.files, in order) or list:PATH (a list of
+#            repo-relative paths, such as src-tl/witness_fix/sources.list)
 #   expect=  the tl0c error number: the first "tl0c: error N line L" must
 #            have N = expect
 #   at=      an extended regex the program's line L must match (the line the
@@ -46,6 +47,18 @@
 #            it must fail
 #   want=    an extended regex its output must match
 #
+# or, for a timing bug the constant-time checks rule out (file= and edit=
+# as above; crypto/ctx86.tl with crypto/cttaint.tl, built from the
+# checkout, on the edited copy):
+#
+#   ct=      files:NAME (src-tl/tests/NAME.files) or validator (the program
+#            scripts/node-devnet/build-validator.sh keeps in KEEP_SRC, with
+#            its // ct- annotations)
+#   diag=    a fixed string the first violation in file= must contain (its
+#            rule, such as ": branch" for cttaint or ": conditional jump"
+#            for the machine-code check)
+#   at=      an extended regex that violation's line of file= must match
+#
 # or, for a class no compile rule closes yet but a test catches at run time:
 #
 #   run=     the built program's arguments ($d: the case's directory)
@@ -57,8 +70,11 @@
 #
 # usage: tests/bugrev/run.sh [NAME...]   env: TL0C (default seed/tlc), ONLY
 # (run the cases whose "bugrev/NAME" contains it), KEEP=1 (keep the work
-# directory). Prints PASS bugrev/NAME (...) or FAIL bugrev/NAME: why; exits
-# 1 when any case fails.
+# directory), SHARD=i/n (only every n-th case, the i-th, counting from 1, of
+# the names in C-locale order: shards are disjoint and together every case;
+# bugrev/table runs in shard 1 only), LIST=1 (print the selected names, one
+# a line, and run nothing). Prints PASS bugrev/NAME (...) or FAIL
+# bugrev/NAME: why; exits 1 when any case fails.
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 TL0C=${TL0C:-$ROOT/seed/tlc}
@@ -86,6 +102,8 @@ compile() {
       (cd "$1" && PIPE_PROPOSE=1 KEEP_SRC="$3.src" sh "$ROOT/scripts/node-devnet/build-validator.sh" "$TL0C" "$3") > "$3.log" 2>&1 ;;
     validator_xe)
       (cd "$1" && STATE_FILES=xe KEEP_SRC="$3.src" sh "$ROOT/scripts/node-devnet/build-validator.sh" "$TL0C" "$3") > "$3.log" 2>&1 ;;
+    validator_disk3)
+      (cd "$1" && STATE_FILES=disk3 KEEP_SRC="$3.src" sh "$ROOT/scripts/node-devnet/build-validator.sh" "$TL0C" "$3") > "$3.log" 2>&1 ;;
     follow)
       (cd "$1" && KEEP_SRC="$3.src" TL0C="$TL0C" sh "$ROOT/scripts/node-follow/build.sh" "$ROOT/tests/crypto/tlc.sh" "$3") > "$3.log" 2>&1 ;;
     files:*)
@@ -112,11 +130,27 @@ where() {
     *) echo "$4:$n" ;; esac
 }
 
+# why EDIT no longer applies to PATH: the commit that removed a line of
+# text the edit matches (its longest line no longer in PATH, git log -S),
+# else the last commit to touch PATH, so the summary names whose change
+# the case must be re-pointed to
+stale() {
+  lit=$(perl -e '$_ = shift; my $f = shift; s/^s(.)//s or exit; my $d = $1; my ($pat) = split /(?<!\\)\Q$d\E/, $_, 2;
+    my $cur = do { local $/; open my $h, "<", $f or exit; <$h> };
+    my @l = map { my $x = $_; $x =~ s/(?<!\\)[()]//g; $x =~ s/\\(.)/$1/g; $x =~ s/^\s+|\s+$//g; $x } split /\\n/, $pat;
+    my @gone = grep { length && index($cur, $_) < 0 } @l;
+    my ($b) = sort { length($b) <=> length($a) } @gone; print $b // ""' "$1" "$ROOT/$2" 2> /dev/null)
+  c=
+  [ -z "$lit" ] || c=$(git -C "$ROOT" log -1 -S"$lit" --format='%h %s' -- "$2" 2> /dev/null)
+  [ -n "$c" ] || c=$(git -C "$ROOT" log -1 --format='%h %s' -- "$2" 2> /dev/null)
+  echo "edit did not apply to $2: $([ -n "$lit" ] && echo "'$(printf '%s' "$lit" | cut -c1-60)' is gone, ")last changed by ${c:-an unknown commit}; re-point the case's edit= to the current code"
+}
+
 one() {
   name=$1
   case "bugrev/$name" in *"${ONLY:-}"*) ;; *) return 0 ;; esac
   [ -f "$D/$name.rev" ] || { fail "$name" "no tests/bugrev/$name.rev"; return; }
-  class= fix= file= edit= build= expect= at= run= want= spec= diag= gen0= test=
+  class= fix= file= edit= build= expect= at= run= want= spec= diag= gen0= test= ct=
   . "$D/$name.rev"
   if [ -n "$test" ]; then
     for v in class fix file edit want; do
@@ -134,10 +168,39 @@ one() {
     f=$d/tree/src-tl/$file
     [ -f "$f" ] || { fail "$name" "no file src-tl/$file"; return; }
     perl -0pe "$edit" "$ROOT/src-tl/$file" > "$f.new" && mv "$f.new" "$f"
-    if cmp -s "$ROOT/src-tl/$file" "$f"; then fail "$name" "edit did not apply to src-tl/$file"; return; fi
+    if cmp -s "$ROOT/src-tl/$file" "$f"; then fail "$name" "$(stale "$edit" "src-tl/$file")"; return; fi
     if (cd "$d/tree" && eval "$test") < /dev/null > "$d/out" 2>&1; then fail "$name" "the reintroduced bug passed its test"; return; fi
     if grep -Eq -- "$want" "$d/out"; then pass "$name" "$class: $(grep -Eom1 -- "$want" "$d/out")"
     else fail "$name" "$(tail -n 2 "$d/out" | tr '\n' ' ' | cut -c1-200)"; fi
+    return
+  fi
+  if [ -n "$ct" ]; then
+    for v in class fix file edit diag at; do
+      eval "[ -n \"\${$v}\" ]" || { fail "$name" "$v= missing in $name.rev"; return; }
+    done
+    d=$T/$name; mkdir -p "$d" && cp -R "$ROOT/src-tl" "$d/src-tl" || { fail "$name" "could not copy src-tl"; return; }
+    f=$d/src-tl/$file
+    [ -f "$f" ] || { fail "$name" "no file src-tl/$file"; return; }
+    perl -0pe "$edit" "$ROOT/src-tl/$file" > "$f.new" && mv "$f.new" "$f"
+    if cmp -s "$ROOT/src-tl/$file" "$f"; then fail "$name" "$(stale "$edit" "src-tl/$file")"; return; fi
+    (cd "$ROOT/src-tl" && for x in $(cat "$ROOT/tests/crypto/ctlint/ctx86.files"); do cat "$x"; printf '\n\034'; done) > "$d/cx.src"
+    "$TL0C" build0 < "$d/cx.src" > "$d/ctx86" 2> "$d/log" && chmod +x "$d/ctx86" || { fail "$name" "ctx86 does not build"; return; }
+    case $ct in
+      files:*) lst=src-tl/tests/${ct#files:}.files; rel=$file ;;
+      validator)
+        printf '#!/bin/sh\ncat > /dev/null\n' > "$d/notlc"; chmod +x "$d/notlc"
+        (cd "$d" && KEEP_SRC="$d/val.tl" sh "$ROOT/scripts/node-devnet/build-validator.sh" "$d/notlc" "$d/val.bin") > "$d/log" 2>&1 || { fail "$name" "build-validator: $(tail -n 1 "$d/log")"; return; }
+        echo "$d/val.tl" > "$d/val.list"; lst=$d/val.list; rel=$d/val.tl ;;
+      *) fail "$name" "unknown ct=$ct"; return ;;
+    esac
+    if (cd "$d" && "$d/ctx86" "$lst") > "$d/out" 2>&1; then fail "$name" "the reintroduced bug passed ctx86 and cttaint"; return; fi
+    v=$(grep -m1 -F " $rel:" "$d/out")
+    [ -n "$v" ] || { fail "$name" "no violation in $file: $(grep -m1 '^ct' "$d/out" | cut -c1-160)"; return; }
+    echo "$v" | grep -qF -- "$diag" || { fail "$name" "want $diag, got: $v"; return; }
+    ln=$(echo "$v" | sed -n "s|.* $rel:\([0-9]*\):.*|\1|p")
+    src=$f; [ "$ct" = validator ] && src=$d/val.tl
+    sed -n "${ln:-0}p" "$src" | grep -Eq -- "$at" || { fail "$name" "on the wrong line: $v: $(sed -n "${ln:-0}p" "$src" | sed 's/^[[:space:]]*//' | cut -c1-80)"; return; }
+    pass "$name" "$class: $v"
     return
   fi
   if [ -n "$gen0" ]; then
@@ -150,7 +213,7 @@ one() {
     "$TL0C" build0 < "$d/g.src" > "$d/gen0" 2> "$d/log" && chmod +x "$d/gen0" || { fail "$name" "gen0 does not build"; return; }
     "$d/gen0" "$ROOT/$gen0" tlbr > /dev/null 2> "$d/log" || { fail "$name" "gen0 rejects the fixed $gen0: $(head -c 200 "$d/log")"; return; }
     perl -0pe "$edit" "$ROOT/$gen0" > "$d/prog.tl"
-    if cmp -s "$ROOT/$gen0" "$d/prog.tl"; then fail "$name" "edit did not apply to $gen0"; return; fi
+    if cmp -s "$ROOT/$gen0" "$d/prog.tl"; then fail "$name" "$(stale "$edit" "$gen0")"; return; fi
     if "$d/gen0" "$d/prog.tl" tlbr > /dev/null 2> "$d/log"; then fail "$name" "gen0 accepts the reintroduced bug"; return; fi
     if grep -qF -- "$diag" "$d/log"; then pass "$name" "$class: $( (grep -m1 -o 'error\[[a-z_]*\].*' "$d/log" || sed -n '1s/^gen0: //p' "$d/log") | cut -c1-120)"
     else fail "$name" "$(head -c 200 "$d/log")"; fi
@@ -163,7 +226,7 @@ one() {
     d=$T/$name; mkdir -p "$d"
     [ -f "$ROOT/$spec" ] || { fail "$name" "no spec $spec"; return; }
     perl -0pe "$edit" "$ROOT/$spec" > "$d/spec.tl"
-    if cmp -s "$ROOT/$spec" "$d/spec.tl"; then fail "$name" "edit did not apply to $spec"; return; fi
+    if cmp -s "$ROOT/$spec" "$d/spec.tl"; then fail "$name" "$(stale "$edit" "$spec")"; return; fi
     if "$TL0C" check "$d/spec.tl" > "$d/log" 2>&1; then fail "$name" "the reintroduced bug checked"; return; fi
     if grep -qF -- "$diag" "$d/log"; then pass "$name" "$class: $(grep -m1 -F 'error[' "$d/log" | sed 's|^[^:]*:||' | cut -c1-140)"
     else fail "$name" "$(head -n 2 "$d/log" | tr '\n' ' ' | cut -c1-200)"; fi
@@ -182,7 +245,7 @@ one() {
     fail "$name" "the fixed tree does not build: $(grep -m1 '^tl0c: error' "$d/fixed.log" || tail -n 1 "$d/fixed.log")"; return
   fi
   perl -0pe "$edit" "$ROOT/src-tl/$file" > "$f.new" && mv "$f.new" "$f"
-  if cmp -s "$ROOT/src-tl/$file" "$f"; then fail "$name" "edit did not apply to src-tl/$file"; return; fi
+  if cmp -s "$ROOT/src-tl/$file" "$f"; then fail "$name" "$(stale "$edit" "src-tl/$file")"; return; fi
   if [ -n "$run" ]; then
     compile "$d" "$build" "$d/bin" || { fail "$name" "build: $(grep -m1 '^tl0c: error' "$d/bin.log" || tail -n 1 "$d/bin.log" | cut -c1-200)"; return; }
     if (cd "$d" && eval "\"$d/bin\" $run") < /dev/null > "$d/out" 2>&1; then fail "$name" "the reintroduced bug ran clean"; return; fi
@@ -228,9 +291,32 @@ report() {
 # Each case's work directory goes as soon as it finishes (unless KEEP=1), so
 # the disk holds JOBS copies of the tree at most, not one per case.
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)}
+# SHARD=i/n keeps the names whose place in C-locale order is i, i + n,
+# i + 2n, ... (the light CI gate runs n shards as parallel jobs).
+keep=
+case ${SHARD:-} in
+  '') ;;
+  *[!0-9/]*|*/*/*|/*|*/) fail shard "SHARD=$SHARD: want i/n, 1 <= i <= n"; fails=1; exit 1 ;;
+  */*)
+    si=${SHARD%/*} sn=${SHARD#*/}
+    if [ "$sn" -lt 1 ] || [ "$si" -lt 1 ] || [ "$si" -gt "$sn" ]; then fail shard "SHARD=$SHARD: want i/n, 1 <= i <= n"; fails=1; exit 1; fi
+    keep=$(for n in $names; do echo "$n"; done | LC_ALL=C sort | awk -v i="$si" -v n="$sn" '(NR - 1) % n == i - 1') ;;
+  *) fail shard "SHARD=$SHARD: want i/n, 1 <= i <= n"; fails=1; exit 1 ;;
+esac
 for n in $names; do
+  if [ -n "${SHARD:-}" ]; then
+    case "
+$keep
+" in *"
+$n
+"*) ;; *) continue ;; esac
+  fi
   case "bugrev/$n" in *"${ONLY:-}"*) sel="$sel $n" ;; esac
 done
+if [ -n "${LIST:-}" ]; then
+  for n in $sel; do echo "$n"; done
+  reported=1; exit 0
+fi
 running=0
 for n in $sel; do
   { one "$n"; [ -n "${KEEP:-}" ] || rm -rf "$T/$n"; } > "$T/$n.res" 2>&1 &
@@ -240,7 +326,7 @@ done
 wait
 report
 
-if [ $# -eq 0 ]; then
+if [ $# -eq 0 ] && case ${SHARD:-} in ''|1/*) true ;; *) false ;; esac; then
   case "bugrev/table" in *"${ONLY:-}"*)
     miss=
     for n in $names; do grep -q "bugrev/$n\b" "$ROOT/docs/BUGS.md" || miss="$miss $n(no row)"; done

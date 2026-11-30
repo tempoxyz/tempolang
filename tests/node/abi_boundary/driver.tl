@@ -53,7 +53,7 @@ fn rb_call(id: u64, n: u64, want: u64) -> u64 {
 // Expected ABI verdicts are assertions, not dispatch or state-transition proofs.
 fn rb_suite(base: u64, fork: Fork) -> u64 {
     gas_tempo = fork;
-    let strict = fork >= Fork.T11;
+    let strict = fork_at(fork, Fork.T11);
 
     // zero length; checks that successful calls reset bad/memory state.
     let n = rb_array(0);
@@ -133,10 +133,10 @@ fn main() -> u64 {
     let desc = np_abi_desc(PA_TIP403, 0xa783dc99);
     rb_want(2, desc != 0, 1);
     if desc == 0 || pa_err != 0 { flush(); return 1; }
-    rb_want(3, pa_code[desc], PA_TUP);
+    rb_want(3, pa_code[desc], PaTy.Tup);
     rb_want(4, pa_code[desc + 1], 1);
-    rb_want(5, pa_code[desc + 2], PA_DARR);
-    rb_want(6, pa_code[desc + 3], PA_ADDR);
+    rb_want(5, pa_code[desc + 2], PaTy.Darr);
+    rb_want(6, pa_code[desc + 3], PaTy.Addr);
     rb_want(7, pa_size[desc + 3], 32);
     rb_want(8, PA_MEMLIMIT, 16777216);
     if rb_failed != 0 { flush(); return 1; }

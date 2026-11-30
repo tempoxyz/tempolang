@@ -40,9 +40,9 @@ const EP_MAXSET = 64;
 const EP_SCAP = 32768;
 const EP_AMAX = 0x800000000000;    // addresses (user space) are below 2^47
 
-var ep_len: u64;
+var ep_len: Len;
 
-var ep_o_epoch: u64;
+var ep_o_epoch: Epoch;
 var ep_o_out: u64;      // the Output encoding (summary .. revealed)
 var ep_o_outn: u64;
 var ep_o_total: u64;
@@ -61,15 +61,15 @@ var ep_o_nnext: u64;
 var ep_o_nextn: u64;
 var ep_o_full: u64;
 
-var ep_h_num: u64;
-var ep_h_ts: u64;
+var ep_h_num: BlockNum;
+var ep_h_ts: Timestamp;
 var ep_h_parent: u64;
 var ep_h_x: u64;
 var ep_h_xn: u64;
 var ep_h_b: u64;
 var ep_h_n: u64;
 
-var ep_s_epoch: u64;
+var ep_s_epoch: Epoch;
 var ep_s_bound: u64;
 var ep_s_hasshare: u64;
 var ep_s_share: u64;
@@ -91,7 +91,7 @@ var ep_pathn: u64;          // the byte length of the last ep_path string
 }
 
 // A height past 2^64 halts (rt_fatal 70), as its overflow trapped.
-@total fn ep_first(e: u64) -> u64 {
+@halts("unreviewed") fn ep_first(e: u64) -> u64 {
     let l = ep_len;
     if l == 0 {
         return 0;
@@ -107,7 +107,7 @@ var ep_pathn: u64;          // the byte length of the last ep_path string
     return x;
 }
 
-@total fn ep_last(e: u64) -> u64 {
+@halts("unreviewed") fn ep_last(e: u64) -> u64 {
     let l = ep_len;
     if l != 0 && l <= 0xffffffff && e < 0xffffffff {
         return (e + 1) * l - 1;
@@ -141,7 +141,8 @@ var ep_pathn: u64;          // the byte length of the last ep_path string
 }
 
 // -1 / 0 / 1 as 0 / 1 / 2 for a < b, a == b, a > b over n bytes.
-@total @span(a, n, b, n) fn ep_cmp(a: u64, b: u64, n: u64) -> u64 {
+// ct-public-fn: compares public bytes: it returns at the first byte that differs
+@halts("unreviewed") @span(a, n, b, n) fn ep_cmp(a: u64, b: u64, n: u64) -> u64 {
     // past 4096 bytes the loop ran out of fuel (trapped) unless the bytes
     // differ earlier: compare the first 4096 and halt where it trapped
     let i = 0;
@@ -162,6 +163,7 @@ var ep_pathn: u64;          // the byte length of the last ep_path string
     return 1;
 }
 
+// ct-public-fn: compares public bytes: ep_cmp returns at the first byte that differs
 @total @span(a, n, b, n) fn ep_eq(a: u64, b: u64, n: u64) -> u64 {
     if ep_cmp(a, b, n) == 1 {
         return 1;
@@ -169,7 +171,7 @@ var ep_pathn: u64;          // the byte length of the last ep_path string
     return 0;
 }
 
-@total @span(d, n, s, n) fn ep_cpy(d: u64, s: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(d, n, s, n) fn ep_cpy(d: u64, s: u64, n: u64) -> u64 {
     if n > 1048576 {
         rt_fatal(70);
         return 0;
@@ -184,8 +186,8 @@ var ep_pathn: u64;          // the byte length of the last ep_path string
 
 // A set at cw_pos of buf (UInt n in lo..EP_MAXSET, then n strictly
 // increasing 32-byte keys); n, cw_err on a violation.
-@total @pre(buf < EP_AMAX) @span(buf, bn)
-fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
+@halts("unreviewed") @pre(buf < EP_AMAX) @span(buf, bn)
+fn ep_set(buf: u64, bn: Len, lo: u64) -> u64 {
     let n = cw_uint_s(buf, bn, 32);
     if cw_err != 0 || n < lo || n > EP_MAXSET {
         cw_err = 1;
@@ -230,7 +232,7 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
 }
 
 // Address of keys k .. k + len / 32 of the set encoding at s.
-@span(s, sn, return, len) fn ep_set_kn(s: u64, sn: u64, k: u64, len: u64) -> u64 {
+@span(s, sn, return, len) fn ep_set_kn(s: u64, sn: u64, k: u64, len: Len) -> u64 {
     // off stays U64_ALL (mem_sl halts) unless keys k .. k + len / 32 are in the set
     let off = U64_ALL;
     if k <= EP_MAXSET && len <= 32 * EP_MAXSET {
@@ -242,7 +244,7 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
 }
 
 // Index of the 32-byte key k in the set encoding at s (count n), or U64_ALL.
-@total @span(s, sn, k, 32) fn ep_set_find(s: u64, sn: u64, n: u64, k: u64) -> u64 {
+@halts("unreviewed") @span(s, sn, k, 32) fn ep_set_find(s: u64, sn: u64, n: u64, k: u64) -> u64 {
     if n > EP_MAXSET {
         rt_fatal(70);
         return U64_ALL;
@@ -270,7 +272,7 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
         | ((mem_ld8(g, m, 3) & 255) << 8) | (mem_ld8(g, m, 4) & 255);
 }
 
-@total @span(a, n) fn ep_outcome(a: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(a, n) fn ep_outcome(a: u64, n: u64) -> u64 {
     if a >= EP_AMAX || n >= EP_AMAX {
         rt_fatal(70);
         return 0;
@@ -504,7 +506,7 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
 }
 
 // Byte i of the dn bytes at d; halts when i is out of range.
-@total @span(d, dn) fn ep_get8(d: u64, dn: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(d, dn) fn ep_get8(d: u64, dn: u64, i: u64) -> u64 {
     if i >= dn {
         rt_fatal(70);
         return 0;
@@ -513,7 +515,7 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
 }
 
 // Byte i of the dn bytes at d set to v; halts when i or v is out of range.
-@total @span(d, dn) fn ep_put8(d: u64, dn: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(d, dn) fn ep_put8(d: u64, dn: u64, i: u64, v: u64) -> u64 {
     if i >= dn || v > 255 {
         rt_fatal(70);
         return 0;
@@ -524,7 +526,7 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
 
 // Index of the first 0 in the sn bytes at s; halts when none is within
 // min(sn, 4096) bytes.
-@total @span(s, sn) fn ep_strlen(s: u64, sn: u64) -> u64 {
+@halts("unreviewed") @span(s, sn) fn ep_strlen(s: u64, sn: u64) -> u64 {
     let n = 0;
     while n < 4096 && n < sn fuel 4096 {
         if mem_ld8(s, sn, n) == 0 {
@@ -539,7 +541,7 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
 
 // "base.<tag><e>" (base and tag 0-terminated strings in their bsn and tsn
 // bytes; no <e> when e is U64_ALL) as a new arena string of ep_pathn bytes.
-@total @span(base, bsn, tag, tsn) fn ep_path(base: u64, bsn: u64, tag: u64, tsn: u64, e: u64) -> u64 {
+@halts("unreviewed") @span(base, bsn, tag, tsn) fn ep_path(base: u64, bsn: u64, tag: u64, tsn: u64, e: u64) -> u64 {
     let bn = ep_strlen(base, bsn);
     let tn = ep_strlen(tag, tsn);
     if bn > 4096 || tn > 4096 {
@@ -617,7 +619,7 @@ const EP_SBUF = 33024;    // EP_SCAP + 256: ep_sbuf's bytes
 
 // State file: "TLEPOCH" 0, epoch, boundary 32, has share, share 32,
 // outcome length, outcome, sha256 of everything before it (32).
-@span(path, pn, bound, 32, share, 32, out, n) fn ep_save(path: u64, pn: u64, epoch: u64, bound: u64, hs: u64, share: u64, out: u64, n: u64) -> u64 {
+@span(path, pn, bound, 32, share, 32, out, n) fn ep_save(path: u64, pn: u64, epoch: Epoch, bound: u64, hs: u64, share: u64, out: u64, n: u64) -> u64 {
     if n > EP_SCAP {
         return 0;
     }

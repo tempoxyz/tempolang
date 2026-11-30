@@ -47,7 +47,19 @@
 //
 // Exits: 75 a table accessor outside the mapping.
 
+@deterministic;
+
 const D3H_CAP = 3000000;            // ring capacity (T11; 300,000 before, within it)
+// Before T11 the precompile's pointer wraps at 300,000 (node/pc_lg_nonce.tl
+// check_and_mark, its pre_t11 slot), from T11 at D3H_CAP. The tables hold
+// every index below D3H_CAP either way (a pre-T11 ring's indices from
+// 300,000 on stay zero in the store); what differs is where the pointer
+// wraps, which the sync's walk and its lap rule follow. They tell the two
+// apart from the committed pointer itself (d3h_fwd): one block moves it by
+// fewer than 300,000 marks (each mark is a transaction of at least 21,000
+// gas), so a block that takes it from below 300,000 to a smaller value
+// wrapped there, and one at or past 300,000 is a T11 ring.
+const D3H_CAP0 = 300000;
 const D3H_QB = 201326592;           // seen table: 4,194,304 cells of V2Q_E (48)
 const D3H_RB = 96000000;            // ring values: D3H_CAP * 32
 const D3H_SB = 96000000;            // seen values: D3H_CAP entries * 32
@@ -80,6 +92,16 @@ var d3h_slot: u64;                  // the builder's v2 reader slot
 var d3h_polls: u64;
 var d3h_wst: [u8; 16];
 var d3h_p0: u64;                    // the committed ring pointer at the last build or sync
+// The committed pointer's advance since d3h_p0, at full width (every
+// commit's, d3h_track); 1 in d3h_wrap0 when one of those wrapped at the
+// pre-T11 capacity; 1 in d3h_small while the ring is a pre-T11 one (it
+// wrapped there and no pointer at or past it was seen since).
+var d3h_adv: u64;
+var d3h_wrap0: u64;
+var d3h_small: u64;
+var d3h_cap0: u64;                  // D3H_CAP0 (tests: TL_D3H_CAP0, a smaller pre-T11 capacity)
+var d3h_nlap: u64;                  // syncs that walked a pre-T11 ring whole (it came round)
+var d3h_ndrift: u64;                // syncs whose walk would not end at the pointer: rebuilt
 var d3h_nq: u64;
 var d3h_nj: u64;
 var d3h_nf: u64;
@@ -91,8 +113,8 @@ var d3h_hs: u64;
 var d3h_ha: u64;
 var d3h_hn: u64;                    // of them: a new hash's, noted (d3h_noted)
 var d3h_fall: u64;
-var d3h_n_rhint: u64;              // ring misses answered at the fast lane's pointer (d3h_ring_at)
-var d3h_ms: u64;
+var d3h_n_rhint: u64;              // ring misses answered at an offered index (d3h_ring_at)
+var d3h_ms: Millis;
 var d3h_syncs: u64;
 var d3h_why: u64;
 var d3h_naddr: [u8; 32] = "NONCE";
@@ -107,7 +129,7 @@ var d3h_w: [u8; 32];
 var d3h_v: [u8; 32];
 var d3h_hkv: u64;                   // 1: d3h_hk is keccak of d3h_raw2, the slot d3h_answer was last asked
 var d3h_raw2: [u8; 32];
-var d3h_check: u64;                 // 1 (tests, TL_D3H_CHECK=1): every answer read from the store too; a difference halts (75); 2 also the canary (d3h_noted)
+var d3h_check: u64;                 // 1 (tests, TL_D3H_CHECK=1): every answer read from the store too; a difference halts (75); 2 in the test builds also a canary (tests/d3_canary.tl d3t_h_noted)
 var d3h_cmp: [u8; 32];
 var d3h_m7: [u8; 48] = "state_disk3: nonce answer differs, path ";
 
@@ -122,10 +144,13 @@ fn d3h_zero() -> u64 {
 
 // exit_group(2) of the builder (no memory argument; checked: tl0c/safety.tl
 // sf_sys_ok).
-@total fn d3h_exit(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn d3h_exit(code: u64) -> ! {
     syscall6(231, code, 0, 0, 0, 0, 0);
     return 0;
 }
+
+// the world seam: thin syscall wrappers a simulation world replaces
+world state_disk3_hot_os { spawn: d3h_nice, d3h_wait; }
 
 @trusted("raw syscall: setpriority(PRIO_PROCESS, this process, 10): the builder yields the cores to the node; no memory argument") fn d3h_nice() -> u64 {
     syscall6(141, 0, 0, 10, 0, 0, 0);
@@ -236,6 +261,9 @@ fn d3h_init() -> u64 {
     }
     d3h_pid = d3_getpid();
     d3h_st = 0;
+    if d3h_cap0 == 0 || d3h_cap0 > D3H_CAP0 {
+        d3h_cap0 = D3H_CAP0;
+    }
     // the forked readers' words (node/state_disk3_rds.tl)
     return d3rs_init();
 }
@@ -250,6 +278,7 @@ fn d3h_off(why: u64) -> u64 {
     d3h_log(0);
     return 0;
 }
+unitless d3h_off "turns the hot lane off and returns 0; off is the verb, not an offset";
 
 // Owner hk's slots the seen table names, from the store, into vals.
 @span(oh, 32, vals, vb) fn d3h_scan(oh: u64, vals: u64, vb: u64) -> u64 {
@@ -345,7 +374,7 @@ fn d3h_ptr_store() -> u64 {
 
 // In the builder: the tables read over the reserved slot, its status in
 // the header (1 held, 2 not), then exit.
-fn d3h_child(slot: u64, ppid: u64) -> u64 {
+fn d3h_child(slot: u64, ppid: u64) -> ! {
     // it dies with the node (store/v2_wal_file.tl v2wd_pdeath)
     v2wd_pdeath(ppid);
     d3h_nice();
@@ -377,6 +406,7 @@ fn d3h_start() -> u64 {
         return d3h_off(8);
     }
     d3h_p0 = p;
+    d3h_track0();
     d3rs_unheld();
     d3h_zero();
     d3rs_repub();
@@ -463,13 +493,13 @@ fn d3h_open() -> u64 {
     let oh = bufaddr(d3h_ohk);
     st_keccak256(bufaddr(d3h_naddr), 20, oh);
     let k1 = v2_k8(oh);
-    let pos = v2x_find(V2X_FS, k1, 0);
+    let pos = v2x_find(V2Idx.Fs, k1, 0);
     if pos == V2X_NONE {
-        pos = v2x_next(V2X_FS, V2X_NONE);
-    } else if v2x_k1(v2x_at(V2X_FS, pos)) != k1 {
-        pos = v2x_next(V2X_FS, pos);
+        pos = v2x_next(V2Idx.Fs, V2X_NONE);
+    } else if v2x_k1(v2x_at(V2Idx.Fs, pos)) != k1 {
+        pos = v2x_next(V2Idx.Fs, pos);
     }
-    if pos == V2X_NONE || v2x_k1(v2x_at(V2X_FS, pos)) != k1 {
+    if pos == V2X_NONE || v2x_k1(v2x_at(V2Idx.Fs, pos)) != k1 {
         return d3h_off(6);
     }
     return d3h_start();
@@ -483,6 +513,17 @@ fn d3h_open() -> u64 {
     return 1;
 }
 
+// Check mode (TL_D3H_CHECK): an index offered with a ring slot
+// (hd_ringh) is the one whose raw slot it is, else halts (75); a wrong one
+// would answer another slot's value, which a check of values alone misses
+// when both hold the same hash (zero in a ring that has not come round).
+var d3h_mrh: [u8; 48] = "state_disk3: ring hint differs ";
+@span(raw, 32) fn d3h_hint_chk(raw: u64, i: u64) -> u64 {
+    let x = bufaddr(d3h_cmp);
+    d3h_rslot(i, x);
+    return d3h_same(x, raw, bufaddr(d3h_mrh), wadd(i, 1));
+}
+
 // The ring index of raw slot raw, when it is ring[the predicted pointer]
 // or ring[the pointer as the position sees it]; else D3H_CAP. A pointer
 // the feeder's window covers (d3hf_covers: ring[p] was made resident
@@ -493,7 +534,12 @@ fn d3h_open() -> u64 {
     // (node/handler_ft.tl hd_ftn_mark: raw is hd_ringk, which it hashed
     // from hd_ringh - 1): within a block the pointer has moved past the
     // one the record table holds and the feeder's window
+    // (and xe's ring fill, xe/xe_nst_d3.tl xn_ring_rd, the same way). The
+    // index is taken as offered: check mode hashes it again
     if hd_ringh != 0 && hd_ringh <= D3H_CAP && v3t_eq32(raw, 32, 0, bufaddr(hd_ringk), 32, 0) == 1 {
+        if d3h_check != 0 {
+            d3h_hint_chk(raw, hd_ringh - 1);
+        }
         d3h_n_rhint = wadd(d3h_n_rhint, 1);
         d3h_ev = 0;
         return hd_ringh - 1;
@@ -516,6 +562,29 @@ fn d3h_open() -> u64 {
         }
     }
     if p < D3H_CAP && d3hf_covers(p) == 1 {
+        // the window's slots are resident, so this miss is no ring slot
+        // in it, but it may be one past it: xe's ring fill (xe/xe_x3.tl
+        // x3_ring_need) reads a whole block's ring slots ahead, well past
+        // the feeder's window. Predicted: the next index after the last one
+        // answered when that lies past the window, else the window's end
+        // (one keccak, as an uncovered pointer's prediction costs; a miss
+        // that is no ring slot then compares with it above, no keccak)
+        let e = d3h_exp;
+        if e >= D3H_CAP || d3hf_covers(e) == 1 {
+            e = wadd(d3hf_cs, d3hf_cn);
+            if e >= D3H_CAP {
+                e = wsub(e, D3H_CAP);
+            }
+        }
+        if d3h_ev == 1 && e == d3h_exp {
+            return D3H_CAP;             // compared above
+        }
+        d3h_exp = e;
+        d3h_rslot(e, er);
+        d3h_ev = 1;
+        if v3t_eq32(raw, 32, 0, er, 32, 0) == 1 {
+            return e;
+        }
         return D3H_CAP;
     }
     if d3h_ev == 0 {
@@ -564,10 +633,10 @@ fn d3h_open() -> u64 {
 
 // 1 when slot32 is the seen slot the handler noted at its entry
 // (node/handler.tl hd_seen_note; zero entries never match), else 0. The
-// canary (TL_D3H_CHECK=2, tests/node/state_disk3) takes every slot as
-// noted, which the check must catch.
+// test builds' canary (tests/d3_canary.tl d3t_h_noted) takes every slot
+// as noted, which the check must catch.
 @span(slot32, 32) fn d3h_noted(slot32: u64) -> u64 {
-    if d3h_check == 2 {
+    if d3t_h_noted() == 1 {
         return 1;
     }
     if v3t_zero(slot32) == 1 {
@@ -579,18 +648,25 @@ fn d3h_open() -> u64 {
 
 // Check mode (TL_D3H_CHECK): a hinted hashed key (d3h_answer1) is
 // st_keccak256 of the slot's bytes, else halts (75). The canary
-// (TL_D3H_HKCAN=1, tests/node/state_disk3) corrupts each first, which the
+// (the test builds', tests/d3_canary.tl d3t_h_hk) corrupts each first, which the
 // check must catch.
-var d3h_hkcan: u64;
 var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
 @span(slot32, 32, hk, 32) fn d3h_hk_chk(slot32: u64, hk: u64) -> u64 {
-    if d3h_hkcan == 1 {
-        store8(hk, load8(hk) ^ 1);
-    }
+    d3t_h_hk(hk);
     let x = bufaddr(d3h_cmp);
     st_keccak256(slot32, 32, x);
-    if v3t_eq32(x, 32, 0, hk, 32, 0) == 0 {
-        d3h_puts(bufaddr(d3h_mhk), 48);
+    return d3h_same(x, hk, bufaddr(d3h_mhk), 0);
+}
+
+// Check mode: x and y the same 32 bytes, else message m (48 bytes) and,
+// when n is not 0, the number n - 1, and a halt (75). The checks of a
+// hashed key (d3h_hk_chk) and of an offered ring index (d3h_hint_chk).
+@span(x, 32, y, 32, m, 48) fn d3h_same(x: u64, y: u64, m: u64, n: u64) -> u64 {
+    if v3t_eq32(x, 32, 0, y, 32, 0) == 0 {
+        d3h_puts(m, 48);
+        if n != 0 {
+            put_num(n - 1);
+        }
         put(10);
         flush();
         exit(75);
@@ -647,7 +723,7 @@ var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
         d3h_sv = 1;
     }
     d3h_exp = i + 1;
-    if d3h_exp >= D3H_CAP {
+    if d3h_exp >= D3H_CAP || (d3h_small == 1 && d3h_exp >= d3h_cap0) {
         d3h_exp = 0;
     }
     d3h_ev = 0;
@@ -772,9 +848,18 @@ fn d3h_sync() -> u64 {
     if p1 >= D3H_CAP {
         return d3h_off(11);
     }
-    if v3t_anslots(a) >= D3H_CAP {
-        // the ring may have come round since: read it all again after the
-        // eviction
+    // where the pointer wraps: the pre-T11 capacity when it wrapped there
+    // since the last sync (a T11 wrap as well would be past a lap of it)
+    let cap = D3H_CAP;
+    if d3h_wrap0 == 1 {
+        cap = d3h_cap0;
+    }
+    if v3t_anslots(a) >= D3H_CAP || d3h_adv >= D3H_CAP || d3h_p0 >= cap || d3h_ahead(cap) != p1 {
+        // the ring may have come round since (or a walk would not end at
+        // the pointer): read it all again after the eviction
+        if d3h_adv < D3H_CAP && d3h_p0 < cap && d3h_ahead(cap) != p1 {
+            d3h_ndrift = wadd(d3h_ndrift, 1);
+        }
         d3h_st = 0;
         d3rs_unheld();
         return 0;
@@ -782,17 +867,25 @@ fn d3h_sync() -> u64 {
     let t0 = d3h_now();
     let i = d3h_p0;
     let n = 0;
-    while i != p1 && n < D3H_CAP fuel D3H_CAP {
+    let all = 0;
+    if d3h_lap(cap) == 1 {
+        // a pre-T11 ring came round since the last sync: any index of it
+        // may have been written since, so every one is synced
+        all = 1;
+        d3h_nlap = wadd(d3h_nlap, 1);
+    }
+    while (all == 1 || i != p1) && n < cap && n < D3H_CAP fuel D3H_CAP {
         if d3h_sync_one(i) == 0 {
             return d3h_off(7);
         }
-        if i >= D3H_CAP - 1 {
+        i = wadd(i, 1);
+        if i >= cap {
             i = 0;
-        } else {
-            i = i + 1;
         }
         n = n + 1;
     }
+    d3h_adv = 0;
+    d3h_wrap0 = 0;
     d3h_p0 = p1;
     d3h_exp = p1;
     d3h_syncs = wadd(d3h_syncs, 1);
@@ -801,6 +894,96 @@ fn d3h_sync() -> u64 {
         // tests' tiny budgets: a line at every sync
         d3h_log(n);
     }
+    return 0;
+}
+
+// The pointer's advance from a to b over one block (or the gap a build
+// starts with): from below the pre-T11 capacity to a smaller value it
+// wrapped there (d3h_wrap0, d3h_small); a pointer at or past that
+// capacity is a T11 ring's (d3h_small 0). See D3H_CAP0.
+fn d3h_fwd(a: u64, b: u64) -> u64 {
+    if b >= a {
+        if b >= d3h_cap0 {
+            d3h_small = 0;
+        }
+        return wsub(b, a);
+    }
+    if a >= d3h_cap0 {
+        d3h_small = 0;
+        return wadd(wsub(D3H_CAP, a), b);
+    }
+    d3h_wrap0 = 1;
+    d3h_small = 1;
+    return wadd(wsub(d3h_cap0, a), b);
+}
+
+// 1 when the advance since the last sync is a lap of a ring of capacity cap.
+fn d3h_lap(cap: u64) -> u64 {
+    if d3h_adv >= cap {
+        return 1;
+    }
+    return 0;
+}
+
+// Where a walk from d3h_p0 over the advance ends, the ring wrapping at cap.
+fn d3h_ahead(cap: u64) -> u64 {
+    if cap == 0 {
+        return D3H_CAP;
+    }
+    let e = wadd(d3h_p0, d3h_adv % cap);
+    if e >= cap {
+        e = wsub(e, cap);
+    }
+    return e;
+}
+
+// The pointer slot's (slot 3) entry, or 0 when the record table holds none.
+fn d3h_ptr_ent() -> u64 {
+    let w = bufaddr(d3h_w);
+    v3t_z32(w, 32, 0);
+    d3h_put64be(mpt_sl(w, 32, 24, 8), 3);
+    return v3t_sfind(bufaddr(d3h_naddr), w);
+}
+
+// At a build (d3h_p0 the store's pointer): the advance starts at the gap to
+// the committed pointer the record table holds (none: 0).
+fn d3h_track0() -> u64 {
+    d3h_adv = 0;
+    d3h_wrap0 = 0;
+    let ep = d3h_ptr_ent();
+    if ep == 0 {
+        return 0;
+    }
+    let v = bufaddr(d3h_v);
+    v3t_scommitted(ep, v);
+    let pc = d3h_be64(v);
+    if pc >= D3H_CAP || d3h_p0 >= D3H_CAP {
+        d3h_adv = D3H_CAP;
+        return 0;
+    }
+    d3h_adv = d3h_fwd(d3h_p0, pc);
+    return 0;
+}
+
+// A commit of the slot the table is positioned at (d3h_commit, before
+// v3t_commit1): its move of the pointer added to the advance. A slot that
+// wrote the pointer holds its entry (an eviction drops no version), so no
+// entry is no move.
+fn d3h_track() -> u64 {
+    let ep = d3h_ptr_ent();
+    if ep == 0 {
+        return 0;
+    }
+    let v = bufaddr(d3h_v);
+    v3t_scommitted(ep, v);
+    let a = d3h_be64(v);
+    v3t_sget(ep, v);
+    let b = d3h_be64(v);
+    if a >= D3H_CAP || b >= D3H_CAP {
+        d3h_adv = D3H_CAP;
+        return 0;
+    }
+    d3h_adv = wadd(d3h_adv, d3h_fwd(a, b));
     return 0;
 }
 
@@ -814,6 +997,7 @@ fn d3h_after_evict() -> u64 {
             return d3h_off(1);
         }
         d3h_p0 = p;
+        d3h_track0();
         d3h_zero();
         d3rs_repub();
         d3h_build();
@@ -829,7 +1013,11 @@ fn d3h_after_evict() -> u64 {
 // slots of it under the tables, so they are dropped (no chain destroys a
 // precompile; a workload may).
 fn d3h_commit(x: u64) -> u64 {
-    if d3h_st == 0 || d3h_st == 2 || v3t_ov_wipes(x) == 0 || d3h_pid != d3_getpid() {
+    if d3h_st == 0 || d3h_st == 2 || d3h_me() == 0 {
+        return 0;
+    }
+    d3h_track();
+    if v3t_ov_wipes(x) == 0 {
         return 0;
     }
     let a = v3t_afind(bufaddr(d3h_naddr));
@@ -879,8 +1067,8 @@ fn d3h_commit(x: u64) -> u64 {
 // syncs; its h is stored with the hashes it computed from it and compared
 // with the table's at insertion, so a torn or old read only skips a seen
 // entry. TL_D3H_CHECK=1 recomputes every hash and reads every value from
-// the store too (75 on a difference). TL_D3H_FEED=0: no feeder; 9: the
-// canary, every 7th ring index's hashed key off by a bit.
+// the store too (75 on a difference). TL_D3H_FEED=0: no feeder; 9 in the
+// test builds: the canary (tests/d3_canary.tl d3t_h_feed).
 const D3HF_N = 65536;               // ring indices one request covers at most
 const D3HF_TE = 192;                // 0 i + 1 | 32 ring raw | 64 its keccak | 96 h | 128 seen raw | 160 its keccak
 const D3HF_BB = 12582912;           // a buffer: D3HF_N * D3HF_TE
@@ -889,7 +1077,7 @@ const D3HF_M = 25169920;            // a 4096-byte header and two buffers
 // 24 stop (node) | 64 the last request done (feeder)
 
 var d3hf_mem: u64;
-var d3hf_on: u64;                   // the node uses the feeder unless 0 (TL_D3H_FEED, default 1; 9 the canary)
+var d3hf_on: u64;                   // the node uses the feeder unless 0 (TL_D3H_FEED, default 1; 9 in the test builds also a canary, tests/d3_canary.tl d3t_h_feed)
 var d3hf_seq: u64;                  // the node's last request
 var d3hf_p: u64;                    // its first index and count
 var d3hf_n: u64;
@@ -907,6 +1095,12 @@ var d3hf_nb: u64;                   // buffers adopted
 var d3hf_rcs: u64;
 var d3hf_rcn: u64;
 var d3hf_rmk: u64;
+// TL_D3HF_KEEP=1 (default 0): the window stays resident across evictions
+// and syncs by the lap rule below; 0: any eviction, sync or wipe scan ends
+// it (each adoption then probes the whole window again)
+var d3hf_keep: u64;
+var d3hf_rst: u64;                  // the slot hand's steps when the window's oldest referenced bit was set
+var d3hf_rshw: u64;                 // and the slot slab's high-water mark then
 var d3hf_nk: u64;                   // indices adoptions skipped as resident
 var d3hf_wr: [u64; 16];             // a group's home cells: ring slots, seen slots
 var d3hf_ws: [u64; 16];
@@ -965,10 +1159,8 @@ fn d3hf_fill(b: u64, p: u64, n: u64) -> u64 {
         let rr = mpt_sl(t, D3HF_TE, 32, 32);
         d3h_rslot(i, rr);
         st_keccak256(rr, 32, mpt_sl(t, D3HF_TE, 64, 32));
-        if d3hf_on == 9 && (i % 7) == 3 {
-            // the canary (TL_D3H_FEED=9): a hashed key off by a bit
-            pf_w8(t, D3HF_TE, 64, pf_r8(t, D3HF_TE, 64) ^ 1);
-        }
+        // the test builds' canary: a hashed key off by a bit
+        d3t_h_feed(t, i);
         let h = mpt_sl(t, D3HF_TE, 96, 32);
         v3t_cp32(h, 32, 0, d3h_rv(i), 32, 0);
         if v3t_zero(h) == 1 {
@@ -1066,14 +1258,49 @@ fn d3hf_ptr() -> u64 {
 // The table changes under which a resident window may not stay resident:
 // evictions, the tables' syncs and wipe scans so far (0 never matches: the
 // first adoption has nothing to keep).
+//
+// TL_D3HF_KEEP=1: wipe scans only. An adoption sets the
+// referenced bit of every window entry it probes or inserts (v3t_sref; a
+// fill sets it too), and CLOCK eviction drops an entry only at the slot
+// hand's second pass over it after that, a whole lap of the slab (v3t_shw
+// steps, which only grows) later at least. So no window entry was evicted
+// while the hand moved fewer than the high-water mark's steps since the
+// oldest bit was set (d3hf_rst, d3hf_rshw); past half of that the next
+// adoption probes the whole window again, setting every bit anew. A sync
+// writes only the ring indices committed since the last one (behind the
+// pointer, the window starts at it) and the seen slots of the hashes they
+// held and hold, which no index ahead of the pointer holds (a hash is in
+// the ring once while seen names it), so it changes nothing an adoption
+// inserted. Nothing here is needed for the answers' values: a window index
+// wrongly taken as resident only sends its miss to the store
+// (node/state_disk3.tl d3_slot), as before the feeder.
 fn d3hf_rmark() -> u64 {
-    return wadd(wadd(wadd(v3t_stat(4), v3t_stat(5)), wadd(v3t_stat(6), d3h_syncs)), 1);
+    if d3hf_keep == 0 {
+        return wadd(wadd(wadd(v3t_stat(4), v3t_stat(5)), wadd(v3t_stat(6), d3h_syncs)), 1);
+    }
+    return wadd(v3t_stat(6), 1);
+}
+
+// 1 while the window's referenced bits still hold it resident (the lap
+// rule above), with half a lap to spare.
+fn d3hf_lap_ok() -> u64 {
+    if d3hf_keep == 0 {
+        return 1;
+    }
+    let shw = v3t_stat(13);
+    if shw < d3hf_rshw {
+        return 0;
+    }
+    if wsub(v3t_stat(12), d3hf_rst) >= d3hf_rshw / 2 {
+        return 0;
+    }
+    return 1;
 }
 
 // Indices from p on the last adoption left resident (0 when it may not
 // hold any more).
 fn d3hf_kept(p: u64) -> u64 {
-    if d3hf_rcn == 0 || d3hf_rmk != d3hf_rmark() || p >= D3H_CAP || d3hf_rcs >= D3H_CAP {
+    if d3hf_rcn == 0 || d3hf_rmk != d3hf_rmark() || p >= D3H_CAP || d3hf_rcs >= D3H_CAP || d3hf_lap_ok() == 0 {
         return 0;
     }
     let d = wsub(wadd(p, D3H_CAP), d3hf_rcs);
@@ -1145,6 +1372,11 @@ fn d3hf_adopt(b: u64, p: u64) -> u64 {
     d3hf_cn = 0;
     let j = k;
     let i = p;
+    if kept == 0 || kept >= D3H_CAP {
+        // every index probed below: every referenced bit set from here
+        d3hf_rst = v3t_stat(12);
+        d3hf_rshw = v3t_stat(13);
+    }
     if kept > 0 && kept < D3H_CAP {
         // the start of the window is resident already
         d3hf_cn = kept;
@@ -1164,10 +1396,13 @@ fn d3hf_adopt(b: u64, p: u64) -> u64 {
             ok = 0;
         } else {
             let rr = mpt_sl(t, D3HF_TE, 32, 32);
-            if v3t_sfind(own, rr) == 0 {
+            let fr = v3t_sfind(own, rr);
+            if fr == 0 {
                 d3hf_check(t, 32, d3h_rv(i));
-                v3t_sfill_h(v3t_own(D3_O_FEED), a, own, rr, d3h_rv(i), mpt_sl(t, D3HF_TE, 64, 32));
+                v3t_sfill_h(v3t_own(D3Site.Feed), a, own, rr, d3h_rv(i), mpt_sl(t, D3HF_TE, 64, 32));
                 d3hf_nr = wadd(d3hf_nr, 1);
+            } else if d3hf_keep == 1 {
+                v3t_sref(fr);
             }
             let h = d3h_rv(i);
             if v3t_zero(h) == 0 {
@@ -1175,11 +1410,15 @@ fn d3hf_adopt(b: u64, p: u64) -> u64 {
                     d3hf_nx = wadd(d3hf_nx, 1);
                 } else {
                     let sr = mpt_sl(t, D3HF_TE, 128, 32);
-                    if v3t_sfind(own, sr) == 0 {
+                    let fs = v3t_sfind(own, sr);
+                    if fs != 0 && d3hf_keep == 1 {
+                        v3t_sref(fs);
+                    }
+                    if fs == 0 {
                         let q = v2q_get(d3h_q(), D3H_QB, mpt_sl(t, D3HF_TE, 160, 32));
                         if q != V2_NONE && q < D3H_CAP {
                             d3hf_check(t, 128, d3h_svv(q));
-                            v3t_sfill_h(v3t_own(D3_O_FEED), a, own, sr, d3h_svv(q), mpt_sl(t, D3HF_TE, 160, 32));
+                            v3t_sfill_h(v3t_own(D3Site.Feed), a, own, sr, d3h_svv(q), mpt_sl(t, D3HF_TE, 160, 32));
                             d3hf_ns = wadd(d3hf_ns, 1);
                         }
                     }
@@ -1206,6 +1445,13 @@ fn d3hf_adopt(b: u64, p: u64) -> u64 {
 // for: from the pointer, three times the last block's advance and 1,024
 // more (at most D3HF_N).
 fn d3hf_step() -> u64 {
+    let t0 = r3s_now();
+    let rc = d3hf_step0();
+    d3_lt(4, t0);
+    return rc;
+}
+
+fn d3hf_step0() -> u64 {
     d3hf_cn = 0;
     // a builder that finished while no miss polled it, adopted here (a
     // table that holds the owner's slots never asks d3h_answer again)
@@ -1289,6 +1535,9 @@ var d3h_m6: [u8; 16] = " off ";
 var d3h_m8: [u8; 32] = " fed ring/seen/refused/bufs ";
 var d3h_m9: [u8; 16] = " new ";
 var d3h_m10: [u8; 16] = " kept ";
+var d3h_m11: [u8; 16] = " laps ";
+var d3h_m12: [u8; 16] = " drift ";
+var d3h_m13: [u8; 16] = " hinted ";
 
 @total @span(p, n) fn d3h_puts(p: u64, n: u64) -> u64 {
     let i = 0;
@@ -1306,7 +1555,9 @@ var d3h_m10: [u8; 16] = " kept ";
 // "state_disk3: nonce ring <n> seen <s> ms <ms> syncs <k> answers
 // ring/seen/absent <r> <s> <a> to store <f> fed ring/seen/refused/bufs
 // <r> <s> <x> <b> new <a of them noted> kept <indices adoptions
-// skipped>[ off <why>]"
+// skipped> laps <pre-T11 laps synced whole> drift <rebuilds for a walk
+// that would not end at the pointer> hinted <ring misses found at an
+// offered index>[ off <why>]"
 fn d3h_log(n: u64) -> u64 {
     d3h_puts(bufaddr(d3h_m0), 48);
     put_num(n);
@@ -1336,6 +1587,12 @@ fn d3h_log(n: u64) -> u64 {
     put_num(d3h_hn);
     d3h_puts(bufaddr(d3h_m10), 16);
     put_num(d3hf_nk);
+    d3h_puts(bufaddr(d3h_m11), 16);
+    put_num(d3h_nlap);
+    d3h_puts(bufaddr(d3h_m12), 16);
+    put_num(d3h_ndrift);
+    d3h_puts(bufaddr(d3h_m13), 16);
+    put_num(d3h_n_rhint);
     if d3h_st == 2 {
         d3h_puts(bufaddr(d3h_m6), 16);
         put_num(d3h_why);
@@ -1344,3 +1601,5 @@ fn d3h_log(n: u64) -> u64 {
     flush();
     return 0;
 }
+
+unitless d3hf_check.off "a byte offset in a tuple, kept u64: callers pass 32 and 128 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";

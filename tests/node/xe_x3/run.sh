@@ -60,6 +60,16 @@
 # candidates can reach (x3_rfill_n <= 3 a transaction the kernel ran or
 # refused, or that was not hot: x3_hot plus x3_why's counts, plus 2 a ring
 # slot the general segment wrote): no fill of the whole ring.
+# TL_XE=4 (src-tl/xe/xe_x4.tl, docs/engine/xe_shard_exec.md: the hot
+# segment's receipts, bloom and receipts root built by a forked sealer, not
+# the leader) on every input: its chain byte for byte TL_XE=3's, in both
+# orders (so the validator's import of TL_XE=3's chain covers it), the
+# sealer's transactions root equal to the seal's (TL_XE4_TXR=1: the run
+# halts otherwise), the sealer used (x4_blk > 0), and on txg and mix the
+# canary TL_XE4_CANARY=1 (the sealer's first hot receipt one gas higher)
+# changes the chain; on mix, the same with the sealer 3 ms late on every
+# request (TL_XE4_LAG=3000: a block's FIN post reaches it before its HOT
+# is read), in both orders.
 # Canaries, each must change the mix chain in both orders: TL_XE3_CANARY=1
 # (the general segment's refresh skipped) and TL_XE_CANARY=1 (one balance
 # the kernel writes one higher); and rpl's in both orders: TL_XE3_CANARY=2
@@ -105,10 +115,10 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
   sfx=; fr3=0; vr3=
   if [ $r3 = 1 ]; then sfx=-r3; fr3=1; vr3=0; export TL_FULL_R3=1 TL_XE3_R3E_N=7; else unset TL_FULL_R3 TL_XE3_R3E_N; fi
   out=$(W=$W REPLAY="$rpl" ACCOUNTS=$acc PER=$per TXG=$txg MIX="$mix" ZMIX="$zmix" GAS_LIMIT=$gl BMS=$bms FEED=$feed RCW=0 SIGNERS=4 VALID=25 \
-    GENESIS=$gen XE_PIPE=1 XE=3 CHECK=$check FULL_R3=$fr3 VR3=$vr3 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { f "$inp: bench failed: $(echo "$out" | tail -3)"; continue; }
+    GENESIS=$gen XE_PIPE=1 XE=3 CHECK=$check FULL_R3=$fr3 VR3=$vr3 CANARIES=1 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { f "$inp: bench failed: $(echo "$out" | tail -3)"; continue; }
   r=$(echo "$out" | grep '^RESULT blocks=' | head -1)
   [ $r3 = 0 ] || grep -q '^state_full: r3 roots' "$W/out" || f "$inp: the builder's roots did not go through r3"
-  if [ $check = 1 ]; then echo "$out" | grep -q '^RESULT check all_ok=1' || f "$inp: the validator did not import the TL_XE=3 chain: $(echo "$out" | grep '^RESULT check')"; fi
+  if [ $check = 1 ]; then echo "$out" | grep -q '^RESULT check all_ok=1 .* checker_r3=0$' || f "$inp: the validator (mpt_mem roots, checker_r3=0) did not import the TL_XE=3 chain: $(echo "$out" | grep '^RESULT check')"; fi
   echo "xe_x3: $inp: $(echo "$out" | grep '^RESULT check') x3_hot=$(kv x3_hot "$r") x3_gen=$(kv x3_gen "$r") x3_fill=$(kv x3_fill "$r") x3_inv=$(kv x3_inv "$r") x3_ring=$(kv x3_ring "$r") x3_drop=$(kv x3_drop "$r") x3_cut=$(kv x3_cut "$r") x3_rev=$(kv x3_rev "$r") ns/tx: fill=$(kv x3_fill_ns "$r") kernel=$(kv x3_k_ns "$r") emit=$(kv x3_emit_ns "$r") rest_us/block=$(kv x3_rest_us "$r") x3_why=$(kv x3_why "$r")"
   [ "$(kv all_built "$r")" = 1 ] && [ "$(kv left "$r")" = 0 ] || f "$inp: not every block built: $r"
   ht=$(kv x3_hot "$r"); [ -n "$ht" ] && [ "$ht" -gt 0 ] || f "$inp: the kernel ran no transaction"
@@ -140,6 +150,26 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
   if cmp -s "$W/$inp.a" "$W/$inp.b"; then echo "xe_x3: $inp: arrival order: chains identical ($(grep -c '^B ' "$W/$inp.a") blocks)"; else f "$inp: the TL_XE=3 TL_XE3_ARRIVAL=1 chain differs: $(cmp "$W/$inp.a" "$W/$inp.b" 2>&1 | head -1)"; fi
   if [ "$(kv x3_gen "$r")" = 0 ]; then
     cmp -s "$W/$inp.a" "$W/$inp.p" && echo "xe_x3: $inp: every transaction hot: chains identical" || f "$inp: every transaction hot, yet the TL_XE=3 chain differs"
+  fi
+  # TL_XE=4: the sealer's receipts; the chain is TL_XE=3's in both orders
+  TL_XE=4 TL_XE4_TXR=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" > "$W/$inp.q4" 2> /dev/null || f "$inp: TL_XE=4 chain run failed"
+  grep '^[ASBR] ' "$W/$inp.q4" > "$W/$inp.q" || :
+  x4b=$(grep '^RESULT blocks=' "$W/$inp.q4" | head -1 | tr ' ' '\n' | sed -n 's/^x4_blk=//p')
+  if cmp -s "$W/$inp.p" "$W/$inp.q"; then echo "xe_x3: $inp: TL_XE=4: chain identical to TL_XE=3's (x4_blk=$x4b)"; else f "$inp: the TL_XE=4 chain differs from TL_XE=3's: $(cmp "$W/$inp.p" "$W/$inp.q" 2>&1 | head -1)"; fi
+  [ -n "$x4b" ] && [ "$x4b" -gt 0 ] || f "$inp: TL_XE=4: the sealer sealed no block (x4_blk=$x4b)"
+  TL_XE=4 TL_XE4_TXR=1 TL_XE3_ARRIVAL=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.qb" || f "$inp: TL_XE=4 arrival-order chain run failed"
+  cmp -s "$W/$inp.b" "$W/$inp.qb" && echo "xe_x3: $inp: TL_XE=4 arrival order: chain identical" || f "$inp: the TL_XE=4 arrival-order chain differs"
+  case $inp in
+    txg|mix)
+      TL_XE=4 TL_XE4_CANARY=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.qc" || :
+      if cmp -s "$W/$inp.p" "$W/$inp.qc"; then f "$inp: the canary TL_XE4_CANARY=1 did not change the chain"; else echo "xe_x3: $inp: canary TL_XE4_CANARY=1 caught"; fi ;;
+  esac
+  if [ "$inp" = mix ]; then
+    # the sealer 3 ms late on every request: blocks' FIN posts reach it before their HOT is read
+    TL_XE=4 TL_XE4_TXR=1 TL_XE4_LAG=3000 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.ql" || f "$inp: TL_XE=4 TL_XE4_LAG chain run failed"
+    cmp -s "$W/$inp.p" "$W/$inp.ql" && echo "xe_x3: $inp: TL_XE=4 with a late sealer: chain identical" || f "$inp: TL_XE=4 with a late sealer: the chain differs"
+    TL_XE=4 TL_XE4_TXR=1 TL_XE4_LAG=3000 TL_XE3_ARRIVAL=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.ql" || f "$inp: TL_XE=4 TL_XE4_LAG arrival-order chain run failed"
+    cmp -s "$W/$inp.b" "$W/$inp.ql" && echo "xe_x3: $inp: TL_XE=4 with a late sealer, arrival order: chain identical" || f "$inp: TL_XE=4 with a late sealer, arrival order: the chain differs"
   fi
   if [ "$inp" = mix ] || [ "$inp" = t15mix ]; then
     ra=$(TL_XE=3 TL_XE3_ARRIVAL=1 "$nb" $bms $feed 0 0 0 0 0 1 0 < "$in" 2> /dev/null | grep '^RESULT blocks=')

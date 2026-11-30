@@ -11,6 +11,8 @@
 // not at a state root blocks later. Shadow runs are slow (a flush and a
 // gather per transaction): a check, never a measurement.
 
+@deterministic;
+
 var xe_sh_k: u64;      // the transaction planned + 1, 0 none
 var xe_sh_ok: u64;     // transactions compared equal
 var xe_sh_b: u64;      // the planned receipt tail (XE_RT2 bytes)
@@ -36,7 +38,7 @@ var xe_sh_n: u64;      // its length (XE_RT, or XE_RT2 for transferWithMemo)
     return if_rtail;
 }
 
-fn xe_sh_fail(k: u64, c: u64, got: u64, want: u64) -> u64 {
+fn xe_sh_fail(k: u64, c: u64, got: u64, want: u64) -> ! {
     put('x'); put('e'); put(' '); put('s'); put('h'); put('a'); put('d'); put('o'); put('w'); put(':');
     put(' '); put('t'); put('x'); put(' '); put_num(k);
     put(' '); put('c'); put('h'); put('e'); put('c'); put('k'); put(' '); put_num(c);
@@ -66,7 +68,7 @@ fn xe_sh_pre(k: u64) -> u64 {
     if mt != 20 {
         xe_sh_fail(k, 13, mt, 20);
     }
-    if tp_bat_flush() != IF_OK {
+    if tp_bat_flush() != IfRes.Ok {
         xe_pass1(1);
         return XE_PASS;
     }
@@ -107,8 +109,8 @@ fn xe_sh_post(k: u64, s: u64) -> u64 {
     xe_sh_k = 0;
     let r = xe_rec(0);
     let gas = load64(xe_resc(0)) >> 8;
-    if s != IF_OK || if_success != 1 {
-        xe_sh_fail(k, 1, s, IF_OK);
+    if s != IfRes.Ok || if_success != 1 {
+        xe_sh_fail(k, 1, s, IfRes.Ok);
     }
     if if_gas_used != gas {
         xe_sh_fail(k, 2, if_gas_used, gas);
@@ -132,7 +134,7 @@ fn xe_sh_post(k: u64, s: u64) -> u64 {
     if hd_eqs(xe_sh_rtail() + 11, b + 11, 256) == 0 {
         xe_sh_fail(k, 5, 0, 0);
     }
-    if tp_bat_flush() != IF_OK {
+    if tp_bat_flush() != IfRes.Ok {
         xe_sh_fail(k, 6, 0, 0);
     }
     let w = mem_sl(xe_sbm(), XE_SB, XB_V, 32);

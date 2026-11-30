@@ -98,7 +98,7 @@ const PEND_MAX = 1048576;      // blocks held for a descendant's proof (a catch-
                                // devp2p network, which certifies only the tip: about 6 mainnet days)
 const PEND_BYTES = 536870912;  // their blk lines (pages touched as used)
 
-var clbl: [u8; 512] = "ok millis shared_gas general_gas extra gas_used gas_limit_max base_fee_missing difficulty nonce ommers_hash wd_root_missing blob_fields parent_hash number gas_limit_delta gas_limit_min base_fee excess_blob timestamp ommers_body tx_root wd_root tx_invalid gas_sum receipts_root bloom state_root sender system_tx subblock_tx genesis genesis_state incentive_gas dkg_outcome beneficiary ";
+var clbl: [u8; 512] = "ok millis shared_gas general_gas extra gas_used gas_limit_max base_fee_missing difficulty nonce ommers_hash wd_root_missing blob_fields parent_hash number gas_limit_delta gas_limit_min base_fee excess_blob timestamp ommers_body tx_root wd_root tx_invalid gas_sum receipts_root bloom state_root sender system_tx subblock_tx genesis genesis_state incentive_gas dkg_outcome beneficiary tx_gas_limit ";
 var ulbl: [u8; 128] = "x u_sender u_state u_exec u_trie u_state_root u_cap ";
 var fw: [u8; 512] = "blk txs link hdr body txroot senders exec gas rcpt bloom state code us lag_ms ok bad na reorg gap anchor orphan decode_fail summary blocks hash_ok linked executed gas_ok rcpt_ok bloom_ok state_ok all_ok reorgs gaps wall_ms blocks_per_s_x100 import_us_avg lag_ms_avg txs_total exec_with_txs first last fin fin_ok fin_bad fin_na fin_us_avg fin_us_max fin_identity epoch kind new reshare full genesis pay nonpay sys dkg_checked boundary_ok gas_used mgas_per_s_x100 deferred_root state_deferred root_every ";
 var fw2: [u8; 512] = "pend desc fin_desc fin_pend fin_proof by result bad_cert unlinked cap eof stop deferred n senders hinted rpc_oldest trace_oldest trace_blocks trace_bytes trace_code_bytes rpc_blocks rpc_bytes rwp_gens rwp_warm_us rwp_fork_us rwp_fork_max_us memo_hits memo_puts ";
@@ -668,7 +668,7 @@ fn root_settle(num: u64) -> u64 {
         return 1;
     }
     let ok = 0;
-    if state_root(bufaddr(fl_tmp)) == IF_OK && mem_eq(bufaddr(fl_tmp), imp_p_sroot_m(), 32) == 1 {
+    if state_root(bufaddr(fl_tmp)) == IfRes.Ok && mem_eq(bufaddr(fl_tmp), imp_p_sroot_m(), 32) == 1 {
         ok = 1;
     }
     imp_root_deferred = 0;
@@ -863,7 +863,7 @@ fn pipe_line() -> u64 {
     pipe_plen = n;
     pipe_jobs = get_dec();
     if pipe_jobs == 0 {
-        pipe_jobs = 4;
+        pipe_jobs = ly_count(LY_PIPE);   // half the CPUs (lib/layout.tl)
     }
     if pipe_every < 2 {
         pipe_every = 0;
@@ -1397,7 +1397,7 @@ fn ys_ring_new() -> u64 {
 }
 
 // Re-executes the follower in a child just forked (exit 127 when that fails).
-@trusted("execve(2) of the exec block ys_execblk wrote at s (s + 64 the NUL-terminated path, s the argv array, s + 16 the envp array, their strings inside its 512 bytes), in a child just forked, then exit_group(2) 127 when execve returns") fn ys_exec(s: u64) -> u64 {
+@trusted("execve(2) of the exec block ys_execblk wrote at s (s + 64 the NUL-terminated path, s the argv array, s + 16 the envp array, their strings inside its 512 bytes), in a child just forked, then exit_group(2) 127 when execve returns") fn ys_exec(s: u64) -> ! {
     syscall6(59, s + 64, s, s + 16, 0, 0, 0);
     return syscall6(231, 127, 0, 0, 0, 0, 0);
 }
@@ -1538,7 +1538,7 @@ fn ys_child(w: u64, off: u64, cnt: u64) -> u64 {
             codec_err = 0;
             let e = 1;
             if total <= RAW_CAP {
-                e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, rp, total);
+                e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, 0, rp, total);
             }
             let nt = 0;
             let bad = 1;
@@ -1582,7 +1582,7 @@ fn ys_child(w: u64, off: u64, cnt: u64) -> u64 {
                     let h = mem_sl(hr, len, k * 21, 21);
                     let x = mem_sl(hr, len, nt * 21 + k * HD_HX, HD_HX);
                     hd_hx_none(x);
-                    if recover_sender(wadd(t0, k), tmp20) == IF_OK {
+                    if recover_sender(wadd(t0, k), tmp20) == IfRes.Ok {
                         hd_hx_fill(wadd(t0, k), tmp20, x, 1);
                         store8(h, 0);
                         mem_copy(h + 1, tmp20, 20);
@@ -1895,6 +1895,22 @@ fn ys_worker() -> u64 {
 }
 
 // Forks the workers over the Y region; ys_n stays 0 when none start.
+// The ring's one try per process (ys_rtry 1 once made): a memfd mapping
+// (ys_ring_new), else shared anonymous memory; 0 when neither maps, and
+// later Y lines then run without workers rather than map again.
+var ys_rtry: u64;
+fn ys_ring_map() -> u64 {
+    if ys_rtry == 1 {
+        return ys_mem;
+    }
+    ys_rtry = 1;
+    ys_ring_new();
+    if ys_mem == 0 {
+        ys_mem = nd_shm(YS_RING);
+    }
+    return ys_mem;
+}
+
 fn ys_start(want: u64, ahead: u64, off: u64, cnt: u64) -> u64 {
     ys_n = 0;
     if want == 0 || pipe_every != 0 || pipe_child == 1 {
@@ -1920,11 +1936,7 @@ fn ys_start(want: u64, ahead: u64, off: u64, cnt: u64) -> u64 {
         plain = 1;
     }
     if ys_mem == 0 {
-        ys_ring_new();
-        if ys_mem == 0 {
-            ys_mem = nd_shm(YS_RING);
-        }
-        if ys_mem == 0 {
+        if ys_ring_map() == 0 {
             return 0;
         }
     } else if ys_mfd != 0 {
@@ -2106,7 +2118,7 @@ fn ys_stop() -> u64 {
 
 // The drain: an exit while workers may be running (do_block's first bad
 // block, a pipelined verifier's fork failing) ends every worker first.
-fn ys_exit(code: u64) -> u64 {
+fn ys_exit(code: u64) -> ! {
     let w = 0;
     while w < YS_MAXW fuel YS_MAXW {
         let c = ys_unpark(w);
@@ -2185,8 +2197,8 @@ fn yf_import() -> u64 {
         pax_dline = ta_nw;
     }
     pax_init();
-    imp_px_pop(pax_lgm, YF_LPOP);                      // the write logs' first pages present (MADV_POPULATE_WRITE):
-    imp_px_pop(wadd(pax_lgm, PAX_LOGCAP), YF_LPOP);    // no first-touch fault per page in the committer
+    nd_prefault(pax_lgm, YF_LPOP, 0);                  // the write logs' first pages present (MADV_POPULATE_WRITE):
+    nd_prefault(wadd(pax_lgm, PAX_LOGCAP), YF_LPOP, 0); // no first-touch fault per page in the committer
     if ta_on == 1 {
         pax_dpin(ta_pid);
         pax_dpin(ta_rpid);
@@ -2328,7 +2340,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         return 0;
     }
     let rp = bufaddr(fl_raw);
-    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, rp, rawlen);
+    let e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, 0, rp, rawlen);
     imp_st_mark(ST_DEC);
     if have_b == 0 {
         // An R line alone: the number is the header's (the previous block's
@@ -2358,7 +2370,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         w(22);
         if cap_full != 0 {
             put(' ');
-            put_code(U_CAP);
+            put_code(ImpErr.UnavCap);
         }
         put('\n');
         imp_have_parent = 0;
@@ -2494,9 +2506,9 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     // receipts staged for the verifier (imp_rq_on): their root and bloom
     // count once it checked them (ta_finish), as the state root does
     let rq = imp_rq_on;
-    if e == E_RECEIPTS_ROOT {
+    if e == ImpErr.ReceiptsRoot {
         v = 1;
-    } else if e == 0 || e == E_BLOOM || e == E_STATE_ROOT || e == U_STATE_ROOT {
+    } else if e == 0 || e == ImpErr.Bloom || e == ImpErr.StateRoot || e == ImpErr.UnavStateRoot {
         v = 0;
         if rq == 0 {
             n_rcpt_ok = wadd(n_rcpt_ok, 1);
@@ -2529,7 +2541,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         if wadd(num, 1) % bel == 0 {
             n_bnd_ok = wadd(n_bnd_ok, 1);
         }
-    } else if e == E_STATE_ROOT {
+    } else if e == ImpErr.StateRoot {
         v = 1;
     }
     let state_v = v;
@@ -2559,7 +2571,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     }
     // Same commit / abort rule as drivers/node_import.tl.
     let committed = 0;
-    if e == 0 || e == U_STATE_ROOT {
+    if e == 0 || e == ImpErr.UnavStateRoot {
         state_commit();
         committed = 1;
         if ta_on == 1 {
@@ -2927,7 +2939,7 @@ fn main() -> u64 {
             nfin_chain = chain;
         } else if tag == 'B' {
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             num = get_dec();
@@ -2978,7 +2990,7 @@ fn main() -> u64 {
         } else if tag == 'G' {
             // G <nonce> <timestamp> <gas limit> <base fee> <extra> <mix> <coinbase>
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             get_hex(bufaddr(pa), 64);
@@ -3045,7 +3057,7 @@ fn main() -> u64 {
             // drivers/node_senders.tl (scripts/node-replay/run.sh SENDERS=n);
             // 21 bytes per tx, used for this block only (import.tl imp_hint).
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             if tag == 'N' {
@@ -3076,7 +3088,7 @@ fn main() -> u64 {
             // Y <path>: every block of a file of concatenated block RLPs
             // (the file tempo import reads), each as an R line alone
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             if yf_import() != 0 {
@@ -3108,7 +3120,7 @@ fn main() -> u64 {
             // in a few hundred milliseconds (split 1: every region read
             // into memory instead of the slot slab and node pool mapped).
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             snap_get_path(1);
@@ -3129,7 +3141,7 @@ fn main() -> u64 {
             // state layout); right after a U line, or between blocks.
             // Prints image_fail and goes on when it cannot be written.
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             snap_get_path(1);
@@ -3142,7 +3154,7 @@ fn main() -> u64 {
             // Y line's blocks, the EOF summary and exit. The parent goes
             // on with the next line and waits for every chunk at EOF.
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             par_fork();
@@ -3230,3 +3242,4 @@ fn main() -> u64 {
     }
     return 0;
 }
+@halts("a test or tool: bad input or a failed check stops it");

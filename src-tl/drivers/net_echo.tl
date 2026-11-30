@@ -18,7 +18,7 @@ var ne_ping: [u8; 8] = "ping0";
 var ne_echo: [u8; 8] = "echo:";
 var ne_bye: [u8; 8] = "bye";
 
-fn ne_die(code: u64) -> u64 {
+fn ne_die(code: u64) -> ! {
     na_eputs(bufaddr(ne_fail), 32);
     na_enum(code);
     na_eput(10);
@@ -47,7 +47,7 @@ fn main() -> u64 {
     let mode = na_arg(1);
     if mode == 2 && na_a[0] == 112 {
         // pk SK: the ed25519 public key
-        na_hex_s(2, bufaddr(ne_s), 32);
+        na_hex_key(2, bufaddr(ne_s), 32);
         ed25519_pubkey(bufaddr(ne_s), bufaddr(ne_p));
         let i = 0;
         while i < 32 fuel 32 {
@@ -67,7 +67,7 @@ fn main() -> u64 {
     let sk = mem_alloc8(32);
     let peer = mem_alloc8(32);
     let ns = mem_alloc8(4096);
-    na_hex_s(6, sk, 32);
+    na_hex_key(6, sk, 32);
     na_hex_s(7, peer, 32);
     let nsn = na_hex_s(8, ns, 2048);
     let c = mem_alloc8(NS_BYTES);
@@ -88,7 +88,7 @@ fn main() -> u64 {
             ne_die(1);
         }
         let r = nc_dial(c, fd, sv, cv, sk, ns, nsn, peer);
-        if r != 0 {
+        if r != NsErr.None {
             ne_die(10 + r);
         }
         na_eputs(bufaddr(ne_ok), 32);
@@ -96,7 +96,7 @@ fn main() -> u64 {
         let i = 0;
         while i < 5 fuel 5 {
             ne_ping[4] = 48 + i;
-            if nc_send(c, fd, bufaddr(ne_ping), 5) != 0 {
+            if nc_send(c, fd, bufaddr(ne_ping), 5) != NsErr.None {
                 ne_die(2);
             }
             let n = nc_recv(c, fd, buf, 1 << 20, 10000);
@@ -131,7 +131,7 @@ fn main() -> u64 {
             ne_die(1);
         }
         let r = nc_listen(c, fd, sv, cv, sk, ns, nsn, peer);
-        if r != 0 {
+        if r != NsErr.None {
             ne_die(10 + r);
         }
         na_eputs(bufaddr(ne_ok), 32);
@@ -147,7 +147,7 @@ fn main() -> u64 {
                 break;
             }
             let rn = ne_reply(msg, buf, n);
-            if nc_send(c, fd, msg, rn) != 0 {
+            if nc_send(c, fd, msg, rn) != NsErr.None {
                 ne_die(6);
             }
             k = k + 1;

@@ -7,12 +7,16 @@
 //
 // Nodes are word blocks in a pool (mm_reset() frees all of them), each on
 // a 64-byte line whose first line holds what a parent's encoding reads:
-//   0 type (MM_LEAF, MM_EXT, MM_BRANCH)   1 dirty   2 ref len
+//   0 type (MmKind.Leaf, MmKind.Ext, MmKind.Branch)   1 dirty   2 ref len
 //   3..7 ref bytes (up to 33, the cached reference)
 //   8 path nibbles   9 path addr   10 value addr   11 value len
 //   12 ext child   13..28 branch children
 //   29 branch: a mask of the children that may be dirty (bit i for child i)
-// A leaf or extension takes 128 bytes, a branch 256.
+// A leaf or extension takes 128 bytes, a branch 256. A leaf's value of
+// at most MM_VIN bytes lies in the node itself (words 12..15, which a leaf
+// does not otherwise use; its value address then points there): a
+// storage leaf of a small value is its 128-byte node and its path, 192
+// bytes in all on 64-byte lines, against 256 with the value apart.
 // Keys are nibble arrays (one nibble per byte). Every node on the path of
 // an insert or delete is marked dirty; mm_root re-encodes only dirty nodes.
 // A dirty child's bit is always set in its branch's mask (a set bit on a
@@ -31,9 +35,14 @@
 // mapping's last MM_NB bytes (mm_alloc), so every node has MM_NB bytes
 // mapped, a leaf's too.
 
-const MM_LEAF = 1;
-const MM_EXT = 2;
-const MM_BRANCH = 3;
+enum MmKind {
+    Leaf = 1,
+    Ext,
+    Branch,
+}
+
+@deterministic;
+
 // node words (above)
 const MM_DIRTY = 1;
 const MM_RL = 2;
@@ -129,6 +138,12 @@ var mm_cow_pd: u64;    // path copying: pool pages below this one are populated
     return mm_at(p, n);
 }
 
+// The node pool's system calls: mm_os_init maps the pool (anonymous mmap,
+// MADV_HUGEPAGE, mprotect of the stub page) and mm_madv is madvise with
+// advice that keeps contents (hints, populate, DONTFORK/DOFORK around
+// forks); both are the syscalls with argument checks only.
+world mpt_mem_os { spawn: mm_os_init, mm_madv; }
+
 // The pool's mapping and the prefetch stubs' page (startup, once): maps
 // n bytes (MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, at mm_fix_at when
 // given with MAP_FIXED_NOREPLACE, else or when refused there anywhere;
@@ -198,14 +213,14 @@ fn mm_set(n: u64, i: u64, v: u64) -> u64 {
 }
 
 // A node's bytes: 256 for a branch, 128 for a leaf or extension.
-@total fn mm_nsz(t: u64) -> u64 {
-    if t == MM_BRANCH {
+@total fn mm_nsz(t: MmKind) -> u64 {
+    if t == MmKind.Branch {
         return 256;
     }
     return 128;
 }
 
-fn mm_node(t: u64) -> u64 {
+fn mm_node(t: MmKind) -> u64 {
     // on a line of its own; its words zeroed but the reference bytes
     // (written before they are read), and the pool past its high-water
     // mark is still zero from mmap
@@ -232,7 +247,7 @@ fn mm_node(t: u64) -> u64 {
 
 // Copy nibbles a[0..len) (and optionally a prefix nibble pre < 16 first)
 // as node n's path.
-@span(a, len) fn mm_path(n: u64, pre: u64, a: u64, len: u64) -> u64 {
+@span(a, len) fn mm_path(n: u64, pre: u64, a: u64, len: Len) -> u64 {
     let extra = 0;
     if pre < 16 {
         extra = 1;
@@ -249,10 +264,22 @@ fn mm_node(t: u64) -> u64 {
     return 0;
 }
 
-// A copy of v[0..vl) in the pool, as node n's value.
+// A copy of v[0..vl) in the pool, as node n's value: in a leaf's own
+// words 12..15 when it fits (MM_VIN bytes), else in a buffer of its own.
+const MM_VIN = 32;
+const MM_VIO = 96;      // the inline value's byte offset (word 12)
 @span(v, vl) fn mm_val(n: u64, v: u64, vl: u64) -> u64 {
     if vl > MM_MAP {
         exit(80);
+    }
+    if vl <= MM_VIN {
+        let s0 = mm_at(n, MM_NB);
+        if MmKind(load64(s0)) == MmKind.Leaf {
+            rlp_copy_from(s0, MM_NB, MM_VIO, v, vl, 0, vl);
+            store64(s0 + 8 * MM_VA, wadd(n, MM_VIO));
+            store64(s0 + 8 * MM_VL, vl);
+            return 0;
+        }
     }
     let vn = vl + 1;
     let vp = mm_alloc(vn);
@@ -264,14 +291,14 @@ fn mm_node(t: u64) -> u64 {
 }
 
 @span(a, len, v, vl) fn mm_leaf(pre: u64, a: u64, len: u64, v: u64, vl: u64) -> u64 {
-    let n = mm_node(MM_LEAF);
+    let n = mm_node(MmKind.Leaf);
     mm_path(n, pre, a, len);
     mm_val(n, v, vl);
     return n;
 }
 
-@span(a, len) fn mm_ext(pre: u64, a: u64, len: u64, child: u64) -> u64 {
-    let n = mm_node(MM_EXT);
+@span(a, len) fn mm_ext(pre: u64, a: u64, len: Len, child: u64) -> u64 {
+    let n = mm_node(MmKind.Ext);
     mm_path(n, pre, a, len);
     mm_set(n, MM_XC, child);
     return n;
@@ -310,9 +337,9 @@ fn mm_node(t: u64) -> u64 {
     }
     n = mm_own(n);
     let s = mm_at(n, MM_NB);
-    let t = load64(s);
+    let t = MmKind(load64(s));
     store64(s + 8 * MM_DIRTY, 1);
-    if t == MM_BRANCH {
+    if t == MmKind.Branch {
         if d >= kl {
             mm_val(n, v, vl);
             return n;
@@ -327,13 +354,13 @@ fn mm_node(t: u64) -> u64 {
     let pl = load64(s + 8 * MM_PL);
     let p = mm_at(pa, pl);
     let c = mm_common(p, pl, k + d, kl - d);
-    if t == MM_LEAF && c == pl && c == kl - d {
+    if t == MmKind.Leaf && c == pl && c == kl - d {
         // a new value of an existing leaf goes in its old buffer when it
         // fits there (mm_alloc rounded that to whole words): only this
         // leaf points at it, so updates take no fresh pool memory (but
         // not below mm_cow_lim: that buffer's page is shared)
         let vp = load64(s + 8 * MM_VA);
-        if wadd(vl, 8) / 8 > wadd(load64(s + 8 * MM_VL), 8) / 8 || vp < mm_cow_lim {
+        if vp == wadd(n, MM_VIO) || wadd(vl, 8) / 8 > wadd(load64(s + 8 * MM_VL), 8) / 8 || vp < mm_cow_lim {
             mm_val(n, v, vl);
             return n;
         }
@@ -341,12 +368,12 @@ fn mm_node(t: u64) -> u64 {
         store64(s + 8 * MM_VL, vl);
         return n;
     }
-    if t == MM_EXT && c == pl {
+    if t == MmKind.Ext && c == pl {
         let x = mm_ins_r(r - 1, load64(s + 8 * MM_XC), k, kl, d + c, v, vl);
         store64(s + 8 * MM_XC, x);
         return n;
     }
-    if c > pl || (t == MM_EXT && c == pl) {
+    if c > pl || (t == MmKind.Ext && c == pl) {
         exit(86);
     }
     let at = 0;
@@ -357,12 +384,12 @@ fn mm_node(t: u64) -> u64 {
     // are made, so the old node keeps its own path's tail (p + c + 1) and
     // its value, and a new extension takes the head (p, c), with nothing
     // allocated or copied for either.
-    let b = mm_node(MM_BRANCH);
+    let b = mm_node(MmKind.Branch);
     let bs = mm_at(b, MM_NB);
-    if t == MM_LEAF && c == pl {
+    if t == MmKind.Leaf && c == pl {
         store64(bs + 8 * MM_VA, load64(s + 8 * MM_VA));
         store64(bs + 8 * MM_VL, load64(s + 8 * MM_VL));
-    } else if t == MM_LEAF {
+    } else if t == MmKind.Leaf {
         store64(s + 8 * MM_PL, wsub(pl, c + 1));
         store64(s + 8 * MM_PA, wadd(pa, c + 1));
         store64(bs + 8 * (MM_CH + at), n);
@@ -380,7 +407,7 @@ fn mm_node(t: u64) -> u64 {
     }
     b = mm_ins_r(r - 1, b, k, kl, d + c, v, vl);
     if c > 0 {
-        let e = mm_node(MM_EXT);
+        let e = mm_node(MmKind.Ext);
         let es = mm_at(e, MM_NB);
         store64(es + 8 * MM_PL, c);
         store64(es + 8 * MM_PA, pa);
@@ -401,7 +428,7 @@ fn mm_node(t: u64) -> u64 {
 // Merge nibble prefix (pre < 16 or none) + path a[0..al) onto child c.
 @span(a, al) fn mm_join(pre: u64, a: u64, al: u64, c: u64) -> u64 {
     let cs = mm_at(c, MM_NB);
-    let ct = load64(cs);
+    let ct = MmKind(load64(cs));
     // a branch's path word is 0
     let cl = load64(cs + 8 * MM_PL);
     if al > MPT_DATA || cl > MPT_DATA {
@@ -418,13 +445,13 @@ fn mm_node(t: u64) -> u64 {
     let ko = o + al;
     let kn = ko + cl;
     let r = 0;
-    if ct == MM_BRANCH {
+    if ct == MmKind.Branch {
         r = mm_ext(16, mpt_sl(buf, m, 0, ko), ko, c);
     } else {
         let cp = mm_at(load64(cs + 8 * MM_PA), cl);
         rlp_copy_from(buf, m, ko, cp, cl, 0, cl);
         let kb = mpt_sl(buf, m, 0, kn);
-        if ct == MM_LEAF {
+        if ct == MmKind.Leaf {
             let vl = load64(cs + 8 * MM_VL);
             let vp = mm_at(load64(cs + 8 * MM_VA), vl);
             r = mm_leaf(16, kb, kn, vp, vl);
@@ -449,13 +476,13 @@ fn mm_node(t: u64) -> u64 {
     }
     n = mm_own(n);
     let s = mm_at(n, MM_NB);
-    let t = load64(s);
+    let t = MmKind(load64(s));
     store64(s + 8 * MM_DIRTY, 1);
-    if t != MM_BRANCH {
+    if t != MmKind.Branch {
         let pl = load64(s + 8 * MM_PL);
         let p = mm_at(load64(s + 8 * MM_PA), pl);
         let cm = mm_common(p, pl, k + d, kl - d);
-        if t == MM_LEAF {
+        if t == MmKind.Leaf {
             if pl == kl - d && cm == pl {
                 return 0;
             }
@@ -468,7 +495,7 @@ fn mm_node(t: u64) -> u64 {
         if x == 0 {
             return 0;
         }
-        if mm_w(x, 0) == MM_BRANCH {
+        if mm_w(x, 0) == MmKind.Branch {
             store64(s + 8 * MM_XC, x);
             return n;
         }
@@ -512,7 +539,7 @@ fn mm_node(t: u64) -> u64 {
 // one-byte header before them (a path of at most 108 nibbles is at most
 // 55 bytes, and buf[off..off + 64) must lie in buf); longer paths go
 // through scratch. Writes up to 8 bytes past its result.
-@span(buf, cap, a, n) fn mm_hp(buf: u64, cap: u64, off: u64, a: u64, n: u64, leaf: u64) -> u64 {
+@span(buf, cap, a, n) fn mm_hp(buf: u64, cap: u64, off: Off, a: u64, n: u64, leaf: u64) -> u64 {
     if n > 108 {
         return mm_hp_long(buf, cap, off, a, n, leaf);
     }
@@ -551,7 +578,7 @@ fn mm_node(t: u64) -> u64 {
     return o + 1;
 }
 
-@span(buf, cap, a, n) fn mm_hp_long(buf: u64, cap: u64, off: u64, a: u64, n: u64, leaf: u64) -> u64 {
+@span(buf, cap, a, n) fn mm_hp_long(buf: u64, cap: u64, off: Off, a: u64, n: u64, leaf: u64) -> u64 {
     if n > MPT_DATA {
         exit(86);
     }
@@ -625,17 +652,17 @@ var mm_eo: u64;
         exit(86);
     }
     let s = mm_at(n, MM_NB);
-    let t = load64(s);
+    let t = MmKind(load64(s));
     let vl = load64(s + 8 * MM_VL);
     let pl = load64(s + 8 * MM_PL);
     if cap < wadd(640, wadd(vl, pl)) {
         exit(86);
     }
     let p = 3;
-    if t == MM_LEAF {
+    if t == MmKind.Leaf {
         p = p + mm_hp(out, cap, p, mm_at(load64(s + 8 * MM_PA), pl), pl, 1);
         p = p + rlp_put_bytes_s(out, cap, p, mm_at(load64(s + 8 * MM_VA), vl), vl);
-    } else if t == MM_EXT {
+    } else if t == MmKind.Ext {
         p = p + mm_hp(out, cap, p, mm_at(load64(s + 8 * MM_PA), pl), pl, 0);
         p = wadd(p, mm_ref_r(r - 1, out, cap, p, load64(s + 8 * MM_XC)));
     } else {
@@ -703,7 +730,7 @@ var mm_eo: u64;
 
 // The reference to child n written at out[off..] of out[0..cap), from its
 // cache unless dirty; its length.
-@rec(MM_REC) @span(out, cap) fn mm_ref_r(r: u64, out: u64, cap: u64, off: u64, n: u64) -> u64 {
+@rec(MM_REC) @span(out, cap) fn mm_ref_r(r: u64, out: u64, cap: u64, off: Off, n: u64) -> u64 {
     if r == 0 {
         exit(86);
     }
@@ -877,17 +904,17 @@ fn mm_col(n: u64) -> u64 {
     if load64(s + 8 * MM_DIRTY) == 0 {
         return 0;
     }
-    let t = load64(s);
-    if t == MM_LEAF {
+    let t = MmKind(load64(s));
+    if t == MmKind.Leaf {
         // a leaf needs no child's hash: encoded now, while it is in the
         // cache, and its hash queued
         mm_fl_queue(n);
         return 1;
     }
     let h = 0;
-    if t == MM_EXT {
+    if t == MmKind.Ext {
         h = mm_col_r(r - 1, load64(s + 8 * MM_XC));
-    } else if t == MM_BRANCH {
+    } else if t == MmKind.Branch {
         let m = load64(s + 8 * MM_DM);
         let i = 0;
         let more = 0;
@@ -1018,7 +1045,7 @@ var mm_pf_code: u64;
 }
 
 // madvise(2) of [at, at + len) with advice adv.
-@trusted("madvise(2): 14 (MADV_HUGEPAGE), 22 (MADV_POPULATE_READ) and 23 (MADV_POPULATE_WRITE) of pool pages, and of store/state.tl's tables, slabs and overlay, keep them mapped with their contents (a hint, or the pages faulted in); 10/11 (MADV_DONTFORK/DOFORK) of the pool around forks of workers that never touch the trie (node/import.tl imp_px_start), and of the pool, tables and slabs store/state.tl mapped at its fixed range around forks of processes that read no state (mm_fork_idle), and of the whole private mappings store/state_r3.tl sr3_scan found in /proc/self/maps (start and length as listed) around forks of r3's workers, which never read them (sr3_fork_skip), so they stay mapped in every process that reads them") fn mm_madv(at: u64, len: u64, adv: u64) -> u64 {
+@trusted("madvise(2): 14 (MADV_HUGEPAGE), 22 (MADV_POPULATE_READ) and 23 (MADV_POPULATE_WRITE) of pool pages, and of store/state.tl's tables, slabs and overlay, keep them mapped with their contents (a hint, or the pages faulted in); 10/11 (MADV_DONTFORK/DOFORK) of the pool around forks of workers that never touch the trie (node/import.tl imp_px_start), and of the pool, tables and slabs store/state.tl mapped at its fixed range around forks of processes that read no state (mm_fork_idle), and of the whole private mappings store/state_r3.tl sr3_scan found in /proc/self/maps (start and length as listed) around forks of r3's workers, which never read them (sr3_fork_skip), so they stay mapped in every process that reads them") fn mm_madv(at: u64, len: Len, adv: u64) -> u64 {
     if adv != 10 && adv != 11 && adv != 14 && adv != 22 && adv != 23 {
         exit(81);
     }
@@ -1033,7 +1060,7 @@ var mm_pf_code: u64;
 // The regions mm_fork_add registered (other memory only the committer
 // touches, such as node/state_full.tl's capture set) go with it.
 var mm_fk_at: [u64; 4];
-var mm_fk_len: [u64; 4];
+var mm_fk_len: [Len; 4];
 var mm_fk_n: u64;
 
 @total fn mm_fork_add(at: u64, len: u64) -> u64 {
@@ -1068,7 +1095,7 @@ fn mm_fork_skip(on: u64) -> u64 {
 // on 0 MADV_DOFORK again; len 0 (no such range) the pool alone, as
 // mm_fork_skip. madvise(2) advises every mapping in the range and answers
 // ENOMEM for the holes between st_init's 1 GiB-aligned mappings.
-fn mm_fork_idle(on: u64, at: u64, len: u64) -> u64 {
+fn mm_fork_idle(on: u64, at: u64, len: Len) -> u64 {
     if len == 0 {
         return mm_fork_skip(on);
     }
@@ -1134,10 +1161,15 @@ fn mm_own(n: u64) -> u64 {
         return n;
     }
     let s = mm_at(n, MM_NB);
-    let sz = mm_nsz(load64(s));
+    let sz = mm_nsz(MmKind(load64(s)));
     mm_pp = wadd(mm_pp, 63) / 64 * 64;
     let c = mm_alloc(sz);
     rlp_copy_from(c, sz, 0, s, MM_NB, 0, sz);
+    // a value in the old node's own words moves with it
+    let cs = mm_at(c, MM_NB);
+    if MmKind(load64(cs)) == MmKind.Leaf && load64(cs + 8 * MM_VA) == wadd(n, MM_VIO) {
+        store64(cs + 8 * MM_VA, wadd(c, MM_VIO));
+    }
     return c;
 }
 
@@ -1311,7 +1343,7 @@ fn mm_pw_add(root: u64, key: u64) -> u64 {
 }
 
 fn mm_pf_kids(n: u64) -> u64 {
-    if mm_pf_code != 0 && mm_w(n, 0) == MM_BRANCH {
+    if mm_pf_code != 0 && mm_w(n, 0) == MmKind.Branch {
         mm_pf(64, n, 0);
     }
     return 0;
@@ -1448,13 +1480,13 @@ fn mm_pfw_go() -> u64 {
             let n = mm_pfw_n[c];
             if n != 0 {
                 let s = mm_at(n, MM_NB);
-                let t = load64(s);
+                let t = MmKind(load64(s));
                 let d = mm_pfw_d[c];
                 let ch = 0;
-                if t == MM_EXT {
+                if t == MmKind.Ext {
                     d = wadd(d, load64(s + 8 * MM_PL));
                     ch = load64(s + 8 * MM_XC);
-                } else if t == MM_BRANCH && d < 64 {
+                } else if t == MmKind.Branch && d < 64 {
                     // byte d / 2 of the key: word d / 16, little-endian
                     let b = (mm_pfw_k[4 * c + d / 16] >> (8 * ((d / 2) % 8))) & 255;
                     if d % 2 == 0 {
@@ -1477,3 +1509,13 @@ fn mm_pfw_go() -> u64 {
     mm_pfwn = 0;
     return 0;
 }
+
+unitless mm_root_node "the trie's root node id in the pool, not a hash";
+unitless mm_fl_roots "the base of the flush list of added root node ids (8 bytes each), not a root";
+unitless mm_hb_len "the base of the hash batch's array of input lengths (keccak256_many), not a length";
+unitless mm_flush_add.root "a trie node id to flush, not a hash";
+unitless mm_pw_add.root "a trie node id the prefetch walk starts at, not a hash";
+unitless mm_pfw_add.root "a trie node id the prefetch walk starts at, not a hash";
+unitless mm_leaf.len "a length, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
+unitless mm_pf.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
+unitless mm_fork_add.len "a length, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";

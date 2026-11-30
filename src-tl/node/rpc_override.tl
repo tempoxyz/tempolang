@@ -21,6 +21,8 @@
 // movePrecompileToAddress is parsed and ignored: reth moves precompiles for
 // eth_simulateV1 only. difficulty and beaconRoot have no effect after the
 // merge (the call env runs no beacon root call).
+@deterministic;
+
 const RO_AMAX = 256;            // overridden accounts
 const RO_SMAX = 65536;          // overridden slots
 const RO_SKB = 2097152;         // 32 * RO_SMAX: ro_sk's and ro_sv's bytes
@@ -39,7 +41,7 @@ var ro_inited: u64;
 var ro_addr: [u8; 8192];        // 32 per account (20 used)
 var ro_fl: [u64; RO_AMAX];
 var ro_bal: [u8; 8192];         // 32 per account
-var ro_nonce: [u64; RO_AMAX];
+var ro_nonce: [Nonce; RO_AMAX];
 var ro_co: [u64; RO_AMAX];      // code offset in ro_heap
 var ro_cn: [u64; RO_AMAX];
 var ro_s0: [u64; RO_AMAX];      // first slot
@@ -56,7 +58,7 @@ var ro_eh: [u8; 32];            // keccak("") (imp_ehash)
 var ro_b_on: u64;               // any block field (blockHash aside)
 var ro_b_num: u64;
 var ro_has_num: u64;
-var ro_b_time: u64;
+var ro_b_time: Timestamp;
 var ro_has_time: u64;
 var ro_b_gl: u64;
 var ro_has_gl: u64;
@@ -80,7 +82,7 @@ var ro_saved: u64;
 var ro_blob_save: u64;
 var ro_blobw_save: [u8; 32];    // ev_blobfee
 
-@total fn ro_init() -> u64 {
+@total @once fn ro_init() -> u64 {
     if ro_inited == 1 {
         return 0;
     }
@@ -658,7 +660,7 @@ fn ro_apply() -> u64 {
             }
         } else if (f & RO_STATE) != 0 && mem_eq(ch, ro_eh, 32) == 0 {
             // the destroy below drops the code: keep it
-            if tp_if_code(ch) == IF_OK {
+            if tp_if_code(ch) == IfRes.Ok {
                 cn = if_code_len;
                 if cn != 0 {
                     c = tp_ifcode(cn);
@@ -1025,3 +1027,6 @@ fn ro_end() -> u64 {
     }
     return 0;
 }
+
+unitless ro_has_time "a 0/1 flag: the block override set a timestamp";
+unitless ro_err_len "writes the serde 'invalid length' error and returns its status, not a length";

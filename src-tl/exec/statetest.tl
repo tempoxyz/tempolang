@@ -12,6 +12,8 @@
 // balance via acct_balance, acct_set_code, sto_set), env_set for every ENV_x,
 // tx_set / tx_set_data / access list / blob hashes, tx_set_fork, tx_run.
 
+@deterministic;
+
 var st_pool: [u8; 640] = "pre|post|env|transaction|balance|nonce|code|storage|state|indexes|data|gas|value|expectException|currentCoinbase|currentNumber|currentTimestamp|currentGasLimit|currentBaseFee|currentRandom|currentDifficulty|currentExcessBlobGas|sender|to|gasLimit|gasPrice|maxFeePerGas|maxPriorityFeePerGas|accessLists|address|storageKeys|blobVersionedHashes|maxFeePerBlobGas|authorizationList|Cancun|Prague|Osaka|count|hash|logs|chainId|v|yParity|r|s|";
 
 const K_PRE = 0;
@@ -400,7 +402,7 @@ fn st_load_tx(tx: u64) -> u64 {
     let ty = 0;
     st_txw(tx, K_GASPRICE, TX_GASPRICE);
     let al = j_at(j_get(tx, K_ACCESS), st_d);
-    if j_kind(al) == J_ARR {
+    if j_kind(al) == JNode.Arr {
         ty = 1;
         let n = j_len(al);
         if n > J_STEPS { rt_fatal(99); return 0; }
@@ -687,7 +689,7 @@ fn st_case(test: u64, entry: u64) -> u64 {
         return 0;
     }
     let expect = j_get(entry, K_EXPECT);
-    if expect != 0 && r == 0 {
+    if expect != 0 && r == TxErr.None {
         st_fail(SM_APPLIED);
         put(' ');
         j_put_str(expect);
@@ -695,7 +697,7 @@ fn st_case(test: u64, entry: u64) -> u64 {
         st_fail = wadd(st_fail, 1);
         return 0;
     }
-    if expect == 0 && r != 0 {
+    if expect == 0 && r != TxErr.None {
         st_fail(SM_REJECTED);
         put_num(r);
         st_end();
@@ -731,12 +733,12 @@ fn st_check_hex(root: u64) -> u64 {
     let v = 0;
     while v <= J_NODE_CAP fuel 16777217 {
         let k = j_kind(n);
-        if k == J_OBJ || k == J_ARR {
+        if k == JNode.Obj || k == JNode.Arr {
             if sp >= ST_DEPTH { rt_fatal(99); return 0; }
             st_stk_n[sp] = n;
             st_stk_i[sp] = 0;
             sp = sp + 1;
-        } else if k == J_STR {
+        } else if k == JNode.Str {
             let l = j_len(n);
             if l >= 2 {
                 if span_ld8(j_sptr(n, 0, l), l, 0) == '0' && span_ld8(j_sptr(n, 0, l), l, 1) == 'x' {
@@ -757,7 +759,7 @@ fn st_check_hex(root: u64) -> u64 {
             let i = st_stk_i[sp - 1];
             if i < j_len(t) {
                 st_stk_i[sp - 1] = wadd(i, 1);
-                if j_kind(t) == J_OBJ {
+                if j_kind(t) == JNode.Obj {
                     n = j_val(t, i);
                 } else {
                     n = j_at(t, i);
@@ -777,7 +779,7 @@ fn st_check_hex(root: u64) -> u64 {
     return 0;
 }
 
-fn st_main() -> u64 {
+@nondeterministic("the statetest command's entry: reads argc to choose the fork and the count mode; the cases it runs come from stdin and every function it calls is checked") fn st_main() -> u64 {
     exec_init();
     er_init();
     j_init();
@@ -866,7 +868,7 @@ fn st_main() -> u64 {
     return 0;
 }
 
-@total @span(a, n, b, n) fn st_bytes_eq(a: u64, b: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(a, n, b, n) fn st_bytes_eq(a: u64, b: u64, n: u64) -> u64 {
     if n > J_STEPS { rt_fatal(99); return 0; }
     let i = 0;
     while i < n fuel J_STEPS {
@@ -885,12 +887,12 @@ fn st_main() -> u64 {
 }
 
 // Byte access to a harness buffer p[0..n) (words: p[0..8n)): @pre and a halting check keep it inside.
-@total @span(p, n) @pre(i < n) fn st_ld8(p: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, n) @pre(i < n) fn st_ld8(p: u64, n: u64, i: u64) -> u64 {
     if i >= n { rt_fatal(99); return 0; }
     return load8(p + i);
 }
 
-@total @span(p, n) @pre(i < n && v <= 255) fn st_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(p, n) @pre(i < n && v <= 255) fn st_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n || v > 255 { rt_fatal(99); return 0; }
     store8(p + i, v);
     return 0;
@@ -901,6 +903,11 @@ fn st_main() -> u64 {
     if i >= n / 8 { rt_fatal(99); return 0; }
     store64(p + i * 8, v);
     return 0;
+}
+
+// The command line (tl0c/det.tl): argv's one reader.
+world statetest_os {
+    env: st_argv_raw;
 }
 
 @trusted("argv builtin: argv[i] into the 64-byte st_arg, at most 64 bytes") fn st_argv_raw(i: u64) -> u64 {
@@ -947,3 +954,4 @@ fn st_jstr(n: u64) -> u64 {
     return j_in + j_start(n);
 }
 
+unitless st_check_hex.root "a node index of the parsed JSON tree (its top object), not a state root";

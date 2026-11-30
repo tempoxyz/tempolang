@@ -827,3 +827,4 @@ fn proto_put_action(a: u64) -> u64 {
 }
 
 @deterministic;
+@kinds("outside the node: compares its K_, M_ kinds as numbers");
