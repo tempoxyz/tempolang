@@ -366,15 +366,11 @@ px_ahead_nowait px 1 ahead 2 0 0 0 1
 # wm N STALE PB RUNS TOUT CAN (warm builds' mailbox)
 px_wm_stale px 4 wm 1 1 1 0 1
 !assert px_canary_wm_stale px 2 wm 1 1 1 0 1 5
-# two builders posting at once both pass imp_wm_hand's holder check (a
-# load of words 32 and 40, then the post's stores, no atomic claim): both
-# clear the headers and write the payload, with the same generation. A
-# finding of this harness: this case passes once the post is exclusive
-!race px_wm_two_posts px 1 wm 1 0 0 0 1
-# the same with the post's stores fenced (canary 7): not the store buffer,
-# the window between the check and the stores (imp_wm_idle, the header
-# clears, the payload copy): one preemption in it suffices
-!race px_wm_post_window px 1 wm 1 0 1 0 1 7
-# the proposed fix: the validator posts only while its speculative child
-# is not building (vpx_wm_busy), so one builder posts at a time
-px_wm_one_poster px 2 wm 1 2 1 0 1
+# two builders posting at once: imp_wm_hand's claim (each builder's own
+# claim word, a futex wake's barrier, then the other's) lets at most one
+# post, so no two clear the headers or write the payload with one
+# generation (they did: the holder check was a load of words 32 and 40,
+# then the post's stores; one preemption in that window, imp_wm_idle, the
+# header clears, the payload copy, sufficed, fenced or not)
+px_wm_two_posts px 1 wm 1 0 0 0 1
+px_wm_post_window px 2 wm 1 0 1 0 1

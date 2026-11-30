@@ -2720,7 +2720,20 @@ var imp_px_k14: [u8; 16] = "TL_PX_HINT=";  // TL_PX_HINT (default 1): record hin
 // transaction's record (imp_px_exec's naps, ~4 ms a tx: blocks of tens of
 // transactions at the build deadline); posting over a live build also
 // cleared the headers the other committer was reading.
+//
+// The post is exclusive: the holder check is a load and the post's stores
+// come after it, so two builders checking at once both posted one
+// generation (two committers on one set of headers). Each builder claims
+// first: its pid into its own claim word (48 the validator's, 56 its
+// speculative child's: imp_wm_slot), a full barrier (a FUTEX_WAKE of that
+// word: the kernel's futex_wake orders with smp_mb before it looks for
+// waiters), then the other's claim: of two builders claiming at once at
+// least one sees the other's (Dekker's handshake on x86-TSO) and runs its
+// build alone, as one that finds the workers held does. A claim is let go
+// after the post's last store, when words 32 and 40 hold the workers; a
+// claim whose process is gone (a child killed in its post) is ignored.
 var imp_wm: u64;
+var imp_wm_slot: u64;       // builder: its claim word (0 the validator or a lone builder, 1 the speculative child: propose.tl pr_fx_child)
 var imp_wm_dflt: u64;       // TL_WARM_BUILD's default (the validator sets 1: val_glue vg_par_default)
 var imp_wm_k: [u8; 16] = "TL_WARM_BUILD=";
 var imp_wm_box: u64;        // shared, 4096 (vpx_init), 0 off
@@ -2801,16 +2814,23 @@ const WM_IDLE_MS = 50;
     }
     let bx = imp_wm_bx();
     let me = nd_getpid();
+    // the claim (see above): its word, the barrier, the other's
+    let cl = bx + 48 + 8 * (imp_wm_slot & 1);
+    store64(cl, me);
+    imp_px_futex(cl, 1, 1, 0);
+    let op = load64(bx + 56 - 8 * (imp_wm_slot & 1));
     let hp = load64(bx + 32);
-    if load64(bx + 40) != 0 && hp != me && imp_wm_alive(hp) == 1 {
-        // another builder's committer still reads the headers (the
-        // speculative child): this build runs alone
+    if (op != 0 && imp_wm_alive(op) == 1) || (load64(bx + 40) != 0 && hp != me && imp_wm_alive(hp) == 1) {
+        // the other builder posts now, or its committer still reads the
+        // headers (the speculative child): this build runs alone
+        store64(cl, 0);
         imp_wm_held = wadd(imp_wm_held, 1);
         imp_wm_miss = wadd(imp_wm_miss, 1);
         return 0;
     }
     let g0 = load64(bx);
     if imp_wm_idle(g0, WM_IDLE_MS) == 0 {
+        store64(cl, 0);
         imp_wm_miss = wadd(imp_wm_miss, 1);
         return 0;
     }
@@ -2840,6 +2860,7 @@ const WM_IDLE_MS = 50;
     store64(bx + 32, me);
     store64(bx + 40, g);             // held until imp_wm_done (imp_wm_done1 when reaped)
     store64(bx + 8, g);              // last: the workers take it
+    store64(cl, 0);                  // the claim let go: words 32 and 40 hold the workers now
     imp_px_pgen = g;
     imp_wm_pend = 1;
     imp_wm_g = g;

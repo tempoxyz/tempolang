@@ -3755,6 +3755,7 @@ fn pr_fx_reap(st: u64) -> u64 {
 // The child: builds and reports, then exits.
 @run(report) fn pr_fx_child(parent: u64, view: View, ts_ms: Millis, armed: PdArmed) -> ! {
     pb_fx_kid();                                   // TL_BP=1: its stream into the mapping, never sent from here
+    imp_wm_slot = 1;                               // TL_WARM_BUILD: its own claim word (node/import.tl imp_wm_hand)
     if imp_wm_box != 0 && imp_px_pool == 1 {
         imp_px_pub = 0;                            // TL_WARM_BUILD: the verifier's workers (node/vpx.tl), not its hands
     } else {
