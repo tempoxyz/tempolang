@@ -2262,9 +2262,9 @@ ratchet line no plugin prints, and a plugin that fails or prints no summary
 line. meter.sh ends with one `meters:` block, a line a meter: its value,
 its ratchet, ok or FAIL ("ok, can move to N" when the ratchet trails it).
 
-Corpus ratchet: bugrev >= 181 cases (tests/bugrev/*.rev: past bugs put back into the real tree, each refused by the build or a named test; docs/BUGS.md; scripts/meter.d/corpus.sh).
+Corpus ratchet: bugrev >= 189 cases (tests/bugrev/*.rev: past bugs put back into the real tree, each refused by the build or a named test; docs/BUGS.md; scripts/meter.d/corpus.sh).
 
-Corpus ratchet: corpus_open <= 72 rows (docs/TYPES_LEDGER.md's target corpus rows with no regression yet: no bugrev or harness case that puts the bug back and shows it refused; it only falls).
+Corpus ratchet: corpus_open <= 71 rows (docs/TYPES_LEDGER.md's target corpus rows with no regression yet: no bugrev or harness case that puts the bug back and shows it refused; it only falls).
 
 Test-only code: a file under src-tl/tests/, or one whose first line is
 `// @test_only`, links only into test builds. The node builds
