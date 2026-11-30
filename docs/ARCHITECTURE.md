@@ -2271,7 +2271,7 @@ Crypto lane ratchet: crypto_trusted <= 132 functions, and Crypto lines ratchet b
 
 Crypto lines ratchet: crypto_trusted_lines <= 2575 function lines of @trusted functions in src-tl/crypto.
 
-Ratchet: constant time >= 1220 secret-handling functions in the crypto, consensus and transport programs and the node's validator, validator_xe and follower programs, each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
+Ratchet: constant time >= 1571 secret-handling functions in the crypto, consensus and transport programs and the node's validator, validator_xe and follower programs, each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
 Ratchet: x86 unattributed jumps <= 7 in the validator's whole program, 0 in the 19 programs (tests/crypto/ctlint/run.sh: a conditional jump of a secret-handling function whose target no cost event names, not an if, loop, && or || of its source, is a ctx86 violation; the 7 are the memo hit tests gens.tl's gn_emit_memo puts at the entry of hd_ftg_ring and hd_ftg_vt, which cttaint marks; it only goes down).
 
@@ -2350,14 +2350,14 @@ pass them a secret, rule pubfn). Test harnesses (tests/, crypto/drivers/)
 are not checked; their known-answer checks compare secret outputs on
 purpose.
 
-tests/crypto/ctlint/run.sh (scripts/test.sh core) runs it on the 19
+tests/crypto/ctlint/run.sh (scripts/test.sh core) runs it on the 21
 programs of src-tl/tests/crypto_ctx86.run (the crypto drivers, the
-consensus validator build sx_validator, the transport net_stream and the
-devp2p client net_rlpx) and on the node's whole programs: the validator
+consensus validator build sx_validator, the transport net_stream, the
+devp2p client net_rlpx and its key files net_dpeers, net_echo) and on the node's whole programs: the validator
 (scripts/node-devnet/build-validator.sh KEEP_SRC, which keeps the `// ct-`
-lines), the validator over xe (STATE_FILES=xe) and the follower: 1220
+lines), the validator over xe (STATE_FILES=xe) and the follower: 1571
 secret-handling functions, every one proven at source and at x86 (the
-ratchet above; 306 of them in the validator, where the flow-insensitive
+ratchet above; 319 of them in the validator, where the flow-insensitive
 pass of before flagged 14,219 sites through the hash state signing and
 public code share), about 11 s per node program. tests/crypto/ctlint/cttbad.tl
 plants every rule once and ctsbad.tl every way a scratch read stays
