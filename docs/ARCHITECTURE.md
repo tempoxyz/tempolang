@@ -3286,7 +3286,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/evm.tl` | `ev_move` | passes the caller's n-byte destination and source buffers |
 | `src-tl/exec/evm.tl` | `ev_push64` | stack push: ev_run checked the stack height against ev_tab, so cf_sp < 1024 and the slot is in the frame's stack |
 | `src-tl/exec/evm.tl` | `ev_pushw` | stack push: ev_run checked the stack height against ev_tab, so cf_sp < 1024 and the slot is in the frame's stack |
-| `src-tl/exec/evm.tl` | `ev_pac_get` | first use maps the cache arena, key table and entry bitmap; passes them, the caller's 32-byte code hash and its n-byte code (both declared spans) |
+| `src-tl/exec/evm.tl` | `ev_pac_get` | ev_pac_init maps the cache arena, key table and entry bitmap; passes them, the caller's 32-byte code hash and its n-byte code (both declared spans) |
 | `src-tl/exec/evm.tl` | `ev_pac_hit` | raw loads of ev_pac_ent's bit for word (code - ev_pac) / 8 (< EV_PAC_BYTES / 8, so inside its EV_PAC_ENTB bytes, mapped with ev_pac) and of the length word 16 bytes before code, only for an 8-aligned code inside ev_pac |
 | `src-tl/exec/evm.tl` | `ev_run` | dispatch entry: cf_code - 8 and cf_jd have 8 + (cf_clen + 47) / 8 * 8 bytes each (ev_an_size), cf_stk - EV_SLO has EV_STKB (ev_frame_enter) |
 | `src-tl/exec/evm.tl` | `ev_slot` | stack slot address at cf_sp: ev_run checked the stack height against ev_tab, so cf_sp < 1024 |
@@ -3298,6 +3298,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/forks.tl` | `fk_if_set_account` | node state interface: the embedder's state_set_account |
 | `src-tl/exec/forks.tl` | `fk_if_sstore` | node state interface: the embedder's state_sstore |
 | `src-tl/exec/forks.tl` | `fk_alloc8` | arena_alloc halts when the arena is full; the n + 8 bytes hold the first n |
+| `src-tl/exec/forks.tl` | `fk_rt_bufp` | fk_rt_buf[id] is 0 or fk_alloc8(zr_len(id)) from fk_rt_alloc (its only assignment); halts unless n == zr_len(id) and the buffer is there |
+| `src-tl/exec/forks.tl` | `fk_rt_hbp` | fk_rt_hb[id] is 0 or rt_alloc(32) from fk_rt_alloc (its only assignment); halts on 0 |
 | `src-tl/exec/hash.tl` | `w_keccak` | raw stores of the 32-byte digest into the WORD at d |
 | `src-tl/exec/logs.tl` | `lg_h` | lg_heap is 0 or the LG_HEAP-byte mapping lg_init made (its only assignment); halts on 0 |
 | `src-tl/exec/logs.tl` | `lg_t` | lg_tab is 0 or the LG_TABB-byte mapping lg_init made (its only assignment); halts on 0 |
@@ -3355,7 +3357,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/root.tl` | `er_sr_root` | store/state_root.tl's sr_root: the root into the caller's 32 bytes |
 | `src-tl/exec/state.tl` | `sx_lw` | raw load: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists) |
 | `src-tl/exec/state.tl` | `sx_lw_set` | raw store: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists) |
-| `src-tl/exec/state.tl` | `sx_rsort` | allocates the 8388608-byte scratch and 8192-byte counts once, then passes them with the 8n-byte span p as nb = 8n <= 8388608 |
+| `src-tl/exec/state.tl` | `sx_rsort` | sx_rs_init allocates the 8388608-byte scratch and 8192-byte counts once (their only assignments), then passes them with the 8n-byte span p as nb = 8n <= 8388608 |
 | `src-tl/exec/state.tl` | `sx_wset64` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_heapb` | sx_heap is 0 or the SX_HEAP-byte state heap sx_init made; halts on 0 |
 | `src-tl/exec/state.tl` | `sx_bytes_copy` | passes its n-byte destination and source |
@@ -4065,7 +4067,7 @@ left out; the run-phase reach is 6,067 functions in the full build and
 6,728 in the xe build (5,050 and 5,519 from the consensus handlers alone at
 47b1a659). docs/TYPES_LEDGER.md lists them by file and lane.
 
-Static allocation ratchet: static_alloc <= 72 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
+Static allocation ratchet: static_alloc <= 35 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
 
