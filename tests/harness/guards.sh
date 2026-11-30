@@ -12,6 +12,10 @@
 #                 both chains the same wrong way), is refused
 #   bench_self    scripts/node-build/bench.sh CHECK=1 refuses a checker
 #                 that roots with the builder's engine (r3 both)
+#   bench_chain   bench.sh CHECK=1 refuses a chain to import whose block
+#                 hashes are not the timed run's H lines (a kept block that
+#                 differs, fake builder and validator in BENCH_BIN), and takes
+#                 one that is; the builder runs once, in keep mode (chain 2)
 #   doc_cut       scripts/lint-tree.sh refuses docs/REAL_STATE.md rewritten
 #                 from a cut-off copy (its tail lost, as e28baa34 and
 #                 a433e0cd8 did) and a committed merge conflict marker
@@ -84,6 +88,36 @@ if want bench_self; then
   if CHECK=1 FULL_R3=1 VR3=1 W=$T/bw sh scripts/node-build/bench.sh > "$T/bs" 2>&1; then bad bench_self "CHECK ran a checker with the builder's own r3"
   elif grep -q "CHECK refused: the importing validator would root with r3" "$T/bs"; then pass "bench_self (CHECK with a checker on r3)"
   else bad bench_self "refused for another reason: $(head -c 200 "$T/bs")"; fi
+fi
+if want bench_chain; then
+  ok=1; F=$T/bc; mkdir -p "$F"
+  # fakes: keys and load sign nothing; nb's one run (argument 5, chain,
+  # must be 2: keep) prints H lines, RESULT, then the kept B/R lines, whose
+  # block 2 is BC_B2's; val (and val-mm, the mpt_mem checker) reports
+  # catching up to the last B line it read
+  printf '#!/bin/sh\necho "k $1 0x0000000000000000000000000000000000000000"\n' > "$F/keys"
+  printf '#!/bin/sh\ncat > /dev/null; echo "X 0 0 0x02"\n' > "$F/load"
+  cat > "$F/nb" << 'EOF'
+#!/bin/sh
+cat > /dev/null
+h1=0x1111111111111111111111111111111111111111111111111111111111111111
+h2=0x2222222222222222222222222222222222222222222222222222222222222222
+[ "$5" = 2 ] || { echo "fake nb: chain $5, not 2" >&2; exit 9; }
+echo "H 1 $h1"; echo "H 2 $h2"; echo "RESULT fake"
+echo "B 0 0x0000000000000000000000000000000000000000000000000000000000000000 0"; echo "R 0x00"
+echo "B 1 $h1 0"; echo "R 0x01"; echo "B 2 ${BC_B2:-$h2} 0"; echo "R 0x02"
+EOF
+  cat > "$F/val" << 'EOF'
+#!/bin/sh
+awk '$1 == "B" { n = $2; h = substr($3, 3) } END { print "node: caught up to", n, h }'
+EOF
+  cp "$F/val" "$F/val-mm"
+  chmod +x "$F/keys" "$F/load" "$F/nb" "$F/val" "$F/val-mm"
+  b() { CHECK=1 BENCH_BIN=$F W=$T/bcw ACCOUNTS=2 PER=1 SIGNERS=1 sh scripts/node-build/bench.sh; }
+  if BC_B2=0x3333333333333333333333333333333333333333333333333333333333333333 b > "$T/bc1" 2>&1; then ok=0; bad bench_chain "CHECK imported a chain whose block 2 is not the measured one"
+  elif ! grep -q 'bench: CHECK refused: the chain to import is not the measured one: block 2 is 0x3333.* in the imported chain, 0x2222.* in the measured run (tips: imported 2, measured 2)' "$T/bc1"; then ok=0; bad bench_chain "refused for another reason: $(grep -v '^bench: input' "$T/bc1" | head -c 300)"; fi
+  b > "$T/bc2" 2>&1 && grep -q '^RESULT check all_ok=1 blocks=2 ' "$T/bc2" || { ok=0; bad bench_chain "CHECK did not take the measured chain: $(head -c 300 "$T/bc2")"; }
+  [ $ok = 0 ] || pass "bench_chain (CHECK imports only the measured chain)"
 fi
 if want doc_cut; then
   ok=1; L=$T/lt; mkdir -p "$L/docs" "$L/tests"

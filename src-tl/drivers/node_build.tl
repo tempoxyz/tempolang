@@ -32,6 +32,13 @@
 //   max blocks: stop after this many (0: when the mempool is empty)
 //   chain: 1 prints the chain for a check by another node: the funding as
 //     S lines, then "B <n> <hash> 0" and "R <block hex>" per block from 0
+//     (0: "H <n> <hash>" per block built instead, nb_hline); 2 (keep)
+//     is the timed run of 0 that also keeps the chain it measured: the
+//     funding as A and S lines before the clock, each block's hash and
+//     bytes written raw to fd 3 (nb_keep: a write(2) a block, outside the
+//     stage timers), and after the RESULT line those blocks as the B and R
+//     lines of chain 1 (nb_keep_dump: fd 3 must be a regular file open for
+//     reading and writing, empty at the start)
 //   hold: the transactions a window of X lines holds (default and at most
 //     NB_TXN; tests/node/synth reads its input in small ones)
 //   seal: 1 with pipe, deferred sealing (the sealer process below)
@@ -334,6 +341,91 @@ fn nb_kw(k: u64, v: u64) -> u64 {
     return 0;
 }
 
+// "H <n> 0x<hash>": block n's hash, printed for every block built when the
+// chain is not printed inline (chain 0 and 2), outside the stage timers (a
+// 32-byte hex a block): scripts/node-build/bench.sh CHECK imports chain 2's
+// kept blocks only when their hashes are these, block for block.
+@span(h, 32) fn nb_hline(num: u64, h: u64) -> u64 {
+    put('H'); put(' '); put_num(num); put(' '); nb_hex(h, 32); put('\n');
+    return 0;
+}
+
+// Chain 2 (keep): block num, its hash h and its n bytes at a as one raw
+// record on fd 3 (num, n, the hash: 48 bytes, then the bytes), a write(2)
+// each with no encoding, so the timed run keeps the chain it measured at
+// the cost of a copy into the file's pages. One process writes the blocks
+// at a time (the executor, or the sealer when there is one) and a forked
+// one shares fd 3's offset, so the records follow block order. Exits 73
+// when fd 3 takes no write (not open: bench.sh CHECK opens it).
+const NB_KFD = 3;
+var nb_kh: [u8; 48];
+@span(h, 32, a, n) fn nb_keep(num: u64, h: u64, a: u64, n: u64) -> u64 {
+    let r = bufaddr(nb_kh);
+    store64(r, num);
+    store64(r + 8, n);
+    hd_copy(mem_sl(r, 48, 16, 32), h, 32);
+    if sys_write_all(NB_KFD, r, 48) != 0 || sys_write_all(NB_KFD, a, n) != 0 {
+        px_exit(73);
+    }
+    return 0;
+}
+
+// pread(2) n bytes of fd 3 at off into a; 0 when all were read.
+@span(a, n) fn nb_kread(a: u64, n: u64, off: u64) -> u64 {
+    let k = 0;
+    let it = 0;
+    while k < n && it < 1073741824 fuel 1073741824 {
+        it = it + 1;
+        let r = syscall6(17, NB_KFD, a + k, n - k, wadd(off, k), 0, 0);
+        if slt(r, 0) == 1 || r == 0 || r > n - k {
+            return 1;
+        }
+        k = k + r;
+    }
+    return 0;
+}
+
+// After the RESULT line, outside the timed window: the records nb_keep
+// wrote, from the start of fd 3, as chain 1's "B <n> <hash> 0" and "R
+// <block hex>" lines. Exits 73 on a record cut short or larger than a
+// block.
+fn nb_keep_dump() -> u64 {
+    if nb_chain != 2 {
+        return 0;
+    }
+    let b = nd_mmap(PR_CAP);
+    let r = bufaddr(nb_kh);
+    let off = 0;
+    let it = 0;
+    while it < 100000000 fuel 100000000 {
+        it = it + 1;
+        let g = syscall6(17, NB_KFD, r, 48, off, 0, 0);
+        if g == 0 {
+            break;
+        }
+        if g != 48 {
+            px_exit(73);
+            return 0;
+        }
+        let num = load64(r);
+        let n = load64(r + 8);
+        if n > PR_CAP {
+            px_exit(73);
+            return 0;
+        }
+        let bs = mem_sl(b, PR_CAP, 0, n);
+        if nb_kread(bs, n, wadd(off, 48)) != 0 {
+            px_exit(73);
+            return 0;
+        }
+        put('B'); put(' '); put_num(num); put(' '); nb_hex(mem_sl(r, 48, 16, 32), 32); put(' '); put('0'); put('\n');
+        put('R'); put(' '); nb_hex(bs, n); put('\n');
+        off = wadd(off, wadd(48, n));
+    }
+    flush();
+    return 0;
+}
+
 // The E line (genesis.sh with no RPC): block 0's header fields.
 fn nb_gen_line() -> u64 {
     if get_hex(bufaddr(nb_e_nonce), 64) != 8 {
@@ -449,13 +541,13 @@ var nb_noacct_rd: u64;       // 1 once read
         prestate_account(a20, z, 1, z, 0);
     }
     xe_seed(a20);                // src-tl/xe: the account indexed before the clock
-    if nb_chain == 1 && nb_noacct != 1 {
+    if nb_chain != 0 && nb_noacct != 1 {
         put('A'); put(' '); nb_hex(a20, 20); put(' '); nb_hex(z, 32); put(' '); put('1'); put(' '); put('0'); put('x'); put('\n');
     }
     np_bal_slot(k, a20);
     prestate_slot(t0, k, big);
     prestate_slot(t1, k, big);
-    if nb_chain == 1 {
+    if nb_chain != 0 {
         put('S'); put(' '); nb_hex(t0, 20); put(' '); nb_hex(k, 32); put(' '); nb_hex(big, 32); put('\n');
         put('S'); put(' '); nb_hex(t1, 20); put(' '); nb_hex(k, 32); put(' '); nb_hex(big, 32); put('\n');
     }
@@ -474,7 +566,7 @@ var nb_noacct_rd: u64;       // 1 once read
     }
     hd_map2(sk, np_r_issuer, 32, rk);
     prestate_slot(bufaddr(nb_tok0), sk, bufaddr(nb_one));
-    if nb_chain == 1 {
+    if nb_chain != 0 {
         put('S'); put(' '); nb_hex(bufaddr(nb_tok0), 20); put(' '); nb_hex(sk, 32); put(' '); nb_hex(bufaddr(nb_one), 32); put('\n');
     }
     return 0;
@@ -500,7 +592,7 @@ var nb_ek12: [u8; 24] = "TL_NB_RING_LEXP=";
 // One NonceManager alloc slot (an S line in chain mode).
 @span(a20, 20, k32, 32, v32, 32) fn nb_rslot(a20: u64, k32: u64, v32: u64) -> u64 {
     prestate_slot(a20, k32, v32);
-    if nb_chain == 1 {
+    if nb_chain != 0 {
         put('S'); put(' '); nb_hex(a20, 20); put(' '); nb_hex(k32, 32); put(' '); nb_hex(v32, 32); put('\n');
     }
     return 0;
@@ -1411,6 +1503,18 @@ fn nbk_sealer(bms: u64, ts0: u64) -> u64 {
             put('R'); put(' '); nb_hex(pr_bufm(), pl); put('\n');
             flush();
         }
+        if ok == 1 && nb_chain == 2 {
+            let kl = pr_p;
+            if kl > PR_CAP {
+                px_exit(70);
+                return 0;
+            }
+            nb_keep(num, out, pr_bufm(), kl);
+        }
+        if ok == 1 && nb_chain != 1 {
+            nb_hline(num, out);
+            flush();
+        }
         let t6 = nb_us();
         if ok == 1 {
             vt_node_finalized(out, 0, num, 0, 0);
@@ -1699,6 +1803,12 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
             put('B'); put(' '); put_num(num); put(' '); nb_hex(out, 32); put(' '); put('0'); put('\n');
             put('R'); put(' '); nb_hex(pr_bufm(), len); put('\n');
         }
+        if nb_chain == 2 && nbk_on == 0 {
+            nb_keep(num, out, pr_bufm(), len);
+        }
+        if nb_chain != 1 && nbk_on == 0 {
+            nb_hline(num, out);
+        }
         let tf0 = nb_us();
         vt_node_finalized(out, 0, num, 0, 0);
         let tf = nb_us();
@@ -1731,7 +1841,7 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
         if num >= 1 && num <= NB_BN {
             nb_bt[num - 1] = k;
         }
-        if nb_chain == 0 {
+        if nb_chain != 1 {
             put('n'); put('b'); put(' '); put('p'); put(' ');
             nb_kv('b', 'l', 'k', num);
             nb_kv('t', 'x', 's', k);
@@ -1843,6 +1953,7 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
     imp_px_summary();
     put('\n');
     flush();
+    nb_keep_dump();
     return 0;
 }
 
@@ -1967,6 +2078,9 @@ fn main() -> u64 {
                 if nb_chain == 1 {
                     put('B'); put(' '); put('0'); put(' '); nb_hex(bufaddr(vt_tip), 32); put(' '); put('0'); put('\n');
                     put('R'); put(' '); nb_hex(bufaddr(nb_g0), n0); put('\n');
+                }
+                if nb_chain == 2 {
+                    nb_keep(0, bufaddr(vt_tip), bufaddr(nb_g0), n0);
                 }
             }
             // the X lines are the windows' (nb_pull)
@@ -2111,6 +2225,23 @@ fn main() -> u64 {
                 nb_hex(pr_bufm(), bn);
             }
             put('\n');
+        } else {
+            if nb_chain == 2 {
+                let kn = nb_blk_n;
+                if kn == 0 {
+                    kn = len;
+                }
+                if kn > PR_CAP {
+                    px_exit(70);
+                    return 0;
+                }
+                if nb_blk_n > 0 {
+                    nb_keep(num, out, nb_blkm(), kn);
+                } else {
+                    nb_keep(num, out, pr_bufm(), kn);
+                }
+            }
+            nb_hline(num, out);
         }
         let fe = nb_minflt();
         let te = nb_us();
@@ -2149,7 +2280,7 @@ fn main() -> u64 {
         if num >= 1 && num <= NB_BN {
             nb_bt[num - 1] = k;
         }
-        if nb_chain == 0 {
+        if nb_chain != 1 {
             put('n'); put('b'); put(' ');
             nb_kv('b', 'l', 'k', num);
             nb_kv('t', 'x', 's', k);
@@ -2227,5 +2358,6 @@ fn main() -> u64 {
     nb_prop_summary();
     put('\n');
     flush();
+    nb_keep_dump();
     return 0;
 }
