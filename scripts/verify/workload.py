@@ -10,7 +10,7 @@
 #   workload.py chain URL OUTDIR [FROM]                 every block's txs and receipts over RPC
 #   workload.py state URL OUTDIR ADDRS_FILE TOKENS      nonce and token balances per address
 #   workload.py compare SCANDIR CHAINDIR...             same tx set? same end state?
-import json, os, sys, hashlib, urllib.request, concurrent.futures as cf
+import collections, json, os, sys, hashlib, urllib.request, concurrent.futures as cf
 
 import rlp
 from eth_hash.auto import keccak
@@ -335,9 +335,13 @@ def load_state(p):
 
 
 def cmd_compare(scan, dirs):
-    exp = set(l.strip() for l in open(os.path.join(scan, "hashes")) if l.strip())
+    # by id (deferred signing): a multiset, since public-mix's zone and vault
+    # templates are expiring with nonce 0, so identical calls by one sender
+    # share (sender, nonce key, nonce) and differ only in valid_before
+    expc = collections.Counter(l.strip() for l in open(os.path.join(scan, "hashes")) if l.strip())
+    exp = set(expc)
     by_id = bool(exp) and " " in next(iter(exp))
-    rep = {"expected_txs": len(exp), "key": "sender nonce_key nonce" if by_id else "tx hash", "chains": {}}
+    rep = {"expected_txs": sum(expc.values()), "expected_distinct": len(exp), "key": "sender nonce_key nonce (multiset)" if by_id else "tx hash", "chains": {}}
     states = {}
     for d in dirs:
         name = os.path.basename(os.path.normpath(d))
@@ -351,10 +355,14 @@ def cmd_compare(scan, dirs):
             failed += f[2] != "1"
         gs = set(got)
         if by_id:
-            ids = [l.strip() for l in open(os.path.join(d, "ids")) if l.strip()]
-            dup = len(ids) - len(set(ids)); gs = set(ids)
-        miss = sorted(exp - gs); extra = sorted(gs - exp)
-        rep["chains"][name] = {"included": len(gs), "duplicates": dup, "failed_status": failed,
+            idc = collections.Counter(l.strip() for l in open(os.path.join(d, "ids")) if l.strip())
+            # duplicates: copies past the file's own count of that id
+            dup = sum(max(0, v - max(1, expc.get(k, 0))) for k, v in idc.items())
+            miss = sorted((expc - idc).elements()); extra = sorted((idc - expc).elements())
+            gs = idc
+        else:
+            miss = sorted(exp - gs); extra = sorted(gs - exp)
+        rep["chains"][name] = {"included": sum(gs.values()) if by_id else len(gs), "duplicates": dup, "failed_status": failed,
                                "missing": len(miss), "extra": len(extra),
                                "missing_sample": miss[:10], "extra_sample": extra[:10],
                                "gas_used_total": sum(int(g[3]) for g in got.values() if by_id or g[0] in exp),
@@ -383,16 +391,16 @@ def cmd_compare(scan, dirs):
                 for l in open(p):
                     f = l.split()
                     if len(f) == 6 and " ".join(f[:3]) in exp:
-                        g[" ".join(f[:3])] = (f[4], f[5])
-            gots[os.path.basename(os.path.normpath(d))] = g
+                        g.setdefault(" ".join(f[:3]), []).append((f[4], f[5]))
+            gots[os.path.basename(os.path.normpath(d))] = {k: tuple(sorted(v)) for k, v in g.items()}
         # every chain's whole id set (funding and setup too) against the first
-        allids = {os.path.basename(os.path.normpath(d)): set(l.strip() for l in open(os.path.join(d, "ids")) if l.strip()) for d in dirs}
+        allids = {os.path.basename(os.path.normpath(d)): collections.Counter(l.strip() for l in open(os.path.join(d, "ids")) if l.strip()) for d in dirs}
         an = list(allids)
         for b in an[1:]:
             a = an[0]
-            rep["chain_ids_%s_vs_%s" % (a, b)] = {"a": len(allids[a]), "b": len(allids[b]), "only_a": len(allids[a] - allids[b]),
-                                                  "only_b": len(allids[b] - allids[a]), "only_a_sample": sorted(allids[a] - allids[b])[:10],
-                                                  "only_b_sample": sorted(allids[b] - allids[a])[:10]}
+            oa = sorted((allids[a] - allids[b]).elements()); ob = sorted((allids[b] - allids[a]).elements())
+            rep["chain_ids_%s_vs_%s" % (a, b)] = {"a": sum(allids[a].values()), "b": sum(allids[b].values()), "only_a": len(oa),
+                                                  "only_b": len(ob), "only_a_sample": oa[:10], "only_b_sample": ob[:10]}
     # a recorded fixture preset (workload.sh record): each run's setup pass
     # output and prepared spec against the recording's
     out = os.path.normpath(scan)[:-len(".scan")] if os.path.normpath(scan).endswith(".scan") else None
