@@ -2126,6 +2126,42 @@ r3-rust [46289644274](https://github.com/tempoxyz/tempo-multi-region-benchmark/a
   setup is its admission path. Networked runs use `--signing-workers 16`
   from N3 on.
 
+**N3b matrix, disk3 at acb97057 vs Rust 1.19.0** (2026-11-30, run by W2),
+the rerun of N3 past 1812e072 (N3 is withdrawn with every pre-fix result).
+4 validators in us-east-1, uncapped (`--max-pending 0`), 16 signing workers,
+offered 80,000 tx/s with 4,000 concurrent requests, 90 s phases, three
+rounds alternating (round 2 Rust first). Runs:
+r1-disk3 [46343669884](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46343669884),
+r1-rust [46343683374](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46343683374),
+r2-rust [46343696856](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46343696856),
+r2-disk3 [46347935394](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46347935394),
+r3-disk3 [46347951472](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46347951472),
+r3-rust [46347967057](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46347967057).
+
+| Metric (median [min-max] over 6 phases) | Rust tempo | **disk3 acb97057** | disk3 N3 d31c6a21 (withdrawn) |
+|---|---|---|---|
+| Included tx/s | 13,431 [13,357-13,565] | **28,874 [27,133-30,329]** (2.15x Rust) | 25,381 |
+| Sends/s txgen made | 31,786 | 28,948 | 25,758 |
+| Accepted sends/s | 14,042 | 28,948 (every send) | 25,758 |
+| Refused per phase | 1.40-1.63M | 0 | 0 |
+| Inclusion latency p50 / p99 | 4.32 / 9.02 s | 0.89 / 1.89 s | 1.72 / 3.77 s |
+| Block interval p50 | 542.5 ms | 324 ms | 523.5 ms |
+| Tx per block | 7,303 | 9,754 | 12,821 |
+| RPC latency p99 | 104 ms | 79 ms | 622 ms |
+
+- **Roots cross-checked.** In every disk3 phase the four validators finalize
+  the same block digest at every height (640, 632, 661, 675, 654 and 668
+  heights; a digest commits to the header's state root), and none found a
+  peer's block invalid (463-507 peer blocks each, re-executed with the
+  state root compared). The withdrawn N3 runs pass the same check, so the
+  1812e072 aliasing did not show there.
+- **disk3 is bound by the load generator here.** It accepted every send and
+  included 99.6% of them; txgen made ~29k sends/s to it (27.3-30.5k) and
+  31.8k to Rust, which refused half. disk3's RPC p99 is 79 ms, so its hold
+  does not engage. Its cap in this setup is above 28.9k; measuring it needs
+  more load than one load generator gives.
+- Rust holds at 13,431 (13,187 in N3).
+
 ## 75 GiB: bloat75gf, Rust tempo vs disk2 (2026-11-24)
 
 Stage 3 (docs/DISK_NODE.md §9 step 7) at 75 GiB, with the method of
