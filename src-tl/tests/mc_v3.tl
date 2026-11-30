@@ -10,7 +10,7 @@
 //
 //   mc_v3 MODE NB EVICT NR VAR PB RUNS TOUT CANARY
 //
-// MODE a: accounts A and B, homes in the same index cell (16 cells), A
+// MODE a: accounts A and B, homes in the same bucket (16 cells), A
 //     resident at epoch 0; the owner runs NB blocks, each writing both (B
 //     filled from the store first: the owner's own miss), then
 //     v3t_store_ahead, the store's block (v2_finalize: a model, below),
@@ -27,11 +27,12 @@
 //     v3t_rd_a).
 // MODE l: the lagging reader (v3t_rd_lag_ok, node/state_disk3_rd.tl
 //     TL_D3R_LAG, the stager's store behind the table): A and B resident
-//     at epoch 0 (B one cell past A, both homed at A's cell); each block
-//     writes B only; after its commit the stager's done epoch D moves to
-//     b - 1 + (VAR & 1), and the owner's eviction keeps what changed at D + 1 or
-//     later (v3t_evict_lim(D + 1)): VAR 0 evicts A while B, kept, shifts
-//     back over A's cell (eviction's sequence); VAR 1 evicts both. D
+//     at epoch 0 (both in A's home bucket; VAR 4 and 8 place them
+//     otherwise); each block writes B only; after its commit the stager's
+//     done epoch D moves to b - 1 + (VAR & 1), and the owner's eviction
+//     keeps what changed at D + 1 or later (v3t_evict_lim(D + 1)): VAR 0
+//     evicts A and keeps B (a delete moves no other cell); VAR 1 evicts
+//     both. D
 //     reaches NB at the end. The reader pins without waiting, takes the
 //     view at D, reads with v3t_rd_evseq / v3t_rd_lag_ok, and waits for
 //     v3t_rd_lag_need's epoch when the rule refuses.
@@ -55,10 +56,21 @@
 //
 // VAR (bits): 1 MODE l / m / y: the done epoch one block further (see MODE
 // l); MODE f: the evicting child; 2 the reader checks the index (checks 4
-// and 5) after each read; 4 was a probe limit of 1 cell (v3t_amaxp,
-// v3t_smaxp), so B (Y) lived in the overflow (v3t_st_*): since 6d57164e
-// the indexes are bucketized cuckoo tables with no probe limit, and VAR 4
-// changes nothing (the overflow behind both buckets is not explored yet).
+// and 5) after each read; 4 the overflow behind both buckets: the account
+// index has 2 buckets and a fill may use 1 lane of each (v3t_alim, as
+// v3_rt_dst.tl's LIMIT), and a third account C, resident at epoch 0 and
+// never written, shares A's home, so A and C fill both of B's buckets and
+// B takes an overflow cell (v3t_st_slot: no move path frees a lane),
+// published with header word 48; eviction deletes it with the overflow's
+// backward shift (v3t_st_del, inside the move sequence); 8 a fill's move
+// (v3t_ix_move, v3_rt_dst.tl READER 3 case 0): 4 buckets of 1 lane, B
+// alone in its home, A in the other bucket of C, whose home is B's (keys
+// drawn so: mv3_mkkeys), and B's other bucket empty; right after block 1's
+// commit (before its eviction) the owner fills C, which moves B to its
+// other bucket and takes B's lane inside the move sequence (header word
+// 16, odd from the move until C's cell is written). Both are accounts only
+// (the slots keep 16 cells of 7 lanes). Either fails check 10 when the
+// run's fills never took an overflow cell (4) or moved a cell (8).
 //
 // MODE c: no protocol: mv3_inst (check 6), that the bulk operations run
 // through the hooks.
@@ -71,7 +83,8 @@
 // live nor busy while eviction's sequence stayed even and unchanged; 5 a
 // live entry's stamp past the table's epoch + 1; 6 (MODE c) a bulk
 // operation outside the hooks; 7 v3t_commit1 refused the block; 8 the
-// harness's own epoch past its truth table; 9 a read that never ended.
+// harness's own epoch past its truth table; 9 a read that never ended; 10
+// VAR 4 or 8's index shape not reached (no overflow fill, no move).
 // Every shared word has one writer (SW 1): the owner. The entries' value
 // words are synchronization words here (a seqlock reads them under a race
 // by design; checks 1 and 2 judge what it takes); the store's values are
@@ -84,7 +97,7 @@
 
 const MV3_SEED = 0x5EED0000C0FFEE01;
 const MV3_NE = 8;                // epochs the truth table holds
-const MV3_ACAP = 16;             // index cells (accounts and slots)
+const MV3_ACAP = 16;             // index cells (slots; accounts too but for VAR 8)
 
 var mv3_mode: u64;
 var mv3_nb: u64;
@@ -96,7 +109,8 @@ var mv3_slots: u64;              // 1: MODE s and m
 var mv3_xe: u64;                 // 1: MODE x and y
 var mv3_st: u64;                 // the store model (4096 bytes, shared)
 var mv3_tr: [u64; 32];           // the committed state: tr[4 e + k]
-var mv3_keys: [u8; 64];          // A at 0, B at 32 (20 bytes each)
+var mv3_keys: [u8; 96];          // A at 0, B at 32, C at 64 (20 bytes each)
+var mv3_acap: u64;               // account index cells (MV3_ACAP, 32 for VAR 8)
 var mv3_sl: [u8; 64];            // slots X at 0, Y at 32
 var mv3_bal: [u8; 32];
 var mv3_che: [u8; 32];
@@ -145,6 +159,10 @@ var mv3_arg: [u8; 16];
 
 @trusted("mc harness: account key k (0 A, 1 B): 20 bytes in mv3_keys") fn mv3_ak(k: u64) -> u64 {
     return bufaddr(mv3_keys) + 32 * (k & 1);
+}
+
+@trusted("mc harness: account C (VAR 4 and 8): 20 bytes in mv3_keys") fn mv3_ck() -> u64 {
+    return bufaddr(mv3_keys) + 64;
 }
 
 @trusted("mc harness: slot key k (2 X, 3 Y): 32 bytes in mv3_sl") fn mv3_sk(k: u64) -> u64 {
@@ -246,6 +264,12 @@ var mv3_arg: [u8; 16];
     return v3t_afill(o, mv3_ak(k), ex, n, bufaddr(mv3_bal), bufaddr(mv3_che), bufaddr(mv3_cc), srne);
 }
 
+// The owner's fill of C (VAR 4 and 8): nonce 9, never written.
+@trusted("mc harness: the owner's fill of C") fn mv3_cfill(o: V3Own) -> u64 {
+    mv3_inputs(9);
+    return v3t_afill(o, mv3_ck(), 1, 9, bufaddr(mv3_bal), bufaddr(mv3_che), bufaddr(mv3_cc), 1);
+}
+
 @trusted("mc harness: the owner's account entry of k (filled from epoch e on a miss)") fn mv3_aent(o: V3Own, k: u64, e: u64) -> u64 {
     let f = v3t_afind(mv3_ak(k));
     if f != 0 {
@@ -314,6 +338,10 @@ var mv3_arg: [u8; 16];
     if v3t_commit1(o, x) != 0 {
         mc_fail(7, b, x);
     }
+    if (mv3_var & 8) != 0 && b == 1 {
+        // VAR 8: C's fill moves B to its other bucket
+        mv3_cfill(o);
+    }
     if mv3_lag == 1 {
         let d = b - 1 + (mv3_var & 1);
         mc_hst(mv3_st + 8, d);
@@ -376,6 +404,13 @@ var mv3_arg: [u8; 16];
     if mv3_lag == 1 {
         mc_hst(mv3_st + 8, mv3_nb);
     }
+    // check 10: the index shape VAR asks for was reached
+    if (mv3_var & 4) != 0 && mv3_slots == 0 && v3t_n_ovf_a == 0 {
+        mc_fail(10, 4, 0);
+    }
+    if (mv3_var & 8) != 0 && mv3_slots == 0 && v3t_n_mvc == 0 {
+        mc_fail(10, 8, 0);
+    }
     return 0;
 }
 
@@ -391,46 +426,84 @@ var mv3_arg: [u8; 16];
     return 0;
 }
 
-// Checks 4 and 5 over the cells of key k's home run (4 cells).
-@trusted("mc harness: reads the index and entry words through the hooks") fn mv3_inv(k: u64) -> u64 {
+// Checks 4 and 5 at one index or overflow cell (cp): 0 when it is empty.
+// Check 4 judges a cell only when it still names the same entry after the
+// entry's word was read: a delete (eviction) clears the cell before it
+// frees the entry and runs outside the move sequence.
+@trusted("mc harness: reads the cell, the header and the entry's word through the hooks") fn mv3_inv1(six: u64, cp: u64) -> u64 {
     let h = v3t_hd();
     let s0 = mc_hld(h + 16);
+    let c = mc_hld(cp);
+    if c == 0 {
+        return 0;
+    }
+    let e = c & V3T_IDX;
+    if e == 0 || e > 64 {
+        mc_fail(4, cp, c);
+        return 1;
+    }
+    let w = 0;
+    if six == 1 {
+        w = mc_hld(v3t_sslab + (e - 1) * V3T_SE);
+    } else {
+        w = mc_hld(v3t_aslab + (e - 1) * V3T_AE);
+    }
+    let ep = mc_hld(h);
+    let c2 = mc_hld(cp);
+    let s1 = mc_hld(h + 16);
+    if c2 == c && (w & (1 | V3T_BUSY)) == 0 && s0 == s1 && (s0 & 1) == 0 {
+        mc_fail(4, cp, w);
+    }
+    if (w & 1) == 1 && (w >> V3T_STS) > ep + 1 {
+        mc_fail(5, w >> V3T_STS, ep);
+    }
+    return 1;
+}
+
+// Checks 4 and 5 over the cells that can name key k: the lanes (1-7) of
+// its two buckets, then, while the overflow holds entries (header word 48,
+// 56 for slots), its overflow run from its overflow home (4 cells at most).
+@trusted("mc harness: reads the index and entry words through the hooks") fn mv3_inv(k: u64) -> u64 {
+    let h = v3t_hd();
     let six = 0;
     let hh = 0;
+    let cap = mv3_acap;
+    let ix = v3t_aix;
+    let st = v3t_ast;
+    let ow = 48;
     if k >= 2 {
         six = 1;
         hh = v3t_shash(mv3_ak(0), mv3_sk(k));
+        cap = MV3_ACAP;
+        ix = v3t_six;
+        st = v3t_sst;
+        ow = 56;
     } else {
         hh = v3t_ahash(mv3_ak(k));
     }
-    let i = 0;
-    while i < 4 fuel 4 {
-        let ci = (hh + i) & (MV3_ACAP - 1);
-        let c = 0;
-        if six == 1 {
-            c = mc_hld(v3t_six + ci * 8);
-        } else {
-            c = mc_hld(v3t_aix + ci * 8);
+    let bm = (cap >> 3) - 1;
+    let t = v3t_tag(hh);
+    let b = hh & bm;
+    let q = 0;
+    while q < 2 fuel 2 {
+        let l = 1;
+        while l < 8 fuel 7 {
+            mv3_inv1(six, ix + (b * 8 + l) * 8);
+            l = l + 1;
         }
-        if c == 0 {
-            break;
+        b = v3t_alt(b, t, bm);
+        q = q + 1;
+    }
+    if mc_hld(h + ow) != 0 {
+        let i = v3t_sth(hh);
+        let n = 0;
+        while n < 4 fuel 4 {
+            if mv3_inv1(six, st + (i & 4095) * 8) == 0 {
+                break;
+            }
+            i = i + 1;
+            n = n + 1;
         }
-        let e = c & V3T_IDX;
-        let w = 0;
-        if six == 1 {
-            w = mc_hld(v3t_sslab + (e - 1) * V3T_SE);
-        } else {
-            w = mc_hld(v3t_aslab + (e - 1) * V3T_AE);
-        }
-        let ep = mc_hld(h);
-        let s1 = mc_hld(h + 16);
-        if (w & (1 | V3T_BUSY)) == 0 && s0 == s1 && (s0 & 1) == 0 {
-            mc_fail(4, ci, w);
-        }
-        if (w & 1) == 1 && (w >> V3T_STS) > ep + 1 {
-            mc_fail(5, w >> V3T_STS, ep);
-        }
-        i = i + 1;
     }
     return 0;
 }
@@ -598,14 +671,23 @@ var mv3_arg: [u8; 16];
     v3t_init(1);
     // tiny indexes (store/drivers/v3_rt_dst.tl's even seeds): A and B, and
     // X and Y, share their home cell
-    v3t_acap = MV3_ACAP;
+    v3t_acap = mv3_acap;
     v3t_amaxn = 12;
     v3t_scap = MV3_ACAP;
     v3t_smaxn = 12;
-    // (VAR 4, the probe limit at 1 cell that put B (Y) in the overflow,
-    // has no counterpart in the cuckoo index since 6d57164e)
+    if (mv3_var & 12) != 0 && mv3_slots == 0 {
+        // VAR 4 and 8: a fill may use one lane of each account bucket
+        // (v3_rt_dst.tl's LIMIT 1), so B's fill meets full buckets
+        v3t_alim = 1;
+    }
     let o = v3t_own(0);
     let a = mv3_afill(o, 0, 0);
+    if (mv3_var & 4) != 0 && mv3_slots == 0 {
+        // VAR 4: C takes the other bucket of A's home, and B, homed there
+        // too, the overflow (here in MODE l, x and y; at its block-1 fill
+        // in MODE a and f)
+        mv3_cfill(o);
+    }
     if (mv3_lag == 1 || mv3_xe == 1) && mv3_slots == 0 {
         mv3_afill(o, 1, 0);
     }
@@ -631,7 +713,7 @@ var mv3_arg: [u8; 16];
     // accesses, no scheduling points (each would add one per copy)
     let h = v3t_hd();
     mc_shared(h, 64);
-    mc_shared(v3t_aix, MV3_ACAP * 8);
+    mc_shared(v3t_aix, mv3_acap * 8);
     mc_shared(v3t_six, MV3_ACAP * 8);
     let e = 0;
     while e < 4 fuel 4 {
@@ -706,7 +788,10 @@ var mv3_arg: [u8; 16];
     return mv3_reader();
 }
 
-// B (and Y) chosen so its home cell is A's (X's) in the 16-cell index.
+// B (and Y) chosen so its home cell is A's (X's) in the 16-cell index,
+// and C (VAR 4) too; VAR 8 (the 32-cell account index, 4 buckets): C's
+// other bucket is A's home, and B's home is C's, its other bucket not A's.
+// 1 when a draw failed.
 @trusted("mc harness: the keys") fn mv3_mkkeys() -> u64 {
     let a = bufaddr(mv3_keys);
     let i = 0;
@@ -715,20 +800,61 @@ var mv3_arg: [u8; 16];
         store8(bufaddr(mv3_sl) + i, 0);
         i = i + 1;
     }
+    while i < 96 fuel 32 {
+        store8(a + i, 0);
+        i = i + 1;
+    }
     i = 0;
     while i < 20 fuel 20 {
         store8(a + i, 17 + i);
         store8(a + 32 + i, 101 + i);
+        store8(a + 64 + i, 61 + i);
         i = i + 1;
+    }
+    let bad = 0;
+    if (mv3_var & 8) != 0 && mv3_slots == 0 {
+        let ha8 = v3t_ahash(a) & 3;
+        let jc = 0;
+        while v3t_alt(v3t_ahash(a + 64) & 3, v3t_tag(v3t_ahash(a + 64)), 3) != ha8 && jc < 4096 fuel 4096 {
+            jc = jc + 1;
+            store8(a + 64 + 19, jc & 255);
+            store8(a + 64 + 18, (jc >> 8) & 255);
+        }
+        let hc = v3t_ahash(a + 64) & 3;
+        let jb = 0;
+        while ((v3t_ahash(a + 32) & 3) != hc || v3t_alt(hc, v3t_tag(v3t_ahash(a + 32)), 3) == ha8) && jb < 4096 fuel 4096 {
+            jb = jb + 1;
+            store8(a + 32 + 19, jb & 255);
+            store8(a + 32 + 18, (jb >> 8) & 255);
+        }
+        if v3t_alt(hc, v3t_tag(v3t_ahash(a + 64)), 3) != ha8 || (v3t_ahash(a + 32) & 3) != hc || v3t_alt(hc, v3t_tag(v3t_ahash(a + 32)), 3) == ha8 {
+            bad = 1;
+        }
     }
     store8(bufaddr(mv3_sl) + 31, 1);
     store8(bufaddr(mv3_sl) + 63, 2);
     let ha = v3t_ahash(a) & (MV3_ACAP - 1);
     let j = 0;
-    while (v3t_ahash(a + 32) & (MV3_ACAP - 1)) != ha && j < 4096 fuel 4096 {
+    while (mv3_var & 8) == 0 && (v3t_ahash(a + 32) & (MV3_ACAP - 1)) != ha && j < 4096 fuel 4096 {
         j = j + 1;
         store8(a + 32 + 19, j & 255);
         store8(a + 32 + 18, (j >> 8) & 255);
+    }
+    j = 0;
+    while (mv3_var & 8) == 0 && (v3t_ahash(a + 64) & (MV3_ACAP - 1)) != ha && j < 4096 fuel 4096 {
+        j = j + 1;
+        store8(a + 64 + 19, j & 255);
+        store8(a + 64 + 18, (j >> 8) & 255);
+    }
+    if (mv3_var & 8) == 0 && ((v3t_ahash(a + 32) & (MV3_ACAP - 1)) != ha || (v3t_ahash(a + 64) & (MV3_ACAP - 1)) != ha) {
+        bad = 1;
+    }
+    // the three tags differ (no bucket holds two cells of one tag)
+    let ta = v3t_tag(v3t_ahash(a));
+    let tb = v3t_tag(v3t_ahash(a + 32));
+    let tc = v3t_tag(v3t_ahash(a + 64));
+    if ta == tb || ta == tc || tb == tc {
+        bad = 1;
     }
     let hx = v3t_shash(a, bufaddr(mv3_sl)) & (MV3_ACAP - 1);
     j = 0;
@@ -744,7 +870,7 @@ var mv3_arg: [u8; 16];
     store64(c + 8, 0);
     store64(c + 16, 0);
     store64(c + 24, 0);
-    return 0;
+    return bad;
 }
 
 @trusted("the argv intrinsic: at most 12 bytes of argument 1 into the 16-byte mv3_arg; its length") fn mv3_argv1() -> u64 {
@@ -779,12 +905,18 @@ fn main() -> u64 {
     let runs = mv3_argnum0(7, 1000000);
     let tout = mv3_argnum(8, 0);
     v3t_canary = mv3_argnum(9, 0);
-    if mv3_nb >= MV3_NE || (mv3_slots == 1 && mv3_nb > 2) {
+    if mv3_nb >= MV3_NE || (mv3_slots == 1 && mv3_nb > 2) || (mv3_var & 12) == 12 {
         return 2;
+    }
+    mv3_acap = MV3_ACAP;
+    if (mv3_var & 8) != 0 && mv3_slots == 0 {
+        mv3_acap = 32;
     }
     st_seed_pin(MV3_SEED);
     v3t_keys(MV3_SEED);
-    mv3_mkkeys();
+    if mv3_mkkeys() != 0 {
+        return 3;
+    }
     mv3_truth();
     mc_set_shard(mv_argnum(18, 0), mv_argnum(19, 1));
     let r = mc_explore(pb, runs, tout, 1);

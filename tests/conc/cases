@@ -85,19 +85,23 @@ xy_two_w2_p2 xy 5 blk 2 2 2 0 1 0 0 2
 # accounts / slots, x / y xe-owned entries (exact / lagging reader), f a
 # forked child of the owner, c the bulk operations' hooks; VAR bits: 1 the
 # stager's done epoch one block further (l, m, y) or the evicting child
-# (f), 2 the reader's index checks, 4 a probe limit of 1 cell (the
-# overflow). Every value a reader takes must be the committed state at the
-# epoch it pinned; every shared word has the owner as its one writer.
+# (f), 2 the reader's index checks, 4 B in the overflow behind both of its
+# buckets (2 buckets, a fill may use 1 lane of each), 8 a fill's move of B
+# to its other bucket under the reader (4 buckets of 1 lane). Every value a
+# reader takes must be the committed state at the epoch it pinned; every
+# shared word has the owner as its one writer.
 v3_inst v3 1 c
 v3_a v3 4 a 1 0 1 0 2
 v3_a_evict v3 4 a 1 1 2 0 2
 v3_a_reuse v3 2 a 2 1 2 2 1
 v3_a_ovf v3 2 a 1 1 2 6 1
+v3_a_move v3 2 a 1 1 2 10 1
 v3_s v3 4 s 1 0 3 0 2
 v3_s_reuse v3 2 s 2 1 3 2 1
 v3_l_shift v3 4 l 1 0 2 0 2
 v3_l_evict v3 4 l 1 0 2 1 2
 v3_l_ovf v3 4 l 1 0 2 4 2
+v3_l_move v3 4 l 1 0 2 8 2
 v3_m v3 4 m 1 0 2 0 2
 v3_m2 v3 2 m 2 0 2 2 1
 v3_x v3 4 x 1 0 2 0 2
@@ -110,22 +114,24 @@ v3_fork v3 4 f 1 0 2 0 2
 # the handle check gone, writers)
 !crash v3_fork_evict v3 1 f 1 0 2 1 1
 # v3_rt.tl's canaries (v3t_canary): 4 a reader ignores the seqlock, 5 it
-# trusts every miss, 7 a lagging reader ignores eviction's limit, 8 its
-# sequence, 9 the last committed wipe, 12 a reader trusts an xe-owned
-# entry, 13 a lagging reader answers one from a view behind its epoch, 16
-# probes skip the overflow
+# trusts every miss, 7 a lagging reader ignores eviction's limit, 8 the
+# index's move sequence, 9 the last committed wipe, 12 a reader trusts an
+# xe-owned entry, 13 a lagging reader answers one from a view behind its
+# epoch, 14 a lagging reader probes while the move sequence is odd, 15 a
+# fill's move keeps its cell's bucket flag and spill count, 16 probes skip
+# the overflow (8, 14 and 15 under VAR 8's move, 16 with VAR 4's overflow:
+# each a lagging miss of B answered from the view behind it; 14 straddles
+# the move twice, so PB 3)
 !assert v3_canary_seqlock v3 1 a 1 0 1 0 1 0 0 4
 !assert v3_canary_miss v3 1 a 1 0 1 0 1 0 0 5
 !assert v3_canary_lim v3 2 l 1 0 2 1 2 0 0 7
-# (not caught since 6d57164e made the indexes bucketized cuckoo tables:
-# the harness explores no move or overflow there yet; back with its port)
-# !assert v3_canary_evseq v3 2 l 1 0 2 0 2 0 0 8
+!assert v3_canary_evseq v3 2 l 1 0 2 8 2 0 0 8
 !assert v3_canary_wipe v3 1 m 1 0 2 0 1 0 0 9
 !assert v3_canary_xo v3 1 x 1 0 2 0 1 0 0 12
 !assert v3_canary_xo_lag v3 1 y 1 0 2 0 1 0 0 13
-# (not caught since 6d57164e made the indexes bucketized cuckoo tables:
-# the harness explores no move or overflow there yet; back with its port)
-# !assert v3_canary_ovf v3 1 l 1 0 2 4 1 0 0 16
+!assert v3_canary_mvodd v3 1 l 1 0 1 8 3 0 0 14
+!assert v3_canary_mvflag v3 1 l 1 0 2 8 1 0 0 15
+!assert v3_canary_ovf v3 2 l 1 0 2 4 2 0 0 16
 # mutants (tests/conc/v3m_*.files): the epoch published before the
 # collapse, a change without the busy bit, the epoch before the last wipe's
 !assert v3m_pub v3m_pub 1 a 1 0 1 0 1
