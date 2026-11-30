@@ -153,6 +153,13 @@ var pb_n_sp_abort: u64;            // ... aborted before it (a cut build, a chil
 var pb_n_sp_unled: u64;            // speculative builds not streamed: their view's leader not known to be us
 var pb_m2: [u8; 48] = " bp spec open/close/used/drop/abort/unled ";
 var pb_m: [u8; 48] = " bp build open/close/abort/again/cut ";
+// wip profile (TL_BP=1): the build thread's emission time, us
+var pb_us_tick: u64;               // pb_tick's emits (the copy and the part flushes during execution)
+var pb_n_tick: u64;
+var pb_us_built: u64;              // pb_built's emit of the rest
+var pb_us_close: u64;              // pb_close's final part
+var pb_us_copy: u64;               // vg_bp_emit (the copy, with the BP_TXS flushes inside it)
+var pb_m3: [u8; 48] = " bp us tick/n/built/close/copy/enc/send/flushes ";
 
 @total fn pb_ms() -> u64 {
     return imp_now_us() / 1000;
@@ -257,10 +264,12 @@ fn pb_emit(k: u64, now: u64) -> u64 {
     if nd_getpid() != pb_pid {
         return pb_off();             // a forked child never sends
     }
+    let tc0 = imp_now_us();
     if k > pb_k && vg_bp_emit(pb_k, k) == 0 {
         pb_abort();
         return pb_off();
     }
+    pb_us_copy = wadd(pb_us_copy, wsub(imp_now_us(), tc0));
     pb_k = k;
     pb_t = now;
     if vg_bp_si != pb_si {
@@ -323,7 +332,11 @@ fn pb_tick(k: u64) -> u64 {
     if vg_bp_si != 0 && wsub(k, pb_k) < PB_TXS && wsub(now, pb_t) < PB_MS {
         return 1;
     }
-    return pb_emit(k, now);   // part 0 at the first tick that has a transaction for it
+    let te0 = imp_now_us();
+    let r = pb_emit(k, now);   // part 0 at the first tick that has a transaction for it
+    pb_us_tick = wadd(pb_us_tick, wsub(imp_now_us(), te0));
+    pb_n_tick = wadd(pb_n_tick, 1);
+    return r;
 }
 
 fn pb_built(e: u64) -> u64 {
@@ -333,7 +346,10 @@ fn pb_built(e: u64) -> u64 {
     if e != 0 {
         return pb_abort();
     }
-    return pb_emit(pr_nsel, pb_ms());
+    let tb0 = imp_now_us();
+    let r = pb_emit(pr_nsel, pb_ms());
+    pb_us_built = wadd(pb_us_built, wsub(imp_now_us(), tb0));
+    return r;
 }
 
 @span(out, 32) fn pb_close(out: u64) -> u64 {
@@ -348,7 +364,10 @@ fn pb_built(e: u64) -> u64 {
         return pb_abort();
     }
     pb_off();
-    if vg_bp_close(out) == 1 {
+    let tz0 = imp_now_us();
+    let cr = vg_bp_close(out);
+    pb_us_close = wadd(pb_us_close, wsub(imp_now_us(), tz0));
+    if cr == 1 {
         pb_n_close = wadd(pb_n_close, 1);
         if pb_spec == 1 {
             pb_sp_mark(vg_bp_sep, vg_bp_sv, vg_bp_si, pb_sp_t0);
@@ -391,6 +410,22 @@ fn pb_stats() -> u64 {
     na_enum(pb_n_sp_abort);
     na_eput(47);
     na_enum(pb_n_sp_unled);
+    na_eputs(bufaddr(pb_m3), 48);
+    na_enum(pb_us_tick);
+    na_eput(47);
+    na_enum(pb_n_tick);
+    na_eput(47);
+    na_enum(pb_us_built);
+    na_eput(47);
+    na_enum(pb_us_close);
+    na_eput(47);
+    na_enum(pb_us_copy);
+    na_eput(47);
+    na_enum(vg_bp_us_enc);
+    na_eput(47);
+    na_enum(vg_bp_us_send);
+    na_eput(47);
+    na_enum(vg_bp_n_fl);
     return 0;
 }
 

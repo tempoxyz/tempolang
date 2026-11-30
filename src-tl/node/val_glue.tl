@@ -3096,6 +3096,9 @@ var vga_bp_env: [u8; 136];       // the stream going out: its env record (BP_ENV
 var vga_bp_sx: [u8; 65536];      // and extra data (BP_XMAX)
 var vg_bp_xn: u64;
 var vg_bp_son: u64;              // 1: a stream is going out
+var vg_bp_us_enc: u64;           // wip profile: bp_put_part's us (the part's encoding)
+var vg_bp_us_send: u64;          // vg_gossip_send's us for parts (frame, seal and queue to the peers)
+var vg_bp_n_fl: u64;             // parts flushed
 var vg_bp_sep: u64;              // its epoch and view
 var vg_bp_sv: u64;
 var vg_bp_si: u64;               // the part being filled: its index,
@@ -3234,11 +3237,16 @@ fn vgb_bp_start(epoch: u64, view: u64) -> u64 {
         return 0;
     }
     let b = bufaddr(vga_bp_tx);
+    let tf0 = imp_now_us();
     let n = bp_put_part(b, VG_BP_SCAP, vg_bp_so, fl, vg_bp_sep, vg_bp_sv, vg_bp_si, bufaddr(vga_bp_env), bufaddr(vga_bp_sx), xn, vg_bp_sk, d, vg_bp_stot);
+    let tf1 = imp_now_us();
+    vg_bp_us_enc = wadd(vg_bp_us_enc, wsub(tf1, tf0));
     if n == 0 || n > VG_BP_SCAP {
         return 0;
     }
     vg_gossip_send(mem_sl(b, VG_BP_SCAP, 0, n), n);
+    vg_bp_us_send = wadd(vg_bp_us_send, wsub(imp_now_us(), tf1));
+    vg_bp_n_fl = wadd(vg_bp_n_fl, 1);
     vg_n_bp_sent = wadd(vg_n_bp_sent, 1);
     vg_n_bp_sbytes = wadd(vg_n_bp_sbytes, n);
     vg_bp_si = wadd(vg_bp_si, 1);
