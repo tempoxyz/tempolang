@@ -263,6 +263,35 @@ var xin_m_incl: [u8; 48] = "expiring nonce transaction already included";
 
 // ---- setup ---------------------------------------------------------------
 
+// The pool size xe_adm_size chose and why, logged once (node only: the
+// offline builder links xe_seam_node.tl without the node's log).
+fn xin_pool_say() -> u64 {
+    let n = xsn_pn;
+    let why = xsn_pwhy;
+    let rate = xsn_prv;
+    na_eputs(bufaddr(xsn_m_pool), 20);
+    na_enum(n);
+    na_eputs(bufaddr(xsn_m_by), 4);
+    if why == XSN_PW_RATE {
+        na_eputs(bufaddr(xsn_m_w1), 4);
+    } else if why == XSN_PW_MEM {
+        na_eputs(bufaddr(xsn_m_w2), 6);
+    } else if why == XSN_PW_ENV {
+        na_eputs(bufaddr(xsn_m_w3), 10);
+    } else {
+        na_eputs(bufaddr(xsn_m_w0), 5);
+    }
+    na_eputs(bufaddr(xsn_m_rate), 6);
+    na_enum(rate);
+    na_eputs(bufaddr(xsn_m_mem), 12);
+    na_enum(xsn_pmem);
+    na_eputs(bufaddr(xsn_m_mb), 9);
+    na_enum(n * XAD_SLOTB / 1048576);
+    na_eput(10);
+    na_eflush();
+    return 0;
+}
+
 // The consensus process, before the front workers fork (xin_start),
 // with k front workers to come: xe's allocator (the account index, admission's pool, the workers' xe_fe
 // staging) and one ring and arena per worker. 1 when on.
@@ -287,6 +316,7 @@ fn xin_init(k: u64) -> u64 {
         ar = XIN_RAP;
     }
     xe_adm_size();
+    xin_pool_say();
     if xai_plan(2 * acap) != 0 || xe_adm_plan() != 0 || xe_fe_plan(n) != 0 || xs_plan(XFP_KCAP, XFP_WCAP) != 0 || xm_open(XO_POP) != 0 || xai_init(acap, wadd(imp_now_us(), 7)) != 0 {
         return 0;
     }
