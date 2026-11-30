@@ -137,6 +137,10 @@ var xfe_rawl: u64;
 var xfe_pn_set: u64;         // the walks: the signing payload's length (0: none), the parity
 var xfe_par_set: u64;
 var xfe_okft: u64;           // 1: xfe_t76 takes a 0x76 that names no fee token as hot (the caller resolves it: src-tl/xe/xe_x3.tl); 0, the front end's shape: pathUSD named
+var xfe_scan: u64;           // xfe_json: 1 checks the raw transaction's hex without decoding it (xe_fe_peek)
+var xfe_ty: u64;             // xe_fe_peek: the raw transaction's first byte
+var xfe_nul: [u8; 8];        // xe_fe_peek: xfe_json's raw arena (no bytes: the hex is only checked)
+var xfe_nrec: u64;           // sender recoveries started (xe_fe_batch_recover), for a front worker's stats line
 var xfe_noft: u64;           // xfe_t76: 1 when the transaction named no fee token (and xfe_okft let it be hot)
 
 var xfe_meth: [u8; 24] = "\"eth_sendRawTransaction\"";
@@ -387,6 +391,43 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
             return XFE_BAD;
         }
         store8(d + k, h * 16 + g);
+        i = i + 2;
+        k = k + 1;
+    }
+    xfe_he = i;
+    return k;
+}
+
+// xfe_hex's checks without its stores: the hex digits at s[o..] up to the
+// first character that is not one (its offset in xfe_he), at most
+// XFE_MAXRAW bytes' worth: the byte count, or XFE_BAD when an odd digit is
+// left; xfe_ty the first byte.
+@span(s, sn) @pre(sn <= 16777216) fn xfe_hexs(s: u64, sn: u64, o: u64) -> u64 {
+    let i = o;
+    let k = 0;
+    xfe_ty = 256;
+    if i < sn && sn - i >= 2 {
+        let h0 = xfe_hexd(load8(s + i));
+        let g0 = xfe_hexd(load8(s + i + 1));
+        if h0 < 16 && g0 < 16 {
+            xfe_ty = h0 * 16 + g0;
+        }
+    }
+    while i < sn && sn - i >= 16 && k < XFE_MAXRAW && XFE_MAXRAW - k >= 8 fuel 16777216 {
+        if xfe_hexw(load64(s + i)) == XFE_BAD || xfe_hexw(load64(s + i + 8)) == XFE_BAD {
+            break;
+        }
+        i = i + 16;
+        k = k + 8;
+    }
+    while i < sn && sn - i >= 2 && k < XFE_MAXRAW fuel 16777216 {
+        if xfe_hexd(load8(s + i)) > 15 {
+            break;
+        }
+        if xfe_hexd(load8(s + i + 1)) > 15 {
+            xfe_he = i;
+            return XFE_BAD;
+        }
         i = i + 2;
         k = k + 1;
     }
@@ -1308,7 +1349,12 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
             if o >= n || n - o < 3 || load8(q + o) != '"' || load8(q + o + 1) != '0' || load8(q + o + 2) != 'x' {
                 return 0;
             }
-            let m = xfe_hex(q, n, o + 3, raw, rn);
+            let m = 0;
+            if xfe_scan == 1 {
+                m = xfe_hexs(q, n, o + 3);
+            } else {
+                m = xfe_hex(q, n, o + 3, raw, rn);
+            }
             o = xfe_he;
             if m == XFE_BAD || m == 0 || o >= n || load8(q + o) != '"' {
                 return 0;
@@ -1425,6 +1471,62 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
     return XfeStat.Ok;
 }
 
+// The request at req[0..n) read as xe_fe_stage reads it (HTTP head, the
+// JSON-RPC body, the params' hex checked) but nothing decoded, hashed or
+// staged: XfeStat.Ok when it is complete and of that shape with a raw
+// transaction of 1..XFE_MAXRAW bytes (its id at req[xe_fe_pido() ..+
+// xe_fe_pidl()), its first byte xe_fe_pty(), xe_fe_used() its bytes), else
+// XfeStat.NotMine or XfeStat.More. A front worker refusing a request at
+// once (its pool full: node/rpc_fw.tl fw_xearly) answers from it alone.
+@must @span(req, n) @pre(n <= 16777216) fn xe_fe_peek(req: u64, n: u64) -> XfeStat {
+    let b = xfe_head(req, n);
+    if b == 0 {
+        return XfeStat.NotMine;
+    }
+    if b == XFE_BAD {
+        if n >= XFE_MAXREQ {
+            return XfeStat.NotMine;
+        }
+        return XfeStat.More;
+    }
+    let cl = xfe_cl;
+    if b > XFE_MAXREQ || cl > XFE_MAXREQ - b {
+        return XfeStat.NotMine;
+    }
+    if b > n || cl > n - b {
+        return XfeStat.More;
+    }
+    let e = b + cl;
+    xfe_scan = 1;
+    let ok = xfe_json(mem_sl(req, n, 0, e), e, b, bufaddr(xfe_nul), 0);
+    xfe_scan = 0;
+    if ok == 0 {
+        return XfeStat.NotMine;
+    }
+    let m = xfe_rawl;
+    if m == 0 || m > XFE_MAXRAW || xfe_idl > XFE_IDMAX || xfe_ido > e || xfe_idl > e - xfe_ido {
+        return XfeStat.NotMine;
+    }
+    xfe_used = e;
+    return XfeStat.Ok;
+}
+
+@total fn xe_fe_pido() -> u64 {
+    return xfe_ido;
+}
+
+@total fn xe_fe_pidl() -> u64 {
+    return xfe_idl;
+}
+
+@total fn xe_fe_nrec() -> u64 {
+    return xfe_nrec;
+}
+
+@total fn xe_fe_pty() -> u64 {
+    return xfe_ty;
+}
+
 // ---- the batch ------------------------------------------------------------------
 
 // keccak256_many's message m: s[0..l) into d.
@@ -1496,6 +1598,7 @@ fn xe_fe_batch_recover() -> u64 {
     while i < n && i < XFE_B fuel XFE_B {
         xfe_q[i] = XFE_BAD;
         if xfe_pn[i] != 0 {
+            xfe_nrec = wadd(xfe_nrec, 1);
             let xs = xe_fe_rec(i);
             let sls = xfe_slp(i);
             let d = mem_sl(xs, XR_SZ, XR_SENDER, 20);

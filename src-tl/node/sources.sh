@@ -143,6 +143,10 @@ if [ "${STATE_FILES:-}" = xe ]; then
     STATE_FILES=disk3
   else
     STATE_FILES=full
+    # the front workers' socket batches (store/uring.tl ur_sk_*, node/rpc_files.sh):
+    # an in-memory xe build has no disk store to link the ring, so without
+    # this its workers took node/rpc_fw_ur_none.tl (a syscall per read and send)
+    RPC_UR=${RPC_UR:-$S/store/uring.tl}
   fi
   # xe's intake (src-tl/xe/xe_in.tl): node/rpc_files.sh links this copy of
   # rpc_fw.tl with FW_XE = 1, then xe_in.tl; scripts/node-devnet/build-validator.sh

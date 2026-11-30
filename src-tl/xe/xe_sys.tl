@@ -184,6 +184,15 @@ var xo_ru: [u8; 144];
     return wadd(load64(bufaddr(xo_ru) + 64), load64(bufaddr(xo_ru) + 72));
 }
 
+// The user (k 0) or system (k 1) CPU time in us of the rusage the last
+// xo_faults read (node/rpc_fw.tl fw_stats).
+@total fn xo_rus(k: u64) -> u64 {
+    if k == 0 {
+        return wadd(wmul(load64(bufaddr(xo_ru)), 1000000), load64(bufaddr(xo_ru) + 8));
+    }
+    return wadd(wmul(load64(bufaddr(xo_ru) + 16), 1000000), load64(bufaddr(xo_ru) + 24));
+}
+
 // Frames xo_stack goes down: 2048 of 32 bytes, 64 KiB of stack.
 const XO_STKF = 2048;
 

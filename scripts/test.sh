@@ -1412,6 +1412,16 @@ if [ -f tests/xe/lat.sh ] && grp xe && want xe_lat; then
   took xe_lat
 fi
 
+# Early refusal under a full pool (tests/xe/early.sh: a lone xe validator
+# whose front workers count the pool full from 64 records, 2,000 requests at
+# once over 16 pipelined connections, with one io_uring_enter per loop
+# (TL_FW_ZC=1): every refusal is the late one's bytes, refused before any
+# decode, and never recovered).
+if [ -f tests/xe/early.sh ] && grp xe && want xe_early; then
+  if EARLY_ENV=TL_FW_ZC=1 bash tests/xe/early.sh > "$T/xe_early.log" 2>&1; then ok "xe_early ($(grep 'before any decode' "$T/xe_early.log" | head -n 1 | cut -c1-200))"; else bad xe_early "$(grep FAIL "$T/xe_early.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_early
+fi
+
 echo "times:$times"
 echo "summary: $pass passed, $fail failed"
 [ $((pass + fail)) -gt 0 ] || { echo "no tests ran (GROUP=${GROUP:-} SHARD=${SHARD:-} ONLY=${ONLY:-})"; exit 1; }

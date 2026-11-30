@@ -27,7 +27,13 @@
 // earlier answers are written, as before. With io_uring (store/uring.tl
 // ur_sk_*; TL_FW_URING=0 turns it off) a loop's reads, and its sends, go
 // in one io_uring_enter each when there are two or more (fw_rbatch,
-// fw_sbatch). Raw syscalls: epoll_ctl 233 and
+// fw_sbatch). With TL_FW_ZC=1 (and io_uring) a loop's wait, its eventfd
+// write and its sends go in one io_uring_enter (fw_zwait: an
+// IORING_OP_EPOLL_WAIT kept in flight on the worker's set, the timeout
+// IORING_ENTER_EXT_ARG's; epoll_wait(2) as before on a kernel without it),
+// and the clock is read only by a loop that uses it (fw_clock).
+// TL_FW_STATS=1: a line a second per worker on stderr (fw_stats: loops,
+// requests, syscalls by kind, CPU). Raw syscalls: epoll_ctl 233 and
 // epoll_wait 232 (fw_ep); recvfrom 45, sendto 44, accept 43, setsockopt
 // 54, poll 7, write 1, close 3, clock_gettime 228 typed. Names fw_.
 
@@ -87,7 +93,7 @@ var fw_efd: [u64; 16];       // and its eventfd + 1
 var fw_one: [u8; 8];
 var fw_xone: [u8; 8];
 // the world seam: thin syscall wrappers a simulation world replaces
-world rpc_fw_os { clock: fw_now_us; net: fw_ep, rfr_wake; env: fw_rlimit; }
+world rpc_fw_os { clock: fw_now_us, fw_cpu_us; net: fw_ep, rfr_wake, fw_xwake; env: fw_rlimit, fw_pid; out: fw_errw; }
 
 @total fn rfr_wake(s: u64) -> u64 {
     if s >= FW_MAX || fw_efd[s] == 0 {
@@ -297,6 +303,31 @@ var fw_iter: u64;
 var fw_nsys: u64;            // reads and writes on connections
 var fw_ur: u64;              // 1: reads and writes in io_uring batches (fw_rbatch, fw_sbatch)
 var fw_k_ur: [u8; 16] = "TL_FW_URING=";
+var fw_k_zc: [u8; 16] = "TL_FW_ZC=";
+var fw_k_st: [u8; 16] = "TL_FW_STATS=";
+var fw_zc: u64;              // 1: TL_FW_ZC=1 with io_uring (fw_zw, fw_zwait, fw_clock)
+var fw_st: u64;              // 1: TL_FW_STATS=1 (fw_stats)
+var fw_st_t: u64;            // the next stats line (us)
+var fw_n_ep: u64;            // counters: epoll_wait calls, clock reads, eventfd writes,
+var fw_n_clk: u64;           // recvfrom and sendto calls (one per syscall), requests taken
+var fw_n_efd: u64;
+var fw_n_rcv: u64;
+var fw_n_snd: u64;
+var fw_n_req: u64;
+var fw_n_zw: u64;            // fw_zwait's enters
+var fw_n_early: u64;         // requests refused before any decode (fw_xearly)
+var fw_k_early: [u8; 16] = "TL_FW_EARLY=";
+var fw_early: u64;           // 1 (TL_FW_EARLY, default 1): fw_xearly on
+var fw_xpool: u64;           // xe: admission's pooled count as this loop read it
+var fw_xf: u64;              // 1: refusing (fw_xfull's hysteresis)
+var fw_xhi: u64;             // its thresholds: xin_full_at() and FW_XGAP below, or TL_FW_XHI (tests) and 15/16 of it
+var fw_xlo: u64;
+var fw_k_xhi: [u8; 16] = "TL_FW_XHI=";
+const FW_UD_SND = 65536;     // a batched op's user data: a send's is FW_UD_SND + its connection (a receive's the connection)
+const FW_UD_EFD = 131072;    // and the eventfd write's
+var fw_ts2: [u8; 16];
+var fw_ln: [u8; 512];        // the stats line
+var fw_lk: [u8; 128] = "fw_stats s= pid= loops= req= ep= zw= ent= clk= efd= rcv= snd= ut= st= cpu= zc= early= rec= xp= xi= xf=";
 
 @total fn fw_cg(c: u64, f: u64) -> u64 {
     if c >= FW_CN || f >= FW_CW {
@@ -640,6 +671,7 @@ fn fw_sender(t: u64, i: u64) -> u64 {
         let m = on - oh;
         let r = syscall6(44, fd1 - 1, mem_sl(ob, FW_OB, oh, m), m, 16448, 0, 0);
         fw_nsys = wadd(fw_nsys, 1);
+        fw_n_snd = wadd(fw_n_snd, 1);
         if r == FW_EAGAIN {
             if wait == 0 {
                 break;
@@ -884,7 +916,7 @@ var fw_hv: u64;
         return 0;
     }
     // the caller holds only requests with an eth_send... call (fw_preq)
-    let now = wadd(fw_tnow, 1);
+    let now = wadd(fw_clock(), 1);
     if w != 0 {
         if t0 == 0 {
             t0 = now;
@@ -1040,6 +1072,11 @@ fn fw_parse(c: u64) -> u64 {
         let room = wsub(wadd(fw_cons, RFR_N), fw_cur);
         let body = mem_sl(b, FW_IB, he, clen);
         if FW_XE == 1 {
+            if snd == 1 && fw_xearly(c, b, pos, he, clen) == 1 {
+                fw_cs(c, FC_PV, 0);
+                fw_n_req = wadd(fw_n_req, 1);
+                continue;
+            }
             if snd == 1 {
                 let xs = xin_fw_try(c, b, pos, he, clen);
                 if xs == 3 {
@@ -1048,6 +1085,7 @@ fn fw_parse(c: u64) -> u64 {
                 }
                 if xs == 1 {
                     fw_cs(c, FC_PV, 0);
+                    fw_n_req = wadd(fw_n_req, 1);
                     continue;
                 }
             }
@@ -1114,6 +1152,7 @@ fn fw_parse(c: u64) -> u64 {
         }
         fw_cs(c, FC_POS, he + clen);
         fw_cs(c, FC_PV, 0);
+        fw_n_req = wadd(fw_n_req, 1);
         if keep == 0 {
             fw_fset(c, FL_CLOSE);
         }
@@ -1345,25 +1384,33 @@ fn fw_rgot(c: u64, r: u64) -> u64 {
         let room = FW_IB - rd;
         let r = syscall6(45, fd1 - 1, mem_sl(b, FW_IB, rd, room), room, 64, 0, 0);
         fw_nsys = wadd(fw_nsys, 1);
+        fw_n_rcv = wadd(fw_n_rcv, 1);
         fw_rgot(c, r);
     }
     return 0;
 }
 
-// The queued batch's completions (store/uring.tl ur_sk_run) applied: recv
-// results (snd 0) as fw_read's, send results as fw_send's.
-fn fw_urun(snd: u64) -> u64 {
+// The queued batch's completions (store/uring.tl ur_sk_run) applied.
+fn fw_urun() -> u64 {
     let k = ur_sk_run();
     if k == 0 {
         return 0;
     }
     fw_nsys = wadd(fw_nsys, 1);
+    return fw_ucomp(k);
+}
+
+// The batch's k results (ur_sk_ud, ur_sk_res) applied by their user data:
+// a receive's as fw_read's, a send's (FW_UD_SND + c) as fw_send's, the
+// eventfd write's (FW_UD_EFD) dropped.
+fn fw_ucomp(k: u64) -> u64 {
     let i = 0;
     while i < k && i < 256 fuel 256 {
-        if snd == 0 {
-            fw_rgot(ur_sk_ud[i], ur_sk_res[i]);
-        } else {
-            fw_sgot(ur_sk_ud[i], ur_sk_res[i]);
+        let ud = ur_sk_ud[i];
+        if ud < FW_CN {
+            fw_rgot(ud, ur_sk_res[i]);
+        } else if ud >= FW_UD_SND && ud < FW_UD_SND + FW_CN {
+            fw_sgot(ud - FW_UD_SND, ur_sk_res[i]);
         }
         i = i + 1;
     }
@@ -1395,12 +1442,12 @@ fn fw_rbatch(n: u64) -> u64 {
             let room = FW_IB - rd;
             ur_sk_push(UR_OP_RECV, fd1 - 1, mem_sl(fw_ibuf(c), FW_IB, rd, room), room, c);
             if ur_sk_room() == 0 {
-                fw_urun(0);
+                fw_urun();
             }
         }
         j = j + 1;
     }
-    fw_urun(0);
+    fw_urun();
     return 0;
 }
 
@@ -1432,8 +1479,9 @@ fn fw_sgot(c: u64, r: u64) -> u64 {
 }
 
 // The dirty connections' answer bytes in io_uring batches (fw_ur): one
-// send each, as fw_send(c, 0)'s first sendto.
-fn fw_sbatch() -> u64 {
+// send each, as fw_send(c, 0)'s first sendto; defer 1 (fw_zw) leaves the
+// batch queued for the next loop's wait (fw_zwait), which submits it.
+fn fw_sbatch(defer: u64) -> u64 {
     let m = 0;
     while m < fw_dn && m < FW_CN fuel FW_CN {
         let c = fw_dirty[m];
@@ -1446,15 +1494,17 @@ fn fw_sbatch() -> u64 {
                 fw_close(c);
             } else {
                 let m2 = on - oh;
-                ur_sk_push(UR_OP_SEND, fd1 - 1, mem_sl(fw_obuf(c), FW_OB, oh, m2), m2, c);
+                ur_sk_push(UR_OP_SEND, fd1 - 1, mem_sl(fw_obuf(c), FW_OB, oh, m2), m2, FW_UD_SND + c);
                 if ur_sk_room() == 0 {
-                    fw_urun(1);
+                    fw_urun();
                 }
             }
         }
         m = m + 1;
     }
-    fw_urun(1);
+    if defer == 0 {
+        fw_urun();
+    }
     fw_dn = 0;
     return 0;
 }
@@ -1489,14 +1539,23 @@ fn fw_step(c: u64) -> u64 {
 // meanwhile (fw_post_to) and its epoll wait 1 ms at most.
 const FW_RQ_MIN = 8;
 var rfr_rq_us: u64;
-var fw_tnow: u64;            // the clock after this loop's epoll_wait (us)
+var fw_tnow: u64;            // the clock after this loop's epoll_wait (us); TL_FW_ZC: 0 until a use reads it (fw_clock)
+
+// This loop's clock (us): read once, by its first use with TL_FW_ZC.
+@total fn fw_clock() -> u64 {
+    if fw_tnow == 0 {
+        fw_tnow = fw_now_us();
+        fw_n_clk = wadd(fw_n_clk, 1);
+    }
+    return fw_tnow;
+}
 var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us + 1), 0: none
 @total fn fw_flush_due() -> u64 {
     if srq_n == 0 {
         fw_rq_t0 = 0;
         return 0;
     }
-    let now = fw_tnow;
+    let now = fw_clock();
     if fw_rq_t0 == 0 {
         fw_rq_t0 = wadd(now, 1);
     }
@@ -1557,8 +1616,7 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
             }
         }
     }
-    let n = fw_ep(fw_ep0, 0, 0, bufaddr(fw_ev), FW_EV, tmo);
-    fw_tnow = fw_now_us();   // this loop's clock (fw_hold, fw_flush_due)
+    let n = fw_wait(tmo);
     store64(h + 32, 0);
     if sk_bad(n) || n > FW_EV {
         n = 0;
@@ -1594,7 +1652,7 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
     // and recovered, the loop's longest part
     if FW_XE == 1 {
         if xin_fw_due() == 1 {
-            fw_out(h);
+            fw_out(h, 0);
         }
     }
     // step every active connection; those added meanwhile stay for the next loop
@@ -1623,23 +1681,275 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
     if FW_XE == 1 {
         if xin_fw_flush() > 0 && np_xfd != 0 {
             store64(bufaddr(fw_xone), 1);
-            syscall6(1, wsub(np_xfd, 1), bufaddr(fw_xone), 8, 0, 0, 0);
+            fw_xpost();
         }
     }
+    fw_pub(h, n);
+    return 0;
+}
+
+// The loop's wait (fw_loop): io_uring's one enter (fw_zwait, TL_FW_ZC=1)
+// or epoll_wait and this loop's clock; then, for the early refusal, the
+// pooled count admission published. The event count.
+fn fw_wait(tmo: u64) -> u64 {
+    let n = 0;
+    if fw_zw() == 1 {
+        n = fw_zwait(tmo);
+        fw_tnow = 0;         // read by its first use (fw_clock)
+    } else {
+        n = fw_ep(fw_ep0, 0, 0, bufaddr(fw_ev), FW_EV, tmo);
+        fw_n_ep = wadd(fw_n_ep, 1);
+        fw_tnow = fw_now_us();   // this loop's clock (fw_hold, fw_flush_due)
+        fw_n_clk = wadd(fw_n_clk, 1);
+    }
+    if FW_XE == 1 {
+        if fw_early == 1 && xin_role == 2 {
+            fw_xpool = xin_pooled();
+        }
+    }
+    return n;
+}
+
+// Admission's eventfd written (fw_xone): with the loop's sends in the next
+// wait's enter (TL_FW_ZC=1, room left), else at once.
+fn fw_xpost() -> u64 {
+    if FW_XE == 1 {
+        if fw_zw() == 1 && ur_sk_room() > 0 {
+            ur_sk_push(UR_OP_WRITE, wsub(np_xfd, 1), bufaddr(fw_xone), 8, FW_UD_EFD);
+            return 0;
+        }
+    }
+    fw_n_efd = wadd(fw_n_efd, 1);
+    return fw_xwake();
+}
+
+// The loop's end (fw_loop, n events): the post timeout and the answers
+// out, the loop and syscall counts in the shared header h, the stats line
+// (TL_FW_STATS) every 64 loops or idle.
+@span(h, 128) fn fw_pub(h: u64, n: u64) -> u64 {
     let pto = fw_post_to();
     if pto != load64(h) {
         store64(h, pto);
     }
-    fw_out(h);
+    fw_out(h, fw_zw());
     store64(h + 48, fw_iter);
     store64(h + 56, fw_nsys);
+    if fw_st == 1 && ((fw_iter & 63) == 0 || n == 0) {
+        fw_stats();
+    }
     return 0;
+}
+
+// 1 when this loop's wait, eventfd write and sends go in one enter (TL_FW_ZC).
+@total fn fw_zw() -> u64 {
+    if fw_zc == 1 && ur_ep_bad == 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// TL_FW_ZC's wait: the queued sends and eventfd write submitted, the epoll
+// wait armed when none is in flight, and one io_uring_enter waiting up to
+// tmo ms (store/uring.tl ur_sk_wait); the sends' results applied
+// (fw_sgot); the epoll wait's event count when it completed, else 0.
+fn fw_zwait(tmo: u64) -> u64 {
+    let k = ur_sk_wait(fw_ep0, bufaddr(fw_ev), FW_EV, tmo);
+    fw_n_zw = wadd(fw_n_zw, 1);
+    fw_ucomp(k);
+    let n = ur_ep_take();
+    if n > FW_EV {
+        return 0;
+    }
+    return n;
+}
+
+// Early refusal (xe, TL_FW_EARLY=1, the default). While admission's pool
+// is full, a hot request is refused "txpool is full" (-32003, xe_in.tl
+// xin_rj_err's answer byte for byte) before its hex is decoded, its RLP
+// walked or its sender recovered: fw_xfull judges the pool from the count
+// admission publishes (xe_in.tl's control page, offset 40: one line read
+// once per loop, fw_xpool) plus the records this worker has in flight
+// (staged or on its ring, not yet decided) times the worker count (each
+// worker's share of what is about to land in the pool), with hysteresis:
+// refusing from fw_xhi on, admitting again below fw_xlo. Without it the
+// pooled count alone lags the rings (up to XIN_N records a worker), so
+// records were decoded, hashed and recovered only for admission to refuse
+// them as a full pool. fw_xhi is admission's own refusal threshold
+// (xe_in.tl xin_full_at: the pool's size minus XIN_N, fixed before the
+// fork), read once at the worker's start; fw_xlo is FW_XGAP below it (at
+// most a sixteenth of it, for a small TL_XE_POOL).
+const FW_XGAP = 8192;
+
+// 1 while the pool counts as full for this worker's next request.
+fn fw_xfull() -> u64 {
+    if FW_XE == 1 {
+        if xin_role != 2 || xin_s >= 16 {
+            return 0;
+        }
+        let infl = wsub(xin_next, xin_free);
+        if infl > 65536 {
+            infl = 65536;
+        }
+        let est = wadd(fw_xpool, wmul(xin_k, infl));
+        if fw_xf == 0 && est >= fw_xhi {
+            fw_xf = 1;
+        } else if fw_xf == 1 && est < fw_xlo {
+            fw_xf = 0;
+        }
+        return fw_xf;
+    }
+    return 0;
+}
+
+// Connection c's request at b[pos..he + clen) (an eth_send... call)
+// refused at once when the pool is full (fw_xfull) and it reads as xe's
+// hot type (xe_fe_peek: the head, the JSON, a 0x76 raw transaction's hex
+// checked, nothing decoded): its answer queued as xe_in.tl xin_fw_try's
+// full-pool answer is (fw_immediate). 1 when refused, else 0 (the request
+// goes on as before).
+@span(b, FW_IB) fn fw_xearly(c: u64, b: u64, pos: u64, he: u64, clen: u64) -> u64 {
+    if FW_XE == 1 {
+        if fw_early == 0 || fw_xfull() == 0 {
+            return 0;
+        }
+        if he < pos || he > FW_IB || clen > FW_IB - he || fw_keep(b, pos, he) == 0 {
+            return 0;
+        }
+        let n = he - pos + clen;
+        if n > FW_IB {
+            return 0;
+        }
+        let q = mem_sl(b, FW_IB, pos, n);
+        if xe_fe_peek(q, n) != XfeStat.Ok || xe_fe_used() != n || xe_fe_pty() != 0x76 {
+            return 0;
+        }
+        let ido = xe_fe_pido();
+        let idl = xe_fe_pidl();
+        if idl > XFE_IDMAX || ido > n || idl > n - ido {
+            return 0;
+        }
+        xin_rj_err(mem_sl(q, n, ido, idl), idl, XadRej.Full);
+        fw_n_early = wadd(fw_n_early, 1);
+        if fw_immediate(c, 1) != 0 {
+            return 1;
+        }
+        fw_cs(c, FC_POS, he + clen);
+        return 1;
+    }
+    return 0;
+}
+
+// The stats line's text: n bytes at s, then (k = 1) the number v, at o; the end.
+@span(s, n) @pre(n <= 96) fn fw_lput(o: u64, s: u64, n: u64, v: u64, k: u64) -> u64 {
+    if o > 400 {
+        return o;
+    }
+    let i = 0;
+    while i < n && i < 96 fuel 96 {
+        store8(mem_sl(bufaddr(fw_ln), 512, wadd(o, i), 1), load8(s + i));
+        i = i + 1;
+    }
+    let e = wadd(o, i);
+    if k == 0 {
+        return e;
+    }
+    let t = v;
+    let nd = 1;
+    while t >= 10 && nd < 20 fuel 20 {
+        t = t / 10;
+        nd = nd + 1;
+    }
+    let j = 0;
+    let w = v;
+    while j < nd && j < 20 fuel 20 {
+        store8(mem_sl(bufaddr(fw_ln), 512, wadd(e, wsub(wsub(nd, 1), j)), 1), '0' + w % 10);
+        w = w / 10;
+        j = j + 1;
+    }
+    return wadd(e, nd);
+}
+
+// TL_FW_STATS=1: once a second, this worker's counters since its start on
+// stderr: "fw_stats s=<slot> pid= loops= req= ep= zw= ent= clk= efd= rcv=
+// snd= ut= st= cpu= zc=" (epoll_wait calls, fw_zwait enters, every
+// io_uring_enter, clock reads, eventfd writes, recvfrom and sendto
+// calls; user, system and thread CPU in us).
+fn fw_stats() -> u64 {
+    let now = fw_now_us();
+    if now < fw_st_t {
+        return 0;
+    }
+    fw_st_t = wadd(now, 1000000);
+    let cpu = fw_cpu_us();
+    let ut = 0;
+    let st = 0;
+    if FW_XE == 1 {
+        // getrusage(RUSAGE_SELF) of this one-thread process (xe_sys.tl xo_faults, into xo_ru)
+        xo_faults();
+        ut = xo_rus(0);
+        st = xo_rus(1);
+    }
+    let k = bufaddr(fw_lk);
+    let o = fw_lput(0, mem_sl(k, 128, 0, 11), 11, rwp_ms, 1);
+    o = fw_lput(o, mem_sl(k, 128, 11, 5), 5, fw_pid(), 1);
+    o = fw_lput(o, mem_sl(k, 128, 16, 7), 7, fw_iter, 1);
+    o = fw_lput(o, mem_sl(k, 128, 23, 5), 5, fw_n_req, 1);
+    o = fw_lput(o, mem_sl(k, 128, 28, 4), 4, fw_n_ep, 1);
+    o = fw_lput(o, mem_sl(k, 128, 32, 4), 4, fw_n_zw, 1);
+    o = fw_lput(o, mem_sl(k, 128, 36, 5), 5, ur_n_enter, 1);
+    o = fw_lput(o, mem_sl(k, 128, 41, 5), 5, fw_n_clk, 1);
+    o = fw_lput(o, mem_sl(k, 128, 46, 5), 5, fw_n_efd, 1);
+    o = fw_lput(o, mem_sl(k, 128, 51, 5), 5, fw_n_rcv, 1);
+    o = fw_lput(o, mem_sl(k, 128, 56, 5), 5, fw_n_snd, 1);
+    o = fw_lput(o, mem_sl(k, 128, 61, 4), 4, ut, 1);
+    o = fw_lput(o, mem_sl(k, 128, 65, 4), 4, st, 1);
+    o = fw_lput(o, mem_sl(k, 128, 69, 5), 5, cpu, 1);
+    o = fw_lput(o, mem_sl(k, 128, 74, 4), 4, fw_zw(), 1);
+    o = fw_lput(o, mem_sl(k, 128, 78, 7), 7, fw_n_early, 1);
+    if FW_XE == 1 {
+        o = fw_lput(o, mem_sl(k, 128, 85, 5), 5, xe_fe_nrec(), 1);
+        o = fw_lput(o, mem_sl(k, 128, 90, 4), 4, fw_xpool, 1);
+        o = fw_lput(o, mem_sl(k, 128, 94, 4), 4, wsub(xin_next, xin_free), 1);
+        o = fw_lput(o, mem_sl(k, 128, 98, 4), 4, fw_xf, 1);
+    }
+    if o < 510 {
+        store8(mem_sl(bufaddr(fw_ln), 512, o, 1), 10);
+        o = o + 1;
+    }
+    fw_errw(o);
+    return 0;
+}
+
+// fw_stats' seam (world rpc_fw_os): the thread CPU clock in us, the pid,
+// and the line's n bytes (fw_ln) written to stderr.
+@total fn fw_cpu_us() -> u64 {
+    syscall6(228, 3, bufaddr(fw_ts2), 0, 0, 0, 0);
+    return wadd(wmul(load64(bufaddr(fw_ts2)), 1000000), load64(bufaddr(fw_ts2) + 8) / 1000);
+}
+
+@total fn fw_pid() -> u64 {
+    return syscall6(39, 0, 0, 0, 0, 0, 0);
+}
+
+// Admission's eventfd: the 8 bytes at fw_xone written (np_xfd, its fd + 1).
+@total fn fw_xwake() -> u64 {
+    if FW_XE == 1 {
+        return syscall6(1, wsub(np_xfd, 1), bufaddr(fw_xone), 8, 0, 0, 0);
+    }
+    return 0;
+}
+
+@total fn fw_errw(n: u64) -> u64 {
+    if n > 512 {
+        return 0;
+    }
+    return syscall6(1, 2, bufaddr(fw_ln), n, 0, 0, 0);
 }
 
 // A loop's answers: each request whose entries the validator has done (and
 // xe's decided records), in order per connection, then one send per
-// connection that has answer bytes.
-@span(h, 128) fn fw_out(h: u64) -> u64 {
+// connection that has answer bytes (defer 1: queued for the next wait).
+@span(h, 128) fn fw_out(h: u64, defer: u64) -> u64 {
     let d = load64(h + 64);
     fw_done = d;
     let k = 0;
@@ -1667,8 +1977,8 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
         fw_go = 1;
     }
     // one send per connection that has answer bytes
-    if fw_ur == 1 && fw_dn >= 2 {
-        fw_sbatch();
+    if fw_ur == 1 && (fw_dn >= 2 || (defer == 1 && fw_dn >= 1)) {
+        fw_sbatch(defer);
     }
     let m = 0;
     while m < fw_dn && m < FW_CN fuel FW_CN {
@@ -1719,7 +2029,24 @@ fn fw_child(armed: PdArmed) -> u64 {
     if ur_env_zero(bufaddr(fw_k_ur), 12) == 0 && ur_on() == 1 {
         fw_ur = 1;
     }
+    if fw_ur == 1 && imp_env(bufaddr(fw_k_zc), 9, 0) == 1 {
+        fw_zc = 1;
+    }
+    if imp_env(bufaddr(fw_k_st), 12, 0) == 1 {
+        fw_st = 1;
+    }
+    fw_early = 1;
+    if imp_env(bufaddr(fw_k_early), 12, 1) == 0 {
+        fw_early = 0;
+    }
     if FW_XE == 1 {
+        let full = xin_full_at();
+        fw_xhi = imp_env(bufaddr(fw_k_xhi), 10, full);
+        let gap = FW_XGAP;
+        if gap > fw_xhi / 16 || fw_xhi != full {
+            gap = fw_xhi / 16;
+        }
+        fw_xlo = wsub(fw_xhi, gap);
         xin_role_f(rwp_ms);
     }
     while 1 fuel 18446744073709551615 {
