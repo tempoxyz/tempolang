@@ -296,14 +296,16 @@ d3x_stream2 d3x 5 3 5 1 1 1 1 0 0 1
 !assert d3x_stream_noheld d3x_m_noheld 3 2 2 0 1 1 1 0 0 1
 # FAIL f HOW: the stager fails at entry f - 1 (HOW 0: d3x_fail, 1: d3x_rc's
 # store error); the validator must see it (d3x_check) and halt, not hang.
-# Found: d3x_fail and d3x_rc wake TAKEN without changing it, so a validator
-# between its d3x_check and its futex wait in d3x_wait1 sleeps through the
-# wake; only its 1 ms timeout (TOUT 1) ends it (TOUT 0: d3x_fail_lost)
+# Found and fixed: d3x_fail and d3x_rc woke TAKEN without changing it, so a
+# validator between its d3x_check and its futex wait in d3x_wait1 slept
+# through the wake until its 1 ms timeout; it now sleeps on TBELL, which
+# the failure bumps, so the TOUT 0 cases (d3x_fail_lost, _rc) pass
 d3x_fail_stage d3x 2 3 0 0 1 1 1 0 1 0 2 0
 d3x_fail_rc d3x 2 3 0 0 1 1 1 0 1 0 2 1
 d3x_fail_pb2 d3x 2 2 0 0 1 1 2 0 1 0 1 0
 d3x_fail_restart d3x 2 3 2 0 1 1 1 0 1 0 3 1
-!deadlock d3x_fail_lost d3x 1 2 0 0 1 1 2 0 0 0 1 0
+d3x_fail_lost d3x 1 2 0 0 1 1 2 0 0 0 1 0
+d3x_fail_lost_rc d3x 1 2 0 0 1 1 2 0 0 0 1 1
 # the corpus bug d3x_r3_merge_inflight (check 9: a merge in line beside the
 # one in flight) and a settle that forks the last merge without adopting it
 # (the stager's own d3x_fail 97: a layer left for the new workers)
