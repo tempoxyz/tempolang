@@ -519,7 +519,7 @@ fn d3_ltline() -> u64 {
         } else if k == 14 {
             v = d3x_pfld(d3_getpid(), 12);
         } else {
-            v = v3t_stat(14) / 1048576;
+            v = v3t_stat(15) / 1048576;
         }
         put_num(v);
         k = k + 1;

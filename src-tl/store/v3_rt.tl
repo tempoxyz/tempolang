@@ -3506,7 +3506,7 @@ fn v3t_rd_lag_need(ev: u64, slot: u64) -> u64 {
 // fills that took an overflow cell (past the probe limit), 12 slot and 13
 // account entries the latest eviction pass walked past pinned, 14 passes
 // skipped (nothing that could unpin an entry changed since one that ended
-// over budget).
+// over budget), 15 bytes populated (v3t_populate).
 @total fn v3t_stat(i: u64) -> u64 {
     if i == 12 {
         return v3t_ev_pin_s;
@@ -3556,7 +3556,7 @@ fn v3t_rd_lag_need(ev: u64, slot: u64) -> u64 {
     if i == 13 {
         return v3t_shw;
     }
-    if i == 14 {
+    if i == 15 {
         return v3t_npop;
     }
     return v3t_nwipe;
