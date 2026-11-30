@@ -47,6 +47,10 @@
 //                  (the finalized tip's chain of our blocks: refs freed,
 //                  xe_src_fin) or dead (on no path to the new parent: refs
 //                  back to the queue's head): O(block), nothing hashed
+// xg_propose runs them as xpp_head (selection and execution) and xpp_tail
+// (seal and finalization keep) in one call (xpp_seq), or with
+// TL_XE_DEFER=1 across two (src-tl/xe/xe_dfr.tl: block N + 1 executes while
+// the store roots N; xe_seal_block's provisional mode, xpp_prov).
 // Each proposal's stage times (us) are kept in xpp_l_* for the glue's XP
 // line; in the P line node/val_glue.tl prints, cls_us is the v0 feed's,
 // merge_us the selection's, lres_us the finalization poll's, root_us the
@@ -67,6 +71,7 @@ const XFN_RB = 2097152;              // XFN_RN * 4
 // (an 11 s first execution filling the cache cold from disk3) set a cap of
 // 87 transactions a block that no block under PR_EST_MIN could lower.
 const XPP_EST_N = 32;
+const XPP_E_NONE = 65536;            // xpp_code: a block ahead selected nothing, not executed (src-tl/xe/xe_dfr.tl; no import code)
 const XPP_XNS_MAX = 200000;
 
 var xpp_ready_once: u64;
@@ -102,6 +107,11 @@ var xpp_bo: u64;                     // the first ref xpp_block assembles (TL_XE
 var xpp_par: [u8; 32];               // the proposal's parent (x3_hot)
 var xpp_hgl: u64;                    // the header's gas limit and base fee (xpp_header)
 var xpp_hbf: u64;
+var xpp_prov: u64;                   // 1: xe_seal_block seals provisionally (TL_XE_DEFER: src-tl/xe/xe_dfr.tl)
+var xpp_ts: Millis;                  // the block xpp_head executed: its header timestamp (ms) and number
+var xpp_num: u64;
+var xpp_xms: u64;                    // its execution's ms
+var xpp_hcode: u64;                  // xpp_head's failure code (0: none)
 
 // the last proposal's figures (the glue's XP line)
 var xpp_l_n: u64;
@@ -489,6 +499,8 @@ session XeBlock {
     XeSelected -> XeExecuted by xe_exec_run;
     XeExecuted -> XeSealed by xe_seal_block;
     XeSealed -> by xe_fin_keep;
+    XeExecuted -> by xpp_tail;
+    XeExecuted -> by xpp_drop_x;
 }
 
 // 1 with TL_XE_MULTI=1 (xpp_multi above), else 0.
@@ -566,6 +578,7 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     while n < cap && n < PR_MAXTX && c < XSV_N fuel XSV_N {
         c = c + 1;
         if wadd(sum, 21000) > glim || wadd(bytes, 128) > budget {
+            xpp_l_full = 1;
             break;
         }
         if xe_src_pop(1, bufaddr(xpp_refs) + n * 4) == 0 {
@@ -789,6 +802,12 @@ fn xpp_fp(b: u64) -> u64 {
 // unfinalized ancestors under it). 0 when it failed whole (xpp_code; its
 // refs back to the queue's head).
 @after(pr_fee_own) @grant(decode) fn xe_exec_run(b: XeSelected, ts_ms: Millis, view: View, nanc: u64) -> XeExecuted {
+    if (imp_b_xdr & 2) != 0 && xpp_n == 0 {
+        // a block ahead with nothing selected is not executed (TL_XE_DEFER:
+        // the next call builds at once, with what arrived by then)
+        xpp_code = XPP_E_NONE;
+        return 0;
+    }
     let t0 = imp_now_us();
     xpp_dirty = 0;
     xpp_l_struck = 0;
@@ -929,7 +948,13 @@ fn xpp_txroot() -> u64 {
 @budget(stage=xe_seal, us_tx=1.5, ratchet=20, field=P.seal_us, per=P.t)
 @run @after(pr_fee_own) @grant(decode) @span(parent, 32, out, 32) fn xe_seal_block(b: XeExecuted, parent: u64, ts_ms: Millis, view: View, out: u64) -> XeSealed {
     let t0 = imp_now_us();
-    mem_copy(bufaddr(xpp_sr), imp_root_m(), 32);
+    if xpp_prov == 1 {
+        // provisional: no state root yet (the store roots it while the
+        // next block executes; src-tl/xe/xe_dfr.tl)
+        hd_zero(bufaddr(xpp_sr), 32);
+    } else {
+        mem_copy(bufaddr(xpp_sr), imp_root_m(), 32);
+    }
     mem_copy(bufaddr(xpp_rr), imp_b_rroot_m(), 32);
     mem_copy(bufaddr(xpp_bl), imp_bloom_m(), 256);
     xpp_gas = imp_b_gas;
@@ -949,7 +974,9 @@ fn xpp_txroot() -> u64 {
     }
     keccak256(xpp_buf + xpp_hoff, xpp_hlen, out);
     if xpp_dirty == 0 && vt_self_check == 0 {
-        xe_seal_keep(out);
+        if xpp_prov == 0 {
+            xe_seal_keep(out);       // (a provisional block's at its real seal)
+        }
         vt_node_keep(out, xpp_buf, len, num, ts_ms, parent);
         let s = vt_find(out);
         if s < VT_N && mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 1 {
@@ -968,11 +995,22 @@ fn xpp_txroot() -> u64 {
             // next proposal on it and its finalization (vt_parent_at)
             // decode nothing; the tip's from its last advance (no decode)
             vt_ad_built(out, bufaddr(xpp_sr), num, ts_ms, xpp_hgl, xpp_gas, xpp_hbf);
-            vt_rewind_rec();
+            if xpp_prov == 0 {
+                vt_rewind_rec();
+            }
+            // (provisionally sealed, the state stays at the block: the next
+            // one executes on it)
             pr_stg[PR_G_SEAL] = wsub(imp_now_us(), t0);
             xpp_l_seal = pr_stg[PR_G_SEAL];
             return 1;
         }
+    }
+    if xpp_prov == 1 {
+        // a provisional seal has no slow path: the caller builds it again
+        vt_rewind();
+        vt_propose_code = PrNoBlock.Invalid;
+        xpp_l_seal = wsub(imp_now_us(), t0);
+        return 0;
     }
     // verified as a peer's (pr_seal's slow path)
     xpp_n_slow = wadd(xpp_n_slow, 1);
@@ -1223,8 +1261,30 @@ fn xfn_back(i: u64) -> u64 {
 
 // A block on parent at view, timestamp ts_ms, through xe's pipeline: 1
 // with its digest at out, else 0 (vt_propose_code; xpp_xfail 1 when its
-// execution failed whole, its refs back to the queue).
+// execution failed whole, its refs back to the queue). With TL_XE_DEFER=1
+// (src-tl/xe/xe_dfr.tl) the block returned was executed in the call
+// before, and the next one executes here while the store roots it.
 @run @span(parent, 32, out, 32) fn xg_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
+    if xdf_want() == 1 {
+        return xdf_propose(parent, view, ts_ms, out);
+    }
+    return xpp_seq(parent, view, ts_ms, out);
+}
+
+// The block built and sealed in this call (xe_pipe v0; TL_XE_DEFER's path
+// for what it does not pipeline).
+@span(parent, 32, out, 32) fn xpp_seq(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
+    xpp_start();
+    let exe = xpp_head(parent, view, ts_ms, 0);
+    if exe == 0 {
+        return xpp_fail(xpp_hcode);
+    }
+    return xpp_tail(exe, parent, view, out, 0);
+}
+
+// A proposal call's start: the node's tables ready, this call's stage
+// times cleared, its clock started.
+fn xpp_start() -> u64 {
     vt_init();
     pr_init();
     xsv_init();
@@ -1239,6 +1299,17 @@ fn xfn_back(i: u64) -> u64 {
         g = g + 1;
     }
     xpp_xfail = 0;
+    return 0;
+}
+
+// The block on parent selected and executed (finalization poll, feed, the
+// state at parent, selection, execution; xdr: node/import.tl imp_b_xdr for
+// the build, 0 for a plain one): XeExecuted with the block open, its
+// timestamp and number in xpp_ts and xpp_num; else 0 with xpp_hcode
+// (xpp_xfail 1 when its execution failed whole, its refs back to the
+// queue).
+@after(pr_fee_own) @grant(decode) @span(parent, 32) fn xpp_head(parent: u64, view: View, ts_ms: Millis, xdr: u64) -> XeExecuted {
+    xpp_hcode = 0;
     xe_fin_poll(parent);
     let tf = imp_now_us();
     xpp_l_fed = xe_src_v0_feed(0);
@@ -1246,25 +1317,53 @@ fn xfn_back(i: u64) -> u64 {
     pr_stg[PR_G_CLS] = xpp_l_feed;
     let nanc = pr_at_parent(parent, ts_ms);    // and the beneficiary from T14 (pr_fee_own)
     if nanc == VT_NONE {
-        return xpp_fail(vt_propose_code);
+        xpp_hcode = vt_propose_code;
+        return 0;
     }
     let ts = ts_ms;
     if ts <= imp_p_ms {
         ts = wadd(imp_p_ms, 1);
     }
-    let num = wadd(imp_p_number, 1);
+    xpp_ts = ts;
+    xpp_num = wadd(imp_p_number, 1);
     let sel = xe_sel_take(ts, view);
     pr_stg[PR_G_MERGE] = xpp_l_sel;
     mem_copy(bufaddr(xpp_par), parent, 32);
     let tx0 = imp_now_ms();
+    imp_b_xdr = xdr;
     let exe = xe_exec_run(sel, ts, view, nanc);
-    let xms = wsub(imp_now_ms(), tx0);
+    imp_b_xdr = 0;
+    tp_bh_guard = 0;
+    xpp_xms = wsub(imp_now_ms(), tx0);
     if exe == 0 {
-        xpp_xfail = 1;
-        xpp_n_xfail = wadd(xpp_n_xfail, 1);
-        return xpp_fail(xpp_code);
+        xpp_hcode = xpp_code;
+        if xpp_code != XPP_E_NONE {
+            xpp_xfail = 1;
+            xpp_n_xfail = wadd(xpp_n_xfail, 1);
+        }
+        return 0;
     }
-    let sealed = xe_seal_block(exe, parent, ts, view, out);
+    return exe;
+}
+
+// An executed block not sealed: its refs back to the queue's head, the
+// cache unkept, the state back at the tip.
+fn xpp_drop_x(b: XeExecuted) -> u64 {
+    x3_sealed(0, bufaddr(xpp_par));
+    xpp_back_all();
+    vt_rewind();
+    return 0;
+}
+
+// The block xpp_head executed sealed on parent (prov 1: provisionally,
+// with no state root, the state left at it: src-tl/xe/xe_dfr.tl), kept
+// for its finalization, the selection's estimate learned from it: 1 with
+// its digest at out, else 0 (vt_propose_code).
+@after(pr_fee_own) @grant(decode) @span(parent, 32, out, 32) fn xpp_tail(exe: XeExecuted, parent: u64, view: View, out: u64, prov: u64) -> u64 {
+    let num = xpp_num;
+    xpp_prov = prov;
+    let sealed = xe_seal_block(exe, parent, xpp_ts, view, out);
+    xpp_prov = 0;
     if sealed == 0 {
         x3_sealed(0, out);
         xpp_back_all();
@@ -1278,12 +1377,12 @@ fn xfn_back(i: u64) -> u64 {
     pr_gas = xpp_gas;
     pr_selcap = xpp_selcap;
     pr_ms_sel = xpp_l_sel / 1000;
-    pr_ms_exec = xms;
+    pr_ms_exec = xpp_xms;
     pr_ms = wsub(imp_now_ms(), pr_t0);
     if pr_ms > vt_build_ms_max {
         vt_build_ms_max = pr_ms;
     }
-    if n > 0 {
+    if n > 0 && prov == 0 {
         vt_n_prop_tx = wadd(vt_n_prop_tx, n);
         vt_n_prop_txblk = wadd(vt_n_prop_txblk, 1);
     }

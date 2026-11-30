@@ -26,7 +26,12 @@
 //     segment's footprints (xe_fp.tl xfp_summary: xfp_n= xfp_keys=
 //     xfp_none= xfp_skip= xfp_full= xfp_freed= xfp_recl=) and, over disk3,
 //     the store reads L waited for (xe_nst_d3.tl xn_lreads: l_sa= l_ss=
-//     l_sus=)
+//     l_sus=); with TL_XE_DEFER=1, the
+//     deferred root's (xe_dfr.tl xdf_result: dfr=1 dfr_piped= dfr_wait_us=
+//     dfr_rseal_us= dfr_n= dfr_nt= and the xdf_* totals; n=, sel_us and exe_us
+//     are then the block executed in this call, the next one, and the P
+//     line's t= the block returned); the glue then takes node/pipe_glue.tl's
+//     cadence (xdf_cadence)
 // so scripts/engine/loadprof/breakdown.py-style tools read xe's own
 // stages; the P line's t=, b=, s=, x=, cls_us (the feed), merge_us (the
 // selection), lres_us (the finalization poll), root_us and seal_us are
@@ -52,6 +57,8 @@ var xgg_k15: [u8; 8] = "live";
 var xgg_k16: [u8; 8] = "slow";
 var xgg_k17: [u8; 8] = "old";
 var xg_n_old: u64;
+var xgg_have: u64;
+var xgg_dbms: u64;                 // the node input's cadence (vg_block_ms before TL_XE_DEFER's)
 
 
 // The speculative child off for good (vg_spec is sticky): only a lone
@@ -126,6 +133,7 @@ var xgg_k22: [u8; 8] = "fhx";
     if nv > 1 {
         pr_cls_skip = 0;             // peers' blocks' verification takes the classified senders (node/voter.tl)
         if xpp_multi_on() == 0 {
+            xdf_flush();
             return vt_node_propose(parent, view, ts_ms, out);
         }
         xgg_nospec_multi(nv);
@@ -134,8 +142,38 @@ var xgg_k22: [u8; 8] = "fhx";
         xgg_nospec(nv);
     }
     xgg_full_init();
+    // TL_XE_DEFER=1 (src-tl/xe/xe_dfr.tl): our own DKG dealer log is
+    // carried in the header it seals (as node/pipe_glue.tl's pp_xok), and
+    // the next call comes on the pipelined cadence (xdf_cadence)
+    let dfr = xdf_want();
+    if dfr == 1 {
+        if xgg_have == 0 {
+            xgg_have = 1;
+            xgg_dbms = vg_block_ms;
+        }
+        vg_block_ms = xgg_dbms;
+        xdf_xok = 0;
+        if vt_extra_n != 0 && vt_extra_n == vd_dlogn && vt_extra == bufaddr(vd_dlog) {
+            xdf_xok = 1;
+        }
+    }
     let r = xg_propose(parent, view, ts_ms, out);
-    xgg_full_after(r);
+    xdf_xok = 0;
+    if r == 1 && dfr == 1 {
+        let full = 0;
+        if xgg_full == 2 {
+            full = 1;
+        }
+        vg_block_ms = xdf_cadence(xgg_dbms, out, full);
+        if vg_block_ms == 0 {
+            xgg_n_full = wadd(xgg_n_full, 1);
+        }
+        if xdf_l_piped == 1 {
+            pr_pre = 3;
+        }
+    } else {
+        xgg_full_after(r);
+    }
     if r != 1 {
         if xpp_xfail == 1 {
             // its execution failed whole: the old path builds this one
@@ -183,6 +221,7 @@ var xgg_k22: [u8; 8] = "fhx";
     x3_summary();                   // TL_XE=3's (src-tl/xe/xe_x3.tl)
     xfp_summary();                  // the general segment's footprints (src-tl/xe/xe_fp.tl)
     xn_lreads();                    // store reads on L over disk3 (src-tl/xe/xe_nst_d3.tl)
+    xdf_result(1);                  // TL_XE_DEFER=1's (src-tl/xe/xe_dfr.tl): dfr=1 dfr_piped= ...
     put(10);
     return 1;
 }

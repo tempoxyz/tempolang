@@ -143,6 +143,11 @@ if [ "${STATE_FILES:-}" = xe ]; then
     STATE_FILES=disk3
   else
     STATE_FILES=full
+    # xe's deferred root (src-tl/xe/xe_dfr.tl, TL_XE_DEFER=1) over the
+    # in-memory state: the pipeline's store interface over r3
+    # (node/pipe_st_r3.tl) and the overlay rename (node/pipe_st_sf.tl);
+    # over disk3 both are node/state_disk3_pipe.tl's
+    XE_FILES="$XE_FILES $S/node/pipe_st_sf.tl $S/node/pipe_st_r3.tl"
   fi
   # xe's intake (src-tl/xe/xe_in.tl): node/rpc_files.sh links this copy of
   # rpc_fw.tl with FW_XE = 1, then xe_in.tl; scripts/node-devnet/build-validator.sh

@@ -339,7 +339,7 @@ After the decision (section 4) every stage below runs in processes of its own ag
 | framework | per-block slots, epochs and phases, done words, outputs, the key-hash split, back-pressure, failure | SCHED: src-tl/xe/xe_stage.tl | interface built (section 7) |
 | 1, sealer | the hot segment's receipts, bloom and receipts root (and its kept log lists for the RPC) off L | SCHED: src-tl/xe/xe_x4.tl | built (section 6); the seal stage's receipts part, ADMIT's from here |
 | emit/keys | the hot segment's final values leave L as the write set (kids, section 7); the node-state writes and the keys in stage processes split by key hash; the ring and seen table authoritative in xe's arenas (x3's per-block fill goes) | SCHED | next |
-| roots | r3 fed from the write set (WSR ranges, streamed through ws_fin), and the deferred root: L never waits for r3 | ROOTS | ROOTS's (deferred root first) |
+| roots | the deferred root (L never waits for r3 inside a block's build), then r3 fed from the write set in a stage process | ROOTS (SCHED since 2026-11-30) | first form built: TL_XE_DEFER=1 under TL_XE=4, L still r3's producer (xe_x3.md "The state root off the leader"); the stage process needs the emit stage's write set |
 | seal + finalize | the transactions root and block bytes (Z already computes the tx root, TL_XE4_TXR=1), receipts, header, the RPC's store, logs, finalize's commit and second decode | ADMIT (the RPC store with ALLOC) | ADMIT's |
 | block store, consensus bookkeeping | net/bstore.tl's writer (TL_BS_W=1 already off L), the voter's per-block work | ADMIT / consensus | later |
 | general segment | xe_par_block's footprint scheduling (xe_parallel.md) for the general ops: the only use of shards left | SCHED | later |

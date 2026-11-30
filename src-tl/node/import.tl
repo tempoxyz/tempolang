@@ -1888,6 +1888,16 @@ fn imp_b_clock(k: u64) -> Millis {
 // ring.
 var imp_b_defer: u64;
 var imp_b_preal: u64;     // 32: the real hash of the parent, 0 not yet known
+// xe's deferred root (src-tl/xe/xe_dfr.tl, TL_XE_DEFER=1), a build mode
+// that keeps its receipts trie and everything else imp_b_defer drops:
+// bit 1, the build computes no state root (its caller posts it to the
+// store, which roots it while the next block executes); bit 2, its parent
+// is provisional (sealed with a zero state root, its real hash not known
+// yet): as under imp_b_defer, a read of the parent's hash (BLOCKHASH, or
+// the EIP-2935 history contract) makes the build fail (the caller builds
+// the block again on the real parent), the ring's cell for the parent's
+// number is emptied, and the parent's root is not checked.
+var imp_b_xdr: u64;
 var imp_skip: u64;        // 1 byte per tx
 var imp_n_skip: u64;
 var imp_clk: u64;         // 16
@@ -6362,10 +6372,10 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     // against the head by imp_header_parent when there is one).
     tp_bh_guard = 0;
     na_bh_nohist = 0;
-    if imp_b_defer == 1 {
+    if imp_b_defer == 1 || (imp_b_xdr & 2) != 0 {
         na_bh_nohist = 1;
         tp_bh_guard = 1;
-        if imp_b_preal != 0 {
+        if imp_b_preal != 0 && imp_b_defer == 1 {
             mem_copy(env + BE_PARENT_HASH, imp_b_preal, 32);
             tp_bh_guard = 0;
         }
@@ -6374,11 +6384,13 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     let num = imp_u(hdr, I_NUMBER);
     if num > 0 && tp_bh_guard == 0 {
         if_bh_put(num - 1, env + BE_PARENT_HASH);
+    } else if num > 0 && (imp_b_xdr & 2) != 0 {
+        if_bh_num[(num - 1) % 256] = 0;
     }
     if_bh_miss = 0;
     // after a deferred root the parent's root was never computed
     let proot = imp_p_state_root;
-    if imp_root_deferred == 1 || imp_b_defer == 1 {
+    if imp_root_deferred == 1 || imp_b_defer == 1 || (imp_b_xdr & 2) != 0 {
         proot = 0;
     }
     if imp_st_begin(num, proot) != IfRes.Ok {
@@ -6636,7 +6648,9 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         if trie_root(imp_b_rroot_m()) != IfRes.Ok {
             return ImpErr.UnavTrie;
         }
-        if imp_st_root(imp_root_m()) != IfRes.Ok {
+        if (imp_b_xdr & 1) != 0 {
+            hd_zero(imp_root_m(), 32);
+        } else if imp_st_root(imp_root_m()) != IfRes.Ok {
             return ImpErr.UnavStateRoot;
         }
         imp_b_root_us = imp_root_took(ru);

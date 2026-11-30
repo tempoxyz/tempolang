@@ -45,4 +45,8 @@ xe/xe_x3.tl
 # TL_XE=4: the leader only orders (docs/engine/xe_shard_exec.md); stage 1,
 # the sealer process: the hot segment's receipts and receipts root off L
 xe/xe_x4.tl
+# TL_XE_DEFER=1: the state root off the leader, the next block executed on
+# the pending one's provisional state (docs/engine/xe_x3.md)
+xe/xe_dfr_canary_none.tl
+xe/xe_dfr.tl
 xe/xe_glue.tl
