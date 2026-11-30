@@ -20,7 +20,7 @@ Terms used below:
 
 ### Milestones
 
-A milestone is landed tx/s of txgen's tip20 shape in memory on one bench box, N >= 3 interleaved runs on one commit, and **every run's chain imported by a full validator with identical roots** (scripts/engine/xe_box.sh verify: all_ok). A run whose chain does not verify is not a milestone, whatever its tx/s. This table is updated as lanes post verified numbers. The 100k row of record is X-M4 (29a20b37, main); the next headline is 200k.
+A milestone is landed tx/s of txgen's tip20 shape in memory on one bench box, N >= 3 interleaved runs on one commit, and **every run's chain replayed block by block by Rust tempo with identical roots** (scripts/engine/xe_box.sh verify, which runs scripts/verify/rust_replay.sh: rust_import_ok=1 over every block the run finalized, so xe_box.sh show prints tps=N). A run whose chain does not verify is not a milestone, whatever its tx/s. From 2026-11-30 a chain only tempolang's own full validator imported all_ok is TL_ONLY (show: tps=TL_ONLY:N), not verified: that validator shares exec/, the genesis and the gas tables with the producer. The rows below marked verified before then were verified that way. This table is updated as lanes post verified numbers. The 100k row of record is X-M4 (29a20b37, main); the next headline is 200k.
 
 Rules for every row (the lead's decisions, 2026-11-30):
 

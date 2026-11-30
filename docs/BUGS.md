@@ -473,10 +473,13 @@ shows the harness refuses it: harness/inline_root (a bench bundle packed
 without FULL_R3=1, whose leader roots inline), harness/self_verify (a
 verifier that is the producer's build or roots with its engine),
 harness/bench_self (bench.sh CHECK with the builder's root engine),
-harness/unverified (tx/s shown for a chain that did not import all_ok).
+harness/unverified (tx/s shown for a chain that did not import all_ok),
+harness/rustreplay (tx/s shown as verified for a chain Rust tempo did not
+replay block by block).
 
 | commit | root cause | class | rule today | rule that would reject it | lane |
 |---|---|---|---|---|---|
+| this change: feat(verify): Rust tempo's block-by-block replay is xe_box.sh verify's default | xe_box.sh verify called a chain verified when tempolang's own STATE_FILES=full validator imported it all_ok, and that validator shares exec/, the genesis and the gas tables with the producer, so a bug in both passed; Rust tempo never imported a tempolang chain. | harness: self-comparison | refused: verify and d3run run Rust's replay (scripts/verify/rust_replay.sh); show prints tps=N only for rust_import_ok=1 over every finalized block, TL_ONLY:N for a tempolang-only import, and a verify without Rust is refused unless VERIFY_TL_ONLY=1 (harness/rustreplay) | the same for tests/xe/in.sh, big.sh and bench.sh CHECK | corpus+meters |
 | `784da4fb` fix(bench-box): layout-ab.sh says why no perf event counts | scripts/bench-box/layout-ab.sh exited 2 with 'no perf events' without naming the cause (kernel.perf_event_paranoid / VM without core counters). | harness: silent failure | none | script rule: every non-zero exit in scripts/bench-box prints the failing precondition (preflight of perf_event_paranoid) | corpus+meters |
 | `9fa2f636` fix(storage): load.sh reports each txgen pipeline (sent/s, died, failed) and turns off bench send receipt metrics | scripts/storage/load.sh reported only aggregate offer, hiding txgen pipelines that died or failed and leaving bench-send receipt metrics on (load_offer.py added; tests/node/load_offer). | harness: unmeasured offer | run-time test tests/node/load_offer/run.sh | script rule: a load run refuses to report tx/s unless every txgen pipeline's sent/s, died and failed are reported and the offered rate is met | corpus+meters |
 | `acbe2401` fix(docs): restore the 520 REAL_STATE.md lines a433e0cd8 dropped (a truncated rewrite); keep its verified xe row | commit a433e0cd8 rewrote docs/REAL_STATE.md from a truncated copy, deleting 520 lines of measured rows. | harness: truncated rewrite | refused: the long docs end with an end line (<!-- end: PATH -->), and scripts/lint-tree.sh (core group, lint/tree) fails a doc whose tail is lost (harness/doc_cut) | docs gate: a commit that removes rows from docs/REAL_STATE.md (or shrinks it by >N lines) without naming them fails the gate | corpus+meters |

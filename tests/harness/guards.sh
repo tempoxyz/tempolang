@@ -138,7 +138,53 @@ if want unverified; then
   grep -q '^a tps=UNVERIFIED:78114 ' "$T/s" || { ok=0; bad unverified "a failed import's tx/s not UNVERIFIED: $(grep '^a ' "$T/s")"; }
   grep -q '^b tps=SELF:81291 ' "$T/s" || { ok=0; bad unverified "a self-check's tx/s not SELF: $(grep '^b ' "$T/s")"; }
   grep -q '^c tps=INLINE:67000 ' "$T/s" || { ok=0; bad unverified "an inline-root row not INLINE: $(grep '^c ' "$T/s")"; }
-  grep -q '^d tps=105257 ' "$T/s" || { ok=0; bad unverified "a verified row lost its tx/s: $(grep '^d ' "$T/s")"; }
-  [ $ok = 0 ] || pass "unverified (UNVERIFIED, SELF, INLINE, verified)"
+  grep -q '^d tps=TL_ONLY:105257 ' "$T/s" || { ok=0; bad unverified "a row only tempolang imported not TL_ONLY: $(grep '^d ' "$T/s")"; }
+  [ $ok = 0 ] || pass "unverified (UNVERIFIED, SELF, INLINE, TL_ONLY)"
+fi
+if want rustreplay; then
+  # verify's Rust replay with fakes (no box): a tempo-reth stub, a
+  # rust_replay.sh stub copying the result.json RRF names, a node log that
+  # finalized block 5; only Rust's replay of all 5 blocks prints tps=N
+  ok=1; S=$T/rr; mkdir -p "$S/results" "$S/bin" "$S/bloat1gf/node-devnet"
+  printf '#!/bin/sh\necho "Tempo Version: 0.0.0-fake"\n' > "$S/bin/tempo-reth"
+  printf '#!/bin/sh\n# tempolang-bundle: elf=0123 root=r3\nexit 0\n' > "$S/bin/tl"
+  printf '#!/bin/sh\nmkdir -p "$4"; [ -z "${RRF:-}" ] || cp "$RRF" "$4/result.json"; [ -n "${RRF:-}" ] && grep -q "all_ok.:true" "$RRF"\n' > "$S/bin/rr.sh"
+  chmod +x "$S/bin/tempo-reth" "$S/bin/tl" "$S/bin/rr.sh"
+  echo '{}' > "$S/bloat1gf/node-devnet/genesis.json"; echo 'F 1 0xaaaa n=5' > "$S/node.log"
+  rres() { printf '{"all_ok":%s,"accepted":%s,"blocks":%s,"first_bad":%s,"field":"%s","chain_tip_hash":"%s","wall_s":1,"rust_version":"fake"}\n' "$@" > "$S/$1.$2.$3.json"; echo "$S/$1.$2.$3.json"; }
+  for t in tlonly zero bad good nobin; do
+    echo x > "$S/results/$t.store"; echo "$S/node.log" > "$S/results/$t.logname"; echo '{"metric":"tps","value":120000}' > "$S/results/$t.jsonl"
+  done
+  rv() { t=$1; shift; env SD=$S VERIFY_TL=0 VERIFY_RETH=$S/bin/tempo-reth VERIFY_RR=$S/bin/rr.sh "$@" $X verify "$t" > "$T/rv.$t" 2>&1; }
+  # 1. a tempolang-only import: a tempolang bundle in Rust's place, and no
+  # Rust binary, are refused; VERIFY_TL_ONLY=1 with VERIFY_TL=0 has no
+  # verifier left; a row only tempolang imported prints TL_ONLY
+  if rv tlonly VERIFY_RETH=$S/bin/tl; then ok=0; bad rustreplay "a tempolang bundle as the Rust verifier passed"
+  elif ! grep -q "refused: $S/bin/tl is a tempolang bundle, not Rust tempo" "$T/rv.tlonly"; then ok=0; bad rustreplay "bundle refused for another reason: $(head -c 200 "$T/rv.tlonly")"; fi
+  if rv nobin VERIFY_RETH=$S/bin/none; then ok=0; bad rustreplay "a verify without Rust passed"
+  elif ! grep -q "refused: no Rust tempo-reth at $S/bin/none" "$T/rv.nobin"; then ok=0; bad rustreplay "no-Rust refused for another reason: $(head -c 200 "$T/rv.nobin")"; fi
+  if rv nobin VERIFY_RETH=$S/bin/none VERIFY_TL_ONLY=1; then ok=0; bad rustreplay "VERIFY_TL_ONLY=1 VERIFY_TL=0 passed"
+  elif ! grep -q 'refused: VERIFY_TL_ONLY=1 with VERIFY_TL=0 leaves no verifier' "$T/rv.nobin"; then ok=0; bad rustreplay "no-verifier refused for another reason: $(head -c 200 "$T/rv.nobin")"; fi
+  printf '{"metric":"import_ok","value":1}\n{"metric":"import_self","value":0}\n' >> "$S/results/tlonly.jsonl"
+  # 2. Rust with zero blocks: a store Rust read no block of, and a row that
+  # claims rust_import_ok=1 over 0 blocks
+  if rv zero RRF=$(rres true 0 0 0 "" ""); then ok=0; bad rustreplay "a Rust replay of 0 blocks passed"
+  elif ! grep -q 'FAIL: Rust.s replay of 1..5 accepted 0 of the store.s 0: first bad block 1 (short_chain)' "$T/rv.zero"; then ok=0; bad rustreplay "0 blocks refused for another reason: $(head -c 300 "$T/rv.zero")"; fi
+  printf '{"metric":"tps","value":120000}\n{"metric":"verify_n","value":0}\n{"metric":"rust_import_ok","value":1}\n{"metric":"rust_blocks","value":0}\n' > "$S/results/zero0.jsonl"
+  # 3. Rust disagrees at block 3's state root, and Rust's tip is not the
+  # block the run finalized
+  if rv bad RRF=$(rres false 2 5 3 state_root ""); then ok=0; bad rustreplay "a Rust replay that disagrees passed"
+  elif ! grep -q 'FAIL: Rust.s replay of 1..5 accepted 2 of the store.s 5: first bad block 3 (state_root)' "$T/rv.bad"; then ok=0; bad rustreplay "disagreement refused for another reason: $(head -c 300 "$T/rv.bad")"; fi
+  echo x > "$S/results/tip.store"; echo "$S/node.log" > "$S/results/tip.logname"; echo '{"metric":"tps","value":120000}' > "$S/results/tip.jsonl"
+  if rv tip RRF=$(rres true 5 5 0 "" 0xbbbb); then ok=0; bad rustreplay "a Rust tip other than the finalized block passed"
+  elif ! grep -q 'first bad block 5 (finalized_hash)' "$T/rv.tip"; then ok=0; bad rustreplay "tip refused for another reason: $(head -c 300 "$T/rv.tip")"; fi
+  # 4. Rust replays all 5, its tip the finalized block: verified
+  rv good RRF=$(rres true 5 5 0 "" 0xaaaa) || { ok=0; bad rustreplay "Rust's replay of all 5 blocks failed: $(head -c 300 "$T/rv.good")"; }
+  SD=$S $X show tlonly zero zero0 bad tip good > "$T/rs" 2>&1
+  grep -q '^tlonly tps=TL_ONLY:120000 ' "$T/rs" || { ok=0; bad rustreplay "a tempolang-only import not TL_ONLY: $(grep '^tlonly ' "$T/rs")"; }
+  for t in zero zero0 bad tip; do grep -q "^$t tps=UNVERIFIED:120000 " "$T/rs" || { ok=0; bad rustreplay "$t not UNVERIFIED: $(grep "^$t " "$T/rs")"; }; done
+  grep -q '^bad .* rust_first_bad=3 .* rust_field=state_root$' "$T/rs" || { ok=0; bad rustreplay "the disagreement's block and field not shown: $(grep '^bad ' "$T/rs")"; }
+  grep -q '^good tps=120000 .*verify_n=5 rust_import_ok=1 rust_blocks=5 ' "$T/rs" || { ok=0; bad rustreplay "Rust's full replay lost its tx/s: $(grep '^good ' "$T/rs")"; }
+  [ $ok = 0 ] || pass "rustreplay (a tempolang-only import, Rust with 0 blocks, Rust disagreeing, refused as verified)"
 fi
 exit $fail
