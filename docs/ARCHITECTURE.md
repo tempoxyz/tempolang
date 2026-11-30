@@ -1567,8 +1567,8 @@ with fixed-point coefficients (16 bits of fraction):
   counts the callee's form with the arguments' forms in place of its
   parameters; a block that ends in `return` and holds no `break` or
   `continue` runs once per call (the larger of its path and the rest
-  counts, not their sum); a call into a cycle that can reach an allocation
-  has no bound;
+  counts, not their sum); a call into a cycle has no bound for the kinds
+  (arena, mappings) the cycle can reach;
 - what runs once in the program counts once: an `@once` region (rule 73
   proves it), a first-use function inferred without `@once` (its body opens
   with `if ... || G != 0 || ... { return ...; }` or `G == 1`, and its first
@@ -1647,18 +1647,95 @@ mapped; tests/mem/run.sh's xe_d3_75g evaluates xe over disk3 at the
 bloat75gf 150k cell whose warm phase was OOM-killed: with the data
 segment (18.8 GB, r3_pw's 16 GiB pool counted whole) the input terms are
 over 24 GiB, so it cannot be proven to fit, the slot entries the largest
-term; the rest of the bound has no finite value yet. Not seen: the data
+term; the rest of the bound is finite (phase 2) but far above the cap. Not seen: the data
 segment's untouched pages (counted whole), the other fixed mappings
 without a claim (the version slabs and journal, capped by constants; the
-RPC store's rs_mem, whose rs_cap is no input yet), and a forked child's
+RPC store's rs_mem, mapped at RS_MAX while rs_cap, the rpc_ring input,
+sizes only its tables), and a forked child's
 own pages (each process is bounded alone). tests/safety ok_mem_fill and
 reject_mem_fill pin the rule.
 
-Memory ratchet: mem_bounded >= 103 programs (scripts/meter.d/mem.sh through scripts/mem-meter.sh: of the 133 test driver programs, src-tl/tests/*.files, those whose whole process bound tlc mem0 proves finite; it only rises; the 102 -> 100 dip after #787 was three refinement drivers that stopped building without the canary no-op stubs, fixed in 23d5c368).
+Phase 2 (finite node bounds). `mem total C + K * input ...` is the whole
+bound as a form in the inputs (the data segment, code, stack and arena as
+C, the mappings' form beside it); a build is bounded when C is a number.
+The validator builds (full, xe, disk3) are; the followers are not: their
+main reads its input in a loop of 10^9 lines, and handlers it calls per
+line map per call (snap_load's anonymous fallback sized by the snapshot
+file, the Y ring a Y line maps when its first-use flag is not proven), so
+their one cause each is main's loop. The rules that got the validators
+there, each default-on:
+
+- a call into a cycle has no bound only for the kinds the cycle can reach
+  (`mm_mayk`): the EVM's call cycle (ev_call, ev_exec_frame,
+  ev_do_create1) maps nothing, so it adds no mappings;
+- a function never returns 0 when every return is `return CALL(...);` of
+  such a call, or a local whose one declaration holds a call and that the
+  body halts on when 0 (`if m == 0 { rt_fatal(97); }`: node/hex.tl's
+  nd_mmap_shared), or a local the body fills when 0 before every return
+  (`if p == 0 { p = mmap(...); }`: xe/xe_sys.tl's xo_map); so first-use
+  blocks and functions on wrappers count once;
+- first-use blocks are tl0c/mem.tl's own scan as well as safety.tl's
+  (`if G == 0 { G = nd_mmap_shared(N); }` calls no allocation directly),
+  and a guard var may be assigned outside such blocks: once nonzero (every
+  assignment stores a nonzero value) the block never runs again;
+- a first-use function may set its flag after its calls (`if G == 1 {
+  return; } ...; G = 1;`: node/snap.tl's sn_init) when no return comes
+  before it and nothing it calls can call it again;
+- a block under a local flag (`if done == 0 { ...; done = 1; }`, the
+  flag's every other assignment a nonzero literal, no break or continue
+  before it) runs once per call: node/val_glue.tl node_start's imp_init
+  inside its input loop;
+- a counter (`let n = 0;` then only `n = n + K;` or `n = wadd(n, K)`) is
+  at most its increments times the trips of their loops (node/import.tl
+  cr_report's report buffers);
+- a call's value is the largest of its returns' forms, its parameters
+  replaced by the arguments (`rs_txht_cells(rs_cap)`: the RPC store's
+  transaction tables);
+- a mapping of a file descriptor that is not -1 written as a literal,
+  const or wsub(0, 1) is a file mapping (page cache, beside the bound):
+  phase 1 took any non-constant fd for an anonymous mapping
+  (drivers/node_follow.tl ys_child's tail mapping of the Y file, 1 TiB).
+
+`@mem_input("rpc_ring")` names node/rpc.tl's rs_cap (the RPC ring's
+bytes, the H line's), so the RPC store's tables are a term of the bound.
+
+Forked children are processes of their own: `mem child line L fn F own A M
+total T` per fork reached from main, its block's own arena and mappings
+and its process's bound (the parent's whole bound, which bounds what the
+parent holds at the fork, plus its own; the arena at most its mapping).
+
+Arena regrowth (215, default on, every function): a high-water block that
+replaces an arena buffer (`if CAP < n ... { BUF = ALLOC(c); CAP = c; }`,
+ALLOC arena_alloc or a wrapper of it that never returns 0) must set CAP to
+at least its double (`2 * CAP`, `CAP << k`, `wmul(CAP, 2)`, or a call
+passing CAP to a doubler: a function holding `if ... x < 2 * q { x = 2 *
+q; }` that returns only x after it, node/voter.tl's vt_grow), so what an
+outgrown buffer leaves in the never-freeing arena is at most its final
+size; else 215 at the allocation. bugrev/vt_keep_linear puts 5143bacc's
+`nd_alloc(n + 64)` back into vt_keep_slot.
+
+Escapes, explicit and counted (`mem escapes`, the report's trusted_once and
+trusted_grow): `@mem_once("reason")` on a function whose body runs at most
+once in the process by an argument no rule makes (node/fpx.tl fpx_init:
+two flags), and `@mem_grow("reason")` on a function whose regrow blocks
+grow by less than doubling: node/mempool.tl mp_add, node/rpc_pool.tl
+pl_put, node/val_glue.tl vg_bd_keep and consensus/outcome.tl oc_keep, the
+same leak as 5143bacc, found by 215 and left for the block-path allocation
+work.
+
+`tlc mem0 v` prints every site's bytes per call (`mem s FN line L k K d
+DEST n BYTES CALLEE`) and every walked function's forms (`mem f`), to find
+where a bound comes from.
+
+Memory ratchet: mem_bounded >= 130 programs (scripts/meter.d/mem.sh through scripts/mem-meter.sh: of the 133 test driver programs, src-tl/tests/*.files, those whose whole process bound, `mem total`, tlc mem0 proves finite; it only rises; the 102 -> 100 dip after #787 was three refinement drivers that stopped building without the canary no-op stubs, fixed in 23d5c368 (103); 130 with phase 2's rules).
+
+Memory ratchet: mem_node_causes <= 2 sites (the sites that leave a node build's mappings without a bound: the follower lite 7 and full 8, the validator full 2, xe 26 and disk3 2 at the first count; 2 since phase 2, one in each follower: main's input loop of 10^9 lines around a handler that maps per call; it only falls).
+
+Memory ratchet: mem_node_bounded >= 3 builds (of the node builds, follower lite and full, validator full, xe and disk3, those whose whole bound `mem total` is finite as a form in their inputs: 0 at phase 1, 3 since phase 2, the validator builds; it only rises).
+
+Memory ratchet: mem_escapes <= 6 annotations (@mem_once and @mem_grow in src-tl outside the tests: fpx_init and pax_init, and the four arena regrowths 215 found; it only falls).
 
 Memory ratchet: mem_resident >= 4 mappings (the node builds' fixed mappings counted at their fill counter's capacity: @mem_fill claims that hold, "mem fill ... form" lines; disk3's v3t_aslab, v3t_sslab, v3t_aix and v3t_six at the first count; it only rises).
-
-Memory ratchet: mem_node_causes <= 45 sites (the sites that leave a node build's mappings without a bound: the follower lite 7 and full 8, the validator full 2, xe 26 and disk3 2 at the first count, the validator's and disk3's two in the RPC front's serving loops; it only falls as bounds land).
 
 #### Checks on by default
 
