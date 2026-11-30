@@ -454,6 +454,42 @@ transaction's replay hash for exec (hd_ftk_block) while x3_prep hashes the
 prefix's again. A block whose hot transactions are not its leading run (the
 old path's order) runs only its leading run on the kernel.
 
+## Hot transactions gossiped (TL_XE_GOSSIP=1)
+
+Status: built, Nov 30 2026, off by default. With xe's intake (TL_XE_SRC=1)
+a hot transaction a validator's RPC admitted stayed in that validator's
+admission pool, so with TL_XE_MULTI=1 it waited until that validator led.
+With TL_XE_GOSSIP=1, src-tl/xe/xe_src_adm.tl xsa_pump sends each hot record
+admission admitted (flags hot, sender, admitted; transfer or
+transferWithMemo) to the gossip peers as it reaches the leader's queue: its
+raw bytes and the sender its front worker recovered, in node/val_glue.tl's
+version 2 batch (node_gossip_tx), which a peer admits with that sender
+while its own recovery job runs. A peer pools it from its mempool as a
+general record (xe_in.tl xin_mfeed), whose walk finds it hot (x3_prep).
+Once a finalized block holds it, the sender's admitted copy is freed when
+the selection meets it (xe_src.tl xe_src_gone: mp_was_included), not
+proposed again. Records admission refused and the general tier are not
+gossiped from here, and a peer's copy never reaches its admission, so
+nothing echoes.
+
+Test: tests/xe/multi.sh GOSSIP=1 VERIFY=1 (scripts/test.sh xe_multi_gossip):
+every validator with TL_XE_SRC=1 TL_XE_GOSSIP=1 and admission in the
+consensus process (TL_XE_ADM_PROC=0), the hot transfers (6,400) sent to
+slot 2's RPC only: all admitted and included, and every validator led blocks
+with hot transactions (Hand run: 1,710, 2,133, 750 and 1,807 hot), the
+chain, receipts and full-node import checks as before. GOSSIP=0 sends them
+the same way without TL_XE_GOSSIP: only slot 2 proposes them.
+
+**Not done.** With admission in its own process (TL_XE_ADM_PROC=1, the
+default since 29a20b37) a validator's consensus process cannot index an
+address its own admission never saw (xe_idx.tl xi_get_ax: the account
+index has one writer, admission's process), so peers include the gossiped
+transfers on the generic path (x3_why 67), and TL_XE_VERIFY runs a peer
+block's transfers between such accounts generically too. Feeding gossiped
+records to the peer's admission (a ring from the consensus process to
+admission, as the front workers' staging) or a second index writer would
+lift it.
+
 ## The state root off the leader (deferred root): the store's half built
 
 What still waits on r3 is the leader itself: xg_propose executes a block and seals it in one call, and the seal

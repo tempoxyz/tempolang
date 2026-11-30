@@ -1354,6 +1354,14 @@ if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi_neg; then
   if NEG=1 bash tests/xe/multi.sh > "$T/xe_multi_neg.log" 2>&1; then ok "xe_multi_neg ($(grep 'canary block' "$T/xe_multi_neg.log" | head -n 1 | cut -c20-220))"; else bad xe_multi_neg "$(grep FAIL "$T/xe_multi_neg.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_multi_neg
 fi
+# Hot transactions gossiped (tests/xe/multi.sh GOSSIP=1 VERIFY=1: xe's
+# intake with TL_XE_GOSSIP=1 on every validator, the hot transfers sent to
+# one validator's RPC only; every validator then leads blocks with hot
+# transactions, so the other three had them by gossip).
+if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi_gossip; then
+  if GOSSIP=1 VERIFY=1 bash tests/xe/multi.sh > "$T/xe_multi_gossip.log" 2>&1; then ok "xe_multi_gossip ($(grep 'xe proposals with' "$T/xe_multi_gossip.log" | head -n 1 | cut -c10-200))"; else bad xe_multi_gossip "$(grep FAIL "$T/xe_multi_gossip.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_multi_gossip
+fi
 
 # One keep-alive sender's answer latency through xe's intake (tests/xe/lat.sh:
 # a lone xe validator answering requests sent one at a time, every one

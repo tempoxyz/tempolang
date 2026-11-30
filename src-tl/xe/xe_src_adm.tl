@@ -152,17 +152,71 @@ fn xsa_pump() -> u64 {
         return 0;
     }
     let n = xq_full_n(f);
+    let g = xsa_gos_on();
     let i = 0;
     while i < n && i < XSA_N fuel XSA_N {
         let r = xe_ld32(xq_at(c, f, i, 4)) & XSA_NM;
         if xsa_st[r] == 0 {
             xsa_push(r);
+            if g == 1 {
+                xsa_gossip(r);
+            }
         }
         i = i + 1;
     }
     xq_rel(c, f, n);
     xsa_n_in = wadd(xsa_n_in, n);
     return n;
+}
+
+// TL_XE_GOSSIP=1 (default off): each hot transaction admission admitted
+// (flags hot, sender and admitted; transfer or transferWithMemo) goes to
+// the gossip peers as it reaches the leader's queue (xsa_pump), its raw
+// bytes and the sender its front worker recovered in node/val_glue.tl's
+// gossip batch (node_gossip_tx, version 2: a peer admits it with that
+// sender while its own recovery job runs). Without it a hot transaction
+// sent to one validator waits in that validator's pool until it leads
+// (TL_XE_MULTI=1). A peer pools it from its mempool as a general record,
+// whose walk finds it hot (xe_x3.tl x3_prep); once a peer's finalized
+// block included it, our own admitted copy is freed when the selection
+// meets it (xe_src.tl xe_src_gone: mp_was_included), not proposed again.
+// What admission refused, the general tier and peers' copies are not
+// gossiped from here (the general tier reached the mempool another way).
+var xsa_kgos: [u8; 16] = "TL_XE_GOSSIP=";
+var xsa_gos: u64;              // 0 unread, 1 off, 2 on
+var xsa_n_gos: u64;            // hot transactions gossiped
+
+// 1 when TL_XE_GOSSIP=1 (read once).
+fn xsa_gos_on() -> u64 {
+    if xsa_gos == 0 {
+        xsa_gos = 1;
+        if imp_env(bufaddr(xsa_kgos), 13, 0) == 1 {
+            xsa_gos = 2;
+        }
+    }
+    if xsa_gos == 2 {
+        return 1;
+    }
+    return 0;
+}
+
+// Admitted ref r to the gossip peers when it is a hot transaction: 1 sent.
+fn xsa_gossip(r: u64) -> u64 {
+    let x = xe_src_rec(r);
+    let f = xr_flags(x);
+    let kind = (f >> XR_K_SHIFT) & 15;
+    if (f & 7) != 7 || (kind != XR_K_TRANSFER && kind != XR_K_MEMO) {
+        return 0;
+    }
+    let n = xr_raw_len(x);
+    if n < 2 || n > XAD_RAWC {
+        return 0;
+    }
+    pl_sink_from = x + XR_SENDER;
+    let q = node_gossip_tx(xe_src_raw(r, n), n);
+    pl_sink_from = 0;
+    xsa_n_gos = wadd(xsa_n_gos, q);
+    return q;
 }
 
 // Before each selection (xe_src_v0_feed): what admission's last step

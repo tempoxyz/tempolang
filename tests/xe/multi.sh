@@ -51,6 +51,18 @@
 # other three must refuse that block through xe's verify path (an XV line
 # with code 27, E_STATE_ROOT, and hot > 0, and their X line for it), and
 # the chain checks hold without it.
+# GOSSIP=1 runs every validator with xe's intake (TL_XE_SRC=1) and
+# TL_XE_GOSSIP=1 (src-tl/xe/xe_src_adm.tl xsa_gossip), and sends each step's
+# hot transfers to slot 2's RPC only (eth_sendRawTransaction over keep-alive
+# connections, tests/xe/big_post.py; the protocol-nonce ones still go to the
+# mempool files): every one must be admitted, and the check that every
+# validator led blocks with hot transactions through xe then holds only if
+# slot 2 gossiped them to the other three. GOSSIP=0 sends them the same way
+# without TL_XE_GOSSIP (the control: only slot 2 can propose them).
+# GOSSIP runs admission in the consensus process (TL_XE_ADM_PROC=0, as
+# GOSSIP_ADM says): with admission's own process the consensus process
+# cannot index an address its admission never saw (xe_idx.tl xi_get_ax), so
+# a peer includes the gossiped transfers but on the generic path.
 # usage: bash tests/xe/multi.sh   env: VAL (an xe validator ELF), REF (a
 #        STATE_FILES=full one; both built when unset), VAL_ENV (default
 #        "TL_XE=3 TL_XE_MULTI=1"; OFF=1: "TL_XE=3"), PER (2), HOT (200),
@@ -63,6 +75,8 @@ R=$(cd "$(dirname "$0")/../.." && pwd -P)
 cd "$R"
 VAL_K=${VAL_K:-3}; [ "${OFF:-0}" != 1 ] || VAL_K=${VAL_K_OFF:-300}; PER=${PER:-2}; HOT=${HOT:-200}; FEEDS=${FEEDS:-8}; FEED_MS=${FEED_MS:-1500}; WAIT=${WAIT:-240}; B=${PORT:-19480}
 [ "${NEG:-0}" != 1 ] || VERIFY=1; NEG_SLOT=${NEG_SLOT:-3}
+GOS=${GOSSIP:-}
+if [ -n "$GOS" ]; then XE_ADD="TL_XE_SRC=1 TL_XE_ADM_PROC=${GOSSIP_ADM:-0}"; [ "$GOS" = 1 ] && XE_ADD="$XE_ADD TL_XE_GOSSIP=1"; else XE_ADD=; fi
 if [ "${OFF:-0}" = 1 ]; then VAL_ENV=${VAL_ENV-TL_XE=3}; elif [ "${VERIFY:-0}" = 1 ]; then VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=1 TL_XE_VERIFY=1}; else VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=1}; fi
 if [ -n "${W:-}" ]; then mkdir -p "$W"; W=$(cd "$W" && pwd -P); else W=$(mktemp -d "${TMPDIR:-/tmp}/xe_multi.XXXXXX"); fi
 SLOTS="2 3 4 5"
@@ -94,7 +108,7 @@ one() { # one <out> <files under src-tl>: build0 with the seed compiler
 KEYS=$W/keys; LOAD=$W/load
 one "$KEYS" rt.tl sys.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl crypto/ecrecover.tl drivers/node_keys.tl
 one "$LOAD" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl drivers/node_load.tl
-echo "xe_multi: VAL=$VAL ($VAL_ENV) REF=$REF W=$W"
+echo "xe_multi: VAL=$VAL ($VAL_ENV $XE_ADD) REF=$REF W=$W"
 
 # ---------------------------------------------------------------- inputs
 G=$W/genesis.json
@@ -121,7 +135,7 @@ for i in $SLOTS; do
   { echo "M $W/m$i"; echo "H $((B + i))"; echo "G *"; echo "K $VAL_K"; cat "$W/g.lines"; } > "$W/in$i"
   XENV=; [ "${NEG:-0}" != 1 ] || [ "$i" != "$NEG_SLOT" ] || XENV=TL_XE_CANARY=1
   # shellcheck disable=SC2086
-  setsid env $VAL_ENV $XENV "$VAL" "8${i}00" "$(cat "$W/key$i")" "$W/share$i" "$G" 100000 "$W/j$i" 2000 0 < "$W/in$i" >> "$W/o$i" 2>> "$W/e$i" &
+  setsid env $VAL_ENV $XE_ADD $XENV "$VAL" "8${i}00" "$(cat "$W/key$i")" "$W/share$i" "$G" 100000 "$W/j$i" 2000 0 < "$W/in$i" >> "$W/o$i" 2>> "$W/e$i" &
   PIDS="$PIDS $!"
 done
 rpc() { curl -sf -m 30 -X POST -H 'content-type: application/json' --data-binary @- "http://127.0.0.1:$1"; }
@@ -138,20 +152,31 @@ done
 ok "four validators finalizing (heads $(for i in $SLOTS; do printf '%s ' "$(head_of "$i")"; done)) after $(( ($(now_ms) - T0) / 1000 )) s"
 
 # ---------------------------------------------------------------- load
-s=0
+s=0; : > "$W/hot.ans"
 while [ $s -lt "$FEEDS" ]; do
-  q=0
+  q=0; : > "$W/hot.tx"
   for i in $SLOTS; do
     a=$(( s * NP / FEEDS )); b=$(( (s + 1) * NP / FEEDS ))
-    { sed -n "$((a + 1)),${b}p" "$W/proto$i"
-      { echo "C 1337 40000000000 300000 $(date +%s) $HOT $(( 1000000 * (q + 1) + s * HOT )) 60 0 0 0 0 0 0 $P1 $P0 0 0 1"; cat "$W/keys$i"; } |
-        "$LOAD" | awk '$1 == "X" { print "T", $4 }'; } > "$W/step"
+    sed -n "$((a + 1)),${b}p" "$W/proto$i" > "$W/step"
+    { echo "C 1337 40000000000 300000 $(date +%s) $HOT $(( 1000000 * (q + 1) + s * HOT )) 60 0 0 0 0 0 0 $P1 $P0 0 0 1"; cat "$W/keys$i"; } |
+      "$LOAD" | awk '$1 == "X" { print $4 }' > "$W/hstep"
+    # GOSSIP: the hot ones to slot 2's RPC only (below), else to the mempool files
+    if [ -n "$GOS" ]; then cat "$W/hstep" >> "$W/hot.tx"; else sed 's/^/T /' "$W/hstep" >> "$W/step"; fi
     nx=$(( i == 5 ? 2 : i + 1 ))
     cat "$W/step" >> "$W/m$i"; cat "$W/step" >> "$W/m$nx"
     q=$((q + 1))
   done
+  if [ -n "$GOS" ]; then
+    python3 -I tests/xe/big_post.py $((B + 2)) "$W/hot.tx" "$W/hot.a1" 8 32 || :
+    cat "$W/hot.a1" >> "$W/hot.ans"
+  fi
   s=$((s + 1)); sleep "$(awk -v m="$FEED_MS" 'BEGIN { printf "%.3f", m / 1000 }')"
 done
+if [ -n "$GOS" ]; then
+  na=$(grep -c '"result":"0x[0-9a-f]\{64\}"' "$W/hot.ans" || :)
+  [ "$na" = $((4 * HOT * FEEDS)) ] && ok "slot 2's RPC admitted all $na hot transfers sent to it (TL_XE_SRC=1$([ "$GOS" = 1 ] && echo ', TL_XE_GOSSIP=1'))" ||
+    bad "slot 2's RPC admitted $na of $((4 * HOT * FEEDS)) hot transfers: $(grep -v '"result":"0x' "$W/hot.ans" | head -n 2 | tr '\n' ' ' | cut -c1-200)"
+fi
 # the chain's transactions over slot 2's RPC (heights 1..h)
 chain_txs() {
   local h=$1 a=1 b n=0 c
