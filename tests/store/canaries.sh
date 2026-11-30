@@ -21,7 +21,7 @@ run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 
 # build OUT DIR: the canary driver from the store files (and rlp.tl)
 # in DIR.
 build() {
-    "$TLC" build0 src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl $2/rlp.tl $2/mpt.tl $2/mpt_mem.tl \
+    "$TLC" build0 src-tl/units.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl $2/rlp.tl $2/mpt.tl $2/mpt_mem.tl \
         $2/state_root.tl $2/lines.tl $2/kv_rng.tl $2/state.tl $2/state_r3_none.tl \
         $S/drivers/store_canaries.tl -o "$1.sc" >/dev/null 2>&1 || return 1
 }

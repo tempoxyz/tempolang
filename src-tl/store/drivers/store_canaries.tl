@@ -631,11 +631,5 @@ fn main() -> u64 {
     return sc_root();
 }
 
-// This program lists no rt.tl, so the units its store files are typed in
-// (rt.tl's "Domain units") are declared here, as rt.tl declares them.
-unit Nonce;
-unit BlockNum;
-unit Len;
-unit Off + Len;
-unit StateRoot;
-unit CodeHash;
+// This program lists no rt.tl: its builds list src-tl/units.tl for the units
+// its store files are typed in.
