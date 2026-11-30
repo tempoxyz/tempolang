@@ -6247,6 +6247,33 @@ callers' bounds); the node scorecard counts them (`cost_assumed`, a `max` ratche
   throughput on the bench box (tl0c/target_zen4.tl, below), a `@cost` callee TZ_CPI_CC per instruction.
   It is reported, not checked.
 
+- **Size globals** (cost.tl ic_g*): an `@insns` form may also name a scalar global (a `var g: u64`
+  the program declares; a name with no var is 60 when the form is read, a var that is no scalar 60 at
+  the check), the length of a live collection that is no parameter, such as the transaction's
+  dirty-list counts sx_dln, sx_nln, sx_dlen (`@insns(80 + 125 * sx_dln + 125 * sx_nln + 119 *
+  sx_dlen)` on exec/tempo.tl tp_wb_bat_direct). It takes a position past the function's parameters
+  (still the first 8 positions in all). A loop bounded by g, or by a local whose declaration chain
+  ends at g (ic_lin_def, ic_lin_loc, as for a parameter), counts g as a size in function f when g keeps
+  its value through every call of f (ic_gfix): no function on f's call graph, f included, stores it
+  (safety.tl sf_mods, which reads every body, @trusted, @legacy, @cost, @jit and @event ones too),
+  nothing takes its address, and f reaches no call through a pointer (sf_mall; the generated code of a
+  `@modifies_assumed` function's call2 is assumed to store no global, as sf_gh_call assumes it). A
+  function with no form of its own takes a position for g the first time its walk counts it, so a
+  callee's term in g reaches its caller: a call substitutes the caller's own position for it where g
+  keeps its value through the caller too, else g's range (sf_ghi: its `@range`, its type, an inferred
+  bound), else no bound (137). An inlined body's loop over g, and a global read in an inlined call's
+  argument, resolve against the function being walked the same way. So a per-transaction function
+  budgeted in its own lists is over its budget (136) when a loop in it, or in a callee, runs over the
+  whole cache's count instead (acct_count, sx_n: a size the form does not name, counted at its range):
+  bugrev/aara_write_back_all_214 and aara_bw_clear_probe_432. A program whose forms name no global
+  counts exactly as before (bounds, reports and binaries identical over every validator build and
+  every tests/tl0 and tests/safety insns program). Tests: tests/tl0 insns_glob (a loop over a size
+  global, a local copy of it, a caller taking a callee's term through, a caller that stores the global
+  counting it at its range; single-stepped at sizes 0, 1, 2, 7, 100, 1,000 and 4,095: within 1 to 3
+  instructions of each form), insns_glob_over (136: another global's loop), insns_glob_stored (136: a
+  callee stores it), insns_glob_call2 (136: a call through a pointer on the way), insns_glob_massumed (136: a
+  `@modifies_assumed` function's own store still counts; insns_glob_massumed_ok, without it, keeps
+  the size) and insns_glob_bad (60: an array named).
 - **Linear budgets** (sizes, as tl-ledger's AARA `cost (RES C + K * len(xs))`): `@insns` and `@cost` also
   take a linear form in the function's u64 parameters, terms joined by `+` in any order, each a product of
   numbers and consts with at most one parameter (`@insns(40 + 12 * n)`, `K * p + C`, `p * K`, a bare `p`

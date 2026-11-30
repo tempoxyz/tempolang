@@ -175,6 +175,24 @@ var ic_cstl: [u64; SYM_CAP];
 var ic_ins_lp: u64;
 var ic_cst_lp: u64;
 var ic_lin_lp: u64;              // the entry + 1 ic_lin_parse filled
+// ---- size globals (ic_g*, docs/ARCHITECTURE.md "Static instruction
+// budgets") ----
+// An @insns form may name a scalar u64 global declared before the fn (a
+// live collection's length, such as the transaction's dirty-list count):
+// it takes a position past the fn's parameters, below IC_NP. A loop
+// bounded by it counts it as a size where it keeps its value through the
+// walked function (ic_gfix: neither the function nor anything it reaches
+// stores it, safety.tl's sf_mods), and a call of a function whose form has
+// it substitutes the caller's own position for it there, else its range
+// (sf_ghi). A program whose @insns forms name no global (ic_ngsz 0) counts
+// as before.
+var ic_lpg: [u64; 32768];        // per stated form position: the global + 1 (0: a parameter)
+var ic_gsz: [u8; SYM_CAP];       // named as a size by an @insns form
+var ic_ngsz: u64;
+var ic_lin_gok: u64;             // ic_lin_parse may name globals (@insns)
+var ic_gmap: [u64; 524288];      // MAX_FN * IC_NP: per function, the global + 1 at a position past its parameters
+var ic_gseed: [u8; MAX_FN];      // ic_gmap took the function's own @insns form
+var ic_gnp: [u8; MAX_FN];        // its parameter count + 1 (ic_npar_f)
 // @event("reason"): per function symbol; pending; functions marked.
 var ic_evf: [u8; SYM_CAP];
 var ic_ev_p: u64;
@@ -503,7 +521,7 @@ var ic_qd: u64;
 }
 
 // The name symbol of parameter position j after name token ft, or SF_NONE.
-@total fn ic_lin_pname(ft: u64, j: u64) -> u64 {
+@total fn ic_lin_pname0(ft: u64, j: u64) -> u64 {
     if ft >= MAX_TOK - 2 {
         return SF_NONE;
     }
@@ -544,6 +562,217 @@ var ic_qd: u64;
     return SF_NONE;
 }
 
+// The name at position j of the fn whose name token is ft: its parameter,
+// else the size global its walk or its @insns form put there, or SF_NONE.
+@total fn ic_lin_pname(ft: u64, j: u64) -> u64 {
+    let n = ic_lin_pname0(ft, j);
+    if n != SF_NONE || ic_ngsz == 0 || j >= IC_NP || ft >= MAX_TOK {
+        return n;
+    }
+    let s = tok_val[ft];
+    if s >= SYM_CAP {
+        return SF_NONE;
+    }
+    let f1 = sf_fi[s];
+    if f1 == 0 || f1 > SF_FN || f1 > MAX_FN {
+        return SF_NONE;
+    }
+    ic_gsd(f1 - 1);
+    let x = (f1 - 1) * IC_NP + j;
+    if x >= 524288 {
+        fail_at(1, 0);
+    }
+    let g = ic_gmap[x];
+    if g == 0 {
+        return SF_NONE;
+    }
+    return g - 1;
+}
+
+// The number of parameters after name token ft (IC_NP when more).
+@total fn ic_lin_npar(ft: u64) -> u64 {
+    let j = 0;
+    while j < IC_NP fuel IC_NP {
+        if ic_lin_pname0(ft, j) == SF_NONE {
+            return j;
+        }
+        j = j + 1;
+    }
+    return IC_NP;
+}
+
+// Function index f's parameter count (IC_NP when more).
+@total fn ic_npar_f(f: u64) -> u64 {
+    if f >= MAX_FN {
+        fail_at(1, 0);
+    }
+    let c = ic_gnp[f];
+    if c != 0 {
+        return c - 1;
+    }
+    let n = ic_lin_npar(ic_lin_ft(f));
+    ic_gnp[f] = n + 1;
+    return n;
+}
+
+// Function index f's positions past its parameters take its own @insns
+// form's globals first (once), so its walk's form lines up with it.
+@total fn ic_gsd(f: u64) -> u64 {
+    if f >= MAX_FN {
+        fail_at(1, 0);
+    }
+    if ic_gseed[f] != 0 {
+        return 0;
+    }
+    ic_gseed[f] = 1;
+    let s = fl_sym[f];
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let lp = ic_budl[s];
+    if lp == 0 || lp > IC_LPN {
+        return 0;
+    }
+    let b = (lp - 1) * IC_NP;
+    let j = 0;
+    while j < IC_NP fuel IC_NP {
+        let x = b + j;
+        let y = f * IC_NP + j;
+        if x >= 32768 || y >= 524288 {
+            fail_at(1, 0);
+        }
+        if ic_lpg[x] != 0 {
+            ic_gmap[y] = ic_lpg[x];
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Size global g's position in function index f (taking the first free one
+// past its parameters), or SF_NONE when none is free.
+@total fn ic_gpos(f: u64, g: u64) -> u64 {
+    if f >= MAX_FN || g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    ic_gsd(f);
+    let j = ic_npar_f(f);
+    let free = SF_NONE;
+    while j < IC_NP fuel IC_NP {
+        let y = f * IC_NP + j;
+        if y >= 524288 {
+            fail_at(1, 0);
+        }
+        if ic_gmap[y] == g + 1 {
+            return j;
+        }
+        if ic_gmap[y] == 0 && free == SF_NONE {
+            free = j;
+        }
+        j = j + 1;
+    }
+    if free < IC_NP {
+        let y = f * IC_NP + free;
+        if y >= 524288 {
+            fail_at(1, 0);
+        }
+        ic_gmap[y] = g + 1;
+    }
+    return free;
+}
+
+// The size global at position j of function symbol s's walked form, or
+// SF_NONE (a parameter's position, or none there).
+@total fn ic_lin_gat(s: u64, j: u64) -> u64 {
+    if ic_ngsz == 0 || s >= SYM_CAP || j >= IC_NP {
+        return SF_NONE;
+    }
+    let h1 = ic_fi[s];
+    if h1 == 0 || h1 > MAX_FN {
+        return SF_NONE;
+    }
+    if j < ic_npar_f(h1 - 1) {
+        return SF_NONE;
+    }
+    let x = (h1 - 1) * IC_NP + j;
+    if x >= 524288 {
+        fail_at(1, 0);
+    }
+    let g = ic_gmap[x];
+    if g == 0 {
+        return SF_NONE;
+    }
+    return g - 1;
+}
+
+// Whether size global g keeps its value through any call of function index
+// f: a scalar whose address nothing takes, that neither f nor anything it
+// reaches stores (safety.tl sf_mods: a store "g = ..." anywhere on the
+// call graph, @trusted, @legacy, @cost and @event bodies included; a call
+// through a pointer stores every global, sf_mall, but under
+// @modifies_assumed, whose generated code tests/jit_stores checks).
+@total fn ic_gfix(f: u64, g: u64) -> u64 {
+    if f >= MAX_FN || g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if ic_gsz[g] == 0 || sf_mok == 0 || f >= n_fl || f >= SF_FN || !sf_gscalar(g) || es_gad[g] != 0 {
+        return 0;
+    }
+    if sf_mall[f] != 0 {
+        return 0;
+    }
+    let b = sf_gix[g];
+    if b == 0 {
+        return 1;
+    }
+    if b > sf_ncap {
+        return 0;
+    }
+    let bi = b - 1;
+    let x = f * sf_gw + bi / 64;
+    if x >= SF_MBW {
+        fail_at(1, 0);
+    }
+    return ((sf_mb[x] >> (bi % 64)) & 1) == 0;
+}
+
+// Whether function index f's body declares a local named s.
+@total fn ic_lin_haslet(f: u64, s: u64) -> u64 {
+    if f >= MAX_FN || f >= SF_FN {
+        fail_at(1, 0);
+    }
+    let t = sf_bs[f];
+    let e = sf_be[f];
+    if t == 0 || e >= MAX_TOK - 1 {
+        return 1;
+    }
+    while t < e fuel MAX_TOK {
+        if sf_tk(t) == TK_IDENT && sf_tv(t) == s && sf_iskw(t - 1, S_LET) {
+            return 1;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Name s read in function index f's code as a size global that keeps its
+// value there (ic_gfix): its position in f, else SF_NONE.
+@total fn ic_lin_gfixed(f: u64, s: u64) -> u64 {
+    if ic_ngsz == 0 || s >= SYM_CAP {
+        return SF_NONE;
+    }
+    if ic_gsz[s] == 0 || f >= MAX_FN || f >= SF_FN {
+        return SF_NONE;
+    }
+    if ic_lin_pidx(ic_lin_ft(f), s) != SF_NONE || ic_lin_haslet(f, s) {
+        return SF_NONE;
+    }
+    if !ic_gfix(f, s) {
+        return SF_NONE;
+    }
+    return ic_gpos(f, s);
+}
+
 // The position (below IC_NP) of function index f's parameter s when f's
 // body never assigns it nor declares a local of its name, else SF_NONE: a
 // size that keeps its value on entry.
@@ -552,6 +781,9 @@ var ic_qd: u64;
         fail_at(1, 0);
     }
     let j = ic_lin_pidx(ic_lin_ft(f), s);
+    if j == SF_NONE {
+        return ic_lin_gfixed(f, s);
+    }
     if j >= IC_NP {
         return SF_NONE;
     }
@@ -645,7 +877,15 @@ var ic_qd: u64;
     if x >= 524288 {
         fail_at(1, 0);
     }
-    if ic_qtrip(ic_peh[x], ic_fbr, ic_fbk) > sf_sadd(nt, nt / 64) {
+    // a size global's position: its range (it keeps its value through f)
+    let eh = ic_peh[x];
+    if ic_ngsz != 0 && p - 1 >= ic_npar_f(f) {
+        let g = ic_gmap[x];
+        if g != 0 && g - 1 < SYM_CAP {
+            eh = sf_ghi(g - 1);
+        }
+    }
+    if ic_qtrip(eh, ic_fbr, ic_fbk) > sf_sadd(nt, nt / 64) {
         return 0;
     }
     ic_itp = p;
@@ -1080,6 +1320,7 @@ fn ic_lin_parse() -> u64 {
         }
         ic_lpk[b + j] = 0;
         ic_lpd[b + j] = 0;
+        ic_lpg[b + j] = 0;
         j = j + 1;
     }
     let c = 0;
@@ -1117,6 +1358,9 @@ fn ic_lin_parse() -> u64 {
             c = ce_fold(P_PLUS, c, m);
         } else {
             let q = ic_lin_pidx(ft, name);
+            if q == SF_NONE && ic_lin_gok != 0 {
+                q = ic_lin_gname(ft, b, name);
+            }
             if q >= IC_NP {
                 t0_fail(60);
             }
@@ -1144,12 +1388,76 @@ fn ic_lin_parse() -> u64 {
     return c;
 }
 
-// @insns(N) or @insns(C + K * p): after "insns".
+// Whether the program declares "var g:" anywhere (the tokens are all lexed
+// before the attributes are read; gv_def is set later).
+@total fn ic_lin_isvar(g: u64) -> u64 {
+    let i = 0;
+    while i < MAX_TOK fuel MAX_TOK {
+        if i >= MAX_TOK - 2 {
+            return 0;
+        }
+        let k = tok_kind[i];
+        if k == TK_EOF {
+            return 0;
+        }
+        if k == TK_IDENT && tok_val[i] == S_VAR && tok_kind[i + 1] == TK_IDENT && tok_val[i + 1] == g && tok_kind[i + 2] == TK_P && tok_val[i + 2] == P_COLON {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A name other than a parameter in the @insns form being parsed (pool
+// entry at b, the fn's name token ft): a size global, at a position past
+// the parameters (the form's own, else the next free one); SF_NONE (60)
+// when none is free or the program declares no var of its name. ic_check
+// rejects one that is no scalar global (60).
+@total fn ic_lin_gname(ft: u64, b: u64, g: u64) -> u64 {
+    if g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if ic_lin_isvar(g) == 0 {
+        return SF_NONE;
+    }
+    let j = ic_lin_npar(ft);
+    let free = SF_NONE;
+    while j < IC_NP fuel IC_NP {
+        let x = b + j;
+        if x >= 32768 {
+            fail_at(1, 0);
+        }
+        if ic_lpg[x] == g + 1 {
+            return j;
+        }
+        if ic_lpg[x] == 0 && free == SF_NONE {
+            free = j;
+        }
+        j = j + 1;
+    }
+    if free >= IC_NP {
+        return SF_NONE;
+    }
+    let y = b + free;
+    if y >= 32768 {
+        fail_at(1, 0);
+    }
+    ic_lpg[y] = g + 1;
+    if ic_gsz[g] == 0 {
+        ic_gsz[g] = 1;
+        ic_ngsz = sf_sadd(ic_ngsz, 1);
+    }
+    return free;
+}
+
+// @insns(N) or @insns(C + K * p): after "insns". p may be a size global.
 fn ic_attr_insns() -> u64 {
     if eat_p(P_LP) == 0 {
         t0_fail(60);
     }
+    ic_lin_gok = 1;
     let v = ic_lin_parse();
+    ic_lin_gok = 0;
     want_p(P_RP);
     if v >= IC_UNB {
         t0_fail(60);
@@ -2688,6 +2996,19 @@ var ic_ra: u64;
         if h1 == 0 || h1 > MAX_FN || h1 > SF_FN {
             return 0;
         }
+        if ic_ngsz != 0 && ic_lin_pidx(ic_lin_ft(h1 - 1), s) == SF_NONE {
+            // a size global the inlined body reads: as f reads it, unless
+            // the body declares a local of its name
+            if ic_lin_haslet(h1 - 1, s) == 0 {
+                let qg = ic_lin_gfixed(f, s);
+                if qg < IC_NP {
+                    ic_rq = qg;
+                    ic_rm = m;
+                    ic_ra = a;
+                }
+            }
+            return 0;
+        }
         let j = ic_lin_fixed(h1 - 1, s);
         if j >= IC_NP {
             return 0;
@@ -2759,7 +3080,18 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
                 let t = ic_lin_arg(at, j);
                 ic_rh = SF_INF;
                 ic_rq = SF_NONE;
-                if t < MAX_TOK {
+                let gg = ic_lin_gat(s, j);
+                if gg != SF_NONE {
+                    // a size global of the callee: the caller's own where it
+                    // keeps its value through the caller, else its range
+                    ic_rm = 1;
+                    ic_ra = 0;
+                    let gh = sf_ghi(gg);
+                    if gh < T0_U64_MAX {
+                        ic_rh = gh;
+                    }
+                    ic_rq = ic_lin_gfixed(f, gg);
+                } else if t < MAX_TOK {
                     ic_arg_res(f, t, inl);
                 }
                 let h = ic_rh;
@@ -3398,6 +3730,20 @@ fn ic_eval(f: u64) -> u64 {
                 if inl == 0 && lt != 0 && lt <= IC_NP {
                     sp = lt;
                     spc = c;
+                } else if inl != 0 && inl <= IC_D && lt != 0 && lt <= IC_NP && ic_lin_gat(ic_isym[inl - 1], lt - 1) != SF_NONE {
+                    // a loop of the innermost inlined body bounded by a
+                    // size global: f's own where it keeps its value through
+                    // f, else its range
+                    let gg = ic_lin_gat(ic_isym[inl - 1], lt - 1);
+                    let gh = sf_ghi(gg);
+                    if gh < T0_U64_MAX {
+                        m = sf_min(m, ic_qtrip(gh, c, lk));
+                    }
+                    let qg = ic_lin_gfixed(f, gg);
+                    if qg < IC_NP {
+                        sp = qg + 1;
+                        spc = c;
+                    }
                 } else if inl != 0 && inl <= IC_D && lt != 0 && lt <= IC_NP {
                     // a loop of the innermost inlined body, bounded by its
                     // parameter: that call's argument (f's own parameter
@@ -4472,6 +4818,32 @@ fn ic_fail(code: u64, line: u64, k0: u64, k1: u64) -> u64 {
     return 0;
 }
 
+// Whether function symbol s's @insns form names something that is no
+// scalar global past its parameters (60).
+@total fn ic_gbad(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let lp = ic_budl[s];
+    if lp == 0 || lp > IC_LPN || ic_ngsz == 0 {
+        return 0;
+    }
+    let b = (lp - 1) * IC_NP;
+    let j = 0;
+    while j < IC_NP fuel IC_NP {
+        let x = b + j;
+        if x >= 32768 {
+            fail_at(1, 0);
+        }
+        let g = ic_lpg[x];
+        if g != 0 && (g - 1 >= SYM_CAP || !sf_gscalar(g - 1)) {
+            return 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
 // After gen_program and sf_check: every @insns function's bound against its
 // budget: 136 over it, 137 without one. A linear budget holds when the
 // bound's form is within it coefficient by coefficient, or the constant
@@ -4493,7 +4865,9 @@ fn ic_check() -> u64 {
             fail_at(1, 0);
         }
         let b1 = ic_bud[s];
-        if b1 != 0 {
+        if b1 != 0 && ic_gbad(s) {
+            sf_viol(60, sf_fn_line(i));
+        } else if b1 != 0 {
             ic_need(i);
             let b = b1 - 1;
             let lp = ic_budl[s];

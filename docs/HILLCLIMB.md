@@ -2270,3 +2270,71 @@ BUILD_JOBS=2); the tests below were run again after the rebase onto them:
   straight line; tests/modes/ok_unique.tl's addto 112 to 108. No node
   function is annotated unique (see Uniqueness), so no production code
   changes and no box run was made.
+
+## Implemented: AARA on node code
+
+Goal: the cost checker (tl0c/cost.tl, @insns) should reject the node's own
+unbounded-work bugs, not only certify ledger ops. The gap was that a
+per-transaction or per-block function's real size is usually a live
+collection's length held in a global (the transaction's dirty lists, the
+entries a buffer recorded), not a parameter, so its bound came out in
+capacity constants: the fixed write-back and #214's whole-cache visit both
+counted 65,536 accounts, and a constant budget could not tell them apart.
+
+What landed:
+
+- Size globals in @insns forms (cost.tl ic_g*, docs/ARCHITECTURE.md "Size
+  globals"): `@insns(C + K * g)` may name a scalar global. A loop bounded
+  by g (or by a local copy) counts g as a size where nothing on the
+  function's call graph stores g (safety.tl's existing sf_mods summary:
+  every body, @trusted/@legacy/@cost/@event ones included; a call through
+  a pointer stores everything), and a call substitutes the caller's own g
+  where it keeps its value there too, else g's range. Programs whose forms
+  name no global count exactly as before: check0 output and binaries are
+  identical for the full, pipelined, xe and disk3 validator builds and for
+  every tests/tl0 and tests/safety insns program (408 programs).
+  Single-stepped at sizes 0..4,095, the forms are within 1 to 3
+  instructions of the measured counts.
+- Budgets in the real sizes (4, two files): exec/tempo.tl
+  tp_wb_lists_marked `40 + 75 * sx_dln + 75 * sx_nln + 30 * sx_dlen`,
+  tp_wb_bat_direct `80 + 125 * sx_dln + 125 * sx_nln + 119 * sx_dlen`
+  (the per-transaction write-back, in the transaction's dirty-list counts),
+  tp_bat_add `30 + 90 * na + 104 * ne`; node/handler_par_tail.tl
+  px_bw_unslot `20 + 36 * px_bwn` (the sharded commit's buffer clear, per
+  recorded entry; split out of px_bw_clear, which resets px_bwn after it).
+- Cost-rule bugrevs that put each bug back past the rule that already
+  catches it (the effect grant added), so they measure what the cost
+  checker adds: bugrev/aara_write_back_all_214, aara_bw_clear_probe_432.
+
+Coverage, every unbounded-cost and capacity bug in docs/BUGS.md (cost rule
+before = origin/main with the same edit, which compiles; after = this
+change):
+
+| bug | rule that catches it today | cost rule before | cost rule after |
+|---|---|---|---|
+| #214 per-transaction write-back of the whole cache | 90 (cachescan) | none: compiles | 136, tp_wb_bat_direct over its budget in sx_dln/sx_nln/sx_dlen |
+| #432 clear that probes again | 90 (bwprobe) | none: compiles | 136, px_bw_unslot over 20 + 36 * px_bwn |
+| #50 drain until empty | 65 (fuel) | none | none: each turn feeds whole blocks (vd_on_block runs the EVM, no static bound) |
+| #71 keychain scopes | 65 | none | none: the walk's count comes from calldata; no trip bound under @insns |
+| lane dead tail (propose) | 115 (LnLive) | none | none: amortized (each dead entry unlinked once), not a per-call bound |
+| pool intrinsic fuel, pool quickselect rounds | 65 | none | none: fuel-trap bugs; their bounds are capacity constants already |
+| pipe extra idle, disk3 verify workers, TL_PAR waits | run-time tests | none | none: timing and policy |
+| #133 (tlc recursion) | 67 | none | n/a: compiler |
+| capacity: #59, #460 (3), #226, #214 journal, px_fuel_maxw, #405, #175, #194 | 74, 128, 65, 72, 73, 119, error[limit] | n/a | n/a: full-table policy, not work per call |
+
+Found in today's code: no path over a budget. tp_write_back, tp_wb_run and
+tp_bat_flush have no bound at all (keccak256 over an account's code length,
+which nothing bounds statically), so the write-back's non-batched path
+cannot carry a budget until the code length has one. tp_cache_bound's
+whole-cache reset (sx_reset) runs on the per-transaction path but only past
+half full: amortized, not a bug.
+
+CPU cost of the checks: tlc check0 on the full validator is 4.9 s user
+(282 MB) before and after, within run-to-run noise; the new pass reads
+safety.tl's existing summary, so it adds no fixpoint.
+
+Not done: the memory resource (@mem). Lane 1 asked for it as a second
+component of the same walk's resource vector (not a copy of the walk); the
+design went to lane 1 and to hillclimb/taint (whose size-taint sinks are
+the allocations @mem prices). #50 needs a per-turn bound on vd_on_block
+first.

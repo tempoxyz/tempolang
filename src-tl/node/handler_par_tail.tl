@@ -248,18 +248,25 @@ fn px_bw_clear() -> u64 {
             z = z + 1;
         }
     }
-    // empty the table through its entries, each at the slot px_bw_putw
-    // recorded in it (at 136): no probe, so the order does not matter
-    // (#432: probing again while emptying, an earlier entry's emptied slot
-    // ended a later one's probe and left it in the table, which then
-    // filled up; the probe is @effect(bwprobe), which this holds no grant of)
+    px_bw_unslot();
+    px_bwn = 0;
+    return 0;
+}
+
+// Empties the table through its entries, each at the slot px_bw_putw
+// recorded in it (at 136): no probe, so the order does not matter (#432:
+// probing again while emptying, an earlier entry's emptied slot ended a
+// later one's probe and left it in the table, which then filled up; the
+// probe is @effect(bwprobe), which this holds no grant of). Its budget is
+// per entry recorded (a probe per entry is over it).
+@insns(20 + 36 * px_bwn)
+fn px_bw_unslot() -> u64 {
     let j = 0;
     while j < px_bwn && j < PX_BWMAX fuel PX_BWMAX {
         let e = px_bwe(j);
         store64(px_bwtg() + 8 * (load64(e + 136) & (PX_BWTAB - 1)), 0);
         j = j + 1;
     }
-    px_bwn = 0;
     return 0;
 }
 
