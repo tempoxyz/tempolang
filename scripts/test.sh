@@ -76,7 +76,11 @@ took() { times="$times $1=$((SECONDS - tsec))s"; tsec=$SECONDS; }
 # build NAME FILE...: concatenate (each file, a newline and the 0x1c file
 # separator that scopes priv items) into tl0c.
 build() {
-  local name=$1 f; shift
+  local name=$1 f l; shift
+  # the std modules the files use (scripts/std.sh)
+  l=$(sh scripts/std.sh expand "$@") || return 1
+  # shellcheck disable=SC2086
+  set -- $l
   for f in "$@"; do cat "$f"; printf '\n\034'; done > "$T/$name.src" || return 1
   # Written under another name and moved into place once closed and
   # executable, so no job can exec a program still open for writing.

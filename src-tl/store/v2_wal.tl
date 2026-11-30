@@ -43,6 +43,8 @@
 // segments above it too, 8 a batch with a wipe kept, 9 a WAL file that
 // names another datadir accepted.
 
+use std::bytes;
+
 @deterministic;
 
 const V2W_MAGIC = 0x314C41573256544C;
@@ -214,7 +216,7 @@ fn v2w_encode(block: u64) -> u64 {
             return 0;
         }
         let e2 = v2w_at(o, 40);
-        v2_cp32(e2, cs);
+        std_bytes_cp32(e2, cs);
         pf_w64(e2, 40, 32, len);
         o = wadd(o, 40);
         pf_zero(v2w_at(o, pl), pl);
@@ -342,7 +344,7 @@ fn v2b_root(b: Built) -> Rooted {
             return 0;
         }
     }
-    v2_cp32(bufaddr(v2w_root), bufaddr(v2_pend_root));
+    std_bytes_cp32(bufaddr(v2w_root), bufaddr(v2_pend_root));
     return 1;
 }
 
@@ -480,7 +482,7 @@ fn v2b_apply_do() -> u64 {
     v2_undo_keep();
     v2_commit_tries();
     v2_blk = v2w_block;
-    v2_cp32(bufaddr(v2_root_c), bufaddr(v2w_root));
+    std_bytes_cp32(bufaddr(v2_root_c), bufaddr(v2w_root));
     v2_nbkt = 0;
     v2_pending = 0;
     v2_abort();
@@ -646,10 +648,10 @@ fn v2g_init() -> u64 {
         if st == 1 && (op & V2_OP_WIPE) == 0 {
             rlp_copy_from(a, V2_SAE, 176, bufaddr(v2_rec), 256, 112, 32);
             if (pf_r8(bufaddr(v2_rec), 256, 72) & 2) == 0 {
-                v2_cp32(mpt_sl(a, V2_SAE, 176, 32), bufaddr(v2_eroot));
+                std_bytes_cp32(mpt_sl(a, V2_SAE, 176, 32), bufaddr(v2_eroot));
             }
         } else {
-            v2_cp32(mpt_sl(a, V2_SAE, 176, 32), bufaddr(v2_eroot));
+            std_bytes_cp32(mpt_sl(a, V2_SAE, 176, 32), bufaddr(v2_eroot));
         }
         let ex = 0;
         if (op & V2_OP_PUT) != 0 || ((op & V2_OP_WIPE) == 0 && st == 1) {
@@ -696,7 +698,7 @@ fn v2g_init() -> u64 {
             fresh = 1;
         }
         if fresh == 1 && live == 0 {
-            v2_cp32(mpt_sl(a2, V2_SAE, 176, 32), bufaddr(v2_eroot));
+            std_bytes_cp32(mpt_sl(a2, V2_SAE, 176, 32), bufaddr(v2_eroot));
         } else {
             pf_zero(mpt_sl(a2, V2_SAE, 176, 32), 32);
         }
@@ -780,7 +782,7 @@ fn v2g_same() -> u64 {
             if v2_acct_rec(mpt_sl(a, V2_SAE, 32, 32)) == 1 {
                 rlp_copy_from(a, V2_SAE, 176, bufaddr(v2_rec), 256, 112, 32);
                 if (pf_r8(bufaddr(v2_rec), 256, 72) & 2) == 0 {
-                    v2_cp32(mpt_sl(a, V2_SAE, 176, 32), bufaddr(v2_eroot));
+                    std_bytes_cp32(mpt_sl(a, V2_SAE, 176, 32), bufaddr(v2_eroot));
                 }
                 v2g_srsame = wadd(v2g_srsame, 1);
             }
@@ -798,7 +800,7 @@ var v2g_krefused: u64;            // keeps refused: a storage root unknown
 // The committed value (through the layers, kept ones too) of the slot of
 // hashed owner hk and hashed slot hs into out (zero when absent).
 @span(hk, 32, hs, 32, out, 32) fn v2g_slot_hh(hk: u64, hs: u64, out: u64) -> u64 {
-    v2_zero32(out);
+    std_bytes_zero32(out);
     if v2l_on() == 1 && v2l_slot(hk, hs, out) == 1 {
         return 0;
     }
@@ -821,7 +823,7 @@ var v2g_krefused: u64;            // keeps refused: a storage root unknown
     }
     if pf_fs_find(pg, 4096, hs, out) == PF_BAD {
         v2_corrupt(2);
-        v2_zero32(out);
+        std_bytes_zero32(out);
     }
     return 0;
 }
@@ -892,8 +894,8 @@ var v2g_krefused: u64;            // keeps refused: a storage root unknown
         v2w_rc = rc;
         return 0;
     }
-    v2_cp32(bufaddr(v2w_root), root);
-    v2_cp32(bufaddr(v2_pend_root), root);
+    std_bytes_cp32(bufaddr(v2w_root), root);
+    std_bytes_cp32(bufaddr(v2_pend_root), root);
     return 1;
 }
 
@@ -930,7 +932,7 @@ fn v2b_apply_given(f: WalSync) -> WalApplied {
     v2g_bk_final(v2w_block);
     v2g_drop_wiped();
     v2_blk = v2w_block;
-    v2_cp32(bufaddr(v2_root_c), bufaddr(v2w_root));
+    std_bytes_cp32(bufaddr(v2_root_c), bufaddr(v2w_root));
     v2_pending = 0;
     v2_abort();
     v2g_fins = wadd(v2g_fins, 1);
@@ -1956,7 +1958,7 @@ fn v2_seg_export(block: u64, h: u64) -> u64 {
     pf_w64(hd, V2K_HDR, 8, ns);
     pf_w64(hd, V2K_HDR, 16, na);
     pf_w64(hd, V2K_HDR, 24, v2_acct_n);
-    v2_cp32(mpt_sl(hd, V2K_HDR, 32, 32), bufaddr(v2_pend_root));
+    std_bytes_cp32(mpt_sl(hd, V2K_HDR, 32, 32), bufaddr(v2_pend_root));
     pf_w64(hd, V2K_HDR, 64, block);
     v2k_exports = wadd(v2k_exports, 1);
     return o;
@@ -1968,7 +1970,7 @@ fn v2_seg_export(block: u64, h: u64) -> u64 {
     if pf_r64(b, V2K_HALF, 0) != V2K_MAGIC {
         return 9;
     }
-    v2_cp32(out, mpt_sl(b, V2K_HALF, 32, 32));
+    std_bytes_cp32(out, mpt_sl(b, V2K_HALF, 32, 32));
     return 0;
 }
 
@@ -2078,7 +2080,7 @@ fn v2_keep_import(block: u64, h: u64) -> u64 {
         j = j + 1;
     }
     v2_acct_n = pf_r64(p, V2K_HALF, 24);
-    v2_cp32(bufaddr(v2_pend_root), mpt_sl(p, V2K_HALF, 32, 32));
+    std_bytes_cp32(bufaddr(v2_pend_root), mpt_sl(p, V2K_HALF, 32, 32));
     v2_pending = 1;
     v2_root_ver = v2_stage_ver;
     v2k_imports = wadd(v2k_imports, 1);
@@ -2484,7 +2486,7 @@ fn v2_stage_layer(id: u64) -> u64 {
             let fl = pf_r64(e, V2L_AE, 72) & 255;
             pf_w64(a, V2_SAE, 72, pf_r64(e, V2L_AE, 32));
             rlp_copy_from(a, V2_SAE, 80, e, V2L_AE, 40, 32);
-            v2_cp32(mpt_sl(a, V2_SAE, 112, 32), bufaddr(v2_kempty));
+            std_bytes_cp32(mpt_sl(a, V2_SAE, 112, 32), bufaddr(v2_kempty));
             if (fl & 1) != 0 {
                 rlp_copy_from(a, V2_SAE, 112, e, V2L_AE, 80, 32);
             }
@@ -2712,7 +2714,7 @@ fn v2w_encode_layer(block: u64) -> u64 {
             return 0;
         }
         let e3 = v2w_at(o, 40);
-        v2_cp32(e3, ce);
+        std_bytes_cp32(e3, ce);
         pf_w64(e3, 40, 32, len);
         o = wadd(o, 40);
         pf_zero(v2w_at(o, pl), pl);
@@ -2799,7 +2801,7 @@ fn v2b_promote_do() -> u64 {
     }
     v2l_promote();
     v2_blk = v2w_block;
-    v2_cp32(bufaddr(v2_root_c), bufaddr(v2w_root));
+    std_bytes_cp32(bufaddr(v2_root_c), bufaddr(v2w_root));
     v2u_finals = wadd(v2u_finals, 1);
     return 1;
 }

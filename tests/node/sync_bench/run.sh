@@ -36,7 +36,9 @@ for x in crypto/sha256.tl crypto/bls12381_consts.tl crypto/bls12381_h2c_consts.t
 done
 # as scripts/node-devnet/build-validator.sh: the node's sx_* and np_* names
 REN='s/\bsx_\(init\|slot\|n\|gen\)\b/sxv_\1/g; s/\bnp_\(init\|out\)\b/npv_\1/g; s/\b\(nc\|vc\)_init\b/\1v_init/g'
-{ for x in $HEAD $NODE; do cat "$x"; printf '\n\034'; done
+# the std modules these files use (scripts/std.sh), after HEAD
+STD=$(sh scripts/std.sh deps $HEAD $NODE $NET)
+{ for x in $HEAD $STD $NODE; do cat "$x"; printf '\n\034'; done
   for x in $NET; do sed "$REN" "$x"; printf '\n\034'; done; } > "$OUT/all.tl"
 "$TLC" build0 < "$OUT/all.tl" > "$OUT/bench"
 chmod +x "$OUT/bench"

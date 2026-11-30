@@ -82,6 +82,8 @@
 // again without it, up to PR_TRIES times, then empty; vt_n_build_fallback).
 // pr_ms is the last build's time in ms.
 
+use std::bytes;
+
 @deterministic;
 
 var vt_fee_recipient: u64;  // 20 bytes (zero by default; from T14 pr_fee_own's)
@@ -751,7 +753,7 @@ fn pr_fee_head(t: u64, s: u64) -> u64 {
     }
     na_span(bufaddr(pr_w), fld(c, pf));
     hd_spend(pr_maxw_at(s), pr_g[s], bufaddr(pr_w));
-    prl_cp20(mem_sl(pr_payer_at(s), 32, 0, 20), mem_sl(pr_from_at(s), 32, 0, 20));
+    std_bytes_cp20(mem_sl(pr_payer_at(s), 32, 0, 20), mem_sl(pr_from_at(s), 32, 0, 20));
     return 0;
 }
 
@@ -766,7 +768,7 @@ fn pr_fee_named(t: u64, s: u64) -> u64 {
     if pool_l(ft) != 20 {
         return 1;
     }
-    prl_cp20(mem_sl(pr_ftok_at(s), 32, 0, 20), pool_span(ft, 20));
+    std_bytes_cp20(mem_sl(pr_ftok_at(s), 32, 0, 20), pool_span(ft, 20));
     pr_fk[s] = PrFee.Fixed;
     return 1;
 }
@@ -814,14 +816,14 @@ fn pr_fee_calls(s: u64, hf: u64, aa: u64, self_pay: u64, same: u64) -> u64 {
     // the token it sets, read from the calldata (alloy's abi_decode: the
     // low 20 bytes of the word, trailing bytes allowed)
     if aa == 0 && prl_eq20(to0, mem_sl(hd_afm(), 32, 0, 20)) == 1 && hd_clen[0] >= 36 && hd_sel(0) == 0xe7897444 {
-        prl_cp20(tk, mem_sl(hd_cdata_at(0, 36), 36, 16, 20));
+        std_bytes_cp20(tk, mem_sl(hd_cdata_at(0, 36), 36, 16, 20));
         pr_fk[s] = PrFee.Fixed;
         return 1;
     }
     // TIP-20 transfers to one token name it (a 0x76 tx's only when its
     // sender pays)
     if same == 1 && imp_is_tip20(to0) == 1 && (aa == 0 || self_pay == 1) {
-        prl_cp20(tk, to0);
+        std_bytes_cp20(tk, to0);
         pr_fk[s] = PrFee.Infer;
         return 1;
     }
@@ -830,7 +832,7 @@ fn pr_fee_calls(s: u64, hf: u64, aa: u64, self_pay: u64, same: u64) -> u64 {
     if prl_eq20(to0, mem_sl(hd_adex(), 32, 0, 20)) == 1 && (aa == 0 || hd_ncalls == 1) && hd_clen[0] >= 132 {
         let sw = hd_sel(0);
         if sw == 0xf8856c0f || sw == 0xf0122b75 {
-            prl_cp20(tk, mem_sl(hd_cdata_at(0, 36), 36, 16, 20));
+            std_bytes_cp20(tk, mem_sl(hd_cdata_at(0, 36), 36, 16, 20));
             pr_fk[s] = PrFee.Dex;
             return 1;
         }

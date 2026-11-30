@@ -106,7 +106,9 @@ NC='\|^[[:space:]]*// ct-|!s|^[[:space:]]*//.*$||'
 . "$(dirname "$0")/../testonly.sh"
 # shellcheck disable=SC2086
 testonly_refuse build-validator $HEAD $NODE $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $SNAP $S/node/vpx.tl $S/node/spv.tl $S/net/bparts.tl $S/node/pr_bp.tl $RPC $DP $S/node/val_glue.tl $S/node/val_fin.tl $VGP $JITCK $S/crypto/jit_bound_cp.tl
-{ for x in $HEAD $NODE; do sed "$NC" "$x"; printf '\n\034'; done
+# the std modules these files use (scripts/std.sh), linked after HEAD
+STD=$(sh "$(dirname "$0")/../std.sh" deps $HEAD $NODE $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $SNAP $S/node/vpx.tl $S/node/spv.tl $S/net/bparts.tl $S/node/pr_bp.tl $RPC $DP $S/node/val_glue.tl $S/node/val_fin.tl $VGP $JITCK $S/crypto/jit_bound_cp.tl)
+{ for x in $HEAD $STD $NODE; do sed "$NC" "$x"; printf '\n\034'; done
   for x in $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl; do sed "$NC" "$x"; printf '\n\034'; done
   for x in $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $SNAP $S/node/vpx.tl $S/node/spv.tl $S/net/bparts.tl $S/node/pr_bp.tl $RPC $DP; do sed "$NC" "$x"; printf '\n\034'; done
   sed "$NC" "$S/node/val_glue.tl"; sed "$NC" "$S/node/val_fin.tl"; for x in $VGP; do sed "$NC" "$x"; done; printf '\n\034'

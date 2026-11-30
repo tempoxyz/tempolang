@@ -23,6 +23,8 @@
 // Each returns IfRes.Ok, or the backend's IfRes.Unavailable / IfRes.Invalid.
 // Roots and commits stay the caller's (state_root, the backend's commit).
 
+use std::bytes;
+
 @deterministic;
 
 var xc_n: [u64; 4];
@@ -45,7 +47,7 @@ var xc_ch: [u8; 32];
 
 // v as a big-endian word at p, and back (the low 8 bytes; the rest must be 0).
 @total @span(p, 32) fn xc_word(p: u64, v: u64) -> u64 {
-    xs_zero32(p);
+    std_bytes_zero32(p);
     let k = 0;
     while k < 8 fuel 8 {
         store8(p + 31 - k, (v >> (8 * k)) & 255);
@@ -67,7 +69,7 @@ var xc_ch: [u8; 32];
 @total @span(out32, 32) fn xc_fill(o: XsOwn, kid: u64, k: XsKind, out32: u64) -> u64 {
     xc_count(0, 1);
     if (k == XsKind.Slot) != (xk_kind(kid) == XsKind.Slot) {
-        xs_zero32(out32);
+        std_bytes_zero32(out32);
         return IfRes.Invalid;
     }
     let a = xk_addr(kid);
@@ -77,7 +79,7 @@ var xc_ch: [u8; 32];
     if k == XsKind.Acc {
         return bk_state_config_commitment(a, out32);
     }
-    xs_zero32(out32);
+    std_bytes_zero32(out32);
     if k == XsKind.Del || bk_state_exists(a) == 0 {
         // an absent account: every field zero, the code hash too (not
         // keccak of empty code), which is how xc_put knows to remove it
@@ -85,20 +87,13 @@ var xc_ch: [u8; 32];
     }
     let r = bk_state_account(a, bufaddr(xc_bal), bufaddr(xc_ch));
     if k == XsKind.ABal {
-        xs_cp32(out32, bufaddr(xc_bal));
+        std_bytes_cp32(out32, bufaddr(xc_bal));
     } else if k == XsKind.ANonce {
         xc_word(out32, if_nonce);
     } else {
-        xs_cp32(out32, bufaddr(xc_ch));
+        std_bytes_cp32(out32, bufaddr(xc_ch));
     }
     return r;
-}
-
-@total @span(p, 32) fn xc_z32(p: u64) -> u64 {
-    if (load64(p) | load64(p + 8) | load64(p + 16) | load64(p + 24)) == 0 {
-        return 1;
-    }
-    return 0;
 }
 
 // Ring entry i's value (old 0) or old value (old 1).
@@ -129,7 +124,7 @@ var xc_ch: [u8; 32];
         // the old commitment for an undo and applies nothing (a commitment
         // write would re-create the account as an empty leaf)
         let p = wsub(i, 1);
-        if xw_kind(p) == XsKind.ACh && xw_kid(p) == kid && xc_z32(xc_vp(p, old)) == 1 {
+        if xw_kind(p) == XsKind.ACh && xw_kid(p) == kid && std_bytes_is_zero32(xc_vp(p, old)) == 1 {
             return 1;
         }
         if bk_state_set_config_commitment(a, v) != IfRes.Ok {

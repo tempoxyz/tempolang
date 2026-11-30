@@ -16,6 +16,7 @@ store/mpt.tl
 store/state_root.tl
 store/pages.tl
 store/v2_index.tl
+std/bytes.tl
 store/v2.tl
 store/v2_root.tl
 store/v2_delta.tl

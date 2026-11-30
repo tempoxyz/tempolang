@@ -51,6 +51,8 @@
 //
 // Checked.
 
+use std::bytes;
+
 @deterministic;
 
 const D3E_FE = 128;                // d3_fill_ahead's answer per key: v3t_rd_a's layout (exists @0 | nonce @8 | balance @16 | code hash @48 | cc @80) or a slot's value @0
@@ -345,7 +347,7 @@ fn d3e_isacct(kid: u64) -> u64 {
 }
 
 @span(v, 32) fn d3e_word(v: u64, x: u64) -> u64 {
-    xs_cp32(v, bufaddr(d3e_z));
+    std_bytes_cp32(v, bufaddr(d3e_z));
     store64(v + 24, bswap(x));
     return 0;
 }
@@ -418,16 +420,16 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
 @insns(1795)
 @span(q, 128) fn d3e_fill1(o: V3Own, kid: u64, q: u64) -> u64 {
     let e = d3e_hold(o, kid);
-    xs_cp32(q, bufaddr(d3e_z));
-    xs_cp32(mpt_sl(q, 128, 32, 32), bufaddr(d3e_z));
-    xs_cp32(mpt_sl(q, 128, 64, 32), bufaddr(d3e_z));
-    xs_cp32(mpt_sl(q, 128, 96, 32), bufaddr(d3e_z));
+    std_bytes_cp32(q, bufaddr(d3e_z));
+    std_bytes_cp32(mpt_sl(q, 128, 32, 32), bufaddr(d3e_z));
+    std_bytes_cp32(mpt_sl(q, 128, 64, 32), bufaddr(d3e_z));
+    std_bytes_cp32(mpt_sl(q, 128, 96, 32), bufaddr(d3e_z));
     if d3e_isacct(kid) == 1 {
         let b = bufaddr(d3e_b);
         d3e_rt_aget(e, b);
-        xs_cp32(q, b);
-        xs_cp32(mpt_sl(q, 128, 32, 32), mpt_sl(b, 112, 32, 32));
-        xs_cp32(mpt_sl(q, 128, 64, 32), mpt_sl(b, 112, 64, 32));
+        std_bytes_cp32(q, b);
+        std_bytes_cp32(mpt_sl(q, 128, 32, 32), mpt_sl(b, 112, 32, 32));
+        std_bytes_cp32(mpt_sl(q, 128, 64, 32), mpt_sl(b, 112, 64, 32));
         pf_w64(q, 128, 96, v3t_r(b, 112, 96));
         pf_w64(q, 128, 104, v3t_r(b, 112, 104));
         v3t_w(q, 128, 112, v3t_asrne(e));
@@ -446,7 +448,7 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
 @insns(1461)
 @span(out32, 32) fn xc_fill(o: XsOwn, kid: u64, k: XsKind, out32: u64) -> u64 {
     d3e_owner_x(3);
-    xs_cp32(out32, bufaddr(d3e_z));
+    std_bytes_cp32(out32, bufaddr(d3e_z));
     if (k == XsKind.Slot) != (d3e_isacct(kid) == 0) || k > XsKind.Acc {
         return IfRes.Invalid;
     }
@@ -461,13 +463,13 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
         return IfRes.Ok;
     }
     if k == XsKind.ABal {
-        xs_cp32(out32, mpt_sl(b, 112, 16, 32));
+        std_bytes_cp32(out32, mpt_sl(b, 112, 16, 32));
     } else if k == XsKind.ANonce {
         d3e_word(out32, v3t_r(b, 112, 8));
     } else if k == XsKind.ACh {
-        xs_cp32(out32, mpt_sl(b, 112, 48, 32));
+        std_bytes_cp32(out32, mpt_sl(b, 112, 48, 32));
     } else {
-        xs_cp32(out32, mpt_sl(b, 112, 80, 32));
+        std_bytes_cp32(out32, mpt_sl(b, 112, 80, 32));
     }
     return IfRes.Ok;
 }
@@ -654,9 +656,9 @@ fn d3e_r3_one(p: R3Prod, i: u64, end: u64, old: u64) -> u64 {
     // the commitment: the group's ACC, else zero (an account whose
     // commitment is nonzero always carries ACC)
     let c = bufaddr(d3e_c32);
-    xs_cp32(c, bufaddr(d3e_z));
+    std_bytes_cp32(c, bufaddr(d3e_z));
     if d3e_gacc(i, end) == 1 {
-        xs_cp32(c, d3e_vp(wadd(i, 3), old));
+        std_bytes_cp32(c, d3e_vp(wadd(i, 3), old));
         t = 4;
     }
     let ch = d3e_vp(wadd(i, 2), old);
@@ -844,9 +846,9 @@ fn d3e_of_range(off: Off) -> u64 {
         let gi = d3e_gfind(kid, off, end);
         if gi != D3E_NONE {
             let c = bufaddr(d3e_c32);
-            xs_cp32(c, bufaddr(d3e_z));
+            std_bytes_cp32(c, bufaddr(d3e_z));
             if d3e_gacc(gi, end) == 1 {
-                xs_cp32(c, xw_oldp(wadd(gi, 3)));
+                std_bytes_cp32(c, xw_oldp(wadd(gi, 3)));
             }
             let ex = 1;
             if v3t_zero(xw_oldp(wadd(gi, 2))) == 1 {

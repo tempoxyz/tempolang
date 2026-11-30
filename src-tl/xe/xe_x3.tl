@@ -99,6 +99,8 @@
 // entry, only the ring slots (docs/engine/xe_x3.md "The expired-genesis
 // token").
 
+use std::bytes;
+
 @deterministic;
 
 const X3_AR = 128;                 // an account's cache record
@@ -993,7 +995,7 @@ fn x3_rm_mask() -> u64 {
             if xn_cc(r + 12, v) == 0 {
                 return 0;
             }
-            if xe_w32z(v) == 0 {
+            if std_bytes_is_zero32(v) == 0 {
                 fl = fl | XF_SLOW;
             }
         }
@@ -1072,7 +1074,7 @@ fn x3_rm_mask() -> u64 {
         if xn_rd(fma, r + XA_UKEY, h, v) == 0 {
             return 0;
         }
-        store64(a + X3_AUN, 1 - xe_w32z(v));
+        store64(a + X3_AUN, 1 - std_bytes_is_zero32(v));
         store64(a + X3_AUE, x3_ep);
         x3_l_fill = wadd(x3_l_fill, 1);
     }
@@ -1304,7 +1306,7 @@ fn x3_ring_sync(p0: u64, cnt: u64) -> u64 {
                 return 0;
             }
             store64(x2 + X3_TFL, 0);
-            if xe_w32z(x2 + X3_TOLD) == 0 {
+            if std_bytes_is_zero32(x2 + X3_TOLD) == 0 {
                 store64(x2 + X3_TFL, 1);
                 hd_copy(x2 + X3_TPRE, x2 + X3_TOLD, 32);
                 hd_u64_32(x2 + X3_TPRE + 32, HD_SEEN);
@@ -1343,7 +1345,7 @@ fn x3_ring_sync(p0: u64, cnt: u64) -> u64 {
             }
             let rs = xe_ring(ps);
             let sl = x3_rsl(ps);
-            if load64(sl) == x3_ep && xe_w32z(rs) == 0 {
+            if load64(sl) == x3_ep && std_bytes_is_zero32(rs) == 0 {
                 let c = xe_seen_find(mm, rs);
                 if c != 0 && c <= XE_SCAP {
                     xe_seen_del(mm, c - 1);
@@ -1400,7 +1402,7 @@ fn x3_seen_clear() -> u64 {
             let sp = xe_ld32(mem_sl(hl, X3_HLB, 4 * i, 4));
             if sp < XE_RN {
                 let rs = xe_ring(sp);
-                if xe_w32z(rs) == 0 {
+                if std_bytes_is_zero32(rs) == 0 {
                     let c = xe_seen_find(mm, rs);
                     if c != 0 && c <= XE_SCAP {
                         xe_seen_del(mm, c - 1);
@@ -2009,7 +2011,7 @@ fn x3_ring_need(nc: u64) -> u64 {
             fl = 1;
             hd_u64_32(x + X3_TPRE, p);
             hd_u64_32(x + X3_TPRE + 32, HD_RING);
-        } else if gx == 0 && xe_w32z(rs) == 0 && xe_seen_find(mm, rs) == 0 {
+        } else if gx == 0 && std_bytes_is_zero32(rs) == 0 && xe_seen_find(mm, rs) == 0 {
             fl = 2;
             hd_copy(x + X3_TPRE, rs, 32);
             hd_u64_32(x + X3_TPRE + 32, HD_SEEN);
@@ -2143,7 +2145,7 @@ fn x3_ring_need(nc: u64) -> u64 {
             hd_copy(rs1, x1 + X3_TOLD, 32);   // (no cell names a slot not held)
             x3_hold(ps);
             store64(x1 + X3_TFL, 4);
-            if xe_w32z(rs1) == 0 {
+            if std_bytes_is_zero32(rs1) == 0 {
                 xe_pf_seen(mm, load64(rs1));
             }
         } else if f1 == 2 {
@@ -2165,7 +2167,7 @@ fn x3_ring_need(nc: u64) -> u64 {
         if j5 < nc && j5 < PR_MAXTX {
             let x5 = x3_tsp(j5);
             let p5 = load64(x5 + X3_TPOS);
-            if load64(x5 + X3_TFL) == 4 && p5 < XE_RN && xe_w32z(xe_ring(p5)) == 0 {
+            if load64(x5 + X3_TFL) == 4 && p5 < XE_RN && std_bytes_is_zero32(xe_ring(p5)) == 0 {
                 xe_pf_seen(mm, load64(xe_ring(p5)));
             }
         }
@@ -2174,7 +2176,7 @@ fn x3_ring_need(nc: u64) -> u64 {
         if load64(x4 + X3_TFL) == 4 && p4 < XE_RN {
             let rs4 = xe_ring(p4);
             store64(x4 + X3_TFL, 0);
-            if gx == 0 && xe_w32z(rs4) == 0 && xe_seen_find(mm, rs4) == 0 {
+            if gx == 0 && std_bytes_is_zero32(rs4) == 0 && xe_seen_find(mm, rs4) == 0 {
                 store64(x4 + X3_TFL, 3);
                 hd_copy(x4 + X3_TPRE, rs4, 32);
                 hd_u64_32(x4 + X3_TPRE + 32, HD_SEEN);
@@ -2472,7 +2474,7 @@ fn x3_keys(h: u64) -> u64 {
     while i2 < h fuel PR_MAXTX {
         let x2 = x3_tsp(i2);
         store64(x2 + X3_TFL, 0);
-        if xe_w32z(x2 + X3_TOLD) == 0 {
+        if std_bytes_is_zero32(x2 + X3_TOLD) == 0 {
             store64(x2 + X3_TFL, 1);
             if x3_okp[i2] != wadd(load64(x2 + X3_TPOS), 1) {
                 if j2 >= XE_KB {
@@ -3253,20 +3255,20 @@ fn x3_r3_tick(n: u64) -> u64 {
         hd_bl_bits(bl2, load64(tr + XA_BLOOM));
         hd_bl_bits(bl2, xe_bl3(md));
         let p2 = b2 + 270;
-        xe_cp20(p2 + 3, kr + 12);
-        xe_cp32(p2 + 59, sr);
-        xe_cp32(p2 + 92, tr);
+        std_bytes_cp20(p2 + 3, kr + 12);
+        std_bytes_cp32(p2 + 59, sr);
+        std_bytes_cp32(p2 + 92, tr);
         xe_put128(p2 + 125, load64(r + XR_AMT), load64(r + XR_AMT + 8));
         let m2 = b2 + 427;
-        xe_cp20(m2 + 3, kr + 12);
-        xe_cp32(m2 + 59, sr);
-        xe_cp32(m2 + 92, tr);
-        xe_cp32(m2 + 125, memo);
+        std_bytes_cp20(m2 + 3, kr + 12);
+        std_bytes_cp32(m2 + 59, sr);
+        std_bytes_cp32(m2 + 92, tr);
+        std_bytes_cp32(m2 + 125, memo);
         xe_put128(m2 + 158, load64(r + XR_AMT), load64(r + XR_AMT + 8));
         let q2 = b2 + 617;
-        xe_cp20(q2 + 3, fk + 12);
-        xe_cp32(q2 + 59, sr);
-        xe_cp32(q2 + 92, fr);
+        std_bytes_cp20(q2 + 3, fk + 12);
+        std_bytes_cp32(q2 + 59, sr);
+        std_bytes_cp32(q2 + 92, fr);
         xe_put128(q2 + 125, fee, 0);
         if_success = 1;
         if_gas_used = cw >> 8;
@@ -3280,14 +3282,14 @@ fn x3_r3_tick(n: u64) -> u64 {
     hd_bl_bits(bl, load64(sr + XA_BLOOM));
     hd_bl_bits(bl, load64(tr + XA_BLOOM));
     let p = b + 270;
-    xe_cp20(p + 3, kr + 12);
-    xe_cp32(p + 59, sr);
-    xe_cp32(p + 92, tr);
+    std_bytes_cp20(p + 3, kr + 12);
+    std_bytes_cp32(p + 59, sr);
+    std_bytes_cp32(p + 92, tr);
     xe_put128(p + 125, load64(r + XR_AMT), load64(r + XR_AMT + 8));
     let q = b + 427;
-    xe_cp20(q + 3, fk + 12);
-    xe_cp32(q + 59, sr);
-    xe_cp32(q + 92, fr);
+    std_bytes_cp20(q + 3, fk + 12);
+    std_bytes_cp32(q + 59, sr);
+    std_bytes_cp32(q + 92, fr);
     xe_put128(q + 125, fee, 0);
     if_success = 1;
     if_gas_used = cw >> 8;
@@ -3468,7 +3470,7 @@ fn x3_inv() -> u64 {
                     if load64(ar + X3_AUE) == x3_ep {
                         let v2 = x3_s(X3_SV);
                         if xn_jval(j, v2) == 1 {
-                            let nz = 1 - xe_w32z(v2);
+                            let nz = 1 - std_bytes_is_zero32(v2);
                             if nz != load64(ar + X3_AUN) {
                                 store64(ar + X3_AUN, nz);
                                 x3_l_inv = wadd(x3_l_inv, 1);
@@ -3557,7 +3559,7 @@ fn x3_senders() -> u64 {
     }
     let i = 0;
     while i < h && i < PR_MAXTX fuel PR_MAXTX {
-        xe_cp20(mem_sl(m, IMP_KEPT_REC, wmul(i, 32), 20), mem_sl(x3_rec(i), XR_SZ, XR_SENDER, 20));
+        std_bytes_cp20(mem_sl(m, IMP_KEPT_REC, wmul(i, 32), 20), mem_sl(x3_rec(i), XR_SZ, XR_SENDER, 20));
         i = i + 1;
     }
     return h;

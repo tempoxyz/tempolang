@@ -87,6 +87,9 @@
 // store/mpt.tl's entries since a mark when their keys are 0..n-1 in order
 // (the node's receipts trie: xe_pipe.tl xe_rroot).
 
+use std::bytes;
+use std::mem;
+
 @deterministic;
 
 const XSL_HALT = 94;
@@ -219,14 +222,6 @@ var xsl_hroot: [u8; 32];
     store64(d, a);
     store64(d + 8, b);
     store64(d + 12, c);
-    return 0;
-}
-
-@total @span(d, 32, s, 32) fn xsl_cp32(d: u64, s: u64) -> u64 {
-    store64(d, load64(s));
-    store64(d + 8, load64(s + 8));
-    store64(d + 16, load64(s + 16));
-    store64(d + 24, load64(s + 24));
     return 0;
 }
 
@@ -1027,7 +1022,7 @@ fn xsl_nput(t: u64, x: u64, off: Off, p: u64) -> u64 {
             store64(d + i + 24, load64(s + i + 24));
             i = i + 32;
         }
-        xsl_cp32(mpt_sl(d, n, e, 32), mpt_sl(s, n, e, 32));
+        std_bytes_cp32(mpt_sl(d, n, e, 32), mpt_sl(s, n, e, 32));
     }
     return n;
 }
@@ -1188,7 +1183,7 @@ fn xsl_pf(t: u64, x: u64) -> u64 {
         return h + 1;
     }
     xsl_ref[rs] = len;
-    xsl_cp32(mpt_sl(bufaddr(xsl_ref), XSL_REB, rs + 8, 32), mpt_sl(sb, XSL_SBT, o, 32));
+    std_bytes_cp32(mpt_sl(bufaddr(xsl_ref), XSL_REB, rs + 8, 32), mpt_sl(sb, XSL_SBT, o, 32));
     return h;
 }
 
@@ -1429,7 +1424,7 @@ fn xsl_serve(ppid: u64) -> u64 {
                 }
                 e = xsl_root(n, bufaddr(xsl_hroot));
             }
-            xsl_cp32(sh + XSL_S_ROOT, bufaddr(xsl_hroot));
+            std_bytes_cp32(sh + XSL_S_ROOT, bufaddr(xsl_hroot));
             store64(sh + XSL_S_ERR, e);
             store64(sh + XSL_S_DONE, r);
             xo_wake(sh + XSL_S_DONE, 1);
@@ -1457,7 +1452,7 @@ fn xsl_start() -> u64 {
         xsl_serve(me);
         xo_exit(0);
     }
-    if xo_bad(pid) == 1 {
+    if sk_bad(pid) == 1 {
         xsl_sh = 0;
         return 1;
     }
@@ -1519,7 +1514,7 @@ fn xsl_hpost(n: u64) -> u64 {
     while it < 18446744073709551615 fuel 18446744073709551615 {
         let d = load64(sh + XSL_S_DONE);
         if d == q {
-            xsl_cp32(out, sh + XSL_S_ROOT);
+            std_bytes_cp32(out, sh + XSL_S_ROOT);
             return load64(sh + XSL_S_ERR);
         }
         if it > 64 {
@@ -1652,11 +1647,11 @@ fn xsl_prep(n: u64) -> u64 {
     store64(tp + 16, xsl_bswap(0x952ba7f163c4a116));
     store64(tp + 24, xsl_bswap(0x28f55a4df523b3ef));
     let fm = bufaddr(xsl_fm);
-    xsl_bzero32(fm);
+    std_bytes_zero32(fm);
     store8(fm, 0xfe);
     store8(fm + 1, 0xec);
     let ft = bufaddr(xsl_ftok);
-    xsl_bzero32(ft);
+    std_bytes_zero32(ft);
     xsl_cp20(ft, ftok);
     xsl_m_t = xsl_bits1(tp, 32);
     let mt = bufaddr(xsl_mtopic);
@@ -1672,14 +1667,6 @@ fn xsl_prep(n: u64) -> u64 {
     xsl_e80[0] = 0x80;
     keccak256(bufaddr(xsl_e80), 1, bufaddr(xsl_eroot));
     xsl_ready = 1;
-    return 0;
-}
-
-@total @span(d, 32) fn xsl_bzero32(d: u64) -> u64 {
-    store64(d, 0);
-    store64(d + 8, 0);
-    store64(d + 16, 0);
-    store64(d + 24, 0);
     return 0;
 }
 
@@ -1775,7 +1762,7 @@ fn xsl_val(k: u64, p: u64, l: u64) -> u64 {
         return XSL_E_PUT;
     }
     if n == 0 {
-        xsl_cp32(out, bufaddr(xsl_eroot));
+        std_bytes_cp32(out, bufaddr(xsl_eroot));
         return 0;
     }
     let e = xsl_shape(n);
@@ -1896,8 +1883,8 @@ fn xsl_mkey(e: u64, k: u64) -> u64 {
         e = xsl_prep(n);
     }
     if e == 0 && n == 0 {
-        xsl_cp32(out, bufaddr(xsl_eroot));
-        xsl_cp32(mpt_sl(out, 320, 32, 32), bufaddr(xsl_eroot));
+        std_bytes_cp32(out, bufaddr(xsl_eroot));
+        std_bytes_cp32(mpt_sl(out, 320, 32, 32), bufaddr(xsl_eroot));
     } else if e == 0 {
         e = xsl_shape(n);
         if e == 0 {

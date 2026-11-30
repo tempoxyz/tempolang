@@ -89,6 +89,8 @@
 // gap (a status, slow reason, eviction, pointer wrap, probe drain, close
 // or parallel outcome never met) exits 2.
 
+use std::bytes;
+
 const RX_C = 0;                      // model state slots: the root
 const RX_S = 1;                      //   the run
 const RX_A = 2;                      //   abs of the engine
@@ -309,7 +311,7 @@ const RN_WIDE = 29;
 
 // The hash id whose bytes are at p: 0 for zero bytes, XR_MH for bytes no id has.
 @trusted("p is a ring slot inside the driver's arena") fn rx_unhash(p: u64) -> u64 {
-    if xe_zero32(p) == 1 {
+    if std_bytes_is_zero32(p) == 1 {
         return 0;
     }
     let id = load64(p + 24) ^ RX_SALT3;
@@ -1425,7 +1427,7 @@ var rx_mwhy: u64;                    // why the kernel may answer XeStat.Slow (0
     }
     let q = rx_mget(XM_PTR) % XE_RN;
     let ring = rx_ringa(q);
-    if xe_zero32(ring) == 0 {
+    if std_bytes_is_zero32(ring) == 0 {
         let oc = xe_seen_find(rx_m, ring);
         if oc != 0 && oc <= XE_SCAP {
             xe_seen_del(rx_m, oc - 1);
