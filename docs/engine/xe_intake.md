@@ -636,7 +636,14 @@ flowchart LR
     soonest-expiring cell, counted). Until then its pending cell refuses a repeat (XAD_R_DUP: "already known"),
     from then on the seen value does ("already included"), with nothing between; a block that dies leaves nothing
     to take back. The leader writes no seen value. The kernel's x3 seen table is not used: it is a cache filled
-    per block, where a missing cell says nothing.
+    per block, where a missing cell says nothing. The cache holds about 1.57M cells while admission
+    takes valid_before up to 300 s ahead, so at high rates with long windows an included transaction's cell is
+    overwritten while it can still be repeated: each bucket keeps the latest valid_before of a cell of another
+    key it overwrote (its fourth word), and a record whose key has no cell but whose valid_before is at most that
+    (a repeat's seen value is its own valid_before) is not known: it goes today's path, whose pl_admit reads the
+    committed seen value (xe_seam_node.tl xsn_sunk; counted, `sx`), or stays "already known" if pending. A fresh
+    transaction signed later than the overwritten ones has a later valid_before, so under one window it is never
+    sent there. TL_XE_SEEN_SB (a test's) keeps the cache in fewer buckets; tests/xe/in.sh's xe run uses 1.
   - balances: one 64-byte cell per account index of admission's index (TL_XE_ACCTS, 8 MiB at 131,072): the code
     check and pathUSD balance xsn_bal_read gives, and the head number it was read at. A cell is filled when
     admission asks (the request ring, 16,384 entries of 32 bytes, an ask repeated at most every 20 ms) and read
@@ -662,10 +669,11 @@ flowchart LR
 - **Leader's step** (xin_lstep, node_intake's hook): the facts, admission's asks filled from the state, the
   mempool's general records pooled and queued, admission's ready refs onto the queue and the finalized ones back
   (each sender refreshed first), the stats line. The stats line keeps its fields (in/adm/rdy/fin from admission's
-  process, pool both, fp both) and adds ` ap cpu/wait/fwd/ask/askd/fill/ref/tok/sp/sd/ev/pass/nap/flt`
+  process, pool both, fp both) and adds ` ap cpu/wait/fwd/ask/askd/fill/ref/tok/sp/sd/ev/sx/pass/nap/flt`
   (admission's CPU + 1, record-passes spent waiting for a balance, repeats sent today's path again, asks and asks
   dropped, the leader's fills on asks, refreshes at finalization and token reads, seen cells put, taken back and
-  overwritten early, admission's passes, naps and page faults) and, in both settings, ` abusy_us`: admission's
+  overwritten early, records sent today's path for a seen value the cache could not know, admission's passes,
+  naps and page faults) and, in both settings, ` abusy_us`: admission's
   time in passes that had records or fins.
 - **One copy of the state.** in.sh's check holds: admission's process maps no state; on the test's devnet its PSS
   is ~110 MB (its tables, its share of the slab and caches) against the consensus process's ~530 MB.
