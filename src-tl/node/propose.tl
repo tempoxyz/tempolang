@@ -3636,6 +3636,7 @@ session FxChild {
     FxLive -> by pr_fx_park;
     FxLive -> by pr_fx_zpark;
     FxLive -> by pr_fx_reaped;
+    FxLive -> by pr_pw_park;
 }
 var pr_fx_gen: u64;
 var pr_fx_t0: u64;
@@ -3674,6 +3675,7 @@ fn pr_fx_est() -> u64 {
 // slot 1..: now, waiting); one still building is killed and reaped now.
 fn pr_fx_reap(st: u64) -> u64 {
     pb_fx_gone();                                  // TL_BP=1: its stream sent, or aborted (node/pr_bp.tl)
+    ovl_pw_drop();                                 // disk3's persistent build worker: its job no longer live
     if pr_fx_pid[0] != 0 {
         pr_fx_est();
         imp_wm_done1(pr_fx_pid[0]);                // its warm build's workers stop
@@ -3727,6 +3729,7 @@ fn pr_fx_reap(st: u64) -> u64 {
 @total fn pr_fx_zslot() -> u64 { let i = pr_fx_zfree(); if i == 0 { return 1; } return i; }
 // Finished child c, which a wait4 reaped (or which was not ours).
 @total fn pr_fx_reaped(c: FxLive) -> u64 { return 0; }
+@total fn pr_pw_park(c: FxLive) -> u64 { return 0; }   // disk3's persistent build worker: it lives on (node/state_disk3_fx.tl keeps its pid)
 
 // A built block's transactions in the counters.
 @total fn pr_ntx() -> u64 {
@@ -3770,15 +3773,17 @@ fn pr_fx_reap(st: u64) -> u64 {
     nd_prefault(mem_sl(h, PR_FX_SZ, 0, PR_FX_HDR), PR_FX_HDR, 0);
     nd_prefault(mem_sl(h, PR_FX_SZ, PR_FX_HDR, eb), eb, 0);
     nd_prefault(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, ee), ee, 0);
-    if if_par_veto != 0 { ovl_kid_child(h, parent, view, ts_ms); }   // disk3: a forked reader, its root deferred (it exits)
     let st = 3;
+    let kd = 0;
+    if if_par_veto != 0 { st = ovl_kid_child(h, parent, view, ts_ms); kd = 1; }   // disk3: a forked reader, its root deferred
     let pb = imp_px_blocks;
     let pp = imp_px_rep;
     let pn = imp_px_run;
     let pz = imp_px_n1nap;
     let pl = imp_px_n1late;
     let ps = imp_px_n1self;
-    let r = pr_propose(parent, view, ts_ms, h + 136);
+    let r = 0;
+    if kd == 0 { r = pr_propose(parent, view, ts_ms, h + 136); }
     store64(h + 168, wsub(imp_px_blocks, pb));
     store64(h + 176, wsub(imp_px_rep, pp));
     store64(h + 184, wsub(imp_px_run, pn));
@@ -3836,21 +3841,27 @@ fn pr_fx_reap(st: u64) -> u64 {
 // the fork failed.
 @span(parent, 32) fn pr_fx_spawn(parent: u64, view: View, ts_ms: Millis) -> FxLive {
     pr_ppid = nd_getpid();
-    let pid = 0;
-    if if_par_veto != 0 { pid = ovl_kid_fork(parent); } else { pid = syscall6(57, 0, 0, 0, 0, 0, 0); }   // disk3 forks it armed on parent (node/state_disk3_fx.tl)
-    if pid == 0 { ly_child(); pr_fx_child(parent, view, ts_ms, imp_pdeath_lfd(pr_ppid)); }
+    let kd = 0;
+    if if_par_veto != 0 { kd = ovl_kid_pre(parent); if kd == 0 { return 0; } }   // disk3: armed on parent before the fork (node/state_disk3_fx.tl)
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if pid == 0 { if kd != 0 { ovl_kid_claim(); } ly_child(); pr_fx_child(parent, view, ts_ms, imp_pdeath_lfd(pr_ppid)); }
+    if kd != 0 { ovl_kid_post(pid); }
     if pid > 18446744073709547520 { return 0; }
     return pid;
 }
 
 // Starts the child building the block this validator would propose at
 // view on parent (the glue set the consensus context): 1 started; else
-// the build runs here (pr_sp_build). The backend forks it (ovl_kid_fork):
+// the build runs here (pr_sp_build). pr_fx_spawn forks it, the backend
+// arming it first (ovl_kid_pre, then ovl_kid_claim and ovl_kid_post):
 // disk3's record table has one writer (node/state_disk3.tl sb_store_load
 // sets if_par_veto), so its child is node/state_disk3_kid.tl's forked
 // reader on P, armed before the fork, and builds with its state root
 // deferred; the take roots its write set here (node/state_disk3_fx.tl).
-// An arm it refuses (or a backend with no child) builds here.
+// An arm it refuses (or a backend with no child) builds here. With
+// TL_D3_PW=1 disk3 keeps one build worker instead (forked once through
+// pr_fx_spawn and pr_pw_park, then a job per block: ovl_pw_post, the take
+// in pr_fx_take; node/state_disk3_fx.tl).
 @span(parent, 32) fn pr_fork(parent: u64, view: View, ts_ms: Millis) -> u64 {
     pr_fx_reap(0); pr_fx_ps = 0;                    // a new child: no deferred load of the last one's block
     pr_sp_ok = 0;
@@ -3872,6 +3883,20 @@ fn pr_fx_reap(st: u64) -> u64 {
     store64(h + PR_FX_RX, 0);
     store64(h + 368, 0);
     pr_fx_t0 = imp_now_ms();
+    if if_par_veto != 0 && ovl_pw_on() == 1 {
+        // disk3's persistent build worker (TL_D3_PW=1, node/state_disk3_fx.tl):
+        // the job posted to it counts as the speculative fork
+        if ovl_pw_need() == 1 {
+            let c = pr_fx_spawn(parent, view, ts_ms);   // the worker, once (ovl_kid_pre arms it)
+            if c != 0 { pr_pw_park(c); }
+        }
+        if ovl_pw_post(parent, view, ts_ms) == 1 {
+            vt_n_spec_forks = wadd(vt_n_spec_forks, 1);
+            vt_n_spec_built = wadd(vt_n_spec_built, 1);
+            return 1;
+        }
+        return pr_sp_build(parent, view, ts_ms);
+    }
     pb_fx_fork(view);                               // TL_BP=1: the child's parts, when we lead view (node/pr_bp.tl)
     let c = pr_fx_spawn(parent, view, ts_ms);
     if c == 0 {
@@ -3942,7 +3967,8 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
         if ps < VT_N && mem_eq(bufaddr(vt_par) + ps * 32, parent, 32) == 1 { return pr_fx_load(ps, parent); }
     }
     pr_fx_ps = 0;
-    if pr_fx_pid[0] == 0 {
+    let pw = ovl_pw_live();                        // disk3's persistent build worker's job (node/state_disk3_fx.tl)
+    if pr_fx_pid[0] == 0 && pw == 0 {
         return 0;
     }
     let h = pr_fxm();
@@ -3961,7 +3987,10 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
     if ts_ms > t0 {
         pr_fx_hs = ts_ms - t0;
     }
-    if load64(h + 8) == 1 {
+    if pw == 1 {
+        if ovl_pw_done() == 0 { vt_n_spec_waits = wadd(vt_n_spec_waits, 1); }
+        store64(h + 8, ovl_pw_wait(wadd(wadd(pr_fx_t0, vt_build_ms), PR_FX_WAIT_MS)));   // the worker's state as the child's word
+    } else if load64(h + 8) == 1 {
         vt_n_spec_waits = wadd(vt_n_spec_waits, 1);
         let dl = wadd(wadd(pr_fx_t0, vt_build_ms), PR_FX_WAIT_MS);
         let k = 0;
@@ -3976,13 +4005,13 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
     let st = load64(h + 8);
     pr_fx_reap(st);
     if st != 2 {
+        if pw == 1 && st == 3 { ovl_pw_failed(); }
         vt_n_spec_lost = wadd(vt_n_spec_lost, 1);
         return 0;
     }
-    imp_px_blocks = wadd(imp_px_blocks, load64(h + 168));    // the child's TL_PAR counts
-    imp_px_rep = wadd(imp_px_rep, load64(h + 176));
-    imp_px_run = wadd(imp_px_run, load64(h + 184));
-    if if_par_veto != 0 && ovl_kid_take(h, parent) == 0 { vt_n_spec_lost = wadd(vt_n_spec_lost, 1); return 0; }   // disk3: rooted here
+    pr_fx_pxc();
+    if pw == 1 { if ovl_pw_take(parent) == 0 { vt_n_spec_lost = wadd(vt_n_spec_lost, 1); return 0; } }   // disk3's worker: rooted here
+    else if if_par_veto != 0 && ovl_kid_take(h, parent) == 0 { vt_n_spec_lost = wadd(vt_n_spec_lost, 1); return 0; }   // disk3: rooted here
     let dig = h + 136;
     let s = pr_fx_keep(dig, parent);
     if s >= VT_N || mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 0 {
@@ -3993,6 +4022,27 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
     // the child's receipts, kept as pr_seal keeps a build's
     vt_rx_take(dig, h, PR_FX_SZ, PR_FX_RX);
     mem_copy(out, dig, 32);
+    pr_fx_took();
+    pr_pre = 1;
+    vt_propose_code = 0;
+    vt_n_spec_used = wadd(vt_n_spec_used, 1);
+    pb_sp_used(view);
+    pr_ntx();
+    return 1;
+}
+
+// The taken child's TL_PAR counts (pr_fx_take).
+fn pr_fx_pxc() -> u64 {
+    let h = pr_fxm();
+    imp_px_blocks = wadd(imp_px_blocks, load64(h + 168));
+    imp_px_rep = wadd(imp_px_rep, load64(h + 176));
+    imp_px_run = wadd(imp_px_run, load64(h + 184));
+    return 0;
+}
+
+// The taken child's build measures as this proposal's (pr_fx_take).
+fn pr_fx_took() -> u64 {
+    let h = pr_fxm();
     pr_ms = load64(h + 64);
     pr_ms_sel = load64(h + 72);
     pr_ms_exec = load64(h + 80);
@@ -4003,12 +4053,7 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
         pr_stg[g] = mem_ld64(h, PR_FX_SZ / 8, PR_FX_STG / 8 + g);
         g = g + 1;
     }
-    pr_pre = 1;
-    vt_propose_code = 0;
-    vt_n_spec_used = wadd(vt_n_spec_used, 1);
-    pb_sp_used(view);
-    pr_ntx();
-    return 1;
+    return 0;
 }
 
 @span(parent, 32, out, 32) fn vt_node_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
