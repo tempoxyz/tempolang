@@ -48,11 +48,16 @@ var cy_tru: u64;
 const CY_STRICT = 1;
 var cy_die: [u8; SF_FN];        // the function never returns: it exits or traps
 var cy_bang: [u8; SF_FN];       // the function is declared "fn f(..) -> !"
-// The @capacity counters a function may store, itself or through a callee: bit
-// k of cy_wa (k < 64) or cy_wb (k - 64 < 64) for the counter cy_list[k];
-// cy_wo when it stores one past the 128th or calls through a pointer.
-var cy_wa: [u64; SF_FN];
-var cy_wb: [u64; SF_FN];
+// The @capacity counters a function may store, itself or through a callee:
+// bit k of function i's cy_gw words in cy_mb (from i * cy_gw) for the counter
+// cy_list[k], k < cy_ncap. cy_check sizes cy_gw to the program's counters
+// (cy_nv / 64 rounded up), as many words as fit CY_MBW over n_fl functions;
+// cy_wo when the function stores a counter past cy_ncap (it may store every
+// counter past it) or calls through a pointer.
+const CY_MBW = 262144;
+var cy_mb: [u64; CY_MBW];
+var cy_gw: u64;                 // words of bits per function
+var cy_ncap: u64;               // counters with a bit: cy_list[0 .. cy_ncap]
 var cy_wo: [u8; SF_FN];
 var cy_ix: [u64; SYM_CAP];
 var cy_words: [u8; 80] = "full fatal drop trusted evict reject drop_newest drop_oldest backpressure ";
@@ -581,10 +586,12 @@ fn cy_scan(i: u64) -> u64 {
                     fail_at(1, 0);
                 }
                 let k = ix - 1;
-                if k < 64 {
-                    cy_wa[i] = cy_wa[i] | (1 << k);
-                } else if k < 128 {
-                    cy_wb[i] = cy_wb[i] | (1 << (k - 64));
+                if k < cy_ncap {
+                    let x = i * cy_gw + k / 64;
+                    if x >= CY_MBW {
+                        fail_at(1, 0);
+                    }
+                    cy_mb[x] = cy_mb[x] | (1 << (k % 64));
                 } else {
                     cy_wo[i] = 1;
                 }
@@ -592,8 +599,16 @@ fn cy_scan(i: u64) -> u64 {
         }
         if tok_kind[t] == TK_IDENT && tok_val[t] == S_CALL2 && sf_isp(t + 1, P_LP) {
             cy_wo[i] = 1;
-            cy_wa[i] = T0_U64_MAX;
-            cy_wb[i] = T0_U64_MAX;
+            let r = i * cy_gw;
+            let w = 0;
+            while w < cy_gw fuel CY_MBW {
+                let x = r + w;
+                if x >= CY_MBW {
+                    fail_at(1, 0);
+                }
+                cy_mb[x] = T0_U64_MAX;
+                w = w + 1;
+            }
         }
         t = t + 1;
     }
@@ -636,17 +651,8 @@ var cy_cle: u64;
             if fi > SF_FN {
                 fail_at(1, 0);
             }
-            if fi != 0 {
-                let j = fi - 1;
-                let w = cy_wo[j];
-                if k < 64 {
-                    w = (cy_wa[j] >> k) & 1;
-                } else if k < 128 {
-                    w = (cy_wb[j] >> (k - 64)) & 1;
-                }
-                if w != 0 {
-                    return 1;
-                }
+            if fi != 0 && cy_wbit(fi - 1, k) != 0 {
+                return 1;
             }
         }
         t = t + 1;
@@ -654,17 +660,27 @@ var cy_cle: u64;
     return 0;
 }
 
+// Whether function j may store the counter cy_list[k]: its bit, or cy_wo
+// past cy_ncap.
+@total fn cy_wbit(j: u64, k: u64) -> u64 {
+    if j >= SF_FN {
+        fail_at(1, 0);
+    }
+    if k >= cy_ncap {
+        return cy_wo[j];
+    }
+    let x = j * cy_gw + k / 64;
+    if x >= CY_MBW {
+        fail_at(1, 0);
+    }
+    return (cy_mb[x] >> (k % 64)) & 1;
+}
+
 // After a call to function j: the counters it may store are back in [0, N].
 fn cy_after(j: u64) -> u64 {
     let k = 0;
     while k < cy_nv fuel CY_MAX {
-        let w = cy_wo[j];
-        if k < 64 {
-            w = (cy_wa[j] >> k) & 1;
-        } else if k < 128 {
-            w = (cy_wb[j] >> (k - 64)) & 1;
-        }
-        if w != 0 {
+        if cy_wbit(j, k) != 0 {
             // Every counter's bound + 1 is at least 1 (cy_attr, cy_check).
             let s = cy_list[k];
             if s >= SYM_CAP {
@@ -712,6 +728,28 @@ fn cy_check() -> u64 {
         cy_ix[cy_list[i]] = i + 1;
         i = i + 1;
     }
+    // Words of bits per function: one bit per counter, as many as fit.
+    let gw = (cy_nv + 63) / 64;
+    if n_fl != 0 && gw > CY_MBW / n_fl {
+        gw = CY_MBW / n_fl;
+    }
+    cy_gw = gw;
+    cy_ncap = gw * 64;
+    i = 0;
+    while i < n_fl fuel SF_FN {
+        cy_wo[i] = 0;
+        let r = i * gw;
+        let w = 0;
+        while w < gw fuel CY_MBW {
+            let x = r + w;
+            if x >= CY_MBW {
+                fail_at(1, 0);
+            }
+            cy_mb[x] = 0;
+            w = w + 1;
+        }
+        i = i + 1;
+    }
     i = 0;
     while i < n_fl fuel SF_FN {
         cy_wr_fn(i);
@@ -739,14 +777,27 @@ fn cy_check() -> u64 {
                     fail_at(1, 0);
                 }
                 let c = sf_edge[x];
-                let a = cy_wa[i] | cy_wa[c];
-                let b = cy_wb[i] | cy_wb[c];
                 let o = cy_wo[i] | cy_wo[c];
-                if a != cy_wa[i] || b != cy_wb[i] || o != cy_wo[i] {
-                    cy_wa[i] = a;
-                    cy_wb[i] = b;
+                if o != cy_wo[i] {
                     cy_wo[i] = o;
                     more = 1;
+                }
+                let ri = i * gw;
+                let rc = c * gw;
+                let w = 0;
+                while w < gw fuel CY_MBW {
+                    let xi = ri + w;
+                    let xc = rc + w;
+                    if xi >= CY_MBW || xc >= CY_MBW {
+                        fail_at(1, 0);
+                    }
+                    let a = cy_mb[xi];
+                    let b = a | cy_mb[xc];
+                    if b != a {
+                        cy_mb[xi] = b;
+                        more = 1;
+                    }
+                    w = w + 1;
                 }
                 e = e + 1;
             }
