@@ -70,11 +70,14 @@
 #
 # usage: tests/bugrev/run.sh [NAME...]   env: TL0C (default seed/tlc), ONLY
 # (run the cases whose "bugrev/NAME" contains it), KEEP=1 (keep the work
-# directory), SHARD=i/n (only every n-th case, the i-th, counting from 1, of
-# the names in C-locale order: shards are disjoint and together every case;
+# directory), SHARD=i/n (the i-th of n shards, counting from 1: the cases,
+# heaviest first by tests/bugrev/weights.txt, each to the shard with the
+# least weight so far, so shards are disjoint and together every case;
 # bugrev/table runs in shard 1 only), LIST=1 (print the selected names, one
 # a line, and run nothing). Prints PASS bugrev/NAME (...) or FAIL
-# bugrev/NAME: why; exits 1 when any case fails.
+# bugrev/NAME: why; exits 1 when any case fails. As each case ends it
+# prints "time bugrev/NAME Ns", its wall time (a runner's log keeps it even
+# when the job is cut off before the verdicts).
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 TL0C=${TL0C:-$ROOT/seed/tlc}
@@ -287,12 +290,28 @@ report() {
   done
 }
 
-# The cases run at once, JOBS at a time (default nproc), printed in order.
-# Each case's work directory goes as soon as it finishes (unless KEEP=1), so
-# the disk holds JOBS copies of the tree at most, not one per case.
+# weigh: "W NAME" for each name on stdin, W its seconds in
+# tests/bugrev/weights.txt ("NAME seconds" lines, # comments; a case not
+# listed weighs WDEF), heaviest first, then by name in C-locale order.
+WDEF=30
+weigh() {
+  wf=$D/weights.txt; [ -f "$wf" ] || wf=/dev/null
+  awk -v wf="$wf" -v def="$WDEF" 'FILENAME == wf { if ($1 !~ /^#/ && NF >= 2) w[$1] = $2; next }
+    NF { print (($1 in w) ? w[$1] : def), $1 }' "$wf" - | LC_ALL=C sort -k1,1nr -k2,2
+}
+# spread N: "B NAME" for weigh's lines, each name to the bin (1..N) with the
+# least weight so far, the lowest such bin on a tie: deterministic
+spread() {
+  awk -v n="$1" '{ b = 1; for (k = 2; k <= n; k++) if (l[k] < l[b]) b = k; l[b] += $1; print b, $2 }'
+}
+# The cases run at once in JOBS lanes (default nproc), each lane its share
+# of the cases (spread by weight) one after another, so a long case holds
+# one lane and not a whole batch; the verdicts print in order. Each case's
+# work directory goes as soon as it finishes (unless KEEP=1), so the disk
+# holds JOBS copies of the tree at most, not one per case.
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)}
-# SHARD=i/n keeps the names whose place in C-locale order is i, i + n,
-# i + 2n, ... (the light CI gate runs n shards as parallel jobs).
+# SHARD=i/n keeps the names spread puts in bin i of n (the light CI gate
+# runs n shards as parallel jobs).
 keep=
 case ${SHARD:-} in
   '') ;;
@@ -300,7 +319,7 @@ case ${SHARD:-} in
   */*)
     si=${SHARD%/*} sn=${SHARD#*/}
     if [ "$sn" -lt 1 ] || [ "$si" -lt 1 ] || [ "$si" -gt "$sn" ]; then fail shard "SHARD=$SHARD: want i/n, 1 <= i <= n"; fails=1; exit 1; fi
-    keep=$(for n in $names; do echo "$n"; done | LC_ALL=C sort | awk -v i="$si" -v n="$sn" '(NR - 1) % n == i - 1') ;;
+    keep=$(for n in $names; do echo "$n"; done | weigh | spread "$sn" | awk -v i="$si" '$1 == i { print $2 }') ;;
   *) fail shard "SHARD=$SHARD: want i/n, 1 <= i <= n"; fails=1; exit 1 ;;
 esac
 for n in $names; do
@@ -317,11 +336,17 @@ if [ -n "${LIST:-}" ]; then
   for n in $sel; do echo "$n"; done
   reported=1; exit 0
 fi
-running=0
-for n in $sel; do
-  { one "$n"; [ -n "${KEEP:-}" ] || rm -rf "$T/$n"; } > "$T/$n.res" 2>&1 &
-  running=$((running + 1))
-  if [ "$running" -ge "$JOBS" ]; then wait; running=0; fi
+lanes=$(for n in $sel; do echo "$n"; done | weigh | spread "$JOBS")
+j=0
+while [ "$j" -lt "$JOBS" ]; do
+  j=$((j + 1))
+  ln=$(echo "$lanes" | awk -v j="$j" '$1 == j { print $2 }')
+  [ -n "$ln" ] || continue
+  for n in $ln; do
+    t0=$(date +%s)
+    ( one "$n"; [ -n "${KEEP:-}" ] || rm -rf "$T/$n" ) > "$T/$n.res" 2>&1
+    echo "time bugrev/$n $(($(date +%s) - t0))s"
+  done &
 done
 wait
 report
