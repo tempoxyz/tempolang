@@ -292,7 +292,7 @@ fn oc_begin() -> u64 {
     return 1;
 }
 
-@span(x, n) fn oc_keep(h: u64, x: u64, n: u64) -> u64 {
+@mem_grow("oc_kp[free] regrows to n rounded up to 2 KiB in the arena, which keeps every outgrown buffer: less than doubling (215), left for the block-path allocation work") @span(x, n) fn oc_keep(h: u64, x: u64, n: u64) -> u64 {
     oc_init();
     if n == 0 || n > OC_LCAP {
         return 0;

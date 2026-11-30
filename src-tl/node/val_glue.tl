@@ -5052,7 +5052,7 @@ var vg_n_bd: u64;
     return 0;
 }
 
-fn vg_bd_keep(e: u64, d: u64, x: u64, xn: u64) -> u64 {
+@mem_grow("vg_bd_p[i] regrows to xn rounded up to 2 KiB in the arena, which keeps every outgrown buffer: less than doubling (215), left for the block-path allocation work") fn vg_bd_keep(e: u64, d: u64, x: u64, xn: u64) -> u64 {
     if xn == 0 || xn > VG_BDCAP {
         return 0;
     }

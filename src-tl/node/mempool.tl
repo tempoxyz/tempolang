@@ -465,7 +465,7 @@ fn mp_unseen(h32: u64) -> u64 {
 }
 
 // Adds n raw bytes at p. 1 added, 0 refused (counted).
-fn mp_add(p: u64, n: u64) -> u64 {
+@mem_grow("mp_raw[s] regrows to n + 64 bytes in the arena, which keeps every outgrown buffer: less than doubling (215), left for the block-path allocation work") fn mp_add(p: u64, n: u64) -> u64 {
     mp_init();
     let hh = mp_hhp();
     if n == 0 || n > MP_MAXTX {

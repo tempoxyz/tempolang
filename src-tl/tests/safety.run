@@ -947,3 +947,13 @@ mem0 < tests/safety/ok_mem_fill.tl => tests/safety/ok_mem_fill.mem
 check0 < tests/safety/ok_mem_fill.tl => tests/safety/ok_mem_fill.report
 !1 mem0 < tests/safety/reject_mem_fill.tl => tests/safety/reject_mem_fill.mem
 !1 check0 < tests/safety/reject_mem_fill.tl => tests/safety/reject_mem_fill.report
+# Phase 2's default-on rules (halting wrappers, first-use blocks and flags
+# set after calls, local once flags, counters, call values, fill-if-zero
+# locals, cycles that map nothing, read-only descriptor mappings) and the
+# @mem_once escape: a finite bound that runs; 215 for an arena regrowth
+# that does not double (and the @mem_grow escape, counted).
+build0 < tests/safety/ok_mem_rules.tl
+mem0 < tests/safety/ok_mem_rules.tl => tests/safety/ok_mem_rules.mem
+check0 < tests/safety/ok_mem_rules.tl => tests/safety/ok_mem_rules.report
+!1 mem0 < tests/safety/reject_mem_regrow.tl => tests/safety/reject_mem_regrow.mem
+!1 check0 < tests/safety/reject_mem_regrow.tl => tests/safety/reject_mem_regrow.report

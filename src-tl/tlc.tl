@@ -3203,7 +3203,8 @@ fn main() -> u64 {
     if mt_is_meter0(cmd) && argc() == 2 {
         return tl0c_meter0();
     }
-    if mm_is_mem0(cmd) && argc() == 2 {
+    if mm_is_mem0(cmd) && (argc() == 2 || argc() == 3) {
+        mm_verb = argc() == 3;
         return tl0c_mem0();
     }
     if in_is_infer0(cmd) && argc() == 2 {

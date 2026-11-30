@@ -38,7 +38,7 @@ fn cold_m() -> u64 {
     return log_p;
 }
 
-fn big_m(n: u64) -> u64 {
+@mem_grow("the high-water idiom under test, not its growth (215)") fn big_m(n: u64) -> u64 {
     if big == 0 || bcap < n {
         big = arena_alloc(n);
         bcap = n;

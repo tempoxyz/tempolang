@@ -98,7 +98,7 @@ world fpx_os { clock: fpx_nap; }
 }
 
 // The mappings, once, at the first block the workers could take.
-fn fpx_init() -> u64 {
+@mem_once("its rest runs only with fpx_ctl == 0 and imp_px_vpx != 0, and leaves fpx_ctl nonzero (never cleared elsewhere) or imp_px_vpx 0 (set nonzero only by imp_px_init, once): tl0c/mem.tl proves neither two-flag shape") fn fpx_init() -> u64 {
     if imp_px_w == 0 || imp_px_mem == 0 || imp_px_vpx == 0 || fpx_ctl != 0 || ovl_on() == 0 {
         return 0;
     }

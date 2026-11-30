@@ -616,7 +616,7 @@ fn pax_napn(i: u64) -> u64 {
     return i;
 }
 
-fn pax_init() -> u64 {
+@mem_once("its first statement sets pax_off to an arena block, and pax_off only ever moves within the stage it points into (pax_base + PAX_STAGE) or back to a value saved from it, never to 0: tl0c/mem.tl proves neither") fn pax_init() -> u64 {
     if pax_off != 0 {
         return 0;
     }

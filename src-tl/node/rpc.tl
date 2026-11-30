@@ -44,7 +44,7 @@ const RS_F_RCPT = 1;         // receipts recorded (executed)
 const RS_F_ROOTS = 2;        // receipts, bloom and state roots matched
 
 var rs_mem: u64;
-var rs_cap: u64;             // ring bytes (RS_CAP unless the H line names a size; at most RS_MAX)
+@mem_input("rpc_ring") var rs_cap: u64;             // ring bytes (RS_CAP unless the H line names a size; at most RS_MAX)
 var rs_head_off: Off;        // next write offset
 var rs_num: [u64; RS_SLOTS]; // number + 1 of the record in the slot, 0 empty
 var rs_off: [Off; RS_SLOTS];

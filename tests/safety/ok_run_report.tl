@@ -13,7 +13,7 @@ fn fresh(n: u64) -> u64 {
 }
 
 // a high-water buffer (a lazy site, kind grow)
-fn keep(n: u64) -> u64 {
+@mem_grow("the high-water idiom under test, not its growth (215)") fn keep(n: u64) -> u64 {
     if buf == 0 || cap < n {
         buf = arena_alloc(n);
         cap = n;
