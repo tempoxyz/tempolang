@@ -654,7 +654,7 @@ fn ro_apply() -> u64 {
             if cn == 0 {
                 mem_copy(ch, ro_eh, 32);
             } else {
-                keccak256(c, cn, ch);
+                keccak256_raw(c, cn, ch);
             }
         } else if (f & RO_STATE) != 0 && mem_eq(ch, ro_eh, 32) == 0 {
             // the destroy below drops the code: keep it

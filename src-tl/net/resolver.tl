@@ -610,7 +610,7 @@ fn rv_block_hash(b: u64, n: u64, out: u64) -> u64 {
     if hs > he {
         return 0;
     }
-    keccak256(hs, he - hs, out);
+    keccak256_raw(hs, he - hs, out);
     return 1;
 }
 
@@ -814,7 +814,7 @@ sealed BodyOk = rv_body_ok;
     if te > oe {
         return 0;
     }
-    keccak256(te, oe - te, bufaddr(rv_broot));
+    keccak256_raw(te, oe - te, bufaddr(rv_broot));
     if rv_root_eq(rv_at(b, n, om, 33), rv_broot) == 0 {
         return 0;
     }

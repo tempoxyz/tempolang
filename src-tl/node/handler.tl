@@ -1837,7 +1837,7 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
             return c;
         }
         hd_copy(enc_at(wp, 20), hd_snd(), 20);
-        keccak256(wb, wp + 20, c);
+        keccak256_raw(wb, wp + 20, c);
     }
     return c;
 }
@@ -2809,11 +2809,11 @@ sealed IntrOk = hd_intr_ok;
             let wn = wp; if wn > 16777216 { exit(99); }   // a signing payload fits hd_buf (HD_BUFN) with the sender
             hd_copy(hd_bufp(), enc_at(0, wn), wn);
             hd_copy(mem_sl(hd_bufp(), HD_BUFN, wn, 20), sender, 20);
-            keccak256(hd_buf, wp + 20, hh);
+            keccak256_raw(hd_buf, wp + 20, hh);
         } else {
             // pre-T1B replay hash: the transaction hash (envelope.tx_hash)
             hd_aa_enc(tx, 2, hh);
-            keccak256(wb, wp, hh);
+            keccak256_raw(wb, wp, hh);
         }
         tlg_nonce_in_block_timestamp = now;
         let nm = 0;
@@ -3661,7 +3661,7 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
     let h = hd_kb(0);
     enc_init();
     enc_field(DEC_DEP, a);
-    keccak256(wb, wp, h);
+    keccak256_raw(wb, wp, h);
     let sf = fld(ka, 1);
     let sl = pool_l(sf);
     let sp = pool_span(sf, sl);

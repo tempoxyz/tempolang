@@ -2123,7 +2123,7 @@ fn vg_iq_put(p: u64, n: u64, from20: u64) -> u64 {
         vg_seen = bufaddr(vga_seen);
         vg_dupf = imp_env(bufaddr(vg_k_dupf), 15, 1);
     }
-    keccak256(p, n, bufaddr(vg_iq_hash));
+    keccak256_raw(p, n, bufaddr(vg_iq_hash));
     let hk = load64(bufaddr(vg_iq_hash));
     let sl = hk % VG_SEEN;
     if mem_ld64(bufaddr(vga_seen), VG_SEEN, sl) == hk {

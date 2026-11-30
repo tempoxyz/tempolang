@@ -1814,6 +1814,58 @@ bz_arena_alloc) carry `@span(return, n)`. `tests/safety/ok_span_ret.tl`
 invariants (`@range` on node counters) and spans in place of the
 32-byte-cell `@trusted` word primitives.
 
+Difference facts and head relations (tl0c/safety.tl). A sponge absorbs
+caller memory with "while n - off >= R { ... off = off + R; }" and then a
+tail below R bytes, a shape the prover could not follow: n - off at the
+head needs off <= n there, the trips need a bound, and the tail needs
+n - off < R after the loop. Four default-on rules prove it for every
+function, with no annotation. (1) A condition y - x < K (<= K, == K),
+held or failed, records the difference fact y <= x + c in the relation
+table (sf_atom_dif; the - is checked, so y - x is the real difference),
+and y - x is then at most c and at least d for a relation x + d <= y
+(sf_binop). (2) "x = x + K;" (or - K) moves each relation and difference
+fact of the old x by K to the new one (sf_rel_step; the sum is checked, so
+the new x is exactly the old one moved). (3) Head relations: for each
+y - x in a loop condition whose x <= y holds on entry and one of which
+the body assigns, a quiet walk of the body from the head's invariant with
+the candidates and the condition assumed must end with each again; one it
+breaks is dropped and the walk repeats (sf_hc_take, sf_hc_fix: induction,
+as each held on entry). The kept ones hold at the head and after the loop
+(a break's havoc drops those of the locals it leaves with); loops with a
+continue, inside another invariant walk or past SF_INVT tokens get none.
+(4) Difference trip bounds: a conjunct y - x >= K (> K) or x < y (x <= y)
+with x stepped once per pass by a top-level "x = x + k;" and y never
+assigned in the body runs at most floor((D - K) / k) + 1 trips, D the most
+y - x can be on entry by intervals, a relation or a difference fact
+(sf_dif_iters, taken as the loop's bound beside sf_iters'). With a
+@span(src, n) bounding n by 2^47, the 136-byte absorb runs at most
+2^47 / 136 < 2^40 trips, its fuel. Aligned blocks (tl0c/region.tl
+rg_align_m): a & ~M with M + 1 a power of two is a minus of at most M, so
+(bufaddr(a) + 63) & ~63 keeps a's region less 63 bytes. keccak256
+(@span(src, n, dst, 32)), keccak_sponge_mem (@span(addr, len)), the JIT
+control blocks kj_state, kj_ctl and kj8_ctl, sha256_copy (@span(dst, n,
+src, n) @pre(n <= 71): its loops' fuel 8 is that contract) and hooks.tl's
+sha256 drop @trusted (7 functions, 165 lines); keccak256's tail is now
+whole words then bytes stepping off itself, the same values. A span binds
+every checked caller: 43 call sites of keccak256 in node, exec, net and
+the drivers (and 5 in functions whose own requirement their callers did
+not prove), and 4 of keccak256_mem or sha3_256_mem, do not prove theirs
+yet; they call keccak256_raw and keccak_sponge_raw, two 3-line @trusted
+forwarders whose reasons are exactly the unproven claim, so each escape is
+a call that names it. The proofs also drop traps and fuel counters
+elsewhere (the follower's unproven trap sites 1,113 -> 1,100 on the same
+source), so the generated code changes; check0 on the follower's source
+takes the same time (5.9 s before, 5.8 s after, three runs each).
+tests/safety ok_dif_loop.tl (the absorb shape, exit 42) and
+ok_align_region.tl (exit 42) are proven; reject_dif_step (a step past the
+condition's room), reject_dif_entry (a candidate false on entry),
+reject_dif_upper (the < K bound is K - 1, not less), reject_dif_trips (a
+trip bound one over the fuel), reject_dif_yasg (the far end moves),
+reject_dif_down (a difference fact through a down-step),
+reject_dif_continue, reject_dif_break, reject_align_region (a store one
+past the block) and reject_align_short (rounding down by more than was
+added) stay 65.
+
 #### Typed syscalls
 
 A `syscall6` is a raw site unless its number (a literal, or a const the
@@ -1901,17 +1953,17 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 97.9% of src-tl function lines.
 
-Trusted ratchet: trusted <= 1100 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 1095 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 8990 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 8831 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
 Trusted base ratchet: intrinsics <= 36 (the compiler intrinsics whose contracts the checker assumes: src-tl/tl0c/intrinsics.tl's "// intrinsic NAME" entries once that registry exists, until then tl0c/lex.tl's builtins S_EXIT .. S_NW_LAST; a new intrinsic comes with its spec and differential test there, and raises this with a reason).
 
-Crypto lane ratchet: crypto_trusted <= 132 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+Crypto lane ratchet: crypto_trusted <= 127 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
 
-Crypto lines ratchet: crypto_trusted_lines <= 2575 function lines of @trusted functions in src-tl/crypto.
+Crypto lines ratchet: crypto_trusted_lines <= 2416 function lines of @trusted functions in src-tl/crypto.
 
 Ratchet: constant time >= 589 secret-handling functions in the crypto, consensus and transport programs, each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
@@ -2369,7 +2421,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/drivers/bls_bench.tl` | `bb_argv` | the argv intrinsic: at most 16 bytes of argument i into the 16-byte bb_arg; its length |
 | `src-tl/crypto/drivers/keccak_many.tl` | `km_guard` | mmap(2) of 128 KiB (mmap halts when it fails) and mprotect(2) PROT_NONE of its upper 64 KiB: the lower KM_PG bytes stay mapped |
 | `src-tl/crypto/hooks.tl` | `srq_flush` | raw stores of each 20-byte address to the destination secp256k1_recover queued (its out20, a 20-byte @span there); i < srq_n <= EB_MAX |
-| `src-tl/crypto/hooks.tl` | `sha256` | call into crypto (sha256.tl) |
 | `src-tl/crypto/jit_map.tl` | `jm_env_read` | raw mmap, open, read, close and munmap (2) of /proc/self/environ into its own 1 MiB mapping; n < cap holds for the scan |
 | `src-tl/crypto/jit_map.tl` | `jm_open_line` | raw open(2) of the NUL-terminated path jm_open wrote into jm_line |
 | `src-tl/crypto/jit_map.tl` | `jm_nb` | raw load of byte i at names: the caller's NUL-terminated names (i at most its NUL), or a page an x86_jit.tl builder returned (crypto/jit_bound.tl, i below XJ_PAGE) |
@@ -2378,12 +2429,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/keccak.tl` | `keccak_jit_sponge` | runs the AVX-512 sponge on n bytes at caller memory src into 32 bytes at dst through the k_jit_ctl block |
 | `src-tl/crypto/keccak.tl` | `keccak256_many` | reads the caller arrays srcs, lens and dsts of cnt words and the messages they name; k8_ord/k8_cnt indexed by block counts below K8_STEPS + 2 |
 | `src-tl/crypto/keccak.tl` | `keccak8_group` | fills the 8-way control block k8_ctl (K8_SIZE bytes, mapped at setup) from the caller arrays for k8_ord[g .. g + k], k <= 8 |
-| `src-tl/crypto/keccak.tl` | `keccak_sponge_mem` | absorbs len bytes of caller memory at addr; the tail below KECCAK_RATE bytes goes to kblk |
 | `src-tl/crypto/keccak.tl` | `keccak_sponge_buf` | absorbs kmsg[off .. off + len], callers keep off + len within KMSG_CAP (each kmsg index is bounds-checked); @pre cannot state the sum |
-| `src-tl/crypto/keccak.tl` | `keccak256` | hashes n bytes at src into the 32 bytes at dst; raw sponge state in its own buffers |
-| `src-tl/crypto/keccak_jit.tl` | `kj_state` | the plain code's 880-byte state, once: 64-byte aligned inside the 960-byte k_jit_stb; raw stores of krc at +400..+592 inside it |
-| `src-tl/crypto/keccak_jit.tl` | `kj_ctl` | the AVX-512 control block (XJK_CTL bytes), once: 64-byte aligned inside the 960-byte k_jit_ctlb; raw stores at constant offsets inside it |
-| `src-tl/crypto/keccak_jit.tl` | `kj8_ctl` | the 8-way control block (K8_SIZE bytes), once: 64-byte aligned inside the 6912-byte k8_ctlb; raw stores at constant offsets inside it |
+| `src-tl/crypto/keccak.tl` | `keccak256_raw` | callers pass src with n bytes and dst with 32 bytes, which the checks at its call sites do not prove yet |
+| `src-tl/crypto/keccak.tl` | `keccak_sponge_raw` | callers pass addr with len bytes, which the checks at its call sites do not prove yet; pad is 0x01 or 0x06 |
 | `src-tl/crypto/keccak_stream.tl` | `kx_new` | a new KX_SIZE-byte context in the arena; arena_alloc halts when the arena is full |
 | `src-tl/crypto/secp256k1.tl` | `ct_sk_mulraw` | sk_u column accumulators below 2^40 across the product loops, a bound the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ct_sk_foldn` | sk_u column accumulators below 2^40 across the fold loops, a bound the interval prover does not keep |
@@ -2420,7 +2468,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/secp256k1_jit.tl` | `kj_word` | raw load of word i of the global u64 array tl0c lays out right after the 8-byte anchor buffer at at (k6v_at, k6n_at or ec_naf_at), i below that array's length; kj_find and kj_find_naf trust the address only when the patterns they wrote through the array read back |
 | `src-tl/crypto/secp256k1_jit.tl` | `kj_cpuid` | CPUID probe: f is x86_jit.tl's probe page (xjn_probe_build), which call2 runs to write cpuid(leaf)'s eax..edx to the 16 bytes at buf |
 | `src-tl/crypto/secp256k1_jit.tl` | `kv_env_open` | open(2), read-only, of the NUL-terminated path /proc/self/environ in the 24-byte global kv_envp |
-| `src-tl/crypto/sha256.tl` | `sha256_copy` | copies n bytes between caller buffers src and dst |
 | `src-tl/crypto/sha256.tl` | `sha256_blocks` | compresses the n 64-byte blocks of caller memory at p, on the SHA-NI code through s2_jit_st (mapped by sha256_use_shani) or the tl0 rounds |
 | `src-tl/crypto/sha256.tl` | `sha256_update` | streams len caller bytes at addr through s2blk; s2_fill < 64 between calls (sha256_init zeroes it, each call leaves it below 64) |
 | `src-tl/crypto/sha256.tl` | `sha256_final` | pads s2blk from s2_fill < 64 (kept by sha256_init and sha256_update) and writes s2out |

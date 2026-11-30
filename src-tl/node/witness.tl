@@ -254,7 +254,7 @@ fn wt_add(p: u64, n: u64) -> u64 {
         exit(85);
     }
     let h = mem_sl(wt_tdatap(), WT_TDATA, o, 32);
-    keccak256(p, n, h);
+    keccak256_raw(p, n, h);
     let s = wt_slot(h);
     if s >= WT_TCAP {
         exit(84);
@@ -850,7 +850,7 @@ fn wt_enc(id: u64, out: u64) -> u64 {
         return n;
     }
     let h = wt_alloc(32);
-    keccak256(e, n, h);
+    keccak256_raw(e, n, h);
     wn_h[id] = h;
     let w = rlp_put_bytes_s(buf, cap, off, h, 32);
     wt_sp = save;
@@ -878,7 +878,7 @@ fn wt_root(id: u64, out32: u64) -> u64 {
     let save = wt_sp;
     let e = wt_salloc(WT_ENCN);
     let n = wt_enc_d(WT_REC, id, e, WT_ENCN);
-    keccak256(e, n, out32);
+    keccak256_raw(e, n, out32);
     wt_sp = save;
     return 0;
 }
@@ -887,7 +887,7 @@ fn wt_root(id: u64, out32: u64) -> u64 {
 @span(out64, 64) fn wt_hkey(src: u64, n: u64, out64: u64) -> u64 {
     let save = wt_sp;
     let h = wt_salloc(32);
-    keccak256(src, n, h);
+    keccak256_raw(src, n, h);
     let i = 0;
     while i < 32 fuel 32 {
         store8(out64 + 2 * i, load8(h + i) >> 4);

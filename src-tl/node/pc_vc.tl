@@ -431,7 +431,7 @@ var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3
         hd_zero(out, 32);
         return 0;
     }
-    keccak256(p, n, out);
+    keccak256_raw(p, n, out);
     return 0;
 }
 @total @span(a20, 20, w, 128) fn vc_rstore(a20: u64, w: u64) -> u64 {

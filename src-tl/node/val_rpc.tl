@@ -569,7 +569,7 @@ fn pl_rec_batch() -> u64 {
             return mem_copy(h32, e + 16, 32);
         }
     }
-    return keccak256(pl_buf, n, h32);
+    return keccak256_raw(pl_buf, n, h32);
 }
 
 @span(h32, 32, out20, 20) fn pl_rec_take(h32: u64, out20: u64) -> u64 {

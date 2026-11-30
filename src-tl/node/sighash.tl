@@ -94,7 +94,7 @@ fn enc_tempo_tail(s: u64) -> u64 {
     if r != 0 {
         return r;
     }
-    keccak256(wb, wp, out);
+    keccak256_raw(wb, wp, out);
     return 0;
 }
 
@@ -178,7 +178,7 @@ fn enc_tempo_tail(s: u64) -> u64 {
     enc_str(sender, 20);
     enc_tempo_tail(s);
     enc_list_end(b);
-    keccak256(wb, wp, out);
+    keccak256_raw(wb, wp, out);
     return 0;
 }
 

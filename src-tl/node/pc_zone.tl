@@ -878,7 +878,7 @@ var zc_r: u64;
         i = i + 1;
     }
     let teh = zc_wd(18);
-    keccak256(ev, at, teh);
+    keccak256_raw(ev, at, teh);
     if zid == 0xffffffff {
         return vc_panic(0x11);                  // zone_id.checked_add(1): UnderOverflow
     }

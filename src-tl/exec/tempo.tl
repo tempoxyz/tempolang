@@ -2834,7 +2834,7 @@ fn tp_bat_ent(e: u64) -> u64 {
                 // hash is all that is written
                 ev_move(ch, tp_chh + 32 * i, 32);
             } else {
-                keccak256(acct_code(i), acct_code_len(i), ch);
+                keccak256_raw(acct_code(i), acct_code_len(i), ch);
                 let cl = acct_code_len(i);
                 if px_set_code(a20, tp_sxcode(i, cl), cl) == IF_UNAVAILABLE {
                     return IF_UNAVAILABLE;

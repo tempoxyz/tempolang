@@ -1863,7 +1863,7 @@ const E_ROOT_RETIRED = 0x5eb7b977;       // RootKeyRetired(address)
     if r != NP_OK {
         return r;
     }
-    keccak256(p, n, out32);
+    keccak256_raw(p, n, out32);
     return NP_OK;
 }
 

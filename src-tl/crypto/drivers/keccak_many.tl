@@ -142,13 +142,13 @@ fn km_test(mode: u64) -> u64 {
     k_use_ref = 1;
     let i = 0;
     while i < KM_CNT fuel KM_CNT {
-        keccak256_mem(load64(bufaddr(km_srcs) + 8 * i), load64(bufaddr(km_lens) + 8 * i));
+        keccak_sponge_raw(load64(bufaddr(km_srcs) + 8 * i), load64(bufaddr(km_lens) + 8 * i), 0x01);
         let j = 0;
         while j < 32 fuel 32 {
             km_ref[32 * i + j] = kout[j];
             j = j + 1;
         }
-        sha3_256_mem(load64(bufaddr(km_srcs) + 8 * i), load64(bufaddr(km_lens) + 8 * i));
+        keccak_sponge_raw(load64(bufaddr(km_srcs) + 8 * i), load64(bufaddr(km_lens) + 8 * i), 0x06);
         j = 0;
         while j < 32 fuel 32 {
             km_ref3[32 * i + j] = kout[j];
@@ -220,8 +220,8 @@ fn km_test(mode: u64) -> u64 {
     let one = bufaddr(km_one);
     i = 0;
     while i < KM_CNT fuel KM_CNT {
-        keccak256(load64(bufaddr(km_srcs) + 8 * i), load64(bufaddr(km_lens) + 8 * i), one);
-        sha3_256_mem(load64(bufaddr(km_srcs) + 8 * i), load64(bufaddr(km_lens) + 8 * i));
+        keccak256_raw(load64(bufaddr(km_srcs) + 8 * i), load64(bufaddr(km_lens) + 8 * i), one);
+        keccak_sponge_raw(load64(bufaddr(km_srcs) + 8 * i), load64(bufaddr(km_lens) + 8 * i), 0x06);
         let j = 0;
         while j < 32 fuel 32 {
             if km_one[j] != km_ref[32 * i + j] || kout[j] != km_ref3[32 * i + j] {
@@ -257,7 +257,7 @@ fn km_test(mode: u64) -> u64 {
             j = j + 1;
         }
         keccak256(cp, i, one);
-        keccak256(p, i, cp);
+        keccak256_raw(p, i, cp);
         bad = wadd(bad, km_diff(cp, one));
         j = 0;
         while j < 32 fuel 32 {
@@ -336,7 +336,7 @@ fn km_rate(n: u64, many: u64, ms: u64) -> u64 {
         } else {
             i = 0;
             while i < 256 fuel 256 {
-                keccak256(load64(bufaddr(km_bs) + 8 * i), load64(bufaddr(km_bl) + 8 * i), load64(bufaddr(km_bd) + 8 * i));
+                keccak256_raw(load64(bufaddr(km_bs) + 8 * i), load64(bufaddr(km_bl) + 8 * i), load64(bufaddr(km_bd) + 8 * i));
                 i = i + 1;
             }
         }

@@ -238,12 +238,12 @@ fn tz_init() -> u64 {
     if len < 56 {
         span_st8(tz_abp(), 128, 2, 0xc0 + len);
         span_st8(tz_abp(), 128, 1, 0x05);
-        keccak256(tz_ab + 1, p - 1, d);
+        keccak256_raw(tz_ab + 1, p - 1, d);
     } else {
         span_st8(tz_abp(), 128, 1, 0xf8);
         span_st8(tz_abp(), 128, 2, len);
         span_st8(tz_abp(), 128, 0, 0x05);
-        keccak256(tz_ab, p, d);
+        keccak256_raw(tz_ab, p, d);
     }
     let i = 0;
     while i < 32 fuel 32 {

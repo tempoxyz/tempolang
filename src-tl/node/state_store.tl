@@ -685,7 +685,7 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
     if code_len > 0 {
         c = rt_alloc(code_len);
         mem_copy(c, code, code_len);
-        keccak256(c, code_len, sv_hp(i));
+        keccak256_raw(c, code_len, sv_hp(i));
     } else {
         mem_copy(sv_hp(i), sv_ecp(), 32);
     }

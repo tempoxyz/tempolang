@@ -18,62 +18,64 @@
 // are constant time and give the same digests (tests/crypto/keccak/run.sh
 // and src-tl/tests/crypto_keccak.tl run every vector on each).
 
-// The builders' start-up state: each @trusted helper takes its block once,
-// 64-byte aligned inside its own global array (not the arena: a process that
-// forks without the arena, store/state_r3.tl's root workers, still hashes
-// with them), and fills it with raw stores at constant offsets inside it.
+// The builders' start-up state: each helper takes its block once, 64-byte
+// aligned inside its own global array (not the arena: a process that forks
+// without the arena, store/state_r3.tl's root workers, still hashes with
+// them), and fills it at constant offsets inside it. The checker proves the
+// stores: (a + 63) & ~63 keeps a's region less 63 bytes (tl0c/region.tl
+// rg_align_m), so each block has its array's size less 63 bytes.
 var k_jit_stb: [u8; 960];        // kj_state's block (880 bytes) and its alignment slack
 var k_jit_ctlb: [u8; 960];       // kj_ctl's (XJK_CTL)
 var k8_ctlb: [u8; 6912];         // kj8_ctl's (K8_SIZE)
-@trusted("the plain code's 880-byte state, once: 64-byte aligned inside the 960-byte k_jit_stb; raw stores of krc at +400..+592 inside it")
 fn kj_state() -> u64 {
     if k_jit_st == 0 {
-        k_jit_st = (bufaddr(k_jit_stb) + 63) & 18446744073709551552;
+        let st = (bufaddr(k_jit_stb) + 63) & 18446744073709551552;
+        k_jit_st = st;
         let i = 0;
         while i < 24 fuel 24 {
-            store64(k_jit_st + 400 + 8 * i, krc[i]);
+            store64(st + 400 + 8 * i, krc[i]);
             i = i + 1;
         }
     }
     return 0;
 }
 
-@trusted("the AVX-512 control block (XJK_CTL bytes), once: 64-byte aligned inside the 960-byte k_jit_ctlb; raw stores at constant offsets inside it")
 fn kj_ctl() -> u64 {
     if k_jit_ctl == 0 {
-        k_jit_ctl = (bufaddr(k_jit_ctlb) + 63) & 18446744073709551552;
+        let c = (bufaddr(k_jit_ctlb) + 63) & 18446744073709551552;
+        k_jit_ctl = c;
         let i = 0;
-        while i < XJK_CTL / 8 fuel 109 {
-            store64(k_jit_ctl + 8 * i, 0);
-            i = i + 1;
+        while i < XJK_CTL fuel 109 {
+            store64(c + i, 0);
+            i = i + 8;
         }
         i = 0;
         while i < 24 fuel 24 {
-            store64(k_jit_ctl + 16 + 8 * i, krc[i]);
+            store64(c + 16 + 8 * i, krc[i]);
             i = i + 1;
         }
-        store8(k_jit_ctl + 608, 0x01);
-        store8(k_jit_ctl + 815, 0x80);
+        store8(c + 608, 0x01);
+        store8(c + 815, 0x80);
     }
     return 0;
 }
 
-@trusted("the 8-way control block (K8_SIZE bytes), once: 64-byte aligned inside the 6912-byte k8_ctlb; raw stores at constant offsets inside it")
 fn kj8_ctl() -> u64 {
     if k8_ctl == 0 {
-        k8_ctl = (bufaddr(k8_ctlb) + 63) & 18446744073709551552;
+        let c = (bufaddr(k8_ctlb) + 63) & 18446744073709551552;
+        k8_ctl = c;
         let i = 0;
-        while i < K8_SIZE / 8 fuel 855 {
-            store64(k8_ctl + 8 * i, 0);
-            i = i + 1;
+        while i < K8_SIZE fuel 855 {
+            store64(c + i, 0);
+            i = i + 8;
         }
         i = 0;
         while i < 24 fuel 24 {
-            store64(k8_ctl + 16 + 8 * i, krc[i]);
+            store64(c + 16 + 8 * i, krc[i]);
             i = i + 1;
         }
-        store8(k8_ctl + 2480, 0x01);
-        store8(k8_ctl + 2687, 0x80);
+        store8(c + 2480, 0x01);
+        store8(c + 2687, 0x80);
     }
     return 0;
 }

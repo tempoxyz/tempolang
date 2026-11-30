@@ -132,7 +132,7 @@ fn fk_deploy(slot: u64) -> u64 {
     let nonce = if_nonce;
     span_st8(fk_codep(), ZR_MAX, 0, 0xef);
     fk_if_set_code(fk_a, fk_code, 1);
-    keccak256(fk_code, 1, fk_ch);
+    keccak256_raw(fk_code, 1, fk_ch);
     fk_if_set_account(fk_a, nonce, fk_bal, fk_ch);
     if slot == 1 {
         fk_if_sstore(fk_a, fk_k, fk_v);

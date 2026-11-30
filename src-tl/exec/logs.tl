@@ -508,6 +508,6 @@ fn lg_rlp() -> u64 {
 
 fn lg_hash(out32: u64) -> u64 {
     let n = lg_rlp();
-    keccak256(lg_out, n, out32);
+    keccak256_raw(lg_out, n, out32);
     return 0;
 }

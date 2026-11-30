@@ -201,7 +201,7 @@ var rs_pn_save: u64;
 @grant(decode) @total fn rs_tx_hash(t: u64, out32: u64) -> u64 {
     enc_init();
     enc_tx_2718(t);
-    keccak256(wb, wp, out32);
+    keccak256_raw(wb, wp, out32);
     return 0;
 }
 
@@ -866,7 +866,7 @@ var rpc_to20b: [u8; 32];
         }
         enc_u64(pv[nf]);
         enc_list_end(ls);
-        keccak256(wb, wp, rs_tmp);
+        keccak256_raw(wb, wp, rs_tmp);
         if rs_tmp == 0 {
             rt_fatal(99);
             return 0;
@@ -1762,7 +1762,7 @@ fn m_call(est: u64) -> u64 {
     if n == 4294967295 {
         return rpc_inv();
     }
-    keccak256(d, n, rs_tmp);
+    keccak256_raw(d, n, rs_tmp);
     if rs_tmp == 0 {
         return rpc_inv(); // never: rpc_init maps it
     }

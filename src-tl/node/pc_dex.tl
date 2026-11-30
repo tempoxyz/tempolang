@@ -3193,7 +3193,7 @@ fn dx_cancel(sender20: u64, id: u64) -> u64 {
     let b = np_tw(45);
     w_to_be(b + 20, 0, a + 32);
     w_to_be(b, 0, a);
-    keccak256(b + 12, 40, bufaddr(tlg_stablecoin_dex_node_in_pair_key_of));
+    keccak256_raw(b + 12, 40, bufaddr(tlg_stablecoin_dex_node_in_pair_key_of));
     return NP_OK;
 }
 

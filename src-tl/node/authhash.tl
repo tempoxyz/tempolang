@@ -22,7 +22,7 @@ fn auth_sighash(a: u64, out32: u64) -> u64 {
     let l = enc_list_begin();
     enc_range(a, 0, 3);
     enc_list_end(l);
-    keccak256(wb, wp, out32);
+    keccak256_raw(wb, wp, out32);
     return 0;
 }
 
@@ -113,7 +113,7 @@ fn auth_sighash(a: u64, out32: u64) -> u64 {
 fn keyauth_sighash(ska: u64, out32: u64) -> u64 {
     enc_init();
     enc_field(DEC_DEP, fld(ska, 0));
-    keccak256(wb, wp, out32);
+    keccak256_raw(wb, wp, out32);
     return 0;
 }
 
