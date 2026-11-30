@@ -4445,11 +4445,11 @@ fn vg_sb_append(q: u64) -> u64 {
         if s != MP_NONE {
             if s >= MP_N { rt_fatal(99); return 0; }   // mp_find: a slot or MP_NONE
             if vg_sb_mark[s] != vg_sb_v && (pr_hs[s] != 1 || pr_sb_of(pr_from_at(s), vg_sb_np) == q) {
-                let rk = 0;
                 if rl > 0 {
-                    rk = mem_sl(b, VG_SB_CAP, h + VG_SB_TREC + ((bl + 7) & 18446744073709551608), rl);
+                    took = pr_sb_take_rec(s, mem_sl(b, VG_SB_CAP, h + VG_SB_TREC + ((bl + 7) & 18446744073709551608), rl), rl);
+                } else {
+                    took = pr_sb_take(s);
                 }
-                took = pr_sb_take(s, rk);
                 if took != 0 {
                     vg_sb_mark[s] = vg_sb_v;
                 }
@@ -4559,7 +4559,7 @@ fn vg_sb_count(q: u64) -> u64 {
     while i < own && i < PR_MAXTX fuel PR_MAXTX {
         let s = vg_sb_own[i];
         if s < MP_N && vg_sb_mark[s] != vg_sb_v {
-            if pr_sb_take(s, 0) == 0 {
+            if pr_sb_take(s) == 0 {
                 break;
             }
             vg_sb_mark[s] = vg_sb_v;
