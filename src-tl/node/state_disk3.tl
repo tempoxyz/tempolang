@@ -201,6 +201,7 @@ var d3_m_mem4: [u8; 16] = " freed MiB ";
 // d3_commit_to (the commit, d3_idle included)
 var d3_lns: [u64; 8];
 var d3_m_lt: [u8; 128] = "state_disk3 L: commits=| pre_us=| build_us=| reclaim_us=| c1_us=| hf_us=| x_us=| commit_us=|";
+var d3_m_lt2: [u8; 128] = " views=| view_us=| sxi=| sxf=| sxb=| ld0_us=| ldm_us=| ldi_us=| sxpub=| sxskip=| hfb=| hfk=| hfr=|";
 var d3_m_mem5: [u8; 16] = " budget MiB ";
 
 // --- small helpers ---------------------------------------------------------------
@@ -450,6 +451,37 @@ fn d3_ltline() -> u64 {
         } else {
             put_num(d3_lns[k - 1] / 1000);
         }
+        k = k + 1;
+    }
+    // the view advances (state_disk2_rd.tl) and the shared index's
+    // counters (store/v2.tl v2sx_stat)
+    k = 0;
+    i = 0;
+    while k < 13 fuel 13 {
+        while i < 128 && d3_m_lt2[i] != '|' fuel 128 {
+            put(d3_m_lt2[i]);
+            i = i + 1;
+        }
+        if i < 128 {
+            i = i + 1;
+        }
+        let v = 0;
+        if k < 2 {
+            v = sd2r_stat(k);
+        } else if k < 5 {
+            v = v2sx_stat(k - 2);
+        } else if k < 8 {
+            v = v2sx_stat(k + 2);
+        } else if k < 10 {
+            v = v2sx_stat(k - 4);
+        } else if k == 10 {
+            v = d3hf_nb;
+        } else if k == 11 {
+            v = d3hf_nk;
+        } else {
+            v = d3hf_nr;
+        }
+        put_num(v);
         k = k + 1;
     }
     put(10);

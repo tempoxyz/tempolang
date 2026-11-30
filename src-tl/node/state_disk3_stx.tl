@@ -163,6 +163,19 @@ var d3x_kpcan: [u8; 16] = "TL_D3X_PCAN=";
 // nothing); N MiB stay resident. Off: the ring is the whole mapping, given
 // back as above.
 var d3x_kring: [u8; 16] = "TL_D3X_RING=";
+// TL_V2_SHX (default 1; 0 off): the stager publishes each adopted
+// generation's index in shared memory and the validator's view advance
+// takes it instead of loading it (store/v2.tl v2sx_*); an advance after an
+// adoption waits, up to D3X_SXW ns, for the stager to have handled the
+// generation (d3x_sx_ready)
+var d3x_ksx: [u8; 16] = "TL_V2_SHX=";
+var d3x_ksxc: [u8; 16] = "TL_V2SX_CAN=";
+var d3x_sxt0: u64;                 // the first deferred advance's time (0: none)
+var d3x_n_sxdfr: u64;              // advances deferred, and given up waiting
+var d3x_n_sxto: u64;
+var d3x_sxns: u64;                 // the stager: ns publishing
+const D3X_SXW = 250000000;
+var d3x_sxw: [u8; 64] = "v2sx inst=| fall=| bad=| pub=| skip=| pubus=| dfr=| dto=|";
 var d3x_rb: u64;                   // the ring's bytes in use: D3X_AB, or TL_D3X_RING's
 var d3x_res: u64;                  // 1: resident (TL_D3X_RING set)
 var d3x_lim: u64;                  // the write end published last (D3X_HMAX's value)
@@ -535,6 +548,76 @@ fn d3x_drain() -> u64 {
 
 // The view moved to the stager's newest (every block up to its done epoch
 // at least): the table may evict what changed up to it.
+// The stager: the least of g and every pinned reader slot's generation
+// (store/v2_merge.tl v2e_min) but r3's workers' (v3p_slot): those the
+// stager forks read the pages through its own index, and those the
+// validator forked at the open did before the banks were mapped, so they
+// hold no bank, and their pins stay at their fork's generation until r3
+// restarts (counting them, the banks would stay full: store/v2.tl
+// v2sx_publish). Every other slot is the validator's or a process it
+// forked, which inherits its index at a generation its slot holds or a
+// newer one.
+fn d3x_sx_min(g: u64) -> u64 {
+    if v2e_tab == 0 {
+        return g;
+    }
+    let m = g;
+    let i = 0;
+    while i < V2E_SLOTS fuel V2E_SLOTS {
+        let sp = v2e_sp(i);
+        let e = pf_r64(sp, 16, 0);
+        let r3w = 0;
+        let w = 0;
+        while w < 16 fuel 16 {
+            if v3p_slot[w] == i + 1 {
+                r3w = 1;
+            }
+            w = w + 1;
+        }
+        if r3w == 0 && pf_r64(sp, 16, 8) == 1 && e != 0 && e - 1 < m {
+            m = e - 1;
+        }
+        i = i + 1;
+    }
+    return m;
+}
+
+// The stager, after a call that may have adopted a merge: the adopted
+// generation's index published (store/v2.tl v2sx_publish).
+fn d3x_sx_pub() -> u64 {
+    if v2sx_on() == 0 || v2sx_handled() == wadd(v2_gen, 1) {
+        return 0;
+    }
+    let t0 = r3s_now();
+    v2sx_publish(d3x_sx_min(v2_gen));
+    d3x_sxns = wadd(d3x_sxns, wsub(r3s_now(), t0));
+    v2sx_hw(536, d3x_sxns);
+    return 0;
+}
+
+// The validator, before a view advance an adoption asks for: 1 when it
+// may advance now (the stager handled the newest generation, or the
+// shared index is off), 0 to keep the view a while (at most D3X_SXW ns
+// from the first such answer), so the advance takes the published index.
+fn d3x_sx_ready() -> u64 {
+    if v2sx_view_ready() == 1 {
+        d3x_sxt0 = 0;
+        return 1;
+    }
+    let now = r3s_now();
+    if d3x_sxt0 == 0 {
+        d3x_sxt0 = now;
+        d3x_n_sxdfr = wadd(d3x_n_sxdfr, 1);
+        return 0;
+    }
+    if wsub(now, d3x_sxt0) > D3X_SXW {
+        d3x_sxt0 = 0;
+        d3x_n_sxto = wadd(d3x_n_sxto, 1);
+        return 1;
+    }
+    return 0;
+}
+
 fn d3x_advance() -> u64 {
     if d3x_on != 1 {
         return 0;
@@ -566,7 +649,7 @@ fn d3x_tick() -> u64 {
     }
     d3x_check();
     d3x_reclaim();
-    if v2e_adoptions() != d3x_vadopt || wsub(v3t_epoch, d3x_v) >= 64 {
+    if (v2e_adoptions() != d3x_vadopt && d3x_sx_ready() == 1) || (v2e_adoptions() == d3x_vadopt && wsub(v3t_epoch, d3x_v) >= 64) {
         return d3x_advance();
     }
     return 0;
@@ -587,7 +670,7 @@ fn d3x_pre() -> u64 {
 }
 
 fn d3x_pre0() -> u64 {
-    if d3x_on != 1 || sd2r_behind() == 0 {
+    if d3x_on != 1 || sd2r_behind() == 0 || d3x_sx_ready() == 0 {
         return 0;
     }
     d3x_check();
@@ -1260,6 +1343,7 @@ fn d3x_r3_settle() -> u64 {
             d3x_rc(v2m_poll(1), 9);
         }
     }
+    d3x_sx_pub();
     if v2l_fcount() != 0 {
         return d3x_fail(97);
     }
@@ -1425,6 +1509,7 @@ fn d3x_apply(q: u64) -> u64 {
         d3s_agree(rc, block);
     }
     d3x_rc(rc, 6);
+    d3x_sx_pub();
     v2_root(d3x_croot());
     d3x_cw(D3X_DBLK, v2_block());
     d3x_cw(D3X_LOADS, v2g_stat(11));
@@ -1548,6 +1633,11 @@ fn d3x_open() -> u64 {
     }
     d3x_punch = d3_env_num(bufaddr(d3x_kpunch), 13, 67108864, 0);
     d3x_pcan = d3_env_num(bufaddr(d3x_kpcan), 12, 0, 0);
+    // the shared index's banks, before the fork (store/v2.tl v2sx_map)
+    if d3_env_num(bufaddr(d3x_ksx), 10, 1, 0) == 1 {
+        v2sx_map();
+        v2sx_canary = d3_env_num(bufaddr(d3x_ksxc), 12, 0, 0);
+    }
     flush();
     let me = d3_getpid();
     let pid = r3s_fork();
@@ -1709,6 +1799,38 @@ fn d3x_report() -> u64 {
         k = k + 1;
     }
     put(10);
+    d3x_sx_report();
     flush();
+    return 0;
+}
+
+// The shared index's line (store/v2.tl v2sx_stat; dfr and dto the view
+// advances deferred and given up waiting), when it is on.
+fn d3x_sx_report() -> u64 {
+    if v2sx_on() == 0 {
+        return 0;
+    }
+    let k = 0;
+    let i = 0;
+    while k < 8 fuel 8 {
+        while i < 64 && d3x_sxw[i] != '|' fuel 64 {
+            put(d3x_sxw[i]);
+            i = i + 1;
+        }
+        if i < 64 {
+            i = i + 1;
+        }
+        let v = d3x_n_sxto;
+        if k < 3 {
+            v = v2sx_stat(k);
+        } else if k < 6 {
+            v = v2sx_stat(k + 1);
+        } else if k == 6 {
+            v = d3x_n_sxdfr;
+        }
+        put_num(v);
+        k = k + 1;
+    }
+    put(10);
     return 0;
 }
