@@ -78,11 +78,14 @@ const VR_GDEEP = 16384;
 var vr_k_gdeep: [u8; 16] = "TL_GOSSIP_DEEP=";
 var vr_gdeep: u64;
 var vr_n_gskip: u64;               // pending transactions not gossiped (backlog)
-// Admission control: with TL_RPC_HOLD=<n> pending entries or more (default
-// VR_HOLD, about two full blocks; 0: off) the RPC holds: the front workers
-// take no new eth_sendRawTransaction request until the pending subpool is
-// below 3n/4 again, for up to TL_RPC_HOLD_MS (default VR_HOLD_MS; then the
-// request's calls are refused "txpool is full" before decoding:
+// Admission control: with TL_RPC_HOLD=<n> transactions or more waiting for
+// a block (default VR_HOLD, about two full blocks; 0: no hold at all), or
+// the pending subpool near its caps (node/vr_hold.tl: the count and both
+// holds), the RPC holds: the front workers take no new
+// eth_sendRawTransaction request until the count is below 3n/4 again (and
+// the pool well below its caps), for up to TL_RPC_HOLD_MS (default
+// VR_HOLD_MS; then the request's calls are refused "txpool is full" before
+// decoding:
 // node/rpc_workers.tl rfr_hold_wait), and peers' transactions are dropped
 // before their hash is taken (node/val_glue.tl vg_iq_put; the validator
 // that gossiped one holds it). Past saturation the pool then holds what
@@ -109,6 +112,8 @@ fn vr_listen(port: u64) -> u64 {
     nd_lfd_add(rh_lfd, ND_LFD_RPC);      // closed in forked workers (node/hex.tl)
     vr_on = 1;
     vr_hold_n = imp_env(bufaddr(vr_k_hold), 12, VR_HOLD);
+    vrh_pn = imp_env(bufaddr(vrh_k_pend), 17, 0);
+    vrh_log = imp_env(bufaddr(vrh_k_log), 12, 0);
     rfr_hold_ms = imp_env(bufaddr(vr_k_holdms), 15, VR_HOLD_MS);
     rfr_rq_us = imp_env(bufaddr(vr_k_rqus), 12, 500);
     vr_gdeep = imp_env(bufaddr(vr_k_gdeep), 15, VR_GDEEP);
@@ -189,9 +194,10 @@ fn vr_fr_go() -> u64 {
     return 1;
 }
 
-// The hold (TL_RPC_HOLD) from the pool's pending count: set at vr_hold_n,
-// cleared below three quarters of it. Each vr_poll and vr_poll_until.
-var vr_hold_msv: Millis;              // the stats line's copies: time held (ms),
+// The hold (node/vr_hold.tl): the waiting count against TL_RPC_HOLD and the
+// pending subpool against its caps (or TL_RPC_HOLD_PEND), each with its own
+// release; the RPC holds while either does. Each vr_poll and vr_poll_until.
+var vr_hold_msv: Millis;             // the stats line's copies: time held (ms),
 var vr_hreq: u64;                  // requests the front workers held,
 var vr_hreq_ms: Millis;               // their time held (ms),
 var vr_hshed: u64;                 // calls refused after the longest hold
@@ -200,23 +206,149 @@ fn vr_hold_tick() -> u64 {
     vr_hreq = rfr_hold_sum(8);
     vr_hreq_ms = rfr_hold_sum(24);
     vr_hshed = rfr_hold_sum(16);
-    if vr_hold_n == 0 && vrh_rn == 0 {
+    if vr_hold_n == 0 {
         return 0;
     }
-    let p = wadd(pl_cn[2 * PL_PENDING], pl_cn[2 * PL_PENDING + 1]);
-    if vr_hold == 0 && vrh_want(vrh_cnt(p, imp_now_ms()), vrh_n(vr_hold_n), 0) == 1 {
+    let c = vr_wait_cnt();
+    let hw = vrh_want(c, vr_hold_n, vrh_hw);
+    let hb = 0;
+    let p = pl_scn(PL_PENDING);
+    if pl_ready == 1 {
+        hb = vrh_back(p, pl_scb(PL_PENDING), pl_cap_p, pl_capb_p, vrh_pn, vrh_hb);
+    }
+    if hb != vrh_hb {
+        if hb == 1 {
+            vrh_n_back = wadd(vrh_n_back, 1);
+            vrh_bt = imp_now_us();
+        } else {
+            vrh_back_us = wadd(vrh_back_us, wsub(imp_now_us(), vrh_bt));
+        }
+    }
+    let ch = 0;
+    if hw != vrh_hw || hb != vrh_hb {
+        ch = 1;
+    }
+    vrh_hw = hw;
+    vrh_hb = hb;
+    let h = hw | hb;
+    if vr_hold == 0 && h == 1 {
         vr_hold = 1;
         vr_n_hold = wadd(vr_n_hold, 1);
         vr_hold_t = imp_now_us();
         rfr_hold_set(1);
-        return 1;
-    }
-    if vr_hold == 1 && vrh_want(vrh_cnt(p, imp_now_ms()), vrh_n(vr_hold_n), 1) == 0 {
+    } else if vr_hold == 1 && h == 0 {
         vr_hold = 0;
         vr_hold_us = wadd(vr_hold_us, wsub(imp_now_us(), vr_hold_t));
         rfr_hold_set(0);
     }
+    if ch == 1 && vrh_log == 1 {
+        vr_hold_line(p);
+    }
     return vr_hold;
+}
+
+// The waiting count (node/vr_hold.tl): in the mempool process the ready
+// ring's records not taken plus the builder's waiting entries, as the
+// consensus process published them (the takes read first); with no
+// mempool process, the builder's waiting entries here.
+fn vr_wait_cnt() -> u64 {
+    if spv_role == 2 {
+        let cp = spv_ctlp();
+        let tk = mem_ld64(cp, 512, VRH_C_TK / 8);
+        let bw = mem_ld64(cp, 512, VRH_C_W / 8);
+        vrh_ring = vrh_wait(spv_n_rput, tk, 0);
+        vrh_cnt = vrh_wait(spv_n_rput, tk, bw);
+        return vrh_cnt;
+    }
+    vrh_ring = 0;
+    vrh_cnt = vrh_bwait(mp_live, vrh_inf, vrh_seln);
+    return vrh_cnt;
+}
+
+// The consensus process's side of the count (node/vr_hold.tl): bw from
+// mp_live, the unfinalized blocks' transactions (vrh_inf, as node/val_glue.tl
+// vg_inf_pub last counted them) and the build's selection (vrh_seln), then
+// the ready records taken (tk), on the shared words; with no mempool
+// process only kept.
+var vrh_tk: u64;
+fn vr_wait_pub(tk: u64) -> u64 {
+    vrh_tk = tk;
+    vrh_bw = vrh_bwait(mp_live, vrh_inf, vrh_seln);
+    if spv_role == 1 {
+        let cp = spv_ctlp();
+        mem_st64(cp, 512, VRH_C_W / 8, vrh_bw);
+        mem_st64(cp, 512, VRH_C_TK / 8, tk);
+        mem_st64(cp, 512, VRH_C_FIN / 8, vt_tip_num);
+    }
+    return 0;
+}
+
+// A build's selection (node/propose.tl pr_select, xe/xe_pipe.tl xg_propose):
+// its n transactions are no longer waiting, published at once, until the
+// proposal notes its block (node/val_glue.tl node_propose).
+fn vr_sel_note(n: u64) -> u64 {
+    vrh_seln = n;
+    return vr_wait_pub(vrh_tk);
+}
+
+// The stats line's part (node/val_glue.tl vg_in_stats): the pool's holds
+// (times, ms), the last waiting count, of which on the ring, the builder's
+// waiting entries and, in the mempool process, how many blocks its RPC head
+// is behind the consensus process's finalized tip.
+var vr_m_h2: [u8; 40] = " hold2 back/ms/wait/ring/bw/lag ";
+@total fn vr_hold_stats() -> u64 {
+    if vr_hold_n == 0 {
+        return 0;
+    }
+    na_eputs(bufaddr(vr_m_h2), 40);
+    na_enum(vrh_n_back);
+    na_eput(47);
+    let bu = vrh_back_us;
+    if vrh_hb == 1 {
+        bu = wadd(bu, wsub(imp_now_us(), vrh_bt));
+    }
+    na_enum(bu / 1000);
+    na_eput(47);
+    na_enum(vrh_cnt);
+    na_eput(47);
+    na_enum(vrh_ring);
+    na_eput(47);
+    let bw = vrh_bw;
+    let lag = 0;
+    if spv_role == 2 {
+        let cp = spv_ctlp();
+        bw = mem_ld64(cp, 512, VRH_C_W / 8);
+        let fin = mem_ld64(cp, 512, VRH_C_FIN / 8);
+        if fin > rs_head {
+            lag = fin - rs_head;
+        }
+    }
+    na_enum(bw);
+    na_eput(47);
+    na_enum(lag);
+    return 0;
+}
+
+// TL_HOLD_LOG=1: "node: RH hw/hb <h> <ms> wait/ring/pend <n>/<n>/<n>" at
+// each change of either hold (the monotonic ms, imp_now_ms).
+var vr_m_rh: [u8; 24] = "node: RH hw/hb ";
+var vr_m_rh2: [u8; 24] = " wait/ring/pend ";
+fn vr_hold_line(p: u64) -> u64 {
+    na_eputs(bufaddr(vr_m_rh), 24);
+    na_enum(vrh_hw);
+    na_eput(47);
+    na_enum(vrh_hb);
+    na_eput(32);
+    na_enum(imp_now_ms());
+    na_eputs(bufaddr(vr_m_rh2), 24);
+    na_enum(vrh_cnt);
+    na_eput(47);
+    na_enum(vrh_ring);
+    na_eput(47);
+    na_enum(p);
+    na_eput(10);
+    na_eflush();
+    return 0;
 }
 
 // The time held so far (ms), the current hold included.

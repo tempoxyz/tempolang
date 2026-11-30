@@ -1329,6 +1329,7 @@ var xpp_busy: u64;
     }
     let num = wadd(imp_p_number, 1);
     let sel = xe_sel_take(ts, view);
+    vr_sel_note(xpp_n);              // no longer waiting (node/val_rpc.tl: the RPC hold's count)
     pr_stg[PR_G_MERGE] = xpp_l_sel;
     mem_copy(bufaddr(xpp_par), parent, 32);
     let tx0 = imp_now_ms();

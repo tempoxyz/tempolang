@@ -25,3 +25,8 @@ fn vr_anchor(raw: u64, n: u64) -> u64 {
 @effect(final) fn vt_committed(s: u64) -> u64 {
     return 0;
 }
+
+// node/val_rpc.tl's RPC hold count: no RPC here, no hold.
+@total fn vr_sel_note(n: u64) -> u64 {
+    return 0;
+}

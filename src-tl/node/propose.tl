@@ -2500,7 +2500,15 @@ fn pr_preclassify(ts_ms: u64, max_ms: Millis) -> u64 {
     return n;
 }
 
+// The selection (pr_sel_run), its count then published to the RPC hold's
+// waiting count (node/val_rpc.tl vr_sel_note: these are no longer waiting).
 fn pr_select(ts_ms: u64, view: View) -> u64 {
+    let n = pr_sel_run(ts_ms, view);
+    vr_sel_note(pr_nsel);
+    return n;
+}
+
+fn pr_sel_run(ts_ms: u64, view: View) -> u64 {
     pr_nsel = 0;
     pr_ccgen = wadd(pr_ccgen, 1);            // a new parent: no cached balance holds
     if mp_live == 0 {
@@ -4056,6 +4064,7 @@ unitless pr_timec "per mempool slot a 0/1 flag: counted in vt_n_build_time, not 
 unitless pr_cls_nonce "a status (always 0): the nonce check it makes goes to pr_nchk and pr_nkey, not the result";
 unitless pr_preclassify.ts_ms "milliseconds, divided by 1000 inline into imp_hf_at's Timestamp (a unit divided by a plain number keeps its unit), so it is passed plain";
 unitless pr_select.ts_ms "milliseconds, divided by 1000 inline into imp_hf_at's Timestamp (a unit divided by a plain number keeps its unit), so it is passed plain";
+unitless pr_sel_run.ts_ms "milliseconds, divided by 1000 inline into imp_hf_at's Timestamp (a unit divided by a plain number keeps its unit), so it is passed plain";
 unitless pr_lead_first.ts_ms "milliseconds, divided by 1000 inline into imp_hf_at's Timestamp (a unit divided by a plain number keeps its unit), so it is passed plain";
 unitless pr_spec_classify.ts "milliseconds, divided by 1000 inline into imp_hf_at's Timestamp (a unit divided by a plain number keeps its unit), so it is passed plain";
 unitless pr_block_decode.gas "gas used, kept u64: this one-line forwarder is inlined where callers pass the literal 0, and tl0c binds a literal argument as an immediate only for a parameter spelled u64 (a unit here changes the ELF)";

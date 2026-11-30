@@ -630,9 +630,8 @@ fn vg_tr_init() -> u64 {
     mp_tr = t;
     vd_tr = t;
     vd_es_on = imp_env(bufaddr(vd_es_k), 6, 1);
-    // TL_RPC_HOLD_READY (node/vr_hold.tl), read before the mempool process forks
-    vrh_rn = imp_env(bufaddr(vrh_k), 18, 0);
     vd_rx3_on = imp_env(bufaddr(vd_rx3_k), 7, 0);
+    vg_ew_ms = imp_env(bufaddr(vg_ew_k), 14, 0);
     return 0;
 }
 
@@ -2754,6 +2753,7 @@ var vg_m_pool: [u8; 64] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/
     na_enum(vr_hshed);
     na_eput(47);
     na_enum(vg_n_iq_shed);
+    vr_hold_stats();
     na_eputs(bufaddr(vg_m_dup), 32);
     na_enum(vg_n_dup_put);
     na_eput(47);
@@ -4063,16 +4063,15 @@ fn vg_spec_want(digest: u64, v: VgView) -> u64 {
     return 0;
 }
 
-// The ready-count hold's in-flight count (node/vr_hold.tl): per candidate
-// slot, the transactions of the block it holds once this validator built or
-// verified it (vg_inf_n, for the digest whose first 8 bytes are vg_inf_d).
-// vg_inf_pub sums, over the heights above the finalized tip, the smallest
+// The RPC hold's in-flight count (node/vr_hold.tl): per candidate slot, the
+// transactions of the block it holds once this validator built or verified
+// it (vg_inf_n, for the digest whose first 8 bytes are vg_inf_d).
+// vg_inf_count sums, over the heights above the finalized tip, the smallest
 // such count at each height (a fork counts at most its lighter branch, so
-// the sum never runs high) and publishes it, at most every VG_INF_MS, with
-// the time it was counted:
-// with TL_SPLITVAL in the shared words VRH_C_INFL and VRH_C_INFT, which only
-// the consensus process writes and the mempool process reads here (it runs
-// node_intake too), else through node/vr_hold.tl's vrh_rd.
+// the builder's waiting entries never run low). vg_inf_pub keeps it in
+// vrh_inf, counted again after a block was noted, when the finalized tip
+// moved, and at least every VG_INF_MS (a nullified block), in the consensus
+// process (or the one process); node/val_rpc.tl vr_wait_pub publishes it.
 var vg_inf_n: [u64; 256];
 var vg_inf_d: [u64; 256];
 var vg_inf_min: [u64; 16];
@@ -4082,6 +4081,7 @@ var vg_inf_min: [u64; 16];
     if s < VT_N {
         vg_inf_n[s] = n;
         vg_inf_d[s] = mem_ld64(digest, 4, 0);
+        vg_inf_dirty = 1;
     }
     return 0;
 }
@@ -4116,31 +4116,30 @@ fn vg_inf_count() -> u64 {
 }
 
 var vg_inf_last: u64;         // when vg_inf_pub last counted (monotonic ms)
-const VG_INF_MS = 20;         // at most once per this many ms (a count scans every slot)
+var vg_inf_tip: u64;          // the finalized tip's number then
+var vg_inf_dirty: u64;        // 1: a block was noted since
+const VG_INF_MS = 20;         // at least once per this many ms
 fn vg_inf_pub() -> u64 {
-    if vrh_rn == 0 {
-        return 0;
-    }
     if spv_role == 2 {
-        // the mempool process reads what the consensus process published
-        let rc = spv_ctlp();
-        vrh_rd(mem_ld64(rc, 512, VRH_C_INFL / 8), mem_ld64(rc, 512, VRH_C_INFT / 8));
-        return 0;
+        return 0;                    // the mempool process reads what the consensus process published
     }
     let t = imp_now_ms();
-    if t >= vg_inf_last && t - vg_inf_last < VG_INF_MS {
+    if vg_inf_dirty == 0 && vg_inf_tip == vt_tip_num && t >= vg_inf_last && t - vg_inf_last < VG_INF_MS {
         return 0;
     }
     vg_inf_last = t;
-    let n = vg_inf_count();
-    if spv_role == 1 {
-        let c = spv_ctlp();
-        mem_st64(c, 512, VRH_C_INFL / 8, n);
-        mem_st64(c, 512, VRH_C_INFT / 8, t);
-        return 0;
-    }
-    vrh_rd(n, t);
+    vg_inf_tip = vt_tip_num;
+    vg_inf_dirty = 0;
+    vrh_inf = vg_inf_count();
     return 0;
+}
+
+// After a proposal noted its block: the build's selection now counts in
+// vrh_inf, published at once (node/val_rpc.tl vr_wait_pub).
+fn vg_wait_noted() -> u64 {
+    vrh_seln = 0;
+    vg_inf_pub();
+    return vr_wait_pub(vrh_tk);
 }
 
 @span(parent, 32, digest, 32) fn node_verify(parent: u64, digest: u64) -> u64 {
@@ -4365,6 +4364,16 @@ var vg_k_pa: [u8; 8] = "pa_ms";
 var vg_k_fin: [u8; 8] = "fin_us";
 var vg_k_dr: [u8; 8] = "dr";
 var vg_pa_ms: Millis;
+// TL_EMPTY_WAIT=<ms> (0, the default: off): a proposal with nothing waiting
+// for it (the ready ring drained empty, every entry of the builder's
+// mempool in an unfinalized block: node/vr_hold.tl vrh_bwait) waits up to
+// that long for arrivals (node_propose returns 0; the voter asks again on
+// its next step) instead of building an empty block.
+var vg_ew_k: [u8; 16] = "TL_EMPTY_WAIT=";
+var vg_ew_ms: Millis;
+var vg_ew_v: u64;            // the view the wait began in, + 1
+var vg_ew_t0: Millis;        // and when (ms)
+var vg_n_ew: u64;            // proposals deferred so
 
 @budget(stage=broadcast, us_tx=0.2, ratchet=1.3, field=P.send_us, per=P.t)
 @span(parent, 32, out, 32) fn node_propose(parent: u64, view: u64, ts_ms: Millis, out: u64) -> u64 {
@@ -4452,6 +4461,16 @@ var vg_pa_ms: Millis;
     // before it selects (node/spv.tl spv_drain; TL_SPLITVAL's consensus
     // process only)
     spv_drain();
+    if what == 0 && vg_ew_ms > 0 && spv_l_drain == 0 && vrh_bwait(mp_live, vrh_inf, 0) == 0 {
+        if vg_ew_v != wadd(view, 1) {
+            vg_ew_v = wadd(view, 1);
+            vg_ew_t0 = pnow;
+        }
+        if wsub(pnow, vg_ew_t0) < vg_ew_ms {
+            vg_n_ew = wadd(vg_n_ew, 1);
+            return 0;
+        }
+    }
     pb_now = 1;                      // TL_BP=1: the build below sends its parts as it executes (node/pr_bp.tl)
     pr_fx_dd = 1;                    // the child's overlay loaded after the broadcast below
     let r = vgl_vt_node_propose(parent, view, ts_ms, out);
@@ -4459,6 +4478,7 @@ var vg_pa_ms: Millis;
     pb_end();                        // (a stream its build left open: aborted)
     vt_extra_n = 0;
     if r != 1 {
+        vrh_seln = 0;                // its selection waits again (node/vr_hold.tl)
         // the voter asks again on every step until the view ends: count
         // and print a view's failure once per code
         vg_prop_fail = wadd(vg_prop_fail, 1);
@@ -4503,6 +4523,7 @@ var vg_pa_ms: Millis;
     let su = imp_now_us();
     let sl = vt_len[s];
     vg_inf_note(out, pr_nsel);
+    vg_wait_noted();
     let p3 = np_pf_ib(NP_PF_CH3S);
     np_bcast(3, 0, vt_rawb(s, sl), sl);
     np_pf_ie(p3, NP_PF_CH3S);

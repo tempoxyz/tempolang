@@ -58,7 +58,9 @@
 #   TL_D3_STX                 defaults to 1 for a v2 bundle (disk3's stager owns datadir v2)
 #   TL_D3R_LAG                defaults to 1 for a v2 bundle (disk3's mempool reads a view behind the table)
 #   TL_RPC_HOLD, TL_POOL_PENDING  default to 58000 and 120000 for a v2 bundle, 48000 and 56000 with --trusted-peers (the RPC's
-#                             hold and the pool's pending cap past what the pipeline has in flight)
+#                             hold on the transactions waiting for a block, node/vr_hold.tl, and the pool's pending cap)
+#   TL_RPC_HOLD_PEND          defaults to TL_RPC_HOLD's 48000 with --trusted-peers (the RPC also holds at that many
+#                             pending pool entries, as before); a lone node holds near the pool's own caps
 #   TL_V2_PREWRITE            defaults to 1 for a v2 bundle: a fresh WAL pre-written
 #   TL_XE, TL_XE_SRC, TL_V3_PF, TL_PAR, TL_WARM_BUILD  default to 3, 0, 4, 0 and 0 for an xe-over-disk3
 #                             bundle (bin/XE_D3: pack.sh STATE_FILES=xe XE_COLD=disk3)
@@ -418,6 +420,7 @@ run_node() {
   if [ -n "$tpeers" ]; then hold=48000 pend=56000; fi
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_RPC_HOLD:-}" ]; then export TL_RPC_HOLD=$hold; fi
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_POOL_PENDING:-}" ]; then export TL_POOL_PENDING=$pend; fi
+  if [ -n "$tpeers" ] && [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_RPC_HOLD_PEND:-}" ]; then export TL_RPC_HOLD_PEND=$hold; fi
   # every validator gossips every transaction it admits (TL_GOSSIP_DEEP=0;
   # the binary's default 16,384 stops gossiping its own clients' transactions
   # past that many pending, which spares admissions when four validators

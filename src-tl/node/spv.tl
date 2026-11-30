@@ -23,6 +23,7 @@ var spv_stale: u64;
 var spv_ts: [u8; 16];
 var spv_pump_us: u64;         // consensus process: us spv_pump spent
 var spv_n_take: u64;          // ready records taken
+var spv_n_take1: u64;         // of which transactions (type 1: the RPC hold's count, node/vr_hold.tl)
 var spv_n_add: u64;           // of which the mempool took
 var spv_n_gin: u64;           // gin records posted
 var spv_n_gdrop: u64;         // and refused, the ring full
@@ -280,6 +281,9 @@ fn spv_pump_for(slice: u64) -> u64 {
         if typ == 0 {
             break;
         }
+        if typ == 1 {
+            spv_n_take1 = wadd(spv_n_take1, 1);
+        }
         spv_take(typ);
         k = wadd(k, 1);
         if (k & 31) == 0 && imp_now_us() >= wadd(t0, slice) {
@@ -288,6 +292,8 @@ fn spv_pump_for(slice: u64) -> u64 {
         }
     }
     spv_n_take = wadd(spv_n_take, k);
+    vg_inf_pub();                    // the RPC hold's count (node/vr_hold.tl): what left the ring for the
+    vr_wait_pub(spv_n_take1);        // builder's mempool, against the unfinalized blocks as of now
     let c = spv_ctlp();
     spv_c_stale = load64(c + SPV_C_STALE);
     spv_c_busy = load64(c + SPV_C_BUSY);
@@ -315,6 +321,7 @@ fn spv_pump_for(slice: u64) -> u64 {
 var spv_m_stale: [u8; 48] = "node: splitval mempool process stale ";
 var spv_m_st: [u8; 96] = " spv blk/drop take/add gin/drop st/bad/stale pump_ms mp_busy_ms/rep_ms ";
 var spv_m_dr: [u8; 16] = " drain/ms ";
+var spv_m_ew: [u8; 8] = " ew ";
 
 // The consensus process's part of the stats line.
 @total fn spv_stats() -> u64 {
@@ -349,6 +356,10 @@ var spv_m_dr: [u8; 16] = " drain/ms ";
     na_enum(spv_n_drain);
     na_eput(47);
     na_enum(spv_drain_us / 1000);
+    if vg_ew_ms > 0 {
+        na_eputs(bufaddr(spv_m_ew), 8);
+        na_enum(vg_n_ew);
+    }
     return 0;
 }
 
@@ -452,6 +463,7 @@ fn spv_gin_drain() -> u64 {
 var spv_m_mp: [u8; 32] = "node: mpool busy/rep/ops ";
 var spv_m_blk: [u8; 16] = " blk ";
 var spv_m_rdy: [u8; 24] = " ready put/drop ";
+var spv_m_clk: [u8; 16] = " clk mono/real ";
 
 fn spv_child_line(busy: u64, rep: u64) -> u64 {
     na_eputs(bufaddr(spv_m_mp), 32);
@@ -476,6 +488,12 @@ fn spv_child_line(busy: u64, rep: u64) -> u64 {
     }
     vg_in_stats();
     vg_pool_stats();
+    if vrh_log == 1 {
+        na_eputs(bufaddr(spv_m_clk), 16);
+        na_enum(imp_now_ms());
+        na_eput(47);
+        na_enum(sk_now_ms());
+    }
     na_eput(10);
     na_eflush();
     return 0;

@@ -1,2 +1,1 @@
-# the ready-count hold's trust in a lagging published count (self-checking)
-
+# the RPC hold's waiting count, the pool's hold near its caps, and canaries (self-checking)
