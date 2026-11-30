@@ -3521,7 +3521,9 @@ fn m_txpool_from() -> u64 {
         rs_pool_mark();
         fw_sender(pl_decode(n), i);
         rs_pool_release();
-        return 0;
+        // the answer if the validator admits it (rfr_reply's): the front
+        // worker keeps the request's (node/rpc_fw.tl fw_pacell)
+        return rj_hex(e + 16, 32);
     }
     return rfr_reply();
 }
