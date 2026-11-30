@@ -61,15 +61,19 @@ var vc_sn: u64;
 var vc_so: u64;          // vc_arg_str: the data's offset in the call input
 const VC_LZN = 25165888;             // 3 VC_STRCAP + 64
 const VC_LZ2 = 50331776;             // 2 VC_LZN
-var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3 VC_STRCAP each)
+var vc_lzm: [u8; VC_LZ2]; // string arguments 0 and 1, copied (from_utf8_lossy: 3 VC_STRCAP each)
 
 @once @total fn vc_init() -> u64 {
     if vc_inited == 1 {
         return 0;
     }
     vc_inited = 1;
-    hd_copy(bufaddr(vc_ab), np_c20(0xcccccccc), 32);
-    vc_a = bufaddr(vc_ab);
+    let a = bufaddr(vc_ab);                 // 0xcccccccc 00.. (20), then zeros
+    store8(a, 0xcc);
+    store8(a + 1, 0xcc);
+    store8(a + 2, 0xcc);
+    store8(a + 3, 0xcc);
+    vc_a = a;
     vc_b = bufaddr(vc_b_buf);
     vc_pk = bufaddr(vc_pkb);
     vc_s1 = bufaddr(vc_s1b);
@@ -78,17 +82,9 @@ var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3
     return 0;
 }
 
-// The two string arguments' buffers (vc_str_arg), VC_LZN bytes each.
-@once @span(return, VC_LZ2) fn vc_lzall() -> u64 {
-    if vc_lz != 0 {
-        return vc_lz;
-    }
-    vc_lz = nd_mmap(VC_LZ2);
-    if vc_lz != 0 {
-        return vc_lz;
-    }
-    // unreachable: nd_mmap halts rather than return 0
-    return nd_mmap(VC_LZ2);
+// The two string arguments' buffers (vc_str_arg), VC_LZN bytes each (bss).
+@total @span(return, VC_LZ2) fn vc_lzall() -> u64 {
+    return bufaddr(vc_lzm);
 }
 
 // String argument k's buffer.
