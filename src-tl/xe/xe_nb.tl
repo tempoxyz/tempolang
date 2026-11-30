@@ -409,6 +409,19 @@ fn xe_init() -> u64 {
         store8(mm + XE_SEEN + 4096 * pg, 0);
         pg = pg + 1;
     }
+    if xe_mode == 3 {
+        // TL_XE=3 (xe_x3.tl) releases nothing behind the pointer: its
+        // kernel writes ring slot p and exp[p] at every transaction and
+        // the pointer walks all XE_RN slots (about 100 blocks of 30,000),
+        // so every page of both is written in the end. Faulted in now
+        // (96 MB and 24 MB), not one new page every 128 (ring) or 512
+        // (expiries) transactions on the block path. A private mapping
+        // past r3's SR3_SKIPMIN, so its forks leave it out
+        // (store/state_r3.tl sr3_fork_skip) and its pages stay this
+        // process's alone
+        xo_populate(mem_sl(mm, XE_BYTES, XE_RING, 32 * XE_RN), 32 * XE_RN);
+        xo_populate(mem_sl(mm, XE_BYTES, XE_EXP, 8 * XE_RN), 8 * XE_RN);
+    }
     let mi = xe_misc();
     store64(mi + XM_PARTS, XP_FEE | XP_XFER | XP_NONCE);
     store64(mi + XM_FM, xi_fm);
