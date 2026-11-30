@@ -63,7 +63,11 @@
 #      in s, default 240: at most 300 ahead from T11), BLAST_ENV (extra blast.sh
 #      environment), REPLAY_CORES (default min(16, nproc)), BLOCKS / TXS /
 #      SYNTH_ACCOUNTS (synth.sh's, default 200 / 16000 / 100000),
-#      BUILD_ONLY=1 (build both arms and stop)
+#      BUILD_ONLY=1 (build both arms and stop), PRE_A / PRE_B (a shell
+#      command run before each of that arm's runs, for machine settings an
+#      environment cannot carry, e.g. PRE_B="echo advise | sudo tee
+#      /sys/kernel/mm/transparent_hugepage/shmem_enabled"; give the other
+#      arm the setting's old value so every run starts from its own)
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd); cd "$R"
 A=${1:?usage: ab.sh <ref a> <ref b>}; B=${2:?usage: ab.sh <ref a> <ref b>}
@@ -107,6 +111,7 @@ ID=$(date -u +%Y%m%dT%H%M%SZ)-${SA:0:8}-${SB:0:8}; O=$WORK/runs/$ID; mkdir -p "$
   echo "ab a=$A ($SA)${ENV_A:+ env: $ENV_A} b=$B ($SB)${ENV_B:+ env: $ENV_B}"
   echo "box host=$(hostname) cpus=$P mem_gb=$(free -g | awk '/^Mem/ { print $2 }') cpu=\"$(awk -F': ' '/^model name/ { print $2; exit }' /proc/cpuinfo)\" kernel=$(uname -r)"
   echo "settings N=$N modes=\"$MODES\" validators=$NV rate=$RATE mix=\"$MIX\" valid=$VALID secs=$SECS warm=$WARM val_cpus=$VAL_CPUS load_cpus=$LOAD_CPUS lone_cpus=${LONE_CPUS:-0-7} lone_rate=${LONE_RATE:-50000} lone_senders=${LONE_SENDERS:-48} replay_cores=$RC synth=${BLOCKS}x$TXS/$SACC"
+  [ -z "${PRE_A:-}${PRE_B:-}" ] || echo "pre a='${PRE_A:-}' b='${PRE_B:-}'"
   [ ! -s "$L/funded" ] || echo "localnet $(cat "$L/funded") genesis=$(sha256sum < "$L/genesis.json" | cut -c1-16)"
 } | tee "$O/header"
 [ "${BUILD_ONLY:-0}" != 1 ] || exit 0
@@ -185,7 +190,11 @@ replay() { # replay <arm> <round>
 case " $MODES " in *" replay "*) replay_prep;; esac
 for r in $(seq 0 $((N - 1))); do
   if [ $((r % 2)) = 0 ]; then arms="a b"; else arms="b a"; fi
-  for m in $MODES; do for arm in $arms; do "$m" "$arm" "$r"; done; done
+  for m in $MODES; do for arm in $arms; do
+    if [ "$arm" = a ]; then pre=${PRE_A:-}; else pre=${PRE_B:-}; fi
+    [ -z "$pre" ] || sh -c "$pre" > /dev/null
+    "$m" "$arm" "$r"
+  done; done
 done
 echo "== summary ($O)" | tee "$O/summary"
 awk -f scripts/bench-box/stats.awk "$RES" | tee -a "$O/summary"
