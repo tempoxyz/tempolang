@@ -19,7 +19,7 @@
 #   423 and 84): wd_root (22), as tempo refuses any block with withdrawals
 #   (crates/evm/src/block.rs apply_pre_execution_changes).
 # Then the full build with a transactions root that cannot be computed
-# (imp_list_root returns IF_UNAVAILABLE for a list of more than seven
+# (imp_list_root returns IfRes.Unavailable for a list of more than seven
 # transactions, as a trie implementation that fails would): block 423 as it
 # is must be refused (21), not imported without its root checked, while
 # block 84 and every block before 423 still import.
@@ -67,9 +67,9 @@ case " $BUILDS " in *" full "*)
   cp -r src-tl scripts "$OUT/tree/"
   awk '/^[^/]*fn imp_list_root\(/ {f = 1}
     {print}
-    f && $0 == "    let n = pool_l(lst);" {print "    if is_tx == 1 && n > 7 {"; print "        trie_root(out32);"; print "        return IF_UNAVAILABLE;"; print "    }"; f = 0}' \
+    f && $0 == "    let n = pool_l(lst);" {print "    if is_tx == 1 && n > 7 {"; print "        trie_root(out32);"; print "        return IfRes.Unavailable;"; print "    }"; f = 0}' \
     src-tl/node/import.tl > "$OUT/tree/src-tl/node/import.tl"
-  if [ "$(grep -c 'return IF_UNAVAILABLE;' "$OUT/tree/src-tl/node/import.tl")" -gt "$(grep -c 'return IF_UNAVAILABLE;' src-tl/node/import.tl)" ]; then
+  if [ "$(grep -c 'return IfRes.Unavailable;' "$OUT/tree/src-tl/node/import.tl")" -gt "$(grep -c 'return IfRes.Unavailable;' src-tl/node/import.tl)" ]; then
     (cd "$OUT/tree" && STATE_FILES=full sh scripts/node-devnet/build-validator.sh "$TL0C" "$OUT/val_inj" > /dev/null)
     INJ=1
   else
