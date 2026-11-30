@@ -149,8 +149,8 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-const SF_WBUF = 224;     // sf_words's bytes
-var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed ";
+const SF_WBUF = 288;     // sf_words's bytes
+var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts ";
 // @modifies_assumed("reason") per function symbol, and the pending one: the
 // function's call2 sites run generated code assumed to store no tl0 global
 // (tests/jit_stores checks the generated code; scripts/scorecard.sh counts
@@ -543,6 +543,7 @@ fn sf_attrs() -> u64 {
     sf_pc2 = 0;
     cy_pn = 0;
     gn_reset_p();
+    dt_reset_p();
     let any = 0;
     let seen = 0;
     let tq = tp;
@@ -720,6 +721,10 @@ fn sf_attrs() -> u64 {
             tp = tq + 1;
             want_p(P_RP);
             sf_pc2 = 1;
+        } else if w >= 32 && w <= 36 {
+            // @deterministic, @nondeterministic("r"), @commutative,
+            // @keyed(K), @sorts: tl0c/det.tl
+            dt_attr(w);
         }
     }
     if any && tk_is_p(P_SEMI) {
@@ -735,6 +740,7 @@ fn sf_attrs() -> u64 {
     if sf_plg {
         t0_fail(60);
     }
+    dt_item_attr();
     if any {
         let j = tp;
         if scope_priv_at(j) {
@@ -754,6 +760,10 @@ fn sf_attrs() -> u64 {
                 tp = j;
                 t0_fail(60);
             }
+        }
+        // @keyed(K) alone may come before a var (tl0c/det.tl).
+        if want == S_FN && dt_var_only() && sf_pa == 0 && sf_pon == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && sf_proot == 0 && rg_pspan == 0 && sf_psl == 0 && bg_n == bg_p0 && ic_pending() == 0 && es_pe == 0 && es_pm == 0 && sf_iskw(j, S_VAR) {
+            want = S_VAR;
         }
         // @stage alone may come before a var or a const (tl0c/gens.tl).
         if want == S_FN && sf_pa == 0 && sf_pon == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && sf_proot == 0 && rg_pspan == 0 && sf_psl == 0 && bg_n == bg_p0 && ic_pending() == 0 && gn_want(j) != 0 {
@@ -780,6 +790,7 @@ fn sf_attrs() -> u64 {
     sf_vrng[name] = sf_pr;
     sf_pr = 0;
     cy_attr_var(name);
+    dt_attr_var(name);
     return 0;
 }
 
@@ -807,6 +818,7 @@ fn sf_attrs() -> u64 {
     es_attr_fn(name);
     bg_attr_fn(name);
     ic_attr_fn(name);
+    dt_attr_fn(name);
     sf_root[name] = sf_proot;
     sf_proot = 0;
     sf_c2a[name] = sf_pc2;
@@ -8524,6 +8536,7 @@ fn sf_report() -> u64 {
     sf_putw(24);
     ef_report();
     bg_report();
+    dt_report();
     gn_report();
     af_report();
     es_report();

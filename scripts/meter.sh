@@ -78,15 +78,22 @@ function pct(a, b) { return b ? sprintf("%.1f%%", 100 * a / b) : "-" }
 /^F / { f = $2; g = ($3 == "G"); d = f; sub(/^src-tl\//, "", d); if (d ~ /\//) sub(/\/.*/, "", d); else d = "(top)"; next }
 /^C / && g { n = $2 + $4 + $6; p[d] += n; c[d] += n; G += n; C += n; next }
 /^C / { c[d] += $2; t[d] += $4; l[d] += $6; C += $2; TT += $4; L += $6; next }
+/^D / { dd[d] += $2; DD += $2; if ($3 == 1) { E++; ed[d]++ } next }
 END {
     N = C + TT + L
     printf "checked %d %s\ntrusted %d %s\nlegacy %d %s\ntotal %d\nproven %d %s (gen0 modules, in checked)\n", C, pct(C, N), TT, pct(TT, N), L, pct(L, N), N, G, pct(G, N)
     for (k in c) printf "dir %s checked %d trusted %d legacy %d (%s checked)%s\n", k, c[k], t[k], l[k], pct(c[k], c[k] + t[k] + l[k]), (p[k] ? sprintf(", proven %d", p[k]) : "") | "LC_ALL=C sort"
     close("LC_ALL=C sort")
+    # determinism (tl0c/det.tl): function lines of @deterministic files and
+    # functions, and the files that carry the @nondeterministic escape
+    printf "deterministic %d %s (escapes %d files)\n", DD, pct(DD, N), E
+    for (k in dd) if (dd[k] || ed[k]) printf "detdir %s deterministic %d of %d (%s)%s\n", k, dd[k], c[k] + t[k] + l[k], pct(dd[k], c[k] + t[k] + l[k]), (ed[k] ? sprintf(", escapes %d", ed[k]) : "") | "LC_ALL=C sort"
+    close("LC_ALL=C sort")
+    printf "detlines %d\n", DD
     # the share in tenths of a percent, rounded down, for the ratchet
     printf "share %d\n", N ? int(1000 * C / N) : 0
 }' "$T/raw" > "$T/sum"
-grep -v '^share ' "$T/sum"
+grep -v '^share \|^detlines ' "$T/sum"
 echo "trusted functions: $(wc -l < "$T/rows")"
 cat "$T/rows"
 [ "$mode" = --check ] || exit 0
@@ -98,6 +105,13 @@ want=$(echo "$want" | sed 's/^0*\([0-9]\)/\1/')
 ok=0
 if [ "$share" -lt "$want" ]; then
     echo "meter: FAIL: checked share $((share / 10)).$((share % 10))% is below the ratchet's $((want / 10)).$((want % 10))% ($doc): check the new code, or lower the ratchet there with a reason" >&2
+    ok=1
+fi
+# the determinism ratchet: deterministic function lines may not drop
+dwant=$(sed -n 's/^Determinism ratchet: deterministic >= \([0-9]*\) function lines.*/\1/p' "$doc" | head -1)
+dhave=$(sed -n 's/^detlines //p' "$T/sum")
+if [ -n "$dwant" ] && [ "$dhave" -lt "$dwant" ]; then
+    echo "meter: FAIL: deterministic function lines $dhave are below the determinism ratchet's $dwant ($doc): mark the code @deterministic again, or lower the ratchet there with a reason" >&2
     ok=1
 fi
 sed -n '/<!-- trusted:begin -->/,/<!-- trusted:end -->/p' "$doc" | grep '^| `' > "$T/doc_rows" || :
@@ -121,5 +135,5 @@ elif [ "$nleg" -lt "$wleg" ]; then
     echo "meter: note: $nleg @legacy; files, below the ratchet's $wleg: lower it in $doc"
 fi
 [ $ok = 0 ] && echo "meter: ok: $nleg @legacy; files <= $wleg"
-[ $ok = 0 ] && echo "meter: ok: checked $((share / 10)).$((share % 10))% >= $((want / 10)).$((want % 10))%, trusted table current"
+[ $ok = 0 ] && echo "meter: ok: checked $((share / 10)).$((share % 10))% >= $((want / 10)).$((want % 10))%, deterministic $dhave >= ${dwant:-0} lines, trusted table current"
 exit $ok

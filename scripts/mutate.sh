@@ -54,7 +54,7 @@ area() {
       MFILES="src-tl/store/mpt.tl src-tl/store/state_root.tl"
       PROGS="statetest=@exec:src-tl/exec/drivers/statetest.tl"; TEST=t_evm ;;
     tl0c)
-      MFILES="src-tl/tl0c/gen.tl src-tl/tl0c/parse.tl src-tl/tl0c/safety.tl src-tl/tl0c/capck.tl src-tl/tl0c/effects.tl src-tl/tl0c/after.tl src-tl/tl0c/lex.tl src-tl/tl0c/scope.tl src-tl/tl0c/enum.tl src-tl/tl0c/compile.tl src-tl/x86.tl src-tl/elf.tl"
+      MFILES="src-tl/tl0c/gen.tl src-tl/tl0c/parse.tl src-tl/tl0c/safety.tl src-tl/tl0c/capck.tl src-tl/tl0c/effects.tl src-tl/tl0c/det.tl src-tl/tl0c/after.tl src-tl/tl0c/lex.tl src-tl/tl0c/scope.tl src-tl/tl0c/enum.tl src-tl/tl0c/compile.tl src-tl/x86.tl src-tl/elf.tl"
       PROGS="tlc=@tlc"; TEST=t_tl0c ;;
     gens)
       # generations, @pure_in memos and stages (tl0c/gens.tl): tests/gens'

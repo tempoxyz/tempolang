@@ -67,6 +67,7 @@ var sf_dflt: [u8; SF_FN];
         t0_fail(60);
     }
     let f = sf_file_of(tp);
+    dt_module_attr(f);
     if sf_plg {
         if f >= MAX_FILES1 {
             fail_at(1, 0);
@@ -134,6 +135,8 @@ fn sf_passes() -> u64 {
     // units and sealed types (tl0c/units.tl): in every function, reported
     // through sf_viol in the checked ones
     un_check();
+    // determinism (tl0c/det.tl): over every function, like effects
+    dt_check();
     return 0;
 }
 
@@ -147,6 +150,7 @@ var mt_l1: [u64; SF_FN];
 var mt_sym: [u64; SF_FN];
 var mt_tot: [u8; SF_FN];
 var mt_tr: [u64; SF_FN];
+var mt_det: [u8; SF_FN];        // @deterministic (tl0c/det.tl)
 @capacity(SF_FN, fatal) var mt_n: u64;
 var mt_w: [u8; 16] = "meter0";
 
@@ -237,6 +241,8 @@ fn tl0c_meter0() -> u64 {
     let ptot = 0;
     let ptr = 0;
     let prs = 0;
+    let pdet = 0;
+    let dmode = 0;
     mt_n = 0;
     // Each pass consumes a token and the EOF token is below MAX_TOK, so
     // k and t < MAX_TOK never end the loop (checked after it).
@@ -278,6 +284,12 @@ fn tl0c_meter0() -> u64 {
                 if w == 11 {
                     mode = mode | SF_M_LEGACY;
                 }
+                if w == 32 {
+                    pdet = 1;
+                }
+                if w == 33 {
+                    pdet = 2;
+                }
             }
             if a >= MAX_TOK {
                 fail_at(1, 0);
@@ -290,6 +302,10 @@ fn tl0c_meter0() -> u64 {
                     mode = mode | SF_M_TRUSTED;
                     mrs = prs;
                 }
+                if pdet != 0 {
+                    dmode = dmode | pdet;
+                }
+                pdet = 0;
                 pl = 0;
                 ptot = 0;
                 ptr = 0;
@@ -307,6 +323,8 @@ fn tl0c_meter0() -> u64 {
             mt_sym[mt_n] = un_tv(t + 1);
             // ptot is 0 or 1.
             mt_tot[mt_n] = ptot != 0;
+            mt_det[mt_n] = pdet == 1;
+            pdet = 0;
             mt_tr[mt_n] = 0;
             if ptr {
                 // prs is a token index.
@@ -347,6 +365,7 @@ fn tl0c_meter0() -> u64 {
                 // Another item (const, struct, var): attributes before it
                 // were not a function's.
                 pl = 0;
+                pdet = 0;
             }
             t = t + 1;
         }
@@ -357,6 +376,7 @@ fn tl0c_meter0() -> u64 {
     let nc = 0;
     let nt = 0;
     let nl = 0;
+    let nd = 0;
     let i = 0;
     while i < mt_n fuel SF_FN {
         let l0 = mt_l0[i];
@@ -364,10 +384,13 @@ fn tl0c_meter0() -> u64 {
         // A function ends on or after its first line, and lines number
         // at most MAX_SRC. Functions share at most a line with each other,
         // so each sum stays at most MAX_SRC + SF_FN < 2^32.
-        if l0 > l1 || l1 > MAX_SRC || nc >= 4294967296 || nt >= 4294967296 || nl >= 4294967296 {
+        if l0 > l1 || l1 > MAX_SRC || nc >= 4294967296 || nt >= 4294967296 || nl >= 4294967296 || nd >= 4294967296 {
             fail_at(1, 0);
         }
         let n = l1 - l0 + 1;
+        if (dmode == 1 || mt_det[i] != 0) && (dmode & 2) == 0 {
+            nd = nd + n;
+        }
         if mt_tot[i] || (mode == 0 && mt_tr[i] == 0) {
             nc = nc + n;
         } else if mt_tr[i] != 0 || (mode & SF_M_LEGACY) == 0 {
@@ -388,6 +411,14 @@ fn tl0c_meter0() -> u64 {
     put('L');
     put(' ');
     put_num(nl);
+    put(10);
+    // D <deterministic lines> <1 if the file carries the escape>
+    // (tl0c/det.tl; scripts/meter.sh)
+    put('D');
+    put(' ');
+    put_num(nd);
+    put(' ');
+    put_num((dmode >> 1) & 1);
     put(10);
     i = 0;
     while i < mt_n fuel SF_FN {
