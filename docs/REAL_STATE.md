@@ -6,6 +6,60 @@ tempolang against Rust tempo (reth v1.19.0, `Tempo Version: 1.19.0`) on bloated
 state: the same dump imported by both, then node startup and sustained txgen
 load on one lone validator each.
 
+## Where xe over disk3 beats disk3, and x3 in disk3's validator with disk3's intake: +20.5% at 150k (2026-11-29)
+
+**Profile** (main 335d47ea, one m4-metal-large at 4,060 MHz, bloat10gf, cold phase, DURATION=60, CPUS=0-7,
+MEM_CAP=24G, 150k offered with TXGEN_PIPES=4 TXGEN_CPUS=8-23 LOAD_ACCOUNTS=1250 --max-pending 0, N=3 interleaved).
+disk3's default bundle against the xe-over-disk3 bundle at its defaults (TL_XE=3 TL_XE_SRC=1 TL_V3_PF=1 TL_PAR=0
+TL_WARM_BUILD=0; TL_XE_SRC=1 rows UNVERIFIED until xe's intake fix lands). Included tx/s: disk3 42,022 [41,713,
+42,947, 42,022], xe 47,263 [47,278, 46,875, 47,263] (+12.5%). Over the whole run the node's blocks hold 44.4k against
+49.8k tx/s: the first 5 s (13-22k against 38-43k) are about half of that gap, the steady state (~47k against ~50k) the
+rest. Every node process was sampled with perf (cpu-clock, 499 Hz, 30 s from 25 s after the RPC answered); each
+function is assigned to its source file's area. Medians, CPU µs per included transaction:
+
+| process: area | disk3 | xe | xe - disk3 |
+|---|---|---|---|
+| **L (the serial thread): total** | 17.78 | 18.01 | +0.23 |
+| L: execution (handler, exec/, tempo; x3's kernel) | 5.57 | 0.88 | **-4.68** |
+| L: decode | 1.81 | 1.37 | -0.43 |
+| L: build/seal, roots | 1.06 | 0.56 | -0.50 |
+| L: state reads from the store (v2, pages, prefetch) | 1.19 | 4.83 | +3.64 |
+| L: keccak (jit), kernel | 3.47 | 5.31 | +1.84 |
+| **admission process** (disk3's split mempool: pre-execution 4.8, state reads 6.1, keccak 2.2, pool 2.1, decode 1.7) | 17.48 | 0 (xe admits on L: ~0.8, its prefetch ~0.9) | **-17.48** |
+| build and verify workers (TL_PAR, warm builds; off in xe) | 4.12 | 0.34 | -3.78 |
+| front workers (xe_fe's one parse against rpc_json + decode, more kernel and jit) | 24.39 | 23.97 | -0.41 |
+| forked readers, r3 workers, stager | 20.89 | 20.11 | -0.78 |
+| **all processes** | 87.0 | 65.1 | -21.9 |
+
+What xe does cheaper, in µs/tx: admission without pre-execution (-17.5, off L), the kernel's execution on L (-4.7),
+no build/verify workers (-3.8, off L), the front end's parse (-0.4 net), decode once on L (-0.4). L costs the same in
+both, since xe's L pays +3.6 for the store reads its ring fill made itself: the gain is the intake chain (disk3's
+admission process runs at ~0.8 core at this offer) and the start.
+
+**The port: x3 in disk3's validator, with disk3's own intake.** The biggest piece on the serial thread, execution, is
+x3's kernel over disk3's state interface. Run with disk3's intake (TL_XE_SRC=0) it gave 21,818 tx/s at TL_V3_PF=1
+(disk3's admission prefetch in the split mempool process scanned the delta layers: 14 µs/tx in v2l_slo) and 43,866 at
+TL_V3_PF=0, where L's time went to x3's ring fill: 8.1 µs/tx of wall time reading ring and seen slots from the store.
+8f4f3866 answers those from disk3's nonce-ring tables (state_disk3_hot.tl: x3 notes each candidate's seen slot,
+xn_pf skips the precompile's keys while the tables are held), as disk3's handler path does; TL_V3_PF=4 keeps L's
+block prefetch for the rest without the admission prefetch. A/B on one m4-metal-large at 4,060 MHz, main f4f76c41
+with 8f4f3866's change, same load as above (50k: TXGEN_PIPES=1 TXGEN_CPUS=8-15 LOAD_ACCOUNTS=2000), N=3 interleaved:
+
+| | disk3 default | xe over disk3, TL_XE_SRC=0 TL_V3_PF=4 |
+|---|---|---|
+| 150k: included tx/s | 41,754 [41,754, 41,419, 41,834] | **50,325 [50,408, 50,325, 50,293] (+20.5%)** |
+| 150k: L, µs/tx (execution, decode) | 18.07 (5.75, 1.83) | **10.74** (0.96, 0.29) |
+| 150k: x3's ring fill, L's wall µs/tx | | 1.44 (7.81 without 8f4f3866: 43,499 tx/s) |
+| 150k: block p50, CPU µs/tx (load cgroup) | 288 ms, 129 | 299 ms, 123 |
+| 50k: included tx/s | 40,038 [39,952, 40,103, 40,038] | **41,868 [42,036, 41,141, 41,868] (+4.6%)** |
+| 50k: L, µs/tx; CPU µs/tx | 16.01; 119 | 10.14; 111 |
+
+- No OOM or node exit. A 150k run with TL_D3H_CHECK=1 (every answer the nonce-ring tables give read from the store too,
+  a difference halts) ran to the end; pipe_devnet xe_d3 with it verifies every root against the full node.
+- At 50k both arms take nearly all one sender pipe offers (43.0k against 44.4-45.1k offered), so the 50k row measures
+  the intake more than the node.
+- disk3 with TL_PAR=0 TL_WARM_BUILD=0 alone (one run at 335d47ea): 42,809 against 42,022, inside the noise.
+
 ## xe over disk3, scoreboard X1 at f049e15b: 10 and 75 GiB, 50k and 150k, N=3 (2026-11-29; xe rows UNVERIFIED)
 
 **UNVERIFIED.** The bundle runs xe's intake (TL_XE=3 TL_XE_SRC=1), whose first block of hot transactions failed a
