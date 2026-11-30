@@ -7,6 +7,8 @@
 // Sources (comment lines, declared once where the secret lives):
 //   // ct-secret: a b   before a fn: the bytes its pointer parameters a, b
 //                       point to are secret (a key, a nonce, a plaintext)
+//   // ct-secret: return before a fn: what it returns points to secret
+//                       memory (the accessor of a secret's mapping)
 //   // ct-secret        before a var: its contents are secret; before a
 //                       const: it is the offset of a secret field, so an
 //                       address computed from it points into secret memory
@@ -62,7 +64,12 @@
 //                           published (a signature, a public key, a
 //                           ciphertext and its tag), so callers' memory
 //                           it writes stays public
-//   // ct-public            before a var or a const: public metadata (a
+//   // ct-reset: G ..: why  before a fn: every call of it begins a new
+//                           instance of the scratch globals G (or
+//                           overwrites in full what parameter G points
+//                           to): a declared kill (see "scratch state")
+//   // ct-public            before a var or a const (also "// ct-public:
+//                           why"): public metadata (a
 //                           length, a counter, a flag) even inside secret
 //                           state: reads of it and loads through an address
 //                           naming it are public, secret stores into it are
@@ -77,6 +84,11 @@
 //                           pubfn above still holds for it
 // tl0's checked + - * and bounds checks compile to never-taken branches to
 // the trap, so they do not make timing depend on data while none fires.
+//
+// Diagnostics: ctx86 LIST -v lists the functions that handle a secret, the
+// memory that holds one and the scratch globals; ctx86 LIST -v FN G adds
+// FN's scratch views, and for global G its kills, the functions that read
+// it before a kill and a chain from every root that opens it.
 
 const CT_C = 9223372036854775808;
 const CT_NP = 31;
@@ -145,6 +157,9 @@ var tt_rk: [u64; 262144];
 var tt_cx: [u64; MAX_FN];
 var tt_pubm: [u64; MAX_FN];
 var tt_secm: [u64; MAX_FN];
+// Per function index: "// ct-secret: return": what it returns points
+// into secret memory (an accessor of a secret's mapping).
+var tt_secr: [u8; MAX_FN];
 var tt_tnt: [u8; MAX_FN];
 // Per function index: 1 when its body has no if, else, break, continue,
 // && or || (ctx86 holds such a function to the strict jump rule).
@@ -165,7 +180,8 @@ var cl_nx: [u64; CT_CL];
 // secret, so later loads through it are S): per function a chain of
 // (local symbol, sources).
 // Array effects: an S value stored into array g at an index computed from
-// parameter k (a slot), per function a chain of (k, g, sources). A caller
+// parameters (a slot and offsets), per function a chain of (the mask of
+// those parameters, g, sources). A caller
 // passing a field or slot const there makes that const secret (only those
 // elements); one passing nothing it can name (a literal) makes g secret.
 var tt_aeh: [u64; MAX_FN];
@@ -432,6 +448,7 @@ var tt_w_sec: [u8; 32] = "// ct-secret";
 var tt_w_pfn: [u8; 32] = "// ct-public-fn:";
 var tt_w_pout: [u8; 32] = "// ct-public-out:";
 var tt_w_pubg: [u8; 32] = "// ct-public";
+var tt_w_reset: [u8; 32] = "// ct-reset:";
 
 // Classify every line of src (the lexer's numbering: the first line is 1,
 // a file separator does not end a line).
@@ -457,6 +474,9 @@ fn tt_lines() -> u64 {
             k = CT_LN_DECL;
         } else if tt_at(i, bufaddr(tt_w_trust), 14) {
             k = CT_LN_TRUST;
+        } else if tt_at(i, bufaddr(tt_w_reset), 12) {
+            k = CT_LN_RESET;
+            a = i + 12;
         } else if tt_at(i, bufaddr(tt_w_pfn), 16) {
             k = CT_LN_PFN;
         } else if tt_at(i, bufaddr(tt_w_pout), 17) {
@@ -479,7 +499,7 @@ fn tt_lines() -> u64 {
         if line < MAX_SRC {
             tt_lnk[line] = k;
         }
-        if k == CT_LN_PUB || k == CT_LN_SEC || k == CT_LN_POUT {
+        if k == CT_LN_PUB || k == CT_LN_SEC || k == CT_LN_POUT || k == CT_LN_RESET {
             let n = tt_nan;
             if n >= CT_NA {
                 fail_at(1, 0);
@@ -766,6 +786,15 @@ fn tt_begin(i: u64) -> u64 {
         k = k + 1;
     }
     tt_nlt = 0;
+    k = 0;
+    while k < tt_nshl && k < CT_SG fuel CT_SG {
+        let q = sg_shl[k];
+        if q < CT_SG {
+            sg_sha[q] = 0;
+        }
+        k = k + 1;
+    }
+    tt_nshl = 0;
     if i >= MAX_FN {
         fail_at(1, 0);
     }
@@ -810,18 +839,12 @@ fn tt_begin(i: u64) -> u64 {
         }
         t = t + 1;
     }
-    let c = tt_pgh[i];
-    let n = 0;
-    while c != 0 && n < CT_CL fuel CT_CL {
-        if c > CT_CL {
-            fail_at(1, 0);
-        }
-        tt_note_local(pg_s[c - 1], 1);
-        c = pg_nx[c - 1];
-        n = n + 1;
+    // the scratch globals (function-private ones among them)
+    if tt_nosg == 0 && tt_nsg != 0 {
+        tt_sg_begin(i, pk);
     }
-    c = tt_lmh[i];
-    n = 0;
+    let c = tt_lmh[i];
+    let n = 0;
     while c != 0 && n < CT_CL fuel CT_CL {
         if c > CT_CL {
             fail_at(1, 0);
@@ -953,7 +976,11 @@ fn ev(a: u64, b: u64) -> u64 {
             t = t + 2;
         } else if tt_id(t) {
             let s = sf_ts(t);
-            if tt_local(s) != 0 {
+            if tt_isl[s] == 4 && tt_is_arr(s) && !tt_isp(t + 1, P_LS) {
+                // a scratch array by name: its address
+                rp = rp | tt_ls[s] | tt_lp[s];
+                t = t + 1;
+            } else if tt_local(s) != 0 {
                 rs = rs | tt_ls[s];
                 rp = rp | tt_lp[s];
                 t = t + 1;
@@ -971,6 +998,9 @@ fn ev(a: u64, b: u64) -> u64 {
                         let g = sf_ts(t + 2);
                         if tt_gs[g] != 0 {
                             rp = rp | CT_C;
+                        }
+                        if tt_isl[g] == 4 {
+                            rp = rp | tt_ls[g] | tt_lp[g];
                         }
                     }
                 } else if tt_opaque(s) {
@@ -1011,6 +1041,10 @@ fn ev(a: u64, b: u64) -> u64 {
                         }
                         x = wadd(y, 1);
                     }
+                    // the scratch state it opens
+                    tt_ev_vargs(g, gs, gp);
+                    rs = rs | ev_vs;
+                    rp = rp | ev_vp;
                 } else {
                     // an intrinsic of values (wadd .. bswap): its arguments
                     ev_d(dep - 1, t + 2, c);
@@ -1095,6 +1129,7 @@ fn tt_args(lp: u64) -> u64 {
             tt_ap[k] = ev_p;
             tt_aa[k] = x;
             tt_ab[k] = y;
+            tt_vg[k] = 0;
             k = k + 1;
         }
         x = wadd(y, 1);
@@ -1203,6 +1238,10 @@ fn tt_locals() -> u64 {
 fn tt_mark(g: u64, k: u64, m: u64) -> u64 {
     if m == 0 || g >= SYM_CAP {
         return 0;
+    }
+    if tt_isl[g] == 4 {
+        // a scratch global: the current function's view
+        return tt_sg_mark(g, k, m);
     }
     if tt_gpub[g] != 0 {
         return 0;
@@ -1375,6 +1414,15 @@ fn tt_mark_ae(k: u64, g: u64, m: u64) -> u64 {
     if m == 0 {
         return 0;
     }
+    if tt_dbgg != 0 && tt_dbgg == g + 1 {
+        cx_puts(tt_m_ae, 32);
+        cx_put_sym(sf_fs(tt_cur));
+        put(' ');
+        put_num(k);
+        put(' ');
+        tt_put_where(tt_curt);
+        put('\n');
+    }
     let f = tt_cur;
     if f >= MAX_FN {
         fail_at(1, 0);
@@ -1416,8 +1464,19 @@ fn tt_mark_index(g: u64, a: u64, b: u64, m: u64) -> u64 {
     if m == 0 || g >= SYM_CAP || tt_gpub[g] != 0 {
         return 0;
     }
+    if tt_isl[g] == 4 {
+        return tt_sg_mark(g, CT_K_S, m);
+    }
     tt_nb = 0;
     tt_gather(a, b);
+    return tt_mark_bases(g, m);
+}
+
+// Array g at an index with the bases tt_mark_index or a call's array
+// effect gathered (tt_bg) receives a secret under m: the slot consts among
+// them turn secret, or through parameters (all of one store's, as one
+// effect) the caller's arguments do; with neither, all of g.
+fn tt_mark_bases(g: u64, m: u64) -> u64 {
     let k = 0;
     while k < tt_nlt && k < CT_LT fuel CT_LT {
         let s = tt_lt[k];
@@ -1428,6 +1487,7 @@ fn tt_mark_index(g: u64, a: u64, b: u64, m: u64) -> u64 {
         k = k + 1;
     }
     let named = 0;
+    let pm = 0;
     let i = 0;
     while i < tt_nb && i < CT_GB fuel CT_GB {
         let s = tt_bg[i];
@@ -1439,17 +1499,36 @@ fn tt_mark_index(g: u64, a: u64, b: u64, m: u64) -> u64 {
         } else if bk == 2 && s < SYM_CAP {
             let pk = tt_pk[s];
             if pk < CT_NP {
-                tt_mark_ae(pk, g, m);
-                named = 1;
+                pm = pm | (1 << pk);
             }
         }
         i = i + 1;
     }
+    if pm != 0 && named == 0 {
+        // one effect for the store's parameters together: a caller that
+        // names a slot for any of them names where it stores (an index
+        // that names a slot itself stays in it: its parameters are
+        // offsets)
+        tt_mark_ae(pm, g, m);
+        named = 1;
+    }
     if named == 0 {
+        if tt_dbgg != 0 && tt_dbgg == g + 1 {
+            cx_puts(tt_m_whole, 32);
+            cx_put_sym(sf_fs(tt_cur));
+            put(' ');
+            tt_put_where(tt_curt);
+            put(' ');
+            put_num(m);
+            put('\n');
+        }
         tt_mark(g, CT_K_S, m);
     }
     return 0;
 }
+
+var tt_m_whole: [u8; 32] = "cttaint whole array: ";
+var tt_m_ae: [u8; 32] = "cttaint array effect: ";
 
 // The memory the address tokens a..b point to receives a secret under m.
 fn tt_mark_addr(a: u64, b: u64, m: u64) -> u64 {
@@ -1564,6 +1643,7 @@ fn tt_ret_consts(i: u64, a: u64, b: u64) -> u64 {
 fn tt_call_eff(s: u64, lp: u64) -> u64 {
     let g = sf_fn_of(s);
     tt_args(lp);
+    tt_vargs(g);
     // tt_mark_addr evaluates nothing (tt_gather reads tokens), so tt_as,
     // tt_ap and tt_aa stay this call's
     let na = tt_na;
@@ -1595,13 +1675,28 @@ fn tt_call_eff(s: u64, lp: u64) -> u64 {
             fail_at(1, 0);
         }
         let m = tt_subst(ae_t[c - 1]);
-        let pk = ae_k[c - 1];
-        if m != 0 && pk < na && pk < CT_NP2 {
-            tt_mark_index(ae_g[c - 1], tt_aa[pk], tt_ab[pk], m);
+        let pm = ae_k[c - 1];
+        let g2 = ae_g[c - 1];
+        if m != 0 && g2 < SYM_CAP && tt_gpub[g2] == 0 {
+            if tt_isl[g2] == 4 {
+                tt_sg_mark(g2, CT_K_S, m);
+            } else {
+                // the bases of every argument the store's index came from
+                tt_nb = 0;
+                let k = 0;
+                while k < na && k < CT_NP fuel CT_NP {
+                    if ((pm >> k) & 1) == 1 {
+                        tt_gather(tt_aa[k], tt_ab[k]);
+                    }
+                    k = k + 1;
+                }
+                tt_mark_bases(g2, m);
+            }
         }
         c = ae_nx[c - 1];
         n = n + 1;
     }
+    tt_sg_calleff(g);
     return 0;
 }
 
@@ -1682,6 +1777,10 @@ fn tt_sum(i: u64) -> u64 {
         }
         t = t + 1;
     }
+    tt_sg_effects(i);
+    if tt_secr[i] != 0 {
+        rp = rp | CT_C;
+    }
     if (tt_rs[i] | rs) != tt_rs[i] || (tt_rp[i] | rp) != tt_rp[i] {
         tt_rs[i] = tt_rs[i] | rs;
         tt_rp[i] = tt_rp[i] | rp;
@@ -1711,6 +1810,7 @@ fn tt_ctx(i: u64) -> u64 {
             if tt_local(s) == 0 && tt_is_fn(s) {
                 let g = sf_fn_of(s);
                 tt_args(t + 1);
+                tt_vargs(g);
                 let m = tt_cx[g];
                 let k = 0;
                 while k < tt_na && k < CT_NP fuel CT_NP {
@@ -1836,6 +1936,2069 @@ fn tt_region(n: u64) -> u64 {
         }
     }
     return 0;
+}
+
+// ---- scratch state: kills, opens and per-call-tree secrecy ----
+//
+// A global that some function provably overwrites in full (a scratch
+// state: a hash's chaining value and block buffer, a field slot) does not
+// carry one program-wide secrecy flag. Each function sees it as a local
+// whose secrecy is the join of what it and its callees store into it, plus
+// the state it had when the function was entered (its pseudo-parameter,
+// bound at each call site to the caller's own view, like a parameter of
+// the summary) when some read of it in the function is not preceded, on
+// every path from the entry, by a kill. A kill is
+//   K1  G = e;                          a scalar global (declared ones)
+//   K2  G[c] = e; ...                   constant-index stores at one block
+//                                       level covering every element
+//   K3  i = 0; while i < N fuel F { ... G[i] = e; ... i = i + 1; }
+//                                       N is G's length, i is assigned only
+//                                       by the body's last statement, no
+//                                       break, continue or return in it
+//   K4  let p = bufaddr(G); store64(p + c, e); ...
+//                                       constant-offset stores at one block
+//                                       level covering every byte
+//   K5  a call of a function that kills G on every path to its return
+//   K6  "// ct-reset: G ...: why" above a fn: declared (an escape, counted):
+//       every call of it begins a new instance of the state (sha256_init:
+//       s2blk's bytes below s2_fill, 0 after it, are written after it).
+// A kill in a nested block does not dominate past it. Kills and opens are
+// least fixed points over the call graph: a function that reads the state
+// its caller left (sha256_update, sha256_final) passes the read up to its
+// caller, and on up to the first function that killed it before; where no
+// function on the way kills it, the read reaches the common ancestor of
+// every writer, whose view joins every store. So the state's secrecy is
+// followed for every interleaving of calls, only no longer joined across
+// the call trees a kill separates.
+//
+// What it assumes on top of the rest: a kill overwrites the whole global
+// (proven for K1-K5, declared for K6); memory reached through a pointer
+// loaded from memory is not followed (as everywhere in cttaint).
+
+const CT_SG = 1024;
+const CT_SGW = 16;
+const CT_KD = 128;
+const CT_KP = 64;
+const CT_NONE = 18446744073709551615;
+const CT_LN_RESET = 11;
+
+var tt_sgid: [u64; SYM_CAP];
+var sg_sym: [u64; CT_SG];
+var tt_nsg: u64;
+var tt_sgover: u64;
+var tt_vover: u64;
+// Per function and scratch global: killed on every path (tt_kl), opened
+// (tt_op); CT_SGW words each.
+var tt_kl: [u64; 1048576];
+var tt_op: [u64; 1048576];
+// Per function: its declared resets (K6), a kill at its entry too.
+var tt_kd: [u64; 1048576];
+// The walk's kills, its block stack, the kills at every return, the
+// global a loop's block kills when it closes (K3) and the partial kills
+// (K2 elements, K4 bytes) of each block level.
+var tt_kk: [u64; CT_SGW];
+var tt_kret: [u64; CT_SGW];
+var tt_ks: [u64; 2048];
+// Kills a loop makes when its block closes: (global, bits (0: all of
+// it), the block's depth).
+// An if's arms: per block depth, the block's kind (1: an if or else
+// arm), whether its last statement returns, and per statement depth the
+// kills every arm of the if chain so far makes (tt_kja) and whether a
+// plain else closes it.
+var kb_kind: [u8; CT_KD];
+var kb_ret: [u8; CT_KD];
+var tt_kja: [u64; 2048];
+var kb_fin: [u8; CT_KD];
+var tt_knk: u64;
+var kq_g: [u64; CT_KP];
+var kq_b: [u64; CT_KP];
+var kq_d: [u64; CT_KP];
+var tt_nkq: u64;
+var kp_g: [u64; CT_KP];
+var kp_u: [u64; CT_KP];
+var kp_b: [u64; CT_KP];
+var kp_d: [u64; CT_KP];
+var tt_nkp: u64;
+var tt_kdep: u64;
+var tt_kmode: u64;
+var tt_kchg: u64;
+// Per let-local: 1 + G when its only assignment is bufaddr(G) (K4),
+// CT_PAL_NO when it has another.
+var tt_pal: [u64; SYM_CAP];
+const CT_PAL_NO = 262144;
+var tt_nkill: u64;
+var tt_nreset: u64;
+var tt_nosg: u64;
+var tt_kround: u64;
+var tt_oround: u64;
+var tt_ndemote: u64;
+// Per function index: its parameter count (its first pseudo-parameter's
+// position).
+var tt_npf: [u64; MAX_FN];
+// Per function: the marks of its scratch locals (stores through an address
+// and callees' effects), applied when it is walked; and its effects on
+// them for callers (chains of (global, kind, sources)).
+var tt_smh: [u64; MAX_FN];
+var sm_g: [u64; CT_CL];
+var sm_k: [u64; CT_CL];
+var sm_t: [u64; CT_CL];
+var sm_nx: [u64; CT_CL];
+@capacity(CT_CL, fatal) var tt_nsm: u64;
+var tt_mmh: [u64; MAX_FN];
+var mm_g: [u64; CT_CL];
+var mm_k: [u64; CT_CL];
+var mm_t: [u64; CT_CL];
+var mm_nx: [u64; CT_CL];
+@capacity(CT_CL, fatal) var tt_nmm: u64;
+// A call's pseudo-arguments: 1 + the scratch global at position k.
+var tt_vg: [u64; CT_NP2];
+var ev_vs: u64;
+var ev_vp: u64;
+// A scratch global the current function shadows with a local or parameter
+// of the same name: its view kept here, by scratch id.
+var sg_sha: [u8; CT_SG];
+var sg_shs: [u64; CT_SG];
+var sg_shp: [u64; CT_SG];
+var sg_shk: [u64; CT_SG];
+var sg_shl: [u64; CT_SG];
+@capacity(CT_SG, fatal) var tt_nshl: u64;
+
+@total fn tt_sgw(i: u64, w: u64) -> u64 {
+    if i >= MAX_FN || w >= CT_SGW {
+        fail_at(1, 0);
+    }
+    return i * CT_SGW + w;
+}
+
+// The scratch id of global g, or CT_SG.
+@total fn tt_sgq(g: u64) -> u64 {
+    if g >= SYM_CAP {
+        return CT_SG;
+    }
+    let v = tt_sgid[g];
+    if v == 0 || v > CT_SG {
+        return CT_SG;
+    }
+    return v - 1;
+}
+
+@total fn tt_bitq(q: u64) -> u64 {
+    return 1 << (q & 63);
+}
+
+fn tt_sg_add(g: u64) -> u64 {
+    if g >= SYM_CAP {
+        return 0;
+    }
+    if tt_sgid[g] != 0 || gv_def[g] == 0 || tt_gs[g] != 0 || tt_gp[g] != 0 || tt_gpub[g] != 0 {
+        return 0;
+    }
+    let n = tt_nsg;
+    if n >= CT_SG {
+        tt_sgover = tt_inc(tt_sgover);
+        return 0;
+    }
+    sg_sym[n] = g;
+    tt_sgid[g] = n + 1;
+    tt_nsg = n + 1;
+    return 0;
+}
+
+// A global array's length and its element size in bytes (0: not one).
+fn tt_alen(g: u64) -> u64 {
+    if g >= SYM_CAP || gv_def[g] == 0 {
+        return 0;
+    }
+    let ty = gv_ty[g];
+    if ty >= MAX_TY {
+        return 0;
+    }
+    if ty_kind[ty] == TYK_ARR {
+        return ty_b[ty];
+    }
+    if ty_kind[ty] == TYK_ARRN {
+        let c = ty_b[ty];
+        if c < SYM_CAP && cn_def[c] != 0 {
+            return cn_val[c];
+        }
+    }
+    return 0;
+}
+
+fn tt_aesz(g: u64) -> u64 {
+    if g >= SYM_CAP || gv_def[g] == 0 {
+        return 0;
+    }
+    let ty = gv_ty[g];
+    if ty >= MAX_TY {
+        return 0;
+    }
+    if ty_a[ty] == TY_U8 {
+        return 1;
+    }
+    return 8;
+}
+
+// The value of a literal or const token, or CT_NONE.
+fn tt_kconst(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        return CT_NONE;
+    }
+    if sf_tk(t) == TK_NUM {
+        return sf_tv(t);
+    }
+    if tt_id(t) {
+        let s = sf_ts(t);
+        if cn_def[s] != 0 && tt_isl[s] == 0 {
+            return cn_val[s];
+        }
+    }
+    return CT_NONE;
+}
+
+// n low bits set (n <= 64).
+@total fn tt_ones(n: u64) -> u64 {
+    if n >= 64 {
+        return 18446744073709551615;
+    }
+    return (1 << n) - 1;
+}
+
+@total fn tt_khas(q: u64) -> u64 {
+    if q >= CT_SG {
+        return 0;
+    }
+    return ((tt_kk[q >> 6] >> (q & 63)) & 1) == 1;
+}
+
+// The walk kills global g here.
+fn tt_kill(g: u64) -> u64 {
+    if tt_kmode == 0 {
+        tt_sg_add(g);
+        tt_nkill = tt_inc(tt_nkill);
+        return 0;
+    }
+    let q = tt_sgq(g);
+    if q < CT_SG {
+        tt_kk[q >> 6] = tt_kk[q >> 6] | tt_bitq(q);
+    }
+    if tt_dbgg != 0 && tt_dbgg == g + 1 {
+        cx_puts(tt_m_kl, 32);
+        cx_put_sym(g);
+        put(' ');
+        cx_put_sym(sf_fs(tt_cur));
+        put('\n');
+    }
+    return 0;
+}
+
+var tt_m_kl: [u8; 32] = "cttaint kills: ";
+var tt_m_kp: [u8; 32] = "cttaint part: ";
+
+// Global g of unit u (0: elements, 1: bytes) has the bits b written at
+// this block level; killed when they make f.
+fn tt_kpart(g: u64, u: u64, b: u64, f: u64) -> u64 {
+    if tt_dbgg != 0 && tt_dbgg == g + 1 {
+        cx_puts(tt_m_kp, 32);
+        cx_put_sym(sf_fs(tt_cur));
+        put(' ');
+        put_num(b);
+        put(' ');
+        put_num(tt_kdep);
+        put('\n');
+    }
+    let j = 0;
+    while j < tt_nkp && j < CT_KP fuel CT_KP {
+        if kp_g[j] == g && kp_u[j] == u && kp_d[j] == tt_kdep {
+            if kp_b[j] != f && (kp_b[j] | b) == f {
+                tt_kill(g);
+            }
+            kp_b[j] = kp_b[j] | b;
+            return 0;
+        }
+        j = j + 1;
+    }
+    let n = tt_nkp;
+    if n >= CT_KP {
+        return 0;
+    }
+    kp_g[n] = g;
+    kp_u[n] = u;
+    kp_b[n] = b;
+    kp_d[n] = tt_kdep;
+    tt_nkp = n + 1;
+    if b == f {
+        tt_kill(g);
+    }
+    return 0;
+}
+
+var tt_m_op: [u8; 32] = "cttaint opens: ";
+var tt_dbgg: u64;
+
+@trusted("copies argv 4 into tt_dbg[0..127]")
+fn tt_argv4() -> u64 {
+    return argv(4, tt_dbg, 0, 127);
+}
+
+// ctx86 LIST -v FN G: G's symbol + 1 (the functions that read it before a
+// kill are listed).
+fn tt_dbg_sym() -> u64 {
+    let n = tt_argv4();
+    if n == 0 || n > 120 {
+        return 0;
+    }
+    let k = 0;
+    while k < n && k < 128 fuel 128 {
+        en_nbuf[k] = tt_dbg[k];
+        k = k + 1;
+    }
+    return wadd(sym_intern(2, 0, n), 1);
+}
+
+// The current function reads scratch global g here.
+fn tt_kread(g: u64) -> u64 {
+    if tt_kmode == 4 {
+        // an alias walk: only its global matters
+        let q4 = tt_sgq(g);
+        if g == tt_kag && q4 < CT_SG && !tt_khas(q4) && tt_kar == 0 {
+            tt_kar = 1;
+        }
+        return 0;
+    }
+    if tt_kmode != 2 {
+        return 0;
+    }
+    let q = tt_sgq(g);
+    if q >= CT_SG || tt_khas(q) {
+        return 0;
+    }
+    if tt_dbgg != 0 && tt_dbgg == g + 1 {
+        cx_puts(tt_m_op, 32);
+        cx_put_sym(g);
+        put(' ');
+        cx_put_sym(sf_fs(tt_cur));
+        put(' ');
+        put_num(tt_kround);
+        put('\n');
+    }
+    let x = tt_sgw(tt_cur, q >> 6);
+    let b = tt_bitq(q);
+    if (tt_op[x] & b) == 0 {
+        tt_op[x] = tt_op[x] | b;
+        tt_kchg = 1;
+    }
+    return 0;
+}
+
+// A call of function g here: what it opens and is not killed yet is
+// opened here; what it kills is killed after it.
+fn tt_kcall(g: u64) -> u64 {
+    let w = 0;
+    while w < CT_SGW fuel CT_SGW {
+        let x = tt_sgw(g, w);
+        if tt_kmode == 2 {
+            let o = (tt_op[x] | tt_kk[w]) ^ tt_kk[w];
+            let y = tt_sgw(tt_cur, w);
+            if (tt_op[y] | o) != tt_op[y] {
+                tt_op[y] = tt_op[y] | o;
+                tt_kchg = 1;
+            }
+        } else if tt_kmode == 4 {
+            let q4 = tt_sgq(tt_kag);
+            if q4 < CT_SG && (q4 >> 6) == w && ((((tt_op[x] | tt_kk[w]) ^ tt_kk[w]) >> (q4 & 63)) & 1) == 1 {
+                tt_kar = 1;
+            }
+        }
+        tt_kk[w] = tt_kk[w] | tt_kl[x];
+        w = w + 1;
+    }
+    return 0;
+}
+
+// ---- alias walks ----
+//
+// A call that passes a scratch global's address (G, bufaddr(G), a K4
+// pointer to it, or in an alias walk the parameter bound to it) as
+// argument k reads it only where the callee, walked with parameter k
+// bound to G (an alias walk of the triple (callee, k, G)), uses the
+// parameter before a kill of G: xmd3_h(.., s2out, ..) reads its digest
+// through so only after its sha256_final. Triples are a least fixed point
+// with the opens. "// ct-reset: p: why" above a fn names a parameter
+// whose memory every call overwrites in full (a JIT's output, declared):
+// passing a global there kills it.
+
+const CT_TQ = 32768;
+var tq_f: [u64; CT_TQ];
+var tq_k: [u64; CT_TQ];
+var tq_g: [u64; CT_TQ];
+var tq_r: [u8; CT_TQ];
+var tq_h: [u64; CT_TQ];
+@capacity(CT_TQ, fatal) var tt_ntq: u64;
+var tt_kak: u64;
+var tt_kag: u64;
+var tt_kar: u64;
+// Per function: its "// ct-reset:" parameters.
+var tt_rstm: [u64; MAX_FN];
+
+// 1 + the global the argument tokens a..b alias (see above), or 0.
+fn tt_kalias_of(a: u64, b: u64) -> u64 {
+    if a >= MAX_TOK - 4 {
+        return 0;
+    }
+    if b == a + 1 && tt_id(a) {
+        let s = sf_ts(a);
+        let k = tt_isl[s];
+        if k == 0 && tt_sgid[s] != 0 && tt_is_arr(s) {
+            return s + 1;
+        }
+        if k == 1 {
+            let pa = tt_pal[s];
+            if pa != 0 && pa != CT_PAL_NO && pa <= SYM_CAP && tt_sgid[pa - 1] != 0 {
+                return pa;
+            }
+        }
+        if k == 2 && tt_kmode == 4 && tt_pk[s] == tt_kak && tt_kag < SYM_CAP {
+            return tt_kag + 1;
+        }
+        return 0;
+    }
+    if b == a + 4 && sf_iskw(a, S_BUFADDR) && tt_isp(a + 1, P_LP) && tt_id(a + 2) && tt_isp(a + 3, P_RP) {
+        let s = sf_ts(a + 2);
+        if tt_isl[s] == 0 && tt_sgid[s] != 0 {
+            return s + 1;
+        }
+    }
+    return 0;
+}
+
+// The triple (f, k, g)'s index + 1, added (its result 0) when new.
+fn tt_tq(f: u64, k: u64, g: u64) -> u64 {
+    let h = (wmul(f, 1000003) ^ wmul(k, 7919) ^ wmul(g, 104729)) & (CT_TQ - 1);
+    let n = 0;
+    while n < CT_TQ fuel CT_TQ {
+        let x = tq_h[h];
+        if x == 0 {
+            let j = tt_ntq;
+            if j >= CT_TQ - 1 {
+                return 0;
+            }
+            tq_f[j] = f;
+            tq_k[j] = k;
+            tq_g[j] = g;
+            tq_r[j] = 0;
+            tq_h[h] = j + 1;
+            tt_ntq = j + 1;
+            tt_kchg = 1;
+            return j + 1;
+        }
+        if x <= CT_TQ && tq_f[x - 1] == f && tq_k[x - 1] == k && tq_g[x - 1] == g {
+            return x;
+        }
+        h = (h + 1) & (CT_TQ - 1);
+        n = n + 1;
+    }
+    return 0;
+}
+
+// The call of function g whose '(' is at lp: its arguments in order (an
+// alias argument is no read by itself), then what the aliases make the
+// callee read, then the call.
+var ka_k: [u64; 2112];
+var ka_g: [u64; 2112];
+
+@rec(64) fn tt_kargs(dep: u64, g: u64, lp: u64) -> u64 {
+    if dep == 0 || dep > 64 {
+        return 0;
+    }
+    let base = dep * CT_NP2;
+    let c = sf_match(lp);
+    let x = wadd(lp, 1);
+    let k = 0;
+    let na = 0;
+    let st = 0;
+    // up to CT_NP2 aliased arguments: (position, global + 1)
+    while x < c && x < MAX_TOK && st < MAX_TOK fuel MAX_TOK {
+        st = st + 1;
+        let y = tt_arg_end(x, c);
+        let ag = tt_kalias_of(x, y);
+        if ag != 0 && na < CT_NP2 {
+            ka_k[base + na] = k;
+            ka_g[base + na] = ag;
+            na = na + 1;
+        } else {
+            tt_kr_d(dep - 1, x, y);
+        }
+        k = wadd(k, 1);
+        x = wadd(y, 1);
+    }
+    let j = 0;
+    while j < na && j < CT_NP2 fuel CT_NP2 {
+        let pk = ka_k[base + j];
+        let ag = ka_g[base + j];
+        if ag != 0 && ag <= SYM_CAP {
+            let rst = 0;
+            if pk < 64 && g < MAX_FN {
+                rst = (tt_rstm[g] >> pk) & 1;
+            }
+            if rst == 0 && tt_kmode >= 2 {
+                let q = tt_tq(g, pk, ag - 1);
+                if q == 0 || q > CT_TQ || tq_r[q - 1] != 0 {
+                    tt_kread(ag - 1);
+                }
+            }
+        }
+        j = j + 1;
+    }
+    tt_kcall(g);
+    j = 0;
+    while j < na && j < CT_NP2 fuel CT_NP2 {
+        let pk = ka_k[base + j];
+        let ag = ka_g[base + j];
+        if ag != 0 && ag <= SYM_CAP && pk < 64 && g < MAX_FN && ((tt_rstm[g] >> pk) & 1) == 1 {
+            tt_kill(ag - 1);
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Walk every triple (mode 4); a result that turns 1 is a change.
+fn tt_kalias_round() -> u64 {
+    let j = 0;
+    while j < tt_ntq && j < CT_TQ fuel CT_TQ {
+        if tq_r[j] == 0 {
+            tt_kmode = 4;
+            tt_kak = tq_k[j];
+            tt_kag = tq_g[j];
+            tt_kar = 0;
+            tt_kwalk(tq_f[j]);
+            if tt_kar != 0 {
+                tq_r[j] = 1;
+                tt_kchg = 1;
+            }
+            tt_kmode = 2;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The reads and calls of tokens a..b in evaluation order (a call's
+// arguments before the call).
+fn tt_kr(a: u64, b: u64) -> u64 {
+    return tt_kr_d(64, a, b);
+}
+
+@rec(64) fn tt_kr_d(dep: u64, a: u64, b: u64) -> u64 {
+    if dep == 0 {
+        return 0;
+    }
+    let t = a;
+    let st = 0;
+    while t < b && t < MAX_TOK - 3 && st < MAX_TOK fuel MAX_TOK {
+        st = st + 1;
+        if tt_isp(t, P_DOT) {
+            t = t + 2;
+        } else if tt_id(t) {
+            let s = sf_ts(t);
+            if tt_isl[s] == 1 || tt_isl[s] == 2 {
+                // a K4 pointer, or the parameter an alias walk binds: a
+                // use of it may read what it points to
+                let ag = tt_kalias_of(t, t + 1);
+                if ag != 0 {
+                    tt_kread(ag - 1);
+                }
+                t = t + 1;
+            } else if tt_isp(t + 1, P_LP) {
+                let c = sf_match(t + 1);
+                if s == S_BUFADDR && tt_id(t + 2) {
+                    tt_kread(sf_ts(t + 2));
+                } else if tt_is_fn(s) {
+                    tt_kargs(dep - 1, sf_fn_of(s), t + 1);
+                } else {
+                    tt_kr_d(dep - 1, t + 2, c);
+                }
+                t = wadd(c, 1);
+            } else {
+                if tt_sgid[s] != 0 {
+                    tt_kread(s);
+                }
+                t = t + 1;
+            }
+        } else {
+            t = t + 1;
+        }
+    }
+    return 0;
+}
+
+@total fn tt_after_stmt(u: u64) -> u64 {
+    if u < 1 {
+        return 0;
+    }
+    return tt_isp(u - 1, P_SEMI) || tt_isp(u - 1, P_LB) || tt_isp(u - 1, P_RB);
+}
+
+// The '{' a '}' at c closes, scanning back no further than tt_b0, or 0.
+fn tt_kopen(c: u64) -> u64 {
+    let d = 0;
+    let u = c;
+    while u > tt_b0 && u < MAX_TOK fuel MAX_TOK {
+        if tt_isp(u, P_RB) {
+            d = wadd(d, 1);
+        } else if tt_isp(u, P_LB) {
+            if d <= 1 {
+                return u;
+            }
+            d = d - 1;
+        }
+        u = u - 1;
+    }
+    return 0;
+}
+
+// The constant the counter iv holds after the statement ending at the ';'
+// at p: the nearest "iv = c;" or "let iv = c;" before it in the same block,
+// with at most 8 statements between that do not name iv; or CT_NONE.
+fn tt_kstart(iv: u64, p: u64) -> u64 {
+    let e = p;
+    let n = 0;
+    while n < 8 && e > tt_b0 + 3 && e < MAX_TOK fuel 8 {
+        n = n + 1;
+        // the statement's first token
+        let a = e;
+        let k = 0;
+        while a > tt_b0 && k < 4096 fuel 4096 {
+            k = k + 1;
+            let b = a - 1;
+            if tt_isp(b, P_SEMI) || tt_isp(b, P_LB) || tt_isp(b, P_RB) {
+                break;
+            }
+            a = b;
+        }
+        if e >= a + 3 && tt_id(e - 3) && sf_ts(e - 3) == iv && tt_isp(e - 2, P_EQ) && (e - 3 == a || (e - 4 == a && sf_iskw(a, S_LET))) {
+            return tt_kconst(e - 1);
+        }
+        let u = a;
+        let sq = 0;
+        while u < e && u < MAX_TOK && sq < 4096 fuel 4096 {
+            sq = sq + 1;
+            if tt_id(u) && sf_ts(u) == iv {
+                return CT_NONE;
+            }
+            u = u + 1;
+        }
+        if a <= tt_b0 + 1 || !tt_isp(a - 1, P_SEMI) {
+            return CT_NONE;
+        }
+        e = a - 1;
+    }
+    return CT_NONE;
+}
+
+// The counting loop found by tt_k3form: its counter, the counter's value
+// when it starts and its bound, and 1 + the global the body stores at the
+// counter at its top level.
+var tt_k3i: u64;
+var tt_k3s: u64;
+var tt_k3n: u64;
+var tt_k3g: u64;
+
+// Is the while at t (its '{' at lb) a counting loop "while i < N fuel F
+// { ... i = i + 1; }" (N a literal or const, i assigned nowhere else in
+// the body, no break, continue or return in it) whose counter starts at a
+// known value: "i = c;" or "let i = c;" right before it, or the end of
+// such a loop right before it (its bound, which it reaches: it starts no
+// higher)?
+@rec(4) fn tt_k3form(dep: u64, t: u64, lb: u64) -> u64 {
+    if dep == 0 {
+        return 0;
+    }
+    if t < 5 || t < tt_b0 + 4 || t >= MAX_TOK - 8 || lb >= MAX_TOK - 2 || !tt_isp(lb, P_LB) {
+        return 0;
+    }
+    if !sf_iskw(t, S_WHILE) || !tt_id(t + 1) || !tt_isp(t + 2, P_LT) {
+        return 0;
+    }
+    let iv = sf_ts(t + 1);
+    if tt_isl[iv] != 1 {
+        return 0;
+    }
+    let n = tt_kconst(t + 3);
+    if n == CT_NONE {
+        return 0;
+    }
+    if t + 4 != lb && !sf_iskw(t + 4, S_FUEL) {
+        return 0;
+    }
+    let me = sf_match(lb);
+    if me < lb + 8 || me >= MAX_TOK {
+        return 0;
+    }
+    // the body's last statement: i = i + 1;
+    let z = me - 6;
+    if !tt_id(z) || sf_ts(z) != iv || !tt_isp(z + 1, P_EQ) || !tt_id(z + 2) || sf_ts(z + 2) != iv || !tt_isp(z + 3, P_PLUS) || sf_tk(z + 4) != TK_NUM || sf_tv(z + 4) != 1 || !tt_isp(z + 5, P_SEMI) {
+        return 0;
+    }
+    if !tt_after_stmt(z) {
+        return 0;
+    }
+    let g = 0;
+    let d = 0;
+    let u = lb + 1;
+    while u < z && u < MAX_TOK - 5 fuel MAX_TOK {
+        if sf_iskw(u, S_BREAK) || sf_iskw(u, S_CONTINUE) || sf_iskw(u, S_RETURN) {
+            return 0;
+        }
+        if tt_isp(u, P_LB) {
+            d = wadd(d, 1);
+        } else if tt_isp(u, P_RB) {
+            if d == 0 {
+                return 0;
+            }
+            d = d - 1;
+        } else if tt_id(u) && sf_ts(u) == iv && (sf_iskw(wsub(u, 1), S_LET) || (tt_isp(u + 1, P_EQ) && tt_after_stmt(u))) {
+            return 0;
+        } else if d == 0 && g == 0 && tt_id(u) && tt_after_stmt(u) && tt_isp(u + 1, P_LS) && tt_id(u + 2) && sf_ts(u + 2) == iv && tt_isp(u + 3, P_RS) && tt_isp(u + 4, P_EQ) {
+            let s = sf_ts(u);
+            if tt_isl[s] == 0 && tt_is_arr(s) {
+                g = s + 1;
+            }
+        }
+        u = u + 1;
+    }
+    // where the counter starts
+    let st = CT_NONE;
+    if tt_isp(t - 1, P_SEMI) {
+        st = tt_kstart(iv, t - 1);
+    } else if tt_isp(t - 1, P_RB) {
+        let pl = tt_kopen(t - 1);
+        if pl >= 6 {
+            let pw = pl - 4;
+            if !sf_iskw(pw, S_WHILE) {
+                pw = pl - 6;
+            }
+            if sf_iskw(pw, S_WHILE) && tt_after_stmt(pw) && tt_k3form(dep - 1, pw, pl) && tt_k3i == iv && tt_k3s <= tt_k3n {
+                st = tt_k3n;
+            }
+        }
+    }
+    if st == CT_NONE || st > n {
+        return 0;
+    }
+    tt_k3i = iv;
+    tt_k3s = st;
+    tt_k3n = n;
+    tt_k3g = g;
+    return 1;
+}
+
+// K3 at the while at t whose '{' is lb: 1 + the global whose elements
+// tt_k3s .. tt_k3n the loop overwrites, or 0.
+fn tt_k3(t: u64, lb: u64) -> u64 {
+    if !tt_k3form(4, t, lb) {
+        return 0;
+    }
+    let g = tt_k3g;
+    if g == 0 || g > SYM_CAP {
+        return 0;
+    }
+    let n = tt_fpl(g - 1);
+    if tt_k3n > tt_alen(g - 1) || tt_k3s >= tt_k3n {
+        return 0;
+    }
+    if tt_k3s != 0 || tt_k3n != n {
+        // part of it: only arrays of at most 64 elements are tracked so
+        if n > 64 {
+            return 0;
+        }
+    }
+    return g;
+}
+
+// ---- K3: what a nest of counting loops overwrites ----
+//
+// For arrays of at most 64 elements, every iteration of a nest of counting
+// loops with constant starts and bounds (tt_k3form; at most CT_KIT stores
+// in all) is enumerated, and each top-level store G[e] = .. of a loop body
+// has its index e (literals, consts and the nest's counters under + - * /
+// % and parentheses) evaluated: the elements it overwrites.
+
+const CT_KIT = 65536;
+const CT_KG = 8;
+var kn_s: [u64; 8];
+var kn_v: [u64; 8];
+var tt_nkn: u64;
+var kg_g: [u64; CT_KG];
+var kg_b: [u64; CT_KG];
+var tt_nkg: u64;
+var tt_kit: u64;
+var tt_kerr: u64;
+var tt_kep: u64;
+var tt_keb: u64;
+
+// The value of the index tokens from tt_kep to tt_keb at level lvl (0: a
+// sum, 1: a product, 2: an operand); tt_kerr when it is not one.
+@rec(24) fn tt_ke(dep: u64, lvl: u64) -> u64 {
+    if dep == 0 {
+        tt_kerr = 1;
+        return 0;
+    }
+    if tt_kerr != 0 || tt_kep >= tt_keb || tt_kep >= MAX_TOK - 1 {
+        tt_kerr = 1;
+        return 0;
+    }
+    if lvl >= 2 {
+        let t = tt_kep;
+        if tt_isp(t, P_LP) {
+            let c = sf_match(t);
+            if c >= tt_keb {
+                tt_kerr = 1;
+                return 0;
+            }
+            let ob = tt_keb;
+            tt_keb = c;
+            tt_kep = t + 1;
+            let v = tt_ke(dep - 1, 0);
+            if tt_kep != c {
+                tt_kerr = 1;
+            }
+            tt_keb = ob;
+            tt_kep = c + 1;
+            return v;
+        }
+        if tt_id(t) {
+            let s = sf_ts(t);
+            let j = 0;
+            while j < tt_nkn && j < 8 fuel 8 {
+                if kn_s[j] == s {
+                    tt_kep = t + 1;
+                    return kn_v[j];
+                }
+                j = j + 1;
+            }
+        }
+        let v = tt_kconst(t);
+        if v == CT_NONE {
+            tt_kerr = 1;
+            return 0;
+        }
+        tt_kep = t + 1;
+        return v;
+    }
+    let v = tt_ke(dep - 1, lvl + 1);
+    let n = 0;
+    while tt_kerr == 0 && tt_kep < tt_keb && tt_kep < MAX_TOK && n < 64 fuel 64 {
+        n = n + 1;
+        let t = tt_kep;
+        if lvl == 0 && (tt_isp(t, P_PLUS) || tt_isp(t, P_MINUS)) {
+            tt_kep = t + 1;
+            let w = tt_ke(dep - 1, 1);
+            if tt_isp(t, P_PLUS) {
+                if v > 65536 || w > 65536 {
+                    tt_kerr = 1;
+                    return 0;
+                }
+                v = v + w;
+            } else {
+                if w > v {
+                    tt_kerr = 1;
+                    return 0;
+                }
+                v = v - w;
+            }
+        } else if lvl == 1 && (tt_isp(t, P_STAR) || tt_isp(t, P_SLASH) || tt_isp(t, P_PCT)) {
+            tt_kep = t + 1;
+            let w = tt_ke(dep - 1, 2);
+            if tt_isp(t, P_STAR) {
+                if v > 65536 || w > 65536 {
+                    tt_kerr = 1;
+                    return 0;
+                }
+                v = v * w;
+            } else {
+                if w == 0 {
+                    tt_kerr = 1;
+                    return 0;
+                }
+                if tt_isp(t, P_SLASH) {
+                    v = v / w;
+                } else {
+                    v = v % w;
+                }
+            }
+        } else {
+            return v;
+        }
+    }
+    return v;
+}
+
+// Element v of global g overwritten (when g has at most 64 elements).
+fn tt_kn_bit(g: u64, v: u64) -> u64 {
+    let n = tt_fpl(g);
+    if n > 64 || v >= n {
+        tt_kerr = 1;
+        return 0;
+    }
+    let j = 0;
+    while j < tt_nkg && j < CT_KG fuel CT_KG {
+        if kg_g[j] == g {
+            kg_b[j] = kg_b[j] | (1 << v);
+            return 0;
+        }
+        j = j + 1;
+    }
+    let k = tt_nkg;
+    if k >= CT_KG {
+        tt_kerr = 1;
+        return 0;
+    }
+    kg_g[k] = g;
+    kg_b[k] = 1 << v;
+    tt_nkg = k + 1;
+    return 0;
+}
+
+// Enumerate the counting loop at t ('{' at lb): every iteration of its
+// body's top-level stores and nested counting loops.
+@rec(4) fn tt_knest(dep: u64, t: u64, lb: u64) -> u64 {
+    if dep == 0 {
+        tt_kerr = 1;
+        return 0;
+    }
+    if !tt_k3form(4, t, lb) {
+        tt_kerr = 1;
+        return 0;
+    }
+    let iv = tt_k3i;
+    let st = tt_k3s;
+    let n = tt_k3n;
+    let me = sf_match(lb);
+    let c = tt_nkn;
+    if c >= 8 || me >= MAX_TOK || n > 4096 || lb >= MAX_TOK - 2 {
+        tt_kerr = 1;
+        return 0;
+    }
+    kn_s[c] = iv;
+    tt_nkn = c + 1;
+    let v = st;
+    while v < n && tt_kerr == 0 fuel 4096 {
+        kn_v[c] = v;
+        let u = lb + 1;
+        let sq = 0;
+        while u < me && tt_kerr == 0 && u < MAX_TOK - 5 && sq < MAX_TOK fuel MAX_TOK {
+            sq = sq + 1;
+            if tt_isp(u, P_LB) {
+                u = wadd(sf_match(u), 1);
+            } else if tt_after_stmt(u) && sf_iskw(u, S_WHILE) {
+                let l2 = tt_cond_lb(u + 1);
+                if l2 >= me {
+                    tt_kerr = 1;
+                    return 0;
+                }
+                tt_knest(dep - 1, u, l2);
+                u = wadd(sf_match(l2), 1);
+            } else if tt_after_stmt(u) && tt_id(u) && tt_isp(u + 1, P_LS) && tt_isl[sf_ts(u)] == 0 && tt_is_arr(sf_ts(u)) {
+                let cs = sf_match(u + 1);
+                if cs < me && tt_isp(cs + 1, P_EQ) {
+                    tt_kit = wadd(tt_kit, 1);
+                    if tt_kit > CT_KIT {
+                        tt_kerr = 1;
+                        return 0;
+                    }
+                    tt_kep = u + 2;
+                    tt_keb = cs;
+                    let x = tt_ke(24, 0);
+                    if tt_kerr == 0 && tt_kep == cs {
+                        tt_kn_bit(sf_ts(u), x);
+                    }
+                    // an index the nest cannot evaluate: not this global
+                    tt_kerr = 0;
+                }
+                u = wadd(cs, 1);
+            } else {
+                u = u + 1;
+            }
+        }
+        v = v + 1;
+    }
+    tt_nkn = c;
+    return 0;
+}
+
+// Queue a kill (bits 0: all of g) for when the body at depth d closes.
+fn tt_kq(g: u64, b: u64, d: u64) -> u64 {
+    let n = tt_nkq;
+    if n >= CT_KP {
+        return 0;
+    }
+    kq_g[n] = g;
+    kq_b[n] = b;
+    kq_d[n] = d;
+    tt_nkq = n + 1;
+    return 0;
+}
+
+// The kills of the loop at t ('{' at lb) when its body closes: K3 over a
+// whole array, or what enumerating the nest overwrites.
+fn tt_kloop(t: u64, lb: u64) -> u64 {
+    let d = wadd(tt_kdep, 1);
+    let g = tt_k3(t, lb);
+    if g != 0 && g <= SYM_CAP && tt_k3s == 0 && tt_k3n >= tt_fpl(g - 1) {
+        tt_kq(g - 1, 0, d);
+    } else {
+        g = 0;
+    }
+    tt_nkn = 0;
+    tt_nkg = 0;
+    tt_kit = 0;
+    tt_kerr = 0;
+    tt_knest(4, t, lb);
+    let j = 0;
+    while j < tt_nkg && j < CT_KG fuel CT_KG {
+        let h = kg_g[j];
+        if g == 0 || h != g - 1 {
+            tt_kq(h, kg_b[j], d);
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The let-locals of the current function assigned only bufaddr(G) (K4).
+fn tt_kpal() -> u64 {
+    let t = tt_b0;
+    while t < tt_b1 && t < MAX_TOK - 8 fuel MAX_TOK {
+        if sf_iskw(t, S_LET) && tt_id(t + 1) {
+            let p = sf_ts(t + 1);
+            if tt_pal[p] != 0 {
+                tt_pal[p] = CT_PAL_NO;
+            } else if tt_isp(t + 2, P_EQ) && sf_iskw(t + 3, S_BUFADDR) && tt_isp(t + 4, P_LP) && tt_id(t + 5) && tt_isp(t + 6, P_RP) && tt_isp(t + 7, P_SEMI) && tt_is_arr(sf_ts(t + 5)) {
+                tt_pal[p] = sf_ts(t + 5) + 1;
+            } else {
+                tt_pal[p] = CT_PAL_NO;
+            }
+        } else if tt_id(t) && tt_isp(t + 1, P_EQ) && tt_after_stmt(t) && tt_isl[sf_ts(t)] == 1 {
+            tt_pal[sf_ts(t)] = CT_PAL_NO;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// The statement at t..e of the walk.
+fn tt_kstmt(t: u64, e: u64) -> u64 {
+    if t >= MAX_TOK - 8 {
+        return 0;
+    }
+    let d = tt_kdep;
+    if d >= CT_KD {
+        fail_at(1, 0);
+    }
+    kb_ret[d] = 0;
+    if sf_iskw(t, S_IF) {
+        tt_knk = 1;
+        if t < 1 || !sf_iskw(t - 1, S_ELSE) {
+            // a new chain
+            let w = 0;
+            while w < CT_SGW fuel CT_SGW {
+                tt_kja[d * CT_SGW + w] = 18446744073709551615;
+                w = w + 1;
+            }
+            kb_fin[d] = 0;
+        }
+    } else if sf_iskw(t, S_ELSE) {
+        tt_knk = 1;
+        if !sf_iskw(t + 1, S_IF) {
+            kb_fin[d] = 1;
+        }
+    }
+    if sf_iskw(t, S_RETURN) {
+        kb_ret[d] = 1;
+        tt_kr(t + 1, e);
+        let w = 0;
+        while w < CT_SGW fuel CT_SGW {
+            tt_kret[w] = tt_kret[w] & tt_kk[w];
+            w = w + 1;
+        }
+        return 0;
+    }
+    if sf_iskw(t, S_WHILE) {
+        tt_kr(t + 1, e);
+        tt_kloop(t, e);
+        return 0;
+    }
+    if sf_iskw(t, S_LET) && tt_id(t + 1) {
+        let pa = tt_pal[sf_ts(t + 1)];
+        if pa != 0 && pa != CT_PAL_NO {
+            // let p = bufaddr(G): an address, read where p is used
+            return 0;
+        }
+    }
+    if !tt_id(t) {
+        return tt_kr(t, e);
+    }
+    let s = sf_ts(t);
+    if tt_isl[s] == 0 && tt_is_arr(s) && tt_isp(t + 1, P_LS) {
+        let c = sf_match(t + 1);
+        if c < e && c < MAX_TOK - 2 && tt_isp(c + 1, P_EQ) {
+            tt_kr(t + 2, c);
+            tt_kr(c + 2, e);
+            if c == t + 3 {
+                let v = tt_kconst(t + 2);
+                let n = tt_fpl(s);
+                if v != CT_NONE && n <= 64 && v < n {
+                    tt_kpart(s, 0, 1 << v, tt_ones(n));
+                }
+            }
+            return 0;
+        }
+    }
+    if tt_isl[s] == 0 && tt_is_gv(s) && !tt_is_arr(s) && tt_isp(t + 1, P_EQ) {
+        tt_kr(t + 2, e);
+        if tt_kmode != 0 {
+            tt_kill(s);
+        }
+        return 0;
+    }
+    if (s == S_STORE64 || s == S_STORE8) && tt_isp(t + 1, P_LP) {
+        let c = sf_match(t + 1);
+        let p = t + 2;
+        let pa = 0;
+        if tt_id(p) && tt_isl[sf_ts(p)] == 1 {
+            pa = tt_pal[sf_ts(p)];
+        }
+        if pa != 0 && pa != CT_PAL_NO && pa <= SYM_CAP {
+            // the address is no read: only the value stored
+            tt_kr(wadd(tt_arg_end(p, c), 1), c);
+        } else {
+            tt_kr(t + 2, c);
+        }
+        if tt_id(p) && tt_isl[sf_ts(p)] == 1 {
+            if pa != 0 && pa != CT_PAL_NO && pa <= SYM_CAP {
+                let g = pa - 1;
+                let off = CT_NONE;
+                if tt_isp(p + 1, P_COMMA) {
+                    off = 0;
+                } else if tt_isp(p + 1, P_PLUS) && tt_isp(p + 3, P_COMMA) {
+                    off = tt_kconst(p + 2);
+                }
+                let w = 1;
+                if s == S_STORE64 {
+                    w = 8;
+                }
+                let sz = 65;
+                let al = tt_alen(g);
+                if al <= 64 {
+                    if tt_aesz(g) == 1 {
+                        sz = al;
+                    } else {
+                        sz = al * 8;
+                    }
+                }
+                if off != CT_NONE && sz <= 64 && off < 64 && off + w <= sz {
+                    tt_kpart(g, 1, tt_ones(w) << off, tt_ones(sz));
+                }
+            }
+        }
+        tt_kr(wadd(c, 1), e);
+        return 0;
+    }
+    return tt_kr(t, e);
+}
+
+// Walk function i's body: register what kills overwrite (mode 0), find
+// what it kills on every path (mode 1) or what it opens (mode 2).
+fn tt_kwalk(i: u64) -> u64 {
+    tt_nosg = 1;
+    tt_begin(i);
+    tt_nosg = 0;
+    tt_kpal();
+    let w = 0;
+    while w < CT_SGW fuel CT_SGW {
+        // a declared reset begins the new instance on entry
+        tt_kk[w] = tt_kd[tt_sgw(i, w)];
+        tt_kret[w] = 18446744073709551615;
+        w = w + 1;
+    }
+    tt_kdep = 0;
+    tt_nkp = 0;
+    tt_nkq = 0;
+    tt_knk = 0;
+    kb_kind[0] = 0;
+    kb_fin[0] = 0;
+    let t = tt_b0;
+    let st = 0;
+    while t < tt_b1 && t < MAX_TOK - 8 && st < MAX_TOK fuel MAX_TOK {
+        st = st + 1;
+        if tt_isp(t, P_LB) {
+            let d = tt_kdep;
+            if d + 1 >= CT_KD {
+                fail_at(1, 0);
+            }
+            w = 0;
+            while w < CT_SGW fuel CT_SGW {
+                tt_ks[d * CT_SGW + w] = tt_kk[w];
+                w = w + 1;
+            }
+            tt_kdep = d + 1;
+            kb_kind[d + 1] = tt_knk;
+            kb_ret[d + 1] = 0;
+            tt_knk = 0;
+            t = t + 1;
+        } else if tt_isp(t, P_RB) {
+            let d = tt_kdep;
+            if d == 0 || d >= CT_KD {
+                fail_at(1, 0);
+            }
+            // an if arm: what it kills joins the chain's (an arm that
+            // returns does not reach the join)
+            let arm = kb_kind[d] == 1;
+            let aret = kb_ret[d] != 0;
+            let more = t + 1 < MAX_TOK && sf_iskw(t + 1, S_ELSE);
+            w = 0;
+            while w < CT_SGW fuel CT_SGW {
+                let ka = tt_kk[w];
+                if aret {
+                    ka = 18446744073709551615;
+                }
+                let x = (d - 1) * CT_SGW + w;
+                if arm {
+                    tt_kja[x] = tt_kja[x] & ka;
+                }
+                tt_kk[w] = tt_ks[x];
+                if arm && !more && kb_fin[d - 1] != 0 {
+                    tt_kk[w] = tt_kk[w] | tt_kja[x];
+                }
+                w = w + 1;
+            }
+            if arm && !more {
+                kb_fin[d - 1] = 0;
+            }
+            tt_kdep = d - 1;
+            // the closed block's partial kills end with it
+            let j = 0;
+            let k = 0;
+            while j < tt_nkp && j < CT_KP fuel CT_KP {
+                if kp_d[j] < d && k < CT_KP {
+                    kp_g[k] = kp_g[j];
+                    kp_u[k] = kp_u[j];
+                    kp_b[k] = kp_b[j];
+                    kp_d[k] = kp_d[j];
+                    k = k + 1;
+                }
+                j = j + 1;
+            }
+            tt_nkp = k;
+            // the kills of the loop whose body closes here
+            j = 0;
+            k = 0;
+            let nq = tt_nkq;
+            while j < nq && j < CT_KP fuel CT_KP {
+                if kq_d[j] == d {
+                    let g = kq_g[j];
+                    if kq_b[j] == 0 {
+                        tt_kill(g);
+                    } else {
+                        tt_kpart(g, 0, kq_b[j], tt_ones(tt_fpl(g)));
+                    }
+                } else if k < CT_KP {
+                    kq_g[k] = kq_g[j];
+                    kq_b[k] = kq_b[j];
+                    kq_d[k] = kq_d[j];
+                    k = k + 1;
+                }
+                j = j + 1;
+            }
+            tt_nkq = k;
+            t = t + 1;
+        } else if tt_stmt_start(t) {
+            let e = tt_stmt_end(t, tt_b1);
+            tt_kstmt(t, e);
+            if e > t {
+                t = e;
+            } else {
+                t = t + 1;
+            }
+        } else {
+            t = t + 1;
+        }
+    }
+    let k = 0;
+    while k < tt_nlt && k < CT_LT fuel CT_LT {
+        let s = tt_lt[k];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        tt_pal[s] = 0;
+        k = k + 1;
+    }
+    if tt_kmode == 1 {
+        w = 0;
+        while w < CT_SGW fuel CT_SGW {
+            let v = tt_kk[w] & tt_kret[w];
+            let x = tt_sgw(i, w);
+            if (tt_kl[x] | v) != tt_kl[x] {
+                tt_kl[x] = tt_kl[x] | v;
+                tt_kchg = 1;
+            }
+            w = w + 1;
+        }
+    }
+    return 0;
+}
+
+// "// ct-reset: G ...: why" above function i: every call of it kills those
+// globals (an escape, counted per global).
+fn tt_resets(i: u64) -> u64 {
+    let ft = sf_ft(i);
+    if ft < 2 {
+        return 0;
+    }
+    let a = tt_ann_above(sf_tl(ft - 2), CT_LN_RESET);
+    if a == 0 || a > CT_NA {
+        return 0;
+    }
+    let p = an_off[a - 1];
+    let e = an_end[a - 1];
+    let n = 0;
+    while p < e && p < MAX_SRC && n < 64 fuel 64 {
+        n = n + 1;
+        while p < e && p < MAX_SRC && (src[p] == ' ' || src[p] == '\t') fuel MAX_SRC {
+            p = p + 1;
+        }
+        if p >= e || p >= MAX_SRC || src[p] == ':' {
+            return 0;
+        }
+        let w = p;
+        while p < e && p < MAX_SRC && is_word_byte(src[p]) fuel MAX_SRC {
+            p = p + 1;
+        }
+        if p == w {
+            return 0;
+        }
+        let g = sym_intern(0, w, p);
+        let pk = tt_param_pos(i, g);
+        if pk < 64 {
+            tt_rstm[i] = tt_rstm[i] | (1 << pk);
+            tt_nreset = tt_inc(tt_nreset);
+        } else if g < SYM_CAP && gv_def[g] != 0 {
+            tt_sg_add(g);
+            let q = tt_sgq(g);
+            if q < CT_SG {
+                let x = tt_sgw(i, q >> 6);
+                tt_kl[x] = tt_kl[x] | tt_bitq(q);
+                tt_kd[x] = tt_kd[x] | tt_bitq(q);
+                tt_nreset = tt_inc(tt_nreset);
+            }
+        }
+    }
+    return 0;
+}
+
+var tt_m_path: [u8; 32] = "cttaint open path: ";
+
+// ctx86 LIST -v FN G: from every root that opens G, a chain of callees
+// that open it, down to one that reads it.
+fn tt_dbg_paths(n: u64) -> u64 {
+    let g = wsub(tt_dbgg, 1);
+    let q = tt_sgq(g);
+    if q >= CT_SG {
+        return 0;
+    }
+    let i = 0;
+    while i < n && i < MAX_FN fuel MAX_FN {
+        if tt_called[i] == 0 && ((tt_op[tt_sgw(i, q >> 6)] >> (q & 63)) & 1) == 1 {
+            cx_puts(tt_m_path, 32);
+            let f = i;
+            let d = 0;
+            while d < 40 fuel 40 {
+                cx_put_sym(sf_fs(f));
+                put(' ');
+                tt_nosg = 1;
+                tt_begin(f);
+                tt_nosg = 0;
+                let nx = MAX_FN;
+                let t = tt_b0;
+                while t < tt_b1 && t < MAX_TOK - 1 && nx == MAX_FN fuel MAX_TOK {
+                    if tt_id(t) && tt_isp(t + 1, P_LP) && tt_isl[sf_ts(t)] == 0 && tt_is_fn(sf_ts(t)) {
+                        let h = sf_fn_of(sf_ts(t));
+                        if h != f && ((tt_op[tt_sgw(h, q >> 6)] >> (q & 63)) & 1) == 1 {
+                            nx = h;
+                        }
+                    }
+                    t = t + 1;
+                }
+                if nx == MAX_FN {
+                    break;
+                }
+                f = nx;
+                d = d + 1;
+            }
+            put('\n');
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// ---- footprints ----
+//
+// An array whose every access in the program is at a constant index below
+// F, or at the counter of a counting loop (tt_k3form) whose bound is at
+// most F inside that loop's body (the counter is below its bound there:
+// only the body's last statement assigns it), and whose address is never
+// taken, has footprint F: a kill need only overwrite its first F elements.
+
+// Per symbol: 1 + its footprint, or CT_NONE (an access the rule does not
+// bound).
+var tt_fpm: [u64; SYM_CAP];
+// Per token: 1 when a counting loop bounds the index of the access there.
+var tt_fpok: [u8; MAX_TOK];
+
+fn tt_fp_note(g: u64, v: u64) -> u64 {
+    if g >= SYM_CAP || tt_fpm[g] == CT_NONE {
+        return 0;
+    }
+    if v == CT_NONE || v >= 4096 {
+        tt_fpm[g] = CT_NONE;
+        return 0;
+    }
+    if tt_fpm[g] < v + 1 {
+        tt_fpm[g] = v + 1;
+    }
+    return 0;
+}
+
+fn tt_fp_fn(i: u64) -> u64 {
+    tt_nosg = 1;
+    tt_begin(i);
+    tt_nosg = 0;
+    // the counting loops' bounded accesses
+    let t = tt_b0;
+    while t < tt_b1 && t < MAX_TOK - 8 fuel MAX_TOK {
+        if sf_iskw(t, S_WHILE) && tt_after_stmt(t) {
+            let lb = tt_cond_lb(t + 1);
+            if lb < tt_b1 && tt_k3form(4, t, lb) {
+                let iv = tt_k3i;
+                let nb = tt_k3n;
+                let me = sf_match(lb);
+                let u = lb + 1;
+                let sq = 0;
+                while u < me && u < MAX_TOK - 4 && sq < MAX_TOK fuel MAX_TOK {
+                    sq = sq + 1;
+                    if tt_id(u) && tt_isp(u + 1, P_LS) && tt_id(u + 2) && sf_ts(u + 2) == iv && tt_isp(u + 3, P_RS) && !tt_isp(u - 1, P_DOT) {
+                        let g = sf_ts(u);
+                        if tt_isl[g] == 0 && tt_is_arr(g) && nb >= 1 {
+                            tt_fpok[u] = 1;
+                            tt_fp_note(g, nb - 1);
+                        }
+                    }
+                    u = u + 1;
+                }
+            }
+        }
+        t = t + 1;
+    }
+    // every other mention
+    t = tt_b0;
+    while t < tt_b1 && t < MAX_TOK - 4 fuel MAX_TOK {
+        if t >= 1 && tt_id(t) && !tt_isp(t - 1, P_DOT) {
+            let g = sf_ts(t);
+            if tt_isl[g] == 0 && tt_is_arr(g) && tt_fpok[t] == 0 {
+                if tt_isp(t + 1, P_LS) && tt_isp(t + 3, P_RS) {
+                    tt_fp_note(g, tt_kconst(t + 2));
+                } else {
+                    tt_fp_note(g, CT_NONE);
+                }
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Global g's elements a kill must overwrite: its footprint, else its
+// length.
+fn tt_fpl(g: u64) -> u64 {
+    let n = tt_alen(g);
+    if g >= SYM_CAP {
+        return n;
+    }
+    let f = tt_fpm[g];
+    if f != 0 && f != CT_NONE && f - 1 < n {
+        return f - 1;
+    }
+    return n;
+}
+
+// The scratch globals: phase 1's function-private globals, the declared
+// resets and every global a kill overwrites; then the kills (mode 1) and
+// the opens (mode 2), each to its least fixed point.
+fn tt_scratch(n: u64) -> u64 {
+    let c = 0;
+    while c < tt_npg && c < CT_CL fuel CT_CL {
+        tt_sg_add(pg_s[c]);
+        c = c + 1;
+    }
+    let i = 0;
+    while i < n && i < MAX_FN fuel MAX_FN {
+        tt_npf[i] = tt_count_params(i);
+        tt_resets(i);
+        tt_fp_fn(i);
+        i = i + 1;
+    }
+    if argc() > 4 {
+        tt_dbgg = tt_dbg_sym();
+    }
+    tt_kmode = 0;
+    i = 0;
+    while i < n && i < MAX_FN fuel MAX_FN {
+        tt_kwalk(i);
+        i = i + 1;
+    }
+    if tt_nsg == 0 {
+        return 0;
+    }
+    tt_kmode = 1;
+    tt_kchg = 1;
+    if argc() > 4 {
+        tt_dbgg = tt_dbg_sym();
+    }
+    let r = 0;
+    while tt_kchg && r < CT_ROUNDS fuel CT_ROUNDS {
+        tt_kchg = 0;
+        r = r + 1;
+        i = 0;
+        while i < n && i < MAX_FN fuel MAX_FN {
+            tt_kwalk(i);
+            i = i + 1;
+        }
+    }
+    tt_kround = r;
+    tt_kmode = 2;
+    tt_kchg = 1;
+    if argc() > 4 {
+        tt_dbgg = tt_dbg_sym();
+    }
+    r = 0;
+    while tt_kchg && r < CT_ROUNDS fuel CT_ROUNDS {
+        tt_kchg = 0;
+        r = r + 1;
+        i = 0;
+        while i < n && i < MAX_FN fuel MAX_FN {
+            tt_kwalk(i);
+            i = i + 1;
+        }
+        tt_kalias_round();
+    }
+    tt_oround = r;
+    if tt_dbgg != 0 {
+        tt_dbg_paths(n);
+    }
+    // a scratch global some root (a function nothing calls: main) opens
+    // has every call tree's state flowing into it: it gains nothing over
+    // one program-wide flag, so it is one (demoted), and the opens are
+    // computed again without it
+    let nd = 0;
+    i = 0;
+    while i < n && i < MAX_FN fuel MAX_FN {
+        if tt_called[i] == 0 {
+            let w = 0;
+            while w < CT_SGW fuel CT_SGW {
+                let v = tt_op[tt_sgw(i, w)];
+                let b = 0;
+                while v != 0 && b < 64 fuel 64 {
+                    if ((v >> b) & 1) == 1 {
+                        v = v ^ (1 << b);
+                        let q = w * 64 + b;
+                        if q < tt_nsg {
+                            let g = sg_sym[q];
+                            if g < SYM_CAP && tt_sgid[g] != 0 {
+                                tt_sgid[g] = 0;
+                                nd = wadd(nd, 1);
+                            }
+                        }
+                    }
+                    b = b + 1;
+                }
+                w = w + 1;
+            }
+        }
+        i = i + 1;
+    }
+    tt_ndemote = nd;
+    if nd != 0 {
+        let x = 0;
+        while x < n && x < MAX_FN fuel MAX_FN {
+            let w = 0;
+            while w < CT_SGW fuel CT_SGW {
+                tt_op[tt_sgw(x, w)] = 0;
+                w = w + 1;
+            }
+            x = x + 1;
+        }
+        // (the triples again, from nothing)
+        let j = 0;
+        while j < tt_ntq && j < CT_TQ fuel CT_TQ {
+            tq_r[j] = 0;
+            j = j + 1;
+        }
+        tt_kchg = 1;
+        r = 0;
+        while tt_kchg && r < CT_ROUNDS fuel CT_ROUNDS {
+            tt_kchg = 0;
+            r = r + 1;
+            i = 0;
+            while i < n && i < MAX_FN fuel MAX_FN {
+                tt_kwalk(i);
+                i = i + 1;
+            }
+            tt_kalias_round();
+        }
+        tt_oround = tt_oround + r;
+    }
+    tt_kmode = 3;
+    return 0;
+}
+
+// ---- scratch locals in the summaries ----
+
+fn tt_sg_note(g: u64, k: u64) -> u64 {
+    if g >= SYM_CAP || tt_isl[g] == 4 {
+        return 0;
+    }
+    let v = 0;
+    if k < CT_NP {
+        v = tt_bit(k, 0) | tt_bit(k, 1);
+    } else if k != CT_NONE {
+        // more pseudo-parameters than positions: the state it was entered
+        // with is taken as secret
+        v = CT_C;
+        tt_vover = tt_inc(tt_vover);
+    }
+    if tt_isl[g] != 0 {
+        // shadowed by a local of the same name
+        let q = tt_sgq(g);
+        if q >= CT_SG || sg_sha[q] != 0 {
+            return 0;
+        }
+        let n = tt_nshl;
+        if n >= CT_SG {
+            fail_at(1, 0);
+        }
+        sg_shl[n] = q;
+        tt_nshl = n + 1;
+        sg_sha[q] = 1;
+        sg_shs[q] = v;
+        sg_shp[q] = v;
+        sg_shk[q] = k;
+        return 0;
+    }
+    tt_note_local(g, 4);
+    tt_pk[g] = k;
+    tt_ls[g] = v;
+    tt_lp[g] = v;
+    return 0;
+}
+
+// The shadowed view of scratch global g, or CT_SG when it has none.
+fn tt_shq(g: u64) -> u64 {
+    let q = tt_sgq(g);
+    if q < CT_SG && sg_sha[q] != 0 {
+        return q;
+    }
+    return CT_SG;
+}
+
+// The scratch locals of function i (tt_begin, np its parameters): what it
+// opens, each with its pseudo-parameter, what it names, what its callees
+// open or change; then its marks.
+fn tt_sg_begin(i: u64, np: u64) -> u64 {
+    let j = 0;
+    let w = 0;
+    while w < CT_SGW fuel CT_SGW {
+        let v = tt_op[tt_sgw(i, w)];
+        let b = 0;
+        while v != 0 && b < 64 fuel 64 {
+            if ((v >> b) & 1) == 1 {
+                v = v ^ (1 << b);
+                let q = w * 64 + b;
+                if q < tt_nsg {
+                    tt_sg_note(sg_sym[q], wadd(np, j));
+                }
+                j = wadd(j, 1);
+            }
+            b = b + 1;
+        }
+        w = w + 1;
+    }
+    let t = tt_b0;
+    while t < tt_b1 && t < MAX_TOK - 1 fuel MAX_TOK {
+        if t >= 1 && tt_id(t) && !tt_isp(t - 1, P_DOT) {
+            let s = sf_ts(t);
+            if tt_isl[s] == 0 {
+                if tt_sgid[s] != 0 {
+                    tt_sg_note(s, CT_NONE);
+                } else if tt_isp(t + 1, P_LP) && tt_is_fn(s) {
+                    let g = sf_fn_of(s);
+                    w = 0;
+                    while w < CT_SGW fuel CT_SGW {
+                        let v = tt_op[tt_sgw(g, w)];
+                        let b = 0;
+                        while v != 0 && b < 64 fuel 64 {
+                            if ((v >> b) & 1) == 1 {
+                                v = v ^ (1 << b);
+                                let q = w * 64 + b;
+                                if q < tt_nsg {
+                                    tt_sg_note(sg_sym[q], CT_NONE);
+                                }
+                            }
+                            b = b + 1;
+                        }
+                        w = w + 1;
+                    }
+                    let c = tt_mmh[g];
+                    let n = 0;
+                    while c != 0 && n < CT_CL fuel CT_CL {
+                        if c > CT_CL {
+                            fail_at(1, 0);
+                        }
+                        tt_sg_note(mm_g[c - 1], CT_NONE);
+                        c = mm_nx[c - 1];
+                        n = n + 1;
+                    }
+                }
+            }
+        }
+        t = t + 1;
+    }
+    let c = tt_smh[i];
+    let n = 0;
+    while c != 0 && n < CT_CL fuel CT_CL {
+        if c > CT_CL {
+            fail_at(1, 0);
+        }
+        let g = sm_g[c - 1];
+        if g < SYM_CAP && tt_isl[g] == 4 {
+            if sm_k[c - 1] == CT_K_S {
+                tt_ls[g] = tt_ls[g] | sm_t[c - 1];
+            } else {
+                tt_lp[g] = tt_lp[g] | sm_t[c - 1];
+            }
+        } else {
+            let q = tt_shq(g);
+            if q < CT_SG {
+                if sm_k[c - 1] == CT_K_S {
+                    sg_shs[q] = sg_shs[q] | sm_t[c - 1];
+                } else {
+                    sg_shp[q] = sg_shp[q] | sm_t[c - 1];
+                }
+            }
+        }
+        c = sm_nx[c - 1];
+        n = n + 1;
+    }
+    return 0;
+}
+
+// Scratch local g of the current function receives a secret under m
+// (kind CT_K_S: its contents; CT_K_P: what it points to).
+fn tt_sg_mark(g: u64, k: u64, m: u64) -> u64 {
+    if m == 0 || g >= SYM_CAP {
+        return 0;
+    }
+    let q = tt_shq(g);
+    if tt_isl[g] != 4 && q < CT_SG {
+        if k == CT_K_S {
+            sg_shs[q] = sg_shs[q] | m;
+        } else {
+            sg_shp[q] = sg_shp[q] | m;
+        }
+    } else if k == CT_K_S {
+        tt_ls[g] = tt_ls[g] | m;
+    } else {
+        tt_lp[g] = tt_lp[g] | m;
+    }
+    let f = tt_cur;
+    if f >= MAX_FN {
+        fail_at(1, 0);
+    }
+    let c = tt_smh[f];
+    let n = 0;
+    while c != 0 && n < CT_CL fuel CT_CL {
+        if c > CT_CL {
+            fail_at(1, 0);
+        }
+        if sm_g[c - 1] == g && sm_k[c - 1] == k {
+            if (sm_t[c - 1] | m) != sm_t[c - 1] {
+                sm_t[c - 1] = sm_t[c - 1] | m;
+                tt_chg = 1;
+            }
+            return 0;
+        }
+        c = sm_nx[c - 1];
+        n = n + 1;
+    }
+    let j = tt_nsm;
+    if j >= CT_CL {
+        fail_at(1, 0);
+    }
+    sm_g[j] = g;
+    sm_k[j] = k;
+    sm_t[j] = m;
+    sm_nx[j] = tt_smh[f];
+    tt_smh[f] = j + 1;
+    tt_nsm = j + 1;
+    tt_chg = 1;
+    return 0;
+}
+
+// Function f's effect: scratch global g holds a secret after it under m.
+fn tt_mm_add(f: u64, g: u64, k: u64, m: u64) -> u64 {
+    if m == 0 || f >= MAX_FN {
+        return 0;
+    }
+    let c = tt_mmh[f];
+    let n = 0;
+    while c != 0 && n < CT_CL fuel CT_CL {
+        if c > CT_CL {
+            fail_at(1, 0);
+        }
+        if mm_g[c - 1] == g && mm_k[c - 1] == k {
+            if (mm_t[c - 1] | m) != mm_t[c - 1] {
+                mm_t[c - 1] = mm_t[c - 1] | m;
+                tt_chg = 1;
+            }
+            return 0;
+        }
+        c = mm_nx[c - 1];
+        n = n + 1;
+    }
+    let j = tt_nmm;
+    if j >= CT_CL {
+        fail_at(1, 0);
+    }
+    mm_g[j] = g;
+    mm_k[j] = k;
+    mm_t[j] = m;
+    mm_nx[j] = tt_mmh[f];
+    tt_mmh[f] = j + 1;
+    tt_nmm = j + 1;
+    tt_chg = 1;
+    return 0;
+}
+
+// At the end of function i's summary: its scratch locals' secrecy, less
+// each one's own pseudo-parameter, is its effect for callers.
+fn tt_sg_effects(i: u64) -> u64 {
+    let k = 0;
+    while k < tt_nlt && k < CT_LT fuel CT_LT {
+        let s = tt_lt[k];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if tt_isl[s] == 4 {
+            let own = 0;
+            if tt_pk[s] < CT_NP {
+                own = tt_bit(tt_pk[s], 0) | tt_bit(tt_pk[s], 1);
+            }
+            tt_mm_add(i, s, CT_K_S, (tt_ls[s] | own) ^ own);
+            tt_mm_add(i, s, CT_K_P, (tt_lp[s] | own) ^ own);
+        }
+        k = k + 1;
+    }
+    let j = 0;
+    while j < tt_nshl && j < CT_SG fuel CT_SG {
+        let q = sg_shl[j];
+        if q >= CT_SG {
+            fail_at(1, 0);
+        }
+        let own = 0;
+        if sg_shk[q] < CT_NP {
+            own = tt_bit(sg_shk[q], 0) | tt_bit(sg_shk[q], 1);
+        }
+        tt_mm_add(i, sg_sym[q], CT_K_S, (sg_shs[q] | own) ^ own);
+        tt_mm_add(i, sg_sym[q], CT_K_P, (sg_shp[q] | own) ^ own);
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The caller's view of scratch global g (a pseudo-argument).
+fn tt_sg_view_s(g: u64) -> u64 {
+    if g < SYM_CAP && tt_isl[g] == 4 {
+        return tt_ls[g];
+    }
+    let q = tt_shq(g);
+    if q < CT_SG {
+        return sg_shs[q];
+    }
+    return CT_C;
+}
+
+fn tt_sg_view_p(g: u64) -> u64 {
+    if g < SYM_CAP && tt_isl[g] == 4 {
+        return tt_lp[g];
+    }
+    let q = tt_shq(g);
+    if q < CT_SG {
+        return sg_shp[q];
+    }
+    return CT_C;
+}
+
+// The pseudo-arguments of a call of g (after tt_args): the caller's view of
+// each scratch global g opens, at g's pseudo-parameter positions.
+fn tt_vargs(g: u64) -> u64 {
+    if tt_nsg == 0 || g >= MAX_FN {
+        return 0;
+    }
+    let np = tt_npf[g];
+    let j = 0;
+    let w = 0;
+    while w < CT_SGW fuel CT_SGW {
+        let v = tt_op[tt_sgw(g, w)];
+        let b = 0;
+        while v != 0 && b < 64 fuel 64 {
+            if ((v >> b) & 1) == 1 {
+                v = v ^ (1 << b);
+                let q = w * 64 + b;
+                let k = wadd(np, j);
+                j = wadd(j, 1);
+                if k < CT_NP2 && q < tt_nsg {
+                    let s = sg_sym[q];
+                    tt_as[k] = tt_sg_view_s(s);
+                    tt_ap[k] = tt_sg_view_p(s);
+                    tt_aa[k] = 0;
+                    tt_ab[k] = 0;
+                    tt_vg[k] = s + 1;
+                    if tt_na < k + 1 {
+                        tt_na = k + 1;
+                    }
+                }
+            }
+            b = b + 1;
+        }
+        w = w + 1;
+    }
+    return 0;
+}
+
+// ev's share of a call of g (summary sets gs, gp) from its
+// pseudo-arguments, into ev_vs and ev_vp.
+fn tt_ev_vargs(g: u64, gs: u64, gp: u64) -> u64 {
+    ev_vs = 0;
+    ev_vp = 0;
+    if tt_nsg == 0 || g >= MAX_FN {
+        return 0;
+    }
+    let np = tt_npf[g];
+    let j = 0;
+    let w = 0;
+    while w < CT_SGW fuel CT_SGW {
+        let v = tt_op[tt_sgw(g, w)];
+        let b = 0;
+        while v != 0 && b < 64 fuel 64 {
+            if ((v >> b) & 1) == 1 {
+                v = v ^ (1 << b);
+                let q = w * 64 + b;
+                let k = wadd(np, j);
+                j = wadd(j, 1);
+                if k < CT_NP && q < tt_nsg {
+                    let s = sg_sym[q];
+                    let as = tt_sg_view_s(s);
+                    let ap = tt_sg_view_p(s);
+                    if ((gs >> (2 * k)) & 1) == 1 {
+                        ev_vs = ev_vs | as;
+                    }
+                    if ((gs >> (2 * k + 1)) & 1) == 1 {
+                        ev_vs = ev_vs | ap;
+                    }
+                    if ((gp >> (2 * k)) & 1) == 1 {
+                        ev_vp = ev_vp | as;
+                    }
+                    if ((gp >> (2 * k + 1)) & 1) == 1 {
+                        ev_vp = ev_vp | ap;
+                    }
+                }
+            }
+            b = b + 1;
+        }
+        w = w + 1;
+    }
+    return 0;
+}
+
+// A call's effects on scratch globals: g's, in the caller's terms.
+fn tt_sg_calleff(g: u64) -> u64 {
+    let c = tt_mmh[g];
+    let n = 0;
+    while c != 0 && n < CT_CL fuel CT_CL {
+        if c > CT_CL {
+            fail_at(1, 0);
+        }
+        let m = tt_subst(mm_t[c - 1]);
+        let s = mm_g[c - 1];
+        if m != 0 && s < SYM_CAP {
+            if tt_isl[s] == 4 || tt_shq(s) < CT_SG {
+                tt_sg_mark(s, mm_k[c - 1], m);
+            } else {
+                cx_put_sym(s);
+                put(' ');
+                cx_put_sym(sf_fs(tt_cur));
+                put(' ');
+                cx_put_sym(sf_fs(g));
+                put('\n');
+                flush();
+                fail_at(77, s);
+            }
+        }
+        c = mm_nx[c - 1];
+        n = n + 1;
+    }
+    return 0;
+}
+
+// The position of parameter s of function i, or 64.
+fn tt_param_pos(i: u64, s: u64) -> u64 {
+    let lp = sf_ft(i);
+    if lp >= MAX_TOK - 1 {
+        return 64;
+    }
+    let rp = sf_match(lp);
+    let t = lp + 1;
+    let pk = 0;
+    while t < rp && t < MAX_TOK - 1 && pk < 64 fuel MAX_TOK {
+        if tt_id(t) && tt_isp(t + 1, P_COLON) {
+            if sf_ts(t) == s {
+                return pk;
+            }
+            pk = pk + 1;
+        }
+        t = t + 1;
+    }
+    return 64;
+}
+
+// Function i's parameter count.
+fn tt_count_params(i: u64) -> u64 {
+    let lp = sf_ft(i);
+    if lp >= MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
+    let rp = sf_match(lp);
+    let t = lp + 1;
+    let pk = 0;
+    while t < rp && t < MAX_TOK - 1 fuel MAX_TOK {
+        if tt_id(t) && tt_isp(t + 1, P_COLON) {
+            pk = wadd(pk, 1);
+        }
+        t = t + 1;
+    }
+    return pk;
 }
 
 // ---- the rules ----
@@ -2179,6 +4342,19 @@ fn tt_check(i: u64) -> u64 {
 
 // ---- the pass ----
 
+// Does function i's "// ct-secret:" line name return?
+fn tt_sec_ret(i: u64) -> u64 {
+    let ft = sf_ft(i);
+    if ft < 2 || ft >= MAX_TOK - 1 {
+        return 0;
+    }
+    let a = tt_ann_above(sf_tl(ft - 2), CT_LN_SEC);
+    if a == 0 {
+        return 0;
+    }
+    return tt_names(a, S_RETURN);
+}
+
 // Mask of function i's parameters named by its annotation of kind k.
 fn tt_pmask(i: u64, k: u64) -> u64 {
     let ft = sf_ft(i);
@@ -2219,8 +4395,9 @@ fn tt_run() -> u64 {
     while i < n fuel MAX_FN {
         tt_pubm[i] = tt_pmask(i, CT_LN_PUB);
         tt_secm[i] = tt_pmask(i, CT_LN_SEC);
+        tt_secr[i] = tt_sec_ret(i);
         tt_poutm[i] = tt_pmask(i, CT_LN_POUT);
-        if tt_secm[i] != 0 {
+        if tt_secm[i] != 0 || tt_secr[i] != 0 {
             tt_nsrc = tt_inc(tt_nsrc);
         }
         tt_cx[i] = CT_C;
@@ -2246,7 +4423,9 @@ fn tt_run() -> u64 {
             if sf_iskw(t, S_CONST) && tt_has_slots(t) {
                 tt_slotc[sf_ts(t + 1)] = 1;
             }
-            if tt_decl_ann(l, CT_LN_PUBG) {
+            // ("// ct-public" or "// ct-public: why": before a var or
+            // const both mean public metadata)
+            if tt_decl_ann(l, CT_LN_PUBG) || tt_decl_ann(l, CT_LN_PUB) {
                 tt_gpub[sf_ts(t + 1)] = 1;
                 tt_ngpub = tt_inc(tt_ngpub);
             }
@@ -2255,6 +4434,7 @@ fn tt_run() -> u64 {
     }
     tt_privs(n);
     tt_region(n);
+    tt_scratch(n);
     // summaries
     let r = 0;
     tt_chg = 1;
@@ -2287,7 +4467,9 @@ fn tt_run() -> u64 {
     while i < n fuel MAX_FN {
         if tt_pfn[i] != 0 && tt_insc[i] != 0 {
             tt_begin(i);
-            if (tt_cx[i] & (CT_C - 1)) != 0 {
+            // (its parameters: the scratch state it opens is what the
+            // escape covers)
+            if (tt_cx[i] & tt_ones(wmul(2, tt_npf[i])) & (CT_C - 1)) != 0 {
                 tt_viol(sf_ft(i), CT_R_PUBFN);
             }
             tt_npfn = tt_inc(tt_npfn);
@@ -2332,9 +4514,116 @@ fn tt_run() -> u64 {
 var tt_m_g: [u8; 32] = "cttaint secret memory: ";
 var tt_m_by: [u8; 32] = " marked by ";
 
+var tt_m_sg: [u8; 32] = "cttaint secret scratch: ";
+var tt_m_af: [u8; 32] = " after ";
+
+// ctx86 -v: every scratch global a function leaves secret (in any
+// context), and the function.
+var tt_m_sgl: [u8; 32] = "cttaint scratch global: ";
+
+fn tt_list_scratch() -> u64 {
+    let q = 0;
+    while q < tt_nsg && q < CT_SG fuel CT_SG {
+        let g = sg_sym[q];
+        cx_puts(tt_m_sgl, 32);
+        cx_put_sym(g);
+        if g < SYM_CAP && tt_sgid[g] == 0 {
+            put(' ');
+            put('d');
+        }
+        put('\n');
+        q = q + 1;
+    }
+    let i = 0;
+    while i < n_fl && i < MAX_FN fuel MAX_FN {
+        let c = tt_mmh[i];
+        let n = 0;
+        while c != 0 && n < CT_CL fuel CT_CL {
+            if c > CT_CL {
+                fail_at(1, 0);
+            }
+            if (mm_t[c - 1] & CT_C) != 0 {
+                cx_puts(tt_m_sg, 32);
+                cx_put_sym(mm_g[c - 1]);
+                if mm_k[c - 1] == CT_K_P {
+                    put('*');
+                }
+                cx_puts(tt_m_af, 32);
+                cx_put_sym(sf_fs(i));
+                put('\n');
+            }
+            c = mm_nx[c - 1];
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+var tt_dbg: [u8; 128];
+var tt_m_dl: [u8; 32] = "cttaint scratch view: ";
+
+@trusted("copies argv 3 into tt_dbg[0..127]")
+fn tt_argv3() -> u64 {
+    return argv(3, tt_dbg, 0, 127);
+}
+
+// ctx86 LIST -v FN: function FN's scratch locals and their S and P sets in
+// its summary.
+fn tt_dump_fn() -> u64 {
+    let n = tt_argv3();
+    if n == 0 || n > 120 {
+        return 0;
+    }
+    let i = 0;
+    while i < n_fl && i < MAX_FN fuel MAX_FN {
+        let s = sf_fs(i);
+        if sym_len[s] == n {
+            let a = sym_start[s];
+            let k = 0;
+            let same = 1;
+            while k < n && k < 128 fuel 128 {
+                let x = wadd(a, k);
+                if x >= POOL_CAP {
+                    same = 0;
+                } else if sym_pool[x] != tt_dbg[k] {
+                    same = 0;
+                }
+                k = k + 1;
+            }
+            if same {
+                tt_begin(i);
+                tt_locals();
+                put_num(tt_cx[i]);
+                put('\n');
+                let j = 0;
+                while j < tt_nlt && j < CT_LT fuel CT_LT {
+                    let g = tt_lt[j];
+                    cx_puts(tt_m_dl, 32);
+                    cx_put_sym(g);
+                    put(' ');
+                    put_num(tt_isl[g]);
+                    put(' ');
+                    put_num(tt_ls[g]);
+                    put(' ');
+                    put_num(tt_lp[g]);
+                    put('\n');
+                    j = j + 1;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // ctx86 -v: every global and field const that holds a secret, and the
 // function whose store made it so.
 fn tt_list_globals() -> u64 {
+    tt_list_scratch();
+    if argc() > 3 {
+        tt_dump_fn();
+    }
     let s = 0;
     while s < SYM_CAP fuel SYM_CAP {
         if tt_gs[s] != 0 || tt_gp[s] != 0 {
