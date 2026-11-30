@@ -364,13 +364,17 @@ unit PpcKept = ppc_keep;
     }
     let rec = wadd(PPC_HDR, bl);
     if (ppc_top != 0 && vt_have_tip == 1 && ppc_top <= vt_tip_num) || wadd(ppc_size, rec) > PPC_FMAX {
-        // nothing appended yet: a failed emptying leaves the file as it was
-        if sk_bad(bs_sys_trunc(ppc_fd, 0)) {
-            ppc_say_fail(6);
+        // every record the block store holds durable before the kept
+        // copies go (ppc_drop is @after(bs_durable): the blocks at or below
+        // the tip are in JOURNAL.blocks, and on disk, before JOURNAL.cand
+        // forgets them)
+        let dr = bs_durable();
+        if sk_bad(dr) {
+            ppc_stop(11);
+        }
+        if ppc_drop() == 0 {
             return 0;
         }
-        ppc_size = 0;
-        ppc_top = 0;
     }
     let h = bufaddr(ppc_hdr);
     mem_st64(h, 8, 0, PPC_MAGIC);
@@ -405,6 +409,19 @@ unit PpcKept = ppc_keep;
     ppc_n_keep = wadd(ppc_n_keep, 1);
     ppc_die(2, num);
     vt_propose_code = 0;
+    return 1;
+}
+
+// JOURNAL.cand emptied (1), or left as it was (0: nothing appended yet, a
+// failed emptying is reported and the proposal declined); only after the
+// block store is durable (net/bstore.tl bs_durable).
+@after(bs_durable) fn ppc_drop() -> u64 {
+    if sk_bad(bs_sys_trunc(ppc_fd, 0)) {
+        ppc_say_fail(6);
+        return 0;
+    }
+    ppc_size = 0;
+    ppc_top = 0;
     return 1;
 }
 
