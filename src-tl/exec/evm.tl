@@ -405,6 +405,9 @@ fn ev_alloc(n: u64) -> u64 {
     return 0;
 }
 
+@ensures(result <= 1 && cf_gas <= old(cf_gas))
+@ensures(cf_gas == old(cf_gas) when result == 0)
+@modifies(cf_gas)
 fn ev_use(g: u64) -> u64 {
     if cf_gas < g {
         return 0;
