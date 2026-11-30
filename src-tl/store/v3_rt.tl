@@ -199,6 +199,7 @@ var v3t_wp: u64;                         // write position (only grows)
 var v3t_nwipe: u64;                      // live versions with a wipe mark
 var v3t_ahand: u64;                      // CLOCK hands
 var v3t_shand: u64;
+var v3t_n_ssteps: u64;                   // the slot hand's steps so far (v3t_stat 12)
 var v3t_stampc: u64;                     // v3t_stamp_new's epochs
 var v3t_cur: [u8; 112];                  // v3t_aown_fill's visible state
 // the overlay slots
@@ -1636,6 +1637,16 @@ fn v3t_aexists(e: u64) -> u64 {
     return v3t_r(v3t_a(e), V3T_AE, 80);
 }
 
+// Slot entry e's referenced bit set (a hit without the value read: the
+// nonce feeder's window, node/state_disk3_hot.tl d3hf_adopt). CLOCK
+// eviction then clears it at the slot hand's next pass over e and may drop
+// e only at the pass after, a whole lap (v3t_shw steps) later at least. As
+// v3t_sget's, a write of the hit's own bit: no token.
+fn v3t_sref(e: u64) -> u64 {
+    let p = v3t_s(e);
+    return v3t_w(p, V3T_SE, 0, v3t_r(p, V3T_SE, 0) | 2);
+}
+
 // Slot entry e's value at the current position into out32.
 // Budget: today's static bound (v3t_svis' and v3t_awipe's walks; target
 // ~80 for the one- or two-version chains of the hot path).
@@ -2695,6 +2706,7 @@ fn v3t_evict_ss(o: V3Own, sbud: u64) -> u64 {
         got = wadd(got, v3t_evict_s1(o, e));
         steps = steps + 1;
     }
+    v3t_n_ssteps = wadd(v3t_n_ssteps, steps);
     return got;
 }
 
@@ -3421,6 +3433,12 @@ fn v3t_rd_lag_need(ev: u64, slot: u64) -> u64 {
     }
     if i == 6 {
         return v3t_n_wscan;
+    }
+    if i == 12 {
+        return v3t_n_ssteps;
+    }
+    if i == 13 {
+        return v3t_shw;
     }
     return v3t_nwipe;
 }
