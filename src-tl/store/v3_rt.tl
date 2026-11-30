@@ -1189,7 +1189,7 @@ var v3t_n_hstale: u64;           // and refused
 
 // The table's stamp now: eviction's sequence halved (low 10 bits), or
 // V3T_NONE while a pass runs (odd: it may be freeing entries).
-@insns(45)
+@insns(47)
 fn v3t_hstamp() -> u64 {
     let s = v3t_r(v3t_hd(), V3T_HDB, 16);
     if (s & 1) == 1 {
@@ -1228,19 +1228,19 @@ fn v3t_hent(h: u64) -> u64 {
 }
 
 // A handle of slot entry e (account entry e), for the write that follows.
-@insns(64)
+@insns(66)
 fn v3t_hs(e: u64) -> u64 {
     return v3t_hmake(V3T_HK_S, e, v3t_hstamp());
 }
 
-@insns(64)
+@insns(66)
 fn v3t_ha(e: u64) -> u64 {
     return v3t_hmake(V3T_HK_A, e, v3t_hstamp());
 }
 
 // The slot entry h names when no eviction pass ran since v3t_hs made it
 // (it still holds the key it held then), else 0: find it again.
-@insns(77)
+@insns(79)
 fn v3t_hs_at(h: u64) -> u64 {
     if v3t_hok(h, V3T_HK_S, v3t_hstamp()) == 0 {
         v3t_n_hstale = wadd(v3t_n_hstale, 1);
@@ -1255,7 +1255,7 @@ fn v3t_hs_at(h: u64) -> u64 {
     return e;
 }
 
-@insns(77)
+@insns(79)
 fn v3t_ha_at(h: u64) -> u64 {
     if v3t_hok(h, V3T_HK_A, v3t_hstamp()) == 0 {
         v3t_n_hstale = wadd(v3t_n_hstale, 1);

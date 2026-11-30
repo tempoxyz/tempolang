@@ -1290,10 +1290,10 @@ slot entry (TP_SH_IDX): bits 0-27 the location, 28-37 a stamp, 38-39 the kind; 0
 
 | Call | Semantics |
 |---|---|
-| `v3t_hs(e) -> u64`, `v3t_ha(e) -> u64` | A handle of slot entry e (account entry e) the caller found (a probe or a fill), stamped with the table's stamp now: eviction's sequence (header word 16) halved, its low 10 bits. 0 while a pass runs (the sequence odd). @insns 64. |
-| `v3t_hs_at(h) -> u64`, `v3t_ha_at(h) -> u64` | The entry h names when it is of that kind and no eviction pass ran since it was made, else 0 (find the key again). Only an eviction pass frees an entry (which a later fill gives another key) or moves an index cell (its backward shift), and each pass moves the sequence by 2, so the entry still holds the key it held then. No key compare, no probe: one load of the header. @insns 77. |
+| `v3t_hs(e) -> u64`, `v3t_ha(e) -> u64` | A handle of slot entry e (account entry e) the caller found (a probe or a fill), stamped with the table's stamp now: eviction's sequence (header word 16) halved, its low 10 bits. 0 while a pass runs (the sequence odd). @insns 66. |
+| `v3t_hs_at(h) -> u64`, `v3t_ha_at(h) -> u64` | The entry h names when it is of that kind and no eviction pass ran since it was made, else 0 (find the key again). Only an eviction pass frees an entry (which a later fill gives another key) or moves an index cell (its backward shift), and each pass moves the sequence by 2, so the entry still holds the key it held then. No key compare, no probe: one load of the header. @insns 79. |
 | `v3t_hs_key(h, addr, slot) -> u64` | v3t_hs_at and the entry a live one of (addr, slot) (v3t_shint_ok): for a caller that did not keep the key beside the handle, or keeps a handle across more than 1,024 passes (the stamp's bits). The validator's d3_slot_hinted uses it. |
-| `v3t_hmake(kind, loc, stamp)`, `v3t_hok(h, kind, stamp)`, `v3t_hent(h)`, `v3t_hstamp()` | The packing for a caller's own records (V3T_HK_R, stamped with the caller's generation): make, check, the location; the table's stamp (V3T_NONE during a pass). @insns 28 / 27 / 12 / 45. |
+| `v3t_hmake(kind, loc, stamp)`, `v3t_hok(h, kind, stamp)`, `v3t_hent(h)`, `v3t_hstamp()` | The packing for a caller's own records (V3T_HK_R, stamped with the caller's generation): make, check, the location; the table's stamp (V3T_NONE during a pass). @insns 28 / 27 / 12 / 47. |
 
 Rules: a handle is only where to look, never a value; the owner never evicts inside a block (v3t_evict), so a
 handle made and used in one block of the owner always holds; a forked reader never writes the table, so its
