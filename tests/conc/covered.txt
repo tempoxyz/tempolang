@@ -1,6 +1,8 @@
 net/bstore.tl:bs_wloop
 net/bstore.tl:bs_wput
 net/bstore.tl:bs_wstop
+node/fpx.tl:fpx_wake
+node/fpx.tl:fpx_worker
 node/import.tl:imp_px_bar
 node/import.tl:imp_px_nap
 node/import.tl:imp_px_pub

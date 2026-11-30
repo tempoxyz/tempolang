@@ -1,0 +1,245 @@
+# fpx_m_order: tests/conc/fpx.files with a planted bug (its last lines).
+# The follower's persistent TL_PAR workers (src-tl/node/fpx.tl: fpx_hand,
+# fpx_idle, fpx_lag, fpx_stop, fpx_wake, fpx_worker) and the mirror ring
+# they replay (src-tl/node/state_full.tl sf_ml_put1, sf_ring_put) under the
+# model checker (src-tl/tests/mc_fpx.tl): the follower build's files
+# (scripts/node-follow/build.sh, STATE_FILES=full) as tests/conc/px.files
+# links them, with the harness in place of its driver
+rt.tl
+lib/layout.tl
+node/hex.tl
+crypto/keccak.tl
+crypto/keccak_f.tl
+crypto/sha256.tl
+crypto/secp256k1.tl
+crypto/ecrecover.tl
+crypto/p256.tl
+crypto/webauthn.tl
+crypto/sha512.tl
+crypto/ed25519.tl
+crypto/hooks.tl
+crypto/jit_map.tl
+crypto/x86_jit.tl
+crypto/keccak_jit.tl
+crypto/sha256_shani.tl
+crypto/hash_jit.tl
+rlp.tl
+lib/mem.tl
+node/rlp.tl
+node/codec.tl
+node/tempo.tl
+node/sig.tl
+node/vectors.tl
+node/sighash.tl
+node/authhash.tl
+node/iface.tl
+node/pc.tl
+node/pc_abi.tl
+node/pc_ca.tl
+node/pc_chan.tl
+node/pc_dex.tl
+node/pc_fee.tl
+node/pc_guard.tl
+node/pc_ip.tl
+node/pc_kc.tl
+node/pc_lg.tl
+node/pc_lg_account_keychain.tl
+node/pc_lg_address_registry.tl
+node/pc_lg_current_committee.tl
+node/pc_lg_dex_price_kernel.tl
+node/pc_lg_fee_manager_node.tl
+node/pc_lg_nonce.tl
+node/pc_lg_receive_policy_guard.tl
+node/pc_lg_stablecoin_dex_node.tl
+node/pc_lg_storage_credits.tl
+node/pc_lg_tip20_channel_reserve_node.tl
+node/pc_lg_tip20_core.tl
+node/pc_lg_tip20_factory_node.tl
+node/pc_lg_tip20_node.tl
+node/pc_lg_tip403_registry.tl
+node/pc_lg_validator_config.tl
+node/pc_lg_validator_config_v2_node.tl
+node/pc_lg_zone_factory.tl
+node/pc_lg_zone_verifier.tl
+node/pc_nitro.tl
+node/pc_p384.tl
+node/pc_p384_jit.tl
+node/pc_reg.tl
+node/pc_sys.tl
+node/pc_tip20.tl
+node/pc_vc.tl
+node/pc_vc2.tl
+node/pc_zone.tl
+store/mpt_mem.tl
+store/state.tl
+store/state_r3_none.tl
+node/canary_none.tl
+node/state_full_canary_none.tl
+!node/state_full.tl
+node/store_load_stub.tl
+exec/span.tl
+exec/abi.tl
+exec/word.tl
+exec/hash.tl
+exec/gas.tl
+exec/state.tl
+crypto/bn254.tl
+crypto/bn254_jit.tl
+crypto/bn254_precompile.tl
+crypto/ripemd160.tl
+crypto/blake2f.tl
+crypto/secp256k1_jit.tl
+crypto/bls12381_consts.tl
+crypto/bls12381_h2c_consts.tl
+crypto/bls12381_fp.tl
+crypto/bls12381_fpmul.tl
+crypto/bls12381_jit.tl
+crypto/bls12381_tower.tl
+crypto/bls12381_curve.tl
+crypto/bls12381_codec.tl
+crypto/bls12381_pairing.tl
+crypto/bls12381_h2c.tl
+crypto/bls12381_fr.tl
+crypto/bls12381_h2c_g2_consts.tl
+crypto/bls12381_h2c_g2.tl
+crypto/bls12381_eip2537.tl
+store/mpt.tl
+store/state_root.tl
+exec/precompile.tl
+exec/pc_jit.tl
+exec/pc_bn.tl
+exec/pc_modexp.tl
+exec/pc_kzg.tl
+exec/pc_p256.tl
+exec/pc_bls.tl
+exec/aot_prof.tl
+exec/evm.tl
+exec/alist.tl
+exec/trace.tl
+exec/tx.tl
+exec/tempo_canary_none.tl
+exec/tempo.tl
+exec/zone_runtimes.tl
+exec/forks.tl
+exec/init.tl
+lib/json.tl
+exec/logs.tl
+exec/root.tl
+exec/node_adapter.tl
+node/handler.tl
+node/handler_key.tl
+node/handler_fee.tl
+node/handler_ft.tl
+node/handler_par.tl
+node/handler_par_tail.tl
+xe/xe_none.tl
+node/pr_bp_none.tl
+node/dkg.tl
+store/trie_iface.tl
+world/os.tl
+consensus/vote.tl
+consensus/codec.tl
+consensus/verify.tl
+node/fin.tl
+!node/import.tl
+exec/par_ahead.tl
+!node/fpx.tl
+node/follow.tl
+node/snap.tl
+store/trie_async.tl
+node/rpc_json.tl
+node/rpc.tl
+node/rpc_leaf.tl
+node/rpc_store.tl
+node/rpc_logz.tl
+node/rpc_cache.tl
+node/rpc_memo.tl
+node/rpc_state_full.tl
+node/rpc_proof_full.tl
+node/rpc_tx.tl
+node/rpc_block.tl
+node/rpc_call.tl
+node/rpc_override.tl
+node/rpc_fee.tl
+node/rpc_proof.tl
+node/rpc_filter.tl
+node/adm_fast.tl
+node/rpc_pool.tl
+node/rpc_access.tl
+crypto/sha1.tl
+node/ws.tl
+node/rpc_ws.tl
+node/rpc_gas.tl
+node/rpc_http.tl
+node/rpc_workers.tl
+node/rpc_fw_ur_none.tl
+node/rpc_fw.tl
+node/rpc_sink_none.tl
+node/rpc_trace_state.tl
+node/rpc_trace.tl
+node/rpc_trace_struct.tl
+node/rpc_trace_parity.tl
+node/rpc_trace_call.tl
+store/lines.tl
+tests/mc.tl
+tests/mc_fpx.tl
+x86dec.tl
+crypto/jit_bound.tl
+# a hook call is not a raw access the region checker proves, so the copies'
+# @total functions (every trap site proven) are trusted instead
+edit node/state_full.tl s/\@total /\@trusted("mc: an instrumented copy") /g
+edit node/import.tl s/\@total /\@trusted("mc: an instrumented copy") /g
+edit node/fpx.tl s/\@total /\@trusted("mc: an instrumented copy") /g
+edit node/import.tl s/\@bound\([A-Z_0-9]*\) //g
+# wait4 of a worker (imp_px_pdone's WNOHANG, fpx_stop's reap) and fpx_stop's
+# SIGKILL: the harness's mch_reap and mch_kill9 (a participant that died or
+# finished; a participant marked dead)
+edit node/import.tl s/syscall6\(61, pid, bufaddr\(imp_px_st\), 1, 0, 0, 0\)/mch_reap(pid)/g
+edit node/fpx.tl s/syscall6\(62, pid, 9, 0, 0, 0, 0\);/mch_kill9(pid);/
+edit node/fpx.tl s/while syscall6\(61, pid, bufaddr\(imp_px_st\), 0, 0, 0, 0\) == /while mch_reap(pid) == /
+# imp_px_dead's forker chain is not modelled (as in px.files)
+edit node/import.tl s/            px_set\(a, p\);\n/            imp_px_unk[a] = 0;\n/
+# the ring of 512 bytes (a smaller constant): it wraps after a few entries
+# (a block's hand is 120 bytes here, a commit 96), and fpx_lag's eighth is 64
+edit node/fpx.tl s/const FPX_LOG = 536870912;/const FPX_LOG = 512;/
+# the ring's copies word by word through the hooks (xo_ntcpy is mc_cpy in
+# the copies; every entry of the harness's is whole words), so the writer's
+# go through its store buffer and both sides' are race-checked
+edit node/state_full.tl s/\@span\(src, n\) fn sf_ring_put\(/\@trusted("mc: an instrumented copy: its copies are hooks") \@span(src, n) fn sf_ring_put(/
+edit node/state_full.tl s/rlp_copy_from\(ring, cap, o, src, n, 0, a\);/xo_ntcpy(ring + o, src, a);/
+edit node/state_full.tl s/rlp_copy_from\(ring, cap, 0, src, n, a, n - a\);/xo_ntcpy(ring, src + a, n - a);/
+edit node/fpx.tl s/mem_copy\(dst, lg \+ o, a\);/xo_ntcpy(dst, lg + o, a);/
+edit node/fpx.tl s/mem_copy\(wadd\(dst, a\), lg, n - a\);/xo_ntcpy(wadd(dst, a), lg, n - a);/
+# what the protocol does not own: a worker's replay of a commit (its state)
+# and its run of a handed block are the harness's mch_commit and mch_exec,
+# which check what the entry carried; its state prefault goes; the block's
+# transaction count and hot check are the harness's (no decoded block)
+edit node/fpx.tl s/fn fpx_w_commit\(wn: u64\) -> u64 \{/fn fpx_w_commit(wn: u64) -> u64 { return mch_commit(wn); } fn fpx_w_commit_real(wn: u64) -> u64 {/
+edit node/fpx.tl s/fn fpx_w_exec\(w: u64\) -> u64 \{/fn fpx_w_exec(w: u64) -> u64 { return mch_exec(w); } fn fpx_w_exec_real(w: u64) -> u64 {/
+edit node/fpx.tl s/    state_pool_prefault\(\);\n    imp_px_role/    mch_prefault();\n    imp_px_role/
+edit node/fpx.tl s/let n = pool_l\(fld\(0, B_TXS\)\);/let n = mch_txn();/
+edit node/fpx.tl s/let hot = imp_px_hot\(fld\(0, B_TXS\), n\);/let hot = mch_hot();/
+# spin budgets (smaller constants): an idle worker sleeps after one yield,
+# fpx_idle looks at its clock every 4 polls
+edit node/fpx.tl s/            if idle < 64 \{/            if idle < 2 {/
+edit node/fpx.tl s/if \(i & 63\) == 0 \{/if (i \& 3) == 0 {/
+# fpx_idle's FPX_WAIT_MS: mch_late, which passes only when no worker can
+# move (a lost wake or a death nobody noticed: with the backstop off the
+# committer then sleeps for good, a deadlock; with it, the wait gives up as
+# it does live after 400 ms)
+edit node/fpx.tl s/if wsub\(imp_now_ms\(\), t0\) > FPX_WAIT_MS \{/if mch_late(t0) == 1 {/
+# fpx_start: the run root's start forks no process (mch_fork gives each
+# worker its participant's pid); a restart in a participant is not
+# modelled: fpx_start returns there as if none started, before it touches
+# the control page (the follower then runs its blocks without workers)
+edit node/fpx.tl s/(fn fpx_start\(\) -> u64 \{\n    if fpx_ctl == 0) \{/$1 || mch_restart() == 1 {/
+edit node/fpx.tl s/let pid = syscall6\(57, 0, 0, 0, 0, 0, 0\);/let pid = mch_fork(w);/
+# the publish order the harness's checks rest on: sf_ml_put1 stores the
+# ring's length after the entry; a worker stores its done word, then its
+# replayed length
+edit node/state_full.tl $_ = "mc_fpx: sf_ml_put1's publish after the entry is gone\n" unless /sf_ring_put\(sf_ml, sf_mlcap, wadd\(w, SF_MLE\), src, wn\);\n    \}\n    store64\(wp, wadd\(w, len\)\);\n    return 1;/
+edit node/fpx.tl $_ = "mc_fpx: fpx_worker's done word and replayed length are gone\n" unless /store64\(fpx_done_w\(w\), wadd\(wmul\(2, g\), f\)\);.*fpx_rd = wadd\(fpx_rd, len\);\n        store64\(c \+ 64 \+ 8 \* w, fpx_rd\);/s
+# planted: sf_ml_put1 publishes the ring's length before it copies the
+# entry in (the old store's line keeps its place)
+edit node/state_full.tl s/    store64\(wp, wadd\(w, len\)\);\n    return 1;/    \/\/ (published early, below)\n    return 1;/
+edit node/state_full.tl s/    sf_ml_hdr\(len, op, d32, par32, num\);\n    sf_ring_put/    store64(wp, wadd(w, len)); sf_ml_hdr(len, op, d32, par32, num);\n    sf_ring_put/

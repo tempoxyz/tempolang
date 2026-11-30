@@ -1,8 +1,6 @@
 # Futex functions with no model yet, each with its reason: FILE:FUNCTION reason
 # (tests/conc/meter.sh; docs/ARCHITECTURE.md, "Concurrency: model checking the real code").
 drivers/engine_decode.tl:dbx_futex_wake a benchmark of FUTEX_WAKE's cost on a private word nobody waits on: no protocol
-node/fpx.tl:fpx_wake the follower's persistent workers' ring wake: their ring replay and done words have no harness yet (mc_px covers the TL_PAR handshake they share)
-node/fpx.tl:fpx_worker the follower's persistent workers' ring wait: no harness yet (mc_px covers the TL_PAR handshake they share)
 node/state_disk3_stx.tl:d3x_fail the stager's failure exit (a wake of TAKEN before it exits): tests/conc/d3x.files links it, but no passing case fails
 node/state_disk3_stx.tl:d3x_rc the stager's failure exit (a wake of TAKEN before it exits): tests/conc/d3x.files links it, but no passing case fails
 node/voter.tl:vs_wake the voter's eventcount (the job, then the count bumped, then FUTEX_WAKE): no harness yet
