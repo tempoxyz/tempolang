@@ -5214,18 +5214,10 @@ const PX_KMSZ = 671158272;   // 4096 + PX_MAXW * (8 * PX_KLN + PX_KTB)
 // faulted in by one MADV_POPULATE_WRITE each instead of one fault per
 // page: the headers of the block's txs, and the start of its record
 // region, sized by the record bytes per tx of the last parallel block
-// (imp_px_rate). A kernel without the advice faults them as before.
+// (imp_px_rate), through node/hex.tl nd_prefault. A kernel without the
+// advice faults them as before.
 var imp_px_bpt: u64;        // record bytes per tx (the last parallel block's, with slack; 0: 8192)
 var imp_px_lastn: u64;      // txs of the last parallel block
-
-@trusted("madvise(2) MADV_POPULATE_WRITE (23) of the whole pages over [a, a + len): it only faults in pages already mapped read-write, and fails harmlessly past them") fn imp_px_pop(a: u64, len: u64) -> u64 {
-    let lo = a & 18446744073709547520;
-    let hi = (a + len + 4095) & 18446744073709547520;
-    if hi > lo {
-        syscall6(28, lo, hi - lo, 23, 0, 0, 0);
-    }
-    return 0;
-}
 
 @total fn imp_px_fresh(w: u64, n: u64) -> u64 {
     if imp_px_role == 0 {
@@ -5235,7 +5227,7 @@ var imp_px_lastn: u64;      // txs of the last parallel block
     if n > IMP_MAX_TX || nw == 0 {
         return 0;
     }
-    imp_px_pop(ipx_mem(), PX_HDR * n);
+    nd_prefault(ipx_mem(), PX_HDR * n, 0);
     let bpt = imp_px_bpt;
     if bpt == 0 {
         bpt = 8192;
@@ -5245,7 +5237,7 @@ var imp_px_lastn: u64;      // txs of the last parallel block
     if est > PX_WREG {
         est = PX_WREG;
     }
-    imp_px_pop(ipx_reg(w), est);
+    nd_prefault(ipx_reg(w), est, 0);
     return 0;
 }
 

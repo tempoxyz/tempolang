@@ -711,8 +711,8 @@ src-tl/node/handler_par_tail.tl	px_exec_tx	hook	regions
 src-tl/node/handler_par_tail.tl	px_hint_find	hook	regions
 src-tl/node/hex.tl	nd_alloc	arena_alloc	regions
 src-tl/node/hex.tl	nd_mmap	arena_alloc	regions
-src-tl/node/hex.tl	nd_mmap_shared	syscall	sys
-src-tl/node/hex.tl	nd_shm	syscall	sys
+src-tl/node/hex.tl	nd_map	syscall	sys
+src-tl/node/hex.tl	nd_prefault	syscall	sys
 src-tl/node/hex.tl	nd_reap	syscall	sys
 src-tl/node/import.tl	imp_logs_of	region_global	regions
 src-tl/node/import.tl	imp_rt_put	region_param	regions
@@ -723,7 +723,6 @@ src-tl/node/import.tl	imp_px_futex	futex_atomic	sys
 src-tl/node/import.tl	imp_px_proc	syscall	sys
 src-tl/node/import.tl	imp_pa_at	region_global	regions
 src-tl/node/import.tl	imp_env_read	syscall	sys
-src-tl/node/import.tl	imp_px_pop	syscall	sys
 src-tl/node/import.tl	imp_pdeath	syscall	sys
 src-tl/node/import.tl	imp_sb_commit_rec	region_global	regions
 src-tl/node/import.tl	imp_st_begin	hook	regions

@@ -2185,8 +2185,8 @@ fn yf_import() -> u64 {
         pax_dline = ta_nw;
     }
     pax_init();
-    imp_px_pop(pax_lgm, YF_LPOP);                      // the write logs' first pages present (MADV_POPULATE_WRITE):
-    imp_px_pop(wadd(pax_lgm, PAX_LOGCAP), YF_LPOP);    // no first-touch fault per page in the committer
+    nd_prefault(pax_lgm, YF_LPOP, 0);                  // the write logs' first pages present (MADV_POPULATE_WRITE):
+    nd_prefault(wadd(pax_lgm, PAX_LOGCAP), YF_LPOP, 0); // no first-touch fault per page in the committer
     if ta_on == 1 {
         pax_dpin(ta_pid);
         pax_dpin(ta_rpid);

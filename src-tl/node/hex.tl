@@ -164,11 +164,16 @@
 // at its default (never) the hint changes nothing.
 const ND_HUGE = 2097152;
 
-// A shared anonymous mapping, made before a fork so the children share it
-// (node/rpc_memo.tl's partitions).
-@trusted("mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; halts when the mapping fails, else maps at least n bytes; then madvise(2) MADV_HUGEPAGE of a mapping of 2 MiB or more (ND_HUGE), MADV_NOHUGEPAGE under nd_mmap_sparse (nd_shm_sparse 1), a hint that changes no contents") @span(return, n) fn nd_mmap_shared(n: u64) -> u64 {
-    let m = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-    if m > 18446744073709547520 { rt_fatal(97); return 0; }
+// The node's startup mappings: n zeroed read-write bytes, MAP_SHARED (sh 1:
+// the processes forked after the call share them, node/rpc_memo.tl's
+// partitions, the workers' rings) or MAP_PRIVATE (sh 0: each fork gets its
+// copy on write); 0 when the mapping fails. Mappings of ND_HUGE or more ask
+// for huge pages (4 KiB pages under nd_mmap_sparse). The one mmap behind
+// nd_mmap_shared, nd_mmap_sparse and nd_shm.
+var nd_shm_sparse: u64;       // 1 while nd_mmap_sparse maps: nd_mmap_shared's advice is MADV_NOHUGEPAGE (15)
+@trusted("mmap(2) of n read-write MAP_ANONYMOUS and MAP_NORESERVE bytes, MAP_SHARED when sh is 1 and MAP_PRIVATE otherwise; 0 when the mapping fails; then madvise(2) MADV_HUGEPAGE of a mapping of 2 MiB or more (ND_HUGE), MADV_NOHUGEPAGE under nd_mmap_sparse (nd_shm_sparse 1), a hint that changes no contents") @span(return, n) fn nd_map(n: u64, sh: u64) -> u64 {
+    let m = syscall6(9, 0, n, 3, 16418 - (sh == 1), 18446744073709551615, 0);
+    if m > 18446744073709547520 { return 0; }
     if n >= ND_HUGE { syscall6(28, m, n, 14 + (nd_shm_sparse & 1), 0, 0, 0); }
     return m;
 }
@@ -179,11 +184,59 @@ const ND_HUGE = 2097152;
 // connection, a few KiB of each used). On huge pages each touched
 // connection took a whole 2 MiB page: 264 MB of fw_ib per worker, 2.1 GB
 // over 8 front workers at 72k tx/s.
-var nd_shm_sparse: u64;       // 1 while nd_mmap_sparse maps: nd_mmap_shared's advice is MADV_NOHUGEPAGE (15)
 @total @span(return, n) fn nd_mmap_sparse(n: u64) -> u64 {
     nd_shm_sparse = 1;
     let m = nd_mmap_shared(n);
     nd_shm_sparse = 0;
+    return m;
+}
+
+// A shared anonymous mapping, made before a fork so the children share it;
+// halts (97) when the mapping fails.
+@total @span(return, n) fn nd_mmap_shared(n: u64) -> u64 {
+    let m = nd_map(n, 1);
+    if m == 0 {
+        rt_fatal(97);
+    }
+    return m;
+}
+
+// Pre-faulting (docs/ENGINE.md, "Static allocation"): the pages of
+// [a, a + n) made present and writable now, so the block path takes no
+// first-touch fault on them. madvise(2) MADV_POPULATE_WRITE (Linux 5.14+)
+// faults the whole pages over the range in, contents kept, in one call.
+// touch 1: on a kernel without that advice (EINVAL or ENOSYS) rewrite the
+// first byte of every page in the range with its own value instead, which
+// only a caller that mapped the n bytes read-write itself and shares them
+// with no running writer (before its forks) may ask; touch 0: no fallback
+// (the madvise fails harmlessly past mapped pages); touch 2: the touch only
+// (tests). Returns 1 when the madvise did it, 0 when the touch did, 2 when
+// neither. A private mapping pre-faulted before a fork is present in the
+// child too (its page tables are copied); a shared one is not (the kernel
+// copies no page tables of a shared mapping at fork): each process that
+// reads a shared mapping on its hot path calls this after its fork, which
+// maps the pages the parent faulted in without copying them.
+const ND_EINVAL = 18446744073709551594;
+const ND_ENOSYS = 18446744073709551578;
+const ND_PMASK = 18446744073709547520;  // a page's start: address & ND_PMASK
+@trusted("madvise(2) MADV_POPULATE_WRITE (23) of the whole pages over [a, a + n): it only faults in pages already mapped read-write, contents kept, and fails harmlessly past them; with touch 1 (after EINVAL or ENOSYS) or 2, rewrites the byte at a and at every 4 KiB page start in (a, a + n) with its own value, which callers that ask pass only for n bytes at a they mapped read-write and no other process writes yet") fn nd_prefault(a: u64, n: u64, touch: u64) -> u64 {
+    let r = ND_EINVAL;
+    if touch != 2 { r = syscall6(28, a & ND_PMASK, ((a + n + 4095) & ND_PMASK) - (a & ND_PMASK), 23, 0, 0, 0); }
+    if r == 0 { return 1; }
+    if touch == 0 || (r != ND_EINVAL && r != ND_ENOSYS) { return 2; }
+    let p = a;
+    while p < a + n fuel 68719476736 { store8(p, load8(p)); p = (p & ND_PMASK) + 4096; }
+    return 0;
+}
+
+// A region for the block path, mapped and pre-faulted at startup (before
+// the forks): nd_map(n, sh), then nd_prefault of all of it; 0 when the
+// mapping fails.
+@total @span(return, n) fn nd_region(n: u64, sh: u64) -> u64 {
+    let m = nd_map(n, sh);
+    if m != 0 {
+        nd_prefault(m, n, 1);
+    }
     return m;
 }
 
@@ -319,11 +372,8 @@ var nd_pp: [u8; 64];          // 1 once val_glue.tl printed the entry
 
 // Process control for the forked workers (node/vpx.tl, node/spv.tl,
 // node/fpx.tl, exec/par_ahead.tl, node/val_glue.tl): one copy each.
-@trusted("mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; 0 when the mapping fails; then madvise(2) MADV_HUGEPAGE of a mapping of 2 MiB or more, a hint that changes no contents") @span(return, n) fn nd_shm(n: u64) -> u64 {
-    let m = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-    if m > 18446744073709547520 { return 0; }
-    if n >= ND_HUGE { syscall6(28, m, n, 14, 0, 0, 0); }
-    return m;
+@total @span(return, n) fn nd_shm(n: u64) -> u64 {
+    return nd_map(n, 1);
 }
 @total fn nd_fork() -> u64 { return syscall6(57, 0, 0, 0, 0, 0, 0); }
 @total fn nd_yield() -> u64 { return syscall6(24, 0, 0, 0, 0, 0, 0); }
