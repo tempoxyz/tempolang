@@ -121,7 +121,33 @@
 // version, so nothing learned there (an exact change, a copy, an open
 // when-clause) reaches the else path, and es_if_else gives the clause
 // symbols back what es_if_save kept of them before the then block (up to
-// ES_IFD ifs deep and ES_SL symbols; past that they are only dropped).
+// ES_IFD ifs deep and ES_SL symbols; past that they are dropped to what
+// the fresh version knows, never kept). A while loop is walked from its
+// head's state (every local and global its body or the calls in it may
+// store havocked), and the way out of it (no iteration, the condition
+// failing at the head, a break) holds that state, not the body's:
+// sf_rebase runs after each walk of the body (sf_lw_fix's passes, the
+// quiet invariant walk and the real one), so nothing the body learned at
+// its own versions (a when-clause it opened on a local, an exact change,
+// a copy) reaches the code after the loop. A return inside the body proves
+// its clause from the head's state, which covers every iteration. In
+// every walk, clauses or not, sf_rebase also closes each when-clause open
+// on a local the block moved (es_pmoved): a caller's intervals take a
+// when-clause's C, so a bound on a result opened in a loop body or then
+// block would otherwise prove an index in bounds on a path where the
+// local still holds its older value. Calls in a short-circuit condition
+// (c && f(..), c || f(..)) narrow nothing on a path where they may not
+// have run: their result narrows only in the branch where every atom of
+// an && holds, never through an ||. Loop fuel that runs out traps, so
+// the way out of a loop is only where its condition fails or a break.
+// main before PR #908 accepted an if/else false proof (an else return took
+// the then block's g = g + 1 as its own); main and #908 both accepted a
+// when-clause past a loop or on an else path (tests/safety
+// reject_ensures_loop_{when,break,param,index,else_index}). No clause on
+// the node depended on either: the node's one such assumption (pr_end in
+// node/propose.tl took pr_build_retry's pr_gas == imp_b_gas on the path
+// that skips the fallback block, where pr_build_retry did not run) backed
+// no proof (check0's violations and the node ELFs are unchanged).
 //
 // Word facts. In a program that uses @modifies or u64at, the walk keeps a
 // few facts about memory words (es_m*): "the word at b + K", b a local or
@@ -4054,6 +4080,37 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
             es_popen(n, j, o, w);
         }
         o = es_cnext(e);
+    }
+    return 0;
+}
+
+// After sf_undo(m) from log top nl (sf_rebase): a when-clause open on a
+// local the undone block moved (a then block, a loop body) was opened
+// there or holds of a value the block replaced, so the path that starts
+// now (the else path, the way out of the loop: no iteration, or the
+// condition failing at the head) does not have it. Closed in every walk,
+// clauses or not: a caller's intervals take its C (a bound on the result
+// an index then relies on) whether or not the caller states clauses.
+@total fn es_pmoved(m: u64, nl: u64) -> u64 {
+    if es_npend == 0 {
+        return 0;
+    }
+    let k = m;
+    while k < nl && k < SF_LOG fuel SF_LOG {
+        let s = sf_lgs[k];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if sf_ver[s] != sf_lgv[k] {
+            let q = 0;
+            while q < ES_PN fuel ES_PN {
+                if es_pj[q] != 0 && es_pr[q] == s {
+                    es_pj[q] = 0;
+                }
+                q = q + 1;
+            }
+        }
+        k = k + 1;
     }
     return 0;
 }
