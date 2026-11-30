@@ -1,0 +1,16 @@
+sum r64 proven 1 trap 1
+sum w64 proven 1 trap 1
+sum find32 proven 5 trap 0
+sum ins16 proven 4 trap 0
+sum mirror proven 2 trap 0
+sum halted proven 4 trap 0
+sum row proven 3 trap 0
+sum unmasked proven 1 trap 0
+sum narrow proven 1 trap 0
+sum stepped proven 3 trap 0
+sum past proven 2 trap 0
+sum main proven 9 trap 7
+sums proven 36 trap 9 region 10 entry 9
+loops proven 4 counter 0
+guards proven 10 kept 8
+depth-free 13 of 13, r10 free 13

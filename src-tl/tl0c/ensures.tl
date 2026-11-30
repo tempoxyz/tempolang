@@ -2867,8 +2867,10 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
 
 // "let n = f(..);" or "n = f(..);" (s0 the call, semi its ";") right after
 // es_call_post left some of f's when-clauses open: each becomes open on n,
-// for es_narrowed.
+// for es_narrowed. Any "let n = ..;" or "n = ..;": the scaled-relation
+// facts (es_sc_let).
 @total fn es_let(n: u64, s0: u64, semi: u64) -> u64 {
+    es_sc_let(n, s0, semi);
     if es_lj == 0 || es_lseq != sf_ncall || n >= SYM_CAP {
         es_lj = 0;
         return 0;
@@ -3230,3 +3232,428 @@ var es_txt: [u8; 256] = "ensures fns \0 returns \0 calls \0modifies fns \0 reach
     }
     return 0;
 }
+
+// ---- scaled relations ----
+// A fact (m + C) * K <= N (m and N plain locals, K a number or const from 1
+// to ES_SC_KMAX, C 0 or 1) is kept beside safety.tl's relations as the entry
+// m to N + ES_SC0 (C 0) or N + ES_SC1 (C 1) with K in sf_rls, which no a <= b
+// query (sf_rel, sf_rel_max, sf_gd_rel, sf_fits) matches, named by the two
+// locals' versions like the others. It comes from a condition atom the walk
+// assumes, a @pre conjunct among them (es_sc_atom): "(m + C) * K <= N" or
+// "m * K <= N" (also with <, or N on the left with >= or >, or the negation
+// of the opposite comparison). The atom's + and * are checked, so where it
+// held it held without wrapping. Then (es_sc_let):
+//   "c = A & m;" (A one token or a parenthesized group) gives c <= m, while
+//     m has such a fact (so a program without one walks as before);
+//   "o = c * K0;" (or K0 * c) with c + d <= m known, K0 <= K and d + C >= 1
+//     gives o + K <= N: o + K <= c * K + K = (c + 1) * K <= (m + C) * K <= N,
+//     the relation sf_gd_call folds an inlined accessor's guard
+//     "if i > n || n - i < W" with (i = o + C2, C2 + W <= K).
+// A loop keeps c <= m at its head (es_lp_pre / es_lp_post around the head's
+// havoc) when it held on entry, every assignment of c in the body is
+// "c = A & m;" and the body does not assign m: each value c has at the head
+// is the entry's or one of those. These relations rest on no region fact
+// (es_rel_x marks them), so a fold they prove stands in a function whose
+// region contracts some call did not prove (sf_pv_taint).
+const ES_SC0 = SYM_CAP + SYM_CAP + SYM_CAP;
+const ES_SC1 = ES_SC0 + SYM_CAP;
+const ES_SC_KMAX = 4294967296;
+const ES_LP = 64;          // es_lp_pre's stack (nested loops push above)
+var es_scp: u64;    // es_sc_term: m's token, C and K
+var es_scc: u64;
+var es_sck: u64;
+var es_scq: u64;    // es_sc_shape: N's token
+var es_lpx: [u64; ES_LP];
+var es_lpm: [u64; ES_LP];
+var es_lpv: [u64; ES_LP];
+var es_lpu: [u64; ES_LP];
+@capacity(ES_LP, drop) var es_nlp: u64;
+
+// (m + c) * k <= n with m and n plain locals (c 0 or 1).
+@total fn es_sc_add(m: u64, n: u64, k: u64, c: u64) -> u64 {
+    if m >= SYM_CAP || n >= SYM_CAP || k == 0 || k > ES_SC_KMAX {
+        fail_at(1, 0);
+    }
+    if sf_nrl < SF_REL {
+        let kind = ES_SC0;
+        if c != 0 {
+            kind = ES_SC1;
+        }
+        sf_rls[sf_nrl] = k;
+        sf_rlg[sf_nrl] = 0;
+        sf_rla[sf_nrl] = m;
+        sf_rlb[sf_nrl] = n + kind;
+        sf_rlva[sf_nrl] = sf_ver[m];
+        sf_rlvb[sf_nrl] = sf_ver[n];
+        sf_nrl = sf_nrl + 1;
+    }
+    return 0;
+}
+
+// The largest K of a live fact (m + C) * K <= n with C >= c (0: none).
+@total fn es_sc_k(m: u64, n: u64, c: u64) -> u64 {
+    if m >= SYM_CAP || n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let best = 0;
+    let i = 0;
+    while i < sf_nrl fuel SF_REL {
+        let b = sf_rlb[i];
+        if sf_rla[i] == m && (b == n + ES_SC1 || (c == 0 && b == n + ES_SC0)) && sf_rlva[i] == sf_ver[m] && sf_rlvb[i] == sf_ver[n] && sf_rls[i] > best {
+            best = sf_rls[i];
+        }
+        i = i + 1;
+    }
+    return best;
+}
+
+// a + d <= b (sf_rel_d), marked (sf_rlg 2) when x: it rests on no region
+// fact, only on conditions the code evaluated and on what it computed, so
+// sf_gd_call's fold keeps it in a function whose region facts sf_pv_taint
+// marks, as it keeps a guard's relation (sf_rlg 1).
+@total fn es_rel_x(a: u64, b: u64, d: u64, x: u64) -> u64 {
+    let m = sf_nrl;
+    sf_rel_d(a, b, d);
+    if x != 0 && m < SF_REL && sf_nrl == m + 1 {
+        sf_rlg[m] = 2;
+    }
+    return 0;
+}
+
+// Whether a marked x <= m (es_rel_x) is live.
+@total fn es_rel_xm(x: u64, m: u64) -> u64 {
+    if x >= SYM_CAP || m >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let i = 0;
+    while i < sf_nrl fuel SF_REL {
+        if sf_rla[i] == x && sf_rlb[i] == m && sf_rlg[i] == 2 && sf_rlva[i] == sf_ver[x] && sf_rlvb[i] == sf_ver[m] {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Whether m has a live scaled fact.
+@total fn es_sc_any(m: u64) -> u64 {
+    if m >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let i = 0;
+    while i < sf_nrl fuel SF_REL {
+        let b = sf_rlb[i];
+        if sf_rla[i] == m && b >= ES_SC0 && b < ES_SC1 + SYM_CAP && sf_rlva[i] == sf_ver[m] {
+            let n = b - ES_SC0;
+            if n >= SYM_CAP {
+                n = n - SYM_CAP;
+            }
+            if n < SYM_CAP && sf_rlvb[i] == sf_ver[n] {
+                return 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Tokens from t as "( m + C ) * K" (7) or "m * K" (3), m a name and C, K
+// numbers or consts (K 1 to ES_SC_KMAX): their count, with m's token, C and
+// K in es_scp, es_scc and es_sck; else 0.
+@total fn es_sc_term(t: u64) -> u64 {
+    if t >= MAX_TOK - 8 {
+        return 0;
+    }
+    if sf_isp(t, P_LP) && sf_tk(t + 1) == TK_IDENT && sf_isp(t + 2, P_PLUS) && sf_isp(t + 4, P_RP) && sf_isp(t + 5, P_STAR) && sf_gd_num(t + 3) {
+        let c = sf_gdv;
+        if c <= ES_SC_KMAX && sf_gd_num(t + 6) && sf_gdv != 0 && sf_gdv <= ES_SC_KMAX {
+            es_scp = t + 1;
+            es_scc = c;
+            es_sck = sf_gdv;
+            return 7;
+        }
+        return 0;
+    }
+    if sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_STAR) && sf_gd_num(t + 2) && sf_gdv != 0 && sf_gdv <= ES_SC_KMAX {
+        es_scp = t;
+        es_scc = 0;
+        es_sck = sf_gdv;
+        return 3;
+    }
+    return 0;
+}
+
+// Tokens s..e (e past the last) as "S op q" or "q op S", S a scaled term
+// (es_sc_term) and q one token (es_scq): op as "S op q" reads, else 0.
+@total fn es_sc_shape(s: u64, e: u64) -> u64 {
+    if e >= MAX_TOK - 8 || s >= e || e - s < 5 || e - s > 9 {
+        return 0;
+    }
+    let l = es_sc_term(s);
+    if l != 0 && s + l + 2 == e && sf_tk(s + l) == TK_P && sf_cmp_op(sf_tv(s + l)) {
+        es_scq = s + l + 1;
+        return sf_tv(s + l);
+    }
+    if sf_tk(s + 1) == TK_P && sf_cmp_op(sf_tv(s + 1)) {
+        l = es_sc_term(s + 2);
+        if l != 0 && s + 2 + l == e {
+            es_scq = s;
+            return sf_flip(sf_tv(s + 1));
+        }
+    }
+    return 0;
+}
+
+// The atom s..e assumed true (pos) or false: its scaled fact, if it is one.
+@total fn es_sc_atom(s: u64, e: u64, pos: u64) -> u64 {
+    let op = es_sc_shape(s, e);
+    if op == 0 {
+        return 0;
+    }
+    if pos == 0 {
+        op = sf_negate(op);
+    }
+    if (op != P_LE && op != P_LT) || sf_tk(es_scq) != TK_IDENT {
+        return 0;
+    }
+    let m = sf_ts(es_scp);
+    let n = sf_ts(es_scq);
+    if m == n || sf_loc[m] != 1 || sf_loc[n] != 1 {
+        return 0;
+    }
+    es_sc_add(m, n, es_sck, es_scc != 0);
+    return 0;
+}
+
+// Whether @pre's conjunct a..t is a scaled bound "S <= q" or "S < q" (or q
+// on the left), m a parameter and q a parameter, number or const.
+@total fn es_sc_pre_ok(a: u64, t: u64) -> u64 {
+    let op = es_sc_shape(a, t);
+    if op != P_LE && op != P_LT {
+        return 0;
+    }
+    if sf_loc[sf_ts(es_scp)] == 0 {
+        return 0;
+    }
+    let q = es_scq;
+    if sf_tk(q) == TK_NUM {
+        return 1;
+    }
+    return sf_tk(q) == TK_IDENT && (sf_loc[sf_ts(q)] != 0 || cn_def[sf_ts(q)]);
+}
+
+// Callee j's @pre conjunct a..t, a scaled bound, at the call whose arguments
+// start at base: whether it holds, by the arguments' intervals (computed
+// without wrapping) or the caller's scaled fact on its bare locals.
+fn es_sc_pre(j: u64, a: u64, t: u64, base: u64, na: u64) -> u64 {
+    let op = es_sc_shape(a, t);
+    if op != P_LE && op != P_LT {
+        return 0;
+    }
+    let qt = es_scq;
+    let c = es_scc;
+    let k = es_sck;
+    if k == 0 || c > ES_SC_KMAX {
+        return 0;
+    }
+    if sf_pre_term(j, es_scp, base, na) == 0 {
+        return 0;
+    }
+    let phi = sf_rhi;
+    let lp = sf_rsym;
+    if sf_pre_term(j, qt, base, na) == 0 {
+        return 0;
+    }
+    let qlo = sf_rlo;
+    let lq = sf_rsym;
+    if phi <= T0_U64_MAX - c {
+        let v = phi + c;
+        if v <= T0_U64_MAX / k {
+            let w = v * k;
+            if w < qlo || (op == P_LE && w == qlo) {
+                return 1;
+            }
+        }
+    }
+    if op == P_LE && c <= 1 && lp < SYM_CAP && lq < SYM_CAP && lp != lq && sf_loc[lp] == 1 && sf_loc[lq] == 1 && es_sc_k(lp, lq, c) >= k {
+        return 1;
+    }
+    return 0;
+}
+
+// Tokens s..e (e the ";") as "A & m", A one token or a parenthesized group:
+// m's symbol, else SF_NONE.
+@total fn es_and_m(s: u64, e: u64) -> u64 {
+    if e >= MAX_TOK || s >= e || e < 3 {
+        return SF_NONE;
+    }
+    let a = e - 3;
+    if a < s || !sf_isp(a + 1, P_AMP) || sf_tk(a + 2) != TK_IDENT {
+        return SF_NONE;
+    }
+    if !(a == s || (sf_isp(s, P_LP) && sf_match(s) == a)) {
+        return SF_NONE;
+    }
+    return sf_ts(a + 2);
+}
+
+// "let n = .." or "n = .." (s the expression's first token, e its ";"),
+// right after n took its value: the scaled-relation facts above.
+@total fn es_sc_let(n: u64, s: u64, e: u64) -> u64 {
+    if n >= SYM_CAP || e >= MAX_TOK || s >= e || sf_loc[n] != 1 {
+        return 0;
+    }
+    let m = es_and_m(s, e);
+    if m != SF_NONE {
+        if m < SYM_CAP && m != n && sf_loc[m] == 1 && es_sc_any(m) {
+            es_rel_x(n, m, 0, 1);
+        }
+        return 0;
+    }
+    if e - s != 3 || !sf_isp(s + 1, P_STAR) {
+        return 0;
+    }
+    let ct = s + 2;
+    let kt = s;
+    if sf_tk(s) == TK_IDENT && !cn_def[sf_ts(s)] {
+        ct = s;
+        kt = s + 2;
+    }
+    if sf_tk(ct) != TK_IDENT || sf_gd_num(kt) == 0 || sf_gdv == 0 || sf_gdv > ES_SC_KMAX {
+        return 0;
+    }
+    let k0 = sf_gdv;
+    let c = sf_ts(ct);
+    if c == n || sf_loc[c] != 1 {
+        return 0;
+    }
+    // c itself as m (d 0)
+    let q0 = 0;
+    let lim = sf_nrl;
+    while q0 < lim && q0 < SF_REL fuel SF_REL {
+        let b0 = sf_rlb[q0];
+        if sf_rla[q0] == c && b0 >= ES_SC1 && b0 < ES_SC1 + SYM_CAP && sf_rlva[q0] == sf_ver[c] && sf_rls[q0] >= k0 {
+            let n0 = b0 - ES_SC1;
+            if n0 < SYM_CAP && n0 != n && sf_rlvb[q0] == sf_ver[n0] {
+                es_rel_x(n, n0, sf_rls[q0], 1);
+            }
+        }
+        q0 = q0 + 1;
+    }
+    // c + d <= m, then (m + C) * K <= N with K >= k0 and d + C >= 1
+    let i = 0;
+    while i < lim && i < SF_REL fuel SF_REL {
+        let mm = sf_rlb[i];
+        if sf_rla[i] == c && mm < SYM_CAP && sf_rlva[i] == sf_ver[c] && sf_rlvb[i] == sf_ver[mm] {
+            let d = sf_rls[i];
+            let x = sf_rlg[i] != 0;
+            let q = 0;
+            while q < lim && q < SF_REL fuel SF_REL {
+                let b = sf_rlb[q];
+                if sf_rla[q] == mm && b >= ES_SC0 && b < ES_SC1 + SYM_CAP && sf_rlva[q] == sf_ver[mm] && sf_rls[q] >= k0 {
+                    let nn = b - ES_SC0;
+                    let cc = 0;
+                    if nn >= SYM_CAP {
+                        nn = nn - SYM_CAP;
+                        cc = 1;
+                    }
+                    if nn < SYM_CAP && nn != n && sf_rlvb[q] == sf_ver[nn] && (cc != 0 || d >= 1) {
+                        es_rel_x(n, nn, sf_rls[q], x);
+                    }
+                }
+                q = q + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Whether every assignment of x in tokens bs..be ("x = ..", "let x = ..")
+// is "x = A & m;".
+@total fn es_lp_all(x: u64, m: u64, bs: u64, be: u64) -> u64 {
+    if be >= MAX_TOK - 2 || bs == 0 {
+        return 0;
+    }
+    let t = bs;
+    while t < be fuel MAX_TOK {
+        if sf_tk(t) == TK_IDENT && sf_ts(t) == x && ((sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT)) || sf_iskw(t - 1, S_LET)) {
+            if !sf_isp(t + 1, P_EQ) || es_lp_mask(t + 2, be) != m {
+                return 0;
+            }
+        }
+        t = t + 1;
+    }
+    return 1;
+}
+
+// The m of "A & m;" from token s (before be), else SF_NONE.
+@total fn es_lp_mask(s: u64, be: u64) -> u64 {
+    let e = s;
+    while e < be && e < MAX_TOK && !sf_isp(e, P_SEMI) fuel MAX_TOK {
+        e = e + 1;
+    }
+    if e >= be {
+        return SF_NONE;
+    }
+    return es_and_m(s, e);
+}
+
+// On reaching a loop (sf_while_d), body bs..be: the relations x <= m live
+// here that the body keeps (see above), pushed for es_lp_post after the
+// head's havoc; the stack's height before them, for es_lp_post. The body's
+// own loops, walked in between (sf_lw_fix_d), push and pop above them.
+@total fn es_lp_pre(bs: u64, be: u64) -> u64 {
+    let b = es_nlp;
+    if be >= MAX_TOK - 2 || bs == 0 {
+        return b;
+    }
+    let t = bs;
+    while t < be && es_nlp < ES_LP fuel MAX_TOK {
+        if sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) {
+            let x = sf_ts(t);
+            let m = es_lp_mask(t + 2, be);
+            if x < SYM_CAP && m < SYM_CAP && m != x && sf_loc[x] == 1 && sf_loc[m] == 1 && es_rel_xm(x, m) && es_lp_all(x, m, bs, be) {
+                let k = b;
+                let dup = 0;
+                while k < es_nlp && k < ES_LP fuel ES_LP {
+                    if es_lpx[k] == x && es_lpm[k] == m {
+                        dup = 1;
+                    }
+                    k = k + 1;
+                }
+                if dup == 0 && es_nlp < ES_LP {
+                    es_lpx[es_nlp] = x;
+                    es_lpm[es_nlp] = m;
+                    es_lpv[es_nlp] = sf_ver[m];
+                    es_lpu[es_nlp] = sf_ver[x];
+                    es_nlp = es_nlp + 1;
+                }
+            }
+        }
+        t = t + 1;
+    }
+    return b;
+}
+
+// After the head's havoc: x <= m again for the entries es_lp_pre pushed
+// above height b, where m kept its version; then they are popped.
+@total fn es_lp_post(b: u64) -> u64 {
+    let i = b;
+    while i < es_nlp && i < ES_LP fuel ES_LP {
+        let x = es_lpx[i];
+        let m = es_lpm[i];
+        if x >= SYM_CAP || m >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if sf_ver[m] == es_lpv[i] && sf_ver[x] != es_lpu[i] {
+            es_rel_x(x, m, 0, 1);
+        }
+        i = i + 1;
+    }
+    if b <= es_nlp {
+        es_nlp = b;
+    }
+    return 0;
+}
+
