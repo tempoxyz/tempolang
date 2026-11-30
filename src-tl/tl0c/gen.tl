@@ -9108,6 +9108,12 @@ var tx_keep: u64;
     return 0;
 }
 
+// Whether rax still holds the local at d: the last thing emitted stored
+// rax to it and no label is bound since (t0_loc_load's own shortcut).
+@total fn tx_in_rax(d: u64) -> u64 {
+    return t0_st_end != 0 && t0_st_end == asm_len && t0_st_d == d && asm_bound_at != asm_len + 1;
+}
+
 // Register r = leaf n (a local or number).
 @total fn tx_leaf(r: u64, n: u64) -> u64 {
     if n >= TX_N {
@@ -9119,7 +9125,12 @@ var tx_keep: u64;
     }
     let d = tx_v[n];
     let g = rc_use(d);
-    if g == 0 {
+    if g == 0 && tx_in_rax(d) {
+        // just stored from rax: no reload through memory
+        if r != RAX {
+            t0_mov_rr(r, RAX);
+        }
+    } else if g == 0 {
         tx_rm(0x8b, r, d);
     } else if g - 1 != r {
         t0_mov_rr(r, g - 1);
@@ -9235,7 +9246,9 @@ var tx_keep: u64;
     } else {
         let d = tx_v[n];
         let g = rc_use(d);
-        if g == 0 {
+        if g == 0 && r != RAX && tx_in_rax(d) {
+            tx_rr(rm, r, RAX);
+        } else if g == 0 {
             tx_rm(rm + 2, r, d);
         } else {
             tx_rr(rm, r, g - 1);
