@@ -118,7 +118,7 @@ fn mh_mark(s: u64) -> u64 {
 fn mh_anc() -> u64 {
     mh_bid = wadd(pr_bid, 1);
     mh_n = 0;
-    if vt_have_tip == 0 || imp_p_hash == 0 {
+    if vt_have_tip == 0 || imp_p_on == 0 {
         return 0;
     }
     let base = vt_tip_num;

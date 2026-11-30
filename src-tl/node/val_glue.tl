@@ -1592,6 +1592,10 @@ world node_host {
     dkg_init();
     xjn_have();
     dw_bufs();
+    imp_kept_map();
+    imp_kept_logs_map();
+    imp_p_hash_buf();
+    vg_gb_buf();
     return 0;
 }
 
@@ -1681,6 +1685,7 @@ fn node_start(gen: u64) -> u64 {
     nd_warm();    // the node's first-use buffers at startup, before any fork
     // the history ring's MiB (node/state_full.tl sfh_init; 0: its default)
     nd_sfh_mb = imp_env(bufaddr(vg_k_sfh), 10, 0);
+    sf_hist_warm();               // that ring mapped now, before any fork (node/state_full.tl)
     if imp_env(bufaddr(vg_bsw_k), 8, ly_count(LY_BSW)) == 1 {
         ly_use(LY_BSW, 1);
         bs_wstart();
@@ -2191,6 +2196,14 @@ var vg_m_cpu: [u8; 16] = " cpu self/fw ";
     return t;
 }
 
+// The batch buffer on first use (at startup by nd_warm).
+@total fn vg_gb_buf() -> u64 {
+    if vg_gb == 0 {
+        vg_gb = nd_alloc(VG_GB_CAP);
+    }
+    return 0;
+}
+
 // Appends transaction p (n bytes) to the batch going out; 1 queued.
 fn node_gossip_tx(p: u64, n: u64) -> u64 {
     vt_settle(VtSite.Gossip);         // voter.tl vt_ds
@@ -2204,9 +2217,11 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
     if n == 0 || n > VG_GB_CAP - 30 {
         return 0;
     }
-    if vg_gb == 0 {
-        let g0 = nd_alloc(VG_GB_CAP);
-        vg_gb = g0;
+    vg_gb_buf();
+    if vg_gbn < 2 {
+        // the batch's 2-byte header, written at the first transaction (the
+        // block is made at startup, untouched while nothing is gossiped)
+        let g0 = vg_gbp(2);
         store8(g0, VG_GB_TAG);
         store8(g0 + 1, 2);
         vg_gbn = 2;
@@ -2239,7 +2254,7 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
 }
 
 // The batch buffer's first n bytes.
-@trusted("vg_gb is 0 or the VG_GB_CAP-byte block node_gossip_tx allocated (its only assignment); halts on 0 and on n > VG_GB_CAP") @span(return, n) fn vg_gbp(n: u64) -> u64 {
+@trusted("vg_gb is 0 or the VG_GB_CAP-byte block vg_gb_buf allocated (its only assignment); halts on 0 and on n > VG_GB_CAP") @span(return, n) fn vg_gbp(n: u64) -> u64 {
     if vg_gb == 0 || n > VG_GB_CAP { rt_fatal(99); return 0; }
     return vg_gb;
 }
@@ -3060,7 +3075,7 @@ fn vg_bp_open(view: View, ts_ms: Millis) -> u64 {
 // when the build's context lacks them.
 @span(env, 136, sx, BP_XMAX) fn vgb_bp_env(env: u64, sx: u64, ts_ms: u64) -> u64 {
     let xn = vt_extra_n;
-    if xn > BP_XMAX || vt_fee_recipient == 0 || imp_p_hash == 0 || (xn > 0 && vt_extra == 0) {
+    if xn > BP_XMAX || vt_fee_recipient == 0 || imp_p_on == 0 || (xn > 0 && vt_extra == 0) {
         return 0;
     }
     store64(env, vt_ctx_pview);
@@ -5099,32 +5114,29 @@ const VG_NBD = 1024;
 const VG_BDCAP = 16384;
 var vg_bd_ep: [u64; VG_NBD];
 var vg_bd_n: [u64; VG_NBD];
-var vg_bd_p: [u64; VG_NBD];     // each one's own allocation, vg_bd_c bytes
-var vg_bd_c: [u64; VG_NBD];
+var vg_bd_x: u64;               // VG_NBD extra data buffers of VG_BDCAP bytes: entry i's at vg_bd_x + VG_BDCAP * i
 var vg_bd_dig: u64;
 var vg_n_bd: u64;
 
-// vg_bd_dig and the buffers made with it, on first use.
+// vg_bd_dig and the extra data buffers, on first use (at startup by
+// nd_warm). The buffers are one reserved mapping, each entry's pages
+// touched only as far as its extra data.
 @total @once fn vg_bd_dig_once() -> u64 {
     if vg_bd_dig == 0 {
         vg_bd_dig = nd_alloc(32 * VG_NBD);
+        vg_bd_x = nd_mmap(VG_NBD * VG_BDCAP);
     }
     return 0;
 }
 
-@mem_grow("vg_bd_p[i] regrows to xn rounded up to 2 KiB in the arena, which keeps every outgrown buffer: less than doubling (215), left for the block-path allocation work") fn vg_bd_keep(e: u64, d: u64, x: u64, xn: u64) -> u64 {
+fn vg_bd_keep(e: u64, d: u64, x: u64, xn: u64) -> u64 {
     if xn == 0 || xn > VG_BDCAP {
         return 0;
     }
     vg_bd_dig_once();
     let i = e % VG_NBD;
-    if vg_bd_c[i] < xn {
-        let c = (xn + 2047) & 0xfffffffffffff800;
-        vg_bd_p[i] = nd_alloc(c);
-        vg_bd_c[i] = c;
-    }
     mem_copy(vg_bd_dig + 32 * i, d, 32);
-    mem_copy(vg_bd_p[i], x, xn);
+    mem_copy(vg_bd_x + VG_BDCAP * i, x, xn);
     vg_bd_ep[i] = e;
     vg_bd_n[i] = xn;
     vg_n_bd = wadd(vg_n_bd, 1);
@@ -5161,7 +5173,7 @@ fn node_boundary(e: u64, d: u64, x: u64, cap: u64) -> u64 {
         return 0;
     }
     mem_copy(d, vg_bd_dig + 32 * i, 32);
-    mem_copy(x, vg_bd_p[i], vg_bd_n[i]);
+    mem_copy(x, vg_bd_x + VG_BDCAP * i, vg_bd_n[i]);
     return vg_bd_n[i];
 }
 
