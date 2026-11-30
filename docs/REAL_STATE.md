@@ -18,6 +18,38 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## disk3 against xe over disk3, intake off and on, N=3, Rust-replayed (main 09dcae73, 2026-11-30)
+
+**At 10 GiB and 150k offered, xe over disk3 includes 88,347 tx/s with xe's intake (TL_XE_SRC=1) and 56,296 without it, against disk3's 48,619 (medians of 3); Rust tempo 1.19.0 replayed all nine chains.**
+Main 09dcae73, before TL_XE_FULL=2 (f5c1d1db8) became xe's default: xe rows here predate it. One m4-metal-large in AMS
+(EPYC 9254, performance governor, loopback NOTRACK), clock gate before every run (cores 0-7: 4,050-4,075 MHz;
+xe_box.sh gate_mhz 4,060-4,061, every row valid). scripts/engine/xe_box.sh d3run, bloat10gf, txgen tip20 on the node's
+box (4 pipes, TXGEN_CPUS=8-23), 150k offered, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s (DURATION=30, so nine
+Rust replays fit the box's lifetime). Three rounds rotating the arm order, 20 s apart; every load first, every chain
+verified after them.
+
+- **d3**: STATE_FILES=disk3 bundle at its defaults.
+- **xd0**: xe over disk3 (pack.sh STATE_FILES=xe XE_COLD=disk3) at its defaults (TL_XE_SRC=0).
+- **xd1**: the same bundle with TL_XE_SRC=1 (admission in its own process, the default).
+- **Verifier**: xe_box.sh verify: Rust's block-by-block replay (rust_replay.sh) of every block the run finalized, then
+  disk3's own validator on a copy of the run's datadir v2 import (VERIFY_STATE=disk3). That second check uses the same
+  root engine as the producer, so it ran as VERIFY_SELF=1 (import_self=1): a self-check, not a verification. Rust's
+  replay is what verifies these rows.
+
+CPU per transaction is the node's CPU over its lifetime divided by the transactions it included (startup and drain
+included).
+
+| bloat10gf, 150k | Included tx/s (3 runs) | Median | Offered | Block p50 / p99 | CPU / tx | cgroup peak | Rust replay |
+|---|---|---|---|---|---|---|---|
+| d3 | 46,000 / 48,799 / 48,619 | **48,619** | 50.1-54.7k | 285-294 / 437-442 ms | 91-92 us | 17.8-18.2 GB | all_ok 3/3 |
+| **xd0** | 57,412 / 55,581 / 56,296 | **56,296** (+15.8%) | 61.3-61.7k | 264-270 / 443-457 ms | 79-80 us | 18.7-18.8 GB | all_ok 3/3 |
+| **xd1** | 88,272 / 88,347 / 90,155 | **88,347** (+81.7% over d3, +56.9% over xd0) | 143.7-145.4k | 288-289 / 616-634 ms | 72-74 us | 21.3 GB | all_ok 3/3 |
+
+- memory.max 24 GiB in every run; memory.events high / max / oom 0 / 0 / 0 in all nine.
+- d3 and xd0 are bound by the node's own RPC intake: the generator's offer was paced to 50-62k of the 150k asked,
+  with no failed sends. xd1 took the offer (144k) and is node-bound (1.45-1.51M sends refused).
+- Against X2b's partial run (2d749dc7, N=1-2): d3 45,262, xd0 55,496, xd1 83,019; here 09dcae73 runs 1-7% higher.
+
 ## disk3 against xe over disk3, xe's intake off and on: 10 GiB, 150k offered, Rust-replayed (main 2d749dc7, 2026-11-30)
 
 **xe over disk3 includes 83,019 tx/s with xe's intake (TL_XE_SRC=1) and 55,496 without it, against disk3's 45,262, on bloat10gf at 150k offered; every xe-over-disk3 chain replayed by Rust tempo 1.19.0.**
