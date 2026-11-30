@@ -1,7 +1,8 @@
 // mc_d3x: disk3's stager and r3's restart under it (src-tl/node/
-// state_disk3_stx.tl: d3x_child, d3x_r3_fork, d3x_r3_settle,
-// d3x_r3_request, d3x_publish, d3x_drain; store/v2_merge.tl: v2m_start,
-// v2m_poll, v2m_after and the job's session), the real functions at their
+// state_disk3_stx.tl: d3x_child, d3x_r3_fork, d3x_r3_settle, d3x_mwait,
+// d3x_mnote, d3x_adopt_pre, d3x_r3_request, d3x_publish, d3x_drain;
+// store/v2_merge.tl: v2m_start, v2m_poll, v2m_after and the
+// job's session), the real functions at their
 // own lines (tests/conc/d3x.files), under the model checker
 // (src-tl/tests/mc.tl). Three participants:
 //
@@ -12,8 +13,9 @@
 //       d3x_r3_request), after a d3x_drain when DR is 1 (a restart at a
 //       close, the stager idle); then d3x_drain.
 //   p1  the stager S: d3x_child's loop as it is; d3x_apply is the model
-//       below (STARTED, a layer finalized, v2m_after, DONE), so a merge is
-//       forked after every K layers (TL_D3_MERGE_K).
+//       below (d3x_adopt_pre, STARTED, a layer finalized, v2m_after,
+//       d3x_mnote, DONE), so a merge is forked after every K layers
+//       (TL_D3_MERGE_K).
 //   p2  the merge child M: v2m_fork hands it the fork's free list, layers
 //       and generation (what the child's copy-on-write image holds); it
 //       writes its pages, flips the superblock and exits (EXIT, which
@@ -39,6 +41,15 @@
 //  13  r3's control page written past worker 0
 //  14  P is not every entry the stager had taken (DR 1: all of them)
 //  6xx v2_halt, 7xx d3x_fail, 8xx d3x_rc
+//
+// The stager's timings and logs (d3x_mnote's counters on the control page
+// and its "X" lines, d3x_sline, the clock) are stubs below; d3x_mnote's
+// tracking of the merge child it watches (d3x_mpid, d3x_mz) is real, and
+// d3x_mwatch, its /proc read, is modelled as a look at the child's EXIT.
+// Not modelled: the shared index (d3x_sx_pub, TL_V2_SHX: the validator's
+// view advance, which no participant here makes), the merge read-ahead
+// warmer (d3xw_after: none is forked, so d3xw_reap finds none), and
+// TL_D3X_SETTLE=stream (d3x_stream 0: every restart settles by merging).
 //
 // CF 0 is the simulated device (every merge in-line), CF 1 a real file
 // (merges forked). With TOUT 0 no futex wait times out: the stager's and
@@ -127,7 +138,7 @@ var md_root: [u8; 32];
 @trusted("mc harness: model") fn v2r_ah_wait() -> u64 { return 0; }
 @trusted("mc harness: model") fn v2m_tt_clean() -> u64 { return 0; }
 @trusted("mc harness: model") fn v2g_adopt() -> u64 { return 0; }
-@trusted("mc harness: model") fn v2_halt(code: u64) -> u64 { mc_fail(600 + code % 100, code, 0); return 0; }
+@trusted("mc harness: model") fn v2_halt(code: u64) -> ! { mc_fail(600 + code % 100, code, 0); mc_exit_now(96); return 0; }
 @trusted("mc harness: model") fn v2wd_kill(pid: u64) -> u64 { mc_fail(6, pid, 0); return 0; }
 
 // Every layer merged in-line (the simulated device; the bug's in-line merge
@@ -202,12 +213,16 @@ var md_root: [u8; 32];
     md_fl = lo + n;
     md_fc = md_fc - n;
     md_merged = md_merged + n;
+    // v2m_stat(1), which d3x_mnote reads to see the adoption
+    v2m_adopts = wadd(v2m_adopts, 1);
     return 0;
 }
 
 // ---- the stager's other callees ----
 
-@trusted("mc harness: model of node/state_disk3_stx.tl d3x_apply: the entry finalized (a layer), v2m_after as v2_finalize_given runs it") fn d3x_apply(q: u64) -> u64 {
+@trusted("mc harness: model of node/state_disk3_stx.tl d3x_apply: a merge seen ended adopted first (d3x_adopt_pre), the entry finalized (a layer), v2m_after as v2_finalize_given runs it, then d3x_mnote") fn d3x_apply(q: u64) -> u64 {
+    d3x_q = q;
+    d3x_adopt_pre();
     let ep = d3x_er(q, 3);
     mc_hst(d3x_c + D3X_STARTED, ep);
     md_fc = md_fc + 1;
@@ -215,6 +230,8 @@ var md_root: [u8; 32];
     if rc != 0 {
         mc_fail(4, rc, q);
     }
+    d3x_sx_pub();
+    d3x_mnote();
     mc_hst(d3x_c + D3X_DONE, ep);
     md_napplied = md_napplied + 1;
     return 0;
@@ -237,9 +254,9 @@ var md_root: [u8; 32];
 @trusted("mc harness: stub") fn v2wd_pdeath(p: u64) -> u64 { return 0; }
 @trusted("mc harness: stub") fn v2l_set_owner(p: u64) -> u64 { return 0; }
 @trusted("mc harness: stub") fn r3s_getpid() -> u64 { return 0; }
-@trusted("mc harness: stub") fn r3s_exit(code: u64) -> u64 { mc_fail(700 + code % 100, code, 0); return 0; }
+@trusted("mc harness: stub") fn r3s_exit(code: u64) -> ! { mc_fail(700 + code % 100, code, 0); mc_exit_now(96); return 0; }
 @trusted("mc harness: stub") fn d3_rc(rc: u64, tag: u64) -> u64 { mc_fail(800 + tag % 100, rc, 0); return 0; }
-@trusted("mc harness: stub") fn d3x_dead(st: u64) -> u64 { mc_fail(7, st, 0); return 0; }
+@trusted("mc harness: stub") fn d3x_dead(st: u64) -> ! { mc_fail(7, st, 0); mc_exit_now(96); return 0; }
 @trusted("mc harness: stub (the entry's bytes in the ring are not modelled)") fn d3x_put_at(pos: u64, src: u64, sn: u64, si: u64, n: u64) -> u64 { return 0; }
 @trusted("mc harness: stub") fn v3t_cp32(d: u64, dn: u64, di: u64, s: u64, sn: u64, si: u64) -> u64 { return 0; }
 @trusted("mc harness: store/pages.tl's pf_w64 on the validator's private header buffer (the store's page code does not link here)") fn pf_w64(p: u64, n: u64, i: u64, v: u64) -> u64 {
@@ -252,6 +269,66 @@ var md_root: [u8; 32];
 @trusted("mc harness: stub") fn d3x_ro_fill() -> u64 { return 0; }
 @trusted("mc harness: stub") fn d3x_ro_add(a: u64, n: u64) -> u64 { return 0; }
 @trusted("mc harness: stub") fn r3_sh() -> u64 { return 0; }
+@trusted("mc harness: stub (the test builds' canary hook: state_disk3_canary_none.tl's)") fn d3t_x_ro(ron: u64) -> u64 { return ron; }
+
+// ---- the stager's timings, logs and shared index (not the restart's) ----
+
+var md_clk: u64;
+@trusted("mc harness: a clock (the timings it feeds are stubs)") fn r3s_now() -> u64 {
+    md_clk = md_clk + 1;
+    return md_clk;
+}
+@trusted("mc harness: stub (a timing counter on the control page nobody reads)") fn d3x_cadd(off: u64, v: u64) -> u64 { return 0; }
+@trusted("mc harness: stub (a timing maximum on the control page nobody reads)") fn d3x_cmax(off: u64, v: u64) -> u64 { return 0; }
+@trusted("mc harness: stub (the X settle line: TL_D3X_LOG)") fn d3x_sline(q: u64, wns: u64, mns: u64, k: u64) -> u64 { return 0; }
+@trusted("mc harness: stub (the X lines' wall clock: TL_D3X_LOG)") fn d3x_wall() -> u64 { return 0; }
+@trusted("mc harness: stub (the X lines: TL_D3X_LOG, d3x_log 0 here)") fn d3_say(m: u64, n: u64) -> u64 { return 0; }
+// store/v2_merge.tl v2m_stat's forks and adoptions (its other counters'
+// @range declarations are not kept): d3x_mnote and d3x_adopt_pre see a
+// fork or an adoption by them.
+@trusted("mc harness: store/v2_merge.tl v2m_stat 0 and 1") fn v2m_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v2m_forks;
+    }
+    if i == 1 {
+        return v2m_adopts;
+    }
+    return 0;
+}
+// d3x_sx_pub publishes the adopted generation's index for the validator's
+// view advance (store/v2.tl v2sx_publish, TL_V2_SHX): not the restart's
+// protocol, and nobody here advances a view.
+@trusted("mc harness: stub (the shared index, TL_V2_SHX: the view advance's, not the restart's)") fn d3x_sx_pub() -> u64 { return 0; }
+
+// d3x_mwatch reads the watched merge child's /proc/<pid>/stat without
+// waiting: it sees it ended (a zombie, d3x_mz 1) once the child exited.
+// Its CPU and bytes-written counts are not modelled.
+@trusted("mc harness: model of node/state_disk3_stx.tl d3x_mwatch: the child seen ended once its EXIT word holds it") fn d3x_mwatch() -> u64 {
+    if d3x_on != 2 || d3x_mpid <= 1000 || d3x_mz == 1 {
+        return 0;
+    }
+    if mc_hld(md_st + MD_EXIT) >= d3x_mpid - 1000 {
+        d3x_mz = 1;
+        d3x_mend = r3s_now();
+    }
+    return 0;
+}
+
+// The only nap the kept code takes is d3x_mwait's, between two looks at
+// the merge child: a sleep the schedule ends once the child exits (its
+// EXIT wake), so a child that never exits shows as a deadlock (the real
+// loop gives up after 10^8 naps and d3x_r3_settle fails 97).
+@trusted("mc harness: model of store/v2_wal_file.tl v2wd_nap in d3x_mwait: asleep until the merge child exits") fn v2wd_nap(us: u64) -> u64 {
+    if d3x_mpid <= 1000 {
+        return mc_yield(0);
+    }
+    let e = mc_hld(md_st + MD_EXIT);
+    if e >= d3x_mpid - 1000 {
+        return 0;
+    }
+    mc_wait(0, md_st + MD_EXIT, e, 0);
+    return 0;
+}
 
 @trusted("mc harness: v2's reader slots: each released once") fn v2e_release(s: u64) -> u64 {
     if s == 0 || s >= 64 || ((md_rel >> s) & 1) == 1 {
