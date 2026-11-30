@@ -589,6 +589,10 @@ var ow_vb: [u64; OW_V];
                 sf_viol(98, tok_line[t]);
             }
         }
+        if tok_kind[t] == TK_IDENT && tok_val[t] == S_CALL2 && sf_isp(t + 1, P_LP) {
+            // a call2 into a JIT entry passes its model's slots (tl0c/jitent.tl)
+            je_own(i, t + 1);
+        }
         if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) {
             let f = tok_val[t];
             if f >= SYM_CAP {
