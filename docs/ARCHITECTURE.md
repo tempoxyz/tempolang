@@ -3525,9 +3525,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tempo.tl` | `tp_if_set_account` | node state interface: the embedder's state_set_account |
 | `src-tl/exec/tempo.tl` | `tp_if_set_cc` | node state interface: the embedder's state_set_config_commitment |
 | `src-tl/exec/tempo.tl` | `tp_if_sstore` | node state interface: the embedder's state_sstore |
-| `src-tl/exec/tempo.tl` | `tp_if_precompile_call` | node seam: the embedder's tempo_precompile_call |
 | `src-tl/exec/tempo.tl` | `tp_if_account_call` | node seam: the embedder's tempo_account_call |
 | `src-tl/exec/tempo.tl` | `tp_sxcode` | sx_code[s] maps sx_clen[s] bytes (account s's code); halts unless n == sx_clen[s] |
+| `src-tl/exec/tempo.tl` | `tp_envx` | tp_env_ext is 0 or the env exec_block_begin was given (its only assignment, under that function's @span(env, TPE_SIZE)); halts on 0 |
 | `src-tl/exec/tempo.tl` | `tp_pcw_is` | passes state.tl's 32-byte address cell i (i < SX_MAXA) |
 | `src-tl/exec/tempo.tl` | `tp_cd_get` | tp_cdp[k] and tp_cdl[k] are stored together only by tp_cd_set, whose @span(p, n) proved the n bytes (arena memory stays mapped); halts unless n is tp_cdl[k] |
 | `src-tl/exec/tempo.tl` | `px_efg` | px_ef is 0 or the TP_SXSB-byte block px_begin allocated (its only assignment); halts on 0 |

@@ -486,7 +486,6 @@ src-tl/exec/tempo.tl	tp_if_set_code	hook	regions
 src-tl/exec/tempo.tl	tp_if_set_account	hook	regions
 src-tl/exec/tempo.tl	tp_if_set_cc	hook	regions
 src-tl/exec/tempo.tl	tp_if_sstore	hook	regions
-src-tl/exec/tempo.tl	tp_if_precompile_call	hook	regions
 src-tl/exec/tempo.tl	tp_if_account_call	hook	regions
 src-tl/exec/tempo.tl	tp_sxcode	region_global	regions
 src-tl/exec/tempo.tl	tp_pcw_is	region_param	regions
