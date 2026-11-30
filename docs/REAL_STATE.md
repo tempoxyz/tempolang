@@ -8,6 +8,45 @@ load on one lone validator each.
 
 **Nov 29 2026, 1812e072:** r3 (the state-root workers xe, the in-memory node and disk3 share) computed wrong state roots on long runs: a leaf's 8-bit block tag aliased every 256 blocks, so long-lived r3 workers missed dirty leaves. Every result below measured on a binary older than 1812e072 does not count, verified or not, until rerun on 1812e072 or later. That covers M2f (630a535a), X1 (f049e15b), X-M3a (be06ba86), the networked N3 matrix (d31c6a21) and everything before them.
 
+## xe milestone X-M4 (29a20b37): the verified 100k row (2026-11-29)
+
+**xe includes 104,642 tx/s at 150k offered, every chain imported by a full validator that computes its roots without r3.**
+Main 29a20b37 (admission in a process of its own by default, past the r3 fix 1812e072). One m4-metal-large in AMS
+(EPYC 9254, performance governor, loopback NOTRACK), clock gate before every run (cores 0-7: 4,049-4,074 MHz, none
+dropped). xe_box.sh's method: bloat1gf, txgen tip20 on the node's box (TXGEN_PIPES=4, TXGEN_CPUS=8-23,32-47),
+cold phase 60 s, `--max-pending 0`, node CPUS=0-7, MEM_CAP=24G (memory.max 25.77 GB), COLD=1. Three rounds rotating
+the arm order.
+
+- **xe**: `FULL_R3=1 STATE_FILES=xe` bundle; TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144
+  TL_RPCW=8 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 (4 r3 workers, the default; the admission process, the default).
+- **in-memory node**: `STATE_FILES=full` at the same commit, its defaults plus TL_RPC_HOLD=110000 TL_POOL_PENDING=120000.
+- **Rust tempo** 1.19.0.
+- **Verifier**: every tempolang run's block store (LOAD_STORE) replayed block by block, every root checked, twice: by
+  xe_box.sh run's own verify (the run's STATE_FILES=full bundle, TL_FULL_R3 only a run argument), and again after the
+  load by a STATE_FILES=full bundle packed with FULL_R3=0 (store/state_r3_none.tl: r3 not linked) at 29a20b37 under
+  TL_FULL_R3=0. Both: all_ok in 12 of 12 runs, and no verify log contains 'state_full: r3 roots'.
+
+CPU per transaction is the node's CPU over the run divided by (tx/s x 60 s).
+
+| 150k offered | Included tx/s (3 runs) | Median | Block p50 / p99 | CPU / tx | cgroup peak | Chain import |
+|---|---|---|---|---|---|---|
+| **xe** | 104,082 / 104,642 / 105,022 | **104,642** (2.80x in-memory, 5.03x Rust) | 246-249 / 415-424 ms | 62-63 us | 25.77 GB (memory.max) | all_ok 3/3 |
+| in-memory node | 37,324 / 37,352 / 37,449 | **37,352** | 318-319 / 428 ms | 98 us | 25.77 GB (memory.max) | all_ok 3/3 |
+| Rust tempo | 20,697 / 20,823 / 21,223 | **20,823** | 290-291 / 475-476 ms | 370-379 us | 14.5-14.7 GB | |
+
+| 50k offered | Included tx/s (3 runs) | Median | Block p50 / p99 | CPU / tx | cgroup peak | Chain import |
+|---|---|---|---|---|---|---|
+| **xe** | 48,243 / 48,280 / 48,373 | **48,280** | 343-346 / 428-429 ms | 55-60 us | 24.0-24.3 GB | all_ok 3/3 |
+| in-memory node | 37,792 / 37,827 / 37,907 | **37,827** | 315-319 / 428 ms | 93 us | 25.77 GB (memory.max) | all_ok 3/3 |
+| Rust tempo | 20,650 / 21,184 / 21,824 | **21,184** | 287-290 / 475-512 ms | 357-384 us | 14.7-14.8 GB | |
+
+- No OOM and no node exit in any of the 18 runs.
+- Over X-M3b (688a339e, 81,498) xe gains +28% at 150k at 40% less CPU per transaction (62 against 102-108 us); its block
+  p50 falls from ~341 to ~248 ms. The 50k row is bound by what one 50k offer delivers.
+- xe is a lone-validator mode (multi-validator networks fall back to the current propose path).
+- The r3-free re-verify first failed at block 1 (validator exit 8, empty log) in every other run: replays started
+  back to back, before the previous replay's validator had released its port. Spaced 20 s apart, all six passed.
+
 ## Review finding: the general segment's RLP round-trip and strike re-runs cost nothing measurable (2026-11-30; rejected, no change)
 
 Scope: a lone validator, tip20 hot shape, bloat1gf, 60 s cold phase at 150k offered.
