@@ -264,7 +264,11 @@ sealed Tip20Addr = np_is_tip20(a20);
 // T4+ (storage/evm.rs skip_cold_load): once the static part is paid, a
 // slot that is not warm while the frame has less gas than the cold
 // surcharge is not loaded at all and the access runs out of gas; its
-// account is still warmed. 1 when that happens to a20 / k32.
+// account is still warmed. 1 when that happens to a20 / k32. An account
+// with no slot in state.tl yet has no warm storage, so the access is
+// skipped without making it one (sx_lookup, as evm.tl ev_cold_acct_skip):
+// the warming would be taken back with the failed call, and the account
+// table only takes accounts whose cold surcharge was paid.
 // The charged accessors' raw lookups (docs/PROPERTIES.md, @after): every
 // call of these comes after an ev_use (a gas charge) on every path of its
 // caller (132 otherwise), and the accessors that use them (np_sload,
@@ -286,7 +290,10 @@ sealed Tip20Addr = np_is_tip20(a20);
     }
     let aw = np_tw(60);
     w_from_be(aw, a20, 0, 20);
-    let ai = sx_slot(aw);
+    if sx_lookup(aw) == 0 {
+        return 1;
+    }
+    let ai = sx_slot(aw);        // the slot it has
     let kw = np_tw(61);
     w_from_be(kw, k32, 0, 32);
     let e = sx_sfind(0, ai, kw, 0);
@@ -612,20 +619,42 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
     return np_sstore(a20, k, v32);
 }
 
+// 1 when the account at word aw is warm in this transaction, read without
+// making it a slot: its slot's flag, or with no slot yet, whether its slot
+// would start warm (a precompile: tempo.tl tp_miss_acct).
+@total @span(aw, 32) fn np_acct_warm(aw: u64) -> u64 {
+    let f = sx_lookup(aw);
+    if f == 0 {
+        if tp_pcw_on == 1 && tp_pcw_is_s(aw) == 1 {
+            return 1;
+        }
+        return 0;
+    }
+    if f > SX_MAXA {
+        return 0;
+    }
+    return sx_warm[f - 1];
+}
+
 // with_account_info: sets np_flag = 1 when a20 has code (non-empty code hash;
 // code a lazy witness left out, tp_cmiss, has a non-empty hash).
+// The cold surcharge is charged before the account takes a slot in
+// state.tl, so an account the frame cannot pay for is not read and takes
+// no slot (with_loaded_account's skip of a cold load); the gas charged and
+// the out-of-gas answer are the same either way.
 @total fn np_acct_code(a20: u64) -> PcStatus {
     if ev_use(gp(GP_WARM)) == 0 {
         return PcStatus.Oog;
     }
     let aw = np_tw(62);
     w_from_be(aw, a20, 0, 20);
-    let i = sx_slot(aw);
-    if sx_warm_acct(i) {
+    if np_acct_warm(aw) == 0 {
         if ev_use(wsub(gp(GP_COLD_ACCOUNT), gp(GP_WARM))) == 0 {
             return PcStatus.Oog;
         }
     }
+    let i = sx_slot(aw);
+    sx_warm_acct(i);
     np_flag = 0;
     if acct_code_len(i) > 0 || tp_cmiss[i] == 1 {
         np_flag = 1;
