@@ -438,5 +438,12 @@ sb_emit $ax "$impl" "$ds" txgen_remote "$_tr" bool
 sb_emit $ax "$impl" "$ds" node_exit "$NODE_EXIT" 1
 sb_emit $ax "$impl" "$ds" peak_rss_bytes "$SB_PEAK_RSS" B
 sb_emit $ax "$impl" "$ds" cgroup_peak_bytes "$SB_CG_PEAK" B
+# the cgroup's memory.max (MEM_CAP; "max" when uncapped: null) and its
+# memory.events high, max and oom counts (scripts/storage/lib.sh sb_collect)
+case $SB_CG_MAX in *[!0-9]*) SB_CG_MAX= ;; esac
+sb_emit $ax "$impl" "$ds" cgroup_mem_max_bytes "$SB_CG_MAX" B
+sb_emit $ax "$impl" "$ds" cgroup_high_events "$SB_CG_HIGHEV" 1
+sb_emit $ax "$impl" "$ds" cgroup_max_events "$SB_CG_MAXEV" 1
+sb_emit $ax "$impl" "$ds" cgroup_oom_events "$SB_CG_OOMEV" 1
 sb_emit $ax "$impl" "$ds" cpu_ms "$SB_CPU_MS" ms
 rm -rf "$dd"
