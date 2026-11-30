@@ -11,4 +11,4 @@ fix="d3fill (v3t_own, V3Own until fork, the MADV_WIPEONFORK handle; d3_rd routes
 file=store/v3_rt.tl
 edit='s/if p <= 18446744073709547520 && syscall6\(28, p, 4096, 18, 0, 0, 0\) == 0 \{/if p <= 18446744073709547520 {/'
 test='sh tests/conc/run.sh v3_fork'
-want='mc: error writers store/v3_rt.tl:1104 p1 '
+want='mc: error writers store/v3_rt.tl:1243 p1 '
