@@ -241,13 +241,16 @@ var xsn_miss: u64;
 // its slots and why (XsnPw).
 var xsn_pn: u64;
 var xsn_pwhy: XsnPw;
-var xsn_prate: u64;            // the rate it was sized for (tx/s)
+var xsn_prate: u64;            // the rate it was sized for (tx/s; 0: TL_XE_POOL_RATE not set)
 var xsn_prv: u64;              // the target rate xe_adm_size used (for xe_in.tl's log line)
 var xsn_pmem: u64;             // memory.max (bytes; 0: unlimited or unreadable)
 var xsn_k_pool: [u8; 16] = "TL_XE_POOL=";
 var xsn_k_prate: [u8; 24] = "TL_XE_POOL_RATE=";
-var xsn_cgp: [u8; 32] = "/sys/fs/cgroup/memory.max";
+var xsn_cgp: [u8; 32] = "/sys/fs/cgroup/memory.max";   // the cgroup root's (also the mount's prefix, 14 bytes, and suffix)
 var xsn_cgb: [u8; 64];
+var xsn_cgs: [u8; 24] = "/proc/self/cgroup";
+var xsn_cgl: [u8; 4096];       // /proc/self/cgroup's lines
+var xsn_cgq: [u8; 512];        // this process's cgroup's memory.max path, NUL-ended
 var xsn_m_pool: [u8; 32] = "node: xe pool slots=";
 var xsn_m_by: [u8; 8] = " by=";
 var xsn_m_w0: [u8; 8] = "floor";
@@ -258,23 +261,22 @@ var xsn_m_rate: [u8; 16] = " rate=";
 var xsn_m_mem: [u8; 24] = " memory_max=";
 var xsn_m_mb: [u8; 16] = " slab_mb=";
 const XSN_PSECS = 2;           // seconds of the target rate the pool holds
-const XSN_PRATE = 200000;      // the target rate (tx/s) without TL_XE_POOL_RATE
 const XSN_PMEMDIV = 50;        // the pool spends at most 1/50 (2%) of memory.max
 const XSN_POMIN = 65536;       // TL_XE_POOL at least (room for the leader's general slots and a worker's ring)
 enum XsnPw {
-    Floor, // the floor (XAD_PMIN), also when memory.max is unlimited or unreadable
-    Rate, // XSN_PSECS of the target rate
+    Floor, // the floor (XAD_PMIN): the default without TL_XE_POOL_RATE, also when memory.max is unlimited or unreadable
+    Rate, // XSN_PSECS of TL_XE_POOL_RATE
     Mem, // capped by memory.max
     Env, // TL_XE_POOL
 }
 
-// This cgroup's memory.max in bytes (cgroup v2), 0 when unlimited ("max")
-// or unreadable.
-fn xsn_memmax() -> u64 {
+// The memory.max file at path p (NUL-ended) in bytes, 0 when unlimited
+// ("max"), 2^64 - 1 when it is unreadable.
+fn xsn_mm_read(p: u64) -> u64 {
     let b = bufaddr(xsn_cgb);
-    let n = sys_read_file(bufaddr(xsn_cgp), b, 64);
+    let n = sys_read_file(p, b, 64);
     if n == 18446744073709551615 || n == 0 || n > 63 {
-        return 0;
+        return 18446744073709551615;
     }
     let v = 0;
     let i = 0;
@@ -289,24 +291,95 @@ fn xsn_memmax() -> u64 {
         v = v * 10 + (c - '0');
         i = i + 1;
     }
-    if i == 0 {
+    return v;
+}
+
+// This process's cgroup's memory.max path into xsn_cgq: /sys/fs/cgroup,
+// the path of /proc/self/cgroup's cgroup v2 line ("0::<path>"), then
+// /memory.max. 1, or 0 when there is none to read (no such line, the root
+// cgroup "/", or a path that does not fit).
+fn xsn_cgpath() -> u64 {
+    let n = sys_read_file(bufaddr(xsn_cgs), bufaddr(xsn_cgl), 4095);
+    if n == 18446744073709551615 || n == 0 || n > 4095 {
+        return 0;
+    }
+    // the v2 line: "0::" at a line's start
+    let s = 0;
+    let i = 0;
+    while i + 3 < n && i < 4092 fuel 4096 {
+        if (i == 0 || xsn_cgl[i - 1] == 10) && xsn_cgl[i] == '0' && xsn_cgl[i + 1] == ':' && xsn_cgl[i + 2] == ':' {
+            s = i + 3;
+            break;
+        }
+        i = i + 1;
+    }
+    let b = s;                 // the path's first byte
+    if b == 0 || b >= n || b > 4094 || xsn_cgl[b] != '/' {
+        return 0;
+    }
+    let q = b;
+    while q < n && q < 4095 && xsn_cgl[q] != 10 fuel 4096 {
+        q = q + 1;
+    }
+    let m = wsub(q, b);        // the path's bytes
+    // the root cgroup's is the root file; the path's room: 14 + it + 11 + NUL
+    if m < 2 || m > 480 {
+        return 0;
+    }
+    let k = 0;
+    while k < 14 fuel 14 {
+        xsn_cgq[k] = xsn_cgp[k];
+        k = k + 1;
+    }
+    let j = 0;
+    while j < m && j < 480 && b + j < 4095 fuel 4096 {
+        xsn_cgq[(14 + j) & 511] = xsn_cgl[(b + j) & 4095];
+        j = j + 1;
+    }
+    k = 14 + j;
+    let t = 14;
+    while t < 25 && k < 510 fuel 11 {
+        xsn_cgq[k & 511] = xsn_cgp[t & 31];
+        k = k + 1;
+        t = t + 1;
+    }
+    xsn_cgq[k & 511] = 0;
+    return 1;
+}
+
+// This process's cgroup's memory.max in bytes (cgroup v2): its own
+// cgroup's file, which /proc/self/cgroup names; when that is unlimited
+// ("max") or unreadable, the cgroup root's; 0 when that is unlimited or
+// unreadable too.
+fn xsn_memmax() -> u64 {
+    let v = 18446744073709551615;
+    if xsn_cgpath() == 1 {
+        v = xsn_mm_read(bufaddr(xsn_cgq));
+    }
+    if v == 0 || v == 18446744073709551615 {
+        v = xsn_mm_read(bufaddr(xsn_cgp));
+    }
+    if v == 18446744073709551615 {
         return 0;
     }
     return v;
 }
 
-// The pool's slots: TL_XE_POOL when set (XSN_POMIN .. XAD_PMAX); else
-// XSN_PSECS seconds of TL_XE_POOL_RATE (default XSN_PRATE tx/s), at most
+// The pool's slots: TL_XE_POOL when set (XSN_POMIN .. XAD_PMAX); else,
+// when TL_XE_POOL_RATE is set, XSN_PSECS seconds of that rate, at most
 // what 1/XSN_PMEMDIV of the cgroup's memory.max buys at XAD_SLOTCOST bytes
 // a slot (shared slab and rings, admission's and the leader's private
-// tables), at least XAD_PMIN (also when memory.max is unlimited or
-// unreadable), at most XAD_PMAX. Once; logged.
+// tables), at least XAD_PMIN; else XAD_PMIN (the default, also when
+// memory.max is unlimited or unreadable); at most XAD_PMAX. Once; logged.
 fn xe_adm_size() -> u64 {
     if xsn_pn != 0 {
         return xsn_pn;
     }
     let want = imp_env(bufaddr(xsn_k_pool), 11, 0);
-    let rate = imp_env(bufaddr(xsn_k_prate), 16, XSN_PRATE);
+    // a rate only when TL_XE_POOL_RATE sets one: without it the floor
+    // (larger pools measured no tx/s or memory difference at 150k-200k
+    // offered)
+    let rate = imp_env(bufaddr(xsn_k_prate), 16, 0);
     if rate > 1000000000 {
         rate = 1000000000;
     }
@@ -320,7 +393,7 @@ fn xe_adm_size() -> u64 {
             n = XSN_POMIN;
         }
         why = XsnPw.Env;
-    } else if xsn_pmem != 0 {
+    } else if rate != 0 && xsn_pmem != 0 {
         let r = XSN_PSECS * rate;
         let m = xsn_pmem / XSN_PMEMDIV / XAD_SLOTCOST;
         if r > XAD_PMIN || m > XAD_PMIN {
