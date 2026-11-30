@@ -222,6 +222,21 @@ gzip -dc tests/node/rpc_trace_edge/requests.jsonl.gz > "$OUT/te_q"
 grep '^rpc ' "$OUT/te_log" | cut -c5- > "$OUT/te_tl"
 echo "rpc_trace_edge: blocks state=ok $(grep -c '^blk [1-9].* state=ok' "$OUT/te_log")/$(grep -c '^blk [1-9]' "$OUT/te_log")" >> "$OUT/actual"
 gzip -dc tests/node/rpc_trace_edge/rust.jsonl.gz | paste -d '\t' "$OUT/te_q" - "$OUT/te_tl" | awk -F '\t' '{ m = $1; sub(/.*"method":"/, "", m); sub(/".*/, "", m); t[m]++; if ($2 == $3) k[m]++; else if (bad++ < 3) print "rpc_trace_edge mismatch " NR ": rust " substr($2, 1, 300) " tl " substr($3, 1, 300) > "/dev/stderr" } END { for (x in t) printf "rpc_trace_edge: %s %d/%d\n", x, k[x], t[x] | "sort" }' >> "$OUT/actual" 2>> "$OUT/mis"
+# A traced call past the tracer's frame table (exec/trace.tl TR_MAXF,
+# 262,144 frames: a loop of STATICCALLs to the caller under 50M gas opens
+# about 390,000) answers the response-size error with each tracer instead
+# of stopping the follower, which then answers eth_chainId. reth keeps no
+# frame table and answers such a trace in full while it fits its 160 MB
+# response cap, so these answers are tl's own, not the Rust node's.
+TX=0x00000000000000000000000000000000000f4a3e
+TF='{"from":"0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266","to":"'$TX'","gas":"0x2faf080"}'
+TO='{"'$TX'":{"code":"0x5b5f5f5f5f325afa505f56"}}'
+{ echo "H 0"; gzip -dc tests/node/rpc_call/input.txt.gz | grep -v '^J '
+  echo 'J {"jsonrpc":"2.0","id":1,"method":"debug_traceCall","params":['"$TF"',"latest",{"tracer":"callTracer","stateOverrides":'"$TO"'}]}'
+  echo 'J {"jsonrpc":"2.0","id":2,"method":"debug_traceCall","params":['"$TF"',"latest",{"tracer":"prestateTracer","stateOverrides":'"$TO"'}]}'
+  echo 'J {"jsonrpc":"2.0","id":3,"method":"trace_call","params":['"$TF"',["trace"],"latest",'"$TO"']}'
+  echo 'J {"jsonrpc":"2.0","id":4,"method":"eth_chainId","params":[]}'; } | "$OUT/follow_full" | grep '^rpc ' | cut -c5- > "$OUT/tf_tl" || :
+echo "rpc_trace_frames: size errors $(grep -c '"code":-32008' "$OUT/tf_tl")/3, then $(grep -c '"id":4,"result"' "$OUT/tf_tl") answer" >> "$OUT/actual"
 # State and block overrides (node/rpc_override.tl): tests/node/rpc_override's
 # requests on the rpc_call chain after block 9; byte for byte.
 gzip -dc tests/node/rpc_override/requests.jsonl.gz > "$OUT/ov_q"

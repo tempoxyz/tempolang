@@ -486,6 +486,14 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
 }
 
 fn trf_result() -> u64 {
+    // A transaction that opened more than TR_MAXF frames has no complete
+    // trace (exec/trace.tl tr_enter drops the rest): every tracer answers
+    // the size error, as reth does for a trace past --rpc.max-response-size,
+    // never a partial trace.
+    if tr_fdrop == 1 {
+        rj_full = 1;
+        return 0;
+    }
     if trq_t == Tracer.Call {
         return trf_call_root();
     }
