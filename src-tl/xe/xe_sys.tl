@@ -258,15 +258,18 @@ var xo_ws: [u8; 16];
 }
 
 var xo_ts: [u8; 16];
-@trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte xo_ts; nanoseconds") fn xo_now() -> u64 {
+// clock_gettime(CLOCK_MONOTONIC) into its own 16-byte xo_ts: nanoseconds.
+@total fn xo_now() -> u64 {
     syscall6(228, 1, bufaddr(xo_ts), 0, 0, 0, 0);
-    return load64(bufaddr(xo_ts)) * 1000000000 + load64(bufaddr(xo_ts) + 8);
+    return wadd(wmul(load64(bufaddr(xo_ts)), 1000000000), load64(bufaddr(xo_ts) + 8));
 }
 
 var xo_cs: [u8; 16];
-@trusted("raw syscall: clock_gettime(CLOCK_PROCESS_CPUTIME_ID) into its own 16-byte xo_cs; this process's CPU time in nanoseconds") fn xo_cpu() -> u64 {
+// clock_gettime(CLOCK_PROCESS_CPUTIME_ID) into its own 16-byte xo_cs: this
+// process's CPU time in nanoseconds.
+@total fn xo_cpu() -> u64 {
     syscall6(228, 2, bufaddr(xo_cs), 0, 0, 0, 0);
-    return load64(bufaddr(xo_cs)) * 1000000000 + load64(bufaddr(xo_cs) + 8);
+    return wadd(wmul(load64(bufaddr(xo_cs)), 1000000000), load64(bufaddr(xo_cs) + 8));
 }
 
 // The CPU leaves, each one tl0c intrinsic compiled inline (tl0c/intrinsics.tl:
@@ -328,9 +331,12 @@ const XO_NTMAX = 4096;       // xo_ntcpy's n at most (a bounded call)
 // One private page that fork(2) gives every child zero-filled
 // (MADV_WIPEONFORK, Linux 4.14): a per-process handle or role word that no
 // forked copy inherits (xe_ring.tl's role).
-@trusted("raw syscalls: mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero") @span(return, 4096) fn xo_wof() -> u64 {
+// mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS),
+// then madvise(p, 4096, MADV_WIPEONFORK): 4096 private bytes that every
+// later fork's child sees as zero.
+@halts("start-up: halts when the mmap or the madvise fails") @span(return, 4096) fn xo_wof() -> u64 {
     let p = syscall6(9, 0, 4096, 3, 34, 18446744073709551615, 0);
-    if xo_bad(p) == 1 {
+    if p > 18446744073709547520 {
         exit(XO_HALT);
     }
     if syscall6(28, p, 4096, 18, 0, 0, 0) != 0 {

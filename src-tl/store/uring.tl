@@ -137,17 +137,21 @@ world uring_os { disk: ur_sys_setup, ur_sys_enter, ur_map_ring, ur_map_sqes, ur_
     return syscall6(UR_SYS_ENTER, fd, sub, minc, fl, 0, 0);
 }
 
-@trusted("raw syscall: mmap(MAP_SHARED, read and write) of the ring fd's SQ and CQ rings at offset 0; halts unless it maps n bytes") @span(return, n) fn ur_map_ring(fd: u64, n: u64) -> u64 {
+// mmap(MAP_SHARED, read and write) of the ring fd's SQ and CQ rings at
+// offset 0: n bytes.
+@halts("ring setup: halts (77) when the ring mmap fails") @span(return, n) fn ur_map_ring(fd: u64, n: u64) -> u64 {
     let m = syscall6(9, 0, n, 3, 1, fd, 0);
-    if slt(m, 0) == 1 {
+    if m > 18446744073709547520 {
         exit(77);
     }
     return m;
 }
 
-@trusted("raw syscall: mmap(MAP_SHARED, read and write) of the ring fd's 256 SQEs of 64 bytes at IORING_OFF_SQES; halts unless it maps them") @span(return, UR_SQES_BYTES) fn ur_map_sqes(fd: u64) -> u64 {
+// mmap(MAP_SHARED, read and write) of the ring fd's 256 SQEs of 64 bytes
+// at IORING_OFF_SQES.
+@halts("ring setup: halts (77) when the SQE mmap fails") @span(return, UR_SQES_BYTES) fn ur_map_sqes(fd: u64) -> u64 {
     let m = syscall6(9, 0, UR_SQES_BYTES, 3, 1, fd, UR_OFF_SQES);
-    if slt(m, 0) == 1 {
+    if m > 18446744073709547520 {
         exit(77);
     }
     return m;

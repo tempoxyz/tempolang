@@ -40,9 +40,10 @@ var vb_ah: u64;                   // argument 8: root-ahead (each put noted, pla
 var vb_spin: u64;                 // argument 9: µs the parent spends between plans           // per-block µs
 var vb_words: [u8; 300] = "v2_root_bench blocks=| slots=| accts=| R=| ms_med=| ms_mean=| ms_p90=| ms_min=| jobs=| owners=| leaves=| eoas=| first_root=| open_ms=|w0_ms share,build,apply,keccak,msgs,plan,v2r_roots=|ahead rounds=| jobs=| hits=| misses=| plan_ms=|";
 
-@trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte vb_ts; microseconds") fn vb_now() -> u64 {
+// clock_gettime(CLOCK_MONOTONIC) into its own 16-byte vb_ts: microseconds.
+@total fn vb_now() -> u64 {
     syscall6(228, 1, bufaddr(vb_ts), 0, 0, 0, 0);
-    return load64(bufaddr(vb_ts)) * 1000000 + load64(bufaddr(vb_ts) + 8) / 1000;
+    return wadd(wmul(load64(bufaddr(vb_ts)), 1000000), load64(bufaddr(vb_ts) + 8) / 1000);
 }
 
 @trusted("the argv intrinsic: at most cap <= 4000 bytes of argument i into the 4096-byte vb_arg; its length") fn vb_argv(i: u64, cap: u64) -> u64 {

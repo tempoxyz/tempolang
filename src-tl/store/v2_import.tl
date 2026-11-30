@@ -142,9 +142,11 @@ var v2i_pgk: u64;                 // V2I_PGKB: k1 | k2 per page
 // (timings only).
 world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait, v2i_pipe, v2i_wmsg, v2i_rmsg, v2i_close; disk: v2i_spool_open, v2i_pread1, v2i_pwrite1; env: v2i_ncpu; clock: v2i_now; }
 
-@trusted("raw syscall: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it") @span(return, n) fn v2i_shm(n: u64) -> u64 {
+// mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS |
+// MAP_NORESERVE): n bytes shared with the processes forked after it.
+@halts("start-up: halts when the shared mmap fails") @span(return, n) fn v2i_shm(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-    if slt(p, 0) == 1 || p == 0 {
+    if p > 18446744073709547520 || p == 0 {
         exit(V2I_HALT);
     }
     return p;
@@ -236,9 +238,10 @@ world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait,
     return syscall6(18, fd, src, n, off, 0, 0);
 }
 
-@trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte v2i_ms") fn v2i_now() -> u64 {
+// clock_gettime(CLOCK_MONOTONIC) into its own 16-byte v2i_ms: milliseconds.
+@total fn v2i_now() -> u64 {
     syscall6(228, 1, bufaddr(v2i_ms), 0, 0, 0, 0);
-    return load64(bufaddr(v2i_ms)) * 1000 + load64(bufaddr(v2i_ms) + 8) / 1000000;
+    return wadd(wmul(load64(bufaddr(v2i_ms)), 1000), load64(bufaddr(v2i_ms) + 8) / 1000000);
 }
 
 fn v2i_hash(cnt: u64) -> u64 {

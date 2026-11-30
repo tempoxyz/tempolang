@@ -64,9 +64,10 @@ fn gb_num(i: u64, def: u64) -> u64 {
     return v;
 }
 
-@trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte gb_ts; nanoseconds") fn gb_now() -> u64 {
+// clock_gettime(CLOCK_MONOTONIC) into its own 16-byte gb_ts: nanoseconds.
+@total fn gb_now() -> u64 {
     syscall6(228, 1, bufaddr(gb_ts), 0, 0, 0, 0);
-    return load64(bufaddr(gb_ts)) * 1000000000 + load64(bufaddr(gb_ts) + 8);
+    return wadd(wmul(load64(bufaddr(gb_ts)), 1000000000), load64(bufaddr(gb_ts) + 8));
 }
 
 @total fn gb_sim(n: u64) -> u64 {

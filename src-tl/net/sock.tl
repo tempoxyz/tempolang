@@ -145,11 +145,12 @@ world sock {
     return 0;
 }
 
-@trusted("clock_gettime(2) syscall into sk_ts") fn sk_now_us() -> u64 {
+// clock_gettime(CLOCK_REALTIME) into the 16-byte sk_ts: microseconds.
+@total fn sk_now_us() -> u64 {
     syscall6(SK_CLOCK, 0, bufaddr(sk_ts), 0, 0, 0, 0);
     let s = load64(bufaddr(sk_ts));
     let ns = load64(bufaddr(sk_ts) + 8);
-    return s * 1000000 + ns / 1000;
+    return wadd(wmul(s, 1000000), ns / 1000);
 }
 fn sk_now_ms() -> Millis { return sk_now_us() / 1000; }
 

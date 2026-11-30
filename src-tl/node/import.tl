@@ -270,7 +270,6 @@ fn imp_init(chain: SchedChain) -> u64 {
     imp_p_state_root = nd_alloc(32);
     imp_sys = nd_alloc(IMP_MAX_TX);
     imp_skip = nd_alloc(IMP_MAX_TX);
-    imp_clk = nd_alloc(16);
     imp_zero20 = nd_alloc(32);
     imp_ehash = nd_alloc(32);
     imp_bal = nd_alloc(32);
@@ -1994,7 +1993,7 @@ var imp_b_defer: u64;
 var imp_b_preal: u64;     // 32: the real hash of the parent, 0 not yet known
 var imp_skip: u64;        // 1 byte per tx
 var imp_n_skip: u64;
-var imp_clk: u64;         // 16
+var imp_clk: [u8; 16];    // clock_gettime(2)'s timespec
 
 // The monotonic clock in ms: imp_now_us / 1000, the same floor as
 // seconds * 1000 + ns / 10^6.
@@ -2014,9 +2013,10 @@ world import_os {
     disk: cr_open, cr_wr, cr_write;
 }
 // The monotonic clock in us (the parallel import's timings too).
-@bound(IMP_STEP_COST) @trusted("clock_gettime(2) (CLOCK_MONOTONIC) into imp_clk, the 16-byte arena block imp_init allocates (the arena never frees), read back as us") fn imp_now_us() -> u64 {
-    syscall6(228, 1, imp_clk, 0, 0, 0, 0);
-    return load64(imp_clk) * 1000000 + load64(imp_clk + 8) / 1000;
+// clock_gettime(CLOCK_MONOTONIC) into the 16-byte imp_clk, read back as us.
+@bound(IMP_STEP_COST) @total fn imp_now_us() -> u64 {
+    syscall6(228, 1, bufaddr(imp_clk), 0, 0, 0, 0);
+    return wadd(wmul(load64(bufaddr(imp_clk)), 1000000), load64(bufaddr(imp_clk) + 8) / 1000);
 }
 
 // The offline builder's instruction counter (drivers/node_build.tl, its

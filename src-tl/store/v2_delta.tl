@@ -131,9 +131,12 @@ world v2_delta_os { spawn: v2l_shm, v2l_getpid, v2l_alive; disk: v2l_punch_raw; 
 // the build and verify children) faults at its first touch of each page;
 // where the host's shmem honours MADV_HUGEPAGE (shmem_enabled advise, the
 // harness's TL_SHMEM_THP) a fault maps 2 MiB. Maps under 2 MiB stay as they are.
-@trusted("raw syscalls: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it; then, for n of 2 MiB or more, madvise(p, n, MADV_HUGEPAGE) of that mapping, its result ignored") @span(return, n) fn v2l_shm(n: u64) -> u64 {
+// mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS |
+// MAP_NORESERVE): n bytes shared with the processes forked after it; then,
+// for n of 2 MiB or more, madvise(p, n, MADV_HUGEPAGE), its result ignored.
+@halts("start-up: halts (78) when the shared mmap fails") @span(return, n) fn v2l_shm(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-    if slt(p, 0) == 1 || p == 0 { exit(78); }
+    if p > 18446744073709547520 || p == 0 { exit(78); }
     if n >= 2097152 { syscall6(28, p, n, 14, 0, 0, 0); }
     return p;
 }
