@@ -395,7 +395,7 @@ fn cct_moot() -> u64 {
     return cct_done[e * 3 + kind];
 }
 
-fn cct_got(kind: VoteKind, view: View, msg: u64, len: Len) -> u64 {
+@after(cwv_cert) fn cct_got(kind: VoteKind, view: View, msg: u64, len: Len) -> u64 {
     if cct_t == 0 || kind > VoteKind.Finalize {
         return 0;
     }

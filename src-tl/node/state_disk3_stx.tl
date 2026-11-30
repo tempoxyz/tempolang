@@ -2525,7 +2525,7 @@ fn d3x_child(ppid: u64) -> ! {
 // needs reserved, nothing in flight): the stager forked when TL_D3_STX=1
 // and r3 roots with forked workers. The validator then reads v2 as a
 // forked reader.
-fn d3x_open() -> u64 {
+@after(d3c_open) fn d3x_open() -> u64 {
     d3x_on = 0;
     if d3_env_num(bufaddr(d3x_key), 10, 0, 0) != 1 || d3s_up != 1 || d3s_inl != 0 || d3_store != 1 {
         return 0;

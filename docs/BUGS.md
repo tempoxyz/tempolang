@@ -342,6 +342,19 @@ poll that finds the child still running adopts its superblock anyway,
 before v2m_reap: 132) and bugrev/v2m_tt_clean_early (the TT pages' dirty
 flags cleared before the fork, so the child writes none of them: 132).
 
+The merge's other two edges and the datadir's open order (docs/TYPESTATE.md,
+V2MJob's path properties and the open order's) have none either:
+bugrev/v2m_fork_ahead (the child forked before the root-ahead rounds are
+answered: 132), bugrev/v2g_adopt_first (the given export applied before the
+adoption: 132), bugrev/v2w_recover_unopened (the WAL replayed before
+v2_open read the superblock: 132), bugrev/d3c_open_unopened (the build
+child's reader slot reserved before the open: 132) and
+bugrev/d3x_open_early (the stager forked before that slot: 132).
+
+A certificate from the network is counted and forwarded (consensus/certs.tl
+cct_got) only after cwv_cert verified it: bugrev/cct_got_unverified moves
+the forward ahead of the check in drivers/sx_validator.tl: 132.
+
 ## Planted voter bugs the model checker rejects (no past bug)
 
 The real consensus/simplex.tl with a plausible bug that compiles, rejected
