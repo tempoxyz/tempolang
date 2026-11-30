@@ -8,6 +8,35 @@ load on one lone validator each.
 
 **Nov 29 2026, 1812e072:** r3 (the state-root workers xe, the in-memory node and disk3 share) computed wrong state roots on long runs: a leaf's 8-bit block tag aliased every 256 blocks, so long-lived r3 workers missed dirty leaves. Every result below measured on a binary older than 1812e072 does not count, verified or not, until rerun on 1812e072 or later. That covers M2f (630a535a), X1 (f049e15b), X-M3a (be06ba86), the networked N3 matrix (d31c6a21) and everything before them.
 
+## xe over disk3 against xe in memory at X-M4's settings: the disk tier costs L 4.7 µs/tx (2026-11-30)
+
+One m4-metal-large (AMS, EPYC 9254; clock gate 4,059-4,060 MHz before every run), main 8202b934, scripts/engine/xe_box.sh
+defaults (bloat1gf, 150k offered, TXGEN_PIPES=4, TXGEN_CPUS=8-23,32-47, CPUS=0-7, MEM_CAP=24G, cold 60 s), run arguments
+TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=8 TL_RPC_HOLD=110000
+TL_POOL_PENDING=120000 (admission in its own process by default). xe in memory packed with FULL_R3=1 (its r3 root
+workers: an earlier in-memory row of mine, ~70.5k, was packed without them and rooted on L); xe over disk3 packed
+STATE_FILES=xe XE_COLD=disk3. Interleaved M D | D M | M D.
+
+| | included tx/s | per block (~28-31k tx): interval, build (exec / root / seal) | verify |
+|---|---|---|---|
+| xe in memory | **109,204 [103,277, 109,204, 110,054]** | 236-242 ms; 132-134 ms (99-102 / 46-50, r3 wait 23-26 / 25-26) | full validator all_ok 3 of 3; again with an r3-free full validator all_ok 3 of 3 |
+| xe over disk3 | **78,987 [78,695, 78,987, 79,060]** (-27.7%) | 322-326 ms; 194-202 ms (150-156 / 25-27 / 38-42) | disk3's replayer all_ok 3 of 3: a self-check (same root engine, VERIFY_SELF=1), not a verification |
+| xe over disk3, bloat75gf, cold / warm 60 s each | 69,994 / **71,023** | | (below) |
+
+- A full validator cannot replay disk3 chains until the v0 importer's block-0 header matches v2's (and Rust's); until
+  then disk3 rows carry only the self-check.
+- bloat75gf: no OOM, cgroup at the 24 GiB cap (page cache), 131 / 438 device bytes per transaction cold / warm, block
+  p99 831 / 1,141 ms, L's store reads 0.0007 per transaction: the warm-phase drop of f049e15b (23.8k) is gone.
+- L, perf with call chains for 30 s in one more run of each arm (107,346 in memory, 75,808 over disk3): 7.36 against
+  12.07 µs/tx. Over disk3 L spends, beyond memory's: the ring and seen fill +1.61 (the same 3 reads per transaction,
+  ~70 ns each from xe's cache against ~1 µs through a record-table miss, the nonce tables' lookup and a fill), seal +1.06
+  (d3x_build staging the block for the stager, 1.52), block begin +1.05 (the v2 view's advance), finalize and commit
+  +1.03 (d3_commit_to 1.21), the general segment +1.06 and x3's nonce and balance puts +0.79 through the record table's
+  version chains (d3_slot 2.30, bk_state_sstore 1.36 across those rows), d3_idle 0.85.
+- Page faults on L (perf -e page-faults, 30 s): 684,951 over disk3 against 1,745 in memory; 99% in d3x_build writing the
+  stager's staging ring (the copy in d3x_put_at 353k, d3x_stage_s 312k): about 0.29 a transaction, most of L's 1.55 µs/tx
+  of kernel time.
+
 ## xe over disk3 with xe's intake (TL_XE_SRC=1, admission in its own process): no store reads on L, 76.5k at bloat1gf 150k (2026-11-30)
 
 One m4-metal-large (EPYC 9254, clock gate passed: 8 busy cores at 4,060 MHz). Env for every xe arm: TL_XE=3 TL_XE_SRC=1
