@@ -715,17 +715,13 @@ fn tvs_params(f: u64, inl: u64, cb: u64) -> u64 {
                 if tvs_st != 0 {
                     return 0;
                 }
-                if inl {
-                    let ci = wadd(cb, nk);
-                    if ci >= TVS_CAV {
-                        tvs_stop(TSR_ENV);
-                        return 0;
-                    }
-                    tvs_cav[ci] = v;
-                    tvs_cn = ci + 1;
-                } else {
-                    tvc_arg(TVC_SRC, v);
+                let ci = wadd(cb, nk);
+                if ci >= TVS_CAV {
+                    tvs_stop(TSR_ENV);
+                    return 0;
                 }
+                tvs_cav[ci] = v;
+                tvs_cn = ci + 1;
                 nk = wadd(nk, 1);
             }
             k = k + 1;
@@ -736,6 +732,16 @@ fn tvs_params(f: u64, inl: u64, cb: u64) -> u64 {
             return 0;
         }
         if inl == 0 {
+            // the arguments, pushed only now (nested calls pushed theirs)
+            let j = 0;
+            while j < nk && j < 64 fuel 64 {
+                let ci = wadd(cb, j);
+                if ci < TVS_CAV {
+                    tvc_arg(TVC_SRC, tvs_cav[ci]);
+                }
+                j = j + 1;
+            }
+            tvs_cn = cb;
             let res = tvc_eff_call(TVC_SRC, f);
             if rc_noret(s) {
                 // a callee that never returns ends the path
@@ -763,7 +769,18 @@ fn tvs_params(f: u64, inl: u64, cb: u64) -> u64 {
         tvs_tp = b;
         tvs_rflag = 0;
         tvs_rv = tvt_k(0);
-        tvs_block(dep - 1);
+        tvs_adv();
+        // an accessor guard the checker proved false at this call is not
+        // compiled (gen.tl t0_gd_skip): assumed false here
+        let nt = 0;
+        if lp >= 1 {
+            nt = lp - 1;
+        }
+        if nt < MAX_TOK && sf_pvs[nt] == 4 && f < SF_FN && sf_bs[f] == b && sf_gd_fn(f) && sf_gdz > b + 1 && sf_gdz < MAX_TOK {
+            tvs_tp = sf_gdz;
+            tvs_nassume = wadd(tvs_nassume, 1);
+        }
+        tvs_body(dep - 1);
         let r = tvs_rv;
         if tvs_rflag == 0 {
             r = tvt_k(0);
@@ -895,6 +912,15 @@ fn tvs_skipblock() -> u64 {
         return 0;
     }
     if tvs_wantp(P_LB) == 0 {
+        return 0;
+    }
+    return tvs_body(dep - 1);
+}
+
+// The statements of a block whose "{" is behind, to its "}".
+@rec(TVS_DEP) fn tvs_body(dep: u64) -> u64 {
+    if dep == 0 {
+        tvs_stop(TSR_DEEP);
         return 0;
     }
     let en0 = tvs_en;
