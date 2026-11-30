@@ -1022,6 +1022,19 @@ build0 sums < tests/safety/pv_taint_ret.tl => tests/safety/pv_taint_ret.sums
 # (pv_taint_same: per-function sums as before the narrower rules).
 check0 < tests/safety/pv_taint_same.tl => tests/safety/pv_taint_same.report
 build0 sums < tests/safety/pv_taint_same.tl => tests/safety/pv_taint_same.sums
+# Unchecked roots (@trusted) still mark: they check no region end on entry.
+check0 < tests/safety/pv_taint_callee_u.tl => tests/safety/pv_taint_callee_u.report
+build0 sums < tests/safety/pv_taint_callee_u.tl => tests/safety/pv_taint_callee_u.sums
+check0 < tests/safety/pv_taint_caller_u.tl => tests/safety/pv_taint_caller_u.report
+build0 sums < tests/safety/pv_taint_caller_u.tl => tests/safety/pv_taint_caller_u.sums
+check0 < tests/safety/pv_taint_global_u.tl => tests/safety/pv_taint_global_u.report
+build0 sums < tests/safety/pv_taint_global_u.tl => tests/safety/pv_taint_global_u.sums
+check0 < tests/safety/pv_taint_global_per_u.tl => tests/safety/pv_taint_global_per_u.report
+build0 sums < tests/safety/pv_taint_global_per_u.tl => tests/safety/pv_taint_global_per_u.sums
+check0 < tests/safety/pv_taint_global_copy_u.tl => tests/safety/pv_taint_global_copy_u.report
+build0 sums < tests/safety/pv_taint_global_copy_u.tl => tests/safety/pv_taint_global_copy_u.sums
+check0 < tests/safety/pv_taint_global_decl_u.tl => tests/safety/pv_taint_global_decl_u.report
+build0 sums < tests/safety/pv_taint_global_decl_u.tl => tests/safety/pv_taint_global_decl_u.sums
 # Accessor guards (tl0c/safety.tl sf_gd_call): "guards proven P kept K",
 # the inlined accessors' halting ifs the checker proved false at the call.
 check0 < tests/safety/gd_sums.tl => tests/safety/gd_sums.report

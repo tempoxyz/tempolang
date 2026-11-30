@@ -1,3 +1,7 @@
+// Now that a checked function checks a @span some call leaves unproven at
+// its entry (gen.tl t0_span_entry), dset is checked rather than marked and
+// dload is proven; pv_taint_global_decl_u.tl has the mark below with dset
+// unchecked.
 // Taint rule 5 per span global for a declared one: dset stores its
 // parameter into the declared span global d, and tset (@trusted) passes it
 // a pointer with no span, so d's region rests on nothing and dload keeps

@@ -1,3 +1,7 @@
+// Now that a checked function checks a @span some call leaves unproven at
+// its entry (gen.tl t0_span_entry), gset is checked rather than marked and
+// gload's g + 9 is proven too; pv_taint_global_per_u.tl has the per-global
+// marks below with gset unchecked.
 // Taint rule 5 per span global (tl0c/safety.tl sf_pv_taint): g is
 // unsound (gset stores keep's result while tset, @trusted, passes gset a
 // pointer with no span), h is sound (hset's only caller proves its span).
