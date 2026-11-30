@@ -396,7 +396,7 @@ fn tvc_fn(i: u64) -> u64 {
             tvc_why = v;
             return 1;
         }
-        if v != 0 {
+        if v != 0 && tvp_infeasible() == 0 {
             tvc_why = v;
             return 2;
         }

@@ -51,6 +51,7 @@ fn tvp_path_begin() -> u64 {
     tvp_fi = 0;
     tvp_gen = wadd(tvp_gen, 1);
     tvp_nl = 0;
+    tvp_nprop = 0;
     tvp_nassume = 0;
     return 0;
 }
@@ -330,6 +331,29 @@ fn tvp_derive(b: u64) -> u64 {
 // Learn base predicate b = v: its bounds.
 fn tvp_learn(b: u64, v: u64) -> u64 {
     tvp_fset(b, v);
+    return tvp_lbounds(b, v);
+}
+
+// Re-apply every fact's bounds (a later fact may tighten an earlier one's
+// operands): 2 rounds.
+var tvp_nprop: u64;
+fn tvp_propagate() -> u64 {
+    let r = 0;
+    while r < 2 fuel 2 {
+        let n = tvp_nl;
+        let i = 0;
+        while i < n && i < TVP_DV fuel TVP_DV {
+            tvp_lbounds(tvp_lp[i], tvp_lv[i]);
+            i = i + 1;
+        }
+        r = r + 1;
+    }
+    tvp_nprop = tvp_nl;
+    return 0;
+}
+
+// The bounds base predicate b = v gives.
+fn tvp_lbounds(b: u64, v: u64) -> u64 {
     let k = tvt_kind(b);
     if k == TVK_ULT {
         let x = tvt_ta(b);
@@ -368,11 +392,23 @@ fn tvp_learn(b: u64, v: u64) -> u64 {
             tvp_bound(y, 0, tvp_hi(x));
         }
     }
-    if k == TVK_EQ && v == 1 {
+    if k == TVK_EQ {
         let x = tvp_offatom(tvt_ta(b));
         if x != 0 {
             let c = wsub(0, tvp_dk);
-            tvp_bound(x, c, c);
+            if v == 1 {
+                tvp_bound(x, c, c);
+            } else {
+                // x != c trims an end of x's range at c
+                let lo = tvp_lo0(x);
+                let hi = tvp_hi0(x);
+                if lo == c && c < TVT_MAXK {
+                    tvp_bound(x, c + 1, TVT_MAXK);
+                }
+                if hi == c && c > 0 {
+                    tvp_bound(x, 0, c - 1);
+                }
+            }
         }
     }
     return 0;
@@ -388,6 +424,10 @@ fn tvp_known(p: u64) -> u64 {
     let v = tvp_fget(b);
     if v == 2 {
         v = tvp_derive(b);
+        if v == 2 && tvp_nprop != tvp_nl {
+            tvp_propagate();
+            v = tvp_derive(b);
+        }
         if v != 2 {
             tvp_learn(b, v);
         }
@@ -436,6 +476,42 @@ fn tvp_decide(p: u64) -> u64 {
     tvp_fi = f + 1;
     tvp_learn(b, v);
     return v ^ n;
+}
+
+// Is this path infeasible: a fact its later facts' bounds contradict?
+fn tvp_infeasible() -> u64 {
+    tvp_propagate();
+    let n = tvp_nl;
+    let i = 0;
+    while i < n && i < TVP_DV fuel TVP_DV {
+        let b = tvp_lp[i];
+        let v = tvp_lv[i];
+        let k = tvt_kind(b);
+        if k == TVK_ULT {
+            let x = tvt_ta(b);
+            let y = tvt_tb(b);
+            if v == 1 && tvp_lo(x) >= tvp_hi(y) {
+                return 1;
+            }
+            if v == 0 && tvp_hi(x) < tvp_lo(y) {
+                return 1;
+            }
+        }
+        if k == TVK_EQ {
+            let x = tvp_offatom(tvt_ta(b));
+            if x != 0 {
+                let c = wsub(0, tvp_dk);
+                if v == 1 && (c < tvp_lo(x) || c > tvp_hi(x)) {
+                    return 1;
+                }
+                if v == 0 && tvp_lo(x) == c && tvp_hi(x) == c {
+                    return 1;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
 }
 
 // Print the current path's decisions: a 1 or 0 per fork, '-' if none.

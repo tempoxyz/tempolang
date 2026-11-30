@@ -670,6 +670,23 @@ fn tvt_eq(a: u64, b: u64) -> u64 {
     if tvt_kind(d) == TVK_BOOL {
         return tvt_notp(tvt_ta(d));
     }
+    // mulhi(a, b) == 0 is not cmul(a, b) (mul's CF)
+    if tvt_kind(d) == TVK_MULHI {
+        let ma = tvt_ta(d);
+        let mb = tvt_tb(d);
+        if tvt_isk(ma) == 0 && tvt_isk(mb) == 0 {
+            return tvt_notp(tvt_node(TVK_CMUL, ma, mb, 0));
+        }
+        let x = ma;
+        let c = tvt_kval(mb);
+        if tvt_isk(ma) {
+            x = mb;
+            c = tvt_kval(ma);
+        }
+        if c >= 2 && tvt_kind(x) != TVK_BOOL {
+            return tvt_node(TVK_ULT, x, tvt_k(TVT_MAXK / c + 1), 0);
+        }
+    }
     // x >> s == 0 is x < 2^s
     if tvt_kind(d) == TVK_SHR && tvt_isk(tvt_tb(d)) {
         let sh = tvt_kval(tvt_tb(d));
