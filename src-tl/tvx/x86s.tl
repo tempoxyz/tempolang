@@ -911,3 +911,1188 @@ fn tvx86_put_bytes(p: u64, n: u64, lim: u64) -> u64 {
     }
     return 0;
 }
+
+// ==== the symbolic executor ====
+
+// Why a path is not run (TVO_SKIP) or the code is wrong (TVO_BAD): the
+// reason codes tvx86_rname names.
+const TVX86_R_INSN = 1;       // a byte sequence the decoder does not know
+const TVX86_R_LOOP = 2;       // a backward jump (loops are v2)
+const TVX86_R_CALL2 = 3;      // call through a register (call2)
+const TVX86_R_SYSCALL = 4;    // a syscall other than exit
+const TVX86_R_VECTOR = 5;
+const TVX86_R_SYS = 6;        // cpuid, xgetbv, rdtsc, fences, movnti, lock
+const TVX86_R_FLAGS = 7;      // a flag read the lifter does not model
+const TVX86_R_STACK = 8;      // a stack address used as a value, or a frame access it does not model
+const TVX86_R_JUMP = 9;       // a jump out of the function, not to the trap
+const TVX86_R_RTCALL = 10;    // a call to code that is not a function (runtime routine)
+const TVX86_R_DIV = 11;       // a divide with rdx not 0, or a 32-bit divide
+const TVX86_R_STEPS = 12;     // the path ran past its instruction budget
+const TVX86_R_NARROW = 13;    // an 8/16/32-bit form it does not model
+const TVX86_R_ENTRY = 14;     // the function's label is outside its code
+const TVX86_R_FULL = 15;      // the effect or term tables filled
+const TVX86_B_SAVED = 20;     // BAD: a callee-saved register (or r10) not restored at ret
+const TVX86_B_RSP = 21;       // BAD: rsp at ret is not the entry rsp
+const TVX86_B_END = 22;       // BAD: execution ran off the end of the code
+const TVX86_B_TRAPPC = 23;    // BAD: executed ud2 inside a function
+
+// The outcome after a call to a callee that never returns (tl0c emits
+// nothing meaningful after it); check.tl's TVO_NORET.
+const TVX86_NORET = 7;
+
+const TVX86_STEPS = 1048576;
+const TVX86_SB = 17592186044416;      // 2^44: the raw value of the entry rsp
+const TVX86_FSN = 65536;              // frame cells (8 bytes each)
+const TVX86_FLO = 17592185522176;     // the lowest: SB - 8 * (FSN - 256)
+const TVX86_NOP = 18446744073709551615;   // no predicate (a flag not modelled)
+
+// Flag kinds: what the last flag-setting instruction was.
+const TVX86_F_UNDEF = 0;
+const TVX86_F_ADD = 1;        // fa + fb (zero-extended operands), result fr
+const TVX86_F_SUB = 2;        // fa - fb (also cmp)
+const TVX86_F_LOGIC = 3;      // and, or, xor, test: CF = OF = 0
+const TVX86_F_MUL = 4;        // fa * fb (CF only)
+const TVX86_F_RES = 5;        // ZF, SF of fr only (shifts, neg, inc, dec, adc, sbb)
+
+var tvx86_r: [u64; 16];       // register terms (or a raw stack address)
+var tvx86_rs: [u64; 16];      // 1: the register holds a stack address (raw)
+var tvx86_lb: [u64; 16];      // its low byte's term + 1 after a byte write, else 0
+var tvx86_r0: [u64; 16];      // the entry terms
+var tvx86_fv: [u64; TVX86_FSN];   // frame cells: term or raw stack address
+var tvx86_fs: [u64; TVX86_FSN];   // 1: a stack address
+var tvx86_fg: [u64; TVX86_FSN];   // the run that wrote it
+var tvx86_gen: u64;
+var tvx86_fk: u64;
+var tvx86_fa: u64;
+var tvx86_fb: u64;
+var tvx86_fr: u64;
+var tvx86_fsz: u64;
+var tvx86_fcfk: u64;          // CF: 0 from the kind, 1 tvx86_fcf, 2 not modelled
+var tvx86_fcf: u64;
+var tvx86_f10: u64;           // the flags came from an op on r10 (the depth guard)
+var tvx86_np: u64;            // this function's argument count
+var tvx86_next: u64;          // where execution continues
+var tvx86_eas: u64;           // the memory operand: 1 a frame address (raw tvx86_eav)
+var tvx86_eav: u64;
+var tvx86_badreg: u64;        // the register a TVX86_B_SAVED names
+var tvx86_fpos: [u64; MAX_FN];    // each function's entry offset
+var tvx86_ready: u64;
+var tvx86_mono: u64;          // tvx86_fpos increases
+var tvx86_ninsn: u64;         // instructions run (all paths)
+
+var tvx86_names: [u8; 512] = "insn\0loop\0call2\0syscall\0vector\0sys\0flags\0stack\0jump\0rtcall\0div\0steps\0narrow\0entry\0full\0\0\0\0\0callee-saved\0rsp\0end\0ud2\0";
+
+// Put the name of reason code c.
+fn tvx86_rname(c: u64) -> u64 {
+    let i = 0;
+    let k = 1;
+    while k < c && i < 512 fuel 512 {
+        if tvx86_names[i] == 0 {
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    let n = 0;
+    while i < 512 && tvx86_names[i] != 0 && n < 32 fuel 512 {
+        put(tvx86_names[i]);
+        i = i + 1;
+        n = n + 1;
+    }
+    if c == TVX86_B_SAVED {
+        put('-');
+        put_num(tvx86_badreg);
+    }
+    return 0;
+}
+
+// End the path: outside v1 (TVO_SKIP) or wrong (TVO_BAD).
+fn tvx86_skip(c: u64) -> u64 {
+    tvc_out(TVC_X86, TVO_SKIP, c);
+    return 0;
+}
+fn tvx86_bad(c: u64) -> u64 {
+    tvc_out(TVC_X86, TVO_BAD, c);
+    return 0;
+}
+
+// The code offset of label l, or ASM_CAP when unbound.
+@total fn tvx86_lpos(l: u64) -> u64 {
+    if l >= ASM_MAX_LABELS {
+        return ASM_CAP;
+    }
+    let v = asm_label_pos[l];
+    if v == 0 || v > ASM_CAP {
+        return ASM_CAP;
+    }
+    return v - 1;
+}
+
+// Function i's entry (its label's offset), or ASM_CAP.
+fn tvx86_entry(i: u64) -> u64 {
+    if i >= MAX_FN {
+        return ASM_CAP;
+    }
+    let s = fl_sym[i];
+    if s >= SYM_CAP {
+        return ASM_CAP;
+    }
+    return tvx86_lpos(fn_label[s]);
+}
+
+// The entry table, once per compile.
+fn tvx86_init() -> u64 {
+    if tvx86_ready != 0 {
+        return 0;
+    }
+    tvx86_ready = 1;
+    tvx86_mono = 1;
+    let i = 0;
+    let last = 0;
+    while i < n_fl && i < MAX_FN fuel MAX_FN {
+        let e = tvx86_entry(i);
+        tvx86_fpos[i] = e;
+        if i > 0 && e <= last {
+            tvx86_mono = 0;
+        }
+        last = e;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The function whose entry is code offset t, or MAX_FN.
+fn tvx86_fn_at(t: u64) -> u64 {
+    let n = n_fl;
+    if n > MAX_FN {
+        n = MAX_FN;
+    }
+    if tvx86_mono != 0 {
+        let lo = 0;
+        let hi = n;
+        let it = 0;
+        while lo < hi && it < 64 fuel 64 {
+            it = it + 1;
+            let m = lo + (hi - lo) / 2;
+            if m >= MAX_FN {
+                return MAX_FN;
+            }
+            let v = tvx86_fpos[m];
+            if v == t {
+                return m;
+            }
+            if v < t {
+                lo = m + 1;
+            } else {
+                hi = m;
+            }
+        }
+        return MAX_FN;
+    }
+    let i = 0;
+    while i < n fuel MAX_FN {
+        if tvx86_fpos[i] == t {
+            return i;
+        }
+        i = i + 1;
+    }
+    return MAX_FN;
+}
+
+// ---- values of a size ----
+
+// t's low sz bytes.
+fn tvx86_mask(t: u64, sz: u64) -> u64 {
+    if sz == 1 {
+        return tvt_zx8(t);
+    }
+    if sz == 2 {
+        return tvt_and(t, tvt_k(0xffff));
+    }
+    if sz == 4 {
+        return tvt_zx32(t);
+    }
+    return t;
+}
+
+// The largest unsigned value of sz bytes, and the largest signed one.
+@total fn tvx86_umax(sz: u64) -> u64 {
+    if sz == 1 {
+        return 0xff;
+    }
+    if sz == 2 {
+        return 0xffff;
+    }
+    if sz == 4 {
+        return 0xffffffff;
+    }
+    return 0xffffffffffffffff;
+}
+@total fn tvx86_smax(sz: u64) -> u64 {
+    return tvx86_umax(sz) >> 1;
+}
+
+// ---- registers ----
+
+// Register r's low sz bytes as a term.
+fn tvx86_greg(r: u64, sz: u64) -> u64 {
+    let i = r & 15;
+    if tvx86_rs[i] != 0 {
+        tvx86_skip(TVX86_R_STACK);
+        return tvt_k(0);
+    }
+    let lb = tvx86_lb[i];
+    if sz == 1 && lb != 0 {
+        return lb - 1;
+    }
+    return tvx86_mask(tvx86_r[i], sz);
+}
+
+// Register r = v, all 64 bits (a 32-bit write's value is zero-extended by
+// its caller).
+fn tvx86_sreg(r: u64, v: u64) -> u64 {
+    let i = r & 15;
+    tvx86_r[i] = v;
+    tvx86_rs[i] = 0;
+    tvx86_lb[i] = 0;
+    return 0;
+}
+
+// Register r gets the value v of an sz-byte write (v already its low sz
+// bytes): 4 and 8 replace it (x86 zero-extends a 32-bit write), 1 and 2
+// merge into its low bytes.
+fn tvx86_wreg(r: u64, sz: u64, v: u64) -> u64 {
+    let i = r & 15;
+    if sz >= 4 {
+        return tvx86_sreg(i, v);
+    }
+    if tvx86_rs[i] != 0 {
+        return tvx86_skip(TVX86_R_STACK);
+    }
+    let old = tvx86_r[i];
+    if sz == 1 {
+        tvx86_r[i] = tvt_or(tvt_and(old, tvt_k(0xffffffffffffff00)), v);
+        if v < 0xffffffffffffffff {
+            tvx86_lb[i] = v + 1;
+        }
+        return 0;
+    }
+    tvx86_r[i] = tvt_or(tvt_and(old, tvt_k(0xffffffffffff0000)), v);
+    tvx86_lb[i] = 0;
+    return 0;
+}
+
+// ---- the frame ----
+
+// The frame cell of raw stack address a (sz bytes), or TVX86_FSN.
+fn tvx86_cell(a: u64, sz: u64) -> u64 {
+    if sz != 8 || a < TVX86_FLO || (a & 7) != 0 {
+        return TVX86_FSN;
+    }
+    let k = (a - TVX86_FLO) / 8;
+    if k >= TVX86_FSN {
+        return TVX86_FSN;
+    }
+    return k;
+}
+
+// The frame cell k's value; tvx86_eas = 1 when it is a stack address. A
+// cell nobody wrote: a stack argument of this function (the caller pushed
+// it: argument np-1-m at entry rsp + 8 + 8m), else an unknown.
+fn tvx86_fget(k: u64) -> u64 {
+    if k >= TVX86_FSN {
+        return 0;
+    }
+    if tvx86_fg[k] == tvx86_gen {
+        tvx86_eas = tvx86_fs[k];
+        return tvx86_fv[k];
+    }
+    let a = TVX86_FLO + 8 * k;
+    let v = 0;
+    let np = tvx86_np;
+    if a >= TVX86_SB + 8 && (np == 0 || np >= 4) {
+        let m = (a - TVX86_SB - 8) / 8;
+        if m < np {
+            v = tvt_param(wsub(wsub(np, 1), m));
+        } else {
+            v = tvc_havoc(TVC_X86);
+        }
+    } else {
+        v = tvc_havoc(TVC_X86);
+    }
+    tvx86_fg[k] = tvx86_gen;
+    tvx86_fv[k] = v;
+    tvx86_fs[k] = 0;
+    tvx86_eas = 0;
+    return v;
+}
+
+fn tvx86_fset(k: u64, v: u64, s: u64) -> u64 {
+    if k >= TVX86_FSN {
+        return 0;
+    }
+    tvx86_fg[k] = tvx86_gen;
+    tvx86_fv[k] = v;
+    tvx86_fs[k] = s;
+    return 0;
+}
+
+// The decoded memory operand's address: a frame address (tvx86_eas = 1,
+// raw in tvx86_eav) or a term (tvx86_eav).
+fn tvx86_ea() -> u64 {
+    tvx86_eas = 0;
+    tvx86_eav = 0;
+    let b = tvx86_mb;
+    let x = tvx86_mi;
+    if b < 16 && tvx86_rs[b & 15] != 0 {
+        if x != TVX86_NONE {
+            return tvx86_skip(TVX86_R_STACK);
+        }
+        tvx86_eas = 1;
+        tvx86_eav = wadd(tvx86_r[b & 15], tvx86_md);
+        return 0;
+    }
+    let t = tvt_k(tvx86_md);
+    if b < 16 {
+        t = tvt_add(t, tvx86_greg(b, 8));
+    }
+    if x < 16 {
+        t = tvt_add(t, tvt_scale(tvx86_greg(x, 8), tvx86_ms));
+    }
+    tvx86_eav = t;
+    return 0;
+}
+
+// Read sz bytes at the memory operand.
+fn tvx86_rmem(sz: u64) -> u64 {
+    tvx86_ea();
+    if tvx86_eas != 0 {
+        let k = tvx86_cell(tvx86_eav, sz);
+        if k >= TVX86_FSN {
+            tvx86_skip(TVX86_R_STACK);
+            return tvt_k(0);
+        }
+        let v = tvx86_fget(k);
+        if tvx86_eas != 0 {
+            tvx86_skip(TVX86_R_STACK);
+            return tvt_k(0);
+        }
+        return v;
+    }
+    return tvc_load(TVC_X86, tvx86_eav, sz);
+}
+
+// Write v (its low sz bytes) at the memory operand.
+fn tvx86_wmem(sz: u64, v: u64) -> u64 {
+    tvx86_ea();
+    if tvx86_eas != 0 {
+        let k = tvx86_cell(tvx86_eav, sz);
+        if k >= TVX86_FSN {
+            return tvx86_skip(TVX86_R_STACK);
+        }
+        return tvx86_fset(k, v, 0);
+    }
+    return tvc_eff_store(TVC_X86, tvx86_eav, sz, v);
+}
+
+// Operand (kind, reg) of sz bytes, zero-extended.
+fn tvx86_rop(kind: u64, r: u64, sz: u64) -> u64 {
+    if kind == TVX86_K_REG {
+        return tvx86_greg(r, sz);
+    }
+    if kind == TVX86_K_MEM {
+        return tvx86_rmem(sz);
+    }
+    if kind == TVX86_K_IMM {
+        return tvt_k(tvx86_imm & tvx86_umax(sz));
+    }
+    tvx86_skip(TVX86_R_INSN);
+    return tvt_k(0);
+}
+
+// Write the sz-byte value v (already masked) to operand (kind, reg).
+fn tvx86_wop(kind: u64, r: u64, sz: u64, v: u64) -> u64 {
+    if kind == TVX86_K_REG {
+        return tvx86_wreg(r, sz, v);
+    }
+    if kind == TVX86_K_MEM {
+        return tvx86_wmem(sz, v);
+    }
+    return tvx86_skip(TVX86_R_INSN);
+}
+
+// ---- flags ----
+
+fn tvx86_setf(k: u64, a: u64, b: u64, r: u64, sz: u64) -> u64 {
+    tvx86_fk = k;
+    tvx86_fa = a;
+    tvx86_fb = b;
+    tvx86_fr = r;
+    tvx86_fsz = sz;
+    tvx86_fcfk = 0;
+    tvx86_fcf = 0;
+    tvx86_f10 = 0;
+    return 0;
+}
+
+// CF as a predicate, or TVX86_NOP.
+fn tvx86_cf() -> u64 {
+    if tvx86_fcfk == 1 {
+        return tvx86_fcf;
+    }
+    if tvx86_fcfk == 2 {
+        return TVX86_NOP;
+    }
+    let k = tvx86_fk;
+    if k == TVX86_F_ADD {
+        if tvx86_fsz == 8 {
+            return tvt_cadd(tvx86_fa, tvx86_fb);
+        }
+        return tvt_ult(tvt_k(tvx86_umax(tvx86_fsz)), tvt_add(tvx86_fa, tvx86_fb));
+    }
+    if k == TVX86_F_SUB {
+        return tvt_ult(tvx86_fa, tvx86_fb);
+    }
+    if k == TVX86_F_LOGIC {
+        return tvt_pk(0);
+    }
+    if k == TVX86_F_MUL && tvx86_fsz == 8 {
+        return tvt_cmul(tvx86_fa, tvx86_fb);
+    }
+    return TVX86_NOP;
+}
+
+fn tvx86_zf() -> u64 {
+    let k = tvx86_fk;
+    if k == TVX86_F_SUB {
+        return tvt_eq(tvx86_fa, tvx86_fb);
+    }
+    if k == TVX86_F_ADD || k == TVX86_F_LOGIC || k == TVX86_F_RES {
+        return tvt_eq(tvx86_fr, tvt_k(0));
+    }
+    return TVX86_NOP;
+}
+
+fn tvx86_sf() -> u64 {
+    let k = tvx86_fk;
+    if k == TVX86_F_SUB || k == TVX86_F_ADD || k == TVX86_F_LOGIC || k == TVX86_F_RES {
+        return tvt_ult(tvt_k(tvx86_smax(tvx86_fsz)), tvx86_fr);
+    }
+    return TVX86_NOP;
+}
+
+// Signed less (SF != OF), and less or equal (that or ZF).
+fn tvx86_lt() -> u64 {
+    if tvx86_fsz != 8 {
+        return TVX86_NOP;
+    }
+    if tvx86_fk == TVX86_F_SUB {
+        return tvt_slt(tvx86_fa, tvx86_fb);
+    }
+    if tvx86_fk == TVX86_F_LOGIC {
+        return tvt_slt(tvx86_fr, tvt_k(0));
+    }
+    return TVX86_NOP;
+}
+fn tvx86_le() -> u64 {
+    if tvx86_fsz != 8 {
+        return TVX86_NOP;
+    }
+    if tvx86_fk == TVX86_F_SUB {
+        return tvt_notp(tvt_slt(tvx86_fb, tvx86_fa));
+    }
+    if tvx86_fk == TVX86_F_LOGIC {
+        return tvt_notp(tvt_slt(tvt_k(0), tvx86_fr));
+    }
+    return TVX86_NOP;
+}
+
+fn tvx86_npred(p: u64) -> u64 {
+    if p == TVX86_NOP {
+        return p;
+    }
+    return tvt_notp(p);
+}
+
+// CF or ZF (below or equal).
+fn tvx86_be() -> u64 {
+    if tvx86_fk == TVX86_F_SUB && tvx86_fcfk == 0 {
+        return tvt_notp(tvt_ult(tvx86_fb, tvx86_fa));
+    }
+    let c = tvx86_cf();
+    let z = tvx86_zf();
+    if c == TVX86_NOP || z == TVX86_NOP {
+        return TVX86_NOP;
+    }
+    if tvp_decide(c) != 0 {
+        return tvt_pk(1);
+    }
+    return z;
+}
+
+// Condition cc (a jcc's or setcc's low nibble) as a predicate, or TVX86_NOP.
+fn tvx86_cond(cc: u64) -> u64 {
+    let c = cc & 15;
+    if c == 2 {
+        return tvx86_cf();
+    }
+    if c == 3 {
+        return tvx86_npred(tvx86_cf());
+    }
+    if c == 4 {
+        return tvx86_zf();
+    }
+    if c == 5 {
+        return tvx86_npred(tvx86_zf());
+    }
+    if c == 6 {
+        return tvx86_be();
+    }
+    if c == 7 {
+        return tvx86_npred(tvx86_be());
+    }
+    if c == 8 {
+        return tvx86_sf();
+    }
+    if c == 9 {
+        return tvx86_npred(tvx86_sf());
+    }
+    if c == 12 {
+        return tvx86_lt();
+    }
+    if c == 13 {
+        return tvx86_npred(tvx86_lt());
+    }
+    if c == 14 {
+        return tvx86_le();
+    }
+    if c == 15 {
+        return tvx86_npred(tvx86_le());
+    }
+    return TVX86_NOP;
+}
+
+// ---- instructions ----
+
+// An ALU op (add or adc sbb and sub xor cmp test) of the decoded
+// instruction.
+fn tvx86_alu_ex() -> u64 {
+    let o = tvx86_o;
+    let sz = tvx86_sz;
+    let dk = tvx86_dk;
+    let dr = tvx86_dr;
+    // the stack pointer: add/sub rsp, imm
+    if dk == TVX86_K_REG && tvx86_rs[dr & 15] != 0 {
+        if sz == 8 && tvx86_sk == TVX86_K_IMM && (o == TVX86_O_ADD || o == TVX86_O_SUB) {
+            let i = dr & 15;
+            if o == TVX86_O_ADD {
+                tvx86_r[i] = wadd(tvx86_r[i], tvx86_imm);
+            } else {
+                tvx86_r[i] = wsub(tvx86_r[i], tvx86_imm);
+            }
+            tvx86_setf(TVX86_F_UNDEF, 0, 0, 0, 8);
+            return 0;
+        }
+        return tvx86_skip(TVX86_R_STACK);
+    }
+    if sz == 2 {
+        return tvx86_skip(TVX86_R_NARROW);
+    }
+    // xor r, r and sub r, r: 0 whatever r holds
+    if (o == TVX86_O_XOR || o == TVX86_O_SUB) && dk == TVX86_K_REG && tvx86_sk == TVX86_K_REG && dr == tvx86_sr {
+        let z = tvt_k(0);
+        tvx86_wreg(dr, sz, z);
+        tvx86_setf(TVX86_F_LOGIC, z, z, z, sz);
+        return 0;
+    }
+    let a = tvx86_rop(dk, dr, sz);
+    let b = tvx86_rop(tvx86_sk, tvx86_sr, sz);
+    if o == TVX86_O_CMP {
+        tvx86_setf(TVX86_F_SUB, a, b, tvx86_mask(tvt_sub(a, b), sz), sz);
+        tvx86_f10 = dk == TVX86_K_REG && dr == 10;
+        return 0;
+    }
+    if o == TVX86_O_TEST {
+        tvx86_setf(TVX86_F_LOGIC, a, b, tvt_and(a, b), sz);
+        return 0;
+    }
+    if o == TVX86_O_ADD {
+        let r = tvx86_mask(tvt_add(a, b), sz);
+        tvx86_wop(dk, dr, sz, r);
+        tvx86_setf(TVX86_F_ADD, a, b, r, sz);
+        tvx86_f10 = dk == TVX86_K_REG && dr == 10;
+        return 0;
+    }
+    if o == TVX86_O_SUB {
+        let r = tvx86_mask(tvt_sub(a, b), sz);
+        tvx86_wop(dk, dr, sz, r);
+        tvx86_setf(TVX86_F_SUB, a, b, r, sz);
+        tvx86_f10 = dk == TVX86_K_REG && dr == 10;
+        return 0;
+    }
+    if o == TVX86_O_AND || o == TVX86_O_OR || o == TVX86_O_XOR {
+        let r = 0;
+        if o == TVX86_O_AND {
+            r = tvt_and(a, b);
+        } else if o == TVX86_O_OR {
+            r = tvt_or(a, b);
+        } else {
+            r = tvt_xor(a, b);
+        }
+        tvx86_wop(dk, dr, sz, r);
+        tvx86_setf(TVX86_F_LOGIC, a, b, r, sz);
+        return 0;
+    }
+    // adc, sbb: the carry in is decided on the path
+    if sz != 8 {
+        return tvx86_skip(TVX86_R_NARROW);
+    }
+    let cp = tvx86_cf();
+    if cp == TVX86_NOP {
+        return tvx86_skip(TVX86_R_FLAGS);
+    }
+    let c = tvp_decide(cp);
+    let r = 0;
+    let cf = 0;
+    if o == TVX86_O_ADC {
+        r = tvt_add(a, b);
+        cf = tvt_cadd(a, b);
+        if c != 0 {
+            r = tvt_add(r, tvt_k(1));
+            let kb = tvt_kval(b);
+            if tvt_isk(b) && kb < 0xffffffffffffffff {
+                cf = tvt_cadd(a, tvt_k(kb + 1));
+            } else if tvp_decide(cf) != 0 {
+                cf = tvt_pk(1);
+            } else {
+                cf = tvt_eq(tvt_add(a, b), tvt_k(0xffffffffffffffff));
+            }
+        }
+    } else {
+        r = tvt_sub(a, b);
+        cf = tvt_ult(a, b);
+        if c != 0 {
+            r = tvt_sub(r, tvt_k(1));
+            let kb = tvt_kval(b);
+            if tvt_isk(b) && kb < 0xffffffffffffffff {
+                cf = tvt_ult(a, tvt_k(kb + 1));
+            } else if tvp_decide(cf) != 0 {
+                cf = tvt_pk(1);
+            } else {
+                cf = tvt_eq(a, b);
+            }
+        }
+    }
+    tvx86_wop(dk, dr, sz, r);
+    tvx86_setf(TVX86_F_RES, a, b, r, sz);
+    tvx86_fcfk = 1;
+    tvx86_fcf = cf;
+    return 0;
+}
+
+// A shift or rotate.
+fn tvx86_shift_ex() -> u64 {
+    let o = tvx86_o;
+    let sz = tvx86_sz;
+    if sz != 8 && (sz != 4 || o == TVX86_O_SAR || o == TVX86_O_ROL || o == TVX86_O_ROR) {
+        return tvx86_skip(TVX86_R_NARROW);
+    }
+    let m = 63;
+    if sz == 4 {
+        m = 31;
+    }
+    let x = tvx86_rop(tvx86_dk, tvx86_dr, sz);
+    let cnt = 0;
+    let undef = 0;
+    if tvx86_sk == TVX86_K_IMM {
+        let c = tvx86_imm & m;
+        if c == 0 {
+            return 0;
+        }
+        cnt = tvt_k(c);
+    } else {
+        let c = tvx86_greg(1, 8);
+        if tvt_isk(c) {
+            let v = tvt_kval(c) & m;
+            if v == 0 {
+                return 0;
+            }
+            cnt = tvt_k(v);
+        } else {
+            if sz != 8 {
+                return tvx86_skip(TVX86_R_NARROW);
+            }
+            // x86 masks the count to 6 bits: one case for a count the
+            // mask leaves alone
+            if tvp_decide(tvt_ult(tvt_k(63), c)) != 0 {
+                cnt = tvt_and(c, tvt_k(63));
+            } else {
+                cnt = c;
+            }
+            undef = 1;
+        }
+    }
+    let r = 0;
+    if o == TVX86_O_SHL {
+        r = tvt_shl(x, cnt);
+    } else if o == TVX86_O_SHR {
+        r = tvt_shr(x, cnt);
+    } else if o == TVX86_O_SAR {
+        r = tvt_sar(x, cnt);
+    } else if o == TVX86_O_ROL {
+        r = tvt_rotl(x, cnt);
+    } else {
+        r = tvt_rotr(x, cnt);
+    }
+    r = tvx86_mask(r, sz);
+    tvx86_wop(tvx86_dk, tvx86_dr, sz, r);
+    if undef != 0 {
+        tvx86_setf(TVX86_F_UNDEF, 0, 0, 0, sz);
+        tvx86_fcfk = 2;
+        return 0;
+    }
+    if o == TVX86_O_ROL || o == TVX86_O_ROR {
+        // rotates leave ZF and SF; CF is the bit rotated (not modelled)
+        tvx86_fcfk = 2;
+        return 0;
+    }
+    tvx86_setf(TVX86_F_RES, x, cnt, r, sz);
+    tvx86_fcfk = 2;
+    return 0;
+}
+
+// A real call to code offset t at the decoded instruction.
+fn tvx86_call_ex(t: u64) -> u64 {
+    let j = tvx86_fn_at(t);
+    if j >= MAX_FN || j >= n_fl {
+        return tvx86_skip(TVX86_R_RTCALL);
+    }
+    let np = tvc_fn_np(j);
+    if np > 64 {
+        return tvx86_skip(TVX86_R_STACK);
+    }
+    let k = 0;
+    if np >= 1 && np <= 3 {
+        while k < np fuel 3 {
+            tvc_arg(TVC_X86, tvx86_greg(wsub(wsub(np, 1), k), 8));
+            k = k + 1;
+        }
+    } else {
+        if tvx86_rs[4] == 0 {
+            return tvx86_skip(TVX86_R_STACK);
+        }
+        let sp = tvx86_r[4];
+        while k < np fuel 64 {
+            let c = tvx86_cell(wadd(sp, wmul(8, wsub(wsub(np, 1), k))), 8);
+            if c >= TVX86_FSN {
+                return tvx86_skip(TVX86_R_STACK);
+            }
+            let v = tvx86_fget(c);
+            if tvx86_eas != 0 {
+                return tvx86_skip(TVX86_R_STACK);
+            }
+            tvc_arg(TVC_X86, v);
+            k = k + 1;
+        }
+    }
+    let res = tvc_eff_call(TVC_X86, j);
+    tvx86_sreg(0, res);
+    tvx86_sreg(1, tvc_havoc(TVC_X86));
+    tvx86_sreg(2, tvc_havoc(TVC_X86));
+    tvx86_sreg(6, tvc_havoc(TVC_X86));
+    tvx86_sreg(7, tvc_havoc(TVC_X86));
+    tvx86_setf(TVX86_F_UNDEF, 0, 0, 0, 8);
+    tvx86_fcfk = 2;
+    if j < MAX_FN && rc_noret(fl_sym[j]) {
+        tvc_out(TVC_X86, TVX86_NORET, res);
+    }
+    return 0;
+}
+
+// The decoded instruction at pc (the function's code a..b): its effect on
+// the state; tvx86_next is where execution goes next.
+fn tvx86_step(pc: u64, a: u64, b: u64) -> u64 {
+    let o = tvx86_o;
+    let sz = tvx86_sz;
+    if o == TVX86_O_NOP {
+        return 0;
+    }
+    if o == TVX86_O_MOV {
+        if tvx86_sk == TVX86_K_REG && tvx86_rs[tvx86_sr & 15] != 0 {
+            // mov rbp, rsp and mov rsp, rbp: stack addresses
+            if sz == 8 && tvx86_dk == TVX86_K_REG {
+                let d = tvx86_dr & 15;
+                tvx86_r[d] = tvx86_r[tvx86_sr & 15];
+                tvx86_rs[d] = 1;
+                tvx86_lb[d] = 0;
+                return 0;
+            }
+            return tvx86_skip(TVX86_R_STACK);
+        }
+        if sz == 2 {
+            return tvx86_skip(TVX86_R_NARROW);
+        }
+        let v = tvx86_rop(tvx86_sk, tvx86_sr, sz);
+        return tvx86_wop(tvx86_dk, tvx86_dr, sz, v);
+    }
+    if o == TVX86_O_MOVZX {
+        let v = 0;
+        if tvx86_sk == TVX86_K_REG {
+            v = tvx86_greg(tvx86_sr, tvx86_ssz);
+        } else {
+            v = tvx86_rmem(tvx86_ssz);
+        }
+        if sz == 2 {
+            return tvx86_skip(TVX86_R_NARROW);
+        }
+        return tvx86_sreg(tvx86_dr, v);
+    }
+    if o == TVX86_O_LEA {
+        tvx86_ea();
+        if tvx86_eas != 0 {
+            if sz != 8 {
+                return tvx86_skip(TVX86_R_STACK);
+            }
+            let d = tvx86_dr & 15;
+            tvx86_r[d] = tvx86_eav;
+            tvx86_rs[d] = 1;
+            tvx86_lb[d] = 0;
+            return 0;
+        }
+        if sz == 4 {
+            return tvx86_sreg(tvx86_dr, tvt_zx32(tvx86_eav));
+        }
+        if sz != 8 {
+            return tvx86_skip(TVX86_R_NARROW);
+        }
+        return tvx86_sreg(tvx86_dr, tvx86_eav);
+    }
+    if o >= TVX86_O_ADD && o <= TVX86_O_TEST {
+        return tvx86_alu_ex();
+    }
+    if o == TVX86_O_MUL {
+        if sz != 8 {
+            return tvx86_skip(TVX86_R_NARROW);
+        }
+        let x = tvx86_greg(0, 8);
+        let y = tvx86_rop(tvx86_dk, tvx86_dr, 8);
+        tvx86_sreg(0, tvt_mul(x, y));
+        tvx86_sreg(2, tvt_mulhi(x, y));
+        tvx86_setf(TVX86_F_MUL, x, y, 0, 8);
+        return 0;
+    }
+    if o == TVX86_O_IMUL {
+        if sz != 8 && sz != 4 {
+            return tvx86_skip(TVX86_R_NARROW);
+        }
+        let x = 0;
+        let y = 0;
+        if tvx86_n3 != 0 {
+            x = tvx86_rop(tvx86_sk, tvx86_sr, sz);
+            y = tvt_k(tvx86_imm & tvx86_umax(sz));
+        } else {
+            x = tvx86_greg(tvx86_dr, sz);
+            y = tvx86_rop(tvx86_sk, tvx86_sr, sz);
+        }
+        tvx86_sreg(tvx86_dr, tvx86_mask(tvt_mul(x, y), sz));
+        tvx86_setf(TVX86_F_UNDEF, 0, 0, 0, sz);
+        tvx86_fcfk = 2;
+        return 0;
+    }
+    if o == TVX86_O_DIV {
+        if sz != 8 {
+            return tvx86_skip(TVX86_R_DIV);
+        }
+        let hi = tvx86_greg(2, 8);
+        if !tvt_isk(hi) || tvt_kval(hi) != 0 {
+            return tvx86_skip(TVX86_R_DIV);
+        }
+        let x = tvx86_greg(0, 8);
+        let y = tvx86_rop(tvx86_dk, tvx86_dr, 8);
+        // dividing by 0 faults: the process ends, as at the trap
+        if tvp_decide(tvt_eq(y, tvt_k(0))) != 0 {
+            tvc_out(TVC_X86, TVO_TRAP, 0);
+            return 0;
+        }
+        tvx86_sreg(0, tvt_udiv(x, y));
+        tvx86_sreg(2, tvt_urem(x, y));
+        tvx86_setf(TVX86_F_UNDEF, 0, 0, 0, 8);
+        tvx86_fcfk = 2;
+        return 0;
+    }
+    if o == TVX86_O_NEG || o == TVX86_O_NOT {
+        if sz == 2 {
+            return tvx86_skip(TVX86_R_NARROW);
+        }
+        let x = tvx86_rop(tvx86_dk, tvx86_dr, sz);
+        if o == TVX86_O_NOT {
+            return tvx86_wop(tvx86_dk, tvx86_dr, sz, tvx86_mask(tvt_not(x), sz));
+        }
+        let r = tvx86_mask(tvt_neg(x), sz);
+        tvx86_wop(tvx86_dk, tvx86_dr, sz, r);
+        tvx86_setf(TVX86_F_RES, x, 0, r, sz);
+        tvx86_fcfk = 1;
+        tvx86_fcf = tvt_notp(tvt_eq(x, tvt_k(0)));
+        return 0;
+    }
+    if o == TVX86_O_INC || o == TVX86_O_DEC {
+        if sz == 2 {
+            return tvx86_skip(TVX86_R_NARROW);
+        }
+        let x = tvx86_rop(tvx86_dk, tvx86_dr, sz);
+        let r = 0;
+        if o == TVX86_O_INC {
+            r = tvx86_mask(tvt_add(x, tvt_k(1)), sz);
+        } else {
+            r = tvx86_mask(tvt_sub(x, tvt_k(1)), sz);
+        }
+        tvx86_wop(tvx86_dk, tvx86_dr, sz, r);
+        // CF is left as it was
+        let cf = tvx86_cf();
+        tvx86_setf(TVX86_F_RES, x, 0, r, sz);
+        if cf == TVX86_NOP {
+            tvx86_fcfk = 2;
+        } else {
+            tvx86_fcfk = 1;
+            tvx86_fcf = cf;
+        }
+        tvx86_f10 = tvx86_dk == TVX86_K_REG && tvx86_dr == 10;
+        return 0;
+    }
+    if o >= TVX86_O_SHL && o <= TVX86_O_ROR {
+        return tvx86_shift_ex();
+    }
+    if o == TVX86_O_BSWAP {
+        if sz != 8 {
+            return tvx86_skip(TVX86_R_NARROW);
+        }
+        return tvx86_sreg(tvx86_dr, tvt_bswap(tvx86_greg(tvx86_dr, 8)));
+    }
+    if o == TVX86_O_BT {
+        if sz != 8 {
+            return tvx86_skip(TVX86_R_NARROW);
+        }
+        let x = tvx86_rop(tvx86_dk, tvx86_dr, 8);
+        let i = tvx86_imm & 63;
+        let cf = 0;
+        if i == 63 {
+            cf = tvt_uge(x, tvt_k(0x8000000000000000));
+        } else {
+            cf = tvt_notp(tvt_eq(tvt_and(x, tvt_k(1 << i)), tvt_k(0)));
+        }
+        tvx86_setf(TVX86_F_UNDEF, 0, 0, 0, 8);
+        tvx86_fcfk = 1;
+        tvx86_fcf = cf;
+        return 0;
+    }
+    if o == TVX86_O_STC {
+        tvx86_fcfk = 1;
+        tvx86_fcf = tvt_pk(1);
+        return 0;
+    }
+    if o == TVX86_O_CMC {
+        let cf = tvx86_cf();
+        if cf == TVX86_NOP {
+            return tvx86_skip(TVX86_R_FLAGS);
+        }
+        tvx86_fcfk = 1;
+        tvx86_fcf = tvt_notp(cf);
+        return 0;
+    }
+    if o == TVX86_O_SETCC {
+        let p = tvx86_cond(tvx86_cc);
+        if p == TVX86_NOP {
+            return tvx86_skip(TVX86_R_FLAGS);
+        }
+        return tvx86_wop(tvx86_dk, tvx86_dr, 1, tvt_bool(p));
+    }
+    if o == TVX86_O_PUSH {
+        if tvx86_rs[4] == 0 {
+            return tvx86_skip(TVX86_R_STACK);
+        }
+        let v = 0;
+        let s = 0;
+        if tvx86_sk == TVX86_K_REG {
+            let i = tvx86_sr & 15;
+            v = tvx86_r[i];
+            s = tvx86_rs[i];
+        } else if tvx86_sk == TVX86_K_IMM {
+            v = tvt_k(tvx86_imm);
+        } else {
+            v = tvx86_rmem(8);
+        }
+        let sp = wsub(tvx86_r[4], 8);
+        let c = tvx86_cell(sp, 8);
+        if c >= TVX86_FSN {
+            return tvx86_skip(TVX86_R_STACK);
+        }
+        tvx86_r[4] = sp;
+        return tvx86_fset(c, v, s);
+    }
+    if o == TVX86_O_POP {
+        if tvx86_rs[4] == 0 || tvx86_dr == 4 {
+            return tvx86_skip(TVX86_R_STACK);
+        }
+        let sp = tvx86_r[4];
+        let c = tvx86_cell(sp, 8);
+        if c >= TVX86_FSN {
+            return tvx86_skip(TVX86_R_STACK);
+        }
+        let v = tvx86_fget(c);
+        let d = tvx86_dr & 15;
+        tvx86_r[d] = v;
+        tvx86_rs[d] = tvx86_eas;
+        tvx86_lb[d] = 0;
+        tvx86_r[4] = wadd(sp, 8);
+        return 0;
+    }
+    if o == TVX86_O_JCC {
+        let p = tvx86_cond(tvx86_cc);
+        if p == TVX86_NOP {
+            return tvx86_skip(TVX86_R_FLAGS);
+        }
+        let t = tvx86_tgt;
+        if t == tvc_trap_pos {
+            if tvp_decide(p) != 0 {
+                if tvx86_f10 != 0 {
+                    tvc_out(TVC_X86, TVO_DTRAP, 0);
+                } else {
+                    tvc_out(TVC_X86, TVO_TRAP, 0);
+                }
+            }
+            return 0;
+        }
+        if t <= pc {
+            return tvx86_skip(TVX86_R_LOOP);
+        }
+        if t >= b || t < a {
+            return tvx86_skip(TVX86_R_JUMP);
+        }
+        if tvp_decide(p) != 0 {
+            tvx86_next = t;
+        }
+        return 0;
+    }
+    if o == TVX86_O_JMP {
+        let t = tvx86_tgt;
+        if t == tvc_trap_pos {
+            tvc_out(TVC_X86, TVO_TRAP, 0);
+            return 0;
+        }
+        if t <= pc {
+            return tvx86_skip(TVX86_R_LOOP);
+        }
+        if t >= b || t < a {
+            return tvx86_skip(TVX86_R_JUMP);
+        }
+        tvx86_next = t;
+        return 0;
+    }
+    if o == TVX86_O_CALL {
+        return tvx86_call_ex(tvx86_tgt);
+    }
+    if o == TVX86_O_RET {
+        if tvx86_rs[4] == 0 || tvx86_r[4] != TVX86_SB {
+            return tvx86_bad(TVX86_B_RSP);
+        }
+        let i = 3;
+        while i < 16 fuel 16 {
+            if i != 4 && i != 6 && i != 7 && (tvx86_rs[i] != 0 || tvx86_r[i] != tvx86_r0[i]) {
+                tvx86_badreg = i;
+                return tvx86_bad(TVX86_B_SAVED);
+            }
+            i = i + 1;
+        }
+        tvc_out(TVC_X86, TVO_RET, tvx86_greg(0, 8));
+        return 0;
+    }
+    if o == TVX86_O_SYSCALL {
+        let nr = tvx86_greg(0, 8);
+        if tvt_isk(nr) && tvt_kval(nr) == 60 {
+            tvc_out(TVC_X86, TVO_EXIT, tvx86_greg(7, 8));
+            return 0;
+        }
+        return tvx86_skip(TVX86_R_SYSCALL);
+    }
+    if o == TVX86_O_UD2 {
+        return tvx86_bad(TVX86_B_TRAPPC);
+    }
+    if o == TVX86_O_CALLR {
+        return tvx86_skip(TVX86_R_CALL2);
+    }
+    if o == TVX86_O_VEC {
+        return tvx86_skip(TVX86_R_VECTOR);
+    }
+    return tvx86_skip(TVX86_R_SYS);
+}
+
+// Run function i's code on the current path (tvx/path.tl decides each
+// branch), from its entry to one outcome (tvc_out on side TVC_X86).
+// Returns 0.
+fn tvx86_run(i: u64) -> u64 {
+    tvx86_init();
+    if i >= MAX_FN || i >= n_fl {
+        return tvx86_skip(TVX86_R_ENTRY);
+    }
+    let a = ic_fp0[i];
+    let b = ic_fp1[i];
+    let pc = tvx86_fpos[i];
+    if b > ASM_CAP || pc < a || pc >= b {
+        return tvx86_skip(TVX86_R_ENTRY);
+    }
+    tvx86_lim = b;
+    tvx86_gen = wadd(tvx86_gen, 1);
+    let np = tvc_fn_np(i);
+    tvx86_np = np;
+    // the entry state: arguments 1..3 in rax, rcx, rdx (the last in rax),
+    // the depth in r10, the caller's registers unknowns, rsp the entry
+    // stack address
+    let r = 0;
+    while r < 16 fuel 16 {
+        tvx86_r[r] = tvc_havoc(TVC_X86);
+        tvx86_rs[r] = 0;
+        tvx86_lb[r] = 0;
+        r = r + 1;
+    }
+    if np >= 1 && np <= 3 {
+        let k = 0;
+        while k < np fuel 3 {
+            tvx86_r[wsub(wsub(np, 1), k) & 15] = tvt_param(k);
+            k = k + 1;
+        }
+    }
+    tvx86_r[10] = tvt_depth0();
+    tvx86_r[4] = TVX86_SB;
+    tvx86_rs[4] = 1;
+    r = 0;
+    while r < 16 fuel 16 {
+        tvx86_r0[r] = tvx86_r[r];
+        r = r + 1;
+    }
+    tvx86_setf(TVX86_F_UNDEF, 0, 0, 0, 8);
+    tvx86_fcfk = 2;
+    let steps = 0;
+    while steps < TVX86_STEPS fuel TVX86_STEPS {
+        if tvc_done(TVC_X86) {
+            return 0;
+        }
+        if tvc_full != 0 || tvt_ovf != 0 {
+            return tvx86_skip(TVX86_R_FULL);
+        }
+        steps = steps + 1;
+        if pc >= b {
+            return tvx86_bad(TVX86_B_END);
+        }
+        let l = tvx86_dec(pc);
+        if l == 0 || l > 15 {
+            return tvx86_skip(TVX86_R_INSN);
+        }
+        tvx86_next = pc + l;
+        tvx86_ninsn = wadd(tvx86_ninsn, 1);
+        tvx86_step(pc, a, b);
+        pc = tvx86_next;
+    }
+    if tvc_done(TVC_X86) {
+        return 0;
+    }
+    return tvx86_skip(TVX86_R_STEPS);
+}
