@@ -24,3 +24,5 @@
 1 rlp_enc
 1 net_dpeers
 3 refck_root
+35 refck_state_disk3
+10 refck_state_full

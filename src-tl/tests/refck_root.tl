@@ -27,7 +27,7 @@
 // bytes too, 3 encodes the empty branch value as 0x00.
 
 const RR_NA = 4096;
-const RR_NS = 65536;
+const RR_NS = 16384;
 const RR_VB = 160;          // a leaf value's bytes (cap)
 const RR_LV = 160;          // recursion levels
 const RR_LB = 2048;         // a level's buffer: out @0, payload @1024
@@ -41,16 +41,16 @@ var rr_acc: [u8; 131072];
 var rr_asr: [u8; 131072];   // storage roots (rr_root)
 var rr_na: u64;
 
-var rr_saddr: [u8; 1310720]; // RR_NS x 20
-var rr_sslot: [u8; 2097152]; // RR_NS x 32
-var rr_shk: [u8; 2097152];
-var rr_sval: [u8; 2097152];
+var rr_saddr: [u8; 327680]; // RR_NS x 20
+var rr_sslot: [u8; 524288]; // RR_NS x 32
+var rr_shk: [u8; 524288];
+var rr_sval: [u8; 524288];
 var rr_ns: u64;
 
-var rr_ik: [u8; 2097152];   // items of one trie: key 32
-var rr_iv: [u8; 10485760];  // value RR_VB
-var rr_il: [u64; 65536];
-var rr_io: [u64; 65536];    // sorted order
+var rr_ik: [u8; 524288];   // items of one trie: key 32
+var rr_iv: [u8; 2621440];  // value RR_VB
+var rr_il: [u64; 16384];
+var rr_io: [u64; 16384];    // sorted order
 var rr_ni: u64;
 
 var rr_buf: [u8; 327680];   // RR_LV x RR_LB
@@ -245,7 +245,7 @@ var rr_canary: u64;
     let nb = 0;
     while nb < 16 fuel 16 {
         let j = i;
-        while j < hi && rr_nib(rr_key(j), d) == nb fuel 65536 {
+        while j < hi && rr_nib(rr_key(j), d) == nb fuel 16384 {
             j = j + 1;
         }
         if j > i {
@@ -271,15 +271,15 @@ var rr_canary: u64;
 @trusted("test reference: sorts the item order and writes 32 bytes at out32") fn rr_build(out32: u64) -> u64 {
     let n = rr_ni;
     let i = 0;
-    while i < n fuel 65536 {
+    while i < n fuel 16384 {
         rr_io[i] = i;
         i = i + 1;
     }
     i = 1;
-    while i < n fuel 65536 {
+    while i < n fuel 16384 {
         let x = rr_io[i];
         let j = i;
-        while j > 0 && rr_cmp(bufaddr(rr_ik) + 32 * rr_io[j - 1], bufaddr(rr_ik) + 32 * x) == 2 fuel 65536 {
+        while j > 0 && rr_cmp(bufaddr(rr_ik) + 32 * rr_io[j - 1], bufaddr(rr_ik) + 32 * x) == 2 fuel 16384 {
             rr_io[j] = rr_io[j - 1];
             j = j - 1;
         }
@@ -346,7 +346,7 @@ fn rr_reset() -> u64 {
 
 @trusted("test reference: copies the caller's slot") fn rr_slot(addr20: u64, slot32: u64, val32: u64) -> u64 {
     let i = 0;
-    while i < rr_ns fuel 65536 {
+    while i < rr_ns fuel 16384 {
         if rr_eq(bufaddr(rr_saddr) + 20 * i, addr20, 20) == 1 && rr_eq(bufaddr(rr_sslot) + 32 * i, slot32, 32) == 1 {
             rr_cp(bufaddr(rr_sval) + 32 * i, val32, 32);
             return 0;
@@ -383,7 +383,7 @@ fn rr_reset() -> u64 {
     while a < rr_na fuel 4096 {
         rr_ni = 0;
         let s = 0;
-        while s < rr_ns fuel 65536 {
+        while s < rr_ns fuel 16384 {
             let v = bufaddr(rr_sval) + 32 * s;
             if rr_zero(v, 32) == 0 && rr_eq(bufaddr(rr_saddr) + 20 * s, bufaddr(rr_aaddr) + 20 * a, 20) == 1 {
                 let l = rr_uint(vt, v, 32);
@@ -428,7 +428,7 @@ fn rr_traw_reset() -> u64 {
 
 @trusted("test reference: replaces or appends an item") fn rr_traw_put(k: u64, v: u64, vl: u64) -> u64 {
     let i = 0;
-    while i < rr_ni fuel 65536 {
+    while i < rr_ni fuel 16384 {
         if rr_eq(bufaddr(rr_ik) + 32 * i, k, 32) == 1 {
             let last = rr_ni - 1;
             rr_cp(bufaddr(rr_ik) + 32 * i, bufaddr(rr_ik) + 32 * last, 32);
