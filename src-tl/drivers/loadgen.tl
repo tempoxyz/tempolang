@@ -116,10 +116,6 @@ var lg_wkeys: [u8; 128] = "wr_bytes\0wr_calls\0wr_reqs\0wr_txs\0wr_retry0\0wr_re
 }
 
 // write-accounting: end
-@total fn lg_bad(r: u64) -> u64 {
-    return r >= 0xfffffffffffff000;
-}
-
 fn lg_now() -> u64 {
     syscall6(228, 1, bufaddr(lg_ts), 0, 0, 0, 0);
     return wadd(wmul(load64(bufaddr(lg_ts)), 1000000000), load64(bufaddr(lg_ts) + 8));
@@ -207,7 +203,7 @@ fn lg_addr() -> u64 {
 
 fn lg_connect(c: u64) -> u64 {
     let fd = syscall6(41, 2, 1, 0, 0, 0, 0);
-    if lg_bad(fd) {
+    if sk_bad(fd) {
         exit(2);
     }
     store64(bufaddr(lg_ts), 1);
@@ -217,7 +213,7 @@ fn lg_connect(c: u64) -> u64 {
         exit(1);
         return 0;
     }
-    if lg_bad(syscall6(42, fd, bufaddr(lg_sa) + (c % nt) * 16, 16, 0, 0, 0)) {
+    if sk_bad(syscall6(42, fd, bufaddr(lg_sa) + (c % nt) * 16, 16, 0, 0, 0)) {
         exit(2);
     }
     return fd;
@@ -588,7 +584,7 @@ fn lg_answer(ok: u64, er: u64, w: u64) -> u64 {
         it = it + 1;
         // sendto(MSG_NOSIGNAL): a closed peer must reach lg_lose, not SIGPIPE.
         let r = syscall6(44, wsub(lg_fd[c], 1), p + k, n - k, 16384, 0, 0);
-        if lg_bad(r) || r == 0 {
+        if sk_bad(r) || r == 0 {
             // write-accounting: begin
             lg_wretry = 1;
             if k == 0 {
@@ -830,7 +826,7 @@ fn lg_answer(ok: u64, er: u64, w: u64) -> u64 {
     let nn = lg_n[c];
     let b2 = mem_sl(b, LG_BUFN, 0, LG_RCAP);
     let k = syscall6(0, wsub(lg_fd[c], 1), b2 + nn, LG_RCAP - nn, 0, 0, 0);
-    if lg_bad(k) || k == 0 || nn == LG_RCAP || k > LG_RCAP {
+    if sk_bad(k) || k == 0 || nn == LG_RCAP || k > LG_RCAP {
         return lg_lose(b, c);
     }
     let n2 = nn + k;
@@ -1013,7 +1009,7 @@ fn lg_line(t: u64, partial: u64) -> u64 {
             to = 1;
         }
         let r = syscall6(7, pfd, conns, to, 0, 0, 0);
-        if lg_bad(r) {
+        if sk_bad(r) {
             r = 0;
         }
         c = 0;

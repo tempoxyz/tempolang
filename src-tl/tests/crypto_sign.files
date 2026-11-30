@@ -6,6 +6,7 @@ crypto/sha256.tl
 crypto/secp256k1.tl
 crypto/secp256k1_sign.tl
 crypto/ecrecover.tl
+std/hex.tl
 crypto/drivers/sign.tl
 crypto/drivers/ecrecover.tl
 crypto/drivers/ci_lib.tl

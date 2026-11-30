@@ -13,22 +13,11 @@
 // skipped. Prints one "bad <line> ..." per mismatch and a summary
 // "p256: <pass> / <total> passed"; exits 1 on any mismatch.
 
+use std::hex;
+
 @range(MAX_SRC) var dv_pos: u64;
 var dv_line: u64;
 var dv_lbl: [u8; 32] = "bad p256: / passed got";
-
-fn dv_hexv(c: u64) -> u64 {
-    if c >= '0' && c <= '9' {
-        return c - '0';
-    }
-    if c >= 'a' && c <= 'f' {
-        return c - 'a' + 10;
-    }
-    if c >= 'A' && c <= 'F' {
-        return c - 'A' + 10;
-    }
-    return 16;
-}
 
 fn dv_skip() -> u64 {
     let p = dv_pos;
@@ -51,7 +40,7 @@ fn dv_hex(dst: u64, cap: u64) -> u64 {
         return 0;
     }
     let s = p;
-    while p < len && dv_hexv(src[p]) < 16 fuel MAX_SRC {
+    while p < len && std_hex_val(src[p]) < 16 fuel MAX_SRC {
         p = p + 1;
     }
     dv_pos = p;
@@ -65,7 +54,7 @@ fn dv_hex(dst: u64, cap: u64) -> u64 {
     let i = 0;
     let q = s;
     while i < n / 2 && i < cap && q < MAX_SRC - 1 fuel MAX_SRC {
-        store8(dst + i, (dv_hexv(src[q]) & 15) * 16 + (dv_hexv(src[q + 1]) & 15));
+        store8(dst + i, (std_hex_val(src[q]) & 15) * 16 + (std_hex_val(src[q + 1]) & 15));
         q = q + 2;
         i = i + 1;
     }

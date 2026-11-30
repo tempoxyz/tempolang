@@ -61,6 +61,8 @@
 // each), read per transaction through mem_sl slices; the one @trusted
 // function copies a command-line argument.
 
+use std::hex;
+
 const XIT_MAXN = 32768;         // transactions at most
 const XIT_RAW = 2048;           // bytes per raw transaction (XFE_MAXRAW)
 const XIT_RAWB = 67108864;      // XIT_RAW * XIT_MAXN
@@ -239,19 +241,6 @@ fn xit_bad(code: u64, i: u64) -> u64 {
 
 // ---- input and requests ------------------------------------------------------------
 
-@total fn xit_hv(c: u64) -> u64 {
-    if c >= '0' && c <= '9' {
-        return c - '0';
-    }
-    if c >= 'a' && c <= 'f' {
-        return c - 'a' + 10;
-    }
-    if c >= 'A' && c <= 'F' {
-        return c - 'A' + 10;
-    }
-    return 16;
-}
-
 // Line p..e of stdin: its transaction into slot n; 1 when it had one.
 fn xit_line_tx(p: u64, e: u64, n: u64) -> u64 {
     if e > len || e > MAX_SRC || p >= e || n >= XIT_MAXN {
@@ -269,7 +258,7 @@ fn xit_line_tx(p: u64, e: u64, n: u64) -> u64 {
         return 0;
     }
     let y = x;
-    while y < e && y < MAX_SRC && xit_hv(src[y]) < 16 fuel MAX_SRC {
+    while y < e && y < MAX_SRC && std_hex_val(src[y]) < 16 fuel MAX_SRC {
         y = y + 1;
     }
     let d = wsub(y, x);
@@ -283,7 +272,7 @@ fn xit_line_tx(p: u64, e: u64, n: u64) -> u64 {
         if z + 1 >= len || z + 1 >= MAX_SRC {
             return 0;
         }
-        store8(r + k, (xit_hv(src[z]) * 16 + xit_hv(src[z + 1])) & 255);
+        store8(r + k, (std_hex_val(src[z]) * 16 + std_hex_val(src[z + 1])) & 255);
         k = k + 1;
     }
     xit_rawn[n] = d / 2;
