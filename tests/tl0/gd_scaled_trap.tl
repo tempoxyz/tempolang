@@ -8,12 +8,12 @@
 // cell 12 would read past the table (exit 7 if the guard had stayed).
 var buf: [u8; 1024];
 
-@total fn halt() -> u64 {
+@halts("stops the process") fn halt() -> ! {
     exit(7);
     return 0;
 }
 
-@total @span(p, n) fn r64(p: u64, n: u64, i: u64) -> u64 {
+@halts("stops the process") @span(p, n) fn r64(p: u64, n: u64, i: u64) -> u64 {
     if i > n || n - i < 8 {
         return halt();
     }
