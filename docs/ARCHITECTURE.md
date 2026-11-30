@@ -10499,7 +10499,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | disk3's record table: one writer, forked readers (store/v3_rt.tl) | mc_v3 | every value a reader takes is the committed state at its pinned epoch; one writer; a forked child stays off the write paths | bugrev/mc_v3_miss_store_ahead (d3rd), mc_v3_fork_fill (d3fill), mc_v3_own_write (d3write); 8 reader canaries, 3 publication-order mutants |
 | disk3's stager and r3's restart under it (node/state_disk3_stx.tl, store/v2_merge.tl) | mc_d3x | never two flips from one base generation, at most one merge at a time, every finalized entry in the pages at the new workers' fork | bugrev/d3x_r3_merge_inflight_mc (r3bound); 2 waits woken only by their timeout today |
 | disk3's verifier workers (node/state_disk3_par.tl) | mc_d3w | a kept base holds exactly the hand's bytes; a kept block read no commit made after its hand | 7 planted check removals |
-| xe's forked fill reader and the block store's writer (node/state_disk3_xe.tl, net/bstore.tl) | mc_fv, mc_bs | requests and entries race-free | stop wakes woken only by their timeout (must-fail cases; fixes in fv_m_fix, bs_m_fix) |
+| xe's forked fill reader and the block store's writer (node/state_disk3_xe.tl, net/bstore.tl) | mc_fv, mc_bs | requests and entries race-free; the reader's stop loses no wake with timeouts off (every post and the stop change its futex word) | the head published before what it announces (fv_m_order, bs_m_order: races); the writer's stop woken only by its timeout (must-fail case; fix in bs_m_fix) |
 | TL_PAR's publish/nap, imp_px_bar, the phase marks, TL_PARX's phase-1 words, the warm-build mailbox (node/import.tl, exec/par_ahead.tl) | mc_px | the committer gives up a dead worker's records and never naps after; a fallback for every transaction given up pending (#654); one writer per barrier word | bugrev/mc_parx_sibling_654, mc_parx_push_654 (#654), mc_px_given_up, mc_wm_stale_done; the warm-build post's check-then-act (two posters race: must-fail case) |
 | disk2's root workers and attach (retired; models from git history) | mc_model_v2r, mc_model_attach | own regions: results are f(own jobs); bump-and-flip: a reader's copy is whole | bugrev/sealer_shared_regions_mc, attach_inplace_mc |
 
@@ -10507,8 +10507,8 @@ Findings (each a must-fail case today with the fix's variant passing with
 timeouts off; fixes land separately): the stager loop checks R3REQ, then
 sleeps on PUT, which a restart request does not change
 (up to 100 ms on the close that restarts r3); d3x_r3_request reads ACK twice
-(1 ms); the fv reader's and the block-store writer's stop wake their
-word without changing it (2 ms and 1 ms, test paths); imp_wm_hand's holder
+(1 ms); the block-store writer's stop wakes its word without
+changing it (1 ms, test paths); imp_wm_hand's holder
 check is a load, then the post's stores, so the validator and its
 speculative child can both post one generation (two committers on one set of
 headers); TL_PAR's publish/nap is an unfenced Dekker pair whose lost wake
@@ -10539,6 +10539,10 @@ check: it slept on a second read of worker 0's warm-ups-done word, which
 nobody woke; each worker now wakes its word, the wait sleeps on the first
 worker not done at the value it read, and r3_warm_wake passes with
 timeouts off).
+The fv reader's stop woke the head
+word without changing it, so a reader that read the flag 0 slept out its
+2 ms timeout (every post and the stop now change its futex word, D3E_FVC
+192: fv_stop).
 
 The rule, on by default: every function under src-tl (but src-tl/tests)
 that makes a futex call (tests/conc/futex_fns.sh: xo_wait, xo_wake, a raw
