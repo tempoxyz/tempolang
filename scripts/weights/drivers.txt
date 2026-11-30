@@ -27,3 +27,5 @@
 35 refck_state_disk3
 10 refck_state_full
 30 refck_xecold
+30 refck_pipe_d3
+10 refck_pipe
