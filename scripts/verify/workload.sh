@@ -63,9 +63,9 @@
 # a multiset (public-mix's zone and vault templates are expiring with nonce
 # 0). Funding: txgen fund asks the node's faucet (tempo_fundAddress), whose
 # transactions are expiring and signed by the node at request time; here
-# WL_FUND=signed (default) mints the same amounts by signed protocol-nonce
-# transactions from the same dev key instead (workload.py fund), the same
-# transactions on every node (WL_FUND=faucet keeps the node's faucet).
+# WL_FUND=signed (default) mints the same amounts from the same dev key by
+# transactions this harness signs and sends (workload.py fund), the same calls
+# on every node, whatever its faucet does (WL_FUND=faucet keeps the node's).
 #   [TPS=3000] [DURATION=ceil(N / TPS)] sudo -E bash scripts/verify/workload.sh record IMPL TAG OUT N
 # A run replaces load.sh's txgen generate with scripts/verify/replay-txgen,
 # which streams shard i of OUT to pipeline i (load.sh moves generate's seed
