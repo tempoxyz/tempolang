@@ -34,16 +34,12 @@ var ei_k: [u8; 64];
 var ei_mk: [u8; 32];
 var ei_km: [u8; 16];            // kM, ei_kdf's SHA-256 input
 var ei_tag: [u8; 32];
-var ei_cx: u64;              // the one AES-CTR context ECIES reuses
+var ei_cx: [u8; 1056];       // the one AES-CTR context ECIES reuses (AX_SIZE bytes)
 
 // --- crypto calls (crypto/*.tl is not checked) -------------------------------
 
-@trusted("call into crypto/aes_ctr.tl: the AES-128-CTR context under ei_k") fn ei_ctx(iv: u64) -> u64 {
-    if ei_cx == 0 {
-        ei_cx = ax_new(bufaddr(ei_k), 16, iv);
-        return ei_cx;
-    }
-    return ax_init(ei_cx, bufaddr(ei_k), 16, iv);
+@trusted("call into crypto/aes_ctr.tl: the AES-128-CTR context under ei_k, in ei_cx (AX_SIZE = 1056 bytes)") fn ei_ctx(iv: u64) -> u64 {
+    return ax_init(bufaddr(ei_cx), bufaddr(ei_k), 16, iv);
 }
 
 @trusted("call into crypto/aes_ctr.tl: CTR keystream over n caller bytes") fn ei_ctr(cx: u64, a: u64, n: u64) -> u64 {

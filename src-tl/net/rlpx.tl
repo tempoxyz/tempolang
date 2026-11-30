@@ -8,12 +8,13 @@
 // crypto/keccak_stream.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl
 // rlp.tl net/ecies.tl net/rlpx.tl.
 //
-// A connection is an arena block of RX_SIZE bytes (rx_new; a block whose
-// RX_ENC..RX_IMAC context pointers are kept reuses them when it derives
-// again, net/dpeers.tl's slots): the keys and
-// nonces at the RX_* offsets, the handshake packets, then the session: two
+// A connection is an arena block of RX_SIZE bytes (rx_new, or one of
+// net/dpeers.tl's slots, kept across connections): the keys and nonces at
+// the RX_* offsets, the handshake packets, then the session: two
 // AES-256-CTR streams under aes-secret (egress, ingress, IV zero), AES-256
 // under mac-secret for the MAC updates and the two running keccak MACs.
+// The session's contexts lie in the block itself (RX_XENC..RX_XKB), so a
+// handshake allocates nothing; RX_ENC..RX_IMAC point at them.
 //   rx_new(priv32, remote_pub64 or 0) -> c
 //   rx_set_eph(c, eph32, nonce32)      the ephemeral key and nonce (random
 //                                      in a client, fixed in tests)
@@ -63,13 +64,20 @@ const RX_SNAPPY = 512;   // u64 messages after Hello are snappy-compressed
 const RX_AUTH = 520;     // auth packet (at most RX_PKT bytes)
 const RX_ACK = 1544;     // ack packet
 const RX_PKT = 1024;
-const RX_SIZE = 2568;
+// the fields and packets above; the session's contexts follow
+const RX_DATA = 2568;
+const RX_XENC = 2568;    // 1056 (crypto/aes_ctr.tl AX_SIZE) egress AES-CTR
+const RX_XDEC = 3624;    // 1056 ingress AES-CTR
+const RX_XMAC = 4680;    // 1056 AES under mac-secret
+const RX_XKA = 5736;     // 344 (crypto/keccak_stream.tl KX_SIZE) a keccak MAC
+const RX_XKB = 6080;     // 344 the other
+const RX_SIZE = 6424;
 // rnd (rx_auth, rx_ack): 48 ECIES bytes then at most RX_PAD padding bytes.
 const RX_PAD = 200;
 const RX_RND = 248;
 
 // RX_SIZE / 8: the connection's words
-const RX_WORDS = 321;
+const RX_WORDS = 803;
 // The largest 3-byte frame header size, and the old frame length bound
 // (rx_body_len's arithmetic overflowed, and trapped, past it).
 const RX_SZMAX = 18446744073709551584;
@@ -81,11 +89,9 @@ var rx_sig: [u8; 65];
 
 // --- crypto calls (crypto/*.tl is not checked) -------------------------------
 
-// An AES-256 context under key (IV zero) in x, or a new one when x is 0.
-@trusted("call into crypto/aes_ctr.tl: an AES-256 context under a 32-byte key") @span(key, 32) fn rx_ax(x: u64, key: u64) -> u64 {
-    if x == 0 {
-        return ax_new(key, 32, 0);
-    }
+// An AES-256 context under key (IV zero) in x, one of the connection
+// block's RX_X* contexts.
+@trusted("call into crypto/aes_ctr.tl: ax_init of the AX_SIZE-byte context x (rx_derive passes a connection's RX_XENC, RX_XDEC or RX_XMAC) under a 32-byte key") @span(key, 32) fn rx_ax(x: u64, key: u64) -> u64 {
     return ax_init(x, key, 32, 0);
 }
 
@@ -93,11 +99,8 @@ var rx_sig: [u8; 65];
     return ax_ecb(x, src, dst);
 }
 
-// A keccak stream state at k, reset, or a new one when k is 0.
-@trusted("call into crypto/keccak_stream.tl: a new or reset state") fn rx_kx(k: u64) -> u64 {
-    if k == 0 {
-        return kx_new();
-    }
+// The keccak stream state at k (a connection's RX_XKA or RX_XKB), reset.
+@trusted("call into crypto/keccak_stream.tl: kx_init of the KX_SIZE-byte state k (rx_derive passes a connection's RX_XKA or RX_XKB)") fn rx_kx(k: u64) -> u64 {
     kx_init(k);
     return k;
 }
@@ -143,7 +146,7 @@ var rx_sig: [u8; 65];
 }
 
 // The address of byte off of connection c.
-@pre(off <= 2568) fn rx_at(c: u64, off: u64) -> u64 {
+@pre(off <= 6424) fn rx_at(c: u64, off: u64) -> u64 {
     return mem_at(c, RX_SIZE, off);
 }
 
@@ -516,9 +519,9 @@ fn rx_list(m: u64) -> u64 {
 }
 
 // A MAC state: keccak.init((mac-secret ^ nonce) || pkt), in the state at
-// k (0: a new one).
+// k (reset first).
 @span(c, RX_SIZE, nonce, 32) fn rx_macinit(c: u64, k: u64, nonce: u64, po: u64, n: u64) -> u64 {
-    if po > RX_SIZE {
+    if po > RX_DATA {
         rt_fatal(70);
         return 0;
     }
@@ -529,7 +532,7 @@ fn rx_list(m: u64) -> u64 {
         i = i + 1;
     }
     rx_kxu(k, rx_sd, 32);
-    rx_kxus(k, c + po, RX_SIZE - po, n);
+    rx_kxus(k, c + po, RX_DATA - po, n);
     return k;
 }
 
@@ -552,11 +555,11 @@ fn rx_list(m: u64) -> u64 {
     rx_kh(64, c + RX_AESS);         // aes-secret
     rx_cpd(rx_h, 128, 32, c + RX_AESS, 32);
     rx_kh(64, c + RX_MACS);         // mac-secret
-    rx_st(c, RX_ENC, rx_ax(rx_ld(c, RX_ENC), c + RX_AESS));
-    rx_st(c, RX_DEC, rx_ax(rx_ld(c, RX_DEC), c + RX_AESS));
-    rx_st(c, RX_MACC, rx_ax(rx_ld(c, RX_MACC), c + RX_MACS));
-    let a = rx_macinit(c, rx_ld(c, RX_EMAC), c + ro, RX_AUTH, rx_ld(c, RX_AUTHN));
-    let k = rx_macinit(c, rx_ld(c, RX_IMAC), c + io, RX_ACK, rx_ld(c, RX_ACKN));
+    rx_st(c, RX_ENC, rx_ax(rx_at(c, RX_XENC), c + RX_AESS));
+    rx_st(c, RX_DEC, rx_ax(rx_at(c, RX_XDEC), c + RX_AESS));
+    rx_st(c, RX_MACC, rx_ax(rx_at(c, RX_XMAC), c + RX_MACS));
+    let a = rx_macinit(c, rx_at(c, RX_XKA), c + ro, RX_AUTH, rx_ld(c, RX_AUTHN));
+    let k = rx_macinit(c, rx_at(c, RX_XKB), c + io, RX_ACK, rx_ld(c, RX_ACKN));
     if rx_ld(c, RX_INIT) == 1 {
         rx_st(c, RX_EMAC, a);
         rx_st(c, RX_IMAC, k);
