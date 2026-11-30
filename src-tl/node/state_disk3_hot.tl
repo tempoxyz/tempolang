@@ -1234,6 +1234,13 @@ fn d3hf_adopt(b: u64, p: u64) -> u64 {
 // for: from the pointer, three times the last block's advance and 1,024
 // more (at most D3HF_N).
 fn d3hf_step() -> u64 {
+    let t0 = r3s_now();
+    let rc = d3hf_step0();
+    d3_lt(4, t0);
+    return rc;
+}
+
+fn d3hf_step0() -> u64 {
     d3hf_cn = 0;
     // a builder that finished while no miss polled it, adopted here (a
     // table that holds the owner's slots never asks d3h_answer again)

@@ -194,6 +194,13 @@ var d3_m_mem1: [u8; 16] = " max ";
 var d3_m_mem2: [u8; 16] = " table MiB ";
 var d3_m_mem3: [u8; 16] = " ring MiB ";
 var d3_m_mem4: [u8; 16] = " freed MiB ";
+// L's store stages, ns so far (d3_lt; the memory line's "state_disk3 L:"
+// line): 0 d3x_pre (the view moved on at a block's begin), 1 d3x_build
+// (a kept slot's stager entry), 2 d3x_reclaim, 3 d3s_commit1 (the record
+// table's commit), 4 d3hf_step (the nonce feeder's window), 5 unused, 6
+// d3_commit_to (the commit, d3_idle included)
+var d3_lns: [u64; 8];
+var d3_m_lt: [u8; 128] = "state_disk3 L: commits=| pre_us=| build_us=| reclaim_us=| c1_us=| hf_us=| x_us=| commit_us=|";
 var d3_m_mem5: [u8; 16] = " budget MiB ";
 
 // --- small helpers ---------------------------------------------------------------
@@ -418,7 +425,38 @@ fn d3_memline() -> u64 {
     d3_say(bufaddr(d3_m_mem4), 16);
     put_num(d3x_stat(15) / 1048576);
     put(10);
+    d3_ltline();
     return flush();
+}
+
+// Stage i's ns since t0 added (d3_lns).
+fn d3_lt(i: u64, t0: u64) -> u64 {
+    if i < 8 {
+        d3_lns[i] = wadd(d3_lns[i], wsub(r3s_now(), t0));
+    }
+    return 0;
+}
+
+fn d3_ltline() -> u64 {
+    let k = 0;
+    let i = 0;
+    while k < 8 fuel 8 {
+        while i < 128 && d3_m_lt[i] != '|' fuel 128 {
+            put(d3_m_lt[i]);
+            i = i + 1;
+        }
+        if i < 128 {
+            i = i + 1;
+        }
+        if k == 0 {
+            put_num(d3_n_commits);
+        } else {
+            put_num(d3_lns[k - 1] / 1000);
+        }
+        k = k + 1;
+    }
+    put(10);
+    return 0;
 }
 
 // The number after key (kn bytes, its '=' included) in the environment,
@@ -1836,6 +1874,13 @@ fn d3_commit1(x: u64) -> u64 {
 // Every slot on the path from the committed head to x, oldest first,
 // committed. 0, or 1 when x is not sealed.
 fn d3_commit_to(x: u64) -> u64 {
+    let t0 = r3s_now();
+    let rc = d3_commit_to0(x);
+    d3_lt(6, t0);
+    return rc;
+}
+
+fn d3_commit_to0(x: u64) -> u64 {
     if x >= D3_OV || v3t_state(x) != 2 {
         return 1;
     }
