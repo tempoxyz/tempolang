@@ -927,7 +927,7 @@ fn d3w_held(h: u64) -> u64 {
     if d3w_live(h) == 0 {
         return 0;
     }
-    if nr > 0 && (cl < d3w_v[13] || hm > wadd(d3w_v[12], D3X_AB)) {
+    if nr > 0 && (cl < d3w_v[13] || hm > wadd(d3w_v[12], d3x_ringb())) {
         return 0;
     }
     if xn > 0 && xe > wadd(xs, D3W_XB) {
