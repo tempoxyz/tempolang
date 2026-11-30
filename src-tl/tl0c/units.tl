@@ -71,6 +71,17 @@
 // stale even in a branch the fork's path never reaches, and a value given
 // in an inner block is stale again past the block if a fork came since it
 // was given before.
+// "sealed NAME = f == K;" (K a number or a const, such as an enum's Ok) is
+// a sealed type made by f whose valid value is K rather than any non-zero
+// one: a validator that returns an error code, 0 or Ok for success
+// (node/sighash.tl recover_sender). A name X of it is checked under "if X
+// == K {", in the else of "if X != K {" and past that if when its then
+// block leaves, where a number or a const of K's value counts as K; the
+// plain form's zero test is not its check (past "if X == 0 { return; }" an
+// X of K = 0 is the failure: 116), and 115 is as for "sealed NAME = f;". The guard is the
+// comparison the code already makes, so typing such a validator costs no
+// byte (tests/units ok_sealed_okv, reject_sealed_okv_zero,
+// reject_sealed_okv_unchecked, reject_sealed_okv_forged).
 // "sealed NAME = p(x);" is a sealed type a predicate p proves of a value
 // (p returns non-zero when x is valid): a plain name X is a NAME as an
 // argument only under "if p(X) {", "if p(X) != 0 {" or "if p(X) == 1 {",
@@ -101,6 +112,9 @@ var un_mint: [u64; SYM_CAP];
 // function symbol, the predicate's type + 1.
 var un_pred: [u8; SYM_CAP];
 var un_predfn: [u64; SYM_CAP];
+// Per symbol: a sealed type whose valid value is K ("sealed NAME = f ==
+// K;"): K's token + 1 (0: its invalid value is 0, as for every other).
+var un_okv: [u64; SYM_CAP];
 var un_any: u64;
 var un_text: [u8; 40] = "unitsealeduntilforkfieldunitless";
 // Symbols of the words "unit", "sealed", "until" and "fork", + 1 (0: never
@@ -215,8 +229,8 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
 
 // The length in tokens of the item at t if it is "unit NAME;",
 // "unit NAME = A * B;", "unit NAME = f;", "unit NAME = f until fork;",
-// "sealed NAME;",
-// "sealed NAME = f;" or "sealed NAME = p(x);" (at the top level), else 0.
+// "sealed NAME;", "sealed NAME = f;", "sealed NAME = f == K;" or
+// "sealed NAME = p(x);" (at the top level), else 0.
 @total fn un_item_at(t: u64) -> u64 {
     // session items (tl0c/session.tl)
     let sl = ses_item_at(t);
@@ -281,6 +295,10 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
     if iss {
         if un_tp(t + 4, P_LP) && un_tk(t + 5) == TK_IDENT && un_tp(t + 6, P_RP) && un_tp(t + 7, P_SEMI) {
             return 8;
+        }
+        // "sealed NAME = f == K;": f's result is valid when it is K
+        if un_tp(t + 4, P_EQEQ) && (un_tk(t + 5) == TK_NUM || un_tk(t + 5) == TK_IDENT) && un_tp(t + 6, P_SEMI) {
+            return 7;
         }
         return 0;
     }
@@ -431,6 +449,11 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
                     tn_until_gen(n);
                 }
                 let wa = len == 7 && un_tp(t + 4, P_AMP);
+                // "sealed NAME = f == K;": valid when it is K (un_okv)
+                let vk = len == 7 && un_tp(t + 4, P_EQEQ);
+                if vk {
+                    un_okv[n] = t + 6;
+                }
                 let af = len == 5 && un_tp(t + 2, P_PLUS);
                 if wa || af {
                     let b = un_tv(t + 3);
@@ -443,7 +466,7 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
                         un_aff[n] = b + 1;
                     }
                 }
-                if (len == 5 && af == 0) || len == 8 || uf {
+                if (len == 5 && af == 0) || len == 8 || uf || vk {
                     let m = un_tv(t + 3);
                     if m >= SYM_CAP {
                         fail_at(1, 0);
@@ -470,7 +493,7 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
                 if un_kind[n] == 2 {
                     un_nseal = ns + 1;
                 }
-                if len == 7 && uf == 0 && wa == 0 {
+                if len == 7 && uf == 0 && wa == 0 && vk == 0 {
                     let k = un_npr;
                     if k >= UN_PR {
                         t0_lim(19);
@@ -1811,6 +1834,34 @@ fn un_block() -> u64 {
     return tok_kind[t] == TK_NUM && tok_val[t] == v;
 }
 
+// The name at token c holds a sealed type whose valid value is K ("sealed
+// NAME = f == K;"): K's token + 1, else 0.
+@total fn un_okv_at(c: u64) -> u64 {
+    let n = un_tv(c);
+    if un_tk(c) != TK_IDENT || n >= SYM_CAP || un_isl[n] == 0 {
+        return 0;
+    }
+    let u = un_lu[n];
+    if u == 0 || u > SYM_CAP {
+        return 0;
+    }
+    return un_okv[u - 1];
+}
+
+// Whether token k is the valid value of the name at token c's type (a
+// number or a const of the same value).
+@total fn un_okv_is(c: u64, k: u64) -> u64 {
+    let w = un_okv_at(c);
+    if w == 0 || un_kval(k) == 0 {
+        return 0;
+    }
+    let v = un_kv;
+    if un_kval(w - 1) == 0 {
+        return 0;
+    }
+    return un_kv == v;
+}
+
 // "p(X)" at token c, p the predicate of a predicate-sealed type: 1 if it
 // proves X in the then block ("p(X) {", "p(X) != 0 {", "p(X) == 1 {"),
 // 2 after a then block that leaves ("p(X) == 0 {"), 3 for "p(X) == 0 ||"
@@ -1864,7 +1915,7 @@ fn un_orz(c: u64, set: u64) -> u64 {
     let k = 0;
     while k < MAX_TOK && t < MAX_TOK - 4 fuel MAX_TOK {
         k = k + 1;
-        if d == 0 && t == s && un_tk(t) == TK_IDENT && un_isp(t + 1, P_EQEQ) && un_isnum(t + 2, 0) && (un_isp(t + 3, P_OROR) || un_isp(t + 3, P_LB)) {
+        if d == 0 && t == s && un_tk(t) == TK_IDENT && un_okv_at(t) == 0 && un_isp(t + 1, P_EQEQ) && un_isnum(t + 2, 0) && (un_isp(t + 3, P_OROR) || un_isp(t + 3, P_LB)) {
             if n < MAX_TOK {
                 n = n + 1;
             }
@@ -1927,6 +1978,23 @@ fn un_if() -> u64 {
     if neg == 0 && un_orz(c, 0) != 0 {
         nego = 1;
     }
+    // A name of a sealed type whose valid value is K ("sealed NAME = f ==
+    // K;"): "X == K" checks it in the then block, "X != K" in its else and
+    // past a then block that leaves; a test against 0 says nothing of it.
+    let vp = 0;
+    let vn = 0;
+    if tok_kind[c] == TK_IDENT && un_okv_at(c) {
+        pos = 0;
+        neg = 0;
+        nego = 0;
+        if un_isp(c + 3, P_LB) && un_okv_is(c, c + 2) {
+            if un_isp(c + 1, P_EQEQ) {
+                vp = 1;
+            } else if un_isp(c + 1, P_NE) {
+                vn = 1;
+            }
+        }
+    }
     // "p(X)" guards (un_pg): one, or two joined by "||" that both leave
     let k = un_pg(c);
     let rn = un_pgx;
@@ -1971,7 +2039,7 @@ fn un_if() -> u64 {
     if neg {
         ses_null(g);
     }
-    if pos {
+    if pos || vp {
         un_set_chk(tok_val[c], 1);
     }
     if k == 1 {
@@ -1987,8 +2055,8 @@ fn un_if() -> u64 {
     if pos {
         ses_null(g);
     }
-    if (neg || nego || k == 2) && lx && tk_is_kw(S_ELSE) == 0 {
-        if neg {
+    if (neg || nego || vn || k == 2) && lx && tk_is_kw(S_ELSE) == 0 {
+        if neg || vn {
             un_set_chk(tok_val[c], 1);
         }
         if nego {
@@ -2009,7 +2077,7 @@ fn un_if() -> u64 {
         // The else of "X == 0": X is non-zero there, so checked, as in the
         // then block of "X != 0". Past the if only when the then block
         // leaves (the else is then the only path on).
-        if neg {
+        if neg || vn {
             un_set_chk(tok_val[c], 1);
         }
         if nego {
@@ -2021,7 +2089,7 @@ fn un_if() -> u64 {
             un_block_d(dep - 1);
         }
         ex = un_lastx;
-        if (neg || nego) && lx == 0 {
+        if (neg || nego || vn) && lx == 0 {
             un_undo(m);
         }
     }

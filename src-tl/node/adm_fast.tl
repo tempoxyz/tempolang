@@ -507,9 +507,10 @@ fn af_hchk(t: u64, chain: u64, glh: u64, now: u64, gtx: u64, gzero: u64, gfloor:
 // recover_sender took, sh_hash): af_shape and af_hchk against the
 // published head, the stamp and af_shape's values, the payload kept for
 // af_wfin. Flags 1 when all of it passed, else 0 (the validator then
-// computes it, its own verdict either way).
+// computes it, its own verdict either way). ok, a ghost, is that
+// recover_sender's verdict was IfRes.Ok (node/sighash.tl SenderOk).
 @ensures(result == 0)
-@span(e, RFR_ES) fn af_wpre(t: u64, e: u64) -> u64 {
+@ghost(ok) @span(e, RFR_ES) fn af_wpre(t: u64, e: u64, ok: SenderOk) -> u64 {
     store64(e + AFE_FL, 0);
     if fw_ring == 0 {
         return 0;
