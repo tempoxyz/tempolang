@@ -614,9 +614,12 @@ flowchart LR
   with the leader's slots counted full, so xin_full_at() keeps its meaning.
 - **The pool's size, at startup.** xe_seam_node.tl xe_adm_size picks the slots once, before xm_open and any fork,
   and logs them ("node: xe pool slots=N by=floor|rate|memory|TL_XE_POOL rate= memory_max= slab_mb="):
-  TL_XE_POOL=<slots> when set (at least 65,536); else 2 s of TL_XE_POOL_RATE (default 200,000 tx/s, so 400,000),
-  at most what 2% of the cgroup's memory.max buys at XAD_SLOTCOST (1,280) bytes a slot, at least 2^18 (also when
-  memory.max is unlimited or unreadable), at most XAD_PMAX (2^19). The shared slab (768 B a slot) and the rings
+  TL_XE_POOL=<slots> when set (at least 65,536); else, when TL_XE_POOL_RATE=<tx/s> is set, 2 s of that rate,
+  at most what 2% of the cgroup's memory.max buys at XAD_SLOTCOST (1,280) bytes a slot, at least 2^18; else (the
+  default, and also when memory.max is unlimited or unreadable) the floor, 2^18 (262,144: pools of 200k and 300k
+  slots measured no tx/s or memory difference at 150k or 200k offered); always at most XAD_PMAX (2^19). The
+  memory.max is the node's own cgroup's (xsn_memmax: /sys/fs/cgroup, the path of /proc/self/cgroup's "0::" line,
+  /memory.max), else, when that file says max or cannot be read, the cgroup root's (/sys/fs/cgroup/memory.max). The shared slab (768 B a slot) and the rings
   are mapped at that size and prefaulted by xm_open; the private per-slot tables are sized for XAD_PMAX and only
   the part the pool uses is touched (xin_pop_tables). Per 2^17 slots: 96 MiB of slab and 1 MiB of rings shared;
   8 MiB pending and 16 MiB debit cells and 7 MiB of per-slot tables in admission's process; 3.25 MiB of the
