@@ -2,6 +2,10 @@
 // (20-byte account, 32-byte slot), with metered calls counted and injectable
 // failures. t_ent is the original drivers' shorthand for account t_acct.
 
+// The node's step status (node/pc.tl's PcStatus), which the generated
+// module and these stubs return.
+enum PcStatus { Ok, Rev, Oog, Uns, NotPc, }
+
 var t_acct: [u8; 20];
 var t_accounts: [u8; 640];
 var t_keys: [u8; 1024];
@@ -131,33 +135,33 @@ fn hd_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
     return 0;
 }
 
-fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
+fn np_sload(a20: u64, k32: u64, out32: u64) -> PcStatus {
     t_sl = t_sl + 1;
     t_event(1, a20, k32);
     if t_sl == t_sl_fail {
-        return T_IO_ERROR;
+        return PcStatus(T_IO_ERROR);
     }
-    return hd_sload(a20, k32, out32);
+    return PcStatus(hd_sload(a20, k32, out32));
 }
 
-fn np_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
+fn np_sstore(a20: u64, k32: u64, v32: u64) -> PcStatus {
     t_ss = t_ss + 1;
     t_sa = load8(a20 + 19);
     t_event(2, a20, k32);
     if t_ss == t_ss_fail {
-        return T_IO_ERROR;
+        return PcStatus(T_IO_ERROR);
     }
     hd_copy(bufaddr(t_vals) + 32 * t_ent_account(a20, k32), v32, 32);
-    return 0;
+    return PcStatus.Ok;
 }
 
-fn np_group_load(a20: u64, k32: u64) -> u64 {
+fn np_group_load(a20: u64, k32: u64) -> PcStatus {
     t_gl = t_gl + 1;
     t_event(3, a20, k32);
     if t_gl == t_gl_fail {
-        return T_IO_ERROR;
+        return PcStatus(T_IO_ERROR);
     }
-    return 0;
+    return PcStatus.Ok;
 }
 
 // gen0's whole pads (node pad ... whole) are cleared from T4: the stub is
@@ -167,6 +171,12 @@ enum Fork {
     T4,
 }
 var gas_tempo: Fork;
+
+// exec/gas.tl's fork predicates, which the module's gates call
+@expand fn tempo_at(f: Fork) -> u64 { return gas_tempo >= f; }
+@expand fn tempo_before(f: Fork) -> u64 { return gas_tempo < f; }
+@expand fn fork_at(have: Fork, f: Fork) -> u64 { return have >= f; }
+@expand fn fork_before(have: Fork, f: Fork) -> u64 { return have < f; }
 
 fn t_want(what: u64, got: u64, want: u64) -> u64 {
     if got != want {
@@ -203,7 +213,7 @@ var t_code_a: [u8; 20];
 var t_code_b: [u8; 20];
 var t_code_zero: [u8; 32];
 
-fn np_acct_code(a20: u64) -> u64 {
+fn np_acct_code(a20: u64) -> PcStatus {
     t_code_calls = t_code_calls + 1;
     t_event(4, a20, bufaddr(t_code_zero));
     if t_code_calls == t_code_fail {

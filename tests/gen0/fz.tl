@@ -403,7 +403,7 @@ fn fz_num(p: u64) -> u64 {
 }
 
 // "g": the golden flags; "f SEED N": N fuzz trials (exit 1 on a failure).
-fn fz_drive() -> u64 {
+@nondeterministic("the test mode and seed come from argv") fn fz_drive() -> u64 {
     if argc() >= 2 && load8(sys_argv(1)) == 'g' {
         return fz_golden();
     }

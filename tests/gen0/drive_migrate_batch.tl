@@ -11,7 +11,7 @@ var pa_data: u64;
 var pa_len: u64;
 var t_factory_calls: u64;
 
-fn np_use(c: u64) -> u64 {
+fn np_use(c: u64) -> PcStatus {
     return PcStatus.Ok;
 }
 
@@ -19,20 +19,20 @@ fn np_input_cost(n: u64) -> u64 {
     return 0;
 }
 
-fn np_nosel() -> u64 {
-    return 99;
+fn np_nosel() -> PcStatus {
+    return PcStatus(99);
 }
 
-fn np_rev_empty() -> u64 {
-    return 98;
+fn np_rev_empty() -> PcStatus {
+    return PcStatus(98);
 }
 
-fn np_unknown_sel(sel: u64) -> u64 {
-    return 97;
+fn np_unknown_sel(sel: u64) -> PcStatus {
+    return PcStatus(97);
 }
 
-fn np_uns(why: u64) -> u64 {
-    return 96;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus(96);
 }
 
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 {
@@ -61,16 +61,16 @@ fn np_arg(inp: u64, i: u64) -> u64 {
 }
 
 
-fn np_mut() -> u64 { return PcStatus.Ok; }
-fn np_rev(sel: u64) -> u64 { return 95; }
+fn np_mut() -> PcStatus { return PcStatus.Ok; }
+fn np_rev(sel: u64) -> PcStatus { return PcStatus(95); }
 fn np_o() -> u64 { return bufaddr(t_out); }
-fn np_ret64(n: u64) -> u64 {
+fn np_ret64(n: u64) -> PcStatus {
     hd_u64_32(bufaddr(t_out), n);
     np_out_len = 32;
     return PcStatus.Ok;
 }
 
-fn t_factory(k0: u64) -> u64 {
+fn t_factory(k0: u64) -> PcStatus {
     t_factory_calls = t_factory_calls + 1;
     let p = arena_alloc(32);
     w_to_be(p, 0, k0);
