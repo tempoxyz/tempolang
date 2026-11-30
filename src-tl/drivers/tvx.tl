@@ -286,11 +286,28 @@ fn tvx_dump() -> u64 {
             put(' ');
             put_num(tvc_ek[e]);
             put(' ');
-            tvt_put(6, tvc_ea[e]);
-            put(' ');
-            put_num(tvc_eb[e]);
-            put(' ');
-            tvt_put(6, tvc_ec[e]);
+            if tvc_ek[e] == TVE_CALL {
+                tvx_put_fn(tvc_ea[e]);
+                put('(');
+                let a0 = tvc_eb[e];
+                let na = tvc_ec[e];
+                let k = 0;
+                while k < na && k < 16 fuel 16 {
+                    let ai = wadd(wadd(a0, k), sd * TVC_NA);
+                    if ai < 32768 {
+                        tvt_put(5, tvc_av[ai]);
+                    }
+                    put(',');
+                    k = k + 1;
+                }
+                put(')');
+            } else {
+                tvt_put(6, tvc_ea[e]);
+                put(' ');
+                put_num(tvc_eb[e]);
+                put(' ');
+                tvt_put(6, tvc_ec[e]);
+            }
             j = j + 1;
         }
         sd = sd + 1;

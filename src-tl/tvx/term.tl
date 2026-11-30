@@ -507,8 +507,13 @@ fn tvt_udiv(a: u64, b: u64) -> u64 {
     if tvt_isk(a) && tvt_isk(b) && db != 0 {
         return tvt_k(tvt_ta(a) / db);
     }
-    if tvt_isk(b) && tvt_ta(b) == 1 {
-        return a;
+    if tvt_isk(b) && db != 0 && (db & (db - 1)) == 0 {
+        // a / 2^k is a >> k
+        let k = 0;
+        while k < 63 && (1 << k) != db fuel 64 {
+            k = k + 1;
+        }
+        return tvt_shr(a, tvt_k(k));
     }
     return tvt_node(TVK_UDIV, a, b, 0);
 }
@@ -517,6 +522,10 @@ fn tvt_urem(a: u64, b: u64) -> u64 {
     let db = tvt_ta(b);
     if tvt_isk(a) && tvt_isk(b) && db != 0 {
         return tvt_k(tvt_ta(a) % db);
+    }
+    if tvt_isk(b) && db != 0 && (db & (db - 1)) == 0 {
+        // a % 2^k is a & (2^k - 1)
+        return tvt_and(a, tvt_k(db - 1));
     }
     return tvt_node(TVK_UREM, a, b, 0);
 }
@@ -832,6 +841,10 @@ fn tvt_puthex(v: u64) -> u64 {
 
 @rec(10) fn tvt_put(dep: u64, t: u64) -> u64 {
     let k = tvt_kind(t);
+    if k == TVK_PF || k == TVK_PT || k == 0 {
+        tvt_putkind(k);
+        return 0;
+    }
     if k == TVK_CONST {
         tvt_puthex(tvt_ta(t));
         return 0;
