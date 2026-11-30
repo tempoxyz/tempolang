@@ -230,12 +230,12 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 // From home h: the index of the address at a, assigned (the next free) when
 // new; XAI_NONE when it is new and maxa accounts are assigned; XAI_SLOW when
 // its probe run is full (xai_insert_slow). The writer only.
-@insns(1367) @total @span(a, 20) fn xai_insert_h(a: u64, h: u64) -> u64 {
+@insns(1366) @total @span(a, 20) fn xai_insert_h(a: u64, h: u64) -> u64 {
     return xai_insert_r(a, xai_run(h));
 }
 
 // In run r: as xai_insert_h. The writer only.
-@insns(1337) @total @span(a, 20, r, XAI_RB) fn xai_insert_r(a: u64, r: u64) -> u64 {
+@insns(1336) @total @span(a, 20, r, XAI_RB) fn xai_insert_r(a: u64, r: u64) -> u64 {
     let o = xai_slot_r(a, r);
     if o > XAI_RB - XAI_CE {
         xai_nslow = wadd(xai_nslow, 1);
@@ -257,7 +257,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
     return k;
 }
 
-@insns(1399) @total @span(a, 20) fn xai_insert(a: u64) -> u64 {
+@insns(1398) @total @span(a, 20) fn xai_insert(a: u64) -> u64 {
     return xai_insert_h(a, xai_home(a));
 }
 
