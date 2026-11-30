@@ -125,9 +125,14 @@ takes from git history.
 
 The native backend, tl0 and the DST need x86-64 Linux.
 
-There is no test CI. Whoever opens a pull request runs `bash scripts/test.sh`
-and `sh scripts/scorecard.sh --check` (the ratchet in docs/scorecard.txt) on
-the branch rebased onto main, then squash-merges it. Nothing gates a merge.
+A light gate (.github/workflows/light-gate.yml) runs on every push to main
+and every pull request: `sh scripts/meter.sh --check`, `sh
+scripts/scorecard.sh --check` and `sh scripts/lint-tree.sh` in one job, and
+`tests/bugrev/run.sh` in six shards (`SHARD=i/6`). It is non-blocking: no
+branch rule requires it. The full suite still runs locally: whoever opens a
+pull request runs `bash scripts/test.sh` and `sh scripts/scorecard.sh
+--check` (the ratchet in docs/scorecard.txt) on the branch rebased onto
+main, then squash-merges it. Nothing gates a merge.
 
 ## Layout
 
