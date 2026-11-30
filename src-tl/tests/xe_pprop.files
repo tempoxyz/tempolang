@@ -5,6 +5,7 @@ xe/xe_mem.tl
 xe/xe_rec.tl
 xe/xe_kern.tl
 xe/xe_pool.tl
+xe/xe_shfb.tl
 xe/xe_par.tl
 xe/xe_ref.tl
 xe/xe_adv.tl

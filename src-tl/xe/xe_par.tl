@@ -139,6 +139,7 @@ const XY_F_OVF = 9;               // committed plus the credits reaches 2^128
 const XY_F_DUP = 10;              // the hash is inserted earlier in the block
 const XY_F_EVINS = 11;            // the evicted hash is inserted earlier in the block
 const XY_F_FEEOVF = 12;           // the fee manager's balance or collected fees overflow
+const XY_F_DEFER = 13;            // deferred by the hook (xe_shfb.tl xsh_fb_need)
 const XY_NF = 16;
 
 // write-set kinds beyond the kernel's: XwKind.Ring and XwKind.Seen (xe_kern.tl)
@@ -225,6 +226,7 @@ var xy_k_marg: u64;               // seen-op deferral margin in cells (0 in prod
 var xy_k_amask: u64;              // xe_mem regions a worker attaches (bit id; 0: every planned one)
 var xy_wflt: u64;                 // the workers' page faults in the last xe_par_block
 var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 inserts before evictions, 3 no sender zero rule
+var xy_k_node: u64;               // 1 (a node's pool, xe_shard.tl): the leader keeps its own placement, the debit/credit columns on plain pages
 
 // ---- memory ----
 
@@ -655,8 +657,9 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
 // pv, its arena ar): 0 when it passes (its result cell written, its debits
 // in the map, its messages sent), else the flag reason (the sender stops).
 // The record is read as xe_tx reads it (xe_kern.tl): a record the kernel
-// would leave to the generic path, and transferWithMemo (XR_K_MEMO: this
-// kernel's gas is transfer's), are XY_F_STATIC.
+// would leave to the generic path is XY_F_STATIC; transferWithMemo
+// (XR_K_MEMO) takes xe_tx's memo gas (its input and its second log). The
+// deferral hook (xe_shfb.tl xsh_fb_need) is asked first: 1 is XY_F_DEFER.
 //
 // Budget: ~150 ns/tx of one core (the kernel's own xe_tx is 144-172 ns on
 // the Hand with prefetch): its reads and checks, two map entries for its
@@ -671,7 +674,11 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
     let tok = a1 & 65535;
     let ftk = (a1 >> 16) & 65535;
     let xf = a1 >> 32;
-    if s >= XE_MAXA || t >= XE_MAXA || tok >= XE_NTOK || ftk >= XE_NTOK || (xf & XE_XF_MASK) != XE_XF_WANT || ((xf >> XR_K_SHIFT) & 15) != XR_K_TRANSFER || s == t || load64(r + XR_VA) != 0 {
+    let kind = (xf >> XR_K_SHIFT) & 15;
+    if xsh_fb_need(j, xy_me) != 0 {
+        return xy_flag_a(j, XY_F_DEFER);
+    }
+    if s >= XE_MAXA || t >= XE_MAXA || tok >= XE_NTOK || ftk >= XE_NTOK || (xf & XE_XF_MASK) != XE_XF_WANT || (kind != XR_K_TRANSFER && kind != XR_K_MEMO) || s == t || load64(r + XR_VA) != 0 {
         return xy_flag_a(j, XY_F_STATIC);
     }
     let amlo = load64(r + XR_AMT);
@@ -717,6 +724,9 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
         unch = 1;
     }
     let callg = xy_callg(same, unch);
+    if kind == XR_K_MEMO {
+        callg = callg + (XE_MEMO_IN - 90) + XE_MEMO_LOG;
+    }
     if gl - intr < callg + XE_MARGIN {
         return xy_flag_a(j, XY_F_STATIC);
     }
@@ -1602,7 +1612,11 @@ fn xy_open(m: u64, np: u64, spin: u64) -> u64 {
     } else {
         xy_reg = xo_map(XY_ARB * np, XO_HUGETLB | XO_POP);
         xy_wsr = xo_map(XY_SLB * np, 0);
-        xy_dc = xo_map(XY_DCB, XO_HUGETLB);
+        if xy_k_node == 0 {
+            xy_dc = xo_map(XY_DCB, XO_HUGETLB);
+        } else {
+            xy_dc = xo_map(XY_DCB, 0);       // sparse: the node's huge pages stay for its tables
+        }
     }
     xy_pv = xo_map(XY_PVB, XO_PRIV | XO_HUGETLB | XO_POP);
     let ppid = xo_getpid();
@@ -1630,7 +1644,9 @@ fn xy_open(m: u64, np: u64, spin: u64) -> u64 {
     if cz != 0 && cz <= 1024 {
         c0 = cz - 1;
     }
-    xo_pin(c0);
+    if xy_k_node == 0 {
+        xo_pin(c0);
+    }
     return 0;
 }
 
