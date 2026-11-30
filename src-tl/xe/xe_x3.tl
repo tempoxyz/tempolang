@@ -2554,6 +2554,102 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
     return 0;
 }
 
+// TL_XE_SHARD (xe_shard.tl): from candidate j of the nc (x3_cand), the
+// next positions on the shards, their results in the hot positions from h.
+// The round takes every remaining candidate whose gas limits together fit
+// in what is left of the block (so the serial loop's gas cut cannot fall
+// inside it), each record staged for the shards and each position's ring
+// slot read first into its scratch (X3_TOLD, X3_TEXP, X3_TPOS: position
+// h + q marks slot ptr + q when every earlier one marked). xy_par runs it,
+// or flags its first position the shards cannot prove (xe_par.tl,
+// xe_shfb.tl): then the positions before it run again as a round (a
+// flagged round wrote nothing), and the flagged one is left to the serial
+// kernel (xsd_skip). The positions that ran, each a plain success; 0 when
+// the next candidate is the serial loop's.
+fn x3_sh_round(j: u64, nc: u64, h: u64, left: u64) -> u64 {
+    if x3_vm == 1 || j < xsd_skip || xsd_fl >= 64 || h > j || nc > PR_MAXTX {
+        return 0;
+    }
+    if xsd_ready() == 0 {
+        return 0;
+    }
+    let ts = imp_now_us();
+    let n = 0;
+    let sum = 0;
+    while n < XSD_NMAX fuel XSD_NMAX {
+        let e = wadd(j, n);
+        if e >= nc || e >= PR_MAXTX {
+            break;
+        }
+        let pk = x3_cand[e];
+        if pk >= PR_MAXTX {
+            break;
+        }
+        let r = x3_rec(pk);
+        let g = load64(r + XR_GAS);
+        if g > left || sum > left - g {
+            break;
+        }
+        xsd_stage(n, r);
+        sum = sum + g;
+        n = n + 1;
+    }
+    if n < 2 || n > PR_MAXTX - h {
+        return 0;
+    }
+    // each position's ring slot as the serial loop reads it
+    let mm = xe_mm();
+    let p0 = load64(xe_misc() + XM_PTR);
+    if p0 >= XE_RN {
+        return 0;
+    }
+    let q = 0;
+    while q < n && q < XSD_NMAX fuel XSD_NMAX {
+        let p = p0 + q;
+        if p >= XE_RN {
+            p = p - XE_RN;
+        }
+        let hq = wadd(h, q);
+        if p < XE_RN && hq < PR_MAXTX {
+            let x = x3_tsp(hq);
+            hd_copy(x + X3_TOLD, xe_ring(p), 32);
+            store64(x + X3_TEXP, load64(mem_sl(mm, XE_BYTES, XE_EXP + 8 * p, 8)));
+            store64(x + X3_TPOS, p);
+        }
+        q = q + 1;
+    }
+    xsd_l_sus = wadd(xsd_l_sus, wsub(imp_now_us(), ts));
+    let f = xsd_round(n);
+    let k = n;
+    if f != 0 {
+        // flagged at f - 1: the positions before it again, alone
+        xsd_fl = wadd(xsd_fl, 1);
+        k = f - 1;
+        let tries = 0;
+        while k > 0 && tries < 4 fuel 4 {
+            let f2 = xsd_round(k);
+            if f2 == 0 {
+                break;
+            }
+            k = f2 - 1;
+            tries = tries + 1;
+        }
+        if tries >= 4 {
+            k = 0;
+        }
+        xsd_skip = wadd(wadd(j, k), 1);
+    }
+    let c = 0;
+    while c < k && c < XSD_NMAX fuel XSD_NMAX {
+        let hc = wadd(h, c);
+        if hc < PR_MAXTX {
+            store64(x3_cell(hc), xsd_cell(c));
+        }
+        c = c + 1;
+    }
+    return k;
+}
+
 // The proposal on parent (its selection in xpp_refs, xpp_n) at ts_ms: the
 // cache checked against parent, the leading hot segment completed, filled
 // and run on the kernel (x3_h transactions, their results in xpp_res; a gas
@@ -2805,6 +2901,7 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
     let h = 0;
     let j = 0;
     stop = 0;
+    xsd_block();
     while j < nc && j < PR_MAXTX && h <= j fuel PR_MAXTX {
         let pk = x3_cand[j];
         if pk >= PR_MAXTX {
@@ -2820,32 +2917,59 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
             x3_cut = 1;
             x3_rsn[pk] = X3_W_CUT;
         } else {
-            let j1 = wadd(j, 8);
-            if j1 < nc && j1 < PR_MAXTX && x3_cand[j1] < PR_MAXTX {
-                xe_pf_tx(mm, x3_rec(x3_cand[j1]));
-            }
-            let j2 = wadd(j, 24);
-            if j2 < nc && j2 < PR_MAXTX && x3_cand[j2] < PR_MAXTX {
-                xe_pf_rec(x3_rec(x3_cand[j2]));
-            }
-            let p = load64(xe_misc() + XM_PTR);
-            if p >= XE_RN {
-                rt_fatal(92);
-                return 0;
-            }
-            let pq = p + 8;
-            if pq >= XE_RN {
-                pq = pq - XE_RN;
-            }
-            if pq < XE_RN {
-                xe_pf_ring(mm, pq);
+            // TL_XE_SHARD (xe_shard.tl): a round of the next positions on
+            // the shards from here (x3_sh_round), or this position one a
+            // round ran (its scratch and result cell written as xe_tx1's
+            // below would be, a plain success)
+            let shr = 0;
+            if xsd_on() != 0 {
+                if j >= xsd_hi {
+                    xsd_hi = wadd(j, x3_sh_round(j, nc, h, left));
+                }
+                if j < xsd_hi {
+                    shr = 1;
+                }
             }
             let x = x3_tsp(h);
-            hd_copy(x + X3_TOLD, xe_ring(p), 32);
-            store64(x + X3_TEXP, load64(mem_sl(mm, XE_BYTES, XE_EXP + 8 * p, 8)));
-            store64(x + X3_TPOS, p);
             let cl = x3_cell(h);
-            xe_tx1(mm, r2, cl, wsb, 0);
+            if shr == 0 {
+                let tf0 = 0;
+                if xsd_on() != 0 {
+                    tf0 = imp_now_us();
+                }
+                let j1 = wadd(j, 8);
+                if j1 < nc && j1 < PR_MAXTX && x3_cand[j1] < PR_MAXTX {
+                    xe_pf_tx(mm, x3_rec(x3_cand[j1]));
+                }
+                let j2 = wadd(j, 24);
+                if j2 < nc && j2 < PR_MAXTX && x3_cand[j2] < PR_MAXTX {
+                    xe_pf_rec(x3_rec(x3_cand[j2]));
+                }
+                let p = load64(xe_misc() + XM_PTR);
+                if p >= XE_RN {
+                    rt_fatal(92);
+                    return 0;
+                }
+                let pq = p + 8;
+                if pq >= XE_RN {
+                    pq = pq - XE_RN;
+                }
+                if pq < XE_RN {
+                    xe_pf_ring(mm, pq);
+                }
+                hd_copy(x + X3_TOLD, xe_ring(p), 32);
+                store64(x + X3_TEXP, load64(mem_sl(mm, XE_BYTES, XE_EXP + 8 * p, 8)));
+                store64(x + X3_TPOS, p);
+                xe_tx1(mm, r2, cl, wsb, 0);
+                if xsd_on() != 0 {
+                    // a position the shards deferred, or no round ran
+                    let sok = 0;
+                    if XeStat(load64(cl) & 255) == XeStat.Ok {
+                        sok = 1;
+                    }
+                    xsd_serial(sok, wsub(imp_now_us(), tf0));
+                }
+            }
             let cw = load64(cl);
             let st = XeStat(cw & 255);
             if st != XeStat.Ok {
@@ -2889,6 +3013,7 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
         }
         j = j + 1;
     }
+    xsd_done();
     if tcx_bal() == 1 && h > 0 && x3_cand[0] < PR_MAXTX {
         // TL_XE_CANARY: the first recipient's balance one higher
         let r3 = x3_rec(x3_cand[0]);
@@ -3740,6 +3865,7 @@ fn x3_summary() -> u64 {
     x3_kv(36, x3_n_keep);
     x3_wprint(0);
     x4_print(0);
+    xsd_print(0);
     return 0;
 }
 
@@ -3829,6 +3955,7 @@ fn x3_result() -> u64 {
     x3_kv(36, x3_n_keep);
     x3_wprint(1);
     x4_print(1);
+    xsd_print(1);
     return 0;
 }
 unitless x3_arm_off "disarms the next import (arm off): us is the microseconds the import waited and its result a status (0), not an offset";

@@ -45,3 +45,9 @@ fn tcx_x4() -> u64 {
 fn tcx_shmerge() -> u64 {
     return 0;
 }
+
+// TL_XE_SHARD_CANARY=1: every hot position deferred to the leader's serial
+// kernel (xe_shard.tl, xe_shfb.tl)
+fn tcx_shd() -> u64 {
+    return 0;
+}
