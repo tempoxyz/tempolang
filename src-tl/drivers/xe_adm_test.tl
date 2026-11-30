@@ -366,6 +366,9 @@ fn xat_put(pos: u64, kind: u64) -> u64 {
         tok = 0;
         amt = xat_rnd() % 30000000;
     }
+    // a calldata offset in flags bits 16-27 (XR_CD_SHIFT), odd ones too:
+    // admission keeps it (the memo encoders read raw + offset + 68)
+    fl = fl | ((wmul(rid, 13) & 4095) << XR_CD_SHIFT);
     if xat_rnd() % 3 == 0 {
         tok = 0;
     } else if tok == 1 && xat_rnd() % 8 == 0 {
@@ -498,6 +501,9 @@ fn xat_pop(k: u64) -> u64 {
         }
         if (xr_flags(d) & XR_F_ADMIT) == 0 || (xr_flags(d) & XR_F_HOT) != whot || xr_sender_idx(d) != wsi || xr_recip_idx(d) != wri || xr_fee_col(d) != wfee || xr_token_col(d) != wcol {
             xat_fail(5);
+        }
+        if ((xr_flags(d) >> XR_CD_SHIFT) & 4095) != (wmul(rid, 13) & 4095) {
+            xat_fail(39);               // the calldata offset not kept (admission's flag mask)
         }
         let len = xr_raw_len(d);
         if load64(d + XR_RAW) != xe_adm_rawb() + XAD_RAWC * ref || ref >= xe_adm_cap() || len > XAD_RAWC {
