@@ -708,16 +708,16 @@ if [ -f tests/bugrev/run.sh ]; then
 fi
 took bugrev
 # Its shards (the light CI gate, .github/workflows/light-gate.yml, runs
-# several) are disjoint and together every case, for 2, 3 and 4 shards.
+# several) are disjoint and together every case, for 2, 3, 4 and 6 shards.
 if [ -f tests/bugrev/run.sh ] && want bugrev/shards; then
   LIST=1 SHARD= ONLY= sh tests/bugrev/run.sh | sort > "$T/bsh.all"
   r=""
-  for n in 2 3 4; do
+  for n in 2 3 4 6; do
     i=0; : > "$T/bsh.$n"
     while [ $i -lt $n ]; do i=$((i + 1)); LIST=1 SHARD=$i/$n ONLY= sh tests/bugrev/run.sh >> "$T/bsh.$n"; done
     sort "$T/bsh.$n" | cmp -s - "$T/bsh.all" || r="$r $n"
   done
-  if [ -s "$T/bsh.all" ] && [ -z "$r" ]; then ok "bugrev/shards ($(wc -l < "$T/bsh.all") cases in 2, 3 and 4 shards)"; else bad bugrev/shards "the shards of$r are not every case once"; fi
+  if [ -s "$T/bsh.all" ] && [ -z "$r" ]; then ok "bugrev/shards ($(wc -l < "$T/bsh.all") cases in 2, 3, 4 and 6 shards)"; else bad bugrev/shards "the shards of$r are not every case once"; fi
 fi
 
 # The bench harness's refusals (tests/harness/guards.sh, docs/BUGS.md's
