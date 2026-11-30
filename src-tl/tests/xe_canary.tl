@@ -9,6 +9,7 @@
 //   TL_XE3_CANARY=1  x3_after's refresh of the general segment skipped; 2 the
 //                    candidates' seen entries not read
 //   TL_XE4_CANARY=1  the sealer Z's first hot receipt one gas higher
+//   TL_XE4_CANARY=2  L takes the ring as exact without loading it (x4_covered)
 // Each process reads them once, at its first call (Z inherits its leader's).
 @trusted("test-only canaries: xe's kernel knobs the tests set");
 

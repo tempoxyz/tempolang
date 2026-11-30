@@ -32,7 +32,8 @@ fn tcx_x3() -> u64 {
     return 0;
 }
 
-// TL_XE4_CANARY=1: the sealer's first hot receipt one gas higher
+// TL_XE4_CANARY: 1 the sealer's first hot receipt one gas higher, 2 the
+// ring taken as exact without its load (x4_covered, x4_ring_load)
 fn tcx_x4() -> u64 {
     return 0;
 }

@@ -1528,6 +1528,9 @@ fn x3_ring_need(nc: u64) -> u64 {
     if nc > PR_MAXTX {
         return XE_U64;
     }
+    if x4_covered() == 1 {
+        return x4_ring_skip(nc);     // TL_XE=4: the ring and seen table exact in the arenas (xe_x4.tl)
+    }
     let mm = xe_mm();
     let nm = xe_fixa_nm();
     let pf = xn_pf_on();
@@ -2155,6 +2158,11 @@ fn x3_keys(h: u64) -> u64 {
     }
     // the ring slots and seen entries the candidates can reach, from the
     // node (x3_ring_need); a live replay hash refuses its candidate
+    let lus = 0;
+    if nc > 0 && xe_x4 == 1 && x4_loaded == 0 {
+        x4_ring_load();              // TL_XE=4: the whole ring once (xe_x4.tl), a one-time cost
+        lus = x4_l_lus;
+    }
     if nc > 0 {
         let tr0 = imp_now_us();
         let nk = x3_ring_need(nc);
@@ -2190,7 +2198,7 @@ fn x3_keys(h: u64) -> u64 {
     if t1 > t0 {
         el = t1 - t0;
     }
-    let ch = wadd(x3_l_pus, x3_l_rfus);
+    let ch = wadd(wadd(x3_l_pus, x3_l_rfus), lus);
     if el > ch {
         let cold = el - ch;
         let ss = wmul(nc, X3_FILL_SS);
@@ -2198,6 +2206,7 @@ fn x3_keys(h: u64) -> u64 {
             x3_l_once = wadd(x3_l_once, cold - ss);
         }
     }
+    x3_l_once = wadd(x3_l_once, lus);    // TL_XE=4's ring load
     x3_u_once = wadd(x3_u_once, x3_l_once);
     // the kernel over the candidates in selection order; one it does not
     // run to a plain success (XeStat.Slow, invalid, a revert, undone) goes to
