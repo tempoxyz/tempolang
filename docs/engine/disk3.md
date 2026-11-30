@@ -1284,6 +1284,40 @@ node/state_disk3_fx.tl in its place):
 - `ovl_kid_gone` (pr_fx_reap: the child published or was killed and reaped) is `d3c_reaped`. A child that
   stopped without its state word (81, 82, a halt) is waited for until the build deadline, then counted lost.
 
+**Measured, lone validator at 150k offered (2026-11-30, branch wip/disk3-spec-fork2, not landed).** An
+m4-metal-large bench box (EPYC 9254, FRA, server sv_MDEOaP4KyawgB, governor performance, 48 busy loops
+3,417 MHz: the three boxes offered that day all read 3,410-3,425), bloat10gf, CPUS=0-7 MEM_CAP=24G COLD=1,
+TXGEN_CPUS=8-23 TXGEN_PIPES=4 LOAD_ACCOUNTS=1250 --max-pending 0, scripts/storage/run.sh load, one
+binary, rotated, N=3. A lone RPC-fed validator builds nothing speculatively (val_glue vg_spec_fed), so
+TL_SPEC_LONE=1 turns that on for the measurement: d3 is plain disk3 (no speculative build), fx is
+TL_SPEC_LONE=1 TL_D3_FX=1 (every block built by the forked child), sp is TL_SPEC_LONE=1 TL_D3_FX=0 (the
+speculative block built on the validator's thread between messages, pr_sp_build).
+
+| 150k offered, N=3 | d3 | fx (forked child) | sp (speculative, on the thread) |
+|---|---|---|---|
+| Included tx/s, cold | 52,118, 53,988, 52,043 (52,716) | 26,084, 25,361, 25,438 (25,628): **-51.4%** | 49,169, 49,200, 49,004 (49,124): -6.8% |
+| Included tx/s, warm | 49,076, 51,110, 54,008 (51,398) | 24,067, 26,433, 26,226 (25,575): **-50.2%** | 51,049, 51,456, 51,178 (51,228): -0.3% |
+| Execute, us/tx (P x=, blocks of 500+) | 10.03-10.09 (16.1-16.4k txs a block) | 16.44-17.09 in the child (11.4-11.7k): 1.64-1.69x | 9.59-9.66 (pre=2) |
+| Build, us/tx (P b=) | 12.7-13.1 | 22.0-23.3 | 11.6-11.7 |
+| Fork / take, per block | - | 11.5-12.5 ms / 103-107 ms (~9 us/tx: ovl_load, r3's root, seal) | - |
+| Proposal wait (wait_us) / interval | 211-215 / 323-327 ms | 369-375 / 459-465 ms | 2.1 / 323-327 ms |
+
+The child is 1.6-1.7x slower per transaction than the inline build, and its take puts ~9 us/tx back on the
+validator's path after it, so the fork halves the lone validator's rate: TL_D3_FX stays off by default.
+Building the next block on the thread between messages (sp) ties.
+
+Where the child's time goes (perf on CPUs 0-7, 40 s of the cold phase, 1999 Hz, symbols from the
+bundle's syms; CPU per included transaction): the child 28.9 us/tx against the inline validator thread's
+13.4 (its whole thread). Kernel 6.95 against 0.26 (pages zeroed on first touch, the exit's page-table
+teardown, copy-on-write copies, store preads); v2 store lookups (v2l_, v2x_, v2lu_, v2q_) 3.51 against
+0.67; the forked reader's base lookups (d3r_afind, d3r_sfind) 1.28 and view/cache 0.75, neither on the
+validator; table reads at the epoch (v3t_rd_*) 1.59 against 0.84; the handler 5.82 against 4.95; the
+JIT (roots and hashing, now the child's) 3.20 against 1.58. Its counters (the stats line's kids
+txs/reads/store/cache/minflt/claim_ms): 26.5 reads a transaction, 0.57 of them from the store and 0.58
+from the epoch cache, 2.25 minor faults a transaction (20.5k a child), claim 0.15 ms and base preload
+8.3 ms a child. The validator, meanwhile, spends 8.4 us/tx in the kernel (the fork's page-table copy,
+copy-on-write after it, and the take's 0.2 ms polls).
+
 ## 13. The xe seam: disk3 as xe's cold tier
 
 The in-memory execution engine xe keeps the tip of every key it touches in its own arenas, so disk3 makes no
