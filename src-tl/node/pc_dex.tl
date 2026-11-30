@@ -64,7 +64,14 @@ var dx_inited: u64;
 var dx_a: u64;            // bufaddr(dx_ab): checked code names dx_ab itself
 var dx_ab: [u8; 32];      // DEX address 0xdec0.. (20 bytes, 12 zero)
 var dx_pusd: u64;         // pathUSD 0x20c0...0 (20 bytes)
-var dx_heap: u64;
+var dx_heap: u64;         // bufaddr(dx_heapb)
+var dx_heapb: [u8; DX_HEAP];
+// The 32-byte words dx_init points dx_pusd, dx_s_fill, dx_s_acc and dx_s_next at.
+var dx_cb: [u8; 128];
+
+@total @span(return, 32) @pre(k < 4) fn dx_cw(k: u64) -> u64 {
+    return bufaddr(dx_cb) + 32 * k;
+}
 var dx_hp: u64;
 var dx_panic: u64;        // 1 when the current revert is a Panic (a system error)
 var dx_tb: [u8; 192];     // event signatures: OrderFilled, OrderPlaced, OrderFlipped, FlipFailed, OrderCancelled, PairCreated (32 each)
@@ -77,17 +84,14 @@ var dx_nt: u64;           // next_initialized_tick result (biased)
         return 0;
     }
     dx_inited = 1;
-    hd_copy(bufaddr(dx_ab), np_c20(0xdec00000), 32);
+    np_put20(bufaddr(dx_ab), 0xdec00000);
     dx_a = bufaddr(dx_ab);
-    dx_pusd = np_c20(0x20c00000);
-    dx_heap = nd_mmap(DX_HEAP);
-    dx_s_fill = nd_alloc(32);
-    dx_s_acc = nd_alloc(32);
-    dx_s_next = nd_alloc(32);
-    dx_routeb();
-    dx_pbufb();
-    dx_cdb();
-    dx_cdixb();
+    np_put20(dx_cw(0), 0x20c00000);
+    dx_pusd = dx_cw(0);
+    dx_heap = bufaddr(dx_heapb);
+    dx_s_fill = dx_cw(1);
+    dx_s_acc = dx_cw(2);
+    dx_s_next = dx_cw(3);
     np_put32(bufaddr(dx_tb) + 0, 0x16c08f8f2c17b3c8, 0x879b3e3cf5efdbdc, 0xdfdbd0fcb3890f9d, 0x3086f470cd601ddd);
     np_put32(bufaddr(dx_tb) + 32, 0xc200d837816d02c5, 0xee9bf081cba1a32a, 0xb1482de7a738b41c, 0x0b357186b0b998cd);
     np_put32(bufaddr(dx_tb) + 64, 0x37a42d10bbce3e94, 0xe109a6a44e4479f0, 0xee45dd6ecc6ca902, 0x168ea58e01ba32fe);
@@ -97,59 +101,26 @@ var dx_nt: u64;           // next_initialized_tick result (biased)
     return 0;
 }
 
-// The route, path, credit-delta and index buffers, mapped on first use
-// (dx_init's order).
+// The route, path, credit-delta and index buffers (static).
 const DX_ROUTEN = 1310720;      // 40 DX_RCAP
 const DX_PBUFN = 2097152;       // 128 DX_PCAP
 const DX_CDN = 2621440;         // 40 DX_CD_CAP
 const DX_CDIXN = 1048576;       // 16 DX_CD_CAP
 
-@once @total @span(return, DX_ROUTEN) fn dx_routeb() -> u64 {
-    if dx_route != 0 {
-        return dx_route;
-    }
-    dx_route = nd_mmap(DX_ROUTEN);
-    if dx_route != 0 {
-        return dx_route;
-    }
-    // unreachable: nd_mmap halts rather than return 0
-    return nd_mmap(DX_ROUTEN);
+@total @span(return, DX_ROUTEN) fn dx_routeb() -> u64 {
+    return bufaddr(dx_route);
 }
 
-@once @total @span(return, DX_PBUFN) fn dx_pbufb() -> u64 {
-    if dx_pbuf != 0 {
-        return dx_pbuf;
-    }
-    dx_pbuf = nd_mmap(DX_PBUFN);
-    if dx_pbuf != 0 {
-        return dx_pbuf;
-    }
-    // unreachable: nd_mmap halts rather than return 0
-    return nd_mmap(DX_PBUFN);
+@total @span(return, DX_PBUFN) fn dx_pbufb() -> u64 {
+    return bufaddr(dx_pbuf);
 }
 
-@once @total @span(return, DX_CDN) fn dx_cdb() -> u64 {
-    if dx_cd != 0 {
-        return dx_cd;
-    }
-    dx_cd = nd_mmap(DX_CDN);
-    if dx_cd != 0 {
-        return dx_cd;
-    }
-    // unreachable: nd_mmap halts rather than return 0
-    return nd_mmap(DX_CDN);
+@total @span(return, DX_CDN) fn dx_cdb() -> u64 {
+    return bufaddr(dx_cd);
 }
 
-@once @total @span(return, DX_CDIXN) fn dx_cdixb() -> u64 {
-    if dx_cd_ix != 0 {
-        return dx_cd_ix;
-    }
-    dx_cd_ix = nd_mmap(DX_CDIXN);
-    if dx_cd_ix != 0 {
-        return dx_cd_ix;
-    }
-    // unreachable: nd_mmap halts rather than return 0
-    return nd_mmap(DX_CDIXN);
+@total @span(return, DX_CDIXN) fn dx_cdixb() -> u64 {
+    return bufaddr(dx_cd_ix);
 }
 
 // np_a_dex (np_init's 0xdec0.. address) for checked code, as the generated
@@ -1334,8 +1305,8 @@ fn dx_big_id_op(sel: u64, caller20: u64, a0: u64) -> u64 {
 // 30M per-tx cap, so a swap makes fewer than DX_CD_CAP adds.
 const DX_CD_CAP = 65536;
 @capacity(DX_CD_CAP, full) var dx_cd_n: u64;
-var dx_cd: u64;           // DX_CD_CAP entries of 40 bytes: maker (32), slots
-var dx_cd_ix: u64;        // 2 * DX_CD_CAP indices (merge sort)
+var dx_cd: [u8; DX_CDN];  // DX_CD_CAP entries of 40 bytes: maker (32), slots
+var dx_cd_ix: [u8; DX_CDIXN];  // 2 * DX_CD_CAP indices (merge sort)
 
 @must @total @span(maker20, 20) fn dx_cd_add(maker20: u64, slots: u64) -> u64 {
     if slots == 0 {
@@ -2532,7 +2503,7 @@ fn dx_fill_walk(out: u64, key32: u64, is_bid: u64, amount: u64, taker20: u64, ex
 // ---- routes ------------------------------------------------------------------------
 // Route: dx_rn hops of (book key 32, base_for_quote) at dx_route + 40 * i.
 
-var dx_route: u64;
+var dx_route: [u8; DX_ROUTEN];
 var dx_rn: u64;
 
 // Hop i of the route (i < DX_RCAP).
@@ -2625,7 +2596,7 @@ const DX_RCAP = 32768;
 // The most orders (or ticks) one swap or quote walks: more cost more gas
 // than a block holds.
 const DX_WALK = 100000;
-var dx_pbuf: u64;          // 4 * DX_PCAP entries of 32 bytes: path_in, path_out, trade path
+var dx_pbuf: [u8; DX_PBUFN];  // 4 * DX_PCAP entries of 32 bytes: path_in, path_out, trade path
 
 @total @span(tok20, 20, p, 32 * DX_PCAP) fn dx_path_root(tok20: u64, p: u64) -> u64 {
     hd_zero(p, 32);

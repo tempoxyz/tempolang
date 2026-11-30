@@ -74,7 +74,7 @@ var ca_cth: [u8; 128];   // updateConfig's current config head
     }
     ca_inited = 1;
     np_init();
-    hd_copy(bufaddr(ca_ab), np_c20(0xaacc0000), 32);
+    np_put20(bufaddr(ca_ab), 0xaacc0000);
     ca_a = bufaddr(ca_ab);
     ca_b = bufaddr(ca_bb);
     ca_ev = bufaddr(ca_evb);
@@ -84,9 +84,9 @@ var ca_cth: [u8; 128];   // updateConfig's current config head
     ca_rh = bufaddr(ca_rhb);
     store8(bufaddr(ca_codeb), 0xef);
     ca_code = bufaddr(ca_codeb);
-    hd_copy(bufaddr(ca_tub), np_c32(0x30a5bc758053b4e2, 0xcab86cf2eb8332ad, 0x2abe9f2a115bf06d, 0xd8144b7ef20c70f8), 32);
+    np_put32(bufaddr(ca_tub), 0x30a5bc758053b4e2, 0xcab86cf2eb8332ad, 0x2abe9f2a115bf06d, 0xd8144b7ef20c70f8);
     ca_t_upd = bufaddr(ca_tub);
-    hd_copy(bufaddr(ca_tgb), np_c32(0xed7c30ef4cf895f1, 0x6a2829f39ee208ac, 0xe82cce15126bdf07, 0x160e27c5bc434007), 32);
+    np_put32(bufaddr(ca_tgb), 0xed7c30ef4cf895f1, 0x6a2829f39ee208ac, 0xe82cce15126bdf07, 0x160e27c5bc434007);
     ca_t_upg = bufaddr(ca_tgb);
     return 0;
 }
