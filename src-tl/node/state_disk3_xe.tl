@@ -443,7 +443,7 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
 // account, its code hash too), the entry resident and xe-owned.
 // Budget: today's static bound, ratchets down; target ~450 (est.: the probe
 // 265 of a resident key, the mark, one 32-byte copy).
-@insns(1461)
+@insns(1492)
 @span(out32, 32) fn xc_fill(o: XsOwn, kid: u64, k: XsKind, out32: u64) -> u64 {
     d3e_owner_x(3);
     xs_cp32(out32, bufaddr(d3e_z));

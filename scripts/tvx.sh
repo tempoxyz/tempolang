@@ -279,6 +279,17 @@ gmut() {
         if [ $c0 != 0 ] || [ -z "$(summary "$d/ok.out")" ]; then bad=$((bad + 1)); echo "FAIL gen mutant $name: tvx of the fixed tree does not validate $w (exit $c0): $(grep -m 1 'FAIL' "$d/ok.out" || tail -n 1 "$d/ok.out")"; continue; fi
         "$mt" - < "$d/w.src" > "$d/m.out" 2>&1
         c1=$?
+        if [ -n "${gm_ns:-}" ]; then
+            # a modular contract (tvx/src.tl tvs_contract) the edit leaves
+            # unbacked: gm_ns strict in the fixed tree, assumed (or FAIL)
+            # with the edit
+            if grep -q "^tvx: $gm_ns ok ([0-9]* paths)$" "$d/ok.out" && grep -q "^tvx: $gm_ns \(ok (.* assumed)\|FAIL\)" "$d/m.out"; then
+                gk=$((gk + 1)); echo "refuted gen mutant $name ($w): $gm_ns $(grep -m 1 "^tvx: $gm_ns " "$d/m.out" | sed "s/^tvx: $gm_ns //")"
+            else
+                bad=$((bad + 1)); echo "FAIL gen mutant $name survives on $w: $gm_ns $(grep -m 1 "^tvx: $gm_ns " "$d/ok.out" | cut -c1-80) / $(grep -m 1 "^tvx: $gm_ns " "$d/m.out" | cut -c1-80)"
+            fi
+            continue
+        fi
         if [ $c1 = 1 ] && grep -q '^tvx: [A-Za-z0-9_]* FAIL' "$d/m.out"; then
             gk=$((gk + 1)); echo "refuted gen mutant $name ($w): $(grep -m 1 '^tvx: [A-Za-z0-9_]* FAIL' "$d/m.out" | sed 's/^tvx: //')"
         else
@@ -297,6 +308,17 @@ gmut pre-entry tl0c/gen.tl 's/(    if sf_pv_ck\(i\) == 0) \{\n        return 0;/
 # product bounded by it loses its overflow trap.
 gmut span-entry tl0c/gen.tl 's/    if sf_pv_sck\(i\) && sf_pv_cs\(cs\) == 0 \{\n        t0_span_entry\(i\);\n    \}\n//' \
     tests/tl0/pv_trusted_spanlen_trap.tl tests/tl0/pv_trusted_spanlen_const_trap.tl
+# The region-end entry check left out (t0_span_entry checks the length
+# alone): tvx's source side checks the end and draws p's bound from it, so
+# a missing check is a path where only the source traps.
+gmut span-end tl0c/gen.tl 's/            if sf_is_checked\(i\) == 0 \{\n                \/\/ nothing more\n/            if i < MAX_FN {\n                \/\/ nothing more\n/' \
+    tests/tl0/pv_span_end_trap.tl tests/tvx/span_end.tl
+# No @span checked on entry (sf_pv_sck 0): the callee gets no entry check and tvx reads its
+# @span as a modular contract, which the @trusted caller's call (any
+# region) cannot discharge: the callee must not validate strict.
+gm_ns=ld; gmut span-unproven tl0c/safety.tl 's/    return sf_pvus\[i\] != 0 \|\| rg_open\[i\] != 0;/    return 0;/' \
+    tests/tvx/span_strict.tl
+gm_ns=
 echo "tvx gen mutants refuted $gk/$gn"
 
 # 4. planted intrinsic edits

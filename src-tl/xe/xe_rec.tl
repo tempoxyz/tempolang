@@ -90,7 +90,7 @@ const XR_NOCOL = 65535;
     return load64(r + XR_IDX) >> 32;
 }
 
-@insns(21)
+@insns(23)
 @total @span(r, XR_SZ) fn xr_set_idx(r: u64, sender_idx: u64, recip_idx: u64) -> u64 {
     store64(r + XR_IDX, (sender_idx & 4294967295) | ((recip_idx & 4294967295) << 32));
     return 0;

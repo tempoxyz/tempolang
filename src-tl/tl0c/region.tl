@@ -1859,7 +1859,19 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
                 rg_nspan = nk + 1;
             }
         }
-        sf_pv_ur(j, ok);
+        // A pair the callee checks on entry (gen.tl t0_span_entry: a
+        // parameter's span whose end, p + n * K or p + m, it can compare with
+        // 2^47) backs what its region facts claim when some call leaves it
+        // unproven (sf_pv_us): the callee's facts are not marked. Any other
+        // pair marks them (sf_pv_ur, sf_pv_taint), and so does any pair of an
+        // unchecked callee (@trusted, a @legacy file's): it checks no end,
+        // and its region facts may still prove its callees' contracts.
+        let ckb = sf_is_checked(j) != 0 && pk != SF_NONE && pk < na && ((lk == 2 && sc < na && ss >= 1 && ss <= RG_SMAX) || (lk == 1 && sc < SF_ADDR_TOP));
+        if ckb == 0 {
+            sf_pv_ur(j, ok);
+        } else {
+            sf_pv_uo(j, ok);
+        }
         sf_pv_us(j, ok);
         // n * K below 2^47 by n's interval, or only by region facts
         // (sf_pvsl: then a caller in sf_pvtr leaves it unproven)

@@ -466,6 +466,12 @@ var sf_pvur: [u8; SF_FN];
 // Per function: a real walk's call did not prove one of its @span
 // arguments (sf_pv_sck: gen.tl then checks the span lengths on entry).
 var sf_pvus: [u8; SF_FN];
+// Per function: a real walk's call did not prove a @span argument the
+// callee checks the end of on entry (region.tl rg_span_call's ckb), which
+// before that check marked the callee (rule 1); sf_pvto, sf_pvtr with
+// those marks put back, closed under rule 3 (sf_pv_endck).
+var sf_pvuo: [u8; SF_FN];
+var sf_pvto: [u8; SF_FN];
 // Per call (the token after its "("): 1 a real walk of a checked caller
 // reached it, 2 one did not prove a @span argument there (sf_pvat: the
 // call being walked). A copy gen.tl inlines at a call every real walk
@@ -4154,6 +4160,16 @@ fn sf_alloc_report() -> u64 {
     return 0;
 }
 
+// A call that did not prove one of j's @span arguments that j checks the
+// end of on entry: the mark rule 1 gave before (sf_pvuo).
+@total fn sf_pv_uo(j: u64, ok: u64) -> u64 {
+    if sf_quiet || sf_infer || ok || j >= SF_FN {
+        return 0;
+    }
+    sf_pvuo[j] = 1;
+    return 0;
+}
+
 // The same for one of j's @span arguments (also a region contract,
 // sf_pv_ur).
 @total fn sf_pv_us(j: u64, ok: u64) -> u64 {
@@ -4785,6 +4801,64 @@ fn sf_pv_taint() -> u64 {
                 fail_at(1, 0);
             }
             sf_npvc = c_sf_npvc + 1;
+        }
+        i = i + 1;
+    }
+    sf_pv_endck();
+    return 0;
+}
+
+// The functions the region-end entry check took out of sf_pvtr: a root
+// some call of which left a checked @span unproven, and by rule 3 every
+// callee whose region contract such a function's facts proved. Each one
+// checked with a @span checks its own region's end on entry too (sf_pvus,
+// so sf_pv_sck): its region facts then rest on its own emitted check, as
+// they rested on kept traps before, not on its callers' facts alone.
+fn sf_pv_endck() -> u64 {
+    let n = n_fl;
+    if n > SF_FN {
+        fail_at(1, 0);
+    }
+    let i = 0;
+    while i < n fuel SF_FN {
+        sf_pvto[i] = sf_pvtr[i] != 0 || sf_pvuo[i] != 0;
+        i = i + 1;
+    }
+    let ch = 1;
+    let r = 0;
+    while ch && r < SF_PV_ROUNDS fuel SF_PV_ROUNDS {
+        ch = 0;
+        i = 0;
+        while i < n fuel SF_FN {
+            let e0 = sf_ef[i];
+            let ne = sf_en[i];
+            if e0 > SF_MAXE || ne > SF_MAXE {
+                fail_at(1, 0);
+            }
+            let k = 0;
+            while k < ne fuel SF_MAXE {
+                let q = e0 + k;
+                if q >= SF_MAXE {
+                    fail_at(1, 0);
+                }
+                let j = sf_edge[q];
+                if j >= SF_FN {
+                    fail_at(1, 0);
+                }
+                if sf_pvto[i] && sf_pvto[j] == 0 && sf_pv_rgc(j) {
+                    sf_pvto[j] = 1;
+                    ch = 1;
+                }
+                k = k + 1;
+            }
+            i = i + 1;
+        }
+        r = r + 1;
+    }
+    i = 0;
+    while i < n fuel SF_FN {
+        if sf_pvto[i] && sf_pvtr[i] == 0 && sf_is_checked(i) && rg_spn[sf_fs(i)] != 0 {
+            sf_pvus[i] = 1;
         }
         i = i + 1;
     }
