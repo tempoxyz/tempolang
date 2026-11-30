@@ -10,6 +10,6 @@ site 34 kind 14
 summary fns 8 bounded 8 recursive 0 unbounded 0 bound_attr 0 total_attr 7 traps 22 unproven 1 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 0 inferred 0 dropped 0
 insns check line 43 ins 12 budget 20 cycles 5
 insns scan line 52 ins 227 budget 300 cycles 73 top loop line 56 208
-insns stop line 68 ins 16 budget 20 cycles 6
+insns stop line 68 ins 15 budget 20 cycles 6
 insns guard line 78 ins 12 budget 20 cycles 5
 insns budgets 4 over 0 unbounded 0 cost_assumed 0
