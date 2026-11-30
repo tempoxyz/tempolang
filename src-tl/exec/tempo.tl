@@ -550,15 +550,7 @@ fn tp_op_millis() -> u64 {
     return g;
 }
 
-// The running frame's code (cf_code, cf_clen bytes: the interpreter's copy)
-// and account s's code (sx_code[s], sx_clen[s] bytes), as n-byte regions.
-@trusted("cf_code maps cf_clen bytes (the frame's code copy); halts unless n == cf_clen") @span(return, n) fn tp_cfcode(n: u64) -> u64 {
-    if n != cf_clen {
-        rt_fatal(99); return 0;
-    }
-    return cf_code;
-}
-
+// Account s's code (sx_code[s], sx_clen[s] bytes) as an n-byte region.
 @trusted("sx_code[s] maps sx_clen[s] bytes (account s's code); halts unless n == sx_clen[s]") @span(return, n) fn tp_sxcode(s: u64, n: u64) -> u64 {
     if s >= SX_MAXA || n != sx_clen[s] {
         rt_fatal(99); return 0;
@@ -577,7 +569,8 @@ fn tp_op_ef() -> u64 {
     if gas_tempo < Fork.T14 || cl != 1 {
         return EV_ERR;
     }
-    if span_ld8(tp_cfcode(cl), cl, 0) != 0xef {
+    let cn = cl + 40;                // evm.tl ev_cwin: the frame's analysed code copy
+    if span_ld8(ev_cwin(cn), cn, 0) != 0xef {
         return EV_ERR;
     }
     // cf_code is the interpreter's padded copy (perf lane), so match on the
