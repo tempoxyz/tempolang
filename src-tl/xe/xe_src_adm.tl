@@ -98,6 +98,9 @@ fn xsa_flush() -> u64 {
         }
     }
     xq_pub(p, f, j);
+    if j > 0 {
+        xin_kick(0, XIN_W_LEAD);    // admission's process, if it sleeps
+    }
     xsa_ph = wadd(ph, i);
     xsa_n_out = wadd(xsa_n_out, j);
     return j;
