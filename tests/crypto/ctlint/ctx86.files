@@ -14,6 +14,7 @@ tl0c/intrinsics.tl
 tl0c/region.tl
 tl0c/units.tl
 tl0c/session.tl
+tl0c/machine.tl
 tl0c/gens.tl
 tl0c/modes.tl
 tl0c/taint.tl

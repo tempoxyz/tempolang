@@ -165,8 +165,8 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-const SF_WBUF = 400;     // sf_words's bytes
-var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined untrusted mem_input mem_budget halts mem_fill mem_once mem_grow cell unspecced span0 cstr ";
+const SF_WBUF = 512;     // sf_words's bytes
+var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined untrusted mem_input mem_budget halts mem_fill mem_once mem_grow cell unspecced span0 cstr state ";
 // @modifies_assumed("reason") per function symbol, and the pending one: the
 // function's call2 sites run generated code assumed to store no tl0 global
 // (tests/jit_stores checks the generated code; scripts/scorecard.sh counts
@@ -631,7 +631,7 @@ var sf_usl: [u64; SF_US];
 // The attribute word symbol s spells: 1 init .. 6 consensus .. 10 trusted,
 // 11 legacy .. 30 jit, 31 modifies_assumed, 32 deterministic .. 36 sorts,
 // 37 mode .. 40 ghost, 41 refines, 42 unrefined, 43 untrusted .. 51
-// unspecced, 52 span0, 53 cstr, or 0.
+// unspecced, 52 span0, 53 cstr, 54 state, or 0.
 @total fn sf_word_of(s: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
@@ -723,7 +723,7 @@ fn sf_attrs() -> u64 {
             fail_at(1, 0);
         }
         // @budget may repeat (one per stage), @ensures too (one per clause)
-        if w == 0 || (((seen >> w) & 1) == 1 && w != 21 && w != 27) {
+        if w == 0 || (((seen >> w) & 1) == 1 && w != 21 && w != 27 && w != 54) {
             t0_fail(60);
         }
         seen = seen | (1 << w);
@@ -1000,10 +1000,17 @@ fn sf_attrs() -> u64 {
             tp = sf_match(tp) + 1;
         } else if w > QK_W0 {
             qk_attr(w - QK_W0);
+        } else if w == 54 {
+            // @state(place, M.A | M.B): tl0c/machine.tl reads it from the
+            // tokens (mc_states); here it is only skipped
+            if tk_is_p(P_LP) == 0 {
+                t0_fail(60);
+            }
+            tp = sf_match(tp) + 1;
         }
     }
     if any && tk_is_p(P_SEMI) {
-        if es_pe != 0 || es_pm != 0 || sf_prf != 0 || tn_p != 0 || sp_pending() || qk_fpending() {
+        if es_pe != 0 || es_pm != 0 || sf_prf != 0 || tn_p != 0 || sp_pending() || qk_fpending() || ((seen >> 54) & 1) != 0 {
             t0_fail(60);
         }
         bg_not_fn();

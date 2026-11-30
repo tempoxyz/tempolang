@@ -181,6 +181,92 @@ fatal paths too (in drivers/node_follow.tl, 1,464 functions may exit
 through flush alone) (tests/session ok_park, reject_park_exit,
 reject_park_drain, reject_park_store).
 
+## Machines
+
+A session follows state that flows as a token value; a machine follows
+state that lives in a place: a global scalar, one slot of a global array
+(one machine per slot) or a local. That is where most of the node's
+implicit state is (phase flags, `st[i] = 2`, `inited = 1`), and a token
+cannot live there (122). tl0c/machine.tl:
+
+    machine Phase {
+        Idle, Building, Sealed;     the states: an enum's variants (values
+                                    optional; one must be 0, the state of
+                                    a zero-initialised place)
+        Idle -> Building;
+        Building -> Sealed | Idle;
+        Sealed -> Idle;
+        * -> Idle;                  optional: a reset legal from every state
+    }
+
+    var pp_phase: Phase;            a place (a global)
+    var sv_st: [Phase; 64];         one machine per slot
+    let s: Phase = Phase.Idle;      a local place (a parameter s: Phase too)
+
+    @state(pp_phase, Phase.Building)        the function runs only with
+    fn pp_seal() -> u64 { ... }             pp_phase Building
+    @state(sv_st[k], Phase.Idle | Phase.Sealed)
+    fn sv_open(k: u64) -> u64 { ... }       slot k, k a parameter
+
+`machine` is a contextual word (an item only at the top level, followed by
+a name and `{`). A machine is an enum (tl0c/enum.tl): Phase.Idle and the
+rest are its consts, Phase a type that is a u64 at run time, a match on a
+place is exhaustive (80) and mixing kinds is 82. Its lines are dropped by
+the rewrite; the checker runs in the units pass (sf_passes) over every
+function, after enum.tl has made each match an if chain.
+
+| error | what it rejects |
+|---|---|
+| 260 | a malformed machine: a line that is neither `A -> B \| C;` nor `* -> B;`, an unknown state in a line, a state or an edge declared twice, more than 64 states, no state of value 0 |
+| 261 | a store into a place of anything but one of its machine's states: a number, a computed value, another place's state, a cast `Phase(x)`, a call's result |
+| 262 | an illegal transition: `place = Phase.B` where some state the place may hold at that point has no edge to B (`A -> A` only when declared) |
+| 263 | a copy: a place read anywhere but as an operand of `==` or `!=` with one of its states inside an if's or a while's condition, or as a match scrutinee (no `let x = place`, no `let ok = place == Phase.A`, no passing, returning or arithmetic): a decision is made on the live state, never on a stale copy |
+| 264 | a call of a function declared `@state(place, ...)` where the place may hold a state outside the declared set |
+
+The states a place may hold (its known states) are followed per function
+and per place, an array's slot per index name (`sv_st[i]`, i a local,
+parameter or global, or `sv_st[3]`):
+
+- on entry every state, or the set the function's `@state` declares;
+- `if place == Phase.A`: {A} in the then block, the rest in the else
+  (`!=` mirrored); the conjuncts of a top-level `&&` narrow the then, the
+  disjuncts of `||` the else, so a match's arms (an if chain whose last arm
+  is a plain else) each get their states and `_` the rest;
+- past `if c { ...; return; }` (a block that leaves: return, break,
+  continue, a call that never returns) only the else's states go on;
+- after `place = Phase.B`: {B}; a store into `sv_st[j]` may reach
+  `sv_st[i]` (B joins its states) unless both are different numbers;
+- an assignment to an index name forgets its slots' states;
+- after a call that may store the place (safety.tl's sf_mods for scalar
+  globals, with @modifies_assumed's call2 exemption, and a fixed point over
+  the same call graph for arrays): every state; a slot by a global's
+  name too when the call may store that global;
+- branches join by union; a loop starts with every state for the places
+  its condition, body or their calls store.
+
+Zero cost: a machine is types only. Its places are the u64s they were, its
+states consts, a match the if chain a flag would be written as (its last
+arm a plain else). tests/machine/ok_bytes_machine.tl and ok_bytes_flag.tl
+(the same program with a u64 flag of the same values) build to the same
+ELF, which scripts/test.sh compares (cmp); so a converted flag is at least
+as fast. A place is a u64: a `[u8; N]` flag table is converted by widening
+it, which changes its layout (or kept as it is until tl0c has u8 enums).
+
+Relation to the other types: sessions (120-127) follow tokens and their
+linearity; a machine's place is its own owner, and 263 is its linearity
+(no copy of the state outlives the next store). Units and sealed types
+(110-116) are verdicts, not states. `@after` (60, 132) orders calls; a
+chain of `@after`s that says "phase X before phase Y" over one global is a
+machine. tests/machine holds an ok_X per shape and a reject_X per rule
+(run from src-tl/tests/units.run; the ok_X also run to exit 0 from
+scripts/test.sh).
+
+Not yet: an `@ensures` that keeps or pins the place (`@ensures(pp_phase ==
+Phase.Sealed when result == 0)`) leaves every state after the call rather
+than the pinned one; struct fields are not places; a stale read through a
+helper that only compares (lending the place) is 263 until mc_ctx_ok
+allows it.
+
 ## From Hydro
 
 Hydro (github.com/hydro-project/hydro) types distributed dataflow by where

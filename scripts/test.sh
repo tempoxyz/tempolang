@@ -95,7 +95,7 @@ x86_elf    rt.tl elf.tl drivers/x86_elf.tl
 x86_exe    rt.tl x86.tl elf.tl drivers/x86_exe.tl
 interp     rt.tl u256.tl num.tl lex.tl parse.tl interp.tl drivers/interp.tl drivers/interp_main.tl
 dst        rt.tl sys.tl u256.tl num.tl lex.tl parse.tl interp.tl errs.tl prover.tl lin.tl aara.tl costw.tl gen0.tl dst/rng.tl dst/store.tl dst/native_g0.tl dst/modes.tl dst/steer2.tl dst/main.tl dst/stdin.tl
-tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl x86dec.tl tl0c/target_zen4.tl tl0c/gen.tl tl0c/san.tl tl0c/safety.tl tl0c/intrinsics.tl tl0c/region.tl tl0c/units.tl tl0c/session.tl tl0c/gens.tl tl0c/modes.tl tl0c/taint.tl tl0c/capck.tl tl0c/effects.tl tl0c/cost.tl tl0c/mem.tl tl0c/det.tl tl0c/tick.tl tl0c/after.tl tl0c/ensures.tl tl0c/specs.tl tl0c/pure.tl tl0c/own.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
+tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl x86dec.tl tl0c/target_zen4.tl tl0c/gen.tl tl0c/san.tl tl0c/safety.tl tl0c/intrinsics.tl tl0c/region.tl tl0c/units.tl tl0c/session.tl tl0c/machine.tl tl0c/gens.tl tl0c/modes.tl tl0c/taint.tl tl0c/capck.tl tl0c/effects.tl tl0c/cost.tl tl0c/mem.tl tl0c/det.tl tl0c/tick.tl tl0c/after.tl tl0c/ensures.tl tl0c/specs.tl tl0c/pure.tl tl0c/own.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
 progs      rt.tl tests/lib/progs.tl sys.tl drivers/progs.tl
 u256       rt.tl u256.tl ../tests/drivers/u256_limbs.tl
 parse_tables rt.tl u256.tl lex.tl parse.tl drivers/parse_tables.tl
@@ -679,6 +679,18 @@ if [ -x "$T/t_modes" ]; then
   # ghost erasure: ok_ghost.tl and ghost_plain.tl (it without its ghosts)
   # compile to the same bytes
   if "$T/t_modes" build0 < tests/modes/ok_ghost.tl > "$T/modes_g1" 2> /dev/null && "$T/t_modes" build0 < tests/modes/ghost_plain.tl > "$T/modes_g2" 2> /dev/null && cmp -s "$T/modes_g1" "$T/modes_g2"; then ok "tests/modes ghost erasure"; else bad "tests/modes ghost erasure" "ok_ghost.tl and ghost_plain.tl differ"; fi
+fi
+# tests/machine (src-tl/tl0c/machine.tl): each ok_X.tl, built by the
+# drivers' tlc for units (t_units), runs to exit 0, and a machine is types
+# only: ok_bytes_machine.tl and ok_bytes_flag.tl (it with a u64 flag for
+# its machine) compile to the same bytes.
+if [ -x "$T/t_units" ]; then
+  for f in tests/machine/ok_*.tl; do
+    "$T/t_units" build0 < "$f" > "$T/machine_ok" 2> "$T/machine_ok.err" && chmod +x "$T/machine_ok" && "$T/machine_ok"
+    code=$?
+    if [ $code = 0 ]; then ok "tests/machine run ${f##*/}"; else bad "tests/machine run ${f##*/}" "exit $code: $(head -c 200 "$T/machine_ok.err")"; fi
+  done
+  if "$T/t_units" build0 < tests/machine/ok_bytes_machine.tl > "$T/machine_b1" 2> /dev/null && "$T/t_units" build0 < tests/machine/ok_bytes_flag.tl > "$T/machine_b2" 2> /dev/null && cmp -s "$T/machine_b1" "$T/machine_b2"; then ok "tests/machine zero cost"; else bad "tests/machine zero cost" "ok_bytes_machine.tl and ok_bytes_flag.tl differ"; fi
 fi
 
 # tests/sugar (docs/HILLCLIMB.md, "Implemented: sugar"): each X_sugar.tl

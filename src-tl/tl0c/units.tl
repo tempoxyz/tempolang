@@ -2254,6 +2254,8 @@ fn un_check() -> u64 {
         un_func(i);
         i = i + 1;
     }
+    // state machines (tl0c/machine.tl): places' states over the same paths
+    mc_check();
     return 0;
 }
 

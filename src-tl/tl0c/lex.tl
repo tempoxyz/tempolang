@@ -214,7 +214,7 @@ var err_dig: [u8; 20];
 }
 
 // What each of tl0c's fixed tables holds, '|'-terminated, for fail_lim.
-var lim_txt: [u8; 512] = "tokens|names|string bytes|files|types|structs|struct fields|functions|initialized data bytes|globals|locals in a function|loops in a function|code bytes|enums|enum variants|enum-typed places|safety checker entries|safety checker log entries|call arguments in the safety checker|product units|unit uses|unit log entries|session transitions or uses|session snapshot entries or loops|bytes of small globals (of at most 1 MiB each, laid out below 2 GiB)|";
+var lim_txt: [u8; 512] = "tokens|names|string bytes|files|types|structs|struct fields|functions|initialized data bytes|globals|locals in a function|loops in a function|code bytes|enums|enum variants|enum-typed places|safety checker entries|safety checker log entries|call arguments in the safety checker|product units|unit uses|unit log entries|session transitions or uses|session snapshot entries or loops|bytes of small globals (of at most 1 MiB each, laid out below 2 GiB)|machine places or nested blocks in a function|";
 
 // A program past one of tl0c's fixed tables (k: lim_txt's item): error
 // 45 naming it, "tl0c: error 45 line L: more T than tl0c holds".

@@ -74,7 +74,7 @@ const EN_MAXM = 1024;
 const EN_LIT = 4294967295;
 const EN_NONE = 18446744073709551615;
 
-var en_text: [u8; 96] = "enum match names count priv _ __en folded expand gate kinds needs Ok ignore ";
+var en_text: [u8; 96] = "enum match names count priv _ __en folded expand gate kinds needs Ok ignore machine ";
 var en_nbuf: [u8; 512];
 var en_sym_enum: u64;           // symbol + 1, 0 when the source never spells it
 var en_sym_match: u64;
@@ -731,6 +731,8 @@ fn en_want(want: u64, s: u64, e: u64, line: u64) -> u64 {
     if want == 0 || want > EN_MAXE {
         fail_at(1, 0);
     }
+    // a machine place is given only its states (tl0c/machine.tl)
+    mc_want(want, line);
     en_err(82, line);
     en_m(2);
     en_sym(en_esym[want - 1]);
@@ -1537,6 +1539,10 @@ var en_famon: u64;              // 1: kind families are checked in this program
     en_cntsym[id] = en_dot(name, sc - 1);
     en_scan_gate(i, id);
     let c = en_close(lb);
+    // a machine's states end at its first ; (tl0c/machine.tl mc_scan)
+    if mc_n[11] != 0 {
+        c = mc_n[11];
+    }
     let j = lb + 1;
     if c >= MAX_TOK {
         fail_at(1, 0);
@@ -1550,10 +1556,20 @@ var en_famon: u64;              // 1: kind families are checked in this program
         }
         let v = tok_val[j];
         let k = en_vfirst[id];
+        // a state declared twice in a machine is 260 (tl0c/machine.tl)
+        let dc = 81;
+        if mc_n[11] != 0 {
+            dc = 260;
+        }
         while k < en_nev fuel EN_MAXV {
             if en_vs[k] == v {
-                en_err(81, tok_line[j]);
-                en_m(21);
+                en_err(dc, tok_line[j]);
+                if dc == 260 {
+                    mc_m(0);
+                    mc_m(20);
+                } else {
+                    en_m(21);
+                }
                 en_sym(name);
                 err_put('.');
                 en_sym(v);
@@ -1777,6 +1793,8 @@ fn en_ty_at(i: u64) -> u64 {
             i = i + 1;
         } else if depth == 0 && en_isid(i, en_sym_enum) && tok_kind[i + 1] == TK_IDENT {
             i = en_scan_enum(i);
+        } else if depth == 0 && mc_item_at(i) {
+            i = mc_scan(i);
         } else {
             i = i + 1;
         }
@@ -1902,6 +1920,9 @@ fn en_ty_at(i: u64) -> u64 {
     let line = tok_line[i];
     let lb = en_enum_lb(i);
     let c = en_close(lb);
+    if mc_n[11] != 0 {
+        c = mc_n[11];
+    }
     let j = lb + 1;
     let k = 0;
     let s0 = n_str;
@@ -2460,6 +2481,7 @@ fn en_match(i: u64, depth: u64) -> u64 {
             x = x / 10;
         }
         sym = sym_intern(2, 0, p + digits);
+        mc_hide(sym);
         en_outid(S_LET, line);
         en_outid(sym, line);
         en_outp(P_EQ, line);
@@ -2982,6 +3004,10 @@ fn en_check(i: u64) -> u64 {
             }
         }
         en_set_local(x, t);
+        // a machine-typed local (annotated, or given a state): a place
+        if t != 0 && (ann || en_type(s, e) == t) && (ann || e == s + 3) {
+            mc_mark(i + 1, t);
+        }
         return 0;
     }
     if v == S_RETURN && en_fret[fs - 1] {
@@ -3043,6 +3069,7 @@ fn en_check(i: u64) -> u64 {
     while it < MAX_TOK && j < c fuel MAX_TOK {
         it = it + 1;
         en_set_local(tok_val[j], en_ty_at(j + 2));
+        mc_mark(j, en_ty_at(j + 2));
         j = en_expr_end(j + 2);
         if en_p(j, P_COMMA) {
             j = j + 1;
@@ -3093,6 +3120,9 @@ fn en_rewrite() -> u64 {
         } else if depth == 0 {
             if en_isid(i, en_sym_enum) && un_tk(i + 1) == TK_IDENT {
                 i = en_decl(i, 0);
+                h = 1;
+            } else if mc_item_at(i) {
+                i = mc_decl(i);
                 h = 1;
             } else if en_isid(i, en_sym_priv) && en_isid(i + 1, en_sym_enum) && un_tk(i + 2) == TK_IDENT {
                 i = en_decl(i + 1, 1);
@@ -3151,6 +3181,7 @@ fn en_rewrite() -> u64 {
             } else if depth > 0 && en_isid(i, en_sym_match) && en_stmt_start(i) && en_p(i + 1, P_EQ) == 0 && en_p(i + 1, P_SEMI) == 0 {
                 i = en_match(i, depth);
             } else {
+                mc_tok_out(i);
                 en_check(i);
                 i = en_emit1(i);
             }
@@ -3180,13 +3211,14 @@ fn t0_enum() -> u64 {
     en_sym_needs = en_word(11, 0);
     en_sym_ok = en_word(12, 0);
     en_sym_ignore = en_word(13, 0);
-    if en_sym_enum == 0 && en_sym_expand == 0 && en_sym_kinds == 0 && en_sym_ignore == 0 {
+    mc_n[12] = en_word(14, 0);
+    if en_sym_enum == 0 && en_sym_expand == 0 && en_sym_kinds == 0 && en_sym_ignore == 0 && mc_n[12] == 0 {
         return 0;
     }
     // Kind families are checked in programs that declare an enum or an
     // @expand function; one that only spells @kinds (a file it shares with
     // the node, such as x86dec.tl in tlc itself) just drops the attribute.
-    en_famon = en_sym_enum != 0 || en_sym_expand != 0;
+    en_famon = en_sym_enum != 0 || en_sym_expand != 0 || mc_n[12] != 0;
     en_sym_match = en_word(1, 0);
     en_sym_names = en_word(2, 1);
     en_sym_count = en_word(3, 1);
@@ -3242,6 +3274,7 @@ fn t0_enum() -> u64 {
         }
         e = e + 1;
     }
+    mc_post();
     return 0;
 }
 @halts("the compiler: a bad program or a full table stops it with its error code");
