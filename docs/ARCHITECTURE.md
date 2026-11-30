@@ -2271,7 +2271,7 @@ Crypto lane ratchet: crypto_trusted <= 132 functions, and Crypto lines ratchet b
 
 Crypto lines ratchet: crypto_trusted_lines <= 2575 function lines of @trusted functions in src-tl/crypto.
 
-Ratchet: constant time >= 589 secret-handling functions in the crypto, consensus and transport programs, each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
+Ratchet: constant time >= 1220 secret-handling functions in the crypto, consensus and transport programs and the node's validator, validator_xe and follower programs, each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
 Ratchet: x86 unattributed jumps <= 7 in the validator's whole program, 0 in the 19 programs (tests/crypto/ctlint/run.sh: a conditional jump of a secret-handling function whose target no cost event names, not an if, loop, && or || of its source, is a ctx86 violation; the 7 are the memo hit tests gens.tl's gn_emit_memo puts at the entry of hd_ftg_ring and hd_ftg_vt, which cttaint marks; it only goes down).
 
@@ -2305,6 +2305,37 @@ labels gen.tl's cost events name), and a branch-free function's to the trap
 and loop exits only; a jump no event names (a branch of tl0c's lowering, such
 as a memo's hit test) is rejected.
 
+Scratch state is followed per call tree. A global that some function
+provably overwrites in full (a hash's chaining value and buffers, the JIT
+outputs, a function's private scratch) carries no program-wide flag: each
+function sees it as a local whose secrecy joins what it and its callees
+store into it, plus, when some read of it is not preceded on every path
+from the entry by a kill, the state it was entered with, a pseudo-parameter
+of its summary that each call site binds to the caller's own view. The
+kills are proven: a scalar assignment, constant-index stores at one block
+level covering every element of the array's footprint, counting loops over
+it (a nest of counting loops with constant bounds is enumerated and each
+store's index evaluated: kout[8 * j + k], kb[y + 5 * ((2x + 3y) % 5)]),
+constant-offset stores through `let p = bufaddr(G)`, a call of a function
+that kills it on every path (both arms of an if, no return before it), and
+`// ct-reset: G: why` above a fn, declared and counted (sha256_init and
+sha512_init: s2blk's and s5blk's bytes below the fill count, 0 there, are
+written by the update before final reads them; b3_chunk_reset and b3_init*:
+blake3's block and CV stack likewise; the keccak JIT sponge's output
+parameter). An array's footprint is what the program can read: every access
+at a constant index or a counting loop's counter below its bound (s2w's
+first 16 words). Passing a scratch global's address to a callee reads it
+only where the callee, walked with that parameter bound to it, uses the
+parameter before a kill (xmd3_h reads its digest through so after its
+sha256_final). Kills and opens are least fixed points over the call graph:
+a read of the state the caller left passes up to the first caller that
+killed it before, so for every interleaving of calls a read still sees each
+store no kill separates from it. A scratch global that a root (main) opens
+gains nothing over one flag and is one. An array store's index that names an
+`@slots` const stays in that slot; one whose bases are only parameters is one
+effect for them together, so a caller that names a slot for any of them
+names where it stores.
+
 Escapes are explicit and counted in each program's summary line:
 `// ct-declassify: why` (a published value: a tag check's verdict, a
 record's plaintext the protocol treats as public, a ciphertext or MAC on
@@ -2322,24 +2353,34 @@ purpose.
 tests/crypto/ctlint/run.sh (scripts/test.sh core) runs it on the 19
 programs of src-tl/tests/crypto_ctx86.run (the crypto drivers, the
 consensus validator build sx_validator, the transport net_stream and the
-devp2p client net_rlpx): 589 secret-handling functions, every one proven at
-source and at x86, 52 escapes (the ratchet above), in about 3 s on top of
-ctx86's own compile. tests/crypto/ctlint/cttbad.tl plants every rule once;
-tests/bugrev ct_* put back eleven timing bugs (the variable-time ECIES
-multiplication on the node key that 11beed37 removed, early-exit tag and MAC
-compares, ladder branches on scalar bits, secret table indexes and loop
-bounds) and cttaint rejects each on its line. It is measured, not yet
-gated, on the full validator's program (scripts/node-devnet/build-validator.sh
-KEEP_SRC, which now keeps the `// ct-` lines): there the flow-insensitive
-taint runs through hash and field scratch state that signing and public
-code share (the keccak and SHA-256 states, the secp256k1 and P-256 slots)
-and flags public code by the thousand. The BLS threshold share
-(consensus/sign.tl, dkg.tl) is not declared yet for the same reason.
+devp2p client net_rlpx) and on the node's whole programs: the validator
+(scripts/node-devnet/build-validator.sh KEEP_SRC, which keeps the `// ct-`
+lines), the validator over xe (STATE_FILES=xe) and the follower: 1220
+secret-handling functions, every one proven at source and at x86 (the
+ratchet above; 306 of them in the validator, where the flow-insensitive
+pass of before flagged 14,219 sites through the hash state signing and
+public code share), about 11 s per node program. tests/crypto/ctlint/cttbad.tl
+plants every rule once and ctsbad.tl every way a scratch read stays
+secret (a stale state, a kill on one path, a partial or breakable
+overwrite, a read through a parameter) beside the kills that make it
+public; tests/bugrev ct_* put back eleven timing bugs (the variable-time
+ECIES multiplication on the node key that 11beed37 removed, early-exit tag
+and MAC compares, ladder branches on scalar bits, secret table indexes and
+loop bounds) and cttaint rejects each on its line. The BLS threshold share
+(consensus/sign.tl, dkg.tl) is not declared yet: its G1/G2 scratch slots
+(`@slots` consts such as SM_T, T_G1, T2M) are shared with the public
+pairing and carry one flag each, so declaring it flags the consensus code
+by the thousand; slots need the kills above (per slot, through slot
+parameters) first.
 
 What it assumes: x86's integer instructions (mul, adc, shifts) and the
 vector `veq` / `viszero` (straight-line, gen.tl t0_vop) take data-independent
 time; memory reached through a pointer loaded from memory is not followed;
-cache timing of loads at public addresses is not modeled; the escapes hold.
+cache timing of loads at public addresses is not modeled; a JIT computes
+what the tl0 path beside it computes (its state memory is `ct-public`: the
+secret it holds is followed on the tl0 path); an index that names an
+`@slots` const stays in that slot; the escapes hold (`ct-reset` among
+them).
 The check is source-and-binary, all inputs: it runs on the program, not on
 executions.
 
