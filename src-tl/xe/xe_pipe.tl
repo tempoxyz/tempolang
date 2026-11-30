@@ -115,6 +115,7 @@ var xpp_l_struck: u64;
 var xpp_l_cut: u64;
 var xpp_l_freed: u64;
 var xpp_l_back: u64;
+var xpp_l_full: u64;                 // 1: the selection stopped at a cap (count, gas or bytes), not an empty source
 // totals
 var xpp_n_prop: u64;
 var xpp_n_struck: u64;
@@ -489,11 +490,13 @@ fn xe_sel_take(ts_ms: u64, view: u64) -> XeSelected {
     let sum = 0;
     let bytes = 0;
     let n = 0;
+    xpp_l_full = 1;
     while n < cap && n < PR_MAXTX fuel PR_MAXTX {
         if wadd(sum, 21000) > glim || wadd(bytes, 128) > budget {
             break;
         }
         if xe_src_pop(1, bufaddr(xpp_refs) + n * 4) == 0 {
+            xpp_l_full = 0;
             break;
         }
         let x = xe_src_rec(xe_ld32(bufaddr(xpp_refs) + n * 4));

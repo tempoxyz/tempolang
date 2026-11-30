@@ -54,6 +54,49 @@ var xg_n_old: u64;
     return 0;
 }
 
+// TL_XE_FULL=1 (read once; default 0: the node input's cadence after every
+// block, as before): after a block whose selection stopped at a cap
+// (xe_pipe.tl xpp_l_full: the count, the build deadline's estimate, gas or
+// bytes) or whose execution cut transactions back to the queue's head
+// (xpp_l_cut), the source already holds the next block's worth, so the
+// next call proposes at once (vg_block_ms 0, as node/pipe_glue.tl
+// ppg_cadence after a full pending block) instead of waiting out the
+// cadence with a full queue; after any other block, or a proposal that
+// failed, the node input's cadence (vg_block_ms as read_in left it). The
+// XP line then carries full=<proposals that skipped the cadence>.
+var xgg_kfull: [u8; 16] = "TL_XE_FULL=";
+var xgg_full: u64;                  // 0 unread, 1 off, 2 on
+var xgg_bms: u64;                   // the node input's cadence
+var xgg_n_full: u64;
+var xgg_k18: [u8; 8] = "full";
+
+fn xgg_full_init() -> u64 {
+    if xgg_full == 0 {
+        xgg_full = 1;
+        if imp_env(bufaddr(xgg_kfull), 11, 0) != 0 {
+            xgg_full = 2;
+        }
+        xgg_bms = vg_block_ms;
+    }
+    if xgg_full == 2 {
+        vg_block_ms = xgg_bms;
+    }
+    return xgg_full;
+}
+
+// After a proposal that returned a block (ok 1): 0 when it was full.
+fn xgg_full_after(ok: u64) -> u64 {
+    if xgg_full != 2 {
+        return 0;
+    }
+    vg_block_ms = xgg_bms;
+    if ok == 1 && (xpp_l_full == 1 || xpp_l_cut > 0) {
+        vg_block_ms = 0;
+        xgg_n_full = wadd(xgg_n_full, 1);
+    }
+    return 0;
+}
+
 @budget(stage=xe_glue, us_tx=0.3, ratchet=5.0, field=P.wait_us-P.b*1000, per=P.t)
 @span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     let nv = vd_n;
@@ -61,7 +104,9 @@ var xg_n_old: u64;
         return vt_node_propose(parent, view, ts_ms, out);
     }
     xgg_nospec(nv);
+    xgg_full_init();
     let r = xg_propose(parent, view, ts_ms, out);
+    xgg_full_after(r);
     if r != 1 {
         if xpp_xfail == 1 {
             // its execution failed whole: the old path builds this one
@@ -96,6 +141,9 @@ var xg_n_old: u64;
     vg_kv(bufaddr(xgg_k15), 8, xe_src_live());
     vg_kv(bufaddr(xgg_k16), 8, xpp_n_slow);
     vg_kv(bufaddr(xgg_k17), 8, xg_n_old);
+    if xgg_full == 2 {
+        vg_kv(bufaddr(xgg_k18), 8, xgg_n_full);
+    }
     xe_summary();                   // the kernel's counters (src-tl/xe/xe_nb.tl; nothing with TL_XE off)
     x3_summary();                   // TL_XE=3's (src-tl/xe/xe_x3.tl)
     xfp_summary();                  // the general segment's footprints (src-tl/xe/xe_fp.tl)
