@@ -15,6 +15,8 @@
 #   doc_cut       scripts/lint-tree.sh refuses docs/REAL_STATE.md rewritten
 #                 from a cut-off copy (its tail lost, as e28baa34 and
 #                 a433e0cd8 did) and a committed merge conflict marker
+#   doc_append    lint-tree.sh refuses rows appended after a doc's end
+#                 line, and --fix moves them above it
 #   unverified    show labels a row's tx/s UNVERIFIED when its chain did not
 #                 import all_ok (a verifier import failure), SELF when only
 #                 a self-check passed, INLINE for an inline-root leader
@@ -88,6 +90,18 @@ if want doc_cut; then
   if sh scripts/lint-tree.sh "$L" > "$T/lm" 2>&1; then ok=0; bad doc_cut "a merge conflict marker passed"
   elif ! grep -q 'merge conflict markers in: tests/p384.sh' "$T/lm"; then ok=0; bad doc_cut "markers refused for another reason: $(head -c 200 "$T/lm")"; fi
   [ $ok = 0 ] || pass "doc_cut (a cut-off REAL_STATE.md, a merge marker)"
+fi
+if want doc_append; then
+  # rows appended after docs/TYPES_LEDGER.md's end line (8202b934 on):
+  # refused with where to put them, and --fix moves them above it
+  ok=1; L=$T/la; mkdir -p "$L/docs"
+  for f in docs/REAL_STATE.md docs/EXEC_ENGINE.md docs/ARCHITECTURE.md docs/BUGS.md docs/TYPES_LEDGER.md; do cp "$f" "$L/$f"; done
+  printf '| a lane row appended at the end of the file |\n' >> "$L/docs/TYPES_LEDGER.md"
+  if sh scripts/lint-tree.sh "$L" > "$T/la1" 2>&1; then ok=0; bad doc_append "a row after the ledger's end line passed"
+  elif ! grep -q 'docs/TYPES_LEDGER.md has 1 lines after its end line .*add new rows and sections above the end line' "$T/la1"; then ok=0; bad doc_append "refused for another reason: $(head -c 200 "$T/la1")"; fi
+  sh scripts/lint-tree.sh --fix "$L" > /dev/null 2>&1
+  sh scripts/lint-tree.sh "$L" > /dev/null 2>&1 && grep -q '^| a lane row appended' "$L/docs/TYPES_LEDGER.md" || { ok=0; bad doc_append "--fix did not move the row above the end line"; }
+  [ $ok = 0 ] || pass "doc_append (a row after the end line, and --fix)"
 fi
 if want unverified; then
   ok=1; mkdir -p "$T/sd/results"

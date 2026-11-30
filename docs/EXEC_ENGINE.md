@@ -827,4 +827,4 @@ The same table's rows for xe in memory (STATE_FILES=xe, section 0's cost model),
 
 Rows 1, 3, 4 and 5 above apply to xe in memory as written; for xe their owners are SHARD (row 1: JSON-RPC batches) and TPC (row 1: io_uring), ALLOC (row 3), IFACE (row 4: finalize reading XR in place, TL_FIN_XR) and SCHED (row 5). In memory, row 4's gain is small: finalize's second decode already left L (section 0).
 
-<!-- end: docs/EXEC_ENGINE.md -->
+<!-- end: docs/EXEC_ENGINE.md; add new rows and sections above this line -->

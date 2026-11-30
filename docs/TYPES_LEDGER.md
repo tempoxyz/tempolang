@@ -22,6 +22,11 @@ How a row is proven:
   TPS with the full validator's verify all_ok).
 - (c) bash scripts/test.sh and sh scripts/scorecard.sh --check pass.
 
+Editing this file: add rows to their table and sections above the last line,
+`<!-- end: docs/TYPES_LEDGER.md; ... -->`, which stays last.
+scripts/lint-tree.sh (core group) fails a file with lines after its end
+line, and `sh scripts/lint-tree.sh --fix` moves them above it.
+
 ## Meters
 
 scripts/meter.sh ends with one block, `meters:`, a line a meter: its
@@ -578,4 +583,4 @@ Line numbers at those commits.
 | dk_scalar_ok compares the private share a dealer sends with ep_cmp (returns at the first differing byte) and an early-return nonzero scan | consensus/dkg.tl:451-462, consensus/epoch.tl:144-156 | this lane (fix, pull request) |
 | key loading decodes hex with branches or secret-indexed tables (node key from argv, BLS share file, enode key) | net/args.tl na_nib, drivers/sx_validator.tl vd_unhex, net/dpeers.tl dw_unhex/dw_tohex | this lane (fix, pull request) |
 
-<!-- end: docs/TYPES_LEDGER.md -->
+<!-- end: docs/TYPES_LEDGER.md; add new rows and sections above this line -->
