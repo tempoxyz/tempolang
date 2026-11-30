@@ -1183,6 +1183,37 @@ fn xfn_back(i: u64) -> u64 {
     return 1;
 }
 
+// Block d32's transaction hashes from its records (XR_HASH), in block
+// order, while its entry still holds them (xe_fin_keep's, until
+// xe_fin_poll frees it), into dst (cap hashes at most): their count, or
+// XFN_NONE when the block is not ours (a peer's, the old path's) or a ref
+// left it. Each is the hash of the transaction's raw bytes, which the
+// block holds as they are (xpp_block), so it is the hash a decode and
+// re-encode would give. dst holds PR_MAXTX hashes.
+const XFN_NONE = 18446744073709551615;
+const XFN_HKB = 1048576;             // PR_MAXTX * 32
+@span(d32, 32, dst, XFN_HKB) fn xfn_hashes(d32: u64, dst: u64) -> u64 {
+    let i = xfn_find(d32);
+    if i >= XFN_N {
+        return XFN_NONE;
+    }
+    let id = xfn_id[i];
+    let n = xfn_cnt[i];
+    if n > PR_MAXTX {
+        return XFN_NONE;
+    }
+    let k = 0;
+    while k < n && k < PR_MAXTX fuel PR_MAXTX {
+        let r = xe_ld32(bufaddr(xfn_refs) + (wadd(xfn_off[i], k) % XFN_RN) * 4);
+        if r >= XSV_N || xpp_own[r] != id {
+            return XFN_NONE;
+        }
+        mem_copy(mem_sl(dst, XFN_HKB, k * 32, 32), xe_src_rec(r) + XR_HASH, 32);
+        k = k + 1;
+    }
+    return n;
+}
+
 // ---- the proposal ----
 
 // A block on parent at view, timestamp ts_ms, through xe's pipeline: 1

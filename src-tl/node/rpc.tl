@@ -449,7 +449,9 @@ var rs_hx_dst: [u8; 2048];
             j = j + 1;
         }
     }
-    // each transaction's hash (rs_hx_hash), its entry zeroed first
+    // each transaction's hash (rs_hx_hash; the one xe's builder kept from
+    // its records when it did: src-tl/xe/xe_fin.tl xfh_get), its entry
+    // zeroed first
     let k = 0;
     let m = 0;
     while k < ntx && k < IMP_MAX_TX fuel IMP_MAX_TX {
@@ -459,46 +461,52 @@ var rs_hx_dst: [u8; 2048];
         }
         let e = mem_sl(rec, total, RS_HDR + k * RS_TX, RS_TX);
         let i = 0;
-        while i < RS_TX fuel RS_TX {
-            store8(e + i, 0);
+        while i < 16 fuel 16 {
+            mem_st64(e, 16, i, 0);
             i = i + 1;
         }
-        // the bytes it came as: kept beside a decoded one (dec_tx_raw), or
-        // the K_TXL slot's own (rs_txl_off)
-        let src = 0;
-        let sn = 0;
-        let r = dec_tx_raw(t);
-        if r < POOL {
-            sn = pool_l(r);
-            src = pool_span(r, sn);
-        } else {
-            let h = rs_txl_off(t);
-            sn = rs_txl_n;
-            if sn > 0 {
-                let tn = pl[t];
-                if h <= tn && sn <= tn - h {
-                    src = mem_sl(pool_span(t, tn), tn, h, sn);
-                } else {
-                    sn = 0;
+        let hk = 0;
+        if FW_XE == 1 {
+            hk = xfh_get(num, ntx, k, e + 32);
+        }
+        if hk == 0 {
+            // the bytes it came as: kept beside a decoded one (dec_tx_raw), or
+            // the K_TXL slot's own (rs_txl_off)
+            let src = 0;
+            let sn = 0;
+            let r = dec_tx_raw(t);
+            if r < POOL {
+                sn = pool_l(r);
+                src = pool_span(r, sn);
+            } else {
+                let h = rs_txl_off(t);
+                sn = rs_txl_n;
+                if sn > 0 {
+                    let tn = pl[t];
+                    if h <= tn && sn <= tn - h {
+                        src = mem_sl(pool_span(t, tn), tn, h, sn);
+                    } else {
+                        sn = 0;
+                    }
                 }
             }
-        }
-        if sn > 0 {
-            if m >= RS_HXB {
-                rt_fatal(99);               // m is flushed at RS_HXB
-                return 0;
-            }
-            mem_st64(bufaddr(rs_hx_src), RS_HXB, m, src);
-            mem_st64(bufaddr(rs_hx_len), RS_HXB, m, sn);
-            mem_st64(bufaddr(rs_hx_dst), RS_HXB, m, e + 32);
-            m = m + 1;
-            if m == RS_HXB {
-                rs_hx_hash(m);
-                m = 0;
-            }
-        } else {
-            if rs_txl_dec(t) == 0 {
-                rs_tx_hash(t, e + 32);
+            if sn > 0 {
+                if m >= RS_HXB {
+                    rt_fatal(99);               // m is flushed at RS_HXB
+                    return 0;
+                }
+                mem_st64(bufaddr(rs_hx_src), RS_HXB, m, src);
+                mem_st64(bufaddr(rs_hx_len), RS_HXB, m, sn);
+                mem_st64(bufaddr(rs_hx_dst), RS_HXB, m, e + 32);
+                m = m + 1;
+                if m == RS_HXB {
+                    rs_hx_hash(m);
+                    m = 0;
+                }
+            } else {
+                if rs_txl_dec(t) == 0 {
+                    rs_tx_hash(t, e + 32);
+                }
             }
         }
         k = k + 1;
