@@ -114,6 +114,42 @@ var d3s_xu: u64;                   // tests: the budget in live units instead (0
 var d3s_n_xrest: u64;              // restarts forked by the stager
 var d3s_n_xdefer: u64;             // idles past the budget whose restart waited (xe's seam: node/state_disk3_xe.tl d3e_xrs)
 var d3s_n_xcatch: u64;             // records the catch-ups streamed
+// When r3 restarts once past the budget (docs/engine/r3_bound.md, "Paced
+// restarts"): a restart costs the validator's thread the stager's settle
+// (merge: a merge in flight waited for, then every layer merged; stream:
+// the layers above the pages streamed into the new workers), so past the
+// budget it waits for a quiet store (d3s_xready): no merge in flight and
+// at most TL_D3_R3_XLAY finalized layers (default 8), or a merge adopted
+// since the budget passed; at once past TL_D3_R3_XHARD percent of the
+// budget (default 125) or after
+// TL_D3_R3_XMAX closes (default 64). TL_D3_R3_XWAIT=0 restarts at the first
+// close past the budget (the default with TL_D3_R3_XU, the tests' budget).
+// TL_D3_R3_XJIT (percent, default 20): the budget lowered by a share of it
+// drawn from the pid, so validators that execute the same blocks (and grow
+// their pools alike) do not all restart within the same few blocks.
+var d3s_k_xw: [u8; 16] = "TL_D3_R3_XWAIT=";
+var d3s_k_xl: [u8; 16] = "TL_D3_R3_XLAY=";
+var d3s_k_xm: [u8; 16] = "TL_D3_R3_XMAX=";
+var d3s_k_xj: [u8; 16] = "TL_D3_R3_XJIT=";
+var d3s_k_xh: [u8; 16] = "TL_D3_R3_XHARD=";
+var d3s_xhard: u64;                // percent of the budget past which a restart waits no more (TL_D3_R3_XHARD, default 125)
+var d3s_xwait: u64;
+var d3s_xlay: u64;
+var d3s_xmaxc: u64;
+var d3s_xpend: u64;                // 1: past the budget, the restart waiting
+var d3s_xpc: u64;                  // closes it waited
+var d3s_xpa: u64;                  // the stager's adoptions when it began waiting
+var d3s_n_xwaited: u64;            // restarts that waited a close or more
+var d3s_n_xwc: u64;                // the closes they waited
+var d3s_n_xstream: u64;            // restarts that streamed their settle (d3s_xmode)
+var d3s_xns: u64;                  // ns of the restarts on the validator's thread
+var d3s_xnsmax: u64;               // the longest
+var d3s_m_xr2: [u8; 16] = " mode ";
+var d3s_m_xr3: [u8; 16] = " layers ";
+var d3s_m_xr4: [u8; 16] = " waited ";
+var d3s_m_xr5: [u8; 16] = " stop_ms ";
+var d3s_m_xr6: [u8; 16] = " ack_ms ";
+var d3s_m_xr7: [u8; 16] = " catch_ms ";
 var d3s_xo: [u8; 192];             // a catch-up op
 var d3s_xh: [u8; 128];             // its entry's header
 var d3s_k_st: [u8; 16] = "TL_D3_R3_STATS=";
@@ -379,6 +415,15 @@ fn d3s_start() -> u64 {
     d3s_epoch = d3s_env(bufaddr(d3s_k_ep), 15, n, 256);
     d3s_mib = d3s_env(bufaddr(d3s_k_mib), 13, n, d3s_mib_def(ly_mib(), d3s_nw));
     d3s_xu = d3s_env(bufaddr(d3s_k_xu), 12, n, 0);
+    let xwd = 1;
+    if d3s_xu != 0 {
+        xwd = 0;
+    }
+    d3s_xwait = d3s_env(bufaddr(d3s_k_xw), 15, n, xwd);
+    d3s_xlay = d3s_env(bufaddr(d3s_k_xl), 14, n, 8);
+    d3s_xmaxc = d3s_env(bufaddr(d3s_k_xm), 14, n, 64);
+    d3s_xhard = d3s_env(bufaddr(d3s_k_xh), 15, n, 125);
+    d3s_mib = d3s_jitter(d3s_mib, d3s_env(bufaddr(d3s_k_xj), 14, n, 20), r3s_getpid());
     // the test builds' canary knobs (tests/d3_canary.tl; a no-op in a node:
     // node/state_disk3_canary_none.tl)
     d3t_env(n);
@@ -858,13 +903,21 @@ fn d3s_commit10(x: u64) -> u64 {
 // shared with the stager and its siblings, counted once. TL_D3_R3_XU
 // (tests) counts live units (r3_wstat 7) instead.
 fn d3s_over() -> u64 {
+    return d3s_over_q(1, 1);
+}
+
+// d3s_over against num/den of the budget.
+fn d3s_over_q(num: u64, den: u64) -> u64 {
     if d3s_mib == 0 && d3s_xu == 0 {
         return 0;
     }
-    let lim = wmul(d3s_mib, 8192);
+    if den == 0 {
+        return 0;
+    }
+    let lim = wmul(wmul(d3s_mib, 8192), num) / den;
     let k = 23;
     if d3s_xu != 0 {
-        lim = d3s_xu;
+        lim = wmul(d3s_xu, num) / den;
         k = 7;
     }
     let w = 0;
@@ -976,7 +1029,23 @@ const D3S_E_XVIEW = 124;           // TL_D3X_SETTLE=stream: the validator's view
 // (node/state_disk3_xe.tl d3e_xpath); the kept slots and the path stream
 // at the next sync, as after any restart.
 fn d3s_xrestart() -> u64 {
+    let xt0 = r3s_now();
+    let mode = d3s_xmode();
+    let lay = d3x_cr(D3X_FLAY);
+    let waited = d3s_xpc;
+    if d3s_xpend == 1 && d3s_xpc > 0 {
+        d3s_n_xwaited = wadd(d3s_n_xwaited, 1);
+        d3s_n_xwc = wadd(d3s_n_xwc, d3s_xpc);
+    }
+    d3s_xpend = 0;
+    d3s_xpc = 0;
+    d3x_stream = mode;
+    if mode == 1 {
+        d3s_n_xstream = wadd(d3s_n_xstream, 1);
+    }
+    d3x_cw(D3X_R3MODE, mode);
     r3_stop(r3_prod(D3sProd.Stop));
+    let xt1 = r3s_now();
     // the first step that failed (one exit for them all)
     let e = 0;
     if r3_rings_reset(d3s_nw, d3s_flush) != 0 {
@@ -998,6 +1067,7 @@ fn d3s_xrestart() -> u64 {
             e = D3S_E_XACK;
         }
     }
+    let xt2 = r3s_now();
     if e == 0 {
         // the test builds' canary: one entry late (tests/d3_canary.tl)
         pq = d3t_s_pq(pq);
@@ -1033,6 +1103,12 @@ fn d3s_xrestart() -> u64 {
         return d3s_fail(e);
     }
     d3s_warm(0);
+    let xt3 = r3s_now();
+    let xd = wsub(xt3, xt0);
+    d3s_xns = wadd(d3s_xns, xd);
+    if xd > d3s_xnsmax {
+        d3s_xnsmax = xd;
+    }
     d3s_n_xrest = wadd(d3s_n_xrest, 1);
     d3s_n_restart = wadd(d3s_n_restart, 1);
     // one line a restart (its number, the close it follows, the entries
@@ -1046,9 +1122,100 @@ fn d3s_xrestart() -> u64 {
     put_num(wsub(d3x_put, pq));
     put(32);
     put_num(d3s_n_xdefer);
+    // its settle (1 stream), the stager's layers then, the closes it waited
+    // for a quiet store, and its ms: the workers stopped, the stager's
+    // answer (its settle and fork), the catch-up
+    d3_say(bufaddr(d3s_m_xr2), 6);
+    put_num(mode);
+    d3_say(bufaddr(d3s_m_xr3), 8);
+    put_num(lay);
+    d3_say(bufaddr(d3s_m_xr4), 8);
+    put_num(waited);
+    d3_say(bufaddr(d3s_m_xr5), 9);
+    put_num(wsub(xt1, xt0) / 1000000);
+    d3_say(bufaddr(d3s_m_xr6), 8);
+    put_num(wsub(xt2, xt1) / 1000000);
+    d3_say(bufaddr(d3s_m_xr7), 10);
+    put_num(wsub(xt3, xt2) / 1000000);
     put(10);
     flush();
     return 0;
+}
+
+// Past the budget under the stager (d3s_post): 1 to restart at this
+// close, 0 to wait for a quieter store (the knobs above d3s_k_xw).
+fn d3s_xready() -> u64 {
+    if d3s_xwait == 0 {
+        return 1;
+    }
+    if d3s_xpend == 0 {
+        d3s_xpend = 1;
+        d3s_xpc = 0;
+        d3s_xpa = d3x_cr(D3X_NADOPT);
+    } else {
+        d3s_xpc = wadd(d3s_xpc, 1);
+    }
+    if d3x_cr(D3X_MBUSY) == 0 && (d3x_cr(D3X_FLAY) <= d3s_xlay || d3x_cr(D3X_NADOPT) != d3s_xpa) {
+        return 1;
+    }
+    if d3s_xpc >= d3s_xmaxc || d3s_over_q(d3s_xhard, 100) == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// A restart's settle (d3x_r3_fork): TL_D3X_SETTLE=stream or =merge as set;
+// unset, stream when the stager holds at most TL_D3_R3_XLAY finalized
+// layers (the new workers' catch-up is then those few blocks, and no merge
+// runs on the validator's wait), else merge.
+fn d3s_xmode() -> u64 {
+    if d3x_settle == 1 {
+        return 1;
+    }
+    if d3x_settle == 2 {
+        return 0;
+    }
+    if d3x_cr(D3X_FLAY) <= d3s_xlay {
+        return 1;
+    }
+    return 0;
+}
+
+// The budget lowered by a share of up to pct percent drawn from pid
+// (d3s_start; TL_D3_R3_XJIT). At least 1 when mib is.
+@total fn d3s_jitter(mib: u64, pct: u64, pid: u64) -> u64 {
+    if mib == 0 || pct == 0 {
+        return mib;
+    }
+    let p = pct;
+    if p > 50 {
+        p = 50;
+    }
+    let h = wmul(wadd(pid, 1), 11400714819323198485) >> 40;
+    let cut = wmul(mib / 100, h % (p + 1));
+    if cut >= mib {
+        return 1;
+    }
+    return mib - cut;
+}
+
+// The validator's restarts under the stager (the stx line, d3x_stat 36-40):
+// 0 those that waited, 1 the closes they waited, 2 those that streamed, 3
+// ms on the validator's thread in all, 4 the longest.
+@total fn d3s_xstat(i: u64) -> u64 {
+    if i == 0 {
+        return d3s_n_xwaited;
+    }
+    if i == 1 {
+        return d3s_n_xwc;
+    }
+    if i == 2 {
+        return d3s_n_xstream;
+    }
+    if i == 3 {
+        return d3s_xns / 1000000;
+    }
+    return d3s_xnsmax / 1000000;
 }
 
 var d3s_m_xr: [u8; 32] = "state_disk3: r3 restart ";
@@ -1089,7 +1256,7 @@ fn d3s_post() -> R3Close {
     if d3x_on != 1 && d3s_inl == 0 && (dch == 1 || (d3s_epoch > 0 && d3s_fins >= d3s_epoch && (v2l_fcount() <= 8 || d3s_fins >= wmul(d3s_epoch, 2)))) {
         rs = 1;
     }
-    if d3x_on == 1 && d3s_inl == 0 && d3s_over() == 1 && d3s_xe_free() == 1 {
+    if d3x_on == 1 && d3s_inl == 0 && d3s_over() == 1 && d3s_xe_free() == 1 && d3s_xready() == 1 {
         rs = 2;
     }
     if d3p_blk != 0 && (rs != 0 || wsub(d3s_bn, d3p_bn) >= 32) {

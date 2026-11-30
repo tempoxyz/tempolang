@@ -115,6 +115,15 @@ const D3X_GAPMAX = 320;            // the longest finalization to finalization w
 const D3X_MGCPU = 328;             // merge children's user + system ms
 const D3X_R3G = 336;               // TL_D3X_SETTLE=stream: the generation the new workers forked over (stager)
 const D3X_R3HELD = 344;            // and the restarts whose view the validator holds (validator)
+// What the validator's restart trigger reads (node/state_disk3_r3.tl
+// d3s_xready), the stager's state at the top of its loop and after each
+// entry: its finalized layers above the pages, 1 while a merge is in
+// flight, and the merges it adopted; and the settle the validator asked
+// for its next restart (1 stream, 0 merge: d3s_xmode)
+const D3X_FLAY = 352;              // v2l_fcount() (stager)
+const D3X_MBUSY = 360;             // v2m_busy (stager)
+const D3X_NADOPT = 368;            // v2m_stat(1) (stager)
+const D3X_R3MODE = 376;            // the restart's settle (validator)
 
 var d3x_on: u64;                   // 1: the stager owns the store (validator, mempool process); 2 in the stager
 // TL_D3X_LOG=1: the stager prints an "X" line per entry it finalizes, per
@@ -127,7 +136,9 @@ var d3x_log: u64;
 // finalized layers above them (v3p_catchup) before the entries; merge (the
 // default) merges every layer into the pages first (d3x_r3_settle)
 var d3x_k_settle: [u8; 16] = "TL_D3X_SETTLE=s";
-var d3x_stream: u64;
+var d3x_k_smerge: [u8; 16] = "TL_D3X_SETTLE=m";
+var d3x_stream: u64;               // this restart's settle: 1 stream (the validator sets it per restart, the stager from D3X_R3MODE)
+var d3x_settle: u64;               // TL_D3X_SETTLE: 1 stream, 2 merge, 0 (unset) auto (d3s_xmode)
 // the merge child the stager watches (d3x_mwatch): its pid, fork time,
 // exit time as seen, 1 once seen gone, its bytes written and CPU ms
 var d3x_mpid: u64;
@@ -1839,6 +1850,11 @@ fn d3x_r3_fork(q: u64) -> u64 {
     let req = d3x_cr(D3X_R3REQ);
     let nw = d3x_cr(D3X_R3ARG);
     let fl = d3x_cr(D3X_R3FL);
+    // this restart's settle, as the validator chose it (d3s_xmode)
+    d3x_stream = 0;
+    if d3x_cr(D3X_R3MODE) == 1 {
+        d3x_stream = 1;
+    }
     if nw < 1 || nw > 16 {
         return d3x_fail(97);
     }
@@ -2021,7 +2037,17 @@ fn d3x_apply(q: u64) -> u64 {
     d3x_cw(D3X_LOADS, v2g_stat(11));
     d3x_cw(D3X_DONE, ep);
     d3x_cw(D3X_NS, wadd(d3x_cr(D3X_NS), wsub(r3s_now(), t0)));
+    d3x_spub();
     d3x_eline(q, block, t0);
+    return 0;
+}
+
+// The stager: its layers, merge and adoptions where the validator's
+// restart trigger reads them (D3X_FLAY, D3X_MBUSY, D3X_NADOPT).
+fn d3x_spub() -> u64 {
+    d3x_cw(D3X_FLAY, v2l_fcount());
+    d3x_cw(D3X_MBUSY, v2m_busy);
+    d3x_cw(D3X_NADOPT, v2m_stat(1));
     return 0;
 }
 
@@ -2415,8 +2441,10 @@ fn d3x_child(ppid: u64) -> ! {
         if d3x_slow > 0 && q < d3x_cr(D3X_PUT) {
             r3s_wait(d3x_cwp(D3X_ERR), d3x_cr(D3X_ERR), wmul(d3x_slow, 1000000));
         }
+        d3x_spub();
         if d3x_cr(D3X_R3REQ) > d3x_cr(D3X_R3ACK) {
             d3x_r3_fork(q);
+            d3x_spub();
         }
         let p = d3x_cr(D3X_PUT);
         if q < p {
@@ -2447,7 +2475,16 @@ fn d3x_open() -> u64 {
     d3x_slow = d3_env_num(bufaddr(d3x_k_slow), 12, 0, 0);
     d3x_ro_on = d3_env_num(bufaddr(d3x_k_ro), 10, 1, 0);
     d3x_log = d3_env_num(bufaddr(d3x_k_log), 11, 0, 0);
-    d3x_stream = d3x_env_has(bufaddr(d3x_k_settle), 15);
+    d3x_settle = 0;
+    if d3x_env_has(bufaddr(d3x_k_settle), 15) == 1 {
+        d3x_settle = 1;
+    } else if d3x_env_has(bufaddr(d3x_k_smerge), 15) == 1 {
+        d3x_settle = 2;
+    }
+    d3x_stream = 0;
+    if d3x_settle == 1 {
+        d3x_stream = 1;
+    }
     if d3x_slow > 1000 {
         d3x_slow = 1000;
     }
@@ -2618,7 +2655,10 @@ fn d3x_miss_ok(ev: u64) -> u64 {
 // merge children reaped, 27 their ms fork to exit, 28 the longest, 29 their
 // MiB written, 30 their CPU ms, 31 restarts settled, 32 their ms, 33 the
 // longest, 34 the longest gap between finalizations while entries waited,
-// 35 xe's restarts deferred (d3s_n_xdefer).
+// 35 xe's restarts deferred (d3s_n_xdefer), 36-40 the validator's
+// restarts (node/state_disk3_r3.tl d3s_xstat: those that waited for a quiet
+// store, the closes they waited, those that streamed their settle, ms on
+// the validator's thread in all, the longest).
 fn d3x_stat(i: u64) -> u64 {
     if i == 0 {
         return d3x_on;
@@ -2677,6 +2717,9 @@ fn d3x_stat(i: u64) -> u64 {
     if i == 35 {
         return d3s_n_xdefer;
     }
+    if i >= 36 && i <= 40 {
+        return d3s_xstat(i - 36);
+    }
     if i >= 18 && i <= 21 {
         // every view advance, their us, those a read made, their us
         return sd2r_stat(i - 18);
@@ -2729,7 +2772,7 @@ fn d3x_stat(i: u64) -> u64 {
 // settles= settlems= settlemax= gapmax= xdefer="
 // (tests: tests/node/state_disk3/run.sh reads it; state_disk3_r3.tl
 // d3s_report prints it after r3's line).
-var d3x_words: [u8; 304] = "stx built=| kpub=| fpub=| cut=| drains=| advances=| waits=| bytes=| stms=| rec=| taken=| xrest=| xcat=| unreaped=| punched=| padv=| views=| viewus=| radv=| radvus=| adopts=| adms=| admax=| adin=| merges=| mergems=| mergemax=| mergemb=| mergecpu=| settles=| settlems=| settlemax=| gapmax=| xdefer=|";
+var d3x_words: [u8; 352] = "stx built=| kpub=| fpub=| cut=| drains=| advances=| waits=| bytes=| stms=| rec=| taken=| xrest=| xcat=| unreaped=| punched=| padv=| views=| viewus=| radv=| radvus=| adopts=| adms=| admax=| adin=| merges=| mergems=| mergemax=| mergemb=| mergecpu=| settles=| settlems=| settlemax=| gapmax=| xdefer=| xwaited=| xwaitc=| xstream=| xms=| xmaxms=|";
 
 fn d3x_report() -> u64 {
     if d3x_on != 1 {
@@ -2737,12 +2780,12 @@ fn d3x_report() -> u64 {
     }
     let k = 0;
     let i = 0;
-    while k < 34 fuel 34 {
-        while i < 304 && d3x_words[i] != '|' fuel 304 {
+    while k < 39 fuel 39 {
+        while i < 352 && d3x_words[i] != '|' fuel 352 {
             put(d3x_words[i]);
             i = i + 1;
         }
-        if i < 304 {
+        if i < 352 {
             i = i + 1;
         }
         let si = k + 1;
