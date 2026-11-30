@@ -12,7 +12,11 @@
 //   8 path nibbles   9 path addr   10 value addr   11 value len
 //   12 ext child   13..28 branch children
 //   29 branch: a mask of the children that may be dirty (bit i for child i)
-// A leaf or extension takes 128 bytes, a branch 256.
+// A leaf or extension takes 128 bytes, a branch 256. A leaf's value of
+// at most MM_VIN bytes lies in the node itself (words 12..15, which a leaf
+// does not otherwise use; its value address then points there): a
+// storage leaf of a small value is its 128-byte node and its path, 192
+// bytes in all on 64-byte lines, against 256 with the value apart.
 // Keys are nibble arrays (one nibble per byte). Every node on the path of
 // an insert or delete is marked dirty; mm_root re-encodes only dirty nodes.
 // A dirty child's bit is always set in its branch's mask (a set bit on a
@@ -260,10 +264,22 @@ fn mm_node(t: MmKind) -> u64 {
     return 0;
 }
 
-// A copy of v[0..vl) in the pool, as node n's value.
+// A copy of v[0..vl) in the pool, as node n's value: in a leaf's own
+// words 12..15 when it fits (MM_VIN bytes), else in a buffer of its own.
+const MM_VIN = 32;
+const MM_VIO = 96;      // the inline value's byte offset (word 12)
 @span(v, vl) fn mm_val(n: u64, v: u64, vl: u64) -> u64 {
     if vl > MM_MAP {
         exit(80);
+    }
+    if vl <= MM_VIN {
+        let s0 = mm_at(n, MM_NB);
+        if MmKind(load64(s0)) == MmKind.Leaf {
+            rlp_copy_from(s0, MM_NB, MM_VIO, v, vl, 0, vl);
+            store64(s0 + 8 * MM_VA, wadd(n, MM_VIO));
+            store64(s0 + 8 * MM_VL, vl);
+            return 0;
+        }
     }
     let vn = vl + 1;
     let vp = mm_alloc(vn);
@@ -344,7 +360,7 @@ fn mm_node(t: MmKind) -> u64 {
         // leaf points at it, so updates take no fresh pool memory (but
         // not below mm_cow_lim: that buffer's page is shared)
         let vp = load64(s + 8 * MM_VA);
-        if wadd(vl, 8) / 8 > wadd(load64(s + 8 * MM_VL), 8) / 8 || vp < mm_cow_lim {
+        if vp == wadd(n, MM_VIO) || wadd(vl, 8) / 8 > wadd(load64(s + 8 * MM_VL), 8) / 8 || vp < mm_cow_lim {
             mm_val(n, v, vl);
             return n;
         }
@@ -1149,6 +1165,11 @@ fn mm_own(n: u64) -> u64 {
     mm_pp = wadd(mm_pp, 63) / 64 * 64;
     let c = mm_alloc(sz);
     rlp_copy_from(c, sz, 0, s, MM_NB, 0, sz);
+    // a value in the old node's own words moves with it
+    let cs = mm_at(c, MM_NB);
+    if MmKind(load64(cs)) == MmKind.Leaf && load64(cs + 8 * MM_VA) == wadd(n, MM_VIO) {
+        store64(cs + 8 * MM_VA, wadd(c, MM_VIO));
+    }
     return c;
 }
 
