@@ -910,7 +910,6 @@ fn xb_ring() -> u64 {
     }
     let shb = 4096 + cap * 64;
     let sh = xo_map(shb, XO_POP);
-    xo_jit_init();
     let pid = xo_fork();
     if pid == 0 {
         xo_pin(bcpu);
@@ -1049,7 +1048,6 @@ fn xb_bar() -> u64 {
     }
     let shb = 128 * XB_MAXP + 128;
     let sh = xo_map(shb, XO_POP);
-    xo_jit_init();
     let me = 0;
     i = 1;
     let pid0 = 0;

@@ -1042,8 +1042,9 @@ zero-extended (`mov eax, [a]`), and `store32(a, v)` writes v's 4 bytes
 the checker proves away like `store8`'s 255 (trap kind 11). Both are raw
 sites of width 4 for the region checks, take a proven `+ C` as their
 displacement, and a `load32` result is known below 2^32. The xe engine's
-`xo_fence`, `xo_pause` and `xo_tsc` (`src-tl/xe/xe_sys.tl`) called the same
-instructions through a JIT page with `call2`'s register saves.
+`xo_fence`, `xo_pause`, `xo_tsc` and `xo_sfence` (`src-tl/xe/xe_sys.tl`) are checked
+wrappers of these, and `xo_ntcpy` a loop of `store64_nt` (they called a JIT page
+through `call2` before).
 `sfence()` orders earlier stores, non-temporal ones included, before later
 ones (`sfence; xor eax, eax`, 0), and `store64_nt(a, v)` is one `movnti [a], rcx`
 (the 8 bytes at a written past the caches, for a stream the writer will
@@ -1975,7 +1976,7 @@ work.
 DEST n BYTES CALLEE`) and every walked function's forms (`mem f`), to find
 where a bound comes from.
 
-Memory ratchet: mem_bounded >= 132 programs (scripts/meter.d/mem.sh through scripts/mem-meter.sh: of the 133 test driver programs, src-tl/tests/*.files, those whose whole process bound, `mem total`, tlc mem0 proves finite; it only rises; the 102 -> 100 dip after #787 was three refinement drivers that stopped building without the canary no-op stubs, fixed in 23d5c368 (103); 130 with phase 2's rules; 132 of 135 with phase 3's).
+Memory ratchet: mem_bounded >= 131 programs (scripts/meter.d/mem.sh through scripts/mem-meter.sh: of the 133 test driver programs, src-tl/tests/*.files, those whose whole process bound, `mem total`, tlc mem0 proves finite; it only rises; the 102 -> 100 dip after #787 was three refinement drivers that stopped building without the canary no-op stubs, fixed in 23d5c368 (103); 130 with phase 2's rules; 132 of 135 with phase 3's; 131 of 134 once tests/xe_jit, a bounded program that only decoded the xe JIT page, went with that page).
 
 Memory ratchet: mem_node_causes <= 0 sites (the sites that leave a node build's mappings without a bound: the follower lite 7 and full 8, the validator full 2, xe 26 and disk3 2 at the first count; 2 since phase 2, one in each follower: main's input loop of 10^9 lines around a handler that maps per call; 0 since phase 3; it only falls).
 
@@ -1985,7 +1986,7 @@ Memory ratchet: mem_escapes <= 6 annotations (@mem_once and @mem_grow in src-tl 
 
 Memory ratchet: mem_resident >= 11 mappings (the node builds' fixed mappings counted at their fill counter's capacity: @mem_fill claims that hold, "mem fill ... form" lines; disk3's v3t_aslab, v3t_sslab, v3t_aix and v3t_six at the first count; 11 with phase 3's r3_pw (a global array, in the validator and disk3) and rs_mem (in all five); it only rises).
 
-Memory ratchet: mem_tree_bounded >= 108 programs (of the test driver programs, those whose process-tree bound, "mem tree form": the parent and every forked child's count times its private pages, is finite; 108 of 135 at the first count, phase 3; it only rises).
+Memory ratchet: mem_tree_bounded >= 107 programs (of the test driver programs, those whose process-tree bound, "mem tree form": the parent and every forked child's count times its private pages, is finite; 108 of 135 at the first count, phase 3; 107 of 134 without tests/xe_jit, deleted with the xe JIT page; it only rises).
 
 Memory ratchet: mem_tree_causes <= 59 causes (the "mem tree why" lines of the five node builds: forks whose count has no bound, child blocks that can leave, forks with no child block; 59 at the first count, 10 to 14 a build; it only falls).
 
@@ -2954,7 +2955,7 @@ them).
 The check is source-and-binary, all inputs: it runs on the program, not on
 executions.
 
-Intrinsic class ratchet: raw_intrinsic_fns <= 184 trusted functions under src-tl that still hold a raw syscall6, call2 or mprotect site (scripts/meter.d/syscall.sh; 246 before the intrinsic registry; it only falls: lower it in the push that proves one; docs, "The intrinsic registry").
+Intrinsic class ratchet: raw_intrinsic_fns <= 176 trusted functions under src-tl that still hold a raw syscall6, call2 or mprotect site (scripts/meter.d/syscall.sh; 246 before the intrinsic registry; it only falls: lower it in the push that proves one; docs, "The intrinsic registry").
 
 Syscall contracts ratchet: syscall_contracts <= 31 "// syscall" contracts in src-tl/tl0c/intrinsics.tl (each a contract the kernel is trusted to keep; a new one comes with its differential test in tests/intrin and raises this with a reason).
 
@@ -3958,18 +3959,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_sys.tl` | `xo_map` | raw syscalls: mmap(NULL, len, PROT_READ   PROT_WRITE, MAP_SHARED or MAP_PRIVATE   MAP_ANONYMOUS, with MAP_HUGETLB   MAP_HUGE_2MB and len = n rounded up to 2 MiB first when asked, else MAP_NORESERVE and len = n), then madvise(MADV_HUGEPAGE or MADV_NOHUGEPAGE) on that mapping, then xo_populate when asked; with XO_HUGE1G and XO_HUGETLB first the same with MAP_HUGE_1GB and len = n rounded up to 1 GiB; halts when the plain mmap fails, so the result maps at least n bytes |
 | `src-tl/xe/xe_sys.tl` | `xo_unmap` | raw syscall: munmap(a, len) of a mapping xo_map made with this n, len rounded to 2 MiB or 1 GiB as xo_map rounded it when got says hugetlb; the caller drops its span |
 | `src-tl/xe/xe_sys.tl` | `xo_madv` | raw syscall: madvise(a, n, how) on the caller's n-byte span at a, how DONTNEED 4 (pages read back as zeros), DONTFORK 10 or DOFORK 11 (only what a later fork inherits); no bytes outside the span |
-| `src-tl/xe/xe_sys.tl` | `xo_faults` | raw syscall: getrusage(RUSAGE_SELF) into its own 144-byte xo_ru (struct rusage), reading ru_minflt @64 and ru_majflt @72 |
 | `src-tl/xe/xe_sys.tl` | `xo_reap` | raw syscall: wait4(pid, NULL, 0, NULL): no buffers; the pid reaped or a negative errno |
 | `src-tl/xe/xe_sys.tl` | `xo_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte xo_ts; nanoseconds |
 | `src-tl/xe/xe_sys.tl` | `xo_cpu` | raw syscall: clock_gettime(CLOCK_PROCESS_CPUTIME_ID) into its own 16-byte xo_cs; this process's CPU time in nanoseconds |
-| `src-tl/xe/xe_sys.tl` | `xo_jit_init` | raw mmap(2) of one 4096-byte private page, 104 constant code bytes stored into its first 104, then mprotect(2) to read+exec; the page's address goes to xo_jit, which only this function sets |
-| `src-tl/xe/xe_sys.tl` | `xo_tsc` | call2 into xo_jit_init's read+exec page at offset 0: lfence; rdtsc; shl rdx, 32; or rax, rdx; ret, which touches no memory |
-| `src-tl/xe/xe_sys.tl` | `xo_pause` | call2 into xo_jit_init's read+exec page at offset 16: pause; ret, which touches no memory |
-| `src-tl/xe/xe_sys.tl` | `xo_fence` | call2 into xo_jit_init's read+exec page at offset 32: mfence; ret, which touches no memory |
-| `src-tl/xe/xe_sys.tl` | `xo_sfence` | call2 into xo_jit_init's read+exec page at offset 48: sfence; ret, which touches no memory |
-| `src-tl/xe/xe_sys.tl` | `xo_ntcpy` | call2 into xo_jit_init's read+exec page at offset 64 with rdi = its own 32-byte xo_ntb holding d, s and n: reads n & ~7 bytes at s and writes them at d (both the caller's n-byte spans), 8 at a time with movnti; touches nothing else |
 | `src-tl/xe/xe_sys.tl` | `xo_wof` | raw syscalls: mmap(NULL, 4096, PROT_READ   PROT_WRITE, MAP_PRIVATE   MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero |
-| `src-tl/xe/xe_sys.tl` | `xo_allowed` | raw syscall: sched_getaffinity(0, 128, xo_amask) into its own 128-byte global array, zeroed first |
 | `src-tl/xe/xe_sys.tl` | `xo_environ` | raw syscalls: open(2) of the NUL-terminated path in its own xo_envp read-only, read(2) into the caller's cap bytes at b (its declared span), close(2) |
 | `src-tl/xe/xe_sys.tl` | `xo_readf` | raw syscalls: open(2) of the path in its own 128-byte xo_path read-only (xo_path_put keeps byte 127 NUL), read(2) of at most 63 bytes into its own 64-byte xo_fbuf, close(2) |
 <!-- trusted:end -->
@@ -7408,10 +7401,7 @@ ratchet), measures each page's instructions:u at several trip counts (equal to t
 and 8-way pages on Zen 5), and rejects a page of each shape jb_bound refuses. What stays written by
 hand is the trip count at each call (the block count the caller stores, n / 136 + 1, the step count),
 which the `@jit` form names in its reason. check0's summary counts `@jit` functions as `jit_verified`;
-the scorecard reports them beside `cost_assumed`, not in it. xe_sys.tl's leaves (xo_tsc, xo_pause, xo_fence, xo_sfence and
-xo_ntcpy, C + K * T over T = n / 8 + 1) are constant bytes of their source that no builder varies, so
-tests/xe_jit decodes them with the same jb_bound (each exactly its declared form, and its instructions:u
-within it) instead of a check at setup. chacha_jit.tl's record cipher pages are checked at setup the
+the scorecard reports them beside `cost_assumed`, not in it. chacha_jit.tl's record cipher pages are checked at setup the
 same way (crypto/jit_bound_cp.tl, linked right after jit_bound.tl: jb_build_cc, jb_build_py,
 jb_build_cc16 and jb_build_pz, which cp_use_jit calls in place of the builders): ct_cc_jcall carries
 `@jit(CP_CC_C + CP_CC_K * ng)` (the ChaCha20 page, 11 + 329 per 256-byte group), ct_py_jcall

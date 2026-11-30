@@ -102,7 +102,6 @@ fn xh_open(np: u64, spin: u64) -> u64 {
     xh_np = np;
     xh_me = 0;
     xh_spin = spin;
-    xo_jit_init();
     xh_wr(xh_line(0) + XH_S_PID, xo_getpid());
     return 0;
 }

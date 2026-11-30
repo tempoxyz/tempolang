@@ -538,7 +538,6 @@ fn xn_init() -> u64 {
     if xn_assign() != 0 {
         return 1;
     }
-    xo_jit_init();
     xq_roleinit();
     xn_sh0 = xo_map(XN_SHB, XO_POP);
     xn_w(XN_C_N, xn_nrole);

@@ -8,4 +8,4 @@ fix="none (planted: xe_pool.tl's design, fence between the done store and the fl
 file=xe/xe_pool.tl
 edit='s/(XH_S_DONE, step\);\n)    xo_fence\(\);\n/$1/'
 test='sh tests/conc/run.sh xh_pool_w2'
-want='mc: error deadlock xe/xe_pool.tl:181 p0'
+want='mc: error deadlock xe/xe_pool.tl:180 p0'

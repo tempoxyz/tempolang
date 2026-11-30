@@ -88,9 +88,9 @@ Rules:
 - XQ_O_NT on every ring of 64 B entries or more whose ends sit on different L3s (xn_qnew does it from the table), and on the arena across CCDs: 5-6x for 64 and 256 B records.
 - Inside a CCD, use plain stores for 4 B rings and the arena. For 64 B and 256 B rings, NT is slightly faster in tl (5.2 vs 6.9, 18.2 vs 20.0), so either works.
 - Barrier and wake are at the C floor (section 1).
-- What's left against C is the NT copy itself (64 B NT 5.2 vs 3.7, 256 B 18.2 vs 12.0): xo_ntcpy is a call2 into a JIT page per piece. It goes away with the compiler's store64_nt builtin.
+- What's left against C is the NT copy itself (64 B NT 5.2 vs 3.7, 256 B 18.2 vs 12.0): xo_ntcpy was a call2 into a JIT page per piece; it is now a loop of the compiler's store64_nt.
 
-Budgets these numbers support (per batch, payload excluded): publish or release <= 1 index line + 1 fence (~50 ns); per 64 B entry <= 8 ns with NT across CCDs. The xq_ and xn_ hot functions carry @insns at tl0c's static bounds, the waits linear in their polls (C + K * polls); the JIT stubs they reach count their @jit bounds (xe_sys.tl XO_J*, which tests/xe_jit decodes).
+Budgets these numbers support (per batch, payload excluded): publish or release <= 1 index line + 1 fence (~50 ns); per 64 B entry <= 8 ns with NT across CCDs. The xq_ and xn_ hot functions carry @insns at tl0c's static bounds, the waits linear in their polls (C + K * polls); the fences, pause and non-temporal copy they reach are tl0c intrinsics inline (xe_sys.tl), counted like any code.
 
 ## 5. io_uring on the network path
 

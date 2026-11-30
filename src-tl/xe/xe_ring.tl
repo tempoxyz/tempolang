@@ -367,7 +367,6 @@ fn xq_mk(kind: XqKind, cap: u64, esz: u64, prole: u64, crole: u64, opt: u64) -> 
     }
     let q = xq_n;
     xq_roleinit();
-    xo_jit_init();
     xq_base[q] = xq_shm(bytes);
     xq_bytes[q] = bytes;
     xq_mask[q] = wsub(cap, 1);
@@ -1024,8 +1023,8 @@ var xq_z64: [u8; 64];
 // the words, the tail bytes as one word, then zeros to the line's end.
 // xo_ntcpy is passed len (it copies len & ~7 = w bytes either way) and
 // the zeros r & 63 (r <= 56), so the budget is linear in len.
-// Budget: 757 + len instructions on the longest path (tlc check0, the largest over the builds that link this file): xo_ntcpy's 8 + len over the words, the tail bytes and at most 56 bytes of zeros.
-@insns(757 + len) @pre(len <= XQ_NTLMAX) @trusted("d maps (len + 63) & ~63 bytes (xq_abyte over the line-rounded reservation xq_aput made) and s maps len (the caller's span): xo_ntcpy writes d[0, len & ~7) from s, then one word built in the 8-byte xq_tw from s's last len & 7 bytes at d + (len & ~7), then zeros from the 64-byte xq_z64 up to the rounded end; reads s only below len") fn xq_ntlines(d: u64, s: u64, len: Len) -> u64 {
+// Budget: 534 + 121 * len / 32 instructions on the longest path (tlc check0, the largest over the builds that link this file): xo_ntcpy's loop over the words (a line of 8 movnti a trip, then up to 7 words), the tail bytes and at most 56 bytes of zeros.
+@insns(534 + 121 * len / 32) @pre(len <= XQ_NTLMAX) @trusted("d maps (len + 63) & ~63 bytes (xq_abyte over the line-rounded reservation xq_aput made) and s maps len (the caller's span): xo_ntcpy writes d[0, len & ~7) from s, then one word built in the 8-byte xq_tw from s's last len & 7 bytes at d + (len & ~7), then zeros from the 64-byte xq_z64 up to the rounded end; reads s only below len") fn xq_ntlines(d: u64, s: u64, len: Len) -> u64 {
     let w = len - (len & 7);
     xo_ntcpy(d, s, len);
     let e = w;
