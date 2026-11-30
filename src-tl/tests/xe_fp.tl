@@ -326,6 +326,12 @@ var xt_frec: [u8; 256];              // part 5: a synthetic general record
     return load8(a + 19) | (load8(a + 18) << 8);
 }
 
+// xe_aix.tl's find (xe_adm_one looks a sender up before it pays): every
+// address has the index xe_adm_idx gives it, as before.
+@span(a, 20) fn xai_find(a: u64) -> u64 {
+    return xe_adm_idx(a);
+}
+
 @span(a, 20) fn xe_adm_col(a: u64) -> u64 {
     return load8(a + 19) & 3;
 }
