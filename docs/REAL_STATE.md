@@ -165,6 +165,49 @@ L: per-block XP/P lines over the whole run.
   a block of disk3's commit, finalize and view advance on L. With TL_XE_SRC=0 the same reads were 0.11-0.16 per
   transaction (386fc444's counters, same box).
 
+## xe leader: the RPC store's finalize work pruned (2026-11-30)
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 150k offered, 60 s cold. Not a node-vs-node comparison.*
+
+**Run.** m4-metal-large FRA (EPYC 9254, server sv_ewOM5GjbnNp8E), 4,059-4,060 MHz all-core on CPUs 0-7 by
+xe_box.sh gate before each run (the first two runs' gates were not recorded), txgen on the same box
+(TXGEN_CPUS=8-23,32-47). Bundles `FULL_R3=1 STATE_FILES=xe`: main dc9da2e0 against the two commits on it
+(hash once: 2fd13409; hash once and read lazily: 6cb0d587, landed squashed). xe_box.sh run with MEM_CAP=24G
+TL_XE_SRC=1 TL_RPCW=8 TL_XE=3 TL_FULL_R3=1 TL_FULL_R3_W=4 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_BS_W=1
+TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 (admission in its own process, the default), rounds rotating the arm
+order, N=3 each. Every chain replayed by a STATE_FILES=full validator, every root checked: all_ok in all 16 runs.
+L's figures over the busy phase (P lines with t >= 1000): finalize = F fin_us per tx, CPU = psamp's serial thread.
+
+**What was redundant (counted).** node/rpc.tl rpc_after_block decoded the finalized block, copied it into its ring
+and decoded the copy again, then re-encoded every transaction and keccaked it for its hash, though xe_seal_keep
+(pr_hx_seal, pp_hx_arm on the other paths) had already left those hashes in the pool's mp_hx keyed to the digest.
+Counters on a lone xe validator with the env above (tests/node/pipe_devnet, tests/xe/lat_send.sh, 350
+transactions): per block 2 decodes and 350 of 350 hashes recomputed; after, 1 lazy decode (transactions kept as
+their bytes, a 0x76 one decoded only when its fee payer field is not empty) and 0 hashes (350 copied).
+
+| default cadence | landed tx/s (load.sh) | L CPU us/tx | L busy | L finalize us/tx | txs/block |
+|---|---|---|---|---|---|
+| main dc9da2e0 | 114,878 / 102,392 / 111,768 | 7.18-7.53 | 80-91% | 2.80-3.20 | 27.2-29.1k |
+| hash once | 104,911 / 102,558 / 102,906 | 5.52-5.55 | 63-65% | 1.10-1.12 | 30.7-30.9k |
+| hash once, lazy decode | 105,295 / 102,920 / 102,886 | 5.25-5.35 | 60-62% | 0.81-0.84 | 30.7-30.9k |
+
+| TL_XE_FULL=1 (cut when full) | landed tx/s (load.sh) | L CPU us/tx | L busy | L finalize us/tx | txs/block |
+|---|---|---|---|---|---|
+| main dc9da2e0 | 111,722 / 112,526 / 111,450 | 7.44-7.56 | 90-92% | 3.20-3.25 | 27.3k |
+| hash once, lazy decode | 116,810 / 116,019 / 116,843 (+4.6%) | 5.71-5.76 | 74-75% | 1.67-1.73 | 27.4-27.6k |
+
+- L does 1.8-2.2 us less CPU per transaction (-24 to -29%); finalize goes from ~3 to under 1 us/tx at the default
+  cadence.
+- At the default cadence the faster leader lands no more: its blocks reach the 8 MiB cap (31,890 tip20
+  transactions) and the pacer (node/val_glue.tl vg_pace_wait: due = parent timestamp + 400 ms - min(last build,
+  200 ms)) then waits up to ~150 ms, so its busy-phase interval is ~288 ms against main's ~235 ms, where the slower
+  leader is never paced. A faster leader is paced longer: every cut on L measures as no gain at the default
+  cadence until blocks are proposed at once when full (TL_XE_FULL=1, 4a86801d, opt-in), where the same change lands
+  +4.6% and L is no longer the bound (74-75% busy).
+- With TL_XE_FULL=1 finalize reads 1.7 us/tx rather than 0.8: b6154f5e encodes the receipts' logs from the idle
+  loop, and with no pacing there is no idle time, so the next rpc_after_block finishes them (lz_pend_finish)
+  inside the F line's time (not checked by a profile).
+
 ## xe leader at ~105k: build vs finalize (main 386fc444 + 4619a824, 2026-11-30)
 
 *Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*
