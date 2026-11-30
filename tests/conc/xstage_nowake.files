@@ -1,4 +1,4 @@
-# a planted bug in xe_stage (with the waits' proposed fix, tests/conc/xstage_fix.files)
+# a planted bug in xe_stage
 # for tests/conc/cases (src-tl/tests/mc_xstage.tl): xsg_done marks the epoch without waking its waiters
 rt.tl
 store/lines.tl
@@ -8,5 +8,4 @@ xe/xe_sys.tl
 tests/mc.tl
 tests/mc_xstage.tl
 edit xe/xe_stage.tl s/const XSG_NB = 8; /const XSG_NB = 2; /
-edit xe/xe_stage.tl s/if xsg_all_done\(old\) == 1 \|\| xsg_crd\(XSG_C_DROP\) >= old \{/if xsg_all_done(old) == 1 || (xsg_crd(XSG_C_DROP) >= old && xsg_crd(XSG_C_DROPTO) < old) {/
 edit xe/xe_stage.tl s/(    store64\(w, e\);\n    )xo_wake\(w, 64\);/$1\/\/ planted: no wake/

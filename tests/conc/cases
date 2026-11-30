@@ -192,25 +192,23 @@ xn_full_die_l xtopo 2 f 2 1 1 0 0 0 0 0 2
 !deadlock xn_died_nokill xtopo_nokill 1 t 2 0 0 0 0 0 0 0 2
 #
 # xe_stage (src-tl/xe/xe_stage.tl, src-tl/tests/mc_xstage.tl): E NP0 DROP PB RUNS TOUT
-# found, not planted (the case flips once xe_stage's slot reuse is fixed):
-# xsg_wait_free frees epoch 1's slot after a drop of epoch 2 back to 1
-# (C_DROP >= old)
+# no timeouts (TOUT 0) but xsg_backstop's; three findings, fixed, each
+# case a must-fail one before: xsg_wait_free slept on L's own posted word,
+# which no stage wakes (only its 1 ms timeout ended the wait), and now
+# sleeps on the laggard's done word (xsg_lagw); xsg_wait_done slept on
+# whatever process 0's done word held after its check, so a done store in
+# between was slept through, and now sleeps on the laggard's word only
+# while the value it read is below the epoch; xsg_wait_free freed epoch
+# 1's slot after a drop of epoch 2 back to 1 (C_DROP >= old), and now
+# frees a slot early only for an epoch the drop abandoned (past C_DROPTO)
 xsg_backstop xstage 4 3 1 0 1 0 1
-# fixed: xsg_wait_free sleeps on the laggard's done word (xsg_lagw), which
-# its xsg_done wakes (it slept on L's own posted word, which no stage
-# wakes, so only its 1 ms timeout ended the wait); TOUT 0
 xsg_wait_free xstage 1 3 1 0 0
-# fixed: xsg_wait_done sleeps on the first laggard's done word only while
-# the value it read there is below the epoch (xsg_lagw); it slept on
-# whatever process 0's word held after its check, so a done store between
-# the check and that read was slept through until the 1 ms timeout; TOUT 0
 xsg_wait_done xstage 1 2 1 0 1
-!assert xsg_drop_reuse xstage 1 3 1 1 0
-# the same with the proposed fix (tests/conc/xstage_fix.files), no timeouts
-xsg_fix xstage_fix 4 3 1 0 1
-xsg_fix_np2 xstage_fix 5 2 2 0 1
-xsg_fix_drop xstage_fix 4 3 1 1 1
-# planted (on the fixed waits): xsg_done without its wake
+xsg_drop xstage 1 3 1 1 0
+xsg_pb1 xstage 4 3 1 0 1
+xsg_np2 xstage 5 2 2 0 1
+xsg_drop_pb1 xstage 4 3 1 1 1
+# planted: xsg_done without its wake
 !deadlock xsg_done_nowake xstage_nowake 1 3 1 0 1
 #
 # xe_seal's root helper (src-tl/xe/xe_seal.tl xsl_, src-tl/tests/mc_xseal.tl):
