@@ -318,10 +318,38 @@ var ow_nun: u64;
     return k < 64 && ((m >> k) & 1) == 1;
 }
 
+// Whether token u of a body is an assignment v = ... of name v (not a
+// let's). A body starts after its function's name, never at token 0.
+@total fn ow_isset(u: u64, v: u64) -> u64 {
+    if u >= MAX_TOK || u == 0 {
+        fail_at(1, 0);
+    }
+    return tok_kind[u] == TK_IDENT && tok_val[u] == v && sf_isp(u + 1, P_EQ) && !(un_tk(u - 1) == TK_IDENT && un_tv(u - 1) == S_LET);
+}
+
 // The first token of local t's initializer in function i's body: its
 // binding is the nearest let before t in a block around t, and nothing in
 // the body assigns that name again; else SF_NONE.
 @total fn ow_let(i: u64, t: u64) -> u64 {
+    if i >= SF_FN || t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let v = tok_val[t];
+    let u = sf_bs[i];
+    let e = sf_be[i];
+    while u < e && u < MAX_TOK fuel MAX_TOK {
+        if ow_isset(u, v) {
+            return SF_NONE;
+        }
+        u = u + 1;
+    }
+    return ow_bind(i, t);
+}
+
+// The first token of local t's initializer in function i's body, its
+// binding the nearest let before t in a block around t (assigned again or
+// not); else SF_NONE.
+@total fn ow_bind(i: u64, t: u64) -> u64 {
     if i >= SF_FN || t >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -331,15 +359,7 @@ var ow_nun: u64;
     if b == 0 {
         fail_at(1, 0);
     }
-    let u = b;
-    let e = sf_be[i];
-    while u < e && u < MAX_TOK fuel MAX_TOK {
-        if tok_kind[u] == TK_IDENT && tok_val[u] == v && sf_isp(u + 1, P_EQ) && !(un_tk(u - 1) == TK_IDENT && un_tv(u - 1) == S_LET) {
-            return SF_NONE;
-        }
-        u = u + 1;
-    }
-    u = t;
+    let u = t;
     let d = 0;
     // u < MAX_TOK falls by one a step, so k never reaches MAX_TOK.
     let k = 0;
@@ -371,11 +391,15 @@ var ow_nun: u64;
 // can be followed: a literal or const (99 unless a region of a), R + K or
 // R + any expression (R a region of a; the offset is its owner's), i's own
 // slot parameter of a alone or + anything (its callers are checked), or a
-// local let once from one of these and never assigned again.
-@total fn ow_ok(i: u64, a: u64, s0: u64, e0: u64, line: u64) -> u64 {
+// local let once from one of these and never assigned again. A local
+// assigned again stops it (ow_stop is then its token).
+var ow_stop: u64;
+
+@total fn ow_ok1(i: u64, a: u64, s0: u64, e0: u64, line: u64) -> u64 {
     if i >= SF_FN {
         fail_at(1, 0);
     }
+    ow_stop = SF_NONE;
     let s = s0;
     let e = e0;
     let d = 0;
@@ -408,26 +432,68 @@ var ow_nun: u64;
         }
         let v = ow_let(i, s);
         if v == SF_NONE {
+            ow_stop = s;
             return 0;
         }
         s = v;
-        e = v;
-        let be = sf_be[i];
-        // Each step moves e on by at least one token.
-        let k = 0;
-        while k < MAX_TOK && e < be && !sf_isp(e, P_SEMI) fuel MAX_TOK {
-            k = k + 1;
-            if sf_isp(e, P_LP) || sf_isp(e, P_LS) {
-                e = sf_match(e);
-            }
-            e = e + 1;
-        }
-        if k >= MAX_TOK {
-            fail_at(1, 0);
-        }
+        e = ow_end(i, v);
         d = d + 1;
     }
     return 0;
+}
+
+// The end of the expression from token s in function i's body: its ";"
+// (or the body's end).
+@total fn ow_end(i: u64, s: u64) -> u64 {
+    if i >= SF_FN {
+        fail_at(1, 0);
+    }
+    let e = s;
+    let be = sf_be[i];
+    // Each step moves e on by at least one token.
+    let k = 0;
+    while k < MAX_TOK && e < be && !sf_isp(e, P_SEMI) fuel MAX_TOK {
+        k = k + 1;
+        if sf_isp(e, P_LP) || sf_isp(e, P_LS) {
+            e = sf_match(e);
+        }
+        e = e + 1;
+    }
+    if k >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    return e;
+}
+
+// ow_ok1, and a local assigned again (token t, ow_stop) is followed when
+// its let's initializer and every value the body assigns it can be (by
+// ow_ok1: one level, so a chain of such locals is not): it names one of
+// those slots wherever it is read, as a branch per value would.
+@total fn ow_ok(i: u64, a: u64, s0: u64, e0: u64, line: u64) -> u64 {
+    if ow_ok1(i, a, s0, e0, line) {
+        return 1;
+    }
+    let t = ow_stop;
+    if t == SF_NONE || i >= SF_FN || t >= MAX_TOK {
+        return 0;
+    }
+    let w = ow_bind(i, t);
+    if w == SF_NONE || !ow_ok1(i, a, w, ow_end(i, w), line) {
+        return 0;
+    }
+    let v = tok_val[t];
+    let u = sf_bs[i];
+    let be = sf_be[i];
+    while u < be && u < OW_TOK1 fuel MAX_TOK {
+        if ow_isset(u, v) {
+            let r = u + 2;
+            if !ow_ok1(i, a, r, ow_end(i, r), line) {
+                return 0;
+            }
+        }
+        u = u + 1;
+    }
+    return 1;
 }
 
 // A slot argument (ow_ok): one that cannot be followed is 100 outside

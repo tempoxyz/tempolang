@@ -1,8 +1,9 @@
 // Slot regions (src-tl/tl0c/own.tl): a slot argument the check cannot
-// follow is 100 outside @trusted functions: here a local assigned twice
-// (the slot it names depends on the path) and a slot computed from a
-// loop counter with no region named.
-// Expected: tl0c: error 100 line 30 (check0 also lists line 32)
+// follow is 100 outside @trusted functions: here a local assigned twice,
+// once a value no region names (a local assigned only regions is
+// followed: ok_slots_select.tl), and a slot computed from a loop counter
+// with no region named.
+// Expected: tl0c: error 100 line 31 (check0 also lists line 33)
 var k6v: [u64; 256];
 
 @slots(k6v, 21) const K6_T = 16;
@@ -22,11 +23,11 @@ var k6v: [u64; 256];
 fn ladder(bit: u64) -> u64 {
     let r = EH_R0;
     if bit == 1 {
-        r = EH_R1;
+        r = 3 * bit;
     }
     let j = 0;
     while j < 3 fuel 3 {
-        // r is EH_R0 or EH_R1: not one region the check can name.
+        // r is EH_R0 or 3: no region names 3.
         k6_copy(r, EH_R1 + j);
         // 16 + 7 j reaches KJ_PSL at j = 3 (were the loop one longer).
         k6_copy(EH_R1, 16 + 7 * j);

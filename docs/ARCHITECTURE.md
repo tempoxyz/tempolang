@@ -4602,15 +4602,19 @@ Two checks need no attribute and run on every program tl0c builds:
   slots as parts of the temporaries) and the 38 functions taking k6v slots
   (ct_k6_*, k6_*, kj_* and the ladder's) carry `@slots`: the validator
   build checks every slot argument it can follow: a region, `R + K`,
-  `R + ` any expression, the caller's own slot parameter, or a local let
-  once from one of these; any other is 100 outside `@trusted` functions,
-  where it is counted (`tests/safety/reject_slots_follow.tl`).
+  `R + ` any expression, the caller's own slot parameter, a local let
+  once from one of these, or a local assigned again whose let and every
+  later assignment are one of those (it names one of those slots wherever
+  it is read, as a branch per value would; followed one level, so a value
+  that is itself such a local is not: `ok_slots_select.tl`,
+  `reject_slots_select.tl`); any other is 100 outside `@trusted`
+  functions, where it is counted (`tests/safety/reject_slots_follow.tl`).
   `@slots(A, p, B, q) fn` takes slots of two arrays. Declared arrays:
   k6v and skf (secp256k1, ECDSA signing SG_* 430..504, ECDH EH_SK
   505..507), bn254's bnf and bls12381's fe, with their callers in
-  consensus/, node/ and exec/pc_kzg.tl. The validator build checks 6,399
-  slot arguments and counts 44 in 10 `@trusted` BLS functions that pick a
-  slot at run time (subgroup checks, Miller-loop line tables, EIP-2537
+  consensus/, node/ and exec/pc_kzg.tl. The validator build checks 6,244
+  slot arguments and counts 96 in `@trusted` functions, among them the
+  BLS ones that pick a slot at run time (Miller-loop line tables, EIP-2537
   Straus and Pippenger tables); `check0`'s summary reports both as
   slot_args and slot_trusted. Declaring fe moved one transient: pc_kzg's
   G2 affine temporary sat inside fr.tl's threshold-signature region
