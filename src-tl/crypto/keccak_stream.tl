@@ -17,7 +17,7 @@ const KX_BUF = 200;
 const KX_POS = 336;
 const KX_SIZE = 344;
 
-@trusted("a new KX_SIZE-byte context in the arena; arena_alloc halts when the arena is full") fn kx_new() -> u64 {
+fn kx_new() -> u64 {
     return kx_init(arena_alloc(KX_SIZE));
 }
 

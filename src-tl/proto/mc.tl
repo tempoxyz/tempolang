@@ -170,7 +170,7 @@ fn mc_init(cap: u64) -> u64 {
 
 // The regions mc_init maps, through halting getters the checker trusts:
 // each global is 0 or the mapping mc_init made (their only assignments).
-@trusted("mc_tmp is 0 or the KW * 8 + 8-byte mapping mc_init made (its only assignment); halts on 0") @span(return, KW * 8) fn mc_tp() -> u64 {
+@span(return, KW * 8) fn mc_tp() -> u64 {
     if mc_tmp == 0 {
         rt_fatal(70);
         return 0;

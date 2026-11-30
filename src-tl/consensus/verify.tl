@@ -250,7 +250,7 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
 }
 
 // The four 64-byte namespaces (ns || suffix k at 64 k).
-@trusted("cwv_ns is 0 or the 256-byte mapping cwv_init made (its only assignment); halts on 0") @span(return, 256) fn cwv_nsp() -> u64 {
+@span(return, 256) fn cwv_nsp() -> u64 {
     if cwv_ns == 0 {
         rt_fatal(70);
         return 0;
@@ -259,7 +259,7 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
 }
 
 // Namespace k: the cwv_nslen[k] bytes at cwv_nsp() + 64 k.
-@trusted("namespace k is inside the 256-byte cwv_nsp mapping at 64 k (k <= 3); halts unless n == cwv_nslen[k] and n <= 64") @span(return, n) @pre(k <= 3) fn cwv_nsk(k: u64, n: u64) -> u64 {
+@span(return, n) @pre(k <= 3) fn cwv_nsk(k: u64, n: u64) -> u64 {
     if n != cwv_nslen[k] || n > 64 {
         rt_fatal(70);
         return 0;
@@ -327,7 +327,7 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
 const CWV_H2CB = 1024;
 
 // The 43-byte proof-of-possession DST (crypto/bls12381_h2c.tl).
-@trusted("h2c_dstpop is 0 or the 64-byte arena_alloc of h2c init (its only assignment), which holds the 43-byte DST; halts on 0") @span(return, 43) fn cwv_dstp() -> u64 {
+@span(return, 43) fn cwv_dstp() -> u64 {
     if h2c_dstpop == 0 {
         rt_fatal(70);
         return 0;

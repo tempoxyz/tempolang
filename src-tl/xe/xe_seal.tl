@@ -1362,7 +1362,7 @@ fn xsl_bflush() -> u64 {
 
 // ---- the helper ----
 
-@trusted("xsl_sh is 0 or the XSL_SH-byte shared mapping xsl_start made (xo_map); xsl_stop and xsl_hwait (a dead helper) set it back to 0, and its callers run only while it is set; halts on 0") @span(return, XSL_SH) fn xsl_shp() -> u64 {
+@span(return, XSL_SH) fn xsl_shp() -> u64 {
     if xsl_sh == 0 {
         return xsl_halt();
     }

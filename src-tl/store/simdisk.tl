@@ -78,7 +78,7 @@ var sd_rot_pct: u64;
 var sd_mis_pct: u64;
 var sd_dropped: u64;
 
-@trusted("arena_alloc halts when the arena is full, and gives n zeroed bytes") @span(return, n) fn sd_alloc(n: u64) -> u64 {
+@span(return, n) fn sd_alloc(n: u64) -> u64 {
     return arena_alloc(n);
 }
 

@@ -454,7 +454,7 @@ fn js_init() -> u64 {
     return 0;
 }
 
-@trusted("js_scratch is 0 or the JS_CAP-byte mapping js_init or j_parse made (its only assignments); halts on 0") @span(return, JS_CAP) fn js_sb() -> u64 {
+@span(return, JS_CAP) fn js_sb() -> u64 {
     if js_scratch == 0 { rt_fatal(2); return 0; }
     return js_scratch;
 }
@@ -1049,7 +1049,7 @@ fn j_init() -> u64 {
     return 0;
 }
 
-@trusted("j_stk is 0 or the J_STACK_CAP * 8-byte mapping j_init made (its only assignment); halts on 0") @span(return, J_STK_BYTES) fn j_sk() -> u64 {
+@span(return, J_STK_BYTES) fn j_sk() -> u64 {
     if j_stk == 0 { rt_fatal(2); return 0; }
     return j_stk;
 }
@@ -1057,7 +1057,7 @@ fn j_init() -> u64 {
 // Every container's child ids, at the byte offset its record's field 2
 // holds: a node is the child of at most one container, so all of them fit
 // in J_NODE_CAP words.
-@trusted("j_kids is 0 or the J_STK_BYTES-byte mapping j_init made (its only assignment); halts on 0") @span(return, J_STK_BYTES) fn j_kd() -> u64 {
+@span(return, J_STK_BYTES) fn j_kd() -> u64 {
     if j_kids == 0 { rt_fatal(2); return 0; }
     return j_kids;
 }
@@ -1085,7 +1085,7 @@ fn j_read_stdin() -> u64 {
 }
 
 // Node id's hex cache entry (j_hexc, private to this file) back to empty.
-@trusted("j_hexc is 0 or the J_NODE_CAP * 16-byte mapping j_init made (its only assignment); id < J_NODE_CAP checked") fn j_hexc_clr(id: u64) -> u64 {
+fn j_hexc_clr(id: u64) -> u64 {
     if j_hexc == 0 || id >= J_NODE_CAP { rt_fatal(2); return 0; }
     store64(j_hexc + id * 16, 0);
     store64(j_hexc + id * 16 + 8, 0);

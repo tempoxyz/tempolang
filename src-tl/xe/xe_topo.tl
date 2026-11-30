@@ -165,7 +165,7 @@ var xn_m_fold: [u8; 32] = "xe_topo: pin folded onto ";
 
 // ---- the shared mapping ----
 
-@trusted("xn_sh0 is 0 or the XN_SHB-byte shared mapping xn_init made with xo_map (its only assignment); halts on 0") @span(return, XN_SHB) fn xn_sh() -> u64 {
+@span(return, XN_SHB) fn xn_sh() -> u64 {
     if xn_sh0 == 0 {
         exit(XN_HALT);
     }
@@ -190,7 +190,7 @@ var xn_m_fold: [u8; 32] = "xe_topo: pin folded onto ";
     return 0;
 }
 
-@trusted("xn_sh() maps XN_SHB bytes; i <= XN_SHB - 8 is checked (halts otherwise), so the word at sh + i lies inside it") @span(return, 8) fn xn_wp(i: u64) -> u64 {
+@span(return, 8) fn xn_wp(i: u64) -> u64 {
     if i > XN_SHB - 8 {
         exit(XN_HALT);
     }

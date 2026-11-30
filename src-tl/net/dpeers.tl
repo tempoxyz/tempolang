@@ -327,7 +327,7 @@ world dpeers_host { host: dw_have, dw_get, dw_tx, dw_live, dw_block_h, dw_block_
     return node_dw_tx(raw, n);
 }
 
-@trusted("the program's hook node_dw_live: slot i turned live") fn dw_live(i: u64) -> u64 {
+fn dw_live(i: u64) -> u64 {
     return node_dw_live(i);
 }
 
@@ -1488,7 +1488,7 @@ fn dw_txs(p: u64, e: u64) -> u64 {
 const DW_AHB = 131072;
 const DW_WANTB = 131072;
 const DW_RTB = 524288;
-@trusted("dw_ah is 0 or the 32 * DW_ANN-byte block dw_start made (its only assignment); halts on 0") @span(return, DW_AHB) fn dw_ahb() -> u64 {
+@span(return, DW_AHB) fn dw_ahb() -> u64 {
     if dw_ah == 0 {
         rt_fatal(70);
         return 0;
@@ -1496,7 +1496,7 @@ const DW_RTB = 524288;
     return dw_ah;
 }
 
-@trusted("dw_want is 0 or the 32 * DW_WANT-byte block dw_start made (its only assignment); halts on 0") @span(return, DW_WANTB) fn dw_wantb() -> u64 {
+@span(return, DW_WANTB) fn dw_wantb() -> u64 {
     if dw_want == 0 {
         rt_fatal(70);
         return 0;
@@ -1504,7 +1504,7 @@ const DW_RTB = 524288;
     return dw_want;
 }
 
-@trusted("dw_rtag is 0 or the 8 * DW_RT-byte block dw_start made (its only assignment); halts on 0") @span(return, DW_RTB) fn dw_rtagb() -> u64 {
+@span(return, DW_RTB) fn dw_rtagb() -> u64 {
     if dw_rtag == 0 {
         rt_fatal(70);
         return 0;
@@ -1512,7 +1512,7 @@ const DW_RTB = 524288;
     return dw_rtag;
 }
 
-@trusted("dw_rtime is 0 or the 8 * DW_RT-byte block dw_start made (its only assignment); halts on 0") @span(return, DW_RTB) fn dw_rtimeb() -> u64 {
+@span(return, DW_RTB) fn dw_rtimeb() -> u64 {
     if dw_rtime == 0 {
         rt_fatal(70);
         return 0;

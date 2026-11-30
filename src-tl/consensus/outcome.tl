@@ -116,22 +116,22 @@ var oc_n_dup: u64;
 const OC_DLB = 1048576;     // DK_MAXD * OC_LCAP: oc_dl's bytes
 const OC_NEXTN = 4096;      // oc_outcome's next: 1 + 32 nn bytes, nn < 128
 
-@trusted("oc_tmp is 0 or the 64-byte mapping oc_init made (its only assignment); halts on 0") @span(return, 64) fn oc_tmp_m() -> u64 {
+@span(return, 64) fn oc_tmp_m() -> u64 {
     if oc_tmp == 0 { rt_fatal(70); return 0; }
     return oc_tmp;
 }
 
-@trusted("oc_dl is 0 or the OC_DLB-byte mapping oc_init made (its only assignment); halts on 0") @span(return, OC_DLB) fn oc_dl_m() -> u64 {
+@span(return, OC_DLB) fn oc_dl_m() -> u64 {
     if oc_dl == 0 { rt_fatal(70); return 0; }
     return oc_dl;
 }
 
-@trusted("oc_e1 is 0 or the 96-byte mapping oc_init made (its only assignment); halts on 0") @span(return, 96) fn oc_e1_m() -> u64 {
+@span(return, 96) fn oc_e1_m() -> u64 {
     if oc_e1 == 0 { rt_fatal(70); return 0; }
     return oc_e1;
 }
 
-@trusted("oc_e2 is 0 or the 96-byte mapping oc_init made (its only assignment); halts on 0") @span(return, 96) fn oc_e2_m() -> u64 {
+@span(return, 96) fn oc_e2_m() -> u64 {
     if oc_e2 == 0 { rt_fatal(70); return 0; }
     return oc_e2;
 }

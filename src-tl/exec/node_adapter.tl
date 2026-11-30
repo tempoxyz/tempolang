@@ -40,7 +40,7 @@ fn na_init() -> u64 {
     return 0;
 }
 
-@trusted("na_w is 0 or the 32 * 16-byte block na_init allocated (its only assignment); halts on 0, and k <= 15 keeps the word inside") @span(return, 32) @pre(k <= 15) fn na_tw(k: u64) -> u64 {
+@span(return, 32) @pre(k <= 15) fn na_tw(k: u64) -> u64 {
     if na_w == 0 { rt_fatal(99); return 0; }
     return na_w + 32 * k;
 }
@@ -202,11 +202,11 @@ fn na_bh_note(env: u64) -> u64 {
 // storage, whose slots may hold provisional hashes there.
 var na_bh_nohist: u64;
 
-@trusted("node/iface.tl's if_bh_put: block n's 32-byte hash at h32 into the ring") fn na_bh_put(n: u64, h32: u64) -> u64 {
+fn na_bh_put(n: u64, h32: u64) -> u64 {
     return if_bh_put(n, h32);
 }
 
-@trusted("node/iface.tl's if_bh_get: block n's hash from the ring into the 32 bytes at out32") fn na_bh_get(n: u64, out32: u64) -> u64 {
+fn na_bh_get(n: u64, out32: u64) -> u64 {
     return if_bh_get(n, out32);
 }
 

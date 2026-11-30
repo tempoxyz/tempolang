@@ -247,7 +247,7 @@ fn pax_bad() -> ! {
     return pax_off;
 }
 
-@trusted("pax_bn is 0 or pax_init's rt_alloc(8 * 65536) (its only assignment); halts on 0") @span(return, 65536 * 8) fn pax_g_bn() -> u64 {
+@span(return, 65536 * 8) fn pax_g_bn() -> u64 {
     if pax_bn == 0 {
         return pax_bad();
     }
@@ -2875,15 +2875,15 @@ fn pax_us() -> u64 {
     return imp_px_us();
 }
 
-@trusted("node state interface: the backend's state_par_settle") fn pax_settle() -> u64 {
+fn pax_settle() -> u64 {
     return state_par_settle();
 }
 
-@trusted("node state interface: the backend's state_abort") fn pax_abort() -> u64 {
+fn pax_abort() -> u64 {
     return state_abort();
 }
 
-@trusted("node state interface: state_begin_block without a number or root (a worker's log replay)") fn pax_sbegin0() -> u64 {
+fn pax_sbegin0() -> u64 {
     return state_begin_block(0, 0);
 }
 

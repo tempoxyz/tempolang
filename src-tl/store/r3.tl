@@ -294,7 +294,7 @@ const R3_C_EVF = 760;     // evictions the provider's view refused (r3_wstat 25)
 var r3_remote: u64;       // producer: 1 while its workers are another process's children
 var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 
-@trusted("r3_wp0 is 0 or the 4096-byte private page r3s_wof made in r3_respawn (its only assignment); halts on 0") @span(return, 4096) fn r3_wp() -> u64 {
+@span(return, 4096) fn r3_wp() -> u64 {
     if r3_wp0 == 0 {
         exit(R3_HALT);
     }
@@ -347,7 +347,7 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
     return 1;
 }
 
-@trusted("r3_sh0 is 0 or the R3_SHB-byte shared mapping r3s_shm made in r3_start (its only assignment); halts on 0") @span(return, R3_SHB) fn r3_sh() -> u64 {
+@span(return, R3_SHB) fn r3_sh() -> u64 {
     if r3_sh0 == 0 {
         exit(R3_HALT);
     }

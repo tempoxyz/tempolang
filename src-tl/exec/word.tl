@@ -55,7 +55,7 @@ const W_CDR = 93;
 }
 
 // Init phase (exec_init): the 1 KB division / multiplication scratch.
-@trusted("arena allocation of the 1 KB scratch at init; arena_alloc traps when full") fn w_init() -> u64 {
+fn w_init() -> u64 {
     if w_scr == 0 {
         w_scr = arena_alloc(1024);
     }
@@ -63,12 +63,12 @@ const W_CDR = 93;
 }
 
 // The scratch's 1024 bytes as a span for the word functions that use it.
-@trusted("w_scr's only assignment is w_init's arena_alloc(1024), which traps when full; halts while w_scr is 0") @span(return, 1024) fn w_s() -> u64 {
+@span(return, 1024) fn w_s() -> u64 {
     if w_scr == 0 { rt_fatal(99); return 0; }
     return w_scr;
 }
 
-@trusted("arena allocation of one 32-byte WORD; arena_alloc traps when full") fn w_new() -> u64 {
+fn w_new() -> u64 {
     return arena_alloc(32);
 }
 
@@ -219,7 +219,7 @@ const W_CDR = 93;
 }
 
 // d = 0 - a mod 2^256.
-@trusted("passes its two 32-byte word cells") fn w_neg(d: u64, a: u64) -> u64 {
+fn w_neg(d: u64, a: u64) -> u64 {
     return w_neg_s(d, a);
 }
 

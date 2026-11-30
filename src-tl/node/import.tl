@@ -1051,7 +1051,7 @@ var imp_rq_cnt: u64;         // receipts this block
 
 // The staging buffer: imp_rq_start's mapping, node/pipe.tl's, or a
 // sequence's ring slot (drivers/node_build.tl nbk_rq), IMP_RQ_CAP bytes each.
-@trusted("imp_rq_buf is 0 or IMP_RQ_CAP mapped bytes: imp_rq_start's and node/pipe.tl's mmap(IMP_RQ_CAP), or drivers/node_build.tl's nbk_rq slot of its NBP_D x IMP_RQ_CAP ring; halts on 0") @span(return, IMP_RQ_CAP) fn imp_rq_m() -> u64 {
+@span(return, IMP_RQ_CAP) fn imp_rq_m() -> u64 {
     if imp_rq_buf == 0 { exit(95); }
     return imp_rq_buf;
 }
@@ -6198,7 +6198,7 @@ const IMP_HX_BYTES = 2752512;    // IMP_MAX_TX * HD_HX
 @halts("unreviewed") @span(return, IMP_HX_BYTES) fn imp_hx_m() -> u64 { if imp_hx == 0 { exit(95); } return imp_hx; }
 @halts("unreviewed") @span(return, 32) fn imp_b_rroot_m() -> u64 { if imp_b_rroot == 0 { exit(95); } return imp_b_rroot; }
 // The block's state calls (node/iface.tl; the backends are @legacy).
-@trusted("node/iface.tl's state_begin_block: number, and 0 (no parent root: deferred) or the parent's 32-byte state root, which the backends take though its span names 32 bytes") fn imp_st_begin(number: BlockNum, proot: u64) -> u64 {
+fn imp_st_begin(number: BlockNum, proot: u64) -> u64 {
     return state_begin_block(number, proot);
 }
 @span(out32, 32) fn imp_st_root(out32: u64) -> u64 {

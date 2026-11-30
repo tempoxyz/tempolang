@@ -309,7 +309,7 @@ world v3_rt_os { spawn: v3t_wof, v3t_shm; clock: v3t_rd_nap; }
     return 0;
 }
 
-@trusted("v3t_wof0 is 0 or the 4096-byte private page v3t_wof made in v3t_init (its only assignment); halts on 0") @span(return, 4096) fn v3t_wp() -> u64 {
+@span(return, 4096) fn v3t_wp() -> u64 {
     if v3t_wof0 == 0 {
         exit(V3T_HALT);
     }

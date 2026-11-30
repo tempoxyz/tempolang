@@ -236,6 +236,8 @@ mechanism, not per-function proofs.
 | byte_loop | hot byte or word loops over caller buffers | 0 | 16 | 0 | crypto lane |
 | all | | 736 | 117 | 241 | |
 
+After the span-global rules (tl0c/region.tl, #838) the checker proves 209 rows, which came off @trusted (found by checking each row without its @trusted in every build list (src-tl/tests/*.files, src-tl/*/sources.list) and node build that links it, then all together): region_global 159, hook 20, arena_alloc 14, region_param 8, call_unchecked 8. That leaves 853 @trusted functions, 7,413 function lines; by class (all lanes): region_global 289, syscall 197, call_unchecked 115, region_param 94, jit_cpu 61, argv 37, hook 19, crypto_core 7, byte_loop 16, arena_alloc 12, other 4, futex_atomic 2. 140 rows sit only in programs that scripts assemble outside the build lists and node builds (drivers/engine_admit*.tl and others) and were not tried yet. docs/trusted_classes.tsv now lists exactly the meter's rows (30 rows of functions no longer @trusted dropped, 5 new ones classified).
+
 Lanes: "regions" is this lane (types: trusted base), the region, ownership
 and "other" classes outside crypto/; "crypto" is "trusted: crypto cores and
 byte loops" (every row in crypto/, and byte loops and arithmetic cores
