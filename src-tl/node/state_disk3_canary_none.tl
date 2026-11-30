@@ -93,6 +93,11 @@ fn d3t_c_hrec() -> u64 {
     return 0;
 }
 
+// 1: a kept view answers every miss (node/state_disk3_rd.tl d3r_miss_ok)
+fn d3t_c_kept() -> u64 {
+    return 0;
+}
+
 // a folded slot's value at z (d3c_fold)
 fn d3t_c_fold(z: u64) -> u64 {
     return 0;

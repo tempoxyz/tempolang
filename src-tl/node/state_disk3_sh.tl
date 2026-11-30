@@ -17,7 +17,7 @@
 // Lines (stdout):
 //   "state_disk3: sh C blk tx us claim_us flt reads miss chit side pf lg st
 //   fork_us base_us base_ops ring_bytes path_slots ring_slots run_ns claimed_ns
-//   open_ns waits lag" (claim_us from
+//   open_ns waits lag kept unheld why_lack why_hold ra_lack ra_hold" (claim_us from
 //   before the fork to the child's block open; the base: its preload)
 //   the child; "state_disk3: sh A blk tx us flt fills store_reads" the
 //   validator on the same block after it, "state_disk3: sh L ..." the
@@ -219,7 +219,7 @@ fn d3sh_run(number: BlockNum, n: u64) -> u64 {
         put(' ');
         put_num(d3sh_r(13) / 1000);
         let q = 14;
-        while q < 23 fuel 9 {
+        while q < 29 fuel 15 {
             put(' ');
             put_num(d3sh_r(q));
             q = q + 1;
@@ -262,6 +262,15 @@ fn d3sh_end() -> u64 {
         while i < 6 fuel 6 {
             d3sh_w(7 + i, wsub(d3sh_ctr(i), d3sh_r0[i]));
             i = i + 1;
+        }
+        // the view it kept (or moved on from), and its store keys by class
+        // (TL_D3R_WHY: the table's index lacks, holds; read ahead: lacks, holds)
+        d3sh_w(23, sd2r_kstat(0));
+        d3sh_w(24, sd2r_kstat(1));
+        let w = 0;
+        while w < 4 fuel 4 {
+            d3sh_w(25 + w, d3r_whystat(w));
+            w = w + 1;
         }
         d3sh_w(0, 2);
         v2wd_exit(0);

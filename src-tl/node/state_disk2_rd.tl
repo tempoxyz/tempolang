@@ -27,6 +27,9 @@ var sd2r_on: u64;                 // 1: this process is a reader
 var sd2r_again: u64;              // reads run again after an advance
 var sd2r_slot_id: u64;            // the reader slot it holds (v2e_reserve's id + 1)
 var sd2r_adopt: u64;              // the node's adoptions at its last advance
+var sd2r_held: u64;               // 1: the view is the one it was forked with (sd2r_keep)
+var sd2r_n_keep: u64;             // claims that kept the inherited view
+var sd2r_n_unhold: u64;           // and later moved on from it
 // counters: advances, ns in them, and of them those a read made (sd2r_begin)
 var sd2r_n_adv: u64;
 var sd2r_ns_adv: u64;
@@ -73,11 +76,63 @@ fn sd2r_start(slot: u64) -> u64 {
     return sd2r_advance();
 }
 
+// This process becomes a reader over the slot the node reserved for it,
+// keeping the view it was forked with: the node's own reader view (its
+// sd2r_* view, as node/state_disk3_stx.tl's validator reads datadir v2),
+// whose generation and oldest layer v2e_reserve pinned for the slot
+// before the fork, so nothing that view reads is freed while the slot is
+// held. Its parsed index, its layers and their union are the node's,
+// copied by the fork: the claim loads nothing and searches the union, as
+// the node does. 1 kept; 0 when the node was not a reader with a current
+// union (the caller takes sd2r_start's newest view instead). The view
+// moves on only after sd2r_unhold (a read that needs a newer one).
+fn sd2r_keep(slot: u64) -> u64 {
+    if sd2r_on != 1 || slot == 0 || v2e_rgen != v2_gen || v2lu_is_fresh() == 0 {
+        return 0;
+    }
+    if v2e_hold(slot) == 0 {
+        exit(98);
+    }
+    sd2r_slot_id = slot;
+    sd2r_held = 1;
+    sd2r_n_keep = wadd(sd2r_n_keep, 1);
+    return 1;
+}
+
+// A kept view given up before the view moves on: from here the reader
+// keeps no union (store/v2_delta.tl v2l_rd_scan), so the move takes only
+// the layers' ids and merges nothing into the copied union (each merge
+// rewrites the union's arrays, every page of them copied on write in a
+// forked child).
+fn sd2r_unhold() -> u64 {
+    if sd2r_held == 1 {
+        sd2r_held = 0;
+        sd2r_n_unhold = wadd(sd2r_n_unhold, 1);
+        v2l_rd_scan();
+    }
+    return 0;
+}
+
+// 1 while the view is the kept one.
+@total fn sd2r_kept() -> u64 {
+    return sd2r_held;
+}
+
+// Claims that kept their view (0) and of them those that moved on (1).
+@total fn sd2r_kstat(i: u64) -> u64 {
+    if i == 0 {
+        return sd2r_n_keep;
+    }
+    return sd2r_n_unhold;
+}
+
 // Before a read (or an iteration) that may meet a freed page; a reader
-// moves its view on once the node adopted a merge since its last move.
+// moves its view on once the node adopted a merge since its last move. A
+// kept view stays (its pins hold its pages and layers; it moves on after
+// sd2r_unhold, or in sd2r_retry should a page still read freed).
 fn sd2r_begin() -> u64 {
     if sd2r_on == 1 {
-        if v2e_adoptions() != sd2r_adopt && sd2r_ready() == 1 {
+        if v2e_adoptions() != sd2r_adopt && sd2r_held == 0 && sd2r_ready() == 1 {
             let n0 = sd2r_ns_adv;
             sd2r_advance();
             sd2r_n_radv = wadd(sd2r_n_radv, 1);
@@ -134,6 +189,7 @@ fn sd2r_retry(t: u64) -> u64 {
         exit(98);
     }
     sd2r_again = wadd(sd2r_again, 1);
+    sd2r_unhold();
     sd2r_advance();
     v2_rd_clear();
     return 1;
