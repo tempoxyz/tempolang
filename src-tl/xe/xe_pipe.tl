@@ -141,6 +141,39 @@ var xpp_tmp: [u8; XPP_REFB];
 var xpp_wd: [u8; 32];
 var xpp_kw: [u8; 32];
 
+// TL_XE_MULTI=1 (read once; default 0): xe's pipeline on a validator of a
+// network of several (the glue, xe_glue.tl, proposes through xg_propose
+// whatever vd_n says; without it more validators keep the old path). A
+// leader's block holds transactions the others' blocks may include first,
+// so with it:
+//   - xe_sel_take skips a ref whose transaction left the consensus
+//     process's mempool (mempool.tl mp_include: a finalized block included
+//     it, ours or a peer's; or the mempool dropped it): freed (xe_src_fin),
+//     counted in stale=; and one an unfinalized ancestor of the parent
+//     holds (node/pr_held.tl mh_held: a peer's block marks its entries as
+//     it is verified, voter.tl vt_mempool_hints): back to the queue's head
+//     after the selection, counted in held= (it is proposed again if that
+//     ancestor is nullified). Records with no mempool entry (xe intake's
+//     hot ones) are taken as before (xe_src.tl xe_src_gone);
+//   - each finalized block's digest (node/voter.tl, xe_fin_note) marks our
+//     sealed block of that digest final, so xe_fin_poll frees it even when
+//     the finalized tip is a peer's block above it (its walk from the tip
+//     reaches only our consecutive blocks), counted in fnote=.
+// A follower verifies a peer's block through node/voter.tl vt_node_verify
+// (the generic import, every root checked) and TL_XE=3's cache is checked
+// against each proposal's parent (xe_x3.tl x3_hot: dropped when it is not
+// the block the cache reflects), so a peer's block never reaches the cache.
+var xpp_kmulti: [u8; 16] = "TL_XE_MULTI=";
+var xpp_multi: u64;                  // 0 unread, 1 off, 2 on
+var xfn_fz: [u64; XFN_N];            // 1: finalized (xe_fin_note), freed at the next xe_fin_poll
+var xpp_held: [u8; XPP_REFB];        // the selection's held refs (u32), back to the head after it
+var xpp_one: [u8; 8];                // one ref (u32) for xe_src_fin
+var xpp_l_gone: u64;                 // the last selection's stale and held refs
+var xpp_l_held: u64;
+var xpp_n_gone: u64;                 // totals
+var xpp_n_held: u64;
+var xpp_n_fnote: u64;
+
 
 @once fn xpp_init() -> u64 {
     if xpp_ready_once == 1 {
@@ -455,6 +488,35 @@ session XeBlock {
     XeSealed -> by xe_fin_keep;
 }
 
+// 1 with TL_XE_MULTI=1 (xpp_multi above), else 0.
+fn xpp_multi_on() -> u64 {
+    if xpp_multi == 0 {
+        xpp_multi = 1;
+        if imp_env(bufaddr(xpp_kmulti), 12, 0) != 0 {
+            xpp_multi = 2;
+        }
+    }
+    if xpp_multi == 2 {
+        return 1;
+    }
+    return 0;
+}
+
+// node/voter.tl: the block with digest d32 finalized (on the committed
+// chain, whoever proposed it). With TL_XE_MULTI=1 our sealed block of that
+// digest is marked final, its refs freed at the next xe_fin_poll.
+@span(d32, 32) fn xe_fin_note(d32: u64) -> u64 {
+    if xpp_multi_on() == 0 {
+        return 0;
+    }
+    let i = xfn_find(d32);
+    if i < XFN_N {
+        xfn_fz[i] = 1;
+        xpp_n_fnote = wadd(xpp_n_fnote, 1);
+    }
+    return 0;
+}
+
 // Selection: refs popped from the ready queue into xpp_refs (xpp_n), up to
 // the cap. Never fails (an empty block is a block).
 @budget(stage=xe_select, us_tx=0.3, ratchet=5.0, field=P.merge_us, per=P.t)
@@ -490,8 +552,16 @@ fn xe_sel_take(ts_ms: u64, view: u64) -> XeSelected {
     let sum = 0;
     let bytes = 0;
     let n = 0;
+    let multi = xpp_multi_on();
+    let nh = 0;
+    let c = 0;
+    xpp_l_gone = 0;
+    if multi == 1 {
+        pr_bid = wadd(pr_bid, 1);    // mh_held walks the parent's unfinalized chain once for this selection
+    }
     xpp_l_full = 1;
-    while n < cap && n < PR_MAXTX fuel PR_MAXTX {
+    while n < cap && n < PR_MAXTX && c < XSV_N fuel XSV_N {
+        c = c + 1;
         if wadd(sum, 21000) > glim || wadd(bytes, 128) > budget {
             break;
         }
@@ -499,11 +569,35 @@ fn xe_sel_take(ts_ms: u64, view: u64) -> XeSelected {
             xpp_l_full = 0;
             break;
         }
-        let x = xe_src_rec(xe_ld32(bufaddr(xpp_refs) + n * 4));
+        let r = xe_ld32(bufaddr(xpp_refs) + n * 4);
+        if multi == 1 {
+            let g = xe_src_gone(r);
+            if g == 1 {
+                xe_st32(bufaddr(xpp_one), r);
+                xe_src_fin(bufaddr(xpp_one), 1);
+                xpp_l_gone = wadd(xpp_l_gone, 1);
+                continue;
+            }
+            if g == 2 && nh < PR_MAXTX {
+                xe_st32(mem_sl(bufaddr(xpp_held), XPP_REFB, wmul(nh, 4), 4), r);
+                nh = nh + 1;
+                continue;
+            }
+        }
+        let x = xe_src_rec(r);
         sum = wadd(sum, load64(x + XR_GAS));
         bytes = wadd(bytes, wadd(xr_raw_len(x), 4));
         n = n + 1;
     }
+    // the held ones back to the queue's head, in their order
+    let k = nh;
+    while k > 0 fuel PR_MAXTX {
+        k = k - 1;
+        xe_src_requeue(xe_ld32(mem_sl(bufaddr(xpp_held), XPP_REFB, wmul(k, 4), 4)));
+    }
+    xpp_l_held = nh;
+    xpp_n_gone = wadd(xpp_n_gone, xpp_l_gone);
+    xpp_n_held = wadd(xpp_n_held, nh);
     xpp_n = n;
     xpp_l_sel = wsub(imp_now_us(), t0);
     return 1;
@@ -907,6 +1001,7 @@ fn xfn_take(i: u64) -> u64 {
         k = k + 1;
     }
     xfn_on[i] = 0;
+    xfn_fz[i] = 0;
     return m;
 }
 
@@ -958,6 +1053,19 @@ fn xfn_back(i: u64) -> u64 {
             xfn_fin(i);
             i = xfn_find(p);
             g = g + 1;
+        }
+    }
+    if xpp_multi_on() == 1 {
+        // our blocks a finalization named (xe_fin_note), wherever the tip is
+        let f = 0;
+        while f < XFN_N fuel XFN_N {
+            if xfn_on[f] == 1 && xfn_fz[f] == 1 {
+                if xfn_num[f] > hi {
+                    hi = xfn_num[f];
+                }
+                xfn_fin(f);
+            }
+            f = f + 1;
         }
     }
     if xfp_on() == 1 {
@@ -1066,6 +1174,7 @@ fn xfn_back(i: u64) -> u64 {
     xfn_off[f] = xfn_rt;
     xfn_cnt[f] = n;
     xfn_id[f] = id;
+    xfn_fz[f] = 0;
     xfn_on[f] = 1;
     xfn_rt = end;
     return 1;

@@ -493,6 +493,37 @@ fn xe_src_v0_feed(max_us: u64) -> u64 {
     return k;
 }
 
+// TL_XE_MULTI=1 (xe_pipe.tl xe_sel_take): popped ref r against the
+// consensus process's mempool entry it was taken from (the v0 feed's
+// XR_POS, admission's general records' xsa_mp): 1 when the entry left the
+// mempool (a finalized block included it, mempool.tl mp_include, or the
+// mempool dropped it: the slot free or another transaction's), 2 when an
+// unfinalized ancestor of the parent holds it (node/pr_held.tl mh_held,
+// the selection's walk), else 0; 0 for a record with no entry (admission's
+// hot records, which no other validator is given).
+fn xe_src_gone(r: u64) -> u64 {
+    let x = xe_src_rec(r);
+    let q = load64(x + XR_POS);
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            let m = xsa_mpos(r);
+            if m == 0 {
+                return 0;
+            }
+            q = m - 1;
+        }
+    }
+    let s = mp_slot(q);
+    if mp_st[s] == MP_FREE || mem_eq(mp_hash_of(s), x + XR_HASH, 32) == 0 {
+        return 1;
+    }
+    mh_enabled();
+    if mh_held(s) == 1 {
+        return 2;
+    }
+    return 0;
+}
+
 // A dropped ref's mempool entry, when its slot still holds it, dropped
 // from the mempool too (it failed in XSV_TRIES of xe's blocks).
 fn xsv_v0_unpool(r: u64) -> u64 {

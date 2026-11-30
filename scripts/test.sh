@@ -22,7 +22,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh, tests/xe/big.sh, tests/xe/lat.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh, tests/xe/big.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc),
 #              val_full (and par), sync_bench, fin_follow; tlnet, bloat and rpconly run only when named
@@ -1145,6 +1145,16 @@ fi
 if [ -f tests/xe/big.sh ] && grp xe && want xe_big; then
   if bash tests/xe/big.sh > "$T/xe_big.log" 2>&1; then ok "xe_big ($(tail -n 1 "$T/xe_big.log" | cut -c1-200))"; else bad xe_big "$(grep FAIL "$T/xe_big.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_big
+fi
+
+# xe on every validator of a four-validator network (tests/xe/multi.sh:
+# TL_XE=3 TL_XE_MULTI=1 on each, load fed to two validators' mempools at
+# once; the same digests, the same chain over all four RPCs, every validator
+# proposing through xe, the full node importing the chain with every root
+# checked).
+if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi; then
+  if bash tests/xe/multi.sh > "$T/xe_multi.log" 2>&1; then ok "xe_multi ($(grep 'xe proposals with' "$T/xe_multi.log" | head -n 1 | cut -c10-200))"; else bad xe_multi "$(grep FAIL "$T/xe_multi.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_multi
 fi
 
 # One keep-alive sender's answer latency through xe's intake (tests/xe/lat.sh:

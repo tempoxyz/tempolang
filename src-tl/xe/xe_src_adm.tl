@@ -223,3 +223,9 @@ fn xsa_retry(r: u64) -> u64 {
 @total fn xsa_live() -> u64 {
     return wsub(xq_stat(xin_rqid(), 6), xsa_n_out);
 }
+
+// Ref r's mempool ring position + 1 (a general record's, xe_in.tl
+// xin_mfeed), 0 none (xe_src.tl xe_src_gone).
+@total fn xsa_mpos(r: u64) -> u64 {
+    return xsa_mp[r & XSA_NM];
+}

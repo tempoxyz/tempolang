@@ -6,7 +6,10 @@
 // execution behind xe_exec_run, seal from the kept raw bytes, finalization
 // by refs) with no speculative child (vg_spec 0, as node/pipe_glue.tl's
 // lone path); more validators keep the old path (node/propose.tl
-// vt_node_propose), as does a proposal whose execution failed whole (its
+// vt_node_propose) unless TL_XE_MULTI=1 (xe_pipe.tl xpp_multi: then every
+// validator proposes through xe when it leads, with no speculative child,
+// and adds stale=, held= and fnote= to its XP lines), as does a proposal whose
+// execution failed whole (its
 // transactions back in xe's queue; xg_n_old counts them). After each xe
 // proposal, before node_propose's P line, it prints
 //   XP <view> <number> n=<transactions> sel_us= exe_us= seal_us= fin_us=
@@ -99,13 +102,32 @@ fn xgg_full_after(ok: u64) -> u64 {
     return 0;
 }
 
+// TL_XE_MULTI=1 on a validator of several: the speculative child off for
+// good (it builds through the old path, which xe's proposals replace) and
+// a child an earlier view's verification forked killed (node/propose.tl
+// pr_fx_reap).
+var xgg_k19: [u8; 8] = "stale";
+var xgg_k20: [u8; 8] = "held";
+var xgg_k21: [u8; 8] = "fnote";
+@pre(n > 1) fn xgg_nospec_multi(n: u64) -> u64 {
+    if vg_spec != 0 {
+        vg_spec = 0;
+        pr_fx_reap(0);
+    }
+    return 0;
+}
+
 @budget(stage=xe_glue, us_tx=0.3, ratchet=5.0, field=P.wait_us-P.b*1000, per=P.t)
 @span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     let nv = vd_n;
     if nv > 1 {
-        return vt_node_propose(parent, view, ts_ms, out);
+        if xpp_multi_on() == 0 {
+            return vt_node_propose(parent, view, ts_ms, out);
+        }
+        xgg_nospec_multi(nv);
+    } else {
+        xgg_nospec(nv);
     }
-    xgg_nospec(nv);
     xgg_full_init();
     let r = xg_propose(parent, view, ts_ms, out);
     xgg_full_after(r);
@@ -145,6 +167,11 @@ fn xgg_full_after(ok: u64) -> u64 {
     vg_kv(bufaddr(xgg_k17), 8, xg_n_old);
     if xgg_full == 2 {
         vg_kv(bufaddr(xgg_k18), 8, xgg_n_full);
+    }
+    if xpp_multi == 2 {
+        vg_kv(bufaddr(xgg_k19), 8, xpp_l_gone);
+        vg_kv(bufaddr(xgg_k20), 8, xpp_l_held);
+        vg_kv(bufaddr(xgg_k21), 8, xpp_n_fnote);
     }
     xe_summary();                   // the kernel's counters (src-tl/xe/xe_nb.tl; nothing with TL_XE off)
     x3_summary();                   // TL_XE=3's (src-tl/xe/xe_x3.tl)

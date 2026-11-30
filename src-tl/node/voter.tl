@@ -2261,6 +2261,7 @@ var vt_rxh: [u8; 24];
                 mp_seen(0);
             }
         }
+        xe_fin_note(d);              // xe's sealed blocks (src-tl/xe/xe_pipe.tl; a no-op without xe)
         vt_set_tip(c);
         vt_mark_ok(c);
         vt_n_final = wadd(vt_n_final, 1);
@@ -2327,6 +2328,7 @@ var vt_rxh: [u8; 24];
         mp_hx_for(bufaddr(vt_dig) + c * 32);
         mp_seen(0);
         state_commit();
+        xe_fin_note(bufaddr(vt_dig) + c * 32);
         vt_set_tip(c);
         vt_mark_ok(c);
         vt_n_final = wadd(vt_n_final, 1);
