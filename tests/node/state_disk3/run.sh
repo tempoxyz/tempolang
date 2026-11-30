@@ -55,6 +55,10 @@
 # through their base while the validator verifies and goes on, and
 # persistent ones taking a hand per block; see par_runs. PAR_ONLY=1: only
 # these.
+# The shared index's banks (store/v2.tl v2sx_*): see sx_runs. SX_ONLY=1:
+# only these.
+# PART=a, b or c: only that third of the rest (no section above); the
+# three and every section above run what one run without them does.
 # Usage: bash tests/node/state_disk3/run.sh [seeds (default 4)] [steps (default 400)]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -412,6 +416,55 @@ xrest_runs() {
     done
   done
 }
+# The shared index (store/v2.tl v2sx_*; TL_V2_SHX, on by default): merging
+# every block with the split mempool process reading, the validator's view
+# takes most adopted generations from the stager's banks (inst) and the run
+# stays alike; off, no bank and alike. Canaries: 1 a bank's directory record
+# off by one (the validator refuses the bank, bad, and stays alike), 2 every
+# entry's page off by one with no check (its reads meet wrong pages: the run
+# fails or differs).
+# TL_D3R_SXOWN=1 (the mempool process's slot reads no bank and the stager
+# leaves it out of the bank rule): with the mempool process idle (no split
+# prefetch: its slot stays at the open's generation), banks fill only with
+# it (idle-own: banks published, none skipped; idle: counted only), busy
+# alike too, and canary 3 (the mempool process installs banks all the
+# same) caught by its miss check (exit) or a differing run.
+sxv() { grep '^v2sx ' "$1" | tail -1 | tr ' ' '
+' | sed -n "s/^$2=//p"; }
+sx_runs() {
+"$W/sf" "$STEPS" 1 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
+for c in 0 1 2 off idle idle-own own own3; do
+  cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+  e="TL_V2SX_CAN=$c"
+  case $c in
+  off) e="TL_V2_SHX=0" ;;
+  idle) e="TL_V3_PF_SPLIT=0" ;;
+  idle-own) e="TL_V3_PF_SPLIT=0 TL_D3R_SXOWN=1" ;;
+  own) e="TL_D3R_SXOWN=1" ;;
+  own3) e="TL_D3R_SXOWN=1 TL_V2SX_CAN=3" ;;
+  esac
+  rx=0
+  # shellcheck disable=SC2086
+  env TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_D3_MERGE_K=1 TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_D3R_LAG=1 $e "$W/s3" "$STEPS" 1 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+  same=0; diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null && [ "$(grep -c '^C ' "$W/f.out")" -gt 0 ] && same=1
+  t="shared index $e: exit $rx, $(grep '^v2sx ' "$W/x.out" | tail -1 || :)"
+  case $c in
+  0) if [ "$rx" = 0 ] && [ "$same" = 1 ] && [ "$(sxv "$W/x.out" inst)" -ge 10 ] 2> /dev/null && [ "$(sxv "$W/x.out" bad)" = 0 ]; then ok "$t"; else bad "$t (alike $same)"; fi ;;
+  1) if [ "$rx" = 0 ] && [ "$same" = 1 ] && [ "$(sxv "$W/x.out" bad)" -ge 1 ] 2> /dev/null && [ "$(sxv "$W/x.out" inst)" = 0 ]; then ok "$t (refused)"; else bad "$t (alike $same)"; fi ;;
+  2) if [ "$rx" != 0 ] || [ "$same" = 0 ]; then ok "shared index canary 2 caught: exit $rx alike $same"; else bad "shared index canary 2 not caught: $t"; fi ;;
+  off) if [ "$rx" = 0 ] && [ "$same" = 1 ] && ! grep -q '^v2sx ' "$W/x.out"; then ok "$t (alike, no bank)"; else bad "$t (alike $same)"; fi ;;
+  idle) if [ "$rx" = 0 ] && [ "$same" = 1 ]; then ok "$t (alike)"; else bad "$t (alike $same)"; fi ;;
+  idle-own|own) if [ "$rx" = 0 ] && [ "$same" = 1 ] && [ "$(sxv "$W/x.out" inst)" -ge 10 ] 2> /dev/null && [ "$(sxv "$W/x.out" pub)" -ge 20 ] 2> /dev/null && [ "$(sxv "$W/x.out" skip)" = 0 ] && [ "$(sxv "$W/x.out" bad)" = 0 ]; then ok "$t (alike)"; else bad "$t (alike $same)"; fi ;;
+  own3) if [ "$rx" != 0 ] || [ "$same" = 0 ]; then ok "shared index canary 3 caught: exit $rx alike $same"; else bad "shared index canary 3 not caught: $t"; fi ;;
+  esac
+done
+}
+if [ -n "${SX_ONLY:-}" ]; then
+  sx_runs
+  echo "state_disk3: $PASS passed, $FAIL failed"
+  [ "$FAIL" = 0 ]
+  exit
+fi
 if [ -n "${XREST_ONLY:-}" ]; then
   xrest_runs
   echo "state_disk3: $PASS passed, $FAIL failed"
@@ -430,8 +483,12 @@ if [ -n "${PIPE_ONLY:-}" ]; then
   [ "$FAIL" = 0 ]
   exit
 fi
-pipe_runs
+part() { [ -z "${PART:-}" ] || [ "$PART" = "$1" ]; }
+# helpers more than one part uses
+pfline() { grep '^state_disk3: pf blocks ' "$1" | tail -1; }
+[ -n "${PART:-}" ] || pipe_runs
 
+if part a; then
 for s in $(seq 1 "$SEEDS"); do
   cp --sparse=always "$W/a.v2" "$W/b.v2"
   rf=0; rd=0
@@ -484,7 +541,6 @@ done
 # happens. The canary (TL_V3_PF=8: every prefetched slot filled zero, as if
 # the store's value were dropped) must not pass: the reads use the entries
 # the prefetch fills.
-pfline() { grep '^state_disk3: pf blocks ' "$1" | tail -1; }
 for s in 1 2; do
   "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
   for mib in 0 1; do
@@ -714,10 +770,14 @@ done
 # node/handler.tl hd_seen_note, d3h_noted answers it absent). Canary: with
 # TL_D3H_CHECK=2 every slot the tables do not name counts as noted (ring
 # slots, the pointer answered zero), which the check must catch (exit 75).
+fi
+NS=$((STEPS * 10))
+if part b || part c; then
 cp "$W/d1.bin" "$W/d2.bin"
 python3 -I tests/node/state_disk3/nonce_dump.py "$W/d2.bin" 400 3
 TL_V2_BUCKET=16 "$W/dt2" import "$W/h.v2" "$W/d2.bin" < "$W/g.lines" > /dev/null
-NS=$((STEPS * 10))
+fi
+if part b; then
 # the feeder (d3hf_*: ring and seen entries made resident between blocks,
 # their hashes from the builder's process) off in seed 1, so the misses
 # are answered, and on (the default) in seed 3 and with a 32 MiB budget in
@@ -887,30 +947,9 @@ for e in "TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_MERGE_K=32 TL_V2_RECHECK=1 TL_
     else bad "stager $e seed $s: exit $rx $(grep -m1 'state_disk3' "$W/x.out")"; fi
   done
 done
-# The shared index (store/v2.tl v2sx_*; TL_V2_SHX, on by default): merging
-# every block with the split mempool process reading, the validator's view
-# takes most adopted generations from the stager's banks (inst) and the run
-# stays alike; off, no bank and alike. Canaries: 1 a bank's directory record
-# off by one (the validator refuses the bank, bad, and stays alike), 2 every
-# entry's page off by one with no check (its reads meet wrong pages: the run
-# fails or differs).
-sxv() { grep '^v2sx ' "$1" | tail -1 | tr ' ' '
-' | sed -n "s/^$2=//p"; }
-"$W/sf" "$STEPS" 1 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
-for c in 0 1 2 off; do
-  cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
-  e="TL_V2SX_CAN=$c"; [ "$c" = off ] && e="TL_V2_SHX=0"
-  rx=0
-  env TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_D3_MERGE_K=1 TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_D3R_LAG=1 "$e" "$W/s3" "$STEPS" 1 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
-  same=0; diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null && [ "$(grep -c '^C ' "$W/f.out")" -gt 0 ] && same=1
-  t="shared index $e: exit $rx, $(grep '^v2sx ' "$W/x.out" | tail -1)"
-  case $c in
-  0) if [ "$rx" = 0 ] && [ "$same" = 1 ] && [ "$(sxv "$W/x.out" inst)" -ge 10 ] 2> /dev/null && [ "$(sxv "$W/x.out" bad)" = 0 ]; then ok "$t"; else bad "$t (alike $same)"; fi ;;
-  1) if [ "$rx" = 0 ] && [ "$same" = 1 ] && [ "$(sxv "$W/x.out" bad)" -ge 1 ] 2> /dev/null && [ "$(sxv "$W/x.out" inst)" = 0 ]; then ok "$t (refused)"; else bad "$t (alike $same)"; fi ;;
-  2) if [ "$rx" != 0 ] || [ "$same" = 0 ]; then ok "shared index canary 2 caught: exit $rx alike $same"; else bad "shared index canary 2 not caught: $t"; fi ;;
-  off) if [ "$rx" = 0 ] && [ "$same" = 1 ] && ! grep -q '^v2sx ' "$W/x.out"; then ok "$t (alike, no bank)"; else bad "$t (alike $same)"; fi ;;
-  esac
-done
+fi
+if part c; then
+sx_runs
 xrest_runs
 # workers that live long after a restart (a budget of 1,500 units: a restart
 # every ~40 closes) over 4x the steps at 4 workers: alike, at least two
@@ -1072,7 +1111,10 @@ for sm in "3 1" "2 2"; do
   if [ "$rf/$rh" = 0/0 ] && [ -n "$(stx "$W/h.out" taken)" ]; then cmp_runs "stager nonce seed $s mode $m" "$W/f.out" "$W/h.out"
   else bad "stager nonce seed $s mode $m: exit full=$rf disk3=$rh: $(grep -m1 'state_disk3' "$W/h.out")"; fi
 done
-kid_runs
-par_runs
+fi
+if [ -z "${PART:-}" ]; then
+  kid_runs
+  par_runs
+fi
 echo "state_disk3: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
