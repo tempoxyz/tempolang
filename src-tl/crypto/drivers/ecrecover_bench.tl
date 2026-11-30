@@ -10,6 +10,8 @@
 // a loaded host slows it less than wall time would. A second argument "jit"
 // runs on secp256k1_jit.tl's generated code ("bench ecrecover-jit ...").
 
+use std::hex;
+
 var eb_ts: [u8; 16];
 var eb_r: [u64; 7];
 var eb_pos: u64;
@@ -25,19 +27,6 @@ fn eb_now() -> u64 {
     }
     exit(90);
     return 0;
-}
-
-fn eb_hexv(c: u64) -> u64 {
-    if c >= '0' && c <= '9' {
-        return c - '0';
-    }
-    if c >= 'a' && c <= 'f' {
-        return c - 'a' + 10;
-    }
-    if c >= 'A' && c <= 'F' {
-        return c - 'A' + 10;
-    }
-    return 16;
 }
 
 fn eb_skip() -> u64 {
@@ -72,8 +61,8 @@ fn eb_hex(a: u64) -> u64 {
     }
     let p = eb_pos;
     let n = 0;
-    while p < len && eb_hexv(src[p]) < 16 fuel MAX_SRC {
-        let d = eb_hexv(src[p]);
+    while p < len && std_hex_val(src[p]) < 16 fuel MAX_SRC {
+        let d = std_hex_val(src[p]);
         if n < 64 && d < 16 {
             eb_shl4(a, d);
         }

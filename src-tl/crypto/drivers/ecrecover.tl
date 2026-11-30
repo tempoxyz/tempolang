@@ -1,3 +1,5 @@
+use std::hex;
+
 var drv_mode: u64;
 // ecrecover driver, linked by src-tl/tests/crypto_secp256k1.tl and
 // crypto_sign.tl (each sets drv_mode before ecrecover_drv_main): each stdin
@@ -33,19 +35,6 @@ fn drv_eol() -> u64 {
     return 0;
 }
 
-fn drv_hexval(c: u64) -> u64 {
-    if c >= '0' && c <= '9' {
-        return c - '0';
-    }
-    if c >= 'a' && c <= 'f' {
-        return c - 'a' + 10;
-    }
-    if c >= 'A' && c <= 'F' {
-        return c - 'A' + 10;
-    }
-    return 16;
-}
-
 // Parses a hex token into slot d; returns 0 when malformed.
 @pre(d < SK_NSLOT)
 fn drv_hex(d: u64) -> u64 {
@@ -55,7 +44,7 @@ fn drv_hex(d: u64) -> u64 {
         p = p + 2;
     }
     let s = p;
-    while p < len && drv_hexval(at(p)) < 16 fuel MAX_SRC {
+    while p < len && std_hex_val(at(p)) < 16 fuel MAX_SRC {
         p = p + 1;
     }
     drv_pos = p;
@@ -75,7 +64,7 @@ fn drv_hex(d: u64) -> u64 {
     let k = s;
     while q > 0 fuel 64 {
         q = q - 1;
-        let dv = drv_hexval(at(k)) & 15;
+        let dv = std_hex_val(at(k)) & 15;
         skf[d * 8 + q / 8] = skf[d * 8 + q / 8] | (dv << (4 * (q % 8)));
         k = k + 1;
     }
@@ -146,10 +135,10 @@ fn drv_pre() -> u64 {
         let n = 0;
         let p = drv_pos;
         let k = 0;
-        while k < MAX_SRC && p + 1 < len && drv_hexval(at(p)) < 16 && drv_hexval(at(p + 1)) < 16 fuel MAX_SRC {
+        while k < MAX_SRC && p + 1 < len && std_hex_val(at(p)) < 16 && std_hex_val(at(p + 1)) < 16 fuel MAX_SRC {
             k = k + 1;
             if n < 128 {
-                ec_pin[n] = (drv_hexval(at(p)) & 15) * 16 + (drv_hexval(at(p + 1)) & 15);
+                ec_pin[n] = (std_hex_val(at(p)) & 15) * 16 + (std_hex_val(at(p + 1)) & 15);
                 n = n + 1;
             }
             p = p + 2;

@@ -10,6 +10,8 @@
 // block, R workers (0: inline); prints "r3_lines root=<hex> ok=<0|1>" and
 // exits 1 unless the root equals ROOT (64 hex digits, 0x optional).
 
+use std::hex;
+
 var l_arg: [u8; 80];
 var l_addr: [u8; 32];
 var l_ha: [u8; 32];
@@ -26,19 +28,6 @@ var l_pos: u64;
 
 @trusted("the argv intrinsic: at most 76 bytes of argument i into the 80-byte l_arg; its length") fn l_argv(i: u64) -> u64 {
     return argv(i, l_arg, 0, 76);
-}
-
-@total fn l_hexv(c: u64) -> u64 {
-    if c >= '0' && c <= '9' {
-        return c - '0';
-    }
-    if c >= 'a' && c <= 'f' {
-        return c - 'a' + 10;
-    }
-    if c >= 'A' && c <= 'F' {
-        return c - 'A' + 10;
-    }
-    return 16;
 }
 
 @total fn l_sp() -> u64 {
@@ -80,10 +69,10 @@ var l_pos: u64;
     while i < e && k < 2097152 fuel 2097152 {
         let v = 0;
         if odd == 1 && i == s {
-            v = l_hexv(at(i));
+            v = std_hex_val(at(i));
             i = wadd(i, 1);
         } else {
-            v = l_hexv(at(i)) * 16 + l_hexv(at(wadd(i, 1)));
+            v = std_hex_val(at(i)) * 16 + std_hex_val(at(wadd(i, 1)));
             i = wadd(i, 2);
         }
         pf_w8(p, n, o, v & 255);
@@ -121,7 +110,7 @@ fn main() -> u64 {
     if argc() > 2 {
         let n = l_argv(2);
         if n > 0 && n < 76 {
-            r = l_hexv(l_arg[0]);
+            r = std_hex_val(l_arg[0]);
         }
     }
     let wl = l_argv(1);
@@ -131,7 +120,7 @@ fn main() -> u64 {
     }
     let i = 0;
     while i < 32 && s + 2 * i + 1 < wl && s + 2 * i + 1 < 76 fuel 32 {
-        l_want[i] = (l_hexv(l_arg[s + 2 * i]) * 16 + l_hexv(l_arg[s + 2 * i + 1])) & 255;
+        l_want[i] = (std_hex_val(l_arg[s + 2 * i]) * 16 + std_hex_val(l_arg[s + 2 * i + 1])) & 255;
         i = i + 1;
     }
     keccak_use_jit();

@@ -79,6 +79,8 @@
 // functions are one-line forwarders: argv, and the syscalls outside the
 // checker's typed set (getsockname, epoll_create1, epoll_ctl, epoll_wait, futex).
 
+use std::hex;
+
 const DBX_MAXN = 32768;        // transactions at most
 const DBX_MAXB = 327;          // batch requests at most (DBX_MAXN / DBX_B)
 const DBX_B = 100;             // calls per batch request
@@ -422,19 +424,6 @@ fn dbx_bad(code: u64) -> u64 {
     return dbx_crlf2(d, dn, q);
 }
 
-@total fn dbx_hv(c: u64) -> u64 {
-    if c >= '0' && c <= '9' {
-        return c - '0';
-    }
-    if c >= 'a' && c <= 'f' {
-        return c - 'a' + 10;
-    }
-    if c >= 'A' && c <= 'F' {
-        return c - 'A' + 10;
-    }
-    return 16;
-}
-
 // Line p..e of stdin: its transaction into slot n; 1 when it had one.
 fn dbx_line_tx(p: u64, e: u64, n: u64) -> u64 {
     if e > len || e > MAX_SRC || p >= e || n >= DBX_MAXN {
@@ -457,7 +446,7 @@ fn dbx_line_tx(p: u64, e: u64, n: u64) -> u64 {
     }
     let y = e;
     let t = 0;
-    while y > x && t < 16 && dbx_hv(src[y - 1]) > 15 fuel 16 {
+    while y > x && t < 16 && std_hex_val(src[y - 1]) > 15 fuel 16 {
         y = y - 1;
         t = t + 1;
     }
@@ -472,7 +461,7 @@ fn dbx_line_tx(p: u64, e: u64, n: u64) -> u64 {
         if z + 1 >= len {
             return 0;
         }
-        store8(r + k, (dbx_hv(src[z]) * 16 + dbx_hv(src[z + 1])) & 255);
+        store8(r + k, (std_hex_val(src[z]) * 16 + std_hex_val(src[z + 1])) & 255);
         k = k + 1;
     }
     dbx_rawn[n] = d / 2;
