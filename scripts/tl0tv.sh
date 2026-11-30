@@ -34,7 +34,10 @@ S=src-tl
 sup=""
 if [ "${1:-}" = -s ]; then sup=super; shift; fi
 mkdir -p "$OUT"
-TL0TV="$S/rt.tl $S/sys.tl $S/x86.tl $S/elf.tl $S/tl0c/lex.tl $S/tl0c/scope.tl $S/tl0c/enum.tl $S/tl0c/parse.tl $S/x86dec.tl $S/tl0c/target_zen4.tl $S/tl0c/gen.tl $S/tl0c/safety.tl $S/tl0c/region.tl $S/tl0c/units.tl $S/tl0c/session.tl $S/tl0c/gens.tl $S/tl0c/capck.tl $S/tl0c/effects.tl $S/tl0c/cost.tl $S/tl0c/after.tl $S/tl0c/ensures.tl $S/tl0c/checked.tl $S/tl0c/infer.tl $S/tl0c/pure.tl $S/tl0c/own.tl $S/tl0tv/term.tl $S/tl0tv/path.tl $S/tl0tv/sat.tl $S/tl0tv/blast.tl $S/tl0tv/src.tl $S/tl0tv/mach.tl $S/tl0tv/super.tl $S/tl0tv/main.tl"
+# tl0c's modules (and x86dec.tl) from seed/FILES, in its order, so tl0tv
+# links what tlc links (all but tl0c/compile.tl, the build0 driver).
+TL0CM=$(sed -n -e '/^tl0c\/compile\.tl$/d' -e '/^tl0c\//p' -e '/^x86dec\.tl$/p' seed/FILES | sed "s|^|$S/|" | tr '\n' ' ')
+TL0TV="$S/rt.tl $S/sys.tl $S/x86.tl $S/elf.tl $TL0CM$S/tl0tv/term.tl $S/tl0tv/path.tl $S/tl0tv/sat.tl $S/tl0tv/blast.tl $S/tl0tv/src.tl $S/tl0tv/mach.tl $S/tl0tv/super.tl $S/tl0tv/main.tl"
 SAT="$S/rt.tl $S/tl0tv/sat.tl tests/tl0tv/sat.tl"
 
 build() {
