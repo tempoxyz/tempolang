@@ -118,23 +118,23 @@ want() { # want <name> <pattern>
 B='ACCOUNTS=600 PER=3 FEED=600'
 run sequential $B
 want builder '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* rcw_hit=[1-9][0-9]* skip=0 cut=0 left=0$'
-want check '^RESULT check all_ok=1 blocks=[1-9]'
+want check '^RESULT check all_ok=1 blocks=[1-9][0-9]* builder_r3=[01] checker_r3=0$'
 run pipelined $B PIPE=2 PAR=2 TL_PAR_MIN=1
 want "pipelined builder" '^RESULT pipe=2 blocks=[0-9]* txs=1800 .* all_built=1 .* sealer=1 .* k_slow=0 k_retry=[0-9]* k_bad=0 .* rcw_hit=[1-9][0-9]* skip=0 cut=0 left=0 par_blocks=[1-9]'
-want "pipelined check" '^RESULT check all_ok=1 blocks=[1-9]'
+want "pipelined check" '^RESULT check all_ok=1 blocks=[1-9][0-9]* builder_r3=[01] checker_r3=0$'
 run cold ACCOUNTS=4000 PER=8 FEED=0 BLOCKS=8 NB_BUILD_MS=20 VERBOSE=1
 want "cold cap" '^nb  blk=1 .* cap=4096$'
 want "cold builder" '^RESULT blocks=8 .* max_txs=[1-9][0-9]'
-want "cold check" '^RESULT check all_ok=1 blocks=8 '
+want "cold check" '^RESULT check all_ok=1 blocks=8 builder_r3=[01] checker_r3=0$'
 run warm $B PAR=2 TL_PAR_MIN=1 TL_PAR_TIME=1 TL_WARM_BUILD=1
 want "warm builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* skip=0 cut=0 left=0 .* wm_hands=[1-9][0-9]* wm_miss=0 '
-want "warm check" '^RESULT check all_ok=1 blocks=[1-9]'
+want "warm check" '^RESULT check all_ok=1 blocks=[1-9][0-9]* builder_r3=[01] checker_r3=0$'
 run "warm stale poster" $B PAR=2 TL_PAR_MIN=1 TL_WARM_BUILD=1 TL_WM_CANARY=1
 want "warm stale poster builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* par_rep=1800 par_run=0 .* par_late=0 par_self=0 wm_hands=[1-9][0-9]* wm_miss=0 '
-want "warm stale poster check" '^RESULT check all_ok=1 blocks=[1-9]'
+want "warm stale poster check" '^RESULT check all_ok=1 blocks=[1-9][0-9]* builder_r3=[01] checker_r3=0$'
 run "warm left" $B PAR=2 TL_PAR_MIN=1 TL_WARM_BUILD=1 TL_WM_CANARY=2
 want "warm left builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* par_self=[1-9][0-9]* wm_hands=[1-9][0-9]* wm_miss=0 '
-want "warm left check" '^RESULT check all_ok=1 blocks=[1-9]'
+want "warm left check" '^RESULT check all_ok=1 blocks=[1-9][0-9]* builder_r3=[01] checker_r3=0$'
 if [ $skip = 0 ]; then
   nl=$(echo "$o" | sed -n 's/^RESULT blocks=\([0-9]*\) .* par_naps=\([0-9]*\) .*/\1 \2/p')
   if [ -n "$nl" ] && [ "${nl#* }" -le $((64 * ${nl% *})) ]; then echo "warm left naps: ok (blocks naps: $nl)"
@@ -142,7 +142,7 @@ if [ $skip = 0 ]; then
 fi
 run expiring $B MIX="0 0 0 0 1" VALID=25 TL_LOOSE_KEY=0
 want "expiring builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* skip=0 cut=0 left=0$'
-want "expiring check" '^RESULT check all_ok=1 blocks=[1-9]'
+want "expiring check" '^RESULT check all_ok=1 blocks=[1-9][0-9]* builder_r3=[01] checker_r3=0$'
 if [ $skip = 0 ]; then
   lw=$(echo "$o" | sed -n 's/^RESULT blocks=.* txs=\([0-9]*\) .* lwalk=\([0-9]*\) .*/\1 \2/p')
   if [ -n "$lw" ] && [ "${lw#* }" -le $((4 * ${lw% *})) ]; then echo "expiring lane walk: ok (txs lwalk: $lw)"
@@ -150,20 +150,20 @@ if [ $skip = 0 ]; then
 fi
 run "parent hash" $B BH=1 PIPE=1 NB_SEAL_LAG=20000
 want "parent hash builder" '^RESULT pipe=1 blocks=[0-9]* txs=1800 .* all_built=1 .* k_retry=[1-9][0-9]* k_bad=0 k_reorg=0 k_dead=0 .* skip=0 cut=0 left=0'
-want "parent hash check" '^RESULT check all_ok=1 blocks=[1-9]'
+want "parent hash check" '^RESULT check all_ok=1 blocks=[1-9][0-9]* builder_r3=[01] checker_r3=0$'
 run "unsealed depths" $B BH=2 PIPE=1 SEAL=0
 want "unsealed depths builder" '^RESULT pipe=1 blocks=[0-9]* txs=1800 .* all_built=1 .* skip=0 cut=0 left=0'
-want "unsealed depths check" '^RESULT check all_ok=1 blocks=[1-9]'
+want "unsealed depths check" '^RESULT check all_ok=1 blocks=[1-9][0-9]* builder_r3=[01] checker_r3=0$'
 run fuzz ACCOUNTS=600 PER=10 FEED=40 BH=2 PIPE=2 PAR=2 TL_PAR_MIN=1 NB_SEAL_LAG=3000 NB_SEAL_SEED=${SEED:-1} NB_REORG=3
 want "fuzz builder" '^RESULT pipe=2 blocks=[0-9]* txs=6000 .* all_built=1 .* k_bad=0 k_reorg=[1-9][0-9]* k_dead=0 .* skip=0 cut=[0-9]* left=0'
-want "fuzz check" '^RESULT check all_ok=1 blocks=[1-9][0-9][0-9]'
+want "fuzz check" '^RESULT check all_ok=1 blocks=[1-9][0-9][0-9][0-9]* builder_r3=[01] checker_r3=0$'
 run crash ACCOUNTS=600 PER=3 FEED=200 BH=2 PIPE=1 NB_SEAL_KILL=5
 want "crash stop" '^nb fail blk=[0-9]* cod=99'
 want "crash builder" '^RESULT pipe=1 .* all_built=0 .* k_dead=1 '
-want "crash check" '^RESULT check all_ok=1 blocks=4 '
+want "crash check" '^RESULT check all_ok=1 blocks=4 builder_r3=[01] checker_r3=0$'
 run "bad seal" ACCOUNTS=600 PER=3 FEED=200 BH=2 PIPE=2 PAR=2 TL_PAR_MIN=1 NB_SEAL_BAD=5
 want "bad seal stop" '^nb fail blk=[0-9]* cod=99'
 want "bad seal builder" '^RESULT pipe=2 .* all_built=0 .* k_bad=[1-9][0-9]* k_reorg=0 k_dead=0 '
-want "bad seal check" '^RESULT check all_ok=1 blocks=4 '
+want "bad seal check" '^RESULT check all_ok=1 blocks=4 builder_r3=[01] checker_r3=0$'
 [ $fail = 0 ] && echo "build_bench: ok"
 exit $fail
