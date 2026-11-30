@@ -53,8 +53,14 @@
 // no two validators stream one view):
 //   in this process (pr_sp_build: disk3, whose record table has one writer,
 //     or a fork that failed): pb_sp_begin before its pr_propose sets
-//     pb_spec, so pr_end's hooks stream it as they stream node_propose's
-//     build; pb_sp_end after it.
+//     pb_spec, so pr_end's hooks open its stream, but nothing goes out
+//     during the build (no ticks: it executes as an unstreamed build, as
+//     each part's seal and queueing to every peer cost the build thread
+//     ~1 us per transaction); pb_close keeps the sealed block's digest, and
+//     pb_sp_end, once pr_propose returned and the block is kept, sends the
+//     whole stream (pb_sp_send: pr_sel's transactions, then the final
+//     part) while the validator waits for view v + 1, still a view ahead
+//     of the block. A block not kept sends nothing.
 //   in the forked child (pr_fork, full state): pb_fx_fork arms the stream
 //     before the fork; the child (pb_fx_kid: pb_kid) writes what pb_open /
 //     pb_emit / pb_close / pb_abort would send into a shared mapping
@@ -122,6 +128,8 @@ var pb_n_sp_seen: u64;
 var pb_spec_on: u64;               // TL_BP_SPEC (default 1)
 var pb_spec: u64;                  // 1: pr_sp_build's build in this process streams
 var pb_kid: u64;                   // 1: the forked build child, its stream into pb_xm
+var pb_dq: u64;                    // 1: pr_sp_build's sealed block's stream waits for pb_sp_end (digest pb_dd)
+var pb_dd: [u8; 32];
 const PBX_SZ = 33554432;           // the speculative child's stream mapping
 const PBX_W = 4194304;             // its words
 const PBX_ENV = 128;
@@ -183,6 +191,9 @@ fn pb_start(view: View, ts_ms: Millis) -> u64 {
     pb_si = 0;
     imp_bp_k = PB_STEP;
     imp_bp_on = 1;
+    if pb_spec == 1 {
+        imp_bp_on = 0;               // pr_sp_build's: sent whole after it (pb_sp_send)
+    }
     return 1;
 }
 
@@ -347,7 +358,16 @@ fn pb_built(e: u64) -> u64 {
     if pb_kid == 1 {
         return pb_xclose(out);
     }
-    if nd_getpid() != pb_pid || vg_bp_stot != pr_nsel {
+    if nd_getpid() != pb_pid {
+        return pb_abort();
+    }
+    if pb_spec == 1 {
+        pb_off();                    // nothing went out: pb_sp_end sends it
+        mem_copy(bufaddr(pb_dd), out, 32);
+        pb_dq = 1;
+        return 1;
+    }
+    if vg_bp_stot != pr_nsel {
         return pb_abort();
     }
     pb_off();
@@ -497,6 +517,14 @@ fn pb_sp_end(kept: u64) -> u64 {
     if pb_live == 1 {
         pb_abort();
     }
+    if pb_dq == 1 {
+        pb_dq = 0;
+        if kept == 1 {
+            pb_sp_send();
+        } else {
+            vg_bp_abort();           // nothing went out
+        }
+    }
     if pb_sp_on == 0 {
         pb_n_sp_abort = wadd(pb_n_sp_abort, 1);
         return 0;
@@ -505,6 +533,27 @@ fn pb_sp_end(kept: u64) -> u64 {
         return pb_sp_drop();
     }
     return 1;
+}
+
+// pb_sp_end, its block kept: pr_sel's pr_nsel transactions (the sealed
+// block's, in order) into the open stream, its parts going out as they
+// fill, then the final part with the digest pb_close kept. 1 sent.
+fn pb_sp_send() -> u64 {
+    let k = 0;
+    while k < pr_nsel && k < PR_MAXTX fuel PR_MAXTX {
+        let s = pr_sel[k];
+        if s >= MP_N || vg_bp_put(mp_raw[s], mp_len[s]) == 0 {
+            vg_bp_abort();
+            return 0;
+        }
+        k = k + 1;
+    }
+    if vg_bp_stot != pr_nsel || vg_bp_close(bufaddr(pb_dd)) != 1 {
+        vg_bp_abort();
+        return 0;
+    }
+    pb_n_close = wadd(pb_n_close, 1);
+    return pb_sp_mark(vg_bp_sep, vg_bp_sv, vg_bp_si, pb_sp_t0);
 }
 
 // node_idle (node/val_glue.tl): the child's stream sent on; an ended

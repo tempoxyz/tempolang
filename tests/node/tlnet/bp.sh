@@ -34,7 +34,11 @@
 #    streams of blocks of at least LEAD_TXS transactions (rx3 txs=), 90%
 #    or more led their channel 3 block by more than LEAD_MS ms (p0_us; an
 #    empty block's only part is its final part, and a block of a few
-#    transactions executes in less than LEAD_MS);
+#    transactions executes in less than LEAD_MS); with SPEC=1 the views
+#    proposed with an in-process speculative block (P lines' pre=2) are
+#    left out, as such a stream goes out whole after its seal (its part 0
+#    leads by the time from the seal to the proposal, ~0 when the view
+#    began during the build);
 #  - BP=1 with speculative builds (SPEC unset or 2: in a forked child on
 #    this full state; 1: in the validator's process, as disk3 builds them):
 #    the speculative blocks streamed and were proposed ("bp spec
@@ -158,14 +162,17 @@ echo "  rx3: $nr streamed blocks, mean p0_us $p0 fin_us $pf (part 0 / final part
 # lead is ~0 by design): of the streams with transactions, the share whose
 # part 0 led by more than LEAD_MS ms (default 3), the parts per stream
 LMS=${LEAD_MS:-3}; LTX=${LEAD_TXS:-256}
-awk -v lms="$LMS" -v ltx="$LTX" '{ p = ""; t = ""; k = 0; for (i = 1; i <= NF; i++) { split($i, g, "="); if (g[1] == "p0_us") p = g[2]; if (g[1] == "txs") t = g[2]; if (g[1] == "parts") k = g[2] } if (p == "" || t == "") next
+: > "$OUT/spv"; [ "${SPEC:-2}" != 1 ] || cat "$OUT"/o? | awk '$1 == "P" && / pre=2 / { print $2 }' > "$OUT/spv"
+awk -v lms="$LMS" -v ltx="$LTX" -v spf="$OUT/spv" 'FILENAME == spf { sp[$1] = 1; next }
+  { p = ""; t = ""; k = 0; v = ""; for (i = 1; i <= NF; i++) { split($i, g, "="); if (g[1] == "p0_us") p = g[2]; if (g[1] == "txs") t = g[2]; if (g[1] == "parts") k = g[2]; if (g[1] == "view") v = g[2] } if (p == "" || t == "") next
     if (t == 0) { e++; next }
+    if (v in sp) { sl++; next }
     n++; q += k; if (p > lms * 1000) ok++
     if (t >= ltx) { bn++; if (p > lms * 1000) bok++ }
     if (p < 1000) b[1]++; else if (p < 20000) b[2]++; else if (p < 100000) b[3]++; else if (p < 200000) b[4]++; else b[5]++ }
-  END { printf "%d %d %d %d/%d/%d/%d/%d %.1f %d %d\n", n, ok, e, b[1], b[2], b[3], b[4], b[5], n ? q / n : 0, bn, bok }' "$OUT/rx3" > "$OUT/lead"
-read ln lok le lb lq lbn lbok < "$OUT/lead"
-echo "  lead: $ln streams with transactions (mean $lq parts), part 0 before the block <1/1-20/20-100/100-200/>200 ms: $lb; $lok by more than $LMS ms; $le empty blocks' streams"
+  END { printf "%d %d %d %d/%d/%d/%d/%d %.1f %d %d %d\n", n, ok, e, b[1], b[2], b[3], b[4], b[5], n ? q / n : 0, bn, bok, sl }' "$OUT/spv" "$OUT/rx3" > "$OUT/lead"
+read ln lok le lb lq lbn lbok lsp < "$OUT/lead"
+echo "  lead: $ln streams with transactions (mean $lq parts), part 0 before the block <1/1-20/20-100/100-200/>200 ms: $lb; $lok by more than $LMS ms; $le empty blocks' streams; $lsp in-process speculative streams (sent after their seal) left out"
 [ -z "${LOGS:-}" ] || { mkdir -p "$LOGS"; cp "$OUT"/o? "$OUT"/e? "$OUT/rx3" "$LOGS"/ 2> /dev/null || :; }
 [ "$(f 1)" -gt 0 ] && [ "$(f 4)" -gt 0 ] && [ "$(f 3)" -gt "$(f 4)" ] && r=ok || r=bad
 check "parts sent $(f 1) ($(f 2) bytes), received $(f 3), streams ended $(f 4)" $r
