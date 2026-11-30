@@ -270,26 +270,19 @@ var ln_pos: u64;
 // ---- the check: prover rows ----
 
 // The first slot of prover table 0's row r, zeroed (r below MAX_ROWS).
-@total fn ln_prow(r: u64) -> u64 {
+@ensures(result < P_ROW) @total fn ln_prow(r: u64) -> u64 {
     if r >= MAX_ROWS {
         rt_fatal(1);
         return 0;
     }
     let b = p_row(0, r);
-    if b >= W_SLOTS - LW {
-        rt_fatal(1);
-        return 0;
-    }
     p_zero_row(b);
     return b;
 }
 
-// Prover value slot s = sign ? -m : m (m < 2^63).
-@total fn ln_ival(s: u64, m: u64, sign: u64) -> u64 {
-    if s >= W_SLOTS {
-        rt_fatal(1);
-        return 0;
-    }
+// Prover value slot s = sign ? -m : m (m < 2^63). Callers pass a slot of
+// a row ln_prow gave (below P_ROW + LW) or a temporary.
+@pre(s < W_SLOTS) @total fn ln_ival(s: u64, m: u64, sign: u64) -> u64 {
     i_zero(s);
     w[s * 8] = m;
     if sign {
@@ -301,11 +294,7 @@ var ln_pos: u64;
 }
 
 // Prover slot s += sign ? -1 : 1 (a coefficient of a row).
-@total fn ln_ibump(s: u64, sign: u64) -> u64 {
-    if s >= W_SLOTS {
-        rt_fatal(1);
-        return 0;
-    }
+@pre(s < W_SLOTS) @total fn ln_ibump(s: u64, sign: u64) -> u64 {
     if sign {
         i_minus_one(I_T5);
     } else {
@@ -318,7 +307,7 @@ var ln_pos: u64;
 }
 
 // Prover slot s = a - b (a, b at most LN_INF).
-@total fn ln_idiff(s: u64, a: u64, b: u64) -> u64 {
+@pre(s < W_SLOTS) @total fn ln_idiff(s: u64, a: u64, b: u64) -> u64 {
     if a >= b {
         return ln_ival(s, a - b, 0);
     }
