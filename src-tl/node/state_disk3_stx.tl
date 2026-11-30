@@ -158,6 +158,15 @@ var d3x_n_punched: u64;            // bytes given back
 var d3x_lastn: u64;                // the last entry built's bytes (the window covers two)
 var d3x_kpunch: [u8; 16] = "TL_D3X_PUNCH=";
 var d3x_kpcan: [u8; 16] = "TL_D3X_PCAN=";
+// TL_D3X_RING=N (MiB, 64..1024; default 512; 0 off): the ring wraps at N
+// MiB of the mapping, populated whole at the open (before anything forks)
+// and never given back, so the block path's entry writes fault no page and
+// the node's thread makes no madvise between blocks (d3x_reclaim does
+// nothing); N MiB stay resident. Off: the ring is the whole mapping, given
+// back as above.
+var d3x_kring: [u8; 16] = "TL_D3X_RING=";
+var d3x_rb: u64;                   // the ring's bytes in use: D3X_AB, or TL_D3X_RING's
+var d3x_res: u64;                  // 1: resident (TL_D3X_RING set)
 var d3x_lim: u64;                  // the write end published last (D3X_HMAX's value)
 var d3x_ca: u64;                   // d3x_build: the account entry checked last (0: none)
 var d3x_cx: u64;                   // and whether it exists at the current position
@@ -170,6 +179,14 @@ var d3x_m_big: [u8; 56] = "\nstate_disk3: a block does not fit the stager's ring
 
 const D3X_POPW = 67108864;
 const D3X_POPC = 16777216;
+
+// The ring's bytes in use (a multiple of the page; D3X_AB before the open).
+@total fn d3x_ringb() -> u64 {
+    if d3x_rb == 0 || d3x_rb > D3X_AB {
+        return D3X_AB;
+    }
+    return d3x_rb;
+}
 fn d3x_cr(off: u64) -> u64 {
     if d3x_c == 0 || off > D3X_CB - 8 {
         exit(95);
@@ -233,13 +250,20 @@ fn d3x_ew(q: u64, w: u64, v: u64) -> u64 {
 // n bytes of src (a span of sn bytes) from si into the ring at absolute
 // position pos (it wraps).
 @span(src, sn) fn d3x_put_at(pos: u64, src: u64, sn: u64, si: u64, n: u64) -> u64 {
-    if d3x_ar == 0 || n > D3X_AB {
+    let rb = d3x_ringb();
+    if d3x_ar == 0 || rb == 0 || n > rb || rb > D3X_AB || n > D3X_AB {
         exit(95);
     }
-    let p = pos % D3X_AB;
+    let p = pos % rb;
+    if p >= rb {
+        exit(95);
+    }
     let a = n;
-    if a > D3X_AB - p {
-        a = D3X_AB - p;
+    if a > rb - p {
+        a = rb - p;
+    }
+    if p > D3X_AB || a > D3X_AB - p {
+        exit(95);
     }
     d3x_copy(d3x_ar, D3X_AB, p, src, sn, si, a);
     if a < n {
@@ -254,13 +278,20 @@ fn d3x_ew(q: u64, w: u64, v: u64) -> u64 {
 // n bytes of the ring at absolute position pos into dst (a span of dn
 // bytes) at di.
 @span(dst, dn) fn d3x_get_at(pos: u64, dst: u64, dn: u64, di: u64, n: u64) -> u64 {
-    if d3x_ar == 0 || n > D3X_AB {
+    let rb = d3x_ringb();
+    if d3x_ar == 0 || rb == 0 || n > rb || rb > D3X_AB || n > D3X_AB {
         exit(95);
     }
-    let p = pos % D3X_AB;
+    let p = pos % rb;
+    if p >= rb {
+        exit(95);
+    }
     let a = n;
-    if a > D3X_AB - p {
-        a = D3X_AB - p;
+    if a > rb - p {
+        a = rb - p;
+    }
+    if p > D3X_AB || a > D3X_AB - p {
+        exit(95);
     }
     rlp_copy_from(dst, dn, di, d3x_ar, D3X_AB, p, a);
     if a < n {
@@ -276,15 +307,25 @@ fn d3x_span(a: u64, b: u64, punch: u64) -> u64 {
         return 0;
     }
     let n = wsub(b, a);
-    if n > D3X_AB {
+    let rb = d3x_ringb();
+    if rb == 0 || n > rb || rb > D3X_AB || n > D3X_AB {
         return 0;
     }
-    let o = a % D3X_AB;
-    if n <= D3X_AB - o {
+    let o = a % rb;
+    if o >= D3X_AB || o >= rb {
+        return 0;
+    }
+    if n <= rb - o && n <= D3X_AB - o {
         return d3x_madv(mpt_sl(d3x_ar, D3X_AB, o, n), n, punch);
     }
-    let n1 = D3X_AB - o;
+    let n1 = rb - o;
+    if n1 > D3X_AB - o {
+        return 0;
+    }
     let n2 = wsub(n, n1);
+    if n2 > D3X_AB {
+        return 0;
+    }
     d3x_madv(mpt_sl(d3x_ar, D3X_AB, o, n1), n1, punch);
     return d3x_madv(mpt_sl(d3x_ar, D3X_AB, 0, n2), n2, punch);
 }
@@ -308,7 +349,14 @@ fn d3x_span(a: u64, b: u64, punch: u64) -> u64 {
 // The floor keeps the window ahead: positions below head + D3X_POPW - D3X_AB
 // share the window's pages.
 fn d3x_reclaim() -> u64 {
-    if d3x_on != 1 || d3x_ar == 0 {
+    let t0 = r3s_now();
+    let rc = d3x_reclaim0();
+    d3_lt(2, t0);
+    return rc;
+}
+
+fn d3x_reclaim0() -> u64 {
+    if d3x_on != 1 || d3x_ar == 0 || d3x_res == 1 {
         return 0;
     }
     // the window: D3X_POPW, or two of the last entry's size when that is
@@ -316,8 +364,8 @@ fn d3x_reclaim() -> u64 {
     // quarter of the ring; each pass fills at most D3X_POPC or that much
     let win = D3X_POPW;
     let big = wmul(d3x_lastn, 2);
-    if big > D3X_AB / 4 {
-        big = D3X_AB / 4;
+    if big > d3x_ringb() / 4 {
+        big = d3x_ringb() / 4;
     }
     if big > win {
         win = big;
@@ -348,8 +396,8 @@ fn d3x_reclaim() -> u64 {
     }
     hi = wsub(hi, hi % D3X_PG);
     let lo = d3x_pz;
-    if want > D3X_AB && lo < wsub(want, D3X_AB) {
-        lo = wsub(want, D3X_AB);
+    if want > d3x_ringb() && lo < wsub(want, d3x_ringb()) {
+        lo = wsub(want, d3x_ringb());
     }
     if lo % D3X_PG != 0 {
         lo = wadd(lo, wsub(D3X_PG, lo % D3X_PG));
@@ -534,6 +582,13 @@ fn d3x_tick() -> u64 {
 // what the commit published first. Without the stager it does nothing
 // (the validator reads v2 itself).
 fn d3x_pre() -> u64 {
+    let t0 = r3s_now();
+    let rc = d3x_pre0();
+    d3_lt(0, t0);
+    return rc;
+}
+
+fn d3x_pre0() -> u64 {
     if d3x_on != 1 || sd2r_behind() == 0 {
         return 0;
     }
@@ -590,7 +645,7 @@ fn d3x_room(from: u64, n: u64) -> u64 {
     let it = 0;
     while it < 1000000000 fuel 1000000000 {
         let used = wsub(wadd(d3x_head, n), d3x_tail(from));
-        if used <= D3X_AB {
+        if used <= d3x_ringb() {
             return 0;
         }
         if d3x_cr(D3X_TAKEN) >= d3x_put {
@@ -628,8 +683,12 @@ fn d3x_rsv(from: u64, n: u64) -> u64 {
     if d3x_ar == 0 || n > D3X_RSV {
         exit(95);
     }
-    let p = d3x_head % D3X_AB;
-    if p > D3X_AB - n {
+    let rb = d3x_ringb();
+    if rb > D3X_AB || rb < D3X_RSV {
+        exit(95);
+    }
+    let p = d3x_head % rb;
+    if p >= rb || p > rb - n {
         return D3X_AB;
     }
     if wadd(d3x_head, n) > d3x_lim {
@@ -842,6 +901,13 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
 // parent)), r3's storage roots of close bn already in d3s_srs (srn bytes)
 // and its bucket records (none when rec is 0), with root: its number.
 @span(root, 32) fn d3x_build(x: u64, bn: R3Close, srn: u64, rec: u64, root: StateRoot) -> u64 {
+    let t0 = r3s_now();
+    let rc = d3x_build0(x, bn, srn, rec, root);
+    d3_lt(1, t0);
+    return rc;
+}
+
+@span(root, 32) fn d3x_build0(x: u64, bn: R3Close, srn: u64, rec: u64, root: StateRoot) -> u64 {
     if x >= D3_OV || srn > D3X_SRB {
         exit(95);
     }
@@ -1084,7 +1150,7 @@ fn d3x_ring_ok(smin: u64, emax: u64) -> u64 {
     if d3x_cr(D3X_CUTLO) < emax {
         return 0;
     }
-    if d3x_cr(D3X_HMAX) > wadd(smin, D3X_AB) {
+    if d3x_cr(D3X_HMAX) > wadd(smin, d3x_ringb()) {
         return 0;
     }
     return 1;
@@ -1453,11 +1519,29 @@ fn d3x_open() -> u64 {
     d3x_norec = 0;
     d3x_pz = 0;
     d3x_pa = 0;
+    d3x_rb = D3X_AB;
+    d3x_res = 0;
+    let rmib = d3_env_num(bufaddr(d3x_kring), 12, 512, 0);
+    if rmib != 0 {
+        if rmib < 64 {
+            rmib = 64;
+        }
+        if rmib > D3X_AB / 1048576 {
+            rmib = D3X_AB / 1048576;
+        }
+        d3x_rb = wmul(rmib, 1048576);
+        d3x_res = 1;
+    }
     // the ring's first window present before anything forks (d3x_reclaim
-    // keeps it ahead of the head from then on)
+    // keeps it ahead of the head from then on), or all of it when resident
     if d3x_ar != 0 {
-        v3t_populate(d3x_ar, D3X_AB, 0, D3X_POPW);
-        d3x_pa = D3X_POPW;
+        if d3x_res == 1 {
+            v3t_populate(d3x_ar, D3X_AB, 0, d3x_rb);
+            d3x_pa = d3x_rb;
+        } else {
+            v3t_populate(d3x_ar, D3X_AB, 0, D3X_POPW);
+            d3x_pa = D3X_POPW;
+        }
     }
     d3x_punch = d3_env_num(bufaddr(d3x_kpunch), 13, 67108864, 0);
     d3x_pcan = d3_env_num(bufaddr(d3x_kpcan), 12, 0, 0);
