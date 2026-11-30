@@ -8497,6 +8497,72 @@ fn sf_lw_up(hi: u64, cs: u64, ce: u64, be: u64) -> u64 {
     return best;
 }
 
+// The wrap bound C sf_wrap_ok last accepted.
+var sf_wrap_c: u64;
+
+// K when the body bs..be (a block) assigns the local x exactly twice: a
+// top-level "x = x + K;" (K >= 1 a number or const) and, as the very next
+// statement, "if x == C { x = 0; }" with no else, C a number or const that
+// K divides; it declares no x. Else 0. Sets sf_wrap_c to C. A ring index
+// that enters the loop at a multiple of K at most C - K then stays one at
+// the head (a continue before the step leaves it as it was; one after the
+// wrap sees it at most C - K): sf_lw_fix_d caps it at C - K, a bound
+// intervals alone cannot find (they join 0 with K..C - 1).
+fn sf_wrap_ok(x: u64, bs: u64, be: u64) -> u64 {
+    if x >= SYM_CAP || be >= MAX_TOK || bs >= MAX_TOK || bs >= be {
+        return 0;
+    }
+    if sf_loc[x] == 3 || sf_tt_ok == 0 || be >= t0_n_tok || !sf_isp(bs, P_LB) || sf_match(bs) != be {
+        return 0;
+    }
+    let k = sf_ix_lb(SF_IX_ASG, x, bs);
+    let ke = sf_ix_end(SF_IX_ASG, x);
+    if k >= ke || k + 1 >= ke {
+        return 0;
+    }
+    let t = sf_ix_at(SF_IX_ASG, k);
+    if t == 0 || t >= MAX_TOK - 17 || t <= bs || t > be || be - t < 16 {
+        return 0;
+    }
+    if sf_ix_at(SF_IX_ASG, k + 1) != t + 11 {
+        return 0;
+    }
+    if k + 2 < ke && sf_ix_at(SF_IX_ASG, k + 2) <= be {
+        return 0;
+    }
+    let dt = sf_bd[t];
+    let db = sf_bd[bs];
+    if dt <= db || dt - db != 1 || !(sf_isp(t - 1, P_SEMI) || sf_isp(t - 1, P_LB) || sf_isp(t - 1, P_RB)) {
+        return 0;
+    }
+    if !sf_isp(t + 1, P_EQ) || sf_tk(t + 2) != TK_IDENT || sf_tv(t + 2) != x || !sf_isp(t + 3, P_PLUS) || !sf_isp(t + 5, P_SEMI) {
+        return 0;
+    }
+    if !sf_iskw(t + 6, S_IF) || sf_tk(t + 7) != TK_IDENT || sf_tv(t + 7) != x || !sf_isp(t + 8, P_EQEQ) || !sf_isp(t + 10, P_LB) {
+        return 0;
+    }
+    if sf_tk(t + 11) != TK_IDENT || sf_tv(t + 11) != x || !sf_isp(t + 12, P_EQ) || sf_tk(t + 13) != TK_NUM || sf_tv(t + 13) != 0 || !sf_isp(t + 14, P_SEMI) || !sf_isp(t + 15, P_RB) || sf_iskw(t + 16, S_ELSE) {
+        return 0;
+    }
+    let kv = 0;
+    if sf_tk(t + 4) == TK_NUM {
+        kv = sf_tv(t + 4);
+    } else if sf_tk(t + 4) == TK_IDENT && cn_def[sf_ts(t + 4)] {
+        kv = cn_val[sf_ts(t + 4)];
+    }
+    let cv = 0;
+    if sf_tk(t + 9) == TK_NUM {
+        cv = sf_tv(t + 9);
+    } else if sf_tk(t + 9) == TK_IDENT && cn_def[sf_ts(t + 9)] {
+        cv = cn_val[sf_ts(t + 9)];
+    }
+    if kv == 0 || cv < kv || cv % kv != 0 {
+        return 0;
+    }
+    sf_wrap_c = cv;
+    return kv;
+}
+
 // The current state at a loop's end (or a continue) against its candidate
 // invariant, join entries b..b+k: widen each bound it lies past (a low
 // bound to 0, a high one by sf_lw_up over the loop's tokens cs..be)
@@ -8575,6 +8641,16 @@ fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64, fv: u6
                     fail_at(1, 0);
                 }
                 sf_ijcap[ci] = eh + kf;
+            }
+            // Wrap caps: a ring index stepped by K from a multiple of K
+            // (its entry interval one value) stays at most C - K
+            // (sf_wrap_ok).
+            if kk == 0 {
+                let wk = sf_wrap_ok(cx, bs, be);
+                let wc = sf_wrap_c;
+                if wk != 0 && wc >= wk && sf_ijlo[ci] == eh && eh % wk == 0 && eh <= wc - wk {
+                    sf_ijcap[ci] = wc - wk;
+                }
             }
         }
         ci = ci + 1;
