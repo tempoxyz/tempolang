@@ -170,7 +170,7 @@ What the table says:
   L has to reach ~5 µs/tx to leave headroom. The largest pieces are its own store reads (the ring fill's 1.44, and the 4.83 with xe's intake), finalize and seal.
 - **1M is a serial problem.** L goes from 10.74 to 0.27 µs/tx. Execution, the fill and the emit leave L for lanes (10.5). L reads no state. Roots, commit and seal reach L only as one record per slice or per block. The network leaves L and the consensus thread.
 - **Sender recovery is a floor.** 7.1 µs/tx on 8-lane IFMA (section 8) is 7 cores at 1M, on every validator. It is a third of the 1M total.
-- **The protocol caps throughput before the node does.** The expiring-nonce ring holds 3M entries, so sustained TPS ≤ 3M / validity window (section 2). That is 300k at txgen's 10 s windows. The 300k bench needs windows shorter than 10 s. 1M needs windows ≤ 3 s (2 s for margin) or a larger ring, which is a protocol change.
+- **The protocol caps throughput before the node does.** The expiring-nonce ring holds 3M entries, so sustained TPS ≤ 3M / validity window (section 2). That is 300k at txgen's 10 s windows. The 300k bench needs windows shorter than 10 s. 1M needs windows ≤ 3 s (2 s for margin) or a larger ring, which is a protocol change. Sizing, costs and the options are in 10.9.
 
 ### 10.2 The read path
 
@@ -344,3 +344,34 @@ Today verification is sequential: 14.7-14.9 µs/tx on AWS (netbench_gap.md). dis
 | LAT50 (xe) | xe trailing disk3 M2f at 50k by 17-19% (block p50 ~345 against ~259 ms, X1) | 1. Find what sets xe's block p50 at 50k: the cadence or the build. 2. One-sender answer latency (47e11a2e's test) as a gate. 3. The 50k X1 cells rerun and verified |
 | IFACE (xe) | One writer per key across the tiers; the hand-over | 1. The phase-1 differential (STATE_FILES=disk3 against STATE_FILES=xe XE_COLD=disk3: every root and result identical) in the tests. 2. Phase 2: the general tier writes into xe's write set. 3. xe_st's regions in xe_mem's plan |
 | SCHED (xe) | Execution on L ≤ 2.0 (100k) and ≤ 0.8 (300k) µs/tx; the general tier | 1. The emit cut: 1.19 to ≤ 0.5 µs/tx. 2. transferWithMemo on the hot shape (55.5% of public-mix's transactions). 3. Footprint scheduling taken from the model to the kernel |
+
+### 10.9 The expiring-nonce ring
+
+**The rule.** NonceManager::check_and_mark_expiring_nonce (tempo crates/precompiles/src/nonce/mod.rs, TIP-1009, TIP-1093; examples/precompiles/nonce.tl, node/handler_ft.tl hd_ftn_mark) writes each expiring-nonce transaction's hash at ring[ptr] and advances ptr, wrapping at CAP = 3,000,000 (T11+; 300,000 before). The slot it overwrites holds the hash written CAP transactions earlier, and if that hash's valid_before is still after the block's timestamp the transaction is invalid (ExpiringNonceSetFull) and ptr stays. valid_before - now may be up to MAX_EXPIRY_SECS = 300.
+
+**The cap.** At a sustained R expiring transactions a second the ring comes round every CAP / R seconds, so every transaction needs valid_before - now ≤ CAP / R. With integer seconds (valid_before = floor(signing time) + W, block times floor of real time) a window of W s sustains exactly R ≤ CAP / W:
+
+| window W | sustained cap | margin at 200k / 500k / 1M |
+|---|---|---|
+| 300 s (the protocol's maximum) | 10,000 tx/s (TIP-1093's sizing) | none |
+| 25 s (public-mix preset) | 120,000 | none |
+| 10 s (tip20 preset) | 300,000 | 1.5x / none / none |
+| 4 s | 750,000 | 3.75x / 1.5x / none |
+| 3 s | 1,000,000 | 5x / 2x / 1.0x |
+| 2 s | 1,500,000 | 7.5x / 3x / 1.5x |
+
+Past the cap the ring does not degrade gracefully: the slot at ptr refuses every expiring transaction until its hash expires. One slot is enough, so the cap is set by the longest window in the last CAP transactions, not the mean: the protocol sustains 10k tx/s for any mix, and more only while no transaction in the ring used a window longer than CAP / R. scripts/engine/xe_nonce_cap.c simulates it: offered 1M tx/s at W = 2 with one transaction per million at 300 s accepts 7,944 tx/s (99.2% refused), and 200k at W = 10 with the same 1 ppm accepts 12,711 (Hand, N=1, 400M offered transactions in simulated time). 2D-nonce transactions do not touch the ring.
+
+**Options** (per-operation cost: xe_nonce_cap.c, one core, prefetch 16, THP, seen table of 8-byte cells as xe_kern.tl at load ≤ 0.36; Hand, N=3, indicative only, not a bench-box number):
+
+| option | entries | xe tables (seen cells + 32 B hash + 8 B expiry) | ns per transaction (delete + look up + insert) | consensus |
+|---|---|---|---|---|
+| (a) windows ≤ 6 s for 500k, ≤ 3 s for 1M (4 s and 2 s with margin): load.sh TXGEN_VALID_SECS | 3M | 178 MiB | 46.2-51.0 (2 s at 1M, 4 s at 500k, 10 s at 200k: 3.42 cells read) | none: the window is the client's choice; benchmark numbers then hold only for that workload |
+| (b) a larger ring: 1M x 10 s x 1.5 = 15M | 15M | 1,084 MiB | 39.1-39.9 (2^26 cells, load 0.22 after rounding up to 2^k: 2.66 cells) | a hard fork in every client (TIP-1093 did 300k to 3M): CAP decides which transactions are valid and where ptr wraps, so both change state roots. Growing is migration-free (the new slots are empty); shrinking is not |
+| (b) at 30M (1M x 20 s x 1.5) | 30M | 2,168 MiB | 40.4-40.8 | as above |
+| (b) sized for the maximum window: 1M x 300 s | 300M | ~12 GB + 8 GiB (est.) | (not run: past the Hand's 14 GB) | as above, and it does not fit the 24G cap with state |
+| (c) entries filed by expiry second (512 buckets), a bucket drained when the block time reaches it; refused only when CAP entries are live | 3M | 201 MiB | 32.4-35.1 (2.49 cells: the table holds only live hashes) | a new precompile layout and rule (a TIP and a hard fork). Sustains CAP / mean window and 1M at W = 2 with 1 ppm, 100 ppm and 1,000 ppm of 300 s windows (0 refused); its drains are one seen-slot clear per entry in the trie, as the ring's evictions are, so O(1) frees hold only for the node's own tables |
+
+Per-operation cost does not limit any option: 50 ns at 1M tx/s is 5% of one core, and partitioned by hash it spreads over the lanes (10.5). Memory beyond xe's tables is the state's 2 slots per entry (ring[i] and seen[h]): ~107 B per entry on Rust's disk (TIP-1093), 2 x 128 B key-table entries plus their 64 B index in xe over disk3 (docs/engine/xe_state_iface.md), ~640 B in memory tries (STORAGE.md's ~320 B a leaf, est.): 15M entries would take ~6-10 GB of the 24G in memory (est.), so (b) past ~15M does not fit.
+
+**Recommendation.** For the 200k, 500k and 1M milestones run txgen with W = 10, 4 and 2 s (load.sh TXGEN_VALID_SECS; 3 s at 1M if inclusion latency needs it, at no margin) and report the window with every number. Because the protocol sustains 10k tx/s whatever the mix, a production rate above that needs a protocol change, and (c) is the shape: a bigger ring (b) still stops at one 300 s window, and sized for 300 s at 1M it does not fit.

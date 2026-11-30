@@ -196,6 +196,7 @@ if [ "$mixed" = 1 ] && [ "$LOAD_MIX" = gas ]; then
   spec=$out/txgen/presets/$(basename "$spec")
   sed "s/^/storage: load $impl $ds $PRESET mix: /" "$out/mix-weights" >&2
 fi
+base_spec=$spec
 # A preset with fixtures in its setup runs once per node (header)
 if [ "$(tnu fixture-preset --preset "$PRESET" | tail -n 1)" = 1 ]; then
   PHASES=${PHASES:-cold}
@@ -241,6 +242,28 @@ cold)
   ;;
 *) sb_die "load: WORKLOAD is hot or cold" ;;
 esac
+# TXGEN_VALID_SECS (unset: the preset's own valid_for_secs, tip20's 10 s):
+# every expiring template's validity window, 1 to 30 s (txgen's bound), in an
+# overlay of the same name. The expiring-nonce ring (3,000,000 entries from
+# T11, TIP-1093) refuses a transaction while the slot at its pointer holds a
+# hash not yet expired, so expiring traffic sustains at most 3,000,000 /
+# window tx/s: 300k at 10 s, 750k at 4 s, 1.5M at 2 s (docs/ENGINE.md
+# section 10). A TPS past that for the window is reported, not refused.
+win=$(awk '/^[[:space:]]+valid_for_secs:/ { v = $2 + 0; if (v > m) m = v } END { print m + 0 }' "$base_spec")
+if [ -n "${TXGEN_VALID_SECS:-}" ]; then
+  case $TXGEN_VALID_SECS in *[!0-9]*) sb_die "load: TXGEN_VALID_SECS must be a whole number of seconds" ;; esac
+  [ "$TXGEN_VALID_SECS" -ge 1 ] && [ "$TXGEN_VALID_SECS" -le 30 ] || sb_die "load: TXGEN_VALID_SECS must be 1 to 30 (txgen's bound)"
+  vt=$(awk '/^[^[:space:]#]/ { t = ($0 ~ /^templates:/) } t && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { n = $1; sub(/:$/, "", n) }
+    t && n != "" && /^[[:space:]]+valid_for_secs:/ { print n; n = "" }' "$base_spec")
+  [ -n "$vt" ] || sb_die "load: TXGEN_VALID_SECS: no template of $base_spec sets valid_for_secs"
+  mkdir -p "$out/valid"
+  { printf 'include:\n  - %s\nmerge:\n  templates:\n' "$spec"
+    for t in $vt; do printf '    %s:\n      valid_for_secs: %s\n' "$t" "$TXGEN_VALID_SECS"; done; } > "$out/valid/$(basename "$spec")"
+  spec=$out/valid/$(basename "$spec"); win=$TXGEN_VALID_SECS
+  echo "storage: load $impl $ds $PRESET: valid_for_secs $win ($(echo $vt))" >&2
+fi
+[ "$win" = 0 ] || [ $((TPS * win)) -le 3000000 ] ||
+  echo "storage: load $impl $ds: TPS=$TPS x valid_for_secs=$win exceeds the expiring-nonce ring's 3,000,000 entries: expiring transactions sustain at most $((3000000 / win)) tx/s (ExpiringNonceSetFull past it); TXGEN_VALID_SECS=$((3000000 / TPS)) or less fits" >&2
 LOAD_ACCOUNTS=${LOAD_ACCOUNTS:-1000}
 [ $((2 * TXGEN_PIPES * LOAD_ACCOUNTS)) -le ${LOAD_FUNDED:-${SIGNABLE:-10000}} ] ||
   sb_die "load: 2 * TXGEN_PIPES * LOAD_ACCOUNTS exceeds the dump's ${LOAD_FUNDED:-${SIGNABLE:-10000}} funded senders"
