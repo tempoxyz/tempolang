@@ -101,6 +101,12 @@ build() { # build <state> <out>
 }
 [ -n "${VAL:-}" ] || { VAL=$W/val_xe; build xe "$VAL"; }
 [ -n "${REF:-}" ] || { REF=$W/val_full; build full "$REF"; }
+# NEG=1: the canary slot runs a test build (CANARIES=1 links xe's canaries,
+# src-tl/tests/xe_canary.tl; a plain node build ignores TL_XE_CANARY since #837)
+if [ "${NEG:-0}" = 1 ] && [ -z "${VALC:-}" ]; then
+  VALC=$W/val_xe_canary
+  CANARIES=1 STATE_FILES=xe sh scripts/node-devnet/build-validator.sh seed/tlc "$VALC" > "$VALC.log" 2>&1 || { tail -n 5 "$VALC.log"; die "FAIL build xe CANARIES=1"; }
+fi
 one() { # one <out> <files under src-tl>: build0 with the seed compiler
   local o=$1; shift
   for x in "$@"; do cat "src-tl/$x"; printf '\n\034'; done | seed/tlc build0 > "$o" && chmod +x "$o"
@@ -133,9 +139,9 @@ tlnet_lock
 for i in $SLOTS; do
   : > "$W/m$i"
   { echo "M $W/m$i"; echo "H $((B + i))"; echo "G *"; echo "K $VAL_K"; cat "$W/g.lines"; } > "$W/in$i"
-  XENV=; [ "${NEG:-0}" != 1 ] || [ "$i" != "$NEG_SLOT" ] || XENV=TL_XE_CANARY=1
+  XENV=; BIN=$VAL; [ "${NEG:-0}" != 1 ] || [ "$i" != "$NEG_SLOT" ] || { XENV=TL_XE_CANARY=1; BIN=$VALC; }
   # shellcheck disable=SC2086
-  setsid env $VAL_ENV $XE_ADD $XENV "$VAL" "8${i}00" "$(cat "$W/key$i")" "$W/share$i" "$G" 100000 "$W/j$i" 2000 0 < "$W/in$i" >> "$W/o$i" 2>> "$W/e$i" &
+  setsid env $VAL_ENV $XE_ADD $XENV "$BIN" "8${i}00" "$(cat "$W/key$i")" "$W/share$i" "$G" 100000 "$W/j$i" 2000 0 < "$W/in$i" >> "$W/o$i" 2>> "$W/e$i" &
   PIDS="$PIDS $!"
 done
 rpc() { curl -sf -m 30 -X POST -H 'content-type: application/json' --data-binary @- "http://127.0.0.1:$1"; }
