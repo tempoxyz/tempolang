@@ -1713,7 +1713,7 @@ fn xsl_val(k: u64, p: u64, l: u64) -> u64 {
 // Transaction k of the next block in any other shape: its raw bytes, its
 // receipt's encoding (ql bytes at q, as the node puts it in the receipts
 // trie), its gas used and its receipt's bloom (ORed into the block's now).
-@span(bloom, 256) fn xsl_put_gen(k: u64, raw: u64, rl: u64, q: u64, ql: u64, gas: u64, bloom: u64) -> u64 {
+@insns(830) @span(bloom, 256) fn xsl_put_gen(k: u64, raw: u64, rl: u64, q: u64, ql: u64, gas: u64, bloom: u64) -> u64 {
     if k >= XSL_MAXN || ql == 0 || ql > XSL_VMAX || gas > 0xffffffff || xsl_val(k, raw, rl) != 0 {
         xsl_bad = 1;
         return XSL_E_PUT;
@@ -1797,6 +1797,6 @@ fn xsl_val(k: u64, p: u64, l: u64) -> u64 {
 
 // Hot receipt k of the last xsl_block at b[off..] of the cap-byte span b:
 // its length.
-@span(b, cap) fn xsl_receipt(k: u64, b: u64, cap: u64, off: u64) -> u64 {
+@insns(2560) @span(b, cap) fn xsl_receipt(k: u64, b: u64, cap: u64, off: u64) -> u64 {
     return xsl_rput(k, b, cap, off, xsl_rlen(k));
 }

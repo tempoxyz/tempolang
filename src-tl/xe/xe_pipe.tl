@@ -405,7 +405,7 @@ fn xpp_extra() -> u64 {
 
 // Ref r's block item: its raw bytes as a typed tx's string, or a legacy
 // one's list as it is. Its length.
-fn xpp_item_len(r: u64) -> u64 {
+@insns(220) fn xpp_item_len(r: u64) -> u64 {
     let x = xe_src_rec(r);
     let n = xr_raw_len(x);
     if n == 0 || n > XSV_RAWC {
@@ -419,7 +419,7 @@ fn xpp_item_len(r: u64) -> u64 {
     return xpp_hlen_of(n) + n;
 }
 
-fn xpp_item(r: u64) -> u64 {
+@insns(9800) fn xpp_item(r: u64) -> u64 {
     let x = xe_src_rec(r);
     let n = xr_raw_len(x);
     if n == 0 || n > XSV_RAWC {
@@ -604,7 +604,7 @@ fn xe_sel_take(ts_ms: u64, view: u64) -> XeSelected {
 }
 
 // Ref i of the selection (xpp_refs; halts past it).
-fn xpp_ref(i: u64) -> u64 {
+@insns(55) fn xpp_ref(i: u64) -> u64 {
     return xe_ld32(mem_sl(bufaddr(xpp_refs), XPP_REFB, wmul(i, 4), 4));
 }
 
@@ -745,7 +745,7 @@ fn xpp_hints(b: u64) -> u64 {
 
 // Kept receipt k's status and gas used as a result word (1 when the RPC
 // keeps no receipts: kept 0).
-fn xpp_result(kept: u64, k: u64) -> u64 {
+@insns(570) fn xpp_result(kept: u64, k: u64) -> u64 {
     if kept == 0 || k >= IMP_MAX_TX {
         return 1;
     }

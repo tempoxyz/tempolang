@@ -1057,7 +1057,11 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 // shift, then insert). Callers run transactions through this (or, as
 // xe_batch, check XM_SPEND after xe_tx the same way), never through xe_tx
 // alone: until it is done the seen table may be mid-shift.
-@total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx1(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
+// Budget: the static bound rounded up, the largest over the builds that
+// link it (at aca1aa76's compiler: 9,444 in the node's xe build, 6,558 in
+// the kernel bench and tests): xe_tx and the XM_SPEND check, xe_seen_fix
+// an @event (its uncapped probes are not budgeted).
+@insns(9600) @total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx1(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
     let o = xe_tx(m, r, res, w, wo);
     if load64(m + XE_MISC + XM_SPEND) != 0 {
         return xe_seen_fix(m, r, res, w, wo, o);
@@ -1065,8 +1069,12 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
     return o;
 }
 
-// xe_tx1's off path (o: xe_tx's return), counted in XM_SRUN.
-@total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_seen_fix(m: u64, r: u64, res: u64, w: u64, wo: u64, o: u64) -> u64 {
+// xe_tx1's off path (o: xe_tx's return), counted in XM_SRUN. An @event:
+// it follows runs to their end (xe_seen_find, xe_seen_put, xe_seen_drun),
+// which nothing caps (hashes ground to one home build them; the hot
+// probes' comment puts a probe past XE_SK cells at about one transaction
+// in 3.6 million), so xe_tx1's and xe_batch's budgets count it 0.
+@event("probe overflow: counted, not budgeted") @total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_seen_fix(m: u64, r: u64, res: u64, w: u64, wo: u64, o: u64) -> u64 {
     let mi = m + XE_MISC;
     store64(mi + XM_SRUN, wadd(load64(mi + XM_SRUN), 1));
     let wn = o;
@@ -1115,7 +1123,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 }
 
 // Prefetch the three lines of the record at r xe_tx reads (lines 0-2).
-@total @span(r, XR_SZ) fn xe_pf_rec(r: u64) -> u64 {
+@insns(20) @total @span(r, XR_SZ) fn xe_pf_rec(r: u64) -> u64 {
     prefetch(r);
     prefetch(r + 64);
     prefetch(r + 128);
@@ -1124,7 +1132,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 
 // Prefetch what xe_tx will read for the record at r (XR): the three
 // balance cells, the recipient's flags and the seen cell of its hash.
-@total @span(m, XE_BYTES, r, XR_SZ) fn xe_pf_tx(m: u64, r: u64) -> u64 {
+@insns(90) @total @span(m, XE_BYTES, r, XR_SZ) fn xe_pf_tx(m: u64, r: u64) -> u64 {
     let a0 = load64(r + XR_IDX);
     let s = a0 & 4294967295;
     let t = a0 >> 32;
@@ -1149,7 +1157,7 @@ const XE_PFR_K = 1;
 
 // Prefetch the seen cell of the hash in ring slot p (the one evicted when
 // the pointer reaches it).
-@total @span(m, XE_BYTES) @pre(p < XE_RN) fn xe_pf_ring(m: u64, p: u64) -> u64 {
+@insns(55) @total @span(m, XE_BYTES) @pre(p < XE_RN) fn xe_pf_ring(m: u64, p: u64) -> u64 {
     let h0 = load64(m + XE_RING + 32 * p);
     let c = m + XE_SEEN + 8 * ((h0 >> 22) & XE_SMASK);
     prefetch(c);
@@ -1176,7 +1184,10 @@ const XE_PFR_K = 1;
 // their record's three lines 3 * pf ahead (the state prefetch reads lines
 // 0 and 2; 3 * pf measured ahead of 2 * pf on the Hand, interleaved runs).
 // The write set goes to w (XE_WSB bytes). Returns its length.
-@refines(rx_ref_tx, rx_abs) @total @span(m, XE_BYTES, slab, ns * XR_SZ, refs, nr * 4, res, nr * XE_RES, w, XE_WSB) @pre(n <= XE_BATCH && pf <= 64) fn xe_batch(m: u64, slab: u64, ns: u64, refs: u64, nr: u64, i0: u64, n: u64, res: u64, w: u64, pf: u64) -> u64 {
+// Budget: linear in n, the static bound rounded up (at aca1aa76's
+// compiler: 41 + 9,733 * n in the node's xe build, 41 + 6,825 * n in the
+// kernel bench and tests; xe_seen_fix an @event, as in xe_tx1).
+@insns(50 + 9900 * n) @refines(rx_ref_tx, rx_abs) @total @span(m, XE_BYTES, slab, ns * XR_SZ, refs, nr * 4, res, nr * XE_RES, w, XE_WSB) @pre(n <= XE_BATCH && pf <= 64) fn xe_batch(m: u64, slab: u64, ns: u64, refs: u64, nr: u64, i0: u64, n: u64, res: u64, w: u64, pf: u64) -> u64 {
     let wo = 0;
     if i0 >= nr || n > nr - i0 {
         rt_fatal(98);                    // positions outside the block

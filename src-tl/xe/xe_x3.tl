@@ -442,11 +442,11 @@ var x3_sadm: [u64; 256];           // 1: admission completed the record (x3_adm)
 }
 
 // Hot position i's scratch and result cell.
-@span(return, X3_TS) @pre(i < PR_MAXTX) fn x3_tsp(i: u64) -> u64 {
+@insns(40) @span(return, X3_TS) @pre(i < PR_MAXTX) fn x3_tsp(i: u64) -> u64 {
     return mem_sl(x3_tsm(), X3_TSB, X3_TS * i, X3_TS);
 }
 
-@span(return, XE_RES) @pre(i < PR_MAXTX) fn x3_cell(i: u64) -> u64 {
+@insns(40) @span(return, XE_RES) @pre(i < PR_MAXTX) fn x3_cell(i: u64) -> u64 {
     return mem_sl(x3_resm(), X3_RESB, XE_RES * i, XE_RES);
 }
 
@@ -455,7 +455,7 @@ var x3_sadm: [u64; 256];           // 1: admission completed the record (x3_adm)
 }
 
 // The record at block position k of the selection (xpp_refs).
-@span(return, XR_SZ) fn x3_rec(k: u64) -> u64 {
+@insns(110) @span(return, XR_SZ) fn x3_rec(k: u64) -> u64 {
     if k >= PR_MAXTX {
         rt_fatal(98);
     }
@@ -734,7 +734,7 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
 // fields, the sender among them, kept), its signing payload and signature
 // staged in slot c. 0 when it is a hot transfer or transferWithMemo, else
 // x3_why's reason (marked not hot).
-@pre(c < XE_KB) fn x3_walk(c: u64, ref: u64, hf: u64) -> u64 {
+@insns(79500) @pre(c < XE_KB) fn x3_walk(c: u64, ref: u64, hf: u64) -> u64 {
     let x = xe_src_rec(ref);
     let n = xr_raw_len(x);
     if n < 2 || n > XFE_MAXRAW || n > XSV_RAWC {
@@ -1773,7 +1773,7 @@ fn x3_blk(ts: u64) -> u64 {
 }
 
 // Cell (t, i) written by the segment: listed once a block.
-@pre(t < XE_NTOK && i < XI_MAX) fn x3_dirty(t: u64, i: u64) -> u64 {
+@insns(920) @pre(t < XE_NTOK && i < XI_MAX) fn x3_dirty(t: u64, i: u64) -> u64 {
     let a = x3_ar(i);
     if load64(a + X3_ADS + 8 * t) == x3_ser {
         return 0;
@@ -2342,7 +2342,7 @@ fn x3_order(n: u64) -> u64 {
 
 // The x3_why reason of a kernel status st (with its XE_SLOW case sub, the
 // record's cases 1, 6 and 10 resolved as xe_nb.tl xe_slow_case does).
-@span(r, XR_SZ) fn x3_kwhy(r: u64, st: u64, sub: u64) -> u64 {
+@insns(2600) @span(r, XR_SZ) fn x3_kwhy(r: u64, st: u64, sub: u64) -> u64 {
     let c = sub;
     if st == XE_SLOW && (sub == 1 || sub == 6 || sub == 10) {
         let a0 = load64(r + XR_IDX);

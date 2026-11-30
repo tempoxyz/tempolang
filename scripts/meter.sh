@@ -162,6 +162,14 @@ clf=$(sed -n 's/^cryptolane \([0-9]*\) functions.*/\1/p' "$T/cryptolane")
 cll=$(sed -n 's/^trusteddir crypto functions [0-9]* lines \([0-9]*\)$/\1/p' "$T/sum")
 [ -n "$cll" ] || cll=0
 echo "crypto lane: $(sed 's/^cryptolane //' "$T/cryptolane"); src-tl/crypto trusted lines $cll"
+# Speed gates (docs/TYPES_LEDGER.md, "proofs to speed"): functions of
+# xe's files (src-tl/xe/*.tl, the leader's per-transaction path) whose
+# instruction count tl0c bounds on every build (@insns, tl0c/cost.tl: a
+# change that grows one past its budget does not compile) or that state an
+# assumed cost (@cost)
+sgates=$(cat src-tl/xe/*.tl | grep -c '@insns(\|@cost(' || :)
+xefns=$(cat src-tl/xe/*.tl | grep -c '^[^/]*\bfn [a-z_0-9]*(' || :)
+echo "speed gates: $sgates of $xefns xe/ functions with @insns or @cost"
 # the intrinsics the checker trusts: the registry's entries, or until it
 # exists the builtin symbols tl0c/lex.tl declares from S_EXIT to S_NW_LAST
 reg=src-tl/tl0c/intrinsics.tl
@@ -264,6 +272,12 @@ elif [ "$clf" -gt "$cwf" ] || [ "$cll" -gt "$cwl" ]; then
 elif [ "$clf" -lt "$cwf" ] || [ "$cll" -lt "$cwl" ]; then
     echo "meter: note: the crypto lane has $clf @trusted functions, src-tl/crypto $cll trusted lines, below the ratchet's $cwf and $cwl: lower it in $doc"
 fi
+# the speed-gate ratchet: xe/ functions with a static budget may not drop
+swant=$(sed -n 's/^Speed-gate ratchet: xe\/ functions with @insns or @cost >= \([0-9]*\).*/\1/p' "$doc" | head -1)
+if [ -n "$swant" ] && [ "$sgates" -lt "$swant" ]; then
+    echo "meter: FAIL: $sgates xe/ functions carry @insns or @cost, below the speed-gate ratchet's $swant ($doc): budget the function again, or lower the ratchet there with a reason" >&2
+    ok=1
+fi
 sed -n '/<!-- trusted:begin -->/,/<!-- trusted:end -->/p' "$doc" | grep '^| `' > "$T/doc_rows" || :
 if ! cmp -s "$T/rows" "$T/doc_rows"; then
     echo "meter: FAIL: the @trusted functions differ from $doc's trusted table (< source, > doc):" >&2
@@ -317,5 +331,5 @@ if [ -n "$rsteps" ]; then
     [ $rok = 0 ] || ok=1
 fi
 [ $ok = 0 ] && echo "meter: ok: $nleg @legacy; files <= $wleg"
-[ $ok = 0 ] && echo "meter: ok: checked $((share / 10)).$((share % 10))% >= $((want / 10)).$((want % 10))%, deterministic $dhave >= ${dwant:-0} lines, trusted $tfn <= $twf functions, $tln <= $twl lines, intrinsics $nint <= $iwant, trusted table current"
+[ $ok = 0 ] && echo "meter: ok: checked $((share / 10)).$((share % 10))% >= $((want / 10)).$((want % 10))%, deterministic $dhave >= ${dwant:-0} lines, trusted $tfn <= $twf functions, $tln <= $twl lines, intrinsics $nint <= $iwant, speed gates $sgates >= ${swant:-0}, trusted table current"
 exit $ok
