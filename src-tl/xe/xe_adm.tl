@@ -199,6 +199,7 @@ enum XadRej {
     // xe_in.tl's own verdicts, in the same flags byte:
     Incl, // the head shows it included (pl_admit's replay error)
     Fwd, // today's path decided this transaction before
+    Wait, // not a verdict: admission's process parked the record (its sender's balance not published yet) and writes the verdict into its entry later
 }
 const XAD_NOIX = 4294967294;   // xe_adm_idx answers at or above it carry no index (XAI_SLOW, XR_NOIDX)
 const XAD_DKX = 4294967296;    // debit keys of senders with no index: XAD_DKX + a fold of the address
