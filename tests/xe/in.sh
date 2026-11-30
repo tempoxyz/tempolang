@@ -147,12 +147,13 @@ done
 if cat "$W/xe/lone.out" "$W/xe/lone.err" 2> /dev/null | grep -q '^node: mpool '; then echo "xe_in: FAIL xe: a mempool process ran"; fail=1
 else echo "xe_in: xe: no mempool process: ok"; fi
 for t in xe full; do
-  [ -s "$W/$t/lone.ps" ] && echo "xe_in: $t processes (pid ppid rss_kB name pss_kB): $(awk '{ printf "%s%s", s, $0; s = "; " }' "$W/$t/lone.ps")"
+  [ -s "$W/$t/lone.ps" ] && echo "xe_in: $t processes (pid ppid rss_kB name pss_anon_kB): $(awk '{ printf "%s%s", s, $0; s = "; " }' "$W/$t/lone.ps")"
 done
 if [ -s "$W/xe/lone.ps" ]; then
-  # the largest PSS but the validator's own under a quarter of it
+  # the largest anonymous PSS (in_send.sh) but the validator's own under a
+  # quarter of it: no other process holds a copy of the state
   awk -v v="$(head -n 1 "$W/xe/lone.ps" | cut -d' ' -f1)" '$1 == v { m = $5 } $1 != v && $5 > o { o = $5 } END { exit !(m > 0 && o * 4 < m) }' "$W/xe/lone.ps" \
-    && echo "xe_in: xe: one process holds the state: ok" || { echo "xe_in: FAIL xe: another process's PSS is a quarter of the validator's or more"; fail=1; }
+    && echo "xe_in: xe: one process holds the state: ok" || { echo "xe_in: FAIL xe: another process's anonymous PSS is a quarter of the validator's or more"; fail=1; }
 fi
 # the footprints (src-tl/xe/xe_fp.tl, docs/engine/xe_state_iface.md
 # "Footprints"): the leader owns xe's key table here, so every general

@@ -430,11 +430,26 @@ var xsn_mapped: u64;
     return 0;
 }
 
-// Admission's process, after its fork: the seams read the caches.
+// Admission's process, after its fork: the seams read the caches. Their
+// page tables first: a forked child has none over a shared mapping, so its
+// first read of each 4 KiB of the seen and mempool tables and the balance
+// cells would fault (xe_mem.tl xm_attach); the pages exist (xsn_ap_map
+// prefaulted them), so this maps them and allocates nothing.
 fn xsn_ap_on() -> u64 {
     if xsn_seen0 == 0 || xsn_bal0 == 0 || xsn_tok0 == 0 {
         return 1;
     }
+    xo_populate(mem_sl(xsn_seen0, XSN_SEENB, 0, XSN_SEENB), XSN_SEENB);
+    if xsn_mp0 != 0 {
+        xo_populate(mem_sl(xsn_mp0, XSN_SEENB, 0, XSN_SEENB), XSN_SEENB);
+    }
+    // the balance cells a 4 KiB page (64 cells) at a time
+    let i = 0;
+    while i < xsn_baln fuel 67108864 {
+        xo_populate(xsn_balc(i), 64);
+        i = i + 64;
+    }
+    xo_populate(mem_sl(xsn_tok0, XSN_TOKB, 0, XSN_TOKB), XSN_TOKB);
     xsn_ap = 1;
     return 0;
 }

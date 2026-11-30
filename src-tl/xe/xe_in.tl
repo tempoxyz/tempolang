@@ -481,6 +481,8 @@ fn xin_achild(pp: u64) -> u64 {
     // page tables over the shared regions it reads and writes (a forked
     // child has none: xe_mem.tl xm_attach)
     xm_attach((1 << XM_R_RECS) | (1 << XM_R_FP) | (1 << XM_R_AIX));
+    // and over the control page (xsn_ap_on does the seams' caches)
+    xo_populate(xin_ctlp(), 4096);
     xe_adm_open();
     xe_adm_tfix();
     if xe_adm_part(0, XIN_ALO, 0, XIN_FPA) != 0 || xsn_ap_on() != 0 {

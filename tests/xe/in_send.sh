@@ -172,11 +172,14 @@ if [ -n "$first" ]; then
   done < "$PFX.first"
 fi
 echo "$hn $mb $nr $mr" > "$PFX.keep"
-# the validator's processes (its session: setsid), each one's RSS and PSS
-# (kB, /proc/<pid>/smaps_rollup) and name, into $PFX.ps
+# the validator's processes (its session: setsid), each one's RSS and
+# anonymous PSS (kB, /proc/<pid>/smaps_rollup Pss_Anon: its private pages
+# and its share of copy-on-write ones, not the shared mappings every
+# process maps, such as admission's caches, rings and pool) and name, into
+# $PFX.ps
 if [ -n "$VPID" ]; then
   for p in $(ps -o pid= --sid "$VPID" 2> /dev/null); do
-    pss=$(awk '$1 == "Pss:" { print $2 }' "/proc/$p/smaps_rollup" 2> /dev/null)
+    pss=$(awk '$1 == "Pss_Anon:" { print $2 }' "/proc/$p/smaps_rollup" 2> /dev/null)
     echo "$p $(ps -o ppid=,rss=,comm= -p "$p" 2> /dev/null | awk '{ print $1, $2, $3 }') ${pss:-0}"
   done > "$PFX.ps"
 fi
