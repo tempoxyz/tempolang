@@ -75,6 +75,7 @@ var x3v_n_blk: u64;
 var x3v_n_hot: u64;
 var x3v_n_gen: u64;
 var x3v_n_keep: u64;
+var x3v_kp: u64;                  // 1: this import only follows the cache (x3v_keep: no kernel run)
 var x3v_n_drop: u64;
 var x3v_n_bad: u64;
 var x3v_n_fall: u64;
@@ -427,11 +428,15 @@ fn xe_vfy_begin(hdr: u64) -> u64 {
     x3_vm = 0;
     x3_arm = 0;
     xe_init();
-    if xe_mode != 3 || xpp_busy == 1 || x3v_enabled() == 0 {
+    if xe_mode != 3 || xpp_busy == 1 {
         return 0;
     }
-    if xe_x4 == 1 {
-        x3v_n_fall = wadd(x3v_n_fall, 1);   // TL_XE=4's sealer takes the leader's receipts only (xe_x4.tl): TL_XE=3 alone
+    let en = x3v_enabled();
+    if en == 0 || xe_x4 == 1 {
+        if en == 1 {
+            x3v_n_fall = wadd(x3v_n_fall, 1);   // TL_XE=4's sealer takes the leader's receipts only (xe_x4.tl): TL_XE=3 alone
+        }
+        x3v_keep(hdr);               // the cache follows the block, its segment 0
         return 0;
     }
     x3_init();
@@ -442,6 +447,62 @@ fn xe_vfy_begin(hdr: u64) -> u64 {
     let h = x3v_begin(hdr);
     x3v_u = wadd(x3v_u, wsub(imp_now_us(), t0));
     return h;
+}
+
+// Without the kernel's verify (TL_XE_VERIFY off, or TL_XE=4): a peer's
+// block on the block the cache reflects (x3_tag) is imported with the cache
+// live and a segment of 0, as a proposal with no hot segment is
+// (xe_x3.tl x3_keep0): the import's xe_hot_put sets the journal's mark at
+// the block's start, and xe_vfy_end follows the block's ring slots and
+// journal (x3_after1) and tags the cache with it. So a validator that does
+// not lead every block keeps a warm cache, and under TL_XE=4 exact ring
+// and seen tables (x4_covered), across the blocks others build; it drops
+// them only when it proposes on a block the cache does not reflect. The
+// import's plain verify branch only, the cache's own fork (x3_fk) and
+// ring pointer the node's; otherwise nothing (the cache keeps its tag).
+fn x3v_keep(hdr: u64) -> u64 {
+    if x3_valid == 0 || x3_live == 1 {
+        return 0;
+    }
+    if imp_px_w != 0 || imp_pa_on != 0 || imp_rq == 1 || imp_wb_tx == 1 || imp_build != 0 {
+        return 0;
+    }
+    let ts = imp_u(hdr, I_TIMESTAMP);
+    let hf = imp_hf_at(ts);
+    let fk = na_tempo(hf);
+    if fork_before(fk, Fork.T12) || fork_after(fk, Fork.T15) || gas_zone != 0 || hf_num(hf) >= 4294967296 || fork_isnt(fk, x3_fk) {
+        return 0;
+    }
+    let inner = imp_inner(hdr);
+    let pf = fld(inner, I_PARENT);
+    if pool_l(pf) != 32 || mem_eq(bufaddr(x3_tag), pool_span(pf, 32), 32) == 0 {
+        return 0;
+    }
+    if x3_node_ptr() != load64(xe_misc() + XM_PTR) {
+        return 0;
+    }
+    let cn = x3_s(X3_SCN);
+    hd_zero(cn, 32);
+    let bfl = fld(inner, I_BENEFICIARY);
+    if pool_l(bfl) == 20 {
+        mem_copy(mem_sl(cn, 32, 12, 20), pool_span(bfl, 20), 20);
+    }
+    x3_blk_at(ts, imp_u(hdr, I_BASE_FEE), imp_u(hdr, I_GAS_LIMIT));
+    x3_h = 0;
+    x3_m = 0;
+    x3_cut = 0;
+    x3_gas = 0;
+    x3_jset = 0;
+    x3_l_rfn = 0;
+    x3_l_fill = 0;
+    x3_l_inv = 0;
+    x3_l_ring = 0;
+    x3v_nb = 0;
+    x3_vm = 1;
+    x3_live = 1;
+    x3_arm = 1;                      // the import's xe_hot_put sets the journal's mark (h 0)
+    x3v_kp = 1;
+    return 0;
 }
 
 fn x3v_begin(hdr: u64) -> u64 {
@@ -546,6 +607,11 @@ fn x3v_begin(hdr: u64) -> u64 {
             mem_copy(bufaddr(x3_tag), bufaddr(imp_hash), 32);
             x3_valid = 1;
             x3v_n_keep = wadd(x3v_n_keep, 1);
+            if x3v_kp == 1 {
+                x3_n_keep = wadd(x3_n_keep, 1);
+            }
+        } else {
+            x3_valid = 0;            // the catch-up stopped part way: the arenas are neither block's
         }
     } else if e != 0 && h > 0 {
         x3v_n_bad = wadd(x3v_n_bad, 1);
@@ -561,6 +627,7 @@ fn x3v_begin(hdr: u64) -> u64 {
     x3_live = 0;
     x3_vm = 0;
     x3_vskip = 0;
+    x3v_kp = 0;
     let t1 = imp_now_us();
     x3v_u = wadd(x3v_u, wsub(t1, t0));
     if x3v_log == 1 {

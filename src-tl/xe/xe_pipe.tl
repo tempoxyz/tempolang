@@ -570,6 +570,9 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     if vt_build_maxtx > 0 && vt_build_maxtx < cap {
         cap = vt_build_maxtx;
     }
+    if vt_build_empty == 1 {
+        cap = 0;                     // (drivers: NB_EMPTY's empty block)
+    }
     let glim = wmul(imp_p_gas_limit, PR_GAS_OVER);
     let budget = wsub(PR_CAP - 65536, vt_extra_n);
     let sum = 0;

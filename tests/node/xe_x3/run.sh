@@ -31,6 +31,12 @@
 #   decoy  txg with NB_DECOY=3 (a decoy proposal on the same parent in
 #          another view before every third block, never finalized): the
 #          cache is dropped and filled again (x3_drop > 0)
+#   empty  txg with NB_EMPTY=3 (every third block proposed empty: no hot
+#          segment): the cache follows the empty blocks (x3_keep > 0, xe_x3.tl
+#          x3_keep0) and is never dropped (x3_drop 0), so under TL_XE=4 the
+#          ring stays exact across them (x4_cov > 0, no fill read)
+#   empmix mix with NB_EMPTY=3: the same, the general transactions' writes
+#          before and after the empty blocks refreshed (x3_inv > 0)
 #   cut    txg with a block gas limit of 2,000,000: the block ends inside
 #          the hot segment (x3_cut > 0), the rest back to the queue
 #   t15    TXG=1 ZMIX "45 55 0 0" on val_full's genesis with T14 and T15 at
@@ -125,14 +131,16 @@ gsn_gen() {
   [ -n "$sk" ] || return 1
   gzip -dc tests/node/val_full/genesis.json.gz | jq --arg k "$sk" '.alloc["0x4e4f4e4345000000000000000000000000000000"].storage = {($k): "0x10000000000"}' > "$W/genesis-seen.json"
 }
-for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm rpl gcl gpf gsn r3 r3mix}; do
-  acc=800; per=2; txg=1; mix=1; zmix=; decoy=0; gl=4000000000; ring=0; live=0; noacct=0; accts=; bms=500; feed=0; rpl=; r3=0; cold=0
+for inp in ${X3_ONLY:-txg mix memo decoy empty empmix cut t15 t15mix cap noacct evt evf evm rpl gcl gpf gsn r3 r3mix}; do
+  acc=800; per=2; txg=1; mix=1; zmix=; decoy=0; empty=0; gl=4000000000; ring=0; live=0; noacct=0; accts=; bms=500; feed=0; rpl=; r3=0; cold=0
   gen=tests/node/val_full/genesis.json.gz; check=1
   case $inp in
     txg) ;;
     mix) acc=600; per=3; txg=0; mix="1 1 1 1 30 1" ;;
     memo) zmix="0 1 0 0" ;;
     decoy) decoy=3 ;;
+    empty) empty=3 ;;
+    empmix) acc=600; per=3; txg=0; mix="1 1 1 1 30 1"; empty=3 ;;
     cut) gl=2000000 ;;
     t15) zmix="45 55 0 0"; gen=$W/genesis-t15.json ;;
     t15mix) acc=600; per=3; txg=0; mix="1 1 1 1 30 1"; gen=$W/genesis-t15.json ;;
@@ -149,7 +157,7 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
     r3mix) acc=600; per=3; txg=0; mix="1 1 1 1 30 1"; r3=1 ;;
     *) f "unknown input $inp"; continue ;;
   esac
-  export NB_MAXTX=150 NB_DECOY=$decoy TL_NB_RING=$ring TL_NB_RING_LIVE=$live TL_NB_NOACCT=$noacct TL_XE3_COLD=$cold
+  export NB_MAXTX=150 NB_DECOY=$decoy NB_EMPTY=$empty TL_NB_RING=$ring TL_NB_RING_LIVE=$live TL_NB_NOACCT=$noacct TL_XE3_COLD=$cold
   if [ -n "$accts" ]; then export TL_XE_ACCTS=$accts; else unset TL_XE_ACCTS; fi
   # r3: the builder linked with r3's roots (its own binary: bench.sh's
   # -r3), the validator on its mpt_mem roots
@@ -176,6 +184,10 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
   case $inp in
     txg|memo|t15|noacct|r3) [ "$(kv x3_gen "$r")" = 0 ] || f "$inp: x3_gen=$(kv x3_gen "$r"), every transaction should be hot" ;;
     mix|t15mix|cap|r3mix) v=$(kv x3_inv "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_inv=$v (want > 0)" ;;
+    empty|empmix) v=$(kv x3_keep "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_keep=$v (want > 0: the cache follows the empty blocks)"
+         [ "$(kv x3_drop "$r")" = 0 ] || f "$inp: x3_drop=$(kv x3_drop "$r") (want 0: an empty block does not drop the cache)"
+         if [ $inp = empmix ]; then v=$(kv x3_inv "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_inv=$v (want > 0)"; fi
+         echo "xe_x3: $inp: x3_keep=$(kv x3_keep "$r") x3_drop=$(kv x3_drop "$r")" ;;
     decoy) v=$(kv x3_drop "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_drop=$v (want > 0)" ;;
     cut) v=$(kv x3_cut "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_cut=$v (want > 0)" ;;
     rpl) v=$(kv x3_why "$r" | tr ',' '\n' | sed -n 's/^56://p'); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: no replay refused (x3_why=$(kv x3_why "$r"))"
