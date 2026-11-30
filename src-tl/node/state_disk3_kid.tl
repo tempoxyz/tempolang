@@ -534,9 +534,11 @@ fn d3c_park(a: D3cArmed, pid: u64) -> u64 {
     return 0;
 }
 
-// The fork failed: the slot unpinned.
+// The fork failed: the slot unpinned, and counted as a refusal (the block
+// is built in this process, as after one).
 fn d3c_unarm(a: D3cArmed) -> u64 {
     d3c_unpin();
+    d3c_refuse();
     return 0;
 }
 
