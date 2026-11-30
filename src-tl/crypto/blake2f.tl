@@ -97,15 +97,15 @@ fn b2f_g(a: u64, b: u64, c: u64, d: u64, x: u64, y: u64) -> u64 {
     return 0;
 }
 
-// The compression loop, kept as it was (machine code unchanged): s steps by
-// 16 and wraps at 160, so s + 15 < 160 indexes b2f_sg, whose entries are
-// hex digits (< 16) indexing b2f_m; r < 2^32 (a BE u32) bounds the fuel.
-@trusted("b2f_sg[s + 15] with s a multiple of 16 below 160 (wraps at 160), entries < 16 index b2f_m; r < 2^32 rounds")
+// The compression loop: round j (wrapping at 10) reads the schedule at
+// s = 16 j, so s + 15 < 160 indexes b2f_sg, whose entries are hex digits
+// (< 16, b2f_init) indexing b2f_m; r < 2^32 (a BE u32) bounds the fuel.
 fn b2f_rounds(r: u64) -> u64 {
     b2f_init();
     let i = 0;
-    let s = 0;
+    let j = 0;
     while i < r fuel 4294967296 {
+        let s = 16 * j;
         b2f_g(0, 4, 8, 12, b2f_m[b2f_sg[s]], b2f_m[b2f_sg[s + 1]]);
         b2f_g(1, 5, 9, 13, b2f_m[b2f_sg[s + 2]], b2f_m[b2f_sg[s + 3]]);
         b2f_g(2, 6, 10, 14, b2f_m[b2f_sg[s + 4]], b2f_m[b2f_sg[s + 5]]);
@@ -114,9 +114,9 @@ fn b2f_rounds(r: u64) -> u64 {
         b2f_g(1, 6, 11, 12, b2f_m[b2f_sg[s + 10]], b2f_m[b2f_sg[s + 11]]);
         b2f_g(2, 7, 8, 13, b2f_m[b2f_sg[s + 12]], b2f_m[b2f_sg[s + 13]]);
         b2f_g(3, 4, 9, 14, b2f_m[b2f_sg[s + 14]], b2f_m[b2f_sg[s + 15]]);
-        s = s + 16;
-        if s == 160 {
-            s = 0;
+        j = j + 1;
+        if j == 10 {
+            j = 0;
         }
         i = i + 1;
     }
