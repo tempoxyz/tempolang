@@ -55,12 +55,18 @@
 // directed READER 3 case; 15 a fill walks past the probe limit, set to 2,
 // which a probe's wrong answer must catch; 16 a probe (the owner's or a
 // reader's) skips the overflow, which a probe's wrong answer must catch at
-// a LIMIT of 2. LIMIT (a 7th argument) lowers the probe limit
+// a LIMIT of 2; 17 a commit leaves a slot it made non-zero out of its
+// account's count (v3t_anz), which the counts' check (kind 33) or a read
+// after a later destroy must catch; 19 (XE) an xe mark leaves its
+// account's count known, so xe's hand-back of a non-zero value goes
+// uncounted, which the same must catch. LIMIT (a 7th argument) lowers the probe limit
 // (store/v3_rt.tl v3t_smaxp / v3t_amaxp), so fills pass it and take
 // overflow cells (counted: "ovf="); every full check of the tiny indexes
 // finds each used cell within it of its home (kind 31), and every full
 // check each overflow cell within 64 of its overflow home (kind 32).
-// Every full check also compares the batched probes
+// Every full check finds each account entry's counts of its slot entries
+// and of those with a non-zero committed value equal to the slab's (kind
+// 33). Every full check also compares the batched probes
 // (v3t_afind_many, v3t_sfind_many) of every key and a few absent ones with
 // the single probes (kinds 23, 24).
 //
@@ -779,6 +785,13 @@ fn rd_full() -> u64 {
         if ds >= v3t_smaxp {
             rd_bad(31, 1, 0, ds, v3t_smaxp);
         }
+    }
+    // every account entry's counts of its slot entries (v3t_anslots) and of
+    // those with a non-zero committed value (v3t_anz: a committed wipe
+    // zeroes those and skips the scan at 0) are the slab's
+    let ab = v3t_anz_bad();
+    if ab != 0 {
+        rd_bad(33, ab, 0, v3t_anz(ab), v3t_anslots(ab));
     }
     // every overflow cell within the overflow's probe limit of its home
     let oa = v3t_st_dmax(0);
