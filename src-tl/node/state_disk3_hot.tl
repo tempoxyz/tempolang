@@ -1313,8 +1313,9 @@ fn d3hf_kept(p: u64) -> u64 {
     return d3hf_rcn - d;
 }
 
-// Tuples j0 .. j0 + m of buffer b warmed: the home cells of their ring and
-// seen slots, then the entries they name (store/v3_rt.tl v3t_shome,
+// Tuples j0 .. j0 + m of buffer b warmed: the home buckets of their ring and
+// seen slots (the other bucket too when a home spilled), then the entries
+// they name (store/v3_rt.tl v3t_shome,
 // v3t_swent), so the group's index misses overlap.
 fn d3hf_warm(b: u64, j0: u64, m: u64) -> u64 {
     let own = bufaddr(d3h_naddr);
