@@ -8,6 +8,34 @@ load on one lone validator each.
 
 **Nov 29 2026, 1812e072:** r3 (the state-root workers xe, the in-memory node and disk3 share) computed wrong state roots on long runs: a leaf's 8-bit block tag aliased every 256 blocks, so long-lived r3 workers missed dirty leaves. Every result below measured on a binary older than 1812e072 does not count, verified or not, until rerun on 1812e072 or later. That covers M2f (630a535a), X1 (f049e15b), X-M3a (be06ba86), the networked N3 matrix (d31c6a21) and everything before them.
 
+## xe over disk3 with xe's intake (TL_XE_SRC=1, admission in its own process): no store reads on L, 76.5k at bloat1gf 150k (2026-11-30)
+
+One m4-metal-large (EPYC 9254, clock gate passed: 8 busy cores at 4,060 MHz). Env for every xe arm: TL_XE=3 TL_XE_SRC=1
+TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 TL_RPCW=6
+TL_XE_ADM_PROC=1; 150k offered, 4 pipes, TXGEN_CPUS=8-23,32-47, CPUS=0-7, MEM_CAP=24G, cold phase 60 s. xe in memory:
+scripts/engine/xe_box.sh run; xe over disk3: xe_box.sh d3run. Every xe-over-disk3 chain replayed all_ok by disk3's
+replayer (xe_box.sh verify VERIFY_STATE=disk3); the full validator cannot take disk3 chains until the v0 importer's
+block-0 header is fixed. L's store reads: the XP lines' l_ss / l_sus (386fc444).
+
+| bloat1gf, 150k | included tx/s (runs) | store reads on L per tx, µs/tx | build per block (exec / seal) | verify |
+|---|---|---|---|---|
+| xe in memory, main 29a20b37 | 70,544 [67,089, 70,544, 71,535] | none | 267-285 ms (235-252 / 26) | full validator, all_ok 3 of 3 |
+| xe in memory, main fa3e71b5 | 71,370, 65,635 | none | 268-291 ms (235-256 / 25-29) | not run |
+| xe over disk3, 29a20b37 (ce507cee: the nonce tables adopted) | 63,841 [63,841, 66,429, 62,790] | 0.31-0.44, 1.9-2.6 | 254-289 ms (215-249 / 39) | all_ok 3 of 3 |
+| xe over disk3, fa3e71b5 (base) | 62,242 [62,242, 62,174, 63,065, 62,518, 61,851] | 0.44-0.47, 2.6-2.8 | 297-300 ms (257-259 / 38-39) | |
+| **xe over disk3, cce78930 (x3's ring reads carry their index)** | **76,541 [76,670, 76,416, 76,541]** (+23.0%) | **0.001, 0.01-0.02** | **189-191 ms (147-149 / 39-40)** | all_ok 3 of 3 |
+
+- bloat10gf, xe over disk3: 60,548 [59,844, 60,613, 60,548] at 29a20b37 (all_ok 3 of 3); 73,524 with cce78930 (N=1,
+  all_ok). xe in memory does not start there under 24G (OOM at startup).
+- The cause: x3's ring fill reads a whole block's ring slots ahead of the committed pointer, often past the nonce-ring
+  feeder's window, and disk3's miss answer knew only the committed pointer, so each such ring read went to the store
+  (434,156 of 434,157 traced store reads on L were ring slots). Before ce507cee the tables were never adopted at all
+  with xe's intake (no "nonce ring" line in the log).
+- TL_D3H_CHECK=1 runs (every nonce-table answer read from the store too, a difference halts): ran clean at 29a20b37 and
+  with cce78930 (both replayed all_ok); the check halves the rate, so they are not throughput rows.
+- No OOM or node exit. The in-memory arm's state root takes 186-204 ms of its build (x3_root) against 20-24 ms over
+  disk3's r3; xe over disk3 now builds its block in 190 ms against 268-291 ms in memory on this box.
+
 ## xe milestone X-M4 (29a20b37): the verified 100k row (2026-11-29)
 
 **xe includes 104,642 tx/s at 150k offered, every chain imported by a full validator that computes its roots without r3.**
