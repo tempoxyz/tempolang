@@ -117,3 +117,230 @@ One contract for the store (W1), the pipeline (W3) and the root engine; details 
 - **Engine → store** (the provider, linked in, called inside the root workers): `r3p_sum(st, owner, key, d, out)` says what lies under the first d nibbles of key in the account trie (st 0) or owner's storage trie (st 1): EMPTY, one LEAF (key, value bytes), a NODE (branch depth b ≥ d, a sample key, the branch's 33-byte reference) or LEAVES, then `r3p_leaves(...)` lists them (≤ 4,096). It may answer from **any state at or after the engine's base** (the state at `r3_start`): the engine asks only about prefixes it never wrote. Workers are forked, so the store's mappings and fds must exist before `r3_start`.
 - **Timing**: every `flush_ops` writes a worker hashes its dirty nodes below depth 4 (hot leaves wait for the close); the close does the rest once. Bench box (m4-metal-large, governor performance, N=3, R=8, 40k tx per 400 ms block, flush 16,384): worker CPU 4.72 / 5.43 / 5.63 µs/tx without bloat, at the 10 GiB and the 100 GiB shape (budget 6), close-to-root 12 / 14 / 14.5 ms; flush 8,192 trades ~8% more CPU for 7-10 ms ([engine/r3.md](engine/r3.md)).
 
+## 10. 1M tx/s model
+
+Status: plan (2026-11-29). It sets budgets for disk3's read, commit and root paths, and for the rest of the node around them, at 100k, 300k and 1M tx/s. The milestones go in that order: a **verified** 100k (every run's chain imported by a full validator, scripts/engine/xe_box.sh verify), then 300k, then 1M. The engine is xe over disk3 (STATE_FILES=xe XE_COLD=disk3): xe's arenas are the hot tier and disk3 is the cold tier under them. At 10 GiB and at 75 GiB it must land what xe lands in memory, so the cold tier may cost nothing on the leader. Measured numbers give their commit and document. Budgets and derived figures are marked *(est.)*.
+
+**Today, measured.** These are the reference points the table below starts from:
+
+- disk3 M2f at 630a535a: 39,407 cold at 10 GiB / 50k offered and 38,119 at 75 GiB / 150k. Node CPU is 112 µs/tx at 10 GiB / 50k (docs/REAL_STATE.md, "m4-metal-large at 630a535a, disk3 M2f").
+- xe over disk3 with disk3's intake (TL_XE_SRC=0 TL_V3_PF=4, the harness default since 03b98a4c): 50,325 included at 150k. L, the leader's serial thread, spends 10.74 µs/tx, of which execution is 0.96 and decode 0.29. Node CPU is 123 µs/tx (docs/REAL_STATE.md, "Where xe over disk3 beats disk3", 06f51f65).
+- The per-process profile in the same section (335d47ea) puts x3's execution on L at 0.88 µs/tx. disk3's split mempool admission costs 17.48 µs/tx off L, the front workers 24.0-24.4, and the forked readers, r3 workers and stager 20.1-20.9.
+- With the T14 fast path, the mempool process costs 8.9 µs/tx (8.6-9.5). That path is on a branch, not on main (docs/engine/disk3_profile.md, "Admission's fast path at T14").
+- The stager and its apply children cost 17.1 / 19.0 µs/tx at 50k / 150k (docs/engine/disk3_profile.md at 2bca3f18). r3's workers cost 3.4-4.0 µs/tx on the bench (docs/EXEC_ENGINE.md, ROOTS, cdb82b8e) and 6.8-7.9 in the node (2bca3f18).
+- xe in memory: L costs 7.31 µs/tx at MEM_CAP=24G (docs/REAL_STATE.md, "Admission's account indexes as the kernel's"). A ~78k run at 150k is unverified and not yet in docs/REAL_STATE.md.
+- Networked, on 4 AWS validators: 25.6-26.2k included (docs/engine/netbench_gap.md, "Committed copies" and "Speculative builds"); a later run reached ~27k. W6's netprof profile (scripts/netbench/netprof.py, not yet written up in docs/REAL_STATE.md) puts the network path at ~1.9 µs/tx on the consensus thread, 0.75 of it the cipher. It also gives ~205 B (ch3, block parts) and ~226 B (ch6, gossip) per transaction per peer copy.
+
+**Machines.** Today's numbers come from an 8-core node on the bench box (EPYC 9254), with txgen on the box's other cores. The table assumes:
+
+- 100k: the scoreboard's CPUS=0-7, so a budget of 80 core-µs/tx and 10 µs/tx on L.
+- 300k: the whole 24-core box, with txgen on another box. That is 80 core-µs/tx and 3.3 µs/tx on L.
+- 1M: a box with 32 or more physical cores *(est.)*. At 1M, each core-µs per transaction is a whole core, and L has 1.0 µs/tx.
+
+### 10.1 Budget per stage
+
+Each cell holds L µs/tx / parallel core-µs/tx / cores. Cores = parallel core-µs × rate, plus L's share. L is the one serial thread. The consensus thread is separate from it at 300k and 1M (10.6). Every budget is *(est.)*.
+
+| Stage | Today, measured (L / parallel) | 100k | 300k | 1M |
+|---|---|---|---|---|
+| Front: HTTP, JSON, decode, hashes, sender recovery | 0 / 24.0-24.4 (335d47ea); recovery is 7.0-7.4 of it at full batches | 0 / 20 / 2.0 | 0 / 12 / 3.6 | 0 / 9 / 9.0 |
+| Admission: dedup, seen, fee and balance check, pool, ready mark | disk3: 0 / 17.5 (335d47ea), 8.9 with the T14 fast path (branch). xe's intake: 0.8 on L (TL_XE_SRC=1, unverified) | 0 / 2.0 / 0.2 | 0 / 1.5 / 0.45 | 0 / 1.0 / 1.0, sharded by sender |
+| Selection and ordering on L | 0.29 decode (06f51f65). disk3: decode 1.81, selection 1.6-1.9 | 0.3 / 0 / 0.03 | 0.1 / 0 / 0.03 | 0.05 / 0 / 0.05 |
+| Pre-execution and prefetch | ring fill 1.44 of L's wall time (06f51f65). disk3 admission: pre-execution 4.8 and state reads 6.1, inside its 17.5 | 0.5 / 2.0 / 0.25 | 0.2 / 1.5 / 0.5 | 0 / 1.0 / 1.0 |
+| Execution: fill, kernel, emit | 0.88-0.96 on L. The kernel alone is 0.095-0.115 (xe_kern). In memory, L's exec window is 4.29: records 0.60, fill 0.65, kernel and keys 0.26, emit 1.19 (87be2ba) | 2.0 / 0 / 0.2 | 0.8 / 0.5 / 0.4 | 0.1 / 1.5 / 1.6, in lanes (10.5) |
+| State reads, resident (xe arenas, record table) | 4.83 on L with xe's intake, 1.19 in disk3 (335d47ea) | 0.5 / 1.0 / 0.15 | 0.1 / 0.5 / 0.2 | 0 / 0.3 / 0.3 |
+| State reads, prefetched (made resident by admission) | inside admission's 6.1 (disk3) | 0 / 1.0 / 0.1 | 0 / 0.75 / 0.2 | 0 / 0.5 / 0.5 |
+| State reads, cold (device) | 0.003-0.07 reads/tx cold, up to 0.33 warm (M2f), 0.92 for xe at 75 GiB warm (X1). Each read costs 2.9-5.0 µs of CPU (section 8) | 0 / 3.3 (≤ 1 read/tx) / 0.33 | 0 / 1.65 (≤ 0.5) / 0.5 | 0 / 0.83 (≤ 0.25) / 0.83 |
+| Write-back and commit: WAL, stager, merges | stager 17.1-19.0 (2bca3f18). In disk3's pipeline, L's finalize.commit is 2.2-2.5 and attach.keep 1.7-3.2 (budgets.md) | 0.5 / 6 / 0.65 | 0.2 / 3 / 0.95 | 0.05 / 2 / 2.05 |
+| State root (r3) | L 1.43-1.53, of it the r3 wait ~0.8 (in memory, 87be2ba). Workers 3.4-4.0 on the bench, 6.8-7.9 in the node | 0.3 / 5 / 0.53 | 0.1 / 4 / 1.2 | 0.02 / 3.5 / 3.5 |
+| Receipts root, tx-list root, bloom | ~0.7 receipts root on L (in memory). ~0.9 on the sealer on the box (exec_iface.md) | 0 / 1.0 / 0.1 | 0 / 0.9 / 0.27 | 0 / 0.8 / 0.8 |
+| Block build, seal, finalize, block store | seal 0.75 and finalize ~1.2 on L (in memory, 87be2ba). The block store writer runs off L at 0.36-0.38 (TL_BS_W=1, 88e77ad) | 1.0 / 1.0 / 0.2 | 0.3 / 1.0 / 0.4 | 0.05 / 0.5 / 0.55 |
+| Network: gossip, block parts, cipher, consensus | ~1.9 on the consensus thread, cipher 0.75 of it (netprof). ch3 ~205 B and ch6 ~226 B per transaction per peer copy | 0, consensus thread 1.0 / 1.5 / 0.25 | 0, consensus thread 0.5 / 1.5 / 0.6 | 0, consensus thread 0.2 / 1.5 / 1.7 |
+| Verify on followers | 14.7-14.9 µs/tx sequential on AWS (netbench_gap.md), against the builder's 11.1 (state_iface.md 8.4) | follower's thread 8, plus the parallel rows above | 3 | 1.0 |
+| **Total** | **L 10.74; node 123 core-µs/tx** (06f51f65), 112 in M2f | **L 5.1; 44 core-µs; ~5 of 8 cores** | **L 1.8; 29 core-µs; ~9.3 of 24** | **L 0.27 plus 0.73 reserve; 22.4 core-µs; ~24 cores** |
+
+What the table says:
+
+- **100k is a CPU problem.** At 123 µs/tx, the 8 cores run out near 65k. L's 10.74 µs/tx already fills the whole 10 µs serial budget, though at 50k it is only half busy. Four items carry the cut to ~44 µs/tx:
+  - the stager, 17-19 to 6;
+  - disk3's admission, 17.5 to 2 (the T14 fast path's 8.9 is not enough on its own);
+  - the front workers, 24 to 20;
+  - r3 in the node, 6.8-7.9 to 5, its bench cost.
+
+  L has to reach ~5 µs/tx to leave headroom. The largest pieces are its own store reads (the ring fill's 1.44, and the 4.83 with xe's intake), finalize and seal.
+- **1M is a serial problem.** L goes from 10.74 to 0.27 µs/tx. Execution, the fill and the emit leave L for lanes (10.5). L reads no state. Roots, commit and seal reach L only as one record per slice or per block. The network leaves L and the consensus thread.
+- **Sender recovery is a floor.** 7.1 µs/tx on 8-lane IFMA (section 8) is 7 cores at 1M, on every validator. It is a third of the 1M total.
+- **The protocol caps throughput before the node does.** The expiring-nonce ring holds 3M entries, so sustained TPS ≤ 3M / validity window (section 2). That is 300k at txgen's 10 s windows. The 300k bench needs windows shorter than 10 s. 1M needs windows ≤ 3 s (2 s for margin) or a larger ring, which is a protocol change.
+
+### 10.2 The read path
+
+**Lookups per transaction.** A tip20 transfer reads 8 keys (section 2):
+
+- the sender's account;
+- the payer's fee-token balance;
+- the sender's and the recipient's token balances;
+- the recipient's TIP-403 receive policy;
+- ring[ptr], seen[old] and seen[new].
+
+About 70 hot config reads per block are constant. The three nonce keys are always resident: xe's ring and seen table are the hot tier and name every live seen slot (xe_state_iface.md, "Expiring nonce"), so they never miss. The other five can be cold.
+
+In memory, the kernel touches 0.4-0.8 DRAM lines per transaction (8 B seen cells, docs/EXEC_ENGINE.md). The record table adds an index cell and an entry per key, so ~16 lines, ~1 KB/tx. At 1M that is ~1 GB/s of DRAM against the box's 47 GB/s. As section 8 says, the cost is latency on whoever waits, not bandwidth. That is why no key is read on L.
+
+**Hit rates.** Device bytes per transaction ÷ 4 KiB gives reads per transaction. Spread over the five cold-capable lookups, that gives the miss rate. The device counters also count the stager's merges, so these are upper bounds on misses.
+
+| Run (device B/tx) | reads/tx | hit rate over the 5 lookups |
+|---|---|---|
+| disk3 M2f, 10 GiB 50k cold (14) | 0.003 | 99.9% |
+| disk3 M2f, 75 GiB 150k cold (300) | 0.073 | 98.5% |
+| disk3 M2f, 75 GiB 150k warm (1,335) | 0.33 | 93.5% |
+| xe over disk3 X1, 10 GiB 150k warm (1,057) | 0.26 | 94.8% |
+| xe over disk3 X1, 75 GiB 150k warm (3,771) | 0.92 | 81.6% |
+| **Budget *(est.)*: 100k / 300k / 1M** | **≤ 1.0 / ≤ 0.5 / ≤ 0.25** | **≥ 80% / ≥ 90% / ≥ 95%** |
+
+The budget is per transaction, so it is the same at 10 GiB and at 75 GiB. What changes with size is the memory needed to meet it.
+
+On the scoreboard workload the working set is ~6k slots plus the nonce maps, so the hit rate depends on eviction and warm-up, not on capacity. The 75 GiB warm drop (3.8 KB/tx warm against 0.3 cold) is a bug to fix (ADMIT, W1). The hot tier is too small for it to be a capacity limit.
+
+On the cold-heavy workload (coldload.md), recipients are uniform over the holders, so the hit rate is about the resident fraction of the state:
+
+- At 160 B per slot entry, the record table's 4 GiB at MEM_CAP=24G holds ~27M entries. That is 16% of 10 GiB's 164M slots and ~2% of 75 GiB's ~1.26B *(est., between 10 GiB's 164M and 100 GiB's 1.68B)*.
+- A cold-heavy transaction therefore costs ~2 device reads: the recipient's balance, and its receive policy, absent for almost every account.
+- A resident set of the TIP-403 registry's nonzero slots answers the absent policy without IO. That leaves ~1 read/tx.
+- At 1M that is ~1M IOPS, the measured 8-job limit of the bench box's two NVMe devices (1.1M at QD32, p99 840 µs). Cold-heavy at 75 GiB therefore caps at roughly device IOPS ÷ reads per transaction, ~0.5-1M tx/s per box *(est.)*. 1M cold-heavy needs more devices, or a compact resident balance index: ~40 B per slot, which fits 10 GiB (~6.6 GB) and not 75 GiB under 24 GB.
+
+**Prefetch driven from admission.** Admission knows every key a hot-shape transaction touches before it is selected:
+
+- the sender (recovered in the front);
+- the fee token and the transfer token (from the transaction);
+- the recipient (from the calldata);
+- the replay hash, and so its seen key.
+
+General-tier operations name theirs through footprints (xk_intern_fp, xe_state_iface.md). Admission does four things with each admitted transaction:
+
+1. Probes the resident tier in batches of 16 (v3t_afind_many / v3t_sfind_many, disk3.md section 5).
+2. Sends the misses as one io_uring batch from an IO worker of its own. Raw NVMe or passthrough with fixed buffers costs 2.9-3.3 µs of CPU per read (section 8). That is ~1 core at 1M and 0.25 reads/tx.
+3. Pins the filled entries: v3_rt's xe-owned mark, never evicted while a ready record names them.
+4. Puts the record on the ready ring only once every key is resident.
+
+L and the lanes see only ready records. A device read at p99 840 µs completes long before the next 300-400 ms block takes the record, so readiness delays a transaction by at most one block.
+
+**On a miss.** A key can still be found non-resident when the lanes fill. Examples: a system or precompile key, a general-tier key without a footprint, or the first block after a restart. When that happens:
+
+- The transaction is flagged and deferred to the next block, as xe_par_block's flags are.
+- Its keys are posted to a forked reader (d3_fv_post), so they are resident next time.
+- The miss is counted in the block line.
+
+L never issues a device read. Today it does: the ring fill's 1.44 µs/tx and the block prefetch under TL_V3_PF=4.
+
+A follower cannot defer: it executes the block it is given. It prefetches from the block parts as they stream in (10.6). Its own admission already made the gossiped copies' keys resident.
+
+### 10.3 The commit path
+
+The write set is the only record of a block's writes: ~5.75 entries per transaction of 72 B (a 40 B entry plus the 32 B old value), so ~414 B/tx (xe_state_iface.md). At 1M:
+
+| Stream | Bytes per tx | At 1M | Against |
+|---|---|---|---|
+| Write-set ring in memory | ~414 B | ~414 MB/s | 47 GB/s memcpy on 8 cores (section 8) |
+| WAL, ~40 B per write, appended per block, one fdatasync on the syncer | ~230 B | ~230 MB/s sequential | 5.5-8.2 GB/s sequential writes; fdatasync 17 µs on a pre-written file (section 8) |
+| Merges of the nonce region: a 3M ring and 3M seen entries turn over every 3 s at 1M | *(est.)* ~250 MB per merge | ~125 MB/s at one merge every 2 s | |
+| Merges of balance pages | scoreboard: a few thousand hot slots; cold-heavy: up to one 4 KiB page per balance write | merge interval chosen so merge writes stay ≤ ~1 GB/s *(est.)* | unmerged deltas stay resident as delta layers |
+
+The rules:
+
+- **Off L, batched, append-only.** L's whole part is O(1) per slice and per block: d3_block_ws registers the range by offset and count, and d3_commit hands it to the stager. From the range and the key table, the stager builds the WAL record and the delta layer, so nothing hashes or stages a key twice (state_iface.md sections 3-4). Today the commit costs L 2.2-2.5 µs/tx (finalize.commit) and the keep another 1.7-3.2 in disk3's pipeline. The budget at 1M is 0.05.
+- **The stager splits by key nibble.** Today it costs 17-19 µs/tx: d3x_apply's kernel time, v2l_scmp, rlp_copy_s, pf_fs_addp and v2_put_slot_h. On the xe path most of that goes, because the stager reads the write-set range and the key table instead of re-staging every write. Whatever is left is split, as r3's workers are, by the first nibble of the key's hashed slot (a kid's low nibble).
+- **No thread over its budget.** At 1M the stager's 2 core-µs/tx run as 8 shards, each building its own part of the delta layer and its own WAL segment at ~0.25 of a core. The commit record joins the segments' ends under one fdatasync. The other roles:
+  - r3: 3.5 core-µs over 16 workers, ~0.22 each;
+  - admission: 1.0 over 4 shards;
+  - lanes: 1.5 over 8;
+  - front workers: 9 over 12, ~0.75 each;
+  - IO: 0.83 over 2 workers;
+  - L: ≤ 1.0 µs/tx, with 0.27 planned.
+
+### 10.4 The root path
+
+**Keccak per transaction.** About 15 at the hot shape *(est.)*:
+
+| Where | Hashes per tx | Basis |
+|---|---|---|
+| Front: tx hash, signing hash, replay hash, seen key | 4 | xe_fe.tl, 0.44 µs 8-way (EXEC_ENGINE.md, ADMIT) |
+| New keys: the new seen slot's key (accounts' keys are cached) | ~1 | xk_intern, 63 ns 8-way (EXEC_ENGINE.md section 2) |
+| State trie (r3) | 7-8 | r3.md: 7 without bloat, 8 at the 10 and 100 GiB shapes, hash-ahead every 16,384 writes |
+| Transactions trie and receipts trie | ~2.2 | a leaf plus a share of the branches above it, in each ordered trie |
+
+At 1M that is ~15M hashes/s. 8-way keccak costs 68-216 ns per hash from 32 to 532 B (section 8), so ~2-3 cores of keccak alone. The state trie takes ~1.8 of those. r3's measured 3.4-4.0 µs/tx include its walks and branch encoding. The plan:
+
+- r3 takes 3.5 core-µs/tx at 1M, over 16 workers (one per nibble).
+- The sealer's two ordered tries take 0.8, run as two tries on two cores, each split below its shared top levels.
+
+**Deferred, pipelined roots.** The steps for each block:
+
+1. L posts r3's WSR records per lane slice as the block runs. The phase-A nonce entries are final at once, which is most of the trie churn, so r3 hashes ahead. Balances and the block's accumulators go out at the close.
+2. L calls r3_close(N) and starts block N+1 at once.
+3. The sealer, not L, waits on r3_root(N). It builds the receipts root, the tx-list root and the bloom from the XR refs and the kernel's results (xe_seal), then seals.
+
+For L, the root is a hand-off. Its budgets are attach.wait = 0 (budgets.md) and 0.02 µs/tx at 1M. Today L waits ~0.8 µs/tx in memory and 2.4-2.5 at 24G with xe's intake (EXEC_ENGINE.md).
+
+r3 must close each root within a block interval, so roots never back up. Close-to-root is 10.1-12.3 ms at 40k-transaction blocks on the bench (cdb82b8e). At 1M with ~400k-transaction blocks, hash-ahead keeps it to the hot leaves and the top levels, ≤ ~50 ms *(est.)*. Followers compute their own root the same way and compare at the seal.
+
+### 10.5 Parallel execution
+
+At 1 µs/tx of serial time, execution on L does not fit. The serial kernel is cheap: 0.095-0.115 µs/tx, ~11% of a core at 1M. What surrounds it is not: today x3 spends 0.88-0.96 µs/tx on L, and in memory the records, fill and emit cost another ~2.4.
+
+So at 1M the lanes do the work and L only orders it. The model is xe_par_block (xe_parallel.md), streamed by slice:
+
+- **Lanes partitioned by sender.** Each lane is a pinned process forked once, owning a range of account indexes and a range of seen-table cells. Every debit of an account comes from its own transactions, because on the hot shape the fee payer, the sender and the transfer source are the same account. For each slice of the block (~16k transactions *(est.)*), a lane:
+  - fills its senders' records from the resident tier;
+  - runs phase A in block order, against the committed balances less its own earlier debits;
+  - sends credits as commutative deltas to the recipient's owner lane;
+  - takes each nonce at ring slot ring_ptr + j, known ahead;
+  - after the merge check, writes its final values (phase B: evictions before inserts) and emits its slice of the write set to its own ring.
+- **A deterministic merge.** A transaction is flagged when the conservative check fails: credits ignored, the zero-balance rule, the nonce exclusions (xe_parallel.md conditions 1-5). Every flag depends on the block and the committed state alone, not on the number of lanes, so a verifier with any lane count reproduces the builder's result. The builder defers a flagged hot transaction or moves a flagged general one to the serial segment, so its own blocks carry no flags. tests/xe_prop and tests/xe_par check parallel against sequential execution, with P = 1, 2, 3 and 8.
+- **Measured.** xe_par_block costs 2.3-2.5× the serial kernel's work at P=1 (three passes). It runs 2.0-2.1× faster than serial at P=6 within one CCD and only 1.35-1.39× at P=8 across CCDs, where the barrier wait reaches ~350 µs per 20k block (xe_parallel.md, 4d0cbfa). So the lanes stay within a CCD, and credits that cross CCDs are batched per slice.
+
+  The kernel's own speed is not the reason for lanes. The reason is to move the per-transaction fill, emit and record work off L. At 1M that is 1.5 core-µs/tx over 6-8 lanes *(est.)*.
+- **What stays serial on L.** Taking ready refs and assigning positions, 0.05. Dispatching slices and deciding at the barriers: the first flag, and the overflow checks on the fee manager and collected fees (~0.6-0.8 µs per barrier, two per slice). The block's accumulators (ring_ptr, the fee manager's balance, collected_fees), once per block. The write-set range and r3's WSR records, O(1) per slice. The seal record, once per block. That totals ~0.27 µs/tx.
+
+  The 0.73 µs/tx left is the reserve for the serial general tier. That allows, for example, ≤ 5% of transactions at ≤ 10 µs each *(est.)*. Everything past that has to reach the lanes through footprint scheduling (xe_parallel.md, "Footprint scheduling", model only today).
+
+At 100k, serial execution on L fits: the budget is 2.0 µs/tx against 0.88-0.96 today. Lanes are not on the path to a verified 100k; they are what 300k and 1M need.
+
+### 10.6 Network
+
+| | Per tx per peer copy | 1M, 4 validators | 1M, 10 validators |
+|---|---|---|---|
+| Block parts (ch3), leader to each peer, full transactions | ~205 B | 1.64 Gbps per peer; 82 MB per 400k-tx block | the same per peer |
+| Block parts with short ids (8 B per transaction) *(est.)* | ~8-16 B | 64-128 Mbps per peer | the same |
+| Gossip (ch6): each validator sends its own RPC's transactions once to each peer | ~226 B | 0.45 Gbps per link (250k tx/s each) | 0.18 Gbps per link |
+| Leader egress, full parts / short ids | | 6.3 / 1.7 Gbps | 16.4 / 2.8 Gbps |
+
+The changes, with budgets *(est.)*:
+
+- **Short ids in block parts.** Validators always gossip (TL_GOSSIP_DEEP=0 is the harness default, netbench_gap.md), so every peer already holds almost every transaction a block names. A block part then carries the ordered ids and fetches only what is missing. Shipping full transactions puts 1.64 Gbps per peer on the leader at 1M.
+- **Parts streamed during the build.** The order of a slice is final once L assigns its positions, so its part goes out while the lanes execute it. A follower starts prefetching and verifying it on arrival, and the header and roots follow at the seal. Sent after the seal, a full 400k-transaction block takes ~330 ms per peer at 2 Gbps. PERF.md row 1c already measured ~50 ms from proposal to a peer's verify start at 2-3 MB.
+- **The cipher in parallel, one stream per peer per core.** ChaCha20-Poly1305 on generated code seals 16 KiB in 14.0-15.8 µs, ~1.1 GB/s per core (ARCHITECTURE.md). At 1M with short ids, a validator seals ~170 MB/s of gossip and opens ~170 MB/s: ~0.3 cores, ~0.9 for a leader shipping full parts. Today the cipher's 0.75 µs/tx runs on the consensus thread, which would be 0.75 of one core at 1M. Sealing one message for N peers on a pool took a 2.3 MB block to 9 peers from 15 to 3 ms (f3250be, parked, PERF.md).
+- **The consensus thread.** Votes, certificates and the block's framing stay on it, all per block. Per-transaction work leaves it: 1.9 µs/tx today, ≤ 0.2 at 1M.
+
+### 10.7 Verify on followers
+
+A follower runs the same stages as the leader except intake: the lanes, r3 with a root comparison at the seal, the stager. Its serial thread has the leader's budget, 1.0 µs/tx at 1M. The transactions it received by gossip were already recovered and admitted, and their keys made resident, by its own admission. Only a transaction it never received is fetched and recovered at verify time.
+
+Today verification is sequential: 14.7-14.9 µs/tx on AWS (netbench_gap.md). disk3 vetoes TL_PAR's workers (if_par_veto, state_iface.md section 8). The xe verify path (block to records, segment split, fill, xe_par_block, root compare, the reject path) is not built yet (state_iface.md 8.4).
+
+### 10.8 Who owns each gap, and the next steps toward a verified 100k
+
+| Lane | Gaps it owns (10.1-10.7) | Next 3 steps toward a verified 100k |
+|---|---|---|
+| W1 disk3 store | Cold reads and hit rate; pinning prefetched entries; no device read on L | 1. d3_block_ws by a digest index instead of the scan of 1,040 pending slots (372,646 instructions, state_iface.md 8.4). 2. d3_fill_ahead answered by a forked reader, so L's store reads (ring fill 1.44 µs/tx) go to 0. 3. Device reads at 75 GiB warm back to the cold phase's ≤ 0.3 KB/tx (with ADMIT), with the hit rate printed in the block line |
+| W2 r3 roots and stager | Stager 17-19 → 6 → 2 core-µs; r3 in the node 6.8-7.9 → 5 → 3.5; close-to-root within a block | 1. The stager builds from xe's write-set range and key table (d3_commit) with no re-staging, measured in the xe-over-disk3 bundle. 2. The stager split by key nibble into ≥ 2 shards, A/B. 3. Find why r3 costs 6.8-7.9 µs/tx in the node against 3.4-4.0 on the bench |
+| W3 pipeline and propose | L's stage budgets; no r3 wait; finalize and seal off L | 1. budgets.md's stage budgets measured on the xe-over-disk3 bundle, with attach.wait at 0. 2. Block N+1 executing before N's seal in xe over disk3, A/B. 3. Finalize (1.2 µs/tx) and the store commit moved off L |
+| W4 disk3 intake and admission | Admission 17.5 → 2 core-µs; admission-driven prefetch and the ready mark | 1. Land the T14 fast path (8.9) once the RPC hold is retuned for it, then rerun the A/B. 2. Admission sharded by sender (admission_shards.md), A/B. 3. Admission's key list issued as one prefetch batch, with the record readied once its keys are resident |
+| W5 execution | Front workers 24 → 20 core-µs (recovery in full batches, parse, the send path); the nonce feeder | 1. Recovery in batches of ≥ 8 at every offer (TL_FW_RQ_US), so it stays at ~7 µs/tx. 2. A parse and send-path cut in the front workers (6-10 and ~8 µs/tx today, disk3_profile.md). 3. A per-stage profile of the front at 100k offered, with txgen on another box |
+| W6 network | Consensus thread 1.9 → 1.0 µs/tx; the cipher on a pool; short ids; streamed parts | 1. Write the netprof profile (1.9 µs/tx, cipher 0.75, ch3 ~205 B, ch6 ~226 B) into docs/REAL_STATE.md with its runs. 2. Per-peer cipher on a pool (f3250be), A/B on AWS. 3. An AWS run offering more than ~26k sends/s, so the node rather than txgen is the cap |
+| W7 verify | Verification 14.8 → 8 µs/tx on the follower's thread; verifier workers | 1. Verifier workers over d3w_* with the veto lifted per fork, A/B, with merge µs/tx on the verifier. 2. xe's verify driver under D3_XE=1 (with W8). 3. Verify µs/tx per stage on AWS |
+| W8 xe over disk3 and L's budget | L 10.74 → 5; verified rows; matching xe in memory at 10 and 75 GiB | 1. The X1 cells at 03b98a4c's defaults, each run's chain imported by a full validator (xe_box.sh verify): the first verified xe-over-disk3 rows. 2. L's split per stage at 150k against 10.1's budgets, cutting the ring fill and the r3 wait first. 3. xe in memory against xe over disk3 at the same commit and offer, at 10 and 75 GiB, so the cold tier's cost on L is measured rather than assumed |
+| ADMIT (xe) | xe's intake verified; admission off L; the 75 GiB warm read drop | 1. The E_GAS_SUM fix (publish the head's facts after the gas table is set), with a full-validator import of each run. 2. Admission in its own process, reading only xe's arenas. 3. The 75 GiB warm drop (3.8 KB/tx warm against 0.3 cold, X1) |
+| SHARD (xe) | Lanes at 300k and 1M (10.5) | Not on the 100k path. For 300k: 1. xe_par_block re-measured on the 8 B seen cells at P = 4-6 within one CCD. 2. Lanes owning the fill and the emit, not only the kernel, in the bench. 3. The segment rule shared with W7's verify driver |
+| LAT50 (xe) | xe trailing disk3 M2f at 50k by 17-19% (block p50 ~345 against ~259 ms, X1) | 1. Find what sets xe's block p50 at 50k: the cadence or the build. 2. One-sender answer latency (47e11a2e's test) as a gate. 3. The 50k X1 cells rerun and verified |
+| IFACE (xe) | One writer per key across the tiers; the hand-over | 1. The phase-1 differential (STATE_FILES=disk3 against STATE_FILES=xe XE_COLD=disk3: every root and result identical) in the tests. 2. Phase 2: the general tier writes into xe's write set. 3. xe_st's regions in xe_mem's plan |
+| SCHED (xe) | Execution on L ≤ 2.0 (100k) and ≤ 0.8 (300k) µs/tx; the general tier | 1. The emit cut: 1.19 to ≤ 0.5 µs/tx. 2. transferWithMemo on the hot shape (55.5% of public-mix's transactions). 3. Footprint scheduling taken from the model to the kernel |
