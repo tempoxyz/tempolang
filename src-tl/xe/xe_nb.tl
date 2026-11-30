@@ -426,6 +426,12 @@ fn xe_init() -> u64 {
     store64(mi + XM_PARTS, XP_FEE | XP_XFER | XP_NONCE);
     store64(mi + XM_FM, xi_fm);
     xe_run = 1;
+    if xe_mode == 3 {
+        // and x3's own set-up with its tables faulted in (xe_x3.tl
+        // x3_prefault, x3_prefault_blk) now, at the first block, rather
+        // than at the first block with transactions (xe_exec_run's x3_hot)
+        x3_init();
+    }
     return 0;
 }
 
