@@ -202,27 +202,32 @@ kid_one() { # tag full.out mode env...
 kid_runs() {
   for KS in $(seq 1 "$SEEDS"); do
     "$W/sf" "$STEPS" "$KS" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/kf.out" || bad "kid seed $KS: full run exit $?"
-    for e in "TL_D3_R3=0" "TL_D3_R3=1 TL_D3_R3_W=0" "TL_D3_R3=1 TL_D3_R3_W=1 TL_D3_STX=1" "TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_V3_RT_MIB=1 TL_D3X_PUNCH=1"; do
+    for e in "TL_D3_R3=0" "TL_D3_R3=1 TL_D3_R3_W=0" "TL_D3_R3=1 TL_D3_R3_W=1 TL_D3_STX=1" "TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_V3_RT_MIB=1 TL_D3X_PUNCH=1" "TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_D3R_LAG=1 TL_D3C_WEV=1"; do
       t="kid seed $KS $e"
       # shellcheck disable=SC2086
       if kid_one "$t" "$W/kf.out" 1 $e; then
         lo=$(kidv "$W/kd.out" kid loaded); ot=$(kidv "$W/kd.out" kid other); rg=$(kidv "$W/kd.out" kid ring)
-        if [ "${lo:-0}" -ge 10 ] && [ "$ot" = 0 ] && { [ "${e#*STX}" = "$e" ] || [ "${rg:-0}" -ge 1 ]; }; then
-          cmp_runs "$t: $lo blocks built by children and loaded, $rg ring slots, $(kidv "$W/kd.out" kid hs) has_storage stops, $(kidv "$W/kd.out" kid folded_a)/$(kidv "$W/kd.out" kid folded_s) reads folded" "$W/kf.out" "$W/kd.out"
+        kp=$(kidv "$W/kd.out" kid kept)
+        # a lagging child keeps the validator's view (node/state_disk2_rd.tl sd2r_keep)
+        if [ "${lo:-0}" -ge 10 ] && [ "$ot" = 0 ] && { [ "${e#*STX}" = "$e" ] || [ "${rg:-0}" -ge 1 ]; } && { [ "${e#*LAG}" = "$e" ] || [ "${kp:-0}" -ge 10 ]; }; then
+          cmp_runs "$t: $lo blocks built by children and loaded, $rg ring slots, ${kp:-0} kept the validator's view ($(kidv "$W/kd.out" kid unheld) moved on), $(kidv "$W/kd.out" kid hs) has_storage stops, $(kidv "$W/kd.out" kid folded_a)/$(kidv "$W/kd.out" kid folded_s) reads folded" "$W/kf.out" "$W/kd.out"
         else bad "$t: $(grep '^kid ' "$W/kd.out")"; fi
       fi
       t="kid watchers seed $KS $e"
       # shellcheck disable=SC2086
       if kid_one "$t" "$W/kf.out" 2 $e; then
         wo=$(kidv "$W/kd.out" watch ok); wb=$(kidv "$W/kd.out" watch bad); wt=$(kidv "$W/kd.out" watch other)
-        if [ "${wo:-0}" -ge 1 ] && [ "$wb" = 0 ] && [ "$wt" = 0 ]; then
-          cmp_runs "$t: $wo watched alike ($(kidv "$W/kd.out" watch path_commits) path commits under them), $(kidv "$W/kd.out" watch killed) killed by a commit off the path" "$W/kf.out" "$W/kd.out"
+        kp=$(kidv "$W/kd.out" kid kept); uh=$(kidv "$W/kd.out" kid unheld)
+        # lagging watchers keep the validator's view, and an eviction past it
+        # after each fork (TL_D3C_WEV) moves some on
+        if [ "${wo:-0}" -ge 1 ] && [ "$wb" = 0 ] && [ "$wt" = 0 ] && { [ "${e#*LAG}" = "$e" ] || { [ "${kp:-0}" -ge 1 ] && [ "${uh:-0}" -ge 1 ]; }; }; then
+          cmp_runs "$t: $wo watched alike (${kp:-0} kept the validator's view, ${uh:-0} moved on) ($(kidv "$W/kd.out" watch path_commits) path commits under them), $(kidv "$W/kd.out" watch killed) killed by a commit off the path" "$W/kf.out" "$W/kd.out"
         else bad "$t: $(grep '^watch ' "$W/kd.out")"; fi
       fi
     done
   done
   # canaries over seeds 1-3
-  local c1=0 c1w=0 c2=0 c6=0 c7=0
+  local c1=0 c1w=0 c2=0 c6=0 c7=0 c8=0
   for KS in 1 2 3; do
     "$W/sf" "$STEPS" "$KS" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/kf.out" || :
     if kid_one "kid canary 1 seed $KS" "$W/kf.out" 1 TL_D3C_CAN=1; then
@@ -238,6 +243,12 @@ kid_runs() {
     if kid_one "kid canary 6 seed $KS" "$W/kf.out" 1 TL_D3C_CAN=6 TL_V3_RT_MIB=1; then
       diff <(grep '^[GERC] ' "$W/kf.out") <(grep '^[GERC] ' "$W/kd.out") > /dev/null || c6=$((c6 + 1))
     fi
+    # a watcher that kept the validator's view answers a miss from it past the
+    # lag rule (node/state_disk3_rd.tl d3r_miss_ok) while the validator evicts
+    # past that view (TL_D3C_WEV): read bad
+    if kid_one "kid canary 8 watchers seed $KS" "$W/kf.out" 2 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_D3R_LAG=1 TL_D3C_WEV=1 TL_D3C_CAN=8; then
+      [ "$(kidv "$W/kd.out" watch bad)" -ge 1 ] && c8=$((c8 + 1))
+    fi
     # a child's write takes a slot handle that is stale or another key's
     # (node/state_disk3_rd.tl d3r_hrec): caught
     if kid_one "kid canary 7 seed $KS" "$W/kf.out" 1 TL_D3C_CAN=7; then
@@ -245,6 +256,7 @@ kid_runs() {
     fi
   done
   [ "$c6" -ge 1 ] && ok "kid: a folded read off by a bit caught in $c6 of 3 seeds" || bad "kid: the fold canary not caught"
+  [ "$c8" -ge 1 ] && ok "kid: a kept view answering past the lag rule read bad by watchers in $c8 of 3 seeds" || bad "kid: the kept-view canary not caught"
   [ "$c7" -ge 1 ] && ok "kid: a write taking a stale or another key's handle caught in $c7 of 3 seeds" || bad "kid: the handle canary not caught"
   [ "$c1" -ge 1 ] && ok "kid: no base preloaded caught in $c1 of 3 seeds" || bad "kid: the no-base canary not caught"
   [ "$c1w" -ge 1 ] && ok "kid: no base preloaded read bad by watchers in $c1w of 3 seeds" || bad "kid: the no-base canary not caught by watchers"

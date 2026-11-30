@@ -113,6 +113,11 @@ var d3r_lag: u64;
 var d3r_vd: u64;             // the view holds every block up to this epoch
 var d3r_vu: u64;             // and none past this one (while no adoption moved it)
 var d3r_vad: u64;            // v2e_adoptions() when it was taken (sd2r_begin moves it after one)
+var d3r_vhold: u64;          // 1: the view is the validator's, kept from the fork (d3r_start)
+var d3r_why: u64;            // TL_D3R_WHY=1: each key read from the store classified (d3r_whyk)
+var d3r_k_why: [u8; 16] = "TL_D3R_WHY=";
+var d3r_whyc: [u64; 4];      // store reads whose key the table's index lacks, holds; read ahead: lacks, holds
+var d3r_k_keep: [u8; 16] = "TL_D3R_KEEP=";
 var d3r_s0: u64;             // eviction's sequence before the current probe
 var d3r_kslot: u64;          // the current read: 1 a slot, 0 an account
 var d3r_n_wait: u64;         // pins that waited for the stager
@@ -311,6 +316,14 @@ fn d3r_line() -> u64 {
 // it finalized need (0: never waits; a miss's rule asks for more only after
 // eviction's limit passed the view or a wipe committed past it).
 fn d3r_lag_view(need: u64) -> u64 {
+    if d3r_vhold == 1 {
+        // the kept view answers until a miss needs a newer one
+        if need <= d3r_vd {
+            return 0;
+        }
+        d3r_vhold = 0;
+        sd2r_unhold();
+    }
     if d3x_done() < need {
         d3r_n_wait = wadd(d3r_n_wait, 1);
         d3x_pin_wait(need);
@@ -331,9 +344,13 @@ fn d3r_lag_view(need: u64) -> u64 {
 // (store/v3_rt.tl), or with the stager its started epoch
 // (node/state_disk3_stx.tl).
 fn d3r_miss_ok(ev: u64) -> u64 {
+    if d3r_vhold == 1 && d3c_can == 8 {
+        // the canary: the kept view taken as the pinned epoch's
+        return 1;
+    }
     if d3r_lag == 1 {
         let u = d3r_vu;
-        if v2e_adoptions() != d3r_vad {
+        if v2e_adoptions() != d3r_vad && d3r_vhold == 0 {
             // an adoption since the view: sd2r_begin may have moved it on
             u = d3x_started();
         }
@@ -412,18 +429,41 @@ fn d3r_start(slot: u64) -> u64 {
         return 0;
     }
     v2e_finonly = 1;
-    if d3s_env(bufaddr(d3r_k_scan), 12, d3_env_read(), 1) != 0 {
-        d3r_scan = v2l_rd_scan();
-    }
-    sd2r_start(slot);
-    d3r_init();
-    d3r_on = 1;
-    d3r_vev = 0;
     d3r_lag = 0;
     if d3x_on == 1 {
         d3r_lag = d3s_env(bufaddr(d3r_k_lag), 11, d3_env_read(), 0);
     }
+    // A forked child with a lagging view keeps the validator's own (the
+    // view v2e_reserve pinned for its slot at the arm: its index, layers
+    // and union, copied by the fork), which holds every block up to the
+    // validator's d3x_v (its last move; a read's advance only moves a view
+    // on) and none past the table's epoch now: the lag rule takes a miss
+    // from it (eviction's limit is d3x_v + 1 until the validator moves
+    // again), so the claim loads no index and its misses search one union
+    // instead of every layer since the last merge. TL_D3R_KEEP=0: the
+    // newest view, as the mempool process takes.
+    let kept = 0;
+    if d3r_lag == 1 && d3c_kid == 1 && d3s_env(bufaddr(d3r_k_keep), 12, d3_env_read(), 1) != 0 {
+        kept = sd2r_keep(slot);
+    }
+    if kept == 0 {
+        if d3s_env(bufaddr(d3r_k_scan), 12, d3_env_read(), 1) != 0 {
+            d3r_scan = v2l_rd_scan();
+        }
+        sd2r_start(slot);
+    }
+    d3r_init();
+    d3r_on = 1;
+    d3r_vev = 0;
+    if kept == 1 {
+        d3r_vd = d3x_v;
+        d3r_vu = v3t_rd_epoch();
+        d3r_vad = v2e_adoptions();
+        d3r_vev = 1;
+        d3r_vhold = 1;
+    }
     d3r_cchk = d3s_env(bufaddr(d3r_k_cchk), 12, d3_env_read(), 0);
+    d3r_why = d3s_env(bufaddr(d3r_k_why), 11, d3_env_read(), 0);
     d3r_rrk = d3s_env(bufaddr(d3r_k_rrec), 12, d3_env_read(), 1);
     d3r_pin();
     return 0;
@@ -1008,6 +1048,32 @@ fn d3r_cchk_bad(kind: u64) -> ! {
     return 0;
 }
 
+// TL_D3R_WHY: a key about to be read from the store (ra 1: by a read
+// ahead), counted by whether the table's index holds it at all (the
+// owner's probe, read only: an entry with no committed value yet, or one
+// xe owns) or not (never filled, or evicted).
+@span(addr, 20, slot, 32) fn d3r_whyk(addr: u64, slot: u64, isslot: u64, ra: u64) -> u64 {
+    if d3r_why != 1 {
+        return 0;
+    }
+    let e = 0;
+    if isslot == 1 {
+        e = v3t_sfind(addr, slot);
+    } else {
+        e = v3t_afind(addr);
+    }
+    let k = (ra & 1) * 2;
+    if e != 0 {
+        k = k + 1;
+    }
+    d3r_whyc[k] = wadd(d3r_whyc[k], 1);
+    return 0;
+}
+
+@total fn d3r_whystat(i: u64) -> u64 {
+    return d3r_whyc[i & 3];
+}
+
 // The committed account addr at the pinned view (or a newer one) into out
 // (v3t_rd_a's layout: exists @0, nonce @8, balance @16, code hash @48, cc
 // @80, stored storage @112).
@@ -1039,6 +1105,7 @@ fn d3r_cchk_bad(kind: u64) -> ! {
                 return 0;
             }
             d3r_n_miss = wadd(d3r_n_miss, 1);
+            d3r_whyk(addr, bufaddr(d3r_sv), 0, 0);
             let f = sd2r_account(addr, b);
             d3r_arec(f, b, out);
             if d3r_miss_ok(d3r_ev) == 1 {
@@ -1097,6 +1164,7 @@ fn d3r_cchk_bad(kind: u64) -> ! {
                 return 0;
             }
             d3r_n_miss = wadd(d3r_n_miss, 1);
+            d3r_whyk(addr, slot, 1, 0);
             v3t_z32(out32, 32, 0);
             sd2r_slot(addr, slot, out32);
             if d3r_miss_ok(d3r_ev) == 1 {

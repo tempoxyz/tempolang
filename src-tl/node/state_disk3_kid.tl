@@ -189,7 +189,9 @@ var d3c_n_fns: u64;                // ns folding
 // copied, 12 path slots, 13 of them ring entries; 14 children killed by a
 // commit off their path, 15 path slots committed since the last arm; the
 // child's 16 claim view ns, 17 1 when it loaded another index, 18 ns
-// since its claim ended, 19 its reads that missed the table (store reads).
+// since its claim ended, 19 its reads that missed the table (store reads),
+// 20 1 when its claim kept the validator's view (node/state_disk2_rd.tl
+// sd2r_keep), 21 1 when a read moved it on from that view.
 @total fn d3c_stat(i: u64) -> u64 {
     if i == 0 {
         return d3c_n_arm;
@@ -247,6 +249,12 @@ var d3c_n_fns: u64;                // ns folding
     }
     if i == 19 {
         return d3r_n_miss;
+    }
+    if i == 20 {
+        return sd2r_kstat(0);
+    }
+    if i == 21 {
+        return sd2r_kstat(1);
     }
     return d3c_nc;
 }

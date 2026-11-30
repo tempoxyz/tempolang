@@ -45,6 +45,8 @@ const DKC_CB = 4096;              // the child's words (shared)
 var dkc_ready: u64;
 var dkc_on: u64;                  // TL_D3C_T
 var dkc_k: [u8; 16] = "TL_D3C_T=";
+var dkc_wev: u64;                 // TL_D3C_WEV=1: each watcher's fork followed by an eviction (dkc_watcher)
+var dkc_kwev: [u8; 16] = "TL_D3C_WEV=";
 var dkc_cp: u64;
 var dkc_wb: u64;
 var dkc_rng: u64;
@@ -66,6 +68,8 @@ var dkc_clm_ns: u64;              // the children's claim views (d3r_start), ns
 var dkc_clm_rl: u64;              // the claims that loaded another generation's index
 var dkc_run_ns: u64;              // the children's time from their claim's end to their write set
 var dkc_miss: u64;                // their reads that missed the table
+var dkc_kept: u64;                // the claims that kept the validator's view
+var dkc_unhold: u64;              // and of them those a read moved on
 var dkc_wbytes: u64;
 // the watchers (TL_D3C_T=2)
 const DKC_NK = 17408;             // keys at most: 256 accounts, 256 x 64 slots, 512 genesis slots
@@ -114,6 +118,7 @@ fn dkc_init() -> u64 {
         dkc_wb = v2l_shm(DKC_WB);
         dkc_vh = mpt_block(DKC_VB, 1);
     }
+    dkc_wev = d3_env_num(bufaddr(dkc_kwev), 11, 0, 0);
     dkc_bn = d3_env_num(bufaddr(dkc_bk), 13, 0, 0);
     if dkc_bn != 0 && dkc_cp == 0 {
         dkc_cp = v2l_shm(DKC_CB);
@@ -165,6 +170,8 @@ fn d_kid_end(step: u64) -> u64 {
     pf_w64(c, DKC_CB, 80, d3c_stat(17));
     pf_w64(c, DKC_CB, 88, d3c_stat(18));
     pf_w64(c, DKC_CB, 96, d3c_stat(19));
+    pf_w64(c, DKC_CB, 104, d3c_stat(20));
+    pf_w64(c, DKC_CB, 112, d3c_stat(21));
     if wn > DKC_WB {
         exit(84);
     }
@@ -283,6 +290,9 @@ fn dkc_watch(step: u64) -> ! {
         v2wd_nap(2000);
         r = r + 1;
     }
+    // whether it kept the validator's view, and moved on from it
+    pf_w64(dkc_c(), DKC_CB, 136, d3c_stat(20));
+    pf_w64(dkc_c(), DKC_CB, 144, d3c_stat(21));
     exit(0);
     return 0;
 }
@@ -326,6 +336,8 @@ fn dkc_poll(wait: u64) -> u64 {
     } else if code == 0 {
         dkc_wok = wadd(dkc_wok, 1);
         dkc_wpath = wadd(dkc_wpath, d3c_stat(15));
+        dkc_kept = wadd(dkc_kept, pf_r64(dkc_c(), DKC_CB, 136));
+        dkc_unhold = wadd(dkc_unhold, pf_r64(dkc_c(), DKC_CB, 144));
     } else if code == 78 {
         dkc_wbad = wadd(dkc_wbad, 1);
         if dkc_wfirst == 0 {
@@ -370,6 +382,23 @@ fn dkc_watcher(step: u64) -> u64 {
     }
     d3c_park(a, pid);
     dkc_forks = wadd(dkc_forks, 1);
+    if dkc_wev == 1 {
+        // TL_D3C_WEV: while the watcher reads, the validator's view moves to
+        // the committed head and every entry its eviction limit lets go is
+        // evicted (the block, empty, given up and opened again around it): a
+        // watcher that kept the validator's older view (node/state_disk2_rd.tl
+        // sd2r_keep) then misses keys committed after that view, which the lag
+        // rule must send to a newer one (canary 8 answers them from the kept
+        // view: caught)
+        bk_state_abort();
+        d3x_sync();
+        d3h_sync();
+        v3t_evict(v3t_own(D3_O_EVICT), 0, 0);
+        d3h_after_evict();
+        if bk_state_begin_block(step, 0) != IF_OK {
+            exit(77);
+        }
+    }
     return 0;
 }
 
@@ -591,6 +620,8 @@ fn d_kid(step: u64) -> u64 {
     dkc_clm_rl = wadd(dkc_clm_rl, pf_r64(c, DKC_CB, 80));
     dkc_run_ns = wadd(dkc_run_ns, pf_r64(c, DKC_CB, 88));
     dkc_miss = wadd(dkc_miss, pf_r64(c, DKC_CB, 96));
+    dkc_kept = wadd(dkc_kept, pf_r64(c, DKC_CB, 104));
+    dkc_unhold = wadd(dkc_unhold, pf_r64(c, DKC_CB, 112));
     dkc_wbytes = wadd(dkc_wbytes, wn);
     dkc_loaded = wadd(dkc_loaded, 1);
     return 1;
@@ -598,10 +629,11 @@ fn d_kid(step: u64) -> u64 {
 
 // "kid forks= loaded= moved= hs= other= last= slots= ring= pre_us= pre_ops=
 // ring_bytes= ws_bytes= export_ops= export_us= refused= claim_us= reloads= run_us= misses=
-// folded_a= folded_s= fold_held=" once (the shim's eng_kept_fast, right after the random phase;
+// folded_a= folded_s= fold_held= kept= unheld=" once (the shim's eng_kept_fast, right after the random phase;
 // the last three: the children's reads node/state_disk3_kid.tl d3c_fold put
-// into the table, and those whose key it held).
-var dkc_words: [u8; 256] = "kid forks=| loaded=| moved=| hs=| other=| last=| slots=| ring=| pre_us=| pre_ops=| ring_bytes=| ws_bytes=| export_ops=| export_us=| refused=| claim_us=| reloads=| run_us=| misses=| folded_a=| folded_s=| fold_held=|";
+// into the table, and those whose key it held; then the claims that kept
+// the validator's view and those a read moved on from it).
+var dkc_words: [u8; 288] = "kid forks=| loaded=| moved=| hs=| other=| last=| slots=| ring=| pre_us=| pre_ops=| ring_bytes=| ws_bytes=| export_ops=| export_us=| refused=| claim_us=| reloads=| run_us=| misses=| folded_a=| folded_s=| fold_held=| kept=| unheld=|";
 fn dkc_line() -> u64 {
     dkw_line();
     if dkc_on == 0 || dkc_said == 1 {
@@ -614,12 +646,12 @@ fn dkc_line() -> u64 {
     }
     let k = 0;
     let i = 0;
-    while k < 22 fuel 22 {
-        while i < 256 && dkc_words[i] != '|' fuel 256 {
+    while k < 24 fuel 24 {
+        while i < 288 && dkc_words[i] != '|' fuel 288 {
             put(dkc_words[i]);
             i = i + 1;
         }
-        if i < 256 {
+        if i < 288 {
             i = i + 1;
         }
         put_num(dkc_val(k));
@@ -664,6 +696,12 @@ fn put_str_w() -> u64 {
 fn dkc_val(k: u64) -> u64 {
     if k == 0 {
         return dkc_forks;
+    }
+    if k == 22 {
+        return dkc_kept;
+    }
+    if k == 23 {
+        return dkc_unhold;
     }
     if k >= 19 {
         return d3c_fstat(k - 17);
