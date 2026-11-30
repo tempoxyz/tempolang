@@ -1620,6 +1620,12 @@ fn vg_nsend() -> u64 {
         flush();
         exit(76);
     }
+    if m > 0 {
+        // the network's scratch slot (np_buf, npv_out, np_tx: shared, so a
+        // fork leaves it fault-free) present now, in this process, before
+        // the senders and every other process fork from it
+        nd_prefault(np_xslot(), NP_XALL, 1);
+    }
     let s = 0;
     if m > 0 && imp_env(bufaddr(vg_k_ns), 9, 1) != 0 {
         s = imp_env(bufaddr(vg_k_nsn), 11, 0);
