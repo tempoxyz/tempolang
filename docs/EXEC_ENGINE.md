@@ -45,6 +45,7 @@ Rules for every row (the lead's decisions, 2026-11-30):
 | 100k (second verified row) | scoreboard: CPUS=0-7, MEM_CAP=24G; txgen on the same box | <= 80 core-us | 10 / 7 us | 10 s | **110,064 [109,266, 110,522, 110,064]**, TL_RPCW=8 TL_XE_ADM_PROC=1 TL_FULL_R3_W=4 TL_BS_W=1, perf attached to L (SCHED) | 386fc444 + 4619a824, past 1812e072, branch; the admission process is **on main since 326484ca, the default since 29a20b37** (a verified row on 29a20b37 itself is pending, SHARD) | **yes** (verifier: tempolang's full validator, r3 not linked): every chain all_ok |
 | 100k (third verified row) | scoreboard: CPUS=0-7, MEM_CAP=24G; txgen on the same box; gate 4,060 MHz | 90-95 us/tx measured | | 10 s | **108,138 [107,656, 108,138, 109,273]**, TL_RPCW=6, admission process on; block p50 / p99 239-241 / 423-428 ms; cgroup peak at the 24 GiB memory.max within 250 KB, oom=0, RSS 20.7 GB. 100k offered: 95,549 on against 64,334 off, with 0.5-1.2% refused at the front (SHARD, TPC) (LAT50) | 519fa95a, the code on main since 29a20b37 | **yes** (verifier: tempolang's full validator, r3 not linked): every chain all_ok |
 | **best of record (bench phase 1): 200k not reached** | CPUS=0-7, MEM_CAP=24G, **txgen on a second box**; gate 4,060 MHz; memory.events 0 in all 18 runs. Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, **30 s cold** | 48 us/tx measured | | 10 s | **139,478 [136,960-139,527] at 250k asked** (offered 189-194k; p50 / p99 201-206 / 434-447 ms; peak 22.2 GB, 19.5 non-reclaimable); **135,692 [134,631-136,627] at 200k asked** (offered 176-178k, node-bound; p50 / p99 204-216 / 428-446 ms; peak 22.1 GB). In-memory full node 53,073 / 52,852, Rust tempo 21,786 / 21,626 (76 and 339 us/tx; both paced by their own intake): xe is 6.4x Rust and 2.6x the in-memory node at 250k | f5c1d1db8 (main, TL_XE_FULL=2 by default) | **yes** (verifier: Rust 1.19.0 block-by-block replay, and a FULL_R3=0 mpt_mem check), every tempolang chain |
+| best of record, 150k on the node's box (bench) | CPUS=0-7, MEM_CAP=24G, txgen on the node's box; gate 4,060 MHz; memory.events 0. Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 30 s cold | 52-53 us/tx measured | | 10 s | **125,872 [124,843, 125,872, 128,417]**, offered 146-147k, node-bound; p50 / p99 228-230 / 428-437 ms; cgroup peak 21.8-21.9 GB. In-memory full node 51,095 (82-83 us/tx), Rust tempo 21,720 (338-344 us/tx): 2.46x and 5.80x (docs/REAL_STATE.md, 94f7e2b2a) | f5c1d1db8 (main) | **yes** (verifier: Rust 1.19.0 block-by-block replay, and a FULL_R3=0 mpt_mem check), all 6 chains |
 | 200k | scoreboard: CPUS=0-7 (8 cores), MEM_CAP=24G | <= 40 core-us | 5 / 3.5 us | 10 s | - | - | - |
 | 200k, attempt (not passed) | scoreboard, TL_RPCW=8, admission process (default); **txgen on the same box** (diagnostic: the rule puts it on a second box from 200k); gate 4,060 MHz | 57.4-58.6 us/tx measured, 5.9-6.0 of 8 cores | L 4.9 build + 3.2 finalize = ~8.2 us/tx, 87-88% busy | 10 s | 200k offered: 98,966 [98,292, 98,966, 99,826]; 250k offered: 99,176 [99,958, 99,176, 98,683]. Capped by txgen (157-161k sends/s on 28 of its 32 cores, ~180 us of CPU per send; 3.25-3.56M refused as txpool full) and by L at ~103k (LAT50) | 29a20b37 (main) | **yes** (verifier: tempolang's full validator, r3 not linked): all 6 imported by the r3-free full validator, logs kept |
 | 500k | whole box: 24 cores / 48 threads | <= 96 thread-us (~60 core-us, est.) | 2 / 1.4 us | **<= 6 s** | - | - | - |
@@ -95,6 +96,34 @@ Each lane verifies its findings against the code, fixes the real ones (smallest 
 | The pool reads the root cgroup's memory.max, not the node's | SHARD | fixed: f19fcbd5 (the node's own cgroup; default stays 2^18) |
 | The hot path covers two tokens only | SHARD | pending: needs the realistic mix (headline milestone (b)) |
 | Admission shards | SHARD | pending: not a bound below ~500k |
+
+### The plan (2026-11-30)
+
+L, the leader's serial thread, is the bound from ~105k up: at 29a20b37 it spends ~8.2 us/tx and is 87-88% busy at ~103k (LAT50), and blocks are cut by its build deadline, not by bytes. Two tracks:
+
+- **Track A: L's serial budget to <= 3.7 us/tx**, a ceiling of ~250k at 90% busy. It moves off L, or cuts:
+  - finalize and the RPC store, 3.2 us/tx (ADMIT, ALLOC): the block is decoded once, each transaction hashed once, and the RPC store kept off L;
+  - the roots, 1.6 (TPC): the receipts root and the r3 wait leave L;
+  - the seal, 1.0 (TPC): to a sealer stage;
+  - the block store and consensus bookkeeping (CONS).
+  Follower verify and the network belong to the network pipeline lane, so every other validator keeps up with L.
+- **Track B: a parallel hot segment** (SCHED, with IFACE's conflict graph), to <= 0.5-0.7 us/tx serial, the 1M target. L orders and dispatches; account-sharded execution, emit and keys run in parallel; SHARD owns the serial fallback. Everything but ordering and the kernel leaves L.
+
+**Why sharding is reopened.** SCHED rejected account shards for the hot shape (section "SCHED: the leader at 110k landed") because P=6 bought 1.89-2.17x for 2.8-3.2x the core time: it optimized core time per transaction. The bound now is L's serial time, not cores: at 1M every serial microsecond is a whole core, and the box has cores to spare. A 2x speedup at 3x the cores is a win when it takes serial work off L. Track B is judged by L's serial us/tx and landed tx/s, not by core time.
+
+**L's per-stage table.** Lanes report into it, before and after every change: bench box (>= 3,900 MHz), the commit, N=3 medians, us/tx on L per landed transaction. The baseline is LAT50's at 29a20b37, 200k offered, ~99k landed.
+
+| L's stage | Baseline (29a20b37) | Track A target | Track B target | Owner | Latest (commit, us/tx) |
+|---|---|---|---|---|---|
+| exec without the root (records, fill, kernel, keys, emit) | 2.04 | 2.04 | <= 0.3 | SCHED, IFACE | - |
+| roots: the receipts root and the r3 wait | 1.66 | 0 | 0 | TPC, ROOTS | - |
+| seal | 0.98 | 0 | 0 | TPC | - |
+| rest of the build (overlay, broadcast, receipts) | 0.22 | 0.22 | 0.1 | ADMIT | - |
+| block store and consensus bookkeeping (inside finalize and the loop) | in finalize | off L | off L | CONS | - |
+| finalize: RPC store, mempool removal, commit | 3.24 | <= 1.4 | <= 0.2 | ADMIT, ALLOC | ADMIT b141df58b: mempool removal 1.0 -> 0.84 (finalize -0.16) |
+| **L in all** | **~8.2** | **<= 3.7** | **<= 0.5-0.7** | | |
+
+Rules for a result: N=3 bench-box medians at >= 3,900 MHz, Rust 1.19.0's replay and the r3-free check on every chain. A micro-gain needs layout-ab K >= 8; an end-to-end change under 2% is noise.
 
 ### The stages
 
