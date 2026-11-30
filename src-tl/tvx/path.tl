@@ -196,45 +196,53 @@ fn tvp_hi0(t: u64) -> u64 {
     return h;
 }
 
-// Bounds of t, through a linear form x + k or k - x of one atom.
+// Bounds of t, through a linear form c * x + k of one atom (|c| < 2^32)
+// when it cannot wrap; tvp_l2/tvp_h2 hold them (0, max when none).
+var tvp_l2: u64;
+var tvp_h2: u64;
+fn tvp_linb(t: u64) -> u64 {
+    tvp_l2 = 0;
+    tvp_h2 = TVT_MAXK;
+    if tvt_kind(t) != TVK_LIN || tvt_isk(tvt_tc(t)) == 0 {
+        return 0;
+    }
+    let x = tvt_tb(t);
+    let c = tvt_ta(t);
+    let k = tvt_kval(tvt_tc(t));
+    let xl = tvp_lo0(x);
+    let xh = tvp_hi0(x);
+    if xl > xh {
+        return 0;
+    }
+    if c >= 1 && c < 4294967296 {
+        if xh <= (TVT_MAXK - k) / c {
+            tvp_l2 = wadd(wmul(xl, c), k);
+            tvp_h2 = wadd(wmul(xh, c), k);
+        }
+        return 0;
+    }
+    let m = wsub(0, c);
+    if m >= 1 && m < 4294967296 && xh <= k / m {
+        tvp_l2 = wsub(k, wmul(xh, m));
+        tvp_h2 = wsub(k, wmul(xl, m));
+    }
+    return 0;
+}
+
 fn tvp_lo(t: u64) -> u64 {
     let lo = tvp_lo0(t);
-    if tvt_kind(t) == TVK_LIN && tvt_isk(tvt_tc(t)) {
-        let x = tvt_tb(t);
-        let c = tvt_ta(t);
-        let k = tvt_kval(tvt_tc(t));
-        let xl = tvp_lo0(x);
-        let xh = tvp_hi0(x);
-        let l2 = 0;
-        if c == 1 && xh <= TVT_MAXK - k {
-            l2 = wadd(xl, k);
-        } else if c == TVT_MAXK && xh <= k {
-            l2 = k - xh;
-        }
-        if l2 > lo {
-            lo = l2;
-        }
+    tvp_linb(t);
+    if tvp_l2 > lo {
+        lo = tvp_l2;
     }
     return lo;
 }
 
 fn tvp_hi(t: u64) -> u64 {
     let hi = tvp_hi0(t);
-    if tvt_kind(t) == TVK_LIN && tvt_isk(tvt_tc(t)) {
-        let x = tvt_tb(t);
-        let c = tvt_ta(t);
-        let k = tvt_kval(tvt_tc(t));
-        let xl = tvp_lo0(x);
-        let xh = tvp_hi0(x);
-        let h2 = TVT_MAXK;
-        if c == 1 && xh <= TVT_MAXK - k {
-            h2 = xh + k;
-        } else if c == TVT_MAXK && xh <= k && xl <= k {
-            h2 = k - xl;
-        }
-        if h2 < hi {
-            hi = h2;
-        }
+    tvp_linb(t);
+    if tvp_h2 < hi {
+        hi = tvp_h2;
     }
     return hi;
 }
