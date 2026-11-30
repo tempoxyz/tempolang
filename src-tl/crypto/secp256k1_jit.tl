@@ -2872,6 +2872,13 @@ fn kv_have() -> u64 {
     return kv_ok;
 }
 
+// The environment switch TL_IFMA=0 (tl0c/det.tl): open, read and close of
+// /proc/self/environ and a scan of what was read; it picks which generated
+// code runs (IFMA or not), not what ecrecover returns.
+world secp256k1_jit_os {
+    env: kv_env_open, kv_env_off;
+}
+
 @trusted("open(2), read-only, of the NUL-terminated path /proc/self/environ in the 24-byte global kv_envp") fn kv_env_open() -> u64 { return syscall6(2, bufaddr(kv_envp), 0, 0, 0, 0, 0); }
 
 // 1 when the environment holds TL_IFMA=0.

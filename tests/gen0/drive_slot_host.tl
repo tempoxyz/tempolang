@@ -6,13 +6,12 @@
 // call's status with nothing stored.
 
 const slot_host = 1;
-const NP_REV = 3;
 var np_out_len: u64;
 var t_out: [u8; 256];
 var t_in: [u8; 256];
 
 fn np_use(c: u64) -> u64 {
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn np_input_cost(n: u64) -> u64 {
@@ -36,7 +35,7 @@ fn np_uns(why: u64) -> u64 {
 }
 
 fn np_mut() -> u64 {
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn np_rev(sel: u64) -> u64 {
@@ -46,7 +45,7 @@ fn np_rev(sel: u64) -> u64 {
         i = i + 1;
     }
     np_out_len = 4;
-    return NP_REV;
+    return PcStatus.Rev;
 }
 
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 {
@@ -200,7 +199,7 @@ fn main() -> u64 {
     hd_sstore(bufaddr(t_acct), t_word(13), t_word(100));
     // the abi: InsufficientBalance(3, 5, account); the op's load through t_ld
     t_nt = 0;
-    t_want(1, t_call(5), NP_REV);
+    t_want(1, t_call(5), PcStatus.Rev);
     t_want(2, t_shape(), 1);
     t_want(3, t_rw(0), 3);
     t_want(4, t_rw(1), 5);
@@ -210,7 +209,7 @@ fn main() -> u64 {
     t_nt = 0;
     t_sl = 0;
     t_ss = 0;
-    t_want(10, tlsh_do_transfer(t_addr(0x0a), t_addr(0x0c), t_word(2)), NP_OK);
+    t_want(10, tlsh_do_transfer(t_addr(0x0a), t_addr(0x0c), t_word(2)), PcStatus.Ok);
     t_want(11, t_kinds(), 0x5656);
     t_want(12, t_sl + t_ss, 0);
     t_want(13, t_bal(0x0a), 1);
@@ -219,14 +218,14 @@ fn main() -> u64 {
     // seed's total written through t_st, then the balance
     t_nt = 0;
     t_sl = 0;
-    t_want(20, tlsh_do_mint(t_addr(0x0d), t_word(4), t_word(5)), NP_OK);
+    t_want(20, tlsh_do_mint(t_addr(0x0d), t_word(4), t_word(5)), PcStatus.Ok);
     t_want(21, t_kinds(), 0x1656);
     t_want(22, t_sl, 1);
     t_want(23, t_total(), 9);
     t_want(24, t_bal(0x0d), 4);
     // mint past the cap: SupplyCapExceeded, nothing stored
     t_nt = 0;
-    t_want(30, tlsh_do_mint(t_addr(0x0d), t_word(101), t_word(9)), NP_REV);
+    t_want(30, tlsh_do_mint(t_addr(0x0d), t_word(101), t_word(9)), PcStatus.Rev);
     t_want(31, np_be(bufaddr(t_out), 4), 0xf58f733a);
     t_want(32, t_kinds(), 1);
     // a failed host load: the call's status, nothing stored

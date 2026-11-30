@@ -5,6 +5,8 @@
 // the generic path's. A STATE_FILES=xe build links src-tl/xe/xe.files,
 // whose src-tl/xe/xe_nb.tl defines them (docs/engine/xe_m1.md).
 
+@deterministic;
+
 @total fn xe_init() -> u64 { return 0; }
 @total @span(a20, 20) fn xe_seed(a20: u64) -> u64 { return 0; }
 @total fn xe_block_begin(t0: u64, n: u64, env: u64, ok: u64) -> u64 { return 0; }
@@ -17,3 +19,5 @@
 // node/voter.tl: a block finalized (its digest); xe_pipe.tl's frees the refs of
 // xe's sealed block with that digest
 @total @span(d32, 32) fn xe_fin_note(d32: u64) -> u64 { return 0; }
+// node/voter.tl: a finalized block's kept hashes from xe's records (xe_pipe.tl); none here
+@total @span(d32, 32) fn xe_fin_hx(d32: u64) -> u64 { return 0; }

@@ -113,7 +113,7 @@ fn w_line() -> u64 {
 @span(rb, RAW_CAP) @pre(n <= RAW_CAP) fn do_r(rb: u64, n: u64) -> u64 {
     pn = 1;
     codec_err = 0;
-    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, rb, n);
+    let e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, 0, rb, n);
     let nt = 0;
     let t0 = 0;
     let txs = fld(0, SW_TXS);

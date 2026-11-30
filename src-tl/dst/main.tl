@@ -795,7 +795,7 @@ fn put_msg(m: u64) -> u64 {
 }
 
 // "outcomes differ in op NAME: interpreter W native G".
-fn dst_fail_outcome(i: u64, op: u64, want: u64, got: u64) -> u64 {
+fn dst_fail_outcome(i: u64, op: u64, want: u64, got: u64) -> ! {
     dst_fail_head(i);
     put_msg(4);
     if op >= MAX_OPS {
@@ -1238,7 +1238,7 @@ fn dst_run(ab: u64) -> u64 {
 var dst_vac: [u8; 64] = "DST VACUOUS: never succeeded never reverted aliasing zero inf";
 
 // "DST VACUOUS: [op ]what", exit 3; what is dst_vac[s..e].
-fn vacuous(s: u64, e: u64, op: u64) -> u64 {
+fn vacuous(s: u64, e: u64, op: u64) -> ! {
     let i = 0;
     while i < 13 fuel 13 {
         put(dst_vac[i]);
@@ -1425,4 +1425,4 @@ fn not_vacuous() -> u64 {
     }
     return tm_k[j];
 }
-
+@halts("a test or tool: bad input or a failed check stops it");

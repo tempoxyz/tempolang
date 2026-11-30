@@ -52,6 +52,8 @@
 // merge_us the selection's, lres_us the finalization poll's, root_us the
 // execution's roots and seal_us the seal's (@budget lines below).
 
+@deterministic;
+
 const XPP_CAP = 8388608;             // block bytes: PR_CAP
 const XPP_REFB = 131072;             // PR_MAXTX * 4: a block's refs
 const XPP_ROUNDS = 4;                // executions a block, at most
@@ -72,7 +74,7 @@ var xpp_buf: u64;                    // XPP_CAP bytes: the block
 var xpp_p: u64;
 var xpp_stk: [u64; 16];
 var xpp_sp: u64;
-var xpp_len: u64;                    // the last block's length
+var xpp_len: Len;                    // the last block's length
 var xpp_hoff: u64;                   // its header item's offset and length
 var xpp_hlen: u64;
 var xpp_zero: [u8; 256];
@@ -84,7 +86,7 @@ var xpp_sr: [u8; 32];
 var xpp_txr: [u8; 32];
 var xpp_rr: [u8; 32];
 var xpp_bl: [u8; 256];
-var xpp_gas: u64;
+var xpp_gas: Gas;
 var xpp_refs: [u8; XPP_REFB];         // the block's refs (u32)
 var xpp_n: u64;
 var xpp_res: [u64; PR_MAXTX];        // per tx: status | 256 deferred | gas used << 32
@@ -129,7 +131,7 @@ var xfn_on: [u64; XFN_N];
 var xfn_dig: [u8; 2048];             // XFN_N * 32
 var xfn_par: [u8; 2048];
 var xfn_num: [u64; XFN_N];
-var xfn_off: [u64; XFN_N];            // ring position of its first ref
+var xfn_off: [Off; XFN_N];            // ring position of its first ref
 var xfn_cnt: [u64; XFN_N];
 var xfn_id: [u64; XFN_N];
 var xfn_anc: [u64; XFN_N];
@@ -165,6 +167,7 @@ var xpp_kw: [u8; 32];
 // the block the cache reflects), so a peer's block never reaches the cache.
 var xpp_kmulti: [u8; 16] = "TL_XE_MULTI=";
 var xpp_multi: u64;                  // 0 unread, 1 off, 2 on
+var xpp_n_fhx: u64;                  // finalizations whose hashes xe_fin_hx took from the records
 var xfn_fz: [u64; XFN_N];            // 1: finalized (xe_fin_note), freed at the next xe_fin_poll
 var xpp_held: [u8; XPP_REFB];        // the selection's held refs (u32), back to the head after it
 var xpp_one: [u8; 8];                // one ref (u32) for xe_src_fin
@@ -310,12 +313,12 @@ fn xpp_close() -> u64 {
 }
 
 // The TempoHeader item at xpp_p (node/propose.tl pr_block's).
-@after(pr_fee_own) @span(sr, 32, txr, 32, rr, 32, bl, 256) fn xpp_header(ts_ms: u64, view: u64, sr: u64, txr: u64, rr: u64, bl: u64, gas: u64) -> u64 {
-    let ts = ts_ms / 1000;
+@after(pr_fee_own) @span(sr, 32, txr, 32, rr, 32, bl, 256) fn xpp_header(ts_ms: Millis, view: View, sr: u64, txr: u64, rr: u64, bl: u64, gas: Gas) -> u64 {
+    let ts: u64 = ts_ms / 1000;
     let gl = imp_p_gas_limit;
     let f = imp_hf_at(ts);
     let shared = gl / 10;
-    if f >= HF_T4 {
+    if hf_at(f, Hardfork.T4) {
         shared = 0;
     }
     let general = imp_general_gas(f, gl, shared);
@@ -350,7 +353,7 @@ fn xpp_close() -> u64 {
     xpp_str(bufaddr(xpp_rh), 32);     // requests hash
     xpp_close();
     // consensus context; from T14 none without a proposer key (node/propose.tl pr_block_w)
-    if f < HF_T14 || hd_iszero(bufaddr(vt_ctx_leader), 32) == 0 {
+    if hf_before(f, Hardfork.T14) || hd_iszero(bufaddr(vt_ctx_leader), 32) == 0 {
         xpp_open();
         xpp_u64(vt_ctx_epoch);
         xpp_u64(view);
@@ -405,7 +408,7 @@ fn xpp_extra() -> u64 {
 
 // Ref r's block item: its raw bytes as a typed tx's string, or a legacy
 // one's list as it is. Its length.
-fn xpp_item_len(r: u64) -> u64 {
+@insns(220) fn xpp_item_len(r: u64) -> Len {
     let x = xe_src_rec(r);
     let n = xr_raw_len(x);
     if n == 0 || n > XSV_RAWC {
@@ -419,7 +422,7 @@ fn xpp_item_len(r: u64) -> u64 {
     return xpp_hlen_of(n) + n;
 }
 
-fn xpp_item(r: u64) -> u64 {
+@insns(9800) fn xpp_item(r: u64) -> u64 {
     let x = xe_src_rec(r);
     let n = xr_raw_len(x);
     if n == 0 || n > XSV_RAWC {
@@ -437,7 +440,7 @@ fn xpp_item(r: u64) -> u64 {
 // state at the parent: node/propose.tl pr_at_parent), with these roots,
 // bloom and gas used, into xpp_buf: its length (xpp_len), the header item at
 // xpp_hoff (xpp_hlen bytes).
-@after(pr_fee_own) @span(sr, 32, txr, 32, rr, 32, bl, 256) fn xpp_block(ts_ms: u64, view: u64, sr: u64, txr: u64, rr: u64, bl: u64, gas: u64) -> u64 {
+@after(pr_fee_own) @span(sr, 32, txr, 32, rr, 32, bl, 256) fn xpp_block(ts_ms: Millis, view: View, sr: u64, txr: u64, rr: u64, bl: u64, gas: Gas) -> u64 {
     let n = xpp_n;
     if n > PR_MAXTX {
         rt_fatal(70);
@@ -520,7 +523,7 @@ fn xpp_multi_on() -> u64 {
 // Selection: refs popped from the ready queue into xpp_refs (xpp_n), up to
 // the cap. Never fails (an empty block is a block).
 @budget(stage=xe_select, us_tx=0.3, ratchet=5.0, field=P.merge_us, per=P.t)
-fn xe_sel_take(ts_ms: u64, view: u64) -> XeSelected {
+fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     let t0 = imp_now_us();
     let cap = PR_MAXTX;
     xpp_selcap = 0;
@@ -604,7 +607,7 @@ fn xe_sel_take(ts_ms: u64, view: u64) -> XeSelected {
 }
 
 // Ref i of the selection (xpp_refs; halts past it).
-fn xpp_ref(i: u64) -> u64 {
+@insns(55) fn xpp_ref(i: u64) -> u64 {
     return xe_ld32(mem_sl(bufaddr(xpp_refs), XPP_REFB, wmul(i, 4), 4));
 }
 
@@ -656,10 +659,10 @@ fn xpp_hints(b: u64) -> u64 {
 // the kernel ran (src-tl/xe/xe_x3.tl x3_hot): the block executed here is
 // the rest (the general segment), the import writing the hot segment and
 // putting its receipts first (xe_hot_put).
-@after(pr_fee_own) @grant(decode) fn xpp_exec_once(ts_ms: u64, view: u64, first: u64) -> u64 {
+@after(pr_fee_own) @grant(decode) fn xpp_exec_once(ts_ms: Millis, view: View, first: u64) -> u64 {
     let b = x3_base();
     if b > xpp_n {
-        return U_CAP;
+        return ImpErr.UnavCap;
     }
     xpp_bo = b;
     let len = xpp_block(ts_ms, view, bufaddr(xpp_zero), bufaddr(xpp_eroot), bufaddr(xpp_eroot), bufaddr(xpp_zero), 0);
@@ -703,7 +706,7 @@ fn xpp_hints(b: u64) -> u64 {
         return e;
     }
     if n > PR_MAXTX || n > IMP_MAX_TX || xpp_n > PR_MAXTX {
-        return U_CAP;
+        return ImpErr.UnavCap;
     }
     let sk = imp_skip_m();
     let cut = imp_b_cut;
@@ -745,7 +748,7 @@ fn xpp_hints(b: u64) -> u64 {
 
 // Kept receipt k's status and gas used as a result word (1 when the RPC
 // keeps no receipts: kept 0).
-fn xpp_result(kept: u64, k: u64) -> u64 {
+@insns(570) fn xpp_result(kept: u64, k: u64) -> u64 {
     if kept == 0 || k >= IMP_MAX_TX {
         return 1;
     }
@@ -785,7 +788,7 @@ fn xpp_fp(b: u64) -> u64 {
 // XPP_ROUNDS times; each time again on the state at the parent, nanc
 // unfinalized ancestors under it). 0 when it failed whole (xpp_code; its
 // refs back to the queue's head).
-@after(pr_fee_own) @grant(decode) fn xe_exec_run(b: XeSelected, ts_ms: u64, view: u64, nanc: u64) -> XeExecuted {
+@after(pr_fee_own) @grant(decode) fn xe_exec_run(b: XeSelected, ts_ms: Millis, view: View, nanc: u64) -> XeExecuted {
     let t0 = imp_now_us();
     xpp_dirty = 0;
     xpp_l_struck = 0;
@@ -833,7 +836,7 @@ fn xpp_fp(b: u64) -> u64 {
 
 // The transactions root of xpp_refs over their kept raw bytes into xpp_txr
 // (node/propose.tl pr_root's trie, built as xe/xe_seal.tl's ordered trie:
-// xsl_root, bottom-up with keccak256_many): 0, else U_TRIE.
+// xsl_root, bottom-up with keccak256_many): 0, else ImpErr.UnavTrie.
 fn xpp_txroot() -> u64 {
     let n = xpp_n;
     if n == 0 {
@@ -855,7 +858,7 @@ fn xpp_txroot() -> u64 {
         k = k + 1;
     }
     if xsl_root(n, bufaddr(xpp_txr)) != 0 {
-        return U_TRIE;
+        return ImpErr.UnavTrie;
     }
     return 0;
 }
@@ -885,10 +888,46 @@ fn xpp_txroot() -> u64 {
     return 0;
 }
 
+// node/voter.tl vt_fin_ovl, when the pool's kept hashes are another
+// block's (the next block's seal, xe_seal_keep, replaced them before this
+// one finalized): our sealed block with digest d32 gets them back from its
+// records (xe_fin_keep's refs, which stay ours until xe_fin_poll frees
+// them), each its XR_HASH, the hash the front worker took of the bytes the
+// block holds (xe_fe.tl), as xe_seal_keep took them; 1 when kept, else 0
+// (not ours, no longer kept, or not kept by TL_FIN_HX).
+@span(d32, 32) fn xe_fin_hx(d32: u64) -> u64 {
+    let i = xfn_find(d32);
+    if i >= XFN_N || xfn_on[i] == 0 {
+        return 0;
+    }
+    let mode = imp_env(bufaddr(pr_hx_k), 10, 1);
+    let n = xfn_cnt[i];
+    if mode == 0 || mp_on == 0 || mp_h == 0 || n > PR_MAXTX || n > MP_HXN {
+        return 0;
+    }
+    mp_hx_ok = 0;
+    let o = xfn_off[i];
+    let k = 0;
+    while k < n && k < MP_HXN fuel PR_MAXTX {
+        let r = xe_ld32(bufaddr(xfn_refs) + (wadd(o, k) % XFN_RN) * 4);
+        let x = xe_src_rec(r);
+        mem_copy(mp_hxp(k), x + XR_HASH, 32);
+        k = k + 1;
+    }
+    if mode == 2 && n > 1 {
+        mem_copy(mp_hxp(1), mp_hxp(0), 32);
+    }
+    mp_hx_n = n;
+    mem_copy(bufaddr(mp_hx_d), d32, 32);
+    mp_hx_ok = 1;
+    xpp_n_fhx = wadd(xpp_n_fhx, 1);
+    return 1;
+}
+
 // Seal: 1 with the digest at out, the block kept as a verified candidate
 // on parent; else 0 (vt_propose_code).
 @budget(stage=xe_seal, us_tx=1.5, ratchet=20, field=P.seal_us, per=P.t)
-@after(pr_fee_own) @grant(decode) @span(parent, 32, out, 32) fn xe_seal_block(b: XeExecuted, parent: u64, ts_ms: u64, view: u64, out: u64) -> XeSealed {
+@run @after(pr_fee_own) @grant(decode) @span(parent, 32, out, 32) fn xe_seal_block(b: XeExecuted, parent: u64, ts_ms: Millis, view: View, out: u64) -> XeSealed {
     let t0 = imp_now_us();
     mem_copy(bufaddr(xpp_sr), imp_root_m(), 32);
     mem_copy(bufaddr(xpp_rr), imp_b_rroot_m(), 32);
@@ -914,7 +953,7 @@ fn xpp_txroot() -> u64 {
         vt_node_keep(out, xpp_buf, len, num, ts_ms, parent);
         let s = vt_find(out);
         if s < VT_N && mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 1 {
-            if vt_st[s] != VT_VALID && ovl_on() == 1 {
+            if vt_st[s] != VtSt.Valid && ovl_on() == 1 {
                 ovl_seal(out);
             }
             // its receipts are the execution's, whose roots it seals
@@ -945,7 +984,7 @@ fn xpp_txroot() -> u64 {
         return 0;
     }
     if mem_eq(bufaddr(imp_hash), out, 32) == 0 {
-        vt_propose_code = PR_INVALID;
+        vt_propose_code = PrNoBlock.Invalid;
         xpp_l_seal = wsub(imp_now_us(), t0);
         return 0;
     }
@@ -1037,7 +1076,7 @@ fn xfn_back(i: u64) -> u64 {
 // chain freed, those on no path to parent (a nullified view's, or below
 // the tip on another branch) back to the queue. O(their transactions).
 @budget(stage=xe_finalize, us_tx=0.2, ratchet=5.0, field=P.lres_us, per=P.t)
-@span(parent, 32) fn xe_fin_poll(parent: u64) -> u64 {
+@run @span(parent, 32) fn xe_fin_poll(parent: u64) -> u64 {
     let t0 = imp_now_us();
     xpp_l_freed = 0;
     xpp_l_back = 0;
@@ -1177,6 +1216,9 @@ fn xfn_back(i: u64) -> u64 {
     xfn_fz[f] = 0;
     xfn_on[f] = 1;
     xfn_rt = end;
+    // admission (xe's intake in a process of its own) learns the sealed
+    // transactions' seen values (xe_src.tl xe_src_sealed)
+    xe_src_sealed(bufaddr(xpp_refs), n);
     return 1;
 }
 
@@ -1185,7 +1227,7 @@ fn xfn_back(i: u64) -> u64 {
 // A block on parent at view, timestamp ts_ms, through xe's pipeline: 1
 // with its digest at out, else 0 (vt_propose_code; xpp_xfail 1 when its
 // execution failed whole, its refs back to the queue).
-@span(parent, 32, out, 32) fn xg_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+@run @span(parent, 32, out, 32) fn xg_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     vt_init();
     pr_init();
     xsv_init();

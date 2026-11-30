@@ -1043,6 +1043,8 @@ fn ed_expand(sk: u64) -> u64 {
     return 0;
 }
 
+// ct-public-out: out
+// ct-secret: sk
 // ct-entry
 // ct-public: sk out
 @span(sk, 32, out, 32)
@@ -1106,6 +1108,8 @@ fn ed_sign_core(sk: u64, on: u64, ns: u64, nslen: u64, msg: u64, n: u64, out: u6
     return 0;
 }
 
+// ct-public-out: out
+// ct-secret: sk
 // ct-entry
 // ct-public: sk msg n out
 @span(sk, 32, msg, n, out, 64) @pre(n <= 1099511627776)
@@ -1113,6 +1117,8 @@ fn ed25519_sign(sk: u64, msg: u64, n: u64, out: u64) -> u64 {
     return ed_sign_core(sk, 0, msg, 0, msg, n, out);
 }
 
+// ct-public-out: out
+// ct-secret: sk
 // ct-entry
 // ct-public: sk ns nslen msg n out
 @span(sk, 32, ns, nslen, msg, n, out, 64) @pre(nslen <= 1099511627776 && n <= 1099511627776)
@@ -1123,6 +1129,7 @@ fn ed25519_sign_ns(sk: u64, ns: u64, nslen: u64, msg: u64, n: u64, out: u64) -> 
 
 // Decodes the 32 bytes at arena address a into point slot pt the way dalek
 // does (see the header); 1 on success, 0 when y has no x. Public data.
+// ct-public-fn: decodes a public point (a key or R) into the field slots signing shares
 @span(a, 32)
 fn ed_decode(pt: u64, a: u64) -> u64 {
     let i = 0;
@@ -1164,6 +1171,7 @@ fn ed_decode(pt: u64, a: u64) -> u64 {
     return 1;
 }
 
+// ct-public-fn: checks a signature on public inputs in the field slots signing shares
 @span(pk, 32, ns, nslen, msg, n, sig, 64) @pre(nslen <= 1099511627776 && n <= 1099511627776)
 fn ed_verify_core(pk: u64, on: u64, ns: u64, nslen: u64, msg: u64, n: u64, sig: u64) -> u64 {
     ed_setup();

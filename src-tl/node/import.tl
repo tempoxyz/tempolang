@@ -26,52 +26,56 @@
 // it. From T14 the executor reads its proposer (imp_benef_check).
 // Build after rt, hex, keccak, rlp, codec, tempo and node/iface.tl.
 
+@deterministic;
+
 // Result codes (0 = ok). Labels in the driver follow this order.
-const E_MILLIS = 1;
-const E_SHARED_GAS = 2;
-const E_GENERAL_GAS = 3;
-const E_EXTRA = 4;
-const E_GAS_USED = 5;
-const E_GAS_LIMIT_MAX = 6;
-const E_BASE_FEE_MISSING = 7;
-const E_DIFFICULTY = 8;
-const E_NONCE = 9;
-const E_OMMERS_HASH = 10;
-const E_WD_ROOT_MISSING = 11;
-const E_BLOB_FIELDS = 12;
-const E_PARENT_HASH = 13;
-const E_NUMBER = 14;
-const E_GAS_LIMIT_DELTA = 15;
-const E_GAS_LIMIT_MIN = 16;
-const E_BASE_FEE = 17;
-const E_EXCESS_BLOB = 18;
-const E_TIMESTAMP = 19;
-const E_OMMERS_BODY = 20;
-const E_TX_ROOT = 21;
-const E_WD_ROOT = 22;
-const E_TX_INVALID = 23;
-const E_GAS_SUM = 24;
-const E_RECEIPTS_ROOT = 25;
-const E_BLOOM = 26;
-const E_STATE_ROOT = 27;
-const E_SENDER = 28;
-const E_SYSTEM_TX = 29;   // system tx invalid, misplaced, missing or duplicated
-const E_SUBBLOCK_TX = 30; // a 0x76 tx with the subblock nonce key prefix (0x5b)
-const E_GENESIS = 31;     // block 0 differs from the chainspec genesis
-const E_GENESIS_STATE = 32; // block 0's state root differs from the alloc's
-const E_INCENTIVE_GAS = 33; // T4+: a tx spilled past the non-shared or general (non-payment) gas budget
-const E_DKG_OUTCOME = 34;   // T15+: a boundary block's DKG outcome differs from the parent state
-const E_BENEFICIARY = 35;   // T14+: the beneficiary is not the proposer's ValidatorConfigV2 fee recipient
-const E_TX_GAS_LIMIT = 36;  // a tx's gas limit exceeds the gas the block has left before it
-const E_COUNT = 37;
-// imp_execute: a hook the stage needs is still a stub.
-const U_SENDER = 101;
-const U_STATE = 102;
-const U_EXEC = 103;
-const U_TRIE = 104;
-const U_STATE_ROOT = 105;
-const U_CAP = 106;        // a capacity limit was hit (cap_full)
-const U_PXW = 107;        // a persistent TL_PAR worker ran its part (node/vpx.tl)
+enum ImpErr {
+    Millis = 1,
+    SharedGas,
+    GeneralGas,
+    Extra,
+    GasUsed,
+    GasLimitMax,
+    BaseFeeMissing,
+    Difficulty,
+    Nonce,
+    OmmersHash,
+    WdRootMissing,
+    BlobFields,
+    ParentHash,
+    Number,
+    GasLimitDelta,
+    GasLimitMin,
+    BaseFee,
+    ExcessBlob,
+    Timestamp,
+    OmmersBody,
+    TxRoot,
+    WdRoot,
+    TxInvalid,
+    GasSum,
+    ReceiptsRoot,
+    Bloom,
+    StateRoot,
+    Sender,
+    SystemTx,   // system tx invalid, misplaced, missing or duplicated
+    SubblockTx, // a 0x76 tx with the subblock nonce key prefix (0x5b)
+    Genesis,     // block 0 differs from the chainspec genesis
+    GenesisState, // block 0's state root differs from the alloc's
+    IncentiveGas, // T4+: a tx spilled past the non-shared or general (non-payment) gas budget
+    DkgOutcome,   // T15+: a boundary block's DKG outcome differs from the parent state
+    Beneficiary,   // T14+: the beneficiary is not the proposer's ValidatorConfigV2 fee recipient
+    TxGasLimit,    // a tx's gas limit exceeds the gas the block has left before it
+    // imp_execute: a hook the stage needs is still a stub.
+    UnavSender = 101,
+    UnavState,
+    UnavExec,
+    UnavTrie,
+    UnavStateRoot,
+    UnavCap,        // a capacity limit was hit (cap_full)
+    UnavPxw,        // a persistent TL_PAR worker ran its part (node/vpx.tl)
+}
+const E_COUNT = 37;    // one past ImpErr.TxGasLimit: the driver labels follow this order
 
 // Header field positions in alloy's Header (after the I_* in tempo.tl).
 const I_OMMERS = 1;
@@ -102,16 +106,9 @@ const T1_GENERAL_GAS = 30000000;
 
 // Tempo hardfork ordinals (crates/hardfork): Genesis, T0, T1, T1A, T1B,
 // T1C, T2..T15.
-const HF_T1 = 2;
-const HF_T4 = 8;
-const HF_T7 = 11;
-const HF_T13 = 17;
-const HF_T14 = 18;
 const HF_N = 20;
 const HF_TOP = HF_N - 1;              // imp_hf_at's highest fork index
 const HF_NEVER = 0xffffffffffffffff;   // not scheduled
-const HF_T5 = 9;
-const HF_T8 = 12;
 var imp_hf_ts: [Timestamp; HF_N];
 // imp_hf_at's one-entry cache: every writer of imp_hf_ts bumps imp_hf_gen,
 // and a cached answer holds only for its generation and for timestamps in
@@ -120,7 +117,7 @@ var imp_hf_gen: u64;
 var imp_hf_c_gen: u64;   // generation of the cached answer (0: none)
 var imp_hf_c_lo: u64;
 var imp_hf_c_hi: u64;
-var imp_hf_c_f: u64;
+var imp_hf_c_f: Hardfork;
 var imp_chain: u64;
 // The chainspec's fork schedule (genesis.json config t0Time .. t15Time; the
 // drivers' V lines): imp_cfg_fork sets one fork's activation over the
@@ -138,6 +135,7 @@ var imp_tmp: u64;        // 64 bytes scratch
 var imp_hash: [u8; 32];       // 32: keccak of the current header
 var imp_empty_ommers: u64; // 32: keccak(0xc0)
 var imp_empty_root: u64; // 32: keccak(0x80)
+unitless imp_empty_root "the empty trie's root keccak(0x80), copied as the empty receipts root and the empty state root alike, so no one root unit";
 var imp_env: u64;        // BE_SIZE
 var imp_senders: u64;    // 32 per tx
 // Sender hints (a follower's N line, from drivers/node_senders.tl): per tx a
@@ -151,10 +149,10 @@ var imp_hx_n: u64;       // txs a Y worker filled imp_hx for (with imp_hint_n)
 var imp_hinted: u64;     // txs whose sender came from a hint (a count)
 var imp_bloom: u64;      // 256
 var imp_rbloom: u64;     // 256
-var imp_root: u64;       // 32
+var imp_root: StateRoot;       // 32
 var imp_sys: u64;        // 1 byte per tx: 1 for a Tempo system tx
 var imp_zero20: u64;     // 32 zero bytes
-var imp_ehash: u64;      // 32: keccak("")
+var imp_ehash: CodeHash;      // 32: keccak("")
 var imp_bal: u64;        // 32 scratch
 const IMP_MAX_TX = 65536;
 // Steps a constant-time stage of the block pipeline may take (a header
@@ -178,15 +176,17 @@ const T_NONCE_KEY = 6;
 
 // The parent: the previous block imported (imp_have_parent = 1).
 var imp_have_parent: u64;
-var imp_p_hash: u64;     // 32
-var imp_p_state_root: u64; // 32
+var imp_p_hash: BlockHash;     // 32
+var imp_p_state_root: StateRoot; // 32
 // Deferred state roots (a bulk replay, the follower's Q line): with
 // imp_root_every > 1 only a block whose number is a multiple of it computes
 // and checks the state root, which then covers every block since the last
 // check, as a pipeline sync checks only its target's root; the others commit
 // with imp_root_deferred = 1 and skip their parent-root check.
 var imp_root_every: u64;
+unitless imp_root_every "a 0/1 switch: check every block's state root, not a root";
 var imp_root_deferred: u64;
+unitless imp_root_deferred "a 0/1 switch: this block's state root check is deferred, not a root";
 var imp_p_number: BlockNum;
 var imp_p_ms: Millis;
 var imp_p_gas_limit: Gas;
@@ -197,24 +197,44 @@ var imp_p_blob_used: u64;
 
 // Per-block outcomes of imp_body and imp_execute.
 var imp_tx_root_checked: u64; // 1 when the tx root was verified
+unitless imp_tx_root_checked "a 0/1 flag: the transactions root was verified, not a root";
 var imp_exec_reached: u64;    // 0 none, 1 senders, 2 executed, 3 roots matched
-var imp_gas_sum: u64;
+var imp_gas_sum: Gas;
 
 // The buffers imp_init maps, as spans (span globals: each is 0 until
 // imp_init's nd_alloc, and these halt on 0).
-@total @span(return, 64) fn imp_tmp_m() -> u64 { if imp_tmp == 0 { exit(95); } return imp_tmp; }
-@total @span(return, 32) fn imp_eo_m() -> u64 { if imp_empty_ommers == 0 { exit(95); } return imp_empty_ommers; }
-@total @span(return, 32) fn imp_er_m() -> u64 { if imp_empty_root == 0 { exit(95); } return imp_empty_root; }
-@total @span(return, BE_SIZE) fn imp_env_m() -> u64 { if imp_env == 0 { exit(95); } return imp_env; }
-@total @span(return, 256) fn imp_bloom_m() -> u64 { if imp_bloom == 0 { exit(95); } return imp_bloom; }
-@total @span(return, 256) fn imp_rbloom_m() -> u64 { if imp_rbloom == 0 { exit(95); } return imp_rbloom; }
-@total @span(return, 32) fn imp_root_m() -> u64 { if imp_root == 0 { exit(95); } return imp_root; }
-@total @span(return, 32) fn imp_p_hash_m() -> u64 { if imp_p_hash == 0 { exit(95); } return imp_p_hash; }
-@total @span(return, IMP_MAX_TX) fn imp_sys_m() -> u64 { if imp_sys == 0 { exit(95); } return imp_sys; }
-@total @span(return, 32) fn imp_bal_m() -> u64 { if imp_bal == 0 { exit(95); } return imp_bal; }
-@total @span(return, 32) fn imp_ehash_m() -> u64 { if imp_ehash == 0 { exit(95); } return imp_ehash; }
+@halts("unreviewed") @span(return, 64) fn imp_tmp_m() -> u64 { if imp_tmp == 0 { exit(95); } return imp_tmp; }
+@halts("unreviewed") @span(return, 32) fn imp_eo_m() -> u64 { if imp_empty_ommers == 0 { exit(95); } return imp_empty_ommers; }
+@halts("unreviewed") @span(return, 32) fn imp_er_m() -> u64 { if imp_empty_root == 0 { exit(95); } return imp_empty_root; }
+@halts("unreviewed") @span(return, BE_SIZE) fn imp_env_m() -> u64 { if imp_env == 0 { exit(95); } return imp_env; }
+@halts("unreviewed") @span(return, 256) fn imp_bloom_m() -> u64 { if imp_bloom == 0 { exit(95); } return imp_bloom; }
+@halts("unreviewed") @span(return, 256) fn imp_rbloom_m() -> u64 { if imp_rbloom == 0 { exit(95); } return imp_rbloom; }
+@halts("unreviewed") @span(return, 32) fn imp_root_m() -> u64 { if imp_root == 0 { exit(95); } return imp_root; }
+@halts("unreviewed") @span(return, 32) fn imp_p_hash_m() -> u64 { if imp_p_hash == 0 { exit(95); } return imp_p_hash; }
+@halts("unreviewed") @span(return, IMP_MAX_TX) fn imp_sys_m() -> u64 { if imp_sys == 0 { exit(95); } return imp_sys; }
+@halts("unreviewed") @span(return, 32) fn imp_bal_m() -> u64 { if imp_bal == 0 { exit(95); } return imp_bal; }
+@halts("unreviewed") @span(return, 32) fn imp_ehash_m() -> u64 { if imp_ehash == 0 { exit(95); } return imp_ehash; }
 
-fn imp_init(chain: u64) -> u64 {
+// A chain id as imp_init takes it, with where its fork schedule comes from.
+// imp_init installs the schedule of the input's V lines when it had any (the
+// genesis chainspec: node/genesis.sh, scripts/node-devnet/follow.sh), else
+// the chain id's built-in one: mainnet 4217 and Moderato 42431 as
+// crates/hardfork has them, generate-localnet's 1337 with every fork through
+// T13 at genesis, and mainnet's for any other id. SchedChain is gated (161)
+// and has no variants, so a value is made only by its two makers here:
+// imp_sched_spec, which needs the function that calls it to read the input's
+// V lines itself (imp_v_line; error 163 otherwise, so a driver that drops a
+// V line's forks, as the validator did in ba7b200d, does not compile), and
+// imp_sched_builtin, the one audited way to run a built-in schedule on
+// purpose (a model checker, a refinement test, a driver whose input has no
+// chainspec). Both expand to the chain id itself: no code at run time.
+enum SchedChain gate() {
+}
+
+@needs(imp_v_line) @expand fn imp_sched_spec(chain: u64) -> SchedChain { return SchedChain(chain); }
+@expand fn imp_sched_builtin(chain: u64) -> SchedChain { return SchedChain(chain); }
+
+fn imp_init(chain: SchedChain) -> u64 {
     imp_chain = chain;
     exec_start();                // one-time exec start-up (idempotent)
     imp_px_init();               // TL_PAR workers (in-block parallel execution)
@@ -247,7 +267,7 @@ fn imp_init(chain: u64) -> u64 {
     keccak256(t, 1, imp_er_m());
     // crates/hardfork/src/constants.rs activation timestamps (tempo v1.19.0;
     // tests/node/fork_schedule pins them, so drift fails there).
-    if chain == 42431 {
+    if chain == SchedChain(42431) {
         imp_hf_ts[1] = 1770303600;
         imp_hf_ts[2] = 1770303600;
         imp_hf_ts[3] = 1771858800;
@@ -267,13 +287,13 @@ fn imp_init(chain: u64) -> u64 {
         imp_hf_ts[17] = 1793286000;
         imp_hf_ts[18] = 1795532400;   // T14 (Nov 24th 2026 15:00 UTC)
         imp_hf_ts[19] = HF_NEVER;     // T15: not scheduled on Moderato
-    } else if chain == 1337 {
+    } else if chain == SchedChain(1337) {
         // generate-localnet --hardfork T13 (scripts/node-devnet): every fork
         // through T13 active at genesis, later ones unscheduled.
         let f = 1;
         while f < HF_N fuel HF_N {
             imp_hf_ts[f] = 0;
-            if f > HF_T13 {
+            if f > Hardfork.T13 {
                 imp_hf_ts[f] = HF_NEVER;
             }
             f = f + 1;
@@ -372,7 +392,7 @@ fn imp_init(chain: u64) -> u64 {
 // The answer f holds for every timestamp t with imp_hf_ts[f] <= t (any t for
 // f = 0) and t < imp_hf_ts[g] for each later fork g: the scan passed those g,
 // so it keeps their least activation as the cache's upper bound.
-@total @bound(8 * HF_N) fn imp_hf_at(ts: Timestamp) -> u64 {
+@total @bound(8 * HF_N) fn imp_hf_at(ts: Timestamp) -> Hardfork {
     if imp_hf_c_gen == imp_hf_gen && ts >= imp_hf_c_lo && ts < imp_hf_c_hi && imp_hf_gen != 0 {
         return imp_hf_c_f;
     }
@@ -396,8 +416,8 @@ fn imp_init(chain: u64) -> u64 {
     imp_hf_c_gen = imp_hf_gen;
     imp_hf_c_lo = lo;
     imp_hf_c_hi = hi;
-    imp_hf_c_f = f;
-    return f;
+    imp_hf_c_f = Hardfork(f);
+    return Hardfork(f);
 }
 
 // A decoded TempoHeader's slot and its alloy header's (tl0c units): the
@@ -472,10 +492,10 @@ unit InnerHdr;
 // TempoChainSpec::next_block_base_fee(parent, target timestamp).
 @total fn imp_next_base_fee(ts: Timestamp) -> u64 {
     let f = imp_hf_at(ts);
-    if f >= HF_T7 {
+    if hf_at(f, Hardfork.T7) {
         return imp_t7_base_fee(imp_p_base_fee, imp_p_gas_used);
     }
-    if f >= HF_T1 {
+    if hf_at(f, Hardfork.T1) {
         return T1_BASE_FEE;
     }
     return T0_BASE_FEE;
@@ -487,50 +507,50 @@ unit InnerHdr;
     let ts = imp_u(hdr, I_TIMESTAMP);
     // EthBeaconConsensus::validate_header
     if pool_l(fld(inner, I_EXTRA)) > MAX_EXTRA {
-        return E_EXTRA;
+        return ImpErr.Extra;
     }
     if imp_u(hdr, I_GAS_USED) > gl {
-        return E_GAS_USED;
+        return ImpErr.GasUsed;
     }
     if gl > MAX_GAS_LIMIT {
-        return E_GAS_LIMIT_MAX;
+        return ImpErr.GasLimitMax;
     }
     if imp_has(hdr, I_BASE_FEE) == 0 {
-        return E_BASE_FEE_MISSING;
+        return ImpErr.BaseFeeMissing;
     }
     if pool_l(fld(inner, I_DIFFICULTY)) != 0 {
-        return E_DIFFICULTY;
+        return ImpErr.Difficulty;
     }
     if imp_zero(pool_span(fld(inner, I_NONCE), 8), 8) == 0 {
-        return E_NONCE;
+        return ImpErr.Nonce;
     }
     if mem_eq(pool_span(fld(inner, I_OMMERS), 32), imp_eo_m(), 32) == 0 {
-        return E_OMMERS_HASH;
+        return ImpErr.OmmersHash;
     }
     if imp_has(hdr, I_WD_ROOT) == 0 {
-        return E_WD_ROOT_MISSING;
+        return ImpErr.WdRootMissing;
     }
     // Cancun: blob gas used, excess blob gas, parent beacon root present.
     // Tempo has no blob transactions, so blob gas used must be 0 (the
     // reference reaches the same through the body's blob gas sum).
     if imp_has(hdr, I_BEACON_ROOT) == 0 || imp_u(hdr, I_BLOB_USED) != 0 {
-        return E_BLOB_FIELDS;
+        return ImpErr.BlobFields;
     }
     // TempoConsensus::validate_header
     let ms = pool_v(fld(hdr, H_MILLIS));
     if ms >= 1000 {
-        return E_MILLIS;
+        return ImpErr.Millis;
     }
     let f = imp_hf_at(ts);
     let shared = gl / 10;
-    if f >= HF_T4 {
+    if hf_at(f, Hardfork.T4) {
         shared = 0;
     }
     if pool_v(fld(hdr, H_SHARED_GAS)) != shared {
-        return E_SHARED_GAS;
+        return ImpErr.SharedGas;
     }
     if pool_v(fld(hdr, H_GENERAL_GAS)) != imp_general_gas(f, gl, shared) {
-        return E_GENERAL_GAS;
+        return ImpErr.GeneralGas;
     }
     return 0;
 }
@@ -542,37 +562,37 @@ unit InnerHdr;
     let inner = imp_inner(hdr);
     // validate_against_parent_hash_number
     if imp_u(hdr, I_NUMBER) != wadd(imp_p_number, 1) {
-        return E_NUMBER;
+        return ImpErr.Number;
     }
     if mem_eq(pool_span(fld(inner, I_PARENT), 32), imp_p_hash_m(), 32) == 0 {
-        return E_PARENT_HASH;
+        return ImpErr.ParentHash;
     }
     // validate_against_parent_gas_limit
     let gl = imp_u(hdr, I_GAS_LIMIT);
     if gl > imp_p_gas_limit {
         if gl - imp_p_gas_limit >= imp_p_gas_limit / GAS_LIMIT_DIV {
-            return E_GAS_LIMIT_DELTA;
+            return ImpErr.GasLimitDelta;
         }
     } else if imp_p_gas_limit - gl >= imp_p_gas_limit / GAS_LIMIT_DIV {
-        return E_GAS_LIMIT_DELTA;
+        return ImpErr.GasLimitDelta;
     }
     if gl < MIN_GAS_LIMIT {
-        return E_GAS_LIMIT_MIN;
+        return ImpErr.GasLimitMin;
     }
     // validate_against_parent_eip1559_base_fee
     if imp_u(hdr, I_BASE_FEE) != imp_next_base_fee(imp_u(hdr, I_TIMESTAMP)) {
-        return E_BASE_FEE;
+        return ImpErr.BaseFee;
     }
     // validate_against_parent_4844: with no blob gas in the parent the
     // excess stays 0. (A parent with blob gas cannot pass imp_header_alone.)
     if imp_p_excess == 0 && imp_p_blob_used == 0 {
         if imp_u(hdr, I_EXCESS_BLOB) != 0 {
-            return E_EXCESS_BLOB;
+            return ImpErr.ExcessBlob;
         }
     }
     // timestamp_millis strictly increasing (allow_equal_timestamps = false)
     if imp_ms(hdr) <= imp_p_ms {
-        return E_TIMESTAMP;
+        return ImpErr.Timestamp;
     }
     return 0;
 }
@@ -580,7 +600,7 @@ unit InnerHdr;
 // Ordered-list root through the trie hooks for list slot lst, items
 // encoded by enc_tx_2718_2 (txs) or enc_field2 (others). IF_* status; the root
 // goes to out32.
-@total @grant(decode) @span(out32, 32) fn imp_list_root(lst: u64, is_tx: u64, out32: u64) -> u64 {
+@halts("unreviewed") @grant(decode) @span(out32, 32) fn imp_list_root(lst: u64, is_tx: u64, out32: u64) -> u64 {
     let s = trie_begin();
     if s != IF_OK {
         return s;
@@ -588,7 +608,7 @@ unit InnerHdr;
     let n = pool_l(lst);
     if n > IMP_MAX_TX {
         rt_fatal(97);            // more items than a block holds (the loop's fuel)
-        return U_CAP;
+        return ImpErr.UnavCap;
     }
     let k = 0;
     while k < n fuel IMP_MAX_TX {
@@ -620,7 +640,7 @@ fn imp_body(blk: u64) -> u64 {
     let om = fld(blk, B_OMMERS);
     if pool_l(om) == 0 {
         if mem_eq(imp_eo_m(), pool_span(fld(inner, I_OMMERS), 32), 32) == 0 {
-            return E_OMMERS_BODY;
+            return ImpErr.OmmersBody;
         }
     } else {
         enc_init();
@@ -628,7 +648,7 @@ fn imp_body(blk: u64) -> u64 {
         let t = imp_tmp_m();
         keccak256(wb, wp, t);
         if mem_eq(t, pool_span(fld(inner, I_OMMERS), 32), 32) == 0 {
-            return E_OMMERS_BODY;
+            return ImpErr.OmmersBody;
         }
     }
     // transactions root
@@ -636,14 +656,14 @@ fn imp_body(blk: u64) -> u64 {
     let txf = fld(inner, I_TX_ROOT);
     if pool_l(txs) == 0 {
         if mem_eq(pool_span(txf, 32), imp_er_m(), 32) == 0 {
-            return E_TX_ROOT;
+            return ImpErr.TxRoot;
         }
         imp_tx_root_checked = 1;
     } else if imp_pa_txok() == 1 {
         imp_tx_root_checked = 1;         // a TL_PARX worker matched it
     } else if imp_list_root(txs, 1, imp_root_m()) == IF_OK {
         if mem_eq(pool_span(txf, 32), imp_root_m(), 32) == 0 {
-            return E_TX_ROOT;
+            return ImpErr.TxRoot;
         }
         imp_tx_root_checked = 1;
     }
@@ -651,16 +671,16 @@ fn imp_body(blk: u64) -> u64 {
     // root (Shanghai), and its root must match.
     let wdf = fld(inner, I_WD_ROOT);
     if pool_l(blk) <= B_WDS {
-        return E_WD_ROOT;
+        return ImpErr.WdRoot;
     }
     let wds = fld(blk, B_WDS);
     if pool_l(wds) == 0 {
         if mem_eq(pool_span(wdf, 32), imp_er_m(), 32) == 0 {
-            return E_WD_ROOT;
+            return ImpErr.WdRoot;
         }
     } else if imp_list_root(wds, 0, imp_root_m()) == IF_OK {
         if mem_eq(pool_span(wdf, 32), imp_root_m(), 32) == 0 {
-            return E_WD_ROOT;
+            return ImpErr.WdRoot;
         }
     }
     return 0;
@@ -809,7 +829,7 @@ var imp_bh: [u8; 32];           // imp_bloom_add's keccak
 // ORed). Every item the walk reads must lie inside [p, p + n).
 @total @span(bloom, 256, p, n) fn imp_logs_bloom(bloom: u64, p: u64, n: u64) -> u64 {
     if rlp_list(p, wadd(p, n)) != 0 {
-        return E_BLOOM;
+        return ImpErr.Bloom;
     }
     let q = rd_off;
     let end = rd_end;
@@ -819,11 +839,11 @@ var imp_bh: [u8; 32];           // imp_bloom_add's keccak
             return 0;
         }
         if rlp_list(q, end) != 0 {
-            return E_BLOOM;
+            return ImpErr.Bloom;
         }
         let next = rd_end;
         if imp_bloom_item(bloom, p, n, rd_off, next, 20) != 0 || rlp_list(rd_end, next) != 0 {
-            return E_BLOOM;
+            return ImpErr.Bloom;
         }
         let t = rd_off;
         let te = rd_end;
@@ -833,7 +853,7 @@ var imp_bh: [u8; 32];           // imp_bloom_add's keccak
                 break;
             }
             if imp_bloom_item(bloom, p, n, t, te, 32) != 0 {
-                return E_BLOOM;
+                return ImpErr.Bloom;
             }
             t = rd_end;
             j = j + 1;
@@ -841,21 +861,21 @@ var imp_bh: [u8; 32];           // imp_bloom_add's keccak
         q = next;
         it = it + 1;
     }
-    return E_BLOOM;
+    return ImpErr.Bloom;
 }
 
 // Reads the k-byte (20 or 32) string at t (ending by lim) and ORs its bloom
 // bits into bloom; it must lie inside the n bytes at p.
 @total @span(bloom, 256, p, n) @pre(k <= 32) fn imp_bloom_item(bloom: u64, p: u64, n: u64, t: u64, lim: u64, k: u64) -> u64 {
     if rlp_fixed(t, lim, k) != 0 || rd_off < p {
-        return E_BLOOM;
+        return ImpErr.Bloom;
     }
     let o = rd_off - p;
     if o > 1099511627776 || o + 32 > n {
         if k == 20 && o <= 1099511627776 && o + 20 <= n {
             return imp_bloom_add(bloom, p + o, 20);
         }
-        return E_BLOOM;
+        return ImpErr.Bloom;
     }
     return imp_bloom_add(bloom, p + o, k);
 }
@@ -956,7 +976,7 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
     let vl = wsub(wp, kl);
     // the header from wb, the tail in place (trie_put2: one value, not joined first)
     if trie_put2(enc_at(0, kl), kl, enc_at(kl, vl), vl, q, tl) != IF_OK {
-        return U_TRIE;
+        return ImpErr.UnavTrie;
     }
     return 0;
 }
@@ -973,7 +993,7 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
             i = i + 8;
         }
         if imp_logs_bloom(rb, logs, ll) != 0 {
-            return E_BLOOM;
+            return ImpErr.Bloom;
         }
     }
     i = 0;
@@ -995,7 +1015,7 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
     enc_list_end(s);
     let vl = wsub(wp, kl);
     if trie_put(enc_at(0, kl), kl, enc_at(kl, vl), vl) != IF_OK {
-        return U_TRIE;
+        return ImpErr.UnavTrie;
     }
     return 0;
 }
@@ -1026,16 +1046,16 @@ var imp_rq_cnt: u64;         // receipts this block
 fn imp_rq_put(typ: u64, cum: u64) -> u64 {
     let ll = if_logs_len;
     if ll > IMP_RQ_CAP {
-        return U_TRIE;
+        return ImpErr.UnavTrie;
     }
     let need = 32 + (ll + 7) / 8 * 8;
     let n0 = imp_rq_n;
     if n0 >= IMP_RQ_CAP || need > IMP_RQ_CAP - n0 {
-        return U_TRIE;
+        return ImpErr.UnavTrie;
     }
     let b = imp_rq_m();
     if n0 > IMP_RQ_CAP - 32 {
-        return U_TRIE;
+        return ImpErr.UnavTrie;
     }
     store64(b + n0, typ);
     let o8 = n0 + 8;
@@ -1067,14 +1087,14 @@ fn imp_rq_put(typ: u64, cum: u64) -> u64 {
 
 // The verifier: the receipts root and bloom of cnt entries at p into
 // root32 and bloom (256): 0, else an error.
-@trusted("walks the cnt entries imp_rq_put staged at p (type, status, cumulative gas, log list length, the list padded to 8), which its callers (node/pipe.tl, drivers/node_build.tl, store/trie_async.tl) keep inside the buffer the entries were staged or copied to; root32 and bloom are their 32- and 256-byte outputs") fn imp_rq_roots(p: u64, cnt: u64, root32: u64, bloom: u64) -> u64 {
+@trusted("walks the cnt entries imp_rq_put staged at p (type, status, cumulative gas, log list length, the list padded to 8), which its callers (node/pipe.tl, drivers/node_build.tl, store/trie_async.tl) keep inside the buffer the entries were staged or copied to; root32 and bloom are their 32- and 256-byte outputs") fn imp_rq_roots(p: u64, cnt: u64, root32: RcptRoot, bloom: u64) -> u64 {
     let i = 0;
     while i < 256 fuel 32 {
         store64(bloom + i, 0);
         i = i + 8;
     }
     if trie_begin() != IF_OK {
-        return U_TRIE;
+        return ImpErr.UnavTrie;
     }
     let k = 0;
     let e = 0;
@@ -1087,7 +1107,7 @@ fn imp_rq_put(typ: u64, cum: u64) -> u64 {
         k = k + 1;
     }
     if trie_root(root32) != IF_OK {
-        return U_TRIE;
+        return ImpErr.UnavTrie;
     }
     return e;
 }
@@ -1171,7 +1191,7 @@ fn imp_keep_tx(k: u64) -> u64 {
 }
 
 // TempoTxEnvelope::is_system_tx.
-@total @bound(IMP_STEP_COST) fn imp_is_system(t: u64) -> u64 {
+@insns(95) @total @bound(IMP_STEP_COST) fn imp_is_system(t: u64) -> u64 {
     if TxType(pool_o(t)) != TxType.Legacy {
         return 0;
     }
@@ -1222,24 +1242,24 @@ fn imp_keep_tx(k: u64) -> u64 {
 // TempoConsensus::validate_block_pre_execution (crates/evm/src/consensus):
 // every system tx is valid; the last expected_count txs hold exactly
 // expected_count system txs, addressed in SYSTEM_TX_ADDRESSES order.
-@total fn imp_pre_execution(blk: u64) -> u64 {
+@halts("unreviewed") fn imp_pre_execution(blk: u64) -> u64 {
     let hdr = fld(blk, 0);
     let txs = fld(blk, B_TXS);
     let n = pool_l(txs);
     if n > IMP_MAX_TX {
         rt_fatal(97);            // more transactions than a block holds (the loop's fuel)
-        return E_SYSTEM_TX;
+        return ImpErr.SystemTx;
     }
     let sys = imp_sys_m();
     let k = 0;
     while k < n fuel IMP_MAX_TX {
         if load8(sys + k) == 1 && imp_valid_system(wadd(pool_v(txs), k)) == 0 {
-            return E_SYSTEM_TX;
+            return ImpErr.SystemTx;
         }
         k = k + 1;
     }
     let expected = SYSTEM_TX_COUNT;
-    if imp_hf_at(imp_u(hdr, I_TIMESTAMP)) >= HF_T4 {
+    if hf_at(imp_hf_at(imp_u(hdr, I_TIMESTAMP)), Hardfork.T4) {
         expected = 0;
     }
     let from = 0;
@@ -1251,14 +1271,14 @@ fn imp_keep_tx(k: u64) -> u64 {
     while k < n fuel IMP_MAX_TX {
         if load8(sys + k) == 1 {
             if imp_to_zero(wadd(pool_v(txs), k)) == 0 {
-                return E_SYSTEM_TX;
+                return ImpErr.SystemTx;
             }
             seen = wadd(seen, 1);
         }
         k = k + 1;
     }
     if seen != expected {
-        return E_SYSTEM_TX;
+        return ImpErr.SystemTx;
     }
     return 0;
 }
@@ -1312,15 +1332,15 @@ fn imp_keep_tx(k: u64) -> u64 {
 // metadata list followed by the block number as a 32-byte big-endian word.
 @total fn imp_validate_system_tx(t: u64, hdr: u64) -> u64 {
     if imp_to_zero(t) == 0 {
-        return E_SYSTEM_TX;
+        return ImpErr.SystemTx;
     }
-    if imp_hf_at(imp_u(hdr, I_TIMESTAMP)) >= HF_T4 {
-        return E_SYSTEM_TX;
+    if hf_at(imp_hf_at(imp_u(hdr, I_TIMESTAMP)), Hardfork.T4) {
+        return ImpErr.SystemTx;
     }
     let d = fld(pool_v(t), LG_DATA);
     let len = pool_l(d);
     if len < 32 {
-        return E_SYSTEM_TX;
+        return ImpErr.SystemTx;
     }
     let a = pool_span(d, len);
     let base = len - 32;
@@ -1333,15 +1353,15 @@ fn imp_keep_tx(k: u64) -> u64 {
         }
         let o = base + i;
         if o >= len {
-            return E_SYSTEM_TX;
+            return ImpErr.SystemTx;
         }
         if load8(a + o) != want {
-            return E_SYSTEM_TX;
+            return ImpErr.SystemTx;
         }
         i = i + 1;
     }
     if imp_subblocks_metadata(a, wadd(a, base)) != 0 {
-        return E_SYSTEM_TX;
+        return ImpErr.SystemTx;
     }
     return 0;
 }
@@ -1351,19 +1371,19 @@ fn imp_keep_tx(k: u64) -> u64 {
 // SYSTEM_CALL_GAS_LIMIT that must succeed; gas used, refunds and the
 // receipt's gas are 0, and a call into an account without code changes no
 // state (the zero address has no code and no balance on Tempo). A target
-// with code needs the EVM's system call: U_EXEC until the exec lane has one.
+// with code needs the EVM's system call: ImpErr.UnavExec until the exec lane has one.
 @total fn imp_exec_system_tx(t: u64) -> u64 {
     // it reads the node state: the block's batched writes go first
     if tp_bat_flush() != IF_OK {
-        return U_EXEC;
+        return ImpErr.UnavExec;
     }
     if imp_is_create(t) == 1 {
-        return E_SYSTEM_TX;   // SystemTransactionMustBeCall
+        return ImpErr.SystemTx;   // SystemTransactionMustBeCall
     }
     let ch = imp_tmp_m();
     let s = tp_if_account(pool_span(fld(pool_v(t), LG_TO), 20), imp_bal_m(), ch);
     if s == IF_OK && mem_eq(ch, imp_ehash_m(), 32) == 0 {
-        return U_EXEC;
+        return ImpErr.UnavExec;
     }
     if_success = 1;
     if_gas_used = 0;
@@ -1384,28 +1404,29 @@ fn imp_keep_tx(k: u64) -> u64 {
 // System txs end the block (System). From T4 the shared gas limit is 0, so
 // finish rejects a block with any incentive gas ("incentive gas limit
 // exceeded"); before T4 the incentive section is valid.
-const HF_T15 = 19;
-const SEC_START = 0;
-const SEC_NONSHARED = 1;
-const SEC_INCENTIVE = 2;
-const SEC_SYSTEM = 3;
+enum ImpSec {
+    Start,
+    Nonshared,
+    Incentive,
+    System,
+}
 const MAX_PAYMENT_TRAILING = 32;        // tip20.rs MAX_PAYMENT_TRAILING_BYTES (T15+)
 const MAX_PAYMENT_CALLDATA = 2048;      // tip20_channel_reserve.rs MAX_PAYMENT_CALLDATA_LEN
 const KEY_AUTH_MAX_RLP = 1024;          // envelope.rs KEY_AUTHORIZATION_MAX_RLP_LEN
-var imp_section: u64;
+var imp_section: ImpSec;
 var imp_nonshared_left: u64;
 var imp_nonpay_left: u64;
-var imp_incentive_gas: u64;
+var imp_incentive_gas: Gas;
 // Per block (the last one executed) and running totals over every block
 // that reached execution, for the drivers' lane summary.
 var imp_blk_pay: u64;
 var imp_blk_nonpay: u64;
-var imp_blk_np_gas: u64;
-var imp_blk_pay_gas: u64;
+var imp_blk_np_gas: Gas;
+var imp_blk_pay_gas: Gas;
 var imp_lane_pay: u64;
 var imp_lane_nonpay: u64;
 var imp_lane_sys: u64;
-var imp_lane_np_gas_max: u64;
+var imp_lane_np_gas_max: Gas;
 var imp_lane_incentive: u64;  // blocks that used the incentive section
 var imp_dkg_checked: u64;     // T15 boundary outcomes compared and matched
 var imp_fr_checked: u64;      // T14+ blocks whose beneficiary matched their proposer's fee recipient
@@ -1639,7 +1660,7 @@ fn imp_tip1045_pre(to: u64, inp: u64, maxtr: u64) -> u64 {
 }
 
 // TempoBlockExecutor::is_payment for tx slot t under fork hf.
-fn imp_is_payment(t: u64, hf: u64) -> u64 {
+fn imp_is_payment(t: u64, hf: Hardfork) -> u64 {
     let ty = TxType(pool_o(t));
     let c = pool_v(t);
     // (to, input, access list, 7702 authorization list) field indexes
@@ -1654,7 +1675,7 @@ fn imp_is_payment(t: u64, hf: u64) -> u64 {
     } else if ty == TxType.Eip7702 {
         ito = 5; iin = 7; ial = 8; iau = 9;
     }
-    if hf < HF_T5 {
+    if hf_before(hf, Hardfork.T5) {
         // is_payment_v1: the TIP-20 prefix on to; every call for a 0x76 tx.
         if ty == TxType.Tempo {
             let cs = fld(c, 4);
@@ -1675,7 +1696,7 @@ fn imp_is_payment(t: u64, hf: u64) -> u64 {
         return imp_to_tip20(fld(c, ito));
     }
     let maxtr = 0;
-    if hf >= HF_T15 {
+    if hf_at(hf, Hardfork.T15) {
         maxtr = MAX_PAYMENT_TRAILING;
     }
     if ty == TxType.Tempo {
@@ -1716,7 +1737,7 @@ fn imp_is_payment(t: u64, hf: u64) -> u64 {
 }
 
 // The gas limit field of decoded tx t.
-@total @bound(IMP_STEP_COST) fn imp_tx_gaslim(t: u64) -> u64 {
+@insns(50) @total @bound(IMP_STEP_COST) fn imp_tx_gaslim(t: u64) -> u64 {
     let ty = TxType(pool_o(t));
     let c = pool_v(t);
     if ty == TxType.Legacy {
@@ -1735,15 +1756,15 @@ fn imp_is_payment(t: u64, hf: u64) -> u64 {
 // runs without EIP-8037's split block gas). evm2 caps the gas limit at the
 // fork's per-tx cap first; a gas limit over that cap is invalid in the
 // handler anyway (validate_tx_gas_limit_cap), so the block's verdict is the
-// same without it. A tx the committer keeps as its bytes (K_TXL: TL_PARX's
+// same without it. A tx the committer keeps as its bytes (FieldKind.TxL: TL_PARX's
 // workers decode it) has its gas limit read from them (codec.tl
 // dec_txl_gaslim). 1 when it fits.
-fn imp_tx_gas_fits(t: u64, gl: u64, used: u64) -> u64 {
+fn imp_tx_gas_fits(t: u64, gl: Gas, used: Gas) -> u64 {
     if used > gl {
         return 0;
     }
-    let lim = 0;
-    if pool_k(t) == K_TXL {
+    let lim: Gas = 0;
+    if pool_k(t) == FieldKind.TxL {
         lim = dec_txl_gaslim(t);
     } else {
         lim = imp_tx_gaslim(t);
@@ -1752,7 +1773,7 @@ fn imp_tx_gas_fits(t: u64, gl: u64, used: u64) -> u64 {
 }
 
 @total @bound(IMP_STEP_COST) fn imp_lanes_begin(hdr: u64) -> u64 {
-    imp_section = SEC_START;
+    imp_section = ImpSec.Start;
     let gl = imp_u(hdr, I_GAS_LIMIT);
     let sh = pool_v(fld(hdr, H_SHARED_GAS));
     imp_nonshared_left = 0;
@@ -1770,21 +1791,21 @@ fn imp_tx_gas_fits(t: u64, gl: u64, used: u64) -> u64 {
 
 // next_section + record_committed_tx for a committed non-system tx of g gas.
 @total @bound(IMP_STEP_COST) fn imp_lanes_tx(pay: u64, g: u64) -> u64 {
-    if imp_section == SEC_START || imp_section == SEC_NONSHARED {
+    if imp_section == ImpSec.Start || imp_section == ImpSec.Nonshared {
         if g > imp_nonshared_left || (pay == 0 && g > imp_nonpay_left) {
-            imp_section = SEC_INCENTIVE;
+            imp_section = ImpSec.Incentive;
         } else {
-            imp_section = SEC_NONSHARED;
+            imp_section = ImpSec.Nonshared;
         }
     }
     // (the section test above kept g within both budgets; gas sums stay
     // far below 2^64)
-    if imp_section == SEC_NONSHARED {
+    if imp_section == ImpSec.Nonshared {
         imp_nonshared_left = wsub(imp_nonshared_left, g);
         if pay == 0 {
             imp_nonpay_left = wsub(imp_nonpay_left, g);
         }
-    } else if imp_section == SEC_INCENTIVE {
+    } else if imp_section == ImpSec.Incentive {
         imp_incentive_gas = wadd(imp_incentive_gas, g);
     }
     if pay == 1 {
@@ -1797,9 +1818,9 @@ fn imp_tx_gas_fits(t: u64, gl: u64, used: u64) -> u64 {
     return 0;
 }
 
-// finish_with_block_access_list: E_INCENTIVE_GAS from T4 when any tx
+// finish_with_block_access_list: ImpErr.IncentiveGas from T4 when any tx
 // spilled into the incentive section. Adds the block to the lane totals.
-@total @bound(IMP_STEP_COST) fn imp_lanes_end(hf: u64, nsys: u64) -> u64 {
+@total @bound(IMP_STEP_COST) fn imp_lanes_end(hf: Hardfork, nsys: u64) -> u64 {
     imp_lane_pay = wadd(imp_lane_pay, imp_blk_pay);
     imp_lane_nonpay = wadd(imp_lane_nonpay, imp_blk_nonpay);
     imp_lane_sys = wadd(imp_lane_sys, nsys);
@@ -1809,8 +1830,8 @@ fn imp_tx_gas_fits(t: u64, gl: u64, used: u64) -> u64 {
     if imp_incentive_gas > 0 {
         imp_lane_incentive = wadd(imp_lane_incentive, 1);
     }
-    if hf >= HF_T4 && imp_incentive_gas > 0 {
-        return E_INCENTIVE_GAS;
+    if hf_at(hf, Hardfork.T4) && imp_incentive_gas > 0 {
+        return ImpErr.IncentiveGas;
     }
     return 0;
 }
@@ -1821,13 +1842,13 @@ fn imp_tx_gas_fits(t: u64, gl: u64, used: u64) -> u64 {
 // state open: the caller commits (0) or aborts.
 var imp_trie_open: u64;
 
-// imp_execute1, reported U_CAP when a capacity limit was hit on the way
+// imp_execute1, reported ImpErr.UnavCap when a capacity limit was hit on the way
 // (the block is then neither valid nor invalid).
 // imp_epoch_len is the chain's epoch length, set by the node that knows it
 // (the validator glue reads genesis config.epochLength); exec's
 // node_adapter.tl na_committee makes the CurrentCommittee system call
 // (from iface.tl if_epoch_len).
-var imp_epoch_len: u64;
+var imp_epoch_len: Len;
 
 // Build mode (imp_build = 1, node/propose.tl): the header's gas used,
 // receipts root, logs bloom and state root are not compared but left in
@@ -1842,11 +1863,14 @@ var imp_epoch_len: u64;
 // imp_b_deadline (a CLOCK_MONOTONIC ms, 0 none) or past imp_b_maxtx
 // executed (0 none), the rest are left out too (imp_b_cut: the index of
 // the first, else the count): the block seals what executed so far.
+// Microseconds of import.tl's own timers (imp_now_us differences): the
+// build's and the parallel committer's root and loop times.
+unit ImpUs;
 var imp_build: u64;
 var imp_bad_tx: u64;
-var imp_b_gas: u64;
-var imp_b_rroot: u64;     // 32
-var imp_b_root_us: u64;   // the build's receipts and state roots (us)
+var imp_b_gas: Gas;
+var imp_b_rroot: RcptRoot;     // 32
+var imp_b_root_us: ImpUs;   // the build's receipts and state roots (us)
 var imp_b_skip: u64;
 var imp_b_deadline: u64;
 var imp_b_maxtx: u64;
@@ -1893,6 +1917,17 @@ var imp_clk: u64;         // 16
     return imp_now_us() / 1000;
 }
 
+// The import's world seam (tl0c/det.tl): its clocks and instruction counter,
+// the TL_PAR workers' process primitives (kill, wait4, futex, clone,
+// setpgid, barrier, parent-death signal, affinity), stderr, the environment
+// and the critical-path profile's file.
+world import_os {
+    clock: imp_now_us, imp_ins_now, imp_px_clkc, cr_now, cr_slowdown;
+    spawn: px_kill, pr_fx_end, imp_px_futex, imp_px_proc, imp_wm_alive, imp_px_pdone, imp_px_bar, imp_pdeath, imp_px_reap, imp_px_waitall, imp_rc_pin;
+    out: imp_pxs_oflush;
+    env: imp_env_read;
+    disk: cr_open, cr_wr, cr_write;
+}
 // The monotonic clock in us (the parallel import's timings too).
 @bound(IMP_STEP_COST) @trusted("clock_gettime(2) (CLOCK_MONOTONIC) into imp_clk, the 16-byte arena block imp_init allocates (the arena never frees), read back as us") fn imp_now_us() -> u64 {
     syscall6(228, 1, imp_clk, 0, 0, 0, 0);
@@ -1907,6 +1942,7 @@ var imp_clk: u64;         // 16
 var imp_ins_fd: u64;
 var imp_ins_v: [u8; 8];
 var imp_b_root_ins: u64;
+unitless imp_b_root_ins "a count of CPU instructions (a perf counter) the build's root computation took, not a root";
 var imp_ins_r0: u64;
 
 @total fn imp_ins_now() -> u64 {
@@ -1933,7 +1969,7 @@ var imp_ins_r0: u64;
 }
 
 // Build mode with skipping: leaves out tx k.
-@total @pre(k < IMP_MAX_TX) @bound(IMP_STEP_COST) fn imp_skip_tx(k: u64) -> u64 {
+@insns(40) @total @pre(k < IMP_MAX_TX) @bound(IMP_STEP_COST) fn imp_skip_tx(k: u64) -> u64 {
     if imp_bad_tx == 18446744073709551615 {
         imp_bad_tx = k;
     }
@@ -1947,11 +1983,6 @@ fn imp_execute(blk: u64) -> u64 {
     imp_n_skip = 0;
     imp_px_on = 0;
     let e = imp_execute1(blk);
-    if imp_sb_beg == 1 {
-        exec_par_sync();
-        exec_par_begin(0);
-        imp_sb_beg = 0;
-    }
     hd_hx_n = 0;
     tp_bat_begin(0);         // off; a failed block's pending writes go
     if imp_px_on != 0 {
@@ -1970,7 +2001,7 @@ fn imp_execute(blk: u64) -> u64 {
         }
     }
     if cap_full != 0 {
-        return U_CAP;
+        return ImpErr.UnavCap;
     }
     return e;
 }
@@ -2046,7 +2077,7 @@ var imp_px_opid: u64;       // the process whose workers imp_px_pid names (px_pa
 // and reaps every worker first, so none outlives the process even without
 // its death signal; a forked process's copy (not imp_px_opid's) names its
 // parent's workers and is only forgotten.
-@total fn px_exit(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn px_exit(code: u64) -> ! {
     let own = imp_px_opid == nd_getpid();
     let w = 0;
     while w < PX_MAXK fuel PX_MAXK {
@@ -2082,14 +2113,14 @@ session FxChild {
     callers;
     outlives;
 }
-@total fn pr_fx_unpark(i: u64) -> FxLive { let c = pr_fx_pid[i % PR_FX_Z]; pr_fx_pid[i % PR_FX_Z] = 0; return c; }
+@halts("unreviewed") fn pr_fx_unpark(i: u64) -> FxLive { let c = pr_fx_pid[i % PR_FX_Z]; pr_fx_pid[i % PR_FX_Z] = 0; return c; }
 // The child c killed and reaped.
 @total fn pr_fx_end(c: FxLive) -> u64 { syscall6(62, c, 9, 0, 0, 0, 0); syscall6(61, c, bufaddr(pr_fx_wst), 0, 0, 0, 0); return 0; }   // SIGKILL, wait4
 @total fn pr_fx_not_ours(c: FxLive) -> u64 { return 0; }
 // The drain: an exit of code that reaches the slot kills and reaps the
 // child first, so it does not outlive the validator even without its
 // death signal.
-@total fn fx_exit(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn fx_exit(code: u64) -> ! {
     let own = pr_fx_opid == nd_getpid();
     let i = 0;
     while i < PR_FX_Z fuel PR_FX_Z {
@@ -2142,24 +2173,24 @@ session FxChild {
 const PX_HREG = 4718592;          // PX_HDR * IMP_MAX_TX
 const PX_SLOT0 = 4299685888;      // PX_HREG + PX_MAXW * PX_WREG
 const PX_MEMSZ = 4299689984;      // PX_SLOT0 + 4096
-@total @span(return, PX_MEMSZ) fn ipx_mem() -> u64 {
+@halts("unreviewed") @span(return, PX_MEMSZ) fn ipx_mem() -> u64 {
     if imp_px_mem == 0 { exit(95); }
     return imp_px_mem;
 }
 // Tx k's header.
-@total @span(return, PX_HDR) fn ipx_h(k: u64) -> u64 {
+@halts("unreviewed") @span(return, PX_HDR) fn ipx_h(k: u64) -> u64 {
     let m = ipx_mem();
     if k >= IMP_MAX_TX { exit(95); }
     return m + PX_HDR * k;
 }
 // Worker w's record region.
-@total @span(return, PX_WREG) fn ipx_reg(w: u64) -> u64 {
+@halts("unreviewed") @span(return, PX_WREG) fn ipx_reg(w: u64) -> u64 {
     let m = ipx_mem();
     if w >= PX_MAXW { exit(95); }
     return m + PX_HREG + PX_WREG * w;
 }
 // The n bytes at offset off of the mapping (a record its header names).
-@total @span(return, n) fn ipx_rec(off: u64, n: u64) -> u64 {
+@total @span(return, n) fn ipx_rec(off: Off, n: u64) -> u64 {
     return mem_sl(ipx_mem(), PX_MEMSZ, off, n);
 }
 // Tx k's header cleared for a block.
@@ -2181,64 +2212,64 @@ const PX_HCSZ = 2162688;          // 8 * PX_HTN + 17 * IMP_MAX_TX
 const PX_TG0 = 1048576;           // 8 * PX_HTN
 const PX_HU0 = 1572864;           // PX_TG0 + 8 * IMP_MAX_TX
 const PX_HK0 = 2097152;           // PX_HU0 + 8 * IMP_MAX_TX
-@total @span(return, PX_HTSZ) fn ipx_htm() -> u64 {
+@halts("unreviewed") @span(return, PX_HTSZ) fn ipx_htm() -> u64 {
     if imp_px_ht == 0 { exit(95); }
     return imp_px_ht;
 }
-@total @span(return, PX_HCSZ) fn ipx_hcm() -> u64 {
+@halts("unreviewed") @span(return, PX_HCSZ) fn ipx_hcm() -> u64 {
     if imp_px_hc == 0 { exit(95); }
     return imp_px_hc;
 }
-@total fn ipx_ht_ld(i: u64) -> u64 {
+@halts("unreviewed") fn ipx_ht_ld(i: u64) -> u64 {
     let m = ipx_htm();
     if i >= PX_HTN { exit(95); }
     return load64(m + 8 * i);
 }
-@total fn ipx_ht_st(i: u64, v: u64) -> u64 {
+@halts("unreviewed") fn ipx_ht_st(i: u64, v: u64) -> u64 {
     let m = ipx_htm();
     if i >= PX_HTN { exit(95); }
     store64(m + 8 * i, v);
     return 0;
 }
-@total fn ipx_hc_ld(i: u64) -> u64 {
+@halts("unreviewed") fn ipx_hc_ld(i: u64) -> u64 {
     let m = ipx_hcm();
     if i >= PX_HTN { exit(95); }
     return load64(m + 8 * i);
 }
-@total fn ipx_hc_st(i: u64, v: u64) -> u64 {
+@halts("unreviewed") fn ipx_hc_st(i: u64, v: u64) -> u64 {
     let m = ipx_hcm();
     if i >= PX_HTN { exit(95); }
     store64(m + 8 * i, v);
     return 0;
 }
-@total fn ipx_tg_ld(k: u64) -> u64 {
+@halts("unreviewed") fn ipx_tg_ld(k: u64) -> u64 {
     let m = ipx_hcm();
     if k >= IMP_MAX_TX { exit(95); }
     return load64(m + PX_TG0 + 8 * k);
 }
-@total fn ipx_tg_st(k: u64, v: u64) -> u64 {
+@halts("unreviewed") fn ipx_tg_st(k: u64, v: u64) -> u64 {
     let m = ipx_hcm();
     if k >= IMP_MAX_TX { exit(95); }
     store64(m + PX_TG0 + 8 * k, v);
     return 0;
 }
-@total fn ipx_hu_ld(j: u64) -> u64 {
+@halts("unreviewed") fn ipx_hu_ld(j: u64) -> u64 {
     let m = ipx_hcm();
     if j >= IMP_MAX_TX { exit(95); }
     return load64(m + PX_HU0 + 8 * j);
 }
-@total fn ipx_hu_st(j: u64, v: u64) -> u64 {
+@halts("unreviewed") fn ipx_hu_st(j: u64, v: u64) -> u64 {
     let m = ipx_hcm();
     if j >= IMP_MAX_TX { exit(95); }
     store64(m + PX_HU0 + 8 * j, v);
     return 0;
 }
-@total fn ipx_hk_ld(k: u64) -> u64 {
+@halts("unreviewed") fn ipx_hk_ld(k: u64) -> u64 {
     let m = ipx_hcm();
     if k >= IMP_MAX_TX { exit(95); }
     return load8(m + PX_HK0 + k);
 }
-@total fn ipx_hk_st(k: u64, v: u64) -> u64 {
+@halts("unreviewed") fn ipx_hk_st(k: u64, v: u64) -> u64 {
     let m = ipx_hcm();
     if k >= IMP_MAX_TX { exit(95); }
     store8(m + PX_HK0 + k, v & 255);
@@ -2246,52 +2277,52 @@ const PX_HK0 = 2097152;           // PX_HU0 + 8 * IMP_MAX_TX
 }
 // imp_init's per-tx arena blocks: tx k's sender (32 bytes), its system,
 // skip and still-due bytes, its group and worker words.
-@total @span(return, 32) fn ipx_snd(k: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn ipx_snd(k: u64) -> u64 {
     let m = imp_senders_m();
     if k >= IMP_MAX_TX { exit(95); }
     return m + 32 * k;
 }
-@total fn ipx_sys(k: u64) -> u64 {
+@halts("unreviewed") fn ipx_sys(k: u64) -> u64 {
     let m = imp_sys_m();
     if k >= IMP_MAX_TX { exit(95); }
     return load8(m + k);
 }
-@total fn ipx_skip(k: u64) -> u64 {
+@halts("unreviewed") fn ipx_skip(k: u64) -> u64 {
     let m = imp_skip_m();
     if k >= IMP_MAX_TX { exit(95); }
     return load8(m + k);
 }
-@total fn ipx_need(k: u64) -> u64 {
+@halts("unreviewed") fn ipx_need(k: u64) -> u64 {
     let m = imp_px_need_m();
     if k >= IMP_MAX_TX { exit(95); }
     return load8(m + k);
 }
-@total fn ipx_need_set(k: u64, v: u64) -> u64 {
+@halts("unreviewed") fn ipx_need_set(k: u64, v: u64) -> u64 {
     let m = imp_px_need_m();
     if k >= IMP_MAX_TX { exit(95); }
     store8(m + k, v & 255);
     return 0;
 }
 const PX_W8SZ = 524288;           // 8 * IMP_MAX_TX
-@total @span(return, PX_W8SZ) fn ipx_gidm() -> u64 {
+@halts("unreviewed") @span(return, PX_W8SZ) fn ipx_gidm() -> u64 {
     if imp_px_gid == 0 { exit(95); }
     return imp_px_gid;
 }
-@total fn ipx_gid_ld(k: u64) -> u64 {
+@halts("unreviewed") fn ipx_gid_ld(k: u64) -> u64 {
     let m = ipx_gidm();
     if k >= IMP_MAX_TX { exit(95); }
     return load64(m + 8 * k);
 }
-@total @span(return, PX_W8SZ) fn ipx_wkm() -> u64 {
+@halts("unreviewed") @span(return, PX_W8SZ) fn ipx_wkm() -> u64 {
     if imp_px_wk == 0 { exit(95); }
     return imp_px_wk;
 }
-@total fn ipx_wk_ld(k: u64) -> u64 {
+@halts("unreviewed") fn ipx_wk_ld(k: u64) -> u64 {
     let m = ipx_wkm();
     if k >= IMP_MAX_TX { exit(95); }
     return load64(m + 8 * k);
 }
-@total fn ipx_wk_st(k: u64, v: u64) -> u64 {
+@halts("unreviewed") fn ipx_wk_st(k: u64, v: u64) -> u64 {
     let m = ipx_wkm();
     if k >= IMP_MAX_TX { exit(95); }
     store64(m + 8 * k, v);
@@ -2577,10 +2608,10 @@ var imp_px_nofk: u64;       // TL_PAR_NOFORK=w (tests): worker w's fork fails, a
 var imp_px_k10: [u8; 16] = "TL_PAR_NOWAKE=";
 var imp_px_nowk: u64;       // TL_PAR_NOWAKE=1 (tests): imp_px_pub wakes nobody, so every nap ends by its timeout
 var imp_px_tim: u64;        // TL_PAR_TIME=1: the per-tx timers (a clock call each, so off by default); 2: on thread CPU time
-var imp_px_troot: u64;      // parallel blocks: receipts and state roots (us)
+var imp_px_troot: ImpUs;      // parallel blocks: receipts and state roots (us)
 var imp_px_lbl4: [u8; 16] = " par_root_us=";
 var imp_px_tm: u64;         // TL_PAR_TIME: committer waiting for sharded-commit marks (us)
-var imp_px_ts: u64;         // TL_PAR_TIME: the committer's serial tx loop less its waits (us)
+var imp_px_ts: ImpUs;         // TL_PAR_TIME: the committer's serial tx loop less its waits (us)
 var imp_px_lbl5: [u8; 64] = " par_mark_us= par_ser_us= par_rcpt_us= par_fork_us=";
 var imp_px_tfk: u64;        // TL_PAR_TIME: the parent forking its workers (us)
 var imp_px_trc: u64;        // TL_PAR_TIME: the committer's receipts (us)
@@ -2652,7 +2683,7 @@ const WM_IDLE_MS = 50;
 
 // 1 when every persistent worker finished generation g (or died), waiting
 // at most ms.
-@total fn imp_wm_idle(g: u64, ms: u64) -> u64 {
+@nondeterministic("waits for the warm-build workers to go idle: polls their done slots with sched_yield and gives up after a monotonic-clock timeout, and the build then runs without them") @total fn imp_wm_idle(g: u64, ms: u64) -> u64 {
     imp_px_pgen = g;
     let t0 = imp_now_ms();
     let w = 0;
@@ -2678,11 +2709,11 @@ const WM_IDLE_MS = 50;
     imp_wm_pay = nd_mmap_shared(WM_PAY);
     return 0;
 }
-@total @span(return, 4096) fn imp_wm_bx() -> u64 {
+@halts("unreviewed") @span(return, 4096) fn imp_wm_bx() -> u64 {
     if imp_wm_box == 0 { exit(95); }
     return imp_wm_box;
 }
-@total @span(return, WM_PAY) fn imp_wm_py() -> u64 {
+@halts("unreviewed") @span(return, WM_PAY) fn imp_wm_py() -> u64 {
     if imp_wm_pay == 0 { exit(95); }
     return imp_wm_pay;
 }
@@ -2690,13 +2721,10 @@ const WM_IDLE_MS = 50;
 // Builder: posts the block just decoded from raw (rl bytes, its hints in
 // imp_hint) to the persistent workers; 1 posted (imp_execute then commits
 // their records), else 0 (it runs alone).
-@total fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
+@nondeterministic("hands a build to the warm workers over shared memory, probing the other builder's process and forking and reaping (wait4) a child that ends the previous build; a refused hand runs the build serially") @halts("unreviewed") fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
     imp_wm_pend = 0;
     if imp_wm == 0 || imp_wm_box == 0 || imp_px_pool == 0 || imp_px_role != 0 || imp_px_w == 0 || imp_px_mem == 0 {
         return 0;
-    }
-    if imp_sb_n != 0 || imp_sb_rec != 0 {
-        return 0;                    // a sub-block build or union: its own records
     }
     let n = pool_l(fld(0, B_TXS));
     if n < imp_px_min || n > IMP_MAX_TX || n == 0 {
@@ -2789,7 +2817,7 @@ const WM_IDLE_MS = 50;
 
 // Builder, after the build's imp_execute: the workers leave what is left
 // of its own build (never a later generation another builder posted).
-@total fn imp_wm_done() -> u64 {
+@run(report) @total fn imp_wm_done() -> u64 {
     if imp_wm_box != 0 && imp_wm_pend == 1 {
         let bx = imp_wm_bx();
         store64(bx + 16, imp_wm_g);
@@ -2827,7 +2855,7 @@ const WM_IDLE_MS = 50;
 }
 
 // Persistent worker w finished the block handed to it (or died): 1.
-@total fn imp_px_pdone(w: u64) -> u64 {
+@halts("unreviewed") fn imp_px_pdone(w: u64) -> u64 {
     if w >= PX_MAXW {
         px_exit(95);
         return 1;
@@ -2958,7 +2986,7 @@ var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec 
 // The summary's parallel fields (with TL_PAR only): blocks run in parallel,
 // records replayed, txs run on the committer.
 // Word k (< 4) of worker w's block-mean record in the shared block imp_wm_box.
-@total fn imp_wm_ld(w: u64, k: u64) -> u64 {
+@halts("unreviewed") fn imp_wm_ld(w: u64, k: u64) -> u64 {
     if w >= PX_MAXW || k >= 4 {
         rt_fatal(70);
         return 0;
@@ -3064,7 +3092,7 @@ var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec 
     return 0;
 }
 
-@total @span(p, n) fn imp_px_put(p: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn imp_px_put(p: u64, n: u64) -> u64 {
     if n > 64 {
         rt_fatal(70);
         return 0;
@@ -3214,7 +3242,7 @@ const IMP_PA_TRB = 1024;
 var pxs_t8v: u64;        // 1 + (the block is at T8 or later); 0 none yet
 @total fn imp_px_kblk(blk: u64) -> u64 {
     pxs_t8v = 1;
-    if imp_hf_at(imp_u(fld(blk, 0), I_TIMESTAMP)) >= HF_T8 {
+    if hf_at(imp_hf_at(imp_u(fld(blk, 0), I_TIMESTAMP)), Hardfork.T8) {
         pxs_t8v = 2;
     }
     return 0;
@@ -3224,13 +3252,13 @@ var pxs_t8v: u64;        // 1 + (the block is at T8 or later); 0 none yet
     if pxs_t8v != 0 {
         return pxs_t8v - 1;
     }
-    if gas_tempo >= Fork.T8 {
+    if tempo_at(Fork.T8) {
         return 1;
     }
     return 0;
 }
 
-@total @span(return, 1048576) fn pxs_obm() -> u64 {
+@halts("unreviewed") @span(return, 1048576) fn pxs_obm() -> u64 {
     if pxs_ob == 0 { exit(95); }
     return pxs_ob;
 }
@@ -3392,7 +3420,7 @@ var pxs_lbl: [u8; 64] = " parx_sched= parx_sgrp= parx_smax= parx_spin= parx_sref
 
 // Phase 1 (exec/par_ahead.tl pax_keys): the predicted keys of parse slot t
 // into the PXS_EW words at e.
-@total @span(e, 32) fn imp_px_keys(t: u64, e: u64) -> u64 {
+@halts("unreviewed") @span(e, 32) fn imp_px_keys(t: u64, e: u64) -> u64 {
     store64(e + 8, 0);
     store64(e + 16, 0);
     store64(e + 24, 0);
@@ -3744,21 +3772,21 @@ var pxf_rf: u64;             // imp_pxs_call's flags for the call
 
 const PXS_ARRSZ = 134217728;     // 8 * PXS_TXW * 1048576
 const PXS_HTSZ = 33554432;       // 32 * PXS_HCAP
-@total @span(return, PXS_ARRSZ) fn pxs_arrm() -> u64 {
+@halts("unreviewed") @span(return, PXS_ARRSZ) fn pxs_arrm() -> u64 {
     if pxs_arr == 0 { exit(95); }
     return pxs_arr;
 }
-@total @span(return, PXS_HTSZ) fn pxs_htm() -> u64 {
+@halts("unreviewed") @span(return, PXS_HTSZ) fn pxs_htm() -> u64 {
     if pxs_ht == 0 { exit(95); }
     return pxs_ht;
 }
 // Word j of slice transaction x's entry.
-@total fn pxs_w(x: u64, j: u64) -> u64 {
+@halts("unreviewed") fn pxs_w(x: u64, j: u64) -> u64 {
     let a = pxs_arrm();
     if x >= 1048576 || j >= PXS_TXW { exit(95); }
     return load64(a + 8 * (PXS_TXW * x + j));
 }
-@total fn pxs_ws(x: u64, j: u64, v: u64) -> u64 {
+@halts("unreviewed") fn pxs_ws(x: u64, j: u64, v: u64) -> u64 {
     let a = pxs_arrm();
     if x >= 1048576 || j >= PXS_TXW { exit(95); }
     store64(a + 8 * (PXS_TXW * x + j), v);
@@ -3885,7 +3913,7 @@ const PXS_HTSZ = 33554432;       // 32 * PXS_HCAP
 // at most capp percent of the fair share; the counters to tab's words
 // from 1120. Mode 2 (TL_PX_SCHED=2) groups as 1 does, then spreads every
 // group over the workers.
-@total @span(hdr0, 75497472, sk, 33554432, tab, 1160) fn imp_px_sched(hdr0: u64, sk: u64, g0: u64, n: u64, nw: u64, capp: u64, gen: u64, tab: u64, mode: u64) -> u64 {
+@halts("unreviewed") @span(hdr0, 75497472, sk, 33554432, tab, 1160) fn imp_px_sched(hdr0: u64, sk: u64, g0: u64, n: u64, nw: u64, capp: u64, gen: u64, tab: u64, mode: u64) -> u64 {
     if nw < 2 || nw > 64 || n == 0 || g0 >= 1048576 || n > 1048576 - g0 {
         return 0;
     }
@@ -4211,7 +4239,7 @@ const PXS_HTSZ = 33554432;       // 32 * PXS_HCAP
 // first 8 bytes, "PXT <flags> <sender word>" (stdout, after the PXI line
 // TL_PAR_CANARY=2 prints for the read that sent it back).
 var pxs_wb: u64;
-@total @span(return, 64) fn pxs_wbm() -> u64 {
+@halts("unreviewed") @span(return, 64) fn pxs_wbm() -> u64 {
     if pxs_wb == 0 { exit(95); }
     return pxs_wb;
 }
@@ -4297,7 +4325,7 @@ var pxs_wb: u64;
 const IMP_ENVCAP = 1048576;   // /proc/self/environ bytes read
 var imp_envb: u64;
 var imp_envn: u64;
-@total @span(return, IMP_ENVCAP) fn imp_envm() -> u64 {
+@halts("unreviewed") @span(return, IMP_ENVCAP) fn imp_envm() -> u64 {
     if imp_envb == 0 { exit(95); }
     return imp_envb;
 }
@@ -4330,7 +4358,7 @@ var imp_envn: u64;
 
 // The sender loop's queued recoveries (imp_execute1): tx imp_sq_k[i] at
 // queue position imp_sq_p[i]. Recovers them (crypto/hooks.tl srq_flush);
-// 0, or E_SENDER for the first that failed (imp_bad_tx).
+// 0, or ImpErr.Sender for the first that failed (imp_bad_tx).
 var imp_sq_k: [u64; 256];
 var imp_sq_p: [u64; 256];
 @capacity(256, drop) var imp_sqn: u64;
@@ -4345,7 +4373,7 @@ var imp_sq_p: [u64; 256];
     while i < imp_sqn fuel 256 {
         if e == 0 && srq_rc[imp_sq_p[i]] != IF_OK {
             imp_bad_tx = imp_sq_k[i];
-            e = E_SENDER;
+            e = ImpErr.Sender;
         }
         i = i + 1;
     }
@@ -4539,7 +4567,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
         return 16;               // kept as its bytes, not decoding: it fails where it runs
     }
     let r_2 = 16;
-    if imp_is_payment(t, load64(imp_env_m() + BE_HARDFORK)) != 0 {
+    if imp_is_payment(t, hf_load(imp_env_m() + BE_HARDFORK)) != 0 {
         r_2 = r_2 | 4;
     }
     if tx_sbn(t) != 0 {
@@ -4658,7 +4686,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 // lanes' counts, and the txs of a lane past TL_PAR_HOT percent of the
 // block marked to run on the committer (imp_px_hk), worker w publishing
 // state 2 for its own (txs w, w + n, ...) at once.
-@total fn imp_px_lanes(w: u64, txs: u64, n: u64) -> u64 {
+@nondeterministic("a TL_PAR worker's lane marks: spins with sched_yield until the other workers publish each transaction's sender header in shared memory") @total fn imp_px_lanes(w: u64, txs: u64, n: u64) -> u64 {
     let nw = imp_px_w;
     if n > IMP_MAX_TX || nw == 0 {
         return 0;
@@ -4769,7 +4797,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 // The worker of tx k under sender affinity (txs 0..k-1 assigned before
 // it, in order): the worker of the sender's first tx, else the one with
 // the fewest txs so far (the lowest index among equals).
-@total fn imp_px_assign(k: u64) -> u64 {
+@halts("unreviewed") fn imp_px_assign(k: u64) -> u64 {
     if imp_px_gok == 1 {
         let g = ipx_gid_ld(k);
         let gw = 0;
@@ -4881,7 +4909,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 // then, once every tx's sender is known (byte 52 of its header), its own
 // txs in order, keeping their writes. Header word 64: w + 1, and 256 when
 // the tx wrote to this worker's node state.
-@total fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
+@nondeterministic("a forked TL_PAR worker's body: recovers senders and executes its share of the block into shared memory, spinning with sched_yield on the other workers' headers; the committer checks and merges the records in transaction order") @run(report) @halts("unreviewed") fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
     let nw = imp_px_w;
     if n > IMP_MAX_TX || w >= PX_MAXW || nw == 0 || nw > PX_MAXW {
         exit(95);
@@ -5007,7 +5035,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 // Worker: the logs bloom of the record at rec (len bytes) right after it
 // (header h byte 54 set), so the committer's receipt copies it: the bytes
 // used (0 when there is no room or the logs do not parse).
-@total @span(h, PX_HDR, rec, cap) fn imp_px_bloom(h: u64, rec: u64, cap: u64, len: u64) -> u64 {
+@total @span(h, PX_HDR, rec, cap) fn imp_px_bloom(h: u64, rec: u64, cap: u64, len: Len) -> u64 {
     if len < 32 || len >= cap || cap - len < 256 || cap > PX_WREG {
         return 0;
     }
@@ -5123,7 +5151,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 // Each worker wakes its own word's waiters after its store, and the kernel
 // compares the word under its futex lock, so a store before the wait
 // returns EAGAIN and a wake is never lost.
-@total fn imp_px_bar(off: u64, w: u64, ep: u64) -> u64 {
+@halts("unreviewed") fn imp_px_bar(off: Off, w: u64, ep: u64) -> u64 {
     let km = ipx_kmm();
     if off > 512 || w >= PX_MAXW {
         exit(95);
@@ -5152,7 +5180,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 
 // Worker w of the sharded commit (see imp_px_kmem), after its n txs.
 const PX_KMSZ = 671158272;   // 4096 + PX_MAXW * (8 * PX_KLN + PX_KTB)
-@total @span(return, PX_KMSZ) fn ipx_kmm() -> u64 {
+@halts("unreviewed") @span(return, PX_KMSZ) fn ipx_kmm() -> u64 {
     if imp_px_kmem == 0 { exit(95); }
     return imp_px_kmem;
 }
@@ -5246,18 +5274,10 @@ const PX_KMSZ = 671158272;   // 4096 + PX_MAXW * (8 * PX_KLN + PX_KTB)
 // faulted in by one MADV_POPULATE_WRITE each instead of one fault per
 // page: the headers of the block's txs, and the start of its record
 // region, sized by the record bytes per tx of the last parallel block
-// (imp_px_rate). A kernel without the advice faults them as before.
+// (imp_px_rate), through node/hex.tl nd_prefault. A kernel without the
+// advice faults them as before.
 var imp_px_bpt: u64;        // record bytes per tx (the last parallel block's, with slack; 0: 8192)
 var imp_px_lastn: u64;      // txs of the last parallel block
-
-@trusted("madvise(2) MADV_POPULATE_WRITE (23) of the whole pages over [a, a + len): it only faults in pages already mapped read-write, and fails harmlessly past them") fn imp_px_pop(a: u64, len: u64) -> u64 {
-    let lo = a & 18446744073709547520;
-    let hi = (a + len + 4095) & 18446744073709547520;
-    if hi > lo {
-        syscall6(28, lo, hi - lo, 23, 0, 0, 0);
-    }
-    return 0;
-}
 
 @total fn imp_px_fresh(w: u64, n: u64) -> u64 {
     if imp_px_role == 0 {
@@ -5267,7 +5287,7 @@ var imp_px_lastn: u64;      // txs of the last parallel block
     if n > IMP_MAX_TX || nw == 0 {
         return 0;
     }
-    imp_px_pop(ipx_mem(), PX_HDR * n);
+    nd_prefault(ipx_mem(), PX_HDR * n, 0);
     let bpt = imp_px_bpt;
     if bpt == 0 {
         bpt = 8192;
@@ -5277,7 +5297,7 @@ var imp_px_lastn: u64;      // txs of the last parallel block
     if est > PX_WREG {
         est = PX_WREG;
     }
-    imp_px_pop(ipx_reg(w), est);
+    nd_prefault(ipx_reg(w), est, 0);
     return 0;
 }
 
@@ -5304,7 +5324,7 @@ var imp_px_lastn: u64;      // txs of the last parallel block
     return 0;
 }
 
-@total fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
+@run(report) @halts("unreviewed") fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
     // the death signal is armed already (imp_pdeath: imp_px_start, imp_px_spawn)
     if_txquiet = 1;
     imp_px_fresh(w, n);
@@ -5490,7 +5510,7 @@ var imp_pd_canary: u64;
     return 0;
 }
 
-fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
+@nondeterministic("forks the per-block TL_PAR workers (fork, setpgid); when fewer start than asked the block runs without them, with the same results") fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     if imp_px_pool == 1 {
         // persistent workers (node/vpx.tl): this block only when it was
         // handed to them (headers cleared there), else run it alone
@@ -5596,7 +5616,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
 // Worker w exited (reaped here). A worker still being forked counts as
 // live until its forker gave its pid, or its forker exited without giving
 // it (it never ran: a failure).
-@total fn imp_px_dead(w: u64) -> u64 {
+@halts("unreviewed") fn imp_px_dead(w: u64) -> u64 {
     if imp_px_pool == 1 {
         return imp_px_pdone(w);
     }
@@ -5635,7 +5655,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     return imp_px_reap(w);
 }
 
-@total fn imp_px_reap(w: u64) -> u64 {
+@halts("unreviewed") fn imp_px_reap(w: u64) -> u64 {
     if w >= PX_MAXK {
         px_exit(95);
         return 1;
@@ -5654,7 +5674,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     return 0;
 }
 
-@total fn imp_px_stop() -> u64 {
+@nondeterministic("SIGKILLs and reaps (wait4) the per-block TL_PAR workers' process group and turns exec's parallel mode off: process management, not block results") @total fn imp_px_stop() -> u64 {
     if imp_px_pool == 1 {
         imp_px_nk = 0;               // persistent workers stay (node/vpx.tl)
         exec_par_begin(0);
@@ -5739,7 +5759,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
 
 // The committer leaves out tx k (building): a worker that ran it and kept
 // its writes has left the committer's state.
-@total fn imp_px_drop(k: u64) -> u64 {
+@nondeterministic("waits with sched_yield for a TL_PAR worker's record of transaction k, then releases its worker; gives up when a worker died") @total fn imp_px_drop(k: u64) -> u64 {
     if imp_px_aff == 0 {
         return 0;
     }
@@ -5761,7 +5781,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
 }
 
 // Recovers, in order, the senders still due; 0, or the sender error.
-@total fn imp_px_senders(blk: u64) -> u64 {
+@halts("unreviewed") fn imp_px_senders(blk: u64) -> u64 {
     let txs = fld(blk, B_TXS);
     let n = pool_l(txs);
     if n > IMP_MAX_TX {
@@ -5775,11 +5795,11 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
             let s = recover_sender(wadd(t0, k), ipx_snd(k));
             ipx_need_set(k, 0);
             if s == IF_UNAVAILABLE {
-                return U_SENDER;
+                return ImpErr.UnavSender;
             }
             if s != IF_OK {
                 imp_bad_tx = k;
-                return E_SENDER;
+                return ImpErr.Sender;
             }
         }
         k = k + 1;
@@ -5812,114 +5832,16 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     return 0;
 }
 
-// Sub-blocks (TL_SUBBLK, node/val_glue.tl vg_sb_*). A builder (imp_sb_rec
-// 1) runs each transaction of its build through exec_par_run, keeping its
-// writes, and notes its record (imp_sb_rof: offset + 1 in imp_sb_rbuf, 0
-// for none; imp_sb_rln: its length) by block index. The leader executing
-// a union (imp_sb_n > 0) replays the record imp_sb_rk holds for index k
-// (0: none) with every read checked against its own state
-// (exec_par_full), so a record only stands for a transaction whose every
-// read answers as it did in its builder; anything else runs here. Records
-// carry no hints (px_hon off in the builder, ignored here).
-var imp_sb_rec: u64;
-var imp_sb_rbuf: u64;
-var imp_sb_rcap: u64;
-var imp_sb_rpos: u64;
-var imp_sb_rof: [u64; IMP_MAX_TX];
-var imp_sb_rln: [u64; IMP_MAX_TX];
-var imp_sb_n: u64;
-var imp_sb_rk: [u64; IMP_MAX_TX];
-var imp_sb_beg: u64;
-var imp_sb_rep: u64;            // records replayed
-var imp_sb_rerun: u64;          // records refused (run here)
-var imp_sb_norec: u64;          // builder: transactions run without a record
-
 // Transaction k's sender word (imp_senders: 32 bytes a transaction).
-@total @span(return, IMP_KEPT_REC) fn imp_senders_m() -> u64 { if imp_senders == 0 { exit(95); } return imp_senders; }
+@insns(20) @halts("unreviewed") @span(return, IMP_KEPT_REC) fn imp_senders_m() -> u64 { if imp_senders == 0 { exit(95); } return imp_senders; }
 @total @span(return, 32) @pre(k < IMP_MAX_TX) fn imp_sender_at(k: u64) -> u64 { return imp_senders_m() + 32 * k; }
-
-@pre(k < IMP_MAX_TX) fn imp_sb_run(k: u64, t: u64, env: u64) -> u64 {
-    imp_sb_rof[k] = 0;
-    imp_sb_rln[k] = 0;
-    let len = 0;
-    if imp_sb_rbuf == 0 {
-        imp_sb_rbuf = nd_alloc(IMP_SB_RCAP);
-        imp_sb_rcap = IMP_SB_RCAP;
-    }
-    let pos = imp_sb_rpos;
-    let cap = imp_sb_rcap;
-    let snd = imp_sender_at(k);
-    if pos <= cap && cap - pos >= 16384 {
-        let rn = cap - pos;
-        len = exec_par_run(t, snd, env, imp_sb_buf(pos, rn), rn);
-    } else {
-        px_rok = 0;
-        px_lr = exec_tx(t, snd, env);
-        if px_lr == IF_OK {
-            px_rok = 1;
-        }
-    }
-    if len != 0 {
-        imp_sb_rof[k] = wadd(pos, 1);
-        imp_sb_rln[k] = len;
-        imp_sb_rpos = wadd(pos, wadd(len, 7) & 18446744073709551608);   // exec_par_run's record fits cap - pos
-        return IF_OK;
-    }
-    if px_rok == 1 {
-        imp_sb_norec = wadd(imp_sb_norec, 1);
-        return IF_OK;
-    }
-    if px_lr == IF_OK {
-        return IF_INVALID;
-    }
-    return px_lr;
-}
-
-// The sub-block records' buffer: a span global of IMP_SB_RCAP bytes
-// (node/propose.tl's nd_alloc(PR_SB_RCAP), the same size, or imp_sb_run's
-// on first use); the n bytes at pos.
-const IMP_SB_RCAP = 33554432;    // node/propose.tl PR_SB_RCAP
-@total @span(return, IMP_SB_RCAP) fn imp_sb_rbuf_m() -> u64 {
-    if imp_sb_rbuf == 0 { exit(95); }
-    return imp_sb_rbuf;
-}
-@total @span(return, n) fn imp_sb_buf(pos: u64, n: u64) -> u64 {
-    return mem_sl(imp_sb_rbuf_m(), IMP_SB_RCAP, pos, n);
-}
-
-// Commits the record exec_par_run wrote for transaction k (a sub-block's
-// builder): its length is in its header.
-@trusted("imp_sb_rk[k] is the exec_par_run record node/propose.tl pr_sb_take stored for selection index k (a builder's record, mapped for the block): its header word 24 is the offset of its read list, whose first word is that list's length") fn imp_sb_commit_rec(k: u64, env: u64) -> u64 {
-    let rec = imp_sb_rk[k];
-    return exec_par_commit(rec, (load64(rec + 24) + 15 + load64(rec + load64(rec + 24))) & 18446744073709551608, env);
-}
-
-@pre(k < IMP_MAX_TX) fn imp_sb_commit(k: u64, t: u64, env: u64) -> u64 {
-    // a record's hints are its builder's node addresses: never offered here
-    let ho = px_hon;
-    px_hon = 0;
-    exec_par_full(1);
-    let r = imp_sb_commit_rec(k, env);
-    exec_par_full(0);
-    px_hon = ho;
-    if r == IF_OK {
-        imp_sb_rep = wadd(imp_sb_rep, 1);
-        return IF_OK;
-    }
-    if r == IF_UNAVAILABLE {
-        return r;
-    }
-    imp_sb_rerun = wadd(imp_sb_rerun, 1);
-    exec_par_sync();
-    return exec_tx(t, imp_sender_at(k), env);
-}
 
 // The shared TL_PAR mappings imp_px_exec reads: written by worker
 // processes (header state words, records), so read through these leaves.
 // Tx k's PX_HDR-byte header: in imp_px_mem's header table (ipx_h) for
 // TL_PAR, or exec/par_ahead.tl's table (header imp_pa_g + k from
 // IMP_PA_HDR0 of imp_pa_tab) for TL_PARX.
-@total @span(return, PX_HDR) fn imp_px_hdr(k: u64) -> u64 {
+@halts("unreviewed") @span(return, PX_HDR) fn imp_px_hdr(k: u64) -> u64 {
     if imp_px_on == 2 {
         let g = imp_pa_g;
         if g >= 4294967296 || k >= IMP_MAX_TX { exit(95); }
@@ -5935,7 +5857,7 @@ const IMP_SB_RCAP = 33554432;    // node/propose.tl PR_SB_RCAP
 }
 // The n bytes at offset off of the mapping the workers' records are in:
 // imp_px_mem's (TL_PAR) or imp_pa_tab's (TL_PARX).
-@span(return, n) fn imp_px_mrec(off: u64, n: u64) -> u64 {
+@span(return, n) fn imp_px_mrec(off: Off, n: u64) -> u64 {
     if imp_px_on == 2 {
         return imp_pa_at(off, n);
     }
@@ -5946,7 +5868,7 @@ const IMP_SB_RCAP = 33554432;    // node/propose.tl PR_SB_RCAP
 // optional receipt tail when bit 2 of byte 55 is set: a length word, then
 // that many bytes padded to 8): the index's offset, and its length (a count
 // word c, then 16 + 8 c bytes).
-@total @span(h, PX_HDR) fn imp_px_fxo(h: u64) -> u64 {
+@halts("unreviewed") @span(h, PX_HDR) fn imp_px_fxo(h: u64) -> u64 {
     let o = wadd(wadd(load64(h + 8), load64(h + 16)), 256);
     if (load8(h + 55) & 2) != 0 {
         let tl = load64(ipx_rec(o, 8));
@@ -5955,7 +5877,7 @@ const IMP_SB_RCAP = 33554432;    // node/propose.tl PR_SB_RCAP
     }
     return o;
 }
-@total fn imp_px_fxn(fo: u64) -> u64 {
+@halts("unreviewed") fn imp_px_fxn(fo: u64) -> u64 {
     let c = load64(ipx_rec(fo, 8));
     if c >= 67108864 { exit(95); }
     return 16 + 8 * c;
@@ -5983,7 +5905,7 @@ const IMP_SB_RCAP = 33554432;    // node/propose.tl PR_SB_RCAP
     return exec_par_commit(rec, n, env);
 }
 
-@pre(k < IMP_MAX_TX) @span(env, BE_SIZE) fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
+@nondeterministic("the committer's wait on the TL_PAR workers for transaction k: spins with sched_yield and naps until a worker publishes its record, else runs it here; which side runs it depends on timing, and a worker's record is committed only through exec_par_trust or exec_par_commit's checks") @pre(k < IMP_MAX_TX) @span(env, BE_SIZE) fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     let h = imp_px_hdr(k);
     let w = 0;
     if imp_px_on == 2 {
@@ -6105,8 +6027,8 @@ const IMP_SB_RCAP = 33554432;    // node/propose.tl PR_SB_RCAP
         imp_po_push(wadd(imp_pa_g, k));
     }
     let kind = pool_k(t);
-    imp_px_mt = (kind == K_TXL) * (st == 1) * load8(h + 52);   // a kept one's record: its worker's facts (imp_px_meta)
-    if kind == K_TXL && imp_px_mt == 0 {
+    imp_px_mt = (kind == FieldKind.TxL) * (st == 1) * load8(h + 52);   // a kept one's record: its worker's facts (imp_px_meta)
+    if kind == FieldKind.TxL && imp_px_mt == 0 {
         imp_px_mt = imp_px_meta(t, 1);   // none: its own, which decodes it
     }
     let tag = 0;
@@ -6121,7 +6043,7 @@ const IMP_SB_RCAP = 33554432;    // node/propose.tl PR_SB_RCAP
             full = full | imp_px_div[w];
         }
     }
-    if imp_px_xptr == 1 && ((imp_px_mt & 2) != 0 || (kind != K_TXL && imp_px_ltag(t) == PX_TEXP)) {
+    if imp_px_xptr == 1 && ((imp_px_mt & 2) != 0 || (kind != FieldKind.TxL && imp_px_ltag(t) == PX_TEXP)) {
         full = 2 - full;                 // its read of the ring pointer a guess: 1 (already full) every read checked, 2 that one by value in the trusted commit
     }
     let nd = imp_px_need_m();
@@ -6236,16 +6158,16 @@ const IMP_SB_RCAP = 33554432;    // node/propose.tl PR_SB_RCAP
 }
 
 // Import keeps its existing policy. Builders batch only the ordinary serial,
-// non-deferred path. Sub-block records/unions and warm builds (current worker
-// generation or pending posted build) are excluded, including hot-veto fallback.
-@total @bound(64) fn imp_block_writeback(build: u64, defer: u64, par: u64, per_tx: u64, subblocks: u64, record: u64) -> u64 {
+// non-deferred path. Warm builds (current worker generation or pending posted
+// build) are excluded, including hot-veto fallback.
+@total @bound(64) fn imp_block_writeback(build: u64, defer: u64, par: u64, per_tx: u64, record: u64) -> u64 {
     if par != 0 || per_tx != 0 {
         return 0;
     }
     if build == 0 {
         return 1;
     }
-    if build == 1 && defer == 0 && subblocks == 0 && record == 0 {
+    if build == 1 && defer == 0 && record == 0 {
         return 1;
     }
     return 0;
@@ -6255,13 +6177,13 @@ const IMP_SB_RCAP = 33554432;    // node/propose.tl PR_SB_RCAP
 // imp_px_init; these halt before those ran).
 const IMP_HINT_BYTES = 1376256;  // IMP_MAX_TX * 21
 const IMP_HX_BYTES = 2752512;    // IMP_MAX_TX * HD_HX
-@total @span(return, IMP_MAX_TX) fn imp_skip_m() -> u64 { if imp_skip == 0 { exit(95); } return imp_skip; }
-@total @span(return, IMP_MAX_TX) fn imp_px_need_m() -> u64 { if imp_px_need == 0 { exit(95); } return imp_px_need; }
-@total @span(return, IMP_HINT_BYTES) fn imp_hint_m() -> u64 { if imp_hint == 0 { exit(95); } return imp_hint; }
-@total @span(return, IMP_HX_BYTES) fn imp_hx_m() -> u64 { if imp_hx == 0 { exit(95); } return imp_hx; }
-@total @span(return, 32) fn imp_b_rroot_m() -> u64 { if imp_b_rroot == 0 { exit(95); } return imp_b_rroot; }
+@halts("unreviewed") @span(return, IMP_MAX_TX) fn imp_skip_m() -> u64 { if imp_skip == 0 { exit(95); } return imp_skip; }
+@halts("unreviewed") @span(return, IMP_MAX_TX) fn imp_px_need_m() -> u64 { if imp_px_need == 0 { exit(95); } return imp_px_need; }
+@halts("unreviewed") @span(return, IMP_HINT_BYTES) fn imp_hint_m() -> u64 { if imp_hint == 0 { exit(95); } return imp_hint; }
+@halts("unreviewed") @span(return, IMP_HX_BYTES) fn imp_hx_m() -> u64 { if imp_hx == 0 { exit(95); } return imp_hx; }
+@halts("unreviewed") @span(return, 32) fn imp_b_rroot_m() -> u64 { if imp_b_rroot == 0 { exit(95); } return imp_b_rroot; }
 // The block's state calls (node/iface.tl; the backends are @legacy).
-@trusted("node/iface.tl's state_begin_block: number, and 0 (no parent root: deferred) or the parent's 32-byte state root, which the backends take though its span names 32 bytes") fn imp_st_begin(number: u64, proot: u64) -> u64 {
+@trusted("node/iface.tl's state_begin_block: number, and 0 (no parent root: deferred) or the parent's 32-byte state root, which the backends take though its span names 32 bytes") fn imp_st_begin(number: BlockNum, proot: u64) -> u64 {
     return state_begin_block(number, proot);
 }
 @span(out32, 32) fn imp_st_root(out32: u64) -> u64 {
@@ -6275,9 +6197,9 @@ const IMP_HX_BYTES = 2752512;    // IMP_MAX_TX * HD_HX
 // ValidatorConfigV2 holds for the context's proposer key in the parent
 // state (node/dkg.tl dkg_fee_recipient). 0 when it does or the header has
 // no context (from T14 a tl proposer without a proposer key writes none:
-// node/propose.tl pr_block_w); E_BENEFICIARY
+// node/propose.tl pr_block_w); ImpErr.Beneficiary
 // when it does not or the proposer has no record (or V2 storage the Rust
-// read refuses); U_STATE when a read is unavailable.
+// read refuses); ImpErr.UnavState when a read is unavailable.
 fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     if pool_l(hdr) <= H_CTX {
         return 0;
@@ -6285,20 +6207,20 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     let pk = fld(fld(hdr, H_CTX), 3);
     let bf = fld(imp_inner(hdr), I_BENEFICIARY);
     if pool_l(pk) != 32 || pool_l(bf) != 20 {
-        return E_BENEFICIARY;
+        return ImpErr.Beneficiary;
     }
     let r = dkg_fee_recipient(num, pool_span(pk, 32), mem_sl(bufaddr(imp_fr), 32, 0, 20));
-    if r == DKG_UNAVAILABLE {
-        return U_STATE;
+    if r == DkgRes.Unavailable {
+        return ImpErr.UnavState;
     }
     if r != 0 || mem_eq(pool_span(bf, 20), bufaddr(imp_fr), 20) == 0 {
-        return E_BENEFICIARY;
+        return ImpErr.Beneficiary;
     }
     imp_fr_checked = wadd(imp_fr_checked, 1);
     return 0;
 }
 
-@roots(report) fn imp_execute1(blk: u64) -> u64 {
+@run(report) @roots(report) fn imp_execute1(blk: u64) -> u64 {
     // A block that failed after trie_begin left its receipts trie open:
     // close it so trie nesting stays balanced.
     if imp_trie_open == 1 {
@@ -6333,14 +6255,14 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     imp_kept_over = 0;
     imp_kept_num = wadd(imp_u(hdr, I_NUMBER), 1);
     if n > IMP_MAX_TX {
-        return E_TX_INVALID;
+        return ImpErr.TxInvalid;
     }
     let skipping = 0;
     if imp_build == 1 && imp_b_skip == 1 {
         skipping = 1;
     }
     imp_b_cut = n;
-    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && if_par_veto == 0 && imp_sb_n == 0 && imp_sb_rec == 0 {
+    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && if_par_veto == 0 {
         imp_px_on = 1;
         // A persistent worker (imp_px_role) takes the block as handed:
         // whoever handed it (vpx_hand, imp_wm_hand) found it not hot with
@@ -6360,7 +6282,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
             imp_px_on = 2;
         }
     }
-    tp_bat_begin(imp_block_writeback(imp_build, imp_b_defer, imp_px_on, imp_wb_tx, imp_sb_n, (imp_sb_rec | imp_wm_cur | imp_wm_pend)));
+    tp_bat_begin(imp_block_writeback(imp_build, imp_b_defer, imp_px_on, imp_wb_tx, (imp_wm_cur | imp_wm_pend)));
     // plain secp256k1 senders are queued and recovered TL_SIGBATCH at a
     // time (imp_sq_resolve), before any later sender error is reported and
     // before execution, so errors keep their order
@@ -6422,12 +6344,12 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
             }
         }
         if s == IF_UNAVAILABLE {
-            return U_SENDER;
+            return ImpErr.UnavSender;
         }
         if s != IF_OK {
             if skipping == 0 {
                 imp_bad_tx = k;
-                return E_SENDER;
+                return ImpErr.Sender;
             }
             imp_skip_tx(k);
         }
@@ -6474,19 +6396,19 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         proot = 0;
     }
     if imp_st_begin(num, proot) != IF_OK {
-        return U_STATE;
+        return ImpErr.UnavState;
     }
     // apply_pre_execution_changes: from T14 the beneficiary of a block with
     // a consensus context must be its proposer's fee recipient, then from
     // T15 a boundary block's DKG outcome must match ValidatorConfigV2; both
     // read the parent state (node/dkg.tl) before any of the block's writes.
-    if hf >= HF_T14 {
+    if hf_at(hf, Hardfork.T14) {
         let bc = imp_benef_check(hdr, num);
         if bc != 0 {
             return bc;
         }
     }
-    if hf >= HF_T15 {
+    if hf_at(hf, Hardfork.T15) {
         let el = if_epoch_len;
         if el == 0 {
             el = 21600;
@@ -6494,16 +6416,16 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         let xd = fld(inner, I_EXTRA);
         let xl = pool_l(xd);
         let d = dkg_boundary_check(num, el, pool_span(xd, xl), xl);
-        if d == 1 {
-            return E_DKG_OUTCOME;
+        if d == DkgRes.Reject {
+            return ImpErr.DkgOutcome;
         }
-        if d != 0 {
-            return U_STATE;
+        if d != DkgRes.Ok {
+            return ImpErr.UnavState;
         }
         imp_dkg_checked = wadd(imp_dkg_checked, dkg_ran);
     }
     if exec_block_begin(env) != IF_OK {
-        return U_EXEC;
+        return ImpErr.UnavExec;
     }
     let bl = imp_bloom_m();
     let i = 0;
@@ -6517,25 +6439,21 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         imp_rq_cnt = 0;
     } else {
         if trie_begin() != IF_OK {
-            return U_TRIE;
+            return ImpErr.UnavTrie;
         }
         imp_trie_open = 1;
     }
     imp_lanes_begin(hdr);
-    if imp_sb_n > 0 && imp_px_on == 0 {
-        exec_par_begin(1);
-        imp_sb_beg = 1;
-    }
     if imp_px_on == 1 && imp_px_role != 0 {
         // a persistent worker (node/vpx.tl): its part of the block, on the
         // state its copy of the verifier's left it at; the caller drops
         // the open block
         imp_px_on = 0;
         if if_par_veto == 1 {
-            return U_PXW + 1;
+            return ImpErr.UnavPxw + 1;
         }
         imp_px_child(imp_px_role - 1, txs, n, env);
-        return U_PXW;
+        return ImpErr.UnavPxw;
     }
     if imp_px_on == 1 && (if_par_veto == 1 || imp_px_start(txs, n, env) == 0) {
         imp_px_stop();
@@ -6548,7 +6466,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     }
     imp_st_mark(ST_PRE);
     let xok = 0;
-    if imp_build == 1 && imp_b_defer == 0 && imp_px_on == 0 && imp_sb_n == 0 && imp_sb_rec == 0 && imp_rq_on == 0 && imp_wm_cur == 0 && imp_wm_pend == 0 && imp_wb_tx == 0 {
+    if imp_build == 1 && imp_b_defer == 0 && imp_px_on == 0 && imp_rq_on == 0 && imp_wm_cur == 0 && imp_wm_pend == 0 && imp_wb_tx == 0 {
         xok = 1;                 // the plain build: xe may run admitted transactions
     }
     let kk = xe_block_begin(pool_v(txs), n, env, xok);   // the receipt's index (k less the skipped), after xe's hot segment's (TL_XE=3)
@@ -6588,7 +6506,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
                     continue;
                 }
                 imp_bad_tx = k;
-                return E_SYSTEM_TX;
+                return ImpErr.SystemTx;
             }
             // validate_tx_pre_execution, then BlockSection: one system tx
             // at most, and nothing after it.
@@ -6597,17 +6515,17 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
                 return ve;
             }
             if seen_sys == 1 {
-                return E_SYSTEM_TX;
+                return ImpErr.SystemTx;
             }
             seen_sys = 1;
-            imp_section = SEC_SYSTEM;
+            imp_section = ImpSec.System;
             exec_par_sync();
             ve = imp_exec_system_tx(t);
             if ve != 0 {
                 return ve;
             }
         } else {
-            if mt == 0 && (imp_px_on != 2 || pool_k(t) != K_TXL) {
+            if mt == 0 && (imp_px_on != 2 || pool_k(t) != FieldKind.TxL) {
                 mt = imp_px_meta(t, 1);  // else (codec.tl dec_lazy) imp_px_exec's
             }
             if (mt & 8) != 0 {
@@ -6620,17 +6538,17 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
                     continue;
                 }
                 imp_bad_tx = k;
-                return E_SUBBLOCK_TX;
+                return ImpErr.SubblockTx;
             }
             if seen_sys == 1 {
-                return E_SYSTEM_TX;
+                return ImpErr.SystemTx;
             }
             // a block's tx whose gas limit no longer fits the gas the block
             // has left (its gas limit less the gas used so far) makes the
             // block invalid, whatever gas it then uses (imp_tx_gas_fits)
             if skipping == 0 && imp_tx_gas_fits(t, imp_u(hdr, I_GAS_LIMIT), imp_gas_sum) == 0 {
                 imp_bad_tx = k;
-                return E_TX_GAS_LIMIT;
+                return ImpErr.TxGasLimit;
             }
             // building: a tx whose gas limit no longer fits the gas the
             // block has left (its non-shared gas, and the general gas for a
@@ -6648,17 +6566,10 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
                 s = imp_px_exec(k, t, env);
                 if (imp_px_mt & 8) != 0 {
                     imp_bad_tx = k;
-                    return E_SUBBLOCK_TX;
+                    return ImpErr.SubblockTx;
                 }
                 mt = mt | imp_px_mt;
-            } else if k < imp_sb_n && imp_sb_rk[k] != 0 {
-                s = imp_sb_commit(k, t, env);
-            } else if imp_sb_rec == 1 {
-                s = imp_sb_run(k, t, env);
             } else {
-                if imp_sb_beg == 1 {
-                    exec_par_sync();
-                }
                 s = xe_run_tx(k, t, env);         // src-tl/xe: XE_PASS unless the xe kernel ran it
                 if s == XE_PASS {
                     s = exec_tx(t, imp_sender_at(k), env);
@@ -6668,7 +6579,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
             ran = wadd(ran, 1);
         }
         if s == IF_UNAVAILABLE {
-            return U_EXEC;
+            return ImpErr.UnavExec;
         }
         if s != IF_OK {
             if skipping == 1 {
@@ -6677,7 +6588,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
                 continue;
             }
             imp_bad_tx = k;
-            return E_TX_INVALID;
+            return ImpErr.TxInvalid;
         }
         if load8(sy + k) == 0 {
             imp_lanes_tx((mt >> 2) & 1, if_gas_used);
@@ -6715,11 +6626,11 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     exec_par_sync();
     xe_leave();                  // xe's pending writes into the node state, exec's cache dropped
     if exec_block_end(env) != IF_OK {
-        return U_EXEC;
+        return ImpErr.UnavExec;
     }
     if if_bh_miss == 1 || tp_bh_hit == 1 {
         tp_bh_guard = 0;
-        return U_EXEC;           // BLOCKHASH of a block the ring lacks
+        return ImpErr.UnavExec;           // BLOCKHASH of a block the ring lacks
     }
     imp_exec_reached = 2;
     let r0 = 0;
@@ -6744,10 +6655,10 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         // thread hashes the receipts trie; a no-op elsewhere)
         state_root_pre();
         if trie_root(imp_b_rroot_m()) != IF_OK {
-            return U_TRIE;
+            return ImpErr.UnavTrie;
         }
         if imp_st_root(imp_root_m()) != IF_OK {
-            return U_STATE_ROOT;
+            return ImpErr.UnavStateRoot;
         }
         imp_b_root_us = imp_root_took(ru);
         if r0 != 0 {
@@ -6756,7 +6667,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         return 0;
     }
     if imp_gas_sum != imp_u(hdr, I_GAS_USED) {
-        return E_GAS_SUM;
+        return ImpErr.GasSum;
     }
     if imp_rq_on == 0 {
         imp_trie_open = 0;
@@ -6766,13 +6677,13 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
             state_root_pre();
         }
         if trie_root(imp_root_m()) != IF_OK {
-            return U_TRIE;
+            return ImpErr.UnavTrie;
         }
         if mem_eq(imp_root_m(), pool_span(fld(inner, I_RECEIPTS_ROOT), 32), 32) == 0 {
-            return E_RECEIPTS_ROOT;
+            return ImpErr.ReceiptsRoot;
         }
         if mem_eq(bl, pool_span(fld(inner, I_BLOOM), 256), 256) == 0 {
-            return E_BLOOM;
+            return ImpErr.Bloom;
         }
     }
     if imp_root_every > 1 && imp_u(hdr, I_NUMBER) % imp_root_every != 0 {
@@ -6783,14 +6694,14 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     imp_root_deferred = 0;
     imp_st_mark(ST_RROOT);
     if imp_st_root(imp_root_m()) != IF_OK {
-        return U_STATE_ROOT;
+        return ImpErr.UnavStateRoot;
     }
     if r0 != 0 {
         imp_px_troot = wsub(wadd(imp_px_troot, imp_now_us()), r0);
     }
     imp_st_mark(ST_SROOT);
     if mem_eq(imp_root_m(), pool_span(fld(inner, I_STATE_ROOT), 32), 32) == 0 {
-        return E_STATE_ROOT;
+        return ImpErr.StateRoot;
     }
     imp_exec_reached = 3;
     return 0;
@@ -6805,11 +6716,12 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
 // the genesis alloc (A/S lines after B 0), computed through the trie hooks.
 var imp_g_have: u64;      // a G line was read
 var imp_g_nonce: u64;     // 8
+unitless imp_g_nonce "the address of the genesis header's 8-byte proof-of-work nonce field, not an account nonce";
 var imp_g_ts: Timestamp;
 var imp_g_gl: u64;
 var imp_g_bf: u64;
 var imp_g_extra: u64;     // arena
-var imp_g_extra_len: u64;
+var imp_g_extra_len: Len;
 var imp_g_mix: u64;       // 32
 var imp_g_cb: u64;        // 20 (32)
 const IMP_G_ACCTS = 1048576;      // synthetic genesis allocs too (scripts/node-replay/synth.sh)
@@ -6819,8 +6731,9 @@ var imp_g_slot: u64;      // per slot: key 32 | value 32
 @capacity(IMP_G_ACCTS, fatal) var imp_g_na: u64;
 @capacity(IMP_G_SLOTS, fatal) var imp_g_ns: u64;
 const IMP_GA = 120;
-var imp_genesis_root: u64; // 32: computed alloc root
+var imp_genesis_root: StateRoot; // 32: computed alloc root
 var imp_genesis_root_ok: u64; // 1 when the alloc root matched the header
+unitless imp_genesis_root_ok "a 0/1 flag: the alloc root matched the header, not a root";
 
 const IMP_G_ACCT_BYTES = 125829120;   // IMP_G_ACCTS * IMP_GA
 const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
@@ -6839,16 +6752,16 @@ const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
 }
 
 // imp_g_alloc's buffers (span globals; these halt before it ran).
-@total @span(return, 8) fn imp_g_nonce_m() -> u64 { if imp_g_nonce == 0 { exit(95); } return imp_g_nonce; }
-@total @span(return, 65536) fn imp_g_extra_m() -> u64 { if imp_g_extra == 0 { exit(95); } return imp_g_extra; }
-@total @span(return, 32) fn imp_g_mix_m() -> u64 { if imp_g_mix == 0 { exit(95); } return imp_g_mix; }
-@total @span(return, 32) fn imp_g_cb_m() -> u64 { if imp_g_cb == 0 { exit(95); } return imp_g_cb; }
-@total @span(return, IMP_G_ACCT_BYTES) fn imp_g_acct_m() -> u64 { if imp_g_acct == 0 { exit(95); } return imp_g_acct; }
-@total @span(return, IMP_G_SLOT_BYTES) fn imp_g_slot_m() -> u64 { if imp_g_slot == 0 { exit(95); } return imp_g_slot; }
-@total @span(return, 32) fn imp_g_root_m() -> u64 { if imp_genesis_root == 0 { exit(95); } return imp_genesis_root; }
-@total @span(return, 32) fn imp_p_sroot_m() -> u64 { if imp_p_state_root == 0 { exit(95); } return imp_p_state_root; }
+@halts("unreviewed") @span(return, 8) fn imp_g_nonce_m() -> u64 { if imp_g_nonce == 0 { exit(95); } return imp_g_nonce; }
+@halts("unreviewed") @span(return, 65536) fn imp_g_extra_m() -> u64 { if imp_g_extra == 0 { exit(95); } return imp_g_extra; }
+@halts("unreviewed") @span(return, 32) fn imp_g_mix_m() -> u64 { if imp_g_mix == 0 { exit(95); } return imp_g_mix; }
+@halts("unreviewed") @span(return, 32) fn imp_g_cb_m() -> u64 { if imp_g_cb == 0 { exit(95); } return imp_g_cb; }
+@halts("unreviewed") @span(return, IMP_G_ACCT_BYTES) fn imp_g_acct_m() -> u64 { if imp_g_acct == 0 { exit(95); } return imp_g_acct; }
+@halts("unreviewed") @span(return, IMP_G_SLOT_BYTES) fn imp_g_slot_m() -> u64 { if imp_g_slot == 0 { exit(95); } return imp_g_slot; }
+@halts("unreviewed") @span(return, 32) fn imp_g_root_m() -> u64 { if imp_genesis_root == 0 { exit(95); } return imp_genesis_root; }
+@halts("unreviewed") @span(return, 32) fn imp_p_sroot_m() -> u64 { if imp_p_state_root == 0 { exit(95); } return imp_p_state_root; }
 
-@total fn imp_genesis_header(nonce8: u64, ts: Timestamp, gl: Gas, bf: u64, extra: u64, extra_len: u64, mix32: u64, cb20: u64) -> u64 {
+@total fn imp_genesis_header(nonce8: u64, ts: Timestamp, gl: Gas, bf: u64, extra: u64, extra_len: Len, mix32: u64, cb20: u64) -> u64 {
     imp_g_alloc();
     imp_g_have = 1;
     mem_copy(imp_g_nonce, nonce8, 8);
@@ -6870,7 +6783,7 @@ const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
 }
 
 // One alloc account (balance 32 bytes big-endian, code bytes).
-@total fn imp_genesis_account(addr20: u64, bal32: u64, nonce: u64, code: u64, code_len: u64) -> u64 {
+@halts("unreviewed") fn imp_genesis_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: Len) -> u64 {
     imp_g_alloc();
     if imp_g_na == IMP_G_ACCTS {
         exit(77);
@@ -6891,7 +6804,7 @@ const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
 }
 
 // One storage slot of the last account read (its A line came first).
-@total @span(addr20, 20) fn imp_genesis_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
+@halts("unreviewed") @span(addr20, 20) fn imp_genesis_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
     if imp_g_na == 0 || imp_g_ns == IMP_G_SLOTS {
         exit(78);
     }
@@ -6947,7 +6860,7 @@ const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
 // The state root of the alloc read since imp_genesis_reset into out32:
 // secure trie keccak(address) -> rlp([nonce, balance, storage root, code
 // hash]), storage tries keccak(slot) -> rlp(value), zero values skipped.
-@total @span(out32, 32) fn imp_genesis_state_root(out32: u64) -> u64 {
+@halts("unreviewed") @span(out32, 32) fn imp_genesis_state_root(out32: u64) -> u64 {
     let s = trie_begin();
     if s != IF_OK {
         return s;
@@ -6959,7 +6872,7 @@ const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
     let na = imp_g_na;
     if na > IMP_G_ACCTS {
         rt_fatal(97);
-        return U_TRIE;
+        return ImpErr.UnavTrie;
     }
     let a = 0;
     while a < na fuel IMP_G_ACCTS {
@@ -6968,7 +6881,7 @@ const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
         let cnt = load64(r + 112);
         if first > IMP_G_SLOTS || cnt > IMP_G_SLOTS - first {
             rt_fatal(97);        // imp_genesis_slot keeps first + cnt <= imp_g_ns
-            return U_TRIE;
+            return ImpErr.UnavTrie;
         }
         mem_copy(root, imp_er_m(), 32);
         if cnt > 0 {
@@ -6979,7 +6892,7 @@ const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
                 let idx = first + k;
                 if idx >= IMP_G_SLOTS {
                     rt_fatal(97);
-                    return U_TRIE;
+                    return ImpErr.UnavTrie;
                 }
                 let sl = gs + idx * 64;
                 let z = imp_trim32(sl + 32);
@@ -7034,7 +6947,7 @@ var imp_gh_moderato: [u8; 64] = "ba49153e6f3996a340f3fe3d69e7c0826b717ae672cb115
 }
 
 // Block 0 (already sealed into imp_hash) against the chain's genesis. 0, or
-// E_GENESIS (hash, header or body) / E_GENESIS_STATE (alloc root); with no
+// ImpErr.Genesis (hash, header or body) / ImpErr.GenesisState (alloc root); with no
 // A lines the state root is not checked (imp_genesis_root_ok stays 0).
 @total fn imp_genesis(blk: u64) -> u64 {
     imp_g_alloc();
@@ -7042,56 +6955,56 @@ var imp_gh_moderato: [u8; 64] = "ba49153e6f3996a340f3fe3d69e7c0826b717ae672cb115
     let hdr = fld(blk, 0);
     let inner = imp_inner(hdr);
     if imp_u(hdr, I_NUMBER) != 0 || imp_zero(pool_span(fld(inner, I_PARENT), 32), 32) == 0 {
-        return E_GENESIS;
+        return ImpErr.Genesis;
     }
     if (imp_chain == 4217 || imp_chain == 42431) && imp_gh_eq(bufaddr(imp_hash), imp_chain) == 0 {
-        return E_GENESIS;
+        return ImpErr.Genesis;
     }
     if imp_g_have == 1 {
         if mem_eq(pool_span(fld(inner, I_NONCE), 8), imp_g_nonce_m(), 8) == 0 {
-            return E_GENESIS;
+            return ImpErr.Genesis;
         }
         if imp_u(hdr, I_TIMESTAMP) != imp_g_ts || imp_u(hdr, I_GAS_LIMIT) != imp_g_gl {
-            return E_GENESIS;
+            return ImpErr.Genesis;
         }
         if imp_has(hdr, I_BASE_FEE) == 0 || imp_u(hdr, I_BASE_FEE) != imp_g_bf {
-            return E_GENESIS;
+            return ImpErr.Genesis;
         }
         let ex = fld(inner, I_EXTRA);
         let el = pool_l(ex);
         if el != imp_g_extra_len || el > 65536 || mem_eq(pool_span(ex, el), imp_g_extra_m(), el) == 0 {
-            return E_GENESIS;
+            return ImpErr.Genesis;
         }
         if mem_eq(pool_span(fld(inner, I_MIX), 32), imp_g_mix_m(), 32) == 0 {
-            return E_GENESIS;
+            return ImpErr.Genesis;
         }
         if mem_eq(pool_span(fld(inner, I_BENEFICIARY), 20), imp_g_cb_m(), 20) == 0 {
-            return E_GENESIS;
+            return ImpErr.Genesis;
         }
     }
     // Empty body and the roots of empty lists; no gas used, empty bloom.
     if pool_l(fld(blk, B_TXS)) != 0 || pool_l(fld(blk, B_OMMERS)) != 0 {
-        return E_GENESIS;
+        return ImpErr.Genesis;
     }
     if imp_u(hdr, I_GAS_USED) != 0 || imp_zero(pool_span(fld(inner, I_BLOOM), 256), 256) == 0 {
-        return E_GENESIS;
+        return ImpErr.Genesis;
     }
     if mem_eq(pool_span(fld(inner, I_OMMERS), 32), imp_eo_m(), 32) == 0 {
-        return E_GENESIS;
+        return ImpErr.Genesis;
     }
     if mem_eq(pool_span(fld(inner, I_TX_ROOT), 32), imp_er_m(), 32) == 0 {
-        return E_GENESIS;
+        return ImpErr.Genesis;
     }
     if mem_eq(pool_span(fld(inner, I_RECEIPTS_ROOT), 32), imp_er_m(), 32) == 0 {
-        return E_GENESIS;
+        return ImpErr.Genesis;
     }
     if imp_g_na > 0 {
         let gr = imp_g_root_m();
         if imp_genesis_state_root(gr) != IF_OK {
-            return U_TRIE;
+            return ImpErr.UnavTrie;
         }
         if mem_eq(gr, pool_span(fld(inner, I_STATE_ROOT), 32), 32) == 0 {
-            return E_GENESIS_STATE;
+            return ImpErr.GenesisState;
         }
         imp_genesis_root_ok = 1;
     }
@@ -7122,11 +7035,11 @@ var imp_gh_moderato: [u8; 64] = "ba49153e6f3996a340f3fe3d69e7c0826b717ae672cb115
 // shared gas limit shared: the chainspec's override (V g), else T1's fixed
 // 30M, else half what the shared part leaves (tempo-chainspec
 // general_gas_limit_at).
-@total fn imp_general_gas(f: u64, gl: Gas, shared: Gas) -> Gas {
+@total fn imp_general_gas(f: Hardfork, gl: Gas, shared: Gas) -> Gas {
     if imp_cfg_ggl != 0 {
         return imp_cfg_ggl;
     }
-    if f >= HF_T1 {
+    if hf_at(f, Hardfork.T1) {
         return T1_GENERAL_GAS;
     }
     if shared > gl {
@@ -7221,12 +7134,12 @@ var ta_hold: u64;
     return wadd(wmul(load64(t), 1000000000), load64(t + 8));
 }
 
-@total @span(return, CR_MAPSZ) fn cr_map_m() -> u64 {
+@halts("unreviewed") @span(return, CR_MAPSZ) fn cr_map_m() -> u64 {
     if cr_map == 0 { exit(95); }
     return cr_map;
 }
 // Slot s's event count word.
-@total @span(return, 8) fn cr_cnt_p(s: u64) -> u64 {
+@halts("unreviewed") @span(return, 8) fn cr_cnt_p(s: u64) -> u64 {
     let m = cr_map_m();
     if s >= CR_SLOTS { exit(95); }
     let o = s * CR_SZ;
@@ -7234,7 +7147,7 @@ var ta_hold: u64;
     return m + o;
 }
 // Event i of slot s: its time, then arg << 8 | kind.
-@total @span(return, 16) fn cr_evp(s: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(return, 16) fn cr_evp(s: u64, i: u64) -> u64 {
     let m = cr_map_m();
     if s >= CR_SLOTS || i >= CR_EVMAX { exit(95); }
     let o = s * CR_SZ + CR_HDR + 16 * i;
@@ -7475,12 +7388,12 @@ var cr_nb: u64;
 var cr_tsl: u64;              // the slot the walk ended in
 var cr_tb: u64;               // the report's tables (a span global: rt_mmap(CR_TBSZ)): words 0-4095 time per slot x state, 4096 path per class x state, 4608 this block's path, 5120 blocks by critical state, 5632 waits per class pair, 5696 the walk's place per slot
 
-@total @span(return, CR_TBSZ) fn cr_tb_m() -> u64 {
+@halts("unreviewed") @span(return, CR_TBSZ) fn cr_tb_m() -> u64 {
     if cr_tb == 0 { exit(95); }
     return cr_tb;
 }
 // Word o + i of cr_tb (halts past CR_TBN).
-@total fn cr_tbi(o: u64, i: u64) -> u64 {
+@halts("unreviewed") fn cr_tbi(o: u64, i: u64) -> u64 {
     let x = wadd(o, i);
     if x >= CR_TBN { exit(95); }
     return x;
@@ -7501,11 +7414,11 @@ var cr_tb: u64;               // the report's tables (a span global: rt_mmap(CR_
     return 0;
 }
 // The word at byte o of the n bytes at p (halts past them).
-@total @span(p, n) fn cr_ld(p: u64, n: u64, o: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn cr_ld(p: u64, n: u64, o: u64) -> u64 {
     if o >= n || n - o < 8 { exit(95); }
     return load64(p + o);
 }
-@total @span(p, n) fn cr_st(p: u64, n: u64, o: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn cr_st(p: u64, n: u64, o: u64, v: u64) -> u64 {
     if o >= n || n - o < 8 { exit(95); }
     store64(p + o, v);
     return 0;
@@ -7905,52 +7818,26 @@ fn cr_report() -> u64 {
 var imp_rc: u64;
 var imp_rc_dl: u64;          // a D line's root processes (0: none; set before ta_start)
 var imp_rc_k: [u8; 8] = "TL_RC=";
-var imp_rc_m: [u8; 128];
 
-// Process pid (0: this one) onto the i-th CPU (mod their count) of its mask.
-@trusted("sched_getaffinity(2) and sched_setaffinity(2) of process pid with the 128-byte mask imp_rc_m") fn imp_rc_pin(pid: u64, i: u64) -> u64 {
+// Process pid (0: this one) onto the i-th CPU (mod their count) of its mask
+// (lib/layout.tl ly_pin_nth).
+fn imp_rc_pin(pid: u64, i: u64) -> u64 {
     if imp_rc == 0 || (imp_rc == 2 && imp_rc_dl < 2) {
         return 0;
     }
-    let m = bufaddr(imp_rc_m);
-    let j = 0;
-    while j < 128 fuel 128 {
-        store8(m + j, 0);
-        j = j + 1;
+    let need = 2;
+    if imp_rc == 2 && imp_rc_dl > 2 {
+        need = imp_rc_dl;
     }
-    if slt(syscall6(204, pid, 128, m, 0, 0, 0), 1) == 1 {
-        return 0;
-    }
-    let n = 0;
-    let c = 0;
-    while c < 1024 fuel 1024 {
-        if ((load8(m + c / 8) >> (c % 8)) & 1) == 1 {
-            n = n + 1;
-        }
-        c = c + 1;
-    }
-    if n < 2 || (imp_rc == 2 && n < imp_rc_dl) {
-        return 0;
-    }
-    let want = i % n;
-    let k = 0;
-    let cpu = 0;
-    c = 0;
-    while c < 1024 fuel 1024 {
-        if ((load8(m + c / 8) >> (c % 8)) & 1) == 1 {
-            if k == want {
-                cpu = c;
-            }
-            k = k + 1;
-        }
-        c = c + 1;
-    }
-    j = 0;
-    while j < 128 fuel 128 {
-        store8(m + j, 0);
-        j = j + 1;
-    }
-    store8(m + cpu / 8, 1 << (cpu % 8));
-    syscall6(203, pid, 128, m, 0, 0, 0);
-    return 0;
+    return ly_pin_nth(pid, i, need);
 }
+
+unitless imp_pa_blk.root "a 0/1 switch: also check the block's transactions root, not a root";
+unitless imp_genesis_header.nonce8 "the address of the header's 8-byte proof-of-work nonce field, not an account nonce";
+unitless imp_v_gas "a 0/1 result (a V g line was read; the gas goes to a global), not gas";
+unitless cr_ms "prints a nanosecond count as milliseconds; its parameter is nanoseconds and its result always 0";
+unitless imp_pa_at.off "a byte offset kept u64: tl0c inlines this small helper and binds a constant argument only to a parameter spelled u64 (gen.tl il_pu64), so a unit here would change the code";
+unitless imp_wm_idle.ms "a wait in milliseconds kept u64: tl0c inlines this small helper and binds a constant argument only to a parameter spelled u64 (gen.tl il_pu64), so a unit here would change the code";
+unitless imp_px_pop.len "a byte length kept u64: tl0c inlines this small helper and binds a constant argument only to a parameter spelled u64 (gen.tl il_pu64), so a unit here would change the code";
+unitless imp_st_begin.proot "the parent's state root address (or 0) kept u64: tl0c inlines this small helper and binds a constant argument only to a parameter spelled u64 (gen.tl il_pu64), so a unit here would change the code";
+@kinds("compares CR_, IF_ kinds as numbers: those families are not enums yet");

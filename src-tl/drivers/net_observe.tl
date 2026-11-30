@@ -35,7 +35,7 @@ var no_hello: [u8; 8] = "hello";
 var no_hexd: [u8; 16] = "0123456789abcdef";
 var no_nsb: [u8; 4096];
 
-fn no_die(code: u64) -> u64 {
+fn no_die(code: u64) -> ! {
     na_eputs(bufaddr(no_fail), 32);
     na_enum(code);
     na_eput(10);
@@ -69,7 +69,7 @@ fn main() -> u64 {
     let port = na_num(2);
     let sk = mem_alloc8(32);
     let peer = mem_alloc8(32);
-    na_hex_s(3, sk, 32);
+    na_hex_key(3, sk, 32);
     na_hex_s(4, peer, 32);
     let secs = 30;
     let count = 18446744073709551615;

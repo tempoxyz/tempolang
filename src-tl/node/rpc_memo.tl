@@ -29,6 +29,8 @@
 // never turns it on. tests/node/rpc compares answers twice with and
 // without it byte for byte. Names rjm_.
 
+@deterministic;
+
 const RJM_PARTS = 64;
 const RJM_NB = 16384;                // entries per partition (power of two)
 const RJM_ENT = 48;                  // seq, hash, tag, pos, key length, value length

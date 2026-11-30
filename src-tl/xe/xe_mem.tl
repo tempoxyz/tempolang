@@ -43,6 +43,8 @@
 // which cores touch a line, not where its page sits; xm_node matters only
 // on a machine with NUMA per CCD).
 
+@deterministic;
+
 const XM_HALT = 86;
 const XM_RMAX = 32;
 const XM_MAXB = 549755813888;     // 512 GiB: the largest plan
@@ -64,6 +66,7 @@ const XM_R_PWS = 11;    // xe_par.tl's write-set slices, P x XY_SLB (X-M2)
 const XM_R_DRV = 12;    // a driver's own region (xe_parbench.tl's records)
 const XM_R_FE = 13;     // the front workers' staging, XFE_STB each (xe_fe.tl, FE)
 const XM_R_FP = 14;     // general-tier footprints: a count column, then 1 KiB entry slots (IFACE)
+const XM_R_STG = 15;    // TL_XE=4's stage region (xe_stage.tl, SCHED)
 const XM_R_RING = 16;   // rings between stages: 16 .. 31 (TPC)
 
 var xm_roff: [u64; 32];           // region offsets in the mapping
@@ -72,7 +75,7 @@ var xm_rnode: [u64; 32];          // preferred NUMA node + 1 (0: none)
 @range(549755813888) var xm_total: u64;   // the plan's end (bytes)
 var xm_base: u64;                 // the mapping (0: not open); set once by xm_open
 @range(549755813888) var xm_size: u64;    // its bytes: xm_total rounded up to 2 MiB
-var xm_got: u64;                  // XO_GOT_* of the mapping
+var xm_got: XoGot;                // what the mapping got
 var xm_pop: u64;                  // 1: MADV_POPULATE_WRITE did the prefault
 var xm_lock: u64;                 // 0: locked; else mlock's negative errno (1: not asked)
 var xm_nbind: u64;                // regions mbind accepted
@@ -143,7 +146,7 @@ fn xm_node(id: u64, node: u64) -> u64 {
 }
 
 // Region id's planned bytes (0: not planned).
-@total fn xm_len(id: u64) -> u64 {
+@total fn xm_len(id: u64) -> Len {
     if id >= XM_RMAX {
         return 0;
     }

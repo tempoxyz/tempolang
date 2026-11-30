@@ -1,0 +1,8 @@
+# crashmc, larger (TL_HEAVY=1): 15 blocks (odd, so the clean close at
+# block 7 has a layer to merge) at bucket 2 and the default bucket,
+# exhaustive up to 4 pending writes and 1024 combinations, 48 fixed outcomes
+# past that, recovery losing power at each of its first 64 ops, the clean
+# reopen after every outcome (LEVEL 4). The first line took 195 s on 5
+# shared CPUs at 16 blocks (25,356 recoveries).
+E 2 15 2 1 0 3 4 1024 64 0 48 1 4
+E 3 15 0 0 0 3 4 1024 64 0 48 1 4

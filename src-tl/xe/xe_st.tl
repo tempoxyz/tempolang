@@ -45,15 +45,17 @@
 // until the owner releases it (xw_release) once the block is committed or
 // dropped.
 //
-// Kinds: XS_K_SLOT (a storage slot) is the hot shape's only kind. The
-// general tier also emits an account (one kid, interned as XS_K_ABAL with
+// Kinds: XsKind.Slot (a storage slot) is the hot shape's only kind. The
+// general tier also emits an account (one kid, interned as XsKind.ABal with
 // slot zero) as three consecutive entries ABAL, ANONCE (the value's low 8
 // bytes), ACH (zero: the account is absent), then ACC whenever its TIP-1108
 // commitment is nonzero or changed (r3 builds the account leaf from the
 // group, so a group without ACC writes cc as zero), and
-// XS_K_DEL (the account and its storage removed) ahead of every other
+// XsKind.Del (the account and its storage removed) ahead of every other
 // entry of that owner in the block: the owner's own entries go first in a
 // block's range.
+
+@deterministic;
 
 const XS_HALT = 93;
 
@@ -78,13 +80,14 @@ const XS_W_VAL = 8;
 const XS_SE = 72;         // a shard entry: an XS_WE entry, then the old value 32 @40
 const XS_S_OLD = 40;
 
-const XS_K_SLOT = 0;
-const XS_K_ABAL = 1;
-const XS_K_ANONCE = 2;
-const XS_K_ACH = 3;
-const XS_K_ACC = 4;
-const XS_K_DEL = 5;
-const XS_K_MAX = 5;
+enum XsKind {
+    Slot,
+    ABal,
+    ANonce,
+    ACh,
+    Acc,
+    Del,
+}
 
 // The control page, shared: committed watermark @0 (owner) | ring head @64
 // (owner) | ring tail @128 (owner) | interned @192 | reclaimed @256 |
@@ -135,6 +138,11 @@ var xs_m_own: [u8; 40] = "\nxe_st: owner call outside the owner: ";
 // The shared regions are xe_mem's (src-tl/xe/xe_mem.tl): xs_plan plans
 // them, xm_open maps and prefaults them before any fork, xs_open takes
 // them. A process forked later attaches (xm_attach) before its hot loop.
+
+// The OS seam of the state interface (tl0c/det.tl): thin syscall wrappers.
+world xe_st_os {
+    spawn: xs_pmap, xs_wof, xs_getpid;
+}
 
 // n private bytes (the owner's own queues), faulted in now.
 @trusted("mmap(2) MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE of n bytes; halts when it fails, so the result maps n zeroed bytes") @span(return, n) fn xs_pmap(n: u64) -> u64 {
@@ -270,7 +278,7 @@ unit XsOwn = xs_own until fork;
 
 // An owner call outside the owner: the message, then exit XS_HALT. Never
 // returns, so its path costs nothing in xs_own's bound (tl0c ic_halt).
-fn xs_own_die(site: u64) -> u64 {
+fn xs_own_die(site: u64) -> ! {
     flush();
     let i = 0;
     while i < 40 fuel 40 {
@@ -291,7 +299,7 @@ fn xs_own_die(site: u64) -> u64 {
 }
 
 @insns(31)
-@total fn xs_own(site: u64) -> XsOwn {
+@halts("unreviewed") fn xs_own(site: u64) -> XsOwn {
     if xs_isown() == 0 {
         xs_own_die(site);
         return 0;
@@ -426,7 +434,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 }
 
 // The index hash of (addr, slot, kind): never 0 in its high 32 bits.
-@total @span(addr20, 20, slot32, 32) fn xk_hash(addr20: u64, slot32: u64, kind: u64) -> u64 {
+@insns(105) @total @span(addr20, 20, slot32, 32) fn xk_hash(addr20: u64, slot32: u64, kind: XsKind) -> u64 {
     let h = xs_mix(kind, load64(addr20));
     h = xs_mix(h, load64(addr20 + 8));
     // bytes 16..19 as one little-endian word: the high half of the word at 12
@@ -445,7 +453,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 @total @span(return, 32) fn xk_hslot(kid: u64) -> u64 { return xk_ent(kid) + XS_K_HSLOT; }
 @total @span(return, 32) fn xk_slot(kid: u64) -> u64 { return xk_ent(kid) + XS_K_SLOTB; }
 @total @span(return, 20) fn xk_addr(kid: u64) -> u64 { return xk_ent(kid) + XS_K_ADDR; }
-@total fn xk_kind(kid: u64) -> u64 { return load8(xk_ent(kid) + XS_K_KIND) & 127; }
+@total fn xk_kind(kid: u64) -> XsKind { return XsKind(load8(xk_ent(kid) + XS_K_KIND) & 127); }
 @total fn xk_freed(kid: u64) -> u64 { return load64(xk_ent(kid) + XS_K_FREED); }
 
 // 1 when kid's hashed keys are written (sealed), 0 while pending.
@@ -467,7 +475,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
     return 0;
 }
 
-@total @span(e, XS_KE, addr20, 20, slot32, 32) fn xk_same(e: u64, addr20: u64, slot32: u64, kind: u64) -> u64 {
+@insns(88) @total @span(e, XS_KE, addr20, 20, slot32, 32) fn xk_same(e: u64, addr20: u64, slot32: u64, kind: XsKind) -> u64 {
     if (load8(e + XS_K_KIND) & 127) != kind {
         return 0;
     }
@@ -496,7 +504,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 // another key); cost-model target ~100 (one probe, ~1.1 cells at the
 // index's load of 1/8)
 @insns(1171)
-@total @span(addr20, 20, slot32, 32) fn xk_cell(addr20: u64, slot32: u64, kind: u64) -> u64 {
+@total @span(addr20, 20, slot32, 32) fn xk_cell(addr20: u64, slot32: u64, kind: XsKind) -> u64 {
     let h = xk_hash(addr20, slot32, kind);
     let tag = h >> 32;
     xs_ctag = tag;
@@ -523,7 +531,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 // index changes under the owner's interns and reclaims).
 // budget: xk_cell plus the cell read; target ~100
 @insns(1209)
-@total @span(addr20, 20, slot32, 32) fn xk_find(o: XsOwn, addr20: u64, slot32: u64, kind: u64) -> u64 {
+@total @span(addr20, 20, slot32, 32) fn xk_find(o: XsOwn, addr20: u64, slot32: u64, kind: XsKind) -> u64 {
     let c = xk_cell(addr20, slot32, kind);
     if c >= xs_icap {
         return 0;
@@ -532,7 +540,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 }
 
 // The kid of (addr, slot, kind), interned now when xe held no such key
-// (kind XS_K_SLOT, or XS_K_ABAL for an account: every entry of that
+// (kind XsKind.Slot, or XsKind.ABal for an account: every entry of that
 // account's group, ABAL, ANONCE, ACH, ACC and DEL, names its one kid):
 // its raw keys stored, a slot's hashed slot computed here (an account's
 // hashed slot is zero), and the entry left pending: its hashed owner is
@@ -550,8 +558,8 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 // c + 16 j (xs_kcap / 16 of them; class 0 starts at 16, kid 0 being none):
 // a never-used one (xs_nx[c]) or one off the class's free stack
 // (xs_fsc[c]).
-@total fn xk_class(kind: u64) -> u64 {
-    if kind == XS_K_SLOT {
+@total fn xk_class(kind: XsKind) -> u64 {
+    if kind == XsKind.Slot {
         return xs_hs[0] >> 4;
     }
     return xs_ctag & 15;
@@ -564,8 +572,8 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 // longer needs its hash at intern (one probe, one 8-way keccak share at
 // the seal)
 @insns(41255)
-@total @span(addr20, 20, slot32, 32) fn xk_intern(o: XsOwn, addr20: u64, slot32: u64, kind: u64) -> u64 {
-    if kind > XS_K_ABAL {
+@total @span(addr20, 20, slot32, 32) fn xk_intern(o: XsOwn, addr20: u64, slot32: u64, kind: XsKind) -> u64 {
+    if kind > XsKind.ABal {
         return 0;
     }
     let c = xk_cell(addr20, slot32, kind);
@@ -583,7 +591,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
         }
         return k;
     }
-    if kind == XS_K_SLOT {
+    if kind == XsKind.Slot {
         keccak256(slot32, 32, bufaddr(xs_hs));
     } else {
         xs_zero32(bufaddr(xs_hs));
@@ -672,7 +680,7 @@ fn xk_hseal(o: XsOwn) -> u64 {
 
 // A pending kid off the owner's list (its reclaim): 1, or 0 when it was
 // sealed already.
-@total fn xk_unpend(kid: u64) -> u64 {
+@insns(100) @total fn xk_unpend(kid: u64) -> u64 {
     let e = xk_ent(kid);
     let kb = load8(e + XS_K_KIND);
     if (kb & XS_K_PEND) == 0 {
@@ -818,7 +826,7 @@ const XS_FP_MAX = 48;     // entries of one op's footprint (6144 bytes, imp_fp_c
     let i = 0;
     while i < n && i < XS_FP_MAX fuel 48 {
         let e = fp + XS_FPE * i;
-        let kid = xk_intern(o, e + XS_FP_ACCT, e + XS_FP_SLOT, XS_K_SLOT);
+        let kid = xk_intern(o, e + XS_FP_ACCT, e + XS_FP_SLOT, XsKind.Slot);
         if kid == 0 {
             store64(kids + 8 * i, 0);
             return i;
@@ -832,7 +840,7 @@ const XS_FP_MAX = 48;     // entries of one op's footprint (6144 bytes, imp_fp_c
 // ---- the write set ----
 
 @total fn xw_kid(i: u64) -> u64 { return load64(xw_ent(i) + XS_W_KK) & 4294967295; }
-@total fn xw_kind(i: u64) -> u64 { return load64(xw_ent(i) + XS_W_KK) >> 32; }
+@total fn xw_kind(i: u64) -> XsKind { return XsKind(load64(xw_ent(i) + XS_W_KK) >> 32); }
 @total @span(return, 32) fn xw_val(i: u64) -> u64 { return xw_ent(i) + XS_W_VAL; }
 
 @total fn xw_head() -> u64 { return load64(xs_ctlp() + XS_C_HEAD); }
@@ -868,9 +876,9 @@ session XwBlock {
 @ensures(result <= 1)
 @modifies()
 @insns(167)
-@total @span(val32, 32, old32, 32) fn xw_put(b: XwOpen, kid: u64, kind: u64, val32: u64, old32: u64) -> u64 {
+@total @span(val32, 32, old32, 32) fn xw_put(b: XwOpen, kid: u64, kind: XsKind, val32: u64, old32: u64) -> u64 {
     let h = xw_head();
-    if wsub(h, xw_tail()) >= xs_wcap || kid == 0 || kid >= xs_kcap || kid > 4294967295 || kind > XS_K_MAX {
+    if wsub(h, xw_tail()) >= xs_wcap || kid == 0 || kid >= xs_kcap || kid > 4294967295 || kind > XsKind.Del {
         return 1;
     }
     let e = xw_ent(h);
@@ -888,13 +896,13 @@ session XwBlock {
 }
 
 // The open (or last closed) range's first ring index.
-@total fn xw_off() -> u64 {
+@total fn xw_off() -> Off {
     return xs_boff;
 }
 
 // Release every ring entry before index i (a committed or dropped block's
 // range end). 0, or 1 when i is past the head or before the tail.
-@ensures(result <= 1)
+@insns(50) @ensures(result <= 1)
 @modifies()
 @total fn xw_release(o: XsOwn, i: u64) -> u64 {
     if i > xw_head() || i < xw_tail() {
@@ -924,8 +932,8 @@ const XS_SLE = 128;
 @ensures(result <= 1)
 @modifies()
 @insns(85)
-@total @span(e, XS_SLE, val32, 32, old32, 32) fn xw_se_set(e: u64, kid: u64, kind: u64, val32: u64, old32: u64) -> u64 {
-    if kid == 0 || kid >= xs_kcap || kid > 4294967295 || kind > XS_K_MAX {
+@total @span(e, XS_SLE, val32, 32, old32, 32) fn xw_se_set(e: u64, kid: u64, kind: XsKind, val32: u64, old32: u64) -> u64 {
+    if kid == 0 || kid >= xs_kcap || kid > 4294967295 || kind > XsKind.Del {
         store64(e + XS_W_KK, 0);
         return 1;
     }
@@ -952,7 +960,7 @@ const XS_SLE = 128;
         let e = xq_at(c, f, i, XS_SLE);
         let kk = load64(e + XS_W_KK);
         if kk != 0 {
-            if xw_put(b, kk & 4294967295, kk >> 32, e + XS_W_VAL, e + XS_S_OLD) != 0 {
+            if xw_put(b, kk & 4294967295, XsKind(kk >> 32), e + XS_W_VAL, e + XS_S_OLD) != 0 {
                 break;
             }
             got = wadd(got, 1);

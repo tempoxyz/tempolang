@@ -48,4 +48,8 @@ cap is the senders' answered rate (55-57k offered against 2,000 in-flight slots)
 
 ## Changes
 
+- 2026-11-30, 8202b934 at X-M4 settings (xe's intake, admission in its own process): L 12.07 µs/tx over disk3 against 7.36 in memory; the 4.7 split in docs/REAL_STATE.md ("the disk tier costs L 4.7 µs/tx"): ring and seen fill +1.61 (W8), staging for the stager +1.06 with 0.29 page faults per transaction (W1), block begin +1.05 (W1), finalize and commit +1.03 (W1), record-table version chains for the general segment and x3's puts +1.85 (W8/IFACE, state_iface.md phase 2).
+
+- 2026-11-30, cce78930: with xe's intake (TL_XE_SRC=1, admission in its own process), the store reads on L fell 0.44 -> 0.001 per transaction (2.6 -> 0.02 µs/tx), build 297 -> 190 ms a block, 62.2k -> 76.5k tx/s at bloat1gf 150k (docs/REAL_STATE.md). The L rows above are for TL_XE_SRC=0 at 68ca7088; a profile of the xe-intake configuration replaces them next.
+
 - 2026-11-30, first table: 68ca7088.

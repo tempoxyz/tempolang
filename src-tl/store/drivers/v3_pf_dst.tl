@@ -318,7 +318,7 @@ fn pd_check(n: u64) -> u64 {
             pd_got[k] = 0xA5;
             k = k + 1;
         }
-        if v3p_kind(i) == V3P_ACCT {
+        if v3p_kind(i) == V3pKey.Acct {
             let g = v2_account(v3p_addrp(i), want);
             let p = v3p_out_acct(i, got);
             pd_ok(g == p, 11);
@@ -350,7 +350,7 @@ fn pd_probe(i: u64) -> u64 {
     let want = bufaddr(pd_want);
     let g = 0;
     let n = 136;
-    if v3p_kind(i) == V3P_ACCT {
+    if v3p_kind(i) == V3pKey.Acct {
         g = v2_account(v3p_addrp(i), want);
     } else {
         g = v2_slot(v3p_addrp(i), v3p_slotp(i), mpt_sl(want, 136, 0, 32));
@@ -416,7 +416,7 @@ fn pd_torn(n: u64) -> u64 {
                 pd_tv[k] = (r / 64) & 255;
                 k = k + 1;
             }
-            v3p_side_put1(V3P_ACCT, hk, hk, 1, val, e, v3p_hz(0, 1));
+            v3p_side_put1(V3pKey.Acct, hk, hk, 1, val, e, v3p_hz(0, 1));
             r = r + 1;
         }
         exit(0);
@@ -432,7 +432,7 @@ fn pd_torn(n: u64) -> u64 {
             pd_hk[k2] = x;
             k2 = k2 + 1;
         }
-        if v3p_side_get(V3P_ACCT, hk, hk, out) == 2 {
+        if v3p_side_get(V3pKey.Acct, hk, hk, out) == 2 {
             let b0 = pd_side[0];
             let j = 1;
             while j < 136 fuel 136 {

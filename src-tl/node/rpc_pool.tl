@@ -44,6 +44,8 @@
 // is hash indexed, so admission and a block's classification cost the same
 // with 100,000 entries pooled as with ten. Names pl_.
 
+@deterministic;
+
 const PL_N = 131072;               // a power of two: the store, past both subpools' caps
 const PL_SMALL = 1024;             // raw bytes kept in an entry's own slot
 const PL_NONE = 18446744073709551615;
@@ -54,18 +56,20 @@ const PL_BUFCAP = 1048576;
 const PL_TXBN = 1048608;           // PL_BUFCAP + 32
 const PL_PENDING = 1;
 const PL_QUEUED = 2;
-const PL_KPROTO = 0;
-const PL_K2D = 1;
-const PL_KEXP = 2;
+enum NonceKind {
+    Proto,
+    TwoD,
+    Expiring,
+}
 
 var pl_ready: u64;
 var pl_used: [u64; PL_N];
-var pl_len: [u64; PL_N];
+var pl_len: [Len; PL_N];
 var pl_kind: [u64; PL_N];
-var pl_nonce: [u64; PL_N];
+var pl_nonce: [Nonce; PL_N];
 var pl_mf: [u64; PL_N];            // max fee per gas (gas price), saturated to u64
 var pl_mp: [u64; PL_N];            // max priority fee (0 for legacy / 2930)
-var pl_gas: [u64; PL_N];
+var pl_gas: [Gas; PL_N];
 var pl_ty: [u64; PL_N];
 var pl_seq: [u64; PL_N];
 var pl_new: [u64; PL_N];           // turned pending, not announced yet
@@ -123,13 +127,13 @@ var pk_afast: [u8; 16] = "TL_ADM_FAST=";   // 0: no admission fast path (node/ad
 var pk_apre: [u8; 16] = "TL_ADM_PRE=";     // 0: the front workers' share of it unused
 
 // the decoded transaction's fields (pl_fields)
-var plf_nonce: u64;
-var plf_gas: u64;
+var plf_nonce: Nonce;
+var plf_gas: Gas;
 var plf_mf: u64;
 var plf_mp: u64;
 var plf_chain: u64;
 var plf_has_chain: u64;
-var plf_kind: u64;
+var plf_kind: NonceKind;
 var plf_vb: u64;
 var plf_va: u64;
 var plf_ncalls: u64;
@@ -234,15 +238,15 @@ fn pl_init() -> u64 {
 }
 
 // The pool's buffers as spans (pl_init maps each once; 0 before it halts).
-@total @span(return, 512) fn pl_wp() -> u64 {
+@halts("unreviewed") @span(return, 512) fn pl_wp() -> u64 {
     if pl_w == 0 { exit(99); }
     return pl_w;
 }
-@total @span(return, 4096) fn pl_msgp() -> u64 {
+@halts("unreviewed") @span(return, 4096) fn pl_msgp() -> u64 {
     if pl_msg == 0 { exit(99); }
     return pl_msg;
 }
-@total @span(return, PL_TXBN) fn pl_txbp() -> u64 {
+@halts("unreviewed") @span(return, PL_TXBN) fn pl_txbp() -> u64 {
     if pl_txb == 0 { exit(99); }
     return pl_txb;
 }
@@ -250,53 +254,56 @@ fn pl_init() -> u64 {
 // build (@legacy, not checked yet), node/rpc_sink_none.tl's elsewhere: one
 // audited forwarder each until val_rpc.tl is checked.
 
-@total @span(return, PL_BUFCAP) fn pl_bufp() -> u64 {
+@halts("unreviewed") @span(return, PL_BUFCAP) fn pl_bufp() -> u64 {
     if pl_buf == 0 { exit(99); }
     return pl_buf;
 }
-@total @span(return, BE_SIZE) fn pl_envp() -> u64 {
+@halts("unreviewed") @span(return, BE_SIZE) fn pl_envp() -> u64 {
     if pl_env == 0 { exit(99); }
     return pl_env;
 }
-@total @span(return, BE_SIZE) fn pl_xenvp() -> u64 {
+@halts("unreviewed") @span(return, BE_SIZE) fn pl_xenvp() -> u64 {
     if pl_xenv == 0 { exit(99); }
     return pl_xenv;
 }
-@total @span(return, 32) fn plf_nkp() -> u64 {
+@halts("unreviewed") @span(return, 32) fn plf_nkp() -> u64 {
     if plf_nk == 0 { exit(99); }
     return plf_nk;
 }
 // Word off of the head block's env (pl_env), and of the validation env.
-@total fn pl_envw(off: u64) -> u64 {
+@halts("unreviewed") fn pl_envw(off: u64) -> u64 {
     if off > BE_SIZE - 8 { exit(99); }
     return load64(mem_sl(pl_envp(), BE_SIZE, off, 8));
 }
-@total fn pl_xenv_set(off: u64, v: u64) -> u64 {
+
+// The env's hardfork ordinal (imp_hf_at's); on Hardfork's gate list.
+@expand fn pl_env_hf() -> Hardfork { return Hardfork(pl_envw(BE_HARDFORK)); }
+@halts("unreviewed") fn pl_xenv_set(off: u64, v: u64) -> u64 {
     if off > BE_SIZE - 8 { exit(99); }
     store64(mem_sl(pl_xenvp(), BE_SIZE, off, 8), v);
     return 0;
 }
 // Entry i's hash, sender (32, 20 used) and nonce key (i < PL_N, else a halt).
 const PL_N32 = 4194304;            // PL_N x 32
-@total @span(return, 32) fn pl_hashp(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn pl_hashp(i: u64) -> u64 {
     if pl_hash == 0 || i >= PL_N { exit(99); }
     return pl_hash + 32 * i;
 }
-@total @span(return, 32) fn pl_fromp(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn pl_fromp(i: u64) -> u64 {
     if pl_from == 0 || i >= PL_N { exit(99); }
     return pl_from + 32 * i;
 }
-@total @span(return, 32) fn pl_nkp(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn pl_nkp(i: u64) -> u64 {
     if pl_nk == 0 || i >= PL_N { exit(99); }
     return pl_nk + 32 * i;
 }
 // Cell i of key table w (0 pl_hx, 1 pl_sx, 2 pl_ax; PL_HN cells each).
 const PL_HB = 2097152;             // PL_HN x 8
-@total fn pl_cell(w: u64, i: u64) -> u64 {
+@halts("unreviewed") fn pl_cell(w: u64, i: u64) -> u64 {
     if i >= PL_HN { exit(99); }
     return load64(pl_tab(w) + 8 * i);
 }
-@total fn pl_cell_set(w: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") fn pl_cell_set(w: u64, i: u64, v: u64) -> u64 {
     if i >= PL_HN { exit(99); }
     store64(pl_tab(w) + 8 * i, v);
     return 0;
@@ -505,10 +512,10 @@ fn pl_decode(n: u64) -> u64 {
 }
 
 fn pl_u64f(f: u64) -> u64 {
-    // a K_UINT field as u64, saturated
+    // a FieldKind.Uint field as u64, saturated
     let n = pool_l(f);
     if n > 32 {
-        return 18446744073709551615;    // never: a K_UINT field is at most 32 bytes
+        return 18446744073709551615;    // never: a FieldKind.Uint field is at most 32 bytes
     }
     let p = pool_span(f, n);
     let v = 0;
@@ -591,7 +598,7 @@ fn pl_u64f(f: u64) -> u64 {
             k2 = k2 + 1;
         }
     }
-    if na_tempo(pl_envw(BE_HARDFORK)) >= Fork.T1 {
+    if fork_at(na_tempo(pl_env_hf()), Fork.T1) {
         g = wadd(g, wmul(gp(GP_NEW_ACCOUNT), newacc));
     }
     pl_ireq = g;
@@ -606,7 +613,7 @@ fn pl_u64f(f: u64) -> u64 {
 fn pl_fields(t: u64) -> u64 {
     let s = pool_v(t);
     let ty = TxType(pool_o(t));
-    plf_kind = PL_KPROTO;
+    plf_kind = NonceKind.Proto;
     plf_vb = 0;
     plf_va = 0;
     plf_ncalls = 0;
@@ -667,9 +674,9 @@ fn pl_fields(t: u64) -> u64 {
             all = 1;
         }
         if all == 1 {
-            plf_kind = PL_KEXP;
+            plf_kind = NonceKind.Expiring;
         } else if z == 0 {
-            plf_kind = PL_K2D;
+            plf_kind = NonceKind.TwoD;
         }
         return 0;
     }
@@ -712,8 +719,8 @@ var pl_na: [u8; 32];
 
 // The head state's nonce for (a20, kind, key32): the account nonce, or the
 // 2D key's.
-fn pl_state_nonce(a20: u64, kind: u64, key32: u64) -> u64 {
-    if kind == PL_K2D {
+fn pl_state_nonce(a20: u64, kind: NonceKind, key32: u64) -> Nonce {
+    if kind == NonceKind.TwoD {
         let sl = pl_tw(12);
         pl_nonce_slot(sl, a20, key32);
         if state_sload(pl_nonce_addr(), sl, pl_tw(13)) != IF_OK {
@@ -727,15 +734,15 @@ fn pl_state_nonce(a20: u64, kind: u64, key32: u64) -> u64 {
 
 // ---- validation ----------------------------------------------------------------
 
-var pl_txerr: u64;
+var pl_txerr: TxErr;
 var pl_inv: u64;
 var pl_bal: u64;                   // 32
 var pl_ch: u64;                    // 32
-@total @span(return, 32) fn pl_balp() -> u64 {
+@halts("unreviewed") @span(return, 32) fn pl_balp() -> u64 {
     if pl_bal == 0 { exit(99); }
     return pl_bal;
 }
-@total @span(return, 32) fn pl_chp() -> u64 {
+@halts("unreviewed") @span(return, 32) fn pl_chp() -> u64 {
     if pl_ch == 0 { exit(99); }
     return pl_ch;
 }
@@ -752,7 +759,7 @@ fn pl_exec(t: u64, a20: u64) -> u64 {
         pl_bal = nd_alloc(32);
         pl_ch = nd_alloc(32);
     }
-    pl_txerr = 0;
+    pl_txerr = TxErr.None;
     pl_inv = 0;
     // the common 0x76 shape: accepted without the block when node/adm_fast.tl can tell
     if af_admit(t, a20, pl_envp(), pl_xmode, pl_env_n, pl_env_h) == 1 { return IF_OK; }
@@ -765,10 +772,10 @@ fn pl_exec(t: u64, a20: u64) -> u64 {
         state_abort();
         return IF_UNAVAILABLE;
     }
-    gas_set_fork(FORK_OSAKA, na_tempo(load64(mem_sl(pl_xenvp(), BE_SIZE, BE_HARDFORK, 8))));
+    gas_set_fork(FORK_OSAKA, na_tempo(hf_load(mem_sl(pl_xenvp(), BE_SIZE, BE_HARDFORK, 8))));
     // the transaction's nonce stands in for the state's (the pool takes
     // nonce gaps, and nonce too low is checked after)
-    if plf_kind == PL_K2D {
+    if plf_kind == NonceKind.TwoD {
         let sl = pl_tw(12);
         pl_nonce_slot(sl, a20, plf_nk);
         let v = pl_tw(13);
@@ -783,7 +790,7 @@ fn pl_exec(t: u64, a20: u64) -> u64 {
             i = i + 1;
         }
         state_sstore(pl_nonce_addr(), sl, v);
-    } else if plf_kind == PL_KPROTO {
+    } else if plf_kind == NonceKind.Proto {
         state_account(a20, pl_balp(), pl_chp());
         state_set_account(a20, plf_nonce, pl_balp(), pl_chp());
     }
@@ -901,7 +908,7 @@ var pm_replay: [u8; 48] = "expiring nonce transaction already included";
 fn pl_fail_expiring() -> u64 {
     let now = pl_envw(BE_TIMESTAMP);
     let maxs = 30;
-    if na_tempo(pl_envw(BE_HARDFORK)) >= Fork.T11 {
+    if fork_at(na_tempo(pl_env_hf()), Fork.T11) {
         maxs = 300;
     }
     pl_m_reset();
@@ -956,7 +963,7 @@ fn pl_exec_err() -> u64 {
         pl_m_lit(bufaddr(pm_rejected), 24);
         return pl_fail_msg(32000);
     }
-    if pl_txerr == TXERR_INTRINSIC_GAS {
+    if pl_txerr == TxErr.IntrinsicGas {
         if pl_ireq > plf_gas {
             pl_m_lit(bufaddr(pm_intr), 40);
             pl_m_dec(pl_ireq);
@@ -968,7 +975,7 @@ fn pl_exec_err() -> u64 {
         pl_m_dec(plf_gas);
         return pl_fail_msg(32000);
     }
-    if pl_txerr == TXERR_GASLIMIT {
+    if pl_txerr == TxErr.Gaslimit {
         pl_m_lit(bufaddr(pm_cap), 32);
         pl_m_dec(plf_gas);
         if plf_gas > pl_envw(BE_GAS_LIMIT) && gp(GP_TX_GAS_CAP) == 0 {
@@ -980,15 +987,15 @@ fn pl_exec_err() -> u64 {
         }
         return pl_fail_msg(32000);
     }
-    if pl_txerr == TXERR_FEE {
+    if pl_txerr == TxErr.Fee {
         pl_m_lit(bufaddr(pm_tip), 40);
         return pl_fail_msg(32000);
     }
-    if pl_txerr == TXERR_SENDER_CODE {
+    if pl_txerr == TxErr.SenderCode {
         pl_m_lit(bufaddr(pm_eoa), 24);
         return pl_fail_msg(32000);
     }
-    if pl_txerr == TXERR_OTHER && pl_has_value == 1 {
+    if pl_txerr == TxErr.Other && pl_has_value == 1 {
         pl_m_lit(bufaddr(pm_value), 32);
         return pl_fail_msg(32000);
     }
@@ -1142,7 +1149,7 @@ fn pl_validate(n: u64) -> u64 {
         return pl_fail_msg(32000);
     }
     if ty != TxType.Tempo {
-        gas_set_fork(FORK_OSAKA, na_tempo(pl_envw(BE_HARDFORK)));
+        gas_set_fork(FORK_OSAKA, na_tempo(pl_env_hf()));
         pl_intrinsic(t);
         if plf_gas < pl_ireq || plf_gas < pl_freq {
             pl_m_reset();
@@ -1166,7 +1173,7 @@ fn pl_validate(n: u64) -> u64 {
         return pl_exec_err();
     }
     pl_vsn = 0;
-    if plf_kind != PL_KEXP {
+    if plf_kind != NonceKind.Expiring {
         let sn = pl_state_nonce(bufaddr(pl_from20), plf_kind, plf_nkp());
         pl_vsn = sn;
         if plf_nonce < sn {
@@ -1238,11 +1245,11 @@ var pl_gadm: u64;                  // 1 while rpool_gossip_in admits
 var pl_cn: [u64; 6];
 var pl_cb: [u64; 6];
 // Subpool sub's entries and raw bytes, both origins (sub <= PL_QUEUED).
-@total fn pl_scn(sub: u64) -> u64 {
+@halts("unreviewed") fn pl_scn(sub: u64) -> u64 {
     if sub > PL_QUEUED { exit(99); }
     return wadd(pl_cn[2 * sub], pl_cn[2 * sub + 1]);
 }
-@total fn pl_scb(sub: u64) -> u64 {
+@halts("unreviewed") fn pl_scb(sub: u64) -> u64 {
     if sub > PL_QUEUED { exit(99); }
     return wadd(pl_cb[2 * sub], pl_cb[2 * sub + 1]);
 }
@@ -1280,7 +1287,7 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
     return load64(a20) ^ wmul(load64(a20 + 12), 0x9e3779b97f4a7c15);
 }
 
-@total @span(a20, 20, key32, 32) fn pl_lkey(a20: u64, kind: u64, key32: u64, n: u64) -> u64 {
+@total @span(a20, 20, key32, 32) fn pl_lkey(a20: u64, kind: NonceKind, key32: u64, n: u64) -> u64 {
     let k = pl_akey(a20) ^ wmul(load64(key32) ^ load64(key32 + 8) ^ load64(key32 + 16) ^ load64(key32 + 24), 0xc2b2ae3d27d4eb4f);
     k = k ^ wmul(wadd(n, wmul(kind, 0x100000001b3)), 0xff51afd7ed558ccd);
     return k ^ (k >> 31);
@@ -1309,7 +1316,7 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
     return 0;
 }
 
-@keyed(pl_hk) @total @span(return, PL_HB) fn pl_tab(w: u64) -> u64 {
+@keyed(pl_hk) @halts("unreviewed") @span(return, PL_HB) fn pl_tab(w: u64) -> u64 {
     if w == 0 {
         if pl_hx == 0 { exit(99); }
         return pl_hx;
@@ -1419,8 +1426,8 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
 
 // The entry at sender a20, nonce kind, nonce key and nonce n (expiring
 // nonces never collide: each is its own), PL_NONE when none.
-@keyed(pl_hk) @span(a20, 20, key32, 32) fn pl_at(a20: u64, kind: u64, key32: u64, n: u64) -> u64 {
-    if kind == PL_KEXP || pl_ready == 0 {
+@keyed(pl_hk) @span(a20, 20, key32, 32) fn pl_at(a20: u64, kind: NonceKind, key32: u64, n: u64) -> u64 {
+    if kind == NonceKind.Expiring || pl_ready == 0 {
         return PL_NONE;
     }
     let k = pl_lkey(a20, kind, key32, n);
@@ -1451,9 +1458,10 @@ fn pl_find_slot(a20: u64) -> u64 {
 }
 
 // Whether a pooled entry of the sender and key holds nonce n.
-fn pl_has_nonce(a20: u64, kind: u64, key32: u64, n: u64) -> u64 {
+fn pl_has_nonce(a20: u64, kind: NonceKind, key32: u64, n: u64) -> u64 {
     return pl_at(a20, kind, key32, n) != PL_NONE;
 }
+unitless pl_has_nonce "a 0/1 answer (the pool holds this nonce), not a nonce";
 
 // The first entry of sender a20, PL_NONE when it has none.
 @keyed(pl_hk) fn pl_afirst(a20: u64) -> u64 {
@@ -1530,7 +1538,7 @@ fn pl_rawp(i: u64) -> u64 {
     return pl_rawp(i);
 }
 
-@ensures(pl_count == old(pl_count) + 1 && pl_seqn == old(pl_seqn) + 1 && pl_nput == old(pl_nput) + 1) fn pl_put(i: u64, n: u64, h32: u64) -> u64 {
+@mem_grow("pl_big[i] regrows to n + 64 bytes in the arena, which keeps every outgrown buffer: less than doubling (215), left for the block-path allocation work") @ensures(pl_count == old(pl_count) + 1 && pl_seqn == old(pl_seqn) + 1 && pl_nput == old(pl_nput) + 1) fn pl_put(i: u64, n: u64, h32: u64) -> u64 {
     if i >= PL_N || pl_count >= PL_N || n > PL_BUFCAP {
         exit(99);                  // never: slots are below PL_N, pl_count counts the used ones, n bytes came in pl_buf
     }
@@ -1573,7 +1581,7 @@ fn pl_rawp(i: u64) -> u64 {
     pl_h64[i] = load64(h32);
     pl_ix_put(0, i);
     pl_l64[i] = 0;
-    if plf_kind == PL_KEXP {
+    if plf_kind == NonceKind.Expiring {
         pl_nexp = wadd(pl_nexp, 1);
     } else {
         pl_k64[i] = pl_lkey(bufaddr(pl_from20), plf_kind, plf_nkp(), plf_nonce);
@@ -1621,7 +1629,7 @@ fn pl_rawp(i: u64) -> u64 {
         return 0;
     }
     pl_ix_del(0, i);
-    if pl_kind[i] == PL_KEXP {
+    if pl_kind[i] == NonceKind.Expiring {
         pl_nexp = wsub(pl_nexp, 1);
     } else {
         pl_ix_del(1, i);
@@ -1721,7 +1729,7 @@ fn pl_walk(i: u64) -> u64 {
     }
     let a = pl_fromp(i);
     let k = pl_nkp(i);
-    let kind = pl_kind[i];
+    let kind = NonceKind(pl_kind[i]);
     let n = wadd(pl_nonce[i], 1);
     let jt = 0;
     while jt < PL_N fuel PL_N {
@@ -1759,10 +1767,10 @@ fn pl_place(i: u64, sn: u64) -> u64 {
     pl_head_bf();
     pl_tsn[i] = sn;
     let cc = 0;
-    if pl_kind[i] == PL_KEXP || pl_nonce[i] <= sn {
+    if pl_kind[i] == NonceKind.Expiring || pl_nonce[i] <= sn {
         cc = 1;
     } else {
-        let p = pl_at(pl_fromp(i), pl_kind[i], pl_nkp(i), wsub(pl_nonce[i], 1));
+        let p = pl_at(pl_fromp(i), NonceKind(pl_kind[i]), pl_nkp(i), wsub(pl_nonce[i], 1));
         if p < PL_N && pl_cc[p] == 1 {
             cc = 1;
         }
@@ -1800,15 +1808,15 @@ fn pl_place(i: u64, sn: u64) -> u64 {
             nx = jx - 1;
         }
         pl_gen[j] = pl_blk;
-        if pl_kind[j] != PL_KEXP {
+        if pl_kind[j] != NonceKind.Expiring {
             let sn = 0;
-            if pl_kind[j] == PL_KPROTO {
+            if pl_kind[j] == NonceKind.Proto {
                 if pn == PL_NONE {
-                    pn = pl_state_nonce(a20, PL_KPROTO, pl_nkp(j));
+                    pn = pl_state_nonce(a20, NonceKind.Proto, pl_nkp(j));
                 }
                 sn = pn;
             } else {
-                sn = pl_state_nonce(a20, pl_kind[j], pl_nkp(j));
+                sn = pl_state_nonce(a20, NonceKind(pl_kind[j]), pl_nkp(j));
             }
             if pl_nonce[j] < sn {
                 pl_remove(j);
@@ -1828,7 +1836,7 @@ fn pl_place(i: u64, sn: u64) -> u64 {
         if j >= PL_N {
             exit(99);                   // never: links are slots + 1
         }
-        if pl_kind[j] != PL_KEXP && pl_nonce[j] == pl_tsn[j] && pl_cc[j] == 0 {
+        if pl_kind[j] != NonceKind.Expiring && pl_nonce[j] == pl_tsn[j] && pl_cc[j] == 0 {
             pl_cc[j] = 1;
             pl_resub(j);
             pl_walk(j);
@@ -1847,7 +1855,7 @@ fn pl_place(i: u64, sn: u64) -> u64 {
         if j >= PL_N {
             exit(99);                   // never: links are slots + 1
         }
-        if pl_kind[j] != PL_KEXP && pl_cc[j] == 0 {
+        if pl_kind[j] != NonceKind.Expiring && pl_cc[j] == 0 {
             pl_resub(j);
         }
         let jx = pl_anx[j];
@@ -1945,7 +1953,7 @@ fn pl_depth(i: u64) -> u64 {
     }
     let n = pl_nonce[i];
     let t = pl_tsn[i];
-    if pl_kind[i] == PL_KEXP || n <= t {
+    if pl_kind[i] == NonceKind.Expiring || n <= t {
         return 0;
     }
     return n - t;
@@ -1970,7 +1978,7 @@ fn pl_depth(i: u64) -> u64 {
 // empty and its queued one full, tx/block down to ~3,400), and a deepest-
 // first eviction across senders cut every sender's tail at once.
 
-@total @span(a20, 20, key32, 32) fn pl_lfpk(a20: u64, kind: u64, key32: u64) -> u64 {
+@total @span(a20, 20, key32, 32) fn pl_lfpk(a20: u64, kind: NonceKind, key32: u64) -> u64 {
     let k = pl_lkey(a20, kind, key32, 0);
     if k == 0 {
         k = 1;
@@ -2022,7 +2030,7 @@ fn pl_depth(i: u64) -> u64 {
 // The decoded newcomer from pl_from20 (no entry at its nonce yet): 1 when
 // its lane lost a nonce below it here that its state nonce has not passed.
 fn pl_shed_new() -> u64 {
-    if plf_kind == PL_KEXP {
+    if plf_kind == NonceKind.Expiring {
         return 0;
     }
     let m = pl_lost_get(pl_lfpk(bufaddr(pl_from20), plf_kind, plf_nkp()));
@@ -2055,7 +2063,7 @@ fn pl_key(i: u64) -> u64 {
     return pl_mkkey(pl_loc[i], pl_depth(i), pl_mf[i], pl_sub[i], pl_seq[i]);
 }
 
-@total fn pl_kswap(a: u64, b: u64) -> u64 {
+@halts("unreviewed") fn pl_kswap(a: u64, b: u64) -> u64 {
     if a >= PL_N {
         exit(99);                  // never: slots are below PL_N
     }
@@ -2075,7 +2083,7 @@ fn pl_key(i: u64) -> u64 {
 // first, at lo0..k (a quickselect with three-way partitions; its rounds
 // are counted under the fuel, so a key order that needs more stops it with
 // a partial selection rather than running the loop out of steps).
-@total fn pl_qsel(lo0: u64, hi0: u64, k: u64) -> u64 {
+@halts("unreviewed") fn pl_qsel(lo0: u64, hi0: u64, k: u64) -> u64 {
     let lo = lo0;
     let hi = hi0;
     if hi > PL_N {
@@ -2135,12 +2143,12 @@ fn pl_cut(i: u64) -> u64 {
     if i >= PL_N {
         exit(99);                  // never: slots are below PL_N
     }
-    if pl_kind[i] == PL_KEXP {
+    if pl_kind[i] == NonceKind.Expiring {
         return 0;
     }
     let a = pl_fromp(i);
     let k = pl_nkp(i);
-    let kind = pl_kind[i];
+    let kind = NonceKind(pl_kind[i]);
     let n = wadd(pl_nonce[i], 1);
     let jt = 0;
     while jt < PL_N fuel PL_N {
@@ -2363,7 +2371,7 @@ fn pl_room(sub: u64, n: u64, dep: u64) -> u64 {
 
 // The decoded newcomer from pl_from20 is refused: its lane lost its nonce.
 fn pl_lost_newcomer() -> u64 {
-    if plf_kind != PL_KEXP {
+    if plf_kind != NonceKind.Expiring {
         pl_lost_note(pl_lfpk(bufaddr(pl_from20), plf_kind, plf_nkp()), plf_nonce);
     }
     return 0;
@@ -2376,7 +2384,7 @@ fn pl_admit_room(n: u64) -> u64 {
     pl_head_bf();
     let a = bufaddr(pl_from20);
     let cc = 0;
-    if plf_kind == PL_KEXP || plf_nonce <= pl_vsn {
+    if plf_kind == NonceKind.Expiring || plf_nonce <= pl_vsn {
         cc = 1;
     } else {
         let p = pl_at(a, plf_kind, plf_nkp(), wsub(plf_nonce, 1));
@@ -2389,7 +2397,7 @@ fn pl_admit_room(n: u64) -> u64 {
         sub = PL_PENDING;
     }
     let dep = 0;
-    if plf_kind != PL_KEXP && plf_nonce > pl_vsn {
+    if plf_kind != NonceKind.Expiring && plf_nonce > pl_vsn {
         dep = plf_nonce - pl_vsn;
     }
     if sub == PL_QUEUED && pl_nqueued(a, pl_aqmax) >= pl_aqmax {
@@ -2413,7 +2421,7 @@ fn pl_fit(i: u64) -> u64 {
     if i >= PL_N {
         exit(99);                  // never: slots are below PL_N
     }
-    if pl_sub[i] == PL_PENDING && pl_kind[i] != PL_KEXP && pl_pover() == 1 {
+    if pl_sub[i] == PL_PENDING && pl_kind[i] != NonceKind.Expiring && pl_pover() == 1 {
         // a dropped lane's backlog goes first, then i's own tail
         let pc = pl_scn(PL_PENDING);
         let pb = pl_scb(PL_PENDING);
@@ -2428,7 +2436,7 @@ fn pl_fit(i: u64) -> u64 {
         pl_trim(PL_PENDING, xn, xb, pl_gadm, PL_SHEDK, i);
         let a = pl_fromp(i);
         let k = pl_nkp(i);
-        let kind = pl_kind[i];
+        let kind = NonceKind(pl_kind[i]);
         let n = pl_nonce[i];
         let ft = 0;
         while ft < PL_N && pl_at(a, kind, k, wadd(n, 1)) != PL_NONE fuel PL_N {
@@ -2512,7 +2520,7 @@ fn pl_fit(i: u64) -> u64 {
         let i = 0;
         while i < PL_N fuel PL_N {
             if pl_used[i] == 1 {
-                if pl_kind[i] == PL_KEXP && pl_vb[i] != 0 && pl_vb[i] <= ts {
+                if pl_kind[i] == NonceKind.Expiring && pl_vb[i] != 0 && pl_vb[i] <= ts {
                     pl_remove(i);
                 } else if all == 1 {
                     pl_resub(i);
@@ -2562,7 +2570,7 @@ var pl_pfh: [u8; 32];
 var pl_n_pf: u64;                  // transactions posted
 
 
-@total @span(return, PL_BUFCAP) fn pl_pfbp() -> u64 {
+@halts("unreviewed") @span(return, PL_BUFCAP) fn pl_pfbp() -> u64 {
     if pl_pfb == 0 { exit(99); }
     return pl_pfb;
 }
@@ -2670,7 +2678,7 @@ fn m_send_raw() -> u64 {
 }
 
 // node/rpc.tl's error message buffer (rpc_err_init's 4096 bytes).
-@total @span(return, 4096) fn pl_emsgp() -> u64 {
+@halts("unreviewed") @span(return, 4096) fn pl_emsgp() -> u64 {
     if rpc_emsg == 0 { exit(99); }
     return rpc_emsg;
 }
@@ -2790,7 +2798,7 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
         pl_lost_newcomer();
         return rpc_fail(1, 32003, pm_full, 16);
     }
-    if plf_kind != PL_KEXP {
+    if plf_kind != NonceKind.Expiring {
         pl_lost_fill(pl_lfpk(bufaddr(pl_from20), plf_kind, plf_nkp()), plf_nonce);
     }
     pl_put(i, n, h);
@@ -2826,7 +2834,7 @@ var pl_zero: [u8; 32];
 // The object at rj + at..rj_n in reth's pending form (fill_pending): null
 // block hash, number and index, no block timestamp, and no gasPrice for the
 // types without one of their own (keep_gp 0).
-@total @span(return, RJ_CAP) fn pl_tmpp() -> u64 {
+@halts("unreviewed") @span(return, RJ_CAP) fn pl_tmpp() -> u64 {
     if pl_tmp == 0 { exit(99); }
     return pl_tmp;
 }
@@ -2939,8 +2947,8 @@ fn pl_tx_json(i: u64) -> u64 {
 const PL_AN = 4096;
 const PL_ANB = 131072;         // PL_AN * 32: pla_hash's and pla_from's bytes
 const PL_ABYTES = 33554432;
-var pla_off: [u64; PL_AN];
-var pla_len: [u64; PL_AN];
+var pla_off: [Off; PL_AN];
+var pla_len: [Len; PL_AN];
 var pla_hash: u64;
 var pla_from: u64;
 var pla_ring: u64;
@@ -3053,7 +3061,7 @@ fn pl_announce(i: u64) -> u64 {
 // eth_getTransactionCount at "pending" (node/rpc.tl): the account nonce n
 // past the sender's pooled transactions at n, n + 1, ... (reth's highest
 // consecutive transaction + 1).
-@span(a20, 20) fn rpool_pending_nonce(a20: u64, n: u64) -> u64 {
+@span(a20, 20) fn rpool_pending_nonce(a20: u64, n: u64) -> Nonce {
     if pl_ready == 0 || pl_count == 0 {
         return n;
     }
@@ -3064,7 +3072,7 @@ fn pl_announce(i: u64) -> u64 {
         i = i + 1;
     }
     let k = 0;
-    while k < PL_N && pl_has_nonce(a20, PL_KPROTO, z, n) == 1 fuel PL_N {
+    while k < PL_N && pl_has_nonce(a20, NonceKind.Proto, z, n) == 1 fuel PL_N {
         k = k + 1;
         n = wadd(n, 1);
     }
@@ -3521,8 +3529,17 @@ fn m_txpool_from() -> u64 {
         rs_pool_mark();
         fw_sender(pl_decode(n), i);
         rs_pool_release();
-        return 0;
+        // the answer if the validator admits it (rfr_reply's): the front
+        // worker keeps the request's (node/rpc_fw.tl fw_pacell)
+        return rj_hex(e + 16, 32);
     }
     return rfr_reply();
 }
 
+
+unitless pl_hash "the address of a table of PL_N 32-byte transaction hashes, not one hash";
+unitless pl_envw.off "a byte offset into the env, kept u64: this small accessor is inlined at callers passing const offsets, and tl0c binds a const argument only to a parameter spelled u64 (a unit here changes the ELF)";
+unitless pl_xenv_set.off "a byte offset into the env, kept u64: this small setter is inlined at callers passing const offsets, and tl0c binds a const argument only to a parameter spelled u64 (a unit here changes the ELF)";
+unitless pla_hash "the address of a table of PL_AN 32-byte transaction hashes, not one hash";
+unitless pl_key_nonce "writes the nonce key as a JSON object key and returns 0, not a nonce";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

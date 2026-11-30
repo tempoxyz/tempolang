@@ -12,7 +12,7 @@ var eb_m: [u8; 32] = "enc2 bounds checks=";
 var eb_m2: [u8; 16] = " mismatches=";
 var eb_m3: [u8; 16] = "mismatch case ";
 var eb_data: u64;    // arena: string bytes
-var eb_tree: u64;    // arena: an encoded item for K_TREE
+var eb_tree: u64;    // arena: an encoded item for FieldKind.Tree
 var eb_old: u64;     // arena: the reference encoding
 var eb_checks: u64;
 var eb_bad: u64;
@@ -32,7 +32,7 @@ const EB_DATA = 262144;
 }
 
 // Slot s's fields (a full pool, s = POOL, halts as the store trapped).
-fn eb_set(s: u64, kind: u64, v: u64, o: u64, l: u64, p: u64) -> u64 {
+fn eb_set(s: u64, kind: FieldKind, v: u64, o: u64, l: u64, p: u64) -> u64 {
     if s >= POOL {
         exit(1);
     }
@@ -44,7 +44,7 @@ fn eb_set(s: u64, kind: u64, v: u64, o: u64, l: u64, p: u64) -> u64 {
     return s;
 }
 
-fn eb_slot(kind: u64, v: u64, o: u64, l: u64, p: u64) -> u64 {
+fn eb_slot(kind: FieldKind, v: u64, o: u64, l: u64, p: u64) -> u64 {
     return eb_set(pool_alloc(1), kind, v, o, l, p);
 }
 
@@ -63,10 +63,10 @@ fn eb_list_n(n: u64) -> u64 {
     }
     let k = 0;
     while k < n fuel 1048576 {
-        eb_set(c + k, K_U64, 1 + k % 0x7f, 0, 0, 1);
+        eb_set(c + k, FieldKind.U64, 1 + k % 0x7f, 0, 0, 1);
         k = k + 1;
     }
-    return eb_slot(K_STRUCT, c, 0, n, 1);
+    return eb_slot(FieldKind.Struct, c, 0, n, 1);
 }
 
 // A one-item list holding a copy of slot s.
@@ -74,8 +74,8 @@ fn eb_wrap(s: u64) -> u64 {
     if s >= POOL {
         exit(1);
     }
-    let c = eb_slot(pk[s], pv[s], po[s], pl[s], pp[s]);
-    return eb_slot(K_STRUCT, c, 0, 1, 1);
+    let c = eb_slot(FieldKind(pk[s]), pv[s], po[s], pl[s], pp[s]);
+    return eb_slot(FieldKind.Struct, c, 0, 1, 1);
 }
 
 // Slot s both ways; form 1 compares the EIP-2718 tx forms.
@@ -131,21 +131,21 @@ fn eb_leaves() -> u64 {
         let o = 0;
         while o < 2 fuel 2 {
             pn = 1;
-            eb_check(eb_slot(K_FIX, 0, eb_data + o, n, 1), 0);
+            eb_check(eb_slot(FieldKind.Fix, 0, eb_data + o, n, 1), 0);
             pn = 1;
-            eb_check(eb_wrap(eb_slot(K_BYTES, 0, eb_data + o, n, 1)), 0);
+            eb_check(eb_wrap(eb_slot(FieldKind.Bytes, 0, eb_data + o, n, 1)), 0);
             pn = 1;
-            eb_check(eb_slot(K_UINT, 0, eb_data + o, n, 1), 0);
+            eb_check(eb_slot(FieldKind.Uint, 0, eb_data + o, n, 1), 0);
             pn = 1;
-            eb_check(eb_wrap(eb_slot(K_SIG, 0, eb_data + o, n, 1)), 0);
+            eb_check(eb_wrap(eb_slot(FieldKind.Sig, 0, eb_data + o, n, 1)), 0);
             pn = 1;
-            eb_check(eb_wrap(eb_slot(K_OPTFIX, 0, eb_data + o, n, 1)), 0);
+            eb_check(eb_wrap(eb_slot(FieldKind.OptFix, 0, eb_data + o, n, 1)), 0);
             o = o + 1;
         }
         j = j + 1;
     }
     pn = 1;
-    eb_check(eb_wrap(eb_slot(K_OPTFIX, 0, eb_data, 20, 0)), 0);
+    eb_check(eb_wrap(eb_slot(FieldKind.OptFix, 0, eb_data, 20, 0)), 0);
     let v = 0;
     let b = 0;
     while b < 9 fuel 9 {
@@ -166,39 +166,39 @@ fn eb_leaves() -> u64 {
                 v = 0x80 << (b * 7);
             }
             pn = 1;
-            eb_check(eb_slot(K_U64, v, 0, 0, 1), 0);
+            eb_check(eb_slot(FieldKind.U64, v, 0, 0, 1), 0);
             pn = 1;
-            eb_check(eb_wrap(eb_slot(K_NZU64, v, 0, 0, 1)), 0);
+            eb_check(eb_wrap(eb_slot(FieldKind.NzU64, v, 0, 0, 1)), 0);
             pn = 1;
-            eb_check(eb_wrap(eb_slot(K_ENUM, v, 0, 0, 1)), 0);
+            eb_check(eb_wrap(eb_slot(FieldKind.Enum, v, 0, 0, 1)), 0);
             w = w + 1;
         }
         b = b + 1;
     }
     pn = 1;
-    eb_check(eb_wrap(eb_slot(K_BOOL, 0, 0, 0, 1)), 0);
+    eb_check(eb_wrap(eb_slot(FieldKind.Bool, 0, 0, 0, 1)), 0);
     pn = 1;
-    eb_check(eb_wrap(eb_slot(K_BOOL, 1, 0, 0, 1)), 0);
+    eb_check(eb_wrap(eb_slot(FieldKind.Bool, 1, 0, 0, 1)), 0);
     // trailing option: absent, present (its value in a slot of its own)
     pn = 1;
-    eb_check(eb_wrap(eb_slot(K_TOPT, 0, 0, 0, 0)), 0);
+    eb_check(eb_wrap(eb_slot(FieldKind.TOpt, 0, 0, 0, 0)), 0);
     pn = 1;
-    let u = eb_slot(K_U64, 300, 0, 0, 1);
-    eb_check(eb_wrap(eb_slot(K_TOPT, u, 0, 0, 1)), 0);
+    let u = eb_slot(FieldKind.U64, 300, 0, 0, 1);
+    eb_check(eb_wrap(eb_slot(FieldKind.TOpt, u, 0, 0, 1)), 0);
     pn = 1;
     let l = eb_list_n(60);
-    eb_check(eb_wrap(eb_slot(K_TOPT, l, 0, 0, 1)), 0);
+    eb_check(eb_wrap(eb_slot(FieldKind.TOpt, l, 0, 0, 1)), 0);
     // optional lists: absent and present
     pn = 1;
-    eb_check(eb_wrap(eb_slot(K_OPTSTRUCT, 0, 0, 0, 0)), 0);
+    eb_check(eb_wrap(eb_slot(FieldKind.OptStruct, 0, 0, 0, 0)), 0);
     pn = 1;
-    eb_check(eb_wrap(eb_slot(K_MAYBELIST, 0, 0, 0, 0)), 0);
+    eb_check(eb_wrap(eb_slot(FieldKind.MaybeList, 0, 0, 0, 0)), 0);
     pn = 1;
     l = eb_list_n(56);
-    eb_check(eb_wrap(eb_slot(K_OPTSTRUCT, eb_pv(l), 0, 56, 1)), 0);
+    eb_check(eb_wrap(eb_slot(FieldKind.OptStruct, eb_pv(l), 0, 56, 1)), 0);
     pn = 1;
     l = eb_list_n(55);
-    eb_check(eb_wrap(eb_slot(K_MAYBELIST, eb_pv(l), 0, 55, 1)), 0);
+    eb_check(eb_wrap(eb_slot(FieldKind.MaybeList, eb_pv(l), 0, 55, 1)), 0);
     return 0;
 }
 
@@ -226,9 +226,9 @@ fn eb_lists() -> u64 {
     let j = 0;
     while j < EB_NLEN fuel 16 {
         pn = 1;
-        let c = eb_slot(K_BYTES, 0, eb_data + 1, eb_len[j], 1);
-        eb_slot(K_U64, 0, 0, 0, 1);
-        eb_check(eb_slot(K_STRUCT, c, 0, 2, 1), 0);
+        let c = eb_slot(FieldKind.Bytes, 0, eb_data + 1, eb_len[j], 1);
+        eb_slot(FieldKind.U64, 0, 0, 0, 1);
+        eb_check(eb_slot(FieldKind.Struct, c, 0, 2, 1), 0);
         j = j + 1;
     }
     return 0;
@@ -254,16 +254,16 @@ fn eb_txs() -> u64 {
             }
             pn = 1;
             let l = eb_list_n(eb_txn[j]);
-            let x = eb_slot(K_TX, l, ty, 1, 1);
+            let x = eb_slot(FieldKind.Tx, l, ty, 1, 1);
             eb_check(x, 0);
             eb_check(x, 1);
             // a block's tx list: this tx between two small ones
             let s0 = eb_list_n(3);
             let s2 = eb_list_n(2);
-            let c = eb_slot(K_TX, s0, TxType.Tempo, 1, 1);
-            eb_slot(K_TX, l, ty, 1, 1);
-            eb_slot(K_TX, s2, TxType.Legacy, 1, 1);
-            eb_check(eb_slot(K_LISTOF, c, 0, 3, 1), 0);
+            let c = eb_slot(FieldKind.Tx, s0, TxType.Tempo, 1, 1);
+            eb_slot(FieldKind.Tx, l, ty, 1, 1);
+            eb_slot(FieldKind.Tx, s2, TxType.Legacy, 1, 1);
+            eb_check(eb_slot(FieldKind.ListOf, c, 0, 3, 1), 0);
             t = t + 1;
         }
         j = j + 1;
@@ -271,7 +271,7 @@ fn eb_txs() -> u64 {
     return 0;
 }
 
-// Generic trees (K_TREE): nested lists and strings re-encoded item by item.
+// Generic trees (FieldKind.Tree): nested lists and strings re-encoded item by item.
 fn eb_trees() -> u64 {
     let n = 50;
     while n <= 60 fuel 11 {
@@ -282,7 +282,7 @@ fn eb_trees() -> u64 {
         mem_copy(eb_tree, wb, wp);
         let tl = wp;
         pn = 1;
-        eb_check(eb_wrap(eb_slot(K_TREE, 0, eb_tree, tl, 1)), 0);
+        eb_check(eb_wrap(eb_slot(FieldKind.Tree, 0, eb_tree, tl, 1)), 0);
         n = n + 1;
     }
     if eb_data == 0 {
@@ -295,7 +295,7 @@ fn eb_trees() -> u64 {
         mem_copy(eb_tree, wb, wp);
         let tl = wp;
         pn = 1;
-        eb_check(eb_wrap(eb_slot(K_TREE, 0, eb_tree, tl, 1)), 0);
+        eb_check(eb_wrap(eb_slot(FieldKind.Tree, 0, eb_tree, tl, 1)), 0);
         j = j + 1;
     }
     return 0;

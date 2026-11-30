@@ -35,11 +35,11 @@
 // which a crash does not erase: a node that loses its journal and votes
 // again is caught.
 //
-// Mutants (M): 1 the voter's SXM_FIN_AFTER_NULL, 2 the node drops its
+// Mutants (M): 1 the voter's SxMutant.FinAfterNull, 2 the node drops its
 // retransmissions (a dropped retransmit), 3 journal_persist acknowledges a
 // record before it is durable (a skipped fsync: the record is lost when the
-// node crashes before its next write), 4 the voter's SXM_QUORUM_2F,
-// 5 the voter's SXM_NO_JOURNAL. M = 9 is no mutant but a fault class past
+// node crashes before its next write), 4 the voter's SxMutant.Quorum2f,
+// 5 the voter's SxMutant.NoJournal. M = 9 is no mutant but a fault class past
 // the fault model: latent sector corruption of the journal, which a node
 // with one copy of its journal cannot repair (its restart keeps the records
 // before the first one whose checksum fails, so it may vote again in a view
@@ -725,13 +725,13 @@ fn vopts(seed: u64) -> u64 {
 fn vreset(seed: u64, mut: u64) -> u64 {
     vopts(seed);
     v_mut = mut;
-    sx_mutant = 0;
+    sx_mutant = SxMutant.None;
     if mut == 1 {
-        sx_mutant = SXM_FIN_AFTER_NULL;
+        sx_mutant = SxMutant.FinAfterNull;
     } else if mut == 4 {
-        sx_mutant = SXM_QUORUM_2F;
+        sx_mutant = SxMutant.Quorum2f;
     } else if mut == 5 {
-        sx_mutant = SXM_NO_JOURNAL;
+        sx_mutant = SxMutant.NoJournal;
     }
     vo_corrupt = 0;
     if mut == 9 {

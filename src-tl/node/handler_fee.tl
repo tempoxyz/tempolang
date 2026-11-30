@@ -4,6 +4,8 @@
 // reserve_fee_liquidity). Globals and helpers stay in handler.tl, which is
 // built first.
 
+@deterministic;
+
 // resolve_fee_token's call-named tokens (evm/src/fee_manager.rs), for the
 // first call (to20, data, n bytes; to20 0 for a create). The calls are
 // decoded with alloy's default abi_decode on every fork: no validation, so
@@ -38,7 +40,7 @@ const HD_FM_RESV = 6;
 const HD_FM_HOP = 7;
 
 fn hd_fee_reserve() -> u64 {
-    if gas_tempo < Fork.T1C || hd_eqs(hd_ftok(), hd_vtok(), 20) {
+    if tempo_before(Fork.T1C) || hd_eqs(hd_ftok(), hd_vtok(), 20) {
         return 0;
     }
     if hd_iszero(hd_fhop(), 20) {

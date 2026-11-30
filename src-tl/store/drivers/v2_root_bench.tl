@@ -35,7 +35,7 @@ var vb_ow: [u64; 4096];           // cumulative leaves
 @range(4097) var vb_no: u64;
 var vb_aaddr: [u8; 1310720];      // VB_ACAP accounts' addresses
 @range(65537) var vb_na: u64;
-var vb_ms: [u64; 4096];
+var vb_ms: [Micros; 4096];
 var vb_ah: u64;                   // argument 8: root-ahead (each put noted, planned every 256)
 var vb_spin: u64;                 // argument 9: µs the parent spends between plans           // per-block µs
 var vb_words: [u8; 300] = "v2_root_bench blocks=| slots=| accts=| R=| ms_med=| ms_mean=| ms_p90=| ms_min=| jobs=| owners=| leaves=| eoas=| first_root=| open_ms=|w0_ms share,build,apply,keccak,msgs,plan,v2r_roots=|ahead rounds=| jobs=| hits=| misses=| plan_ms=|";
@@ -391,3 +391,4 @@ fn main() -> u64 {
     v2_close();
     return 0;
 }
+

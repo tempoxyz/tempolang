@@ -6,6 +6,8 @@
 // of its WAL. The ring is the file but its last page (the header that names
 // the datadir's WAL id), grown once with fallocate.
 
+@deterministic;
+
 const V2WD_EINTR = 18446744073709551612;   // -4
 
 var v2wd_fd: u64;
@@ -14,6 +16,11 @@ var v2wd_bytes: u64;
 var v2wd_st: [u8; 256];
 var v2wd_ts: [u8; 16];
 var v2wd_path: [u8; 4096];
+
+// The WAL file's syscalls, its forked syncer and the forked mergers' and
+// readers' process calls (store/v2_wal_sim.tl defines the same functions
+// over the simulated disk).
+world v2_wal_file_os { disk: v2wd_open_fd, v2wd_grow_fd, v2wd_pread1, v2wd_pwrite1, v2wd_sync, v2wd_syncer_loop, v2wd_close; spawn: v2wd_syncer_start, v2wd_sync_req, v2wd_sync_ans, v2wd_sync_close_fds, v2wd_fork, v2wd_wait, v2wd_kill, v2wd_getpid, v2wd_pdeath, v2wd_shm; rand: v2wd_nonce; clock: v2wd_nap; }
 
 @trusted("raw syscalls: open(O_RDWR | O_CLOEXEC, with O_CREAT when create is 1) of v2wd_path, which v2wd_open NUL-terminates within its 4096 bytes; fstat into its own 256-byte v2wd_st (st_size at +48); close on failure") fn v2wd_open_fd(create: u64) -> u64 {
     let fl = 524290;
@@ -79,15 +86,15 @@ fn v2wd_grow(size: u64) -> u64 {
     return 0;
 }
 
-@trusted("raw syscall: pread64 of at most n bytes at off of the WAL file into the n-byte span dst") @span(dst, n) fn v2wd_pread1(dst: u64, n: u64, off: u64) -> u64 {
+@trusted("raw syscall: pread64 of at most n bytes at off of the WAL file into the n-byte span dst") @span(dst, n) fn v2wd_pread1(dst: u64, n: u64, off: Off) -> u64 {
     return syscall6(17, v2wd_fd, dst, n, off, 0, 0);
 }
 
-@trusted("raw syscall: pwrite64 of at most n bytes of the n-byte span src at off of the WAL file") @span(src, n) fn v2wd_pwrite1(src: u64, n: u64, off: u64) -> u64 {
+@trusted("raw syscall: pwrite64 of at most n bytes of the n-byte span src at off of the WAL file") @span(src, n) fn v2wd_pwrite1(src: u64, n: u64, off: Off) -> u64 {
     return syscall6(18, v2wd_fd, src, n, off, 0, 0);
 }
 
-@span(dst, n) fn v2wd_read(off: u64, dst: u64, n: u64) -> u64 {
+@span(dst, n) fn v2wd_read(off: Off, dst: u64, n: u64) -> u64 {
     let k = 0;
     let t = 0;
     while k < n && t < 1048576 fuel 1048576 {
@@ -107,7 +114,7 @@ fn v2wd_grow(size: u64) -> u64 {
     return 0;
 }
 
-@span(src, n) fn v2wd_write(off: u64, src: u64, n: u64) -> u64 {
+@span(src, n) fn v2wd_write(off: Off, src: u64, n: u64) -> u64 {
     let k = 0;
     let t = 0;
     while k < n && t < 1048576 fuel 1048576 {
@@ -203,7 +210,7 @@ var v2wd_sfly: u64;               // 1: a request is not answered yet
 var v2wd_sp: [u8; 16];
 var v2wd_sm: [u8; 8];
 
-@trusted("raw syscalls, in the forked syncer only: read 8 bytes from the request pipe rq into its own 8-byte v2wd_sm (retried on EINTR), fdatasync of the open WAL file, write one status byte to the answer pipe ws; exit_group(0) on EOF, a short read or a 0 request; never returns") fn v2wd_syncer_loop(rq: u64, ws: u64) -> u64 {
+@trusted("raw syscalls, in the forked syncer only: read 8 bytes from the request pipe rq into its own 8-byte v2wd_sm (retried on EINTR), fdatasync of the open WAL file, write one status byte to the answer pipe ws; exit_group(0) on EOF, a short read or a 0 request; never returns") fn v2wd_syncer_loop(rq: u64, ws: u64) -> ! {
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
         it = it + 1;
@@ -225,7 +232,7 @@ var v2wd_sm: [u8; 8];
     return 0;
 }
 
-@total fn v2wd_syncer_start() -> u64 {
+@halts("unreviewed") fn v2wd_syncer_start() -> u64 {
     let p = bufaddr(v2wd_sp);
     if syscall6(293, p, 524288, 0, 0, 0, 0) != 0 {
         return 1;
@@ -411,7 +418,7 @@ const V2WD_RUN = 18446744073709551615;
     return 0;
 }
 
-@trusted("raw syscall: exit_group(code), without flushing the output buffer the forking process still owns") fn v2wd_exit(code: u64) -> u64 {
+@trusted("raw syscall: exit_group(code), without flushing the output buffer the forking process still owns") fn v2wd_exit(code: u64) -> ! {
     syscall6(231, code & 255, 0, 0, 0, 0, 0);
     return 0;
 }
@@ -430,3 +437,5 @@ const V2WD_RUN = 18446744073709551615;
     syscall6(35, bufaddr(v2wd_ts), 0, 0, 0, 0, 0);
     return 0;
 }
+
+unitless v2wd_nonce "a random WAL id (clock and pid mixed), not an account nonce";

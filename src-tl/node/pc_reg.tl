@@ -17,6 +17,8 @@
 // keccak(sender || salt) to start with four zero bytes (masterId = bytes
 // 4..7) and a valid master (not zero, virtual or a TIP-20 address).
 
+@deterministic;
+
 const RG_E_UNREG = 0xda56842c;          // VirtualAddressUnregistered()
 
 // The registration's externs, computed on the host from its arguments at a
@@ -26,7 +28,7 @@ const RG_E_UNREG = 0xda56842c;          // VirtualAddressUnregistered()
 // its bytes 4..7.
 var rg_hb: [u8; 96];
 
-@span(a, 64) fn tlg_address_registry_host_register_virtual_master(a: u64) -> u64 {
+@span(a, 64) fn tlg_address_registry_host_register_virtual_master(a: u64) -> PcStatus {
     let p = bufaddr(rg_hb);
     w_to_be(p, 0, a);
     w_to_be(p, 32, a + 32);
@@ -38,13 +40,13 @@ var rg_hb: [u8; 96];
     keccak256(p + 12, 52, p + 64);
     tlg_address_registry_in_pow_ok = hd_iszero(p + 64, 4);
     tlg_address_registry_in_master_id_of = np_be(p + 68, 4);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // The views' externs, from the address argument at a: whether it is
 // virtual (TempoAddressExt::is_virtual), its masterId (bytes 0..3) and its
 // user tag (bytes 14..19), both read big-endian.
-fn np_reg_decode(a: u64) -> u64 {
+fn np_reg_decode(a: u64) -> PcStatus {
     let p = bufaddr(rg_hb);
     w_to_be(p, 0, a);
     let v = np_is_virtual(p + 12);
@@ -55,5 +57,5 @@ fn np_reg_decode(a: u64) -> u64 {
         tlg_address_registry_in_virt_id = np_be(p + 12, 4);
         tlg_address_registry_in_virt_tag = np_be(p + 26, 6);
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }

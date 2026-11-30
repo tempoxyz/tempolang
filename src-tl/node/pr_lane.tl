@@ -42,6 +42,8 @@
 //    sender first posts its jobs with the sender, j + 58, and was not hit).
 //    The job is decoded again by rcw_one with the sender as the job's.
 
+@deterministic;
+
 const PRL_J = 336;                 // a job's bytes 336..368: the fee payer's balance slot (rcw_cls, a 0x76 job)
 const PRL_W = 64;                  // a record: the balance slot (32), the payer it is of (20), 1 at 52 when set
 const PRL_TAB = 8388608;           // MP_N * PRL_W
@@ -73,7 +75,7 @@ fn prl_short(l: u64) -> u64 {
 // pr_lmin's walk of lane l from its first live entry p found the earliest
 // arrival m: the loose lane's must be p's own (TL_LOOSE_KEY=0, the check).
 @insns(37)
-@total fn prl_walked(l: u64, p: u64, m: u64) -> u64 {
+@halts("unreviewed") fn prl_walked(l: u64, p: u64, m: u64) -> u64 {
     if l == PR_LOOSE && m != pr_seq(p) {
         rt_fatal(98);
     }
@@ -175,3 +177,4 @@ fn prl_short(l: u64) -> u64 {
     vt_n_prl_late = wadd(vt_n_prl_late, 1);
     return 1;
 }
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

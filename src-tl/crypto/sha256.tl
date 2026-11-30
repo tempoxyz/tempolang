@@ -635,6 +635,7 @@ fn ct_sha256_block() -> u64 {
     return 0;
 }
 
+// ct-reset: s2blk: a new message; s2blk's bytes below s2_fill (0 here) are written by sha256_update before sha256_final reads them, which pads the rest
 // ct-entry
 @total fn sha256_init() -> u64 {
     if s2_ready == 0 {

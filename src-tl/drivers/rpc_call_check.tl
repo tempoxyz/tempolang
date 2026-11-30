@@ -583,7 +583,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     codec_err = 0;
     cap_full = 0;
     let raw = bufaddr(rc_raw);
-    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, rawlen);
+    let e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, 0, raw, rawlen);
     let rend = wadd(raw, rawlen);
     if have_b == 0 {
         // An R line alone: the number is the header's (the previous block's
@@ -612,7 +612,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         w(22);
         if cap_full != 0 {
             put(' ');
-            put_code(U_CAP);
+            put_code(ImpErr.UnavCap);
         }
         put('\n');
         imp_have_parent = 0;
@@ -741,9 +741,9 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     }
     let gas_v = v;
     v = 2;
-    if e == E_RECEIPTS_ROOT {
+    if e == ImpErr.ReceiptsRoot {
         v = 1;
-    } else if e == 0 || e == E_BLOOM || e == E_STATE_ROOT || e == U_STATE_ROOT {
+    } else if e == 0 || e == ImpErr.Bloom || e == ImpErr.StateRoot || e == ImpErr.UnavStateRoot {
         v = 0;
         n_rcpt_ok = wadd(n_rcpt_ok, 1);
     }
@@ -771,7 +771,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         if wadd(num, 1) % bel == 0 {
             n_bnd_ok = wadd(n_bnd_ok, 1);
         }
-    } else if e == E_STATE_ROOT {
+    } else if e == ImpErr.StateRoot {
         v = 1;
     }
     let state_v = v;
@@ -801,7 +801,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     }
     // Same commit / abort rule as drivers/node_import.tl.
     let committed = 0;
-    if e == 0 || e == U_STATE_ROOT {
+    if e == 0 || e == ImpErr.UnavStateRoot {
         state_commit();
         committed = 1;
     } else if e > 100 && e < 107 {
@@ -1119,7 +1119,7 @@ fn main() -> u64 {
             nfin_chain = chain;
         } else if tag == 'B' {
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             num = get_dec();
@@ -1166,7 +1166,7 @@ fn main() -> u64 {
         } else if tag == 'G' {
             // G <nonce> <timestamp> <gas limit> <base fee> <extra> <mix> <coinbase>
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             get_hex(bufaddr(pa), 64);
@@ -1194,7 +1194,7 @@ fn main() -> u64 {
             sum_every = SUMMARY_EVERY;
         } else if tag == 'R' {
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             let n = get_hex(bufaddr(rc_raw), RAW_CAP);
@@ -1217,7 +1217,7 @@ fn main() -> u64 {
             // (snapshot_root=ok) or the run stops (exit 9). The next R line
             // is the snapshot block's child.
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             snap_get_path(1);

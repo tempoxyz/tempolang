@@ -36,7 +36,7 @@ var g_ts: u64;
     return syscall6(39, 0, 0, 0, 0, 0, 0);
 }
 
-fn main() -> u64 {
+fn main() -> ! {
     g_ts = t_mmap(16);
     now();
     now_g();

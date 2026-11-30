@@ -6,6 +6,8 @@
 // tests/node/v3_pf_keys/run.sh's traced builder, which checks the keys
 // against every read the executor makes.
 
+@deterministic;
+
 var v3x_zero: [u8; 32];
 
 @trusted("imp_env is node/import.tl's BE_SIZE-byte arena block (imp_init's arena_alloc(BE_SIZE), its only assignment; the arena never frees), nonzero (checked by the caller), and BE_COINBASE + 20 <= BE_SIZE: its 20-byte beneficiary") @span(return, 20) fn d3pf_coinbase() -> u64 {

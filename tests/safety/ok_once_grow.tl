@@ -22,7 +22,7 @@ var cap: [u64; 4];
     return 0;
 }
 
-fn keep(s: u64, p: u64, n: u64) -> u64 {
+@mem_grow("the high-water idiom under test, not its growth (215)") fn keep(s: u64, p: u64, n: u64) -> u64 {
     if cap[s] < n || raw[s] == 0 {
         raw[s] = arena_alloc(n + 64);
         cap[s] = n + 64;

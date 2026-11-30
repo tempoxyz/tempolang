@@ -41,7 +41,7 @@
 #   --tl.devp2p 0|1         the D lines above (default 1 when --port and
 #                           --p2p-secret-key are given)
 #   --tl.spec N  "P N"   --tl.build-ms N  "K N"   --tl.block-ms N  "T N"
-#   --tl.recw N  "W N"   --tl.stream N    "Z N"   --tl.overlap N   "O N"
+#   --tl.recw N  "W N"
 #   --tl.bp N    "I N"   (TL_BP: block parts to the tempolang peers; 1 as
 #                         the build executes, node/pr_bp.tl; 2 the test
 #                         mode, node/val_glue.tl vg_bp_*)
@@ -66,6 +66,10 @@
 #                             the node logs the setting at its start
 #   TL_PIPE                   defaults to 1 for a pipelined bundle (bin/PIPE:
 #                             pack.sh with PIPE_PROPOSE=1)
+#   TL_NSEND                  1: a sender process seals and writes every peer's
+#                             records off the consensus thread (net/peers.tl,
+#                             docs/engine/sender.md; the wire is the same); off
+#                             (unset) by default. TL_NETPROF=1 prints its counters
 #   --tl.dry-run              print the argv and node input, do not start
 set -euo pipefail
 
@@ -115,8 +119,6 @@ Options:
       --tl.build-ms <MS>
       --tl.block-ms <MS>
       --tl.recw <N>
-      --tl.stream <MS>
-      --tl.overlap <0|1>
       --tl.bp <0|1|2>
       --tl.vxlog <0|1>
       --tl.rpc-ring <BYTES>
@@ -191,11 +193,17 @@ devp2p_lines() {
 }
 
 run_node() {
+  # a bundle whose validator roots inline (bin/ROOT mpt_mem: packed
+  # without FULL_R3=1) cannot honour TL_FULL_R3=1: refuse it rather than
+  # run a leader that silently roots on its own thread
+  if [ "${TL_FULL_R3:-}" = 1 ] && [ -f "$H/bin/ROOT" ] && [ "$(cat "$H/bin/ROOT")" != r3 ]; then
+    die "TL_FULL_R3=1, but this bundle roots inline (bin/ROOT: $(cat "$H/bin/ROOT"); pack.sh without FULL_R3=1): repack it with FULL_R3=1, or unset TL_FULL_R3"
+  fi
   local datadir= sk_file= share_file= cport= cmetrics= http=0 haddr=127.0.0.1 hport=8545
   local ws=0 wport= metrics= faucet=0 fkey= famount= fadds=() chain=
   local p2port= p2key= tpeers= devp2p=${TL_DEVP2P:-}
   local gossip=${TL_GOSSIP:-*} spec=${TL_SPEC:-} build_ms=${TL_BUILD_MS:-} block_ms=${TL_BLOCK_MS:-}
-  local recw=${TL_RECW:-} stream=${TL_STREAM:-} overlap=${TL_OVERLAP:-} bp=${TL_BP:-} vxlog=${TL_VXLOG:-} ring=${TL_RPC_RING:-0}
+  local recw=${TL_RECW:-} bp=${TL_BP:-} vxlog=${TL_VXLOG:-} ring=${TL_RPC_RING:-0}
   local tmo=${TL_TIMEOUT_MS:-2000} fetch=${TL_FETCH_MS:-300} alone=${TL_ALONE_MS:-20000} verbose=${TL_VERBOSE:-0}
   local dry=${TL_DRY_RUN:-0} ignored=() a v
   # boolean flags tempo and reth take (others take a value, or "--x=v")
@@ -238,8 +246,6 @@ run_node() {
       --tl.build-ms) build_ms=$v ;;
       --tl.block-ms) block_ms=$v ;;
       --tl.recw) recw=$v ;;
-      --tl.stream) stream=$v ;;
-      --tl.overlap) overlap=$v ;;
       --tl.bp) bp=$v ;;
       --tl.vxlog) vxlog=$v ;;
       --tl.rpc-ring) ring=$v ;;
@@ -298,8 +304,6 @@ run_node() {
     [ -z "$block_ms" ] || echo "T $block_ms"
     [ -z "$recw" ] || echo "W $recw"
     [ -z "$vxlog" ] || echo "U $vxlog"
-    [ -z "$overlap" ] || echo "O $overlap"
-    [ -z "$stream" ] || echo "Z $stream"
     [ -z "$bp" ] || echo "I $bp"
     backend node-input --datadir "$datadir"
   } > "$input.part"

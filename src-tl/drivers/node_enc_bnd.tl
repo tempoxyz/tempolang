@@ -16,7 +16,7 @@
 // aids), 3 measures instead (neb_measure). Prints a summary line; exits 1
 // on any difference.
 
-const NEB_FORKS = 22;              // forks 0 .. 21 (HF_T15 is 19)
+const NEB_FORKS = 22;              // forks 0 .. 21 (Hardfork.T15 is 19)
 const NEB_BIG = 65536;             // the longest transaction read
 var neb_big: u64;                  // NEB_BIG bytes: a transaction past a job's
 var neb_a: [u8; 512];              // the reference's classification bytes
@@ -350,11 +350,11 @@ var neb_nm: [u8; 152] = "tx      decoded canon   big     runs    classed n_none 
     let g0 = imp_ins_now();
     pr_cls_nonce_orig(t, 0, 19, j + 32, j + 96);
     pr_fee_class_orig(t, 0, 19);
-    imp_is_payment_orig(t, 19);
+    imp_is_payment_orig(t, Hardfork.T15);
     let g1 = imp_ins_now();
-    pr_cls_nonce(t, 0, 19, j + 32, j + 96);
-    pr_fee_class(t, 0, 19);
-    imp_is_payment(t, 19);
+    pr_cls_nonce(t, 0, Hardfork.T15, j + 32, j + 96);
+    pr_fee_class(t, 0, Hardfork.T15);
+    imp_is_payment(t, Hardfork.T15);
     let g2 = imp_ins_now();
     put(109); put(32); put_num(line); put(32); put_num(n); put(32); put_num(wsub(a1, a0)); put(32); put_num(wsub(b1, b0)); put(32); put_num(load64(j + 128));
     put(32); put_num(wsub(g1, g0)); put(32); put_num(wsub(g2, g1)); put(10);
@@ -370,7 +370,7 @@ var neb_nm: [u8; 152] = "tx      decoded canon   big     runs    classed n_none 
     pr_va[s] = 0;
     pr_vb[s] = 0;
     pr_non[s] = 0;
-    pr_nchk[s] = PR_N_NONE;
+    pr_nchk[s] = PrNonce.None;
     let nf = 1;
     if ty == TxType.Legacy {
         nf = 0;
@@ -384,19 +384,19 @@ var neb_nm: [u8; 152] = "tx      decoded canon   big     runs    classed n_none 
     let f = fld(c, nf);
     if pool_l(f) > 8 { return 0; }
     pr_non[s] = pool_v(f);
-    pr_nchk[s] = PR_N_ACCT;
+    pr_nchk[s] = PrNonce.Acct;
     if ty != TxType.Tempo { return 0; }
     let nk = fld(c, T_NONCE_KEY);
     let nl = pool_l(nk);
     if nl > 32 {
-        pr_nchk[s] = PR_N_NONE;
-    } else if nl != 0 && pr_is_max(nk) == 1 && hf >= Fork.T1 {
-        pr_nchk[s] = PR_N_EXP;
+        pr_nchk[s] = PrNonce.None;
+    } else if nl != 0 && pr_is_max(nk) == 1 && hf_at(hf, Hardfork.T1) {
+        pr_nchk[s] = PrNonce.Exp;
         let o = pr_xh_at(s);
-        if hf < Fork.T1B {
+        if hf_before(hf, Hardfork.T1B) {
             mem_copy(o, h32, 32);
         } else if tx_sigenc(t) != 0 || wp + 20 > MP_MAXTX + 64 {
-            pr_nchk[s] = PR_N_NONE;
+            pr_nchk[s] = PrNonce.None;
         } else {
             let n = wp;
             let x = pr_xbufm();
@@ -405,7 +405,7 @@ var neb_nm: [u8; 152] = "tx      decoded canon   big     runs    classed n_none 
             keccak256(x, n + 20, o);
         }
     } else if nl != 0 {
-        pr_nchk[s] = PR_N_2D;
+        pr_nchk[s] = PrNonce.TwoD;
         let kp = pr_nkey_at(s);
         hd_zero(kp, 32);
         mem_copy(mem_sl(kp, 32, 32 - nl, nl), pool_o(nk), nl);
@@ -415,7 +415,7 @@ var neb_nm: [u8; 152] = "tx      decoded canon   big     runs    classed n_none 
 
 fn pr_fee_class_orig(t: u64, s: u64, hf: u64) -> u64 {
     if s >= MP_N { rt_fatal(97); return 0; }
-    pr_fk[s] = PR_F_NONE;
+    pr_fk[s] = PrFee.None;
     let ty = TxType(pool_o(t));
     let c = pool_v(t);
     let pf = 3;
@@ -443,7 +443,7 @@ fn pr_fee_class_orig(t: u64, s: u64, hf: u64) -> u64 {
         if e != 0 {
             return 2;                // InvalidFeePayerSignature
         }
-        if hf >= Fork.T2 && mem_eq(pay, snd, 20) == 1 {
+        if hf_at(hf, Hardfork.T2) && mem_eq(pay, snd, 20) == 1 {
             return 2;                // SelfSponsoredFeePayer
         }
     }
@@ -455,7 +455,7 @@ fn pr_fee_class_orig(t: u64, s: u64, hf: u64) -> u64 {
                 return 1;
             }
             mem_copy(tk, pool_o(ft), 20);
-            pr_fk[s] = PR_F_FIXED;
+            pr_fk[s] = PrFee.Fixed;
             return 1;
         }
     }
@@ -469,7 +469,7 @@ fn pr_fee_class_orig(t: u64, s: u64, hf: u64) -> u64 {
     // low 20 bytes of the word, trailing bytes allowed)
     if aa == 0 && to0 != 0 && hd_eq(to0, hd_a_fm, 20) == 1 && hd_clen[0] >= 36 && hd_sel(0) == 0xe7897444 {
         mem_copy(tk, mem_sl(hd_cdata_at(0, 36), 36, 16, 20), 20);
-        pr_fk[s] = PR_F_FIXED;
+        pr_fk[s] = PrFee.Fixed;
         return 1;
     }
     // TIP-20 transfers to one token name it (a 0x76 tx's only when its
@@ -484,7 +484,7 @@ fn pr_fee_class_orig(t: u64, s: u64, hf: u64) -> u64 {
         if hd_cto[j] == 0 || hd_eq(hd_cto[j], to0, 20) == 0 {
             can = 0;
         } else if sl != 0xa9059cbb && sl != 0x95777d59 {
-            if hf >= Fork.T7 || sl != 0x940a4e45 {
+            if hf_at(hf, Hardfork.T7) || sl != 0x940a4e45 {
                 can = 0;
             }
         }
@@ -492,7 +492,7 @@ fn pr_fee_class_orig(t: u64, s: u64, hf: u64) -> u64 {
     }
     if can == 1 {
         mem_copy(tk, to0, 20);
-        pr_fk[s] = PR_F_INFER;
+        pr_fk[s] = PrFee.Infer;
         return 1;
     }
     // swapExactAmountIn / swapExactAmountOut(tokenIn, tokenOut, uint128,
@@ -501,11 +501,11 @@ fn pr_fee_class_orig(t: u64, s: u64, hf: u64) -> u64 {
         let sw = hd_sel(0);
         if sw == 0xf8856c0f || sw == 0xf0122b75 {
             mem_copy(tk, mem_sl(hd_cdata_at(0, 36), 36, 16, 20), 20);
-            pr_fk[s] = PR_F_DEX;
+            pr_fk[s] = PrFee.Dex;
             return 1;
         }
     }
-    pr_fk[s] = PR_F_FALL;
+    pr_fk[s] = PrFee.Fall;
     return 1;
 }
 
@@ -554,7 +554,7 @@ fn hd_calls_of_orig(tx: u64) -> u64 {
     return 0;
 }
 
-fn imp_is_payment_orig(t: u64, hf: u64) -> u64 {
+fn imp_is_payment_orig(t: u64, hf: Hardfork) -> u64 {
     let ty = TxType(pool_o(t));
     let c = pool_v(t);
     // (to, input, access list, 7702 authorization list) field indexes
@@ -569,7 +569,7 @@ fn imp_is_payment_orig(t: u64, hf: u64) -> u64 {
     } else if ty == TxType.Eip7702 {
         ito = 5; iin = 7; ial = 8; iau = 9;
     }
-    if hf < HF_T5 {
+    if hf_before(hf, Hardfork.T5) {
         // is_payment_v1: the TIP-20 prefix on to; every call for a 0x76 tx.
         if ty == TxType.Tempo {
             let cs = fld(c, 4);
@@ -590,7 +590,7 @@ fn imp_is_payment_orig(t: u64, hf: u64) -> u64 {
         return imp_to_tip20_orig(fld(c, ito));
     }
     let maxtr = 0;
-    if hf >= HF_T15 {
+    if hf_at(hf, Hardfork.T15) {
         maxtr = MAX_PAYMENT_TRAILING;
     }
     if ty == TxType.Tempo {
@@ -795,7 +795,7 @@ fn imp_to_tip20_orig(to: u64) -> u64 {
         store64(j + RCW_A_VA, pr_va[0]); store64(j + RCW_A_VB, pr_vb[0]);
         w_copy(j + RCW_A_PAY, pr_payer);   // its last 12 bytes: RCW_A_H's, written next
         let hs = pr_nkey;            // a 2D nonce's key, or an expiring one's replay hash
-        if pr_nchk[0] == PR_N_EXP { hs = pr_xh; hd_seen_pair(j + RCW_A_XS, pr_xh_at(0), mem_sl(pr_xbufm(), PR_XBUF, 0, 64)); }
+        if pr_nchk[0] == PrNonce.Exp { hs = pr_xh; hd_seen_pair(j + RCW_A_XS, pr_xh_at(0), mem_sl(pr_xbufm(), PR_XBUF, 0, 64)); }
         w_copy(j + RCW_A_H, hs);
         store64(j + RCW_A_ON, 1); prl_job(j);   // node/pr_lane.tl
     }

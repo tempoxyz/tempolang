@@ -8,6 +8,6 @@
 class=wrong-fork-gate
 fix="#88 #99 #100 #101 #102 (a47c0112 c1048e1d 25cfdf1f 406213fc c7f8c1a9)"
 file=node/pc_abi.tl
-edit='s/np_abi_check\(inp, n, pa_hd\[h\], gas_tempo >= Fork\.T11, gas_tempo >= Fork\.T11, /np_abi_check(inp, n, pa_hd[h], 1, 1, /'
+edit='s/np_abi_check\(inp, n, pa_hd\[h\], tempo_at\(Fork\.T11\), tempo_at\(Fork\.T11\), /np_abi_check(inp, n, pa_hd[h], 1, 1, /'
 test='PCVEC_ONLY="money_lax validators_lax" sh tests/node/pcvec/run.sh "$TL0C"'
 want='money_lax: CASES 20 SAME 10 DIFF 10'

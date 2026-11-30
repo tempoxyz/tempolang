@@ -3,7 +3,7 @@
 // it counts as returning, pass returns [9, 9], and a[v] (4 entries) is an
 // unproven index (65) rather than one proven from an empty return range.
 var a: [u64; 4];
-@trusted("halts the program") fn halt(code: u64) -> u64 {
+@trusted("halts the program") fn halt(code: u64) -> ! {
     exit(code);
     return 0;
 }

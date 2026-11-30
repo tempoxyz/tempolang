@@ -758,7 +758,7 @@ var cwv_knext: u64;
 // identity: 1 when it verifies. A seed recovered from votes whose partials
 // were not checked yet must pass this before it elects a leader.
 var cwv_rnd: [u8; 32];
-@span(identity, 96, seed, 48) fn cwv_seed(identity: u64, epoch: u64, view: u64, seed: u64) -> u64 {
+@span(identity, 96, seed, 48) fn cwv_seed(identity: u64, epoch: Epoch, view: View, seed: u64) -> u64 {
     let n = cw_encode_round(cwv_rnd, 32, 0, epoch, view);
     if n > 32 {
         rt_fatal(70);
@@ -777,7 +777,7 @@ var cwv_rnd: [u8; 32];
 // phi(s) and phi(Q). Digits are drawn per window and point in
 // cwv_batch_check (cwv_dg, window j's at j n).
 const CWV_BMAX = 64;
-@capacity(CWV_BMAX, full) var cwv_bn: u64;
+@capacity(CWV_BMAX, full) var cwv_bn: Len;
 var cwv_bp: [u64; 9216];
 var cwv_dg: [u8; 8192];
 @range(32) var cwv_bw: [u64; 32];
@@ -923,7 +923,7 @@ const CWV_CBIG = 4294967296;
 world verify_rand { rand: cwv_getrandom, cwv_vb_rand; }
 
 // getrandom(2) of k bytes into cwv_dg at off; the bytes it wrote.
-@trusted("getrandom(2) into cwv_dg; a halting check keeps it inside") fn cwv_getrandom(off: u64, k: u64) -> u64 {
+@trusted("getrandom(2) into cwv_dg; a halting check keeps it inside") fn cwv_getrandom(off: Off, k: u64) -> u64 {
     if off > CWV_DGN || k > CWV_DGN - off {
         exit(70);
     }
@@ -1347,4 +1347,5 @@ fn cwv_vb_check() -> u64 {
     return cwx_pairing_check_multi(n + 1);
 }
 
+unitless cwx_sha256_mem.len "the message's Len, kept u64: tl0c inlines cwx_sha256_mem and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
 @deterministic;

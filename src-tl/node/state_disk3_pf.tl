@@ -19,6 +19,8 @@
 // executor makes building blocks of TIP-20 transfers (txgen's tip20 preset:
 // expiring nonces, pathUSD fees).
 
+@deterministic;
+
 const V3K_CAP = 16384;            // keys per list (store/v3_pf.tl's V3P_CAP)
 const V3K_E = 64;                 // 0 kind (1 account, 2 slot) | 8 addr (20) | 32 slot (32)
 const V3K_B = 1048576;            // V3K_CAP * V3K_E
@@ -300,7 +302,7 @@ fn v3k_hset(c: u64, v: u64) -> u64 {
 
 // The nonce precompile's address, "NONCE" then zeros... as node/handler.tl's
 // hd_a_nonce: 0x4e4f4e4345 followed by 15 zero bytes.
-@span(return, 20) fn v3k_nonce() -> u64 {
+@span(return, 20) fn v3k_nonce() -> Addr20 {
     let a = bufaddr(v3k_a);
     pf_zero(a, 32);
     pf_w8(a, 32, 0, 0x4e);

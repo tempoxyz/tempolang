@@ -109,7 +109,7 @@ fn bb_word(w: u64) -> u64 {
     return 0;
 }
 
-fn bb_die(code: u64) -> u64 {
+fn bb_die(code: u64) -> ! {
     put('b'); put('e'); put('n'); put('c'); put('h'); put(':'); put(' ');
     put('s'); put('e'); put('l'); put('f'); put('-'); put('c'); put('h'); put('e'); put('c'); put('k');
     put(' '); put_num(code); put(10);

@@ -44,9 +44,9 @@ fn dz_init() -> u64 {
     while k < DX_NK fuel 520 {
         let a = dx_ap(dx_kacct(k));
         if k < DX_NA {
-            dz_kid[k] = xk_intern(o, a, z, XS_K_ABAL);
+            dz_kid[k] = xk_intern(o, a, z, XsKind.ABal);
         } else {
-            dz_kid[k] = xk_intern(o, a, dx_sp(dx_kslotj(k)), XS_K_SLOT);
+            dz_kid[k] = xk_intern(o, a, dx_sp(dx_kslotj(k)), XsKind.Slot);
         }
         if dz_kid[k] == 0 {
             return pf_halt(DX_E);
@@ -302,8 +302,8 @@ var dz_rn: u64;
             break;
         }
         let e = mpt_sl(w, wb, at, DX_WE);
-        let kind = pf_r32(e, DX_WE, 4);
-        if kind == XS_K_SLOT && first == n {
+        let kind = XsKind(pf_r32(e, DX_WE, 4));
+        if kind == XsKind.Slot && first == n {
             first = k;
         }
         if xw_put(b, dz_xk(pf_r32(e, DX_WE, 0)), kind, mpt_sl(e, DX_WE, 8, 32), mpt_sl(e, DX_WE, 40, 32)) != 0 {
@@ -382,14 +382,14 @@ fn dz_redo(x: u64) -> u64 {
     let xo = xs_own(5);
     let xk = dz_xk(kid);
     if kid >= DX_NA {
-        return xc_fill(xo, xk, XS_K_SLOT, mpt_sl(o, 128, 0, 32));
+        return xc_fill(xo, xk, XsKind.Slot, mpt_sl(o, 128, 0, 32));
     }
-    xc_fill(xo, xk, XS_K_ABAL, mpt_sl(o, 128, 16, 32));
+    xc_fill(xo, xk, XsKind.ABal, mpt_sl(o, 128, 16, 32));
     let c = bufaddr(dz_c);
-    xc_fill(xo, xk, XS_K_ANONCE, c);
+    xc_fill(xo, xk, XsKind.ANonce, c);
     pf_w64(o, 128, 8, dx_bdec(c));
-    xc_fill(xo, xk, XS_K_ACH, mpt_sl(o, 128, 48, 32));
-    xc_fill(xo, xk, XS_K_ACC, mpt_sl(o, 128, 80, 32));
+    xc_fill(xo, xk, XsKind.ACh, mpt_sl(o, 128, 48, 32));
+    xc_fill(xo, xk, XsKind.Acc, mpt_sl(o, 128, 80, 32));
     if v3t_zero(mpt_sl(o, 128, 48, 32)) == 0 {
         pf_w64(o, 128, 0, 1);
     }
@@ -500,3 +500,4 @@ fn dz_pools() -> u64 {
 fn dz_genesis() -> u64 {
     return 0;
 }
+@kinds("a test or tool driver: compares its IF_ kinds as numbers");

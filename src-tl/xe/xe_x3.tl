@@ -9,7 +9,7 @@
 //              the cold cells of those that have the kernel's shape are
 //              filled from the node state (x3_acc, x3_bal); the kernel
 //              (xe_kern.tl xe_tx) runs them in selection order, and one it
-//              does not run to a plain success (XE_SLOW, invalid, or a
+//              does not run to a plain success (XeStat.Slow, invalid, or a
 //              revert, which is taken back out of the arenas: the kernel's
 //              revert rows are not yet checked against the generic path)
 //              goes to the general segment while the next runs. A gas limit
@@ -84,6 +84,8 @@
 // cache never saw runs hot and the chain must differ
 // (tests/node/xe_x3/run.sh).
 
+@deterministic;
+
 const X3_AR = 128;                 // an account's cache record
 const X3_ARB = 134217728;          // XI_MAX * X3_AR
 const X3_AFE = 0;                  // the epoch its facts (flags byte) were filled in, 0 none
@@ -148,7 +150,7 @@ var x3_arr: u64;                   // TL_XE3_ARRIVAL=1: the block in arrival ord
 // unread (xe_fee), 71 a cell the state did not answer, 72 a stored fee
 // token preference; the kernel (xe_nb.tl xe_kwhy's codes): 51 a revert,
 // 52-57 invalid (price, gas, time, fee, replay, the ring full), 100 + an
-// XE_SLOW case (106-109 the fee part, 110-115 the call's configs and flags,
+// XeStat.Slow case (106-109 the fee part, 110-115 the call's configs and flags,
 // 116-118 TIP-1060 credits and overflow, 119 gas); 80 after a gas cut (back
 // to the queue), 90 after the segment ended (TL_XE3_ARRIVAL=1).
 const X3_WN = 128;
@@ -195,13 +197,13 @@ var x3_valid: u64;                 // 1: the arenas reflect the post-state of bl
 var x3_tag: [u8; 32];
 var x3_live: u64;                  // 1: this proposal keeps the cache (x3_hot to x3_sealed)
 var x3_ser: u64;                   // block serial (dirty marks)
-var x3_fk: u64;                    // the Tempo fork the cache's facts were read under (a change drops it)
+var x3_fk: Fork;                   // the Tempo fork the cache's facts were read under (a change drops it)
 
 // The proposal.
 var x3_m: u64;                     // hot candidates
 var x3_h: u64;                     // the hot segment's transactions
 var x3_cut: u64;                   // 1: the block ended in it (gas)
-var x3_gas: u64;                   // its gas
+var x3_gas: Gas;                   // its gas
 var x3_now: u64;
 var x3_bf: u64;
 var x3_gl: u64;
@@ -442,11 +444,11 @@ var x3_sadm: [u64; 256];           // 1: admission completed the record (x3_adm)
 }
 
 // Hot position i's scratch and result cell.
-@span(return, X3_TS) @pre(i < PR_MAXTX) fn x3_tsp(i: u64) -> u64 {
+@insns(40) @span(return, X3_TS) @pre(i < PR_MAXTX) fn x3_tsp(i: u64) -> u64 {
     return mem_sl(x3_tsm(), X3_TSB, X3_TS * i, X3_TS);
 }
 
-@span(return, XE_RES) @pre(i < PR_MAXTX) fn x3_cell(i: u64) -> u64 {
+@insns(40) @span(return, XE_RES) @pre(i < PR_MAXTX) fn x3_cell(i: u64) -> u64 {
     return mem_sl(x3_resm(), X3_RESB, XE_RES * i, XE_RES);
 }
 
@@ -455,7 +457,7 @@ var x3_sadm: [u64; 256];           // 1: admission completed the record (x3_adm)
 }
 
 // The record at block position k of the selection (xpp_refs).
-@span(return, XR_SZ) fn x3_rec(k: u64) -> u64 {
+@insns(110) @span(return, XR_SZ) fn x3_rec(k: u64) -> u64 {
     if k >= PR_MAXTX {
         rt_fatal(98);
     }
@@ -734,7 +736,7 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
 // fields, the sender among them, kept), its signing payload and signature
 // staged in slot c. 0 when it is a hot transfer or transferWithMemo, else
 // x3_why's reason (marked not hot).
-@pre(c < XE_KB) fn x3_walk(c: u64, ref: u64, hf: u64) -> u64 {
+@insns(79500) @pre(c < XE_KB) fn x3_walk(c: u64, ref: u64, hf: u64) -> u64 {
     let x = xe_src_rec(ref);
     let n = xr_raw_len(x);
     if n < 2 || n > XFE_MAXRAW || n > XSV_RAWC {
@@ -895,7 +897,7 @@ fn x3_rm_mask() -> u64 {
         }
         // from T14 an account with a configuration commitment has its root
         // key retired (xe_nb.tl xe_acc's): the generic path's
-        if x3_fk >= Fork.T14 {
+        if fork_at(x3_fk, Fork.T14) {
             if xn_cc(r + 12, v) == 0 {
                 return 0;
             }
@@ -1364,7 +1366,7 @@ fn x3_drop() -> u64 {
 //     value (XR_SEEN is its key: no hash). A candidate whose value is
 //     still live (above the block time) is a replay of a transaction the
 //     cache never saw; it is refused here (x3_rsn: the kernel's
-//     XE_INV_REPLAY), and with TL_XE3_ARRIVAL=1 the candidates after it
+//     XeStat.InvReplay), and with TL_XE3_ARRIVAL=1 the candidates after it
 //     go to the general segment too (X3_W_AFTER). A value at or below the
 //     block time reads as no cell does: the kernel's own insert sets it.
 // On a backend that batches (xn_pf_on) the keys are queued and issued
@@ -1588,7 +1590,7 @@ fn x3_ring_need(nc: u64) -> u64 {
         let rs1 = xe_ring(ps);
         if f1 == 1 {
             let hd1 = x3_hdl(ps);
-            if xn_rdh(nm, x1 + X3_TRK, load64(hd1), x1 + X3_TOLD) == 0 {
+            if xn_ring_rd(ps, nm, x1 + X3_TRK, load64(hd1), x1 + X3_TOLD) == 0 {
                 return XE_U64;
             }
             store64(hd1, xn_lrec);
@@ -1702,7 +1704,7 @@ fn x3_ring_need(nc: u64) -> u64 {
         if stop == 1 {
             x3_rsn[pc] = X3_W_AFTER;
         } else if live == 1 {
-            x3_rsn[pc] = xe_kwhy(XE_INV_REPLAY, 0);
+            x3_rsn[pc] = xe_kwhy(XeStat.InvReplay, 0);
             if x3_arr == 1 {
                 stop = 1;
             }
@@ -1733,7 +1735,7 @@ fn x3_ring_need(nc: u64) -> u64 {
 // This block's facts in the kernel's misc words and the coinbase's keys
 // (xe_nb.tl xe_block_begin's), the per-block reads (token configs, fee
 // sides) due again.
-fn x3_blk(ts: u64) -> u64 {
+fn x3_blk(ts: Timestamp) -> u64 {
     let s = xe_sbm();
     let cb = mem_sl(s, XE_SB, XB_CB, 32);
     let cn = x3_s(X3_SCN);
@@ -1773,7 +1775,7 @@ fn x3_blk(ts: u64) -> u64 {
 }
 
 // Cell (t, i) written by the segment: listed once a block.
-@pre(t < XE_NTOK && i < XI_MAX) fn x3_dirty(t: u64, i: u64) -> u64 {
+@insns(920) @pre(t < XE_NTOK && i < XI_MAX) fn x3_dirty(t: u64, i: u64) -> u64 {
     let a = x3_ar(i);
     if load64(a + X3_ADS + 8 * t) == x3_ser {
         return 0;
@@ -1797,11 +1799,11 @@ fn x3_blk(ts: u64) -> u64 {
 // (at most now: the kernel refuses to evict a live one; a hash with no
 // cell then has one that is not live, which reads the same). 1, else 0
 // (the cache must be dropped).
-@span(r, XR_SZ, c, XE_RES, w, XE_WSB, x, X3_TS) fn x3_undo(r: u64, c: u64, w: u64, x: u64) -> u64 {
+@refines(rx3_ref, rx3_abs) @span(r, XR_SZ, c, XE_RES, w, XE_WSB, x, X3_TS) fn x3_undo(r: u64, c: u64, w: u64, x: u64) -> u64 {
     let mm = xe_mm();
     let e0 = load64(w);
     let p = e0 >> 32;
-    if (e0 & 255) != XW_NONCE || p >= XE_RN || p != load64(x + X3_TPOS) {
+    if (e0 & 255) != XwKind.Nonce || p >= XE_RN || p != load64(x + X3_TPOS) {
         return 0;
     }
     let hc = xe_seen_find(mm, r + XR_REPLAY);
@@ -1925,7 +1927,7 @@ fn x3_keys(h: u64) -> u64 {
 // cut ends the block there, its rest back to the queue's head), and the
 // next import armed to write it. Nothing with TL_XE other than 3.
 // budget: fill 300 ns/tx with a warm cache, kernel 250 ns/tx (5 shared vCPUs, direction only)
-@span(parent, 32) fn x3_hot(parent: u64, ts_ms: u64) -> u64 {
+@refines(rx3_ref, rx3_abs) @span(parent, 32) fn x3_hot(parent: u64, ts_ms: Millis) -> u64 {
     x3_h = 0;
     x3_m = 0;
     x3_cut = 0;
@@ -1976,15 +1978,15 @@ fn x3_keys(h: u64) -> u64 {
         return 0;
     }
     let t0 = imp_now_us();
-    let ts = ts_ms / 1000;
+    let ts: u64 = ts_ms / 1000;
     let hf = imp_hf_at(ts);
     let fk = na_tempo(hf);
-    if imp_px_w != 0 || imp_pa_on != 0 || fk < Fork.T12 || fk > Fork.T15 || gas_zone != 0 || hf >= 4294967296 {
+    if imp_px_w != 0 || imp_pa_on != 0 || fork_before(fk, Fork.T12) || fork_after(fk, Fork.T15) || gas_zone != 0 || hf_num(hf) >= 4294967296 {
         // (TL_PAR workers would read the state before the segment's writes)
         x3_lwhy[X3_W_OFF] = n;
         return 0;
     }
-    if fk != x3_fk {
+    if fork_isnt(fk, x3_fk) {
         ok = 0;                      // the facts depend on the fork (T14's root-key retirement)
         x3_fk = fk;
     }
@@ -2139,7 +2141,7 @@ fn x3_keys(h: u64) -> u64 {
     }
     x3_u_once = wadd(x3_u_once, x3_l_once);
     // the kernel over the candidates in selection order; one it does not
-    // run to a plain success (XE_SLOW, invalid, a revert, undone) goes to
+    // run to a plain success (XeStat.Slow, invalid, a revert, undone) goes to
     // the general segment, the next runs (TL_XE3_ARRIVAL=1: the segment
     // ends there); a gas limit that no longer fits ends the block
     // (imp_execute1's gas cut: the rest back to the queue)
@@ -2147,7 +2149,7 @@ fn x3_keys(h: u64) -> u64 {
     let wsb = xe_wsm();
     let gl = imp_p_gas_limit;
     let shared = gl / 10;
-    if hf >= HF_T4 {
+    if hf_at(hf, Hardfork.T4) {
         shared = 0;
     }
     let left = wsub(gl, shared);
@@ -2198,9 +2200,9 @@ fn x3_keys(h: u64) -> u64 {
             let cl = x3_cell(h);
             xe_tx1(mm, r2, cl, wsb, 0);
             let cw = load64(cl);
-            let st = cw & 255;
-            if st != XE_OK {
-                if st == XE_REVERT {
+            let st = XeStat(cw & 255);
+            if st != XeStat.Ok {
+                if st == XeStat.Revert {
                     x3_n_rev = wadd(x3_n_rev, 1);
                     if x3_undo(r2, cl, wsb, x) == 0 {
                         x3_live = 0;     // the arenas are not the node's: dropped next time
@@ -2292,7 +2294,7 @@ fn x3_keys(h: u64) -> u64 {
 // whose x3_rsn is 0 (the kernel ran them, in that order: x3_cand) first,
 // then the others in selection order, each counted in x3_why; after a gas
 // cut (x3_cut) the others go back to the queue's head instead, last first.
-fn x3_order(n: u64) -> u64 {
+@refines(rx3_ref, rx3_abs) fn x3_order(n: u64) -> u64 {
     let h = x3_h;
     if n > PR_MAXTX || h > n {
         rt_fatal(98);
@@ -2340,11 +2342,11 @@ fn x3_order(n: u64) -> u64 {
     return 0;
 }
 
-// The x3_why reason of a kernel status st (with its XE_SLOW case sub, the
+// The x3_why reason of a kernel status st (with its XeStat.Slow case sub, the
 // record's cases 1, 6 and 10 resolved as xe_nb.tl xe_slow_case does).
-@span(r, XR_SZ) fn x3_kwhy(r: u64, st: u64, sub: u64) -> u64 {
+@insns(2600) @span(r, XR_SZ) fn x3_kwhy(r: u64, st: XeStat, sub: u64) -> u64 {
     let c = sub;
-    if st == XE_SLOW && (sub == 1 || sub == 6 || sub == 10) {
+    if st == XeStat.Slow && (sub == 1 || sub == 6 || sub == 10) {
         let a0 = load64(r + XR_IDX);
         let s = a0 & 4294967295;
         let d = a0 >> 32;
@@ -2846,7 +2848,7 @@ fn x3_inv() -> u64 {
     if (v & 2) != 0 || (v & 5) == 5 {
         slow = XF_SLOW;
     }
-    if x3_fk >= Fork.T14 && (v & 8) != 0 {
+    if fork_at(x3_fk, Fork.T14) && (v & 8) != 0 {
         slow = XF_SLOW;
     }
     let f = xe_flg(i);
@@ -2863,7 +2865,7 @@ fn x3_inv() -> u64 {
 // follows the general segment's ring slots and loses every account it
 // wrote; then it is the parent's post-state plus this block's, valid once
 // the block is sealed (x3_sealed).
-fn x3_after(ok: u64) -> u64 {
+@refines(rx3_ref, rx3_abs) fn x3_after(ok: u64) -> u64 {
     let t0 = imp_now_us();
     if ok == 1 && x3_live == 1 && x3_jset == 1 {
         x3_senders();
@@ -3128,3 +3130,5 @@ fn x3_result() -> u64 {
     x4_print(1);
     return 0;
 }
+unitless x3_arm_off "disarms the next import (arm off): us is the microseconds the import waited and its result a status (0), not an offset";
+unitless x3_put_nonce "writes the hot segment's seen (nonce) entries: h is a transaction count and its result a status (0), neither one a nonce";

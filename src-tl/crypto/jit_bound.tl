@@ -663,8 +663,13 @@ const JB_SZ = 22272;             // JB_WORDS * 8
     return 0;
 }
 
+// The diagnostic halt (tl0c/det.tl): writes its message to stderr and exits.
+world jit_bound_os {
+    out: jb_halt;
+}
+
 // Writes the message to stderr and halts (exit 22).
-@span(b, JB_SZ) fn jb_halt(b: u64) -> u64 {
+@span(b, JB_SZ) fn jb_halt(b: u64) -> ! {
     jb_pc(b, 10);
     let n = jb_g(b, JB_W_MN);
     if n > 256 {
@@ -810,3 +815,4 @@ fn jb_build8() -> u64 {
     jb_check(f, KJ8_C, KJ8_K, 7);
     return f;
 }
+@kinds("outside the node: compares its TZ_, XD_ kinds as numbers");

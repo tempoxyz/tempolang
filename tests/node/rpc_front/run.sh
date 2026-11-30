@@ -10,6 +10,9 @@
 # right and in order on its own connection (some hand their connection to
 # the validator mid-pipeline and get it back). check.py and conc.py again
 # with the workers' socket batches through io_uring.
+# Last, the RPC intake decode bench (scripts/engine/decode_bench.sh, its
+# driver drivers/engine_decode.tl over rpc_fw.tl) builds and decodes tx 0
+# in txgen's tip20 shape, over 512 transactions once.
 # usage: tests/node/rpc_front/run.sh <tlc>
 set -eu
 TLC=$1
@@ -25,3 +28,6 @@ python3 tests/node/rpc_front/conc.py "$OUT/front"
 RPC_UR=src-tl/store/uring.tl DRIVER=src-tl/drivers/rpc_front_check.tl sh scripts/node-witness/build-valrpc.sh "$TLC" "$OUT/front_ur"
 python3 tests/node/rpc_front/check.py "$OUT/front_ur"
 python3 tests/node/rpc_front/conc.py "$OUT/front_ur"
+# the decode bench builds and runs (a few transactions, one pass)
+N=512 RUNS=1 W="$OUT/decode" TLC="$TLC" sh scripts/engine/decode_bench.sh > "$OUT/decode.out" 2>&1 || { tail -n 5 "$OUT/decode.out"; echo "rpc_front: FAIL decode bench"; exit 1; }
+tail -n 1 "$OUT/decode.out"

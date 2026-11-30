@@ -6,6 +6,34 @@
 // interface; the balance cached per head by sender index), and the token
 // columns are admission's own (xe_adm_tcol: the kernel's token ids).
 // xe_adm_plan / xe_adm_open put the pool in xe_mem.tl's region XM_R_RECS.
+//
+// Admission in a process of its own (src-tl/xe/xe_in.tl, TL_XE_ADM_PROC=1)
+// holds no state: there (xsn_ap 1) the seams read what the consensus
+// process (the leader, which holds the state) publishes in shared memory,
+// each block of it with one writer, the leader, and a sequence word (odd
+// while written) that a reader checks before and after:
+//   seen     the seen values of the transactions in the leader's sealed
+//            blocks (xsn_seen_put at each seal, xsn_seen_del when a block's
+//            refs go back to the queue): replay key -> valid_before, 3
+//            cells a bucket, XSN_SB buckets; a key with no cell reads 0
+//   balance  per account index (admission's xe_aix.tl index): the code
+//            check and pathUSD balance xsn_bal_read gives, and the head
+//            number it was read at; filled on admission's ask (the request
+//            ring, xsn_ask) and again for each sender whose transaction the
+//            leader finalized, before it gives the ref back. A cell never
+//            filled, torn or older than XSN_BAGE heads is not known:
+//            xe_adm_bal says so in xsn_unk and the caller waits
+//   mempool  the hashes of the transactions today's path took into the
+//            mempool (the leader's xin_mfeed, kept XSN_MPT seconds): one
+//            admission meets is sent today's path again, as the in-process
+//            admission's mp_find check answers "already known" from the
+//            mempool itself
+//   tokens   up to XSN_TOKN tokens' transfer policy (xsn_hot_read), asked
+//            for once and read again at each new head; a token not there
+//            yet is not hot (the general tier: still admitted)
+// Every read is advisory, as before: the kernel checks it all again.
+
+@deterministic;
 
 var xsn_ready: u64;            // 1 once xsn_init ran (xe_adm_plan, before the fork)
 var xsn_path: [u8; 32];       // pathUSD 0x20c0.., the nonce precompile 0x4e4f4e4345..
@@ -78,6 +106,9 @@ var xsn_miss: u64;
 // The committed seen[replay hash] at the NonceManager slot (32 bytes):
 // its value, or 2^64 - 1 when it is wider or unreadable.
 @span(slot, 32) fn xe_adm_seen(slot: u64) -> u64 {
+    if xsn_ap == 1 {
+        return xsn_kv_get(XSN_T_SEEN, slot);
+    }
     if xsn_ready == 0 {
         return 18446744073709551615;
     }
@@ -92,21 +123,21 @@ var xsn_miss: u64;
 }
 
 // The sender's committed pathUSD balance into out (u128 LE, saturated):
-// 0, or XAD_R_ACCT when the sender has code or a read failed. The state's
+// 0, or XadRej.Acct when the sender has code or a read failed. The state's
 // reads: the account (no code), then balances[a].
 @span(a, 20, out, 16) fn xsn_bal_read(a: u64, out: u64) -> u64 {
     store64(out, 0);
     store64(out + 8, 0);
     if xsn_ready == 0 {
-        return XAD_R_ACCT;
+        return XadRej.Acct;
     }
     let ch = bufaddr(xsn_ch);
     if tp_if_account(a, bufaddr(xsn_bal), ch) != IF_OK {
-        return XAD_R_ACCT;
+        return XadRej.Acct;
     }
     let ke = bufaddr(xsn_ke);
     if load64(ch) != load64(ke) || load64(ch + 8) != load64(ke + 8) || load64(ch + 16) != load64(ke + 16) || load64(ch + 24) != load64(ke + 24) {
-        return XAD_R_ACCT;
+        return XadRej.Acct;
     }
     // balances[a]: keccak(pad32(a) || pad32(HD_T20_BALANCES))
     let mb = bufaddr(xsn_mb);
@@ -125,7 +156,7 @@ var xsn_miss: u64;
     keccak256(mb, 64, sl);
     let v = bufaddr(xsn_v);
     if tp_if_sload(bufaddr(xsn_path), sl, v) != IF_OK {
-        return XAD_R_ACCT;
+        return XadRej.Acct;
     }
     if xsn_be8(v) != 0 || xsn_be8(v + 8) != 0 {
         store64(out, 18446744073709551615);
@@ -143,6 +174,9 @@ var xsn_miss: u64;
 // pending debits cover the pool), so a sender's later transactions in the
 // same head cost one line instead of two state reads and a keccak.
 @span(a, 20, out, 16) fn xe_adm_bal(a: u64, idx: u64, out: u64) -> u64 {
+    if xsn_ap == 1 {
+        return xsn_bal_get(a, idx, out);
+    }
     if idx >= XR_NOIDX {
         return xsn_bal_read(a, out) & 255;  // no account index: not cached
     }
@@ -210,6 +244,14 @@ fn xe_adm_open() -> u64 {
 // 24..31) when set, else the token's slot 7 bytes 4..11. A failed read: 0
 // (the general tier).
 @span(t, 20) fn xe_adm_hot(t: u64) -> u64 {
+    if xsn_ap == 1 {
+        return xsn_tok_get(t);
+    }
+    return xsn_hot_read(t);
+}
+
+// xe_adm_hot's read of the node's state (the consensus process).
+@span(t, 20) fn xsn_hot_read(t: u64) -> u64 {
     if xsn_ready == 0 {
         return 0;
     }
@@ -331,3 +373,403 @@ var xsn_ps: [u8; 32];          // the slot queued
     }
     return 0;
 }
+
+// ---- admission in a process of its own (the header's caches) ----
+
+const XSN_SB = 524288;         // seen buckets, 64 bytes each: seq, then 3 cells of key and valid_before
+const XSN_SBM = 524287;
+const XSN_SEENB = 33554432;    // XSN_SB * 64
+const XSN_T_SEEN = 0;          // key tables (xsn_kv): the seen values of sealed blocks' admitted transactions
+const XSN_T_MP = 1;            // the transactions today's path took into the mempool (hash -> head time + XSN_MPT)
+const XSN_MPT = 600;           // seconds a mempool transaction stays in XSN_T_MP (the expiring window is 300)
+const XSN_BAGE = 256;          // heads a balance cell stays known for
+const XSN_TOKN = 8;            // tokens the leader keeps a policy for
+const XSN_TOKB = 512;          // the token table: seq @0, count @8, entries @64 + 32 i (words 0..8, 8..16, 12..20, verdict + 1)
+const XSN_RQE = 32;            // a request: kind | idx << 8 @0, the address @8
+const XSN_RK_BAL = 1;
+const XSN_RK_TOK = 2;
+const XSN_RQN = 1024;          // admission's asks remembered (a direct-mapped table)
+const XSN_RQMS = 20;           // an ask repeated at most this often (ms)
+
+var xsn_ap: u64;               // 1 in admission's own process: the seams read the caches
+var xsn_seen0: u64;            // the caches' shared mappings (xe_in.tl maps them before its forks)
+var xsn_mp0: u64;              // the mempool's transactions (xsn_kv table XSN_T_MP)
+var xsn_bal0: u64;
+var xsn_baln: u64;             // balance cells: admission's account cap
+var xsn_tok0: u64;
+var xsn_rq: u64;               // the request ring (admission -> the leader, XSN_RQE bytes an entry)
+var xsn_hd: u64;               // admission: the head number it checks against
+var xsn_unk: u64;              // admission: 1 when xe_adm_bal found no known cell (the record waits)
+var xsn_rqk: [u64; 1024];      // admission's asks: key + 1, time (ms)
+var xsn_rqt: [u64; 1024];
+var xsn_tb: [u8; 32];          // a token's address rebuilt from its words
+var xsn_fb: [u8; 16];          // a fill's balance
+var xsn_n_ask: u64;            // admission: asks sent, dropped (ring full)
+var xsn_n_askd: u64;
+var xsn_n_fill: u64;           // the leader: cells filled on asks, refreshed at finalization, tokens read
+var xsn_n_ref: u64;
+var xsn_n_tok: u64;
+var xsn_n_put: u64;            // the leader: seen cells put, taken back
+var xsn_n_del: u64;
+var xsn_n_ev: u64;             // seen cells overwritten before their expiry
+
+// xe_in.tl, before its forks (once): the caches mapped shared (seen
+// XSN_SEENB bytes, cap balance cells of 64 bytes, the XSN_TOKB-byte token
+// table), and the request ring's id. 0, or 1 when mapped already. cap is
+// admission's account cap (a power of two, at most 2^25).
+var xsn_mapped: u64;
+@once fn xsn_ap_map(cap: u64, rq: u64) -> u64 {
+    if xsn_mapped == 1 {
+        return 1;
+    }
+    xsn_mapped = 1;
+    xsn_baln = cap & 67108863;
+    xsn_seen0 = xo_map(XSN_SEENB, XO_POP);
+    xsn_mp0 = xo_map(XSN_SEENB, XO_POP);
+    xsn_bal0 = xo_map(64 * xsn_baln, XO_POP);
+    xsn_tok0 = xo_map(XSN_TOKB, XO_POP);
+    xsn_rq = rq;
+    return 0;
+}
+
+// Admission's process, after its fork: the seams read the caches.
+fn xsn_ap_on() -> u64 {
+    if xsn_seen0 == 0 || xsn_bal0 == 0 || xsn_tok0 == 0 {
+        return 1;
+    }
+    xsn_ap = 1;
+    return 0;
+}
+
+// Bucket i of key table t: XSN_T_SEEN the seen values, XSN_T_MP the
+// transactions today's path took into the mempool.
+@span(return, 64) fn xsn_kvb(t: u64, i: u64) -> u64 {
+    if t == XSN_T_MP {
+        if xsn_mp0 == 0 {
+            rt_fatal(97);
+        }
+        return mem_sl(xsn_mp0, XSN_SEENB, 64 * (i & XSN_SBM), 64);
+    }
+    if xsn_seen0 == 0 {
+        rt_fatal(97);
+    }
+    return mem_sl(xsn_seen0, XSN_SEENB, 64 * (i & XSN_SBM), 64);
+}
+
+// 1 when key table t is mapped (the leader's writes skip it otherwise).
+@total fn xsn_kv_on(t: u64) -> u64 {
+    if (t == XSN_T_MP && xsn_mp0 != 0) || (t == XSN_T_SEEN && xsn_seen0 != 0) {
+        return 1;
+    }
+    return 0;
+}
+
+@span(return, 64) fn xsn_balc(idx: u64) -> u64 {
+    if xsn_bal0 == 0 || idx >= xsn_baln {
+        rt_fatal(97);
+    }
+    return xsn_bal0 + idx * 64;
+}
+
+@span(return, XSN_TOKB) fn xsn_tokp() -> u64 {
+    if xsn_tok0 == 0 {
+        rt_fatal(97);
+    }
+    return mem_sl(xsn_tok0, XSN_TOKB, 0, XSN_TOKB);
+}
+
+// Admission: key table t's value for the 32-byte key at slot (a seen slot,
+// a transaction hash), 0 when it has none (or a read kept tearing:
+// advisory).
+@span(slot, 32) fn xsn_kv_get(t: u64, slot: u64) -> u64 {
+    let k = load64(slot) | 1;   // the key (never 0: 0 marks an empty cell)
+    let b = xsn_kvb(t, k >> 40);
+    let t = 0;
+    while t < 4 fuel 4 {
+        let s1 = load64(b);
+        if (s1 & 1) == 0 {
+            let v = 0;
+            if load64(b + 8) == k {
+                v = load64(b + 16);
+            }
+            if load64(b + 24) == k {
+                v = load64(b + 32);
+            }
+            if load64(b + 40) == k {
+                v = load64(b + 48);
+            }
+            if load64(b) == s1 {
+                return v;
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// The leader: table t's value for slot's key = vb, in its bucket (the
+// key's cell, else an empty or expired one at now, else the one expiring
+// first).
+@span(slot, 32) fn xsn_kv_put(t: u64, slot: u64, vb: u64, now: u64) -> u64 {
+    if xsn_kv_on(t) == 0 {
+        return 0;
+    }
+    let k = load64(slot) | 1;   // the key (never 0: 0 marks an empty cell)
+    let b = xsn_kvb(t, k >> 40);
+    let c = 3;
+    let i = 0;
+    while i < 3 && c == 3 fuel 3 {
+        if load64(mem_sl(b, 64, 8 + 16 * i, 8)) == k {
+            c = i;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < 3 && c == 3 fuel 3 {
+        let e = mem_sl(b, 64, 8 + 16 * i, 16);
+        if load64(e) == 0 || load64(e + 8) <= now {
+            c = i;
+        }
+        i = i + 1;
+    }
+    if c == 3 {
+        c = 0;
+        if load64(b + 32) < load64(b + 16) {
+            c = 1;
+        }
+        if load64(b + 48) < load64(mem_sl(b, 64, 16 + 16 * c, 8)) {
+            c = 2;
+        }
+        xsn_n_ev = wadd(xsn_n_ev, 1);
+    }
+    let s = load64(b);
+    store64(b, wadd(s | 1, 0));
+    let e2 = mem_sl(b, 64, 8 + 16 * c, 16);
+    store64(e2, k);
+    store64(e2 + 8, vb);
+    store64(b, wadd(s | 1, 1));
+    xsn_n_put = wadd(xsn_n_put, 1);
+    return 0;
+}
+
+// The leader: table t's cell of slot's key, if any, back to 0 (a seen
+// value whose block was not finalized: the transaction is pending again).
+@span(slot, 32) fn xsn_kv_del(t: u64, slot: u64) -> u64 {
+    if xsn_kv_on(t) == 0 {
+        return 0;
+    }
+    let k = load64(slot) | 1;   // the key (never 0: 0 marks an empty cell)
+    let b = xsn_kvb(t, k >> 40);
+    let i = 0;
+    while i < 3 fuel 3 {
+        let e = mem_sl(b, 64, 8 + 16 * i, 16);
+        if load64(e) == k && load64(e + 8) != 0 {
+            let s = load64(b);
+            store64(b, wadd(s | 1, 0));
+            store64(e + 8, 0);
+            store64(b, wadd(s | 1, 1));
+            xsn_n_del = wadd(xsn_n_del, 1);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Admission: one ask to the leader (a balance for account idx at a, or a
+// token's policy at a), unless the same was asked within XSN_RQMS.
+@span(a, 20) fn xsn_ask(kind: u64, idx: u64, a: u64) -> u64 {
+    let key = kind | (idx << 8);
+    if kind == XSN_RK_TOK {
+        key = kind | ((load64(a) ^ load64(a + 8) ^ load64(a + 12)) << 8);
+    }
+    let h = wmul(key, 0x9E3779B97F4A7C15) >> 54;
+    let now = imp_now_ms();
+    if h < XSN_RQN && xsn_rqk[h] == wadd(key, 1) && wsub(now, xsn_rqt[h]) < XSN_RQMS {
+        return 0;
+    }
+    let p = xq_prod(xsn_rq, 41);
+    let f = xq_reserve(p, 1);
+    if f == 0 {
+        xsn_n_askd = wadd(xsn_n_askd, 1);
+        return 0;
+    }
+    if xq_free_n(f) == 0 {
+        xq_pub(p, f, 0);
+        xsn_n_askd = wadd(xsn_n_askd, 1);
+        return 0;
+    }
+    let d = xq_slot(p, f, 0, XSN_RQE);
+    store64(d, key);
+    if kind == XSN_RK_BAL {
+        store64(d, kind | (idx << 8));
+    }
+    mem_copy(d + 8, a, 20);
+    xq_pub(p, f, 1);
+    if h < XSN_RQN {
+        xsn_rqk[h] = wadd(key, 1);
+        xsn_rqt[h] = now;
+    }
+    xsn_n_ask = wadd(xsn_n_ask, 1);
+    return 1;
+}
+
+// Admission's xe_adm_bal: account idx's cell when it is known (filled, not
+// torn, and read within XSN_BAGE heads): its code, the balance into out;
+// else xsn_unk = 1, an ask, and XadRej.Acct (the caller waits). A sender
+// with no index has no cell: XadRej.Acct, today's path answers it.
+@span(a, 20, out, 16) fn xsn_bal_get(a: u64, idx: u64, out: u64) -> u64 {
+    store64(out, 0);
+    store64(out + 8, 0);
+    if idx >= XR_NOIDX || idx >= xsn_baln {
+        return XadRej.Acct;
+    }
+    let c = xsn_balc(idx);
+    let s1 = load64(c);
+    let hd = load64(c + 8);
+    let rc = load64(c + 16);
+    let lo = load64(c + 24);
+    let hi = load64(c + 32);
+    if s1 != 0 && (s1 & 1) == 0 && load64(c) == s1 && hd != 0 && wadd(hd, XSN_BAGE) > xsn_hd {
+        store64(out, lo);
+        store64(out + 8, hi);
+        return rc & 255;
+    }
+    xsn_unk = 1;
+    xsn_ask(XSN_RK_BAL, idx, a);
+    return XadRej.Acct;
+}
+
+// The leader: account idx's cell from the state (xsn_bal_read of a) at
+// head number hd. ref: 1 a refresh at finalization, 0 an ask.
+@span(a, 20) fn xsn_bal_fill(idx: u64, a: u64, hd: u64, ref: u64) -> u64 {
+    if xsn_bal0 == 0 || idx >= xsn_baln {
+        return 0;
+    }
+    let b = bufaddr(xsn_fb);
+    let rc = xsn_bal_read(a, b) & 255;
+    let c = xsn_balc(idx);
+    let s = load64(c);
+    store64(c, wadd(s | 1, 0));
+    store64(c + 8, wadd(hd, 1));
+    store64(c + 16, rc);
+    store64(c + 24, load64(b));
+    store64(c + 32, load64(b + 8));
+    store64(c, wadd(s | 1, 1));
+    if ref == 1 {
+        xsn_n_ref = wadd(xsn_n_ref, 1);
+    } else {
+        xsn_n_fill = wadd(xsn_n_fill, 1);
+    }
+    return 0;
+}
+
+// Admission's xe_adm_hot: the token's policy from the leader's table; a
+// token not there yet is asked for and not hot (the general tier).
+@span(t, 20) fn xsn_tok_get(t: u64) -> u64 {
+    let p = xsn_tokp();
+    let w0 = load64(t);
+    let w1 = load64(t + 8);
+    let w2 = load64(t + 12);
+    let k = 0;
+    while k < 4 fuel 4 {
+        let s1 = load64(p);
+        if (s1 & 1) == 0 {
+            let n = load64(p + 8);
+            let v = 0;
+            let i = 0;
+            while i < n && i < XSN_TOKN fuel 8 {
+                let e = mem_sl(p, XSN_TOKB, 64 + 32 * i, 32);
+                if load64(e) == w0 && load64(e + 8) == w1 && load64(e + 16) == w2 {
+                    v = load64(e + 24);
+                }
+                i = i + 1;
+            }
+            if load64(p) == s1 {
+                if v != 0 {
+                    return wsub(v, 1) & 1;
+                }
+                xsn_ask(XSN_RK_TOK, 0, t);
+                return 0;
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// The leader: token t in the table (its policy read now), when it is not
+// yet and there is room.
+@span(t, 20) fn xsn_tok_add(t: u64) -> u64 {
+    if xsn_tok0 == 0 {
+        return 0;
+    }
+    let p = xsn_tokp();
+    let n = load64(p + 8);
+    if n >= XSN_TOKN {
+        return 0;
+    }
+    let w0 = load64(t);
+    let w1 = load64(t + 8);
+    let w2 = load64(t + 12);
+    let i = 0;
+    while i < n && i < XSN_TOKN fuel 8 {
+        let e = mem_sl(p, XSN_TOKB, 64 + 32 * i, 32);
+        if load64(e) == w0 && load64(e + 8) == w1 && load64(e + 16) == w2 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    let v = wadd(xsn_hot_read(t) & 1, 1);
+    let s = load64(p);
+    store64(p, wadd(s | 1, 0));
+    let e2 = mem_sl(p, XSN_TOKB, 64 + 32 * n, 32);
+    store64(e2, w0);
+    store64(e2 + 8, w1);
+    store64(e2 + 16, w2);
+    store64(e2 + 24, v);
+    store64(p + 8, n + 1);
+    store64(p, wadd(s | 1, 1));
+    xsn_n_tok = wadd(xsn_n_tok, 1);
+    return 1;
+}
+
+// The leader, at a new head: every token's policy read again.
+fn xsn_tok_refresh() -> u64 {
+    if xsn_tok0 == 0 {
+        return 0;
+    }
+    let p = xsn_tokp();
+    let n = load64(p + 8);
+    let a = bufaddr(xsn_tb);
+    let i = 0;
+    while i < n && i < XSN_TOKN fuel 8 {
+        let e = mem_sl(p, XSN_TOKB, 64 + 32 * i, 32);
+        store64(a, load64(e));
+        store64(a + 8, load64(e + 8));
+        store64(a + 12, load64(e + 16));
+        let v = wadd(xsn_hot_read(a) & 1, 1);
+        if v != load64(e + 24) {
+            let s = load64(p);
+            store64(p, wadd(s | 1, 0));
+            store64(e + 24, v);
+            store64(p, wadd(s | 1, 1));
+        }
+        xsn_n_tok = wadd(xsn_n_tok, 1);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The caches' counters (the stats line): 0 asks, 1 asks dropped, 2 fills,
+// 3 refreshes, 4 token reads, 5 seen puts, 6 seen takebacks, 7 evictions.
+@total fn xsn_count(k: u64) -> u64 {
+    if k == 0 { return xsn_n_ask; }
+    if k == 1 { return xsn_n_askd; }
+    if k == 2 { return xsn_n_fill; }
+    if k == 3 { return xsn_n_ref; }
+    if k == 4 { return xsn_n_tok; }
+    if k == 5 { return xsn_n_put; }
+    if k == 6 { return xsn_n_del; }
+    return xsn_n_ev;
+}
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

@@ -18,7 +18,7 @@ var rc_from: [u8; 32];   // sender
     pn = 1;
     codec_err = 0;
     cap_full = 0;
-    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, mem_sl(rb, RAW_CAP, 0, rawlen), rawlen);
+    let e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, 0, mem_sl(rb, RAW_CAP, 0, rawlen), rawlen);
     if e != 0 || rd_end < rb || rd_end - rb != rawlen {
         put('e');
         put(' ');

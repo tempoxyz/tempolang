@@ -124,6 +124,7 @@ fn ct_s5_block() -> u64 {
     return 0;
 }
 
+// ct-reset: s5blk: a new message; s5blk's bytes below s5_fill (0 here) are written by sha512_update or sha512_byte before sha512_final reads them, which pads the rest
 // ct-entry
 @total fn sha512_init() -> u64 {
     if s5_ready == 0 {

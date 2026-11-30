@@ -333,9 +333,10 @@ fn fl_cleanup() -> u64 {
     if fl_owned != 0 { if fl_sys(84, fl_tmp, 0, 0, 0) != 0 { result = 1; } else { fl_owned = 0; } }
     return result;
 }
-fn fl_die(code: u64) -> u64 { fl_cleanup(); exit(code); return code; }
+fn fl_die(code: u64) -> ! { fl_cleanup(); exit(code); return code; }
 fn fl_tempfile(name: u64) -> u64 {
     if fl_nc >= 16 { return fl_die(70); }
     let path = fl_cat(fl_cat(fl_tmp, bufaddr(fl_slash)), name);
     fl_clean[fl_nc] = path; fl_nc = fl_nc + 1; return path;
 }
+@halts("a test or tool: bad input or a failed check stops it");

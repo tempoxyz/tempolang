@@ -88,6 +88,8 @@ const IC_BRK = 11;               // a break's jmp past its loop
 const IC_CONT = 12;              // a continue's jmp to its loop's head
 const IC_HEAD = 13;              // a loop's head: its condition starts
 const IC_EPI = 14;               // the function's end: its epilogue starts
+const IC_SC = 15;                // an && or ||'s short circuit lands here (a
+                                 // jump target ctx86 names; no cost of its own)
 const IC_WCALL2 = 1;             // why unbounded: a call through a pointer in fn
 const IC_WLOOP = 2;              // a loop (token) with only its fuel
 const IC_WREC = 3;               // recursion through fn
@@ -147,6 +149,20 @@ var ic_ltr: [u64; MAX_TOK];
 var ic_itp: u64;                 // sf_iters' symbolic bound: position + 1
 var ic_itk: u64;                 // its step K
 var ic_itr: u64;                 // its rest r
+// The bound of a conjunct only the later rules give (a down-counter that
+// also has a numeric bound, a start a decrement elsewhere keeps at most a
+// size: ic_lin_dn, ic_lin_def): it counts only when no conjunct the
+// earlier rules read gives one (ic_lin_fbuse), so their bounds stay as
+// they were. ic_lfb: the conjunct being noted is one; ic_ldd: ic_lin_def
+// read past a decrement. Per function index and parameter position below
+// IC_NP: the size's upper bound on entry to its real walk (callers' and
+// @pre's), ic_lin_entry.
+var ic_peh: [u64; 524288];
+var ic_lfb: u64;
+var ic_ldd: u64;
+var ic_fbp: u64;
+var ic_fbk: u64;
+var ic_fbr: u64;
 // For @insns only: an iteration bound sf_iters proves from a condition
 // shape it does not use itself (ic_cj5), so nothing else the checker or
 // the code generator decides changes; SF_NONE: none.
@@ -563,6 +579,17 @@ var ic_qd: u64;
 // as small); one of another size never does.
 @total fn ic_lin_set(j: u64, k: u64, r: u64) -> u64 {
     let s = ic_dn(k);
+    if ic_lfb != 0 || ic_ldd != 0 {
+        if ic_fbp != 0 {
+            if ic_fbp != j + 1 || s < ic_fbk || sf_smul(r, ic_fbk) > sf_smul(ic_fbr, s) {
+                return 0;
+            }
+        }
+        ic_fbp = j + 1;
+        ic_fbk = s;
+        ic_fbr = r;
+        return 0;
+    }
     if ic_itp != 0 {
         if ic_itp != j + 1 || s < ic_itk || sf_smul(r, ic_itk) > sf_smul(ic_itr, s) {
             return 0;
@@ -571,6 +598,61 @@ var ic_qd: u64;
     ic_itp = j + 1;
     ic_itk = s;
     ic_itr = r;
+    return 0;
+}
+
+// safety.tl's walk of function index f, its parameters bound on entry:
+// each size's upper bound there (ic_peh).
+@total fn ic_lin_entry(f: u64) -> u64 {
+    if f >= MAX_FN || f >= SF_FN {
+        fail_at(1, 0);
+    }
+    let ft = ic_lin_ft(f);
+    let j = 0;
+    while j < IC_NP fuel IC_NP {
+        let x = f * IC_NP + j;
+        if x >= 524288 {
+            fail_at(1, 0);
+        }
+        ic_peh[x] = T0_U64_MAX;
+        let s = ic_lin_pname(ft, j);
+        if s < SYM_CAP && sf_loc[s] != 0 {
+            ic_peh[x] = sf_vhi[s];
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The loop at cs, after sf_iters, its numeric trips nt (fuel and every
+// conjunct's): the later rules' bound (p + r) / k counts when no earlier
+// rule gave one and, at the size's bound on entry, it is within nt + nt /
+// 64, so at every call (an argument is at most that) it counts the trips
+// the bound counted before it or at most 1/64 more (a size's tail loop at
+// 7 trips stays at 7; j <= n against j <= 2^33 - 8 from an earlier loop's
+// exit counts n).
+@total fn ic_lin_fbuse(cs: u64, nt: u64) -> u64 {
+    let p = ic_fbp;
+    ic_fbp = 0;
+    ic_lfb = 0;
+    ic_ldd = 0;
+    if ic_itp != 0 || p == 0 || p > IC_NP {
+        return 0;
+    }
+    let f = sf_cur;
+    if f >= MAX_FN || f >= SF_FN {
+        fail_at(1, 0);
+    }
+    let x = f * IC_NP + p - 1;
+    if x >= 524288 {
+        fail_at(1, 0);
+    }
+    if ic_qtrip(ic_peh[x], ic_fbr, ic_fbk) > sf_sadd(nt, nt / 64) {
+        return 0;
+    }
+    ic_itp = p;
+    ic_itk = ic_fbk;
+    ic_itr = ic_fbr;
     return 0;
 }
 
@@ -596,8 +678,9 @@ var ic_qd: u64;
 // "let s = X op y;" (op one of - / %, y one name or number), so s <= X
 // (a "-" traps on underflow, "/" and "%" on zero). That declaration comes
 // before u in a block that is still open at u, s is no parameter of f,
-// and nothing assigns s but tokens lo..hi (lo > hi: nothing). Else
-// SF_NONE.
+// and nothing assigns s but tokens lo..hi (lo > hi: nothing) and
+// decrements "s = s - y;" (y one name or number), which keep s <= X
+// (those set ic_ldd: the later rules, ic_lin_set). Else SF_NONE.
 @total fn ic_lin_def(f: u64, s: u64, u: u64, lo: u64, hi: u64) -> u64 {
     if f >= MAX_FN || f >= SF_FN {
         fail_at(1, 0);
@@ -619,7 +702,10 @@ var ic_qd: u64;
                 }
                 at = t;
             } else if sf_isp(t + 1, P_EQ) && (t < lo || t > hi) {
-                return SF_NONE;
+                if !(sf_tk(t + 2) == TK_IDENT && sf_tv(t + 2) == s && sf_isp(t + 3, P_MINUS) && ic_opnd(t + 4) && sf_isp(t + 5, P_SEMI)) {
+                    return SF_NONE;
+                }
+                ic_ldd = 1;
             }
         }
         t = t + 1;
@@ -673,45 +759,60 @@ var ic_qd: u64;
 }
 
 // sf_iters: a conjunct bounding x, stepping up by k, by T (x < T, x <= T
-// or weaker: at most (T + r) / k iterations) whose numeric bound b is none
-// (SF_NONE also when T has no bound but its type's): a local T at most a
-// size counts as that size (ic_lin_loc), as a parameter does
-// (ic_lin_iter).
+// or weaker: at most (T + r) / k iterations) with numeric bound b
+// (SF_NONE also when T has no bound but its type's): a parameter T counts
+// itself (ic_lin_iter), a local T at most a size counts as that size
+// (ic_lin_loc; with a numeric bound too, a later rule: ic_lin_set).
 @total fn ic_lin_up(tt: u64, k: u64, r: u64, b: u64) -> u64 {
+    ic_ldd = 0;
+    ic_lfb = 0;
     if sf_tk(tt) != TK_IDENT {
         return 0;
     }
     if b != SF_NONE {
-        return ic_lin_iter(tt, k, r);
+        if ic_lin_fixed(sf_cur, sf_tv(tt)) < IC_NP {
+            return ic_lin_iter(tt, k, r);
+        }
+        // a local with a numeric bound too: the later rule
+        ic_lfb = 1;
     }
     let j = ic_lin_loc(sf_cur, sf_tv(tt), tt);
     if j < IC_NP {
         ic_lin_set(j, k, r);
     }
+    ic_ldd = 0;
+    ic_lfb = 0;
     return 0;
 }
 
 // sf_iters: local x (token xt) steps down by k once per iteration of the
-// loop whose condition starts at token a and body is bs..be, with no
-// numeric bound: when x's one declaration "let x = V;" comes before the
-// loop and only the body assigns x, x starts at most V, so while x > E
+// loop whose condition starts at token a and body is bs..be (nb: it has a
+// numeric bound too, a later rule): when x's one declaration "let x = V;"
+// comes before the loop and only the body assigns x (or decrements it
+// elsewhere, ic_lin_def), x starts at most V, so while x > E
 // (E >= e >= 0) it runs at most ceil((V - e) / k) <= (V + k - 1 - e) / k
 // times (r = k - 1 - e), while x >= E at most floor((V - e) / k) + 1 (r =
 // k - e; the caller's r, at least 0), and V is at most a size (ic_lin_def,
 // ic_lin_loc).
-@total fn ic_lin_dn(xt: u64, k: u64, r: u64, a: u64, bs: u64, be: u64) -> u64 {
+@total fn ic_lin_dn(xt: u64, k: u64, r: u64, a: u64, bs: u64, be: u64, nb: u64) -> u64 {
+    ic_ldd = 0;
+    ic_lfb = 0;
     if sf_tk(xt) != TK_IDENT {
         return 0;
     }
     let f = sf_cur;
     let v = ic_lin_def(f, sf_tv(xt), a, bs, be);
     if v >= MAX_TOK {
+        ic_ldd = 0;
         return 0;
     }
     let j = ic_lin_loc(f, sf_tv(v), v);
     if j < IC_NP {
+        ic_lfb = nb;
         ic_lin_set(j, k, r);
     }
+    ic_ldd = 0;
+    ic_lfb = 0;
     return 0;
 }
 
@@ -841,13 +942,12 @@ fn ic_cj5(a: u64, cs: u64, bs: u64, be: u64, cpos: u64) -> u64 {
         if k != 0 {
             let b = sf_add64(ic_thi(xt) / k, 1);
             ic_itn = sf_min(ic_itn, b);
-            if b == SF_NONE || ic_thi(xt) >= T0_U64_MAX {
-                let r = k;
-                if st {
-                    r = k - 1;
-                }
-                ic_lin_dn(xt, k, r, cs, bs, be);
+            // a numeric bound too: the later rule (ic_lin_set)
+            let r = k;
+            if st {
+                r = k - 1;
             }
+            ic_lin_dn(xt, k, r, cs, bs, be, !(b == SF_NONE || ic_thi(xt) >= T0_U64_MAX));
         }
     }
     return 0;
@@ -4352,7 +4452,7 @@ fn ic_top(f: u64) -> u64 {
 // build0's rejection of a budget: "tl0c: error <code> line <line>" as
 // fail_at writes it (fuzz_mut and the tests read a rejection's first line),
 // then the function's insns line, out[k0, k1); exits 1.
-fn ic_fail(code: u64, line: u64, k0: u64, k1: u64) -> u64 {
+fn ic_fail(code: u64, line: u64, k0: u64, k1: u64) -> ! {
     let i = 0;
     while i < 12 fuel 12 {
         err_put(err_head[i]);
@@ -4623,3 +4723,4 @@ fn tl0c_insns() -> u64 {
     flush();
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

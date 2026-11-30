@@ -70,7 +70,7 @@ fn tm_tx(i: u64, tag: u64) -> u64 {
         if s >= MP_N {
             exit(1);
         }
-        if mp_st[s] != MP_FREE && mem_eq(mp_hash_of(s), h32, 32) == 1 {
+        if mp_st[s] != MpState.Free && mem_eq(mp_hash_of(s), h32, 32) == 1 {
             return s;
         }
         q = wadd(q, 1);
@@ -131,7 +131,7 @@ var tm_kmv: [u8; 16] = "moved";
 
 // A full index table (argument ix: mp_ix, inc: mp_incx): a put or a
 // lookup must halt with 97, never drop the insert or answer absent.
-fn tm_full(m: u64) -> u64 {
+fn tm_full(m: u64) -> ! {
     let j = 0;
     while j < MP_IXN fuel MP_IXN {
         mp_ix[j] = 1;
@@ -291,7 +291,7 @@ fn main() -> u64 {
         if s >= MP_N {
             exit(1);
         }
-        if mp_st[s] != MP_FREE && now <= wadd(mp_t[s], MP_TTL_MS) {
+        if mp_st[s] != MpState.Free && now <= wadd(mp_t[s], MP_TTL_MS) {
             keep = wadd(keep, 1);
         }
         q = wadd(q, 1);

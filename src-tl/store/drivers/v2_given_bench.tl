@@ -95,7 +95,7 @@ fn gb_num(i: u64, def: u64) -> u64 {
     return v2_tr_d(v2_trp(t));
 }
 
-@total fn gb_off(d: u64) -> u64 {
+@total fn gb_off(d: u64) -> Off {
     if d == 1 {
         return 0;
     }
@@ -348,3 +348,5 @@ fn main() -> u64 {
     }
     return 0;
 }
+
+unitless gb_ms "prints nanoseconds as milliseconds and returns 0, not a time";

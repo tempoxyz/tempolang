@@ -610,4 +610,4 @@ fn s2_one_way_init() -> u64 {
 fn s2_early(op: u64, i: u64) -> u64 {
     return dst_mode == 5 && i < s2_window && op < MAX_OPS && s2_one_way[op];
 }
-
+@halts("a test or tool: bad input or a failed check stops it");

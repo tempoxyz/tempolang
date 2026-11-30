@@ -10,21 +10,21 @@
 // says.
 //
 // Per transaction: the kernel's status against the handler's outcome as
-// the model computes it (valid: XE_OK or XE_REVERT by its status; invalid:
-// by hd_inv, 1 XE_INV_PRICE, 2 and 10 XE_INV_GAS, 4 and 16 and the
-// window's 17 XE_INV_TIME, 31 XE_INV_FEE, 17 for a live hash
-// XE_INV_REPLAY, 17 for a live ring slot XE_INV_RING); with XE_OK or
-// XE_REVERT its gas used and fee charged; its write set (the nonce entry:
+// the model computes it (valid: XeStat.Ok or XeStat.Revert by its status; invalid:
+// by hd_inv, 1 XeStat.InvPrice, 2 and 10 XeStat.InvGas, 4 and 16 and the
+// window's 17 XeStat.InvTime, 31 XeStat.InvFee, 17 for a live hash
+// XeStat.InvReplay, 17 for a live ring slot XeStat.InvRing); with XeStat.Ok or
+// XeStat.Revert its gas used and fee charged; its write set (the nonce entry:
 // slot, expiry, hash, the evicted hash; each balance entry's token, index
 // and value); and the cells it can touch (both accounts' and the fee
 // manager's balances in every token, collected fees, the pointer, the ring
-// slot and seen cell it marked). XE_SLOW is right exactly when the
+// slot and seen cell it marked). XeStat.Slow is right exactly when the
 // transaction is outside the kernel's shape: general, a self-transfer, a
 // fee token without XC_FEE or a sender with XF_SLOW, a transfer token
 // without XC_PLAIN or a flagged recipient, or (valid in the model) a
 // TIP-1060 credit step (a balance to or from 0), an out-of-gas, or less
-// gas left than the call's plus the lane's margin (4,401); XE_SLOW on any
-// other transaction is a mismatch, and on a XE_SLOW the model's effects
+// gas left than the call's plus the lane's margin (4,401); XeStat.Slow on any
+// other transaction is a mismatch, and on a XeStat.Slow the model's effects
 // are copied into the kernel's state (the generic path's stand-in). Per
 // block: every balance cell, collected fees, the ring window, every hash
 // id's seen value and the live cell count, the pointer, xe_close's write
@@ -38,10 +38,10 @@
 //
 // Known kernel deviations (counted, not failures unless STRICT has their
 // bit): bit 1, a transaction with no valid_before is rejected as
-// XE_INV_TIME before the fee check, while hd_aa checks the fee first
+// XeStat.InvTime before the fee check, while hd_aa checks the fee first
 // (handler.tl:2693) and valid_before == 0 after (inv 16, 2723), so with
 // too little balance the handler's reason is 31; bit 2, a gas limit below
-// intrinsic is rejected as XE_INV_GAS before now >= valid_before, while
+// intrinsic is rejected as XeStat.InvGas before now >= valid_before, while
 // hd_aa raises inv 4 (2304) before inv 10 (2525).
 //
 //   xe_kprop [BLOCKS [STRICT [MULTI]]]   BLOCKS 2000 by default; STRICT a
@@ -57,7 +57,7 @@
 
 // mismatch kinds
 const XK_M_CLASS = 1;                // the status differs from the handler's
-const XK_M_SLOW = 2;                 // XE_SLOW on a transaction in the kernel's shape
+const XK_M_SLOW = 2;                 // XeStat.Slow on a transaction in the kernel's shape
 const XK_M_GAS = 3;
 const XK_M_FEE = 4;
 const XK_M_CELL = 5;                 // a cell the transaction can touch
@@ -72,16 +72,16 @@ const XK_N_BLK = 0;                  // blocks
 const XK_N_TX = 1;                   // transactions compared
 const XK_N_TRR = 2;                  // blocks stopped before a ring slot's reuse
 const XK_N_TRT = 3;                  // transactions those stops left out
-const XK_N_SYNC = 4;                 // XE_SLOW: the model's effects copied
+const XK_N_SYNC = 4;                 // XeStat.Slow: the model's effects copied
 const XK_N_EVK = 5;                  // kernel evictions (write sets with the evicted hash)
 const XK_N_WRAP = 6;                 // blocks whose pointer crossed 3,000,000
-const XK_N_ACC = 7;                  // transactions the kernel ran (not XE_SLOW, valid)
+const XK_N_ACC = 7;                  // transactions the kernel ran (not XeStat.Slow, valid)
 const XK_N_SEQ = 8;                  // blocks checked against xr_seq_block
 const XK_N_TOL = 9;                  // known deviations seen (tolerated)
 const XK_N_KST = 10;                 // + status: the kernel's statuses (9)
-const XK_N_WHY = 20;                 // + reason: why XE_SLOW was right (10)
+const XK_N_WHY = 20;                 // + reason: why XeStat.Slow was right (10)
 const XK_N_CASE = 32;                // + case: transactions per generator case (14)
-const XK_N_CRUN = 48;                // + case: of them the kernel ran (not XE_SLOW)
+const XK_N_CRUN = 48;                // + case: of them the kernel ran (not XeStat.Slow)
 const XK_N_MIS = 64;                 // + kind: mismatches (15)
 const XK_NC = 80;
 
@@ -251,7 +251,7 @@ var xk_cx: u64;
     if old != 0 {
         ev = 1;
     }
-    if q >= XE_RN || load64(w) != (XW_NONCE | (ev << 8) | (q << 32)) || load64(w + 8) != xk_t(xr_f(XK_B, j, XF_VB)) {
+    if q >= XE_RN || load64(w) != (XwKind.Nonce | (ev << 8) | (q << 32)) || load64(w + 8) != xk_t(xr_f(XK_B, j, XF_VB)) {
         return 1;
     }
     let hb = bufaddr(xk_hb);
@@ -269,7 +269,7 @@ var xk_cx: u64;
     }
     // the balance entries: (token, account) in the kernel's order
     let n = 0;
-    if st == XE_OK {
+    if st == XeStat.Ok {
         if ftk != ttk {
             xk_et[0] = ttk;
             xk_ea[0] = snd;
@@ -290,7 +290,7 @@ var xk_cx: u64;
         let e = w + o + 32 * i;
         let a = xk_ea[i];
         let t = xk_et[i];
-        if load64(e) != (XW_BAL | (xk_tk(t) << 8) | (xk_ix(a, xk_aoff) << 32)) {
+        if load64(e) != (XwKind.Bal | (xk_tk(t) << 8) | (xk_ix(a, xk_aoff) << 32)) {
             return 5;
         }
         if load64(e + 8) != xr_bal_get(XK_S, t, a) || load64(e + 16) != 0 || load64(e + 24) != 0 {
@@ -312,7 +312,7 @@ var xk_cx: u64;
     let c = bufaddr(xk_res);
     store64(c, 255);
     let wo = xe_batch(m, r, 1, bufaddr(xk_ref0), 1, 0, 1, c, w, 0);
-    let ks = load64(c) & 255;
+    let ks = XeStat(load64(c) & 255);
     let kg = load64(c) >> 8;
     let kf = xe_res_fee(m, r, load64(c));
     let p0 = xr_ptr_get(XK_S);
@@ -339,7 +339,7 @@ var xk_cx: u64;
     xk_dgk = kg;
     xk_dfm = mf;
     xk_dfk = kf;
-    if ks == XE_SLOW {
+    if ks == XeStat.Slow {
         let why = xk_oos(XK_B, XK_R1, j);
         if wo != 0 {
             return xk_bad(XK_M_WS, j, 7, wo, 0);
@@ -355,10 +355,10 @@ var xk_cx: u64;
         if ks != hs {
             let vb = xr_f(XK_B, j, XF_VB);
             let gl = xr_f(XK_B, j, XF_GL);
-            if ks == XE_INV_TIME && hs == XE_INV_FEE && vb == 0 {
+            if ks == XeStat.InvTime && hs == XeStat.InvFee && vb == 0 {
                 return xk_bad(XK_M_K1, j, 0, 0, 0);
             }
-            if ks == XE_INV_GAS && hs == XE_INV_TIME && gl < XR_INTR && vb != 0 && xr_now >= vb {
+            if ks == XeStat.InvGas && hs == XeStat.InvTime && gl < XR_INTR && vb != 0 && xr_now >= vb {
                 return xk_bad(XK_M_K2, j, 0, 0, 0);
             }
             return xk_bad(XK_M_CLASS, j, 0, 0, 0);
@@ -545,7 +545,7 @@ fn xk_coverage() -> u64 {
     let y = 1;
     while y < 10 fuel 10 {
         if xk_get(XK_N_WHY + y) == 0 {
-            return 10 + y;           // every reason for XE_SLOW
+            return 10 + y;           // every reason for XeStat.Slow
         }
         y = y + 1;
     }
@@ -609,3 +609,4 @@ fn main() -> u64 {
     }
     return 0;
 }
+@kinds("a test or tool driver: compares its XK_ kinds as numbers");

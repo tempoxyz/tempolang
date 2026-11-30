@@ -41,6 +41,8 @@
 // Checked: every buffer is a span global of constant size (v3p_init,
 // mapped NORESERVE), read through accessors that halt outside it.
 
+@deterministic;
+
 const V3P_CAP = 16384;            // keys per batch
 const V3P_KE = 320;               // a key: 0 kind | 8 status | 16 page slot + 1 | 32 addr (20) | 64 slot | 96 hk | 128 hs | 160 value (136)
 const V3P_KB = 5242880;           // V3P_CAP * V3P_KE
@@ -57,8 +59,10 @@ const V3P_DECB = 1048576;         // a decoded FA page (PF_AR records)
 const V3P_HALT = 86;
 const V3P_NONE = 18446744073709551615;
 
-const V3P_ACCT = 1;
-const V3P_SLOT = 2;
+enum V3pKey {
+    Acct = 1,
+    Slot,
+}
 // status bits
 const V3P_PRESENT = 1;            // the key exists (a slot: a nonzero value)
 const V3P_LAYER = 2;              // a delta layer answered it (no page)
@@ -69,10 +73,12 @@ const V3P_NOSTORE = 32;           // no store open: absent
 const V3P_SIDE = 64;              // the side table answered it (v3p_sfirst: admission read it)
 
 // page states
-const V3P_PG_IO = 0;
-const V3P_PG_PC = 1;
-const V3P_PG_OK = 2;
-const V3P_PG_BAD = 3;
+enum V3pPgSt {
+    Io,
+    Pc,
+    Ok,
+    Bad,
+}
 
 sealed V3pPage = v3p_check;
 
@@ -104,7 +110,7 @@ var v3p_short: u64;               // pages the device could not read whole
 var v3p_sfirst: u64;              // 1 (the validator only): v3p_run takes the side table's answers first
 var v3p_sside: u64;               // keys the side table answered in v3p_run
 
-@total fn v3p_halt(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn v3p_halt(code: u64) -> ! {
     exit(code);
     return 0;
 }
@@ -160,8 +166,8 @@ fn v3p_count() -> u64 {
     return v3p_nk;
 }
 
-fn v3p_kind(i: u64) -> u64 {
-    return pf_r64(v3p_kp(i), V3P_KE, 0);
+fn v3p_kind(i: u64) -> V3pKey {
+    return V3pKey(pf_r64(v3p_kp(i), V3P_KE, 0));
 }
 
 fn v3p_status(i: u64) -> u64 {
@@ -240,7 +246,7 @@ fn v3p_again() -> u64 {
     return 0;
 }
 
-fn v3p_add(kind: u64) -> u64 {
+fn v3p_add(kind: V3pKey) -> u64 {
     v3p_init();
     if v3p_nk >= V3P_CAP {
         return V3P_NONE;
@@ -255,7 +261,7 @@ fn v3p_add(kind: u64) -> u64 {
 
 // Account addr into the batch: its index, or V3P_NONE when it is full.
 @span(addr, 20) fn v3p_acct(addr: u64) -> u64 {
-    let i = v3p_add(V3P_ACCT);
+    let i = v3p_add(V3pKey.Acct);
     if i == V3P_NONE {
         return V3P_NONE;
     }
@@ -265,7 +271,7 @@ fn v3p_add(kind: u64) -> u64 {
 
 // Slot (addr, slot) into the batch: its index, or V3P_NONE when it is full.
 @span(addr, 20, slot, 32) fn v3p_slotk(addr: u64, slot: u64) -> u64 {
-    let i = v3p_add(V3P_SLOT);
+    let i = v3p_add(V3pKey.Slot);
     if i == V3P_NONE {
         return V3P_NONE;
     }
@@ -291,7 +297,7 @@ fn v3p_hash() -> u64 {
         pf_w64(v3p_ml, V3P_MB, m * 8, 20);
         pf_w64(v3p_md, V3P_MB, m * 8, e + 96);
         m = m + 1;
-        if pf_r64(e, V3P_KE, 0) == V3P_SLOT {
+        if pf_r64(e, V3P_KE, 0) == V3pKey.Slot {
             pf_w64(v3p_ms, V3P_MB, m * 8, e + 64);
             pf_w64(v3p_ml, V3P_MB, m * 8, 32);
             pf_w64(v3p_md, V3P_MB, m * 8, e + 128);
@@ -307,7 +313,7 @@ fn v3p_hash() -> u64 {
 
 // The batch's page slot for page pid (checksum cs, kind): an existing one
 // when another key needs the same page, else a new one.
-fn v3p_page(pid: u64, cs: u64, kind: u64) -> u64 {
+fn v3p_page(pid: u64, cs: u64, kind: PageKind) -> u64 {
     if v3p_ht == 0 {
         return v3p_halt(V3P_HALT);
     }
@@ -326,7 +332,7 @@ fn v3p_page(pid: u64, cs: u64, kind: u64) -> u64 {
             pf_w64(p, V3P_PE, 8, cs);
             pf_w64(p, V3P_PE, 16, kind);
             pf_w64(p, V3P_PE, 24, 0);
-            pf_w64(p, V3P_PE, 32, V3P_PG_IO);
+            pf_w64(p, V3P_PE, 32, V3pPgSt.Io);
             pf_w64(p, V3P_PE, 40, h);
             pf_w64(v3p_ht, V3P_HB, h * 8, ((j + 1) << 32) | pid);
             return j;
@@ -347,7 +353,7 @@ fn v3p_page(pid: u64, cs: u64, kind: u64) -> u64 {
 
 // Key i's page, named by index entry x: its slot, or the key reads absent
 // when the entry is out of range (v2_pget's corruption check).
-fn v3p_need(i: u64, x: u64, kind: u64) -> u64 {
+fn v3p_need(i: u64, x: u64, kind: PageKind) -> u64 {
     let pid = v2x_pid(x);
     let cs = v2x_cs(x);
     if pid < 2 || pid >= v2_np || pid > 4294967295 || cs > 4294967295 {
@@ -369,7 +375,7 @@ fn v3p_resolve(i: u64) -> u64 {
         return 0;
     }
     let hk = mpt_sl(e, V3P_KE, 96, 32);
-    if pf_r64(e, V3P_KE, 0) == V3P_ACCT {
+    if pf_r64(e, V3P_KE, 0) == V3pKey.Acct {
         if v2l_on() == 1 && v3p_pfcanary != 1 {
             let f = v2l_acct(hk);
             if f == 1 {
@@ -384,11 +390,11 @@ fn v3p_resolve(i: u64) -> u64 {
                 return 0;
             }
         }
-        let pos = v2x_find(V2X_FA, 0, v2_k8(hk));
+        let pos = v2x_find(V2Idx.Fa, 0, v2_k8(hk));
         if pos == V2X_NONE {
             return 0;
         }
-        return v3p_need(i, v2x_at(V2X_FA, pos), PF_FA);
+        return v3p_need(i, v2x_at(V2Idx.Fa, pos), PageKind.Fa);
     }
     let hs = mpt_sl(e, V3P_KE, 128, 32);
     let val = mpt_sl(e, V3P_KE, 160, 32);
@@ -398,15 +404,15 @@ fn v3p_resolve(i: u64) -> u64 {
         return 0;
     }
     let k1 = v2_k8(hk);
-    let pos2 = v2x_find(V2X_FS, k1, v2_k8(hs));
+    let pos2 = v2x_find(V2Idx.Fs, k1, v2_k8(hs));
     if pos2 == V2X_NONE {
         return 0;
     }
-    let x = v2x_at(V2X_FS, pos2);
+    let x = v2x_at(V2Idx.Fs, pos2);
     if v2x_k1(x) != k1 {
         return 0;
     }
-    return v3p_need(i, x, PF_FS);
+    return v3p_need(i, x, PageKind.Fs);
 }
 
 // 3. The batch's pages: from v2's page cache when it holds them, the rest
@@ -421,15 +427,15 @@ fn v3p_rdpages() -> u64 {
     while j < np fuel V3P_PCAP {
         let p = v3p_ppp(j);
         let pid = pf_r64(p, V3P_PE, 0);
-        let st = V3P_PG_IO;
+        let st = V3pPgSt.Io;
         if v3p_nopc == 0 && v2_pc != 0 {
             let s = pid & (V2_PCN - 1);
             if v2_pc_tag(s) == ((pid << 32) | pf_r64(p, V3P_PE, 8)) && pf_r8(v2_pcp(s), 4096, 0) == pf_r64(p, V3P_PE, 16) {
-                st = V3P_PG_PC;
+                st = V3pPgSt.Pc;
             }
         }
         pf_w64(p, V3P_PE, 32, st);
-        if st == V3P_PG_IO {
+        if st == V3pPgSt.Io {
             if m >= V3P_PCAP {
                 return v3p_halt(V3P_HALT);
             }
@@ -443,7 +449,7 @@ fn v3p_rdpages() -> u64 {
     j = 0;
     while j < np fuel V3P_PCAP {
         let p2 = v3p_ppp(j);
-        if pf_r64(p2, V3P_PE, 32) == V3P_PG_PC {
+        if pf_r64(p2, V3P_PE, 32) == V3pPgSt.Pc {
             if a >= V3P_PCAP {
                 return v3p_halt(V3P_HALT);
             }
@@ -467,21 +473,21 @@ fn v3p_rdpages() -> u64 {
         let pg = v3p_areap(pf_r64(p3, V3P_PE, 24));
         let pid3 = pf_r64(p3, V3P_PE, 0);
         let cs3 = pf_r64(p3, V3P_PE, 8);
-        let st3 = pf_r64(p3, V3P_PE, 32);
-        if pf_page_ok(pg, 4096, pf_r64(p3, V3P_PE, 16)) == 0 || pf_r32(pg, 4096, 12) != cs3 {
-            pf_w64(p3, V3P_PE, 32, V3P_PG_BAD);
+        let st3 = V3pPgSt(pf_r64(p3, V3P_PE, 32));
+        if pf_page_ok(pg, 4096, PageKind(pf_r64(p3, V3P_PE, 16))) == 0 || pf_r32(pg, 4096, 12) != cs3 {
+            pf_w64(p3, V3P_PE, 32, V3pPgSt.Bad);
             v3p_bad = wadd(v3p_bad, 1);
             v2_corrupt(2);
         } else {
-            if st3 == V3P_PG_IO && v3p_warm == 1 && v2_pc != 0 {
+            if st3 == V3pPgSt.Io && v3p_warm == 1 && v2_pc != 0 {
                 let s3 = pid3 & (V2_PCN - 1);
                 rlp_copy_from(v2_pcp(s3), 4096, 0, pg, 4096, 0, 4096);
                 v2_pc_set(s3, (pid3 << 32) | cs3);
             }
-            if st3 == V3P_PG_PC {
-                pf_w64(p3, V3P_PE, 32, V3P_PG_OK + 16);
+            if st3 == V3pPgSt.Pc {
+                pf_w64(p3, V3P_PE, 32, V3pPgSt.Ok + 16);
             } else {
-                pf_w64(p3, V3P_PE, 32, V3P_PG_OK);
+                pf_w64(p3, V3P_PE, 32, V3pPgSt.Ok);
             }
         }
         j = j + 1;
@@ -497,7 +503,7 @@ fn v3p_check(j: u64) -> V3pPage {
         return 0;
     }
     let st = pf_r64(v3p_ppp(j), V3P_PE, 32);
-    if st != V3P_PG_OK && st != V3P_PG_OK + 16 {
+    if st != V3pPgSt.Ok && st != V3pPgSt.Ok + 16 {
         return 0;
     }
     let ok: V3pPage = j + 1;
@@ -537,11 +543,11 @@ fn v3p_finish(i: u64) -> u64 {
         v3p_st_or(i, V3P_BAD);
         return 0;
     }
-    if pf_r64(v3p_ppp(ps - 1), V3P_PE, 32) == V3P_PG_OK + 16 {
+    if pf_r64(v3p_ppp(ps - 1), V3P_PE, 32) == V3pPgSt.Ok + 16 {
         v3p_st_or(i, V3P_PCHIT);
     }
     let hk = mpt_sl(e, V3P_KE, 96, 32);
-    if pf_r64(e, V3P_KE, 0) == V3P_ACCT {
+    if pf_r64(e, V3P_KE, 0) == V3pKey.Acct {
         let d = v3p_fa(ok);
         if d == PF_BAD {
             v2_corrupt(2);
@@ -743,7 +749,7 @@ var v3p_s_hit: u64;               // entries taken
 var v3p_s_miss: u64;              // no entry for the key
 var v3p_s_torn: u64;              // the seqlock moved or was odd
 var v3p_s_stale: u64;             // refused by the rule
-var v3p_s_epoch: u64;             // refused: another epoch
+var v3p_s_epoch: Len;             // refused: another epoch
 var v3p_s_notes: u64;
 
 // The shared regions, mapped before any fork (store/v2_delta.tl's v2l_shm),
@@ -792,9 +798,9 @@ fn v3p_open_epoch() -> u64 {
     return 0;
 }
 
-@total @span(hk, 32, hs, 32) fn v3p_kh(kind: u64, hk: u64, hs: u64) -> u64 {
+@total @span(hk, 32, hs, 32) fn v3p_kh(kind: V3pKey, hk: u64, hs: u64) -> u64 {
     let h = v2_k8(hk);
-    if kind == V3P_SLOT {
+    if kind == V3pKey.Slot {
         h = h ^ wmul(v2_k8(hs), 0x9E3779B97F4A7C15);
     }
     return h ^ (h >> 29);
@@ -841,7 +847,7 @@ fn v3p_note_layer(l: u64, id: V3pHz) -> u64 {
     while i < na && i < 4294967296 fuel 4294967296 {
         let e = v2l_ae(l, i);
         let hk = mpt_sl(e, V2L_AE, 0, 32);
-        v3p_lw_max(0, v3p_kh(V3P_ACCT, hk, z), id);
+        v3p_lw_max(0, v3p_kh(V3pKey.Acct, hk, z), id);
         if v3p_pfcanary != 4 && (pf_r64(e, V2L_AE, 208) & V2_OP_WIPE) != 0 {
             v3p_lw_max(1, v2_k8(hk), id);
         }
@@ -853,8 +859,8 @@ fn v3p_note_layer(l: u64, id: V3pHz) -> u64 {
     while j < ns && j < 4294967296 fuel 4294967296 {
         let r = v2l_se(l, j);
         let ho = mpt_sl(r, V2_SSE, 0, 32);
-        v3p_lw_max(0, v3p_kh(V3P_SLOT, ho, mpt_sl(r, V2_SSE, 32, 32)), id);
-        v3p_lw_max(0, v3p_kh(V3P_ACCT, ho, z), id);
+        v3p_lw_max(0, v3p_kh(V3pKey.Slot, ho, mpt_sl(r, V2_SSE, 32, 32)), id);
+        v3p_lw_max(0, v3p_kh(V3pKey.Acct, ho, z), id);
         v3p_s_notes = wadd(v3p_s_notes, 1);
         j = j + 1;
     }
@@ -877,7 +883,7 @@ fn v3p_note_staged() -> u64 {
     while i < v2_nsa && i < V2_SACAP fuel V2_SACAP {
         let a = v2_sap(i);
         let hk = mpt_sl(a, V2_SAE, 32, 32);
-        v3p_lw_max(0, v3p_kh(V3P_ACCT, hk, z), id);
+        v3p_lw_max(0, v3p_kh(V3pKey.Acct, hk, z), id);
         if v3p_pfcanary != 4 && (pf_r64(a, V2_SAE, 64) & V2_OP_WIPE) != 0 {
             v3p_lw_max(1, v2_k8(hk), id);
         }
@@ -888,8 +894,8 @@ fn v3p_note_staged() -> u64 {
     while j < v2_nss && j < V2_SSCAP fuel V2_SSCAP {
         let r = v2_ssp(j);
         let ho = mpt_sl(r, V2_SSE, 0, 32);
-        v3p_lw_max(0, v3p_kh(V3P_SLOT, ho, mpt_sl(r, V2_SSE, 32, 32)), id);
-        v3p_lw_max(0, v3p_kh(V3P_ACCT, ho, z), id);
+        v3p_lw_max(0, v3p_kh(V3pKey.Slot, ho, mpt_sl(r, V2_SSE, 32, 32)), id);
+        v3p_lw_max(0, v3p_kh(V3pKey.Acct, ho, z), id);
         v3p_s_notes = wadd(v3p_s_notes, 1);
         j = j + 1;
     }
@@ -947,7 +953,7 @@ fn v3p_side_put(e0: u64, t: V3pHz) -> u64 {
 }
 
 // One entry into the side table (admission only), under its seqlock.
-@span(hk, 32, hs, 32, val, 136) fn v3p_side_put1(kind: u64, hk: u64, hs: u64, present: u64, val: u64, e0: u64, t: V3pHz) -> u64 {
+@span(hk, 32, hs, 32, val, 136) fn v3p_side_put1(kind: V3pKey, hk: u64, hs: u64, present: u64, val: u64, e0: u64, t: V3pHz) -> u64 {
     let s = v3p_sp(v3p_kh(kind, hk, hs) & (V3P_SN - 1));
     let q = pf_r64(s, V3P_SE, 0);
     pf_w64(s, V3P_SE, 0, q | 1);
@@ -966,7 +972,7 @@ fn v3p_side_put(e0: u64, t: V3pHz) -> u64 {
 // The validator, on a record-table miss of key (kind, hk, hs): 0 when the
 // side table cannot answer it (read the store), else 1 (absent) or 2
 // (present: the record or value at out, v3p_valp's layout).
-@span(hk, 32, hs, 32, out, 136) fn v3p_side_get(kind: u64, hk: u64, hs: u64, out: u64) -> u64 {
+@span(hk, 32, hs, 32, out, 136) fn v3p_side_get(kind: V3pKey, hk: u64, hs: u64, out: u64) -> u64 {
     if v3p_side == 0 {
         return 0;
     }
@@ -984,7 +990,7 @@ fn v3p_side_put(e0: u64, t: V3pHz) -> u64 {
         v3p_s_torn = wadd(v3p_s_torn, 1);
         return 0;
     }
-    if pf_r64(b, 256, 8) != kind || v2_eq32(mpt_sl(b, 256, 32, 32), hk) == 0 || (kind == V3P_SLOT && v2_eq32(mpt_sl(b, 256, 64, 32), hs) == 0) {
+    if pf_r64(b, 256, 8) != kind || v2_eq32(mpt_sl(b, 256, 32, 32), hk) == 0 || (kind == V3pKey.Slot && v2_eq32(mpt_sl(b, 256, 64, 32), hs) == 0) {
         v3p_s_miss = wadd(v3p_s_miss, 1);
         return 0;
     }
@@ -998,7 +1004,7 @@ fn v3p_side_put(e0: u64, t: V3pHz) -> u64 {
         if v3p_lw_get(0, h) > t {
             ok = 0;
         }
-        if kind == V3P_SLOT && v3p_lw_get(1, v2_k8(hk)) > t {
+        if kind == V3pKey.Slot && v3p_lw_get(1, v2_k8(hk)) > t {
             ok = 0;
         }
     }
@@ -1051,3 +1057,7 @@ fn v3p_side_take(i: u64) -> u64 {
     }
     return 0;
 }
+
+unitless v3p_ms "the base of the message-address table (V3P_MB), not milliseconds";
+unitless v3p_epoch "the number of store opens, which tags the prefetch side's entries; not a consensus epoch";
+unitless v3p_open_epoch "opens a new store-open epoch and returns 0, not an epoch";

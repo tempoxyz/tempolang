@@ -127,7 +127,7 @@ fn drs_oracle(n: u64, b: u64, pe: u64, e0: u64) -> u64 {
     return 1;
 }
 
-fn drs_child() -> u64 {
+fn drs_child() -> ! {
     st_fork_rd = 3;
     let pp = nd_getppid();
     let n = bufaddr(d3h_naddr);

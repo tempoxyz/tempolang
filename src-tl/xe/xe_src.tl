@@ -36,6 +36,8 @@
 // bytes is left to the mempool (xsv_n_big): the v0 cells hold the transfer
 // shape.
 
+@deterministic;
+
 // 1 in a STATE_FILES=xe validator (scripts/node-devnet/build-validator.sh
 // links a copy of this file with it set, after src-tl/xe/xe_src_adm.tl):
 // while xe's intake feeds the pipeline (xin_src_on, src-tl/xe/xe_in.tl)
@@ -48,15 +50,17 @@ const XSV_RAWC = 512;                // raw bytes a cell
 const XSV_SLAB = 33554432;           // XSV_N * XR_SZ
 const XSV_RAWB = 67108864;           // XSV_N * XSV_RAWC
 const XSV_TRIES = 3;                 // retries before a failing tx is dropped
-const XSV_FREE = 0;
-const XSV_READY = 1;
-const XSV_OUT = 2;
+enum XsvSt {
+    Free,
+    Ready,
+    Out,
+}
 const XSV_NONE = 18446744073709551615;
 
 var xsv_ready_once: u64;
 var xsv_slab: u64;                   // XSV_SLAB bytes: the records
 var xsv_rawa: u64;                   // XSV_RAWB bytes: the raw cells
-var xsv_st: [u64; XSV_N];             // XSV_FREE / XSV_READY / XSV_OUT
+var xsv_st: [XsvSt; XSV_N];           // XsvSt.Free / XsvSt.Ready / XsvSt.Out
 var xsv_try: [u64; XSV_N];            // retries so far
 var xsv_free: [u64; XSV_N];           // the free refs (a stack)
 var xsv_nfree: u64;
@@ -161,7 +165,7 @@ var xsv_n_snd: u64;                  // v0: senders the feed found
     return XSV_N - xsv_nfree;
 }
 
-// A free ref (XSV_OUT), or XSV_NONE when none is.
+// A free ref (XsvSt.Out), or XSV_NONE when none is.
 fn xsv_alloc() -> u64 {
     let n = xsv_nfree;
     if n == 0 || n > XSV_N {
@@ -173,13 +177,13 @@ fn xsv_alloc() -> u64 {
         return XSV_NONE;
     }
     xsv_nfree = n - 1;
-    xsv_st[r] = XSV_OUT;
+    xsv_st[r] = XsvSt.Out;
     xsv_try[r] = 0;
     return r;
 }
 
 fn xsv_release(r: u64) -> u64 {
-    if r >= XSV_N || xsv_st[r] != XSV_OUT {
+    if r >= XSV_N || xsv_st[r] != XsvSt.Out {
         return 0;
     }
     let n = xsv_nfree;
@@ -187,7 +191,7 @@ fn xsv_release(r: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    xsv_st[r] = XSV_FREE;
+    xsv_st[r] = XsvSt.Free;
     xsv_free[n] = r;
     xsv_nfree = n + 1;
     return 1;
@@ -195,12 +199,12 @@ fn xsv_release(r: u64) -> u64 {
 
 // An OUT ref onto the queue's tail.
 fn xsv_push(r: u64) -> u64 {
-    if r >= XSV_N || xsv_st[r] != XSV_OUT || wsub(xsv_qt, xsv_qh) >= XSV_N {
+    if r >= XSV_N || xsv_st[r] != XsvSt.Out || wsub(xsv_qt, xsv_qh) >= XSV_N {
         return 0;
     }
     xsv_q[xsv_qt & (XSV_N - 1)] = r;
     xsv_qt = wadd(xsv_qt, 1);
-    xsv_st[r] = XSV_READY;
+    xsv_st[r] = XsvSt.Ready;
     return 1;
 }
 
@@ -216,8 +220,8 @@ fn xsv_push(r: u64) -> u64 {
         c = c + 1;
         let r = xsv_q[xsv_qh & (XSV_N - 1)];
         xsv_qh = wadd(xsv_qh, 1);
-        if r < XSV_N && xsv_st[r] == XSV_READY {
-            xsv_st[r] = XSV_OUT;
+        if r < XSV_N && xsv_st[r] == XsvSt.Ready {
+            xsv_st[r] = XsvSt.Out;
             xe_st32(out + n * 4, r);
             n = n + 1;
         }
@@ -228,15 +232,16 @@ fn xsv_push(r: u64) -> u64 {
 fn xe_src_requeue(r: u64) -> u64 {
     if XSV_ADM == 1 {
         if xin_src_on() == 1 {
+            xsa_back(r);
             return xsa_requeue(r);
         }
     }
-    if r >= XSV_N || xsv_st[r] != XSV_OUT || wsub(xsv_qt, xsv_qh) >= XSV_N {
+    if r >= XSV_N || xsv_st[r] != XsvSt.Out || wsub(xsv_qt, xsv_qh) >= XSV_N {
         return 0;
     }
     xsv_qh = wsub(xsv_qh, 1);
     xsv_q[xsv_qh & (XSV_N - 1)] = r;
-    xsv_st[r] = XSV_READY;
+    xsv_st[r] = XsvSt.Ready;
     return 1;
 }
 
@@ -246,7 +251,7 @@ fn xe_src_drop(r: u64) -> u64 {
             return xsa_drop(r);
         }
     }
-    if r >= XSV_N || xsv_st[r] != XSV_OUT {
+    if r >= XSV_N || xsv_st[r] != XsvSt.Out {
         return 0;
     }
     xsv_n_drop = wadd(xsv_n_drop, 1);
@@ -261,7 +266,7 @@ fn xe_src_retry(r: u64) -> u64 {
             return xsa_retry(r);
         }
     }
-    if r >= XSV_N || xsv_st[r] != XSV_OUT {
+    if r >= XSV_N || xsv_st[r] != XsvSt.Out {
         return 0;
     }
     let t = wadd(xsv_try[r], 1);
@@ -271,6 +276,18 @@ fn xe_src_retry(r: u64) -> u64 {
         return 0;
     }
     return xsv_push(r);
+}
+
+// A sealed block's refs (xe_pipe.tl xe_fin_keep): with xe's intake,
+// admission learns its transactions' seen values (xe_src_adm.tl
+// xsa_sealed); nothing in the v0 feed.
+@span(refs, n * 4) fn xe_src_sealed(refs: u64, n: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            return xsa_sealed(refs, n);
+        }
+    }
+    return 0;
 }
 
 @span(refs, n * 4) fn xe_src_fin(refs: u64, n: u64) -> u64 {
@@ -339,7 +356,7 @@ var xsv_v0_pl: u64;
 // read: field 2 of a legacy transaction, 3 of a 0x01 or a Tempo 0x76, 4 of
 // a 0x02, 0x03 or 0x04.
 const XSV_GAS_UNKNOWN = 30000000;
-@span(p, n) fn xsv_v0_gas(p: u64, n: u64) -> u64 {
+@span(p, n) fn xsv_v0_gas(p: u64, n: u64) -> Gas {
     if n < 2 {
         return XSV_GAS_UNKNOWN;
     }
@@ -404,7 +421,7 @@ var xsv_v0_w: [u8; 32];
     if s >= MP_N {
         return 0;
     }
-    if pr_hs[s] == 1 && mp_st[s] == MP_OK && pr_from != 0 {
+    if pr_hs[s] == 1 && mp_st[s] == MpState.Ok && pr_from != 0 {
         mem_copy(r + XR_SENDER, wadd(pr_from, s * 32), 20);
         return 1;
     }
@@ -483,7 +500,7 @@ fn xe_src_v0_feed(max_us: u64) -> u64 {
     while c < MP_N && q < mp_tail fuel MP_N {
         c = c + 1;
         let s = mp_slot(q);
-        if mp_st[s] != MP_FREE {
+        if mp_st[s] != MpState.Free {
             let t = xsv_v0_take(q, s);
             if t == 2 {
                 xsv_n_full = wadd(xsv_n_full, 1);
@@ -521,7 +538,7 @@ fn xe_src_gone(r: u64) -> u64 {
         }
     }
     let s = mp_slot(q);
-    if mp_st[s] == MP_FREE || mem_eq(mp_hash_of(s), x + XR_HASH, 32) == 0 {
+    if mp_st[s] == MpState.Free || mem_eq(mp_hash_of(s), x + XR_HASH, 32) == 0 {
         return 1;
     }
     mh_enabled();
@@ -536,8 +553,9 @@ fn xe_src_gone(r: u64) -> u64 {
 fn xsv_v0_unpool(r: u64) -> u64 {
     let x = xe_src_rec(r);
     let s = mp_slot(load64(x + XR_POS));
-    if mp_st[s] != MP_FREE && mem_eq(mp_hash_of(s), x + XR_HASH, 32) == 1 {
+    if mp_st[s] != MpState.Free && mem_eq(mp_hash_of(s), x + XR_HASH, 32) == 1 {
         mp_drop(s);
     }
     return 0;
 }
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

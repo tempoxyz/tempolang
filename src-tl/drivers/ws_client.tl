@@ -576,7 +576,7 @@ var wc_dp: u64;
     return 0;
 }
 
-fn main() -> u64 {
+fn main() -> ! {
     wc_argv1();
     let port = 0;
     let i = 0;
