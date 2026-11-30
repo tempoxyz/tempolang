@@ -541,6 +541,8 @@ var sf_ijany: [u64; SF_IJ];
 var sf_ijcap: [u64; SF_IJ];
 @capacity(SF_IJ, drop) var sf_ijn: u64;
 var sf_lgl: [u8; SF_LOG];
+// Each entry's symbol's version when it was set (sf_rebase).
+var sf_lgv: [u64; SF_LOG];
 var sf_lglo: [u64; SF_LOG];
 var sf_lghi: [u64; SF_LOG];
 @capacity(SF_LOG, fatal) var sf_nlg: u64;
@@ -4792,12 +4794,40 @@ fn sf_set(s: u64, l: u64, lo: u64, hi: u64) -> u64 {
         fail_at(1, 0);
     }
     sf_lgl[sf_nlg] = sf_loc[s];
+    sf_lgv[sf_nlg] = sf_ver[s];
     sf_lglo[sf_nlg] = sf_vlo[s];
     sf_lghi[sf_nlg] = sf_vhi[s];
     sf_nlg = sf_nlg + 1;
     sf_loc[s] = l;
     sf_vlo[s] = lo;
     sf_vhi[s] = hi;
+    return 0;
+}
+
+// After sf_undo(m) from log top nl, in a walk with @ensures clauses
+// (tl0c/ensures.tl): the entries m..nl were the then block's, so each
+// symbol whose version it moved gets a fresh one. The else path holds the
+// values from before the if, so no fact keyed to a then block version
+// (a store's exact change, a copy, an open when-clause) reaches it.
+@total fn sf_rebase(m: u64, nl: u64) -> u64 {
+    if es_cur == 0 {
+        return 0;
+    }
+    let k = m;
+    while k < nl && k < SF_LOG fuel SF_LOG {
+        let s = sf_lgs[k];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        let v = sf_ver[s];
+        if v != sf_lgv[k] {
+            if v >= T0_U64_MAX - 1 {
+                fail_at(1, 0);
+            }
+            sf_ver[s] = v + 1;
+        }
+        k = k + 1;
+    }
     return 0;
 }
 
@@ -7492,7 +7522,12 @@ fn sf_stmt() -> u64 {
                     // "return G[I];": the element's cell fact.
                     rs = es_crs(s0);
                 }
-                es_ret(tok_line[s0], sf_rlo, sf_rhi, rs);
+                // A return past a statement that leaves (a call of a
+                // function that never returns, as "rt_fatal(99); return 0;")
+                // is not reached: it owes no clause.
+                if sf_dead == 0 {
+                    es_ret(tok_line[s0], sf_rlo, sf_rhi, rs);
+                }
             }
         } else {
             rg_rbad = 1;
@@ -7506,7 +7541,9 @@ fn sf_stmt() -> u64 {
             rg_rnone(tok_line[c_tl]);
             sf_crlo = 0;
             sf_crhi = T0_U64_MAX;
-            es_ret(tok_line[c_tl], 0, T0_U64_MAX, SF_NONE);
+            if sf_dead == 0 {
+                es_ret(tok_line[c_tl], 0, T0_U64_MAX, SF_NONE);
+            }
         }
         sf_lastx = 1;
         return sf_sadd(sf_unit, sf_ecost);
@@ -8023,6 +8060,7 @@ fn sf_if() -> u64 {
     let ce = sf_find_p(tp, P_LB);
     let b = sf_ijn;
     let k = sf_ij_push(st, sf_if_end(ce));
+    es_ij_init(b, k);
     sf_ecost = 0;
     sf_val(sf_expr(1));
     let c = sf_sadd(sf_unit, sf_ecost);
@@ -8032,6 +8070,7 @@ fn sf_if() -> u64 {
     let pv = sf_npv;
     let p0 = sf_npm;
     let pb = sf_pm_save(p0);
+    let efr = es_if_save();
     sf_assume(cs, ce, 1);
     es_cond(cs, ce, 1);
     let ct = sf_block_d(dep - 1);
@@ -8040,6 +8079,7 @@ fn sf_if() -> u64 {
     let te = tp;
     if tx == 0 {
         sf_ij_take(b, k);
+        es_ij_take(b, k);
     }
     let p1 = sf_npm;
     let pt = sf_pm_save(p1);
@@ -8061,8 +8101,12 @@ fn sf_if() -> u64 {
     }
     let jlo = cy_jlo;
     let jhi = cy_jhi;
+    let nl = sf_nlg;
     sf_undo(m);
     sf_nrl = rm;
+    // The else path starts from the state before the then block.
+    sf_rebase(m, nl);
+    es_if_else(efr);
     let ce2 = 0;
     let has_else = 0;
     let ex = 0;
@@ -8076,6 +8120,7 @@ fn sf_if() -> u64 {
             ex = sf_ifx;
             edv = sf_ifdv;
             sf_ij_take(b, k);
+            es_ij_take(b, k);
             jx = 0;
         } else {
             ce2 = sf_block_d(dep - 1);
@@ -8083,6 +8128,7 @@ fn sf_if() -> u64 {
             edv = sf_dvx;
             if sf_lastx == 0 {
                 sf_ij_take(b, k);
+                es_ij_take(b, k);
             }
             cy_jlo = jlo;
             cy_jhi = jhi;
@@ -8101,6 +8147,7 @@ fn sf_if() -> u64 {
         sf_assume(cs, ce, 0);
         es_cond(cs, ce, 0);
         sf_ij_take(b, k);
+        es_ij_take(b, k);
         if jx != 0 {
             cy_jlo = jlo;
             cy_jhi = jhi;
@@ -8133,6 +8180,8 @@ fn sf_if() -> u64 {
         fail_at(1, 0);
     }
     sf_ij_put(b, k);
+    es_ij_put(b, k);
+    es_if_done(efr);
     sf_ijn = b;
     if jx != 0 && jlo <= jhi && sf_loc[jx - 1] != 0 {
         sf_set(jx - 1, 1, jlo, jhi);

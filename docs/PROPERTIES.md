@@ -253,6 +253,22 @@ a number or const).
   are narrowed to the clause, a relation between a global and an argument
   is kept, and a global the clause keeps (`g == old(g)`) keeps the
   caller's facts across the call.
+- Paths, copies and joins: a return past a statement that leaves on the
+  same path (`exit`, or a call of a function declared `-> !`, as in
+  `rt_fatal(99); return 0;`) is not reached and owes no clause. After
+  `let j = g;` (or `j = g;`) with no store to g since, j == g is kept as two
+  relations, so `g = j + 1;` keeps the exact change `g == old(g) + 1` and a
+  comparison on j narrows g; `g1 = g2;` keeps `g1 == g2` while neither is
+  stored again or clobbered by a call (the callee's `@modifies` or the
+  program's store map decides), and an if condition `g1 == g2` (an atom of
+  its `&&`) gives it in the branch. `g = v;` where `g <= v` is known (the
+  max ratchet `if v > g { g = v; }`) keeps `g >= old(g)`, and at an if's
+  end a global keeps `g >= old(g)`, `g <= old(g)` or its exact change when
+  every branch that reaches the end had it. The else path starts from the
+  state before the then block: nothing the then block learned (an exact
+  change, a copy, an open when-clause) reaches it, which closes a false
+  proof where an else branch's return took the then block's
+  `g = g + 1;` as its own.
 - Array elements (cell terms): `g[x]` is element x of an array global g
   of integers (any unit) at the return, x a parameter (its value on entry),
   a number or a const; `old(g[x])`, `old(g[x]) + K` and `old(g[x]) - K` are
@@ -287,14 +303,23 @@ a number or const).
 Tests: tests/safety/ok_ensures, ok_ensures_delta, ok_ensures_cell,
 reject_ensures_cell_{value,index,after,call,term} and
 reject_{ensures_path,ensures_old,ensures_delta,ensures_term,modifies,modifies_addr},
+ok_ensures_{dead,copy,copy_cap,ratchet,gcopy} and
+reject_ensures_{dead,copy,copy_stale,ratchet,gcopy,else},
 tests/tl0/ensures and ensures_reject. On the node: np_lg_init
 (`np_lg_kn == 0`, and a `@modifies` of the glue state it sets) and np_lg_mint
 in node/pc_tip20.tl, and rpc_pool.tl's pl_free_slot, pl_put and pl_remove
 counters, and exec/state.tl's nonce accessors (acct_nonce: `result ==
-sx_nonce[i]`, acct_set_nonce and sx_set_nonce: `sx_nonce[i] == n`);
-bugrev/lg_mint_rw_owed (130), bugrev/lg_init_hidden_store (131),
-bugrev/sx_set_nonce_plus1 and bugrev/acct_set_nonce_index (130) put
-plausible bugs back into them.
+sx_nonce[i]`, acct_set_nonce and sx_set_nonce: `sx_nonce[i] == n`); exec/state.tl's jr_push (`jr_n == old(jr_n) + 1 when
+result != 0`, through its copy `let j = jr_n;`) and sx_tx_begin
+(`result == 0 && jr_n == 0 && sx_refund == 0`, its `rt_fatal(99); return 0;`
+paths unreached), node/propose.tl's pr_build_retry (`pr_gas == imp_b_gas
+when result == 0`), node/import.tl's imp_lanes_end (`imp_lane_np_gas_max >=
+old(imp_lane_np_gas_max)`, the max ratchet) and imp_hf_at
+(`imp_hf_c_gen == imp_hf_gen`: the cache hit's condition and the fill's
+copy); bugrev/lg_mint_rw_owed (130), bugrev/lg_init_hidden_store (131),
+bugrev/sx_set_nonce_plus1, bugrev/acct_set_nonce_index,
+bugrev/jr_push_copy_kept, bugrev/build_retry_gas_kept and
+bugrev/lane_max_lowered (130) put plausible bugs back into them.
 
 Gas and fork state on the node path (each proven on every validator
 build, modular per function, from the walk's intervals and relations; none
@@ -401,9 +426,11 @@ trips):
 - jr_push: `@ensures(jr_n >= 1 when result != 0)` and
   `@modifies(jr_k, jr_a, jr_b, jr_n, sx_dln, sx_dlen)`: a push that returns
   its entry's address has moved the counter past an entry, and it stores no
-  global but the journal and the dirty lists' fill counters. (The `when`
-  leaves out the full journal's `rt_fatal(94); return 0;`: ensures.tl still
-  visits a return after a call to a `-> !` function.)
+  global but the journal and the dirty lists' fill counters. With its copy
+  `let j = jr_n;` it also states `@ensures(jr_n == old(jr_n) + 1 when
+  result != 0)` (the exact change through a copy of a global, above); the
+  full journal's `rt_fatal(94); return 0;` is a return the walk no longer
+  visits.
 - jr_revert: `@ensures(result == 0)` and `@modifies(jr_n, sx_nonce,
   sx_code, sx_clen, sx_warm, sx_live, sx_new, sx_dead, sx_touch, sx_refund,
   sx_cmask, tp_cc, tp_reg)`: a revert, with everything it calls (sx_unmask,
@@ -423,19 +450,14 @@ Caveats, and what proving more would need:
   is arena bytes written by w_copy and sx_ef_set; `@modifies` frames bytes
   only through a function's `@span` parameters and jr_revert has none, so
   it says nothing about which of those bytes a revert writes.
-- The counter is not proven. `jr_n == snap when old(jr_n) >= snap` and
-  `jr_n == old(jr_n) when old(jr_n) <= snap` on jr_revert, and
-  `jr_n == old(jr_n) + 1` on jr_push, all fail (130): the walk keeps no
-  equality between `let j = jr_n;` and jr_n (so even `jr_n <= snap` fails
-  at the loop's early return), it has no loop invariant over trips (`jr_n
-  >= snap`), the fall off after the SX_JMAX-fuel loop knows nothing of
-  jr_n, and an exact change is kept only for a store written `g = g + K;`
-  while jr_push stores `jr_n = j + 1;`. Writing the code in the shapes the
-  walk follows (`if jr_n <= snap`, `jr_n = jr_n - 1;`) changes the
-  node's code (a toy of the loop compiles to a different ELF) and still
-  fails at the fall off, so the code stays. It would take local-to-global
-  equalities and a fuel loop's invariant (`c + jr_n == old(jr_n)`). So a
-  revert loop that stops one entry early is not caught.
+- jr_revert's counter is not proven. `jr_n == snap when old(jr_n) >= snap`
+  and `jr_n == old(jr_n) when old(jr_n) <= snap` fail (130): the walk now
+  keeps `let j = jr_n;` equal to jr_n, but the loop stores `jr_n = j;`
+  after `j = j - 1;` on every trip, it has no loop invariant over trips
+  (`jr_n >= snap`), and the fall off after the SX_JMAX-fuel loop knows
+  nothing of jr_n. It would take a fuel loop's invariant
+  (`c + jr_n == old(jr_n)`). So a revert loop that stops one entry early is
+  not caught. (jr_push's `jr_n == old(jr_n) + 1` is proven now.)
 - Not proven: that each popped entry's old value goes back to the place it
   names. That needs terms for the journal's contents and a quantifier over
   the popped range: for every j in [snap, old(jr_n)), newest first,
@@ -444,10 +466,9 @@ Caveats, and what proving more would need:
   32-byte word at `jr_w + 32 * j` on entry. Array-element terms (`g[x]`,
   `old(g[x])`) name one entry; the range needs the quantifier, which the
   fragment does not have.
-- sx_tx_begin states nothing: its `jr_n = 0;` and `sx_refund = 0;` hold
-  at its normal returns, but its dirty-list loops' `rt_fatal(99); return
-  0;` are returns the walk visits with no fact about jr_n, and every path
-  returns 0, so no `when` sets them apart.
+- sx_tx_begin: `@ensures(result == 0 && jr_n == 0 && sx_refund == 0)`.
+  Its dirty-list loops' `rt_fatal(99); return 0;` are returns after a call
+  that never returns, which the walk no longer visits.
 
 bugrev/jr_push_no_bump (130), bugrev/tx_end_journal_kept (130) and
 bugrev/jr_revert_gone_store (131) plant a bug against each clause

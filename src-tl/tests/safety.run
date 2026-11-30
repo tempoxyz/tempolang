@@ -741,6 +741,30 @@ build0 < tests/safety/ok_ensures_delta.tl
 !1 check0 < tests/safety/reject_ensures_old.tl => tests/safety/reject_ensures_old.report
 !1 build0 < tests/safety/reject_ensures_term.tl => tests/safety/reject_ensures_term.out
 !1 check0 < tests/safety/reject_ensures_term.tl => tests/safety/reject_ensures_term.report
+# Dead returns, copies of globals, max ratchets, global-to-global copies
+# and the else path of an if (tl0c/ensures.tl).
+check0 < tests/safety/ok_ensures_dead.tl => tests/safety/ok_ensures_dead.report
+build0 < tests/safety/ok_ensures_dead.tl
+!1 build0 < tests/safety/reject_ensures_dead.tl => tests/safety/reject_ensures_dead.out
+!1 check0 < tests/safety/reject_ensures_dead.tl => tests/safety/reject_ensures_dead.report
+check0 < tests/safety/ok_ensures_copy.tl => tests/safety/ok_ensures_copy.report
+build0 < tests/safety/ok_ensures_copy.tl
+check0 < tests/safety/ok_ensures_copy_cap.tl => tests/safety/ok_ensures_copy_cap.report
+build0 < tests/safety/ok_ensures_copy_cap.tl
+!1 build0 < tests/safety/reject_ensures_copy.tl => tests/safety/reject_ensures_copy.out
+!1 check0 < tests/safety/reject_ensures_copy.tl => tests/safety/reject_ensures_copy.report
+!1 build0 < tests/safety/reject_ensures_copy_stale.tl => tests/safety/reject_ensures_copy_stale.out
+!1 check0 < tests/safety/reject_ensures_copy_stale.tl => tests/safety/reject_ensures_copy_stale.report
+check0 < tests/safety/ok_ensures_ratchet.tl => tests/safety/ok_ensures_ratchet.report
+build0 < tests/safety/ok_ensures_ratchet.tl
+!1 build0 < tests/safety/reject_ensures_ratchet.tl => tests/safety/reject_ensures_ratchet.out
+!1 check0 < tests/safety/reject_ensures_ratchet.tl => tests/safety/reject_ensures_ratchet.report
+check0 < tests/safety/ok_ensures_gcopy.tl => tests/safety/ok_ensures_gcopy.report
+build0 < tests/safety/ok_ensures_gcopy.tl
+!1 build0 < tests/safety/reject_ensures_gcopy.tl => tests/safety/reject_ensures_gcopy.out
+!1 check0 < tests/safety/reject_ensures_gcopy.tl => tests/safety/reject_ensures_gcopy.report
+!1 build0 < tests/safety/reject_ensures_else.tl => tests/safety/reject_ensures_else.out
+!1 check0 < tests/safety/reject_ensures_else.tl => tests/safety/reject_ensures_else.report
 !1 build0 < tests/safety/reject_modifies.tl => tests/safety/reject_modifies.out
 !1 check0 < tests/safety/reject_modifies.tl => tests/safety/reject_modifies.report
 !1 build0 < tests/safety/reject_modifies_addr.tl => tests/safety/reject_modifies_addr.out
