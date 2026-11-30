@@ -1,20 +1,16 @@
 // Command-line helpers for src-tl/net drivers (after rt.tl, lib/mem.tl and
 // sys.tl).
 //   na_hex_s(i, dst, dn) -> bytes argument i as hex into dn bytes ("-" is empty)
-//   na_hex_key(i, dst, dn)  na_hex_s for a secret key (its text in na_k)
+//   na_hex_key(i, dst, dn)  na_hex_s for a secret key (decoded as a secret)
 //   na_hexd(c) / na_hexc(d) / na_unhex(s, n, dst, dn)   branch-free hex digits
 //   na_num(i) -> u64              decimal argument i
 //   na_ip(i) -> u32 a.b.c.d as (a<<24)|(b<<16)|(c<<8)|d
 //   na_eputs(s, n) / na_enum(v) / na_eflush()   diagnostics on stderr
 
 var na_a: [u8; 4096];
-// A key argument's text (na_hex_key): secret, so its decode is held to the
-// constant-time rules (crypto/cttaint.tl).
-// ct-secret
-var na_k: [u8; 4096];
 var na_e: [u8; 4096];
 // The world seam of the arguments (tl0c/det.tl).
-world net_args { env: na_arg, na_karg; }
+world net_args { env: na_arg; }
 
 @range(4096) var na_en: u64;
 // na_enum's digits, the last one at na_dg[19]
@@ -23,11 +19,6 @@ var na_dg: [u8; 20];
 // Argument i into na_a: its length (at most 4095).
 @trusted("argv: copies argument i into na_a[0..4095)") fn na_arg(i: u64) -> u64 {
     return argv(i, na_a, 0, 4095);
-}
-
-// Argument i into na_k (a key's text): its length (at most 4095).
-@trusted("argv: copies argument i into na_k[0..4095)") fn na_karg(i: u64) -> u64 {
-    return argv(i, na_k, 0, 4095);
 }
 
 // Hex digit c (a byte), branch-free (key text goes through it: no branch or
@@ -107,15 +98,22 @@ fn na_dec(v: u64, c: u64) -> u64 {
     return na_hex_n(mem_sl(bufaddr(na_a), 4096, 0, n), n, dst, dn);
 }
 
-// na_hex_s for a secret key (the validator's or the node's): argument i's
-// text is read into na_k and decoded branch-free.
+// na_hex_s for a secret key (a signing key): argument i decoded by
+// na_unhex_key, where its text is a declared secret.
 @span(dst, dn) fn na_hex_key(i: u64, dst: u64, dn: u64) -> u64 {
-    let n = na_karg(i);
+    let n = na_arg(i);
     if n > 4095 {
         rt_fatal(70);
         return 0;
     }
-    return na_hex_n(mem_sl(bufaddr(na_k), 4096, 0, n), n, dst, dn);
+    return na_unhex_key(mem_sl(bufaddr(na_a), 4096, 0, n), n, dst, dn);
+}
+
+// na_hex_n on a key's text (n bytes at s): the text is secret, so the
+// decode is held to the constant-time rules (crypto/cttaint.tl).
+// ct-secret: s
+@span(s, n, dst, dn) fn na_unhex_key(s: u64, n: u64, dst: u64, dn: u64) -> u64 {
+    return na_hex_n(s, n, dst, dn);
 }
 
 // The n / 2 bytes of the hex text at s (n bytes) into dst (dn bytes): their
