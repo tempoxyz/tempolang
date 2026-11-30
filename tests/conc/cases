@@ -215,6 +215,12 @@ xsg_drop xstage 1 3 1 1 0
 xsg_pb1 xstage 4 3 1 0 1
 xsg_np2 xstage 5 2 2 0 1
 xsg_drop_pb1 xstage 4 3 1 1 1
+# fixed: two drops before a stage looks (2 back to 1, then 4 back to 3,
+# DROP 2 on XSG_NB 8) leave both 2 and 4 abandoned: xsg_drop marks every
+# epoch it abandons (xsg_dropped), where the last drop's words alone named
+# only 4 and a stage kept epoch 2 (check 4)
+xsg_drop2 xstage_nb8 1 3 1 2 0
+xsg_drop2_pb1 xstage_nb8 4 3 1 2 1
 # planted: xsg_done without its wake
 !deadlock xsg_done_nowake xstage_nowake 1 3 1 0 1
 # fixed: a stage process that dies halts L (XSG_HALT, the crash these
