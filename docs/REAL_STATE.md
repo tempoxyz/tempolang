@@ -6,6 +6,29 @@ tempolang against Rust tempo (reth v1.19.0, `Tempo Version: 1.19.0`) on bloated
 state: the same dump imported by both, then node startup and sustained txgen
 load on one lone validator each.
 
+## xe over disk3 at its defaults (TL_XE_SRC=0 TL_V3_PF=4), main 68ca7088: 10 and 75 GiB, cold-heavy, TL_RPCW=6, the chain's import (2026-11-30)
+
+One m4-metal-large (EPYC 9254, clock gate passed: 8 busy cores at 4,060 MHz), stage100 load, CPUS=0-7, MEM_CAP=24G,
+COLD=1; 150k offered with TXGEN_PIPES=4 TXGEN_CPUS=8-23 LOAD_ACCOUNTS=1250 --max-pending 0. The xe bundle ran at its
+front defaults (read back from the node's environ). L's per-stage table from these runs is
+[docs/engine/xe_d3_budget.md](engine/xe_d3_budget.md).
+
+| run | xe over disk3 | disk3 default | |
+|---|---|---|---|
+| bloat10gf 150k, cold phase (60 s) | **54,103 [52,680, 54,440, 54,103]**, blocks of ~16.5k every 293 ms | 45,003 (N=1) | +20% |
+| same, TL_RPCW=6 | 54,241, 54,663 | | no gain |
+| bloat75gf 150k, cold / warm phase (90 s each, N=1) | 52,418 / **35,321** | 43,697 / 44,814 | +20% cold, **-21% warm** |
+| bloat75gf WORKLOAD=cold 50k (N=1) | 1,841 cold (84.9 KB device read per tx); the warm phase reported no rate | (2,454 / 2,129 at 8ca14e00, f049e15b's box) | |
+
+- No OOM and no node exit in any run; every cgroup peak is the 24 GiB cap (page cache included).
+- The chain's import by a full validator (scripts/engine/xe_box.sh verify over a tempolang@mem import of bloat10gf, the
+  load's LOAD_CHAIN of blocks 1..695): exit 62 at block 0, as xe in memory's chains (its synthesis of block 0). No
+  xe-over-disk3 throughput is verified until that passes.
+- At 150k the leader is busy ~40%: a 120 ms build (execution 91, root 19, seal 26) then ~160 ms of pacing per block;
+  the senders' answered rate caps the run, not L.
+- 75 GiB warm and the cold-heavy load regress against disk3; with the verify failure and xe's pipeline proposing only on
+  a lone validator (xe/xe_glue.tl: more validators keep the old path), disk3's default stays disk3's own validator.
+
 ## Where xe over disk3 beats disk3, and x3 in disk3's validator with disk3's intake: +20.5% at 150k (2026-11-29)
 
 **Profile** (main 335d47ea, one m4-metal-large at 4,060 MHz, bloat10gf, cold phase, DURATION=60, CPUS=0-7,
