@@ -61,12 +61,14 @@
 // XIN_GEN slots for the general records it pools from its mempool (xe_adm.tl
 // xe_adm_part: two admissions over one slab, never the same slot) and frees
 // those itself. Admission's state reads come from what the leader publishes
-// (src-tl/xe/xe_seam_node.tl's caches: seen values of its sealed blocks,
-// balances by account index, token policies; its head's facts on the
+// (src-tl/xe/xe_seam_node.tl's caches: balances by account index, token
+// policies; its head's facts on the
 // control page): a record whose sender's balance is not published yet waits
 // in its ring (later records of that worker behind it) and the leader fills
 // it at its next step, asked on a request ring; the leader refreshes each
-// finalized ref's sender before it gives the ref back. A transaction today's
+// finalized ref's sender before it gives the ref back, marking it finalized
+// (XIN_FINC) so admission puts its seen value in its own seen table as it
+// frees it (xin_fins). A transaction today's
 // path decided before (refused here for a reason pl_admit may not share) goes
 // there again (XadRej.Fwd), so its answer stays pl_admit's. The head's facts the hot shape takes
 // (chain id, gas constants) go from admission to the workers on a shared
@@ -100,6 +102,8 @@ const XIN_AIDLE = 2048;        // passes in a row with nothing after which it sl
 const XIN_ANAPL = 1000000;     // (an idle node's admission wakes 1,000 times a second, not 20,000)
 const XIN_FWN = 65536;         // admission's process: transactions it sent today's path (direct-mapped)
 const XIN_FWM = 65535;
+const XIN_FINC = 2147483648;   // a fin ring word's bit 31: its ref was finalized (included), else dropped (refs < 2^19, XAD_PMAX)
+const XIN_C_AS = 2816;         // control page: admission's process's seen cells put, overwritten early (2 words)
 
 var xin_on: u64;               // 1: the rings exist (xin_init ran)
 var xin_k: u64;                // workers with rings
@@ -1146,7 +1150,12 @@ fn xin_drain() -> u64 {
     return total;
 }
 
-// The fin ring's refs (finalized or dropped by the leader) freed.
+// The fin ring's refs (finalized or dropped by the leader) freed. In
+// admission's own process a finalized one (XIN_FINC) first puts its
+// transaction's seen value (replay key -> valid_before) in the seen table
+// its seen checks read (xe_seam_node.tl xe_adm_seen): until the ref is
+// freed its pending cell refuses a repeat, from then on the seen value
+// does, with nothing between (this process alone writes both).
 fn xin_fins() -> u64 {
     let c = xq_cons(xin_fq, 5);
     let f = xq_peek(c, XIN_QN);
@@ -1154,9 +1163,22 @@ fn xin_fins() -> u64 {
         return 0;
     }
     let n = xq_full_n(f);
+    let t = bufaddr(xin_tmp4);
     let j = 0;
     while j < n && j < XIN_QN fuel XIN_QN {
-        xin_n_fin = wadd(xin_n_fin, xe_adm_fin(xq_at(c, f, j, 4), 1));
+        let w = xe_ld32(xq_at(c, f, j, 4));
+        let r = w & XAD_PMK;
+        xe_st32(mem_sl(t, 8, 0, 4), r);
+        let k = xe_adm_fin(mem_sl(t, 8, 0, 4), 1);
+        xin_n_fin = wadd(xin_n_fin, k);
+        // (a freed slot's record stays as it was until this process pools
+        // another transaction in it)
+        if k == 1 && (w & XIN_FINC) != 0 && xin_role == 3 {
+            let x = xe_adm_rec(r);
+            if (xr_flags(x) & XR_F_SENDER) != 0 {
+                xsn_kv_put(XSN_T_SEEN, x + XR_SEEN, load64(x + XR_VB), xad_now);
+            }
+        }
         j = j + 1;
     }
     xq_rel(c, f, n);
@@ -1529,8 +1551,9 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
     if ap == 1 {
         // admission's process: cpu + 1, records that waited for a balance,
         // sent today's path again, asks (dropped), the leader's fills on
-        // asks, refreshes at finalization, token reads, seen cells put,
-        // taken back, overwritten early, its passes, sleeps, page faults
+        // asks, refreshes at finalization, token reads, key table cells
+        // put (admission's seen values, the leader's mempool hashes), taken
+        // back, overwritten early (both), its passes, sleeps, page faults
         na_eputs(bufaddr(xin_m_ap), 61);
         na_enum(xin_sv(1, 12, 0));
         na_eput(47);
@@ -1548,11 +1571,11 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
         na_eput(47);
         na_enum(xsn_count(4));
         na_eput(47);
-        na_enum(xsn_count(5));
+        na_enum(wadd(xsn_count(5), load64(mem_sl(xin_ctlp(), 4096, XIN_C_AS, 8))));
         na_eput(47);
         na_enum(xsn_count(6));
         na_eput(47);
-        na_enum(xsn_count(7));
+        na_enum(wadd(xsn_count(7), load64(mem_sl(xin_ctlp(), 4096, XIN_C_AS + 8, 8))));
         na_eput(47);
         na_enum(xin_sv(1, 10, 0));
         na_eput(47);
@@ -1711,6 +1734,8 @@ fn xin_apub() -> u64 {
     store64(c + XIN_C_A + 88, xin_n_nap);
     store64(c + XIN_C_A + 96, xin_acpu);
     store64(c + XIN_C_A + 112, xin_abusy);
+    store64(c + XIN_C_AS, xsn_count(5));
+    store64(c + XIN_C_AS + 8, xsn_count(7));
     if (xin_n_pass & 1023) == 0 {
         store64(c + XIN_C_A + 104, wsub(xo_faults(), xin_f0));
     }
@@ -1865,7 +1890,7 @@ fn xin_lfill() -> u64 {
         let w = load64(e);
         let a = mem_sl(e, XSN_RQE, 8, 20);
         if (w & 255) == XSN_RK_BAL {
-            xsn_bal_fill(w >> 8, a, xin_lhd, 0);
+            xsn_bal_fill(w >> 8, a, xin_lhd, 0, 0);
         } else if (w & 255) == XSN_RK_TOK {
             xsn_tok_add(a);
         }
@@ -1915,12 +1940,19 @@ fn xin_lref(r: u64) -> u64 {
         return 0;
     }
     // the sender's index in admission's account index (shared, its one
-    // writer admission's process; a reader here is safe): not the
-    // record's XR_IDX, which TL_XE=3's x3_prep overwrites with its own
-    // index. A sender admission admitted is in the index's cells (one in
-    // its stash has no cell and goes today's path).
+    // writer admission's process): the record's own XR_IDX, which
+    // admission wrote, when xi's indexes are that index (xe_idx.tl xi_ax:
+    // TL_XE=3's x3_prep keeps it, and any index xi gives is the same
+    // one); else (xi's own indexes overwrite it) found in the index. A
+    // sender admission admitted is in the index's cells (one in its stash
+    // has no cell and goes today's path).
     let x = xe_src_rec(r);
-    let si = xai_find(x + XR_SENDER);
+    let si = XAI_NONE;
+    if xi_ax == 1 {
+        si = xr_sender_idx(x);
+    } else {
+        si = xai_find(x + XR_SENDER);
+    }
     if si >= XAD_NOIX {
         return 0;
     }
@@ -1930,32 +1962,10 @@ fn xin_lref(r: u64) -> u64 {
     }
     xin_rfk[h] = wadd(si, 1);
     xin_rfs[h] = xin_lstep_n;
-    xsn_bal_fill(si, x + XR_SENDER, xin_lhd, 1);
+    // its balances key: xi's record of the account holds it (XA_BKEY)
+    // once the kernel met it; else xsn_bal_fill hashes it
+    xsn_bal_fill(si, x + XR_SENDER, xin_lhd, 1, xi_bkey(si));
     return 1;
-}
-
-// The leader, at a seal (xe_pipe.tl xe_fin_keep): the seen values of the
-// block's transactions admission admitted, for its seen checks.
-@span(refs, n * 4) fn xin_lsealed(refs: u64, n: u64) -> u64 {
-    if xin_role != 1 || xin_aon != 1 {
-        return 0;
-    }
-    let now = 0;
-    if imp_env != 0 {
-        now = load64(imp_env_m() + BE_TIMESTAMP);
-    }
-    let i = 0;
-    while i < n && i < XIN_QN fuel XIN_QN {
-        let r = xe_ld32(refs + i * 4) & XAD_PMK;
-        if r < xin_alo {
-            let x = xe_src_rec(r);
-            if (xr_flags(x) & XR_F_SENDER) != 0 {
-                xsn_kv_put(XSN_T_SEEN, x + XR_SEEN, load64(x + XR_VB), now);
-            }
-        }
-        i = i + 1;
-    }
-    return 0;
 }
 
 // The leader: its head's timestamp (s), 0 before it has one.
@@ -1964,19 +1974,6 @@ fn xin_lts() -> u64 {
         return 0;
     }
     return load64(imp_env_m() + BE_TIMESTAMP);
-}
-
-// The leader: admission's ref r back on its queue (its block not
-// finalized): its seen value, if put, taken back.
-fn xin_lback(r: u64) -> u64 {
-    if xin_role != 1 || xin_aon != 1 || r >= xin_alo {
-        return 0;
-    }
-    let x = xe_src_rec(r);
-    if (xr_flags(x) & XR_F_SENDER) != 0 {
-        xsn_kv_del(XSN_T_SEEN, x + XR_SEEN);
-    }
-    return 0;
 }
 
 // The leader, once a second: admission's process still runs (it is this

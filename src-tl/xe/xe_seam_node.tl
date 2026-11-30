@@ -12,10 +12,11 @@
 // process (the leader, which holds the state) publishes in shared memory,
 // each block of it with one writer, the leader, and a sequence word (odd
 // while written) that a reader checks before and after:
-//   seen     the seen values of the transactions in the leader's sealed
-//            blocks (xsn_seen_put at each seal, xsn_seen_del when a block's
-//            refs go back to the queue): replay key -> valid_before, 3
-//            cells a bucket, XSN_SB buckets; a key with no cell reads 0
+//   seen     the seen values of the transactions admission admitted that
+//            the leader finalized: admission's process puts each as it
+//            frees the ref (xe_in.tl xin_fins; its one writer and reader):
+//            replay key -> valid_before, 3 cells a bucket, XSN_SB buckets;
+//            a key with no cell reads 0
 //   balance  per account index (admission's xe_aix.tl index): the code
 //            check and pathUSD balance xsn_bal_read gives, and the head
 //            number it was read at; filled on admission's ask (the request
@@ -104,7 +105,8 @@ var xsn_miss: u64;
 // these reads.
 
 // The committed seen[replay hash] at the NonceManager slot (32 bytes):
-// its value, or 2^64 - 1 when it is wider or unreadable.
+// its value, or 2^64 - 1 when it is wider or unreadable. In admission's
+// own process: the seen table's (finalized transactions it admitted).
 @span(slot, 32) fn xe_adm_seen(slot: u64) -> u64 {
     if xsn_ap == 1 {
         return xsn_kv_get(XSN_T_SEEN, slot);
@@ -126,6 +128,12 @@ var xsn_miss: u64;
 // 0, or XadRej.Acct when the sender has code or a read failed. The state's
 // reads: the account (no code), then balances[a].
 @span(a, 20, out, 16) fn xsn_bal_read(a: u64, out: u64) -> u64 {
+    return xsn_bal_read_k(a, 0, out);
+}
+
+// xsn_bal_read with balances[a]'s slot at bk (32 bytes, xe_idx.tl's
+// XA_BKEY for a), or hashed here when bk is 0.
+@span(a, 20, out, 16) fn xsn_bal_read_k(a: u64, bk: u64, out: u64) -> u64 {
     store64(out, 0);
     store64(out + 8, 0);
     if xsn_ready == 0 {
@@ -140,20 +148,24 @@ var xsn_miss: u64;
         return XadRej.Acct;
     }
     // balances[a]: keccak(pad32(a) || pad32(HD_T20_BALANCES))
-    let mb = bufaddr(xsn_mb);
-    let i = 0;
-    while i < 8 fuel 8 {
-        store64(mb + 8 * i, 0);
-        i = i + 1;
-    }
-    i = 0;
-    while i < 20 fuel 20 {
-        store8(mb + 12 + i, load8(a + i));
-        i = i + 1;
-    }
-    store8(mb + 63, HD_T20_BALANCES);
     let sl = bufaddr(xsn_sl);
-    keccak256(mb, 64, sl);
+    if bk != 0 {
+        mem_copy(sl, bk, 32);
+    } else {
+        let mb = bufaddr(xsn_mb);
+        let i = 0;
+        while i < 8 fuel 8 {
+            store64(mb + 8 * i, 0);
+            i = i + 1;
+        }
+        i = 0;
+        while i < 20 fuel 20 {
+            store8(mb + 12 + i, load8(a + i));
+            i = i + 1;
+        }
+        store8(mb + 63, HD_T20_BALANCES);
+        keccak256(mb, 64, sl);
+    }
     let v = bufaddr(xsn_v);
     if tp_if_sload(bufaddr(xsn_path), sl, v) != IfRes.Ok {
         return XadRej.Acct;
@@ -525,7 +537,7 @@ var xsn_n_askd: u64;
 var xsn_n_fill: u64;           // the leader: cells filled on asks, refreshed at finalization, tokens read
 var xsn_n_ref: u64;
 var xsn_n_tok: u64;
-var xsn_n_put: u64;            // the leader: seen cells put, taken back
+var xsn_n_put: u64;            // this process's key table cells put, taken back
 var xsn_n_del: u64;
 var xsn_n_ev: u64;             // seen cells overwritten before their expiry
 
@@ -623,9 +635,9 @@ fn xsn_ap_on() -> u64 {
     return 0;
 }
 
-// The leader: table t's value for slot's key = vb, in its bucket (the
-// key's cell, else an empty or expired one at now, else the one expiring
-// first).
+// Table t's one writer (XSN_T_SEEN admission's process, XSN_T_MP the
+// leader): its value for slot's key = vb, in its bucket (the key's cell,
+// else an empty or expired one at now, else the one expiring first).
 @span(slot, 32) fn xsn_kv_put(t: u64, slot: u64, vb: u64, now: u64) -> u64 {
     if xsn_kv_on(t) == 0 {
         return 0;
@@ -668,8 +680,8 @@ fn xsn_ap_on() -> u64 {
     return 0;
 }
 
-// The leader: table t's cell of slot's key, if any, back to 0 (a seen
-// value whose block was not finalized: the transaction is pending again).
+// Table t's cell of slot's key, if any, back to 0 (tests reset the tables
+// with it).
 @span(slot, 32) fn xsn_kv_del(t: u64, slot: u64) -> u64 {
     if xsn_kv_on(t) == 0 {
         return 0;
@@ -756,13 +768,14 @@ fn xsn_ap_on() -> u64 {
 }
 
 // The leader: account idx's cell from the state (xsn_bal_read of a) at
-// head number hd. ref: 1 a refresh at finalization, 0 an ask.
-@span(a, 20) fn xsn_bal_fill(idx: u64, a: u64, hd: u64, ref: u64) -> u64 {
+// head number hd. ref: 1 a refresh at finalization, 0 an ask. bk: a's
+// balances slot when the caller holds it (xe_idx.tl XA_BKEY), else 0.
+@span(a, 20) fn xsn_bal_fill(idx: u64, a: u64, hd: u64, ref: u64, bk: u64) -> u64 {
     if xsn_bal0 == 0 || idx >= xsn_baln {
         return 0;
     }
     let b = bufaddr(xsn_fb);
-    let rc = xsn_bal_read(a, b) & 255;
+    let rc = xsn_bal_read_k(a, bk, b) & 255;
     let c = xsn_balc(idx);
     let s = load64(c);
     store64(c, wadd(s | 1, 0));
