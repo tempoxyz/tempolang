@@ -27,7 +27,7 @@
 //                   rwp_upgrade and rwp_keep read rh_buf, a span global the
 //                   checker proves the node's own uses against, which this
 //                   driver may not repoint. The CRLF CRLF scan, rwp_upgrade
-//                   (a front worker's rhl_req(.., 0, 0)), rws_try_upgrade,
+//                   (a read worker's rwp_head), rws_try_upgrade,
 //                   the Content-Length scan and rwp_keep, line for line,
 //                   calling the node's checked rh_ieq, rwp_has and
 //                   rws_try_upgrade
@@ -628,7 +628,7 @@ fn dbx_buildb(b: u64) -> u64 {
     if body == 0 || body > n {
         return 0;
     }
-    // a read worker hands WebSocket upgrades on (rhl_req(fd, n, body, 0, 0))
+    // a read worker hands WebSocket upgrades on (rwp_head(fd, n, body))
     if dbx_upgrade(b, n, body) == 1 {
         return 0;
     }
