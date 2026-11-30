@@ -2797,7 +2797,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/handler_par_tail.tl` | `px_hint_find` | node state interface: the embedder's state_hint_find, reading the key's 20 (and 32) bytes |
 | `src-tl/node/hex.tl` | `nd_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/node/hex.tl` | `nd_mmap` | mmap halts when the mapping fails, and maps at least n bytes |
-| `src-tl/node/hex.tl` | `nd_mmap_shared` | mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; halts when the mapping fails, else maps at least n bytes; then madvise(2) MADV_HUGEPAGE of a mapping of 2 MiB or more (ND_HUGE), a hint that changes no contents |
+| `src-tl/node/hex.tl` | `nd_mmap_shared` | mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; halts when the mapping fails, else maps at least n bytes; then madvise(2) MADV_HUGEPAGE of a mapping of 2 MiB or more (ND_HUGE), MADV_NOHUGEPAGE under nd_mmap_sparse (nd_shm_sparse 1), a hint that changes no contents |
 | `src-tl/node/hex.tl` | `nd_shm` | mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; 0 when the mapping fails; then madvise(2) MADV_HUGEPAGE of a mapping of 2 MiB or more, a hint that changes no contents |
 | `src-tl/node/hex.tl` | `nd_reap` | kill(2) SIGKILL to the worker pid, then wait4(2) for it, its status into the 16-byte st, again while wait4 returns -EINTR |
 | `src-tl/node/import.tl` | `imp_logs_of` | if_logs and if_logs_len are set together by the handler (its log list, mapped for the block) or imp_receipt_put (imp_nologs, 1 byte); halts unless n is if_logs_len and if_logs is set |

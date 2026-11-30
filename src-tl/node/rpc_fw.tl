@@ -1640,9 +1640,9 @@ fn fw_child(armed: PdArmed) -> u64 {
     if rwp_ms >= FW_MAX || fw_pep[rwp_ms] == 0 || rwp_ep == 0 {
         exit(0);
     }
-    fw_ib = nd_mmap_shared(FW_IBT);
+    fw_ib = nd_mmap_sparse(FW_IBT);
     nd_pool_note(fw_ib, FW_IBT, ND_P_FW_IB);
-    fw_ob = nd_mmap_shared(FW_OBT);
+    fw_ob = nd_mmap_sparse(FW_OBT);
     nd_pool_note(fw_ob, FW_OBT, ND_P_FW_OB);
     fw_sb = nd_mmap_shared(FW_SB);
     nd_pool_note(fw_sb, FW_SB, ND_P_FW_SB);

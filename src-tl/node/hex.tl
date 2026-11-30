@@ -166,10 +166,24 @@ const ND_HUGE = 2097152;
 
 // A shared anonymous mapping, made before a fork so the children share it
 // (node/rpc_memo.tl's partitions).
-@trusted("mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; halts when the mapping fails, else maps at least n bytes; then madvise(2) MADV_HUGEPAGE of a mapping of 2 MiB or more (ND_HUGE), a hint that changes no contents") @span(return, n) fn nd_mmap_shared(n: u64) -> u64 {
+@trusted("mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; halts when the mapping fails, else maps at least n bytes; then madvise(2) MADV_HUGEPAGE of a mapping of 2 MiB or more (ND_HUGE), MADV_NOHUGEPAGE under nd_mmap_sparse (nd_shm_sparse 1), a hint that changes no contents") @span(return, n) fn nd_mmap_shared(n: u64) -> u64 {
     let m = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
     if m > 18446744073709547520 { rt_fatal(97); return 0; }
-    if n >= ND_HUGE { syscall6(28, m, n, 14, 0, 0, 0); }
+    if n >= ND_HUGE { syscall6(28, m, n, 14 + (nd_shm_sparse & 1), 0, 0, 0); }
+    return m;
+}
+
+// The same mapping kept on 4 KiB pages (madvise MADV_NOHUGEPAGE), for
+// buffers touched sparsely: a front worker's per-connection request and
+// answer buffers (node/rpc_fw.tl fw_ib, fw_ob: 1 MiB and 64 KiB a
+// connection, a few KiB of each used). On huge pages each touched
+// connection took a whole 2 MiB page: 264 MB of fw_ib per worker, 2.1 GB
+// over 8 front workers at 72k tx/s.
+var nd_shm_sparse: u64;       // 1 while nd_mmap_sparse maps: nd_mmap_shared's advice is MADV_NOHUGEPAGE (15)
+@total @span(return, n) fn nd_mmap_sparse(n: u64) -> u64 {
+    nd_shm_sparse = 1;
+    let m = nd_mmap_shared(n);
+    nd_shm_sparse = 0;
     return m;
 }
 
