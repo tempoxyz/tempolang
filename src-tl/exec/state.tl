@@ -410,26 +410,7 @@ var sx_rs_cnt: u64;      // 1024 words
     return 0;
 }
 
-// 4-limb helpers on raw arena words (independent of word.tl).
-@trusted("raw limb access: its word arguments are 32-byte cells") fn sx_wcopy(d: u64, a: u64) -> u64 {
-    // vcopy is the same bytes as the words front to back when d is before
-    // a, or 32 bytes or more past it
-    if wsub(d, a) >= 32 {
-        vcopy(d, a, 32);
-        return 0;
-    }
-    store64(d, load64(a));
-    store64(d + 8, load64(a + 8));
-    store64(d + 16, load64(a + 16));
-    store64(d + 24, load64(a + 24));
-    return 0;
-}
-
-@trusted("raw limb access: its word arguments are 32-byte cells") fn sx_wzero(d: u64) -> u64 {
-    vzero(d, 32);
-    return 0;
-}
-
+// 4-limb helpers on raw arena words (copies and zeroes are word.tl's w_copy and w_zero, compares its w_eq).
 @trusted("raw limb access: its word arguments are 32-byte cells") fn sx_wset64(d: u64, v: u64) -> u64 {
     store64(d, v);
     return 0;
@@ -557,8 +538,8 @@ var sx_rs_cnt: u64;      // 1024 words
                 rt_fatal(96); return 0;
             }
             sx_n = i + 1;
-            sx_wcopy(sx_addr + 32 * i, w);
-            sx_wzero(sx_bal + 32 * i);
+            w_copy(sx_addr + 32 * i, w);
+            w_zero(sx_bal + 32 * i);
             sx_nonce[i] = 0;
             sx_code[i] = 0;
             sx_clen[i] = 0;
@@ -780,9 +761,9 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
             if i >= sx_shmax {
                 sx_shmax = i + 1;
             }
-            sx_wcopy(a + 8, k);
-            sx_wzero(a + 40);
-            sx_wzero(a + 72);
+            w_copy(a + 8, k);
+            w_zero(a + 40);
+            w_zero(a + 72);
             sx_ef_set(n, 13, 0);
             sx_ef_set(n, 14, h);
             sx_ef_set(n, 15, 0);
@@ -818,8 +799,8 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
             sx_tn = n + 1;
             let a = (sx_ts + SX_TE * n);
             sx_tf_set(n, 0, i);
-            sx_wcopy(a + 8, k);
-            sx_wzero(a + 40);
+            w_copy(a + 8, k);
+            w_zero(a + 40);
             sx_tf_set(n, 9, h);
             sx_th_set(h, n + 1);
             return n + 1;
@@ -922,21 +903,21 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
         rt_fatal(95); return 0;
     }
     let a = (sx_sto + SX_SE * (e1 - 1));
-    sx_wcopy(a + 40, v);
-    sx_wcopy(a + 72, v);
+    w_copy(a + 40, v);
+    w_copy(a + 72, v);
     return 0;
 }
 
 @effect(rawstate) fn sto_get(i: u64, k: u64, out: u64) -> u64 {
     let e = sx_sfind(0, i, k, 0);
     if e == 0 {
-        sx_wzero(out);
+        w_zero(out);
         return 0;
     }
     if e > SX_MAXS {
         rt_fatal(95); return 0;
     }
-    sx_wcopy(out, (sx_sto + SX_SE * (e - 1)) + 40);
+    w_copy(out, (sx_sto + SX_SE * (e - 1)) + 40);
     return 0;
 }
 
@@ -983,8 +964,8 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
         let a = (sx_sto + SX_SE * (e1 - 1));
         if w_is_zero(a + 40) == 0 {
             if c == want {
-                sx_wcopy(key_out, a + 8);
-                sx_wcopy(val_out, a + 40);
+                w_copy(key_out, a + 8);
+                w_copy(val_out, a + 40);
                 return 1;
             }
             if c < SX_MAXS {
@@ -1108,7 +1089,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
             if a >= SX_MAXA {
                 rt_fatal(94); return 0;
             }
-            sx_wcopy(sx_bal + 32 * a, w);
+            w_copy(sx_bal + 32 * a, w);
         } else if k == J_NONCE {
             if a >= SX_MAXA {
                 rt_fatal(94); return 0;
@@ -1124,12 +1105,12 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
             if a >= SX_MAXS {
                 rt_fatal(94); return 0;
             }
-            sx_wcopy((sx_sto + SX_SE * a) + 40, w);
+            w_copy((sx_sto + SX_SE * a) + 40, w);
         } else if k == J_TSTO {
             if a >= SX_MAXT {
                 rt_fatal(94); return 0;
             }
-            sx_wcopy((sx_ts + SX_TE * a) + 40, w);
+            w_copy((sx_ts + SX_TE * a) + 40, w);
         } else if k == J_WARMA {
             if a >= SX_MAXA {
                 rt_fatal(94); return 0;
@@ -1175,8 +1156,8 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 
 @total @pre(i < SX_MAXA) fn sx_set_bal(i: u64, w: u64) -> u64 {
     let jw = jr_push(J_BAL, i, 0);
-    sx_wcopy(jw, sx_bal + 32 * i);
-    sx_wcopy(sx_bal + 32 * i, w);
+    w_copy(jw, sx_bal + 32 * i);
+    w_copy(sx_bal + 32 * i, w);
     return 0;
 }
 
@@ -1197,16 +1178,16 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 @total @pre(e < SX_MAXS) fn sx_sto_write(e: u64, w: u64) -> u64 {
     let a = (sx_sto + SX_SE * e) + 40;
     let jw = jr_push(J_STO, e, 0);
-    sx_wcopy(jw, a);
-    sx_wcopy(a, w);
+    w_copy(jw, a);
+    w_copy(a, w);
     return 0;
 }
 
 @total @pre(e < SX_MAXT) fn sx_t_write(e: u64, w: u64) -> u64 {
     let a = (sx_ts + SX_TE * e) + 40;
     let jw = jr_push(J_TSTO, e, 0);
-    sx_wcopy(jw, a);
-    sx_wcopy(a, w);
+    w_copy(jw, a);
+    w_copy(a, w);
     return 0;
 }
 
@@ -1257,10 +1238,10 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 @total @pre(e < SX_MAXS) fn sx_mask_ent(e: u64) -> u64 {
     let a = (sx_sto + SX_SE * e);
     sx_ef_set(e, 15, 1);
-    sx_wcopy(a + 128, a + 40);
-    sx_wcopy(a + 160, a + 72);
-    sx_wzero(a + 40);
-    sx_wzero(a + 72);
+    w_copy(a + 128, a + 40);
+    w_copy(a + 160, a + 72);
+    w_zero(a + 40);
+    w_zero(a + 72);
     return 0;
 }
 
@@ -1310,9 +1291,9 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
         if sx_ef(e, 15) == 1 {
             sx_ef_set(e, 15, 0);
             if keep == 0 || w_is_zero(a + 40) {
-                sx_wcopy(a + 40, a + 128);
+                w_copy(a + 40, a + 128);
             }
-            sx_wcopy(a + 72, a + 160);
+            w_copy(a + 72, a + 160);
         }
         e1 = sx_snx(i, e1);
         c1 = c1 + 1;
@@ -1351,7 +1332,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     sx_nonce[i] = 0;
     sx_code[i] = 0;
     sx_clen[i] = 0;
-    sx_wzero(sx_bal + 32 * i);
+    w_zero(sx_bal + 32 * i);
     let e1 = sx_shd(i);
     let c1 = 0;
     while e1 != 0 && c1 < SX_MAXS fuel SX_MAXS {
@@ -1359,8 +1340,8 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
             rt_fatal(95); return 0;
         }
         let a = (sx_sto + SX_SE * (e1 - 1));
-        sx_wzero(a + 40);
-        sx_wzero(a + 72);
+        w_zero(a + 40);
+        w_zero(a + 72);
         e1 = sx_snx(i, e1);
         c1 = c1 + 1;
     }
@@ -1419,7 +1400,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
                 rt_fatal(99); return 0;
             }
             let a = (sx_sto + SX_SE * d);
-            sx_wcopy(a + 72, a + 40);
+            w_copy(a + 72, a + 40);
             sx_ef_set(d, 13, 0);
             q = q + 1;
         }
@@ -1445,7 +1426,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     let en = sx_sn;
     while e < en fuel SX_MAXS {
         let a = (sx_sto + SX_SE * e);
-        sx_wcopy(a + 72, a + 40);
+        w_copy(a + 72, a + 40);
         sx_ef_set(e, 13, 0);
         e = e + 1;
     }

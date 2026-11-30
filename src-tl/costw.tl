@@ -25,7 +25,7 @@
 //   slot through the same hd_ent, so a write costs a read's lookup, plus
 //   comparing the new word with the current one (w_eq) and, when it
 //   changes, exec/state.tl sx_sto_write: one journal record (jr_push) and
-//   two 32-byte word copies (sx_wcopy), about 50 more. Writing the slot
+//   two 32-byte word copies (w_copy), about 50 more. Writing the slot
 //   back to the record table happens once a block at commit, not once per
 //   SSTORE, so it is not in the weight.
 // W_KECCAK 350 (measured memo hit + estimated packing): a map level's slot

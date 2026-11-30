@@ -544,8 +544,8 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
     let i = 0;
     let na = acct_count();
     while i < na fuel SX_MAXA {
-        sx_wcopy(tr_ap(i, 0), sx_addr + 32 * i);
-        sx_wcopy(tr_ap(i, 32), sx_bal + 32 * i);
+        w_copy(tr_ap(i, 0), sx_addr + 32 * i);
+        w_copy(tr_ap(i, 32), sx_bal + 32 * i);
         tr_asw(i, 96 / 8, sx_nonce[i]);
         tr_asw(i, 112 / 8, sx_code[i]);
         tr_asw(i, 120 / 8, sx_clen[i]);
@@ -564,7 +564,7 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
         let a = jr_a[j];
         let w = jr_w + 32 * j;
         if k == J_BAL {
-            sx_wcopy(tr_ap(a, 32), w);
+            w_copy(tr_ap(a, 32), w);
         } else if k == J_NONCE {
             tr_asw(a, 96 / 8, jr_b[j]);
         } else if k == J_CODE {
@@ -583,13 +583,13 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
             break;
         }
         span_st64(tr_sm(), TR_SW, e * TR_SSW, span_ld64(tr_ent(e), TR_SEW, 0));
-        sx_wcopy(tr_sp(e, 8), tr_ep(e, 8));
+        w_copy(tr_sp(e, 8), tr_ep(e, 8));
         if span_ld64(tr_ent(e), TR_SEW, 120 / 8) == 1 {
-            sx_wcopy(tr_sp(e, 40), tr_ep(e, 160));       // masked (created over storage): the prior original
+            w_copy(tr_sp(e, 40), tr_ep(e, 160));       // masked (created over storage): the prior original
         } else {
-            sx_wcopy(tr_sp(e, 40), tr_ep(e, 72));
+            w_copy(tr_sp(e, 40), tr_ep(e, 72));
         }
-        sx_wcopy(tr_sp(e, 72), tr_ep(e, 40));
+        w_copy(tr_sp(e, 72), tr_ep(e, 40));
         tr_ns = e + 1;
         e = e + 1;
     }
@@ -602,7 +602,7 @@ fn tr_state_post() -> u64 {
     let i = 0;
     let na = tr_na;
     while i < na fuel SX_MAXA {
-        sx_wcopy(tr_ap(i, 64), sx_bal + 32 * i);
+        w_copy(tr_ap(i, 64), sx_bal + 32 * i);
         tr_asw(i, 104 / 8, sx_nonce[i]);
         tr_asw(i, 128 / 8, sx_code[i]);
         tr_asw(i, 136 / 8, sx_clen[i]);
@@ -612,7 +612,7 @@ fn tr_state_post() -> u64 {
     let e = 0;
     let ns = tr_ns;
     while e < ns fuel SX_MAXS {
-        sx_wcopy(tr_sp(e, 72), tr_ep(e, 40));
+        w_copy(tr_sp(e, 72), tr_ep(e, 40));
         e = e + 1;
     }
     tr_post = 1;
