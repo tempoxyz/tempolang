@@ -3394,9 +3394,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/keccak.tl` | `keccak_sponge_mem` | absorbs len bytes of caller memory at addr; the tail below KECCAK_RATE bytes goes to kblk |
 | `src-tl/crypto/keccak.tl` | `keccak_sponge_buf` | absorbs kmsg[off .. off + len], callers keep off + len within KMSG_CAP (each kmsg index is bounds-checked); @pre cannot state the sum |
 | `src-tl/crypto/keccak.tl` | `keccak256` | hashes n bytes at src into the 32 bytes at dst; raw sponge state in its own buffers |
-| `src-tl/crypto/keccak_jit.tl` | `kj_state` | the plain code's 880-byte state, once: 64-byte aligned inside the 960-byte k_jit_stb; raw stores of krc at +400..+592 inside it |
-| `src-tl/crypto/keccak_jit.tl` | `kj_ctl` | the AVX-512 control block (XJK_CTL bytes), once: 64-byte aligned inside the 960-byte k_jit_ctlb; raw stores at constant offsets inside it |
-| `src-tl/crypto/keccak_jit.tl` | `kj8_ctl` | the 8-way control block (K8_SIZE bytes), once: 64-byte aligned inside the 6912-byte k8_ctlb; raw stores at constant offsets inside it |
 | `src-tl/crypto/secp256k1.tl` | `ec_wnaf` | wNAF digit loop: bit skips and window steps keep bit <= nb <= 263 and words below 2^w, which the fuel and interval proofs do not see |
 | `src-tl/crypto/secp256k1.tl` | `k6_pdbl` | dispatches to JIT-generated code through call2 on k6v addresses |
 | `src-tl/crypto/secp256k1.tl` | `k6_pmadd` | dispatches to JIT-generated code through call2 on k6v addresses |

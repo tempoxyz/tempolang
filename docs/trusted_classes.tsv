@@ -127,9 +127,6 @@ src-tl/crypto/keccak.tl	keccak8_group	region_global	crypto
 src-tl/crypto/keccak.tl	keccak_sponge_mem	region_param	crypto
 src-tl/crypto/keccak.tl	keccak_sponge_buf	region_global	crypto
 src-tl/crypto/keccak.tl	keccak256	region_param	crypto
-src-tl/crypto/keccak_jit.tl	kj_state	region_global	crypto
-src-tl/crypto/keccak_jit.tl	kj_ctl	region_global	crypto
-src-tl/crypto/keccak_jit.tl	kj8_ctl	region_global	crypto
 src-tl/crypto/secp256k1.tl	ec_wnaf	crypto_core	crypto
 src-tl/crypto/secp256k1.tl	k6_pdbl	jit_cpu	crypto
 src-tl/crypto/secp256k1.tl	k6_pmadd	jit_cpu	crypto

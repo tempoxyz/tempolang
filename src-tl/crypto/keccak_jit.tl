@@ -25,7 +25,9 @@
 var k_jit_stb: [u8; 960];        // kj_state's block (880 bytes) and its alignment slack
 var k_jit_ctlb: [u8; 960];       // kj_ctl's (XJK_CTL)
 var k8_ctlb: [u8; 6912];         // kj8_ctl's (K8_SIZE)
-@trusted("the plain code's 880-byte state, once: 64-byte aligned inside the 960-byte k_jit_stb; raw stores of krc at +400..+592 inside it")
+const XJK_CTLW = XJK_CTL / 8;    // kj_ctl's words
+const K8_SIZEW = K8_SIZE / 8;    // kj8_ctl's words
+@total
 fn kj_state() -> u64 {
     if k_jit_st == 0 {
         k_jit_st = (bufaddr(k_jit_stb) + 63) & 18446744073709551552;
@@ -38,12 +40,12 @@ fn kj_state() -> u64 {
     return 0;
 }
 
-@trusted("the AVX-512 control block (XJK_CTL bytes), once: 64-byte aligned inside the 960-byte k_jit_ctlb; raw stores at constant offsets inside it")
+@total
 fn kj_ctl() -> u64 {
     if k_jit_ctl == 0 {
         k_jit_ctl = (bufaddr(k_jit_ctlb) + 63) & 18446744073709551552;
         let i = 0;
-        while i < XJK_CTL / 8 fuel 109 {
+        while i < XJK_CTLW fuel 109 {
             store64(k_jit_ctl + 8 * i, 0);
             i = i + 1;
         }
@@ -58,12 +60,12 @@ fn kj_ctl() -> u64 {
     return 0;
 }
 
-@trusted("the 8-way control block (K8_SIZE bytes), once: 64-byte aligned inside the 6912-byte k8_ctlb; raw stores at constant offsets inside it")
+@total
 fn kj8_ctl() -> u64 {
     if k8_ctl == 0 {
         k8_ctl = (bufaddr(k8_ctlb) + 63) & 18446744073709551552;
         let i = 0;
-        while i < K8_SIZE / 8 fuel 855 {
+        while i < K8_SIZEW fuel 855 {
             store64(k8_ctl + 8 * i, 0);
             i = i + 1;
         }
