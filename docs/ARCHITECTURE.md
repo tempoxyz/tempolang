@@ -1912,9 +1912,9 @@ Raised from 8878 to 9082 function lines when the meter stopped counting gen0 mod
 
 Trusted base ratchet: intrinsics <= 36 (the compiler intrinsics whose contracts the checker assumes: src-tl/tl0c/intrinsics.tl's "// intrinsic NAME" entries once that registry exists, until then tl0c/lex.tl's builtins S_EXIT .. S_NW_LAST; a new intrinsic comes with its spec and differential test there, and raises this with a reason).
 
-Crypto lane ratchet: crypto_trusted <= 132 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+Crypto lane ratchet: crypto_trusted <= 112 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
 
-Crypto lines ratchet: crypto_trusted_lines <= 2575 function lines of @trusted functions in src-tl/crypto.
+Crypto lines ratchet: crypto_trusted_lines <= 2296 function lines of @trusted functions in src-tl/crypto.
 
 Ratchet: constant time >= 589 secret-handling functions in the crypto, consensus and transport programs, each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
@@ -2337,25 +2337,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_batch` | products base em_abase is EM_A1 or EM_A2, set by em_pip at run time |
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_reduce` | q is a bucket or its projective copy at EM_TP + 10, chosen per bucket state |
 | `src-tl/crypto/bls12381_h2c.tl` | `h2c_init` | init: h2c_buf is h2c_b's address; one arena_alloc buffer (arena_alloc halts when the arena is full), 43 DST bytes into h2c_dstpop's 64 |
-| `src-tl/crypto/bls12381_jit.tl` | `bj_b` | stores one byte at bj_pos in the JIT page bj_code (the BJ_PAGE-byte page bj_init maps); bj_pos is that page's fill counter, @capacity(BJ_PAGE, trusted) |
-| `src-tl/crypto/bls12381_jit.tl` | `bj_prot` | mprotect(2) of bj_code, the BJ_PAGE-byte page bj_init mapped with rt_mmap |
-| `src-tl/crypto/bls12381_jit.tl` | `ct_fp_mul` | dispatches to JIT-generated code through call2 on fe slots |
-| `src-tl/crypto/bls12381_jit.tl` | `ct_fp_sqr` | dispatches to JIT-generated code through call2 on fe slots |
-| `src-tl/crypto/bls12381_jit.tl` | `ct_fp_mul2` | dispatches to JIT-generated code through call2 on fe slots |
-| `src-tl/crypto/bls12381_jit.tl` | `ct_fp_add` | dispatches to JIT-generated code through call2 on fe slots |
-| `src-tl/crypto/bls12381_jit.tl` | `ct_fp_sub` | dispatches to JIT-generated code through call2 on fe slots |
-| `src-tl/crypto/bls12381_jit.tl` | `ct_fp_addnr` | dispatches to JIT-generated code through call2 on fe slots |
-| `src-tl/crypto/bls12381_jit.tl` | `ct_fp2_mul` | dispatches to JIT-generated code through call2 on fe slots |
-| `src-tl/crypto/bls12381_jit.tl` | `ct_fp2_sqr` | dispatches to JIT-generated code through call2 on fe slots |
-| `src-tl/crypto/bls12381_jit.tl` | `ct_fp6_mul` | dispatches to JIT-generated code through call2 on fe slots |
-| `src-tl/crypto/bls12381_jit.tl` | `ct_fp12_mul` | dispatches to JIT-generated code through call2 on fe slots |
-| `src-tl/crypto/bls12381_jit.tl` | `ct_fp12_sqr` | dispatches to JIT-generated code through call2 on fe slots |
-| `src-tl/crypto/bls12381_jit.tl` | `bp_cyc_sqr` | dispatches to JIT-generated code through call2 on fe slots |
-| `src-tl/crypto/bls12381_jit.tl` | `bp_fp12_mul_line` | dispatches to JIT-generated code through call2 on fe slots |
-| `src-tl/crypto/bls12381_jit.tl` | `ct_g1_add` | dispatches to JIT-generated code through call2 on fe slots |
-| `src-tl/crypto/bls12381_jit.tl` | `ct_g1_dbl` | dispatches to JIT-generated code through call2 on fe slots |
-| `src-tl/crypto/bls12381_jit.tl` | `ct_g2_add` | dispatches to JIT-generated code through call2 on fe slots |
-| `src-tl/crypto/bls12381_jit.tl` | `ct_g2_dbl` | dispatches to JIT-generated code through call2 on fe slots |
+| `src-tl/crypto/bls12381_jit.tl` | `bj_prot` | mprotect(2) of the BJ_PAGE-byte page p (bj_code, rt_mmap's mapping of BJ_PAGE bytes) to prot 5 (read + exec) or 3 (read + write): the page stays mapped, so its span holds; bj_b writes it only between a prot 3 and the next prot 5, and bj_init's prot 5 is the last |
 | `src-tl/crypto/bls12381_jit.tl` | `ct_g1_lookup` | dispatches to JIT-generated code through call2 on fe slots |
 | `src-tl/crypto/bls12381_jit.tl` | `ct_g2_lookup` | dispatches to JIT-generated code through call2 on fe slots |
 | `src-tl/crypto/bls12381_pairing.tl` | `miller_multi` | a pair's line table tb comes from bl_lb (BL_GEN or a BL_CACHE entry), set at run time |
@@ -2434,12 +2416,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/x25519.tl` | `ct_x2_mul` | limb mul: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f |
 | `src-tl/crypto/x25519.tl` | `ct_x2_mul_a24` | limb mul by 121665: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f |
 | `src-tl/crypto/x25519.tl` | `ct_x2_tobytes` | limb carry and freeze; out is the caller's 32 bytes: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f |
-| `src-tl/crypto/x86_jit.tl` | `xj_b` | stores one byte at xj_pos in the JIT buffer xj_code (the 64 KiB page xj_begin maps); xj_pos is that page's fill counter, @capacity(XJ_PAGE, trusted) |
 | `src-tl/crypto/x86_jit.tl` | `xj_begin` | mmap(2) of a fresh XJ_PAGE-byte page for the function being built; xj_pos restarts at 0 in it |
 | `src-tl/crypto/x86_jit.tl` | `xj_end` | mprotect(2) of the XJ_PAGE-byte page xj_begin mapped to read+exec |
 | `src-tl/crypto/x86_jit.tl` | `xj_copy` | runs xj_copy_build's rep movsb page through call2 on the 16-byte block xj_cpc (dst, src): it writes only the n bytes at dst (the caller's span) from the n at src; halts when it is not built |
 | `src-tl/crypto/x86_jit.tl` | `xj_probe` | CPUID and XGETBV probes: runs xjn_probe_build's page (k 0) or xjk_xgetbv_build's (k 1) through call2, which writes to the 16-byte arena block xjn_cpu, and reads the u32 at off (at most 12) back |
-| `src-tl/crypto/x86_jit.tl` | `xj_patch32` | patches the 4 bytes at offset at (at + 4 <= xj_pos: the rel32 of a forward jcc xjk_fwd or jmp/call xjk_fwd5 emitted) in the JIT page xj_code |
 | `src-tl/drivers/cons_fuzz.tl` | `cf_unlink` | unlink(2) of cf_path, the NUL-terminated block store path main writes there before any call |
 | `src-tl/drivers/engine_admit.tl` | `eal_pl_lost_fill` | node/rpc_pool.tl's pl_lost_fill of pl_lfpk(the 20 bytes at a20, kind, the 32-byte key32) (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_vr_anchor` | node/val_rpc.tl's vr_anchor of the n block bytes at b (ea_gen_synth's block, a buffer without a span) |
@@ -3758,6 +3738,58 @@ Two checks need no attribute and run on every program tl0c builds:
   slot_args and slot_trusted. Declaring fe moved one transient: pc_kzg's
   G2 affine temporary sat inside fr.tl's threshold-signature region
   (2048..2559) and now has its own slots. x86_jit.tl has no slot arrays.
+- **JIT entries with a model** (`src-tl/tl0c/jitent.tl`): a call2 into
+  generated code is checked as a direct call of the tl0 function the code
+  computes. `@entry(B, M) var g: u64;` declares g an entry point that
+  builder B returns and M its model (a checked function, never
+  `@trusted`); `@entry(B, M, G)` adds a guard global G (G != 0 means g
+  is built). On by default for every program: `call2(g, x, y)` with g a
+  declared entry is checked as `M(x, f1, f2, ..)` where y is `f1 | (f2
+  << 16) | ..` (one 16-bit field per parameter of M after the first, each
+  a local or number): M's `@pre` (72), its `@slots` (99, 100), refined
+  parameters and region contracts hold at the call as at a direct call of
+  M, and the site is not a raw site; any other call2 still is (65), and
+  determinism (det.tl, 209) takes an entry's code as M's. What makes the
+  call sound is checked: an entry holds only what B returned (`g =
+  B(..);`) or 0, never 0 again once guarded, and no local or parameter
+  shadows it (140, also for a `@trusted` or missing model); a guard is
+  stored only a number or a restore (a local whose one declaration is
+  `let x = G;`), and a nonzero number only in a function that first set
+  every entry it covers among its top-level statements, or in a function it
+  calls at top level before any return (141); the arguments decode into
+  M's, each field proven below 2^16 (142); and g != 0 or G != 0 is proven
+  at the call (143). What stays trusted is one contract per builder, for
+  the intrinsic registry (src-tl/tl0c/intrinsics.tl, the syscall lane's,
+  not on main yet): `// intrinsic call2@bj_entry: the code at an entry
+  bj_entry returned is nonzero and computes the entry's @entry model on
+  the decoded arguments, writing only the fe slots the model writes; test:
+  src-tl/crypto/drivers/bls_test.tl jitdiff` (which routine a builder
+  call names is part of that contract: the test runs every entry against
+  its model). jitdiff now also checks the footprint: on the first 8 cases
+  of each of the 17 kernels, every fe word outside the output slots (and
+  an aliased input copied there) is unchanged after the generated code
+  runs; shrinking the window by one slot fails it. Reads are not checked
+  at run time. Tests: `tests/safety/ok_jit_entry.tl`,
+  `reject_jit_entry_store.tl` (140: a store of anything else, a reset
+  of a guarded entry, shadowing, a `@trusted` model),
+  `reject_jit_guard.tl` (141: a guard set before an entry is built, set
+  where one entry is built only in an if, a restore from a reassigned
+  local, a non-number), `reject_jit_call.tl` (142: +, a shift that is
+  not 16 k, a missing field, a field up to 7 but given unbounded; 143: no
+  guard), `reject_jit_pre.tl` (72 on a field, 100 for a slot from a
+  counter) and `tests/tl0/jit_entry.tl` (runs a generated page through a
+  checked dispatcher). Applied to bls12381_jit.tl's 17 dispatchers
+  (ct_fp_mul, ct_fp_sqr, ct_fp_mul2, ct_fp_add, ct_fp_sub, ct_fp_addnr,
+  ct_fp2_mul, ct_fp2_sqr, ct_fp6_mul, ct_fp12_mul, ct_fp12_sqr,
+  bp_cyc_sqr, bp_fp12_mul_line, ct_g1_add, ct_g1_dbl, ct_g2_add,
+  ct_g2_dbl): their entries name the `*_tl` bodies their fallbacks call
+  and bj_on as the guard, and the dispatchers are no longer `@trusted`
+  (17 functions, 260 function lines; crypto_bls checks 46 more slot
+  arguments through the call2 sites, 3,019 -> 3,065). Proof time: tlc
+  check0 of the sx_validator list 1.10-1.28 s against 1.12-1.22 s before
+  (three runs each, noise). The lookups (ct_g1_lookup, ct_g2_lookup) stay:
+  their shared model ct_sm_lookup_tl's `@pre(d < BFP_NS6)` is stricter
+  than the G1 lookup's `d < BFP_NS3` (the fallback call is 72 already).
 
 ### Consensus (src-tl/consensus, src-tl/proto)
 

@@ -899,3 +899,18 @@ check0 < tests/safety/ok_insns_dn_pre.tl => tests/safety/ok_insns_dn_pre.report
 build0 insns < tests/safety/ok_insns_dn_pre.tl => tests/safety/ok_insns_dn_pre.insns
 !1 build0 < tests/safety/reject_insns_dn_pre_over.tl => tests/safety/reject_insns_dn_pre_over.out
 !1 check0 < tests/safety/reject_insns_dn_pre_over.tl => tests/safety/reject_insns_dn_pre_over.report
+# JIT entries (src-tl/tl0c/jitent.tl): a call2 into an @entry global is
+# checked as a call of its model; the entry holds only its builder's result
+# (140), its guard says it is built (141), the arguments decode into the
+# model's (142), the target is proven nonzero (143), and the model's @pre and
+# @slots hold at the call (72, 100).
+build0 < tests/safety/ok_jit_entry.tl
+check0 < tests/safety/ok_jit_entry.tl => tests/safety/ok_jit_entry.report
+!1 build0 < tests/safety/reject_jit_entry_store.tl => tests/safety/reject_jit_entry_store.out
+!1 check0 < tests/safety/reject_jit_entry_store.tl => tests/safety/reject_jit_entry_store.report
+!1 build0 < tests/safety/reject_jit_guard.tl => tests/safety/reject_jit_guard.out
+!1 check0 < tests/safety/reject_jit_guard.tl => tests/safety/reject_jit_guard.report
+!1 build0 < tests/safety/reject_jit_call.tl => tests/safety/reject_jit_call.out
+!1 check0 < tests/safety/reject_jit_call.tl => tests/safety/reject_jit_call.report
+!1 build0 < tests/safety/reject_jit_pre.tl => tests/safety/reject_jit_pre.out
+!1 check0 < tests/safety/reject_jit_pre.tl => tests/safety/reject_jit_pre.report

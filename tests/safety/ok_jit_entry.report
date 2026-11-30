@@ -1,0 +1,17 @@
+fn build line 17 cost 10 traps 6 unproven 2 raw 4 alloc @trusted
+fn m_two line 26 cost 4 traps 3 unproven 0 raw 0 @total @pre
+fn m_three line 34 cost 4 traps 4 unproven 0 raw 0 @total @pre
+fn two line 42 cost 10 traps 3 unproven 0 raw 0 @total @pre
+fn three line 50 cost 10 traps 4 unproven 0 raw 0 @total @pre
+fn setup line 57 cost 14 traps 1 unproven 0 raw 0 @total
+fn init line 62 cost 31 traps 1 unproven 0 raw 0 @total
+fn off_and_back line 69 cost 17 traps 2 unproven 0 raw 0 @total
+fn main line 77 cost 78 traps 3 unproven 0 raw 0 @total
+site 18 kind 15
+site 19 kind 15
+site 20 kind 1
+site 20 kind 15
+site 21 kind 1
+site 21 kind 15
+summary fns 9 bounded 9 recursive 0 unbounded 0 bound_attr 0 total_attr 8 traps 27 unproven 2 raw 4 alloc_fns 1 run_reach 0 alloc_in_run 0 violations 0 inferred 0 dropped 0
+jit entries 2 calls 2

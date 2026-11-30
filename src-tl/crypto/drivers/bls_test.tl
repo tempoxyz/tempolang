@@ -659,12 +659,49 @@ fn jd_nout(kind: u64) -> u64 {
     return jd_nin(kind);
 }
 
+// The footprint of the kernels bls12381_jit.tl's dispatchers reach through
+// @entry globals (kinds 0..16, tl0c/jitent.tl): the builder's contract says
+// an entry writes only what its model writes, the output slots, so on the
+// first JD_FPN cases of each such kind every word of fe outside the output
+// slots (and the aliased input copied there first) must be as it was.
+const JD_FW = 98304;
+const JD_FPN = 8;
+var jd_snap: [u64; 98304];
+
+fn jd_snap_take() -> u64 {
+    let i = 0;
+    while i < JD_FW fuel JD_FW {
+        jd_snap[i] = fe[i];
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The words of fe that changed since jd_snap_take outside slots d .. d + n - 1.
+@pre(d < 16384 && n <= 24)
+fn jd_snap_bad(d: u64, n: u64) -> u64 {
+    let lo = d * NL;
+    let hi = (d + n) * NL;
+    let bad = 0;
+    let i = 0;
+    while i < JD_FW fuel JD_FW {
+        if (i < lo || i >= hi) && fe[i] != jd_snap[i] {
+            bad = wadd(bad, 1);
+        }
+        i = i + 1;
+    }
+    return bad;
+}
+
 fn jitdiff(seed: u64, count: u64) -> u64 {
     if bj_on == 0 {
         put('j'); put('i'); put('t'); put('d'); put('i'); put('f'); put('f'); put(' ');
         put('o'); put('f'); put('f'); put(10);
         return 1;
     }
+    // bj_on is the entries' guard (tl0c/jitent.tl): turned back on only
+    // to a value it held
+    let on = bj_on;
     jd_seed = seed;
     let bad = 0;
     let kind = 0;
@@ -688,11 +725,25 @@ fn jitdiff(seed: u64, count: u64) -> u64 {
                 fe[(JD_TAB + 48) * NL + 1] = jd_rand() & 1;
             }
             let alias = n & 1;
-            bj_on = 1;
+            let fp = kind <= 16 && n < JD_FPN;
+            if fp {
+                jd_snap_take();
+            }
+            bj_on = on;
             jd_op(kind, JD_X, alias);
+            if fp {
+                let w = jd_nout(kind);
+                if (alias == 1 || kind == 12) && jd_nin(kind) > w {
+                    w = jd_nin(kind);
+                }
+                if w > 24 || jd_snap_bad(JD_X, w) != 0 {
+                    bad = wadd(bad, 1);
+                    put('j'); put('i'); put('t'); put('f'); put('p'); put(' '); put_num(kind); put(' '); put_num(n); put(10);
+                }
+            }
             bj_on = 0;
             jd_op(kind, JD_Y, alias);
-            bj_on = 1;
+            bj_on = on;
             let m = jd_nout(kind) * NL;
             let diff = 0;
             i = 0;
@@ -902,7 +953,9 @@ fn clear_check(seed: u64, count: u64) -> u64 {
     let ok = 1;
     let pass = 0;
     while pass < 2 fuel 2 {
-        bj_on = jit * (1 - pass);
+        if pass == 1 {
+            bj_on = 0;
+        }
         let n = 0;
         while n < count && n < 4096 fuel 4096 {
             jd_fill(u, 0);

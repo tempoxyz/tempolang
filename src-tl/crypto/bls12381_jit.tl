@@ -63,40 +63,40 @@ const BJ_E12 = 576;
 var bj_on: u64;
 var bj_tried: u64;
 var bj_code: u64;
-@capacity(BJ_PAGE, trusted) var bj_pos: u64;
+@capacity(BJ_PAGE, fatal) var bj_pos: u64;
 // Entry points (code addresses), one per dispatching function.
 // ct-public: kernel address
-var bj_f_mul: u64;
+@entry(bj_entry, ct_fp_mul_tl, bj_on) var bj_f_mul: u64;
 // ct-public: kernel address
-var bj_f_sqr: u64;
+@entry(bj_entry, ct_fp_sqr_tl, bj_on) var bj_f_sqr: u64;
 // ct-public: kernel address
-var bj_f_mul2: u64;
+@entry(bj_entry, ct_fp_mul2_tl, bj_on) var bj_f_mul2: u64;
 // ct-public: kernel address
-var bj_f_add: u64;
+@entry(bj_entry, ct_fp_add_tl, bj_on) var bj_f_add: u64;
 // ct-public: kernel address
-var bj_f_sub: u64;
+@entry(bj_entry, ct_fp_sub_tl, bj_on) var bj_f_sub: u64;
 // ct-public: kernel address
-var bj_f_addnr: u64;
+@entry(bj_entry, ct_fp_addnr_tl, bj_on) var bj_f_addnr: u64;
 // ct-public: kernel address
-var bj_f_fp2mul: u64;
+@entry(bj_entry, ct_fp2_mul_tl, bj_on) var bj_f_fp2mul: u64;
 // ct-public: kernel address
-var bj_f_fp2sqr: u64;
+@entry(bj_entry, ct_fp2_sqr_tl, bj_on) var bj_f_fp2sqr: u64;
 // ct-public: kernel address
-var bj_f_fp6mul: u64;
+@entry(bj_entry, ct_fp6_mul_tl, bj_on) var bj_f_fp6mul: u64;
 // ct-public: kernel address
-var bj_f_fp12mul: u64;
+@entry(bj_entry, ct_fp12_mul_tl, bj_on) var bj_f_fp12mul: u64;
 // ct-public: kernel address
-var bj_f_fp12sqr: u64;
-var bj_f_cycsqr: u64;
-var bj_f_mulline: u64;
+@entry(bj_entry, ct_fp12_sqr_tl, bj_on) var bj_f_fp12sqr: u64;
+@entry(bj_entry, bp_cyc_sqr_tl, bj_on) var bj_f_cycsqr: u64;
+@entry(bj_entry, bp_fp12_mul_line_tl, bj_on) var bj_f_mulline: u64;
 // ct-public: kernel address
-var bj_f_g1add: u64;
+@entry(bj_entry, ct_g1_add_tl, bj_on) var bj_f_g1add: u64;
 // ct-public: kernel address
-var bj_f_g1dbl: u64;
+@entry(bj_entry, ct_g1_dbl_tl, bj_on) var bj_f_g1dbl: u64;
 // ct-public: kernel address
-var bj_f_g2add: u64;
+@entry(bj_entry, ct_g2_add_tl, bj_on) var bj_f_g2add: u64;
 // ct-public: kernel address
-var bj_f_g2dbl: u64;
+@entry(bj_entry, ct_g2_dbl_tl, bj_on) var bj_f_g2dbl: u64;
 // ct-public: kernel address
 var bj_f_inv: u64;
 // ct-public: kernel address
@@ -158,8 +158,14 @@ var bj_r_mladd: u64;
 var bj_f_mldbl: u64;
 var bj_f_mladd: u64;
 
-@trusted("stores one byte at bj_pos in the JIT page bj_code (the BJ_PAGE-byte page bj_init maps); bj_pos is that page's fill counter, @capacity(BJ_PAGE, trusted)")
+// One byte at bj_pos in the JIT page bj_code (rt_mmap's BJ_PAGE bytes),
+// checked: a full page halts (exit 91, as bj_init's own check after the
+// emitters) before a byte lands past it.
 fn bj_b(x: u64) -> u64 {
+    if bj_code == 0 || bj_pos >= BJ_PAGE {
+        exit(91);
+        return 0;
+    }
     store8(bj_code + bj_pos, x & 255);
     bj_pos = bj_pos + 1;
     return 0;
@@ -2011,10 +2017,12 @@ fn bj_entry(n: u64, r: u64) -> u64 {
 // code is a function of its inputs; call2 hides it from the call graph).
 world bls_jit { env: bj_cpuid7_ebx; jit: g1_mul_x2_jac, ml_dbl, ml_add, g2_mul_absx_jac, h2c_mul_jac; }
 
-// bj_code's BJ_PAGE bytes become read+exec (prot 5) or read+write (3).
-@trusted("mprotect(2) of bj_code, the BJ_PAGE-byte page bj_init mapped with rt_mmap")
-fn bj_prot(prot: u64) -> u64 {
-    mprotect(bj_code, BJ_PAGE, prot);
+// The page p (bj_code) becomes read+exec (prot 5) or read+write (3); p is
+// a parameter so bj_code stays a span global (tl0c/region.tl), as
+// bn254_jit.tl's bnj_protect.
+@trusted("mprotect(2) of the BJ_PAGE-byte page p (bj_code, rt_mmap's mapping of BJ_PAGE bytes) to prot 5 (read + exec) or 3 (read + write): the page stays mapped, so its span holds; bj_b writes it only between a prot 3 and the next prot 5, and bj_init's prot 5 is the last")
+fn bj_prot(p: u64, prot: u64) -> u64 {
+    mprotect(p, BJ_PAGE, prot);
     return 0;
 }
 
@@ -2046,14 +2054,14 @@ fn bj_cpuid7_ebx() -> u64 {
     bj_b(0x0c);
     bj_b(0x5b);
     bj_b(0xc3);
-    bj_prot(5);
+    bj_prot(bj_code, 5);
     rt_call2(bj_code, 0, p);
     let r = 0;
     if bj_cpu[0] >= 7 || bj_cpu[1] != 0 {
         rt_call2(bj_code, 7, p);
         r = bj_cpu[4] | (bj_cpu[5] << 8) | (bj_cpu[6] << 16) | (bj_cpu[7] << 24);
     }
-    bj_prot(3);
+    bj_prot(bj_code, 3);
     return r;
 }
 
@@ -2253,7 +2261,7 @@ fn bj_addrof(a: u64) -> u64 {
     if jm_on() == 1 {
         bj_jm();
     }
-    bj_prot(5);
+    bj_prot(bj_code, 5);
     bj_on = 1;
     return 1;
 }
@@ -2263,7 +2271,6 @@ fn bj_addrof(a: u64) -> u64 {
 
 // ct-public: d a b
 @slots(fe, d, a, b)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(d < NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fp_mul(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
@@ -2281,7 +2288,6 @@ fn ct_fp_mul(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(d < NSLOT && a < NSLOT)
 fn ct_fp_sqr(d: u64, a: u64) -> u64 {
     let j = 0;
@@ -2299,7 +2305,6 @@ fn ct_fp_sqr(d: u64, a: u64) -> u64 {
 
 // ct-public: d a b c e
 @slots(fe, d, a, b, c, e)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(d < NSLOT && a < NSLOT && b < NSLOT && c < NSLOT && e < NSLOT)
 fn ct_fp_mul2(d: u64, a: u64, b: u64, c: u64, e: u64) -> u64 {
     let j = 0;
@@ -2317,7 +2322,6 @@ fn ct_fp_mul2(d: u64, a: u64, b: u64, c: u64, e: u64) -> u64 {
 
 // ct-public: d a b
 @slots(fe, d, a, b)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(d < NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fp_add(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
@@ -2335,7 +2339,6 @@ fn ct_fp_add(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a b
 @slots(fe, d, a, b)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(d < NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fp_sub(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
@@ -2353,7 +2356,6 @@ fn ct_fp_sub(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a b
 @slots(fe, d, a, b)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(d < NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fp_addnr(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
@@ -2371,7 +2373,6 @@ fn ct_fp_addnr(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a b
 @slots(fe, d, a, b)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(d < BFP_NS2 && a < BFP_NS2 && b < BFP_NS2)
 fn ct_fp2_mul(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
@@ -2389,7 +2390,6 @@ fn ct_fp2_mul(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(d < BFP_NS2 && a < BFP_NS2)
 fn ct_fp2_sqr(d: u64, a: u64) -> u64 {
     let j = 0;
@@ -2407,7 +2407,6 @@ fn ct_fp2_sqr(d: u64, a: u64) -> u64 {
 
 // ct-public: d a b
 @slots(fe, d, a, b)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(d < BFP_NS6 && a < BFP_NS6 && b < BFP_NS6)
 fn ct_fp6_mul(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
@@ -2425,7 +2424,6 @@ fn ct_fp6_mul(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a b
 @slots(fe, d, a, b)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(d < BFP_NS12 && a < BFP_NS12 && b < BFP_NS12)
 fn ct_fp12_mul(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
@@ -2443,7 +2441,6 @@ fn ct_fp12_mul(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(d < BFP_NS12 && a < BFP_NS12)
 fn ct_fp12_sqr(d: u64, a: u64) -> u64 {
     let j = 0;
@@ -2462,7 +2459,6 @@ fn ct_fp12_sqr(d: u64, a: u64) -> u64 {
 // The pairing's cyclotomic squaring and Miller line product
 // (bls12381_pairing.tl's bp_cyc_sqr_tl, bp_fp12_mul_line_tl).
 @slots(fe, d, a)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(d < BFP_NS12 && a < BFP_NS12)
 fn bp_cyc_sqr(d: u64, a: u64) -> u64 {
     if bj_on == 1 {
@@ -2473,7 +2469,6 @@ fn bp_cyc_sqr(d: u64, a: u64) -> u64 {
 }
 
 @slots(fe, f, l)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(f < BFP_NS12 && l < BFP_NS12)
 fn bp_fp12_mul_line(f: u64, l: u64) -> u64 {
     if bj_on == 1 {
@@ -2485,7 +2480,6 @@ fn bp_fp12_mul_line(f: u64, l: u64) -> u64 {
 
 // ct-public: d p q
 @slots(fe, d, p, q)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(d < BFP_NS3 && p < BFP_NS3 && q < BFP_NS3)
 fn ct_g1_add(d: u64, p: u64, q: u64) -> u64 {
     let j = 0;
@@ -2503,7 +2497,6 @@ fn ct_g1_add(d: u64, p: u64, q: u64) -> u64 {
 
 // ct-public: d p
 @slots(fe, d, p)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(d < BFP_NS3 && p < BFP_NS3)
 fn ct_g1_dbl(d: u64, p: u64) -> u64 {
     let j = 0;
@@ -2521,7 +2514,6 @@ fn ct_g1_dbl(d: u64, p: u64) -> u64 {
 
 // ct-public: d p q
 @slots(fe, d, p, q)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(d < BFP_NS6 && p < BFP_NS6 && q < BFP_NS6)
 fn ct_g2_add(d: u64, p: u64, q: u64) -> u64 {
     let j = 0;
@@ -2539,7 +2531,6 @@ fn ct_g2_add(d: u64, p: u64, q: u64) -> u64 {
 
 // ct-public: d p
 @slots(fe, d, p)
-@trusted("dispatches to JIT-generated code through call2 on fe slots")
 @pre(d < BFP_NS6 && p < BFP_NS6)
 fn ct_g2_dbl(d: u64, p: u64) -> u64 {
     let j = 0;
