@@ -17,7 +17,13 @@
 #   3. 5 from senders the genesis does not fund: refused for their balance;
 #   4. 5 whose valid_before passed: refused;
 #   5. 5 not valid yet (valid_after an hour ahead): refused;
-#   5b. once those landed, NM (8) hot transferWithMemo from senders of step 1
+#   5b. U hot transfers from funded senders whose max fee (0.1 gwei) is
+#      below every base fee the chain takes (T7's floor is 0.6 gwei):
+#      pl_admit takes them into its queued subpool (their hash as the
+#      result), and admission refuses them (XAD_R_FEE) to today's path, so
+#      none reaches xe's ready queue; their ids in $2.under, their hashes
+#      left out of the landing waits (they never land);
+#   5c. once those landed, NM (8) hot transferWithMemo from senders of step 1
 #      (their balances known to admission: admitted at the first verdict,
 #      no refusal code before), half with the calldata at an even offset of
 #      the raw bytes (a 1-byte priority fee), then half at an odd one: the
@@ -41,9 +47,9 @@
 # take at most 300), so the repeats after inclusion stay in their window;
 # the script stops at once when the validator (pid $5) exits, and its
 # poller ends with it (a trap), so nothing keeps polling the port.
-# usage: in_send.sh <rpc port> <prefix> <node_keys> <node_load> [validator pid]   env: N (40), NG (30), NM (8)
+# usage: in_send.sh <rpc port> <prefix> <node_keys> <node_load> [validator pid]   env: N (40), NG (30), NM (8), U (2)
 set -u
-PORT=$1; PFX=$2; KEYS=$3; LOAD=$4; VPID=${5:-}; N=${N:-40}; NG=${NG:-30}; NM=${NM:-8}
+PORT=$1; PFX=$2; KEYS=$3; LOAD=$4; VPID=${5:-}; N=${N:-40}; NG=${NG:-30}; NM=${NM:-8}; U=${U:-2}
 REQ=${IN_REQ_S:-600}; STALL=${IN_STALL:-180}; VB=${IN_VB:-270}
 P0=0x20c0000000000000000000000000000000000000; P1=0x20c0000000000000000000000000000000000001
 NOW=$(date +%s); T0=$NOW
@@ -56,8 +62,8 @@ trap 'err "terminated"; exit 1' INT TERM HUP
 # 1 while the validator runs (always 1 without its pid)
 alive() { [ -z "$VPID" ] || kill -0 "$VPID" 2> /dev/null; }
 gone() { alive && return 1; err "the validator (pid $VPID) exited $1"; exit 1; }
-sign() { # sign <out> <count> <the C line past the count> <keys file> [a Z line: the payments mix]
-  { echo "C 1337 40000000000 300000 $NOW $2 $3"; cat "$4"; [ -z "${5:-}" ] || echo "$5"; } | "$LOAD" | awk '$1 == "X" { print $4 }' > "$1"
+sign() { # sign <out> <count> <the C line past the count> <keys file> [a Z line: the payments mix]   env: MF (max fee, 40 gwei)
+  { echo "C 1337 ${MF:-40000000000} 300000 $NOW $2 $3"; cat "$4"; [ -z "${5:-}" ] || echo "$5"; } | "$LOAD" | awk '$1 == "X" { print $4 }' > "$1"
   [ "$(wc -l < "$1")" = "$2" ] || { err "node_load signed $(wc -l < "$1") of $2 for $1"; exit 1; }
 }
 "$KEYS" 0 200 | awk '{ $4 = 1; print }' > "$PFX.k1"
@@ -67,13 +73,15 @@ sign() { # sign <out> <count> <the C line past the count> <keys file> [a Z line:
 #   <token> <fee token> <wkey> <wsponsor> [<wexpfee> [<valid after> <prio> <value>]]
 # the hot ones half transfer, half transferWithMemo (Z: seed 7, weights 1 1 0 0); every
 # field ahead of kind 8's calldata has a fixed size here, so a transfer's calldata
-# starts at byte 50 of the raw bytes and a memo's at 51 (step 5b covers both parities)
+# starts at byte 50 of the raw bytes and a memo's at 51 (step 5c covers both parities)
 sign "$PFX.tx1" "$N" "0 $VB 0 0 0 0 0 0 $P1 $P0 0 0 1" "$PFX.k1" "Z 7 1 1 0 0 0 0"
 sign "$PFX.tx2" "$NG" "1000 3600 1 1 1 1 0 1 $P1 $P0 0 1" "$PFX.k3"
 sign "$PFX.tx3" 5 "0 $VB 0 0 0 0 0 0 $P1 $P0 0 0 1" "$PFX.k2"
 NOW=$((T0 - 600)); sign "$PFX.tx4" 5 "0 $VB 0 0 0 0 0 0 $P1 $P0 0 0 1" "$PFX.k1"; NOW=$T0
 sign "$PFX.tx5" 5 "2000 $VB 0 0 0 0 0 0 $P1 $P0 0 0 1 $((NOW + 3600)) 0 0" "$PFX.k1"
+MF=100000000 sign "$PFX.txu" "$U" "180 $VB 0 0 0 0 0 0 $P1 $P0 0 0 1" "$PFX.k1"
 : > "$PFX.dups"
+: > "$PFX.under"
 : > "$PFX.ans"
 rpc() { curl -s -m 30 -X POST -H 'content-type: application/json' --data "$1" "http://127.0.0.1:$PORT" 2> /dev/null || :; }
 # a JSON-RPC answer's result: 1 null, 0 not null, 2 no answer at all
@@ -136,10 +144,13 @@ while read -r t; do send "$t"; done < "$PFX.tx2"
 while read -r t; do send "$t"; done < "$PFX.tx3"
 while read -r t; do send "$t"; done < "$PFX.tx4"
 while read -r t; do send "$t"; done < "$PFX.tx5"
-# every admitted transaction's receipt, waiting while they keep landing (the
-# count in $PFX.landed)
+while read -r t; do send "$t"; echo "$i" >> "$PFX.under"; done < "$PFX.txu"
+# every admitted transaction's receipt but the underpriced ones' (step 5b:
+# they never land), waiting while they keep landing (the count in
+# $PFX.landed)
 land() {
-  grep -o '"result":"0x[0-9a-f]*"' "$PFX.ans" | cut -d'"' -f4 > "$PFX.hashes"
+  awk -v l="$(tr '\n' ' ' < "$PFX.under")" 'BEGIN { n = split(l, x, " "); for (j = 1; j <= n; j++) u[x[j]] = 1 } !(FNR in u)' "$PFX.ans" \
+    | grep -o '"result":"0x[0-9a-f]*"' | cut -d'"' -f4 > "$PFX.hashes"
   total=$(wc -l < "$PFX.hashes"); got=0; last=-1; tp=$(date +%s)
   while :; do
     gone "while its transactions landed"
@@ -155,7 +166,7 @@ land() {
   echo "$got" > "$PFX.landed"
 }
 land
-# 5b: hot transferWithMemo from step 1's first senders (global indexes 200..:
+# 5c: hot transferWithMemo from step 1's first senders (global indexes 200..:
 # senders 0.., their balances known to admission since their step 1 ones
 # landed), signed now; the first half with a priority fee of 1 (a 1-byte
 # item: the calldata at an even offset), the rest with the max fee (a 6-byte
