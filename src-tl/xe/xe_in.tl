@@ -614,26 +614,23 @@ fn xin_role_f(s: u64) -> u64 {
 
 // ---- the head's facts (admission writes, the workers read) ----
 
-// Admission: the chain id and gas constants of its head env.
-@insns(104)
-@refines(rfxi_ref_facts, rfxi_abs_intake) fn xin_pub_facts() -> u64 {
-    if imp_env == 0 {
-        return 0;
-    }
-    let c = xin_ctlp();
-    let chain = load64(imp_env_m() + BE_CHAIN_ID);
-    let gtx = gp(GP_TX);
-    let gz = gp(GP_TX_DATA_ZERO);
-    let gf = gp(GP_TX_FLOOR_PER_TOKEN);
-    // nothing until the head's gas table is set as well as its chain id: a
-    // worker stages with these, and a record staged with a zero base gas
-    // carries only the expiring nonce's part of its intrinsic gas, which
-    // TL_XE=3's kernel trusts and charges (the block's gas sum then differs
-    // from an import's: E_GAS_SUM). Until then every request takes today's
-    // path (xe_fe without the chain id takes none).
-    if chain == 0 || gtx == 0 || gz == 0 || (load64(c + 8) == chain && load64(c + 16) == gtx && load64(c + 24) == gz && load64(c + 32) == gf) {
-        return 0;
-    }
+// The head's base intrinsic gas, gp(GP_TX), as a GasReady: 0 until the gas
+// table is set (exec/gas.tl gas_set_fork; every schedule sets it). Only
+// this function makes one (115), and the facts' writer takes one only once
+// its 0 is ruled out (116): a worker stages with the published facts, and
+// a record staged with a zero base gas carries only the expiring nonce's
+// part of its intrinsic gas, which TL_XE=3's kernel trusts and charges
+// (the block's gas sum then differs from an import's: E_GAS_SUM).
+sealed GasReady = xin_gas_ready;
+fn xin_gas_ready() -> GasReady {
+    return gp(GP_TX);
+}
+
+// The facts into admission's control slot c under its sequence word (odd
+// while they are written): the chain id, the base gas (a GasReady, so
+// never before the gas table is set), the calldata zero byte's and the
+// floor's per token.
+@span(c, 4096) fn xin_facts_put(c: u64, chain: u64, gtx: GasReady, gz: u64, gf: u64) -> u64 {
     let v = load64(c);
     store64(c, wadd(v, 1) | 1);
     store64(c + 8, chain);
@@ -642,6 +639,28 @@ fn xin_role_f(s: u64) -> u64 {
     store64(c + 32, gf);
     store64(c, wadd(v | 1, 1));
     return 0;
+}
+
+// Admission: the chain id and gas constants of its head env, once both are
+// set and when they changed. Until then every request takes today's path
+// (xe_fe without the chain id takes none).
+@insns(104)
+@refines(rfxi_ref_facts, rfxi_abs_intake) fn xin_pub_facts() -> u64 {
+    if imp_env == 0 {
+        return 0;
+    }
+    let c = xin_ctlp();
+    let chain = load64(imp_env_m() + BE_CHAIN_ID);
+    let gtx = xin_gas_ready();
+    let gz = gp(GP_TX_DATA_ZERO);
+    let gf = gp(GP_TX_FLOOR_PER_TOKEN);
+    if gtx == 0 {
+        return 0;
+    }
+    if chain == 0 || gz == 0 || (load64(c + 8) == chain && load64(c + 16) == gtx && load64(c + 24) == gz && load64(c + 32) == gf) {
+        return 0;
+    }
+    return xin_facts_put(c, chain, gtx, gz, gf);
 }
 
 // A worker: the facts into xe_fe when they changed.

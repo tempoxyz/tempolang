@@ -5,7 +5,10 @@
 # TL_XE=3's kernel trusts and charged (33,446 instead of ~55,000): a full
 # validator's import of the block stopped at E_GAS_SUM. The fix publishes
 # nothing until the chain id and the gas table are both set; the edit takes
-# the table's test out again. refck_xein (src-tl/tests/refck_xein.tl, a
+# the table's test out again, and, since the base gas is a GasReady whose
+# writer xin_facts_put rules a 0 out at compile time (116:
+# bugrev/xe_gas_unset_8208), puts the original stores back in place of the
+# writer's call, the code as it was before 8208c413. refck_xein (src-tl/tests/refck_xein.tl, a
 # bounded refinement check of the intake against the node's own view of each
 # transaction at its head) rejects it after the leader's step that publishes
 # the zero table (facts) and at the step that stages a record with it
@@ -13,6 +16,6 @@
 class=out-of-order-state
 fix=8208c413
 file=xe/xe_in.tl
-edit='s/if chain == 0 \|\| gtx == 0 \|\| gz == 0 \|\| \(load64/if chain == 0 || (load64/'
+edit='s/    if gtx == 0 \{\n        return 0;\n    \}\n    if chain == 0 \|\| gz == 0 \|\| \(load64/    if chain == 0 || (load64/; s/    return xin_facts_put\(c, chain, gtx, gz, gf\);/    let v = load64(c);\n    store64(c, wadd(v, 1) | 1);\n    store64(c + 8, chain);\n    store64(c + 16, gtx);\n    store64(c + 24, gz);\n    store64(c + 32, gf);\n    store64(c, wadd(v | 1, 1));\n    return 0;/'
 test='RUNS="x 5" sh tests/xe/refck_xein.sh'
 want='refck_xein: FAIL stage-igas tx=[0-9]+ got=13000 ref=[0-9]+'
