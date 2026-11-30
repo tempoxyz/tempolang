@@ -27,6 +27,7 @@
 !1 build0 < tests/units/reject_units_return.tl => tests/units/reject_units_return.out
 !1 build0 < tests/units/reject_units_store.tl => tests/units/reject_units_store.out
 !1 build0 < tests/units/reject_sealed_param_reassigned.tl => tests/units/reject_sealed_param_reassigned.out
+!1 build0 < tests/units/reject_sealed_or_then.tl => tests/units/reject_sealed_or_then.out
 !1 build0 < tests/units/reject_pd_fork.tl => tests/units/reject_pd_fork.out
 !1 build0 < tests/units/reject_r3prod_fork.tl => tests/units/reject_r3prod_fork.out
 !1 build0 < tests/units/reject_fuel_range.tl => tests/units/reject_fuel_range.out
@@ -48,6 +49,7 @@ build0 < tests/units/ok_tx.tl
 build0 < tests/units/ok_intr_order.tl
 build0 < tests/units/ok_packed_store.tl
 build0 < tests/units/ok_sealed_param.tl
+build0 < tests/units/ok_sealed_or_guard.tl
 build0 < tests/units/ok_pd_fork.tl
 build0 < tests/units/ok_r3prod_fork.tl
 build0 < tests/units/ok_fuel_range.tl

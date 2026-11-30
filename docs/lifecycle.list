@@ -111,6 +111,8 @@ src-tl/xe/xe_st.tl xw_begin xe
 src-tl/xe/xe_st.tl xw_end xe
 src-tl/xe/xe_x4.tl x4_fin xe
 src-tl/xe/xe_x4.tl x4_take xe
+src-tl/xe/xe_in.tl xin_gas_ready xe
+src-tl/xe/xe_in.tl xin_facts_gas xe
 # consensus: peer blocks, certificates, our votes
 src-tl/net/resolver.tl rv_body_ok consensus
 src-tl/net/resolver.tl rv_take consensus

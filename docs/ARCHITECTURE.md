@@ -1321,7 +1321,7 @@ domain name without a unit: "Domain units by default" below), 112 an argument of
 return of B from a function of A, 114 a unit declared twice, 115 a plain
 u64 turned into a sealed type outside its validator, 116 a sealed value
 passed on before its 0 (invalid) case was ruled out (it must be a name X
-under `if X != 0 {`, or after `if X == 0 { ...; return ...; }`). A minted unit
+under `if X != 0 {`, or after `if X == 0 { ...; return ...; }`, or in the else of, or past a then block that leaves of, a decision with `X == 0` as one of its top-level `||` disjuncts, such as `if a == 0 || X == 0 || b { return ...; }`: tests/units ok_sealed_or_guard, reject_sealed_or_then). A minted unit
 (`unit N = f;`) is 115 outside f and has no 116 (every value f returns is
 valid; arithmetic on it is plain). One declared `until fork` is a fact of
 the process that made it (PdArmed: PR_SET_PDEATHSIG, which fork(2) clears
@@ -1616,7 +1616,7 @@ holds each rule's reject_X and the ok_X shapes (run from
 src-tl/tests/units.run). `tlc check0` ends with "sessions: ..." when the
 program declares one.
 
-Lifecycle ratchet: lifecycle >= 65 functions typed of docs/lifecycle.list
+Lifecycle ratchet: lifecycle >= 67 functions typed of docs/lifecycle.list
 (scripts/meter.d/lifecycle.sh; docs/TYPESTATE.md, "Lifecycle coverage": a
 step of the transaction and block path that a session or a sealed or minted
 declaration names, or whose signature takes or returns a session state, a
