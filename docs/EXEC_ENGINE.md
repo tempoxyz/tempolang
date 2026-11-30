@@ -27,7 +27,7 @@ Rules for every row (the lead's decisions, 2026-11-30):
 - **Landed tx/s** is load.sh's tps (xe_box.sh show) over the whole phase, never the P lines' busy-phase rate.
 
 - **The r3 fix.** Every bench binary is built at or after 1812e072, which fixed a wrong state root in r3: a leaf's 8-bit block tag aliased every 256 blocks, so long-lived r3 workers missed dirty leaves. xe and the full node share r3, so a run on an older binary does not count, verified or not.
-- **The import's roots** (IFACE, once it lands): each row carries xe_box.sh verify's import_roots field, the full validator's root check on every block with no r3 linked.
+- **The verifier never runs r3.** It computes every root on its own (store/mpt_mem.tl). A row counts as clean when its verify bundle's commit is after 9dfdcc94 and TL_FULL_R3 reached the verifier only as an xe_box.sh run argument (not exported, not a prefix); missing logs alone do not disqualify such a row. From now on every verified run keeps its verify logs, and once IFACE's fix lands uses the r3-free verifier, which pins r3 off and fails on r3's log line, and carries its import_roots field (the root check on every block).
 
 - **The clock.** A run whose xe_box.sh gate reports below 3,900 MHz all-core on the node's CPUs is INVALID; xe_box.sh records the MHz with the row.
 - **The bundle.** xe_box.sh pack carries xe's defaults (FULL_R3=1, 4 r3 workers) and prints the node's environment with each row (IFACE).
