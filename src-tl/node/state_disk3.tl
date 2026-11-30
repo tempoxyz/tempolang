@@ -175,6 +175,8 @@ var d3_shk: [u8; 16] = "TL_D3_SHINT=";
 var d3_sdk: [u8; 16] = "TL_V3_RT_SEED=";
 var d3_fdk: [u8; 16] = "TL_D3H_FEED=";
 var d3_dwk: [u8; 16] = "TL_D3H_WAIT=";
+var d3_evk: u64;                   // tests (tests/d3_canary.tl d3t_sizes, TL_D3_EVK=k): only every k-th idle over budget evicts (its nonce sync first); 0 in a node
+var d3_evn: u64;
 var d3_rslot: u64;                 // the v2 reader slot reserved for the split mempool process (v2e_reserve's id + 1, 0 none)
 var d3_envb: [u8; 131072];
 var d3_m_store: [u8; 48] = "\nstate_disk3: no store (the F line) opened\n";
@@ -1897,6 +1899,14 @@ fn d3_evict_idle() -> u64 {
     if v3t_stat(0) <= v3t_budget(1) && v3t_stat(1) <= v3t_budget(2) {
         return 0;
     }
+    if d3_evk > 1 {
+        // tests: several blocks' commits between two syncs of the nonce
+        // tables (a ring that comes round between them)
+        d3_evn = wadd(d3_evn, 1);
+        if d3_evn % d3_evk != 0 {
+            return 0;
+        }
+    }
     // the nonce ring's tables take what commits wrote first: an evicted
     // entry's committed value leaves the table
     d3h_sync();
@@ -2264,6 +2274,14 @@ fn sb_store_load(path: u64) -> u64 {
     d3h_hkcan = d3_env_num(bufaddr(d3_hkk), 13, 0, 0);   // the hint canary (d3h_hk_chk)
     // the nonce feeder (node/state_disk3_hot.tl d3hf_*; TL_D3H_FEED=0: off)
     d3hf_on = d3_env_num(bufaddr(d3_fdk), 12, 1, 0);
+    // the pre-T11 ring's capacity (node/state_disk3_hot.tl D3H_CAP0); the
+    // test builds make it, r3's kept records ring and the eviction cadence
+    // small (tests/d3_canary.tl d3t_sizes; a no-op in a node)
+    d3h_cap0 = D3H_CAP0;
+    d3t_sizes();
+    if d3h_cap0 == 0 || d3h_cap0 > D3H_CAP0 {
+        d3h_cap0 = D3H_CAP0;
+    }
     // a fresh WAL pre-written (store/v2_wal.tl v2w_prewrite; the front sets
     // TL_V2_PREWRITE=1 for v2 bundles)
     v2w_prewrite = d3_env_num(bufaddr(d3_pwk), 15, 0, 0);

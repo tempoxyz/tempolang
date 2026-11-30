@@ -1311,8 +1311,17 @@ var d3s_fr: [u8; 32];
 const D3S_BKA = 268435456;         // the records' arena (NORESERVE): kept slots' as a ring, a finalization's at 0
 const D3S_BKE = 296;               // one record (r3's R3_BKE, v2's V2F_RE)
 var d3s_bka: u64;
-var d3s_kbo: [u64; 1040];          // per kept slot: its records' offset in the arena
-var d3s_kbn: [u64; 1040];          //   and bytes (0: none)
+// Per kept slot: its records' position in the kept ring and their bytes (0:
+// none). Positions are absolute (64-bit, from 0 at an empty chain; the
+// offset in the arena is the position modulo the ring's size, d3s_bkring),
+// so the chain's span from its bottom slot's position to its top's end is a
+// difference at full width: a full ring (span = size) and an empty one
+// (span 0) never meet at one offset.
+var d3s_kbo: [u64; 1040];
+var d3s_kbn: [u64; 1040];
+var d3s_bkcap: u64;                // the kept ring's bytes: D3S_BKA (the test builds: TL_D3S_BKR records, tests/d3_canary.tl)
+var d3s_n_bkwrap: u64;             // keeps placed at the ring's start (the end had no room)
+var d3s_n_bkfull: u64;             // keeps that filled the ring exactly
 var d3s_loads: u64;                // v2's trie loads (v2g_stat 11) at r3's (re)start
 var d3s_n_bk: u64;                 // records handed to v2
 var d3s_n_bkx: u64;                // finalizations with none (gone, overflowed or no room)
@@ -1376,12 +1385,59 @@ fn d3s_bk_hand(block: BlockNum, off: u64, n: Len) -> u64 {
     return 0;
 }
 
+// The kept ring's size in bytes: D3S_BKA, or the test size (TL_D3S_BKR).
+@total fn d3s_bkring() -> u64 {
+    if d3s_bkcap < D3S_BKE || d3s_bkcap > D3S_BKA {
+        return D3S_BKA;
+    }
+    return d3s_bkcap;
+}
+
+const D3S_NOPOS = 18446744073709551615;
+
+// Where bytes of records go in a kept ring of cap bytes after the chain
+// [b0, e) (absolute positions, e - b0 at most cap): e when they fit
+// between the chain's end and the ring's end (or up to the bottom slot's
+// records, when the chain wrapped), else the ring's next start when they
+// fit there below the bottom slot's records, else D3S_NOPOS. Every byte
+// placed is outside [b0, e) modulo cap: the span from b0 to the placed
+// end is at most cap.
+@total fn d3s_bk_place(e: u64, b0: u64, cap: u64, bytes: u64) -> u64 {
+    if cap == 0 || e < b0 || wsub(e, b0) > cap || bytes == 0 || bytes > cap {
+        return D3S_NOPOS;
+    }
+    let free = wsub(cap, wsub(e, b0));
+    let off = e % cap;
+    let room = wsub(cap, off);
+    if room > free {
+        room = free;
+    }
+    if bytes <= room {
+        return e;
+    }
+    if off > 0 && free > wsub(cap, off) && bytes <= wsub(free, wsub(cap, off)) {
+        return wadd(e, wsub(cap, off));
+    }
+    return D3S_NOPOS;
+}
+
+// The bytes of r3's records of close bn, or 0 (gone or overflowed).
+fn d3s_bk_bytes(bn: R3Close) -> u64 {
+    let n = r3_bk_n(bn);
+    if n == R3_SR_NONE || n > V2F_PCAP {
+        return 0;
+    }
+    return wmul(n, D3S_BKE);
+}
+
 // Kept slot x's records copied from close bn into the arena's ring, after
-// the kept chain's (x not yet on it; w 0: none).
+// the kept chain's (x not yet on it; w 0: none), where d3s_bk_place puts
+// them.
 fn d3s_bk_keep(x: u64, bn: R3Close, w: u64) -> u64 {
     if x >= D3_OV {
         return 0;
     }
+    let cap = d3s_bkring();
     let e = 0;
     let b0 = 0;
     if d3_nk > 0 && d3_nk <= 64 {
@@ -1394,23 +1450,26 @@ fn d3s_bk_keep(x: u64, bn: R3Close, w: u64) -> u64 {
     }
     d3s_kbo[x] = e;
     d3s_kbn[x] = 0;
-    if w == 0 || e > D3S_BKA {
+    if w == 0 || d3s_bka == 0 {
         return 0;
     }
-    if e >= b0 {
-        // live [b0, e): after it, else from 0 up to b0
-        let n = d3s_bk_copy(bn, e, D3S_BKA - e);
-        if n == 0 && b0 > 0 {
-            n = d3s_bk_copy(bn, 0, b0);
-            if n != 0 {
-                d3s_kbo[x] = 0;
-            }
-        }
-        d3s_kbn[x] = n;
+    let bytes = d3s_bk_bytes(bn);
+    let pos = d3s_bk_place(e, b0, cap, bytes);
+    if pos == D3S_NOPOS {
         return 0;
     }
-    // wrapped: live [b0, end) and [0, e)
-    d3s_kbn[x] = d3s_bk_copy(bn, e, b0 - e);
+    let n = d3s_bk_copy(bn, pos % cap, bytes);
+    if n == 0 {
+        return 0;
+    }
+    d3s_kbo[x] = pos;
+    d3s_kbn[x] = n;
+    if pos != e {
+        d3s_n_bkwrap = wadd(d3s_n_bkwrap, 1);
+    }
+    if wsub(wadd(pos, n), b0) == cap {
+        d3s_n_bkfull = wadd(d3s_n_bkfull, 1);
+    }
     return 0;
 }
 
@@ -1420,17 +1479,17 @@ fn d3s_bk_kept(x: u64) -> u64 {
     if d3s_up == 0 || x >= D3_OV {
         return 0;
     }
-    return d3s_bk_hand(d3_onum[x], d3s_kbo[x], d3s_kbn[x]);
+    return d3s_bk_hand(d3_onum[x], d3s_kbo[x] % d3s_bkring(), d3s_kbn[x]);
 }
 
 // "r3 roots= live= syncs= synced= rebuilt= restarts= finchecked= rootns="
 // (tests: tests/node/state_disk3/run.sh reads it).
-var d3s_words: [u8; 192] = "r3 roots=| live=| syncs=| synced=| rebuilt=| restarts=| finchecked=| rootns=| kept=| keeprefused=| bkrec=| bknone=| depthrestarts=| bkinst=| bkcmp=|";
+var d3s_words: [u8; 192] = "r3 roots=| live=| syncs=| synced=| rebuilt=| restarts=| finchecked=| rootns=| kept=| keeprefused=| bkrec=| bknone=| depthrestarts=| bkinst=| bkcmp=| bkwrap=| bkfull=|";
 
 fn d3s_report() -> u64 {
     let k = 0;
     let i = 0;
-    while k < 15 fuel 15 {
+    while k < 17 fuel 17 {
         while i < 192 && d3s_words[i] != '|' fuel 192 {
             put(d3s_words[i]);
             i = i + 1;
@@ -1452,7 +1511,8 @@ fn d3s_report() -> u64 {
 // from staging (each root checked against the sealed one), 8 ns from close
 // to root, 9 slots kept with r3's root, 10 keeps refused, 11 bucket records
 // handed to v2, 12 finalizations handed none, 13 restarts for a depth
-// change, 14 records v2's merges installed, 15 records they checked.
+// change, 14 records v2's merges installed, 15 records they checked, 16
+// keeps placed at the kept ring's start, 17 keeps that filled it exactly.
 @total fn d3s_stat(i: u64) -> u64 {
     if i == 0 {
         return d3s_up;
@@ -1498,6 +1558,12 @@ fn d3s_report() -> u64 {
     }
     if i == 10 {
         return d3s_n_krefused;
+    }
+    if i == 16 {
+        return d3s_n_bkwrap;
+    }
+    if i == 17 {
+        return d3s_n_bkfull;
     }
     return d3s_ns;
 }

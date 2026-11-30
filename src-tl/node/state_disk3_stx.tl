@@ -161,7 +161,8 @@ var d3x_lastn: u64;                // the last entry built's bytes (the window c
 var d3x_kpunch: [u8; 16] = "TL_D3X_PUNCH=";
 var d3x_kpcan: [u8; 16] = "TL_D3X_PCAN=";
 var d3x_kwarm: [u8; 16] = "TL_D3X_WARM=";
-var d3x_lim: u64;                  // the write end published last (D3X_HMAX's value)
+var d3x_lim: u64;                  // the write end published last (D3X_HMAX's value: the highest since the stager's start)
+var d3x_m_hmax: [u8; 48] = "state_disk3: stager write end moved back";
 var d3x_ca: u64;                   // d3x_build: the account entry checked last (0: none)
 var d3x_cx: u64;                   // and whether it exists at the current position
 var d3x_oh: [u8; 72];              // and its slot ops' first 72 bytes
@@ -181,10 +182,33 @@ fn d3x_cr(off: u64) -> u64 {
 }
 
 fn d3x_cw(off: u64, v: u64) -> u64 {
-    if d3x_c == 0 || off > D3X_CB - 8 {
+    // the write end is a high-water mark (d3x_pub_end): readers take any
+    // byte past smin + D3X_AB below it as not rewritten, so a write that
+    // would lower it halts with the bad offsets
+    if d3x_c == 0 || off > D3X_CB - 8 || (off == D3X_HMAX && v < pf_r64(d3x_c, D3X_CRB, off)) {
+        if d3x_c != 0 && off == D3X_HMAX {
+            flush();
+            d3_say(bufaddr(d3x_m_hmax), 48);
+        }
+        flush();
         exit(95);
     }
     return pf_w64(d3x_c, D3X_CRB, off, v);
+}
+
+// The ring's write end published as n bytes past the head, when that is
+// past every end published before. A cut (d3x_cut) moves the head back
+// below bytes already written, which stay written: the end only grows
+// while the stager runs (its restart zeroes the control page), so readers
+// can compare it as a high-water mark (node/state_disk3_par.tl d3w_held,
+// node/state_disk3_kid.tl through d3x_ring_ok).
+fn d3x_pub_end(n: u64) -> u64 {
+    let e = wadd(d3x_head, n);
+    if e > d3x_lim {
+        d3x_lim = e;
+        d3x_cw(D3X_HMAX, e);
+    }
+    return 0;
 }
 
 @span(return, D3X_CRB) fn d3x_cbase() -> u64 {
@@ -614,8 +638,7 @@ fn d3x_room(from: u64, n: u64) -> u64 {
     d3x_room(from, n);
     // a forked build child copying a kept entry checks this after its copy
     // (node/state_disk3_kid.tl, d3x_ring_ok)
-    d3x_lim = wadd(d3x_head, n);
-    d3x_cw(D3X_HMAX, d3x_lim);
+    d3x_pub_end(n);
     d3x_put_at(d3x_head, src, sn, si, n);
     d3x_head = wadd(d3x_head, n);
     return 0;
@@ -637,8 +660,7 @@ fn d3x_rsv(from: u64, n: u64) -> u64 {
     }
     if wadd(d3x_head, n) > d3x_lim {
         d3x_room(from, D3X_RSV);
-        d3x_lim = wadd(d3x_head, D3X_RSV);
-        d3x_cw(D3X_HMAX, d3x_lim);
+        d3x_pub_end(D3X_RSV);
     }
     return p;
 }

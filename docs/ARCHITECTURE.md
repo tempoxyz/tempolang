@@ -2561,7 +2561,9 @@ links a no-op file ahead of the callers (so each call inlines to nothing)
 and the test build links the test-only file in its place, which holds the
 canary's knobs and state, so node code that names them again does not
 compile. disk3's root, record and side-table canaries (TL_D3_R3_CANARY,
-TL_D3_R3_PCAN, TL_V3_PF=9) are the first: node/state_disk3_canary_none.tl
+TL_D3_R3_PCAN, TL_V3_PF=9) are the first, and the small sizes the wrap
+tests use (TL_D3H_CAP0, TL_D3_EVK, TL_D3S_BKR) go the same way:
+node/state_disk3_canary_none.tl
 in the node, tests/d3_canary.tl in tests/node/state_disk/build.sh's build
 (bugrev/testonly_linked, bugrev/d3_canary_node). The meter,
 scripts/meter.d/testonly.sh, reads each node build's list (TL_NODE_LIST:

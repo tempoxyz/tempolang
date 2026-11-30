@@ -483,7 +483,11 @@ fn d3r_start(slot: u64) -> u64 {
 }
 
 // The overlay emptied (a block's end); with a base layer, back to the base.
+// The codes set here go with it: only the block's records name them (a
+// base's codes are in the node's shared cache, node/state_disk3_kid.tl).
 fn d3r_clear() -> u64 {
+    d3r_cn = 0;
+    d3r_cbn = 0;
     if d3r_bon == 1 {
         return d3r_to_base();
     }
@@ -1343,24 +1347,32 @@ fn d3r_abort() -> u64 {
     if d3r_need_block() == 1 {
         return IfRes.Unavailable;
     }
-    if code_len > D3R_CODE_CAP {
-        return d3_die(96);
-    }
+    // 96 a code past the cap, 95 the private area full (one halt for both)
+    let dc = 0;
     let ch = bufaddr(d3r_ch);
-    st_keccak256(code, code_len, ch);
-    if code_len > 0 && d3r_cfind(ch) == 0 && d3_cfind(ch) == 0 {
-        // codes set here live until the area is full, then start over
-        if d3r_cn >= D3R_CC || d3r_cbn > D3R_CBYTES - D3R_CODE_CAP {
-            d3r_cn = 0;
-            d3r_cbn = 0;
+    if code_len > D3R_CODE_CAP {
+        dc = 96;
+    } else {
+        st_keccak256(code, code_len, ch);
+        if code_len > 0 && d3r_cfind(ch) == 0 && d3_cfind(ch) == 0 {
+            // codes set here live until the block's end (d3r_clear):
+            // records of this block name them, so a full area is the
+            // overlay full
+            if d3r_cn >= D3R_CC || d3r_cbn > D3R_CBYTES - D3R_CODE_CAP {
+                dc = 95;
+            } else {
+                d3r_cn = wadd(d3r_cn, 1);
+                let e = d3r_ce(d3r_cn);
+                v3t_cp32(e, D3R_CE, 0, ch, 32, 0);
+                v3t_w(e, D3R_CE, 32, d3r_cbn);
+                v3t_w(e, D3R_CE, 40, code_len);
+                rlp_copy_from(d3r_cbytes(d3r_cbn, code_len), code_len, 0, code, code_len, 0, code_len);
+                d3r_cbn = wadd(d3r_cbn, (code_len + 7) / 8 * 8);
+            }
         }
-        d3r_cn = wadd(d3r_cn, 1);
-        let e = d3r_ce(d3r_cn);
-        v3t_cp32(e, D3R_CE, 0, ch, 32, 0);
-        v3t_w(e, D3R_CE, 32, d3r_cbn);
-        v3t_w(e, D3R_CE, 40, code_len);
-        rlp_copy_from(d3r_cbytes(d3r_cbn, code_len), code_len, 0, code, code_len, 0, code_len);
-        d3r_cbn = wadd(d3r_cbn, (code_len + 7) / 8 * 8);
+    }
+    if dc != 0 {
+        return d3_die(dc);
     }
     d3r_touch(addr20);
     let o = bufaddr(d3r_out);

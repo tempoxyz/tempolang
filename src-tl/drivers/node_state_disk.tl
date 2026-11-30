@@ -31,6 +31,11 @@
 //     one (an "R y" line) and at the one after, a root at the pending
 //     block itself (ovl_open of it, "R w"), both before the pending
 //     block's attach, so the store settles it early (0: none, the default).
+//   [wrap] (argument 12): w > 0 runs the nonce op in every block, the
+//     pointer wrapping at w as a pre-T11 ring's wraps at 300,000, with
+//     w * 5 / 8 + 1 marks per block (fewer than w: one block never laps
+//     the ring; several between two syncs do). 0 (the default): one mark,
+//     the pointer never wraps.
 // Same summary line and exit status as node_state_full.
 // The node/iface.tl seam's results (a state backend, the precompile
 // dispatch): node/iface.tl declares them, and a program that links a
@@ -85,6 +90,7 @@ var d_stray: u64;         // argument 11: roots out of turn every k-th pipeline 
 var d_sr: [u8; 32];
 var d_nonce: u64;         // 1: d_nonce_op in a quarter of the blocks
 var d_nk: u64;            // ring slots the dump holds (the pointer's start)
+var d_nwrap: u64;         // argument 12: the pointer wraps at it (0: never)
 var d_naddr: [u8; 32] = "NONCE";
 var d_nb: [u8; 512];
 var d_pipe: u64;          // argument 9: the pipeline phase pipelined (d_pipe_phase)
@@ -514,39 +520,51 @@ fn d_nonce_op(step: u64) -> u64 {
         state_sload(n, b + 160, b + 192);
         d_fold(b + 192, 32);
     }
-    let h = b + 64;
-    store64(h, d_rand());
-    store64(h + 8, d_rand());
-    store64(h + 16, d_rand());
-    store64(h + 24, d_rand());
-    d_nslot(h, 1, b + 160);
-    // noted as a seen slot, as selection and the handler's mark note theirs
-    // (node/handler.tl hd_seen_note; the build's d_seen_note)
-    d_seen_note(b + 160);
-    state_sload(n, b + 160, b + 192);
-    d_fold(b + 192, 32);
-    // ring[p] and the seen slot of the hash it held
-    d_be(b + 96, p);
-    d_nslot(b + 96, 2, b + 128);
-    state_sload(n, b + 128, b + 224);
-    d_fold(b + 224, 32);
-    if (load64(b + 224) | load64(b + 232) | load64(b + 240) | load64(b + 248)) != 0 {
-        d_nslot(b + 224, 1, b + 256);
-        state_sload(n, b + 256, b + 288);
-        d_fold(b + 288, 32);
-        d_word(b + 288, 32);
-        state_sstore(n, b + 256, b + 288);
+    let m = 1;
+    if d_nwrap > 0 {
+        m = wadd(wmul(d_nwrap, 5) / 8, 1);
     }
-    state_sstore(n, b + 128, h);
-    d_be(b + 288, wadd(step, 1000));
-    state_sstore(n, b + 160, b + 288);
-    d_be(b + 288, wadd(p, 1));
+    let r = 0;
+    while r < m && r < 65536 fuel 65536 {
+        let h = b + 64;
+        store64(h, d_rand());
+        store64(h + 8, d_rand());
+        store64(h + 16, d_rand());
+        store64(h + 24, d_rand());
+        d_nslot(h, 1, b + 160);
+        // noted as a seen slot, as selection and the handler's mark note theirs
+        // (node/handler.tl hd_seen_note; the build's d_seen_note)
+        d_seen_note(b + 160);
+        state_sload(n, b + 160, b + 192);
+        d_fold(b + 192, 32);
+        // ring[p] and the seen slot of the hash it held
+        d_be(b + 96, p);
+        d_nslot(b + 96, 2, b + 128);
+        state_sload(n, b + 128, b + 224);
+        d_fold(b + 224, 32);
+        if (load64(b + 224) | load64(b + 232) | load64(b + 240) | load64(b + 248)) != 0 {
+            d_nslot(b + 224, 1, b + 256);
+            state_sload(n, b + 256, b + 288);
+            d_fold(b + 288, 32);
+            d_word(b + 288, 32);
+            state_sstore(n, b + 256, b + 288);
+        }
+        state_sstore(n, b + 128, h);
+        d_be(b + 288, wadd(step, 1000));
+        state_sstore(n, b + 160, b + 288);
+        p = wadd(p, 1);
+        if d_nwrap > 0 && p >= d_nwrap {
+            p = 0;
+        }
+        r = r + 1;
+    }
+    d_be(b + 288, p);
     state_sstore(n, s3, b + 288);
     return 0;
 }
 
 fn d_block(step: u64) -> u64 {
-    if d_nonce != 0 && d_rand() % 4 == 0 {
+    if d_nonce != 0 && (d_nwrap > 0 || d_rand() % 4 == 0) {
         d_nonce_op(step);
     }
     let ops = 1 + d_rand() % 24;
@@ -683,6 +701,7 @@ fn main() -> u64 {
     d_pipe = d_arg_num(9, 0);
     d_nokill = d_arg_num(10, 0);
     d_stray = d_arg_num(11, 0);
+    d_nwrap = d_arg_num(12, 0);
     d_addrs = rt_alloc(D_ADDRB);
     d_gs = rt_alloc(D_GSB);
     prestate_reset();

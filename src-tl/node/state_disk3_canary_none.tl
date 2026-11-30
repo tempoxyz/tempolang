@@ -3,7 +3,8 @@
 // STATE_FILES=disk3). Each call is a no-op: node builds read no canary knob
 // and link no canary code. The test builds (tests/node/state_disk/build.sh)
 // link src-tl/tests/d3_canary.tl in its place, which reads TL_D3_R3_CANARY,
-// TL_D3_R3_PCAN and TL_V3_PF=9 and puts the bugs tests/node/state_disk3
+// TL_D3_R3_PCAN and TL_V3_PF=9 (and the small sizes TL_D3H_CAP0, TL_D3_EVK
+// and TL_D3S_BKR) and puts the bugs tests/node/state_disk3
 // must catch into those paths. Linked ahead of the callers, so each call
 // inlines to nothing (docs/ARCHITECTURE.md, "Test-only code").
 
@@ -31,6 +32,12 @@ fn d3t_nocatch() -> u64 {
 
 // r3's records of a close copied to the arena at off, n of them (d3s_bk_copy)
 fn d3t_bk(off: Off, n: Len) -> u64 {
+    return 0;
+}
+
+// the state sizes the tests make small (node/state_disk3.tl sb_store_load):
+// a node keeps D3H_CAP0, D3S_BKA and an eviction at every idle over budget
+fn d3t_sizes() -> u64 {
     return 0;
 }
 

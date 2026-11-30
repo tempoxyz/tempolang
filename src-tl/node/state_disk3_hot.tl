@@ -50,6 +50,16 @@
 @deterministic;
 
 const D3H_CAP = 3000000;            // ring capacity (T11; 300,000 before, within it)
+// Before T11 the precompile's pointer wraps at 300,000 (node/pc_lg_nonce.tl
+// check_and_mark, its pre_t11 slot), from T11 at D3H_CAP. The tables hold
+// every index below D3H_CAP either way (a pre-T11 ring's indices from
+// 300,000 on stay zero in the store); what differs is where the pointer
+// wraps, which the sync's walk and its lap rule follow. They tell the two
+// apart from the committed pointer itself (d3h_fwd): one block moves it by
+// fewer than 300,000 marks (each mark is a transaction of at least 21,000
+// gas), so a block that takes it from below 300,000 to a smaller value
+// wrapped there, and one at or past 300,000 is a T11 ring.
+const D3H_CAP0 = 300000;
 const D3H_QB = 201326592;           // seen table: 4,194,304 cells of V2Q_E (48)
 const D3H_RB = 96000000;            // ring values: D3H_CAP * 32
 const D3H_SB = 96000000;            // seen values: D3H_CAP entries * 32
@@ -82,6 +92,16 @@ var d3h_slot: u64;                  // the builder's v2 reader slot
 var d3h_polls: u64;
 var d3h_wst: [u8; 16];
 var d3h_p0: u64;                    // the committed ring pointer at the last build or sync
+// The committed pointer's advance since d3h_p0, at full width (every
+// commit's, d3h_track); 1 in d3h_wrap0 when one of those wrapped at the
+// pre-T11 capacity; 1 in d3h_small while the ring is a pre-T11 one (it
+// wrapped there and no pointer at or past it was seen since).
+var d3h_adv: u64;
+var d3h_wrap0: u64;
+var d3h_small: u64;
+var d3h_cap0: u64;                  // D3H_CAP0 (tests: TL_D3H_CAP0, a smaller pre-T11 capacity)
+var d3h_nlap: u64;                  // syncs that walked a pre-T11 ring whole (it came round)
+var d3h_ndrift: u64;                // syncs whose walk would not end at the pointer: rebuilt
 var d3h_nq: u64;
 var d3h_nj: u64;
 var d3h_nf: u64;
@@ -241,6 +261,9 @@ fn d3h_init() -> u64 {
     }
     d3h_pid = d3_getpid();
     d3h_st = 0;
+    if d3h_cap0 == 0 || d3h_cap0 > D3H_CAP0 {
+        d3h_cap0 = D3H_CAP0;
+    }
     // the forked readers' words (node/state_disk3_rds.tl)
     return d3rs_init();
 }
@@ -383,6 +406,7 @@ fn d3h_start() -> u64 {
         return d3h_off(8);
     }
     d3h_p0 = p;
+    d3h_track0();
     d3rs_unheld();
     d3h_zero();
     d3rs_repub();
@@ -676,7 +700,7 @@ var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
         d3h_sv = 1;
     }
     d3h_exp = i + 1;
-    if d3h_exp >= D3H_CAP {
+    if d3h_exp >= D3H_CAP || (d3h_small == 1 && d3h_exp >= d3h_cap0) {
         d3h_exp = 0;
     }
     d3h_ev = 0;
@@ -801,9 +825,18 @@ fn d3h_sync() -> u64 {
     if p1 >= D3H_CAP {
         return d3h_off(11);
     }
-    if v3t_anslots(a) >= D3H_CAP {
-        // the ring may have come round since: read it all again after the
-        // eviction
+    // where the pointer wraps: the pre-T11 capacity when it wrapped there
+    // since the last sync (a T11 wrap as well would be past a lap of it)
+    let cap = D3H_CAP;
+    if d3h_wrap0 == 1 {
+        cap = d3h_cap0;
+    }
+    if v3t_anslots(a) >= D3H_CAP || d3h_adv >= D3H_CAP || d3h_p0 >= cap || d3h_ahead(cap) != p1 {
+        // the ring may have come round since (or a walk would not end at
+        // the pointer): read it all again after the eviction
+        if d3h_adv < D3H_CAP && d3h_p0 < cap && d3h_ahead(cap) != p1 {
+            d3h_ndrift = wadd(d3h_ndrift, 1);
+        }
         d3h_st = 0;
         d3rs_unheld();
         return 0;
@@ -811,17 +844,25 @@ fn d3h_sync() -> u64 {
     let t0 = d3h_now();
     let i = d3h_p0;
     let n = 0;
-    while i != p1 && n < D3H_CAP fuel D3H_CAP {
+    let all = 0;
+    if d3h_lap(cap) == 1 {
+        // a pre-T11 ring came round since the last sync: any index of it
+        // may have been written since, so every one is synced
+        all = 1;
+        d3h_nlap = wadd(d3h_nlap, 1);
+    }
+    while (all == 1 || i != p1) && n < cap && n < D3H_CAP fuel D3H_CAP {
         if d3h_sync_one(i) == 0 {
             return d3h_off(7);
         }
-        if i >= D3H_CAP - 1 {
+        i = wadd(i, 1);
+        if i >= cap {
             i = 0;
-        } else {
-            i = i + 1;
         }
         n = n + 1;
     }
+    d3h_adv = 0;
+    d3h_wrap0 = 0;
     d3h_p0 = p1;
     d3h_exp = p1;
     d3h_syncs = wadd(d3h_syncs, 1);
@@ -830,6 +871,96 @@ fn d3h_sync() -> u64 {
         // tests' tiny budgets: a line at every sync
         d3h_log(n);
     }
+    return 0;
+}
+
+// The pointer's advance from a to b over one block (or the gap a build
+// starts with): from below the pre-T11 capacity to a smaller value it
+// wrapped there (d3h_wrap0, d3h_small); a pointer at or past that
+// capacity is a T11 ring's (d3h_small 0). See D3H_CAP0.
+fn d3h_fwd(a: u64, b: u64) -> u64 {
+    if b >= a {
+        if b >= d3h_cap0 {
+            d3h_small = 0;
+        }
+        return wsub(b, a);
+    }
+    if a >= d3h_cap0 {
+        d3h_small = 0;
+        return wadd(wsub(D3H_CAP, a), b);
+    }
+    d3h_wrap0 = 1;
+    d3h_small = 1;
+    return wadd(wsub(d3h_cap0, a), b);
+}
+
+// 1 when the advance since the last sync is a lap of a ring of capacity cap.
+fn d3h_lap(cap: u64) -> u64 {
+    if d3h_adv >= cap {
+        return 1;
+    }
+    return 0;
+}
+
+// Where a walk from d3h_p0 over the advance ends, the ring wrapping at cap.
+fn d3h_ahead(cap: u64) -> u64 {
+    if cap == 0 {
+        return D3H_CAP;
+    }
+    let e = wadd(d3h_p0, d3h_adv % cap);
+    if e >= cap {
+        e = wsub(e, cap);
+    }
+    return e;
+}
+
+// The pointer slot's (slot 3) entry, or 0 when the record table holds none.
+fn d3h_ptr_ent() -> u64 {
+    let w = bufaddr(d3h_w);
+    v3t_z32(w, 32, 0);
+    d3h_put64be(mpt_sl(w, 32, 24, 8), 3);
+    return v3t_sfind(bufaddr(d3h_naddr), w);
+}
+
+// At a build (d3h_p0 the store's pointer): the advance starts at the gap to
+// the committed pointer the record table holds (none: 0).
+fn d3h_track0() -> u64 {
+    d3h_adv = 0;
+    d3h_wrap0 = 0;
+    let ep = d3h_ptr_ent();
+    if ep == 0 {
+        return 0;
+    }
+    let v = bufaddr(d3h_v);
+    v3t_scommitted(ep, v);
+    let pc = d3h_be64(v);
+    if pc >= D3H_CAP || d3h_p0 >= D3H_CAP {
+        d3h_adv = D3H_CAP;
+        return 0;
+    }
+    d3h_adv = d3h_fwd(d3h_p0, pc);
+    return 0;
+}
+
+// A commit of the slot the table is positioned at (d3h_commit, before
+// v3t_commit1): its move of the pointer added to the advance. A slot that
+// wrote the pointer holds its entry (an eviction drops no version), so no
+// entry is no move.
+fn d3h_track() -> u64 {
+    let ep = d3h_ptr_ent();
+    if ep == 0 {
+        return 0;
+    }
+    let v = bufaddr(d3h_v);
+    v3t_scommitted(ep, v);
+    let a = d3h_be64(v);
+    v3t_sget(ep, v);
+    let b = d3h_be64(v);
+    if a >= D3H_CAP || b >= D3H_CAP {
+        d3h_adv = D3H_CAP;
+        return 0;
+    }
+    d3h_adv = wadd(d3h_adv, d3h_fwd(a, b));
     return 0;
 }
 
@@ -843,6 +974,7 @@ fn d3h_after_evict() -> u64 {
             return d3h_off(1);
         }
         d3h_p0 = p;
+        d3h_track0();
         d3h_zero();
         d3rs_repub();
         d3h_build();
@@ -858,7 +990,11 @@ fn d3h_after_evict() -> u64 {
 // slots of it under the tables, so they are dropped (no chain destroys a
 // precompile; a workload may).
 fn d3h_commit(x: u64) -> u64 {
-    if d3h_st == 0 || d3h_st == 2 || v3t_ov_wipes(x) == 0 || d3h_pid != d3_getpid() {
+    if d3h_st == 0 || d3h_st == 2 || d3h_me() == 0 {
+        return 0;
+    }
+    d3h_track();
+    if v3t_ov_wipes(x) == 0 {
         return 0;
     }
     let a = v3t_afind(bufaddr(d3h_naddr));
@@ -1318,6 +1454,8 @@ var d3h_m6: [u8; 16] = " off ";
 var d3h_m8: [u8; 32] = " fed ring/seen/refused/bufs ";
 var d3h_m9: [u8; 16] = " new ";
 var d3h_m10: [u8; 16] = " kept ";
+var d3h_m11: [u8; 16] = " laps ";
+var d3h_m12: [u8; 16] = " drift ";
 
 @total @span(p, n) fn d3h_puts(p: u64, n: u64) -> u64 {
     let i = 0;
@@ -1335,7 +1473,8 @@ var d3h_m10: [u8; 16] = " kept ";
 // "state_disk3: nonce ring <n> seen <s> ms <ms> syncs <k> answers
 // ring/seen/absent <r> <s> <a> to store <f> fed ring/seen/refused/bufs
 // <r> <s> <x> <b> new <a of them noted> kept <indices adoptions
-// skipped>[ off <why>]"
+// skipped> laps <pre-T11 laps synced whole> drift <rebuilds for a walk
+// that would not end at the pointer>[ off <why>]"
 fn d3h_log(n: u64) -> u64 {
     d3h_puts(bufaddr(d3h_m0), 48);
     put_num(n);
@@ -1365,6 +1504,10 @@ fn d3h_log(n: u64) -> u64 {
     put_num(d3h_hn);
     d3h_puts(bufaddr(d3h_m10), 16);
     put_num(d3hf_nk);
+    d3h_puts(bufaddr(d3h_m11), 16);
+    put_num(d3h_nlap);
+    d3h_puts(bufaddr(d3h_m12), 16);
+    put_num(d3h_ndrift);
     if d3h_st == 2 {
         d3h_puts(bufaddr(d3h_m6), 16);
         put_num(d3h_why);

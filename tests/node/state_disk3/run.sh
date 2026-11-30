@@ -55,6 +55,8 @@
 # through their base while the validator verifies and goes on, and
 # persistent ones taking a hand per block; see par_runs. PAR_ONLY=1: only
 # these.
+# Wrap (tests/node/state_disk3/wrap.sh): counters and ring offsets driven
+# past their wrap with small sizes, at the end.
 # Usage: bash tests/node/state_disk3/run.sh [seeds (default 4)] [steps (default 400)]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -1043,5 +1045,12 @@ for sm in "3 1" "2 2"; do
 done
 kid_runs
 par_runs
+# counters and ring offsets driven past their wrap with small sizes
+# (tests/node/state_disk3/wrap.sh: the nonce tables over a pre-T11 ring,
+# r3's kept records ring, the forked reader's code area, the stager's
+# write end), over this run's binaries
+if SF="$W/sf" S3="$W/s3" DT2="$W/dt2" bash tests/node/state_disk3/wrap.sh > "$W/wrap.out" 2>&1; then ok "wrap: $(tail -n 1 "$W/wrap.out")"
+else bad "wrap: $(grep '^FAIL' "$W/wrap.out" | head -n 3 | tr '
+' ' ') $(tail -n 1 "$W/wrap.out")"; fi
 echo "state_disk3: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
