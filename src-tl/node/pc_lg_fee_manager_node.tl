@@ -877,7 +877,7 @@ var tlg_fee_manager_node_w: u64;
 }
 // ---- node bindings (gen0, from the program's node declarations) ----
 
-var tlg_fee_manager_node_nb: u64;
+var tlg_fee_manager_node_nb: [u8; 864];
 var tlg_fee_manager_node_m: u64;
 var tlg_fee_manager_node_err: u64;
 
@@ -894,24 +894,15 @@ var tlg_fee_manager_node_a0: [u8; 32];
     return bufaddr(tlg_fee_manager_node_a0);
 }
 var tlg_fee_manager_node_hk: u64;
-var tlg_fee_manager_node_pb: u64;
+var tlg_fee_manager_node_pb: [u8; 288];
 var tlg_fee_manager_node_pl: u64;
 var tlg_fee_manager_node_pd: u64;
 var tlg_fee_manager_node_pc: u64;
 var tlg_fee_manager_node_in_pool_id_of: [u8; 32];
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-@once @span(return, 864) fn tlg_fee_manager_node_nw() -> u64 {
-    if tlg_fee_manager_node_nb != 0 {
-        return tlg_fee_manager_node_nb;
-    }
-    tlg_fee_manager_node_nb = nd_alloc(864);
-    if tlg_fee_manager_node_nb != 0 {
-        hd_zero(tlg_fee_manager_node_nb, 864);
-        return tlg_fee_manager_node_nb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(864);
+@total @span(return, 864) fn tlg_fee_manager_node_nw() -> u64 {
+    return bufaddr(tlg_fee_manager_node_nb);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
@@ -1237,17 +1228,8 @@ var tlg_fee_manager_node_in_pool_id_of: [u8; 32];
 // three words it read and did not write (slot and word at + 96, + 160,
 // + 224), as the reference reads a struct once into a local: a read of one
 // of them is not loaded again; any write forgets them.
-@once @span(return, 288) fn tlg_fee_manager_node_pbuf() -> u64 {
-    if tlg_fee_manager_node_pb != 0 {
-        return tlg_fee_manager_node_pb;
-    }
-    tlg_fee_manager_node_pb = nd_alloc(288);
-    if tlg_fee_manager_node_pb != 0 {
-        hd_zero(tlg_fee_manager_node_pb, 288);
-        return tlg_fee_manager_node_pb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(288);
+@total @span(return, 288) fn tlg_fee_manager_node_pbuf() -> u64 {
+    return bufaddr(tlg_fee_manager_node_pb);
 }
 
 @grant(rawstate) @span(return, 32) fn tlg_fee_manager_node_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {

@@ -82,7 +82,7 @@ var tlg_tip20_factory_node_w: u64;
 }
 // ---- node bindings (gen0, from the program's node declarations) ----
 
-var tlg_tip20_factory_node_nb: u64;
+var tlg_tip20_factory_node_nb: [u8; 864];
 var tlg_tip20_factory_node_m: u64;
 var tlg_tip20_factory_node_err: u64;
 
@@ -101,17 +101,8 @@ var tlg_tip20_factory_node_a0: [u8; 32];
 var tlg_tip20_factory_node_in_token_id: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-@once @span(return, 864) fn tlg_tip20_factory_node_nw() -> u64 {
-    if tlg_tip20_factory_node_nb != 0 {
-        return tlg_tip20_factory_node_nb;
-    }
-    tlg_tip20_factory_node_nb = nd_alloc(864);
-    if tlg_tip20_factory_node_nb != 0 {
-        hd_zero(tlg_tip20_factory_node_nb, 864);
-        return tlg_tip20_factory_node_nb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(864);
+@total @span(return, 864) fn tlg_tip20_factory_node_nw() -> u64 {
+    return bufaddr(tlg_tip20_factory_node_nb);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.

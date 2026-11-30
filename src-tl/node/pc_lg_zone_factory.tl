@@ -191,7 +191,7 @@ var tlg_zone_factory_wb: [u8; 1152];
 }
 // ---- node bindings (gen0, from the program's node declarations) ----
 
-var tlg_zone_factory_nb: u64;
+var tlg_zone_factory_nb: [u8; 864];
 var tlg_zone_factory_m: u64;
 var tlg_zone_factory_err: u64;
 
@@ -207,7 +207,7 @@ var tlg_zone_factory_a0: [u8; 32];
     rt_fatal(98);
     return bufaddr(tlg_zone_factory_a0);
 }
-var tlg_zone_factory_pb: u64;
+var tlg_zone_factory_pb: [u8; 288];
 var tlg_zone_factory_pl: u64;
 var tlg_zone_factory_pd: u64;
 var tlg_zone_factory_pc: u64;
@@ -219,17 +219,8 @@ var tlg_zone_factory_in_admin_zero: u64;
 var tlg_zone_factory_in_sequencer_set_invalid: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-@once @span(return, 864) fn tlg_zone_factory_nw() -> u64 {
-    if tlg_zone_factory_nb != 0 {
-        return tlg_zone_factory_nb;
-    }
-    tlg_zone_factory_nb = nd_alloc(864);
-    if tlg_zone_factory_nb != 0 {
-        hd_zero(tlg_zone_factory_nb, 864);
-        return tlg_zone_factory_nb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(864);
+@total @span(return, 864) fn tlg_zone_factory_nw() -> u64 {
+    return bufaddr(tlg_zone_factory_nb);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
@@ -353,17 +344,8 @@ var tlg_zone_factory_in_sequencer_set_invalid: u64;
 // three words it read and did not write (slot and word at + 96, + 160,
 // + 224), as the reference reads a struct once into a local: a read of one
 // of them is not loaded again; any write forgets them.
-@once @span(return, 288) fn tlg_zone_factory_pbuf() -> u64 {
-    if tlg_zone_factory_pb != 0 {
-        return tlg_zone_factory_pb;
-    }
-    tlg_zone_factory_pb = nd_alloc(288);
-    if tlg_zone_factory_pb != 0 {
-        hd_zero(tlg_zone_factory_pb, 288);
-        return tlg_zone_factory_pb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(288);
+@total @span(return, 288) fn tlg_zone_factory_pbuf() -> u64 {
+    return bufaddr(tlg_zone_factory_pb);
 }
 
 @grant(rawstate) @span(return, 32) fn tlg_zone_factory_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {

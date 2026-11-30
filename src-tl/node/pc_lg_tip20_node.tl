@@ -948,7 +948,7 @@ var tlg_tip20_node_w: u64;
 }
 // ---- node bindings (gen0, from the program's node declarations) ----
 
-var tlg_tip20_node_nb: u64;
+var tlg_tip20_node_nb: [u8; 864];
 var tlg_tip20_node_m: u64;
 var tlg_tip20_node_err: u64;
 
@@ -975,20 +975,11 @@ var tlg_tip20_node_hk: u64;
 // word, a string as its offset and tail. tlg_tip20_node_vb: the record's base slot 0,
 // word slot 32, word 64, string data base 96, data slot 128, data word
 // 160, list base 192, list slot 224.
-var tlg_tip20_node_vb: u64;
+var tlg_tip20_node_vb: [u8; 256];
 var tlg_tip20_node_verr: u64;
 
-@once @span(return, 256) fn tlg_tip20_node_vbuf() -> u64 {
-    if tlg_tip20_node_vb != 0 {
-        return tlg_tip20_node_vb;
-    }
-    tlg_tip20_node_vb = nd_alloc(256);
-    if tlg_tip20_node_vb != 0 {
-        hd_zero(tlg_tip20_node_vb, 256);
-        return tlg_tip20_node_vb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(256);
+@total @span(return, 256) fn tlg_tip20_node_vbuf() -> u64 {
+    return bufaddr(tlg_tip20_node_vb);
 }
 
 // The string whose head word is slot s32, as an ABI string at np_o() + at
@@ -1085,17 +1076,8 @@ fn tlg_tip20_node_vtext(n: u64) -> u64 {
 var tlg_tip20_node_in_policy_id: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-@once @span(return, 864) fn tlg_tip20_node_nw() -> u64 {
-    if tlg_tip20_node_nb != 0 {
-        return tlg_tip20_node_nb;
-    }
-    tlg_tip20_node_nb = nd_alloc(864);
-    if tlg_tip20_node_nb != 0 {
-        hd_zero(tlg_tip20_node_nb, 864);
-        return tlg_tip20_node_nb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(864);
+@total @span(return, 864) fn tlg_tip20_node_nw() -> u64 {
+    return bufaddr(tlg_tip20_node_nb);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
