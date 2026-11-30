@@ -16,7 +16,9 @@
 #   GO=1 sh scripts/netbench/aws.sh             # dispatch, watch, download
 #   SMOKE=1 GO=1 sh scripts/netbench/aws.sh     # one tempolang run only (~$8)
 #
-# env: IMPL (default disk3: STATE_FILES of the pack; disk2 is retired), SMOKE (1: one
+# env: IMPL (default disk3: STATE_FILES of the pack; disk2 is retired; xe-d3: xe over
+#      disk3, packed STATE_FILES=xe XE_COLD=disk3 and run with its bundle's front
+#      defaults, the workflow branch's tempolang:xe-d3@REF), SMOKE (1: one
 #      tempolang run, no Rust), TL_REF (default main: the tempolang commit), RUST_REF
 #      (default tempo/v1.19.0, docs/REAL_STATE.md's reference), ROUNDS
 #      (default 3), VALIDATORS (4), REGIONS (us-east-1), BLOAT (10, GiB),
