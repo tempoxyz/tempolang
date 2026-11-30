@@ -1537,7 +1537,7 @@ from the store again before r3 rooted it. Three changes, all in the store's file
   (eviction's sequence unchanged since the probe, so the key last changed at or before `v3t_rd_lag_need`, at most
   done). TL_D3R_CCHK=1 checks every such answer against the store.
 
-**The measurement** (node/state_disk3_sh.tl, TL_D3_SHADOW=k, off by default). Every k-th block of at least 64
+**The measurement** (node/state_disk3_sh.tl, TL_D3_SHADOW=k, off by default; linked only in a build with D3_SHADOW=1, since its per-block fork has no bound in the validator's process tree, and node/state_disk3_sh_none.tl's no-ops otherwise). Every k-th block of at least 64
 transactions that node/import.tl runs, right after the validator opened it, the validator arms the build child on the
 block's parent, forks and waits (folding the child's log as it grows); the child claims, opens its reader's block
 and returns into the same block's execution (the build's deadline cut off on that block, in the child and the

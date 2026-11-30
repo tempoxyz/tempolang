@@ -171,13 +171,16 @@ if [ "${STATE_FILES:-}" = disk2 ]; then echo "sources.sh: STATE_FILES=disk2 is r
 if [ "${STATE_FILES:-}" = disk3 ]; then
   SF_DISK=3
   SD3=$(mktemp -d)
+  # D3_SHADOW=1: the shadow measurement (node/state_disk3_sh.tl, TL_D3_SHADOW);
+  # without it the no-op entries (node/state_disk3_sh_none.tl)
+  if [ "${D3_SHADOW:-}" = 1 ]; then D3SH=$S/node/state_disk3_sh.tl; else D3SH=$S/node/state_disk3_sh_none.tl; fi
   if [ "${D3_XE:-}" = 1 ]; then D3XE="$S/xe/xe_sys.tl $S/xe/xe_mem.tl $S/xe/xe_ring.tl $S/xe/xe_st.tl $S/node/state_disk3_dix.tl $S/node/state_disk3_xe_canary_none.tl $S/node/state_disk3_xe.tl"; else D3XE=$S/node/state_disk3_xestub.tl; fi
   if [ -f "$X/node_adapter.tl" ] && grep -q '^var na_full_state' "$X/node_adapter.tl"; then
     echo 'fn sf_exec_full() -> u64 { na_full_state = 1; return 0; }' > "$SD3/sf_exec.tl"
   else
     echo 'fn sf_exec_full() -> u64 { return 0; }' > "$SD3/sf_exec.tl"
   fi
-  STATE_FILES="$T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $T/uring.tl $T/v2_file_batch.tl $T/v3_pf.tl $T/seed.tl $T/v3_rt.tl $T/r3_sys.tl $T/fork_skip.tl $T/r3.tl $T/v3_r3p.tl $S/node/state_disk3_canary_none.tl $S/node/state_disk3.tl $S/node/state_disk3_pf.tl $S/node/state_disk3_pfb.tl $S/node/state_disk3_r3.tl $S/node/state_disk3_pipe.tl $S/node/state_disk3_stx.tl $S/node/state_disk2_rd.tl $S/node/state_disk3_rd.tl $S/node/state_disk3_hot.tl $S/node/state_disk3_rds.tl $S/node/state_disk3_kid.tl $S/node/state_disk3_par.tl $S/node/state_disk3_sh.tl $D3XE $S/node/state_disk3_stub.tl $SD3/sf_exec.tl"
+  STATE_FILES="$T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $T/uring.tl $T/v2_file_batch.tl $T/v3_pf.tl $T/seed.tl $T/v3_rt.tl $T/r3_sys.tl $T/fork_skip.tl $T/r3.tl $T/v3_r3p.tl $S/node/state_disk3_canary_none.tl $S/node/state_disk3.tl $S/node/state_disk3_pf.tl $S/node/state_disk3_pfb.tl $S/node/state_disk3_r3.tl $S/node/state_disk3_pipe.tl $S/node/state_disk3_stx.tl $S/node/state_disk2_rd.tl $S/node/state_disk3_rd.tl $S/node/state_disk3_hot.tl $S/node/state_disk3_rds.tl $S/node/state_disk3_kid.tl $S/node/state_disk3_par.tl $D3SH $D3XE $S/node/state_disk3_stub.tl $SD3/sf_exec.tl"
 fi
 if [ "${STATE_FILES:-}" = full ]; then
   # store/fork_skip.tl (fork hygiene: state_r3.tl's workers and xe_x4.tl's

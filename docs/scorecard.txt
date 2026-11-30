@@ -36,6 +36,7 @@ unlinked src-tl/node/state_disk3_pfstub.tl linked only by disk3 builds without n
 unlinked src-tl/tests/xe_canary.tl test-only: xe's kernel canaries, linked only by CANARIES=1 test builds (node/sources.sh) in place of xe/xe_canary_none.tl; no node mode links it
 unlinked src-tl/tests/canary.tl test-only: the parallel import canaries, linked only by CANARIES=1 test builds (node/sources.sh) in place of node/canary_none.tl; no node mode links it
 unlinked src-tl/tests/tempo_canary.tl test-only: the write-back canary, linked only by CANARIES=1 test builds (node/sources.sh) in place of exec/tempo_canary_none.tl; no node mode links it
+unlinked src-tl/node/state_disk3_sh.tl linked only by disk3 builds with D3_SHADOW=1 (the shadow measurement, docs/engine/disk3.md section 15: its per-block fork has no bound in the validator's process tree) and by the refck drivers' lists; node modes link node/state_disk3_sh_none.tl
 
 # ---- the storage scorecard (scripts/scorecard.sh --storage; docs/ARCHITECTURE.md,
 # "Storage scorecard") ----
