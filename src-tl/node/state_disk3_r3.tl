@@ -789,6 +789,13 @@ fn d3s_drop(x: u64) -> u64 {
 // becomes the head (nothing changes for r3); another fork's position is
 // synced to x first.
 fn d3s_commit1(x: u64) -> u64 {
+    let t0 = r3s_now();
+    let rc = d3s_commit10(x);
+    d3_lt(3, t0);
+    return rc;
+}
+
+fn d3s_commit10(x: u64) -> u64 {
     d3s_own();
     let ow = v3t_own(D3_O_COMMIT);
     if d3s_up == 0 {
