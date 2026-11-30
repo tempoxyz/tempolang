@@ -1188,7 +1188,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 
 // ---- journal ----
 
-@halts("unreviewed") @pre(k <= 255) fn jr_push(k: JrKind, a: u64, b: u64) -> u64 {
+@ensures(jr_n >= 1 when result != 0) @modifies(jr_k, jr_a, jr_b, jr_n, sx_dln, sx_dlen) @halts("unreviewed") @pre(k <= 255) fn jr_push(k: JrKind, a: u64, b: u64) -> u64 {
     let j = jr_n;
     if j >= SX_JMAX {
         rt_fatal(94); return 0;
@@ -1207,7 +1207,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return jr_w + 32 * j;
 }
 
-@unspecced("restores journaled sx_nonce[a] entries in a loop: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @halts("unreviewed") fn jr_revert(snap: u64) -> u64 {
+@unspecced("restores journaled sx_nonce[a] entries in a loop: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @ensures(result == 0) @modifies(jr_n, sx_nonce, sx_code, sx_clen, sx_warm, sx_live, sx_new, sx_dead, sx_touch, sx_refund, sx_cmask, tp_cc, tp_reg) @halts("unreviewed") fn jr_revert(snap: u64) -> u64 {
     let c = 0;
     while c < SX_JMAX fuel SX_JMAX {
         let j = jr_n;
@@ -1576,7 +1576,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return load64(sx_dla + 8 * q);
 }
 
-fn sx_tx_end() -> u64 {
+@ensures(result == 0 && jr_n == 0) fn sx_tx_end() -> u64 {
     if tr_on == 1 {
         sx_h_tr_pre();               // trace.tl
     }
