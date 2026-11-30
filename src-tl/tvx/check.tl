@@ -33,6 +33,7 @@ const TVO_DTRAP = 3;  // x86: the call-depth guard trapped (accepted)
 const TVO_EXIT = 4;   // exit(val)
 const TVO_SKIP = 5;   // val = a reason code: outside the fragment
 const TVO_BAD = 6;    // val = a reason code: the side found the code wrong
+const TVO_NORET = 7;  // a call to a never-returning callee (val = its result) ended the path
 
 // effect kinds
 const TVE_STORE = 1;  // a = addr, b = size, c = val
@@ -321,6 +322,12 @@ fn tvc_verdict() -> u64 {
         return TVF_OUT;
     }
     if kx == TVO_TRAP {
+        return 0;
+    }
+    if kx == TVO_NORET {
+        if tvc_effeq() == 0 {
+            return TVF_EFF;
+        }
         return 0;
     }
     if tvc_effeq() == 0 {

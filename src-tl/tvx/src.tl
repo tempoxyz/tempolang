@@ -484,11 +484,17 @@ var tvs_a2: u64;
     }
     let n = 0;
     let q = 0;
+    let v0 = 0;
+    let v1 = 0;
+    let v2 = 0;
     while q < 4 fuel 4 {
         if tvs_st != 0 {
             return n;
         }
         if tvs_eatp(P_RP) {
+            tvs_a0 = v0;
+            tvs_a1 = v1;
+            tvs_a2 = v2;
             return n;
         }
         if n > 0 {
@@ -498,11 +504,11 @@ var tvs_a2: u64;
         }
         let v = tvs_expr(dep - 1, 1);
         if n == 0 {
-            tvs_a0 = v;
+            v0 = v;
         } else if n == 1 {
-            tvs_a1 = v;
+            v1 = v;
         } else if n == 2 {
-            tvs_a2 = v;
+            v2 = v;
         }
         n = n + 1;
         q = q + 1;
@@ -551,8 +557,10 @@ fn tvs_inlined(s: u64, at: u64) -> u64 {
 
 // Function f's (index) "{" token and its parameters bound from tvs_cargs
 // (an inlined call) or as tvt_param (cargs == 0); 0 on error.
-var tvs_cav: [u64; 64];
-fn tvs_params(f: u64, inl: u64) -> u64 {
+const TVS_CAV = 4096;
+var tvs_cav: [u64; TVS_CAV];
+var tvs_cn: u64;
+fn tvs_params(f: u64, inl: u64, cb: u64) -> u64 {
     if f >= MAX_FN {
         tvs_stop(TSR_DEEP);
         return 0;
@@ -604,8 +612,9 @@ fn tvs_params(f: u64, inl: u64) -> u64 {
         }
         if md_ghost_arg(s, k) == 0 {
             if inl {
-                if nk < 64 {
-                    tvs_bind(ps, tvs_cav[nk]);
+                let ci = wadd(cb, nk);
+                if ci < TVS_CAV {
+                    tvs_bind(ps, tvs_cav[ci]);
                 }
             } else {
                 tvs_bind(ps, tvt_param(nk));
@@ -686,6 +695,7 @@ fn tvs_params(f: u64, inl: u64) -> u64 {
         let nk = 0;
         let q = 0;
         let inl = tvs_inlined(s, at);
+        let cb = tvs_cn;
         while q < 64 fuel 64 {
             if tvs_st != 0 {
                 return 0;
@@ -706,9 +716,13 @@ fn tvs_params(f: u64, inl: u64) -> u64 {
                     return 0;
                 }
                 if inl {
-                    if nk < 64 {
-                        tvs_cav[nk] = v;
+                    let ci = wadd(cb, nk);
+                    if ci >= TVS_CAV {
+                        tvs_stop(TSR_ENV);
+                        return 0;
                     }
+                    tvs_cav[ci] = v;
+                    tvs_cn = ci + 1;
                 } else {
                     tvc_arg(TVC_SRC, v);
                 }
@@ -722,14 +736,20 @@ fn tvs_params(f: u64, inl: u64) -> u64 {
             return 0;
         }
         if inl == 0 {
-            return tvc_eff_call(TVC_SRC, f);
+            let res = tvc_eff_call(TVC_SRC, f);
+            if rc_noret(s) {
+                // a callee that never returns ends the path
+                tvs_st = 1;
+                tvc_out(TVC_SRC, TVO_NORET, res);
+            }
+            return res;
         }
         // the callee's body, its parameters bound, the caller's locals hidden
         let eb0 = tvs_eb;
         let en0 = tvs_en;
         let tp0 = tvs_tp;
         tvs_eb = en0;
-        let b = tvs_params(f, 1);
+        let b = tvs_params(f, 1, cb);
         if tvs_st != 0 || b == 0 {
             return 0;
         }
@@ -752,6 +772,7 @@ fn tvs_params(f: u64, inl: u64) -> u64 {
         tvs_eb = eb0;
         tvs_en = en0;
         tvs_tp = tp0;
+        tvs_cn = cb;
         return r;
     }
     // intrinsics
@@ -1080,6 +1101,7 @@ fn tvs_run(i: u64) -> u64 {
     tvs_rv = 0;
     tvs_en = 0;
     tvs_eb = 0;
+    tvs_cn = 0;
     tvs_nassume = 0;
     tvs_isym = 0;
     if i >= MAX_FN {
@@ -1091,7 +1113,7 @@ fn tvs_run(i: u64) -> u64 {
         tvs_stop(TSR_SYNTAX);
         return 0;
     }
-    let b = tvs_params(i, 0);
+    let b = tvs_params(i, 0, 0);
     if tvs_st != 0 || b == 0 {
         tvs_stop(TSR_SYNTAX);
         return 0;
