@@ -1148,6 +1148,22 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   padv the views moved at a block's begin (`d3x_pre`), views and viewus every view advance and the us
   in them (`sd2r_advance`), radv and radvus those a read made (`sd2r_begin`). The node prints the same line, prefixed "state_disk3 ", after each
   "state_disk3 mem" line (every 64 blocks; `d3_memline`).
+- **Forks of the validator** (W1, read off the code and tests/node/tlnet/verify_net.sh). At startup only:
+  r3's workers (store/r3.tl `r3_fork_workers`), the stager (`d3x_open`), the nonce feeder (node/state_disk3_hot.tl),
+  the split mempool process (node/spv.tl), sender recovery workers (node/voter.tl `vt_vs_start`), receipt
+  classifiers (node/propose.tl `rcw_fork`), RPC front workers (node/rpc_workers.tl), the metrics process
+  (node/val_harness.tl `vh_go`) and the sender (net/peers.tl, TL_NSEND=1). While it runs, only without the stager:
+  the merger (store/v2_merge.tl `v2m_fork` under `v2m_after`, from `v2_finalize_kept` and `v2_finalize`: every 32
+  finalized layers, `v2w_kk`, or past the layer budget or a quarter of the ring), r3's restarts past TL_D3_R3_MIB and,
+  with TL_D3_R3=0, v2's root workers. With the stager (every v2 bundle, scripts/harness/tempo) those are the
+  stager's own forks (`v2m_fork`, its warmer `d3xw_after`, `d3x_r3_fork`), and the validator forks nothing after
+  startup. Never on a running node: TL_PAR's workers and vpx (`if_par_veto`), the speculative child (disk3 builds
+  inline), the build child and verifier workers (sections 12 and 14: only their test drivers arm them); xe's forked
+  reader (D3_XE=1) forks at the open. No MADV_DONTFORK around the merger: it reads the validator's v2 state copy on
+  write, the store's private mappings (v2's level arrays, V2_LVB, the largest) held ~42 of the validator's ~57 MB
+  dirty in verify_net's run and the program image's BSS, which every child needs, ~13 MB, against 1.5 MB in the
+  node's own large mappings (its "node: pool" lines), so leaving those out would spare at most ~400 faults a merge
+  (~12 a block). verify_net.sh now runs disk3 as the harness does (TL_D3_STX=1, TL_D3R_LAG=1).
 - Tests (tests/node/state_disk3/run.sh, the stager section): every G, E, R and C line alike at 1 and 4
   workers with the store's root after every commit the head's (the driver's check, after the stager
   took every block), most blocks from their keep, 48 of 48 pipelined; inline r3 runs none; merges every

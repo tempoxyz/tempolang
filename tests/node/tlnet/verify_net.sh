@@ -15,6 +15,15 @@
 # far/the site that ran it/us from the verdict). VAL_ENV
 # defaults to TL_PAR=4, so the validators have TL_PAR workers as the
 # validator's default gives them on 8 CPUs or more (a quarter of its CPUs).
+# On disk3 the validators run as scripts/harness/tempo runs a v2 bundle,
+# with the stager (TL_D3_STX=1: v2's staging, WAL and merges in a process
+# of their own) and the lagging mempool reads (TL_D3R_LAG=1); either set
+# to 0 runs the binary's default. Without the stager the validator itself
+# forks a merger every 32 finalized blocks (store/v2_merge.tl v2m_fork,
+# under v2_finalize_kept), which the benchmark network never does, and
+# its vx line's flt= (in node_verify plus since the line before) counted
+# about twice the faults a peer block (smoke on a 5-CPU host, NONCES=40000,
+# N=2 each: 1,465 and 1,421 without the stager, 690 and 805 with it).
 # Checks:
 #  - the five finalize and agree on every digest;
 #  - every transfer is included (each key's nonce on slot 3's RPC);
@@ -74,6 +83,10 @@ if [ "$ST" != full ]; then
   tld init-from-binary-dump --chain "$OUT/genesis.json" --datadir "$OUT/dd" "$OUT/dump.bin" > "$OUT/dd.import" 2>&1 || { tail -n 3 "$OUT/dd.import"; echo "tlnet verify_net: FAIL datadir import"; exit 1; }
   rm -f "$OUT/dump.bin"
   SV="TL_SPLITVAL=${TL_SPLITVAL:-1}"
+  # as scripts/harness/tempo runs a v2 bundle: the stager owns datadir v2
+  # (its merges are forked from it, not from the validator) and the
+  # mempool process's reads lag the table
+  [ "$ST" != disk3 ] || SV="$SV TL_D3_STX=${TL_D3_STX:-1} TL_D3R_LAG=${TL_D3R_LAG:-1}"
 fi
 # the localnet's test keys 0..4 (tests/node/tlnet/rpc.sh) and their addresses
 KEYS="ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d 5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a 7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6 47e179ec197488593b187f80a00eb0da91f1b9d0b13f8733639f19c30a34926a"
