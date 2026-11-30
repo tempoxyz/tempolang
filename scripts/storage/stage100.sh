@@ -42,7 +42,8 @@
 #   scripts/storage/txgen-fast-signers.patch: a pool's signers from one parent
 #   key, so WORKLOAD=cold can sign from up to millions of senders; default
 #   none; a txgen-tempo already in $SD/bin is kept), TXGEN_REF
-#   (ca43732), PROFILE (1: during tempolang's cold phase, PROFILE_AT s (20)
+#   (f31f04b6: valid_for_secs up to 300 s, and on 2D and protocol nonces;
+#   tempoxyz/txgen#369's head, fetched by its full hash), PROFILE (1: during tempolang's cold phase, PROFILE_AT s (20)
 #   after its RPC answers, sample the validator thread's state and wait
 #   channel every 10 ms for PROFILE_S s (30), plus a perf cpu-clock and
 #   sched_switch record of it: $SD/results/$GROUP.prof.*; PROFILE_PERF=0
@@ -61,7 +62,7 @@ export TXGEN_TEMPO_BIN=${TXGEN_TEMPO_BIN:-$SD/bin/txgen-tempo} TXGEN_BENCH_BIN=$
 export TL_FRONT_DISK3=${TL_FRONT_DISK3:-$SD/bundle/tl-disk3}
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:$PATH"
 GROUP=${GROUP:-s100-$(hostname -s)}
-NU_VERSION=${NU_VERSION:-0.117.0}; TXGEN_REF=${TXGEN_REF:-ca43732}
+NU_VERSION=${NU_VERSION:-0.117.0}; TXGEN_REF=${TXGEN_REF:-f31f04b68fbebf8e9d09bc9ec2df828f7cfdf6ae}
 SUDO=; [ "$(id -u)" = 0 ] || SUDO=sudo
 log() { echo "stage100 $(date -u +%H:%M:%S): $*" >&2; }
 die() { log "$*"; exit 1; }
@@ -141,7 +142,8 @@ prep_bins() {
     cargo_up; log "building txgen $TXGEN_REF"
     [ -d "$SD/src/txgen" ] || git clone -q https://github.com/tempoxyz/txgen "$SD/src/txgen"
     tp=; [ -z "${TXGEN_PATCH:-}" ] || tp=$(cd "$(dirname "$TXGEN_PATCH")" && pwd -P)/$(basename "$TXGEN_PATCH")
-    (cd "$SD/src/txgen" && git checkout -q -f "$TXGEN_REF" && { [ -z "$tp" ] || git apply "$tp"; } &&
+    (cd "$SD/src/txgen" && { git checkout -q -f "$TXGEN_REF" 2> /dev/null || { git fetch -q origin "$TXGEN_REF" && git checkout -q -f FETCH_HEAD; }; } &&
+      { [ -z "$tp" ] || git apply "$tp"; } &&
       CARGO_TARGET_DIR=$SD/target-txgen cargo build --locked -q --release -p txgen-tempo -p bench-cli)
     cp "$SD/target-txgen/release/txgen-tempo" "$SD/target-txgen/release/bench" "$SD/bin/"
   fi

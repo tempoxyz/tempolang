@@ -57,7 +57,7 @@ Two headline milestones stand beside the tx/s ones; a tx/s row is a lone validat
 | Headline milestone | What passes it | Owner | Status |
 |---|---|---|---|
 | (a) multi-validator xe | n=4 validators with live followers: gossip on, followers verify with xe's own verify path, TL_XE_MULTI the default; every follower's roots identical; landed tx/s reported at the same offer as the lone validator's | IFACE, CONS | code on main: 50138b1c, 292373ac, dc2b0850e (follower xe verify at 59,176 tx/s of import, hot-transaction gossip, TL_XE_MULTI on by default); the networked n=4 row is not run yet, so every row is still a lone validator's |
-| (b) a realistic mix | a load with many tokens, fee tokens other than pathUSD, sponsored (fee-payer) transactions and a spread of sizes, against the same verify; landed tx/s reported beside tip20's | LAT50 builds the mix | load not built yet |
+| (b) a realistic mix | a load with many tokens, fee tokens other than pathUSD, sponsored (fee-payer) transactions and a spread of sizes, against the same verify; landed tx/s reported beside tip20's | LAT50 builds the mix | load built: PRESET=realmix (section "The workload xe is measured on"); no verified xe row yet |
 
 What the budget is at 500k and 1M:
 
@@ -279,6 +279,22 @@ Two loads, both through scripts/storage/load.sh against the same bloat datasets 
 
 - **tip20** (txgen's tip20 preset, both phases): the hot shape alone, a 0x76 transfer of pathUSD or AlphaUSD on an expiring nonce. This is the throughput axis the kernel targets.
 - **public-mix** (txgen's realistic preset, `PRESET=public-mix PHASES=cold`, one pipeline): the realistic mix. Its gas shares come from mixw.py's count weights, since tempolang's RPC has no eth_simulateV1. Its setup deploys vault and zone-portal fixtures, so it runs once per node.
+- **realmix** (`PRESET=realmix`, scripts/storage/presets/realmix.yml, headline milestone (b)): the payments shapes the hot path does not cover yet, over four TIP-20 tokens, recipients the dump's other holders. Its weights are transaction counts. Its setup (realmix-setup.yml: 1,000,000 pathUSD into each of the AlphaUSD, BetaUSD and ThetaUSD FeeAMM pools, 100,000 pathUSD to each of 16 sponsors) runs once per node before the phases, so the workload runs with any TXGEN_PIPES and both phases. The 2D and protocol nonce templates use valid_for_secs 300 (txgen f31f04b6: valid_before on those lanes, and the 300 s expiring bound from T11).
+
+Sizes stop at 3 calls a batch (batch2 and batch3, ~250-450 raw bytes a transaction): xe's intake proposes a general transaction only up to XAD_RAWC (512) raw bytes and leaves a larger one unproposed, until SHARD lifts that. Composition of an earlier draft of realmix as landed, with 4- and 16-call batches in place of batch2 and batch3 (Rust 1.19.0 on a 64 MiB bloat dataset, 300 tx/s offered for 15 s, 4,257 transactions, every one sent included, scripts/storage/mix_sum.py; 0 reverted):
+
+| Template | nonce | fee | calls | % of txs | gas/tx |
+|---|---|---|---|---|---|
+| transfer | expiring 10 s | pathUSD | 1 | 31.4 | 52.3k |
+| transfer_memo (transferWithMemo) | expiring 10 s | pathUSD | 1 | 29.1 | 54.9k |
+| transfer_feetoken | expiring 10 s | AlphaUSD, BetaUSD or ThetaUSD (FeeAMM) | 1 | 11.2 | 52.5k |
+| memo_feetoken | expiring 10 s | AlphaUSD, BetaUSD or ThetaUSD (FeeAMM) | 1 | 8.1 | 54.8k |
+| sponsored (fee payer) | expiring 10 s | pathUSD, the sponsor's | 1 | 6.2 | 55.8k |
+| sponsored_memo | expiring 10 s | pathUSD, the sponsor's | 1 | 1.9 | 58.9k |
+| transfer_2d | 2D, keys 1-4, 300 s | pathUSD | 1 | 4.4 | 277k (a key's first use) |
+| transfer_protocol | protocol, 300 s | pathUSD | 1 | 1.8 | 286k (a sender's first) |
+| batch4 | expiring 10 s | pathUSD | 4 transfers | 4.1 | 101k |
+| batch16 | expiring 10 s | pathUSD | 16 transfers | 1.7 | 238k |
 
 Measured composition of public-mix (bench box, bloat10gf, 50k offered, a3b1e341, both arms; docs/REAL_STATE.md 27d669bc):
 

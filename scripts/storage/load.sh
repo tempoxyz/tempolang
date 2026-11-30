@@ -33,6 +33,16 @@
 # presets: txgen.nu fixture-preset) runs once per node, so it takes PHASES=cold
 # (its default), TXGEN_PIPES=1 and WORKLOAD=hot; it needs the dataset's chain
 # 1337 with T10+ (zone portals) and nonzero bloat, as tempo's pipeline checks.
+# PRESET=realmix: this checkout's scripts/storage/presets/realmix.yml (four
+# TIP-20 tokens, fees in non-default tokens through the FeeAMM, sponsored
+# transactions, memo transfers, 2D and protocol nonces with 300 s valid_before,
+# 1-, 2- and 3-call sizes; its header has the shares), run from a copy of
+# tempo's txgen assets with its weights as counts (LOAD_MIX=count) and
+# WORKLOAD=hot. Its setup (realmix-setup.yml: the sponsors' pathUSD and the
+# FeeAMM pools' liquidity) runs once per node after the node answers and before
+# the phases, from the dev genesis's pathUSD issuer, and realmix_check.py checks
+# it landed (metric realmix_setup); the phases then run without setup, with any
+# TXGEN_PIPES and both phases.
 # Per phase, from the node's own blocks over RPC (load_sum.py; txgen's report
 # exists only when every transaction was included): tps, mgas_s, block time
 # p50/p99 over the blocks after the first 5, read_b_per_tx: bytes the
@@ -238,7 +248,18 @@ ttnu() {
 tnu node-args --tempo-bin "$bin" --genesis "$nd/genesis.json" --datadir "$dd" --log-dir "$out/node" \
   --keys "$nd/127.0.0.1:8000" --http-port "$PORT" --http-addr "$NODE_HTTP_ADDR" > "$out/argv.raw" 2> "$out/argv.removed"
 awk 'f; /^ARGV$/ { f = 1 }' "$out/argv.raw" > "$out/argv"; [ -s "$out/argv" ] || sb_die "load: no node argv ($out/argv.raw)"
-spec=$(tnu render-spec --preset "$PRESET" --out-dir "$out" | tail -n 1)
+if [ "$PRESET" = realmix ]; then
+  # this checkout's preset beside a copy of tempo's txgen assets (its artifact paths)
+  rm -rf "$out/txgen"; cp -a "$SD/src/tempo/contrib/bench/txgen" "$out/txgen" ||
+    sb_die "load: PRESET=realmix: no txgen assets in $SD/src/tempo"
+  cp "$SB_ROOT/scripts/storage/presets/realmix.yml" "$SB_ROOT/scripts/storage/presets/realmix-setup.yml" "$out/txgen/presets/"
+  spec=$out/txgen/presets/realmix.yml
+  LOAD_MIX=${LOAD_MIX:-count}
+  [ "$LOAD_MIX" = count ] || sb_die "load: PRESET=realmix's weights are transaction counts: LOAD_MIX=count"
+  [ "$WORKLOAD" = hot ] || sb_die "load: PRESET=realmix sends to the dump's holders already: WORKLOAD=hot"
+else
+  spec=$(tnu render-spec --preset "$PRESET" --out-dir "$out" | tail -n 1)
+fi
 # A mixed preset (header, LOAD_MIX): its mix as count weights from its gas
 # shares, in a copy of the txgen assets (the pipeline reads the vault and zone
 # presets beside the spec, and keys on the spec's file name)
@@ -300,19 +321,28 @@ cold)
 *) sb_die "load: WORKLOAD is hot or cold" ;;
 esac
 # TXGEN_VALID_SECS (unset: the preset's own valid_for_secs, tip20's 10 s):
-# every expiring template's validity window, 1 to 30 s (txgen's bound), in an
-# overlay of the same name. The expiring-nonce ring (3,000,000 entries from
+# every expiring template's validity window (expiring_nonce: true), 1 to 300 s
+# (txgen's bound, Rust tempo's expiring_nonce_max_expiry_secs from T11), in an
+# overlay of the same name; templates on 2D or protocol nonces keep theirs. The expiring-nonce ring (3,000,000 entries from
 # T11, TIP-1093) refuses a transaction while the slot at its pointer holds a
 # hash not yet expired, so expiring traffic sustains at most 3,000,000 /
 # window tx/s: 300k at 10 s, 750k at 4 s, 1.5M at 2 s (docs/ENGINE.md
 # section 10). A TPS past that for the window is reported, not refused.
-win=$(awk '/^[[:space:]]+valid_for_secs:/ { v = $2 + 0; if (v > m) m = v } END { print m + 0 }' "$base_spec")
+# exp_tpl: "<template> <valid_for_secs>" for each template of the spec's own
+# templates section with expiring_nonce: true and a valid_for_secs
+exp_tpl() {
+  awk '/^[^[:space:]#]/ { t = ($0 ~ /^templates:/) }
+    t && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { if (n != "" && e && v != "") print n, v; n = $1; sub(/:$/, "", n); e = 0; v = "" }
+    t && n != "" && /^    expiring_nonce:[[:space:]]*true/ { e = 1 }
+    t && n != "" && /^    valid_for_secs:/ { v = $2 + 0 }
+    END { if (n != "" && e && v != "") print n, v }' "$1"
+}
+win=$(exp_tpl "$base_spec" | awk '{ if ($2 > m) m = $2 } END { print m + 0 }')
 if [ -n "${TXGEN_VALID_SECS:-}" ]; then
   case $TXGEN_VALID_SECS in *[!0-9]*) sb_die "load: TXGEN_VALID_SECS must be a whole number of seconds" ;; esac
-  [ "$TXGEN_VALID_SECS" -ge 1 ] && [ "$TXGEN_VALID_SECS" -le 30 ] || sb_die "load: TXGEN_VALID_SECS must be 1 to 30 (txgen's bound)"
-  vt=$(awk '/^[^[:space:]#]/ { t = ($0 ~ /^templates:/) } t && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { n = $1; sub(/:$/, "", n) }
-    t && n != "" && /^[[:space:]]+valid_for_secs:/ { print n; n = "" }' "$base_spec")
-  [ -n "$vt" ] || sb_die "load: TXGEN_VALID_SECS: no template of $base_spec sets valid_for_secs"
+  [ "$TXGEN_VALID_SECS" -ge 1 ] && [ "$TXGEN_VALID_SECS" -le 300 ] || sb_die "load: TXGEN_VALID_SECS must be 1 to 300 (txgen's bound)"
+  vt=$(exp_tpl "$base_spec" | awk '{ print $1 }')
+  [ -n "$vt" ] || sb_die "load: TXGEN_VALID_SECS: no expiring template of $base_spec sets valid_for_secs"
   mkdir -p "$out/valid"
   { printf 'include:\n  - %s\nmerge:\n  templates:\n' "$spec"
     for t in $vt; do printf '    %s:\n      valid_for_secs: %s\n' "$t" "$TXGEN_VALID_SECS"; done; } > "$out/valid/$(basename "$spec")"
@@ -363,6 +393,23 @@ while kill -0 "$SB_PID" 2> /dev/null && [ "$(sb_now_ms)" -lt $end ]; do
 done
 [ $ok = 1 ] || ! node_gone startup || :
 sb_emit $ax "$impl" "$ds" ok $ok bool
+# PRESET=realmix's setup, once per node (header): txgen's setup pipeline as
+# tempo's (generate -n 0 into bench send), then realmix_check.py waits for its
+# 20 transactions from the issuer and checks they succeeded and funded the
+# FeeAMM and the sponsors
+if [ "$PRESET" = realmix ] && [ $ok = 1 ]; then
+  rs=0
+  ( export TXGEN_ACCOUNTS=$LOAD_ACCOUNTS TXGEN_EXISTING_RECIPIENTS_START=10000
+    export TXGEN_EXISTING_RECIPIENTS_END=$(( bloat_mib > 0 ? (bloat_mib * 1048576 - 4 * 104) / 256 : 10001 ))
+    export TXGEN_TIP20_TOKENS='["0x20c0000000000000000000000000000000000000","0x20c0000000000000000000000000000000000001","0x20c0000000000000000000000000000000000002","0x20c0000000000000000000000000000000000003"]'
+    n0=$(python3 -I "$SB_ROOT/scripts/storage/realmix_check.py" nonce "$url") || exit 1
+    "$TXGEN_TEMPO_BIN" generate -s "$out/txgen/presets/realmix-setup.yml" -n 0 --seed 99 --rpc "$url" --setup-state-out "$out/realmix-setup.json" |
+      "$TXGEN_BENCH_BIN" send --rpc-url "$url" --tps 20 --max-concurrent 4 --retries 0 --drain-timeout 0 &&
+      python3 -I "$SB_ROOT/scripts/storage/realmix_check.py" check "$url" $n0 ) > "$out/realmix-setup.log" 2>&1 && rs=1
+  sb_emit $ax "$impl" "$ds" realmix_setup $rs bool
+  [ $rs = 1 ] || { tail -n 5 "$out/realmix-setup.log" >&2; sb_die "load: PRESET=realmix's setup failed ($out/realmix-setup.log)"; }
+  tail -n 1 "$out/realmix-setup.log" | sed "s/^/storage: load $impl $ds realmix setup: /" >&2
+fi
 dev=$(sb_dev "$dd")
 rsect() { awk -v d="$1" '$3 == d { print $6; exit }' /proc/diskstats; }
 for phase in ${PHASES:-cold warm}; do
