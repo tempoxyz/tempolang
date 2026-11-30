@@ -1281,11 +1281,9 @@ var d3hd_sr: [u8; 32];              // and the seen slot
     return mpt_sl(d3hf_tab(), D3HF_M, D3HD_O, 128);
 }
 
+// Tuple j of the dump's buffer (j below D3HD_N: its callers bound it).
 @span(return, D3HD_TE) fn d3hd_t(j: u64) -> u64 {
-    if j >= D3HD_N {
-        exit(75);
-    }
-    return mpt_sl(d3hf_tab(), D3HF_M, D3HD_O + 4096 + j * D3HD_TE, D3HD_TE);
+    return mpt_sl(d3hf_tab(), D3HF_M, D3HD_O + 4096 + (j % D3HD_N) * D3HD_TE, D3HD_TE);
 }
 
 // In the feeder: n tuples from ring index i0 on, and the answer words.

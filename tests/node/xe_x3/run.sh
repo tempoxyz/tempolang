@@ -109,7 +109,7 @@
 # is read), in both orders.
 # TL_X3_COV=1 (src-tl/xe/xe_x3r.tl: the ring loaded whole once an epoch, so
 # coverage holds under TL_XE=3) with TL_X3_STRICT=1 on every input: its
-# chain TL_XE=3's in both orders, and where no cache drop happens covered
+# chain TL_XE=3's in both orders, x3r_bad=0, and where no cache drop happens covered
 # with no fill read (x3r_cov=1, x3_rfill_n 0).
 # Canaries, each must change the mix chain in both orders: TL_XE3_CANARY=1
 # (the general segment's refresh skipped) and TL_XE_CANARY=1 (one balance
@@ -259,13 +259,15 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
   TL_XE=4 TL_XE4_TXR=1 TL_XE3_ARRIVAL=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.qb" || f "$inp: TL_XE=4 arrival-order chain run failed"
   cmp -s "$W/$inp.b" "$W/$inp.qb" && echo "xe_x3: $inp: TL_XE=4 arrival order: chain identical" || f "$inp: the TL_XE=4 arrival-order chain differs"
   # TL_X3_COV=1 (src-tl/xe/xe_x3r.tl): TL_XE=3 with the ring loaded whole
-  # once an epoch, strict (TL_X3_STRICT=1: a fill read once covered halts);
+  # once an epoch, strict (TL_X3_STRICT=1: a fill read once covered counts
+  # in x3r_bad, which must be 0);
   # the chain TL_XE=3's in both orders, and with no cache drop covered with
   # no fill read
   TL_XE=3 TL_X3_COV=1 TL_X3_STRICT=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" > "$W/$inp.c3" 2> /dev/null || f "$inp: TL_X3_COV=1 chain run failed"
   grep '^[ASBR] ' "$W/$inp.c3" > "$W/$inp.c" || :
   cmp -s "$W/$inp.p" "$W/$inp.c" && echo "xe_x3: $inp: TL_X3_COV=1: chain identical to TL_XE=3's" || f "$inp: the TL_X3_COV=1 chain differs from TL_XE=3's: $(cmp "$W/$inp.p" "$W/$inp.c" 2>&1 | head -1)"
   c3r=$(grep '^RESULT blocks=' "$W/$inp.c3" | head -1)
+  [ "$(kv x3r_bad "$c3r")" = 0 ] || f "$inp: TL_X3_COV=1 strict: x3r_bad=$(kv x3r_bad "$c3r") (a fill read once covered, or the load gave up)"
   if [ "$decoy" = 0 ]; then
     [ "$(kv x3r_cov "$c3r")" = 1 ] && [ "$(kv x3_rfill_n "$c3r")" = 0 ] && echo "xe_x3: $inp: TL_X3_COV=1: ring covered (x3r_us=$(kv x3r_us "$c3r"), no fill read)" || f "$inp: TL_X3_COV=1: ring not covered (x3r_cov=$(kv x3r_cov "$c3r") x3_rfill_n=$(kv x3_rfill_n "$c3r"))"
   fi

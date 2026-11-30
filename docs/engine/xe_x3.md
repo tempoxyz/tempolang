@@ -479,8 +479,11 @@ So I1 and I2 hold after each window. A drop starts the windows again from
 index 0. Once every index has been offered, any slot still not held is read
 through x3_ring_sync, and coverage holds.
 
-TL_X3_STRICT=1 (tests) halts (91) when a covered epoch takes x3_ring_need's
-read path, or when the load gave up. Counters on the XP and RESULT lines:
+TL_X3_STRICT=1 (tests) counts in x3r_bad a covered epoch taking
+x3_ring_need's read path, or a load that gave up; TL_X3R_CHECK=1 (tests)
+reads every slot a window installs back from the node at the tip (its hash,
+and its hash's seen value: equal or 0) and counts differences there too.
+The tests require x3r_bad=0. Counters on the XP and RESULT lines:
 
 | counter | meaning |
 |---|---|
@@ -489,6 +492,7 @@ read path, or when the load gave up. Counters on the XP and RESULT lines:
 | x3r_win | slots read on L by step 1 and the final sweep |
 | x3r_us | L's µs for the load: this proposal's on the XP line, the run's on the RESULT line |
 | x3r_ns | windows answered while the tables changed |
+| x3r_chk, x3r_bad | slots read back (TL_X3R_CHECK=1); strict and check failures (must be 0) |
 
 ## Counters
 

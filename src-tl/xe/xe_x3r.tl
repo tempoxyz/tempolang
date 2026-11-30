@@ -45,9 +45,11 @@
 // first step, so a short run covers through the same install.
 // TL_X3R_CHECK=1 (tests): every slot a window installs is read back from
 // the node at the tip (its hash, and its hash's seen value: equal, or 0);
-// a difference halts (75). x3r_chk counts them.
+// a difference counts in x3r_bad. x3r_chk counts the slots checked.
 // TL_X3_STRICT=1 (tests): once covered in an epoch, x3_ring_need taking its
-// read path halts (91), and so does a load that gave up (x3r_st 3).
+// read path counts in x3r_bad, and so does a load that gave up (x3r_st 3);
+// the tests require x3r_bad=0 (counted, not halted: no halt site added,
+// docs/ARCHITECTURE.md's halt ratchet).
 // Counters on the XP and RESULT lines: x3r_cov (1 covered), x3r_ins (slots
 // installed from windows), x3r_win (slots read on L by (w) and the end),
 // x3r_us (L's us for it, a one-time cost), x3r_ns (windows not still).
@@ -56,7 +58,6 @@
 
 const X3R_N = 65536;               // ring indices a window (node/state_disk3_hot.tl D3HD_N)
 const X3R_WMAX = 1000000;          // P .. T longer than this: the window skipped (asked again)
-const X3R_HALT = 91;
 
 var x3r_on: u64;                   // TL_X3_COV: 1 on, 0 off
 var x3r_strict: u64;               // TL_X3_STRICT: 1 halts on a ring read on L once covered
@@ -82,6 +83,8 @@ var x3r_wait: u64;                 // TL_X3R_WAIT: 1 (tests) L waits on the feed
 var x3r_k4: [u8; 16] = "TL_X3R_CHECK=";
 var x3r_check: u64;                // TL_X3R_CHECK: 1 (tests) every slot installed read back from the node; a difference halts (75)
 var x3r_n_chk: u64;
+var x3r_n_bad: u64;                 // strict and check failures (tests: x3r_bad must be 0)
+var x3r_gave: u64;                 // 1 once a gave-up load was counted (this epoch)
 var x3r_ci: [u8; 32];
 var x3r_ck: [u8; 32];
 var x3r_cv: [u8; 32];
@@ -174,7 +177,7 @@ fn x3r_runs(p: u64, d: u64) -> u64 {
 
 // TL_X3R_CHECK=1: slot i just installed with hash rs and seen value e
 // read back from the node at the tip: ring[i] must be the hash, and
-// seen[hash] e or 0 (I2's second case). A difference halts (75).
+// seen[hash] e or 0 (I2's second case). 1 (counted in x3r_bad) when not.
 @span(rs, 32) fn x3r_chk(i: u64, rs: u64, e: u64) -> u64 {
     let ci = bufaddr(x3r_ci);
     let ck = bufaddr(x3r_ck);
@@ -182,21 +185,23 @@ fn x3r_runs(p: u64, d: u64) -> u64 {
     let nm = xe_fixa_nm();
     hd_u64_32(ci, i);
     hd_map(ck, ci, 32, HD_RING);
+    let bad = 0;
     if xn_rd(nm, ck, 0, cv) == 0 || mem_eq(cv, rs, 32) == 0 {
-        exit(75);
-    }
-    if xe_w32z(rs) == 0 {
+        bad = 1;
+    } else if xe_w32z(rs) == 0 {
         hd_map(ck, rs, 32, HD_SEEN);
         if xn_rd(nm, ck, 0, cv) == 0 || hd_iszero(cv, 24) == 0 {
-            exit(75);
-        }
-        let nv = bswap(load64(cv + 24));
-        if nv != e && nv != 0 {
-            exit(75);
+            bad = 1;
+        } else {
+            let nv = bswap(load64(cv + 24));
+            if nv != e && nv != 0 {
+                bad = 1;
+            }
         }
     }
     x3r_n_chk = wadd(x3r_n_chk, 1);
-    return 0;
+    x3r_n_bad = wadd(x3r_n_bad, bad);
+    return bad;
 }
 
 // (w) and (i): the answered window installed. 1, 0 when it was skipped
@@ -339,6 +344,7 @@ fn x3r_step() -> u64 {
         x3r_ep = wadd(x3_ep, 1);
         x3r_st = 0;
         x3r_next = 0;
+        x3r_gave = 0;
     }
     if x3r_st != 0 {
         return 0;
@@ -367,8 +373,9 @@ fn x3r_step() -> u64 {
         x3r_l_us = t1 - t0;
         x3r_n_us = wadd(x3r_n_us, x3r_l_us);
     }
-    if x3r_strict == 1 && x3r_st == 3 {
-        exit(X3R_HALT);
+    if x3r_strict == 1 && x3r_st == 3 && x3r_gave == 0 {
+        x3r_gave = 1;
+        x3r_n_bad = wadd(x3r_n_bad, 1);
     }
     return 0;
 }
@@ -377,7 +384,7 @@ fn x3r_step() -> u64 {
 // a halt when this epoch was covered (coverage lost without a drop).
 fn x3r_need_reads() -> u64 {
     if x3r_strict == 1 && x3r_cep != 0 && x3r_cep == wadd(x3_ep, 1) {
-        exit(X3R_HALT);
+        x3r_n_bad = wadd(x3r_n_bad, 1);
     }
     return 0;
 }
@@ -410,6 +417,10 @@ fn x3r_print(t: u64) -> u64 {
     if x3r_check == 1 {
         put(' '); put('x'); put('3'); put('r'); put('_'); put('c'); put('h'); put('k'); put('=');
         put_num(x3r_n_chk);
+    }
+    if x3r_check == 1 || x3r_strict == 1 {
+        put(' '); put('x'); put('3'); put('r'); put('_'); put('b'); put('a'); put('d'); put('=');
+        put_num(x3r_n_bad);
     }
     return 0;
 }
