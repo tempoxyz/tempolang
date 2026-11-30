@@ -3555,38 +3555,46 @@ tests/node_mc/chain3.txt) with node/pipe_cand.tl and node/pipe_glue.tl
 under a file seam (JOURNAL.cand in memory: page cache and synced bytes, each
 write, truncate and fdatasync a crash point), and runs every case in a
 process forked from the pristine node, so a restart keeps only what the
-seam made durable; the work splits over the online CPUs (the counts do not
-depend on how many). P1 (#119): over every sequence of at most 5 hook calls
-(block arrives, node_verify, node_certify of b1, b2 on b1 and x1, b1 with
-its state root changed: 2,307 sequences, 2,004 answers), certify answers 1
-only for a valid block this incarnation verified (a verify of it or a
-descendant answered 1, or the certify call verified it), decides (1 or 0,
-never 2) for a held block whose ancestors are held, and answers 2 for one
-not held; verify accepts only valid blocks. A restart loses all of
-voter.tl's memory and a journaled notarize vote only removes verify calls,
-so the restarted node's sequences are among these. P2 (#192): cons_fuzz's
-part D now also checks the resolver's state around every take: the highest
-height a take commits holds a finalization that passes (the rest are its
-ancestors) and every height it refuses holds a failing one (2,048 cases,
-2,532 refusals, each at a failing finalization). P3 (the W3 restart): in
-each propose path (plain, pipelined with peers, pipelined alone) p1, p2 on
-p1, both finalized, p3 on p2 (the file emptied first); at each of 54 crash
-points (after every seam operation, before and after each journaled vote,
-after each finalization) and for each file the crash can leave (the synced
-bytes, those plus a prefix of what was written since, cut at every header
-byte and the body's first, middle and last bytes, or the page cache: 855
-states), a fresh node replays the finalized blocks (taken as durable) and
-makes its first propose call: every block the journal voted for above the
-tip is held and VT_VALID. Write, fdatasync and open failures are counted
-apart: in all 21 the proposal reaches the voter unkept, as pipe_cand says
-("node: candidates fail"), so P3 holds for crashes, not for I/O errors.
-bugrev/mc_certify_pending_119, mc_certify_unverified_119, mc_sync_base_192,
-mc_cand_unkept_w3 and mc_cand_nosync_w3 put the bugs back in forms the
-type rules do not see (an empty held arm, a held arm that returns 1, a run
-failed through rv_sy_accept and rv_sy_unapplied, a proposal returned
-without ppc_keep or ppc_voted, no fdatasync) and node_mc rejects each. P4
-(#159, the F line after the commit) is node/val_glue.tl's node_finalized,
-which needs the whole validator: node_mc does not check it (132 does).
+crash left durable. The work splits over the online CPUs and results come
+back as records on one pipe: the counts, and the violation printed (the
+least), do not depend on how many. It has no `@trusted` code (typed
+syscalls, spans and mem_sl). P1 (#119): over every sequence of at most 5
+hook calls (block arrives, node_verify, node_certify of b1, b2 on b1 and
+x1, b1 with its state root changed: 2,307 sequences, 2,004 answers),
+certify answers 1 only for a valid block this incarnation verified (a
+verify of it or a descendant answered 1, or the certify call verified it),
+decides (1 or 0, never 2) for a held block whose ancestors are held, and
+answers 2 for one not held; verify accepts only valid blocks. A restart
+loses all of voter.tl's memory and a journaled notarize vote only removes
+verify calls, so the restarted node's sequences are among these. P2
+(#192): cons_fuzz's part D now also checks the resolver's state around
+every take: the highest height a take commits holds a finalization that
+passes (the rest are its ancestors) and every height it refuses holds a
+failing one (2,048 cases, 2,532 refusals, each at a failing
+finalization); node_mc reads that run's summary. P3 (the W3 restart): in
+each propose path (plain, pipelined with peers, pipelined alone) p1, p2
+on p1, both finalized, p3 on p2 (the file emptied first); at each of 54
+crash points (after every seam operation, before and after each journaled
+vote, after each finalization) and for each file the crash can leave (the
+synced bytes, those plus a prefix of what was written since, cut at every
+header byte and the body's first, middle and last bytes, or the page
+cache: 855 states), a fresh node replays the finalized blocks (taken as
+durable) and makes its first propose call: every block the journal voted
+for above the tip is held and VT_VALID. Two findings fail it on main and
+are counted as known (`node_mc 5 0 6`, strict, exits 1 until they are
+fixed): in all 21 runs where an open, write or fdatasync of JOURNAL.cand
+fails, pipe_glue still hands the proposal to the voter unkept; and the
+file's directory is never fsynced after O_CREAT, so in 24 of the 54
+states where a power loss drops the file a block the journal voted for is
+gone. bugrev/mc_certify_pending_119, mc_certify_unverified_119,
+mc_sync_base_192, mc_cand_unkept_w3 and mc_cand_nosync_w3 put the bugs
+back in forms the type rules do not see (an empty held arm, a held arm
+that returns 1, a run failed through rv_sy_accept and rv_sy_unapplied, a
+proposal returned without ppc_keep or ppc_voted, no fdatasync) and
+node_mc rejects each. P4 (#159, the F line after the commit) is
+node/val_glue.tl's node_finalized, which needs the whole validator:
+node_mc does not check it (132 does), nor JOURNAL.blocks' durability
+against the state (vg_commit).
 
 Two checks need no attribute and run on every program tl0c builds:
 

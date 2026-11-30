@@ -1,16 +1,19 @@
 // Node-level consensus model check (src-tl/tests/node_mc.files): the real
-// node/voter.tl hooks over the real block import (node/import.tl, the
+// node/voter.tl hooks over the real block import (node/import.tl, the full
 // state, execution), and the real node/pipe_cand.tl and node/pipe_glue.tl
-// under a file seam that keeps JOURNAL.cand in memory and records each
-// write, truncate and fdatasync, so a crash can be replayed at every point.
-// Every case runs in a process forked from a pristine node (anchored at
-// the fixture's block 0, nothing else held): a restart is a fresh fork,
-// which keeps only what the seam made durable. The work is split over N
-// worker processes (online CPUs, at most NM_MAXW; argument 2 sets N); the
-// counts it reports do not depend on N.
+// under a file seam that keeps JOURNAL.cand in memory (the page cache and
+// the synced bytes apart) and records each write, truncate and fdatasync,
+// so a crash can be replayed at every point. Every case runs in a process
+// forked from a pristine node (anchored at the fixture's block 0, nothing
+// else held): a restart is a fresh fork, which keeps only what the crash
+// left durable. The work is split over N worker processes (the online
+// CPUs; argument 2 sets N, 0 the default); the counts it reports do not
+// depend on N, nor does the violation it prints (the least one). Results
+// reach the first process as 512-byte records on one pipe.
 //
-// usage: node_mc [depth] [workers] < tests/node_mc/chain3.txt
-//   (blocks 0..2 of tests/node/val_full's devnet, genesis alloc first)
+// usage: node_mc [depth [workers [parts [cons_fuzz DIR]]]] < tests/node_mc/chain3.txt
+//   (blocks 0..2 of tests/node/val_full's devnet, genesis alloc first);
+//   parts: 1 P1, 2 P3, 4 strict (the known findings below fail the run)
 //
 // P1 (#119) certify: over every sequence of at most depth (default 5) hook
 // calls from {block arrives, node_verify, node_certify} x {b1, b2 (child of
@@ -27,44 +30,51 @@
 // voter's journaled notarize vote only removes node_verify calls, so the
 // restarted node's sequences (certify without verify) are among these.
 //
+// P2 (#192) catch-up: with arguments 4 and 5 (the cons_fuzz binary, a
+// directory), cons_fuzz 0 DIR runs its part D alone (net/resolver.tl's
+// catch-up over every gap x failing-finalization case) with its end-state
+// checks (cf_dpre, cf_dpost); without them P2 is not checked (said so).
+//
 // P3 (the W3 restart) proposals: the voter journals its notarize vote for
 // our proposal as soon as node_propose (node/pipe_glue.tl
 // vgl_vt_node_propose) returns. In every propose path (plain, pipelined
 // with peers, pipelined alone) a run proposes p1, p2 on p1, finalizes both
 // and proposes p3 on p2 (JOURNAL.cand emptied first). At every crash point
 // (after each write, truncate and fdatasync, before and after each
-// journaled vote, after each finalization), for every file the crash can
-// leave (the bytes synced, those plus any prefix of the bytes written since
-// (cut at every header byte and the body's first, middle and last bytes):
-// a power loss; the bytes written: a killed process), a fresh node replays
-// the finalized blocks and makes its first propose call (ppc_init restores
-// JOURNAL.cand): every block the journal voted for above the tip must then
-// be held and verified (VT_VALID). Write, fdatasync and open failures are
-// run too and counted apart (io_unkept): pipe_cand gives such a proposal
-// to the voter unkept, by design ("node: candidates fail").
+// journaled vote, after each finalization), for every file a power loss
+// can leave (the synced bytes, or those plus a prefix of the bytes written
+// since, cut at every byte of the next header and the body's first, middle
+// and last bytes) and the one a killed process leaves (the page cache), a
+// fresh node replays the finalized blocks (taken as durable) and makes its
+// first propose call (ppc_init restores JOURNAL.cand): every block the
+// journal voted for above the tip must then be held and verified.
+//
+// Known findings, counted and printed as "nodemc: known: ..." (failures
+// only with parts 4): a write, fdatasync or open of JOURNAL.cand that
+// fails (EIO) still hands the proposal to the voter unkept (io); the
+// file's directory is never fsynced after O_CREAT, so a power loss can
+// lose the whole file (dir: a crash state with no file).
 //
 // Prints "nodemc: ..." (the counts) and "meter: nodemc properties P of 4
-// checked, crash points X, cases Y, T s" (P2, catch-up, is cons_fuzz's part
-// D; P4, the F line after the commit, is node/val_glue.tl's and needs the
-// whole validator: neither is checked here) and exits 1 after a line
-// "nodemc: P<n> violated: ..." at a violation.
+// checked, crash points X, cases Y, T s" (P4, the F line after the commit,
+// is node/val_glue.tl's and needs the whole validator: never checked here)
+// and exits 1 after a line "nodemc: P<n> violated: ..." at a violation.
 
 const NM_MAXW = 64;
 const NM_RAW = 1048576;
 const NM_FMAX = 65536;            // the in-memory JOURNAL.cand's bytes at most
 const NM_WFD = 900;               // the seam's write descriptor
-const NM_RFD = 901;               // and its read one
+const NM_RFD = 901;               // its read one
+const NM_DFD = 902;               // a directory opened (O_DIRECTORY)
+const NM_RB = 512;                // a result record's bytes
 
 // --- output: the checker's own lines go to the saved stdout -----------------------
 var nm_out: u64;                  // the saved stdout (dup); the node's output goes to /dev/null
 var nm_ob: [u8; 4096];
 @capacity(4096, drop) var nm_on: u64;
-var nm_null: [u8; 16] = "/dev/null";
+var nm_null: [u8; 4096] = "/dev/null";
 
-@trusted("write(2) of the first nm_on (at most 4096) bytes of nm_ob to the saved stdout") fn nm_emit() -> u64 {
-    if nm_on > 4096 {
-        nm_on = 4096;
-    }
+fn nm_emit() -> u64 {
     syscall6(1, nm_out, bufaddr(nm_ob), nm_on, 0, 0, 0);
     nm_on = 0;
     return 0;
@@ -72,19 +82,21 @@ var nm_null: [u8; 16] = "/dev/null";
 
 fn nm_c(c: u64) -> u64 {
     if nm_on < 4096 {
-        nm_ob[nm_on] = c;
+        nm_ob[nm_on] = c & 255;
         nm_on = nm_on + 1;
     }
     return 0;
 }
 
-@trusted("test driver: raw memory and counters of this checker; its buffers are fixed-size globals, arena blocks or nd_shm mappings sized at start") fn nm_n(v: u64) -> u64 {
+fn nm_n(v: u64) -> u64 {
     let d = 1;
-    while d <= v / 10 fuel 20 {
-        d = d * 10;
-    }
     let i = 0;
-    while i < 20 fuel 20 {
+    while d <= v / 10 && i < 20 fuel 20 {
+        d = wmul(d, 10);
+        i = i + 1;
+    }
+    i = 0;
+    while i < 20 && d != 0 fuel 20 {
         nm_c(48 + (v / d) % 10);
         if d == 1 {
             break;
@@ -95,10 +107,10 @@ fn nm_c(c: u64) -> u64 {
     return 0;
 }
 
-@trusted("test driver: s maps n bytes (its callers pass a string var and its size)") @span(s, n) fn nm_s(s: u64, n: u64) -> u64 {
+@span(s, n) fn nm_s(s: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel 256 {
-        let c = load8(s + i);
+    while i < n && i < 256 fuel 256 {
+        let c = mem_ld8(s, n, i);
         if c == 0 {
             break;
         }
@@ -108,11 +120,11 @@ fn nm_c(c: u64) -> u64 {
     return 0;
 }
 
-@trusted("test driver: d maps 32 bytes") @span(d, 32) fn nm_hex8(d: u64) -> u64 {
+@span(d, 32) fn nm_hex8(d: u64) -> u64 {
     let i = 0;
     while i < 4 fuel 4 {
-        let b = load8(d + i);
-        let hi = b >> 4;
+        let b = mem_ld8(d, 32, i);
+        let hi = (b >> 4) & 15;
         let lo = b & 15;
         if hi < 10 { nm_c(48 + hi); } else { nm_c(87 + hi); }
         if lo < 10 { nm_c(48 + lo); } else { nm_c(87 + lo); }
@@ -121,9 +133,11 @@ fn nm_c(c: u64) -> u64 {
     return 0;
 }
 
-@trusted("dup(2) of stdout, then open(2) of the 0-terminated nm_null and dup2(2) of it onto stdout") fn nm_quiet() -> u64 {
+// The node prints to stdout: it goes to /dev/null, this checker's lines to a dup.
+fn nm_quiet() -> u64 {
     flush();
-    nm_out = syscall6(32, 1, 0, 0, 0, 0, 0);
+    nm_out = 99;
+    syscall6(33, 1, nm_out, 0, 0, 0, 0);
     let fd = syscall6(2, bufaddr(nm_null), 1, 0, 0, 0, 0);
     if fd < 4096 {
         syscall6(33, fd, 1, 0, 0, 0, 0);
@@ -133,8 +147,9 @@ fn nm_c(c: u64) -> u64 {
 
 // --- processes ----------------------------------------------------------------------
 var nm_wst: [u8; 16];
-@trusted("wait4(2) for pid into the 16-byte nm_wst, again on -EINTR") fn nm_wait(pid: u64) -> u64 {
-    store64(bufaddr(nm_wst), 0);
+// wait4 for pid: its exit code, or 200 + the signal that killed it (a trap: SIGILL is 4).
+fn nm_wait(pid: u64) -> u64 {
+    mem_st64(bufaddr(nm_wst), 2, 0, 0);
     let i = 0;
     while i < 1048576 fuel 1048576 {
         let r = syscall6(61, pid, bufaddr(nm_wst), 0, 0, 0, 0);
@@ -143,18 +158,14 @@ var nm_wst: [u8; 16];
         }
         i = i + 1;
     }
-    let st = load64(bufaddr(nm_wst)) & 65535;
+    let st = mem_ld64(bufaddr(nm_wst), 2, 0) & 65535;
     if (st & 127) != 0 {
-        return 200 + (st & 127);        // killed by a signal (a trap: SIGILL is 4)
+        return 200 + (st & 127);
     }
     return (st >> 8) & 255;
 }
-fn nm_exit(code: u64) -> u64 {
-    syscall6(231, code, 0, 0, 0, 0, 0);
-    return 0;
-}
 var nm_aff: [u8; 128];
-@trusted("sched_getaffinity(2) into the 128-byte nm_aff") fn nm_ncpu() -> u64 {
+fn nm_ncpu() -> u64 {
     let r = syscall6(204, 0, 128, bufaddr(nm_aff), 0, 0, 0);
     if r > 128 {
         return 1;
@@ -165,7 +176,7 @@ var nm_aff: [u8; 128];
         let b = nm_aff[i];
         let j = 0;
         while j < 8 fuel 8 {
-            n = n + ((b >> j) & 1);
+            n = wadd(n, (b >> j) & 1);
             j = j + 1;
         }
         i = i + 1;
@@ -176,89 +187,169 @@ var nm_aff: [u8; 128];
     return n;
 }
 var nm_tsb: [u8; 16];
-@trusted("clock_gettime(2) CLOCK_MONOTONIC into the 16-byte nm_tsb") fn nm_ms() -> u64 {
+fn nm_ms() -> u64 {
     syscall6(228, 1, bufaddr(nm_tsb), 0, 0, 0, 0);
-    let b = bufaddr(nm_tsb);
-    return wadd(wmul(load64(b), 1000), load64(b + 8) / 1000000);
+    return wadd(wmul(mem_ld64(bufaddr(nm_tsb), 2, 0), 1000), mem_ld64(bufaddr(nm_tsb), 2, 1) / 1000000);
 }
 
-// Violations (nd_shm, 512 bytes per worker): the least key's message
-// (P3's keys below P1's), so what is reported does not depend on N.
-var nm_vsh: u64;
-@trusted("test driver: nm_vsh maps 512 bytes per worker for NM_MAXW workers (nd_shm in main); nm_w < NM_MAXW is checked and nm_on <= 4096 is cut to 496") fn nm_vio(key: u64) -> u64 {
-    if key < (1 << 61) {
-        nm_add(6, 1);
-    } else if key < (1 << 62) {
-        nm_add(13, 1);
-    } else {
-        nm_add(9, 1);
+// --- results: records on the first process's pipe ------------------------------------
+// A record (NM_RB bytes, one write(2), so records never interleave): word 0
+// its kind: 1 counters (words 1..16: this process's counts since its fork),
+// 2 a violation, 3 a known finding (word 1 its key: the least one is
+// printed; word 2 its class; word 3 the message's bytes from byte 32).
+// Counters: 0 P2's state (1 held, 2 failed, 3 not run), 1 answers, 2 crash
+// states, 3 restarts, 4 io cases, 5 io unkept, 6 P3 violations, 7 P1
+// sequences, 8 crash points, 9 P1 violations, 10 P2 cases, 11 P2 refusals,
+// 12 known findings, 13 P2 violations, 14 dir states, 15 dir lost.
+var nm_wfd: u64;                  // the pipe's write end, inherited by every process
+var nm_cnt: [u64; 16];
+var nm_rb: [u8; 512];
+var nm_strict: u64;               // parts & 4: the known findings are violations
+
+fn nm_add(k: u64, v: u64) -> u64 {
+    if k < 16 {
+        nm_cnt[k] = wadd(nm_cnt[k], v);
     }
-    if nm_w >= NM_MAXW {
-        nm_on = 0;
+    return 0;
+}
+fn nm_fresh() -> u64 {
+    let k = 0;
+    while k < 16 fuel 16 {
+        nm_cnt[k] = 0;
+        k = k + 1;
+    }
+    return 0;
+}
+fn nm_flushcnt() -> u64 {
+    let any = 0;
+    let k = 0;
+    while k < 16 fuel 16 {
+        if nm_cnt[k] != 0 {
+            any = 1;
+        }
+        k = k + 1;
+    }
+    if any == 0 {
         return 0;
     }
-    let a = wadd(nm_vsh, 512 * nm_w);
-    if load64(a + 8) == 0 || key < load64(a) {
-        let n = nm_on;
-        if n > 496 {
-            n = 496;
-        }
-        store64(a, key);
-        store64(a + 8, n + 1);
-        mem_copy(a + 16, bufaddr(nm_ob), n);
+    let r = bufaddr(nm_rb);
+    mem_st64(r, 64, 0, 1);
+    k = 0;
+    while k < 16 fuel 16 {
+        mem_st64(r, 64, k + 1, nm_cnt[k]);
+        k = k + 1;
     }
+    syscall6(1, nm_wfd, r, NM_RB, 0, 0, 0);
+    nm_fresh();
+    return 0;
+}
+fn nm_exit(code: u64) -> u64 {
+    nm_flushcnt();
+    syscall6(231, code, 0, 0, 0, 0, 0);
+    return 0;
+}
+// The message built in nm_ob as a violation (kind 2) or known finding (3)
+// of class cls with key.
+fn nm_vio(key: u64, cls: u64, kind: u64) -> u64 {
+    nm_add(cls, 1);
+    let n = nm_on;
+    if n > NM_RB - 32 {
+        n = NM_RB - 32;
+    }
+    let r = bufaddr(nm_rb);
+    mem_st64(r, 64, 0, kind);
+    mem_st64(r, 64, 1, key);
+    mem_st64(r, 64, 2, cls);
+    mem_st64(r, 64, 3, n);
+    mem_copy(mem_sl(r, NM_RB, 32, n), bufaddr(nm_ob), n);
+    syscall6(1, nm_wfd, r, NM_RB, 0, 0, 0);
     nm_on = 0;
     return 0;
 }
-// The least key's message to the saved stdout; 1 when there was one.
-@trusted("test driver: nm_vsh as in nm_vio; a stored length is at most 497") fn nm_vio_emit(nw: u64) -> u64 {
-    let best = NM_MAXW;
-    let w = 0;
-    while w < nw && w < NM_MAXW fuel NM_MAXW {
-        let a = wadd(nm_vsh, 512 * w);
-        if load64(a + 8) != 0 && (best == NM_MAXW || load64(a) < load64(wadd(nm_vsh, 512 * best))) {
-            best = w;
-        }
-        w = w + 1;
-    }
-    if best == NM_MAXW {
-        return 0;
-    }
-    let a = wadd(nm_vsh, 512 * best);
-    let n = load64(a + 8) - 1;
-    syscall6(1, nm_out, a + 16, n, 0, 0, 0);
-    return 1;
-}
 
-// Shared counters (nd_shm), a row of 16 words per worker, summed at the end:
-//   1 answers checked  2 crash states  3 restarts  4 io cases  5 io_unkept
-//   6 violations  7 P1 sequences  8 crash points  10.. a path's states
-var nm_sh: u64;
-var nm_w: u64;                    // this process's worker
-var nm_pid: [u64; 64];
-var nm_parts: u64;               // argument 3: 1 P1, 2 P3, 3 both (the default)
-@trusted("test driver: nm_sh maps 16 words per worker for NM_MAXW workers (nd_shm in main); w < NM_MAXW and k < 16 are checked") fn nm_add(k: u64, v: u64) -> u64 {
-    if nm_w >= NM_MAXW || k >= 16 {
+// The first process: every record until every writer is gone.
+var nm_rd: [u8; 65536];
+var nm_tot: [u64; 16];
+var nm_best: [u8; 512];           // the least violation (kind 2)
+var nm_bestk: u64;
+var nm_bestn: u64;
+var nm_known: [u8; 512];          // the least known finding (kind 3)
+var nm_knownk: u64;
+var nm_knownn: u64;
+var nm_known2: [u8; 512];         // the least dir finding (its keys from 2^40)
+var nm_known2k: u64;
+var nm_known2n: u64;
+var nm_n2: u64;                   // violations
+var nm_n3: u64;                   // known findings
+@span(r, 512) fn nm_take(r: u64) -> u64 {
+    let kind = mem_ld64(r, 64, 0);
+    if kind == 1 {
+        let k = 0;
+        while k < 16 fuel 16 {
+            nm_tot[k] = wadd(nm_tot[k], mem_ld64(r, 64, k + 1));
+            k = k + 1;
+        }
         return 0;
     }
-    let a = wadd(nm_sh, 8 * (16 * nm_w + k));
-    store64(a, wadd(load64(a), v));
+    let key = mem_ld64(r, 64, 1);
+    let cls = mem_ld64(r, 64, 2);
+    let n = mem_ld64(r, 64, 3);
+    if n > NM_RB - 32 {
+        n = NM_RB - 32;
+    }
+    if cls < 16 {
+        nm_tot[cls] = wadd(nm_tot[cls], 1);
+    }
+    if kind == 2 {
+        nm_n2 = wadd(nm_n2, 1);
+        if nm_bestn == 0 || key < nm_bestk {
+            nm_bestk = key;
+            nm_bestn = n + 1;
+            mem_copy(bufaddr(nm_best), mem_sl(r, 512, 32, n), n);
+        }
+    } else if kind == 3 && key >= 1099511627776 {
+        nm_n3 = wadd(nm_n3, 1);
+        if nm_known2n == 0 || key < nm_known2k {
+            nm_known2k = key;
+            nm_known2n = n + 1;
+            mem_copy(bufaddr(nm_known2), mem_sl(r, 512, 32, n), n);
+        }
+    } else if kind == 3 {
+        nm_n3 = wadd(nm_n3, 1);
+        if nm_knownn == 0 || key < nm_knownk {
+            nm_knownk = key;
+            nm_knownn = n + 1;
+            mem_copy(bufaddr(nm_known), mem_sl(r, 512, 32, n), n);
+        }
+    }
     return 0;
 }
-@trusted("test driver: as nm_add") fn nm_get(k: u64) -> u64 {
-    if nm_w >= NM_MAXW || k >= 16 {
-        return 0;
+fn nm_collect(rfd: u64) -> u64 {
+    let have = 0;
+    let it = 0;
+    while it < 1073741824 fuel 1073741824 {
+        it = it + 1;
+        if have > 65536 {
+            break;
+        }
+        let room = 65536 - have;
+        let p = mem_sl(bufaddr(nm_rd), 65536, have, room);
+        let r = syscall6(0, rfd, p, room, 0, 0, 0);
+        if r == 0 || r > room {
+            break;
+        }
+        have = have + r;
+        let o = 0;
+        while o + NM_RB <= have && o < 65536 fuel 128 {
+            nm_take(mem_sl(bufaddr(nm_rd), 65536, o, NM_RB));
+            o = o + NM_RB;
+        }
+        if o > 0 && o <= have {
+            mem_copy(bufaddr(nm_rd), mem_sl(bufaddr(nm_rd), 65536, o, have - o), have - o);
+            have = have - o;
+        }
     }
-    return load64(wadd(nm_sh, 8 * (16 * nm_w + k)));
-}
-@trusted("test driver: as nm_add") fn nm_sum(k: u64, nw: u64) -> u64 {
-    let t = 0;
-    let w = 0;
-    while w < nw && w < NM_MAXW fuel NM_MAXW {
-        t = wadd(t, load64(wadd(nm_sh, 8 * (16 * w + k))));
-        w = w + 1;
-    }
-    return t;
+    return 0;
 }
 
 // --- the file seam: JOURNAL.cand in memory ------------------------------------------
@@ -269,10 +360,14 @@ var nm_fn: u64;
 var nm_d: [u8; NM_FMAX];
 var nm_dn: u64;
 var nm_rpos: u64;
-var nm_ops: u64;                  // operations so far in this run
-var nm_failop: u64;               // the operation (1-based) that fails, 0 none
+var nm_ops: u64;                  // seam operations so far in this run
+var nm_failop: u64;               // the operation (1-based) that fails (EIO), 0 none
+var nm_failkind: u64;             // the kind of the one that failed
 var nm_rec: u64;                  // 1: record crash states (a P3 run)
+var nm_dirsync: u64;              // 1 once a directory was fdatasync'd
+var nm_created: u64;              // 1 once the file was opened for writing
 
+const NM_OP_OPEN = 1;
 const NM_OP_WRITE = 2;
 const NM_OP_TRUNC = 3;
 const NM_OP_SYNC = 4;
@@ -280,19 +375,24 @@ const NM_OP_VOTE0 = 5;            // node_propose returned, the vote not journal
 const NM_OP_VOTE = 6;             // the voter journaled its notarize vote
 const NM_OP_FIN = 7;              // a finalization
 
-fn nm_failing() -> u64 {
+fn nm_failing(kind: u64) -> u64 {
     nm_ops = wadd(nm_ops, 1);
     if nm_failop != 0 && nm_ops == nm_failop {
+        nm_failkind = kind;
         return 1;
     }
     return 0;
 }
 
 fn sys_open(path: u64, flags: u64, mode: u64) -> u64 {
-    if nm_failing() == 1 {
-        return wsub(0, 5);
+    if (flags & 65536) != 0 {
+        return NM_DFD;
     }
     if (flags & 3) != 0 {
+        if nm_failing(NM_OP_OPEN) == 1 {
+            return wsub(0, 5);
+        }
+        nm_created = 1;
         return NM_WFD;
     }
     nm_rpos = 0;
@@ -301,21 +401,30 @@ fn sys_open(path: u64, flags: u64, mode: u64) -> u64 {
 fn sys_close(fd: u64) -> u64 {
     return 0;
 }
-@trusted("test driver: the seam: addr maps n bytes (the pipe_cand header and block); n <= NM_FMAX - nm_fn is checked") fn sys_write_all(fd: u64, addr: u64, n: u64) -> u64 {
-    if fd != NM_WFD || nm_failing() == 1 || n > NM_FMAX - nm_fn {
+fn sys_write_all(fd: u64, addr: u64, n: u64) -> u64 {
+    if fd != NM_WFD || nm_fn > NM_FMAX || n > NM_FMAX - nm_fn {
         return 1;
     }
-    mem_copy(bufaddr(nm_f) + nm_fn, addr, n);
-    nm_fn = nm_fn + n;
+    if nm_failing(NM_OP_WRITE) == 1 {
+        return 1;
+    }
+    mem_copy(mem_sl(bufaddr(nm_f), NM_FMAX, nm_fn, n), addr, n);
+    nm_fn = wadd(nm_fn, n);
     nm_cp(NM_OP_WRITE);
     return 0;
 }
-@trusted("test driver: nm_fn <= NM_FMAX") fn dkx_fdatasync(fd: u64) -> u64 {
-    if nm_failing() == 1 {
+fn dkx_fdatasync(fd: u64) -> u64 {
+    if fd == NM_DFD {
+        nm_dirsync = 1;
+        return 0;
+    }
+    if nm_failing(NM_OP_SYNC) == 1 {
         return wsub(0, 5);
     }
-    mem_copy(bufaddr(nm_d), bufaddr(nm_f), nm_fn);
-    nm_dn = nm_fn;
+    if nm_fn <= NM_FMAX {
+        mem_copy(bufaddr(nm_d), bufaddr(nm_f), nm_fn);
+        nm_dn = nm_fn;
+    }
     nm_cp(NM_OP_SYNC);
     return 0;
 }
@@ -323,7 +432,7 @@ fn bs_sys_end(fd: u64) -> u64 {
     return nm_fn;
 }
 fn bs_sys_trunc(fd: u64, off: u64) -> u64 {
-    if nm_failing() == 1 {
+    if nm_failing(NM_OP_TRUNC) == 1 {
         return wsub(0, 5);
     }
     if off < nm_fn {
@@ -332,30 +441,30 @@ fn bs_sys_trunc(fd: u64, off: u64) -> u64 {
     nm_cp(NM_OP_TRUNC);
     return 0;
 }
-@trusted("test driver: buf maps n bytes (the pipe_cand header and block buffers); nm_rpos + n <= nm_fn is checked") fn sk_read_exact(fd: u64, buf: u64, n: u64, ms: u64) -> u64 {
-    if fd != NM_RFD || nm_rpos > nm_fn || n > nm_fn - nm_rpos {
+fn sk_read_exact(fd: u64, buf: u64, n: u64, ms: u64) -> u64 {
+    if fd != NM_RFD || nm_fn > NM_FMAX || nm_rpos > nm_fn || n > nm_fn - nm_rpos {
         return 1;
     }
-    mem_copy(buf, bufaddr(nm_f) + nm_rpos, n);
-    nm_rpos = nm_rpos + n;
+    mem_copy(buf, mem_sl(bufaddr(nm_f), NM_FMAX, nm_rpos, n), n);
+    nm_rpos = wadd(nm_rpos, n);
     return 0;
 }
 
 // net/bstore.tl's record checksum (FNV-1a 64), which pipe_cand's header uses.
 const BS_FNV0 = 14695981039346656037;
-@trusted("test driver: a maps n bytes") @span(a, n) fn bs_fnv(h: u64, a: u64, n: u64) -> u64 {
+@span(a, n) fn bs_fnv(h: u64, a: u64, n: u64) -> u64 {
     let x = h;
     let i = 0;
     while i < n fuel 4294967296 {
-        x = wmul(x ^ load8(a + i), 1099511628211);
+        x = wmul(x ^ mem_ld8(a, n, i), 1099511628211);
         i = i + 1;
     }
     return x;
 }
-@trusted("test driver: s maps sn bytes; the loop stays below sn") @span(s, sn) fn ep_strlen(s: u64, sn: u64) -> u64 {
+@span(s, sn) fn ep_strlen(s: u64, sn: u64) -> u64 {
     let n = 0;
     while n < 4096 && n < sn fuel 4096 {
-        if load8(s + n) == 0 {
+        if mem_ld8(s, sn, n) == 0 {
             return n;
         }
         n = n + 1;
@@ -406,12 +515,8 @@ fn pp_init() -> u64 { return 0; }
 fn pp_flush() -> u64 { return 0; }
 fn pp_pend_ms() -> u64 { return 0; }
 fn pp_pend_full() -> u64 { return 0; }
-var nm_xb: u64;
-@trusted("test driver: an 8 MiB arena block, n is PPC_BMAX (8 MiB) at most") @span(return, n) fn pp_xbytes(n: u64) -> u64 {
-    if nm_xb == 0 {
-        nm_xb = rt_alloc(8388608);
-    }
-    return nm_xb;
+@span(return, n) fn pp_xbytes(n: u64) -> u64 {
+    return rt_alloc(n);
 }
 @span(parent, 32, out, 32) fn pp_xpropose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     return vt_node_propose(parent, view, ts_ms, out);
@@ -420,8 +525,8 @@ var nm_xb: u64;
     return vt_node_propose(parent, view, ts_ms, out);
 }
 
-// STATE_FILES=full s generated seam (node/sources.sh): tl-exec runs on the full
-// state, where absent accounts are known absent.
+// STATE_FILES=full's generated seam (node/sources.sh): tl-exec runs on the
+// full state, where absent accounts are known absent.
 fn sf_exec_full() -> u64 {
     na_full_state = 1;
     return 0;
@@ -432,12 +537,12 @@ var nm_dg: [u8; 96];              // digests: 0 b1, 1 b2, 2 x1
 var nm_raw: [u64; 3];
 var nm_len: [u64; 3];
 var nm_g: [u8; 32];               // block 0 (the tip)
-var nm_bh: [u8; 32];
-var nm_pa: [u8; 32];
-var nm_pb: [u8; 32];
+var nm_bh: [u8; 64];
+var nm_pa: [u8; 64];
+var nm_pb: [u8; 64];
 var nm_num: u64;
 
-@trusted("test driver: raw memory and counters of this checker; its buffers are fixed-size globals, arena blocks or nd_shm mappings sized at start") @grant(decode) fn nm_load() -> u64 {
+@grant(decode) fn nm_load() -> u64 {
     read_in();
     let pcb = rt_alloc(1048576);
     let rawb = rt_alloc(NM_RAW);
@@ -489,41 +594,47 @@ var nm_num: u64;
                 mem_copy(b, rawb, n);
                 nm_raw[k] = b;
                 nm_len[k] = n;
-                mem_copy(bufaddr(nm_dg) + 32 * k, bufaddr(nm_bh), 32);
+                mem_copy(mem_sl(bufaddr(nm_dg), 96, 32 * k, 32), bufaddr(nm_bh), 32);
             }
         } else {
             skip_line();
         }
     }
-    if nm_raw[0] == 0 || nm_raw[1] == 0 || vt_have_tip == 0 {
+    let n1 = nm_len[0];
+    if nm_raw[0] == 0 || nm_raw[1] == 0 || vt_have_tip == 0 || n1 == 0 || n1 > NM_RAW {
         return 0;
     }
     // x1: b1 with a state root byte changed (its digest: its own header's hash)
-    let n1 = nm_len[0];
-    let x = rt_alloc(n1 + 64);
+    let x = rt_alloc(n1);
     mem_copy(x, nm_raw[0], n1);
     if vt_decode(x, n1) != 0 {
         return 0;
     }
     let so = pool_o(fld(imp_inner(fld(0, 0)), I_STATE_ROOT));
-    if so < x || so - x >= n1 {
+    if so < x {
         return 0;
     }
-    store8(so, load8(so) ^ 0x40);
+    let off = so - x;
+    if off >= n1 {
+        return 0;
+    }
+    mem_st8(x, n1, off, mem_ld8(x, n1, off) ^ 64);
     if vt_decode(x, n1) != 0 {
         return 0;
     }
-    mem_copy(bufaddr(nm_dg) + 64, bufaddr(imp_hash), 32);
+    mem_copy(mem_sl(bufaddr(nm_dg), 96, 64, 32), bufaddr(imp_hash), 32);
     nm_raw[2] = x;
     nm_len[2] = n1;
     return 1;
 }
 
 @span(return, 32) fn nm_d32(k: u64) -> u64 {
-    if k >= 3 {
+    let i = k;
+    if i >= 3 {
+        i = 0;
         rt_fatal(70);
     }
-    return bufaddr(nm_dg) + 32 * k;
+    return mem_sl(bufaddr(nm_dg), 96, 32 * i, 32);
 }
 // The block's parent: b2's is b1, the others' the tip.
 @span(return, 32) fn nm_par(k: u64) -> u64 {
@@ -532,12 +643,22 @@ var nm_num: u64;
     }
     return bufaddr(nm_g);
 }
+// Block k's bit in a mask of blocks.
+fn nm_bit(k: u64) -> u64 {
+    if k == 1 {
+        return 2;
+    }
+    if k == 2 {
+        return 4;
+    }
+    return 1;
+}
 // k and its ancestors above the tip, as a mask of blocks
 fn nm_anc(k: u64) -> u64 {
     if k == 1 {
         return 3;
     }
-    return 1 << k;
+    return nm_bit(k);
 }
 fn nm_valid(k: u64) -> u64 {
     if k < 2 {
@@ -549,7 +670,7 @@ fn nm_valid(k: u64) -> u64 {
 // --- P1: certify over every hook sequence ------------------------------------------------
 var p1_depth: u64;
 var p1_seq: [u64; 16];
-var p1_held: u64;                 // blocks whose bytes arrived
+var p1_held: u64;                 // blocks whose bytes arrived (mask)
 var p1_ver: u64;                  // verified in this incarnation (closed over ancestors)
 var p1_k: [u8; 8] = "bvc";
 var p1_nm: [u8; 8] = "12x";
@@ -566,11 +687,26 @@ fn p1_trace(n: u64) -> u64 {
     return 0;
 }
 
+// A P1 sequence's order among violations: shorter first, then by its calls.
+fn p1_key(n: u64) -> u64 {
+    let k = n;
+    let i = 0;
+    while i < 15 fuel 15 {
+        let e = 0;
+        if i < n && i < 16 {
+            e = (p1_seq[i] % 9) + 1;
+        }
+        k = wadd(wmul(k, 10), e);
+        i = i + 1;
+    }
+    return wadd(k, 4611686018427387904);
+}
+
 var p1_m1: [u8; 64] = "nodemc: P1 violated: ";
 var p1_m2: [u8; 64] = " answered ";
 var p1_m3: [u8; 64] = " after";
 var p1_m4: [u8; 64] = " (b: arrives, v: verify, c: certify)";
-fn p1_bad(why: u64, e: u64, r: u64, n: u64) -> u64 {
+@span(why, 64) fn p1_bad(why: u64, e: u64, r: u64, n: u64) -> u64 {
     nm_s(bufaddr(p1_m1), 64);
     nm_s(why, 64);
     nm_c(58);
@@ -583,24 +719,9 @@ fn p1_bad(why: u64, e: u64, r: u64, n: u64) -> u64 {
     p1_trace(n);
     nm_s(bufaddr(p1_m4), 64);
     nm_c(10);
-    nm_vio(p1_key(n));
+    nm_vio(p1_key(n), 9, 2);
     nm_exit(1);
     return 0;
-}
-
-// A P1 sequence's order among violations: shorter first, then by its calls.
-fn p1_key(n: u64) -> u64 {
-    let k = n;
-    let i = 0;
-    while i < 15 fuel 15 {
-        let e = 0;
-        if i < n {
-            e = p1_seq[i] + 1;
-        }
-        k = wadd(wmul(k, 10), e);
-        i = i + 1;
-    }
-    return wadd(k, 1 << 62);
 }
 var p1_w1: [u8; 64] = "certified a block this node never verified";
 var p1_w2: [u8; 64] = "certified an invalid block";
@@ -615,13 +736,14 @@ fn p1_step(e: u64, n: u64) -> u64 {
     let kind = e % 3;
     let d = nm_d32(k);
     let am = nm_anc(k);
+    let bit = nm_bit(k);
     let anc_held = 0;
     if (p1_held & am) == am {
         anc_held = 1;
     }
     if kind == 0 {
         vt_node_block(d, nm_raw[k], nm_len[k]);
-        p1_held = p1_held | (1 << k);
+        p1_held = p1_held | bit;
         return 0;
     }
     nm_add(1, 1);
@@ -648,14 +770,14 @@ fn p1_step(e: u64, n: u64) -> u64 {
         if nm_valid(k) == 0 {
             p1_bad(bufaddr(p1_w2), e, r, n);
         }
-        if (p1_ver & (1 << k)) == 0 && inner == 0 {
+        if (p1_ver & bit) == 0 && inner == 0 {
             p1_bad(bufaddr(p1_w1), e, r, n);
         }
         if inner == 1 {
             p1_ver = p1_ver | am;
         }
     }
-    if (p1_held & (1 << k)) == 0 {
+    if (p1_held & bit) == 0 {
         if r != 2 {
             p1_bad(bufaddr(p1_w4), e, r, n);
         }
@@ -667,15 +789,13 @@ fn p1_step(e: u64, n: u64) -> u64 {
     return 0;
 }
 
-// Every continuation of a sequence of n calls (this process holds its state).
 // The search, without recursion: a process takes the calls at its depth
 // in turn, each in a forked child that makes the call and then goes on as
 // the next depth's process (so a child's continuation is its own loop).
 // The worker's own process (depth 0) takes the first calls e with
-// e % nw == w and returns; every other process exits. 0, or 1 at a
-// violation or a trap (its line printed).
+// e % nw == w and returns; every other process exits.
 var p1_mt: [u8; 64] = "nodemc: P1 trapped (signal ";
-@trusted("test driver: raw memory and counters of this checker; its buffers are fixed-size globals, arena blocks or nd_shm mappings sized at start") fn p1_worker(w: u64, nw: u64) -> u64 {
+fn p1_worker(w: u64, nw: u64) -> u64 {
     let n = 0;
     let e = 0;
     let mine = 0;                 // 1 in a child (exits instead of returning)
@@ -689,22 +809,23 @@ var p1_mt: [u8; 64] = "nodemc: P1 trapped (signal ";
             return 0;
         }
         let take = 1;
+        let bit = nm_bit((e / 3) % 3);
         // a block arrives once per incarnation (again is a no-op: vt_find)
-        if e % 3 == 0 && (p1_held & (1 << (e / 3))) != 0 {
+        if e % 3 == 0 && (p1_held & bit) != 0 {
             take = 0;
         }
-        if n == 0 && e % nw != w {
+        if n == 0 && nw != 0 && e % nw != w {
             take = 0;
         }
         if take == 1 {
             let pid = nd_fork();
             if pid == 0 {
+                nm_fresh();
                 nm_add(7, 1);
                 if n < 16 {
                     p1_seq[n] = e;
                 }
-                let k = (e / 3) % 3;
-                let had = (p1_held >> k) & 1;
+                let had = p1_held & bit;
                 p1_step(e, n + 1);
                 // a call about a block not held changes nothing: no continuation
                 if e % 3 != 0 && had == 0 {
@@ -722,19 +843,17 @@ var p1_mt: [u8; 64] = "nodemc: P1 trapped (signal ";
                 return 1;
             }
             let c = nm_wait(pid);
-            if c != 0 {
-                if c >= 200 {
-                    nm_s(bufaddr(p1_mt), 64);
-                    nm_n(c - 200);
-                    nm_c(41);
-                    nm_s(bufaddr(p1_m3), 64);
-                    if n < 16 {
-                        p1_seq[n] = e;
-                    }
-                    p1_trace(n + 1);
-                    nm_c(10);
-                    nm_vio(p1_key(n + 1));
+            if c >= 200 {
+                nm_s(bufaddr(p1_mt), 64);
+                nm_n(c - 200);
+                nm_c(41);
+                nm_s(bufaddr(p1_m3), 64);
+                if n < 16 {
+                    p1_seq[n] = e;
                 }
+                p1_trace(n + 1);
+                nm_c(10);
+                nm_vio(p1_key(n + 1), 9, 2);
             }
         }
         e = e + 1;
@@ -745,62 +864,83 @@ var p1_mt: [u8; 64] = "nodemc: P1 trapped (signal ";
     return 1;
 }
 
-
 // --- P3: proposals durable at every crash point ------------------------------------------
-// A crash state (P3_SSZ bytes, in this worker's shared p3_st): words 0 the
-// operation, 1 the file's bytes, 2 votes journaled, 3 blocks finalized;
-// bytes 64..192 the votes' digests; then the file.
+// A crash state (P3_SSZ bytes) from the run's child to its worker on a pipe:
+// words 0 the operation (100 + k: finalized block k's bytes instead), 1 the
+// file's bytes, 2 votes journaled, 3 blocks finalized, 4 1 when the file
+// is gone (no directory fsync yet: the dir finding); bytes 64..192 the
+// votes' digests (a finalized block's digest at 64); then the file.
 const P3_SMAX = 1024;             // crash states per run
 const P3_SB = 16384;              // a state's file bytes at most
 const P3_HB = 192;
 const P3_SSZ = 16576;             // P3_HB + P3_SB
+const P3_BUFN = 16973824;         // P3_SMAX * P3_SSZ
 const P3_VMAX = 4;
-var p3_st: u64;
+var p3_buf: [u8; P3_BUFN];        // the worker's copy of the run's records
+var p3_rec: [u8; P3_SSZ];
+var p3_idx: [u64; P3_SMAX];       // state i's record
 @capacity(P3_SMAX, drop) var p3_ns: u64;
+var p3_wfd: u64;                  // the run's pipe (in the run's child)
 var p3_votes: [u8; 128];          // the journal's votes so far
 @capacity(P3_VMAX, drop) var p3_nv: u64;
 var p3_nf: u64;                   // proposals finalized (p1, then p2)
-var p3_fraw: u64;                 // their bytes (shared: written by the run)
-var p3_meta: u64;                 // shared: finalized digests (64 bytes), then their lengths
+var p3_fin: [u8; 32768];          // the finalized blocks' bytes (P3_SB each)
+var p3_fdig: [u8; 64];
+var p3_flen: [u64; 2];
+var p3_count: u64;                // 1: this run counts crash points and states (worker 0's)
 
-@trusted("test driver: p3_st maps P3_SSZ * P3_SMAX bytes (nd_shm in p3_worker); p3_ns < P3_SMAX and n <= P3_SB are checked, and src maps n bytes") @span(src, n) fn p3_state(op: u64, src: u64, n: u64) -> u64 {
-    if nm_rec == 0 || p3_ns >= P3_SMAX || n > P3_SB {
+@span(src, n) fn p3_state(op: u64, src: u64, n: u64, gone: u64) -> u64 {
+    if nm_rec == 0 || n > P3_SB {
         return 0;
     }
-    let s = p3_st + P3_SSZ * p3_ns;
-    store64(s, op);
-    store64(s + 8, n);
-    store64(s + 16, p3_nv);
-    store64(s + 24, p3_nf);
-    mem_copy(s + 64, bufaddr(p3_votes), 128);
-    mem_copy(s + P3_HB, src, n);
-    p3_ns = p3_ns + 1;
-    nm_add(2, 1);
+    let r = bufaddr(p3_rec);
+    mem_st64(r, P3_SSZ / 8, 0, op);
+    mem_st64(r, P3_SSZ / 8, 1, n);
+    mem_st64(r, P3_SSZ / 8, 2, p3_nv);
+    mem_st64(r, P3_SSZ / 8, 3, p3_nf);
+    mem_st64(r, P3_SSZ / 8, 4, gone);
+    mem_copy(mem_sl(r, P3_SSZ, 64, 128), bufaddr(p3_votes), 128);
+    mem_copy(mem_sl(r, P3_SSZ, P3_HB, n), src, n);
+    syscall6(1, p3_wfd, r, P3_SSZ, 0, 0, 0);
+    if p3_count == 1 {
+        nm_add(2, 1);
+        if gone == 1 {
+            nm_add(14, 1);
+        }
+    }
     return 0;
 }
 
-// A crash now. The file it leaves: the durable bytes (nm_d), those plus a
-// prefix of the bytes written since when the page cache extends them (cut
+// A crash now. The files it can leave: the durable bytes (nm_d); those plus
+// a prefix of the bytes written since when the page cache extends them (cut
 // at every byte of the next 64-byte header, then the body's first, middle
-// and last bytes), and the page cache (nm_f: a killed process).
-@trusted("test driver: nm_f and nm_d map NM_FMAX bytes and nm_fn, nm_dn stay at most NM_FMAX (the seam writes check it)") fn nm_cp(op: u64) -> u64 {
-    if nm_rec == 0 {
+// and last bytes); the page cache (nm_f: a killed process); and, until a
+// directory fsync, no file at all.
+fn nm_cp(op: u64) -> u64 {
+    let dn = nm_dn;
+    let fnn = nm_fn;
+    if nm_rec == 0 || fnn > NM_FMAX || dn > NM_FMAX {
         return 0;
     }
-    nm_add(8, 1);
+    if p3_count == 1 {
+        nm_add(8, 1);
+    }
     let c = 0;
-    while c < nm_dn && c < nm_fn && c < NM_FMAX && nm_d[c] == nm_f[c] fuel NM_FMAX {
+    while c < dn && c < fnn && c < NM_FMAX && nm_d[c] == nm_f[c] fuel NM_FMAX {
         c = c + 1;
     }
-    p3_state(op, bufaddr(nm_d), nm_dn);
-    if c == nm_dn && nm_fn > nm_dn {
+    p3_state(op, mem_sl(bufaddr(nm_d), NM_FMAX, 0, dn), dn, 0);
+    if c == dn && fnn > dn {
+        let rest = fnn - dn;
         let off = 1;
-        let rest = nm_fn - nm_dn;
-        while off < rest fuel 4096 {
-            p3_state(op, bufaddr(nm_f), nm_dn + off);
+        let g = 0;
+        while off < rest && g < 4096 fuel 4096 {
+            g = g + 1;
+            let k = dn + off;
+            p3_state(op, mem_sl(bufaddr(nm_f), NM_FMAX, 0, k), k, 0);
             if off < 65 {
                 off = off + 1;
-            } else if off < 64 + (rest - 64) / 2 {
+            } else if rest > 64 && off < 64 + (rest - 64) / 2 {
                 off = 64 + (rest - 64) / 2;
             } else if off < rest - 1 {
                 off = rest - 1;
@@ -809,8 +949,11 @@ var p3_meta: u64;                 // shared: finalized digests (64 bytes), then 
             }
         }
     }
-    if nm_fn != nm_dn || c != nm_dn {
-        p3_state(op, bufaddr(nm_f), nm_fn);
+    if fnn != dn || c != dn {
+        p3_state(op, mem_sl(bufaddr(nm_f), NM_FMAX, 0, fnn), fnn, 0);
+    }
+    if nm_created == 1 && nm_dirsync == 0 {
+        p3_state(op, bufaddr(nm_f), 0, 1);
     }
     return 0;
 }
@@ -821,11 +964,11 @@ var p3_last: [u8; 32];
 
 // One proposal on p3_par in view: node_propose (asked again when it
 // declined after restoring), then the voter's journaled notarize vote.
-@trusted("test driver: raw memory and counters of this checker; its buffers are fixed-size globals, arena blocks or nd_shm mappings sized at start") fn p3_propose(view: u64) -> u64 {
+fn p3_propose(view: u64) -> u64 {
     let s = vt_find(bufaddr(p3_par));
-    let ts = vt_tip_ms + 500 * view;
+    let ts = wadd(vt_tip_ms, wmul(500, view));
     if s < VT_N {
-        ts = vt_ms[s] + 500;
+        ts = wadd(vt_ms[s], 500);
     }
     let r = 0;
     let tries = 0;
@@ -841,7 +984,7 @@ var p3_last: [u8; 32];
     }
     nm_cp(NM_OP_VOTE0);
     if p3_nv < P3_VMAX {
-        mem_copy(bufaddr(p3_votes) + 32 * p3_nv, bufaddr(p3_out), 32);
+        mem_copy(mem_sl(bufaddr(p3_votes), 128, 32 * p3_nv, 32), bufaddr(p3_out), 32);
         p3_nv = p3_nv + 1;
     }
     nm_cp(NM_OP_VOTE);
@@ -849,22 +992,27 @@ var p3_last: [u8; 32];
     return 1;
 }
 
-@trusted("test driver: p3_meta maps 4096 bytes and p3_fraw NM_RAW * 2 (nd_shm in p3_worker); k < 2 and n <= NM_RAW are checked") fn p3_finalize(k: u64) -> u64 {
+fn p3_finalize(k: u64) -> u64 {
     if k >= 2 {
         return 0;
     }
-    let d = bufaddr(p3_votes) + 32 * k;
+    let d = mem_sl(bufaddr(p3_votes), 128, 32 * k, 32);
     let s = vt_find(d);
     if s >= VT_N {
         return 0;
     }
     let n = vt_len[s];
-    if n > NM_RAW {
+    if n > P3_SB {
         return 0;
     }
-    mem_copy(p3_fraw + NM_RAW * k, vt_rawb(s, n), n);
-    store64(p3_meta + 64 + 8 * k, n);
-    mem_copy(p3_meta + 32 * k, d, 32);
+    let r = bufaddr(p3_rec);
+    mem_st64(r, P3_SSZ / 8, 0, 100 + k);
+    mem_st64(r, P3_SSZ / 8, 1, n);
+    mem_copy(mem_sl(r, P3_SSZ, 64, 32), d, 32);
+    mem_copy(mem_sl(r, P3_SSZ, P3_HB, n), vt_rawb(s, n), n);
+    if nm_rec == 1 {
+        syscall6(1, p3_wfd, r, P3_SSZ, 0, 0, 0);
+    }
     vt_node_finalized(d, 0, k + 1, 0, 0);
     if vt_have_tip == 0 || mem_eq(bufaddr(vt_tip), d, 32) == 0 {
         return 0;
@@ -903,44 +1051,54 @@ fn p3_run(path: u64) -> u64 {
 }
 
 var p3_m1: [u8; 64] = "nodemc: P3 violated: path ";
+var p3_m1k: [u8; 64] = "nodemc: known: P3 dir: path ";
 var p3_m2: [u8; 64] = " crash state ";
 var p3_m2b: [u8; 64] = " after op ";
 var p3_m3: [u8; 64] = " file bytes ";
+var p3_m3g: [u8; 64] = " (the file lost: its directory never fsynced)";
 var p3_m4: [u8; 64] = ": the journal voted for ";
 var p3_m5: [u8; 64] = ", the restarted node does not hold it verified";
 var p3_m6: [u8; 64] = "nodemc: P3 run failed: path ";
 
-// The restart from crash state i: 0 when the node holds, verified, every
-// block the journal voted for above its tip.
-@trusted("test driver: p3_st maps P3_SSZ * P3_SMAX bytes and i < P3_SMAX (p3_path); p3_meta 4096 bytes, p3_fraw NM_RAW * 2") fn p3_restart(path: u64, i: u64) -> u64 {
-    let s = p3_st + P3_SSZ * i;
-    let n = load64(s + 8);
-    let nv = load64(s + 16);
-    let nf = load64(s + 24);
+// The restart from crash state i of path: 0 when the node holds, verified,
+// every block the journal voted for above its tip.
+fn p3_restart(path: u64, i: u64) -> u64 {
+    if i >= P3_SMAX {
+        return 9;
+    }
+    let s = mem_sl(bufaddr(p3_buf), P3_BUFN, wmul(p3_idx[i], P3_SSZ), P3_SSZ);
+    let op = mem_ld64(s, P3_SSZ / 8, 0);
+    let n = mem_ld64(s, P3_SSZ / 8, 1);
+    let nv = mem_ld64(s, P3_SSZ / 8, 2);
+    let nf = mem_ld64(s, P3_SSZ / 8, 3);
+    let gone = mem_ld64(s, P3_SSZ / 8, 4);
     if n > P3_SB || nv > P3_VMAX || nf > 2 {
         return 9;
     }
     p3_setup(path);
     nm_rec = 0;
-    mem_copy(bufaddr(nm_f), s + P3_HB, n);
+    mem_copy(bufaddr(nm_f), mem_sl(s, P3_SSZ, P3_HB, n), n);
     nm_fn = n;
     mem_copy(bufaddr(nm_d), bufaddr(nm_f), n);
     nm_dn = n;
     // the finalized blocks, from the block store (taken as durable once
     // finalized: JOURNAL.blocks, vg_store_replay)
     let k = 0;
-    while k < nf fuel 2 {
-        let d = p3_meta + 32 * k;
-        vt_node_block(d, p3_fraw + NM_RAW * k, load64(p3_meta + 64 + 8 * k));
-        vt_node_finalized(d, 0, k + 1, 0, 0);
+    while k < nf && k < 2 fuel 2 {
+        let d = mem_sl(bufaddr(p3_fdig), 64, 32 * k, 32);
+        let fl = p3_flen[k];
+        if fl <= P3_SB {
+            vt_node_block(d, mem_sl(bufaddr(p3_fin), 32768, P3_SB * k, fl), fl);
+            vt_node_finalized(d, 0, k + 1, 0, 0);
+        }
         k = k + 1;
     }
     // the first propose call after the start (ppc_init restores JOURNAL.cand)
     mem_copy(bufaddr(p3_par), bufaddr(vt_tip), 32);
-    vgl_vt_node_propose(bufaddr(p3_par), 9, vt_tip_ms + 500, bufaddr(p3_last));
+    vgl_vt_node_propose(bufaddr(p3_par), 9, wadd(vt_tip_ms, 500), bufaddr(p3_last));
     let j = 0;
-    while j < nv fuel P3_VMAX {
-        let d = s + 64 + 32 * j;
+    while j < nv && j < P3_VMAX fuel P3_VMAX {
+        let d = mem_sl(s, P3_SSZ, 64 + 32 * j, 32);
         let t = vt_find(d);
         let ok = 0;
         if t < VT_N && vt_st[t] == VT_VALID {
@@ -951,21 +1109,28 @@ var p3_m6: [u8; 64] = "nodemc: P3 run failed: path ";
             ok = 1;
         }
         let f = 0;
-        while f < nf fuel 2 {
-            if mem_eq(d, p3_meta + 32 * f, 32) == 1 {
+        while f < nf && f < 2 fuel 2 {
+            if mem_eq(d, mem_sl(bufaddr(p3_fdig), 64, 32 * f, 32), 32) == 1 {
                 ok = 1;
             }
             f = f + 1;
         }
         if ok == 0 {
-            nm_s(bufaddr(p3_m1), 64);
+            if gone == 1 {
+                nm_s(bufaddr(p3_m1k), 64);
+            } else {
+                nm_s(bufaddr(p3_m1), 64);
+            }
             nm_n(path);
             nm_s(bufaddr(p3_m2), 64);
             nm_n(i);
             nm_s(bufaddr(p3_m2b), 64);
-            nm_n(load64(s));
+            nm_n(op);
             nm_s(bufaddr(p3_m3), 64);
             nm_n(n);
+            if gone == 1 {
+                nm_s(bufaddr(p3_m3g), 64);
+            }
             nm_s(bufaddr(p3_m4), 64);
             nm_c(112);
             nm_n(j + 1);
@@ -973,7 +1138,18 @@ var p3_m6: [u8; 64] = "nodemc: P3 run failed: path ";
             nm_hex8(d);
             nm_s(bufaddr(p3_m5), 64);
             nm_c(10);
-            nm_vio(path * P3_SMAX + i);
+            let key = wadd(wmul(path, P3_SMAX), i);
+            if gone == 1 {
+                key = wadd(key, 1099511627776);
+                nm_add(15, 1);
+                if nm_strict == 1 {
+                    nm_vio(key, 12, 2);
+                } else {
+                    nm_vio(key, 12, 3);
+                }
+                return 0;
+            }
+            nm_vio(key, 6, 2);
             return 1;
         }
         j = j + 1;
@@ -981,43 +1157,84 @@ var p3_m6: [u8; 64] = "nodemc: P3 run failed: path ";
     return 0;
 }
 
-// The run of path in a child (its crash states into this worker's p3_st);
-// then the states i with i % nw == w, each restarted in a child of this
-// pristine process.
+// The run of path in a child, its records read into p3_buf; then the
+// states i with i % nw == w, each restarted in a child of this pristine
+// process.
+var p3_pfd: [u8; 8];
 fn p3_path(path: u64, w: u64, nw: u64) -> u64 {
+    if syscall6(293, bufaddr(p3_pfd), 0, 0, 0, 0, 0) != 0 {
+        return 1;
+    }
+    let pf = mem_ld64(bufaddr(p3_pfd), 1, 0);
+    let rfd = pf & 4294967295;
+    let wfd = pf >> 32;
     let pid = nd_fork();
     if pid == 0 {
-        p3_ns = 0;
+        nm_fresh();
+        syscall6(3, rfd, 0, 0, 0, 0, 0);
+        p3_wfd = wfd;
+        p3_count = 0;
+        if w == 0 {
+            p3_count = 1;
+        }
         let ok = p3_run(path);
-        nm_add(10 + path, p3_ns);
         if ok == 0 {
             nm_s(bufaddr(p3_m6), 64);
             nm_n(path);
             nm_c(32);
             nm_n(p3_nv);
             nm_c(32);
-            nm_n(p3_nf);
-            nm_c(32);
             nm_n(vt_propose_code);
-            nm_c(32);
-            nm_n(vt_tip_num);
-            nm_c(32);
-            nm_n(vt_have_tip);
             nm_c(10);
-            nm_vio(path * P3_SMAX);
+            nm_vio(wmul(path, P3_SMAX), 6, 2);
             nm_exit(3);
         }
         nm_exit(0);
     }
+    syscall6(3, wfd, 0, 0, 0, 0, 0);
+    let have = 0;
+    let it = 0;
+    while it < 1073741824 && have < P3_BUFN fuel 1073741824 {
+        it = it + 1;
+        let room = P3_BUFN - have;
+        let p = mem_sl(bufaddr(p3_buf), P3_BUFN, have, room);
+        let r = syscall6(0, rfd, p, room, 0, 0, 0);
+        if r == 0 || r > room {
+            break;
+        }
+        have = have + r;
+    }
+    syscall6(3, rfd, 0, 0, 0, 0, 0);
     if nm_wait(pid) != 0 {
         return 0;
     }
-    let ns = nm_get(10 + path);
+    // the records: finalized blocks apart, states indexed
+    p3_ns = 0;
+    let nr = have / P3_SSZ;
+    let q = 0;
+    while q < nr && q < P3_SMAX fuel P3_SMAX {
+        let s = mem_sl(bufaddr(p3_buf), P3_BUFN, wmul(q, P3_SSZ), P3_SSZ);
+        let op = mem_ld64(s, P3_SSZ / 8, 0);
+        if op >= 100 && op < 102 {
+            let k = op - 100;
+            let n = mem_ld64(s, P3_SSZ / 8, 1);
+            if n <= P3_SB {
+                mem_copy(mem_sl(bufaddr(p3_fin), 32768, P3_SB * k, n), mem_sl(s, P3_SSZ, P3_HB, n), n);
+                p3_flen[k] = n;
+                mem_copy(mem_sl(bufaddr(p3_fdig), 64, 32 * k, 32), mem_sl(s, P3_SSZ, 64, 32), 32);
+            }
+        } else if p3_ns < P3_SMAX {
+            p3_idx[p3_ns] = q;
+            p3_ns = p3_ns + 1;
+        }
+        q = q + 1;
+    }
     let i = 0;
-    while i < ns && i < P3_SMAX fuel P3_SMAX {
-        if i % nw == w {
+    while i < p3_ns && i < P3_SMAX fuel P3_SMAX {
+        if nw != 0 && i % nw == w {
             let c = nd_fork();
             if c == 0 {
+                nm_fresh();
                 nm_exit(p3_restart(path, i));
             }
             nm_add(3, 1);
@@ -1030,7 +1247,7 @@ fn p3_path(path: u64, w: u64, nw: u64) -> u64 {
                 nm_c(32);
                 nm_n(r);
                 nm_c(10);
-                nm_vio(path * P3_SMAX + i);
+                nm_vio(wadd(wmul(path, P3_SMAX), i), 6, 2);
             }
         }
         i = i + 1;
@@ -1038,11 +1255,17 @@ fn p3_path(path: u64, w: u64, nw: u64) -> u64 {
     return 0;
 }
 
-// I/O failures: the run with its op-th seam operation failing; counted in
-// io_unkept when a proposal reached the voter with its record not durable.
+// I/O failures: the run with its op-th seam operation failing (EIO); a
+// known finding when a proposal reached the voter with its record not
+// durable (pipe_glue hands it over whatever ppc_keep did).
+var p3_mio: [u8; 64] = "nodemc: known: P3 io: path ";
+var p3_mio2: [u8; 64] = " operation ";
+var p3_mio3: [u8; 64] = " (EIO) fails: p";
+var p3_mio4: [u8; 64] = " handed to the voter with its record not durable";
 fn p3_io(path: u64, op: u64) -> u64 {
     let pid = nd_fork();
     if pid == 0 {
+        nm_fresh();
         nm_failop = op;
         p3_setup(path);
         nm_rec = 0;
@@ -1051,37 +1274,43 @@ fn p3_io(path: u64, op: u64) -> u64 {
         let v = 0;
         while v < 2 fuel 2 {
             let d0 = nm_dn;
-            if p3_propose(v + 1) == 1 && nm_dn == d0 {
-                unk = 1;
+            if p3_propose(v + 1) == 1 && nm_dn == d0 && unk == 0 {
+                unk = v + 1;
             }
             v = v + 1;
         }
-        nm_exit(unk);
+        nm_add(4, 1);
+        if unk != 0 {
+            nm_add(5, 1);
+            nm_s(bufaddr(p3_mio), 64);
+            nm_n(path);
+            nm_s(bufaddr(p3_mio2), 64);
+            nm_n(op);
+            nm_s(bufaddr(p3_mio3), 64);
+            nm_n(unk);
+            nm_s(bufaddr(p3_mio4), 64);
+            nm_c(10);
+            let key = wadd(wmul(path, 64), op);
+            if nm_strict == 1 {
+                nm_vio(key, 12, 2);
+            } else {
+                nm_vio(key, 12, 3);
+            }
+        }
+        nm_exit(0);
     }
-    let r = nm_wait(pid);
-    nm_add(4, 1);
-    if r == 1 {
-        nm_add(5, 1);
-    }
+    nm_wait(pid);
     return 0;
 }
 
 fn p3_worker(w: u64, nw: u64) -> u64 {
-    p3_st = nd_shm(P3_SSZ * P3_SMAX);
-    p3_fraw = nd_shm(NM_RAW * 2);
-    p3_meta = nd_shm(4096);
-    if p3_st == 0 || p3_fraw == 0 || p3_meta == 0 {
-        return 1;
-    }
     let path = 0;
     while path < 3 fuel 3 {
-        if p3_path(path, w, nw) != 0 {
-            return 1;
-        }
+        p3_path(path, w, nw);
         // open, then each proposal's two writes and fdatasync
         let op = 1;
         while op <= 7 fuel 7 {
-            if (path * 7 + op) % nw == w {
+            if nw != 0 && (path * 7 + op) % nw == w {
                 p3_io(path, op);
             }
             op = op + 1;
@@ -1091,178 +1320,125 @@ fn p3_worker(w: u64, nw: u64) -> u64 {
     return 0;
 }
 
-// --- P2: cons_fuzz's part D, run as a child -------------------------------------------
-// With argument 4 (the cons_fuzz binary: tests run it as $B/t_cons_fuzz)
-// and 5 (a directory for its block store), cons_fuzz 0 DIR runs part D
-// alone (net/resolver.tl's catch-up over every gap x failing-finalization
-// case, with its end-state checks: cf_dpre, cf_dpost); P2 holds when its
-// summary says sync_stalls 0 and sync_bad 0 (its sync_cases count in the
-// cases, its last stderr line is the violation).
-var p2_path: [u8; 4096];
-var p2_dir: [u8; 4096];
-var p2_argv: [u8; 32];
+// --- P2: cons_fuzz's part D, from its output ---------------------------------------
+// Argument 4 names the output of a cons_fuzz run (stdout, stderr after it
+// or not): tests run node_mc after cons_fuzz, so $B/t_cons_fuzz.out holds
+// its last run's (part D runs in every run), and tests/node_mc/run.sh runs
+// cons_fuzz 0 DIR (part D alone) first. P2 holds when its summary has
+// sync_cases and says sync_stalls 0 and sync_bad 0; without the file it is
+// not checked (said so).
 var p2_out: [u8; 65536];
-var p2_pfd: [u8; 8];
 var p2_k1: [u8; 32] = " sync_cases ";
 var p2_k2: [u8; 32] = " sync_stalls 0 ";
 var p2_k3: [u8; 32] = " sync_bad 0";
 var p2_k4: [u8; 32] = " sync_refused ";
-var p2_zero: [u8; 8] = "0";
-var p2_cases: u64;
-var p2_ref: u64;
+var p2_k5: [u8; 32] = "cons_fuzz: ";
 var p2_m1: [u8; 64] = "nodemc: P2 violated: ";
-var p2_m2: [u8; 64] = "nodemc: P2 not run (cons_fuzz did not start)";
-var p2_m3: [u8; 64] = "nodemc: P2 not checked: no cons_fuzz binary";
+var p2_m2: [u8; 64] = "cons_fuzz part D: sync_stalls or sync_bad not 0 ";
+var p2_m3: [u8; 64] = "nodemc: P2 not checked: no cons_fuzz output (argument 4)";
 
-@trusted("test driver: pipe2(2), fork, dup2(2) and execve(2) of the 0-terminated p2_path with the argv array p2_argv (pointers to p2_path, p2_zero, p2_dir, 0), then read(2) of the child's output into the 65536-byte p2_out and wait4") fn p2_run() -> u64 {
-    if syscall6(293, bufaddr(p2_pfd), 0, 0, 0, 0, 0) != 0 {
+// The file's first bytes into p2_out: how many.
+fn p2_read() -> u64 {
+    if argc() < 5 {
         return 0;
     }
-    let rfd = load64(bufaddr(p2_pfd)) & 4294967295;
-    let wfd = load64(bufaddr(p2_pfd)) >> 32;
-    let a = bufaddr(p2_argv);
-    store64(a, bufaddr(p2_path));
-    store64(a + 8, bufaddr(p2_zero));
-    store64(a + 16, bufaddr(p2_dir));
-    store64(a + 24, 0);
-    let pid = nd_fork();
-    if pid == 0 {
-        syscall6(33, wfd, 1, 0, 0, 0, 0);
-        syscall6(33, wfd, 2, 0, 0, 0, 0);
-        let nfd = syscall6(2, bufaddr(nm_null), 0, 0, 0, 0, 0);
-        if nfd < 4096 {
-            syscall6(33, nfd, 0, 0, 0, 0, 0);
-        }
-        syscall6(59, bufaddr(p2_path), a, 0, 0, 0, 0);
-        nm_exit(127);
+    let pn = na_arg(4);
+    if pn == 0 || pn >= 4095 {
+        return 0;
     }
-    syscall6(3, wfd, 0, 0, 0, 0, 0);
+    na_a[pn] = 0;
+    let fd = syscall6(2, bufaddr(na_a), 0, 0, 0, 0, 0);
+    if fd > 4294967295 {
+        return 0;
+    }
     let n = 0;
     let i = 0;
     while i < 1048576 && n < 65535 fuel 1048576 {
-        let r = syscall6(0, rfd, bufaddr(p2_out) + n, 65535 - n, 0, 0, 0);
-        if r == 0 || r > 65535 {
+        let room = 65535 - n;
+        let p = mem_sl(bufaddr(p2_out), 65536, n, room);
+        let r = syscall6(0, fd, p, room, 0, 0, 0);
+        if r == 0 || r > room {
             break;
         }
         n = n + r;
         i = i + 1;
     }
-    syscall6(3, rfd, 0, 0, 0, 0, 0);
-    p2_out[n] = 0;
-    nm_wait(pid);
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    if n < 65536 {
+        p2_out[n] = 0;
+    }
     return n;
 }
 
-// The offset just past key (kn bytes) in p2_out's n bytes, or 0.
-@trusted("test driver: p2_out holds n < 65536 bytes, key kn bytes") fn p2_find(n: u64, key: u64, kn: u64) -> u64 {
+// The offset just past key (kn <= 32 bytes) in p2_out's first n bytes, or 0.
+@span(key, 32) fn p2_find(n: u64, key: u64, kn: u64) -> u64 {
+    if kn > 32 || n > 65536 {
+        return 0;
+    }
     let i = 0;
-    while i + kn <= n fuel 65536 {
-        if mem_eq(bufaddr(p2_out) + i, key, kn) == 1 {
+    while i < 65536 && i + kn <= n fuel 65536 {
+        if mem_eq(mem_sl(bufaddr(p2_out), 65536, i, kn), mem_sl(key, 32, 0, kn), kn) == 1 {
             return i + kn;
         }
         i = i + 1;
     }
     return 0;
 }
-@trusted("test driver: p2_out holds 65536 bytes, 0-terminated") fn p2_num(at: u64) -> u64 {
+fn p2_num(at: u64) -> u64 {
     let v = 0;
     let i = at;
-    while i < 65536 && p2_out[i] >= 48 && p2_out[i] <= 57 fuel 32 {
-        v = wadd(wmul(v, 10), p2_out[i] - 48);
+    let g = 0;
+    while g < 32 && i < 65536 fuel 32 {
+        let c = p2_out[i];
+        if c < 48 || c > 57 {
+            break;
+        }
+        v = wadd(wmul(v, 10), c - 48);
         i = i + 1;
+        g = g + 1;
     }
     return v;
 }
-// argv 4 into p2_path and argv 5 into p2_dir, 0-terminated: their lengths
-// (0 when absent or longer than 4000 bytes).
-@trusted("test driver: argv(2) into the 4096-byte p2_path and p2_dir, at most 4000 bytes each") fn p2_args() -> u64 {
-    let n = argv(4, p2_path, 0, 4000);
-    if n == 0 || n >= 4000 {
-        return 0;
-    }
-    p2_path[n] = 0;
-    let m = argv(5, p2_dir, 0, 4000);
-    if m == 0 || m >= 4000 {
-        return 0;
-    }
-    p2_dir[m] = 0;
-    return m;
-}
 
-// 1 when part D ran and held, 0 when it ran and failed (its line in the
-// violations), 2 when it was not given or did not start.
-@trusted("test driver: p2_dir 4096 bytes, its name at most 4000 + 24") fn p2_check() -> u64 {
-    if argc() < 6 {
-        return 2;
-    }
-    let dn = p2_args();
-    if dn == 0 {
-        return 2;
-    }
-    // not built (a run of node_mc alone): P2 not checked, said so
-    if syscall6(21, bufaddr(p2_path), 1, 0, 0, 0, 0) != 0 {
+// Counter 0 (1 held, 2 failed, 3 not checked), 10 cases, 11 refusals; a
+// failing run's first "cons_fuzz: " line in the violation.
+fn p2_check() -> u64 {
+    let n = p2_read();
+    let c = p2_find(n, bufaddr(p2_k1), 12);
+    if c == 0 {
         nm_s(bufaddr(p2_m3), 64);
         nm_c(10);
         nm_emit();
-        return 2;
+        nm_add(0, 3);
+        return 0;
     }
-    // a directory of its own: DIR/nodemc.<pid>
-    let d = bufaddr(p2_dir) + dn;
-    store8(d, 47);
-    store64(d + 1, 13057170432356206);    // "nodemc." and a 0
-    let pid = syscall6(39, 0, 0, 0, 0, 0, 0);
-    let k = 8;
-    let x = pid;
-    let m = 1;
-    while m <= x / 10 fuel 20 {
-        m = m * 10;
-    }
-    while k < 30 fuel 30 {
-        store8(d + k, 48 + (x / m) % 10);
-        k = k + 1;
-        if m == 1 {
-            break;
-        }
-        m = m / 10;
-    }
-    store8(d + k, 0);
-    syscall6(83, bufaddr(p2_dir), 448, 0, 0, 0, 0);
-    let n = p2_run();
-    syscall6(84, bufaddr(p2_dir), 0, 0, 0, 0, 0);
-    let c = p2_find(n, bufaddr(p2_k1), 12);
-    if c == 0 {
-        nm_s(bufaddr(p2_m2), 64);
-        nm_c(10);
-        nm_vio(1 << 61);
-        return 2;
-    }
-    p2_cases = p2_num(c);
+    nm_add(10, p2_num(c));
     let r = p2_find(n, bufaddr(p2_k4), 14);
     if r != 0 {
-        p2_ref = p2_num(r);
+        nm_add(11, p2_num(r));
     }
     if p2_find(n, bufaddr(p2_k2), 15) != 0 && p2_find(n, bufaddr(p2_k3), 11) != 0 {
-        return 1;
+        nm_add(0, 1);
+        return 0;
     }
-    // its first "cons_fuzz: syncmc" or FAIL line
     nm_s(bufaddr(p2_m1), 64);
-    let i = 0;
-    while i < n fuel 65536 {
-        if p2_out[i] == 99 && i + 9 <= n && mem_eq(bufaddr(p2_out) + i, bufaddr(p2_k5), 9) == 1 {
-            let j = i;
-            while j < n && p2_out[j] != 10 fuel 256 {
-                nm_c(p2_out[j]);
-                j = j + 1;
-            }
-            break;
+    let f = p2_find(n, bufaddr(p2_k5), 11);
+    if f >= 11 {
+        let j = f - 11;
+        let g = 0;
+        while g < 512 && j < n && j < 65536 && p2_out[j] != 10 fuel 512 {
+            nm_c(p2_out[j]);
+            j = j + 1;
+            g = g + 1;
         }
-        i = i + 1;
+    } else {
+        nm_s(bufaddr(p2_m2), 64);
     }
     nm_c(10);
-    nm_vio(1 << 61);
+    nm_vio(2305843009213693952, 13, 2);
+    nm_add(0, 2);
     return 0;
 }
-var p2_k5: [u8; 16] = "cons_fuzz";
 
 var nm_m0: [u8; 64] = "nodemc: fixture not read (blocks 0..2 on stdin)";
 var nm_m1: [u8; 64] = "meter: nodemc properties ";
@@ -1279,8 +1455,14 @@ var nm_m10: [u8; 64] = " io_unkept ";
 var nm_m12: [u8; 64] = " violations ";
 var nm_m13: [u8; 64] = " P2 cases ";
 var nm_m14: [u8; 64] = " refused ";
+var nm_m15: [u8; 64] = " dir_states ";
+var nm_m16: [u8; 64] = " dir_lost ";
+var nm_m17: [u8; 64] = " known ";
+var nm_pid: [u64; 64];
+var nm_parts: u64;
+var nm_mpfd: [u8; 8];
 
-@trusted("test driver: raw memory and counters of this checker; its buffers are fixed-size globals, arena blocks or nd_shm mappings sized at start") fn main() -> u64 {
+fn main() -> u64 {
     let t0 = nm_ms();
     nm_quiet();
     tempo_schemas();
@@ -1301,68 +1483,82 @@ var nm_m14: [u8; 64] = " refused ";
     if nw < 1 {
         nw = 1;
     }
-    if nw > NM_MAXW - 1 {
-        nw = NM_MAXW - 1;
+    if nw > NM_MAXW {
+        nw = NM_MAXW;
     }
     nm_parts = 3;
     if argc() > 3 {
         nm_parts = na_num(3);
     }
+    nm_strict = (nm_parts >> 2) & 1;
     if nm_load() == 0 {
         nm_s(bufaddr(nm_m0), 64);
         nm_c(10);
         nm_emit();
         return 2;
     }
-    nm_sh = nd_shm(8 * 16 * NM_MAXW);
-    nm_vsh = nd_shm(512 * NM_MAXW);
-    if nm_sh == 0 || nm_vsh == 0 {
+    if syscall6(293, bufaddr(nm_mpfd), 0, 0, 0, 0, 0) != 0 {
         return 2;
     }
+    let pf = mem_ld64(bufaddr(nm_mpfd), 1, 0);
+    let rfd = pf & 4294967295;
+    nm_wfd = pf >> 32;
     let w = 0;
-    while w < nw fuel NM_MAXW {
+    while w < nw && w < NM_MAXW fuel NM_MAXW {
         let pid = nd_fork();
         if pid == 0 {
-            nm_w = w;
-            let bad = 0;
+            syscall6(3, rfd, 0, 0, 0, 0, 0);
+            nm_fresh();
             if (nm_parts & 2) != 0 {
-                bad = p3_worker(w, nw);
+                p3_worker(w, nw);
             }
-            if bad == 0 && (nm_parts & 1) != 0 {
-                bad = p1_worker(w, nw);
+            if (nm_parts & 1) != 0 {
+                p1_worker(w, nw);
             }
-            nm_exit(bad);
+            nm_exit(0);
         }
         nm_pid[w] = pid;
         w = w + 1;
     }
-    // P2 in this process (its own row: nm_w = nw) while the workers run
-    nm_w = nw;
-    let p2 = p2_check();
+    let p2pid = nd_fork();
+    if p2pid == 0 {
+        syscall6(3, rfd, 0, 0, 0, 0, 0);
+        nm_fresh();
+        p2_check();
+        nm_exit(0);
+    }
+    syscall6(3, nm_wfd, 0, 0, 0, 0, 0);
+    nm_collect(rfd);
     let fails = 0;
     w = 0;
-    while w < nw fuel NM_MAXW {
+    while w < nw && w < NM_MAXW fuel NM_MAXW {
         if nm_wait(nm_pid[w]) != 0 {
-            fails = fails + 1;
+            fails = wadd(fails, 1);
         }
         w = w + 1;
     }
-    // every worker runs each path's run (the same crash states): one's count
-    let cs = nm_sum(2, nw) / nw;
-    let cp = nm_sum(8, nw) / nw;
-    let p1c = nm_sum(7, nw);
-    let rs = nm_sum(3, nw);
+    nm_wait(p2pid);
+    let p1c = nm_tot[7];
+    let rs = nm_tot[3];
     let props = 0;
-    if fails == 0 && (nm_parts & 1) != 0 && nm_sum(9, nw) == 0 {
-        props = props + 1;
+    if fails == 0 && (nm_parts & 1) != 0 && nm_tot[9] == 0 {
+        props = wadd(props, 1);
     }
-    if fails == 0 && (nm_parts & 2) != 0 && nm_sum(6, nw) == 0 {
-        props = props + 1;
+    if fails == 0 && (nm_parts & 2) != 0 && nm_tot[6] == 0 {
+        props = wadd(props, 1);
     }
-    if p2 == 1 {
-        props = props + 1;
+    if nm_tot[0] == 1 {
+        props = wadd(props, 1);
     }
-    let bad = nm_vio_emit(nw + 1);
+    if nm_bestn > 0 && nm_bestn <= 481 {
+        syscall6(1, nm_out, bufaddr(nm_best), nm_bestn - 1, 0, 0, 0);
+    }
+    if nm_knownn > 0 && nm_knownn <= 481 && nm_strict == 0 {
+        syscall6(1, nm_out, bufaddr(nm_known), nm_knownn - 1, 0, 0, 0);
+    }
+    if nm_known2n > 0 && nm_known2n <= 481 && nm_strict == 0 {
+        syscall6(1, nm_out, bufaddr(nm_known2), nm_known2n - 1, 0, 0, 0);
+    }
     nm_s(bufaddr(nm_m4), 64);
     nm_n(p1_depth);
     nm_s(bufaddr(nm_m5), 64);
@@ -1370,30 +1566,36 @@ var nm_m14: [u8; 64] = " refused ";
     nm_s(bufaddr(nm_m6), 64);
     nm_n(p1c);
     nm_s(bufaddr(nm_m7), 64);
-    nm_n(nm_sum(1, nw));
+    nm_n(nm_tot[1]);
     nm_s(bufaddr(nm_m8), 64);
-    nm_n(cs);
+    nm_n(nm_tot[2]);
     nm_s(bufaddr(nm_m8b), 64);
     nm_n(rs);
-    nm_s(bufaddr(nm_m9), 64);
-    nm_n(nm_sum(4, nw));
-    nm_s(bufaddr(nm_m10), 64);
-    nm_n(nm_sum(5, nw));
-    nm_s(bufaddr(nm_m12), 64);
-    nm_n(nm_sum(9, nw) + nm_sum(6, nw) + nm_sum(13, nw + 1));
     nm_s(bufaddr(nm_m13), 64);
-    nm_n(p2_cases);
+    nm_n(nm_tot[10]);
     nm_s(bufaddr(nm_m14), 64);
-    nm_n(p2_ref);
+    nm_n(nm_tot[11]);
+    nm_s(bufaddr(nm_m12), 64);
+    nm_n(nm_n2);
+    nm_s(bufaddr(nm_m17), 64);
+    nm_n(nm_n3);
+    nm_s(bufaddr(nm_m9), 64);
+    nm_n(nm_tot[4]);
+    nm_s(bufaddr(nm_m10), 64);
+    nm_n(nm_tot[5]);
+    nm_s(bufaddr(nm_m15), 64);
+    nm_n(nm_tot[14]);
+    nm_s(bufaddr(nm_m16), 64);
+    nm_n(nm_tot[15]);
     nm_c(10);
     nm_emit();
-    let ms = nm_ms() - t0;
+    let ms = wsub(nm_ms(), t0);
     nm_s(bufaddr(nm_m1), 64);
     nm_n(props);
     nm_s(bufaddr(nm_m2), 64);
-    nm_n(cp);
+    nm_n(nm_tot[8]);
     nm_s(bufaddr(nm_m3), 64);
-    nm_n(p1c + rs + p2_cases);
+    nm_n(wadd(wadd(p1c, rs), nm_tot[10]));
     nm_c(44);
     nm_c(32);
     nm_n(ms / 1000);
@@ -1403,7 +1605,7 @@ var nm_m14: [u8; 64] = " refused ";
     nm_c(115);
     nm_c(10);
     nm_emit();
-    if fails != 0 || bad != 0 {
+    if fails != 0 || nm_n2 != 0 {
         return 1;
     }
     return 0;
