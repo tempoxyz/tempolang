@@ -9351,7 +9351,7 @@ differs from the source.
 
 Refinement scope: src-tl/node/state_disk3 src-tl/node/pipe_st src-tl/store/r3.tl src-tl/xe/
 Refinement steps: bk_state_begin_block bk_state_commit bk_state_abort bk_state_set_account bk_state_sstore bk_state_destroy bk_state_set_code bk_state_set_config_commitment state_checkpoint state_revert state_root ovl_open ovl_seal ovl_drop ovl_commit ovl_home pp_st_defer pp_st_ready pp_st_attach pp_st_drop pp_st_rename r3_acct r3_delacct r3_slot r3_wsr r3_close r3_root xc_put xc_block xc_undo xr3_block xr3_part d3_block_ws xin_pub_facts xin_take_facts xe_fe_stage xin_fw_flush xin_drain1 xe_adm_one xin_ahead xin_lhead xe_batch xe_tx xe_close xe_par_block
-Refinement ratchet: refines >= 39 engine step functions (scripts/meter.sh --check; it only goes up).
+Refinement ratchet: refines >= 49 engine step functions (scripts/meter.sh --check; it only goes up).
 
 The checkers, their bounds and what they found (wall times on a shared
 4-core Hand; every bound is exhaustive within the stated universe, random
@@ -9360,6 +9360,7 @@ lines are tested only):
 | checker | engine steps | ABS (the engine's whole state read back) | bound (.run; .heavy) | .run time | corpus (bugrev) |
 |---|---|---|---|---|---|
 | refck_state (full, disk3) | the state backend: begin, commit, abort, checkpoint, revert, root, overlays, every write as a sub-step | rk_check_all: every universe account field, exists, has_storage, commitment, code and slot through the node's read calls at the head and at every sealed overlay, plus state_root (which forces staged writes, kept layers, r3) | every sequence of at most D steps (seal, abort, commit, drop, kcommit on any live parent, up to 6 overlays), blocks of up to L ops over NA x NS x NV with set_account, set_code, commitment, destroy, checkpoint/revert: D=2 L=1 2x2x3, D=3 L=1, D=2 L=2, D=1 L=3; disk3 at r3 inline, 1 and 4 workers, TL_D3_R3=0, TL_V3_RT_MIB=1 (heavy D=3, D=4 sstore) | full 10 s, disk3 54 s | refck_d3_has_storage_top |
+| refck_pipe (full fake, disk3) | pp_st_defer, pp_st_ready, pp_st_attach, pp_st_drop, pp_st_rename | ppk_abs: every block opened over a deferred parent reads the parent's map back before its writes and its own after them; every root given (attach, at once, out of turn, at the pending block, a decoy off the path) equals rr_root of exactly that block's map; a drop leaves no trace, a rename moves only the digest; disk3 adds ppk_store_abs (every v2 layer's root and values against its block) | every schedule of D letters (3 write sets, one reading the deferred block's key; attach before/after the next block's first writes or after a root out of turn; deferred or at once; rename or drop; drop pending, root at pending, finalize oldest), each drained: D=2 over 144 letters (20,736), D=3 over 48 (110,592), D=3 over 24 with a sweep of every sealed block after every step; disk3 inline, 1 and 4 workers; closes 30-66 roots before an attach (the 32-close collection), wrap gaps 255-257 and 511-513 (heavy D=4 over 24, D=3 over 144: 3.0 M) | 28 s | pipe_r3_heat_wrap (1812e072, through the deferred root pp_st_attach gives) |
 | refck_r3 | r3_slot, r3_acct, r3_delacct, r3_close, r3_root | r3k_abs: inline, every universe key read back through r3's own walk (the provider's base where the engine holds none), the root and every storage-root record; forked workers, the root and the records | every sequence of D blocks of 0..K writes over 6 accounts and 5 slot keys sharing up to 63 nibbles, values 0, inline, 32-byte and 0x80: U0 K2 D2 (17,689 sequences), U1 K1 D2 inline and at R=1, U2 K1 D2 at R=4 lagged, U0 K3 D1, U2 K2 D1 at R=4; wrap family every gap 1..600 closes (heavy: U2 K2 D2 117,649, U1 K1 D3 50,653, 96 wrap runs) | 71 s | r3_hot_close_wrap (1812e072) |
 | refck_xecold | xc_put, xc_block, xc_undo; xr3_block, xr3_part and r3_wsr | xck_abs: the cold tier's fill of every account kid's ABAL/ANONCE/ACH/ACC and every slot kid, exists, state_root; xck_r3: r3's root of the same ranges | every sequence of at most D block steps (a range of an account group, removal, DEL, ACC, slot write; undo; re-apply): D=2 over 223 ops (37,684 steps), D=3 over 67 and 119 ops (935,130), D=2 over 477; gap family to 513 closes, undo/redo to 8 deep (heavy D=3 over 223 ops, 7.1 M steps) | 47 s | xc_acc_after_removal (cc292429) |
 | refck_xein | xin_pub_facts, xin_take_facts, xe_fe_stage, xin_fw_flush, xin_drain1, xe_adm_one, xin_ahead, xin_lhead | rfxi_abs_intake: the facts page, the worker's taken facts, every staged, ring and pooled record and admission's verdicts | every order of 7 intake steps (428,125 sequences) over 13 transactions; 600 blocks (ring wrap) (heavy depth 8, 7,000 blocks) | 17 s | xe_gas_table_early (8208c413) |
@@ -9371,6 +9372,11 @@ the source):
 | file | function | REF | ABS |
 |---|---|---|---|
 <!-- refines:begin -->
+| `src-tl/node/pipe_st_full.tl` | `pp_st_defer` | `ppk_ref_step` | `ppk_abs` |
+| `src-tl/node/pipe_st_full.tl` | `pp_st_ready` | `ppk_ref_step` | `ppk_abs` |
+| `src-tl/node/pipe_st_full.tl` | `pp_st_attach` | `ppk_ref_step` | `ppk_abs` |
+| `src-tl/node/pipe_st_full.tl` | `pp_st_drop` | `ppk_ref_drop` | `ppk_abs` |
+| `src-tl/node/pipe_st_sf.tl` | `pp_st_rename` | `ppk_ref_rename` | `ppk_abs` |
 | `src-tl/node/state_disk3.tl` | `bk_state_set_account` | `rs_set_account` | `rk_check_all` |
 | `src-tl/node/state_disk3.tl` | `bk_state_sstore` | `rs_sstore` | `rk_check_all` |
 | `src-tl/node/state_disk3.tl` | `bk_state_set_code` | `rs_set_code` | `rk_check_all` |
@@ -9387,6 +9393,11 @@ the source):
 | `src-tl/node/state_disk3.tl` | `ovl_drop` | `rs_ovl_drop` | `rk_check_all` |
 | `src-tl/node/state_disk3.tl` | `ovl_commit` | `rs_ovl_commit` | `rk_check_all` |
 | `src-tl/node/state_disk3.tl` | `ovl_home` | `rs_ovl_home` | `rk_check_all` |
+| `src-tl/node/state_disk3_pipe.tl` | `pp_st_defer` | `ppk_ref_step` | `ppk_store_abs` |
+| `src-tl/node/state_disk3_pipe.tl` | `pp_st_ready` | `ppk_ref_step` | `ppk_abs` |
+| `src-tl/node/state_disk3_pipe.tl` | `pp_st_attach` | `ppk_ref_step` | `ppk_store_abs` |
+| `src-tl/node/state_disk3_pipe.tl` | `pp_st_drop` | `ppk_ref_drop` | `ppk_store_abs` |
+| `src-tl/node/state_disk3_pipe.tl` | `pp_st_rename` | `ppk_ref_rename` | `ppk_abs` |
 | `src-tl/node/state_full.tl` | `bk_state_begin_block` | `rs_begin` | `rk_check_all` |
 | `src-tl/node/state_full.tl` | `ovl_open` | `rs_ovl_open` | `rk_check_all` |
 | `src-tl/node/state_full.tl` | `ovl_seal` | `rs_ovl_seal` | `rk_check_all` |

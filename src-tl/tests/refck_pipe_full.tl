@@ -44,7 +44,7 @@ fn rk_head_num() -> u64 { return 0; }
 }
 
 // The tables are the whole store: nothing staged beyond them.
-fn rk_store_abs(num: u64) -> u64 { return 0; }
+fn ppk_store_abs(num: u64) -> u64 { return 0; }
 
 fn rk_cleanup() -> u64 { return 0; }
 

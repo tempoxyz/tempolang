@@ -16,9 +16,9 @@
 // head; a rename changes nothing in the reference. Roots are
 // src-tl/tests/refck_root.tl's (rr_: the secure-trie root from scratch).
 //
-// Abstraction (abs: rk_abs reads, rk_root_is / rk_attach / rk_store_abs
+// Abstraction (abs: ppk_abs reads, rk_root_is / rk_attach / ppk_store_abs
 // roots): the engine's whole state read back through its own read path and
-// its deferred roots forced; the reference step is rk_ref_step:
+// its deferred roots forced; the reference step is ppk_ref_step:
 //   - the open block, before its writes, reads (state_account, if_nonce,
 //     state_exists, state_sload of every key) the reference map of its
 //     parent (the deferred block's post-state when it is open over one),
@@ -33,7 +33,7 @@
 //   - with sweep 1, after every block step every sealed block (ovl_open)
 //     reads its map, the ones below the pending block root theirs, and the
 //     head reads its map;
-//   - the store's own staged state (rk_store_abs: disk3's v2 layers, each
+//   - the store's own staged state (ppk_store_abs: disk3's v2 layers, each
 //     layer's root and the newest layer's values) after every step.
 // Any difference: "refck_pipe: REJECT <what> sched=<i> step=<k>
 // block=<n>" and exit 1.
@@ -388,7 +388,7 @@ fn rk_fail_root(what: u64, num: u64, got: u64, want: u64) -> u64 {
 
 // The engine at its current position against the map at m: every key
 // through the engine's read path.
-@trusted("test driver: m is a map of RK_NK words") fn rk_abs(m: u64, what: u64, num: u64) -> u64 {
+@trusted("test driver: m is a map of RK_NK words") fn ppk_abs(m: u64, what: u64, num: u64) -> u64 {
     let a = 0;
     while a < RK_NA fuel 2 {
         let ad = rk_ad(a);
@@ -460,7 +460,7 @@ fn rk_open_root_is(what: u64, num: u64) -> u64 {
 // The reference block step: block cell b (number num) is its parent's
 // map with the open block's writes (rk_open), its root that map's root
 // from scratch.
-@trusted("test driver: cell indexes below RK_B + 1") fn rk_ref_step(b: u64, num: u64) -> u64 {
+@trusted("test driver: cell indexes below RK_B + 1") fn ppk_ref_step(b: u64, num: u64) -> u64 {
     rk_num[b] = num;
     rk_seq = wadd(rk_seq, 1);
     rk_gen[b] = rk_seq;
@@ -471,7 +471,7 @@ fn rk_open_root_is(what: u64, num: u64) -> u64 {
 
 // The reference drop: the newest sealed block cell p forgotten (its
 // parent is the top again; no map changes).
-@trusted("test driver: cell indexes below RK_B + 1") fn rk_ref_drop(p: u64) -> u64 {
+@trusted("test driver: cell indexes below RK_B + 1") fn ppk_ref_drop(p: u64) -> u64 {
     rk_live[p % (RK_B + 1)] = 0;
     rk_pdef[p % (RK_B + 1)] = 0;
     rk_qn = rk_qn - 1;
@@ -480,7 +480,7 @@ fn rk_open_root_is(what: u64, num: u64) -> u64 {
 
 // The reference rename: block cell p's digest provisional -> real; its map
 // and root unchanged (the identity on the state).
-@trusted("test driver: cell indexes below RK_B + 1") fn rk_ref_rename(p: u64) -> u64 {
+@trusted("test driver: cell indexes below RK_B + 1") fn ppk_ref_rename(p: u64) -> u64 {
     rk_tag[p % (RK_B + 1)] = 2;
     return 0;
 }
@@ -638,7 +638,7 @@ fn rk_top() -> u64 {
         if pp_st_rename(o, n) != 1 {
             rk_fail(6, num);
         }
-        rk_ref_rename(p);
+        ppk_ref_rename(p);
         rk_n_ren = wadd(rk_n_ren, 1);
         if ovl_has(rk_dig_at(bufaddr(rk_dg), p, 1)) != 0 || ovl_has(rk_dig_at(bufaddr(rk_dg2), p, 2)) != 1 {
             rk_fail(15, num);
@@ -684,9 +684,9 @@ fn rk_top() -> u64 {
     if ovl_open(0) != IF_OK {
         rk_fail(8, num);
     }
-    rk_abs(rk_map(RK_HEAD), 11, num);
+    ppk_abs(rk_map(RK_HEAD), 11, num);
     ovl_home();
-    rk_store_abs(num);
+    ppk_store_abs(num);
     return 0;
 }
 
@@ -724,12 +724,12 @@ fn rk_top() -> u64 {
         rk_pdef[p] = 0;
         return 0;
     }
-    rk_ref_drop(p);
+    ppk_ref_drop(p);
     let par = rk_top();
     if ovl_open(rk_dig(par)) != IF_OK {
         rk_fail(8, num);
     }
-    rk_abs(rk_map(par), 5, num);
+    ppk_abs(rk_map(par), 5, num);
     rk_root_is(par, 5, num);
     ovl_home();
     return 0;
@@ -744,7 +744,7 @@ fn rk_top() -> u64 {
         if ovl_open(rk_dig(b)) != IF_OK {
             rk_fail(12, rk_num[b]);
         }
-        rk_abs(rk_map(b), 12, rk_num[b]);
+        ppk_abs(rk_map(b), 12, rk_num[b]);
         if rk_pdef[b] == 0 {
             rk_root_is(b, 12, rk_num[b]);
         }
@@ -753,7 +753,7 @@ fn rk_top() -> u64 {
     if ovl_open(0) != IF_OK {
         rk_fail(12, rk_num[RK_HEAD]);
     }
-    rk_abs(rk_map(RK_HEAD), 12, rk_num[RK_HEAD]);
+    ppk_abs(rk_map(RK_HEAD), 12, rk_num[RK_HEAD]);
     ovl_home();
     return 0;
 }
@@ -787,9 +787,9 @@ fn rk_top() -> u64 {
             }
             i = i + 1;
         }
-        rk_abs(rk_map(pp), 1, num);
+        ppk_abs(rk_map(pp), 1, num);
     } else {
-        rk_abs(bufaddr(rk_open), 1, num);
+        ppk_abs(bufaddr(rk_open), 1, num);
     }
     if rk_lat == 0 {
         rk_attach(rk_lrn);
@@ -810,14 +810,14 @@ fn rk_top() -> u64 {
         // known, so its deferral is not refused
         rk_sstore(0, 1, 1 + num % 5, num);
     }
-    rk_abs(bufaddr(rk_open), 1, num);
+    ppk_abs(bufaddr(rk_open), 1, num);
     if rk_lat == 2 {
         rk_open_root_is(2, num);
     }
     if rk_lat != 0 {
         rk_attach(rk_lrn);
     }
-    rk_ref_step(b, num);
+    ppk_ref_step(b, num);
     let deferred = 0;
     if rk_lrt == 0 {
         let rc = pp_st_defer(num);
@@ -857,7 +857,7 @@ fn rk_top() -> u64 {
         if ovl_open(rk_dig(rk_pend)) != IF_OK {
             rk_fail(8, num);
         }
-        rk_abs(rk_map(rk_pend), 1, num);
+        ppk_abs(rk_map(rk_pend), 1, num);
         rk_root_is(rk_pend, 2, num);
         ovl_home();
     } else if rk_lpost == 3 && rk_qn >= 2 && rk_qat(0) != rk_pend {
@@ -872,7 +872,7 @@ fn rk_top() -> u64 {
     if rk_sweep == 1 {
         rk_sweep_all();
     }
-    rk_store_abs(num);
+    ppk_store_abs(num);
     rk_n_steps = wadd(rk_n_steps, 1);
     return 0;
 }
@@ -942,9 +942,9 @@ fn rk_top() -> u64 {
     if ovl_open(0) != IF_OK {
         rk_fail(8, rk_num[RK_HEAD]);
     }
-    rk_abs(rk_map(RK_HEAD), 11, rk_num[RK_HEAD]);
+    ppk_abs(rk_map(RK_HEAD), 11, rk_num[RK_HEAD]);
     ovl_home();
-    rk_store_abs(rk_num[RK_HEAD]);
+    ppk_store_abs(rk_num[RK_HEAD]);
     return 0;
 }
 

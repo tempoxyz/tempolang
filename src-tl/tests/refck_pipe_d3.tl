@@ -214,7 +214,7 @@ fn rk_head_num() -> u64 { return 0; }
 // head and the sealed blocks, or a finalized block below the head), and
 // the values v2 answers (its newest layer's, else its pages') the map of
 // the newest layer's block.
-@trusted("test driver: cell indexes below RK_B + 1; v2's reads into its own buffers") fn rk_store_abs(num: u64) -> u64 {
+@trusted("test driver: cell indexes below RK_B + 1; v2's reads into its own buffers") fn ppk_store_abs(num: u64) -> u64 {
     // the head's root by its number, for the layers below it later
     let hn = rk_num[RK_HEAD];
     rkd_hnum[hn % 256] = wadd(hn, 1);

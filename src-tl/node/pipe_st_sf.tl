@@ -8,7 +8,7 @@
 //     became new32 (the digest only, never its records); 0 when old32 is
 //     not an overlay or new32 is one already.
 
-@unrefined("no refinement checker drives it yet") @span(old32, 32, new32, 32) fn pp_st_rename(old32: u64, new32: u64) -> u64 {
+@refines(ppk_ref_rename, ppk_abs) @span(old32, 32, new32, 32) fn pp_st_rename(old32: u64, new32: u64) -> u64 {
     let x = sf_find(old32);
     if x >= SF_OV_MAX || sf_find(new32) != SF_NONE {
         return 0;
