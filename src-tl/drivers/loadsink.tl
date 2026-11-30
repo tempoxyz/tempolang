@@ -39,10 +39,6 @@ var ls_reqs: u64;
 var ls_calls: u64;
 var ls_k: [u8; 32] = "requests\0calls\0";
 
-fn ls_bad(r: u64) -> u64 {
-    return r >= 0xfffffffffffff000;
-}
-
 // Decimal argument i: its leading digits (at most 24); halts past 2^64.
 fn ls_num(i: u64) -> u64 {
     let n = sys_argv_raw(i);
@@ -242,7 +238,7 @@ fn ls_answer(fd: u64, calls: u64, batch: u64) -> u64 {
     while k < total && it < 1073741824 fuel 1073741824 {
         it = it + 1;
         let x = syscall6(1, fd, s + k, total - k, 0, 0, 0);
-        if ls_bad(x) || x == 0 || x > total - k {
+        if sk_bad(x) || x == 0 || x > total - k {
             drop = 1;
             break;
         }
@@ -390,7 +386,7 @@ fn ls_worker(lfd: u64, wid: u64) -> u64 {
             c = c + 1;
         }
         let r = syscall6(7, pfd, LS_MAXC + 1, 1000, 0, 0, 0);
-        if ls_bad(r) {
+        if sk_bad(r) {
             r = 0;
         }
         if r > 0 && ((load64(pfd) >> 48) & 65535) != 0 {
@@ -482,7 +478,7 @@ fn main() -> u64 {
     }
     // a nonblocking listener (SOCK_STREAM | SOCK_NONBLOCK), SO_REUSEADDR
     let lfd = syscall6(41, 2, 1 | 2048, 0, 0, 0, 0);
-    if ls_bad(lfd) {
+    if sk_bad(lfd) {
         exit(2);
     }
     store64(bufaddr(ls_ts), 1);
@@ -492,10 +488,10 @@ fn main() -> u64 {
     ls_sa[3] = port & 255;
     ls_sa[4] = 127;
     ls_sa[7] = 1;
-    if ls_bad(syscall6(49, lfd, bufaddr(ls_sa), 16, 0, 0, 0)) {
+    if sk_bad(syscall6(49, lfd, bufaddr(ls_sa), 16, 0, 0, 0)) {
         exit(2);
     }
-    if ls_bad(syscall6(50, lfd, 4096, 0, 0, 0, 0)) {
+    if sk_bad(syscall6(50, lfd, 4096, 0, 0, 0, 0)) {
         exit(2);
     }
     let w = 1;

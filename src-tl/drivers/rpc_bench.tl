@@ -64,10 +64,6 @@ var rb_cl: [u8; 24] = "content-length:";
 var rb_cc: [u8; 24] = "connection: close";
 var rb_res: [u8; 16] = "\"result\"";
 
-fn rb_bad(r: u64) -> u64 {
-    return r >= 0xfffffffffffff000;
-}
-
 // Byte p of src (0 past it).
 fn rb_at(p: u64) -> u64 {
     if p < MAX_SRC {
@@ -211,13 +207,13 @@ fn rb_lines() -> u64 {
 
 fn rb_connect() -> u64 {
     let fd = syscall6(41, 2, 1, 0, 0, 0, 0);
-    if rb_bad(fd) {
+    if sk_bad(fd) {
         exit(2);
     }
     // TCP_NODELAY
     store64(bufaddr(rb_ts), 1);
     syscall6(54, fd, 6, 1, bufaddr(rb_ts), 4, 0);
-    if rb_bad(syscall6(42, fd, bufaddr(rb_sa), 16, 0, 0, 0)) {
+    if sk_bad(syscall6(42, fd, bufaddr(rb_sa), 16, 0, 0, 0)) {
         exit(2);
     }
     return fd;
@@ -851,7 +847,7 @@ fn rb_ws() -> u64 {
         it = it + 1;
         store64(ts, fd | (1 << 32));
         let r = syscall6(7, ts, 1, 20000, 0, 0, 0);
-        if rb_bad(r) || r == 0 {
+        if sk_bad(r) || r == 0 {
             exit(2);
         }
         if rb_wread(fd) == 1 {
@@ -895,7 +891,7 @@ fn rb_ws() -> u64 {
             let ms = (end - now) / 1000000 + 1;
             store64(ts, fd | (1 << 32));
             let r = syscall6(7, ts, 1, ms, 0, 0, 0);
-            if rb_bad(r) {
+            if sk_bad(r) {
                 exit(3);
             }
             if r > 0 {
@@ -976,7 +972,7 @@ fn rb_sbytes(total: u64) -> u64 {
             c = c + 1;
         }
         let r = syscall6(7, pfd, live, 30000, 0, 0, 0);
-        if rb_bad(r) || r == 0 {
+        if sk_bad(r) || r == 0 {
             exit(3);
         }
         c = 0;

@@ -2,23 +2,12 @@
 // each stdin line is "key hash" in hex (64 digits each); prints r || s ||
 // recid as 130 hex digits, or "err N" with sign_hash's result.
 
+use std::hex;
+
 @range(MAX_SRC) var sd_pos: u64;
 var sd_key: [u8; 32];
 var sd_hash: [u8; 32];
 var sd_sig: [u8; 72];
-
-fn sd_hexval(c: u64) -> u64 {
-    if c >= '0' && c <= '9' {
-        return c - '0';
-    }
-    if c >= 'a' && c <= 'f' {
-        return c - 'a' + 10;
-    }
-    if c >= 'A' && c <= 'F' {
-        return c - 'A' + 10;
-    }
-    return 16;
-}
 
 fn sd_nib(v: u64) -> u64 {
     if v < 10 {
@@ -40,8 +29,8 @@ fn sd_hex32(addr: u64) -> u64 {
             sd_pos = p;
             return 0;
         }
-        let a = sd_hexval(at(p));
-        let b = sd_hexval(at(p + 1));
+        let a = std_hex_val(at(p));
+        let b = std_hex_val(at(p + 1));
         if a > 15 || b > 15 {
             sd_pos = p;
             return 0;

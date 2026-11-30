@@ -17,6 +17,8 @@
 // agree byte for byte (ok, EIP-2 flag, X || Y); prints "cmp <lines>
 // <mismatches> vec <lanes> fb <lanes handed back>", exit 3 on a mismatch.
 
+use std::hex;
+
 const BB_TAB = 425984;   // 4096 entries of 104 bytes (2048 lines and their spoiled copies)
 const BB_REFS = 294912;  // per entry: 1 ok, then X || Y (72 bytes)
 
@@ -35,19 +37,6 @@ fn bb_now() -> u64 {
     }
     exit(90);
     return 0;
-}
-
-fn bb_hexv(c: u64) -> u64 {
-    if c >= '0' && c <= '9' {
-        return c - '0';
-    }
-    if c >= 'a' && c <= 'f' {
-        return c - 'a' + 10;
-    }
-    if c >= 'A' && c <= 'F' {
-        return c - 'A' + 10;
-    }
-    return 16;
 }
 
 fn bb_skip() -> u64 {
@@ -82,8 +71,8 @@ fn bb_hex(a: u64) -> u64 {
     }
     let p = bb_pos;
     let n = 0;
-    while p < len && bb_hexv(src[p]) < 16 fuel MAX_SRC {
-        let d = bb_hexv(src[p]);
+    while p < len && std_hex_val(src[p]) < 16 fuel MAX_SRC {
+        let d = std_hex_val(src[p]);
         if n < 64 && d < 16 {
             bb_shl4(a, d);
         }

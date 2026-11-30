@@ -35,6 +35,8 @@
 
 @deterministic;
 
+use std::hex;
+
 const DD_FORMAT = 2;
 const DD_META_LEN = 104;
 const DD_IN_CAP = 1073741824;
@@ -378,19 +380,6 @@ fn dd_read_stdin() -> u64 {
     return dd_in_len;
 }
 
-@total fn dd_hexv(c: u64) -> u64 {
-    if c >= '0' && c <= '9' {
-        return c - '0';
-    }
-    if c >= 'a' && c <= 'f' {
-        return c - 'a' + 10;
-    }
-    if c >= 'A' && c <= 'F' {
-        return c - 'A' + 10;
-    }
-    return 16;
-}
-
 fn dd_sp() -> u64 {
     let p = dd_ip;
     let e = dd_in_len;
@@ -460,12 +449,12 @@ fn dd_tok() -> u64 {
         let hi = 0;
         let lo = 0;
         if (d - i) % 2 == 1 {
-            lo = dd_hexv(load8(t + i));
+            lo = std_hex_val(load8(t + i));
             i = i + 1;
         } else {
             let q = mpt_sl(t, d, i, 2);
-            hi = dd_hexv(load8(q));
-            lo = dd_hexv(load8(q + 1));
+            hi = std_hex_val(load8(q));
+            lo = std_hex_val(load8(q + 1));
             i = i + 2;
         }
         if hi > 15 || lo > 15 {
@@ -502,8 +491,8 @@ fn dd_tok() -> u64 {
     let i = 0;
     while i < h fuel DD_CODE_CAP {
         let q = mpt_sl(t, d, 2 * i, 2);
-        let hi = dd_hexv(load8(q));
-        let lo = dd_hexv(load8(q + 1));
+        let hi = std_hex_val(load8(q));
+        let lo = std_hex_val(load8(q + 1));
         if hi > 15 || lo > 15 {
             dd_fail(14, 5);
         }
