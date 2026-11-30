@@ -10821,7 +10821,96 @@ on its own:
 
    Decision: gen.tl and tv.tl are deleted together (step 4 with this step);
    tv0 is built and gated first, so per-op validation covers gen0's modules
-   before tv.tl goes. Group tv runs tv0 alone.
+   before tv.tl goes. Group tv runs tv0 and tvx (below).
+
+### tvx: translation validation of tl0c's x86
+
+tv0 checks gen0's output one level above tl0c; tvx checks tl0c's own output,
+the machine code every tl0 program runs, against tl0's semantics, function by
+function (src-tl/tvx: term.tl, path.tl, src.tl, x86s.tl, check.tl;
+src-tl/drivers/tvx.tl; build list src-tl/tvx/tvx.files: tl0c's files and
+tvx's). `tvx LIST` (or `tvx -` with the exact tlc build0 input on stdin)
+runs tl0c's passes in process, as crypto/ctx86.tl does, then for every
+function validates its code (cost.tl's ic_fp0..ic_fp1 range of asm_code)
+against its source tokens, and prints `tvx: NAME ok (P paths)`,
+`ok (P paths, A assumed)`, `FAIL reason on path DECISIONS` or
+`skip CONSTRUCT`, then `tvx: V/N functions validated (S strict, A with checker
+facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
+
+- What it proves: for each validated function, on every path, the x86 and
+  the source agree on the outcome (a trap, or a return with rax's value) and
+  on the ordered effects: stores outside the frame (epoch, address, size,
+  value), opaque calls (callee and arguments in order) and syscalls. A
+  function proven with no checker fact assumed is strict.
+- Method: tv0's, on machine code. Both sides run symbolically over
+  hash-consed 64-bit terms (parameters, the call depth at entry, loads at a
+  memory epoch and address, results of opaque calls, constants and the ALU
+  ops), normalized so that the two meet (constants folded, sums and
+  constant multiples as linear forms mod 2^64, commutative operands
+  ordered). A comparison is one predicate decided once per path (three ways
+  for an ordered pair; union-find on equalities; carry predicates for an
+  add's and a product's overflow). The x86 runs first, then the source on
+  the same decisions; every predicate neither side decided forks, depth
+  first, so a check the code drops or adds shows as a path whose outcomes
+  differ. A load returns the latest earlier store of its side at an equal
+  address (alias cases fork) or the shared unknown of its epoch, which every
+  opaque call or syscall advances. A mismatch on a path whose linear facts
+  are infeasible is skipped, not reported. Calls tl0c inlined (cost.tl's
+  IC_INL events) are inlined on the source side at the same sites; the rest
+  must be a call to the callee's label with the same argument terms under
+  the calling convention.
+- Traps are the source's own: checked + - * on overflow, / % on a zero
+  divisor, a shift count over 63, an index past the array, a u8 store over
+  255, fuel exhaustion, a @pre or @span violated on entry. Where the code has
+  no check for a source trap (the checker proved it), the source side first
+  decides it from the path; if the path leaves it open and the checker's
+  proof covers it (its proof note, or every call site proving a callee's
+  @pre with no entry check), it is assumed false and counted: the function
+  validates as assumed, not strict. Otherwise it forks, and the trap path
+  fails. A proof the checker should not have made (docs/BUGS.md 179f9a92,
+  00520437: a @pre or @span an unchecked caller need not meet) therefore
+  fails validation where the code lost its trap.
+- Fragment (v1): loop-free functions with parameters, lets, assignments to
+  locals, checked and wrapping + - * & | ^ << >>, comparisons, && || !,
+  if/else, return, constants and enum constants, direct calls (opaque or
+  inlined), global scalars and array elements (u64 and u8, with their bounds
+  traps), load8/32/64, store8/32/64, bufaddr and exit; anything else is
+  skipped, naming the construct. Loops (by induction at the loop head),
+  division by constants and the carry intrinsics come next.
+- Caveats, stated rather than checked: effects before a trap are not
+  compared (a trap ends the process); the call-depth guard is a resource
+  trap, so a path where only the x86 traps by depth is accepted (partial
+  correctness modulo call depth); a callee may write any memory (each call
+  starts a new epoch); assumed facts are the checker's, counted per function
+  and metered apart (tvx_strict); paths and terms are capped per function (a
+  function past a cap is skipped).
+- Gate (scripts/tvx.sh in group tv): tvx builds from tvx.files; the
+  expected results of tests/tvx/run.sh hold (each program's header names
+  the verdicts of its functions); every function of the full, disk3 and xe
+  validators either validates or is skipped, and none fails (the inputs are
+  build-validator.sh's KEEP_SRC with whole-line comments emptied, made
+  without building the ELFs and kept in target/tvx/in under their sha256,
+  with tvx's output in target/tvx/res); about 50 jcc mutants of the disk3
+  validator's code (TVX_MUT=k flips the k-th conditional jump, every Kth of
+  them) each fail in the function they name, a mutant in a skipped function
+  not counting and one whose jump targets its own fall-through counting as
+  equivalent; and the two past miscompiles above, put back into
+  tl0c/gen.tl, change their witnesses' code (tests/tl0/pv_index_trap,
+  pv_trusted_chain_trap, pv_trusted_spanlen_trap,
+  pv_trusted_spanlen_const_trap), which tvx from the fixed tree validates and
+  tvx from the edited tree refuses. tests/bugrev/tvx_pre_entry and
+  tvx_span_entry pin the same two in the bugrev suite.
+- Cost: building tvx takes about as long as building tlc; making the three
+  inputs about 6 s each. The validators' run times and path counts are
+  measured by the gate and recorded here with the ratchets.
+- Meter (scripts/meter.d/tvx.sh, reusing the gate's kept output when the
+  input's and tvx's sha256 match): tvx, the disk3 validator's functions
+  validated (strict and assumed); tvx_strict, those with no fact assumed;
+  tvx_share, the validated share in tenths of a percent.
+
+Translation validation ratchet: tvx >= 0 functions of the disk3 validator validated (0 until the first measured run sets it)
+Translation validation strict ratchet: tvx_strict >= 0 functions validated with no checker fact assumed (0 until the first measured run sets it)
+Translation validation share ratchet: tvx_share >= 0 tenths of a percent of the disk3 validator's functions (0 until the first measured run sets it)
 
 ## Oracle
 
