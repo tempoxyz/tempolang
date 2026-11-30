@@ -1134,6 +1134,13 @@ if [ -f tests/xe/in.sh ] && grp xe && want xe_in_ap; then
   if XE_ENV=TL_XE_ADM_PROC=1 bash tests/xe/in.sh > "$T/xe_in_ap.log" 2>&1 && grep -q "admission's last stats line: .* ap cpu/" "$T/xe_in_ap.log"; then ok "xe_in_ap ($(tail -n 2 "$T/xe_in_ap.log" | head -n 1 | cut -c1-200))"; else bad xe_in_ap "$(grep FAIL "$T/xe_in_ap.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_in_ap
 fi
+# The same with admission split into two shards by sender (TL_XE_ADM_K=2,
+# docs/engine/xe_intake.md section 8): the same answers and properties,
+# both shards' counters on the stats line.
+if [ -f tests/xe/in.sh ] && grp xe && want xe_in_ap2; then
+  if XE_ENV="TL_XE_ADM_PROC=1 TL_XE_ADM_K=2" bash tests/xe/in.sh > "$T/xe_in_ap2.log" 2>&1 && grep -q "admission's last stats line: .* shards in/adm/busy_us/ixask/nap 0:[0-9/]* 1:" "$T/xe_in_ap2.log"; then ok "xe_in_ap2 ($(tail -n 2 "$T/xe_in_ap2.log" | head -n 1 | cut -c1-200))"; else bad xe_in_ap2 "$(grep FAIL "$T/xe_in_ap2.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_in_ap2
+fi
 
 # Blocks of 30,000+ transactions through xe's intake (tests/xe/big.sh: a
 # lone STATE_FILES=xe validator with TL_XE_SRC=1 takes a burst in one block;

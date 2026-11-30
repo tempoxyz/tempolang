@@ -70,6 +70,17 @@
 // (chain id, gas constants) go from admission to the workers on a shared
 // page (xin_ctl, a version word odd while written), with admission's
 // pooled count at offset 40.
+//
+// TL_XE_ADM_K=K (1..8, with TL_XE_ADM_PROC=1) splits admission into K
+// processes by sender (snd_part): each front worker has a ring and arena
+// per shard and puts a record on its sender's shard's (shard 0 without a
+// sender); each shard has its own pool slots (xin_plo), ready, fin and
+// request rings, wake word and stats block; the leader drains the ready
+// rings in turn and sends each ref back to the shard whose slots hold it.
+// The account index keeps one writer, shard 0: the other shards find, and
+// ask shard 0 to insert an address they miss before they admit its record
+// (xin_ixneed), which waits for the answer as for a balance. With K = 1
+// everything is as above (docs/engine/xe_intake.md section 8).
 
 const XIN_N = 4096;            // ring entries per worker (XR records)
 const XIN_NM = 4095;
@@ -90,23 +101,39 @@ const XIN_FPA = 8192;          // and the footprint slots admission's process ta
 const XIN_ALO = 114688;        // XAD_POOL - XIN_GEN: refs below are admission's process's
 const XIN_RQN = 16384;         // the request ring's entries (xe_seam_node.tl XSN_RQE bytes each)
 const XIN_C_HEAD = 512;        // control page: the leader's head facts: seq @512, timestamp @520, gas limit @528, number @536
-const XIN_C_A = 2560;          // admission's process's counters (its own lines): 16 words
-const XIN_C_AR = 2688;         // and its refusals by code: 16 words
 const XIN_C_S = 2048;          // control page: admission shard j's own line @2048 + 64 j: asleep @0
 const XIN_C_WK = 2816;         // shard j's wake word @2816 + 64 j (a futex: every waker writes it, a value of its own)
 const XIN_C_FS = 3328;         // the leader's line: its fills on shard j's asks @3328 + 8 j (a count)
 const XIN_ASPIN = 64;          // passes that found nothing before it sleeps
 const XIN_ABS = 2000000;       // its sleep's backstop (ns): a lost wake costs at most this
 const XIN_W_LEAD = 64;         // wakers' ids (a wake word's top byte): the leader; front worker s is 1 + s
+const XIN_W_IX = 96;           // and admission shard 0 answering another shard's index asks
+const XIN_W_ASK = 112;         // and shard j asking shard 0 for an index: XIN_W_ASK + j
+const XIN_KMAX = 8;            // admission shards at most (TL_XE_ADM_K)
+const XIN_RAS = 48;            // admission shard j >= 1's role: XIN_RAS + j (shard 0's is XIN_RAP)
+const XIN_ABMIN = 4194304;     // with K shards, each ring's arena: XIN_AB / K rounded to a power of two, at least this
+const XIN_IXN = 4096;          // shard j >= 1's index asks to shard 0: ring entries (seq @0, address @8)
+const XIN_C_IX = 3392;         // shard 0's line: shard j's index asks answered up to its seq @3392 + 8 j
+const XIN_IXC = 1024;          // a shard's index asks remembered (direct-mapped)
+const XIN_SSB = 512;           // the shard stats page: shard j's block @512 j: counters @0 (16 words), refusals @128 (16)
 const XIN_R_FWD = 15;          // a verdict of xe_in's: today's path decided this transaction before
 const XIN_FWN = 65536;         // admission's process: transactions it sent today's path (direct-mapped)
 const XIN_FWM = 65535;
 
 var xin_on: u64;               // 1: the rings exist (xin_init ran)
 var xin_k: u64;                // workers with rings
-var xin_q: [u64; 16];          // worker s's ring and arena ids
-var xin_a: [u64; 16];
-var xin_rq: u64;               // the ready ring (A->L) and the fin ring (L->A): u32 refs
+var xin_q: [u64; 128];         // worker s's ring and arena to admission shard j: ids at 8 s + j
+var xin_a: [u64; 128];
+var xin_ak: u64;               // admission shards (TL_XE_ADM_K with TL_XE_ADM_PROC=1, else 1)
+var xin_absz: u64;             // each arena's bytes (XIN_AB with one shard)
+var xin_rqs: [u64; 8];         // shard j's ready ring (A->L) and fin ring (L->A), u32 refs; its request ring (A->L)
+var xin_fqs: [u64; 8];
+var xin_rqqs: [u64; 8];
+var xin_ixq: [u64; 8];         // shard j >= 1's index asks to shard 0
+var xin_apids: [u64; 8];       // the shards' pids
+var xin_sst: u64;              // the shard stats page (4096 shared bytes, XIN_SSB a shard)
+var xin_k_ak: [u8; 16] = "TL_XE_ADM_K=";
+var xin_rq: u64;               // this process's ready ring (A->L) and fin ring (L->A): u32 refs (shard 0's in the leader)
 var xin_fq: u64;
 var xin_ctl: u64;              // 4096 shared bytes: version, chain, gtx, gzero, gfloor, pooled
 var xin_role: u64;             // this process: 0 none, 1 admission and the leader (only the leader when xin_aon), 2 a worker, 3 admission's own process
@@ -123,6 +150,14 @@ var xin_bfs: u64;              // the leader's fill count when they waited, and 
 var xin_pfs: u64;
 var xin_wkn: u64;              // this process's wakes written (the low bits of its wake word values)
 var xin_n_wk: u64;
+var xin_bix: u64;              // shard 0's answers to this shard's index asks when its rings waited, and at this pass's start
+var xin_pix: u64;
+var xin_ixk: [u64; 1024];      // this shard's index asks: the address's key, its seq
+var xin_ixs: [u64; 1024];
+var xin_ixseq: u64;            // its last ask's seq
+var xin_n_ixw: u64;            // records that waited for an index, asks sent, asks shard 0 answered
+var xin_n_ixa: u64;
+var xin_n_ixd: u64;
 var xin_n_wait: u64;           // records that waited for a balance, sent today's path again (XIN_R_FWD), passes, sleeps
 var xin_n_fwd: u64;
 var xin_n_pass: u64;
@@ -146,6 +181,9 @@ var xin_next: u64;             // the ring position the next staged record takes
 var xin_free: u64;             // positions below are answered (their entries reusable)
 var xin_ab: [u8; 4096];        // per position: answered (or gone today's path)
 var xin_idn: [u64; 4096];      // per position: the request id's length
+var xin_tj: [u8; 4096];        // per position: the admission shard whose ring took its record + 1 (0: not published yet)
+var xin_tq: [u64; 4096];       // and its place in that ring
+var xin_fsh: [u8; 256];        // a flush's records' shards (XFE_B)
 var xin_hc: [u64; 4096];       // staged requests in staging order: connection, position
 var xin_hp: [u64; 4096];
 var xin_hh: u64;
@@ -320,30 +358,71 @@ fn xin_init(k: u64) -> u64 {
     if imp_env(bufaddr(xin_k_ap), 15, 0) == 1 {
         xin_aon = 1;
     }
-    let ar = XIN_RA;
+    // admission's shards (TL_XE_ADM_K, only in a process of its own)
+    xin_ak = 1;
+    xin_absz = XIN_AB;
     if xin_aon == 1 {
-        ar = XIN_RAP;
+        let kk = imp_env(bufaddr(xin_k_ak), 12, 1);
+        if kk > XIN_KMAX {
+            kk = XIN_KMAX;
+        }
+        if kk > 1 {
+            xin_ak = kk;
+            // one arena per consumer (released in order), each a power of
+            // two: K = 2 halves XIN_AB, more shards take XIN_ABMIN each
+            xin_absz = XIN_ABMIN;
+            if kk == 2 {
+                xin_absz = XIN_AB / 2;
+            }
+        }
     }
+    // the sender partition's seed, before every fork: front workers route
+    // by it and every shard owns the same senders
+    snd_seed_init();
     if xai_plan(2 * acap) != 0 || xe_adm_plan() != 0 || xe_fe_plan(n) != 0 || xs_plan(XFP_KCAP, XFP_WCAP) != 0 || xm_open(XO_POP) != 0 || xai_init(acap, wadd(imp_now_us(), 7)) != 0 {
         return 0;
     }
     xs_open(XFP_KCAP, XFP_WCAP);
     xin_ctl = nd_mmap_shared(4096);
-    // nobody sleeps on these two (each side polls them in its loop): no
-    // fence in their publish or release, so the leader's calls stay
-    // allocation-free (xo_fence's first use maps its page)
-    xin_rq = xq_new(XIN_QN, 4, ar, XIN_RA, XQ_O_NOFENCE);
-    xin_fq = xq_new(XIN_QN, 4, XIN_RA, ar, XQ_O_NOFENCE);
-    if xin_rq == XQ_NONE || xin_fq == XQ_NONE {
-        return 0;
-    }
-    if xin_aon == 1 {
-        // admission's own process: its asks, and the caches the leader
-        // publishes for it (xe_seam_node.tl), mapped before every fork
-        xin_rqq = xq_new(XIN_RQN, XSN_RQE, XIN_RAP, XIN_RA, XQ_O_NOFENCE);
-        if xin_rqq == XQ_NONE {
+    xin_sst = nd_mmap_shared(4096);
+    // per shard: nobody sleeps on these (each side polls them in its loop,
+    // and a shard's wake word stands for all of them): no fence in their
+    // publish or release, so the leader's calls stay allocation-free
+    // (xo_fence's first use maps its page)
+    let j = 0;
+    while j < xin_ak && j < XIN_KMAX fuel XIN_KMAX {
+        let ar = xin_arole(j);
+        let rq = xq_new(XIN_QN, 4, ar, XIN_RA, XQ_O_NOFENCE);
+        let fq = xq_new(XIN_QN, 4, XIN_RA, ar, XQ_O_NOFENCE);
+        if rq == XQ_NONE || fq == XQ_NONE {
             return 0;
         }
+        xin_rqs[j] = rq;
+        xin_fqs[j] = fq;
+        if xin_aon == 1 {
+            // admission's own process: its asks to the leader, and (shards
+            // but 0) its asks to shard 0 for addresses' indexes
+            let rqq = xq_new(XIN_RQN, XSN_RQE, ar, XIN_RA, XQ_O_NOFENCE);
+            if rqq == XQ_NONE {
+                return 0;
+            }
+            xin_rqqs[j] = rqq;
+            if j > 0 {
+                let ix = xq_new(XIN_IXN, 32, ar, XIN_RAP, XQ_O_NOFENCE);
+                if ix == XQ_NONE {
+                    return 0;
+                }
+                xin_ixq[j] = ix;
+            }
+        }
+        j = j + 1;
+    }
+    xin_rq = xin_rqs[0];
+    xin_fq = xin_fqs[0];
+    if xin_aon == 1 {
+        // the caches the leader publishes for admission (xe_seam_node.tl),
+        // mapped before every fork
+        xin_rqq = xin_rqqs[0];
         if xsn_ap_map(acap, xin_rqq) != 0 {
             return 0;
         }
@@ -355,20 +434,92 @@ fn xin_init(k: u64) -> u64 {
         store8(fm + 1, 0xec);
         xai_insert(fm);
     }
+    // worker s's ring and arena to each shard j
     let s = 0;
     while s < n && s < 16 fuel 16 {
-        let q = xq_new(XIN_N, XR_SZ, XIN_RF + s, ar, 0);
-        let a = xq_anew(XIN_AB, XIN_RF + s, ar, 0);
-        if q == XQ_NONE || a == XQ_NONE {
-            return 0;
+        let j2 = 0;
+        while j2 < xin_ak && j2 < XIN_KMAX fuel XIN_KMAX {
+            let ar2 = xin_arole(j2);
+            let q = xq_new(XIN_N, XR_SZ, XIN_RF + s, ar2, 0);
+            let a = xq_anew(xin_absz, XIN_RF + s, ar2, 0);
+            if q == XQ_NONE || a == XQ_NONE {
+                return 0;
+            }
+            xin_q[8 * s + j2] = q;
+            xin_a[8 * s + j2] = a;
+            j2 = j2 + 1;
         }
-        xin_q[s] = q;
-        xin_a[s] = a;
         s = s + 1;
     }
     xin_k = n;
     xin_on = 1;
     return 1;
+}
+
+// Admission shard j's xq role: XIN_RA (the consensus process) without a
+// process of its own, else XIN_RAP for shard 0 and XIN_RAS + j for the rest.
+@total fn xin_arole(j: u64) -> u64 {
+    if xin_aon != 1 {
+        return XIN_RA;
+    }
+    if j == 0 {
+        return XIN_RAP;
+    }
+    return XIN_RAS + (j & 7);
+}
+
+// Worker s's ring (and arena) to this process's shard: its index in xin_q.
+@total fn xin_qi(s: u64) -> u64 {
+    return 8 * (s & 15) + (xin_aj & 7);
+}
+
+// Shard j's pool slots: from xin_plo(j) to xin_plo(j + 1) (admission's
+// XIN_ALO split evenly, the last shard taking the remainder); its footprint
+// slots likewise from XIN_FPA.
+@total fn xin_plo(j: u64) -> u64 {
+    if xin_ak == 0 || j >= xin_ak {
+        return XIN_ALO;
+    }
+    return j * (XIN_ALO / xin_ak);
+}
+
+@total fn xin_fplo(j: u64) -> u64 {
+    if xin_ak == 0 || j >= xin_ak {
+        return XIN_FPA;
+    }
+    return j * (XIN_FPA / xin_ak);
+}
+
+// The shard owning pool slot r (one of admission's, below XIN_ALO).
+@total fn xin_rsh(r: u64) -> u64 {
+    if xin_ak <= 1 {
+        return 0;
+    }
+    let j = r / (XIN_ALO / xin_ak);
+    if j >= xin_ak {
+        j = xin_ak - 1;
+    }
+    return j & 7;
+}
+
+// The sender partition (to be replaced by src-tl/lib/snd_part.tl, which
+// defines the same snd_seed, snd_seed_init and snd_part, once it lands):
+// which of n shards owns the 20-byte sender at a20, the same in every
+// process forked after snd_seed_init.
+var snd_seed: u64;
+var snd_seeded: u64;
+@total fn snd_seed_init() -> u64 {
+    if snd_seeded == 0 {
+        snd_seed = nd_random64();
+        snd_seeded = 1;
+    }
+    return snd_seed;
+}
+
+@total @span(a20, 20) @pre(n >= 1 && n <= 64) fn snd_part(a20: u64, n: u64) -> u64 {
+    let k = load64(a20) ^ load64(a20 + 8) ^ (load64(a20 + 12) >> 32) ^ snd_seed;
+    let h = wmul(k, 0x9E3779B97F4A7C15) >> 32;
+    return (h * n) >> 32;
 }
 
 // node/spv.tl spv_start (and xin_listen): 1 when xe's
@@ -417,24 +568,32 @@ fn xin_start() -> u64 {
     return 0;
 }
 
-// TL_XE_ADM_PROC=1: admission's own process forked (it never returns:
-// xin_achild); its pid kept.
+// TL_XE_ADM_PROC=1: admission's own processes forked, one per shard (each
+// never returns: xin_achild); their pids kept.
 fn xin_afork() -> u64 {
     let pp = xo_getpid();
-    flush();
-    na_eflush();
-    let pid = xo_fork();
-    if pid == 0 {
-        xin_achild(pp);
-        exit(0);
+    let j = 0;
+    while j < xin_ak && j < XIN_KMAX fuel XIN_KMAX {
+        flush();
+        na_eflush();
+        let pid = xo_fork();
+        if pid == 0 {
+            xin_achild(pp, j);
+            exit(0);
+        }
+        if pid > 18446744073709547520 {
+            rt_fatal(97);
+        }
+        xin_apids[j] = pid;
+        if j == 0 {
+            xin_apid = pid;
+            // the account index's one writer is shard 0 now: the leader's
+            // x3 only finds (xe_idx.tl xi_get_ax), and the other shards
+            // find and ask shard 0 (xin_ixneed)
+            xi_wpid = pid;
+        }
+        j = j + 1;
     }
-    if pid > 18446744073709547520 {
-        rt_fatal(97);
-    }
-    xin_apid = pid;
-    // the account index's one writer is admission's process now: the
-    // leader's x3 only finds (xe_idx.tl xi_get_ax)
-    xi_wpid = pid;
     // the workers' publish eventfd (node/rpc_fw.tl fw_map) wakes whoever
     // drains their rings, admission's process now: the consensus process
     // stops polling it (net/peers.tl np_poll), so a publish no longer
@@ -443,25 +602,27 @@ fn xin_afork() -> u64 {
     return 0;
 }
 
-// Admission's process after its fork: it dies with the consensus process,
-// pins itself (TL_XE_ADM_CPU=c: CPU c; else role A's CPU in xe_topo.tl's
-// table, XE_TOPO or its default, folded onto the CPUs this process may
-// use), builds its own generated code (as a front worker does: it forks
-// before the node sets its up), takes its role, its pool slots, the
-// leader's caches for its seams, and runs.
-fn xin_achild(pp: u64) -> u64 {
+// Admission shard j's process after its fork: it dies with the consensus
+// process, pins itself (TL_XE_ADM_CPU=c: CPU c + j; else the j-th role A's
+// CPU in xe_topo.tl's table, XE_TOPO or its default, folded onto the CPUs
+// this process may use; none when the table has no j-th A), builds its own
+// generated code (as a front worker does: it forks before the node sets its
+// up), takes its role, its pool slots, its rings, the leader's caches for
+// its seams, and runs.
+fn xin_achild(pp: u64, j: u64) -> u64 {
     xo_pdeath(pp);
     let c = imp_env(bufaddr(xin_k_cpu), 14, 1048576);
     if c < 1024 {
-        if xo_pin(c) == 0 {
-            xin_acpu = c + 1;
+        let cc = wadd(c, j & 7);
+        if cc < 1024 && xo_pin(cc) == 0 {
+            xin_acpu = cc + 1;
         }
     } else {
         if xn_env() == 0 {
             xn_spec_default();
         }
         if xn_parse() == 0 && xn_assign() == 0 {
-            let r = xn_rid(XN_K_A, 0);
+            let r = xn_rid(XN_K_A, j & 7);
             let cpu = xn_cpu_of(r);
             if r != 0 && cpu < 1024 && xo_pin(cpu) == 0 {
                 xin_acpu = cpu + 1;
@@ -470,15 +631,22 @@ fn xin_achild(pp: u64) -> u64 {
     }
     pc_jit_init();
     n_out = 0;
-    xq_set_role(XIN_RAP);
+    xin_aj = j & 7;
+    xq_set_role(xin_arole(xin_aj));
     // page tables over the shared regions it reads and writes (a forked
     // child has none: xe_mem.tl xm_attach)
     xm_attach((1 << XM_R_RECS) | (1 << XM_R_FP) | (1 << XM_R_AIX));
     xe_adm_open();
     xe_adm_tfix();
-    if xe_adm_part(0, XIN_ALO, 0, XIN_FPA) != 0 || xsn_ap_on() != 0 {
+    if xe_adm_part(xin_plo(xin_aj), xin_plo(xin_aj + 1), xin_fplo(xin_aj), xin_fplo(xin_aj + 1)) != 0 || xsn_ap_on() != 0 {
         rt_fatal(97);
     }
+    // its own rings with the leader; shards but 0 only find in the account
+    // index (shard 0 inserts, on their asks: xin_ixneed)
+    xin_rq = xin_rqs[xin_aj];
+    xin_fq = xin_fqs[xin_aj];
+    xin_rqq = xin_rqqs[xin_aj];
+    xsn_ap_shard(xin_rqq, xin_aj);
     xin_role = 3;
     xin_f0 = xo_faults();
     xin_fs = xin_f0;
@@ -602,15 +770,22 @@ fn xin_role_a() -> u64 {
     return 0;
 }
 
-// The leader's: the ready ring's id, the fin ring's.
-@insns(10)
-@total fn xin_rqid() -> u64 {
-    return xin_rq;
+// The leader's: shard j's ready ring's id, its fin ring's, the shards.
+@insns(11)
+@total fn xin_rqid(j: u64) -> u64 {
+    return xin_rqs[j & 7];
 }
 
-@insns(10)
-@total fn xin_fqid() -> u64 {
-    return xin_fq;
+@insns(11)
+@total fn xin_fqid(j: u64) -> u64 {
+    return xin_fqs[j & 7];
+}
+
+@total fn xin_nshard() -> u64 {
+    if xin_ak == 0 {
+        return 1;
+    }
+    return xin_ak;
 }
 
 // Admission's pooled count as it last published it.
@@ -767,7 +942,7 @@ fn xin_take_facts() -> u64 {
         xe_fe_drop_last();
         return 0;
     }
-    if load64(xin_ctlp() + 40) >= XIN_FULL {
+    if xin_wpooled() >= XIN_FULL {
         // admission's pool nearly full: "txpool is full" at once, no hold
         hd_copy(mem_sl(xin_idp(p), XFE_IDMAX, 0, idn), mem_sl(xe_fe_idp(i), XFE_IDMAX, 0, idn), idn);
         xe_fe_drop_last();
@@ -782,6 +957,7 @@ fn xin_take_facts() -> u64 {
     hd_copy(mem_sl(xin_idp(p), XFE_IDMAX, 0, idn), mem_sl(xe_fe_idp(i), XFE_IDMAX, 0, idn), idn);
     xin_idn[p & XIN_NM] = idn;
     xin_ab[p & XIN_NM] = 0;
+    xin_tj[p & XIN_NM] = 0;
     fw_qs(c, qn, 0, 1 | 2 | 8);
     fw_qs(c, qn, 1, he | (clen << 32));
     fw_qs(c, qn, 2, p);
@@ -797,47 +973,49 @@ fn xin_take_facts() -> u64 {
     return 1;
 }
 
-// The staged batch completed (xe_fe_batch) and published on the ring: each
-// record copied into its entry, its raw bytes into the arena (raw_ref the
-// arena offset, pos the bytes' end, for the release).
+// The staged batch completed (xe_fe_batch) and published: each record on
+// the ring of the admission shard that owns its sender (snd_part; shard 0
+// for a record with no sender, and every record with one shard), copied
+// into its entry, its raw bytes into that ring's arena (raw_ref the arena
+// offset, pos the bytes' end, for the release), and its position's shard
+// and ring place noted (xin_tj, xin_tq) for its answer. The staged records
+// hold the last n positions, in staging order.
 fn xin_fw_flush() -> u64 {
     let n = xe_fe_count();
-    if xin_role != 2 || n == 0 || xin_s >= 16 {
+    if xin_role != 2 || n == 0 || xin_s >= 16 || n > XFE_B {
         return 0;
     }
     let f0 = xo_faults();
     xe_fe_batch();
-    let p = xq_prod(xin_q[xin_s], 1);
-    let pa = xq_prod(xin_a[xin_s], 2);
-    let f = xq_reserve(p, n);
-    if f == 0 {
-        xin_fx = wadd(xin_fx, wsub(xo_faults(), f0));
-        return 0;                    // no room: published next loop (xin_fw_try keeps the ring's room)
-    }
-    let m = xq_free_n(f);
     let i = 0;
-    while i < m && i < n && i < XFE_B fuel XFE_B {
-        let d = xq_slot(p, f, i, XR_SZ);
-        xe_fe_copy(i, d);
-        let len = xr_raw_len(d);      // at most XIN_RAWS (XFE_MAXRAW), xe_fe's cap
-        let off = XQ_NONE;
-        if len > 0 && len <= XIN_RAWS {
-            off = xq_aput(pa, len);
+    while i < n && i < XFE_B fuel XFE_B {
+        let j = 0;
+        let x = xe_fe_rec(i);
+        if xin_ak > 1 && xin_ak <= XIN_KMAX && (xr_flags(x) & XR_F_SENDER) != 0 {
+            j = snd_part(mem_sl(x, XR_SZ, XR_SENDER, 20), xin_ak) & 7;
         }
-        if off != XQ_NONE && len <= XIN_RAWS {
-            xq_acopy(pa, off, mem_sl(xin_rawm(), XIN_RAWB, i * XIN_RAWS, len), len);
-            store64(d + XR_RAW, off & XIN_AM);
-            store64(d + XR_POS, wadd(off, len));
-        } else {
-            store64(d + XR_RAW, XIN_AB);    // past the arena: admission refuses it (today's path)
-            store64(d + XR_POS, 0);
-        }
+        xin_fsh[i] = j;
         i = i + 1;
     }
-    xq_pub(p, f, m);
+    // with shards, every ring's room first, so a batch is published whole
+    // or not at all (with one shard its one reservation is that check)
+    if xin_ak > 1 && xin_fw_room(n) == 0 {
+        xin_fx = wadd(xin_fx, wsub(xo_faults(), f0));
+        return 0;                    // no room: published next loop (xin_fw_try keeps the rings' room)
+    }
+    let t0 = wsub(xin_next, n);
+    let m = 0;
+    let j = 0;
+    while j < xin_ak && j < XIN_KMAX fuel XIN_KMAX {
+        let k = xin_fw_pub(j, n, t0);
+        if k == XQ_NONE {
+            xin_fx = wadd(xin_fx, wsub(xo_faults(), f0));
+            return 0;                // (one shard) no room: published next loop
+        }
+        m = wadd(m, k);
+        j = j + 1;
+    }
     xin_n_pub = wadd(xin_n_pub, m);
-    // admission's own process woken when it sleeps (xin_asleep)
-    xin_kick(0, 1 + xin_s);
     xe_fe_reset();
     // this worker's page faults since its role started, for admission's
     // stats line (one writer per line of the control page)
@@ -854,16 +1032,130 @@ fn xin_fw_flush() -> u64 {
     return m;
 }
 
-// The ring entry of position p, its record.
-@insns(67)
-@span(return, XR_SZ) fn xin_ent(p: u64) -> u64 {
-    return xq_ent(xin_q[xin_s & 15], p, XR_SZ);
+// With shards: 1 when every shard's ring has room for its records of the
+// n staged (xin_fsh), each reservation published empty.
+fn xin_fw_room(n: u64) -> u64 {
+    let j = 0;
+    while j < xin_ak && j < XIN_KMAX fuel XIN_KMAX {
+        let c = 0;
+        let i = 0;
+        while i < n && i < XFE_B fuel XFE_B {
+            if xin_fsh[i] == j {
+                c = wadd(c, 1);
+            }
+            i = i + 1;
+        }
+        if c > 0 {
+            let p = xq_prod(xin_q[8 * (xin_s & 15) + j], 1);
+            let f = xq_reserve(p, c);
+            if f == 0 {
+                return 0;
+            }
+            let m = xq_free_n(f);
+            xq_pub(p, f, 0);
+            if m < c {
+                return 0;
+            }
+        }
+        j = j + 1;
+    }
+    return 1;
 }
 
-// 1 when position p's record was decided (the ring's tail passed it).
-@insns(42)
+// Shard j's records of the n staged (positions t0 ..) onto this worker's
+// ring and arena to it, then shard j woken if it sleeps (xin_kick): how many,
+// XQ_NONE when the ring had no room.
+fn xin_fw_pub(j: u64, n: u64, t0: u64) -> u64 {
+    let c = 0;
+    let i = 0;
+    while i < n && i < XFE_B fuel XFE_B {
+        if xin_fsh[i] == j {
+            c = wadd(c, 1);
+        }
+        i = i + 1;
+    }
+    if c == 0 || j >= XIN_KMAX {
+        return 0;
+    }
+    let qi = 8 * (xin_s & 15) + j;
+    // the ring's next place: this worker is its only producer, so the head
+    // word is its own count of entries published
+    let q0 = xq_stat(xin_q[qi], 6);
+    let p = xq_prod(xin_q[qi], 1);
+    let pa = xq_prod(xin_a[qi], 2);
+    let f = xq_reserve(p, c);
+    if f == 0 {
+        return XQ_NONE;
+    }
+    let m = xq_free_n(f);
+    let am = wsub(xin_absz, 1);
+    let k = 0;
+    i = 0;
+    while i < n && k < m && i < XFE_B fuel XFE_B {
+        if xin_fsh[i] == j {
+            let d = xq_slot(p, f, k, XR_SZ);
+            xe_fe_copy(i, d);
+            let len = xr_raw_len(d);      // at most XIN_RAWS (XFE_MAXRAW), xe_fe's cap
+            let off = XQ_NONE;
+            if len > 0 && len <= XIN_RAWS {
+                off = xq_aput(pa, len);
+            }
+            if off != XQ_NONE && len <= XIN_RAWS {
+                xq_acopy(pa, off, mem_sl(xin_rawm(), XIN_RAWB, i * XIN_RAWS, len), len);
+                store64(d + XR_RAW, off & am);
+                store64(d + XR_POS, wadd(off, len));
+            } else {
+                store64(d + XR_RAW, xin_absz);  // past the arena: admission refuses it (today's path)
+                store64(d + XR_POS, 0);
+            }
+            let t = wadd(t0, i) & XIN_NM;
+            xin_tq[t] = wadd(q0, k);
+            xin_tj[t] = j + 1;
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    xq_pub(p, f, k);
+    // the shard's own process woken when it sleeps (xin_asleep)
+    xin_kick(j, 1 + xin_s);
+    return k;
+}
+
+// A worker: admission's pooled count as the shards last published it (the
+// leader's XIN_GEN slots counted full); with one shard, the count it
+// publishes at offset 40.
+fn xin_wpooled() -> u64 {
+    let c = xin_ctlp();
+    if xin_ak <= 1 {
+        return load64(c + 40);
+    }
+    let t = XIN_GEN;
+    let j = 0;
+    while j < xin_ak && j < XIN_KMAX fuel XIN_KMAX {
+        t = wadd(t, load64(mem_sl(c, 4096, XIN_C_S + 64 * j + 8, 8)));
+        j = j + 1;
+    }
+    return t;
+}
+
+// The ring entry of position p, its record (once published: in the ring
+// of its shard, at its place there).
+@insns(79)
+@span(return, XR_SZ) fn xin_ent(p: u64) -> u64 {
+    let i = p & XIN_NM;
+    return xq_ent(xin_q[8 * (xin_s & 15) + ((xin_tj[i] + 7) & 7)], xin_tq[i], XR_SZ);
+}
+
+// 1 when position p's record was decided (published, and its ring's tail
+// passed its place).
+@insns(58)
 fn xin_decided(p: u64) -> u64 {
-    if wsub(wsub(load64(xq_word(xin_q[xin_s & 15], XQ_TAIL)), p), 1) < XIN_N {
+    let i = p & XIN_NM;
+    let tj = xin_tj[i];
+    if tj == 0 {
+        return 0;
+    }
+    if wsub(wsub(load64(xq_word(xin_q[8 * (xin_s & 15) + ((tj + 7) & 7)], XQ_TAIL)), xin_tq[i]), 1) < XIN_N {
         return 1;
     }
     return 0;
@@ -1068,7 +1360,7 @@ fn xin_fw_closed(c: u64) -> u64 {
 
 // 1 when this worker's oldest unanswered record was decided (fw_loop
 // then does not sleep).
-@insns(55)
+@insns(78)
 fn xin_fw_due() -> u64 {
     if xin_role == 2 && xin_hn > 0 && xin_decided(xin_hp[xin_hh & XIN_NM]) == 1 {
         return 1;
@@ -1209,13 +1501,15 @@ fn xin_drain1(s: u64) -> u64 {
     if s >= 16 {
         return 0;
     }
-    let c = xq_cons(xin_q[s], 3);
+    let qi = xin_qi(s);
+    let c = xq_cons(xin_q[qi], 3);
     let f = xq_peek(c, 255);
     if f == 0 {
         return 0;
     }
     let n = xq_full_n(f);
-    let raw = xq_ar(xin_a[s], 0, XIN_AB);
+    let absz = xin_absz;
+    let raw = xq_ar(xin_a[qi], 0, absz);
     // the run's state keys read ahead in one batch (xe_seam_node.tl
     // xe_adm_pf; a no-op on the in-memory state)
     // (not in admission's own process: it holds no state, and its seams
@@ -1246,9 +1540,16 @@ fn xin_drain1(s: u64) -> u64 {
             // pl_admit's "already known" (admission's own process cannot
             // read the mempool: its forward table stands in, xin_fwd_has)
             xad_refuse(r, XAD_R_DUP);
+        } else if xin_role == 3 && xin_aj != 0 && xin_ixwait(r) == 1 {
+            // (shards but 0) its sender or recipient has no account index
+            // yet and shard 0 has not answered the ask: it waits (and the
+            // records behind it), the later ones' addresses asked too
+            xin_n_ixw = wadd(xin_n_ixw, 1);
+            wt = 1;
+            break;
         } else {
             xsn_unk = 0;
-            ref = xe_adm_one(r, raw, XIN_AB);
+            ref = xe_adm_one(r, raw, absz);
             if ref == XAD_NONE && xsn_unk == 1 {
                 // its sender's balance not published yet: it waits (and
                 // the records behind it), the later ones' senders asked too
@@ -1280,6 +1581,9 @@ fn xin_drain1(s: u64) -> u64 {
         let i = j + 1;
         while i < n && i < 255 fuel 255 {
             let r2 = xq_at(c, f, i, XR_SZ);
+            if xin_aj != 0 {
+                xin_ixwait(r2);
+            }
             if (xr_flags(r2) & (XR_F_HOT | XR_F_SENDER)) == (XR_F_HOT | XR_F_SENDER) {
                 let si = xe_adm_idx(r2 + XR_SENDER);
                 if si < XAD_NOIX {
@@ -1293,8 +1597,9 @@ fn xin_drain1(s: u64) -> u64 {
     // admission's process: a ring that waits is not tried again until it
     // has more records or the leader filled asks (xin_apend)
     if wt == 1 {
-        xin_bh[s] = wadd(xq_stat(xin_q[s], 6), 1);
+        xin_bh[s] = wadd(xq_stat(xin_q[qi], 6), 1);
         xin_bfs = xin_pfs;
+        xin_bix = xin_pix;
     } else {
         xin_bh[s] = 0;
     }
@@ -1302,7 +1607,7 @@ fn xin_drain1(s: u64) -> u64 {
     xq_rel(c, f, j);
     xin_fps(k);
     if end != 0 {
-        xq_arel(xq_cons(xin_a[s], 4), end);
+        xq_arel(xq_cons(xin_a[qi], 4), end);
     }
     // the worker shares this process's file table (node/rpc_workers.tl's
     // clone; admission's own process forked after it, holding the same
@@ -1534,7 +1839,7 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
     while k < 16 fuel 16 {
         let v = xad_n_ref[k];
         if ap == 1 {
-            v = load64(mem_sl(xin_ctlp(), 4096, XIN_C_AR + 8 * k, 8));
+            v = xin_sv(1, 16 + k, 0);
         }
         if v != 0 {
             na_eput(32);
@@ -1587,21 +1892,54 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
     // admission's time in passes that had work (us)
     na_eputs(bufaddr(xin_m_ab), 10);
     na_enum(xin_sv(ap, 14, xin_abusy) / 1000);
+    if ap == 1 {
+        // each shard's records drained, admitted, time in passes with work
+        // (us), records that waited for an index, its sleeps
+        na_eputs(bufaddr(xin_m_sh), 33);
+        let j = 0;
+        while j < xin_ak && j < XIN_KMAX fuel XIN_KMAX {
+            let b = xin_ssp(j);
+            na_eput(32);
+            na_enum(j);
+            na_eput(58);
+            na_enum(load64(b));
+            na_eput(47);
+            na_enum(load64(b + 8));
+            na_eput(47);
+            na_enum(load64(b + 112) / 1000);
+            na_eput(47);
+            na_enum(load64(b + 120));
+            na_eput(47);
+            na_enum(load64(b + 88));
+            j = j + 1;
+        }
+    }
     na_eput(10);
     na_eflush();
     return 0;
 }
 
 var xin_m_ab: [u8; 16] = " abusy_us ";
+var xin_m_sh: [u8; 40] = " shards in/adm/busy_us/ixask/nap";
 var xin_m_ap: [u8; 64] = " ap cpu/wait/fwd/ask/askd/fill/ref/tok/sp/sd/ev/pass/nap/flt ";
 
-// The stats line's counter i: admission's process's (its control page
-// words) when ap is 1, else v.
-@total fn xin_sv(ap: u64, i: u64, v: u64) -> u64 {
-    if ap == 1 && i < 16 {
-        return load64(mem_sl(xin_ctlp(), 4096, XIN_C_A + 8 * i, 8));
+// The stats line's counter i (16 + k: refusals of code k): admission's
+// processes' (their blocks of the stats page) summed over the shards (the
+// CPU, 12, shard 0's) when ap is 1, else v.
+fn xin_sv(ap: u64, i: u64, v: u64) -> u64 {
+    if ap != 1 || i >= 32 {
+        return v;
     }
-    return v;
+    if i == 12 {
+        return load64(xin_ssp(0) + 96);
+    }
+    let t = 0;
+    let j = 0;
+    while j < xin_ak && j < XIN_KMAX fuel XIN_KMAX {
+        t = wadd(t, load64(mem_sl(xin_ssp(j), XIN_SSB, 8 * i, 8)));
+        j = j + 1;
+    }
+    return t;
 }
 
 // Counters for the stats line.
@@ -1641,6 +1979,7 @@ fn xin_astep() -> u64 {
     xin_n_pass = wadd(xin_n_pass, 1);
     xin_ahead();
     xin_pfs = load64(mem_sl(xin_ctlp(), 4096, XIN_C_FS + 8 * (xin_aj & 7), 8));
+    xin_pix = load64(mem_sl(xin_ctlp(), 4096, XIN_C_IX + 8 * (xin_aj & 7), 8));
     if xin_apend() == 0 {
         if (xin_n_pass & 255) == 0 {
             xin_apub();
@@ -1649,6 +1988,9 @@ fn xin_astep() -> u64 {
     }
     let tb0 = xo_now();
     let total = xin_fins();
+    if xin_aj == 0 && xin_ak > 1 {
+        total = wadd(total, xin_ixserve());
+    }
     let s = 0;
     while s < xin_k && s < 16 fuel 16 {
         total = wadd(total, xin_drain1(s));
@@ -1658,11 +2000,129 @@ fn xin_astep() -> u64 {
     if total != 0 {
         xin_abusy = wadd(xin_abusy, wsub(xo_now(), tb0));
     }
-    store64(xin_ctlp() + 40, xe_adm_pooled());   // the leader's XIN_GEN slots count as pooled here
+    // the pooled count for the workers' XIN_FULL: with one shard its whole
+    // count at offset 40 (the leader's XIN_GEN slots count as pooled
+    // there), with more each shard's own slots on its line
+    if xin_ak <= 1 {
+        store64(xin_ctlp() + 40, xe_adm_pooled());
+    }
+    store64(mem_sl(xin_ctlp(), 4096, XIN_C_S + 64 * (xin_aj & 7) + 8, 8), xin_own());
     if total != 0 || (xin_n_pass & 1023) == 0 {
         xin_apub();
     }
     return total;
+}
+
+// Admission's process: the pool slots its shard holds now (its xe_adm
+// counts every slot outside its range as taken).
+@total fn xin_own() -> u64 {
+    return wsub(xe_adm_pooled(), wsub(XAD_POOL, wsub(xin_plo(xin_aj + 1), xin_plo(xin_aj))));
+}
+
+// Shards but 0: 1 when record r (hot, with its sender: the ones xe_adm_one
+// takes indexes for) must wait for its sender's or recipient's account
+// index, each such address asked of shard 0 (xin_ixneed).
+@span(r, XR_SZ) fn xin_ixwait(r: u64) -> u64 {
+    if (xr_flags(r) & (XR_F_HOT | XR_F_SENDER)) != (XR_F_HOT | XR_F_SENDER) {
+        return 0;
+    }
+    let w = xin_ixneed(mem_sl(r, XR_SZ, XR_SENDER, 20));
+    if xin_ixneed(mem_sl(r, XR_SZ, XR_TO, 20)) == 1 {
+        w = 1;
+    }
+    return w;
+}
+
+// Shards but 0: 1 while the address at a has no account index and shard 0
+// has not answered an ask for it yet (asked now, unless asked before and
+// still unanswered); 0 when it has one, or shard 0 answered and it still
+// has none (the index full: no index, the general tier, as shard 0's own
+// insert answers it). The account index has one writer, shard 0, as it had
+// one in a single admission process: no two processes ever insert.
+@span(a, 20) fn xin_ixneed(a: u64) -> u64 {
+    if xai_find(a) != XAI_NONE {
+        return 0;
+    }
+    let key = xai_home(a) | 1;
+    let h = (key >> 40) & (XIN_IXC - 1);
+    let done = load64(mem_sl(xin_ctlp(), 4096, XIN_C_IX + 8 * (xin_aj & 7), 8));
+    if xin_ixk[h] == key {
+        if xin_ixs[h] <= done {
+            return 0;
+        }
+        return 1;
+    }
+    let j = xin_aj & 7;
+    if j == 0 {
+        return 0;
+    }
+    let p = xq_prod(xin_ixq[j], 43);
+    let f = xq_reserve(p, 1);
+    if f == 0 {
+        return 1;                    // the ring full: asked again at a later pass
+    }
+    if xq_free_n(f) == 0 {
+        xq_pub(p, f, 0);
+        return 1;
+    }
+    let seq = wadd(xin_ixseq, 1);
+    let d = xq_slot(p, f, 0, 32);
+    store64(d, seq);
+    mem_copy(d + 8, a, 20);
+    xq_pub(p, f, 1);
+    xin_ixseq = seq;
+    xin_ixk[h] = key;
+    xin_ixs[h] = seq;
+    xin_n_ixa = wadd(xin_n_ixa, 1);
+    xin_kick(0, XIN_W_ASK + j);
+    return 1;
+}
+
+// Shard 0: the other shards' index asks answered: each address inserted
+// into the account index (xai_insert, as shard 0's own xe_adm_idx), then
+// that shard told up to which ask (its line's word) and woken if it
+// sleeps. How many.
+fn xin_ixserve() -> u64 {
+    let t = 0;
+    let j = 1;
+    while j < xin_ak && j < XIN_KMAX fuel XIN_KMAX {
+        t = wadd(t, xin_ixserve1(j));
+        j = j + 1;
+    }
+    return t;
+}
+
+fn xin_ixserve1(j: u64) -> u64 {
+    if j == 0 || j >= XIN_KMAX {
+        return 0;
+    }
+    let c = xq_cons(xin_ixq[j], 44);
+    let f = xq_peek(c, XIN_IXN);
+    if f == 0 {
+        return 0;
+    }
+    let n = xq_full_n(f);
+    let last = 0;
+    let i = 0;
+    while i < n && i < XIN_IXN fuel XIN_IXN {
+        let e = xq_at(c, f, i, 32);
+        xai_insert(mem_sl(e, 32, 8, 20));
+        last = load64(e);
+        i = i + 1;
+    }
+    xq_rel(c, f, n);
+    store64(mem_sl(xin_ctlp(), 4096, XIN_C_IX + 8 * j, 8), last);
+    xin_n_ixd = wadd(xin_n_ixd, n);
+    xin_kick(j, XIN_W_IX);
+    return n;
+}
+
+// Shard j's block of the stats page.
+@span(return, XIN_SSB) fn xin_ssp(j: u64) -> u64 {
+    if xin_sst == 0 {
+        rt_fatal(97);
+    }
+    return mem_sl(xin_sst, 4096, XIN_SSB * (j & 7), XIN_SSB);
 }
 
 // Admission's process: 1 when it has work: the fin ring or a worker's ring
@@ -1674,10 +2134,20 @@ fn xin_apend() -> u64 {
     if wsub(xq_stat(xin_fq, 6), xq_stat(xin_fq, 7)) != 0 {
         return 1;
     }
+    if xin_aj == 0 {
+        // shard 0: the other shards' index asks
+        let j = 1;
+        while j < xin_ak && j < XIN_KMAX fuel XIN_KMAX {
+            if wsub(xq_stat(xin_ixq[j], 6), xq_stat(xin_ixq[j], 7)) != 0 {
+                return 1;
+            }
+            j = j + 1;
+        }
+    }
     let bl = 0;
     let s = 0;
     while s < xin_k && s < 16 fuel 16 {
-        let q = xin_q[s];
+        let q = xin_q[xin_qi(s)];
         let h = xq_stat(q, 6);
         if wsub(h, xq_stat(q, 7)) != 0 {
             if xin_bh[s] != wadd(h, 1) {
@@ -1687,7 +2157,7 @@ fn xin_apend() -> u64 {
         }
         s = s + 1;
     }
-    if bl == 1 && load64(mem_sl(xin_ctlp(), 4096, XIN_C_FS + 8 * (xin_aj & 7), 8)) != xin_bfs {
+    if bl == 1 && (load64(mem_sl(xin_ctlp(), 4096, XIN_C_FS + 8 * (xin_aj & 7), 8)) != xin_bfs || load64(mem_sl(xin_ctlp(), 4096, XIN_C_IX + 8 * (xin_aj & 7), 8)) != xin_bix) {
         return 1;
     }
     if wadd(wsub(xad_rt, xad_rh), wsub(xad_lt, xad_lh)) != 0 {
@@ -1719,31 +2189,32 @@ fn xin_ahead() -> u64 {
     return 1;
 }
 
-// Admission's process: its counters onto its lines of the control page
-// (the leader's stats line prints them), the page faults every 1,024
+// Admission's process: its counters onto its shard's block of the stats
+// page (the leader's stats line sums them), the page faults every 1,024
 // passes.
 fn xin_apub() -> u64 {
-    let c = xin_ctlp();
-    store64(c + XIN_C_A, xin_n_in);
-    store64(c + XIN_C_A + 8, xin_n_adm);
-    store64(c + XIN_C_A + 16, xin_n_rdy);
-    store64(c + XIN_C_A + 24, xin_n_fin);
-    store64(c + XIN_C_A + 32, wsub(xe_adm_pooled(), XIN_GEN));
-    store64(c + XIN_C_A + 40, xin_n_fp);
-    store64(c + XIN_C_A + 48, xin_n_wait);
-    store64(c + XIN_C_A + 56, xin_n_fwd);
-    store64(c + XIN_C_A + 64, xsn_count(0));
-    store64(c + XIN_C_A + 72, xsn_count(1));
-    store64(c + XIN_C_A + 80, xin_n_pass);
-    store64(c + XIN_C_A + 88, xin_n_nap);
-    store64(c + XIN_C_A + 96, xin_acpu);
-    store64(c + XIN_C_A + 112, xin_abusy);
+    let c = xin_ssp(xin_aj);
+    store64(c, xin_n_in);
+    store64(c + 8, xin_n_adm);
+    store64(c + 16, xin_n_rdy);
+    store64(c + 24, xin_n_fin);
+    store64(c + 32, xin_own());
+    store64(c + 40, xin_n_fp);
+    store64(c + 48, wadd(xin_n_wait, xin_n_ixw));
+    store64(c + 56, xin_n_fwd);
+    store64(c + 64, xsn_count(0));
+    store64(c + 72, xsn_count(1));
+    store64(c + 80, xin_n_pass);
+    store64(c + 88, xin_n_nap);
+    store64(c + 96, xin_acpu);
+    store64(c + 112, xin_abusy);
+    store64(c + 120, xin_n_ixa);
     if (xin_n_pass & 1023) == 0 {
-        store64(c + XIN_C_A + 104, wsub(xo_faults(), xin_f0));
+        store64(c + 104, wsub(xo_faults(), xin_f0));
     }
     let k = 0;
     while k < 16 fuel 16 {
-        store64(mem_sl(c, 4096, XIN_C_AR + 8 * k, 8), xad_n_ref[k]);
+        store64(mem_sl(c, XIN_SSB, 128 + 8 * k, 8), xad_n_ref[k]);
         k = k + 1;
     }
     return 0;
@@ -1875,7 +2346,21 @@ fn xin_lhead() -> u64 {
 // The leader: admission's asks (balances by account index, token
 // policies) filled from the state. How many.
 fn xin_lfill() -> u64 {
-    let c = xq_cons(xin_rqq, 42);
+    let t = 0;
+    let j = 0;
+    while j < xin_ak && j < XIN_KMAX fuel XIN_KMAX {
+        t = wadd(t, xin_lfill1(j));
+        j = j + 1;
+    }
+    return t;
+}
+
+// Shard j's asks.
+fn xin_lfill1(j: u64) -> u64 {
+    if j >= XIN_KMAX {
+        return 0;
+    }
+    let c = xq_cons(xin_rqqs[j], 42);
     let f = xq_peek(c, XIN_RQN);
     if f == 0 {
         return 0;
@@ -1894,11 +2379,11 @@ fn xin_lfill() -> u64 {
         j = j + 1;
     }
     xq_rel(c, f, n);
-    // admission's process told (a ring of its may wait for these cells):
-    // the count, then a wake if it sleeps
-    let fs = mem_sl(xin_ctlp(), 4096, XIN_C_FS, 8);
+    // the shard told (a ring of its may wait for these cells): the count,
+    // then a wake if it sleeps
+    let fs = mem_sl(xin_ctlp(), 4096, XIN_C_FS + 8 * j, 8);
     store64(fs, wadd(load64(fs), 1));
-    xin_kick(0, XIN_W_LEAD);
+    xin_kick(j, XIN_W_LEAD);
     return n;
 }
 
@@ -2010,15 +2495,17 @@ fn xin_lback(r: u64) -> u64 {
 // process's child); the node stops when it died, its intake gone.
 var xin_m_dead: [u8; 48] = "node: xin admission process died, status ";
 fn xin_lalive() -> u64 {
-    if xin_apid == 0 {
-        return 0;
-    }
-    if xo_wait4(xin_apid, 1) == xin_apid {
-        na_eputs(bufaddr(xin_m_dead), 41);
-        na_enum(xo_wstat);
-        na_eput(10);
-        na_eflush();
-        rt_fatal(97);
+    let j = 0;
+    while j < xin_ak && j < XIN_KMAX fuel XIN_KMAX {
+        let pid = xin_apids[j];
+        if pid != 0 && xo_wait4(pid, 1) == pid {
+            na_eputs(bufaddr(xin_m_dead), 41);
+            na_enum(xo_wstat);
+            na_eput(10);
+            na_eflush();
+            rt_fatal(97);
+        }
+        j = j + 1;
     }
     return 0;
 }

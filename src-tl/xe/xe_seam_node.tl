@@ -196,8 +196,15 @@ var xsn_miss: u64;
     return rc;
 }
 
+// The account index has one writer: admission (shard 0 of xe_in.tl's
+// admission shards, TL_XE_ADM_K); the other shards only find (xsn_ixro),
+// having asked shard 0 to insert what they miss before they admit
+// (xe_in.tl xin_ixneed): an address still missing has no index here.
 @insns(1415)
 @span(a, 20) fn xe_adm_idx(a: u64) -> u64 {
+    if xsn_ixro == 1 {
+        return xai_find(a);
+    }
     return xai_insert(a);
 }
 
@@ -427,6 +434,18 @@ var xsn_mapped: u64;
     xsn_bal0 = xo_map(64 * xsn_baln, XO_POP);
     xsn_tok0 = xo_map(XSN_TOKB, XO_POP);
     xsn_rq = rq;
+    return 0;
+}
+
+// Admission shard j's process, after its fork: its asks on its own request
+// ring rq, and (j > 0) the account index found, never inserted.
+var xsn_ixro: u64;
+fn xsn_ap_shard(rq: u64, j: u64) -> u64 {
+    xsn_rq = rq;
+    xsn_ixro = 0;
+    if j != 0 {
+        xsn_ixro = 1;
+    }
     return 0;
 }
 

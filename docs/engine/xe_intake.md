@@ -646,6 +646,51 @@ flowchart LR
   dropped, the leader's fills on asks, refreshes at finalization and token reads, seen cells put, taken back and
   overwritten early, admission's passes, naps and page faults) and, in both settings, ` abusy_us`: admission's
   time in passes that had records or fins.
+- **Shards by sender (TL_XE_ADM_K=K, 1..8, default 1; only with TL_XE_ADM_PROC=1).** K admission processes,
+  forked one after another right after the front workers, shard j owning the senders with
+  snd_part(sender, K) == j (the sender partition src-tl/lib/snd_part.tl defines; xe_in.tl carries a copy
+  until it lands, its seed drawn in xin_init before every fork). A sender's transactions, and so its pending
+  cells, debits, forwarded transactions and repeats, all meet in one shard; a record with no recovered sender
+  goes to shard 0, which refuses it as before.
+  - Rings: each front worker s has K rings and K arenas, one per shard (an arena is released in order, so one
+    consumer each), made by xin_init before the forks (xq ids at 8 s + j); arenas XIN_AB / K rounded to a
+    power of two, at least 4 MiB (16 MiB with one shard, 8 with two, 4 with more). xin_fw_flush computes
+    each staged record's shard after the batch's recovery and puts it on that ring (with K > 1 after a
+    room check on every ring, so a batch goes whole or waits). A worker's answer bookkeeping keeps its
+    staging positions (xin_next, xin_free, xin_ab, xin_hc / xin_hp, the connection's queue): each position
+    notes its shard and its place in that ring (xin_tj, xin_tq), so answers stay in each connection's
+    request order whichever ring decided them; at most XIN_N positions are unanswered, so no ring entry is
+    reused before its answer.
+  - Roles: shard 0 XIN_RAP (3), shard j >= 1 XIN_RAS + j (49..55); the consensus process XIN_RA (2), front
+    worker s 16 + s.
+  - Pool: admission's XIN_ALO slots split evenly (xin_plo; the last shard takes the remainder) and its
+    XIN_FPA footprint slots likewise (xe_adm_part in each shard), the leader keeping the top XIN_GEN.
+    Each shard publishes its own slots in use on its line of the control page; the workers' XIN_FULL check
+    sums them with XIN_GEN (one shard: offset 40 as before).
+  - Per shard its own ready ring (to the leader), fin ring (from it) and request ring (its asks); the
+    leader's xsa_pump drains the K ready rings round robin, xsa_flush sends each finalized or dropped ref
+    to the fin ring of the shard whose slot range holds it (xin_rsh), and xin_lfill answers asks from all K
+    request rings each step, then bumps that shard's fill count and wakes it. Each shard sleeps on its own
+    wake word.
+  - The leader's caches (xe_seam_node.tl: seen, mempool hashes, balances, token policies, the head facts)
+    are written by the leader under sequence words and only read by admission: any number of readers.
+    Balance cells are keyed by sender index, which only the sender's shard asks for.
+  - The account index (xe_aix.tl): open addressing over 32-byte cells, published by the idx word, with one
+    writer. Admission indexes recipients as well as senders, and recipients are anyone's, so a partition
+    by sender cannot give each address one writer; the platform has no compare-and-swap (xe_ring.tl), so
+    concurrent inserts are out. Chosen: only shard 0 inserts (xe_adm_idx's xai_insert, as before); a shard
+    j >= 1 finds (xsn_ixro: xe_adm_idx is xai_find there), and before it admits a hot record whose sender
+    or recipient is missing it asks shard 0 on its index ring (address and a sequence number) and the
+    record waits in its ring, as a record waits for a balance (xin_ixneed); shard 0 inserts each asked
+    address in its next pass, writes the last sequence it answered on its line of the control page and
+    wakes the shard. An address shard 0 answered but could not index (the index full) has no index, the
+    general tier, as shard 0's own insert answers it. So every address keeps one index, the one the
+    leader's x3 finds; the cost is one shard-0 pass of latency the first time a shard meets an address.
+  - Pinning: TL_XE_ADM_CPU=c pins shard j to CPU c + j; without it, the j-th role A of xe_topo.tl's table
+    (none for a shard the table has no A for).
+  - Stats: each shard writes its counters to its block of a shared stats page; the stats line's ap fields
+    are their sums (cpu shard 0's), and it ends with ` shards in/adm/busy_us/ixask/nap` and one
+    `j:<in>/<adm>/<busy us>/<index asks>/<sleeps>` per shard.
 - **One copy of the state.** in.sh's check holds: admission's process maps no state; on the test's devnet its PSS
   is ~110 MB (its tables, its share of the slab and caches) against the consensus process's ~530 MB.
 
