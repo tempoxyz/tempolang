@@ -227,7 +227,7 @@ gmut() {
     [ -n "$tlc0" ] || return
     name=$1; file=$2; edit=$3; shift 3
     d=$OUT/gm.$name; rm -rf "$d"; mkdir -p "$d/src-tl"
-    (cd "$S" && cat "$ROOT/seed/FILES" tvx/tvx.files | sort -u | xargs cp --parents -t "$d/src-tl") 2> "$d/err" ||
+    (cd "$S" && { cat "$ROOT/seed/FILES" tvx/tvx.files; echo tvx/tvx.files; } | sort -u | xargs cp --parents -t "$d/src-tl") 2> "$d/err" ||
         { bad=$((bad + 1)); gn=$((gn + $#)); echo "FAIL gen mutant $name: could not copy its sources: $(head -c 200 "$d/err")"; rm -rf "$d"; return; }
     perl -0pe "$edit" "$S/$file" > "$d/src-tl/$file"
     if cmp -s "$S/$file" "$d/src-tl/$file"; then bad=$((bad + 1)); gn=$((gn + $#)); echo "FAIL gen mutant $name: the edit did not apply to $S/$file"; rm -rf "$d"; return; fi
@@ -244,7 +244,7 @@ gmut() {
         if cmp -s "$d/w0" "$d/w1"; then bad=$((bad + 1)); echo "FAIL gen mutant $name: the edit does not change $w's code"; continue; fi
         "$tvx" - < "$d/w.src" > "$d/ok.out" 2>&1
         c0=$?
-        if [ $c0 != 0 ]; then bad=$((bad + 1)); echo "FAIL gen mutant $name: tvx of the fixed tree does not validate $w (exit $c0): $(grep -m 1 'FAIL' "$d/ok.out")"; continue; fi
+        if [ $c0 != 0 ] || [ -z "$(summary "$d/ok.out")" ]; then bad=$((bad + 1)); echo "FAIL gen mutant $name: tvx of the fixed tree does not validate $w (exit $c0): $(grep -m 1 'FAIL' "$d/ok.out" || tail -n 1 "$d/ok.out")"; continue; fi
         "$mt" - < "$d/w.src" > "$d/m.out" 2>&1
         c1=$?
         if [ $c1 = 1 ] && grep -q '^tvx: [A-Za-z0-9_]* FAIL' "$d/m.out"; then
