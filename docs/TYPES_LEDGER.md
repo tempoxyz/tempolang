@@ -47,3 +47,22 @@ constraint that makes it a compile error (filled in as the rules land).
 | verifier import failures behind withdrawn throughput results | | | | |
 | a bench bundle computed the root inline on the leader (TL_FULL_R3 missing) | | | | |
 | a harness compared xe's chain with itself (its own validator re-ran its own chain) | | | | |
+
+## Verification track
+
+Properties no type or local check decides, proven by a prover or verifier
+the way @total is, each a default-on annotation with a meter and a ratchet.
+Each row states the property, the prover and fragment, whether the proof is
+unbounded or bounded (or only tested), its soundness caveats, the corpus bugs
+the verifier rejects, and the proof's build time and run-time cost.
+
+| rank | property (default-on) | prover, fragment | unbounded / bounded / tested | caveats | bugs caught | proof time, run-time cost | meter | commit |
+|---|---|---|---|---|---|---|---|---|
+| - | functional equivalence: xe/disk3 transition == interpreter (executable spec) == the reference precompiles; tl0c's x86 == interpreter (translation validation) | in progress | | | | | | |
+| - | refinement: xe, disk3, r3 streaming roots and deferred roots refine the reference state machine per block step (@refines) | in progress | | | | | | |
+| - | global invariants on the node path: supply, nonces, gas sum == gas_used, receipts and roots commit to exactly the executed txs, fork-gate monotonicity | in progress | | | | | | |
+| - | concurrency: race and deadlock freedom of xe workers, rings and futex protocols; parallel execution independent of schedule | in progress | | | | | | |
+| - | consensus safety and liveness against its spec; disk3 crash consistency (every crash point recovers a committed prefix) | in progress | | | | | | |
+| - | resources beyond @total: memory high-water bounds, no allocation in the run phase; constant time for all secret-dependent code | in progress | | | | | | |
+| - | trusted reasons discharged into proof obligations | in progress | | | | | | |
+
