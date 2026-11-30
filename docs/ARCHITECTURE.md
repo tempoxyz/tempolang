@@ -1004,8 +1004,9 @@ per enclosing loop (a loop's condition and fuel counter count as inside
 it), and the adc/sbb carry in r11. It inlines small functions
 (`src-tl/tl0c/gen.tl`, inlining): a body of at most 128 tokens, or 256 at a
 call inside a loop (calls it inlines included), is compiled again at the
-call site when it comes earlier in the source than the caller, or later at
-a call in the caller's own body (not in a body inlined there); inside an
+call site when it comes earlier in the source than the caller, or later
+when it is `@total`, on no cycle of the call graph, and called in the
+caller's own body (not in a body inlined there); inside an
 inlined body only functions earlier than that body's own are inlined, so
 inlining cannot recurse. Arguments run once
 each, in order, into fresh slots (a lone local for a parameter the body never

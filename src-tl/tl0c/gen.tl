@@ -5522,8 +5522,9 @@ var sa_v: u64;
 // end. A function is inlined (il_scan) when its body has at most IL_MAX
 // tokens, counting those of the calls inlined in it, and no typed let; at
 // a call site it is inlined when it comes before the function being
-// compiled in the source (il_cur), or after it at a call in that
-// function's own body (il_order): inside an inlined body il_cur is the
+// compiled in the source (il_cur), or after it when it is @total, on no
+// call-graph cycle and called in that function's own body (il_order):
+// inside an inlined body il_cur is the
 // body's function, so il_cur falls with each nested level past the first
 // and inlining cannot recurse. The arguments are evaluated in order,
 // each exactly once, into fresh frame slots that bind the parameters (an
@@ -5919,7 +5920,9 @@ var t0_mw_tp: u64;
 
 // Whether n's place in the source lets the function being compiled inline
 // it: n comes before it (il_cur), or n comes after it and this is a call
-// in the function's own body (not in an inlined one). Inside an inlined
+// in the function's own body (not in an inlined one), and n is @total
+// (not @trusted) and on no cycle of the call graph, so the @insns walk
+// (tl0c/cost.tl) bounds it as the code it is. Inside an inlined
 // body il_cur is that body's function, and only functions before it are
 // inlined there, so il_cur falls with every level past the first and
 // inlining cannot recurse.
@@ -5928,10 +5931,14 @@ var t0_mw_tp: u64;
         fail_at(1, 0);
     }
     let f1 = il_fi[n];
-    if f1 == 0 {
+    if f1 == 0 || f1 > SF_FN {
         return 0;
     }
-    return f1 <= il_cur || (il_lvl == 0 && f1 > il_cur + 1);
+    if f1 <= il_cur {
+        return 1;
+    }
+    // later: a @total function on no cycle of the call graph (sf_cyc)
+    return il_lvl == 0 && f1 > il_cur + 1 && (sf_attr[n] & (SF_A_TOTAL | SF_A_TRUSTED)) == SF_A_TOTAL && sf_fi[n] == f1 && sf_cyc[f1 - 1] == 0;
 }
 
 // The inlined call's depth guard at level lv: depth + lv > MAX_DEPTH traps
