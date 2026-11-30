@@ -62,10 +62,6 @@ const PX_PNB = 1048576;   // px_pn's bytes, 16 * PX_PNMAX: a span global (nd_all
 
 
 // 32-byte words compared and tested a u64 at a time (big-endian values)
-@total @span(a, 32, b, 32) fn px_eq32(a: u64, b: u64) -> u64 {
-    return veq(a, b, 32);
-}
-
 @total @span(a, 20, b, 20) fn px_eq20(a: u64, b: u64) -> u64 {
     return veq(a, b, 20);
 }
@@ -223,7 +219,7 @@ var px_zk: [u8; 32];         // zero: the slot word of an account key
     if load64(e) != kind || load64(e + 8) != load64(a20) || load64(e + 16) != load64(a20 + 8) || load64(e + 20) != load64(a20 + 12) {
         return 0;
     }
-    if kind == PX_W_SLOT && px_eq32(e + 32, k32) == 0 {
+    if kind == PX_W_SLOT && w_eq(e + 32, k32) == 0 {
         return 0;
     }
     return 1;

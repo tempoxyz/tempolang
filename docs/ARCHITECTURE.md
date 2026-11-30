@@ -2532,7 +2532,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/state.tl` | `sx_rsort` | allocates the 8388608-byte scratch and 8192-byte counts once, then passes them with the 8n-byte span p as nb = 8n <= 8388608 |
 | `src-tl/exec/state.tl` | `sx_wcopy` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wzero` | raw limb access: its word arguments are 32-byte cells |
-| `src-tl/exec/state.tl` | `sx_weq` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wset64` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_heapb` | sx_heap is 0 or the SX_HEAP-byte state heap sx_init made; halts on 0 |
 | `src-tl/exec/state.tl` | `sx_bytes_copy` | passes its n-byte destination and source |

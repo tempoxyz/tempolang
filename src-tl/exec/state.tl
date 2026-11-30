@@ -430,10 +430,6 @@ var sx_rs_cnt: u64;      // 1024 words
     return 0;
 }
 
-@trusted("raw limb access: its word arguments are 32-byte cells") fn sx_weq(a: u64, b: u64) -> u64 {
-    return veq(a, b, 32);
-}
-
 @trusted("raw limb access: its word arguments are 32-byte cells") fn sx_wset64(d: u64, v: u64) -> u64 {
     store64(d, v);
     return 0;
@@ -483,7 +479,7 @@ var sx_rs_cnt: u64;      // 1024 words
 }
 
 @total @pre(i < SX_MAXA) fn sx_aeq(i: u64, w: u64) -> u64 {
-    return sx_weq(sx_addr + 32 * i, w);
+    return w_eq(sx_addr + 32 * i, w);
 }
 
 // Raw slots and entry fields of the state tables. sx_init allocates
@@ -796,7 +792,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
         if e > SX_MAXS {
             rt_fatal(95); return 0;
         }
-        if sx_ef(e - 1, 0) == i && sx_weq((sx_sto + SX_SE * (e - 1)) + 8, k) {
+        if sx_ef(e - 1, 0) == i && w_eq((sx_sto + SX_SE * (e - 1)) + 8, k) {
             return e;
         }
         p = p + 1;
@@ -831,7 +827,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
         if e > SX_MAXT {
             rt_fatal(95); return 0;
         }
-        if sx_tf(e - 1, 0) == i && sx_weq((sx_ts + SX_TE * (e - 1)) + 8, k) {
+        if sx_tf(e - 1, 0) == i && w_eq((sx_ts + SX_TE * (e - 1)) + 8, k) {
             return e;
         }
         p = p + 1;

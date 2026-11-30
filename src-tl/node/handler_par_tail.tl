@@ -430,7 +430,7 @@ fn px_fd_flush() -> u64 {
             exit(70);
         }
         let q = rec + o;
-        if px_eq20(q + 16, a20) == 1 && px_eq32(q + 40, k32) == 1 {
+        if px_eq20(q + 16, a20) == 1 && w_eq(q + 40, k32) == 1 {
             return 1;
         }
         j = j + 1;
@@ -654,7 +654,7 @@ fn px_fd_flush() -> u64 {
             j = 0;
             while j < px_dn && j < 16 fuel 16 {
                 let d = dk + 96 * j;
-                if px_eq20(d, q6 + 8) == 1 && px_eq32(d + 32, q6 + 32) == 1 {
+                if px_eq20(d, q6 + 8) == 1 && w_eq(d + 32, q6 + 32) == 1 {
                     px_dadd(t, q6 + 64, d + 64, t + 64);
                     v = t;
                 }
@@ -997,7 +997,7 @@ fn px_fd_flush() -> u64 {
             let j = 0;
             while j < px_dn && j < 16 fuel 16 {
                 let d = dk + 96 * j;
-                if px_eq20(d, q15 + 8) == 1 && px_eq32(d + 32, q15 + 32) == 1 {
+                if px_eq20(d, q15 + 8) == 1 && w_eq(d + 32, q15 + 32) == 1 {
                     px_dadd(t, q15 + 64, d + 64, t + 64);
                     v = t;
                     dl = 1;

@@ -1099,7 +1099,7 @@ fn trf_slots(j: u64, changed: u64) -> u64 {
     let n = 0;
     let e = 0;
     while e < tr_ns && e < TR_MAXS fuel TR_MAXS {
-        if trf_sacct(e) == j && (changed == 0 || sx_weq(trf_sb(e, 40, 32), trf_sb(e, 72, 32)) == 0) && n < TR_MAXS {
+        if trf_sacct(e) == j && (changed == 0 || w_eq(trf_sb(e, 40, 32), trf_sb(e, 72, 32)) == 0) && n < TR_MAXS {
             trp_ix2[n] = e;
             n = n + 1;
         }
@@ -1321,7 +1321,7 @@ fn trf_diff() -> u64 {
             if pre_empty == 1 && (qn != 0 || tr_ar(j, 17) != 0 || w_is_zero(trf_ab(j, 64, 32)) == 0) {
                 created = 1;                 // evm2 marks an account that comes into being created
             }
-            let same_bal = sx_weq(trf_ab(j, 32, 32), trf_ab(j, 64, 32));
+            let same_bal = w_eq(trf_ab(j, 32, 32), trf_ab(j, 64, 32));
             let same_code = trf_same_code(j);
             let m = trf_slots(j, 1);
             let unchanged = same_bal && pn == qn && same_code && m == 0;

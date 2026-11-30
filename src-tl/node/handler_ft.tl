@@ -260,7 +260,7 @@ fn hd_ftg_take(e1: SxEnt) -> SxEnt {
             return 0;
         }
         let x = e - 1;
-        if sx_ef(x, 0) == ai && sx_weq(sx_ent(x) + 8, kw) {
+        if sx_ef(x, 0) == ai && w_eq(sx_ent(x) + 8, kw) {
             return e;
         }
         q = q + 1;

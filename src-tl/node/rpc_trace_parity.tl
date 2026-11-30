@@ -454,7 +454,7 @@ fn rpt_state_diff() -> u64 {
         if dead == 1 && existed == 0 {
             show = 0;
         }
-        if dead == 0 && born == 0 && m == 0 && sx_weq(trf_ab(j, 32, 32), trf_ab(j, 64, 32)) == 1 && pn == qn && same_code == 1 {
+        if dead == 0 && born == 0 && m == 0 && w_eq(trf_ab(j, 32, 32), trf_ab(j, 64, 32)) == 1 && pn == qn && same_code == 1 {
             show = 0;
         }
         if show == 1 {
@@ -483,7 +483,7 @@ fn rpt_state_diff() -> u64 {
                 rj_end_obj();
             } else {
                 rj_key(rk_balance);
-                if sx_weq(trf_ab(j, 32, 32), trf_ab(j, 64, 32)) == 1 {
+                if w_eq(trf_ab(j, 32, 32), trf_ab(j, 64, 32)) == 1 {
                     rj_strz(rt_eq);
                 } else {
                     rpt_delta1(rk_star);
