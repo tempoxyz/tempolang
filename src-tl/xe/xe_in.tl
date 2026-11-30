@@ -76,6 +76,7 @@ const XIN_N = 4096;            // ring entries per worker (XR records)
 const XIN_NM = 4095;
 const XIN_AB = 16777216;       // arena bytes per worker
 const XIN_AM = 16777215;
+const XIN_FEE_FLOOR = 600000000; // the pool's minimum fee cap (node/rpc_pool.tl PL_FEE_FLOOR)
 const XIN_RA = 2;              // the consensus process's role (admission, the leader)
 const XIN_RF = 16;             // front worker s's role: XIN_RF + s
 const XIN_RAWS = 2048;         // a staged raw transaction's room (XFE_MAXRAW)
@@ -1062,7 +1063,9 @@ fn xin_drain() -> u64 {
     if imp_env != 0 {
         ts = load64(imp_env_m() + BE_TIMESTAMP);
     }
-    xe_adm_head(ts, 0, gl);
+    // the fee cap floor as the base fee: a hot record under it is refused
+    // and takes pl_admit's path, which refuses it to the client
+    xe_adm_head(ts, XIN_FEE_FLOOR, gl);
     let total = 0;
     let s = 0;
     while s < xin_k && s < 16 fuel 16 {
