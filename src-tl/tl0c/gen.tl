@@ -7313,6 +7313,7 @@ const IL_KLVL = 4;
 @total fn t0_vtest(l: u64) -> u64 {
     asm_b3(0xc4, 0xe2, 0x79 | ((l & 1) << 2));
     asm_b2(0x17, 0xc0);
+    t0_vzu(l);
     asm_setcc(CC_E);
     asm_movzx_eax_al();
     t0_cc_end = asm_len;
@@ -7323,6 +7324,83 @@ const IL_KLVL = 4;
 // asm_len after vcopy's or vzero's xor eax, eax (its value 0): an
 // expression statement drops it (gen_stmt).
 var t0_vz_end: u64;
+
+// Whether the program emits a wide form: _start then checks the CPU for
+// AVX2 (t0_cpu_check) before main.
+var t0_vused: u64;
+
+// vzeroupper after a ymm form when the machine description asks for it
+// (TZ_VZEROUPPER: Intel cores before Sapphire Rapids pay for a dirty upper
+// half in later SSE code and calls; Zen 4 does not). It leaves the flags,
+// so a vptest's ZF still decides the branch after it.
+@total fn t0_vzu(l: u64) -> u64 {
+    if TZ_VZEROUPPER != 0 && l == 1 {
+        asm_b3(0xc5, 0xf8, 0x77);
+    }
+    return 0;
+}
+
+// The AVX2 check _start calls (label t0_cpu_l): CPUID.1:ECX OSXSAVE and
+// AVX, XCR0 x87/SSE/AVX state enabled (xgetbv), CPUID.7.0:EBX AVX2; else
+// "tl: needs AVX2" on fd 2 and exit_group(1), rather than an illegal
+// instruction at the first wide form. A program with no wide form gets a
+// lone ret.
+var t0_cpu_l: u64;
+var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not have it\n";
+@total fn t0_cpu_check() -> u64 {
+    asm_bind(t0_cpu_l);
+    if t0_vused == 0 {
+        asm_byte(0xc3);
+        return 0;
+    }
+    let fail = asm_label();
+    asm_byte(0xb8);
+    asm_u32(1);                     // mov eax, 1
+    asm_b2(0x0f, 0xa2);             // cpuid
+    asm_b2(0x81, 0xe1);
+    asm_u32(0x18000000);            // and ecx, OSXSAVE | AVX
+    asm_b2(0x81, 0xf9);
+    asm_u32(0x18000000);            // cmp ecx, OSXSAVE | AVX
+    asm_jcc(CC_NE, fail);
+    asm_b2(0x31, 0xc9);             // xor ecx, ecx
+    asm_b3(0x0f, 0x01, 0xd0);       // xgetbv
+    asm_b3(0x83, 0xe0, 0x06);       // and eax, 6
+    asm_b3(0x83, 0xf8, 0x06);       // cmp eax, 6
+    asm_jcc(CC_NE, fail);
+    asm_byte(0xb8);
+    asm_u32(7);                     // mov eax, 7
+    asm_b2(0x31, 0xc9);             // xor ecx, ecx
+    asm_b2(0x0f, 0xa2);             // cpuid
+    asm_b2(0xf7, 0xc3);
+    asm_u32(0x20);                  // test ebx, AVX2
+    asm_jcc(CC_E, fail);
+    asm_byte(0xc3);                 // ret
+    asm_bind(fail);
+    let n = 0;
+    while n < 64 && t0_cpu_msg[n] != 0 fuel 64 {
+        n = n + 1;
+    }
+    asm_byte(0xbf);
+    asm_u32(2);                     // mov edi, 2
+    asm_b3(0x48, 0x8d, 0x35);
+    asm_u32(24);                    // lea rsi, [rip + 24]: the message
+    asm_byte(0xba);
+    asm_u32(n);                     // mov edx, n
+    asm_byte(0xb8);
+    asm_u32(1);                     // mov eax, 1 (write)
+    asm_b2(0x0f, 0x05);             // syscall
+    asm_byte(0xbf);
+    asm_u32(1);                     // mov edi, 1
+    asm_byte(0xb8);
+    asm_u32(231);                   // mov eax, 231 (exit_group)
+    asm_b2(0x0f, 0x05);             // syscall
+    let k = 0;
+    while k < n && k < 64 fuel 64 {
+        asm_byte(t0_cpu_msg[k]);
+        k = k + 1;
+    }
+    return 0;
+}
 
 // A wide form's call, tp after its "(" (see above).
 @rec(T0_DEPTH256) fn t0_vop(dep: u64, n: u64) -> u64 {
@@ -7404,6 +7482,7 @@ var t0_vz_end: u64;
     if cnt > 8 || cnt == 0 {
         fail_at(1, 0);
     }
+    t0_vused = 1;
     let i = 0;
     if n == S_VCOPY {
         // vmovdqu vI, [s + oI] for every chunk, then vmovdqu [d + oI], vI
@@ -7416,6 +7495,7 @@ var t0_vz_end: u64;
             t0_vxm(0, l, 2, 0x7f, i, b0, o0 + t0_vo(i, c, w));
             i = i + 1;
         }
+        t0_vzu(l);
         asm_b2(0x31, 0xc0);
         t0_vz_end = asm_len;
     } else if n == S_VZERO {
@@ -7426,6 +7506,7 @@ var t0_vz_end: u64;
             t0_vxm(0, l, 2, 0x7f, 0, b0, o0 + t0_vo(i, c, w));
             i = i + 1;
         }
+        t0_vzu(l);
         asm_b2(0x31, 0xc0);
         t0_vz_end = asm_len;
     } else if n == S_VISZERO {
@@ -9862,6 +9943,8 @@ fn gen_program() -> u64 {
         asm_b3(0x45, 0x31, 0xdb);
     }
     asm_b3(0x45, 0x31, 0xd2);   // the depth starts at 0: xor r10d, r10d
+    t0_cpu_l = asm_label();
+    asm_call(t0_cpu_l);         // the AVX2 check, or a lone ret
     asm_start(fn_label[S_MAIN], t0_g_trap);
     if rt_used {
         gen_runtime();
@@ -9873,6 +9956,7 @@ fn gen_program() -> u64 {
         gen_func(i);
         i = i + 1;
     }
+    t0_cpu_check();
     asm_finish();
     return 0;
 }
