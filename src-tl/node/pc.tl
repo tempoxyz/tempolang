@@ -44,7 +44,7 @@ const NP_NOTPC = 4;
 
 const NP_DEBUG = 0;       // 1: print "PCG <addr> <selector> <gas used> <status>" per call
 
-// Return or revert data: mmap reserves it and pages fill in as written, so the
+// Return or revert data: a static array whose pages fill in as written, so the
 // cap only bounds outputs no block gas limit could pay for (getAllowedCalls
 // reads one storage slot per word it returns).
 const NP_OUTCAP = 16777216;
@@ -56,8 +56,13 @@ var np_inited: u64;
 var np_w_buf: [u8; 2048];
 var np_b: u64;            // 4096 scratch bytes (np_pb: 0..2047, np_tb: 2048..)
 var np_b_buf: [u8; 4096];
-var np_out: u64;          // return / revert data
+var np_out: u64;          // return / revert data: bufaddr(np_outb), set by np_init
 var np_out_len: u64;
+var np_outb: [u8; NP_OUTCAP];
+
+@total @span(return, NP_OUTCAP) fn np_outb_at() -> u64 {
+    return bufaddr(np_outb);
+}
 
 @total @span(return, NP_OUTCAP) fn np_o() -> u64 {
     if np_out == 0 {
@@ -107,6 +112,29 @@ var np_evb: [u8; 160];
 var np_evdb: [u8; 256];
 var np_k: u64;            // 32-byte key scratch
 var np_v: u64;            // 32-byte value scratch
+// The 32-byte words np_init points the globals above at (np_cw): the
+// constant addresses (20 bytes, 12 zero) and ISSUER_ROLE, np_k and np_v,
+// and np_noncred_init's four.
+const NP_C_403 = 0;
+const NP_C_ZV = 1;
+const NP_C_FDC0 = 2;
+const NP_C_CRED = 3;
+const NP_C_CC = 4;
+const NP_C_VC = 5;
+const NP_C_DEX = 6;
+const NP_C_ISSUER = 7;
+const NP_C_K = 8;
+const NP_C_V = 9;
+const NP_C_NCTOK = 10;
+const NP_C_NCKC = 11;
+const NP_C_NCS1 = 12;
+const NP_C_NCS2 = 13;
+const NP_C_N = 14;
+var np_cb: [u8; 448];     // NP_C_N words of 32 bytes
+
+@total @span(return, 32) @pre(k < NP_C_N) fn np_cw(k: u64) -> u64 {
+    return bufaddr(np_cb) + 32 * k;
+}
 
 @once @total fn np_init() -> u64 {
     if np_inited == 1 {
@@ -115,18 +143,25 @@ var np_v: u64;            // 32-byte value scratch
     np_inited = 1;
     hd_init();
     np_b = bufaddr(np_b_buf);
-    np_out = nd_mmap(NP_OUTCAP);
-    np_a_403 = np_c20(0x403c0000);
-    hd_copy(bufaddr(np_akc), np_c20(0xaaaaaaaa), 32);
+    np_out = np_outb_at();
+    np_put20(np_cw(NP_C_403), 0x403c0000);
+    np_a_403 = np_cw(NP_C_403);
+    np_put20(bufaddr(np_akc), 0xaaaaaaaa);
     np_a_kc = np_akc_at();
-    np_a_zv = np_c20(0x5a560000);
-    hd_copy(bufaddr(np_agd), np_c20(0xb10c0000), 32);
+    np_put20(np_cw(NP_C_ZV), 0x5a560000);
+    np_a_zv = np_cw(NP_C_ZV);
+    np_put20(bufaddr(np_agd), 0xb10c0000);
     np_a_guard = np_agd_at();
-    np_a_fdc0 = np_c20(0xfdc00000);
-    np_a_cred = np_c20(0x10600000);
-    np_a_cc = np_c20(0xc077e000);
-    np_a_vc = np_c20(0xcccccccc);
-    np_a_dex = np_c20(0xdec00000);
+    np_put20(np_cw(NP_C_FDC0), 0xfdc00000);
+    np_a_fdc0 = np_cw(NP_C_FDC0);
+    np_put20(np_cw(NP_C_CRED), 0x10600000);
+    np_a_cred = np_cw(NP_C_CRED);
+    np_put20(np_cw(NP_C_CC), 0xc077e000);
+    np_a_cc = np_cw(NP_C_CC);
+    np_put20(np_cw(NP_C_VC), 0xcccccccc);
+    np_a_vc = np_cw(NP_C_VC);
+    np_put20(np_cw(NP_C_DEX), 0xdec00000);
+    np_a_dex = np_cw(NP_C_DEX);
     np_zf_a();
     np_put32(bufaddr(np_topb) + 32 * NP_T_TRANSFER, 0xddf252ad1be2c89b, 0x69c2b068fc378daa, 0x952ba7f163c4a116, 0x28f55a4df523b3ef);
     np_put32(bufaddr(np_topb) + 32 * NP_T_APPROVAL, 0x8c5be1e5ebec7d5b, 0xd14f71427d1e84f3, 0xdd0314c0f7b2291e, 0x5b200ac8c7c3b925);
@@ -140,11 +175,12 @@ var np_v: u64;            // 32-byte value scratch
     np_put32(bufaddr(np_topb) + 32 * NP_T_QTU, 0xa2bc96949c0ac82a, 0x2c9b213d46c45d74, 0x5e1e2567d1496b5e, 0x117d9c808ef004f3);
     np_put32(bufaddr(np_topb) + 32 * NP_T_LOGO, 0x85e241dac85a2158, 0x68931b91ac54f59c, 0xbac1b80f05dbc678, 0xb4376e4f2ce4c835);
     np_put32(bufaddr(np_topb) + 32 * NP_T_BAT, 0x9272a54543b703f7, 0x620d2c151ff14b83, 0x0f777d251b5f5667, 0x8d191a9009ee9f35);
-    np_r_issuer = np_c32(0x114e74f6ea3bd819, 0x998f78687bfcb11b, 0x140da08e9b7d222f, 0xa9c1f1ba1f2aa122);
+    np_put32(np_cw(NP_C_ISSUER), 0x114e74f6ea3bd819, 0x998f78687bfcb11b, 0x140da08e9b7d222f, 0xa9c1f1ba1f2aa122);
+    np_r_issuer = np_cw(NP_C_ISSUER);
     np_ev = bufaddr(np_evb);
     np_evd = bufaddr(np_evdb);
-    np_k = nd_alloc(32);
-    np_v = nd_alloc(32);
+    np_k = np_cw(NP_C_K);
+    np_v = np_cw(NP_C_V);
     return 0;
 }
 
@@ -166,6 +202,17 @@ var np_v: u64;            // 32-byte value scratch
 // bufaddr(np_agd), the guard's address np_a_guard, for checked code.
 @total @span(return, 32) fn np_agd_at() -> u64 {
     return bufaddr(np_agd);
+}
+
+// The 20-byte address whose first 4 bytes are hi32, the rest zero, into the
+// 32 bytes at p (np_c20 without the allocation).
+@total @span(p, 32) fn np_put20(p: u64, hi32: u64) -> u64 {
+    hd_zero(p, 32);
+    store8(p, (hi32 >> 24) & 255);
+    store8(p + 1, (hi32 >> 16) & 255);
+    store8(p + 2, (hi32 >> 8) & 255);
+    store8(p + 3, hi32 & 255);
+    return 0;
 }
 
 // 20-byte address whose first 4 bytes are hi32, the rest zero (32 allocated).
@@ -382,18 +429,21 @@ sealed Tip20Addr = np_is_tip20(a20);
 // x -> 0 clear of either mints no credit.
 var np_nc_on: u64;
 var np_nc_haskey: u64;
-var np_nc_tok: u64;      // 20 bytes
+var np_nc_tok: u64;      // 20 bytes (of np_cw's 32)
 var np_nc_kc: u64;       // 20 bytes: the keychain address
 var np_nc_s1: u64;       // 32 bytes
 var np_nc_s2: u64;       // 32 bytes
+var np_nc_inited: u64;
 
 @once @total fn np_noncred_init() -> u64 {
-    if np_nc_tok == 0 {
-        np_nc_tok = nd_alloc(20);
-        np_nc_kc = nd_alloc(20);
-        np_nc_s1 = nd_alloc(32);
-        np_nc_s2 = nd_alloc(32);
+    if np_nc_inited == 1 {
+        return 0;
     }
+    np_nc_inited = 1;
+    np_nc_tok = np_cw(NP_C_NCTOK);
+    np_nc_kc = np_cw(NP_C_NCKC);
+    np_nc_s1 = np_cw(NP_C_NCS1);
+    np_nc_s2 = np_cw(NP_C_NCS2);
     return 0;
 }
 
@@ -407,7 +457,7 @@ var np_nc_s2: u64;       // 32 bytes
 // slot, s2 (when haskey) the key's remaining-limit slot.
 @total @span(tok20, 20, kc20, 20, s1, 32, s2, 32) fn np_noncred_set(tok20: u64, kc20: u64, s1: u64, haskey: u64, s2: u64) -> u64 {
     np_noncred_init();
-    if np_nc_tok == 0 || np_nc_kc == 0 || np_nc_s1 == 0 || np_nc_s2 == 0 { exit(99); }   // np_noncred_init allocates all four
+    if np_nc_tok == 0 || np_nc_kc == 0 || np_nc_s1 == 0 || np_nc_s2 == 0 { exit(99); }   // np_noncred_init sets all four
     np_nc_on = 1;
     hd_copy(np_nc_tok, tok20, 20);
     hd_copy(np_nc_kc, kc20, 20);
