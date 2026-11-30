@@ -25,7 +25,7 @@
 var k_jit_stb: [u8; 960];        // kj_state's block (880 bytes) and its alignment slack
 var k_jit_ctlb: [u8; 960];       // kj_ctl's (XJK_CTL)
 var k8_ctlb: [u8; 6912];         // kj8_ctl's (K8_SIZE)
-const XJK_CTLW = XJK_CTL / 8;    // kj_ctl's words
+const XJK_CTLW = K_JIT_CTL / 8;  // kj_ctl's words (K_JIT_CTL: keccak.tl's copy of XJK_CTL)
 const K8_SIZEW = K8_SIZE / 8;    // kj8_ctl's words
 @total
 fn kj_state() -> u64 {

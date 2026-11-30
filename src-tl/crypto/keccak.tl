@@ -51,7 +51,7 @@ var k_jit_st: u64;   // its state (lanes || scratch || krc || count), then
                      // a 136-byte block at + 608 and zeros at + 744
 var k_jit_avx: u64;  // 0, or x86_jit.tl's AVX-512 xjk_build(): f(ctl, src)
 // ct-public: the JIT's control block (addresses, lengths, the padded last block it hashes as the tl0 sponge beside it does)
-@span(XJK_CTL)
+@span(K_JIT_CTL)
 var k_jit_ctl: u64;  // its control block (XJK_CTL bytes: iterations, dst,
                      // krc, the padded last block at + 208, mode, the
                      // last block's address, zeros at + 360)
@@ -65,6 +65,7 @@ var k8_cnt: [u64; 34];
 const K8_CTL = 2744;    // x86_jit.tl's XJK8_CTL
 const K8_STEPS = 32;
 const K8_SIZE = 6840;  // K8_CTL + 128 K8_STEPS
+const K_JIT_CTL = 872;  // x86_jit.tl's XJK_CTL (kj_ctl's stores prove they stay inside it)
 const K8_MIN = 2;      // smaller groups hash one message at a time
 
 // What one call into each generated page runs, in instructions on its
