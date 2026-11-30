@@ -29,8 +29,8 @@
 // slab, written once), the result cells (copied into x3's after the
 // round), and the pool's own arenas and debit and credit columns
 // (xe_par.tl). The pool forks at the node's startup, before any other fork
-// (xe_glue.tl xe_warm: the process is small then), or, in a build with no
-// such startup (the offline builder), at its first hot segment; at the
+// (xe_glue.tl xe_warm: the process is small then; the offline builder's
+// main, first), never on the block path; at the
 // first round L pins each shard to a CPU in its own L3 (lib/layout.tl: the
 // free cores first, then their SMT siblings; never another L3, so no
 // barrier crosses a CCD), and runs with fewer shards when that L3 has too
@@ -136,8 +136,8 @@ fn xsd_on() -> u64 {
     return 0;
 }
 
-// The pool, once, before anything maps xe's arenas (xe_init, and at the
-// node's startup xsd_warm first): the arenas mapped shared (xe_nb.tl
+// The pool, once, before anything maps xe's arenas (xsd_warm: the node's
+// startup, the offline builder's main): the arenas mapped shared (xe_nb.tl
 // xe_mm then keeps them), the shared buffers, then P - 1 shards forked
 // (each on CPU s until the first round places it).
 @once fn xsd_start() -> u64 {
@@ -147,6 +147,7 @@ fn xsd_on() -> u64 {
     xsd_up = 2;
     let p = xsd_on();
     if p < 2 || p > XSD_PMAX || xe_m != 0 {
+        xsd_p = 0;                   // (the arenas already private: the serial kernel)
         return 2;
     }
     xsd_res_p = nd_map(XSD_RESB, 1);
@@ -154,10 +155,7 @@ fn xsd_on() -> u64 {
     if xsd_res_p == 0 || xsd_stg_p == 0 {
         return 2;
     }
-    xe_m = nd_map(XE_BYTES, 1);
-    if xe_m == 0 {
-        return 2;                    // (xe_mm maps the arenas privately: the serial kernel)
-    }
+    xe_m = nd_mmap_shared(XE_BYTES); // xe_nb.tl xe_mm keeps it
     nd_pool_note(xe_m, XE_BYTES, ND_P_XE_M);
     let refs = xsd_refm();
     let q = 0;
@@ -270,9 +268,6 @@ fn xsd_place() -> u64 {
 fn xsd_ready() -> u64 {
     if xsd_on() == 0 {
         return 0;
-    }
-    if xsd_up == 0 {
-        xsd_start();
     }
     if xsd_up != 1 {
         return 0;
