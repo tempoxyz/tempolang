@@ -191,7 +191,7 @@ fn dd_ch(p: u64) -> u64 {
 // The datadir tool's OS seam: the monotonic clock (timings only), stderr
 // messages before exit, and stdin reads.
 world datadir_os { clock: dd_now_ms; out: dd_emsg, dd_enl, dd_ehex, dd_fail_num; disk: dd_sys_read; }
-@trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte dd_ts") fn dd_now_ms() -> Millis {
+@total fn dd_now_ms() -> Millis {
     syscall6(228, 1, bufaddr(dd_ts), 0, 0, 0, 0);
     return wadd(wmul(load64(bufaddr(dd_ts)), 1000), load64(bufaddr(dd_ts) + 8) / 1000000);
 }
@@ -348,7 +348,7 @@ fn dd_kv(k: u64) -> u64 {
 
 // ---- stdin: genesis.sh lines ----
 
-@trusted("raw syscall: read(fd) of at most n bytes into the n-byte span p") @span(p, n) fn dd_sys_read(fd: u64, p: u64, n: u64) -> u64 {
+@total @span(p, n) fn dd_sys_read(fd: u64, p: u64, n: u64) -> u64 {
     return syscall6(0, fd, p, n, 0, 0, 0);
 }
 

@@ -672,7 +672,7 @@ fn g_reads() -> u64 {
 
 // --- bucket records ----------------------------------------------------------------------
 
-@trusted("raw syscall: getrusage(RUSAGE_CHILDREN, its own 144-byte g_ru): the user and system time of reaped children, in us") fn g_ru_children() -> u64 {
+@total fn g_ru_children() -> u64 {
     syscall6(98, 18446744073709551615, bufaddr(g_ru), 0, 0, 0, 0);
     let p = bufaddr(g_ru);
     return wadd(wadd(wmul(load64(p), 1000000), load64(p + 8)), wadd(wmul(load64(p + 16), 1000000), load64(p + 24)));

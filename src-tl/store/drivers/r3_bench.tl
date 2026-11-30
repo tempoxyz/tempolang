@@ -377,7 +377,7 @@ var b_lvk: [u8; 32];
 
 var b_nts: [u8; 16];
 
-@trusted("raw syscall: nanosleep of ns nanoseconds (below 1 s) on its own 16-byte b_nts") fn b_nap(ns: u64) -> u64 {
+@total fn b_nap(ns: u64) -> u64 {
     if ns >= 1000000000 {
         return 0;
     }

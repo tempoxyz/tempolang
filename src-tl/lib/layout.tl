@@ -838,7 +838,7 @@ fn ly_l3(cpu: u64) -> u64 {
 // this one) with the mask ly_rm, or sched_setaffinity with the pool's mask
 // ly_pm (op 2) or the pool's and the leader's, ly_lm (op 3): the syscall's
 // result (a negative errno when it fails).
-@trusted("raw syscalls: sched_getaffinity(2) or sched_setaffinity(2) of process pid with one of its own 128-byte global masks, ly_rm, ly_pm or ly_lm") fn ly_aff(op: u64, pid: u64) -> u64 {
+@total fn ly_aff(op: u64, pid: u64) -> u64 {
     if op == 0 {
         return syscall6(204, pid, 128, bufaddr(ly_rm), 0, 0, 0);
     }
