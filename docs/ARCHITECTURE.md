@@ -10933,9 +10933,47 @@ facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
   read, write, mprotect, argc, argv), arena_alloc and mmap, call2 and
   prefetch as ordered effects (src-tl/tvx/intr.tl); division and remainder
   by a constant, tl0c's magic multiply and divisibility test meeting UDIV
-  through stated lemmas; anything else is skipped, naming the construct.
-  Loops (by induction at the loop head) and the vector and carry
-  intrinsics come next.
+  through stated lemmas; while loops by induction (below); anything else
+  is skipped, naming the construct. ct_ loops (not rotated) and the vector
+  and carry intrinsics come next.
+- Loops (src-tl/tvx/loop.tl) are proven by induction, tv0's method one
+  level down. Both sides cut a loop where its condition was just evaluated
+  at a back edge (the rotated bottom condition, or the top one after a
+  continue); the cut records whether the condition held and the sides must
+  agree, so a flipped bottom jump is refuted. At IC_HEAD the x86 side
+  records every location that can hold a local (the registers but rsp and
+  rbp, the frame cells from rsp up to the stack arguments) and havocs those
+  the loop's code may write with LOOPVAR(activation, location), from a
+  decoded scan (register and [rbp+d] destinations, mul/div, call and
+  syscall clobbers; a pop of a pushed register restores it; r10, rsp and
+  rbp never count); flags become undefined and both sides record a
+  TVE_LOOP effect, a new memory epoch. The source maps each local of the
+  body to the havocked location holding its term (locals the body assigns
+  first, then the most recently written, x86 write order breaking ties),
+  each mapped pair taking the same LOOPVAR; a local the body assigns with
+  no location skips the function (src-loop-map). Fuel: x86's counter (the
+  slot or register the body's first instruction decrements before a jb to
+  the trap) must hold F at the head and maps to the source's fuel; with no
+  counter, tvx re-checks tl0c's counted-loop lemma on the tokens (x < C, C
+  <= fuel, x = x + 1 the only assignment to x, first in the body or last in
+  one with no continue), strict when it holds, else the checker's proof on
+  the fuel token is counted as assumed, else the loop fails (fuel). At the
+  cut every location x86 did not havoc is unchanged (else x86-loop-inv),
+  rsp and rbp equal their head values, every mapped pair holds equal terms
+  (else loop state) and the effects agree in order. A break's or an
+  inlined return's jmp to the loop's end exits it and is no cut; nested
+  loops recurse. Skips, never counted as validated: a disagreement whose
+  invariant was a guess (two locals holding one term, a loop-invariant
+  local matched to a havocked location, or an x86 read of a havocked
+  location no local maps to) is loop-invariant-guess (306), a failure to
+  prove, not a miscompile shown (a path that passes is sound whatever the
+  guess); loop-path-mismatch (307) is an unexplained mismatch outside the
+  loop proof, before x86 reached a loop the source reached or in effects
+  after the loops were left: at landing 6 functions on each of full, disk3
+  and xe (ecv_fill, sx_reset, na_hist_addr, pr_preclassify, pl_lim_msg,
+  ra_err_msg), which scripts/tvx.sh names per validator and refuses past
+  MISMATCH_MAX (6, which only falls). Both, like 304 and 305, wait for the
+  function's remaining paths: a definite mismatch on any of them fails it.
 - Caveats, stated rather than checked: effects before a trap are not
   compared (a trap ends the process); the call-depth guard is a resource
   trap, so a path where only the x86 traps by depth is accepted (partial
@@ -10981,20 +11019,25 @@ facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
 
   | validator | validated / functions | strict | assumed | skipped | failed | paths | run time |
   |---|---|---|---|---|---|---|---|
-  | full | 4740 / 8355 | 2734 | 2006 | 3615 | 0 | 74076 | 41.5 s |
-  | disk3 | 5612 / 9647 (58.2%) | 3245 | 2367 | 4035 | 0 | 89153 | 42.9 s |
-  | xe | 5215 / 9018 | 2964 | 2251 | 3803 | 0 | 81315 | 43.2 s |
+  | full | 6861 / 8356 | 3070 | 3791 | 1495 | 0 | 353687 | @TF@ |
+  | disk3 | 8006 / 9648 (83.0%) | 3624 | 4382 | 1642 | 0 | 394922 | @TD@ |
+  | xe | 7453 / 9019 | 3308 | 4145 | 1566 | 0 | 375988 | @TX@ |
 
-  With syscalls, the allocation intrinsics, call2 and constant division
-  in (tvx/intr), the top skip reasons (full / disk3 / xe) are a while loop
-  (src-while) 3017 / 3371 / 3174; vcopy 197 / 202 / 202; viszero 143 /
-  144 / 147; vzero 115 / 130 / 118; x86-stack 33 / 55 / 45; veq 28 / 45 /
-  31; adc 36 / 36 / 36; the path cap 24 / 27 / 28 (before: syscall6 525,
-  arena_alloc 208, mmap 116 and src-div-const 100 on disk3). jcc mutants: 49/49 refuted (every 547th of the 27362 sites in
-  validated disk3 functions, of 167568; 23 sites jump to their
+  With loops (tvx/loops) and the intrinsics, the top skip reasons
+  (full / disk3 / xe) are ct_ loops (src-while) 325 / 325 / 325; vcopy
+  282 / 278 / 294; loop-invariant-guess 219 / 273 / 235; viszero 204 /
+  207 / 210; the path cap 131 / 141 / 147; vzero 124 / 143 / 128;
+  x86-stack 53 / 88 / 68; veq 49 / 76 / 53; adc 38 / 38 / 39 (before
+  loops: src-while 3371 on disk3). jcc mutants: 33/33 refuted (every 1726th of the 86305 sites in
+  validated disk3 functions, of 166941; 23 sites jump to their
   fall-through, left out; 1 more equivalent, no path reaching it, in
-  r3_touch; 0 skipped; earlier heads had such sites in m_call and
-  lg_addr). Planted intrinsic edits: 11/11 refuted. Planted tl0c edits: 4/4 refuted (179f9a92 on pv_index_trap
+  d3r_afind; earlier heads had such sites in r3_touch, m_call and
+  lg_addr), and 16 skipped: 9 as loop-invariant-guess and 7 as
+  loop-path-mismatch. A flipped jump in a loop function can thus end in
+  one of the two loop skips instead of a FAIL; they are never counted as
+  validated, but a miscompile there shows only as a lower count, which
+  the ratchets' slack and the mismatch cap bound. Planted intrinsic
+  edits: 11/11 refuted. Planted tl0c edits: 4/4 refuted (179f9a92 on pv_index_trap
   and pv_trusted_chain_trap, 00520437 on pv_trusted_spanlen_trap and
   pv_trusted_spanlen_const_trap: each "FAIL outcome x86=1 src=2 on path
   0"). Building tvx: 2.2 s (tlc 2.9 s); the whole gate 421 s with the intrinsic edits (validators 2 at a time, then 50 mutants, 4 tl0c edits and 11 intrinsic edits, each building tvx from an edited copy; run beside other gates). Run times vary by about 15% between runs on the shared Hand.
@@ -11031,9 +11074,9 @@ facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
   per statement) are each refuted on their target with a path. Cost:
   8 s for the three proofs, 177 s for the whole harness (the input made, eqx built, 18 mutants); no run-time cost.
 
-Translation validation ratchet: tvx >= 5600 functions of the disk3 validator validated (5610 and 5612 of 9647 with syscalls, allocation intrinsics, call2 and constant division; 4925 to 4927 before; rounded down: main's own edits move the count by a few; it only rises)
-Translation validation strict ratchet: tvx_strict >= 3240 functions validated with no checker fact assumed (3245 with the intrinsics, 2787 to 2791 before; rounded down; it only rises)
-Translation validation share ratchet: tvx_share >= 580 tenths of a percent of the disk3 validator's functions (581 with the intrinsics, 510 before; rounded down; it only rises)
+Translation validation ratchet: tvx >= 8000 functions of the disk3 validator validated (8006 of 9648 with while loops; 5610 and 5612 of 9647 with the intrinsics, 4925 to 4927 before; rounded down: main's own edits move the count by a few; it only rises)
+Translation validation strict ratchet: tvx_strict >= 3620 functions validated with no checker fact assumed (3624 with loops, 3245 with the intrinsics, 2787 to 2791 before; rounded down; it only rises)
+Translation validation share ratchet: tvx_share >= 825 tenths of a percent of the disk3 validator's functions (829 with loops, 581 with the intrinsics, 510 before; rounded down; it only rises)
 
 ## Oracle
 

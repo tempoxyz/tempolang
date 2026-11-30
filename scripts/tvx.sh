@@ -64,7 +64,7 @@ MUTANTS="${MUTANTS:-50}"
 # loop-path-mismatch skips (check.tl's 307: the sides part outside the loop
 # proof, an unexplained mismatch never counted as validated) allowed per
 # validator: the count when loops landed; it only falls
-MISMATCH_MAX="${MISMATCH_MAX:-7}"
+MISMATCH_MAX="${MISMATCH_MAX:-6}"
 S=src-tl
 mkdir -p "$OUT/in" "$OUT/res" "$OUT/bin" "$OUT/mut" "$OUT/tmp"
 
