@@ -8,11 +8,19 @@
 # accounts, SIGNERS at once, and interleaved so each group's senders arrive
 # in nonce order. The signed input is kept in W (keyed by its settings) and
 # reused. Prints the bench's per-block "nb" lines (VERBOSE=1) and its
-# RESULT line; with CHECK=1 the same build again with the chain printed,
-# which the full-state validator (scripts/node-devnet/build-validator.sh)
-# then imports from genesis as a follower, executing every block and
-# checking its state root: "RESULT check all_ok=1 blocks=<n>" when it
-# caught up to the bench's last block.
+# RESULT line; with CHECK=1 the timed run also keeps the chain it built
+# (node_build's chain 2: each block written raw to fd 3, outside its stage
+# timers, and printed as B and R lines after the RESULT line), which the
+# full-state validator (scripts/node-devnet/build-validator.sh) then
+# imports from genesis as a follower, executing every block and checking
+# its state root: "RESULT check all_ok=1 blocks=<n>" when it caught up to
+# the bench's last block. The timed run prints each block's hash (H lines,
+# outside its stage timers); CHECK refuses before importing when the kept
+# blocks 1.. are not those hashes, and the validator must catch up to the
+# H lines' tip hash, which commits to every block below it: the chain
+# verified is the chain measured. (Building again does not reproduce it
+# with RCW > 0: what a block takes depends on which senders the recovery
+# workers recovered in time.)
 # usage: scripts/node-build/bench.sh
 # env: ACCOUNTS (default 40000), PER (transactions a sender, default 4),
 #      BMS (block timestamp step in ms, default 500), FEED (transactions
@@ -56,6 +64,8 @@
 #      XE (1: the builder runs with TL_XE=1, the xe kernel for the
 #      transactions it admits, src-tl/xe/xe_nb.tl; the CHECK validator
 #      never sees TL_XE)
+#      BENCH_BIN (a directory of prebuilt keys, load, nb and val binaries,
+#      default W/bin-<the sources' hash>)
 #      REPLAY ("k d": every k-th transaction line that is a 0x76 again d
 #      lines later, its signature's v byte 27 or 28 written as 0 or 1:
 #      another transaction hash, the same sender and replay hash, so the
@@ -83,7 +93,7 @@ if [ "$CHECK" = 1 ] && [ "$VR3" != 0 ] && [ "${CHECK_SELF:-0}" != 1 ]; then
 fi
 mkdir -p "$W"
 SRC=$(cat src-tl/drivers/node_build*.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl src-tl/xe/*.tl src-tl/xe/xe.files | sha256sum | cut -c1-12)
-B=$W/bin-$SRC; mkdir -p "$B"
+B=${BENCH_BIN:-$W/bin-$SRC}; mkdir -p "$B"
 one() { # one <out> <files under src-tl>
   o=$1; shift
   [ -x "$o" ] && return 0
@@ -173,14 +183,33 @@ TS=; [ -n "${TASKSET:-}" ] && TS="taskset -c $TASKSET"
 [ "$PAR" -gt 0 ] && TS="env TL_PAR=$PAR $TS"
 [ "${XE:-0}" != 0 ] && TS="env TL_XE=$XE $TS"
 [ "$BR3" = 0 ] || TS="env TL_FULL_R3=1 $TS"
-$TS "$NB" "$BMS" "$FEED" "$RCW" "$BLOCKS" 0 "$PIPE" 0 "$SEAL" < "$IN" > "$W/out" 2> "$W/err" || { echo "bench: node_build failed: $(tail -3 "$W/err")" >&2; tail -3 "$W/out" >&2; exit 1; }
+# CHECK=1: chain 2, the blocks kept in W/chain.bin (fd 3) and printed
+# after the RESULT line
+NBC=0; [ "$CHECK" = 1 ] && NBC=2
+rm -f "$W/chain.bin"; : > "$W/chain.bin"
+$TS "$NB" "$BMS" "$FEED" "$RCW" "$BLOCKS" $NBC "$PIPE" 0 "$SEAL" < "$IN" > "$W/out" 2> "$W/err" 3<> "$W/chain.bin" || { echo "bench: node_build failed: $(tail -3 "$W/err")" >&2; tail -3 "$W/out" >&2; exit 1; }
+rm -f "$W/chain.bin"
 [ "${VERBOSE:-0}" = 1 ] && grep '^nb ' "$W/out"
 grep '^nb fail' "$W/out" >&2 || :
 grep '^RESULT' "$W/out"
 if [ "$CHECK" = 1 ]; then
-  $TS "$NB" "$BMS" "$FEED" "$RCW" "$BLOCKS" 1 "$PIPE" 0 "$SEAL" < "$IN" > "$W/chain.raw" 2> "$W/err" || { echo "bench: chain run failed" >&2; exit 1; }
+  # the measured blocks: "<n> <hash>" from the timed run's H lines (the last
+  # line a number has, should a block be sealed again)
+  awk '$1 == "H" { h[$2 + 0] = $3 } END { for (n in h) print n, h[n] }' "$W/out" | sort -n > "$W/hashes"
+  [ -s "$W/hashes" ] || { echo "bench: CHECK refused: the measured run printed no block hashes (H lines)" >&2; exit 1; }
+  # the kept chain: the timed run's A, S, B and R lines (W/chain.raw); its
+  # blocks 1.. must be the measured ones, hash for hash
+  grep '^[ASBR] ' "$W/out" > "$W/chain.raw" || :
+  awk '$1 == "B" && $2 + 0 >= 1 { h[$2 + 0] = $3 } END { for (n in h) print n, h[n] }' "$W/chain.raw" | sort -n > "$W/chain.hashes"
+  if ! cmp -s "$W/hashes" "$W/chain.hashes"; then
+    d=$(awk 'NR == FNR { m[$1] = $2; if ($1 > mt) mt = $1; next } { c[$1] = $2; if ($1 > ct) ct = $1 }
+      END { t = mt > ct ? mt : ct
+            for (n = 1; n <= t; n++) if (m[n] != c[n]) { printf "block %d is %s in the imported chain, %s in the measured run", n, (n in c) ? c[n] : "missing", (n in m) ? m[n] : "missing"; break }
+            printf " (tips: imported %d, measured %d)", ct, mt }' "$W/hashes" "$W/chain.hashes")
+    echo "bench: CHECK refused: the chain to import is not the measured one: $d" >&2; exit 1
+  fi
   # genesis lines, the funding slots, then B/R per block
-  { sh src-tl/node/genesis.sh "$W/genesis.json" - | grep -v '^E ' | awk -v gl="$GAS_LIMIT" '$1 == "G" { $4 = gl } { print }'; grep '^[ASBR] ' "$W/chain.raw"; } > "$W/chain.tmp"
+  { sh src-tl/node/genesis.sh "$W/genesis.json" - | grep -v '^E ' | awk -v gl="$GAS_LIMIT" '$1 == "G" { $4 = gl } { print }'; cat "$W/chain.raw"; } > "$W/chain.tmp"
   # PREWARM=1: the validator's mempool holds the transactions first (U 2:
   # read and classified before the first block, senders recovered by its
   # VRCW recovery workers), as the pool of a validator verifying proposals
@@ -191,7 +220,8 @@ if [ "$CHECK" = 1 ]; then
     { echo "U 1"; cat "$W/chain.tmp"; } > "$W/chain"
   fi
   rm -f "$W/chain.tmp"
-  N=$(awk '$1 == "B" { n = $2; h = $3 } END { print n }' "$W/chain"); H=$(awk '$1 == "B" { h = substr($3, 3) } END { print h }' "$W/chain")
+  # the tip the validator must reach: the measured run's
+  N=$(tail -1 "$W/hashes" | cut -d' ' -f1); H=$(tail -1 "$W/hashes" | cut -d' ' -f2 | cut -c3-)
   NK=1111111111111111111111111111111111111111111111111111111111111111
   PORT=$((20000 + $$ % 20000))
   # a port another process holds stops the validator at once (fail 8): the
