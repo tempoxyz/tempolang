@@ -533,8 +533,16 @@ flowchart LR
   pass; the leader runs them in its general segment by ref. Each pass's pooled refs, hot and general, go to
   xe_adm_fps, which keeps a footprint for each general one with one spec-defined call. The mempool entry stays
   until the finalization of the block that includes it (the seal's kept hashes), and a dropped ref takes it out
-  (xsa_unpool). A transaction over XAD_RAWC (512) bytes is left in the mempool and not proposed (counted: the
-  stats line's `mp/big/fp`).
+  (xsa_unpool). A transaction over XAD_RAWC (512) bytes (a contract deployment, big calldata, a 0x76 signed with
+  P256 or WebAuthn) keeps its bytes in a cell of xe_src.tl's big store (xbg_*: 2 KiB, 16 KiB and 128 KiB cells, up
+  to MP_MAXTX, one shared mapping made and prefaulted in xin_init before the workers fork), which its record's
+  raw_ref names (XR_RAW_BIG + the cell) and xe_src_raw follows; xe_adm_putb pools it without copying. A cell comes
+  back once its ref no longer holds it (xbg_reclaim, only when a class runs out); a pass that finds no free cell
+  stops there and takes the same entry next pass. The v0 feed (xsv_v0_take) does the same. Only an entry the store
+  cannot hold (empty, or over MP_MAXTX: none reach the mempool) stays there unproposed, counted: the stats line's
+  `mp/big/fp` big (0 unless something is wrong), and the XP lines' unprop= (with bigraw=, the raws stored, once
+  either is nonzero); tests/xe/raw.sh fails on any. After those fields the stats line has `bigraw <stored>/<cells taken>/<taken
+  back>/<passes stopped>`.
 - Leader: xe_src_adm.tl (xsa_*) behind xe_src.tl's names. Admission's step ends by moving the ready ring's refs onto
   the leader's own queue (xsa_pump); pop, requeue (head) and retry (tail, dropped after XSV_TRIES) stay there; fin
   and drop queue refs for the fin ring, which the next step sends. The pipeline's calls, under the voter's handlers
@@ -571,7 +579,12 @@ The account index's @insns budgets (xe/xe_aix.tl) are the validator's: with the 
 the validator, so its hash keys and probe cap are no longer constants there and xai_home, the probe loops and the
 batch forms cost what check0 measures on the xe validator (the probe ~39 instructions a cell there).
 
-Not yet: transactions over 512 bytes reach the mempool but no block while the intake is on; a hot-shape
+Transactions over 512 bytes are proposed from the big store (section 7's general tier; tests/xe/raw.sh: 600 B,
+1.1 KB deployments, 3 KB and 40 KB calldata, P256 and WebAuthn 0x76, each arm's chain imported by the full
+validator). A hot-shape transaction over 512 bytes is refused by admission as not the shape (XAD_R_SHAPE) and goes
+today's path into the mempool, from where it is pooled as a general record like any other.
+
+Not yet: a hot-shape
 transaction that reaches the mempool by gossip as well as admission by the RPC is pooled twice (the second copy
 fails at execution and is dropped after XSV_TRIES blocks).
 
