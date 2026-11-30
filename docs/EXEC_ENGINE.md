@@ -20,9 +20,16 @@ Terms used below:
 
 A milestone is landed tx/s of txgen's tip20 shape in memory on one bench box, N >= 3 interleaved runs on one commit, and **every run's chain imported by a full validator with identical roots** (scripts/engine/xe_box.sh verify: all_ok). A run whose chain does not verify is not a milestone, whatever its tx/s. This table is updated as lanes post verified numbers.
 
+Rules for every row (the lead's decisions, 2026-11-30):
+
+- **The clock.** A run whose xe_box.sh gate reports below 3,900 MHz all-core on the node's CPUs is INVALID; xe_box.sh records the MHz with the row.
+- **The bundle.** xe_box.sh pack carries xe's defaults (FULL_R3=1, 4 r3 workers) and prints the node's environment with each row (IFACE).
+- **The load generator.** From 200k up, txgen runs on a second bench box; two-box mode and what it changes at 100k are being measured. Every row says where txgen ran.
+
 | Milestone | Box config | Node CPU per tx | Serial cap per tx (100% / 70% busy) | Nonce window | Verified tx/s (median [runs]) | Commit | Verify passed |
 |---|---|---|---|---|---|---|---|
 | best so far | scoreboard, TL_RPCW=6 | | | 10 s | 78,114 [78,114, 78,210, 77,969], **UNVERIFIED** | 468aef0b | **no**: import_ok=0 on every chain (verify exits 62 in genesis synthesis, before block 1) |
+| best so far, admission in its own process | scoreboard, TL_XE_ADM_PROC=1 (SHARD) | | L 7.9 us/tx serial, 90% busy | 10 s | 105.7k (N=1), **UNVERIFIED** | 4619a824 | **no**: not import-verified |
 | 100k | scoreboard: CPUS=0-7 (8 cores), MEM_CAP=24G | <= 80 core-us | 10 / 7 us | 10 s | - | - | - |
 | 200k | scoreboard: CPUS=0-7 (8 cores), MEM_CAP=24G | <= 40 core-us | 5 / 3.5 us | 10 s | - | - | - |
 | 500k | whole box: 24 cores / 48 threads | <= 96 thread-us (~60 core-us, est.) | 2 / 1.4 us | **<= 6 s** | - | - | - |
@@ -32,7 +39,7 @@ What the budget is at 500k and 1M:
 
 - **48 threads.** 48 hardware threads x 1 s / 1M tx = 48 us of thread time per transaction, for every node process together.
 - **SMT.** The 48 threads are 24 cores with two threads each. Every cost in this document was measured with the sibling idle (CPUS=0-7 are 8 distinct cores). With both siblings busy a thread runs at ~0.6-0.65 of a lone core *(est.: ~1.25x a core's throughput with SMT; not measured on the bench box yet, ARCH)*. So the 1M budget is ~30 us/tx of the lone-core costs this document quotes, and the parallel column below is kept under that.
-- **The load generator leaves the box.** Today txgen runs on 32 of the box's threads (TXGEN_CPUS=8-23,32-47). At 500k and 1M the node needs them: the load comes from a second bench box over the network, or the row states what the generator took. Each milestone row says where its load ran.
+- **The load generator leaves the box.** Today txgen runs on 32 of the box's threads (TXGEN_CPUS=8-23,32-47). From 200k up it runs on a second bench box, so the node has all 48 threads at 500k and 1M.
 - **Serial at 70%.** A serial stage at 1 us/tx keeps a core 100% busy at 1M, with no room for jitter. The serial target is 0.7 us/tx; 1 us is the cap.
 - **The nonce ring.** The expiring-nonce ring holds 3M entries, so sustained tx/s <= 3M / validity window (ENGINE.md section 2): 300k at txgen's 10 s windows. 500k needs windows <= 6 s and 1M <= 3 s, or a larger ring (a protocol change; owner: CONS, the consensus lane).
 
@@ -64,7 +71,7 @@ Where xe in memory differs from ENGINE 10.1:
 
 ### The top gaps, by factor
 
-1. **L, the serial path: 7.3 -> 0.7 us/tx, 10x** (7.3x to the 1 us cap). Today L alone caps the node at ~137k tx/s at 100% busy and ~96k at 70%. What leaves: fill (~0.6, prefetched a block ahead), emit (~0.7, to the execution lanes and the apply process), the root wait (0.69, deferred root), seal (0.7, to a sealer), consensus, poll and feed (~1.9, to their own thread), and records and the kernel (~0.3, to the execution lanes). Owners: SCHED (TL_XE=4, docs/engine/xe_shard_exec.md, in progress), ROOTS, ADMIT, IFACE.
+1. **L, the serial path: 7.3 -> 0.7 us/tx, 10x** (7.3x to the 1 us cap). Today L alone caps the node at ~137k tx/s at 100% busy and ~96k at 70%. SHARD's unverified 105.7k with admission in its own process (TL_XE_ADM_PROC=1, 4619a824, N=1) ran L at 90% busy and 7.9 us/tx serial: L is now the bound. What leaves: fill (~0.6, prefetched a block ahead), emit (~0.7, to the execution lanes and the apply process), the root wait (0.69, deferred root), seal (0.7, to a sealer), consensus, poll and feed (~1.9, to their own thread), and records and the kernel (~0.3, to the execution lanes). Owners: SCHED (TL_XE=4, docs/engine/xe_shard_exec.md, in progress), ROOTS, ADMIT, IFACE.
 2. **Front-end ingress: ~21-27 -> 3 us/tx without recovery, 7-9x.** One transaction per HTTP request costs ~10-13 us of kernel time on its own. At today's cost the fronts take 21-34 cores at 1M. Owners: SHARD (JSON-RPC batches of 64 vs 1), TPC (io_uring multishot vs epoll, zero-copy receive).
 3. **The nonce ring: 3M entries / 10 s windows = 300k, 3.3x short of 1M** (1.7x short of 500k). Owner: CONS (windows <= 3 s, or a larger ring). txgen's window is settable since 030817d0 (TXGEN_VALID_SECS).
 
