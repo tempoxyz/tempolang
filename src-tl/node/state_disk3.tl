@@ -193,6 +193,9 @@ var d3_m_mem2: [u8; 16] = " table MiB ";
 var d3_m_mem3: [u8; 16] = " ring MiB ";
 var d3_m_mem4: [u8; 16] = " freed MiB ";
 var d3_m_mem5: [u8; 16] = " budget MiB ";
+// the stager's counters on the node's log after the mem line (its
+// "stx built=" line, node/state_disk3_stx.tl d3x_report)
+var d3_m_stx: [u8; 16] = "state_disk3 ";
 
 // --- small helpers ---------------------------------------------------------------
 
@@ -413,7 +416,12 @@ fn d3_memline() -> u64 {
     d3_say(bufaddr(d3_m_mem4), 16);
     put_num(d3x_stat(15) / 1048576);
     put(10);
-    return flush();
+    flush();
+    if d3x_stat(0) == 1 {
+        d3_say(bufaddr(d3_m_stx), 16);
+        d3x_report();
+    }
+    return 0;
 }
 
 // The number after key (kn bytes, its '=' included) in the environment,
