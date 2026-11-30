@@ -9,6 +9,16 @@ fn pl_sink_del(h32: u64) -> u64 {
     return 0;
 }
 
+// No transaction hashes kept by a pool (node/val_rpc.tl rs_hx_has): the
+// RPC store hashes each block's transactions itself (node/rpc.tl rs_txh).
+@span(d32, 32) fn rs_hx_has(d32: u64, n: u64) -> u64 {
+    return 0;
+}
+
+@span(out32, 32) fn rs_hx_at(k: u64, out32: u64) -> u64 {
+    return 0;
+}
+
 // No methods of a validator's own (node/val_rpc.tl pl_sink_more).
 @total fn pl_sink_more(m: u64, mn: u64) -> u64 {
     return 0;
