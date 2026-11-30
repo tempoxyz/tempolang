@@ -19,15 +19,24 @@
 #                              "Ratchet: legacy files <= N" line
 #   scripts/meter.sh --rows    only the trusted table's rows
 #
-# The trusted base is counted and ratcheted on every run: @trusted
-# functions and their function lines, in all and per directory
-# ("trusteddir"), and the compiler intrinsics whose contracts the checker
-# assumes (the registry src-tl/tl0c/intrinsics.tl, one "// intrinsic NAME"
-# line each; until it exists, tl0c/lex.tl's builtin symbols S_EXIT ..
-# S_NW_LAST). --check fails when either count is above ARCHITECTURE.md's
-# "Trusted ratchet: trusted <= F functions and <= L function lines" or
-# "Trusted base ratchet: intrinsics <= N" line, and notes when it can be
-# lowered.
+# Every other meter is a file of its own, scripts/meter.d/NAME.sh, so a
+# class's meter is added without touching this script or another class's
+# lines. meter.sh runs each (sh FILE, from the repository root, with
+# METER_DIR holding `files`, the metered .tl files, and `raw`, their
+# tlc meter0 output, and TL0C); it prints any detail lines it likes and one
+# summary line:
+#
+#   meter NAME VALUE UNIT [NOTE...]   VALUE a whole number, NAME [a-z0-9_]
+#
+# Its ratchet is a line of its own anywhere in docs/ARCHITECTURE.md (in the
+# feature's own section, so lanes do not edit the same lines):
+#
+#   <Words> ratchet: NAME >= N ...    (or <= N for a count that only falls)
+#
+# --check fails a meter below (above) its ratchet, a meter with no ratchet
+# line, a ratchet line with no meter, and a plugin that exits non-zero or
+# prints no summary line. Everything ends with one block, `meters:`, one
+# line a meter.
 #
 # The compiler is $TL0C (default seed/tlc). The meter only lexes: the builds
 # are what check that a checked function passes, so every counted file must
@@ -113,176 +122,58 @@ awk '
 /^m / { r = $0; sub(/^m /, "", r); printf "| `%s` | (module) | %s |\n", f, r; next }
 ' "$T/raw" > "$T/rows"
 if [ "$mode" = --rows ]; then cat "$T/rows"; exit 0; fi
-# The crypto lane's class (docs/TYPES_LEDGER.md, "Classes of the trusted
-# rows"): @trusted functions in src-tl/crypto and the rows outside it that
-# docs/trusted_classes.tsv gives lane crypto (byte loops and arithmetic
-# cores), by class (a crypto/ row missing from the tsv is "unclassified").
-awk -F'\t' '
-NR == FNR { if (FNR > 1 && $4 == "crypto") cls[$1 " " $2] = $3; next }
-{
-    split($0, q, sprintf("%c", 96))
-    k = q[2] " " q[4]
-    if (k in cls) c = cls[k]; else if (q[2] ~ /^src-tl\/crypto\//) c = "unclassified"; else next
-    N++; by[c]++
-}
-END {
-    s = ""
-    for (c in by) s = s " " c " " by[c]
-    printf "cryptolane %d functions:%s\n", N + 0, s
-}' docs/trusted_classes.tsv "$T/rows" > "$T/cryptolane"
 awk '
 function pct(a, b) { return b ? sprintf("%.1f%%", 100 * a / b) : "-" }
 /^F / { f = $2; g = ($3 == "G"); d = f; sub(/^src-tl\//, "", d); if (d ~ /\//) sub(/\/.*/, "", d); else d = "(top)"; next }
 /^C / && g { p[d] += $2; G += $2 }
 /^C / { c[d] += $2; t[d] += $4; l[d] += $6; C += $2; TT += $4; L += $6; next }
-/^[tm] / { tf[d]++; TF++; next }
-/^D / { dd[d] += $2; DD += $2; if ($3 == 1) { E++; ed[d]++ } next }
 END {
     N = C + TT + L
     printf "checked %d %s\ntrusted %d %s\nlegacy %d %s\ntotal %d\nproven %d %s (gen0 modules, in checked)\n", C, pct(C, N), TT, pct(TT, N), L, pct(L, N), N, G, pct(G, N)
     for (k in c) printf "dir %s checked %d trusted %d legacy %d (%s checked)%s\n", k, c[k], t[k], l[k], pct(c[k], c[k] + t[k] + l[k]), (p[k] ? sprintf(", proven %d", p[k]) : "") | "LC_ALL=C sort"
     close("LC_ALL=C sort")
-    # determinism (tl0c/det.tl): function lines of @deterministic files and
-    # functions, and the files that carry the @nondeterministic escape
-    printf "deterministic %d %s (escapes %d files)\n", DD, pct(DD, N), E
-    for (k in dd) if (dd[k] || ed[k]) printf "detdir %s deterministic %d of %d (%s)%s\n", k, dd[k], c[k] + t[k] + l[k], pct(dd[k], c[k] + t[k] + l[k]), (ed[k] ? sprintf(", escapes %d", ed[k]) : "") | "LC_ALL=C sort"
-    close("LC_ALL=C sort")
-    printf "detlines %d\n", DD
-    # the trusted base: @trusted functions (a @trusted module counts as one)
-    # and their function lines, per directory
-    printf "trusted functions %d, %d function lines (%s)\n", TF, TT, pct(TT, N)
-    for (k in t) if (t[k] || tf[k]) printf "trusteddir %s functions %d lines %d\n", k, tf[k], t[k] | "LC_ALL=C sort"
-    close("LC_ALL=C sort")
-    printf "trustedfns %d\ntrustedlines %d\n", TF, TT
     # the share in tenths of a percent, rounded down, for the ratchet
     printf "share %d\n", N ? int(1000 * C / N) : 0
 }' "$T/raw" > "$T/sum"
-grep -v '^share \|^detlines \|^trustedfns \|^trustedlines ' "$T/sum"
-clf=$(sed -n 's/^cryptolane \([0-9]*\) functions.*/\1/p' "$T/cryptolane")
-cll=$(sed -n 's/^trusteddir crypto functions [0-9]* lines \([0-9]*\)$/\1/p' "$T/sum")
-[ -n "$cll" ] || cll=0
-echo "crypto lane: $(sed 's/^cryptolane //' "$T/cryptolane"); src-tl/crypto trusted lines $cll"
-# Speed gates (docs/TYPES_LEDGER.md, "proofs to speed"): functions of
-# xe's files (src-tl/xe/*.tl, the leader's per-transaction path) whose
-# instruction count tl0c bounds on every build (@insns, tl0c/cost.tl: a
-# change that grows one past its budget does not compile) or that state an
-# assumed cost (@cost)
-sgates=$(cat src-tl/xe/*.tl | grep -c '@insns(\|@cost(' || :)
-xefns=$(cat src-tl/xe/*.tl | grep -c '^[^/]*\bfn [a-z_0-9]*(' || :)
-echo "speed gates: $sgates of $xefns xe/ functions with @insns or @cost"
-# the intrinsics the checker trusts: the registry's entries, or until it
-# exists the builtin symbols tl0c/lex.tl declares from S_EXIT to S_NW_LAST
-reg=src-tl/tl0c/intrinsics.tl
-if [ -f "$reg" ]; then
-    nint=$(grep -c '^// intrinsic ' "$reg" || :)
-    echo "trusted base: $nint intrinsics ($reg)"
-else
-    nint=$(awk '/^const S_EXIT = /{on=1} on && /^const S_[A-Z0-9_]* = [0-9]+;/{n++} /^const S_NW_LAST /{print n + 0; exit}' src-tl/tl0c/lex.tl)
-    echo "trusted base: $nint intrinsics (tl0c/lex.tl S_EXIT .. S_NW_LAST; no registry $reg yet)"
-fi
-# Refinement (docs/ARCHITECTURE.md, "Refinement"): every engine step
-# function (a function named on the "Refinement steps:" line, defined in a
-# file the "Refinement scope:" line covers) carries @refines(REF, ABS),
-# discharged by a refinement checker (src-tl/tests/refck_*.tl defines REF
-# and ABS, and its .run runs the check), or @unrefined("reason").
-awk '
-/^F / { f = $2; next }
-/^r / { print "R", f, $2, $3, $4; next }
-/^u / { r = $0; sub(/^u [^ ]+ /, "", r); print "U", f, $2, r; next }
-' "$T/raw" > "$T/refines"
-rscope=$(sed -n 's/^Refinement scope: \(.*\)$/\1/p' "$doc" | head -1)
-rsteps=$(sed -n 's/^Refinement steps: \(.*\)$/\1/p' "$doc" | head -1)
-: > "$T/steps"
-if [ -n "$rsteps" ]; then
-    rre=$(echo $rsteps | tr ' ' '|')
-    while read -r f; do
-        in=0
-        for p in $rscope; do case $f in "$p"*) in=1 ;; esac; done
-        [ $in = 1 ] || continue
-        grep -oE "(^|[ )])fn ($rre)\(" "$f" | sed 's/.*fn \([A-Za-z0-9_]*\)(/\1/' | LC_ALL=C sort -u | sed "s|^|$f |" >> "$T/steps" || :
-    done < "$T/files"
-fi
-# the checkers' functions, where REF and ABS must be defined
-cat src-tl/tests/refck_*.tl 2> /dev/null | grep -oE '(^|[ )])fn [A-Za-z0-9_]+\(' | sed 's/.*fn \([A-Za-z0-9_]*\)(/\1/' | LC_ALL=C sort -u > "$T/rfns" || :
-awk -v steps="$T/steps" -v fns="$T/rfns" '
-BEGIN { while ((getline l < fns) > 0) have[l] = 1
-        while ((getline l < steps) > 0) { split(l, a, " "); st[a[1] " " a[2]] = 1; ns++ } }
-$1 == "R" { nr++; k = $2 " " $3; if (k in st) { sr++; done[k] = 1 }
-            if (!($4 in have) || ($5 != "-" && !($5 in have))) printf "%s %s: @refines(%s, %s) names no refinement checker function (src-tl/tests/refck_*.tl)\n", $2, $3, $4, $5 > "/dev/stderr" }
-$1 == "U" { nu++; k = $2 " " $3; if (k in st) { su++; done[k] = 1 } }
-END {
-    for (k in st) if (!(k in done)) { na++; printf "unannotated %s\n", k }
-    printf "refines %d of %d engine step functions (%s), unrefined %d, unannotated %d; @refines anywhere %d, @unrefined anywhere %d\n", sr, ns, ns ? sprintf("%.1f%%", 100 * sr / ns) : "-", su, na, nr, nu
-}' "$T/refines" > "$T/rsum" 2> "$T/rbad"
-grep '^refines ' "$T/rsum" || :
+grep -v '^share ' "$T/sum"
 echo "trusted functions: $(wc -l < "$T/rows")"
 cat "$T/rows"
-[ "$mode" = --check ] || exit 0
+ok=0
+# The class meters, one file each (scripts/meter.d/NAME.sh; see the top)
+: > "$T/meters"
+for p in scripts/meter.d/*.sh; do
+    [ -f "$p" ] || continue
+    n=$(basename "$p" .sh)
+    if ! METER_DIR=$T TL0C=$tlc sh "$p" > "$T/m.$n" 2> "$T/m.$n.err"; then
+        echo "meter: FAIL: $p failed: $(head -c 300 "$T/m.$n.err")" >&2
+        ok=1
+    fi
+    grep -v '^meter ' "$T/m.$n" || :
+    if grep -Eq '^meter [a-z0-9_]+ [0-9]+ ' "$T/m.$n"; then
+        grep -E '^meter [a-z0-9_]+ [0-9]+ ' "$T/m.$n" >> "$T/meters"
+    else
+        echo "meter: FAIL: $p printed no 'meter NAME VALUE UNIT' line" >&2
+        ok=1
+    fi
+done
 share=$(sed -n 's/^share //p' "$T/sum")
 want=$(sed -n 's/^Ratchet: checked >= \([0-9]*\)\.\([0-9]\)% .*/\1\2/p' "$doc" | head -1)
 # in tenths, without leading zeros (0.9% is 9, not octal 09)
 want=$(echo "$want" | sed 's/^0*\([0-9]\)/\1/')
-[ -n "$want" ] || { echo "meter: FAIL: no 'Ratchet: checked >= X.Y% ...' line in $doc" >&2; exit 1; }
-ok=0
-if [ "$share" -lt "$want" ]; then
+cst=ok
+if [ -z "$want" ]; then
+    echo "meter: FAIL: no 'Ratchet: checked >= X.Y% ...' line in $doc" >&2
+    want=0 cst=FAIL ok=1
+elif [ "$share" -lt "$want" ]; then
     echo "meter: FAIL: checked share $((share / 10)).$((share % 10))% is below the ratchet's $((want / 10)).$((want % 10))% ($doc): check the new code, or lower the ratchet there with a reason" >&2
-    ok=1
-fi
-# the determinism ratchet: deterministic function lines may not drop
-dwant=$(sed -n 's/^Determinism ratchet: deterministic >= \([0-9]*\) function lines.*/\1/p' "$doc" | head -1)
-dhave=$(sed -n 's/^detlines //p' "$T/sum")
-if [ -n "$dwant" ] && [ "$dhave" -lt "$dwant" ]; then
-    echo "meter: FAIL: deterministic function lines $dhave are below the determinism ratchet's $dwant ($doc): mark the code @deterministic again, or lower the ratchet there with a reason" >&2
-    ok=1
-fi
-# the trusted ratchet: @trusted functions and their lines may not rise
-tfn=$(sed -n 's/^trustedfns //p' "$T/sum")
-tln=$(sed -n 's/^trustedlines //p' "$T/sum")
-twf=$(sed -n 's/^Trusted ratchet: trusted <= \([0-9]*\) functions and <= \([0-9]*\) function lines.*/\1/p' "$doc" | head -1)
-twl=$(sed -n 's/^Trusted ratchet: trusted <= \([0-9]*\) functions and <= \([0-9]*\) function lines.*/\2/p' "$doc" | head -1)
-if [ -z "$twf" ] || [ -z "$twl" ]; then
-    echo "meter: FAIL: no 'Trusted ratchet: trusted <= F functions and <= L function lines ...' line in $doc" >&2
-    ok=1
-elif [ "$tfn" -gt "$twf" ] || [ "$tln" -gt "$twl" ]; then
-    echo "meter: FAIL: $tfn @trusted functions, $tln function lines, above the trusted ratchet's $twf and $twl ($doc): check the new code instead (a region, span or contract the checker proves), or raise the ratchet there with a reason" >&2
-    ok=1
-elif [ "$tfn" -lt "$twf" ] || [ "$tln" -lt "$twl" ]; then
-    echo "meter: note: $tfn @trusted functions, $tln function lines, below the trusted ratchet's $twf and $twl: lower it in $doc"
-fi
-iwant=$(sed -n 's/^Trusted base ratchet: intrinsics <= \([0-9]*\).*/\1/p' "$doc" | head -1)
-if [ -z "$iwant" ]; then
-    echo "meter: FAIL: no 'Trusted base ratchet: intrinsics <= N ...' line in $doc" >&2
-    ok=1
-elif [ "$nint" -gt "$iwant" ]; then
-    echo "meter: FAIL: $nint intrinsics in the trusted base, above the ratchet's $iwant ($doc): each new one needs its spec and differential test in the registry, and the ratchet raised there with a reason" >&2
-    ok=1
-elif [ "$nint" -lt "$iwant" ]; then
-    echo "meter: note: $nint intrinsics, below the trusted base ratchet's $iwant: lower it in $doc"
-fi
-# the crypto lane's ratchet: its @trusted functions and src-tl/crypto's
-# trusted function lines may only go down
-cwf=$(sed -n 's/^Crypto lane ratchet: trusted <= \([0-9]*\) functions and src-tl\/crypto <= \([0-9]*\) function lines.*/\1/p' "$doc" | head -1)
-cwl=$(sed -n 's/^Crypto lane ratchet: trusted <= \([0-9]*\) functions and src-tl\/crypto <= \([0-9]*\) function lines.*/\2/p' "$doc" | head -1)
-if [ -z "$cwf" ] || [ -z "$cwl" ]; then
-    echo "meter: FAIL: no 'Crypto lane ratchet: trusted <= F functions and src-tl/crypto <= L function lines ...' line in $doc" >&2
-    ok=1
-elif [ "$clf" -gt "$cwf" ] || [ "$cll" -gt "$cwl" ]; then
-    echo "meter: FAIL: the crypto lane has $clf @trusted functions and src-tl/crypto $cll trusted function lines, above the ratchet's $cwf and $cwl ($doc): prove the new code (spans, limb ranges, JIT entry declarations), or raise the ratchet there with a reason" >&2
-    ok=1
-elif [ "$clf" -lt "$cwf" ] || [ "$cll" -lt "$cwl" ]; then
-    echo "meter: note: the crypto lane has $clf @trusted functions, src-tl/crypto $cll trusted lines, below the ratchet's $cwf and $cwl: lower it in $doc"
-fi
-# the speed-gate ratchet: xe/ functions with a static budget may not drop
-swant=$(sed -n 's/^Speed-gate ratchet: xe\/ functions with @insns or @cost >= \([0-9]*\).*/\1/p' "$doc" | head -1)
-if [ -n "$swant" ] && [ "$sgates" -lt "$swant" ]; then
-    echo "meter: FAIL: $sgates xe/ functions carry @insns or @cost, below the speed-gate ratchet's $swant ($doc): budget the function again, or lower the ratchet there with a reason" >&2
-    ok=1
+    cst=FAIL ok=1
 fi
 sed -n '/<!-- trusted:begin -->/,/<!-- trusted:end -->/p' "$doc" | grep '^| `' > "$T/doc_rows" || :
+tst=ok
 if ! cmp -s "$T/rows" "$T/doc_rows"; then
     echo "meter: FAIL: the @trusted functions differ from $doc's trusted table (< source, > doc):" >&2
     diff "$T/rows" "$T/doc_rows" >&2 || :
-    ok=1
+    tst=FAIL ok=1
 fi
 # The legacy ratchet: every .tl file under src-tl/ (tests and bench
 # included) that still carries @legacy; counts, and the count may only go
@@ -294,47 +185,47 @@ wct=$(sed -n 's/^Ratchet: constant time >= \([0-9]*\) .*/\1/p' "$doc" | head -1)
 [ -n "$wct" ] || { echo "meter: FAIL: no 'Ratchet: constant time >= N ...' line in $doc" >&2; exit 1; }
 echo "meter: constant time: >= $wct secret-handling functions proven at source and x86 (tests/crypto/ctlint/run.sh)"
 wleg=$(sed -n 's/^Ratchet: legacy files <= \([0-9]*\) .*/\1/p' "$doc" | head -1)
+lst=ok
 if [ -z "$wleg" ]; then
     echo "meter: FAIL: no 'Ratchet: legacy files <= N ...' line in $doc" >&2
-    ok=1
+    wleg=- lst=FAIL ok=1
 elif [ "$nleg" -gt "$wleg" ]; then
     echo "meter: FAIL: $nleg src-tl files carry @legacy;, above the ratchet's $wleg ($doc): check the file instead (remove @legacy; and fix what check0 reports)" >&2
-    ok=1
+    lst=FAIL ok=1
 elif [ "$nleg" -lt "$wleg" ]; then
     echo "meter: note: $nleg @legacy; files, below the ratchet's $wleg: lower it in $doc"
 fi
-# The refinement ratchet: every engine step function in scope carries
-# @refines or @unrefined, every @refines names a checker's REF and ABS,
-# the doc's refinement table lists the @refines functions, and their number
-# in scope may only grow ("Refinement ratchet: refines >= N ...").
-if [ -n "$rsteps" ]; then
-    rok=0
-    if grep -q '^unannotated ' "$T/rsum"; then
-        echo "meter: FAIL: engine step functions without @refines(REF, ABS) or @unrefined(\"reason\") ($doc, Refinement):" >&2
-        sed -n 's/^unannotated /  /p' "$T/rsum" >&2
-        rok=1
+# Each class meter against its ratchet line, "<Word> ratchet: NAME >= N"
+# (or <= N), anywhere in the doc; every ratchet line names a meter.
+grep -E '^[A-Z][A-Za-z -]* ratchet: [a-z0-9_]+ (>=|<=) [0-9]+' "$doc" | sed -E 's/^[A-Z][A-Za-z -]* ratchet: ([a-z0-9_]+) (>=|<=) ([0-9]+).*/\1 \2 \3/' > "$T/ratchets" || :
+: > "$T/mst"
+while read -r _ name val unit note; do
+    op=$(awk -v n="$name" '$1 == n { print $2; exit }' "$T/ratchets")
+    lim=$(awk -v n="$name" '$1 == n { print $3; exit }' "$T/ratchets")
+    st=ok r="$op $lim"
+    if [ -z "$op" ]; then
+        echo "meter: FAIL: meter $name has no '<Word> ratchet: $name >= N' line in $doc" >&2
+        st=FAIL ok=1 r=none
+    elif { [ "$op" = '>=' ] && [ "$val" -lt "$lim" ]; } || { [ "$op" = '<=' ] && [ "$val" -gt "$lim" ]; }; then
+        echo "meter: FAIL: $name $val $unit is not $op the ratchet's $lim ($doc): restore it, or change the ratchet there with a reason" >&2
+        st=FAIL ok=1
+    elif [ "$val" != "$lim" ]; then
+        st="ok, can move to $val"
     fi
-    if [ -s "$T/rbad" ]; then
-        echo "meter: FAIL: refinement:" >&2
-        cat "$T/rbad" >&2
-        rok=1
+    printf '%s\t%s %s\t%s\t%s\t%s\n' "$name" "$val" "$unit" "$r" "$st" "$note" >> "$T/mst"
+done < "$T/meters"
+while read -r name _ _; do
+    if ! awk -v n="$name" '$2 == n { f = 1 } END { exit !f }' "$T/meters"; then
+        echo "meter: FAIL: $doc has a ratchet for meter $name, but no scripts/meter.d plugin prints it" >&2
+        ok=1
     fi
-    rhave=$(sed -n 's/^refines \([0-9]*\) of .*/\1/p' "$T/rsum")
-    rwant=$(sed -n 's/^Refinement ratchet: refines >= \([0-9]*\) .*/\1/p' "$doc" | head -1)
-    if [ -n "$rwant" ] && [ "$rhave" -lt "$rwant" ]; then
-        echo "meter: FAIL: $rhave engine step functions carry @refines, below the refinement ratchet's $rwant ($doc)" >&2
-        rok=1
-    fi
-    awk '$1 == "R" { printf "| `%s` | `%s` | `%s` | `%s` |\n", $2, $3, $4, $5 }' "$T/refines" > "$T/rrows"
-    sed -n '/<!-- refines:begin -->/,/<!-- refines:end -->/p' "$doc" | grep '^| `' > "$T/doc_rrows" || :
-    if ! cmp -s "$T/rrows" "$T/doc_rrows"; then
-        echo "meter: FAIL: the @refines functions differ from $doc's refinement table (< source, > doc):" >&2
-        diff "$T/rrows" "$T/doc_rrows" >&2 || :
-        rok=1
-    fi
-    [ $rok = 0 ] && echo "meter: ok: refines $rhave >= ${rwant:-0} engine step functions, none unannotated, refinement table current"
-    [ $rok = 0 ] || ok=1
-fi
-[ $ok = 0 ] && echo "meter: ok: $nleg @legacy; files <= $wleg"
-[ $ok = 0 ] && echo "meter: ok: checked $((share / 10)).$((share % 10))% >= $((want / 10)).$((want % 10))%, deterministic $dhave >= ${dwant:-0} lines, trusted $tfn <= $twf functions, $tln <= $twl lines, intrinsics $nint <= $iwant, speed gates $sgates >= ${swant:-0}, trusted table current"
+done < "$T/ratchets"
+# The summary: one line a meter (name, value, ratchet, status, note)
+echo "meters:"
+printf '  %-16s %-18s %-12s %s\n' checked "$((share / 10)).$((share % 10))%" ">= $((want / 10)).$((want % 10))%" "$cst"
+printf '  %-16s %-18s %-12s %s\n' legacy "$nleg files" "<= $wleg" "$lst"
+printf '  %-16s %-18s %-12s %s\n' trusted "$(wc -l < "$T/rows") functions" "= table" "$tst"
+awk -F '\t' '{ printf "  %-16s %-18s %-12s %s%s\n", $1, $2, $3, $4, ($5 != "" ? " (" $5 ")" : "") }' "$T/mst"
+[ "$mode" = --check ] || exit 0
+[ $ok = 0 ] && echo "meter: ok: every meter at or past its ratchet, trusted table current"
 exit $ok
