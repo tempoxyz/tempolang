@@ -64,6 +64,10 @@ var xsv_st: [XsvSt; XSV_N];           // XsvSt.Free / XsvSt.Ready / XsvSt.Out
 var xsv_try: [u64; XSV_N];            // retries so far
 var xsv_free: [u64; XSV_N];           // the free refs (a stack)
 var xsv_nfree: u64;
+// the stack's low-water depth: entries below it were never popped, so they
+// still hold their first value XSV_N - 1 - j, which is not written out
+// (the stack's pages are touched only as deep as refs go out)
+var xsv_lo: u64;
 var xsv_q: [u64; XSV_N];              // the ready queue (a ring of refs)
 var xsv_qh: u64;                     // its head and tail positions (mod XSV_N)
 var xsv_qt: u64;
@@ -89,11 +93,7 @@ var xsv_n_snd: u64;                  // v0: senders the feed found
         xsv_rawa = nd_mmap(XSV_RAWB);
     }
     nd_pool_note(xsv_rawa, XSV_RAWB, ND_P_XSV_RAWA);
-    let i = 0;
-    while i < XSV_N fuel XSV_N {
-        xsv_free[i] = XSV_N - 1 - i;
-        i = i + 1;
-    }
+    xsv_lo = XSV_N;
     xsv_nfree = XSV_N;
     return 0;
 }
@@ -171,7 +171,13 @@ fn xsv_alloc() -> u64 {
     if n == 0 || n > XSV_N {
         return XSV_NONE;
     }
-    let r = xsv_free[n - 1];
+    let j = n - 1;
+    let r = XSV_N - 1 - j;
+    if j < xsv_lo {
+        xsv_lo = j;
+    } else {
+        r = xsv_free[j];
+    }
     if r >= XSV_N {
         rt_fatal(70);
         return XSV_NONE;
