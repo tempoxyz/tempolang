@@ -1635,7 +1635,11 @@ var md_oncon: u64;               // contention is checked
                 } else {
                     md_escape(v, p, line);
                 }
-                md_con_into(v, md_rmv[s], line);
+                // an @atomic accessor's declared result is its claim (an
+                // owned slice of shared memory is uncontended to its owner)
+                if md_atomic_cur() == 0 || (md_rmd[s] & MDD_CON) == 0 {
+                    md_con_into(v, md_rmv[s], line);
+                }
             } else if md_isl[c] == 0 && gv_def[c] {
                 let eq = md_assign_eq(t);
                 if un_tp(t + 1, P_LS) && md_vmode[c] != 0 {
@@ -2700,10 +2704,35 @@ var md_nzsite: u64;
     return 0;
 }
 
-// 196 for function i at line l (the site, or the call that reaches one); in
-// check0 also the function's own line, so a report names both.
+// 196 for function i at line l (the site, or the call that reaches one);
+// tlc check0 lists every such site of the function, not only the first.
 @total fn md_za_fail(i: u64, l: u64) -> u64 {
     sf_viol(196, l);
+    if sf_rep == 0 {
+        return 0;
+    }
+    let strict = md_fza[md_fs(i)] == 2;
+    let bs = md_bs(i);
+    let be = md_be(i);
+    let t = bs;
+    while t < be fuel MAX_TOK {
+        if md_isid(t) && un_tp(t + 1, P_LP) && (t == 0 || un_tp(t - 1, P_DOT) == 0) && md_line(t) != l {
+            let s = md_sym(t);
+            let a = md_za_site(t);
+            if a == 0 && sf_user(s) {
+                let c = sf_fn_of(s);
+                if strict {
+                    a = md_zs[c];
+                } else {
+                    a = md_zr[c] && md_noret(c) == 0;
+                }
+            }
+            if a && (strict || md_exit_path(i, t) == 0) {
+                sf_viol(196, md_line(t));
+            }
+        }
+        t = t + 1;
+    }
     return 0;
 }
 
@@ -2763,6 +2792,34 @@ var md_nzsite: u64;
         return 0;
     }
     return ((md_gmask[s] >> k) & 1) != 0;
+}
+
+// The token after the argument at t (its "," or ")"): an erased one.
+@total fn md_arg_skip(t: u64) -> u64 {
+    return md_arg_end(t, MD_TOK16);
+}
+
+// At t, after a let's "=": "ghost(e);" gives the token after its ";" (the
+// code generator skips the let), else 0.
+@total fn md_ghost_end(t: u64) -> u64 {
+    if t >= MD_TOK16 || md_isw(t, MW_GHOST) == 0 || un_tp(t + 1, P_LP) == 0 {
+        return 0;
+    }
+    let r = md_match(t + 1);
+    if un_tp(r + 1, P_SEMI) == 0 {
+        fail_at(197, md_line(t));
+    }
+    return r + 2;
+}
+
+// Whether a call of n is the ghost(e) marker, not a function of the
+// program (the checker values it as e).
+@total fn md_ghost_fn(n: u64) -> u64 {
+    let w = md_w[MW_GHOST];
+    if w == 0 || n >= SYM_CAP || n != w - 1 {
+        return 0;
+    }
+    return sf_user(n) == 0;
 }
 
 // The real argument count of a call to s (the code generator's).

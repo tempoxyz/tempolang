@@ -150,7 +150,7 @@ var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
 const SF_WBUF = 320;     // sf_words's bytes
-var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ";
+var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost ";
 // @modifies_assumed("reason") per function symbol, and the pending one: the
 // function's call2 sites run generated code assumed to store no tl0 global
 // (tests/jit_stores checks the generated code; scripts/scorecard.sh counts
@@ -725,8 +725,8 @@ fn sf_attrs() -> u64 {
             // @deterministic, @nondeterministic("r"), @commutative,
             // @keyed(K), @sorts: tl0c/det.tl
             dt_attr(w);
-        } else if w >= 37 && w <= 39 {
-            // @mode(...), @atomic, @zero_alloc: tl0c/modes.tl
+        } else if w >= 37 && w <= 40 {
+            // @mode(...), @atomic, @zero_alloc, @ghost(...): tl0c/modes.tl
             md_attr(w - 37);
         }
     }
@@ -5367,6 +5367,8 @@ fn sf_call(n: u64) -> u64 {
             sf_pre_site(j, base, na, line);
         }
         sf_pv_cvisit(at);
+        // refined parameters (tl0c/modes.tl): proven at every call (198)
+        md_ty_site(j, base, na, line);
         rg_call(j, base, na, line);
         sf_pvat = MAX_TOK;
         sf_gd_call(j, base, na, sf_csub(at, 2));
@@ -5452,6 +5454,15 @@ fn sf_call(n: u64) -> u64 {
     }
     // Word facts (tl0c/ensures.tl).
     es_mbuiltin(n, base, na);
+    if na == 1 && md_ghost_fn(n) {
+        // ghost(e) is e to the proofs (tl0c/modes.tl): a ghost let's value
+        // feeds a @pre as a ghost argument
+        if base >= SF_ARGS {
+            fail_at(1, 0);
+        }
+        sf_rlo = sf_asl[base];
+        sf_rhi = sf_ash[base];
+    }
     if n == S_ARENA || n == S_MMAP {
         // The arena is one hint-less mmap and arena_alloc traps past its
         // end, so an arena address is below SF_ADDR_TOP (2^47): a var with
@@ -7554,6 +7565,8 @@ fn sf_walk(i: u64) -> u64 {
         }
         sf_assume(ps, pe, 1);
     }
+    // refined parameters (tl0c/modes.tl) hold on entry
+    sf_md_refine(i, s);
     let cm = sf_nlg;
     cy_reset();
     sf_cy_keep(cm);
@@ -8040,6 +8053,27 @@ fn sf_check() -> u64 {
     // refinements (tl0c/modes.tl)
     md_check();
     sf_passes();
+    return 0;
+}
+
+// Function i's (symbol s's) refined parameters: in their type's bounds on
+// entry, as @pre's conjuncts are (every caller proved them, 198).
+fn sf_md_refine(i: u64, s: u64) -> u64 {
+    if md_fref[s] == 0 {
+        return 0;
+    }
+    let np = md_params(i);
+    let k = 0;
+    while k < np && k < 256 fuel 256 {
+        let h = md_ty_hi1(s, k);
+        if h != 0 {
+            let p = md_psym[k];
+            sf_constrain(p, P_LE, h - 1, h - 1);
+            let lo = md_ty_lo(s, k);
+            sf_constrain(p, P_GE, lo, lo);
+        }
+        k = k + 1;
+    }
     return 0;
 }
 
