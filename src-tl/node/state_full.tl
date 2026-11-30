@@ -79,7 +79,10 @@ const SF_REC = 240;           // kind, rec, before (nonce, exists, balance 32, c
 const SF_SIDE = 112;          // one side of a record
 const SF_POOL = 4294967296;   // record pool bytes (mmap, touched as used)
 const SF_SET = 8388608;       // capture set cells (>= 2 * journal cap)
-const SF_SET_B = 67108864;    // 8 * SF_SET: bytes of each capture set mapping
+const SF_SET_B = 67108864;    // 8 * SF_SET: bytes of one capture set buffer
+const SF_SETS = 2;            // buffers (sf_set_epoch takes them in turn)
+const SF_SET2 = 16777216;     // SF_SETS * SF_SET: cells of each capture set mapping
+const SF_SET2_B = 134217728;  // 8 * SF_SET2: its bytes
 const SF_RECS = 17895697;     // SF_POOL / SF_REC: the records the pool holds
 const SF_ITER = 1099511627776; // 2^40: the bound of loops over a file or a write set
 
@@ -102,6 +105,17 @@ var sf_open_par: u64;
 var sf_hb: [u8; 32];          // the committed head's digest
 var sf_set_key: u64;          // capture set: record pointers
 var sf_set_ep: u64;           // capture set: epoch of each cell
+// The capture set is two buffers of SF_SET cells, the second at cell
+// SF_SET of each mapping, taken in turn by each new epoch (sf_set_epoch):
+// the one before the current epoch's stays whole, so the lazy head's
+// readers can test the records of the overlays the last two ovl_seal calls
+// made (sf_lz_clean: a block sealed on one sealed just before).
+var sf_set_b: u64;            // the current buffer
+var sf_set_c: u64;            // and its first cell (SF_SET * sf_set_b)
+var sf_sb_ep: [u64; SF_SETS]; // a buffer's newest epoch
+var sf_sb_m: [u64; SF_SETS];  // its cells - 1 then (sf_set_m)
+var sf_sb_ov: [u64; SF_SETS]; // the overlay whose ovl_seal filled it then (SF_NONE: none)
+var sf_ov_ep: [u64; SF_OV_MAX]; // an overlay's capture-set epoch (its ovl_seal's)
 var sf_epoch: u64;
 unitless sf_epoch "the capture set's generation counter, each cell stamped with it; not a consensus epoch";
 var sf_applied: u64;          // records written by switches (stats)
@@ -135,18 +149,17 @@ var sf_n_tclean: u64;         // positionings that kept the root (stats)
 // the head is due: ovl_settle positions the state at it before anything
 // reads it outside a block: an account or slot read (bk_state_home_a /
 // bk_state_home_s, which skip it when the key is not among the records of
-// the one overlay above the head, sf_lz_clean), a block begun on the head
+// the overlays above the head, sf_lz_clean), a block begun on the head
 // (bk_state_begin_block), the history (sfh_goto) and the head's roots and
 // tries (node/rpc_proof_full.tl pf_ready). ovl_open, ovl_home and
 // ovl_commit position eagerly and end it. tests/refck_state.tl reads the
-// head lazily after every step (its canary 8: a reader that never settles).
+// head lazily after every step (its canary 8: a reader that never settles;
+// 9: one that tests only the top of two lazy overlays).
 var sf_lazy: u64;
 // sf_lazy for node/state_api.tl's readers (every backend declares it; only
 // this one sets it)
 var bk_home_due: u64;
 unitless bk_home_due "a 0/1 switch: the head's state is lazy, not a count";
-var sf_lz_ov: u64;            // the overlay the last ovl_seal made
-var sf_lz_ep: u64;            // and the capture set's epoch it left (sf_epoch)
 var sf_n_lazy: u64;           // lazy homes that left records applied (stats)
 var sf_n_settle: u64;         // of the reads while lazy, those that positioned the head
 var sf_n_lzskip: u64;         // and those whose key no lazy record holds
@@ -180,15 +193,17 @@ var sf_n_lzskip: u64;         // and those whose key no lazy record holds
     if_root_here = sr3_cfg();
     sf_pool = nd_mmap(SF_POOL);
     nd_pool_note(sf_pool, SF_POOL, ND_P_SF_POOL);
-    sf_set_key = nd_mmap(SF_SET_B);
-    nd_pool_note(sf_set_key, SF_SET_B, ND_P_SF_SET_KEY);
-    sf_set_ep = nd_mmap(SF_SET_B);
-    nd_pool_note(sf_set_ep, SF_SET_B, ND_P_SF_SET_EP);
+    sf_set_key = nd_mmap(SF_SET2_B);
+    nd_pool_note(sf_set_key, SF_SET2_B, ND_P_SF_SET_KEY);
+    sf_set_ep = nd_mmap(SF_SET2_B);
+    nd_pool_note(sf_set_ep, SF_SET2_B, ND_P_SF_SET_EP);
+    sf_sb_ov[0] = SF_NONE;
+    sf_sb_ov[1] = SF_NONE;
     // only the committer's bk_state_commit and ovl_seal touch the capture
     // set: the TL_PAR workers' forks leave it out, so its pages stay
     // writable (no copy-on-write fault per random cell)
-    mm_fork_add(sf_set_key, SF_SET_B);
-    mm_fork_add(sf_set_ep, SF_SET_B);
+    mm_fork_add(sf_set_key, SF_SET2_B);
+    mm_fork_add(sf_set_ep, SF_SET2_B);
     sf_gen = 1;
     sf_ready = 1;
     return 0;
@@ -553,13 +568,16 @@ fn sf_undirty() -> u64 {
     return IfRes.Ok;
 }
 
-// A new capture-set epoch for n journal entries: its cells are the first
-// power of two at least twice n (at least 4096, at most SF_SET), so a
-// block touches a few MB of the table rather than faulting in and missing
-// on all of it.
+// A new capture-set epoch for n journal entries, in the other buffer: its
+// cells are the first power of two at least twice n (at least 4096, at
+// most SF_SET), so a block touches a few MB of the table rather than
+// faulting in and missing on all of it.
 @range(SF_SET - 1) var sf_set_m: u64;
 fn sf_set_epoch(n: u64) -> u64 {
     sf_epoch = wadd(sf_epoch, 1);
+    let b = 1 - (sf_set_b & 1);
+    sf_set_b = b;
+    sf_set_c = SF_SET * b;
     let m = 4096;
     let i = 0;
     while i < 11 && m < SF_SET && m / 2 < n fuel 11 {
@@ -570,6 +588,9 @@ fn sf_set_epoch(n: u64) -> u64 {
         m = SF_SET;
     }
     sf_set_m = m - 1;
+    sf_sb_ep[b] = sf_epoch;
+    sf_sb_m[b] = m - 1;
+    sf_sb_ov[b] = SF_NONE;
     return 0;
 }
 unitless sf_set_epoch "starts a new generation of the capture set's cells and returns 0; that generation is not a consensus epoch";
@@ -580,10 +601,11 @@ fn sf_set_add(e: u64) -> u64 {
         exit(91);
     }
     let m = sf_set_m;
+    let c = sf_set_c;
     let h = (wmul(e >> 3, 0x9E3779B97F4A7C15) >> 40) & m;
     let n = 0;
     while n <= m fuel SF_SET {
-        let q = 8 * h;
+        let q = 8 * ((c + h) & (SF_SET2 - 1));
         if load64(sf_set_ep + q) != sf_epoch {
             store64(sf_set_ep + q, sf_epoch);
             store64(sf_set_key + q, e);
@@ -676,8 +698,9 @@ fn sf_set_add(e: u64) -> u64 {
     sf_path[dp] = slot;
     sf_depth = dp + 1;
     sf_open = 0;
-    sf_lz_ov = slot;
-    sf_lz_ep = sf_epoch;
+    // this seal's capture set holds every record the overlay has
+    sf_ov_ep[slot] = sf_epoch;
+    sf_sb_ov[sf_set_b & 1] = slot;
     // without a root the tries stay where they were (sf_tpos, still live)
     if tok == 1 { sf_tpos = slot + 2; sf_tgen = st_tgen; }
     if sf_ml != 0 && sf_mlbuf != 0 {
@@ -988,40 +1011,71 @@ fn ovl_settle() -> u64 {
 }
 
 // 1 when table record e (an account or slot record pointer) holds the
-// head's value though the head is lazy: one overlay is applied, the one
-// the last ovl_seal made, and its capture set (still the current epoch)
-// does not hold e, so no record of it wrote e. 0 when it may not.
+// head's value though the head is lazy: no overlay on sf_path wrote e.
+// Each must be one whose capture set is still whole in a buffer (its
+// ovl_seal filled it and no later epoch took that buffer: the last two
+// seals' overlays, as a block sealed on the block sealed just before
+// leaves them) and must not hold e. 0 when one may have written it.
 fn sf_lz_clean(e: u64) -> u64 {
-    if sf_depth != 1 || sf_path[0] != sf_lz_ov || sf_epoch != sf_lz_ep || sf_set_key == 0 || sf_set_ep == 0 {
+    if sf_depth > SF_SETS || sf_set_key == 0 || sf_set_ep == 0 {
         return 0;
     }
-    let m = sf_set_m;
+    let d = 0;
+    if tsf_top() == 1 && sf_depth > 0 {
+        d = sf_depth - 1;
+    }
+    while d < sf_depth && d < SF_SETS fuel SF_SETS {
+        let o = sf_path[d];
+        let b = 0;
+        if sf_sb_ov[0] != o || sf_ov_ep[o] == 0 || sf_sb_ep[0] != sf_ov_ep[o] {
+            b = 1;
+            if sf_sb_ov[1] != o || sf_ov_ep[o] == 0 || sf_sb_ep[1] != sf_ov_ep[o] {
+                return 0;
+            }
+        }
+        if sf_set_has(b, e) == 1 {
+            return 0;
+        }
+        d = d + 1;
+    }
+    return 1;
+}
+
+// 1 when buffer b's newest epoch holds record pointer e (sf_set_add's
+// probe, read only; a full probe answers 1).
+@pre(b < SF_SETS) fn sf_set_has(b: u64, e: u64) -> u64 {
+    if sf_set_key == 0 || sf_set_ep == 0 {
+        return 1;
+    }
+    let m = sf_sb_m[b] & (SF_SET - 1);
+    let ep = sf_sb_ep[b];
+    let c = SF_SET * b;
     let h = (wmul(e >> 3, 0x9E3779B97F4A7C15) >> 40) & m;
     let n = 0;
     while n <= m fuel SF_SET {
-        let q = 8 * h;
-        if load64(sf_set_ep + q) != sf_epoch {
-            return 1;
+        let q = 8 * ((c + h) & (SF_SET2 - 1));
+        if load64(sf_set_ep + q) != ep {
+            return 0;
         }
         if load64(sf_set_key + q) == e {
-            return 0;
+            return 1;
         }
         h = (h + 1) & m;
         n = n + 1;
     }
-    return 0;
+    return 1;
 }
 
 // node/state_api.tl's account readers while the head is lazy: addr20's
 // account at the head (whole 1: its storage too, bk_state_has_storage).
-// An account with no record, or whose record the lazy overlay did not
-// write, reads the same as at the head (records are never removed: a
+// An account with no record, or whose record no lazy overlay wrote
+// (sf_lz_clean), reads the same as at the head (records are never removed: a
 // destroy clears one); else the head is positioned.
 @span(addr20, 20) fn bk_state_home_a(addr20: u64, whole: u64) -> u64 {
     if sf_lazy == 0 || tsf_lazy() == 1 {
         return 0;
     }
-    if whole == 0 && sf_depth == 1 && st_fetch == 0 {
+    if whole == 0 && st_fetch == 0 {
         let a = st_aget(addr20);
         if a == 0 || sf_lz_clean(a) == 1 {
             sf_n_lzskip = wadd(sf_n_lzskip, 1);
@@ -1037,7 +1091,7 @@ fn sf_lz_clean(e: u64) -> u64 {
     if sf_lazy == 0 || tsf_lazy() == 1 {
         return 0;
     }
-    if sf_depth == 1 && st_fetch == 0 {
+    if st_fetch == 0 {
         let a = st_aget(addr20);
         let s = 0;
         if a != 0 {
