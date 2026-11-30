@@ -296,30 +296,32 @@ const XO_J_NTCPY = 64;
 const XO_J_NTLEN = 40;
 var xo_jit: u64;
 
+// The page is mapped in a guarded block (if xo_jit == 0, tl0c's run-phase
+// rule 61), once: a caller on a block path (r3's wakes, xe's waits) maps
+// nothing once a start made it.
 @trusted("raw mmap(2) of one 4096-byte private page, 104 constant code bytes stored into its first 104, then mprotect(2) to read+exec; the page's address goes to xo_jit, which only this function sets") fn xo_jit_init() -> u64 {
-    if xo_jit != 0 {
-        return xo_jit;
+    if xo_jit == 0 {
+        let p = mmap(4096);
+        store64(p, 0xe2c148310fe8ae0f);
+        store64(p + 8, 0x909090c3d0094820);
+        store64(p + 16, 0x9090909090c390f3);
+        store64(p + 24, 0x9090909090909090);
+        store64(p + 32, 0x90909090c3f0ae0f);
+        store64(p + 40, 0x9090909090909090);
+        store64(p + 48, 0x90909090c3f8ae0f);
+        store64(p + 56, 0x9090909090909090);
+        // mov rdx, [rdi+16]; mov rsi, [rdi+8]; mov rdi, [rdi]
+        // loop: cmp rdx, 8; jb done; mov rax, [rsi]; movnti [rdi], rax;
+        // add rsi, 8; add rdi, 8; sub rdx, 8; jmp loop; done: ret
+        store64(p + 64, 0x08778b4810578b48);
+        store64(p + 72, 0x7208fa83483f8b48);
+        store64(p + 80, 0x07c30f48068b4815);
+        store64(p + 88, 0x08c7834808c68348);
+        store64(p + 96, 0x90c3e5eb08ea8348);
+        mprotect(p, 4096, 5);
+        xo_jit = p;
     }
-    let p = mmap(4096);
-    store64(p, 0xe2c148310fe8ae0f);
-    store64(p + 8, 0x909090c3d0094820);
-    store64(p + 16, 0x9090909090c390f3);
-    store64(p + 24, 0x9090909090909090);
-    store64(p + 32, 0x90909090c3f0ae0f);
-    store64(p + 40, 0x9090909090909090);
-    store64(p + 48, 0x90909090c3f8ae0f);
-    store64(p + 56, 0x9090909090909090);
-    // mov rdx, [rdi+16]; mov rsi, [rdi+8]; mov rdi, [rdi]
-    // loop: cmp rdx, 8; jb done; mov rax, [rsi]; movnti [rdi], rax;
-    // add rsi, 8; add rdi, 8; sub rdx, 8; jmp loop; done: ret
-    store64(p + 64, 0x08778b4810578b48);
-    store64(p + 72, 0x7208fa83483f8b48);
-    store64(p + 80, 0x07c30f48068b4815);
-    store64(p + 88, 0x08c7834808c68348);
-    store64(p + 96, 0x90c3e5eb08ea8348);
-    mprotect(p, 4096, 5);
-    xo_jit = p;
-    return p;
+    return xo_jit;
 }
 
 // The time-stamp counter (lfence; rdtsc): a count at the TSC's fixed rate,

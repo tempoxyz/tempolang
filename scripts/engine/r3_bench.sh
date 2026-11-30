@@ -30,7 +30,7 @@ T=${TMPDIR:-/tmp}/r3bench.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-sh scripts/build0.sh -o "$T/r3b" src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl $S/r3_sys.tl $S/r3.tl $S/drivers/r3_bench.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl || { echo "r3_bench build FAILED"; exit 1; }
+sh scripts/build0.sh -o "$T/r3b" src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl src-tl/xe/xe_sys.tl $S/r3_sys.tl $S/r3.tl $S/drivers/r3_bench.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl || { echo "r3_bench build FAILED"; exit 1; }
 pin=
 [ -n "${CPUS:-}" ] && pin="taskset -c $CPUS"
 head=$(git rev-parse --short HEAD 2>/dev/null || cat .r3_head 2>/dev/null || echo unknown)

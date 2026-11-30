@@ -77,12 +77,13 @@ fn r3s_now() -> u64 {
     return syscall6(202, a, 1, 2147483647, 0, 0, 0);
 }
 
-// futex(FUTEX_WAIT) while the word at a holds v, at most ns nanoseconds.
+// futex(FUTEX_WAIT) while the word at a holds v, at most ns nanoseconds:
+// 0 when woken, else a negative errno (-110 ETIMEDOUT: the timeout; -11
+// EAGAIN: the word differed).
 @span(a, 8) fn r3s_wait(a: u64, v: u64, ns: u64) -> u64 {
     pf_w64(bufaddr(r3s_ws), 16, 0, ns / 1000000000);
     pf_w64(bufaddr(r3s_ws), 16, 8, ns % 1000000000);
-    r3s_futex(a, 0, v);
-    return 0;
+    return r3s_futex(a, 0, v);
 }
 
 // futex(FUTEX_WAKE) of every waiter on the word at a.

@@ -21,6 +21,7 @@ store/v2_wal.tl
 store/v2_merge.tl
 store/v2_sim.tl
 store/v2_wal_sim.tl
+xe/xe_sys.tl
 store/r3_sys.tl
 store/r3.tl
 store/drivers/v2_given_bench.tl
