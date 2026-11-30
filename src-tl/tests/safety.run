@@ -425,6 +425,20 @@ check0 < tests/safety/ok_span_down.tl => tests/safety/ok_span_down.report
 !1 check0 < tests/safety/reject_span_sub.tl => tests/safety/reject_span_sub.report
 !1 build0 < tests/safety/reject_span_subglob.tl => tests/safety/reject_span_subglob.out
 !1 check0 < tests/safety/reject_span_subglob.tl => tests/safety/reject_span_subglob.report
+!1 build0 < tests/safety/reject_span_fit_then.tl => tests/safety/reject_span_fit_then.out
+!1 check0 < tests/safety/reject_span_fit_then.tl => tests/safety/reject_span_fit_then.report
+!1 build0 < tests/safety/reject_span_fit_moved.tl => tests/safety/reject_span_fit_moved.out
+!1 check0 < tests/safety/reject_span_fit_moved.tl => tests/safety/reject_span_fit_moved.report
+!1 build0 < tests/safety/reject_span_fit_len.tl => tests/safety/reject_span_fit_len.out
+!1 check0 < tests/safety/reject_span_fit_len.tl => tests/safety/reject_span_fit_len.report
+!1 build0 < tests/safety/reject_span_fit_other.tl => tests/safety/reject_span_fit_other.out
+!1 check0 < tests/safety/reject_span_fit_other.tl => tests/safety/reject_span_fit_other.report
+!1 build0 < tests/safety/reject_span_fit_wrap.tl => tests/safety/reject_span_fit_wrap.out
+!1 check0 < tests/safety/reject_span_fit_wrap.tl => tests/safety/reject_span_fit_wrap.report
+!1 build0 < tests/safety/reject_span_fit_scaled.tl => tests/safety/reject_span_fit_scaled.out
+!1 check0 < tests/safety/reject_span_fit_scaled.tl => tests/safety/reject_span_fit_scaled.report
+build0 < tests/safety/ok_span_fit.tl
+check0 < tests/safety/ok_span_fit.tl => tests/safety/ok_span_fit.report
 build0 < tests/safety/ok_span_ret.tl
 check0 < tests/safety/ok_span_ret.tl => tests/safety/ok_span_ret.report
 !1 build0 < tests/safety/reject_span_ret_slot_256.tl => tests/safety/reject_span_ret_slot_256.out
