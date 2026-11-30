@@ -124,7 +124,8 @@ const NB_SBR = 268435456;
 var nb_sb: u64;
 var nb_sbrec: u64;          // NB_SBR bytes (nd_alloc) when nb_sb > 0
 var nb_sbsel: [u64; PR_MAXTX];
-var nb_sbrk: [u64; PR_MAXTX];
+var nb_sbro: [u64; PR_MAXTX];     // record offset in nb_sbrec
+var nb_sbrn: [u64; PR_MAXTX];     // its length (0: none)
 var nb_sbn: u64;
 var nb_sb_pmax: u64;
 var nb_sb_psum: u64;
@@ -242,12 +243,14 @@ fn nb_sbw(k: u64, v: u64) -> u64 {
             let i = 0;
             while i < k && m < PR_MAXTX fuel PR_MAXTX {
                 nb_sbsel[m] = pr_sel[i];
-                nb_sbrk[m] = 0;
+                nb_sbro[m] = 0;
+                nb_sbrn[m] = 0;
                 let rl = imp_sb_rln[i];
                 if rl > 0 && rp <= NB_SBR && rl <= NB_SBR - rp {
                     let d = mem_sl(nb_sbrecm(), NB_SBR, rp, rl);
                     mem_copy(d, mem_sl(imp_sb_rbuf_m(), IMP_SB_RCAP, wsub(imp_sb_rof[i], 1), rl), rl);
-                    nb_sbrk[m] = d;
+                    nb_sbro[m] = rp;
+                    nb_sbrn[m] = rl;
                     rp = wadd(rp, wadd(rl, 7) & 18446744073709551608);
                 }
                 m = m + 1;
@@ -276,7 +279,14 @@ fn nb_sbw(k: u64, v: u64) -> u64 {
     }
     let i = 0;
     while i < n fuel PR_MAXTX {
-        if pr_sb_take(nb_sbsel[i], nb_sbrk[i]) == 0 {
+        let took = 0;
+        let rn = nb_sbrn[i];
+        if rn > 0 {
+            took = pr_sb_take_rec(nb_sbsel[i], mem_sl(nb_sbrecm(), NB_SBR, nb_sbro[i], rn), rn);
+        } else {
+            took = pr_sb_take(nb_sbsel[i]);
+        }
+        if took == 0 {
             break;
         }
         i = i + 1;

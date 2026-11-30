@@ -2811,7 +2811,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/import.tl` | `imp_env_read` | open(2), read(2) and close(2) of /proc/self/environ (the NUL-terminated path imp_px_env) into the IMP_ENVCAP-byte span b: its length, at most IMP_ENVCAP |
 | `src-tl/node/import.tl` | `imp_px_pop` | madvise(2) MADV_POPULATE_WRITE (23) of the whole pages over [a, a + len): it only faults in pages already mapped read-write, and fails harmlessly past them |
 | `src-tl/node/import.tl` | `imp_pdeath` | prctl(2) PR_SET_PDEATHSIG, getppid(2) and exit_group(2): no memory arguments |
-| `src-tl/node/import.tl` | `imp_sb_commit_rec` | imp_sb_rk[k] is the exec_par_run record node/propose.tl pr_sb_take stored for selection index k (a builder's record, mapped for the block): its header word 24 is the offset of its read list, whose first word is that list's length |
+| `src-tl/node/import.tl` | `imp_sb_rec` | imp_sb_rk[k] and imp_sb_rkn[k] are a record and its length node/propose.tl pr_sb_take_rec stored together from its @span(rk, rn) (records stay mapped for the block); halts unless n is that nonzero length |
 | `src-tl/node/import.tl` | `imp_st_begin` | node/iface.tl's state_begin_block: number, and 0 (no parent root: deferred) or the parent's 32-byte state root, which the backends take though its span names 32 bytes |
 | `src-tl/node/import.tl` | `cr_open` | open(2) of the NUL-terminated name in its own 16-byte cr_fn (tl-crit.bin), O_WRONLY   O_CREAT   O_TRUNC, mode 0644: the fd or a negative errno |
 | `src-tl/node/import.tl` | `imp_rc_pin` | sched_getaffinity(2) and sched_setaffinity(2) of process pid with the 128-byte mask imp_rc_m |

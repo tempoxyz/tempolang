@@ -1066,9 +1066,11 @@ fn sx_nullified(v: u64) -> u64 {
     return 1;
 }
 
-// Digest of the notarized proposal at view pv (genesis at 0, the finalized
-// digest at the finalized view), or 0.
-fn sx_notarized_dig(pv: u64) -> u64 {
+// The digest of the notarized proposal at view pv (genesis at 0, the
+// finalized digest at the finalized view) as its 32 bytes, or sx_nodig's
+// when there is none.
+var sx_nodig: [u8; 32];
+@span(return, 32) fn sx_ndig(pv: u64) -> u64 {
     if pv == 0 {
         return sx_genesis();
     }
@@ -1080,16 +1082,25 @@ fn sx_notarized_dig(pv: u64) -> u64 {
         }
     }
     if pv == sx_finv[sx_inst] {
-        return wadd(sx_findig, sx_inst * 32);
+        return sx_findig_m() + sx_inst * 32;
     }
     if pv == sx_anc_v[sx_inst] {
-        return wadd(sx_anc_dig, sx_inst * 32);
+        return sx_anc_dig_m() + sx_inst * 32;
     }
     let x = sx_alt_find(pv);
     if x < SX_NA && pv >= sx_finv[sx_inst] {
-        return wadd(sa_dig, x * 32);
+        return sa_dig_m() + x * 32;
     }
-    return 0;
+    return bufaddr(sx_nodig);
+}
+
+// Digest of the notarized proposal at view pv (sx_ndig), or 0.
+fn sx_notarized_dig(pv: u64) -> u64 {
+    let d = sx_ndig(pv);
+    if d == bufaddr(sx_nodig) {
+        return 0;
+    }
+    return d;
 }
 
 // 1 when this instance holds a notarization (or the anchor, genesis or the
@@ -1202,7 +1213,7 @@ fn sx_set_hook(v: u64, pv: u64, leader: u64) -> u64 {
     return node_certify(digest);
 }
 
-@trusted("node hook: defined by the node or driver") fn sx_node_propose(parent: u64, view: u64, ts: u64, out: u64) -> u64 {
+@span(parent, 32, out, 32) @trusted("node hook: defined by the node or driver") fn sx_node_propose(parent: u64, view: u64, ts: u64, out: u64) -> u64 {
     return node_propose(parent, view, ts, out);
 }
 
@@ -1430,13 +1441,13 @@ fn sx_vote_finalize(t: SvOpenF, k: u64) -> u64 {
     if pv >= v {
         return 0;
     }
-    let pd = sx_notarized_dig(pv);
-    if pd == 0 {
+    let pd = sx_ndig(pv);
+    if pd == bufaddr(sx_nodig) {
         return 0;
     }
     sx_set_hook(v, pv, sx_me[sx_inst]);
     let t = sx_tmp_m();
-    if sx_node_propose(pd, v, sx_now[sx_inst], t) != 1 {
+    if sx_node_propose(pd, v, sx_now[sx_inst], mem_sl(t, SX_TMPN, 0, 32)) != 1 {
         return 0;
     }
     sx_proposed[sx_inst] = v;

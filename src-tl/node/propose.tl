@@ -3213,9 +3213,9 @@ fn pr_sb_mine(l: u64) -> u64 {
 }
 
 // A union selection (pr_sb_union), started by pr_sb_ustart after pr_begin
-// set the byte budget: pr_sb_take appends slot s with its record rk (0:
-// none) while its bytes fit (the block gas the build execution ends), 1,
-// else 0.
+// set the byte budget: pr_sb_take appends slot s, pr_sb_take_rec slot s
+// with its rn-byte record rk, while its bytes fit (the block gas the build
+// execution ends), 1, else 0.
 var pr_ubytes: u64;
 
 @total fn pr_sb_ustart() -> u64 {
@@ -3224,7 +3224,7 @@ var pr_ubytes: u64;
     return 0;
 }
 
-fn pr_sb_take(s: u64, rk: u64) -> u64 {
+fn pr_sb_take(s: u64) -> u64 {
     let k = pr_nsel;
     if s >= MP_N || k >= PR_MAXTX {
         return 0;
@@ -3234,9 +3234,20 @@ fn pr_sb_take(s: u64, rk: u64) -> u64 {
         return 0;
     }
     pr_sel[k] = s;
-    imp_sb_rk[k] = rk;
+    imp_sb_rk[k] = 0;
+    imp_sb_rkn[k] = 0;
     pr_nsel = k + 1;
     pr_ubytes = u;
+    return 1;
+}
+
+@span(rk, rn) fn pr_sb_take_rec(s: u64, rk: u64, rn: u64) -> u64 {
+    let k = pr_nsel;
+    if pr_sb_take(s) == 0 || k >= PR_MAXTX {
+        return 0;
+    }
+    imp_sb_rk[k] = rk;
+    imp_sb_rkn[k] = rn;
     return 1;
 }
 
