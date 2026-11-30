@@ -108,11 +108,8 @@ var d3c_sdig: [u8; 32];
 var d3c_pdig: [u8; 33280];         // per path slot: its digest at the arm
 var d3c_nc: u64;                   // path slots committed since the arm
 var d3c_taint: u64;                // 1: something off the path committed while the child was armed
-// TL_D3C_CAN (tests): 1 no base preloaded, 2 the base's wipes dropped, 3
-// the ring moved under the copy (the validator counts a cut after the
-// fork), 4 the child writes the table (92), 5 it reaches r3's stream (100)
-var d3c_can: u64;
-var d3c_kcan: [u8; 16] = "TL_D3C_CAN=";
+// The build child's canaries live in the test builds only
+// (tests/d3_canary.tl d3t_c_*; node/state_disk3_canary_none.tl here).
 var d3c_ob: [u8; 192];
 var d3c_ab: [u8; 112];
 var d3c_hd: [u8; 24];
@@ -221,7 +218,7 @@ var d3c_nops: [u64; 1];            // ops the last d3c_ring_apply / d3c_xapply p
 // reserved slot pins the generation it was reserved at: d3c_arm pins it
 // again for each child), the op buffer mapped (the block path maps nothing).
 fn d3c_open() -> u64 {
-    d3c_can = d3_env_num(bufaddr(d3c_kcan), 11, 0, 0);
+    d3t_c_env();
     if d3c_xb == 0 {
         d3c_xb = mpt_block(D3C_XB, 1);
     }
@@ -475,9 +472,7 @@ fn d3c_arm(d32: u64) -> D3cArmed {
 fn d3c_park(a: D3cArmed, pid: u64) -> u64 {
     d3c_tok[0] = a;
     d3c_cpid = pid;
-    if d3c_can == 3 {
-        d3x_kid_bump();
-    }
+    d3t_c_park();
     return 0;
 }
 
@@ -591,16 +586,7 @@ fn d3c_claim(a: D3cArmed) -> u64 {
         d3c_clm_rl = 1;
     }
     v3t_rdhold_set();
-    if d3c_can == 4 {
-        // a write to the table: the owner's token halts here (92)
-        v3t_own(D3Site.Kid);
-        exit(D3cExit.Bad);
-    }
-    if d3c_can == 5 && d3s_up == 1 {
-        // r3's stream: its producer's token halts here (100)
-        r3_prod(D3sProd.Close);
-        exit(D3cExit.Bad);
-    }
+    d3t_c_claim();
     let t0 = r3s_now();
     let nops = d3c_xo;
     let i = 0;
@@ -609,7 +595,7 @@ fn d3c_claim(a: D3cArmed) -> u64 {
         i = i + 1;
     }
     d3r_base_begin(nops);
-    if d3c_can != 1 {
+    if d3t_c_nobase() == 0 {
         d3c_preload();
     }
     d3c_wp0 = d3r_base_end();
@@ -618,25 +604,12 @@ fn d3c_claim(a: D3cArmed) -> u64 {
     return 0;
 }
 
-// TL_D3C_CAN=3: the check waits until the validator published its cut.
-fn d3c_wait_moved() -> u64 {
-    let it = 0;
-    while d3x_cutlo() == 18446744073709551615 && it < 1000000 fuel 1000000 {
-        v2wd_nap(20);
-        it = it + 1;
-    }
-    return 0;
-}
-
 // The kept slots' ring entries applied, oldest first, then checked; then
 // the export's ops.
 fn d3c_preload() -> u64 {
     let smin = 18446744073709551615;
     let emax = 0;
-    let nowipe = 0;
-    if d3c_can == 2 {
-        nowipe = 1;
-    }
+    let nowipe = d3t_c_nowipe();
     let rc = 0;
     let i = 0;
     while i < d3c_kn && i < D3C_PN && rc == 0 fuel D3C_PN {
@@ -668,9 +641,7 @@ fn d3c_preload() -> u64 {
 // or fit, code): exit 81 when the ring moved under them, else exit with code
 // (0: return).
 fn d3c_ring_check(smin: u64, emax: u64, code: u64) -> u64 {
-    if d3c_can == 3 {
-        d3c_wait_moved();
-    }
+    d3t_c_ring();
     if d3x_ring_ok(smin, emax) == 0 {
         exit(D3cExit.Moved);
     }
@@ -682,7 +653,7 @@ fn d3c_ring_check(smin: u64, emax: u64, code: u64) -> u64 {
 
 // One op (its kind, n bytes at q) into the base: 0, or the exit code for a
 // malformed op (83) or a full overlay (84). nowipe 1: a delete's wipe
-// dropped (the canaries TL_D3C_CAN=2, TL_D3W_CAN=2).
+// dropped (the test builds' canaries, tests/d3_canary.tl).
 @span(q, n) fn d3c_op1(kind: D3xOp, q: u64, n: u64, nowipe: u64) -> u64 {
     if d3r_base_room() == 0 {
         return D3cExit.Full;

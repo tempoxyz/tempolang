@@ -155,11 +155,9 @@ const D3X_PG = 4096;
 var d3x_pz: u64;                   // ring bytes below this (absolute) given back
 var d3x_pa: u64;                   // present up to here (absolute)
 var d3x_punch: u64;                // TL_D3X_PUNCH: bytes given back at once at least
-var d3x_pcan: u64;                 // TL_D3X_PCAN (tests): 1 gives back up to the head (the canary)
 var d3x_n_punched: u64;            // bytes given back
 var d3x_lastn: u64;                // the last entry built's bytes (the window covers two)
 var d3x_kpunch: [u8; 16] = "TL_D3X_PUNCH=";
-var d3x_kpcan: [u8; 16] = "TL_D3X_PCAN=";
 var d3x_kwarm: [u8; 16] = "TL_D3X_WARM=";
 var d3x_lim: u64;                  // the write end published last (D3X_HMAX's value: the highest since the stager's start)
 var d3x_m_hmax: [u8; 48] = "state_disk3: stager write end moved back";
@@ -370,9 +368,8 @@ fn d3x_reclaim() -> u64 {
         return 0;
     }
     let hi = d3x_tail(d3x_head);
-    if d3x_pcan == 1 {
-        hi = d3x_head;
-    }
+    // the test builds' canary: up to the head (tests/d3_canary.tl)
+    hi = d3t_x_hi(hi, d3x_head);
     hi = wsub(hi, hi % D3X_PG);
     let lo = d3x_pz;
     if want > D3X_AB && lo < wsub(want, D3X_AB) {
@@ -1115,15 +1112,6 @@ fn d3x_ring_ok(smin: u64, emax: u64) -> u64 {
     return 1;
 }
 
-// TL_D3C_CAN=3 (tests): a cut to position 0 published with nothing cut, so
-// a build child copying entries meets a moved ring.
-fn d3x_kid_bump() -> u64 {
-    if d3x_on != 1 || d3x_c == 0 {
-        return 0;
-    }
-    return d3x_cw(D3X_CUTLO, 0);
-}
-
 // --- r3 restarted under the stager ----------------------------------------------------
 
 // The validator, r3's rings reset (store/r3.tl r3_rings_reset): the stager
@@ -1274,12 +1262,9 @@ fn d3x_r3_fork(q: u64) -> u64 {
     if d3x_ro_on == 1 {
         ron = d3x_ro_fill();
     }
-    if d3s_xcan == 3 {
-        // the canary: r3's own region read-only too, so every worker
-        // faults at its first write (the validator must name the signal)
-        d3x_ro_add(r3_sh(), R3_SHB);
-        ron = d3x_ron;
-    }
+    // the test builds' canary: r3's own region read-only too
+    // (tests/d3_canary.tl)
+    ron = d3t_x_ro(ron);
     if r3_fork_workers(nw, fl, bufaddr(d3x_ro), ron) != 0 {
         return d3x_fail(97);
     }
@@ -1850,7 +1835,7 @@ fn d3x_open() -> u64 {
         d3x_pa = D3X_POPW;
     }
     d3x_punch = d3_env_num(bufaddr(d3x_kpunch), 13, 67108864, 0);
-    d3x_pcan = d3_env_num(bufaddr(d3x_kpcan), 12, 0, 0);
+    d3t_x_env();
     d3xw_on = d3_env_num(bufaddr(d3x_kwarm), 12, 1, 0);
     flush();
     let me = d3_getpid();

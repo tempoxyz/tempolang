@@ -2380,7 +2380,7 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4607 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
+Halt ratchet: halts_input <= 4603 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
@@ -2586,12 +2586,20 @@ TL_D3_R3_PCAN, TL_V3_PF=9) are the first, and the small sizes the wrap
 tests use (TL_D3H_CAP0, TL_D3_EVK, TL_D3S_BKR) go the same way:
 node/state_disk3_canary_none.tl
 in the node, tests/d3_canary.tl in tests/node/state_disk/build.sh's build
-(bugrev/testonly_linked, bugrev/d3_canary_node). The meter,
-scripts/meter.d/testonly.sh, reads each node build's list (TL_NODE_LIST:
-the build writes it and compiles nothing) and also counts the canary knobs
-still read in node files (its env_canary_keys line, no ratchet yet).
+(bugrev/testonly_linked, bugrev/d3_canary_node). The rest of disk3's
+canaries followed (TL_D3P_CANARY, TL_D3C_CAN, TL_D3W_CAN, TL_D3X_PCAN,
+TL_D3S_XCAN, TL_D3H_HKCAN, and the canary values TL_D3H_CHECK=2 and
+TL_D3H_FEED=9 of two knobs the node keeps) into the same pair, and xe's
+seam canary TL_D3E_CAN into node/state_disk3_xe_canary_none.tl and
+tests/d3xe_canary.tl, linked with D3_XE=1 (bugrev/d3_canary_kid). The
+meter, scripts/meter.d/testonly.sh, reads each node build's list
+(TL_NODE_LIST: the build writes it and compiles nothing) and also counts
+the canary knobs still named in node files (meter testonly_canaries: the
+keys left are node/import.tl's, the handler's, xe's and state_full's).
 
 Testonly ratchet: testonly_linked <= 0 files (test-only files in any node build's file list, scripts/meter.d/testonly.sh; the builds refuse them too).
+
+Canaries ratchet: testonly_canaries <= 7 keys (canary env keys, ending CANARY= or CAN=, named by files the node builds link, scripts/meter.d/testonly.sh; 14 before disk3's moved behind their seams; it only falls).
 
 Raised to 93.8% when gen.tl, tv.tl and their drivers were retired (370,914 of 395,188 function lines, 93.85%). Raised to 87.4% when crypto/bls12381_jit.tl and its bench driver drivers/bls_bench.tl dropped @legacy (304,370 of 348,203 function lines, 87.41%). Raised to 86.4% when crypto/bn254_jit.tl dropped @legacy (299,336 of
 346,179 function lines, 86.47%).

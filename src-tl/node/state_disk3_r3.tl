@@ -382,7 +382,6 @@ fn d3s_start() -> u64 {
     d3s_epoch = d3s_env(bufaddr(d3s_k_ep), 15, n, 256);
     d3s_mib = d3s_env(bufaddr(d3s_k_mib), 13, n, d3s_mib_def(ly_mib(), d3s_nw));
     d3s_xu = d3s_env(bufaddr(d3s_k_xu), 12, n, 0);
-    d3s_xcan = d3s_env(bufaddr(d3s_k_xcan), 12, n, 0);
     // the test builds' canary knobs (tests/d3_canary.tl; a no-op in a node:
     // node/state_disk3_canary_none.tl)
     d3t_env(n);
@@ -910,9 +909,8 @@ fn d3s_xcatch(a: u64, b: u64) -> u64 {
                 break;
             }
             d3x_get_at(wadd(at, 16), o, 192, 16, n - 16);
-            if d3s_xcan == 1 {
-                kind = 0;
-            }
+            // the test builds' canary: no record (tests/d3_canary.tl)
+            kind = d3t_s_kind(kind);
             if kind == D3xOp.Del {
                 r3_delacct(p, mpt_sl(o, 192, 40, 32));
                 m = wadd(m, 1);
@@ -926,7 +924,7 @@ fn d3s_xcatch(a: u64, b: u64) -> u64 {
             at = wadd(at, n);
             i = i + 1;
         }
-        if bad == 0 && (pf_r64(h, 128, 48) & D3X_FXE) != 0 && d3s_xcan != 1 {
+        if bad == 0 && (pf_r64(h, 128, 48) & D3X_FXE) != 0 && d3t_s_noxe() == 0 {
             let c = d3e_xcatch(p, pf_r64(h, 128, 96), pf_r64(h, 128, 104));
             if c == 18446744073709551615 {
                 bad = 1;
@@ -946,11 +944,8 @@ fn d3s_xcatch(a: u64, b: u64) -> u64 {
     return m;
 }
 
-// TL_D3S_XCAN (tests): 1 the catch-up streams no record, 2 it
-// starts one entry late (P + 1); either must fail the run. 3: the stager
-// makes r3's own region read-only in the workers it forks, so they die and
-// the error line must name their signal.
-var d3s_xcan: u64;
+// The catch-up's canaries live in the test builds only
+// (tests/d3_canary.tl d3t_s_*, d3t_x_ro).
 // a restart under the stager that failed (the error line's number; exit 74):
 // a catch-up entry's op of a size no op has (or an xe block's range wider
 // than xe's ring), r3_rings_reset refused, no ack from the stager, xe's
@@ -959,7 +954,6 @@ const D3S_E_XOP = 120;
 const D3S_E_XRESET = 121;
 const D3S_E_XACK = 122;
 const D3S_E_XPATH = 123;
-var d3s_k_xcan: [u8; 16] = "TL_D3S_XCAN=";
 
 // r3 restarted under the stager between blocks: the workers stopped, the
 // rings reset, the stager forks the new ones over its store (every layer
@@ -991,9 +985,8 @@ fn d3s_xrestart() -> u64 {
         }
     }
     if e == 0 {
-        if d3s_xcan == 2 {
-            pq = wadd(pq, 1);
-        }
+        // the test builds' canary: one entry late (tests/d3_canary.tl)
+        pq = d3t_s_pq(pq);
         d3s_up = 1;
         // r3 holds nothing above the entries: the next sync streams the
         // whole kept path (as d3s_pins resets it for a restart over the
