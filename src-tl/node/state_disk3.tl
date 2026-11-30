@@ -207,7 +207,7 @@ var d3_m_mem4: [u8; 16] = " freed MiB ";
 // d3_commit_to (the commit, d3_idle included)
 var d3_lns: [u64; 8];
 var d3_m_lt: [u8; 128] = "state_disk3 L: commits=| pre_us=| build_us=| reclaim_us=| c1_us=| hf_us=| x_us=| commit_us=|";
-var d3_m_lt2: [u8; 128] = " views=| view_us=| sxi=| sxf=| sxb=| ld0_us=| ldm_us=| ldi_us=| sxpub=| sxskip=| hfb=| hfk=| hfr=| minflt=| majflt=|";
+var d3_m_lt2: [u8; 128] = " views=| view_us=| sxi=| sxf=| sxb=| ld0_us=| ldm_us=| ldi_us=| sxpub=| sxskip=| hfb=| hfk=| hfr=| minflt=| majflt=| pop_mib=|";
 var d3_m_mem5: [u8; 16] = " budget MiB ";
 // the stager's counters on the node's log after the mem line (its
 // "stx built=" line, node/state_disk3_stx.tl d3x_report)
@@ -473,10 +473,10 @@ fn d3_ltline() -> u64 {
     // the view advances (state_disk2_rd.tl), the shared index's counters
     // (store/v2.tl v2sx_stat), the nonce feeder's, and this process's minor
     // and major faults so far (/proc/<pid>/stat fields 10 and 12: over
-    // commits=, the faults a block)
+    // commits=, the faults a block), and the record table's MiB populated
     k = 0;
     i = 0;
-    while k < 15 fuel 15 {
+    while k < 16 fuel 16 {
         while i < 128 && d3_m_lt2[i] != '|' fuel 128 {
             put(d3_m_lt2[i]);
             i = i + 1;
@@ -501,8 +501,10 @@ fn d3_ltline() -> u64 {
             v = d3hf_nr;
         } else if k == 13 {
             v = d3x_pfld(d3_getpid(), 10);
-        } else {
+        } else if k == 14 {
             v = d3x_pfld(d3_getpid(), 12);
+        } else {
+            v = v3t_stat(14) / 1048576;
         }
         put_num(v);
         k = k + 1;
@@ -572,9 +574,14 @@ fn d3_getpid() -> u64 {
     }
     d3_mib = d3_env_mib();
     d3_memev = d3_env_num(bufaddr(d3_memk), 10, 64, 0);
-    // TL_V3_RT_POP=0 (tests, A/B): the table's pages fault in as touched
-    if d3_env_num(bufaddr(d3_ppk), 13, 1, 0) == 0 {
+    // TL_V3_RT_POP=0 (tests, A/B): the table's pages fault in as touched;
+    // 2: the account and slot slabs present to their budgets at the open
+    let pp = d3_env_num(bufaddr(d3_ppk), 13, 1, 0);
+    if pp == 0 {
         v3t_nopop = 1;
+    }
+    if pp == 2 {
+        v3t_set_popall();
     }
     // TL_D3_SHINT=0: no write-back hints (d3_slot_hinted)
     d3_shint_on = d3_env_num(bufaddr(d3_shk), 12, 1, 0);
