@@ -6374,152 +6374,6 @@ fn sf_unary() -> u64 {
     return oh <= lim && lh <= lim - oh;
 }
 
-// A syscall6 whose number (the argument at stack index base) is one value
-// the table knows, with every buffer it passes the kernel inside a region
-// (tl0c/region.tl) as long as the kernel may touch: close, dup2, fork,
-// kill, exit and exit_group pass none; read and write (fd, b, n) n bytes at b
-// (or b = x + y and n = m - y with x m bytes, rg_subspan_ok);
-// pipe2 eight at fds; wait4 four at status, with no rusage; poll eight per
-// pollfd; socket and listen none; accept and accept4 none (a zero address
-// and length); connect and bind (fd, a, n) and setsockopt (fd, level, opt,
-// v, n) n bytes at a or v; sendto and recvfrom (fd, b, n, flags) as write
-// and read, with a zero address and length; sched_yield and getpid none;
-// clock_gettime (clk, ts) sixteen at ts; nanosleep (req, rem) sixteen at
-// req and a zero rem or sixteen at it; lseek, fsync, ftruncate,
-// epoll_create1, eventfd2 and getppid none, fcntl none for its flag
-// commands (F_GETFD to F_SETFL); pread and pwrite (fd, b, n, off) as read
-// and write; fstat (fd, st) 144 at st; socketpair (d, t, p, sv) eight at
-// sv; sched_getaffinity (pid, n, m) n bytes at m; epoll_ctl (ep, op, fd,
-// ev) twelve at ev or a zero ev; epoll_wait (ep, ev, k, ms) twelve per
-// event; clone with a constant flags word of CLONE_FILES, CLONE_PARENT
-// and the exit signal only and no stack or id addresses (a fork that may
-// share the file table or be its parent's sibling); open (path, flags,
-// mode) and rename (from, to) with every path in a region of PATH_MAX
-// (4096) bytes, which is as far as the kernel reads a path whatever its
-// NUL, open's flags a constant of access mode, O_CREAT, O_EXCL, O_NOCTTY,
-// O_TRUNC, O_APPEND, O_NONBLOCK, O_DSYNC, O_DIRECTORY, O_NOFOLLOW and
-// O_CLOEXEC only (no O_PATH, O_TMPFILE or O_DIRECT) and its mode at most
-// 07777; mmap read-only of a file (sf_mmap_ro), which maps new pages
-// and touches none of ours, and mmap MAP_FIXED | MAP_PRIVATE (optionally
-// MAP_POPULATE) of a file over n bytes at a region with n bytes, which
-// replaces pages the program already owns. Others (execve: a path;
-// writev, sendmsg, recvmsg: their iovecs point anywhere; other mmaps,
-// munmap, mremap, mprotect: they unmap or remap pages regions rely on)
-// stay raw.
-fn sf_sys_ok(base: u64) -> u64 {
-    if base >= SF_ARGS - 7 {
-        return 0;
-    }
-    let v = sf_asl[base];
-    if v != sf_ash[base] {
-        return 0;
-    }
-    if v == 3 || v == 33 || v == 57 || v == 60 || v == 62 || v == 231 {
-        return 1;
-    }
-    if v == 0 || v == 1 {
-        return rg_span_ok(base + 2, base + 3, 0) || rg_subspan_ok(base + 2, base + 3);
-    }
-    if v == 293 {
-        return rg_span_ok(base + 1, SF_NONE, 8);
-    }
-    if v == 61 {
-        return sf_ash[base + 4] == 0 && rg_span_ok(base + 2, SF_NONE, 4);
-    }
-    if v == 7 {
-        let k = sf_ash[base + 2];
-        return k <= 1024 && rg_span_ok(base + 1, SF_NONE, k * 8);
-    }
-    if v == 41 || v == 50 {
-        return 1;
-    }
-    if v == 43 || v == 288 {
-        return sf_ash[base + 2] == 0 && sf_ash[base + 3] == 0;
-    }
-    if v == 42 || v == 49 {
-        return rg_span_ok(base + 2, base + 3, 0);
-    }
-    if v == 54 {
-        return rg_span_ok(base + 4, base + 5, 0);
-    }
-    if v == 44 || v == 45 {
-        return sf_ash[base + 5] == 0 && sf_ash[base + 6] == 0 && (rg_span_ok(base + 2, base + 3, 0) || rg_subspan_ok(base + 2, base + 3));
-    }
-    if v == 24 || v == 39 {
-        return 1;
-    }
-    if v == 228 {
-        return rg_span_ok(base + 2, SF_NONE, 16);
-    }
-    if v == 35 {
-        return rg_span_ok(base + 1, SF_NONE, 16) && (sf_ash[base + 2] == 0 || rg_span_ok(base + 2, SF_NONE, 16));
-    }
-    if v == 8 || v == 74 || v == 77 || v == 291 || v == 290 || v == 110 {
-        return 1;
-    }
-    if v == 72 {
-        return sf_asl[base + 2] >= 1 && sf_ash[base + 2] <= 4;
-    }
-    if v == 17 || v == 18 {
-        return rg_span_ok(base + 2, base + 3, 0) || rg_subspan_ok(base + 2, base + 3);
-    }
-    if v == 5 {
-        return rg_span_ok(base + 2, SF_NONE, 144);
-    }
-    if v == 53 {
-        return rg_span_ok(base + 4, SF_NONE, 8);
-    }
-    if v == 204 {
-        return rg_span_ok(base + 3, base + 2, 0);
-    }
-    if v == 233 {
-        return sf_ash[base + 4] == 0 || rg_span_ok(base + 4, SF_NONE, 12);
-    }
-    if v == 232 {
-        let k = sf_ash[base + 3];
-        return k <= 1024 && rg_span_ok(base + 2, SF_NONE, k * 12);
-    }
-    if v == 2 {
-        let f = sf_ash[base + 2];
-        return rg_span_ok(base + 1, SF_NONE, 4096) && sf_asl[base + 2] == f && (f & 18446744073708822588) == 0 && sf_ash[base + 3] <= 4095;
-    }
-    if v == 82 {
-        return rg_span_ok(base + 1, SF_NONE, 4096) && rg_span_ok(base + 2, SF_NONE, 4096);
-    }
-    if v == 9 {
-        if sf_mmap_ro(base) {
-            return 1;
-        }
-        let p = sf_ash[base + 3];
-        let f = sf_ash[base + 4];
-        return sf_asl[base + 3] == p && (p == 1 || p == 3) && sf_asl[base + 4] == f && (f == 18 || f == 32786) && rg_span_ok(base + 1, base + 2, 0);
-    }
-    if v == 56 {
-        let f = sf_ash[base + 1];
-        return sf_asl[base + 1] == f && (f & 18446744073709517568) == 0 && sf_ash[base + 2] == 0 && sf_ash[base + 3] == 0 && sf_ash[base + 4] == 0 && sf_ash[base + 5] == 0;
-    }
-    // getrandom(2) of (b, n, flags): n bytes at b (tl0c/det.tl's rand seams)
-    if v == 318 {
-        return rg_span_ok(base + 1, base + 2, 0) || rg_subspan_ok(base + 1, base + 2);
-    }
-    return 0;
-}
-
-// mmap(0, n, PROT_READ, flags, fd, off) at stack index base: no hint,
-// read-only, flags a constant of MAP_SHARED or MAP_PRIVATE with at most
-// MAP_NORESERVE and MAP_POPULATE besides (no MAP_FIXED or
-// MAP_ANONYMOUS). The kernel maps fresh pages below 2^47 (no hint) or
-// fails with -errno, at or above it; the result is a span of n bytes
-// where a stable local holds it and is known below 2^47 (rg_let).
-@total fn sf_mmap_ro(base: u64) -> u64 {
-    if base >= SF_ARGS - 7 {
-        return 0;
-    }
-    let p = sf_ash[base + 3];
-    let f = sf_ash[base + 4];
-    return sf_asl[base] == 9 && sf_ash[base] == 9 && sf_ash[base + 1] == 0 && sf_asl[base + 3] == p && p == 1 && sf_asl[base + 4] == f && ((f & 3) == 1 || (f & 3) == 2) && (f & 18446744073709502460) == 0;
-}
-
 // A call after "(": its arguments, cost and sites; rlo/rhi its result.
 // The wide forms vcopy(d, s, n), vzero(d, n), viszero(a, n) and veq(a, b,
 // n) (lex.tl; gen.tl t0_vop) touch the n bytes at each address argument,
@@ -6869,11 +6723,15 @@ fn sf_call(n: u64) -> u64 {
             fail_at(1, 0);
         }
         rg_arena(sf_asl[base], sf_ass[base]);
-    } else if n == S_SYSCALL6 && na == 7 && at >= 2 && sf_mmap_ro(base) {
+    } else if n == S_SYSCALL6 && na == 7 && at >= 2 && sf_mmap_fresh(base) {
         if base >= SF_ARGS - 7 {
             fail_at(1, 0);
         }
-        rg_mmap(sf_csub(at, 2), sf_ass[base + 2]);
+        let mk = 0;
+        if in_one(base + 2) {
+            mk = sf_ash[base + 2];
+        }
+        rg_mmap(sf_csub(at, 2), sf_ass[base + 2], mk);
     } else if n == S_BUFADDR && na == 1 && bab < SYM_CAP && gv_def[bab] && ty_kind[gv_ty[bab]] == TYK_ARR {
         // bufaddr(g) of a global array: g's bytes, as g itself (rg_name).
         rg_none();

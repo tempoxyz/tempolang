@@ -238,7 +238,7 @@ world v2_root_os { spawn: v2r_shm, v2r_fork, v2r_pdeath, v2r_getpid, v2r_reap, v
     return 0;
 }
 
-@trusted("raw syscall: socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) into its own 16-byte v2r_ms; the two fds into v2r_ch at 2w (the parent's end) and 2w + 1 (the worker's; w < V2R_WMAX checked); 1 when it fails") fn v2r_pair(w: u64) -> u64 {
+@total fn v2r_pair(w: u64) -> u64 {
     if w >= V2R_WMAX {
         return 1;
     }

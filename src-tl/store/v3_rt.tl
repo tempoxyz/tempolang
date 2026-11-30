@@ -398,7 +398,7 @@ world v3_rt_os { spawn: v3t_wof, v3t_shm; clock: v3t_rd_nap; }
 // (Linux 5.14) maps them present and writable without changing a byte;
 // on a kernel without it, one word of each page is written with its own
 // value (the owner is the regions' only writer).
-@trusted("raw syscall: madvise(p + off, len, MADV_POPULATE_WRITE) of the n-byte mapping p names, only when off + len is within it (else 1, nothing done): its pages present and writable, their contents unchanged; the result (0, or a negative errno)") @span(p, n) fn v3t_madv_pop(p: u64, n: u64, off: Off, len: Len) -> u64 {
+@total @span(p, n) fn v3t_madv_pop(p: u64, n: u64, off: Off, len: Len) -> u64 {
     if off > n || len > n - off || len == 0 {
         return 1;
     }

@@ -2353,7 +2353,7 @@ const PX_W8SZ = 524288;           // 8 * IMP_MAX_TX
 // else FUTEX_WAIT while the word's low 32 bits are still v's, at most ns
 // nanoseconds (0: no timeout).
 var imp_px_fts: [u8; 16];
-@trusted("futex(2) FUTEX_WAIT or FUTEX_WAKE (shared) on the 8-byte word a spans, its timeout the 16-byte imp_px_fts or none: the kernel reads nothing else") @span(a, 8) fn imp_px_futex(a: u64, op: u64, v: u64, ns: u64) -> u64 {
+@total @span(a, 8) fn imp_px_futex(a: u64, op: u64, v: u64, ns: u64) -> u64 {
     if op == 1 { return syscall6(202, a, 1, v, 0, 0, 0); }
     if ns == 0 { return syscall6(202, a, 0, v & 4294967295, 0, 0, 0); }
     let ts = bufaddr(imp_px_fts);

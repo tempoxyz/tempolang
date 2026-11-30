@@ -43,7 +43,7 @@ world r3_sys_os { spawn: r3s_shm, r3s_wof, r3s_fork, r3s_rdonly, r3s_getpid, r3s
 // A fork wrapper as tl0c knows one (its body returns the fork's result:
 // tl0c/units.tl un_forkers), so an until-fork value such as r3's R3Prod
 // read past a call of it is 118 (r3_respawn's workers, the stager).
-@trusted("raw syscall: fork; 0 in the child, the child's pid in the parent, a negative errno (above 2^64 - 4096) when it fails") fn r3s_fork() -> u64 {
+@total fn r3s_fork() -> u64 {
     return syscall6(57, 0, 0, 0, 0, 0, 0);
 }
 
@@ -79,7 +79,7 @@ fn r3s_now() -> u64 {
 // futex(FUTEX_WAIT) on the shared word at a while it holds v, at most ns
 // nanoseconds: returns at once when the word differs; spurious wakes are
 // the caller's loop.
-@trusted("raw syscall: futex on the 8-byte word at a (its declared span), from its two callers below: FUTEX_WAIT while it holds v (op 0) with the relative timeout in its own 16-byte r3s_ws, or FUTEX_WAKE of all (any other op)") @span(a, 8) fn r3s_futex(a: u64, op: u64, v: u64) -> u64 {
+@total @span(a, 8) fn r3s_futex(a: u64, op: u64, v: u64) -> u64 {
     if op == 0 {
         return syscall6(202, a, 0, v & 0xFFFFFFFF, bufaddr(r3s_ws), 0, 0);
     }
@@ -104,7 +104,7 @@ fn r3s_now() -> u64 {
 // still runs (nohang), or a negative errno; the reaped child's wait status
 // in r3s_wst (r3s_wstatus).
 var r3s_wst: [u8; 8];
-@trusted("raw syscall: wait4(pid, its own 8-byte r3s_wst, nohang ? WNOHANG : 0, NULL): the kernel writes at most the 4-byte status there") fn r3s_reap(pid: u64, nohang: u64) -> u64 {
+@total fn r3s_reap(pid: u64, nohang: u64) -> u64 {
     return syscall6(61, pid, bufaddr(r3s_wst), nohang & 1, 0, 0, 0);
 }
 

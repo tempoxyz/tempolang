@@ -83,7 +83,7 @@ world v2_file_os { disk: v2d_open_fd, v2d_grow_fd, v2d_pread1, v2d_pwrite1, v2d_
     return v2d_bytes;
 }
 
-@trusted("raw syscalls: fallocate(fd, 0, 0, size), or ftruncate(fd, size) when the filesystem refuses fallocate, on the open datadir file") fn v2d_grow_fd(size: u64) -> u64 {
+@total fn v2d_grow_fd(size: u64) -> u64 {
     if syscall6(285, v2d_fd, 0, 0, size, 0, 0) != 0 {
         if syscall6(77, v2d_fd, size, 0, 0, 0, 0) != 0 {
             return 1;
@@ -112,11 +112,11 @@ fn v2d_grow(size: u64) -> u64 {
     return 0;
 }
 
-@trusted("raw syscall: pread64 of at most n bytes at off into the n-byte span dst") @span(dst, n) fn v2d_pread1(dst: u64, n: u64, off: Off) -> u64 {
+@total @span(dst, n) fn v2d_pread1(dst: u64, n: u64, off: Off) -> u64 {
     return syscall6(17, v2d_fd, dst, n, off, 0, 0);
 }
 
-@trusted("raw syscall: pwrite64 of at most n bytes of the n-byte span src at off") @span(src, n) fn v2d_pwrite1(src: u64, n: u64, off: Off) -> u64 {
+@total @span(src, n) fn v2d_pwrite1(src: u64, n: u64, off: Off) -> u64 {
     return syscall6(18, v2d_fd, src, n, off, 0, 0);
 }
 
@@ -162,7 +162,7 @@ fn v2d_grow(size: u64) -> u64 {
     return 0;
 }
 
-@trusted("raw syscall: fdatasync of the open datadir file") fn v2d_sync() -> u64 {
+@total fn v2d_sync() -> u64 {
     if syscall6(75, v2d_fd, 0, 0, 0, 0, 0) != 0 {
         return 1;
     }

@@ -174,7 +174,7 @@ world xe_st_os {
     return p;
 }
 
-@trusted("raw syscall: getpid") fn xs_getpid() -> u64 {
+@total fn xs_getpid() -> u64 {
     return syscall6(39, 0, 0, 0, 0, 0, 0);
 }
 

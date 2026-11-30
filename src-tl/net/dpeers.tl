@@ -286,7 +286,7 @@ world dpeers_net { net: dw_sys_recv, dw_sys_send, dw_sys_opt, dw_sys_socket, dw_
     return syscall6(42, fd, sk_sockaddr(ip, port), 16, 0, 0, 0);
 }
 
-@trusted("getsockopt(2) SO_ERROR into dw_sol (its length in dw_sol + 8)") fn dw_sys_soerr(fd: u64) -> u64 {
+@total fn dw_sys_soerr(fd: u64) -> u64 {
     return syscall6(55, fd, 1, 4, bufaddr(dw_sol), bufaddr(dw_sol) + 8, 0);
 }
 

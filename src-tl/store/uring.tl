@@ -129,7 +129,7 @@ world uring_os { disk: ur_sys_setup, ur_sys_enter, ur_map_ring, ur_map_sqes, ur_
 
 // ---- raw syscalls and the shared ring words ----
 
-@trusted("raw syscall: io_uring_setup(entries, ur_p): the kernel reads and writes the 120 bytes of struct io_uring_params in its own 128-byte ur_p") fn ur_sys_setup(entries: u64) -> u64 {
+@total fn ur_sys_setup(entries: u64) -> u64 {
     return syscall6(UR_SYS_SETUP, entries, bufaddr(ur_p), 0, 0, 0, 0);
 }
 

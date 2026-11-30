@@ -17,7 +17,7 @@
 #              with the tl driver's output; only after a reviewed change to
 #              what a driver prints
 #   GROUP=a,b  run only these groups (CI runs one per job): core (the
-#              programs, goldens, tl0, bootstrap, list lint, mutants), tv,
+#              programs, goldens, tl0, intrin, bootstrap, list lint, mutants), tv,
 #              lang2, drivers (src-tl/tests), evm, oracle, node (tests/node
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
@@ -91,7 +91,7 @@ x86_elf    rt.tl elf.tl drivers/x86_elf.tl
 x86_exe    rt.tl x86.tl elf.tl drivers/x86_exe.tl
 interp     rt.tl u256.tl num.tl lex.tl parse.tl interp.tl drivers/interp.tl drivers/interp_main.tl
 dst        rt.tl sys.tl u256.tl num.tl lex.tl parse.tl interp.tl errs.tl prover.tl lin.tl aara.tl costw.tl gen0.tl dst/rng.tl dst/store.tl dst/native_g0.tl dst/modes.tl dst/steer2.tl dst/main.tl dst/stdin.tl
-tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl x86dec.tl tl0c/target_zen4.tl tl0c/gen.tl tl0c/safety.tl tl0c/region.tl tl0c/units.tl tl0c/session.tl tl0c/gens.tl tl0c/modes.tl tl0c/taint.tl tl0c/capck.tl tl0c/effects.tl tl0c/cost.tl tl0c/mem.tl tl0c/det.tl tl0c/after.tl tl0c/ensures.tl tl0c/specs.tl tl0c/pure.tl tl0c/own.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
+tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl x86dec.tl tl0c/target_zen4.tl tl0c/gen.tl tl0c/safety.tl tl0c/intrinsics.tl tl0c/region.tl tl0c/units.tl tl0c/session.tl tl0c/gens.tl tl0c/modes.tl tl0c/taint.tl tl0c/capck.tl tl0c/effects.tl tl0c/cost.tl tl0c/mem.tl tl0c/det.tl tl0c/after.tl tl0c/ensures.tl tl0c/specs.tl tl0c/pure.tl tl0c/own.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
 progs      rt.tl tests/lib/progs.tl sys.tl drivers/progs.tl
 u256       rt.tl u256.tl ../tests/drivers/u256_limbs.tl
 parse_tables rt.tl u256.tl lex.tl parse.tl drivers/parse_tables.tl
@@ -172,6 +172,20 @@ if grp core && want jit_stores && command -v python3 > /dev/null; then
     bad jit_stores "$(grep 'FAIL' "$T/jit_stores" | head -n 3)"
   fi
   took jit_stores
+fi
+
+# tests/intrin: each syscall contract of src-tl/tl0c/intrinsics.tl against
+# the running kernel (a buffer of the contract's size ending at a PROT_NONE
+# page, and one byte less where the kernel touches it all), syscall6's
+# instruction sequence, and tests/intrin/cpu when present; built with the
+# tlc of this tree (tests/intrin/README.md).
+if grp core && want intrin; then
+  if sh tests/intrin/run.sh "$T/tlc" > "$T/intrin" 2>&1; then
+    ok "intrin ($(tail -n 1 "$T/intrin" | sed 's/^intrin: //'))"
+  else
+    bad intrin "$(grep '^FAIL' "$T/intrin" | head -n 3 | tr '\n' ' ')"
+  fi
+  took intrin
 fi
 
 if grp core && want quotient_bounds; then
