@@ -21,7 +21,9 @@
 //     then the kernel's counters (xe_nb.tl xe_summary: xe= xe_tx= xe_pass= ...,
 //     with TL_XE=1), TL_XE=3's (xe_x3.tl x3_summary) and the general
 //     segment's footprints (xe_fp.tl xfp_summary: xfp_n= xfp_keys=
-//     xfp_none= xfp_skip= xfp_full= xfp_freed= xfp_recl=)
+//     xfp_none= xfp_skip= xfp_full= xfp_freed= xfp_recl=) and, over disk3,
+//     the store reads L waited for (xe_nst_d3.tl xn_lreads: l_sa= l_ss=
+//     l_sus=)
 // so scripts/engine/loadprof/breakdown.py-style tools read xe's own
 // stages; the P line's t=, b=, s=, x=, cls_us (the feed), merge_us (the
 // selection), lres_us (the finalization poll), root_us and seal_us are
@@ -147,6 +149,7 @@ fn xgg_full_after(ok: u64) -> u64 {
     xe_summary();                   // the kernel's counters (src-tl/xe/xe_nb.tl; nothing with TL_XE off)
     x3_summary();                   // TL_XE=3's (src-tl/xe/xe_x3.tl)
     xfp_summary();                  // the general segment's footprints (src-tl/xe/xe_fp.tl)
+    xn_lreads();                    // store reads on L over disk3 (src-tl/xe/xe_nst_d3.tl)
     put(10);
     return 1;
 }

@@ -61,6 +61,48 @@ const XN_NOREC = 18446744073709551615;
     return hd_seen_note(k32);
 }
 
+// The XP line's store reads on L (xe/xe_glue.tl), since the last line:
+//   l_sa= l_ss=   account and slot fills of the record table that read
+//                 the store on L (no nonce-ring, side-table or prefetch
+//                 answer: node/state_disk3.tl d3_stat 10, 11)
+//   l_sus=        the µs those reads took (d3_stat 12)
+// The prefetch-then-execute stage's measure: every one is a device or page
+// read L waited for.
+var xn_lr_a: u64;
+var xn_lr_s: u64;
+var xn_lr_ns: u64;
+// " l_s" and the key's last letter, then "=" and the count
+fn xn_lr_kv(c: u64, v: u64) -> u64 {
+    put(' ');
+    put('l');
+    put('_');
+    put('s');
+    put(c);
+    put('=');
+    put_num(v);
+    return 0;
+}
+
+fn xn_lreads() -> u64 {
+    let a = d3_stat(10);
+    let s = d3_stat(11);
+    let ns = d3_stat(12);
+    xn_lr_kv('a', wsub(a, xn_lr_a));
+    xn_lr_kv('s', wsub(s, xn_lr_s));
+    put(' ');
+    put('l');
+    put('_');
+    put('s');
+    put('u');
+    put('s');
+    put('=');
+    put_num(wsub(ns, xn_lr_ns) / 1000);
+    xn_lr_a = a;
+    xn_lr_s = s;
+    xn_lr_ns = ns;
+    return 0;
+}
+
 // 1 when a20 is the expiring-nonce precompile and its ring and seen tables
 // answer the record table's misses (node/state_disk3_hot.tl, held: d3h_st
 // 1): its ring slots and seen entries are read from memory there, so a

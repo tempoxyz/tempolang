@@ -148,6 +148,7 @@ var d3_n_fills_a: u64;
 var d3_n_fills_s: u64;
 var d3_n_store_a: u64;           // execution-time misses read from the store (no side or hot answer)
 var d3_n_store_s: u64;
+var d3_ns_store: u64;            // ns those store reads took on this process (r3s_now around each)
 var d3_n_evict: u64;
 var d3_mib: u64;
 var d3_envpath: [u8; 32] = "/proc/self/environ";
@@ -732,7 +733,9 @@ fn d3_kept_fins() -> u64 {
             return d3_afill_rec(o, addr20, r - 1);
         }
         d3_n_store_a = wadd(d3_n_store_a, 1);
+        let t0 = r3s_now();
         found = d3_v2_account(addr20, mpt_sl(b, 256, 0, 136));
+        d3_ns_store = wadd(d3_ns_store, wsub(r3s_now(), t0));
     }
     return d3_afill_rec(o, addr20, found);
 }
@@ -820,7 +823,9 @@ var d3_n_shint_miss: u64;          // hints given that no longer held
         if d3h_answer(addr20, slot32, v) == 0 {
             if d3pf_side_slot(addr20, slot32, v) == 0 {
                 d3_n_store_s = wadd(d3_n_store_s, 1);
+                let t0 = r3s_now();
                 d3_v2_slot(addr20, slot32, v);
+                d3_ns_store = wadd(d3_ns_store, wsub(r3s_now(), t0));
             }
         }
         // the Nonce owner's hashed key, when the miss answer computed it,
@@ -2331,7 +2336,8 @@ fn sf_store_block() -> u64 {
 
 // Counters: 0 roots staged, 1 roots kept, 2 commits, 3 account fills,
 // 4 slot fills, 5 evictions, 6 batches kept, 7 finalized from them, 8
-// kept layers popped.
+// kept layers popped, 10 and 11 account and slot fills read from the
+// store (no side or hot answer), 12 the ns those reads took.
 @total fn d3_stat(i: u64) -> u64 {
     if i == 0 {
         return d3_n_roots;
@@ -2356,6 +2362,15 @@ fn sf_store_block() -> u64 {
     }
     if i == 8 {
         return d3_n_kpops;
+    }
+    if i == 10 {
+        return d3_n_store_a;
+    }
+    if i == 11 {
+        return d3_n_store_s;
+    }
+    if i == 12 {
+        return d3_ns_store;
     }
     return d3_n_evict;
 }

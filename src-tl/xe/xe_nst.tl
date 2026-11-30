@@ -103,6 +103,12 @@ var xn_lrec: u64;
     return 0;
 }
 
+// The XP line's store reads on L since the last line (xe_nst_d3.tl over
+// disk3); in memory there are none: nothing printed.
+fn xn_lreads() -> u64 {
+    return 0;
+}
+
 @total fn xn_hpf(h: u64) -> u64 {
     if h != 0 {
         prefetch(h);
