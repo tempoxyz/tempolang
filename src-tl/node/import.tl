@@ -7480,7 +7480,7 @@ var cr_knm: [u8; 512] = " - io dec hdr body snd pre exec end rroot sroot commit 
     return load64(p + 8) >> 8;
 }
 
-var cr_fn: [u8; 16] = "tl-crit.bin";
+var cr_fn: [u8; 4096] = "tl-crit.bin";   // 4096: the open contract reads PATH_MAX bytes at a path
 var cr_txt: [u8; 128] = " crit path_ms= wall_ms= blocks= path blocks waits proc= work_ms= spin_ms= sleep_ms= blocked_ms= events= -> stop_ms= stop_slot=";
 
 @total fn cr_s(i: u64) -> u64 {
@@ -7855,7 +7855,9 @@ fn cr_report() -> u64 {
 // event count and events; then the block count and per block its number,
 // shipped time (ns), critical class x 64 + kind and that state's share of
 // the block's path in thousandths.
-@trusted("open(2) of the NUL-terminated name in its own 16-byte cr_fn (tl-crit.bin), O_WRONLY | O_CREAT | O_TRUNC, mode 0644: the fd or a negative errno") fn cr_open() -> u64 {
+// open(2) of the NUL-terminated name in its own cr_fn (tl-crit.bin),
+// O_WRONLY | O_CREAT | O_TRUNC, mode 0644: the fd or a negative errno.
+@total fn cr_open() -> u64 {
     return syscall6(2, bufaddr(cr_fn), 577, 420, 0, 0, 0);
 }
 

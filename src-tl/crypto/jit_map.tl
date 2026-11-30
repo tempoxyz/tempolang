@@ -21,7 +21,7 @@ world jit { env: jm_env_read; disk: jm_open, jm_open_line, jm_write_line; }
 var jm_key: [u8; 16] = "TL_PERFMAP=";
 var jm_tmp: [u8; 16] = "/tmp/perf-";
 var jm_ext: [u8; 8] = ".map";
-var jm_line: [u8; 256];
+var jm_line: [u8; 4096];         // 4096: the open contract reads PATH_MAX bytes at a path; jm_putc fills at most 255
 var jm_len: u64;
 var jm_at: [u64; 128];
 var jm_ix: [u64; 128];
@@ -168,8 +168,9 @@ fn jm_putdec(v: u64) -> u64 {
     return x;
 }
 
-// O_WRONLY | O_CREAT | O_APPEND, mode 0644
-@trusted("raw open(2) of the NUL-terminated path jm_open wrote into jm_line") fn jm_open_line() -> u64 {
+// open(2), O_WRONLY | O_CREAT | O_APPEND, mode 0644, of the NUL-terminated
+// path jm_open wrote into jm_line.
+@total fn jm_open_line() -> u64 {
     return syscall6(2, bufaddr(jm_line), 1089, 420, 0, 0, 0);
 }
 

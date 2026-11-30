@@ -157,10 +157,15 @@ world state_disk3_hot_os { spawn: d3h_nice, d3h_wait; }
     return 0;
 }
 
-@trusted("raw syscall: wait4(pid, d3h_wst, WNOHANG when nohang, 0) on the builder this process forked, retried on EINTR; its own 16-byte status buffer") fn d3h_wait(pid: u64, nohang: u64) -> u64 {
+// wait4(pid, d3h_wst, WNOHANG when nohang, 0) on the builder this process
+// forked, into its own 16-byte status buffer, retried on EINTR up to
+// 1,048,576 times (then -EINTR).
+@total fn d3h_wait(pid: u64, nohang: u64) -> u64 {
     let r = syscall6(61, pid, bufaddr(d3h_wst), nohang, 0, 0, 0);
-    while r == wsub(0, 4) fuel 1048576 {
+    let t = 0;
+    while r == wsub(0, 4) && t < 1048576 fuel 1048576 {
         r = syscall6(61, pid, bufaddr(d3h_wst), nohang, 0, 0, 0);
+        t = t + 1;
     }
     return r;
 }

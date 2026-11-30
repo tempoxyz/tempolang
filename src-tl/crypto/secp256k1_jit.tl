@@ -1713,7 +1713,7 @@ var kv_ok: u64;             // 0 unknown, 1 IFMA there, 2 not
 var kv_off: u64;            // 1: never build (TL_IFMA=0, or a test)
 var kv_envk: [u8; 16] = "TL_IFMA=0";
 const KV_ENVCAP = 262144;   // bytes of /proc/self/environ kv_env_off reads
-var kv_envp: [u8; 24] = "/proc/self/environ";
+var kv_envp: [u8; 4096] = "/proc/self/environ";   // 4096: the open contract reads PATH_MAX bytes at a path
 var kv_jm_names: [u8; 192] = "secp_v8_mul secp_v8_sqr secp_v8_dbl secp_v8_madd secp_v8_add secp_v8_sqrn secp_v8_nmul secp_v8_split secp_v8_prep secp_v8_main secp_v8_sqrt secp_v8_ninv secp_v8_zinv";
 
 @pre(s < 1024)
@@ -2879,7 +2879,8 @@ world secp256k1_jit_os {
     env: kv_env_open, kv_env_off;
 }
 
-@trusted("open(2), read-only, of the NUL-terminated path /proc/self/environ in the 24-byte global kv_envp") fn kv_env_open() -> u64 { return syscall6(2, bufaddr(kv_envp), 0, 0, 0, 0, 0); }
+// open(2), read-only, of the NUL-terminated path /proc/self/environ in kv_envp.
+@total fn kv_env_open() -> u64 { return syscall6(2, bufaddr(kv_envp), 0, 0, 0, 0, 0); }
 
 // 1 when the environment holds TL_IFMA=0.
 fn kv_env_off() -> u64 {

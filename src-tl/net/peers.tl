@@ -1397,7 +1397,12 @@ fn np_total(fl: u64) -> u64 {
     return 1;
 }
 
-@trusted("poll(2) on np_pfd's first k entries") fn np_pollfds(k: u64, wait: u64) -> u64 {
+// poll(2) on np_pfd's first k entries; -EINVAL for k above its 25 (its
+// callers stop at 25).
+@total fn np_pollfds(k: u64, wait: u64) -> u64 {
+    if k > 25 {
+        return wsub(0, 22);
+    }
     return syscall6(SK_POLL, bufaddr(np_pfd), k, wait, 0, 0, 0);
 }
 

@@ -152,7 +152,7 @@ var pax_am: [u8; 128];       // scratch masks
 var pax_sm: [u8; 128];
 var pax_tm: [u8; 128];
 var pax_pm: [u8; 128];
-var pax_path: [u8; 96];
+var pax_path: [u8; 4096];        // 4096: the open contract reads PATH_MAX bytes at a path
 var pax_rd: [u8; 512];
 var pax_sp: [u8; 32] = "/sys/devices/system/cpu/cpu";
 var pax_st: [u8; 32] = "/topology/thread_siblings_list";
@@ -2788,7 +2788,9 @@ world par_ahead_os {
     clock: pax_nap;
 }
 
-@trusted("open, read of at most 511 bytes into pax_rd and close of the sysfs path in pax_path: the bytes read, 0 when unreadable") fn pax_read() -> u64 {
+// open, read of at most 511 bytes into pax_rd and close of the sysfs path
+// in pax_path: the bytes read, 0 when unreadable.
+@total fn pax_read() -> u64 {
     let fd = syscall6(2, bufaddr(pax_path), 0, 0, 0, 0, 0);
     if slt(fd, 0) == 1 {
         return 0;
