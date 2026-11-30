@@ -528,7 +528,7 @@ fn x3v_begin(hdr: u64) -> u64 {
 // node/voter.tl vt_apply, after the block's imp_execute (its code e, 0
 // when every check and root matched): the cache follows the block and
 // reflects it, else it is left unkept.
-fn xe_vfy_end(e: u64) -> u64 {
+@after(xe_vfy_begin) fn xe_vfy_end(e: u64) -> u64 {
     if x3_vm == 0 {
         return 0;
     }

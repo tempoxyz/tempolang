@@ -3427,7 +3427,7 @@ fn x3_done(exe: u64) -> u64 {
 }
 
 // The proposal sealed (ok 1, digest out) or not.
-@span(out, 32) fn x3_sealed(ok: u64, out: u64) -> u64 {
+@after(x3_after) @span(out, 32) fn x3_sealed(ok: u64, out: u64) -> u64 {
     x4_sealed(ok, bufaddr(xpp_txr));  // TL_XE4_TXR=1: the sealer's transactions root is the seal's
     if x3_live == 1 && ok == 1 {
         mem_copy(bufaddr(x3_tag), out, 32);

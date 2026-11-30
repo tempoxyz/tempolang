@@ -2219,7 +2219,7 @@ fn hd_hx_init() -> u64 {
 // Right after recover_sender(t, sender) returned IfRes.Ok: t's record at rec.
 // The key id is kept for a Tempo tx with a keychain signature; with fp != 0
 // the fee payer is recovered too.
-@span(sender, 20, rec, HD_HX) fn hd_hx_fill(t: u64, sender: u64, rec: u64, fp: u64) -> u64 {
+@after(recover_sender) @span(sender, 20, rec, HD_HX) fn hd_hx_fill(t: u64, sender: u64, rec: u64, fp: u64) -> u64 {
     store8(rec, 1);
     store8(rec + 21, 1);
     if TxType(pool_o(t)) != TxType.Tempo {

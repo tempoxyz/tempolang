@@ -1,0 +1,13 @@
+# Planted (no past bug): xe's proposal path seals the verify cache for a
+# block whose execution failed without the cache following it (xe/xe_pipe.tl
+# xe_exec_run's failure path skips x3_after(0)), so x3_sealed could tag
+# arenas that hold the failed rounds' writes as the sealed block's
+# post-state. x3_sealed is @after(x3_after): xe_exec_run counts as x3_after
+# only when every path that returns calls it, and the seal follows it.
+class=out-of-order-state
+fix="this commit (x3_sealed @after(x3_after))"
+file=xe/xe_pipe.tl
+edit='s/    if e != 0 \{\n        x3_after\(0\);\n/    if e != 0 {\n/'
+build=validator_xe
+expect=132
+at='x3_sealed\(0, out\)'
