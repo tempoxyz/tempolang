@@ -7,13 +7,10 @@
 // R workers (0: inline). Block 1 (accounts and slots) is closed and rooted;
 // then a child is forked that makes its own token (r3_prod, after the fork)
 // and calls MODE's entry: 1 r3_slot, 2 r3_acct, 3 r3_delacct, 4 r3_close,
-// 5 r3_stop, 6 r3_kill_all, 7 r3_wsr (0: no child). In mode 7 the first run
-// writes its slots through a write set (r3_ws_attach before the start, one
-// WSR a block; an attach after the start must be refused) and the run
-// after the restart writes them as SLOT records, so block 2's two roots
-// also say a WSR roots as r3_slot does; the restart must clear the
-// workers' write-set marks (r3_ws_done of a new range is 0 until done). It must halt in r3_prod (exit
-// 100, "r3: a publish outside the producer"); a word in shared memory says
+// 5 r3_stop, 6 r3_kill_all (0: no child). Mode 7 is unused (it was r3_wsr,
+// the write-set range feed, removed as dead code) and refused (exit 2). The
+// child must halt in r3_prod (exit 100, "r3: a publish outside the
+// producer"); a word in shared memory says
 // whether it got there and whether it got past. Then the parent writes
 // block 2 and roots it, stops r3 (after which it is not the producer
 // either, with workers: an inline r3's stop and restart change nothing), restarts it (r3_respawn) and writes both blocks again without a
@@ -39,26 +36,7 @@ var f_ch: [u8; 32];
 var f_root: [u8; 32];
 var f_r2: [u8; 32];
 var f_m_bad: [u8; 40] = "r3_fork: FAIL: a forked child published";
-var f_wsm: u64;            // 1: slots go through the write set (mode 7's first run)
-var f_wh: u64;             // the write set's head
 var f_ro: [u8; 512];       // r3_fork_workers' read-only regions (modes 8, 9)
-const F_WCAP = 4096;
-const F_KCAP = 1024;
-
-// Slot j of account i (keys at f_a, f_s, the value at f_v) into the write
-// set: kid (i * 4 + j + 1) * 16 + the slot's first nibble, its key-table
-// row, then the entry.
-fn f_ws_put(i: u64, j: u64) -> u64 {
-    let kid = (((i & 7) * 4 + (j & 3) + 1) << 4) | (f_s[0] >> 4);
-    let ke = r3_kte(kid);
-    rlp_copy_from(ke, 128, 0, bufaddr(f_a), 32, 0, 32);
-    rlp_copy_from(ke, 128, 32, bufaddr(f_s), 32, 0, 32);
-    let e = r3_wse(f_wh);
-    pf_w64(e, 40, 0, kid);
-    rlp_copy_from(e, 40, 8, bufaddr(f_v), 32, 0, 32);
-    f_wh = wadd(f_wh, 1);
-    return 0;
-}
 
 @trusted("the argv intrinsic: at most 28 bytes of argument i into the 32-byte f_arg; its length") fn f_argv(i: u64) -> u64 {
     return argv(i, f_arg, 0, 28);
@@ -93,7 +71,6 @@ fn f_ws_put(i: u64, j: u64) -> u64 {
 // and deletes one account).
 fn f_block(b: u64) -> u64 {
     let p = r3_prod(1);
-    let w0 = f_wh;
     let i = 0;
     while i < 8 fuel 8 {
         f_key(bufaddr(f_a), i);
@@ -108,19 +85,12 @@ fn f_block(b: u64) -> u64 {
                 if b == 1 || j < 2 {
                     f_key(bufaddr(f_s), 100 + j);
                     f_v[30] = (j + 1) & 255;
-                    if f_wsm == 1 {
-                        f_ws_put(i, j);
-                    } else {
-                        r3_slot(p, bufaddr(f_a), bufaddr(f_s), bufaddr(f_v));
-                    }
+                    r3_slot(p, bufaddr(f_a), bufaddr(f_s), bufaddr(f_v));
                 }
                 j = j + 1;
             }
         }
         i = i + 1;
-    }
-    if f_wsm == 1 {
-        r3_wsr(p, w0, wsub(f_wh, w0));
     }
     r3_close(p, b);
     return 0;
@@ -143,8 +113,6 @@ fn f_child(mode: u64) -> u64 {
         r3_close(p, 2);
     } else if mode == 5 {
         r3_stop(p);
-    } else if mode == 7 {
-        r3_wsr(p, 0, 1);
     } else {
         r3_kill_all(p);
     }
@@ -235,6 +203,10 @@ fn main() -> u64 {
     if mode == 11 {
         return x_main(r, f_num(3, 0));
     }
+    if mode == 7 {
+        // r3_wsr's mode: the feed is gone
+        return 2;
+    }
     if mode == 12 || mode == 13 {
         return k_main(mode);
     }
@@ -245,17 +217,8 @@ fn main() -> u64 {
     f_key(bufaddr(f_ch), 1000);
     let sh = r3s_shm(4096);
     let ok = 1;
-    if mode == 7 {
-        if r3_ws_attach(r3s_shm(40 * F_WCAP), F_WCAP, r3s_shm(128 * F_KCAP), F_KCAP) != 0 {
-            ok = 0;
-        }
-        f_wsm = 1;
-    }
     if f_start(r, 1) != 0 {
         return pf_halt(81);
-    }
-    if mode == 7 && r3_ws_attach(r3s_shm(40 * F_WCAP), F_WCAP, r3s_shm(128 * F_KCAP), F_KCAP) != 1 {
-        ok = 0;
     }
     if r3_isprod() != 1 {
         ok = 0;
@@ -275,10 +238,6 @@ fn main() -> u64 {
     let past = pf_r64(sh, 4096, 8);
     f_block(2);
     let e1 = r3_root(2, bufaddr(f_root));
-    if f_wsm == 1 && r3_ws_done(f_wh) != 1 {
-        ok = 0;
-    }
-    f_wsm = 0;
     r3_stop(r3_prod(3));
     if r > 0 && r3_isprod() != 0 {
         ok = 0;
@@ -302,12 +261,6 @@ fn main() -> u64 {
         return pf_halt(82);
     }
     if r3_isprod() != 1 {
-        ok = 0;
-    }
-    // the restart cleared every worker's write-set mark: no range of the
-    // new workers counts as done before they finish it (an inline r3's
-    // stop and restart change nothing)
-    if mode == 7 && r > 0 && r3_ws_done(1) != 0 {
         ok = 0;
     }
     f_block(1);

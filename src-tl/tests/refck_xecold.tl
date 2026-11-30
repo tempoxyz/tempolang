@@ -1,40 +1,35 @@
 // refck_xecold.tl: a bounded refinement checker for xe's cold tier over the
 // node's in-memory store (src-tl/xe/xe_cold_mem.tl: xc_fill, xc_block,
-// xc_undo, xc_put) and for r3 fed the same write-set ranges
-// (src-tl/xe/xe_r3.tl: xr3_block, xr3_part), against a reference state
-// machine that applies a block's semantic writes (docs/engine/state_iface.md
+// xc_undo, xc_put), against a reference state machine that applies a block's semantic writes (docs/engine/state_iface.md
 // section 3) to an abstract map, rooted from scratch by refck_root.tl (rr_).
 //
 // The engine's state: store/state.tl's tables and tries, xe's key table
 // (src-tl/xe/xe_st.tl), the write-set ring with its old values (the undo
-// log) for every pending range, and r3's tries. The reference state: a
+// log) for every pending range. The reference state: a
 // small map (each account absent or one of NF field states, each slot one
 // of NV values) plus the stack of pending blocks (each block's map before
 // it) and the stack of undone blocks a fork switch may re-apply.
 //
 // abs(engine) = for every key of the universe, the value read back through
 // the cold tier's own read path (xc_fill of every account field ABAL,
-// ANONCE, ACH, ACC and every slot, and bk_state_exists), the store's root
-// (state_root) and r3's root (r3_root of its last close); the pending
+// ANONCE, ACH, ACC and every slot, and bk_state_exists) and the store's
+// root (state_root); the pending
 // ranges' undo logs are part of the state and are checked through the steps
 // that read them (xc_undo against the pre-block map, then xc_block of the
 // undone range against the post-block map).
 //
 // Block steps (each checked right after: abs == the reference's map and
-// both roots == rr_'s root of the map; every xc_fill the emitter makes is a
+// the root == rr_'s root of the map; every xc_fill the emitter makes is a
 // read checked against the map before the block):
 //   apply b: L emits b's range (DEL first, then the account group ABAL,
 //            ANONCE, ACH, then ACC whenever the commitment is nonzero or
-//            changes, then the slot write; old values from xc_fill), r3
-//            takes it (a prefix cut at a record boundary the op picks as
-//            an xr3_part piece when the range follows the last one r3
-//            took, the rest by xr3_block; r3_close, r3_root) and the cold
-//            tier applies it (xc_block)
+//            changes, then the slot write; old values from xc_fill) and
+//            the cold tier applies it (xc_block)
 //   U:       a fork switch undoes the newest pending range (xc_undo); a
 //            range with a DEL must be refused (IfRes.Invalid) and the state
-//            must not change; r3 takes the reverse diff as a block
+//            must not change
 //   Re:      the newest undone range applied again (xc_block of a copy at
-//            the ring's head, and xr3_block of the same copy)
+//            the ring's head)
 // A pending block older than the window P commits (its range released).
 //
 // Modes:
@@ -43,23 +38,23 @@
 //                 (every block content x U x Re), each one checked; the DFS
 //                 backtracks the store through its journal (state_checkpoint
 //                 / state_revert: one store block holds the whole search),
-//                 the ring by putting the node's pending and undone ranges
-//                 back at its head, and r3 by a reverse-diff block (checked
-//                 too)
-//   refck_xecold 1 SEED CANARY [STEPS R P]  random walk (tested): each step
-//                 its own store block (st_begin_any .. st_commit_one), r3
-//                 with R workers (0: inline), window P
-//   refck_xecold 2 R CANARY                 schedule families: a key written
-//                 again 1..513 closes later (r3's 8-bit close number in a
-//                 leaf's header comes round at 256), and k blocks applied,
-//                 undone, re-applied and undone again for k up to 8
+//                 and the ring by putting the node's pending and undone
+//                 ranges back at its head
+//   refck_xecold 1 SEED CANARY [STEPS P]  random walk (tested): each step
+//                 its own store block (st_begin_any .. st_commit_one),
+//                 window P
+//   refck_xecold 2 0 CANARY                 schedule families: a key written
+//                 again 1..513 blocks later, and k blocks applied, undone,
+//                 re-applied and undone again for k up to 8 (argument 2 must
+//                 be 0: it was r3's worker count)
 //
 // CANARY (each must be rejected): 1 xc_block skips a range's last entry; 2
 // xc_undo skips a range's first entry; 3 abs reads every commitment as
-// zero; 4 L drops the ACC of a removing group (only an undo shows it); 5 r3
-// is posted a range without its last entry; 6 L drops the ACC of a group
-// whose nonzero commitment did not change (the old "ACC only when changed"
-// rule: r3 then takes commitment zero).
+// zero; 4 L drops the ACC of a removing group (only an undo shows it); 6 L
+// drops the ACC of a group whose nonzero commitment did not change (the old
+// "ACC only when changed" rule). 5 is unused (r3 was posted a range without
+// its last entry: the r3 leg went with r3's write-set feed, removed as dead
+// code).
 //
 // A rejection prints one line:
 //   refck_xecold: REJECT phase=P what=W key=K step=N path=OPS
@@ -125,7 +120,6 @@ var rk_w: [u8; 32];
 var rk_old: [u8; 32];
 var rk_got: [u8; 32];
 var rk_exp: [u8; 32];
-var rk_r3r: [u8; 32];
 var rk_sr: [u8; 32];
 var rk_bal: [u8; 32];
 var rk_ch: [u8; 32];
@@ -150,7 +144,7 @@ var rk_sv: u64;
 
 // the engine side
 var rk_code: u64;      // the reference's map
-var rk_bn: u64;        // r3's next close
+var rk_bn: u64;        // the next range's block number (one a range)
 var rk_pend: [u64; 16];
 var rk_np: u64;
 var rk_redo: [u64; 16];
@@ -200,9 +194,6 @@ var rk_nback: u64;
 var rk_naccrm: u64;    // ranges with an ACC after a removing group
 var rk_ndel: u64;      // ranges with a DEL then writes of the same owner
 var rk_ncommit: u64;
-var rk_nr3: u64;
-var rk_nparts: u64;
-var rk_r3end: u64;       // where the last range r3 took ends      // apply ranges posted to r3 in two pieces
 
 var rk_m_head: [u8; 32] = "refck_xecold: REJECT phase=";
 var rk_m_ph: [u8; 48] = "gen apply undo redo refuse backtrack ";
@@ -211,10 +202,6 @@ var rk_m_exists: [u8; 16] = "abs.exists";
 var rk_m_field: [u8; 16] = "abs.account";
 var rk_m_slotv: [u8; 16] = "abs.slot";
 var rk_m_root: [u8; 16] = "root";
-var rk_m_r3: [u8; 16] = "r3root";
-var rk_m_r3e: [u8; 16] = "r3error";
-var rk_m_xr3: [u8; 16] = "xr3_block";
-var rk_m_xr3p: [u8; 16] = "xr3_part";
 var rk_m_xcb: [u8; 16] = "xc_block";
 var rk_m_xcu: [u8; 16] = "xc_undo";
 var rk_m_ref: [u8; 32] = "refuse.accepted";
@@ -749,7 +736,7 @@ var rk_m_rel: [u8; 16] = "release";
 }
 
 // A block taking map from to map to, as L would emit it (old values zero:
-// r3 and xc_block read none): an account that goes absent with storage as
+// xc_block reads none): an account that goes absent with storage as
 // DEL and a removing group, one that goes absent as a removing group, a
 // changed account as its group, then every slot that differs.
 @trusted("refinement checker: writes the ring through xw_put") fn rk_diff(from: u64, to: u64) -> u64 {
@@ -798,70 +785,9 @@ var rk_m_rel: [u8; 16] = "release";
     return rk_keep(off, n, from, to, 0, 0);
 }
 
-// r3 takes range g (xr3_block, r3_close, r3_root): its root must be rr_'s
-// of map c.
-@trusted("refinement checker: range g") fn xck_r3(g: u64, c: u64, ph: u64) -> u64 {
-    let p = r3_prod(25);
-    let n = rk_gc[g];
-    if rk_can == 5 && ph == PH_APPLY && n > 0 {
-        n = n - 1;
-    }
-    let off = rk_goff[g];
-    if ph == PH_APPLY && n > 1 && off == rk_r3end {
-        // (only when the range follows the last one r3 took: pieces go in
-        // ring order; a range after one the search put back goes whole)
-        // a prefix of the range goes out first as a piece (xr3_part: L's
-        // phase-A slices), cut at a record boundary the op picks, then the
-        // rest at the close (xr3_block)
-        let nb = 0;
-        let i = 0;
-        while i < n fuel 4096 {
-            let t = xr3_span(wadd(off, i), wadd(off, n));
-            if t == 0 {
-                break;
-            }
-            i = i + t;
-            if i < n {
-                nb = nb + 1;
-            }
-        }
-        if nb > 0 {
-            let want = 1 + rk_lastop % (nb + 1);
-            let cut = 0;
-            let seen = 0;
-            i = 0;
-            while i < n && seen < want fuel 4096 {
-                let t = xr3_span(wadd(off, i), wadd(off, n));
-                if t == 0 {
-                    break;
-                }
-                i = i + t;
-                seen = seen + 1;
-                cut = i;
-            }
-            if cut < n && seen == want {
-                if xr3_part(p, off, wadd(off, cut)) != 0 {
-                    rk_fail(ph, bufaddr(rk_m_xr3p), g);
-                }
-                rk_nparts = rk_nparts + 1;
-            }
-        }
-    }
-    if xr3_block(p, off, n) != 0 {
-        rk_fail(ph, bufaddr(rk_m_xr3), g);
-    }
-    rk_r3end = wadd(off, n);
-    r3_close(p, rk_bn);
-    let e = r3_root(rk_bn, bufaddr(rk_r3r));
-    rk_bn = rk_bn + 1;
-    rk_nr3 = rk_nr3 + 1;
-    if e != 0 {
-        rk_fail(ph, bufaddr(rk_m_r3e), e);
-    }
-    rk_root(c, bufaddr(rk_exp));
-    if rk_eq(bufaddr(rk_r3r), bufaddr(rk_exp)) == 0 {
-        rk_fail(ph, bufaddr(rk_m_r3), c);
-    }
+// Range g was emitted: the next one gets the next block number.
+@total fn rk_next_block() -> u64 {
+    rk_bn = wadd(rk_bn, 1);
     return 0;
 }
 
@@ -911,7 +837,7 @@ var rk_m_rel: [u8; 16] = "release";
 @trusted("refinement checker: stacks below RK_PM") fn rk_apply(o: u64, post: u64) -> u64 {
     rk_opdec(o);
     let g = rk_emit(post);
-    xck_r3(g, post, PH_APPLY);
+    rk_next_block();
     let n = rk_gc[g];
     if rk_can == 1 && n > 0 {
         n = n - 1;
@@ -965,8 +891,10 @@ var rk_m_rel: [u8; 16] = "release";
     }
     let pre = rk_gpre[g];
     xck_abs(pre, PH_UNDO, 0);
-    let d = rk_diff(rk_code, pre);
-    xck_r3(d, pre, PH_UNDO);
+    // the reverse diff as a block, as the r3 leg took it: still written so
+    // the ring's offsets and block numbers stay as before
+    rk_diff(rk_code, pre);
+    rk_next_block();
     rk_np = rk_np - 1;
     rk_redo[rk_nr] = g;
     rk_nr = rk_nr + 1;
@@ -979,7 +907,7 @@ var rk_m_rel: [u8; 16] = "release";
     let g = rk_redo[rk_nr - 1];
     rk_remat(g);
     let post = rk_gpost[g];
-    xck_r3(g, post, PH_REDO);
+    rk_next_block();
     let ow = xs_own(28);
     if xc_block(ow, rk_goff[g], rk_gc[g]) != IfRes.Ok {
         rk_fail(PH_REDO, bufaddr(rk_m_xcb), g);
@@ -1028,8 +956,7 @@ var rk_m_rel: [u8; 16] = "release";
     return 0;
 }
 
-// Back to frame d: the store through its journal, r3 through a block from
-// the current map to the frame's (checked), the ring by putting the
+// Back to frame d: the store through its journal, the ring by putting the
 // frame's pending and undone ranges back at its head; then abs is checked.
 @trusted("refinement checker: d < RK_DMAX, stacks below RK_PM") fn rk_restore(d: u64) -> u64 {
     if state_revert(rk_fcp[d]) != IfRes.Ok {
@@ -1051,10 +978,11 @@ var rk_m_rel: [u8; 16] = "release";
         rk_remat(rk_redo[i]);
         i = i + 1;
     }
-    // r3 last: its reverse block then ends where the next range starts
+    // the reverse diff as a block, as the r3 leg took it: still written so
+    // the ring's offsets and block numbers stay as before
     if rk_code != rk_fc[d] {
-        let g = rk_diff(rk_code, rk_fc[d]);
-        xck_r3(g, rk_fc[d], PH_BACK);
+        rk_diff(rk_code, rk_fc[d]);
+        rk_next_block();
         rk_pn = rk_fpn[d];
         rk_gn = rk_fgn[d];
     }
@@ -1214,8 +1142,9 @@ var rk_m_rel: [u8; 16] = "release";
     return 0;
 }
 
-// The families: a key written again g closes later, for g around r3's
-// 8-bit close number; k blocks applied, undone, re-applied, undone.
+// The families: a key written again g blocks later, for g around 256
+// (r3's 8-bit close number, when the r3 leg ran); k blocks applied,
+// undone, re-applied, undone.
 @trusted("refinement checker driver") fn rk_fam() -> u64 {
     var_gaps_init();
     let gi = 0;
@@ -1352,7 +1281,7 @@ var rk_gap: [u64; 12];
 
 // Genesis: account 0 in field state 1 with its slot 0 = 1, account 1 in
 // field state 2 (a commitment, no storage), any third account absent; as
-// one block through both r3 and xc_block, checked.
+// one block through xc_block, checked.
 @trusted("refinement checker: genesis map") fn rk_genesis() -> u64 {
     rk_dec(0);
     rk_dst[0] = 1;
@@ -1363,7 +1292,7 @@ var rk_gap: [u64; 12];
     let gc = rk_enc();
     st_begin_any(0);
     let g = rk_diff(0, gc);
-    xck_r3(g, gc, PH_GEN);
+    rk_next_block();
     let ow = xs_own(31);
     if xc_block(ow, rk_goff[g], rk_gc[g]) != IfRes.Ok {
         rk_fail(PH_GEN, bufaddr(rk_m_xcb), g);
@@ -1396,9 +1325,7 @@ var rk_gap: [u64; 12];
     mv_put(' '); mv_put('c'); mv_put('o'); mv_put('m'); mv_put('m'); mv_put('i'); mv_put('t'); mv_put('='); mv_num(rk_ncommit);
     mv_put(' '); mv_put('a'); mv_put('c'); mv_put('c'); mv_put('_'); mv_put('r'); mv_put('m'); mv_put('='); mv_num(rk_naccrm);
     mv_put(' '); mv_put('d'); mv_put('e'); mv_put('l'); mv_put('_'); mv_put('w'); mv_put('='); mv_num(rk_ndel);
-    mv_put(' '); mv_put('r'); mv_put('3'); mv_put('_'); mv_put('c'); mv_put('l'); mv_put('o'); mv_put('s'); mv_put('e'); mv_put('s'); mv_put('='); mv_num(rk_nr3);
     mv_put(' '); mv_put('m'); mv_put('a'); mv_put('p'); mv_put('s'); mv_put('='); mv_num(rk_nstates);
-    mv_put(' '); mv_put('p'); mv_put('a'); mv_put('r'); mv_put('t'); mv_put('s'); mv_put('='); mv_num(rk_nparts);
     mv_put(10);
     return 0;
 }
@@ -1413,7 +1340,7 @@ var rk_gap: [u64; 12];
     rk_nf = 3;
     rk_P = 4;
     let steps = 0;
-    let r = 0;
+    let bad = 0;
     if mode == 0 {
         rk_na = mv_argnum(4, 2);
         rk_ns = mv_argnum(5, 2);
@@ -1424,15 +1351,17 @@ var rk_gap: [u64; 12];
         }
     } else if mode == 1 {
         steps = mv_argnum(4, 2000);
-        r = mv_argnum(5, 0);
-        rk_P = mv_argnum(6, 3);
+        rk_P = mv_argnum(5, 3);
         rk_walk = 1;
     } else {
-        r = a2;
+        // argument 2 was r3's worker count: 0 now
+        if a2 != 0 {
+            bad = 1;
+        }
         rk_P = 12;
         rk_walk = 1;
     }
-    if rk_na == 0 || rk_na > 3 || rk_ns == 0 || rk_ns > 2 || rk_nv < 2 || rk_nv > 3 || rk_nf == 0 || rk_nf > 3 || rk_P == 0 || rk_P > 12 || r > 16 {
+    if rk_na == 0 || rk_na > 3 || rk_ns == 0 || rk_ns > 2 || rk_nv < 2 || rk_nv > 3 || rk_nf == 0 || rk_nf > 3 || rk_P == 0 || rk_P > 12 || bad != 0 || rk_can == 5 {
         return 2;
     }
     keccak_use_jit();
@@ -1443,18 +1372,6 @@ var rk_gap: [u64; 12];
         seed = a2;
     }
     if rk_setup(seed) != 0 {
-        return 2;
-    }
-    if xr3_attach(xs_own(32)) != 0 {
-        return 2;
-    }
-    r3_config(0, 0);
-    let inl = 0;
-    if r == 0 {
-        inl = 1;
-        r = 1;
-    }
-    if r3_start(r, inl, 0) != 0 {
         return 2;
     }
     rk_bn = 1;
@@ -1470,7 +1387,7 @@ var rk_gap: [u64; 12];
     rk_line(mode, a2);
     mv_flush();
     // coverage: the cases the bound claims must occur
-    if mode == 0 && (rk_napply == 0 || rk_naccrm == 0 || rk_ndel == 0 || rk_nparts == 0) {
+    if mode == 0 && (rk_napply == 0 || rk_naccrm == 0 || rk_ndel == 0) {
         return 3;
     }
     if mode == 0 && a2 >= 2 && (rk_nundo == 0 || rk_nref == 0) {

@@ -77,13 +77,11 @@ const XS_K_NIB = 117;      // u8: a sealed slot's hashed slot's first nibble + 1
 const XS_K_FREED = 120;
 
 const XS_WE = 40;
-const XS_W_KK = 0;        // kid (low 32 bits) | kind << 32 | (nibble + 1) << 40
-// A slot entry's word XS_W_KK carries its hashed slot's first nibble + 1
-// in bits 40..44 (0: not carried, its kid pending at the emit; r3 then
-// routes by kid & 15, which no longer names the nibble, and stops with
-// R3_E_WS): r3's workers pick their entries by it (store/r3.tl
-// R3_WS_NIB). The kind is bits 32..39, so a reader of the kind masks it
-// (& 255, xw_kind).
+const XS_W_KK = 0;        // kid (low 32 bits) | kind << 32
+// A slot entry's word XS_W_KK may carry its hashed slot's first nibble + 1
+// in bits 40..44 (0: not carried). No reader routes by it today (r3's
+// write-set feed that did was removed as dead code). The kind is bits
+// 32..39 then, so a reader of the kind masks it (& 255).
 const XS_W_NIB_SHIFT = 40;
 const XS_W_VAL = 8;
 

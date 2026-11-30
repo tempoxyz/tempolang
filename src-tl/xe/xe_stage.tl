@@ -31,8 +31,7 @@
 // its shared ring (XM_R_WR, 40-byte entries kid | kind << 32 | (nibble + 1)
 // << 40 then the 32-byte value; the old values in XM_R_WO), each key once
 // with its final value for the block, kids resolved to hashed keys in the
-// key table (XM_R_KT, sealed by xk_hseal before the range is posted). r3's
-// WSR records read such ranges in place (store/r3.tl r3_wsr).
+// key table (XM_R_KT, sealed by xk_hseal before the range is posted).
 //
 // Epochs: L numbers every block it posts E = 1, 2, ... (a re-proposal or a
 // block on another parent gets a new epoch). Phases of E, each a store of E
