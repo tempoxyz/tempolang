@@ -251,7 +251,6 @@ src-tl/exec/forks.tl	fk_alloc8	arena_alloc	regions
 src-tl/exec/hash.tl	w_keccak	region_param	regions
 src-tl/exec/logs.tl	lg_h	region_global	regions
 src-tl/exec/logs.tl	lg_t	region_global	regions
-src-tl/exec/logs.tl	lg_cp	region_param	regions
 src-tl/exec/logs.tl	lg_stkw	region_global	regions
 src-tl/exec/logs.tl	lg_rp	region_global	regions
 src-tl/exec/logs.tl	lg_o	region_global	regions
