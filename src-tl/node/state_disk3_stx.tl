@@ -244,7 +244,6 @@ var d3x_kring: [u8; 16] = "TL_D3X_RING=";
 // adoption waits, up to D3X_SXW ns, for the stager to have handled the
 // generation (d3x_sx_ready)
 var d3x_ksx: [u8; 16] = "TL_V2_SHX=";
-var d3x_ksxc: [u8; 16] = "TL_V2SX_CAN=";
 var d3x_sxt0: u64;                 // the first deferred advance's time (0: none)
 var d3x_n_sxdfr: u64;              // advances deferred, and given up waiting
 var d3x_n_sxto: u64;
@@ -2524,7 +2523,8 @@ fn d3x_open() -> u64 {
     // the shared index's banks, before the fork (store/v2.tl v2sx_map)
     if d3_env_num(bufaddr(d3x_ksx), 10, 1, 0) == 1 {
         v2sx_map();
-        v2sx_canary = d3_env_num(bufaddr(d3x_ksxc), 12, 0, 0);
+        // the test builds' canary (tests/d3_canary.tl d3t_v2sx_can)
+        v2sx_canary = d3t_v2sx_can();
     }
     flush();
     let me = d3_getpid();

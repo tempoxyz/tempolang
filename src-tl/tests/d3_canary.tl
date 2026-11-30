@@ -274,6 +274,14 @@ fn d3t_s_pq(pq: u64) -> u64 {
     return pq;
 }
 
+// TL_V2SX_CAN=K: store/v2.tl's shared index canaries (1 a bank's
+// directory record off by one, 2 every entry's page off by one with no
+// check, 3 the mempool process installs banks under TL_D3R_SXOWN=1)
+var d3t_k_sx: [u8; 16] = "TL_V2SX_CAN=";
+fn d3t_v2sx_can() -> u64 {
+    return d3_env_num(bufaddr(d3t_k_sx), 12, 0, 0);
+}
+
 fn d3t_s_layers(n: u64) -> u64 {
     if d3t_xcan == 4 && n > 0 {
         return n - 1;

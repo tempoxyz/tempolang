@@ -148,6 +148,12 @@ fn d3t_s_pq(pq: u64) -> u64 {
     return pq;
 }
 
+// node/state_disk3_stx.tl: the shared index's canary (store/v2.tl
+// v2sx_canary, read at the stager's start)
+fn d3t_v2sx_can() -> u64 {
+    return 0;
+}
+
 // node/state_disk3_stx.tl: the finalized layers a stream restart streams
 // (d3x_r3_layers, TL_D3X_SETTLE=stream)
 fn d3t_s_layers(n: u64) -> u64 {
