@@ -973,13 +973,20 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
 
 // The padded code copy for code (n bytes) whose code hash is at h32,
 // analysed once and kept (see EV_PAC_BYTES); 0 when the cache is full.
-@trusted("first use maps the cache arena, key table and entry bitmap; passes them, the caller's 32-byte code hash and its n-byte code (both declared spans)") @span(h32, 32, code, n) fn ev_pac_get(h32: u64, code: u64, n: u64) -> u64 {
+// The cache arena, key table and entry bitmap, on first use or at startup
+// (node/handler.tl hd_static_init): arena blocks, untouched until a code is kept.
+fn ev_pac_init() -> u64 {
     if ev_pac == 0 {
-        ev_pac = arena_alloc(EV_PAC_BYTES);
-        ev_pac_keys = arena_alloc(EV_PAC_KEYB);
-        ev_pac_ent = arena_alloc(EV_PAC_ENTB);
+        ev_pac = rt_alloc(EV_PAC_BYTES);
+        ev_pac_keys = rt_alloc(EV_PAC_KEYB);
+        ev_pac_ent = rt_alloc(EV_PAC_ENTB);
         ev_pac_top = 0;
     }
+    return 0;
+}
+
+@trusted("ev_pac_init maps the cache arena, key table and entry bitmap; passes them, the caller's 32-byte code hash and its n-byte code (both declared spans)") @span(h32, 32, code, n) fn ev_pac_get(h32: u64, code: u64, n: u64) -> u64 {
+    ev_pac_init();
     return ev_pac_get_s(ev_pac, ev_pac_keys, ev_pac_ent, h32, code, n);
 }
 

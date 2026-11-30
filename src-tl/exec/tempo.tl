@@ -1015,10 +1015,16 @@ const TP_PW_MAX = 8194;          // caller, first target, access list (TZ_MAXAL)
 @capacity(TP_PW_MAX, drop) var tp_pw_n: u64;
 var tp_pw_on: u64;
 
-fn tp_pw_reset() -> u64 {
+// The list, on first use or at startup (node/handler.tl hd_static_init).
+fn tp_pw_alloc() -> u64 {
     if tp_pw == 0 {
         tp_pw = rt_alloc(32 * TP_PW_MAX);
     }
+    return 0;
+}
+
+fn tp_pw_reset() -> u64 {
+    tp_pw_alloc();
     tp_pw_n = 0;
     tp_pw_on = 1;
     return 0;
@@ -1308,10 +1314,26 @@ fn px_room(n: u64) -> u64 {
     return 0;
 }
 
-@span(buf, cap) fn px_begin(buf: u64, cap: u64) -> u64 {
+// px_begin's entry flags and window tables, on first use or at startup
+// (node/handler.tl hd_static_init).
+fn px_ef_alloc() -> u64 {
     if px_ef == 0 {
         px_ef = rt_alloc(8 * SX_MAXS);
     }
+    return 0;
+}
+
+fn px_dt_alloc() -> u64 {
+    if px_dt == 0 {
+        px_dt = rt_alloc(PX_DROW * PX_DMAX + 64);
+        px_pt = rt_alloc(PX_PROW * PX_PMAX + 96);
+        px_ut = rt_alloc(PX_UROW * PX_UMAX + 32);
+    }
+    return 0;
+}
+
+@span(buf, cap) fn px_begin(buf: u64, cap: u64) -> u64 {
+    px_ef_alloc();
     if buf >= TP_PTR_MAX {
         rt_fatal(99); return 0;
     }
@@ -1326,11 +1348,7 @@ fn px_room(n: u64) -> u64 {
     px_nd = 0;
     px_np = 0;
     px_nu = 0;
-    if px_dt == 0 {
-        px_dt = rt_alloc(PX_DROW * PX_DMAX + 64);
-        px_pt = rt_alloc(PX_PROW * PX_PMAX + 96);
-        px_ut = rt_alloc(PX_UROW * PX_UMAX + 32);
-    }
+    px_dt_alloc();
     tp_wbb_alloc();
     tp_pcw_on = 0;
     px_rec = 1;
@@ -2060,16 +2078,19 @@ fn px_whas(h: u64) -> u64 {
 }
 
 // Starts (on 1) or ends (0) the committer's notes for one block.
-fn px_wbegin(on: u64) -> u64 {
+// The table and its used list, on first use or at startup (node/handler.tl
+// hd_static_init). arena_alloc's bytes are zeroed, so the table starts empty
+// without a pass over its 1 MiB.
+fn px_ws_alloc() -> u64 {
     if px_ws == 0 {
         px_ws = rt_alloc(8 * PX_WSN);
         px_wsl = rt_alloc(8 * PX_WSMAX);
-        let z = 0;
-        while z < PX_WSN fuel PX_WSN {
-            span_st64(px_wsg(), PX_WSN, z, 0);
-            z = z + 1;
-        }
     }
+    return 0;
+}
+
+fn px_wbegin(on: u64) -> u64 {
+    px_ws_alloc();
     let j = 0;
     while j < px_wsu fuel PX_WSMAX {
         let x = span_ld64(px_wslg(), PX_WSMAX, j);
@@ -3082,12 +3103,8 @@ const TP_BEOB = 16777216;   // 32 * SX_MAXS
 }
 
 
-@bound(64) fn tp_bat_begin(on: u64) -> u64 {
-    tp_bat_reset();
-    tp_bat = 0;
-    if on == 0 {
-        return 0;
-    }
+// The batch's lists, on first use or at startup (node/handler.tl hd_static_init).
+fn tp_bat_alloc() -> u64 {
     if tp_ba == 0 {
         tp_ba = rt_alloc(8 * SX_MAXA);
         tp_bam = rt_alloc(8 * SX_MAXA);
@@ -3095,6 +3112,16 @@ const TP_BEOB = 16777216;   // 32 * SX_MAXS
         tp_bem = rt_alloc(8 * SX_MAXS);
         tp_beo = rt_alloc(32 * SX_MAXS);
     }
+    return 0;
+}
+
+@bound(64) fn tp_bat_begin(on: u64) -> u64 {
+    tp_bat_reset();
+    tp_bat = 0;
+    if on == 0 {
+        return 0;
+    }
+    tp_bat_alloc();
     tp_bat = 1;
     return 0;
 }

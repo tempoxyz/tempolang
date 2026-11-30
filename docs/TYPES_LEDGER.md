@@ -62,7 +62,7 @@ it. That run's meter failed on main itself (halts_input 4615 > 4614).
 | - | state-transition specs in the node path (nonce monotonicity, supply conservation) | in progress | | | | |
 | 5 | static instruction budgets (@insns) on the xe leader's per-transaction functions as perf regression gates (proofs to speed, below) | a hot function grown past its budget (a build that adds work to a per-transaction helper does not compile) | none: no corpus bug of the class yet | 0: follower, full, xe, xe over disk3 and disk3 validator ELFs byte-identical with and without (main 1dfb654f) | speed gates 249 -> 276 of 1,261 xe/ functions; ratchet ARCHITECTURE.md "Speed-gate ratchet" | (this change) |
 | 1 | bench harness refusals (default-on in scripts/engine/xe_box.sh, scripts/harness/pack.sh and the bundle front, scripts/node-build/bench.sh): a leader that roots inline, a verifier that is the producer's build or root engine, tx/s from a chain that did not import all_ok | harness config drift, self-verification, unverified results | 4 regressions (tests/harness/guards.sh: harness/inline_root, self_verify, bench_self, unverified) for 4 corpus incidents | none: scripts only (the validator ELF is byte-identical) | corpus_open, bugrev | this change |
-| - | static allocation on the block path: `@run`'s reach is the default over every block-path entry (build, execute, seal, root, finalize, import, worker loops); what it still lets allocate is metered (check0 `lazy` / `runalloc` lines) | allocation, mapping, buffer growth and first-touch faults on the block path | 3 (61): bugrev/r3_restart_jit, v2f_tables_first_use, r3s_proc_nr | 0: follower and validator ELFs byte-identical (checker and attributes only) | 222 block-path functions that may allocate (ratchet; to 0) | this push |
+| - | static allocation on the block path: `@run`'s reach is the default over every block-path entry (build, execute, seal, root, finalize, import, worker loops); what it still lets allocate is metered (check0 `lazy` / `runalloc` lines) | allocation, mapping, buffer growth and first-touch faults on the block path | 3 (61): bugrev/r3_restart_jit, v2f_tables_first_use, r3s_proc_nr | 0: follower and validator ELFs byte-identical (checker and attributes only) | 35 block-path functions that may allocate (ratchet; to 0) | this push |
 
 ## Static allocation on the block path
 
@@ -145,6 +145,42 @@ pads 0/96/1984/2816): replay +0.53% Mgas/s (95% interval over pads
 Neither landed; both branches stay on origin. The static_alloc ratchet
 stays at 222: the precompile words come back as a checker-only change (a
 startup call that warms them, kind warm) rather than new code layout.
+
+Landed, the bar being neutral-or-faster (within 1% with overlapping
+ranges) for zero allocation on the block path, on the second bench box A/B
+(2026-11-30, m4-metal-large sv_BDXM5E7vm0rpk in FRA, 4,072 MHz all-core,
+same X-M4 settings, every chain all_ok; runs that shared the box with
+another were dropped):
+
+| arm | landed tx/s | median | change |
+|---|---|---|---|
+| base 192a5013 | 106,263 / 106,414 / 106,619 / 107,682 | 106,516 | |
+| precompile static arrays (#820) | 107,273 / 105,637 / 107,444 (interleaved with the base); 105,348 / 104,634 / 105,389 (with the next arm) | 105,513 | -0.9%, ranges overlap |
+| the same plus every startup move (#831, #833 and the exec PR) | 108,369 / 106,330 / 105,962 | 106,330 | +0.9% over the static-array runs it was interleaved with |
+
+The startup moves raise the node tree's summed RSS by ~330 MB but not its
+memory: at 100 s of the load the summed PSS is 20,524 MiB against 20,571
+MiB, the leader's private dirty 11,756 against 11,807 MiB; the difference
+is shared pages a child inherits untouched, counted once per child.
+
+- #820: the precompiles' words and scratch in static arrays (222 to 132,
+  20 fewer @trusted functions).
+- #831: xe's first-use buffers mapped by xe_warm at the top of node_start
+  (132 to 101).
+- #833: the node's (nd_warm: RPC, import, glue, mempool, consensus, network
+  buffers; 101 to 72; 2 fewer @trusted).
+- the handler's and exec's (hd_static_init; 72 to 35).
+
+Left, 35 functions: once 12 (JIT pages written at first use: dkg_init,
+bnj_init, p384_jit_init, xjn_have; state backends sf_init, sfh_init;
+r3's sr3_first; compactions st_compact_par, mm_flush_begin; x4_start,
+xsv_init, rpc_fbuf), grow 11 (high-water buffers with no declared bound:
+mp_add, pl_put, rpool_prefetch, vt_keep_slot, vt_keep_tip, vg_bd_keep,
+oc_keep, dw_slot, node_gossip_tx, nq_ctake, r3_respawn), first 4 (a zero
+pointer that doubles as a state flag: imp_kept_m, imp_kept_logs_m,
+rcw_worker; r3_prod_set), map 2 (sr3_mapsh, st_shm_back), direct 6
+(nd_alloc, nd_map, nd_mmap from callers outside a guard; ax_new, kx_new per
+dev-p2p handshake; mpt_block).
 
 ## Zero @trusted: the trusted base
 

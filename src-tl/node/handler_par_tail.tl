@@ -105,19 +105,43 @@ fn px_now() -> u64 {
 
 // The committer starts (on 1) or ends (0) a block run in parallel: from
 // the workers' fork on it notes every node write (exec/tempo.tl px_wnote).
-fn exec_par_begin(on: u64) -> u64 {
+// The committer's scratch, on first use or at startup (node/handler.tl
+// hd_static_init): arena blocks, untouched until a parallel block runs.
+fn px_fd_alloc() -> u64 {
     if px_fd == 0 {
         px_fd = nd_alloc(PX_FDB);
     }
-    px_fdclr();
+    return 0;
+}
+
+fn px_pn_alloc() -> u64 {
     if px_pn == 0 {
         px_pn = nd_alloc(PX_PNB);
     }
-    px_pnn = 0;
-    px_bw_clear();
+    return 0;
+}
+
+fn px_tf_alloc() -> u64 {
     if px_tf == 0 {
         px_tf = nd_alloc(PX_TFN);
     }
+    return 0;
+}
+
+fn px_t_alloc() -> u64 {
+    if px_t == 0 {
+        px_t = nd_alloc(PX_TB);
+    }
+    return 0;
+}
+
+fn exec_par_begin(on: u64) -> u64 {
+    px_fd_alloc();
+    px_fdclr();
+    px_pn_alloc();
+    px_pnn = 0;
+    px_bw_clear();
+    px_tf_alloc();
     let tf = px_tfg();
     let z = 0;
     while z < 16384 fuel 16384 {   // PX_TFN / 8 words
@@ -241,17 +265,19 @@ fn px_pn_flush() -> u64 {
     return px_bwe(ix - 1);
 }
 
-fn px_bw_clear() -> u64 {
+// The buffered writes and their table, on first use or at startup
+// (node/handler.tl hd_static_init). nd_alloc's bytes are zeroed, so the table
+// starts empty without a pass over its 4 MiB.
+fn px_bw_alloc() -> u64 {
     if px_bw == 0 {
         px_bw = nd_alloc(PX_BWB);
         px_bwt = nd_alloc(PX_BWTB);
-        let t = px_bwtg();
-        let z = 0;
-        while z < PX_BWTAB fuel PX_BWTAB {
-            store64(t + 8 * z, 0);
-            z = z + 1;
-        }
     }
+    return 0;
+}
+
+fn px_bw_clear() -> u64 {
+    px_bw_alloc();
     // empty the table through its entries, each at the slot px_bw_putw
     // recorded in it (at 136): no probe, so the order does not matter
     // (#432: probing again while emptying, an earlier entry's emptied slot
@@ -512,9 +538,7 @@ fn px_fd_flush() -> u64 {
     if ok == 0 {
         return px_tr_no();
     }
-    if px_t == 0 {
-        px_t = nd_alloc(PX_TB);
-    }
+    px_t_alloc();
     let t = px_tg();
     let dk = t + 128;
     let nd = px_fxw(0);
@@ -732,9 +756,7 @@ fn px_fd_flush() -> u64 {
     if rec >= PX_RMAX || n >= PX_NMAX || n < 32 {
         exit(70);
     }
-    if px_t == 0 {
-        px_t = nd_alloc(PX_TB);
-    }
+    px_t_alloc();
     let t = px_tg();
     let dk = t + 128;
     let pt0 = px_now();
