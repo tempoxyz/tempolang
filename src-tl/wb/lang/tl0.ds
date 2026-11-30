@@ -1,0 +1,34 @@
+// tl0's Rust-style forms as rewrites to plain tl0 (docs/WORKBENCH.md,
+// "For free"): what tl0c's ds0_* desugarers (src-tl/tl0c/lex.tl) do by
+// hand, as rules over tl0.syn's constructors. wb desugar applies them and
+// prints the result; tests/wb compiles that and tl0c's own reading of the
+// sugared file, which must give the same ELF.
+
+// #![name] is the file attribute @name;
+Item.InnerAttr(n) -> Item.ModAttr(n, None)
+
+// P op= E is P = P op E; the printer brackets E where its level is looser
+// than op's right operand (x -= a - b is x = x - (a - b)).
+Stmt.AddAssign(p, e) -> Stmt.Assign(p, Exp.Add(p, e))
+Stmt.SubAssign(p, e) -> Stmt.Assign(p, Exp.Sub(p, e))
+Stmt.MulAssign(p, e) -> Stmt.Assign(p, Exp.Mul(p, e))
+Stmt.AndAssign(p, e) -> Stmt.Assign(p, Exp.BitAnd(p, e))
+Stmt.OrAssign(p, e) -> Stmt.Assign(p, Exp.BitOr(p, e))
+Stmt.XorAssign(p, e) -> Stmt.Assign(p, Exp.Xor(p, e))
+Stmt.ShlAssign(p, e) -> Stmt.Assign(p, Exp.Shl(p, e))
+Stmt.ShrAssign(p, e) -> Stmt.Assign(p, Exp.Shr(p, e))
+
+// for V in A..B { S } is let V = A; while V < B fuel F { S V = V + 1; },
+// a continue in S (not in a loop inside it) stepping V first. F is B when
+// A is 0 and B one token, or the N of "fuel N".
+Stmt.For(v, Exp.Num("0"), Exp.Var(b), None, Block.Block(ss)) -> list(Stmt.Let(v, None, Exp.Num("0")), Stmt.While(Exp.Lt(Exp.Var(v), Exp.Var(b)), Fuel.Name(b), Block.Block(cat(rewrite(ss, step), list(Stmt.Assign(Exp.Var(v), Exp.Add(Exp.Var(v), Exp.Num("1"))))))))
+Stmt.For(v, Exp.Num("0"), Exp.Num(b), None, Block.Block(ss)) -> list(Stmt.Let(v, None, Exp.Num("0")), Stmt.While(Exp.Lt(Exp.Var(v), Exp.Num(b)), Fuel.Num(b), Block.Block(cat(rewrite(ss, step), list(Stmt.Assign(Exp.Var(v), Exp.Add(Exp.Var(v), Exp.Num("1"))))))))
+Stmt.For(v, a, b, Fuel.Num(f), Block.Block(ss)) -> list(Stmt.Let(v, None, a), Stmt.While(Exp.Lt(Exp.Var(v), b), Fuel.Num(f), Block.Block(cat(rewrite(ss, step), list(Stmt.Assign(Exp.Var(v), Exp.Add(Exp.Var(v), Exp.Num("1"))))))))
+Stmt.For(v, a, b, Fuel.Name(f), Block.Block(ss)) -> list(Stmt.Let(v, None, a), Stmt.While(Exp.Lt(Exp.Var(v), b), Fuel.Name(f), Block.Block(cat(rewrite(ss, step), list(Stmt.Assign(Exp.Var(v), Exp.Add(Exp.Var(v), Exp.Num("1"))))))))
+// for V in A..=B: V <= B; F is B when A is 1 (the count B - A + 1).
+Stmt.ForTo(v, Exp.Num("1"), Exp.Var(b), None, Block.Block(ss)) -> list(Stmt.Let(v, None, Exp.Num("1")), Stmt.While(Exp.Le(Exp.Var(v), Exp.Var(b)), Fuel.Name(b), Block.Block(cat(rewrite(ss, step), list(Stmt.Assign(Exp.Var(v), Exp.Add(Exp.Var(v), Exp.Num("1"))))))))
+Stmt.ForTo(v, Exp.Num("1"), Exp.Num(b), None, Block.Block(ss)) -> list(Stmt.Let(v, None, Exp.Num("1")), Stmt.While(Exp.Le(Exp.Var(v), Exp.Num(b)), Fuel.Num(b), Block.Block(cat(rewrite(ss, step), list(Stmt.Assign(Exp.Var(v), Exp.Add(Exp.Var(v), Exp.Num("1"))))))))
+Stmt.ForTo(v, a, b, Fuel.Num(f), Block.Block(ss)) -> list(Stmt.Let(v, None, a), Stmt.While(Exp.Le(Exp.Var(v), b), Fuel.Num(f), Block.Block(cat(rewrite(ss, step), list(Stmt.Assign(Exp.Var(v), Exp.Add(Exp.Var(v), Exp.Num("1"))))))))
+Stmt.ForTo(v, a, b, Fuel.Name(f), Block.Block(ss)) -> list(Stmt.Let(v, None, a), Stmt.While(Exp.Le(Exp.Var(v), b), Fuel.Name(f), Block.Block(cat(rewrite(ss, step), list(Stmt.Assign(Exp.Var(v), Exp.Add(Exp.Var(v), Exp.Num("1"))))))))
+step: Stmt.Continue -> list(Stmt.Assign(Exp.Var(v), Exp.Add(Exp.Var(v), Exp.Num("1"))), Stmt.Continue)
+stop step Stmt.While Stmt.For Stmt.ForTo

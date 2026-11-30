@@ -65,3 +65,7 @@ Fuel.Name: ref $1 val
 // apart from values, so a var and a fn may share a name.
 Exp.CallN: ref $1 fn|type
 Exp.Var: ref $1 val|type
+
+// for V in A..B { S }: V is declared for the loop's body only.
+Stmt.For: let l = new cur; decl $1 val in l; scope $5 l
+Stmt.ForTo: let l = new cur; decl $1 val in l; scope $5 l
