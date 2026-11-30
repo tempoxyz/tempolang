@@ -10066,6 +10066,24 @@ Bench commands (box or devnet):
   set returns at the guard and is fine). 6,000 FEAT 1 programs: 0 unsound,
   0 run twice, 0 over-strict (221 per 1,000 before the oracle knew them).
   CI runs 300 caps programs in each mode, the heavy list 5,000 in each.
+- **Translation validation of machine code (tl0tv)**: src-tl/tl0tv/ and
+  scripts/tl0tv.sh (GROUP=tl0tv in scripts/test.sh, run only when named;
+  tlc does not link it) check, function by function, that the x86-64 code
+  tl0c emitted refines tl0's semantics (docs/CERTIFIED.md): tl0tv/src.tl
+  states the semantics over hash-consed bitvector terms, tl0tv/mach.tl
+  runs the emitted bytes, decoded by the shared x86dec.tl, over the same
+  terms, the paths of both sides are compared, and a query the rewrites do
+  not settle is bit-blasted and decided by an in-repo CDCL search whose
+  "unsatisfiable" a separate reverse unit propagation checker confirms
+  (tl0tv/sat.tl, tests/tl0tv/sat.tl). Output and exit codes follow tv0's:
+  "tl0tv: NAME ok (...)" or "tl0tv: NAME FAIL counterexample ..." (the
+  inputs and both outcomes, run again concretely), unknown or out of scope;
+  planted bugs (negated jumps, an add made a sub) in validated functions
+  must each be refuted. `tl0tv NAME= super` searches validated code for
+  cheaper equivalent windows (tl0tv/super.tl). No `@trusted`, no
+  `@legacy`. It was written apart from tvx (group tv, "tvx: translation
+  validation of tl0c's x86" below), with its own source semantics, machine
+  model and solver, so each can check the other's verdicts.
 - **Store crash DST**: tests/store/state_kill.sh (state_kv over kv.tl)
   was deleted with datadir v1 on Nov 28 2026; datadir v2's real-file kill
   DST is tests/store/v2_kill.sh.
