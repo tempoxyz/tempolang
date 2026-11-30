@@ -32,7 +32,7 @@ How a row is proven:
 | - | determinism by default in node/, exec/, store/, xe/ | in progress | | | | |
 | - | zero @trusted: regions and ownership for shared memory, arenas and mmap results (trusted base; classes below) | in progress | | | 1,106 @trusted functions, 8,878 lines; ratchet a5a99cf2 | a5a99cf2 |
 | - | state-transition specs in the node path (nonce monotonicity, supply conservation) | in progress | | | | |
-| - | optimizations from proven facts (purity, no-alias, typestate erasure, disjoint footprints) | in progress | | | | |
+| - | static instruction budgets (@insns) on the xe leader's per-transaction functions as perf regression gates (proofs to speed, below) | a hot function grown past its budget (a build that adds work to a per-transaction helper does not compile) | none: no corpus bug of the class yet | 0: follower, full, xe, xe over disk3 and disk3 validator ELFs byte-identical with and without (main 1dfb654f) | speed gates 249 -> 276 of 1,261 xe/ functions; ratchet ARCHITECTURE.md "Speed-gate ratchet" | (this change) |
 
 ## Zero @trusted: the trusted base
 
@@ -86,6 +86,21 @@ byte loops" (every row in crypto/, and byte loops and arithmetic cores
 anywhere); "syscall" is "trusted: syscall and CPU intrinsics" (raw
 syscalls, argv, JIT stubs, CPU instructions, futex words), which owns the
 intrinsic registry. A lane that lands a mechanism updates its counts here.
+
+## Proofs to speed
+
+What a proof makes safe to delete or skip, one row per optimization, kept
+whether or not it paid. A/B: N>=3 interleaved, layout-randomized
+(scripts/bench-box/layout-ab.sh) on the clock-gated m4-metal-large, with
+median, spread, N, server ID, MHz and commit; "not measured" until then.
+
+| optimization | the proof it rests on | where | A/B (median, spread, N, server, MHz, commit) | verdict |
+|---|---|---|---|---|
+| @insns budgets on 29 per-transaction helpers of the leader (x3_rec, x3_tsp, x3_cell, x3_walk, x3_dirty, x3_kwhy, xpp_item, xpp_item_len, xpp_result, xpp_ref, xe_pf_tx, xe_pf_rec, xe_pf_ring, xsl_receipt, xsl_put_gen, xi_rec, xi_fill, xi_tokid, xk_hash, xk_same, xk_unpend, xw_release, xe_cell, xe_flg, xe_owns) and the follower (imp_sender_at, imp_tx_gaslim, imp_is_system, imp_skip_tx); xe_tx1 @insns(9600) and xe_batch @insns(50 + 9900 * n), xe_seen_fix an @event | tl0c/cost.tl's static bound at every build (lane 1's mechanism) | src-tl/xe, node/import.tl | none needed: ELFs byte-identical | landed as gates. Not gated yet: x3_hot's loop body is inline (needs a helper), x3_undo probes the uncapped seen table, x3_bal/x3_utok are bounded by their cold state read (unbounded over disk3), and the follower's exec path is unbounded through tree_check's fan-out |
+| finalization copies the kept transaction hashes into the RPC store, keeps the block's first decode, and refills the pool's kept hashes from xe's records | sealed KeptHx (made only by val_rpc.tl rs_kept_hx's digest and count check, read only once checked: 115/116, tests/units reject_kept_hx_unkeyed and reject_kept_hx_unchecked); @modifies on lz_stage_block and rs_alloc (checked over all they call) naming none of the decode pool | node/rpc.tl rpc_after_block, node/voter.tl vt_fin_ovl, xe/xe_pipe.tl xe_fin_hx | not measured yet (no bench box free: the member's box quota was full) | branch speed/fin; candidate 1 moved to the lane "perf: prune redundant work", which takes it from here |
+| typestate erasing runtime state flags on the leader | sessions (tl0c/session.tl) | xe_src_rec/xm_at (8-15 calls a transaction, 3-6 cycles each), xq_at/xq_slot, xsa_st, xsn_ready, xpp_buf == 0 | not measured: about 60-140 cycles a transaction in all by the source and @insns (0.2-0.5% of L) | did not pay: the real cost at those sites is call overhead and repeated address work, which hoisting or inlining removes without a type; worth sessions for bugs (x3/x4 phase flags), not cycles |
+| no-alias facts keeping globals and span words in registers | @modifies (scalar globals have no address, so only g = e writes one; across calls the callee's checked list) | x3_prep (141 global loads, 58 reloads with no call between), x3_walk, xk_cell's probe loop, xe_tx's replay hash read twice | prototype only (static): x3_prep 2,466 -> 2,507 instructions, stack loads 60 -> 109; ELF +98 KB | did not pay: tl0 locals have no address and allocated registers are callee-saved, so aliasing costs only L1-hit reloads, about 15-25 cycles a transaction; a key pays only when lane 5 gives it a register. Left to lanes 2 and 5 |
+| parallel execution without runtime conflict checks from disjoint footprints | det.tl determinism plus footprint soundness | none on L: the hot segment runs serially on xe_kern with no conflict check; checks exist only in TL_PAR's committer (dropped Nov 27) and xe_par_block's phase M (semantic bounds, not read/write conflicts) | not measured: nothing to remove on L | not pursued: the site is the general segment's future footprint scheduler (xe_fp.tl's xfp_rec_first/xfp_kid, between xpp_fp and xpp_exec_once), and the proof it needs is footprint soundness (every access inside P_fp(calldata)), not determinism |
 
 ## Target corpus
 
