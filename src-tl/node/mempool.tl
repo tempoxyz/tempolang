@@ -921,26 +921,47 @@ const MP_PQ = 65536;
 }
 
 // The hashes of the transactions of the decoded block in pool slot blk,
-// into mp_hx (mp_hxp(k): transaction k's); their count. Up to MP_HXB at a
-// time, keccak256_many hashes their EIP-2718 bytes together (eight at once
-// on AVX-512): the bytes each came as (codec.tl dec_tx_raw), else its
-// encoding in enc's buffer. Kept for the block mp_hx_for named
-// last: the same block's next mp_txh hashes nothing, so a block's
-// verification (voter.tl vt_mempool_hints) and its finalization (mp_seen)
-// hash its transactions once between them.
+// into mp_hx's current slot (mp_hxp(k): transaction k's); their count. Up
+// to MP_HXB at a time, keccak256_many hashes their EIP-2718 bytes together
+// (eight at once on AVX-512): the bytes each came as (codec.tl
+// dec_tx_raw), else its encoding in enc's buffer. Kept for the block
+// mp_hx_for named: the same block's next mp_txh hashes nothing, so a
+// block's verification (voter.tl vt_mempool_hints) and its finalization
+// (mp_seen) hash its transactions once between them.
+//
+// mp_hx is a ring of MP_HXR slots keyed by block digest, so the hashes kept
+// for a block (its verification's, or its seal's: node/pr_hx.tl
+// pr_hx_seal, xe/xe_pipe.tl xe_seal_keep, node/pipe.tl pp_hx_arm) survive
+// the next blocks' until its finalization takes them (mp_seen_kept, which
+// frees the slot): a proposer that seals block N+1 before N finalizes no
+// longer loses N's hashes, and N's finalization no longer decodes the
+// block and hashes every transaction again. A writer takes a free slot
+// (mp_hx_open), else the oldest; mp_hxp reads the current slot (the last
+// opened or found).
 const MP_HXN = 65536;             // node/import.tl's IMP_MAX_TX: a larger block halts (97)
 const MP_HXB = 256;               // a keccak256_many batch
-const MP_HXBYTES = 2097152;       // MP_HXN * 32
-var mp_hx: [u8; MP_HXBYTES];
-var mp_hx_n: u64;                 // hashes in mp_hx
-var mp_hx_ok: u64;                // 1: mp_hx holds block mp_hx_d's
-var mp_hx_d: [u8; 32];
+const MP_HXBYTES = 2097152;       // MP_HXN * 32: a slot
+const MP_HXR = 8;                 // slots
+const MP_HXALL = 16777216;        // MP_HXR * MP_HXBYTES
+var mp_hx: [u8; MP_HXALL];
+var mp_hx_c: u64;                 // the current slot (below MP_HXR)
+var mp_hx_next: u64;              // the next slot to take when none is free
+var mp_hx_n: [u64; 8];            // hashes in slot i
+var mp_hx_ok: [u64; 8];           // 1: slot i holds block mp_hx_d[i]'s
+var mp_hx_d: [u8; 256];           // MP_HXR * 32
 var mp_hx_key: [u8; 32];          // the block the next mp_txh is for, when mp_hx_kon
 var mp_hx_kon: u64;
 var mp_hx_src: [u8; 2048];       // MP_HXB words each: keccak256_many's arrays
 var mp_hx_len: [u8; 2048];
 var mp_hx_dst: [u8; 2048];
 var mp_n_hxhit: u64;              // mp_txh calls that found their block's hashes kept
+// Pooled marks (xe/xe_pipe.tl xe_seal_keep over admission): when
+// mp_hx_pon[i] is 1, bit k of slot i's 1024 words in mp_hx_pm is set for
+// transaction k when it came from this process's mempool, and finalization
+// (mp_seen_n) takes only those out of it; the others never entered it.
+var mp_hx_pm: [u64; 8192];        // MP_HXR * MP_HXN / 64
+var mp_hx_pon: [u64; 8];
+var mp_n_hxskip: u64;             // kept hashes finalization left alone (not pooled)
 
 // The next mp_txh is for the block with hash d32 (its hashes are kept for it).
 @span(d32, 32) fn mp_hx_for(d32: u64) -> u64 {
@@ -949,20 +970,127 @@ var mp_n_hxhit: u64;              // mp_txh calls that found their block's hashe
     return 0;
 }
 
-// mp_hx set to the block with hash d32's n transaction hashes, as a
-// mp_txh for it would leave it, once the caller copied them in
-// (node/voter.tl vt_vs_hx_use: the bank its arrival hashed them into).
-@span(d32, 32) @pre(n <= MP_HXN) fn mp_hx_set(d32: u64, n: u64) -> u64 {
-    mp_hx_n = n;
-    mem_copy(bufaddr(mp_hx_d), d32, 32);
-    mp_hx_ok = 1;
-    mp_hx_kon = 0;
+// Transaction k's hash in mp_hx's current slot.
+@span(return, 32) @pre(k < MP_HXN) fn mp_hxp(k: u64) -> u64 {
+    return mem_sl(bufaddr(mp_hx), MP_HXALL, (mp_hx_c & 7) * MP_HXBYTES + 32 * k, 32);
+}
+
+// The current slot's first b bytes (b <= MP_HXBYTES), to write.
+@span(return, b) @pre(b <= MP_HXBYTES) fn mp_hxw(b: u64) -> u64 {
+    return mem_sl(bufaddr(mp_hx), MP_HXALL, (mp_hx_c & 7) * MP_HXBYTES, b);
+}
+
+// The slot keeping block d32's hashes, else MP_HXR.
+@span(d32, 32) fn mp_hx_find(d32: u64) -> u64 {
+    let i = 0;
+    while i < MP_HXR fuel MP_HXR {
+        if mp_hx_ok[i] == 1 && mem_eq(mem_sl(bufaddr(mp_hx_d), 256, 32 * i, 32), d32, 32) == 1 {
+            return i;
+        }
+        i = i + 1;
+    }
+    return MP_HXR;
+}
+
+// 1 (and the slot current) when block d32's hashes are kept.
+@span(d32, 32) fn mp_hx_use(d32: u64) -> u64 {
+    let i = mp_hx_find(d32);
+    if i >= MP_HXR {
+        return 0;
+    }
+    mp_hx_c = i;
+    return 1;
+}
+
+// A slot to write a block's hashes into, made current and not yet keyed:
+// a free one, else the oldest taken.
+fn mp_hx_open() -> u64 {
+    let i = 0;
+    let s = mp_hx_next & 7;
+    while i < MP_HXR fuel MP_HXR {
+        let t = (mp_hx_next + i) & 7;
+        if mp_hx_ok[t] == 0 {
+            s = t;
+            break;
+        }
+        i = i + 1;
+    }
+    mp_hx_ok[s] = 0;
+    mp_hx_n[s] = 0;
+    mp_hx_pon[s] = 0;
+    mp_hx_c = s;
+    mp_hx_next = (s + 1) & 7;
+    return s;
+}
+
+// The current slot's transactions 0..n-1 marked pooled (p = 1) or not, by
+// whole words: mp_hx_pmark sets the pooled ones' bits after.
+fn mp_hx_pclear(n: u64) -> u64 {
+    let c = mp_hx_c & 7;
+    let w = 0;
+    while w < 1024 && w * 64 < n fuel 1024 {
+        mp_hx_pm[(c * 1024 + w) & 8191] = 0;
+        w = w + 1;
+    }
+    mp_hx_pon[c] = 1;
     return 0;
 }
 
-// Transaction k's hash in mp_hx.
-@span(return, 32) @pre(k < MP_HXN) fn mp_hxp(k: u64) -> u64 {
-    return mem_sl(bufaddr(mp_hx), MP_HXBYTES, 32 * k, 32);
+// Transaction k of the current slot came from this process's mempool.
+@pre(k < MP_HXN) fn mp_hx_pmark(k: u64) -> u64 {
+    let i = (mp_hx_c & 7) * 1024 + k / 64;
+    mp_hx_pm[i & 8191] = mp_hx_pm[i & 8191] | (1 << (k % 64));
+    return 0;
+}
+
+// 1 when finalization takes transaction k of the current slot out of the
+// mempool: every one unless the slot's seal marked which were pooled.
+@pre(k < MP_HXN) fn mp_hx_pooled(k: u64) -> u64 {
+    let c = mp_hx_c & 7;
+    if mp_hx_pon[c] == 0 {
+        return 1;
+    }
+    return (mp_hx_pm[(c * 1024 + k / 64) & 8191] >> (k % 64)) & 1;
+}
+
+// Block d32's kept hashes are no longer wanted (its finalization and the
+// JSON-RPC's store, node/val_rpc.tl rs_hx_has, took them): its slot is
+// free again.
+@span(d32, 32) fn mp_hx_free(d32: u64) -> u64 {
+    let i = mp_hx_find(d32);
+    if i < MP_HXR {
+        mp_hx_ok[i] = 0;
+    }
+    return 0;
+}
+
+// Transaction k's hash in slot i (mp_hx_find's).
+@span(return, 32) @pre(k < MP_HXN) fn mp_hxsp(i: u64, k: u64) -> u64 {
+    return mem_sl(bufaddr(mp_hx), MP_HXALL, (i & 7) * MP_HXBYTES + 32 * k, 32);
+}
+
+// The current slot holds n hashes, kept for block d32 (another slot
+// keeping d32 is freed).
+@span(d32, 32) fn mp_hx_close(d32: u64, n: u64) -> u64 {
+    let c = mp_hx_c & 7;
+    let o = mp_hx_find(d32);
+    if o < MP_HXR && o != c {
+        mp_hx_ok[o] = 0;
+    }
+    mp_hx_n[c] = n;
+    mem_copy(mem_sl(bufaddr(mp_hx_d), 256, 32 * c, 32), d32, 32);
+    mp_hx_ok[c] = 1;
+    return 0;
+}
+
+// The current slot keyed to the block with hash d32's n transaction
+// hashes, as a mp_txh for it would leave it, once the caller opened it
+// (mp_hx_open) and copied them in (node/voter.tl vt_vs_hx_use: the bank
+// its arrival hashed them into).
+@span(d32, 32) @pre(n <= MP_HXN) fn mp_hx_set(d32: u64, n: u64) -> u64 {
+    mp_hx_close(d32, n);
+    mp_hx_kon = 0;
+    return 0;
 }
 
 // keccak256_many over the first m entries of mp_hx_src / mp_hx_len /
@@ -994,11 +1122,15 @@ var mp_n_hxhit: u64;              // mp_txh calls that found their block's hashe
     }
     let key = mp_hx_kon;
     mp_hx_kon = 0;
-    if key == 1 && mp_hx_ok == 1 && mp_hx_n == n && mem_eq(bufaddr(mp_hx_d), bufaddr(mp_hx_key), 32) == 1 {
-        mp_n_hxhit = wadd(mp_n_hxhit, 1);
-        return n;
+    if key == 1 {
+        let f = mp_hx_find(bufaddr(mp_hx_key));
+        if f < MP_HXR && mp_hx_n[f] == n {
+            mp_hx_c = f;
+            mp_n_hxhit = wadd(mp_n_hxhit, 1);
+            return n;
+        }
     }
-    mp_hx_ok = 0;
+    mp_hx_open();
     let nb = (n + MP_HXB - 1) / MP_HXB;
     let bi = 0;
     while bi < nb && bi < MP_HXN / MP_HXB fuel 256 {
@@ -1049,10 +1181,9 @@ var mp_n_hxhit: u64;              // mp_txh calls that found their block's hashe
         mp_hx_hash(m);
         bi = bi + 1;
     }
-    mp_hx_n = n;
+    mp_hx_n[mp_hx_c & 7] = n;
     if key == 1 {
-        mem_copy(bufaddr(mp_hx_d), bufaddr(mp_hx_key), 32);
-        mp_hx_ok = 1;
+        mp_hx_close(bufaddr(mp_hx_key), n);
     }
     return n;
 }
@@ -1075,23 +1206,27 @@ var mp_n_hxhit: u64;              // mp_txh calls that found their block's hashe
         mp_hx_kon = 0;
         return 1;
     }
-    if mp_hx_kon == 0 || mp_hx_ok == 0 || mem_eq(bufaddr(mp_hx_d), bufaddr(mp_hx_key), 32) == 0 {
+    if mp_hx_kon == 0 || mp_hx_use(bufaddr(mp_hx_key)) == 0 {
         return 0;
     }
     mp_hx_kon = 0;
     mp_n_hxhit = wadd(mp_n_hxhit, 1);
-    return mp_seen_n(mp_hx_n);
+    return mp_seen_n(mp_hx_n[mp_hx_c & 7]);
 }
 
 // The first n hashes of mp_hx were included.
 @effect(final) fn mp_seen_n(n: u64) -> u64 {
     let k = 0;
     while k < n && k < MP_HXN fuel MP_HXN {
-        let h = mp_hxp(k);
-        if mp_tr != 0 {
-            mp_tr_tx('C', h);
+        if mp_hx_pooled(k) == 1 {
+            let h = mp_hxp(k);
+            if mp_tr != 0 {
+                mp_tr_tx('C', h);
+            }
+            mp_include(h);
+        } else {
+            mp_n_hxskip = wadd(mp_n_hxskip, 1);
         }
-        mp_include(h);
         k = k + 1;
     }
     return 1;

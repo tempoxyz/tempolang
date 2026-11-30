@@ -976,32 +976,63 @@ fn xpp_txroot() -> u64 {
 }
 
 // The block's hashes kept for its finalization (node/pr_hx.tl pr_hx_seal's,
-// from the records: TL_FIN_HX as there).
+// from the records: TL_FIN_HX as there) and the JSON-RPC's store
+// (node/val_rpc.tl rs_hx_has), in a slot of mempool.tl's mp_hx ring of
+// their own, so sealing block N+1 before N finalizes keeps N's. Over
+// admission (TL_XE_SRC=1) only the general records' are marked pooled
+// (mempool.tl mp_hx_pmark): its hot transactions never entered the
+// consensus process's mempool (xe/xe_in.tl), so its finalization (voter.tl
+// vt_fin_ovl, mempool.tl mp_seen_n) takes out of the mempool only what the
+// mempool holds, instead of an included-set entry and a pool probe for
+// every transaction.
+// 1 when ref r's transaction came from the consensus process's mempool:
+// every record of the v0 feed, a general record of admission's
+// (xe_src_adm.tl xsa_mpos), not a hot one.
+fn xpp_pooled(r: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            if xsa_mpos(r) == 0 {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
 @span(d32, 32) fn xe_seal_keep(d32: u64) -> u64 {
     let mode = imp_env(bufaddr(pr_hx_k), 10, 1);
     let n = xpp_n;
     if mode == 0 || imp_b_defer == 1 || mp_on == 0 || mp_h == 0 || n > PR_MAXTX || n > MP_HXN {
         return 0;
     }
-    mp_hx_ok = 0;
+    mp_hx_open();
+    let adm = 0;
+    if XSV_ADM == 1 {
+        adm = xin_src_on();
+    }
+    if adm == 1 {
+        mp_hx_pclear(n);
+    }
     let k = 0;
     while k < n && k < MP_HXN fuel PR_MAXTX {
-        let x = xe_src_rec(xe_ld32(bufaddr(xpp_refs) + k * 4));
+        let r = xe_ld32(bufaddr(xpp_refs) + k * 4);
+        let x = xe_src_rec(r);
         mem_copy(mp_hxp(k), x + XR_HASH, 32);
+        if adm == 1 && xpp_pooled(r) == 1 {
+            mp_hx_pmark(k);
+        }
         k = k + 1;
     }
     if mode == 2 && n > 1 {
         mem_copy(mp_hxp(1), mp_hxp(0), 32);
     }
-    mp_hx_n = n;
-    mem_copy(bufaddr(mp_hx_d), d32, 32);
-    mp_hx_ok = 1;
+    mp_hx_close(d32, n);
     vt_n_hxkeep = wadd(vt_n_hxkeep, 1);
     return 0;
 }
 
-// node/voter.tl vt_fin_ovl, when the pool's kept hashes are another
-// block's (the next block's seal, xe_seal_keep, replaced them before this
+// node/voter.tl vt_fin_ovl, when the pool's kept hashes for this block are
+// gone (mempool.tl's mp_hx ring gave its slot to later blocks' before this
 // one finalized): our sealed block with digest d32 gets them back from its
 // records (xe_fin_keep's refs, which stay ours until xe_fin_poll frees
 // them), each its XR_HASH, the hash the front worker took of the bytes the
@@ -1017,21 +1048,29 @@ fn xpp_txroot() -> u64 {
     if mode == 0 || mp_on == 0 || mp_h == 0 || n > PR_MAXTX || n > MP_HXN {
         return 0;
     }
-    mp_hx_ok = 0;
+    mp_hx_open();
+    let adm = 0;
+    if XSV_ADM == 1 {
+        adm = xin_src_on();
+    }
+    if adm == 1 {
+        mp_hx_pclear(n);
+    }
     let o = xfn_off[i];
     let k = 0;
     while k < n && k < MP_HXN fuel PR_MAXTX {
         let r = xe_ld32(bufaddr(xfn_refs) + (wadd(o, k) % XFN_RN) * 4);
         let x = xe_src_rec(r);
         mem_copy(mp_hxp(k), x + XR_HASH, 32);
+        if adm == 1 && xpp_pooled(r) == 1 {
+            mp_hx_pmark(k);
+        }
         k = k + 1;
     }
     if mode == 2 && n > 1 {
         mem_copy(mp_hxp(1), mp_hxp(0), 32);
     }
-    mp_hx_n = n;
-    mem_copy(bufaddr(mp_hx_d), d32, 32);
-    mp_hx_ok = 1;
+    mp_hx_close(d32, n);
     xpp_n_fhx = wadd(xpp_n_fhx, 1);
     return 1;
 }
