@@ -32,7 +32,10 @@ consensus thread: excl seal and wr there stay 0) and this thread's enq
 "nsend", enq counted with the thread's exclusive buckets; their
 drops/stuck/dead/full/sleeps/lost/kicks, and senders/faults/wraps (the
 sender processes, their minor page faults since start-up, their outbound
-buffers' wraps).
+buffers' wraps). Minor page faults per block (netflt rd/seal: the consensus
+thread's np_read calls and the senders' batches of entries sealed;
+netflt_store: the block store's copy of each block received; per block
+of the run's tip, or of the window's blocks).
 """
 import json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -59,7 +62,7 @@ def parse(s):
              bo=grp(s, 'bytes_out ch0-7'), sealed=(grp(s, 'sealed_all') or [0])[0], at=(grp(s, 'at_ms') or [0])[0],
              nu=grp(s, 'nsend_us seal/wr/enq'), nn=grp(s, 'nsend_n seal/wr/enq'),
              nsealed=(grp(s, 'nsend_sealed') or [0])[0], nd=grp(s, 'nsend drops/stuck/dead/full/sleeps/lost/kicks'),
-             ns=grp(s, 'nsend_senders/faults/wraps'))
+             ns=grp(s, 'nsend_senders/faults/wraps'), nf=grp(s, 'netflt rd/seal'), nfs=grp(s, 'netflt_store'))
     if None in (d['xu'], d['xn'], d['iu'], d['inn'], d['il'], d['bi'], d['bo']):
         return None
     return d
@@ -78,7 +81,7 @@ def sub(a, b):
     return o
 
 
-def show(tag, d, txs):
+def show(tag, d, txs, nb=0):
     if txs <= 0 or d['wall'] <= 0:
         print(f"      {tag}: no transactions or no time")
         return
@@ -104,6 +107,9 @@ def show(tag, d, txs):
         print("        nsend  drops/stuck/dead/full/sleeps/lost/kicks " + "/".join(str(x) for x in d['nd']))
     if d.get('ns'):
         print("        nsend  senders/faults/wraps " + "/".join(str(x) for x in d['ns']))
+    if d.get('nf') and nb > 0:
+        st = d['nfs'][0] if d.get('nfs') else 0
+        print(f"        faults/block over {nb} blocks: np_read {d['nf'][0] / nb:.1f} senders' seal {d['nf'][1] / nb:.1f} block store {st / nb:.1f}")
     print(f"        sum excl (poll apart{', enq in' if nq else ''}) + own: {pt(xs + own)}; poll {pt(d['xu'][4])}")
     calls = sum(d['xn']) + sum(d['inn']) + (d['nn'][2] if nq else 0)
     print(f"        clock: {calls / txs:.3f} timed spans/tx x 2 reads x {d['cns']} ns = {2 * calls * d['cns'] / 1000 / txs:.3f} us/tx; "
@@ -134,7 +140,7 @@ def main():
                 if not P:
                     print("    no netprof counters (TL_NETPROF unset?)")
                     continue
-                show('run', P[-1], rs['total_txs'])
+                show('run', P[-1], rs['total_txs'], P[-1]['tip'])
                 if blocks:
                     t0, t1 = blocks[0][0], blocks[-1][0]
                     a = [p for p in P if p['at'] <= t0]
@@ -142,7 +148,8 @@ def main():
                     e = next((p for p in P if p['at'] >= t1), P[-1])
                     lo = a['at'] if a else 0
                     txs = sum(n for t, n in blocks if lo < t <= e['at'])
-                    show(f"window ({'start' if a is None else a['at']}..{e['at']} ms)", sub(e, a), txs)
+                    nb = sum(1 for t, n in blocks if lo < t <= e['at'])
+                    show(f"window ({'start' if a is None else a['at']}..{e['at']} ms)", sub(e, a), txs, nb)
 
 
 if __name__ == '__main__':

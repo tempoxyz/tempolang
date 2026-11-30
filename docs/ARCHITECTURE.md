@@ -3449,7 +3449,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/resolver.tl` | `rv_bparg` | rv_bpar is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_aparg` | rv_apar is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_sdigg` | rv_sdig is 0 or the RV_SDIGN-byte arena block rv_init made (its only assignment); halts on 0 |
-| `src-tl/net/resolver.tl` | `rv_sbufg` | rv_sbuf is 0 or the RV_SBUFN-byte arena block rv_init made (its only assignment); halts on 0 |
+| `src-tl/net/resolver.tl` | `rv_sbufg` | rv_sbuf is 0 or the RV_SBUFN-byte bs_shm mapping rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_lbufg` | rv_lbuf is 0 or the RV_LBUFN-byte arena block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_bf_digg` | rv_bf_dig is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_msgs` | rv_m and rv_mn are set only in rv_decode, from its @span(m, n) parameters, so rv_m maps rv_mn bytes; m == rv_m and n == rv_mn are checked |
