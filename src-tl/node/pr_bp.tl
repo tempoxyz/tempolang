@@ -127,7 +127,8 @@ const PBX_W = 4194304;             // its words
 const PBX_ENV = 128;
 const PBX_REC = 131072;
 const PB_SP_GRACE = 500;           // ms past PR_SP_AGE_MS an unproposed stream waits
-var pb_xm: u64;                    // the mapping (pb_fx_fork: nd_mmap_shared(PBX_SZ), its only assignment)
+var pb_xm: u64;                    // the mapping (pb_xinit at startup: nd_region(PBX_SZ, 1), its only assignment)
+var pb_xext: u64;                  // the last child's stream end (word 4): the next child pre-faults that much
 @span(return, PBX_SZ) fn pb_xmap() -> u64 { if pb_xm == 0 { exit(95); } return pb_xm; }
 var pb_xrun: u64;                  // the child: its run,
 var pb_xoff: u64;                  // its records' end and
@@ -525,6 +526,15 @@ fn pb_idle() -> u64 {
 
 // -- the forked child (pr_fork) --
 
+// The stream mapping at startup (node/val_glue.tl, before any fork),
+// mapped and pre-faulted once (node/hex.tl nd_region).
+fn pb_xinit() -> u64 {
+    if pb_xm == 0 {
+        pb_xm = nd_region(PBX_SZ, 1);
+    }
+    return pb_xm;
+}
+
 // pr_fork, before it forks the child that builds view's block: armed when
 // we lead view.
 fn pb_fx_fork(view: View) -> u64 {
@@ -534,9 +544,13 @@ fn pb_fx_fork(view: View) -> u64 {
         return 0;
     }
     if pb_xm == 0 {
-        pb_xm = nd_mmap_shared(PBX_SZ);
+        return 0;                      // no mapping (pb_xinit): the child does not stream
     }
     let m = pb_xmap();
+    pb_xext = mem_ld64(m, PBX_W, 4);
+    if pb_xext > PBX_SZ - PBX_REC {
+        pb_xext = PBX_SZ - PBX_REC;
+    }
     let i = 2;
     while i < 8 fuel 8 {
         mem_st64(m, PBX_W, i, 0);
@@ -556,6 +570,15 @@ fn pb_fx_fork(view: View) -> u64 {
 // pr_fx_child, first: the child streams into the mapping when the fork was
 // armed, and never sends.
 fn pb_fx_kid() -> u64 {
+    if pb_fx_arm == 1 && pb_xm != 0 {
+        // the stream's pages, mapped in one call (a shared mapping's page
+        // tables are not copied at fork: docs/ENGINE.md 10.10)
+        let k = wadd(PBX_REC, pb_xext);
+        if k > PBX_SZ {
+            k = PBX_SZ;
+        }
+        nd_prefault(mem_sl(pb_xmap(), PBX_SZ, 0, k), k, 0);
+    }
     pb_kid = pb_fx_arm;
     pb_fx_arm = 0;
     pb_fx_live = 0;

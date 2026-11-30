@@ -204,13 +204,15 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
     return 0;
 }
 
-@trusted("raw byte loop: callers pass two n-byte buffers") fn hd_eq(a: u64, b: u64, n: u64) -> u64 {
+// A word at a time, then the tail (under 8 bytes) a byte at a time: two
+// loops with one step each, so the instruction bound sees their trips (n
+// up to 1 MiB).
+@trusted("raw byte compare: callers pass two n-byte buffers; halts past 1 MiB") fn hd_eq(a: u64, b: u64, n: u64) -> u64 {
+    if n > 1048576 { exit(99); }
     let i = 0;
-    while i < n fuel 1048576 {
-        if n - i >= 8 && load64(a + i) == load64(b + i) { i = i + 8; continue; }   // a word at a time while they agree
-        if load8(a + i) != load8(b + i) { return 0; }
-        i = i + 1;
-    }
+    while i < n && n - i >= 8 fuel 131072 { if load64(a + i) != load64(b + i) { return 0; } i = i + 8; }
+    let k = 0;
+    while k < 8 && i + k < n fuel 8 { if load8(a + i + k) != load8(b + i + k) { return 0; } k = k + 1; }
     return 1;
 }
 
@@ -919,7 +921,7 @@ fn hd_call_one(ty: TxType, s: u64) -> u64 {
 
 // Resolves hd_fee_token for tx paid by hd_fee_payer (sender20 the signer),
 // max_fee32 = gas_limit * max_fee_per_gas scaled (32 bytes BE, word in
-// maxw). Returns IF_OK or IF_INVALID (no fallback token covers max_fee).
+// maxw). Returns IfRes.Ok or IfRes.Invalid (no fallback token covers max_fee).
 fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
     hd_fr_n = 0;
     let ty = TxType(pool_o(tx));
@@ -929,7 +931,7 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
         let ft = fld(pool_v(tx), T_FEE_TOKEN);
         if pool_p(ft) != 0 {
             hd_copy(hd_ftok(), pool_span(ft, 20), 20);
-            return IF_OK;
+            return IfRes.Ok;
         }
     }
     let self_pay = hd_eq(hd_fpay(), sender20, 20);
@@ -939,7 +941,7 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
         let ut = hd_cto_at(0);
         let ud = hd_cdata_at(0, ul);
         if hd_fee_set_user(1, ut, ud, ul) {
-            return IF_OK;
+            return IfRes.Ok;
         }
     }
     // stored user preference
@@ -949,7 +951,7 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
     hd_fsload(hd_afm(), k, v);
     if hd_iszero(v, 32) == 0 {
         hd_copy(hd_ftok(), v + 12, 20);
-        return IF_OK;
+        return IfRes.Ok;
     }
     // inferred from TIP-20 transfer / transferWithMemo calls to one token
     if hd_ncalls > 0 && hd_cto[0] != 0 {
@@ -973,11 +975,11 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
         if can == 1 {
             let vt = hd_valid_fee_token(to);
             if vt == 2 {
-                return IF_INVALID;
+                return IfRes.Invalid;
             }
             if vt == 1 {
                 hd_copy(hd_ftok(), to, 20);
-                return IF_OK;
+                return IfRes.Ok;
             }
         }
     }
@@ -988,15 +990,15 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
         let xd = hd_cdata_at(0, xl);
         let dx = hd_fee_dex_in(xt, xd, xl);
         if dx == 2 {
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
         if dx == 1 {
-            return IF_OK;
+            return IfRes.Ok;
         }
     }
     if tempo_before(Fork.T13) || w_is_zero(maxw) {
         hd_copy(hd_ftok(), hd_apath(), 20);
-        return IF_OK;
+        return IfRes.Ok;
     }
     // T13 fallback list: pathUSD, then OUSD, the first covering max_fee.
     // Each balance is only compared with max_fee: a delta-window check
@@ -1006,13 +1008,13 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
     hd_map(k, hd_fpay(), 20, HD_T20_BALANCES);
     if hd_fee_cover(hd_apath(), k, v, bw, maxw) == 1 {
         hd_copy(hd_ftok(), hd_apath(), 20);
-        return IF_OK;
+        return IfRes.Ok;
     }
     if hd_fee_cover(hd_aousd(), k, v, bw, maxw) == 1 {
         hd_copy(hd_ftok(), hd_aousd(), 20);
-        return IF_OK;
+        return IfRes.Ok;
     }
-    return IF_INVALID;
+    return IfRes.Invalid;
 }
 
 // 1 when token's balance slot k (value into v, word bw) covers maxw, read
@@ -1058,16 +1060,16 @@ var hd_fc_ty: TxType;    // tx type of the current hd_fee_check (FC lines)
 //   InsufficientFeeTokenBalance when balance(fee_token, fee_payer) <
 //   max_fee = ceil(gas_limit * max_fee_per_gas / 1e12) (3).
 // maxw is max_fee (word). Reads warm (hd_fsload), as the journal's reads do.
-// Returns IF_OK or IF_INVALID (the block is invalid).
+// Returns IfRes.Ok or IfRes.Invalid (the block is invalid).
 fn hd_fee_check(maxw: AmountW) -> u64 {
     hd_fc_last = 0;
     if hd_is_tip20(hd_ftok()) == 0 {
         hd_fc_last = 1;
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     if w_is_zero(maxw) == 0 && hd_usd(hd_ftok(), 1) != 1 {
         hd_fc_last = 2;
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     let k = hd_tw(17);
     hd_map(k, hd_fpay(), 20, HD_T20_BALANCES);
@@ -1091,9 +1093,9 @@ fn hd_fee_check(maxw: AmountW) -> u64 {
     }
     if w_lt(bw, maxw) && hd_rpc == 0 {
         hd_fc_last = 3;
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // 1 when the fee token is paused (TIP20 transfer_fee_pre_tx check_not_paused,
@@ -1609,7 +1611,7 @@ var hd_env: u64;        // block env of the current tx (BE_* record)
 var hd_rpc: u64;
 // 1: validation only (node/rpc_pool.tl's admission, with exec/tx.tl's
 // tz_vonly): every check up to the fee collection, the key authorization
-// and the nonce, then IF_OK without the calls or the write-back.
+// and the nonce, then IfRes.Ok without the calls or the write-back.
 var hd_vonly: u64;
 var hd_rpc_ferr: u64;   // simulation: resolve_fee_context's error, raised at before_execution (0, hd_fc_last's 1 / 2, 4 no fee token covers max_fee)
 var hd_rpc_mw: u64;     // simulation: max_fee (word) of the current tx
@@ -1636,19 +1638,19 @@ const HD_TXDEBUG = 1;
 fn exec_start() -> u64 {
     na_init();
     hd_init();
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @run(report) @roots(report) @span(sender, 20, env, BE_SIZE) fn exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     if dec_txl(tx) != 0 {
-        return IF_INVALID;       // kept as its bytes (codec.tl dec_lazy), not decoding
+        return IfRes.Invalid;       // kept as its bytes (codec.tl dec_lazy), not decoding
     }
     let r = hd_exec_tx(tx, sender, env);
     if tp_cc_bad != 0 {
         // a T14+ account's config commitment (TIP-1113 root-key
         // retirement) was unknown: the result may be wrong, not invalid
         hd_aa_unsup = 90;
-        r = IF_UNAVAILABLE;
+        r = IfRes.Unavailable;
     }
     hd_txg(env, r);
     return r;
@@ -1657,7 +1659,7 @@ fn exec_start() -> u64 {
 @total @span(env, 8) fn hd_txg(env: u64, r: u64) -> u64 {
     if HD_TXDEBUG == 1 && if_txquiet == 0 {
         put(84); put(88); put(71); put(32); put_num(load64(env + BE_NUMBER)); put(32); put_num(if_gas_used); put(32); put_num(r);
-        if r == IF_UNAVAILABLE { put(32); put(85); put(32); put_num(hd_aa_unsup); put(32); put_num(evm_unsupported); }
+        if r == IfRes.Unavailable { put(32); put(85); put(32); put_num(hd_aa_unsup); put(32); put_num(evm_unsupported); }
         put(10);
     }
     return 0;
@@ -1804,26 +1806,26 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
         // (tempo_tx_pre), after the intrinsic gas check, inside the journal
         hd_rpc_mw_once();
         w_copy(hd_rpc_mw, maxw);
-        if hd_resolve_token(tx, sender, maxw) != IF_OK {
+        if hd_resolve_token(tx, sender, maxw) != IfRes.Ok {
             hd_rpc_ferr = 4;
-        } else if hd_fee_check(maxw) != IF_OK {
+        } else if hd_fee_check(maxw) != IfRes.Ok {
             hd_rpc_ferr = hd_fc_last;
         }
     } else {
-        if hd_resolve_token(tx, sender, maxw) != IF_OK {
-            return IF_INVALID;
+        if hd_resolve_token(tx, sender, maxw) != IfRes.Ok {
+            return IfRes.Invalid;
         }
         hd_fc_ty = TxType(pool_o(tx));
-        if hd_fee_check(maxw) != IF_OK {
-            return IF_INVALID;
+        if hd_fee_check(maxw) != IfRes.Ok {
+            return IfRes.Invalid;
         }
     }
     let r = na_exec_tx(tx, sender, env);
-    if r != IF_OK || hd_vonly == 1 {
+    if r != IfRes.Ok || hd_vonly == 1 {
         return r;
     }
     hd_logs_build();
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // TIP20ChannelReserve channel_open_context_hash seeded for every tx type
@@ -1921,7 +1923,7 @@ var hd_ca_outer: u64;    // 20 bytes: the outer configurable signature's account
 var hd_ca_sig: u64;      // its decoded S_CA_SIG slot
 var hd_ca_kc: u64;       // a keychain signature's configurable delegate (S_CA_SIG slot), or 0
 var hd_ka_ca: u64;       // a configurable-signed key authorization's S_CA_SIG slot, or 0
-var hd_aa_unsup: u64;    // reason of the last IF_UNAVAILABLE from hd_aa
+var hd_aa_unsup: u64;    // reason of the last IfRes.Unavailable from hd_aa
 var hd_aa_out: u64;      // the output of the batch's last call (frame heap)
 var hd_aa_outn: u64;
 
@@ -2064,6 +2066,14 @@ fn hd_prim_sig_gas() -> Gas {
 
 var hd_au_b: u64;        // 3 words + 64 bytes: authority, delegated address, chain id, code
 
+// hd_auth_apply's scratch, on first use or at startup (hd_static_init).
+@once fn hd_au_init() -> u64 {
+    if hd_au_b == 0 {
+        hd_au_b = nd_alloc(192);
+    }
+    return 0;
+}
+
 // apply_authorization_list (handler.rs) over the tx's tempo_authorization_list:
 // from T0 entries signed through a keychain are skipped; an entry for another
 // chain (chain id not 0), with nonce u64::MAX or whose authority does not
@@ -2072,10 +2082,8 @@ var hd_au_b: u64;        // 3 words + 64 bytes: authority, delegated address, ch
 // address, cleared for the zero address) and bump its nonce. Returns the
 // regular refund: TxEip7702AuthRefund per applied entry whose authority
 // existed or was touched (the sender). The sg_* globals are kept.
-@once fn hd_auth_apply(auths: u64, sender: u64) -> u64 {
-    if hd_au_b == 0 {
-        hd_au_b = nd_alloc(192);
-    }
+fn hd_auth_apply(auths: u64, sender: u64) -> u64 {
+    hd_au_init();
     if hd_au_b == 0 { exit(99); }    // just allocated
     let b = hd_au_b;
     let t0 = sg_type; let t1 = sg_prim; let t2 = sg_r; let t3 = sg_s;
@@ -2200,7 +2208,15 @@ var hd_hx_h: u64;        // arena 32
     return hd_hx + (tx - hd_hx_t0) * HD_HX;
 }
 
-// Right after recover_sender(t, sender) returned IF_OK: t's record at rec.
+// hd_hx_fill's fee payer hash, on first use or at startup (hd_static_init).
+fn hd_hx_init() -> u64 {
+    if hd_hx_h == 0 {
+        hd_hx_h = nd_alloc(32);
+    }
+    return 0;
+}
+
+// Right after recover_sender(t, sender) returned IfRes.Ok: t's record at rec.
 // The key id is kept for a Tempo tx with a keychain signature; with fp != 0
 // the fee payer is recovered too.
 @span(sender, 20, rec, HD_HX) fn hd_hx_fill(t: u64, sender: u64, rec: u64, fp: u64) -> u64 {
@@ -2217,9 +2233,7 @@ var hd_hx_h: u64;        // arena 32
         store8(rec, 0);
     }
     if fp != 0 && pool_p(fld(s, T_FEE_PAYER)) != 0 {
-        if hd_hx_h == 0 {
-            hd_hx_h = nd_alloc(32);
-        }
+        hd_hx_init();
         if hd_hx_h == 0 { exit(99); }     // just allocated
         let h = hd_hx_h;
         if tx_fee_payer_hash(t, sender, h) == 0 {
@@ -2395,7 +2409,7 @@ sealed IntrOk = hd_intr_ok;
         // Rust has no consensus cap on calls (the pool takes at most 32);
         // past HD_MAXC tl would drop the rest, so it stops instead
         hd_aa_unsup = 31;
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let cs = fld(s, 4);
     let k = 0;
@@ -2485,7 +2499,7 @@ sealed IntrOk = hd_intr_ok;
     let same_tx = 0;
     if has_ka {
         let kr = hd_ka_check(ka, sender, load64(env + BE_CHAIN_ID));   // the host's chain (handler.rs:573)
-        if kr != IF_OK {
+        if kr != IfRes.Ok {
             return kr;
         }
         ka_gas = hd_ka_gas;
@@ -2762,11 +2776,11 @@ sealed IntrOk = hd_intr_ok;
     if ft != 0 {
         ftr = hd_ftf_resolve(ft, tx, maxw);   // 0 not taken
     }
-    if ftr == 0 && hd_resolve_token(tx, sender, maxw) != IF_OK {
+    if ftr == 0 && hd_resolve_token(tx, sender, maxw) != IfRes.Ok {
         return hd_tx_drop(txj, hd_inv(13));
     }
     hd_fc_ty = TxType.Tempo;
-    if ftr == 2 || (ftr == 0 && hd_fee_check(maxw) != IF_OK) {
+    if ftr == 2 || (ftr == 0 && hd_fee_check(maxw) != IfRes.Ok) {
         return hd_tx_drop(txj, hd_inv(31));
     }
     if hd_rpc == 1 {
@@ -2906,7 +2920,7 @@ sealed IntrOk = hd_intr_ok;
         }
         if ar != 0 {
             hd_aa_unsup = 29;
-            return hd_tx_drop(txj, IF_UNAVAILABLE);
+            return hd_tx_drop(txj, IfRes.Unavailable);
         }
         if same_tx {
             // set_transaction_key, then authorize_transfer of the fee
@@ -2927,7 +2941,7 @@ sealed IntrOk = hd_intr_ok;
         }
     }
     if hd_vonly == 1 {
-        return hd_tx_drop(txj, IF_OK);
+        return hd_tx_drop(txj, IfRes.Ok);
     }
     // apply_authorization_list: after the key authorization, before the
     // commitments and the batch; its refund joins the batch's (record_refund)
@@ -3051,7 +3065,7 @@ sealed IntrOk = hd_intr_ok;
         }
         if evm_unsupported != 0 {
             hd_aa_unsup = 100 + evm_unsupported;
-            return hd_tx_drop(txj, IF_UNAVAILABLE);
+            return hd_tx_drop(txj, IfRes.Unavailable);
         }
         remaining = ev_r_gas;
         if st != EvStatus.Ok {
@@ -3292,7 +3306,7 @@ fn hd_inv(k: u64) -> u64 {
         put(73); put(78); put(86); put(32); put_num(k); put(32);
         hd_phex(hd_fpay(), 20); put(32); hd_phex(hd_ftok(), 20); put(10);
     }
-    return IF_INVALID;
+    return IfRes.Invalid;
 }
 
 @total @span(a, n) @pre(n <= 64) fn hd_phex(a: u64, n: u64) -> u64 {
@@ -3499,7 +3513,7 @@ var hd_rw: u64;          // 16 scratch words
 // Also modelled from T14: ConfigurableAccount key types (TIP-1111 delegate
 // grants) and configurable-signed authorizations (the grant role, checked in
 // validate_state), and call-scope rows already in storage (set.rs). Not
-// modelled (IF_UNAVAILABLE, hd_aa_unsup 26, 29): a crypto hook missing from
+// modelled (IfRes.Unavailable, hd_aa_unsup 26, 29): a crypto hook missing from
 // the build, a stored set past HD_SET_CAP elements or a full bytes4 vector.
 
 var hd_kab: u64;         // 40 scratch 32-byte buffers
@@ -3625,8 +3639,8 @@ fn hd_ka_scope_slots(c: u64) -> u64 {
 }
 
 // Validates the key authorization ka (S_SKA slot) of a tx from sender with
-// chain id chain and sets hd_ka_gas / hd_ka_kid. IF_OK, else IF_UNAVAILABLE
-// (hd_aa_unsup set) or IF_INVALID.
+// chain id chain and sets hd_ka_gas / hd_ka_kid. IfRes.Ok, else IfRes.Unavailable
+// (hd_aa_unsup set) or IfRes.Invalid.
 fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
     hd_ka_init();
     let a = fld(ka, 0);
@@ -3710,7 +3724,7 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
     let e = approval_recover(DEC_DEP, sp, sl, h, who);
     if e == 1 {
         hd_aa_unsup = 26;            // crypto hook unavailable
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if e != 0 {
         return hd_inv(43);
@@ -3802,7 +3816,7 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
             hd_ka_gas = wadd(wadd(hd_ka_gas, wmul(3, gp(GP_WARM))), wadd(375, wmul(ss, rows)));
         }
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // ---- Set (precompiles storage/types/set.rs) for apply_key_authorization,
@@ -4270,4 +4284,54 @@ var hd_sn: u64;          // length of the last hd_set_len
 }
 
 unitless hd_set_len "a status (0, or 1 + a helper code) of loading a checked length into hd_sn, not a length";
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");
+
+// The handler's and exec's first-use buffers, mapped at startup instead of
+// on the block path (node/val_glue.tl node_start calls this before its
+// first fork). Each is an arena block or a private MAP_NORESERVE mapping
+// whose pages stay untouched until the run uses them, so only when the
+// range is mapped changes; a process forked later inherits it untouched,
+// which reads as the zeroed block it would have made itself. The few that
+// write (hd_fp_init, hd_ka_init, hd_kc_init: 32 bytes each; ap_init: the
+// environment) write what the first block would.
+@init fn hd_static_init() -> u64 {
+    hd_fp_init();
+    hd_rpc_mw_once();
+    hd_au_init();
+    hd_hx_init();
+    hd_rk_init();
+    hd_rww(0);
+    hd_ka_init();
+    hd_sw(0);
+    hd_kc_init();
+    hd_ftb();
+    hd_ftcb();
+    hd_ftkr();
+    hd_ftkp();
+    hd_ftka();
+    hd_ftkq();
+    hd_ftc_named();
+    hd_ftfb();
+    hd_fttb();
+    hd_blc();
+    px_fd_alloc();
+    px_pn_alloc();
+    px_tf_alloc();
+    px_t_alloc();
+    px_bw_alloc();
+    px_ef_alloc();
+    px_dt_alloc();
+    px_ws_alloc();
+    tp_cc_alloc();
+    tp_chh_alloc();
+    tp_wbb_alloc();
+    tp_wb_alloc();
+    tp_pw_alloc();
+    tp_bat_alloc();
+    al_init();
+    lg_init();
+    ap_init();
+    ev_pac_init();
+    sx_rs_init();
+    fk_rt_alloc();
+    return 0;
+}

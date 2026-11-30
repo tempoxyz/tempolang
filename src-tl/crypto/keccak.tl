@@ -364,6 +364,44 @@ fn ct_rotl(x: u64, n: u64) -> u64 {
     return 0;
 }
 
+// keccak256_many for at most 256 messages of len bytes each, one block
+// (len below KECCAK_RATE; every lens[i] the caller filled is len): the same
+// digests, and an instruction bound in cnt alone, since no length read from
+// memory sets a loop's count. All of one block count, they go through the
+// 8-way code in order, 8 at a time.
+@span(srcs, cnt * 8, lens, cnt * 8, dsts, cnt * 8) @pre(cnt <= 256 && len < KECCAK_RATE) fn keccak256_many_short(cnt: u64, srcs: u64, lens: u64, dsts: u64, len: u64) -> u64 {
+    if k_ready == 0 {
+        keccak_init();
+    }
+    let i = 0;
+    while i < cnt fuel 256 {
+        k8_ord[i] = i;
+        i = i + 1;
+    }
+    let g = 0;
+    while g < cnt fuel 32 {
+        let k = cnt - g;
+        if k > 8 {
+            k = 8;
+        }
+        if k < K8_MIN || k_jit8 == 0 || k_use_ref != 0 {
+            let j = 0;
+            while j < k fuel 8 {
+                let x = g + j;
+                if x >= cnt {
+                    break;
+                }
+                keccak256(load64(srcs + 8 * x), len, load64(dsts + 8 * x));
+                j = j + 1;
+            }
+        } else {
+            keccak8_group(srcs, lens, dsts, g, k);
+        }
+        g = g + 8;
+    }
+    return 0;
+}
+
 // k (2..8) messages k8_ord[g .. g + k], in ascending block count, through
 // the 8-way code: each lane's whole blocks straight from its message, its
 // last block padded by the generated code (tail address and length at

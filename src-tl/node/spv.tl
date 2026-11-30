@@ -45,12 +45,13 @@ var spv_drain_us: u64;        // and its time (us)
 var spv_l_drain: u64;         // the last drain's records (the P line's dr=)
 
 
-// World seam (tl0c/det.tl): the sleep.
-world spv_os { clock: spv_nanosleep; }
+// World seam (tl0c/det.tl): the sleep, and the consensus process's check
+// that its mempool process runs (spv_alive's wait4).
+world spv_os { clock: spv_nanosleep; spawn: spv_wait_nohang; }
 // Raw syscalls without memory arguments, and the calls into files that are
 // not checked yet, each a one-line audited forwarder.
 @halts("unreviewed") fn spv_nanosleep() -> u64 { return syscall6(35, bufaddr(spv_ts), 0, 0, 0, 0, 0); }
-@halts("halt primitive: stops the process") fn spv_exit_group() -> ! { return syscall6(231, 0, 0, 0, 0, 0, 0); }
+@halts("halt primitive: stops the process") fn spv_exit_group(code: u64) -> ! { return syscall6(231, code, 0, 0, 0, 0, 0); }
 
 // The state ring, the record payload buffer and the state record header
 // as spans (the shared words: node/val_rpc.tl spv_ctlp).
@@ -100,6 +101,17 @@ fn spv_start() -> u64 {
     }
     spv_sb = nd_mmap(SPV_SB);
     nd_pool_note(spv_sb, SPV_SB, ND_P_SPV_SB);
+    // The state ring takes every finalized block's records (node/
+    // state_disk3_rd.tl d3m_put, from vt_committed's spv_post_block) and
+    // wraps only after its SPV_M2 bytes, so each page of its first lap was a
+    // fault on the consensus thread's finalization, through a whole
+    // benchmark (~4,800 a validator in 25 s of tests/node/tlnet/
+    // verify_net.sh's load, the most of any site). Its pages are faulted in
+    // here, once (node/hex.tl nd_prefault), before the mempool process
+    // forks; the ring holds them after its first lap anyway. The kernel
+    // copies no page tables of a shared mapping at fork, so spv_child
+    // pre-faults its own view of the ring as well.
+    nd_prefault(spv_m2, SPV_M2, 1);
     spv_eh = nd_alloc(SPV_EH);
     ovl_mirror_init();
     flush();
@@ -194,7 +206,43 @@ fn spv_take(typ: u64) -> u64 {
 // mempool for at most SPV_PUMP_US; 2 or 1 while it is busy (as
 // vr_poll_until's), 0 when it was empty.
 fn spv_pump(now: u64) -> u64 {
+    spv_alive(now);
     return spv_pump_for(SPV_PUMP_US);
+}
+
+// The mempool process gone (a halt, a signal): the node stops, exit 79,
+// with its wait status on stderr. It owned the RPC and admission, while
+// this process still holds the listener (opened before the fork), so
+// clients' connections were accepted by the kernel and never answered:
+// eth_blockNumber timed out for minutes while blocks kept finalizing,
+// empty, and nothing said why. Checked at most every SPV_ALIVE_MS (wait4,
+// WNOHANG; the status is the raw wait status: a signal in its low 7 bits,
+// an exit code in bits 8..15).
+const SPV_ALIVE_MS = 100;
+var spv_alive_t: u64;         // ms of the last check
+var spv_wst: [u8; 8];
+var spv_m_gone: [u8; 48] = "node: splitval mempool process exited, status ";
+var spv_m_stop: [u8; 48] = ": its RPC and admission are gone, node stops";
+@total fn spv_wait_nohang() -> u64 { return syscall6(61, spv_pid, bufaddr(spv_wst), 1, 0, 0, 0); }
+fn spv_alive(now: u64) -> u64 {
+    if spv_pid == 0 || wsub(now, spv_alive_t) < SPV_ALIVE_MS {
+        return 0;
+    }
+    spv_alive_t = now;
+    store64(bufaddr(spv_wst), 0);
+    let r = spv_wait_nohang();
+    // ECHILD: reaped already (its status lost)
+    if r != spv_pid && r != wsub(0, 10) {
+        return 0;
+    }
+    flush();
+    na_eputs(bufaddr(spv_m_gone), 48);
+    na_enum(load64(bufaddr(spv_wst)) & 4294967295);
+    na_eputs(bufaddr(spv_m_stop), 48);
+    na_eput(10);
+    na_eflush();
+    spv_exit_group(79);
+    return 1;
 }
 
 // Before a proposal: the ready ring drained for at most SPV_DRAIN_US (the
@@ -315,9 +363,9 @@ fn spv_apply(op: u64, pn: u64) -> u64 {
     let e = spv_ehp();
     if op == 5 {
         af_gen = wadd(af_gen, 1);    // node/adm_fast.tl's per-head facts are stale
-        if vpl_state_begin_block(load64(e + 80), 0) != IF_OK {
+        if vpl_state_begin_block(load64(e + 80), 0) != IfRes.Ok {
             bad = 1;
-        } else if ovl_ws_apply(mem_sl(spv_sbp(), SPV_SB, 0, pn), pn) != IF_OK {
+        } else if ovl_ws_apply(mem_sl(spv_sbp(), SPV_SB, 0, pn), pn) != IfRes.Ok {
             bad = 1;
         }
         state_par_settle();
@@ -342,18 +390,13 @@ fn spv_apply(op: u64, pn: u64) -> u64 {
         spv_cg(spv_m2p(), SPV_M2, r, eh, SPV_EH);
         let len = load64(eh);
         let op = load64(eh + 8);
-        if len < SPV_EH {
-            syscall6(60, 9, 0, 0, 0, 0, 0);
-            return k;
-        }
-        let pn = len - SPV_EH;
-        // The cursors only grow, so w < r means corrupt shared memory: exit 9
-        // as the old checked w - r trapped.
-        if w < r {
-            syscall6(60, 9, 0, 0, 0, 0, 0);
-            return k;
-        }
-        if pn > SPV_SB || w - r < len {
+        // A record shorter than its header, past the payload buffer or the
+        // ring's written bytes, or cursors gone back (they only grow, so
+        // w < r means corrupt shared memory): exit 9, as the old checked
+        // w - r trapped. pn and w - r are read only past len >= SPV_EH and
+        // w >= r.
+        let pn = wsub(len, SPV_EH);
+        if len < SPV_EH || w < r || pn > SPV_SB || wsub(w, r) < len {
             syscall6(60, 9, 0, 0, 0, 0, 0);
             return k;
         }
@@ -435,6 +478,7 @@ fn spv_child_line(busy: u64, rep: u64) -> u64 {
 // armed: its death signal, made after the fork (#518)
 fn spv_child(armed: PdArmed) -> u64 {
     spv_role = 2;
+    nd_prefault(spv_m2, SPV_M2, 0);     // the ring it replays, mapped in this process (spv_start)
     st_fork_rd = wmul(st_fork_rd, 3);   // a reader of the disk store (node/state_disk2_rd.tl)
     store64(spv_ctlp() + SPV_C_PID, nd_getpid());
     ovl_mirror(0, 0, 0, 0, 0);
@@ -484,11 +528,10 @@ fn spv_child(armed: PdArmed) -> u64 {
             store64(c + SPV_C_LOOP, wadd(load64(c + SPV_C_LOOP), 1));
             spv_child_line(busy, rep);
             if nd_getppid() != spv_ppid {
-                spv_exit_group();
+                spv_exit_group(0);
             }
         }
     }
     return 0;
 }
 
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

@@ -31,9 +31,15 @@
 // Prints one summary line per mode ("<mode> ok ..." or "<mode> FAIL ...")
 // and exits 0 iff every check passed.
 
-const IF_OK = 0;
-const IF_UNAVAILABLE = 1;
-const IF_INVALID = 2;
+// The node/iface.tl seam's results (a state backend, the precompile
+// dispatch): node/iface.tl declares them, and a program that links a
+// stub in its place declares the same enum.
+enum IfRes {
+    Ok,
+    Unavailable,
+    Invalid,
+    NotPrecompile,
+}
 var if_nonce: Nonce;
 var if_rec: u64;          // node/iface.tl's, which store/state.tl writes
 var if_code: u64;
@@ -262,7 +268,7 @@ fn sc_root() -> u64 {
     state_root_full(f2);
     sc_check(sc_eq(r1, f2, 32), 9, 2, 1);
     st_commit_one();
-    sc_check(st_begin_one(2, r1) == IF_OK, 9, 2, 2);
+    sc_check(st_begin_one(2, r1) == IfRes.Ok, 9, 2, 2);
     sc_word32(slot, sc_fixslot(SC_NFIX - 1));
     sc_word32(val, SC_NFIX);
     bk_state_sstore(addr, slot, val);
@@ -276,7 +282,7 @@ fn sc_root() -> u64 {
     //    the same root as the incremental one and the full recompute, and
     //    blocks after it (splits of the rebuilt nodes) still agree.
     store8(addr, 0x70);
-    sc_check(st_begin_one(3, r2) == IF_OK, 9, 3, 1);
+    sc_check(st_begin_one(3, r2) == IfRes.Ok, 9, 3, 1);
     bk_state_set_account(addr, 1, bal, bufaddr(st_keb));
     i = 0;
     while i < 5000 fuel 5000 {
@@ -292,7 +298,7 @@ fn sc_root() -> u64 {
     state_root_full(f2);
     sc_check(sc_eq(r2, r1, 32), 9, 3, 2);
     sc_check(sc_eq(r2, f2, 32), 9, 3, 3);
-    sc_check(st_begin_one(4, r2) == IF_OK, 9, 3, 4);
+    sc_check(st_begin_one(4, r2) == IfRes.Ok, 9, 3, 4);
     i = 0;
     while i < 64 fuel 64 {
         sc_word32(slot, i * 104729 + 11);
@@ -321,7 +327,7 @@ fn sc_root() -> u64 {
     sc_check(mm_gap > 0, 9, 4, 1);
     state_root(r2);
     sc_check(sc_eq(r2, r1, 32), 9, 4, 2);
-    sc_check(st_begin_one(5, r2) == IF_OK, 9, 4, 3);
+    sc_check(st_begin_one(5, r2) == IfRes.Ok, 9, 4, 3);
     i = 0;
     while i < 64 fuel 64 {
         sc_word32(slot, i * 7919 + 3);
@@ -625,12 +631,5 @@ fn main() -> u64 {
     return sc_root();
 }
 
-// This program lists no rt.tl, so the units its store files are typed in
-// (rt.tl's "Domain units") are declared here, as rt.tl declares them.
-unit Nonce;
-unit BlockNum;
-unit Len;
-unit Off + Len;
-unit StateRoot;
-unit CodeHash;
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");
+// This program lists no rt.tl: its builds list src-tl/units.tl for the units
+// its store files are typed in.

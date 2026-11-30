@@ -26,7 +26,7 @@ var fw_response_ids: [u64; WF_ITEMS];
 // json.tl nodes retain RAW strings. Decode through its checked lexer,
 // then implement jq object semantics: decoded keys, LAST duplicate wins.
 fn fw_decoded(s: u64) -> u64 {
-    if j_kind(s) != J_STR { wf_die(1); }
+    if j_kind(s) != JNode.Str { wf_die(1); }
     let start = j_start(s); let len = j_len(s);
     if start > JS_CAP || len > JS_CAP { wf_die(1); }
     let end = start + len;
@@ -35,13 +35,13 @@ fn fw_decoded(s: u64) -> u64 {
 }
 // String node s decodes to exactly the n bytes at p.
 @span(p, n) fn fw_text_eq(s: u64, p: u64, n: u64) -> u64 {
-    if j_kind(s) != J_STR { return 0; }
+    if j_kind(s) != JNode.Str { return 0; }
     let d = fw_decoded(s); if d != n || n > WF_CAP { return 0; }
     return wfb_equal(js_sb(), p, n);
 }
 // Object o's value for the key of the n bytes at k (the last duplicate wins).
 @span(k, n) fn fw_get(o: u64, k: u64, n: u64) -> u64 {
-    if j_kind(o) != J_OBJ { return 0; } let i = j_len(o);
+    if j_kind(o) != JNode.Obj { return 0; } let i = j_len(o);
     if i > WF_SLOTS { wf_die(1); }
     while i > 0 fuel WF_SLOTS {
         i = i - 1;
@@ -97,15 +97,15 @@ fn fw_curl_cmd() -> u64 {
     fw_av[10] = bufaddr(fw_url); fw_av[11] = fw_rpc; return 0;
 }
 fn fw_object(o: u64) -> u64 {
-    if j_kind(o) != J_OBJ || j_len(o) > WF_SLOTS { wf_die(1); }
+    if j_kind(o) != JNode.Obj || j_len(o) > WF_SLOTS { wf_die(1); }
     return 0;
 }
 fn fw_nodes(a: u64, block: u64, emit: u64) -> u64 {
     let m = j_len(a);
-    if j_kind(a) != J_ARR || m > WF_SLOTS { wf_die(1); }
+    if j_kind(a) != JNode.Arr || m > WF_SLOTS { wf_die(1); }
     let i = 0;
     while i < m fuel WF_SLOTS {
-        let s = j_at(a, i); if j_kind(s) != J_STR { wf_die(1); }
+        let s = j_at(a, i); if j_kind(s) != JNode.Str { wf_die(1); }
         let n = fw_decoded(s); let p = js_sb();
         if n > WF_CAP || n < 4 || n % 2 != 0 || load8(p) != '0' || load8(p + 1) != 'x' { wf_die(1); }
         let k = 2;
@@ -119,7 +119,7 @@ fn fw_nodes(a: u64, block: u64, emit: u64) -> u64 {
 // The shared lexer accepts JSON number grammar; j_num intentionally does
 // not accept exponents/fractions. Read its raw node extent locally instead.
 fn fw_response_id(node: u64) -> u64 {
-    if j_kind(node) != J_NUM { wf_die(1); }
+    if j_kind(node) != JNode.Num { wf_die(1); }
     let start = j_start(node); let end = span_ld64(j_node(node), 4, 2);
     if start > end || end > js_len { wf_die(1); }
     let len = end - start;
@@ -132,7 +132,7 @@ fn fw_schema(data: u64, size: u64, b: u64, emit: u64) -> u64 {
     if data == 0 || data >= 140737488355328 || size >= WF_CAP { wf_die(1); }
     // Each capture really is JS_CAP bytes; no invented span for JSON lexer.
     js_in = data; j_in = data; js_len = size; let root = j_parse();
-    if j_kind(root) != J_ARR || j_len(root) > WF_ITEMS { wf_die(1); }
+    if j_kind(root) != JNode.Arr || j_len(root) > WF_ITEMS { wf_die(1); }
     // Match the shell oracle: it does not enforce response cardinality,
     // request membership, unique IDs, jsonrpc or absent error. Duplicate
     // IDs retain response order under sort_by(.id). Validate the supported
@@ -151,7 +151,7 @@ fn fw_schema(data: u64, size: u64, b: u64, emit: u64) -> u64 {
         fw_nodes(fw_get(result, bufaddr(fw_account), 12), block, emit);
         let storage = fw_get(result, bufaddr(fw_storage), 12);
         let m = j_len(storage);
-        if j_kind(storage) != J_ARR || m > WF_SLOTS { wf_die(1); }
+        if j_kind(storage) != JNode.Arr || m > WF_SLOTS { wf_die(1); }
         let s = 0;
         while s < m fuel WF_SLOTS {
             let o = j_at(storage, s); fw_object(o); fw_nodes(fw_get(o, bufaddr(fw_proof), 5), block, emit);
@@ -161,4 +161,3 @@ fn fw_schema(data: u64, size: u64, b: u64, emit: u64) -> u64 {
     }
     return 0;
 }
-@kinds("outside the node: compares its J_ kinds as numbers");

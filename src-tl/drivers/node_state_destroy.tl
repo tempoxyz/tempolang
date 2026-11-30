@@ -293,7 +293,7 @@ fn sd_block() -> u64 {
 
     // destroy C inside a checkpoint, recreate it, revert
     let cp0 = state_checkpoint();
-    ck(120, state_destroy(sd_a(SC)), IF_OK);
+    ck(120, state_destroy(sd_a(SC)), IfRes.Ok);
     ck_acct(121, SC, 0, 0, 0);
     ck(124, sload(SC, 3), 0);
     ck(125, state_exists(sd_a(SC)), 0);
@@ -405,7 +405,7 @@ fn main() -> u64 {
     sd_block();
     let r = state_root(bufaddr(sd_got));
     let rs = 0;    // 0 skipped, 1 match, 2 mismatch
-    ck(200, r, IF_OK);
+    ck(200, r, IfRes.Ok);
     sd_exp_final(bufaddr(sd_exp));
     rs = 2;
     if mem_eq(bufaddr(sd_got), bufaddr(sd_exp), 32) == 1 {

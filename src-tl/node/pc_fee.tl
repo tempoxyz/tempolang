@@ -28,7 +28,7 @@ const FE_E_SWAP_CALC = 0x337e5a83;
 const FE_E_INSUFF_RES = 0x945e9268;
 
 var fe_inited: u64;
-var fe_b: u64;           // 1024 scratch bytes (words 0..28: fe_bw)
+var fe_b: [u8; 1024];    // scratch bytes (words 0..28: fe_bw)
 var fe_tm: [u8; 32];     // Mint's topic
 var fe_td: [u8; 32];     // FeesDistributed's
 var fe_tb: [u8; 32];     // Burn's
@@ -43,7 +43,6 @@ var fe_pb: [u8; 64];     // fe_pool_id's preimage
         return 0;
     }
     fe_inited = 1;
-    fe_b = nd_alloc(1024);
     np_put32(bufaddr(fe_tm), 0xf114ca9eb82947af, 0x39f957fa726280fd, 0x3d5d81c3d7635a4a, 0xeb5c302962856eba);
     np_put32(bufaddr(fe_td), 0xfe29ed2b7edbf126, 0xf3c1660fa23703a1, 0xc600aff44409f07b, 0x3c848bbb03631f95);
     np_put32(bufaddr(fe_tb), 0xa1306df62797fd30, 0x333308e15e2db0ae, 0xd324580be7f22c12, 0x4614a44310ec7fcc);
@@ -52,8 +51,8 @@ var fe_pb: [u8; 64];     // fe_pool_id's preimage
     return 0;
 }
 
-@trusted("word k of fe_b, its init: nd_alloc(1024); k <= 28; before the init fe_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 28) fn fe_bw(k: u64) -> u64 {
-    return fe_b + 32 * k;      // k < 32
+@total @span(return, 32) @pre(k <= 28) fn fe_bw(k: u64) -> u64 {
+    return bufaddr(fe_b) + 32 * k;      // k < 32
 }
 
 // TIP20Factory::is_tip20(token): prefix and deployed code, into np_flag.

@@ -21,7 +21,7 @@ var sr3_prt: [u8; 32];
 var sr3_seq: u64;
 
 fn sr3_post() -> u64 {
-    if state_root(bufaddr(sr3_prt)) != IF_OK {
+    if state_root(bufaddr(sr3_prt)) != IfRes.Ok {
         return 0;
     }
     sr3_seq = wadd(sr3_seq, 1);
@@ -69,4 +69,3 @@ fn sr3_post() -> u64 {
 @total fn sr3_early() -> u64 {
     return 0;
 }
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

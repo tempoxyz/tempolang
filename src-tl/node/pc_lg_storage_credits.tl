@@ -170,19 +170,19 @@ fn tlg_storage_credits_sstore_create(a: u64) -> u64 {
     return 0;
 }
 
+var tlg_storage_credits_wb: [u8; 1184];
 var tlg_storage_credits_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1184) fn tlg_storage_credits_ws() -> u64 {
+@once @span(return, 1184) fn tlg_storage_credits_ws() -> u64 {
     if tlg_storage_credits_w == 0 {
-        tlg_storage_credits_w = arena_alloc(1184);
-        lr_zero(tlg_storage_credits_w);
-        lr_set(tlg_storage_credits_w + 544, 18446744073709551615, 0, 0, 0);
-        lr_set(tlg_storage_credits_w + 576, 0, 0, 0, 0);
-        lr_set(tlg_storage_credits_w + 608, 1, 0, 0, 0);
-        lr_set(tlg_storage_credits_w + 640, 2, 0, 0, 0);
-        lr_set(tlg_storage_credits_w + 672, 0, 0, 274726912, 0);
+        tlg_storage_credits_w = 1;
+        lr_set(bufaddr(tlg_storage_credits_wb) + 544, 18446744073709551615, 0, 0, 0);
+        lr_set(bufaddr(tlg_storage_credits_wb) + 576, 0, 0, 0, 0);
+        lr_set(bufaddr(tlg_storage_credits_wb) + 608, 1, 0, 0, 0);
+        lr_set(bufaddr(tlg_storage_credits_wb) + 640, 2, 0, 0, 0);
+        lr_set(bufaddr(tlg_storage_credits_wb) + 672, 0, 0, 274726912, 0);
     }
-    return tlg_storage_credits_w;
+    return bufaddr(tlg_storage_credits_wb);
 }
 
 @pre(c < 5) @span(return, 32) fn tlg_storage_credits_const(c: u64) -> u64 {
@@ -210,7 +210,7 @@ var tlg_storage_credits_w: u64;
 }
 // ---- node bindings (gen0, from the program's node declarations) ----
 
-var tlg_storage_credits_nb: u64;
+var tlg_storage_credits_nb: [u8; 864];
 var tlg_storage_credits_m: u64;
 var tlg_storage_credits_err: PcStatus;
 
@@ -232,17 +232,8 @@ var tlg_storage_credits_in_non_creditable: u64;
 var tlg_storage_credits_in_minting_enabled: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-@once @span(return, 864) fn tlg_storage_credits_nw() -> u64 {
-    if tlg_storage_credits_nb != 0 {
-        return tlg_storage_credits_nb;
-    }
-    tlg_storage_credits_nb = nd_alloc(864);
-    if tlg_storage_credits_nb != 0 {
-        hd_zero(tlg_storage_credits_nb, 864);
-        return tlg_storage_credits_nb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(864);
+@total @span(return, 864) fn tlg_storage_credits_nw() -> u64 {
+    return bufaddr(tlg_storage_credits_nb);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.

@@ -31,7 +31,7 @@
 //            took, the rest by xr3_block; r3_close, r3_root) and the cold
 //            tier applies it (xc_block)
 //   U:       a fork switch undoes the newest pending range (xc_undo); a
-//            range with a DEL must be refused (IF_INVALID) and the state
+//            range with a DEL must be refused (IfRes.Invalid) and the state
 //            must not change; r3 takes the reverse diff as a block
 //   Re:      the newest undone range applied again (xc_block of a copy at
 //            the ring's head, and xr3_block of the same copy)
@@ -66,9 +66,15 @@
 // and exits 1. Success prints the counts and exits 0; a run whose
 // coverage misses a case it must cover exits 3.
 
-const IF_OK = 0;
-const IF_UNAVAILABLE = 1;
-const IF_INVALID = 2;
+// The node/iface.tl seam's results (a state backend, the precompile
+// dispatch): node/iface.tl declares them, and a program that links a
+// stub in its place declares the same enum.
+enum IfRes {
+    Ok,
+    Unavailable,
+    Invalid,
+    NotPrecompile,
+}
 var if_nonce: u64;
 var if_rec: u64;
 var if_code: u64;
@@ -519,7 +525,7 @@ var rk_m_rel: [u8; 16] = "release";
         xs_zero32(bufaddr(rk_got));
         got = bufaddr(rk_got);
     }
-    if r != IF_OK || rk_eq(got, bufaddr(rk_exp)) == 0 {
+    if r != IfRes.Ok || rk_eq(got, bufaddr(rk_exp)) == 0 {
         if quiet == 0 {
             rk_fail(ph, bufaddr(rk_m_fill), key);
         }
@@ -911,7 +917,7 @@ var rk_m_rel: [u8; 16] = "release";
         n = n - 1;
     }
     let ow = xs_own(26);
-    if xc_block(ow, rk_goff[g], n) != IF_OK {
+    if xc_block(ow, rk_goff[g], n) != IfRes.Ok {
         rk_fail(PH_APPLY, bufaddr(rk_m_xcb), g);
     }
     xck_abs(post, PH_APPLY, 0);
@@ -932,7 +938,7 @@ var rk_m_rel: [u8; 16] = "release";
         // a refusal must leave the state as it was
         let cp = state_checkpoint();
         let r = xc_undo(ow, rk_goff[g], rk_gc[g]);
-        if r == IF_OK {
+        if r == IfRes.Ok {
             rk_fail(PH_REFUSE, bufaddr(rk_m_ref), g);
         }
         if xck_abs(rk_code, PH_REFUSE, 1) != 0 {
@@ -941,7 +947,7 @@ var rk_m_rel: [u8; 16] = "release";
                 rk_fail(PH_REFUSE, bufaddr(rk_m_part), g);
             }
         }
-        if state_revert(cp) != IF_OK {
+        if state_revert(cp) != IfRes.Ok {
             rk_fail(PH_REFUSE, bufaddr(rk_m_jr), cp);
         }
         xck_abs(rk_code, PH_REFUSE, 0);
@@ -954,7 +960,7 @@ var rk_m_rel: [u8; 16] = "release";
         off = wadd(off, 1);
         n = n - 1;
     }
-    if xc_undo(ow, off, n) != IF_OK {
+    if xc_undo(ow, off, n) != IfRes.Ok {
         rk_fail(PH_UNDO, bufaddr(rk_m_xcu), g);
     }
     let pre = rk_gpre[g];
@@ -975,7 +981,7 @@ var rk_m_rel: [u8; 16] = "release";
     let post = rk_gpost[g];
     xck_r3(g, post, PH_REDO);
     let ow = xs_own(28);
-    if xc_block(ow, rk_goff[g], rk_gc[g]) != IF_OK {
+    if xc_block(ow, rk_goff[g], rk_gc[g]) != IfRes.Ok {
         rk_fail(PH_REDO, bufaddr(rk_m_xcb), g);
     }
     xck_abs(post, PH_REDO, 0);
@@ -1026,7 +1032,7 @@ var rk_m_rel: [u8; 16] = "release";
 // the current map to the frame's (checked), the ring by putting the
 // frame's pending and undone ranges back at its head; then abs is checked.
 @trusted("refinement checker: d < RK_DMAX, stacks below RK_PM") fn rk_restore(d: u64) -> u64 {
-    if state_revert(rk_fcp[d]) != IF_OK {
+    if state_revert(rk_fcp[d]) != IfRes.Ok {
         rk_fail(PH_BACK, bufaddr(rk_m_jr), d);
     }
     rk_pn = rk_fpn[d];
@@ -1359,7 +1365,7 @@ var rk_gap: [u64; 12];
     let g = rk_diff(0, gc);
     xck_r3(g, gc, PH_GEN);
     let ow = xs_own(31);
-    if xc_block(ow, rk_goff[g], rk_gc[g]) != IF_OK {
+    if xc_block(ow, rk_goff[g], rk_gc[g]) != IfRes.Ok {
         rk_fail(PH_GEN, bufaddr(rk_m_xcb), g);
     }
     xck_abs(gc, PH_GEN, 0);
@@ -1482,4 +1488,4 @@ var rk_gap: [u64; 12];
     }
     return 0;
 }
-@kinds("a test or tool driver: compares its IF_, PH_ kinds as numbers");
+@kinds("a test or tool driver: compares its PH_ kinds as numbers");

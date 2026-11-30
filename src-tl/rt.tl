@@ -200,8 +200,10 @@ fn read_all() -> u64 {
     return call2(f, a, b);
 }
 // ---- Domain units (src-tl/tl0c/units.tl; docs/ARCHITECTURE.md, "Units and
-// sealed types"). Every program lists rt.tl, so they are declared once here
-// for all of them. A unit is a u64 to the code generator, so no ELF changes:
+// sealed types"). Every program that lists rt.tl gets them here; programs
+// that do not (store drivers, canaries) list src-tl/units.tl, which declares
+// the same units line for line (scripts/lint-tree.sh checks it). A unit is
+// a u64 to the code generator, so no ELF changes:
 // mixing two of them (Gas + Timestamp, a BlockNum where a Nonce goes) is a
 // compile error (110 to 113), and plain u64 mixes with each.
 unit Gas;                    // gas

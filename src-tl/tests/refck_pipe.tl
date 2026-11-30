@@ -85,9 +85,15 @@
 // Prints "refck_pipe sched= steps= blocks= deferred= refused= attached=
 // renamed= dropped= finalized= roots= reads= us=" and exits 0.
 
-const IF_OK = 0;
-const IF_UNAVAILABLE = 1;
-const IF_INVALID = 2;
+// The node/iface.tl seam's results (a state backend, the precompile
+// dispatch): node/iface.tl declares them, and a program that links a
+// stub in its place declares the same enum.
+enum IfRes {
+    Ok,
+    Unavailable,
+    Invalid,
+    NotPrecompile,
+}
 var if_nonce: u64;
 var if_rec: u64;
 var if_code: u64;
@@ -401,7 +407,7 @@ fn rk_fail_root(what: u64, num: u64, got: u64, want: u64) -> ! {
         if state_exists(ad) != ex {
             rk_fail_kv(16, num, 4 * a, 1 - ex, ex);
         }
-        if state_account(ad, bufaddr(rk_b32), bufaddr(rk_ch)) != IF_OK {
+        if state_account(ad, bufaddr(rk_b32), bufaddr(rk_ch)) != IfRes.Ok {
             rk_fail_kv(what, num, 4 * a, 99, 0);
         }
         if if_nonce != non {
@@ -417,7 +423,7 @@ fn rk_fail_root(what: u64, num: u64, got: u64, want: u64) -> ! {
         let s = 0;
         while s < RK_NS fuel 2 {
             let v = load64(m + 8 * (4 * a + 2 + s));
-            if state_sload(rk_ad(a), rk_sl(s), bufaddr(rk_w)) != IF_OK {
+            if state_sload(rk_ad(a), rk_sl(s), bufaddr(rk_w)) != IfRes.Ok {
                 rk_fail_kv(what, num, 4 * a + 2 + s, 99, v);
             }
             let g = rk_unbe(bufaddr(rk_w));
@@ -434,7 +440,7 @@ fn rk_fail_root(what: u64, num: u64, got: u64, want: u64) -> ! {
 
 // The engine's root at its position against block cell b's reference root.
 fn rk_root_is(b: u64, what: u64, num: u64) -> u64 {
-    if state_root(bufaddr(rk_r1)) != IF_OK {
+    if state_root(bufaddr(rk_r1)) != IfRes.Ok {
         rk_fail(what, num);
     }
     rk_n_roots = wadd(rk_n_roots, 1);
@@ -446,7 +452,7 @@ fn rk_root_is(b: u64, what: u64, num: u64) -> u64 {
 
 // The open block's root against the reference root of its map.
 fn rk_open_root_is(what: u64, num: u64) -> u64 {
-    if state_root(bufaddr(rk_r1)) != IF_OK {
+    if state_root(bufaddr(rk_r1)) != IfRes.Ok {
         rk_fail(what, num);
     }
     rk_n_roots = wadd(rk_n_roots, 1);
@@ -529,7 +535,7 @@ fn rk_open_root_is(what: u64, num: u64) -> u64 {
 
 @trusted("test driver: the open map's key") fn rk_sstore(a: u64, s: u64, v: u64, num: u64) -> u64 {
     rk_be(bufaddr(rk_w), v);
-    if state_sstore(rk_ad(a), rk_sl(s), bufaddr(rk_w)) != IF_OK {
+    if state_sstore(rk_ad(a), rk_sl(s), bufaddr(rk_w)) != IfRes.Ok {
         rk_fail(1, num);
     }
     store64(rk_ok(4 * a + 2 + s), v);
@@ -537,7 +543,7 @@ fn rk_open_root_is(what: u64, num: u64) -> u64 {
 }
 
 @trusted("test driver: the open map's key") fn rk_sload(a: u64, s: u64, num: u64) -> u64 {
-    if state_sload(rk_ad(a), rk_sl(s), bufaddr(rk_w)) != IF_OK {
+    if state_sload(rk_ad(a), rk_sl(s), bufaddr(rk_w)) != IfRes.Ok {
         rk_fail(1, num);
     }
     let g = rk_unbe(bufaddr(rk_w));
@@ -550,7 +556,7 @@ fn rk_open_root_is(what: u64, num: u64) -> u64 {
 
 @trusted("test driver: the open map's keys") fn rk_setacct(a: u64, non: u64, bal: u64, num: u64) -> u64 {
     rk_be(bufaddr(rk_b32), bal);
-    if state_set_account(rk_ad(a), non, bufaddr(rk_b32), bufaddr(rk_kempty)) != IF_OK {
+    if state_set_account(rk_ad(a), non, bufaddr(rk_b32), bufaddr(rk_kempty)) != IfRes.Ok {
         rk_fail(1, num);
     }
     store64(rk_ok(4 * a), non);
@@ -656,7 +662,7 @@ fn rk_top() -> u64 {
 @trusted("test driver: cell indexes below RK_B + 1") fn rk_finalize1() -> u64 {
     let b = rk_qat(0);
     let num = rk_num[b];
-    if ovl_commit(rk_dig(b)) != IF_OK {
+    if ovl_commit(rk_dig(b)) != IfRes.Ok {
         rk_fail(10, num);
     }
     rk_mapcp(rk_map(RK_HEAD), rk_map(b));
@@ -681,7 +687,7 @@ fn rk_top() -> u64 {
     if rk_eq32(bufaddr(rk_r1), rk_rootp(RK_HEAD)) == 0 {
         rk_fail_root(11, num, bufaddr(rk_r1), rk_rootp(RK_HEAD));
     }
-    if ovl_open(0) != IF_OK {
+    if ovl_open(0) != IfRes.Ok {
         rk_fail(8, num);
     }
     ppk_abs(rk_map(RK_HEAD), 11, num);
@@ -700,14 +706,14 @@ fn rk_top() -> u64 {
     let num = rk_num[p];
     if rk_lrn == 0 {
         // dropped while positioned on it (rn 1: from the head)
-        if ovl_open(rk_dig(p)) != IF_OK {
+        if ovl_open(rk_dig(p)) != IfRes.Ok {
             rk_fail(8, num);
         }
     }
     if pp_st_drop(num) != 0 {
         rk_fail(5, num);
     }
-    if ovl_drop(rk_dig(p)) != IF_OK {
+    if ovl_drop(rk_dig(p)) != IfRes.Ok {
         rk_fail(5, num);
     }
     if ovl_has(rk_dig(p)) != 0 {
@@ -726,7 +732,7 @@ fn rk_top() -> u64 {
     }
     ppk_ref_drop(p);
     let par = rk_top();
-    if ovl_open(rk_dig(par)) != IF_OK {
+    if ovl_open(rk_dig(par)) != IfRes.Ok {
         rk_fail(8, num);
     }
     ppk_abs(rk_map(par), 5, num);
@@ -741,7 +747,7 @@ fn rk_top() -> u64 {
     let i = 0;
     while i < rk_qn fuel 64 {
         let b = rk_qat(i);
-        if ovl_open(rk_dig(b)) != IF_OK {
+        if ovl_open(rk_dig(b)) != IfRes.Ok {
             rk_fail(12, rk_num[b]);
         }
         ppk_abs(rk_map(b), 12, rk_num[b]);
@@ -750,7 +756,7 @@ fn rk_top() -> u64 {
         }
         i = i + 1;
     }
-    if ovl_open(0) != IF_OK {
+    if ovl_open(0) != IfRes.Ok {
         rk_fail(12, rk_num[RK_HEAD]);
     }
     ppk_abs(rk_map(RK_HEAD), 12, rk_num[RK_HEAD]);
@@ -765,14 +771,14 @@ fn rk_top() -> u64 {
     let par = rk_top();
     let num = wadd(rk_num[par], 1);
     let b = rk_cell();
-    if ovl_open(rk_dig(par)) != IF_OK {
+    if ovl_open(rk_dig(par)) != IfRes.Ok {
         rk_fail(8, num);
     }
     let proot = rk_rootp(par);
     if rk_pdef[par % (RK_B + 1)] == 1 {
         proot = 0;
     }
-    if state_begin_block(num, proot) != IF_OK {
+    if state_begin_block(num, proot) != IfRes.Ok {
         rk_fail(9, num);
     }
     rk_mapcp(bufaddr(rk_open), rk_map(par));
@@ -837,10 +843,10 @@ fn rk_top() -> u64 {
     } else {
         rk_tag[b] = 1;
     }
-    if ovl_seal(rk_dig(b)) != IF_OK {
+    if ovl_seal(rk_dig(b)) != IfRes.Ok {
         rk_fail(7, num);
     }
-    if ovl_home() != IF_OK {
+    if ovl_home() != IfRes.Ok {
         rk_fail(7, num);
     }
     rk_live[b] = 1;
@@ -854,7 +860,7 @@ fn rk_top() -> u64 {
     if rk_lpost == 1 {
         rk_drop_pending();
     } else if rk_lpost == 2 && rk_pend != RK_NONE {
-        if ovl_open(rk_dig(rk_pend)) != IF_OK {
+        if ovl_open(rk_dig(rk_pend)) != IfRes.Ok {
             rk_fail(8, num);
         }
         ppk_abs(rk_map(rk_pend), 1, num);
@@ -890,10 +896,10 @@ fn rk_top() -> u64 {
         par = rk_qat(rk_qn - 2);
     }
     let num = rk_num[rk_pend];
-    if ovl_open(rk_dig(par)) != IF_OK {
+    if ovl_open(rk_dig(par)) != IfRes.Ok {
         rk_fail(8, num);
     }
-    if state_begin_block(num, rk_rootp(par)) != IF_OK {
+    if state_begin_block(num, rk_rootp(par)) != IfRes.Ok {
         rk_fail(9, num);
     }
     rk_mapcp(bufaddr(rk_open), rk_map(par));
@@ -903,7 +909,7 @@ fn rk_top() -> u64 {
         rk_open_root_is(2, num);
         k = k + 1;
     }
-    if ovl_drop(0) != IF_OK {
+    if ovl_drop(0) != IfRes.Ok {
         rk_fail(5, num);
     }
     ovl_home();
@@ -920,7 +926,7 @@ fn rk_top() -> u64 {
         }
     } else if rk_qn > 0 {
         let b = rk_qat(0);
-        if ovl_drop(rk_dig(b)) != IF_OK {
+        if ovl_drop(rk_dig(b)) != IfRes.Ok {
             rk_fail(5, rk_num[b]);
         }
         let i = 0;
@@ -939,7 +945,7 @@ fn rk_top() -> u64 {
             rk_fail_root(11, rk_num[RK_HEAD], bufaddr(rk_r1), rk_rootp(RK_HEAD));
         }
     }
-    if ovl_open(0) != IF_OK {
+    if ovl_open(0) != IfRes.Ok {
         rk_fail(8, rk_num[RK_HEAD]);
     }
     ppk_abs(rk_map(RK_HEAD), 11, rk_num[RK_HEAD]);
@@ -1011,10 +1017,10 @@ fn rk_alpha(al: u64) -> u64 {
     let par = RK_HEAD;
     let num = wadd(rk_num[par], 1);
     let b = rk_cell();
-    if ovl_open(0) != IF_OK {
+    if ovl_open(0) != IfRes.Ok {
         rk_fail(8, num);
     }
-    if state_begin_block(num, rk_rootp(par)) != IF_OK {
+    if state_begin_block(num, rk_rootp(par)) != IfRes.Ok {
         rk_fail(9, num);
     }
     rk_mapcp(bufaddr(rk_open), rk_map(par));
@@ -1027,7 +1033,7 @@ fn rk_alpha(al: u64) -> u64 {
     rk_mapcp(rk_map(b), bufaddr(rk_open));
     rk_ref_root(rk_map(b), rk_rootp(b));
     rk_open_root_is(2, num);
-    if ovl_seal(rk_dig(b)) != IF_OK {
+    if ovl_seal(rk_dig(b)) != IfRes.Ok {
         rk_fail(7, num);
     }
     ovl_home();
@@ -1218,4 +1224,3 @@ fn rk_close_k(ks: u64) -> u64 {
     rk_cleanup();
     return 0;
 }
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");

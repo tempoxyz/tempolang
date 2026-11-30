@@ -39,12 +39,16 @@
 //   recovery        n/4, 2 to 16         (node/propose.tl, the W line)
 //   pipelined forks n/2, 1 to 16         (drivers/node_follow.tl O line)
 //   bstore writer   1 from 4 CPUs        (net/bstore.tl TL_BS_W)
+//   RPC pool slots  the power of two from 131,072 that holds both subpools'
+//                   caps with room to spare, at most node/rpc_pool.tl's
+//                   PL_N and at most what m/8 holds at its bytes a slot
+//                   (ly_slots; pl_init prints it, "pool: ...")
 // xe's roles (xe/xe_topo.tl) and the L3 of any CPU (ly_l3) come from here
 // too.
 
 // The world seam (tl0c/det.tl): the machine is the environment, the masks
 // set are the processes' placement, the startup line is output.
-world layout { env: ly_probe; spawn: ly_aff; out: ly_report_to; }
+world layout { env: ly_probe; spawn: ly_aff; out: ly_report_to, ly_pool_report_to; }
 
 const LY_NONE = 18446744073709551615;
 const LY_CMAX = 1024;          // CPUs a 128-byte mask names
@@ -70,6 +74,10 @@ const LY_PIPE = 9;             // pipelined verifier forks (drivers/node_follow.
 const LY_BSW = 10;             // the block-store writer, 0 or 1 (net/bstore.tl; TL_BS_W)
 const LY_NP = 11;
 
+// memory budgets (ly_budget, ly_mem_use), MiB
+const LY_M_D3TAB = 0;          // disk3's record table (node/state_disk3.tl; TL_V3_RT_MIB)
+const LY_NM = 1;
+
 var ly_done: u64;              // 1 once probed
 var ly_am: [u8; 128];          // the allowed CPUs
 var ly_pm: [u8; 128];          // the pool's CPUs: allowed less the reserved cores
@@ -89,6 +97,7 @@ var ly_rcore: [u64; 4];        // its core
 var ly_nr: u64;                // cores reserved
 var ly_l3l: u64;               // the leader's L3
 var ly_act: [u64; 11];         // a pool's count as used, plus 1 (0: not started)
+var ly_mact: [u64; 1];         // a memory budget as used (MiB), plus 1 (0: not set)
 
 // ---- probing ---------------------------------------------------------------
 
@@ -671,6 +680,74 @@ fn ly_r3(mib: u64) -> u64 {
     return w;
 }
 
+// The RPC pool's store (node/rpc_pool.tl pl_init): slots for two subpools
+// of at most need entries each, each with 1,024 to spare for a promotion's
+// overflow (2 * (need + 1024)): the smallest power of two from lo that holds
+// them, at most hi (a power of two), and no more than an eighth of the
+// memory holds at b bytes a slot, but never below lo.
+fn ly_slots(need: u64, b: u64, lo: u64, hi: u64) -> u64 {
+    let want = wmul(wadd(need, 1024), 2);
+    let s = lo;
+    let k = 0;
+    while k < 64 && s < want && s < hi fuel 64 {
+        s = wmul(s, 2);
+        k = k + 1;
+    }
+    if s > hi {
+        s = hi;
+    }
+    let fit = LY_NONE;
+    if b > 0 {
+        fit = wmul(ly_mib() / 8, 1048576) / b;
+    }
+    k = 0;
+    while k < 64 && s > lo && s > fit fuel 64 {
+        s = s / 2;
+        k = k + 1;
+    }
+    return s;
+}
+
+// MiB of the memory cgroup's limit (memory.max, this cgroup's or an
+// ancestor's, the smallest, when below the RAM), 0 when none limits it.
+fn ly_cgmib() -> u64 {
+    ly_probe();
+    if ly_cg == 1 {
+        return ly_mem;
+    }
+    return 0;
+}
+
+// Memory budget b's default, MiB:
+//   d3tab  disk3's record table (its entries and indexes, shared memory
+//          charged to the cgroup): 8192, or under a memory cgroup a sixth
+//          of its limit when that is less, at least 1024 (4096 at a 24 GiB
+//          cap), so it leaves room for r3's workers, the other processes
+//          and the page cache (docs/REAL_STATE.md: at 8192 the cold-heavy
+//          load filled it beside r3 until the cgroup killed the node)
+fn ly_budget(b: u64) -> u64 {
+    if b == LY_M_D3TAB {
+        let c = ly_cgmib();
+        let d = 8192;
+        if c > 0 && c / 6 < d {
+            d = c / 6;
+            if d < 1024 {
+                d = 1024;
+            }
+        }
+        return d;
+    }
+    return 0;
+}
+
+// Budget b is v MiB (its env or ly_budget): v, kept for the startup line.
+@total fn ly_mem_use(b: u64, v: u64) -> u64 {
+    if b < LY_NM {
+        ly_mact[b] = wadd(v, 1);
+    }
+    return v;
+}
+
 // Pool p runs v workers (its env or ly_count): v, kept for the startup line.
 @total fn ly_use(p: u64, v: u64) -> u64 {
     if p < LY_NP {
@@ -820,7 +897,7 @@ fn ly_pin(r: u64) -> u64 {
 
 var ly_ob: [u8; 512];
 var ly_on: u64;
-var ly_k: [u8; 136] = "layout: cpus= cores= l3= quota= mem= leader= adm= seal= pool= front= adms= r3= r3d3= v2root= v2imp= par= vsw= rcw= pipe= bsw=";
+var ly_k: [u8; 144] = "layout: cpus= cores= l3= quota= mem= leader= adm= seal= pool= front= adms= r3= r3d3= v2root= v2imp= par= vsw= rcw= pipe= bsw= d3tab=";
 
 @total fn ly_oc(c: u64) -> u64 {
     if ly_on < 511 {
@@ -848,7 +925,7 @@ var ly_k: [u8; 136] = "layout: cpus= cores= l3= quota= mem= leader= adm= seal= p
 @total fn ly_label(i: u64) -> u64 {
     let w = 0;
     let j = 0;
-    while j < 136 && ly_k[j] != 0 fuel 136 {
+    while j < 144 && ly_k[j] != 0 fuel 144 {
         let c = ly_k[j];
         if w == i {
             ly_oc(c);
@@ -907,6 +984,18 @@ fn ly_opool(p: u64) -> u64 {
     return 0;
 }
 
+// Budget b as used, else its default starred, then M.
+fn ly_obud(b: u64) -> u64 {
+    if b < LY_NM && ly_mact[b] != 0 {
+        ly_onum(wsub(ly_mact[b], 1));
+    } else {
+        ly_onum(ly_budget(b));
+        ly_oc('*');
+    }
+    ly_oc('M');
+    return 0;
+}
+
 // The startup line, on stderr: what the probe found, the reserved hot
 // cores, the pool's CPUs and every pool's count (starred: the default of a
 // pool not started here).
@@ -950,6 +1039,63 @@ fn ly_report_to(fd: u64) -> u64 {
         ly_opool(p);
         p = p + 1;
     }
+    ly_label(9 + LY_NP);
+    ly_obud(LY_M_D3TAB);
+    ly_oc(10);
+    syscall6(1, fd, bufaddr(ly_ob), ly_on, 0, 0, 0);
+    return 0;
+}
+
+// The RPC pool's startup line (node/rpc_pool.tl pl_init) on file
+// descriptor fd: its slots, each subpool's count cap as in effect, with the
+// value its environment asked for when the store clamped it, and the byte
+// caps in MiB:
+//   pool: slots=262144 pending=120000 queued=50000 pending_mib=64 queued_mib=64
+//   pool: slots=524288 pending=261120(clamped TL_POOL_PENDING=900000) ...
+var ly_ps0: [u8; 16] = "pool: slots=";
+var ly_ps1: [u8; 16] = " pending=";
+var ly_ps2: [u8; 16] = " queued=";
+var ly_ps3: [u8; 16] = " pending_mib=";
+var ly_ps4: [u8; 16] = " queued_mib=";
+var ly_ps5: [u8; 32] = "(clamped TL_POOL_PENDING=";
+var ly_ps6: [u8; 32] = "(clamped TL_POOL_QUEUED=";
+
+// The NUL-terminated string of a k-byte global at s onto the line.
+@total @span(s, k) fn ly_ostr(s: u64, k: u64) -> u64 {
+    let j = 0;
+    while j < k && j < 64 fuel 64 {
+        let c = load8(s + j);
+        if c == 0 {
+            break;
+        }
+        ly_oc(c);
+        j = j + 1;
+    }
+    return 0;
+}
+
+fn ly_pool_report_to(fd: u64, slots: u64, cp: u64, rp: u64, cq: u64, rq: u64, mbp: u64, mbq: u64) -> u64 {
+    ly_on = 0;
+    ly_ostr(bufaddr(ly_ps0), 16);
+    ly_onum(slots);
+    ly_ostr(bufaddr(ly_ps1), 16);
+    ly_onum(cp);
+    if rp != cp {
+        ly_ostr(bufaddr(ly_ps5), 32);
+        ly_onum(rp);
+        ly_oc(')');
+    }
+    ly_ostr(bufaddr(ly_ps2), 16);
+    ly_onum(cq);
+    if rq != cq {
+        ly_ostr(bufaddr(ly_ps6), 32);
+        ly_onum(rq);
+        ly_oc(')');
+    }
+    ly_ostr(bufaddr(ly_ps3), 16);
+    ly_onum(mbp);
+    ly_ostr(bufaddr(ly_ps4), 16);
+    ly_onum(mbq);
     ly_oc(10);
     syscall6(1, fd, bufaddr(ly_ob), ly_on, 0, 0, 0);
     return 0;

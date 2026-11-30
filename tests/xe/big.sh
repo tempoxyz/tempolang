@@ -34,8 +34,10 @@ mkdir -p "$W"
 N_BIG=${N_BIG:-34000}; MIN_BIG=${MIN_BIG:-30000}; VAL_T=${VAL_T:-6000}; VAL_K=${VAL_K:-3000}; GAS_LIMIT=${GAS_LIMIT:-4000000000}
 export N_BIG MIN_BIG
 t0=$(date +%s)
+# the xe validator links store/state_r3.tl (FULL_R3=1), so run3's
+# TL_FULL_R3=1 runs r3's roots (an xe build otherwise links its stub)
 build() { # build <state> <out>
-  STATE_FILES=$1 sh scripts/node-devnet/build-validator.sh seed/tlc "$2" > "$2.log" 2>&1 || { tail -n 5 "$2.log"; echo "xe_big: FAIL build $1"; exit 1; }
+  STATE_FILES=$1 FULL_R3=1 sh scripts/node-devnet/build-validator.sh seed/tlc "$2" > "$2.log" 2>&1 || { tail -n 5 "$2.log"; echo "xe_big: FAIL build $1"; exit 1; }
 }
 [ -n "${VAL:-}" ] || { VAL=$W/val_xe; build xe "$VAL"; }
 [ -n "${REF:-}" ] || { REF=$W/val_full; build full "$REF"; }

@@ -781,12 +781,27 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    if ep_eq(mem_sl(m, n, 1, pl), dk_pub_m() + DK_PUBCAP * d, pl) == 0 || ep_eq(mem_sl(m, n, sp, 32), dk_priv_m() + 32 * d, 32) == 0 {
+    // the share against ours in constant time (ep_eq stops at the first
+    // byte that differs)
+    // ct-declassify: whether the resent dealing is the one we hold: the dealer learns it from our ack or its absence
+    if ep_eq(mem_sl(m, n, 1, pl), dk_pub_m() + DK_PUBCAP * d, pl) == 0 || dk_share_eq(mem_sl(m, n, sp, 32), dk_priv_m() + 32 * d) == 0 {
         dk_n_bad = dk_inc(dk_n_bad);
         return 0;
     }
     dk_n_ack = dk_inc(dk_n_ack);
     return dk_put_ack(d);
+}
+
+// 1 when the 32 bytes at a and b are equal, in constant time (b is a share
+// we hold).
+@span(a, 32, b, 32) fn dk_share_eq(a: u64, b: u64) -> u64 {
+    let x = 0;
+    let i = 0;
+    while i < 32 fuel 32 {
+        x = x | (mem_ld8(a, 32, i) ^ mem_ld8(b, 32, i));
+        i = i + 1;
+    }
+    return ((x | wsub(0, x)) >> 63) ^ 1;
 }
 
 // The first dealing m (n bytes) from dealer d: acked once dk_take checked

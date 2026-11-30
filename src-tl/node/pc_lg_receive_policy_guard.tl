@@ -313,20 +313,20 @@ fn tlg_receive_policy_guard_balance_of(a: u64) -> u64 {
     return 0;
 }
 
+var tlg_receive_policy_guard_wb: [u8; 1184];
 var tlg_receive_policy_guard_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1184) fn tlg_receive_policy_guard_ws() -> u64 {
+@once @span(return, 1184) fn tlg_receive_policy_guard_ws() -> u64 {
     if tlg_receive_policy_guard_w == 0 {
-        tlg_receive_policy_guard_w = arena_alloc(1184);
-        lr_zero(tlg_receive_policy_guard_w);
-        lr_set(tlg_receive_policy_guard_w + 544, 1, 0, 0, 0);
-        lr_set(tlg_receive_policy_guard_w + 576, 0, 0, 2970353664, 0);
-        lr_set(tlg_receive_policy_guard_w + 608, 18446744073709551615, 0, 0, 0);
-        lr_set(tlg_receive_policy_guard_w + 640, 1, 0, 0, 0);
-        lr_set(tlg_receive_policy_guard_w + 672, 2, 0, 0, 0);
-        lr_set(tlg_receive_policy_guard_w + 704, 1, 0, 0, 0);
+        tlg_receive_policy_guard_w = 1;
+        lr_set(bufaddr(tlg_receive_policy_guard_wb) + 544, 1, 0, 0, 0);
+        lr_set(bufaddr(tlg_receive_policy_guard_wb) + 576, 0, 0, 2970353664, 0);
+        lr_set(bufaddr(tlg_receive_policy_guard_wb) + 608, 18446744073709551615, 0, 0, 0);
+        lr_set(bufaddr(tlg_receive_policy_guard_wb) + 640, 1, 0, 0, 0);
+        lr_set(bufaddr(tlg_receive_policy_guard_wb) + 672, 2, 0, 0, 0);
+        lr_set(bufaddr(tlg_receive_policy_guard_wb) + 704, 1, 0, 0, 0);
     }
-    return tlg_receive_policy_guard_w;
+    return bufaddr(tlg_receive_policy_guard_wb);
 }
 
 @pre(c < 6) @span(return, 32) fn tlg_receive_policy_guard_const(c: u64) -> u64 {
@@ -351,7 +351,7 @@ var tlg_receive_policy_guard_w: u64;
 }
 // ---- node bindings (gen0, from the program's node declarations) ----
 
-var tlg_receive_policy_guard_nb: u64;
+var tlg_receive_policy_guard_nb: [u8; 864];
 var tlg_receive_policy_guard_m: u64;
 var tlg_receive_policy_guard_err: PcStatus;
 
@@ -370,17 +370,8 @@ var tlg_receive_policy_guard_a0: [u8; 32];
 var tlg_receive_policy_guard_hk: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-@once @span(return, 864) fn tlg_receive_policy_guard_nw() -> u64 {
-    if tlg_receive_policy_guard_nb != 0 {
-        return tlg_receive_policy_guard_nb;
-    }
-    tlg_receive_policy_guard_nb = nd_alloc(864);
-    if tlg_receive_policy_guard_nb != 0 {
-        hd_zero(tlg_receive_policy_guard_nb, 864);
-        return tlg_receive_policy_guard_nb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(864);
+@total @span(return, 864) fn tlg_receive_policy_guard_nw() -> u64 {
+    return bufaddr(tlg_receive_policy_guard_nb);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.

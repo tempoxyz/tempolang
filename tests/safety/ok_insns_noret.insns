@@ -5,4 +5,4 @@ fn check line 43 ins 12 cyc 5
 fn scan line 52 ins 227 cyc 73 top loop line 56 208
 fn stop line 68 ins 15 cyc 6
 fn guard line 78 ins 12 cyc 5
-fn main line 85 ins 480 cyc 155 top scan 454
+fn main line 85 ins 477 cyc 154 top scan 454

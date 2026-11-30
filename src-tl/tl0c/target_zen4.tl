@@ -123,6 +123,10 @@ const TZ_CPI_CC = 50;
 // 2.20].
 const TZ_WORD_BYTES = 8;
 const TZ_WIDE_BYTES = TZ_VEC_BITS / 8;          // 32: ymm
+// vzeroupper after each ymm wide form: 0 on Zen 4 (a dirty upper half costs
+// nothing there), 1 for Intel cores before Sapphire Rapids (Ice Lake and
+// Skylake pay a transition or a false dependency in later SSE code)
+const TZ_VZEROUPPER = 0;
 const TZ_ZMM_SPLIT = 1;                         // TZ_VEC_BITS < 512
 const TZ_WIDE_LOADS = 2;                        // 256-bit loads a cycle [AMD 2.11]
 

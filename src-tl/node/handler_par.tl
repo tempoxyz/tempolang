@@ -378,7 +378,7 @@ fn px_tf_has(h: u64) -> u64 {
 
 @total fn px_tr_no() -> u64 {
     px_tr_off = 1;
-    return IF_INVALID;
+    return IfRes.Invalid;
 }
 
 
@@ -417,7 +417,7 @@ var px_full: u64;
         put(80); put(88); put(73); put(32); put_num(load64(p)); put(32);
         put_num(load64(p + 16)); put(32); put_num(load64(p + 40)); put(32); put_num(load64(p + 112)); put(10);
     }
-    return IF_INVALID;
+    return IfRes.Invalid;
 }
 
 @total fn px_cmp_word(st_ok: u64, a: u64, b: u64) -> u64 {
@@ -464,7 +464,7 @@ var px_full: u64;
         store64(d + 56, load64(p + 64));
         px_dsub(d + 64, t, p + 80, t + 64);
         px_dn = px_dn + 1;
-    } else if px_cmp_word(st == IF_OK, t, p + 80) == 0 {
+    } else if px_cmp_word(st == IfRes.Ok, t, p + 80) == 0 {
         return px_why(p);
     }
     return 0;
@@ -547,4 +547,3 @@ fn px_fxw(i: u64) -> u64 {
 }
 
 unitless exec_par_time "TL_PAR_TIME's switch (on: the split timers), read from the environment, not a time";
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

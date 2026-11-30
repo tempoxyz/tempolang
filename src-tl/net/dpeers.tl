@@ -1432,7 +1432,9 @@ fn dw_accept() -> u64 {
 // --- messages ---------------------------------------------------------------
 
 // The transactions of the list at p..e (Transactions, or
-// PooledTransactions' inner list) to node_dw_tx.
+// PooledTransactions' inner list) to node_dw_tx: 0, 1 (not a list or a
+// bad item: the rest is dropped) or 2 (more than DW_LOOP items: the rest
+// is dropped, and the caller drops the peer).
 fn dw_txs(p: u64, e: u64) -> u64 {
     if rlp_list(p, e) != 0 {
         return 1;
@@ -1463,9 +1465,8 @@ fn dw_txs(p: u64, e: u64) -> u64 {
         q = nx;
         c = c + 1;
     }
-    if c == DW_LOOP && q < le {
-        // the old loop's fuel ran out
-        rt_fatal(70);
+    if q < le {
+        return 2;
     }
     return 0;
 }
@@ -1749,7 +1750,11 @@ var dw_n_fin: u64;         // finalization certificates sent (tempo/1)
     if rlp_u64(q, le) != 0 {
         return 1;
     }
-    let step = mem_inc(rd_val);
+    // a skip of 2^64 - 1 reaches no second header (step saturates)
+    let step = U64_ALL;
+    if rd_val < U64_ALL {
+        step = rd_val + 1;
+    }
     q = rd_end;
     if rlp_u64(q, le) != 0 {
         return 1;
@@ -1768,8 +1773,7 @@ var dw_n_fin: u64;         // finalization certificates sent (tempo/1)
         n = dw_block_h(dw_in_msg(ob, 32));
     } else {
         if ol > 8 {
-            // the old loop's fuel ran out
-            rt_fatal(70);
+            // neither a hash nor a number: the request is dropped
             return 1;
         }
         let obp = dw_in_msg(ob, ol);
@@ -1831,7 +1835,10 @@ var dw_n_fin: u64;         // finalization certificates sent (tempo/1)
             }
             num = num - step;
         } else {
-            num = mem_add(num, step);
+            if step > U64_ALL - num {
+                break;
+            }
+            num = num + step;
         }
         n = dw_block_n(num);
     }
@@ -2026,15 +2033,21 @@ fn dw_read_status() -> u64 {
         return 0;
     }
     if id == 0x12 {
-        dw_txs(dp_msg, dw_msg_end());
+        if dw_txs(dp_msg, dw_msg_end()) == 2 {
+            dw_n_bad = mem_inc(dw_n_bad);
+            dw_drop(i, 2);
+            return 1;
+        }
     } else if id == 0x18 {
         dw_hashes_in(i);
     } else if id == 0x19 {
         dw_serve(i);
     } else if id == 0x1a {
         let q = dw_rid_of(dp_msg, dw_msg_end());
-        if q != U64_ALL {
-            dw_txs(q, dw_msg_end());
+        if q != U64_ALL && dw_txs(q, dw_msg_end()) == 2 {
+            dw_n_bad = mem_inc(dw_n_bad);
+            dw_drop(i, 2);
+            return 1;
         }
     } else if id == 0x13 {
         dw_headers(i);

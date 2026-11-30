@@ -134,8 +134,11 @@ const R3_W_LD = 97;       // its slots loaded
 const R3_W_BD = 98;       // a root block's v2 bucket depth + 1 (0: not asked yet; r3p_depth)
 const R3_NONE = 255;
 
-var r3_pw: [u64; 2147483648];
-@range(134217728) var r3_top: u64;
+// The pool's touched pages: the units below the bump (r3_top, the memory
+// bound's "r3_units" input) and the populate window r3_alloc faults ahead
+// (two 32 MiB steps), plus the 16 ids below the bump's start.
+@mem_fill(r3_top, 128, 67110912, "every pool word r3 reads or writes is in a node id below r3_top (r3_alloc's bump; r3_free's list holds ids it handed out), or in the window r3_alloc populates ahead of the bump") var r3_pw: [u64; 2147483648];
+@range(134217728) @mem_input("r3_units") var r3_top: u64;
 var r3_frl: [u64; 8];     // free nodes of u units (1..7: leaves and stubs, long leaves, branches of 3..6, root blocks), linked through w1
 var r3_live: u64;         // units in use
 var r3_nk: [u64; 8];      // live nodes by kind (r3_wstat 17 + kind - 1)
@@ -284,6 +287,7 @@ var r3_ppid: u64;         // the producer's pid (r3_prod's message)
 const R3_C_PID = 720;
 const R3_C_SLOT = 728;
 const R3_C_GONE = 736;
+const R3_C_FOOT = 744;    // the worker's pool footprint in units (r3_foot), as of its last close (r3_wstat 23)
 var r3_remote: u64;       // producer: 1 while its workers are another process's children
 var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 
@@ -619,6 +623,20 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
     }
     r3_live = wadd(r3_live, units);
     return id;
+}
+
+// This worker's pool footprint in units: what its pages hold resident,
+// rounded up to the 32 MiB steps r3_alloc faults ahead (huge-page
+// multiples), so freed nodes on the free lists and the prefaulted step
+// count. It is the worker's own memory (its private dirty pages): the rest
+// of its RSS is pages shared with the process that forked it. An upper
+// estimate below the first step.
+@total fn r3_foot() -> u64 {
+    let f = wmul(wadd(r3_top / 262144, 2), 262144);
+    if f > R3_PU {
+        return R3_PU;
+    }
+    return f;
 }
 
 @total fn r3_kunits(k: R3Kind) -> u64 {
@@ -3794,7 +3812,13 @@ var r3_blk_q: u64;        // the block whose close runs (for its exports' tag)
         if r3_shr(so + 16) != wadd(bn, 1) || r3_shr(so + 8) != 0 {
             return R3_SR_NONE;
         }
-        tot = wadd(tot, r3_shr(so));
+        let c = r3_shr(so);
+        // the count read under the tag too: rewritten since, the records
+        // are gone
+        if r3_shr(so + 16) != wadd(bn, 1) {
+            return R3_SR_NONE;
+        }
+        tot = wadd(tot, c);
         w = w + 1;
     }
     return tot;
@@ -3810,6 +3834,9 @@ var r3_blk_q: u64;        // the block whose close runs (for its exports' tag)
         let so = r3_soff(w, bn & 1);
         r3_tag_is(so + 16, bn);
         let n = r3_shr(so);
+        // the count under the tag as well: a worker skipped by a count
+        // rewritten since would map k to another record
+        r3_tag_is(so + 16, bn);
         if rem < n && rem < R3_SRCAP {
             let rec = mpt_sl(r3_sh(), R3_SHB, wadd(so, 64 + R3_SRE * rem), R3_SRE);
             rlp_copy_from(owner32, 32, 0, rec, R3_SRE, 0, 32);
@@ -4149,7 +4176,11 @@ var r3_bkrec: [u8; 296];
         if r3_shr(bo + 16) != wadd(bn, 1) || r3_shr(bo + 8) != 0 {
             return R3_SR_NONE;
         }
-        tot = wadd(tot, r3_shr(bo));
+        let c = r3_shr(bo);
+        if r3_shr(bo + 16) != wadd(bn, 1) {
+            return R3_SR_NONE;
+        }
+        tot = wadd(tot, c);
         w = w + 1;
     }
     return tot;
@@ -4163,6 +4194,7 @@ var r3_bkrec: [u8; 296];
         let bo = r3_boff(w, bn & 1);
         r3_tag_is(bo + 16, bn);
         let n = r3_shr(bo);
+        r3_tag_is(bo + 16, bn);
         if rem < n && rem < R3_BKCAP {
             rlp_copy_from(out, 296, 0, r3_sh(), R3_SHB, wadd(bo, 64 + R3_BKE * rem), R3_BKE);
             r3_tag_is(bo + 16, bn);
@@ -4414,6 +4446,7 @@ fn r3_close_end(c: R3Combined, q: u64, bn: R3Close) -> u64 {
         r3_shw(1024 * (r3_w & 15) + 448 + (s << 3), r3_stat[s]);
         s = s + 1;
     }
+    r3_shw(1024 * (r3_w & 15) + R3_C_FOOT, r3_foot());
     r3_pub_nk();
     r3_cur = wadd(r3_cur, 1);
     return 0;
@@ -5694,8 +5727,11 @@ var r3_stat_every: u64;
 // its live nodes by kind at the last close (leaves, branches, stubs, long
 // leaves, root blocks), k 22 its lazy children.
 @total fn r3_wstat(w: u64, k: u64) -> u64 {
-    if w >= R3_WMAX || k > 22 {
+    if w >= R3_WMAX || k > 23 {
         return 0;
+    }
+    if k == 23 {
+        return r3_shr(1024 * w + R3_C_FOOT);
     }
     if k > 16 {
         return r3_shr(1024 * w + 576 + ((k - 16) << 3));
@@ -5745,19 +5781,22 @@ var r3_stat_every: u64;
     }
     w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
-        if r3_remote == 1 {
-            // another process's worker: until it left on the STOP (or is
-            // gone), at most about 10 s, then killed
-            let t = 0;
-            while r3_wdead(w) == 0 && t < 10000 fuel 10000 {
-                r3s_wait(mpt_sl(r3_sh(), R3_SHB, 1024 * w + R3_C_GONE, 8), 0, 1000000);
-                t = t + 1;
-            }
-            if r3_wdead(w) == 0 {
+        // until the worker left on the STOP (or is gone), at most about
+        // 10 s, then killed: a worker waiting on one that died (a halt)
+        // never reads its STOP
+        let t = 0;
+        while r3_wdead(w) == 0 && t < 10000 fuel 10000 {
+            r3s_wait(mpt_sl(r3_sh(), R3_SHB, 1024 * w + R3_C_GONE, 8), 0, 1000000);
+            t = t + 1;
+        }
+        if r3_wdead(w) == 0 {
+            if r3_remote == 1 {
+                // another process's worker
                 r3s_kill(r3_shr(1024 * w + R3_C_PID), 9);
+            } else if r3_pid[w] != 0 {
+                r3s_kill(r3_pid[w], 9);
+                r3s_reap(r3_pid[w], 0);
             }
-        } else {
-            r3s_reap(r3_pid[w], 0);
         }
         w = w + 1;
     }

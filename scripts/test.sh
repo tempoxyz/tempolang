@@ -22,7 +22,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/big.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc),
 #              val_full (and par), sync_bench, fin_follow; tlnet, bloat and rpconly run only when named
@@ -956,6 +956,17 @@ if [ -f tests/node/val_full/run.sh ] && grp val_full && want val_full; then
   took val_full
 fi
 
+# The split full validator's RPC with r3's roots (tests/node/spv_rpc/run.sh:
+# tests/node/pipe_devnet, TL_FULL_R3=1): a proof and calls at an older block
+# answered (unavailable in the mempool process, which cannot take r3's
+# roots, instead of halting it), eth_blockNumber within a second after
+# them, and the node stopping when its mempool process dies.
+if [ -f tests/node/spv_rpc/run.sh ] && grp val_full && want spv_rpc && command -v python3 > /dev/null; then
+  if bash tests/node/spv_rpc/run.sh > "$T/spv_rpc.log" 2>&1; then ok "spv_rpc ($(grep -c '^spv_rpc: ok ' "$T/spv_rpc.log") checks)"; else bad spv_rpc "$(grep FAIL "$T/spv_rpc.log" | head -n 3 | tr '
+' ' ')"; fi
+  took spv_rpc
+fi
+
 # In-block parallel execution (tests/node/par/run.sh): TL_PAR=2 and 3 import
 # the mixed devnet run with the same blk lines as the sequential import, the
 # unchecked canary breaks the chain, and tests/node/run.sh passes under TL_PAR.
@@ -1309,6 +1320,15 @@ fi
 if [ -f tests/xe/big.sh ] && grp xe && want xe_big; then
   if bash tests/xe/big.sh > "$T/xe_big.log" 2>&1; then ok "xe_big ($(tail -n 1 "$T/xe_big.log" | cut -c1-200))"; else bad xe_big "$(grep FAIL "$T/xe_big.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_big
+fi
+
+# The verifier's regression test (tests/xe/vfy.sh): an xe chain's block store
+# replayed by a STATE_FILES=full FULL_R3=0 validator (xe_box.sh verify's,
+# no r3), clean, then with one block's state root corrupted twice: the
+# replay stops at that block, the self-consistent copy with E_STATE_ROOT
+if [ -f tests/xe/vfy.sh ] && grp xe && want xe_vfy; then
+  if bash tests/xe/vfy.sh > "$T/xe_vfy.log" 2>&1; then ok "xe_vfy ($(tail -n 1 "$T/xe_vfy.log" | cut -c1-200))"; else bad xe_vfy "$(grep FAIL "$T/xe_vfy.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_vfy
 fi
 
 # xe on every validator of a four-validator network (tests/xe/multi.sh:

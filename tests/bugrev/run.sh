@@ -130,6 +130,22 @@ where() {
     *) echo "$4:$n" ;; esac
 }
 
+# why EDIT no longer applies to PATH: the commit that removed a line of
+# text the edit matches (its longest line no longer in PATH, git log -S),
+# else the last commit to touch PATH, so the summary names whose change
+# the case must be re-pointed to
+stale() {
+  lit=$(perl -e '$_ = shift; my $f = shift; s/^s(.)//s or exit; my $d = $1; my ($pat) = split /(?<!\\)\Q$d\E/, $_, 2;
+    my $cur = do { local $/; open my $h, "<", $f or exit; <$h> };
+    my @l = map { my $x = $_; $x =~ s/(?<!\\)[()]//g; $x =~ s/\\(.)/$1/g; $x =~ s/^\s+|\s+$//g; $x } split /\\n/, $pat;
+    my @gone = grep { length && index($cur, $_) < 0 } @l;
+    my ($b) = sort { length($b) <=> length($a) } @gone; print $b // ""' "$1" "$ROOT/$2" 2> /dev/null)
+  c=
+  [ -z "$lit" ] || c=$(git -C "$ROOT" log -1 -S"$lit" --format='%h %s' -- "$2" 2> /dev/null)
+  [ -n "$c" ] || c=$(git -C "$ROOT" log -1 --format='%h %s' -- "$2" 2> /dev/null)
+  echo "edit did not apply to $2: $([ -n "$lit" ] && echo "'$(printf '%s' "$lit" | cut -c1-60)' is gone, ")last changed by ${c:-an unknown commit}; re-point the case's edit= to the current code"
+}
+
 one() {
   name=$1
   case "bugrev/$name" in *"${ONLY:-}"*) ;; *) return 0 ;; esac
@@ -152,7 +168,7 @@ one() {
     f=$d/tree/src-tl/$file
     [ -f "$f" ] || { fail "$name" "no file src-tl/$file"; return; }
     perl -0pe "$edit" "$ROOT/src-tl/$file" > "$f.new" && mv "$f.new" "$f"
-    if cmp -s "$ROOT/src-tl/$file" "$f"; then fail "$name" "edit did not apply to src-tl/$file"; return; fi
+    if cmp -s "$ROOT/src-tl/$file" "$f"; then fail "$name" "$(stale "$edit" "src-tl/$file")"; return; fi
     if (cd "$d/tree" && eval "$test") < /dev/null > "$d/out" 2>&1; then fail "$name" "the reintroduced bug passed its test"; return; fi
     if grep -Eq -- "$want" "$d/out"; then pass "$name" "$class: $(grep -Eom1 -- "$want" "$d/out")"
     else fail "$name" "$(tail -n 2 "$d/out" | tr '\n' ' ' | cut -c1-200)"; fi
@@ -166,7 +182,7 @@ one() {
     f=$d/src-tl/$file
     [ -f "$f" ] || { fail "$name" "no file src-tl/$file"; return; }
     perl -0pe "$edit" "$ROOT/src-tl/$file" > "$f.new" && mv "$f.new" "$f"
-    if cmp -s "$ROOT/src-tl/$file" "$f"; then fail "$name" "edit did not apply to src-tl/$file"; return; fi
+    if cmp -s "$ROOT/src-tl/$file" "$f"; then fail "$name" "$(stale "$edit" "src-tl/$file")"; return; fi
     (cd "$ROOT/src-tl" && for x in $(cat "$ROOT/tests/crypto/ctlint/ctx86.files"); do cat "$x"; printf '\n\034'; done) > "$d/cx.src"
     "$TL0C" build0 < "$d/cx.src" > "$d/ctx86" 2> "$d/log" && chmod +x "$d/ctx86" || { fail "$name" "ctx86 does not build"; return; }
     case $ct in
@@ -197,7 +213,7 @@ one() {
     "$TL0C" build0 < "$d/g.src" > "$d/gen0" 2> "$d/log" && chmod +x "$d/gen0" || { fail "$name" "gen0 does not build"; return; }
     "$d/gen0" "$ROOT/$gen0" tlbr > /dev/null 2> "$d/log" || { fail "$name" "gen0 rejects the fixed $gen0: $(head -c 200 "$d/log")"; return; }
     perl -0pe "$edit" "$ROOT/$gen0" > "$d/prog.tl"
-    if cmp -s "$ROOT/$gen0" "$d/prog.tl"; then fail "$name" "edit did not apply to $gen0"; return; fi
+    if cmp -s "$ROOT/$gen0" "$d/prog.tl"; then fail "$name" "$(stale "$edit" "$gen0")"; return; fi
     if "$d/gen0" "$d/prog.tl" tlbr > /dev/null 2> "$d/log"; then fail "$name" "gen0 accepts the reintroduced bug"; return; fi
     if grep -qF -- "$diag" "$d/log"; then pass "$name" "$class: $( (grep -m1 -o 'error\[[a-z_]*\].*' "$d/log" || sed -n '1s/^gen0: //p' "$d/log") | cut -c1-120)"
     else fail "$name" "$(head -c 200 "$d/log")"; fi
@@ -210,7 +226,7 @@ one() {
     d=$T/$name; mkdir -p "$d"
     [ -f "$ROOT/$spec" ] || { fail "$name" "no spec $spec"; return; }
     perl -0pe "$edit" "$ROOT/$spec" > "$d/spec.tl"
-    if cmp -s "$ROOT/$spec" "$d/spec.tl"; then fail "$name" "edit did not apply to $spec"; return; fi
+    if cmp -s "$ROOT/$spec" "$d/spec.tl"; then fail "$name" "$(stale "$edit" "$spec")"; return; fi
     if "$TL0C" check "$d/spec.tl" > "$d/log" 2>&1; then fail "$name" "the reintroduced bug checked"; return; fi
     if grep -qF -- "$diag" "$d/log"; then pass "$name" "$class: $(grep -m1 -F 'error[' "$d/log" | sed 's|^[^:]*:||' | cut -c1-140)"
     else fail "$name" "$(head -n 2 "$d/log" | tr '\n' ' ' | cut -c1-200)"; fi
@@ -229,7 +245,7 @@ one() {
     fail "$name" "the fixed tree does not build: $(grep -m1 '^tl0c: error' "$d/fixed.log" || tail -n 1 "$d/fixed.log")"; return
   fi
   perl -0pe "$edit" "$ROOT/src-tl/$file" > "$f.new" && mv "$f.new" "$f"
-  if cmp -s "$ROOT/src-tl/$file" "$f"; then fail "$name" "edit did not apply to src-tl/$file"; return; fi
+  if cmp -s "$ROOT/src-tl/$file" "$f"; then fail "$name" "$(stale "$edit" "src-tl/$file")"; return; fi
   if [ -n "$run" ]; then
     compile "$d" "$build" "$d/bin" || { fail "$name" "build: $(grep -m1 '^tl0c: error' "$d/bin.log" || tail -n 1 "$d/bin.log" | cut -c1-200)"; return; }
     if (cd "$d" && eval "\"$d/bin\" $run") < /dev/null > "$d/out" 2>&1; then fail "$name" "the reintroduced bug ran clean"; return; fi

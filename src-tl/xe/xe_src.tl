@@ -115,8 +115,8 @@ var xsv_n_snd: u64;                  // v0: senders the feed found
 @span(return, XR_SZ) fn xe_src_rec(r: u64) -> u64 {
     if XSV_ADM == 1 {
         if xin_src_on() == 1 {
-            // admission's pool slab (xe_adm.tl xad_rec's layout)
-            return mem_sl(xm_at(XM_R_RECS, XAD_MEMB), XAD_MEMB, XR_SZ * (r & XAD_PMK), XR_SZ);
+            // admission's pool slab (xe_adm.tl xad_rec)
+            return xe_adm_rec(r);
         }
     }
     if xsv_slab == 0 || r >= XSV_N {
@@ -129,11 +129,11 @@ var xsv_n_snd: u64;                  // v0: senders the feed found
 @span(return, n) fn xe_src_raw(r: u64, n: u64) -> u64 {
     if XSV_ADM == 1 {
         if xin_src_on() == 1 {
-            // admission's raw cells (xe_adm.tl xad_raw's layout)
+            // admission's raw cells (xe_adm.tl xad_raw)
             if n > XAD_RAWC {
                 exit(70);
             }
-            return mem_sl(xm_at(XM_R_RECS, XAD_MEMB), XAD_MEMB, XAD_SLABB + XAD_RAWC * (r & XAD_PMK), n);
+            return mem_sl(xe_adm_raw(r), XAD_RAWC, 0, n);
         }
     }
     if xsv_rawa == 0 || r >= XSV_N || n > XSV_RAWC {
@@ -232,7 +232,6 @@ fn xsv_push(r: u64) -> u64 {
 fn xe_src_requeue(r: u64) -> u64 {
     if XSV_ADM == 1 {
         if xin_src_on() == 1 {
-            xsa_back(r);
             return xsa_requeue(r);
         }
     }
@@ -276,18 +275,6 @@ fn xe_src_retry(r: u64) -> u64 {
         return 0;
     }
     return xsv_push(r);
-}
-
-// A sealed block's refs (xe_pipe.tl xe_fin_keep): with xe's intake,
-// admission learns its transactions' seen values (xe_src_adm.tl
-// xsa_sealed); nothing in the v0 feed.
-@span(refs, n * 4) fn xe_src_sealed(refs: u64, n: u64) -> u64 {
-    if XSV_ADM == 1 {
-        if xin_src_on() == 1 {
-            return xsa_sealed(refs, n);
-        }
-    }
-    return 0;
 }
 
 @span(refs, n * 4) fn xe_src_fin(refs: u64, n: u64) -> u64 {
@@ -435,7 +422,7 @@ var xsv_v0_w: [u8; 32];
     if rcw_state(s) == 1 && rcw_res != 0 {
         // the job's status (u64) and sender at rcw_res + 24 and + 32
         mem_copy(bufaddr(xsv_v0_w), wadd(rcw_res, 24), 28);
-        if load64(bufaddr(xsv_v0_w)) == IF_OK {
+        if load64(bufaddr(xsv_v0_w)) == IfRes.Ok {
             mem_copy(r + XR_SENDER, bufaddr(xsv_v0_w) + 8, 20);
             return 1;
         }
@@ -558,4 +545,3 @@ fn xsv_v0_unpool(r: u64) -> u64 {
     }
     return 0;
 }
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

@@ -595,7 +595,7 @@ fn hd_ftk_pf(k: u64, stage: u64) -> u64 {
             store64(a + 8 * (2 * HD_FTK_B + i), mem_sl(q, HD_FTK_QB, 32 * i, 32));
             i = i + 1;
         }
-        keccak256_many(HD_FTK_RN, a, a + 8 * HD_FTK_B, a + 16 * HD_FTK_B);
+        keccak256_many_short(HD_FTK_RN, a, a + 8 * HD_FTK_B, a + 16 * HD_FTK_B, 64);
         hd_ftk_rb = ptr + 1;
         o = 0;
     } else {
@@ -826,8 +826,8 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
 
 // hd_resolve_token then hd_fee_check for admitted tx (ft: its payer is the
 // sender, its one call a transfer into a TIP-20), max_fee maxw: 0 not taken
-// (run both generically); 1 resolved and covered (both IF_OK); 2 the
-// payer's balance is below max_fee (hd_fee_check's IF_INVALID, hd_fc_last
+// (run both generically); 1 resolved and covered (both IfRes.Ok); 2 the
+// payer's balance is below max_fee (hd_fee_check's IfRes.Invalid, hd_fc_last
 // 3).
 @grant(rawstate) @effect(txstate) fn hd_ftf_resolve(ft: FtTx, tx: u64, maxw: AmountW) -> u64 {
     hd_ftf_on = 0;

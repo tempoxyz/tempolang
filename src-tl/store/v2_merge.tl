@@ -1497,7 +1497,9 @@ fn v2g_depth_ok() -> u64 {
 // here before the block's finalization, kept by it, installed by the
 // merges in place of rebuilding the buckets from their leaves (see
 // v2_root.tl). v2g_selfcheck 1 (every test driver) rebuilds and checks
-// at every merge; else every TL_V2_RECHECK-th (default 16).
+// at every merge; 0 every TL_V2_RECHECK-th (default 16, at most 64) and a
+// sample of the buckets in the merges between (v2f_samp); 2 (tests of the
+// install path) none.
 var v2g_selfcheck: u64;
 
 // Block's records (n bytes of V2F_RE-byte records at buf), for its next
@@ -1606,7 +1608,11 @@ fn v2g_flat_begin() -> u64 {
     v2f_use = 1;
     v2f_merge_start();
     let every = v2f_recheck();
-    if v2g_selfcheck == 1 || every <= 1 || wadd(v2_gen, 1) % every == 0 {
+    v2f_sampoff = 0;
+    if v2g_selfcheck == 2 {
+        v2f_sampoff = 1;
+    }
+    if v2g_selfcheck != 2 && (v2g_selfcheck == 1 || every <= 1 || wadd(v2_gen, 1) % every == 0) {
         v2f_chk = 1;
     }
     return 0;

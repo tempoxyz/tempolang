@@ -129,6 +129,17 @@ ok() { echo "ok   $*"; }
 bad() { echo "FAIL $*"; FAIL=$((FAIL + 1)); }
 die() { echo "pipe_devnet: $*" >&2; exit 1; }
 now_ms() { date +%s%3N; }
+# port_wait <port>...: until no socket listens on any of them (/proc/net/tcp
+# and tcp6, state 0A), 30 s at most: a validator stopped a moment ago (an
+# earlier run's, or its forked workers) can hold its port, and a process
+# started on it would fail to listen (sx_validator: fail 8)
+port_wait() {
+  local i=0 p hs=
+  for p in "$@"; do hs="$hs:$(printf '%04X' "$p") "; done
+  while [ $i -lt 150 ] && awk -v hs=" $hs" '$4 == "0A" && index(hs, " " substr($2, length($2) - 4) " ") { f = 1 } END { exit !f }' /proc/net/tcp /proc/net/tcp6 2> /dev/null; do
+    sleep 0.2; i=$((i + 1))
+  done
+}
 T00=$(now_ms)
 lap() { echo "  ($1: $(( ($(now_ms) - $2) / 1000 )) s)"; }
 cleanup() {
@@ -247,6 +258,7 @@ done
 IMPORT_ROOT=$(sed -n 's/.* root=0x\([0-9a-f]*\).*/\1/p' "$W/master-disk2.import" "$W/master-disk3.import" 2> /dev/null | head -1 || :)
 # REF's own genesis root over the dump (E line: block 0 built from the alloc + dump)
 { cat "$W/g.lines"; echo "F $W/dump.bin"; } > "$W/ref_gen.in"
+port_wait "$XPORT" "$XRPC"
 "$REF" "$XPORT" "$NK" - "$G" 0 < "$W/ref_gen.in" > "$W/ref_gen.out" 2> "$W/ref_gen.err" || :
 # block 0's header carries the alloc's root (genesis built); the blocks
 # after it execute over the alloc + dump (state files root), as on a
@@ -286,6 +298,7 @@ start() {
   run=$(tld "$st" run-dir --datadir "$dd")
   node_input "$n" "$st" "$dd" "$rpc"
   ! v2st "$st" || sv="TL_SPLITVAL=${TL_SPLITVAL:-1}"
+  port_wait "$port" "$rpc"
   # shellcheck disable=SC2086
   setsid env $sv $e "$bin" "$port" "$sk" "$share" "$G" 1000000000 "$run/journal" 2000 0 0 300 0 5 20000 \
     < "$W/$n.in" >> "$W/$n.out" 2>> "$W/$n.err" &
@@ -389,6 +402,7 @@ verify() {
   local tag=$1 c=$2 dump=${3:-$W/dump.bin} n h
   n=$(tail -1 "$c" | awk '{ print $1 }'); h=$(tail -1 "$c" | awk '{ print substr($2, 3) }')
   { grep -v '^E ' "$W/g.lines"; echo "F $dump"; cat "$c.br"; } > "$W/$tag.vin"
+  port_wait "$XPORT" "$XRPC"
   "$REF" "$XPORT" "$NK" - "$G" 0 < "$W/$tag.vin" > "$W/$tag.vout" 2> "$W/$tag.verr" || :
   VERIFY_N=$n
   grep -q "^node: caught up to $n $h\$" "$W/$tag.vout"
@@ -405,6 +419,7 @@ verify_store() {
   rm -rf "$W/$tag.vs"; mkdir -p "$W/$tag.vs"
   cp "$(tld "$VAL_STATE" run-dir --datadir "$W/dd-$2")/journal.blocks" "$W/$tag.vs/journal.blocks"
   { echo "H $XRPC"; cat "$W/g.lines"; echo "F $W/dump.bin"; } > "$W/$tag.vin"
+  port_wait "$XPORT" "$XRPC"
   "$REF" "$XPORT" "$NK" - "$G" 60 "$W/$tag.vs/journal" < "$W/$tag.vin" > "$W/$tag.vout" 2> "$W/$tag.verr" &
   p=$!; end=$(( $(now_ms) + TIMEOUT * 1000 ))
   while ! grep -q '^node: caught up to ' "$W/$tag.vout" && kill -0 $p 2> /dev/null && [ "$(now_ms)" -lt $end ]; do sleep 0.2; done

@@ -1425,7 +1425,7 @@ fn pax_after() -> u64 {
 }
 
 fn pax_lg_begin(r: u64) -> u64 {
-    if pax_lb != PAX_NONE || r != IF_OK {
+    if pax_lb != PAX_NONE || r != IfRes.Ok {
         pax_lbad = 1;            // a block left open, or stacked
         exec_par_ooff();
     }
@@ -1453,7 +1453,7 @@ fn pax_lg_abort() -> u64 {
 }
 
 fn pax_lg_failed(r: u64) -> u64 {
-    if r != IF_OK {
+    if r != IfRes.Ok {
         pax_lbad = 1;
         exec_par_ooff();
     }
@@ -1841,7 +1841,7 @@ fn pax_rwin(t: u64) -> u64 {
                     pax_sq_g[pax_sqn] = gk;
                     pax_sq_p[pax_sqn] = rq - 256;
                     pax_sqn = pax_sqn + 1;
-                } else if rq == IF_OK {
+                } else if rq == IfRes.Ok {
                     pax_sst(gk, 3, t + 1);
                 }
                 if pax_sqn >= 256 {
@@ -1866,7 +1866,7 @@ fn pax_rflush(t: u64) -> u64 {
     let i = 0;
     while i < m && i < 256 fuel 256 {
         let gk = pax_sq_g[i];
-        if gk < PAX_CAP && pax_sq_rc(pax_sq_p[i]) == IF_OK {
+        if gk < PAX_CAP && pax_sq_rc(pax_sq_p[i]) == IfRes.Ok {
             pax_sst(gk, 3, t + 1);
         }
         i = i + 1;
@@ -2375,7 +2375,7 @@ fn pax_sq_resolve() -> u64 {
         if gk >= PAX_CAP {
             return pax_bad();
         }
-        if pax_sq_rc(pax_sq_p[i]) != IF_OK {
+        if pax_sq_rc(pax_sq_p[i]) != IfRes.Ok {
             pax_hst(gk, 3, 0);
             pax_hst(gk, 0, gen | 3);
         } else if pax_sq_f[i] == 1 {
@@ -2472,7 +2472,7 @@ fn pax_sq_resolve() -> u64 {
                         }
                         pax_sqn = pax_sqn + 1;
                         qd = 1;
-                    } else if rq != IF_OK {
+                    } else if rq != IfRes.Ok {
                         pax_hst(gk, 3, 0);
                         pax_hst(gk, 0, gen | 3);
                     } else {
@@ -2900,7 +2900,7 @@ fn pax_us() -> u64 {
 // when the state cannot open it.
 fn pax_blk_open(hdr: u64) -> u64 {
     let env = imp_block_env(hdr);
-    if imp_st_begin(imp_u(hdr, I_NUMBER), 0) != IF_OK {
+    if imp_st_begin(imp_u(hdr, I_NUMBER), 0) != IfRes.Ok {
         return 0;
     }
     exec_block_begin(env);
@@ -3025,4 +3025,3 @@ unitless pax_bn "the address of the per-window-block table of transaction counts
 unitless pax_g_bn "returns pax_bn, the address of the per-block transaction-count table, not a block number";
 unitless pax_next.off "a 0/nonzero flag (the caller passes pe | pipe_child: pipelined verification), not an offset";
 unitless pax_blk.root "a 0/1 flag asking imp_pa_blk to check the transactions root, not a root";
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

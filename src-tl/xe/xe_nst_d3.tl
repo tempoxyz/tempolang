@@ -135,7 +135,7 @@ fn xn_lreads() -> u64 {
     if h != 0 && h != XN_NOREC {
         state_hint_set(h);
     }
-    if state_sload(a20, k32, out32) != IF_OK {
+    if state_sload(a20, k32, out32) != IfRes.Ok {
         return 0;
     }
     return 1;
@@ -168,7 +168,7 @@ var xn_lrec: u64;
     if h != 0 && h != XN_NOREC {
         state_hint_set(h);
     }
-    if state_sstore(a20, k32, v32) != IF_OK {
+    if state_sstore(a20, k32, v32) != IfRes.Ok {
         return 0;
     }
     if if_rec == 0 {
@@ -356,4 +356,3 @@ fn xn_jacct(i: u64) -> u64 {
 @total fn xn_root_early() -> u64 {
     return 0;
 }
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

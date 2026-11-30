@@ -43,6 +43,10 @@
 #    model's, at R = 0 .. 16, hash-ahead on and off; canary 22 (a leaf's
 #    count goes on from its 8-bit close number alone) must fail at close
 #    259;
+#  - long runs (RESTART, HOT): 2000 closes with restarts every 97 or 250
+#    blocks over a base frozen afresh and 60-80% of picks from a hot set,
+#    at 1, 4 and 16 workers; canary 90 (a restart over the old base) must
+#    fail;
 #  - the pinned genesis roots (tests/store/vectors/state_roots.txt:
 #    mainnet, sepolia, holesky, tempo presto, moderato, dev) through
 #    store/drivers/r3_lines.tl, inline and with 4 workers.
@@ -262,6 +266,24 @@ for a in "0 0" "1 0" "4 3" "16 3"; do
     out=$(timeout 300 "$T/dst" 1 640 $1 $2 22 30 1 0 0 5 0 0 0 1 2>&1); rc=$?
     case "$out" in *" first_bad=259 "*) [ $rc -eq 1 ] || { echo "r3 FAIL canary 22 (wrap DST) R=$1 flush=$2 rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL canary 22 (wrap DST) R=$1 flush=$2 was not caught at close 259 (rc=$rc): $out"; fail=1 ;; esac
 done
+# long runs with restarts and a hot set (RESTART, HOT): 2000 closes, r3
+# stopped and started again every 97 or 250 blocks over a base frozen afresh
+# from the model (the workers re-reveal what they held), 60-80% of picks
+# from 8 hot accounts and 256 hot entries, every root against the model's,
+# at 1, 4 and 16 workers, hashing at the close or every 64 writes, some with
+# bucket records and one with WRAP's hot leaves; canary 90 (a restart keeps
+# the old base, as eviction over a view pinned at the fork would) must fail
+nlong=0
+for a in "1 1 64 0 0 97 60" "2 4 0 2 0 250 80" "3 16 64 0 1 97 50" "4 4 64 1 0 97 70"; do
+    set -- $a
+    out=$(timeout 600 "$T/dst" $1 2000 $2 $3 0 40 1 0 0 5 $4 0 0 $5 $6 $7 2>&1); rc=$?
+    runs=$((runs + 1)); nlong=$((nlong + 1))
+    case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*" restarts="*) [ $rc -eq 0 ] || { echo "r3 FAIL long DST rc=$rc ($a): $out"; fail=1; } ;; *) echo "r3 FAIL long DST rc=$rc ($a): $out"; fail=1 ;; esac
+done
+for r in 1 4; do
+    timeout 300 "$T/dst" 1 400 $r 64 90 40 1 0 0 5 0 0 0 0 97 60 >/dev/null 2>&1; rc=$?
+    if [ $rc -eq 0 ]; then echo "r3 FAIL canary 90 (restart over the old base) at R=$r was not caught"; fail=1; fi
+done
 # workers forked by another process (mode 8), and its canary (mode 9: the
 # workers' r3 map read-only, so they die; the parent must fail, not hang)
 for r in 1 4 16; do
@@ -279,5 +301,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges, $nwrap of 640 blocks with leaves written again 255..512 closes after a hot close), 30 canaries caught (22: the close number wraps, in r3_fork and the DST; 23: a close's exports rewritten under the old tag), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges, $nwrap of 640 blocks with leaves written again 255..512 closes after a hot close, $nlong of 2000 blocks with restarts and a hot set), 31 canaries caught (22: the close number wraps, in r3_fork and the DST; 23: a close's exports rewritten under the old tag), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
 exit $fail
