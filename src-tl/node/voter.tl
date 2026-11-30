@@ -570,7 +570,18 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
     if f < VT_N {
         b = vt_keep_slot(f, bytes, len);
     }
-    if vt_decode(b, len) != 0 || mem_eq(bufaddr(imp_hash), digest, 32) == 0 {
+    // with xe's verify (src-tl/xe/xe_x3v.tl xe_vfy_lazy) its transactions
+    // are kept as their bytes (codec.tl dec_lazy 1): the kernel copies the
+    // leading hot run's raw bytes and the generic rest decodes each one
+    // where it runs (exec_tx's dec_txl), so the arrival walks only their
+    // headers instead of decoding every field of every transaction here
+    let dl = dec_lazy;
+    if xe_vfy_lazy() == 1 {
+        dec_lazy = 1;
+    }
+    let de = vt_decode(b, len);
+    dec_lazy = dl;
+    if de != 0 || mem_eq(bufaddr(imp_hash), digest, 32) == 0 {
         vt_n_baddig = wadd(vt_n_baddig, 1);
         return 0;
     }
@@ -1063,14 +1074,18 @@ fn vt_vs_block() -> u64 {
         vt_vs_jp[o + k] = 0;
         let h = mp_hxp(k);
         if pool == 0 || (mp_find(h) >= MP_N && sc_get(h) == 0) {
-            let r = dec_tx_raw(wadd(base, k));     // the bytes mp_txh hashed
+            let t = wadd(base, k);
+            let r = dec_tx_raw(t);     // the bytes mp_txh hashed
+            let p1 = 0;
             if r < POOL {
                 let rn = pool_l(r);
-                let p1 = vs_post(h, pool_span(r, rn), rn);
-                vt_vs_jp[o + k] = p1;
-                if p1 != 0 {
-                    np = wadd(np, 1);
-                }
+                p1 = vs_post(h, pool_span(r, rn), rn);
+            } else if pool_k(t) == FieldKind.TxL {
+                p1 = vt_vs_post_txl(h, t);
+            }
+            vt_vs_jp[o + k] = p1;
+            if p1 != 0 {
+                np = wadd(np, 1);
             }
         }
         k = k + 1;
@@ -1081,6 +1096,25 @@ fn vt_vs_block() -> u64 {
     vt_vs_np = np;
     vt_vs_prep = wsub(imp_now_us(), t0);
     return 0;
+}
+
+// vs_post of slot t, a transaction kept as its bytes (codec.tl dec_lazy):
+// its EIP-2718 bytes, a typed one's string payload or a legacy list whole.
+@span(h, 32) fn vt_vs_post_txl(h: u64, t: u64) -> u64 {
+    let m = pool_l(t);
+    let q = pool_span(t, m);
+    if rlp_hdr(q, wadd(q, m)) != 0 || rd_off < q {
+        return 0;
+    }
+    if rd_list == 1 {
+        return vs_post(h, q, m);
+    }
+    let hl = rd_off - q;
+    if hl >= m {
+        return 0;
+    }
+    let n1 = m - hl;
+    return vs_post(h, mem_sl(q, m, hl, n1), n1);
 }
 
 // vt_node_block's slot for a block whose bytes were decoded and checked

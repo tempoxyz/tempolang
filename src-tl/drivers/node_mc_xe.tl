@@ -25,6 +25,8 @@
 @total fn xe_hot_base() -> u64 { return 0; }
 @total fn xe_hot_skip() -> u64 { return 0; }
 @total fn xe_vfy_begin(hdr: u64) -> u64 { return 0; }
+// node/voter.tl vt_node_block: a peer block decoded whole at its arrival here
+@total fn xe_vfy_lazy() -> u64 { return 0; }
 @total fn xe_vfy_end(e: u64) -> u64 { return 0; }
 @total @span(out, 32) fn xe_rroot(out: u64) -> u64 { return 0; }
 @total @span(d32, 32) fn xe_fin_note(d32: u64) -> u64 { return 0; }

@@ -1003,7 +1003,11 @@ var mp_n_hxhit: u64;              // mp_txh calls that found their block's hashe
                 mem_st64(bufaddr(mp_hx_len), MP_HXB, m, rn);
             } else {
                 let o = wp;
-                enc_tx_2718(q);
+                if pool_k(q) == FieldKind.TxL {
+                    enc_txl(q);             // kept as its bytes (codec.tl dec_lazy): those
+                } else {
+                    enc_tx_2718(q);
+                }
                 if wp < o {
                     rt_fatal(99);           // the writers only append
                     return 0;
