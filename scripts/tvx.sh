@@ -9,15 +9,18 @@
 #      (KEEP_SRC, its whole-line comments emptied), compiled by tl0c's passes
 #      inside tvx, each function's code checked against its source tokens;
 #   2. refutes jcc mutants: TVX_MUT=k flips the k-th conditional jump of the
-#      disk3 validator's code (every Kth of its J jcc sites, about MUTANTS of
-#      them, default 50); tvx must FAIL in the function the mutant names. A
-#      mutant in a function tvx skips does not count; one whose jump targets
-#      its own fall-through is an equivalent edit (tvx says so) and does not
-#      count either; any other mutant tvx validates survives (tvx's
+#      disk3 validator's code, MUTANTS of them (default 50) spread evenly
+#      over the sites in functions tvx validated in step 1; tvx must FAIL in
+#      the function the mutant names. A mutant whose function tvx then skips
+#      does not count; one whose jump targets its own fall-through is an
+#      equivalent edit (tvx says so; such sites are left out up front) and
+#      does not count either; any other mutant tvx validates survives (tvx's
 #      interface: TVX_MUT=0 prints "tvx: jcc sites J" and validates
-#      nothing; TVX_MUT=k prints "tvx: mutant k flips the jcc at offset O
-#      in NAME", with " (equivalent: target is the fall-through)" when its
-#      rel32 is 0, and validates that function alone);
+#      nothing, with -v first "tvx: jcc K NAME" a site, " eq" after one
+#      whose rel32 is 0; TVX_MUT=k prints "tvx: mutant k flips the jcc at
+#      offset O in NAME", with " (equivalent: target is the fall-through)"
+#      when its rel32 is 0, and validates that function alone; k > J exits
+#      2);
 #   3. refutes planted tl0c edits: past miscompiles put back into
 #      src-tl/tl0c/gen.tl (docs/BUGS.md 179f9a92, 00520437), a tlc and a tvx
 #      built from the edited copy; the edit must change the witness
@@ -191,12 +194,24 @@ mk=0; mn=0; me=0; ms=0
 if [ -n "$in" ]; then
     mdir=$OUT/mut/$(basename "$in" .tl).$key
     mkdir -p "$mdir"
-    j=$(TVX_MUT=0 "$tvx" - < "$in" 2> /dev/null | sed -n 's/^tvx: jcc sites \([0-9]*\)$/\1/p')
-    if [ -z "$j" ] || [ "$j" = 0 ]; then
-        bad=$((bad + 1)); echo "FAIL mutants: TVX_MUT=0 printed no 'tvx: jcc sites J'"
+    [ -f "$mdir/map" ] || { TVX_MUT=0 "$tvx" - -v < "$in" > "$mdir/map.tmp" 2> /dev/null; mv "$mdir/map.tmp" "$mdir/map"; }
+    j=$(sed -n 's/^tvx: jcc sites \([0-9]*\)$/\1/p' "$mdir/map")
+    # the sites in functions tvx validated on disk3 (step 1's kept output),
+    # their jump not to their own fall-through: every Kth of them
+    r3=$OUT/res/$(basename "$in" .tl).$key.txt
+    sed -n 's/^tvx: \([A-Za-z0-9_]*\) ok (.*/\1/p' "$r3" 2> /dev/null > "$mdir/okfns"
+    awk 'NR == FNR { ok[$1] = 1; next } $1 == "tvx:" && $2 == "jcc" && $3 ~ /^[0-9]+$/ && NF == 4 && ($4 in ok) { print $3 }' "$mdir/okfns" "$mdir/map" > "$mdir/cands"
+    nc=$(wc -l < "$mdir/cands" | tr -d ' ')
+    neq=$(grep -c '^tvx: jcc [0-9]* .* eq$' "$mdir/map")
+    if [ -z "$j" ] || [ "$j" = 0 ] || [ "$nc" = 0 ]; then
+        bad=$((bad + 1)); echo "FAIL mutants: TVX_MUT=0 -v printed no 'tvx: jcc sites J' or no site in a validated function (J=${j:-none}, $nc candidates)"
     else
-        step=$((j / MUTANTS)); [ $step -ge 1 ] || step=1
-        ks=$(awk -v j="$j" -v s="$step" -v n="$MUTANTS" 'BEGIN { for (k = s; k <= j && c < n; k += s) { print k; c++ } }')
+        step=$((nc / MUTANTS)); [ $step -ge 1 ] || step=1
+        ks=$(awk -v s="$step" -v n="$MUTANTS" '(NR - 1) % s == s - 1 && c < n { print; c++ }' "$mdir/cands")
+        # k > J must exit 2, naming no site
+        TVX_MUT=$((j + 1)) "$tvx" - < "$in" > "$mdir/over" 2>&1
+        oc=$?
+        if [ $oc != 2 ] || grep -q 'flips the jcc' "$mdir/over"; then bad=$((bad + 1)); echo "FAIL mutants: TVX_MUT=$((j + 1)) (past the $j sites) exited $oc, not 2"; fi
         # shellcheck disable=SC2086
         printf '%s\n' $ks | xargs -P "$JOBS" -I{} sh "$0" --mut {} "$tvx" "$(basename "$mdir")" "$in"
         for k in $ks; do
@@ -215,7 +230,7 @@ if [ -n "$in" ]; then
                 grep "^tvx: $fn " "$m" | head -n 2 | sed 's/^/  /'
             fi
         done
-        echo "tvx mutants refuted $mk/$mn (every $step-th of $j jcc sites; $me equivalent, $ms in functions tvx skips)"
+        echo "tvx mutants refuted $mk/$mn (every $step-th of the $nc jcc sites in functions tvx validates, of $j; $neq sites jump to their fall-through; $me equivalent, $ms skipped)"
     fi
 fi
 

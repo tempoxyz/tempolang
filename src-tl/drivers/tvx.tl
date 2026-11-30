@@ -8,7 +8,9 @@
 // every function i < n_fl validates asm_code[ic_fp0[i]..ic_fp1[i]) against
 // the function's tokens and prints one line per function and a summary;
 // exit 1 when a function fails. TVX_MUT=k flips the k-th conditional jump
-// (counting jcc fixups in order) first.
+// (counting jcc fixups in order) first and validates only the function
+// holding it; TVX_MUT=0 prints "tvx: jcc sites J" (with -v, first one
+// "tvx: jcc K NAME" line a site) and validates nothing; k > J exits 2.
 
 var tvx_arg: [u8; 512];
 var tvx_list: [u8; 65536];
@@ -248,7 +250,51 @@ fn tvx_mutate(k: u64) -> u64 {
 }
 
 var tvx_njcc: u64;
-var tvx_lits: [u8; 320] = " flips the jcc at offset | ok (| paths| assumed| FAIL | on path | skip |/| functions validated (| strict, | with checker facts assumed; | skipped, | failed; | (equivalent: target is the fall-through)|jcc sites |";
+
+// TVX_MUT=0 with -v: one line a jcc site, in tvx_mutate's order,
+// "tvx: jcc K NAME" for the function holding it, " eq" after it when its
+// rel32 is 0 (flipping it is an equivalent edit). The functions' code ranges
+// come in fixup order, so one cursor walks them; a site out of that order is
+// looked up from the start.
+fn tvx_jmap() -> u64 {
+    let c = 0;
+    let g = 0;
+    let f = 0;
+    while f < asm_n_fixups && f < ASM_MAX_FIXUPS fuel ASM_MAX_FIXUPS {
+        let at = asm_fix_at[f];
+        if at >= 2 && at < ASM_CAP && asm_code[at - 2] == 0x0f && (asm_code[at - 1] & 0xf0) == 0x80 {
+            c = wadd(c, 1);
+            let p = at - 2;
+            while g < n_fl && g < MAX_FN && ic_fp1[g] <= p fuel MAX_FN {
+                g = g + 1;
+            }
+            let h = 0;
+            if g < n_fl && g < MAX_FN && ic_fp0[g] <= p && p < ic_fp1[g] {
+                h = g + 1;
+            } else {
+                h = tvx_fn_at(p);
+            }
+            tvx_pfx();
+            tvx_lit(15);
+            put_num(c);
+            put(' ');
+            if h != 0 {
+                tvx_put_fn(h - 1);
+            } else {
+                put('?');
+            }
+            if at < ASM_CAP - 4 && (asm_code[at] | asm_code[at + 1] | asm_code[at + 2] | asm_code[at + 3]) == 0 {
+                put(' ');
+                put('e');
+                put('q');
+            }
+            put(10);
+        }
+        f = f + 1;
+    }
+    return 0;
+}
+var tvx_lits: [u8; 320] = " flips the jcc at offset | ok (| paths| assumed| FAIL | on path | skip |/| functions validated (| strict, | with checker facts assumed; | skipped, | failed; | (equivalent: target is the fall-through)|jcc sites |jcc |";
 fn tvx_lit(k: u64) -> u64 {
     let n = 0;
     let i = 0;
@@ -379,6 +425,9 @@ fn main() -> u64 {
     if tvx_mut_set != 0 {
         if tvx_mutate(tvx_mut) == 0 {
             if tvx_mut == 0 {
+                if tvx_verbose {
+                    tvx_jmap();
+                }
                 tvx_pfx();
                 tvx_lit(14);
                 put_num(tvx_njcc);
