@@ -963,7 +963,7 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
         while w < pax_w && tr == 0 fuel PAX_MAXW {
             let pid = nd_fork();
             if pid == 0 {
-                let a = imp_pdeath(pax_cpid);    // first: a killed committer takes it (#518)
+                let a = imp_pdeath_lfd(pax_cpid);    // first: a killed committer takes it (#518); the node's listeners closed
                 pax_pinw(w);
                 if pax_nc != 0 {
                     pax_fresh();
@@ -981,7 +981,7 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
         if pax_dp == 1 && w == pax_w && pax_hpid == 0 {
             let hp = nd_fork();
             if hp == 0 {
-                pax_helper(ng, imp_pdeath(pax_cpid));
+                pax_helper(ng, imp_pdeath_lfd(pax_cpid));
             }
             if slt(hp, 0) == 0 {
                 pax_hpid = hp;
@@ -990,7 +990,7 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
         if pax_dp == 1 && w == pax_w && pax_rpid == 0 && pax_rh != 0 {
             let rp = nd_fork();
             if rp == 0 {
-                pax_rhelp(ng, imp_pdeath(pax_cpid));
+                pax_rhelp(ng, imp_pdeath_lfd(pax_cpid));
             }
             if slt(rp, 0) == 0 {
                 pax_rpid = rp;
@@ -1317,7 +1317,7 @@ fn pax_spawn(ng: u64) -> u64 {
     if pax_ps == 2 && me != 0 {
         imp_pd_canary = 1;
     }
-    let a = imp_pdeath(pax_cpid);
+    let a = imp_pdeath_lfd(pax_cpid);
     pax_pinw(me);
     if pax_nc != 0 {
         pax_fresh();

@@ -400,7 +400,8 @@ var nd_pp: [u8; 64];          // 1 once val_glue.tl printed the entry
 // (drivers/sx_validator.tl: fail 8). Kinds: ND_LFD_CONS (1) the consensus
 // listener (net/peers.tl np_listen, registered by node/val_glue.tl
 // node_start), ND_LFD_RPC (2) the RPC's (registered by node/val_rpc.tl
-// vr_listen). nd_lfd_drop(kinds) in a worker's child, right after
+// vr_listen, both ports, and drivers/node_follow.tl's H line). An entry is
+// the socket itself (rh_lfd holds it + 1). nd_lfd_drop(kinds) in a worker's child, right after
 // imp_pdeath (node/import.tl imp_pdeath_lfd), closes those of the given kinds
 // in it (a fork's own fd table: the parent keeps them). Never in a child
 // cloned with CLONE_FILES (node/rpc_workers.tl's): it shares the parent's

@@ -103,13 +103,17 @@ fn vr_listen(port: u64) -> u64 {
         return vr_fr_go();
     }
     if (port >> 32) != 0 {
-        return rh_listen2(port & 65535);
+        let r2 = rh_listen2(port & 65535);
+        if r2 == 0 {
+            nd_lfd_add(wsub(rh_lfd2, 1), ND_LFD_RPC);    // the socket (rh_lfd2 is it + 1)
+        }
+        return r2;
     }
     mp_enable();
     if rh_listen(port) != 0 {
         return 1;
     }
-    nd_lfd_add(rh_lfd, ND_LFD_RPC);      // closed in forked workers (node/hex.tl)
+    nd_lfd_add(wsub(rh_lfd, 1), ND_LFD_RPC);    // the socket (rh_lfd is it + 1): closed in forked workers (node/hex.tl)
     vr_on = 1;
     vr_hold_n = imp_env(bufaddr(vr_k_hold), 12, VR_HOLD);
     vrh_pn = imp_env(bufaddr(vrh_k_pend), 17, 0);

@@ -5566,6 +5566,15 @@ fn imp_pdeath_lfd(pp: u64) -> PdArmed {
     return a;
 }
 
+// imp_pdeath_lfd for the mempool process (node/spv.tl spv_child), which
+// serves the RPC on the listener it inherits: only the consensus listener
+// closed in it
+fn imp_pdeath_cons(pp: u64) -> PdArmed {
+    let a = imp_pdeath(pp);
+    nd_lfd_drop(ND_LFD_CONS);
+    return a;
+}
+
 // Worker 0 (forked by the committer): forks the other workers in a tree,
 // each a child of the committer (CLONE_PARENT) in worker 0's process
 // group, so the committer forks once per block and the page-table copies

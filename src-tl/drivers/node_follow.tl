@@ -3295,6 +3295,10 @@ fn main() -> u64 {
             if rh_listen(port) != 0 {
                 px_exit(42);
             }
+            if rh_lfd != 0 {
+                // closed in TL_PARX's and TL_PAR's forked workers (node/hex.tl)
+                nd_lfd_add(wsub(rh_lfd, 1), ND_LFD_RPC);
+            }
         } else if tag == 'J' {
             // J <one-line JSON-RPC request or batch>: answered on stdout
             // as "rpc <response>" between the blk lines

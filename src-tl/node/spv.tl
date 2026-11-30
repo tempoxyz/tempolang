@@ -126,7 +126,7 @@ fn spv_start() -> u64 {
     spv_ppid = nd_getpid();
     let pid = nd_fork();
     if pid == 0 {
-        spv_child(imp_pdeath_lfd(spv_ppid));
+        spv_child(imp_pdeath_cons(spv_ppid));    // it serves the RPC: keeps that listener
     }
     if pid > 18446744073709547520 {
         vr_fr_n = rfr_start(vr_fr_k);
