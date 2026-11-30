@@ -40,6 +40,8 @@ const RS_TX = 128;           // per tx: sender 20 | hash 32 @32 | fee payer 20 @
 const RS_HT = 262144;        // block hash table
 const RS_HTB = 2097152;      // its bytes (RS_HT u64 cells)
 const RS_TXHT = 1048576;     // tx hash table cells at least (rs_txht)
+const RS_TXI_MASK = 65535;   // a tx hash table cell's index bits (IMP_MAX_TX - 1)
+const RS_TXN_LIM = 281474976710656;  // block numbers it indexes are below 2^48
 const RS_PROBE = 16;
 const RS_NONE = 18446744073709551615;
 const RS_F_RCPT = 1;         // receipts recorded (executed)
@@ -58,9 +60,7 @@ var rs_fifo_t: u64;          // oldest
 var rs_ht_key: u64;          // RS_HT u64 (first 8 bytes of the hash, | 1)
 var rs_ht_num: u64;          // RS_HT u64: block number
 var rs_txht: u64;            // tx hash table cells: rs_cap / 512, at least RS_TXHT
-var rs_tx_key: u64;          // rs_txht u64
-var rs_tx_num: u64;          // rs_txht u64: block number
-var rs_tx_idx: u64;          // rs_txht u64: index in block
+var rs_tx_tab: u64;          // rs_txht 16-byte cells: key, then block number << 16 | index in block
 var rs_have: u64;            // a block is stored
 var rs_head: u64;            // head (latest) block number
 var rs_tmp: u64;             // 256 scratch
@@ -174,9 +174,7 @@ world rpc_ring_os { disk: rs_fmap, rs_fdmap; }
     rs_ht_key = nd_mmap(RS_HTB);
     rs_ht_num = nd_mmap(RS_HTB);
     rs_txht = rs_txht_cells(rs_cap);
-    rs_tx_key = nd_mmap(rs_txht * 8);
-    rs_tx_num = nd_mmap(rs_txht * 8);
-    rs_tx_idx = nd_mmap(rs_txht * 8);
+    rs_tx_tab = nd_mmap(rs_txht * 16);
     rs_tmp = nd_alloc(256);
     rs_bloom = nd_alloc(256);
     imp_kept = nd_mmap(IMP_KEPT_REC);
@@ -331,41 +329,109 @@ fn rs_txl_env(t: u64) -> u64 {
     return 1;
 }
 
+// The RLP item header at offset o of the n bytes at p (rs_txl_fp's): its
+// payload's offset, with the item's end in rs_fp_e and 1 in rs_fp_l for a
+// list; RS_NONE when it does not fit in the n bytes. Its canonical form
+// goes unchecked (see rs_txl_fp).
+var rs_fp_e: u64;
+var rs_fp_l: u64;
+@total @span(p, n) fn rs_fp_hdr(p: u64, n: u64, o: u64) -> u64 {
+    if o >= n {
+        return RS_NONE;
+    }
+    let b = load8(p + o);
+    if b < 0x80 {
+        rs_fp_l = 0;
+        rs_fp_e = wadd(o, 1);
+        return o;
+    }
+    let l = 0;
+    let s = b - 0x80;
+    if b >= 0xc0 {
+        l = 1;
+        s = b - 0xc0;
+    }
+    let off = wadd(o, 1);
+    let len = s;
+    if s > 55 {
+        let nl = s - 55;                // 1 to 8 length bytes
+        if off > n || nl > wsub(n, off) {
+            return RS_NONE;
+        }
+        len = 0;
+        let i = 0;
+        while i < nl && i < 8 fuel 8 {
+            let q = wadd(off, i);
+            if q >= n {
+                return RS_NONE;
+            }
+            len = (len << 8) | load8(p + q);
+            i = i + 1;
+        }
+        off = wadd(off, nl);
+    }
+    if off > n || len > wsub(n, off) {
+        return RS_NONE;
+    }
+    rs_fp_l = l;
+    rs_fp_e = wadd(off, len);
+    return off;
+}
+
 // Whether the 0x76 transaction kept as its bytes in slot t carries a fee
 // payer signature (S_TEMPO field T_FEE_PAYER is not the empty string 0x80,
 // as dec_field's FieldKind.OptStruct reads it): 1 yes, 0 no, 2 when its bytes do
 // not read as one (the caller decodes it). It walks the field headers
-// only, where a decode built every field and call of every transaction.
+// only, where a decode built every field and call of every transaction,
+// and steps over a short item (a byte, or a string or list of at most 55
+// bytes: every field before the fee payer of a transfer but its calls) in
+// line. The headers' canonical form goes unchecked: bytes that are not
+// canonical do not decode, and dec_txl fails on them where the caller
+// decodes (an answer 1 or 2), so it keeps the sender as the fee payer for
+// any answer this gives them.
 fn rs_txl_fp(t: u64) -> u64 {
-    if rs_txl_env(t) == 0 {
+    if t >= POOL || pk[t] != FieldKind.TxL {
         return 2;
     }
     let n = pl[t];
     let p = pool_span(t, n);
-    let lim = wadd(p, n);
-    let o = wsub(rs_env_p, p);
-    if rs_env_p < p || o >= n || mem_ld8(p, n, o) != 0x76 {
+    // the block's list item: a string whose payload is 0x76 and the
+    // fields' list, to the item's end
+    let o = rs_fp_hdr(p, n, 0);
+    if o == RS_NONE || rs_fp_l == 1 || rs_fp_e != n || o >= n || load8(p + o) != 0x76 {
         return 2;
     }
-    let f = wadd(rs_env_p, 1);
-    if rlp_hdr(f, lim) != 0 || rd_list == 0 || rd_end != lim {
+    let fo = rs_fp_hdr(p, n, wadd(o, 1));
+    if fo == RS_NONE || rs_fp_l == 0 || rs_fp_e != n {
         return 2;
     }
-    let le = rd_end;
-    f = rd_off;
     let j = 0;
     while j < T_FEE_PAYER fuel 16 {
-        if rlp_hdr(f, le) != 0 {
+        if fo >= n {
             return 2;
         }
-        f = rd_end;
+        let b = load8(p + fo);
+        let w = 1;                      // the item's bytes, header included
+        if b >= 0xf8 || (b >= 0xb8 && b < 0xc0) {
+            if rs_fp_hdr(p, n, fo) == RS_NONE {
+                return 2;
+            }
+            w = wsub(rs_fp_e, fo);
+        } else if b >= 0xc0 {
+            w = b - 0xbf;
+        } else if b >= 0x80 {
+            w = b - 0x7f;
+        }
+        if w > n - fo {
+            return 2;
+        }
+        fo = fo + w;
         j = j + 1;
     }
-    let fo = wsub(f, p);
-    if f < p || f >= le || fo >= n {
+    if fo >= n {
         return 2;
     }
-    if mem_ld8(p, n, fo) == 0x80 {
+    if load8(p + fo) == 0x80 {
         return 0;
     }
     return 1;
