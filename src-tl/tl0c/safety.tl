@@ -141,6 +141,9 @@ const SF_FIT_BND = SYM_CAP + SYM_CAP + SYM_CAP;
 // local (SF_BC_EQ), kept as the relation a to b + kind.
 const SF_BC_DIFF = 4 * SYM_CAP;
 const SF_BC_EQ = 5 * SYM_CAP;
+// Division facts (sf_dv_*), past RG_CSREL: q == x / K, K the value
+// (SF_DV), kept as the relation q to x + SF_DV.
+const SF_DV = 7 * SYM_CAP;
 const SF_IJ = 4096;          // if-join entries over all open ifs and loops
 const SF_LW_BUDGET = 65536;  // tokens a function's loop joins may walk quietly
 const SF_LW_PASSES = 16;     // quiet body walks for a loop's invariant
@@ -5887,7 +5890,7 @@ fn sf_bc_shape(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
 // The fact a to b + kind with value v (rls), at a's and b's versions.
 @total fn sf_bc_add(a: u64, b: u64, kind: u64, v: u64) -> u64 {
     if sf_nrl < SF_REL {
-        if a >= SYM_CAP || b >= SYM_CAP || (kind != SF_BC_DIFF && kind != SF_BC_EQ) || kind > SF_BC_EQ {
+        if a >= SYM_CAP || b >= SYM_CAP || (kind != SF_BC_DIFF && kind != SF_BC_EQ && kind != SF_DV) || kind > SF_DV {
             fail_at(1, 0);
         }
         sf_rls[sf_nrl] = v;
@@ -5933,6 +5936,226 @@ fn sf_bc_shape(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
         return 0;
     }
     return sf_bc_add(p, n, SF_BC_EQ, v);
+}
+
+// ---- division facts ----
+// "let q = x / K;" (x and q locals, K >= 1 a number or const): q == x / K,
+// so K * q <= x and x - K * q <= K - 1, while neither is assigned (the
+// relation q to x + SF_DV with value K). "x - K * q" is then proven with
+// K - 1 as its high bound (sf_binop), an offset K' * i, K' <= K, with
+// i + d <= q leaves K * d bytes of a span of x bytes (region.tl rg_add,
+// sf_dv_room), and a down cursor "while j > K * q" entered with j <= x
+// runs at most ceil((K - 1) / S) trips (sf_dc_shape).
+var sf_dvq: u64;
+
+// After "let q = x / K;" (tokens s..e, e the ";").
+@total fn sf_dv_let(q: u64, s: u64, e: u64) -> u64 {
+    if s >= MAX_TOK - 4 || e != s + 3 {
+        return 0;
+    }
+    if sf_tk(s) != TK_IDENT || !sf_isp(s + 1, P_SLASH) {
+        return 0;
+    }
+    let k = 0;
+    if sf_tk(s + 2) == TK_NUM {
+        k = sf_tv(s + 2);
+    } else if sf_tk(s + 2) == TK_IDENT && sf_loc[sf_ts(s + 2)] == 0 && cn_def[sf_ts(s + 2)] {
+        k = cn_val[sf_ts(s + 2)];
+    } else {
+        return 0;
+    }
+    let x = sf_ts(s);
+    if k == 0 || k > RG_SMAX || q >= SYM_CAP || q == x || sf_loc[x] != 1 || sf_loc[q] != 1 {
+        return 0;
+    }
+    return sf_bc_add(q, x, SF_DV, k);
+}
+
+// The K of a known q == x / K (neither assigned since), else 0.
+@total fn sf_dv_k(q: u64, x: u64) -> u64 {
+    if q >= SYM_CAP || x >= SYM_CAP {
+        return 0;
+    }
+    let i = 0;
+    while i < sf_nrl fuel SF_REL {
+        if sf_rla[i] == q && sf_rlb[i] == x + SF_DV && sf_rlva[i] == sf_ver[q] && sf_rlvb[i] == sf_ver[x] {
+            return sf_rls[i];
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The x of a known q == x / k (neither assigned since), else SF_NONE.
+@total fn sf_dv_of(q: u64, k: u64) -> u64 {
+    if q >= SYM_CAP {
+        return SF_NONE;
+    }
+    let i = 0;
+    while i < sf_nrl fuel SF_REL {
+        let y = sf_rlb[i];
+        if sf_rla[i] == q && y >= SF_DV && y < SF_DV + SYM_CAP && sf_rls[i] == k && sf_rlva[i] == sf_ver[q] {
+            let x = y - SF_DV;
+            if sf_rlvb[i] == sf_ver[x] {
+                return x;
+            }
+        }
+        i = i + 1;
+    }
+    return SF_NONE;
+}
+
+// The bytes past offset bk * b of a span of at least n bytes: the most
+// K * d over known q == n / K with bk <= K and b + d <= q, d >= 1
+// (n - bk * b >= K * q - K * b >= K * d), else 0.
+@total fn sf_dv_room(b: u64, bk: u64, n: u64) -> u64 {
+    if b >= SYM_CAP || n >= SYM_CAP || bk == 0 {
+        return 0;
+    }
+    let best = 0;
+    let i = 0;
+    while i < sf_nrl fuel SF_REL {
+        let q = sf_rla[i];
+        if sf_rlb[i] == n + SF_DV && q < SYM_CAP && sf_rlva[i] == sf_ver[q] && sf_rlvb[i] == sf_ver[n] {
+            let k = sf_rls[i];
+            if k >= bk && k <= RG_SMAX {
+                let d1 = sf_rel_max(b, q);
+                let d = 0;
+                if d1 > 1 {
+                    d = d1 - 1;
+                }
+                if d >= 1 && d <= SF_ADDR_TOP {
+                    let v = d * k;
+                    if v > best {
+                        best = v;
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return best;
+}
+
+// After "let x = y;" (tokens s..e, e the ";"; y a local): x == y, as
+// x <= y and y <= x, while neither is assigned.
+@total fn sf_cp_let(x: u64, s: u64, e: u64) -> u64 {
+    if s >= MAX_TOK - 2 || e != s + 1 || sf_tk(s) != TK_IDENT {
+        return 0;
+    }
+    let y = sf_ts(s);
+    if x >= SYM_CAP || x == y || sf_loc[x] != 1 || sf_loc[y] != 1 {
+        return 0;
+    }
+    sf_rel_add(x, y, 0);
+    sf_rel_add(y, x, 0);
+    return 0;
+}
+
+// After "x = x - c;" (c >= 1 a number or const; the "-" traps on a borrow,
+// so it is exact), with ov x's version before it and m the relations then:
+// each x + d <= r known before is x + d + c <= r now.
+@total fn sf_dec_carry(x: u64, ov: u64, m: u64, c: u64) -> u64 {
+    if x >= SYM_CAP || c == 0 || c > RG_SMAX || m > SF_REL {
+        return 0;
+    }
+    let i = 0;
+    while i < m && i < sf_nrl fuel SF_REL {
+        let r = sf_rlb[i];
+        let d0 = sf_rls[i];
+        if sf_rla[i] == x && r < SYM_CAP && r != x && sf_rlva[i] == ov && sf_rlvb[i] == sf_ver[r] && d0 <= SF_ADDR_TOP {
+            let g = sf_rlg[i];
+            let n0 = sf_nrl;
+            sf_rel_d(x, r, d0 + c);
+            if sf_nrl == n0 + 1 {
+                sf_rlg[n0] = g;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Tokens t..: "x = x - c ;" with c >= 1 a number or const: c, else 0.
+@total fn sf_dec_step(x: u64, t: u64) -> u64 {
+    if t >= MAX_TOK - 6 {
+        return 0;
+    }
+    if sf_tk(t) != TK_IDENT || sf_tv(t) != x || !sf_isp(t + 1, P_EQ) || sf_tk(t + 2) != TK_IDENT || sf_tv(t + 2) != x || !sf_isp(t + 3, P_MINUS) || !sf_isp(t + 5, P_SEMI) {
+        return 0;
+    }
+    if sf_tk(t + 4) == TK_NUM {
+        return sf_tv(t + 4);
+    }
+    if sf_tk(t + 4) == TK_IDENT && sf_loc[sf_ts(t + 4)] == 0 && cn_def[sf_ts(t + 4)] {
+        return cn_val[sf_ts(t + 4)];
+    }
+    return 0;
+}
+
+// ---- down cursors ----
+// A loop "while X > T fuel F" whose body assigns X once, as a top-level
+// "X = X - S;" ahead of every continue (sf_inc_ok), entered with X <= R, R
+// a local the body never assigns or declares: X only steps down, so X <= R
+// holds at every arrival at the head (sf_bcp = X, sf_bcn = R). With T the
+// three tokens "K * Q" (or "Q * K"), Q == R / K known on entry (sf_dv_let)
+// and Q not assigned in the body, each trip has X > K * Q and lowers X by
+// S from at most R, and R - K * Q <= K - 1, so the loop runs at most
+// ceil((K - 1) / S) trips (sf_dcb; SF_NONE without such a T).
+var sf_dcb: u64;
+
+fn sf_dc_shape(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
+    sf_dcb = SF_NONE;
+    if cs >= MAX_TOK - 6 || ce < cs + 3 {
+        return 0;
+    }
+    if sf_tk(cs) != TK_IDENT || !sf_isp(cs + 1, P_GT) {
+        return 0;
+    }
+    let x = sf_ts(cs);
+    if sf_loc[x] != 1 {
+        return 0;
+    }
+    let st = sf_inc_ok(x, bs, be, 1);
+    if st == 0 {
+        return 0;
+    }
+    let r = SF_NONE;
+    if ce == cs + 5 {
+        let q = rg_mul(cs + 2, ce);
+        let k = rg_mk;
+        if q < SYM_CAP && q != x && sf_loc[q] == 1 && sf_bc_asg(q, bs, be) == 0 {
+            let r0 = sf_dv_of(q, k);
+            if r0 < SYM_CAP && r0 != x && sf_loc[r0] == 1 && sf_rel(x, r0) && sf_bc_asg(r0, bs, be) == 0 {
+                r = r0;
+                let km = 0;
+                if k >= 1 {
+                    km = k - 1;
+                }
+                let b = km / st;
+                if km % st != 0 {
+                    b = sf_add64(b, 1);
+                }
+                sf_dcb = b;
+            }
+        }
+    }
+    if r == SF_NONE {
+        let i = 0;
+        while i < sf_nrl && r == SF_NONE fuel SF_REL {
+            let y = sf_rlb[i];
+            if sf_rla[i] == x && y < SYM_CAP && y != x && sf_rlva[i] == sf_ver[x] && sf_rlvb[i] == sf_ver[y] && sf_loc[y] == 1 && sf_bc_asg(y, bs, be) == 0 {
+                r = y;
+            }
+            i = i + 1;
+        }
+    }
+    if r >= SYM_CAP {
+        return 0;
+    }
+    sf_bcp = x;
+    sf_bcn = r;
+    return 1;
 }
 
 // Every local assigned or declared in tokens s..e loses its facts.
@@ -6596,7 +6819,7 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
         return 0;
     }
     if op == P_MINUS {
-        let ok = alo >= bhi || sf_rgok;
+        let ok = alo >= bhi || sf_rgok || sf_dvq != 0;
         if ok == 0 && ls != SF_NONE && rs != SF_NONE && sf_rel(rs, ls) {
             ok = 1;
         }
@@ -6618,6 +6841,13 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
             let dh = sf_bc_get(rs, ls, SF_BC_DIFF);
             if dh != SF_NONE && dh >= sf_rlo && dh < sf_rhi {
                 sf_rhi = dh;
+            }
+        }
+        // A division fact's remainder (sf_dv_*): x - K * q below K.
+        if sf_dvq != 0 && sf_dvq - 1 < sf_rhi {
+            sf_rhi = sf_dvq - 1;
+            if sf_rlo > sf_rhi {
+                sf_rlo = sf_rhi;
             }
         }
         return 0;
@@ -6793,6 +7023,14 @@ fn sf_expr(min: u64) -> u64 {
                 ms = rg_mul(rt0, tp);
                 mk = rg_mk;
             }
+            // A division fact's remainder "x - K * q" (sf_dv_*).
+            let dvq = 0;
+            if op == P_MINUS && ls != SF_NONE {
+                let dq = rg_mul(rt0, tp);
+                if dq != SF_NONE && dq < SYM_CAP && sf_loc[dq] == 1 && sf_dv_k(dq, ls) == rg_mk {
+                    dvq = rg_mk;
+                }
+            }
             sf_val(k2);
             // Region facts (tl0c/region.tl): an address plus an offset (the
             // left operand is the base when both have a form).
@@ -6835,7 +7073,9 @@ fn sf_expr(min: u64) -> u64 {
                 sf_rgok = rg_add_ok();
             }
             sf_opt = opt;
+            sf_dvq = dvq;
             sf_binop(op, alo, ahi, sf_rlo, sf_rhi, ls, rs, line);
+            sf_dvq = 0;
             sf_rgok = 0;
             sf_rgdf = 0;
         }
@@ -7926,6 +8166,8 @@ fn sf_stmt() -> u64 {
         rg_lle = sf_csub(tp, 1);
         rg_let(n);
         sf_bc_let(n, ls, sf_csub(tp, 1));
+        sf_dv_let(n, ls, sf_csub(tp, 1));
+        sf_cp_let(n, ls, sf_csub(tp, 1));
         if must {
             sf_pend(n, line);
         }
@@ -8050,11 +8292,16 @@ fn sf_stmt() -> u64 {
         }
         tp = xt + 2;
         let must = sf_must_at(tp);
+        let dc = sf_dec_step(x, xt);
         sf_val(sf_expr(1));
         want_p(P_SEMI);
         sf_unpend(x);
         let ov = sf_ver[x];
+        let rm = sf_nrl;
         sf_assign(x, sf_rlo, sf_rhi);
+        if dc != 0 {
+            sf_dec_carry(x, ov, rm, dc);
+        }
         // A @capacity counter is tracked as a local (tl0c/ensures.tl).
         es_assigned(x, xt, ov);
         es_let(x, xt + 2, sf_csub(tp, 1));
@@ -9420,6 +9667,12 @@ fn sf_while() -> u64 {
                 }
             }
         }
+    } else if sf_dc_shape(cs, ce, bs, be) {
+        // A down cursor entered with X <= R: X <= R at the head, and its
+        // trip bound from a division fact.
+        bcp = sf_bcp;
+        bcn = sf_bcn;
+        bcb = sf_dcb;
     }
     // c <= m live here, put back after the head's havoc where the body
     // only masks c by m (tl0c/ensures.tl es_lp_pre, es_lp_post).
