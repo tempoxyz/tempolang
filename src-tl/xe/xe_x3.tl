@@ -2597,10 +2597,10 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
         x3_lwhy[c0] = 0;
         c0 = c0 + 1;
     }
+    xe_init();                       // TL_XE read first: a validator's first proposal comes before any import's xe_block_begin
     if xe_mode != 3 {
         return 0;
     }
-    xe_init();
     x3_init();
     let ok = 0;
     if x3_valid == 1 && mem_eq(bufaddr(x3_tag), parent, 32) == 1 {
