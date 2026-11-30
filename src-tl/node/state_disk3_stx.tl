@@ -125,8 +125,27 @@ const D3X_GCL = 368;               // the close + 1 of its pages' block (0: not 
 // stager reads it before it looks at R3REQ and PUT and sleeps on it, so a
 // request wakes a stager asleep for an entry (validator)
 const D3X_BELL = 376;
+// Who publishes entries (d3x_pub), a three-state machine in one word:
+// D3X_PUB_OWNER (0) the validator, the record table's owner, from the open;
+// -> D3X_PUB_HANDED (1) at d3x_pub_hand, before the fork of the process that
+// takes it; -> that process's pid at its d3x_pub_claim (xe's finalize
+// stage). No transition goes back.
+const D3X_PUBH = 384;
+const D3X_PUB_OWNER = 0;
+const D3X_PUB_HANDED = 1;
 
 var d3x_on: u64;                   // 1: the stager owns the store (validator, mempool process); 2 in the stager
+// The publisher (d3x_pub): one process builds, publishes and cuts entries
+// and gives the ring's taken pages back; its ring state (d3x_alloc,
+// d3x_head, d3x_put, d3x_lim, ...) is its own. The validator holds it from
+// the store's open (D3X_PUBH 0: the record table's owner, v3t_isown) until
+// it hands it to a process it forks after the open (d3x_pub_hand before the
+// fork, d3x_pub_claim in the child: v3t_here word D3X_HERE, zero in every
+// later child). A token made before a fork is stale after it (tl0c 118);
+// a publish outside the publisher halts (95) naming its site.
+unit D3XPub = d3x_pub until fork;
+const D3X_HERE = 3;
+var d3x_m_pub: [u8; 64] = "\nstate_disk3: stager: a publish outside its publisher, site ";
 // TL_D3X_LOG=1: the stager prints an "X" line per entry it finalizes, per
 // merge child it reaps and per restart it settles, and the mempool process
 // one per pin that waited 10 ms or more (each line one write)
@@ -474,7 +493,7 @@ fn d3x_reclaim() -> u64 {
 }
 
 fn d3x_reclaim0() -> u64 {
-    if d3x_on != 1 || d3x_ar == 0 || d3x_res == 1 {
+    if d3x_on != 1 || d3x_ar == 0 || d3x_res == 1 || d3x_ispub() == 0 {
         return 0;
     }
     // the window: D3X_POPW, or two of the last entry's size when that is
@@ -628,7 +647,7 @@ fn d3x_check() -> u64 {
 // One wait for the stager to take an entry (1 ms at most).
 fn d3x_wait1() -> u64 {
     let t = d3x_cr(D3X_TAKEN);
-    if t >= d3x_put {
+    if t >= d3x_nput() {
         return 0;
     }
     d3x_check();
@@ -644,7 +663,7 @@ fn d3x_drain() -> u64 {
     }
     d3x_n_drain = wadd(d3x_n_drain, 1);
     let it = 0;
-    while d3x_cr(D3X_TAKEN) < d3x_put && it < 1000000000 fuel 1000000000 {
+    while d3x_cr(D3X_TAKEN) < d3x_nput() && it < 1000000000 fuel 1000000000 {
         d3x_wait1();
         it = it + 1;
     }
@@ -817,6 +836,71 @@ fn d3x_head_block() -> u64 {
 @span(out32, 32) fn d3x_store_root(out32: u64) -> u64 {
     d3x_drain();
     return v3t_cp32(out32, 32, 0, d3x_croot(), 32, 0);
+}
+
+// --- the publisher (D3XPub) -------------------------------------------------------------
+
+// 1 in the process that publishes entries (see D3XPub), else 0.
+fn d3x_ispub() -> u64 {
+    if d3x_on != 1 || d3x_c == 0 {
+        return 0;
+    }
+    let h = d3x_cr(D3X_PUBH);
+    if h == D3X_PUB_OWNER {
+        return v3t_isown();
+    }
+    return v3t_here(D3X_HERE);
+}
+
+// The publisher's token, for the caller at site; elsewhere a message and
+// exit 95.
+@halts("unreviewed") fn d3x_pub(site: u64) -> D3XPub {
+    if d3x_ispub() == 0 {
+        flush();
+        d3_say(bufaddr(d3x_m_pub), 64);
+        put_num(site);
+        put(10);
+        flush();
+        exit(95);
+        return 0;
+    }
+    return 1;
+}
+
+// The validator, before it forks the process that takes publishing over:
+// every entry it built published (a kept, unpublished entry stays its
+// path's: none may be pending), then the role handed off. 0, or 1 when
+// this process is not the publisher or entries wait unpublished.
+fn d3x_pub_hand() -> u64 {
+    if d3x_ispub() == 0 || d3x_cr(D3X_PUBH) != D3X_PUB_OWNER || d3x_v3own() == 0 || d3x_alloc != d3x_put {
+        return 1;
+    }
+    d3x_cw(D3X_PUBH, D3X_PUB_HANDED);
+    return 0;
+}
+
+// In the child forked after d3x_pub_hand: the role claimed, once. 0, or 1
+// when it was not handed off or this is the record table's owner.
+fn d3x_pub_claim() -> u64 {
+    if d3x_on != 1 || d3x_c == 0 || d3x_cr(D3X_PUBH) != D3X_PUB_HANDED || d3x_v3own() == 1 {
+        return 1;
+    }
+    v3t_here_set(D3X_HERE);
+    d3x_cw(D3X_PUBH, r3s_getpid());
+    return 0;
+}
+
+fn d3x_v3own() -> u64 {
+    return v3t_isown();
+}
+
+// Entries published, as this process sees them: the publisher's own count,
+// else the control page's.
+fn d3x_nput() -> u64 {
+    if d3x_ispub() == 1 {
+        return d3x_put;
+    }
+    return d3x_cr(D3X_PUT);
 }
 
 // --- the validator: building and publishing entries ------------------------------------
@@ -1088,7 +1172,7 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
 // own writes at the current position's values (d3_stage_path(x, its
 // parent)), r3's storage roots of close bn already in d3s_srs (srn bytes)
 // and its bucket records (none when rec is 0), with root: its number.
-@span(root, 32) fn d3x_build(x: u64, bn: R3Close, srn: u64, rec: u64, root: StateRoot) -> u64 {
+@span(root, 32) fn d3x_build(p: D3XPub, x: u64, bn: R3Close, srn: u64, rec: u64, root: StateRoot) -> u64 {
     let t0 = r3s_now();
     let rc = d3x_build0(x, bn, srn, rec, root);
     d3_lt(1, t0);
@@ -1201,7 +1285,7 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
 // in the header for the stager to stage from xe's ring and key table
 // itself, then r3's storage roots (srn bytes) and bucket records (bkn) of
 // its close, its number and root.
-@span(srs, srn, bk, bkn, root, 32) fn d3x_build_xe(num: BlockNum, off: Off, n: Len, srs: u64, srn: u64, bk: u64, bkn: u64, root: StateRoot) -> u64 {
+@span(srs, srn, bk, bkn, root, 32) fn d3x_build_xe(p: D3XPub, num: BlockNum, off: Off, n: Len, srs: u64, srn: u64, bk: u64, bkn: u64, root: StateRoot) -> u64 {
     if srn > D3X_SRB || bkn > D3S_BKA {
         exit(95);
     }
@@ -1248,7 +1332,7 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
 // Entry q published for the commit that makes epoch ep (the oldest built
 // one not published: kept slots commit in their chain's order), slot x the
 // head after it (root at its root).
-@span(root, 32) fn d3x_publish(q: u64, ep: u64, root: StateRoot) -> u64 {
+@span(root, 32) fn d3x_publish(p: D3XPub, q: u64, ep: u64, root: StateRoot) -> u64 {
     if q != d3x_put || q >= d3x_alloc {
         exit(95);
     }
@@ -1267,7 +1351,7 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
 
 // Built entries from q on dropped (popped kept slots: the chain's top, so
 // the ring's end).
-fn d3x_cut(q: u64) -> u64 {
+fn d3x_cut(p: D3XPub, q: u64) -> u64 {
     if q < d3x_put || q >= d3x_alloc {
         return 0;
     }

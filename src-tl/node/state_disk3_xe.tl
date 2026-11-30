@@ -110,7 +110,7 @@ var d3e_rso: [u64; 1024];
 var d3e_rsn: [u64; 1024];
 var d3e_rbo: [u64; 1024];
 var d3e_rbk: [u64; 1024];
-var d3e_xa: u64;                   // D3E_XA (private)
+var d3e_xa: u64;                   // D3E_XA, shared with the processes forked after d3_xe_attach (xe's finalize stage reads a commit's storage roots and records from it)
 var d3e_xh: u64;
 // destroys the r3 stream met (ring indexes), for the commits
 var d3e_dl: [u64; 65536];           // ring indexes past the last commit's range
@@ -194,7 +194,7 @@ fn d3_xe_attach() -> u64 {
     if d3e_ready == 1 {
         return 0;
     }
-    d3e_xa = mpt_block(D3E_XA, 1);
+    d3e_xa = r3s_shm(D3E_XA);
     st_keccak256(bufaddr(d3e_z), 0, bufaddr(d3e_kempty));
     d3t_e_env();
     d3e_evall = d3s_env(bufaddr(d3e_k_evall), 13, d3_env_read(), 0);
@@ -1292,8 +1292,9 @@ fn d3e_wipes(o: V3Own, off: Off, n: Len) -> u64 {
     let srs = d3e_xat(d3e_rso[r], srn);
     let bk = d3e_xat(d3e_rbo[r], bkn);
     v3t_store_ahead(v3t_own(D3Site.Store));
-    let q = d3x_build_xe(d3e_num[x], d3e_off[x], d3e_n[x], srs, srn, bk, bkn, root);
-    d3x_publish(q, wadd(v3t_epoch, 1), root);
+    let xp = d3x_pub(5);
+    let q = d3x_build_xe(xp, d3e_num[x], d3e_off[x], d3e_n[x], srs, srn, bk, bkn, root);
+    d3x_publish(xp, q, wadd(v3t_epoch, 1), root);
     v3t_xe_commit(o);
     let i = 0;
     while i < D3E_OV fuel D3E_OV {

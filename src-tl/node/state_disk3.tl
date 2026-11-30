@@ -896,7 +896,7 @@ fn d3_kpop_to(j: u64) -> u64 {
         if d3_nk > j && j < 64 {
             let kx = d3_kept[j];
             if kx < D3_OV {
-                d3x_cut(d3x_kq[kx]);
+                d3x_cut(d3x_pub(1), d3x_kq[kx]);
             }
             d3_n_kpops = wadd(d3_n_kpops, d3_nk - j);
             d3_nk = j;
@@ -1803,7 +1803,7 @@ fn d3_commit1(x: u64) -> u64 {
         if d3x_on == 1 {
             // its entry, built at the keep, to the stager
             // (node/state_disk3_stx.tl)
-            d3x_publish(d3x_kq[x], wadd(v3t_epoch, 1), d3_orootp(x));
+            d3x_publish(d3x_pub(2), d3x_kq[x], wadd(v3t_epoch, 1), d3_orootp(x));
             d3x_n_kpub = wadd(d3x_n_kpub, 1);
         } else {
             // r3's bucket records of it (node/state_disk3_r3.tl)

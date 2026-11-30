@@ -905,7 +905,7 @@ fn d3s_xe_free() -> u64 {
     let q0 = d3x_cr(D3X_TAKEN);
     let h = bufaddr(d3s_xh);
     let n = 0;
-    while n < 1024 && wadd(q0, n) < d3x_put fuel 1024 {
+    while n < 1024 && wadd(q0, n) < d3x_nput() fuel 1024 {
         d3x_get_at(d3x_er(wadd(q0, n), 0), h, 128, 0, 128);
         if (pf_r64(h, 128, 48) & D3X_FXE) != 0 {
             return 0;
@@ -1042,7 +1042,7 @@ fn d3s_xrestart() -> u64 {
         }
     }
     if e == 0 {
-        d3s_xcatch(pq, d3x_put);
+        d3s_xcatch(pq, d3x_nput());
         let xp = d3e_xpath(r3_prod(D3sProd.Xcatch));
         if xp == 18446744073709551615 {
             e = D3S_E_XPATH;
@@ -1064,7 +1064,7 @@ fn d3s_xrestart() -> u64 {
     put(32);
     put_num(d3s_bn);
     put(32);
-    put_num(wsub(d3x_put, pq));
+    put_num(wsub(d3x_nput(), pq));
     put(32);
     put_num(d3s_n_xdefer);
     put(10);
@@ -1310,7 +1310,7 @@ fn d3s_keep(x: u64) -> u64 {
         if k0 >= 64 {
             return 0;
         }
-        d3x_kq[x] = d3x_build(x, d3s_cbn, srn, rec, d3_orootp(x));
+        d3x_kq[x] = d3x_build(d3x_pub(3), x, d3s_cbn, srn, rec, d3_orootp(x));
         d3_kept[k0] = x;
         d3_nk = k0 + 1;
         d3_n_keeps = wadd(d3_n_keeps, 1);
@@ -1390,8 +1390,9 @@ fn d3s_fin(x: u64) -> u64 {
     if d3x_on == 1 {
         // the stager stages and finalizes it (node/state_disk3_stx.tl)
         v3t_store_ahead(v3t_own(D3Site.Store));
-        let q = d3x_build(x, d3s_cbn, srn, 1, bufaddr(d3s_fr));
-        d3x_publish(q, wadd(v3t_epoch, 1), bufaddr(d3s_fr));
+        let xp = d3x_pub(4);
+        let q = d3x_build(xp, x, d3s_cbn, srn, 1, bufaddr(d3s_fr));
+        d3x_publish(xp, q, wadd(v3t_epoch, 1), bufaddr(d3s_fr));
         d3x_n_fpub = wadd(d3x_n_fpub, 1);
         return 0;
     }
