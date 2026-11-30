@@ -30,7 +30,7 @@ const HS = 8192;
 const HS_MASK = 8191;
 
 // Duplicate filter for one round's new rows: row index + 1, 0 when empty.
-var p_hs: [u64; HS];
+@range(MAX_ROWS) var p_hs: [u64; HS];
 // gcd operands and result, 128-bit as lo/hi.
 var ga_lo: u64;
 var ga_hi: u64;
@@ -50,7 +50,9 @@ var ph_col: [u64; MAX_VARS];
 var ph_rows: [u64; MAX_VARS];
 var ph_alive: [u64; MAX_VARS];
 @capacity(MAX_VARS, fatal) var n_ph: u64;
-var ph_live_rows: u64;
+// The alive set-aside variables' rows: each row mentions one of them at
+// most, so at most the n <= MAX_ROWS rows set aside.
+@range(MAX_ROWS) var ph_live_rows: u64;
 // The rounds keep rows in a bump arena over both tables (and the scratch
 // row's slots): p_cl lists the current rows' first slots, p_nl the next
 // round's; a kept row is not copied. Rows are listed in increasing slot
@@ -61,41 +63,31 @@ var ph_live_rows: u64;
 
 // The duplicate filter's used slots, cleared after each round.
 var p_hu: [u64; MAX_ROWS];
-@capacity(MAX_ROWS, fatal) var p_nh: u64;
+@capacity(MAX_ROWS, drop) var p_nh: u64;
 // 1 once an input outgrew the tables: rows past MAX_ROWS given to
 // infeasible() or prove_nonneg(), or a row a caller would load past them
-// (p_row_fits). Such a call answers 0 (not proved) without reading or
-// writing the tables, and the caller (check.tl) reports it as a limit and
-// clears it. Inputs within the tables bound the rest: a round lists at
-// most MAX_ROWS rows in p_cl, p_nl and p_hu (the new-row cut-off), and
-// HS > MAX_ROWS leaves p_hs an empty slot for every probe.
+// (check.tl copy_to_row sets it). Such a call answers 0 (not proved)
+// without reading or writing the tables, and the caller (check.tl) reports
+// it as a limit and clears it. Inputs within the tables bound the rest: a
+// round lists at most MAX_ROWS rows in p_cl, p_nl and p_hu (the new-row
+// cut-off), and HS > MAX_ROWS leaves p_hs an empty slot for every probe.
 var p_over: u64;
 
-// The first slot of row r of table t.
-@total fn p_row(t: u64, r: u64) -> u64 {
-    if t >= W_LIMBS || r >= W_LIMBS {
-        rt_fatal(1);
-    }
+// The first slot of row r of table t: below P_ROW, so the row (at most
+// LW wide) ends inside the pool.
+@pre(t < 2 && r < MAX_ROWS) @ensures(result < P_ROW) @total fn p_row(t: u64, r: u64) -> u64 {
     if p_cmp {
         return t * TABLE + r * p_lw;
     }
     return t * TABLE + r * LW;
 }
 
-// 1 if table 0 has row r, for a caller about to load it; else p_over.
-@total fn p_row_fits(r: u64) -> u64 {
-    if r >= MAX_ROWS {
-        p_over = 1;
-        return 0;
-    }
-    return 1;
-}
+// Row helpers take a row's first slot b <= P_ROW (a p_row result, a
+// p_cl or p_nl entry, the bump pointer or the scratch row), so its LW
+// slots lie in the pool below the temporaries.
 
 // Zero a full-width (LW) row: callers load rows before infeasible().
-@total fn p_zero_row(b: u64) -> u64 {
-    if b >= W_LIMBS / 8 {
-        rt_fatal(1);
-    }
+@pre(b <= P_ROW) @total fn p_zero_row(b: u64) -> u64 {
     let e = 0;
     while e < LW fuel LW {
         i_zero(b + e);
@@ -104,10 +96,7 @@ var p_over: u64;
     return 0;
 }
 
-@total fn p_copy_row(d: u64, a: u64) -> u64 {
-    if d >= W_LIMBS / 8 || a >= W_LIMBS / 8 {
-        rt_fatal(1);
-    }
+@pre(d <= P_ROW && a <= P_ROW) @total fn p_copy_row(d: u64, a: u64) -> u64 {
     let e = 0;
     while e < p_lw fuel LW {
         i_copy(d + e, a + e);
@@ -116,10 +105,7 @@ var p_over: u64;
     return 0;
 }
 
-@total fn p_is_constant(b: u64) -> u64 {
-    if b >= W_LIMBS / 8 {
-        rt_fatal(1);
-    }
+@pre(b <= P_ROW) @total fn p_is_constant(b: u64) -> u64 {
     let i = 0;
     while i < p_nv fuel MAX_VARS {
         if !i_is_zero(b + 1 + i) {
@@ -206,10 +192,7 @@ var p_over: u64;
 // tighten: divide row b by the gcd of its coefficients and floor the
 // constant, when every coefficient fits an i128 and 1 < gcd < 2^64.
 // Zero coefficients (dropped columns) change nothing.
-@total fn p_tighten(b: u64) -> u64 {
-    if b >= W_LIMBS / 8 {
-        rt_fatal(1);
-    }
+@pre(b <= P_ROW) @total fn p_tighten(b: u64) -> u64 {
     ga_lo = 0;
     ga_hi = 0;
     let i = 0;
@@ -217,9 +200,6 @@ var p_over: u64;
         let s = b + 1 + i;
         if !i_fits128(s) {
             return 0;
-        }
-        if s >= W_LIMBS / 8 {
-            rt_fatal(1);
         }
         let lo = w[s * 8];
         let hi = w[s * 8 + 1];
@@ -257,10 +237,7 @@ var p_over: u64;
 
 // Row d = p * -n.a[v] + n * p.a[v]; 1 on overflow. A zero factor makes a
 // zero term, which neither overflows nor changes the sum.
-fn p_combine(d: u64, pb: u64, nb: u64, v: u64) -> u64 {
-    if d >= W_LIMBS / 8 || pb >= W_LIMBS / 8 || nb >= W_LIMBS / 8 || v >= W_LIMBS / 8 {
-        rt_fatal(1);
-    }
+@pre(d <= P_ROW && pb <= P_ROW && nb <= P_ROW && v < MAX_VARS) fn p_combine(d: u64, pb: u64, nb: u64, v: u64) -> u64 {
     if i_neg(I_T4, nb + 1 + v) {
         return 1;
     }
@@ -294,36 +271,24 @@ fn p_combine(d: u64, pb: u64, nb: u64, v: u64) -> u64 {
     return 0;
 }
 
-@total fn p_hash(b: u64) -> u64 {
+@pre(b <= P_ROW) @ensures(result < HS) @total fn p_hash(b: u64) -> u64 {
     let h = 0;
     let j = 0;
     let n = p_lw * 8;
     while j < n fuel LW8 {
-        if b >= W_LIMBS / 8 {
-            rt_fatal(1);
-        }
         let ix = b * 8 + j;
-        if ix >= W_LIMBS {
-            rt_fatal(1);
-        }
         h = (((h << 5) & U64_MAX) | (h >> 59)) ^ w[ix];
         j = j + 1;
     }
     return h & HS_MASK;
 }
 
-@total fn p_row_eq(a: u64, b: u64) -> u64 {
+@pre(a <= P_ROW && b <= P_ROW) @total fn p_row_eq(a: u64, b: u64) -> u64 {
     let j = 0;
     let n = p_lw * 8;
     while j < n fuel LW8 {
-        if a >= W_LIMBS / 8 || b >= W_LIMBS / 8 {
-            rt_fatal(1);
-        }
         let ia = a * 8 + j;
         let ib = b * 8 + j;
-        if ia >= W_LIMBS || ib >= W_LIMBS {
-            rt_fatal(1);
-        }
         if w[ia] != w[ib] {
             return 0;
         }
@@ -333,22 +298,15 @@ fn p_combine(d: u64, pb: u64, nb: u64, v: u64) -> u64 {
 }
 
 // Record row b as next row n unless an equal new row is there: 1 if it is
-// new (HashSet::insert).
-fn p_insert(b: u64, n: u64) -> u64 {
-    if n >= 18446744073709551615 {
-        rt_fatal(1);
-    }
+// new (HashSet::insert). A new row at n >= MAX_ROWS, or with p_hu full
+// (p_nh counts this round's new rows, so p_nh <= n), is past the caller's
+// new-row cut-off, which answers 0 at once: it is not recorded.
+@pre(b <= P_ROW) fn p_insert(b: u64, n: u64) -> u64 {
     let h = p_hash(b);
     let probes = 0;
-    if h >= HS {
-        rt_fatal(1);
-    }
     while probes < HS && p_hs[h] != 0 fuel HS {
-        if h >= HS {
-            rt_fatal(1);
-        }
         let hv = p_hs[h];
-        if hv == 0 || hv > MAX_ROWS {
+        if hv == 0 {
             rt_fatal(1);
         }
         if p_row_eq(p_nl[hv - 1], b) {
@@ -360,10 +318,10 @@ fn p_insert(b: u64, n: u64) -> u64 {
     if probes >= HS {
         rt_fatal(1);
     }
-    p_hs[h] = n + 1;
-    if p_nh >= MAX_ROWS {
-        rt_fatal(1);
+    if n >= MAX_ROWS || p_nh >= MAX_ROWS {
+        return 1;
     }
+    p_hs[h] = n + 1;
     p_hu[p_nh] = h;
     p_nh = p_nh + 1;
     return 1;
@@ -383,12 +341,9 @@ fn p_insert(b: u64, n: u64) -> u64 {
 // 1 + c) to the columns k with p_keep[k], in order, p_lw wide; rows with a
 // nonzero dropped column whose p_keep is 2 are removed. Returns the new
 // row count. In place: every slot moves down, never up.
-fn p_repack(n: u64, ow: u64, onv: u64) -> u64 {
+@pre(n <= MAX_ROWS && ow <= LW && onv <= MAX_VARS) @ensures(result <= MAX_ROWS) fn p_repack(n: u64, ow: u64, onv: u64) -> u64 {
     let nw = 1;
     let k = 0;
-    if onv > MAX_VARS {
-        rt_fatal(1);
-    }
     while k < onv fuel MAX_VARS {
         if p_keep[k] == 1 && nw <= MAX_VARS {
             nw = nw + 1;
@@ -400,16 +355,10 @@ fn p_repack(n: u64, ow: u64, onv: u64) -> u64 {
     }
     let m = 0;
     let r = 0;
-    if n > MAX_ROWS {
-        rt_fatal(1);
-    }
     while r < n fuel MAX_ROWS {
         let a = r * ow;
         let drop = 0;
         k = 0;
-        if onv > MAX_VARS {
-            rt_fatal(1);
-        }
         while k < onv fuel MAX_VARS {
             if p_keep[k] == 2 && !i_is_zero(a + 1 + k) {
                 drop = 1;
@@ -422,9 +371,6 @@ fn p_repack(n: u64, ow: u64, onv: u64) -> u64 {
             i_copy(d, a);
             let j = 1;
             k = 0;
-            if onv > MAX_VARS {
-                rt_fatal(1);
-            }
             while k < onv fuel MAX_VARS {
                 if p_keep[k] == 1 && j <= MAX_VARS {
                     i_copy(d + j, a + 1 + k);
@@ -436,16 +382,13 @@ fn p_repack(n: u64, ow: u64, onv: u64) -> u64 {
         }
         r = r + 1;
     }
-    if nw > LW || nw < 1 {
-        rt_fatal(1);
-    }
     p_lw = nw;
     p_nv = nw - 1;
     return m;
 }
 
 // Compact rows 0..n of table 0 (LW wide) to the columns in use.
-fn p_compact(n: u64) -> u64 {
+@pre(n <= MAX_ROWS) fn p_compact(n: u64) -> u64 {
     let k = 0;
     while k < MAX_VARS fuel MAX_VARS {
         p_keep[k] = 0;
@@ -482,7 +425,7 @@ fn p_compact(n: u64) -> u64 {
 
 // Set aside the bound-only variables of rows 0..n (compacted, tightened):
 // returns the new row count.
-@total fn p_set_aside(n: u64) -> u64 {
+@pre(n <= MAX_ROWS) @ensures(result <= MAX_ROWS) @total fn p_set_aside(n: u64) -> u64 {
     n_ph = 0;
     ph_live_rows = 0;
     let any = 0;
@@ -493,9 +436,6 @@ fn p_compact(n: u64) -> u64 {
         let neg = 0;
         let ok = 1;
         let r = 0;
-        if n > MAX_ROWS {
-            rt_fatal(1);
-        }
         while r < n && r < MAX_ROWS && ok fuel MAX_ROWS {
             let b = p_row(0, r);
             if !i_is_zero(b + 1 + u) {
@@ -519,16 +459,10 @@ fn p_compact(n: u64) -> u64 {
         }
         if ok && pos + neg != 0 {
             let p = 0;
-            if n > MAX_ROWS {
-                rt_fatal(1);
-            }
             while p < n && ok fuel MAX_ROWS {
                 let pb = p_row(0, p);
                 if i_is_pos(pb + 1 + u) {
                     let q = 0;
-                    if n > MAX_ROWS {
-                        rt_fatal(1);
-                    }
                     while q < n && ok fuel MAX_ROWS {
                         let nb = p_row(0, q);
                         if i_is_neg(nb + 1 + u) {
@@ -555,12 +489,11 @@ fn p_compact(n: u64) -> u64 {
                 ph_col[n_ph] = p_col[u];
                 ph_rows[n_ph] = pos + neg;
                 ph_alive[n_ph] = 1;
-                let pn = pos + neg;
-                let lr = ph_live_rows;
-                if lr > U64_MAX - pn {
+                let lr = ph_live_rows + pos + neg;
+                if lr > MAX_ROWS {
                     rt_fatal(1);
                 }
-                ph_live_rows = lr + pn;
+                ph_live_rows = lr;
                 n_ph = n_ph + 1;
                 any = 1;
             }
@@ -587,10 +520,7 @@ fn p_compact(n: u64) -> u64 {
 
 // Rust eliminates, before column v of cost c, every alive set-aside
 // variable of lower (cost, original column).
-@total fn p_retire(c: u64, v: u64) -> u64 {
-    if v >= MAX_VARS {
-        rt_fatal(1);
-    }
+@pre(v < MAX_VARS) @total fn p_retire(c: u64, v: u64) -> u64 {
     let i = 0;
     while i < n_ph fuel MAX_VARS {
         if ph_alive[i] && (ph_cost[i] < c || (ph_cost[i] == c && ph_col[i] < p_col[v])) {
@@ -608,7 +538,7 @@ fn p_compact(n: u64) -> u64 {
 }
 
 // The Rust algorithm on the compacted rows.
-fn p_infeasible(n: u64) -> u64 {
+@pre(n <= MAX_ROWS) fn p_infeasible(n: u64) -> u64 {
     p_compact(n);
     let k = 0;
     let r = 0;
@@ -620,7 +550,8 @@ fn p_infeasible(n: u64) -> u64 {
                 return 1;
             }
         } else {
-            if k != r {
+            // k counts the rows kept before row r: k <= r.
+            if k < r {
                 p_copy_row(p_row(0, k), b);
             }
             if k < MAX_ROWS {
@@ -630,9 +561,6 @@ fn p_infeasible(n: u64) -> u64 {
         r = r + 1;
     }
     let nr = p_set_aside(k);
-    if nr > MAX_ROWS {
-        rt_fatal(1);
-    }
     r = 0;
     while r < nr && r < MAX_ROWS fuel MAX_ROWS {
         p_cl[r] = r * p_lw;
@@ -644,7 +572,9 @@ fn p_infeasible(n: u64) -> u64 {
         if nr == 0 {
             return 0;
         }
-        if nr > MAX_ROWS || top > P_ROW + LW {
+        // A round lists at most MAX_ROWS rows and its room check keeps top
+        // at or below P_ROW.
+        if nr > MAX_ROWS || top > P_ROW {
             rt_fatal(1);
         }
 
@@ -681,9 +611,10 @@ fn p_infeasible(n: u64) -> u64 {
         }
         v = best;
         p_retire(best_cost, v);
-        // Room for MAX_ROWS new rows and a scratch row, else slide the
-        // current rows down.
-        if top + (MAX_ROWS + 1) * p_lw > P_ROW + LW {
+        // Room for MAX_ROWS new rows and a scratch row, each starting at
+        // most at P_ROW, else slide the current rows down (after which
+        // top + MAX_ROWS * p_lw <= 2 * MAX_ROWS * LW = P_ROW).
+        if top + MAX_ROWS * p_lw > P_ROW {
             r = 0;
             while r < nr && r < MAX_ROWS fuel MAX_ROWS {
                 let d = r * p_lw;
@@ -715,6 +646,11 @@ fn p_infeasible(n: u64) -> u64 {
                 while q < nr && q < MAX_ROWS fuel MAX_ROWS {
                     let nb = p_cl[q];
                     if i_is_neg(nb + 1 + v) {
+                        // The room check above keeps every new row and
+                        // the scratch row at or below P_ROW.
+                        if top > P_ROW {
+                            rt_fatal(1);
+                        }
                         if p_combine(top, pb, nb, v) {
                             return 0;
                         }
@@ -727,12 +663,6 @@ fn p_infeasible(n: u64) -> u64 {
                             let lr = ph_live_rows;
                             if lr >= MAX_ROWS || nn >= MAX_ROWS - lr {
                                 return 0;
-                            }
-                            if nn >= MAX_ROWS {
-                                rt_fatal(1);
-                            }
-                            if top > P_ROW {
-                                rt_fatal(1);
                             }
                             p_nl[nn] = top;
                             nn = nn + 1;
