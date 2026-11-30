@@ -506,7 +506,7 @@ fn rx_list(m: u64) -> u64 {
 
 // keccak256 of rx_h[0..n] into dst.
 @total fn rx_kh(n: u64, dst: u64) -> u64 {
-    keccak256(bufaddr(rx_h), n, dst);
+    keccak256_raw(bufaddr(rx_h), n, dst);
     return 0;
 }
 
@@ -542,7 +542,7 @@ fn rx_list(m: u64) -> u64 {
     }
     rx_cpd(rx_h, 128, 64, c + ro, 32);
     rx_cpd(rx_h, 128, 96, c + io, 32);
-    keccak256(mem_at(h, 128, 64), 64, mem_at(h, 128, 32));
+    keccak256_raw(mem_at(h, 128, 64), 64, mem_at(h, 128, 32));
     rx_kh(64, mem_at(h, 128, 32));        // shared-secret
     rx_kh(64, c + RX_AESS);         // aes-secret
     rx_cpd(rx_h, 128, 32, c + RX_AESS, 32);

@@ -238,7 +238,7 @@ fn imp_init(chain: u64) -> u64 {
     imp_zero20 = nd_alloc(32);
     imp_ehash = nd_alloc(32);
     imp_bal = nd_alloc(32);
-    keccak256(imp_zero20, 0, imp_ehash);
+    keccak256_raw(imp_zero20, 0, imp_ehash);
     let t = imp_tmp_m();
     store8(t, 0xc0);
     keccak256(t, 1, imp_eo_m());
@@ -625,7 +625,7 @@ fn imp_body(blk: u64) -> u64 {
         enc_init();
         enc_field(DEC_DEP, om);
         let t = imp_tmp_m();
-        keccak256(wb, wp, t);
+        keccak256_raw(wb, wp, t);
         if mem_eq(t, pool_span(fld(inner, I_OMMERS), 32), 32) == 0 {
             return E_OMMERS_BODY;
         }
@@ -683,7 +683,7 @@ fn imp_check(blk: u64) -> u64 {
 @total fn imp_seal(blk: u64) -> u64 {
     enc_init();
     enc_field2(fld(blk, 0));
-    keccak256(wb, wp, bufaddr(imp_hash));
+    keccak256_raw(wb, wp, bufaddr(imp_hash));
     return 0;
 }
 
@@ -6727,7 +6727,7 @@ const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
     imp_g_na = na + 1;
     mem_copy(r, addr20, 20);
     mem_copy(r + 32, bal32, 32);
-    keccak256(code, code_len, r + 64);
+    keccak256_raw(code, code_len, r + 64);
     store64(r + 96, nonce);
     store64(r + 104, imp_g_ns);
     store64(r + 112, 0);

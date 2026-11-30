@@ -652,7 +652,7 @@ fn ld_fields_gas(nkey: u64, nmax: u64, nonce: u64, vb: u64, ncalls: u64, gas: u6
     if ka > e {
         ld_die(4);
     }
-    keccak256(bufaddr(eb) + ka, e - ka, bufaddr(ld_hash));
+    keccak256_raw(bufaddr(eb) + ka, e - ka, bufaddr(ld_hash));
     let par = ld_signh(bufaddr(ld_key) + k * 32);
     ld_sig[64] = 27 + par;
     estr(bufaddr(ld_sig), 65);

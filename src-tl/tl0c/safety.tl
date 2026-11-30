@@ -133,6 +133,8 @@ const SF_REL = 65536;
 // sf_fit_add's kinds, past every symbol.
 const SF_FIT_SUM = SYM_CAP;
 const SF_FIT_MUL = SYM_CAP + SYM_CAP;
+// A difference fact b <= a + c, kept as b to a + SF_DIF (sf_dif_add).
+const SF_DIF = SYM_CAP + SYM_CAP + SYM_CAP;
 const SF_IJ = 4096;          // if-join entries over all open ifs and loops
 const SF_LW_BUDGET = 65536;  // tokens a function's loop joins may walk quietly
 const SF_LW_PASSES = 16;     // quiet body walks for a loop's invariant
@@ -337,6 +339,13 @@ var sf_wxs: [u64; SF_WX];
 var sf_wxlo: [u64; SF_WX];
 var sf_wxhi: [u64; SF_WX];
 @capacity(SF_WX, drop) var sf_nwx: u64;
+// Head relations (sf_hc_take, sf_hc_fix): a stack of candidate facts x <= y
+// for each open loop, live (sf_hcl 1) until the body's walk breaks one.
+const SF_HC = 4096;
+var sf_hcx: [u64; SF_HC];
+var sf_hcy: [u64; SF_HC];
+var sf_hcl: [u8; SF_HC];
+@capacity(SF_HC, drop) var sf_nhc: u64;
 var sf_rtok: [u8; SF_FN];
 // Globals in a function: a scalar global read in a condition or stored is
 // tracked as a local (sf_loc 3) until a call, which may store it, puts it
@@ -4883,6 +4892,232 @@ fn sf_infer_ranges() -> u64 {
     return 0;
 }
 
+// ---- difference facts ----
+// The relation table also keeps b <= a + c (b, a locals, c at most
+// SF_ADDR_TOP) as b to a + SF_DIF with sf_rls c, which no a <= b, fit or
+// region query matches. A condition y - x < K (<= K, == K) gives one
+// (sf_atom_dif), "x = x + K;" moves the facts of x (sf_rel_step), and
+// y - x is then at most c (sf_binop) and at least d for x + d <= y.
+
+@total fn sf_dif_add(b: u64, a: u64, c: u64) -> u64 {
+    if sf_nrl < SF_REL && c <= SF_ADDR_TOP {
+        if a >= SYM_CAP || b >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        sf_rls[sf_nrl] = c;
+        sf_rlg[sf_nrl] = 0;
+        sf_rla[sf_nrl] = b;
+        sf_rlb[sf_nrl] = a + SF_DIF;
+        sf_rlva[sf_nrl] = sf_ver[b];
+        sf_rlvb[sf_nrl] = sf_ver[a];
+        sf_nrl = sf_nrl + 1;
+    }
+    return 0;
+}
+
+// The least c with b <= a + c known (b <= a is c = 0), plus one (0: none).
+@total fn sf_dif(b: u64, a: u64) -> u64 {
+    if a >= SYM_CAP || b >= SYM_CAP {
+        return 0;
+    }
+    if sf_rel(b, a) {
+        return 1;
+    }
+    let best = 0;
+    let i = 0;
+    while i < sf_nrl fuel SF_REL {
+        if sf_rla[i] == b && sf_rlb[i] == a + SF_DIF && sf_rlva[i] == sf_ver[b] && sf_rlvb[i] == sf_ver[a] {
+            let c = sf_rls[i];
+            if c <= SF_ADDR_TOP && (best == 0 || c + 1 < best) {
+                best = c + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return best;
+}
+
+// The most b - a can be (b, a locals): hi(b) - lo(a), or less by a
+// difference fact.
+@total fn sf_dif_hi(b: u64, a: u64) -> u64 {
+    if a >= SYM_CAP || b >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let h = 0;
+    let bh = sf_vhi[b];
+    let al = sf_vlo[a];
+    if bh >= al {
+        h = bh - al;
+    }
+    let c = sf_dif(b, a);
+    if c != 0 && c - 1 < h {
+        h = c - 1;
+    }
+    return h;
+}
+
+// A number or const token's value, else SF_NONE.
+@total fn sf_kval(t: u64) -> u64 {
+    if sf_tk(t) == TK_NUM {
+        return sf_tv(t);
+    }
+    if sf_tk(t) == TK_IDENT && cn_def[sf_ts(t)] {
+        return cn_val[sf_ts(t)];
+    }
+    return SF_NONE;
+}
+
+// The five-token atom y - x op K (or K op y - x), holding (pos) or not:
+// when it says y - x < K (<= K, == K), the fact y <= x + K - 1 (x + K).
+// The - is checked, so y - x is the real difference.
+@total fn sf_atom_dif(s: u64, pos: u64) -> u64 {
+    if s >= MAX_TOK - 5 {
+        fail_at(1, 0);
+    }
+    let y = s;
+    let x = s + 2;
+    let kt = s + 4;
+    let op = 0;
+    if sf_isp(s + 1, P_MINUS) && sf_tk(s + 3) == TK_P && sf_cmp_op(sf_tv(s + 3)) {
+        op = sf_tv(s + 3);
+    } else if sf_tk(s + 1) == TK_P && sf_cmp_op(sf_tv(s + 1)) && sf_isp(s + 3, P_MINUS) {
+        kt = s;
+        y = s + 2;
+        x = s + 4;
+        op = sf_flip(sf_tv(s + 1));
+    } else {
+        return 0;
+    }
+    if pos == 0 {
+        op = sf_negate(op);
+    }
+    if sf_tk(x) != TK_IDENT || sf_tk(y) != TK_IDENT {
+        return 0;
+    }
+    let vx = sf_ts(x);
+    let vy = sf_ts(y);
+    if vx == vy || sf_loc[vx] != 1 || sf_loc[vy] != 1 {
+        return 0;
+    }
+    let k = sf_kval(kt);
+    if k > SF_ADDR_TOP {
+        return 0;
+    }
+    if op == P_LT && k != 0 {
+        sf_dif_add(vy, vx, k - 1);
+    } else if op == P_LE || op == P_EQEQ {
+        sf_dif_add(vy, vx, k);
+    }
+    return 0;
+}
+
+// After "x = x + K;" (or "x = x - K;", tokens from xt; K a number or
+// const), the assignment just made: each fact the old x (version ov) had
+// with another local, moved by K, for the new x. The sum is checked, so
+// the new x is the old one plus (minus) K exactly.
+@total fn sf_rel_step(x: u64, xt: u64, ov: u64) -> u64 {
+    if x >= SYM_CAP || xt >= MAX_TOK - 6 {
+        return 0;
+    }
+    if !(sf_tk(xt + 2) == TK_IDENT && sf_tv(xt + 2) == x && sf_isp(xt + 5, P_SEMI)) {
+        return 0;
+    }
+    let up = 0;
+    if sf_isp(xt + 3, P_PLUS) {
+        up = 1;
+    } else if !sf_isp(xt + 3, P_MINUS) {
+        return 0;
+    }
+    let k = sf_kval(xt + 4);
+    if k > SF_ADDR_TOP {
+        return 0;
+    }
+    let n0 = sf_nrl;
+    let i = 0;
+    while i < n0 fuel SF_REL {
+        let a = sf_rla[i];
+        let b = sf_rlb[i];
+        let d = sf_rls[i];
+        let dif = 0;
+        if b >= SF_DIF {
+            dif = 1;
+            b = b - SF_DIF;
+        }
+        if a < SYM_CAP && b < SYM_CAP && a != b && d <= SF_ADDR_TOP {
+            if a == x && sf_rlva[i] == ov && sf_rlvb[i] == sf_ver[b] {
+                // old x + d <= b, or (dif) old x <= b + d
+                if dif == 0 {
+                    if up == 0 {
+                        sf_rel_d(x, b, d + k);
+                    } else if d >= k {
+                        sf_rel_d(x, b, d - k);
+                    }
+                } else if up {
+                    sf_dif_add(x, b, d + k);
+                } else if d >= k {
+                    sf_dif_add(x, b, d - k);
+                } else {
+                    sf_rel_d(x, b, k - d);
+                }
+            } else if b == x && sf_rlvb[i] == ov && sf_rlva[i] == sf_ver[a] {
+                // a + d <= old x, or (dif) a <= old x + d
+                if dif == 0 {
+                    if up {
+                        sf_rel_d(a, x, d + k);
+                    } else if d >= k {
+                        sf_rel_d(a, x, d - k);
+                    } else {
+                        sf_dif_add(a, x, k - d);
+                    }
+                } else if up == 0 {
+                    sf_dif_add(a, x, d + k);
+                } else if d >= k {
+                    sf_dif_add(a, x, d - k);
+                } else {
+                    sf_rel_d(a, x, k - d);
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Whether the body bs..be assigns or declares x.
+@total fn sf_asg_in(x: u64, bs: u64, be: u64) -> u64 {
+    let t = bs;
+    while t < be && t < MAX_TOK fuel MAX_TOK {
+        t = t + 1;
+        if t < MAX_TOK - 1 && sf_tk(t) == TK_IDENT && sf_tv(t) == x && ((sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT)) || sf_iskw(t - 1, S_LET)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// The candidate head relations of a loop (condition cs..ce, body bs..be),
+// pushed on sf_hcx/sf_hcy: x <= y for each "y - x" of the condition, x
+// and y plain locals one of which the body assigns, that holds on entry.
+// sf_hc_fix keeps those every pass of the body keeps.
+@total fn sf_hc_take(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
+    let t = cs;
+    while t < ce && t < MAX_TOK fuel MAX_TOK {
+        if t < MAX_TOK - 3 && sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_MINUS) && sf_tk(t + 2) == TK_IDENT && sf_nhc < SF_HC {
+            let y = sf_ts(t);
+            let x = sf_ts(t + 2);
+            if x != y && sf_loc[x] == 1 && sf_loc[y] == 1 && (sf_asg_in(x, bs, be) || sf_asg_in(y, bs, be)) && (sf_rel(x, y) || sf_vhi[x] <= sf_vlo[y]) {
+                let h = sf_nhc;
+                sf_hcx[h] = x;
+                sf_hcy[h] = y;
+                sf_hcl[h] = 1;
+                sf_nhc = h + 1;
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
 // Every local assigned or declared in tokens s..e loses its facts.
 @total fn sf_havoc(s: u64, e: u64) -> u64 {
     es_mhavoc(s, e);
@@ -5208,6 +5443,7 @@ fn sf_atom(s: u64, e: u64, pos: u64) -> u64 {
         // Region facts (tl0c/region.tl) from a five-token atom.
         rg_atom5(s, pos);
         sf_atom_fit(s, pos);
+        sf_atom_dif(s, pos);
     }
     if sf_isp(s, P_LP) && sf_match(s) == e - 1 {
         return sf_assume_d(dep - 1, s + 1, e - 1, pos);
@@ -5629,6 +5865,18 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
         if ahi >= blo {
             sf_rhi = ahi - blo;
         }
+        // y - x by the facts on the two locals: at most c for y <= x + c,
+        // at least d for x + d <= y.
+        if ls < SYM_CAP && rs < SYM_CAP {
+            let c = sf_dif(ls, rs);
+            if c != 0 && c - 1 < sf_rhi {
+                sf_rhi = c - 1;
+            }
+            let dl = sf_rel_max(rs, ls);
+            if dl > 1 && dl - 1 > sf_rlo && dl - 1 <= sf_rhi {
+                sf_rlo = dl - 1;
+            }
+        }
         return 0;
     }
     if op == P_STAR {
@@ -5815,6 +6063,9 @@ fn sf_expr(min: u64) -> u64 {
                 if rg_sub(fk, fv, fl, fr, sf_rlo, sf_rhi) && alo < sf_rhi {
                     sf_rgok = rg_sub_ok();
                 }
+            } else if op == P_AMP && (fk == RG_SPAN || fk == RG_AVAIL) && sf_rlo == sf_rhi && rg_align_m(sf_rlo) != 0 {
+                // Rounded down to a 2^k boundary: at most 2^k - 1 lower.
+                rg_sub(fk, fv, fl, fr, 0, rg_align_m(sf_rlo));
             } else {
                 rg_none();
             }
@@ -7136,6 +7387,7 @@ fn sf_stmt() -> u64 {
         sf_unpend(x);
         let ov = sf_ver[x];
         sf_assign(x, sf_rlo, sf_rhi);
+        sf_rel_step(x, xt, ov);
         // A @capacity counter is tracked as a local (tl0c/ensures.tl).
         es_assigned(x, xt, ov);
         es_let(x, xt + 2, sf_csub(tp, 1));
@@ -8350,6 +8602,190 @@ fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64, fv: u6
     return 0;
 }
 
+// The loop's trip bound by differences, from the state on entry (before
+// the head's havoc), or SF_NONE: a top-level conjunct y - x >= K (> K)
+// or x < y (x <= y, y > x, y >= x) of the condition (tokens cs..ce), x
+// stepped up by one top-level "x = x + k;" ahead of every continue
+// (sf_inc_ok) and y a plain local the body (bs..be) never assigns, with
+// y - x at most D on entry (sf_dif_hi: intervals, a relation or a
+// difference fact). Trip m + 1 needs x + m * k + K <= y, so there are at
+// most floor((D - K) / k) + 1, none when D < K.
+fn sf_dif_iters(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
+    let best = SF_NONE;
+    let cpos = sf_find_kw(bs, S_CONTINUE);
+    let d = 0;
+    let t = cs;
+    let a = cs;
+    while t <= ce && t < MAX_TOK - 5 fuel MAX_TOK {
+        if t < ce && (sf_isp(t, P_LP) || sf_isp(t, P_LS)) {
+            if d >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            d = d + 1;
+        } else if t < ce && (sf_isp(t, P_RP) || sf_isp(t, P_RS)) {
+            if d == 0 {
+                fail_at(1, 0);
+            }
+            d = d - 1;
+        } else if t == ce || (d == 0 && sf_isp(t, P_ANDAND)) {
+            if t < a {
+                fail_at(1, 0);
+            }
+            let xt = SF_NONE;
+            let yt = SF_NONE;
+            let kk = 0;
+            let op = 0;
+            if t - a == 5 && sf_tk(a) == TK_IDENT && sf_isp(a + 1, P_MINUS) && sf_tk(a + 2) == TK_IDENT && (sf_isp(a + 3, P_GE) || sf_isp(a + 3, P_GT)) {
+                yt = a;
+                xt = a + 2;
+                op = sf_tv(a + 3);
+                kk = sf_kval(a + 4);
+            } else if t - a == 3 && sf_tk(a) == TK_IDENT && sf_tk(a + 2) == TK_IDENT {
+                if sf_isp(a + 1, P_LT) || sf_isp(a + 1, P_LE) {
+                    xt = a;
+                    yt = a + 2;
+                    op = sf_tv(a + 1);
+                } else if sf_isp(a + 1, P_GT) || sf_isp(a + 1, P_GE) {
+                    xt = a + 2;
+                    yt = a;
+                    op = sf_flip(sf_tv(a + 1));
+                }
+            }
+            if xt != SF_NONE && kk <= SF_ADDR_TOP {
+                let x = sf_ts(xt);
+                let y = sf_ts(yt);
+                let k = 0;
+                if x != y && sf_loc[x] == 1 && sf_loc[y] == 1 && sf_asg_in(y, bs, be) == 0 {
+                    k = sf_inc_ok(x, bs, be, 0);
+                    if cpos < be && sf_inc_at >= cpos {
+                        k = 0;
+                    }
+                }
+                if k != 0 {
+                    let dh = sf_dif_hi(y, x);
+                    let b = 0;
+                    if op == P_GE {
+                        if dh >= kk {
+                            b = sf_add64((dh - kk) / k, 1);
+                        }
+                    } else if op == P_GT {
+                        let k1 = kk + 1;
+                        if dh >= k1 {
+                            b = sf_add64((dh - k1) / k, 1);
+                        }
+                    } else if op == P_LT {
+                        if dh != 0 {
+                            b = (dh - 1) / k + 1;
+                        }
+                    } else {
+                        b = sf_add64(dh / k, 1);
+                    }
+                    best = sf_min(best, b);
+                }
+            }
+            a = t + 1;
+        }
+        t = t + 1;
+    }
+    return best;
+}
+
+// Keeps the head relations hb..sf_nhc a loop's body keeps: from the
+// head's state (its invariant intervals) with the live candidates and the
+// condition assumed, a quiet walk of the body must end with each again
+// (or not reach its end); a candidate it breaks is dropped and the walk
+// repeats. When the rest hold they are facts at the head (and after the
+// loop), with no assignment since: induction over the passes, as each
+// holds on entry (sf_hc_take). Only a loop outside any other invariant
+// walk, without continue and shorter than SF_INVT tokens gets one.
+fn sf_hc_fix(hb: u64, cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
+    return sf_hc_fix_d(ASM_MAX_DEPTH, hb, cs, ce, bs, be);
+}
+
+// sf_hc_fix with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn sf_hc_fix_d(dep: u64, hb: u64, cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    let he = sf_nhc;
+    if he <= hb || sf_invd >= SF_INVD || sf_csub(be, bs) >= SF_INVT || sf_has_kw(bs, be, S_CONTINUE) {
+        return 0;
+    }
+    let pass = 0;
+    while pass < 4 fuel 4 {
+        let rm0 = sf_nrl;
+        let m0 = sf_nlg;
+        let q = sf_quiet;
+        let ec = sf_ecost;
+        let lx = sf_lastx;
+        let ijn = sf_ijn;
+        let t0 = tp;
+        let h = hb;
+        while h < he fuel SF_HC {
+            if sf_hcl[h] != 0 {
+                sf_rel_add(sf_hcx[h], sf_hcy[h], 0);
+            }
+            h = h + 1;
+        }
+        sf_quiet = 1;
+        tp = cs;
+        sf_val(sf_expr(1));
+        sf_assume(cs, ce, 1);
+        tp = bs;
+        sf_invd = sf_invd + 1;
+        sf_block_d(dep - 1);
+        let c_invd = sf_invd;
+        if c_invd == 0 {
+            fail_at(1, 0);
+        }
+        sf_invd = c_invd - 1;
+        let ok = 1;
+        if sf_lastx == 0 {
+            h = hb;
+            while h < he fuel SF_HC {
+                if sf_hcl[h] != 0 {
+                    let x = sf_hcx[h];
+                    let y = sf_hcy[h];
+                    if x >= SYM_CAP || y >= SYM_CAP {
+                        fail_at(1, 0);
+                    }
+                    if sf_rel(x, y) == 0 && sf_vhi[x] > sf_vlo[y] {
+                        sf_hcl[h] = 0;
+                        ok = 0;
+                    }
+                }
+                h = h + 1;
+            }
+        }
+        sf_undo(m0);
+        sf_nrl = rm0;
+        sf_quiet = q;
+        sf_ecost = ec;
+        sf_lastx = lx;
+        sf_ijn = ijn;
+        tp = t0;
+        if ok {
+            sf_hc_put(hb);
+            return 1;
+        }
+        pass = pass + 1;
+    }
+    return 0;
+}
+
+// The live head relations hb..sf_nhc as facts on the locals' current
+// versions.
+@total fn sf_hc_put(hb: u64) -> u64 {
+    let h = hb;
+    while h < sf_nhc fuel SF_HC {
+        if sf_hcl[h] != 0 {
+            sf_rel_add(sf_hcx[h], sf_hcy[h], 0);
+        }
+        h = h + 1;
+    }
+    return 0;
+}
+
 // After "while": cond "fuel" (number | const) block.
 fn sf_while() -> u64 {
     return sf_while_d(ASM_MAX_DEPTH);
@@ -8413,6 +8849,12 @@ fn sf_while() -> u64 {
     let obkb = sf_bkb;
     let obkk = sf_bkk;
     sf_bkk = 0;
+    // Head relations and the trip bound by differences, both from the
+    // state on entry (the join's quiet walks below move the body's
+    // locals to new versions).
+    let hb = sf_nhc;
+    sf_hc_take(cs, ce, bs, be);
+    let dit = sf_dif_iters(cs, ce, bs, be);
     let b = sf_ijn;
     let kj = 0;
     if sf_quiet == 0 || sf_pwalk != 0 {
@@ -8497,6 +8939,7 @@ fn sf_while() -> u64 {
     sf_nwx = w0;
     sf_ij_put(b, kj);
     sf_ijn = b;
+    let hk = sf_hc_fix_d(dep - 1, hb, cs, ce, bs, be);
     // The locals the body assigns, for the join of its breaks' states.
     let kb = 0;
     if sf_has_kw(bs, be, S_BREAK) {
@@ -8513,7 +8956,7 @@ fn sf_while() -> u64 {
         fail_at(1, 0);
     }
     tp = c_tp + 1;
-    let it = sf_iters(cs, ce, bs, be, wb, wn);
+    let it = sf_min(sf_iters(cs, ce, bs, be, wb, wn), dit);
     sf_wlon = wb;
     sf_sitek(it <= fv, line, 14);
     // Proven on every real walk (the loop runs at most fv times): gen.tl
@@ -8536,6 +8979,12 @@ fn sf_while() -> u64 {
     sf_undo(m);
     sf_nrl = rm;
     sf_gh_span(cs, be);
+    // The head's state again (the body's versions moved on): its kept
+    // relations hold here too.
+    if hk {
+        sf_hc_put(hb);
+    }
+    sf_nhc = hb;
     if sf_has_kw(bs, be, S_BREAK) == 0 {
         sf_assume(cs, ce, 0);
     } else {

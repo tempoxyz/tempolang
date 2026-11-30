@@ -60,7 +60,7 @@ fn rpc_block_json(full: u64) -> u64 {
     while i < no fuel 65536 {
         enc_init();
         enc_field(DEC_DEP, wadd(pool_v(om), i));
-        keccak256(wb, wp, bufaddr(rbj_h));
+        keccak256_raw(wb, wp, bufaddr(rbj_h));
         rj_hex(rbj_h, 32);
         i = i + 1;
     }

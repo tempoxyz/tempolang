@@ -2666,7 +2666,7 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
         i = i + 1;
     }
     w_to_be(b, 21, salt);
-    keccak256(init, n, b + 53);
+    keccak256_raw(init, n, b + 53);
     w_keccak(d, b, 0, 85);
     w_st(d, 2, w_ld(d, 2) & 0xffffffff);
     w_st(d, 3, 0);

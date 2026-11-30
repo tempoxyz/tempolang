@@ -489,7 +489,7 @@ fn keccak_final(rem: u64, pad: u64) -> u64 {
     return 0;
 }
 
-@trusted("absorbs len bytes of caller memory at addr; the tail below KECCAK_RATE bytes goes to kblk") fn keccak_sponge_mem(addr: u64, len: u64, pad: u64) -> u64 {
+@span(addr, len) @pre(pad <= 255) fn keccak_sponge_mem(addr: u64, len: u64, pad: u64) -> u64 {
     if k_jit_avx != 0 && k_use_ref == 0 {
         if k_ready == 0 {
             keccak_init();
@@ -521,10 +521,12 @@ fn keccak_final(rem: u64, pad: u64) -> u64 {
         keccak_permute();
         pos = pos + KECCAK_RATE;
     }
+    // the tail, len - pos < KECCAK_RATE bytes
     let rem = len - pos;
     let i = 0;
-    while i < rem fuel KECCAK_RATE {
-        kblk[i] = load8(addr + pos + i);
+    while pos < len fuel KECCAK_RATE {
+        kblk[i] = load8(addr + pos);
+        pos = pos + 1;
         i = i + 1;
     }
     return keccak_final(rem, pad);
@@ -561,7 +563,7 @@ fn keccak_final(rem: u64, pad: u64) -> u64 {
     return keccak_final(rem, pad);
 }
 
-fn keccak256_mem(addr: u64, len: u64) -> u64 {
+@span(addr, len) fn keccak256_mem(addr: u64, len: u64) -> u64 {
     return keccak_sponge_mem(addr, len, 0x01);
 }
 
@@ -576,7 +578,7 @@ fn keccak256_buf(off: u64, len: u64) -> u64 {
 // most of their time in keccak_reset's 200 byte stores, keccak_final's
 // byte-wise word assembly and the byte-wise squeeze. Leaves kout/kh as they
 // were (callers wanting them use keccak256_mem). src may equal dst.
-@trusted("hashes n bytes at src into the 32 bytes at dst; raw sponge state in its own buffers") fn keccak256(src: u64, n: u64, dst: u64) -> u64 {
+@span(src, n, dst, 32) fn keccak256(src: u64, n: u64, dst: u64) -> u64 {
     if k_ready == 0 {
         keccak_init();
     }
@@ -611,22 +613,23 @@ fn keccak256_buf(off: u64, len: u64) -> u64 {
         keccak_permute();
         off = off + KECCAK_RATE;
     }
-    // last partial block: whole words, then word w's bytes little-endian,
-    // then the 0x01 .. 0x80 padding xored in as words
-    let rem = n - off;
-    let w = rem / 8;
+    // last partial block (n - off < 136): whole words, then the last
+    // word's bytes little-endian, then the 0x01 .. 0x80 padding xored in
+    // as words
     i = 0;
-    while i < w fuel 17 {
-        kst[i] = kst[i] ^ load64(src + off + 8 * i);
+    while n - off >= 8 fuel 16 {
+        kst[i] = kst[i] ^ load64(src + off);
+        off = off + 8;
         i = i + 1;
     }
     let t = 0;
-    let j = rem;
-    while j > 8 * w fuel 8 {
-        j = j - 1;
-        t = (t << 8) | load8(src + off + j);
+    let sh = 0;
+    while off < n fuel 7 {
+        t = t | (load8(src + off) << sh);
+        off = off + 1;
+        sh = sh + 8;
     }
-    kst[w] = kst[w] ^ t ^ (1 << (8 * (rem - 8 * w)));
+    kst[i] = kst[i] ^ t ^ (1 << sh);
     kst[16] = kst[16] ^ 0x8000000000000000;
     keccak_permute();
     store64(dst, kst[0]);
@@ -636,6 +639,20 @@ fn keccak256_buf(off: u64, len: u64) -> u64 {
     return 0;
 }
 
-fn sha3_256_mem(addr: u64, len: u64) -> u64 {
+// keccak256 for the call sites whose checks do not prove its spans yet:
+// each call of it is one counted escape (docs/ARCHITECTURE.md, Difference
+// facts and head relations), to become a keccak256 call once its caller
+// proves src has n bytes and dst 32.
+@trusted("callers pass src with n bytes and dst with 32 bytes, which the checks at its call sites do not prove yet") fn keccak256_raw(src: u64, n: u64, dst: u64) -> u64 {
+    return keccak256(src, n, dst);
+}
+
+// keccak_sponge_mem for the call sites whose checks do not prove its span
+// yet, as keccak256_raw.
+@trusted("callers pass addr with len bytes, which the checks at its call sites do not prove yet; pad is 0x01 or 0x06") fn keccak_sponge_raw(addr: u64, len: u64, pad: u64) -> u64 {
+    return keccak_sponge_mem(addr, len, pad & 255);
+}
+
+@span(addr, len) fn sha3_256_mem(addr: u64, len: u64) -> u64 {
     return keccak_sponge_mem(addr, len, 0x06);
 }

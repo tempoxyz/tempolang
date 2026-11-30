@@ -735,5 +735,5 @@ fn rx_tempo_fields(s: u64) -> u64 {
 @grant(decode) fn rpc_tx_hash(t: u64, out32: u64) -> u64 {
     enc_init();
     enc_tx_2718(t);
-    return keccak256(wb, wp, out32);
+    return keccak256_raw(wb, wp, out32);
 }

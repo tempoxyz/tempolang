@@ -474,7 +474,7 @@ fn mp_add(p: u64, n: u64) -> u64 {
     if mp_hh_pre != 0 {
         mem_copy(hh, mp_hh_pre, 32);
     } else {
-        keccak256(p, n, hh);
+        keccak256_raw(p, n, hh);
     }
     if mp_was_included(hh) == 1 {
         mp_n_inc = wadd(mp_n_inc, 1);

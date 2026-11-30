@@ -166,7 +166,6 @@ src-tl/crypto/ctx86.tl	cx_argv1	argv	crypto
 src-tl/crypto/drivers/bls_bench.tl	bb_argv	argv	crypto
 src-tl/crypto/drivers/keccak_many.tl	km_guard	syscall	crypto
 src-tl/crypto/hooks.tl	srq_flush	region_param	crypto
-src-tl/crypto/hooks.tl	sha256	call_unchecked	crypto
 src-tl/crypto/jit_map.tl	jm_env_read	syscall	crypto
 src-tl/crypto/jit_map.tl	jm_open_line	syscall	crypto
 src-tl/crypto/jit_map.tl	jm_nb	region_param	crypto
@@ -175,12 +174,9 @@ src-tl/crypto/keccak.tl	keccak256_jit	jit_cpu	crypto
 src-tl/crypto/keccak.tl	keccak_jit_sponge	jit_cpu	crypto
 src-tl/crypto/keccak.tl	keccak256_many	region_param	crypto
 src-tl/crypto/keccak.tl	keccak8_group	region_global	crypto
-src-tl/crypto/keccak.tl	keccak_sponge_mem	region_param	crypto
 src-tl/crypto/keccak.tl	keccak_sponge_buf	region_global	crypto
-src-tl/crypto/keccak.tl	keccak256	region_param	crypto
-src-tl/crypto/keccak_jit.tl	kj_state	region_global	crypto
-src-tl/crypto/keccak_jit.tl	kj_ctl	region_global	crypto
-src-tl/crypto/keccak_jit.tl	kj8_ctl	region_global	crypto
+src-tl/crypto/keccak.tl	keccak256_raw	region_param	crypto
+src-tl/crypto/keccak.tl	keccak_sponge_raw	region_param	crypto
 src-tl/crypto/keccak_stream.tl	kx_new	arena_alloc	crypto
 src-tl/crypto/secp256k1.tl	ct_sk_mulraw	crypto_core	crypto
 src-tl/crypto/secp256k1.tl	ct_sk_foldn	crypto_core	crypto
@@ -217,7 +213,6 @@ src-tl/crypto/secp256k1_ecdh.tl	ct_ecdh_load_pt	region_param	crypto
 src-tl/crypto/secp256k1_jit.tl	kj_word	region_global	crypto
 src-tl/crypto/secp256k1_jit.tl	kj_cpuid	jit_cpu	crypto
 src-tl/crypto/secp256k1_jit.tl	kv_env_open	syscall	crypto
-src-tl/crypto/sha256.tl	sha256_copy	byte_loop	crypto
 src-tl/crypto/sha256.tl	sha256_blocks	jit_cpu	crypto
 src-tl/crypto/sha256.tl	sha256_update	byte_loop	crypto
 src-tl/crypto/sha256.tl	sha256_final	byte_loop	crypto

@@ -34,7 +34,7 @@ fn er_init() -> u64 {
         if acct_live(i) {
             w_to_be(b, 0, acct_addr(i));
             w_to_be(b, 32, acct_balance(i));
-            keccak256(acct_code(i), acct_code_len(i), wadd(b, 64));
+            keccak256_raw(acct_code(i), acct_code_len(i), wadd(b, 64));
             er_sr_account(wadd(b, 12), acct_nonce(i), wadd(b, 32), wadd(b, 64));
             let e = 0;
             while e < en fuel SX_MAXS {

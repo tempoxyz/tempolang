@@ -1763,7 +1763,7 @@ fn pr_usd(tok20: u64) -> u64 {
     // (from T3) max | period << 128 | period_end << 192
     mem_copy(pr_xbuf, snd, 20);
     mem_copy(pr_xbuf + 20, kid, 20);
-    keccak256(pr_xbuf, 40, bufaddr(pr_k));
+    keccak256_raw(pr_xbuf, 40, bufaddr(pr_k));
     hd_map(bufaddr(pr_k), bufaddr(pr_k), 32, HD_KC_LIMITS);
     hd_map2(bufaddr(pr_k), bufaddr(pr_tok), 20, bufaddr(pr_k));
     if tp_if_sload(hd_akc(), bufaddr(pr_k), bufaddr(pr_v)) != IF_OK {

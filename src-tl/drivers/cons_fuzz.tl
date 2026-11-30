@@ -436,7 +436,7 @@ fn cf_chain(n: u64) -> u64 {
         q = q + txl;
         cf_bbuf[off + q] = 192;
         q = q + 1;
-        keccak256(mem_at(bufaddr(cf_bbuf), CF_BBN, off + hs), ol + wl, cf_dig(h));
+        keccak256_raw(mem_at(bufaddr(cf_bbuf), CF_BBN, off + hs), ol + wl, cf_dig(h));
         cf_boff[h] = off;
         cf_blen[h] = q;
         let bq = q;

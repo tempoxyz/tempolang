@@ -168,7 +168,7 @@ fn ap_dump() -> u64 {
         ap_pk[np & 63] = best;
         np = np + 1;
         let r = 5 * (best & 8191);
-        keccak256_mem(ap_k[best & 8191], ap_v[r]);
+        keccak_sponge_raw(ap_k[best & 8191], ap_v[r], 0x01);
         let j = 0;
         while j < 64 fuel 64 {
             let h = (kout[j / 2] >> (4 - 4 * (j % 2))) & 15;
