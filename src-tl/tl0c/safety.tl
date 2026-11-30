@@ -140,6 +140,9 @@ const SF_PM = 65536;
 const SF_PMSV = 262144;
 const SF_VIO = 4096;
 const SF_FN = 65536;
+// sf_pv_taint's rounds: each but the last sets one of two bits of a
+// function or the span global flag.
+const SF_PV_ROUNDS = SF_FN + SF_FN + 2;
 const SF_GB = 65536;
 const SF_DFS_FUEL = 1114112;
 const SFK_VAL = 0;
@@ -459,6 +462,16 @@ var sf_pvtr: [u8; SF_FN];
 // under a caller in sf_pvtr those calls count as unproven (sf_pv_taint).
 var sf_pvpr: [u8; MAX_TOK];
 var sf_pvsl: [u8; MAX_TOK];
+// Per function (sf_pv_taint): its region facts may rest on a contract
+// nothing backs on every call, whatever its callers prove (sf_pvta, a
+// subset of sf_pvtr); a real walk's call of a function that gives results
+// a region did not prove one of that callee's region contracts (sf_pvua);
+// it assigns a span global a call's result (sf_pvga); a span global is
+// assigned its result (sf_pvgf).
+var sf_pvta: [u8; SF_FN];
+var sf_pvua: [u8; SF_FN];
+var sf_pvga: [u8; SF_FN];
+var sf_pvgf: [u8; SF_FN];
 var sf_pvrg: [u8; MAX_TOK];
 var sf_npvr: u64;
 var sf_npvc: u64;
@@ -3799,12 +3812,18 @@ fn sf_alloc_report() -> u64 {
     return 0;
 }
 
-// The same for one of j's region contracts.
+// The same for one of j's region contracts. Where j gives results a
+// region, the region sf_cur's walk gave this call's result rests on that
+// contract too (sf_pvua).
 @total fn sf_pv_ur(j: u64, ok: u64) -> u64 {
     if sf_quiet || sf_infer || ok || j >= SF_FN {
         return 0;
     }
     sf_pvur[j] = 1;
+    let c = sf_cur;
+    if c < SF_FN && sf_pv_rret(j) {
+        sf_pvua[c] = 1;
+    }
     return 0;
 }
 
@@ -3894,13 +3913,15 @@ fn sf_alloc_report() -> u64 {
     return (sf_attr[sf_fs(i)] & SF_A_PRE) != 0 && sf_pvub[i] != 0;
 }
 
-// Function i has a region contract: a @span, or a requirement on one of
-// its parameters (bytes mapped, room for an addend).
+// Function i has a region contract on its parameters, one its callers
+// prove: a @span of a parameter, or a requirement on one (bytes mapped,
+// room for an addend), or sites proved by one (rg_nd). A @span(return,
+// ...) alone is not one: i proves it, and assumes nothing of its callers.
 @total fn sf_pv_rgc(i: u64) -> u64 {
     if i >= SF_FN {
         fail_at(1, 0);
     }
-    if rg_spn[sf_fs(i)] != 0 || rg_nd[i] != 0 {
+    if rg_nd[i] != 0 {
         return 1;
     }
     let k = 0;
@@ -3913,6 +3934,25 @@ fn sf_alloc_report() -> u64 {
             return 1;
         }
         k = k + 1;
+    }
+    // Its @span's pairs, as rg_span_call walks them.
+    let t = rg_spn[sf_fs(i)];
+    if t == 0 {
+        return 0;
+    }
+    let e = sf_match(t - 1);
+    let g = 0;
+    while g < MAX_TOK && t < MAX_TOK && t + 2 < e fuel MAX_TOK {
+        g = g + 1;
+        if sf_iskw(t, S_RETURN) == 0 {
+            return 1;
+        }
+        rg_slen(i, t + 2);
+        let st = 4;
+        if rg_sw == 3 {
+            st = 6;
+        }
+        t = t + st;
     }
     return 0;
 }
@@ -4167,37 +4207,91 @@ fn sf_gd_call(j: u64, base: u64, na: u64, nt: u64) -> u64 {
     return 0;
 }
 
+// The span global assignments (rg_gspans: "g = F(...);" with F's
+// @span(return, ...), "g = 0;", "g = h;" or an mmap or arena_alloc of
+// constants): per function, whether its body assigns a span global a user
+// function's result (sf_pvga), and per function, whether its result is so
+// assigned (sf_pvgf). The other forms rest on no function's facts.
+fn sf_pv_gsa() -> u64 {
+    let i = 0;
+    while i < n_fl fuel SF_FN {
+        let t = sf_bs[i];
+        let e = sf_be[i];
+        while t <= e && t < MAX_TOK fuel MAX_TOK {
+            if t > 0 && t + 3 < MAX_TOK && sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && !sf_iskw(t - 1, S_LET) && sf_tk(t + 2) == TK_IDENT && sf_isp(t + 3, P_LP) {
+                let s = sf_ts(t);
+                let f = sf_ts(t + 2);
+                if s >= SYM_CAP || f >= SYM_CAP {
+                    fail_at(1, 0);
+                }
+                if rg_gsp[s] != 0 && sf_fi[f] != 0 {
+                    sf_pvga[i] = 1;
+                    sf_pvgf[sf_fn_of(f)] = 1;
+                }
+            }
+            t = t + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // The functions whose region facts may rest on a contract nothing backs
 // (sf_pvtr). Every call is direct (tl0 has no function values), so a
 // fact a walk assumed holds when every call proved it. A @pre some call
 // did not prove is checked on entry (sf_pv_ck), so it holds wherever a
 // walk assumed it, and so does every interval, relation and summary
-// derived from it. A region contract cannot be checked so: a function
-// some call of which did not prove one has region facts nothing backs,
-// and so does, to a fixed point, a callee of a marked function with a
-// region contract (the marked caller's region facts proved it there), a
-// caller of a marked function that gives results a region, and, once a
-// marked function gives results a region (a span global may be assigned
-// one), every function that used a span global's span.
+// derived from it. A region contract cannot be checked so. Two marks, to
+// a fixed point: sf_pvtr, some call of the function may break its region
+// facts (code generation keeps their traps), and sf_pvta (within
+// sf_pvtr), every call may, because they rest on something besides the
+// function's own parameter contracts. A function not in sf_pvta has
+// sound region facts on every call that proved its parameter contracts
+// by sound facts; one not in sf_pvtr has them on every call.
+//  1. A function some call of which did not prove one of its region
+//     contracts is in sf_pvtr (sf_pvur).
+//  2. A function whose own call of a function that gives results a
+//     region did not prove that callee's contract is in sf_pvta
+//     (sf_pvua): the result's region rests on nothing, whoever calls.
+//  3. A callee of a function in sf_pvtr with a contract on its
+//     parameters (sf_pv_rgc) is in sf_pvtr: the caller's region facts
+//     proved it there. A callee whose only region contract is its
+//     @span(return, ...) assumes nothing its callers prove.
+//  4. A caller of a function in sf_pvta that gives results a region is in
+//     sf_pvta. A callee only in sf_pvtr gives a sound region to a caller
+//     that proved its contracts (else rule 2) by sound facts (else the
+//     caller is in sf_pvtr, and that call's region rests on the caller's
+//     own facts, which its own marks cover).
+//  5. Span globals (rg_gspans) hold a sound region unless some assignment
+//     "g = F(...)" stored an unsound one: its function in sf_pvtr (its
+//     proof of F's contracts, or a call of F that proved none, rule 2), or
+//     F in sf_pvta. Once one may have, every function that used a span
+//     global's span is in sf_pvta.
 fn sf_pv_taint() -> u64 {
+    sf_pv_gsa();
     let i = 0;
     while i < n_fl fuel SF_FN {
         sf_pvtr[i] = sf_pvur[i];
+        sf_pvta[i] = sf_pvua[i];
+        if sf_pvua[i] {
+            sf_pvtr[i] = 1;
+        }
         i = i + 1;
     }
     let gs = 0;
     let ch = 1;
     let r = 0;
-    while ch && r < SF_FN fuel SF_FN {
+    while ch && r < SF_PV_ROUNDS fuel SF_PV_ROUNDS {
         ch = 0;
         i = 0;
         while i < n_fl fuel SF_FN {
-            if sf_pvtr[i] == 0 && gs && sf_pvgs[i] {
-                sf_pvtr[i] = 1;
+            if gs == 0 && ((sf_pvga[i] && sf_pvtr[i]) || (sf_pvgf[i] && sf_pvta[i])) {
+                gs = 1;
                 ch = 1;
             }
-            if sf_pvtr[i] && gs == 0 && sf_pv_rret(i) {
-                gs = 1;
+            if sf_pvta[i] == 0 && gs && sf_pvgs[i] {
+                sf_pvta[i] = 1;
+                sf_pvtr[i] = 1;
                 ch = 1;
             }
             let e0 = sf_ef[i];
@@ -4219,7 +4313,8 @@ fn sf_pv_taint() -> u64 {
                     sf_pvtr[j] = 1;
                     ch = 1;
                 }
-                if sf_pvtr[j] && sf_pvtr[i] == 0 && sf_pv_rret(j) {
+                if sf_pvta[j] && sf_pvta[i] == 0 && sf_pv_rret(j) {
+                    sf_pvta[i] = 1;
                     sf_pvtr[i] = 1;
                     ch = 1;
                 }
