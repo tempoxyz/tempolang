@@ -22,7 +22,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc, xe_x4),
 #              val_full (and par), sync_bench, fin_follow, conc (the
@@ -1454,6 +1454,17 @@ fi
 if [ -f tests/xe/vfy.sh ] && grp xe && want xe_vfy; then
   if bash tests/xe/vfy.sh > "$T/xe_vfy.log" 2>&1; then ok "xe_vfy ($(tail -n 1 "$T/xe_vfy.log" | cut -c1-200))"; else bad xe_vfy "$(grep FAIL "$T/xe_vfy.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_vfy
+fi
+
+# Transactions over the hot shape's 512-byte cell (tests/xe/raw.sh: 600 B,
+# 1.1 KB deployments, 3 KB and 40 KB calldata, P256 and WebAuthn 0x76, each
+# included and the chain imported by the full validator, in four arms: xe's
+# intake with admission's process, with TL_XE=3, with admission in the
+# consensus process, and the v0 feed; none left unproposable).
+if [ -f tests/xe/raw.sh ] && grp xe && want xe_raw; then
+  if bash tests/xe/raw.sh > "$T/xe_raw.log" 2>&1; then ok "xe_raw ($(tail -n 1 "$T/xe_raw.log" | cut -c1-200))"; else bad xe_raw "$(grep FAIL "$T/xe_raw.log" | head -n 3 | tr '
+' ' ' | cut -c1-300)"; fi
+  took xe_raw
 fi
 
 # xe on every validator of a four-validator network (tests/xe/multi.sh:
