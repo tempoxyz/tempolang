@@ -224,7 +224,7 @@ mechanism, not per-function proofs.
 |---|---|---|---|---|---|
 | region_global | a global pointer is 0 or a block, mapping or shared region of known size made once; the index is checked or masked | 440 | 19 | 0 | span globals (tl0c/region.tl rg_gspans) widened: any @span(return, n) allocator, constant-expression sizes, returns after a halt never reached, regions carved from one mapping (xm_at), pointer tables, (pointer, length) global pairs |
 | region_param | a pointer parameter or call result has the bytes the caller promises | 89 | 12 | 0 | the promise as a declared @span / @span(return) the checker proves at every call |
-| call_unchecked | a wrapper over code that was not checked yet | 119 | 5 | 0 | none needed once the callee checks: the wrapper's own sites prove |
+| call_unchecked | a wrapper over code that was not checked yet | 119 | 4 | 0 | none needed once the callee checks: the wrapper's own sites prove |
 | hook | a seam the node or a driver defines (several definitions) | 42 | 0 | 0 | each definition checked in the build that links it |
 | arena_alloc | an allocator wrapper returns a span of the arena or a mapping | 43 | 3 | 0 | arena_alloc / rt_alloc / mmap results as spans of their size argument, sums included |
 | other | the rest (a gas product the caller bounds, a halting helper) | 4 | 0 | 0 | per case |
@@ -234,7 +234,7 @@ mechanism, not per-function proofs.
 | futex_atomic | a futex word or atomic protocol | 0 | 0 | 2 | a typed atomic cell intrinsic |
 | crypto_core | limb and accumulator bounds the interval prover does not keep | 0 | 18 | 0 | crypto lane |
 | byte_loop | hot byte or word loops over caller buffers | 0 | 17 | 0 | crypto lane |
-| all | | 736 | 132 | 241 | |
+| all | | 736 | 131 | 241 | |
 
 Lanes: "regions" is this lane (types: trusted base), the region, ownership
 and "other" classes outside crypto/; "crypto" is "trusted: crypto cores and

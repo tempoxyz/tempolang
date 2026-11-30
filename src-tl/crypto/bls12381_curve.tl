@@ -24,7 +24,7 @@ fn ct_g2_mulb3(d: u64, a: u64) -> u64 {
     return 0;
 }
 
-@trusted("calls bj_init, the run-once JIT emitter")
+@total
 fn curve_init() -> u64 {
     bj_init();
     ct_fp_copy(S_ZERO2, S_ZERO);
