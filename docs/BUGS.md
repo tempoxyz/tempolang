@@ -390,7 +390,10 @@ seals its selection without executing it: 112), bugrev/xe_block_unfinalized
 bugrev/xw_take_after_end (a shard's entries taken into a range already
 closed, landing under the next block: 123) and bugrev/xw_se_set_owner_store
 (a shard-side entry write that also moves the leader's range start, outside
-its empty @modifies frame: 131). tests/xe/run.sh's node
+its empty @modifies frame: 131), and bugrev/xe_seen_fix_stale_wo (the
+kernel's seen-table fix started from the write-set offset before the
+transaction instead of xe_tx's answer: 115, since xe_seen_fix takes an
+XeTxWo only xe_tx makes). tests/xe/run.sh's node
 differential catches the run-time side: a chain that differs from the full
 node's, a kernel that runs no transaction, or proposals over twice the full
 node's time.

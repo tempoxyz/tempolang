@@ -1,0 +1,13 @@
+# xe's kernel (src-tl/xe/xe_kern.tl xe_batch): put back a seen-table fix
+# that starts from the write-set offset before the transaction instead of
+# xe_tx's answer, so after a probe past XE_SK cells (XM_SPEND) the deferred
+# shift or the rerun's result would overwrite the run's writes from the old
+# offset. xe_tx's answer is an XeTxWo (unit XeTxWo = xe_tx) and xe_seen_fix
+# takes one, so any other value there (the offset before the run) is 115.
+class=out-of-order-state
+fix="planted (xe_kern.tl: unit XeTxWo)"
+file=xe/xe_kern.tl
+edit='s/res \+ XE_RES \* i, w, w0, o\);/res + XE_RES * i, w, w0, w0);/'
+build=validator_xe
+expect=115
+at='xe_seen_fix\(m, slab \+ XR_SZ \* q, res \+ XE_RES \* i, w, w0, w0\);'

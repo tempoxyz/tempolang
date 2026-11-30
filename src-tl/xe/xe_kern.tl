@@ -762,7 +762,13 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 // xe_seen_kdel at XE_SKD. A probe past them is xe_tx1's (off this budget).
 // The insert usually skips xe_seen_kput's probe: the new hash's lookup
 // already found the empty cell it goes to (xe_seen_near).
-@refines(rx_ref_tx, rx_abs) @insns(9350) @halts("unreviewed") @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
+// xe_tx's answer, the write-set offset past its writes, is an XeTxWo: only
+// xe_tx makes one (115), and the seen table's off path xe_seen_fix, which
+// finishes what xe_tx's capped probes left (XM_SPEND) and may run it again,
+// takes one, so the fix always starts from the offset of the run it
+// finishes, never the offset before it.
+unit XeTxWo = xe_tx;
+@refines(rx_ref_tx, rx_abs) @insns(9350) @halts("unreviewed") @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx(m: u64, r: u64, res: u64, w: u64, wo: u64) -> XeTxWo {
     let mi = m + XE_MISC;
     let parts = load64(mi + XM_PARTS);
     let a0 = load64(r + XR_IDX);
@@ -1127,7 +1133,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 // which nothing caps (hashes ground to one home build them; the hot
 // probes' comment puts a probe past XE_SK cells at about one transaction
 // in 3.6 million), so xe_tx1's and xe_batch's budgets count it 0.
-@event("probe overflow: counted, not budgeted") @halts("unreviewed") @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_seen_fix(m: u64, r: u64, res: u64, w: u64, wo: u64, o: u64) -> u64 {
+@event("probe overflow: counted, not budgeted") @halts("unreviewed") @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_seen_fix(m: u64, r: u64, res: u64, w: u64, wo: u64, o: XeTxWo) -> u64 {
     let mi = m + XE_MISC;
     store64(mi + XM_SRUN, wadd(load64(mi + XM_SRUN), 1));
     let wn = o;
@@ -1291,9 +1297,10 @@ const XE_PFR_K = 1;
             return wo;
         }
         let w0 = wo;
-        wo = xe_tx(m, slab + XR_SZ * q, res + XE_RES * i, w, w0);
+        let o = xe_tx(m, slab + XR_SZ * q, res + XE_RES * i, w, w0);
+        wo = o;
         if load64(m + XE_MISC + XM_SPEND) != 0 {
-            wo = xe_seen_fix(m, slab + XR_SZ * q, res + XE_RES * i, w, w0, wo);
+            wo = xe_seen_fix(m, slab + XR_SZ * q, res + XE_RES * i, w, w0, o);
         }
         k = k + 1;
     }

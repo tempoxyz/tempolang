@@ -91,6 +91,7 @@ src-tl/xe/xe_pipe.tl xe_seal_block xe
 src-tl/xe/xe_pipe.tl xe_fin_keep xe
 src-tl/xe/xe_st.tl xw_begin xe
 src-tl/xe/xe_st.tl xw_end xe
+src-tl/xe/xe_kern.tl xe_seen_fix xe
 # consensus: peer blocks, certificates, our votes
 src-tl/net/resolver.tl rv_body_ok consensus
 src-tl/net/resolver.tl rv_take consensus
