@@ -106,6 +106,7 @@ var d3r_m4: [u8; 8] = " repins=";
 var d3r_m5: [u8; 8] = " waits=";
 var d3r_m6: [u8; 8] = " lagged=";
 var d3r_m7: [u8; 8] = " ahead=";
+var d3r_m8: [u8; 16] = " pinwait_ms=";
 // Admission's batched reads ahead (node/state_disk3_pfb.tl d3pf_admit_list,
 // d3r_batch_fill): keys whose answers went into the epoch's cache, and
 // batches whose answers did not (the miss rule failed for the batch).
@@ -237,10 +238,11 @@ fn d3r_pin() -> u64 {
     return ev;
 }
 
-// "state_disk3: rd lag= pins= reads= misses= repins= waits= lagged=" (the
-// mempool process's own line, every 262144 pins: waits are pins that
-// waited for the stager, lagged the misses a view behind the pinned epoch
-// answered).
+// "state_disk3: rd lag= pins= reads= misses= repins= waits= lagged=
+// ahead= pinwait_ms=" (the mempool process's own line, every 262144 pins:
+// waits are pins that waited for the stager, lagged the misses a view
+// behind the pinned epoch answered, pinwait_ms the ms those waits took,
+// node/state_disk3_stx.tl d3x_pin_wait).
 fn d3r_line() -> u64 {
     d3_say(bufaddr(d3r_m), 24);
     put_num(d3r_lag);
@@ -258,6 +260,8 @@ fn d3r_line() -> u64 {
     put_num(d3r_n_lag);
     d3_say(bufaddr(d3r_m7), 8);
     put_num(d3r_n_bfill);
+    d3_say(bufaddr(d3r_m8), 16);
+    put_num(d3x_pwns / 1000000);
     put(10);
     return flush();
 }
