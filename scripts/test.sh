@@ -1203,6 +1203,17 @@ if [ -f tests/xe/fe.sh ] && grp xe && want xe_fe; then
   took xe_fe
 fi
 
+# The intake's refinement check (tests/xe/refck_xein.sh: src-tl/tests/
+# refck_xein.tl over the STATE_FILES=xe validator's own source, a list a
+# NAME.files cannot give; its runs are src-tl/tests/refck_xein.run, and
+# refck_xein.heavy with TL_HEAVY=1): the facts the workers stage with, the
+# staged, ring and pooled records and admission's verdicts against the
+# node's view of each transaction at its head, exhaustive to depth 7.
+if [ -f tests/xe/refck_xein.sh ] && { grp xe || grp drivers; } && want refck_xein; then
+  if TL0C="$TL0C" sh tests/xe/refck_xein.sh > "$T/refck_xein.log" 2>&1; then ok "refck_xein ($(grep -c '^ok ' "$T/refck_xein.log") runs)"; else bad refck_xein "$(grep '^FAIL' "$T/refck_xein.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took refck_xein
+fi
+
 # General-tier footprints (tests/xe/fp.sh: admission's footprint slots
 # against imp_fp_call, the leader's interning into the key table, the slot
 # accounting, and canaries).
