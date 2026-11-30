@@ -1,7 +1,7 @@
 // r3_dst.tl: the r3 root engine (store/r3.tl) against store/mpt_mem.tl's
 // root of a model, from scratch, every block.
 //
-//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [WS]]]]]
+//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [WS [WRAP]]]]]]
 //
 // A random base state (accounts, some with large storage; keys random or
 // clustered under long shared prefixes, down to the last nibble, so tries
@@ -45,6 +45,11 @@
 // drops each range's last entry per worker. WS 4: as WS 1 with one carried
 // nibble wrong (the third range's first carried entry): r3 must stop with
 // R3_E_WS (r3_root's error: exit 3, the error printed as w0_hashes=14).
+// WRAP 1: a smaller base, and groups of leaves hot in one close and written
+// again 255, 256, 257, 511 and 512 closes later (d_wround below), so a
+// leaf's 8-bit close number has come round; run 600 blocks or more. CANARY
+// 22 (store/r3.tl: a leaf's count goes on from its close number alone) must
+// fail. Prints " whot= wgap=" (the groups' hot closes and closes GAP later).
 
 const DA = 1024;          // accounts
 const DS = 262144;        // slot entries
@@ -431,6 +436,147 @@ fn d_wr() -> u64 {
 @total fn d_put_acct(a: u64) -> u64 {
     r3_acct(r3_prod(0), d_k(a), d_an[a % DA], d_bal(a), d_code(a), d_cc(a));
     d_touch(0, a, d_k(a));
+    return 0;
+}
+
+// ---- WRAP 1: a leaf's 8-bit close number comes round (store/r3.tl
+// r3_heat, R3_H_HL) ----
+//
+// Ten groups of three slot leaves (in two accounts of the base, one with
+// random keys, one with keys under a 20-nibble shared prefix) and, in the
+// even groups, one account's leaf: group g is hot in close s = g + 1 (each
+// leaf written twice, the two rounds apart in the block with random
+// operations before, between and after them), then written again GAP
+// closes later (once in even groups, twice in odd ones), GAP 255, 256,
+// 257, 511 or 512 by g / 2, and the cycle repeats every GAP + 3 + g / 2
+// closes. The random operations leave these accounts alone, so nothing
+// else writes the leaves in between: at GAP 256 and 512 a leaf's close
+// number in its header equals the close's again.
+const DWG = 10;
+var d_wrap: u64;            // WRAP
+var d_hot: [u64; 1024];     // 1: an account the random operations leave alone
+var d_wgs: [u64; 30];       // group g's slot entries, g * 3 + i
+var d_wga: [u64; 10];       // group g's account (DNONE: none)
+var d_wnh: u64;             // groups' hot closes
+var d_wnr: u64;             // groups' closes GAP later
+
+@total fn d_wgap(g: u64) -> u64 {
+    let k = (g / 2) % 5;
+    if k == 0 {
+        return 255;
+    }
+    if k == 1 {
+        return 256;
+    }
+    if k == 2 {
+        return 257;
+    }
+    if k == 3 {
+        return 511;
+    }
+    return 512;
+}
+
+// Group g's writes in block n: 2 hot, 1 GAP after a hot close, 0 none.
+@total fn d_wev(g: u64, n: u64) -> u64 {
+    let s = g + 1;
+    if n < s {
+        return 0;
+    }
+    let gap = d_wgap(g);
+    let t = (n - s) % (gap + 3 + g / 2);
+    if t == 0 {
+        return 2;
+    }
+    if t == gap {
+        return 1;
+    }
+    return 0;
+}
+
+// Round k (0, 1) of block n's writes to the groups' leaves.
+@total fn d_wround(n: u64, k: u64) -> u64 {
+    let g = 0;
+    while g < DWG fuel 10 {
+        let ev = d_wev(g, n);
+        if ev == 2 || (ev == 1 && (k == 0 || g % 2 == 1)) {
+            if k == 0 && ev == 2 {
+                d_wnh = wadd(d_wnh, 1);
+            } else if k == 0 {
+                d_wnr = wadd(d_wnr, 1);
+            }
+            let i = 0;
+            while i < 3 fuel 3 {
+                d_rval(bufaddr(d_val));
+                d_write(d_wgs[(g * 3 + i) % 30], bufaddr(d_val));
+                i = i + 1;
+            }
+            let a = d_wga[g % 10];
+            if a != DNONE {
+                d_an[a % DA] = wadd(d_an[a % DA], 1);
+                d_put_acct(a);
+            }
+        }
+        g = g + 1;
+    }
+    return 0;
+}
+
+// A new account of the base the random operations leave alone (slot keys
+// under an l-nibble shared prefix).
+@total fn d_wacct(l: u64) -> u64 {
+    let it = 0;
+    while it < 16 fuel 16 {
+        let a = d_new_acct();
+        if a != DNONE {
+            d_al[a % DA] = l;
+            d_hot[a % DA] = 1;
+            return a;
+        }
+        it = it + 1;
+    }
+    return pf_halt(75);
+}
+
+// The groups' accounts and leaves, in the base (before b_freeze).
+@total fn d_wsetup() -> u64 {
+    let h0 = d_wacct(0);
+    let h1 = d_wacct(20);
+    let i = 0;
+    while i < 30 fuel 30 {
+        let a = h0;
+        if i % 2 == 1 {
+            a = h1;
+        }
+        let s = d_new_slot(a);
+        if s == DNONE {
+            return pf_halt(75);
+        }
+        d_rval(d_svp(s));
+        d_wgs[i] = s;
+        i = i + 1;
+    }
+    // more slots around them, never written
+    i = 0;
+    while i < 80 fuel 80 {
+        let a2 = h0;
+        if i % 2 == 1 {
+            a2 = h1;
+        }
+        let s2 = d_new_slot(a2);
+        if s2 != DNONE {
+            d_rval(d_svp(s2));
+        }
+        i = i + 1;
+    }
+    let g = 0;
+    while g < DWG fuel 10 {
+        d_wga[g] = DNONE;
+        if g % 2 == 0 {
+            d_wga[g] = d_wacct(0);
+        }
+        g = g + 1;
+    }
     return 0;
 }
 
@@ -1240,6 +1386,9 @@ var d_mask: u64;           // argument 9: the operations allowed (bits, below; 0
         return 0;
     }
     let a2 = d_r() % d_na;
+    if d_hot[a2 % DA] == 1 {
+        return 0;
+    }
     if d_ae[a2 % DA] == 0 {
         // re-create a deleted account (empty storage)
         if k < 10 {
@@ -1253,7 +1402,7 @@ var d_mask: u64;           // argument 9: the operations allowed (bits, below; 0
     if k < 50 && d_ns > 0 {
         // an existing entry of a live account: overwrite, same value, or delete
         let s2 = d_r() % d_ns;
-        if d_ae[d_sa[s2 % DS] % DA] == 0 || d_sdead[s2 % DS] == 1 {
+        if d_ae[d_sa[s2 % DS] % DA] == 0 || d_sdead[s2 % DS] == 1 || d_hot[d_sa[s2 % DS] % DA] == 1 {
             return 0;
         }
         let x = d_r() % 8;
@@ -1323,10 +1472,16 @@ var d_mask: u64;           // argument 9: the operations allowed (bits, below; 0
             }
             if i == 0 {
                 m = 20000;
+                if d_wrap != 0 {
+                    m = 300;
+                }
                 d_al[a] = 0;
             }
             if i == 1 {
                 m = 3000;
+                if d_wrap != 0 {
+                    m = 100;
+                }
                 d_al[a] = 1;
             }
             if d_al[a] >= 40 && m > 300 {
@@ -1388,7 +1543,15 @@ fn main() -> u64 {
     } else if ak == 2 {
         d_akl = 62;
     }
-    d_base_state(40 + d_r() % 80);
+    d_wrap = d_num(14, 0);
+    let nb = 40 + d_r() % 80;
+    if d_wrap != 0 {
+        nb = 8 + nb % 16;
+    }
+    d_base_state(nb);
+    if d_wrap != 0 {
+        d_wsetup();
+    }
     b_freeze();
     r3_config(canary, 0);
     let inl = 0;
@@ -1420,9 +1583,26 @@ fn main() -> u64 {
             m = 0;
         }
         let j = 0;
+        let wk = 0;
         while j < m && j < 1000000 fuel 1000000 {
+            // WRAP: the groups' two rounds at a third and two thirds
+            if d_wrap != 0 && wk == 0 && j == m / 3 {
+                d_wround(n, 0);
+                wk = 1;
+            }
+            if d_wrap != 0 && wk == 1 && j == (2 * m) / 3 {
+                d_wround(n, 1);
+                wk = 2;
+            }
             d_op();
             j = j + 1;
+        }
+        if d_wrap != 0 && wk == 0 {
+            d_wround(n, 0);
+            wk = 1;
+        }
+        if d_wrap != 0 && wk == 1 {
+            d_wround(n, 1);
         }
         total = wadd(total, m);
         d_ws_flush();
@@ -1559,6 +1739,10 @@ fn d_print(seed: u64, r: u64, blocks: u64, total: u64, ok: u64, bad: u64, first:
         put(' '); put('w'); put('s'); put('b'); put('a'); put('d'); put('='); put_num(d_wsbad);
         put(' '); put('w'); put('s'); put('s'); put('k'); put('i'); put('p'); put('='); put_num(d_wsnoise);
         put(' '); put('w'); put('s'); put('c'); put('a'); put('r'); put('='); put_num(d_wcar);
+    }
+    if d_wrap != 0 {
+        put(' '); put('w'); put('h'); put('o'); put('t'); put('='); put_num(d_wnh);
+        put(' '); put('w'); put('g'); put('a'); put('p'); put('='); put_num(d_wnr);
     }
     put(10);
     flush();

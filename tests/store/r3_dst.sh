@@ -34,6 +34,12 @@
 #    18 (the value a byte off) must fail; and r3_bown through the
 #    generated batch loop (r3_bbj) against its own loop over copies of the
 #    same branch jobs: canary 19 (a node left dirty) must fail;
+#  - the close number's wrap (WRAP 1): leaves hot in one close (written
+#    twice) and written again 255, 256, 257, 511 and 512 closes later, 640
+#    blocks with random operations around them, every root against the
+#    model's, at R = 0 .. 16, hash-ahead on and off; canary 22 (a leaf's
+#    count goes on from its 8-bit close number alone) must fail at close
+#    259;
 #  - the pinned genesis roots (tests/store/vectors/state_roots.txt:
 #    mainnet, sepolia, holesky, tempo presto, moderato, dev) through
 #    store/drivers/r3_lines.tl, inline and with 4 workers.
@@ -213,6 +219,33 @@ for r in 0 1 4; do
 done
 timeout 120 "$T/fork" 1 10 256 22 > /dev/null 2>&1; rc=$?
 if [ $rc -eq 0 ] || [ $rc -eq 124 ]; then echo "r3 FAIL canary 22 (wrap) was not caught"; fail=1; fi
+# the same wrap in the DST (WRAP 1): groups of slot and account leaves hot
+# in one close and written again 255, 256, 257, 511 and 512 closes later,
+# random operations around them, 640 blocks, every root against the
+# model's from scratch: inline and at 1, 4 and 16 workers, hashing at the
+# close or every 3 writes (hash-ahead), roots read at once or one block
+# behind, some with bucket records (BKD) and write sets (WS 2); canary 22
+# (the count goes on from the close number alone) must fail, from close
+# 259 (the first group written again 256 closes after its hot close)
+nwrap=0
+for s in 1 2; do
+    for r in 0 1 4 16; do
+        for f in 0 3; do
+            lag=$(( (s + r + f) % 2 ))
+            bkd=$(( (s + r) % 3 ))
+            ws=0
+            [ $s -eq 2 ] && [ $f -eq 3 ] && ws=2
+            out=$(timeout 300 "$T/dst" $s 640 $r $f 0 30 $(( (s + r) % 3 )) $lag 0 $(( 2 + f )) $bkd 0 $ws 1 2>&1); rc=$?
+            runs=$((runs + 1)); nwrap=$((nwrap + 1))
+            case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*" wgap=16"*) [ $rc -eq 0 ] || { echo "r3 FAIL wrap DST rc=$rc seed=$s R=$r flush=$f: $out"; fail=1; } ;; *) echo "r3 FAIL wrap DST rc=$rc seed=$s R=$r flush=$f lag=$lag bkd=$bkd ws=$ws: $out"; fail=1 ;; esac
+        done
+    done
+done
+for a in "0 0" "1 0" "4 3" "16 3"; do
+    set -- $a
+    out=$(timeout 300 "$T/dst" 1 640 $1 $2 22 30 1 0 0 5 0 0 0 1 2>&1); rc=$?
+    case "$out" in *" first_bad=259 "*) [ $rc -eq 1 ] || { echo "r3 FAIL canary 22 (wrap DST) R=$1 flush=$2 rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL canary 22 (wrap DST) R=$1 flush=$2 was not caught at close 259 (rc=$rc): $out"; fail=1 ;; esac
+done
 # workers forked by another process (mode 8), and its canary (mode 9: the
 # workers' r3 map read-only, so they die; the parent must fail, not hang)
 for r in 1 4 16; do
@@ -230,5 +263,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges), 29 canaries caught (22: the close number wraps), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges, $nwrap of 640 blocks with leaves written again 255..512 closes after a hot close), 29 canaries caught (22: the close number wraps, in r3_fork and the DST), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
 exit $fail
