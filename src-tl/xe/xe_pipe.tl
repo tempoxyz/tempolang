@@ -863,6 +863,29 @@ fn xpp_txroot() -> u64 {
     return 0;
 }
 
+// node/import.tl's build, its receipts root: the open trie (store/
+// trie_iface.tl's, from trie_begin: the receipts, keys 0..n-1 in order) by
+// xe_seal.tl's ordered trie (xsl_mpt_root: bottom-up, keccak256_many
+// batches, no sort) rather than mpt_root, then closed as trie_root closes
+// it (its mark popped, mpt.tl's arena truncated to it): 1. 0 with the trie
+// open and nothing changed when it does not apply (one entry, or keys not
+// from 0, as TL_XE=4's general receipts): the caller's trie_root roots it.
+@span(out, 32) fn xe_rroot(out: u64) -> u64 {
+    if sti_depth == 0 {
+        return 0;
+    }
+    if xsl_ready == 0 {
+        xsl_init(bufaddr(xpp_zero));     // the fee token only feeds xsl_block's receipts
+    }
+    let m = sti_marks[sti_depth - 1];
+    if xsl_mpt_root(m, out) == 0 || sti_depth == 0 {
+        return 0;
+    }
+    sti_depth = sti_depth - 1;
+    mpt_truncate(m);
+    return 1;
+}
+
 // The block's hashes kept for its finalization (node/pr_hx.tl pr_hx_seal's,
 // from the records: TL_FIN_HX as there).
 @span(d32, 32) fn xe_seal_keep(d32: u64) -> u64 {

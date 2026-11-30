@@ -16,6 +16,8 @@
 @total fn xe_leave() -> u64 { return 0; }
 @total fn xe_summary() -> u64 { return 0; }
 @total fn xe_hot_base() -> u64 { return 0; }
+// node/import.tl's build: the receipts root by xe's ordered trie (xe_pipe.tl); 0 here: trie_root
+@total @span(out, 32) fn xe_rroot(out: u64) -> u64 { return 0; }
 // node/voter.tl: a block finalized (its digest); xe_pipe.tl's frees the refs of
 // xe's sealed block with that digest
 @total @span(d32, 32) fn xe_fin_note(d32: u64) -> u64 { return 0; }

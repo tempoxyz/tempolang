@@ -6628,8 +6628,12 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         // the state's close first (disk3: r3's workers root it while this
         // thread hashes the receipts trie; a no-op elsewhere)
         state_root_pre();
-        if trie_root(imp_b_rroot_m()) != IfRes.Ok {
-            return ImpErr.UnavTrie;
+        // the receipts root: xe's ordered trie over the open trie's entries
+        // (xe/xe_pipe.tl xe_rroot), else (no xe, or not keys 0..n-1) mpt's
+        if xe_rroot(imp_b_rroot_m()) == 0 {
+            if trie_root(imp_b_rroot_m()) != IfRes.Ok {
+                return ImpErr.UnavTrie;
+            }
         }
         if imp_st_root(imp_root_m()) != IfRes.Ok {
             return ImpErr.UnavStateRoot;
