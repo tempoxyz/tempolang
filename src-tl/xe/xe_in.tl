@@ -74,7 +74,7 @@
 // TL_XE_ADM_K=K (1..8, with TL_XE_ADM_PROC=1) splits admission into K
 // processes by sender (snd_part): each front worker has a ring and arena
 // per shard and puts a record on its sender's shard's (shard 0 without a
-// sender); each shard has its own pool slots (xin_plo), ready, fin and
+// sender: src-tl/lib/snd_part.tl); each shard has its own pool slots (xin_plo), ready, fin and
 // request rings, wake word and stats block; the leader drains the ready
 // rings in turn and sends each ref back to the shard whose slots hold it.
 // The account index keeps one writer, shard 0: the other shards find, and
@@ -500,26 +500,6 @@ fn xin_init(k: u64) -> u64 {
         j = xin_ak - 1;
     }
     return j & 7;
-}
-
-// The sender partition (to be replaced by src-tl/lib/snd_part.tl, which
-// defines the same snd_seed, snd_seed_init and snd_part, once it lands):
-// which of n shards owns the 20-byte sender at a20, the same in every
-// process forked after snd_seed_init.
-var snd_seed: u64;
-var snd_seeded: u64;
-@total fn snd_seed_init() -> u64 {
-    if snd_seeded == 0 {
-        snd_seed = nd_random64();
-        snd_seeded = 1;
-    }
-    return snd_seed;
-}
-
-@total @span(a20, 20) @pre(n >= 1 && n <= 64) fn snd_part(a20: u64, n: u64) -> u64 {
-    let k = load64(a20) ^ load64(a20 + 8) ^ (load64(a20 + 12) >> 32) ^ snd_seed;
-    let h = wmul(k, 0x9E3779B97F4A7C15) >> 32;
-    return (h * n) >> 32;
 }
 
 // node/spv.tl spv_start (and xin_listen): 1 when xe's
