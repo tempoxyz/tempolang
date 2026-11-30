@@ -57,6 +57,8 @@
 // corruption: v2_bad is set and, with v2_failstop (the default), the
 // process exits 94 rather than read a wrong state.
 
+use std::bytes;
+
 @deterministic;
 
 const V2_HALT = 93;
@@ -534,14 +536,6 @@ fn v2_plw(a: u64, i: u64, v: u64) -> u64 {
     return pf_w32(v2_pf, V2_PFB, 4 * i, v & 0xFFFFFFFF);
 }
 
-@total @span(d, 32, s, 32) fn v2_cp32(d: u64, s: u64) -> u64 {
-    store64(d, load64(s));
-    store64(d + 8, load64(s + 8));
-    store64(d + 16, load64(s + 16));
-    store64(d + 24, load64(s + 24));
-    return 0;
-}
-
 @total @span(a, 32, b, 32) fn v2_eq32(a: u64, b: u64) -> u64 {
     if load64(a) == load64(b) && load64(a + 8) == load64(b + 8) && load64(a + 16) == load64(b + 16) && load64(a + 24) == load64(b + 24) {
         return 1;
@@ -553,14 +547,6 @@ fn v2_plw(a: u64, i: u64, v: u64) -> u64 {
     if load64(p) == 0 && load64(p + 8) == 0 && load64(p + 16) == 0 && load64(p + 24) == 0 {
         return 1;
     }
-    return 0;
-}
-
-@total @span(p, 32) fn v2_zero32(p: u64) -> u64 {
-    store64(p, 0);
-    store64(p + 8, 0);
-    store64(p + 16, 0);
-    store64(p + 24, 0);
     return 0;
 }
 
@@ -878,7 +864,7 @@ fn v2_pfree_later(pid: u64) -> u64 {
         exit(V2_HALT);
     }
     let r = v2_trp(t);
-    v2_cp32(r, owner);
+    std_bytes_cp32(r, owner);
     pf_w64(r, V2_TRE, 32, d);
     pf_w64(r, V2_TRE, 40, kind);
     pf_w64(r, V2_TRE, 48, v2_lvhw);
@@ -1323,7 +1309,7 @@ fn v2_undo_keep() -> u64 {
 // The root hash of summary s at depth 0.
 @span(s, V2_SE, out, 32) fn v2_sroot(s: u64, out: u64) -> u64 {
     if v2_s_kind(s) == V2Kind.Empty {
-        v2_cp32(out, bufaddr(v2_eroot));
+        std_bytes_cp32(out, bufaddr(v2_eroot));
         return 0;
     }
     v2_sref(s, 0, bufaddr(v2_ref), 1);
@@ -1396,7 +1382,7 @@ var v2_cref: [u8; 2178];          // 66 levels of a child reference
         let vp = v2_vp(vi);
         pf_w64(vp, V2_VE, 0, vl);
         rlp_copy_from(vp, V2_VE, 8, l0, V2_LR, 40, vl);
-        v2_cp32(mpt_sl(out, V2_SE, 32, 32), l0);
+        std_bytes_cp32(mpt_sl(out, V2_SE, 32, 32), l0);
         store8(out + 64, V2Kind.Leaf);
         store8(out + 65, 64);
         store8(out + 66, 1);
@@ -1444,7 +1430,7 @@ var v2_cref: [u8; 2178];          // 66 levels of a child reference
     store8(cr2, 0x80);
     pn = v2_pay_add(lcp, pn, cr2, 1);
     v2_branch_hash(lcp, pn, out);
-    v2_cp32(mpt_sl(out, V2_SE, 32, 32), l0);
+    std_bytes_cp32(mpt_sl(out, V2_SE, 32, 32), l0);
     store8(out + 64, V2Kind.Node);
     store8(out + 65, lcp);
     store8(out + 66, 1);
@@ -1486,7 +1472,7 @@ fn v2_fix(t: u64, k: u64, i: u64) -> u64 {
             // the nibbles above the branch: this position's path
             let j = i * 16 + last;
             let key = mpt_sl(out, V2_SE, 32, 32);
-            v2_zero32(key);
+            std_bytes_zero32(key);
             let sh = 64 - 4 * (k + 1);
             pf_w64(key, 32, 0, 0);
             store8(key, (j << sh >> 56) & 255);
@@ -1572,7 +1558,7 @@ fn v2_fix(t: u64, k: u64, i: u64) -> u64 {
     if vl > V2_VMAX {
         return v2_halt(V2_HALT + 7);
     }
-    v2_cp32(lr, ar);
+    std_bytes_cp32(lr, ar);
     pf_w64(lr, V2_LR, 32, vl);
     rlp_copy_from(lr, V2_LR, 40, bufaddr(pf_ev), 160, 0, vl);
     return 0;
@@ -1580,7 +1566,7 @@ fn v2_fix(t: u64, k: u64, i: u64) -> u64 {
 
 // The storage leaf of slot record r (hslot, value) into lr.
 @span(r, 64, lr, V2_LR) fn v2_sr_lr(r: u64, lr: u64) -> u64 {
-    v2_cp32(lr, r);
+    std_bytes_cp32(lr, r);
     let vl = rlp_put_uint_be_s(lr, V2_LR, 40, mpt_sl(r, 64, 32, 32), 32);
     pf_w64(lr, V2_LR, 32, vl);
     return 0;
@@ -1749,7 +1735,7 @@ fn v2_lazy(t: u64, k: u64, i: u64) -> u64 {
     if fl & 4 != 0 {
         rlp_copy_from(dst, 136, 104, ar, PF_AR, 144, 32);
     } else {
-        v2_zero32(dst + 104);
+        std_bytes_zero32(dst + 104);
     }
     return 0;
 }
@@ -1856,7 +1842,7 @@ var v2q_db: u64;                    // a page's decoded records (524288 bytes)
         return 0;
     }
     let c = mpt_sl(tab, tb, i * V2Q_E, V2Q_E);
-    v2_cp32(mpt_sl(c, V2Q_E, 0, 32), hs);
+    std_bytes_cp32(mpt_sl(c, V2Q_E, 0, 32), hs);
     pf_w64(c, V2Q_E, 32, j);
     pf_w64(c, V2Q_E, 40, 1);
     return 1;
@@ -1902,7 +1888,7 @@ var v2q_db: u64;                    // a page's decoded records (524288 bytes)
         }
         if stay == 0 {
             let ch = mpt_sl(tab, tb, hole * V2Q_E, V2Q_E);
-            v2_cp32(mpt_sl(ch, V2Q_E, 0, 32), mpt_sl(ck, V2Q_E, 0, 32));
+            std_bytes_cp32(mpt_sl(ch, V2Q_E, 0, 32), mpt_sl(ck, V2Q_E, 0, 32));
             pf_w64(ch, V2Q_E, 32, pf_r64(ck, V2Q_E, 32));
             pf_w64(ch, V2Q_E, 40, 1);
             hole = k;
@@ -1919,7 +1905,7 @@ var v2q_db: u64;                    // a page's decoded records (524288 bytes)
     if j == V2_NONE || j >= vb / 32 {
         return 0;
     }
-    v2_cp32(mpt_sl(vals, vb, j * 32, 32), v);
+    std_bytes_cp32(mpt_sl(vals, vb, j * 32, 32), v);
     return 1;
 }
 
@@ -2073,14 +2059,14 @@ var v2q_xmax: u64;
 // v2_slot with hk = keccak(addr) and hs = keccak(slot) given (as
 // v2_put_slot_hh takes them).
 @span(hk, 32, hs, 32, out, 32) fn v2_slot_hh(hk: u64, hs: u64, out: u64) -> u64 {
-    v2_cp32(bufaddr(v2_hk), hk);
-    v2_cp32(bufaddr(v2_key), hs);
+    std_bytes_cp32(bufaddr(v2_hk), hk);
+    std_bytes_cp32(bufaddr(v2_key), hs);
     return v2_slot_k(out);
 }
 
 // v2_slot's read of owner v2_hk's slot v2_key (both hashed).
 @span(out, 32) fn v2_slot_k(out: u64) -> u64 {
-    v2_zero32(out);
+    std_bytes_zero32(out);
     if v2_isopen == 0 {
         return 0;
     }
@@ -2108,7 +2094,7 @@ var v2q_xmax: u64;
     let f = pf_fs_find(pg, 4096, bufaddr(v2_key), out);
     if f == PF_BAD {
         v2_corrupt(2);
-        v2_zero32(out);
+        std_bytes_zero32(out);
         return 0;
     }
     return f;
@@ -2178,7 +2164,7 @@ var v2q_xmax: u64;
 }
 
 @total @span(out, 32) fn v2_root(out: u64) -> u64 {
-    v2_cp32(out, bufaddr(v2_root_c));
+    std_bytes_cp32(out, bufaddr(v2_root_c));
     return 0;
 }
 
@@ -2242,10 +2228,10 @@ var v2q_xmax: u64;
 // preimages), into out.
 @span(out, 32) fn v2_next_hs(out: u64) -> u64 {
     if v2l_it_on == 1 {
-        v2_cp32(out, bufaddr(v2l_it_lhs));
+        std_bytes_cp32(out, bufaddr(v2l_it_lhs));
         return 0;
     }
-    v2_cp32(out, bufaddr(v2_it_hs));
+    std_bytes_cp32(out, bufaddr(v2_it_hs));
     return 0;
 }
 
@@ -2257,9 +2243,9 @@ var v2q_xmax: u64;
         if v2_it_i < v2_it_n {
             let r = v2_itr(v2_it_i);
             v2_it_i = v2_it_i + 1;
-            v2_cp32(bufaddr(v2_it_hs), mpt_sl(r, 96, 0, 32));
-            v2_cp32(kout, mpt_sl(r, 96, 64, 32));
-            v2_cp32(vout, mpt_sl(r, 96, 32, 32));
+            std_bytes_cp32(bufaddr(v2_it_hs), mpt_sl(r, 96, 0, 32));
+            std_bytes_cp32(kout, mpt_sl(r, 96, 64, 32));
+            std_bytes_cp32(vout, mpt_sl(r, 96, 32, 32));
             return 1;
         }
         if v2_it_pos == V2X_NONE {
@@ -2327,7 +2313,7 @@ fn v2_accounts_iter() -> u64 {
         if v2_ai_i < v2_ai_n {
             let ar = v2_ita(v2_ai_i);
             v2_ai_i = v2_ai_i + 1;
-            v2_cp32(bufaddr(v2_ai_hk), ar);
+            std_bytes_cp32(bufaddr(v2_ai_hk), ar);
             rlp_copy_from(aout, 20, 0, ar, PF_AR, 176, 20);
             v2_ar_out(ar, dst);
             return 1;
@@ -2568,7 +2554,7 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
     let a = v2_sap(i);
     pf_zero(a, V2_SAE);
     rlp_copy_from(a, V2_SAE, 0, addr, 20, 0, 20);
-    v2_cp32(mpt_sl(a, V2_SAE, 32, 32), hk);
+    std_bytes_cp32(mpt_sl(a, V2_SAE, 32, 32), hk);
     v2_nsa = v2_nsa + 1;
     v2_sam_ins(i);
     return i;
@@ -2687,8 +2673,8 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
     }
     let n = v2_nss;
     let r2 = v2_ssp(n);
-    v2_cp32(r2, hk);
-    v2_cp32(mpt_sl(r2, V2_SSE, 32, 32), hs);
+    std_bytes_cp32(r2, hk);
+    std_bytes_cp32(mpt_sl(r2, V2_SSE, 32, 32), hs);
     rlp_copy_from(r2, V2_SSE, 64, val, 32, 0, 32);
     rlp_copy_from(r2, V2_SSE, 96, slot, 32, 0, 32);
     v2_dead_set(n, 0);
@@ -2716,7 +2702,7 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
         return 9;
     }
     let c = v2_csp(v2_ncs);
-    v2_cp32(c, hash);
+    std_bytes_cp32(c, hash);
     pf_w64(c, 48, 32, v2_cbn);
     pf_w64(c, 48, 40, len);
     rlp_copy_from(v2_cbuf, V2_CBUF, v2_cbn, p, len, 0, len);
@@ -3056,7 +3042,7 @@ fn v2_slots_lr(i: u64, j: u64, skip0: u64) -> u64 {
                 return v2_halt(V2_HALT + 11);
             }
             let lr = v2_lrp(2, n);
-            v2_cp32(lr, mpt_sl(r, V2_SSE, 32, 32));
+            std_bytes_cp32(lr, mpt_sl(r, V2_SSE, 32, 32));
             if v2_z32(v) == 1 {
                 pf_w64(lr, V2_LR, 32, 0);
             } else {
@@ -3107,7 +3093,7 @@ fn v2_accts_lr(i: u64, j: u64) -> u64 {
                 return v2_halt(V2_HALT + 11);
             }
             let lr = v2_lrp(2, n);
-            v2_cp32(lr, mpt_sl(a, V2_SAE, 32, 32));
+            std_bytes_cp32(lr, mpt_sl(a, V2_SAE, 32, 32));
             if pf_r64(a, V2_SAE, 216) == 1 {
                 let ar = mpt_sl(bufaddr(v2_rec), 256, 0, PF_AR);
                 v2_sa_ar(a, ar);
@@ -3191,7 +3177,7 @@ fn v2_merge(na: u64, nc: u64) -> u64 {
         let vp = v2_vp(0);
         pf_w64(vp, V2_VE, 0, vl);
         rlp_copy_from(vp, V2_VE, 8, l0, V2_LR, 40, vl);
-        v2_cp32(mpt_sl(bs, V2_SE, 32, 32), l0);
+        std_bytes_cp32(mpt_sl(bs, V2_SE, 32, 32), l0);
         store8(bs + 64, V2Kind.Leaf);
         store8(bs + 65, 64);
         store8(bs + 66, 1);
@@ -3360,7 +3346,7 @@ fn v2_sk8(kind: u64, s: u64) -> u64 {
         n = v2_merge(na, nc2);
     }
     if n == 0 {
-        v2_cp32(out, bufaddr(v2_eroot));
+        std_bytes_cp32(out, bufaddr(v2_eroot));
     } else {
         v2_whole_root(1, n, out);
     }
@@ -3402,8 +3388,8 @@ var v2_bkt_p: u64;
         return 9;
     }
     let e = v2_bktp(v2_nbkt);
-    v2_cp32(e, hk);
-    v2_cp32(mpt_sl(e, V2_BKE, 32, 32), root);
+    std_bytes_cp32(e, hk);
+    std_bytes_cp32(mpt_sl(e, V2_BKE, 32, 32), root);
     pf_w64(e, V2_BKE, 64, n);
     v2_nbkt = v2_nbkt + 1;
     return 0;
@@ -3462,14 +3448,14 @@ var v2_bkt_p: u64;
         if st == 1 && (op & V2_OP_WIPE) == 0 {
             rlp_copy_from(a, V2_SAE, 176, bufaddr(v2_rec), 256, 112, 32);
             if (load8(bufaddr(v2_rec) + 72) & 2) == 0 {
-                v2_cp32(mpt_sl(a, V2_SAE, 176, 32), bufaddr(v2_eroot));
+                std_bytes_cp32(mpt_sl(a, V2_SAE, 176, 32), bufaddr(v2_eroot));
             }
         } else {
-            v2_cp32(mpt_sl(a, V2_SAE, 176, 32), bufaddr(v2_eroot));
+            std_bytes_cp32(mpt_sl(a, V2_SAE, 176, 32), bufaddr(v2_eroot));
             if st == 0 && (op & V2_OP_WIPE) == 0 && v2_nbkt > 0 {
                 let bi = v2_bulk_find(hk);
                 if bi != V2_NONE {
-                    v2_cp32(mpt_sl(a, V2_SAE, 176, 32), mpt_sl(v2_bktp(bi), V2_BKE, 32, 32));
+                    std_bytes_cp32(mpt_sl(a, V2_SAE, 176, 32), mpt_sl(v2_bktp(bi), V2_BKE, 32, 32));
                 }
             }
         }
@@ -3493,7 +3479,7 @@ var v2_bkt_p: u64;
         if rc != 0 {
             return rc;
         }
-        v2_cp32(bufaddr(v2_pend_root), out);
+        std_bytes_cp32(bufaddr(v2_pend_root), out);
         v2_pending = 1;
         v2_root_ver = v2_stage_ver;
         return 0;
@@ -3532,7 +3518,7 @@ var v2_bkt_p: u64;
     let t0 = v2_trp(0);
     let d = v2_tr_d(t0);
     let zero = bufaddr(v2_key2);
-    v2_zero32(zero);
+    std_bytes_zero32(zero);
     if d >= 1 {
         v2_trie_update(0, 1, zero, 0, v2_nsa, out);
     } else {
@@ -3541,12 +3527,12 @@ var v2_bkt_p: u64;
         let nb = v2_merge(na, nc);
         v2_acct_n = nb;
         if nb == 0 {
-            v2_cp32(out, bufaddr(v2_eroot));
+            std_bytes_cp32(out, bufaddr(v2_eroot));
         } else {
             v2_whole_root(1, nb, out);
         }
     }
-    v2_cp32(bufaddr(v2_pend_root), out);
+    std_bytes_cp32(bufaddr(v2_pend_root), out);
     v2_pending = 1;
     v2_root_ver = v2_stage_ver;
     return 0;
@@ -3716,7 +3702,7 @@ fn v2_merge_recs(x: V2Idx, d: u64, s: u64, e: u64) -> u64 {
                     let m = v2_mrs(k);
                     rlp_copy_from(m, 96, 0, r, V2_SSE, 32, 96);
                     if (v2_flags & 1) == 0 {
-                        v2_zero32(mpt_sl(m, 96, 64, 32));
+                        std_bytes_zero32(mpt_sl(m, 96, 64, 32));
                     }
                     k = k + 1;
                 }
@@ -4158,7 +4144,7 @@ var v2nr_kn: [u8; 24] = "TL_V2_NRUN=";
     if m > 1 {
         m = 1;
     }
-    v2_cp32(bufaddr(v2nr_own), own);
+    std_bytes_cp32(bufaddr(v2nr_own), own);
     v2nr_mode = m;
     v2nr_chk = v2nr_envk(bufaddr(v2nr_kc), 17, 0, 0, 1);
     v2nr_log = v2nr_envk(bufaddr(v2nr_kl), 11, 0, 0, 1);
@@ -4322,7 +4308,7 @@ fn v2nr_flush(n: u64) -> u64 {
     let w = v2_mrs(m);
     rlp_copy_from(w, 96, 0, r, 96, 0, 96);
     if (v2_flags & 1) == 0 {
-        v2_zero32(mpt_sl(w, 96, 64, 32));
+        std_bytes_zero32(mpt_sl(w, 96, 64, 32));
     }
     let pg = v2_pgb(1);
     if v2_padd(V2Idx.Fs, pg, m) == 1 {
@@ -4577,7 +4563,7 @@ fn v2_commit_codes() -> u64 {
                 k = k - 1;
             }
             let ce = v2_cdp(k);
-            v2_cp32(ce, cs);
+            std_bytes_cp32(ce, cs);
             pf_w64(ce, V2_CE, 32, len);
             pf_w64(ce, V2_CE, 40, p0);
             v2_ncd = v2_ncd + 1;
@@ -4822,7 +4808,7 @@ fn v2_write_ix() -> u64 {
                 let pg = v2x_cpage(x, ci);
                 let n = v2x_dn(v2x_de(x, ci));
                 let own = bufaddr(v2_key2);
-                v2_zero32(own);
+                std_bytes_zero32(own);
                 // the header, keeping the entries
                 pf_w8(pg, 4096, 0, PageKind.Ix);
                 pf_w8(pg, 4096, 1, x);
@@ -4976,7 +4962,7 @@ fn v2_meta_write() -> u64 {
         let j = wsub(wsub(np, 1), k);
         let pg = v2_pgb(1);
         let own = bufaddr(v2_key2);
-        v2_zero32(own);
+        std_bytes_zero32(own);
         pf_page_init(pg, 4096, PageKind.Meta, 0, PF_HDR, own);
         let off = wmul(j, pay);
         let m = wsub(v2_mbn, off);
@@ -5105,7 +5091,7 @@ fn v2_commit(block: u64) -> u64 {
         return rc3;
     }
     v2_blk = block;
-    v2_cp32(bufaddr(v2_root_c), bufaddr(v2_pend_root));
+    std_bytes_cp32(bufaddr(v2_root_c), bufaddr(v2_pend_root));
     v2_durable();
     v2_nbkt = 0;
     v2_pending = 0;
@@ -5182,7 +5168,7 @@ fn v2_commit_data(tries: u64) -> u64 {
     // FA: the accounts whose leaf changes
     v2x_ops_begin(V2Idx.Fa);
     let zero = bufaddr(v2_val);
-    v2_zero32(zero);
+    std_bytes_zero32(zero);
     if v2_fa_rewrite(zero) != 0 {
         return 2;
     }
@@ -5283,11 +5269,11 @@ fn v2_reset() -> u64 {
     v2d_write(0, pg, 4096);
     v2d_write(4096, pg, 4096);
     let zero = bufaddr(v2_key2);
-    v2_zero32(zero);
+    std_bytes_zero32(zero);
     v2_trie_new(zero, 1, 0);
     v2_gen = 0;
     v2_blk = 0;
-    v2_cp32(bufaddr(v2_root_c), bufaddr(v2_eroot));
+    std_bytes_cp32(bufaddr(v2_root_c), bufaddr(v2_eroot));
     v2_isopen = 1;
     v2_durable();
     return 0;

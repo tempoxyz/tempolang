@@ -10,8 +10,10 @@ crypto/jit_bound.tl
 rlp.tl
 store/mpt.tl
 store/pages.tl
+lib/mem.tl
 xe/xe_sys.tl
 store/r3_sys.tl
+std/bytes.tl
 store/r3.tl
 store/r3_nostore.tl
 tests/refck_r3hot.tl

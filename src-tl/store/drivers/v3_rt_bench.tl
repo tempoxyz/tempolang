@@ -23,6 +23,8 @@
 // gives 1,048,576 index cells, so N = 786,000 runs the index at 3/4 full,
 // the most v3t_snew allows.
 
+use std::bytes;
+
 const VB_TB = 67108864;            // the other writes between a read and its write-back
 var vb_ts: [u8; 16];
 var vb_arg: [u8; 64];
@@ -67,7 +69,7 @@ fn vb_argn(i: u64, d: u64) -> u64 {
 // Key i (any u64) into the 52 bytes at k: the address of account i % 16,
 // slot words from i.
 @span(k, 52) fn vb_mk(i: u64, k: u64) -> u64 {
-    v3t_cp20(mpt_sl(k, 52, 0, 20), mpt_sl(bufaddr(vb_addrs), 320, (i % 16) * 20, 20));
+    std_bytes_cp20(mpt_sl(k, 52, 0, 20), mpt_sl(bufaddr(vb_addrs), 320, (i % 16) * 20, 20));
     let w = wmul(i, 4);
     pf_w64(k, 52, 20, st_seed_mix(wadd(w, 1)));
     pf_w64(k, 52, 28, st_seed_mix(wadd(w, 2)));
@@ -306,7 +308,7 @@ fn vb_high(q: u64) -> u64 {
     let ks = mpt_sl(k, 52, 20, 32);
     let i = 0;
     while i < q && i < 65536 fuel 65536 {
-        v3t_cp20(kp, mpt_sl(bufaddr(vb_addrs), 320, 0, 20));
+        std_bytes_cp20(kp, mpt_sl(bufaddr(vb_addrs), 320, 0, 20));
         pf_w64(k, 52, 20, (i & 15) << 60);
         pf_w64(k, 52, 28, ((i >> 4) & 15) << 60);
         pf_w64(k, 52, 36, ((i >> 8) & 15) << 60);

@@ -43,6 +43,8 @@
 // through accessors that halt outside them; the raw syscalls are the
 // @trusted leaves below (rows in ARCHITECTURE.md's trusted table).
 
+use std::bytes;
+
 @deterministic;
 
 const V2I_RS = 104;               // spool record: hslot 32 | value 32 | raw 32 | owner u32 | 0 u32
@@ -1192,7 +1194,7 @@ fn v2i_tries(o: u64, i: u64, j: u64) -> u64 {
             q = q + 1;
         }
         if n == 0 {
-            v2_cp32(v2i_rt(o), bufaddr(v2_eroot));
+            std_bytes_cp32(v2i_rt(o), bufaddr(v2_eroot));
         } else {
             v2_whole_root(0, n, v2i_rt(o));
         }
@@ -1526,7 +1528,7 @@ fn v2i_assemble() -> u64 {
                 v2_fix_up(t);
                 v2_sroot(v2_sp(t, 0, 0), v2i_rt(o));
             } else {
-                v2_cp32(v2i_rt(o), bufaddr(v2_eroot));
+                std_bytes_cp32(v2i_rt(o), bufaddr(v2_eroot));
             }
         } else {
             n = pf_r64(e, V2I_OE, 104);

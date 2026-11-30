@@ -54,6 +54,8 @@
 // The raw syscalls are the @trusted leaves below (rows in
 // ARCHITECTURE.md's trusted table).
 
+use std::bytes;
+
 @deterministic;
 
 const V2R_WMAX = 16;
@@ -621,7 +623,7 @@ fn v2r_kset(k: u64, src: u64, len: Len, dst: u64) -> u64 {
     pf_w64(e, V2R_JE, 32, v2r_nl);
     pf_w64(e, V2R_JE, 48, v2r_nr);
     pf_w64(e, V2R_JE, 72, wiped);
-    v2_cp32(mpt_sl(e, V2R_JE, 96, 32), owner);
+    std_bytes_cp32(mpt_sl(e, V2R_JE, 96, 32), owner);
     // its worker: by the first byte of its key range
     let kb = 0;
     if kind == 0 {
@@ -1013,7 +1015,7 @@ fn v2r_merge(na: u64, nc: u64, base: u64) -> u64 {
     pf_zero(vp, V2_VE);
     pf_w64(vp, V2_VE, 0, vl);
     rlp_copy_from(vp, V2_VE, 8, lr, V2_LR, 40, vl);
-    v2_cp32(mpt_sl(s, V2_SE, 32, 32), lr);
+    std_bytes_cp32(mpt_sl(s, V2_SE, 32, 32), lr);
     store8(s + 64, V2Kind.Leaf);
     store8(s + 65, 64);
     store8(s + 66, 1);
@@ -1032,7 +1034,7 @@ fn v2r_big(j: u64, nb: u64) -> u64 {
     if pf_r64(e, V2R_JE, 0) == 1 {
         let root = mpt_sl(o, V2R_OE, 16, 32);
         if nb == 0 {
-            v2_cp32(root, bufaddr(v2_eroot));
+            std_bytes_cp32(root, bufaddr(v2_eroot));
         } else {
             v2_whole_root(1, nb, root);
         }
@@ -1391,7 +1393,7 @@ fn v2r_levels() -> u64 {
                 if p == lcp {
                     v2r_st(b, V2R_BE, 192, 33);
                     store8(b + 200, 0xa0);
-                    v2_cp32(mpt_sl(b, V2R_BE, 201, 32), mpt_sl(b, V2R_BE, 160, 32));
+                    std_bytes_cp32(mpt_sl(b, V2R_BE, 201, 32), mpt_sl(b, V2R_BE, 160, 32));
                 } else if top != 1 {
                     let k = v2_lrp(1, v2r_ld(b, V2R_BE, 16));
                     let n2 = v2r_ext_enc(k, mpt_sl(b, V2R_BE, 160, 32), p, lcp);
@@ -1465,13 +1467,13 @@ fn v2r_flush() -> u64 {
         if pf_r64(v2r_jp(j2), V2R_JE, 0) == 1 {
             let root = mpt_sl(o2, V2R_OE, 16, 32);
             if nb2 == 0 {
-                v2_cp32(root, bufaddr(v2_eroot));
+                std_bytes_cp32(root, bufaddr(v2_eroot));
             } else if nb2 >= 2 {
                 let b = v2r_bp(top2);
                 if v2r_ld(b, V2R_BE, 0) == 0 {
-                    v2_cp32(root, mpt_sl(b, V2R_BE, 160, 32));
+                    std_bytes_cp32(root, mpt_sl(b, V2R_BE, 160, 32));
                 } else {
-                    v2_cp32(root, mpt_sl(b, V2R_BE, 201, 32));
+                    std_bytes_cp32(root, mpt_sl(b, V2R_BE, 201, 32));
                 }
             }
         } else {
@@ -1481,8 +1483,8 @@ fn v2r_flush() -> u64 {
                 v2r_leaf_sum(v2_lrp(1, base2), o2);
             } else if nb2 >= 2 {
                 let b2 = v2r_bp(top2);
-                v2_cp32(mpt_sl(s, V2_SE, 0, 32), mpt_sl(b2, V2R_BE, 160, 32));
-                v2_cp32(mpt_sl(s, V2_SE, 32, 32), v2_lrp(1, base2));
+                std_bytes_cp32(mpt_sl(s, V2_SE, 0, 32), mpt_sl(b2, V2R_BE, 160, 32));
+                std_bytes_cp32(mpt_sl(s, V2_SE, 32, 32), v2_lrp(1, base2));
                 store8(s + 64, V2Kind.Node);
                 store8(s + 65, v2r_ld(b2, V2R_BE, 0) & 255);
                 store8(s + 66, 1);
@@ -2174,13 +2176,13 @@ fn v2r_bmw(s: u64, v: u64) -> u64 {
                 // the key names another slot now (its place in the order too)
                 v2r_regroup = 1;
                 rlp_copy_from(e, V2R_NE, 144, addr, 20, 0, 20);
-                v2_cp32(mpt_sl(e, V2R_NE, 112, 32), slot);
+                std_bytes_cp32(mpt_sl(e, V2R_NE, 112, 32), slot);
                 st_keccak256(addr, 20, mpt_sl(e, V2R_NE, 16, 32));
                 st_keccak256(slot, 32, mpt_sl(e, V2R_NE, 48, 32));
-                v2_cp32(mpt_sl(e, V2R_NE, 80, 32), val);
+                std_bytes_cp32(mpt_sl(e, V2R_NE, 80, 32), val);
                 v2r_st(e, V2R_NE, 8, 1);
             } else if v2_eq32(mpt_sl(e, V2R_NE, 80, 32), val) == 0 {
-                v2_cp32(mpt_sl(e, V2R_NE, 80, 32), val);
+                std_bytes_cp32(mpt_sl(e, V2R_NE, 80, 32), val);
                 v2r_st(e, V2R_NE, 8, 1);
                 let gp = v2r_ld(e, V2R_NE, 184);
                 if gp != 0 && gp <= V2R_GRCAP {
@@ -2199,8 +2201,8 @@ fn v2r_bmw(s: u64, v: u64) -> u64 {
     v2r_st(e2, V2R_NE, 0, key);
     v2r_st(e2, V2R_NE, 8, 1);
     rlp_copy_from(e2, V2R_NE, 144, addr, 20, 0, 20);
-    v2_cp32(mpt_sl(e2, V2R_NE, 112, 32), slot);
-    v2_cp32(mpt_sl(e2, V2R_NE, 80, 32), val);
+    std_bytes_cp32(mpt_sl(e2, V2R_NE, 112, 32), slot);
+    std_bytes_cp32(mpt_sl(e2, V2R_NE, 80, 32), val);
     st_keccak256(addr, 20, mpt_sl(e2, V2R_NE, 16, 32));
     st_keccak256(slot, 32, mpt_sl(e2, V2R_NE, 48, 32));
     v2r_st(e2, V2R_NE, 168, h);
@@ -2382,7 +2384,7 @@ fn v2r_gr_link(i: u64) -> u64 {
         }
         g = v2r_ngr;
         let ne = v2r_grp(g);
-        v2_cp32(mpt_sl(ne, V2R_GRE, 8, 32), hk);
+        std_bytes_cp32(mpt_sl(ne, V2R_GRE, 8, 32), hk);
         v2r_st(ne, V2R_GRE, 40, d);
         v2r_st(ne, V2R_GRE, 48, b);
         v2r_st(ne, V2R_GRE, 56, 0);
@@ -2656,7 +2658,7 @@ fn v2r_ah_out() -> u64 {
     while k < m && k < V2_LRCAP fuel V2_LRCAP {
         let e = v2r_np(v2r_idg(0, wadd(u, k)));
         let lr = v2_lrp(2, k);
-        v2_cp32(lr, mpt_sl(e, V2R_NE, 48, 32));
+        std_bytes_cp32(lr, mpt_sl(e, V2R_NE, 48, 32));
         let val = mpt_sl(e, V2R_NE, 80, 32);
         if v2_z32(val) == 1 {
             pf_w64(lr, V2_LR, 32, 0);
@@ -3024,7 +3026,7 @@ fn v2r_fix_drain() -> u64 {
         let x = v2r_fxp(i);
         let s = mpt_sl(bufaddr(v2r_pay), 640, 0, V2_SE);
         pf_zero(s, V2_SE);
-        v2_cp32(mpt_sl(s, V2_SE, 0, 32), mpt_sl(x, V2R_FXE, 32, 32));
+        std_bytes_cp32(mpt_sl(s, V2_SE, 0, 32), mpt_sl(x, V2R_FXE, 32, 32));
         let k = v2r_ld(x, V2R_FXE, 8);
         store8(s + 64, V2Kind.Node);
         store8(s + 65, k & 255);
@@ -3244,7 +3246,7 @@ fn v2r_fix_all(acct: u64) -> u64 {
     v2r_nl = 0;
     v2r_nr = 0;
     let zero = bufaddr(v2_key2);
-    v2_zero32(zero);
+    std_bytes_zero32(zero);
     if v2_tr_d(v2_trp(0)) >= 1 {
         v2r_plan_trie(0, 1, zero, 0, v2_nsa);
         v2r_round();
@@ -4010,7 +4012,7 @@ fn v2f_mark(t: u64) -> u64 {
     let g = v2f_srp(ai);
     pf_w64(g, V2F_SRE, 32, 0);
     if (pf_r8(ar, PF_AR, 72) & 2) == 0 {
-        v2_cp32(mpt_sl(g, V2F_SRE, 0, 32), bufaddr(v2_eroot));
+        std_bytes_cp32(mpt_sl(g, V2F_SRE, 0, 32), bufaddr(v2_eroot));
         pf_w64(g, V2F_SRE, 32, v2f_serial);
     } else if v2_z32(mpt_sl(ar, PF_AR, 112, 32)) == 0 {
         rlp_copy_from(g, V2F_SRE, 0, ar, PF_AR, 112, 32);

@@ -8,4 +8,4 @@ fix="none (planted: xe_par.tl's order, L's deferred B1 ops before the release of
 file=xe/xe_par.tl
 edit='s/(    xy_lead_deferred\(m, XY_K_DEF1\);\n)(    let l1 = xo_tsc\(\);\n)(    xh_release\(lv, 4, 0\);\n)/$2$3$1/'
 test='sh tests/conc/run.sh xy_w0_p2'
-want='mc: error race xe/xe_par.tl:1289 p1'
+want='mc: error race xe/xe_par.tl:1292 p1'

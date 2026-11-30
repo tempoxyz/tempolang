@@ -46,6 +46,8 @@
 // path, byte for byte, on random and adversarial transactions under every
 // fork, and that its canaries (eb_fault) are caught.
 
+use std::bytes;
+
 @deterministic;
 
 const EB_DEP = 12;                 // lists open at once
@@ -447,7 +449,7 @@ var eb_kc: [u8; 40] = "00114444442455552565003300271111440000";
     let h = eb_puthdr(mem_sl(x, PR_XBUF, 1, 3), hm);
     let n = 1 + h + m;
     eb_cp(mem_sl(x, PR_XBUF, 1 + h, m), mem_sl(b, bn, f0, m), m);
-    prl_cp20(mem_sl(x, PR_XBUF, n, 20), snd);
+    std_bytes_cp20(mem_sl(x, PR_XBUF, n, 20), snd);
     let nh = n + 20;
     if nh > RCW_PAY + 24 {
         return 0;                   // never: m <= RCW_PAY, h <= 3

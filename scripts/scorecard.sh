@@ -158,10 +158,14 @@ for b in $BUILDS; do
   case $b in follower*) continue;; esac
   awk -F '\t' '$1 == "S" && $3 ~ /\/all\.tl$/ && $4 !~ /\/all\.tl$/ { print $4 }' "$T/log/$b/sed.log" | resolve > "$T/$b.all"
 done
-# follower (each): build0's arguments but -o and its output
+# follower (each): build0's arguments but -o and its output, with the std
+# modules they use (tests/crypto/tlc.sh, which the recorder stands in for,
+# puts them in: scripts/std.sh)
 for b in follower follower_witness; do
   awk 'NR == 1 && $0 == "build0" { next } $0 == "-o" { skip = 1; next } skip { skip = 0; next } { print }' \
-    "$T/log/$b/tlc.args" | resolve > "$T/$b.all"
+    "$T/log/$b/tlc.args" > "$T/$b.args"
+  # shellcheck disable=SC2046
+  sh scripts/std.sh expand $(cat "$T/$b.args") | resolve > "$T/$b.all"
 done
 for b in $BUILDS; do
   [ -s "$T/$b.all" ] || { echo "scorecard: FAIL: no source files found for the $b build" >&2; exit 1; }

@@ -12,4 +12,4 @@ file=store/v3_rt.tl
 edit='s/if p <= 18446744073709547520 && syscall6\(28, p, 4096, 18, 0, 0, 0\) == 0 \{/if p <= 18446744073709547520 {/'
 test='sh tests/conc/run.sh v3_fork'
 # (the writer's line is any: v3_rt.tl moves often; the word and the two writers are the catch)
-want='mc: error writers store/v3_rt.tl:[0-9]+ p1 word r6\+0 also p0 store/v3_rt.tl:'
+want='mc: error writers (store/v3_rt.tl|std/bytes.tl):[0-9]+ p1 word r6\+0 also p0 (store/v3_rt.tl|std/bytes.tl):'
