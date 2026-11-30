@@ -53,7 +53,7 @@ var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 
     return (n + 1073741823) / 1073741824 * 1073741824;
 }
 
-@trusted("raw syscall: madvise(a, n, MADV_POPULATE_WRITE) on the caller's n-byte span at a; when the kernel refuses it (before Linux 5.14) rewrites the byte at every 4 KiB step with its own value, which faults the zero-filled pages in unchanged; 1 when the madvise did it") @span(a, n) fn xo_populate(a: u64, n: u64) -> u64 {
+@total @span(a, n) fn xo_populate(a: u64, n: u64) -> u64 {
     if syscall6(28, a, n, 23, 0, 0, 0) == 0 {
         return 1;
     }
@@ -142,7 +142,7 @@ world xe_os {
 // swap). 0, or a negative errno (EPERM / ENOMEM: RLIMIT_MEMLOCK too small
 // without CAP_IPC_LOCK); the pages stay mapped either way. Hugetlb pages
 // are never reclaimed, so it matters for the plain-page fallback.
-@trusted("raw syscall: mlock(a, n) on the caller's n-byte span at a; touches no bytes") @span(a, n) fn xo_mlock(a: u64, n: u64) -> u64 {
+@total @span(a, n) fn xo_mlock(a: u64, n: u64) -> u64 {
     return syscall6(149, a, n, 0, 0, 0, 0);
 }
 
@@ -170,7 +170,7 @@ world xe_os {
 // when it has memory. 0, or a negative errno (EINVAL on a one-node
 // machine without the node). The mask is its own 8-byte global.
 var xo_nmask: [u8; 8];
-@trusted("raw syscall: mbind(a, n, MPOL_PREFERRED, &xo_nmask, 64, 0) on the caller's n-byte span at a, the node mask in its own 8-byte global with bit node set alone (node < 64 by the precondition); touches no bytes of the span") @span(a, n) @pre(node < 64) fn xo_mbind(a: u64, n: u64, node: u64) -> u64 {
+@total @span(a, n) @pre(node < 64) fn xo_mbind(a: u64, n: u64, node: u64) -> u64 {
     store64(bufaddr(xo_nmask), 1 << node);
     return syscall6(237, a, n, 1, bufaddr(xo_nmask), 64, 0);
 }
@@ -202,15 +202,15 @@ const XO_STKF = 2048;
 
 // A fork wrapper as tl0c knows one (its body returns the fork's result), so
 // until-fork units read past a call of it are 118.
-@trusted("raw syscall: fork; 0 in the child, the child's pid in the parent, a negative errno (above 2^64 - 4096) when it fails") fn xo_fork() -> u64 {
+@total fn xo_fork() -> u64 {
     return syscall6(57, 0, 0, 0, 0, 0, 0);
 }
 
-@trusted("raw syscall: getpid") fn xo_getpid() -> u64 {
+@total fn xo_getpid() -> u64 {
     return syscall6(39, 0, 0, 0, 0, 0, 0);
 }
 
-@trusted("raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a forked worker dies with the process that forked it, and exits at once if that one is already gone") fn xo_pdeath(ppid: u64) -> u64 {
+@halts("a forked child: exits when its parent already died") fn xo_pdeath(ppid: u64) -> u64 {
     syscall6(157, 1, 9, 0, 0, 0, 0);
     if syscall6(110, 0, 0, 0, 0, 0, 0) != ppid {
         syscall6(231, 0, 0, 0, 0, 0, 0);
@@ -231,7 +231,7 @@ const XO_STKF = 2048;
 // cpu from now on (a forked child inherits it until it pins itself). 0, or
 // a negative errno (the CPU is offline or outside the cpuset).
 var xo_mask: [u8; 128];
-@trusted("raw syscall: sched_setaffinity(0, 128, xo_mask), the 128-byte mask in its own global array with bit cpu set alone (cpu < 1024 by the precondition)") @pre(cpu < 1024) fn xo_pin(cpu: u64) -> u64 {
+@total @pre(cpu < 1024) fn xo_pin(cpu: u64) -> u64 {
     let i = 0;
     while i < 128 fuel 128 {
         xo_mask[i] = 0;
@@ -246,14 +246,14 @@ var xo_mask: [u8; 128];
 // wakes and the timeout are the caller's loop. Not FUTEX_PRIVATE: the
 // word lives in a MAP_SHARED mapping that several processes map.
 var xo_ws: [u8; 16];
-@trusted("raw syscall: futex(a, FUTEX_WAIT, v, timeout) on the 8-byte word at a (its declared span), the relative timeout in its own 16-byte xo_ws") @span(a, 8) fn xo_wait(a: u64, v: u64, ns: u64) -> u64 {
+@total @span(a, 8) fn xo_wait(a: u64, v: u64, ns: u64) -> u64 {
     store64(bufaddr(xo_ws), ns / 1000000000);
     store64(bufaddr(xo_ws) + 8, ns % 1000000000);
     return syscall6(202, a, 0, v & 0xFFFFFFFF, bufaddr(xo_ws), 0, 0);
 }
 
 // futex(FUTEX_WAKE) of at most n sleepers on the word at a: how many woke.
-@trusted("raw syscall: futex(a, FUTEX_WAKE, n) on the 8-byte word at a (its declared span)") @span(a, 8) fn xo_wake(a: u64, n: u64) -> u64 {
+@total @span(a, 8) fn xo_wake(a: u64, n: u64) -> u64 {
     return syscall6(202, a, 1, n & 0x7FFFFFFF, 0, 0, 0);
 }
 
@@ -392,7 +392,7 @@ var xo_ntb: [u8; 32];
 // ---- process control (the topology's supervisor, src-tl/xe/xe_topo.tl) ----
 
 // kill(pid, sig): 0 or a negative errno.
-@trusted("raw syscall: kill(pid, sig): no buffers") fn xo_kill(pid: u64, sig: u64) -> u64 {
+@total fn xo_kill(pid: u64, sig: u64) -> u64 {
     return syscall6(62, pid, sig, 0, 0, 0, 0);
 }
 
@@ -401,7 +401,7 @@ var xo_ntb: [u8; 32];
 // errno (ECHILD: no child left). The status word goes to xo_wstat.
 var xo_wst: [u8; 8];
 var xo_wstat: u64;
-@trusted("raw syscall: wait4(pid, xo_wst, nohang ? WNOHANG : 0, NULL), the status into its own 8-byte xo_wst, copied to xo_wstat") fn xo_wait4(pid: u64, nohang: u64) -> u64 {
+@total fn xo_wait4(pid: u64, nohang: u64) -> u64 {
     store64(bufaddr(xo_wst), 0);
     let r = syscall6(61, pid, bufaddr(xo_wst), nohang & 1, 0, 0, 0);
     xo_wstat = load64(bufaddr(xo_wst)) & 4294967295;

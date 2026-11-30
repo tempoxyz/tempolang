@@ -282,7 +282,7 @@ var st_mfn: [u8; 16];      // a memfd's name
 
 // In a forked worker, first: SIGKILL when its parent pp dies
 // (PR_SET_PDEATHSIG), and exit when pp died before the prctl.
-@trusted("prctl(2) PR_SET_PDEATHSIG SIGKILL and getppid(2) take no memory; exit_group(2) when the parent is gone") fn st_pdeath(pp: u64) -> u64 {
+@halts("a forked child: exits when its parent already died") fn st_pdeath(pp: u64) -> u64 {
     syscall6(157, 1, 9, 0, 0, 0, 0);
     if syscall6(110, 0, 0, 0, 0, 0, 0) != pp {
         syscall6(231, 9, 0, 0, 0, 0, 0);

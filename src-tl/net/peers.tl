@@ -1790,7 +1790,7 @@ var np_qev: [u8; 16];
 var np_statp: [u8; 16] = "/proc/self/stat";
 var np_stb: [u8; 1024];
 
-@trusted("raw syscall: mmap(NULL, NP_SHALL, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE), halting when it fails: the result maps NP_SHALL bytes, shared with the processes cloned or forked after it") @span(return, NP_SHALL) fn np_qmap() -> u64 {
+@halts("halts (70) when the mmap fails") @span(return, NP_SHALL) fn np_qmap() -> u64 {
     let p = syscall6(9, 0, NP_SHALL, 3, 16417, U64_ALL, 0);
     if p > 18446744073709547520 {
         rt_fatal(70);

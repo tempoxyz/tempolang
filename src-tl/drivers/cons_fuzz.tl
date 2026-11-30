@@ -1128,7 +1128,7 @@ fn cf_take(seed: u64) -> u64 {
 var cf_path: [u8; CF_PATHN];
 var cf_tip: [u8; 32];
 
-@trusted("unlink(2) of cf_path, the NUL-terminated block store path main writes there before any call") fn cf_unlink() -> u64 {
+@total fn cf_unlink() -> u64 {
     return syscall6(87, bufaddr(cf_path), 0, 0, 0, 0, 0);
 }
 

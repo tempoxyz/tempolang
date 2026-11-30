@@ -152,7 +152,7 @@ world v2_delta_os { spawn: v2l_shm, v2l_getpid, v2l_alive; disk: v2l_punch_raw; 
     return 0;
 }
 
-@trusted("raw syscall: madvise(p, n, MADV_REMOVE) of the n-byte span p, a page-aligned range of the shared layer arena (v2l_punch passes it through v2l_at): only those pages are freed, and they read back as zeros") @span(p, n) fn v2l_punch_raw(p: u64, n: u64) -> u64 {
+@total @span(p, n) fn v2l_punch_raw(p: u64, n: u64) -> u64 {
     return syscall6(28, p, n, 9, 0, 0, 0);
 }
 

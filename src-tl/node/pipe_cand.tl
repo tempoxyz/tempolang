@@ -113,7 +113,7 @@ var ppc_k_df: [u8; 16] = "TL_PIPE_FAIL=";
 
 // World seam (tl0c/det.tl): the process group's kill.
 world pipe_cand_os { spawn: ppc_kill_group; }
-@trusted("kill(2): SIGKILL of the caller's process group (pid 0); no memory argument") fn ppc_kill_group() -> u64 {
+@total fn ppc_kill_group() -> u64 {
     return syscall6(62, 0, 9, 0, 0, 0, 0);
 }
 

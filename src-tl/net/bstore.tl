@@ -723,7 +723,7 @@ fn bs_open(path: u64, cap: u64) -> u64 {
     return 1;
 }
 
-@trusted("fdatasync(2) syscall") fn bs_sync() -> u64 {
+@total fn bs_sync() -> u64 {
     if bs_fd != 0 {
         return syscall6(75, bs_fd, 0, 0, 0, 0, 0);
     }
@@ -809,11 +809,11 @@ fn bs_sysc(nr: u64, a: u64, b: u64) -> u64 {
     return 0;
 }
 
-@trusted("raw syscall: flock(fd, op) on scalar arguments, no buffers; raw kernel result") fn bs_flock(fd: u64, op: u64) -> u64 {
+@total fn bs_flock(fd: u64, op: u64) -> u64 {
     return syscall6(73, fd, op, 0, 0, 0, 0);
 }
 
-@trusted("raw syscall: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE), halting when it fails: the result maps n bytes shared with the processes forked after it") @span(return, n) fn bs_shm(n: u64) -> u64 {
+@halts("start-up allocation: halts when the mmap fails") @span(return, n) fn bs_shm(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
     if p > 18446744073709547520 {
         rt_fatal(70);
@@ -880,7 +880,7 @@ fn bs_clock() -> u64 {
     return wadd(wmul(load64(bufaddr(bs_wts)), 1000000000), load64(bufaddr(bs_wts) + 8));
 }
 
-@trusted("raw syscall: futex on the 8-byte word at a (its declared span), shared (not FUTEX_PRIVATE): FUTEX_WAIT while its low 32 bits are v (op 0) with the relative timeout its caller bs_futex set in its own 16-byte bs_wts, or FUTEX_WAKE of all (any other op)") @span(a, 8) fn bs_fx(a: u64, op: u64, v: u64) -> u64 {
+@total @span(a, 8) fn bs_fx(a: u64, op: u64, v: u64) -> u64 {
     if op != 0 {
         return syscall6(202, a, 1, 2147483647, 0, 0, 0);
     }

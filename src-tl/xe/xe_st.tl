@@ -155,7 +155,7 @@ world xe_st_os {
 }
 
 // n private bytes (the owner's own queues), faulted in now.
-@trusted("mmap(2) MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE of n bytes; halts when it fails, so the result maps n zeroed bytes") @span(return, n) fn xs_pmap(n: u64) -> u64 {
+@halts("start-up allocation: halts when the mmap fails") @span(return, n) fn xs_pmap(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 0x8022, wsub(0, 1), 0);
     if p > 18446744073709547520 {
         exit(XS_HALT);
@@ -163,7 +163,7 @@ world xe_st_os {
     return p;
 }
 
-@trusted("mmap(2) of one private page, then madvise(2) MADV_WIPEONFORK: every later fork's child sees it zero-filled; halts when either fails") @span(return, 4096) fn xs_wof() -> u64 {
+@halts("start-up allocation: halts when the mmap or MADV_WIPEONFORK fails") @span(return, 4096) fn xs_wof() -> u64 {
     let p = syscall6(9, 0, 4096, 3, 34, wsub(0, 1), 0);
     if p > 18446744073709547520 {
         exit(XS_HALT);
@@ -174,7 +174,7 @@ world xe_st_os {
     return p;
 }
 
-@trusted("raw syscall: getpid") fn xs_getpid() -> u64 {
+@total fn xs_getpid() -> u64 {
     return syscall6(39, 0, 0, 0, 0, 0, 0);
 }
 
