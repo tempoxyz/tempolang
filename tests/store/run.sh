@@ -156,6 +156,8 @@ part 2 && [ -f tests/store/v2g.sh ] && { sh tests/store/v2g.sh ${V2G:-2 60} || f
 part 1 && [ -f tests/store/v2_ring.sh ] && { sh tests/store/v2_ring.sh || fail=1; }
 # datadir v2's M2 path (WAL, delta layers, merger) on a real file under SIGKILL
 part 2 && [ -f tests/store/v2_kill.sh ] && { sh tests/store/v2_kill.sh ${V2_KILL:-} || fail=1; }
+# the merger's delta adopted at scale (many index chunks, few changed), checked against the whole read
+part 1 && [ -f tests/store/v2_dx.sh ] && { sh tests/store/v2_dx.sh ${V2_DX:-} || fail=1; }
 # disk3's batched cold reads (store/v3_pf.tl) against v2's own reads
 part 1 && [ -f tests/store/v3_pf.sh ] && { sh tests/store/v3_pf.sh || fail=1; }
 # the bloat holders WORKLOAD=cold loads send to (scripts/storage/holders.py)

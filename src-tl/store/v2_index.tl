@@ -27,6 +27,13 @@ enum V2Idx {
     Fs,
 }
 
+// A switch of the merger's delta and the index's checks (v2x_check,
+// v2x_nopatch, v2x_xon; store/v2_merge.tl's v2m_dx*): off, or on.
+enum V2On {
+    Off,
+    On,
+}
+
 @deterministic;
 
 const V2X_IE = 24;
@@ -68,6 +75,8 @@ var v2x_nch: [u64; 2];            // chunks per index
 @range(16777217) var v2x_nope: u64;
 var v2x_opx: V2Idx;               // the index the open op list is for
 var v2x_ready: u64;
+var v2x_check: V2On;              // 1 (tests): every applied op list's index checked whole (v2x_chk_all)
+var v2x_nopatch: V2On;            // 1: no chunk patched in place (every touched chunk rebuilt: the reference path)
 // chunk pages a commit replaced or removed (store/v2.tl frees them once
 // its superblock is durable): their page ids
 var v2x_gone: u64;               // V2X_FREEB
@@ -509,6 +518,124 @@ fn v2x_op_begin(pos: u64, kind: V2xOp) -> u64 {
     return 0;
 }
 
+// --- a merger's record ---------------------------------------------------------
+// In the forked merger (store/v2_merge.tl's adoption delta) v2x_xb holds a
+// record: every op list the commit applies (v2x_xrec_ops, called just
+// before v2x_ops_apply) and every chunk page written (v2x_xrec_wr, in
+// v2_write_ix's order) is appended there, so the node can apply the same
+// ops to its own index instead of reading the chunks again. Ops stream:
+// per list x | ops | entries, then each op (pos, kind, first, count) and
+// each entry (k1, k2, pid | cs << 32). Written list after V2X_XOB: pid |
+// cs << 32 per chunk. A record past either cap marks itself overflowed
+// (v2x_xo = V2X_XOB, v2x_xw = V2X_CBCAP + 1), and the node then reads the
+// chunks instead.
+const V2X_XOB = 268435456;
+const V2X_XB = 276824064;        // V2X_XOB + 8 * V2X_CBCAP
+@span(V2X_XB) var v2x_xb: u64;   // V2X_XB bytes, or 0 (allocated in store/v2_merge.tl v2m_init)
+var v2x_xon: V2On;                // 1: recording (the forked merger)
+var v2x_xo: u64;                 // ops stream bytes
+var v2x_xr: u64;                 // op lists recorded
+var v2x_xw: u64;                 // chunks written recorded
+
+
+// The record on (the forked merger only: store/v2_merge.tl copies it into
+// its shared export once its superblock is durable).
+fn v2x_xrec_start() -> u64 {
+    v2x_xon = V2On.On;
+    v2x_xo = 0;
+    v2x_xr = 0;
+    v2x_xw = 0;
+    return 0;
+}
+
+fn v2x_xw64(off: Off, w: u64) -> u64 {
+    if v2x_xb == 0 || off > V2X_XB - 8 {
+        // past the buffer: the record marks itself overflowed (as past a
+        // cap above), so the node reads the chunks instead
+        v2x_xw = V2X_CBCAP + 1;
+        return 0;
+    }
+    return pf_w64(v2x_xb, V2X_XB, off, w);
+}
+
+fn v2x_xrec_ops() -> u64 {
+    if v2x_xon == V2On.Off || v2x_xb == 0 || v2x_xo >= V2X_XOB {
+        return 0;
+    }
+    let n = v2x_nops;
+    let m = v2x_nope;
+    let need = wadd(wadd(24, wmul(n, 32)), wmul(m, 24));
+    if need > V2X_XOB - v2x_xo {
+        v2x_xo = V2X_XOB;
+        return 0;
+    }
+    let o = v2x_xo;
+    v2x_xw64(o, v2x_opx);
+    v2x_xw64(wadd(o, 8), n);
+    v2x_xw64(wadd(o, 16), m);
+    o = wadd(o, 24);
+    let i = 0;
+    while i < n && i < V2X_OCAP fuel V2X_OCAP {
+        let op = v2x_op(i);
+        v2x_xw64(o, pf_r64(op, V2X_OE, 0));
+        v2x_xw64(wadd(o, 8), pf_r64(op, V2X_OE, 8));
+        v2x_xw64(wadd(o, 16), pf_r64(op, V2X_OE, 16));
+        v2x_xw64(wadd(o, 24), pf_r64(op, V2X_OE, 24));
+        o = wadd(o, 32);
+        i = i + 1;
+    }
+    let j = 0;
+    while j < m && j < V2X_ECAP fuel V2X_ECAP {
+        let e = v2x_oe(j);
+        v2x_xw64(o, v2x_k1(e));
+        v2x_xw64(wadd(o, 8), v2x_k2(e));
+        v2x_xw64(wadd(o, 16), v2x_pid(e) | (v2x_cs(e) << 32));
+        o = wadd(o, 24);
+        j = j + 1;
+    }
+    v2x_xo = o;
+    v2x_xr = wadd(v2x_xr, 1);
+    return 0;
+}
+
+fn v2x_xrec_wr(pid: u64, cs: u64) -> u64 {
+    if v2x_xon == V2On.Off || v2x_xb == 0 {
+        return 0;
+    }
+    let k = v2x_xw;
+    if k >= V2X_CBCAP {
+        v2x_xw = V2X_CBCAP + 1;
+        return 0;
+    }
+    v2x_xw64(V2X_XOB + 8 * k, (pid & 0xFFFFFFFF) | (cs << 32));
+    v2x_xw = k + 1;
+    return 0;
+}
+
+// The open op list's counts (store/v2_merge.tl's adoption: ops and entries
+// copied in through v2x_op and v2x_oe from a merger's export, then
+// applied): 0, or 1 when they do not fit.
+fn v2x_ops_set(nops: u64, nope: u64) -> u64 {
+    if nops >= V2X_OCAP || nope > V2X_ECAP {
+        return 1;
+    }
+    v2x_nops = nops;
+    v2x_nope = nope;
+    return 0;
+}
+
+@total fn v2x_ops_n() -> u64 {
+    return v2x_nops;
+}
+
+@total fn v2x_ope_n() -> u64 {
+    return v2x_nope;
+}
+
+@total fn v2x_ops_x() -> u64 {
+    return v2x_opx;
+}
+
 fn v2x_op_ent(k1: u64, k2: u64, pid: u64, cs: u64) -> u64 {
     if v2x_nops == 0 || v2x_nope >= V2X_ECAP {
         return v2x_halt(V2X_HALT + 7);
@@ -594,6 +721,41 @@ fn v2x_emit(nd: u64, ng: u64) -> u64 {
     return out;
 }
 
+// Records from..nd of the directory being rebuilt (v2x_dtmp) become index
+// x's, those before from kept where they are; checks that chunks stay in
+// key order across the seam too. 0, or the failed check's halt code.
+fn v2x_dir_swap_from(x: u64, from: u64, nd: u64) -> u64 {
+    if x > 1 || from > nd || nd > V2X_DCAP {
+        return V2X_HALT;
+    }
+    let i = from;
+    while i < nd && i < V2X_DCAP fuel V2X_DCAP {
+        let s = v2x_dt(i);
+        if i > 0 {
+            let pk1 = 0;
+            let pk2 = 0;
+            if i > from {
+                let p = v2x_dt(i - 1);
+                pk1 = pf_r64(p, V2X_DE, 0);
+                pk2 = pf_r64(p, V2X_DE, 8);
+            } else {
+                let p2 = v2x_de(x, i - 1);
+                pk1 = pf_r64(p2, V2X_DE, 0);
+                pk2 = pf_r64(p2, V2X_DE, 8);
+            }
+            if v2x_le(pf_r64(s, V2X_DE, 0), pf_r64(s, V2X_DE, 8), pk1, pk2) == 1 {
+                return V2X_HALT + 12;
+            }
+        }
+        v2x_dcp(v2x_de(x, i), s);
+        i = i + 1;
+    }
+    v2x_nch[x] = nd;
+    v2x_nops = 0;
+    v2x_nope = 0;
+    return v2x_chk_all(x);
+}
+
 // The rebuilt directory (nd records in v2x_dtmp) becomes index x's; checks
 // that chunks stay in key order.
 fn v2x_dir_swap(x: V2Idx, nd: u64) -> u64 {
@@ -618,10 +780,17 @@ fn v2x_dir_swap(x: V2Idx, nd: u64) -> u64 {
     return 0;
 }
 
-// The open op list applied to its index: every touched chunk rebuilt from
-// its entries (split past V2X_ICAP, removed when empty), the directory
-// rebuilt once. Dropped chunks' page ids go to the gone list.
-fn v2x_ops_apply() -> u64 {
+// The open op list applied to its index. A touched chunk whose ops all
+// replace one entry by one entry (a page rewritten in place, the common
+// case) is patched in its own buffer (v2x_patch); any other touched chunk
+// is rebuilt from its entries (split past V2X_ICAP, removed when empty),
+// its page id to the gone list. The directory is rebuilt (v2x_dir_swap)
+// only from the first chunk whose rebuild changed the chunk count: before
+// it every record stays where it is. Both give the same chunks and entries.
+// 0, or the halt code of the check that failed (V2X_HALT + 4, 8-13:
+// v2x_ops_apply halts with it; store/v2_merge.tl's adoption falls back to
+// the whole read instead).
+fn v2x_ops_run() -> u64 {
     let x = v2x_opx;
     let nc = v2x_nchunks(x);
     if v2x_nops == 0 {
@@ -632,12 +801,14 @@ fn v2x_ops_apply() -> u64 {
     if nc == 0 {
         let o = v2x_op(0);
         if v2x_nops != 1 || pf_r64(o, V2X_OE, 8) != V2xOp.Insert {
-            return v2x_halt(V2X_HALT + 8);
+            return V2X_HALT + 8;
         }
         let ng0 = v2x_gather_op(0, 0);
         nd = v2x_emit(0, ng0);
         return v2x_dir_swap(x, nd);
     }
+    // records from position dt0 on go through v2x_dtmp (V2X_NONE: none yet)
+    let dt0 = V2X_NONE;
     let ci = 0;
     while ci < nc && ci < V2X_DCAP fuel V2X_DCAP {
         let d = v2x_de(x, ci);
@@ -649,13 +820,29 @@ fn v2x_ops_apply() -> u64 {
                 touched = 1;
             }
         }
-        if touched == 0 {
-            if nd >= V2X_DCAP {
-                return v2x_halt(V2X_HALT + 4);
+        if touched == 1 && v2x_nopatch != V2On.On {
+            let oe = v2x_patch_end(ci, oi);
+            if oe != V2X_NONE {
+                let prc = v2x_patch(x, ci, oi, oe);
+                if prc != 0 {
+                    return prc;
+                }
+                oi = oe;
+                touched = 0;
             }
-            v2x_dcp(v2x_dt(nd), d);
-            nd = nd + 1;
+        }
+        if touched == 0 {
+            if dt0 != V2X_NONE {
+                if nd >= V2X_DCAP {
+                    return V2X_HALT + 4;
+                }
+                v2x_dcp(v2x_dt(nd), d);
+            }
+            nd = wadd(nd, 1);
         } else {
+            if dt0 == V2X_NONE {
+                dt0 = nd;
+            }
             let ng = 0;
             let pg = v2x_buf(pf_r64(d, V2X_DE, 16));
             // inserts before the first entry (V2X_NONE) land first
@@ -676,7 +863,7 @@ fn v2x_ops_apply() -> u64 {
                 }
                 if i < n && rep == 0 {
                     if ng >= V2X_GCAP {
-                        return v2x_halt(V2X_HALT + 9);
+                        return V2X_HALT + 9;
                     }
                     v2x_ecp(v2x_ge(ng), v2x_ent(pg, i));
                     ng = ng + 1;
@@ -690,9 +877,145 @@ fn v2x_ops_apply() -> u64 {
         ci = ci + 1;
     }
     if oi != v2x_nops {
-        return v2x_halt(V2X_HALT + 10);
+        return V2X_HALT + 10;
     }
-    return v2x_dir_swap(x, nd);
+    if dt0 == V2X_NONE {
+        if nd != nc {
+            return V2X_HALT + 10;
+        }
+        v2x_nops = 0;
+        v2x_nope = 0;
+        return v2x_chk_all(x);
+    }
+    return v2x_dir_swap_from(x, dt0, nd);
+}
+
+// The open op list applied (v2x_ops_run); halts with its code on a
+// failed check.
+fn v2x_ops_apply() -> u64 {
+    let rc = v2x_ops_run();
+    if rc != 0 {
+        return v2x_halt(rc);
+    }
+    return 0;
+}
+
+// The op after chunk ci's ops (from oi) when every one of them replaces
+// one entry of ci by one entry (so ci can be patched in place), else
+// V2X_NONE.
+fn v2x_patch_end(ci: u64, oi: u64) -> u64 {
+    let k = oi;
+    while k < v2x_nops && k < V2X_OCAP fuel V2X_OCAP {
+        let o = v2x_op(k);
+        let pos = pf_r64(o, V2X_OE, 0);
+        if pos == V2X_NONE || pos / 256 != ci {
+            break;
+        }
+        if pf_r64(o, V2X_OE, 8) != V2xOp.Replace || pf_r64(o, V2X_OE, 24) != 1 {
+            return V2X_NONE;
+        }
+        k = k + 1;
+    }
+    if k == oi {
+        return V2X_NONE;
+    }
+    return k;
+}
+
+// Chunk ci's ops oi..oe (each replacing one entry by one) written into its
+// buffer; the chunk dirty, its record's key its first entry's. 0, or the
+// halt code (V2X_HALT + 10-12) when an entry leaves the run's order (as
+// v2x_emit and v2x_dir_swap would halt with).
+fn v2x_patch(x: u64, ci: u64, oi: u64, oe: u64) -> u64 {
+    let d = v2x_de(x, ci);
+    let n = v2x_dn(d);
+    let pg = v2x_buf(pf_r64(d, V2X_DE, 16));
+    let k = oi;
+    while k < oe && k < V2X_OCAP fuel V2X_OCAP {
+        let o = v2x_op(k);
+        let i = pf_r64(o, V2X_OE, 0) % 256;
+        if i >= n {
+            return V2X_HALT + 10;
+        }
+        v2x_ecp(v2x_ent(pg, i), v2x_oe(pf_r64(o, V2X_OE, 16)));
+        k = k + 1;
+    }
+    // each patched entry against its neighbours
+    k = oi;
+    while k < oe && k < V2X_OCAP fuel V2X_OCAP {
+        let i2 = pf_r64(v2x_op(k), V2X_OE, 0) % 256;
+        let e = v2x_ent(pg, i2);
+        if i2 > 0 {
+            let ea = v2x_ent(pg, i2 - 1);
+            if v2x_le(v2x_k1(e), v2x_k2(e), v2x_k1(ea), v2x_k2(ea)) == 1 {
+                return V2X_HALT + 11;
+            }
+        }
+        if i2 + 1 < n {
+            let eb = v2x_ent(pg, i2 + 1);
+            if v2x_le(v2x_k1(eb), v2x_k2(eb), v2x_k1(e), v2x_k2(e)) == 1 {
+                return V2X_HALT + 11;
+            }
+        }
+        k = k + 1;
+    }
+    let e0 = v2x_ent(pg, 0);
+    pf_w64(d, V2X_DE, 0, v2x_k1(e0));
+    pf_w64(d, V2X_DE, 8, v2x_k2(e0));
+    pf_w32(d, V2X_DE, 36, 1);
+    // its first key after the chunk before, its last before the chunk
+    // after (as they were: v2x_dir_swap and, in the tests, v2x_chk_all
+    // check the chunks this pass rebuilds)
+    if ci > 0 {
+        let dp = v2x_de(x, ci - 1);
+        if v2x_le(v2x_k1(e0), v2x_k2(e0), pf_r64(dp, V2X_DE, 0), pf_r64(dp, V2X_DE, 8)) == 1 {
+            return V2X_HALT + 12;
+        }
+    }
+    if wadd(ci, 1) < v2x_nchunks(x) && n > 0 {
+        let dn = v2x_de(x, ci + 1);
+        let el = v2x_ent(pg, n - 1);
+        if v2x_le(pf_r64(dn, V2X_DE, 0), pf_r64(dn, V2X_DE, 8), v2x_k1(el), v2x_k2(el)) == 1 {
+            return V2X_HALT + 12;
+        }
+    }
+    return 0;
+}
+
+// With v2x_check (the tests): index x whole in order, every record's key
+// its chunk's first entry, every chunk 1..V2X_ICAP entries. 0, or V2X_HALT + 13.
+fn v2x_chk_all(x: u64) -> u64 {
+    if v2x_check == V2On.Off {
+        return 0;
+    }
+    let nc = v2x_nchunks(x);
+    let p1 = 0;
+    let p2 = 0;
+    let ci = 0;
+    while ci < nc && ci < V2X_DCAP fuel V2X_DCAP {
+        let d = v2x_de(x, ci);
+        let n = v2x_dn(d);
+        if n == 0 || n > V2X_ICAP {
+            return V2X_HALT + 13;
+        }
+        let pg = v2x_cpage(x, ci);
+        let e0 = v2x_ent(pg, 0);
+        if v2x_k1(e0) != pf_r64(d, V2X_DE, 0) || v2x_k2(e0) != pf_r64(d, V2X_DE, 8) {
+            return V2X_HALT + 13;
+        }
+        let i = 0;
+        while i < n && i < V2X_ICAP fuel V2X_ICAP {
+            let e = v2x_ent(pg, i);
+            if (ci > 0 || i > 0) && v2x_le(v2x_k1(e), v2x_k2(e), p1, p2) == 1 {
+                return V2X_HALT + 13;
+            }
+            p1 = v2x_k1(e);
+            p2 = v2x_k2(e);
+            i = i + 1;
+        }
+        ci = ci + 1;
+    }
+    return 0;
 }
 
 // Chunk ci of index x written: its page id and checksum, clean.
