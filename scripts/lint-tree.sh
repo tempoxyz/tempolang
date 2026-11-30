@@ -15,6 +15,14 @@
 #                   says so (check which table they belong in).
 #   merge markers   no tracked text file has a conflict marker line
 #                   (0b400075: tests/node/pc/p384.sh was committed with one)
+#   generic env     no script takes BIN or ONLY from the environment
+#                   (${BIN:-...}, ${ONLY-...}) but the few whose interface
+#                   they are: scripts/test.sh and its runners select tests
+#                   by ONLY, so a script reading its own input from ONLY
+#                   ran under test.sh with test.sh's value (3814e95c), and
+#                   a bare BIN ran whatever binary the host's environment
+#                   named BIN (aa9a8fe0, 1967b171). Name the variable for
+#                   what it is (FOLLOW_BIN, TL_VAL_BIN, XE_M1_INPUTS).
 #
 # usage: sh scripts/lint-tree.sh [--fix] [ROOT]   prints "lint-tree: ok" or
 # each problem, exit 1
@@ -46,5 +54,12 @@ done
 if git -C "$R" rev-parse --is-inside-work-tree > /dev/null 2>&1; then files=$(git -C "$R" ls-files); else files=$(find . -type f ! -path './.git/*' | sed 's|^\./||'); fi
 m=$(printf '%s\n' "$files" | grep -v '^seed/\|\.gz$\|\.tgz$\|\.bin$' | tr '\n' '\0' | xargs -0 grep -lIE '^(<<<<<<< |>>>>>>> )' 2> /dev/null | head -5)
 [ -z "$m" ] || { echo "lint-tree: merge conflict markers in: $(echo $m)"; bad=1; }
+# generic env names: the scripts whose interface they are
+genv_ok='scripts/test.sh tests/bugrev/run.sh tests/oracle/run.sh tests/launcher/reference.sh'
+g=$(printf '%s\n' "$files" | grep -E '[.](sh|run|heavy)$' | while read -r f; do
+  case " $genv_ok " in *" $f "*) continue ;; esac
+  [ -f "$f" ] && grep -nE '[$][{](BIN|ONLY)(:?[-=?+])' "$f" | grep -v '^[0-9]*:[[:space:]]*#' | sed "s|^|$f:|" | head -2
+done | head -5)
+[ -z "$g" ] || { echo "lint-tree: a script takes a generic name from the environment (test.sh selects tests by ONLY; BIN is whatever the host set): $(echo "$g" | cut -c1-120 | tr '\n' ';') name it for what it is (FOLLOW_BIN, TL_VAL_BIN, XE_M1_INPUTS)"; bad=1; }
 [ $bad = 0 ] && echo "lint-tree: ok"
 exit $bad
