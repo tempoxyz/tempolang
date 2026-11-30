@@ -1,0 +1,53 @@
+# r3fix (tests/conc/r3fix.files) with rings of 4 records.
+rt.tl
+store/lines.tl
+crypto/keccak.tl
+crypto/keccak_f.tl
+crypto/jit_map.tl
+crypto/x86_jit.tl
+crypto/keccak_jit.tl
+x86dec.tl
+crypto/jit_bound.tl
+!rlp.tl
+store/mpt.tl
+!store/pages.tl
+!store/r3_sys.tl
+!store/r3.tl
+store/r3_nostore.tl
+tests/mc.tl
+tests/mc_r3.tl
+# The harness's shims (each keeps the file's lines where they were):
+# rlp_copy's 32-byte chunks are a vector intrinsic: the same four word
+# copies, so the hooks see them
+edit rlp.tl s/vcopy\(dst \+ i, src \+ i, 32\);/store64(dst + i, load64(src + i)); store64(dst + i + 8, load64(src + i + 8)); store64(dst + i + 16, load64(src + i + 16)); store64(dst + i + 24, load64(src + i + 24));/
+# a worker leaving on a STOP exits: in a run that is its end (mch_exit)
+edit store/r3_sys.tl s/(\@total fn r3s_exit\(code: u64\) -> u64 \{\n    )exit\(code\);/$1mch_exit(code); exit(code);/
+# the instrumented load8 returns a u64: the region checker's byte range
+# (pf_r16 and the like build words from bytes) comes back with a mask
+edit store/pages.tl s/\bload8\(((?:[^()]++|\((?1)\))*)\)/(load8($1) & 255)/g
+# rings of 4 records (R3_RCAP), so a few writes wrap them and the producer
+# waits for room (r3_slot_wait); the rings stay at their offsets
+edit store/r3.tl s/const R3_RCAP = 65536;/const R3_RCAP = 4;/
+# fix 1 (proposed): a worker that leaves on a STOP wakes r3_stop's wait
+# on its C_GONE word
+edit store/r3.tl s/(            r3_shw\(ro \+ R3_C_GONE, 1\);)/$1 r3s_wake(mpt_sl(r3_sh(), R3_SHB, ro + R3_C_GONE, 8));/
+# r3_snap: a shared word read once, the value kept for the futex (fix 2)
+edit store/r3.tl s/\z/\nvar r3_snapv: u64;\n\@total \@pre(off <= R3_SHB_W) fn r3_snap(off: u64) -> u64 {\n    r3_snapv = r3_shr(off);\n    return r3_snapv;\n}\n/
+# fix 2, r3_wait_all (proposed): sleep on the value the check read, not
+# on a second read of the word
+edit store/r3.tl s/while r3_shr\(off\) < v && it/while r3_snap(off) < v && it/
+edit store/r3.tl s/r3s_wait\(mpt_sl\(r3_sh\(\), R3_SHB, off, 8\), r3_shr\(off\), 200000\)/r3s_wait(mpt_sl(r3_sh(), R3_SHB, off, 8), r3_snapv, 200000)/
+# fix 2, r3_wait_p3 (proposed): the same
+edit store/r3.tl s/while r3_shr\(320\) < v && it/while r3_snap(320) < v && it/
+edit store/r3.tl s/r3s_wait\(mpt_sl\(r3_sh\(\), R3_SHB, 320, 8\), r3_shr\(320\), 200000\)/r3s_wait(mpt_sl(r3_sh(), R3_SHB, 320, 8), r3_snapv, 200000)/
+# fix 3 (proposed): a worker wakes its warm-ups-done word (both places it
+# writes it), and r3_warm_wait sleeps on the word of a worker not done
+# yet, at the value it read (r3_wlag; appended at the end), not on a
+# second read of worker 0's
+edit store/r3.tl s/(r3_shw\(1024 \* \(r3_w & 15\) \+ 640, r3_wq_done\);)/$1 r3s_wake(mpt_sl(r3_sh(), R3_SHB, 1024 * (r3_w & 15) + 640, 8));/g
+edit store/r3.tl s/r3s_wait\(mpt_sl\(r3_sh\(\), R3_SHB, 640, 8\), r3_shr\(640\), 1000000\);/let lw = r3_wlag(); if lw < R3_WMAX { r3s_wait(mpt_sl(r3_sh(), R3_SHB, 1024 * lw + 640, 8), r3_snapv, 1000000); }/
+edit store/r3.tl s/\z/\n\@total fn r3_wlag() -> u64 {\n    let w = 0;\n    while w < r3_r && w < R3_WMAX fuel 16 {\n        r3_snapv = r3_shr(1024 * w + 640);\n        if r3_snapv < r3_wq_post {\n            return w;\n        }\n        w = w + 1;\n    }\n    return R3_WMAX;\n}\n/
+# fix 4 (proposed): a full ring wakes its worker once before the producer
+# spins on its tail (r3_slot, r3_acct publish without a wake: a worker
+# napping on its head would leave the ring full for its 1 ms nap)
+edit store/r3.tl s/(fuel 1099511627776 \{\n        it = it \+ 1;)(\n        if r3_inline == 1 \{\n            r3_isw = 1;\n            r3_drain\(\);)/$1 if it == 1 { r3s_wake(mpt_sl(r3_sh(), R3_SHB, 1024 * w, 8)); }$2/

@@ -25,7 +25,8 @@
 #              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc, xe_x4),
-#              val_full (and par), sync_bench, fin_follow; tlnet, bloat and rpconly run only when named
+#              val_full (and par), sync_bench, fin_follow, conc (the
+#              model checker's cases, tests/conc/run.sh); tlnet, bloat and rpconly run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
 #              and CI gives them their own job)
 #   SHARD=i/n  only the i-th of n slices of src-tl/tests, of the oracle's
@@ -755,6 +756,21 @@ if [ -f tests/mem/run.sh ] && want mem; then
   grep -q '^\(PASS\|FAIL\) ' "$T/mem" || bad mem "$(tail -n 2 "$T/mem" | tr '\n' ' ' | cut -c1-200)"
 fi
 took mem
+fi
+
+# The model checker's cases (tests/conc/run.sh, docs/ARCHITECTURE.md
+# "Concurrency: model checking the real code"): the shared-memory protocols'
+# real code under every schedule up to each case's preemption bound, the
+# planted bugs each must catch, and tests/conc/covered.txt (the futex
+# functions the passing cases reach) current.
+if grp conc && want conc; then
+  cov=; [ -n "${ONLY:-}" ] || cov=1
+  TL0C="$TL0C" COV=$cov ONLY="${ONLY:-}" sh tests/conc/run.sh > "$T/conc" 2>&1
+  while IFS= read -r l; do
+    case $l in "PASS "*) ok "${l#PASS }" ;; "FAIL "*) n=${l#FAIL }; bad "${n%%:*}" "${n#*: }" ;; esac
+  done < "$T/conc"
+  grep -q '^\(PASS\|FAIL\) ' "$T/conc" || bad conc "$(tail -n 2 "$T/conc" | tr '\n' ' ' | cut -c1-200)"
+  took conc
 fi
 
 # HOOK: translation validation of gen0's modules (scripts/tv0.sh,
