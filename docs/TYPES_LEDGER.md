@@ -47,6 +47,60 @@ and corpus_open (corpus.sh).
 | - | state-transition specs in the node path (nonce monotonicity, supply conservation) | in progress | | | | |
 | 2 | static instruction budgets (@insns) on the xe leader's per-transaction functions as perf regression gates (proofs to speed, below) | a hot function grown past its budget (a build that adds work to a per-transaction helper does not compile) | none: no corpus bug of the class yet | 0: follower, full, xe, xe over disk3 and disk3 validator ELFs byte-identical with and without (main 1dfb654f) | speed gates 249 -> 276 of 1,261 xe/ functions; ratchet ARCHITECTURE.md "Speed-gate ratchet" | (this change) |
 | 1 | bench harness refusals (default-on in scripts/engine/xe_box.sh, scripts/harness/pack.sh and the bundle front, scripts/node-build/bench.sh): a leader that roots inline, a verifier that is the producer's build or root engine, tx/s from a chain that did not import all_ok | harness config drift, self-verification, unverified results | 4 regressions (tests/harness/guards.sh: harness/inline_root, self_verify, bench_self, unverified) for 4 corpus incidents | none: scripts only (the validator ELF is byte-identical) | corpus_open, bugrev | this change |
+| - | static allocation on the block path: `@run`'s reach is the default over every block-path entry (build, execute, seal, root, finalize, import, worker loops); what it still lets allocate is metered (check0 `lazy` / `runalloc` lines) | allocation, mapping, buffer growth and first-touch faults on the block path | 3 (61): bugrev/r3_restart_jit, v2f_tables_first_use, r3s_proc_nr | 0: follower and validator ELFs byte-identical (checker and attributes only) | 222 block-path functions that may allocate (ratchet; to 0) | this push |
+
+## Static allocation on the block path
+
+Owner: the "perf: static allocation on the block path" lane (also holds
+the run-phase allocation property the "verify: memory bounds, no
+run-phase allocation, constant time" lane handed over; memory high-water
+bounds and constant time stay there).
+
+The meter (docs/ARCHITECTURE.md, "Static allocation on the block path";
+scripts/meter.d/static_alloc.sh "meter static_alloc N", ratchet to 0): `@run`'s reach is the default over the block path's entries, and
+check0 lists every function in it that still allocates: `once` (an
+`@once` region), `first` (a first-use block at the top of its function),
+`grow` (a high-water block), `map` (a MAP_FIXED or transient mapping),
+`direct` (a `@run(report)` entry reaches a plain allocation). `once` and
+`first` sites go away when the run-phase entries that reach them are
+`@after(I)` an `@init` function that calls them, or when main's startup
+prefix surely calls them before the first statement that may reach the
+entry (check0 lists them `warm`, and `prefix R line L` shows where each
+entry's prefix ends), or when the buffer becomes a startup region; `grow`, `map` and
+`direct` need the buffer sized at startup.
+
+On e0265fd8 the meter reads 222 (36 warm sites left out). By file at
+fa3e71b5, before the warm rules (232 functions; kinds), with the lane that
+owns the fix:
+
+| files | functions | kinds | owner |
+|---|---|---|---|
+| node/pc_lg_*.tl, node/pc_*.tl (precompile ledger programs: gen0's `P_ws()` words, allocated on first call) | 93 | once 93 | this lane: one gen0 template change (the words as a startup region or a static array) regenerates every module |
+| xe/xe_x3.tl, xe/xe_nb.tl, xe/xe_idx.tl, xe/xe_pipe.tl, xe/xe_src.tl, xe/xe_x4.tl, xe/xe_shadow.tl, xe/xe_sys.tl | 33 | first 29, once 3, direct 1 (`xo_jit_init`) | xe allocation and layout (xe_mem's plan) |
+| node/handler.tl, handler_ft.tl, handler_par_tail.tl, handler_key.tl, exec/*.tl | 38 | first 21, once 12, grow 7 | execution (W5) |
+| node/import.tl, propose.tl, voter.tl, val_glue.tl, mempool.tl, state_full.tl, dkg.tl, iface.tl, rlp.tl, sighash.tl | 31 | first 7, once 15, grow 9 | node pipeline (this lane for the buffers, W4 intake for the mempool) |
+| node/rpc*.tl | 13 | first 5, once 6, grow 2 | RPC / front (W4) |
+| node/hex.tl (`nd_alloc`, `nd_mmap`, `nd_mmap_shared`, reached from front-worker and intake first-use inits behind flag guards the checker does not recognize: pl_init, rc_init, rjc_init, rw_init, ro_init, pl_ix_init, rjm_init) | 3 | direct 3 | RPC / front (W4): make the inits startup calls |
+| store/r3.tl, state_r3.tl, state.tl, mpt.tl, mpt_mem.tl | 8 | once 3, first 1, grow 1, map 2, direct 1 (`mpt_block` under the speculative build) | r3 roots (W2 / xe ROOTS) |
+| net/resolver.tl (`rv_sy_alloc`, `rv_dv_alloc`), peers.tl, dpeers.tl, devp2p.tl, crypto/aes_ctr.tl, keccak_stream.tl (`ax_new`, `kx_new` per devp2p handshake) | 7 | direct 4, grow 2, once 1 | network (W6) |
+| consensus/*.tl, crypto/*_jit.tl | 6 | once 4, grow 1, first 1 | consensus / crypto |
+
+What the checker cannot see, from reading the bench node's code (FULL_R3=1
+STATE_FILES=xe, 150k offered, ~240 blocks of ~30k tx in a 60 s cold phase):
+first-touch faults of bump pointers over lazily faulted mappings and
+copy-on-write after the startup forks. Ranked by expected faults per block:
+
+| source | process | faults per block (est.) | fix | owner / status |
+|---|---|---|---|---|
+| RPC block ring (node/rpc.tl rs_mem, 6 GiB used of a 64 GiB lazy map, bumped ~16.7 MB a block, never wraps in a bench) | consensus | ~4,100 for the whole run | size from the cgroup budget and prefault before the forks | this lane, in progress |
+| RPC tx-hash tables (rs_tx_key/num/idx, 3 x 96 MiB written at random) | consensus | ~40k in block 1, decaying | smaller cap, prefault at rpc_init | this lane, in progress |
+| resolver block slots (rv_sbuf, 64 x 8 MiB from the lazy arena) | consensus | ~2,000 for the first 64 blocks | prefault at rv_init or fewer slots | this lane, in progress |
+| vt_rx receipt ring (68 MiB per entry, mapped lazily) | consensus | ~1,300 for the first 4 blocks | map and prefault at vt_init | this lane, in progress |
+| xe kernel ring and expiries (xe_m, 312 MiB) and x3 per-slot tables | leader | ~500 for the first ~100 blocks | xe_mem's plan or prefault at xe_init / x3_init | this lane with xe allocation and layout |
+| admission's seam caches (xsn_seen0/mp0/bal0, 80 MiB shared, not attached in the child) | admission | ~20k over the first 5-10 blocks | populate in the child | this lane with xe allocation and layout |
+| r3 worker node pools (r3_pw bump, 32 MiB MADV_POPULATE_WRITE on the apply path per crossing) | r3 workers | ~1,100-1,300 | populate the worker's share at r3_wsetup | xe ROOTS (pool prefaulting) |
+| copy-on-write of the leader's globals and arena after the startup forks (and after each r3 restart) | consensus | up to ~24.6k after the r3 fork | fork long-lived helpers before the leader warms state; DONTFORK per-block scratch | this lane |
+| the bump arena itself (arena_alloc: one 16 GiB private map, MADV_HUGEPAGE, never populated) | all | as used | prefault the used prefix before the forks | this lane |
 
 ## Zero @trusted: the trusted base
 
