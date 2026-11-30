@@ -4035,6 +4035,7 @@ var t0_nc: u64;
     }
     if tl != 0 {
         asm_bind(tl);
+        ic_ev(IC_SC, 0);
     }
     return 0;
 }
@@ -4080,6 +4081,7 @@ var t0_nc: u64;
     }
     if lf != 0 {
         asm_bind(lf);
+        ic_ev(IC_SC, 0);
     }
     return 0;
 }
@@ -5324,6 +5326,7 @@ var r3_u: u64;
             }
             asm_jmp(end);
             asm_bind(short);
+            ic_ev(IC_SC, 0);
             if op == P_ANDAND {
                 asm_mov_imm(RAX, 0);
             } else {

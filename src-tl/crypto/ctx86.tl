@@ -30,10 +30,10 @@
 // declared secret reaches and checks its source; such a function that is
 // not ct_ has its jumps checked too: each goes to the trap, a loop's head,
 // body or exit, an if's arm or end, or the epilogue (the labels gen.tl's
-// cost events name for cost.tl), whose conditions cttaint proved public;
-// in a branch-free function (no if, &&, || at its source) only the trap
-// and loop exits. A jump no event names in a function with branches (a
-// value-context && or ||, or inlined code) is counted as unattributed.
+// cost events name for cost.tl), whose conditions cttaint proved public,
+// or an && or ||'s short circuit (IC_SC), whose left operand cttaint
+// proved public. A jump no event names is a branch tl0c's lowering made,
+// not the source's: rejected (counted as unattributed in the summary).
 //
 // build: tlc build0 $(cat tests/crypto/ctlint/ctx86.files) -o ctx86 (from
 // src-tl/: tl0c's passes, crypto/ctx86.tl and crypto/cttaint.tl)
@@ -44,6 +44,7 @@ var cx_path: [u8; 512];
 var cx_pre: [u8; 16] = "src-tl/";
 var cx_m_open: [u8; 32] = "ctx86: cannot open ";
 var cx_m_jcc: [u8; 64] = ": conditional jump that is neither the trap nor a loop exit\n";
+var cx_m_jun: [u8; 64] = ": conditional jump to a label no if, loop, && or || names\n";
 var cx_m_call: [u8; 64] = ": call to a function that is not ct_\n";
 var cx_fn_start: [u64; MAX_FN];
 var cx_nviol: u64;
@@ -349,8 +350,8 @@ fn cx_call_ok(tgt: u64) -> u64 {
 
 // Is code offset tgt where one of function f's ifs or loops (its events
 // recorded by gen.tl for cost.tl: an arm's start, an if's end, a loop's
-// head, body or end) puts a label, or its epilogue (an if whose arm only
-// returns jumps there)?
+// head, body or end, an && or ||'s short circuit) puts a label, or its
+// epilogue (an if whose arm only returns jumps there)?
 fn cx_ev_target(f: u64, tgt: u64) -> u64 {
     if f >= MAX_FN {
         rt_fatal(4);
@@ -363,7 +364,7 @@ fn cx_ev_target(f: u64, tgt: u64) -> u64 {
     let e = e0 - 1;
     while e < e1 fuel IC_CAP {
         let k = ic_ek[e];
-        if ic_ep[e] == tgt && (k == IC_IF || k == IC_ARM || k == IC_FI || k == IC_LOOP || k == IC_LOOPC || k == IC_POOL || k == IC_HEAD || k == IC_EPI) {
+        if ic_ep[e] == tgt && (k == IC_IF || k == IC_ARM || k == IC_FI || k == IC_LOOP || k == IC_LOOPC || k == IC_POOL || k == IC_HEAD || k == IC_EPI || k == IC_SC) {
             return 1;
         }
         e = e + 1;
@@ -395,33 +396,6 @@ fn cx_any_fn(tgt: u64) -> u64 {
 var cx_nif: u64;
 var cx_nun: u64;
 
-// Is code offset p of function f inside a body gen.tl inlined there
-// (between an IC_INL event and its IC_LNI)?
-fn cx_in_inl(f: u64, p: u64) -> u64 {
-    if f >= MAX_FN {
-        rt_fatal(4);
-    }
-    let e0 = ic_f0[f];
-    let e1 = ic_f1[f];
-    if e0 == 0 || e1 > IC_CAP {
-        return 0;
-    }
-    let d = 0;
-    let e = e0 - 1;
-    while e < e1 fuel IC_CAP {
-        if ic_ep[e] > p {
-            return d > 0;
-        }
-        let k = ic_ek[e];
-        if k == IC_INL {
-            d = wadd(d, 1);
-        } else if k == IC_LNI && d > 0 {
-            d = d - 1;
-        }
-        e = e + 1;
-    }
-    return 0;
-}
 var cx_tv: u64;
 
 // Check the jumps and calls of function s (index f) at code a..b: a ct_
@@ -454,18 +428,21 @@ fn cx_scan(s: u64, a: u64, b: u64, trap: u64, f: u64, rel: u64) -> u64 {
                         cx_nloop = cx_inc(cx_nloop);
                     } else if rel && cx_ev_target(f, tgt) {
                         cx_nif = cx_inc(cx_nif);
-                    } else if rel && (tt_brfree_of(f) == 0 || cx_in_inl(f, at)) {
-                        // a value-context && or || (its operands cttaint
-                        // proved public) or code inlined from a callee
-                        // with branches: no event names its target
-                        cx_nun = cx_inc(cx_nun);
                     } else {
                         cx_tv = cx_inc(cx_tv);
                         let off = at - a;
                         if off < 2 {
                             rt_fatal(4);
                         }
-                        cx_viol(s, off - 2, cx_m_jcc);
+                        if rel {
+                            // no cost event names its target: a branch
+                            // tl0c's lowering made, not one of the source
+                            // (its ifs, loops, && and ||: IC_SC)
+                            cx_nun = cx_inc(cx_nun);
+                            cx_viol(s, off - 2, cx_m_jun);
+                        } else {
+                            cx_viol(s, off - 2, cx_m_jcc);
+                        }
                     }
                 }
             } else if asm_code[at - 1] == 0xe8 {

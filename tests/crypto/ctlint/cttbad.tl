@@ -109,7 +109,36 @@ fn tb_ok(n: u64) -> u64 {
     return 0;
 }
 
+// A memoised function (gens.tl gn_emit_memo): its entry compares the
+// argument with the memo's before the body runs. The body is clean (its if
+// is on public state), but the memo's hit test branches on the secret
+// argument: no if, loop, && or || of the source makes those jumps, so
+// cttaint sees none and ctx86 rejects them (no cost event names their
+// targets).
+gen Tb ends by tb_reset grows by tb_grow protects tb_n;
+unit TbEnt@Tb;
+var tb_n: u64;
+
+fn tb_reset() -> u64 {
+    tb_n = 0;
+    return 0;
+}
+
+fn tb_grow() -> u64 {
+    tb_n = wadd(tb_n, 1);
+    return 0;
+}
+
+@pure_in(Tb) @stage(k: chain) fn tb_memo(k: u64) -> TbEnt {
+    if tb_n > 3 {
+        return 1;
+    }
+    return k | 1;
+}
+
 fn main() -> u64 {
     tb_load(bufaddr(tb_tab));
-    return tb_branch() + tb_loop() + tb_index() + tb_div() + tb_addr() + tb_call() + tb_pubarg() + tb_pubfn_caller() + tb_andand() + tb_guard() + tb_decl() + tb_ok(3);
+    tb_grow();
+    let m = tb_memo(tb_key[13]);
+    return tb_branch() + tb_loop() + tb_index() + tb_div() + tb_addr() + tb_call() + tb_pubarg() + tb_pubfn_caller() + tb_andand() + tb_guard() + tb_decl() + tb_ok(3) + m;
 }

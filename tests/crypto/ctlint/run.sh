@@ -30,7 +30,7 @@ cd "$root"
 cmp -s "$out/x86bad.txt" "$here/x86bad.expected" || { diff "$out/x86bad.txt" "$here/x86bad.expected"; echo "ctx86: FAIL (x86bad)"; exit 1; }
 "$out/ctx86" tests/crypto/ctlint/cttbad.files > "$out/cttbad.txt" 2>&1 && { echo "cttaint: cttbad passed"; exit 1; }
 cmp -s "$out/cttbad.txt" "$here/cttbad.expected" || { diff "$out/cttbad.txt" "$here/cttbad.expected"; echo "cttaint: FAIL (cttbad)"; exit 1; }
-nx=0 tn=0 ts=0 tx=0 te=0
+nx=0 tn=0 ts=0 tx=0 te=0 tu=0
 for l in $(grep -v '^[#!]' src-tl/tests/crypto_ctx86.run); do
   "$out/ctx86" "$l" > "$out/x.txt" 2>&1 || { grep -v '^ctx86 .*: [0-9]* ct_ \|^cttaint [^:]*: ' "$out/x.txt"; tail -n 1 "$out/x.txt"; echo "ctx86: FAIL ($l)"; exit 1; }
   s=$(tail -n 1 "$out/x.txt" | sed 's/^cttaint [^:]*: //')
@@ -38,10 +38,14 @@ for l in $(grep -v '^[#!]' src-tl/tests/crypto_ctx86.run); do
   ts=$((ts + $(echo "$s" | sed 's/.*, \([0-9]*\) proven at source.*/\1/')))
   tx=$((tx + $(echo "$s" | sed 's/.*, \([0-9]*\) proven at x86.*/\1/')))
   te=$((te + $(echo "$s" | sed 's/.*, \([0-9]*\) declassify, \([0-9]*\) trusted.*/\1 + \2/')))
+  tu=$((tu + $(echo "$s" | sed 's/.* jumps, \([0-9]*\) unattributed.*/\1/')))
   nx=$((nx + 1))
 done
-echo "ctx86: x86bad caught (4 planted); $nx programs' ct_ code branches only to the trap and loop exits"
-echo "cttaint: cttbad caught (9 planted); $nx programs: $tn functions handle a secret, $ts proven constant time at source, $tx at x86, $te escapes (declassify + trusted)"
+# every conditional jump of a secret-handling function goes to a label a
+# cost event names (an if, loop, && or ||): none unattributed
+[ "$tu" = 0 ] || { echo "ctx86: FAIL ($tu conditional jumps no cost event names)"; exit 1; }
+echo "ctx86: x86bad caught (4 planted); $nx programs' ct_ code branches only to the trap and loop exits, 0 unattributed jumps"
+echo "cttaint: cttbad caught (10 planted); $nx programs: $tn functions handle a secret, $ts proven constant time at source, $tx at x86, $te escapes (declassify + trusted)"
 # the ratchet (docs/ARCHITECTURE.md): the functions the declared secrets
 # reach in these programs, every one proven at source and at x86
 want=$(sed -n 's/^Ratchet: constant time >= \([0-9]*\) secret-handling functions.*/\1/p' "$root/docs/ARCHITECTURE.md")
@@ -57,6 +61,11 @@ if [ "${VAL:-1}" != 0 ]; then
     echo "$out/val.tl" > "$out/val.list"
     "$out/ctx86" "$out/val.list" > "$out/val.txt" 2>&1 || :
     echo "cttaint (validator, measured): $(tail -n 1 "$out/val.txt" | sed 's/^cttaint [^:]*: //')"
+    # its jumps no cost event names (each a violation): the ratchet
+    vu=$(tail -n 1 "$out/val.txt" | sed -n 's/.* jumps, \([0-9]*\) unattributed.*/\1/p')
+    wu=$(sed -n 's/^Ratchet: x86 unattributed jumps <= \([0-9]*\) in the validator.*/\1/p' "$root/docs/ARCHITECTURE.md")
+    [ -n "$vu" ] && [ -n "$wu" ] || { echo "ctx86: FAIL (no unattributed count, or no 'Ratchet: x86 unattributed jumps <= N in the validator' line in docs/ARCHITECTURE.md)"; exit 1; }
+    [ "$vu" -le "$wu" ] || { echo "ctx86: FAIL (validator: $vu conditional jumps no cost event names > the ratchet's $wu)"; grep 'no if, loop' "$out/val.txt" | head -20; exit 1; }
   else
     echo "cttaint (validator): its program did not build: $(tail -n 1 "$out/vb.txt")"; exit 1
   fi

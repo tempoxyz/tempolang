@@ -7,5 +7,8 @@ cttaint: tb_call ../tests/crypto/ctlint/cttbad.tl:58: call
 cttaint: tb_pubarg ../tests/crypto/ctlint/cttbad.tl:68: pubarg
 cttaint: tb_pubfn ../tests/crypto/ctlint/cttbad.tl:72: pubfn
 cttaint: tb_andand ../tests/crypto/ctlint/cttbad.tl:85: branch
-ctx86 tests/crypto/ctlint/cttbad.files: 0 ct_ 0 B 9 trap 0 loop 0 call 0 v
-cttaint tests/crypto/ctlint/cttbad.files: 12 fn handle secrets (0 ct_), 1 sources, 5 proven at source, 12 proven at x86 (12 more scanned, 15 if/loop jumps, 2 unattributed), 1 declassify, 0 trusted, 9 v (2 rounds, 0 harness, 1 public-fn, 1 public region, 0 public fields)
+ctx86 tests/crypto/ctlint/cttbad.files: tb_memo+11: conditional jump to a label no if, loop, && or || names
+ctx86 tests/crypto/ctlint/cttbad.files: tb_memo+25: conditional jump to a label no if, loop, && or || names
+ctx86 tests/crypto/ctlint/cttbad.files: tb_memo+44: conditional jump to a label no if, loop, && or || names
+ctx86 tests/crypto/ctlint/cttbad.files: 0 ct_ 0 B 10 trap 0 loop 2 call 3 v
+cttaint tests/crypto/ctlint/cttbad.files: 13 fn handle secrets (0 ct_), 1 sources, 6 proven at source, 12 proven at x86 (13 more scanned, 18 if/loop jumps, 3 unattributed), 1 declassify, 0 trusted, 9 v (2 rounds, 0 harness, 1 public-fn, 1 public region, 0 public fields)

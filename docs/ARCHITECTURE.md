@@ -2149,6 +2149,8 @@ Crypto lines ratchet: crypto_trusted_lines <= 2575 function lines of @trusted fu
 
 Ratchet: constant time >= 589 secret-handling functions in the crypto, consensus and transport programs, each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
+Ratchet: x86 unattributed jumps <= 7 in the validator's whole program, 0 in the 19 programs (tests/crypto/ctlint/run.sh: a conditional jump of a secret-handling function whose target no cost event names, not an if, loop, && or || of its source, is a ctx86 violation; the 7 are the memo hit tests gens.tl's gn_emit_memo puts at the entry of hd_ftg_ring and hd_ftg_vt, which cttaint marks; it only goes down).
+
 #### Constant time by default
 
 `src-tl/crypto/cttaint.tl` (run by `ctx86`, on the tokens tl0c lexed for a
@@ -2174,8 +2176,10 @@ parameter is `ct-public` (rules branch, loop, index, div, addr, call,
 pubarg, pubfn: `cttaint: FN FILE:LINE: RULE`). On the machine code, ctx86
 holds every such function to its jump rule: a `ct_` function as before; any
 other's conditional jumps go to the trap, a loop's head, body or exit, an
-`if`'s arm or end, or the epilogue (the labels gen.tl's cost events name),
-and a branch-free function's to the trap and loop exits only.
+`if`'s arm or end, an `&&` or `||`'s short circuit, or the epilogue (the
+labels gen.tl's cost events name), and a branch-free function's to the trap
+and loop exits only; a jump no event names (a branch of tl0c's lowering, such
+as a memo's hit test) is rejected.
 
 Escapes are explicit and counted in each program's summary line:
 `// ct-declassify: why` (a published value: a tag check's verdict, a

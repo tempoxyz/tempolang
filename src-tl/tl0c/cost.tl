@@ -88,6 +88,8 @@ const IC_BRK = 11;               // a break's jmp past its loop
 const IC_CONT = 12;              // a continue's jmp to its loop's head
 const IC_HEAD = 13;              // a loop's head: its condition starts
 const IC_EPI = 14;               // the function's end: its epilogue starts
+const IC_SC = 15;                // an && or ||'s short circuit lands here (a
+                                 // jump target ctx86 names; no cost of its own)
 const IC_WCALL2 = 1;             // why unbounded: a call through a pointer in fn
 const IC_WLOOP = 2;              // a loop (token) with only its fuel
 const IC_WREC = 3;               // recursion through fn
