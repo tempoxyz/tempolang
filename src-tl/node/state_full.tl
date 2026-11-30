@@ -811,6 +811,68 @@ fn ovl_drop(d32: u64) -> u64 {
     return IF_OK;
 }
 
+// 1 when no overlay is live, so a block opened on the committed head
+// (ovl_open of the head) may be committed by ovl_commit_open.
+@total fn ovl_direct() -> u64 {
+    if sf_ready == 0 || sf_depth != 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < SF_OV_MAX fuel SF_OV_MAX {
+        if sf_ov_live[i] != 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// Commits the open block, executed on the committed head while no overlay
+// is live (ovl_direct), as block d32: the state ovl_seal(d32) then
+// ovl_commit(d32) leave, without the overlay between them. Its records are
+// read once, from the journal (bk_state_commit: the history, the mempool
+// process's stream, the disk store), not captured into the overlay pool
+// and filed again from there; the TL_PAR mirror (node/vpx.tl, which
+// replays overlay operations) gets the seal and the commit it would have
+// got, the write set taken from the journal (sf_ml_commit1). IF_INVALID
+// with nothing changed (the block still open) when it cannot: no block
+// open on the head, an overlay live, d32 an overlay already, the genesis
+// still loading, or a write set the mirror cannot carry; the caller
+// seals and commits it then (node/voter.tl vt_fin_direct).
+@span(d32, 32) fn ovl_commit_open(d32: u64) -> u64 {
+    sf_init();
+    if sf_open == 0 || st_in_block == 0 || sf_open_par != SF_NONE || sf_gen != 0 || ovl_direct() == 0 || sf_find(d32) != SF_NONE {
+        return IF_INVALID;
+    }
+    // the mirror's seal entry, as ovl_seal logs it (its parent the head)
+    let ml = 0;
+    if sf_ml != 0 && sf_mlc == 0 && sf_mlbuf != 0 && sf_mlbad == 0 {
+        sf_ml_commit1();
+        if sf_mlbad == 1 {
+            sf_mlbad = 0;
+            return IF_INVALID;
+        }
+        ml = 1;
+        let wn = sf_mlcw;
+        sf_ml_op(1, d32, bufaddr(sf_hb), st_number, sf_mlat(0, wn), wn);
+    }
+    // the tries hold the block's post-state when its root was the last
+    // thing computed (ovl_seal's sf_tpos)
+    let tok = 0;
+    if st_root_ok == 1 && st_dan == 0 && st_dsn == 0 {
+        tok = 1;
+    }
+    sf_open = 0;
+    st_cp32(bufaddr(sf_hb), d32);    // before the commit: the stream's op 5 names the block, as sf_m2_ovl's
+    bk_state_commit();
+    if tok == 1 { sf_tpos = 1; sf_tgen = st_tgen; }
+    sf_gc();
+    if ml == 1 {
+        sf_ml_op(2, d32, d32, 0, bufaddr(sf_mlhb), 0);
+    }
+    return IF_OK;
+}
+
 // ovl_commit ends with ST_BK_IDLE on a disk store (st_fetch 1), as
 // store/state.tl's st_commit_one does: the commit is over, and
 // STATE_FILES=disk2 may empty the tables there (node/state_disk2_ev.tl).

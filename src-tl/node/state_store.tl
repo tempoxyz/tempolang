@@ -1483,6 +1483,8 @@ fn ovl_open(d32: u64) -> u64 { return IF_INVALID; }
 fn ovl_seal(d32: u64) -> u64 { return IF_INVALID; }
 fn ovl_drop(d32: u64) -> u64 { return IF_INVALID; }
 fn ovl_commit(d32: u64) -> u64 { return IF_INVALID; }
+@total fn ovl_direct() -> u64 { return 0; }
+fn ovl_commit_open(d32: u64) -> u64 { return IF_INVALID; }
 @total fn state_nojr(v: u64) -> u64 { return 0; }
 fn state_par_settle() -> u64 { return 1; }
 fn state_dirty_drop() -> u64 { return 1; }

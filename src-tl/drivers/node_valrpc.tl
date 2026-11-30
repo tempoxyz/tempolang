@@ -169,7 +169,7 @@ fn propose(num: u64, ms: u64) -> u64 {
     put(10);
     put('O'); put(' '); put('R'); put(' ');
     let tn = vt_tip_len;
-    let tb = vt_bytes(vt_tip_raw, tn);
+    let tb = vt_bytes(vt_tip_b(), tn);
     if tn <= 268435456 {
         put0x(tb, tn);
     } else {

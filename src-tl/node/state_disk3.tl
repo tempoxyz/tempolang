@@ -2017,6 +2017,12 @@ fn ovl_commit(d32: u64) -> u64 {
     return IF_OK;
 }
 
+// A block is committed here only from its overlay (the stager's entry):
+// node/voter.tl seals and commits it (node/state_full.tl commits a block
+// opened on the head directly).
+@total fn ovl_direct() -> u64 { return 0; }
+@span(d32, 32) fn ovl_commit_open(d32: u64) -> u64 { return IF_INVALID; }
+
 fn ovl_home() -> u64 {
     d3_init();
     d3_gen_seal();

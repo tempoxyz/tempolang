@@ -677,7 +677,7 @@ fn vg_rpc_anchor() -> u64 {
         return 0;
     }
     vg_rpc_anch = 1;
-    return vgl_vr_anchor(vt_tip_raw, vt_tip_len);
+    return vgl_vr_anchor(vt_tip_b(), vt_tip_len);
 }
 
 // TL_TRACE=<n> (1..8) in the environment: trace lines on stdout, off by
@@ -6357,4 +6357,4 @@ session Build {
 @span(parent, 32) fn vgl_pr_begin(parent: u64, view: u64, ts_ms: u64) -> Selected { return pr_begin(parent, view, ts_ms); }
 @after(pr_fee_own) @span(parent, 32, out, 32) fn vgl_pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 { return pr_end(b, parent, view, out); }
 @trusted("store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { vt_settle(VT_DS_SLOAD); return state_sload(addr20, slot32, out32); }
-@trusted("node/val_rpc.tl's vr_anchor of the vt_tip_len block bytes at vt_tip_raw (the voter's tip block, a pointer without a span)") fn vgl_vr_anchor(raw: u64, n: u64) -> u64 { return vr_anchor(raw, n); }
+@trusted("node/val_rpc.tl's vr_anchor of the vt_tip_len block bytes at vt_tip_b() (the voter's tip block, a pointer without a span)") fn vgl_vr_anchor(raw: u64, n: u64) -> u64 { return vr_anchor(raw, n); }

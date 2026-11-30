@@ -167,6 +167,12 @@ var vt_have_tip: u64;
 var vt_tip: [u8; 32];            // 32: the finalized tip's digest
 var vt_tip_raw: u64;
 var vt_tip_cap: u64;
+// Where the finalized tip's bytes are (vt_tip_b): slot vt_tip_al - 1's
+// buffer while vt_tip_al != 0 (vt_set_tip: the block finalized from that
+// slot, not copied), else vt_tip_raw (vt_keep_tip). vt_free_slot takes that
+// slot last, and vt_keep_slot copies the tip into vt_tip_raw before it
+// writes another block there.
+var vt_tip_al: u64;
 var vt_tip_len: u64;
 var vt_tip_num: u64;
 var vt_tip_ms: u64;         // its header's timestamp (ms)
@@ -364,15 +370,21 @@ const VT_SLOTB = 134217728;     // a block's bytes at most (node/vectors.tl RAW_
     return VT_NONE;
 }
 
+// A free slot, the one holding the tip's bytes (vt_tip_al) only when no
+// other is free.
 @total fn vt_free_slot() -> u64 {
+    let t = VT_NONE;
     let i = 0;
     while i < VT_N fuel VT_N {
         if vt_st[i] == VT_EMPTY {
-            return i;
+            if vt_tip_al != i + 1 {
+                return i;
+            }
+            t = i;
         }
         i = i + 1;
     }
-    return VT_NONE;
+    return t;
 }
 
 // Every slot taken: frees the one holding the greatest height when that
@@ -403,10 +415,19 @@ fn vt_evict(num: u64) -> u64 {
     return m;
 }
 
+// The finalized tip's vt_tip_len bytes: slot vt_tip_al - 1's buffer
+// (vt_set_tip), else vt_tip_raw.
+fn vt_tip_b() -> u64 {
+    if vt_tip_al != 0 && vt_tip_al <= VT_N {
+        return vt_raw[vt_tip_al - 1];
+    }
+    return vt_tip_raw;
+}
+
 // The n bytes at p that vt_decode reads: a slot's or the tip's buffer
-// (vt_raw[s] / vt_tip_raw, which vt_keep_slot sized to hold vt_len[s] /
+// (vt_raw[s] / vt_tip_b(), which vt_keep_slot sized to hold vt_len[s] /
 // vt_tip_len) or a caller's message buffer of n bytes.
-@trusted("p is vt_raw[s] / vt_tip_raw with n = vt_len[s] / vt_tip_len (vt_keep_slot sized them), vt_raw[s] with n at most vt_cap[s] (vt_node_block, after vt_keep_slot sized it to n) or a caller's received message of n bytes; halts if [p, p + n) wraps") @span(return, n) fn vt_bytes(p: u64, n: u64) -> u64 { if n > VT_NONE - p { rt_fatal(70); } return p; }
+@trusted("p is vt_raw[s] / vt_tip_b() with n = vt_len[s] / vt_tip_len (vt_keep_slot and vt_keep_tip sized them; vt_tip_b() is vt_raw[vt_tip_al - 1] only while that slot holds the tip's vt_tip_len bytes, vt_keep_slot copying them out before it writes the slot), vt_raw[s] with n at most vt_cap[s] (vt_node_block, after vt_keep_slot sized it to n) or a caller's received message of n bytes; halts if [p, p + n) wraps") @span(return, n) fn vt_bytes(p: u64, n: u64) -> u64 { if n > VT_NONE - p { rt_fatal(70); } return p; }
 
 // Decodes n bytes at p into pool slot 0 and seals it (imp_hash). 0 ok,
 // RLP_E_* or U_CAP otherwise.
@@ -534,6 +555,11 @@ fn vt_keep_slot(s: u64, p: u64, n: u64) -> u64 {
     if p != 0 && p == vt_raw[s] && n <= vt_cap[s] {
         return p;
     }
+    if vt_tip_al == s + 1 {
+        // the tip's bytes are this slot's (vt_set_tip): into the tip's own
+        // buffer before another block takes the slot
+        vt_keep_tip(vt_raw[s], vt_tip_len);
+    }
     if vt_cap[s] < n || vt_raw[s] == 0 {
         let c = vt_grow(vt_cap[s], n);
         vt_raw[s] = nd_alloc(c);
@@ -544,6 +570,7 @@ fn vt_keep_slot(s: u64, p: u64, n: u64) -> u64 {
 }
 
 fn vt_keep_tip(p: u64, n: u64) -> u64 {
+    vt_tip_al = 0;
     if n > VT_NONE - 64 {
         rt_fatal(70);
         return 0;
@@ -979,7 +1006,7 @@ fn vt_rewind_rec() -> u64 {
     if rec == 1 && vt_ad_take(bufaddr(vt_tip)) == 1 {
         return 0;
     }
-    if vt_decode(vt_tip_raw, vt_tip_len) != 0 {
+    if vt_decode(vt_tip_b(), vt_tip_len) != 0 {
         imp_have_parent = 0;
         return 0;
     }
@@ -1723,7 +1750,7 @@ fn vt_ad_save() -> u64 {
     }
     let e = 0;
     if k == 0 {
-        e = vt_decode(vt_tip_raw, vt_tip_len);
+        e = vt_decode(vt_tip_b(), vt_tip_len);
     } else {
         e = vt_decode(vt_raw[vt_link(k - 1)], vt_len[vt_link(k - 1)]);
     }
@@ -2020,7 +2047,9 @@ fn vt_prune() -> u64 {
         rt_fatal(70);
         return 0;
     }
-    let b = vt_keep_tip(vt_raw[s], vt_len[s]);
+    // the tip's bytes stay in the slot (vt_tip_al, vt_tip_b) rather than
+    // being copied into vt_tip_raw
+    vt_tip_al = s + 1;
     vt_tip_len = vt_len[s];
     vt_tip_num = vt_num[s];
     vt_tip_ms = vt_ms[s];
@@ -2235,16 +2264,65 @@ var vt_rxh: [u8; 24];
     return 0;
 }
 
+// vt_fin_ovl's block c, finalized on the tip while no overlay is live
+// (ovl_direct: a catch-up, a block store replay): executed once on the
+// committed state, every root checked (vt_apply), and committed from its
+// open block (ovl_commit_open), where vt_at would seal it as an overlay and
+// open it again for vt_fin_ovl to commit that overlay; its receipts are its
+// execution's own (no vt_rx_save, vt_rx_load). 0 committed, else its import
+// code (the caller rewinds).
+@grant(decode) fn vt_fin_direct(c: u64) -> u64 {
+    let d = vt_dg(c);
+    vt_settle(VT_DS_AT);
+    state_abort();
+    if ovl_open(bufaddr(vt_tip)) != IF_OK {
+        return U_CAP;
+    }
+    let e = vt_parent_at(0);
+    if e != 0 {
+        return e;
+    }
+    let t0 = imp_now_us();
+    e = vt_apply(c, 0);
+    let t1 = imp_now_us();
+    if t1 < t0 {
+        px_exit(70);       // imp_now_us went back
+        return 0;
+    }
+    vt_vx_note(e, t1 - t0);
+    vt_n_exec = wadd(vt_n_exec, 1);
+    if e != 0 {
+        return e;
+    }
+    if ovl_commit_open(d) == IF_OK {
+        return 0;
+    }
+    // the backend could not (node/state_full.tl ovl_commit_open): through
+    // its overlay, the block still open
+    if ovl_seal(d) != IF_OK || ovl_commit(d) != IF_OK {
+        return U_CAP;
+    }
+    return 0;
+}
+
 // vt_node_finalized on the full state: the n blocks of vt_chain are committed
 // from their overlays (executing those that have none), each executed once
 // more on the committed state when the RPC wants its receipts and its own
-// execution's were not kept (vt_rx_load).
+// execution's were not kept (vt_rx_load). While no overlay is live
+// (ovl_direct) each one is executed and committed on the committed state
+// instead (vt_fin_direct).
 @grant(decode) @effect(final) fn vt_fin_ovl(n: u64) -> u64 {
     if n > VT_DEPTH {
         px_exit(70);
         return 0;
     }
-    let e = vt_at(n, 0, 0);
+    let dir = 0;
+    let e = 0;
+    if vt_have_tip == 1 && ovl_direct() == 1 {
+        dir = 1;
+    } else {
+        e = vt_at(n, 0, 0);
+    }
     let rx = vt_wants_receipts();
     let i = 0;
     while e == 0 && i < n fuel VT_DEPTH {
@@ -2252,10 +2330,12 @@ var vt_rxh: [u8; 24];
         let d = vt_dg(c);
         // receipts from the execution that made its overlay, if kept
         let kept = 0;
-        if rx == 1 && ovl_has(d) == 1 {
+        if dir == 0 && rx == 1 && ovl_has(d) == 1 {
             kept = vt_rx_load(d);
         }
-        if kept == 0 && (rx == 1 || ovl_has(d) == 0) {
+        if dir == 1 {
+            e = vt_fin_direct(c);
+        } else if kept == 0 && (rx == 1 || ovl_has(d) == 0) {
             // on the committed state: kept again when it had no overlay
             // (none was free), else executed for its receipts only
             state_abort();
@@ -2273,7 +2353,7 @@ var vt_rxh: [u8; 24];
             }
             state_abort();
         }
-        if e == 0 && ovl_commit(d) != IF_OK {
+        if dir == 0 && e == 0 && ovl_commit(d) != IF_OK {
             e = U_CAP;
         }
         if e != 0 {
