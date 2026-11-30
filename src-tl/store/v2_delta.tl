@@ -1966,6 +1966,17 @@ fn v2lu_rebuild() -> u64 {
     return 0;
 }
 
+// 1 when the union answers this process's view as it stands (no layer
+// popped or hidden since it was built, and the process keeps one): a
+// process forked now may search its copy (node/state_disk2_rd.tl
+// sd2r_keep) without rebuilding it.
+@total fn v2lu_is_fresh() -> u64 {
+    if v2lu_ready == 1 && v2lu_stale == 0 && v2l_rscan == 0 && v2l_veiled == 0 && v2l_off == 0 {
+        return 1;
+    }
+    return 0;
+}
+
 // Counters: 0 merges into the union, 1 rebuilds, 2 accounts, 3 slots.
 @total fn v2lu_stat(i: u64) -> u64 {
     if i == 0 {

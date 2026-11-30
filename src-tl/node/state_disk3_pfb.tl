@@ -942,11 +942,13 @@ fn d3pf_rd_list() -> u64 {
             if d3r_held(addr, slot, 0) == 1 || v3t_rd_a(addr, ra, d3r_ev) != 0 {
                 d3pf_kheld = wadd(d3pf_kheld, 1);
             } else {
+                d3r_whyk(addr, slot, 0, 1);
                 v3p_acct(addr);
             }
         } else if d3r_held(addr, slot, 1) == 1 || v3t_rd_s(addr, slot, mpt_sl(ra, 128, 0, 32), d3r_ev) != 0 {
             d3pf_kheld = wadd(d3pf_kheld, 1);
         } else {
+            d3r_whyk(addr, slot, 1, 1);
             v3t_z32(z, 32, 0);
             v3k_add(1, addr, z);
             v3p_slotk(addr, slot);

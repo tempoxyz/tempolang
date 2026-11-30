@@ -1604,6 +1604,17 @@ dump 45-300 ms of CPU a block; it finishes 94-403 ms after the stream's final pa
 (46295426048 / 46295442945: the harness's setup steps run as root and can write
 `/sys/kernel/mm/transparent_hugepage/shmem_enabled`).
 
+**The claim keeps the validator's view** (TL_D3R_KEEP, default 1; node/state_disk2_rd.tl `sd2r_keep`): with the
+stager and the lag rule, a build child takes the reader view the validator had at the fork (its parsed index, layers
+and union come with the fork; `v2e_hold` pins the slot `v2e_reserve` reserved), so the claim loads no index and a miss
+is one union search; a miss the lag rule refuses moves it on (`sd2r_unhold`, then the scan view), and a slot with no
+pin keeps the newest view as before. TL_D3R_WHY=1 counts the store keys by whether the table's index holds them, on
+the shadow's child line. One m4-metal-large (EPYC 9254, server sv_mJyo0vj9e0Dkw, gate 4,059-4,061 MHz), bloat10gf
+cold, 150k offered, TL_D3_SHADOW=2, one binary with TL_D3R_KEEP=0 / 1 interleaved, N=3: the child 17.13 / 17.66 /
+18.06 -> 16.56 / 15.82 / 15.95 us/tx (mean 17.62 -> 16.11, -8.5%, every kept run below every unkept one), its claim
+0.99-1.13 -> 0.70-0.78 us/tx; the validator unchanged (the A line 7.67-7.76 -> 7.60-7.77 us/tx, L 8.89-9.34 ->
+9.07-9.23).
+
 What is left: the claim above; r3 fed during the child's execution (the child streams its writes into a ring the
 validator applies to its open block on P while the child runs, so the close roots only the tail, as TL_XE=3 streams
 its hot segment: ba4fcf3a); a fill log per verifier worker (section 14's workers log nothing yet: the region is the

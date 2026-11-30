@@ -189,6 +189,15 @@ fn d3t_c_hrec() -> u64 {
     return 0;
 }
 
+// 8: a child that kept the validator's view takes every miss from it, past
+// the lag rule (node/state_disk3_rd.tl d3r_miss_ok)
+fn d3t_c_kept() -> u64 {
+    if d3t_ccan == 8 {
+        return 1;
+    }
+    return 0;
+}
+
 // 6: the fold fills every slot with its value's low bit flipped
 fn d3t_c_fold(z: u64) -> u64 {
     if d3t_ccan == 6 {
