@@ -415,32 +415,41 @@ fn rg_param(i: u64, p: u64, k: u64) -> u64 {
     return 0;
 }
 
-// A read-only file mmap (safety.tl sf_mmap_ro) whose call's name is
-// token rg_mmt (0: none) and whose length is the stable local rg_mms;
+// A fresh mmap (intrinsics.tl sf_mmap_fresh) whose call's name is
+// token rg_mmt (0: none) and whose length is the stable local rg_mms, or
+// the constant rg_mmk (0: none);
 // the tokens of the let initializer rg_let is given (rg_lls to the ";" at
 // rg_lle); per symbol, the epoch in which its form is such a mapping's
 // (rg_fcd), a span only while its value is known below 2^47 (rg_name).
 var rg_mmt: u64;
 var rg_mms: u64;
+var rg_mmk: u64;
 var rg_lls: u64;
 var rg_lle: u64;
 var rg_fcd: [u64; SYM_CAP];
 
-// The read-only file mmap whose name is token t, s its length's symbol.
-@total fn rg_mmap(t: u64, s: u64) -> u64 {
+// The fresh mmap whose name is token t, s its length's symbol, k its
+// length when that is a constant (else 0).
+@total fn rg_mmap(t: u64, s: u64, k: u64) -> u64 {
     rg_none();
+    rg_mmk = 0;
     if rg_stable(s) {
         rg_mmt = t;
         rg_mms = s;
+    } else if k != 0 && k <= SF_ADDR_TOP {
+        rg_mmt = t;
+        rg_mms = SF_NONE;
+        rg_mmk = k;
     }
     return 0;
 }
 
 // "let n = <expr>;" just walked, its form in rg_x*. A let with no form
 // clears the one an earlier let of n (in a disjoint scope) left. A let
-// whose whole initializer is a read-only file mmap of a stable length m
-// (rg_mmap) gives n the form of a span of m bytes that holds only where
-// n is known below 2^47: an error return (-errno) lies above.
+// whose whole initializer is a fresh mmap of a stable length m (rg_mmap)
+// gives n the form of a span of m bytes, or of a constant length k k bytes
+// mapped, that holds only where n is known below 2^47: an error return
+// (-errno) lies above.
 @total fn rg_let(n: u64) -> u64 {
     if n >= SYM_CAP {
         fail_at(1, 0);
@@ -449,6 +458,17 @@ var rg_fcd: [u64; SYM_CAP];
     rg_fcd[n] = 0;
     let mt = rg_mmt;
     rg_mmt = 0;
+    let mk = rg_mmk;
+    rg_mmk = 0;
+    if mt != 0 && mk != 0 && mt == rg_lls && mt < MAX_TOK - 1 && sf_match(mt + 1) + 1 == rg_lle && rg_xk == RG_NONE && rg_sep[n] == rg_ep && rg_cnt[n] == 1 && rg_par[n] == 0 {
+        rg_fep[n] = rg_ep;
+        rg_fcd[n] = rg_ep;
+        rg_fk[n] = RG_AVAIL;
+        rg_fv[n] = mk;
+        rg_fr[n] = 0;
+        rg_fl[n] = 0;
+        return 0;
+    }
     if mt != 0 && mt == rg_lls && mt < MAX_TOK - 1 && sf_match(mt + 1) + 1 == rg_lle && rg_xk == RG_NONE && rg_sep[n] == rg_ep && rg_cnt[n] == 1 && rg_par[n] == 0 && rg_stable(rg_mms) {
         rg_fep[n] = rg_ep;
         rg_fcd[n] = rg_ep;
@@ -511,7 +531,10 @@ var rg_fcd: [u64; SYM_CAP];
             rg_xl = 0;
             return 0;
         }
-        if rg_fep[n] == rg_ep && rg_ep != 0 && !(rg_fcd[n] == rg_ep && sf_vhi[n] >= SF_ADDR_TOP) {
+        // A fresh mmap's value (rg_fcd) is a mapping below 2^47 or a
+        // -errno at or above 2^64 - 4095 (intrinsics.tl): known below either
+        // bound, it is the mapping.
+        if rg_fep[n] == rg_ep && rg_ep != 0 && !(rg_fcd[n] == rg_ep && sf_vhi[n] >= SF_ADDR_TOP && sf_vhi[n] >= T0_U64_MAX - 4094) {
             rg_xk = rg_fk[n];
             rg_xv = rg_fv[n];
             rg_xr = rg_fr[n];

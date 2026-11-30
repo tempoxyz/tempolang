@@ -18,7 +18,7 @@ var r3s_ws: [u8; 16];
 // clock_gettime.
 world r3_sys_os { spawn: r3s_shm, r3s_wof, r3s_fork, r3s_rdonly, r3s_getpid, r3s_pdeath, r3s_futex, r3s_reap, r3s_kill, r3s_madv; clock: r3s_clock; }
 
-@trusted("raw syscall: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it") @span(return, n) fn r3s_shm(n: u64) -> u64 {
+@halts("start-up allocation: halts when the mmap fails") @span(return, n) fn r3s_shm(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
     if p > 18446744073709547520 {
         exit(R3S_HALT);
@@ -29,7 +29,7 @@ world r3_sys_os { spawn: r3s_shm, r3s_wof, r3s_fork, r3s_rdonly, r3s_getpid, r3s
 // One private page that fork(2) and clone(2) without CLONE_VM give the
 // child zero-filled (MADV_WIPEONFORK, Linux 4.14): r3's producer handle
 // (store/r3.tl r3_prod), so no forked copy of the producer holds it.
-@trusted("raw syscalls: mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero") @span(return, 4096) fn r3s_wof() -> u64 {
+@halts("start-up allocation: halts when the mmap or MADV_WIPEONFORK fails") @span(return, 4096) fn r3s_wof() -> u64 {
     let p = syscall6(9, 0, 4096, 3, 34, 18446744073709551615, 0);
     if p > 18446744073709547520 {
         exit(R3S_HALT);
@@ -43,7 +43,7 @@ world r3_sys_os { spawn: r3s_shm, r3s_wof, r3s_fork, r3s_rdonly, r3s_getpid, r3s
 // A fork wrapper as tl0c knows one (its body returns the fork's result:
 // tl0c/units.tl un_forkers), so an until-fork value such as r3's R3Prod
 // read past a call of it is 118 (r3_respawn's workers, the stager).
-@trusted("raw syscall: fork; 0 in the child, the child's pid in the parent, a negative errno (above 2^64 - 4096) when it fails") fn r3s_fork() -> u64 {
+@total fn r3s_fork() -> u64 {
     return syscall6(57, 0, 0, 0, 0, 0, 0);
 }
 
@@ -57,7 +57,7 @@ world r3_sys_os { spawn: r3s_shm, r3s_wof, r3s_fork, r3s_rdonly, r3s_getpid, r3s
     return syscall6(39, 0, 0, 0, 0, 0, 0);
 }
 
-@trusted("raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a worker dies with the process that forked it, and exits at once if that one is already gone") fn r3s_pdeath(ppid: u64) -> u64 {
+@halts("a forked child: exits when its parent already died") fn r3s_pdeath(ppid: u64) -> u64 {
     syscall6(157, 1, 9, 0, 0, 0, 0);
     if syscall6(110, 0, 0, 0, 0, 0, 0) != ppid {
         syscall6(231, 0, 0, 0, 0, 0, 0);
@@ -79,7 +79,7 @@ fn r3s_now() -> u64 {
 // futex(FUTEX_WAIT) on the shared word at a while it holds v, at most ns
 // nanoseconds: returns at once when the word differs; spurious wakes are
 // the caller's loop.
-@trusted("raw syscall: futex on the 8-byte word at a (its declared span), from its two callers below: FUTEX_WAIT while it holds v (op 0) with the relative timeout in its own 16-byte r3s_ws, or FUTEX_WAKE of all (any other op)") @span(a, 8) fn r3s_futex(a: u64, op: u64, v: u64) -> u64 {
+@total @span(a, 8) fn r3s_futex(a: u64, op: u64, v: u64) -> u64 {
     if op == 0 {
         return syscall6(202, a, 0, v & 0xFFFFFFFF, bufaddr(r3s_ws), 0, 0);
     }
@@ -104,7 +104,7 @@ fn r3s_now() -> u64 {
 // still runs (nohang), or a negative errno; the reaped child's wait status
 // in r3s_wst (r3s_wstatus).
 var r3s_wst: [u8; 8];
-@trusted("raw syscall: wait4(pid, its own 8-byte r3s_wst, nohang ? WNOHANG : 0, NULL): the kernel writes at most the 4-byte status there") fn r3s_reap(pid: u64, nohang: u64) -> u64 {
+@total fn r3s_reap(pid: u64, nohang: u64) -> u64 {
     return syscall6(61, pid, bufaddr(r3s_wst), nohang & 1, 0, 0, 0);
 }
 

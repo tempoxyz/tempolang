@@ -1287,7 +1287,7 @@ fn cwv_vb_lines() -> u64 {
 }
 
 // getrandom(2) of the 24 bytes of cwv_vbr; the bytes it wrote.
-@trusted("getrandom(2) into cwv_vbr, a fixed 24-byte buffer") fn cwv_vb_rand() -> u64 {
+@total fn cwv_vb_rand() -> u64 {
     return syscall6(318, bufaddr(cwv_vbr), 24, 0, 0, 0, 0);
 }
 

@@ -300,7 +300,7 @@ world state_disk3_os { env: d3_slurp; disk: d3_punch; }
     return k;
 }
 
-@trusted("raw syscall: madvise(p, n, MADV_REMOVE) of the caller's n-byte span p, which its callers take from a shared anonymous mapping (the nonce tables, node/state_disk3_hot.tl d3h_tab; page-aligned ranges of the stager's byte ring, node/state_disk3_stx.tl d3x_span): only those pages are freed, and they read back as zeros in every process that maps them") @span(p, n) fn d3_punch(p: u64, n: u64) -> u64 {
+@total @span(p, n) fn d3_punch(p: u64, n: u64) -> u64 {
     syscall6(28, p, n, 9, 0, 0, 0);
     return 0;
 }

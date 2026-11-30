@@ -2392,7 +2392,7 @@ const PX_W8SZ = 524288;           // 8 * IMP_MAX_TX
 // else FUTEX_WAIT while the word's low 32 bits are still v's, at most ns
 // nanoseconds (0: no timeout).
 var imp_px_fts: [u8; 16];
-@trusted("futex(2) FUTEX_WAIT or FUTEX_WAKE (shared) on the 8-byte word a spans, its timeout the 16-byte imp_px_fts or none: the kernel reads nothing else") @span(a, 8) fn imp_px_futex(a: u64, op: u64, v: u64, ns: u64) -> u64 {
+@total @span(a, 8) fn imp_px_futex(a: u64, op: u64, v: u64, ns: u64) -> u64 {
     if op == 1 { return syscall6(202, a, 1, v, 0, 0, 0); }
     if ns == 0 { return syscall6(202, a, 0, v & 4294967295, 0, 0, 0); }
     let ts = bufaddr(imp_px_fts);
@@ -2402,7 +2402,7 @@ var imp_px_fts: [u8; 16];
 }
 // setpgid(2) (nr 109) or clone(2) (nr 56) as fork(2) with CLONE_PARENT:
 // process control with no memory argument.
-@trusted("setpgid(2) (nr 109) or clone(2) (nr 56) with flags CLONE_PARENT and SIGCHLD (32785) and no stack: no memory arguments; halts on any other call") fn imp_px_proc(nr: u64, a: u64, b: u64) -> u64 {
+@halts("halts (95) on a syscall other than setpgid or its one clone") fn imp_px_proc(nr: u64, a: u64, b: u64) -> u64 {
     if nr == 109 { return syscall6(109, a, b, 0, 0, 0, 0); }
     if nr == 56 && a == 32785 && b == 0 { return syscall6(56, 32785, 0, 0, 0, 0, 0); }
     exit(95);
@@ -5505,7 +5505,7 @@ var imp_px_lastn: u64;      // txs of the last parallel block
 // check must find its workers left.
 unit PdArmed = imp_pdeath until fork;
 var imp_pd_canary: u64;
-@trusted("prctl(2) PR_SET_PDEATHSIG, getppid(2) and exit_group(2): no memory arguments") fn imp_pdeath(pp: u64) -> PdArmed {
+@halts("a forked child: exits when its parent already died") fn imp_pdeath(pp: u64) -> PdArmed {
     if imp_pd_canary == 0 { syscall6(157, 1, 9, 0, 0, 0, 0); }    // PR_SET_PDEATHSIG, SIGKILL
     if nd_getppid() != pp { syscall6(231, 9, 0, 0, 0, 0, 0); }    // exit_group
     return 0;
