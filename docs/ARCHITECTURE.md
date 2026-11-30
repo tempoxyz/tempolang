@@ -2029,6 +2029,19 @@ The meter still counts files lexically, so inferred functions are not in its
 share yet. `check0` now runs the enum passes too, so it reads programs with
 enums (the node).
 
+Wrap caps (tl0c/safety.tl sf_wrap_ok, beside the loop's fuel caps in
+sf_lw_fix_d): a local a while body assigns exactly twice, a top-level
+`s = s + K;` and as the very next statement `if s == C { s = 0; }` (no
+else; K >= 1 and C numbers or consts, C a multiple of K, no `let s` in the
+body), that enters the loop at one value, a multiple of K at most C - K,
+is at most C - K at the loop's head: it stays a multiple of K, so the step
+reaches C at most and the reset takes it back to 0. Intervals alone join 0
+with K..C - 1 there, so `tab[s + K - 1]` over a C-entry table stayed
+unproven. tests/safety/ok_wrap_cap.tl (a 16-step ring over 160 entries,
+blake2f.tl's round loop's shape) proves; reject_wrap_cap_entry.tl (enters
+at 8), reject_wrap_cap_mod.tl (wraps at 150) and reject_wrap_cap_else.tl
+(an else steps it again) keep their 65.
+
 Bounds by guess and check: one pass can bound a var or an array's elements
 only when every store's value is bounded with nothing assumed of loaded
 vars, so a table filled from another table (`slot[k] = sp - 1`, then
