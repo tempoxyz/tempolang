@@ -57,7 +57,7 @@ var tvl_dct: [u64; TVL_ND];   // a ct_ loop
 var tvl_nd: u64;
 var tvl_dsk: [u64; 64];
 const TVL_NB = 1024;
-var tvl_bk: [u64; TVL_NB];    // IC_BRK positions (just after the jmp)
+var tvl_bk: [u64; TVL_NB];    // IC_BRK and IC_RET positions (just after the jmp)
 var tvl_nb: u64;
 
 const TVL_NA = 64;
@@ -143,7 +143,7 @@ fn tvl_scan(i: u64) -> u64 {
                 }
                 sp = sp - 1;
             }
-        } else if k == IC_BRK {
+        } else if k == IC_BRK || k == IC_RET {
             let nb = tvl_nb;
             if nb < TVL_NB {
                 tvl_bk[nb] = ic_ep[e];
@@ -577,7 +577,10 @@ fn tvl_x_at(pc: u64) -> u64 {
         if d >= TVL_ND {
             return 0;
         }
-        if pc == tvl_de[d] {
+        if pc < tvl_dh[d] || pc > tvl_de[d] {
+            // left without passing its end (a return from an inlined body)
+            tvl_nst = tvl_nst - 1;
+        } else if pc == tvl_de[d] {
             if tvl_ain[a] != 0 && tvl_isbrk() == 0 {
                 return tvl_x_cut(a, 0);
             }
