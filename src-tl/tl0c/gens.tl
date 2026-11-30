@@ -1917,7 +1917,8 @@ fn gn_fstart() -> u64 {
 @total fn gn_stale(n: u64, u: u64, line: u64) -> u64 {
     let g = gn_ugen(u);
     if g != 0 && g <= GN_MAX && n < SYM_CAP && gn_lgen[n] < gn_ngen[g - 1] {
-        un_fail(154, line);
+        // 212 for an authorization the ender revokes (tl0c/taint.tl)
+        un_fail(tn_auth_code(u, 154, 212), line);
     }
     return 0;
 }
@@ -1941,7 +1942,7 @@ fn gn_store(x: u64, u: u64, line: u64) -> u64 {
             return 0;
         }
     }
-    un_fail(155, line);
+    un_fail(tn_auth_code(u, 155, 213), line);
     return 0;
 }
 

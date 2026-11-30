@@ -216,8 +216,8 @@ var vg_pace_v: u64;          // the view the wait began in, + 1
 var vg_pace_t0: u64;         // and when (ms)
 var vg_pace_ms: u64;         // the last proposal's wait (ms)
 // Sender recovery workers (propose.tl rcw_start): the node input's
-// "W <n>" line, 0 for none.
-const VG_RECW = 2;
+// "W <n>" line, 0 for none; without it a quarter of the CPUs, 2 to 16
+// (lib/layout.tl).
 var vg_recw: u64;
 var vg_m_rw: [u8; 24] = "recovery workers ";
 var vg_m_rws: [u8; 48] = " workers posted/taken/full/waits ";
@@ -1337,7 +1337,7 @@ fn vg_vx_line(num: u64) -> u64 {
 }
 
 // TL_PAR's default in the validator (node/import.tl imp_px_dflt): a quarter
-// of the CPUs this process may run on (sched_getaffinity), so four
+// of the CPUs this process may run on (lib/layout.tl ly_count), so four
 // validators on one box split it, and none below eight CPUs, where two
 // workers lose to sequential verification. Verified blocks then run on
 // persistent TL_PAR workers (node/vpx.tl) without anyone setting TL_PAR,
@@ -1348,20 +1348,15 @@ fn vg_vx_line(num: u64) -> u64 {
 // 22-CPU slice shared by four validators that is 5 workers each, the
 // setting box 20e5 measured. TL_PAR=<n> in the environment still wins,
 // TL_WARM_BUILD=0 keeps builds off the workers, TL_PAR=0 turns them off.
-var vg_cpu: [u8; 128];
+var vg_k_xe: [u8; 8] = "TL_XE=";
 fn vg_par_default() -> u64 {
-    let nb = nd_getaff(bufaddr(vg_cpu));
-    if slt(nb, 1) == 1 || nb > 128 {
-        return 0;
-    }
-    let nc = 0;
-    let i = 0;
-    while i < 1024 && i < nb * 8 fuel 1024 {
-        nc = wadd(nc, (vg_cpu[i / 8] >> (i % 8)) & 1);
-        i = i + 1;
-    }
-    let w = nc / 4;
-    if w < 2 {
+    let w = ly_count(LY_PAR);
+    // xe's kernel (TL_XE=3 or 4 in an xe build, xe/xe_x3.tl) runs a block
+    // only with no TL_PAR workers, and xe/xe_nb.tl's own drop of this
+    // default comes at the first proposal, after node/import.tl
+    // imp_px_init read it: without TL_PAR=0 in the environment every block
+    // ran the general path. An xe validator's default is none.
+    if FW_XE == 1 && imp_env(bufaddr(vg_k_xe), 6, 0) >= 3 {
         w = 0;
     }
     imp_px_dflt = w;
@@ -1371,7 +1366,8 @@ fn vg_par_default() -> u64 {
 
 // TL_BS_W=1: the block store's checksums and writes on a forked writer
 // (net/bstore.tl bs_wstart), forked here, before the state loads, so it
-// keeps few of the validator's pages.
+// keeps few of the validator's pages. On by default from 4 CPUs (lib/
+// layout.tl); TL_BS_W=0 keeps them on the validator's thread.
 var vg_bsw_k: [u8; 16] = "TL_BS_W=";
 
 var vg_k_sfh: [u8; 16] = "TL_SFH_MB=";
@@ -1462,7 +1458,8 @@ world node_host {
 fn node_start(gen: u64) -> u64 {
     // the history ring's MiB (node/state_full.tl sfh_init; 0: its default)
     nd_sfh_mb = imp_env(bufaddr(vg_k_sfh), 10, 0);
-    if imp_env(bufaddr(vg_bsw_k), 8, 0) == 1 {
+    if imp_env(bufaddr(vg_bsw_k), 8, ly_count(LY_BSW)) == 1 {
+        ly_use(LY_BSW, 1);
         bs_wstart();
     }
     vg_tr_init();
@@ -1505,7 +1502,7 @@ fn node_start(gen: u64) -> u64 {
     if_epoch_len = ep_len;
     read_in();
     vg_state_presize();
-    vg_recw = VG_RECW;
+    vg_recw = ly_count(LY_RCW);
     vg_spec = VG_SPEC;
     vg_build_ms = VG_BUILD_MS;
     vg_sel_ms = VG_SEL_MS;
@@ -1734,7 +1731,7 @@ fn node_start(gen: u64) -> u64 {
         // sender recovery workers for the mempool (propose.tl rcw_start)
         flush();
         vh_fork_idle(1);
-        let nw = rcw_start(vg_recw);
+        let nw = ly_use(LY_RCW, rcw_start(vg_recw));
         // and for the senders of peers' blocks the pool lacks (voter.tl
         // vt_vs_start)
         let nv = vt_vs_start();
@@ -1747,6 +1744,9 @@ fn node_start(gen: u64) -> u64 {
         put(10);
     }
     flush();
+    // the machine, the cores held for the leader (and admission) and every
+    // pool's count: one line (lib/layout.tl)
+    ly_report();
     vg_inrun = 1;
     return 0;
 }

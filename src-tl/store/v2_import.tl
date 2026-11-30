@@ -229,28 +229,6 @@ var v2i_pgk: u64;                 // V2I_PGKB: k1 | k2 per page
     return syscall6(18, fd, src, n, off, 0, 0);
 }
 
-@trusted("raw syscall: sched_getaffinity(0, 64, mask) into its own 64-byte v2i_hdr; the number of CPUs this process may run on (at least 1)") fn v2i_ncpu() -> u64 {
-    let m = bufaddr(v2i_hdr);
-    let r = syscall6(204, 0, 64, m, 0, 0, 0);
-    if slt(r, 1) == 1 {
-        return 1;
-    }
-    let n = 0;
-    let i = 0;
-    while i < 64 && i < r fuel 64 {
-        let b = load8(m + i);
-        while b != 0 fuel 8 {
-            n = n + (b & 1);
-            b = b >> 1;
-        }
-        i = i + 1;
-    }
-    if n == 0 {
-        return 1;
-    }
-    return n;
-}
-
 @trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte v2i_ms") fn v2i_now() -> u64 {
     syscall6(228, 1, bufaddr(v2i_ms), 0, 0, 0, 0);
     return load64(bufaddr(v2i_ms)) * 1000 + load64(bufaddr(v2i_ms) + 8) / 1000000;
@@ -1576,7 +1554,11 @@ var v2i_sfx: [u8; 8] = ".spool.";
     v2i_owners();
     let w = workers;
     if w == 0 {
-        w = v2i_ncpu();
+        // one per CPU, at most what memory holds (lib/layout.tl)
+        w = ly_count(LY_V2IMP);
+    }
+    if w == 0 {
+        w = 1;
     }
     if w > V2I_WMAX {
         w = V2I_WMAX;

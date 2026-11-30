@@ -232,7 +232,9 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
         }
         return 0;
     }
-    if un_isword(t + 4, un_wuntil) && un_isword(t + 5, un_wfork) && un_tp(t + 6, P_SEMI) {
+    // "unit NAME = f until fork;", or "until G;" for a generation G (an
+    // authorization that G's ender revokes: tl0c/taint.tl)
+    if un_isword(t + 4, un_wuntil) && un_tk(t + 5) == TK_IDENT && un_tp(t + 6, P_SEMI) {
         return 7;
     }
     if un_tp(t + 4, P_STAR) == 0 {
@@ -341,8 +343,17 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
                     un_kind[n] = 2;
                 }
                 let uf = len == 7 && un_tp(t + 4, P_STAR) == 0;
-                if uf {
+                if uf && un_isword(t + 5, un_wfork) {
                     un_fk[n] = 1;
+                } else if uf {
+                    // "until G": sealed by f, a value of generation G
+                    // (tl0c/taint.tl's revocable authorizations)
+                    let gs = un_tv(t + 5);
+                    if gs >= SYM_CAP {
+                        fail_at(1, 0);
+                    }
+                    gn_ug[n] = gs + 1;
+                    tn_until_gen(n);
                 }
                 if len == 5 || len == 8 || uf {
                     let m = un_tv(t + 3);

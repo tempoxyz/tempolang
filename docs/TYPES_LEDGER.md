@@ -194,6 +194,42 @@ median, spread, N, server ID, MHz and commit; "not measured" until then.
 | no-alias facts keeping globals and span words in registers | @modifies (scalar globals have no address, so only g = e writes one; across calls the callee's checked list) | x3_prep (141 global loads, 58 reloads with no call between), x3_walk, xk_cell's probe loop, xe_tx's replay hash read twice | prototype only (static): x3_prep 2,466 -> 2,507 instructions, stack loads 60 -> 109; ELF +98 KB | did not pay: tl0 locals have no address and allocated registers are callee-saved, so aliasing costs only L1-hit reloads, about 15-25 cycles a transaction; a key pays only when lane 5 gives it a register. Left to lanes 2 and 5 |
 | parallel execution without runtime conflict checks from disjoint footprints | det.tl determinism plus footprint soundness | none on L: the hot segment runs serially on xe_kern with no conflict check; checks exist only in TL_PAR's committer (dropped Nov 27) and xe_par_block's phase M (semantic bounds, not read/write conflicts) | not measured: nothing to remove on L | not pursued: the site is the general segment's future footprint scheduler (xe_fp.tl's xfp_rec_first/xfp_kid, between xpp_fp and xpp_exec_once), and the proof it needs is footprint soundness (every access inside P_fp(calldata)), not determinism |
 
+## Perf: redundant work pruned
+
+Each row is a decode, hash, copy, syscall or recovery done more than once per transaction or per block on the
+block path, how it was counted, what replaced it, and its A/B on the clock-gated m4-metal-large (N=3
+interleaved, every chain imported all_ok by the full validator). A change that measured no faster stays here as
+didn't-pay, with its numbers.
+
+| duplicate | counted (before -> after) | A/B (bench box, N=3) | verdict | commit |
+|---|---|---|---|---|
+| xe leader's finalize: the RPC store decoded each finalized block twice and re-encoded and keccaked every transaction, though the seal kept the hashes (node/rpc.tl rpc_after_block) | per block, lone xe validator: decodes 2 -> 1 (lazy: transactions as their bytes, a 0x76 decoded only for a fee payer), tx hashes 350/350 -> 0 (copied from mp_hx) | L CPU 7.18-7.56 -> 5.25-5.76 us/tx; finalize 2.80-3.25 -> 0.81-0.84; landed at TL_XE_FULL=1 111,450-112,526 -> 116,019-116,843 (+4.6%); at the default cadence 102,392-114,878 -> 102,886-105,295, paced (docs/REAL_STATE.md, "the RPC store's finalize work pruned") | pays | 2735524c (#789) |
+| full validator importing a final block (the verify replay, catch-up): ovl_open, execute, ovl_seal, ovl_open again, ovl_commit, then the block copied to the tip (node/voter.tl vt_fin_ovl) | per final block: overlay opens 2 -> 1, seals 1 -> 0, commits 1 -> 0, tip copies 1 -> 0 (tests/node/val_full catch-up and store replay, 200 blocks) | one stored 358-block chain (7.2M tx) replayed by main dc9da2e0 vs head full bundles, interleaved: 126 / 127 / 126 s against 126 / 127 / 125 s, all_ok | didn't-pay: execution dominates the replay (branch perf/verify-final-no-overlay, 10482be9, not landed) | |
+
+Found by measurement or by reading, not yet fixed (us/tx are shares of the 110k profile in docs/REAL_STATE.md
+unless marked est.), for the owning lanes:
+
+- The leader's pacer paces a faster leader longer (docs/REAL_STATE.md, above): proposing at once after a full
+  block (TL_XE_FULL=1) turns L's cuts into landed tx/s. Owner: CONS (its verified A/B is in progress).
+- Seal undoes the sealed block's writes (vt_rewind_to -> ovl_home, 0.32) that the next proposal's open (0.11)
+  and finalize's ovl_commit (0.17) apply again: 3.9 sf_put per tx at seal and 3.9 later (counted, offline
+  builder). Lazy positioning needs every committed-state reader gated. Owner: state_full / IFACE.
+- vt_rx_save copies the block's kept senders, receipt words and logs out at seal (~10 MB a block) and
+  vt_rx_load copies them back at finalize although nothing executed between (est. 0.04 + 0.04). Needs a
+  generation bump in every writer of the kept buffers (import, x3, x4, the spv hand-off). Owner: this lane.
+- x3 hashes ~3 keys per tx known before L runs: the seen trie key of XR_SEEN, the ring slot key per position,
+  the evicted hash's seen key (est. 0.2; xe/xe_x3.tl x3_keys, x3_ring_need). Owner: SCHED.
+- Admission's seen put per tx at seal on L (xin_lsealed, 0.10) and a balance refresh per finalized ref with a
+  keccak the record already holds (xin_lref, est. 0.05-0.12). Owner: ADMIT.
+- The block bytes are copied 3-4 more times on L (vt_keep_slot, rv_store, np_build; est. 0.06-0.1).
+- Fee payers and keychain key ids are recovered again at import and in the RPC store although admission
+  recovered them (hints carry only the sender): one recovery, ~25 us, per sponsored or keychain transaction.
+- disk3: pr_seal decodes the whole block it just built (est. 0.34); the block store's FNV runs a byte at a time
+  on the serial thread (bs_fnv); the nonce feeder refills each index ~3x; recovery workers redo admission's
+  decode and keccaks (est. ~1.7, off the serial thread).
+- Clock reads are raw clock_gettime syscalls (imp_now_us, sk_now_us, r3s_clock: 72 ns against 21 ns through the
+  vDSO), ~23-60 per block plus 2 per store miss on disk3.
+
 ## Target corpus
 
 The bugs the existing checks missed, each with its class, the lane that
@@ -354,7 +390,7 @@ the verifier rejects, and the proof's build time and run-time cost.
 | - | consensus voter safety and liveness (sx_mc): over every schedule within the bound, every finalized digest across honest nodes lies on one chain (one block per view and height); every vote the real voter (consensus/simplex.tl) emits is an enabled action of proto/simplex.tl's node and every view it enters is reachable (refinement per step); our vote is journaled before it is broadcast and a restore never re-enters a view the journal does not give; finalize only after node_certify ok, notarize only after node_verify ok; bounded liveness: from every state a GST continuation finalizes above every earlier finalization within K rounds. Default-on rule: every voter global is classified in the checker's snapshot and every `@run` handler is driven (lint in the default run) | explicit-state model checker in tl (src-tl/drivers/sx_mc.tl) running the real sx_on_* handlers of 4 voter instances; full concurrent state snapshotted and restored, 64-bit fingerprints in a shared visited table, one worker per CPU; spec = proto/simplex.tl via drivers/sx_ref.tl | bounded: n=4 with a byzantine node 3, views <= 1 in the default (243,226 states: base, one drop, one crash, hooks pending), views <= 2 with a certificate and two byzantine votes in .heavy (9,544,567 states, 14 of 14 transitions); liveness bounded (one deterministic post-GST schedule per state, K = 2 needed, 3 allowed); nothing unbounded | round-robin leaders, one epoch, no certificate bytes; network as a set (received votes pruned, a crash re-sends every vote received); byzantine votes carry true parent views; 64-bit hash compaction (about 2.5e-6 chance of a skipped state at 9.5M); the snapshot is a projection argued complete in sx_known and spot-checked by replaying every 64th state; four honest voters did not finish at V = 1 in 6.5 min, so crashes are checked with three honest voters beside the byzantine one; trusts proto/simplex.tl as the spec | all 5 SXM_* voter mutants (codes 12, 84, 1, 80, 1); bugrev/sxmc_fin_after_null (12: a finalize vote the model does not journal), sxmc_notar_twice (1: a vote the model forbids), sxmc_fin_uncertified (81: a finalize vote before node_certify answered ok), sxmc_restore_view (60: restore re-entered a view the journal does not give), sxmc_null_unjournaled (80: a vote broadcast before it is in the journal), sxmc_any_proposer (1) | no build time (a test driver); default run about 20 s CPU, heavy about 23 CPU min; run time zero: no node file changed | sxmc_transitions 12 of 14 (ratchet 12) | 59dc8492, 663f4689, 81d422e1, 56388ac9 |
 | - | node-level consensus properties over the real node code (node_mc): P1 node_certify answers 1 only for a valid block this incarnation verified, decides for a held block, never pending (#119); P2 the catch-up run commits only on a passing finalization and refuses only failing ones (#192); P3 at every crash point every block the vote journal voted for is held and verified after a restart (the W3 restart); P4 the F line only after the durable commit (#159) | model checker in tl (src-tl/drivers/node_mc.tl) linking node/voter.tl over the real import and full state, node/pipe_cand.tl and pipe_glue.tl under an in-memory file seam (page cache and synced bytes apart, EIO injection, directory loss), each case in a process forked from the pristine node; P2 in cons_fuzz part D over the real rv_sy_* code | bounded: P1 every sequence of <= 5 hook calls (2,307; .heavy 7: 58,851); P2 all 2,048 gap x failing-answer cases on a 6-block chain; P3 54 crash points x every power-loss cut (909 states) for one 3-proposal scenario; P4 not checked (val_glue's node_finalized needs the whole validator) | P1 enumerates hook calls, not simplex schedules, and argues restarts (voter.tl keeps nothing durable); P2 runs cons_fuzz's copy of vd_sync; P3 stubs node/pipe.tl, assumes finalized blocks and the vote journal durable, cuts bodies at 3 offsets; JOURNAL.blocks durability (vg_commit) is outside it | bugrev/mc_certify_pending_119 (P1: certify of a held block did not decide), mc_certify_unverified_119 (P1: certified a block this node never verified), mc_sync_base_192 (P2: refused height 1 that held no failing finalization), mc_cand_unkept_w3 and mc_cand_nosync_w3 (P3: the journal voted for p1, the restarted node does not hold it verified); found on main: a failed open, write or fdatasync of JOURNAL.cand still hands the proposal to the voter (21 of 21 I/O-fault runs), and JOURNAL.cand's directory is never fsynced (24 of 54 power-loss states lose a voted block) | no build time; default run about 4 s CPU plus cons_fuzz's run; run time zero: no node file changed | nodemc_properties 3 of 4 (ratchet 3) | c9d27d4f, cd2a08fb, 59c55429, 2c381934, cd99fd0c, 64143871, feb88daf |
 | - | crash consistency of datadir v2 and disk3's given-root path (crashmc): at every disk op (write, fsync, superblock flip, WAL append, merge, close, WAL replay, create) a power loss recovers, in a fresh process, to the state after some block B with last acknowledged <= B <= last issued (root, meta, accounts, slots, codes equal the model of B), a second power loss during recovery recovers too, and every superblock flip carries durable gen + 1 in the other slot with no page it names written before it | crash-point enumerator in tl (store/drivers/v2_dst.tl mode E, tests/store/crashmc.sh) over store/simdisk.tl's deterministic outcome selector: each pending write lost, whole or torn after every sector, in issue order; lanes = online CPUs | bounded: every op of one workload (6 blocks, both paths: 138 crash points) with outcomes exhaustive up to 3 pending writes and 64 combinations (84 points), 10 fixed outcomes past that (54 points), 1,682 outcomes, 2,714 recoveries, recovery crashed again at its first 3 ops; .heavy 16 blocks, P <= 4: 308 points, 13,724 outcomes; nothing unbounded | 512-byte sector atomicity, fsync makes every earlier write durable, no bit rot or misdirected writes here (v2_dst mode X's job); simdisk stands in for v2_file/v2_wal_file/uring (simulated syncer, in-line merges, no reader pins, no file create, rename, directory fsync or write errors); one workload of small blocks; disk3's stager with a forked merge in flight cannot run over simdisk | bugrev/crash_meta_reopen (b1dd9c68: reopen failed at point k=6), crash_merge_nosync (reads differ), crash_ack_nosync and crash_syncer_nosync (recovered a block outside the range), crash_lw_stale (reopen failed); found on main: the WAL ring's wrap guard lets a record overwrite the acknowledged, unmerged one before it (point k=147, open failed (got 4)); not caught: v2_retired_reopen, wal_mend_x14883, wal_damage_x15066, d3x_r3_merge_inflight (outside the enumerated model) | no build time; default run about 19 s CPU (17 s wall on 5 lanes), heavy about 6.7 CPU min; run time zero: validator, follower and disk3 validator ELFs byte-identical (simdisk and v2_dst are in no node build) | crashmc_points 138 of 138 (ratchet 138) | 34f89fee, 8f4d9d4d, e58e3b2f, aa597dc6, e0265fd8, afc5ab0e |
-| - | resources beyond @total: memory high-water bounds, no allocation in the run phase; constant time for all secret-dependent code | in progress | | | | | | |
+| - | resources beyond @total. (a) memory high-water bound per process: `tlc mem0` prints every program's bound (no annotation needed) as a linear form in its `@mem_input` globals: RW data + code + 8 MiB stack + arena (capped at T0_ARENA_SIZE) + every anonymous/shared mapping times how often it can run (file mappings beside it); `@mem_budget(N)` on main bounds the process, on any other function the bytes one call allocates; 212 over budget, 213 no bound. (b) constant time by default: every function a declared secret (`// ct-secret`: signing keys, nonces, ECDH/X25519 scalars, AEAD/HMAC/HKDF keys, the transport's static and ephemeral keys) can reach, whatever its name, has no branch, loop bound, index, address, division, call2 or syscall argument on a secret, at source and in its emitted x86; the secret-handling set is derived (required.tl deleted). No allocation in the run phase moved to "perf: static allocation on the block path" (below) | (a) src-tl/tl0c/mem.tl in check0/mem0: call-graph post-order, per-function linear forms (constant, 8 inputs, 8 parameters), site sizes from a linear evaluator else safety's interval upper bound (cost.tl ic_ahi), multiplicity from cost.tl trip counts or fuel, @once and inferred first-use regions counted once, forked child blocks excluded; (b) src-tl/crypto/cttaint.tl inside ctx86: whole-program interprocedural taint (may-secret and may-point-to-secret sets), parameter-polymorphic summaries, field-sensitive stores, least fixed point, then the constant-time rules; x86 jump targets matched against cost.tl's event table | (a) proven for all executions, but finite only for 103 of 133 test programs and 0 of 5 node builds (45 unbounded causes: RPC serving loops, xe children, the EVM call cycle, run-phase arena growth; the arena term caps at 16 GiB); (b) proven for all inputs on 19 programs (crypto drivers, the consensus validator, the transport, devp2p), 0 violations; the full node validator measured only (14,219 sites flagged by shared hash and field scratch) | (a) trusted: @trusted syscall6 with a non-const number, call2 targets, kernel memory, page cache, the default stack, forked children not yet bounded as processes; a mapping counts at its full size, so tables growing inside a fixed mapping are invisible (the literal disk2 eviction bug is not caught); fixed-address-then-fallback mappings count twice; (b) assumes mul/adc/shift and vector compares take data-independent time and trap branches never fire; pointers stored to memory and loaded back are not followed; cache timing of public addresses not modeled; escapes trusted: 33 declassify, 19 trusted, 9 public roots, 15 public fields; x86 jumps no cost event names are counted (569 in the full validator), not rejected | (a) bugrev/d3_evict_grow (the disk2 record-budget growth put back into disk3's idle pass as a new slab mapping: violation 212 on `v3t_sslab = v3t_shm(V3T_SSLAB);`); config check tests/mem bloat10gf (xe in memory's start-up OOM under 24G: input terms 70.1 GB > 25.8 GB, largest the slot slab); the 75 GiB 150k warm OOMs are NOT explained yet (growth inside fixed mappings); (b) 11 bugrev cases, each "cttaint: FN FILE:LINE: RULE": ct_ecies_vartime_mul (11beed37, the one historic fix), ct_ecdh_ladder_branch, ct_cp_tag_eq, ct_ns_eq, ct_ecies_tag_early, ct_rlpx_mac_early, ct_x2_ladder_branch, ct_sg_mulg_index, ct_sg_mulg_skip, ct_sg_nonce_branch, ct_ed_take_r_bound | (a) build0 unchanged; check0 +~1.0 s on the validator; meter.sh +~30 s; (b) not in tl0c: 0 s build; tests +1.4 s over 19 programs, +4 s for the full validator; run time zero for both: validator, validator_xe, disk3 validator and follower ELFs byte-identical | mem_bounded 103 of 133 programs (ratchet 102), mem_node_causes 45 (ratchet 45, only falls); constant time 589 secret-handling function instances in 19 programs proven at source and x86 (ratchet 589) | 9c65918b, 5ddd45ae, dc502ec2, 1bac37e9, 7e42abff, e3a88015, b69cf6da, ac7f088a |
 | - | trusted reasons discharged into proof obligations | in progress | | | | | | |
 
 
@@ -385,3 +421,101 @@ named below as they land); the rest go to the lane that owns the class.
 | catch-up waits 100 ms after each Error answer before asking the next untried peer, one in flight per height | net/resolver.tl:1711,1773,2115 | consensus (no lane) |
 
 <!-- end: docs/TYPES_LEDGER.md -->
+
+## Perf: auto-saturate worker pools
+
+Every pool's default comes from one module, src-tl/lib/layout.tl (prefix
+ly_), linked after lib/mem.tl in every build list. At startup it reads the
+affinity mask, each CPU's core (thread_siblings_list) and L3
+(cache/index3/id), the cgroup's cpu.max and memory.max (and every
+ancestor's) and MemTotal; each pool's own variable still overrides. The
+validator prints one line at the end of node_start, e.g. on the bench node:
+"layout: cpus=8 cores=8 l3=2 quota=- mem=24576Mc leader=0 adm=1 seal=-
+pool=2-7 front=6 adms=1 r3=4 ... vsw=4 rcw=2 bsw=1" (a starred count is
+a default of a pool this process did not start).
+
+Hot roles: xe's intake reserves the leader's core and admission's on the
+L3 with the most allowed cores (from 6 cores; at most a third of them),
+pins both, and every forked worker narrows itself to the remaining CPUs
+(ly_child); r3's workers also take the leader's core, which waits for them
+at a block's close (TL_FULL_R3_ONL=0 keeps them off it).
+
+| pool | where | was | now (n CPUs, f pool CPUs, m MiB) | override |
+|---|---|---|---|---|
+| RPC front workers | node/val_rpc.tl, xe/xe_in.tl | 2 (4 over a disk store) | f, 2..16 | TL_RPCW |
+| xe admission | xe/xe_in.tl | 1, pinned to XE_TOPO's CPU 4 | 1, on its own core beside the leader's | TL_XE_ADM_PROC, TL_XE_ADM_CPU |
+| r3 (full, xe) | store/state_r3.tl | build-time 4 (xe) / 2 (full) | n/2, 1..16, at most m / 6144 (xe) or 12288 (full) | TL_FULL_R3_W |
+| r3 (disk3) | node/state_disk3_r3.tl | 4 | n/2, 1..16, at most m/4 / 1536 | TL_D3_R3_W |
+| v2 roots | store/v2_root.tl | 8 | n, 1..16 | TL_V2_ROOTW |
+| v2 import | store/v2_import.tl | its own sched_getaffinity | n, 1..32, at most m / 512 | TL_V2_WORKERS |
+| TL_PAR (full validator) | node/val_glue.tl | n/4 (own probe) | n/4; 0 in an xe validator (below) | TL_PAR |
+| verify senders | node/voter.tl | n/2 (own probe) | n/2, 1..16 | TL_VSW |
+| recovery workers | node/val_glue.tl | 2 | n/4, 2..16 | W line (TL_RECW) |
+| pipelined verifiers | drivers/node_follow.tl | 4 | n/2, 1..16 | O line |
+| block-store writer | node/val_glue.tl | off | on from 4 CPUs | TL_BS_W |
+| follower root pinning | node/import.tl imp_rc_pin | its own probe | ly_pin_nth | TL_RC |
+
+Not changed here: TL_PARX (off by default, its own placement in
+exec/par_ahead.tl), TL_NSEND (off by default; networked only, not
+measurable on the lone bench), witness fetch jobs (network-bound), the xe
+shard pool (not in the node). XE_TOPO's default table from the plan is
+TPC's (xe/xe_topo.tl). Removed probes: v2_import.tl v2i_ncpu (trusted),
+import.tl imp_rc_pin's own (trusted), voter.tl and val_glue.tl and
+rpc_workers.tl popcounts: @trusted 1,100 -> 1,099.
+
+Found on the way: xe/xe_nb.tl drops TL_PAR's default only at the first
+proposal, after node/import.tl imp_px_init has read it, so an xe validator
+without TL_PAR=0 in its environment ran TL_PAR workers and x3 ran no block
+(x3_hot 0, 58,828 tx/s at 150k on the bench). val_glue's default is now 0
+in an xe validator with TL_XE >= 3.
+
+Bench (m4-metal-large AMS, EPYC 9254, 4,060 MHz all-core on CPUs 0-7 by
+turbostat before every run; servers sv_dYjv5rE8wNqp7 and sv_zZOo0lK6OaKQY):
+scripts/engine/xe_box.sh run, bloat1gf, tip20 at 150k offered, cold 60 s,
+MEM_CAP=24G, TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_WARM_BUILD=0
+TL_XE_ACCTS=262144 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000; manual = main
+c4ed2641 with today's best TL_PAR=0 TL_RPCW=8 TL_BS_W=1 TL_FULL_R3_W=4;
+auto = the branch on c4ed2641 with no worker count in the environment.
+Three code layouts per arm (TL_TEXT_PAD 0, 192, 384), arms interleaved.
+Every run's chain imported all_ok by main's STATE_FILES=full validator
+(FULL_R3=0); the branch's own full validator (its defaults) imported
+ab8-auto-1 (blocks 1..345) and ab12-auto-1 (1..379) all_ok.
+
+| node CPUs | manual tx/s (3 runs) | median | auto tx/s (3 runs) | median | |
+|---|---|---|---|---|---|
+| 0-7 (r3 on the leader's core, the default) | 111,016 / 107,340 / 111,692 | 111,016 | 119,029 / 111,461 / 110,370 | **111,461** | +0.4% |
+| 0-11 (two CCDs; r3 on the pool's CPUs only) | 110,167 / 110,975 / 110,051 | 110,167 | 132,137 / 102,869 / 111,221 | **111,221** | +1.0% |
+
+At 12 CPUs both arms build blocks at the selection cap (31,890 txs), so
+the cadence, not the build, sets the rate. A bigger plan than
+m4-metal-large was not available; 0-11 is the larger allotment on it.
+
+Didn't pay (kept out):
+- r3's workers on the pool's CPUs only, 8 CPUs: 102,567 / 105,706 /
+  106,060 against 101,619 / 108,545 / 108,223 (-2.3% at the median, box
+  sv_dYjv5rE8wNqp7). The leader's own work fell (exec less the root wait
+  2.53 against 2.78 us/tx, pinned), but the root wait rose from 0.90-0.95
+  to 1.55-1.61 us/tx: at a close the workers queued behind six polling
+  front workers while the leader's core idled. On the leader's core too:
+  0.94-1.05 us/tx.
+- Front workers at nice 10 (TL_FW_NICE, removed), 8 CPUs, N=1: 101,940:
+  the root wait fell to 0.92 us/tx and blocks grew to 31,890 txs, but the
+  block interval rose to 299 ms (intake behind).
+
+
+## Review findings handed off (resources and constant time)
+
+From the resources and constant-time lane's reads at 47b1a659-ac7f088a.
+Line numbers at those commits.
+
+| finding | where | owner |
+|---|---|---|
+| no allocation in the run phase: a prototype making main's loop calls in drivers/sx_validator.tl run-phase roots took the validator's run_reach from 5,050 to 6,380 and alloc_in_run from 0 to 9 (61 at nd_alloc, nd_mmap, nd_mmap_shared, mem_alloc8, mpt_block, rv_sy_alloc, rv_dv_alloc, ax_new, kx_new) plus five 74s (np_take's np_ob[i] = mem_alloc8, vg_st_try and vg_sb_try's vt_fee_recipient stores); not landed here | drivers/sx_validator.tl main | perf: static allocation on the block path |
+| sf_mmap_unmapped exempts `x = syscall6(9, ...)` whenever the function unmaps x anywhere, though st_mapat keeps the mapping on its success path, so a mapping escapes 61 | src-tl/tl0c/safety.tl sf_mmap_unmapped, store/state.tl st_mapat | perf: static allocation on the block path |
+| rpc.tl's rs_mem (64 GiB) and evm.tl's ev_fh (8 GiB) are private mappings without MAP_NORESERVE, though rs_mem's comment says NORESERVE | node/rpc.tl, exec/evm.tl | perf: static allocation on the block path |
+| mempool.tl mp_add and rpc_pool.tl pl_put regrow a slot without doubling and leave the old arena buffer behind | node/mempool.tl, node/rpc_pool.tl | perf: static allocation on the block path |
+| store/v3_rt.tl maps its slabs at their maximum (34.4 GiB shared) whatever TL_V3_RT_MIB says, and never releases evicted pages | store/v3_rt.tl | perf: static allocation on the block path |
+| TL_XE_ACCTS is read twice with different defaults (xin_acap 131,072, xi_amax 1,048,576) | xe/xe_in.tl, xe/xe_idx.tl | perf: prune redundant work |
+| st_compact_par's st_shmap(tsz) is sized by a wadd-accumulated count no check bounds | store/state.tl | types: checked means no crash |
+| dk_scalar_ok compares the private share a dealer sends with ep_cmp (returns at the first differing byte) and an early-return nonzero scan | consensus/dkg.tl:451-462, consensus/epoch.tl:144-156 | this lane (fix, pull request) |
+| key loading decodes hex with branches or secret-indexed tables (node key from argv, BLS share file, enode key) | net/args.tl na_nib, drivers/sx_validator.tl vd_unhex, net/dpeers.tl dw_unhex/dw_tohex | this lane (fix, pull request) |

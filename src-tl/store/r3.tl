@@ -218,6 +218,7 @@ var r3_err: u64;
 var r3_canary: u64;       // tests: 1 skips a dirty-mask bit, 2 keeps a stale eref, 3 drops an export, 12 no bucket records, 13 bucket counts never change, 14 each area's first record dropped, 8 skips the close's walk of the hot leaves, 20 a lazy child's stub keeps the walk's nibble (not its own) at depth d - 1, 21 a repack drops the references it should move, 22 a hot leaf's count goes on from the 8-bit close number alone, 23 a close's export areas rewritten under the old block's tag
 var r3_flush_ops: u64;    // writes between flushes of the dirty slots (0: only at close)
 var r3_spin: u64;         // idle polls before a futex sleep
+var r3_onl: u64;          // 1: workers may run on the leader's core too (TL_FULL_R3_ONL, store/state_r3.tl; on by default)
 
 // the producer's view (the parent)
 var r3_head: [u64; 16];
@@ -4998,6 +4999,7 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
             return 1;
         }
         if pid == 0 {
+            r3_place();
             r3_wmain(w, me);
             return r3s_exit(0);
         }
@@ -5062,6 +5064,7 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
             return 1;
         }
         if pid == 0 {
+            r3_place();
             let k = 0;
             while k < ro_n && k < 32 fuel 32 {
                 r3s_rdonly(pf_r64(ro, 512, wmul(k, 16)), pf_r64(ro, 512, wadd(wmul(k, 16), 8)));
@@ -5745,4 +5748,15 @@ var r3_stat_every: u64;
     r3_started = 0;
     r3_prod_set(0);
     return 0;
+}
+
+// A worker, first thing after its fork: onto the pool's CPUs (lib/
+// layout.tl), off the cores of the leader and admission when they hold
+// cores of their own; with r3_onl, the leader's core too (it waits for the
+// workers at the close).
+fn r3_place() -> u64 {
+    if r3_onl == 1 {
+        return ly_child_l();
+    }
+    return ly_child();
 }

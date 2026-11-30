@@ -1438,6 +1438,85 @@ sealed type or a minted unit; 44 of 87 when the meter landed). It only goes
 up as steps get their tokens; a listed function missing from its file fails
 the meter.
 
+#### Memory bounds
+
+`tlc mem0` (`src-tl/tl0c/mem.tl`, after check0's passes) proves an upper
+bound on the memory of a program's process and prints it, for every
+program with a `main`, with no annotation:
+
+    mem bound B data D text T stack S arena A maps M files F sites N trusted_sys N call2 N forks N
+    mem init I arena A maps M files F          (main outside its loops, and what runs once)
+    mem form maps C + K * input ...            (when the bound names an input)
+    mem why line L fn F maps xN G=...          (a site that leaves the bound without one)
+    mem site line L bytes N kind K             (the largest sites from main)
+
+The bound is the RW segment (`data_size`: every global, exact from the
+layout), the code, the stack (the 8 MiB default RLIMIT_STACK, trusted),
+the arena (`arena_alloc`'s bump allocator over one mapping of
+`T0_ARENA_SIZE`, 16 GiB: what is allocated from it, at most that) and the
+anonymous mappings (`mmap(n)`, `syscall6(9, ...)` with MAP_ANONYMOUS or
+shared, a page each for rounding); file mappings (page cache) print beside
+it. It is computed bottom-up over the call graph (`sf_ord`): per function,
+the bytes one call allocates, a linear form `C + K * input + P * param`
+with fixed-point coefficients (16 bits of fraction):
+
+- a site's size is its argument's form (literals, consts, `@mem_input`
+  globals, parameters the body never assigns, a local with one `let`, a
+  global with one assignment in the program, `+ * / <<` by consts, `wadd`,
+  `wmul`), else the argument's proven upper bound (`ic_ahi`, safety.tl's
+  real walk), else none;
+- it counts its size times the trips of the loops around it (`ic_trip`,
+  else the loop's fuel: exhausted fuel traps; a trip bound linear in a
+  parameter, `ic_ltp`, where the numeric one is only a large fuel); a call
+  counts the callee's form with the arguments' forms in place of its
+  parameters; a block that ends in `return` and holds no `break` or
+  `continue` runs once per call (the larger of its path and the rest
+  counts, not their sum); a call into a cycle that can reach an allocation
+  has no bound;
+- what runs once in the program counts once: an `@once` region (rule 73
+  proves it), a first-use function inferred without `@once` (its body opens
+  with `if ... || G != 0 || ... { return ...; }` or `G == 1`, and its first
+  statement that calls anything sets G to an allocation, a call that never
+  returns 0, or 1, where every assignment to G in the program does the
+  same), a first-use block `if G == 0 { G = <allocation> }` (once per
+  element for `g[k]`) and a high-water mark that only moves to a constant
+  (`if K > cap[e] { ...; cap[e] = K; }`, every store of cap a constant at
+  least K: once per element);
+- main's loops are its run phase, the rest its init phase; a forked child's
+  block (`X = fork(); if X == 0 { ... }`) is its own process and not counted
+  in the parent's.
+
+`@mem_input("NAME") var g` makes the bound keep g as a variable (an input
+that sizes memory: store/state.tl's table capacities), read at its
+`@range` for the number. `@mem_budget(N)` on main states the process's
+budget, on another function the bytes one call allocates: check0 and mem0
+fail with 212 at the largest site (followed into callees that are not
+`@trusted`) when the bound is above N, 213 at a site without a bound.
+node/state_disk3.tl's `d3_idle` (between blocks: the record table back to
+its budget) carries `@mem_budget(0)`: bugrev/d3_evict_grow puts the disk2
+eviction bug's class back as an idle pass that maps a new slab instead of
+evicting, and 212 stops it on that line. `scripts/mem-config.sh` evaluates
+a build's input terms at a configuration against a cap: tests/mem/run.sh
+shows xe in memory at bloat10gf (201,326,592 slots from the 10 GiB dump)
+over 24 GiB with the slot slab its largest term, as REAL_STATE.md's
+start-up OOM found, and bloat1gf within it.
+
+Trusted, and so outside the bound: `syscall6` with a number that is no
+const in a `@trusted` function (counted, `trusted_sys`), `call2` targets
+(counted), MAP_FIXED over a mapping already counted, the kernel's own
+memory (page tables, sockets, pipe buffers), page cache, and what a forked
+child writes of its parent's pages (copy-on-write: in the child). A mapping
+tried at a fixed address with a fallback mapping counts twice
+(store/state.tl's st_mapat). Touched pages of a fixed mapping are not
+seen: a table that grows inside its mapping (disk2's eviction gated off,
+disk3's slabs past their budget) is bounded only by the mapping's size.
+tests/safety ok_mem_bound, reject_mem_over and reject_mem_unbounded pin
+the rules.
+
+Memory ratchet: mem_bounded >= 102 programs (scripts/meter.d/mem.sh through scripts/mem-meter.sh: of the 131 test driver programs, src-tl/tests/*.files, those whose whole process bound tlc mem0 proves finite; it only rises).
+
+Memory ratchet: mem_node_causes <= 45 sites (the sites that leave a node build's mappings without a bound: the follower lite 7 and full 8, the validator full 2, xe 26 and disk3 2 at the first count, the validator's and disk3's two in the RPC front's serving loops; it only falls as bounds land).
+
 #### Checks on by default
 
 tl0 is becoming one language, tl, whose checker proves what tl-ledger
@@ -2944,6 +3023,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/lib/json.tl` | `j_kbuf` | j_name_add stores only buffers its @span proves to map n bytes; k < J_NAMES and l == j_klen[k] checked |
 | `src-tl/lib/json.tl` | `j_hex_word` | raw stores of a 32-byte word cell from at most 64 hex digits |
 | `src-tl/lib/json.tl` | `j_hex_bytes` | decodes into an arena buffer of j_hex_len bytes; the cache j_hexc (J_NODE_CAP * 16 bytes, private) holds (buffer, length) per node id < J_NODE_CAP, filled only here, and a cached buffer is returned only when its length equals j_hex_len(n); raw loads of the node's digits |
+| `src-tl/lib/layout.tl` | `ly_aff` | raw syscalls: sched_getaffinity(2) or sched_setaffinity(2) of process pid with one of its own 128-byte global masks, ly_rm, ly_pm or ly_lm |
 | `src-tl/lib/mem.tl` | `mem_alloc64` | arena allocation at init |
 | `src-tl/lib/mem.tl` | `mem_alloc8` | arena allocation at init |
 | `src-tl/lib/mem.tl` | `mem_at` | address inside a span; @pre and a halting check keep i within it |
@@ -3084,7 +3164,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/import.tl` | `imp_pdeath` | prctl(2) PR_SET_PDEATHSIG, getppid(2) and exit_group(2): no memory arguments |
 | `src-tl/node/import.tl` | `imp_st_begin` | node/iface.tl's state_begin_block: number, and 0 (no parent root: deferred) or the parent's 32-byte state root, which the backends take though its span names 32 bytes |
 | `src-tl/node/import.tl` | `cr_open` | open(2) of the NUL-terminated name in its own 16-byte cr_fn (tl-crit.bin), O_WRONLY   O_CREAT   O_TRUNC, mode 0644: the fd or a negative errno |
-| `src-tl/node/import.tl` | `imp_rc_pin` | sched_getaffinity(2) and sched_setaffinity(2) of process pid with the 128-byte mask imp_rc_m |
 | `src-tl/node/mempool.tl` | `mp_sys_open` | open(2) of the caller's 0-terminated path, O_RDONLY   O_NONBLOCK (a raw syscall; the kernel reads the path and fails on a bad pointer) |
 | `src-tl/node/mempool.tl` | `mp_raw_of` | mp_raw[s] is 0 or maps mp_cap[s] bytes: every assignment sets both (mp_add: an arena block of that size; rcw_one: the job's len bytes; node_build's nbk_fill/nbp_fill: an entry's len bytes, checked inside the NBP_SEL-byte selection; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s] |
 | `src-tl/node/mempool.tl` | `mp_hash_of` | mp_h is 0 or the MP_N * 32-byte arena block mp_init allocated (its only assignment); halts on 0 and on s >= MP_N |
@@ -3331,7 +3410,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_import.tl` | `v2i_spool_open` | raw syscalls: open(path, O_RDWR   O_CREAT   O_TRUNC   O_CLOEXEC, 0600) of the NUL-terminated path in its 4096-byte span, then unlink(path): an anonymous spool file; the fd, or halts |
 | `src-tl/store/v2_import.tl` | `v2i_pread1` | raw syscall: pread64(fd) of at most n bytes at off into the n-byte span dst |
 | `src-tl/store/v2_import.tl` | `v2i_pwrite1` | raw syscall: pwrite64(fd) of at most n bytes of the n-byte span src at off |
-| `src-tl/store/v2_import.tl` | `v2i_ncpu` | raw syscall: sched_getaffinity(0, 64, mask) into its own 64-byte v2i_hdr; the number of CPUs this process may run on (at least 1) |
 | `src-tl/store/v2_import.tl` | `v2i_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte v2i_ms |
 | `src-tl/store/v2_import.tl` | `v2i_hash` | keccak256_many over the caller arrays v2i_srcs, v2i_lens and v2i_dsts (V2I_CH words each, v2i_wbufs mapped them), whose cnt <= V2I_CH entries name 32-byte slots and digests inside v2i_run |
 | `src-tl/store/v2_root.tl` | `v2r_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |

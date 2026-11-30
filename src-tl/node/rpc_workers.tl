@@ -43,7 +43,6 @@ var rwp_seq: u64;            // generations forked
 var rwp_mg: u64;             // in a worker: its generation
 var rwp_ms: u64;             // in a worker: its slot
 var rwp_hold: u64;           // 1: workers hold kept connections (2 k <= the cores)
-var rwp_cpu: [u8; 128];
 var rwp_sock: [u64; 64];     // follower ends of the workers' sockets + 1
 var rwp_wsk: [u64; 64];      // worker ends + 1 (the file table is shared)
 var rwp_pid: [u64; 64];      // their pids (0: reaped)
@@ -484,15 +483,8 @@ fn rwp_fresh() -> u64 {
             rjm_init();
         }
         rwp_live = nd_mmap_shared(RWP_LIVE);   // halts when the mapping fails
-        // the cores this process may run on
-        let nb = syscall6(204, 0, 128, bufaddr(rwp_cpu), 0, 0, 0);
-        let nc = 0;
-        let i = 0;
-        while sk_bad(nb) == 0 && i < wmul(nb, 8) && i < 1024 fuel 1024 {
-            nc = wadd(nc, (rwp_cpu[i / 8] >> (i % 8)) & 1);
-            i = i + 1;
-        }
-        if wmul(2, rwp_n) <= nc {
+        // the CPUs this process may run on (lib/layout.tl)
+        if wmul(2, rwp_n) <= ly_cpus() {
             rwp_hold = 1;
         }
         let e = syscall6(291, 0, 0, 0, 0, 0, 0);
@@ -539,6 +531,7 @@ fn rwp_fresh() -> u64 {
         // clone(CLONE_FILES | SIGCHLD): copy-on-write memory, one file table
         let pid = syscall6(56, RWP_CLONE, 0, 0, 0, 0, 0);
         if pid == 0 {
+            ly_child();
             rwp_wsock = b;
             rwp_ppid = me;
             rwp_mg = g;

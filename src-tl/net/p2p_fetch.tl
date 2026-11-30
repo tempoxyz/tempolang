@@ -620,7 +620,7 @@ fn pf_drop(why: u64) -> u64 {
 // LEB128 (commonware's varint) at offset pf_vo of the n bytes at m, which
 // advances (to n + 1 when it runs out).
 var pf_vo: u64;
-@span(m, n) fn pf_varint(m: u64, n: u64) -> u64 {
+@untrusted @span(m, n) fn pf_varint(m: u64, n: u64) -> u64 {
     let v = 0;
     let c = 0;
     while c < 10 fuel 10 {

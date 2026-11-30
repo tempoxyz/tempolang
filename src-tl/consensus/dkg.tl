@@ -447,19 +447,23 @@ fn dk_g2_in(d: u64, a: u64) -> u64 {
     return 0;
 }
 
-// 1 when the 32-byte big-endian scalar at s is in 1..r-1.
+// 1 when the 32-byte big-endian scalar at s is in 1..r-1, in constant time
+// (s is a dealer's private share): s - r over all 32 bytes from the last
+// (its final borrow is s < r) and the OR of every byte (s != 0), decided
+// once at the end.
 @span(s, 32) fn dk_scalar_ok(s: u64) -> u64 {
-    if ep_cmp(s, dk_r_m(), 32) != 0 {
-        return 0;
-    }
+    let r = dk_r_m();
+    let w = 0;
+    let nz = 0;
     let i = 0;
     while i < 32 fuel 32 {
-        if mem_ld8(s, 32, i) != 0 {
-            return 1;
-        }
+        let k = 31 - i;
+        let x = mem_ld8(s, 32, k);
+        w = wsub(wsub(x, mem_ld8(r, 32, k)), w) >> 63;
+        nz = nz | x;
         i = i + 1;
     }
-    return 0;
+    return w & ((nz | wsub(0, nz)) >> 63);
 }
 
 // UInt at buf + pos of the end-byte buf (canonical, 32 bits); sets cw_pos past it.

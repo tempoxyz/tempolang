@@ -1,0 +1,16 @@
+#!/bin/sh
+# Memory bounds (docs/ARCHITECTURE.md, "Memory bounds"; tl0c/mem.tl):
+# scripts/mem-meter.sh runs tlc mem0 over the test driver programs and the
+# node builds. mem_bounded: driver programs whose whole process bound is
+# finite (it only rises); mem_node_causes: the sites that leave a node
+# build's mappings without a bound (it only falls). Ratchets: the "Memory
+# ratchet:" lines.
+set -eu
+out=$(TL0C=${TL0C:-seed/tlc} sh scripts/mem-meter.sh)
+echo "$out"
+b=$(echo "$out" | sed -n 's/^mem programs \([0-9]*\) bounded \([0-9]*\)$/\2 \1/p')
+c=$(echo "$out" | sed -n 's/^mem builds [0-9]* bounded [0-9]* mapping_causes \([0-9]*\)$/\1/p')
+[ -n "$b" ] && [ -n "$c" ] || { echo "mem.sh: scripts/mem-meter.sh printed no totals" >&2; exit 1; }
+set -- $b
+echo "meter mem_bounded $1 programs of $2 with a proven finite memory bound (tlc mem0)"
+echo "meter mem_node_causes $c sites leaving a node build's mappings without a bound"

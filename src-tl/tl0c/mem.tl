@@ -1,0 +1,2845 @@
+// tl0c memory bounds (docs/ARCHITECTURE.md, "Memory bounds"): an upper
+// bound on the memory a program's process holds, proven over the call
+// graph, as a linear form in the program's declared inputs. tlc mem0
+// prints it for every program with a main (mm_report); check0 and mem0
+// check the budgets programs state (mm_check: 212, 213). build0 does not
+// run this pass, so its ELFs do not change; check0's report prints nothing
+// of it but those violations.
+//
+//     @mem_input("NAME") var g: u64;
+//                 g holds an input that sizes memory (an environment or
+//                 config value, a table capacity): the bound keeps it as
+//                 a variable instead of its interval. With @range(N)
+//                 beside it (every store proven to keep g <= N) the
+//                 numeric bound reads g at N, else g has no bound there.
+//     @mem_budget(N) fn f
+//                 on main: the process's bound, its inputs at their @range,
+//                 is at most N bytes; on another function: the bytes one
+//                 call allocates (arena and mappings), its parameters at
+//                 their bounds on entry. 212 when the bound is above N (at
+//                 the largest site, followed into callees that are not
+//                 @trusted), 213 when it has none (at a site without a
+//                 proven size or count).
+//
+// The bound: the RW segment (data_size, every global, exact from the
+// layout), the code (asm_len), the stack (MM_STACK: the 8 MiB default
+// RLIMIT_STACK, trusted), the arena (arena_alloc's bump allocator over one
+// mapping of T0_ARENA_SIZE: what is allocated from it, each rounded up to
+// 8, and at most that size, since it traps past it), the anonymous and
+// shared mappings (mmap(n), syscall6(9, ...) without a file, each rounded
+// up to a page) and, beside it, the file mappings (page cache). main's
+// loops are its run phase (mem0's "init" line is the rest and the once
+// forms); a forked child's block, "X = F(...); if X == 0 { ... }" with F
+// forking, is its own process (mm_cx), not the parent's.
+//
+// How a site counts. Per function, bottom-up over the call graph
+// (sf_ord), the bytes one call allocates, as a linear form C + K_i *
+// input_i + P_j * param_j (IC_NP parameters, as tl0c/cost.tl's forms;
+// coefficients fixed point, MM_ONE): a site's size is its argument's form
+// (literals, consts, @mem_input globals, parameters the body never
+// assigns, locals with one "let x = E;" and no other assignment, globals
+// with one assignment in the program, + * / << by consts, wadd and wmul),
+// else the argument's proven upper bound (cost.tl ic_ahi, from safety.tl's
+// real walk), else none. A site counts its size times the trips of every
+// loop around it (cost.tl ic_trip, else the loop's fuel: exhausted fuel
+// traps; a trip bound linear in a parameter, ic_ltp, where the numeric one
+// is only a fuel of 2^32 or more), a call the callee's forms with its
+// arguments' forms in place of its parameters. A block that ends in a
+// return and holds no break or continue (mm_ereturn) runs at most once per
+// call, and its path excludes the rest: the larger counts, not the sum. A
+// call into a cycle that can reach an allocation has no bound. Allocation
+// that runs once in the program counts once (the once forms): the region
+// of an @once function (safety.tl's rule 73 proves it), the rest of a
+// function inferred to be a first-use one (mm_infer_once), a first-use
+// block "if G == 0 { G = <allocation> ... }" on a global G that nothing
+// assigns but such blocks or @once regions, with fresh values, and a
+// high-water block "if K > G { ...; G = K; }" whose G only ever takes
+// constants of at least K (on an element of a global array: once per
+// element).
+//
+// Trusted: syscall6 with a number that is no literal or const in a
+// @trusted function (counted: trusted_sys), call2 targets (generated code,
+// counted: call2), MAP_FIXED replacing pages already mapped, the kernel's
+// own memory (page tables, sockets, pipes); fork (counted: forks): a child
+// is its own process, whose copy-on-write pages count in it. Pages a
+// program touches inside a mapping are not seen: the mapping's size bounds
+// them.
+
+const MM_NI = 8;                 // inputs a form names
+const MM_V = 17;                 // a form: 0 constant, 1..8 inputs, 9..16 parameters
+const MM_P0 = 9;
+const MM_K = 3;                  // kinds: 0 arena, 1 anonymous mappings, 2 file mappings
+const MM_FX = 3342336;           // SF_FN * MM_K * MM_V
+const MM_W = 96;                 // scratch forms
+const MM_X = 3343968;            // MM_FX + MM_W * MM_V
+const MM_LD = 64;                // nested loops in one function
+const MM_STACK = 8388608;        // the main thread's stack: RLIMIT_STACK's default
+const MM_TOP = 8;                // sites the report names
+const MM_ONE = 65536;            // a coefficient's 1: coefficients are fixed point, 16 bits of fraction
+
+var mm_x: [u64; MM_X];
+// Per function: 0 not walked, 1 walking, 2 done; may reach an allocation;
+// reached from main; the token + 1 of the site that left it unbounded.
+var mm_st: [u8; SF_FN];
+var mm_may: [u8; SF_FN];
+var mm_rm: [u8; SF_FN];
+var mm_ub: [u64; SF_FN];
+// Per function, why its first unbounded site has none: 1 the site's own
+// size or count, 2 a call into a cycle, 3 a call to a function without a
+// bound; mm_wk the last site's.
+var mm_ubk: [u8; SF_FN];
+// The same for the arena (whose bound is at most its mapping's size).
+var mm_uba: [u64; SF_FN];
+var mm_ubak: [u8; SF_FN];
+var mm_wk: u64;
+// Inputs: per symbol its slot (1..MM_NI); per slot its symbol and name
+// token.
+var mm_inp: [u8; SYM_CAP];
+var mm_isym: [u64; 9];
+var mm_iname: [u64; 9];
+@capacity(MM_NI, fatal) var mm_ni: u64;
+var mm_pin: u64;                 // pending @mem_input's name token + 1
+// Per function symbol: @mem_budget + 1; pending.
+var mm_bud: [u64; SYM_CAP];
+var mm_pbud: u64;
+// The first once site without a bound, token + 1.
+var mm_ub_once: u64;
+// Per function: an inferred first-use region's first token (0: none);
+// how many there are.
+var mm_ios: [u64; SF_FN];
+var mm_nio: u64;
+// Per function: its largest site's bytes per call and token + 1.
+var mm_bigv: [u64; SF_FN];
+var mm_bigt: [u64; SF_FN];
+// Per guard var: 1 every assignment is a first-use one, 2 not, 0 unknown.
+var mm_gok: [u8; SYM_CAP];
+// Loops open while walking a function: end token, numeric trips (+1 for
+// the condition), a symbolic bound's parameter position + 1 (0 none), its
+// rest + 1.
+var mm_le: [u64; MM_LD];
+var mm_ln: [u64; MM_LD];
+var mm_lp: [u64; MM_LD];
+var mm_lr: [u64; MM_LD];
+@capacity(MM_LD, fatal) var mm_nl: u64;
+// Forked children (a block "if X == 0 { ... }" after "X = F(...)" where F
+// forks): per child its block's first and last token, the fork's line,
+// the trips of the loops around the fork, its forms (scratch-like, in
+// mm_cx) and the first token + 1 that left it unbounded; the child
+// blocks of the function being walked.
+const MM_NC = 64;
+var mm_cb: [u64; MM_NC];
+var mm_ce: [u64; MM_NC];
+var mm_cn: [u64; MM_NC];
+var mm_cu: [u64; MM_NC];
+@capacity(MM_NC, drop) var mm_nch: u64;
+var mm_cx: [u64; 3264];          // MM_NC * MM_K * MM_V
+var mm_forkf: [u8; SF_FN];       // 1: the body forks (syscall6 56, 57 or 58)
+// The calls that count (outside @once regions, first-use blocks): per
+// function its first entry and count in mm_ce2.
+var mm_e2: [u64; SF_MAXE];
+var mm_ef2: [u64; SF_FN];
+var mm_en2: [u64; SF_FN];
+@capacity(SF_MAXE, fatal) var mm_ne2: u64;
+// Counters for the report.
+var mm_nsite: u64;
+var mm_ntsys: u64;
+var mm_nc2: u64;
+var mm_nfork: u64;
+// Attribution (mode 1): per function its calls from main (numeric,
+// saturating), and the largest sites.
+var mm_mode: u64;
+var mm_mul: [u64; SF_FN];
+var mm_tt: [u64; MM_TOP];
+var mm_tv: [u64; MM_TOP];
+var mm_tk: [u64; MM_TOP];
+
+var mm_txt: [u8; 416] = "mem bound \0 data \0 text \0 stack \0 arena \0 maps \0 files \0unbounded\0mem form \0 + \0 * \0mem site line \0 bytes \0 kind \0arena\0maps\0files\0 once \0 sites \0 trusted_sys \0 call2 \0 forks \0mem unbounded line \0 budget \0mem why line \0 fn \0 cycle\0mem init \0mem init form \0violation \0 line \0";
+
+// ---- forms (in mm_x, at base indices) ----
+
+@total fn mm_at(b: u64, k: u64) -> u64 {
+    if b >= MM_X || k >= MM_V {
+        fail_at(1, 0);
+    }
+    let i = b + k;
+    if i >= MM_X {
+        fail_at(1, 0);
+    }
+    return mm_x[i];
+}
+
+@total fn mm_put(b: u64, k: u64, v: u64) -> u64 {
+    if b >= MM_X || k >= MM_V {
+        fail_at(1, 0);
+    }
+    let i = b + k;
+    if i >= MM_X {
+        fail_at(1, 0);
+    }
+    let x = v;
+    if x > SF_INF {
+        x = SF_INF;
+    }
+    mm_x[i] = x;
+    return 0;
+}
+
+@total fn mm_zero(b: u64) -> u64 {
+    let k = 0;
+    while k < MM_V fuel MM_V {
+        mm_put(b, k, 0);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// d += m * s
+@total fn mm_addk(d: u64, s: u64, m: u64) -> u64 {
+    let k = 0;
+    while k < MM_V fuel MM_V {
+        let v = mm_at(s, k);
+        if v != 0 {
+            mm_put(d, k, sf_sadd(mm_at(d, k), sf_smul(v, m)));
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// ceil(a * c / 2^16), saturating: a fixed-point coefficient c times a
+// byte count or coefficient a.
+@total fn mm_fx(a: u64, c: u64) -> u64 {
+    if a == 0 || c == 0 {
+        return 0;
+    }
+    if a >= SF_INF || c >= SF_INF {
+        return SF_INF;
+    }
+    let hi = sf_smul(c >> 16, a);
+    let lo = sf_smul(c & 65535, a);
+    if hi >= SF_INF || lo >= SF_INF {
+        return SF_INF;
+    }
+    return sf_sadd(hi, (lo + 65535) >> 16);
+}
+
+// d += s * c / 2^16 (c fixed point), each slot rounded up.
+@total fn mm_addfx(d: u64, s: u64, c: u64) -> u64 {
+    let k = 0;
+    while k < MM_V fuel MM_V {
+        let v = mm_at(s, k);
+        if v != 0 {
+            mm_put(d, k, sf_sadd(mm_at(d, k), mm_fx(v, c)));
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// d += ceil(s / q), each slot (q >= 1).
+@total fn mm_adddiv(d: u64, s: u64, q: u64) -> u64 {
+    if q == 0 {
+        fail_at(1, 0);
+    }
+    let k = 0;
+    while k < MM_V fuel MM_V {
+        let v = mm_at(s, k);
+        if v != 0 {
+            let x = SF_INF;
+            if v < SF_INF {
+                x = v / q;
+                if v % q != 0 {
+                    x = x + 1;
+                }
+            }
+            mm_put(d, k, sf_sadd(mm_at(d, k), x));
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+@total fn mm_copy(d: u64, s: u64) -> u64 {
+    mm_zero(d);
+    return mm_addk(d, s, 1);
+}
+
+// Whether form b names only its constant.
+@total fn mm_isc(b: u64) -> u64 {
+    let k = 1;
+    while k < MM_V fuel MM_V {
+        if mm_at(b, k) != 0 {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+// Whether form b has no bound.
+@total fn mm_isinf(b: u64) -> u64 {
+    let k = 0;
+    while k < MM_V fuel MM_V {
+        if mm_at(b, k) >= SF_INF {
+            return 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Function f's form of kind k.
+@total fn mm_fb(f: u64, k: u64) -> u64 {
+    if f >= SF_FN || k >= MM_K {
+        fail_at(1, 0);
+    }
+    return (f * MM_K + k) * MM_V;
+}
+
+// Scratch form w.
+@total fn mm_wb(w: u64) -> u64 {
+    if w >= MM_W {
+        fail_at(1, 0);
+    }
+    return MM_FX + w * MM_V;
+}
+
+// Scratch forms: 0..2 the once forms, 3..5 the totals, 6..8 a site's
+// sizes, 9 a contribution, 10..17 a call's arguments, 18.. expressions.
+const MM_WO = 0;
+const MM_WT = 3;
+const MM_WS = 6;
+const MM_WC = 9;
+const MM_WA = 10;
+const MM_WE = 18;
+const MM_WX = 60;                // an early-return block's sites (per kind)
+const MM_WP = 63;                // the function's forms where that block starts
+const MM_WM = 66;                // the largest prefix + block over top-level blocks
+const MM_WL = 69;                // the largest block among those inside loops
+const MM_WR = 90;                // main's run phase: what its loops allocate
+const MM_WI = 93;                // the init phase: the rest of main and the once forms
+
+// Input slot k's @range + 1 (0: none).
+@total fn mm_irange(k: u64) -> u64 {
+    if k == 0 || k > MM_NI {
+        return 0;
+    }
+    let s = mm_isym[k];
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    return sf_vrng[s];
+}
+
+// Parameter j's bound on entry to function f (cost.tl ic_peh), SF_INF
+// when none or f is SF_NONE.
+@total fn mm_ph(f: u64, j: u64) -> u64 {
+    if f >= SF_FN || j >= IC_NP {
+        return SF_INF;
+    }
+    let x = f * IC_NP + j;
+    if x >= 524288 {
+        fail_at(1, 0);
+    }
+    if ic_peh[x] < SF_INF {
+        return ic_peh[x];
+    }
+    return SF_INF;
+}
+
+// Form b's value with every input at its @range (none: no bound) and
+// parameter j at its entry bound in f.
+@total fn mm_num(b: u64, f: u64) -> u64 {
+    let v = mm_at(b, 0);
+    let k = 1;
+    while k < MM_V fuel MM_V {
+        let c = mm_at(b, k);
+        if c != 0 {
+            let h = SF_INF;
+            if k < MM_P0 {
+                let r = mm_irange(k);
+                if r != 0 {
+                    h = r - 1;
+                }
+            } else {
+                h = mm_ph(f, k - MM_P0);
+            }
+            v = sf_sadd(v, mm_fx(h, c));
+        }
+        k = k + 1;
+    }
+    return v;
+}
+
+// Form b with its parameters at their entry bounds in f.
+@total fn mm_noparam(b: u64, f: u64) -> u64 {
+    let k = MM_P0;
+    while k < MM_V fuel MM_V {
+        let c = mm_at(b, k);
+        if c != 0 {
+            let h = mm_ph(f, k - MM_P0);
+            mm_put(b, 0, sf_sadd(mm_at(b, 0), mm_fx(h, c)));
+            mm_put(b, k, 0);
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// ---- attributes (tl0c/safety.tl sf_attrs: mem_input, mem_budget) ----
+
+fn mm_attr(w: u64) -> u64 {
+    if eat_p(P_LP) == 0 {
+        t0_fail(60);
+    }
+    if w == 0 {
+        if sf_tk(tp) != TK_STR {
+            t0_fail(60);
+        }
+        let tq = tp;
+        if tq >= MAX_TOK - 1 {
+            fail_at(1, 0);
+        }
+        mm_pin = tq + 1;
+        tp = tq + 1;
+    } else {
+        let v = ce_value(ce_expr(1));
+        if v >= T0_U64_MAX {
+            t0_fail(60);
+        }
+        mm_pbud = v + 1;
+    }
+    want_p(P_RP);
+    return 0;
+}
+
+@total fn mm_pending_var() -> u64 {
+    return mm_pin != 0;
+}
+
+@total fn mm_pending_fn() -> u64 {
+    return mm_pbud != 0;
+}
+
+@total fn mm_attr_var(name: u64) -> u64 {
+    if name >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if mm_pin != 0 {
+        if mm_ni >= MM_NI {
+            t0_fail(60);
+        }
+        let k = mm_ni + 1;
+        mm_isym[k] = name;
+        mm_iname[k] = mm_pin - 1;
+        mm_inp[name] = k & 255;
+        mm_ni = k;
+    }
+    mm_pin = 0;
+    return 0;
+}
+
+@total fn mm_attr_fn(name: u64) -> u64 {
+    if name >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    mm_bud[name] = mm_pbud;
+    mm_pbud = 0;
+    return 0;
+}
+
+// ---- expressions as forms ----
+
+// The last top-level token op of [s, e) (outside parentheses and
+// brackets), or SF_NONE.
+fn mm_lastop(s: u64, e: u64, op: u64) -> u64 {
+    let j = s;
+    let at = SF_NONE;
+    if e > MAX_TOK {
+        fail_at(1, 0);
+    }
+    let steps = 0;
+    while steps < MAX_TOK && j < e fuel MAX_TOK {
+        steps = steps + 1;
+        if sf_isp(j, P_LP) || sf_isp(j, P_LS) {
+            let m = sf_match(j);
+            if m <= j {
+                return SF_NONE;
+            }
+            j = m;
+        } else if sf_isp(j, op) {
+            at = j;
+        }
+        j = j + 1;
+    }
+    return at;
+}
+
+// Whether [s, e) has a top-level token other than names, numbers,
+// parenthesized or bracketed parts and + * <<.
+fn mm_otherop(s: u64, e: u64) -> u64 {
+    let j = s;
+    if e > MAX_TOK {
+        fail_at(1, 0);
+    }
+    let steps = 0;
+    while steps < MAX_TOK && j < e fuel MAX_TOK {
+        steps = steps + 1;
+        if sf_isp(j, P_LP) || sf_isp(j, P_LS) {
+            let m = sf_match(j);
+            if m <= j {
+                return 1;
+            }
+            j = m;
+        } else if !(sf_tk(j) == TK_IDENT || sf_tk(j) == TK_NUM || sf_isp(j, P_PLUS) || sf_isp(j, P_STAR) || sf_isp(j, P_SLASH) || sf_isp(j, P_SHL)) {
+            return 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Local s's one declaration "let s = E;" in function f: E's first token,
+// when nothing else assigns s or declares it; else SF_NONE.
+fn mm_letdef(f: u64, s: u64) -> u64 {
+    if f >= SF_FN {
+        fail_at(1, 0);
+    }
+    let t = sf_bs[f];
+    let e = sf_be[f];
+    if t == 0 || e >= MAX_TOK - 2 {
+        return SF_NONE;
+    }
+    let at = SF_NONE;
+    while t < e fuel MAX_TOK {
+        if sf_tk(t) == TK_IDENT && sf_tv(t) == s && !sf_isp(t - 1, P_DOT) {
+            if sf_iskw(t - 1, S_LET) {
+                if at != SF_NONE || !sf_isp(t + 1, P_EQ) {
+                    return SF_NONE;
+                }
+                at = t + 2;
+            } else if sf_isp(t + 1, P_EQ) || sf_isp(t + 1, P_COLON) {
+                return SF_NONE;
+            }
+        }
+        t = t + 1;
+    }
+    return at;
+}
+
+// Whether function f declares a local named v (let v, or v: in its
+// parameter list).
+fn mm_haslet(f: u64, v: u64) -> u64 {
+    if f >= SF_FN {
+        fail_at(1, 0);
+    }
+    if ic_lin_pidx(ic_lin_ft(f), v) != SF_NONE {
+        return 1;
+    }
+    let t = sf_bs[f];
+    let e = sf_be[f];
+    if t == 0 || e >= MAX_TOK - 1 {
+        return 1;
+    }
+    while t < e fuel MAX_TOK {
+        if sf_tk(t) == TK_IDENT && sf_tv(t) == v && sf_iskw(t - 1, S_LET) {
+            return 1;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Per global symbol: its one assignment's right side, token + 1 (SF_NONE:
+// more than one, or a function that shadows it), and that function.
+var mm_gsa: [u64; SYM_CAP];
+var mm_gsf: [u64; SYM_CAP];
+fn mm_gsa_scan() -> u64 {
+    let i = 0;
+    while i < n_fl && i < SF_FN fuel SF_FN {
+        let t = sf_bs[i];
+        let e = sf_be[i];
+        if t != 0 && e <= MAX_TOK - 2 {
+            while t < e fuel MAX_TOK {
+                if t > 0 && sf_tk(t) == TK_IDENT && !sf_isp(t - 1, P_DOT) {
+                    let v = sf_tv(t);
+                    if v >= SYM_CAP {
+                        fail_at(1, 0);
+                    }
+                    if gv_def[v] != 0 && (sf_iskw(t - 1, S_LET) || sf_isp(t + 1, P_COLON)) {
+                        mm_gsa[v] = SF_NONE;
+                    } else if gv_def[v] != 0 && sf_isp(t + 1, P_EQ) {
+                        if mm_gsa[v] == 0 && !mm_haslet(i, v) {
+                            mm_gsa[v] = t + 3;
+                            mm_gsf[v] = i;
+                        } else {
+                            mm_gsa[v] = SF_NONE;
+                        }
+                    } else if gv_def[v] != 0 && sf_isp(t + 1, P_LS) {
+                        // an element store: not a scalar's one assignment
+                        let m = sf_match(t + 1);
+                        if m < MAX_TOK - 1 && sf_isp(m + 1, P_EQ) {
+                            mm_gsa[v] = SF_NONE;
+                        }
+                    }
+                }
+                t = t + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The ";" ending the statement whose expression starts at s, or SF_NONE.
+fn mm_stmt_end(s: u64) -> u64 {
+    let j = s;
+    let steps = 0;
+    while steps < MAX_TOK && j < MAX_TOK - 1 fuel MAX_TOK {
+        steps = steps + 1;
+        if sf_isp(j, P_LP) || sf_isp(j, P_LS) {
+            let m = sf_match(j);
+            if m <= j {
+                return SF_NONE;
+            }
+            j = m;
+        } else if sf_isp(j, P_SEMI) {
+            return j;
+        } else if sf_isp(j, P_LB) || sf_isp(j, P_RB) {
+            return SF_NONE;
+        }
+        j = j + 1;
+    }
+    return SF_NONE;
+}
+
+// Expression [s, e) of function f as a linear form in scratch form w
+// (dep: the depth left; w + 1 and w + 2 its operands'): 1 when it is
+// one, 0 otherwise.
+@rec(8) fn mm_lin(dep: u64, np: u64, f: u64, s: u64, e: u64, w: u64) -> u64 {
+    if dep == 0 || s >= e || e > MAX_TOK || w >= MM_W - 2 {
+        return 0;
+    }
+    let b = mm_wb(w);
+    mm_zero(b);
+    if mm_otherop(s, e) {
+        return 0;
+    }
+    // C's precedence: << below +, + below * and /; each left-associative,
+    // so the last top-level operator of the lowest level splits
+    let o = mm_lastop(s, e, P_SHL);
+    if o == SF_NONE {
+        o = mm_lastop(s, e, P_PLUS);
+    }
+    if o == SF_NONE {
+        o = mm_lastop(s, e, P_STAR);
+        let q = mm_lastop(s, e, P_SLASH);
+        if q != SF_NONE && (o == SF_NONE || q > o) {
+            o = q;
+        }
+    }
+    if o != SF_NONE {
+        if o >= MAX_TOK || o <= s || o + 1 >= e {
+            return 0;
+        }
+        if mm_lin(dep - 1, np, f, s, o, w + 1) == 0 {
+            return 0;
+        }
+        if w + 2 >= MM_W - 2 || mm_lin(dep - 1, np, f, o + 1, e, w + 2) == 0 {
+            return 0;
+        }
+        let a = mm_wb(w + 1);
+        let c = mm_wb(w + 2);
+        if sf_isp(o, P_PLUS) {
+            mm_addk(b, a, 1);
+            mm_addk(b, c, 1);
+            return 1;
+        }
+        if sf_isp(o, P_SHL) {
+            let sv = mm_at(c, 0);
+            if !mm_isc(c) || sv >= 62 {
+                return 0;
+            }
+            mm_addk(b, a, 1 << sv);
+            return 1;
+        }
+        if sf_isp(o, P_SLASH) {
+            let dv = mm_at(c, 0);
+            if !mm_isc(c) || dv == 0 {
+                return 0;
+            }
+            mm_adddiv(b, a, dv);
+            return 1;
+        }
+        // a product: one side a constant (a byte count, the other side's
+        // coefficients times it)
+        if mm_isc(c) {
+            mm_addk(b, a, mm_at(c, 0));
+            return 1;
+        }
+        if mm_isc(a) {
+            mm_addk(b, c, mm_at(a, 0));
+            return 1;
+        }
+        return 0;
+    }
+    if sf_isp(s, P_LP) {
+        if sf_match(s) + 1 != e || s + 1 >= e - 1 {
+            return 0;
+        }
+        if mm_lin(dep - 1, np, f, s + 1, e - 1, w + 1) == 0 {
+            return 0;
+        }
+        mm_addk(b, mm_wb(w + 1), 1);
+        return 1;
+    }
+    if sf_tk(s) == TK_NUM && s + 1 == e {
+        mm_put(b, 0, sf_tv(s));
+        return 1;
+    }
+    if sf_tk(s) != TK_IDENT {
+        return 0;
+    }
+    let v = sf_tv(s);
+    if v >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if s + 1 == e {
+        if f >= SF_FN {
+            fail_at(1, 0);
+        }
+        sf_gi = f;
+        if sf_const_at(v, s) {
+            mm_put(b, 0, cn_val[v]);
+            return 1;
+        }
+        let pj = ic_lin_pidx(ic_lin_ft(f), v);
+        if pj < IC_NP {
+            let j = ic_lin_fixed(f, v);
+            if np == 0 && j < IC_NP {
+                mm_put(b, MM_P0 + j, MM_ONE);
+                return 1;
+            }
+            return 0;
+        }
+        if pj != SF_NONE {
+            return 0;
+        }
+        let d = mm_letdef(f, v);
+        if d != SF_NONE {
+            let de = mm_stmt_end(d);
+            if de == SF_NONE || de <= d {
+                return 0;
+            }
+            if mm_lin(dep - 1, np, f, d, de, w + 1) == 0 {
+                return 0;
+            }
+            mm_addk(b, mm_wb(w + 1), 1);
+            return 1;
+        }
+        if mm_haslet(f, v) || gv_def[v] == 0 {
+            return 0;
+        }
+        let k = mm_inp[v];
+        if k != 0 {
+            mm_put(b, k, MM_ONE);
+            return 1;
+        }
+        // a global with one assignment in the program, "G = E;", in a
+        // function with no parameter or local of its name: E there (its
+        // parameters unknown), or 0 before it
+        let ga = mm_gsa[v];
+        if ga != 0 && ga != SF_NONE && ga <= MAX_TOK {
+            let gf = mm_gsf[v];
+            let de = mm_stmt_end(ga - 1);
+            if gf >= SF_FN || de == SF_NONE || de <= ga - 1 {
+                return 0;
+            }
+            if mm_lin(dep - 1, 1, gf, ga - 1, de, w + 1) == 0 {
+                return 0;
+            }
+            mm_addk(b, mm_wb(w + 1), 1);
+            return 1;
+        }
+        return 0;
+    }
+    // wadd(a, b) and wmul(a, b): a bound of the true sum or product bounds
+    // the wrapped one.
+    if e < 4 || s >= e - 3 {
+        return 0;
+    }
+    if (v == S_WADD || v == S_WMUL) && sf_isp(s + 1, P_LP) && sf_match(s + 1) + 1 == e {
+        let c = mm_lastop(s + 2, e - 1, P_COMMA);
+        if c == SF_NONE || c <= s + 2 || c + 1 >= e - 1 {
+            return 0;
+        }
+        if mm_lin(dep - 1, np, f, s + 2, c, w + 1) == 0 {
+            return 0;
+        }
+        if w + 2 >= MM_W - 2 || mm_lin(dep - 1, np, f, c + 1, e - 1, w + 2) == 0 {
+            return 0;
+        }
+        let a = mm_wb(w + 1);
+        let c2 = mm_wb(w + 2);
+        if v == S_WADD {
+            mm_addk(b, a, 1);
+            mm_addk(b, c2, 1);
+            return 1;
+        }
+        if mm_isc(c2) {
+            mm_addk(b, a, mm_at(c2, 0));
+            return 1;
+        }
+        if mm_isc(a) {
+            mm_addk(b, c2, mm_at(a, 0));
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Argument [s, e) of a call in f as a form in scratch w: its linear form
+// (its constant at most the proven upper bound), else that bound, else
+// none.
+fn mm_arg(f: u64, s: u64, e: u64, w: u64) -> u64 {
+    if s >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let b = mm_wb(w);
+    let ok = mm_lin(8, 0, f, s, e, w);
+    let h = SF_INF;
+    let a = ic_ahi[s];
+    if a != 0 && a < IC_UNB {
+        h = a - 1;
+    }
+    if ok == 0 {
+        mm_zero(b);
+        mm_put(b, 0, h);
+        return 0;
+    }
+    if mm_isc(b) && h < mm_at(b, 0) {
+        mm_put(b, 0, h);
+    }
+    return 1;
+}
+
+// The k-th argument of the call whose "(" is at lp: its first token
+// (SF_NONE: no such argument); mm_ae its end.
+var mm_ae: u64;
+fn mm_argtok(lp: u64, k: u64) -> u64 {
+    let e = sf_match(lp);
+    if e <= lp || e > MAX_TOK {
+        return SF_NONE;
+    }
+    let j = lp + 1;
+    let n = 0;
+    let s = j;
+    let steps = 0;
+    while steps < MAX_TOK && j <= e fuel MAX_TOK {
+        steps = steps + 1;
+        if j < e && (sf_isp(j, P_LP) || sf_isp(j, P_LS)) {
+            let m = sf_match(j);
+            if m <= j || m >= e {
+                return SF_NONE;
+            }
+            j = m;
+        } else if j == e || sf_isp(j, P_COMMA) {
+            if n == k {
+                if j <= s {
+                    return SF_NONE;
+                }
+                mm_ae = j;
+                return s;
+            }
+            if n >= MAX_TOK {
+                return SF_NONE;
+            }
+            n = n + 1;
+            s = j + 1;
+        }
+        j = j + 1;
+    }
+    return SF_NONE;
+}
+
+// The value of the k-th argument of the call at lp when it is a literal,
+// an unshadowed const or wsub(0, 1); with bits, of an "a | b | ..." the
+// bits its literals and consts set (names add bits we do not know). Else
+// SF_NONE.
+fn mm_argc(f: u64, lp: u64, k: u64, bits: u64) -> u64 {
+    let s = mm_argtok(lp, k);
+    if s == SF_NONE {
+        return SF_NONE;
+    }
+    let e = mm_ae;
+    if e > MAX_TOK - 6 || s >= e {
+        return SF_NONE;
+    }
+    if sf_tk(s) == TK_IDENT && sf_tv(s) == S_WSUB && s + 6 == e && sf_tk(s + 2) == TK_NUM && sf_tv(s + 2) == 0 && sf_tk(s + 4) == TK_NUM && sf_tv(s + 4) == 1 {
+        return T0_U64_MAX;
+    }
+    let v = 0;
+    let any = 0;
+    let j = s;
+    if f >= SF_FN {
+        fail_at(1, 0);
+    }
+    sf_gi = f;
+    while j < e fuel MAX_TOK {
+        if sf_tk(j) == TK_NUM {
+            v = v | sf_tv(j);
+            any = 1;
+        } else if sf_tk(j) == TK_IDENT && !sf_isp(j + 1, P_LP) && sf_const_at(sf_tv(j), j) {
+            let c = sf_tv(j);
+            if c >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            v = v | cn_val[c];
+            any = 1;
+        } else if !(bits && ((sf_tk(j) == TK_IDENT && !sf_isp(j + 1, P_LP)) || sf_isp(j, P_PIPE))) {
+            return SF_NONE;
+        }
+        j = j + 1;
+    }
+    if any == 0 {
+        return SF_NONE;
+    }
+    if !bits && s + 1 != e {
+        return SF_NONE;
+    }
+    return v;
+}
+
+// ---- the walk ----
+
+// Whether the intrinsic call at t in f can allocate (arena_alloc, mmap,
+// syscall6 mmap without MAP_FIXED, brk, mremap, or a number that is no
+// literal or const outside a @trusted function); 2 when it forks.
+fn mm_isalloc(f: u64, t: u64) -> u64 {
+    if t >= MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
+    let n = sf_tv(t);
+    if n == S_ARENA || n == S_MMAP {
+        return 1;
+    }
+    if n != S_SYSCALL6 {
+        return 0;
+    }
+    let nr = mm_argc(f, t + 1, 0, 0);
+    if nr == SF_NONE {
+        let fs = sf_fs(f);
+        if (sf_attr[fs] & SF_A_TRUSTED) != 0 || sf_trs[fs] != 0 {
+            return 0;
+        }
+        return 1;
+    }
+    if nr == 56 || nr == 57 || nr == 58 {
+        return 2;
+    }
+    if nr == 12 || nr == 25 {
+        return 1;
+    }
+    if nr == 9 {
+        let fl = mm_argc(f, t + 1, 4, 1);
+        if fl != SF_NONE && (fl & 16) != 0 {
+            return 0;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+// The child block after a fork call at t in f ("X = F(...)" or "let X =
+// F(...)", then "if X == 0 {" before X is assigned again): its "{", or
+// SF_NONE.
+fn mm_child_at(f: u64, t: u64) -> u64 {
+    if f >= SF_FN || t < 3 || t >= MAX_TOK - 1 {
+        return SF_NONE;
+    }
+    let n = sf_tv(t);
+    let fk = 0;
+    if n == S_SYSCALL6 {
+        fk = mm_isalloc(f, t) == 2;
+    } else if sf_user(n) {
+        let g = sf_fn_of(n);
+        if g >= SF_FN {
+            fail_at(1, 0);
+        }
+        fk = mm_forkf[g];
+    }
+    if fk == 0 || !sf_isp(t - 1, P_EQ) || sf_tk(t - 2) != TK_IDENT {
+        return SF_NONE;
+    }
+    let x = sf_tv(t - 2);
+    let j = sf_match(t + 1);
+    let e = sf_be[f];
+    if e > MAX_TOK - 5 || j >= e {
+        return SF_NONE;
+    }
+    while j < e fuel MAX_TOK {
+        if sf_tk(j) == TK_IDENT && sf_tv(j) == x && sf_isp(j + 1, P_EQ) {
+            return SF_NONE;
+        }
+        if sf_iskw(j, S_IF) && sf_tk(j + 1) == TK_IDENT && sf_tv(j + 1) == x && sf_isp(j + 2, P_EQEQ) && sf_tk(j + 3) == TK_NUM && sf_tv(j + 3) == 0 && sf_isp(j + 4, P_LB) {
+            return j + 4;
+        }
+        j = j + 1;
+    }
+    return SF_NONE;
+}
+
+// The fuel of the loop whose "while" is at t (its body's "{" at lb), or
+// SF_INF when it is no literal or const.
+fn mm_fuel(f: u64, t: u64, lb: u64) -> u64 {
+    let j = t + 1;
+    if lb > MAX_TOK - 2 {
+        fail_at(1, 0);
+    }
+    let steps = 0;
+    while steps < MAX_TOK && j < lb fuel MAX_TOK {
+        steps = steps + 1;
+        if sf_isp(j, P_LP) || sf_isp(j, P_LS) {
+            let m = sf_match(j);
+            if m <= j {
+                return SF_INF;
+            }
+            j = m;
+        } else if sf_iskw(j, S_FUEL) {
+            if j + 2 != lb {
+                return SF_INF;
+            }
+            if sf_tk(j + 1) == TK_NUM {
+                return sf_tv(j + 1);
+            }
+            if f >= SF_FN {
+                fail_at(1, 0);
+            }
+            sf_gi = f;
+            let c = sf_tv(j + 1);
+            if sf_tk(j + 1) == TK_IDENT && sf_const_at(c, j + 1) {
+                if c >= SYM_CAP {
+                    fail_at(1, 0);
+                }
+                return cn_val[c];
+            }
+            return SF_INF;
+        }
+        j = j + 1;
+    }
+    return SF_INF;
+}
+
+// The "{" of the body of the if or while at t, or SF_NONE.
+fn mm_body(t: u64, e: u64) -> u64 {
+    let j = t + 1;
+    if e > MAX_TOK {
+        fail_at(1, 0);
+    }
+    let steps = 0;
+    while steps < MAX_TOK && j < e fuel MAX_TOK {
+        steps = steps + 1;
+        if sf_isp(j, P_LP) || sf_isp(j, P_LS) {
+            let m = sf_match(j);
+            if m <= j {
+                return SF_NONE;
+            }
+            j = m;
+        } else if sf_isp(j, P_LB) {
+            return j;
+        }
+        j = j + 1;
+    }
+    return SF_NONE;
+}
+
+// The trips of the loops open from depth l0: numeric (mm_tn) and, when
+// one of them has only a fuel of 2^32 or more and a symbolic bound, that
+// one's parameter position + 1 and rest (mm_tp, mm_tr; mm_tp 0: none).
+var mm_tn: u64;
+var mm_tp: u64;
+var mm_tr: u64;
+@total fn mm_trips(l0: u64) -> u64 {
+    mm_tn = 1;
+    mm_tp = 0;
+    mm_tr = 0;
+    let i = l0;
+    while i < mm_nl && i < MM_LD fuel MM_LD {
+        let n = mm_ln[i];
+        if mm_lp[i] != 0 && mm_tp == 0 && n >= 4294967296 {
+            mm_tp = mm_lp[i];
+            mm_tr = mm_lr[i];
+        } else {
+            mm_tn = sf_smul(mm_tn, n);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Add size form s times the trips of the loops from depth l0 to form d;
+// 1 when d then has no bound.
+@total fn mm_count(d: u64, s: u64, l0: u64) -> u64 {
+    mm_trips(l0);
+    if mm_tp != 0 && mm_tp <= IC_NP {
+        if mm_isc(s) {
+            // C * N * (p + r): linear in the parameter
+            let c = sf_smul(mm_at(s, 0), mm_tn);
+            let k = MM_P0 + mm_tp - 1;
+            mm_put(d, k, sf_sadd(mm_at(d, k), sf_smul(c, MM_ONE)));
+            mm_put(d, 0, sf_sadd(mm_at(d, 0), sf_smul(c, mm_tr)));
+            return mm_isinf(d);
+        }
+        // else that loop at its numeric trips
+        let i = l0;
+        while i < mm_nl && i < MM_LD fuel MM_LD {
+            if mm_lp[i] == mm_tp && mm_ln[i] >= 4294967296 {
+                mm_tn = sf_smul(mm_tn, mm_ln[i]);
+            }
+            i = i + 1;
+        }
+    }
+    mm_addk(d, s, mm_tn);
+    return mm_isinf(d);
+}
+
+// The value of the literal or unshadowed const at token t, or SF_NONE.
+fn mm_kval(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        return SF_NONE;
+    }
+    if sf_tk(t) == TK_NUM {
+        return sf_tv(t);
+    }
+    let v = sf_tv(t);
+    if sf_tk(t) == TK_IDENT && v < SYM_CAP && cn_def[v] != 0 && !sf_isp(t + 1, P_LP) {
+        return cn_val[v];
+    }
+    return SF_NONE;
+}
+
+// Whether every assignment to global g (or its elements) in the program
+// stores a literal or const of at least k, and no function has a local
+// of its name: a mark "g < k" turns false for good the first time its
+// block runs (per element).
+fn mm_gvar_hw(g: u64, k: u64) -> u64 {
+    if g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let i = 0;
+    while i < n_fl && i < SF_FN fuel SF_FN {
+        let t = sf_bs[i];
+        let e = sf_be[i];
+        if e > MAX_TOK - 2 {
+            fail_at(1, 0);
+        }
+        while t < e fuel MAX_TOK {
+            if t > 0 && sf_tk(t) == TK_IDENT && sf_tv(t) == g && !sf_isp(t - 1, P_DOT) {
+                if sf_iskw(t - 1, S_LET) || sf_isp(t + 1, P_COLON) {
+                    return 0;
+                }
+                if sf_place_at(t) == g && sf_isp(sf_ple, P_EQ) {
+                    let r = sf_ple + 1;
+                    if r >= MAX_TOK - 1 {
+                        fail_at(1, 0);
+                    }
+                    let v = mm_kval(r);
+                    if v == SF_NONE || v < k || !sf_isp(r + 1, P_SEMI) {
+                        return 0;
+                    }
+                }
+            }
+            t = t + 1;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// Whether the call at r (a name and its "(") never returns 0: an
+// allocation intrinsic (it traps when the mapping fails), a call of a
+// fresh function (safety.tl sf_fresh), or of a function whose every
+// return gives an allocation's result held in a local with one
+// declaration and no other assignment, or a nonzero literal, or 0 right
+// after a call that never returns (cost.tl ic_noret: a halt).
+fn mm_call_nz(r: u64) -> u64 {
+    if r >= MAX_TOK - 2 || sf_tk(r) != TK_IDENT || !sf_isp(r + 1, P_LP) {
+        return 0;
+    }
+    let v = sf_tv(r);
+    if !sf_user(v) {
+        return v == S_ARENA || v == S_MMAP || (v == S_SYSCALL6 && sf_alloc_at(r));
+    }
+    if sf_fresh(v) {
+        return 1;
+    }
+    let g = sf_fn_of(v);
+    if g >= SF_FN {
+        fail_at(1, 0);
+    }
+    let t = sf_bs[g];
+    let e = sf_be[g];
+    if t == 0 || e > MAX_TOK - 4 {
+        return 0;
+    }
+    let any = 0;
+    while t < e fuel MAX_TOK {
+        if sf_iskw(t, S_RETURN) {
+            let x = t + 1;
+            if sf_tk(x) == TK_NUM && sf_isp(x + 1, P_SEMI) {
+                if sf_tv(x) == 0 {
+                    // only right after a call that never returns: "h(...); return 0;"
+                    if t < 2 || !sf_isp(t - 1, P_SEMI) || !sf_isp(t - 2, P_RP) {
+                        return 0;
+                    }
+                    let lp = mm_lp_of(t - 2);
+                    if lp == SF_NONE || lp == 0 || sf_tk(lp - 1) != TK_IDENT || !ic_noret(sf_tv(lp - 1)) {
+                        return 0;
+                    }
+                }
+            } else if sf_tk(x) == TK_IDENT && sf_isp(x + 1, P_SEMI) {
+                let d = mm_letdef(g, sf_tv(x));
+                if d == SF_NONE || d >= MAX_TOK - 2 {
+                    return 0;
+                }
+                let dv = sf_tv(d);
+                if !(sf_tk(d) == TK_IDENT && sf_isp(d + 1, P_LP) && !sf_user(dv) && (dv == S_ARENA || dv == S_MMAP || (dv == S_SYSCALL6 && sf_alloc_at(d)))) {
+                    return 0;
+                }
+                any = 1;
+            } else {
+                return 0;
+            }
+        }
+        t = t + 1;
+    }
+    return any;
+}
+
+// The "(" matching the ")" at t, or SF_NONE (a backward scan).
+fn mm_lp_of(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        return SF_NONE;
+    }
+    let j = t;
+    let d = 0;
+    let n = 0;
+    while j > 0 && n < 4096 fuel 4096 {
+        n = n + 1;
+        if sf_isp(j, P_RP) {
+            d = sf_sadd(d, 1);
+        } else if sf_isp(j, P_LP) {
+            if d == 0 {
+                return SF_NONE;
+            }
+            d = d - 1;
+            if d == 0 {
+                return j;
+            }
+        }
+        j = j - 1;
+    }
+    return SF_NONE;
+}
+
+// Whether the right side at r of function i (ending at ";") is nonzero:
+// safety.tl's fresh right sides, or a call mm_call_nz keeps.
+fn mm_rhs_nz(i: u64, r: u64) -> u64 {
+    if r >= MAX_TOK - 2 {
+        fail_at(1, 0);
+    }
+    if sf_rhs_fresh(i, r) {
+        return 1;
+    }
+    return mm_call_nz(r) && sf_isp(sf_match(r + 1) + 1, P_SEMI);
+}
+
+// Whether every assignment to global scalar g in the program stores an
+// allocation, a fresh function's result (safety.tl sf_fresh: it halts
+// rather than return 0) or a nonzero literal, and no function has a local
+// of its name: once nonzero, g stays nonzero (cached in mm_gfr: 1 yes, 2
+// no).
+var mm_gfr: [u8; SYM_CAP];
+var mm_gfo: [u8; SYM_CAP];
+var mm_gfr1: u64;
+// With "== 1" guards: every assignment stores the literal 1.
+fn mm_gflag(g: u64) -> u64 {
+    if g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if mm_gfo[g] != 0 {
+        return mm_gfo[g] == 1;
+    }
+    let sv = mm_gfr[g];
+    mm_gfr[g] = 0;
+    mm_gfr1 = 1;
+    let ok = mm_gfresh(g);
+    mm_gfr1 = 0;
+    mm_gfr[g] = sv;
+    mm_gfo[g] = 2;
+    if ok {
+        mm_gfo[g] = 1;
+    }
+    return ok;
+}
+
+fn mm_gfresh(g: u64) -> u64 {
+    if g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if mm_gfr[g] != 0 && mm_gfr1 == 0 {
+        return mm_gfr[g] == 1;
+    }
+    mm_gfr[g] = 2;
+    let i = 0;
+    while i < n_fl && i < SF_FN fuel SF_FN {
+        let t = sf_bs[i];
+        let e = sf_be[i];
+        if e > MAX_TOK - 2 {
+            fail_at(1, 0);
+        }
+        while t < e fuel MAX_TOK {
+            if t > 0 && sf_tk(t) == TK_IDENT && sf_tv(t) == g && !sf_isp(t - 1, P_DOT) {
+                if sf_iskw(t - 1, S_LET) || sf_isp(t + 1, P_COLON) || sf_isp(t + 1, P_LS) {
+                    return 0;
+                }
+                if sf_isp(t + 1, P_EQ) {
+                    let r = t + 2;
+                    if r >= MAX_TOK - 2 {
+                        fail_at(1, 0);
+                    }
+                    let lit = sf_tk(r) == TK_NUM && sf_tv(r) != 0 && sf_isp(r + 1, P_SEMI);
+                    if mm_gfr1 != 0 {
+                        lit = sf_tk(r) == TK_NUM && sf_tv(r) == 1 && sf_isp(r + 1, P_SEMI);
+                        if !lit {
+                            return 0;
+                        }
+                    } else if !lit && !mm_rhs_nz(i, r) {
+                        return 0;
+                    }
+                }
+            }
+            t = t + 1;
+        }
+        i = i + 1;
+    }
+    mm_gfr[g] = 1;
+    return 1;
+}
+
+// A first-use function without @once (inferred, default on): its body
+// opens with "if ... || G != 0 || ... { return E; }" (no else), G a global
+// scalar mm_gfresh keeps, and the first statement after it that calls
+// anything is "G = <allocation or fresh call>;" at the body's top level.
+// Its rest runs only with G == 0, and allocates nothing before G turns
+// nonzero for good: the rest allocates once in the program. Returns the
+// rest's first token (SF_NONE: no such shape).
+fn mm_infer_once(f: u64) -> u64 {
+    if f >= SF_FN {
+        fail_at(1, 0);
+    }
+    let b = sf_bs[f];
+    let e = sf_be[f];
+    if b == 0 || e > MAX_TOK - 8 || b >= e {
+        return SF_NONE;
+    }
+    let t = b + 1;
+    if !sf_iskw(t, S_IF) {
+        return SF_NONE;
+    }
+    let lb = mm_body(t, e);
+    if lb == SF_NONE || lb >= e {
+        return SF_NONE;
+    }
+    let m = sf_match(lb);
+    if m >= e {
+        return SF_NONE;
+    }
+    if sf_iskw(m + 1, S_ELSE) || !sf_iskw(lb + 1, S_RETURN) {
+        return SF_NONE;
+    }
+    let sc = sf_find_p(lb + 1, P_SEMI);
+    if sc >= MAX_TOK - 1 || sc + 1 != m {
+        return SF_NONE;
+    }
+    // a term "G != 0" (or "G == 1") between || at the condition's top level
+    let g = SF_NONE;
+    let gk = 0;
+    let k = t + 1;
+    let st = k;
+    let steps = 0;
+    while steps < MAX_TOK && k <= lb fuel MAX_TOK {
+        steps = steps + 1;
+        if k < lb && (sf_isp(k, P_LP) || sf_isp(k, P_LS)) {
+            let q = sf_match(k);
+            if q <= k || q >= lb {
+                return SF_NONE;
+            }
+            k = q;
+        } else if k < lb && sf_isp(k, P_ANDAND) {
+            return SF_NONE;
+        } else if k == lb || sf_isp(k, P_OROR) {
+            if k == st + 3 && sf_tk(st) == TK_IDENT && sf_tk(st + 2) == TK_NUM && g == SF_NONE {
+                let v = sf_tv(st);
+                let ne0 = sf_isp(st + 1, P_NE) && sf_tv(st + 2) == 0;
+                let eq1 = sf_isp(st + 1, P_EQEQ) && sf_tv(st + 2) == 1;
+                if v < SYM_CAP && gv_def[v] != 0 && !sf_user(v) && (ne0 || eq1) {
+                    g = v;
+                    gk = eq1;
+                }
+            }
+            st = k + 1;
+        }
+        k = k + 1;
+    }
+    if g == SF_NONE || mm_haslet(f, g) {
+        return SF_NONE;
+    }
+    if gk == 0 && mm_gfresh(g) == 0 {
+        return SF_NONE;
+    }
+    if gk == 1 && mm_gflag(g) == 0 {
+        return SF_NONE;
+    }
+    // the first statement after the guard that calls anything sets G
+    let j = m + 1;
+    let d = 0;
+    while j < e fuel MAX_TOK {
+        if sf_isp(j, P_LB) {
+            d = sf_sadd(d, 1);
+        } else if sf_isp(j, P_RB) {
+            if d == 0 {
+                return SF_NONE;
+            }
+            d = d - 1;
+        } else if gk == 1 && d == 0 && sf_tk(j) == TK_IDENT && sf_tv(j) == g && sf_isp(j + 1, P_EQ) && sf_tk(j + 2) == TK_NUM && sf_tv(j + 2) == 1 && sf_isp(j + 3, P_SEMI) && (sf_isp(j - 1, P_SEMI) || sf_isp(j - 1, P_RB) || j == m + 1) {
+            return m + 1;
+        } else if sf_tk(j) == TK_IDENT && sf_isp(j + 1, P_LP) {
+            if gk == 0 && d == 0 && j >= 3 && sf_isp(j - 1, P_EQ) && sf_tk(j - 2) == TK_IDENT && sf_tv(j - 2) == g && (sf_isp(j - 3, P_SEMI) || sf_isp(j - 3, P_RB) || j - 2 == m + 1) && sf_isp(sf_match(j + 1) + 1, P_SEMI) {
+                return m + 1;
+            }
+            return SF_NONE;
+        } else if sf_iskw(j, S_RETURN) {
+            return SF_NONE;
+        }
+        j = j + 1;
+    }
+    return SF_NONE;
+}
+
+// Whether every assignment to global g in the program is in a guarded
+// block on g or an @once region, and stores an allocation, a fresh
+// function's result or a nonzero literal (cached in mm_gok).
+fn mm_gvar_ok(g: u64) -> u64 {
+    if g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if mm_gok[g] != 0 {
+        return mm_gok[g] == 1;
+    }
+    mm_gok[g] = 2;
+    let i = 0;
+    while i < n_fl && i < SF_FN fuel SF_FN {
+        let t = sf_bs[i];
+        let e = sf_be[i];
+        if e > MAX_TOK - 2 {
+            fail_at(1, 0);
+        }
+        while t < e fuel MAX_TOK {
+            if t > 0 && sf_tk(t) == TK_IDENT && sf_tv(t) == g && !sf_isp(t - 1, P_DOT) {
+                if sf_iskw(t - 1, S_LET) || sf_isp(t + 1, P_COLON) {
+                    return 0;
+                }
+                if sf_place_at(t) == g && sf_isp(sf_ple, P_EQ) {
+                    let r = sf_ple + 1;
+                    if r >= MAX_TOK - 1 {
+                        fail_at(1, 0);
+                    }
+                    let inb = t >= sf_ors[i] && t < sf_ore[i];
+                    let q = 0;
+                    while q < sf_ngb && inb == 0 fuel SF_GB {
+                        if sf_gbv[q] == g && t > sf_gbs[q] && t < sf_gbe[q] {
+                            inb = 1;
+                        }
+                        q = q + 1;
+                    }
+                    if inb == 0 {
+                        return 0;
+                    }
+                    let lit = sf_tk(r) == TK_NUM && sf_tv(r) != 0 && sf_isp(r + 1, P_SEMI);
+                    if !lit && !mm_rhs_nz(i, r) {
+                        return 0;
+                    }
+                }
+            }
+            t = t + 1;
+        }
+        i = i + 1;
+    }
+    mm_gok[g] = 1;
+    return 1;
+}
+
+// The guarded block (tl0c/safety.tl sf_guard_scan) innermost around token
+// t: how many times it can allocate in the program when it is a
+// first-use block (its if's every term "G == 0" or "G[k] == 0", G a
+// global mm_gvar_ok keeps: 1, or the array's length), else 0; mm_gend its
+// last token.
+var mm_gend: u64;
+fn mm_guard_once(t: u64) -> u64 {
+    if t >= MAX_TOK || sf_tgb[t] == 0 {
+        return 0;
+    }
+    let q = 0;
+    let best = SF_NONE;
+    while q < sf_ngb && q < SF_GB fuel SF_GB {
+        if t > sf_gbs[q] && t < sf_gbe[q] {
+            if best == SF_NONE {
+                best = q;
+            } else if best < SF_GB && sf_gbs[q] > sf_gbs[best] {
+                best = q;
+            }
+        }
+        q = q + 1;
+    }
+    if best >= SF_GB {
+        return 0;
+    }
+    let lb = sf_gbs[best];
+    mm_gend = sf_gbe[best];
+    let g = sf_gbv[best];
+    if lb >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let j = lb;
+    let n = 0;
+    while j > 0 && !sf_iskw(j, S_IF) && n < 4096 fuel 4096 {
+        n = n + 1;
+        j = j - 1;
+    }
+    if !sf_iskw(j, S_IF) {
+        return 0;
+    }
+    let arr = 0;
+    let hw = SF_NONE;
+    let k = j + 1;
+    let steps = 0;
+    while steps < MAX_TOK && k < lb fuel MAX_TOK {
+        steps = steps + 1;
+        if k < MAX_TOK - 3 && mm_kval(k) != SF_NONE && sf_isp(k + 1, P_GT) && sf_place_at(k + 2) == g && hw == SF_NONE {
+            // "K > P"
+            hw = mm_kval(k);
+            if sf_plk != SF_NONE {
+                arr = 1;
+            }
+            k = sf_ple;
+            if k < lb {
+                if !sf_isp(k, P_OROR) {
+                    return 0;
+                }
+                k = k + 1;
+            }
+            continue;
+        }
+        if sf_place_at(k) != g {
+            return 0;
+        }
+        let pe = sf_ple;
+        if sf_plk != SF_NONE {
+            arr = 1;
+        }
+        if pe >= MAX_TOK - 2 {
+            return 0;
+        }
+        if sf_isp(pe, P_EQEQ) && sf_tk(pe + 1) == TK_NUM && sf_tv(pe + 1) == 0 {
+            k = pe + 2;
+        } else if sf_isp(pe, P_LT) && mm_kval(pe + 1) != SF_NONE && hw == SF_NONE {
+            // "P < K": a high-water mark that only ever moves to a constant
+            hw = mm_kval(pe + 1);
+            k = pe + 2;
+        } else {
+            return 0;
+        }
+        if k < lb {
+            if !sf_isp(k, P_OROR) {
+                return 0;
+            }
+            k = k + 1;
+        }
+    }
+    if hw != SF_NONE {
+        if mm_gvar_hw(g, hw) == 0 {
+            return 0;
+        }
+    } else if mm_gvar_ok(g) == 0 {
+        return 0;
+    }
+    if g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if arr {
+        let ty = gv_ty[g];
+        if ty >= MAX_TY {
+            fail_at(1, 0);
+        }
+        if ty_kind[ty] != TYK_ARR && ty_kind[ty] != TYK_ARRN {
+            return 0;
+        }
+        // at most one element per byte
+        let sz = ty_size(ty);
+        if sz == 0 {
+            return 0;
+        }
+        return sz;
+    }
+    return 1;
+}
+
+@total fn mm_note_ub(f: u64, t: u64, k: u64) -> u64 {
+    if f >= SF_FN {
+        fail_at(1, 0);
+    }
+    if k == 0 {
+        if mm_uba[f] == 0 && t < T0_U64_MAX {
+            mm_uba[f] = t + 1;
+            mm_ubak[f] = mm_wk & 255;
+        }
+        return 0;
+    }
+    if mm_ub[f] == 0 && t < T0_U64_MAX {
+        mm_ub[f] = t + 1;
+        mm_ubk[f] = mm_wk & 255;
+    }
+    return 0;
+}
+
+// Attribution (mode 1): site t adds v bytes of kind k.
+@total fn mm_top_add(t: u64, v: u64, k: u64) -> u64 {
+    if v == 0 || t >= T0_U64_MAX {
+        return 0;
+    }
+    let i = 0;
+    let lo = 0;
+    while i < MM_TOP fuel MM_TOP {
+        if mm_tt[i] == t + 1 {
+            mm_tv[i] = sf_sadd(mm_tv[i], v);
+            return 0;
+        }
+        if lo < MM_TOP && mm_tv[i] < mm_tv[lo] {
+            lo = i;
+        }
+        i = i + 1;
+    }
+    if lo < MM_TOP && v > mm_tv[lo] {
+        mm_tt[lo] = t + 1;
+        mm_tv[lo] = v;
+        mm_tk[lo] = k;
+    }
+    return 0;
+}
+
+// The site at token t of f (an allocation intrinsic, syscall6 or a call
+// of a user function that can reach one): its sizes per kind in scratch
+// forms MM_WS.. (zeroed first). 1 when it is a site.
+fn mm_site(f: u64, t: u64) -> u64 {
+    if t >= MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
+    let n = sf_tv(t);
+    let lp = t + 1;
+    mm_zero(mm_wb(MM_WS));
+    mm_zero(mm_wb(MM_WS + 1));
+    mm_zero(mm_wb(MM_WS + 2));
+    mm_wk = 1;
+    if n == S_ARENA || n == S_MMAP {
+        let s = mm_argtok(lp, 0);
+        if s == SF_NONE {
+            return 0;
+        }
+        mm_arg(f, s, mm_ae, MM_WE);
+        let k = 0;
+        let r = 7;
+        if n == S_MMAP {
+            k = 1;
+            r = 4095;
+        }
+        let b = mm_wb(MM_WS + k);
+        mm_addk(b, mm_wb(MM_WE), 1);
+        mm_put(b, 0, sf_sadd(mm_at(b, 0), r));
+        mm_nsite = sf_sadd(mm_nsite, 1);
+        return 1;
+    }
+    if n == S_CALL2 {
+        mm_nc2 = sf_sadd(mm_nc2, 1);
+        return 0;
+    }
+    if n == S_SYSCALL6 {
+        let nr = mm_argc(f, lp, 0, 0);
+        if nr == SF_NONE {
+            let fs = sf_fs(f);
+            if (sf_attr[fs] & SF_A_TRUSTED) != 0 || sf_trs[fs] != 0 {
+                mm_ntsys = sf_sadd(mm_ntsys, 1);
+                return 0;
+            }
+            mm_put(mm_wb(MM_WS + 1), 0, SF_INF);
+            return 1;
+        }
+        if nr == 56 || nr == 57 || nr == 58 {
+            mm_nfork = sf_sadd(mm_nfork, 1);
+            return 0;
+        }
+        if nr == 12 {
+            mm_put(mm_wb(MM_WS + 1), 0, SF_INF);
+            return 1;
+        }
+        if nr != 9 && nr != 25 {
+            return 0;
+        }
+        // mmap(addr, len, prot, flags, fd, off); mremap(old, olen, nlen, ...)
+        let li = 1;
+        if nr == 25 {
+            li = 2;
+        }
+        let s = mm_argtok(lp, li + 1);
+        if s == SF_NONE {
+            return 0;
+        }
+        let k = 1;
+        if nr == 9 {
+            let fl = mm_argc(f, lp, 4, 1);
+            if fl != SF_NONE && (fl & 16) != 0 {
+                // MAP_FIXED: replaces pages of a mapping already counted
+                return 0;
+            }
+            if fl == SF_NONE || (fl & 32) == 0 {
+                if mm_argc(f, lp, 5, 0) != T0_U64_MAX {
+                    k = 2;
+                }
+            }
+        }
+        s = mm_argtok(lp, li + 1);
+        mm_arg(f, s, mm_ae, MM_WE);
+        let b = mm_wb(MM_WS + k);
+        mm_addk(b, mm_wb(MM_WE), 1);
+        mm_put(b, 0, sf_sadd(mm_at(b, 0), 4095));
+        mm_nsite = sf_sadd(mm_nsite, 1);
+        return 1;
+    }
+    if !sf_user(n) {
+        return 0;
+    }
+    let g = sf_fn_of(n);
+    if g >= SF_FN {
+        fail_at(1, 0);
+    }
+    if mm_may[g] == 0 {
+        return 0;
+    }
+    if mm_mode == 1 {
+        return 1;
+    }
+    mm_wk = 3;
+    if mm_st[g] != 2 {
+        // into a cycle that can reach an allocation
+        mm_wk = 2;
+        mm_put(mm_wb(MM_WS), 0, SF_INF);
+        mm_put(mm_wb(MM_WS + 1), 0, SF_INF);
+        return 1;
+    }
+    // the callee's forms, its parameters replaced by the arguments' forms
+    let j = 0;
+    while j < IC_NP fuel IC_NP {
+        mm_zero(mm_wb(MM_WA + j));
+        let used = mm_at(mm_fb(g, 0), MM_P0 + j) != 0 || mm_at(mm_fb(g, 1), MM_P0 + j) != 0 || mm_at(mm_fb(g, 2), MM_P0 + j) != 0;
+        if used {
+            let s = mm_argtok(lp, j);
+            if s == SF_NONE {
+                mm_put(mm_wb(MM_WA + j), 0, SF_INF);
+            } else {
+                mm_arg(f, s, mm_ae, MM_WE);
+                mm_copy(mm_wb(MM_WA + j), mm_wb(MM_WE));
+            }
+        }
+        j = j + 1;
+    }
+    let k = 0;
+    while k < MM_K fuel MM_K {
+        let src = mm_fb(g, k);
+        let b = mm_wb(MM_WS + k);
+        let i = 0;
+        while i < MM_P0 fuel MM_P0 {
+            mm_put(b, i, sf_sadd(mm_at(b, i), mm_at(src, i)));
+            i = i + 1;
+        }
+        let jj = 0;
+        while jj < IC_NP fuel IC_NP {
+            let c = mm_at(src, MM_P0 + jj);
+            if c != 0 {
+                mm_addfx(b, mm_wb(MM_WA + jj), c);
+            }
+            jj = jj + 1;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+// d = the larger of d and s, slot by slot (with nonnegative inputs, a
+// bound of both).
+@total fn mm_maxin(d: u64, s: u64) -> u64 {
+    let k = 0;
+    while k < MM_V fuel MM_V {
+        if mm_at(s, k) > mm_at(d, k) {
+            mm_put(d, k, mm_at(s, k));
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Whether block lb (its "{") ends with a return statement at its top
+// level and holds no break or continue: every path through it returns
+// (or traps), so it runs at most once per call even inside a loop, and
+// what follows it in the function does not run after it.
+fn mm_ereturn(lb: u64) -> u64 {
+    let rb = sf_match(lb);
+    if lb >= MAX_TOK - 1 || rb <= lb + 1 || rb >= MAX_TOK {
+        return 0;
+    }
+    let j = lb + 1;
+    let d = 0;
+    let ls = lb + 1;
+    while j < rb fuel MAX_TOK {
+        if sf_iskw(j, S_BREAK) || sf_iskw(j, S_CONTINUE) {
+            return 0;
+        }
+        if sf_isp(j, P_LB) {
+            d = sf_sadd(d, 1);
+        } else if sf_isp(j, P_RB) {
+            if d == 0 {
+                return 0;
+            }
+            d = d - 1;
+            if d == 0 {
+                ls = j + 1;
+            }
+        } else if d == 0 && sf_isp(j, P_SEMI) && j + 1 < rb {
+            ls = j + 1;
+        }
+        j = j + 1;
+    }
+    return ls < rb && sf_iskw(ls, S_RETURN) && sf_isp(rb - 1, P_SEMI);
+}
+
+// Child c's form of kind k (in mm_cx).
+@total fn mm_cxat(c: u64, k: u64, v: u64) -> u64 {
+    if c >= MM_NC || k >= MM_K || v >= MM_V {
+        fail_at(1, 0);
+    }
+    return (c * MM_K + k) * MM_V + v;
+}
+
+// One site's three kinds at t in f, counted from loop depth l0, m times:
+// dest 0 into f's forms, 1 into the once forms, 2 into child mm_cc's
+// forms; mode 1 adds them to the attribution instead (not a child's).
+var mm_cc: u64;
+// The early-return block being walked (1), and the loop depth it starts at.
+var mm_eb: u64;
+var mm_ebl: u64;
+fn mm_take(f: u64, t: u64, dest: u64, l0: u64, m: u64) -> u64 {
+    if f >= SF_FN {
+        fail_at(1, 0);
+    }
+    let kk = 0;
+    while kk < MM_K fuel MM_K {
+        let sb = mm_wb(MM_WS + kk);
+        if mm_wk == 3 {
+            let g = sf_fn_of(sf_tv(t));
+            if g >= SF_FN {
+                fail_at(1, 0);
+            }
+            if mm_isinf(mm_fb(g, kk)) == 0 {
+                mm_wk = 1;
+            }
+        }
+        let c = mm_wb(MM_WC);
+        if dest == 0 && mm_mode == 0 && f == mm_main && l0 == 0 && mm_nl > 0 {
+            if mm_count(mm_wb(MM_WR + kk), sb, 0) {
+                mm_note_ub(f, t, kk);
+            }
+        } else if dest == 0 && mm_mode == 0 && mm_eb != 0 {
+            // an early-return block's site: once per call, times the loops
+            // inside the block
+            if mm_count(mm_wb(MM_WX + kk), sb, mm_ebl) {
+                mm_note_ub(f, t, kk);
+            }
+        } else if dest == 0 && mm_mode == 0 {
+            if kk != 2 {
+                mm_zero(c);
+                mm_count(c, sb, l0);
+                let v = mm_num(c, f);
+                if v >= mm_bigv[f] && t < T0_U64_MAX {
+                    mm_bigv[f] = v;
+                    mm_bigt[f] = t + 1;
+                }
+            }
+            if mm_count(mm_fb(f, kk), sb, l0) {
+                mm_note_ub(f, t, kk);
+            }
+        } else {
+            mm_zero(c);
+            mm_count(c, sb, l0);
+            if dest != 0 {
+                mm_noparam(c, f);
+            }
+            if mm_mode == 0 && dest == 1 && mm_rm[f] {
+                mm_addk(mm_wb(MM_WO + kk), c, m);
+                if kk != 0 && mm_isinf(c) && mm_ub_once == 0 && t < T0_U64_MAX {
+                    mm_ub_once = t + 1;
+                }
+            } else if mm_mode == 0 && dest == 2 {
+                let cc = mm_cc;
+                let v = 0;
+                while v < MM_V fuel MM_V {
+                    let x = mm_cxat(cc, kk, v);
+                    if x >= 3264 {
+                        fail_at(1, 0);
+                    }
+                    mm_cx[x] = sf_sadd(mm_cx[x], sf_smul(mm_at(c, v), m));
+                    v = v + 1;
+                }
+                if kk != 0 && mm_isinf(c) && mm_cu[cc] == 0 && t < T0_U64_MAX {
+                    mm_cu[cc] = t + 1;
+                }
+            } else if mm_mode == 1 && dest != 2 && !sf_user(sf_tv(t)) {
+                let pf = f;
+                let mul = mm_mul[f];
+                if dest == 1 {
+                    pf = SF_NONE;
+                    mul = m;
+                }
+                if mm_rm[f] {
+                    mm_top_add(t, sf_smul(mm_num(c, pf), mul), kk);
+                }
+            }
+        }
+        kk = kk + 1;
+    }
+    return 0;
+}
+
+// Walk function f: its forms, the once forms and its children's forms
+// (mode 0), or its sites' bytes from main and its callees' calls from main
+// (mode 1: mm_mul).
+fn mm_fn(f: u64) -> u64 {
+    if f >= SF_FN {
+        fail_at(1, 0);
+    }
+    if mm_mode == 0 {
+        let k = 0;
+        while k < MM_K fuel MM_K {
+            mm_zero(mm_fb(f, k));
+            k = k + 1;
+        }
+        mm_st[f] = 1;
+    }
+    let t = sf_bs[f];
+    let e = sf_be[f];
+    if t == 0 || e > MAX_TOK - 2 {
+        mm_st[f] = 2;
+        return 0;
+    }
+    mm_nl = 0;
+    let os = sf_ors[f];
+    let oe = sf_ore[f];
+    if oe <= os {
+        os = mm_ios[f];
+        oe = sf_be[f];
+        if os == 0 {
+            oe = 0;
+        }
+    }
+    let ol = 0;
+    let gl = 0;
+    let gend = 0;
+    let gm = 0;
+    // the child block being walked: its first and last token, loop depth
+    let cend = 0;
+    let cl = 0;
+    let c0 = mm_nch;
+    // early-return blocks (mode 0, not main): the one being walked ends at
+    // ebend; ebtop: it starts outside every loop
+    let ebend = 0;
+    let ebtop = 0;
+    mm_eb = 0;
+    if mm_mode == 0 {
+        let k = 0;
+        while k < MM_K fuel MM_K {
+            mm_zero(mm_wb(MM_WM + k));
+            mm_zero(mm_wb(MM_WL + k));
+            k = k + 1;
+        }
+    }
+    while t < e fuel MAX_TOK {
+        while mm_nl > 0 && mm_nl <= MM_LD && mm_le[mm_nl - 1] < t fuel MM_LD {
+            mm_nl = mm_nl - 1;
+        }
+        if t == os && oe > os {
+            ol = mm_nl;
+        }
+        if gend != 0 && t > gend {
+            gend = 0;
+        }
+        if cend != 0 && t > cend {
+            cend = 0;
+        }
+        if ebend != 0 && t > ebend {
+            // the block ends: its prefix and it, or (inside a loop) it
+            let k = 0;
+            while k < MM_K fuel MM_K {
+                if ebtop {
+                    mm_addk(mm_wb(MM_WP + k), mm_wb(MM_WX + k), 1);
+                    mm_maxin(mm_wb(MM_WM + k), mm_wb(MM_WP + k));
+                } else {
+                    mm_maxin(mm_wb(MM_WL + k), mm_wb(MM_WX + k));
+                }
+                k = k + 1;
+            }
+            ebend = 0;
+            mm_eb = 0;
+        }
+        if mm_mode == 0 && ebend == 0 && cend == 0 && gend == 0 && f != mm_main && sf_iskw(t, S_IF) && !(t >= os && t < oe) {
+            let lb = mm_body(t, e);
+            if lb != SF_NONE && mm_ereturn(lb) {
+                ebend = sf_match(lb);
+                ebtop = mm_nl == 0;
+                mm_eb = 1;
+                mm_ebl = mm_nl;
+                let k = 0;
+                while k < MM_K fuel MM_K {
+                    mm_zero(mm_wb(MM_WX + k));
+                    mm_copy(mm_wb(MM_WP + k), mm_fb(f, k));
+                    k = k + 1;
+                }
+            }
+        }
+        if cend == 0 {
+            // entering a child block this function's walk registered
+            let c = c0;
+            while c < mm_nch && c < MM_NC fuel MM_NC {
+                if mm_cb[c] == t {
+                    cend = mm_ce[c];
+                    cl = mm_nl;
+                    mm_cc = c;
+                }
+                c = c + 1;
+            }
+        }
+        if sf_iskw(t, S_WHILE) {
+            let lb = mm_body(t, e);
+            if lb != SF_NONE {
+                let cs = t + 1;
+                let fu = mm_fuel(f, t, lb);
+                let n = fu;
+                let it = ic_trip[cs];
+                if it != 0 && it < IC_UNB && it - 1 < n {
+                    n = it - 1;
+                }
+                if mm_nl >= MM_LD {
+                    t0_lim(7);
+                }
+                mm_le[mm_nl] = sf_match(lb);
+                mm_ln[mm_nl] = sf_sadd(n, 1);
+                mm_lp[mm_nl] = 0;
+                mm_lr[mm_nl] = 0;
+                let p = ic_ltp[cs];
+                if p != 0 && p <= IC_NP {
+                    mm_lp[mm_nl] = p;
+                    mm_lr[mm_nl] = sf_sadd(ic_ltr[cs], 1);
+                }
+                mm_nl = mm_nl + 1;
+            }
+        }
+        if t > 0 && sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_LP) && !sf_isp(t - 1, P_DOT) {
+            let in_once = t >= os && t < oe;
+            if gend == 0 && in_once == 0 && sf_tgb[t] != 0 {
+                let g1 = mm_guard_once(t);
+                if g1 != 0 {
+                    gm = g1;
+                    gl = mm_nl;
+                    gend = mm_gend;
+                }
+            }
+            if mm_mode == 0 && cend == 0 {
+                let lb = mm_child_at(f, t);
+                if lb != SF_NONE && mm_nch < MM_NC {
+                    let c = mm_nch;
+                    mm_cb[c] = lb;
+                    mm_ce[c] = sf_match(lb);
+                    mm_trips(0);
+                    let tn = mm_tn;
+                    if mm_tp != 0 {
+                        tn = SF_INF;
+                    }
+                    mm_cn[c] = tn;
+                    mm_cu[c] = 0;
+                    mm_nch = c + 1;
+                } else if lb != SF_NONE {
+                    mm_nch = MM_NC;
+                }
+            }
+            if mm_site(f, t) {
+                if cend != 0 {
+                    if mm_mode == 0 {
+                        mm_take(f, t, 2, cl, 1);
+                    }
+                } else if in_once {
+                    mm_take(f, t, 1, ol, 1);
+                } else if gend != 0 {
+                    mm_take(f, t, 1, gl, gm);
+                } else {
+                    mm_take(f, t, 0, 0, 1);
+                }
+                // mode 1: the callee's calls from main
+                let n = sf_tv(t);
+                if mm_mode == 1 && sf_user(n) && cend == 0 {
+                    let g = sf_fn_of(n);
+                    if g >= SF_FN {
+                        fail_at(1, 0);
+                    }
+                    let c = mm_mul[f];
+                    if in_once || gend != 0 {
+                        c = 1;
+                        mm_trips(gl);
+                        if in_once {
+                            mm_trips(ol);
+                        }
+                    } else {
+                        mm_trips(0);
+                    }
+                    let tn = mm_tn;
+                    if mm_tp != 0 {
+                        tn = SF_INF;
+                    }
+                    mm_mul[g] = sf_sadd(mm_mul[g], sf_smul(c, tn));
+                }
+            }
+        }
+        t = t + 1;
+    }
+    if mm_mode == 0 {
+        // a call: the most of the paths through a top-level early-return
+        // block, and the rest with the largest block inside a loop
+        mm_eb = 0;
+        let k = 0;
+        while k < MM_K fuel MM_K {
+            let b = mm_fb(f, k);
+            mm_addk(b, mm_wb(MM_WL + k), 1);
+            mm_maxin(b, mm_wb(MM_WM + k));
+            k = k + 1;
+        }
+        mm_st[f] = 2;
+    }
+    return 0;
+}
+
+// mm_may: what can reach an allocation that is not once in the program
+// (over the calls outside @once regions and first-use blocks, mm_e2);
+// mm_forkf: what forks itself; mm_rm: what main reaches.
+fn mm_prep() -> u64 {
+    let i = 0;
+    while i < n_fl && i < SF_FN fuel SF_FN {
+        mm_ef2[i] = mm_ne2;
+        let t = sf_bs[i];
+        let e = sf_be[i];
+        if t != 0 && e <= MAX_TOK - 2 {
+            let io = mm_infer_once(i);
+            if io != SF_NONE && sf_ore[i] <= sf_ors[i] {
+                mm_ios[i] = io;
+                mm_nio = sf_sadd(mm_nio, 1);
+            }
+            let os = sf_ors[i];
+            let oe = sf_ore[i];
+            if oe <= os && mm_ios[i] != 0 {
+                os = mm_ios[i];
+                oe = e;
+            }
+            let gend = 0;
+            while t < e fuel MAX_TOK {
+                if gend != 0 && t > gend {
+                    gend = 0;
+                }
+                if t > 0 && sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_LP) && !sf_isp(t - 1, P_DOT) {
+                    let n = sf_tv(t);
+                    let skip = t >= os && t < oe;
+                    if skip == 0 && gend == 0 && sf_tgb[t] != 0 && mm_guard_once(t) != 0 {
+                        gend = mm_gend;
+                    }
+                    if gend != 0 {
+                        skip = 1;
+                    }
+                    if sf_user(n) {
+                        if skip == 0 {
+                            if mm_ne2 >= SF_MAXE {
+                                t0_lim(16);
+                            }
+                            mm_e2[mm_ne2] = sf_fn_of(n);
+                            mm_ne2 = mm_ne2 + 1;
+                        }
+                    } else {
+                        let a = mm_isalloc(i, t);
+                        if a == 2 {
+                            mm_forkf[i] = 1;
+                        } else if a == 1 && skip == 0 {
+                            mm_may[i] = 1;
+                        }
+                    }
+                }
+                t = t + 1;
+            }
+        }
+        let b0 = mm_ef2[i];
+        if mm_ne2 < b0 {
+            fail_at(1, 0);
+        }
+        mm_en2[i] = mm_ne2 - b0;
+        i = i + 1;
+    }
+    let ch = 1;
+    let it = 0;
+    while ch && it < SF_FN fuel SF_FN {
+        ch = 0;
+        it = it + 1;
+        let k = 0;
+        while k < sf_nord && k < SF_FN fuel SF_FN {
+            let x = sf_ord[k];
+            if x >= SF_FN {
+                fail_at(1, 0);
+            }
+            if mm_may[x] == 0 {
+                let e = mm_ef2[x];
+                let n = mm_en2[x];
+                if e > SF_MAXE || n > SF_MAXE - e {
+                    fail_at(1, 0);
+                }
+                let q = 0;
+                while q < n && q < SF_MAXE fuel SF_MAXE {
+                    let ix = e + q;
+                    if ix >= SF_MAXE {
+                        fail_at(1, 0);
+                    }
+                    let y = mm_e2[ix];
+                    if y >= SF_FN {
+                        fail_at(1, 0);
+                    }
+                    if mm_may[y] != 0 {
+                        mm_may[x] = 1;
+                        ch = 1;
+                    }
+                    q = q + 1;
+                }
+            }
+            k = k + 1;
+        }
+    }
+    // what main reaches (sf_stk as the queue)
+    let mf = mm_main;
+    if mf >= SF_FN {
+        fail_at(1, 0);
+    }
+    let nq = 1;
+    sf_stk[0] = mf;
+    mm_rm[mf] = 1;
+    let h = 0;
+    while h < nq && h < SF_FN fuel SF_FN {
+        let x = sf_stk[h];
+        h = h + 1;
+        if x >= SF_FN {
+            fail_at(1, 0);
+        }
+        let e = sf_ef[x];
+        let ee = sf_eend(x);
+        while e < ee fuel SF_MAXE {
+            let y = sf_edge[e];
+            if y >= SF_FN {
+                fail_at(1, 0);
+            }
+            if mm_rm[y] == 0 {
+                mm_rm[y] = 1;
+                if nq >= SF_FN {
+                    fail_at(1, 0);
+                }
+                sf_stk[nq] = y;
+                nq = nq + 1;
+            }
+            e = e + 1;
+        }
+    }
+    return 0;
+}
+
+// ---- the pass (tlc check0, after code generation) ----
+
+var mm_on: u64;
+var mm_main: u64;
+var mm_tot: u64;                 // the numeric bound
+var mm_arena: u64;
+var mm_maps: u64;
+var mm_files: u64;
+var mm_unb: u64;                 // token + 1 of a site with no bound (0: bounded)
+var mm_itot: u64;                // the init phase's
+var mm_iarena: u64;
+var mm_imaps: u64;
+var mm_ifiles: u64;
+
+fn mm_check() -> u64 {
+    let mf = sf_fi[S_MAIN];
+    if mf == 0 || mf > SF_FN {
+        return 0;
+    }
+    mm_on = 1;
+    mm_gsa_scan();
+    mm_main = mf - 1;
+    mm_prep();
+    let w = 0;
+    while w < MM_W fuel MM_W {
+        mm_zero(mm_wb(w));
+        w = w + 1;
+    }
+    mm_mode = 0;
+    let k = 0;
+    while k < sf_nord && k < SF_FN fuel SF_FN {
+        mm_fn(sf_ord[k]);
+        k = k + 1;
+    }
+    // the totals: init (main outside its loops, and the once forms), run
+    // (main's loops), and their sum
+    let kk = 0;
+    while kk < MM_K fuel MM_K {
+        let bi = mm_wb(MM_WI + kk);
+        mm_copy(bi, mm_fb(mm_main, kk));
+        mm_addk(bi, mm_wb(MM_WO + kk), 1);
+        mm_noparam(bi, SF_NONE);
+        mm_noparam(mm_wb(MM_WR + kk), SF_NONE);
+        let b = mm_wb(MM_WT + kk);
+        mm_copy(b, bi);
+        mm_addk(b, mm_wb(MM_WR + kk), 1);
+        kk = kk + 1;
+    }
+    let ia = mm_num(mm_wb(MM_WI), SF_NONE);
+    if ia > T0_ARENA_SIZE {
+        ia = T0_ARENA_SIZE;
+    }
+    mm_iarena = ia;
+    mm_imaps = mm_num(mm_wb(MM_WI + 1), SF_NONE);
+    mm_ifiles = mm_num(mm_wb(MM_WI + 2), SF_NONE);
+    let it = sf_sadd(data_size, asm_len);
+    it = sf_sadd(it, MM_STACK);
+    it = sf_sadd(it, mm_iarena);
+    mm_itot = sf_sadd(it, mm_imaps);
+    let ar = mm_num(mm_wb(MM_WT), SF_NONE);
+    if ar > T0_ARENA_SIZE {
+        ar = T0_ARENA_SIZE;
+    }
+    mm_arena = ar;
+    mm_maps = mm_num(mm_wb(MM_WT + 1), SF_NONE);
+    mm_files = mm_num(mm_wb(MM_WT + 2), SF_NONE);
+    mm_unb = 0;
+    if mm_maps >= SF_INF {
+        mm_unb = mm_ub[mm_main];
+        if mm_unb == 0 {
+            mm_unb = mm_ub_once;
+        }
+        if mm_unb == 0 {
+            mm_unb = 1;
+        }
+    }
+    let tot = sf_sadd(data_size, asm_len);
+    tot = sf_sadd(tot, MM_STACK);
+    tot = sf_sadd(tot, mm_arena);
+    mm_tot = sf_sadd(tot, mm_maps);
+    // attribution: calls from main, callers first (reverse postorder)
+    mm_mode = 1;
+    mm_mul[mm_main] = 1;
+    let r = sf_nord;
+    if r > SF_FN {
+        fail_at(1, 0);
+    }
+    while r > 0 fuel SF_FN {
+        r = r - 1;
+        let x = sf_ord[r];
+        if x >= SF_FN {
+            fail_at(1, 0);
+        }
+        if mm_rm[x] && mm_may[x] {
+            mm_fn(x);
+        }
+    }
+    // the budgets: main's is the process's bound; another function's, the
+    // bytes one call allocates (arena and mappings), its parameters at
+    // their bounds on entry
+    let fi = 0;
+    while fi < n_fl && fi < SF_FN fuel SF_FN {
+        let fs = sf_fs(fi);
+        let bud = mm_bud[fs];
+        if bud != 0 {
+            mm_budget(fi, bud - 1);
+        }
+        fi = fi + 1;
+    }
+    return 0;
+}
+
+// Function f's @mem_budget(n): 213 at its first site without a bound,
+// else 212 at its largest site when the bound is above n.
+fn mm_budget(f: u64, n: u64) -> u64 {
+    if f >= SF_FN {
+        fail_at(1, 0);
+    }
+    let line = sf_tl(fl_tok[f]);
+    let tot = 0;
+    let u = 0;
+    let big = mm_bigt[f];
+    if f == mm_main {
+        tot = mm_tot;
+        u = mm_unb;
+        let i = 0;
+        let best = 0;
+        while i < MM_TOP fuel MM_TOP {
+            if mm_tv[i] > mm_tv[best] {
+                best = i;
+            }
+            i = i + 1;
+        }
+        if mm_tt[best] != 0 {
+            big = mm_tt[best];
+        }
+    } else {
+        tot = sf_sadd(mm_num(mm_fb(f, 0), f), mm_num(mm_fb(f, 1), f));
+        if tot >= SF_INF {
+            u = mm_ub[f];
+            if u == 0 {
+                u = mm_uba[f];
+            }
+            if u == 0 {
+                u = 1;
+            }
+        }
+    }
+    if u != 0 {
+        if u > 1 && u <= MAX_TOK {
+            line = sf_tl(u - 1);
+        }
+        sf_viol(213, line);
+        return 0;
+    }
+    if tot > n {
+        // the largest site, followed into callees that are not @trusted
+        // (a wrapper's own site is the call's)
+        let d = 0;
+        while d < 64 fuel 64 {
+            d = d + 1;
+            if big == 0 || big > MAX_TOK {
+                break;
+            }
+            let bt = big - 1;
+            line = sf_tl(bt);
+            let v = sf_tv(bt);
+            if !sf_user(v) {
+                break;
+            }
+            let g = sf_fn_of(v);
+            if g >= SF_FN {
+                fail_at(1, 0);
+            }
+            let gs = sf_fs(g);
+            if (sf_attr[gs] & SF_A_TRUSTED) != 0 || sf_trs[gs] != 0 || mm_bigt[g] == 0 {
+                break;
+            }
+            big = mm_bigt[g];
+        }
+        sf_viol(212, line);
+    }
+    return 0;
+}
+
+@total fn mm_putw(w: u64) -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < w && i < 416 fuel 416 {
+        if mm_txt[i] == 0 {
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    while i < 416 && mm_txt[i] != 0 fuel 416 {
+        put(mm_txt[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+@total fn mm_putv(v: u64) -> u64 {
+    if v >= SF_INF {
+        mm_putw(7);
+        return 0;
+    }
+    put_num(v);
+    return 0;
+}
+
+// String token t's bytes (at most 64; tl0c/checked.tl's mt_str reads
+// them the same way).
+fn mm_putstr(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let n = tok_len[t];
+    let b = tok_val[t];
+    if n > 64 {
+        n = 64;
+    }
+    if b > STR_CAP {
+        return 0;
+    }
+    let i = 0;
+    while i < n fuel 64 {
+        let x = b + i;
+        if x >= STR_CAP {
+            return 0;
+        }
+        put(str_pool[x]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A fixed-point coefficient: its whole part, and four decimals of its
+// fraction (rounded up) when it has one.
+@total fn mm_putc(c: u64) -> u64 {
+    if c >= SF_INF {
+        mm_putw(7);
+        return 0;
+    }
+    put_num(c >> 16);
+    let fr = c & 65535;
+    if fr != 0 {
+        put('.');
+        let d = (fr * 10000 + 65535) >> 16;
+        if d > 9999 {
+            d = 9999;
+        }
+        if d < 1000 {
+            put('0');
+        }
+        if d < 100 {
+            put('0');
+        }
+        if d < 10 {
+            put('0');
+        }
+        put_num(d);
+    }
+    return 0;
+}
+
+// Form b: constant + coefficient * input ...
+fn mm_putform(b: u64) -> u64 {
+    mm_putv(mm_at(b, 0));
+    let k = 1;
+    while k <= mm_ni && k <= MM_NI fuel 9 {
+        let c = mm_at(b, k);
+        if c != 0 {
+            mm_putw(9);
+            mm_putc(c);
+            mm_putw(10);
+            mm_putstr(mm_iname[k]);
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// tlc check0:
+//   mem bound B data D text T stack S arena A maps M files F sites N
+//       trusted_sys N call2 N forks N [budget N]
+//   mem form arena|maps|files C + K * NAME ...   (forms naming inputs)
+//   mem unbounded line L                          (B has none)
+//   mem site line L bytes N kind K                (the largest, largest first)
+fn mm_report() -> u64 {
+    if mm_on == 0 {
+        return 0;
+    }
+    mm_putw(0);
+    mm_putv(mm_tot);
+    mm_putw(1);
+    put_num(data_size);
+    mm_putw(2);
+    put_num(asm_len);
+    mm_putw(3);
+    put_num(MM_STACK);
+    mm_putw(4);
+    mm_putv(mm_arena);
+    mm_putw(5);
+    mm_putv(mm_maps);
+    mm_putw(6);
+    mm_putv(mm_files);
+    mm_putw(18);
+    put_num(mm_nsite);
+    mm_putw(19);
+    put_num(mm_ntsys);
+    mm_putw(20);
+    put_num(mm_nc2);
+    mm_putw(21);
+    put_num(mm_nfork);
+    let bud = mm_bud[S_MAIN];
+    if bud != 0 {
+        mm_putw(23);
+        put_num(bud - 1);
+    }
+    put('\n');
+    mm_putw(27);
+    mm_putv(mm_itot);
+    mm_putw(4);
+    mm_putv(mm_iarena);
+    mm_putw(5);
+    mm_putv(mm_imaps);
+    mm_putw(6);
+    mm_putv(mm_ifiles);
+    put('\n');
+    let ki = 0;
+    while ki < MM_K fuel MM_K {
+        if mm_isc(mm_wb(MM_WI + ki)) == 0 {
+            mm_putw(28);
+            mm_putw(14 + ki);
+            put(' ');
+            mm_putform(mm_wb(MM_WI + ki));
+            put('\n');
+        }
+        ki = ki + 1;
+    }
+    let kk = 0;
+    while kk < MM_K fuel MM_K {
+        if mm_isc(mm_wb(MM_WT + kk)) == 0 {
+            mm_putw(8);
+            mm_putw(14 + kk);
+            put(' ');
+            mm_putform(mm_wb(MM_WT + kk));
+            put('\n');
+        }
+        kk = kk + 1;
+    }
+    if mm_unb != 0 {
+        mm_putw(22);
+        let ut = mm_unb - 1;
+        if ut < MAX_TOK {
+            put_num(sf_tl(ut));
+        }
+        put('\n');
+    }
+    mm_why();
+    let done = 0;
+    let n = 0;
+    while n < MM_TOP fuel MM_TOP {
+        n = n + 1;
+        let best = MM_TOP;
+        let i = 0;
+        while i < MM_TOP fuel MM_TOP {
+            if mm_tt[i] != 0 && ((done >> i) & 1) == 0 {
+                if best >= MM_TOP {
+                    best = i;
+                } else if mm_tv[i] > mm_tv[best] {
+                    best = i;
+                }
+            }
+            i = i + 1;
+        }
+        if best >= MM_TOP {
+            return 0;
+        }
+        let tt = mm_tt[best];
+        if tt == 0 {
+            return 0;
+        }
+        done = done | (1 << best);
+        let t = tt - 1;
+        mm_putw(11);
+        if t < MAX_TOK {
+            put_num(sf_tl(t));
+        }
+        mm_putw(12);
+        mm_putv(mm_tv[best]);
+        mm_putw(13);
+        let tk = mm_tk[best];
+        if tk < MM_K {
+            mm_putw(14 + tk);
+        }
+        put('
+');
+    }
+    return 0;
+}
+
+// The sites that leave a function main reaches without a bound, where it
+// starts: an allocation intrinsic, a call into a cycle, or a call whose
+// callee has a bound but not at these arguments (at most 64 lines).
+fn mm_why() -> u64 {
+    let n = 0;
+    let i = 0;
+    while i < n_fl && i < SF_FN && n < 96 fuel SF_FN {
+        let k = 0;
+        while k < 2 fuel 2 {
+            let u = mm_ub[i];
+            let w = mm_ubk[i];
+            if k == 1 {
+                u = mm_uba[i];
+                w = mm_ubak[i];
+            }
+            if mm_rm[i] && u != 0 && u <= MAX_TOK && w != 3 {
+                mm_putw(24);
+                put_num(sf_tl(u - 1));
+                mm_putw(25);
+                sf_put_name(sf_fs(i));
+                put(' ');
+                if k == 1 {
+                    mm_putw(14);
+                } else {
+                    mm_putw(15);
+                }
+                if w == 2 {
+                    mm_putw(26);
+                }
+                mm_why_detail(i, u - 1, 1 - k);
+                put('\n');
+                if n >= 96 {
+                    return 0;
+                }
+                n = n + 1;
+            }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The why line's detail for site t of f, kind k: the trips of the loops
+// around it and, for a call, the callee's form of that kind (its constant
+// and parameter coefficients).
+fn mm_why_detail(f: u64, t: u64, k: u64) -> u64 {
+    if f >= SF_FN || t >= MAX_TOK - 1 || k >= MM_K {
+        return 0;
+    }
+    let j = sf_bs[f];
+    let e = sf_be[f];
+    if e > MAX_TOK - 2 {
+        return 0;
+    }
+    let n = 1;
+    while j < t && j < e fuel MAX_TOK {
+        if sf_iskw(j, S_WHILE) {
+            let lb = mm_body(j, e);
+            if lb != SF_NONE && lb < t && sf_match(lb) > t {
+                let fu = mm_fuel(f, j, lb);
+                let it = ic_trip[j + 1];
+                let x = fu;
+                if it != 0 && it < IC_UNB && it - 1 < x {
+                    x = it - 1;
+                }
+                n = sf_smul(n, sf_sadd(x, 1));
+            }
+        }
+        j = j + 1;
+    }
+    put(' ');
+    put('x');
+    mm_putv(n);
+    if sf_user(sf_tv(t)) {
+        let g = sf_fn_of(sf_tv(t));
+        put(' ');
+        sf_put_name(sf_fs(g));
+        put('=');
+        let b = mm_fb(g, k);
+        mm_putv(mm_at(b, 0));
+        let q = 0;
+        while q < IC_NP fuel IC_NP {
+            let c = mm_at(b, MM_P0 + q);
+            if c != 0 {
+                put('+');
+                mm_putc(c);
+                put('*');
+                put('p');
+                put_num(q);
+                put('<');
+                let s0 = mm_argtok(t + 1, q);
+                if s0 != SF_NONE && s0 < MAX_TOK {
+                    let a = ic_ahi[s0];
+                    if a != 0 && a < IC_UNB {
+                        put_num(a - 1);
+                    } else {
+                        put('?');
+                    }
+                }
+            }
+            q = q + 1;
+        }
+    }
+    return 0;
+}
+
+// ---- tlc mem0: check0's passes, then the memory report ----
+
+var mm_w0: [u8; 8] = "mem0";
+
+// Whether the NUL-terminated argument at a is "mem0".
+@span(a, 8) fn mm_is_mem0(a: u64) -> u64 {
+    let i = 0;
+    while i < 5 fuel 5 {
+        if load8(a + i) != mm_w0[i] {
+            return 0;
+        }
+        if mm_w0[i] == 0 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// tlc mem0: the program's memory report (mm_report) and its budgets'
+// violations (212, 213); exit 1 when one fails. The other checks' findings
+// are check0's to report.
+fn tl0c_mem0() -> u64 {
+    sf_rep = 1;
+    read_all();
+    asm_reset();
+    lx_init();
+    t0_lex();
+    t0_enum();
+    t0_scope();
+    decls();
+    en_post();
+    sf_check();
+    sf_pv_final();
+    gen_program();
+    ic_check();
+    let v0 = sf_nv;
+    mm_check();
+    mm_report();
+    let v = v0;
+    let bad = 0;
+    while v < sf_nv && v < SF_VIO fuel SF_VIO {
+        mm_putw(29);
+        put_num(sf_vc[v]);
+        mm_putw(30);
+        put_num(sf_vl[v]);
+        put('\n');
+        bad = 1;
+        v = v + 1;
+    }
+    flush();
+    if bad {
+        rt_fatal(1);
+    }
+    return 0;
+}

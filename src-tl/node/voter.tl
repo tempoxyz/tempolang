@@ -636,7 +636,6 @@ var vs_ring: u64;                  // the shared ring (nd_mmap_shared)
 var vs_n: u64;                     // workers (0: none, nothing posted)
 var vs_ppid: u64;                  // the process that posts (forked them)
 var vs_p: u64;                     // next position to post at
-var vs_cpu: [u8; 128];
 var vs_pos: [u64; VS_B];           // a worker's batch: queue position + 1
 var vt_n_vsw_post: u64;            // jobs posted
 var vt_n_vsw_take: u64;            // senders taken
@@ -665,18 +664,8 @@ fn vt_vs_start() -> u64 {
     if vs_n != 0 || vs_ring != 0 {
         return 0;
     }
-    nd_getaff(bufaddr(vs_cpu));
-    let nc = 0;
-    let i = 0;
-    while i < 1024 fuel 1024 {
-        nc = wadd(nc, (vs_cpu[i / 8] >> (i % 8)) & 1);
-        i = i + 1;
-    }
-    let def = nc / 2;
-    if def == 0 {
-        def = 1;
-    }
-    let n = imp_env(bufaddr(vs_k), 7, def);     // TL_VSW=0: none
+    // half the CPUs, 1 to 16 (lib/layout.tl)
+    let n = ly_use(LY_VSW, imp_env(bufaddr(vs_k), 7, ly_count(LY_VSW)));     // TL_VSW=0: none
     if n == 0 {
         return 0;
     }
@@ -689,6 +678,7 @@ fn vt_vs_start() -> u64 {
     while w < n fuel VS_MAXW {
         let pid = nd_fork();
         if pid == 0 {
+            ly_child();
             vs_worker(w, n, imp_pdeath(vs_ppid));
         }
         if pid > 18446744073709547520 {

@@ -37,7 +37,7 @@ fn sn_max(n: u64) -> u64 {
 }
 
 // The varint at src[0..n]: value in sn_v, its byte count returned (0 bad).
-@range(4294967295) var sn_v: u64;
+@range(4294967295) @untrusted var sn_v: u64;
 @span(src, n) fn sn_varint(src: u64, n: u64) -> u64 {
     let v = 0;
     let i = 0;

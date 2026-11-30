@@ -294,7 +294,7 @@ fn wt_item(p: u64, end: u64) -> u64 {
 }
 
 // The n <= 8 big-endian bytes at p.
-@span(p, n) fn wt_be(p: u64, n: u64) -> u64 {
+@untrusted @span(p, n) fn wt_be(p: u64, n: u64) -> u64 {
     if n > 8 {
         exit(WT_HALT);
     }

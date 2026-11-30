@@ -630,7 +630,7 @@ var rq_en: [u64; 64];
 }
 
 // rq_elems(a, n): rq_elems_i over the array at a[0..n].
-@span(a, n) fn rq_elems(a: u64, n: u64) -> u64 {
+@untrusted @span(a, n) fn rq_elems(a: u64, n: u64) -> u64 {
     if n == 0 {
         return 4294967295;
     }
@@ -739,7 +739,7 @@ var rq_hex_digits: u64;
 // A quantity "0x.." into a u64; rq_bad = 1 when malformed or above 2^64-1.
 var rq_bad: u64;
 var rq_qb: [u8; 40];
-@span(a, n) @pre(n <= 268435456) fn rq_qty(a: u64, n: u64) -> u64 {
+@untrusted @span(a, n) @pre(n <= 268435456) fn rq_qty(a: u64, n: u64) -> u64 {
     rq_bad = 0;
     let nb = rq_hex(a, n, rq_qb, 32);
     if nb == 4294967295 || rq_hex_digits == 0 {

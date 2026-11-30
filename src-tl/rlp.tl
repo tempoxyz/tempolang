@@ -38,10 +38,10 @@ const RLP_E_CUSTOM = 10;    // a type-level check failed (Tempo validation, bad 
 // The last item read: its payload span, whether it is a list, where the item
 // ends (the next item's start) and, for integers, its value.
 var rd_off: u64;
-var rd_len: u64;
+@untrusted var rd_len: u64;
 var rd_list: u64;
 var rd_end: u64;
-var rd_val: u64;
+@untrusted var rd_val: u64;
 
 // The n bytes at p as a span: [p, p + n) is bytes the caller holds.
 @trusted("[p, p + n) is the caller's buffer: rlp_hdr's callers decode inside bytes they hold and pass its end as lim") @span(return, n) fn rlp_at(p: u64, n: u64) -> u64 {

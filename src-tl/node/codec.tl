@@ -151,7 +151,7 @@ var codec_err_at: u64;
     if i >= POOL { exit(99); }
     return po[i];
 }
-@total @bound(16) fn pool_l(i: u64) -> u64 {
+@untrusted @total @bound(16) fn pool_l(i: u64) -> u64 {
     if i >= POOL { exit(99); }
     return pl[i];
 }

@@ -92,7 +92,7 @@ fn cw_since(p0: u64) -> u64 {
 
 // Canonical LEB128 of at most bits (64 or 32) bits at cw_pos of the n-byte
 // buf (n is cw_end for every decoder; reading stops at the smaller).
-@span(buf, n) fn cw_uint_s(buf: u64, n: u64, bits: u64) -> u64 {
+@untrusted @span(buf, n) fn cw_uint_s(buf: u64, n: u64, bits: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < 10 fuel 10 {

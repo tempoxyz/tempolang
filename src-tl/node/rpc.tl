@@ -197,11 +197,139 @@ var rs_pn_save: u64;
     return root;
 }
 
-// Tx hash of tx slot t into out32 (keccak of its EIP-2718 bytes).
-@grant(decode) @total fn rs_tx_hash(t: u64, out32: u64) -> u64 {
+// The decoded block's transaction hashes when its seal or verification
+// kept none (node/val_rpc.tl rs_hx_has): keccak256_many over the bytes each
+// transaction came as (dec_tx_raw; its EIP-2718 encoding when it has none),
+// RS_HXB at a time, into rs_hx (transaction k's at rs_hxp(k)). It replaced a
+// re-encode and a keccak256 per transaction (docs/REAL_STATE.md, "xe leader
+// at ~105k": 0.95 us/tx of L at finalize).
+const RS_HXB = 256;                 // a keccak256_many batch
+const RS_HXBYTES = 2097152;         // IMP_MAX_TX * 32
+var rs_hx: [u8; RS_HXBYTES];
+var rs_hx_src: [u8; 2048];          // RS_HXB words each: keccak256_many's arrays
+var rs_hx_len: [u8; 2048];
+var rs_hx_dst: [u8; 2048];
+
+// Transaction k's hash in rs_hx.
+@span(return, 32) @pre(k < IMP_MAX_TX) fn rs_hxp(k: u64) -> u64 {
+    return mem_sl(bufaddr(rs_hx), RS_HXBYTES, 32 * k, 32);
+}
+
+@pre(m <= RS_HXB) fn rs_hx_flush(m: u64) -> u64 {
+    if m > 0 {
+        keccak256_many(m, bufaddr(rs_hx_src), bufaddr(rs_hx_len), bufaddr(rs_hx_dst));
+    }
+    return 0;
+}
+
+// The EIP-2718 envelope of slot t when it holds a transaction kept as its
+// bytes (K_TXL, the block's list item): the item itself for a legacy one
+// (a list), else the string's payload. 1 with it in rs_env_p / rs_env_n,
+// else 0 (t is decoded, or its bytes do not read as an item).
+var rs_env_p: u64;
+var rs_env_n: u64;
+fn rs_txl_env(t: u64) -> u64 {
+    if t >= POOL || pk[t] != K_TXL {
+        return 0;
+    }
+    let n = pl[t];
+    let p = pool_span(t, n);
+    let lim = wadd(p, n);
+    if rlp_hdr(p, lim) != 0 || rd_end != lim {
+        return 0;
+    }
+    if rd_list == 1 {
+        rs_env_p = p;
+        rs_env_n = n;
+        return 1;
+    }
+    rs_env_p = rd_off;
+    rs_env_n = wsub(lim, rd_off);
+    return 1;
+}
+
+// Whether the 0x76 transaction kept as its bytes in slot t carries a fee
+// payer signature (S_TEMPO field T_FEE_PAYER is not the empty string 0x80,
+// as dec_field's K_OPTSTRUCT reads it): 1 yes, 0 no, 2 when its bytes do
+// not read as one (the caller decodes it). It walks the field headers
+// only, where a decode built every field and call of every transaction.
+fn rs_txl_fp(t: u64) -> u64 {
+    if rs_txl_env(t) == 0 {
+        return 2;
+    }
+    let n = pl[t];
+    let p = pool_span(t, n);
+    let lim = wadd(p, n);
+    let o = wsub(rs_env_p, p);
+    if rs_env_p < p || o >= n || mem_ld8(p, n, o) != 0x76 {
+        return 2;
+    }
+    let f = wadd(rs_env_p, 1);
+    if rlp_hdr(f, lim) != 0 || rd_list == 0 || rd_end != lim {
+        return 2;
+    }
+    let le = rd_end;
+    f = rd_off;
+    let j = 0;
+    while j < T_FEE_PAYER fuel 16 {
+        if rlp_hdr(f, le) != 0 {
+            return 2;
+        }
+        f = rd_end;
+        j = j + 1;
+    }
+    let fo = wsub(f, p);
+    if f < p || f >= le || fo >= n {
+        return 2;
+    }
+    if mem_ld8(p, n, fo) == 0x80 {
+        return 0;
+    }
+    return 1;
+}
+
+// The n transactions from pool slot base on, hashed into rs_hx.
+@grant(decode) fn rs_txh(base: u64, n: u64) -> u64 {
+    if n > IMP_MAX_TX {
+        rt_fatal(99);                   // the caller checked it
+        return 0;
+    }
+    let m = 0;                          // entries waiting for keccak256_many
     enc_init();
-    enc_tx_2718(t);
-    keccak256_raw(wb, wp, out32);
+    let k = 0;
+    while k < n && k < IMP_MAX_TX fuel IMP_MAX_TX {
+        if m >= RS_HXB || wp >= ENC_CAP / 2 {
+            // a full batch, or the encodings' buffer half full (a
+            // transaction is far below ENC_CAP / 2): hash and start again
+            rs_hx_flush(m);
+            m = 0;
+            enc_init();
+        }
+        let q = wadd(base, k);
+        let r = dec_tx_raw(q);          // the bytes it came as, else its encoding
+        if rs_txl_env(q) == 1 {
+            // kept as its bytes (dec_lazy): its envelope inside them
+            mem_st64(bufaddr(rs_hx_src), RS_HXB, m, rs_env_p);
+            mem_st64(bufaddr(rs_hx_len), RS_HXB, m, rs_env_n);
+        } else if r < POOL {
+            let rn = pool_l(r);
+            mem_st64(bufaddr(rs_hx_src), RS_HXB, m, pool_span(r, rn));
+            mem_st64(bufaddr(rs_hx_len), RS_HXB, m, rn);
+        } else {
+            let o = wp;
+            enc_tx_2718(q);
+            if wp < o {
+                rt_fatal(99);           // the writers only append
+                return 0;
+            }
+            mem_st64(bufaddr(rs_hx_src), RS_HXB, m, wb + o);
+            mem_st64(bufaddr(rs_hx_len), RS_HXB, m, wp - o);
+        }
+        mem_st64(bufaddr(rs_hx_dst), RS_HXB, m, rs_hxp(k));
+        m = m + 1;
+        k = k + 1;
+    }
+    rs_hx_flush(m);
     return 0;
 }
 
@@ -214,7 +342,13 @@ var rs_pn_save: u64;
     }
     lz_pend_finish();
     rs_pool_mark();
+    // its transactions kept as their bytes (node/codec.tl dec_lazy 1): the
+    // header decoded, each transaction decoded below only when the store
+    // needs its fields (a sender to recover, a fee payer)
+    let dl = dec_lazy;
+    dec_lazy = 1;
     let root = rs_decode(p, n);
+    dec_lazy = dl;
     if root == RS_NONE {
         rs_pool_release();
         return 0;
@@ -236,6 +370,19 @@ var rs_pn_save: u64;
         rc = RS_F_RCPT;
         if imp_exec_reached == 3 {
             rc = RS_F_RCPT | RS_F_ROOTS;
+        }
+    }
+    if rc == 0 {
+        // no kept receipts: every sender recovered here, so every
+        // transaction decoded now, before anything is stored (a block
+        // that does not decode is not stored, as with a whole decode)
+        let d = 0;
+        while d < ntx && d < IMP_MAX_TX fuel IMP_MAX_TX {
+            if dec_txl(wadd(pv[txs], d)) != 0 {
+                rs_pool_release();
+                return 0;
+            }
+            d = d + 1;
         }
     }
     let logs_n = 0;
@@ -300,14 +447,13 @@ var rs_pn_save: u64;
     if certlen > 0 {
         mem_copy(mem_sl(rec, total, lgo + logs_n, certlen), cert, certlen);
     }
-    // decode again over the stored copy so spans point into the record
-    rs_pool_release();
-    rs_pool_mark();
-    root = rs_decode(raw2, n);
-    txs = fld(root, B_TXS);
-    if txs >= POOL {
-        rs_pool_release();
-        return 0; // never: the stored copy decodes as the block did
+    // the block decoded once: its slots point into p, which the caller
+    // keeps for the call, and nothing below keeps a span past it. The
+    // transactions' hashes: those its seal or verification kept (rs_hx_has:
+    // node/val_rpc.tl, the pool's for this digest), else hashed here once
+    let kept = rs_hx_has(rec + 32, ntx);
+    if kept == 0 {
+        rs_txh(pv[txs], ntx);
     }
     let k = 0;
     while k < ntx && k < IMP_MAX_TX fuel IMP_MAX_TX {
@@ -317,11 +463,15 @@ var rs_pn_save: u64;
         }
         let e = mem_sl(rec, total, RS_HDR + k * RS_TX, RS_TX);
         let i = 0;
-        while i < RS_TX fuel RS_TX {
-            store8(e + i, 0);
+        while i < 16 fuel 16 {                  // RS_TX / 8 words
+            store64(e + i * 8, 0);
             i = i + 1;
         }
-        rs_tx_hash(t, e + 32);
+        if kept == 1 {
+            rs_hx_at(k, e + 32);
+        } else {
+            mem_copy(e + 32, rs_hxp(k), 32);
+        }
         if rc != 0 && imp_kept != 0 {
             // the follower recovered the senders while executing
             let kr = mem_sl(imp_kept, IMP_MAX_TX * 32, k * 32, 32);
@@ -339,7 +489,20 @@ var rs_pn_save: u64;
             recover_sender(t, e);
         }
         mem_copy(e + 64, e, 20);
-        if TxType(po[t]) == TxType.Tempo {
+        // a 0x76 transaction's fee payer: kept as its bytes, it is decoded
+        // only when its fee payer field is not empty (rs_txl_fp)
+        let ty = po[t];
+        let fpv = 1;
+        if pk[t] == K_TXL {
+            ty = pv[t];
+            if TxType(ty) == TxType.Tempo {
+                fpv = rs_txl_fp(t);
+                if fpv != 0 && dec_txl(t) != 0 {
+                    fpv = 0;            // never: it executed in this block
+                }
+            }
+        }
+        if fpv != 0 && TxType(ty) == TxType.Tempo {
             let fp = fld(pv[t], T_FEE_PAYER);
             if fp < POOL && pp[fp] == 1 {
                 if rs_tmp != 0 && tx_fee_payer_hash(t, e, rs_tmp) == 0 {

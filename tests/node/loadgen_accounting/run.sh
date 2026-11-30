@@ -12,7 +12,7 @@ export SHIPPY_REMOTE_BUILD=0
 export PYTHONDONTWRITEBYTECODE=1
 python3 "$D/check.py" --self-test
 TL0C=${TL0C:-$TLC} sh tests/crypto/tlc.sh build0 \
-  src-tl/rt.tl src-tl/lib/mem.tl src-tl/node/hex.tl src-tl/sys.tl src-tl/drivers/loadgen.tl -o "$OUT/loadgen"
+  src-tl/rt.tl src-tl/lib/mem.tl src-tl/lib/layout.tl src-tl/node/hex.tl src-tl/sys.tl src-tl/drivers/loadgen.tl -o "$OUT/loadgen"
 python3 "$D/check.py" "$OUT/loadgen" --out "$OUT/results"
 # Keep owned output on success/failure for review; never delete a caller's OUT.
 python3 "$D/peer_close.py" "$OUT/loadgen" --out "$OUT/peer-close"

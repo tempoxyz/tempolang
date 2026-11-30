@@ -47,7 +47,7 @@ if [ -f "$X/node_adapter.tl" ]; then
         b=$(basename "$f")
         case " $CRYPTO " in *"/$b "*) ;; *) if [ -f "$XR/$f" ]; then EXEC="$EXEC $XR/$f"; else EXEC="$EXEC $C/$b"; fi;; esac;;
       src-tl/rlp.tl|src-tl/store/rlp.tl) ;;   # shared src-tl/rlp.tl comes with the codec
-      src-tl/lib/mem.tl) ;;   # so does src-tl/lib/mem.tl (the codec list links it)
+      src-tl/lib/mem.tl|src-tl/lib/layout.tl) ;;   # so do src-tl/lib/mem.tl and lib/layout.tl (the codec list links them)
       src-tl/store/*|src-tl/lib/*)  # the tree's own store/lib (main) over exec's copies
         if [ -f "$S/${f#src-tl/}" ]; then EXEC="$EXEC $S/${f#src-tl/}"; else EXEC="$EXEC $XR/$f"; fi;;
       *) EXEC="$EXEC $XR/$f";;
@@ -126,10 +126,14 @@ PC="$PC$DEX_MODULES"
 # node/val_glue_prop.tl.
 XE_FILES=""
 XE_GLUE=""
-SR3_WDEF=2
+# r3's workers default to half the CPUs, no more than the cgroup's memory
+# holds at SR3_WMIB MiB each (store/state_r3.tl, lib/layout.tl ly_r3): the
+# full node mirrors its state into the mempool process, xe's intake does
+# not, so an xe build fits twice as many (4 at the bench's 24G, 2 for the
+# full node, docs/REAL_STATE.md)
+SR3_WMIB=12288
 if [ "${STATE_FILES:-}" = xe ]; then
-  # r3's workers in an xe build: 4 by default (store/state_r3.tl TL_FULL_R3_W)
-  SR3_WDEF=4
+  SR3_WMIB=6144
   XE_FILES=$(sed -e 's|#.*||' -e '/^[[:space:]]*$/d' -e '/_glue\.tl[[:space:]]*$/d' -e "s|^|$S/|" "$S/xe/xe.files" | tr '\n' ' ')
   XE_GLUE=$(sed -e 's|#.*||' -e '/^[[:space:]]*$/d' -e "s|^|$S/|" "$S/xe/xe.files" | grep '_glue\.tl[[:space:]]*$' | tr '\n' ' ' || :)
   # over disk3, xe's node-state accessors are xe_nst_d3.tl's (disk3's
@@ -188,11 +192,11 @@ if [ "${STATE_FILES:-}" = full ]; then
   # validator (scripts/node-devnet/build-validator.sh) sets FULL_R3=1 for
   # STATE_FILES=full unless FULL_R3=0; other drivers of this file
   # (the follower, the builder bench, tests) link the stub unless they set it.
-  # The generated state_r3_w.tl holds TL_FULL_R3_W's default: 4 workers in
-  # an xe build (STATE_FILES=xe), 2 otherwise (docs/engine/r3.md).
+  # The generated state_r3_w.tl holds the MiB each r3 worker costs
+  # (SR3_WMIB above), from which lib/layout.tl sizes TL_FULL_R3_W's default.
   if [ "${FULL_R3:-0}" = 1 ]; then
     SR3D=$(mktemp -d)
-    echo "const SR3_WDEF = $SR3_WDEF;" > "$SR3D/state_r3_w.tl"
+    echo "const SR3_WMIB = $SR3_WMIB;" > "$SR3D/state_r3_w.tl"
     STATE_FILES="$STATE_FILES $T/pages.tl $T/r3_sys.tl $T/r3.tl $S/xe/xe_r3p_mem.tl $SR3D/state_r3_w.tl $T/state_r3.tl"
   else
     STATE_FILES="$STATE_FILES $T/state_r3_none.tl"

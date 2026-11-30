@@ -25,7 +25,7 @@ STATE_FILES=${STATE_FILES:-full}
 export STATE_FILES
 . "$S/node/sources.sh" > /dev/null
 case " $ST " in *"/state_full.tl "*) SNAP=$S/node/snap.tl;; *) SNAP=$S/node/snap_stub.tl;; esac
-"$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl \
+"$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl \
   $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $FINS $S/node/import.tl \
   $S/node/follow.tl $SNAP $S/node/rpc_json.tl $S/node/rpc_tx.tl $S/drivers/rpc_tx_check.tl -o "$OUT/check" > /dev/null
 gzip -dc $D/raw.txt.gz | "$OUT/check" > "$OUT/tl.jsonl"

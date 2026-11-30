@@ -1023,3 +1023,12 @@ check0 < tests/safety/ok_loop_carry.tl => tests/safety/ok_loop_carry.report
 !1 check0 < tests/safety/reject_dead_ret.tl => tests/safety/reject_dead_ret.report
 !1 build0 < tests/safety/reject_win_flip.tl => tests/safety/reject_win_flip.out
 !1 check0 < tests/safety/reject_win_flip.tl => tests/safety/reject_win_flip.report
+# Memory bounds (tl0c/mem.tl): tlc mem0's report, @mem_budget's 212 (over)
+# and 213 (no bound), in check0 and mem0; build0 is unchanged by them.
+build0 < tests/safety/ok_mem_bound.tl
+mem0 < tests/safety/ok_mem_bound.tl => tests/safety/ok_mem_bound.mem
+check0 < tests/safety/ok_mem_bound.tl => tests/safety/ok_mem_bound.report
+!1 mem0 < tests/safety/reject_mem_over.tl => tests/safety/reject_mem_over.mem
+!1 check0 < tests/safety/reject_mem_over.tl => tests/safety/reject_mem_over.report
+!1 mem0 < tests/safety/reject_mem_unbounded.tl => tests/safety/reject_mem_unbounded.mem
+!1 check0 < tests/safety/reject_mem_unbounded.tl => tests/safety/reject_mem_unbounded.report

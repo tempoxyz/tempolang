@@ -582,7 +582,7 @@ fn ns_vfeed(b: u64) -> u64 {
 // V0's prefix: the frame length (with tag) of buf[0..n] and its varint size
 // in ns_vlen; NS_FAIL when invalid or incomplete.
 @range(5) var ns_vlen: u64;
-@span(buf, n) fn ns_v0_len(buf: u64, n: u64) -> u64 {
+@untrusted @span(buf, n) fn ns_v0_len(buf: u64, n: u64) -> u64 {
     ns_vreset();
     let i = 0;
     while i < n && i < 5 fuel 5 {
@@ -599,7 +599,7 @@ fn ns_vfeed(b: u64) -> u64 {
     return NS_FAIL;
 }
 
-@span(c, NS_BYTES) fn ns_v1_open_hdr(c: u64, hdr: u64) -> u64 {
+@untrusted @span(c, NS_BYTES) fn ns_v1_open_hdr(c: u64, hdr: u64) -> u64 {
     if ns_open1(c, hdr, 20, bufaddr(ns_hdr)) == NS_FAIL {
         return NS_FAIL;
     }

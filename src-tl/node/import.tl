@@ -7749,52 +7749,16 @@ fn cr_report() -> u64 {
 var imp_rc: u64;
 var imp_rc_dl: u64;          // a D line's root processes (0: none; set before ta_start)
 var imp_rc_k: [u8; 8] = "TL_RC=";
-var imp_rc_m: [u8; 128];
 
-// Process pid (0: this one) onto the i-th CPU (mod their count) of its mask.
-@trusted("sched_getaffinity(2) and sched_setaffinity(2) of process pid with the 128-byte mask imp_rc_m") fn imp_rc_pin(pid: u64, i: u64) -> u64 {
+// Process pid (0: this one) onto the i-th CPU (mod their count) of its mask
+// (lib/layout.tl ly_pin_nth).
+fn imp_rc_pin(pid: u64, i: u64) -> u64 {
     if imp_rc == 0 || (imp_rc == 2 && imp_rc_dl < 2) {
         return 0;
     }
-    let m = bufaddr(imp_rc_m);
-    let j = 0;
-    while j < 128 fuel 128 {
-        store8(m + j, 0);
-        j = j + 1;
+    let need = 2;
+    if imp_rc == 2 && imp_rc_dl > 2 {
+        need = imp_rc_dl;
     }
-    if slt(syscall6(204, pid, 128, m, 0, 0, 0), 1) == 1 {
-        return 0;
-    }
-    let n = 0;
-    let c = 0;
-    while c < 1024 fuel 1024 {
-        if ((load8(m + c / 8) >> (c % 8)) & 1) == 1 {
-            n = n + 1;
-        }
-        c = c + 1;
-    }
-    if n < 2 || (imp_rc == 2 && n < imp_rc_dl) {
-        return 0;
-    }
-    let want = i % n;
-    let k = 0;
-    let cpu = 0;
-    c = 0;
-    while c < 1024 fuel 1024 {
-        if ((load8(m + c / 8) >> (c % 8)) & 1) == 1 {
-            if k == want {
-                cpu = c;
-            }
-            k = k + 1;
-        }
-        c = c + 1;
-    }
-    j = 0;
-    while j < 128 fuel 128 {
-        store8(m + j, 0);
-        j = j + 1;
-    }
-    store8(m + cpu / 8, 1 << (cpu % 8));
-    syscall6(203, pid, 128, m, 0, 0, 0);
-    return 0;
+    return ly_pin_nth(pid, i, need);
 }
