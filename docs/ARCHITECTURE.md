@@ -2380,13 +2380,13 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4596 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
+Halt ratchet: halts_input <= 4595 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 1079 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 1077 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 8725 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 8709 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -3431,15 +3431,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/p2p_fetch.tl` | `pf_boffg` | pf_boff is 0 or the PF_TBLN-byte mapping rt_alloc made in main (its only assignment); halts on 0 |
 | `src-tl/net/p2p_fetch.tl` | `pf_bleng` | pf_blen is 0 or the PF_TBLN-byte mapping rt_alloc made in main (its only assignment); halts on 0 |
 | `src-tl/net/peers.tl` | `np_g_c` | np_c[i] is 0 or the NS_BYTES-byte mem_alloc8 block npv_init made (its only assignment); halts on 0 |
-| `src-tl/net/peers.tl` | `np_g_rb` | np_rb[i] is 0 or the NP_RCAP-byte mem_alloc8 block np_take made (its only assignment); halts on 0 |
-| `src-tl/net/peers.tl` | `np_g_ob` | np_ob[i] is 0 or the NP_OCAP-byte mem_alloc8 block np_take or nq_ctake made (its only assignments); halts on 0 |
 | `src-tl/net/peers.tl` | `np_g_sk` | np_sk is 0 or npv_init's sk, which npv_init's @span(sk, 32) proves maps 32 bytes (its only assignment); halts on 0 |
 | `src-tl/net/peers.tl` | `np_key` | np_keys is 0 or npv_init's keys, which npv_init's @span(keys, NP_KEYB) proves maps NP_KEYB bytes (its only assignment); i < np_n <= NP_MAX is checked, so its 32 bytes at 32 * i lie inside; halts otherwise |
 | `src-tl/net/peers.tl` | `np_recv` | recvfrom(2) MSG_DONTWAIT into the caller's buffer buf..buf+n |
 | `src-tl/net/peers.tl` | `np_sendto` | sendto(2) MSG_DONTWAIT   MSG_NOSIGNAL from the caller's buffer buf..buf+n |
 | `src-tl/net/peers.tl` | `np_peername` | getpeername(2) into np_sa (16 bytes, length in np_salen) |
 | `src-tl/net/peers.tl` | `np_pollfds` | poll(2) on np_pfd's first k entries |
-| `src-tl/net/peers.tl` | `np_qmap` | raw syscall: mmap(NULL, NQ_SHB, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE   MAP_POPULATE), halting when it fails: the result maps NQ_SHB bytes, faulted in, shared with the processes cloned after it |
+| `src-tl/net/peers.tl` | `np_qmap` | raw syscall: mmap(NULL, NP_SHALL, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE), halting when it fails: the result maps NP_SHALL bytes, shared with the processes cloned or forked after it |
 | `src-tl/net/resolver.tl` | `rv_init` | arena allocation of the resolver's buffers at init |
 | `src-tl/net/resolver.tl` | `rv_digg` | rv_dig is 0 or the RV_DIGN-byte arena block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_got_digg` | rv_got_dig is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0 |
@@ -3953,7 +3951,7 @@ left out; the run-phase reach is 6,067 functions in the full build and
 6,728 in the xe build (5,050 and 5,519 from the consensus handlers alone at
 47b1a659). docs/TYPES_LEDGER.md lists them by file and lane.
 
-Static allocation ratchet: static_alloc <= 101 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
+Static allocation ratchet: static_alloc <= 100 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
 

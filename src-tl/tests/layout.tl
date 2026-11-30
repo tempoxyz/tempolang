@@ -19,7 +19,7 @@ fn tl_machine(n: u64, t: u64, l3n: u64, q: u64, m: u64) -> u64 {
         r = r + 1;
     }
     let p = 0;
-    while p < LY_NP fuel 11 {
+    while p < LY_NP fuel 12 {
         ly_act[p] = 0;
         p = p + 1;
     }

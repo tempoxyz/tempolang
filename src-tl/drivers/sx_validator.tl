@@ -205,8 +205,8 @@ var vd_m_b3: [u8; 48] = " b3 sent/ahead_kb/max_kb/out_us/max_us ";
 //     each, so incl_us - incl_excl_us is a bucket's own time
 //   " bytes_in ch0-7 ..." and " bytes_out ch0-7 ..." message bytes per
 //     channel (7: any other), out once per member queued
-//   " sealed_all S at_ms M" every record sealed (those after a queue
-//     compaction are not in excl_n seal) and the wall clock (unix ms)
+//   " sealed_all S at_ms M" every record sealed (each also in excl_n seal
+//     now that outbound buffers wrap) and the wall clock (unix ms)
 //   with TL_NSEND (net/peers.tl np_nq_stat), " nsend_us seal/wr/enq S/W/E"
 //     and " nsend_n seal/wr/enq ...": the sender process's seals and
 //     writes (off this thread; excl seal and wr here stay 0) and this
@@ -233,6 +233,10 @@ var vd_m_nq_s: [u8; 16] = " nsend_sealed ";
 // that timed out with entries waiting (lost wake-ups) and the wake-ups this
 // thread sent it (eventfd writes)
 var vd_m_nq: [u8; 48] = " nsend drops/stuck/dead/full/sleeps/lost/kicks ";
+// and " nsend_senders/faults/wraps S/F/W": the sender processes, their
+// minor page faults since their start-up (0 in a steady state: nothing is
+// allocated or first touched after it) and their outbound buffers' wraps
+var vd_m_nq2: [u8; 32] = " nsend_senders/faults/wraps ";
 @pre(a < 11 && b <= 11) fn vd_np_us(a: u64, b: u64) -> u64 {
     let i = a;
     while i < b fuel 11 {
@@ -3144,6 +3148,12 @@ fn vd_stats() -> u64 {
             }
             qk = qk + 1;
         }
+        na_eputs(bufaddr(vd_m_nq2), 32);
+        na_enum(np_nq_stat(14));
+        na_eput(47);
+        na_enum(np_nq_stat(13));
+        na_eput(47);
+        na_enum(np_nq_stat(15));
     }
     if np_pf_on == 1 {
         vd_np_stats();

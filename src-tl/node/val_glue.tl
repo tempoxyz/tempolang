@@ -1508,12 +1508,25 @@ fn vg_cj_line(mode: u64) -> u64 {
 // one clock read's cost on this machine, each timed span holding about one.
 var vg_k_np: [u8; 16] = "TL_NETPROF=";
 var vg_m_np: [u8; 32] = "node: netprof on clock_ns=";
-// TL_NSEND=1: a sender process seals and writes every peer's records
-// (net/peers.tl np_nq_start; docs/engine/sender.md), cloned in node_start
-// after the cipher's generated code and TL_NETPROF so it has both, and
-// before the mempool process forks. "node: nsend 1" when it runs.
+// TL_NSEND: sender processes seal and write every peer's records
+// (net/peers.tl np_nq_start; docs/engine/sender.md), on by default when
+// the node has peers at start (TL_NSEND=0 turns them off; a node without
+// one starts none), as many as lib/layout.tl ly_nsend gives for its other
+// members (TL_NSEND_N=<n> sets it; either way the count goes back through
+// ly_use, so the "layout:" line's nsend= is what runs). Cloned in
+// node_start after the cipher's generated code and TL_NETPROF so they have
+// both, and before the mempool process forks. Every peer's buffers are
+// faulted in first (np_static), their size from the memory layout found
+// (np_ocap_for: memory.max or the RAM, the smaller). "node: nsend
+// <senders> cpus <pool CPUs> members <m> buf <bytes>", senders 0 when none
+// run.
 var vg_k_ns: [u8; 16] = "TL_NSEND=";
+var vg_k_nsn: [u8; 16] = "TL_NSEND_N=";
 var vg_m_ns: [u8; 16] = "node: nsend ";
+var vg_m_ns1: [u8; 8] = " cpus ";
+var vg_m_ns2: [u8; 16] = " members ";
+var vg_m_ns3: [u8; 8] = " buf ";
+var vg_m_nsx: [u8; 80] = "node: the memory limit leaves no room for the peers' buffers; MiB, needed: ";
 
 // The voter's host world in the full node (tl0c/det.tl): consensus/ is
 // deterministic up to these hooks and consensus/vcfg.tl's state read (the
@@ -1528,6 +1541,76 @@ world node_host {
     env: vg_minflt;
 }
 
+
+// node_start's peers' buffers and senders (vg_k_ns above): the senders
+// started. Stops the process (76) when the memory leaves no room for the
+// buffers, before any of them or any worker starts.
+fn vg_nsend() -> u64 {
+    let m = 0;
+    let i = 0;
+    while i < np_n && i < NP_MAX fuel NP_MAX {
+        if i != np_me {
+            m = wadd(m, 1);
+        }
+        i = i + 1;
+    }
+    // the memory layout found, in bytes (0: unknown, no limit)
+    let mib = ly_mib();
+    let mx = 0;
+    if mib < 1099511627776 {
+        mx = wmul(mib, 1048576);
+    }
+    let cap = np_ocap_for(mx);
+    // a node with no other member sends and reads nothing: its buffers
+    // are not faulted in
+    let ok = 0;
+    if m == 0 {
+        ok = np_cap_set(cap);
+    } else {
+        ok = np_static(cap);
+    }
+    if ok == 0 {
+        vga_puts(bufaddr(vg_m_nsx), 80);
+        put_num(mx / 1048576);
+        put(32);
+        // half of the memory limit holds the ring, the receive buffers and the
+        // outbound ones at NP_OFLOOR each
+        put_num((NQ_SHB + NP_RALL + NP_MAX * NP_OFLOOR) / 524288);
+        put(10);
+        flush();
+        exit(76);
+    }
+    let s = 0;
+    if m > 0 && imp_env(bufaddr(vg_k_ns), 9, 1) != 0 {
+        s = imp_env(bufaddr(vg_k_nsn), 11, 0);
+        if s == 0 {
+            s = ly_nsend(m);
+        }
+        if s > NQ_SMAX {
+            s = NQ_SMAX;
+        }
+    }
+    let q = 0;
+    if s > 0 {
+        q = np_nq_start(s);
+    }
+    ly_use(LY_NSEND, q);
+    if q == 0 && m > 0 {
+        // this process seals: the outbound buffers are its
+        np_static_ob();
+    }
+    vga_puts(bufaddr(vg_m_ns), 16);
+    put_num(q);
+    vga_puts(bufaddr(vg_m_ns1), 8);
+    put_num(ly_pool());
+    vga_puts(bufaddr(vg_m_ns2), 16);
+    put_num(m);
+    vga_puts(bufaddr(vg_m_ns3), 8);
+    put_num(np_ocap);
+    put(10);
+    flush();
+    return q;
+}
 
 fn node_start(gen: u64) -> u64 {
     xe_warm();                      // xe's first-use buffers mapped before any fork (src-tl/xe/xe_glue.tl; a no-op without xe)
@@ -1553,13 +1636,7 @@ fn node_start(gen: u64) -> u64 {
         put(10);
         flush();
     }
-    if imp_env(bufaddr(vg_k_ns), 9, 0) == 1 {
-        let q = np_nq_start();
-        vga_puts(bufaddr(vg_m_ns), 16);
-        put_num(q);
-        put(10);
-        flush();
-    }
+    vg_nsend();
     raw = nd_alloc(RAW_CAP);
     vg_rawa = raw;
     bh = bufaddr(vga_bh);
@@ -1871,7 +1948,7 @@ fn vg_gossip_line() -> u64 {
 }
 
 // Budget: today's static bound, ratchets down (np_send_framed to every member).
-@insns(143618270501)
+@insns(126866362368)
 @total @span(p, n) fn vg_gossip_send(p: u64, n: u64) -> u64 {
     let k = 0;
     if vg_g_all == 1 {
@@ -2810,7 +2887,7 @@ fn vgb_bp_start(epoch: Epoch, view: View) -> u64 {
 // Sends the part being filled (final: with digest d and the stream's
 // count) to the gossip peers; 1 sent.
 // Budget: today's static bound, ratchets down (one block part to the gossip peers).
-@insns(143619645923)
+@insns(126867593979)
 @span(d, 32) fn vgb_bp_flush(fin: u64, d: u64) -> u64 {
     let fl = 0;
     if fin == 1 {
