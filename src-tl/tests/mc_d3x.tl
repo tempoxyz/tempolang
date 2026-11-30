@@ -53,9 +53,10 @@
 //
 // CF 0 is the simulated device (every merge in-line), CF 1 a real file
 // (merges forked). With TOUT 0 no futex wait times out: the stager's and
-// the restart's waits are woken or the run deadlocks; d3x_r3_request leans
-// on its 1 ms nap (docs: tests/conc/cases). The stager loop sleeps on its
-// bell (D3X_BELL), which every publish and restart request rings.
+// the restart's waits are woken or the run deadlocks (docs:
+// tests/conc/cases). The stager loop sleeps on its bell (D3X_BELL), which
+// every publish and restart request rings; d3x_r3_request on the ACK it
+// checked.
 
 const V2WD_RUN = 18446744073709551615;
 const V2L_LCAP = 4096;
