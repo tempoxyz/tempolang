@@ -58,16 +58,16 @@ fn tlg_tip20_channel_reserve_node_storage_credits_of(a: u64) -> u64 {
     return 0;
 }
 
+var tlg_tip20_channel_reserve_node_wb: [u8; 1088];
 var tlg_tip20_channel_reserve_node_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1088) fn tlg_tip20_channel_reserve_node_ws() -> u64 {
+@once @span(return, 1088) fn tlg_tip20_channel_reserve_node_ws() -> u64 {
     if tlg_tip20_channel_reserve_node_w == 0 {
-        tlg_tip20_channel_reserve_node_w = arena_alloc(1088);
-        lr_zero(tlg_tip20_channel_reserve_node_w);
-        lr_set(tlg_tip20_channel_reserve_node_w + 544, 900, 0, 0, 0);
-        lr_set(tlg_tip20_channel_reserve_node_w + 576, 7016292814078327784, 6389782047945983030, 5142689524342029403, 5129798656442885410);
+        tlg_tip20_channel_reserve_node_w = 1;
+        lr_set(bufaddr(tlg_tip20_channel_reserve_node_wb) + 544, 900, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip20_channel_reserve_node_wb) + 576, 7016292814078327784, 6389782047945983030, 5142689524342029403, 5129798656442885410);
     }
-    return tlg_tip20_channel_reserve_node_w;
+    return bufaddr(tlg_tip20_channel_reserve_node_wb);
 }
 
 @pre(c < 2) @span(return, 32) fn tlg_tip20_channel_reserve_node_const(c: u64) -> u64 {
@@ -92,7 +92,7 @@ var tlg_tip20_channel_reserve_node_w: u64;
 }
 // ---- node bindings (gen0, from the program's node declarations) ----
 
-var tlg_tip20_channel_reserve_node_nb: u64;
+var tlg_tip20_channel_reserve_node_nb: [u8; 864];
 var tlg_tip20_channel_reserve_node_m: u64;
 var tlg_tip20_channel_reserve_node_err: PcStatus;
 
@@ -108,23 +108,14 @@ var tlg_tip20_channel_reserve_node_a0: [u8; 32];
     rt_fatal(98);
     return bufaddr(tlg_tip20_channel_reserve_node_a0);
 }
-var tlg_tip20_channel_reserve_node_pb: u64;
+var tlg_tip20_channel_reserve_node_pb: [u8; 288];
 var tlg_tip20_channel_reserve_node_pl: u64;
 var tlg_tip20_channel_reserve_node_pd: u64;
 var tlg_tip20_channel_reserve_node_pc: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-@once @span(return, 864) fn tlg_tip20_channel_reserve_node_nw() -> u64 {
-    if tlg_tip20_channel_reserve_node_nb != 0 {
-        return tlg_tip20_channel_reserve_node_nb;
-    }
-    tlg_tip20_channel_reserve_node_nb = nd_alloc(864);
-    if tlg_tip20_channel_reserve_node_nb != 0 {
-        hd_zero(tlg_tip20_channel_reserve_node_nb, 864);
-        return tlg_tip20_channel_reserve_node_nb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(864);
+@total @span(return, 864) fn tlg_tip20_channel_reserve_node_nw() -> u64 {
+    return bufaddr(tlg_tip20_channel_reserve_node_nb);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
@@ -274,17 +265,8 @@ var tlg_tip20_channel_reserve_node_pc: u64;
 // three words it read and did not write (slot and word at + 96, + 160,
 // + 224), as the reference reads a struct once into a local: a read of one
 // of them is not loaded again; any write forgets them.
-@once @span(return, 288) fn tlg_tip20_channel_reserve_node_pbuf() -> u64 {
-    if tlg_tip20_channel_reserve_node_pb != 0 {
-        return tlg_tip20_channel_reserve_node_pb;
-    }
-    tlg_tip20_channel_reserve_node_pb = nd_alloc(288);
-    if tlg_tip20_channel_reserve_node_pb != 0 {
-        hd_zero(tlg_tip20_channel_reserve_node_pb, 288);
-        return tlg_tip20_channel_reserve_node_pb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(288);
+@total @span(return, 288) fn tlg_tip20_channel_reserve_node_pbuf() -> u64 {
+    return bufaddr(tlg_tip20_channel_reserve_node_pb);
 }
 
 @grant(rawstate) @span(return, 32) fn tlg_tip20_channel_reserve_node_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {

@@ -95,7 +95,10 @@ fn rh_listen(port: u64) -> u64 {
     if port == 0 || rh_lfd != 0 {
         return 0;
     }
-    rh_buf = nd_mmap(RH_BUF);
+    // mapped once: a listen that fails leaves it for the next try
+    if rh_buf == 0 {
+        rh_buf = nd_mmap(RH_BUF);
+    }
     let f = rh_sock(port);
     if f == 0 {
         return 1;

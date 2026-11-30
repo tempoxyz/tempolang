@@ -856,6 +856,11 @@ var ev_pac_val: [u64; EV_PAC_N];
 var ev_pac_used: u64;
 
 const EV_CODEMAX = 1073741824;   // longer code would run out of the analysis loops' fuel anyway
+// The longest code ev_pac_get_s analyses ahead and keeps: EIP-3860's
+// initcode limit (49,152 bytes; deployed code is at most EIP-170's 24,576,
+// exec/gas.tl GP_MAX_CODE). Longer code (a genesis allocation) is analysed
+// when it runs (ev_analyze), as a miss of the cache is.
+const EV_PAC_CODEMAX = 49152;
 
 fn ev_an_size(n: u64) -> u64 {
     if n > EV_CODEMAX { rt_fatal(99); return 0; }
@@ -973,13 +978,20 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
 
 // The padded code copy for code (n bytes) whose code hash is at h32,
 // analysed once and kept (see EV_PAC_BYTES); 0 when the cache is full.
-@trusted("first use maps the cache arena, key table and entry bitmap; passes them, the caller's 32-byte code hash and its n-byte code (both declared spans)") @span(h32, 32, code, n) fn ev_pac_get(h32: u64, code: u64, n: u64) -> u64 {
+// The cache arena, key table and entry bitmap, on first use or at startup
+// (node/handler.tl hd_static_init): arena blocks, untouched until a code is kept.
+fn ev_pac_init() -> u64 {
     if ev_pac == 0 {
-        ev_pac = arena_alloc(EV_PAC_BYTES);
-        ev_pac_keys = arena_alloc(EV_PAC_KEYB);
-        ev_pac_ent = arena_alloc(EV_PAC_ENTB);
+        ev_pac = rt_alloc(EV_PAC_BYTES);
+        ev_pac_keys = rt_alloc(EV_PAC_KEYB);
+        ev_pac_ent = rt_alloc(EV_PAC_ENTB);
         ev_pac_top = 0;
     }
+    return 0;
+}
+
+@trusted("ev_pac_init maps the cache arena, key table and entry bitmap; passes them, the caller's 32-byte code hash and its n-byte code (both declared spans)") @span(h32, 32, code, n) fn ev_pac_get(h32: u64, code: u64, n: u64) -> u64 {
+    ev_pac_init();
     return ev_pac_get_s(ev_pac, ev_pac_keys, ev_pac_ent, h32, code, n);
 }
 
@@ -990,10 +1002,14 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
         let e = (h + k) & (EV_PAC_N - 1);
         let v = ev_pac_val[e];
         if v == 0 {
-            let sz = 8 + ev_an_size(n);
+            if n > EV_PAC_CODEMAX {
+                return 0;
+            }
+            // ev_an_size(n) + 8, written out so its bound follows n
+            let sz = 8 + 2 * (8 + (n + 47) / 8 * 8);
             let t = ev_pac_top;
             let u = ev_pac_used;
-            if n > EV_CODEMAX || sz > EV_PAC_BYTES || t > EV_PAC_BYTES - sz || u > EV_PAC_N / 2 {
+            if sz > EV_PAC_BYTES || t > EV_PAC_BYTES - sz || u > EV_PAC_N / 2 {
                 return 0;
             }
             let w = (t + 16) / 8;        // the copy's word: t is a multiple of 8

@@ -215,14 +215,10 @@ fn tlg_tip20_core_set_supply_cap(a: u64) -> u64 {
     return 0;
 }
 
-var tlg_tip20_core_w: u64;
+var tlg_tip20_core_wb: [u8; 1152];
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1152) fn tlg_tip20_core_ws() -> u64 {
-    if tlg_tip20_core_w == 0 {
-        tlg_tip20_core_w = arena_alloc(1152);
-        lr_zero(tlg_tip20_core_w);
-    }
-    return tlg_tip20_core_w;
+@total @span(return, 1152) fn tlg_tip20_core_ws() -> u64 {
+    return bufaddr(tlg_tip20_core_wb);
 }
 
 @pre(c < 1) @span(return, 32) fn tlg_tip20_core_const(c: u64) -> u64 {
@@ -253,7 +249,7 @@ var tlg_tip20_core_w: u64;
 }
 // ---- node bindings (gen0, from the program's node declarations) ----
 
-var tlg_tip20_core_nb: u64;
+var tlg_tip20_core_nb: [u8; 864];
 var tlg_tip20_core_m: u64;
 var tlg_tip20_core_err: PcStatus;
 
@@ -271,17 +267,8 @@ var tlg_tip20_core_a0: [u8; 32];
 }
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-@once @span(return, 864) fn tlg_tip20_core_nw() -> u64 {
-    if tlg_tip20_core_nb != 0 {
-        return tlg_tip20_core_nb;
-    }
-    tlg_tip20_core_nb = nd_alloc(864);
-    if tlg_tip20_core_nb != 0 {
-        hd_zero(tlg_tip20_core_nb, 864);
-        return tlg_tip20_core_nb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(864);
+@total @span(return, 864) fn tlg_tip20_core_nw() -> u64 {
+    return bufaddr(tlg_tip20_core_nb);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.

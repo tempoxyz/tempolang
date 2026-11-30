@@ -856,7 +856,7 @@ var rx3_t0: u64;
 // The node's storage slot k32 of a20 into rx3_v (0xdead when it did not read).
 @trusted("test driver: the node's read") fn rx3_sload(a20: u64, k32: u64) -> u64 {
     hd_zero(bufaddr(rx3_v), 32);
-    if state_sload(a20, k32, bufaddr(rx3_v)) != IF_OK {
+    if state_sload(a20, k32, bufaddr(rx3_v)) != IfRes.Ok {
         hd_u64_32(bufaddr(rx3_v), 0xdead);
     }
     return bufaddr(rx3_v);
@@ -880,7 +880,7 @@ var rx3_t0: u64;
 @trusted("test driver: the node state read back") fn rx3_obs_state(ob: u64, reps: u64, nrep: u64) -> u64 {
     let w = bufaddr(rx3_tmp) + 64;
     rx3_sec(ob, 0);
-    if state_root(w) != IF_OK {
+    if state_root(w) != IfRes.Ok {
         hd_zero(w, 32);
     }
     rx3_put(ob, w, 32);
@@ -1811,4 +1811,3 @@ var rx3_t0: u64;
     }
     return 0;
 }
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");

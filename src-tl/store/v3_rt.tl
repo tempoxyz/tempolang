@@ -204,6 +204,7 @@ var v3t_wp: u64;                         // write position (only grows)
 var v3t_nwipe: u64;                      // live versions with a wipe mark
 var v3t_ahand: u64;                      // CLOCK hands
 var v3t_shand: u64;
+var v3t_n_ssteps: u64;                   // the slot hand's steps so far (v3t_stat 12)
 var v3t_stampc: u64;                     // v3t_stamp_new's epochs
 var v3t_cur: [u8; 112];                  // v3t_aown_fill's visible state
 // the overlay slots
@@ -221,6 +222,11 @@ var v3t_tip: u64;                        // the sealed slot the state stands on 
 // counters
 var v3t_n_evict_a: u64;
 var v3t_n_evict_s: u64;
+var v3t_ev_pin_s: u64;                   // slot and account entries the latest eviction pass walked past
+var v3t_ev_pin_a: u64;                   // as pinned (a version, the xe mark, a stamp at eviction's limit, or slot entries naming the account), each once
+var v3t_ev_sig: u64;                     // what could unpin an entry, as it stood after the latest pass that ended over budget (0: none)
+var v3t_n_ev_skip: u64;                  // passes skipped: nothing changed since a pass that ended over budget
+var v3t_n_xorel: u64;                    // xe marks cleared (v3t_xo_end)
 var v3t_n_wscan: u64;
 var v3t_n_xo: u64;                       // entries xe-owned now (v3t_xo_*)
 var v3t_rd_xo: u64;                      // a forked reader: 1 when a probe since v3t_rd_xo_clear met an xe-owned entry
@@ -394,7 +400,12 @@ const V3T_PG = 4096;
 const V3T_PGMAX = 5242880;          // pages in the largest region (V3T_SSLAB / 4096)
 var v3t_npop: u64;                  // bytes populated (counter)
 var v3t_popfb: u64;                 // populates done by touching (no MADV_POPULATE_WRITE)
+// TL_D3_CFUSE=0 (node/state_disk3.tl): v3t_commit1 collapses the slot
+// versions, then frees them in a second walk, and rewrites the account's
+// storage mark under each slot (before 2026-11-30); default 1, one walk
+var v3t_cnofuse: u64;
 var v3t_nopop: u64;                 // tests: 1 populates nothing (the faults as before)
+var v3t_popall: u64;                // 1: v3t_init populates the account and slot slabs to their budgets
 
 // Bytes [from, to) of region p (n bytes) present, page-rounded and
 // clipped to the region: 0, or 1 when nothing was asked.
@@ -563,7 +574,39 @@ fn v3t_pop_init() -> u64 {
     v3t_populate(mpt_sl(v3t_ast, V3T_STB, 0, V3T_STB), V3T_STB, 0, V3T_STB);
     v3t_populate(mpt_sl(v3t_sst, V3T_STB, 0, V3T_STB), V3T_STB, 0, V3T_STB);
     v3t_populate(mpt_sl(v3t_jslab, V3T_JSLAB, 0, V3T_JSLAB), V3T_JSLAB, 0, V3T_JPOP);
+    if v3t_popall == 1 && v3t_aslab != 0 && v3t_sslab != 0 {
+        v3t_pop_a = v3t_pop_budget(mpt_sl(v3t_aslab, V3T_ASLAB, 0, V3T_ASLAB), V3T_ASLAB, wmul(v3t_abud, V3T_AE), v3t_pop_a);
+        v3t_pop_s = v3t_pop_budget(mpt_sl(v3t_sslab, V3T_SSLAB, 0, V3T_SSLAB), V3T_SSLAB, wmul(v3t_sbud, V3T_SE), v3t_pop_s);
+    }
     return v3t_ahead();
+}
+
+// One slab's first want bytes (clipped to it) present now: the bytes
+// v3t_ahead may count as present, have when they were not all made
+// present here (no MADV_POPULATE_WRITE: the touch loop's pages are capped
+// at V3T_PGMAX, so v3t_ahead tops the rest up as before).
+@span(p, n) fn v3t_pop_budget(p: u64, n: u64, want: u64, have: u64) -> u64 {
+    let to = want;
+    if to > n {
+        to = n;
+    }
+    if to <= have {
+        return have;
+    }
+    let fb = v3t_popfb;
+    if v3t_populate(p, n, 0, to) != 0 || v3t_popfb != fb {
+        return have;
+    }
+    return to;
+}
+
+// TL_V3_RT_POP=2 (the node, before v3t_init): the account and slot slabs
+// populated to their budgets at the open (within the budget the table is
+// evicted back to), so the windows v3t_ahead keeps ahead are not paid
+// between blocks until the table outgrows its budget.
+fn v3t_set_popall() -> u64 {
+    v3t_popall = 1;
+    return 0;
 }
 
 // Slab bytes kept present ahead of each slab's allocation: slots (the
@@ -1637,6 +1680,16 @@ fn v3t_aexists(e: u64) -> u64 {
     return v3t_r(v3t_a(e), V3T_AE, 80);
 }
 
+// Slot entry e's referenced bit set (a hit without the value read: the
+// nonce feeder's window, node/state_disk3_hot.tl d3hf_adopt). CLOCK
+// eviction then clears it at the slot hand's next pass over e and may drop
+// e only at the pass after, a whole lap (v3t_shw steps) later at least. As
+// v3t_sget's, a write of the hit's own bit: no token.
+fn v3t_sref(e: u64) -> u64 {
+    let p = v3t_s(e);
+    return v3t_w(p, V3T_SE, 0, v3t_r(p, V3T_SE, 0) | 2);
+}
+
 // Slot entry e's value at the current position into out32.
 // Budget: today's static bound (v3t_svis' and v3t_awipe's walks; target
 // ~80 for the one- or two-version chains of the hot path).
@@ -2292,12 +2345,28 @@ fn v3t_commit1(o: V3Own, x: u64) -> u64 {
 }
 
 // Slots: committed := slot x's versions, unless written before their
-// account's wipe in x.
+// account's wipe in x. One walk (unless TL_D3_CFUSE=0): each version is
+// unlinked and freed right after its collapse (v3t_free_versions then
+// finds none), the next version's entry and the version after it are
+// asked for ahead, and an account's storage mark and stamp are written
+// once per run of its slots (the same values again otherwise: nothing
+// else writes the account between them).
 @pre(x < V3T_OV) fn v3t_collapse_s(o: V3Own, x: u64) -> u64 {
     let v = v3t_ov_sh[x];
     let n = 0;
+    let la = 0;
+    let fuse = 1;
+    if v3t_cnofuse == 1 {
+        fuse = 0;
+    }
     while v != 0 && n < V3T_SVMAX fuel V3T_SVMAX {
         let q = v3t_sv(v);
+        let nx = v3t_r(q, V3T_SV, 24);
+        if fuse == 1 && nx != 0 {
+            let qn = v3t_sv(nx);
+            v3t_pf_se(v3t_r(qn, V3T_SV, 8));
+            v3t_pf_sv(v3t_r(qn, V3T_SV, 24));
+        }
         let e = v3t_r(q, V3T_SV, 8);
         let p = v3t_s(e);
         let a = v3t_r(p, V3T_SE, 24);
@@ -2311,13 +2380,46 @@ fn v3t_commit1(o: V3Own, x: u64) -> u64 {
         }
         v3t_sq_off(p, V3T_SE, w0, v3t_nst);
         // its account's storage changed: its mark and stamp with it
-        let pa = v3t_a(a);
-        let wa = v3t_sq_on(pa, V3T_AE);
-        v3t_w(pa, V3T_AE, 192, 0);
-        v3t_sq_off(pa, V3T_AE, wa, v3t_nst);
-        v = v3t_r(q, V3T_SV, 24);
+        if fuse == 0 || a != la {
+            let pa = v3t_a(a);
+            let wa = v3t_sq_on(pa, V3T_AE);
+            v3t_w(pa, V3T_AE, 192, 0);
+            v3t_sq_off(pa, V3T_AE, wa, v3t_nst);
+            la = a;
+        }
+        if fuse == 1 {
+            v3t_sunlink(o, e, v);
+            v3t_svfree1(o, v);
+        }
+        v = nx;
         n = n + 1;
     }
+    if fuse == 1 {
+        v3t_ov_sh[x] = 0;
+        v3t_ov_ns[x] = 0;
+    }
+    return 0;
+}
+
+// Cache prefetches: slot entry e, slot version v (0: none).
+fn v3t_pf_se(e: u64) -> u64 {
+    if e == 0 || e > V3T_SMAX {
+        return 0;
+    }
+    let p = v3t_s(e);
+    prefetch(p);
+    prefetch(wadd(p, 64));
+    prefetch(wadd(p, 128));
+    return 0;
+}
+
+fn v3t_pf_sv(v: u64) -> u64 {
+    if v == 0 || v > V3T_SVMAX {
+        return 0;
+    }
+    let q = v3t_sv(v);
+    prefetch(q);
+    prefetch(wadd(q, 64));
     return 0;
 }
 
@@ -2628,10 +2730,49 @@ fn v3t_evict(o: V3Own, abud: u64, sbud: u64) -> u64 {
         return 0;
     }
     v3t_evmark(o);
+    v3t_ev_pin_s = 0;
+    v3t_ev_pin_a = 0;
     let gs = v3t_evict_ss(o, sbud);
     let got = wadd(gs, v3t_evict_aa(o, abud));
     v3t_evmark(o);
+    v3t_ev_sig = 0;
+    if v3t_sn > sbud || v3t_an > abud {
+        v3t_ev_sig = v3t_ev_sig_now(abud, sbud);
+    }
     return got;
+}
+
+// v3t_evict between blocks, skipped when the latest pass ended over budget
+// and nothing that could unpin an entry moved since: a pass that ends over
+// budget walked the over-budget kind's slab twice (the first round cleared
+// every reference mark) and kept only pinned entries and ones referenced
+// again since, so another pass at the same epoch, eviction limit,
+// hand-backs, versions, entry counts and budgets would walk it twice for
+// at most those. A hit's reference mark (v3t_aget, v3t_sget) is not in the
+// signature: such an entry waits for the next commit's pass, as CLOCK
+// would keep it one more round. 0 when skipped.
+fn v3t_evict_idle(o: V3Own, abud: u64, sbud: u64) -> u64 {
+    if v3t_ev_sig != 0 && v3t_ev_sig_now(abud, sbud) == v3t_ev_sig {
+        v3t_n_ev_skip = wadd(v3t_n_ev_skip, 1);
+        return 0;
+    }
+    return v3t_evict(o, abud, sbud);
+}
+
+// What a pass's outcome depends on besides reference marks, folded into a
+// word (never 0): the epoch, eviction's limit, the hand-backs, the versions,
+// the entries held and the budgets.
+@total fn v3t_ev_sig_now(abud: u64, sbud: u64) -> u64 {
+    let h = wmul(wadd(v3t_epoch, 0x9E3779B97F4A7C15), 0xBF58476D1CE4E5B9);
+    h = wmul(h ^ wadd(v3t_evlim, 1), 0x94D049BB133111EB);
+    h = wmul(h ^ wadd(v3t_n_xorel, 2), 0xBF58476D1CE4E5B9);
+    h = wmul(h ^ wadd(v3t_avn, 3), 0x94D049BB133111EB);
+    h = wmul(h ^ wadd(v3t_svn, 4), 0xBF58476D1CE4E5B9);
+    h = wmul(h ^ wadd(v3t_an, 5), 0x94D049BB133111EB);
+    h = wmul(h ^ wadd(v3t_sn, 6), 0xBF58476D1CE4E5B9);
+    h = wmul(h ^ wadd(abud, 7), 0x94D049BB133111EB);
+    h = wmul(h ^ wadd(sbud, 8), 0xBF58476D1CE4E5B9);
+    return h | 1;
 }
 
 fn v3t_evict_ss(o: V3Own, sbud: u64) -> u64 {
@@ -2644,9 +2785,16 @@ fn v3t_evict_ss(o: V3Own, sbud: u64) -> u64 {
             e = 1;
         }
         v3t_shand = e;
-        got = wadd(got, v3t_evict_s1(o, e));
+        let r = v3t_evict_s1(o, e);
+        if r == 1 {
+            got = wadd(got, 1);
+        }
+        if r == 2 && steps < v3t_shw {
+            v3t_ev_pin_s = wadd(v3t_ev_pin_s, 1);
+        }
         steps = steps + 1;
     }
+    v3t_n_ssteps = wadd(v3t_n_ssteps, steps);
     return got;
 }
 
@@ -2660,25 +2808,36 @@ fn v3t_evict_aa(o: V3Own, abud: u64) -> u64 {
             f = 1;
         }
         v3t_ahand = f;
-        got = wadd(got, v3t_evict_a1(o, f));
+        let r = v3t_evict_a1(o, f);
+        if r == 1 {
+            got = wadd(got, 1);
+        }
+        if r == 2 && k < v3t_ahw {
+            v3t_ev_pin_a = wadd(v3t_ev_pin_a, 1);
+        }
         k = k + 1;
     }
     return got;
 }
 
 // Slot entry e evicted when clean and not referenced since the last round
-// (a referenced one loses its mark): 1 when it was.
+// (a referenced one loses its mark): 1 when it was, 2 when it is pinned
+// (a version, the xe mark, a stamp at eviction's limit), 0 when free or
+// referenced.
 fn v3t_evict_s1(o: V3Own, e: u64) -> u64 {
     let p = v3t_s(e);
     let fl = v3t_r(p, V3T_SE, 0);
-    if (fl & 1) == 0 || (v3t_r(p, V3T_SE, 8) != 0 && v3t_canary != 3) {
+    if (fl & 1) == 0 {
         return 0;
+    }
+    if v3t_r(p, V3T_SE, 8) != 0 && v3t_canary != 3 {
+        return 2;
     }
     if (fl & V3T_XO) != 0 && v3t_canary != 11 {
-        return 0;
+        return 2;
     }
     if v3t_evlim != 0 && (fl >> 28) >= v3t_evlim {
-        return 0;
+        return 2;
     }
     if (fl & 2) == 2 {
         v3t_w(p, V3T_SE, 0, fl & 0xFFFFFFFFFFFFFFFD);
@@ -2697,17 +2856,21 @@ fn v3t_evict_s1(o: V3Own, e: u64) -> u64 {
     return 1;
 }
 
+// Account entry e as v3t_evict_s1 (slot entries naming it pin it too).
 fn v3t_evict_a1(o: V3Own, e: u64) -> u64 {
     let p = v3t_a(e);
     let fl = v3t_r(p, V3T_AE, 0);
-    if (fl & 1) == 0 || v3t_r(p, V3T_AE, 8) != 0 || v3t_r(p, V3T_AE, 200) != 0 {
+    if (fl & 1) == 0 {
         return 0;
+    }
+    if v3t_r(p, V3T_AE, 8) != 0 || v3t_r(p, V3T_AE, 200) != 0 {
+        return 2;
     }
     if (fl & V3T_XO) != 0 && v3t_canary != 11 {
-        return 0;
+        return 2;
     }
     if v3t_evlim != 0 && (fl >> 28) >= v3t_evlim {
-        return 0;
+        return 2;
     }
     if (fl & 2) == 2 {
         v3t_w(p, V3T_AE, 0, fl & 0xFFFFFFFFFFFFFFFD);
@@ -2797,6 +2960,7 @@ fn v3t_xo_mark_s(o: V3Own, e: u64) -> u64 {
 // The mark cleared (it ends the change v3t_sq_on began: w0).
 @span(p, n) fn v3t_xo_end(p: u64, n: u64, w0: u64) -> u64 {
     v3t_sq_put(p, n, w0, w0 & V3T_FLM & 7, v3t_epoch);
+    v3t_n_xorel = wadd(v3t_n_xorel, 1);
     if v3t_n_xo > 0 {
         v3t_n_xo = v3t_n_xo - 1;
     }
@@ -3339,8 +3503,20 @@ fn v3t_rd_lag_need(ev: u64, slot: u64) -> u64 {
 // Counts: 0 accounts, 1 slots, 2 account versions, 3 slot versions,
 // 4 accounts evicted, 5 slots evicted, 6 wipe scans, 7 live wipes,
 // 8 account and 9 slot entries in the overflow now, 10 account and 11 slot
-// fills that took an overflow cell (past the probe limit).
+// fills that took an overflow cell (past the probe limit), 12 slot and 13
+// account entries the latest eviction pass walked past pinned, 14 passes
+// skipped (nothing that could unpin an entry changed since one that ended
+// over budget), 15 bytes populated (v3t_populate).
 @total fn v3t_stat(i: u64) -> u64 {
+    if i == 12 {
+        return v3t_ev_pin_s;
+    }
+    if i == 13 {
+        return v3t_ev_pin_a;
+    }
+    if i == 14 {
+        return v3t_n_ev_skip;
+    }
     if i == 8 {
         return v3t_ast_n;
     }
@@ -3373,6 +3549,15 @@ fn v3t_rd_lag_need(ev: u64, slot: u64) -> u64 {
     }
     if i == 6 {
         return v3t_n_wscan;
+    }
+    if i == 12 {
+        return v3t_n_ssteps;
+    }
+    if i == 13 {
+        return v3t_shw;
+    }
+    if i == 15 {
+        return v3t_npop;
     }
     return v3t_nwipe;
 }

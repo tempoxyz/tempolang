@@ -98,7 +98,7 @@ fn pr_later(rec: u64) -> u64 {
     store64(p, PxKind.RSlot);
     mem_copy(p + 16, pr_addr, 20);
     mem_copy(p + 40, pr_x, 32);
-    store64(p + 72, IF_OK);
+    store64(p + 72, IfRes.Ok);
     pr_word(p + 80, 1);
     p = p + 160;
     store64(p, PxKind.WSlot);
@@ -122,8 +122,8 @@ fn main() -> u64 {
     pr_zero(pr_addr, 32); store8(pr_addr + 19, 42);
     pr_word(pr_x, 1); pr_word(pr_y, 2); pr_word(pr_z, 3);
     pr_word(pr_value, 0);
-    pr_want(101, state_begin_block(1, 0), IF_OK);
-    pr_want(102, state_set_account(pr_addr, 0, pr_value, imp_ehash), IF_OK);
+    pr_want(101, state_begin_block(1, 0), IfRes.Ok);
+    pr_want(102, state_set_account(pr_addr, 0, pr_value, imp_ehash), IfRes.Ok);
     exec_par_omode(1);
     exec_par_oclear(1);
     exec_par_begin(1);
@@ -133,7 +133,7 @@ fn main() -> u64 {
     let prior = pr_mem + 32768;
     pr_write(prior, pr_x, 2);
     exec_par_full(0); exec_par_own(1);
-    pr_want(103, exec_par_commit(prior, 152, imp_env), IF_OK);
+    pr_want(103, exec_par_commit(prior, 152, imp_env), IfRes.Ok);
     exec_par_own(0);
     pr_want(104, px_wreadk(pr_addr, pr_x), 1);
     pr_want(105, px_oread(PxKind.RSlot, pr_addr, pr_x, 1, 0), 0);
@@ -158,7 +158,7 @@ fn main() -> u64 {
     while i < 10 fuel 9 { store8(encoded + i, 128); i = i + 1; }
     let tx = pool_alloc(1);
     pr_want(107, dec_tx(DEC_DEP, tx, encoded, 10), 0);
-    pr_want(108, recover_sender(tx, imp_senders) != IF_OK, 1);
+    pr_want(108, recover_sender(tx, imp_senders) != IfRes.Ok, 1);
     if pr_failed != 0 { return pr_done(); }
     flush();
     let parent = nd_getpid();
@@ -182,7 +182,7 @@ fn main() -> u64 {
     if pr_failed != 0 { return pr_done(); }
     store8(imp_px_need, 1);
     let waits = imp_px_wn;
-    pr_want(112, imp_px_exec(0, tx, imp_env), IF_UNAVAILABLE);
+    pr_want(112, imp_px_exec(0, tx, imp_env), IfRes.Unavailable);
     pr_want(122, imp_px_wn, waits + 1);
     pr_want(123, imp_px_bad, 0);          // clean sibling exit, not a signal/error
     pr_want(113, imp_px_pid[1], 0);       // production anydead reaped B, not fixture
@@ -195,7 +195,7 @@ fn main() -> u64 {
     pr_want(202, imp_po[0], imp_pa_g);
     // Fixture-managed local write Y, NOT a claimed successful EVM execution.
     pr_word(pr_value, 1);
-    pr_want(116, state_sstore(pr_addr, pr_y, pr_value), IF_OK);
+    pr_want(116, state_sstore(pr_addr, pr_y, pr_value), IfRes.Ok);
     store64(pr_mem + 2056, 1);
     pr_want(117, pr_wait(pr_mem + 2064, 1), 1);
     if load64(pr_mem + 2064) != 1 { return pr_done(); }
@@ -211,18 +211,18 @@ fn main() -> u64 {
     // Native negative control: deliberately omit resolution. The real owner
     // tracker skips X and admits this stale record, proving the gate is live.
     exec_par_full(0); exec_par_own(1);
-    pr_want(601, exec_par_commit(later, 312, imp_env), IF_OK);
+    pr_want(601, exec_par_commit(later, 312, imp_env), IfRes.Ok);
     exec_par_own(0);
-    pr_want(602, state_sload(pr_addr, pr_z, pr_read), IF_OK);
+    pr_want(602, state_sload(pr_addr, pr_z, pr_read), IfRes.Ok);
     pr_want(603, load8(pr_read + 31), 1);
     pr_word(pr_value, 0);
-    pr_want(604, state_sstore(pr_addr, pr_z, pr_value), IF_OK);
+    pr_want(604, state_sstore(pr_addr, pr_z, pr_value), IfRes.Ok);
     imp_po_resolve(0);                 // REAL production resolution, no fake map
     pr_want(301, px_oread(PxKind.RSlot, pr_addr, pr_x, 1, 0), 1);
     exec_par_full(0); exec_par_own(1);
-    pr_want(302, exec_par_commit(later, 312, imp_env), IF_INVALID);
+    pr_want(302, exec_par_commit(later, 312, imp_env), IfRes.Invalid);
     exec_par_own(0);
-    pr_want(121, state_sload(pr_addr, pr_z, pr_read), IF_OK);
+    pr_want(121, state_sload(pr_addr, pr_z, pr_read), IfRes.Ok);
     pr_want(303, load8(pr_read + 31), 0);
 
     // Same production resolver for a late write with no record.
@@ -248,4 +248,3 @@ fn main() -> u64 {
 // Test-local raw pointers, shared-map synchronization and fixture bookkeeping
 // are not production proofs. All reviewed production helpers remain unchanged.
 @legacy;
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");

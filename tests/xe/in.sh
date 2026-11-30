@@ -15,6 +15,11 @@
 #    balance and valid_before refusals (xe sends those on today's path, so
 #    their messages are pl_admit's);
 #  - every admitted transaction landed in a block in both runs (receipts);
+#  - in every run, NM (8) hot transferWithMemo admitted at their first
+#    verdict, at odd and at even calldata offsets of the raw bytes (walked
+#    from their RLP), each with its receipt's memo topic the raw bytes'
+#    (in_send.sh step 5b; the TL_XE=3 run reads the memo through admission's
+#    record, and REF's import checks those receipts' root);
 #  - the xe run took them through xe: its XP lines' transactions (xe's
 #    pipeline, fed only by admission) cover them;
 #  - the general records' footprints admission kept are interned on the
@@ -34,21 +39,25 @@ R=$(cd "$(dirname "$0")/../.." && pwd -P)
 cd "$R"
 W=${W:-$(mktemp -d "${TMPDIR:-/tmp}/xe_in.XXXXXX")}
 mkdir -p "$W"
-N=${N:-40}; NG=${NG:-30}; export N NG
+N=${N:-40}; NG=${NG:-30}; NM=8; export N NG NM
 fail=0
 build() { # build <state> <out>
   STATE_FILES=$1 sh scripts/node-devnet/build-validator.sh seed/tlc "$2" > "$2.log" 2>&1 || { tail -n 5 "$2.log"; echo "xe_in: FAIL build $1"; exit 1; }
 }
 [ -n "${VAL:-}" ] || { VAL=$W/val_xe; build xe "$VAL"; }
 [ -n "${REF:-}" ] || { REF=$W/val_full; build full "$REF"; }
-# a free port base: six consecutive ports nothing listens on (ss), from a
-# spot that differs run to run
+# a free port base: six consecutive ports no TCP socket holds (any state,
+# /proc/net/tcp and tcp6: a TIME_WAIT one blocks a listener's bind too),
+# below the ephemeral range (the runs' own curl calls take ports there), from
+# a spot that differs run to run
 freebase() {
-  local b n=0
-  b=$(( 20000 + (($$ * 7919 + 10#$(date +%s%N | cut -c10-15)) % 3000) * 10 ))
+  local b n=0 lim
+  lim=$(cut -f1 /proc/sys/net/ipv4/ip_local_port_range 2> /dev/null || :)
+  lim=$(( ${lim:-32768} - 10 )); [ "$lim" -ge 20100 ] || lim=50000
+  b=$(( 20000 + (($$ * 7919 + 10#$(date +%s%N | cut -c10-15)) % ((lim - 20000) / 10)) * 10 ))
   while [ $n -lt 300 ]; do
-    if ! ss -Htln 2> /dev/null | awk '{ print $4 }' | sed 's/.*://' | grep -qx "$b\|$((b + 1))\|$((b + 2))\|$((b + 3))\|$((b + 4))\|$((b + 5))"; then echo "$b"; return; fi
-    b=$((b + 10)); [ $b -lt 50000 ] || b=20000; n=$((n + 1))
+    if ! awk 'NR > 1 && $2 ~ /:/ { split($2, a, ":"); v = 0; for (i = 1; i <= 4; i++) v = v * 16 + index("0123456789ABCDEF", substr(a[2], i, 1)) - 1; print v }' /proc/net/tcp /proc/net/tcp6 2> /dev/null | grep -qx "$b\|$((b + 1))\|$((b + 2))\|$((b + 3))\|$((b + 4))\|$((b + 5))"; then echo "$b"; return; fi
+    b=$((b + 10)); [ $b -lt "$lim" ] || b=20000; n=$((n + 1))
   done
   echo "$b"
 }
@@ -79,11 +88,12 @@ run xe3 "$VAL" "1 2" "TL_XE_SRC=1 TL_XE=3 TL_FULL_R3=1"
 grep -q 'REF imported its rpc chain' "$W/xe.log" && echo "xe_in: xe: $(grep -o 'REF imported its rpc chain[^(]*' "$W/xe.log" | head -1): ok" || { echo "xe_in: FAIL xe: REF did not import its chain"; fail=1; }
 a1=$W/xe/lone.ans; a0=$W/full/lone.ans
 n1=$(wc -l < "$a1" 2> /dev/null || echo 0); n0=$(wc -l < "$a0" 2> /dev/null || echo 0)
-[ "$n1" = $((N + NG + 30)) ] && [ "$n0" = "$n1" ] || { echo "xe_in: FAIL answers: $n1 and $n0 of $((N + NG + 30))"; fail=1; }
-# the admitted: N hot and the general ones pl_admit takes in the full run
+[ "$n1" = $((N + NG + 30 + NM)) ] && [ "$n0" = "$n1" ] || { echo "xe_in: FAIL answers: $n1 and $n0 of $((N + NG + 30 + NM))"; fail=1; }
+# the admitted: N + NM hot and the general ones pl_admit takes in the full run
 # (some of the mix's 2D nonces are refused there, the same in both runs)
 A=$(grep -c '"result":"0x' "$a0" || :)
-[ "$A" -gt "$N" ] && echo "xe_in: the full run admitted $A ($N hot, $((A - N)) of $NG general): ok" || { echo "xe_in: FAIL the full run admitted $A, no general one"; fail=1; }
+H=$((N + NM))
+[ "$A" -gt "$H" ] && echo "xe_in: the full run admitted $A ($H hot, $((A - H)) of $NG general): ok" || { echo "xe_in: FAIL the full run admitted $A, no general one"; fail=1; }
 # each run's transaction hashes in its answers replaced by their line, and
 # its times (valid_before, the head's) by T
 norm() { awk '{ if (match($0, /"result":"0x[0-9a-f]+"/)) { $0 = substr($0, 1, RSTART - 1) "\"result\":\"H" NR "\"" substr($0, RSTART + RLENGTH) } print }' "$1" | sed -E 's/[0-9]{9,}/T/g'; }
@@ -123,9 +133,17 @@ xst=$(cat "$W/xe/lone.out" "$W/xe/lone.err" 2> /dev/null | grep 'node: xin in/ad
 echo "xe_in: xe: admission's last stats line: ${xst:-none}"
 adm=$(echo "$xst" | sed -n 's|.*fin/pool \([0-9]*\)/\([0-9]*\)/.*|\2|p')
 xp=$(awk '$1 == "XP" { for (i = 4; i <= NF; i++) if ($i ~ /^n=/) s += substr($i, 3) } END { print s + 0 }' "$W/xe/lone.out" 2> /dev/null || echo 0)
-[ "$xp" -ge "$A" ] && echo "xe_in: xe's pipeline proposed $xp (admitted ${adm:-?} hot by the stats line, $((A - N)) general): ok" || { echo "xe_in: FAIL xe's pipeline proposed $xp, admitted ${adm:-?} (want $A)"; fail=1; }
+[ "$xp" -ge "$A" ] && echo "xe_in: xe's pipeline proposed $xp (admitted ${adm:-?} hot by the stats line, $((A - H)) general): ok" || { echo "xe_in: FAIL xe's pipeline proposed $xp, admitted ${adm:-?} (want $A)"; fail=1; }
 gen=$(echo "$xst" | sed -n 's|.* mp/big/fp \([0-9]*\)/.*|\1|p')
-[ "${gen:-0}" -ge $((A - N)) ] && echo "xe_in: xe: $gen general records from the mempool: ok" || { echo "xe_in: FAIL xe: ${gen:-0} general records from the mempool (want $((A - N)))"; fail=1; }
+[ "${gen:-0}" -ge $((A - H)) ] && echo "xe_in: xe: $gen general records from the mempool: ok" || { echo "xe_in: FAIL xe: ${gen:-0} general records from the mempool (want $((A - H)))"; fail=1; }
+# the memo leg (in_send.sh step 5b): NM hot transferWithMemo, odd and even
+# calldata offsets, each receipt's memo the raw bytes' (TL_XE=3 reads it at
+# the offset admission's record carries)
+for t in xe full xe3; do
+  read -r mc mo me mb < "$W/$t/lone.memo" 2> /dev/null || { mc=0; mo=0; me=0; mb=1; }
+  if [ "$mc" = "$NM" ] && [ "$mo" -ge 1 ] && [ "$me" -ge 1 ] && [ "$mb" = 0 ]; then echo "xe_in: $t: $mc memo receipts ($mo at odd calldata offsets $(awk '$1 % 2 == 1 { print $1; exit }' "$W/$t/lone.cdo"), $me at even $(awk '$1 % 2 == 0 { print $1; exit }' "$W/$t/lone.cdo")), each memo the raw bytes': ok"
+  else echo "xe_in: FAIL $t: memo leg: $mc checked, $mo odd, $me even, $mb bad: $(head -n 2 "$W/$t/lone.memobad" 2> /dev/null | tr '\n' ' ')"; fail=1; fi
+done
 # the RPC never reports a block it cannot serve (in_send.sh's poller)
 for t in xe full; do
   read -r rc rb < "$W/$t/lone.rpc" 2> /dev/null || { rc=0; rb=0; }

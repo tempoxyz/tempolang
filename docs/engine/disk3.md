@@ -58,12 +58,25 @@ V2 datadir tool imports for disk3 too.
   version carries a wipe (`v3t_nwipe`).
 - **Seal** keeps the open slot; **drop** unlinks a slot's versions and its descendants'; **commit**
   (`v3t_commit1`, a child of the head) collapses its versions into the committed values, re-parents its
-  children to the head and drops every other subtree of the head.
+  children to the head and drops every other subtree of the head. Slot versions are collapsed, unlinked
+  and freed in one walk, the next version's entry asked for ahead and an account's storage mark written
+  once per run of its slots (TL_D3_CFUSE=0: the two walks before; xe over disk3 on the bench box, 150k
+  offered at 10 GiB, N=3: `d3s_commit1` 0.38 -> 0.20 us/tx on L).
 - **Eviction**: CLOCK over clean entries only (no version; an account no slot entry names), between
   blocks, down to TL_V3_RT_MIB (default 8192 MiB, or under a memory cgroup a sixth of its memory.max
   when less, at least 1024: 4096 at MEM_CAP=24G, read at open from /proc/self/cgroup, node/state_disk3.tl
   d3_env_mib; 1/8 accounts, 7/8 slots). The budget is soft: the hard cap
-  is 3/4 of the index cells (at least 2^20 of each kind).
+  is 3/4 of the index cells (at least 2^20 of each kind). A pass walks the over-budget kind's slab at
+  most twice (the first round clears reference marks) and walks past pinned entries: a version, the xe
+  mark, a stamp at the stager's limit (`v3t_evict_lim`), or, for an account, slot entries naming it. The
+  latest pass's pinned entries, each counted once, go on the memory line. A pass that ends over budget
+  left only pinned entries and ones referenced since, so the idle pass (`v3t_evict_idle`, d3_idle's)
+  skips while the epoch, the limit, xe's hand-backs, the versions, the entry counts and the budgets are
+  what they were after it, rather than walking both rounds again between every two blocks; a hit's
+  reference mark is not in that signature, so such an entry waits for the next commit's pass. Nothing
+  holds the block path back over budget: the table's only pinned growth is the open and sealed blocks'
+  versions, xe's marked entries and the stager's lag, which d3_idle already moves on (`d3x_advance`)
+  before a second pass, and past the hard cap a fill halts (exit 95).
 - **No first-touch faults on the block path** (`v3t_populate`, `v3t_ahead`). On 4 KiB shmem pages every
   first touch of a page is a fault that zeroes it, and a fresh slot entry touches a random page of the
   index (1 GiB of cells at the default budget) and the next page of its slab: W5's bench-box profile had
@@ -73,7 +86,11 @@ V2 datadir tool imports for disk3 too.
   MADV_POPULATE_WRITE (Linux 5.14; on an older kernel one word per page is written with its own value),
   and `v3t_ahead` keeps each slab a window ahead of its high-water mark present (64 MiB of slot entries,
   16 MiB of accounts and of each version slab; topped up when less than half a window is left), at
-  `v3t_init` and between blocks (`d3_idle`). TL_V3_RT_POP=0 turns it off (A/B). Hand smoke
+  `v3t_init` and between blocks (`d3_idle`). TL_V3_RT_POP=0 turns it off (A/B). TL_V3_RT_POP=2 (default 1,
+  until a box A/B) also populates the account and slot slabs to their budgets at the open, `v3t_pop_budget`
+  (at the default budget most of the 10 GiB: the bytes the table is evicted back to anyway), so the
+  windows are not topped up between blocks, on L, until the table outgrows its budget; the L line's
+  pop_mib= counts the MiB populated so far. Hand smoke
   (tests/node/state_disk3/nonce_bench.sh, 100k-hash ring, 40 blocks of 2,000 marks, default budget, N=3
   interleaved): the validator's minor faults during the marks 3,973 per block -> 2, execution 22.1-31.0
   -> 16.1-16.2 µs per mark (the marks read seen[new] from the store here: no side table).
@@ -726,8 +743,16 @@ table's value is the finalized one, the miss answer's rule), filled with its has
 the feeder the tuples and its done word, and the node reads a buffer only after done and before its next
 request, which takes the other buffer. The feeder's racy read of h only skips a seen entry (it is
 compared with the table's at insertion). `d3h_ring_at` answers "not ring[p]" without a keccak when the
-window the last adoption made resident covers the pointer (`d3hf_covers`), and a miss answered here
-hands its computed hashed key to the fill (`d3h_hk_of`). TL_D3H_CHECK=1 recomputes every tuple's hashes
+window the last adoption made resident covers the pointer (`d3hf_covers`; past the window it predicts the next
+index after the last one answered, else the window's end), and a miss answered here hands its computed
+hashed key to the fill (`d3h_hk_of`). A reader that knows a ring slot's index offers it (`hd_ringh` = index + 1,
+`hd_ringk` its raw slot): the fast lane's mark (node/handler_ft.tl) and xe's ring fill (xe/xe_nst_d3.tl
+`xn_ring_rd`), both T12+ only, so their indices are the T11 ring's; the index is taken as offered
+(the callers hash the slot from it) and TL_D3H_CHECK hashes it again (75, "ring hint differs"); the log
+line's "hinted" counts those answers. tests/node/state_disk3/wrap.sh ringidx reads ring slots ahead of the
+pointer with their index offered, as xe's fill does: more than a lap of a 64-slot pre-T11 ring a block,
+and across the T11 ring's wrap at 3,000,000 (`nonce_dump.py` START), alike with full mode, the canary (the
+next index offered) caught. TL_D3H_CHECK=1 recomputes every tuple's hashes
 and reads every value it inserts from the store (75 on a difference); TL_D3H_FEED=0 turns it off, 9 is
 its canary (every 7th index's hashed key off by a bit: the check mode stops); `d3hf_step` adopts a
 finished builder itself, and TL_D3H_WAIT=1 (tests, benches) adopts it at open; the log line adds "fed
@@ -736,6 +761,13 @@ on at 1 MiB with r3 and on at 32 MiB (entries inserted), alike, and the canary c
 ring, 40 blocks of 2,000 marks, N=3 interleaved, populate on in both): execution 15.9-17.2 -> 11.2-12.5 µs
 per mark; ring and seen misses answered on the hot path 80,000 -> 6,000 (the first blocks, before the
 first window), 79,024 of each inserted between blocks.
+
+**TL_D3HF_KEEP=1** (off by default): an adoption sets the referenced bit of each window entry it finds or
+inserts (`v3t_sref`), and the window counts as resident across evictions and syncs until the slot hand
+has moved half the slab's high-water mark since (CLOCK drops an entry only a lap after its bit was set;
+`v3t_stat` 12 and 13), so an adoption after an eviction probes only what is new. A wrong guess only sends
+a miss to the store. Neutral at 10 GiB, where nothing is evicted (bench box, N=3: `d3hf_step` 0.37 us/tx
+on L either way, 94% of each adoption's indices already skipped); not yet measured at 75 GiB.
 
 **Adoptions skip what the last one left resident, and warm the rest** (d3probe, 2026-11-28). A window is
 three times the last block's advance plus 1,024 indices, so each index was adopted about three times, and
@@ -915,14 +947,121 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   the 2 GiB ring was resident whole after its first lap (shared memory counts against the memory
   cgroup); the ring is 1 GiB now, resident only for the entries not taken yet and the window, and the
   "stx" line counts the bytes given back (punched=).
+- **The merge's pages read ahead** (`d3xw_*`, TL_D3X_WARM, default 1; 0 off). When a finalize forks a
+  merge the stager forks a warmer: it routes every slot of the layers the merge takes to its FS index
+  position (as v2_rewrite routes), marks them in a bitmap and reads them in index order, the order the
+  merge rewrites them, in io_uring batches of 256, at most 65,536 pages (256 MiB) ahead of the merge's own
+  read syscalls (/proc/<merge>/io syscr) and skipping pages the merge passed. It reads into its own buffer,
+  writes no shared word and holds no reader slot; it stops after the batch that sees an adoption. Mode 2
+  reads every page at once in layer order (a direct-mapped filter against repeats). Why: in the 75 GiB warm
+  phase under MEM_CAP=24G the cgroup's anon (~15 GB) and shared memory (~9 GB) leave 0.3-2 GB of page
+  cache, so each merge re-reads the ~175k pages (~700 MB) its predecessor wrote, one synchronous 4 KiB
+  pread at a time. The block path does not read them (the validator's main thread: 0 major faults, ~20 B/tx
+  read), but a slow merge makes v2m_after hold the stager (its layer bounds), entries wait in the ring and the
+  block path's seal waits for it (seal 1.5 -> 7.5 us/tx, single stalls of ~16 s). Mode 2 read each page ~4
+  times (the filter misses) and evicted the first before the merge reached them: its merges still took ~22 s,
+  57% in D state. Box A/B (m4-metal-large, EPYC 9254 at 4.15 GHz, performance governor, bloat75gf, disk3,
+  MEM_CAP=24G, CPUS=0-7, 150k offered, TXGEN_PIPES=4, TXGEN_CPUS=8-23, 90 s phases, N=3 interleaved, main at
+  3ba84243): off 44,453 / 45,790 / 44,420 cold and 43,663 / 43,708 / 42,974 warm tx/s; on 44,517 / 45,045 /
+  44,618 cold and 44,655 / 44,776 / 44,562 warm. Medians: cold +0.4%, warm +2.3% (every on run above every off
+  run). The warm phase's merges: median 6.4-6.5 s, 38-41% of samples in D state, off; 3.1 s, 6-10%, on. Device
+  reads 1,041-1,184 B/tx warm off, 701-1,503 on. xe over disk3 at the same settings is OOM-killed in the warm
+  phase on main with or without it (exit 137); the bisect points at 3847246d (admission's fast path from T14:
+  ~16% more admitted, a1b957b5 survives with 49.2k cold / 46.5k warm). Tests: tests/node/state_disk3/run.sh
+  runs the stager with merges every block at TL_D3X_WARM=1, 2 and 0, alike, each warmer printing its line
+  "state_disk3: merge read-ahead pages P batches B ms T skip S naps N".
+- **The ring resident** (TL_D3X_RING=N MiB, 64..1024, default the record budget's MiB / 16 within 512..1024:
+  640 at 10 GiB; 0: given back as above). One block's entries and the kept chain must fit in it
+  (`d3x_room` exits 95 when they cannot), so a node whose blocks carry many more transactions than the
+  box's ~30k sets it higher or a larger budget. The ring
+  wraps at N MiB of its mapping, populated whole at the open before anything forks and never given back,
+  so `d3x_reclaim` does nothing and entry writes fault no page; N MiB of shared memory stay resident. Bench
+  box (xe over disk3, 150k offered, bloat10gf, N=3 interleaved, this lane's knobs against none):
+  `d3x_build` 1.01 -> 0.20 us/tx on L, `d3x_reclaim` 0.24 -> 0.
+- **The shared index** (TL_V2_SHX, default 1; store/v2.tl `v2sx_*`): a view advance to a new generation
+  reloaded both page indexes on the validator's thread (`v2_rd_load`: every chunk page read, checked and
+  copied, ~30 ms a generation at 10 GiB). The stager loads the same chunks at its adoption and copies its
+  directory and chunk buffers into one of three banks of shared memory mapped before its fork
+  (`d3x_sx_pub` after `v2_finalize_given` and `d3x_r3_settle`); a reader moving to that generation
+  points `v2x_dir` and `v2x_cb` at the bank (`v2sx_install`) after checking every directory record (both
+  keys, page id, checksum) against the meta chain it parsed itself, and a generation with no bank loads
+  as before. A bank is rewritten only when its generation is below every pinned reader slot's but r3's
+  workers' (`d3x_sx_min`; those the stager forks read through its own index, those forked at the open
+  predate the banks): a reader pins a generation before it installs its bank, a forked child inherits
+  its parent's pointers with a slot pinned at that generation or older, pins only grow, and a bank is
+  written whole before its state word names it, so no process reads a bank being rewritten. An advance
+  an adoption asks for (`d3x_pre`, `d3x_tick`, `sd2r_begin`) waits up to 250 ms for the stager to have
+  handled the newest generation (`v2sx_view_ready`), so it takes the bank. Memory: three banks of the
+  index's size (~80 MB each at 10 GiB). Bench box (xe over disk3, 150k offered, bloat10gf, the same
+  binary with TL_V2_SHX=0 and 1, N=1 and N=2): `d3x_pre` 0.68 -> 0.53 and 0.46 us/tx on L, the indexes'
+  share of `v2_rd_load` 1.07 s -> 0.61-0.64 s a minute, with 12 of ~31 generations taken from a bank:
+  the split mempool process (TL_D3R_LAG=1) keeps its slot's pin generations behind the validator's, so
+  every bank is soon at or above it and the stager skips the rest (sxskip). Beside the index a view
+  advance pays the meta chain's parse (~28 ms at 10 GiB) and the layers' union and pins (~35 ms): see
+  the memory line's ldm_us and view_us.
+  **TL_D3R_SXOWN=1** (default 0, until a box A/B): the slot the node reserves for the split mempool
+  process at the open is pinned at the open's generation until that process makes its first state call,
+  and later at whatever generation it last moved to, so an idle mempool process holds every bank. With
+  the knob (`d3_sxown`, read at the reservation, before the stager and the mempool process fork, so
+  both see it) that process installs no bank (`v2sx_refuse`: each generation it moves to loads into its
+  own directory and buffers, as before the banks), an index it inherited from the node that is a bank's
+  is loaded again in `d3r_start` before any read (nothing in it read the store before), and the stager
+  leaves its slot out of the bank rule (`d3x_sx_min`). Its miss path checks it holds no bank
+  (`d3r_miss_ok`, exit 98). Tests (tests/node/state_disk3/run.sh sx_runs, SX_ONLY=1): with the mempool
+  process idle (no split prefetch) the banks were published for 3 of ~62 adoptions (skip=59); with the
+  knob 62 were published, none skipped, 56 installed by the validator, runs alike; busy alike too; canary
+  TL_V2SX_CAN=3 (the mempool process installs banks all the same) caught by the miss check.
 - **Memory line**: every TL_D3_MEM idle passes between blocks (default 64; 0 none) "state_disk3 mem:
-  r3 MiB s max m table MiB t budget MiB b ring MiB r freed MiB f": r3's workers' trie nodes in use
-  (r3_wstat 7, 128 bytes a unit) summed and the largest worker's, the record table's entries and its
-  budget, the stager ring's bytes not taken yet, and given back so far.
+  r3 MiB s max m table MiB t budget MiB b ring MiB r freed MiB f pinned p skipped k": r3's workers'
+  trie nodes in use (r3_wstat 7, 128 bytes a unit) summed and the largest worker's, the record table's
+  entries and its budget, the stager ring's bytes not taken yet, and given back so far, the entries the
+  latest eviction pass walked past pinned (v3t_stat 12 and 13) and the idle passes skipped (14). Then "state_disk3 L: commits= pre_us=
+  build_us= reclaim_us= c1_us= hf_us= x_us= commit_us= views= view_us= sxi= sxf= sxb= ld0_us= ldm_us= ldi_us=
+  sxpub= sxskip= hfb= hfk= hfr= minflt= majflt= pop_mib=": the validator's us so far in `d3x_pre`, `d3x_build`, `d3x_reclaim`,
+  `d3s_commit1`, `d3hf_step` and `d3_commit_to` (its idle included), its view advances and their us,
+  the shared index's installs, loads without a bank and banks refused, `v2_rd_load`'s us in its reset,
+  meta chain and indexes, the banks published and generations skipped, and the feeder's buffers adopted,
+  indices skipped as resident and entries inserted, and the validator process's minor and major page
+  faults so far (/proc/<pid>/stat fields 10 and 12, `d3x_pfld`) and the record table's MiB populated
+  (`v3t_populate`): divided by a load's included
+  transactions, each stage's us/tx on L, and over commits= its faults a block.
+- **Timings** (A0 of docs/EXEC_ENGINE.md idea 6; no behaviour change but the one below). The stager watches
+  each merge child it forks (`d3x_mwatch`, each turn of its loop and before each entry: /proc/<pid>/stat for its
+  state and CPU, /proc/<pid>/io for write_bytes, counted as the child dirties pages, final once it is a zombie) and
+  adopts a child it saw end before the next entry, timed (`d3x_adopt_pre`; `v2m_after` would adopt it at the end
+  of that entry's finalization, so the order of entries and adoptions is the same). A child that ends during a
+  finalization is still adopted there (counted as adin, untimed). With **TL_D3X_LOG=1** (default 0) the stager
+  prints one line per entry, "X n=<block> q=<entry> lag=<entries waiting> fin_us=<the entry's staging and
+  finalization, adoption included> gap_us=<since the last finalization> ad_us=<its timed adoption, 0 none>
+  w=<unix ms>", one per merge child it reaps, "X merge n=<store block> k=<layers> dur_ms=<fork to exit as seen>
+  wb=<bytes written> cpu_ms=<user + system> exact=<1: read as a zombie> w=", one per restart it settles, "X settle
+  q=<entry> wait_ms=<a merge in flight waited for; stream: the fork to the validator's hold> merge_ms=<the in-line
+  merge> k=<layers> mode=<0 merge, 1 stream> w=", and the mempool process one per pin that waited 10 ms or more,
+  "X pinwait ev=<epoch> ms= w=" (every wait's ms summed on its "rd" line as pinwait_ms=). Each line is one write;
+  the P lines' root_us gives each restart block's root.
+- **TL_D3X_SETTLE=stream** (A1; default merge). A restart under the stager forks the new workers over the pages as
+  they are, at generation G, instead of merging every layer first (`d3x_r3_settle`, 5.3-8.4 s in box runs): the
+  stager publishes G (D3X_R3G), forks, answers P = q, and takes no entry and adopts nothing until the validator
+  holds its store (D3X_R3HELD). The validator moves its view to the stager's newest (`d3x_advance`: every entry
+  before P, generation G; exit 74 with error 124 when the view is not that store), holds it (its reader slot pins
+  the layers and the pages), streams the finalized layers above the pages into r3 (`d3x_r3_layers`, store/v3_r3p.tl
+  `v3p_catchup`, as a restart without the stager does, section 4), then the entries from P (`d3s_xcatch`). A merge in
+  flight goes on beside the restart: it writes only pages no superblock names, and the workers' slots pin G. Tests:
+  the stager restart section at 1 and 2 workers and with a merge forked every block, alike to full mode; canaries
+  1 and 2 in both modes and 4 (the newest layer not streamed) caught.
+  Box A/B (docs/REAL_STATE.md, "Stager timings and the streamed settle", N=1 per cell): **it fails, and merge stays
+  the default.** The settle drops from 2.8-7.7 s to 0.05-0.39 s, but the restart block's root does not: cold-heavy
+  at 10 GiB 8,406 tx/s against merge's 9,605, restart roots 4.3-11.3 s against 4.0-9.5 s, block p99 7.1 s against
+  0.57 s. At 75 GiB with TL_D3_R3_MIB=512 it collapses (cold 442 tx/s against 2,186): the catch-up puts up to K
+  finalized layers (k = 14-49 at the restarts) into the new workers' pools, which then pass the budget at once, so
+  r3 restarts every block. A restart's root is the workers' catch-up and rewarm, not the merge; under 1 s needs r3
+  bounded without restarts (docs/engine/r3_bound.md), not a faster settle.
 - Counters: the line "stx built= kpub= fpub= cut= drains= advances= waits= bytes= stms= rec= taken=
-  xrest= xcat= unreaped= punched= padv= views= viewus= radv= radvus=" after r3's (`d3s_report`):
+  xrest= xcat= unreaped= punched= padv= views= viewus= radv= radvus= adopts= adms= admax= adin= merges= mergems=
+  mergemax= mergemb= mergecpu= settles= settlems= settlemax= gapmax=" after r3's (`d3s_report`):
   padv the views moved at a block's begin (`d3x_pre`), views and viewus every view advance and the us
-  in them (`sd2r_advance`), radv and radvus those a read made (`sd2r_begin`).
+  in them (`sd2r_advance`), radv and radvus those a read made (`sd2r_begin`). The node prints the same line, prefixed "state_disk3 ", after each
+  "state_disk3 mem" line (every 64 blocks; `d3_memline`).
 - Tests (tests/node/state_disk3/run.sh, the stager section): every G, E, R and C line alike at 1 and 4
   workers with the store's root after every commit the head's (the driver's check, after the stager
   took every block), most blocks from their keep, 48 of 48 pipelined; inline r3 runs none; merges every

@@ -137,7 +137,7 @@ var rc_freq: u64;               // 32: InsufficientFeeTokenBalance fee
 var rc_fhave: u64;              // 32: and balance
 
 // (rc_et_init's error table is parsed on first use, by rc_fail_revert.)
-@total fn rc_init() -> u64 {
+@total @once fn rc_init() -> u64 {
     if rc_inited == 1 {
         return 0;
     }
@@ -1069,7 +1069,7 @@ fn rc_open() -> u64 {
     rc_save_pn = pn;
     if rc_many == 1 {
         rc_cp = state_checkpoint();
-    } else if rcl_begin(wadd(rc_imp64(BE_NUMBER), 1)) != IF_OK {
+    } else if rcl_begin(wadd(rc_imp64(BE_NUMBER), 1)) != IfRes.Ok {
         return 1;
     }
     let env = rc_envp();
@@ -1081,7 +1081,7 @@ fn rc_open() -> u64 {
     // BLOCKHASH note; an overridden one goes in after (ro_begin)
     let nb = load64(env + BE_NUMBER);
     store64(env + BE_NUMBER, rc_base64(BE_NUMBER));
-    if exec_block_begin(env) != IF_OK {
+    if exec_block_begin(env) != IfRes.Ok {
         if rc_many == 1 {
             state_revert(rc_cp);
         } else {
@@ -1189,18 +1189,18 @@ var rc_tr: u64;
         rc_tr_begin();
     }
     let r = exec_tx(t, bufaddr(rc_from), rc_envp());
-    if r == IF_OK && rpc_sim_missed() == 1 {
+    if r == IfRes.Ok && rpc_sim_missed() == 1 {
         // a read the build does not hold (witness build): no answer
-        r = IF_UNAVAILABLE;
+        r = IfRes.Unavailable;
     }
     tr_on = 0;
     ev_trace = et;
-    if rc_tr == 1 && r == IF_OK {
+    if rc_tr == 1 && r == IfRes.Ok {
         rc_tr_done(t);
     }
     if_txquiet = rc_save_q;
     let k = RcOutcome.Na;
-    if r == IF_OK {
+    if r == IfRes.Ok {
         rc_used = if_gas_used;
         rc_refund = tz_refund;
         if tz_status == EvStatus.Ok {
@@ -1208,7 +1208,7 @@ var rc_tr: u64;
             if rc_is_create() {
                 // a create answers the deployed code
                 rc_create_addr(nonce);
-                if tp_if_account(rc_p_ka(), rc_p_bal(), rc_p_ch()) == IF_OK && tp_if_code(rc_p_ch()) == IF_OK {
+                if tp_if_account(rc_p_ka(), rc_p_bal(), rc_p_ch()) == IfRes.Ok && tp_if_code(rc_p_ch()) == IfRes.Ok {
                     rc_take_out(if_code, if_code_len);
                 }
             } else if rc_aa == 1 {
@@ -1235,7 +1235,7 @@ var rc_tr: u64;
                 }
             }
         }
-    } else if r == IF_INVALID && rc_aa == 1 {
+    } else if r == IfRes.Invalid && rc_aa == 1 {
         k = RcOutcome.Invalid;
         rc_inv = hd_inv_last;
         rc_txerr = TxErr.None;
@@ -1250,7 +1250,7 @@ var rc_tr: u64;
             rc_fee_err = 4;
             rc_fee_numbers();
         }
-    } else if r == IF_INVALID {
+    } else if r == IfRes.Invalid {
         k = RcOutcome.Invalid;
         rc_txerr = na_txerr;
         if rc_txerr == TxErr.Funds && hd_rpc_ferr != 0 {
@@ -1940,7 +1940,7 @@ var rc_allow: u64;
     hd_copy(hd_fpay(), bufaddr(rc_from), 20);
     let v = rc_tw(7);
     let bw = rc_tw(8);
-    if hd_resolve_token(t, bufaddr(rc_from), maxw) == IF_OK {
+    if hd_resolve_token(t, bufaddr(rc_from), maxw) == IfRes.Ok {
         let ft = hd_ftok();
         if hd_is_tip20(ft) == 0 {
             // get_token_balance: TIP20Token::from_address fails (a provider error)
@@ -2532,4 +2532,3 @@ fn rc_enc_data() -> u64 {
 
 unitless rc_has_gas "a 0/1 flag: the request named a gas limit";
 unitless rc_data_at.off "a byte offset, kept u64: this small accessor is inlined, and tl0c binds a literal or lone-local argument only to a parameter spelled u64 (a unit here changes the ELF)";
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

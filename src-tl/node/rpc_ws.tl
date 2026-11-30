@@ -143,7 +143,7 @@ var rw_v_rcpt: [u8; 24] = "transactionReceipts";
 var rw_m_var1: [u8; 24] = "unknown variant `";
 var rw_m_var2: [u8; 128] = "`, expected one of `newHeads`, `logs`, `newPendingTransactions`, `syncing`, `transactionReceipts` at line 1 column ";
 
-@total fn rw_init() -> u64 {
+@total @once fn rw_init() -> u64 {
     if rw_buf != 0 {
         return 0;
     }

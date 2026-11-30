@@ -668,7 +668,7 @@ fn root_settle(num: u64) -> u64 {
         return 1;
     }
     let ok = 0;
-    if state_root(bufaddr(fl_tmp)) == IF_OK && mem_eq(bufaddr(fl_tmp), imp_p_sroot_m(), 32) == 1 {
+    if state_root(bufaddr(fl_tmp)) == IfRes.Ok && mem_eq(bufaddr(fl_tmp), imp_p_sroot_m(), 32) == 1 {
         ok = 1;
     }
     imp_root_deferred = 0;
@@ -1582,7 +1582,7 @@ fn ys_child(w: u64, off: u64, cnt: u64) -> u64 {
                     let h = mem_sl(hr, len, k * 21, 21);
                     let x = mem_sl(hr, len, nt * 21 + k * HD_HX, HD_HX);
                     hd_hx_none(x);
-                    if recover_sender(wadd(t0, k), tmp20) == IF_OK {
+                    if recover_sender(wadd(t0, k), tmp20) == IfRes.Ok {
                         hd_hx_fill(wadd(t0, k), tmp20, x, 1);
                         store8(h, 0);
                         mem_copy(h + 1, tmp20, 20);
@@ -1895,6 +1895,22 @@ fn ys_worker() -> u64 {
 }
 
 // Forks the workers over the Y region; ys_n stays 0 when none start.
+// The ring's one try per process (ys_rtry 1 once made): a memfd mapping
+// (ys_ring_new), else shared anonymous memory; 0 when neither maps, and
+// later Y lines then run without workers rather than map again.
+var ys_rtry: u64;
+fn ys_ring_map() -> u64 {
+    if ys_rtry == 1 {
+        return ys_mem;
+    }
+    ys_rtry = 1;
+    ys_ring_new();
+    if ys_mem == 0 {
+        ys_mem = nd_shm(YS_RING);
+    }
+    return ys_mem;
+}
+
 fn ys_start(want: u64, ahead: u64, off: u64, cnt: u64) -> u64 {
     ys_n = 0;
     if want == 0 || pipe_every != 0 || pipe_child == 1 {
@@ -1920,11 +1936,7 @@ fn ys_start(want: u64, ahead: u64, off: u64, cnt: u64) -> u64 {
         plain = 1;
     }
     if ys_mem == 0 {
-        ys_ring_new();
-        if ys_mem == 0 {
-            ys_mem = nd_shm(YS_RING);
-        }
-        if ys_mem == 0 {
+        if ys_ring_map() == 0 {
             return 0;
         }
     } else if ys_mfd != 0 {
@@ -3231,4 +3243,3 @@ fn main() -> u64 {
     return 0;
 }
 @halts("a test or tool: bad input or a failed check stops it");
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");

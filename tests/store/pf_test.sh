@@ -16,7 +16,7 @@ T=${TMPDIR:-/tmp}/tl-store-pf.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-BASE="src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl"
+BASE="src-tl/units.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl"
 "$TLC" build0 $BASE $S/kv_rng.tl $S/pages.tl $S/drivers/pf_test.tl -o "$T/pf_test" >/dev/null || { echo "pf_test build FAILED"; exit 1; }
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 num() { printf '%s\n' "$2" | tr ' ' '\n' | sed -n "s/^$1=//p"; }

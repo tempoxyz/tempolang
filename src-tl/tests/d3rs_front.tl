@@ -222,15 +222,231 @@ fn drs_child() -> ! {
     return 0;
 }
 
+// TL_D3RS_T=2 (tests/node/state_disk3/wrap.sh codes): the child forked at
+// the first block instead sets codes as a forked reader (the private code
+// area, node/state_disk3_rd.tl d3r_set_code): three blocks of 3,000 new
+// codes each (9,000 in all, more than the area's 4,096), every one read
+// back (bk_state_code) at its block's end, then "state_disk3: rd codes
+// kept 9000"; then one block of 4,096 codes, the first read back, a "rd
+// codes full" line, and one more code, which must stop the reader (the
+// overlay full, 95). A code that reads back absent or wrong prints "rd
+// codes dropped" (exit 79); one past the full area that returns prints
+// "rd codes past full" (exit 79).
+var drs_cb: [u8; 96];              // 0 a code's hash | 32 the code (16) | 64 the account
+var drs_cm1: [u8; 48] = "state_disk3: rd codes kept ";
+var drs_cm2: [u8; 48] = "state_disk3: rd codes dropped at ";
+var drs_cm3: [u8; 48] = "state_disk3: rd codes full";
+var drs_cm4: [u8; 48] = "state_disk3: rd codes past full";
+// Code i (16 bytes: i, then a tag no other code holds).
+@span(return, 16) fn drs_code(i: u64) -> u64 {
+    let b = bufaddr(drs_cb);
+    pf_w64(b, 96, 32, i);
+    pf_w64(b, 96, 40, 0x5352414547444f43);
+    return mpt_sl(b, 96, 32, 16);
+}
+@span(return, 20) fn drs_cacct() -> u64 {
+    let b = bufaddr(drs_cb);
+    pf_zero(mpt_sl(b, 96, 64, 20), 20);
+    pf_w64(b, 96, 64, 0xc0de);
+    return mpt_sl(b, 96, 64, 20);
+}
+// 1 when code i reads back (by its hash: the area finds a code by hash
+// alone, so one it lost answers invalid).
+fn drs_code_ok(i: u64) -> u64 {
+    let c = drs_code(i);
+    let h = mpt_sl(bufaddr(drs_cb), 96, 0, 32);
+    st_keccak256(c, 16, h);
+    if bk_state_code(h) != IfRes.Ok || if_code_len != 16 || if_code == 0 {
+        return 0;
+    }
+    return 1;
+}
+fn drs_codes_bad(i: u64, m: u64) -> ! {
+    d3h_puts(m, 48);
+    put_num(i);
+    put(10);
+    flush();
+    exit(79);
+}
+fn drs_codes() -> ! {
+    st_fork_rd = 3;
+    let a = drs_cacct();
+    let n = 0;
+    let blk = 0;
+    while blk < 3 fuel 3 {
+        bk_state_begin_block(0, 0);
+        let i = 0;
+        while i < 3000 fuel 3000 {
+            let k = wadd(wmul(blk, 1000000), i);
+            if bk_state_set_code(a, drs_code(k), 16) != IfRes.Ok {
+                drs_codes_bad(k, bufaddr(drs_cm2));
+            }
+            i = i + 1;
+        }
+        i = 0;
+        while i < 3000 fuel 3000 {
+            let k2 = wadd(wmul(blk, 1000000), i);
+            if drs_code_ok(k2) == 0 {
+                drs_codes_bad(k2, bufaddr(drs_cm2));
+            }
+            n = wadd(n, 1);
+            i = i + 1;
+        }
+        bk_state_abort();
+        blk = blk + 1;
+    }
+    d3h_puts(bufaddr(drs_cm1), 48);
+    put_num(n);
+    put(10);
+    flush();
+    bk_state_begin_block(0, 0);
+    let j = 0;
+    while j < 4096 fuel 4096 {
+        if bk_state_set_code(a, drs_code(wadd(9000000, j)), 16) != IfRes.Ok {
+            drs_codes_bad(wadd(9000000, j), bufaddr(drs_cm2));
+        }
+        j = j + 1;
+    }
+    if drs_code_ok(9000000) == 0 {
+        drs_codes_bad(9000000, bufaddr(drs_cm2));
+    }
+    d3h_puts(bufaddr(drs_cm3), 48);
+    put(10);
+    flush();
+    bk_state_set_code(a, drs_code(9999999), 16);
+    if drs_code_ok(9000000) == 0 {
+        drs_codes_bad(9000000, bufaddr(drs_cm2));
+    }
+    drs_codes_bad(9999999, bufaddr(drs_cm4));
+}
+
+// TL_D3S_BKT=N (tests/node/state_disk3/wrap.sh r3): node/state_disk3_r3.tl's
+// kept-records placement (d3s_bk_place) driven N steps by a model of the kept
+// chain (keeps of 0 to R + 2 records at its top, finalizations at its
+// bottom, drops at its top, over rings of R = 1..40 records): no placed
+// record may share a ring cell with a live slot's, which a byte map of the
+// ring checks after every keep (exit 76, "r3 kept ring overlap"). Then
+// "state_disk3: r3 kept ring keeps K full F wrapped W none N" and exit 0.
+var drs_bkk: [u8; 16] = "TL_D3S_BKT=";
+var drs_bkp: [u64; 64];
+var drs_bkn: [u64; 64];
+var drs_bkm: [u8; 64];
+var drs_bkm1: [u8; 48] = "state_disk3: r3 kept ring overlap at step ";
+var drs_bkm2: [u8; 48] = "state_disk3: r3 kept ring keeps ";
+var drs_bkm3: [u8; 16] = " full ";
+var drs_bkm4: [u8; 16] = " wrapped ";
+var drs_bkm5: [u8; 16] = " none ";
+fn drs_bk_dst(steps: u64) -> ! {
+    let r = 1;
+    let nk = 0;
+    let keeps = 0;
+    let full = 0;
+    let wrapped = 0;
+    let none = 0;
+    let t = 0;
+    while t < steps && t < 10000000 fuel 10000000 {
+        if (t % 500) == 0 {
+            r = 1 + drs_rand() % 40;
+            nk = 0;
+        }
+        let cap = wmul(r, D3S_BKE);
+        let op = drs_rand() % 8;
+        if op < 5 && nk < 64 {
+            let e = 0;
+            let b0 = 0;
+            if nk > 0 {
+                e = wadd(drs_bkp[nk - 1], drs_bkn[nk - 1]);
+                b0 = drs_bkp[0];
+            }
+            let bytes = wmul(drs_rand() % (r + 3), D3S_BKE);
+            let pos = d3s_bk_place(e, b0, cap, bytes);
+            drs_bkp[nk] = e;
+            drs_bkn[nk] = 0;
+            if pos == D3S_NOPOS {
+                if bytes > 0 {
+                    none = wadd(none, 1);
+                }
+            } else {
+                drs_bkp[nk] = pos;
+                drs_bkn[nk] = bytes;
+                if pos != e {
+                    wrapped = wadd(wrapped, 1);
+                }
+                if wsub(wadd(pos, bytes), b0) == cap {
+                    full = wadd(full, 1);
+                }
+            }
+            nk = nk + 1;
+            keeps = wadd(keeps, 1);
+            // the ring's cells: each live record in one
+            let c = 0;
+            while c < 64 fuel 64 {
+                drs_bkm[c] = 0;
+                c = c + 1;
+            }
+            let k = 0;
+            while k < nk && k < 64 fuel 64 {
+                let j = 0;
+                let m = drs_bkn[k] / D3S_BKE;
+                while j < m && j < 64 fuel 64 {
+                    let cell = wadd(drs_bkp[k] / D3S_BKE, j) % r;
+                    if cell >= 64 || drs_bkm[cell] != 0 {
+                        d3h_puts(bufaddr(drs_bkm1), 48);
+                        put_num(t);
+                        put(10);
+                        flush();
+                        exit(76);
+                    }
+                    drs_bkm[cell] = 1;
+                    j = j + 1;
+                }
+                k = k + 1;
+            }
+        } else if op < 7 && nk > 0 {
+            // the bottom slot finalized
+            let i = 1;
+            while i < nk && i < 64 fuel 64 {
+                drs_bkp[i - 1] = drs_bkp[i];
+                drs_bkn[i - 1] = drs_bkn[i];
+                i = i + 1;
+            }
+            nk = nk - 1;
+        } else if nk > 0 {
+            // the top slot dropped (another fork's)
+            nk = nk - 1;
+        }
+        t = t + 1;
+    }
+    d3h_puts(bufaddr(drs_bkm2), 48);
+    put_num(keeps);
+    d3h_puts(bufaddr(drs_bkm3), 16);
+    put_num(full);
+    d3h_puts(bufaddr(drs_bkm4), 16);
+    put_num(wrapped);
+    d3h_puts(bufaddr(drs_bkm5), 16);
+    put_num(none);
+    put(10);
+    flush();
+    exit(0);
+}
+
 // At every block (the front's state_begin_block): the child forked once.
 fn drs_tick() -> u64 {
     if drs_ready == 0 {
         drs_ready = 1;
+        let bkt = d3_env_num(bufaddr(drs_bkk), 11, 0, 0);
+        if bkt > 0 {
+            drs_bk_dst(bkt);
+        }
         drs_on = d3_env_num(bufaddr(drs_k), 10, 0, 0);
-        if drs_on == 1 && st_fork_rd == 1 {
+        if (drs_on == 1 || drs_on == 2) && st_fork_rd == 1 {
+            let mode = drs_on;
             flush();
             let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
             if pid == 0 {
+                if mode == 2 {
+                    drs_codes();
+                }
                 drs_child();
             }
             drs_on = 2;

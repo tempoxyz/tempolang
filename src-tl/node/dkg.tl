@@ -8,7 +8,7 @@
 //
 // API: dkg_boundary_check(number, epoch_len, extra, extra_len) -> 0 ok,
 // 1 reject (dkg_reason says why), 2 unavailable (a state read answered
-// IF_UNAVAILABLE, or a cap below was hit: dkg_cap). The caller checks the
+// IfRes.Unavailable, or a cap below was hit: dkg_cap). The caller checks the
 // fork (T15) and calls it before the block's transactions, while
 // state_sload still reads the parent state. It passes (0) when
 // (number + 1) % epoch_len != 0, when ValidatorConfigV2 is not initialized
@@ -53,7 +53,7 @@
 // slots are read (the Rust record read also loads +1, +4 and +5, whose
 // values the check does not use).
 //
-// Needs: state_sload and IF_OK (node/iface.tl), keccak256, crypto/sha512.tl
+// Needs: state_sload and IfRes.Ok (node/iface.tl), keccak256, crypto/sha512.tl
 // and crypto/ed25519.tl (ed_setup, ed_decode, point slot ED_PA), the
 // BLS12-381 files (bls_init, curve_init, fp_zero_raw, fp_push_hex,
 // g2_decompress, ct_g2_from_affine, g2_in_subgroup; fe slots 13280..13291
@@ -212,7 +212,7 @@ var dkg_set_at: u64;     // dkg_set: offset of the first key
 // exec/tempo.tl's tp_if_sload: the node state interface's state_sload,
 // @trusted while the state backends are @legacy.
 @span(s32, 32, out32, 32) fn dkg_sload(s32: u64, out32: u64) -> u64 {
-    if tp_if_sload(bufaddr(dkg_a), s32, out32) != IF_OK {
+    if tp_if_sload(bufaddr(dkg_a), s32, out32) != IfRes.Ok {
         return DkgRes.Unavailable;
     }
     return 0;
@@ -961,7 +961,7 @@ fn dkg_rawload(d: u64, a: u64) -> u64 {
 // dkg_fee_recipient(number, pk32, out20): 0 with the fee recipient at
 // out20, DKG_NONE when V2 is not initialized at the parent or pk32 has no
 // record, DkgRes.Reject (dkg_reason DkgWhy.State) for storage the Rust read
-// refuses, DkgRes.Unavailable when a read answered IF_UNAVAILABLE or a string
+// refuses, DkgRes.Unavailable when a read answered IfRes.Unavailable or a string
 // is past DKG_STRCAP. Reads only state_sload (no BLS or ed25519 setup).
 
 const DKG_NONE = 3;
@@ -1080,4 +1080,3 @@ var dkg_mk: [u8; 64];            // pk32 || pad(3): pubkey_to_index's key preima
     }
     return 0;
 }
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

@@ -748,8 +748,7 @@ fn pf_status_in() -> u64 {
         pf_other(dp_id);
         c = c + 1;
     }
-    // the old loop's fuel ran out
-    rt_fatal(70);
+    // 64 messages and no Status: the caller drops the peer
     return 1;
 }
 
@@ -1073,8 +1072,8 @@ fn pf_header(p: u64, e: u64, out: u64) -> u64 {
 }
 
 var pf_th: [u8; 32];
-// The tip's number, from its header: 0, 1 (no reply: drop the peer) or 2
-// (the peer does not hold it yet).
+// The tip's number, from its header: 0, 1 (no reply or a number of 2^64 -
+// 1: drop the peer) or 2 (the peer does not hold it yet).
 fn pf_tip_number() -> u64 {
     pf_tip_asked = 1;
     if pf_get_headers(1, 0, 1) != 0 {
@@ -1083,7 +1082,7 @@ fn pf_tip_number() -> u64 {
     if pf_mp >= pf_me {
         return 2;
     }
-    if pf_header(pf_mp, pf_me, bufaddr(pf_th)) != 0 || pf_eq(bufaddr(pf_th), bufaddr(pf_tip)) == 0 {
+    if pf_header(pf_mp, pf_me, bufaddr(pf_th)) != 0 || pf_eq(bufaddr(pf_th), bufaddr(pf_tip)) == 0 || pf_hnum == U64_ALL {
         return 1;
     }
     pf_tip_num = pf_hnum;
@@ -1092,11 +1091,12 @@ fn pf_tip_number() -> u64 {
 
 // One batch from pf_next up to the tip: 0, or why it failed.
 fn pf_batch_run() -> u64 {
-    let bt = pf_batch;
-    let d = pf_sub(pf_inc(pf_tip_num), pf_next);
-    let want = bt;
-    if d < bt {
-        want = d;
+    let want = pf_batch;
+    if pf_tip_num < pf_next {
+        return 23;
+    }
+    if pf_tip_num - pf_next < want {
+        want = pf_tip_num - pf_next + 1;
     }
     if want > PF_BMAX {
         // pf_batch is at most PF_BMAX

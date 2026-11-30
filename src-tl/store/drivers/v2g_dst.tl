@@ -2,7 +2,7 @@
 // v2_finalize_given, v2_keep_given; store/v2_merge.tl's export and import)
 // against a model rooted from scratch by store/mpt_mem.tl (tests/store/v2g.sh).
 //
-//   v2g_dst SEED BASE BLOCKS BUCKET PATH SRC R RESTART CANARY [BENCH BOPS NOREC PINNED]
+//   v2g_dst SEED BASE BLOCKS BUCKET PATH SRC R RESTART CANARY [BENCH BOPS NOREC PINNED NODEF]
 //
 // A datadir v2 (a file at PATH, or the simulated device when PATH is 0) grows
 // BASE blocks of random contents through v2's own roots, then switches to
@@ -813,10 +813,11 @@ fn main() -> u64 {
     if g_pinned == 1 {
         g_norec = 1;
     }
-    if g_bench == 0 {
+    if g_bench == 0 && g_arg(14, 0) == 0 {
         // every given-roots merge checks the bucket records it would take
-        // (store/v2_root.tl's self-check); BENCH keeps the node's default
-        // (every TL_V2_RECHECK-th merge, 16)
+        // (store/v2_root.tl's self-check); BENCH, or NODEF 1 (the 14th
+        // argument), keeps the node's default (every TL_V2_RECHECK-th merge,
+        // 16, and a sample of the buckets in the merges between)
         v2g_selfcheck = 1;
     }
     g_bops = g_arg(11, 400);

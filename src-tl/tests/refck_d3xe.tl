@@ -97,9 +97,15 @@
 
 // What node/state_disk3.tl needs that this build does not link
 // (tests/node/state_disk/build.sh's stubs, as refck_pipe_d3.tl).
-const IF_OK = 0;
-const IF_UNAVAILABLE = 1;
-const IF_INVALID = 2;
+// The node/iface.tl seam's results (a state backend, the precompile
+// dispatch): node/iface.tl declares them, and a program that links a
+// stub in its place declares the same enum.
+enum IfRes {
+    Ok,
+    Unavailable,
+    Invalid,
+    NotPrecompile,
+}
 var if_nonce: u64;
 var if_rec: u64;
 var if_code: u64;
@@ -870,7 +876,7 @@ var xsk_mk: [u64; 12];
     while kind <= XsKind.Acc fuel 4 {
         let r = xc_fill(o, kid, kind, bufaddr(xsk_got));
         xsk_fexp(xsk_tst[a], kind, bufaddr(xsk_exp));
-        if r != IF_OK || xsk_eq(bufaddr(xsk_got), bufaddr(xsk_exp)) == 0 {
+        if r != IfRes.Ok || xsk_eq(bufaddr(xsk_got), bufaddr(xsk_exp)) == 0 {
             xsk_fail(ph, bufaddr(xsk_m_fill), 100 + 10 * a + kind);
         }
         kind = XsKind(kind + 1);
@@ -889,7 +895,7 @@ var xsk_mk: [u64; 12];
     let o = xs_own(41);
     let r = xc_fill(o, kid, XsKind.Slot, bufaddr(xsk_got));
     xsk_word(bufaddr(xsk_exp), xsk_tsv[k]);
-    if r != IF_OK || xsk_eq(bufaddr(xsk_got), bufaddr(xsk_exp)) == 0 {
+    if r != IfRes.Ok || xsk_eq(bufaddr(xsk_got), bufaddr(xsk_exp)) == 0 {
         xsk_fail(ph, bufaddr(xsk_m_fill), 200 + k);
     }
     xsk_held[kid] = 1;
@@ -1101,7 +1107,7 @@ var xsk_mk: [u64; 12];
     if s == 2 && xsk_en > 0 {
         d3_r3_range(xsk_eoff, xsk_en);
     }
-    if xc_block(xs_own(44), xsk_eoff, xsk_en) != IF_OK {
+    if xc_block(xs_own(44), xsk_eoff, xsk_en) != IfRes.Ok {
         xsk_fail(ph, bufaddr(xsk_m_xcb), xsk_eoff);
     }
     return 0;
@@ -1402,7 +1408,7 @@ var xsk_pp: [u64; 16];
         o2 = wadd(o2, 1);
         n2 = n2 - 1;
     }
-    if xc_undo(xs_own(46), o2, n2) != IF_OK {
+    if xc_undo(xs_own(46), o2, n2) != IfRes.Ok {
         xsk_fail(ph, bufaddr(xsk_m_xcu), off);
     }
     return 0;
@@ -1470,7 +1476,7 @@ var xsk_pp: [u64; 16];
             ph = XP_REDO;
         }
         let y = xsk_child(xsk_pos, o - u - 1);
-        if xc_block(xs_own(47), xsk_boff[y], xsk_bnn[y]) != IF_OK {
+        if xc_block(xs_own(47), xsk_boff[y], xsk_bnn[y]) != IfRes.Ok {
             xsk_fail(ph, bufaddr(xsk_m_xcb), y);
         }
         xsk_ref_do(o);
@@ -2187,4 +2193,4 @@ fn main() -> u64 {
     }
     return 0;
 }
-@kinds("a test or tool driver: compares its IF_, XP_ kinds as numbers");
+@kinds("a test or tool driver: compares its XP_ kinds as numbers");

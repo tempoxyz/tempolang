@@ -957,3 +957,54 @@ mem0 < tests/safety/ok_mem_rules.tl => tests/safety/ok_mem_rules.mem
 check0 < tests/safety/ok_mem_rules.tl => tests/safety/ok_mem_rules.report
 !1 mem0 < tests/safety/reject_mem_regrow.tl => tests/safety/reject_mem_regrow.mem
 !1 check0 < tests/safety/reject_mem_regrow.tl => tests/safety/reject_mem_regrow.report
+# Every load and store (docs/ARCHITECTURE.md, tl0): the instruction counts
+# of a spin loop and of repeated stores to one word; a lower count means a
+# memory access was merged or dropped.
+build0 < tests/safety/ok_mem_every_access.tl
+check0 < tests/safety/ok_mem_every_access.tl => tests/safety/ok_mem_every_access.report
+build0 insns < tests/safety/ok_mem_every_access.tl => tests/safety/ok_mem_every_access.insns
+# Phase 3's default-on rules (a fork whose parent returns leaves the rest
+# of the block to the child; a local with several assignments counts at
+# their largest form; a mapping unmapped in its own block counts once):
+# a finite bound under main's budget that runs; 212 when a return can
+# leave the mapping mapped.
+build0 < tests/safety/ok_mem_phase3.tl
+mem0 < tests/safety/ok_mem_phase3.tl => tests/safety/ok_mem_phase3.mem
+check0 < tests/safety/ok_mem_phase3.tl => tests/safety/ok_mem_phase3.report
+!1 mem0 < tests/safety/reject_mem_transient.tl => tests/safety/reject_mem_transient.mem
+!1 check0 < tests/safety/reject_mem_transient.tl => tests/safety/reject_mem_transient.report
+# @mem_fill on a global array (its bytes out of the data segment, its
+# resident form in), and the or-zero first-use statement ("if g == 0 { g =
+# W(N); }" with W 0 when its mapping fails: once), 212 when the block holds
+# another mapping.
+build0 < tests/safety/ok_mem_fill_array.tl
+mem0 < tests/safety/ok_mem_fill_array.tl => tests/safety/ok_mem_fill_array.mem
+check0 < tests/safety/ok_mem_fill_array.tl => tests/safety/ok_mem_fill_array.report
+build0 < tests/safety/ok_mem_orzero.tl
+mem0 < tests/safety/ok_mem_orzero.tl => tests/safety/ok_mem_orzero.mem
+check0 < tests/safety/ok_mem_orzero.tl => tests/safety/ok_mem_orzero.report
+!1 mem0 < tests/safety/reject_mem_orzero.tl => tests/safety/reject_mem_orzero.mem
+!1 check0 < tests/safety/reject_mem_orzero.tl => tests/safety/reject_mem_orzero.report
+# The process tree (tl0c/mem.tl mm_tree): "mem tree" lines, the parent and
+# each forked child's count times its private pages, MAP_SHARED counted
+# once (ok_mem_tree: finite), and what leaves it without a bound
+# (ok_mem_tree_why: a child block that leaves, a fork with no child block,
+# a count with no bound). Exclusive paths: an if/else, a fallback chain and
+# an attempt unmapped before its fallback count their larger path
+# (ok_mem_paths); a leaking attempt and a short unmapping do not (212).
+build0 < tests/safety/ok_mem_tree.tl
+mem0 < tests/safety/ok_mem_tree.tl => tests/safety/ok_mem_tree.mem
+check0 < tests/safety/ok_mem_tree.tl => tests/safety/ok_mem_tree.report
+build0 < tests/safety/ok_mem_tree_why.tl
+mem0 < tests/safety/ok_mem_tree_why.tl => tests/safety/ok_mem_tree_why.mem
+check0 < tests/safety/ok_mem_tree_why.tl => tests/safety/ok_mem_tree_why.report
+# A claimed global array in the tree: the parent and each child count it
+# at its resident form, not its size (ok_mem_tree_fill).
+build0 < tests/safety/ok_mem_tree_fill.tl
+mem0 < tests/safety/ok_mem_tree_fill.tl => tests/safety/ok_mem_tree_fill.mem
+check0 < tests/safety/ok_mem_tree_fill.tl => tests/safety/ok_mem_tree_fill.report
+build0 < tests/safety/ok_mem_paths.tl
+mem0 < tests/safety/ok_mem_paths.tl => tests/safety/ok_mem_paths.mem
+check0 < tests/safety/ok_mem_paths.tl => tests/safety/ok_mem_paths.report
+!1 mem0 < tests/safety/reject_mem_paths.tl => tests/safety/reject_mem_paths.mem
+!1 check0 < tests/safety/reject_mem_paths.tl => tests/safety/reject_mem_paths.report

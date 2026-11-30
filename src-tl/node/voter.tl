@@ -465,7 +465,7 @@ var vt_dec_seq: u64;               // vt_decode calls
 // (tests/node/mempool).
 fn vt_root_put(k: u64, s: u64) -> u64 {
     if s >= MP_N {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     enc_init();
     enc_u64(k);
@@ -840,7 +840,7 @@ fn vt_vs_start() -> u64 {
             return 0;
         }
     }
-    if load64(j + 24) != IF_OK {
+    if load64(j + 24) != IfRes.Ok {
         return 0;
     }
     mem_copy(out20, mem_sl(j, VS_JOB, 32, 20), 20);
@@ -1187,7 +1187,7 @@ fn vt_mp_hints(hdr: u64) -> u64 {
                 if s < MP_N {
                     rs = rcw_state(s);
                 }
-                if rs == 1 && mem_ld64(rcw_job(rcw_rp), VT_RW_W, 3) == IF_OK {
+                if rs == 1 && mem_ld64(rcw_job(rcw_rp), VT_RW_W, 3) == IfRes.Ok {
                     vtx_hint_flag(k, 0);
                     rlp_copy(vtx_hint_from(k), mem_sl(rcw_job(rcw_rp), RCW_SZ, 32, 20), 20);
                     got = wadd(got, 1);
@@ -1332,7 +1332,7 @@ fn vt_rw_workers() -> u64 {
     if mem_ld64(j, VT_RW_W, 1) != p1 {
         return 0;
     }
-    if mem_ld64(j, VT_RW_W, 3) != IF_OK {
+    if mem_ld64(j, VT_RW_W, 3) != IfRes.Ok {
         return 2;
     }
     rlp_copy(out20, mem_sl(j, RCW_SZ, 32, 20), 20);
@@ -1509,7 +1509,7 @@ fn vt_rw_workers() -> u64 {
                 srq_disarm();
                 if qok == 1 && srq_n > pos {
                     vt_rw_qk[pos % 256] = ki;
-                } else if s == IF_OK {
+                } else if s == IfRes.Ok {
                     vtx_hint_flag(ki, 0);
                     got = wadd(got, 1);
                 }
@@ -1748,7 +1748,7 @@ fn vt_settle(site: VtSite) -> u64 {
         vt_rx_save(bufaddr(vt_ds_d), vt_ds_reached);
         let t1 = imp_now_us();
         vt_ds_rx = wsub(t1, t0);
-        if ovl_seal(bufaddr(vt_ds_d)) != IF_OK {
+        if ovl_seal(bufaddr(vt_ds_d)) != IfRes.Ok {
             vt_n_dsfail = wadd(vt_n_dsfail, 1);
         }
         vt_ds_sl = wsub(imp_now_us(), t1);
@@ -1789,7 +1789,7 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
             op = ovl_open(bufaddr(vt_tip));
         }
         q = vt_nv(3, q);
-        if op == IF_OK && vt_parent_at(k) == 0 {
+        if op == IfRes.Ok && vt_parent_at(k) == 0 {
             ov = 1;
             vt_n_cached = wadd(vt_n_cached, k);
         } else {
@@ -1843,7 +1843,7 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
             vt_rx_save(bufaddr(vt_dig) + c * 32, imp_exec_reached);
             q2 = vt_nv(14, q2);
             if ov == 1 {
-                if ovl_seal(vt_dg(c)) == IF_OK {
+                if ovl_seal(vt_dg(c)) == IfRes.Ok {
                     q2 = vt_nv(15, q2);
                     ovl_open(vt_dg(c));
                     vt_nv(16, q2);
@@ -2084,7 +2084,7 @@ var vt_n_rxhit: u64;
 // IMP_MAX_TX, u <= IMP_KEPT_CAP: 2 * IMP_KEPT_REC + IMP_KEPT_CAP + 8),
 // mapped once (its pages are touched only as used).
 const VT_RXCAP = 71303176;
-@trusted("vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init and vt_rx_save, to nd_mmap(VT_RXCAP) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e]") @span(return, k) fn vtx_rxm(e: u64, off: u64, k: u64) -> u64 {
+@trusted("vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init, to nd_mmap(VT_RXCAP) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e]") @span(return, k) fn vtx_rxm(e: u64, off: u64, k: u64) -> u64 {
     if e >= VT_RXN || vt_rx_mem[e] == 0 || off > vt_rx_cap[e] || k > vt_rx_cap[e] - off { rt_fatal(70); return 0; }
     return vt_rx_mem[e] + off;
 }
@@ -2111,12 +2111,7 @@ fn vt_rx_save(d32: u64, reached: u64) -> u64 {
     }
     vt_rx_ok[e] = 0;
     if VT_RXCAP > vt_rx_cap[e] {
-        let m = nd_mmap(VT_RXCAP);
-        if m == 0 {
-            return 0;
-        }
-        vt_rx_mem[e] = m;
-        vt_rx_cap[e] = VT_RXCAP;
+        return 0;           // never: vt_init maps every entry at VT_RXCAP
     }
     let k = n * 32;
     vt_copy(vtx_rxm(e, 0, k), imp_senders_m(), IMP_KEPT_REC, k);
@@ -2251,7 +2246,7 @@ var vt_rxh: [u8; 24];
             // on the committed state: kept again when it had no overlay
             // (none was free), else executed for its receipts only
             state_abort();
-            if ovl_open(bufaddr(vt_tip)) != IF_OK {
+            if ovl_open(bufaddr(vt_tip)) != IfRes.Ok {
                 e = ImpErr.UnavCap;
             } else {
                 e = vt_parent_at(0);
@@ -2260,12 +2255,12 @@ var vt_rxh: [u8; 24];
                 e = vt_apply(c, 0);
                 vt_n_rx = wadd(vt_n_rx, 1);
             }
-            if e == 0 && ovl_has(d) == 0 && ovl_seal(d) != IF_OK {
+            if e == 0 && ovl_has(d) == 0 && ovl_seal(d) != IfRes.Ok {
                 e = ImpErr.UnavCap;
             }
             state_abort();
         }
-        if e == 0 && ovl_commit(d) != IF_OK {
+        if e == 0 && ovl_commit(d) != IfRes.Ok {
             e = ImpErr.UnavCap;
         }
         if e != 0 {
@@ -2370,4 +2365,3 @@ var vt_rxh: [u8; 24];
 
 unitless vt_ts "the address of a 16-byte struct timespec for clock_gettime(2), not a timestamp";
 unitless vtx_rxm.off "a byte offset in a saved receipt block, kept u64: callers pass 0 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

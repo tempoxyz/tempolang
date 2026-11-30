@@ -74,9 +74,15 @@
 // ..."; on a difference "refck_state: <mode> differs: ..." and the trail,
 // exit 1.
 
-const IF_OK = 0;
-const IF_UNAVAILABLE = 1;
-const IF_INVALID = 2;
+// The node/iface.tl seam's results (a state backend, the precompile
+// dispatch): node/iface.tl declares them, and a program that links a
+// stub in its place declares the same enum.
+enum IfRes {
+    Ok,
+    Unavailable,
+    Invalid,
+    NotPrecompile,
+}
 var if_nonce: u64;
 var if_rec: u64;
 var if_code: u64;
@@ -367,8 +373,8 @@ var rk_m_ops: [u8; 64] = "sstore|set_account|set_code|set_cc|destroy|checkpoint|
 }
 
 @trusted("refinement checker: test-only driver code") fn rk_ok(rc: u64, what: u64) -> u64 {
-    if rc != IF_OK {
-        rk_fail(what, 999, 999, rc, IF_OK, 0);
+    if rc != IfRes.Ok {
+        rk_fail(what, 999, 999, rc, IfRes.Ok, 0);
     }
     return 0;
 }
@@ -638,8 +644,8 @@ var rk_m_ops: [u8; 64] = "sstore|set_account|set_code|set_cc|destroy|checkpoint|
             rk_fail(7, ai, 999, 1, 0, 0);
         }
         let rc = state_code(s + 32);
-        if rc != IF_OK {
-            rk_fail(7, ai, 999, rc, IF_OK, 0);
+        if rc != IfRes.Ok {
+            rk_fail(7, ai, 999, rc, IfRes.Ok, 0);
         }
         if if_code_len != rs_code_n {
             rk_fail(7, ai, 999, if_code_len, rs_code_n, 0);
@@ -1485,4 +1491,4 @@ var rk_envp: [u8; 24] = "/proc/self/environ";
     flush();
     return rc;
 }
-@kinds("a test or tool driver: compares its IF_, RK_ kinds as numbers");
+@kinds("a test or tool driver: compares its RK_ kinds as numbers");

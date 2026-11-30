@@ -59,7 +59,7 @@ for f in $D/*.txt; do
   printf '%s\n' "$n" > "$TD/name"
   # Keep subprocess exits visible: a pipeline would hide an sd crash behind
   # the comparator's exit status. A truncated dump must not count as parity.
-  "$TD/sd" run < "$f" > "$TD/actual"
+  "$TD/sd" run < "$f" > "$TD/actual" || { sdrc=$?; echo "pcvec: $n: the statedump exited $sdrc" >&2; exit 1; }
   grep '^case ' "$f" > "$TD/labels"
   grep '^case ' "$TD/actual" > "$TD/actual-labels"
   grep '^case ' "$D/$n.ref" > "$TD/ref-labels"

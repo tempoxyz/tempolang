@@ -791,8 +791,10 @@ fn snap_write(epoch_len: Len) -> u64 {
 }
 
 // Opens sn_lpath and takes its size (sn_lsize): the fd, or a negative
-// errno when it cannot be opened (prints read_fail).
-var sn_lsize: u64;
+// errno when it cannot be opened (prints read_fail). The size is the
+// memory bound's "snapshot" input: where the file cannot be mapped,
+// sn_map_ro reads it into an anonymous mapping of that size.
+@mem_input("snapshot") var sn_lsize: u64;
 var sn_lgot: u64;
 var sn_lmapped: u64;   // sn_map_ro mapped the file (munmap size) instead of reading it
 fn sn_lopen() -> u64 {
@@ -846,7 +848,15 @@ fn sn_lopen() -> u64 {
     return o;
 }
 
+// snap_load's first call (1 once it ran): a snapshot loads into the
+// empty state once per process, so the second U line fails (exit 9)
+// instead of mapping and loading over the state loaded
+var sn_lonce: u64;
 fn snap_load() -> u64 {
+    if sn_lonce == 1 {
+        return 1;
+    }
+    sn_lonce = 1;
     sn_init();
     sf_init();
     let t0 = fol_now_us();

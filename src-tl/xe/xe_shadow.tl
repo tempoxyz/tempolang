@@ -68,7 +68,7 @@ fn xe_sh_pre(k: u64) -> u64 {
     if mt != 20 {
         xe_sh_fail(k, 13, mt, 20);
     }
-    if tp_bat_flush() != IF_OK {
+    if tp_bat_flush() != IfRes.Ok {
         xe_pass1(1);
         return XE_PASS;
     }
@@ -109,8 +109,8 @@ fn xe_sh_post(k: u64, s: u64) -> u64 {
     xe_sh_k = 0;
     let r = xe_rec(0);
     let gas = load64(xe_resc(0)) >> 8;
-    if s != IF_OK || if_success != 1 {
-        xe_sh_fail(k, 1, s, IF_OK);
+    if s != IfRes.Ok || if_success != 1 {
+        xe_sh_fail(k, 1, s, IfRes.Ok);
     }
     if if_gas_used != gas {
         xe_sh_fail(k, 2, if_gas_used, gas);
@@ -134,7 +134,7 @@ fn xe_sh_post(k: u64, s: u64) -> u64 {
     if hd_eqs(xe_sh_rtail() + 11, b + 11, 256) == 0 {
         xe_sh_fail(k, 5, 0, 0);
     }
-    if tp_bat_flush() != IF_OK {
+    if tp_bat_flush() != IfRes.Ok {
         xe_sh_fail(k, 6, 0, 0);
     }
     let w = mem_sl(xe_sbm(), XE_SB, XB_V, 32);
@@ -201,4 +201,3 @@ fn xe_sh_summary() -> u64 {
     }
     return 0;
 }
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

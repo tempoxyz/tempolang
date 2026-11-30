@@ -124,11 +124,13 @@ var xgg_k22: [u8; 8] = "fhx";
 @span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     let nv = vd_n;
     if nv > 1 {
+        pr_cls_skip = 0;             // peers' blocks' verification takes the classified senders (node/voter.tl)
         if xpp_multi_on() == 0 {
             return vt_node_propose(parent, view, ts_ms, out);
         }
         xgg_nospec_multi(nv);
     } else {
+        pr_cls_skip = 1;             // xe takes senders only: no classification (node/propose.tl pr_cls_skip)
         xgg_nospec(nv);
     }
     xgg_full_init();
@@ -183,4 +185,52 @@ var xgg_k22: [u8; 8] = "fhx";
     xn_lreads();                    // store reads on L over disk3 (src-tl/xe/xe_nst_d3.tl)
     put(10);
     return 1;
+}
+
+// Startup (node/val_glue.tl node_start calls it first, before any fork):
+// xe's first-use buffers made now instead of at the block path's first call
+// into each accessor. Each accessor only maps (nd_mmap: MAP_PRIVATE |
+// MAP_NORESERVE, untouched until xe writes it) or takes a few KiB of the
+// arena (nd_alloc), so no page is touched that a run would not touch; a
+// process forked after this inherits the untouched private mapping, which
+// holds what a fresh mapping of its own held (zeroes). xpp_init also hashes
+// two one-byte constants into its 32-byte roots, and xo_jit_init writes
+// its one page of constant code (read+exec after: the front workers and
+// admission, forked after this, run the same bytes from it). Not here:
+// xsv_init (with TL_XE=4 its slabs are MAP_SHARED, which every worker
+// forked after this would then share, and it fills a 1 MiB free list),
+// x4_start (it forks the sealer process at the first hot segment).
+@init fn xe_warm() -> u64 {
+    xe_mm();
+    xe_recm();
+    xe_tsm();
+    xe_gm();
+    xe_kam();
+    xe_wsm();
+    xe_rtm();
+    xe_rt2m();
+    xe_bltm();
+    xe_sbm();
+    xe_shb();
+    xi_tabm();
+    xi_accm();
+    xi_tokm();
+    xi_fixm();
+    xi_okp(0);
+    x3_accm();
+    x3_tsm();
+    x3_rmm();
+    x3_rsm();
+    x3_hdm();
+    x3_hlm();
+    x3_dlm();
+    x3_sbm();
+    x3_resm();
+    x3_tmpm();
+    x3_stpb(0);
+    x3_stsl(0);
+    x3_mkm();
+    xpp_init();
+    xo_jit_init();
+    return 0;
 }

@@ -82,7 +82,7 @@ var ro_saved: u64;
 var ro_blob_save: u64;
 var ro_blobw_save: [u8; 32];    // ev_blobfee
 
-@total fn ro_init() -> u64 {
+@total @once fn ro_init() -> u64 {
     if ro_inited == 1 {
         return 0;
     }
@@ -660,7 +660,7 @@ fn ro_apply() -> u64 {
             }
         } else if (f & RO_STATE) != 0 && mem_eq(ch, ro_eh, 32) == 0 {
             // the destroy below drops the code: keep it
-            if tp_if_code(ch) == IF_OK {
+            if tp_if_code(ch) == IfRes.Ok {
                 cn = if_code_len;
                 if cn != 0 {
                     c = tp_ifcode(cn);
@@ -1030,4 +1030,3 @@ fn ro_end() -> u64 {
 
 unitless ro_has_time "a 0/1 flag: the block override set a timestamp";
 unitless ro_err_len "writes the serde 'invalid length' error and returns its status, not a length";
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

@@ -984,7 +984,8 @@ A program is several files concatenated in order (no imports), each followed
 by the separator byte 0x1c; `priv` before an item (fn, var, const, struct)
 keeps its name private to its file. Intrinsic names (the syscalls, the arena,
 `mulhi`, `adc`, `sbb`, `carry`, `rotl`, `rotr`, `not`, `bswap`,
-`prefetch`, ...) are reserved: `bswap(x)` is one bswap instruction and
+`prefetch`, `mfence`, `pause`, `rdtsc`, `load32`, `store32`, `sfence`,
+`store64_nt`, ...) are reserved: `bswap(x)` is one bswap instruction and
 `prefetch(a)` one prefetcht0 of a's line (a hint, so any address; it
 returns 0); `calldepth()` the call depth; `vcopy(d, s, n)`, `vzero(d, n)`,
 `viszero(a, n)` and `veq(a, b, n)`, n a number or const in 16..256, copy
@@ -1029,6 +1030,74 @@ reaches a global, and its `@insns` budget, depends only on the globals of
 its size class or smaller, not on the large arrays other files of the
 program declare, and the small ones must end below 2 GiB less 64 KiB (error
 45 otherwise). `tests/tl0/layout_*.tl` pin it.
+
+`mfence()`, `pause()` and `rdtsc()` are the shared-memory instructions inline:
+`mfence` (no later load passes an earlier store: the one reordering x86's
+TSO allows) and `pause` (a spin-wait hint) each return 0, and `rdtsc()` is
+`lfence; rdtsc` with rdx shifted into rax (the time-stamp counter, at its
+fixed rate; rdx is clobbered as by `mulhi`, never a local's register or a
+pending argument). `load32(a)` reads the 4 bytes at a, little-endian and
+zero-extended (`mov eax, [a]`), and `store32(a, v)` writes v's 4 bytes
+(`mov [a], ecx`) and returns v; v must be below 2^32, else a trap, which
+the checker proves away like `store8`'s 255 (trap kind 11). Both are raw
+sites of width 4 for the region checks, take a proven `+ C` as their
+displacement, and a `load32` result is known below 2^32. The xe engine's
+`xo_fence`, `xo_pause` and `xo_tsc` (`src-tl/xe/xe_sys.tl`) called the same
+instructions through a JIT page with `call2`'s register saves.
+`sfence()` orders earlier stores, non-temporal ones included, before later
+ones (`sfence; xor eax, eax`, 0), and `store64_nt(a, v)` is one `movnti [a], rcx`
+(the 8 bytes at a written past the caches, for a stream the writer will
+not read back) returning v: a raw site of width 8 like `store64`, taking
+a proven `+ C` as its displacement. Non-temporal stores are weakly ordered
+against other stores, so a ring writer that streams its payload with
+`store64_nt` puts an `sfence()` before the plain store that publishes its
+index; both are emitted where they are written, like every access.
+
+Every load and store. tl0c emits every memory access a program makes, each
+time it runs, where the source puts it: each `load64`, `load8`, `store64`
+and `store8`, global read or write and element access is its own x86
+access, in program order. Nothing keeps memory in a register across
+statements or loop iterations (only locals live in registers, and a local
+has no address), no load is hoisted out of a loop and no store sunk out of
+one, and no store is merged with or dropped for a later store to the same
+word. The peepholes that rewrite emitted code change how an address or a
+value reaches an access, never whether it happens: a proven `+ C` or a
+pending lea folded into the access's displacement (`[r + C]`, `[disp32]`),
+a memory operand in an ALU op or a compare, a global element loaded
+straight into rcx as a right operand, an imm32 moved straight into a local, a store statement's dead `mov rax, rcx` dropped, a comparison's
+setcc replaced by its jump. Inlining, the constant folding of inlined
+calls (il_kcan) and constant-trip unrolling copy accesses with the code
+around them; check hoisting (t0_hoist) stops at any call that is not a
+pure arithmetic intrinsic, raw loads and stores included; loop rotation
+repeats a loop's condition at its bottom, one evaluation per iteration as
+before. The checker's facts do not model memory: a `load64` is any value
+and a `load8` below 256 (the `@range` and `@capacity` facts are about
+globals, which a process never shares: fork copies them). So a word
+another process writes (`xo_map` shared memory) is re-read on every trip
+of a spin loop, and a ring index stored after its payload is published
+there: with x86's TSO ordering that is the whole publish protocol
+(`src-tl/xe/xe_sys.tl`); only a later load passing an earlier store needs
+a fence. Single-writer words do not change that: the sleep and wake
+handshakes (a sleeper stores its flag, then re-reads the word; a waker
+stores the word, then reads the flag) each need their store ordered before
+their load on both sides, or both miss the other. `fence_sl()` gives that
+order on ordinary write-back memory with `lock or qword [rsp], 0` (about 9
+cycles on Zen 4 against mfence's 70 or so); `mfence()` stays for code that
+must also order write-combining or non-temporal stores (or takes `sfence()`
+first, as `xq_pub` does). `tests/tl0/fence_sl.tl` runs the
+store-buffering litmus across two processes: without a fence both sides
+read 0 in every run on Zen 4, with `fence_sl()` never. What a program may rely on is the raw accesses (the load and
+store intrinsics, through any address): no pass merges, drops or moves
+one. A global's own reads and writes (a name or an element) are emitted
+the same way today, but a process never shares its globals, so a later
+pass may drop one it proves redundant (a guard re-read after inlining);
+such a pass leaves raw accesses alone. A pass that wants to merge or drop
+raw accesses needs a mark on the memory first (a private span), never the
+reverse.
+`tests/tl0/mem_every_access.tl` runs two processes that each spin on a
+word only the other writes (a hoisted load would spin until its fuel
+traps), and `tests/safety/ok_mem_every_access.insns` pins the instruction
+counts of a spin loop and of repeated stores to one word.
 
 #### tl0 safety: past bug classes as compile errors
 
@@ -1433,6 +1502,27 @@ keeps its quantities:
   (one parameter), `unitless "why";` (the file). The name in an escape is
   no use of the function as a value (region.tl's address-taken scan skips
   it).
+- Two declaration files. rt.tl declares the domain units for every
+  program that lists it; src-tl/units.tl declares the same units for the
+  programs that do not (store drivers, canaries, small test programs). A
+  program lists exactly one of the two: both is 114, and a program that
+  uses a unit and lists neither stops with 24 (an unknown type). A new
+  domain unit goes into both files in the same change (scripts/lint-tree.sh,
+  in core, fails when their `unit` lines differ). A subsystem unit
+  declared in its own file (R3Close, ForkHash) needs neither.
+- Gates for a change to the units, to tl0c/units.tl, or to the units a file
+  carries. Units change no code, so a bad change shows up as a program that
+  no longer compiles somewhere, and every build that lists a units-bearing
+  file is a gate. Run `GROUP=core,drivers,store,node,fee,state_full,disk,xe,evm
+  bash scripts/test.sh`. `node` leaves out `fee` and `state_full`, and
+  net's and consensus' drivers run in `drivers`. Add `GROUP=tlnet` when
+  consensus/ or net/ changed. Also run `sh scripts/meter.sh --check` (the
+  units ratchets, error 148), `sh scripts/scorecard.sh --check`, and the
+  five node ELFs compared byte for byte with main's (follower; validator
+  full, STATE_FILES=xe, STATE_FILES=disk3, PIPE_PROPOSE=1). The domain-units
+  commits ran only core, drivers and the ELF comparison. tests/node/state
+  (its own `unit Nonce;`, 114; #811) and the store group (drivers without
+  rt.tl, 24; the canary build, 114; #825) broke on main after they landed.
 
 Measured at the commit that landed it (on main 24f49b627): of the 1,353
 domain-named declarations in those directories, 59 carried a unit before
@@ -1601,10 +1691,32 @@ Trusted, and so outside the bound: `syscall6` with a number that is no
 const in a `@trusted` function (counted, `trusted_sys`), `call2` targets
 (counted), MAP_FIXED over a mapping already counted, the kernel's own
 memory (page tables, sockets, pipe buffers), page cache, and what a forked
-child writes of its parent's pages (copy-on-write: in the child). A mapping
-tried at a fixed address with a fallback mapping counts twice
-(store/state.tl's st_mapat). tests/safety ok_mem_bound, reject_mem_over
+child writes of its parent's pages (copy-on-write: in the child; the process
+tree below counts them). tests/safety ok_mem_bound, reject_mem_over
 and reject_mem_unbounded pin the rules.
+
+Exclusive paths (phase 3, default on, mm_frame_open in tl0c/mem.tl): what
+one call allocates along its paths, not their sum. An if with an else
+counts its larger arm, slot by slot (with inputs nonnegative, a bound of
+either), each time it runs; a fallback chain, consecutive statements "if
+C1 { ATTEMPT } if p == 0 [&& ...] { ATTEMPT } ... if p == 0 { LAST }" on
+a local p, counts its largest arm when every arm but the last allocates
+once and keeps its result in p or failed (`p = A(...);`, or `let q =
+A(...);` and `p = q;` under `if q < N`, `if slt(q, 0) == 0` or `if F(q) ==
+0` with F's body `return r >= N;`, N an errno's least: nothing stays mapped
+when p stays 0); and a mapping `let x = MAP(...);` that `syscall6(11, x,
+n, ...)` unmaps whole in its block, outside loops (at the block's top
+level, or first under `if slt(x, 0) == 0 {`), leaves what follows the
+unmapping counted without it, the function's forms the larger of the two.
+store/state.tl's st_mapat (a fixed-address attempt, the misplaced mapping
+unmapped, then the mmap fallback) now counts one mapping: the validator's
+`mem total` went from 320.1250 to 168.1250 bytes a slot (616.1250 to
+312.1250 an account, 96 to 48 a code, 2 to 1 a code byte, its constant
+6.58e14 to 6.30e14), and xe/xe_sys.tl's xo_map (1 GiB pages, else 2 MiB,
+else plain, each on p == 0) one of its three. tests/safety ok_mem_paths
+pins the three (each a one-mapping @mem_budget that the sum is over);
+reject_mem_paths keeps an attempt that maps twice and an unmapping shorter
+than its mapping out (212).
 
 Resident bounds. A mapping's touched pages, not its size, are what the
 memory cgroup charges: disk3's slabs are mapped at their maximum (34.4 GiB
@@ -1651,8 +1763,7 @@ term; the rest of the bound is finite (phase 2) but far above the cap. Not seen:
 segment's untouched pages (counted whole), the other fixed mappings
 without a claim (the version slabs and journal, capped by constants; the
 RPC store's rs_mem, mapped at RS_MAX while rs_cap, the rpc_ring input,
-sizes only its tables), and a forked child's
-own pages (each process is bounded alone). tests/safety ok_mem_fill and
+sizes only its tables). tests/safety ok_mem_fill and
 reject_mem_fill pin the rule.
 
 Phase 2 (finite node bounds). `mem total C + K * input ...` is the whole
@@ -1704,6 +1815,128 @@ total T` per fork reached from main, its block's own arena and mappings
 and its process's bound (the parent's whole bound, which bounds what the
 parent holds at the fork, plus its own; the arena at most its mapping).
 
+Phase 3 (every node build bounded). The followers had one cause each,
+main's input loop of 10^9 lines around a handler that maps per call; the
+validators' bounds were finite but some 10^15 to 10^17 bytes, the same
+loops (10^8 lines in node_start) times handlers that map per line. The
+default-on rules that remove those multiplicities:
+
+- a fork whose parent returns (`let pid = syscall6(57, ...); ... if pid !=
+  0 { ...; return ...; }`, no break or continue in that block, at the
+  fork's depth) leaves the rest of the block holding the fork to the
+  child, its own process (drivers/node_follow.tl par_fork, an X line's
+  chunk: its import was counted in the parent once per line);
+- a local with several assignments (`let mx = TC_MAX; if ... { mx =
+  wmul(TC_RATIO, rs_cap); }`, no other declaration and no element
+  store) holds one of their values, so its form is the largest of their
+  forms, slot by slot (node/rpc_trace_state.tl trs_init's ring, sized by
+  the rpc_ring input instead of no bound);
+- a transient mapping: `let x = A(N);` with A a mapping intrinsic or a
+  wrapper that maps one region of its first parameter's bytes and returns
+  it (`return mmap(n);`, or a @trusted wrapper whose literal returns mean
+  the mapping failed), then `U(x, N);` later in the same block with U an
+  unmap (`syscall6(11, x, N, ...)` or a function whose body unmaps its two
+  parameters), with no return, no assignment to x or to a name in N, and
+  no break or continue that leaves the block between: at most one is live
+  at a time, so it counts once in the process rather than once per call
+  (node/state_full.tl prestate_bloat_file's three scratch mappings, per F
+  line). A function's own `@mem_budget` does not see it (it is not held
+  after the call).
+
+Four code changes make a once explicit where no rule could (each on a
+path that runs once per input line, not per block): node/snap.tl
+snap_load runs once per process (a snapshot loads into the empty state;
+a second U line fails with exit 9 instead of mapping the file again);
+drivers/node_follow.tl ys_ring_map tries the Y ring's mapping once (a ring
+that cannot be mapped leaves later Y lines without workers, as the first);
+node/rpc_http.tl rh_listen maps RH_BUF only while it is 0 (a listen that
+failed mapped it again on every J or H line); store/trie_async.tl
+ta_start keeps the verifier ring's mmap in a local until it succeeds (its
+`ta_buf = 0` on failure made the first-use block unproven). node/snap.tl's
+sn_lsize, the snapshot file's size, is `@mem_input("snapshot")`: where the
+file cannot be mapped, sn_map_ro reads it into an anonymous mapping of
+that size (a term of the follower's bound, not 2^47 bytes). tests/safety
+ok_mem_phase3 and reject_mem_transient (a return between the mapping and
+its unmap: 212) pin the rules.
+Process tree (phase 3, default on, tl0c/mem.tl mm_tree). A memory cgroup
+charges main's process and every child it forks, each child's pages its
+own allocations plus its copies of the parent's pages it writes, so a
+per-process bound does not bound the cgroup (the 75 GiB 150k warm phase's
+OOM under MEM_CAP=24G summed about 19 children). `tlc mem0` prints
+
+    mem tree T parent P children N causes K
+    mem tree cow data D stack S maps M largest G B ...   (a child's copy of the parent's)
+    mem tree cow form maps C + K * input ...
+    mem tree child line L fn F x N arena A maps M each E
+    mem tree why line L fn F leaves|count|fork
+    mem tree form C + K * input ...                      (the whole tree)
+
+The tree is the parent's resident bound (`mem resident`, else `mem total`)
+plus, per child main reaches, its count times its process's private
+pages: its block's own arena and mappings (with what its fork's wrapper
+maps), the stack, the arena (at most its mapping), the data segment and
+the parent's private anonymous mappings, the bound on what it can write
+of the parent's, and, when a child block reaches a once region (an @once
+region, a first-use block, a transient mapping: each process has its own
+flags), the whole once forms again, the child's own. MAP_SHARED mappings
+(shared memory, memfds) count once, in the parent: mm_tpriv walks again
+the functions that reach one, with them out, for the private forms. A child's count is the calls of the
+forking function in the whole tree (callers first over the call graph,
+times the loops around each call; a call back up the order, a cycle, has
+no count; a once region or first-use block counts once only in a function
+no child block reaches, since each process has its own flags) times the
+loops around the fork. A fork outside a child block hands its child to
+its caller, whose call is the fork (node/hex.tl nd_fork); a wrapper whose
+forks are all `return syscall6(57, ...)` under `if nr == 57` is no fork
+when called with another literal there (bs_sysc(61, ...), wait4). Left
+without a bound, each named by a why line: a child block that can leave
+(fall out, return or break out of it: the child then runs the parent's
+code after it, forks included; a block that ends in exit, a call that
+never returns or `return` of one does not: cost.tl ic_nr_call, capck.tl
+cy_dies_at), a fork with no child block, and a fork whose count has no
+bound. A fork through a `@trusted` syscall6 whose number is no const is
+not seen (trusted_sys). The count is of forks over a run, not of children
+live at once: reaping (wait4) is not followed, so a fork in the run phase
+counts its run loop's trips. `TREE=1 scripts/mem-config.sh` evaluates the
+tree at a configuration (per child its count times its private pages at
+those values, the parent at its bound, then fits, over or unproven with
+the largest term and the causes named). tests/mem/run.sh's
+xe_d3_75g_tree evaluates X2's 75 GiB 150k cell under MEM_CAP=24G: over on
+its fixed parts and input terms alone (the parent's 36.1 GB at r3_units'
+range; every child adds its copy of the 2.1 GB data segment and its
+private maps' input terms); 14 forks with no bound on their count or whose child can leave
+are listed beside it. A claimed global array (@mem_fill on BSS) is
+neither in the parent's data segment nor copied whole by a child: the
+child runs the same code from the counter's value at the fork, so the
+pages it writes are within the claim's resident form, a private term per
+child ("mem tree cow form maps"; r3_pw: 128 bytes a unit of r3_units, not
+16 GiB). tests/safety ok_mem_tree (four workers in a loop of
+4, one through nd_fork, wait4 through a multiplexing wrapper: finite) and
+ok_mem_tree_why (each cause) pin the rules.
+
+Two more default-on pieces, and the claims they allow:
+
+- an or-zero first-use statement: "if G == 0 { G = W(...); }" as the
+  block's only statement, W a wrapper that maps one region of its first
+  parameter's bytes and returns it, or 0 when the mapping fails (a
+  @trusted wrapper's literal returns; wrappers of wrappers too: nd_shm,
+  nd_map). It runs only while G is 0 and maps nothing when it leaves G
+  0, so it neither resets G nor maps twice: the block maps once, and G's
+  other assignments may be such statements (node/state_disk3.tl d3h_init's
+  hot lane, 4.4e16 bytes of disk3's bound as once per F line;
+  drivers/node_follow.tl ys_eb). tests/safety ok_mem_orzero, and
+  reject_mem_orzero (a second mapping in the block: 212);
+- @mem_fill on a global array (BSS, counted whole in the data segment):
+  its bytes leave the data segment ("mem resident R maps M data D", D
+  the data segment without the claimed arrays) and its resident form
+  joins the maps terms; scripts/mem-config.sh takes D for the data
+  segment. store/r3.tl claims r3_pw, the 16 GiB node pool, by r3_top, the
+  bump, now @mem_input("r3_units") (128 bytes a unit and the 64 MiB the
+  allocator populates ahead): the validator's resident data segment is
+  4.2 GB, disk3's 1.5 GB, of 21.4 and 18.7. node/rpc.tl claims rs_mem
+  (RS_MAX, 64 GiB mapped) by rs_cap, the rpc_ring input: rs_alloc keeps
+  every record below it. tests/safety ok_mem_fill_array.
+
 Arena regrowth (215, default on, every function): a high-water block that
 replaces an arena buffer (`if CAP < n ... { BUF = ALLOC(c); CAP = c; }`,
 ALLOC arena_alloc or a wrapper of it that never returns 0) must set CAP to
@@ -1727,15 +1960,19 @@ work.
 DEST n BYTES CALLEE`) and every walked function's forms (`mem f`), to find
 where a bound comes from.
 
-Memory ratchet: mem_bounded >= 130 programs (scripts/meter.d/mem.sh through scripts/mem-meter.sh: of the 133 test driver programs, src-tl/tests/*.files, those whose whole process bound, `mem total`, tlc mem0 proves finite; it only rises; the 102 -> 100 dip after #787 was three refinement drivers that stopped building without the canary no-op stubs, fixed in 23d5c368 (103); 130 with phase 2's rules).
+Memory ratchet: mem_bounded >= 132 programs (scripts/meter.d/mem.sh through scripts/mem-meter.sh: of the 133 test driver programs, src-tl/tests/*.files, those whose whole process bound, `mem total`, tlc mem0 proves finite; it only rises; the 102 -> 100 dip after #787 was three refinement drivers that stopped building without the canary no-op stubs, fixed in 23d5c368 (103); 130 with phase 2's rules; 132 of 135 with phase 3's).
 
-Memory ratchet: mem_node_causes <= 2 sites (the sites that leave a node build's mappings without a bound: the follower lite 7 and full 8, the validator full 2, xe 26 and disk3 2 at the first count; 2 since phase 2, one in each follower: main's input loop of 10^9 lines around a handler that maps per call; it only falls).
+Memory ratchet: mem_node_causes <= 0 sites (the sites that leave a node build's mappings without a bound: the follower lite 7 and full 8, the validator full 2, xe 26 and disk3 2 at the first count; 2 since phase 2, one in each follower: main's input loop of 10^9 lines around a handler that maps per call; 0 since phase 3; it only falls).
 
-Memory ratchet: mem_node_bounded >= 3 builds (of the node builds, follower lite and full, validator full, xe and disk3, those whose whole bound `mem total` is finite as a form in their inputs: 0 at phase 1, 3 since phase 2, the validator builds; it only rises).
+Memory ratchet: mem_node_bounded >= 5 builds (of the node builds, follower lite and full, validator full, xe and disk3, those whose whole bound `mem total` is finite as a form in their inputs: 0 at phase 1, 3 since phase 2, the validator builds; 5 since phase 3; it only rises).
 
 Memory ratchet: mem_escapes <= 6 annotations (@mem_once and @mem_grow in src-tl outside the tests: fpx_init and pax_init, and the four arena regrowths 215 found; it only falls).
 
-Memory ratchet: mem_resident >= 4 mappings (the node builds' fixed mappings counted at their fill counter's capacity: @mem_fill claims that hold, "mem fill ... form" lines; disk3's v3t_aslab, v3t_sslab, v3t_aix and v3t_six at the first count; it only rises).
+Memory ratchet: mem_resident >= 11 mappings (the node builds' fixed mappings counted at their fill counter's capacity: @mem_fill claims that hold, "mem fill ... form" lines; disk3's v3t_aslab, v3t_sslab, v3t_aix and v3t_six at the first count; 11 with phase 3's r3_pw (a global array, in the validator and disk3) and rs_mem (in all five); it only rises).
+
+Memory ratchet: mem_tree_bounded >= 108 programs (of the test driver programs, those whose process-tree bound, "mem tree form": the parent and every forked child's count times its private pages, is finite; 108 of 135 at the first count, phase 3; it only rises).
+
+Memory ratchet: mem_tree_causes <= 59 causes (the "mem tree why" lines of the five node builds: forks whose count has no bound, child blocks that can leave, forks with no child block; 59 at the first count, 10 to 14 a build; it only falls).
 
 #### Checks on by default
 
@@ -1947,7 +2184,7 @@ no trap and no halt:
   net/, consensus/, proto/, crypto/, lib/ and world/ (a peer's block,
   message or transaction reaches them): a new halt there fails it unless
   another goes, and the ratchet only goes down. `--halts` runs that part
-  alone (seconds, for tests/bugrev).
+  alone (seconds, for tests/bugrev). A bugrev case that puts one halt back checks its own function with `--halts-in FILE:FN MAX` (more than MAX halt sites fails), so it stays exact when the ratchet has slack from halts removed elsewhere.
 
 Landing it: the 612 functions in input-facing files that said `@total`
 and halt now say `@halts("unreviewed")` (`@halts` blocks parameter inference
@@ -2255,17 +2492,21 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4613 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
+Halt ratchet: halts_input <= 4596 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 1099 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 1079 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 8935 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 8725 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
-Trusted base ratchet: intrinsics <= 36 (the compiler intrinsics whose contracts the checker assumes: src-tl/tl0c/intrinsics.tl's "// intrinsic NAME" entries once that registry exists, until then tl0c/lex.tl's builtins S_EXIT .. S_NW_LAST; a new intrinsic comes with its spec and differential test there, and raises this with a reason).
+Trusted base ratchet: intrinsics <= 44 (the compiler intrinsics whose contracts the checker assumes: src-tl/tl0c/intrinsics.tl's "// intrinsic NAME" entries once that registry exists, until then tl0c/lex.tl's builtins S_EXIT .. S_NW_LAST; a new intrinsic comes with its spec and differential test there, and raises this with a reason).
+
+Raised from 36 to 43 for the shared-memory intrinsics: mfence(), pause(), rdtsc(), load32(a), store32(a, v), sfence() and store64_nt(a, v). Each is one or two instructions emitted where it is written (no reordering, docs/ARCHITECTURE.md "Every load and store"); load32, store32 and store64_nt are raw sites of width 4, 4 and 8 checked like load64 / store64 (store32 traps on a value of 2^32 or more unless proven below it). Their specs and tests: tests/tl0 fence_pause_rdtsc, load32_store32, store32_trap, store32_checked, sfence_store64_nt and mem_every_access, and tests/safety ok_mem_every_access.
+
+Raised from 43 to 44 for fence_sl(): lock or qword [rsp], 0, the store-before-load order on write-back memory; its test is tests/tl0 fence_sl (the store-buffering litmus over two processes).
 
 Crypto lane ratchet: crypto_trusted <= 132 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
 
@@ -2420,11 +2661,11 @@ Units rule ratchet: units_untyped <= 0 declarations (those with neither a unit n
 
 Fork ratchet: raw_forks <= 0 under src-tl (scripts/meter.d/kinds.sh: a comparison or cast of a Fork or Hardfork outside exec/gas.tl and its gate functions; tl0c rejects them as error 161, and the meter keeps the files no build reaches at 0 too).
 
-Kinds ratchet: raw_kinds <= 356 in node/, exec/, store/, xe/, net/, consensus/ (scripts/meter.d/kinds.sh: == or != with a const of a kind family; it only goes down as families become enums).
+Kinds ratchet: raw_kinds <= 78 in node/, exec/, store/, xe/, net/, consensus/ (scripts/meter.d/kinds.sh: == or != with a const of a kind family; it only goes down as families become enums).
 
-Enum share ratchet: enum_share >= 893 tenths of a percent of the kind comparisons there on enums (it only goes up).
+Enum share ratchet: enum_share >= 976 tenths of a percent of the kind comparisons there on enums (it only goes up).
 
-Kinds escape ratchet: kinds_escapes <= 55 files under those directories marked @kinds("why") (it only goes down).
+Kinds escape ratchet: kinds_escapes <= 10 files under those directories marked @kinds("why") (it only goes down).
 
 Schedule ratchet: builtin_scheds <= 6 calls of imp_sched_builtin outside node/import.tl (scripts/meter.d/kinds.sh: each runs a chain id's built-in fork schedule on purpose; it only goes down).
 
@@ -2455,14 +2696,24 @@ links a no-op file ahead of the callers (so each call inlines to nothing)
 and the test build links the test-only file in its place, which holds the
 canary's knobs and state, so node code that names them again does not
 compile. disk3's root, record and side-table canaries (TL_D3_R3_CANARY,
-TL_D3_R3_PCAN, TL_V3_PF=9) are the first: node/state_disk3_canary_none.tl
+TL_D3_R3_PCAN, TL_V3_PF=9) are the first, and the small sizes the wrap
+tests use (TL_D3H_CAP0, TL_D3_EVK, TL_D3S_BKR) go the same way:
+node/state_disk3_canary_none.tl
 in the node, tests/d3_canary.tl in tests/node/state_disk/build.sh's build
-(bugrev/testonly_linked, bugrev/d3_canary_node). The meter,
-scripts/meter.d/testonly.sh, reads each node build's list (TL_NODE_LIST:
-the build writes it and compiles nothing) and also counts the canary knobs
-still read in node files (its env_canary_keys line, no ratchet yet).
+(bugrev/testonly_linked, bugrev/d3_canary_node). The rest of disk3's
+canaries followed (TL_D3P_CANARY, TL_D3C_CAN, TL_D3W_CAN, TL_D3X_PCAN,
+TL_D3S_XCAN, TL_D3H_HKCAN, and the canary values TL_D3H_CHECK=2 and
+TL_D3H_FEED=9 of two knobs the node keeps) into the same pair, and xe's
+seam canary TL_D3E_CAN into node/state_disk3_xe_canary_none.tl and
+tests/d3xe_canary.tl, linked with D3_XE=1 (bugrev/d3_canary_kid). The
+meter, scripts/meter.d/testonly.sh, reads each node build's list
+(TL_NODE_LIST: the build writes it and compiles nothing) and also counts
+the canary knobs still named in node files (meter testonly_canaries: the
+keys left are node/import.tl's, the handler's, xe's and state_full's).
 
 Testonly ratchet: testonly_linked <= 0 files (test-only files in any node build's file list, scripts/meter.d/testonly.sh; the builds refuse them too).
+
+Canaries ratchet: testonly_canaries <= 7 keys (canary env keys, ending CANARY= or CAN=, named by files the node builds link, scripts/meter.d/testonly.sh; 14 before disk3's moved behind their seams; it only falls).
 
 Raised to 93.8% when gen.tl, tv.tl and their drivers were retired (370,914 of 395,188 function lines, 93.85%). Raised to 87.4% when crypto/bls12381_jit.tl and its bench driver drivers/bls_bench.tl dropped @legacy (304,370 of 348,203 function lines, 87.41%). Raised to 86.4% when crypto/bn254_jit.tl dropped @legacy (299,336 of
 346,179 function lines, 86.47%).
@@ -2925,7 +3176,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/node_follow.tl` | `ys_fdmap` | mmap(2) with no hint of n read-write MAP_SHARED and MAP_NORESERVE bytes of fd, a memfd of at least n bytes: a result at or above 2^47 is the kernel's -errno and returns 0, any other maps n bytes |
 | `src-tl/drivers/node_follow.tl` | `ys_madv` | madvise(2) MADV_DONTFORK (10) or MADV_DOFORK (11), its only advice values (halts otherwise), of whole private anonymous mappings ys_dontfork read from /proc/self/maps (start and length as listed): the pages stay mapped in this process, only a fork leaves them out |
 | `src-tl/drivers/node_follow.tl` | `ys_exec` | execve(2) of the exec block ys_execblk wrote at s (s + 64 the NUL-terminated path, s the argv array, s + 16 the envp array, their strings inside its 512 bytes), in a child just forked, then exit_group(2) 127 when execve returns |
-| `src-tl/drivers/node_state_disk.tl` | `d_code` | if_code holds if_code_len bytes once state_code returned IF_OK (the backend sets them together); read only right after that call |
+| `src-tl/drivers/node_state_disk.tl` | `d_code` | if_code holds if_code_len bytes once state_code returned IfRes.Ok (the backend sets them together); read only right after that call |
 | `src-tl/drivers/ws_client.tl` | `wc_argv1` | argv: copies command-line argument 1 into the 16-byte wc_arg, at most 16 bytes |
 | `src-tl/drivers/xe_intake.tl` | `xit_argv` | argv: copies command-line argument i (at most 23 bytes) into the 24-byte xit_arg |
 | `src-tl/dst/rng.tl` | `dst_argv` | calls the argv builtin, which writes at most 64 bytes into dst_abuf ([u8; 64]) |
@@ -3035,7 +3286,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/evm.tl` | `ev_move` | passes the caller's n-byte destination and source buffers |
 | `src-tl/exec/evm.tl` | `ev_push64` | stack push: ev_run checked the stack height against ev_tab, so cf_sp < 1024 and the slot is in the frame's stack |
 | `src-tl/exec/evm.tl` | `ev_pushw` | stack push: ev_run checked the stack height against ev_tab, so cf_sp < 1024 and the slot is in the frame's stack |
-| `src-tl/exec/evm.tl` | `ev_pac_get` | first use maps the cache arena, key table and entry bitmap; passes them, the caller's 32-byte code hash and its n-byte code (both declared spans) |
+| `src-tl/exec/evm.tl` | `ev_pac_get` | ev_pac_init maps the cache arena, key table and entry bitmap; passes them, the caller's 32-byte code hash and its n-byte code (both declared spans) |
 | `src-tl/exec/evm.tl` | `ev_pac_hit` | raw loads of ev_pac_ent's bit for word (code - ev_pac) / 8 (< EV_PAC_BYTES / 8, so inside its EV_PAC_ENTB bytes, mapped with ev_pac) and of the length word 16 bytes before code, only for an 8-aligned code inside ev_pac |
 | `src-tl/exec/evm.tl` | `ev_run` | dispatch entry: cf_code - 8 and cf_jd have 8 + (cf_clen + 47) / 8 * 8 bytes each (ev_an_size), cf_stk - EV_SLO has EV_STKB (ev_frame_enter) |
 | `src-tl/exec/evm.tl` | `ev_slot` | stack slot address at cf_sp: ev_run checked the stack height against ev_tab, so cf_sp < 1024 |
@@ -3047,6 +3298,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/forks.tl` | `fk_if_set_account` | node state interface: the embedder's state_set_account |
 | `src-tl/exec/forks.tl` | `fk_if_sstore` | node state interface: the embedder's state_sstore |
 | `src-tl/exec/forks.tl` | `fk_alloc8` | arena_alloc halts when the arena is full; the n + 8 bytes hold the first n |
+| `src-tl/exec/forks.tl` | `fk_rt_bufp` | fk_rt_buf[id] is 0 or fk_alloc8(zr_len(id)) from fk_rt_alloc (its only assignment); halts unless n == zr_len(id) and the buffer is there |
+| `src-tl/exec/forks.tl` | `fk_rt_hbp` | fk_rt_hb[id] is 0 or rt_alloc(32) from fk_rt_alloc (its only assignment); halts on 0 |
 | `src-tl/exec/hash.tl` | `w_keccak` | raw stores of the 32-byte digest into the WORD at d |
 | `src-tl/exec/logs.tl` | `lg_h` | lg_heap is 0 or the LG_HEAP-byte mapping lg_init made (its only assignment); halts on 0 |
 | `src-tl/exec/logs.tl` | `lg_t` | lg_tab is 0 or the LG_TABB-byte mapping lg_init made (its only assignment); halts on 0 |
@@ -3104,7 +3357,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/root.tl` | `er_sr_root` | store/state_root.tl's sr_root: the root into the caller's 32 bytes |
 | `src-tl/exec/state.tl` | `sx_lw` | raw load: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists) |
 | `src-tl/exec/state.tl` | `sx_lw_set` | raw store: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists) |
-| `src-tl/exec/state.tl` | `sx_rsort` | allocates the 8388608-byte scratch and 8192-byte counts once, then passes them with the 8n-byte span p as nb = 8n <= 8388608 |
+| `src-tl/exec/state.tl` | `sx_rsort` | sx_rs_init allocates the 8388608-byte scratch and 8192-byte counts once (their only assignments), then passes them with the 8n-byte span p as nb = 8n <= 8388608 |
 | `src-tl/exec/state.tl` | `sx_wset64` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_heapb` | sx_heap is 0 or the SX_HEAP-byte state heap sx_init made; halts on 0 |
 | `src-tl/exec/state.tl` | `sx_bytes_copy` | passes its n-byte destination and source |
@@ -3134,7 +3387,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tempo.tl` | `tp_evenv` | ev_env is 0 or the TP_ENVB-byte block evm.tl's init (rt_alloc(32 * ENV_N)) allocated (its only assignment); halts on 0 |
 | `src-tl/exec/tempo.tl` | `tp_tg` | tp_t is 0 or the 512-byte block (32 * 16) tp_init allocated (its only assignment); halts on 0 |
 | `src-tl/exec/tempo.tl` | `tp_mbb` | tp_mb is 0 or the 128-byte block tp_init made (its only assignment); halts on 0 |
-| `src-tl/exec/tempo.tl` | `tp_ifcode` | if_code holds if_code_len bytes once tp_if_code returned IF_OK (the interface sets them together); halts unless n == if_code_len and if_code != 0 |
+| `src-tl/exec/tempo.tl` | `tp_ifcode` | if_code holds if_code_len bytes once tp_if_code returned IfRes.Ok (the interface sets them together); halts unless n == if_code_len and if_code != 0 |
 | `src-tl/exec/tempo.tl` | `tp_ccb` | tp_cc is 0 or the TP_CCB-byte block tp_cc_alloc allocated (its only assignment); allocates it here; halts on 0 |
 | `src-tl/exec/tempo.tl` | `tp_bh_acct` | raw loads of the caller's 20-byte address |
 | `src-tl/exec/tempo.tl` | `tp_if_account` | node state interface: the embedder's state_account |
@@ -3319,12 +3572,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/resolver.tl` | `rv_bf_digg` | rv_bf_dig is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_msgs` | rv_m and rv_mn are set only in rv_decode, from its @span(m, n) parameters, so rv_m maps rv_mn bytes; m == rv_m and n == rv_mn are checked |
 | `src-tl/net/resolver.tl` | `rv_np_send` | node hook: np_send of net/peers.tl or the driver |
-| `src-tl/net/resolver.tl` | `rv_sy_alloc` | arena allocation of the catch-up window's buffers on first use |
 | `src-tl/net/resolver.tl` | `rv_sy_bufg` | rv_sy_buf is 0 or the RV_SY_BUFN-byte arena block rv_sy_alloc made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_sy_digg` | rv_sy_dig is 0 or the RV_SY_DIGN-byte arena block rv_sy_alloc made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_sy_tipg` | rv_sy_tip is 0 or the 32-byte arena block rv_sy_alloc made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_sy_hbg` | rv_sy_hb is 0 or the 32-byte arena block rv_sy_alloc made (its only assignment); halts on 0 |
-| `src-tl/net/resolver.tl` | `rv_dv_alloc` | arena allocation of the deferred finalizations on first use |
 | `src-tl/net/resolver.tl` | `rv_dv_bufg` | rv_dv_buf is 0 or the RV_DV_BUFN-byte arena block rv_dv_alloc made (its only assignment); halts on 0 |
 | `src-tl/net/rlpx.tl` | `rx_ax` | call into crypto/aes_ctr.tl: an AES-256 context under a 32-byte key |
 | `src-tl/net/rlpx.tl` | `rx_ecb` | call into crypto/aes_ctr.tl: one AES block, 16 bytes in and out |
@@ -3353,7 +3604,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/codec.tl` | `pool_span` | dec_field sets po[f] and pl[f] together to bytes inside the [p, lim) it decodes (dec_txl_at inside the list payload dec_listof recorded), which the caller keeps mapped while it reads the pool; f >= POOL or n != pl[f] halts (checked here) |
 | `src-tl/node/fin.tl` | `nfin_id96` | id is a nonzero nfin_identity result: one of the NFIN_SLOTS 96-byte entries of nfin_ids or the 96-byte nfin_anchor (arena blocks nfin_init allocated, never freed); halts otherwise |
 | `src-tl/node/fin.tl` | `nfin_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
-| `src-tl/node/handler.tl` | `hd_eq` | raw byte loop: callers pass two n-byte buffers |
+| `src-tl/node/handler.tl` | `hd_eq` | raw byte compare: callers pass two n-byte buffers; halts past 1 MiB |
 | `src-tl/node/handler.tl` | `hd_cto_at` | hd_cto[k] is 0 (a create) or po[tf], the decoded to of call k, and hd_ctol[k] its length pl[tf] (hd_calls_of, their only stores); halts unless k < hd_ncalls, the pointer is nonzero and its length is 20 |
 | `src-tl/node/handler.tl` | `hd_cdata_at` | hd_cdata[k] is po[df], the decoded data of call k, hd_clen[k] bytes (hd_calls_of stores both); halts unless k < hd_ncalls and n <= hd_clen[k] |
 | `src-tl/node/handler.tl` | `hd_envp` | hd_env is 0 or the BE_SIZE-byte block env record hd_aa was given (its only assignment); halts on 0 |
@@ -3390,31 +3641,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/mempool.tl` | `mp_txp` | mp_tx is 0 or the MP_MAXTX-byte arena block mp_init allocated (its only assignment; the arena never frees); halts on 0 |
 | `src-tl/node/mempool.tl` | `mp_key` | load64 of the caller's hash: every caller passes a 32-byte hash (mp_hh, a slot's mp_h entry, a driver's or RPC request's hash buffer), as callers pass mem_eq its buffers |
 | `src-tl/node/mempool.tl` | `sc_sys_open` | open(2) of the 0-terminated global path sc_envp, read-only (a raw syscall) |
-| `src-tl/node/mempool.tl` | `sc_slot` | sc_tab is 0 or the SC_N * SC_SZ-byte arena block sc_enabled allocated (its only assignment; callers call sc_enabled first), halts on 0; the entry index is masked below SC_N; reads the first 8 bytes of the caller's 32-byte hash h32 (mp_key) |
+| `src-tl/node/mempool.tl` | `sc_slot` | sc_tab is 0 or the SC_N * SC_SZ-byte arena block sc_tab_buf allocated (its only assignment; callers call sc_enabled first), halts on 0; the entry index is masked below SC_N; reads the first 8 bytes of the caller's 32-byte hash h32 (mp_key) |
 | `src-tl/node/pc.tl` | `np_c20` | arena_alloc(32) maps 32 fresh bytes (it halts when full); stores at offsets 0..3 |
 | `src-tl/node/pc.tl` | `np_c32` | arena_alloc(32) maps 32 fresh bytes (it halts when full); four 8-byte stores at offsets 0..24 |
 | `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers check np_need(n, i + 1) first, so the input holds its 32 bytes |
 | `src-tl/node/pc_dex.tl` | `dx_alloc` | bump allocation inside dx_heap; halts (exit 93) past DX_HEAP |
-| `src-tl/node/pc_fee.tl` | `fe_bw` | word k of fe_b, its init: nd_alloc(1024); k <= 28; before the init fe_b is 0 and the word is below 64 KiB, so a use faults |
-| `src-tl/node/pc_guard.tl` | `gd_bw` | word k of gd_b, gd_init: arena_alloc(1024); k <= 15; before the init gd_b is 0 and the word is below 64 KiB, so a use faults |
-| `src-tl/node/pc_lg_account_keychain.tl` | `tlg_account_keychain_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_address_registry.tl` | `tlg_address_registry_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_current_committee.tl` | `tlg_current_committee_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_dex_price_kernel.tl` | `tlg_dex_price_kernel_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_fee_manager_node.tl` | `tlg_fee_manager_node_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_nonce.tl` | `tlg_nonce_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_receive_policy_guard.tl` | `tlg_receive_policy_guard_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_stablecoin_dex_node.tl` | `tlg_stablecoin_dex_node_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_storage_credits.tl` | `tlg_storage_credits_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_tip20_channel_reserve_node.tl` | `tlg_tip20_channel_reserve_node_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_tip20_core.tl` | `tlg_tip20_core_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_tip20_factory_node.tl` | `tlg_tip20_factory_node_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_tip20_node.tl` | `tlg_tip20_node_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_tip403_registry.tl` | `tlg_tip403_registry_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_validator_config.tl` | `tlg_validator_config_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_validator_config_v2_node.tl` | `tlg_validator_config_v2_node_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_zone_factory.tl` | `tlg_zone_factory_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_zone_verifier.tl` | `tlg_zone_verifier_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_p384_jit.tl` | `p384j_rd` | raw loads of p384v's first and last words at base = bufaddr(p384v_at) + 8, the address the layout puts p384v at |
 | `src-tl/node/pipe.tl` | `pp_xbuild` | node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound |
 | `src-tl/node/pipe.tl` | `pp_xseal` | node/propose.tl's pr_seal of the open block under node/import.tl's imp_b_defer (@legacy, not checked yet): kept verified with its overlay and the state left at it (pr_fx_kid); 1 when sealed with its overlay, else 0 |
@@ -3465,7 +3696,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/voter.tl` | `vtx_hint_flag` | imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): stores v at byte 0 of hint k; halts on 0, on k >= IMP_MAX_TX and on v > 255 |
 | `src-tl/node/voter.tl` | `vtx_hint_from` | imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): bytes 1..21 of hint k, its sender; halts on 0 and on k >= IMP_MAX_TX |
 | `src-tl/node/voter.tl` | `vtx_sc_from` | e is a nonzero sc_get result (node/mempool.tl): an SC_SZ-byte entry of the sender cache sc_tab, whose bytes 32..52 hold the sender; halts on 0 |
-| `src-tl/node/voter.tl` | `vtx_rxm` | vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init and vt_rx_save, to nd_mmap(VT_RXCAP) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e] |
+| `src-tl/node/voter.tl` | `vtx_rxm` | vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init, to nd_mmap(VT_RXCAP) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e] |
 | `src-tl/node/vpx.tl` | `vpx_ctlp` | vpx_ctl is 0 or the 4096-byte shared control page vpx_init maps with nd_shm (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_logp` | vpx_log is 0 or the VPX_LOG-byte shared ring vpx_init maps with nd_shm (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_payp` | vpx_pay is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0 |
@@ -3677,7 +3908,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/drivers/xe_sysbench.tl` | `xb_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/xe/drivers/xe_sysbench.tl` | `xb_ps` | load8 of s[0..n): s names a global byte array of at least n bytes (each caller passes one with its declared size) |
 | `src-tl/xe/drivers/xe_sysbench.tl` | `xb_sm_read` | open, read and close of /proc/self/smaps_rollup into the 8192-byte global xb_sm; its length, at most 8191 |
-| `src-tl/xe/xe_adm.tl` | `xad_mem` | xad_mem0 is 0 or the XAD_MEMB-byte block passed to xe_adm_init (its @span, proven at that call; its only assignment), which its caller keeps mapped; halts on 0 |
+| `src-tl/xe/xe_adm.tl` | `xad_at` | xad_mem0 is 0 or the block passed to xe_adm_init (its @span(mem, memn), proven at that call) and xad_memn at most its memn (checked there; their only assignments), which its caller keeps mapped; off <= xad_memn and k <= xad_memn - off are checked; halts otherwise or on 0 |
 | `src-tl/xe/xe_aix.tl` | `xai_run` | xai_t is 0 or xm_at(XM_R_AIX, XAI_CE * (xai_cap + XAI_PCAP) + XAI_SB) (set once in xai_init, xai_cap a power of two set once in xai_plan); h & (xai_cap - 1) < xai_cap, so its XAI_PCAP cells (XAI_RB bytes) end at most at cell xai_cap + XAI_PCAP - 1, inside the cells; halts on 0 |
 | `src-tl/xe/xe_aix.tl` | `xai_sat` | xai_s is 0 or the region's last XAI_SB bytes (xai_t + XAI_CE * (xai_cap + XAI_PCAP), set once in xai_init, never unmapped); off is checked at most XAI_SB - XAI_CE, so the XAI_CE bytes at xai_s + off lie inside them; halts on 0 or off out of range |
 | `src-tl/xe/xe_aix.tl` | `xai_hrun` | xai_hb holds only 0 (never stored) or values xai_homes stored from xai_run, each the start of an XAI_RB-byte run inside the region's cells (xai_run's reason), the region never unmapped; j is checked below XAI_B and the value against 0; halts otherwise |
@@ -3836,7 +4067,7 @@ left out; the run-phase reach is 6,067 functions in the full build and
 6,728 in the xe build (5,050 and 5,519 from the consensus handlers alone at
 47b1a659). docs/TYPES_LEDGER.md lists them by file and lane.
 
-Static allocation ratchet: static_alloc <= 222 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
+Static allocation ratchet: static_alloc <= 35 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
 
@@ -5424,7 +5655,14 @@ records as a write set with any code its accounts changed to, and each
 committed block with its kept receipts (op 6), which it gives to its RPC as
 vt_committed would. A write set it cannot apply marks it stale (the node:
 line's spv field, st/bad/stale); a ring that cannot be mapped leaves the
-validator one process. On the box's logs (4 tl validators, 16-core slot,
+validator one process. The consensus process checks every 100 ms that the
+mempool process still runs (wait4, node/spv.tl spv_alive) and otherwise
+stops the node (exit 79, the wait status on stderr): it holds the RPC's
+listener, so a dead mempool process left every request accepted and never
+answered while blocks went on finalizing. With r3's roots (TL_FULL_R3=1)
+the mempool process cannot root the state (it holds no r3 handle), so
+eth_getProof and calls at an older block answer unavailable there
+(node/rpc_proof_full.tl) instead of halting it (tests/node/spv_rpc). On the box's logs (4 tl validators, 16-core slot,
 fixed generator) admission was 25-30% of the validator thread at 45-60k
 tx/s requested: RPC admission 14.9% (45k, 11.1k calls/s at 13.5 us) and
 19.8% (60k, 13.9k/s at 14.2 us) of the wall measured, plus peers' gossip
@@ -10421,11 +10659,12 @@ on its own:
      fuel F { ... }`); P_pfresh and P_pforget, which only tell the embedder
      which packed words to load again and read or write no cell; and
      lr_copy into P_rv, a revert's argument, outside interp's semantics.
-     P_ws must be `if P_w == 0 { P_w = arena_alloc(N); lr_zero(P_w);
-     lr_set(P_w + K, ...) ... }`: the words it sets are constants no op may
-     write, and every other word holds an unknown (what an earlier call left
-     there). tv0 also checks the module's tables: each P_E_<error> = k is
-     errs.tl's numbering (recomputed from the program), P_S_ and P_O_ name
+     P_ws must be `if P_w == 0 { P_w = 1; lr_set(bufaddr(P_wb) + K, ...)
+     ... } return bufaddr(P_wb);` over the static `var P_wb: [u8; N];` (only
+     the return when the program has no constants): the words it sets are
+     constants no op may write, and every other word holds an unknown (what
+     an earlier call left there). tv0 also checks the module's tables:
+     each P_E_<error> = k is errs.tl's numbering (recomputed from the program), P_S_ and P_O_ name
      parse.tl's state and op of that index, and P_call dispatches op N to
      P_<op N>.
    - Method: tv.tl's, moved up a level. Both sides run symbolically over
