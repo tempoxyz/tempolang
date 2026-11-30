@@ -18,6 +18,16 @@
 #                              "Ratchet: legacy files <= N" line
 #   scripts/meter.sh --rows    only the trusted table's rows
 #
+# The trusted base is counted and ratcheted on every run: @trusted
+# functions and their function lines, in all and per directory
+# ("trusteddir"), and the compiler intrinsics whose contracts the checker
+# assumes (the registry src-tl/tl0c/intrinsics.tl, one "// intrinsic NAME"
+# line each; until it exists, tl0c/lex.tl's builtin symbols S_EXIT ..
+# S_NW_LAST). --check fails when either count is above ARCHITECTURE.md's
+# "Trusted ratchet: trusted <= F functions and <= L function lines" or
+# "Trusted base ratchet: intrinsics <= N" line, and notes when it can be
+# lowered.
+#
 # The compiler is $TL0C (default seed/tlc). The meter only lexes: the builds
 # are what check that a checked function passes, and every src-tl file is
 # in some build CI runs.
@@ -78,6 +88,7 @@ function pct(a, b) { return b ? sprintf("%.1f%%", 100 * a / b) : "-" }
 /^F / { f = $2; g = ($3 == "G"); d = f; sub(/^src-tl\//, "", d); if (d ~ /\//) sub(/\/.*/, "", d); else d = "(top)"; next }
 /^C / && g { n = $2 + $4 + $6; p[d] += n; c[d] += n; G += n; C += n; next }
 /^C / { c[d] += $2; t[d] += $4; l[d] += $6; C += $2; TT += $4; L += $6; next }
+/^[tm] / { tf[d]++; TF++; next }
 /^D / { dd[d] += $2; DD += $2; if ($3 == 1) { E++; ed[d]++ } next }
 END {
     N = C + TT + L
@@ -90,10 +101,26 @@ END {
     for (k in dd) if (dd[k] || ed[k]) printf "detdir %s deterministic %d of %d (%s)%s\n", k, dd[k], c[k] + t[k] + l[k], pct(dd[k], c[k] + t[k] + l[k]), (ed[k] ? sprintf(", escapes %d", ed[k]) : "") | "LC_ALL=C sort"
     close("LC_ALL=C sort")
     printf "detlines %d\n", DD
+    # the trusted base: @trusted functions (a @trusted module counts as one)
+    # and their function lines, per directory
+    printf "trusted functions %d, %d function lines (%s)\n", TF, TT, pct(TT, N)
+    for (k in t) if (t[k] || tf[k]) printf "trusteddir %s functions %d lines %d\n", k, tf[k], t[k] | "LC_ALL=C sort"
+    close("LC_ALL=C sort")
+    printf "trustedfns %d\ntrustedlines %d\n", TF, TT
     # the share in tenths of a percent, rounded down, for the ratchet
     printf "share %d\n", N ? int(1000 * C / N) : 0
 }' "$T/raw" > "$T/sum"
-grep -v '^share \|^detlines ' "$T/sum"
+grep -v '^share \|^detlines \|^trustedfns \|^trustedlines ' "$T/sum"
+# the intrinsics the checker trusts: the registry's entries, or until it
+# exists the builtin symbols tl0c/lex.tl declares from S_EXIT to S_NW_LAST
+reg=src-tl/tl0c/intrinsics.tl
+if [ -f "$reg" ]; then
+    nint=$(grep -c '^// intrinsic ' "$reg" || :)
+    echo "trusted base: $nint intrinsics ($reg)"
+else
+    nint=$(awk '/^const S_EXIT = /{on=1} on && /^const S_[A-Z0-9_]* = [0-9]+;/{n++} /^const S_NW_LAST /{print n + 0; exit}' src-tl/tl0c/lex.tl)
+    echo "trusted base: $nint intrinsics (tl0c/lex.tl S_EXIT .. S_NW_LAST; no registry $reg yet)"
+fi
 echo "trusted functions: $(wc -l < "$T/rows")"
 cat "$T/rows"
 [ "$mode" = --check ] || exit 0
@@ -113,6 +140,30 @@ dhave=$(sed -n 's/^detlines //p' "$T/sum")
 if [ -n "$dwant" ] && [ "$dhave" -lt "$dwant" ]; then
     echo "meter: FAIL: deterministic function lines $dhave are below the determinism ratchet's $dwant ($doc): mark the code @deterministic again, or lower the ratchet there with a reason" >&2
     ok=1
+fi
+# the trusted ratchet: @trusted functions and their lines may not rise
+tfn=$(sed -n 's/^trustedfns //p' "$T/sum")
+tln=$(sed -n 's/^trustedlines //p' "$T/sum")
+twf=$(sed -n 's/^Trusted ratchet: trusted <= \([0-9]*\) functions and <= \([0-9]*\) function lines.*/\1/p' "$doc" | head -1)
+twl=$(sed -n 's/^Trusted ratchet: trusted <= \([0-9]*\) functions and <= \([0-9]*\) function lines.*/\2/p' "$doc" | head -1)
+if [ -z "$twf" ] || [ -z "$twl" ]; then
+    echo "meter: FAIL: no 'Trusted ratchet: trusted <= F functions and <= L function lines ...' line in $doc" >&2
+    ok=1
+elif [ "$tfn" -gt "$twf" ] || [ "$tln" -gt "$twl" ]; then
+    echo "meter: FAIL: $tfn @trusted functions, $tln function lines, above the trusted ratchet's $twf and $twl ($doc): check the new code instead (a region, span or contract the checker proves), or raise the ratchet there with a reason" >&2
+    ok=1
+elif [ "$tfn" -lt "$twf" ] || [ "$tln" -lt "$twl" ]; then
+    echo "meter: note: $tfn @trusted functions, $tln function lines, below the trusted ratchet's $twf and $twl: lower it in $doc"
+fi
+iwant=$(sed -n 's/^Trusted base ratchet: intrinsics <= \([0-9]*\).*/\1/p' "$doc" | head -1)
+if [ -z "$iwant" ]; then
+    echo "meter: FAIL: no 'Trusted base ratchet: intrinsics <= N ...' line in $doc" >&2
+    ok=1
+elif [ "$nint" -gt "$iwant" ]; then
+    echo "meter: FAIL: $nint intrinsics in the trusted base, above the ratchet's $iwant ($doc): each new one needs its spec and differential test in the registry, and the ratchet raised there with a reason" >&2
+    ok=1
+elif [ "$nint" -lt "$iwant" ]; then
+    echo "meter: note: $nint intrinsics, below the trusted base ratchet's $iwant: lower it in $doc"
 fi
 sed -n '/<!-- trusted:begin -->/,/<!-- trusted:end -->/p' "$doc" | grep '^| `' > "$T/doc_rows" || :
 if ! cmp -s "$T/rows" "$T/doc_rows"; then
@@ -135,5 +186,5 @@ elif [ "$nleg" -lt "$wleg" ]; then
     echo "meter: note: $nleg @legacy; files, below the ratchet's $wleg: lower it in $doc"
 fi
 [ $ok = 0 ] && echo "meter: ok: $nleg @legacy; files <= $wleg"
-[ $ok = 0 ] && echo "meter: ok: checked $((share / 10)).$((share % 10))% >= $((want / 10)).$((want % 10))%, deterministic $dhave >= ${dwant:-0} lines, trusted table current"
+[ $ok = 0 ] && echo "meter: ok: checked $((share / 10)).$((share % 10))% >= $((want / 10)).$((want % 10))%, deterministic $dhave >= ${dwant:-0} lines, trusted $tfn <= $twf functions, $tln <= $twl lines, intrinsics $nint <= $iwant, trusted table current"
 exit $ok

@@ -1883,6 +1883,10 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 96.6% of src-tl function lines.
 
+Trusted ratchet: trusted <= 1106 functions and <= 8878 function lines under src-tl (scripts/meter.sh --check; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+
+Trusted base ratchet: intrinsics <= 36 (the compiler intrinsics whose contracts the checker assumes: src-tl/tl0c/intrinsics.tl's "// intrinsic NAME" entries once that registry exists, until then tl0c/lex.tl's builtins S_EXIT .. S_NW_LAST; a new intrinsic comes with its spec and differential test there, and raises this with a reason).
+
 Ratchet: legacy files <= 0 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Determinism ratchet: deterministic >= 24021 function lines (tl0c/det.tl:
