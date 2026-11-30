@@ -922,18 +922,19 @@ fn tvl_s_cut(a: u64, fz: u64, v: u64) -> u64 {
         tvs_stop(TSR_SYNTAX);
         return 0;
     }
+    // a ct_ loop (unrotated, also one inlined from a ct_ function) is not
+    // handled: x86 does not activate it
+    let k = 0;
+    while k < tvl_nd && k < TVL_ND fuel TVL_ND {
+        if tvl_dc[k] == c0 && tvl_dct[k] != 0 {
+            tvs_stop(TSR_WHILE);
+            return 0;
+        }
+        k = k + 1;
+    }
     let a = tvl_sact;
     tvl_sact = wadd(a, 1);
     if a >= tvl_nact || a >= TVL_NA {
-        // a ct_ loop (unrotated) is not handled
-        let k = 0;
-        while k < tvl_nd && k < TVL_ND fuel TVL_ND {
-            if tvl_dc[k] == c0 && tvl_dct[k] != 0 {
-                tvs_stop(TSR_WHILE);
-                return 0;
-            }
-            k = k + 1;
-        }
         // x86 never reached this loop on the path
         tvs_st = 1;
         tvc_out(TVC_SRC, TVO_LFAIL, 4);
