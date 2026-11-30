@@ -2082,7 +2082,7 @@ var hd_au_b: u64;        // 3 words + 64 bytes: authority, delegated address, ch
 // address, cleared for the zero address) and bump its nonce. Returns the
 // regular refund: TxEip7702AuthRefund per applied entry whose authority
 // existed or was touched (the sender). The sg_* globals are kept.
-@unspecced("bumps sx_nonce of each authority through sx_set_nonce: no array-element term") @ghost(j) fn hd_auth_apply(auths: u64, sender: u64, j: TxOpen) -> u64 {
+@unspecced("bumps sx_nonce of each authority through sx_set_nonce: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @ghost(j) fn hd_auth_apply(auths: u64, sender: u64, j: TxOpen) -> u64 {
     hd_au_init();
     if hd_au_b == 0 { exit(99); }    // just allocated
     let b = hd_au_b;
@@ -2301,7 +2301,7 @@ sealed IntrOk = hd_intr_ok;
     return enc_tx_2718(tx);
 }
 
-@unspecced("bumps sx_nonce of the sender through sx_set_nonce: no array-element term") @grant(txstate) fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
+@unspecced("bumps sx_nonce of the sender through sx_set_nonce: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @grant(txstate) fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     hd_aa_init();
     if HD_FT == 1 {
         hd_ft_count(0);              // node/handler_ft.tl: the lanes' hit counts

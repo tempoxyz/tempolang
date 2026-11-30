@@ -204,7 +204,7 @@ fn sj_push(kind: SvJournal, idx: u64) -> u64 {
     return j;
 }
 
-@unspecced("zeroes sv_nonce[i] of a new account slot: no array-element term") @span(addr20, 20) fn sv_add(addr20: u64) -> u64 {
+@unspecced("zeroes sv_nonce[i] of a new account slot: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @span(addr20, 20) fn sv_add(addr20: u64) -> u64 {
     if sv_n >= SV_MAXA {
         // Account table full: the last entry is the sink (the block is ImpErr.UnavCap).
         cap_hit(CapKind.Accounts);
@@ -238,7 +238,7 @@ fn sj_push(kind: SvJournal, idx: u64) -> u64 {
 }
 
 // Saves account i's fields in the journal before a change.
-@unspecced("journals sv_nonce[i] into sj_nonce[j]: no array-element term") fn sv_save(i: u64) -> u64 {
+@unspecced("journals sv_nonce[i] into sj_nonce[j]: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") fn sv_save(i: u64) -> u64 {
     if sv_loading == 1 {
         return 0;
     }
@@ -259,7 +259,7 @@ fn sj_push(kind: SvJournal, idx: u64) -> u64 {
 
 // Sets account i's existence flags (st: SVS_*, wiped: parent storage
 // discarded), journaled.
-@unspecced("journals the account flags in sj_nonce[j]: no array-element term") @pre(st <= 255 && wiped <= 255) fn sv_flag(i: u64, st: u64, wiped: u64) -> u64 {
+@unspecced("journals the account flags in sj_nonce[j]: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @pre(st <= 255 && wiped <= 255) fn sv_flag(i: u64, st: u64, wiped: u64) -> u64 {
     if i >= SV_MAXA {
         exit(SV_HALT);
     }
@@ -376,7 +376,7 @@ fn prestate_reset() -> u64 {
 
 // The first appearance of an account in a block's trace is its state before
 // the block; later ones (after earlier txs) are ignored.
-@unspecced("sets sv_nonce[i] from a prestate line: no array-element term") @span(addr20, 20, bal32, 32, code, code_len) fn prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: Len) -> u64 {
+@unspecced("sets sv_nonce[i] from a prestate line: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @span(addr20, 20, bal32, 32, code, code_len) fn prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: Len) -> u64 {
     sv_init();
     if sv_find(addr20) != SV_NONE {
         return 0;
@@ -486,7 +486,7 @@ fn bk_state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
 }
 
 // Sets account i's commitment (journaled).
-@unspecced("journals the config-commitment word in sj_nonce[j]: no array-element term") fn sv_set_cc(i: u64, h32: u64) -> u64 {
+@unspecced("journals the config-commitment word in sj_nonce[j]: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") fn sv_set_cc(i: u64, h32: u64) -> u64 {
     ws_init();
     if i >= SV_MAXA {
         exit(SV_HALT);
@@ -553,7 +553,7 @@ fn bk_state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
     return IfRes.Ok;
 }
 
-@unspecced("if_nonce is the stored account nonce (sv_nonce[i]): no array-element term") @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
+@unspecced("if_nonce is the stored account nonce (sv_nonce[i]): no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     sv_init();
     let i = sv_find(addr20);
     if i == SV_NONE && ws_live == 1 {
@@ -574,7 +574,7 @@ fn bk_state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
     return IfRes.Ok;
 }
 
-@unspecced("sets sv_nonce[i] to the committed nonce: no array-element term") @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
+@unspecced("sets sv_nonce[i] to the committed nonce: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     sv_init();
     let i = sv_get(addr20);
     if i >= SV_MAXA {
@@ -704,7 +704,7 @@ fn state_checkpoint() -> u64 {
     return sj_n;
 }
 
-@unspecced("restores journaled sv_nonce entries in a loop: no array-element term") fn state_revert(cp: u64) -> u64 {
+@unspecced("restores journaled sv_nonce entries in a loop: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") fn state_revert(cp: u64) -> u64 {
     let it = 0;
     while sj_n > cp && it < SV_MAXJ fuel SV_MAXJ {
         sj_n = sj_n - 1;
@@ -1053,7 +1053,7 @@ fn ws_ext(q: u64, qe: u64) -> u64 {
 }
 
 // Adds addr20 to the table from the witness; SV_NONE when absent there.
-@unspecced("sv_nonce[i] takes the decoded ws_nonce: no array-element term") @span(addr20, 20) fn ws_load(addr20: u64) -> u64 {
+@unspecced("sv_nonce[i] takes the decoded ws_nonce: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @span(addr20, 20) fn ws_load(addr20: u64) -> u64 {
     if ws_acct_leaf(addr20) != 1 {
         return SV_NONE;
     }
@@ -1101,7 +1101,7 @@ fn ws_ext(q: u64, qe: u64) -> u64 {
     return 1;
 }
 
-@unspecced("zeroes sv_nonce[i] of a destroyed account: no array-element term") @span(addr20, 20) fn bk_state_destroy(addr20: u64) -> u64 {
+@unspecced("zeroes sv_nonce[i] of a destroyed account: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @span(addr20, 20) fn bk_state_destroy(addr20: u64) -> u64 {
     sv_init();
     let i = sv_get(addr20);
     if i >= SV_MAXA {

@@ -1303,7 +1303,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
         if t < MAX_TOK - 4 && tok_kind[t] == TK_IDENT && es_gaddr(t) {
             let g = sf_ts(t);
             es_gad[g] = 1;
-            // A cell global's address, but for a name in a @modifies list.
+            // A cell global's address, but for a name in a @modifies or @cell list.
             if es_cgl[g] != 0 && es_inmod(t) == 0 {
                 es_cgl[g] = 2;
             }
@@ -1368,7 +1368,8 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
     return 0;
 }
 
-// Whether the name at t is one of a @modifies list's.
+// Whether the name at t is one of a @modifies list's, or of a @cell(K, G)
+// attribute's (tl0c/specs.tl): naming a global there takes no address.
 @total fn es_inmod(t: u64) -> u64 {
     if t >= MAX_TOK {
         return 0;
@@ -1379,7 +1380,11 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
         it = it + 1;
         u = u - 1;
         if sf_isp(u, P_LP) {
-            return tok_kind[u - 1] == TK_IDENT && sf_word_of(sf_ts(u - 1)) == 28 && sf_isp(u - 2, P_AT);
+            if tok_kind[u - 1] != TK_IDENT || !sf_isp(u - 2, P_AT) {
+                return 0;
+            }
+            let w = sf_word_of(sf_ts(u - 1));
+            return w == 28 || w == 50;
         }
         if tok_kind[u] != TK_IDENT && !sf_isp(u, P_COMMA) {
             return 0;

@@ -1602,7 +1602,7 @@ fn pl_rawp(i: u64) -> u64 {
     return pl_rawp(i);
 }
 
-@unspecced("pl_nonce[i] takes the decoded plf_nonce: no array-element term") @mem_grow("pl_big[i] regrows to n + 64 bytes in the arena, which keeps every outgrown buffer: less than doubling (215), left for the block-path allocation work") @ensures(pl_count == old(pl_count) + 1 && pl_seqn == old(pl_seqn) + 1 && pl_nput == old(pl_nput) + 1) fn pl_put(i: u64, n: u64, h32: u64) -> u64 {
+@unspecced("pl_nonce[i] takes the decoded plf_nonce: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @mem_grow("pl_big[i] regrows to n + 64 bytes in the arena, which keeps every outgrown buffer: less than doubling (215), left for the block-path allocation work") @ensures(pl_count == old(pl_count) + 1 && pl_seqn == old(pl_seqn) + 1 && pl_nput == old(pl_nput) + 1) fn pl_put(i: u64, n: u64, h32: u64) -> u64 {
     if i >= PL_N || pl_count >= PL_N || n > PL_BUFCAP {
         exit(99);                  // never: slots are below PL_N, pl_count counts the used ones, n bytes came in pl_buf
     }

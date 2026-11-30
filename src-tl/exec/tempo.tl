@@ -2199,7 +2199,7 @@ var px_hm_h1: u64;
     return sx_bytes_copy(d, s, n);
 }
 
-@unspecced("fills sx_nonce[i] from if_nonce, the store value: no array-element term") @halts("unreviewed") fn tp_miss_acct(i: u64) -> u64 {
+@unspecced("fills sx_nonce[i] from if_nonce, the store value: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @halts("unreviewed") fn tp_miss_acct(i: u64) -> u64 {
     if i >= SX_MAXA {
         rt_fatal(99); return 0;
     }

@@ -590,7 +590,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
 }
 
 // A new slot for address w at its empty cell h (sx_slot's miss).
-@unspecced("zeroes sx_nonce[i] of a new account slot: no array-element term") @halts("unreviewed") @pre(h <= SX_AMASK) fn sx_anew(w: u64, h: u64) -> u64 {
+@unspecced("zeroes sx_nonce[i] of a new account slot: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @halts("unreviewed") @pre(h <= SX_AMASK) fn sx_anew(w: u64, h: u64) -> u64 {
     let i = sx_n;
     if i >= SX_MAXA {
         rt_fatal(96); return 0;
@@ -1207,7 +1207,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return jr_w + 32 * j;
 }
 
-@unspecced("restores journaled sx_nonce[a] entries in a loop: no array-element term") @halts("unreviewed") fn jr_revert(snap: u64) -> u64 {
+@unspecced("restores journaled sx_nonce[a] entries in a loop: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @halts("unreviewed") fn jr_revert(snap: u64) -> u64 {
     let c = 0;
     while c < SX_JMAX fuel SX_JMAX {
         let j = jr_n;
@@ -1461,7 +1461,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return 0;
 }
 
-@unspecced("zeroes sx_nonce[i] of a deleted account: no array-element term") @halts("unreviewed") @pre(i < SX_MAXA) fn sx_delete(i: u64) -> u64 {
+@unspecced("zeroes sx_nonce[i] of a deleted account: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @halts("unreviewed") @pre(i < SX_MAXA) fn sx_delete(i: u64) -> u64 {
     sx_live[i] = 0;
     sx_gone[i] = 1;
     sx_nonce[i] = 0;

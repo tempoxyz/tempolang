@@ -260,7 +260,7 @@ fn tz_init() -> u64 {
 // authority, sets its code to 0xef0100 || address (cleared for the zero
 // address), bumps its nonce and refunds GP_AUTH_REFUND when the authority
 // already existed. Returns the number applied.
-@unspecced("bumps sx_nonce of each authority through sx_set_nonce: no array-element term") fn tz_apply_auths() -> u64 {
+@unspecced("bumps sx_nonce of each authority through sx_set_nonce: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") fn tz_apply_auths() -> u64 {
     let applied = 0;
     let half = tz_tw(9);
     span_st64(half, 4, 0, 0xDFE92F46681B20A0);

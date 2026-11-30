@@ -378,10 +378,12 @@ np_lg_tsst. Not seen yet: a write through a pointer accessor that both
 reads and writes (acct_balance, node/state_store.tl's sv_bp, xe's
 xe_cell), and TIP-20 balance or supply slots stored with np_sstore outside
 np_lg_bst and np_lg_tsst (the fee manager, rewards, the burns' glue).
-Every current writer escapes, most because a clause cannot yet name an
-array element (`sx_nonce[i]`) or a heap word; array-element terms turn
-those escapes into specs. Tests: tests/safety/ok_cell_specs and
-reject_cell_unspecced.
+acct_set_nonce and sx_set_nonce are proven writers (`@ensures(sx_nonce[i]
+== n && result == 0)`); every other current writer escapes, most because
+the element's index or value is no parameter, a call or loop ends the cell
+fact, or the cell is a heap word. A name in a `@cell(K, G)` list, like one
+in a `@modifies` list, takes no address, so it leaves G's cell facts on.
+Tests: tests/safety/ok_cell_specs, ok_cell_elem and reject_cell_unspecced.
 
 ### Path properties over the call graph
 

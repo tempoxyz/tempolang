@@ -12230,12 +12230,14 @@ full, xe and disk3, and the follower) and counts each writer once by name,
 so it counts only functions a node build links: specs_proven (writers whose
 clause names every cell they write), specs_escaped (writers with
 `@unspecced`); gen0's TIP-20 host hook counts as generated, in a module the
-meter proves regenerates. Escapes are reasons, not debt hidden: most say a
-clause cannot yet name an array element (`sx_nonce[i]`) or a heap word, and
-fall as `@ensures` learns those terms.
+meter proves regenerates. Escapes are reasons, not debt hidden. The nonce
+setters acct_set_nonce and sx_set_nonce are proven (`sx_nonce[i] == n`,
+array-element terms); most other escapes say the element's index or value
+is no parameter, or a call or loop ends the cell fact, or that the cell is
+a heap word (balances), and fall as `@ensures` learns those.
 
-Specs ratchet: specs_proven >= 0 functions (cell writers whose @ensures names every cell they write; scripts/meter.d/specs.sh). It only rises.
+Specs ratchet: specs_proven >= 2 functions (cell writers whose @ensures names every cell they write; scripts/meter.d/specs.sh). It only rises.
 
-Specs escape ratchet: specs_escaped <= 37 functions (cell writers with @unspecced; scripts/meter.d/specs.sh). It only falls.
+Specs escape ratchet: specs_escaped <= 35 functions (cell writers with @unspecced; scripts/meter.d/specs.sh). It only falls.
 
 <!-- end: docs/ARCHITECTURE.md; add new rows and sections above this line -->

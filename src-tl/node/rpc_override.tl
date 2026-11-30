@@ -411,7 +411,7 @@ var ro_k_mv2: [u8; 32] = "MovePrecompileToAddress";
 
 // Account i's override at a[0..n]. More members than the loop's bound
 // (65 and up, so repeated fields) are invalid.
-@unspecced("ro_nonce[i] is the nonce an eth_call override requests: no array-element term") @span(a, n) @pre(i < RO_AMAX) fn ro_account(i: u64, a: u64, n: u64) -> u64 {
+@unspecced("ro_nonce[i] is the nonce an eth_call override requests: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @span(a, n) @pre(i < RO_AMAX) fn ro_account(i: u64, a: u64, n: u64) -> u64 {
     if n == 0 || n > RO_NMAX || load8(a) != '{' {
         return ro_bad();
     }
