@@ -131,7 +131,7 @@ var np_klb: [u8; 104];   // np_kc_host_limit: the two words, then sender || key_
 // period * (elapsed / period + 1), each step saturating at u64::MAX; the
 // op reads it only when the period is nonzero and now >= period_end.
 @grant(rawstate) @total fn np_kc_host_rl(a: u64) -> PcStatus {
-    np_kc_host_limit(a);
+    @ignore("only the limit it reads into the keychain view; op checks the period itself") np_kc_host_limit(a);
     tlg_account_keychain_in_next_end_of = 0;
     let p = np_pb(57);
     w_to_be(p, 0, wadd(a, 64));             // a: the arguments, an arena pointer

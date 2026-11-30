@@ -1866,7 +1866,7 @@ fn pax_rflush(t: u64) -> u64 {
     let i = 0;
     while i < m && i < 256 fuel 256 {
         let gk = pax_sq_g[i];
-        if gk < PAX_CAP && pax_sq_rc(pax_sq_p[i]) == IfRes.Ok {
+        @ignore("a failed receipt leaves the entry unmarked: only success sets state 3") if gk < PAX_CAP && pax_sq_rc(pax_sq_p[i]) == IfRes.Ok {
             pax_sst(gk, 3, t + 1);
         }
         i = i + 1;

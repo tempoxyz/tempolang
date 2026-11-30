@@ -1205,7 +1205,7 @@ fn vt_mp_hints(hdr: u64) -> u64 {
                 if s < MP_N {
                     rs = rcw_state(s);
                 }
-                if rs == 1 && mem_ld64(rcw_job(rcw_rp), VT_RW_W, 3) == IfRes.Ok {
+                @ignore("a job's stored result word: a failed job gives no hint") if rs == 1 && mem_ld64(rcw_job(rcw_rp), VT_RW_W, 3) == IfRes.Ok {
                     vtx_hint_flag(k, 0);
                     rlp_copy(vtx_hint_from(k), mem_sl(rcw_job(rcw_rp), RCW_SZ, 32, 20), 20);
                     got = wadd(got, 1);
