@@ -37,7 +37,11 @@
 # usage: bash tests/xe/in.sh   env: VAL (an xe validator ELF), REF (a
 #        STATE_FILES=full one; both built when unset), N (40), NG (30), W (work dir),
 #        XE_ENV (more environment for the xe validator: TL_XE_ADM_PROC=0
-#        keeps admission in the consensus process)
+#        keeps admission in the consensus process), IN_SEEN_SB (1: the xe
+#        run's admission process keeps its seen cache in that many buckets
+#        of 3 cells, so the included transactions' cells are overwritten
+#        and the repeats after inclusion must reach today's path; the xe3
+#        run keeps the full cache and answers them from it)
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd -P)
 cd "$R"
@@ -84,7 +88,7 @@ run() { # run <tag> <validator> <steps> [env]: pipe_devnet's step 1 (and 2: REF 
   else echo "xe_in: FAIL $1 lone run (ports $b..$((b + 5))): $(grep '^FAIL' "$W/$1.log" | head -3 | tr '\n' ' ')"; fail=1; fi
   [ ! -s "$W/$1/lone.hookerr" ] || { echo "xe_in: FAIL $1: in_send.sh: $(head -n 3 "$W/$1/lone.hookerr" | tr '\n' ' ')"; fail=1; }
 }
-run xe "$VAL" "1 2" "TL_XE_SRC=1${XE_ENV:+ $XE_ENV}"
+run xe "$VAL" "1 2" "TL_XE_SRC=1 TL_XE_SEEN_SB=${IN_SEEN_SB:-1}${XE_ENV:+ $XE_ENV}"
 run full "$REF" 1
 # the same calls through TL_XE=3's kernel (the scoreboard mode: it trusts
 # the admitted records' gas and columns) with r3's roots (TL_FULL_R3=1)
@@ -148,6 +152,14 @@ for t in xe xe3; do
   [ "${r7:-0}" -ge "$U" ] && echo "xe_in: $t: $U underpriced, refused for their fee (7:${r7:-0}) and answered as pl_admit: ok" || { echo "xe_in: FAIL $t: $U underpriced, admission refused ${r7:-0} for their fee (want $U): $s"; fail=1; }
 done
 adm=$(echo "$xst" | sed -n 's|.*fin/pool \([0-9]*\)/\([0-9]*\)/.*|\2|p')
+# admission's own process with the small seen cache: cells were overwritten
+# (ev) and records whose seen value it could not know went today's path (sx),
+# the repeats after inclusion among them (their answers checked above)
+case $xst in *' ap cpu/'*)
+  evsx=$(echo "$xst" | sed -n 's|.* ap [a-z/]* \([0-9/]*\).*|\1|p' | awk -F/ '{ print $11 + 0, $12 + 0 }')
+  set -- $evsx
+  [ "${1:-0}" -gt 0 ] && [ "${2:-0}" -gt 0 ] && echo "xe_in: xe: seen cache in ${IN_SEEN_SB:-1} bucket(s): $1 cells overwritten, $2 records sent today's path for it: ok" || { echo "xe_in: FAIL xe: seen cache in ${IN_SEEN_SB:-1} bucket(s): ev ${1:-?} sx ${2:-?} (want both > 0)"; fail=1; } ;;
+esac
 xp=$(awk '$1 == "XP" { for (i = 4; i <= NF; i++) if ($i ~ /^n=/) s += substr($i, 3) } END { print s + 0 }' "$W/xe/lone.out" 2> /dev/null || echo 0)
 [ "$xp" -ge "$A" ] && echo "xe_in: xe's pipeline proposed $xp (admitted ${adm:-?} hot by the stats line, $((A - H)) general): ok" || { echo "xe_in: FAIL xe's pipeline proposed $xp, admitted ${adm:-?} (want $A)"; fail=1; }
 gen=$(echo "$xst" | sed -n 's|.* mp/big/fp \([0-9]*\)/.*|\1|p')

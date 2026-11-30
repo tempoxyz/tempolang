@@ -104,6 +104,7 @@ const XIN_FWN = 65536;         // admission's process: transactions it sent toda
 const XIN_FWM = 65535;
 const XIN_FINC = 2147483648;   // a fin ring word's bit 31: its ref was finalized (included), else dropped (refs < 2^19, XAD_PMAX)
 const XIN_C_AS = 2816;         // control page: admission's process's seen cells put, overwritten early (2 words)
+const XIN_C_SX = 2832;         // and the records it sent today's path for a seen value it could not know
 
 var xin_on: u64;               // 1: the rings exist (xin_init ran)
 var xin_k: u64;                // workers with rings
@@ -124,6 +125,7 @@ var xin_apid: u64;             // its pid (the consensus process's)
 var xin_rqq: u64;              // the request ring (admission -> the leader)
 var xin_k_ap: [u8; 16] = "TL_XE_ADM_PROC=";
 var xin_k_cpu: [u8; 16] = "TL_XE_ADM_CPU=";
+var xin_k_sb: [u8; 16] = "TL_XE_SEEN_SB=";   // a test's: the seen cache's buckets (xe_seam_node.tl xsn_ap_map)
 var xin_ahd: [u64; 4];         // admission's process: the head facts it took (seq, timestamp, gas limit, number)
 var xin_aidle: u64;            // passes in a row that found nothing
 var xin_n_wait: u64;           // records that waited for a balance, sent today's path again (XadRej.Fwd), passes, sleeps
@@ -367,7 +369,7 @@ fn xin_init(k: u64) -> u64 {
         if xin_rqq == XQ_NONE {
             return 0;
         }
-        if xsn_ap_map(acap, xin_rqq) != 0 {
+        if xsn_ap_map(acap, xin_rqq, imp_env(bufaddr(xin_k_sb), 14, 0)) != 0 {
             return 0;
         }
         // the fee manager indexed now, while this process still writes the
@@ -1346,21 +1348,30 @@ fn xin_ready() -> u64 {
 // is pl_admit's: "expiring nonce transaction already included", ...).
 // A transaction the head shows included (seen), in its window, is answered
 // at once with pl_admit's replay error (XadRej.Incl: "expiring nonce
-// transaction already included"), as pl_fail_expiring words it.
+// transaction already included"), as pl_fail_expiring words it. In
+// admission's own process a seen value its cache cannot know (the key's
+// cell may have been overwritten: xe_seam_node.tl xsn_sunk) is today's
+// path's to decide (XadRej.Seen kept), and a pending one stays "already
+// known".
 @span(r, XR_SZ) fn xin_dup(r: u64) -> u64 {
     let code = (xr_flags(r) >> 8) & 255;
     let now = xad_now;
     let vb = load64(r + XR_VB);
     if code == XadRej.Seen {
+        if xsn_sunk == 1 {
+            xsn_n_sx = wadd(xsn_n_sx, 1);
+            return 0;
+        }
         xad_refuse(r, XadRej.Incl);   // in its window: xe_adm_one checked that first
         return 0;
     }
     if code != XadRej.Dup {
         return 0;
     }
+    xad_vb = vb;
     if vb <= now || vb - now > XAD_EXPIRY {
         xad_refuse(r, XadRej.Seen);   // today's path: pl_admit's expiry errors
-    } else if xe_adm_seen(r + XR_SEEN) > now {
+    } else if xe_adm_seen(r + XR_SEEN) > now && xsn_sunk == 0 {
         xad_refuse(r, XadRej.Incl);
     }
     return 0;
@@ -1579,8 +1590,9 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
         // sent today's path again, asks (dropped), the leader's fills on
         // asks, refreshes at finalization, token reads, key table cells
         // put (admission's seen values, the leader's mempool hashes), taken
-        // back, overwritten early (both), its passes, sleeps, page faults
-        na_eputs(bufaddr(xin_m_ap), 61);
+        // back, overwritten early (both), records sent today's path for a
+        // seen value the cache could not know, its passes, sleeps, page faults
+        na_eputs(bufaddr(xin_m_ap), 64);
         na_enum(xin_sv(1, 12, 0));
         na_eput(47);
         na_enum(xin_sv(1, 6, 0));
@@ -1603,6 +1615,8 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
         na_eput(47);
         na_enum(wadd(xsn_count(7), load64(mem_sl(xin_ctlp(), 4096, XIN_C_AS + 8, 8))));
         na_eput(47);
+        na_enum(load64(mem_sl(xin_ctlp(), 4096, XIN_C_SX, 8)));
+        na_eput(47);
         na_enum(xin_sv(1, 10, 0));
         na_eput(47);
         na_enum(xin_sv(1, 11, 0));
@@ -1618,7 +1632,7 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
 }
 
 var xin_m_ab: [u8; 16] = " abusy_us ";
-var xin_m_ap: [u8; 64] = " ap cpu/wait/fwd/ask/askd/fill/ref/tok/sp/sd/ev/pass/nap/flt ";
+var xin_m_ap: [u8; 72] = " ap cpu/wait/fwd/ask/askd/fill/ref/tok/sp/sd/ev/sx/pass/nap/flt ";
 
 // The stats line's counter i: admission's process's (its control page
 // words) when ap is 1, else v.
@@ -1763,6 +1777,7 @@ fn xin_apub() -> u64 {
     store64(c + XIN_C_A + 112, xin_abusy);
     store64(c + XIN_C_AS, xsn_count(5));
     store64(c + XIN_C_AS + 8, xsn_count(7));
+    store64(mem_sl(c, 4096, XIN_C_SX, 8), xsn_count(8));
     if (xin_n_pass & 1023) == 0 {
         store64(c + XIN_C_A + 104, wsub(xo_faults(), xin_f0));
     }
