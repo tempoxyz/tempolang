@@ -1942,15 +1942,15 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 97.9% of src-tl function lines.
 
-Trusted ratchet: trusted <= 1100 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 1091 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 8990 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 8932 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
 Trusted base ratchet: intrinsics <= 36 (the compiler intrinsics whose contracts the checker assumes: src-tl/tl0c/intrinsics.tl's "// intrinsic NAME" entries once that registry exists, until then tl0c/lex.tl's builtins S_EXIT .. S_NW_LAST; a new intrinsic comes with its spec and differential test there, and raises this with a reason).
 
-Crypto lane ratchet: crypto_trusted <= 132 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+Crypto lane ratchet: crypto_trusted <= 130 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
 
 Crypto lines ratchet: crypto_trusted_lines <= 2575 function lines of @trusted functions in src-tl/crypto.
 
@@ -2247,7 +2247,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/certs.tl` | `cct_send_h` | node hook: defined by the node or driver |
 | `src-tl/consensus/certs.tl` | `cct_recover_x` | call into crypto (bls12381_fr.tl) |
 | `src-tl/consensus/certs.tl` | `cct_identp` | cct_ident is 0 or cct_init's ident, which its @span(ident, 96) proved (its only assignment) and its caller keeps mapped for the epoch; halts on 0 |
-| `src-tl/consensus/codec.tl` | `cw_win` | b has m bytes mapped (its @span, which callers prove); the check keeps [b + off, b + off + len) inside them |
 | `src-tl/consensus/codec.tl` | `cw_payload_s` | cw_payload is cw_zero (64 bytes) or the 32 bytes cw_take(32) checked inside the decoded buffer; cw_sok bit 0 says it is whole; halts unless it is cw_zero or inside the cw_begin buffer (cw_inbuf) |
 | `src-tl/consensus/codec.tl` | `cw_vsig_s` | cw_vsig is the 48 bytes cw_take(48) checked inside the decoded buffer when cw_sok bit 1 is set; halts unless it is inside the cw_begin buffer (cw_inbuf) |
 | `src-tl/consensus/codec.tl` | `cw_ssig_s` | cw_ssig is the 48 bytes cw_take(48) checked inside the decoded buffer when cw_sok bit 2 is set; halts unless it is inside the cw_begin buffer (cw_inbuf) |
@@ -2686,7 +2685,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/precompile.tl` | `pc_memop` | pc_memo_buf is 0 or the PC_MEMO_CAP + 8-byte block pc_init made (its only assignment); halts on 0 |
 | `src-tl/exec/precompile.tl` | `pc_inp` | the caller's @span(buf, len) maps the input and every caller passes off 0 (pc_call's callers all do; halts otherwise) |
 | `src-tl/exec/precompile.tl` | `pc_x_bls_gas` | precompile: pc_bls_gas for any input length, as before (its @pre bounds its cost walk, not its arithmetic) |
-| `src-tl/exec/precompile.tl` | `pc_sub` | o + n <= len, checked: the window lies inside the span; halts otherwise |
 | `src-tl/exec/precompile.tl` | `pc_wld` | w < len / 8, checked: bytes 8w .. 8w + 8 lie inside the len bytes at p; halts otherwise |
 | `src-tl/exec/root.tl` | `er_sr_account` | store/state_root.tl's sr_account: 20- and 32-byte arguments in er_b |
 | `src-tl/exec/root.tl` | `er_sr_slot` | store/state_root.tl's sr_slot: 32-byte key and value in er_b |
@@ -2830,7 +2828,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/lib/json.tl` | `j_hex_bytes` | decodes into an arena buffer of j_hex_len bytes; the cache j_hexc (J_NODE_CAP * 16 bytes, private) holds (buffer, length) per node id < J_NODE_CAP, filled only here, and a cached buffer is returned only when its length equals j_hex_len(n); raw loads of the node's digits |
 | `src-tl/lib/mem.tl` | `mem_alloc64` | arena allocation at init |
 | `src-tl/lib/mem.tl` | `mem_alloc8` | arena allocation at init |
-| `src-tl/lib/mem.tl` | `mem_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/lib/mem.tl` | `mem_at` | address inside a span; @pre and a halting check keep i within it |
 | `src-tl/mixnet_follow/follow.tl` | `mf_sys_abi` | execve(2) (nr 59: path the executable, a and b the 0-terminated mf_av and mf_env tables) or access(2), chdir(2), unlink(2) (nr 21, 80, 87) of path: every string passed is NUL-terminated (a literal, an argv copy or an mf_pool string mf_len measured) |
 | `src-tl/net/args.tl` | `na_arg` | argv: copies argument i into na_a[0..4095) |
@@ -2940,7 +2937,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/sxres.tl` | `sq_txb` | sq_tx is 0 or the SQ_TXN-byte block sq_init made (its only assignment); halts on 0 |
 | `src-tl/node/codec.tl` | `pool_span` | dec_field sets po[f] and pl[f] together to bytes inside the [p, lim) it decodes (dec_txl_at inside the list payload dec_listof recorded), which the caller keeps mapped while it reads the pool; f >= POOL or n != pl[f] halts (checked here) |
 | `src-tl/node/fin.tl` | `nfin_id96` | id is a nonzero nfin_identity result: one of the NFIN_SLOTS 96-byte entries of nfin_ids or the 96-byte nfin_anchor (arena blocks nfin_init allocated, never freed); halts otherwise |
-| `src-tl/node/fin.tl` | `nfin_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/node/handler.tl` | `hd_eq` | raw byte loop: callers pass two n-byte buffers |
 | `src-tl/node/handler.tl` | `hd_cto_at` | hd_cto[k] is 0 (a create) or po[tf], the decoded to of call k, and hd_ctol[k] its length pl[tf] (hd_calls_of, their only stores); halts unless k < hd_ncalls, the pointer is nonzero and its length is 20 |
 | `src-tl/node/handler.tl` | `hd_cdata_at` | hd_cdata[k] is po[df], the decoded data of call k, hd_clen[k] bytes (hd_calls_of stores both); halts unless k < hd_ncalls and n <= hd_clen[k] |
@@ -3060,7 +3056,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpx_payp` | vpx_pay is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_bufp` | vpx_buf is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_ehp` | vpx_eh is 0 or the VPX_HDR-byte arena block vpx_init allocates (its only assignment; the arena never frees); halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/node/vpx.tl` | `vpx_mmap` | mmap (tl's builtin) of n private bytes, at start-up only (vpx_init) |
 | `src-tl/node/vpx.tl` | `vpx_alloc` | arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init) |
 | `src-tl/node/vpx.tl` | `vpl_state_begin_block` | the state front's state_begin_block with parent root 0 (none), which its @span(parent_root32, 32) cannot state |
@@ -3084,7 +3079,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/rlp.tl` | `rlp_at` | [p, p + n) is the caller's buffer: rlp_hdr's callers decode inside bytes they hold and pass its end as lim |
 | `src-tl/rlp.tl` | `rlp_uint` | raw byte loads of rd_off..rd_off+rd_len, which rlp_str checked against lim |
 | `src-tl/rlp.tl` | `rlp_bad` | traps: it never returns |
-| `src-tl/rlp.tl` | `rlp_copy_from` | copies src[i..i + n] to buf[o..o + n]: buf and src are spans of cap and sn bytes, and o + n <= cap and i + n <= sn are checked (halts otherwise) |
 | `src-tl/rlp.tl` | `rlp_check` | buf + off and buf + end are addresses in the caller's buffer |
 | `src-tl/rt.tl` | `rt_mmap` | mmap(2) of n bytes |
 | `src-tl/rt.tl` | `rt_alloc` | arena_alloc halts when the arena is full |
@@ -3127,7 +3121,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/drivers/v3_rt_fork.tl` | `f_argv` | the argv intrinsic: at most 28 bytes of argument i into the 32-byte f_arg; its length |
 | `src-tl/store/lines.tl` | `mv_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte mv_arg; its length |
 | `src-tl/store/mpt.tl` | `mpt_block` | arena_alloc and mmap halt when they fail, and give at least n bytes |
-| `src-tl/store/mpt.tl` | `mpt_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/store/mpt.tl` | `mpt_slw` | base maps n bytes (its declared span); k <= n / 8 and off <= n - 8 k are checked (halts otherwise), so base + off maps 8 k bytes |
 | `src-tl/store/mpt_mem.tl` | `mm_at` | mm_pool maps mm_cap bytes once mm_init set it (mm_os_init halts unless it maps them; state.tl's pool sharing only remaps them MAP_FIXED, and mm_fork_skip's MADV_DONTFORK keeps them mapped in this process); p - mm_pool <= mm_cap and k <= mm_cap - (p - mm_pool) are checked (halts otherwise) |
 | `src-tl/store/mpt_mem.tl` | `mm_os_init` | mmap(2) of n bytes for the pool (halts when it fails, so the result maps n bytes) and madvise(2) MADV_HUGEPAGE on them; mprotect(2) read+exec of img, a page mapped for the stubs alone (mm_pf_build) that nothing writes after: mm_pf_code |
@@ -3173,7 +3166,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/trie_async.tl` | `pv_wait` | raw loads of shared progress words, sched_yield, nanosleep, wait4 WNOHANG on helpers |
 | `src-tl/store/trie_async.tl` | `pv_big` | raw load of the per-record big index table |
 | `src-tl/store/trie_async.tl` | `pv_branch` | raw loads of shared references, encoding into pv_scr |
-| `src-tl/store/trie_async.tl` | `pv_slot_val` | rlp encoding of a slot record value into a caller buffer of 33 bytes |
 | `src-tl/store/trie_async.tl` | `pv_touch` | raw byte flags and list entries of this process's touched children |
 | `src-tl/store/trie_async.tl` | `pv_child` | raw loads of a big account's storage root node |
 | `src-tl/store/trie_async.tl` | `pv_flush_touched` | raw loads of the touched lists; shared reference stores |
@@ -3265,7 +3257,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/drivers/xe_parbench.tl` | `xpb_st` | the kernel state main mapped (xo_map of XE_BYTES), checked nonzero |
 | `src-tl/xe/drivers/xe_sysbench.tl` | `xb_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte xb_arg; its length |
 | `src-tl/xe/drivers/xe_sysbench.tl` | `xb_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
-| `src-tl/xe/drivers/xe_sysbench.tl` | `xb_ps` | load8 of s[0..n): s names a global byte array of at least n bytes (each caller passes one with its declared size) |
 | `src-tl/xe/drivers/xe_sysbench.tl` | `xb_sm_read` | open, read and close of /proc/self/smaps_rollup into the 8192-byte global xb_sm; its length, at most 8191 |
 | `src-tl/xe/xe_adm.tl` | `xad_mem` | xad_mem0 is 0 or the XAD_MEMB-byte block passed to xe_adm_init (its @span, proven at that call; its only assignment), which its caller keeps mapped; halts on 0 |
 | `src-tl/xe/xe_aix.tl` | `xai_run` | xai_t is 0 or xm_at(XM_R_AIX, XAI_CE * (xai_cap + XAI_PCAP) + XAI_SB) (set once in xai_init, xai_cap a power of two set once in xai_plan); h & (xai_cap - 1) < xai_cap, so its XAI_PCAP cells (XAI_RB bytes) end at most at cell xai_cap + XAI_PCAP - 1, inside the cells; halts on 0 |
