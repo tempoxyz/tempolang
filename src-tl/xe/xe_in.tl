@@ -93,6 +93,7 @@ const XIN_RQN = 16384;         // the request ring's entries (xe_seam_node.tl XS
 const XIN_C_HEAD = 512;        // control page: the leader's head facts: seq @512, timestamp @520, gas limit @528, number @536
 const XIN_C_A = 2560;          // admission's process's counters (its own lines): 16 words
 const XIN_C_AR = 2688;         // and its refusals by code: 16 words
+const XIN_C_SX = 2816;         // admission's process: records it sent today's path for a seen value it could not know
 const XIN_C_NAP = 4088;        // a word nobody writes: admission's process sleeps on it (a timed wait)
 const XIN_ASPIN = 64;          // passes that found nothing before it sleeps
 const XIN_ANAP = 50000;        // its sleep (ns): the longest a published record waits for it when busy lately
@@ -1516,7 +1517,7 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
         na_eput(47);
         na_enum(xsn_count(7));
         na_eput(47);
-        na_enum(xin_sv(1, 15, 0));
+        na_enum(load64(mem_sl(xin_ctlp(), 4096, XIN_C_SX, 8)));
         na_eput(47);
         na_enum(xin_sv(1, 10, 0));
         na_eput(47);
@@ -1663,7 +1664,7 @@ fn xin_apub() -> u64 {
     store64(c + XIN_C_A + 88, xin_n_nap);
     store64(c + XIN_C_A + 96, xin_acpu);
     store64(c + XIN_C_A + 112, xin_abusy);
-    store64(c + XIN_C_A + 120, xsn_count(8));
+    store64(mem_sl(c, 4096, XIN_C_SX, 8), xsn_count(8));
     if (xin_n_pass & 1023) == 0 {
         store64(c + XIN_C_A + 104, wsub(xo_faults(), xin_f0));
     }
