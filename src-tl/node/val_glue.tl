@@ -5754,6 +5754,8 @@ fn node_es_peers() -> u64 {
 // the block store <n> blocks <first>..<last>" when it committed any.
 var vg_m_sr: [u8; 32] = " from the block store ";
 var vg_m_srb: [u8; 16] = " blocks ";
+var vg_m_srs: [u8; 32] = " block store replay stopped at ";
+var vg_m_srk: [u8; 32] = " unkept (parent not the tip)";
 var vg_sr_n: u64;
 
 var vg_m_sdk: [u8; 40] = " disk state ahead of the block store ";
@@ -5775,6 +5777,9 @@ fn vg_store_replay() -> u64 {
     }
     let buf = nd_alloc(BS_HDR + BS_CMAX + BS_BMAX);
     let from = wadd(vt_tip_num, 1);
+    let stop = 0;                // the height a stored block failed at (0: none)
+    let stopc = 0;               // and its code
+    let stopk = 0;               // 1: the voter kept it (verified, refused or not final)
     let k = 0;
     while k < 4294967296 fuel 4294967296 {
         k = k + 1;
@@ -5789,6 +5794,7 @@ fn vg_store_replay() -> u64 {
         let sd = mem_sl(buf, BS_HDR + BS_CMAX + BS_BMAX, 24, 32);
         if h <= sb {
             if vt_anchor(b, n) != 0 {
+                stop = h;
                 break;
             }
         } else {
@@ -5796,6 +5802,15 @@ fn vg_store_replay() -> u64 {
             vg_commit(sd, 0, h, 0, 0);
         }
         if vt_tip_num != h || mem_eq(vgc_v32(VT_N), sd, 32) == 0 {
+            stop = h;
+            stopc = vt_last_code;
+            let s = vt_find(sd);
+            if s < VT_N {
+                stopk = 1;
+                if stopc == 0 {
+                    stopc = vt_code[s];     // refused as it was verified, not at its finalization
+                }
+            }
             break;
         }
         vg_sr_n = wadd(vg_sr_n, 1);
@@ -5808,6 +5823,21 @@ fn vg_store_replay() -> u64 {
         put(10);
         flush();
         vd_die(64);
+    }
+    // a stored block that did not import (its execution or a root
+    // differed: the voter's code), for a replay that checks a store
+    // (scripts/engine/xe_box.sh verify)
+    if stop != 0 {
+        vga_puts(bufaddr(vg_m_node), 16);
+        vga_puts(bufaddr(vg_m_srs), 32);
+        put_num(stop);
+        vga_puts(bufaddr(vg_m_code), 16);
+        put_num(stopc);
+        if stopk == 0 {
+            vga_puts(bufaddr(vg_m_srk), 32);  // not kept: its parent is not the replayed tip
+        }
+        put(10);
+        flush();
     }
     if vg_sr_n > 0 {
         vga_puts(bufaddr(vg_m_node), 16);
