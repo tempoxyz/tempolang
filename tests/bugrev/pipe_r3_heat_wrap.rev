@@ -11,7 +11,7 @@
 # workers when they are not restarted: TL_D3_R3_EPOCH past 256, the run's
 # epoch argument). Putting the old rule back
 # in r3_heat and r3_hot (no R3_H_HL condition) is that rejection.
-class=stale-read
+class=overflow-width
 fix="1812e072 (fix(r3): a hot leaf counts on only while listed in this close)"
 file=store/r3.tl
 edit='s/if ep == cur && \(cnt < 2 \|\| \(h & R3_H_HL\) != 0 \|\| r3_canary == 22\) \{/if ep == cur {/; s/ && \(\(h & R3_H_HL\) != 0 \|\| r3_canary == 22\) \{/ {/'
