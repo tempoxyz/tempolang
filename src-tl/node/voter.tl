@@ -631,7 +631,9 @@ var vt_vs_wus: u64;                // and the time spent waiting for jobs
 // names, copied from the block. A job not done by the caller's deadline,
 // or whose recovery failed, is left to execution, which recovers (and
 // rejects) it as before. Job layout: 0 posted (position + 1), 8 done
-// (position + 1), 16 the item's length, 24 the code (IF_*), 32 the sender
+// (position + 1, stored only by the job's worker: a reused slot's word
+// still names the earlier job until then, which vs_take and vs_post's reuse
+// check never take for this one), 16 the item's length, 24 the code (IF_*), 32 the sender
 // (20), 64 the transaction's hash (32), from VS_ITEM the transaction as a
 // block's list item (a typed one inside its string header).
 const VS_N = 65536;                // three blocks of ~21,000 (one verifying, one posted ahead, one arriving)
@@ -799,7 +801,6 @@ fn vt_vs_start() -> u64 {
         }
     }
     mem_copy(it + hl, src, n);
-    store64(j + 8, 0);
     store64(j + 16, hl + n);
     store64(j + 24, 2);
     mem_copy(mem_sl(j, VS_JOB, 64, 32), h32, 32);

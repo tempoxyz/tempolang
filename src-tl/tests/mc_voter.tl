@@ -30,7 +30,8 @@
 //     wait for it, and nobody may take a sender it did not store. NOQ 1:
 //     the recovery is not queued (TL_SIGBATCH off: vs_worker stores the
 //     code itself). SW 1: every shared word has one writer (the done word
-//     has two today: vs_post's reset and the worker's done; tests/conc/cases).
+//     only its worker's, when W divides the ring's VS_N; vs_post reset it
+//     too until that was found here: tests/conc/cases vs_done_writers).
 //
 // Checks: the length, the transaction's bytes and its hash are data, the
 // code and sender data whose writer changes hands (the worker, then the
