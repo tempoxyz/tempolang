@@ -896,12 +896,19 @@ fn xn_supervise(deadline_ns: u64) -> u64 {
 // ---- stopping ----
 
 // L: every role may leave now (xn_leave returns them), and the shard pool
-// stops.
+// stops: 0. Refused (1, nothing stopped) while a block L posted to the pool
+// is not joined (xn_blk_join): the stop's command would overtake it, and a
+// shard that had not begun the block would meet the stop's generation in
+// its place (xn_epoch_begin halts on a generation it did not expect). L
+// then waits for the block (xn_blk_wait), joins it and stops again.
 @insns(1050)
 @total fn xn_stop(me: XnMe) -> u64 {
     let r = xn_need(XnRole.Lead, 1);
     if r == 0 {
         return 0;
+    }
+    if xn_kn[XnRole.Shard] > 0 && xn_jgen != xn_pgen {
+        return 1;
     }
     xn_w(XN_C_STOP, 1);
     xo_fence();
@@ -1193,6 +1200,7 @@ var xn_s_prof: [u8; 16] = "xe_topo role=";
 
 var xn_lgen: u64;         // the last command generation this shard took
 var xn_pgen: u64;         // L: the last generation posted
+var xn_jgen: u64;         // L: the last block generation joined (xn_blk_join), or the stop's
 var xn_dq: [u64; 256];    // delta ring from shard i to shard j at 16 i + j (+1; 0: none)
 var xn_bar: u64;          // the phase-A barrier (xn_pool)
 var xn_ws: [u64; 16];     // shard k's write-set ring to L (+1; 0: none)
@@ -1373,6 +1381,7 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
         }
         k = k + 1;
     }
+    xn_jgen = g;
     return 0;
 }
 
@@ -1380,6 +1389,7 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
 @total fn xn_pool_stop(r: u64) -> u64 {
     xn_w(XN_POOL + 32, 1);
     xn_pgen = wadd(xn_pgen, 1);
+    xn_jgen = xn_pgen;       // the stop's command has nothing to join
     return xn_post(r, XN_POOL, xn_pgen);
 }
 

@@ -10619,7 +10619,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | xe_ring's SPSC ring, byte arena, flat and central barriers, xq_bstep (xe/xe_ring.tl) | mc_xq | no lost wake with timeouts off, payload race-free, one writer per word, entries in order | its 3 canaries; its 3 fences removed (xq_kick, xq_barrive, the central release): lost wakes |
 | xe_pool's control page (xe/xe_pool.tl) | mc_xh | no lost wake (the wakers' fences carry it; the waiter's is redundant), one writer, step payload race-free, a dead worker halts L | bugrev/xh_wake_nofence, xh_mark_nofence; found and fixed: L waited forever on a worker that died |
 | xe_par's sharded block (xe/xe_par.tl over xe_pool and xe_kern's seen table) | mc_xy | data-race freedom under the barriers' happens-before; the block's result (return, result cells, digest, state, seen cells) the same in every schedule; equal to xe_ser_block's (seen compared logically) or the flag with the state unchanged | bugrev/xy_def1_early (race), xy_insert_first (differs from serial); tests/xe_par's 3 mutants |
-| xe_topo's shard pool, start gate, stop and supervisor (xe/xe_topo.tl) | mc_xtopo | xn_wait1/xn_post's Dekker pair loses no wake, every role dying handled, one writer | bugrev/xn_post_fence |
+| xe_topo's shard pool, start gate, stop and supervisor (xe/xe_topo.tl) | mc_xtopo | xn_wait1/xn_post's Dekker pair loses no wake, every role dying handled, one writer, no stop over an unjoined block | bugrev/xn_post_fence; found and fixed: xn_stop posted the pool's stop over a block L had not joined |
 | xe_stage's waits (xe/xe_stage.tl, no caller yet) | mc_xstage | no lost wake, no slot reused early, a dead stage process halts L | xsg_done without its wake; found and fixed: xsg_wait_done's sleep on a stale read of the word, xsg_wait_free's on a word no stage wakes, a slot reused after a drop, xsg_wait_done's wait for good on a stage that died, a second drop hiding the first's epochs |
 | xe_seal's root helper (xe/xe_seal.tl) | mc_xseal | no lost wake, the answer ordered after the root, a dead helper survived | bugrev/xsl_answer_early |
 | r3's rings, close session (p1, barrier, p2, p3), root handoff, warm-up and stop (store/r3.tl) | mc_r3 | roots equal the inline engine's in every schedule, records and exports race-free, one producer | bugrev/r3_fork_mc (r3fork); 6 planted orders; a full ring's wait woken only by its timeout today (r3fix.files carries the fix); fixed, with timeouts off: r3_stop's C_GONE wait (r3_stop_gone), r3_wait_all's and r3_wait_p3's re-read (r3_bar_wake, r3_p3_wake), r3_warm_wait's missing waker (r3_warm_wake) |
@@ -10663,7 +10663,11 @@ stage processes (xsg_alive, as xsg_wait_free does) and halts L
 (XSG_HALT). xsg_drop kept only the last drop (its epoch and the one it
 rolls back to), so after 2 back to 1 and then 4 back to 3 epoch 2 read as
 live again and a stage applied it; each drop now marks every epoch it
-abandons (xsg_dropped), and the waits and stages ask that. The
+abandons (xsg_dropped), and the waits and stages ask that. xn_stop
+posted the shard pool's stop command over a block L had posted and not
+joined, so a shard that had not begun that block met the stop's
+generation in its place and halted (XN_HALT); it refuses (1, nothing
+stopped) until L joined the block. The
 fv reader's and the block-store writer's stop woke their word without
 changing it, so a sleeper that read the flag 0 slept out its timeout,
 2 ms and 1 ms; every post, put and stop changes the sleeper's futex
