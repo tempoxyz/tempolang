@@ -76,11 +76,15 @@ fn put_word(k: u64) -> u64 {
 fn main() -> u64 {
     let asm = argc() < 2;
     rng = 12345;
+    // the encodings land in a page of their own (xj_begin's): xj_b checks
+    // its bound
+    if !asm {
+        xj_begin();
+    }
     let n = 0;
     while n < 10700 fuel 10700 {
       if n >= 1400 {
         if !asm {
-            xj_code = bufaddr(xc_buf);
             xj_pos = 0;
         }
         let xk = (n - 1400) % 20;
@@ -103,11 +107,12 @@ fn main() -> u64 {
             xk = 86 + (n - 10000) % 7;
         }
         xj_case(xk, asm);
-        if !asm {
+        if !asm && xj_code != 0 {
             let i = 0;
             while i < xj_pos && i < 32 fuel 32 {
-                put(hexd(xc_buf[i] >> 4));
-                put(hexd(xc_buf[i] & 15));
+                let c = load8(xj_code + i);
+                put(hexd(c >> 4));
+                put(hexd(c & 15));
                 i = i + 1;
             }
         }
@@ -251,8 +256,7 @@ fn hexd(v: u64) -> u64 {
 var xj_opn: [u8; 20] = "addor andxormov";
 var xj_shn: [u8; 12] = "rolrorshlshr";
 var r32n: [u8; 24] = "eaxecxedxebxespebpesiedi";
-// the x86_jit.tl forms are encoded here (xj_code), one instruction each
-var xc_buf: [u8; 64];
+// the x86_jit.tl forms are encoded into xj_begin's page, one instruction each
 
 fn xj_opc(i: u64) -> u64 {
     if i == 0 {

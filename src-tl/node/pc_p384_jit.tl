@@ -361,12 +361,7 @@ fn p384j_alum(op: u64, dst: u64, base: u64, disp: u64) -> u64 {
 
 // Points the rel32 at offset at to the current position.
 fn p384j_patch(at: u64) -> u64 {
-    let pos = xj_pos;
-    let rel = wsub(pos, wadd(at, 4));
-    xj_pos = at;
-    p384j_d32(rel);
-    xj_pos = pos;
-    return 0;
+    return xj_patch32(at, wsub(xj_pos, wadd(at, 4)));
 }
 
 // call2 entry: rbx = &d, rsi = &a, rcx = &b from rdi = d, rsi = a | b << 16
