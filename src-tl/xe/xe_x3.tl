@@ -277,6 +277,7 @@ var x3_n_gen: u64;
 var x3_n_fill: u64;
 var x3_n_inv: u64;
 var x3_n_drop: u64;
+var x3_n_keep: u64;                // blocks the cache followed without a hot segment (x3_keep0, xe_x3v.tl x3v_keep)
 var x3_n_ep: u64;                  // epochs (the first one, then the drops')
 var x3_n_rev: u64;
 var x3_n_cut: u64;
@@ -2134,6 +2135,32 @@ fn x3_keys(h: u64) -> u64 {
     return 0;
 }
 
+// A proposal with no hot segment (every position general, or none: an
+// empty block) on the block the cache reflects: the cache is kept rather
+// than dropped. Live with a segment of 0, so the import's xe_hot_put sets
+// the journal's mark (x3_jm) at the block's start, x3_after follows the
+// general segment's ring slots (x3_ring_sync) and refreshes every account
+// cell its journal shows written (x3_inv), and x3_sealed tags the cache
+// with the block: the next hot segment on it starts warm, and under TL_XE=4
+// the ring and seen table stay exact (x4_covered). Every position runs in
+// selection order (x3_base 0). x3_n_keep counts these blocks.
+fn x3_keep0(n: u64, t0: u64) -> u64 {
+    let i = 0;
+    while i < n && i < PR_MAXTX fuel PR_MAXTX {
+        x3_why(x3_rsn[i]);
+        i = i + 1;
+    }
+    x3_h = 0;
+    x3_m = 0;
+    x3_live = 1;
+    x3_ptr0 = load64(xe_misc() + XM_PTR);
+    x3_ptr1 = x3_ptr0;
+    x3_n_keep = wadd(x3_n_keep, 1);
+    x3_l_fus = wsub(imp_now_us(), t0);
+    x3_l_once = 0;
+    return 0;
+}
+
 // The proposal on parent (its selection in xpp_refs, xpp_n) at ts_ms: the
 // cache checked against parent, the leading hot segment completed, filled
 // and run on the kernel (x3_h transactions, their results in xpp_res; a gas
@@ -2187,7 +2214,7 @@ fn x3_keys(h: u64) -> u64 {
     }
     x3_valid = 0;                    // the arenas change from here until a seal
     let n = xpp_n;
-    if n == 0 || n > PR_MAXTX {
+    if n > PR_MAXTX {
         return 0;
     }
     let t0 = imp_now_us();
@@ -2249,6 +2276,9 @@ fn x3_keys(h: u64) -> u64 {
     if m > 0 && ok == 1 && x3_node_ptr() != load64(xe_misc() + XM_PTR) {
         // (never: the cache follows the node's ring) dropped and filled again
         ok = x3_drop();
+    }
+    if m == 0 && ok == 1 && x3_node_ptr() == load64(xe_misc() + XM_PTR) {
+        return x3_keep0(n, t0);      // no hot segment (an empty block among them): the cache follows the block
     }
     if ok == 0 || m == 0 {
         // no hot segment: the seam runs every transaction in arrival order
@@ -3250,7 +3280,7 @@ fn x3_done(exe: u64) -> u64 {
 
 // ---- counters ----------------------------------------------------------------------
 
-var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us x3_gn x3_gh ";
+var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us x3_gn x3_gh x3_keep ";
 
 // Word k of x3_w, then "=" v.
 fn x3_kv(k: u64, v: u64) -> u64 {
@@ -3317,6 +3347,7 @@ fn x3_summary() -> u64 {
     x3_kv(26, pr_stg[PR_G_ROOT]);
     x3_kv(27, x3_gn);
     x3_kv(28, x3_gh);
+    x3_kv(29, x3_n_keep);
     x3_wprint(0);
     x4_print(0);
     return 0;
@@ -3388,6 +3419,7 @@ fn x3_result() -> u64 {
     x3_kv(20, x3_n_rfn);
     x3_kv(27, x3_gn);
     x3_kv(28, x3_gh);
+    x3_kv(29, x3_n_keep);
     x3_wprint(1);
     x4_print(1);
     return 0;

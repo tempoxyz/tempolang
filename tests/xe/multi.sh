@@ -287,6 +287,19 @@ else
   [ $((st + hd)) -gt 0 ] && [ "$fn" -gt 0 ] && ok "multi bookkeeping: $st stale refs freed, $hd held, $fn of our blocks freed by finalization" ||
     bad "multi bookkeeping idle: stale $st held $hd fnote $fn"
 fi
+if [ "${OFF:-0}" != 1 ] && [ "${VERIFY:-0}" != 1 ]; then
+  # without the kernel's verify the cache still follows the peers' blocks
+  # (xe_x3v.tl x3v_keep: imported with a segment of 0): kept blocks
+  # (x3_keep, the totals on each validator's last XP line) on every one
+  nk=0; kline=""
+  for i in $SLOTS; do
+    kp=$(xp_last "$W/o$i" x3_keep); dr=$(xp_last "$W/o$i" x3_drop); cv=$(xp_sum "$W/o$i" x4_cov)
+    kline="$kline slot $i: kept $kp, drops $dr, x4_cov $cv;"
+    [ "$kp" -gt 0 ] && nk=$((nk + 1))
+  done
+  echo "xe_multi: the cache across blocks others built (x3_keep: blocks followed with no hot segment of ours; x3_drop: the proposals' cache drops):$kline"
+  [ $nk = 4 ] && ok "every validator's cache followed blocks it did not build ($kline)" || bad "the cache followed others' blocks on $nk of 4 validators ($kline)"
+fi
 if [ "${VERIFY:-0}" = 1 ]; then
   # TL_XE_VERIFY's counters on each validator's last XP line (totals)
   nv=0; vline=""; drops=0
