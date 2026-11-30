@@ -65,7 +65,7 @@ INJ=0
 case " $BUILDS " in *" full "*)
   mkdir -p "$OUT/tree"
   cp -r src-tl scripts "$OUT/tree/"
-  awk '/^@total @grant\(decode\) @span\(out32, 32\) fn imp_list_root\(/ {f = 1}
+  awk '/^[^/]*fn imp_list_root\(/ {f = 1}
     {print}
     f && $0 == "    let n = pool_l(lst);" {print "    if is_tx == 1 && n > 7 {"; print "        trie_root(out32);"; print "        return IF_UNAVAILABLE;"; print "    }"; f = 0}' \
     src-tl/node/import.tl > "$OUT/tree/src-tl/node/import.tl"
