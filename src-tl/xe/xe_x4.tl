@@ -987,6 +987,10 @@ fn x4_zgen(typ: u64, st: u64, cum: u64, lo: u64, ll: u64, o: u64) -> u64 {
 // dies with L.
 fn x4_zmain(ppid: u64) -> u64 {
     xo_pdeath(ppid);
+    // L's bloom cache (node/import.tl imp_bm, 10 MiB) may be inside a
+    // mapping Z forked without (fork_skip lists the kernel's merged
+    // mappings): Z's blooms hash without it
+    imp_bm_skip = 1;
     keccak_use_jit();
     xsl_init(bufaddr(x4_zero));
     if x4_vb == 0 {
