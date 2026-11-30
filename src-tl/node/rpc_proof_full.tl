@@ -15,7 +15,17 @@ var pf_nib: [u8; 64];      // 64 nibbles of the hashed key
 var pf_h: [u8; 64];        // scratch
 var pf_head_root: [u8; 32]; // the head's root (pf_ready)
 
+// A process that cannot take r3's roots (sr3_here 0: the split validator's
+// mempool process, node/spv.tl, forked after r3 started with TL_FULL_R3=1)
+// has no proofs and no older blocks: state_root there halts in r3_prod
+// (exit 100), which took the mempool process, and with it the whole RPC,
+// down on the first eth_getProof or call at an older block while the
+// consensus process went on finalizing. Such a request answers unavailable
+// (node/rpc.tl rh_goto: "historical state unavailable") instead.
 fn pf_ready() -> u64 {
+    if sr3_here() == 0 {
+        return 1;
+    }
     // a no-op after a block's own state_root; after an eth_call's abort it
     // replays the restored records (same values) into the tries
     if state_root(bufaddr(pf_h)) != IF_OK {
@@ -31,7 +41,7 @@ fn pf_ready() -> u64 {
 // 0 done (the tries are b's), 1 unavailable (the history does not reach
 // it, or the root differs; the state is back at the head).
 @span(root32, 32) fn pf_goto(b: u64, root32: StateRoot) -> u64 {
-    if sfh_goto(b) != 0 {
+    if sr3_here() == 0 || sfh_goto(b) != 0 {
         return 1;
     }
     if state_root(bufaddr(pf_h)) != IF_OK || mem_eq(bufaddr(pf_h), root32, 32) == 0 {

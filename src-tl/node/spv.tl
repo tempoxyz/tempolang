@@ -45,12 +45,13 @@ var spv_drain_us: u64;        // and its time (us)
 var spv_l_drain: u64;         // the last drain's records (the P line's dr=)
 
 
-// World seam (tl0c/det.tl): the sleep.
-world spv_os { clock: spv_nanosleep; }
+// World seam (tl0c/det.tl): the sleep, and the consensus process's check
+// that its mempool process runs (spv_alive's wait4).
+world spv_os { clock: spv_nanosleep; spawn: spv_wait_nohang; }
 // Raw syscalls without memory arguments, and the calls into files that are
 // not checked yet, each a one-line audited forwarder.
 @halts("unreviewed") fn spv_nanosleep() -> u64 { return syscall6(35, bufaddr(spv_ts), 0, 0, 0, 0, 0); }
-@halts("halt primitive: stops the process") fn spv_exit_group() -> ! { return syscall6(231, 0, 0, 0, 0, 0, 0); }
+@halts("halt primitive: stops the process") fn spv_exit_group(code: u64) -> ! { return syscall6(231, code, 0, 0, 0, 0, 0); }
 
 // The state ring, the record payload buffer and the state record header
 // as spans (the shared words: node/val_rpc.tl spv_ctlp).
@@ -194,7 +195,43 @@ fn spv_take(typ: u64) -> u64 {
 // mempool for at most SPV_PUMP_US; 2 or 1 while it is busy (as
 // vr_poll_until's), 0 when it was empty.
 fn spv_pump(now: u64) -> u64 {
+    spv_alive(now);
     return spv_pump_for(SPV_PUMP_US);
+}
+
+// The mempool process gone (a halt, a signal): the node stops, exit 79,
+// with its wait status on stderr. It owned the RPC and admission, while
+// this process still holds the listener (opened before the fork), so
+// clients' connections were accepted by the kernel and never answered:
+// eth_blockNumber timed out for minutes while blocks kept finalizing,
+// empty, and nothing said why. Checked at most every SPV_ALIVE_MS (wait4,
+// WNOHANG; the status is the raw wait status: a signal in its low 7 bits,
+// an exit code in bits 8..15).
+const SPV_ALIVE_MS = 100;
+var spv_alive_t: u64;         // ms of the last check
+var spv_wst: [u8; 8];
+var spv_m_gone: [u8; 48] = "node: splitval mempool process exited, status ";
+var spv_m_stop: [u8; 48] = ": its RPC and admission are gone, node stops";
+@total fn spv_wait_nohang() -> u64 { return syscall6(61, spv_pid, bufaddr(spv_wst), 1, 0, 0, 0); }
+fn spv_alive(now: u64) -> u64 {
+    if spv_pid == 0 || wsub(now, spv_alive_t) < SPV_ALIVE_MS {
+        return 0;
+    }
+    spv_alive_t = now;
+    store64(bufaddr(spv_wst), 0);
+    let r = spv_wait_nohang();
+    // ECHILD: reaped already (its status lost)
+    if r != spv_pid && r != wsub(0, 10) {
+        return 0;
+    }
+    flush();
+    na_eputs(bufaddr(spv_m_gone), 48);
+    na_enum(load64(bufaddr(spv_wst)) & 4294967295);
+    na_eputs(bufaddr(spv_m_stop), 48);
+    na_eput(10);
+    na_eflush();
+    spv_exit_group(79);
+    return 1;
 }
 
 // Before a proposal: the ready ring drained for at most SPV_DRAIN_US (the
@@ -342,18 +379,13 @@ fn spv_apply(op: u64, pn: u64) -> u64 {
         spv_cg(spv_m2p(), SPV_M2, r, eh, SPV_EH);
         let len = load64(eh);
         let op = load64(eh + 8);
-        if len < SPV_EH {
-            syscall6(60, 9, 0, 0, 0, 0, 0);
-            return k;
-        }
-        let pn = len - SPV_EH;
-        // The cursors only grow, so w < r means corrupt shared memory: exit 9
-        // as the old checked w - r trapped.
-        if w < r {
-            syscall6(60, 9, 0, 0, 0, 0, 0);
-            return k;
-        }
-        if pn > SPV_SB || w - r < len {
+        // A record shorter than its header, past the payload buffer or the
+        // ring's written bytes, or cursors gone back (they only grow, so
+        // w < r means corrupt shared memory): exit 9, as the old checked
+        // w - r trapped. pn and w - r are read only past len >= SPV_EH and
+        // w >= r.
+        let pn = wsub(len, SPV_EH);
+        if len < SPV_EH || w < r || pn > SPV_SB || wsub(w, r) < len {
             syscall6(60, 9, 0, 0, 0, 0, 0);
             return k;
         }
@@ -484,7 +516,7 @@ fn spv_child(armed: PdArmed) -> u64 {
             store64(c + SPV_C_LOOP, wadd(load64(c + SPV_C_LOOP), 1));
             spv_child_line(busy, rep);
             if nd_getppid() != spv_ppid {
-                spv_exit_group();
+                spv_exit_group(0);
             }
         }
     }

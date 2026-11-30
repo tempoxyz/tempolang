@@ -5424,7 +5424,14 @@ records as a write set with any code its accounts changed to, and each
 committed block with its kept receipts (op 6), which it gives to its RPC as
 vt_committed would. A write set it cannot apply marks it stale (the node:
 line's spv field, st/bad/stale); a ring that cannot be mapped leaves the
-validator one process. On the box's logs (4 tl validators, 16-core slot,
+validator one process. The consensus process checks every 100 ms that the
+mempool process still runs (wait4, node/spv.tl spv_alive) and otherwise
+stops the node (exit 79, the wait status on stderr): it holds the RPC's
+listener, so a dead mempool process left every request accepted and never
+answered while blocks went on finalizing. With r3's roots (TL_FULL_R3=1)
+the mempool process cannot root the state (it holds no r3 handle), so
+eth_getProof and calls at an older block answer unavailable there
+(node/rpc_proof_full.tl) instead of halting it (tests/node/spv_rpc). On the box's logs (4 tl validators, 16-core slot,
 fixed generator) admission was 25-30% of the validator thread at 45-60k
 tx/s requested: RPC admission 14.9% (45k, 11.1k calls/s at 13.5 us) and
 19.8% (60k, 13.9k/s at 14.2 us) of the wall measured, plus peers' gossip
