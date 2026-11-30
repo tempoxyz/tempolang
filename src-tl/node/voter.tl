@@ -1025,7 +1025,7 @@ fn vt_ctx_ok() -> u64 {
 
 // Imports slot s's block on the current parent record and state (applied,
 // not committed). 0 when every check and root matches.
-@run(report) @grant(decode) @roots(report) fn vt_apply(s: u64, check_ctx: u64) -> u64 {
+@run(report) @grant(decode) @roots(report) fn vt_apply(s: VtLink, check_ctx: u64) -> u64 {
     if s >= VT_N {
         px_exit(70);
         return 0;
@@ -1563,7 +1563,14 @@ fn vt_rw_workers() -> u64 {
 }
 
 // Slot i of vt_chain (vt_path's chain): below VT_N (halts otherwise).
-fn vt_link(i: u64) -> u64 {
+// A VtLink is minted only here: a slot on the chain vt_path filled from
+// the tip's child up to the block asked for, in order, so its ancestors
+// below it are on the chain too. Only such a slot is executed (vt_apply)
+// or made the finalized tip (vt_set_tip, @effect(final)): executing or
+// finalizing a slot found any other way (vt_find's, a held slot), which
+// skips its unexecuted ancestors, does not compile (115).
+unit VtLink = vt_link;
+fn vt_link(i: u64) -> VtLink {
     if i >= VT_DEPTH {
         rt_fatal(70);
         return 0;
@@ -2025,7 +2032,7 @@ fn vt_prune() -> u64 {
 }
 
 // Makes the decoded block in slot s the finalized tip.
-@effect(final) fn vt_set_tip(s: u64) -> u64 {
+@effect(final) fn vt_set_tip(s: VtLink) -> u64 {
     if s >= VT_N {
         rt_fatal(70);
         return 0;

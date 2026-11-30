@@ -74,6 +74,7 @@ fx_take_exit 9
 dw_txs_loop_halt 9
 d3r_code_area_restart 9
 vt_verdict_store 8
+vt_apply_unlinked 8
 trace_frames_halt 8
 r3_restart_jit 8
 px_unpark_drop 8

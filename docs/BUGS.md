@@ -306,6 +306,18 @@ TsOk) has no fixed bug of its own; bugrev/ts_millis_unchecked puts a
 plausible one into the real file: the standalone checks read the fork and
 gas limits the timestamp selects without the millis part check (116).
 
+## Planted finalize-chain bugs (no past bug)
+
+The voter's finalization executes and commits the chain vt_path filled
+from the tip's child up to the finalized block, in order; vt_apply and
+vt_set_tip take a `unit VtLink = vt_link;` (docs/TYPESTATE.md, VtLink), a
+slot only vt_link mints from that chain. These cases put plausible
+regressions into the real node/voter.tl vt_node_finalized:
+bugrev/vt_apply_unlinked (the finalized slot vt_find found executed at
+each step instead of the chain's link, skipping its ancestors: 115) and
+bugrev/vt_tip_unlinked (the tip moved to that slot instead of the link
+just committed, past blocks whose state was never committed: 115).
+
 ## Planted worker table bugs (#518's class)
 
 The parallel workers' table (docs/TYPESTATE.md, PxWorker) is #518's
