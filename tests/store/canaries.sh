@@ -67,7 +67,7 @@ mutant ext_prefix_descend mpt_mem.tl 's/if t == MmKind\.Ext && c == pl \{/if t =
 mutant insert_keeps_cached_ref mpt_mem.tl 's/(let t = MmKind\(load64\(s\)\);\n)    store64\(s \+ 8 \* MM_DIRTY, 1\);\n(    if t == MmKind\.Branch \{)/$1$2/'
 # A leaf's new value goes in its old buffer even when it is longer than
 # the buffer, over whatever the pool holds after it.
-mutant value_reuse_overflow mpt_mem.tl 's/if wadd\(vl, 8\) \/ 8 > wadd\(load64\(s \+ 8 \* MM_VL\), 8\) \/ 8 \|\| vp < mm_cow_lim \{/if vl > 1048576 || vp < mm_cow_lim {/'
+mutant value_reuse_overflow mpt_mem.tl 's/\|\| wadd\(vl, 8\) \/ 8 > wadd\(load64\(s \+ 8 \* MM_VL\), 8\) \/ 8 \|\| vp < mm_cow_lim \{/|| vl > 1048576 || vp < mm_cow_lim {/'
 # The sync's prefault frees the pool from its start instead of populating
 # the pages above the high-water mark (live nodes read back as zero).
 # (Anchored on mm_prefault's own call: mm_cow_pop's comes first and the
