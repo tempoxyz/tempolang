@@ -283,6 +283,11 @@ fn d3r_lag_view(need: u64) -> u64 {
 // (store/v3_rt.tl), or with the stager its started epoch
 // (node/state_disk3_stx.tl).
 fn d3r_miss_ok(ev: u64) -> u64 {
+    // TL_D3R_SXOWN: the stager may rewrite any bank under this process, so
+    // a read that went through one must not hold
+    if d3_sxown == 1 && v2sx_inbank() == 1 {
+        exit(98);
+    }
     if d3r_lag == 1 {
         let u = d3r_vu;
         if v2e_adoptions() != d3r_vad {
@@ -367,7 +372,24 @@ fn d3r_start(slot: u64) -> u64 {
     if d3s_env(bufaddr(d3r_k_scan), 12, d3_env_read(), 1) != 0 {
         d3r_scan = v2l_rd_scan();
     }
+    // TL_D3R_SXOWN=1: this slot reads no shared index bank, so the stager
+    // leaves its pin out of the bank rule (node/state_disk3_stx.tl
+    // d3x_sx_min) and an idle mempool process holding an old generation
+    // no longer stops the banks from filling. An index inherited from the
+    // node that is a bank's (the stager may have rewritten it since) is
+    // loaded again here, before any read: nothing in this process read the
+    // store before its first state call.
+    if d3_sxown == 1 {
+        v2sx_refuse();
+    }
     sd2r_start(slot);
+    if d3_sxown == 1 && v2sx_inbank() == 1 && v2sx_canary != 3 {
+        v2e_rgen = V2_NONE;
+        sd2r_advance();
+        if v2sx_inbank() == 1 {
+            exit(98);
+        }
+    }
     d3r_init();
     d3r_on = 1;
     d3r_vev = 0;

@@ -5075,8 +5075,10 @@ var v2sx_nsi: u64;
 // tests (TL_V2SX_CAN): 1 the owner publishes the slot index's last
 // directory record with its page id off by one (readers refuse the bank),
 // 2 every chunk entry's page id off by one and readers install banks
-// without the directory check (their reads meet wrong pages)
+// without the directory check (their reads meet wrong pages), 3 a
+// reader that refused banks (v2sx_refuse) installs them all the same
 var v2sx_canary: u64;
+var v2sx_nobank: u64;            // 1: this reader installs no bank (v2sx_refuse)
 
 // The header and both banks mapped (before the owner forks; v2x_init
 // done): 0, or 1 when the index is not set up.
@@ -5256,11 +5258,30 @@ fn v2sx_own() -> u64 {
     return 0;
 }
 
+// A reader that from here on installs no bank: every generation it moves
+// to loads into its own directory and buffers (node/state_disk3_rd.tl's
+// mempool process with TL_D3R_SXOWN=1, whose slot the owner leaves out of
+// the bank rule). 1 when its index is a bank's now: it must move its view
+// again (a load) before it reads.
+fn v2sx_refuse() -> u64 {
+    v2sx_nobank = 1;
+    return v2sx_in;
+}
+
+// 1 while this process's index is a bank's.
+@total fn v2sx_inbank() -> u64 {
+    return v2sx_in;
+}
+
 // A reader that parsed generation g's meta chain (its directory records in
 // its own v2x_dir): g's bank installed. 0, or 1 when there is none or it
 // does not match (the reader loads the chunks itself).
 fn v2sx_install(g: u64) -> u64 {
     if v2sx_h == 0 || v2sx_pdir == 0 || v2x_dir != v2sx_pdir {
+        return 1;
+    }
+    if v2sx_nobank == 1 && v2sx_canary != 3 {
+        v2sx_nfall = wadd(v2sx_nfall, 1);
         return 1;
     }
     let b = V2SX_NB;
