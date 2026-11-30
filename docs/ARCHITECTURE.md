@@ -9489,6 +9489,18 @@ Bench commands (box or devnet):
   recorded run through a passive voter. Watching a live network also needs
   the commonware stream handshake and framed transport, and a peer slot in
   the validators' tracked set.
+- **Crash consistency (datadir v2)**: `src-tl/tests/crashmc`
+  (store/drivers/v2_dst.tl mode E, docs/DISK_NODE.md 5.1) loses power before
+  every disk op of a fixed workload on the plain and the given-root (disk3)
+  path, enumerates the pending writes' outcomes (lost, whole, torn at each
+  sector boundary: exhaustive up to P writes and OMAX combinations, a fixed
+  sample past them), recovers each in a process that ran no store code, and
+  checks the recovered block lies between the last acknowledged and the last
+  issued with the model's root, reads and next root; recovery itself loses
+  power again at its first ops, and every superblock flip is checked against
+  the durable one. Bounded, not a proof: sector atomicity, fsync ordering and
+  simdisk in place of the file seam are assumed; it prints a `meter:
+  crashmc` line.
 
 ### Refinement
 
