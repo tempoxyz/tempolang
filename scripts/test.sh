@@ -525,17 +525,18 @@ fi
 # tlc build0 syms (scripts/prof.sh's function map): the seed's map of tlc
 # itself starts with _start at the ELF's entry point, has one line per fn
 # in increasing address order inside the code segment, and its names are
-# the source's fn names.
+# the source's fn names; a last _cold line starts the cold blocks
+# (tl0c/gen.tl t0_cold_move), past every fn.
 if want syms; then
   for f in $(cat seed/FILES); do cat "src-tl/$f"; printf '\n\034'; done > "$T/syms_in"
   "$TL0C" build0 < "$T/syms_in" > "$T/syms_elf" && "$TL0C" build0 syms < "$T/syms_in" > "$T/syms"
   le64() { od -An -tu8 -j"$2" -N8 "$1" | tr -d ' '; }
   entry=$(le64 "$T/syms_elf" 24); codeend=$(( 4194304 + $(le64 "$T/syms_elf" 96) ))
   sed -En 's/^(@[^{]* )?fn ([A-Za-z0-9_]+)\(.*/\2/p' "$T/syms_in" | sort > "$T/syms_fns"
-  nfn=$(wc -l < "$T/syms_fns"); nsym=$(( $(wc -l < "$T/syms") - 1 ))
+  nfn=$(wc -l < "$T/syms_fns"); nsym=$(( $(grep -vc ' _cold$' "$T/syms") - 1 ))
   if [ "$(head -1 "$T/syms" | cut -d' ' -f2)" = _start ] && [ $((0x$(head -1 "$T/syms" | cut -d' ' -f1))) = "$entry" ] && [ "$nsym" = "$nfn" ] \
     && awk -v end="$codeend" 'BEGIN { p = -1 } { a = 0; h = $1; for (i = 1; i <= 16; i++) a = a * 16 + index("0123456789abcdef", substr(h, i, 1)) - 1; if (a <= p || a >= end) exit 1; p = a }' "$T/syms" \
-    && [ "$(tail -n +2 "$T/syms" | cut -d' ' -f2 | sort)" = "$(cat "$T/syms_fns")" ]; then
+    && [ "$(tail -n +2 "$T/syms" | cut -d' ' -f2 | grep -vx _cold | sort)" = "$(cat "$T/syms_fns")" ]; then
     ok "syms ($nsym functions)"
   else
     bad syms "entry=$entry nfn=$nfn nsym=$nsym"
