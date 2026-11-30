@@ -29,11 +29,16 @@
 #                                                          tempo (rverify: scripts/verify/rust_replay.sh)
 #                                                          and by a STATE_FILES=full validator from the
 #                                                          same datadir (VERIFY_TL=0 skips it), every
-#                                                          block executed and its roots checked:
-#                                                          all_ok, or the first bad block (its cause
-#                                                          named: E_STATE_ROOT, a hash that does not
-#                                                          match its stored digest); run and
-#                                                          d3run do it after each load
+#                                                          block executed and its roots checked,
+#                                                          then every stored block's hash and
+#                                                          transaction count checked against the
+#                                                          node's chain over RPC (TAG.chain, load.sh's
+#                                                          LOAD_CHAIN) and the blocks load_sum.py
+#                                                          counted (xe_chain_check.py): all_ok, or
+#                                                          the first bad block (its cause named:
+#                                                          E_STATE_ROOT, a hash that does not match
+#                                                          its stored digest); run and d3run do it
+#                                                          after each load
 #   bash scripts/engine/xe_box.sh rverify TAG N HASH       Rust's replay of blocks 1..N alone
 #   bash scripts/engine/xe_box.sh guard-run BUNDLE [VAR=value ...]
 #   bash scripts/engine/xe_box.sh guard-verify PRODUCER ENGINE VERIFIER
@@ -90,7 +95,7 @@
 # psamp snapshots ($SD/results/TAG.tree.jsonl, for loadprof/breakdown.py) and
 # the node log's path in $SD/results/TAG.logname.
 set -u
-R=$(cd "$(dirname "$0")/../.." && pwd); cd "$R"
+R=$(cd "$(dirname "$0")/../.." && pwd); cd "$R" || exit 1
 export SD=${SD:-/data/storage}
 DS=${DS:-bloat1gf}
 cmd=${1:?usage: xe_box.sh setup|gate|pack|run|d3run|show|verify|guard-run|guard-verify}; shift
@@ -231,7 +236,10 @@ run)
   rm -f "$SD/results/$tag.fwpd" "$SD/results/$tag.fwpd.stop"
   python3 scripts/engine/loadprof/fwpd.py "$SD/results/$tag" 900 2 & fp=$!
   rm -f "$SD/results/$tag.store"
-  env "$@" LOAD_STORE="$SD/results/$tag.store" TPS=${TPS:-150000} TXGEN_SEND_ARGS="--max-pending 0" GROUP=$tag sh scripts/storage/stage100.sh load tempolang@mem || echo "xe_box: load $tag failed" >&2
+  # the node's chain (hashes and transaction counts, no raw blocks: verify
+  # replays the block store) for verify's check of every stored block
+  rm -f "$SD/results/$tag.chain"
+  env "$@" LOAD_STORE="$SD/results/$tag.store" LOAD_CHAIN="$SD/results/$tag.chain" XE_CHAIN_RAW=0 TPS=${TPS:-150000} TXGEN_SEND_ARGS="--max-pending 0" GROUP=$tag sh scripts/storage/stage100.sh load tempolang@mem || echo "xe_box: load $tag failed" >&2
   kill $sp; wait $sp 2> /dev/null
   touch "$SD/results/$tag.fwpd.stop"; wait $fp 2> /dev/null
   ls -t "$SD"/logs/load-tempolang-$DS-*.log | head -1 > "$SD/results/$tag.logname"
@@ -266,7 +274,8 @@ d3run)
   fi
   rm -f "$SD/results/$tag.store"
   row_pre "$tag" "$@"
-  env "$@" LOAD_STORE="$SD/results/$tag.store" TPS=${TPS:-150000} TXGEN_SEND_ARGS="${TXGEN_SEND_ARGS:---max-pending 0}" GROUP=$tag sh scripts/storage/stage100.sh load tempolang@disk3 || echo "xe_box: d3run $tag failed" >&2
+  rm -f "$SD/results/$tag.chain"
+  env "$@" LOAD_STORE="$SD/results/$tag.store" LOAD_CHAIN="$SD/results/$tag.chain" XE_CHAIN_RAW=0 TPS=${TPS:-150000} TXGEN_SEND_ARGS="${TXGEN_SEND_ARGS:---max-pending 0}" GROUP=$tag sh scripts/storage/stage100.sh load tempolang@disk3 || echo "xe_box: d3run $tag failed" >&2
   ls -t "$SD"/logs/load-tempolang-$DS-*.log | head -1 > "$SD/results/$tag.logname"
   [ "${VERIFY:-1}" = 0 ] || VERIFY_BUNDLE=$full bash "$0" verify "$tag" ;;
 verify)
@@ -391,7 +400,33 @@ verify)
   echo "{\"metric\":\"import_roots\",\"value\":\"$ven$([ -n "$vfr" ] && echo " (TL_FULL_R3=$vfr)") against the producer's ${pen:-unknown}\"}" >> "$SD/results/$tag.jsonl"
     [ "$ok" = 1 ]
   ) || tlv=1
-  [ $rr = 0 ] && [ $tlv = 0 ] ;;
+  # 3. the run's measurements against the chain the verifiers replayed: each
+  # stored block 1..n's hash and transaction count against the node's chain
+  # over RPC (TAG.chain) and the blocks load_sum.py counted (the run's
+  # blocks-<phase>.jsonl), and the run's last finalized block against the
+  # stored one at its height (xe_chain_check.py)
+  # A run with neither (no load.sh measurement to tie, such as a replay of a
+  # kept store) skips the check: no import_chain_ok row, nothing refused.
+  ca=(); [ ! -s "$SD/results/$tag.chain" ] || ca=(--chain "$SD/results/$tag.chain")
+  rows=(); for f in "$log".d/blocks-*.jsonl; do [ ! -f "$f" ] || rows+=("$f"); done
+  cok=1
+  if [ ${#ca[@]} -eq 0 ] && [ ${#rows[@]} -eq 0 ]; then
+    echo "xe_box: verify $tag: no chain over RPC ($SD/results/$tag.chain) and no load_sum blocks: the store is not tied to a measurement" >&2
+  else
+  [ ${#ca[@]} -gt 0 ] || echo "xe_box: verify $tag: no chain over RPC ($SD/results/$tag.chain, load.sh's LOAD_CHAIN): only load_sum's blocks checked" >&2
+  vc=$SD/results/$tag.verify.chain
+  python3 -I scripts/engine/xe_chain_check.py "$st" "$n" "${ca[@]}" --fin "$n" "$h" "${rows[@]}" > "$vc" 2>&1
+  cok=$(sed -n 's/^chain_ok //p' "$vc"); crows=$(sed -n 's/^chain_rows //p' "$vc"); clines=$(sed -n 's/^chain_lines //p' "$vc")
+  cbad=$(sed -n 's/^chain_bad //p' "$vc")
+  if [ "$cok" = 1 ]; then
+    echo "xe_box: verify $tag: blocks 1..$n stored as the node's chain over RPC ($clines blocks) and load_sum's counted blocks ($crows): chain_ok"
+  else
+    if [ -n "$cbad" ]; then echo "xe_box: verify $tag: FAIL: block ${cbad%% *} of the store does not match what the run measured (${cbad#* }): $vc"
+    else echo "xe_box: verify $tag: FAIL: xe_chain_check.py gave no verdict: $vc"; fi
+  fi
+  printf '{"metric":"import_chain_ok","value":%s}\n{"metric":"import_chain_lines","value":%s}\n{"metric":"import_chain_rows","value":%s}\n' "${cok:-0}" "${clines:-0}" "${crows:-0}" >> "$SD/results/$tag.jsonl"
+  fi
+  [ $rr = 0 ] && [ $tlv = 0 ] && [ "$cok" = 1 ] ;;
 rverify)
   # TAG N HASH: Rust tempo (scripts/verify/rust_replay.sh) re-executes the
   # run's block store, blocks 1..N (the run finalized N, whose hash is
@@ -437,12 +472,12 @@ show)
     # leader; one only tempolang's own validator imported is TL_ONLY
     v=$(mv_ tps); lab=; io=$(mv_ import_ok); vn=$(mv_ verify_n); rok=0
     [ "$(mv_ rust_import_ok)" != 1 ] || [ "${vn:-0}" -le 0 ] 2> /dev/null || [ "$(mv_ rust_blocks)" != "$vn" ] || rok=1
-    if [ "$io" = 0 ] || { [ $rok = 0 ] && [ "$io" != 1 ]; }; then lab=UNVERIFIED
+    if [ "$io" = 0 ] || [ "$(mv_ import_chain_ok)" = 0 ] || { [ $rok = 0 ] && [ "$io" != 1 ]; }; then lab=UNVERIFIED
     elif [ $rok = 0 ] && [ "$(mv_ import_self)" = 1 ]; then lab=SELF
     elif [ "$(mv_ root_inline)" = 1 ]; then lab=INLINE
     elif [ $rok = 0 ]; then lab=TL_ONLY; fi
     printf ' tps=%s' "${lab:+$lab:}$v"
-    for m in block_p50_ms block_p99_ms blocks verify_n rust_import_ok rust_blocks rust_first_bad import_ok import_first_bad import_self fw_private_dirty_max_kb gate_mhz; do
+    for m in block_p50_ms block_p99_ms blocks verify_n rust_import_ok rust_blocks rust_first_bad import_ok import_first_bad import_self import_chain_ok fw_private_dirty_max_kb gate_mhz; do
       printf ' %s=%s' $m "$(mv_ $m)"
     done
     [ "$(mv_ valid)" != 0 ] || printf ' INVALID(clock)'
