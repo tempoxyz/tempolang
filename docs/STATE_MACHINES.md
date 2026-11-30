@@ -25,7 +25,7 @@ Owners (the process or role that takes a transition):
 | machine | where | typed today | next step | byte-identical |
 |---|---|---|---|---|
 | **xe stage handoffs** | | | | |
-| XSG stage slots (POSTED, CLOSED, SEALED, DROPPED) | xe_stage | nothing (@once open) | sessions XsgSlot (L) and XsgTake (stage) | yes (tests are the only callers) |
+| XSG stage slots (POSTED, CLOSED, SEALED, DROPPED) | xe_stage | session XsgTake (stage side) | session XsgSlot (L), once the drop and COMMIT edges land | yes (tests are the only callers) |
 | Finalization on L and the stages it would move to | simplex, val_fin, voter, val_rpc | @after(bs_durable), @after(vt_node_finalized) | each stage edge as a typed handoff | n/a (no stage runs it yet) |
 | XQ ring batches, arena spans, barriers, roles | xe_ring | XqBatch, XqP/XqC/XqB | session XqSpan | likely |
 | XN topology (forked to reaped) | xe_topo | XnChild, XnMe | `@after(xn_child)` on a role's first use | yes |
@@ -109,12 +109,14 @@ flowchart TB
 Each of these is a missing edge or an accepted state that no check rejects today. They are listed here so their owners can decide on a fix before their machine is typed. None has been changed.
 
 - TL_XE>=5 is accepted: xe_block_begin takes mode 1's path while the other readers treat it as x3-class (TL_XE, below).
-- x3_hot tests xe_mode before it calls xe_init, so on a node whose first import is its own first proposal, that block skips the hot segment (TL_XE, below).
+- x3_hot tests xe_mode before it calls xe_init, so on a node whose first import is its own first proposal, that block skips the hot segment (TL_XE, below). A fix is in flight.
 - TL_XE_VERIFY under TL_XE=4 or TL_XE!=3 and TL_XE_FULL=2 under TL_XE<3 are silently accepted (Modes, below).
-- xsg_wait_done has no dead-process check, so L waiting there on a dead stage waits forever, the class e266a83 fixed in xe_pool. xsg_drop keeps only the last abandoned range (XSG stage slots, below).
-- xn_pool_stop bumps the generation with no XnBlock token, so a stop while a block is posted and not joined compiles (XN shard pool, below).
-- xad_free silently skips a ref that is not pooled, so a double give is invisible (XadSlot, below).
+- xsg_wait_done has no dead-process check, so L waiting there on a dead stage waits forever, the class e266a83 fixed in xe_pool. xsg_drop keeps only the last abandoned range (XSG stage slots, below). Fixes for both are in flight.
+- xn_pool_stop bumps the generation with no XnBlock token, so a stop while a block is posted and not joined compiles (XN shard pool, below). A fix is in flight.
+- xad_free silently skips a ref that is not pooled, so a double give is invisible (XadSlot, below). A counted canary is in flight: a give of an in-range ref that is not pooled, and of an out-of-range ref, each counted, shown on admission's stats line, and tests/xe/in.sh failing on a nonzero count. The path to watch is xe_pipe.tl xfn_back, where a dead block's refs return and are finalized later.
 - X4_STOP is never posted, and Z's pid is not parked in a session drained by px_exit (X4, below).
+- exec/par_ahead.tl's TL_PAR workers fork and arm with plain imp_pdeath (par_ahead.tl:966, :984, :993, :1320), not imp_pdeath_lfd, so they keep the validator's consensus and RPC listening sockets (Forked workers' listening sockets, below).
+- xw_coalesce makes an index list (xw_co_at, xw_co_first), not a compacted range, while xr3_block, xc_block and d3_block_ws stream or register the raw range: closed -> streamed skips the coalesce, which is right only with one emitter per key, as in the tests (XwBlock, below).
 - The verifier roots receipts with trie_root while the build uses xsl_mpt_root. Both give the same bytes (tests/xe_seal mode 1), but nothing compares them on the verify path (Verifier side of the seam, below).
 
 ## xe stage handoffs
@@ -176,7 +178,7 @@ The stage protocol below has no production caller yet, so any typing of it is fr
   - Writers always call xo_wake: xsg_post, xsg_close, xsg_sealed and xsg_drop wake C_POST, xsg_done wakes its DONE word. The XSG_L_SLP flag is written only by xsg_next (lines 379, 384) and read by no writer, so it is informational.
   - The PHASE bits are written and never read at HEAD.
   - A stage death is noticed only by xsg_alive inside xsg_wait_free. xsg_wait_done has no alive check, so an L that waits there on a dead stage spins and naps forever: the class e266a83 fixed in xe_pool.
-- **Typed today:** nothing (xsg_open is @once). The DST is tests/conc/cases xsg_*: backstop, wait_free, wait_done, drop, pb1, np2, drop_pb1, plus the planted !deadlock xsg_done_nowake.
+- **Typed today:** the stage side, session XsgTake (xsg_next -> xsg_done, the token a ghost of xsg_done; bugrev/xsg_take_undone 124, bugrev/xsg_done_twice 123); xsg_open is @once. The DST is tests/conc/cases xsg_*: backstop, wait_free, wait_done, drop, pb1, np2, drop_pb1, plus the planted !deadlock xsg_done_nowake.
 - **Still implicit:**
   - The payload-before-post order.
   - wait_free before post.
@@ -563,10 +565,10 @@ Fusion candidates:
 - Z's receipt and its root leaf share the raw bytes that x3_walk already read.
 
 ### Open questions
-- Should a second xsg_drop keep both abandoned ranges? C_DROP and C_DROPTO hold only the last drop. After "drop 5 to 3", then "drop 7 to 6", epoch 4 counts as abandoned in xsg_wait_free only if every stage marked it done.
-- Is SEALED followed by DROPPED legal, and where does COMMIT land? That decides XsgSealed's ends before typing XsgSlot.
-- Should xsg_wait_done (and x4_wait's cadence) get xsg_alive's dead-process check, as xe_pool got in e266a83?
-- Should X4_STOP be posted at shutdown, or the Z pid be parked in a session drained by px_exit?
+- A second xsg_drop should keep both abandoned ranges (a fix is in flight): C_DROP and C_DROPTO hold only the last drop. After "drop 5 to 3", then "drop 7 to 6", epoch 4 counts as abandoned in xsg_wait_free only if every stage marked it done.
+- SEALED then DROPPED is legal: a sealed block is still abandoned when consensus never finalizes it. COMMIT has no word yet and lands with the finalize stage; XsgSlot's XsgSealed ends are then drop and commit.
+- xsg_wait_done gets xsg_alive's dead-process check, as xe_pool got in e266a83 (in flight); x4_wait already has one.
+- Z's pid is to be parked in a session drained by px_exit (X4Child), rather than posting X4_STOP.
 - Does after.tl follow a path property across caller chains (x3_hot -> x4_hot vs x3_after -> x4_fin)? If not, X4's order needs an mc harness.
 - Is xin_wretry's write into a released ring entry (through xq_ent) meant to stay outside XqBatch? A typed "verdict lease" would make it explicit.
 
@@ -630,7 +632,7 @@ Today's path decodes a transaction 6-7 times and hashes it once or twice. The de
 | staged -> admitted | `xe_adm_one` tail (:989) | A | every check, a free slot and probe cells |
 | staged -> waiting | `xin_park` (:1548) | A (own process) | `xsn_unk == 1` after `xe_adm_one` (balance cell not published), or an earlier record of its sender bucket parked |
 | waiting -> admitted/refused | `xin_wretry` store of the whole COLF word into the ring entry (:1609) | A | cell now known; `xe_adm_one` again |
-| refused -> refused (code changed) | `xin_dup` (Dup -> Seen or Incl; Seen -> Incl) | A | expiry window, seen value known (`xsn_sunk == 0`) |
+| refused -> refused (code changed) | `xin_dup` (Dup -> Seen or Incl; Seen -> Incl) | A | expiry window, seen value known (`xsn_sunk == 0`); with the key's seen cell lost (`xsn_sunk == 1`, 577300f) the code stays Seen, so the record goes today's path rather than becoming Incl |
 
 - Invariants:
   - A verdict rewrite keeps every flag but bit 2 and bits 8-15 (`XAD_FLKEEP` = 0xffff00fb). 6abe707 fixed a mask that cleared bit 16 (the calldata offset's low bit), so a transferWithMemo at an odd offset read its memo one byte early and the receipts root was wrong.
@@ -780,7 +782,7 @@ Today's path decodes a transaction 6-7 times and hashes it once or twice. The de
 - Invariants:
   - There is one writer. It is checked at run time in `xi_get_ax` only; `xai_insert` itself trusts the comment "the writer only".
   - The idx word is stored after the address.
-  - Index only once admitted (7077120: the index filled with senders refused for their balance, and new senders lost the hot path).
+  - Index only once admitted (7077120: the index filled with senders refused for their balance, and new senders lost the hot path). A recipient is indexed only when its sender has an index; otherwise it is only looked up, so a general-tier sender's recipient never takes a slot.
 - Typed today: `@keyed(xai_k0)` on the tables; nothing on the writer.
 - Proposed explicit form: `unit XaiW = xai_writer until fork;`, minted in A after its fork and taken by `xai_next`, `xai_insert_r` and `xai_insert_slow`. A reader process that inserts is then 118/115. Units are erased, so it is byte-identical, and the pid check stays as the run-time belt. Add `sealed AdmPays = xad_pays;` (the balance comparison) as a ghost parameter of `xe_adm_idx`, so an insert before the checks is 116 (GasReady's form, byte-identical).
 
@@ -869,7 +871,7 @@ At 3c2d60a0 (main). The paths are under src-tl/. "Typed" means a tl0c session, s
 
 ### BkSt: block bookkeeping (sealed to committed)
 - Names: BkSt and its state names are proposed here; none of them exists on main at 3c2d60a0 (rg finds no match in src-tl or docs). Each state below is a plain word today; the table says which.
-- Owner today: L (the validator's consensus thread) performs every edge. With TL_BS_W=1 (val_glue.tl:1442, on from 4 CPUs through lib/layout.tl LY_BSW), the forked writer (net/bstore.tl bs_wloop:1023) does the checksum and pwrite of each record. The fdatasync itself is not the writer's: bs_durable:736 runs on L and calls bs_wdrain (L waits until the writer's END word covers bs_size), then bs_sync, an fdatasync on L's own bs_fd. So the Stored -> Durable edge, if it moves to a stage, is today split: the writer writes, L waits (the drain) and syncs. The ~0.19 us/tx of L wait was not measured in this read.
+- Owner today: L (the validator's consensus thread) performs every edge. With TL_BS_W=1 (val_glue.tl:1442, on from 4 CPUs through lib/layout.tl LY_BSW), the forked writer (net/bstore.tl bs_wloop:1023) does the checksum and pwrite of each record. The fdatasync itself is not the writer's: bs_durable:736 runs on L and calls bs_wdrain (L waits until the writer's END word covers bs_size), then bs_sync, an fdatasync on L's own bs_fd. So the Stored -> Durable edge, if it moves to a stage, is today split: the writer writes, L waits (the drain) and syncs. That L wait measured about 0.19 us/tx (main 1345a977, TL_XE=4 at 150k tx/s, N=3): bs_durable's drain and fdatasync take 6.5-7.5 ms a block, with L on-CPU 3.59 us/tx.
 
 | BkSt | encoded today | set by (path:line) |
 |---|---|---|
@@ -1094,7 +1096,7 @@ Read at main 3c2d60a0 (paths under src-tl/). Owners: L the leader, Z TL_XE=4's s
 | xe_st.tl xw_begin/xw_put/xw_take/xw_end/xw_release, xw_se_set | yes | no |
 | xe_st.tl key table (xs_open, xk_intern, xk_hseal, xk_free, xk_reclaim) | yes | yes: xe_in.tl:380, xe_fp.tl, xe_pipe.tl:817 |
 | xe_seal.tl xsl_block, xsl_put*, xsl_start (helper H) | yes | no; production uses xsl_val + xsl_root (xe_pipe.tl:874 xpp_txroot, Z) and xsl_mpt_root (xe_pipe.tl:907 xe_rroot) |
-| xw_coalesce, xw_co_late | not on main at 3c2d60a0 | |
+| xw_coalesce, xw_co_late | on main since 960f0854 and ffea552d (after this doc's first read); no streamer calls them yet | |
 
 So the live xe roots are: in memory, store/state_r3.tl's record stream (xn_root_early -> sr3_early, then sr3_post/sr3_take); over disk3 (XE_COLD=disk3), state_root_pre / d3_close -> d3s_post / d3s_take, with node/state_disk3_pipe.tl's deferral.
 
@@ -1205,15 +1207,16 @@ So the live xe roots are: in memory, store/state_r3.tl's record stream (xn_root_
 - Proposed explicit form: session D3pDefer { -> D3pOn by pp_st_defer; D3pOn: pp_st_ready; D3pOn -> by pp_st_attach; D3pOn -> by pp_st_drop; parks d3p_blk; } once pp_st_defer returns a token (today 0 = deferred, 1 = refused) as a sealed valid value (sealed D3pOk = pp_st_defer == 0;). The parked one-slot global makes the check a peek, a branch the ELF lacks: not byte-identical; keep stale-detection as a run-time check and add a DST canary for "attach after write" (d3t_p_root exists for a wrong root only).
 
 ### Write-set block range (XwBlock)
-- Where: xe/xe_st.tl:849 session XwBlock; xw_begin :861, xw_put_kk :900, xw_put :923, xw_take :999, xw_end :940, xw_off :945, xw_release :953; control page words XS_C_HEAD 64, XS_C_TAIL 128 (xe_st.tl:105-112); xs_boff (owner-private range start).
-- Owner: L only (XsOwn); S write their xq rings, never the ring.
+- Where: xe/xe_st.tl:849 session XwBlock; xw_begin :861, xw_put_kk :900, xw_put :923, xw_take :1200, xw_end :940, xw_off :945, xw_release :953, xw_coalesce :1059 (its list xw_co_at :1149, xw_co_first :1155), xw_co_late :1125 (line numbers at b6c4cec); control page words XS_C_HEAD 64, XS_C_TAIL 128 (xe_st.tl:105-112); xs_boff (owner-private range start).
+- Owner: only L writes the ring (XsOwn); S write their xq rings, never the ring; the finalize stage, once it runs off L, reads the range (xw_coalesce).
 - States:
 
 | state | encoding |
 |---|---|
 | free ring space | head - tail < xs_wcap |
-| open range n | XwOpen token n+1; [xs_boff, head) |
+| open range n, streamed prefix p | XwOpen token n+1; [xs_boff, head); xr3_part / d3_r3_range have streamed [off, off + p) to r3 mid-block (the expiring-nonce slices) |
 | closed range | xw_end's count; nothing marks it closed: the next xw_begin moves xs_boff |
+| coalesced | xw_coalesce(off, n): one kept entry per (kid, kind), accounts then slots, listed by xw_co_at / xw_co_first (an index list over the range, not a new range); xw_co_late(off, p) == 0 |
 | streamed to r3 | (tests) xr3_pos / d3e_r3hw past it |
 | committed | xs_committed() (XS_C_DONE) >= its block |
 | released | tail >= range end (xw_release) |
@@ -1225,12 +1228,13 @@ So the live xe roots are: in memory, store/state_r3.tl's record stream (xn_root_
 | -> open | xw_begin :861 | L | ring not full; xs_boff = head |
 | open: append | xw_put :923, xw_put_kk :900, xw_take :999 | L | ring not full; kid, kind, nibble in range |
 | open -> closed | xw_end :940 | L | |
-| closed -> streamed | xr3_block xe_r3.tl:180 / xc_block state_disk3_xe.tl:691 | L | tests only on main |
+| closed -> coalesced | xw_coalesce :1059 | the finalize stage (L today) | one coalesce at a time: its tables are per-call generations, so the next block's xw_coalesce invalidates this one's list; the list is consumed (streamed or registered) or copied first |
+| closed -> streamed | xr3_block xe_r3.tl:180 / xc_block state_disk3_xe.tl:691 | L | tests only on main; streams the raw range, not the coalesced list (Gaps) |
 | streamed -> released | xw_release :953 | L | i in [tail, head]; by contract after r3_root of the block, xr3_done(end) and the stager's commit (xe_r3.tl:26-28) |
 
-- Invariants: one emitter per key per block, final value only (no dedup downstream); L's own entries open the range and an owner's DEL precedes its other entries (xe_st.tl:57-64); the range is frozen (no xw_put) before r3 closes the block; release only past every reader (r3_ws_done, stager commit).
+- Invariants: one entry per (kid, kind) with its final value holds for what r3 and the stager read, the range after xw_coalesce; the raw range may hold a key twice (L writes both tiers in program order, and a DEL comes where it happens). While the block is open with a streamed prefix p, no later entry writes a key in [off, off + p): xw_co_late(off, p) counts those after the coalesce and must be 0, a check after the fact (the pieces are already posted), not prevention. Release needs the coalesced list consumed, r3's close of the block and the stager's done (finalize acknowledges both); L's own entries open the range and an owner's DEL precedes its other entries (xe_st.tl:57-64); the range is frozen (no xw_put) before r3 closes the block; release only past every reader (r3_ws_done, stager commit).
 - Typed today: XwBlock (append only while open, one end); XsOwn on begin/release. Implicit: closed vs open after xw_end (the count is a plain u64), released, and "released only after root and commit".
-- Proposed explicit form: unit XwLen = xw_end; taken as the n of xr3_block, xc_block and d3_block_ws (types only, byte-identical): a count not from a closed range is 115. Release order: xw_release @after(xr3_done) only works where both sit in one function (they do in tests/xe_r3.tl:660-664); otherwise a run-time assert (xk_reusable == 0 in the stager and r3, which the comment at xe_st.tl:473 asks for).
+- Proposed explicit form: unit XwLen = xw_end; taken as the n of xw_coalesce, xr3_block (in place of its Len), xc_block and d3_block_ws (types only, byte-identical), and by the test callers that keep n in globals and arrays; not by xw_co_late's p, a piece count: a count not from a closed range is 115. With a typed coalesce, xw_coalesce takes the closed range and returns a Coalesced that the next coalesce may not outlive. Release order: xw_release @after(xr3_done) only works where both sit in one function (they do in tests/xe_r3.tl:660-664); otherwise a run-time assert (xk_reusable == 0 in the stager and r3, which the comment at xe_st.tl:473 asks for).
 
 ### Write-set stream into r3 (pieces then close)
 - Where: xe/xe_r3.tl xr3_part :137, xr3_block :180, xr3_done :192 (vars xr3_on, xr3_pos); node/state_disk3_xe.tl d3_r3_range :649, d3e_r3_stream :670, xc_block :691 (vars d3e_r3part, d3e_r3lo, d3e_r3hw, d3e_r3x). Not called outside tests at 3c2d60a0.
@@ -1244,7 +1248,7 @@ So the live xe roots are: in memory, store/state_r3.tl's record stream (xn_root_
 | streaming -> streaming | same | L | contiguous, never twice |
 | streaming/idle -> closed | xr3_block :180 / xc_block :691 | L | rest from pos when inside the range; xc_block: lo == off and hw inside |
 
-- Invariants: pieces in ring order, none twice; account records before the range's WSR; a refused range posts nothing; every piece entry final when posted (the landing xw_co_late counts non-final ones: not on main).
+- Invariants: pieces in ring order, none twice; account records before the range's WSR; a refused range posts nothing; every piece entry final when posted (xw_co_late, on main since ffea552d, counts non-final ones after the coalesce: a run-time check after the fact).
 - Typed today: R3Prod on xr3_part/xr3_block. Implicit: everything else.
 - Proposed explicit form: session XrStream { -> XrOn by xr3_part0; XrOn: xr3_part; XrOn -> by xr3_block; } with xr3_part0 the first piece; needs the token to flow through L's block loop (today the state is global), so the call sites change: not byte-identical. Until then, a DST seed that streams a piece out of order or twice (refck_xecold has piece/split modes) is the check.
 
@@ -1286,7 +1290,7 @@ So the live xe roots are: in memory, store/state_r3.tl's record stream (xn_root_
 - Proposed explicit form: give xn_jn, xn_jmark, xn_jent a V3Own ghost parameter (erased: byte-identical); the run-time halt stays for the forked-copy case.
 
 ### Shard entries on xq rings (S -> L)
-- Where: xe/xe_ring.tl session XqBatch (xq_reserve, xq_slot, xq_pub, xq_peek, xq_at, xq_rel); xe_st.tl xw_se_set :983, xw_take :999.
+- Where: xe/xe_ring.tl session XqBatch (xq_reserve, xq_slot, xq_pub, xq_peek, xq_at, xq_rel); xe_st.tl xw_se_set :1184, xw_take :1200.
 - Owner: S reserves, writes and publishes; L peeks, copies into the open range and releases.
 - States: free slots -> reserved (RgFree token) -> written (xw_se_set into xq_slot's address) -> published (head store) -> peeked by L (RgFull) -> copied into the range -> released (xq_rel).
 - Invariants: one head store publishes a batch; a kid-0 slot (xw_se_set refused) is skipped by xw_take but should not be published; S never writes L's ring or control page; the nibble is read from the key table L sealed before S got the kid.
@@ -1446,7 +1450,7 @@ So the live xe roots are: in memory, store/state_r3.tl's record stream (xn_root_
 |---|---|---|---|---|
 | kernel | xe_tx xe/xe_kern.tl:765 | L (x3) / shards | record (XR), arenas | result cell, kernel write-set buffer (XM_R_WS) |
 | emit to node state (live) | xe_hot_put xe/xe_x3.tl:2913 -> xn_wr / xn_wr_h (:2705-2808) | L | arenas, record keys | state.tl records (journal), dirty marks |
-| emit to write set (tests) | xw_put xe_st.tl:923 / xw_se_set :983 + xw_kk :877 | L / S | key table nibble (XS_K_NIB) | ring entry 40 B + old value 32 B |
+| emit to write set (tests) | xw_put xe_st.tl:923 / xw_se_set :1184 + xw_kk :877 | L / S | key table nibble (XS_K_NIB) | ring entry 40 B + old value 32 B |
 | keys | xk_intern xe_st.tl:560 (xfp_intern xe_fp.tl:173); xk_hseal :625 (keccak256_many, 8 a pass); xn_offer xe_nst_c.tl (t32 given to state) | L | raw addr/slot | key table entry, hashed owner/slot |
 | early root stream | x3_r3_tick xe_x3.tl:2649 -> sr3_early state_r3.tl:684 | L | dirty records | r3 rings |
 | root leaf | r3_wsr r3.tl:5651 / r3_acct :5543 / r3_delacct :5562 (producer); worker apply with r3_heat :1268, r3_written :1306; r3_phase1 :3936 | L posts, W applies and hashes | ring + key table (WSR), or records | trie leaves, hot-leaf list |
@@ -1463,7 +1467,7 @@ Fusion seams the data flow shows: the kernel's written cell, its xn_wr record an
 - R3Close numbers may start at 0 ("from any first number"): should every producer switch to close + 1 tokens (non-zero) so sessions can carry them, accepting a non-byte-identical change and a bench A/B?
 - Who owns the committed watermark rule "min(stager done, r3 closed)" on the in-memory path, where xfp_fin raises it from finalization alone (xe_fp.tl:259)?
 - The verifier still roots receipts with trie_root while the build uses xsl_mpt_root: switch the verifier too (same bytes, tested in tests/xe_seal mode 1), or keep the independent implementation as a cross-check?
-- xw_coalesce / xw_co_late are described as landing; their states (coalesced, late pieces must be 0) are not on main and are not covered above.
+- Should the streamers iterate xw_coalesce's kept list, or should xw_coalesce compact into a fresh ring range (kept entries, each with its first entry's old value) so every consumer stays range-based? The second keeps xr3_block, xc_block and d3_block_ws as they are.
 
 ## xe's environment modes (TL_XE and every TL_XE_* knob), and how a node picks the xe path
 
@@ -1569,7 +1573,7 @@ var xe_mode: XeModeOk;                  // a store elsewhere (refck_x3's) is 115
 - Default: 0, but 2 when TL_XE >= 3 (so 4 and the undeclared >=5 too). TL_XE_FULL=0 explicitly turns it off under x3. Values >= 2 all behave as 2.
 - Enables: after a block whose selection hit a cap or cut tx back (FULL=1: xpp_l_full or xpp_l_cut), or when the ready queue already holds a whole next block (FULL=2: xgg_q_full), vg_block_ms is set to 0 for the next proposal. Otherwise it is restored to xgg_bms. It adds full= and stop= to XP lines.
 - Owner: L, consensus process only.
-- Legal combinations: any. **TL_XE_FULL=2 does not require TL_XE>=3**: >= 3 only sets the default, and an explicit FULL=2 under TL_XE=0/1 is accepted (nothing checks it).
+- Legal combinations: any. **TL_XE_FULL=2 does not require TL_XE>=3**: >= 3 only sets the default, and an explicit FULL=2 under TL_XE=0/1 is accepted (nothing checks it). That is harmless: xgg_full_* runs only from xe's glue when it proposes. Measured effect of FULL=2 against 0, N=3 with every chain imported: +36% at 150k and +55% at 200k under TL_XE=4, +13.9% at 150k under TL_XE=3.
 - Invariant: vg_block_ms is rewritten each proposal while xgg_full >= 2 (:104-106, :132), so a full skip lasts one proposal.
 - Typed today: nothing.
 - Proposed explicit form: fold it into the resolved mode record (`enum XeCadence { Node, Full, QueueFull }`, resolved with XeMode, so the TL_XE re-read at :95 goes away). Byte-identical only if left lazy. As a field of the startup record it is one fewer imp_env call, off the block path.

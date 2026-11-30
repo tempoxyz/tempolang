@@ -93,7 +93,11 @@ var ms_drop: u64;
 @trusted("mc harness: stage 0's process p on the real xe_stage code") fn ms_roots(p: u64) -> u64 {
     let last = 0;
     while last < ms_e && last < 64 fuel 64 {
-        let e = xsg_next(0, p, last);
+        let g = xsg_next(0, p, last);
+        if g == 0 {
+            return 0;
+        }
+        let e = g | 0;
         let v = mc_hld(xsg_slot(e) + XSG_B_NUM);
         if v != wmul(e, 7) {
             mc_fail(1, e, v);
@@ -101,7 +105,7 @@ var ms_drop: u64;
         if p == 0 {
             mc_hst(xsg_out(e, 0), wmul(e, 11));
         }
-        xsg_done(0, p, e);
+        xsg_done(0, p, e, g);
         last = e;
     }
     return 0;
@@ -110,7 +114,11 @@ var ms_drop: u64;
 @trusted("mc harness: stage 1 on the real xe_stage code") fn ms_seal() -> u64 {
     let last = 0;
     while last < ms_e && last < 64 fuel 64 {
-        let e = xsg_next(1, 0, last);
+        let g = xsg_next(1, 0, last);
+        if g == 0 {
+            return 0;
+        }
+        let e = g | 0;
         let v = mc_hld(xsg_slot(e) + XSG_B_NUM);
         if v != wmul(e, 7) {
             mc_fail(1, e, v);
@@ -122,7 +130,7 @@ var ms_drop: u64;
             }
         }
         mc_hst(xsg_out(e, 1), wmul(e, 13));
-        xsg_done(1, 0, e);
+        xsg_done(1, 0, e, g);
         last = e;
     }
     return 0;

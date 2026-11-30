@@ -1,0 +1,10 @@
+# xe's stage framework (src-tl/xe/xe_stage.tl, session XsgTake): put back a
+# stage process that marks an epoch done twice (a second done store after
+# the next epoch's would move its done word back, and L would reuse a slot
+# a stage still reads). xsg_done consumes the XsgGot: a second one is 123.
+class=out-of-order-state
+fix="this change (xe_stage.tl: session XsgTake)"
+file=tests/mc_xstage.tl
+edit='s/        xsg_done\(1, 0, e, g\);\n/        xsg_done(1, 0, e, g);\n        xsg_done(1, 0, e, g);\n/'
+test='sh tests/conc/run.sh xsg_wait_free'
+want='conc: xstage does not build: tl0c: error 123 '

@@ -402,6 +402,15 @@ equivocation: code 85) and bugrev/sxmc_equiv_kept (a signer's second
 notarize of a view replaces its first, which the model's vote counting
 does not see: code 91).
 
+## Planted xe stage bugs (no past bug)
+
+xe's stage framework (src-tl/xe/xe_stage.tl; docs/TYPESTATE.md, XsgTake)
+has no caller in the node yet; these cases put plausible stage-process
+bugs into its model-checking harness (src-tl/tests/mc_xstage.tl), and
+tests/conc's xstage build must stop with the session's error:
+bugrev/xsg_take_undone (an epoch taken and never marked done: 124) and
+bugrev/xsg_done_twice (an epoch marked done twice: 123).
+
 ## Planted xe ring bugs (no past bug)
 
 xe's cross-core rings (src-tl/xe/xe_ring.tl; docs/TYPESTATE.md, XqBatch)

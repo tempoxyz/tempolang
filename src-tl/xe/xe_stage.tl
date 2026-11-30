@@ -365,9 +365,21 @@ fn xsg_drop(e: u64, to: u64) -> u64 {
     return 0;
 }
 
+// A stage process's epoch (docs/STATE_MACHINES.md, "XSG stage slots"):
+// xsg_next takes it, in order, and xsg_done marks it done, once. A taken
+// epoch left undone (L's back-pressure would wait for it forever) is 124,
+// a second done is 123. The token is the epoch number itself (never 0:
+// xsg_next answers last + 1), so the stage reads it as one (e | 0);
+// xsg_done takes it as a ghost parameter (erased: the ELF is the one
+// without it) beside the plain epoch.
+session XsgTake {
+    -> XsgGot by xsg_next;
+    XsgGot -> by xsg_done;
+}
+
 // A stage process: the next epoch past last to work on, once posted
 // (sleeping on the posted word between blocks).
-@pre(k < XSG_NS && p < XSG_NP) fn xsg_next(k: u64, p: u64, last: u64) -> u64 {
+@pre(k < XSG_NS && p < XSG_NP) fn xsg_next(k: u64, p: u64, last: u64) -> XsgGot {
     let ln = xsg_line(k, p);
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
@@ -390,7 +402,7 @@ fn xsg_drop(e: u64, to: u64) -> u64 {
 
 // Stage process (k, p) finished epoch e (its outputs written first): its
 // done word, then its waiters woken.
-@pre(k < XSG_NS && p < XSG_NP) fn xsg_done(k: u64, p: u64, e: u64) -> u64 {
+@ghost(t) @pre(k < XSG_NS && p < XSG_NP) fn xsg_done(k: u64, p: u64, e: u64, t: XsgGot) -> u64 {
     let w = xsg_line(k, p) + XSG_L_DONE;
     store64(w, e);
     xo_wake(w, 64);
