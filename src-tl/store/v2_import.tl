@@ -241,7 +241,7 @@ world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait,
     return load64(bufaddr(v2i_ms)) * 1000 + load64(bufaddr(v2i_ms) + 8) / 1000000;
 }
 
-@trusted("keccak256_many over the caller arrays v2i_srcs, v2i_lens and v2i_dsts (V2I_CH words each, v2i_wbufs mapped them), whose cnt <= V2I_CH entries name 32-byte slots and digests inside v2i_run") fn v2i_hash(cnt: u64) -> u64 {
+fn v2i_hash(cnt: u64) -> u64 {
     if cnt > V2I_CH || v2i_srcs == 0 {
         exit(V2I_HALT);
     }

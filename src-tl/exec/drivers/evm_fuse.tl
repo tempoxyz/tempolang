@@ -36,11 +36,11 @@ var fz_vec: [u8; 128] = "600356600560060100|6001600557808001005b00|6005565b0000|
     if fz_w == 0 { rt_fatal(SPAN_BAD); return 0; }
     return fz_w;
 }
-@trusted("fz_h is 0 or rt_alloc(32) (main, its only assignment); halts on 0") @span(return, 32) fn fz_hp() -> u64 {
+@span(return, 32) fn fz_hp() -> u64 {
     if fz_h == 0 { rt_fatal(SPAN_BAD); return 0; }
     return fz_h;
 }
-@trusted("fz_out is 0 or rt_alloc(4096) (main, its only assignment); halts on 0") @span(return, 4096) fn fz_outp() -> u64 {
+@span(return, 4096) fn fz_outp() -> u64 {
     if fz_out == 0 { rt_fatal(SPAN_BAD); return 0; }
     return fz_out;
 }

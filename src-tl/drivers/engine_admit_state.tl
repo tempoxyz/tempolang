@@ -10,19 +10,19 @@
 // are @legacy), with its row in docs/ARCHITECTURE.md's trusted table, but
 // state_hslot_offer, whose backends are @total.
 
-@trusted("the count build's state front: ea_note, then node/state_full.tl's bk_state_begin_block (@legacy, not checked yet)") fn state_begin_block(number: u64, parent_root32: u64) -> u64 { ea_note(8, 0, 0); return bk_state_begin_block(number, parent_root32); }
-@trusted("the count build's state front: node/state_full.tl's bk_state_commit (@legacy, not checked yet)") fn state_commit() -> u64 { return bk_state_commit(); }
-@trusted("the count build's state front: ea_note, then node/state_full.tl's bk_state_abort (@legacy, not checked yet)") fn state_abort() -> u64 { ea_note(9, 0, 0); return bk_state_abort(); }
+fn state_begin_block(number: u64, parent_root32: u64) -> u64 { ea_note(8, 0, 0); return bk_state_begin_block(number, parent_root32); }
+fn state_commit() -> u64 { return bk_state_commit(); }
+fn state_abort() -> u64 { ea_note(9, 0, 0); return bk_state_abort(); }
 @trusted("the count build's state front: ea_note, then node/state_full.tl's bk_state_account (@legacy, not checked yet)") fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 { ea_note(1, addr20, 0); return bk_state_account(addr20, bal32, codehash32); }
 @trusted("the count build's state front: ea_note, then node/state_full.tl's bk_state_set_account (@legacy, not checked yet)") fn state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 { ea_note(6, addr20, 0); return bk_state_set_account(addr20, nonce, bal32, codehash32); }
-@trusted("the count build's state front: ea_note, then node/state_full.tl's bk_state_sload (@legacy, not checked yet)") fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { ea_note(2, addr20, slot32); return bk_state_sload(addr20, slot32, out32); }
+fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { ea_note(2, addr20, slot32); return bk_state_sload(addr20, slot32, out32); }
 @trusted("the count build's state front: ea_note, then node/state_full.tl's bk_state_sstore (@legacy, not checked yet)") fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 { ea_note(7, addr20, slot32); return bk_state_sstore(addr20, slot32, val32); }
 // The write-back's trie-key offer (exec/tempo.tl tp_hk), to the backend; not counted.
 @total @span(k32, 32, h32, 32) fn state_hslot_offer(k32: u64, h32: u64) -> u64 { return bk_state_hslot_offer(k32, h32); }
-@trusted("the count build's state front: ea_note, then node/state_full.tl's bk_state_code (@legacy, not checked yet)") fn state_code(codehash32: u64) -> u64 { ea_note(5, 0, 0); return bk_state_code(codehash32); }
+fn state_code(codehash32: u64) -> u64 { ea_note(5, 0, 0); return bk_state_code(codehash32); }
 @trusted("the count build's state front: node/state_full.tl's bk_state_set_code (@legacy, not checked yet)") fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 { return bk_state_set_code(addr20, code, code_len); }
-@trusted("the count build's state front: node/state_full.tl's bk_state_config_commitment (@legacy, not checked yet)") fn state_config_commitment(addr20: u64, out32: u64) -> u64 { return bk_state_config_commitment(addr20, out32); }
-@trusted("the count build's state front: node/state_full.tl's bk_state_set_config_commitment (@legacy, not checked yet)") fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 { return bk_state_set_config_commitment(addr20, h32); }
-@trusted("the count build's state front: ea_note, then node/state_full.tl's bk_state_exists (@legacy, not checked yet)") fn state_exists(addr20: u64) -> u64 { ea_note(3, addr20, 0); return bk_state_exists(addr20); }
-@trusted("the count build's state front: ea_note, then node/state_full.tl's bk_state_has_storage (@legacy, not checked yet)") fn state_has_storage(addr20: u64) -> u64 { ea_note(4, addr20, 0); return bk_state_has_storage(addr20); }
-@trusted("the count build's state front: node/state_full.tl's bk_state_destroy (@legacy, not checked yet)") fn state_destroy(addr20: u64) -> u64 { return bk_state_destroy(addr20); }
+fn state_config_commitment(addr20: u64, out32: u64) -> u64 { return bk_state_config_commitment(addr20, out32); }
+fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 { return bk_state_set_config_commitment(addr20, h32); }
+fn state_exists(addr20: u64) -> u64 { ea_note(3, addr20, 0); return bk_state_exists(addr20); }
+fn state_has_storage(addr20: u64) -> u64 { ea_note(4, addr20, 0); return bk_state_has_storage(addr20); }
+fn state_destroy(addr20: u64) -> u64 { return bk_state_destroy(addr20); }

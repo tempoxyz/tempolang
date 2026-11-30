@@ -14,11 +14,11 @@ var wt_by: u64;
 var wt_by2: u64;           // 64 bytes
 
 // The byte buffers as spans for the checker.
-@trusted("wt_by is 0 or rt_alloc(WT_BY) (main, its only assignment); halts on 0") @span(return, WT_BY) fn wt_byp() -> u64 {
+@span(return, WT_BY) fn wt_byp() -> u64 {
     if wt_by == 0 { rt_fatal(SPAN_BAD); return 0; }
     return wt_by;
 }
-@trusted("wt_by2 is 0 or rt_alloc(64) (main, its only assignment); halts on 0") @span(return, 64) fn wt_by2p() -> u64 {
+@span(return, 64) fn wt_by2p() -> u64 {
     if wt_by2 == 0 { rt_fatal(SPAN_BAD); return 0; }
     return wt_by2;
 }
