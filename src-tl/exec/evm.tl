@@ -2719,7 +2719,7 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
     ev_r_gas = ev_sub(ev_r_gas, ev_mul(gp(GP_CODE_DEPOSIT), cl));
     if cl > 0 {
         let a = sx_halloc(cl);
-        sx_bytes_copy(a, ev_r_out, cl);
+        sx_code_copy(a, ev_routp(cl), cl);
         sx_set_code(t, a, cl);
     }
     ev_r_len = 0;

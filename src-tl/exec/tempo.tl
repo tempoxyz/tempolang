@@ -2194,8 +2194,9 @@ var px_hm_h1: u64;
         let code = tp_ifcode(cl);
         let c = ev_pac_get(h32, code, cl);
         if c == 0 {
-            c = sx_halloc(if_code_len);
-            sx_bytes_copy(c, if_code, if_code_len);
+            let hc = sx_halloc(cl);
+            sx_code_copy(hc, code, cl);
+            c = hc;
         }
         sx_code[i] = c;
         sx_clen[i] = if_code_len;

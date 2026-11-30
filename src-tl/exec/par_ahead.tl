@@ -224,6 +224,12 @@ var pax_dline: u64;          // set before pax_init: a D line's root processes (
 
 // Halts on a state the committer and workers never reach (each check stands
 // where the unchecked code trapped or read past a buffer).
+// n bytes from s to d, for the record, log and staging copies below (the
+// state heap's code copies are state.tl's sx_code_copy).
+@trusted("passes its n-byte destination and source") fn sx_bytes_copy(d: u64, s: u64, n: u64) -> u64 {
+    return ex_copy_s(d, s, n);
+}
+
 fn pax_bad() -> u64 {
     rt_fatal(PAX_BAD);
     return 0;

@@ -449,7 +449,12 @@ var sx_rs_cnt: u64;      // 1024 words
     return a;
 }
 
-@trusted("passes its n-byte destination and source") fn sx_bytes_copy(d: u64, s: u64, n: u64) -> u64 {
+// n bytes of code from s to d, a sx_halloc(n) block (so n <= SX_HEAP:
+// sx_halloc halts past it).
+@span(d, n, s, n) fn sx_code_copy(d: u64, s: u64, n: u64) -> u64 {
+    if n > SX_HEAP {
+        rt_fatal(97); return 0;
+    }
     return ex_copy_s(d, s, n);
 }
 
@@ -617,7 +622,7 @@ var sx_rs_cnt: u64;      // 1024 words
 
 @total @span(buf, n) @pre(i < SX_MAXA) fn acct_set_code(i: u64, buf: u64, n: u64) -> u64 {
     let a = sx_halloc(n);
-    sx_bytes_copy(a, buf, n);
+    sx_code_copy(a, buf, n);
     sx_code[i] = a;
     sx_clen[i] = n;
     return 0;
