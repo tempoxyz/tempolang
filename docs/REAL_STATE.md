@@ -2967,4 +2967,28 @@ on cores 0-7, syscall tracepoints, the node's P and F lines):
 Measured (dev-georgios, 
 [stdout cut after its first 131072 bytes: the command printed 169559 bytes in all, stdout and stderr together, and /tmp/nanocode/local/tasks/btj8l7n4x.output holds them]
 
+## Rust replay verify, first run: Rust tempo accepted every block of a 150k xe chain (2026-11-30)
+
+N=1, a verifier measurement, not a tx/s row. One m4-metal-large (FRA, server sv_XDO7NYJGD5Pgw, EPYC 9254; xe_box.sh gate
+4,060 MHz all-core on CPUs 0-7 before and after), main 3dea43ab (after da80e1c2, which made Rust's replay verify's
+default). scripts/bench-box/setup.sh, `sudo -E bash scripts/engine/xe_box.sh setup`, `FULL_R3=1 STATE_FILES=xe xe_box.sh
+pack`, then `xe_box.sh run` with MEM_CAP=24G and the xe scoreboard's env (TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0
+TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=8 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000), bloat1gf, 150k offered.
+
+| | blocks | result | wall |
+|---|---|---|---|
+| the run | finalized 324 (222 in the cold phase), 6,654,383 txs, up to 31,890 a block | tx/s 106,229 cold, block p50/p99 288/428 ms, no OOM | 60 s phase |
+| Rust's replay (tempo-reth 1.19.0, 697ea978, stage100's release) | rust_blocks 324 = verify_n 324 | rust_import_ok=1, all_ok, Rust's block 324 hash = the run's finalized 13d3b46b...; no first_bad | rust_wall_s 1,391 |
+| tempolang's full validator (mpt_mem against the producer's r3) | 324 | import_ok=1, all_ok | 119 s |
+
+- `xe_box.sh show` printed tps=106228.8 (no label): the first row Rust tempo verified.
+- Block 1 links to block 0 over the init alloc (rust_replay.sh's block0=merged), not to the devnet genesis's own header
+  (0x93e22e3c...): the merged-genesis path is the one a real xe chain takes.
+- Rust's wall: about 84 s importing bloat1gf into its base datadir (once per binary) and regenesis, 54 s for block 1
+  (the first pipeline run indexes the dump's history), then about 4 s a full block, one pipeline run each: about 12x
+  the tempolang validator's replay. RR_CHUNK would cut it at the cost of per-block state roots.
+- What the run exposed: `xe_box.sh setup` (root) left $SD root's after stage100 formats /data, so `xe_box.sh pack` as
+  the box user could not write its bundle. setup now hands $SD back to the sudo user, and pack refuses an unwritable
+  directory up front (tests/harness/guards.sh pack_owner).
+
 <!-- end: docs/REAL_STATE.md; add new rows and sections above this line -->
