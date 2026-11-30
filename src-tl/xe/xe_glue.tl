@@ -61,43 +61,86 @@ var xg_n_old: u64;
     return 0;
 }
 
-// TL_XE_FULL=1 (read once; default 0: the node input's cadence after every
-// block, as before): after a block whose selection stopped at a cap
-// (xe_pipe.tl xpp_l_full: the count, the build deadline's estimate, gas or
-// bytes) or whose execution cut transactions back to the queue's head
+// TL_XE_FULL=1 (read once; default 0, the node input's cadence after every
+// block, but 2 under TL_XE=3 and 4, where TL_XE_FULL=0 turns it off): after a
+// block whose selection stopped at a cap (xe_pipe.tl xpp_l_full: the
+// count, the build deadline's estimate, gas or bytes) or whose execution
+// cut transactions back to the queue's head
 // (xpp_l_cut), the source already holds the next block's worth, so the
 // next call proposes at once (vg_block_ms 0, as node/pipe_glue.tl
 // ppg_cadence after a full pending block) instead of waiting out the
 // cadence with a full queue; after any other block, or a proposal that
 // failed, the node input's cadence (vg_block_ms as read_in left it). The
 // XP line then carries full=<proposals that skipped the cadence>.
+// TL_XE_FULL=2: the cadence skipped only when the ready queue, after the
+// block (its cuts back at the head), already holds a whole next block
+// (xgg_q_full): as many refs as the selection's count cap, or, at the
+// block's mean raw size, the selection's byte budget (PR_CAP - 65,536):
+// so a full block is followed by a full one, not by the small block
+// TL_XE_FULL=1 proposes from what arrived while it was built. Every
+// TL_XE_FULL value adds stop=<why the selection stopped: 0 an empty
+// source, 1 the count cap, 2 gas, 3 bytes> to the XP line.
 var xgg_kfull: [u8; 16] = "TL_XE_FULL=";
-var xgg_full: u64;                  // 0 unread, 1 off, 2 on
+var xgg_kxe: [u8; 8] = "TL_XE=";
+var xgg_full: u64;                  // 0 unread, 1 off, 2 on, 3 on when the queue holds a block
 var xgg_bms: u64;                   // the node input's cadence
 var xgg_n_full: u64;
 var xgg_k18: [u8; 8] = "full";
+var xgg_k23: [u8; 8] = "stop";
 
 fn xgg_full_init() -> u64 {
     if xgg_full == 0 {
         xgg_full = 1;
-        if imp_env(bufaddr(xgg_kfull), 11, 0) != 0 {
+        let d = 0;
+        if imp_env(bufaddr(xgg_kxe), 6, 0) >= 3 {
+            d = 2;                  // TL_XE=3 and 4's default
+        }
+        let v = imp_env(bufaddr(xgg_kfull), 11, d);
+        if v == 1 {
             xgg_full = 2;
+        } else if v >= 2 {
+            xgg_full = 3;
         }
         xgg_bms = vg_block_ms;
     }
-    if xgg_full == 2 {
+    if xgg_full >= 2 {
         vg_block_ms = xgg_bms;
     }
     return xgg_full;
 }
 
+// 1 when the ready queue holds a whole block by the last selection's caps.
+fn xgg_q_full() -> u64 {
+    let q = xe_src_ready();
+    if xpp_l_scap > 0 && q >= xpp_l_scap {
+        return 1;
+    }
+    if xpp_l_sn == 0 || xpp_l_budget == 0 {
+        return 0;
+    }
+    if wmul(q, xpp_l_sb) >= wmul(xpp_l_budget, xpp_l_sn) {
+        return 1;
+    }
+    return 0;
+}
+
 // After a proposal that returned a block (ok 1): 0 when it was full.
 fn xgg_full_after(ok: u64) -> u64 {
-    if xgg_full != 2 {
+    if xgg_full < 2 {
         return 0;
     }
     vg_block_ms = xgg_bms;
-    if ok == 1 && (xpp_l_full == 1 || xpp_l_cut > 0) {
+    if ok != 1 {
+        return 0;
+    }
+    let skip = 0;
+    if xgg_full == 2 && (xpp_l_full == 1 || xpp_l_cut > 0) {
+        skip = 1;
+    }
+    if xgg_full == 3 {
+        skip = xgg_q_full();
+    }
+    if skip == 1 {
         vg_block_ms = 0;
         xgg_n_full = wadd(xgg_n_full, 1);
     }
@@ -171,9 +214,10 @@ var xgg_k22: [u8; 8] = "fhx";
     vg_kv(bufaddr(xgg_k15), 8, xe_src_live());
     vg_kv(bufaddr(xgg_k16), 8, xpp_n_slow);
     vg_kv(bufaddr(xgg_k17), 8, xg_n_old);
-    if xgg_full == 2 {
+    if xgg_full >= 2 {
         vg_kv(bufaddr(xgg_k18), 8, xgg_n_full);
     }
+    vg_kv(bufaddr(xgg_k23), 8, xpp_l_stop);
     if xpp_multi == 2 {
         vg_kv(bufaddr(xgg_k19), 8, xpp_l_gone);
         vg_kv(bufaddr(xgg_k20), 8, xpp_l_held);
