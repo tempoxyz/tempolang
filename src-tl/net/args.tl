@@ -7,6 +7,9 @@
 //   na_ip(i) -> u32 a.b.c.d as (a<<24)|(b<<16)|(c<<8)|d
 //   na_eputs(s, n) / na_enum(v) / na_eflush()   diagnostics on stderr
 
+// na_unhex's answer for text that is not hex
+const NA_NOTHEX = 18446744073709551615;
+
 var na_a: [u8; 4096];
 var na_e: [u8; 4096];
 // The world seam of the arguments (tl0c/det.tl).
@@ -44,8 +47,9 @@ fn na_hexc(d: u64) -> u64 {
 }
 
 // The n hex digits at s decoded into dst (dn bytes), branch-free in the
-// digits: the bytes written. A digit below '0' halts (70) once, after the
-// loop (the bits of every digit ORed).
+// digits: the bytes written, or NA_NOTHEX (2^64 - 1) when a digit is below '0' (the bits
+// of every digit ORed, turned into an all-ones mask without a branch); the
+// caller refuses that.
 @span(s, n, dst, dn) @pre(dn <= 1048576) fn na_unhex(s: u64, n: u64, dst: u64, dn: u64) -> u64 {
     let bad = 0;
     let k = 0;
@@ -62,11 +66,7 @@ fn na_hexc(d: u64) -> u64 {
         k = k + 1;
         q = q + 2;
     }
-    if ((bad >> 8) & 1) != 0 {
-        // a digit's c - 48 trapped
-        rt_fatal(70);
-    }
-    return k;
+    return k | wsub(0, (bad >> 8) & 1);
 }
 
 // v * 10 + c - 48 (a decimal digit c appended to v); halts where that
@@ -117,13 +117,18 @@ fn na_dec(v: u64, c: u64) -> u64 {
 }
 
 // The n / 2 bytes of the hex text at s (n bytes) into dst (dn bytes): their
-// count; halts when they are more than dn (the argument is longer than dst).
+// count; halts when they are more than dn (the argument is longer than dst)
+// or a digit is not hex (a bad command-line argument).
 @span(s, n, dst, dn) fn na_hex_n(s: u64, n: u64, dst: u64, dn: u64) -> u64 {
-    if n / 2 > dn || dn > 1048576 {
+    let u = NA_NOTHEX;
+    if n / 2 <= dn && dn <= 1048576 {
+        u = na_unhex(s, n, dst, dn);
+    }
+    if u > dn {
         rt_fatal(70);
         return 0;
     }
-    return na_unhex(s, n, dst, dn);
+    return u;
 }
 
 fn na_num(i: u64) -> u64 {

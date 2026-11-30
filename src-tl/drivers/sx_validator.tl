@@ -3295,7 +3295,10 @@ fn main() -> u64 {
             if shn < 68 {
                 vd_die(5);
             }
-            na_unhex(sh + 2, 66, raw, 40);
+            // a share file whose key is not 33 bytes of hex is refused
+            if na_unhex(sh + 2, 66, raw, 40) != 33 {
+                vd_die(5);
+            }
             if load8(raw) != gme {
                 vd_die(6);
             }
