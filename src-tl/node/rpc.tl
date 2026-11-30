@@ -195,6 +195,9 @@ world rpc_ring_os { disk: rs_fmap, rs_fdmap; }
     rs_bloom = nd_alloc(256);
     imp_kept_map();                 // node/import.tl (made at startup by nd_warm where it runs)
     imp_kept_logs_map();
+    // the fee payers kept beside them (node/import.tl), present from the start
+    nd_prefault(bufaddr(imp_kept_fpb), IMP_KEPT_REC, 1);
+    imp_kept_fp = 1;
     imp_keep = 1;
     // node/rpc_logz.tl's dictionary, index and buffers. With xe's filer
     // process (TL_XE_FIN_W=1, src-tl/xe/xe_fin.tl) the dictionary is
@@ -695,6 +698,21 @@ fn rs_p_end() -> u64 {
     return wadd(RS_HDR + ntx * RS_TX + n, logs_n + certlen);
 }
 
+// Tx k's fee payer from its execution (node/import.tl imp_kept_fp) into
+// out20 when it is kept for this block: 1, else 0.
+@span(out20, 20) fn rs_kept_fp(k: u64, out20: u64) -> u64 {
+    if imp_kept_fp == 0 || k >= IMP_MAX_TX {
+        return 0;
+    }
+    let f = mem_sl(bufaddr(imp_kept_fpb), IMP_KEPT_REC, k * 32, 32);
+    let kn: u64 = imp_kept_num;
+    if kn == 0 || load64(f + 24) != kn {
+        return 0;
+    }
+    mem_copy(out20, f, 20);
+    return 1;
+}
+
 // A reorg or a re-sent block num: every stored block from num to the head
 // dropped.
 fn rs_drop_from(num: u64) -> u64 {
@@ -817,17 +835,20 @@ fn rs_drop_from(num: u64) -> u64 {
             recover_sender(t, e);
         }
         mem_copy(e + 64, e, 20);
-        // a 0x76 transaction's fee payer: kept as its bytes, it is decoded
-        // only when its fee payer field is not empty (rs_txl_fp)
+        // a 0x76 transaction's fee payer: its execution's when kept
+        // (node/import.tl imp_kept_fp); else, kept as its bytes, it is
+        // decoded only when its fee payer field is not empty (rs_txl_fp)
         let ty = po[t];
-        let fpv = 1;
         if pk[t] == FieldKind.TxL {
             ty = pv[t];
-            if TxType(ty) == TxType.Tempo {
-                fpv = rs_txl_fp(t);
-                if fpv != 0 && dec_txl(t) != 0 {
-                    fpv = 0;            // never: it executed in this block
-                }
+        }
+        let fpv = 1;
+        if TxType(ty) == TxType.Tempo && rc != 0 && rs_kept_fp(k, e + 64) == 1 {
+            fpv = 0;
+        } else if pk[t] == FieldKind.TxL && TxType(ty) == TxType.Tempo {
+            fpv = rs_txl_fp(t);
+            if fpv != 0 && dec_txl(t) != 0 {
+                fpv = 0;                // never: it executed in this block
             }
         }
         if fpv != 0 && TxType(ty) == TxType.Tempo {

@@ -2563,9 +2563,9 @@ var vt_pd: [u8; 32];             // vt_prune: an overlay digest
 // pipeline keeps busy are the ones whose pages are warm), else the one of
 // the lowest block number (vt_n_rxevict); finalization frees its block's
 // entry (vt_rx_commit). An entry is one mapping made at start-up (vt_init)
-// holding import.tl's three buffers in a row: the
-// senders at 0, the kept words at IMP_KEPT_REC, the logs at
-// 2 * IMP_KEPT_REC. VT_RX 0 executes again as before.
+// holding import.tl's buffers in a row: the
+// senders at 0, the kept words at IMP_KEPT_REC, the fee payers at
+// 2 * IMP_KEPT_REC, the logs at 3 * IMP_KEPT_REC. VT_RX 0 executes again as before.
 // vt_n_rx (finalized blocks executed again for their receipts) and
 // vt_n_rxhit go on the F and XP lines.
 const VT_RX = 1;
@@ -2583,9 +2583,10 @@ var vt_n_rxsave: u64;
 var vt_n_rxhit: u64;
 var vt_n_rxevict: u64;             // saves that took an unfinalized block's entry
 
-// An entry's mapping: import.tl's three buffers in a row (2 * IMP_KEPT_REC
-// + IMP_KEPT_CAP) and 8 bytes; its pages are touched only as used.
-const VT_RXCAP = 71303176;
+// An entry's mapping: import.tl's buffers in a row (3 * IMP_KEPT_REC +
+// IMP_KEPT_CAP: the senders, the kept words, the fee payers, the logs) and
+// 8 bytes; its pages are touched only as used.
+const VT_RXCAP = 73400328;
 @trusted("vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init, to nd_mmap(VT_RXCAP) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e]") @span(return, k) fn vtx_rxm(e: u64, off: u64, k: u64) -> u64 {
     if e >= VT_RXN || vt_rx_mem[e] == 0 || off > vt_rx_cap[e] || k > vt_rx_cap[e] - off { rt_fatal(70); return 0; }
     return vt_rx_mem[e] + off;
@@ -2652,7 +2653,10 @@ const VT_RXCAP = 71303176;
     let k = n * 32;
     vt_copy(vtx_rxm(e, 0, k), imp_senders_m(), IMP_KEPT_REC, k);
     vt_copy(vtx_rxm(e, IMP_KEPT_REC, k), imp_kept_m(), IMP_KEPT_REC, k);
-    vt_copy(vtx_rxm(e, 2 * IMP_KEPT_REC, u), imp_kept_logs_m(), IMP_KEPT_CAP, u);
+    vt_copy(vtx_rxm(e, 3 * IMP_KEPT_REC, u), imp_kept_logs_m(), IMP_KEPT_CAP, u);
+    if imp_kept_fp != 0 {
+        vt_copy(vtx_rxm(e, 2 * IMP_KEPT_REC, k), bufaddr(imp_kept_fpb), IMP_KEPT_REC, k);   // the fee payers (node/import.tl imp_kept_fp)
+    }
     mem_copy(bufaddr(vt_rx_dig) + 32 * e, d32, 32);
     vt_rx_num[e] = imp_kept_num;
     vt_rx_n[e] = n;
@@ -2692,7 +2696,7 @@ var vt_rxh: [u8; 24];
     mem_copy(r, bufaddr(vt_rxh), 24);
     vt_copy(mem_sl(q, n, ro + 24, k), vtx_rxm(e, 0, k), k, k);
     vt_copy(mem_sl(q, n, ro + 24 + k, k), vtx_rxm(e, IMP_KEPT_REC, k), k, k);
-    vt_copy(mem_sl(q, n, ro + 24 + 2 * k, ku), vtx_rxm(e, 2 * IMP_KEPT_REC, ku), ku, ku);
+    vt_copy(mem_sl(q, n, ro + 24 + 2 * k, ku), vtx_rxm(e, 3 * IMP_KEPT_REC, ku), ku, ku);
     store64(q + at, ro);
     return 1;
 }
@@ -2749,7 +2753,10 @@ var vt_rxh: [u8; 24];
     let k = n * 32;
     vt_copy(mem_sl(imp_senders_m(), IMP_KEPT_REC, 0, k), vtx_rxm(e, 0, k), k, k);
     vt_copy(mem_sl(imp_kept_m(), IMP_KEPT_REC, 0, k), vtx_rxm(e, IMP_KEPT_REC, k), k, k);
-    vt_copy(mem_sl(imp_kept_logs_m(), IMP_KEPT_CAP, 0, u), vtx_rxm(e, 2 * IMP_KEPT_REC, u), u, u);
+    vt_copy(mem_sl(imp_kept_logs_m(), IMP_KEPT_CAP, 0, u), vtx_rxm(e, 3 * IMP_KEPT_REC, u), u, u);
+    if imp_kept_fp != 0 {
+        vt_copy(mem_sl(bufaddr(imp_kept_fpb), IMP_KEPT_REC, 0, k), vtx_rxm(e, 2 * IMP_KEPT_REC, k), k, k);
+    }
     imp_kept_num = vt_rx_num[e];
     imp_kept_n = n;
     imp_kept_used = u;
