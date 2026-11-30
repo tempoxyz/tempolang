@@ -22,7 +22,7 @@ var ppf_n: u64;                    // defers asked
 var ppf_refuse: u64;
 var ppf_k: [u8; 16] = "TL_PIPE_REFUSE=";
 
-fn pp_st_defer(num: u64) -> u64 {
+@unrefined("no refinement checker drives it yet") fn pp_st_defer(num: u64) -> u64 {
     if ppf_ready == 0 {
         ppf_ready = 1;
         ppf_refuse = imp_env(bufaddr(ppf_k), 15, 0);
@@ -39,7 +39,7 @@ fn pp_st_defer(num: u64) -> u64 {
     return 0;
 }
 
-fn pp_st_ready(num: u64) -> u64 {
+@unrefined("no refinement checker drives it yet") fn pp_st_ready(num: u64) -> u64 {
     let c = num % 2;
     if ppf_num[c] == wadd(num, 1) {
         return 1;
@@ -47,7 +47,7 @@ fn pp_st_ready(num: u64) -> u64 {
     return 0;
 }
 
-fn pp_st_attach(num: u64, out32: u64) -> u64 {
+@unrefined("no refinement checker drives it yet") fn pp_st_attach(num: u64, out32: u64) -> u64 {
     let c = num % 2;
     if ppf_num[c] != wadd(num, 1) {
         return 1;
@@ -57,7 +57,7 @@ fn pp_st_attach(num: u64, out32: u64) -> u64 {
     return 0;
 }
 
-fn pp_st_drop(num: u64) -> u64 {
+@unrefined("no refinement checker drives it yet") fn pp_st_drop(num: u64) -> u64 {
     let c = num % 2;
     if ppf_num[c] == wadd(num, 1) {
         ppf_num[c] = 0;

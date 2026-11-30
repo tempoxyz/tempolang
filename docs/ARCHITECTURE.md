@@ -9304,6 +9304,49 @@ Bench commands (box or devnet):
   the commonware stream handshake and framed transport, and a peer slot in
   the validators' tracked set.
 
+### Refinement
+
+The optimized engines refine the reference state machine: for an
+abstraction function ABS from an engine's whole state (what it holds and
+what it defers: pending roots, staged layers, rings, write-set ranges,
+shards) to the reference state, every engine step s refines the reference
+step REF: ABS(s(x)) == REF(ABS(x)), with the same observations (state
+root, reads, gas). An engine step function says which reference step it
+refines and under which abstraction with `@refines(REF, ABS)`, or why it
+has no proof with `@unrefined("reason")`. Neither changes the code (the
+validator and follower ELFs are byte-identical with and without them);
+tl0c checks their shape (error 60: REF and ABS are names, the reason a
+string, one of the two, only on a function).
+
+The reference is src-tl/tests/refck_spec.tl (prefix rs_): accounts and
+slots as maps with store/state.tl's semantics, blocks, checkpoints and
+overlays, its root computed from scratch by src-tl/tests/refck_root.tl
+(prefix rr_, an Ethereum secure-trie root that shares no code with
+store/mpt*.tl). A refinement checker (src-tl/tests/refck_NAME.tl, run from
+its .run list in GROUP=drivers) links the engine and the reference in one
+program, defines ABS, drives both through the engine's block steps and
+checks ABS against the reference after every step, over every sequence of
+steps within a stated scope (a bounded proof: exhaustive to the depth and
+over the universe its header states), plus schedule families for
+long-horizon effects; its canaries (! lines) are wrong engines it must
+reject. The rule is on by default: every function named on the steps line
+below, defined in a file the scope line covers, must carry one of the two;
+scripts/meter.sh --check fails on a step function with neither, on an
+`@refines` whose REF or ABS no checker defines, and when the table below
+differs from the source.
+
+Refinement scope: src-tl/node/state_disk3 src-tl/node/pipe_st src-tl/store/r3.tl src-tl/xe/
+Refinement steps: bk_state_begin_block bk_state_commit bk_state_abort bk_state_set_account bk_state_sstore bk_state_destroy bk_state_set_code bk_state_set_config_commitment state_checkpoint state_revert state_root ovl_open ovl_seal ovl_drop ovl_commit ovl_home pp_st_defer pp_st_ready pp_st_attach pp_st_drop pp_st_rename r3_acct r3_delacct r3_slot r3_wsr r3_close r3_root xc_put xc_block xc_undo xr3_block xr3_part d3_block_ws xin_pub_facts
+Refinement ratchet: refines >= 0 engine step functions (scripts/meter.sh --check; it only goes up).
+
+The `@refines` functions (scripts/meter.sh --check compares this table with
+the source):
+
+| file | function | REF | ABS |
+|---|---|---|---|
+<!-- refines:begin -->
+<!-- refines:end -->
+
 ### Node scorecard
 
 `scripts/scorecard.sh` measures the node that runs; run it with `--check`

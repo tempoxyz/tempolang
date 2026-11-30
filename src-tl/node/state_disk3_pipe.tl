@@ -219,7 +219,7 @@ fn d3p_settle(keep: u64) -> u64 {
     return d3p_take(keep);
 }
 
-fn pp_st_defer(block: u64) -> u64 {
+@unrefined("no refinement checker drives it yet") fn pp_st_defer(block: u64) -> u64 {
     d3_init();
     let x = v3t_open_slot();
     if d3_rd() == 1 || d3p_on == 0 || d3s_up == 0 || d3p_blk != 0 || d3_inblk == 0 || x >= D3_OV || d3_number != block || d3_root_ok == 1 {
@@ -236,7 +236,7 @@ fn pp_st_defer(block: u64) -> u64 {
     return 0;
 }
 
-fn pp_st_ready(block: u64) -> u64 {
+@unrefined("no refinement checker drives it yet") fn pp_st_ready(block: u64) -> u64 {
     if d3p_blk == 0 || d3p_blk != wadd(block, 1) {
         return 0;
     }
@@ -246,7 +246,7 @@ fn pp_st_ready(block: u64) -> u64 {
     return 0;
 }
 
-fn pp_st_attach(block: u64, out32: u64) -> u64 {
+@unrefined("no refinement checker drives it yet") fn pp_st_attach(block: u64, out32: u64) -> u64 {
     if d3p_blk == 0 || d3p_blk != wadd(block, 1) {
         return 9;
     }
@@ -296,7 +296,7 @@ fn d3p_line(block: u64) -> u64 {
     return 0;
 }
 
-fn pp_st_drop(block: u64) -> u64 {
+@unrefined("no refinement checker drives it yet") fn pp_st_drop(block: u64) -> u64 {
     if d3p_blk != 0 && d3p_blk == wadd(block, 1) {
         d3p_clear();
         d3p_n_drop = wadd(d3p_n_drop, 1);
@@ -304,7 +304,7 @@ fn pp_st_drop(block: u64) -> u64 {
     return 0;
 }
 
-fn pp_st_rename(old32: u64, new32: u64) -> u64 {
+@unrefined("no refinement checker drives it yet") fn pp_st_rename(old32: u64, new32: u64) -> u64 {
     d3_init();
     let x = d3_find(d3_raw(old32, 32));
     if x == D3_NONE || d3_find(d3_raw(new32, 32)) != D3_NONE {

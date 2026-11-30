@@ -121,6 +121,41 @@ else
     nint=$(awk '/^const S_EXIT = /{on=1} on && /^const S_[A-Z0-9_]* = [0-9]+;/{n++} /^const S_NW_LAST /{print n + 0; exit}' src-tl/tl0c/lex.tl)
     echo "trusted base: $nint intrinsics (tl0c/lex.tl S_EXIT .. S_NW_LAST; no registry $reg yet)"
 fi
+# Refinement (docs/ARCHITECTURE.md, "Refinement"): every engine step
+# function (a function named on the "Refinement steps:" line, defined in a
+# file the "Refinement scope:" line covers) carries @refines(REF, ABS),
+# discharged by a refinement checker (src-tl/tests/refck_*.tl defines REF
+# and ABS, and its .run runs the check), or @unrefined("reason").
+awk '
+/^F / { f = $2; next }
+/^r / { print "R", f, $2, $3, $4; next }
+/^u / { r = $0; sub(/^u [^ ]+ /, "", r); print "U", f, $2, r; next }
+' "$T/raw" > "$T/refines"
+rscope=$(sed -n 's/^Refinement scope: \(.*\)$/\1/p' "$doc" | head -1)
+rsteps=$(sed -n 's/^Refinement steps: \(.*\)$/\1/p' "$doc" | head -1)
+: > "$T/steps"
+if [ -n "$rsteps" ]; then
+    rre=$(echo $rsteps | tr ' ' '|')
+    while read -r f; do
+        in=0
+        for p in $rscope; do case $f in "$p"*) in=1 ;; esac; done
+        [ $in = 1 ] || continue
+        grep -oE "(^|[ )])fn ($rre)\(" "$f" | sed 's/.*fn \([A-Za-z0-9_]*\)(/\1/' | LC_ALL=C sort -u | sed "s|^|$f |" >> "$T/steps" || :
+    done < "$T/files"
+fi
+# the checkers' functions, where REF and ABS must be defined
+cat src-tl/tests/refck_*.tl 2> /dev/null | grep -oE '(^|[ )])fn [A-Za-z0-9_]+\(' | sed 's/.*fn \([A-Za-z0-9_]*\)(/\1/' | LC_ALL=C sort -u > "$T/rfns" || :
+awk -v steps="$T/steps" -v fns="$T/rfns" '
+BEGIN { while ((getline l < fns) > 0) have[l] = 1
+        while ((getline l < steps) > 0) { split(l, a, " "); st[a[1] " " a[2]] = 1; ns++ } }
+$1 == "R" { nr++; k = $2 " " $3; if (k in st) { sr++; done[k] = 1 }
+            if (!($4 in have) || ($5 != "-" && !($5 in have))) printf "%s %s: @refines(%s, %s) names no refinement checker function (src-tl/tests/refck_*.tl)\n", $2, $3, $4, $5 > "/dev/stderr" }
+$1 == "U" { nu++; k = $2 " " $3; if (k in st) { su++; done[k] = 1 } }
+END {
+    for (k in st) if (!(k in done)) { na++; printf "unannotated %s\n", k }
+    printf "refines %d of %d engine step functions (%s), unrefined %d, unannotated %d; @refines anywhere %d, @unrefined anywhere %d\n", sr, ns, ns ? sprintf("%.1f%%", 100 * sr / ns) : "-", su, na, nr, nu
+}' "$T/refines" > "$T/rsum" 2> "$T/rbad"
+grep '^refines ' "$T/rsum" || :
 echo "trusted functions: $(wc -l < "$T/rows")"
 cat "$T/rows"
 [ "$mode" = --check ] || exit 0
@@ -184,6 +219,38 @@ elif [ "$nleg" -gt "$wleg" ]; then
     ok=1
 elif [ "$nleg" -lt "$wleg" ]; then
     echo "meter: note: $nleg @legacy; files, below the ratchet's $wleg: lower it in $doc"
+fi
+# The refinement ratchet: every engine step function in scope carries
+# @refines or @unrefined, every @refines names a checker's REF and ABS,
+# the doc's refinement table lists the @refines functions, and their number
+# in scope may only grow ("Refinement ratchet: refines >= N ...").
+if [ -n "$rsteps" ]; then
+    rok=0
+    if grep -q '^unannotated ' "$T/rsum"; then
+        echo "meter: FAIL: engine step functions without @refines(REF, ABS) or @unrefined(\"reason\") ($doc, Refinement):" >&2
+        sed -n 's/^unannotated /  /p' "$T/rsum" >&2
+        rok=1
+    fi
+    if [ -s "$T/rbad" ]; then
+        echo "meter: FAIL: refinement:" >&2
+        cat "$T/rbad" >&2
+        rok=1
+    fi
+    rhave=$(sed -n 's/^refines \([0-9]*\) of .*/\1/p' "$T/rsum")
+    rwant=$(sed -n 's/^Refinement ratchet: refines >= \([0-9]*\) .*/\1/p' "$doc" | head -1)
+    if [ -n "$rwant" ] && [ "$rhave" -lt "$rwant" ]; then
+        echo "meter: FAIL: $rhave engine step functions carry @refines, below the refinement ratchet's $rwant ($doc)" >&2
+        rok=1
+    fi
+    awk '$1 == "R" { printf "| `%s` | `%s` | `%s` | `%s` |\n", $2, $3, $4, $5 }' "$T/refines" > "$T/rrows"
+    sed -n '/<!-- refines:begin -->/,/<!-- refines:end -->/p' "$doc" | grep '^| `' > "$T/doc_rrows" || :
+    if ! cmp -s "$T/rrows" "$T/doc_rrows"; then
+        echo "meter: FAIL: the @refines functions differ from $doc's refinement table (< source, > doc):" >&2
+        diff "$T/rrows" "$T/doc_rrows" >&2 || :
+        rok=1
+    fi
+    [ $rok = 0 ] && echo "meter: ok: refines $rhave >= ${rwant:-0} engine step functions, none unannotated, refinement table current"
+    [ $rok = 0 ] || ok=1
 fi
 [ $ok = 0 ] && echo "meter: ok: $nleg @legacy; files <= $wleg"
 [ $ok = 0 ] && echo "meter: ok: checked $((share / 10)).$((share % 10))% >= $((want / 10)).$((want % 10))%, deterministic $dhave >= ${dwant:-0} lines, trusted $tfn <= $twf functions, $tln <= $twl lines, intrinsics $nint <= $iwant, trusted table current"

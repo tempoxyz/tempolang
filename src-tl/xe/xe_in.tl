@@ -616,7 +616,7 @@ fn xin_role_f(s: u64) -> u64 {
 
 // Admission: the chain id and gas constants of its head env.
 @insns(104)
-fn xin_pub_facts() -> u64 {
+@unrefined("no refinement checker drives it yet") fn xin_pub_facts() -> u64 {
     if imp_env == 0 {
         return 0;
     }

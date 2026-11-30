@@ -695,7 +695,7 @@ fn d3e_r3_stream(off: u64, n: u64) -> u64 {
 // to r3. The block is registered by d3_block_ws once rooted, or L rejects
 // it (its root, or a transaction, was wrong) and undoes it with xc_undo
 // without registering it.
-fn xc_block(o: XsOwn, off: u64, n: u64) -> u64 {
+@unrefined("no refinement checker drives it yet") fn xc_block(o: XsOwn, off: u64, n: u64) -> u64 {
     d3e_owner_x(19);
     if n > xs_wcap {
         return d3e_bad(19);
@@ -759,7 +759,7 @@ fn d3e_of_range(off: u64) -> u64 {
 // group's old fields (its storage from the store and the path). A range whose DEL has no group of its account (xe
 // emits one beside every DEL, ACH zero when it stays absent) is refused with
 // nothing streamed: the fields before it are not in the write set.
-fn xc_undo(o: XsOwn, off: u64, n: u64) -> u64 {
+@unrefined("no refinement checker drives it yet") fn xc_undo(o: XsOwn, off: u64, n: u64) -> u64 {
     d3e_owner_x(20);
     if n > xs_wcap {
         return d3e_bad(20);
@@ -1079,7 +1079,7 @@ fn d3e_free(x: u64) -> u64 {
 // a free slot popped and one put, which refuses a digest already pending;
 // it ratchets down).
 @insns(725)
-@span(d32, 32, parent32, 32) fn d3_block_ws(d32: u64, parent32: u64, off: u64, n: u64) -> u64 {
+@unrefined("no refinement checker drives it yet") @span(d32, 32, parent32, 32) fn d3_block_ws(d32: u64, parent32: u64, off: u64, n: u64) -> u64 {
     d3e_owner_x(9);
     if n > xs_wcap || d3e_lok != 1 || d3e_ishead(d32) == 1 {
         return d3e_bad(9);

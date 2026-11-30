@@ -132,7 +132,7 @@ var xr3_n: [u64; 4];       // accounts (r3_acct), removals (r3_delacct), ranges 
 // Budget: the static bound today, its loops bounded at 2^28 records;
 // target (est.) about 40 an entry and one WSR a range (the cost model's
 // ~10 ns a write-set entry on L).
-@insns(4330400787295) @total fn xr3_part(p: R3Prod, a: u64, b: u64) -> u64 {
+@unrefined("no refinement checker drives it yet") @insns(4330400787295) @total fn xr3_part(p: R3Prod, a: u64, b: u64) -> u64 {
     if b < a || wsub(b, a) > xs_wcap || (xr3_on == 1 && a != xr3_pos) {
         xr3_n[3] = wadd(xr3_n[3], 1);
         return 1;
@@ -175,7 +175,7 @@ var xr3_n: [u64; 4];       // accounts (r3_acct), removals (r3_delacct), ranges 
 // xr3_pos when it lies inside the range, else all of it: a range after a
 // dropped one). The caller then closes the block (r3_close). 0, or 1 as
 // xr3_part.
-@total fn xr3_block(p: R3Prod, off: u64, n: u64) -> u64 {
+@unrefined("no refinement checker drives it yet") @total fn xr3_block(p: R3Prod, off: u64, n: u64) -> u64 {
     let end = wadd(off, n);
     let a = off;
     if xr3_on == 1 && xr3_pos >= off && xr3_pos <= end {
