@@ -4491,7 +4491,8 @@ journal, a restore at the model's restored view, a fresh vote already in
 the journal (journal before broadcast), a finalize after certify ok and a
 notarize after verify ok, a reported finalization finalized in node j's
 model knowledge (or an ancestor of one), an equivocation drop a real
-second vote, and every finalized digest of every node on one chain. From
+second vote, a second vote of another block dropped with the first kept
+(91: the model counts every block a vote names), and every finalized digest of every node on one chain. From
 every state (or every Nth by fingerprint, as a row says) a GST
 continuation (every message delivered in order, hooks ok, every
 certificate some honest node's votes make relayed, as certs.tl
@@ -4511,28 +4512,40 @@ sx_step), a crash puts every vote the node had received back in flight
 (over-approximating retransmissions, so the pruning loses nothing),
 round-robin leaders (SX_EL_RR, the model's), one epoch, no certificate
 bytes, and the byzantine node's votes carry their block's true parent
-view. The default run (tests/sx_mc.run, about 19 s of CPU on the 5-CPU
-Hand) is four byzantine rows at V = 1 (the base; one drop; one crash;
-hooks pending; GST from every state in the first, every 8th in the
-others): 243,226 states, K = 2, 12 of the 14 coverage rows refined (no
-equivocation drop and no jump past views at V = 1 without byzantine
-votes), all five SXM_* mutants rejected with a trace; it prints the meter
-line. The heavy run (tests/sx_mc.heavy) is V = 2 with a certificate, and
-V = 1 with two byzantine votes, with hooks pending and a certificate, with
-a crash and with a drop: 9,544,567 states (V = 2 with a certificate:
-6,087,249 states, 50.6 million transitions, depth 21; two byzantine votes
-1,610,923; hooks and a certificate 1,695,557; a crash 107,124; a drop
-43,714), K = 2, all 14 coverage rows refined, about 23 CPU minutes (12
-minutes on the shared Hand). Four honest voters are the expensive shape:
-at V = 1 without a crash they did not finish in 6.5 minutes on 5 workers,
-so neither suite has an honest row (mode 2 runs one), and crashes are
-checked with three honest voters beside the byzantine node 3. Nothing is
-proven for unbounded views or budgets, fingerprints are 64-bit (a
-collision would skip a state: about 2.5 in a million at 9.5 million
-states), and
-liveness is one GST schedule per state, not every post-GST schedule.
-tests/bugrev/sxmc_* put six compiling voter bugs back (docs/BUGS.md); each
-is rejected with its code.
+view. The default run (tests/sx_mc.run, 75 s on 12 workers, about 15 CPU
+minutes) is six byzantine rows: at V = 1 the base, one drop, one crash,
+hooks pending and two byzantine votes; and V = 2 with a certificate (GST
+from every state in the base, every 8th in the others): 7,941,398 states,
+K = 2, all 14 coverage rows refined (the two byzantine votes give the
+equivocation drops, the certificate at V = 2 the jumps past views; neither
+happens at V = 1 without them), all five SXM_* mutants rejected with a
+trace; it prints the meter line. The heavy run (tests/sx_mc.heavy, visited
+table 2^26) is V = 2 with a certificate and V = 1 with two byzantine votes
+with GST from every state, V = 1 with hooks pending and a certificate, with
+a crash and with a drop, and V = 2 with a drop: 11,220,777 states (V = 2 with a certificate: 6,087,249
+states, 50.6 million transitions, depth 21; two byzantine votes 1,610,923;
+hooks and a certificate 1,695,557; V = 2 with a drop 1,676,210; a crash
+107,124; a drop 43,714), K = 2, all 14 rows refined, 175 s on 12 workers
+(about 34 CPU minutes). The visited
+table holds 2^27 fingerprints (a run uses 2^tlog of them, argv's table
+log2), so searches can pass the old 11.7 million state cap. V = 2 with a
+crash and a certificate found a gap in the checker after about 17.4
+million states: a restart cleared model node j's knowledge of the views
+its older anchors' nullified runs cover, which sx_restore rebuilds from
+the journal's SX_ALTANC records, so the restarted voter's notarize of a
+view-3 block on genesis (view 1 nullified by the older anchor's run)
+looked forbidden (code 1); the restart now keeps that knowledge and each
+older anchor's block. That row then ran 11 minutes on 12 workers without
+finishing, and V = 2 with one byzantine vote and a certificate did not
+finish in 330 s, so neither suite has them. Four honest
+voters are the expensive shape: at V = 1 without a crash they did not
+finish in 6.5 minutes on 5 workers, so neither suite has an honest row
+(mode 2 runs one), and crashes are checked with three honest voters beside
+the byzantine node 3. Nothing is proven for unbounded views or budgets,
+fingerprints are 64-bit (a collision would skip a state: about 2 in a
+million at 8 million states), and liveness is one GST schedule per state,
+not every post-GST schedule. tests/bugrev/sxmc_* put nine compiling voter
+bugs back (docs/BUGS.md); each is rejected with its code.
 
 The node's hooks get it too: `src-tl/drivers/node_mc.tl` (tests/node_mc,
 `sh tests/node_mc/run.sh <tl0c>`) links node/voter.tl over the real import
@@ -4590,7 +4603,7 @@ scripts/meter.d/sxmc.sh runs the default suite in `scripts/meter.sh` and
 prints the coverage rows refined; the run must pass (no violation, every
 mutant caught, the lint clean).
 
-Consensus model ratchet: sxmc_transitions >= 12 of the voter's 14 transitions exercised and refined against proto/simplex.tl by sx_mc's default suite (scripts/meter.d/sxmc.sh; it only goes up).
+Consensus model ratchet: sxmc_transitions >= 14 of the voter's 14 transitions exercised and refined against proto/simplex.tl by sx_mc's default suite (scripts/meter.d/sxmc.sh; it only goes up).
 
 Node consensus ratchet: nodemc_properties >= 3 of node_mc's four node-level properties checked over the real node code (P1 #119, P2 #192, P3 the W3 restart; P4 #159 not yet: scripts/meter.d/nodemc.sh; it only goes up).
 

@@ -1,8 +1,9 @@
 #!/bin/sh
 # The Simplex voter model checker (src-tl/drivers/sx_mc.tl; docs/ARCHITECTURE.md,
 # Verification, sx_mc): its default suite (tests/sx_mc.run: n=4 with a
-# byzantine node, views <= 1, one drop, one crash, hooks pending, bounded GST
-# liveness) run over the real consensus/simplex.tl, refined per step against
+# byzantine node; views <= 1 with one drop, one crash, hooks pending and two
+# byzantine votes; views <= 2 with a certificate; bounded GST liveness) run
+# over the real consensus/simplex.tl, refined per step against
 # proto/simplex.tl. The meter is the number of the voter's transitions
 # (sx_mc's coverage table) the search exercised and refined; the run must
 # exit 0 (no safety, refinement, journal or liveness violation, every SXM_*
