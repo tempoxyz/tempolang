@@ -107,7 +107,16 @@ fn xn_lreads() -> u64 {
 // answer the record table's misses (node/state_disk3_hot.tl, held: d3h_st
 // 1): its ring slots and seen entries are read from memory there, so a
 // prefetch would only read their pages from the device.
+// The tables are built by a forked builder (d3h_st 3) and adopted only by
+// a poll on their owner: disk3's own miss path polls (d3h_answer1), but
+// over disk3 x3 prefetches the precompile's keys while the tables are not
+// held, so no miss reaches that path and, with xe's intake (TL_XE_SRC=1:
+// no split mempool process), nothing else polls them. Polled here (once
+// the builder has finished, not waiting).
 @span(a20, 20) fn xn_d3h_holds(a20: u64) -> u64 {
+    if d3h_st == 3 && d3h_me() == 1 {
+        d3h_poll(0);
+    }
     if d3h_st != 1 {
         return 0;
     }
