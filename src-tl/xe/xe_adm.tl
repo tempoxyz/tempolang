@@ -1016,7 +1016,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
 // mempool deduplicated it), no debit (pl_admit checked the balance), no
 // index, no columns, no footprint yet (xe_adm_fps), and onto the ready
 // queue. Its len raw bytes at raw. The ref, or XAD_NONE when the pool is
-// full or the bytes do not fit a slot (XAD_RAWC).
+// full or the bytes do not fit a slot (XAD_RAWC: xe_adm_putb then).
 @insns(712 + 27 * len)
 @span(r, XR_SZ, raw, len) fn xe_adm_put(r: u64, raw: u64, len: Len) -> u64 {
     if len == 0 || len > XAD_RAWC {
@@ -1033,6 +1033,37 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     xad_copyr(d, r);
     xad_copy(xad_raw(ref), raw, len, len);
     store64(d + XR_RAW, wadd(xad_rawb, XAD_RAWC * ref));
+    xr_set_idx(d, XR_NOIDX, XR_NOIDX);
+    xr_set_colf(d, XR_NOCOL, XR_NOCOL, nf);
+    xr_set_fp_slot(d, XR_FP_NONE);
+    xad_live[ref] = XAD_DKG;
+    xad_nlo[ref] = 0;
+    xad_nhi[ref] = 0;
+    xad_rdq[xad_rt & xad_qmk & XAD_PMK] = ref;
+    xad_rt = wadd(xad_rt, 1);
+    xad_n_put = wadd(xad_n_put, 1);
+    return ref;
+}
+
+// xe_adm_put for raw bytes over a slot (XAD_RAWC): they stay where r's
+// raw_ref says, which must be a cell of xe_src.tl's big store (XR_RAW_BIG +
+// the cell, the caller's: xe_in.tl xin_mfeed), kept in the pooled record;
+// nothing copied but the record. The ref, or XAD_NONE when the pool is full
+// or r names no cell.
+@insns(700)
+@span(r, XR_SZ) fn xe_adm_putb(r: u64) -> u64 {
+    if load64(r + XR_RAW) < XR_RAW_BIG {
+        return XAD_NONE;
+    }
+    let top = xad_nf;
+    if top == 0 || top > XAD_PMAX {
+        return XAD_NONE;
+    }
+    xad_nf = top - 1;
+    let ref = xad_fs[top - 1] & XAD_PMK;
+    let d = xad_rec(ref);
+    let nf = (xr_flags(r) & 4294967054) | XR_F_ADMIT;   // no hot bit, no hot kind (bits 4-7)
+    xad_copyr(d, r);
     xr_set_idx(d, XR_NOIDX, XR_NOIDX);
     xr_set_colf(d, XR_NOCOL, XR_NOCOL, nf);
     xr_set_fp_slot(d, XR_FP_NONE);
@@ -1160,6 +1191,15 @@ fn xe_adm_drop(ref: u64) -> u64 {
     xad_lt = wadd(xad_lt, 1);
     xad_n_rq = wadd(xad_n_rq, 1);
     return 0;
+}
+
+// 1 while slot ref is pooled (admitted or put, not freed yet).
+@insns(20)
+@total fn xe_adm_live(ref: u64) -> u64 {
+    if ref >= xad_pn || ref >= XAD_PMAX || xad_live[ref] == 0 {
+        return 0;
+    }
+    return 1;
 }
 
 // The pooled record and raw bytes of slot ref (the kernel, the sealer).

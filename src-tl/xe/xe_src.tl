@@ -19,7 +19,8 @@
 //   xe_src_fin(refs, n)      the refs of a finalized block freed: O(n),
 //                            nothing hashed or decoded
 //   xe_src_rec(ref)          its record (XR_SZ bytes)
-//   xe_src_raw(ref, n)       its raw bytes (n <= XSV_RAWC)
+//   xe_src_raw(ref, n)       its raw bytes (n <= its raw_len; over the source's
+//                            cell, in the big store's cell its raw_ref names)
 // A ref is FREE, READY (in the queue) or OUT (popped: in a block being
 // built, or in a sealed block waiting for its finalization).
 //
@@ -33,8 +34,10 @@
 // queued. The entry stays in the mempool, which the finalization of the
 // block that includes it empties by the hashes the seal kept (xe_pipe.tl
 // xe_seal_keep); a dropped one leaves it too. A transaction over XSV_RAWC
-// bytes is left to the mempool (xsv_n_big): the v0 cells hold the transfer
-// shape.
+// bytes (the v0 cells hold the transfer shape) keeps its bytes in a cell
+// of the big store below; only one the store cannot hold (none: it takes
+// what the mempool takes, MP_MAXTX) is left to the mempool, counted
+// (xsv_n_big: never proposed, an alert on the XP line).
 
 @deterministic;
 
@@ -70,9 +73,292 @@ var xsv_qt: u64;
 var xsv_n_in: u64;                   // refs queued by the feed
 var xsv_n_fin: u64;                  // freed by finalization
 var xsv_n_drop: u64;                 // dropped (failed XSV_TRIES blocks)
-var xsv_n_big: u64;                  // v0: left to the mempool (over XSV_RAWC bytes)
+var xsv_n_big: u64;                  // v0: left to the mempool, never proposed (empty, or over XBG_MAX bytes)
 var xsv_n_full: u64;                 // v0: feeds that stopped with no free ref
 var xsv_n_snd: u64;                  // v0: senders the feed found
+
+// ---- raw bytes over a cell: the big store (prefix xbg_) ----
+// A transaction whose raw bytes do not fit its source's cell (the v0
+// feed's XSV_RAWC, admission's XAD_RAWC: room for the hot shape) keeps
+// them in a cell of this store, up to XBG_MAX bytes (the mempool's
+// MP_MAXTX, the most it takes): contract deployments, big calldata, 0x76
+// transactions with P256 or WebAuthn signatures. Cells come in three
+// classes (2 KiB, 16 KiB, 128 KiB), a bytes count taking the smallest with
+// a free cell that holds it, all in one shared mapping made and
+// prefaulted once (xbg_init: xe_in.tl xin_init before the workers fork,
+// or the v0 feed's xsv_init), so storing one maps and faults nothing. Its
+// record's raw_ref (XR_RAW) is XR_RAW_BIG + the cell's index, which
+// xe_src_raw follows. A cell is taken for a record (xbg_take, then
+// xbg_own with its ref) and comes back once that ref no longer holds it
+// (xbg_reclaim: the ref not pooled, or pooled again with another
+// transaction), which runs only when a class has no free cell: nothing on
+// the pipeline's per-transaction path reads the store but xe_src_raw for
+// a record that names a cell. A feed that finds no free cell stops there
+// and takes the same transaction at its next pass (xbg_n_full).
+const XBG_MAX = 131072;              // MP_MAXTX
+const XBG_C1 = 2048;                 // class 1: XBG_N1 cells of 2 KiB at 0
+const XBG_N1 = 4096;
+const XBG_C2 = 16384;                // class 2: XBG_N2 of 16 KiB at XBG_O2
+const XBG_N2 = 512;
+const XBG_O2 = 8388608;
+const XBG_C3 = 131072;               // class 3: XBG_N3 of 128 KiB at XBG_O3
+const XBG_N3 = 64;
+const XBG_O3 = 16777216;
+const XBG_N12 = 4608;                // XBG_N1 + XBG_N2
+const XBG_N = 4672;                  // cells
+const XBG_B = 25165824;              // bytes: XBG_O3 + XBG_N3 * XBG_C3
+const XBG_NONE = 18446744073709551615;
+
+var xbg_once: u64;                   // 1 once xbg_init ran
+var xbg_base: u64;                   // the mapping (0: not made yet)
+var xbg_f1: [u64; 4096];             // free cells, a stack per class
+var xbg_f2: [u64; 512];
+var xbg_f3: [u64; 64];
+var xbg_n1: u64;
+var xbg_n2: u64;
+var xbg_n3: u64;
+var xbg_tk: [u64; 4672];             // per cell: 1 taken
+var xbg_or: [u64; 4672];             // per cell: its record's ref + 1 (0: none yet)
+var xbg_live: u64;                   // cells taken
+var xbg_n_put: u64;                  // raws stored, cells taken back, feeds stopped for want of a cell
+var xbg_n_back: u64;
+var xbg_n_full: u64;
+
+// Once, before anything forks from this process: the mapping (shared:
+// TL_XE=4's sealer process, forked later, reads it too; every page
+// prefaulted) and the free cells.
+@once fn xbg_init() -> u64 {
+    if xbg_once == 1 {
+        return 0;
+    }
+    xbg_once = 1;
+    if xbg_base != 0 {
+        return 0;                    // xsv_init made it
+    }
+    xbg_base = xo_map(XBG_B, XO_POP);
+    return xbg_fill();
+}
+
+// The free cells, once the mapping is made (xbg_init, xsv_init).
+fn xbg_fill() -> u64 {
+    let i = 0;
+    while i < XBG_N1 fuel 4096 {
+        xbg_f1[i] = XBG_N1 - 1 - i;
+        i = i + 1;
+    }
+    i = 0;
+    while i < XBG_N2 fuel 512 {
+        xbg_f2[i] = XBG_N12 - 1 - i;
+        i = i + 1;
+    }
+    i = 0;
+    while i < XBG_N3 fuel 64 {
+        xbg_f3[i] = XBG_N - 1 - i;
+        i = i + 1;
+    }
+    xbg_n1 = XBG_N1;
+    xbg_n2 = XBG_N2;
+    xbg_n3 = XBG_N3;
+    return 0;
+}
+
+// Cell c's bytes.
+@total fn xbg_cap(c: u64) -> u64 {
+    if c < XBG_N1 {
+        return XBG_C1;
+    }
+    if c < XBG_N12 {
+        return XBG_C2;
+    }
+    if c < XBG_N {
+        return XBG_C3;
+    }
+    return 0;
+}
+
+// Taken cell c's first n bytes (halts unless c is taken and holds n).
+@span(return, n) fn xbg_at(c: u64, n: u64) -> u64 {
+    if xbg_base == 0 || c >= XBG_N || n > xbg_cap(c) || xbg_tk[c] != 1 {
+        exit(70);
+    }
+    if c < XBG_N1 {
+        return xbg_base + c * XBG_C1;
+    }
+    if c < XBG_N12 {
+        return xbg_base + XBG_O2 + (c - XBG_N1) * XBG_C2;
+    }
+    return xbg_base + XBG_O3 + (c - XBG_N12) * XBG_C3;
+}
+
+fn xbg_got(c: u64) -> u64 {
+    if c >= XBG_N || xbg_tk[c] != 0 {
+        return XBG_NONE;
+    }
+    xbg_tk[c] = 1;
+    xbg_or[c] = 0;
+    xbg_live = wadd(xbg_live, 1);
+    return c;
+}
+
+// A free cell of the smallest class that holds n bytes and has one, taken,
+// or XBG_NONE.
+fn xbg_take1(n: u64) -> u64 {
+    if n == 0 || n > XBG_MAX {
+        return XBG_NONE;
+    }
+    if n <= XBG_C1 {
+        let k1 = xbg_n1;
+        if k1 > 0 && k1 <= XBG_N1 {
+            xbg_n1 = k1 - 1;
+            return xbg_got(xbg_f1[k1 - 1]);
+        }
+    }
+    if n <= XBG_C2 {
+        let k2 = xbg_n2;
+        if k2 > 0 && k2 <= XBG_N2 {
+            xbg_n2 = k2 - 1;
+            return xbg_got(xbg_f2[k2 - 1]);
+        }
+    }
+    let k3 = xbg_n3;
+    if k3 > 0 && k3 <= XBG_N3 {
+        xbg_n3 = k3 - 1;
+        return xbg_got(xbg_f3[k3 - 1]);
+    }
+    return XBG_NONE;
+}
+
+// Cell c back to its class (0 when it was not taken).
+fn xbg_free(c: u64) -> u64 {
+    if c >= XBG_N || xbg_tk[c] != 1 {
+        return 0;
+    }
+    xbg_tk[c] = 0;
+    xbg_or[c] = 0;
+    xbg_live = wsub(xbg_live, 1);
+    if c < XBG_N1 {
+        let k1 = xbg_n1;
+        if k1 < XBG_N1 {
+            xbg_f1[k1] = c;
+            xbg_n1 = k1 + 1;
+        }
+    } else if c < XBG_N12 {
+        let k2 = xbg_n2;
+        if k2 < XBG_N2 {
+            xbg_f2[k2] = c;
+            xbg_n2 = k2 + 1;
+        }
+    } else {
+        let k3 = xbg_n3;
+        if k3 < XBG_N3 {
+            xbg_f3[k3] = c;
+            xbg_n3 = k3 + 1;
+        }
+    }
+    return 1;
+}
+
+// Taken cell c is ref r's record's from now on (its raw_ref names it).
+fn xbg_own(c: u64, r: u64) -> u64 {
+    if c < XBG_N && xbg_tk[c] == 1 {
+        xbg_or[c] = wadd(r, 1);
+        xbg_n_put = wadd(xbg_n_put, 1);
+    }
+    return 0;
+}
+
+// 1 while ref r holds cell c: pooled (admission's slot live, or a v0 ref
+// not free) with c in its record's raw_ref.
+fn xbg_holds(r: u64, c: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            if xe_adm_live(r) == 0 {
+                return 0;
+            }
+            if load64(xe_src_rec(r) + XR_RAW) == wadd(XR_RAW_BIG, c) {
+                return 1;
+            }
+            return 0;
+        }
+    }
+    if r >= XSV_N || xsv_st[r] == XsvSt.Free || xsv_slab == 0 {
+        return 0;
+    }
+    if load64(xe_src_rec(r) + XR_RAW) == wadd(XR_RAW_BIG, c) {
+        return 1;
+    }
+    return 0;
+}
+
+// The owned cells whose refs no longer hold them, back to their classes:
+// the number.
+fn xbg_reclaim() -> u64 {
+    let k = 0;
+    let c = 0;
+    while c < XBG_N fuel 4672 {
+        let o = xbg_or[c];
+        if xbg_tk[c] == 1 && o != 0 {
+            if xbg_holds(o - 1, c) == 0 {
+                k = wadd(k, xbg_free(c));
+            }
+        }
+        c = c + 1;
+    }
+    xbg_n_back = wadd(xbg_n_back, k);
+    return k;
+}
+
+// A cell for n raw bytes (1 .. XBG_MAX), taken, after taking back the cells
+// no ref holds when no class that holds n has a free one: its index, or
+// XBG_NONE (counted; also before the store is made: xe_in.tl xin_init or
+// xsv_init make it).
+fn xbg_take(n: u64) -> u64 {
+    let c = xbg_take1(n);
+    if c == XBG_NONE && n > 0 && n <= XBG_MAX {
+        xbg_reclaim();
+        c = xbg_take1(n);
+        if c == XBG_NONE {
+            xbg_n_full = wadd(xbg_n_full, 1);
+        }
+    }
+    return c;
+}
+
+// Ref r's first n raw bytes in the big store (its record's raw_ref names
+// the cell; n at most its raw_len, and at most the cell's size).
+@span(return, n) fn xsv_big(r: u64, n: u64) -> u64 {
+    return xsv_bigx(xe_src_rec(r), n);
+}
+
+// The same from the record x itself.
+@span(x, XR_SZ, return, n) fn xsv_bigx(x: u64, n: u64) -> u64 {
+    // a raw_ref under XR_RAW_BIG wraps to no cell, and n past the cell's
+    // size: xbg_at halts on both
+    return xbg_at(wsub(load64(x + XR_RAW), XR_RAW_BIG), n);
+}
+
+// The big store's counters (k: 0 raws stored, 1 cells taken now, 2 cells
+// taken back, 3 feeds stopped for want of a cell) and 4: transactions never
+// proposed (left in the mempool: the v0 feed's and admission's general
+// tier's, xe_in.tl xin_n_big).
+@total fn xe_src_big(k: u64) -> u64 {
+    if k == 0 {
+        return xbg_n_put;
+    }
+    if k == 1 {
+        return xbg_live;
+    }
+    if k == 2 {
+        return xbg_n_back;
+    }
+    if k == 3 {
+        return xbg_n_full;
+    }
+    if XSV_ADM == 1 {
+        return wadd(xsv_n_big, xin_unprop());
+    }
+    return xsv_n_big;
+}
 
 @once fn xsv_init() -> u64 {
     if xsv_ready_once == 1 {
@@ -89,6 +375,11 @@ var xsv_n_snd: u64;                  // v0: senders the feed found
         xsv_rawa = nd_mmap(XSV_RAWB);
     }
     nd_pool_note(xsv_rawa, XSV_RAWB, ND_P_XSV_RAWA);
+    // the big store (made already with xe's intake: xe_in.tl xin_init)
+    if xbg_once == 0 && xbg_base == 0 {
+        xbg_base = xo_map(XBG_B, XO_POP);
+        xbg_fill();
+    }
     let i = 0;
     while i < XSV_N fuel XSV_N {
         xsv_free[i] = XSV_N - 1 - i;
@@ -129,17 +420,51 @@ var xsv_n_snd: u64;                  // v0: senders the feed found
 @span(return, n) fn xe_src_raw(r: u64, n: u64) -> u64 {
     if XSV_ADM == 1 {
         if xin_src_on() == 1 {
-            // admission's raw cells (xe_adm.tl xad_raw)
+            // admission's raw cells (xe_adm.tl xad_raw's layout); over a
+            // cell, the big store's (xe_in.tl xin_mfeed)
             if n > XAD_RAWC {
-                exit(70);
+                return xsv_big(r, n);
             }
-            return mem_sl(xe_adm_raw(r), XAD_RAWC, 0, n);
+            return xe_src_rawc(r, n);
+        }
+    }
+    if n > XSV_RAWC {
+        return xsv_big(r, n);
+    }
+    return xe_src_rawc(r, n);
+}
+
+// Ref r's raw cell, its first n bytes, n at most a cell (XSV_RAWC,
+// XAD_RAWC): halts on more (xe_pipe.tl xpp_item's budget; a big raw is
+// xe_src_raw's or xe_src_rawx's).
+@span(return, n) fn xe_src_rawc(r: u64, n: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            return mem_sl(xe_adm_raw(r), XAD_RAWC, 0, n);   // halts past a slot (mem_sl)
         }
     }
     if xsv_rawa == 0 || r >= XSV_N || n > XSV_RAWC {
         exit(70);
     }
     return xsv_rawa + r * XSV_RAWC;
+}
+
+// Ref r's raw cell, its first n bytes, as xe_src_raw, with r's record x
+// (xe_src_rec(r)) at hand: a big raw's cell from x's raw_ref, the record
+// not looked up again (xe_pipe.tl xpp_item_len's budget).
+@span(x, XR_SZ, return, n) fn xe_src_rawx(r: u64, x: u64, n: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            if n > XAD_RAWC {
+                return xsv_bigx(x, n);
+            }
+            return xe_src_rawc(r, n);
+        }
+    }
+    if n > XSV_RAWC {
+        return xsv_bigx(x, n);
+    }
+    return xe_src_rawc(r, n);
 }
 
 // Refs in the ready queue.
@@ -431,15 +756,24 @@ var xsv_v0_w: [u8; 32];
 }
 
 // Mempool slot s (ring position q) into a new ref: 1 queued, 0 not taken
-// (over XSV_RAWC bytes), 2 no free ref.
+// (empty or over XBG_MAX bytes: counted, never proposed), 2 no free ref
+// (or, over XSV_RAWC bytes, no free cell of the big store).
 fn xsv_v0_take(q: u64, s: u64) -> u64 {
     let n = mp_len[s & (MP_N - 1)];
-    if n == 0 || n > XSV_RAWC {
+    if n == 0 || n > XBG_MAX {
         xsv_n_big = wadd(xsv_n_big, 1);
         return 0;
     }
+    let c = XBG_NONE;
+    if n > XSV_RAWC {
+        c = xbg_take(n);
+        if c == XBG_NONE {
+            return 2;
+        }
+    }
     let r = xsv_alloc();
     if r == XSV_NONE {
+        xbg_free(c);
         return 2;
     }
     let x = xe_src_rec(r);
@@ -448,14 +782,19 @@ fn xsv_v0_take(q: u64, s: u64) -> u64 {
         store64(x + i * 8, 0);
         i = i + 1;
     }
+    xr_set_len(x, n, 0);
+    if c == XBG_NONE {
+        store64(x + XR_RAW, (r & (XSV_N - 1)) * XSV_RAWC);
+    } else {
+        store64(x + XR_RAW, wadd(XR_RAW_BIG, c));
+        xbg_own(c, r);
+    }
     let raw = xe_src_raw(r, n);
     mem_copy(raw, mp_raw_of(s, n), n);
     let h = mp_hash_of(s);
     mem_copy(x + XR_HASH, h, 32);
-    xr_set_len(x, n, 0);
     store64(x + XR_GAS, xsv_v0_gas(raw, n));
     store64(x + XR_POS, q);
-    store64(x + XR_RAW, (r & (XSV_N - 1)) * XSV_RAWC);
     let f = 0;
     if xsv_v0_sender(h, x, s & (MP_N - 1)) == 1 {
         f = XR_F_SENDER;

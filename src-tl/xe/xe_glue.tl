@@ -53,6 +53,8 @@ var xgg_k14: [u8; 8] = "ready";
 var xgg_k15: [u8; 8] = "live";
 var xgg_k16: [u8; 8] = "slow";
 var xgg_k17: [u8; 8] = "old";
+var xgg_k25: [u8; 8] = "bigraw";
+var xgg_k26: [u8; 8] = "unprop";
 var xg_n_old: u64;
 
 
@@ -221,6 +223,15 @@ var xgg_khx: [u8; 8] = "hxhit";
         vg_kv(bufaddr(xgg_k18), 8, xgg_n_full);
     }
     vg_kv(bufaddr(xgg_k23), 8, xpp_l_stop);
+    // transactions over their source's cell (xe_src.tl's big store): the
+    // raws stored so far, and any never proposable (an alert: 0 unless
+    // something is wrong), only once there are some
+    let bg = xe_src_big(0);
+    let up = xe_src_big(4);
+    if bg != 0 || up != 0 {
+        vg_kv(bufaddr(xgg_k25), 8, bg);
+        vg_kv(bufaddr(xgg_k26), 8, up);
+    }
     if xpp_multi == 2 {
         vg_kv(bufaddr(xgg_k19), 8, xpp_l_gone);
         vg_kv(bufaddr(xgg_k20), 8, xpp_l_held);

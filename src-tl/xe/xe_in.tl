@@ -181,7 +181,7 @@ var xin_n_in: u64;             // records drained, admitted, refs published to t
 var xin_n_adm: u64;
 var xin_n_rdy: u64;
 var xin_n_fin: u64;
-var xin_n_mp: u64;             // general records from the mempool, over XAD_RAWC bytes, footprints kept
+var xin_n_mp: u64;             // general records from the mempool, never proposable (empty or over XBG_MAX bytes: an alert), footprints kept
 var xin_n_big: u64;
 var xin_n_fp: u64;
 var xin_mq: u64;               // the mempool ring position fed up to (xin_mfeed)
@@ -378,6 +378,7 @@ fn xin_init(k: u64) -> u64 {
     xin_full = pn - XIN_N;
     xin_qn = xad_p2m(pn) + 1;
     xs_open(XFP_KCAP, XFP_WCAP);
+    xbg_init();                    // the general tier's raw bytes over a slot (xe_src.tl's big store), before any fork
     xin_ctl = nd_mmap_shared(4096);
     // nobody sleeps on these two (each side polls them in its loop): no
     // fence in their publish or release, so the leader's calls stay
@@ -1290,7 +1291,12 @@ fn xin_drain() -> u64 {
     let now = imp_now_ms();
     if now >= xin_said {
         xin_said = wadd(now, 1000);
-        xin_stats();
+        if xin_role == 1 {
+            xin_stats();
+            xin_bigline();         // the line's end: the big store's fields
+            na_eput(10);
+            na_eflush();
+        }
     }
     return total;
 }
@@ -1696,9 +1702,13 @@ fn xin_fps(k: u64) -> u64 {
 // entry pooled as a general record (xe_adm_put: pl_admit checked it), from
 // a cursor over the mempool's ring positions, as xe_src.tl's v0 feed reads
 // them: its hash (mp_add's), its sender when the node has it already
-// (xsv_v0_sender), its gas limit (one RLP walk), its bytes. Up to 255 a
-// pass; a transaction over XAD_RAWC bytes is left to the mempool (counted:
-// not proposed), and a full pool leaves the rest for a later pass. The
+// (xsv_v0_sender), its gas limit (one RLP walk), its bytes (over a slot,
+// XAD_RAWC, in a cell of xe_src.tl's big store its record names: a deploy,
+// big calldata, a P256 or WebAuthn signature). Up to 255 a pass; a full
+// pool, or no free cell for bytes over a slot, leaves the rest for a later
+// pass. Only an entry the big store cannot hold (empty or over XBG_MAX, the
+// mempool's own cap: none) is left to the mempool, counted (xin_n_big: the
+// stats line's big, an alert; never proposed). The
 // entry stays in the mempool, which the finalization of the block that
 // includes it empties by the hashes the seal kept (xe_pipe.tl
 // xe_seal_keep); a dropped one is taken out of it (xe_src_adm.tl
@@ -1720,16 +1730,27 @@ fn xin_mfeed() -> u64 {
         }
         if mp_st[s] != MpState.Free {
             let n = mp_len[s & (MP_N - 1)];
-            if n == 0 || n > XAD_RAWC {
+            if n == 0 || n > XBG_MAX {
                 xin_n_big = wadd(xin_n_big, 1);
             } else {
+                let raw = mp_raw_of(s, n);
+                let bc = XBG_NONE;
+                if n > XAD_RAWC {
+                    bc = xbg_take(n);
+                    if bc == XBG_NONE {
+                        break;               // no free cell: from q next pass
+                    }
+                    mem_copy(xbg_at(bc, n), raw, n);
+                }
                 let x = bufaddr(xin_mrec);
                 let i = 0;
                 while i < 32 fuel 32 {
                     store64(x + i * 8, 0);
                     i = i + 1;
                 }
-                let raw = mp_raw_of(s, n);
+                if bc != XBG_NONE {
+                    store64(x + XR_RAW, wadd(XR_RAW_BIG, bc));
+                }
                 let h = mp_hash_of(s);
                 mem_copy(x + XR_HASH, h, 32);
                 xr_set_len(x, n, 0);
@@ -1741,10 +1762,17 @@ fn xin_mfeed() -> u64 {
                 }
                 xr_set_colf(x, XR_NOCOL, XR_NOCOL, fl);
                 xr_set_idx(x, XR_NOIDX, XR_NOIDX);
-                let ref = xe_adm_put(x, raw, n);
+                let ref = XAD_NONE;
+                if bc == XBG_NONE {
+                    ref = xe_adm_put(x, raw, n);
+                } else {
+                    ref = xe_adm_putb(x);
+                }
                 if ref == XAD_NONE {
+                    xbg_free(bc);
                     break;                   // the pool is full: from q next pass
                 }
+                xbg_own(bc, ref);
                 xsa_note(ref, q);
                 xe_st32(mem_sl(bufaddr(xin_fb), 1024, k * 4, 4), ref);
                 k = k + 1;
@@ -1756,6 +1784,28 @@ fn xin_mfeed() -> u64 {
     xin_mq = q;
     xin_fps(k);
     return k;
+}
+
+// Transactions the general tier never proposes (empty, or over the big
+// store's XBG_MAX: xin_mfeed): 0 unless something is wrong.
+@insns(10)
+@total fn xin_unprop() -> u64 {
+    return xin_n_big;
+}
+
+// The stats line's big store fields (xe_src.tl): " bigraw <raws stored>/<cells
+// taken now>/<taken back>/<passes stopped for want of a cell>".
+var xin_m_bg: [u8; 8] = " bigraw ";
+fn xin_bigline() -> u64 {
+    na_eputs(bufaddr(xin_m_bg), 8);
+    na_enum(xe_src_big(0));
+    na_eput(47);
+    na_enum(xe_src_big(1));
+    na_eput(47);
+    na_enum(xe_src_big(2));
+    na_eput(47);
+    na_enum(xe_src_big(3));
+    return 0;
 }
 
 // Admission's stats line, once a second: records drained / admitted /
@@ -1819,8 +1869,6 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
     na_enum(xin_n_big);
     na_eput(47);
     na_enum(xin_n_fp);
-    na_eput(10);
-    na_eflush();
     return 0;
 }
 
@@ -1888,6 +1936,7 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
     na_enum(xin_n_big);
     na_eput(47);
     na_enum(wadd(xin_n_fp, xin_sv(ap, 5, 0)));
+    xin_bigline();
     if ap == 1 {
         // admission's process: cpu + 1, passes a ring waited behind a record
         // whose sender's balance is not published (the parked table full),
