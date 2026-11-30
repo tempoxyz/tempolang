@@ -6,6 +6,8 @@ tempolang against Rust tempo (reth v1.19.0, `Tempo Version: 1.19.0`) on bloated
 state: the same dump imported by both, then node startup and sustained txgen
 load on one lone validator each.
 
+**Nov 29 2026, 1812e072:** r3 (the state-root workers xe, the in-memory node and disk3 share) computed wrong state roots on long runs: a leaf's 8-bit block tag aliased every 256 blocks, so long-lived r3 workers missed dirty leaves. Every result below measured on a binary older than 1812e072 does not count, verified or not, until rerun on 1812e072 or later. That covers M2f (630a535a), X1 (f049e15b), X-M3a (be06ba86), the networked N3 matrix (d31c6a21) and everything before them.
+
 ## xe over disk3 at its defaults (TL_XE_SRC=0 TL_V3_PF=4), main 68ca7088: 10 and 75 GiB, cold-heavy, TL_RPCW=6, the chain's import (2026-11-30)
 
 One m4-metal-large (EPYC 9254, clock gate passed: 8 busy cores at 4,060 MHz), stage100 load, CPUS=0-7, MEM_CAP=24G,
