@@ -1280,6 +1280,14 @@ var sfh_pc: u64;               // store/state.tl st_ahead's chunk of the ring (T
     return c;
 }
 
+// The history ring mapped at startup (node/val_glue.tl node_start, once
+// nd_sfh_mb is read and before any fork), not on the block path: an
+// untouched reservation (node/state_disk3_stub.tl has the no-op).
+@init @total fn sf_hist_warm() -> u64 {
+    sfh_init();
+    return 0;
+}
+
 @total @once fn sfh_init() -> u64 {
     if sfh_pool == 0 {
         sfh_pool = nd_mmap(SFH_POOL);
