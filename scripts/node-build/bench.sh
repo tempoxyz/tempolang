@@ -34,9 +34,9 @@
 #      by BLOCKHASH and another quarter to one reading it from the EIP-2935
 #      history contract, 2 at depths 0 to 259 instead; default 0), VPAR
 #      (CHECK: the importing validator's TL_PAR, default PAR), VR3
-#      (CHECK: the importing validator's TL_FULL_R3: default 0, its
-#      mpt_mem roots, when the builder roots with r3, else 1; a check
-#      with the builder's own engine is refused unless CHECK_SELF=1),
+#      (CHECK: the importing validator's TL_FULL_R3: always 0, its
+#      mpt_mem roots, built without r3 (FULL_R3=0), whatever the builder
+#      roots with; 1, a checker on r3, is refused unless CHECK_SELF=1),
 #      FULL_R3 (1: the builder linked with r3's roots, store/state_r3.tl,
 #      and run with TL_FULL_R3=1: r3 is off by default), PREWARM
 #      (CHECK: 1 fills the validator's mempool with the transactions first,
@@ -72,13 +72,14 @@ MIX=${MIX:-1}; set -- $MIX 0 0 0 0 0 0; MIX6="$1 $2 $3 $4 $5 $6"; VALID=${VALID:
 ZMIX=${ZMIX:-}
 # the builder's root engine: r3 only linked (FULL_R3=1) and on
 # (TL_FULL_R3=1, which r3 needs: it is off by default). CHECK's validator
-# roots with the other engine (mpt_mem for an r3 builder): a bug in an
-# engine both used would root both chains the same wrong way and pass
-# (docs/BUGS.md, the harness rows).
+# never roots with r3: it is built without it (FULL_R3=0) and runs its
+# mpt_mem roots, so no r3 bug can root the builder's chain and the check
+# the same wrong way (docs/BUGS.md, the harness rows); a checker on r3
+# (VR3=1) is a self-check, refused unless CHECK_SELF=1.
 BR3=0; [ "${FULL_R3:-0}" = 1 ] && BR3=1
-VR3=${VR3:-$((1 - BR3))}
-if [ "$CHECK" = 1 ] && [ "$VR3" = "$BR3" ] && [ "${CHECK_SELF:-0}" != 1 ]; then
-  echo "bench: CHECK refused: the importing validator would root with the builder's own engine (TL_FULL_R3=$VR3 both); leave VR3 unset, or CHECK_SELF=1 for a self-check" >&2; exit 1
+VR3=${VR3:-0}
+if [ "$CHECK" = 1 ] && [ "$VR3" != 0 ] && [ "${CHECK_SELF:-0}" != 1 ]; then
+  echo "bench: CHECK refused: the importing validator would root with r3 (VR3=$VR3); leave VR3 unset, or CHECK_SELF=1 for a self-check" >&2; exit 1
 fi
 mkdir -p "$W"
 SRC=$(cat src-tl/drivers/node_build*.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl src-tl/xe/*.tl src-tl/xe/xe.files | sha256sum | cut -c1-12)
@@ -103,7 +104,10 @@ NBS=${STATE_FILES:-full}; [ "${XE:-0}" != 0 ] && NB=$NB-xe && NBS=xe
 # binary of its own
 [ "${FULL_R3:-0}" = 1 ] && NB=$NB-r3
 [ -x "$NB" ] || STATE_FILES=$NBS sh scripts/node-build/build.sh "$TLC" "$NB" > /dev/null
-if [ "$CHECK" = 1 ] && [ ! -x "$B/val" ]; then env -u PIPE_PROPOSE -u STATE_FILES -u XE_PIPE sh scripts/node-devnet/build-validator.sh "${TL0C:-seed/tlc}" "$B/val" > /dev/null; fi
+# CHECK's validator: built without r3 (FULL_R3=0: the seam's stub) unless
+# a self-check asks for it (VR3=1)
+VB=$B/val-mm; VF=0; [ "$VR3" = 1 ] && VB=$B/val && VF=1
+if [ "$CHECK" = 1 ] && [ ! -x "$VB" ]; then env -u PIPE_PROPOSE -u STATE_FILES -u XE_PIPE FULL_R3=$VF sh scripts/node-devnet/build-validator.sh "${TL0C:-seed/tlc}" "$VB" > /dev/null; fi
 case $GENESIS in *.gz) gzip -dc "$GENESIS" > "$W/genesis.json" ;; *) cp "$GENESIS" "$W/genesis.json" ;; esac
 # BH: two contracts in the genesis that read block hashes, each storing the
 # hash it read in its slot 0 and logging it, at depth slot2 + amount % slot1
@@ -196,13 +200,15 @@ if [ "$CHECK" = 1 ]; then
   [ "$VP" -gt 0 ] && VTS="env TL_PAR=$VP $VTS"
   VTS="env TL_FULL_R3=$VR3 $VTS"
   for t in 1 2 3; do
-    env -u TL_XE $VTS "$B/val" $PORT $NK - "$W/genesis.json" 0 < "$W/chain" > "$W/check" 2> "$W/check.err" || :
+    env -u TL_XE $VTS "$VB" $PORT $NK - "$W/genesis.json" 0 < "$W/chain" > "$W/check" 2> "$W/check.err" || :
     grep -q 'sx_validator: fail 8$' "$W/check.err" || break
     PORT=$((PORT + 7))
   done
   ok=0; grep -q "^node: caught up to $N $H\$" "$W/check" && ok=1
+  # the checker must not have rooted with r3 (VR3=0 runs without it)
+  [ "$VR3" = 1 ] || ! grep -q '^state_full: r3 roots' "$W/check" "$W/check.err" || { echo "bench: CHECK: the checker rooted with r3" >&2; ok=0; }
   [ $ok = 1 ] || grep '^node:' "$W/check" | tail -3 >&2
-  echo "RESULT check all_ok=$ok blocks=$N builder_r3=$BR3 checker_r3=$VR3$([ "$VR3" = "$BR3" ] && echo " self=1")"
+  echo "RESULT check all_ok=$ok blocks=$N builder_r3=$BR3 checker_r3=$VR3$([ "$VR3" = 1 ] && echo " self=1")"
   # verify: each imported block's execution (the validator's "node: vx"
   # lines) for the blocks of at least 1000 transactions; ms_15k is a
   # block's time scaled to 15,000 transactions (median, min, max)

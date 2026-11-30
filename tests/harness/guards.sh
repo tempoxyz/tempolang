@@ -82,7 +82,7 @@ if want self_verify; then
 fi
 if want bench_self; then
   if CHECK=1 FULL_R3=1 VR3=1 W=$T/bw sh scripts/node-build/bench.sh > "$T/bs" 2>&1; then bad bench_self "CHECK ran a checker with the builder's own r3"
-  elif grep -q "CHECK refused: the importing validator would root with the builder's own engine" "$T/bs"; then pass "bench_self (CHECK with the builder's engine)"
+  elif grep -q "CHECK refused: the importing validator would root with r3" "$T/bs"; then pass "bench_self (CHECK with a checker on r3)"
   else bad bench_self "refused for another reason: $(head -c 200 "$T/bs")"; fi
 fi
 if want doc_cut; then
