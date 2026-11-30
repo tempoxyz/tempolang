@@ -1108,7 +1108,69 @@ var vg_m_vqg: [u8; 8] = " vsw=";
 }
 var vg_m_vqf: [u8; 8] = " rw=";
 var vg_m_vqh: [u8; 8] = " dl_us=";
-fn vg_vx_snap() -> u64 {
+// The vx line's flt=: this process's minor page faults (field 10 of
+// /proc/self/stat, the count getrusage's ru_minflt gives) in node_verify of
+// the block, then since the previous vx line (the arrivals, settles, builds
+// and commits between them). A block path that allocates, maps or first
+// touches memory, or writes pages a fork left copy-on-write, shows here.
+var vg_flp: [u8; 4096] = "/proc/self/stat";
+var vg_flb: [u8; 1024];
+var vg_fl0: u64;                   // at vg_vx_snap
+var vg_fl1: u64;                   // at the last vx line
+var vg_m_vxf: [u8; 8] = " flt=";
+@insns(42121) fn vg_minflt() -> u64 {
+    let fd = syscall6(2, bufaddr(vg_flp), 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        return 0;
+    }
+    let n = syscall6(0, fd, bufaddr(vg_flb), 1024, 0, 0, 0);
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    if slt(n, 1) == 1 || n > 1024 {
+        return 0;
+    }
+    // after the last ')' (comm's end): state ppid pgrp session tty_nr
+    // tpgid flags minflt
+    let at = 0;
+    let i = 0;
+    while i < n && i < 1024 fuel 1024 {
+        if vg_flb[i] == ')' {
+            at = i + 1;
+        }
+        i = i + 1;
+    }
+    let f = 0;
+    while at < n && at < 1024 && f < 8 fuel 1024 {
+        if vg_flb[at] == ' ' {
+            f = f + 1;
+        }
+        at = at + 1;
+    }
+    let v = 0;
+    while at < n && at < 1024 fuel 1024 {
+        let c = vg_flb[at];
+        if c < '0' || c > '9' {
+            break;
+        }
+        v = wadd(wmul(v, 10), c - '0');
+        at = at + 1;
+    }
+    return v;
+}
+@insns(4708357943482) fn vg_vx_flt() -> u64 {
+    let f = vg_minflt();
+    vga_puts(bufaddr(vg_m_vxf), 5);
+    put_num(wsub(f, vg_fl0));
+    put('/');
+    if vg_fl1 == 0 {
+        put('?');
+    } else {
+        put_num(wsub(vg_fl0, vg_fl1));
+    }
+    vg_fl1 = f;
+    return 0;
+}
+@insns(42493) fn vg_vx_snap() -> u64 {
+    vg_fl0 = vg_minflt();
     vg_vs_us = imp_now_us();
     vg_vs_ms = sk_now_ms();
     vg_vs_n = vt_vx_n;
@@ -1289,7 +1351,7 @@ fn vg_vx_vsw() -> u64 {
     put_num(vt_vs_prep);
     return 0;
 }
-fn vg_vx_vline(digest: u64, r: u64) -> u64 {
+@insns(205393926352954) fn vg_vx_vline(digest: u64, r: u64) -> u64 {
     let s = vt_find(digest);
     let now = sk_now_ms();
     vga_puts(bufaddr(vg_m_node), 16);
@@ -1329,6 +1391,7 @@ fn vg_vx_vline(digest: u64, r: u64) -> u64 {
     vg_vx_dl();
     vg_vx_dls();
     vg_wall();
+    vg_vx_flt();
     put(10);
     return 0;
 }
@@ -1462,6 +1525,7 @@ world node_host {
           node_peer_addr, node_active, node_sync, node_sync_later, node_sync_commit,
           vc_sload;
     clock: vga_nap, vg_cpu_ms;
+    env: vg_minflt;
 }
 
 
