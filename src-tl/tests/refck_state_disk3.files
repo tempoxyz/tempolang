@@ -31,6 +31,7 @@ store/v3_rt.tl
 store/r3_sys.tl
 store/r3.tl
 store/v3_r3p.tl
+node/state_disk3_canary_none.tl
 node/state_disk3.tl
 node/state_disk3_pf.tl
 node/state_disk3_pfb.tl
