@@ -16,6 +16,7 @@ def "main node-args" [
     --log-dir: string
     --keys: string                 # holds signing.key and signing.share (plain, as startup.sh writes them)
     --http-port: int
+    --http-addr: string = "127.0.0.1"   # the RPC and metrics bind address (load.sh: 0.0.0.0 when txgen runs on another box)
     --port: int = 8000
 ] {
     let filter = (supported-node-arg-filter $tempo_bin $E2E_LOCAL_RETH_ARGS)
@@ -27,7 +28,7 @@ def "main node-args" [
     # binary lacks).
     let faucet = (supported-node-arg-filter $tempo_bin ["--faucet.node-address" $"http://127.0.0.1:($http_port)"])
     for r in $faucet.removed { print -e $"REMOVED ($r)" }
-    let args = (build-base-args $genesis $datadir $log_dir "127.0.0.1" $http_port ($http_port + 2))
+    let args = (build-base-args $genesis $datadir $log_dir $http_addr $http_port ($http_port + 2))
         | append [
             "--consensus.signing-key" $"($keys)/signing.key"
             "--consensus.signing-share" $"($keys)/signing.share"
