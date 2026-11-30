@@ -34,6 +34,8 @@
 // Needs codec.tl, tempo.tl, sig.tl and rpc_json.tl;
 // the caller sets rx_kid_ok = tx_keyid(t, rx_kid) (sighash.tl) first.
 
+@deterministic;
+
 var rx_k_type: [u8; 8] = "type";
 var rx_k_chainid: [u8; 8] = "chainId";
 var rx_k_nonce: [u8; 8] = "nonce";
@@ -123,7 +125,7 @@ fn rpc_span_qty(f: u64) -> u64 {
     return rj_qty_be(pool_span(f, n), n);
 }
 
-// K_OPTFIX address slot: data or null.
+// FieldKind.OptFix address slot: data or null.
 fn rx_addr_opt(f: u64) -> u64 {
     if pool_p(f) == 0 {
         return rj_null();
@@ -132,7 +134,7 @@ fn rx_addr_opt(f: u64) -> u64 {
 }
 
 // Child k of struct slot s when the struct decoded that far (trailing
-// options past its length were never decoded) and it is present (a K_TOPT's
+// options past its length were never decoded) and it is present (a FieldKind.TOpt's
 // inner slot); else POOL.
 fn rx_opt(s: u64, k: u64) -> u64 {
     if k >= pool_l(s) {
@@ -142,7 +144,7 @@ fn rx_opt(s: u64, k: u64) -> u64 {
     if pool_p(f) == 0 {
         return POOL;
     }
-    if pool_k(f) == K_TOPT {
+    if pool_k(f) == FieldKind.TOpt {
         return pool_v(f);
     }
     return f;
@@ -218,7 +220,7 @@ fn rx_rsv(rf: u64, sf: u64, par: u64) -> u64 {
     rj_obj();
     rj_key(rx_k_type);
     rx_sigty_name(sg_prim);
-    if sg_prim == SG_SECP {
+    if sg_prim == SigType.Secp {
         rj_key(rx_k_r);
         rj_qty_be(sig_fld(a, n, sg_r, 32), 32);
         rj_key(rx_k_s);
@@ -233,7 +235,7 @@ fn rx_rsv(rf: u64, sf: u64, par: u64) -> u64 {
         rj_hex(sig_fld(a, n, sg_x, 32), 32);
         rj_key(rx_k_pubkeyy);
         rj_hex(sig_fld(a, n, sg_y, 32), 32);
-        if sg_prim == SG_P256 {
+        if sg_prim == SigType.P256 {
             rj_key(rx_k_prehash);
             rj_bool(sg_pre);
         } else {
@@ -249,9 +251,9 @@ fn rx_rsv(rf: u64, sf: u64, par: u64) -> u64 {
     return rj_end_obj();
 }
 
-// The signature bytes of pool slot f in mode SIGM_* as serde writes them;
+// The signature bytes of pool slot f in mode (a SigMode) as serde writes them;
 // with_kid: a keychain's keyId is rx_kid when rx_kid_ok (else null).
-fn rx_sig_json(f: u64, mode: u64, with_kid: u64) -> u64 {
+fn rx_sig_json(f: u64, mode: SigMode, with_kid: u64) -> u64 {
     let n = pool_l(f);
     if n > 268435456 {
         rt_fatal(99);
@@ -263,7 +265,7 @@ fn rx_sig_json(f: u64, mode: u64, with_kid: u64) -> u64 {
         return rj_null();
     }
     if sg_user == 0 {
-        if sg_prim == SG_CONFIG {
+        if sg_prim == SigType.Config {
             if n < 1 {
                 return rj_null();
             }
@@ -276,7 +278,7 @@ fn rx_sig_json(f: u64, mode: u64, with_kid: u64) -> u64 {
     rj_key(rx_k_useraddr);
     rj_hex(sig_fld(a, n, sg_user, 20), 20);
     rj_key(rx_k_signature);
-    if sg_prim == SG_CONFIG {
+    if sg_prim == SigType.Config {
         if n < 22 {
             rt_fatal(99);
             return 0;
@@ -287,7 +289,7 @@ fn rx_sig_json(f: u64, mode: u64, with_kid: u64) -> u64 {
         rx_prim_json(a, n);
     }
     rj_key(rx_k_version);
-    if sg_type == SG_KEYCHAIN2 {
+    if sg_type == SigType.Keychain2 {
         rj_strz(rx_v2);
     } else {
         rj_strz(rx_v1);
@@ -303,7 +305,7 @@ fn rx_sig_json(f: u64, mode: u64, with_kid: u64) -> u64 {
 
 // The big-endian integer of pool slot f (at most 32 bytes) left-padded into
 // rx_buf at off.
-@pre(off <= 64) fn rtx_pad(f: u64, off: u64) -> u64 {
+@pre(off <= 64) fn rtx_pad(f: u64, off: Off) -> u64 {
     let n = pool_l(f);
     if n > 32 {
         rt_fatal(99);
@@ -483,7 +485,7 @@ fn rx_keyauth_json(ska: u64) -> u64 {
     }
     rj_key(rx_k_signature);
     let sf = fld(ska, 1);
-    rx_sig_json(sf, SIGM_ACCOUNT, 0);
+    rx_sig_json(sf, SigMode.Account, 0);
     return rj_end_obj();
 }
 
@@ -581,21 +583,21 @@ fn rx_tempo_fields(s: u64) -> u64 {
         rj_qty(pool_v(fld(a, 2)));
         rj_key(rx_k_signature);
         let sf = fld(a, 3);
-        rx_sig_json(sf, SIGM_TEMPO, 0);
+        rx_sig_json(sf, SigMode.Tempo, 0);
         rj_end_obj();
         j = j + 1;
     }
     rj_end_arr();
     rj_key(rx_k_signature);
     let tf = fld(s, T_SIG);
-    return rx_sig_json(tf, SIGM_TEMPO, 1);
+    return rx_sig_json(tf, SigMode.Tempo, 1);
 }
 
 // The transaction object of the mined tx in pool slot t (pool_o(t) its type, pool_v(t)
 // its struct): hash32 its hash, from20 its sender, bhash32 / number / ts the
 // block's hash, number and timestamp (seconds), idx its index in the block,
 // basefee the block's base fee (for the effective gasPrice).
-@span(hash32, 32, from20, 20, bhash32, 32) fn rpc_tx_json(t: u64, hash32: u64, from20: u64, bhash32: u64, number: u64, ts: u64, idx: u64, basefee: u64) -> u64 {
+@span(hash32, 32, from20, 20, bhash32, 32) fn rpc_tx_json(t: u64, hash32: TxHash, from20: u64, bhash32: BlockHash, number: BlockNum, ts: Timestamp, idx: u64, basefee: u64) -> u64 {
     let ty = TxType(pool_o(t));
     let s = pool_v(t);
     rj_obj();
@@ -737,3 +739,4 @@ fn rx_tempo_fields(s: u64) -> u64 {
     enc_tx_2718(t);
     return keccak256(wb, wp, out32);
 }
+

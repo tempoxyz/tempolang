@@ -24,9 +24,9 @@
 
 var cw_kind: VoteKind;
 var cw_cert: u64;
-var cw_epoch: u64;
-var cw_view: u64;
-var cw_parent: u64;
+var cw_epoch: Epoch;
+var cw_view: View;
+var cw_parent: View;
 var cw_signer: u64;
 // Addresses into the decoded buffer.
 var cw_payload: u64;
@@ -92,7 +92,7 @@ fn cw_since(p0: u64) -> u64 {
 
 // Canonical LEB128 of at most bits (64 or 32) bits at cw_pos of the n-byte
 // buf (n is cw_end for every decoder; reading stops at the smaller).
-@span(buf, n) fn cw_uint_s(buf: u64, n: u64, bits: u64) -> u64 {
+@untrusted @span(buf, n) fn cw_uint_s(buf: u64, n: u64, bits: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < 10 fuel 10 {
@@ -179,7 +179,7 @@ priv fn cw_read_sigs(buf: u64) -> u64 {
     return 0;
 }
 
-@span(buf, len) fn cw_begin(buf: u64, len: u64) -> u64 {
+@span(buf, len) fn cw_begin(buf: u64, len: Len) -> u64 {
     cw_init();
     cw_base = buf;
     cw_blen = len;
@@ -212,7 +212,7 @@ fn cw_finish() -> u64 {
     return 1;
 }
 
-@span(buf, len) fn cw_decode_vote(buf: u64, len: u64) -> u64 {
+@span(buf, len) fn cw_decode_vote(buf: u64, len: Len) -> u64 {
     cw_begin(buf, len);
     cw_cert = 0;
     if cw_err != 0 {
@@ -235,7 +235,7 @@ fn cw_finish() -> u64 {
 var cw_cbuf: u64;
 var cw_clen: u64;
 
-@span(buf, len) fn cw_decode_cert(buf: u64, len: u64) -> u64 {
+@span(buf, len) fn cw_decode_cert(buf: u64, len: Len) -> u64 {
     cw_cbuf = buf;
     cw_clen = len;
     cw_begin(buf, len);
@@ -361,12 +361,12 @@ const CW_VMAX = 169;
     return pos + k;
 }
 
-@span(out, n) fn cw_encode_round(out: u64, n: u64, pos: u64, epoch: u64, view: u64) -> u64 {
+@span(out, n) fn cw_encode_round(out: u64, n: u64, pos: u64, epoch: Epoch, view: View) -> u64 {
     let p = cw_put_uint_s(out, n, pos, epoch);
     return cw_put_uint_s(out, n, p, view);
 }
 
-@span(out, n, payload, 32) fn cw_encode_proposal(out: u64, n: u64, pos: u64, epoch: u64, view: u64, parent: u64, payload: u64) -> u64 {
+@span(out, n, payload, 32) fn cw_encode_proposal(out: u64, n: u64, pos: u64, epoch: Epoch, view: View, parent: View, payload: u64) -> u64 {
     let p = cw_encode_round(out, n, pos, epoch, view);
     p = cw_put_uint_s(out, n, p, parent);
     return cw_put_bytes(out, n, p, payload, 32);
@@ -375,7 +375,7 @@ const CW_VMAX = 169;
 // Vote bytes into out (CW_VMAX bytes); returns the length. parent/payload
 // unused for nullify.
 @span(out, CW_VMAX, payload, 32, vsig, 48, ssig, 48)
-fn cw_encode_vote(out: u64, kind: u64, epoch: u64, view: u64, parent: u64, payload: u64, signer: u64, vsig: u64, ssig: u64) -> u64 {
+fn cw_encode_vote(out: u64, kind: u64, epoch: Epoch, view: View, parent: View, payload: u64, signer: u64, vsig: u64, ssig: u64) -> u64 {
     if kind > 255 {
         rt_fatal(70);
     }
@@ -393,7 +393,7 @@ fn cw_encode_vote(out: u64, kind: u64, epoch: u64, view: u64, parent: u64, paylo
 
 // Certificate bytes into out (CW_VMAX bytes); returns the length.
 @span(out, CW_VMAX, payload, 32, vsig, 48, ssig, 48)
-fn cw_encode_cert(out: u64, kind: u64, epoch: u64, view: u64, parent: u64, payload: u64, vsig: u64, ssig: u64) -> u64 {
+fn cw_encode_cert(out: u64, kind: u64, epoch: Epoch, view: View, parent: View, payload: u64, vsig: u64, ssig: u64) -> u64 {
     if kind > 255 {
         rt_fatal(70);
     }
@@ -408,4 +408,6 @@ fn cw_encode_cert(out: u64, kind: u64, epoch: u64, view: u64, parent: u64, paylo
     return cw_put_bytes(out, CW_VMAX, p, ssig, 48);
 }
 
+unitless cw_win.off "an Off into b, kept u64: tl0c inlines cw_win and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless cw_win.len "the window's Len, kept u64: tl0c inlines cw_win and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
 @deterministic;

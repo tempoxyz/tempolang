@@ -161,3 +161,4 @@ fn fw_schema(data: u64, size: u64, b: u64, emit: u64) -> u64 {
     }
     return 0;
 }
+@kinds("outside the node: compares its J_ kinds as numbers");

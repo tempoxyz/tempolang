@@ -255,7 +255,7 @@ fn cd_dec_tx() -> u64 {
         pn = 1;                      // slot 0 stands for none
     }
     let t = pool_alloc(1);
-    if dec_field(DEC_DEP, K_TX, 0, t, inp, n) != 0 {
+    if dec_field(DEC_DEP, FieldKind.Tx, 0, t, inp, n) != 0 {
         return 0;
     }
     return t;
@@ -292,7 +292,7 @@ fn cd_recover() -> u64 {
     }
     let f = fld(pool_v(t), T_SIG);
     let fl = pool_l(f);
-    if sig_parse(DEC_DEP, pool_span(f, fl), fl, SIGM_TEMPO) != 0 || sg_prim != SG_CONFIG || sg_user != 0 {
+    if sig_parse(DEC_DEP, pool_span(f, fl), fl, SigMode.Tempo) != 0 || sg_prim != SigType.Config || sg_user != 0 {
         return 0;
     }
     let c = sg_ca;
@@ -536,3 +536,4 @@ fn cd_any() -> u64 {
     flush();
     return 0;
 }
+@kinds("a test or tool driver: compares its IF_ kinds as numbers");

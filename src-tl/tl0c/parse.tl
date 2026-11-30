@@ -113,7 +113,7 @@ var ce_sym: u64;
 var t0_at_line: u64;
 
 // Past fixed table k (lex.tl's lim_txt): error 45 naming it.
-@total fn t0_lim(k: u64) -> u64 {
+@total fn t0_lim(k: u64) -> ! {
     if t0_at_line != 0 {
         fail_lim(k, t0_at_line);
     }
@@ -124,7 +124,7 @@ var t0_at_line: u64;
     return 0;
 }
 
-@total fn t0_fail(code: u64) -> u64 {
+@total fn t0_fail(code: u64) -> ! {
     if t0_at_line != 0 {
         fail_at(code, t0_at_line);
     }
@@ -942,6 +942,7 @@ fn decls() -> u64 {
                 let nl = tok_line[t - 1];
                 sf_attr_var(n);
                 gn_attr_var(n);
+                tn_attr_var(n);
                 want_p(P_COLON);
                 let t = p_ty();
                 let init = 0;
@@ -972,6 +973,7 @@ fn decls() -> u64 {
                     fail_at(1, 0);
                 }
                 gn_attr_fn(fl_sym[nf - 1]);
+                tn_attr_fn(fl_sym[nf - 1]);
             } else {
                 t0_fail(15);
             }
@@ -989,3 +991,4 @@ fn decls() -> u64 {
     }
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

@@ -4,6 +4,8 @@
 // (hd_kc_row, hd_kc_spend, hd_kc_refund). Moved out of node/handler.tl,
 // whose globals and helpers these use; checked (no @legacy).
 
+@deterministic;
+
 // SLOAD of keychain slot k32 into v32, metered.
 @effect(rawstate) @span(k32, 32, v32, 32) fn hd_kload(k32: u64, v32: u64) -> u64 {
     let e = hd_ent(hd_akc(), k32);
@@ -150,9 +152,23 @@
     return 0;
 }
 
+// A key's generation (tl0c/taint.tl): revocation ends it. The keychain
+// precompile's revokeKey is generated code (node/pc_lg_account_keychain.tl)
+// reached only through the precompile dispatcher, so np_dispatch (every
+// precompile call) is the ender. What hd_kc_row read of the key (whether it
+// enforces limits, and where its limit row is) is a KcRow only hd_kc_row
+// makes, and a KcRow read after a call that may reach a precompile is 212,
+// kept in a global 213. Every use reads it again after the calls: the fee
+// refund after the tx's calls (hd_fee_post) calls hd_kc_row anew, which
+// sees a revoked key's record (revoke_key writes enforce_limits false) as
+// one with no limits, as the reference's refund_spending_limit skips a
+// revoked key.
+gen KcKey ends by np_dispatch;
+unit KcRow = hd_kc_row until KcKey;
+
 // The limit row of (sender, hd_kid, token) into st32; returns 1 when the key
 // enforces limits.
-@grant(rawstate) @span(sender20, 20, token20, 20, st32, 32) fn hd_kc_row(sender20: u64, token20: u64, st32: u64) -> u64 {
+@grant(rawstate) @span(sender20, 20, token20, 20, st32, 32) fn hd_kc_row(sender20: u64, token20: u64, st32: u64) -> KcRow {
     let s0 = hd_xw(12);
     hd_map(s0, sender20, 20, HD_KC_KEYS);
     let ks = hd_xw(11);
@@ -200,7 +216,7 @@
     if now >= expiry {
         return 62;                   // KeyExpired
     }
-    if (has_ka || gas_tempo >= Fork.T1) && load8(v + 31) != otype {
+    if (has_ka || tempo_at(Fork.T1)) && load8(v + 31) != otype {
         // accepts_signature_type: a primitive key also takes its migrated
         // delegate's owner quorum (a nonzero commitment, read now; T14)
         let kw = hd_xw(9);
@@ -211,7 +227,7 @@
     }
     if has_ka {
         let adm = load8(v + 20) != 0;
-        if gas_tempo >= Fork.T14 {
+        if tempo_at(Fork.T14) {
             adm = 0;
         }
         if adm == 0 {
@@ -233,7 +249,7 @@
     }
     let rem = hd_xw(7);
     hd_sload(hd_akc(), st, rem);
-    if gas_tempo < Fork.T3 {
+    if tempo_before(Fork.T3) {
         // pre-T3 verify_and_update_spending: the row is only its remaining
         // word (no period) and no AccessKeySpend event is emitted
         let r0 = hd_xw(4);
@@ -255,7 +271,7 @@
     let rw = hd_xw(4);
     w_from_be(rw, rem, 0, 32);
     if periodic {
-        if gas_tempo >= Fork.T7 && hd_is_max32(rem) {
+        if tempo_at(Fork.T7) && hd_is_max32(rem) {
             w_zero(rw);
         }
         let pend = (load8(pk) << 56) | (load8(pk + 1) << 48) | (load8(pk + 2) << 40) | (load8(pk + 3) << 32) | (load8(pk + 4) << 24) | (load8(pk + 5) << 16) | (load8(pk + 6) << 8) | load8(pk + 7);
@@ -291,7 +307,7 @@
     w_to_be(out, 0, rw);
     let ev = hd_bp() + 320;
     hd_copy(ev + 32, out, 32);
-    if periodic && gas_tempo >= Fork.T7 && w_is_zero(rw) {
+    if periodic && tempo_at(Fork.T7) && w_is_zero(rw) {
         let i = 0;
         while i < 32 fuel 32 {
             store8(out + i, 255);
@@ -316,7 +332,7 @@
 }
 
 @grant(rawstate) @span(sender20, 20, token20, 20) fn hd_kc_refund(sender20: Addr20, token20: Addr20, amount: AmountW) -> u64 {
-    if gas_tempo < Fork.T1C || w_is_zero(amount) {
+    if tempo_before(Fork.T1C) || w_is_zero(amount) {
         return 0;
     }
     let st = hd_xw(8);
@@ -325,7 +341,7 @@
     }
     let rem = hd_xw(7);
     hd_sload(hd_akc(), st, rem);
-    if gas_tempo < Fork.T3 {
+    if tempo_before(Fork.T3) {
         // pre-T3 refund_spending_limit: remaining saturating_add amount
         let r0 = hd_xw(4);
         w_from_be(r0, rem, 0, 32);
@@ -346,7 +362,7 @@
     let periodic = hd_iszero(pk + 8, 8) == 0;
     let rw = hd_xw(4);
     w_from_be(rw, rem, 0, 32);
-    if gas_tempo >= Fork.T7 && periodic && hd_is_max32(rem) {
+    if tempo_at(Fork.T7) && periodic && hd_is_max32(rem) {
         w_copy(rw, amount);
     } else {
         let c = hd_xw(3);

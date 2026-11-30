@@ -53,6 +53,8 @@
 // generation u64, raw length u64, hints u64 (0 or the block's transaction
 // count), the raw block padded to 8, the hints (21 bytes a transaction).
 
+@deterministic;
+
 const FPX_LOG = 536870912;       // mirror ring bytes (shared, touched as used)
 const FPX_BUF = 268435456;       // an entry's payload scratch
 const FPX_WAIT_MS = 400;         // the block handed before must be done by then
@@ -79,6 +81,8 @@ var fpx_restarts: u64;
 var fpx_r_bad: u64;              // of those, the mirror missed an operation
 var fpx_lbl: [u8; 64] = " fpx_forks= fpx_hands= fpx_waits= fpx_restarts= fpx_r_bad=";
 
+// World seam (tl0c/det.tl): the persistent workers' sleep.
+world fpx_os { clock: fpx_nap; }
 @total fn fpx_nap(us: u64) -> u64 {
     store64(bufaddr(fpx_ts), 0);
     store64(bufaddr(fpx_ts) + 8, wmul(us, 1000));
@@ -86,7 +90,7 @@ var fpx_lbl: [u8; 64] = " fpx_forks= fpx_hands= fpx_waits= fpx_restarts= fpx_r_b
     return 0;
 }
 
-@total @span(return, 8) fn fpx_done_w(w: u64) -> u64 {
+@halts("unreviewed") @span(return, 8) fn fpx_done_w(w: u64) -> u64 {
     if w >= PX_MAXW {
         exit(95);
     }
@@ -94,7 +98,7 @@ var fpx_lbl: [u8; 64] = " fpx_forks= fpx_hands= fpx_waits= fpx_restarts= fpx_r_b
 }
 
 // The mappings, once, at the first block the workers could take.
-fn fpx_init() -> u64 {
+@mem_once("its rest runs only with fpx_ctl == 0 and imp_px_vpx != 0, and leaves fpx_ctl nonzero (never cleared elsewhere) or imp_px_vpx 0 (set nonzero only by imp_px_init, once): tl0c/mem.tl proves neither two-flag shape") fn fpx_init() -> u64 {
     if imp_px_w == 0 || imp_px_mem == 0 || imp_px_vpx == 0 || fpx_ctl != 0 || ovl_on() == 0 {
         return 0;
     }
@@ -111,23 +115,23 @@ fn fpx_init() -> u64 {
     return 0;
 }
 // The mappings fpx_init made (each 0 before it).
-@total @span(return, 4096) fn fpx_ctlm() -> u64 {
+@halts("unreviewed") @span(return, 4096) fn fpx_ctlm() -> u64 {
     if fpx_ctl == 0 { exit(95); }
     return fpx_ctl;
 }
-@total @span(return, FPX_LOG) fn fpx_logm() -> u64 {
+@halts("unreviewed") @span(return, FPX_LOG) fn fpx_logm() -> u64 {
     if fpx_log == 0 { exit(95); }
     return fpx_log;
 }
-@total @span(return, FPX_BUF) fn fpx_paym() -> u64 {
+@halts("unreviewed") @span(return, FPX_BUF) fn fpx_paym() -> u64 {
     if fpx_pay == 0 { exit(95); }
     return fpx_pay;
 }
-@total @span(return, FPX_BUF) fn fpx_bufm() -> u64 {
+@halts("unreviewed") @span(return, FPX_BUF) fn fpx_bufm() -> u64 {
     if fpx_buf == 0 { exit(95); }
     return fpx_buf;
 }
-@total @span(return, FPX_HDR) fn fpx_ehm() -> u64 {
+@halts("unreviewed") @span(return, FPX_HDR) fn fpx_ehm() -> u64 {
     if fpx_eh == 0 { exit(95); }
     return fpx_eh;
 }
@@ -158,7 +162,7 @@ fn fpx_init() -> u64 {
 }
 
 // Ends the workers.
-@total fn fpx_stop() -> u64 {
+@nondeterministic("SIGKILLs and reaps (wait4) the persistent import workers and clears the pool state: process management, not block results") @total fn fpx_stop() -> u64 {
     let w = 0;
     while w < fpx_n && w < 64 fuel 64 {
         let pid = imp_px_pid[w];
@@ -181,7 +185,7 @@ fn fpx_init() -> u64 {
 
 // Forks the workers over the committer's committed state (between blocks);
 // 1 started.
-fn fpx_start() -> u64 {
+@nondeterministic("forks the persistent import workers over shared memory; when fewer start than asked it stops them and blocks run without them, with the same results") fn fpx_start() -> u64 {
     if fpx_ctl == 0 {
         return 0;
     }
@@ -229,7 +233,7 @@ fn fpx_start() -> u64 {
 
 // 1 when every worker finished the block handed last, waiting at most
 // FPX_WAIT_MS; 0 when one is still on it, stopped short or died.
-@total fn fpx_idle() -> u64 {
+@nondeterministic("waits for the persistent import workers to finish the last block: polls their done slots with sched_yield and gives up after FPX_WAIT_MS of the monotonic clock, and the block then runs without them") @total fn fpx_idle() -> u64 {
     imp_px_pgen = fpx_gen;
     let t0 = imp_now_ms();
     let waited = 0;
@@ -420,7 +424,7 @@ fn fpx_w_exec(w: u64) -> u64 {
     pn = 1;
     codec_err = 0;
     cap_full = 0;
-    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, p + 24, rl);
+    let e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, 0, p + 24, rl);
     if e != 0 || rd_end != p + 24 + rl {
         return 1;
     }
@@ -458,13 +462,13 @@ fn fpx_w_exec(w: u64) -> u64 {
     }
     state_abort();
     state_par_settle();
-    if e == U_PXW {
+    if e == ImpErr.UnavPxw {
         return 0;
     }
     return 1;
 }
 
-fn fpx_worker(w: u64, armed: PdArmed) -> u64 {
+@nondeterministic("a persistent import worker's loop in its forked process: spins with sched_yield and waits on a shared futex for the next block; what it computes goes to shared memory, where the committer checks it") fn fpx_worker(w: u64, armed: PdArmed) -> u64 {
     if w >= PX_MAXW {
         px_exit(95);
         return 0;
@@ -527,3 +531,4 @@ fn fpx_worker(w: u64, armed: PdArmed) -> u64 {
     }
     return 0;
 }
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

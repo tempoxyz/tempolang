@@ -710,3 +710,4 @@ fn i_put_dec(a: u64) -> u64 {
     }
     return n_put_digits(n);
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

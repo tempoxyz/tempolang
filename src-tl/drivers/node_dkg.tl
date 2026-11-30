@@ -361,13 +361,13 @@ fn nd_run() -> u64 {
     put(' ');
     nd_word(5);
     put('=');
-    if r == DKG_OK {
+    if r == DkgRes.Ok {
         if dkg_ran == 1 {
             nd_word(NDL_OK);
         } else {
             nd_word(NDL_OK + 1);
         }
-    } else if r == DKG_REJECT {
+    } else if r == DkgRes.Reject {
         put('r');
         put('e');
         put('j');

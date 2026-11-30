@@ -3,6 +3,8 @@
 // device (store/v2_sim.tl keeps the state file below them), so a power
 // loss tears, drops and reorders WAL writes with the state's.
 
+@deterministic;
+
 var v2wd_isopen: u64;
 var v2wd_ctr: u64;
 
@@ -41,7 +43,7 @@ var v2wd_ctr: u64;
     return 0;
 }
 
-@total @span(dst, n) fn v2wd_read(off: u64, dst: u64, n: u64) -> u64 {
+@total @span(dst, n) fn v2wd_read(off: Off, dst: u64, n: u64) -> u64 {
     if off > v2d_resv || n > v2d_resv - off || v2d_resv > sd_size {
         return 1;
     }
@@ -49,7 +51,7 @@ var v2wd_ctr: u64;
     return 0;
 }
 
-@total @span(src, n) fn v2wd_write(off: u64, src: u64, n: u64) -> u64 {
+@total @span(src, n) fn v2wd_write(off: Off, src: u64, n: u64) -> u64 {
     if off > v2d_resv || n > v2d_resv - off || v2d_resv > sd_size {
         return 1;
     }
@@ -113,7 +115,7 @@ const V2WD_RUN = 18446744073709551615;
     return 0;
 }
 
-@total fn v2wd_fork() -> u64 {
+@halts("halt primitive: stops the process") fn v2wd_fork() -> ! {
     exit(78);
     return 0;
 }
@@ -134,7 +136,7 @@ const V2WD_RUN = 18446744073709551615;
     return 0;
 }
 
-@total fn v2wd_exit(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn v2wd_exit(code: u64) -> ! {
     exit(code & 255);
     return 0;
 }
@@ -146,3 +148,5 @@ const V2WD_RUN = 18446744073709551615;
 @total fn v2wd_nap(us: u64) -> u64 {
     return 0;
 }
+
+unitless v2wd_nonce "a random WAL id (a counter's mix), not an account nonce";

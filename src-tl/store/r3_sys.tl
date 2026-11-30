@@ -4,10 +4,19 @@
 // into its own buffer are checked (@total: tl0c/safety.tl sf_sys_ok's
 // table), as is everything else in r3.
 
+@deterministic;
+
 const R3S_HALT = 86;
 
 var r3s_ts: [u8; 16];
 var r3s_ws: [u8; 16];
+
+// The seam of r3's system calls: each function named here is the syscall
+// with its argument and result handling only. spawn: shared and private
+// anonymous mappings for the forked workers, fork, wait4, kill, futex,
+// getpid, prctl, mprotect and madvise hints (no contents change); clock:
+// clock_gettime.
+world r3_sys_os { spawn: r3s_shm, r3s_wof, r3s_fork, r3s_rdonly, r3s_getpid, r3s_pdeath, r3s_futex, r3s_reap, r3s_kill, r3s_madv; clock: r3s_clock; }
 
 @trusted("raw syscall: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it") @span(return, n) fn r3s_shm(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
@@ -109,7 +118,7 @@ fn r3s_wstatus() -> u64 {
     return syscall6(62, pid, sig, 0, 0, 0, 0);
 }
 
-@total fn r3s_exit(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn r3s_exit(code: u64) -> ! {
     exit(code);
     return 0;
 }

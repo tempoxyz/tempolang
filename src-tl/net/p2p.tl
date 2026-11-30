@@ -22,8 +22,8 @@
 
 var pp_kind: u64;
 var pp_ch: u64;
-var pp_off: u64;
-var pp_len: u64;
+var pp_off: Off;
+var pp_len: Len;
 var pp_sub: u64;
 var pp_pos: u64;
 var pp_err: u64;
@@ -116,7 +116,7 @@ var pp_err: u64;
 }
 
 // Canonical varint of at most bits bits at buf[pp_pos..n]; pp_err = 1 when bad.
-@span(buf, n) @pre(bits <= 64) fn pp_varint(buf: u64, n: u64, bits: u64) -> u64 {
+@untrusted @span(buf, n) @pre(bits <= 64) fn pp_varint(buf: u64, n: u64, bits: u64) -> u64 {
     pp_err = 1;
     let v = 0;
     let shift = 0;

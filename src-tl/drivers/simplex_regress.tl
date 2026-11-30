@@ -236,7 +236,7 @@ fn sc_huge_view() -> u64 {
     sx_on_vote(1, VoteKind.Nullify, 1, 0, top, 0, rg_gen());
     sx_on_vote(2, VoteKind.Notarize, 2, 0, top - 10, top - 11, rg_dig(18));
     sx_on_cert(3, VoteKind.Finalize, 0, top, top - 1, rg_dig(18), rg_nocert(), 0);
-    sx_elector(0, SX_EL_V0);
+    sx_elector(0, SxElect.V0);
     sx_on_seed(4, top, rg_seeds(SX_SEEDLEN));
     sx_on_cert(5, VoteKind.Notarize, 0, top - 1, 0, rg_dig(18), rg_seeds(2 * SX_SEEDLEN), 2 * SX_SEEDLEN);
     let ok = 1;

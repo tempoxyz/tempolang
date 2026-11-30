@@ -315,7 +315,7 @@ fn bs_hslot(h: u64) -> u64 {
     return 0;
 }
 
-fn bs_by_height(h: u64) -> u64 {
+fn bs_by_height(h: BlockNum) -> u64 {
     if bs_cap == 0 {
         return U64_ALL;
     }
@@ -399,7 +399,7 @@ fn bs_prune() -> u64 {
 }
 
 // Index the record whose header is at hdr, stored at file offset off.
-@span(hdr, BS_HDR) fn bs_index(hdr: u64, off: u64) -> u64 {
+@span(hdr, BS_HDR) fn bs_index(hdr: u64, off: Off) -> u64 {
     if bs_n == bs_cap {
         bs_prune();
     }
@@ -423,7 +423,7 @@ fn bs_prune() -> u64 {
 // The world seam of the block store's file (tl0c/det.tl).
 world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_sys_trunc; }
 
-@span(dst, n) fn bs_pread(dst: u64, n: u64, off: u64) -> u64 {
+@span(dst, n) fn bs_pread(dst: u64, n: u64, off: Off) -> u64 {
     let k = 0;
     let it = 0;
     while k < n && it < 1048576 fuel 1048576 {
@@ -437,7 +437,7 @@ world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_s
     return 1;
 }
 
-@span(src, n) fn bs_pwrite(src: u64, n: u64, off: u64) -> u64 {
+@span(src, n) fn bs_pwrite(src: u64, n: u64, off: Off) -> u64 {
     let k = 0;
     let it = 0;
     while k < n && it < 1048576 fuel 1048576 {
@@ -467,7 +467,7 @@ world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_s
 
 // A plausible header at hdr for a record at off in a file of size bytes:
 // the record's total length, else 0.
-@span(hdr, BS_HDR) fn bs_hdr_ok(hdr: u64, off: u64, size: u64) -> u64 {
+@span(hdr, BS_HDR) fn bs_hdr_ok(hdr: u64, off: Off, size: u64) -> u64 {
     if bs_get32(hdr) != BS_MAGIC || bs_get32(hdr + 12) != 0 {
         return 0;
     }
@@ -867,7 +867,7 @@ fn bs_futex(k: u64, op: u64, v: u64) -> u64 {
 }
 
 // An entry's ring bytes for a record of len bytes.
-fn bs_wneed(len: u64) -> u64 {
+fn bs_wneed(len: Len) -> u64 {
     if len > BS_RMAX {
         rt_fatal(70);
         return 0;
@@ -984,7 +984,7 @@ fn bs_wsee(end: u64) -> u64 {
 
 // The writer: entries in order until told to stop or orphaned, and the
 // ring drained either way. Returns its exit code.
-fn bs_wloop(ppid: u64) -> u64 {
+@run fn bs_wloop(ppid: u64) -> u64 {
     let tail = bs_wcr(BS_W_TAIL);
     let it = 0;
     while it < 1099511627776 fuel 1099511627776 {
@@ -1064,6 +1064,7 @@ fn bs_wstart() -> u64 {
     let me = bs_sysc(39, 0, 0);
     let pid = bs_sysc(57, 0, 0);
     if pid == 0 {
+        ly_child();
         bs_sysc(231, bs_wloop(me), 0);
         return 0;
     }
@@ -1123,4 +1124,6 @@ fn bs_wstat(i: u64) -> u64 {
     return bs_wcr(BS_W_NS) / 1000000;
 }
 
+unitless bs_by_height "returns the block's entry index in the store's tables (or U64_ALL), not a height; its parameter h is the BlockNum";
+unitless bs_sys_trunc.off "the Off to cut the file at, kept u64: tl0c inlines bs_sys_trunc and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF (node/pipe_cand.tl passes 0)";
 @deterministic;

@@ -38,7 +38,7 @@ fn re_rand() -> u64 {
     return 0;
 }
 
-fn re_fail(what: u64) -> u64 {
+fn re_fail(what: u64) -> ! {
     re_puts(bufaddr(re_bad), 32);
     put_num(re_n);
     put(32);

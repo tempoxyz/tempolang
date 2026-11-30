@@ -6,26 +6,34 @@
 // decode then encode reproduces the input only if it was canonical and the
 // schema matches Tempo's types exactly.
 
-const K_U64 = 1;      // canonical integer <= 8 bytes (value in pv)
-const K_UINT = 2;     // canonical integer <= arg bytes (span)
-const K_FIX = 3;      // string of exactly arg bytes (span)
-const K_BYTES = 4;    // any string (span)
-const K_OPTFIX = 5;   // 0x80 (none: pv = 0) or exactly arg bytes (pv = 1)
-const K_STRUCT = 6;   // list decoded with schema arg
-const K_LISTOF = 7;   // list whose items all have schema arg's first field
-const K_OPTSTRUCT = 8; // 0x80 (none) or K_STRUCT
-const K_MAYBELIST = 9; // present only if the next byte starts a list (>= 0xc0)
-const K_TREE = 10;    // any item, validated and re-encoded generically
-const K_BOOL = 11;    // 0x80 or 0x01
-const K_TX = 12;      // a transaction in a block: legacy list or typed string
-const K_TOPT = 13;    // alloy trailing(canonical) option: 0x80 = None only when
+enum FieldKind {
+    U64 = 1,   // canonical integer <= 8 bytes (value in pv)
+    Uint,      // canonical integer <= arg bytes (span)
+    Fix,       // string of exactly arg bytes (span)
+    Bytes,     // any string (span)
+    OptFix,    // 0x80 (none: pv = 0) or exactly arg bytes (pv = 1)
+    Struct,    // list decoded with schema arg
+    ListOf,    // list whose items all have schema arg's first field
+    OptStruct, // 0x80 (none) or FieldKind.Struct
+    MaybeList, // present only if the next byte starts a list (>= 0xc0)
+    Tree,      // any item, validated and re-encoded generically
+    Bool,      // 0x80 or 0x01
+    Tx,        // a transaction in a block: legacy list or typed string
+    TOpt,      // alloy trailing(canonical) option: 0x80 = None only when
+               // more payload follows; else the first field of schema arg
+               // (pv = its slot). Trailing Nones are omitted.
+    NzU64,     // canonical nonzero u64 (NonZeroU64); arg != 0: must equal arg
+    Enum,      // canonical integer <= arg (u8 enums such as SignatureType)
+    Sig,       // signature bytes checked by sig_check(dep, off, len, arg) (sig.tl)
+    TxL,       // a block's transaction kept as its bytes (dec_lazy; po, pl its item): dec_txl decodes it
+    TxB,       // the slot after a FieldKind.Tx slot's struct (dec_tx): its EIP-2718 bytes as they came (po, pl; dec_tx_raw)
+}
+
+@deterministic;
+
                       // more payload follows; else the first field of schema arg
                       // (pv = its slot). Trailing Nones are omitted.
-const K_NZU64 = 14;   // canonical nonzero u64 (NonZeroU64); arg != 0: must equal arg
-const K_ENUM = 15;    // canonical integer <= arg (u8 enums such as SignatureType)
-const K_SIG = 16;     // signature bytes checked by sig_check(dep, off, len, arg) (sig.tl)
-const K_TXL = 17;     // a block's transaction kept as its bytes (dec_lazy; po, pl its item): dec_txl decodes it
-const K_TXB = 18;     // the slot after a K_TX slot's struct (dec_tx): its EIP-2718 bytes as they came (po, pl; dec_tx_raw)
+const K_TXB = 18;     // the slot after a FieldKind.Tx slot's struct (dec_tx): its EIP-2718 bytes as they came (po, pl; dec_tx_raw)
 
 const MAX_SCH = 64;
 const MAX_SE = 512;
@@ -46,12 +54,12 @@ var po: [u64; POOL];
 var pl: [u64; POOL];
 var pp: [u64; POOL];
 var pn: u64;
-// 1: dec_listof keeps each K_TX item as its bytes (K_TXL), decoded when
+// 1: dec_listof keeps each FieldKind.Tx item as its bytes (FieldKind.TxL), decoded when
 // read (dec_txl): TL_PARX workers run ~1/12 of a block's transactions
 // (exec/par_ahead.tl pax_dec).
 var dec_lazy: u64;
 // dec_lazy 2 (TL_PARX phase 2, which reads only its own transactions):
-// dec_listof walks no K_TX item; it takes dec_lz_n items, each a K_TXL of
+// dec_listof walks no FieldKind.Tx item; it takes dec_lz_n items, each a FieldKind.TxL of
 // no bytes until dec_txl_at gives it the span phase 1 found (offset from
 // the list's payload, dec_lz_p up to dec_lz_e, which every lazy decode
 // sets).
@@ -83,7 +91,7 @@ var codec_err_at: u64;
 }
 
 // Adds a field to the schema created last.
-@total fn sch_f(kind: u64, arg: u64) -> u64 {
+@total fn sch_f(kind: FieldKind, arg: u64) -> u64 {
     let s = n_se;
     if s >= MAX_SE {
         return 0;                       // never: the schemas are fixed at init
@@ -120,12 +128,12 @@ var codec_err_at: u64;
 @total fn pool_alloc(n: u64) -> u64 {
     let s = pn;
     if s > POOL {                       // pn + n > POOL
-        cap_hit(CAP_POOL);
+        cap_hit(CapKind.Pool);
         return POOL;
     }
     let room = POOL - s;
     if n > room {
-        cap_hit(CAP_POOL);
+        cap_hit(CapKind.Pool);
         return POOL;
     }
     pn = s + n;
@@ -135,7 +143,7 @@ var codec_err_at: u64;
 // Child k of struct slot i (a constant-time read).
 // Halts (99) on an index past the pool, in a body short enough to inline
 // (tl0c/gen.tl IL_SMALL): a child past the pool halts at its first read.
-@total @bound(16) fn fld(i: u64, k: u64) -> u64 {
+@halts("unreviewed") @bound(16) fn fld(i: u64, k: u64) -> u64 {
     if i >= POOL { exit(99); }
     return wadd(pv[i], k);
 }
@@ -143,38 +151,38 @@ var codec_err_at: u64;
 // Slot i's value (or first child), span offset, span length (or child
 // count) and present flag: an index past the pool halts where pv[i], po[i],
 // pl[i] or pp[i] trapped.
-@total @bound(16) fn pool_v(i: u64) -> u64 {
+@halts("unreviewed") @bound(16) fn pool_v(i: u64) -> u64 {
     if i >= POOL { exit(99); }
     return pv[i];
 }
-@total @bound(16) fn pool_o(i: u64) -> u64 {
+@halts("unreviewed") @bound(16) fn pool_o(i: u64) -> u64 {
     if i >= POOL { exit(99); }
     return po[i];
 }
-@total @bound(16) fn pool_l(i: u64) -> u64 {
+@untrusted @halts("unreviewed") @bound(16) fn pool_l(i: u64) -> u64 {
     if i >= POOL { exit(99); }
     return pl[i];
 }
-@total @bound(16) fn pool_p(i: u64) -> u64 {
+@halts("unreviewed") @bound(16) fn pool_p(i: u64) -> u64 {
     if i >= POOL { exit(99); }
     return pp[i];
 }
-@total @bound(16) fn pool_k(i: u64) -> u64 {
+@halts("unreviewed") @bound(16) fn pool_k(i: u64) -> FieldKind {
     if i >= POOL { exit(99); }
-    return pk[i];
+    return FieldKind(pk[i]);
 }
 
-// Slot t, a transaction dec_listof kept as its bytes (K_TXL), decoded in
-// place as dec_listof would have (dec_field's K_TX over its item): 0 when
+// Slot t, a transaction dec_listof kept as its bytes (FieldKind.TxL), decoded in
+// place as dec_listof would have (dec_field's FieldKind.Tx over its item): 0 when
 // it decodes whole or was decoded already, else 1.
 fn dec_txl(t: u64) -> u64 {
     if t >= POOL { exit(99); }
-    if pk[t] != K_TXL {
+    if pk[t] != FieldKind.TxL {
         return 0;
     }
     let n = pl[t];
     let p = pool_span(t, n);
-    let e = dec_field(DEC_DEP, K_TX, 0, t, p, n);
+    let e = dec_field(DEC_DEP, FieldKind.Tx, 0, t, p, n);
     if e != 0 || rd_end != wadd(p, n) {
         return 1;
     }
@@ -190,7 +198,7 @@ fn dec_txl_at(t: u64, o: u64, n: u64) -> u64 {
     if dec_lz_e < dec_lz_p || n < 2 || o > m || n > m - o {
         return 1;
     }
-    pk[t] = K_TXL;
+    pk[t] = FieldKind.TxL;
     po[t] = wadd(dec_lz_p, o);   // at most dec_lz_e (checked above)
     pl[t] = n;
     pp[t] = 1;
@@ -204,7 +212,7 @@ fn dec_txl_off(t: u64) -> u64 {
     if t >= POOL { exit(99); }
     let o = po[t];
     let n = pl[t];
-    if pk[t] != K_TXL || o < dec_lz_p || n >= 16777216 || o - dec_lz_p >= 1099511627776 {
+    if pk[t] != FieldKind.TxL || o < dec_lz_p || n >= 16777216 || o - dec_lz_p >= 1099511627776 {
         return 0;
     }
     return ((o - dec_lz_p) << 24) | n;
@@ -219,7 +227,7 @@ fn dec_txl_leg(t: u64) -> u64 {
     return t;
 }
 
-// Slot t, a transaction dec_listof kept as its bytes (K_TXL), into the
+// Slot t, a transaction dec_listof kept as its bytes (FieldKind.TxL), into the
 // encoder as the block carries its 2718 encoding: a typed one's string, a
 // legacy list whole. rlp_hdr takes canonical headers only (dec_listof read
 // this one's), so these are the bytes tempo.tl enc_tx_2718_2 writes for it
@@ -247,24 +255,24 @@ fn dec_txl_rtype(t: u64) -> u64 {
 }
 
 // The type byte of slot t's transaction (TxType: a list is legacy, 0): a
-// decoded one's, or the one dec_listof kept beside a K_TXL slot's bytes;
+// decoded one's, or the one dec_listof kept beside a FieldKind.TxL slot's bytes;
 // 256 when they hold no type byte.
 fn dec_txl_type(t: u64) -> u64 {
     if t >= POOL { exit(99); }
-    if pk[t] != K_TXL {
+    if pk[t] != FieldKind.TxL {
         return po[t];
     }
     return pv[t];
 }
 
-// 1 when K_TXL slot t holds a 0x76 transaction whose nonce key (its
+// 1 when FieldKind.TxL slot t holds a 0x76 transaction whose nonce key (its
 // payload's field 6, node/import.tl T_NONCE_KEY) is 32 bytes of 0xff (an
 // expiring nonce: import.tl imp_px_ltag's PX_TEXP), read from its bytes
 // without decoding it; 0 otherwise, or when they do not parse that far
 // (such a transaction fails where it is decoded).
 fn dec_txl_texp(t: u64) -> u64 {
     if t >= POOL { exit(99); }
-    if pk[t] != K_TXL || pv[t] != 0x76 {
+    if pk[t] != FieldKind.TxL || pv[t] != 0x76 {
         return 0;
     }
     let n = pl[t];
@@ -304,7 +312,7 @@ fn dec_txl_texp(t: u64) -> u64 {
     return 1;
 }
 
-// The type byte read from K_TXL slot t's bytes (an item dec_listof's
+// The type byte read from FieldKind.TxL slot t's bytes (an item dec_listof's
 // rlp_hdr checked) without decoding it; 256 when they hold no type byte.
 fn dec_txl_tbyte(t: u64) -> u64 {
     if t >= POOL { exit(99); }
@@ -343,7 +351,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
 
 // Recursively validates the item at p (canonical headers everywhere); dep
 // counts down from TREE_DEP.
-@total @rec(TREE_DEP) fn tree_check(dep: u64, p: u64, lim: u64) -> u64 {
+@halts("unreviewed") @rec(TREE_DEP) fn tree_check(dep: u64, p: u64, lim: u64) -> u64 {
     if dep == 0 {
         return fail(RLP_E_CUSTOM, p);
     }
@@ -375,7 +383,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
     return 0;
 }
 
-@total @rec(TREE_DEP) @span(p, n) fn tree_enc(dep: u64, p: u64, n: u64) -> u64 {
+@halts("unreviewed") @rec(TREE_DEP) @span(p, n) fn tree_enc(dep: u64, p: u64, n: u64) -> u64 {
     if dep == 0 {
         exit(72);                       // never: tree_check bounds the depth
     }
@@ -414,7 +422,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
 
 // Decodes one field of kind/arg at p into pool slot i; sets rd_end to the
 // next position. The field lies in the n bytes at p (the old lim is p + n).
-@total @rec(DEC_DEP) @span(p, n) fn dec_field(dep: u64, kind: u64, arg: u64, i: u64, p: u64, n: u64) -> u64 {
+@halts("unreviewed") @rec(DEC_DEP) @span(p, n) fn dec_field(dep: u64, kind: FieldKind, arg: u64, i: u64, p: u64, n: u64) -> u64 {
     if dep == 0 {
         return fail(RLP_E_CUSTOM, p);   // never: no schema nests DEC_DEP deep
     }
@@ -428,28 +436,28 @@ fn dec_txl_tbyte(t: u64) -> u64 {
     // only where the strict path below accepts the same bytes with the same
     // result; anything else (long forms, lists, every error) goes there.
     // Lists go straight to their decoders, as the strict path sends them.
-    if kind == K_STRUCT {
+    if kind == FieldKind.Struct {
         return dec_struct(dep - 1, arg, i, p, n);
     }
-    if kind == K_LISTOF {
+    if kind == FieldKind.ListOf {
         return dec_listof(dep - 1, arg, i, p, n);
     }
-    if kind == K_TX {
+    if kind == FieldKind.Tx {
         return dec_tx(dep - 1, i, p, n);
     }
     if n > 0 {
         let b = load8(p);
-        if kind == K_FIX {
+        if kind == FieldKind.Fix {
             if arg >= 2 && arg <= 55 && arg < n && b == 0x80 + arg {
                 po[i] = p + 1;
                 pl[i] = arg;
                 rd_end = p + 1 + arg;
                 return 0;
             }
-        } else if kind == K_U64 || kind == K_UINT || kind == K_BYTES {
+        } else if kind == FieldKind.U64 || kind == FieldKind.Uint || kind == FieldKind.Bytes {
             // (0x00 is no integer: zero is 0x80, RLP_E_LEADZERO)
-            if b < 0x80 && (b != 0 || kind == K_BYTES) {
-                if kind == K_U64 {
+            if b < 0x80 && (b != 0 || kind == FieldKind.Bytes) {
+                if kind == FieldKind.U64 {
                     pv[i] = b;
                 }
                 po[i] = p;
@@ -467,9 +475,9 @@ fn dec_txl_tbyte(t: u64) -> u64 {
                 if m == 1 && n > 1 && load8(p + 1) < 0x80 {
                     ok = 0;      // RLP_E_NONCANON1
                 }
-                if kind != K_BYTES {
+                if kind != FieldKind.Bytes {
                     let maxb = arg;
-                    if kind == K_U64 {
+                    if kind == FieldKind.U64 {
                         maxb = 8;
                     }
                     if m > maxb || (m > 0 && n > 1 && load8(p + 1) == 0) {
@@ -477,7 +485,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
                     }
                 }
                 if ok == 1 {
-                    if kind == K_U64 {
+                    if kind == FieldKind.U64 {
                         let v = 0;
                         let k = 0;
                         while k < m && k < 8 && k + 1 < n fuel 8 {
@@ -492,7 +500,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
                     return 0;
                 }
             }
-        } else if kind == K_OPTFIX {
+        } else if kind == FieldKind.OptFix {
             if b == 0x80 {
                 pp[i] = 0;
                 po[i] = p + 1;
@@ -513,7 +521,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
 
 // dec_field without its fast paths: every kind through the strict decoder
 // (drivers/node_dec_fast.tl checks the fast paths against it).
-@total @rec(DEC_DEP) @span(p, n) fn dec_field_strict(dep: u64, kind: u64, arg: u64, i: u64, p: u64, n: u64) -> u64 {
+@halts("unreviewed") @rec(DEC_DEP) @span(p, n) fn dec_field_strict(dep: u64, kind: FieldKind, arg: u64, i: u64, p: u64, n: u64) -> u64 {
     if dep == 0 {
         return fail(RLP_E_CUSTOM, p);   // never: no schema nests DEC_DEP deep
     }
@@ -524,19 +532,19 @@ fn dec_txl_tbyte(t: u64) -> u64 {
     pk[i] = kind;
     pp[i] = 1;
     let e = 0;
-    if kind == K_U64 {
+    if kind == FieldKind.U64 {
         e = rlp_u64(p, lim);
         pv[i] = rd_val;
-    } else if kind == K_UINT {
+    } else if kind == FieldKind.Uint {
         e = rlp_uint(p, lim, arg);
-    } else if kind == K_FIX {
+    } else if kind == FieldKind.Fix {
         e = rlp_fixed(p, lim, arg);
-    } else if kind == K_BYTES {
+    } else if kind == FieldKind.Bytes {
         e = rlp_str(p, lim);
-    } else if kind == K_BOOL {
+    } else if kind == FieldKind.Bool {
         e = rlp_bool(p, lim);
         pv[i] = rd_val;
-    } else if kind == K_OPTFIX {
+    } else if kind == FieldKind.OptFix {
         e = rlp_str(p, lim);
         if e == 0 {
             if rd_len == 0 {
@@ -545,25 +553,25 @@ fn dec_txl_tbyte(t: u64) -> u64 {
                 e = RLP_E_LENGTH;
             }
         }
-    } else if kind == K_STRUCT {
+    } else if kind == FieldKind.Struct {
         return dec_struct(dep - 1, arg, i, p, n);
-    } else if kind == K_OPTSTRUCT {
+    } else if kind == FieldKind.OptStruct {
         if n > 0 && load8(p) == 0x80 {
             pp[i] = 0;
             rd_end = p + 1;
             return 0;
         }
         return dec_struct(dep - 1, arg, i, p, n);
-    } else if kind == K_MAYBELIST {
+    } else if kind == FieldKind.MaybeList {
         if n > 0 && load8(p) >= 0xc0 {
             return dec_struct(dep - 1, arg, i, p, n);
         }
         pp[i] = 0;
         rd_end = p;
         return 0;
-    } else if kind == K_LISTOF {
+    } else if kind == FieldKind.ListOf {
         return dec_listof(dep - 1, arg, i, p, n);
-    } else if kind == K_TREE {
+    } else if kind == FieldKind.Tree {
         e = tree_check(TREE_DEP, p, lim);
         po[i] = p;
         let r = rd_end;
@@ -572,21 +580,21 @@ fn dec_txl_tbyte(t: u64) -> u64 {
             pl[i] = r - p;
         }
         return e;
-    } else if kind == K_TX {
+    } else if kind == FieldKind.Tx {
         return dec_tx(dep - 1, i, p, n);
-    } else if kind == K_NZU64 {
+    } else if kind == FieldKind.NzU64 {
         e = rlp_u64(p, lim);
         pv[i] = rd_val;
         if e == 0 && (rd_val == 0 || (arg != 0 && rd_val != arg)) {
             e = RLP_E_CUSTOM;
         }
-    } else if kind == K_ENUM {
+    } else if kind == FieldKind.Enum {
         e = rlp_u64(p, lim);
         pv[i] = rd_val;
         if e == 0 && rd_val > arg {
             e = RLP_E_CUSTOM;
         }
-    } else if kind == K_SIG {
+    } else if kind == FieldKind.Sig {
         e = rlp_str(p, lim);
         if e == 0 {
             let so = rd_off;
@@ -605,7 +613,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
             rd_len = sl;
             rd_end = se;
         }
-    } else if kind == K_TOPT {
+    } else if kind == FieldKind.TOpt {
         if n > 1 && load8(p) == 0x80 {
             pp[i] = 0;
             rd_end = p + 1;
@@ -622,8 +630,8 @@ fn dec_txl_tbyte(t: u64) -> u64 {
         if f0 >= MAX_SE {
             return fail(RLP_E_CUSTOM, p);
         }
-        e = dec_field(dep - 1, se_kind[f0], se_arg[f0], c, p, n);
-        pk[i] = K_TOPT;
+        e = dec_field(dep - 1, FieldKind(se_kind[f0]), se_arg[f0], c, p, n);
+        pk[i] = FieldKind.TOpt;
         pv[i] = c;
         pp[i] = 1;
         return e;
@@ -639,7 +647,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
 }
 
 // A list against schema sc into pool slot i (children allocated in the pool).
-@total @rec(DEC_DEP) @span(p, n) fn dec_struct(dep: u64, sc: u64, i: u64, p: u64, n: u64) -> u64 {
+@halts("unreviewed") @rec(DEC_DEP) @span(p, n) fn dec_struct(dep: u64, sc: u64, i: u64, p: u64, n: u64) -> u64 {
     if dep == 0 {
         return fail(RLP_E_CUSTOM, p);   // never: no schema nests DEC_DEP deep
     }
@@ -671,7 +679,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
     if c >= POOL {
         return fail(RLP_E_CAP, p);
     }
-    pk[i] = K_STRUCT;
+    pk[i] = FieldKind.Struct;
     pv[i] = c;
     po[i] = sc;
     let base = sch_start[sc];
@@ -688,15 +696,15 @@ fn dec_txl_tbyte(t: u64) -> u64 {
         if bk >= MAX_SE {
             return fail(RLP_E_CUSTOM, p);
         }
-        let kind = se_kind[bk];
+        let kind = FieldKind(se_kind[bk]);
         let arg = se_arg[bk];
         let s = c + k;
         if s >= POOL {
             return fail(RLP_E_CAP, p);  // never: pool_alloc(nf) reserved c .. c + nf
         }
-        // dec_field's K_FIX fast path, inline (hashes, addresses); eo <= n
-        if kind == K_FIX && arg >= 2 && arg <= 55 && qo < eo && qo < n && arg < eo - qo && load8(p + qo) == 0x80 + arg {
-            pk[s] = K_FIX;
+        // dec_field's FieldKind.Fix fast path, inline (hashes, addresses); eo <= n
+        if kind == FieldKind.Fix && arg >= 2 && arg <= 55 && qo < eo && qo < n && arg < eo - qo && load8(p + qo) == 0x80 + arg {
+            pk[s] = FieldKind.Fix;
             pp[s] = 1;
             po[s] = p + qo + 1;
             pl[s] = arg;
@@ -725,7 +733,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
     return 0;
 }
 
-@total @rec(DEC_DEP) @span(p, n) fn dec_listof(dep: u64, sc: u64, i: u64, p: u64, n: u64) -> u64 {
+@halts("unreviewed") @rec(DEC_DEP) @span(p, n) fn dec_listof(dep: u64, sc: u64, i: u64, p: u64, n: u64) -> u64 {
     if dep == 0 {
         return fail(RLP_E_CUSTOM, p);   // never: no schema nests DEC_DEP deep
     }
@@ -753,20 +761,20 @@ fn dec_txl_tbyte(t: u64) -> u64 {
     if f0 >= MAX_SE {
         return fail(RLP_E_CUSTOM, p);
     }
-    let kind = se_kind[f0];
+    let kind = FieldKind(se_kind[f0]);
     let arg = se_arg[f0];
-    if dec_lazy != 0 && kind == K_TX {
+    if dec_lazy != 0 && kind == FieldKind.Tx {
         dec_lz_p = q;
         dec_lz_e = end;
     }
-    if dec_lazy == 2 && kind == K_TX {
+    if dec_lazy == 2 && kind == FieldKind.Tx {
         // phase 1 walked these bytes: dec_lz_n items, each without its
         // span until dec_txl_at (one read before that does not decode)
         let c2 = pool_alloc(dec_lz_n);
         if c2 >= POOL {
             return fail(RLP_E_CAP, p);
         }
-        pk[i] = K_LISTOF;
+        pk[i] = FieldKind.ListOf;
         pv[i] = c2;
         po[i] = sc;
         pl[i] = dec_lz_n;
@@ -777,7 +785,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
             if s2 >= POOL {
                 return fail(RLP_E_CAP, p);  // never: pool_alloc reserved c2 .. c2 + dec_lz_n
             }
-            pk[s2] = K_TXL;
+            pk[s2] = FieldKind.TxL;
             pl[s2] = 0;
             pv[s2] = 256;
             j = j + 1;
@@ -785,7 +793,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
         rd_end = end;
         return 0;
     }
-    if dec_lazy == 1 && kind == K_TX {
+    if dec_lazy == 1 && kind == FieldKind.Tx {
         // phase 1 (TL_PARX): each item's header only, in one pass; the
         // pool is a bump allocator, so one slot at a time is contiguous
         let c1 = pn;
@@ -799,7 +807,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
             if s1 >= POOL || s1 != wadd(c1, m) {
                 return fail(RLP_E_CAP, p);
             }
-            pk[s1] = K_TXL;
+            pk[s1] = FieldKind.TxL;
             po[s1] = q;
             pl[s1] = wsub(rd_end, q);
             pp[s1] = 1;
@@ -810,7 +818,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
         if q < end {
             return fail(RLP_E_CAP, q);  // over 2^26 items
         }
-        pk[i] = K_LISTOF;
+        pk[i] = FieldKind.ListOf;
         pv[i] = c1;
         po[i] = sc;
         pl[i] = m;
@@ -838,7 +846,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
     if c >= POOL {
         return fail(RLP_E_CAP, p);
     }
-    pk[i] = K_LISTOF;
+    pk[i] = FieldKind.ListOf;
     pv[i] = c;
     po[i] = sc;
     pl[i] = cnt;
@@ -864,48 +872,48 @@ fn dec_txl_tbyte(t: u64) -> u64 {
     return 0;
 }
 
-@total @rec(DEC_DEP) fn enc_field(dep: u64, i: u64) -> u64 {
+@halts("unreviewed") @rec(DEC_DEP) fn enc_field(dep: u64, i: u64) -> u64 {
     if dep == 0 || i >= POOL {
         exit(72);                       // never: pool trees nest under DEC_DEP
     }
-    let kind = pk[i];
-    if kind == K_U64 || kind == K_NZU64 || kind == K_ENUM {
+    let kind = FieldKind(pk[i]);
+    if kind == FieldKind.U64 || kind == FieldKind.NzU64 || kind == FieldKind.Enum {
         return enc_u64(pv[i]);
     }
-    if kind == K_TOPT {
+    if kind == FieldKind.TOpt {
         if pp[i] == 0 {
             return enc_byte(0x80);
         }
         return enc_field(dep - 1, pv[i]);
     }
-    if kind == K_BOOL {
+    if kind == FieldKind.Bool {
         return enc_bool(pv[i]);
     }
-    if kind == K_OPTFIX && pp[i] == 0 {
+    if kind == FieldKind.OptFix && pp[i] == 0 {
         return enc_byte(0x80);
     }
-    if kind == K_UINT || kind == K_FIX || kind == K_BYTES || kind == K_SIG || kind == K_OPTFIX {
+    if kind == FieldKind.Uint || kind == FieldKind.Fix || kind == FieldKind.Bytes || kind == FieldKind.Sig || kind == FieldKind.OptFix {
         let ns = pl[i];
         let sa = pool_span(i, ns);
         return enc_str(sa, ns);
     }
-    if kind == K_OPTSTRUCT || kind == K_MAYBELIST {
+    if kind == FieldKind.OptStruct || kind == FieldKind.MaybeList {
         if pp[i] == 0 {
-            if kind == K_OPTSTRUCT {
+            if kind == FieldKind.OptStruct {
                 return enc_byte(0x80);
             }
             return 0;
         }
     }
-    if kind == K_TREE {
+    if kind == FieldKind.Tree {
         let nt = pl[i];
         let ta = pool_span(i, nt);
         return tree_enc(TREE_DEP, ta, nt);
     }
-    if kind == K_TX {
+    if kind == FieldKind.Tx {
         return enc_tx(dep - 1, i);
     }
-    // K_STRUCT, K_LISTOF and present options: a list of the children.
+    // FieldKind.Struct, FieldKind.ListOf and present options: a list of the children.
     let s = enc_list_begin();
     let c = pv[i];
     let nc = pl[i];
@@ -928,7 +936,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
 var enc_plen: [u64; POOL];
 
 // Encoded size of the RLP string of the n bytes at a (enc_str).
-@total @span(a, n) fn str_len(a: u64, n: u64) -> u64 {
+@total @span(a, n) fn str_len(a: u64, n: u64) -> Len {
     if n == 1 && load8(a) < 0x80 {
         return 1;
     }
@@ -936,7 +944,7 @@ var enc_plen: [u64; POOL];
 }
 
 // Encoded size of tree_enc's output for the item at p.
-@total @rec(TREE_DEP) @span(p, n) fn tree_len(dep: u64, p: u64, n: u64) -> u64 {
+@halts("unreviewed") @rec(TREE_DEP) @span(p, n) fn tree_len(dep: u64, p: u64, n: u64) -> Len {
     if dep == 0 {
         exit(72);                       // never: tree_check bounds the depth
     }
@@ -974,12 +982,12 @@ var enc_plen: [u64; POOL];
 
 // Encoded size of slot i (what enc_field writes); a list's payload length
 // goes to enc_plen.
-@total @rec(DEC_DEP) fn enc_len(dep: u64, i: u64) -> u64 {
+@halts("unreviewed") @rec(DEC_DEP) fn enc_len(dep: u64, i: u64) -> Len {
     if dep == 0 || i >= POOL {
         exit(72);                       // never: pool trees nest under DEC_DEP
     }
-    let kind = pk[i];
-    if kind == K_FIX || kind == K_UINT || kind == K_BYTES || kind == K_SIG {
+    let kind = FieldKind(pk[i]);
+    if kind == FieldKind.Fix || kind == FieldKind.Uint || kind == FieldKind.Bytes || kind == FieldKind.Sig {
         let n = pl[i];
         if n == 1 && load8(pool_span(i, 1)) < 0x80 {
             return 1;
@@ -989,17 +997,17 @@ var enc_plen: [u64; POOL];
         }
         return wadd(1 + be_len(n), n);
     }
-    if kind == K_U64 || kind == K_NZU64 || kind == K_ENUM {
+    if kind == FieldKind.U64 || kind == FieldKind.NzU64 || kind == FieldKind.Enum {
         let v = pv[i];
         if v < 0x80 {
             return 1;
         }
         return 1 + be_len(v);
     }
-    if kind == K_BOOL {
+    if kind == FieldKind.Bool {
         return 1;
     }
-    if kind == K_OPTFIX {
+    if kind == FieldKind.OptFix {
         if pp[i] == 0 {
             return 1;
         }
@@ -1007,26 +1015,26 @@ var enc_plen: [u64; POOL];
         let oa = pool_span(i, no);
         return str_len(oa, no);
     }
-    if kind == K_TOPT {
+    if kind == FieldKind.TOpt {
         if pp[i] == 0 {
             return 1;
         }
         return enc_len(dep - 1, pv[i]);
     }
-    if kind == K_OPTSTRUCT || kind == K_MAYBELIST {
+    if kind == FieldKind.OptStruct || kind == FieldKind.MaybeList {
         if pp[i] == 0 {
-            if kind == K_OPTSTRUCT {
+            if kind == FieldKind.OptStruct {
                 return 1;
             }
             return 0;
         }
     }
-    if kind == K_TREE {
+    if kind == FieldKind.Tree {
         let nt = pl[i];
         let ta = pool_span(i, nt);
         return tree_len(TREE_DEP, ta, nt);
     }
-    if kind == K_TX {
+    if kind == FieldKind.Tx {
         return enc_tx_len(dep - 1, i);
     }
     let c = pv[i];
@@ -1047,7 +1055,7 @@ var enc_plen: [u64; POOL];
 // A header for a payload of len bytes at wp, written straight to the buffer
 // (enc_field2 checked the room first, enc_at halts past it; no fault:
 // enc_field2 runs none).
-@total fn enc_put_hdr(base: u64, len: u64) -> u64 {
+@halts("unreviewed") fn enc_put_hdr(base: u64, len: Len) -> u64 {
     if base > 0xc0 {
         exit(72);                       // never: 0x80 or 0xc0
     }
@@ -1077,12 +1085,12 @@ var enc_plen: [u64; POOL];
 
 // Writes slot i after enc_len(i): lists as a header of enc_plen bytes, then
 // their children in place; leaves as enc_field writes them.
-@total @rec(DEC_DEP) fn enc_put(dep: u64, i: u64) -> u64 {
+@halts("unreviewed") @rec(DEC_DEP) fn enc_put(dep: u64, i: u64) -> u64 {
     if dep == 0 || i >= POOL {
         exit(72);                       // never: pool trees nest under DEC_DEP
     }
-    let kind = pk[i];
-    if kind == K_FIX || kind == K_UINT || kind == K_BYTES || kind == K_SIG || (kind == K_OPTFIX && pp[i] == 1) {
+    let kind = FieldKind(pk[i]);
+    if kind == FieldKind.Fix || kind == FieldKind.Uint || kind == FieldKind.Bytes || kind == FieldKind.Sig || (kind == FieldKind.OptFix && pp[i] == 1) {
         let n = pl[i];
         let a = pool_span(i, n);
         if n == 1 && load8(a) < 0x80 {
@@ -1108,7 +1116,7 @@ var enc_plen: [u64; POOL];
         wp = wadd(w, n);
         return 0;
     }
-    if kind == K_U64 || kind == K_NZU64 || kind == K_ENUM {
+    if kind == FieldKind.U64 || kind == FieldKind.NzU64 || kind == FieldKind.Enum {
         let v = pv[i];
         let w = wp;
         if v == 0 {
@@ -1138,7 +1146,7 @@ var enc_plen: [u64; POOL];
         wp = wadd(w, m);
         return 0;
     }
-    if kind == K_STRUCT || kind == K_LISTOF || ((kind == K_OPTSTRUCT || kind == K_MAYBELIST) && pp[i] == 1) {
+    if kind == FieldKind.Struct || kind == FieldKind.ListOf || ((kind == FieldKind.OptStruct || kind == FieldKind.MaybeList) && pp[i] == 1) {
         enc_put_hdr(0xc0, enc_plen[i]);
         let c = pv[i];
         let nc = pl[i];
@@ -1149,10 +1157,10 @@ var enc_plen: [u64; POOL];
         }
         return 0;
     }
-    if kind == K_TX {
+    if kind == FieldKind.Tx {
         return enc_tx_put(dep - 1, i);
     }
-    if kind == K_TOPT && pp[i] == 1 {
+    if kind == FieldKind.TOpt && pp[i] == 1 {
         return enc_put(dep - 1, pv[i]);
     }
     return enc_field(DEC_DEP, i);       // (enc_field's own cycle, from the top)
@@ -1170,3 +1178,4 @@ var enc_plen: [u64; POOL];
     return enc_put(DEC_DEP, i);
 }
 
+unitless dec_txl_off "a packed span word: the offset from the list payload << 24 | the length, neither one offset nor one length";

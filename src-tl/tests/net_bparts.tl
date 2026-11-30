@@ -112,7 +112,7 @@ fn tb_txs_are(j0: u64) -> u64 {
 }
 
 // bp_dec over tb_b's first n bytes.
-fn tb_dec(n: u64) -> u64 {
+fn tb_dec(n: u64) -> BpErr {
     return bp_dec(mem_sl(bufaddr(tb_b), TB_CAP, 0, n), n);
 }
 
@@ -159,7 +159,7 @@ fn tb_roundtrip() -> u64 {
     let n = tb_mk(7, 42, 0, 0, 0, 2, 0);
     tb_check(n > 0, 1);
     let e = tb_dec(n);
-    tb_check(e == 0, 2);
+    tb_check(e == BpErr.None, 2);
     tb_check(bpd_epoch == 7 && bpd_view == 42 && bpd_idx == 0 && bpd_flags == 0 && bpd_k == 2, 3);
     tb_check(bpd_env == BP_HDR && bpd_xn == 5, 4);
     // the env record as given, its length word set to the extra data's
@@ -171,13 +171,13 @@ fn tb_roundtrip() -> u64 {
     // part 1: 3 txs
     n = tb_mk(7, 42, 1, 0, 2, 3, 0);
     e = tb_dec(n);
-    tb_check(e == 0 && bpd_idx == 1 && bpd_k == 3 && bpd_env == 0 && bpd_tx == BP_HDR + 8, 10);
+    tb_check(e == BpErr.None && bpd_idx == 1 && bpd_k == 3 && bpd_env == 0 && bpd_tx == BP_HDR + 8, 10);
     tb_check(tb_txs_are(2) == 1, 11);
     tb_check(tb_sq(n, e, 1, 1, 1100) == BP_A_TXS, 12);
     // part 2, final: 1 tx, the digest, 6 in all
     n = tb_mk(7, 42, 2, BP_F_FINAL, 5, 1, 6);
     e = tb_dec(n);
-    tb_check(e == 0 && bpd_flags == BP_F_FINAL && bpd_total == 6 && bpd_k == 1, 13);
+    tb_check(e == BpErr.None && bpd_flags == BP_F_FINAL && bpd_total == 6 && bpd_k == 1, 13);
     tb_check(tb_txs_are(5) == 1 && mem_eq(mem_sl(b, TB_CAP, bpd_dig, 32), bufaddr(tb_d), 32) == 1, 14);
     tb_check(tb_sq(n, e, 1, 1, 1200) == (BP_A_TXS | BP_A_END), 15);
     tb_check(bps_st == 2 && bps_n == 6 && mem_eq(bufaddr(bps_dig), bufaddr(tb_d), 32) == 1, 16);
@@ -187,12 +187,12 @@ fn tb_roundtrip() -> u64 {
     bps_st = 0;
     n = tb_mk(8, 50, 0, BP_F_FINAL, 0, 0, 0);
     e = tb_dec(n);
-    tb_check(e == 0 && bpd_k == 0 && bpd_total == 0 && n == BP_HDR + BP_ENV + 5 + 8 + BP_FIN, 18);
+    tb_check(e == BpErr.None && bpd_k == 0 && bpd_total == 0 && n == BP_HDR + BP_ENV + 5 + 8 + BP_FIN, 18);
     tb_check(tb_sq(n, e, 3, 1, 1000) == (BP_A_BEGIN | BP_A_TXS | BP_A_END) && bps_st == 2 && bps_from == 3, 19);
     // an abort part
     n = bp_put_abort(b, TB_CAP, 8, 51, 4);
     e = tb_dec(n);
-    tb_check(n == BP_HDR && e == 0 && bpd_flags == BP_F_ABORT && bpd_view == 51 && bpd_idx == 4, 20);
+    tb_check(n == BP_HDR && e == BpErr.None && bpd_flags == BP_F_ABORT && bpd_view == 51 && bpd_idx == 4, 20);
     // a batch at the sender's caps fits a part
     let o = bp_tx_at(1, 0);
     let j = 0;
@@ -209,8 +209,8 @@ fn tb_roundtrip() -> u64 {
 }
 
 // A malformed part (tb_b's first n bytes) refused with error want, and it
-// aborts an open stream (BP_R_MALFORMED); with none open it is dropped.
-fn tb_bad(n: u64, want: u64, id: u64) -> u64 {
+// aborts an open stream (BpWhy.Malformed); with none open it is dropped.
+fn tb_bad(n: u64, want: BpErr, id: u64) -> u64 {
     let b = mem_sl(bufaddr(tb_b), TB_CAP, 0, n);
     let e = bp_dec(b, n);
     tb_check(e == want, id);
@@ -219,7 +219,7 @@ fn tb_bad(n: u64, want: u64, id: u64) -> u64 {
     bps_epoch = 7;
     bps_from = 1;
     bps_next = 1;
-    tb_check(bp_seq(b, n, e, 1, 1, 1000) == BP_A_ABORT && bps_st == 0 && bps_why == BP_R_MALFORMED, id + 1);
+    tb_check(bp_seq(b, n, e, 1, 1, 1000) == BP_A_ABORT && bps_st == 0 && bps_why == BpWhy.Malformed, id + 1);
     tb_check(bp_seq(b, n, e, 1, 1, 1000) == BP_A_DROP, id + 2);
     return 0;
 }
@@ -231,61 +231,61 @@ fn tb_malformed() -> u64 {
         tb_check(0, 99);
         return 0;
     }
-    tb_bad(BP_HDR - 1, BP_E_SHORT, 100);
-    tb_bad(0, BP_E_SHORT, 103);
+    tb_bad(BP_HDR - 1, BpErr.Short, 100);
+    tb_bad(0, BpErr.Short, 103);
     store8(b, 0xfa);
-    tb_bad(n, BP_E_TAG, 106);
+    tb_bad(n, BpErr.Tag, 106);
     store8(b, BP_TAG);
     store8(b + 1, 2);
-    tb_bad(n, BP_E_TAG, 109);
+    tb_bad(n, BpErr.Tag, 109);
     store8(b + 1, BP_VER);
     store8(b + 2, 3);
-    tb_bad(n, BP_E_FLAGS, 112);
+    tb_bad(n, BpErr.Flags, 112);
     store8(b + 2, 4);
-    tb_bad(n, BP_E_FLAGS, 115);
+    tb_bad(n, BpErr.Flags, 115);
     store8(b + 2, 0);
-    tb_check(tb_dec(n) == 0, 118);
+    tb_check(tb_dec(n) == BpErr.None, 118);
     // truncated: the env record, the extra data, the count, a transaction
-    tb_bad(BP_HDR + BP_ENV - 1, BP_E_ENV, 120);
-    tb_bad(BP_HDR + BP_ENV + 4, BP_E_EXTRA, 123);
-    tb_bad(BP_HDR + BP_ENV + 5 + 7, BP_E_COUNT, 126);
-    tb_bad(n - 1, BP_E_TX, 129);
-    tb_bad(BP_HDR + BP_ENV + 5 + 8, BP_E_TX, 132);
+    tb_bad(BP_HDR + BP_ENV - 1, BpErr.Env, 120);
+    tb_bad(BP_HDR + BP_ENV + 4, BpErr.Extra, 123);
+    tb_bad(BP_HDR + BP_ENV + 5 + 7, BpErr.Count, 126);
+    tb_bad(n - 1, BpErr.Tx, 129);
+    tb_bad(BP_HDR + BP_ENV + 5 + 8, BpErr.Tx, 132);
     // bytes after the end
-    tb_bad(n + 1, BP_E_TRAIL, 135);
+    tb_bad(n + 1, BpErr.Trail, 135);
     // extra data longer than BP_XMAX
     store64(b + BP_HDR + 124, BP_XMAX + 1);
-    tb_bad(n, BP_E_EXTRA, 138);
+    tb_bad(n, BpErr.Extra, 138);
     store64(b + BP_HDR + 124, 5);
     // a count over BP_TXS, a count of more than the part holds
     let co = BP_HDR + BP_ENV + 5;
     store64(b + co, BP_TXS + 1);
-    tb_bad(n, BP_E_COUNT, 141);
+    tb_bad(n, BpErr.Count, 141);
     store64(b + co, 3);
-    tb_bad(n, BP_E_TX, 144);
+    tb_bad(n, BpErr.Tx, 144);
     store64(b + co, 1);
-    tb_bad(n, BP_E_TRAIL, 147);
+    tb_bad(n, BpErr.Trail, 147);
     store64(b + co, 2);
     // a transaction of length 0, one longer than the part
     let lo = load64(b + co + 8);
     store64(b + co + 8, 0);
-    tb_bad(n, BP_E_TX, 150);
+    tb_bad(n, BpErr.Tx, 150);
     store64(b + co + 8, 100000);
-    tb_bad(n, BP_E_TX, 153);
+    tb_bad(n, BpErr.Tx, 153);
     store64(b + co + 8, lo);
-    tb_check(tb_dec(n) == 0, 156);
+    tb_check(tb_dec(n) == BpErr.None, 156);
     // a final part without its trailer, or a short one
     let f = tb_mk(7, 42, 1, BP_F_FINAL, 2, 3, 5);
     if f < 100 || f > 400 {
         tb_check(0, 156);
         return 0;
     }
-    tb_check(tb_dec(f) == 0, 157);
-    tb_bad(f - BP_FIN, BP_E_FIN, 158);
-    tb_bad(f - 1, BP_E_FIN, 161);
+    tb_check(tb_dec(f) == BpErr.None, 157);
+    tb_bad(f - BP_FIN, BpErr.Fin, 158);
+    tb_bad(f - 1, BpErr.Fin, 161);
     // an abort part with a byte more
     let a = bp_put_abort(b, TB_CAP, 7, 42, 1);
-    tb_bad(a + 1, BP_E_ABORT, 164);
+    tb_bad(a + 1, BpErr.Abort, 164);
     return 0;
 }
 
@@ -300,7 +300,7 @@ fn tb_count_cap() -> u64 {
         return 0;
     }
     let e = tb_dec(n);
-    tb_check(e == 0 && bpd_k == BP_TXS && tb_txs_are(0) == 1, 171);
+    tb_check(e == BpErr.None && bpd_k == BP_TXS && tb_txs_are(0) == 1, 171);
     tb_check(tb_mk(7, 42, 1, 0, 0, BP_TXS + 1, 0) == 0, 172);
     // the same part with one record more and its count one more
     n = tb_mk(7, 42, 1, 0, 0, BP_TXS, 0);
@@ -311,10 +311,10 @@ fn tb_count_cap() -> u64 {
     store64(mem_sl(b, TB_CAP, n, 8), 1);
     store8(mem_sl(b, TB_CAP, n + 8, 1), 0x42);
     store64(b + BP_HDR, BP_TXS + 1);
-    tb_bad(n + 9, BP_E_COUNT, 174);
+    tb_bad(n + 9, BpErr.Count, 174);
     // with the count BP_TXS the record is a trailing byte run
     store64(b + BP_HDR, BP_TXS);
-    tb_bad(n + 9, BP_E_TRAIL, 177);
+    tb_bad(n + 9, BpErr.Trail, 177);
     return 0;
 }
 
@@ -323,54 +323,54 @@ fn tb_sequence() -> u64 {
     // a gap: part 0, then part 2
     tb_open(42);
     n = tb_mk(7, 42, 2, 0, 2, 1, 0);
-    tb_check(tb_rx(n, 1, 1, 1100) == BP_A_ABORT && bps_why == BP_R_ORDER && bps_st == 0, 200);
+    tb_check(tb_rx(n, 1, 1, 1100) == BP_A_ABORT && bps_why == BpWhy.Order && bps_st == 0, 200);
     // a duplicate: part 1 twice
     tb_open(42);
     n = tb_mk(7, 42, 1, 0, 2, 1, 0);
     tb_check(tb_rx(n, 1, 1, 1100) == BP_A_TXS, 201);
-    tb_check(tb_rx(n, 1, 1, 1100) == BP_A_ABORT && bps_why == BP_R_ORDER, 202);
+    tb_check(tb_rx(n, 1, 1, 1100) == BP_A_ABORT && bps_why == BpWhy.Order, 202);
     // part 0 twice
     tb_open(42);
     n = tb_mk(7, 42, 0, 0, 0, 2, 0);
-    tb_check(tb_rx(n, 1, 1, 1100) == BP_A_ABORT && bps_why == BP_R_ORDER && bps_st == 0, 203);
+    tb_check(tb_rx(n, 1, 1, 1100) == BP_A_ABORT && bps_why == BpWhy.Order && bps_st == 0, 203);
     // without part 0: dropped, nothing open
     bps_st = 0;
     n = tb_mk(7, 42, 1, 0, 2, 1, 0);
-    tb_check(tb_rx(n, 1, 1, 1100) == BP_A_DROP && bps_why == BP_R_ORDER && bps_st == 0, 204);
+    tb_check(tb_rx(n, 1, 1, 1100) == BP_A_DROP && bps_why == BpWhy.Order && bps_st == 0, 204);
     // a later view's part 1 while view 42 is open
     tb_open(42);
     n = tb_mk(7, 43, 1, 0, 2, 1, 0);
-    tb_check(tb_rx(n, 1, 1, 1100) == BP_A_ABORT && bps_why == BP_R_ORDER, 205);
+    tb_check(tb_rx(n, 1, 1, 1100) == BP_A_ABORT && bps_why == BpWhy.Order, 205);
     // from another peer, of another epoch
     tb_open(42);
     n = tb_mk(7, 42, 1, 0, 2, 1, 0);
-    tb_check(tb_rx(n, 2, 1, 1100) == BP_A_ABORT && bps_why == BP_R_ORDER, 206);
+    tb_check(tb_rx(n, 2, 1, 1100) == BP_A_ABORT && bps_why == BpWhy.Order, 206);
     tb_open(42);
     n = tb_mk(8, 42, 1, 0, 2, 1, 0);
-    tb_check(tb_rx(n, 1, 1, 1100) == BP_A_ABORT && bps_why == BP_R_ORDER, 207);
+    tb_check(tb_rx(n, 1, 1, 1100) == BP_A_ABORT && bps_why == BpWhy.Order, 207);
     // from a peer that does not lead the view: part 0, a later part
     bps_st = 0;
     n = tb_mk(7, 42, 0, 0, 0, 2, 0);
-    tb_check(tb_rx(n, 1, 0, 1000) == BP_A_DROP && bps_why == BP_R_LEADER && bps_st == 0, 208);
+    tb_check(tb_rx(n, 1, 0, 1000) == BP_A_DROP && bps_why == BpWhy.Leader && bps_st == 0, 208);
     tb_open(42);
     n = tb_mk(7, 42, 1, 0, 2, 1, 0);
-    tb_check(tb_rx(n, 1, 0, 1100) == BP_A_ABORT && bps_why == BP_R_LEADER, 209);
+    tb_check(tb_rx(n, 1, 0, 1100) == BP_A_ABORT && bps_why == BpWhy.Leader, 209);
     // a final count that differs: 2 + 1 streamed, 4 said; part 0 final too
     tb_open(42);
     n = tb_mk(7, 42, 1, BP_F_FINAL, 2, 1, 4);
-    tb_check(tb_rx(n, 1, 1, 1100) == BP_A_ABORT && bps_why == BP_R_COUNT, 210);
+    tb_check(tb_rx(n, 1, 1, 1100) == BP_A_ABORT && bps_why == BpWhy.Count, 210);
     bps_st = 0;
     n = tb_mk(7, 42, 0, BP_F_FINAL, 0, 2, 3);
-    tb_check(tb_rx(n, 1, 1, 1100) == BP_A_DROP && bps_why == BP_R_COUNT && bps_st == 0, 211);
+    tb_check(tb_rx(n, 1, 1, 1100) == BP_A_DROP && bps_why == BpWhy.Count && bps_st == 0, 211);
     // the leader's abort part ends it; another peer's does not
     tb_open(42);
     n = bp_put_abort(bufaddr(tb_b), TB_CAP, 7, 42, 1);
     tb_check(tb_rx(n, 2, 1, 1100) == BP_A_DROP && bps_st == 1, 212);
-    tb_check(tb_rx(n, 1, 1, 1100) == BP_A_ABORT && bps_why == BP_R_PEER && bps_st == 0, 213);
+    tb_check(tb_rx(n, 1, 1, 1100) == BP_A_ABORT && bps_why == BpWhy.Peer && bps_st == 0, 213);
     // a newer view's part 0 aborts the open stream and opens its own
     tb_open(42);
     n = tb_mk(7, 44, 0, 0, 0, 3, 0);
-    tb_check(tb_rx(n, 2, 1, 1100) == (BP_A_ABORT | BP_A_BEGIN | BP_A_TXS) && bps_why == BP_R_NEWER, 214);
+    tb_check(tb_rx(n, 2, 1, 1100) == (BP_A_ABORT | BP_A_BEGIN | BP_A_TXS) && bps_why == BpWhy.Newer, 214);
     tb_check(bps_st == 1 && bps_view == 44 && bps_from == 2 && bps_n == 3, 215);
     // ... and an older view's part is stale: dropped, the stream stays
     n = tb_mk(7, 42, 1, 0, 2, 1, 0);
@@ -380,14 +380,14 @@ fn tb_sequence() -> u64 {
     // a timeout: no part for BP_TMO_MS
     tb_open(42);
     tb_check(bp_tick(1000 + BP_TMO_MS) == 0 && bps_st == 1, 218);
-    tb_check(bp_tick(1001 + BP_TMO_MS) == 1 && bps_st == 0 && bps_why == BP_R_TIMEOUT, 219);
+    tb_check(bp_tick(1001 + BP_TMO_MS) == 1 && bps_st == 0 && bps_why == BpWhy.Timeout, 219);
     tb_check(bp_tick(5000) == 0, 220);
     // a part after the final one, from its leader: the ended stream goes
     tb_open(42);
     n = tb_mk(7, 42, 1, BP_F_FINAL, 2, 1, 3);
     tb_check(tb_rx(n, 1, 1, 1100) == (BP_A_TXS | BP_A_END) && bps_st == 2, 221);
     n = tb_mk(7, 42, 2, 0, 3, 1, 0);
-    tb_check(tb_rx(n, 1, 1, 1200) == BP_A_ABORT && bps_why == BP_R_ORDER && bps_st == 0, 222);
+    tb_check(tb_rx(n, 1, 1, 1200) == BP_A_ABORT && bps_why == BpWhy.Order && bps_st == 0, 222);
     // an ended stream stays when another peer sends garbage
     tb_open(42);
     n = tb_mk(7, 42, 1, BP_F_FINAL, 2, 1, 3);
@@ -482,9 +482,9 @@ fn tb_slots() -> u64 {
     // another peer's part of v + 1: dropped, both ended streams stay
     n = tb_mk(7, 43, 3, 0, 4, 1, 0);
     tb_check(tb_px(n, 1, 1, 1060) == BP_A_DROP && bpx_st[0] == 2 && bpx_st[1] == 2, 318);
-    // a second part 0 for v + 1: its stream goes (BP_R_ORDER), v's stays
+    // a second part 0 for v + 1: its stream goes (BpWhy.Order), v's stays
     n = tb_mk(7, 43, 0, 0, 0, 1, 0);
-    tb_check(tb_px(n, 2, 1, 1070) == BP_A_ABORT && bps_why == BP_R_ORDER && bps_s == 1 && bpx_st[1] == 0 && bpx_st[0] == 2, 319);
+    tb_check(tb_px(n, 2, 1, 1070) == BP_A_ABORT && bps_why == BpWhy.Order && bps_s == 1 && bpx_st[1] == 0 && bpx_st[0] == 2, 319);
 
     // v + 1's stream pauses 2 s before the node enters v + 1 (a
     // notarization): not timed out, however long
@@ -496,7 +496,7 @@ fn tb_slots() -> u64 {
     // the node enters v + 1 at 3000: a stall of BP_TMO_MS from then times it out
     tb_check(bp_cur(7, 43, 42, 3000) == 0 && bpx_ent[0] == 1 && bpx_t[0] == 3000, 323);
     tb_check(tb_tick(3000 + BP_TMO_MS) == 0 && bpx_st[0] == 1, 324);
-    tb_check(tb_tick(3001 + BP_TMO_MS) == 1 && bpx_st[0] == 0 && bps_why == BP_R_TIMEOUT && bps_s == 0, 325);
+    tb_check(tb_tick(3001 + BP_TMO_MS) == 1 && bpx_st[0] == 0 && bps_why == BpWhy.Timeout && bps_s == 0, 325);
     // a stream of the node's view: from its last part when later than the view's start
     tb_fresh(42);
     n = tb_mk(7, 42, 0, 0, 0, 2, 0);
@@ -522,24 +522,24 @@ fn tb_slots() -> u64 {
     tb_check(bp_blk(7, 44) == 6 && bps_h == BP_NS && bpx_st[0] == 0 && bpx_st[1] == 0, 338);
 
     // part 0 of v + 2, of an older view, of another epoch: dropped
-    // (BP_R_VIEW), the streams stay
+    // (BpWhy.View), the streams stay
     tb_fresh(42);
     n = tb_mk(7, 42, 0, 0, 0, 2, 0);
     tb_px(n, 1, 1, 1000);
     n = tb_mk(7, 44, 0, 0, 0, 2, 0);
-    tb_check(tb_px(n, 3, 1, 1000) == BP_A_DROP && bps_why == BP_R_VIEW && bps_s == BP_NS && bpx_st[0] == 1 && bpx_st[1] == 0, 340);
+    tb_check(tb_px(n, 3, 1, 1000) == BP_A_DROP && bps_why == BpWhy.View && bps_s == BP_NS && bpx_st[0] == 1 && bpx_st[1] == 0, 340);
     n = tb_mk(7, 41, 0, 0, 0, 2, 0);
-    tb_check(tb_px(n, 3, 1, 1000) == BP_A_DROP && bps_why == BP_R_VIEW && bpx_st[0] == 1 && bpx_st[1] == 0, 341);
+    tb_check(tb_px(n, 3, 1, 1000) == BP_A_DROP && bps_why == BpWhy.View && bpx_st[0] == 1 && bpx_st[1] == 0, 341);
     n = tb_mk(8, 43, 0, 0, 0, 2, 0);
-    tb_check(tb_px(n, 3, 1, 1000) == BP_A_DROP && bps_why == BP_R_VIEW && bpx_st[0] == 1 && bpx_st[1] == 0, 342);
+    tb_check(tb_px(n, 3, 1, 1000) == BP_A_DROP && bps_why == BpWhy.View && bpx_st[0] == 1 && bpx_st[1] == 0, 342);
     // a later part of a view no slot holds: dropped; of an older one: stale
     n = tb_mk(7, 43, 1, 0, 2, 1, 0);
-    tb_check(tb_px(n, 3, 1, 1000) == BP_A_DROP && bps_why == BP_R_ORDER && bpx_st[0] == 1, 343);
+    tb_check(tb_px(n, 3, 1, 1000) == BP_A_DROP && bps_why == BpWhy.Order && bpx_st[0] == 1, 343);
     n = tb_mk(7, 41, 1, 0, 2, 1, 0);
     tb_check(tb_px(n, 3, 1, 1000) == BP_A_STALE && bpx_st[0] == 1, 344);
     // a non-leader's part 0 of v + 1 opens nothing
     n = tb_mk(7, 43, 0, 0, 0, 2, 0);
-    tb_check(tb_px(n, 3, 0, 1000) == BP_A_DROP && bps_why == BP_R_LEADER && bpx_st[0] == 1 && bpx_st[1] == 0, 345);
+    tb_check(tb_px(n, 3, 0, 1000) == BP_A_DROP && bps_why == BpWhy.Leader && bpx_st[0] == 1 && bpx_st[1] == 0, 345);
 
     // the leader of v + 1 known and not its stream's peer: v + 1's stream
     // aborted (a part with lok 0, or the glue's bp_conf), v's stays
@@ -549,10 +549,10 @@ fn tb_slots() -> u64 {
     n = tb_mk(7, 43, 0, 0, 0, 2, 0);
     tb_check(tb_px(n, 2, 2, 1000) == bt && bps_s == 1 && bpx_pv[1] == 1, 350);
     n = tb_mk(7, 43, 1, 0, 2, 1, 0);
-    tb_check(tb_px(n, 2, 0, 1100) == BP_A_ABORT && bps_why == BP_R_LEADER && bps_s == 1 && bpx_st[1] == 0 && bpx_st[0] == 1, 351);
+    tb_check(tb_px(n, 2, 0, 1100) == BP_A_ABORT && bps_why == BpWhy.Leader && bps_s == 1 && bpx_st[1] == 0 && bpx_st[0] == 1, 351);
     n = tb_mk(7, 43, 0, BP_F_FINAL, 0, 2, 2);
     tb_check(tb_px(n, 2, 2, 1200) == (bt | BP_A_END) && bps_s == 1 && bpx_pv[1] == 1, 352);
-    tb_check(bp_conf(1, 0) == BP_A_ABORT && bps_why == BP_R_LEADER && bps_s == 1 && bpx_st[1] == 0 && bpx_st[0] == 1, 353);
+    tb_check(bp_conf(1, 0) == BP_A_ABORT && bps_why == BpWhy.Leader && bps_s == 1 && bpx_st[1] == 0 && bpx_st[0] == 1, 353);
     // ... and when it is the peer: confirmed, judged no more
     n = tb_mk(7, 43, 0, 0, 0, 2, 0);
     tb_check(tb_px(n, 2, 2, 1300) == bt && bps_s == 1 && bpx_pv[1] == 1, 354);
@@ -560,7 +560,7 @@ fn tb_slots() -> u64 {
     tb_check(bp_conf(1, 0) == 0 && bpx_st[1] == 1 && bp_conf(0, 0) == 0 && bpx_st[0] == 1, 356);
 
     // the node in v + 1: v's slot taken by v + 2's part 0 (v's ended
-    // stream quietly, an open one aborted: BP_R_NEWER), v + 1's stays
+    // stream quietly, an open one aborted: BpWhy.Newer), v + 1's stays
     tb_fresh(42);
     n = tb_mk(7, 42, 0, BP_F_FINAL, 0, 2, 2);
     tb_px(n, 1, 1, 1000);
@@ -577,9 +577,9 @@ fn tb_slots() -> u64 {
     bp_cur(7, 43, 41, 1100);
     // a final part 0 whose count differs takes no slot
     n = tb_mk(7, 44, 0, BP_F_FINAL, 0, 2, 3);
-    tb_check(tb_px(n, 3, 1, 1200) == BP_A_DROP && bps_why == BP_R_COUNT && bpx_st[0] == 1 && bpx_view[0] == 42, 362);
+    tb_check(tb_px(n, 3, 1, 1200) == BP_A_DROP && bps_why == BpWhy.Count && bpx_st[0] == 1 && bpx_view[0] == 42, 362);
     n = tb_mk(7, 44, 0, 0, 0, 1, 0);
-    tb_check(tb_px(n, 3, 1, 1200) == (BP_A_ABORT | bt) && bps_why == BP_R_NEWER && bps_s == 0 && bpx_view[0] == 44 && bpx_st[1] == 1, 363);
+    tb_check(tb_px(n, 3, 1, 1200) == (BP_A_ABORT | bt) && bps_why == BpWhy.Newer && bps_s == 0 && bpx_view[0] == 44 && bpx_st[1] == 1, 363);
 
     // malformed: a part of v + 1 (its header read) aborts v + 1's stream;
     // one too short for a header, the sender's open stream
@@ -589,9 +589,9 @@ fn tb_slots() -> u64 {
     n = tb_mk(7, 43, 0, 0, 0, 2, 0);
     tb_px(n, 2, 1, 1000);
     n = tb_mk(7, 43, 1, 0, 2, 1, 0);
-    tb_check(tb_px(n + 1, 2, 1, 1100) == BP_A_ABORT && bps_why == BP_R_MALFORMED && bps_s == 1 && bpx_st[1] == 0 && bpx_st[0] == 1, 370);
+    tb_check(tb_px(n + 1, 2, 1, 1100) == BP_A_ABORT && bps_why == BpWhy.Malformed && bps_s == 1 && bpx_st[1] == 0 && bpx_st[0] == 1, 370);
     tb_check(tb_px(BP_HDR - 1, 3, 1, 1100) == BP_A_DROP && bpx_st[0] == 1, 371);
-    tb_check(tb_px(BP_HDR - 1, 1, 1, 1100) == BP_A_ABORT && bps_why == BP_R_MALFORMED && bps_s == 0 && bpx_st[0] == 0, 372);
+    tb_check(tb_px(BP_HDR - 1, 1, 1, 1100) == BP_A_ABORT && bps_why == BpWhy.Malformed && bps_s == 0 && bpx_st[0] == 0, 372);
     // the leader's abort part ends its stream only
     tb_fresh(42);
     n = tb_mk(7, 42, 0, 0, 0, 2, 0);
@@ -599,7 +599,7 @@ fn tb_slots() -> u64 {
     n = tb_mk(7, 43, 0, 0, 0, 2, 0);
     tb_px(n, 2, 1, 1000);
     n = bp_put_abort(bufaddr(tb_b), TB_CAP, 7, 43, 1);
-    tb_check(tb_px(n, 2, 1, 1100) == BP_A_ABORT && bps_why == BP_R_PEER && bps_s == 1 && bpx_st[1] == 0 && bpx_st[0] == 1, 373);
+    tb_check(tb_px(n, 2, 1, 1100) == BP_A_ABORT && bps_why == BpWhy.Peer && bps_s == 1 && bpx_st[1] == 0 && bpx_st[0] == 1, 373);
     // a block of v + 1 aborts v's open stream and v + 1's
     n = tb_mk(7, 43, 0, 0, 0, 2, 0);
     tb_px(n, 2, 1, 1000);

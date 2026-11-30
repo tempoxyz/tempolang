@@ -85,6 +85,8 @@
 // and bloom), then xsl_block(n, out). xsl_val and xsl_root are the ordered
 // trie alone over (address, length) values.
 
+@deterministic;
+
 const XSL_HALT = 94;
 const XSL_MAXN = 131072;          // entries a trie, at most (2^17)
 const XSL_MAXND = 393216;         // nodes: n leaves, at most n - 1 branches and n - 1 extensions
@@ -149,6 +151,7 @@ var xsl_gbl: [u8; 256];           // xsl_put_gen's blooms, ORed
 var xsl_cum: [u64; XSL_MAXN];     // cumulative gas after transaction k
 var xsl_mt: [u64; XSL_MAXN];      // hot receipt k's token bits (as a log address)
 var xsl_ms: [u64; XSL_MAXN];      // its sender's bits (as a topic word)
+unitless xsl_ms "a hot receipt's sender bloom bits (the topic word's bit positions), not milliseconds";
 var xsl_mr: [u64; XSL_MAXN];      // its recipient's bits (as a topic word)
 var xsl_mm: [u64; XSL_MAXN];      // its memo's bits (a successful memo transfer's)
 var xsl_mk: [u64; XSL_HB];        // a memo batch's transactions
@@ -193,7 +196,7 @@ var xsl_hroot: [u8; 32];
 
 // ---- small helpers ----
 
-@total fn xsl_halt() -> u64 {
+@halts("halt primitive: stops the process") fn xsl_halt() -> ! {
     exit(XSL_HALT);
     return 0;
 }
@@ -374,7 +377,7 @@ var xsl_hroot: [u8; 32];
 
 // Node cnt: the sorted positions [lo, hi) at depth d, its kind set when
 // xsl_shape reaches it; returns cnt + 1.
-@total fn xsl_add(cnt: u64, lo: u64, hi: u64, d: u64) -> u64 {
+@halts("unreviewed") fn xsl_add(cnt: u64, lo: u64, hi: u64, d: u64) -> u64 {
     if cnt >= XSL_MAXND {
         return xsl_halt();
     }
@@ -501,7 +504,7 @@ fn xsl_shape(n: u64) -> u64 {
 // An RLP header (base 0x80 a string, 0xc0 a list) for a payload of len
 // bytes (below 2^24): its bytes packed as xsl_hpw's, their count (1 to 4)
 // in the top byte.
-@total fn xsl_hw(base: u64, len: u64) -> u64 {
+@halts("unreviewed") fn xsl_hw(base: u64, len: Len) -> u64 {
     if len <= 55 {
         return ((base + len) & 255) | (1 << 56);
     }
@@ -578,7 +581,7 @@ fn xsl_shape(n: u64) -> u64 {
 // Hot receipt k's length: 0x76, 0xf9 and two length bytes, then the
 // payload: status, cumulative gas, the bloom (0xb9 0x01 0x00 and 256
 // bytes), the log list.
-@total fn xsl_rlen(k: u64) -> u64 {
+@halts("unreviewed") fn xsl_rlen(k: u64) -> u64 {
     if k >= XSL_MAXN {
         return xsl_halt();
     }
@@ -603,7 +606,7 @@ fn xsl_shape(n: u64) -> u64 {
 }
 
 // Value i's length in trie t (at most XSL_VMAX: the puts refuse longer).
-@total fn xsl_vlen(t: u64, i: u64) -> u64 {
+@halts("unreviewed") fn xsl_vlen(t: u64, i: u64) -> u64 {
     if i >= XSL_MAXN {
         return xsl_halt();
     }
@@ -716,7 +719,7 @@ fn xsl_vhlen(t: u64, i: u64, vl: u64) -> u64 {
 // span b, its bloom from xsl_prep's bits: rl.
 // Budget: the static bound today; target 250 (est.): one hot receipt: its
 // prefix, a 256-byte bloom with up to 14 items, two or three logs.
-@insns(2954) @span(b, cap) fn xsl_rput(k: u64, b: u64, cap: u64, off: u64, rl: u64) -> u64 {
+@insns(2954) @span(b, cap) fn xsl_rput(k: u64, b: u64, cap: u64, off: Off, rl: u64) -> u64 {
     if k >= XSL_MAXN || off > cap || rl > cap - off || rl < 266 || rl > 65535 {
         return xsl_halt();
     }
@@ -822,7 +825,7 @@ fn xsl_vhlen(t: u64, i: u64, vl: u64) -> u64 {
 }
 
 // Node x's reference length (1..33), once its level is hashed.
-@total fn xsl_rl(x: u64) -> u64 {
+@halts("unreviewed") fn xsl_rl(x: u64) -> u64 {
     if x >= XSL_MAXND {
         return xsl_halt();
     }
@@ -831,7 +834,7 @@ fn xsl_vhlen(t: u64, i: u64, vl: u64) -> u64 {
 
 // The hex-prefix path of rlp(i)'s nibbles d .. d + r as an RLP string at
 // b[off..], flag 2 for a leaf or 0 for an extension: its length.
-@span(b, cap) @pre(r <= 8 && flag <= 2) fn xsl_hpput(b: u64, cap: u64, off: u64, i: u64, d: u64, r: u64, flag: u64) -> u64 {
+@span(b, cap) @pre(r <= 8 && flag <= 2) fn xsl_hpput(b: u64, cap: u64, off: Off, i: u64, d: u64, r: u64, flag: u64) -> u64 {
     let hb = 1 + r / 2;
     let o = off;
     if hb > 1 {
@@ -896,7 +899,7 @@ fn xsl_plen(t: u64, x: u64) -> u64 {
 // Five word copies of the slot's 40 bytes: the bytes past the reference
 // land in what the caller writes next, or past the node (b is the scratch
 // with its slack).
-@span(b, cap) fn xsl_refput(b: u64, cap: u64, off: u64, x: u64) -> u64 {
+@span(b, cap) fn xsl_refput(b: u64, cap: u64, off: Off, x: u64) -> u64 {
     if x >= XSL_MAXND {
         return xsl_halt();
     }
@@ -913,7 +916,7 @@ fn xsl_plen(t: u64, x: u64) -> u64 {
 
 // Writes node x of trie t (payload p: xsl_plen) at the scratch's offset
 // off: its RLP's length.
-fn xsl_nput(t: u64, x: u64, off: u64, p: u64) -> u64 {
+fn xsl_nput(t: u64, x: u64, off: Off, p: u64) -> u64 {
     if x >= XSL_MAXND {
         return xsl_halt();
     }
@@ -1133,7 +1136,7 @@ fn xsl_nput(t: u64, x: u64, off: u64, p: u64) -> u64 {
 // copied there (inline). h queued so far: the new count.
 // Budget: the static bound today; target 25 (est.): the node's hash queued
 // or its inline copy.
-@insns(158) @span(out, 32) @pre(h < XSL_HB) fn xsl_queue(x: u64, o: u64, len: u64, h: u64, out: u64) -> u64 {
+@insns(158) @span(out, 32) @pre(h < XSL_HB) fn xsl_queue(x: u64, o: u64, len: Len, h: u64, out: u64) -> u64 {
     if x >= XSL_MAXND || o > XSL_SB || len > XSL_SB - o {
         return xsl_halt();
     }
@@ -1670,7 +1673,7 @@ fn xsl_val(k: u64, p: u64, l: u64) -> u64 {
 // memo's calldata (100 bytes) past the raw bytes.
 // Budget: the static bound today; target 30 (est.): a transaction's inputs
 // recorded.
-@insns(85) @span(rec, XR_SZ) fn xsl_put(k: u64, raw: u64, rl: u64, rec: u64, st: u64, gas: u64, fee: u64) -> u64 {
+@insns(85) @span(rec, XR_SZ) fn xsl_put(k: u64, raw: u64, rl: u64, rec: u64, st: u64, gas: Gas, fee: u64) -> u64 {
     let f = xr_flags(rec);
     let kind = (f >> XR_K_SHIFT) & 15;
     let cd = (f >> XR_CD_SHIFT) & 0xfff;
@@ -1700,7 +1703,7 @@ fn xsl_val(k: u64, p: u64, l: u64) -> u64 {
 // inside it), with the kernel's status, gas used and fee.
 // Budget: the static bound today; target 40 (est.): xsl_put from the
 // decoded record.
-@insns(134) @span(rec, XR_SZ) fn xsl_put_xr(k: u64, rec: u64, raw: u64, cap: u64, st: u64, gas: u64, fee: u64) -> u64 {
+@insns(134) @span(rec, XR_SZ) fn xsl_put_xr(k: u64, rec: u64, raw: u64, cap: u64, st: u64, gas: Gas, fee: u64) -> u64 {
     let ro = load64(rec + XR_RAW);
     let rl = xr_raw_len(rec);
     if ro > cap || rl > cap - ro {
@@ -1713,7 +1716,7 @@ fn xsl_val(k: u64, p: u64, l: u64) -> u64 {
 // Transaction k of the next block in any other shape: its raw bytes, its
 // receipt's encoding (ql bytes at q, as the node puts it in the receipts
 // trie), its gas used and its receipt's bloom (ORed into the block's now).
-@span(bloom, 256) fn xsl_put_gen(k: u64, raw: u64, rl: u64, q: u64, ql: u64, gas: u64, bloom: u64) -> u64 {
+@insns(830) @span(bloom, 256) fn xsl_put_gen(k: u64, raw: u64, rl: u64, q: u64, ql: u64, gas: Gas, bloom: u64) -> u64 {
     if k >= XSL_MAXN || ql == 0 || ql > XSL_VMAX || gas > 0xffffffff || xsl_val(k, raw, rl) != 0 {
         xsl_bad = 1;
         return XSL_E_PUT;
@@ -1797,6 +1800,6 @@ fn xsl_val(k: u64, p: u64, l: u64) -> u64 {
 
 // Hot receipt k of the last xsl_block at b[off..] of the cap-byte span b:
 // its length.
-@span(b, cap) fn xsl_receipt(k: u64, b: u64, cap: u64, off: u64) -> u64 {
+@insns(2560) @span(b, cap) fn xsl_receipt(k: u64, b: u64, cap: u64, off: Off) -> u64 {
     return xsl_rput(k, b, cap, off, xsl_rlen(k));
 }

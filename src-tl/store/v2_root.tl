@@ -54,6 +54,8 @@
 // The raw syscalls are the @trusted leaves below (rows in
 // ARCHITECTURE.md's trusted table).
 
+@deterministic;
+
 const V2R_WMAX = 16;
 const V2R_JE = 128;               // job: kind @0 | x @8 | d @16 | b @24 | lf @32 | ln @40 | rf @48 | rn @56 | w @64 | wiped @72 | owner 32 @96
 const V2R_JCAP = 4456448;         // V2_SSCAP + V2_SACAP
@@ -84,7 +86,6 @@ const V2R_LVB = 2048;             // branches by level: 65 counts, then ids
 const V2R_LVSZ = 264192;          // V2R_LVB + 4 * V2R_CH
 const V2R_NONE = 18446744073709551615;
 const V2R_HALT = 89;
-const V2R_DEF = 8;                // root workers without TL_V2_ROOTW (bloat10gf loads: 8 > 4 > 1)
 const V2R_ENVB = 131072;
 
 var v2r_ready: u64;
@@ -178,12 +179,16 @@ var v2r_key2: [u8; 16] = "TL_V2_AHEAD=";
 var v2r_key3: [u8; 16] = "TL_V2_RECHECK=";
 var v2r_key4: [u8; 16] = "TL_V2_SEAL2=";
 
-@total fn v2r_halt(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn v2r_halt(code: u64) -> ! {
     exit(code);
     return 0;
 }
 
 // --- raw leaves ----------------------------------------------------------------
+
+// The root workers' OS seam: fork, shared memory, socketpairs and their
+// messages, the environment (TL_V2_* knobs) and the clock (timings only).
+world v2_root_os { spawn: v2r_shm, v2r_fork, v2r_pdeath, v2r_getpid, v2r_reap, v2r_pair, v2r_close, v2r_wmsg, v2r_rmsg; env: v2r_env_read; clock: v2r_ns; }
 
 @trusted("raw syscall: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it") @span(return, n) fn v2r_shm(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
@@ -215,7 +220,7 @@ var v2r_key4: [u8; 16] = "TL_V2_SEAL2=";
     return syscall6(39, 0, 0, 0, 0, 0, 0);
 }
 
-@total fn v2r_exit(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn v2r_exit(code: u64) -> ! {
     syscall6(231, code, 0, 0, 0, 0, 0);
     return 0;
 }
@@ -387,7 +392,13 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
     v2r_o = v2r_po;
     v2r_h = v2r_ph;
     if v2r_r == 0 {
-        v2r_r = v2r_envv(0, V2R_DEF, 1, V2R_WMAX);
+        // without TL_V2_ROOTW one per CPU, 1 to 16 (lib/layout.tl; bloat10gf
+        // loads at 8 CPUs: 8 > 4 > 1)
+        let d = ly_count(LY_V2ROOT);
+        if d > V2R_WMAX {
+            d = V2R_WMAX;
+        }
+        v2r_r = ly_use(LY_V2ROOT, v2r_envv(0, d, 1, V2R_WMAX));
     }
     if v2r_ahen == 0 {
         v2r_ahen = 1 + v2r_envv(1, 1, 0, 1);
@@ -552,14 +563,14 @@ fn v2r_lviw(i: u64, v: u64) -> u64 {
 }
 
 // The word at p[i..i + 8) of the n-byte span p (halts outside it).
-@total @span(p, n) fn v2r_ld(p: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn v2r_ld(p: u64, n: u64, i: u64) -> u64 {
     if i > n || n - i < 8 {
         return v2r_halt(V2R_HALT);
     }
     return load64(p + i);
 }
 
-@total @span(p, n) fn v2r_st(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn v2r_st(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i > n || n - i < 8 {
         return v2r_halt(V2R_HALT);
     }
@@ -568,7 +579,7 @@ fn v2r_lviw(i: u64, v: u64) -> u64 {
 }
 
 // keccak256_many's entry k: src, len, dst.
-fn v2r_kset(k: u64, src: u64, len: u64, dst: u64) -> u64 {
+fn v2r_kset(k: u64, src: u64, len: Len, dst: u64) -> u64 {
     if k >= V2R_CH || v2r_ks == 0 || v2r_kl == 0 || v2r_kd == 0 {
         exit(V2R_HALT);
     }
@@ -591,7 +602,7 @@ fn v2r_kset(k: u64, src: u64, len: u64, dst: u64) -> u64 {
 // --- planning (the parent) -----------------------------------------------------
 
 // A new job: its index.
-@span(owner, 32) fn v2r_job(kind: u64, x: u64, d: u64, b: u64, owner: u64, wiped: u64) -> u64 {
+@span(owner, 32) fn v2r_job(kind: u64, x: V2Idx, d: u64, b: u64, owner: u64, wiped: u64) -> u64 {
     if v2r_nj >= V2R_JCAP {
         return v2r_halt(V2R_HALT + 1);
     }
@@ -636,9 +647,9 @@ fn v2r_take(j: u64, n: u64) -> u64 {
 
 // The pages of index x (FS: owner's) that hold keys whose first 8 bytes
 // lie in [lo8, hi8], as v2_read_leaves walks them, as job j's page refs.
-@span(owner, 32) fn v2r_refs(j: u64, x: u64, owner: u64, lo8: u64, hi8: u64) -> u64 {
+@span(owner, 32) fn v2r_refs(j: u64, x: V2Idx, owner: u64, lo8: u64, hi8: u64) -> u64 {
     let k1 = 0;
-    if x == V2X_FS {
+    if x == V2Idx.Fs {
         k1 = v2_k8(owner);
     }
     let pos = v2x_find(x, k1, lo8);
@@ -676,7 +687,7 @@ fn v2r_take(j: u64, n: u64) -> u64 {
 // same leaves v2_read_leaves gives the serial path. 1 when a layer wiped
 // the owner: the pages hold none of its leaves, and the job gets no page
 // refs. Arrays 0, 1 and 2 are scratch.
-@span(owner, 32) fn v2r_overlay(j: u64, x: u64, owner: u64, lo8: u64, hi8: u64) -> u64 {
+@span(owner, 32) fn v2r_overlay(j: u64, x: V2Idx, owner: u64, lo8: u64, hi8: u64) -> u64 {
     if v2l_on() == 0 {
         return 0;
     }
@@ -761,9 +772,9 @@ fn v2r_ov_merge(j: u64, nl: u64, wipe: u64) -> u64 {
         return v2r_halt(V2R_HALT);
     }
     let sh = 64 - 4 * d;
-    let x = V2X_FS;
+    let x = V2Idx.Fs;
     if kind == 1 {
-        x = V2X_FA;
+        x = V2Idx.Fa;
     }
     let s = i;
     let it = 0;
@@ -850,11 +861,11 @@ fn v2r_plan_storage() -> u64 {
         if t != V2_NONE {
             v2r_plan_trie(t, 0, owner, i, j);
         } else {
-            let jw = v2r_job(1, V2X_FS, 0, 0, owner, wiped);
+            let jw = v2r_job(1, V2Idx.Fs, 0, 0, owner, wiped);
             v2r_take(jw, v2_slots_lr(i, j, wiped));
             // a staged wipe hides the layers too
-            if wiped == 0 && v2r_overlay(jw, V2X_FS, owner, 0, 18446744073709551615) == 0 {
-                v2r_refs(jw, V2X_FS, owner, 0, 18446744073709551615);
+            if wiped == 0 && v2r_overlay(jw, V2Idx.Fs, owner, 0, 18446744073709551615) == 0 {
+                v2r_refs(jw, V2Idx.Fs, owner, 0, 18446744073709551615);
             }
         }
         pf_w64(g, V2R_GE, 32, v2r_nj);
@@ -871,7 +882,7 @@ fn v2r_plan_storage() -> u64 {
 // the read there, as v2_read_leaves does.
 fn v2r_gather(j: u64) -> u64 {
     let e = v2r_jp(j);
-    let x = pf_r64(e, V2R_JE, 8);
+    let x = V2Idx(pf_r64(e, V2R_JE, 8));
     let owner = mpt_sl(e, V2R_JE, 96, 32);
     let lo8 = 0;
     let hi8 = 18446744073709551615;
@@ -879,9 +890,9 @@ fn v2r_gather(j: u64) -> u64 {
         lo8 = v2_lo8(pf_r64(e, V2R_JE, 24), pf_r64(e, V2R_JE, 16));
         hi8 = v2_hi8(pf_r64(e, V2R_JE, 24), pf_r64(e, V2R_JE, 16));
     }
-    let kind = PF_FA;
-    if x == V2X_FS {
-        kind = PF_FS;
+    let kind = PageKind.Fa;
+    if x == V2Idx.Fs {
+        kind = PageKind.Fs;
     }
     let rf = pf_r64(e, V2R_JE, 48);
     let rn = pf_r64(e, V2R_JE, 56);
@@ -899,7 +910,7 @@ fn v2r_gather(j: u64) -> u64 {
             if m >= V2_LRCAP {
                 return v2r_halt(V2_HALT + 11);
             }
-            if x == V2X_FS {
+            if x == V2Idx.Fs {
                 let rr = v2_decr(i);
                 let k8 = v2_k8(rr);
                 if k8 >= lo8 && k8 <= hi8 {
@@ -993,7 +1004,7 @@ fn v2r_merge(na: u64, nc: u64, base: u64) -> u64 {
     pf_w64(vp, V2_VE, 0, vl);
     rlp_copy_from(vp, V2_VE, 8, lr, V2_LR, 40, vl);
     v2_cp32(mpt_sl(s, V2_SE, 32, 32), lr);
-    store8(s + 64, V2_LEAF);
+    store8(s + 64, V2Kind.Leaf);
     store8(s + 65, 64);
     store8(s + 66, 1);
     pf_w32(s, V2_SE, 68, 1);
@@ -1020,7 +1031,7 @@ fn v2r_big(j: u64, nb: u64) -> u64 {
         v2_build(66, 1, 0, nb, pf_r64(e, V2R_JE, 16), bs);
         let s = mpt_sl(o, V2R_OE, 48, V2_SE);
         v2_s_cp(s, bs);
-        if v2_s_kind(bs) == V2_LEAF {
+        if v2_s_kind(bs) == V2Kind.Leaf {
             let vi = pf_r64(bs, V2_SE, 72);
             rlp_copy_from(mpt_sl(o, V2R_OE, 128, V2_VE), V2_VE, 0, v2_vp(vi), V2_VE, 0, V2_VE);
             pf_w64(s, V2_SE, 72, 0);
@@ -1462,7 +1473,7 @@ fn v2r_flush() -> u64 {
                 let b2 = v2r_bp(top2);
                 v2_cp32(mpt_sl(s, V2_SE, 0, 32), mpt_sl(b2, V2R_BE, 160, 32));
                 v2_cp32(mpt_sl(s, V2_SE, 32, 32), v2_lrp(1, base2));
-                store8(s + 64, V2_NODE);
+                store8(s + 64, V2Kind.Node);
                 store8(s + 65, v2r_ld(b2, V2R_BE, 0) & 255);
                 store8(s + 66, 1);
                 pf_w32(s, V2_SE, 68, nb2 & 0xFFFFFFFF);
@@ -2508,7 +2519,7 @@ fn v2r_ah_get(t: u64, b: u64) -> u64 {
 }
 
 // Trie t's bucket b is ahead job j, its staged leaves kept at [off, off + n).
-fn v2r_ah_put(t: u64, b: u64, j: u64, off: u64, n: u64) -> u64 {
+fn v2r_ah_put(t: u64, b: u64, j: u64, off: Off, n: u64) -> u64 {
     let key = ((t + 1) << 32) | (b & 0xFFFFFFFF);
     let h = v2_mix(key, 7) % V2R_BMAP;
     let it = 0;
@@ -2652,7 +2663,7 @@ fn v2r_ah_out() -> u64 {
         return 0;
     }
     v2r_nas = nas;
-    let jb = v2r_job(0, V2X_FS, d, b, hk, 0);
+    let jb = v2r_job(0, V2Idx.Fs, d, b, hk, 0);
     if v2r_live > 1 && v2r_live <= V2R_WMAX {
         let kb = v2_lo8(b, d) >> 56;
         v2r_st(v2r_jp(jb), V2R_JE, 64, 1 + ((kb * (v2r_live - 1)) >> 8));
@@ -2691,7 +2702,7 @@ fn v2r_ah_out() -> u64 {
     let nl = 0;
     let wipe = 0;
     if v2l_on() == 1 {
-        nl = v2l_leaves(V2X_FS, hk, v2_lo8(b, d), v2_hi8(b, d));
+        nl = v2l_leaves(V2Idx.Fs, hk, v2_lo8(b, d), v2_hi8(b, d));
         wipe = v2l_wipe;
     }
     let keep = 0;
@@ -2713,7 +2724,7 @@ fn v2r_ah_out() -> u64 {
     }
     let rf = v2r_nr;
     if wipe == 0 {
-        v2r_refs(jb, V2X_FS, hk, v2_lo8(b, d), v2_hi8(b, d));
+        v2r_refs(jb, V2Idx.Fs, hk, v2_lo8(b, d), v2_hi8(b, d));
     }
     let rn = wsub(v2r_nr, rf);
     v2r_ah_put(t, b, jb, off, m);
@@ -2945,12 +2956,12 @@ fn v2r_apply_bucket(t: u64, j: u64) -> u64 {
         let fe = v2f_get(t, pf_r64(e, V2R_JE, 16), pf_r64(e, V2R_JE, 24));
         if fe != V2_NONE {
             v2f_check(fe, s);
-            if v2_s_kind(s) == V2_LEAF {
+            if v2_s_kind(s) == V2Kind.Leaf {
                 v2f_checkv(fe, mpt_sl(o, V2R_OE, 128, V2_VE));
             }
         }
     }
-    if v2_s_kind(s) == V2_LEAF {
+    if v2_s_kind(s) == V2Kind.Leaf {
         let vi = v2_valloc();
         rlp_copy_from(v2_vp(vi), V2_VE, 0, o, V2R_OE, 128, V2_VE);
         pf_w64(s, V2_SE, 72, vi);
@@ -3002,7 +3013,7 @@ fn v2r_fix_drain() -> u64 {
         pf_zero(s, V2_SE);
         v2_cp32(mpt_sl(s, V2_SE, 0, 32), mpt_sl(x, V2R_FXE, 32, 32));
         let k = v2r_ld(x, V2R_FXE, 8);
-        store8(s + 64, V2_NODE);
+        store8(s + 64, V2Kind.Node);
         store8(s + 65, k & 255);
         store8(s + 66, 1);
         pf_w32(s, V2_SE, 68, v2r_ld(x, V2R_FXE, 24) & 0xFFFFFFFF);
@@ -3028,7 +3039,7 @@ fn v2r_fix1(t: u64, k: u64, p: u64) -> u64 {
     let c = 0;
     while c < 16 fuel 16 {
         let ch = mpt_sl(kids, 1280, c * V2_SE, V2_SE);
-        if v2_s_kind(ch) != V2_EMPTY {
+        if v2_s_kind(ch) != V2Kind.Empty {
             m = wadd(m, 1);
             cnt = wadd(cnt, v2_s_cnt(ch));
         }
@@ -3052,7 +3063,7 @@ fn v2r_fix1(t: u64, k: u64, p: u64) -> u64 {
             return v2r_halt(V2R_HALT + 7);
         }
         let ch2 = mpt_sl(kids, 1280, c2 * V2_SE, V2_SE);
-        if v2_s_kind(ch2) != V2_EMPTY && load8(ch2 + 66) == 0 {
+        if v2_s_kind(ch2) != V2Kind.Empty && load8(ch2 + 66) == 0 {
             v2_lazy(t, k + 1, p * 16 + c2);
         }
         let rl = v2_sref(ch2, k + 1, mpt_sl(mg, 640, o, 33), 0);
@@ -3228,10 +3239,10 @@ fn v2r_fix_all(acct: u64) -> u64 {
         v2r_fix_all(1);
         v2_sroot(v2_sp(0, 0, 0), out);
     } else {
-        let jw = v2r_job(1, V2X_FA, 0, 0, zero, 0);
+        let jw = v2r_job(1, V2Idx.Fa, 0, 0, zero, 0);
         v2r_take(jw, v2_accts_lr(0, v2_nsa));
-        if v2r_overlay(jw, V2X_FA, zero, 0, 18446744073709551615) == 0 {
-            v2r_refs(jw, V2X_FA, zero, 0, 18446744073709551615);
+        if v2r_overlay(jw, V2Idx.Fa, zero, 0, 18446744073709551615) == 0 {
+            v2r_refs(jw, V2Idx.Fa, zero, 0, 18446744073709551615);
         }
         v2r_round();
         let o2 = v2r_op(jw);
@@ -3651,7 +3662,7 @@ fn v2f_flush(block: u64) -> u64 {
     let s = mpt_sl(r, V2F_RE, 56, V2_SE);
     let kind = v2_s_kind(s);
     let lcp = v2_s_lcp(s);
-    if kind > V2_NODE || (kind == V2_LEAF && (lcp != 64 || pf_r64(r, V2F_RE, 136) > V2_VMAX)) || (kind == V2_NODE && (lcp < d || lcp > 63)) {
+    if kind > V2Kind.Node || (kind == V2Kind.Leaf && (lcp != 64 || pf_r64(r, V2F_RE, 136) > V2_VMAX)) || (kind == V2Kind.Node && (lcp < d || lcp > 63)) {
         return 2;
     }
     let t = 0;
@@ -3716,7 +3727,7 @@ fn v2f_get(t: u64, d: u64, b: u64) -> u64 {
 fn v2f_install(t: u64, d: u64, b: u64, e: u64) -> u64 {
     let s = bufaddr(v2f_s);
     v2f_sum(e, s);
-    if v2_s_kind(s) == V2_LEAF {
+    if v2_s_kind(s) == V2Kind.Leaf {
         let vi = v2_valloc();
         rlp_copy_from(v2_vp(vi), V2_VE, 0, v2f_ep(e), V2F_E, 160, V2_VE);
         pf_w64(s, V2_SE, 72, vi);
@@ -3749,11 +3760,11 @@ fn v2f_install(t: u64, d: u64, b: u64, e: u64) -> u64 {
     let ok = 1;
     if v2_s_kind(rs) != kind {
         ok = 0;
-    } else if kind != V2_EMPTY {
+    } else if kind != V2Kind.Empty {
         let lcp = v2_s_lcp(s);
         if v2_s_lcp(rs) != lcp || v2_s_cnt(rs) != v2_s_cnt(s) {
             ok = 0;
-        } else if kind == V2_LEAF {
+        } else if kind == V2Kind.Leaf {
             if v2_eq32(mpt_sl(rs, V2_SE, 32, 32), mpt_sl(s, V2_SE, 32, 32)) == 0 {
                 ok = 0;
             }
@@ -3896,7 +3907,7 @@ const V2F_SRB = 10485760;         // V2_SACAP * V2F_SRE
 var v2f_sr: u64;
 var v2f_tt: u64;                  // V2_TCAP bytes: 1 a storage trie took a record in this merge
 var v2f_serial: u64;
-var v2f_ms: u64;                  // storage-trie records this merge installed
+var v2f_ms: Len;                  // storage-trie records this merge installed
 var v2f_unk: u64;                 // account buckets rebuilt: a storage root under records not given
 
 @span(return, V2F_SRE) fn v2f_srp(i: u64) -> u64 {

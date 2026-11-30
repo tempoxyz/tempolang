@@ -42,24 +42,24 @@ const CT_REC = 128;
 @slots(fe, 1) const CT_SS = 8179;
 const CT_Q = 8;
 
-var cct_view: [u64; CT_W];
+var cct_view: [View; CT_W];
 var cct_seedok: [u64; CT_W];
 var cct_mask: [u64; CT_E];
 var cct_fail: [u64; CT_E];
 var cct_done: [u64; CT_E];
-var cct_par: [u64; 3072];
+var cct_par: [View; 3072];
 var cct_buf: u64;
 var cct_seed: u64;
 var cct_out: u64;
 var cct_sig: u64;
 var cct_ident: u64;
 var cct_t: u64;
-var cct_epoch: u64;
+var cct_epoch: Epoch;
 @capacity(CT_Q, drop) var cct_qn: u64;
 var cct_qkind: [u64; CT_Q];
-var cct_qview: [u64; CT_Q];
-var cct_qpar: [u64; CT_Q];
-var cct_qlen: [u64; CT_Q];
+var cct_qview: [View; CT_Q];
+var cct_qpar: [View; CT_Q];
+var cct_qlen: [Len; CT_Q];
 var cct_qbuf: u64;
 var cct_made: [u64; 3];
 var cct_fwd: [u64; 3];
@@ -76,7 +76,7 @@ const CT_BUFN = 393216;
 const CT_SEEDN = 3072;
 const CT_QBN = 2048;
 
-@trusted("node hook: defined by the node or driver") fn cct_send_h(buf: u64, len: u64) -> u64 {
+@trusted("node hook: defined by the node or driver") fn cct_send_h(buf: u64, len: Len) -> u64 {
     return cert_send(buf, len);
 }
 
@@ -93,7 +93,7 @@ fn cct_inc(x: u64) -> u64 {
     return x + 1;
 }
 
-@span(ident, 96) fn cct_init(ident: u64, t: u64, epoch: u64) -> u64 {
+@span(ident, 96) fn cct_init(ident: u64, t: u64, epoch: Epoch) -> u64 {
     cct_ident = ident;
     cct_t = t;
     cct_epoch = epoch;
@@ -194,7 +194,7 @@ fn cct_entry(v: u64, near: u64) -> u64 {
 }
 
 // Byte off of signer s's record in entry i.
-@span(return, 48) @pre(i < CT_E && s < CT_N && off <= 80) fn cct_at(i: u64, s: u64, off: u64) -> u64 {
+@span(return, 48) @pre(i < CT_E && s < CT_N && off <= 80) fn cct_at(i: u64, s: u64, off: Off) -> u64 {
     return cw_win(cct_rec(i, s), CT_REC, off, 48);
 }
 
@@ -210,7 +210,7 @@ fn cct_entry(v: u64, near: u64) -> u64 {
 // Recover from the signers of mask m (at most t) the partials at offset off
 // of entry i's records into raw slot slot, then 48 bytes at out; 1 ok.
 @slots(fe, slot)
-@span(out, 48) @pre(i < CT_E && off <= 80) fn cct_recover(i: u64, m: u64, off: u64, slot: u64, out: u64) -> u64 {
+@span(out, 48) @pre(i < CT_E && off <= 80) fn cct_recover(i: u64, m: u64, off: Off, slot: u64, out: u64) -> u64 {
     let t = cct_t;
     let k = 0;
     let s = 0;
@@ -293,7 +293,7 @@ fn cct_entry(v: u64, near: u64) -> u64 {
 // Certificate i (made from signers m, the round's entry e, its seed new
 // when fresh) verified (a CertOk comes only from cwv_cert, tl0c/units.tl):
 // record it and send it, so no path sends an unverified certificate.
-@pre(i < CT_E && e < CT_W && kind <= 2) fn cct_keep(ok: CertOk, i: u64, e: u64, m: u64, fresh: u64, kind: u64, v: u64, par: u64, len: u64) -> u64 {
+@pre(i < CT_E && e < CT_W && kind <= 2) fn cct_keep(ok: CertOk, i: u64, e: u64, m: u64, fresh: u64, kind: u64, v: View, par: View, len: Len) -> u64 {
     cct_seedok[e] = 1;
     cct_ok[i] = m;
     if fresh == 1 {
@@ -321,7 +321,7 @@ fn cct_entry(v: u64, near: u64) -> u64 {
     return 1;
 }
 
-@span(msg, len) fn cct_vote(msg: u64, len: u64) -> u64 {
+@span(msg, len) fn cct_vote(msg: u64, len: Len) -> u64 {
     if cct_t == 0 || cw_decode_vote(msg, len) == 0 {
         return 0;
     }
@@ -395,7 +395,7 @@ fn cct_moot() -> u64 {
     return cct_done[e * 3 + kind];
 }
 
-fn cct_got(kind: VoteKind, view: u64, msg: u64, len: u64) -> u64 {
+fn cct_got(kind: VoteKind, view: View, msg: u64, len: Len) -> u64 {
     if cct_t == 0 || kind > VoteKind.Finalize {
         return 0;
     }

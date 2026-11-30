@@ -152,7 +152,7 @@ fn fw_base_drain() -> u64 {
     sys_close(fw_rd[s]);
     if drained != 0 { fw_cleanup_bad = 1; return 1; } return status;
 }
-fn fw_abort(code: u64) -> u64 {
+fn fw_abort(code: u64) -> ! {
     // Signal every group before waiting for any one group to drain.
     let s = 0;
     while s < FW_JOBS fuel FW_JOBS {

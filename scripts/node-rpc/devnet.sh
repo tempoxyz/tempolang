@@ -11,7 +11,7 @@
 #                  (R lines past genesis) of a tests/node/rpc fixture's
 #                  stream into <dir>/data with tempo import --chain dev, so a
 #                  later start (with a long BLOCK_TIME) serves that chain
-#                  again for recording new requests (queries.sh ONLY=more)
+#                  again for recording new requests (queries.sh QUERIES_ONLY=more)
 #   follow <dir> [count]  build the tl follower (scripts/node-follow/build.sh,
 #                  STATE_FILES=full) and run it over the chain from genesis as
 #                  scripts/mixnet/tl-follow.sh does (genesis.sh lines, then

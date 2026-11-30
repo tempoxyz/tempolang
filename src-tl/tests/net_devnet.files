@@ -1,6 +1,7 @@
 rt.tl
 world/os.tl
 lib/mem.tl
+lib/layout.tl
 sys.tl
 crypto/sha256.tl
 crypto/bls12381_consts.tl

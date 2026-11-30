@@ -41,6 +41,8 @@
 // segments above it too, 8 a batch with a wipe kept, 9 a WAL file that
 // names another datadir accepted.
 
+@deterministic;
+
 const V2W_MAGIC = 0x314C41573256544C;
 const V2W_HDR = 512;
 const V2W_AE = 176;
@@ -132,7 +134,7 @@ var v2w_syncs: u64;
 
 // A word checksum of n bytes (a multiple of 8) of the record buffer at
 // off, chained from s.
-fn v2w_sum(s: u64, off: u64, n: u64) -> u64 {
+fn v2w_sum(s: u64, off: Off, n: u64) -> u64 {
     let p = v2w_at(off, n);
     let x = s;
     let i = 0;
@@ -778,16 +780,16 @@ var v2g_krefused: u64;            // keeps refused: a storage root unknown
         return 0;
     }
     let k1 = v2_k8(hk);
-    let pos = v2x_find(V2X_FS, k1, v2_k8(hs));
+    let pos = v2x_find(V2Idx.Fs, k1, v2_k8(hs));
     if pos == V2X_NONE {
         return 0;
     }
-    let e = v2x_at(V2X_FS, pos);
+    let e = v2x_at(V2Idx.Fs, pos);
     if v2x_k1(e) != k1 {
         return 0;
     }
     let pg = v2_pgb(0);
-    if v2_pget(v2x_pid(e), v2x_cs(e), PF_FS, pg) == 0 {
+    if v2_pget(v2x_pid(e), v2x_cs(e), PageKind.Fs, pg) == 0 {
         return 0;
     }
     if pf_cmp(mpt_sl(pg, 4096, 16, 32), hk) != 1 {
@@ -811,7 +813,7 @@ var v2g_krefused: u64;            // keeps refused: a storage root unknown
 // must be exact: every storage root known (else 9, nothing kept), no wipe
 // (9, as v2_keep_root1). 0, or 8, 19 (as v2g_fill), 9, 12, 17 (not under
 // given roots).
-@span(root, 32, srs, srn) fn v2_keep_given(block: u64, root: u64, srs: u64, srn: u64) -> u64 {
+@span(root, 32, srs, srn) fn v2_keep_given(block: u64, root: StateRoot, srs: u64, srn: u64) -> u64 {
     if v2_isopen == 0 || v2w_on == 0 {
         return 12;
     }
@@ -861,7 +863,7 @@ var v2g_krefused: u64;            // keeps refused: a storage root unknown
 }
 
 // The batch takes the given root: its accounts' fields set without a root.
-@span(root, 32, srs, srn) fn v2b_given(b: Built, root: u64, srs: u64, srn: u64) -> Rooted {
+@span(root, 32, srs, srn) fn v2b_given(b: Built, root: StateRoot, srs: u64, srn: u64) -> Rooted {
     let rc = v2g_fill(srs, srn);
     if rc != 0 {
         v2w_rc = rc;
@@ -937,7 +939,7 @@ fn v2g_after() -> u64 {
 // table of an import is not empty), 12, 15 (kept layers), 19 (a record's
 // exists is not the batch's: the caller's state and the batch disagree),
 // or the merger's code.
-@span(root, 32, srs, srn) fn v2_finalize_given(block: u64, root: u64, srs: u64, srn: u64) -> u64 {
+@span(root, 32, srs, srn) fn v2_finalize_given(block: u64, root: StateRoot, srs: u64, srn: u64) -> u64 {
     if v2_unfin() != 0 {
         return 15;
     }
@@ -1108,7 +1110,7 @@ fn v2_given_settle() -> u64 {
 // never replays (or silently misses) another one's.
 const V2W_HMAGIC = 0x4844524C41573256;
 
-fn v2w_hdr_off() -> u64 {
+fn v2w_hdr_off() -> Off {
     if v2wd_size() < 512 {
         return 0;
     }
@@ -1899,7 +1901,7 @@ fn v2_seg_export(block: u64, h: u64) -> u64 {
         let t = pf_r64(u, V2_UE, 0);
         let s = v2_sp(t, pf_r64(u, V2_UE, 8), pf_r64(u, V2_UE, 16));
         let leaf = 0;
-        if v2_s_kind(s) == V2_LEAF {
+        if v2_s_kind(s) == V2Kind.Leaf {
             if ((pf_r64(s, V2_SE, 64) >> 16) & 255) != 1 {
                 return 0;
             }
@@ -1989,7 +1991,7 @@ fn v2_seg_check(block: u64, h: u64) -> u64 {
             return 4;
         }
         o2 = o2 + V2K_SE;
-        if v2_s_kind(mpt_sl(e, V2K_SE, 56, V2_SE)) == V2_LEAF {
+        if v2_s_kind(mpt_sl(e, V2K_SE, 56, V2_SE)) == V2Kind.Leaf {
             o2 = o2 + V2_VE;
         }
         j = j + 1;
@@ -2038,7 +2040,7 @@ fn v2_keep_import(block: u64, h: u64) -> u64 {
         let e2 = mpt_sl(p, V2K_HALF, o, V2K_SE);
         v2_s_cp(s, mpt_sl(e2, V2K_SE, 56, V2_SE));
         o = o + V2K_SE;
-        if v2_s_kind(s) == V2_LEAF {
+        if v2_s_kind(s) == V2Kind.Leaf {
             let vi = v2_valloc();
             rlp_copy_from(v2_vp(vi), V2_VE, 0, mpt_sl(p, V2K_HALF, o, V2_VE), V2_VE, 0, V2_VE);
             pf_w64(s, V2_SE, 72, vi);
@@ -2071,7 +2073,7 @@ var v2k_dfr: u64;                 // the waiting layer's kept index + 1 (0: none
 var v2k_dblk: u64;                // its block
 var v2k_defers: u64;
 var v2k_attaches: u64;
-var v2k_selfroots: u64;            // waiting layers rooted here (v2_root_waiting)
+var v2k_selfroots: Len;            // waiting layers rooted here (v2_root_waiting)
 var v2k_tsa: [u8; 256];           // a staged account rebuilt for a layer entry (v2_sa_ar)
 var v2k_flips: u64;               // attaches that wrote the rooted entries to a new place
 
@@ -2221,7 +2223,7 @@ fn v2_keep_attach(block: u64, h: u64) -> u64 {
             return 9;
         }
         o2 = o2 + V2K_SE;
-        if v2_s_kind(mpt_sl(e, V2K_SE, 56, V2_SE)) == V2_LEAF {
+        if v2_s_kind(mpt_sl(e, V2K_SE, 56, V2_SE)) == V2Kind.Leaf {
             o2 = o2 + V2_VE;
         }
         j = j + 1;
@@ -2268,7 +2270,7 @@ fn v2_keep_attach(block: u64, h: u64) -> u64 {
         let e2 = mpt_sl(p, V2K_HALF, o3, V2K_SE);
         v2_s_cp(s, mpt_sl(e2, V2K_SE, 56, V2_SE));
         o3 = o3 + V2K_SE;
-        if v2_s_kind(s) == V2_LEAF {
+        if v2_s_kind(s) == V2Kind.Leaf {
             let vi = v2_valloc();
             rlp_copy_from(v2_vp(vi), V2_VE, 0, mpt_sl(p, V2K_HALF, o3, V2_VE), V2_VE, 0, V2_VE);
             pf_w64(s, V2_SE, 72, vi);
@@ -2825,3 +2827,5 @@ fn v2_finalize_kept(block: u64) -> u64 {
     }
     return v2u_pops;
 }
+unitless v2w_at.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
+unitless v2w_at2.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";

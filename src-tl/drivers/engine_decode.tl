@@ -794,7 +794,7 @@ fn dbx_keep_dec(i: u64) -> u64 {
 fn dbx_sig(t: u64) -> u64 {
     let f = fld(pool_v(t), T_SIG);
     let fl = pool_l(f);
-    return sig_parse(DEC_DEP, pool_span(f, fl), fl, SIGM_TEMPO);
+    return sig_parse(DEC_DEP, pool_span(f, fl), fl, SigMode.Tempo);
 }
 
 // hd_aa's replay hash of tx i: the payload (at hb, wn bytes) || sender.
@@ -916,7 +916,7 @@ fn dbx_drain() -> u64 {
     let f = fld(pool_v(t), T_SIG);
     let fl = pool_l(f);
     let sa = pool_span(f, fl);
-    if sig_parse(DEC_DEP, sa, fl, SIGM_TEMPO) != 0 {
+    if sig_parse(DEC_DEP, sa, fl, SigMode.Tempo) != 0 {
         rs_pool_release();
         return dbx_bad(16);
     }
@@ -944,7 +944,7 @@ fn dbx_drain() -> u64 {
 // staging its calls into worker 0's ring from position 0) and, with ph2,
 // phase 2's answer from the stage (fw_rpc 2, every call staged); staged
 // must be its call count.
-fn dbx_front(p: u64, n: u64, staged: u64, ph2: u64) -> u64 {
+@span(p, n) fn dbx_front(p: u64, n: u64, staged: u64, ph2: u64) -> u64 {
     fw_map();
     if fw_rpc(1, 0, RFR_MAXB, p, n) != staged || rfr_main != 0 || rfr_again != 0 {
         return dbx_bad(17);
@@ -1139,7 +1139,8 @@ fn dbx_st_front(ph2: u64) -> u64 {
         if bo > rn || rn > DBX_RQ {
             return dbx_bad(17);
         }
-        dbx_front(mem_sl(dbx_reqp(i), DBX_RQ, bo, rn - bo), rn - bo, 1, ph2);
+        let bn = rn - bo;
+        dbx_front(mem_sl(dbx_reqp(i), DBX_RQ, bo, bn), bn, 1, ph2);
         i = i + 1;
     }
     return 0;
@@ -1165,7 +1166,8 @@ fn dbx_st_bfront(ph2: u64) -> u64 {
         if bo > rn || rn > DBX_BRQ {
             return dbx_bad(20);
         }
-        dbx_front(mem_sl(dbx_breqp(i), DBX_BRQ, bo, rn - bo), rn - bo, DBX_B, ph2);
+        let bn = rn - bo;
+        dbx_front(mem_sl(dbx_breqp(i), DBX_BRQ, bo, bn), bn, DBX_B, ph2);
         i = i + 1;
     }
     return 0;
@@ -1467,7 +1469,7 @@ fn dbx_arg_num(i: u64, d: u64) -> u64 {
     let f = fld(pool_v(t), T_SIG);
     let fl = pool_l(f);
     let sa = pool_span(f, fl);
-    if sig_parse(DEC_DEP, sa, fl, SIGM_TEMPO) != 0 || sg_prim != SG_SECP || sg_user != 0 {
+    if sig_parse(DEC_DEP, sa, fl, SigMode.Tempo) != 0 || sg_prim != SigType.Secp || sg_user != 0 {
         return dbx_bad(37);
     }
     let rs = dbx_rsp(i);
@@ -1683,3 +1685,4 @@ fn main() -> u64 {
     }
     return 0;
 }
+@halts("a test or tool: bad input or a failed check stops it");

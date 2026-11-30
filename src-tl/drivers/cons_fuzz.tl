@@ -75,7 +75,7 @@ var cf_cert: [u8; CF_CTN];
 @range(256) var cf_clen: [u64; CF_MAXB];
 var cf_ident: [u8; 96];
 var cf_fail: u64;
-var cf_m: [u8; 200] = "cons_fuzz seeds certs cert_acc votes vote_acc batches gap runs commits wrong stalls bad err tmo body tampered body_bad dkg_msgs dkg_acc dkg_refused sync_cases sync_stalls ";
+var cf_m: [u8; 256] = "cons_fuzz seeds certs cert_acc votes vote_acc batches gap runs commits wrong stalls bad err tmo body tampered body_bad dkg_msgs dkg_acc dkg_refused sync_cases sync_stalls sync_refused sync_fin_checked sync_bad ";
 var cf_m_fail: [u8; 32] = "cons_fuzz: FAIL seed ";
 var cf_m_what: [u8; 16] = " check ";
 var cf_ns: [u8; 8] = "TEMPO";
@@ -176,14 +176,14 @@ fn cf_bad(s: u64, c: u64) -> u64 {
 // " word v": word k of cf_m and v.
 fn cf_kv(k: u64, v: u64) -> u64 {
     let i = 0;
-    while k > 0 && i < 200 fuel 200 {
+    while k > 0 && i < 256 fuel 256 {
         if cf_m[i] == ' ' {
             k = k - 1;
         }
         i = i + 1;
     }
     put(' ');
-    while i < 200 && cf_m[i] != ' ' fuel 200 {
+    while i < 256 && cf_m[i] != ' ' fuel 256 {
         put(cf_m[i]);
         i = i + 1;
     }
@@ -1269,6 +1269,94 @@ var cf_dstall: u64;
     return 0;
 }
 
+// The catch-up's end state, checked around every take (cf_take, the node's
+// run) by what the resolver holds, independently of how the take ends a
+// run: before it, each held height's finalization is classed against the
+// chain's own (cf_ct; a gap block holds none); after it, a height below
+// the new base was committed and one still above it that is no longer
+// held was refused. The highest height a take commits must hold a
+// finalization that passes (13: the blocks under it are committed as its
+// ancestors, so every commit rests on a checked finalization), every
+// refused height must hold a failing one (14: #192 failed the base
+// instead of the failing top), and the case must reach the top (12).
+// Counted: cf_drefd refusals, cf_dfin the held finalizations classed.
+var cf_dh: [u64; 64];             // before the take: 1 held, 2 with a failing finalization, 3 with one that passes
+var cf_drefd: u64;
+var cf_dfin: u64;
+var cf_dbad: u64;
+var cf_m_d1: [u8; 64] = "cons_fuzz: syncmc committed up to height ";
+var cf_m_d2: [u8; 64] = "cons_fuzz: syncmc refused height ";
+var cf_m_d3: [u8; 64] = " without a finalization that passed, case ";
+var cf_m_d4: [u8; 64] = " that held no failing finalization, case ";
+
+fn cf_dpre() -> u64 {
+    let b0 = rv_sy_base;
+    let j = 0;
+    while j < RV_SY_W fuel RV_SY_W {
+        cf_dh[j] = 0;
+        let h = wadd(b0, j);
+        let s = h % RV_SY_W;
+        if rv_sy_st[s] == 3 && rv_sy_h[s] == h && h < CF_MAXB {
+            cf_dh[j] = 1;
+            let scl = rv_sy_scl[s];
+            if scl != 0 {
+                cf_dfin = wadd(cf_dfin, 1);
+                let cl0 = cf_clen[h];
+                let good = 0;
+                if cl0 >= 1 && scl == cl0 - 1 {
+                    let p = mem_sl(rv_sy_bufg(), RV_SY_BUFN, RV_SY_SLOT * s, scl);
+                    good = cf_eqn(p, scl, mem_sl(cf_ct(h), 256, 1, scl), scl, scl);
+                }
+                cf_dh[j] = 2;
+                if good == 1 {
+                    cf_dh[j] = 3;
+                }
+            }
+        }
+        j = j + 1;
+    }
+    return rv_sy_base;
+}
+
+fn cf_dpost(b0: u64, case: u64) -> u64 {
+    let b1 = rv_sy_base;
+    let j = 0;
+    while j < RV_SY_W fuel RV_SY_W {
+        let h = wadd(b0, j);
+        let s = h % RV_SY_W;
+        if cf_dh[j] != 0 {
+            if h < b1 {
+                if h + 1 == b1 && cf_dh[j] != 3 {
+                    cf_dbad = wadd(cf_dbad, 1);
+                    na_eputs(bufaddr(cf_m_d1), 64);
+                    na_enum(h);
+                    na_eputs(bufaddr(cf_m_d3), 64);
+                    na_enum(case);
+                    na_eput(10);
+                    na_eflush();
+                    cf_bad(case, 13);
+                    return 1;
+                }
+            } else if rv_sy_st[s] != 3 || rv_sy_h[s] != h {
+                cf_drefd = wadd(cf_drefd, 1);
+                if cf_dh[j] != 2 {
+                    cf_dbad = wadd(cf_dbad, 1);
+                    na_eputs(bufaddr(cf_m_d2), 64);
+                    na_enum(h);
+                    na_eputs(bufaddr(cf_m_d4), 64);
+                    na_enum(case);
+                    na_eput(10);
+                    na_eflush();
+                    cf_bad(case, 14);
+                    return 1;
+                }
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
 @pre(gmask < CF_DG && bmask < CF_DB) fn cf_dcase(gmask: u64, bmask: u64) -> u64 {
     sys_close(bs_fd);
     cf_unlink();
@@ -1328,7 +1416,11 @@ var cf_dstall: u64;
     while st < CF_DTS fuel CF_DTS {
         rv_sy_tick(cf_now);
         cf_deliver();
+        let b0 = cf_dpre();
         cf_take(gmask * 128 + bmask);
+        if cf_dpost(b0, gmask * 128 + bmask) != 0 {
+            break;
+        }
         if cf_stop == 1 {
             cf_stop = 0;
             break;
@@ -1358,7 +1450,7 @@ fn cf_part_d() -> u64 {
     while g < CF_DG fuel CF_DG {
         let b = 0;
         while (g & 1) == 0 && b < CF_DB fuel CF_DB {
-            if (b & 1) == 0 && cf_dstall == 0 {
+            if (b & 1) == 0 && cf_dstall == 0 && cf_dbad == 0 {
                 cf_dcase(g, b);
             }
             b = b + 1;
@@ -1973,6 +2065,9 @@ fn main() -> u64 {
     }
     cf_kv(21, cf_dcases);
     cf_kv(22, cf_dstall);
+    cf_kv(23, cf_drefd);
+    cf_kv(24, cf_dfin);
+    cf_kv(25, cf_dbad);
     put(10);
     flush();
     if cf_fail != 0 {

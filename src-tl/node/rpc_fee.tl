@@ -37,6 +37,8 @@
 // nearest double by long division, then picks the digits with Steele and
 // White's free-format algorithm on 160-bit integers (5 limbs of 32 bits).
 
+@deterministic;
+
 const RF_MAXB = 1024;          // reth max_block_history / max_header_history
 const RF_MAXP = 100;           // reth max_reward_percentile_count
 const RF_PSCALE = 1000000;     // percentiles as integers * 10^6
@@ -161,7 +163,7 @@ var rf_e: u64;               // its binary exponent + 2048 (v = m * 2^(e-2048))
 // even, as rf_m * 2^(rf_e - 2048); 0 when u is 0. The rt_fatal(99) checks
 // hold the invariants (r < d, m < 2^nb) the arithmetic relies on: they never
 // fire inside the contract, and u > d * 2^52 halts.
-@total @pre(d > 0 && d < 4611686018427387904) fn rf_to_double(u: u64, d: u64) -> u64 {
+@halts("unreviewed") @pre(d > 0 && d < 4611686018427387904) fn rf_to_double(u: u64, d: u64) -> u64 {
     if u == 0 {
         return 0;
     }
@@ -421,7 +423,7 @@ var rf_gu: [u64; 1024];
 var rf_gl: [u64; 1024];
 var rf_bu: [u64; 1024];
 var rf_bx: [u64; 1024];      // excess blob gas + 1, 0 when the header has none
-var rf_ts: u64;
+var rf_ts: Timestamp;
 var rf_tip: [u64; IMP_MAX_TX];  // rf_rewards: the block's tips, ascending
 var rf_tg: [u64; IMP_MAX_TX];   // and each one's gas
 
@@ -539,7 +541,7 @@ var rf_neg: u64;
 // fake_exponential(1, excess, RF_BLOB_FRAC) (EIP-4844). An overflow or a
 // series past 4096 terms halts (rt_fatal(99)), where it trapped before.
 const RF_U64_MAX = 18446744073709551615;
-@total fn rf_blob_fee(excess: u64) -> u64 {
+@halts("unreviewed") fn rf_blob_fee(excess: u64) -> u64 {
     if excess == 0 {
         return 1;
     }
@@ -563,7 +565,7 @@ const RF_U64_MAX = 18446744073709551615;
 }
 
 // Receipt k < ntx (checked) of the open block as its EIP-2718 hex string.
-@total fn rpc_rcpt_hex(k: u64) -> u64 {
+@halts("unreviewed") fn rpc_rcpt_hex(k: u64) -> u64 {
     if rs_bloom == 0 {
         return 0;
     }
@@ -809,9 +811,9 @@ fn m_fee_history() -> u64 {
     i = 0;
     while i < cnt fuel RF_MAXB { rj_qty(rf_bf[i]); i = i + 1; }
     let f = imp_hf_at(rf_ts);
-    if f >= HF_T7 {
+    if hf_at(f, Hardfork.T7) {
         rj_qty(imp_t7_base_fee(rf_bf[last], rf_gu[last]));
-    } else if f >= HF_T1 {
+    } else if hf_at(f, Hardfork.T1) {
         rj_qty(T1_BASE_FEE);
     } else {
         rj_qty(T0_BASE_FEE);
@@ -1010,3 +1012,6 @@ fn m_raw_receipts() -> u64 {
     if rq_eq(m, mn, rn_rawReceipts) == 1 { rpc_extra_ret = m_raw_receipts(); return 1; }
     return 0;
 }
+
+unitless m_header_by.by_hash "a 0/1 flag: select the block by hash rather than by number, not a hash";
+unitless m_uncle_by.by_hash "a 0/1 flag: select the block by hash rather than by number, not a hash";

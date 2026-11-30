@@ -64,3 +64,4 @@ fn fb_post() -> u64 {
     }
     return wf_die(1);
 }
+@kinds("outside the node: compares its J_ kinds as numbers");

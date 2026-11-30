@@ -239,9 +239,15 @@ fn sb_load() -> u64 {
         }
         if tag == 'C' {
             chain = get_dec();
+        } else if tag == 'V' {
+            // the genesis chainspec's fork lines (node/genesis.sh): dropping
+            // them ran the chain id's built-in schedule (ba7b200d's class)
+            if imp_v_line() != 0 {
+                exit(41);
+            }
         } else if tag == 'B' {
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 vt_init();
                 inited = 1;
             }
@@ -438,7 +444,7 @@ fn sb_body(k: u64) -> u64 {
     let tx = rt_alloc(1048576);
     let q = rt_alloc(SB_QN);
     let fd = sk_connect(2130706433, port);
-    if nc_dial(c, fd, 0, 0, sk, bufaddr(sb_ns), 5, lpk) != 0 {
+    if nc_dial(c, fd, 0, 0, sk, bufaddr(sb_ns), 5, lpk) != NsErr.None {
         exit(20);
     }
     let qh = 0;
@@ -516,7 +522,7 @@ fn sb_body(k: u64) -> u64 {
             if send == 1 {
                 let ql = sb_qlen[e];
                 let k = pp_data_s(tx, 1048576, RV_CH, mem_sl(q, SB_QN, SB_QSZ * e, ql), ql);
-                if nc_send(c, fd, tx, k) != 0 {
+                if nc_send(c, fd, tx, k) != NsErr.None {
                     exit(0);
                 }
             }

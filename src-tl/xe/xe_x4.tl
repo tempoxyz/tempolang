@@ -53,6 +53,8 @@
 // that long before reading each request, so L often posts a block's FIN
 // before Z read its HOT (Z then builds both: x4_zserve).
 
+@deterministic;
+
 const X4_HALT = 91;
 const X4_SHB = 524288;             // Z's control region: the control page, then the block's refs
 const X4_C_REQ = 0;                // L: the request's sequence number (the futex word Z sleeps on)
@@ -60,8 +62,11 @@ const X4_C_DONE = 64;              // Z: the last sequence number it answered (t
 const X4_C_OP = 128;               // L: X4_OP_* bits
 const X4_C_BLK = 136;              // L: the block's serial (a HOT post and its FIN share it)
 const X4_C_H = 144;                // L: hot transactions, positions 0 .. h - 1
+field X4_C_H: Len;
 const X4_C_N = 152;                // L: the block's transactions (with X4_OP_FIN)
+field X4_C_N: Len;
 const X4_C_BF = 160;               // L: the block's base fee
+field X4_C_BF: GasPrice;
 const X4_C_FEE = 168;              // L: 1 when the kernel's fee part is on (xe_res_fee)
 const X4_C_TXR = 176;              // L: 1: the transactions root too (TL_XE4_TXR)
 const X4_C_CAN = 184;              // L: TL_XE4_CANARY
@@ -189,111 +194,22 @@ fn x4_init() -> u64 {
 
 // ---- L: starting Z ------------------------------------------------------------------
 
-// The mappings Z forks without (store/state_r3.tl sr3_scan's rule for r3's
-// workers): every private writable mapping of X4_SKIPMIN bytes or more
-// outside the program's image (at or above 2^36): the node's tables,
-// slabs and pools, xe's arenas and caches, the codec's pools. Z reads none
-// of them (its inputs are shared mappings and its globals), and a page L
-// writes in one Z shares would be copied at L's first write and held twice
-// for as long as Z lives. Their starts and lengths into x4_ra / x4_rl.
-const X4_MAPB = 4194304;           // /proc/self/maps bytes read
-const X4_NR = 4096;                // mappings left out of Z at most
-const X4_SKIPMIN = 16777216;
-const X4_LOW = 68719476736;        // 2^36: the program's own image lies below
-var x4_mapsp: [u8; 16] = "/proc/self/maps";
-var x4_maps: u64;                  // X4_MAPB bytes (nd_mmap, at the first start)
-var x4_ra: [u64; 4096];
-var x4_rl: [u64; 4096];
-@range(4096) var x4_nr: u64;
-
-@span(return, X4_MAPB) fn x4_mapm() -> u64 {
-    if x4_maps == 0 {
-        x4_maps = nd_mmap(X4_MAPB);
-    }
-    if x4_maps == 0 { exit(X4_HALT); }
-    return x4_maps;
-}
-
-// Mapping [a, b) (rw 1: rw-p) kept when Z forks without it.
-fn x4_keep(a: u64, b: u64, rw: u64) -> u64 {
-    if rw == 1 && b > a && wsub(b, a) >= X4_SKIPMIN && a >= X4_LOW {
-        let q = x4_nr;
-        if q < X4_NR {
-            x4_ra[q] = a;
-            x4_rl[q] = wsub(b, a);
-            x4_nr = q + 1;
-        }
-    }
-    return 0;
-}
-
-fn x4_scan() -> u64 {
-    x4_nr = 0;
-    let mp = x4_mapm();
-    let n = sys_read_file(bufaddr(x4_mapsp), mp, X4_MAPB);
-    if n > X4_MAPB {
-        return 0;
-    }
-    // per line "start-end perms ...": st 0 the start, 1 the end, 2 the
-    // perms (pc of them read), 3 the rest
-    let st = 0;
-    let a = 0;
-    let b = 0;
-    let pc = 0;
-    let rw = 1;
-    let i = 0;
-    while i < n && i < X4_MAPB fuel X4_MAPB {
-        let c = load8(mp + i);
-        if c == 10 {
-            x4_keep(a, b, rw);
-            st = 0;
-            a = 0;
-            b = 0;
-            pc = 0;
-            rw = 1;
-        } else if st == 0 {
-            if c == '-' {
-                st = 1;
-            } else {
-                a = (a << 4) | (xfe_hexd(c) & 15);
-            }
-        } else if st == 1 {
-            if c == ' ' {
-                st = 2;
-            } else {
-                b = (b << 4) | (xfe_hexd(c) & 15);
-            }
-        } else if st == 2 {
-            if c == ' ' {
-                st = 3;
-            } else {
-                if (pc == 0 && c != 'r') || (pc == 1 && c != 'w') || (pc == 3 && c != 'p') {
-                    rw = 0;
-                }
-                pc = wadd(pc, 1);
-            }
-        }
-        i = i + 1;
-    }
-    return x4_nr;
-}
-
-// Around Z's fork: on 1 the scan, then MADV_DONTFORK of what it found; on
-// 0 MADV_DOFORK of the same ranges (in a build over disk3, which has no
-// madvise leaf, Z forks with them: tests run the in-memory node).
+// Around Z's fork: on 1 the mappings Z forks without listed
+// (store/fork_skip.tl fks_scan, the rule store/state_r3.tl uses for r3's
+// workers: every private writable mapping of FKS_MIN bytes or more outside
+// the program's image, at or above 2^36: the node's tables, slabs and
+// pools, xe's arenas and caches, the codec's pools), then MADV_DONTFORK of
+// them; on 0 MADV_DOFORK of the same ranges (fks_fork; in a build over
+// disk3, which has no madvise leaf, Z forks with them: tests run the
+// in-memory node). Z reads none of them (its inputs are shared mappings and
+// its globals), and a page L writes in one Z shares would be copied at L's
+// first write and held twice for as long as Z lives.
 fn x4_fork_skip(on: u64) -> u64 {
     if on == 1 {
-        x4_scan();
+        let n = sys_read_file(fks_path(), fks_buf(), FKS_MAPB);
+        fks_scan(n, 0, 0, 0, 0);
     }
-    let n = x4_nr;
-    let q = 0;
-    while q < n && q < X4_NR fuel X4_NR {
-        // store/mpt_mem.tl's: madvise(2) MADV_DONTFORK on 1, MADV_DOFORK on 0
-        // (node/state_disk3.tl's, in a build over disk3, advises nothing)
-        mm_fork_idle(on, x4_ra[q], x4_rl[q]);
-        q = q + 1;
-    }
-    return n;
+    return fks_fork(on);
 }
 
 // Z started once, at TL_XE=4's first hot segment: the kept receipts' buffers
@@ -330,6 +246,7 @@ fn x4_fork_skip(on: u64) -> u64 {
     x4_fork_skip(1);
     let pid = xo_fork();
     if pid == 0 {
+        ly_child();          // off the pinned leader's core (lib/layout.tl)
         x4_zmain(me);
         xo_exit(0);
         return 0;
@@ -381,7 +298,7 @@ fn x4_post(op: u64) -> u64 {
 }
 
 // The 20 bytes at s to the control page's 32-byte field at off (zero padded).
-@span(s, 20) @pre(off <= 4064) fn x4_put20(off: u64, s: u64) -> u64 {
+@span(s, 20) @pre(off <= 4064) fn x4_put20(off: Off, s: u64) -> u64 {
     let d = x4_c32(off);
     store64(d, 0);
     store64(d + 8, 0);
@@ -930,7 +847,7 @@ fn x4_zgen(typ: u64, st: u64, cum: u64, lo: u64, ll: u64, o: u64) -> u64 {
 }
 
 // Z's answer to one request.
-fn x4_zserve() -> u64 {
+@run(report) fn x4_zserve() -> u64 {
     let t0 = xo_now();
     let op = x4_rd(X4_C_OP);
     let blk = x4_rd(X4_C_BLK);
@@ -1111,3 +1028,6 @@ fn x4_zmain(ppid: u64) -> u64 {
     }
     return 0;
 }
+unitless x4_rd.off "a byte offset into the control page, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless x4_wr.off "a byte offset into the control page, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless x4_c32.off "a byte offset into the control page, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";

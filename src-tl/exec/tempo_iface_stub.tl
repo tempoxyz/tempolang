@@ -3,6 +3,8 @@
 // file and takes iface.tl's (or the precompiles lane's) definitions;
 // tempo_account_call is new here and goes into iface.tl next to
 // tempo_precompile_call.
+@deterministic;
+
 const IF_OK = 0;
 const IF_UNAVAILABLE = 1;
 const IF_INVALID = 2;
@@ -10,16 +12,16 @@ const IF_NOT_PRECOMPILE = 3;
 
 var if_pc_success: u64;   // 1 success, 0 revert, 2 halt (exceptional)
 var if_pc_out: u64;
-var if_pc_out_len: u64;
-var if_pc_gas: u64;
+var if_pc_out_len: Len;
+var if_pc_gas: Gas;
 
 // Test hook: tests/evm/tempo drivers point tps_mode at canned answers.
 var tps_mode: u64;        // 0: unavailable; 1: echo input, gas tps_gas; 2: revert
-var tps_gas: u64;
+var tps_gas: Gas;
 var tps_calls: u64;
 var tps_pre_fail: u64;    // nonzero: tempo_tx_pre rejects the tx (fee collection failed)
 
-@total fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_len: u64, gas: Gas, env: u64) -> u64 {
+@total fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_len: Len, gas: Gas, env: u64) -> u64 {
     tps_calls = wadd(tps_calls, 1);
     if tps_mode == 0 {
         return IF_UNAVAILABLE;
@@ -52,7 +54,7 @@ fn tempo_blockhash(d: u64, n: u64) -> u64 {
 
 // 0xef configurable-account shim (TIP-1114) on account20 with the frame's
 // input: same if_pc_* answers.
-@total fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: Gas, env: u64) -> u64 {
+@total fn tempo_account_call(account20: u64, inp: u64, in_len: Len, gas: Gas, env: u64) -> u64 {
     return tempo_precompile_call(account20, account20, 0, inp, in_len, gas, env);
 }
 
@@ -60,10 +62,10 @@ fn tempo_blockhash(d: u64, n: u64) -> u64 {
 // off in exec builds, so these are never reached there; tempotest turns on
 // tns_on for a small in-memory node state (64 accounts, 256 slots) to test
 // node_adapter's write-back (tempo.tl tp_write_back) and lazy loads.
-var if_nonce: u64;
+var if_nonce: Nonce;
 var if_code: u64;
 var if_shint: u64;
-var if_code_len: u64;
+var if_code_len: Len;
 
 const TNS_MAXA = 64;
 const TNS_AE = 128;       // account: addr20 (pad 32), bal32, codehash32, nonce, exists, code, code_len
@@ -234,7 +236,7 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
     return j;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     if tns_on == 0 {
         return IF_UNAVAILABLE;
     }
@@ -261,7 +263,7 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
     return IF_OK;
 }
 
-@span(codehash32, 32) fn state_code(codehash32: u64) -> u64 {
+@span(codehash32, 32) fn state_code(codehash32: CodeHash) -> u64 {
     if tns_on == 0 {
         return IF_UNAVAILABLE;
     }
@@ -279,7 +281,7 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
     return IF_OK;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     if tns_on == 0 {
         return IF_UNAVAILABLE;
     }
@@ -295,7 +297,7 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
     return IF_OK;
 }
 
-@span(addr20, 20, code, code_len) fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+@span(addr20, 20, code, code_len) fn state_set_code(addr20: u64, code: u64, code_len: Len) -> u64 {
     if tns_on == 0 {
         return IF_UNAVAILABLE;
     }

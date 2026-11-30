@@ -822,3 +822,4 @@ const XD_W_USER = 29;            // 29 .. 31: the program's (xd_byte reads them)
     }
     return n;
 }
+@kinds("x86 decode tables: compares its TZ_ instruction kinds as numbers (part of tlc, which declares no enum)");

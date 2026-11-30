@@ -87,7 +87,7 @@ const FC_PCAP = 64;
 var fc_pat: [u8; FC_PCAP];
 var fc_rep: [u8; FC_PCAP];
 
-fn fc_halt() -> u64 {
+fn fc_halt() -> ! {
     flush();
     exit(7);
     return 0;

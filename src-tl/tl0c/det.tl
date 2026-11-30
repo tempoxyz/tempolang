@@ -9,6 +9,11 @@
 //     @nondeterministic("why");  the file's escape: never a root (the
 //                                meter's ratchet counts it; a file may not
 //                                carry both)
+//     @nondeterministic("why") fn f
+//                                f's escape, the narrowest one: never a
+//                                root, and a call to it ends the reach as
+//                                a seam's does (its body is not checked);
+//                                the meter counts its lines as escaped
 //     world W { clock: f, g; rand: h; net: ..; disk: ..; spawn: ..;
 //               env: ..; host: ..; out: ..; jit: ..; }
 //                                f, g, h, .. are the world's seam: calls
@@ -75,6 +80,7 @@ var dt_ws: [u64; DT_NW];        // each word's symbol + 1, 0 when not spelled
 var dt_wdone: u64;
 var dt_seam: [u8; SYM_CAP];     // capability (1 clock .. 9 jit) per seam fn
 var dt_fdet: [u8; SYM_CAP];     // @deterministic on the function
+var dt_fesc: [u8; SYM_CAP];     // @nondeterministic("why") on the function
 var dt_fold: [u8; SYM_CAP];     // @commutative
 var dt_sorts: [u8; SYM_CAP];    // @sorts
 var dt_key: [u64; SYM_CAP];     // @keyed(K): K's symbol + 1 (vars and fns)
@@ -84,6 +90,12 @@ var dt_tr: [u8; SYM_CAP];       // a function that returns one
 var dt_tl: [u8; SYM_CAP];       // a local of the walked function that does
 var dt_tls: [u64; DT_TL];
 @range(DT_TL) var dt_ntl: u64;
+// The walked function's parameters and lets: a global of the same name
+// is shadowed there, so its taint does not apply (and a store to the name
+// taints the local, not the global).
+var dt_lc: [u8; SYM_CAP];
+var dt_lcs: [u64; DT_TL];
+@range(DT_TL) var dt_nlc: u64;
 var dt_fmode: [u8; MAX_FILES1]; // 1 deterministic, 2 the escape, 3 both
 var dt_fln: [u64; MAX_FILES1];  // the module attribute's line
 // Pending while pass 1 reads attributes.
@@ -106,6 +118,8 @@ var dt_nkt: u64;
 var dt_nkf: u64;
 var dt_nfold: u64;
 var dt_nworld: u64;
+var dt_nesc: u64;               // escaped functions
+var dt_necall: u64;             // calls from the reach to them
 var dt_vc: [u64; DT_VMAX];
 var dt_vl: [u64; DT_VMAX];
 var dt_vf: [u64; DT_VMAX];
@@ -299,9 +313,11 @@ var dt_cur: u64;                // the walked function (fl_*)
     return 0;
 }
 
-// An item's attributes: @nondeterministic is a module attribute only.
+// An item's attributes: @nondeterministic("why") before an item is a
+// function's escape (sf_attrs takes it only before a fn; dt_attr_var
+// refuses it before a var).
 @total fn dt_item_attr() -> u64 {
-    if dt_pnd != 0 {
+    if dt_pnd != 0 && dt_pdet != 0 {
         t0_fail(60);
     }
     return 0;
@@ -314,6 +330,12 @@ var dt_cur: u64;                // the walked function (fl_*)
     }
     if dt_pdet != 0 {
         dt_fdet[name] = 1;
+    }
+    if dt_pnd != 0 {
+        if dt_fesc[name] == 0 {
+            dt_nesc = wadd(dt_nesc, 1);
+        }
+        dt_fesc[name] = 1;
     }
     if dt_pfold != 0 {
         dt_fold[name] = 1;
@@ -334,6 +356,9 @@ var dt_cur: u64;                // the walked function (fl_*)
 @total fn dt_attr_var(name: u64) -> u64 {
     if name >= SYM_CAP {
         return 0;
+    }
+    if dt_pnd != 0 {
+        t0_fail(60);
     }
     if dt_pkey != 0 {
         dt_key[name] = dt_pkey;
@@ -481,7 +506,48 @@ var dt_cur: u64;                // the walked function (fl_*)
     if dt_isp(t + 1, P_LS) {
         return 0;
     }
-    return dt_tg[s] != 0 || dt_tl[s] != 0;
+    return (dt_tg[s] != 0 && dt_lc[s] == 0) || dt_tl[s] != 0;
+}
+
+// Function i's parameters (an identifier before ":" between its name and
+// its body) and lets, in dt_lc.
+@total fn dt_locals(i: u64) -> u64 {
+    let k = 0;
+    while k < dt_nlc fuel DT_TL {
+        let s = dt_lcs[k];
+        if s < SYM_CAP {
+            dt_lc[s] = 0;
+        }
+        k = k + 1;
+    }
+    dt_nlc = 0;
+    if i >= SF_FN || i >= MAX_FN {
+        return 0;
+    }
+    let e = sf_be[i];
+    if e > MAX_TOK {
+        return 0;
+    }
+    let t = fl_tok[i];
+    let b = sf_bs[i];
+    while t < e fuel MAX_TOK {
+        let s = dt_id(t);
+        let is = 0;
+        if s < SYM_CAP {
+            if t < b && dt_isp(t + 1, P_COLON) {
+                is = 1;
+            } else if t > b && dt_tv(t - 1) == S_LET && dt_tk(t - 1) == TK_IDENT {
+                is = 1;
+            }
+        }
+        if s < SYM_CAP && is != 0 && dt_lc[s] == 0 && dt_nlc < DT_TL {
+            dt_lc[s] = 1;
+            dt_lcs[dt_nlc] = s;
+            dt_nlc = dt_nlc + 1;
+        }
+        t = t + 1;
+    }
+    return 0;
 }
 
 @total fn dt_tl_clear() -> u64 {
@@ -522,6 +588,7 @@ var dt_cur: u64;                // the walked function (fl_*)
         return 0;
     }
     dt_tl_clear();
+    dt_locals(i);
     let ch = 0;
     let rnd = 0;
     while rnd < 2 fuel 2 {
@@ -529,7 +596,7 @@ var dt_cur: u64;                // the walked function (fl_*)
         while t < e fuel MAX_TOK {
             let s = dt_id(t);
             if s < SYM_CAP && dt_isp(t + 1, P_EQ) && t < MAX_TOK - 2 && dt_tstart(t + 2) {
-                if gv_def[s] != 0 && !dt_isp(wsub(t, 1), P_DOT) {
+                if gv_def[s] != 0 && dt_lc[s] == 0 && !dt_isp(wsub(t, 1), P_DOT) {
                     if glob != 0 && dt_tg[s] == 0 && t > 0 && dt_tk(t - 1) != TK_IDENT {
                         dt_tg[s] = 1;
                         ch = 1;
@@ -612,7 +679,7 @@ var dt_cur: u64;                // the walked function (fl_*)
     if s >= SYM_CAP {
         return 0;
     }
-    return dt_tg[s] != 0 || dt_tl[s] != 0;
+    return (dt_tg[s] != 0 && dt_lc[s] == 0) || dt_tl[s] != 0;
 }
 
 // The value of a literal or const token, or T0_U64_MAX.
@@ -665,8 +732,8 @@ var dt_cur: u64;                // the walked function (fl_*)
     while i < n_fl && i < SF_FN fuel SF_FN {
         let s = fl_sym[i];
         let f = sf_file_of(fl_tok[i]);
-        // a seam function is the world, never a root
-        if s < SYM_CAP && f < MAX_FILES1 && dt_seam[s] == 0 {
+        // a seam function is the world, an escaped one its own: never roots
+        if s < SYM_CAP && f < MAX_FILES1 && dt_seam[s] == 0 && dt_fesc[s] == 0 {
             let m = dt_fmode[f];
             if (m == 1 || dt_fdet[s] != 0) && (m & 2) == 0 {
                 dt_in[i] = 1;
@@ -718,6 +785,8 @@ var dt_cur: u64;                // the walked function (fl_*)
                 let s = fl_sym[y];
                 if s < SYM_CAP && dt_seam[s] != 0 {
                     dt_nscall = wadd(dt_nscall, 1);
+                } else if s < SYM_CAP && dt_fesc[s] != 0 {
+                    dt_necall = wadd(dt_necall, 1);
                 } else if dt_in[y] == 0 && qn < SF_FN {
                     dt_in[y] = 1;
                     dt_from[y] = dt_from[x];
@@ -886,7 +955,7 @@ var dt_cur: u64;                // the walked function (fl_*)
             dt_viol(207, t);
             return 0;
         }
-        if s < SYM_CAP && dt_call(t) && (dt_seam[s] != 0 || dt_is(s, 10) || dt_is(s, 11) || dt_is(s, 12)) {
+        if s < SYM_CAP && dt_call(t) && (dt_seam[s] != 0 || dt_fesc[s] != 0 || dt_is(s, 10) || dt_is(s, 11) || dt_is(s, 12)) {
             dt_viol(207, t);
             return 0;
         }
@@ -1002,18 +1071,18 @@ var dt_cur: u64;                // the walked function (fl_*)
 
 // ---- tlc check0 ----
 
-var dt_rtxt: [u8; 160] = "determinism roots \0 reach \0 seams \0 seam_calls \0 trusted_call2 \0 keyed_tables \0 keyed_fns \0 folds \0det violation \0 line \0 fn \0 root \0";
+var dt_rtxt: [u8; 192] = "determinism roots \0 reach \0 seams \0 seam_calls \0 trusted_call2 \0 keyed_tables \0 keyed_fns \0 folds \0det violation \0 line \0 fn \0 root \0 escapes \0 escape_calls \0";
 
 @total fn dt_putw(w: u64) -> u64 {
     let i = 0;
     let k = 0;
-    while k < w && i < 160 fuel 160 {
+    while k < w && i < 192 fuel 192 {
         if dt_rtxt[i] == 0 {
             k = k + 1;
         }
         i = i + 1;
     }
-    while i < 160 && dt_rtxt[i] != 0 fuel 160 {
+    while i < 192 && dt_rtxt[i] != 0 fuel 192 {
         put(dt_rtxt[i]);
         i = i + 1;
     }
@@ -1049,7 +1118,9 @@ var dt_rtxt: [u8; 160] = "determinism roots \0 reach \0 seams \0 seam_calls \0 t
 }
 
 @total fn dt_report() -> u64 {
-    if dt_nroot == 0 && dt_nworld == 0 {
+    // a program with no root and no escape prints nothing (rt.tl's and
+    // sys.tl's worlds are in every program)
+    if dt_nroot == 0 && dt_nesc == 0 && dt_nv == 0 {
         return 0;
     }
     dt_putn(0, dt_nroot);
@@ -1060,6 +1131,8 @@ var dt_rtxt: [u8; 160] = "determinism roots \0 reach \0 seams \0 seam_calls \0 t
     dt_putn(5, dt_nkt);
     dt_putn(6, dt_nkf);
     dt_putn(7, dt_nfold);
+    dt_putn(12, dt_nesc);
+    dt_putn(13, dt_necall);
     put('\n');
     let v = 0;
     while v < dt_nv fuel DT_VMAX {
@@ -1080,3 +1153,4 @@ var dt_rtxt: [u8; 160] = "determinism roots \0 reach \0 seams \0 seam_calls \0 t
     }
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

@@ -8,6 +8,8 @@
 // to keep out of forks, no eth_getProof history. docs/engine/disk3.md
 // lists each as a follow-up.
 
+@deterministic;
+
 const SB_E_OPEN = 1;
 const SB_E_FORMAT = 12;
 const ST_BK_WARM = 11;

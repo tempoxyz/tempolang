@@ -11,6 +11,8 @@
 // not at a state root blocks later. Shadow runs are slow (a flush and a
 // gather per transaction): a check, never a measurement.
 
+@deterministic;
+
 var xe_sh_k: u64;      // the transaction planned + 1, 0 none
 var xe_sh_ok: u64;     // transactions compared equal
 var xe_sh_b: u64;      // the planned receipt tail (XE_RT2 bytes)
@@ -36,7 +38,7 @@ var xe_sh_n: u64;      // its length (XE_RT, or XE_RT2 for transferWithMemo)
     return if_rtail;
 }
 
-fn xe_sh_fail(k: u64, c: u64, got: u64, want: u64) -> u64 {
+fn xe_sh_fail(k: u64, c: u64, got: u64, want: u64) -> ! {
     put('x'); put('e'); put(' '); put('s'); put('h'); put('a'); put('d'); put('o'); put('w'); put(':');
     put(' '); put('t'); put('x'); put(' '); put_num(k);
     put(' '); put('c'); put('h'); put('e'); put('c'); put('k'); put(' '); put_num(c);
@@ -199,3 +201,4 @@ fn xe_sh_summary() -> u64 {
     }
     return 0;
 }
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

@@ -417,12 +417,12 @@ var tc_fd: u64;
 }
 
 // Child peer who (1 or 2): dial the resolver, answer for ms milliseconds.
-@span(sk, 32, lpk, 32) fn tr_child(who: u64, port: u64, sk: u64, lpk: u64) -> u64 {
+@span(sk, 32, lpk, 32) fn tr_child(who: u64, port: u64, sk: u64, lpk: u64) -> ! {
     let c = rt_alloc(NS_BYTES);
     let buf = rt_alloc(TC_BUF);
     let tx = rt_alloc(TC_BUF);
     tc_fd = sk_connect(2130706433, port);
-    if nc_dial(c, tc_fd, 0, 0, sk, bufaddr(tr_ns), 5, lpk) != 0 {
+    if nc_dial(c, tc_fd, 0, 0, sk, bufaddr(tr_ns), 5, lpk) != NsErr.None {
         exit(20);
     }
     let out = rt_alloc(RV_TXN);

@@ -5,6 +5,8 @@
 // secp256k1_recover, sha256, p256_verify, webauthn_verify, p256_address).
 // Answers 0 ok, 1 unavailable (a crypto hook is a stub), 2 invalid.
 
+@deterministic;
+
 const AUTH_MAGIC = 0x05;
 var ah_kc: [u8; 53];  // the V2 keychain preimage 0x04 || hash || user
 var ah_h: [u8; 32];   // the signature hash
@@ -84,10 +86,10 @@ fn auth_sighash(a: u64, out32: u64) -> u64 {
     let f = fld(a, 3);
     let n = pool_l(f);
     let s = pool_span(f, n);
-    if sig_parse(DEC_DEP, s, n, SIGM_TEMPO) != 0 {
+    if sig_parse(DEC_DEP, s, n, SigMode.Tempo) != 0 {
         return 2;
     }
-    if sg_prim == SG_CONFIG {
+    if sg_prim == SigType.Config {
         return 2;
     }
     if sg_user == 0 {
@@ -95,8 +97,8 @@ fn auth_sighash(a: u64, out32: u64) -> u64 {
     }
     let user = sig_fld(s, n, sg_user, 20);
     let e = 0;
-    if sg_type == SG_KEYCHAIN2 {
-        ah_kc[0] = SG_KEYCHAIN2;
+    if sg_type == SigType.Keychain2 {
+        ah_kc[0] = SigType.Keychain2;
         rlp_copy(mem_sl(bufaddr(ah_kc), 53, 1, 32), h, 32);
         rlp_copy(mem_sl(bufaddr(ah_kc), 53, 33, 20), user, 20);
         keccak256(bufaddr(ah_kc), 53, bufaddr(ah_d));
@@ -126,7 +128,7 @@ fn keyauth_sighash(ska: u64, out32: u64) -> u64 {
     let f = fld(ska, 1);
     let n = pool_l(f);
     let s = pool_span(f, n);
-    if sig_parse(DEC_DEP, s, n, SIGM_ACCOUNT) != 0 {
+    if sig_parse(DEC_DEP, s, n, SigMode.Account) != 0 {
         return 2;
     }
     return approval_recover(DEC_DEP, s, n, h, out20);

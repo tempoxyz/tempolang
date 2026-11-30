@@ -11,23 +11,26 @@
 // GetPooledTransactions 0x19, PooledTransactions 0x1a).
 //   dp_dial(c, fd, rnd) -> 0 | DP_E_*      auth, ack, secrets (rnd: 48
 //       ECIES bytes then 200 padding bytes)
-//   dp_send(c, fd, id, data, n) -> 0 | DP_E_IO
-//   dp_recv(c, fd, ms) -> 0 (dp_id, dp_msg, dp_n) | DP_TIMEOUT | DP_E_*
-//   dp_hello(out, pub64) -> n;  dp_read_hello(msg, n) -> 0 | DP_E_HELLO
+//   dp_send(c, fd, id, data, n) -> 0 | DpErr.Io
+//   dp_recv(c, fd, ms) -> 0 (dp_id, dp_msg, dp_n) | DpErr.Timeout | DP_E_*
+//   dp_hello(out, pub64) -> n;  dp_read_hello(msg, n) -> 0 | DpErr.Hello
 //   dp_status(out, net, head32, genesis32, fhash, fnext) -> n
-//   dp_read_status(msg, n) -> 0 | DP_E_STATUS
+//   dp_read_status(msg, n) -> 0 | DpErr.Status
 // Messages are capped at DP_CAP bytes (4 MiB) after decompression; a
 // larger one is an error here (devp2p allows 16 MiB).
 
-const DP_E_IO = 1;
-const DP_E_HS = 2;
-const DP_E_MAC = 3;
-const DP_E_BIG = 4;
-const DP_E_SNAPPY = 5;
-const DP_E_RLP = 6;
-const DP_E_HELLO = 7;
-const DP_E_STATUS = 8;
-const DP_TIMEOUT = 9;
+enum DpErr {
+    None,
+    Io,
+    Hs,
+    Mac,
+    Big,
+    Snappy,
+    Rlp,
+    Hello,
+    Status,
+    Timeout,
+}
 const DP_CAP = 4194304;
 const DP_HS_MS = 10000;
 
@@ -81,30 +84,30 @@ var dp_hs: [u8; 1024];
     return dp_tmp;
 }
 
-@span(c, RX_SIZE, rnd, RX_RND) fn dp_dial(c: u64, fd: u64, rnd: u64) -> u64 {
+@span(c, RX_SIZE, rnd, RX_RND) fn dp_dial(c: u64, fd: u64, rnd: u64) -> DpErr {
     let n = rx_auth(c, rnd, 200);
     if n == 0 {
-        return DP_E_HS;
+        return DpErr.Hs;
     }
     if sk_write_all(fd, rx_at(c, RX_AUTH), n) != 0 {
-        return DP_E_IO;
+        return DpErr.Io;
     }
     let b = bufaddr(dp_hs);
     if sk_read_exact(fd, b, 2, DP_HS_MS) != 0 {
-        return DP_E_IO;
+        return DpErr.Io;
     }
     let sz = (dp_hs[0] << 8) | dp_hs[1];
     let pn = sz + 2;
     if pn > RX_PKT {
-        return DP_E_HS;
+        return DpErr.Hs;
     }
     if sk_read_exact(fd, mem_at(b, RX_PKT, 2), sz, DP_HS_MS) != 0 {
-        return DP_E_IO;
+        return DpErr.Io;
     }
-    if rx_read_ack(c, dp_hs, pn) != 0 {
-        return DP_E_HS;
+    if rx_read_ack(c, dp_hs, pn) != RxErr.None {
+        return DpErr.Hs;
     }
-    return 0;
+    return DpErr.None;
 }
 
 // k + w for w more bytes written at dp_tmp + k (past dp_tmp the old code
@@ -120,13 +123,13 @@ fn dp_tmp_adv(k: u64, w: u64) -> u64 {
 // The message id's RLP, copied to the front of dp_tmp.
 var dp_ib: [u8; 16];
 
-@span(c, RX_SIZE, data, n) fn dp_send(c: u64, fd: u64, id: u64, data: u64, n: u64) -> u64 {
+@span(c, RX_SIZE, data, n) fn dp_send(c: u64, fd: u64, id: u64, data: u64, n: u64) -> DpErr {
     dp_bufs();
     let t = dp_tmpb();
     let k = rlp_put_u64_s(dp_ib, 16, 0, id);
     if k > DP_TMP {
         rt_fatal(70);
-        return 0;
+        return DpErr.None;
     }
     rx_cps(t, DP_TMP, dp_ib, 16, k);
     if rx_ld(c, RX_SNAPPY) == 1 {
@@ -138,19 +141,19 @@ var dp_ib: [u8; 16];
     if k > DP_TMP {
         // dp_tmp_adv keeps it inside
         rt_fatal(70);
-        return 0;
+        return DpErr.None;
     }
     let f = rx_seal(c, t, k, dp_outb(), DP_OUT);
     if sk_write_all(fd, dp_out, f) != 0 {
-        return DP_E_IO;
+        return DpErr.Io;
     }
-    return 0;
+    return DpErr.None;
 }
 
 // Take the frame-data at base[0..size]: the id, then the payload
 // (decompressed into dp_tmp when snappy is on).
 // sn_decode of the m bytes at byte off of (base, size) into dp_tmp.
-@span(base, size) fn dp_unsnap(base: u64, size: u64, off: u64, m: u64) -> u64 {
+@span(base, size) fn dp_unsnap(base: u64, size: u64, off: Off, m: u64) -> u64 {
     if off > size {
         rt_fatal(70);
         return 0;
@@ -166,36 +169,36 @@ var dp_ib: [u8; 16];
     return sn_decode(p, m, dp_tmpb(), DP_CAP);
 }
 
-@span(c, RX_SIZE, base, size) fn dp_take(c: u64, base: u64, size: u64) -> u64 {
+@span(c, RX_SIZE, base, size) fn dp_take(c: u64, base: u64, size: u64) -> DpErr {
     let e = dp_lim(base, size);
     if rlp_u64(base, e) != 0 {
-        return DP_E_RLP;
+        return DpErr.Rlp;
     }
     dp_id = rd_val;
     let p = rd_end;
     if p > e {
         // the old length underflowed (trapped)
         rt_fatal(70);
-        return 0;
+        return DpErr.None;
     }
     let m = e - p;
     if rx_ld(c, RX_SNAPPY) == 1 {
         if p < base {
             // rlp_u64 parsed inside [base, e)
             rt_fatal(70);
-            return 0;
+            return DpErr.None;
         }
         let u = dp_unsnap(base, size, p - base, m);
         if u == U64_ALL {
-            return DP_E_SNAPPY;
+            return DpErr.Snappy;
         }
         dp_msg = dp_tmp;
         dp_n = u;
-        return 0;
+        return DpErr.None;
     }
     dp_msg = p;
     dp_n = m;
-    return 0;
+    return DpErr.None;
 }
 
 // The received message dp_msg[0..dp_n] (dp_take set both: a slot's input
@@ -208,32 +211,32 @@ var dp_ib: [u8; 16];
     return a;
 }
 
-@span(c, RX_SIZE) fn dp_recv(c: u64, fd: u64, ms: u64) -> u64 {
+@span(c, RX_SIZE) fn dp_recv(c: u64, fd: u64, ms: Millis) -> DpErr {
     dp_bufs();
     let ib = dp_inb();
     let w = sk_wait(fd, ms);
     if w == 0 {
-        return DP_TIMEOUT;
+        return DpErr.Timeout;
     }
     if w == 2 {
-        return DP_E_IO;
+        return DpErr.Io;
     }
     if sk_read_exact(fd, dp_in, 32, DP_HS_MS) != 0 {
-        return DP_E_IO;
+        return DpErr.Io;
     }
     let size = rx_open_hdr(c, ib);
     if size == U64_ALL {
-        return DP_E_MAC;
+        return DpErr.Mac;
     }
     if size > DP_CAP {
-        return DP_E_BIG;
+        return DpErr.Big;
     }
     let bl = rx_body_len(size);
     if sk_read_exact(fd, dp_in, bl, DP_HS_MS) != 0 {
-        return DP_E_IO;
+        return DpErr.Io;
     }
     if rx_open_body(c, ib, size, DP_IN) != 0 {
-        return DP_E_MAC;
+        return DpErr.Mac;
     }
     return dp_take(c, ib, size);
 }
@@ -375,26 +378,26 @@ var dp_rkey: u64;
     return mem_ld8(msg, n, j);
 }
 
-@span(msg, n) fn dp_read_hello(msg: u64, n: u64) -> u64 {
+@span(msg, n) fn dp_read_hello(msg: u64, n: u64) -> DpErr {
     let e = dp_lim(msg, n);
     if rlp_list(msg, e) != 0 {
-        return DP_E_HELLO;
+        return DpErr.Hello;
     }
     let q = rd_off;
     let le = rd_end;
     if rlp_u64(q, le) != 0 {
-        return DP_E_HELLO;
+        return DpErr.Hello;
     }
     dp_pver = rd_val;
     q = rd_end;
     if rlp_str(q, le) != 0 {
-        return DP_E_HELLO;
+        return DpErr.Hello;
     }
     dp_cid = rd_off;
     dp_cidn = rd_len;
     q = rd_end;
     if rlp_list(q, le) != 0 {
-        return DP_E_HELLO;
+        return DpErr.Hello;
     }
     let cq = rd_off;
     let ce = rd_end;
@@ -405,19 +408,19 @@ var dp_rkey: u64;
     while cq < ce && it < 1024 fuel 1024 {
         it = it + 1;
         if rlp_list(cq, ce) != 0 {
-            return DP_E_HELLO;
+            return DpErr.Hello;
         }
         let nx = rd_end;
         let iq = rd_off;
         let ie = rd_end;
         if rlp_str(iq, ie) != 0 {
-            return DP_E_HELLO;
+            return DpErr.Hello;
         }
         let nm = rd_off;
         let nml = rd_len;
         iq = rd_end;
         if rlp_u64(iq, ie) != 0 {
-            return DP_E_HELLO;
+            return DpErr.Hello;
         }
         if nml == 3 {
             if dp_mb8(msg, n, nm, 0) == 'e' && dp_mb8(msg, n, nm, 1) == 't' && dp_mb8(msg, n, nm, 2) == 'h' && rd_val == 68 {
@@ -434,23 +437,23 @@ var dp_rkey: u64;
     if cq < ce {
         // past 1024 capabilities the old loop ran out of fuel (trapped)
         rt_fatal(70);
-        return 0;
+        return DpErr.None;
     }
     if rlp_u64(q, le) != 0 {
-        return DP_E_HELLO;
+        return DpErr.Hello;
     }
     q = rd_end;
     if rlp_fixed(q, le, 64) != 0 {
-        return DP_E_HELLO;
+        return DpErr.Hello;
     }
     dp_rkey = rd_off;
-    return 0;
+    return DpErr.None;
 }
 
 // The fork id [hash as 4 bytes, next] at f (at most 15 bytes); next is
 // encoded in dp_fb and copied.
 var dp_fb: [u8; 16];
-@span(f, 16) fn dp_forkid(f: u64, fhash: u64, fnext: u64) -> u64 {
+@span(f, 16) fn dp_forkid(f: u64, fhash: ForkHash, fnext: u64) -> u64 {
     mem_st8(f, 16, 1, 0x84);
     mem_st8(f, 16, 2, (fhash >> 24) & 255);
     mem_st8(f, 16, 3, (fhash >> 16) & 255);
@@ -468,7 +471,7 @@ var dp_fb: [u8; 16];
 }
 
 // dp_forkid at byte off of (b, bl).
-@span(b, bl) fn dp_forkat(b: u64, bl: u64, off: u64, fhash: u64, fnext: u64) -> u64 {
+@span(b, bl) fn dp_forkat(b: u64, bl: u64, off: Off, fhash: ForkHash, fnext: u64) -> u64 {
     if off > bl {
         rt_fatal(70);
         return 0;
@@ -476,7 +479,7 @@ var dp_fb: [u8; 16];
     return dp_forkat_s(b + off, bl - off, fhash, fnext);
 }
 
-@span(f, fl) fn dp_forkat_s(f: u64, fl: u64, fhash: u64, fnext: u64) -> u64 {
+@span(f, fl) fn dp_forkat_s(f: u64, fl: u64, fhash: ForkHash, fnext: u64) -> u64 {
     if fl < 16 {
         rt_fatal(70);
         return 0;
@@ -484,7 +487,7 @@ var dp_fb: [u8; 16];
     return dp_forkid(f, fhash, fnext);
 }
 
-@span(out, DP_MSG, head, 32, genesis, 32) fn dp_status(out: u64, net: u64, head: u64, genesis: u64, fhash: u64, fnext: u64) -> u64 {
+@span(out, DP_MSG, head, 32, genesis, 32) fn dp_status(out: u64, net: u64, head: u64, genesis: u64, fhash: ForkHash, fnext: u64) -> u64 {
     dp_p = 4;
     dp_wu64(68);
     dp_wu64(net);
@@ -505,55 +508,55 @@ var dp_sver: u64;
 var dp_snet: u64;
 var dp_shead: u64;
 var dp_sgen: u64;
-var dp_fhash: u64;
+var dp_fhash: ForkHash;
 var dp_fnext: u64;
 
-@span(msg, n) fn dp_read_status(msg: u64, n: u64) -> u64 {
+@span(msg, n) fn dp_read_status(msg: u64, n: u64) -> DpErr {
     if rlp_list(msg, dp_lim(msg, n)) != 0 {
-        return DP_E_STATUS;
+        return DpErr.Status;
     }
     let q = rd_off;
     let le = rd_end;
     if rlp_u64(q, le) != 0 {
-        return DP_E_STATUS;
+        return DpErr.Status;
     }
     dp_sver = rd_val;
     q = rd_end;
     if rlp_u64(q, le) != 0 {
-        return DP_E_STATUS;
+        return DpErr.Status;
     }
     dp_snet = rd_val;
     q = rd_end;
     if rlp_uint(q, le, 32) != 0 {
-        return DP_E_STATUS;
+        return DpErr.Status;
     }
     q = rd_end;
     if rlp_fixed(q, le, 32) != 0 {
-        return DP_E_STATUS;
+        return DpErr.Status;
     }
     dp_shead = rd_off;
     q = rd_end;
     if rlp_fixed(q, le, 32) != 0 {
-        return DP_E_STATUS;
+        return DpErr.Status;
     }
     dp_sgen = rd_off;
     q = rd_end;
     if rlp_list(q, le) != 0 {
-        return DP_E_STATUS;
+        return DpErr.Status;
     }
     let fe = rd_end;
     q = rd_off;
     if rlp_fixed(q, fe, 4) != 0 {
-        return DP_E_STATUS;
+        return DpErr.Status;
     }
     let fh = rd_off;
     dp_fhash = ((dp_mb8(msg, n, fh, 0) & 255) << 24) | ((dp_mb8(msg, n, fh, 1) & 255) << 16) | ((dp_mb8(msg, n, fh, 2) & 255) << 8) | dp_mb8(msg, n, fh, 3);
     q = rd_end;
     if rlp_u64(q, fe) != 0 {
-        return DP_E_STATUS;
+        return DpErr.Status;
     }
     dp_fnext = rd_val;
-    return 0;
+    return DpErr.None;
 }
 
 // Disconnect's reason: [reason] or a bare reason byte (older peers);

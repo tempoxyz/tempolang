@@ -15,7 +15,7 @@ const MEM_BAD = 70;
 // Halts with MEM_BAD. Kept out of line (its typed let: tl0c inlines no
 // function with one) so the halt costs a call's few tokens in each accessor's
 // inline budget, not rt_fatal's body.
-@total fn mem_bad() -> u64 {
+@halts("halt primitive: stops the process") fn mem_bad() -> ! {
     let c: u64 = MEM_BAD;
     rt_fatal(c);
     return 0;
@@ -37,14 +37,14 @@ const MEM_BAD = 70;
     return arena_alloc(n);
 }
 
-@total @span(base, n * 8) @pre(i < n) fn mem_ld64(base: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(base, n * 8) @pre(i < n) fn mem_ld64(base: u64, n: u64, i: u64) -> u64 {
     if i >= n {
         mem_bad();
     }
     return load64(base + i * 8);
 }
 
-@total @span(base, n * 8) @pre(i < n) fn mem_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(base, n * 8) @pre(i < n) fn mem_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n {
         mem_bad();
     }
@@ -52,14 +52,14 @@ const MEM_BAD = 70;
     return 0;
 }
 
-@total @span(base, n) @pre(i < n) fn mem_ld8(base: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(base, n) @pre(i < n) fn mem_ld8(base: u64, n: u64, i: u64) -> u64 {
     if i >= n {
         mem_bad();
     }
     return load8(base + i);
 }
 
-@total @span(base, n) @pre(i < n && v <= 255) fn mem_st8(base: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(base, n) @pre(i < n && v <= 255) fn mem_st8(base: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n || v > 255 {
         mem_bad();
     }

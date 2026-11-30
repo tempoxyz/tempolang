@@ -11,7 +11,7 @@
     return s;
 }
 
-fn die(x: u64) -> u64 {
+fn die(x: u64) -> ! {
     let s = heavy(x);
     exit(42 + (s & 0));
     return 0;

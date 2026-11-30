@@ -9,9 +9,9 @@
 awk '
   /^(@once )?@total fn [A-Za-z0-9_]*_(rev|tsget|tsput|pfresh|rbit|risr|vwb|vis|vsp|vsn)\(/ { sub(/@total /, "") }
   /^fn [A-Za-z0-9_]*_rev\(e: u64\) -> u64 \{$/ { print; p = substr($2, 1, index($2, "_rev(") - 1); s = 1; next }
-  s == 1 && $0 == "    if " p "_err != NP_OK {" { s = 2; next }
+  s == 1 && $0 == "    if " p "_err != PcStatus.Ok {" { s = 2; next }
   s == 2 && $0 == "        return " p "_err;" { s = 3; next }
   s == 3 && $0 == "    }" { s = 0; next }
-  s == 2 { print "    if " p "_err != NP_OK {" }
-  s == 3 { print "    if " p "_err != NP_OK {"; print "        return " p "_err;" }
+  s == 2 { print "    if " p "_err != PcStatus.Ok {" }
+  s == 3 { print "    if " p "_err != PcStatus.Ok {"; print "        return " p "_err;" }
   { s = 0; print }'

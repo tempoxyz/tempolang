@@ -68,10 +68,10 @@ var pf_rc: u64;               // PF_RING * PF_CERT: their certificates
 var pf_rn: [u64; PF_RING];
 var pf_rpos: u64;
 var pf_tip: [u8; 32];         // the block of the highest round seen
-var pf_tip_ep: u64;
-var pf_tip_view: u64;
+var pf_tip_ep: Epoch;
+var pf_tip_view: View;
 var pf_have_tip: u64;
-var pf_tip_num: u64;          // its number once its header came (0: not yet)
+var pf_tip_num: BlockNum;          // its number once its header came (0: not yet)
 var pf_tip_asked: u64;
 
 var pf_next: u64;
@@ -168,20 +168,20 @@ fn pf_mul(a: u64, b: u64) -> u64 {
 
 // One frame to the peer. Only the session's steps and senders hold the
 // grant (session PfPeer).
-@effect(pfframe) @span(m, n) fn pf_send(id: u64, m: u64, n: u64) -> u64 {
+@effect(pfframe) @span(m, n) fn pf_send(id: u64, m: u64, n: u64) -> DpErr {
     return dp_send(pf_cg(), pf_fd, id, m, n);
 }
 
-fn pf_recv(ms: u64) -> u64 {
+fn pf_recv(ms: Millis) -> DpErr {
     return dp_recv(pf_cg(), pf_fd, ms);
 }
 
-fn pf_read_hello() -> u64 {
+fn pf_read_hello() -> DpErr {
     let mn = dp_n;
     return dp_read_hello(dw_in_msg(dp_msg, mn), mn);
 }
 
-fn pf_read_status() -> u64 {
+fn pf_read_status() -> DpErr {
     let mn = dp_n;
     return dp_read_status(dw_in_msg(dp_msg, mn), mn);
 }
@@ -213,36 +213,39 @@ session PfPeer {
     PfUp: pf_send_eth;
     parks pf_ph;
 }
-const PF_NEW = 1;
-const PF_SEC = 2;
-const PF_HELLO = 3;
-const PF_PEER = 4;
-const PF_STATUS = 5;
-const PF_UP = 6;
+// The dial's phases (pf_ph).
+enum PfPhase {
+    New = 1,
+    Sec,
+    Hello,
+    Peer,
+    Status,
+    Up,
+}
 var pf_ph: [u64; 1];          // the dial's phase: the PfPeer park table
 var pf_why: u64;              // a failed step's pf_dial code
 
 // The live peer's licence for eth and tempo/1 messages (0: not live).
 fn pf_up_of() -> PfUp {
-    if pf_ph[0] == PF_UP && pf_fd != U64_ALL {
+    if pf_ph[0] == PfPhase.Up && pf_fd != U64_ALL {
         return 1;
     }
     return 0;
 }
 
-// An eth or tempo/1 message to the live peer (DP_E_HS, nothing sent, when
+// An eth or tempo/1 message to the live peer (DpErr.Hs, nothing sent, when
 // u is 0).
-@grant(pfframe) @span(m, n) fn pf_send_eth(u: PfUp, id: u64, m: u64, n: u64) -> u64 {
+@grant(pfframe) @span(m, n) fn pf_send_eth(u: PfUp, id: u64, m: u64, n: u64) -> DpErr {
     if u == 0 {
-        return DP_E_HS;
+        return DpErr.Hs;
     }
     return pf_send(id, m, n);
 }
 
-// Ping or Pong once our Hello is out (DP_E_HS, nothing sent, before).
-@grant(pfframe) @span(m, n) fn pf_send_p2p(id: u64, m: u64, n: u64) -> u64 {
-    if id > 3 || pf_ph[0] < PF_HELLO {
-        return DP_E_HS;
+// Ping or Pong once our Hello is out (DpErr.Hs, nothing sent, before).
+@grant(pfframe) @span(m, n) fn pf_send_p2p(id: u64, m: u64, n: u64) -> DpErr {
+    if id > 3 || pf_ph[0] < PfPhase.Hello {
+        return DpErr.Hs;
     }
     return pf_send(id, m, n);
 }
@@ -267,7 +270,7 @@ fn pf_snappy_on() -> u64 {
     return argv(i, pf_pa, 0, 4095);
 }
 
-@total fn pf_exit(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn pf_exit(code: u64) -> ! {
     exit(code);
     return 0;
 }
@@ -620,7 +623,7 @@ fn pf_drop(why: u64) -> u64 {
 // LEB128 (commonware's varint) at offset pf_vo of the n bytes at m, which
 // advances (to n + 1 when it runs out).
 var pf_vo: u64;
-@span(m, n) fn pf_varint(m: u64, n: u64) -> u64 {
+@untrusted @span(m, n) fn pf_varint(m: u64, n: u64) -> u64 {
     let v = 0;
     let c = 0;
     while c < 10 fuel 10 {
@@ -733,11 +736,11 @@ fn pf_other(id: u64) -> u64 {
 fn pf_status_in() -> u64 {
     let c = 0;
     while c < 64 fuel 64 {
-        if pf_recv(10000) != 0 || dp_id == 1 {
+        if pf_recv(10000) != DpErr.None || dp_id == 1 {
             return 1;
         }
         if dp_id == 0x10 {
-            if pf_read_status() != 0 {
+            if pf_read_status() != DpErr.None {
                 return 1;
             }
             return 0;
@@ -756,7 +759,7 @@ var pf_dnow: u64;
 
 // Peer i's socket and a fresh RLPx state; the phase starts over.
 @span(keys, 512) @pre(i < PF_MAXP) fn pf_open(i: u64, keys: u64) -> PfNew {
-    pf_ph[0] = PF_NEW;
+    pf_ph[0] = PfPhase.New;
     pf_fd = sk_connect(pf_pip[i], pf_pport[i]);
     if pf_fd == U64_ALL {
         pf_why = 1;
@@ -772,19 +775,19 @@ var pf_dnow: u64;
 
 // auth sent and ack read: the frames are keyed.
 @span(rnd, RX_RND) fn pf_handshake(t: PfNew, rnd: u64) -> PfSec {
-    if dp_dial(pf_cg(), pf_fd, rnd) != 0 {
+    if dp_dial(pf_cg(), pf_fd, rnd) != DpErr.None {
         pf_why = 2;
         return 0;
     }
-    pf_ph[0] = PF_SEC;
+    pf_ph[0] = PfPhase.Sec;
     return t;
 }
 
 @grant(pfframe) fn pf_hello_out(t: PfSec) -> PfHelloW {
     let b = pf_tmp();
     let n = dp_hello_tempo(b, pf_cg() + RX_PUB);
-    pf_ph[0] = PF_HELLO;
-    if pf_send(0, b, n) != 0 {
+    pf_ph[0] = PfPhase.Hello;
+    if pf_send(0, b, n) != DpErr.None {
         pf_why = 3;
         return 0;
     }
@@ -793,11 +796,11 @@ var pf_dnow: u64;
 
 // The peer's Hello: eth/68 offered (tempo/1 noted, snappy from p2p v5).
 fn pf_hello_in(t: PfHelloW) -> PfPeerOk {
-    if pf_recv(10000) != 0 || dp_id != 0 {
+    if pf_recv(10000) != DpErr.None || dp_id != 0 {
         pf_why = 4;
         return 0;
     }
-    if pf_read_hello() != 0 || dp_has68 == 0 {
+    if pf_read_hello() != DpErr.None || dp_has68 == 0 {
         pf_why = 5;
         return 0;
     }
@@ -805,12 +808,12 @@ fn pf_hello_in(t: PfHelloW) -> PfPeerOk {
     if dp_pver >= 5 {
         pf_snappy_on();
     }
-    pf_ph[0] = PF_PEER;
+    pf_ph[0] = PfPhase.Peer;
     return t;
 }
 
 // Our Status (its fork id at pf_dnow).
-@effect(pfframe) fn pf_status_send() -> u64 {
+@effect(pfframe) fn pf_status_send() -> DpErr {
     let b = pf_tmp();
     let fh = fi_compute(bufaddr(pf_gen), 0, 0, pf_dnow / 1000);
     let fnx = fi_next;
@@ -831,8 +834,8 @@ fn pf_status_first(t: PfPeerOk) -> PfTheirs {
 }
 
 @grant(pfframe) fn pf_status_reply(t: PfTheirs) -> PfStatusOk {
-    pf_ph[0] = PF_STATUS;
-    if pf_status_send() != 0 {
+    pf_ph[0] = PfPhase.Status;
+    if pf_status_send() != DpErr.None {
         pf_why = 6;
         return 0;
     }
@@ -840,8 +843,8 @@ fn pf_status_first(t: PfPeerOk) -> PfTheirs {
 }
 
 @grant(pfframe) fn pf_status_out(t: PfPeerOk) -> PfStatusW {
-    pf_ph[0] = PF_STATUS;
-    if pf_status_send() != 0 {
+    pf_ph[0] = PfPhase.Status;
+    if pf_status_send() != DpErr.None {
         pf_why = 6;
         return 0;
     }
@@ -867,10 +870,10 @@ fn pf_go_up(t: PfStatusOk) -> u64 {
     if dp_snet != pf_net {
         return 9;
     }
-    if fi_validate(bufaddr(pf_gen), 0, 0, pf_dnow / 1000, dp_fhash, dp_fnext) != 0 {
+    if fi_validate(bufaddr(pf_gen), 0, 0, pf_dnow / 1000, dp_fhash, dp_fnext) != ForkIdCheck.Ok {
         return 10;
     }
-    pf_ph[0] = PF_UP;
+    pf_ph[0] = PfPhase.Up;
     return 0;
 }
 
@@ -934,7 +937,7 @@ fn pf_go_up(t: PfStatusOk) -> u64 {
 // failure.
 var pf_mp: u64;
 var pf_me: u64;
-fn pf_pump(want: u64, ms: u64) -> u64 {
+fn pf_pump(want: u64, ms: Millis) -> u64 {
     let end = pf_add(sk_now_ms(), ms);
     let it = 0;
     while it < 1099511627776 fuel 1099511627776 {
@@ -947,7 +950,7 @@ fn pf_pump(want: u64, ms: u64) -> u64 {
         let now = sk_now_ms();
         if now >= pf_add(pf_last_ping, 15000) {
             pf_pong[0] = 0xc0;
-            if pf_send_p2p(2, bufaddr(pf_pong), 1) != 0 {
+            if pf_send_p2p(2, bufaddr(pf_pong), 1) != DpErr.None {
                 return 2;
             }
             pf_last_ping = now;
@@ -957,11 +960,11 @@ fn pf_pump(want: u64, ms: u64) -> u64 {
             w = 1000;
         }
         let r = pf_recv(w);
-        if r == DP_TIMEOUT {
+        if r == DpErr.Timeout {
             if want == 0 {
                 return 0;
             }
-        } else if r != 0 {
+        } else if r != DpErr.None {
             return 3;
         } else if dp_id == 1 {
             return 4;
@@ -1019,7 +1022,7 @@ fn pf_get_headers(oh: u64, on: u64, amount: u64) -> u64 {
     let xh = rlp_put_hdr_s(pf_rq, 256, 176, 0xc0, all);
     pf_cp(mem_sl(b, 256, pf_add(176, xh), all), mem_sl(b, 256, 96, all), all);
     let xn = pf_add(xh, all);
-    if pf_send_eth(pf_up_of(), 0x13, mem_sl(b, 256, 176, xn), xn) != 0 {
+    if pf_send_eth(pf_up_of(), 0x13, mem_sl(b, 256, 176, xn), xn) != DpErr.None {
         return 2;
     }
     return pf_pump(0x14, PF_REQ_MS);
@@ -1179,7 +1182,7 @@ fn pf_batch_run() -> u64 {
         let ob = pf_sub(8, ah);
         rlp_put_hdr_s(pf_tb, 65536, ob, 0xc0, all);
         let bn = pf_add(ah, all);
-        if pf_send_eth(pf_up_of(), 0x15, mem_sl(bufaddr(pf_tb), 65536, ob, bn), bn) != 0 {
+        if pf_send_eth(pf_up_of(), 0x15, mem_sl(bufaddr(pf_tb), 65536, ob, bn), bn) != DpErr.None {
             return 17;
         }
         if pf_pump(0x16, PF_REQ_MS) != 0 {
@@ -1277,7 +1280,7 @@ fn pf_batch_run() -> u64 {
     return 0;
 }
 
-fn main() -> u64 {
+fn main() -> ! {
     if argc() < 6 {
         pf_exit(1);
     }
@@ -1365,4 +1368,5 @@ fn main() -> u64 {
     return 0;
 }
 
+unitless pf_tip_number "returns a status (0 got it, 1 no reply, 2 not held yet), not a number; the number goes to pf_tip_num";
 @nondeterministic("the p2p follower fetch program: main reads its arguments and drives the fetch loop");

@@ -49,23 +49,14 @@
 //   env_set(ENV_x, w)  tx_reset()  tx_set(TX_x, w)  tx_set_data(buf, off, n)
 //   tx_add_access(addr_w) -> j   tx_add_access_key(j, key_w)
 //   tx_add_blob_hash(w)  tx_set_fork(FORK_x)
-//   tx_run() -> 0 when applied, else a TXERR_x (the tx is invalid; the
+//   tx_run() -> TxErr.None when applied, else another TxErr (the tx is invalid; the
 //   state is left as it was before tx_run)
 
-// Units (tl0c/units.tl): u64 quantities that mixing is a compile error
-// for (Gas + Timestamp, a BlockNum where a Nonce goes, ...). Plain u64
-// still mixes with each; Wei amounts are 256-bit words, not u64.
-unit Gas;
-unit Nonce;
-unit BlockNum;
-unit Timestamp;
-unit Millis;
-// Fee amounts and prices are 256-bit words; these units are the address of
-// one, so a price where an amount goes, or an account's 20 bytes where a
-// word goes, is a compile error (node/handler.tl's fee paths).
-unit AmountW;
-unit PriceW;
-unit Addr20;
+@deterministic;
+
+// Units (tl0c/units.tl): Gas, Nonce, BlockNum, Timestamp, Millis and the
+// addresses of fee words (AmountW, PriceW, Addr20) are rt.tl's domain
+// units, declared once for every program.
 
 const FORK_CANCUN = 0;
 const FORK_PRAGUE = 1;
@@ -98,13 +89,16 @@ const TX_CHAIN = 11;         // the chain id the tx is signed for (TX_HAS_CHAIN 
 const TX_HAS_CHAIN = 12;     // 1: a typed or EIP-155 legacy tx, checked against ENV_CHAINID
 const TX_N = 13;
 
-const TXERR_NONCE = 1;
-const TXERR_FUNDS = 2;
-const TXERR_INTRINSIC_GAS = 3;
-const TXERR_GASLIMIT = 4;    // above the block gas limit or the fork's cap
-const TXERR_FEE = 5;         // max fee below base fee, priority above max, ...
-const TXERR_SENDER_CODE = 6; // EIP-3607
-const TXERR_INITCODE = 7;    // EIP-3860 initcode too large
-const TXERR_BLOB = 8;
-const TXERR_TYPE = 9;        // tx type not enabled in the fork
-const TXERR_OTHER = 10;
+enum TxErr {
+    None,           // includable
+    Nonce,
+    Funds,
+    IntrinsicGas,
+    Gaslimit,       // above the block gas limit or the fork's cap
+    Fee,            // max fee below base fee, priority above max, ...
+    SenderCode,     // EIP-3607
+    Initcode,       // EIP-3860 initcode too large
+    Blob,
+    Type,           // tx type not enabled in the fork
+    Other,
+}

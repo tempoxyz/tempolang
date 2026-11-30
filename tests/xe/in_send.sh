@@ -3,8 +3,8 @@
 # lone validator's RPC on port $1, eth_sendRawTransaction requests as curl
 # sends them, each answer one line in $2.ans, in order:
 #   1. N txgen tip20 transactions (drivers/node_load.tl kind 8: 0x76 on the
-#      expiring nonce, one TIP-20 transfer, pathUSD fees) from the funded
-#      senders: hot, admitted;
+#      expiring nonce, one TIP-20 transfer or transferWithMemo, pathUSD fees)
+#      from the funded senders: hot, admitted;
 #   2. the first 10 each again right after it: "already known", or
 #      "expiring nonce transaction already included" when a block took the
 #      original meanwhile (their ids in $2.dups);
@@ -47,8 +47,8 @@ trap 'err "terminated"; exit 1' INT TERM HUP
 # 1 while the validator runs (always 1 without its pid)
 alive() { [ -z "$VPID" ] || kill -0 "$VPID" 2> /dev/null; }
 gone() { alive && return 1; err "the validator (pid $VPID) exited $1"; exit 1; }
-sign() { # sign <out> <count> <the C line past the count> <keys file>
-  { echo "C 1337 40000000000 300000 $NOW $2 $3"; cat "$4"; } | "$LOAD" | awk '$1 == "X" { print $4 }' > "$1"
+sign() { # sign <out> <count> <the C line past the count> <keys file> [a Z line: the payments mix]
+  { echo "C 1337 40000000000 300000 $NOW $2 $3"; cat "$4"; [ -z "${5:-}" ] || echo "$5"; } | "$LOAD" | awk '$1 == "X" { print $4 }' > "$1"
   [ "$(wc -l < "$1")" = "$2" ] || { err "node_load signed $(wc -l < "$1") of $2 for $1"; exit 1; }
 }
 "$KEYS" 0 200 | awk '{ $4 = 1; print }' > "$PFX.k1"
@@ -56,7 +56,9 @@ sign() { # sign <out> <count> <the C line past the count> <keys file>
 "$KEYS" 300 40 | awk '{ $4 = 1; print }' > "$PFX.k3"
 # C <chain> <max fee> <gas> <now> <count> <first> <valid secs> <w1559> <wproto> <w2d> <wfresh> <wexp> <wfee>
 #   <token> <fee token> <wkey> <wsponsor> [<wexpfee> [<valid after> <prio> <value>]]
-sign "$PFX.tx1" "$N" "0 $VB 0 0 0 0 0 0 $P1 $P0 0 0 1" "$PFX.k1"
+# the hot ones half transfer, half transferWithMemo (Z: seed 7, weights 1 1 0 0): their
+# sizes vary, so the memo calldata sits at odd and even offsets of the raw bytes
+sign "$PFX.tx1" "$N" "0 $VB 0 0 0 0 0 0 $P1 $P0 0 0 1" "$PFX.k1" "Z 7 1 1 0 0 0 0"
 sign "$PFX.tx2" "$NG" "1000 3600 1 1 1 1 0 1 $P1 $P0 0 1" "$PFX.k3"
 sign "$PFX.tx3" 5 "0 $VB 0 0 0 0 0 0 $P1 $P0 0 0 1" "$PFX.k2"
 NOW=$((T0 - 600)); sign "$PFX.tx4" 5 "0 $VB 0 0 0 0 0 0 $P1 $P0 0 0 1" "$PFX.k1"; NOW=$T0

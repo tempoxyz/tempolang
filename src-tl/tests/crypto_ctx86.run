@@ -24,3 +24,5 @@ src-tl/tests/sx_validator.files
 src-tl/tests/net_stream.files
 src-tl/tests/net_rlpx.files
 src-tl/tests/crypto_eip2537.files
+src-tl/tests/net_dpeers.files
+src-tl/tests/net_echo.files

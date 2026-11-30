@@ -1,6 +1,9 @@
 # Summary of scripts/bench-box/layout-ab.sh's results file: lines
 #   <mode> <arm> <pad> <round> <value> <valid 0|1> [k=v ...]
-# For each mode: each arm's mean at each pad, then the layout-only spread
+# A mode is the results' first field, e.g. xe_kern-a20000, or
+# xe_kern-a20000-p7 and xe_kern-a20000-p0 with layout-ab.sh's
+# XK_PARTS="7 0", each summarized on its own. For each mode: each arm's
+# mean at each pad, then the layout-only spread
 # (the sd of its per-pad means, their max - min and that as a percent of
 # the mean, beside noise_sd, the run-to-run sd within a pad, pooled); then
 # B - A paired by (round, pad): its mean over pads (each pad weighs the

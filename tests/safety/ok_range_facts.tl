@@ -14,7 +14,7 @@ var it_w: [u64; CAP];
     exit(45);
 }
 
-@total fn push(v: u64) -> u64 {
+@halts("stops the process") fn push(v: u64) -> u64 {
     if n_it == 16 { // a literal: a const would make n_it a fill counter (76)
         die();
     }

@@ -11,6 +11,8 @@
 // the process that reads calls v2d_batch_open first (at store open), else
 // it reads by pread.
 
+@deterministic;
+
 const V2DB_MAX = 65536;
 const V2DB_BB = 524288;           // V2DB_MAX * 8
 var v2db_bufs: u64;               // V2DB_BB: page i's address, for ur_get_batch

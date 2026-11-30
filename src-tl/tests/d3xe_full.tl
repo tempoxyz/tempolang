@@ -239,3 +239,4 @@ fn dz_genesis() -> u64 {
     }
     return 0;
 }
+@kinds("a test or tool driver: compares its DX_, IF_ kinds as numbers");

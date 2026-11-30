@@ -3,6 +3,8 @@
 // handshake's Sec-WebSocket-Accept and frame headers. Needs crypto/sha1.tl.
 // Names rws_ (helpers) and wsf_ (frames).
 
+@deterministic;
+
 var rws_guid: [u8; 40] = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 var rws_b64: [u8; 72] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 var rws_kb: [u8; 128];
@@ -106,8 +108,8 @@ const WSF_NOMASK = 4294967296;
 // 0 none) and returns the frame's total length; 0 when incomplete.
 var wsf_fin: u64;
 var wsf_op: u64;
-var wsf_off: u64;
-var wsf_len: u64;
+var wsf_off: Off;
+var wsf_len: Len;
 var wsf_mask: u64;
 @total @span(p, 10) fn wsf_parse(p: u64, n: u64) -> u64 {
     if n < 2 {

@@ -74,7 +74,7 @@
 // takes it from the certificate bytes (the commonware encoding ends with
 // the vote and seed signatures, 48 bytes each); sx_on_seed takes one the
 // node recovered from votes. Until it is known the view has no leader:
-// nobody is taken as its proposer and the view times out. SX_EL_RR, the
+// nobody is taken as its proposer and the view times out. SxElect.Rr, the
 // round-robin (v + loff) mod n, is the model's leader (proto/simplex.tl)
 // and drives the differential DST.
 
@@ -107,9 +107,11 @@ const SX_NOLEADER = 18446744073709551615;
 const SX_VLIM = 4611686018427387904;
 
 // Leader election (sx_elect per instance).
-const SX_EL_RR = 0;
-const SX_EL_V0 = 1;
-const SX_EL_V1 = 2;
+enum SxElect {
+    Rr,
+    V0,
+    V1,
+}
 
 // Journal record of the anchor (sx_anc_v): view field = sx_null_to, parent
 // field = sx_anc_v, digest = the anchor's digest.
@@ -127,13 +129,16 @@ const SX_F_EPOCH = 4;
 const SX_NF = 5;
 
 // Planted bugs for the DST (sx_mutant = 0 is the protocol).
-const SXM_FIN_AFTER_NULL = 1;
-const SXM_QUORUM_2F = 2;
-const SXM_NO_GAP = 3;
-const SXM_NO_JOURNAL = 4;
-const SXM_NO_PARENT_NOTAR = 5;
-const SXM_N = 5;
-var sx_mutant: u64;
+enum SxMutant {
+    None,           // the protocol
+    FinAfterNull,
+    Quorum2f,
+    NoGap,
+    NoJournal,
+    NoParentNotar,
+}
+const SXM_N = 5;               // the last mutant (the DSTs run 1 .. SXM_N)
+var sx_mutant: u64;            // an SxMutant, set from a DST's counter or argument
 
 @range(3) var sx_inst: u64;
 @range(192) var sx_ib: u64;
@@ -144,22 +149,22 @@ var sx_mem: u64;
 @range(16) var sxv_n: [u64; SX_NI];
 var sx_me: [u64; SX_NI];
 var sx_passive: [u64; SX_NI];
-var sx_epoch: [u64; SX_NI];
+var sx_epoch: [Epoch; SX_NI];
 var sx_loff: [u64; SX_NI];
 var sx_tmo: [u64; SX_NI];
 var sx_elect: [u64; SX_NI];
 
 // Per instance state.
-@range(SX_VLIM) var sx_view: [u64; SX_NI];
+@range(SX_VLIM) var sx_view: [View; SX_NI];
 var sx_deadline: [u64; SX_NI];
 var sx_now: [u64; SX_NI];
-@range(SX_VLIM) var sx_finv: [u64; SX_NI];
+@range(SX_VLIM) var sx_finv: [View; SX_NI];
 var sx_reported: [u64; SX_NI];
 var sx_proposed: [u64; SX_NI];
 var sx_faults: [u64; 20];
 
 // Per view slot (instance * SX_W + view % SX_W).
-@range(SX_VLIM) var sv_view: [u64; 256];
+@range(SX_VLIM) var sv_view: [View; 256];
 @range(32) var sv_np: [u64; 256];
 @range(32) var sv_cnotar: [u64; 256];
 @range(1) var sv_cnull: [u64; 256];
@@ -232,13 +237,13 @@ var sx_cert: u64;
 // Outbound queue (the last handler's own votes, in order).
 @range(SX_OBMAX) var sx_ob_n: u64;
 var sx_ob_kind: [u64; SX_OBMAX];
-var sx_ob_view: [u64; SX_OBMAX];
-var sx_ob_parent: [u64; SX_OBMAX];
+var sx_ob_view: [View; SX_OBMAX];
+var sx_ob_parent: [View; SX_OBMAX];
 var sx_ob_re: [u64; SX_OBMAX];
 var sx_ob_dig: u64;
 // Finalized log of the last handler (views; digests are in the slots).
 @capacity(SX_OBMAX, drop) var sx_fin_n: u64;
-var sx_fin_view: [u64; SX_OBMAX];
+var sx_fin_view: [View; SX_OBMAX];
 var sx_fin_dig: u64;
 var sx_fin_total: [u64; SX_NI];
 
@@ -400,7 +405,7 @@ fn sx_quorum() -> u64 {
         return 0;
     }
     let f = (n - 1) / 3;
-    if sx_mutant == SXM_QUORUM_2F {
+    if sx_mutant == SxMutant.Quorum2f {
         return 2 * f;
     }
     if f <= n {
@@ -421,9 +426,9 @@ fn sx_quorum() -> u64 {
 }
 
 // elector::Random::select_leader for a 48-byte seed signature, n < 2^32
-// (version SX_EL_V0 or SX_EL_V1).
-@span(seed, SX_SEEDLEN) @pre(n != 0) fn sx_elect_seed(mode: u64, seed: u64, n: u64) -> u64 {
-    if mode == SX_EL_V0 {
+// (version SxElect.V0 or SxElect.V1).
+@span(seed, SX_SEEDLEN) @pre(n != 0) fn sx_elect_seed(mode: SxElect, seed: u64, n: u64) -> u64 {
+    if mode == SxElect.V0 {
         return sx_modulo(seed, SX_SEEDLEN, n);
     }
     let t = sx_tmp_m() + 128;
@@ -434,7 +439,7 @@ fn sx_quorum() -> u64 {
 // Leader of view v, or SX_NOLEADER while its seed is unknown.
 fn sx_leader(v: u64) -> u64 {
     let n = sxv_n[sx_inst];
-    if sx_elect[sx_inst] == SX_EL_RR {
+    if sx_elect[sx_inst] == SxElect.Rr {
         let lo = sx_loff[sx_inst];
         // (v + lo) % n trapped where v + lo overflows or n is 0
         if n == 0 || wadd(v, lo) < v {
@@ -485,7 +490,7 @@ fn sxv_slot(v: u64) -> u64 {
 }
 
 // The open tokens: slot s + 1 while it holds neither our nullify nor our
-// finalize (sx_open_f lets SXM_FIN_AFTER_NULL, the DST's planted bug,
+// finalize (sx_open_f lets SxMutant.FinAfterNull, the DST's planted bug,
 // finalize after a nullify), else 0; the set ones while it holds that vote.
 fn sx_open_n(s: u64) -> SvOpenN {
     if s < SX_NS && sv_mynull[s] == 0 && sv_myfin[s] == 0 {
@@ -494,7 +499,7 @@ fn sx_open_n(s: u64) -> SvOpenN {
     return 0;
 }
 fn sx_open_f(s: u64) -> SvOpenF {
-    if s < SX_NS && sv_myfin[s] == 0 && (sv_mynull[s] == 0 || sx_mutant == SXM_FIN_AFTER_NULL) {
+    if s < SX_NS && sv_myfin[s] == 0 && (sv_mynull[s] == 0 || sx_mutant == SxMutant.FinAfterNull) {
         return s + 1;
     }
     return 0;
@@ -1109,7 +1114,7 @@ fn sx_have_notar(pv: u64) -> u64 {
     if pv < v && sx_anc_parent(v) == pv {
         return wadd(sx_anc_dig, sx_inst * 32);
     }
-    if sx_mutant != SXM_NO_GAP {
+    if sx_mutant != SxMutant.NoGap {
         let ad = sx_alt_parent(v, pv);
         if ad != 0 {
             return ad;
@@ -1125,12 +1130,12 @@ fn sx_have_notar(pv: u64) -> u64 {
     let pd = sx_notarized_dig(pv);
     if pd == 0 {
         let sp = sxv_slot(pv);
-        if sx_mutant != SXM_NO_PARENT_NOTAR || sp >= SX_NS || sv_np[sp] == 0 {
+        if sx_mutant != SxMutant.NoParentNotar || sp >= SX_NS || sv_np[sp] == 0 {
             return 0;
         }
         pd = sx_pdig(sp, 0);
     }
-    if sx_mutant == SXM_NO_GAP {
+    if sx_mutant == SxMutant.NoGap {
         return pd;
     }
     // Every view pv + j strictly between pv and v.
@@ -1146,9 +1151,10 @@ fn sx_have_notar(pv: u64) -> u64 {
 
 // --- hook context ---------------------------------------------------------
 
-var sx_hook_epoch: u64;
+var sx_hook_epoch: Epoch;
 var sx_hook_view: u64;
-var sx_hook_parent_view: u64;
+var sx_hook_parent_view: View;
+unitless sx_hook_view "a View, kept plain: node/val_glue.tl passes it to vg_spec_want, whose parameter is its own narrowed VgView (VgPos & 2^32-1), a different unit for the same view";
 var sx_hook_leader: u64;
 var sx_pks: u64;
 @range(16) var sx_npks: [u64; SX_NI];
@@ -1202,15 +1208,15 @@ fn sx_set_hook(v: u64, pv: u64, leader: u64) -> u64 {
     return node_certify(digest);
 }
 
-@trusted("node hook: defined by the node or driver") fn sx_node_propose(parent: u64, view: u64, ts: u64, out: u64) -> u64 {
+@trusted("node hook: defined by the node or driver") fn sx_node_propose(parent: u64, view: u64, ts: Millis, out: u64) -> u64 {
     return node_propose(parent, view, ts, out);
 }
 
-@trusted("node hook: defined by the node or driver") fn sx_node_block(digest: u64, bytes: u64, len: u64) -> u64 {
+@trusted("node hook: defined by the node or driver") fn sx_node_block(digest: u64, bytes: u64, len: Len) -> u64 {
     return node_block(digest, bytes, len);
 }
 
-@trusted("node hook: defined by the node or driver") fn sx_node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+@trusted("node hook: defined by the node or driver") fn sx_node_finalized(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> u64 {
     return node_finalized(digest, epoch, view, cert, certlen);
 }
 
@@ -1234,7 +1240,7 @@ var sx_quiet: u64;
     }
     let a = sx_jbuf_m() + sx_inst * SX_JCAP + j;
     sx_jrec(a, kind, v, parent, dig);
-    if sx_mutant != SXM_NO_JOURNAL {
+    if sx_mutant != SxMutant.NoJournal {
         sx_jlen[sx_inst] = j + SX_JREC;
     }
     sx_journal_persist(a, SX_JREC);
@@ -1570,7 +1576,7 @@ fn sx_step_round() -> u64 {
     if cn != 0 {
         let k = cn - 1;
         let nl = sv_mynull[s];
-        if sx_mutant == SXM_FIN_AFTER_NULL {
+        if sx_mutant == SxMutant.FinAfterNull {
             nl = 0;
         }
         // Certification is asked for (and asked again while pending)
@@ -1666,7 +1672,7 @@ fn sx_begin(now: u64) -> u64 {
 // A vote that already passed signature verification. kind is VoteKind.Notarize,
 // VoteKind.Nullify or VoteKind.Finalize; parent and dig are ignored for nullify.
 // Returns the number of outbound votes (in sx_ob_*).
-@span(dig, 32) @run fn sx_on_vote(now: u64, kind: VoteKind, signer: u64, epoch: u64, v: u64, parent: u64, dig: u64) -> u64 {
+@span(dig, 32) @run fn sx_on_vote(now: u64, kind: VoteKind, signer: u64, epoch: Epoch, v: View, parent: View, dig: u64) -> u64 {
     sx_begin(now);
     if epoch != sx_epoch[sx_inst] {
         sx_fault(SX_F_EPOCH);
@@ -1732,7 +1738,7 @@ fn sx_begin(now: u64) -> u64 {
 // The leader of view v + 1 from view v's seed signature (48 bytes at seed),
 // for the Random electors; the first seed of a view wins (they are equal).
 @span(seed, SX_SEEDLEN) fn sx_seed(v: u64, seed: u64) -> u64 {
-    if sx_elect[sx_inst] == SX_EL_RR {
+    if sx_elect[sx_inst] == SxElect.Rr {
         return 0;
     }
     if v >= SX_VLIM {
@@ -1748,7 +1754,7 @@ fn sx_begin(now: u64) -> u64 {
         return 0;
     }
     // l < n: always stored.
-    let l = sx_elect_seed(sx_elect[sx_inst], seed, n);
+    let l = sx_elect_seed(SxElect(sx_elect[sx_inst]), seed, n);
     if l < SX_NMAX {
         sv_leader[s] = l + 1;
     }
@@ -1760,7 +1766,7 @@ fn sx_begin(now: u64) -> u64 {
 // with its commonware-encoded bytes (cert, certlen; cert = 0 when the caller
 // has none). The bytes end with the seed signature, which sets the leader
 // of view v + 1; a finalization's bytes are kept for node_finalized.
-@span(dig, 32, cert, certlen) @run fn sx_on_cert(now: u64, kind: VoteKind, epoch: u64, v: u64, parent: u64, dig: u64, cert: u64, certlen: u64) -> u64 {
+@span(dig, 32, cert, certlen) @run fn sx_on_cert(now: u64, kind: VoteKind, epoch: Epoch, v: View, parent: View, dig: u64, cert: u64, certlen: u64) -> u64 {
     sx_begin(now);
     if epoch != sx_epoch[sx_inst] {
         sx_fault(SX_F_EPOCH);
@@ -1833,7 +1839,7 @@ fn sx_begin(now: u64) -> u64 {
 
 // Block bytes for digest arrived (from the network or the node's store):
 // handed to node_block, then pending verifications are asked again.
-@run fn sx_on_block(now: u64, digest: u64, bytes: u64, len: u64) -> u64 {
+@run fn sx_on_block(now: u64, digest: u64, bytes: u64, len: Len) -> u64 {
     sx_begin(now);
     sx_node_block(digest, bytes, len);
     sx_step();
@@ -1921,7 +1927,7 @@ fn sx_reset_state() -> u64 {
 
 // Configure instance i: n validators, own index me (n for an observer),
 // passive (1 = never vote), epoch, leader offset, timeout, 32-byte genesis.
-@span(genesis, 32) fn sxv_init(i: u64, n: u64, me: u64, passive: u64, epoch: u64, loff: u64, tmo: u64, genesis: u64) -> u64 {
+@span(genesis, 32) fn sxv_init(i: u64, n: u64, me: u64, passive: u64, epoch: Epoch, loff: u64, tmo: u64, genesis: u64) -> u64 {
     sx_mem_init();
     if i >= SX_NI || n > SX_NMAX {
         rt_fatal(70);
@@ -1934,7 +1940,7 @@ fn sx_reset_state() -> u64 {
     sx_epoch[i] = epoch;
     sx_loff[i] = loff;
     sx_tmo[i] = tmo;
-    sx_elect[i] = SX_EL_RR;
+    sx_elect[i] = SxElect.Rr;
     sx_now[i] = 0;
     sx_jlen[i] = 0;
     sx_fin_total[i] = 0;
@@ -1948,9 +1954,9 @@ fn sx_reset_state() -> u64 {
     return 0;
 }
 
-// Leader election of instance i (SX_EL_RR, SX_EL_V0 or SX_EL_V1), after
-// sxv_init; Tempo's voter uses SX_EL_V0 / SX_EL_V1 (by the epoch's hardfork).
-fn sx_elector(i: u64, mode: u64) -> u64 {
+// Leader election of instance i (SxElect.Rr, SxElect.V0 or SxElect.V1), after
+// sxv_init; Tempo's voter uses SxElect.V0 / SxElect.V1 (by the epoch's hardfork).
+fn sx_elector(i: u64, mode: SxElect) -> u64 {
     if i < SX_NI {
         sx_elect[i] = mode;
     } else {
@@ -2213,4 +2219,7 @@ fn sx_compact(i: u64, v0: u64) -> u64 {
     return w;
 }
 
+unitless sx_node_propose.view "a View, kept plain: the validator's node_propose (node/val_glue.tl) takes it as its own narrowed VgView (VgPos & 2^32-1), a different unit for the same view";
+unitless sx_journal_persist.len "the record's Len, kept u64: tl0c inlines sx_journal_persist and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless sx_modulo.len "the seed's byte Len, kept u64: tl0c inlines sx_modulo and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
 @deterministic;

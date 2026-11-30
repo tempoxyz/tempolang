@@ -10,6 +10,8 @@
 // not zero)}]}. A 0x76 batch runs under a root without steps (tempo's
 // handler), so its log is empty and failed is true, as reth answers.
 
+@deterministic;
+
 var rk_failed: [u8; 8] = "failed";
 var rk_returnValue: [u8; 16] = "returnValue";
 var rk_structLogs: [u8; 16] = "structLogs";
@@ -48,7 +50,7 @@ var trl_halts: [u8; Halt] = {
 var trl_some: [u8; 8] = "Some(";
 const TRL_HALTN = 235;          // trl_halts' bytes: each name and its '|'
 const TRL_OPSN = 1900;
-var trl_off: [u64; 257];
+var trl_off: [Off; 257];
 var trl_ready: u64;
 var trl_nost: u64;              // disableStorage
 var trl_wb: [u8; 32];           // a stack word, big-endian
@@ -332,8 +334,8 @@ fn trl_return_value() -> u64 {
         }
         f = l - 1;
     }
-    let st = tr_fw(f, TRF_ST / 8);
-    if st != EV_OK && st != EV_REVERT {
+    let st = EvStatus(tr_fw(f, TRF_ST / 8));
+    if st != EvStatus.Ok && st != EvStatus.Revert {
         return rj_hex(bufaddr(trl_wb), 0);
     }
     let n = tr_fw(f, TRF_OUTN / 8);
@@ -384,7 +386,7 @@ fn trf_struct() -> u64 {
     rj_obj();
     rj_key(rk_failed);
     let failed = 1;
-    if tr_batch == 0 && tr_nf > 0 && tr_fw(0, TRF_ST / 8) == EV_OK {
+    if tr_batch == 0 && tr_nf > 0 && tr_fw(0, TRF_ST / 8) == EvStatus.Ok {
         failed = 0;
     }
     if tr_nf == 0 && if_success == 1 {
@@ -470,3 +472,5 @@ fn trf_struct() -> u64 {
     rj_end_arr();
     return rj_end_obj();
 }
+
+unitless trl_s2b.off "a field offset in a step record, kept u64: this small accessor is inlined at callers passing const offsets, and tl0c binds a const argument only to a parameter spelled u64 (a unit here changes the ELF)";

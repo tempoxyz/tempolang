@@ -30,7 +30,7 @@ fn node_active(out: u64) -> u64 {
 
 var vd_lpk: [u8; 32];
 
-fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+fn node_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     return 0;
 }
 
@@ -90,7 +90,7 @@ fn node_sync(tip: u64, now: u64) -> u64 {
     return 0;
 }
 
-fn node_sync_commit(digest: u64, h: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+fn node_sync_commit(digest: u64, h: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> u64 {
     return 0;
 }
 
@@ -110,7 +110,7 @@ fn node_boundary(e: u64, d: u64, x: u64, cap: u64) -> u64 {
     return 0;
 }
 
-fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
+fn node_block(digest: u64, bytes: u64, len: Len) -> u64 {
     return 0;
 }
 
@@ -137,7 +137,7 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
     return 0;
 }
 
-@span(digest, 32, cert, certlen) fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+@span(digest, 32, cert, certlen) fn node_finalized(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> u64 {
     vd_fin = hs_add(vd_fin, 1);
     let s = sxv_slot(view);
     let mine = 0;
@@ -172,6 +172,6 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
 
 // node/import.tl's drain of the parallel workers (PxWorker): the stub
 // node forks none, so vd_sync's exits only exit.
-@total fn px_exit(code: u64) -> u64 { return rt_fatal(code); }
+@halts("halt primitive: stops the process") fn px_exit(code: u64) -> ! { return rt_fatal(code); }
 
 @deterministic;
