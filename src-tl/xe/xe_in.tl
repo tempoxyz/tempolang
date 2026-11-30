@@ -381,7 +381,7 @@ fn xin_init(k: u64) -> u64 {
     xin_ctl = nd_mmap_shared(4096);
     // nobody sleeps on these two (each side polls them in its loop): no
     // fence in their publish or release, so the leader's calls stay
-    // allocation-free (xo_fence's first use maps its page)
+    // allocation-free
     xin_rq = xq_new(xin_qn, 4, ar, XIN_RA, XQ_O_NOFENCE);
     xin_fq = xq_new(xin_qn, 4, XIN_RA, ar, XQ_O_NOFENCE);
     if xin_rq == XQ_NONE || xin_fq == XQ_NONE {

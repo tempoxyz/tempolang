@@ -240,9 +240,7 @@ var xgg_k22: [u8; 8] = "fhx";
 // arena (nd_alloc), so no page is touched that a run would not touch; a
 // process forked after this inherits the untouched private mapping, which
 // holds what a fresh mapping of its own held (zeroes). xpp_init also hashes
-// two one-byte constants into its 32-byte roots, and xo_jit_init writes
-// its one page of constant code (read+exec after: the front workers and
-// admission, forked after this, run the same bytes from it). xsv_init's
+// two one-byte constants into its 32-byte roots. xsv_init's
 // slabs are MAP_SHARED with TL_XE=4 (for the sealer, forked later): the
 // workers forked after this inherit them untouched and never use them (the
 // leader's feed and proposal are their only users), and its free list is
@@ -279,7 +277,6 @@ var xgg_k22: [u8; 8] = "fhx";
     x3_stsl(0);
     x3_mkm();
     xpp_init();
-    xo_jit_init();
     xsv_init();
     return 0;
 }

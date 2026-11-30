@@ -3,9 +3,9 @@
 // reserved, else plain pages with a THP hint), prefaulting, mlock, mbind,
 // the page-fault counter, fork, pinning one
 // process to one CPU, futex sleep and wake on single-writer words, clocks,
-// and three machine-code leaves tl0 has no instruction for (rdtsc, pause,
-// mfence), built once into a JIT page. Each raw syscall is an @trusted
-// leaf whose reason says exactly what it touches; callers are checked.
+// and the CPU leaves (rdtsc, pause, mfence, sfence, a movnti copy) over
+// tl0c's intrinsics. Each raw syscall is an @trusted leaf whose reason says
+// exactly what it touches; callers are checked.
 //
 // Shared words: every word in an xo_map mapping has one writer process;
 // x86 keeps stores in order (TSO), and tl0c emits every load and store it
@@ -179,7 +179,7 @@ var xo_nmask: [u8; 8];
 // RUSAGE_SELF ru_minflt + ru_majflt): the fault meter's counter. A tl0
 // process is one thread, so SELF is the thread.
 var xo_ru: [u8; 144];
-@insns(45) @trusted("raw syscall: getrusage(RUSAGE_SELF) into its own 144-byte xo_ru (struct rusage), reading ru_minflt @64 and ru_majflt @72") fn xo_faults() -> u64 {
+@insns(45) @total fn xo_faults() -> u64 {
     syscall6(98, 0, bufaddr(xo_ru), 0, 0, 0, 0);
     return wadd(load64(bufaddr(xo_ru) + 64), load64(bufaddr(xo_ru) + 72));
 }
@@ -269,96 +269,30 @@ var xo_cs: [u8; 16];
     return load64(bufaddr(xo_cs)) * 1000000000 + load64(bufaddr(xo_cs) + 8);
 }
 
-// The machine-code leaves, one 4 KiB page made once (xo_jit_init) and
-// read+exec from then on. Calls go through tl0c's call2, which saves and
-// restores every register a caller may keep, so each costs a call plus
-// those pushes and pops (a few ns) on top of its instruction.
-//   +0  lfence; rdtsc; shl rdx, 32; or rax, rdx; ret   (xo_tsc)
-//   +16 pause; ret                                      (xo_pause)
-//   +32 mfence; ret                                     (xo_fence)
-//   +48 sfence; ret                                     (xo_sfence)
-//   +64 rdi = a block {dst, src, n}: while n >= 8 { rax = [src];
-//       movnti [dst], rax; src += 8; dst += 8; n -= 8 }; ret   (xo_ntcpy)
-// Each line below is 8 code bytes, little-endian; 0x90 (nop) pads.
-//
-// What one call into each leaf runs, in instructions on its longest path
-// (the ret included): the consts their @jit forms are written in. The bytes
-// are constants of this file and only xo_jit_init writes the page, so every
-// process runs the same code: tests/xe_jit decodes each leaf with x86dec.tl
-// (crypto/jit_bound.tl jb_bound, the decoder tl0c's @insns budgets use) and
-// fails unless its bound equals these, and counts each one's
-// instructions:u. No setup check: there is no builder whose output could
-// differ from what the test decodes.
-//   XO_JT   xo_tsc: lfence, rdtsc, shl, or, ret
-//   XO_JP   xo_pause, XO_JF xo_fence, XO_JS xo_sfence: the instruction, ret
-//   XO_JN_C + XO_JN_K * T   xo_ntcpy, T = n / 8 + 1 trips of its loop (the
-//           last one the exit: cmp, jb, ret); so at most
-//           XO_JN_C + XO_JN_K + XO_JN_KB * n with XO_JN_KB = XO_JN_K / 8
-const XO_JT = 5;
-const XO_JP = 2;
-const XO_JF = 2;
-const XO_JS = 2;
-const XO_JN_C = 0;
-const XO_JN_K = 8;
-const XO_JN_KB = (XO_JN_K + 7) / 8;
-// The leaves' offsets and lengths in the page (tests/xe_jit).
-const XO_J_TSC = 0;
-const XO_J_PAUSE = 16;
-const XO_J_FENCE = 32;
-const XO_J_SFENCE = 48;
-const XO_J_NTCPY = 64;
-const XO_J_NTLEN = 40;
-var xo_jit: u64;
-
-@once @trusted("raw mmap(2) of one 4096-byte private page, 104 constant code bytes stored into its first 104, then mprotect(2) to read+exec; the page's address goes to xo_jit, which only this function sets") fn xo_jit_init() -> u64 {
-    if xo_jit != 0 {
-        return xo_jit;
-    }
-    xo_jit = mmap(4096);
-    let p = xo_jit;
-    store64(p, 0xe2c148310fe8ae0f);
-    store64(p + 8, 0x909090c3d0094820);
-    store64(p + 16, 0x9090909090c390f3);
-    store64(p + 24, 0x9090909090909090);
-    store64(p + 32, 0x90909090c3f0ae0f);
-    store64(p + 40, 0x9090909090909090);
-    store64(p + 48, 0x90909090c3f8ae0f);
-    store64(p + 56, 0x9090909090909090);
-    // mov rdx, [rdi+16]; mov rsi, [rdi+8]; mov rdi, [rdi]
-    // loop: cmp rdx, 8; jb done; mov rax, [rsi]; movnti [rdi], rax;
-    // add rsi, 8; add rdi, 8; sub rdx, 8; jmp loop; done: ret
-    store64(p + 64, 0x08778b4810578b48);
-    store64(p + 72, 0x7208fa83483f8b48);
-    store64(p + 80, 0x07c30f48068b4815);
-    store64(p + 88, 0x08c7834808c68348);
-    store64(p + 96, 0x90c3e5eb08ea8348);
-    mprotect(p, 4096, 5);
-    return p;
-}
+// The CPU leaves, each one tl0c intrinsic compiled inline (tl0c/intrinsics.tl:
+// rdtsc, pause, mfence, sfence, store64_nt), kept as named functions for
+// their callers and the clock seam above.
 
 // The time-stamp counter (lfence; rdtsc): a count at the TSC's fixed rate,
 // which is not the core clock under boost.
-@jit(XO_JT, "the page at + 0 is straight-line: lfence; rdtsc; shl; or; ret (tests/xe_jit decodes it)") @trusted("call2 into xo_jit_init's read+exec page at offset 0: lfence; rdtsc; shl rdx, 32; or rax, rdx; ret, which touches no memory") fn xo_tsc() -> u64 {
-    return call2(xo_jit_init(), 0, 0);
+@total fn xo_tsc() -> u64 {
+    return rdtsc();
 }
 
-// One pause instruction: a spin-wait hint (tl0 has no pause).
-@jit(XO_JP, "the page at + 16 is pause; ret (tests/xe_jit decodes it)") @trusted("call2 into xo_jit_init's read+exec page at offset 16: pause; ret, which touches no memory") fn xo_pause() -> u64 {
-    call2(xo_jit_init() + 16, 0, 0);
-    return 0;
+// One pause instruction: a spin-wait hint.
+@total fn xo_pause() -> u64 {
+    return pause();
 }
 
 // A full fence (mfence): no load after it passes a store before it.
-@jit(XO_JF, "the page at + 32 is mfence; ret (tests/xe_jit decodes it)") @trusted("call2 into xo_jit_init's read+exec page at offset 32: mfence; ret, which touches no memory") fn xo_fence() -> u64 {
-    call2(xo_jit_init() + 32, 0, 0);
-    return 0;
+@total fn xo_fence() -> u64 {
+    return mfence();
 }
 
 // A store fence (sfence): every non-temporal store before it is globally
 // visible before any store after it (an index store that publishes them).
-@jit(XO_JS, "the page at + 48 is sfence; ret (tests/xe_jit decodes it)") @trusted("call2 into xo_jit_init's read+exec page at offset 48: sfence; ret, which touches no memory") fn xo_sfence() -> u64 {
-    call2(xo_jit_init() + 48, 0, 0);
-    return 0;
+@total fn xo_sfence() -> u64 {
+    return sfence();
 }
 
 // Copy n bytes (n rounded down to a multiple of 8, n <= XO_NTMAX) from s to d with
@@ -367,12 +301,27 @@ var xo_jit: u64;
 // line per 64 bytes. Weakly ordered: xo_sfence before the store that
 // publishes them.
 const XO_NTMAX = 4096;       // xo_ntcpy's n at most (a bounded call)
-var xo_ntb: [u8; 32];
-@jit(XO_JN_C + XO_JN_K + XO_JN_KB * n, "the page at + 64 runs n / 8 + 1 trips of its loop (n at + 16 of xo_ntb): XO_JN_C + XO_JN_K * (n / 8 + 1) (tests/xe_jit decodes it)") @pre(n <= XO_NTMAX) @trusted("call2 into xo_jit_init's read+exec page at offset 64 with rdi = its own 32-byte xo_ntb holding d, s and n: reads n & ~7 bytes at s and writes them at d (both the caller's n-byte spans), 8 at a time with movnti; touches nothing else") @span(d, n, s, n) fn xo_ntcpy(d: u64, s: u64, n: u64) -> u64 {
-    store64(bufaddr(xo_ntb), d);
-    store64(bufaddr(xo_ntb) + 8, s);
-    store64(bufaddr(xo_ntb) + 16, n);
-    call2(xo_jit_init() + 64, bufaddr(xo_ntb), 0);
+@total @span(d, n, s, n) @pre(n <= XO_NTMAX) fn xo_ntcpy(d: u64, s: u64, n: u64) -> u64 {
+    let j = 0;
+    while j < n && j + 64 <= n fuel 64 {
+        let a = d + j;
+        let b = s + j;
+        store64_nt(a, load64(b));
+        store64_nt(a + 8, load64(b + 8));
+        store64_nt(a + 16, load64(b + 16));
+        store64_nt(a + 24, load64(b + 24));
+        store64_nt(a + 32, load64(b + 32));
+        store64_nt(a + 40, load64(b + 40));
+        store64_nt(a + 48, load64(b + 48));
+        store64_nt(a + 56, load64(b + 56));
+        j = j + 64;
+    }
+    let w = 0;
+    while w < 7 && j < n && j + 8 <= n fuel 7 {
+        store64_nt(d + j, load64(s + j));
+        j = j + 8;
+        w = w + 1;
+    }
     return 0;
 }
 
@@ -411,7 +360,7 @@ var xo_wstat: u64;
 // The CPUs this process may run on (sched_getaffinity into xo_amask): how
 // many, 0 when the call fails. xo_cpu_nth(k) is the k-th of them.
 var xo_amask: [u8; 128];
-@trusted("raw syscall: sched_getaffinity(0, 128, xo_amask) into its own 128-byte global array, zeroed first") fn xo_allowed() -> u64 {
+@total fn xo_allowed() -> u64 {
     let i = 0;
     while i < 128 fuel 128 {
         xo_amask[i] = 0;
@@ -422,7 +371,7 @@ var xo_amask: [u8; 128];
     }
     let n = 0;
     i = 0;
-    while i < 1024 fuel 1024 {
+    while i < 1024 && n < 1024 fuel 1024 {
         if ((xo_amask[i / 8] >> (i % 8)) & 1) == 1 {
             n = n + 1;
         }
