@@ -9,7 +9,7 @@ calling-order conventions instead of a tl session (docs/TYPESTATE.md). For each 
 - its invariants and what checks each one today;
 - its typing plan: a session, or a DST, model-checker or canary check where compile time can't reach.
 
-The machines are typed in the order of section 9. Fusions come after that (section 10): each fuses adjacent
+docs/STATE_MACHINES.md inventories the rest of the node and xe (intake, consensus, xe's stages); this page covers disk3 and the seam, and links there where the two meet. The machines are typed in the order of section 9. Fusions come after that (section 10): each fuses adjacent
 transitions of a graph drawn here. Lines are at 3c2d60a. When a line moves, update this page in the same commit.
 
 Abbreviations: sd3 = src-tl/node/state_disk3.tl, stx = state_disk3_stx.tl, r3 = state_disk3_r3.tl, xe =
@@ -67,6 +67,11 @@ Owners:
 | 30 | prefetch key list | L, M, K | v3k_n, v3k_nres, d3pf_apend | no | KeyList token reset -> consumer |
 | 31 | record-cache reset and eviction limit | L | st_tab_reset (no callers); v3t_evlim, v3t_hpass | no | Drained token for evict_lim; d3_nk == 0 pre |
 | 32 | stager publisher role | L, then the finalize stage | control word D3X_PUBH | D3XPub (landing) | forward-only; already a token |
+| 33 | block handoff L -> F -> R, S | L, F, R, S | XSG slot words, D3X_PUT/TAKEN/DBLK, an ack word | no | XsgSlot + commit step on L, F's phases as stack flow, DST for the words |
+| 34 | stager bell | L, then L and F | D3X_BELL counter (offset 376) | no | one 16-bit half per writer in one futex word |
+| 35 | merge schedule and job | S (or L) | v2m_busy, v2m_job, kfork/gfork; v2m_after's thresholds | V2MJob, Merge | busy as a peek; one job at a time as a machine place |
+| 36 | page lifecycle | merge child, S | free list, v2_pset, v2m_rt, v2m_b | no | order via Merge tokens; per-page DST |
+| 37 | adoption | S (or L) | v2_gen, adoption counter, v2g_xb | @after chain | Adopt stack session |
 
 Already typed in scope, so outside this list: D3cKid (kid:81), D3wKid and D3wBlk (par:119, :133), BlockPipe and Build
 (pipe.tl:396, :172), R3Close (store/r3.tl:4609, as a unit), XwBlock (xst:849, open state only), and V2Pin and V2MJob
@@ -293,6 +298,108 @@ After the loop it runs v3t_position(NONE), d3_root_at_tip and d3_idle.
   - d3d_del (dix:211), from d3e_free (xe:1043), exits 77 when x is in neither the table nor the stash.
 - **Invariants**: d3e_st and d3d_in agree, checked by d3e_bad (sites 9, 11 and 15) and tests/d3e_dix.
 - **Typing**: a peek session: -> XpFree by a free peek; XpFree -> by the put; -> XpPend by a pending peek; XpPend -> by d3e_free; parks d3e_st. It shares the table with machine 6, so both land in one commit.
+
+## 2a. Stage handoffs: L, the finalize stage, the stager and r3
+
+This is the graph the commit split (state_iface.md 7.1) moves through, per block N. Today every step runs on L, so the order is just the order of the code. Once the finalize stage F (xe's XSG stage process, docs/STATE_MACHINES.md "XSG stage slots") takes its share, each arrow that crosses owners becomes a published word. The names below are the ones the lanes use: the finalize phases (COMMIT posted, Closed, Published, Durable, Released) and the write range's states (machine 7). The XSG slot states (POSTED, CLOSED, SEALED, DROPPED) carry the L -> F edges.
+
+\`\`\`
+ L                         F (finalize stage)                    R (r3)            S (stager)
+ Open (xw_begin)
+   │ xw_put ... in program order
+ Closed (xw_end, d3_xe_close) ──XSG POSTED/CLOSED(N)──> Coalesced (xw_coalesce)
+                                                           │ xc_block / d3_r3_range
+                                                         Streamed ─────────────────> close(bn)
+                                                           │ d3_block_ws                │
+                                                         Registered <──root ring d3e_xa─┘ RootClosed
+ consensus finalizes N
+ COMMIT(N) posted ─────────XSG SEALED + commit word───> Published (d3x_build_xe, d3x_publish
+   (d3_commit bookkeeping,                                │  under D3XPub; D3X_PUT, bell)
+    v3t_xe_commit, wipes)                                 └──────────────────────────────────────> Taken (D3X_TAKEN)
+                                                                                                 Durable (D3X_DBLK >= N)
+                                                         Acked (r3 close done and DBLK >= N) <────┘
+ Released (xs_set_committed, xw_release, xk_reclaim, d3_release up to the watermark) <── Acked
+ fork switch before COMMIT(N): xc_undo, d3_xe_drop ──XSG DROPPED(N)──> F never publishes N
+\`\`\`
+
+### 33. Block handoff (per block, across L, F, R and S)
+
+| edge | from -> to | owner | published by | rule |
+|---|---|---|---|---|
+| H1 | Closed -> Coalesced | L -> F | XSG POSTED, then CLOSED, for epoch N (xsg_post, xsg_close) | the range [xw_begin, xw_end) is immutable from CLOSED on: L writes no entry of N after it |
+| H2 | Coalesced -> Streamed | F -> R | r3's input ring (d3_r3_range's offset equals d3e_r3hw, xe:657) | one producer per close: R3Prod moves from L to F with the stream, and the expiring-nonce slices that L streams early (xr3_part) go through F or stop at CLOSED |
+| H3 | Streamed -> RootClosed | R -> F, L | the roots ring d3e_xa, mapped before the forks | L reads N's root only after R writes it; the seal waits on that (pipe.tl's deferred root) |
+| H4 | Registered | F | d3_block_ws: d3e_st[x] and d3d_in | **open:** today d3_block_ws, d3_commit and d3_xe_drop all write d3e_st under d3e_owner, which is L. If F registers, d3e_st has two writers. Either L registers when it sees RootClosed, or the pending table moves to F entirely, with L asking F to drop. To be decided by the seam lane and the finalize/commit lane |
+| H5 | COMMIT(N) posted | L -> F | a commit word, N in chain order (XSG has no COMMIT phase on main) | N commits only after N-1 commits, and only when N is Registered and not Dropped |
+| H6 | Published | F -> S | D3X_PUT, then the bell (machine 34) | publishing needs D3XPub claimed by F (machine 32); FIFO by q (stx:1237's exit 95) |
+| H7 | Taken, Durable | S -> F | D3X_TAKEN; D3X_DBLK >= N (stx:2055) | DBLK only moves forward |
+| H8 | Acked -> Released | F -> L | an ack word, "released through N" | release only after r3's close for N and DBLK >= N. d3_release only for keys whose last write is at or below the watermark (machine 8) |
+| H9 | Dropped | L -> F | XSG DROPPED (xsg_drop) | only before H5: a COMMITted block is never dropped. F checks the drop range before H6 |
+
+- **Typing**:
+  - L's side of H1, H5, H9 is the XsgSlot session proposed in docs/STATE_MACHINES.md, extended with a commit step: XsgSealed -> XsgCommitted by the commit post.
+  - F's side is XsgTake, with the phases in order as linear steps on its stack: Coalesced -> Streamed -> Registered -> Published -> Acked. They run in one F function per block, so they type as stack flow.
+  - The words between processes (H2, H3, H6, H7, H8) stay DST: tests/mc_d3x for H6 and H7, tests/mc_xstage for H1, H5 and H9, and a new model of the ack word for H8.
+- **What ADMIT can name from this**: the finalize stage owns Coalesced, Streamed, Registered (if H4 lands that way), Published and Acked. L owns Open, Closed, COMMIT, Released and the drop.
+
+### 34. Stager bell (D3X_BELL)
+
+- **Encoding**: control-page offset 376 (stx:127, from #900), a counter. S's loop reads it before the words it rings for, then waits on it with a 100 ms futex timeout (d3x_child, stx:2520-2531). The futex compares the word's low 32 bits.
+- **Writers today**, each a read, add one and write (d3x_cw(D3X_BELL, wadd(d3x_cr(D3X_BELL), 1))):
+  - d3x_publish (stx:1248), the publisher: L today.
+  - d3x_r3_request (stx:1726), r3's restart request, from d3s_xrestart (r3:1017): L.
+- **After the split**, d3x_publish runs on F while d3x_r3_request stays on L. That makes two writers. A lost bump delays S's wake by up to 100 ms and loses nothing else, because S rereads D3X_PUT and D3X_R3REQ on every pass.
+- **Rule: single writer per byte, one futex word.** The bell becomes two 16-bit counters inside its low 32 bits: bytes 0-1 for L (r3 requests), bytes 2-3 for the publisher role (the D3XPub holder). Each writer bumps only its own half with pf_w16. S's futex still waits on the one 32-bit word, and either change wakes it. tl has no atomic add (its @atomic covers loads and stores), so this beats a lock-prefixed add, which would need a trusted primitive. A wrap needs 65,536 bumps by one writer between S's read and its wait, which can't happen within one pass.
+- **Owner after the split**: the publisher half belongs to the finalize stage once it claims D3XPub. The L half stays with L as long as r3 restarts run on L. If the r3 stream (H2) moves to F with its restarts, both halves are F's and the bell has one writer again.
+- **Typing**: the publisher half is written only through a function that takes D3XPub (a use), so a bump by a process that doesn't hold the role stops compiling. Who writes the other half is a runtime fact (pid), checked by a DST case: two writers bump while S sleeps, and S must wake within one pass.
+
+## 2b. The merger
+
+Under the stager (TL_D3_STX=1) S owns the merger: it runs v2m_after after each finalization, and d3x_adopt_pre before an entry. Without the stager, L does. The merge path's redesign (separate placement for churny tries, rarer merges for hot owners, page join, batched io_uring merge reads, chunk-only adoption) changes all three machines below. The store lane leads it, and these are typed only after their file split is agreed with it. Lines are at main 581d02a.
+
+### 35. Merge schedule and job
+
+- **Encoding**: v2m_busy (1 while a job is parked), v2m_job[1] (the parked MjLive), v2m_pid, v2m_kfork (layers taken at the fork), v2m_gfork (v2_gen at the fork), v2m_rst, v2g_jx (given finalizations) and v2m_stalls.
+- **States**: Idle; Forked (busy = 1, the job running); Exited (v2m_exited saw it end); Adopted, which goes back to Idle; Killed; In-line (no fork possible: v2wd_can_fork() == 0).
+- **Transitions** (S under the stager, else L):
+  - v2m_after (v2_merge.tl:709), after each finalize, is the schedule. It starts a job when the finalized layers reach K (v2w_kk, default 32), their bytes exceed half the budget (v2w_bud, default 2 GiB), or the WAL's live bytes exceed a quarter of the ring. It stalls, waiting for the job with v2m_poll(1), once the layers reach 4K, their bytes the whole budget, or the live bytes half the ring.
+  - v2m_start (:638) waits for root-ahead rounds (v2r_ah_wait), records kfork and gfork, then forks (v2m_fork, :546, @after(v2r_ah_wait)) and parks.
+  - v2m_poll (:668) unparks, reaps, adopts (machine 37), or halts with the child's status.
+  - v2m_stop (:696) kills the job at close.
+  - In-line, v2m_merge (:171) runs the Merge session in the calling process. It merges only when no kept layer sits above the finalized ones (it would undo theirs).
+  - The stager adds d3x_adopt_pre (stx:1590) and d3x_mwait (stx:1610). Before an r3 restart, d3x_merge_now and d3x_merge_fork (stx:1806-1811, both @after(d3x_mwait)) merge every remaining layer.
+- **Typed today**: the job is session V2MJob (parks v2m_job, drain v2m_abort, outlives). The merge itself is session Merge: Planned -> Written -> Synced -> Flipped -> done, so a flip before the sync doesn't compile.
+- **Implicit**: v2m_busy duplicates the parked token, as d3c_armed does for D3cKid. At most one job at a time (two would take the same free pages and flip the same superblock) holds only because of busy and the @after on d3x_mwait.
+- **Modes**: TL_D3_MERGE_K (K, tests), the WAL budget and ring sizes.
+- **Typing**: busy becomes a peek of the parked token. A "start only while nothing is parked" rule needs the job's parks table to say it is empty, which sessions can't express. That is a tl0 machine place (Idle, Forked) beside the token, or a runtime check.
+
+### 36. Page lifecycle
+
+- **Encoding**: the free list v2_pl(0, i) with v2_nfl; the page count v2_np (the file grows at the end); the pages the open commit stops naming, v2_pl(1, i) with v2_npf; the adopted superblock's page set v2_pset (a bit per page); the retired table v2m_rt (page | generation << 32) with v2m_nrt; and v2m_b, adoption's byte map (1 free, 2 kept retired, 3 released).
+- **States**: Free; Allocated (v2_palloc, v2.tl:653: from the free list, else the file grows); Written (copy-on-write by the merge child: pages, TT pages, index chunks, the meta chain); Named (in the durable superblock's set); Unnamed-later (v2_pfree_later: the open commit stops naming it); Retired(g) (no longer named, but a reader may hold generation g); then Free again.
+- **Transitions**:
+  - Allocated and Written run in the merge child (machine 35), or in-line.
+  - Named happens at the flip (Merge's v2m_flip), when the superblock becomes durable.
+  - At adoption, v2m_free (v2_merge.tl:791) walks every page. A page neither named nor free goes to Free when its tag is below emin (v2e_min, the oldest generation a pinned reader holds, machine 13). Otherwise it is Retired with the fork's generation.
+- **Invariants**:
+  - A page a durable superblock names is never allocated. The free list is rebuilt only at adoption, from the adopted set.
+  - A page is never freed while a reader pins a generation that names it (tag < emin).
+  - The two merges that can't run side by side (machine 35) are what keep the free list single-owner.
+  - Checks: v2_halt on table overflow, v2_corrupt on a bad set, canary v2w_canary = 5 (frees retired pages at once: must be caught), and DST in store/drivers/v2_dst.tl.
+- **Not on main**: page split and page join. Tries are promoted, deepened or dropped when each block is applied (v2_wal.tl v2b_apply), and the merge writes whole pages copy-on-write. Under the redesign, a join takes two Named pages to one new Written page, and the old pair is Unnamed-later at the flip, so they follow the same Retired(g) -> Free rule. A split is the reverse. Separate placement for churny tries adds a second free list (or region), which needs its own Free state and the same emin rule.
+- **Typing**: per-page state is a byte map over millions of pages, so it stays runtime with DST. The typed parts are the order (allocate only inside Merge's Planned/Written; free only in adoption, after the reap) as uses of Merge's tokens and @after(v2m_reap) (already on v2m_adopt).
+
+### 37. Adoption
+
+- **Encoding**: v2_gen (the adopted generation), the epoch table's adoption counter (v2e_tab word 0), v2m_adopts and v2g_xb (the given finalizations' summaries, with magic and generation).
+- **States**: Running (the job in flight); Reaped; Parsed (the superblock read, its meta chain loaded and parsed, v2m_parse :857); Freed (v2m_free); Adopted (v2_gen = g; the merged layers dropped, v2l_drop(v2m_kfork); the view published, v2l_publish; the adoption counter bumped); Imported (with given finalizations: v2g_adopt, :1350, @after(v2m_adopt)).
+- **Transitions**: v2m_poll -> v2m_reap -> v2m_adopt (:1037, @after(v2m_reap)) -> v2g_adopt. Run by S under the stager, else L.
+- **Invariants**:
+  - The superblock's generation and WAL id must be the expected ones, otherwise v2_corrupt.
+  - The adoption counter is bumped after v2l_publish. Readers see a new adoption only once the view is published (machines 14, 16).
+  - Only the kfork layers merged at the fork are dropped. Layers finalized while the job ran stay.
+  - Readers' indexes reload on their next advance (machine 15). v2_load_index's full reload is what chunk-only adoption replaces: a reader takes only the chunks the meta chain changed.
+- **Typing**: an Adopt session on the stack: -> Reaped by v2m_reap; Reaped -> Parsed by the parse; Parsed -> Freed by v2m_free; Freed -> by the publish. The @after chain already orders it. Making it tokens gives "free only after the parse" too. Chunk-only adoption adds a per-chunk generation, which is a value state (DST).
 
 ## 3. The stager
 
@@ -705,7 +812,7 @@ parent:  reap ─> v2e_release ─> Free           L under S: d3x_drain ─> d3x
 
 ### 32. Stager publisher role
 
-- **Encoding**: control word D3X_PUBH in stx, written as the named constants D3X_PUB_OWNER and D3X_PUB_HANDED (landing from the finalize/commit lane).
+- **Encoding**: control word D3X_PUBH in stx (offset 384, since the bell holds 376), written as the named constants D3X_PUB_OWNER and D3X_PUB_HANDED (landing from the finalize/commit lane).
 - **States**, forward only:
   1. **Owner** (0): the validator publishes, from the store's open.
   2. **Handed** (1): d3x_pub_hand, run before the fork of xe's finalize stage.
