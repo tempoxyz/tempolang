@@ -2343,10 +2343,15 @@ fn prestate_bloat_begin() -> u64 {
     return state_root(out32);
 }
 
-@total fn sf_bl_root() -> u64 {
+// The state files' bloated root: 1 when one was loaded, and its 32 bytes.
+@total fn sf_bl_has() -> u64 {
     if d3_al_sealed == 0 {
         return 0;
     }
+    return 1;
+}
+
+@total @span(return, 32) fn sf_bl_root32() -> u64 {
     return bufaddr(d3_al_to);
 }
 
