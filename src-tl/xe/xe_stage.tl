@@ -44,6 +44,11 @@
 // what they applied of it, from the old values, back to the epoch the drop
 // names).
 //
+// Every drop marks each epoch it abandons (control words XSG_C_AB, one per
+// epoch mod XSG_NAB): a stage asks xsg_dropped(E), so two drops in a row
+// (2 back to 1, then 4 back to 3) leave both 2 and 4 abandoned, where the
+// last drop's words alone would name only 4.
+//
 // Ordering: each stage process takes epochs in order and finishes E before
 // E + 1 (per-key order across blocks holds because every process applies
 // blocks in order); stages run pipelined against each other and against L,
@@ -86,7 +91,9 @@ const XSG_C_POST = 0;              // L: the last epoch posted (stages sleep on 
 const XSG_C_CLOSE = 64;            // L: the last epoch closed
 const XSG_C_SEAL = 128;            // L: the last epoch sealed
 const XSG_C_DROP = 192;            // L: the last epoch dropped
-const XSG_C_DROPTO = 200;          // L: the epoch the last drop rolls back to (stages undo every applied epoch past it)
+const XSG_C_DROPTO = 200;          // L: the epoch the last drop rolls back to
+const XSG_C_AB = 512;              // L: + 8 (e % XSG_NAB): e once a drop abandoned epoch e (xsg_dropped)
+const XSG_NAB = 64;                // epochs the abandoned marks cover: more than any stage lags L (XSG_NB, or 2 XSG_NB past epochs freed early)
 const XSG_C_NP = 256;              // L: + 8 k: stage k's process count (0: not running)
 const XSG_C_LINE = 4096;           // + 128 (XSG_NP k + p): stage process (k, p)'s line
 const XSG_L_DONE = 0;              //   the last epoch it finished (L and later stages sleep on it)
@@ -247,9 +254,21 @@ fn xsg_alive() -> u64 {
     return 0;
 }
 
+// 1 when a drop abandoned epoch e: any drop, not only the last one (each
+// marks every epoch it abandons, xsg_drop), so a later drop with another
+// epoch to roll back to does not bring an earlier one's epochs back.
+fn xsg_dropped(e: u64) -> u64 {
+    if e == 0 {
+        return 0;
+    }
+    if xsg_crd(XSG_C_AB + 8 * (e % XSG_NAB)) == e {
+        return 1;
+    }
+    return 0;
+}
+
 // Back-pressure: wait until epoch e may take its slot (every stage process
-// finished e - XSG_NB, or the last drop abandoned that epoch: past the
-// epoch it rolls back to).
+// finished e - XSG_NB, or a drop abandoned that epoch: xsg_dropped).
 fn xsg_wait_free(e: u64) -> u64 {
     if e <= XSG_NB {
         return 0;
@@ -257,7 +276,7 @@ fn xsg_wait_free(e: u64) -> u64 {
     let old = e - XSG_NB;
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
-        if xsg_all_done(old) == 1 || (xsg_crd(XSG_C_DROP) >= old && xsg_crd(XSG_C_DROPTO) < old) {
+        if xsg_all_done(old) == 1 || xsg_dropped(old) == 1 {
             return it;
         }
         if it > xsg_spin {
@@ -315,8 +334,18 @@ fn xsg_close(e: u64, n: u64) -> u64 {
 }
 
 // Epoch e abandoned: every stage undoes what it applied of the epochs past
-// to (the state goes back to epoch to's, the common ancestor).
+// to (the state goes back to epoch to's, the common ancestor). Each of them
+// is marked abandoned first (xsg_dropped: the last XSG_NAB at most, older
+// ones every stage finished long ago), so two drops before a stage looks
+// both stay known: a stage skips or undoes each epoch xsg_dropped names.
 fn xsg_drop(e: u64, to: u64) -> u64 {
+    let x = e;
+    let i = 0;
+    while x > to && i < XSG_NAB fuel XSG_NAB {
+        xsg_cwr(XSG_C_AB + 8 * (x % XSG_NAB), x);
+        x = x - 1;
+        i = i + 1;
+    }
     let s = xsg_slot(e);
     store64(s + XSG_B_PHASE, load64(s + XSG_B_PHASE) | XSG_P_DROPPED);
     xsg_cwr(XSG_C_DROPTO, to);
@@ -349,7 +378,7 @@ fn xsg_drop(e: u64, to: u64) -> u64 {
         if xsg_done_all(k, e) == 1 {
             return 1;
         }
-        if xsg_crd(XSG_C_DROP) >= e && xsg_crd(XSG_C_DROPTO) < e {
+        if xsg_dropped(e) == 1 {
             return 0;
         }
         if it > xsg_spin {
