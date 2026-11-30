@@ -105,6 +105,13 @@ fn xn_lreads() -> u64 {
     return 0;
 }
 
+// xe_nst.tl's xn_gnm: 0, never checked. A disk3 node starts from a
+// datadir at any height, so its genesis lines are not the origin of the
+// state it runs on (x3_gclean then checks the state itself).
+@total fn xn_gnm() -> u64 {
+    return 0;
+}
+
 // 1 when a20 is the expiring-nonce precompile and its ring and seen tables
 // answer the record table's misses (node/state_disk3_hot.tl, held: d3h_st
 // 1): its ring slots and seen entries are read from memory there, so a

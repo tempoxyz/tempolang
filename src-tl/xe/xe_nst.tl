@@ -118,6 +118,12 @@ fn xn_lreads() -> u64 {
     return 0;
 }
 
+// The NonceManager's storage in the genesis this process sealed
+// (node/state_full.tl sf_gnm: 0 not checked, 1 none, 2 some).
+@total fn xn_gnm() -> u64 {
+    return sf_gnm;
+}
+
 @total fn xn_hpf(h: u64) -> u64 {
     if h != 0 {
         prefetch(h);

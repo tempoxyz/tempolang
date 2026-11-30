@@ -81,8 +81,16 @@
 // TL_XE3_CANARY=1 skips the general segment's refresh (x3_after), so a
 // mixed load's chain must differ; TL_XE3_CANARY=2 skips reading the
 // candidates' seen entries (x3_ring_need), so a replay of a transaction the
-// cache never saw runs hot and the chain must differ
+// cache never saw runs hot and the chain must differ; TL_XE3_CANARY=3 mints
+// the clean-genesis token without its check (x3_gclean), so a genesis's
+// seen entry outside the ring is missed and the chain must differ
 // (tests/node/xe_x3/run.sh).
+//
+// The clean-genesis token (GenesisClean, x3_gclean): on a chain whose
+// genesis held no NonceManager storage, x3_ring_need reads nothing while
+// every ring slot that may hold a hash is held this epoch, and holds a slot
+// the ring has not reached as empty without reading it (docs/engine/
+// xe_x3.md "When the reads are skipped").
 
 @deterministic;
 
@@ -144,6 +152,12 @@ var x3_vskip: u64;                 // xe_hot_skip: the block's leading transacti
 var x3_k2: [u8; 16] = "TL_XE3_ARRIVAL=";
 var x3_k3: [u8; 16] = "TL_XE3_NOR3E=";
 var x3_k4: [u8; 16] = "TL_XE3_R3E_N=";
+// TL_XE3_COLD=<k> (a test knob: tests/node/xe_x3's gpf input): the first k
+// proposals run with x3 off, as before T12, so blocks write the node's
+// ring before the cache's first epoch
+var x3_k5: [u8; 16] = "TL_XE3_COLD=";
+var x3_coldn: u64;
+var x3_coldk: u64;
 var x3_arr: u64;                   // TL_XE3_ARRIVAL=1: the block in arrival order, the hot segment its leading run
 
 // x3_why's reasons, one per transaction of a block that the kernel did not
@@ -278,6 +292,8 @@ var x3_n_fill: u64;
 var x3_n_inv: u64;
 var x3_n_drop: u64;
 var x3_n_ep: u64;                  // epochs (the first one, then the drops')
+var x3_n_cov: u64;                 // x3_ring_need calls that read nothing (the ring covered: x3_ring_cov)
+var x3_n_esk: u64;                 // ring slots held as empty without a read (x3_et)
 var x3_n_rev: u64;
 var x3_n_cut: u64;
 var x3_n_ring: u64;                // ring slots caught up from general transactions
@@ -544,6 +560,7 @@ fn x3_init() -> u64 {
     if x3_r3n == 0 {
         x3_r3n = X3_R3E_N;
     }
+    x3_coldn = xe_getenv(bufaddr(x3_k5), 12);
     x3_ep = 0;
     x3_valid = 0;
     let s = x3_sbm();
@@ -1395,6 +1412,152 @@ fn x3_seen_clear() -> u64 {
     return 0;
 }
 
+// ---- the clean-genesis precondition ---------------------------------------------
+// x3_ring_need reads each candidate's own seen entry (c) because a node
+// entry with no cell may be live: a hash inserted before the epoch, or one
+// the chain's genesis put there with no ring slot holding it (no expiry
+// bound). And it reads each ring slot it reaches once an epoch (a), even
+// one a fresh chain never wrote. Both reads are skipped only when this
+// holds for the chain (docs/engine/xe_x3.md "When the reads are skipped"):
+//   (P) every nonzero seen entry's hash is held by some ring slot, and a
+//       ring slot no transaction wrote is empty.
+// The precompile keeps (P): seen[h] becomes nonzero only by the insert
+// that writes h into ring[ptr], and becomes zero only when that slot's hash
+// is evicted; nothing else writes the NonceManager's seen, ring or pointer.
+// So (P) holds for a chain whose genesis holds no NonceManager storage, and
+// for every state descending from one. A GenesisClean is minted only by
+// x3_gclean, at the cache's first epoch, when either
+//   - the genesis state this process sealed held none (node/state_full.tl
+//     sf_gnm, checked on the loaded alloc and state files when the genesis
+//     load ends: every state the node runs on descends from it by blocks,
+//     however many blocks used the ring before the cache's first epoch), or
+//   - the state that epoch starts on holds none at all (state_has_storage:
+//     no nonzero slot; so no seen entry, no ring slot, pointer 0). A state
+//     with none has ancestors with none (a nonzero slot of the NonceManager
+//     never goes back to zero but for an evicted seen entry, whose ring
+//     slot keeps a hash), so genesis had none.
+// (P) then holds for every state x3 meets later on this chain, rewinds and
+// forks included. Any other state (a genesis or datadir that holds
+// NonceManager storage, a disk3 node started from a datadir past blocks
+// that used it, a snapshot) gets no token, and the reads stay.
+// TL_XE3_CANARY=3 mints the token without the check (a test: on a genesis
+// holding a live seen entry outside the ring the chain must then differ).
+sealed GenesisClean = x3_gclean;
+const X3_RN0 = 300000;             // the ring's capacity before T11 (examples/precompiles/nonce.tl PRE_T11_CAPACITY)
+var x3_gc: GenesisClean;           // the token, once minted (0: none)
+var x3_gtry: u64;                  // 1: x3_gclean ran (once a process)
+var x3_et: u64;                    // with the token: the node's ring slots from here to XE_RN were empty when the epoch began (XE_RN: not known)
+
+// The token: the genesis this process sealed, or the node state the
+// cache's first epoch starts on, holds no NonceManager storage. 0
+// otherwise.
+fn x3_gclean() -> GenesisClean {
+    if tcx_x3() == 3 {
+        return 1;                    // the canary: minted without the check
+    }
+    if xn_gnm() == 1 {
+        return 1;                    // the sealed genesis held none
+    }
+    if state_has_storage(xe_fixa_nm()) != 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// The node's ring slot p: 1 empty (a zero hash), 0 a hash, 2 it did not
+// read. One read (a drop's, not counted in x3_rfill_n).
+@pre(p < XE_RN) fn x3_slot_empty(p: u64) -> u64 {
+    let pre = mem_sl(x3_sbm(), X3_SB, X3_SP, 64);
+    let k = x3_s(X3_SK2);
+    let v = x3_s(X3_SV);
+    hd_u64_32(pre, p);
+    hd_u64_32(pre + 32, HD_RING);
+    xe_kput(0, pre, 64, k);
+    xe_kmany(1);
+    if xn_rd(xe_fixa_nm(), k, 0, v) == 0 {
+        return 2;
+    }
+    if hd_iszero(v, 32) == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// x3_et for an epoch that starts with the node's pointer at np, on a chain
+// with (P): 0 when the state was just checked to hold no NonceManager
+// storage (fresh: every slot empty), else np when the ring never wrapped
+// (every slot from np on empty), else XE_RN. Under (P) a slot is written
+// only at the pointer, which moves by one and wraps at X3_RN0 before T11
+// and XE_RN from T11 (forks only move forward), and a written slot holds a
+// nonzero replay hash (a keccak256). A wrap at XE_RN writes slot XE_RN - 1
+// first; one at X3_RN0, or a pointer past it, writes slot X3_RN0 - 1. So
+// slot XE_RN - 1 empty, and slot X3_RN0 - 1 empty when np < X3_RN0, mean
+// no wrap: the pointer only moved up from 0, and no slot from np on was
+// written. Two reads at most.
+fn x3_ring_tail(gc: GenesisClean, np: u64, fresh: u64) -> u64 {
+    if np >= XE_RN {
+        return XE_RN;
+    }
+    if fresh == 1 {
+        if np == 0 {
+            return 0;
+        }
+        return XE_RN;
+    }
+    if x3_slot_empty(XE_RN - 1) != 1 {
+        return XE_RN;
+    }
+    if np < X3_RN0 && x3_slot_empty(X3_RN0 - 1) != 1 {
+        return XE_RN;
+    }
+    return np;
+}
+
+// 1 when, with the token, every ring slot that may hold a hash is held this
+// epoch: the ring was empty when the epoch began (x3_et 0), or every slot
+// has been held since (x3_hln counts them, once each). Then a hash with a
+// nonzero seen entry has a cell (it is in a slot, held: when the slot was
+// held its hash's seen value was read and a cell put, or the kernel or
+// x3_ring_sync wrote it with one; after that the entry changes only by an
+// insert, which puts or renames the cell, or an eviction, which deletes
+// both), and a slot not held is empty.
+@total fn x3_ring_cov(gc: GenesisClean) -> u64 {
+    if x3_et == 0 || x3_hln >= XE_RN {
+        return 1;
+    }
+    return 0;
+}
+
+// x3_ring_need's answer when the ring is covered (x3_ring_cov): no read.
+// Each of the nc slots from the kernel's pointer p0 not held is empty: held
+// with a zero hash (no cell names it). Every candidate kept: one whose hash
+// has a cell is the kernel's to refuse, one with none has seen value 0.
+// No key left for x3_keys to reuse (x3_rkp, x3_okp).
+fn x3_ring_skip(gc: GenesisClean, nc: u64, p0: u64) -> u64 {
+    let p = p0;
+    let j = 0;
+    while j < nc && j < PR_MAXTX fuel PR_MAXTX {
+        x3_rkp[j] = 0;
+        x3_okp[j] = 0;
+        if p >= XE_RN {
+            return XE_U64;
+        }
+        store64(x3_tsp(j) + X3_TPOS, p);
+        if load64(x3_rsl(p)) != x3_ep {
+            hd_zero(xe_ring(p), 32);
+            x3_hold(p);
+            x3_n_esk = wadd(x3_n_esk, 1);
+        }
+        p = wadd(p, 1);
+        if p >= XE_RN {
+            p = 0;
+        }
+        j = j + 1;
+    }
+    x3_n_cov = wadd(x3_n_cov, 1);
+    return nc;
+}
+
 // The cache dropped: a new epoch (every account's cells and every ring
 // slot stale: x3_ar, x3_rsl), the seen table emptied, the kernel's ring
 // pointer the node's. Nothing else is read: each block fills the ring
@@ -1410,9 +1573,24 @@ fn x3_drop() -> u64 {
     }
     let ok = 0;
     let np = x3_node_ptr();
+    x3_et = XE_RN;
     if np < XE_RN {
         store64(xe_misc() + XM_PTR, np);
         ok = 1;
+        // the clean-genesis token, once (x3_gclean), and what the ring's
+        // empty slots are this epoch (x3_ring_tail)
+        let fresh = 0;
+        if x3_gtry == 0 {
+            x3_gtry = 1;
+            x3_gc = x3_gclean();
+            if state_has_storage(xe_fixa_nm()) == 0 {
+                fresh = 1;           // (no slot written yet, whatever minted the token)
+            }
+        }
+        let gc = x3_gc;
+        if gc != 0 {
+            x3_et = x3_ring_tail(gc, np, fresh);
+        }
     }
     let t1 = imp_now_us();
     if t1 > t0 {
@@ -1613,8 +1791,19 @@ fn x3_ring_need(nc: u64) -> u64 {
     if p0 >= XE_RN {
         return XE_U64;
     }
+    // with the clean-genesis token: no read when the ring is covered, and
+    // a slot not held from x3_et on is empty (x3_ring_tail)
+    let tl = XE_RN;
+    let gc = x3_gc;
+    if gc != 0 {
+        if x3_ring_cov(gc) == 1 {
+            return x3_ring_skip(gc, nc, p0);
+        }
+        tl = x3_et;
+    }
     // round 1's keys: X3_TFL 1 the slot (not held), 2 its hash's seen
-    // entry (held, the hash has no cell), 0 nothing
+    // entry (held, the hash has no cell), 0 nothing (or a slot not held
+    // from tl on: held as empty, no read)
     let q = 0;
     let kb = 0;
     let p = p0;
@@ -1624,7 +1813,11 @@ fn x3_ring_need(nc: u64) -> u64 {
         store64(x + X3_TPOS, p);
         let fl = 0;
         let rs = xe_ring(p);
-        if load64(x3_rsl(p)) != x3_ep {
+        if load64(x3_rsl(p)) != x3_ep && p >= tl {
+            hd_zero(rs, 32);
+            x3_hold(p);
+            x3_n_esk = wadd(x3_n_esk, 1);
+        } else if load64(x3_rsl(p)) != x3_ep {
             fl = 1;
             hd_u64_32(x + X3_TPRE, p);
             hd_u64_32(x + X3_TPRE + 32, HD_RING);
@@ -2196,6 +2389,11 @@ fn x3_keys(h: u64) -> u64 {
     let fk = na_tempo(hf);
     if imp_px_w != 0 || imp_pa_on != 0 || fork_before(fk, Fork.T12) || fork_after(fk, Fork.T15) || gas_zone != 0 || hf_num(hf) >= 4294967296 {
         // (TL_PAR workers would read the state before the segment's writes)
+        x3_lwhy[X3_W_OFF] = n;
+        return 0;
+    }
+    if x3_coldk < x3_coldn {
+        x3_coldk = wadd(x3_coldk, 1);    // TL_XE3_COLD
         x3_lwhy[X3_W_OFF] = n;
         return 0;
     }
@@ -3250,7 +3448,7 @@ fn x3_done(exe: u64) -> u64 {
 
 // ---- counters ----------------------------------------------------------------------
 
-var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us x3_gn x3_gh ";
+var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us x3_gn x3_gh x3_cov x3_esk x3_gclean ";
 
 // Word k of x3_w, then "=" v.
 fn x3_kv(k: u64, v: u64) -> u64 {
@@ -3388,6 +3586,14 @@ fn x3_result() -> u64 {
     x3_kv(20, x3_n_rfn);
     x3_kv(27, x3_gn);
     x3_kv(28, x3_gh);
+    x3_kv(29, x3_n_cov);
+    x3_kv(30, x3_n_esk);
+    let gc = x3_gc;
+    let g = 0;
+    if gc != 0 {
+        g = 1;
+    }
+    x3_kv(31, g);
     x3_wprint(1);
     x4_print(1);
     return 0;

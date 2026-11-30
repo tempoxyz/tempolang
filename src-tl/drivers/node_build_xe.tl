@@ -12,8 +12,25 @@
 //   (senders fed)
 var nbx_w: [u8; 128] = "xpipe xpipe_in xpipe_fin xpipe_drop xpipe_struck xpipe_cut xpipe_slow xpipe_dead xpipe_big xpipe_snd ";
 
+// TL_NB_SEENK=<k> (a test knob: tests/node/xe_x3's gsn input): after the
+// k-th proposal, "nbx seenk <slot>" with the NonceManager seen slot key of
+// its last hot transaction (its record's XR_SEEN: keccak256(replay hash ||
+// u(1))), for a genesis that holds that entry.
+var nbx_k1: [u8; 16] = "TL_NB_SEENK=";
+var nbx_sk: u64;                   // TL_NB_SEENK (read at the first proposal)
+var nbx_np: u64;                   // proposals made
+
 @span(parent, 32, out, 32) fn nb_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    if nbx_np == 0 {
+        nbx_sk = imp_env(bufaddr(nbx_k1), 12, 0);
+    }
     let r = xg_propose(parent, view, ts_ms, out);
+    nbx_np = wadd(nbx_np, 1);
+    if nbx_sk != 0 && nbx_np == nbx_sk && xe_mode == 3 && x3_h > 0 && x3_h <= PR_MAXTX {
+        put('n'); put('b'); put('x'); put(' '); put('s'); put('e'); put('e'); put('n'); put('k'); put(' ');
+        nb_hex(x3_rec(x3_h - 1) + XR_SEEN, 32);
+        put('\n');
+    }
     nb_blk = xpp_buf;
     nb_blk_n = xpp_len;
     return r;

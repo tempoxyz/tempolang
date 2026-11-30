@@ -7,7 +7,8 @@
 //                    run; xe_x3.tl: once a process)
 //   TL_XE_CANARY=2   the write-back zeroes no evicted seen entry
 //   TL_XE3_CANARY=1  x3_after's refresh of the general segment skipped; 2 the
-//                    candidates' seen entries not read
+//                    candidates' seen entries not read; 3 the clean-genesis
+//                    token minted without its check (x3_gclean)
 //   TL_XE4_CANARY=1  the sealer Z's first hot receipt one gas higher
 //   TL_XE4_CANARY=2  L takes the ring as exact without loading it (x4_covered)
 //   TL_XESH_CANARY=1 Track B's shard deltas merged in reverse shard order
@@ -38,7 +39,7 @@ fn tcx_load() -> u64 {
         tcx_zv = 1;
     }
     let c3 = xe_getenv(bufaddr(tcx_k2), 14);
-    if c3 == 1 || c3 == 2 {
+    if c3 == 1 || c3 == 2 || c3 == 3 {
         tcx_3v = c3;
     }
     tcx_4v = xe_getenv(bufaddr(tcx_k3), 14);
