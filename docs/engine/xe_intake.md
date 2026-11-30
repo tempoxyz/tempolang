@@ -309,7 +309,11 @@ pooled record's sender and recipient indexes and its token and fee columns. A tr
 recipient has no account index (`xe_adm_idx` answers XAI_SLOW or XR_NOIDX) is admitted as the general tier, not
 refused: XR_F_HOT and the hot kind cleared, both columns XR_NOCOL, the missing index XR_NOIDX; a sender with no
 index has its pending debits keyed by a 32-bit fold of its address (xad_dkey: senders whose folds agree share one,
-conservative), and the node's balance read skips the per-head cache for it. (`XAD_R_IDX` 11 is no longer used.) A transaction whose token's transfer
+conservative), and the node's balance read skips the per-head cache for it. (`XAD_R_IDX` 11 is no longer used.) The
+checks find the sender's index (xai_find): a sender with none yet is checked with XR_NOIDX (its balance read by address)
+and inserted only once its transaction passed every check and its committed balance is above 0, and a recipient is
+inserted only for a sender with an index, so refused or unfunded senders never take an index (an index is never freed,
+and the index holds TL_XE_ACCTS accounts). A transaction whose token's transfer
 policy is not ALLOW_ALL (`xe_adm_hot` 0, asked once per token per head) is admitted as the general tier: XR_F_HOT
 cleared and no token column, not refused.
 
@@ -639,8 +643,11 @@ flowchart LR
     (a cell that shows it earlier counts the debit twice, which only refuses more, as before). A cell older than
     256 heads, never filled or torn is not known: the record waits in its ring (the records behind it with it;
     their senders are asked in the same pass, so one leader step fills them all) and is decided once the cell is
-    filled, a step of the leader rather than every answer waiting for one. A sender with no account index (the
-    index full or in its stash) has no cell: today's path answers it.
+    filled, a step of the leader rather than every answer waiting for one. A sender with no index yet (admission
+    indexes a sender only once it pays, section 5) has a cell by address instead, asked for and waited on the same
+    way (8,192 buckets of 4 cells, 2 MiB; a fill takes the address's cell, else its bucket's oldest), which also
+    stands in for a just-indexed sender's cell until the leader fills that one. A sender the index cannot take
+    (full, or in its stash) has no cell: today's path answers it.
   - token policies: up to 8 tokens (512 bytes), each added on admission's ask and read again at every new head
     number; a token not there yet is not hot (the general tier: admitted all the same, the answer unchanged).
   - the head's facts (timestamp, gas limit, number) on the control page under a sequence word; until the leader
