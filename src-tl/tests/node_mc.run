@@ -1,0 +1,2 @@
+# Node-level consensus model check (drivers/node_mc.tl): the real voter.tl hooks over the real import (P1: certify never 1 for a block not verified in this incarnation, never pending for a held one, every sequence of 5 hook calls), cons_fuzz's part D catch-up with its end-state checks (P2, through $B/t_cons_fuzz), and pipe_cand/pipe_glue under a crash seam (P3: every block the journal voted for held and verified after a restart at every crash point); prints its meter line (~6 s, ~8 s CPU).
+5 0 3 $B/t_cons_fuzz $B < tests/node_mc/chain3.txt
