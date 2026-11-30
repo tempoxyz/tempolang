@@ -10,8 +10,8 @@
 #
 # kind key value
 max hand_written_lines 0
-max trusted_lines 7688
-max trusted_fns 845
+max trusted_lines 7671
+max trusted_fns 843
 max forwarders 4
 max legacy_files 0
 max cost_assumed 13
