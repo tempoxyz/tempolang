@@ -1332,7 +1332,7 @@ if [ -f tests/xe/vfy.sh ] && grp xe && want xe_vfy; then
 fi
 
 # xe on every validator of a four-validator network (tests/xe/multi.sh:
-# TL_XE=3 TL_XE_MULTI=1 on each, load fed to two validators' mempools at
+# TL_XE=3 with TL_XE_MULTI on (its default) on each, load fed to two validators' mempools at
 # once; the same digests, the same chain over all four RPCs, every validator
 # proposing through xe, the full node importing the chain with every root
 # checked).

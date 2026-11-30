@@ -223,13 +223,16 @@ full and disk3 builds are unchanged byte for byte. The offline builder bench get
 
 A lone validator (`vd_n <= 1`) proposes every block through xe's pipeline (src-tl/xe/xe_pipe.tl
 `xg_propose`, the session `XeBlock`); more validators keep the old path (node/propose.tl
-vt_node_propose), as does a block whose execution fails whole (its transactions back in xe's queue). With
-`TL_XE_MULTI=1` every validator of a network proposes through xe when it leads (no speculative child) and
-verifies the others' blocks through the generic import (voter.tl vt_node_verify, every root checked); xe's
+vt_node_propose) only with `TL_XE_MULTI=0`, as does a block whose execution fails whole (its transactions
+back in xe's queue). By default (`TL_XE_MULTI` on since Nov 30) every validator of a network proposes through
+xe when it leads (no speculative child) and verifies the others' blocks through the generic import (voter.tl
+vt_node_verify, every root checked; with `TL_XE_VERIFY=1` their leading hot run on xe's kernel,
+docs/engine/xe_x3.md); xe's
 selection frees refs whose mempool entry a finalized block took (`stale=` on the XP line) and keeps back
 those an unfinalized ancestor holds (`held=`, node/pr_held.tl mh_held), and each finalized digest frees our
 sealed block of that digest wherever the tip is (`xe_fin_note` from voter.tl, `fnote=`). TL_XE=3's cache is
-dropped at a proposal whose parent is a peer's block (x3_drop). tests/xe/multi.sh runs four such validators.
+dropped at a proposal whose parent is a peer's block (x3_drop) unless `TL_XE_VERIFY=1` kept it across that
+block. tests/xe/multi.sh runs four such validators (OFF=1: `TL_XE_MULTI=0`).
 The stages are the seams the later lanes plug into:
 
 | Stage | Function (seam) | v0 | Replaced by |

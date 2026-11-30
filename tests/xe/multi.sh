@@ -36,8 +36,8 @@
 #  - REF (a STATE_FILES=full validator) imports slot 2's chain from genesis
 #    with every block executed and its roots, gas, bloom and hash checked
 #    ("node: caught up to N <hash N>").
-# OFF=1 runs the same network without TL_XE_MULTI (main's default, the old
-# path on every validator): it must print no XP line, and the chain checks
+# OFF=1 runs the same network with TL_XE_MULTI=0 (the old path on every
+# validator; TL_XE_MULTI is on by default): it must print no XP line, and the chain checks
 # hold (with the node's default 300 ms build deadline, VAL_K_OFF: the old
 # path's capped blocks at 3 ms let expiring transfers lapse).
 # VERIFY=1 adds TL_XE_VERIFY=1 (src-tl/xe/xe_x3v.tl): each validator verifies
@@ -65,7 +65,7 @@
 # a peer includes the gossiped transfers but on the generic path.
 # usage: bash tests/xe/multi.sh   env: VAL (an xe validator ELF), REF (a
 #        STATE_FILES=full one; both built when unset), VAL_ENV (default
-#        "TL_XE=3 TL_XE_MULTI=1"; OFF=1: "TL_XE=3"), PER (2), HOT (200),
+#        "TL_XE=3 TL_XE_MULTI=1"; OFF=1: "TL_XE=3 TL_XE_MULTI=0"), PER (2), HOT (200),
 #        FEEDS (8), FEED_MS (1500), VAL_K (3 ms), WAIT (240 s), PORT (RPC base port,
 #        19480: slot i's RPC at PORT + i), W (work dir, kept with KEEP=1 or
 #        on failure), LOCK (tests/node/tlnet/lock.sh's lock: the consensus
@@ -77,7 +77,7 @@ VAL_K=${VAL_K:-3}; [ "${OFF:-0}" != 1 ] || VAL_K=${VAL_K_OFF:-300}; PER=${PER:-2
 [ "${NEG:-0}" != 1 ] || VERIFY=1; NEG_SLOT=${NEG_SLOT:-3}
 GOS=${GOSSIP:-}
 if [ -n "$GOS" ]; then XE_ADD="TL_XE_SRC=1 TL_XE_ADM_PROC=${GOSSIP_ADM:-0}"; [ "$GOS" = 1 ] && XE_ADD="$XE_ADD TL_XE_GOSSIP=1"; else XE_ADD=; fi
-if [ "${OFF:-0}" = 1 ]; then VAL_ENV=${VAL_ENV-TL_XE=3}; elif [ "${VERIFY:-0}" = 1 ]; then VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=1 TL_XE_VERIFY=1}; else VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=1}; fi
+if [ "${OFF:-0}" = 1 ]; then VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=0}; elif [ "${VERIFY:-0}" = 1 ]; then VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=1 TL_XE_VERIFY=1}; else VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=1}; fi
 if [ -n "${W:-}" ]; then mkdir -p "$W"; W=$(cd "$W" && pwd -P); else W=$(mktemp -d "${TMPDIR:-/tmp}/xe_multi.XXXXXX"); fi
 SLOTS="2 3 4 5"
 NK=1111111111111111111111111111111111111111111111111111111111111111
@@ -280,7 +280,7 @@ for i in $SLOTS; do
 done
 echo "xe_multi: xe proposals with transactions:$line stale $st, held $hd, fnote $fn"
 if [ "${OFF:-0}" = 1 ]; then
-  [ $nxp = 0 ] && ok "TL_XE_MULTI unset: no xe proposal (the old path on every validator)" || bad "TL_XE_MULTI unset but $nxp XP lines"
+  [ $nxp = 0 ] && ok "TL_XE_MULTI=0: no xe proposal (the old path on every validator)" || bad "TL_XE_MULTI=0 but $nxp XP lines"
 else
   [ $nlead = 4 ] && [ $nhot = 4 ] && ok "every validator led blocks with transactions through xe, the kernel running hot ones" ||
     bad "xe led blocks with transactions on $nlead of 4 validators, hot ones on $nhot"
