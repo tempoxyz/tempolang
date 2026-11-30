@@ -75,6 +75,31 @@ CPU per transaction is the node's CPU over the run divided by (tx/s x 60 s).
 - The r3-free re-verify first failed at block 1 (validator exit 8, empty log) in every other run: replays started
   back to back, before the previous replay's validator had released its port. Spaced 20 s apart, all six passed.
 
+### Two-box load: txgen off the node's box (xe at bfebaec0) (2026-11-29)
+
+scripts/storage/load.sh can run txgen on a second box (TXGEN_SSH, bfebaec0): the node binds its RPC and metrics on
+every address and each pipeline runs on the txgen box over ssh against the node's address, with the results marked
+load.txgen_remote. Two m4-metal-large boxes in AMS on the provider's public network (10 GbE, no private network between
+them), the txgen box's sshd key-only and reachable only from the node box, the node's RPC and metrics ports open only to
+the txgen box, conntrack off on those ports at both ends (and on loopback), clock gate before every run (cores 0-7:
+4,054-4,071 MHz). The same xe run as X-M4: `FULL_R3=1 STATE_FILES=xe` at bfebaec0 (before the 2ec3a3c7 codegen), TL_XE=3
+TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=8 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000,
+bloat1gf, 150k offered, 4 pipelines, cold 60 s, node CPUS=0-7, MEM_CAP=24G. On-box: txgen on TXGEN_CPUS=8-23,32-47 of the
+node's box; off-box: txgen on CPUs 0-31 of the txgen box. Three rounds alternating. Every chain imported by a
+STATE_FILES=full validator packed with FULL_R3=0 and run under TL_FULL_R3=0: all_ok 6/6, no r3 log line.
+
+| 150k offered | Included tx/s (3 runs) | Median | Offered (RPC answered) | Block p50 / p99 | Node CPU / tx | cgroup peak | txgen_remote |
+|---|---|---|---|---|---|---|---|
+| txgen on the node's box | 103,356 / 104,135 / 104,381 | **104,135** | 145.9-146.8k tx/s | 248-266 / 405-429 ms | 62-63 us | 24.75-24.81 GB | 0 |
+| txgen on a second box | 97,111 / 102,704 / 103,683 | **102,704** | 149.1-149.4k tx/s | 302-311 / 419-428 ms | 56-60 us | 24.41-24.86 GB | 1 |
+
+- At 150k both arms are bound by the node, not by txgen: each refuses 2.3-2.8M sends a run at its RPC hold. Off-box
+  txgen gets 2% closer to its 150k offer (149.4k against 146.6k), the node spends 7-10% less CPU per transaction without
+  txgen on its box, and included tx/s is within run-to-run spread (102.7k against 104.1k; the first off-box run, 97.1k,
+  is the outlier). Block p50 rises from ~255 to ~308 ms with txgen off-box.
+- So off-box txgen is usable for the rows that need more offer than one box's spare cores generate (the 200k and up
+  milestones); at 150k it changes included tx/s by less than its spread.
+
 ## Review finding: the general segment's RLP round-trip and strike re-runs cost nothing measurable (2026-11-30; rejected, no change)
 
 Scope: a lone validator, tip20 hot shape, bloat1gf, 60 s cold phase at 150k offered.
