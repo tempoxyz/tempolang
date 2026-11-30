@@ -973,3 +973,15 @@ mem0 < tests/safety/ok_mem_phase3.tl => tests/safety/ok_mem_phase3.mem
 check0 < tests/safety/ok_mem_phase3.tl => tests/safety/ok_mem_phase3.report
 !1 mem0 < tests/safety/reject_mem_transient.tl => tests/safety/reject_mem_transient.mem
 !1 check0 < tests/safety/reject_mem_transient.tl => tests/safety/reject_mem_transient.report
+# @mem_fill on a global array (its bytes out of the data segment, its
+# resident form in), and the or-zero first-use statement ("if g == 0 { g =
+# W(N); }" with W 0 when its mapping fails: once), 212 when the block holds
+# another mapping.
+build0 < tests/safety/ok_mem_fill_array.tl
+mem0 < tests/safety/ok_mem_fill_array.tl => tests/safety/ok_mem_fill_array.mem
+check0 < tests/safety/ok_mem_fill_array.tl => tests/safety/ok_mem_fill_array.report
+build0 < tests/safety/ok_mem_orzero.tl
+mem0 < tests/safety/ok_mem_orzero.tl => tests/safety/ok_mem_orzero.mem
+check0 < tests/safety/ok_mem_orzero.tl => tests/safety/ok_mem_orzero.report
+!1 mem0 < tests/safety/reject_mem_orzero.tl => tests/safety/reject_mem_orzero.mem
+!1 check0 < tests/safety/reject_mem_orzero.tl => tests/safety/reject_mem_orzero.report

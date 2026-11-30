@@ -18,7 +18,8 @@
 # bounds ("mem resident form maps": a mapping with @mem_fill counted at its
 # fill counter's capacity, not its size) the maps terms are those; each
 # "mem fill" line's term prints beside them as "fill NAME BYTES (mapped
-# BYTES)".
+# BYTES)". A claimed global array (BSS) leaves the data segment ("mem
+# resident ... data D") and its resident form joins the maps terms.
 set -eu
 [ $# -ge 2 ] || { echo "usage: scripts/mem-config.sh MEMFILE CAP NAME=VALUE ..." >&2; exit 2; }
 m=$1; cap=$2; shift 2
@@ -50,6 +51,7 @@ BEGIN { n = split(vals, a, " "); for (i = 1; i <= n; i++) { split(a[i], kv, "=")
         b = co * v[name]; t[k] += b; term[k " " name] = b
     }
 }
+/^mem resident [0-9u]/ { for (i = 3; i < NF; i++) if ($i == "data") rdata = $(i + 1) }
 /^mem resident form maps / {
     res = 1; rc = $5
     for (i = 6; i + 3 <= NF; i += 4) {
@@ -71,6 +73,8 @@ END {
         for (x in term) if (x ~ /^maps /) delete term[x]
         for (x in rterm) term[x] = rterm[x]
         t["maps"] = rt; c["maps"] = rc
+        # claimed global arrays: out of the data segment, in the maps terms
+        if (rdata != "") d = rdata
         for (x in fill) printf "fill %s %.0f (mapped %s)\n", x, fill[x], fmap[x]
     }
     fixed = d + tx + st

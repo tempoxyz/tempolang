@@ -1963,7 +1963,7 @@ fn mm_blk_sets(i: u64, b: u64, e: u64, p: u64, kp: u64, z: u64) -> u64 {
                 return 0;
             }
             if z {
-                if mm_rhs_nz(i, r) {
+                if mm_rhs_nz(i, r) || mm_ozstmt(i, j, sf_tv(p)) {
                     return 1;
                 }
             } else if !(sf_tk(r) == TK_NUM && sf_tv(r) == 0) {
@@ -2087,6 +2087,32 @@ fn mm_ingb(t: u64, g: u64) -> u64 {
     return 0;
 }
 
+// Whether the assignment to global g at t in function i is a first-use
+// block's only statement, "if g == 0 { g = W(...); }", W a wrapper that
+// maps one region and returns it or 0 (mm_mwrap; a @trusted one's literal
+// returns are its failures): it runs only while g is 0 and maps nothing
+// when it leaves g 0, so it can not reset g, and its block maps once.
+fn mm_ozstmt(i: u64, t: u64, g: u64) -> u64 {
+    if i >= SF_FN || t < 6 || t >= MAX_TOK - 4 {
+        return 0;
+    }
+    if !(sf_iskw(t - 5, S_IF) && sf_tk(t - 4) == TK_IDENT && sf_tv(t - 4) == g && sf_isp(t - 3, P_EQEQ) && sf_tk(t - 2) == TK_NUM && sf_tv(t - 2) == 0 && sf_isp(t - 1, P_LB)) {
+        return 0;
+    }
+    if !(sf_tk(t) == TK_IDENT && sf_tv(t) == g && sf_isp(t + 1, P_EQ) && sf_tk(t + 2) == TK_IDENT && sf_isp(t + 3, P_LP)) {
+        return 0;
+    }
+    let m = sf_match(t + 3);
+    if m <= t + 3 || m >= MAX_TOK - 2 || !sf_isp(m + 1, P_SEMI) || sf_match(t - 1) != m + 2 {
+        return 0;
+    }
+    let n = sf_tv(t + 2);
+    if !sf_user(n) {
+        return 0;
+    }
+    return mm_mwrap(sf_fn_of(n));
+}
+
 fn mm_gvar_ok(g: u64) -> u64 {
     if g >= SYM_CAP {
         fail_at(1, 0);
@@ -2113,7 +2139,7 @@ fn mm_gvar_ok(g: u64) -> u64 {
                         fail_at(1, 0);
                     }
                     let lit = sf_tk(r) == TK_NUM && sf_tv(r) != 0 && sf_isp(r + 1, P_SEMI);
-                    if !lit && !mm_rhs_nz(i, r) {
+                    if !lit && !mm_rhs_nz(i, r) && !mm_ozstmt(i, t, g) {
                         return 0;
                     }
                 }
@@ -2998,8 +3024,41 @@ fn mm_assigned(g: u64, v: u64) -> u64 {
 // allocation (mm_may), every return "return A(...)", "return m;" or a
 // literal (a literal only in a @trusted wrapper: its mapping failed).
 fn mm_mwrap(g: u64) -> u64 {
-    if g >= SF_FN {
-        fail_at(1, 0);
+    return mm_mwrapd(3, g);
+}
+
+// Whether function g (dep levels of calls left) holds no allocation: no
+// allocating intrinsic, no fork, and calls only functions that hold none.
+@rec(4) fn mm_noalloc(dep: u64, g: u64) -> u64 {
+    if dep == 0 || g >= SF_FN {
+        return 0;
+    }
+    let t = sf_bs[g];
+    let e = sf_be[g];
+    if t == 0 || e > MAX_TOK - 4 {
+        return 0;
+    }
+    while t < e fuel MAX_TOK {
+        if t > 0 && sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_LP) && !sf_isp(t - 1, P_DOT) {
+            let n = sf_tv(t);
+            if sf_user(n) {
+                if mm_noalloc(dep - 1, sf_fn_of(n)) == 0 {
+                    return 0;
+                }
+            } else if mm_isalloc(g, t) != 0 {
+                return 0;
+            }
+        }
+        t = t + 1;
+    }
+    return 1;
+}
+
+// mm_mwrap with dep levels of wrappers left: the one mapping may be a call
+// of such a wrapper with g's first parameter as its first argument.
+@rec(4) fn mm_mwrapd(dep: u64, g: u64) -> u64 {
+    if dep == 0 || g >= SF_FN {
+        return 0;
     }
     let t = sf_bs[g];
     let e = sf_be[g];
@@ -3018,8 +3077,20 @@ fn mm_mwrap(g: u64) -> u64 {
                 if h >= SF_FN {
                     fail_at(1, 0);
                 }
-                if mm_may[h] != 0 || mm_forkf[h] != 0 {
-                    return 0;
+                if mm_noalloc(3, h) == 0 {
+                    // the one mapping: a wrapper's, of g's first parameter
+                    if site != SF_NONE || !sf_iskw(j - 1, S_RETURN) || mm_mwrapd(dep - 1, h) == 0 {
+                        return 0;
+                    }
+                    let s = mm_argtok(j + 1, 0);
+                    if s == SF_NONE || s >= MAX_TOK - 1 || mm_ae != s + 1 || sf_tk(s) != TK_IDENT {
+                        return 0;
+                    }
+                    p0 = sf_tv(s);
+                    if ic_lin_pidx(ic_lin_ft(g), p0) != 0 {
+                        return 0;
+                    }
+                    site = j;
                 }
             } else {
                 let a = mm_isalloc(g, j);
@@ -4427,6 +4498,8 @@ var mm_rcgl: [u64; MM_RC];       // its capacity guard's line (0: an input)
 var mm_rcv: [u64; MM_RC];        // its resident bytes (numeric)
 @capacity(MM_RC, fatal) var mm_nrc: u64;
 var mm_rsub: u64;                // the claimed mappings' bytes taken out
+var mm_rda: u64;                 // the claimed global arrays' bytes taken out of the data segment
+var mm_rca: [u8; MM_RC];         // 1: claim i is a global array (BSS), not a mapping
 var mm_rtot: u64;                // the resident bound
 var mm_rmaps: u64;
 var mm_rgl: u64;                 // the last guard's line
@@ -4699,12 +4772,24 @@ fn mm_res_one(i: u64) -> u64 {
     if g >= SYM_CAP {
         fail_at(1, 0);
     }
-    let ga = mm_gsa[g];
-    if ga < 2 || ga == SF_NONE || ga > MAX_TOK - 1 || sf_tk(ga - 1) != TK_IDENT || !sf_isp(ga, P_LP) {
-        sf_viol(214, line);
-        return 0;
+    // a global array (in the data segment, counted whole) or a global
+    // holding a mapping (one assignment, a call)
+    let ty = gv_ty[g];
+    if ty >= MAX_TY {
+        fail_at(1, 0);
     }
-    mm_rcm[i] = ga;
+    let arr = ty_kind[ty] == TYK_ARR || ty_kind[ty] == TYK_ARRN;
+    mm_rca[i] = arr;
+    if arr {
+        mm_rcm[i] = 0;
+    } else {
+        let ga = mm_gsa[g];
+        if ga < 2 || ga == SF_NONE || ga > MAX_TOK - 1 || sf_tk(ga - 1) != TK_IDENT || !sf_isp(ga, P_LP) {
+            sf_viol(214, line);
+            return 0;
+        }
+        mm_rcm[i] = ga;
+    }
     let c = sf_ts(mm_rct[i]);
     let b = mm_wb(MM_WRC + i);
     mm_zero(b);
@@ -4735,12 +4820,25 @@ fn mm_res_one(i: u64) -> u64 {
     mm_put(r, 0, sf_sadd(mm_at(r, 0), sf_sadd(mm_rcw[i], 4095)));
     mm_copy(b, r);
     mm_rcok[i] = 1;
+    if arr {
+        // its bytes come out of the data segment, its resident form in
+        let sz = ty_size(ty);
+        mm_rcs[i] = sz;
+        mm_rda = sf_sadd(mm_rda, sz);
+        let v = mm_num(b, SF_NONE);
+        if v > sz {
+            v = sz;
+        }
+        mm_rcv[i] = v;
+        mm_addk(mm_wb(MM_WRX), b, 1);
+    }
     return 1;
 }
 
 // Before the walk (after mm_prep and the scratch zeroed).
 fn mm_res_prep() -> u64 {
     mm_rsub = 0;
+    mm_rda = 0;
     let i = 0;
     while i < mm_nrc && i < MM_RC fuel MM_RC {
         mm_rcok[i] = 0;
@@ -4798,9 +4896,9 @@ fn mm_res_fin() -> u64 {
         add = sf_sadd(add, mm_rcv[i]);
         i = i + 1;
     }
-    if mm_maps < SF_INF && mm_maps >= mm_rsub {
+    if mm_maps < SF_INF && mm_maps >= mm_rsub && data_size >= mm_rda {
         mm_rmaps = sf_sadd(mm_maps - mm_rsub, add);
-        let tot = sf_sadd(data_size, asm_len);
+        let tot = sf_sadd(data_size - mm_rda, asm_len);
         tot = sf_sadd(tot, MM_STACK);
         tot = sf_sadd(tot, mm_arena);
         mm_rtot = sf_sadd(tot, mm_rmaps);
@@ -4818,6 +4916,11 @@ fn mm_res_report() -> u64 {
     mm_putv(mm_rtot);
     mm_putw(5);
     mm_putv(mm_rmaps);
+    if mm_rda != 0 && data_size >= mm_rda {
+        // the data segment without the claimed arrays (they are in maps)
+        mm_putw(1);
+        mm_putv(data_size - mm_rda);
+    }
     put('\n');
     if mm_isc(mm_wb(MM_WRT)) == 0 {
         mm_rputw(1);
