@@ -126,6 +126,21 @@ state strings: map[u64] bytes32;
 extern pre_t8: bool;
 extern pre_t3: bool;
 
+// Ledger properties (docs/PROPERTIES.md), proven by tlc check on this
+// program, the one the node's module is generated from. The token's
+// balances and total supply move only in examples/tip20_core.tl's ops
+// (do_transfer, do_mint, do_burn: the node's np_t20_*_em steps call its
+// generated module, which proves conserve and supply_bound over the same
+// slots 8, 9 and 13); this program's ops never write them (supply_kept,
+// balance_kept), so together the two keep sum(balances) == total_supply.
+// set_supply_cap is the one op here that writes the cap: it may not drop
+// it below the supply or past u128 (supply_bound, cap_bound).
+invariant cap_bound: supply_cap <= max_u128;
+invariant supply_bound: total_supply <= supply_cap;
+invariant conserve: sum(balances) == total_supply;
+invariant supply_kept: total_supply == old(total_supply);
+invariant balance_kept[a: address]: balances[a] == old(balances[a]);
+
 op balance_of(who: address) {
     out = balances[who];
 }
@@ -256,7 +271,10 @@ op get_pending_rewards(account: address) {
     }
 }
 
-op approve(owner: address, spender: address, amount: u256) {
+op approve(owner: address, spender: address, amount: u256)
+    modifies allowances[owner][spender], kc_old, kc_new, out
+    ensures allowances[owner][spender] == amount && kc_new == amount && kc_old == old(allowances[owner][spender])
+{
     kc_old = allowances[owner][spender];
     kc_new = amount;
     allowances[owner][spender] = amount;
@@ -272,7 +290,9 @@ op transfer_policy_id() {
 // caller (np_t20_c); the plain forms' from is it): the reference's transfer runs in
 // the node's step after the op (np_t20_xfer_em: validate_transfer, the
 // keychain or allowance spend, the receive policy, the move and its events)
-op transfer(from: address, to: address, amount: u256, memo: bytes32, kind: u64) {
+op transfer(from: address, to: address, amount: u256, memo: bytes32, kind: u64)
+    modifies out
+{
     out = 1;
 }
 
@@ -285,7 +305,9 @@ op mint(sender: address, to: address, amount: u256, memo: bytes32, kind: u64) {
 // is ContractPaused (paused read as its word != 0), then the caller holds
 // ISSUER_ROLE; the burn itself (_transfer to zero and the total supply)
 // and its events in the node's step after the op (np_t20_burn_em)
-op burn(sender: address, amount: u256, memo: bytes32, kind: u64) {
+op burn(sender: address, amount: u256, memo: bytes32, kind: u64)
+    modifies out
+{
     if !pre_t3 {
         require paused_word == 0 else Paused;
     }
@@ -316,14 +338,20 @@ op burn_from(sender: address, from: address, amount: u256, kind: u64) {
 // grant_role, revoke_role; has 1 and 0): the caller holds the role's admin
 // role (role_admins[role], then roles[caller][admin]); roles[account][role]
 // = has; RoleMembershipUpdated(role, account, sender, has).
-op set_role(sender: address, role: bytes32, account: address, has: u64) {
+op set_role(sender: address, role: bytes32, account: address, has: u64)
+    modifies roles[account][role]
+    ensures roles[account][role] == has
+{
     require roles[sender][role_admins[role]] != 0 else Unauthorized;
     roles[account][role] = has;
 }
 
 // renounceRole(role) (roles.rs renounce_role): the caller holds role;
 // roles[caller][role] = 0; RoleMembershipUpdated(role, caller, caller, false).
-op renounce_role(sender: address, role: bytes32) {
+op renounce_role(sender: address, role: bytes32)
+    modifies roles[sender][role]
+    ensures roles[sender][role] == 0
+{
     require roles[sender][role] != 0 else Unauthorized;
     roles[sender][role] = 0;
 }
@@ -331,7 +359,10 @@ op renounce_role(sender: address, role: bytes32) {
 // setRoleAdmin(role, adminRole) (roles.rs set_role_admin): the caller holds
 // the role's current admin role; role_admins[role] = adminRole;
 // RoleAdminUpdated(role, adminRole, sender).
-op set_role_admin(sender: address, role: bytes32, admin_role: bytes32) {
+op set_role_admin(sender: address, role: bytes32, admin_role: bytes32)
+    modifies role_admins[role]
+    ensures role_admins[role] == admin_role
+{
     require roles[sender][role_admins[role]] != 0 else Unauthorized;
     role_admins[role] = admin_role;
 }
@@ -339,12 +370,18 @@ op set_role_admin(sender: address, role: bytes32, admin_role: bytes32) {
 // pause() and unpause() (mod.rs pause, unpause): PAUSE_ROLE or UNPAUSE_ROLE;
 // paused = true or false (the whole word 1 or 0); PauseStateUpdate(updater,
 // isPaused).
-op pause(sender: address) {
+op pause(sender: address)
+    modifies paused_word
+    ensures paused_word == 1
+{
     require roles[sender][PAUSE_ROLE] != 0 else Unauthorized;
     paused_word = 1;
 }
 
-op unpause(sender: address) {
+op unpause(sender: address)
+    modifies paused_word
+    ensures paused_word == 0
+{
     require roles[sender][UNPAUSE_ROLE] != 0 else Unauthorized;
     paused_word = 0;
 }
@@ -352,7 +389,10 @@ op unpause(sender: address) {
 // setSupplyCap(newSupplyCap) (mod.rs set_supply_cap): DEFAULT_ADMIN_ROLE; a
 // cap below total_supply is InvalidSupplyCap, one past u128::MAX
 // SupplyCapExceeded; supply_cap = cap; SupplyCapUpdate(updater, cap).
-op set_supply_cap(sender: address, cap: u256) {
+op set_supply_cap(sender: address, cap: u256)
+    modifies supply_cap
+    ensures supply_cap == cap
+{
     require roles[sender][DEFAULT_ADMIN_ROLE] != 0 else Unauthorized;
     require cap >= total_supply else InvalidSupplyCap;
     require cap <= U128_MAX else SupplyCapExceeded;
@@ -365,7 +405,9 @@ op set_supply_cap(sender: address, cap: u256) {
 // always exist); before T9 the id is bytes 4..11 of slot 7 (next_quote's
 // word, read and written back), from T9 the registry's token_policy record
 // (TIP403Registry set_token_policy_id); TransferPolicyUpdate(updater, id).
-op change_policy(sender: address, pid: u64) {
+op change_policy(sender: address, pid: u64)
+    modifies next_quote_word, reg_pid
+{
     require roles[sender][DEFAULT_ADMIN_ROLE] != 0 else Unauthorized;
     if pid >= 2 {
         require policy_known[pid] else InvalidPolicy;
@@ -391,7 +433,10 @@ op change_policy(sender: address, pid: u64) {
 // deployed TIP-20 (InvalidQuoteToken), a USD one when this token's
 // currency is USD; next_quote_token = it (slot 7's bytes 12..31, read and
 // written back by the hook's host); NextQuoteTokenSet(updater, token).
-op set_next_quote(sender: address, q: address) {
+op set_next_quote(sender: address, q: address)
+    modifies nq_set
+    ensures nq_set == q
+{
     require roles[sender][DEFAULT_ADMIN_ROLE] != 0 else Unauthorized;
     require quote_ok[q] else InvalidQuote;
     if self_usd {
