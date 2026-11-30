@@ -1529,8 +1529,49 @@ world node_host {
 }
 
 
+// The node's first-use buffers (node/, consensus/, net/), made here before
+// the first fork rather than on the block path: each only maps or reserves
+// memory (nd_mmap, the arena) or writes a few constants the block path reads,
+// so the run touches the same pages; a worker forked later inherits the
+// untouched private mapping in place of making its own.
+@init fn nd_warm() -> u64 {
+    sh_init();
+    enc_init();
+    if_bh_init();
+    np_init();
+    ca_init();
+    imp_nologs_once();
+    pxs_wb_map();
+    rj_buf_once();
+    pf_buf_init();
+    flt_init();
+    pla_ring_once();
+    pl_exec_bufs();
+    pl_envsave_buf();
+    pl_tmp_buf();
+    ra_bufs();
+    rg_cache_buf();
+    rq_buf_map();
+    rc_init();
+    rjc_init();
+    rw_init();
+    ro_init();
+    vg_dwbp();
+    vg_ep_init();
+    vg_bd_dig_once();
+    cw_init();
+    vcv_init();
+    dp_bufs();
+    rv_sy_alloc();
+    rv_dv_alloc();
+    pr_fee_buf();
+    sc_tab_buf();
+    return 0;
+}
+
 fn node_start(gen: u64) -> u64 {
     xe_warm();                      // xe's first-use buffers mapped before any fork (src-tl/xe/xe_glue.tl; a no-op without xe)
+    nd_warm();    // the node's first-use buffers at startup, before any fork
     // the history ring's MiB (node/state_full.tl sfh_init; 0: its default)
     nd_sfh_mb = imp_env(bufaddr(vg_k_sfh), 10, 0);
     if imp_env(bufaddr(vg_bsw_k), 8, ly_count(LY_BSW)) == 1 {
