@@ -215,7 +215,7 @@ var r3_isw: u64;          // 1 in a worker (or the inline parent while it works)
 var r3_pid: [u64; 16];
 var r3_started: u64;
 var r3_err: u64;
-var r3_canary: u64;       // tests: 1 skips a dirty-mask bit, 2 keeps a stale eref, 3 drops an export, 12 no bucket records, 13 bucket counts never change, 14 each area's first record dropped, 8 skips the close's walk of the hot leaves, 20 a lazy child's stub keeps the walk's nibble (not its own) at depth d - 1, 21 a repack drops the references it should move
+var r3_canary: u64;       // tests: 1 skips a dirty-mask bit, 2 keeps a stale eref, 3 drops an export, 12 no bucket records, 13 bucket counts never change, 14 each area's first record dropped, 8 skips the close's walk of the hot leaves, 20 a lazy child's stub keeps the walk's nibble (not its own) at depth d - 1, 21 a repack drops the references it should move, 22 a hot leaf's count goes on from the 8-bit close number alone, 23 a close's export areas rewritten under the old block's tag
 var r3_flush_ops: u64;    // writes between flushes of the dirty slots (0: only at close)
 var r3_spin: u64;         // idle polls before a futex sleep
 
@@ -3753,6 +3753,19 @@ var r3_blk_q: u64;        // the block whose close runs (for its exports' tag)
     return r3_shw(so, n + 1);
 }
 
+// A record read of block bn's area (tag at off) is block bn's: its tag
+// read before and after the copy (a seqlock: the writer of close bn + 2
+// zeroes the tag before it rewrites a record, x86 keeps the stores in
+// order). A reader that crossed that window, which the callers' ordering
+// rules out (each reads bn before it publishes close bn + 2), halts rather
+// than return another block's record.
+@total fn r3_tag_is(off: u64, bn: u64) -> u64 {
+    if off > R3_SHB_W || r3_shr(off) != wadd(bn, 1) {
+        return r3_halt(R3_HALT + 58);
+    }
+    return 0;
+}
+
 // The parent, after r3_root(bn) and before block bn + 2 closes: the
 // number of storage-root records of block bn (every account its writes
 // changed; R3_SR_NONE when the records are gone or one worker's overflowed).
@@ -3778,12 +3791,15 @@ var r3_blk_q: u64;        // the block whose close runs (for its exports' tag)
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let so = r3_soff(w, bn & 1);
+        r3_tag_is(so + 16, bn);
         let n = r3_shr(so);
         if rem < n && rem < R3_SRCAP {
             let rec = mpt_sl(r3_sh(), R3_SHB, wadd(so, 64 + R3_SRE * rem), R3_SRE);
             rlp_copy_from(owner32, 32, 0, rec, R3_SRE, 0, 32);
             rlp_copy_from(root32, 32, 0, rec, R3_SRE, 32, 32);
-            return load64(rec + 64);
+            let ex = load64(rec + 64);
+            r3_tag_is(so + 16, bn);
+            return ex;
         }
         rem = wsub(rem, n);
         w = w + 1;
@@ -4019,6 +4035,11 @@ var r3_bkrec: [u8; 296];
 @total fn r3_bk_export(q: u64, acct: u64) -> u64 {
     let bo = r3_boff(r3_w, q);
     if acct == 0 {
+        // the area's tag first: a reader of the block two closes back sees
+        // its records gone before any of them is rewritten (r3_bk_get)
+        if r3_canary != 23 {
+            r3_shw(bo + 16, 0);
+        }
         r3_shw(bo, 0);
         r3_shw(bo + 8, r3_bkfull);
     }
@@ -4123,9 +4144,11 @@ var r3_bkrec: [u8; 296];
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let bo = r3_boff(w, bn & 1);
+        r3_tag_is(bo + 16, bn);
         let n = r3_shr(bo);
         if rem < n && rem < R3_BKCAP {
             rlp_copy_from(out, 296, 0, r3_sh(), R3_SHB, wadd(bo, 64 + R3_BKE * rem), R3_BKE);
+            r3_tag_is(bo + 16, bn);
             return 1;
         }
         rem = wsub(rem, n);
@@ -4166,6 +4189,10 @@ var r3_acs: [u8; 2048];   // this worker's account slots' summaries (16 records)
     }
     // the account leaves (each one's storage root exported for the caller)
     let so0 = r3_soff(r3_w, q);
+    // the tag first, as r3_bk_export does (r3_sroot_get)
+    if r3_canary != 23 {
+        r3_shw(so0 + 16, 0);
+    }
     r3_shw(so0, 0);
     r3_shw(so0 + 8, 0);
     let i = 0;

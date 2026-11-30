@@ -800,11 +800,14 @@ fn d3x_bk_app(from: u64, bn: u64) -> u64 {
     w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let bo = r3_boff(w, bn & 1);
+        r3_tag_is(bo + 16, bn);
         let k = r3_shr(bo);
         if k > 0 {
             d3x_app(from, r3_sh(), R3_SHB, wadd(bo, 64), wmul(k, R3_BKE));
             got = wadd(got, k);
         }
+        // still block bn's area after the copy (store/r3.tl r3_tag_is)
+        r3_tag_is(bo + 16, bn);
         w = w + 1;
     }
     if v3p_canary == 5 && got > 0 {
