@@ -30,9 +30,62 @@ How a row is proven:
 | - | validated tokens and typestate across the tx and block lifecycle, the r3 root pipeline, store open/flush | in progress | | | | |
 | - | enums and exhaustive match for kinds; forks as types | in progress | | | | |
 | - | determinism by default in node/, exec/, store/, xe/ | in progress | | | | |
-| - | ownership and regions for shared memory, arenas, mmap results and futex words (trusted base) | in progress | | | | |
+| - | zero @trusted: regions and ownership for shared memory, arenas and mmap results (trusted base; classes below) | in progress | | | 1,106 @trusted functions, 8,878 lines; ratchet a5a99cf2 | a5a99cf2 |
 | - | state-transition specs in the node path (nonce monotonicity, supply conservation) | in progress | | | | |
 | - | optimizations from proven facts (purity, no-alias, typestate erasure, disjoint footprints) | in progress | | | | |
+
+## Zero @trusted: the trusted base
+
+Goal: 0 @trusted functions and 0 @legacy files under src-tl. What stays
+trusted moves into one counted place, never out of sight: the compiler
+intrinsics whose contracts the checker assumes (one registry,
+src-tl/tl0c/intrinsics.tl, one "// intrinsic NAME: contract; test: PATH"
+line per intrinsic, with its table in docs/ARCHITECTURE.md), the committed
+seed binary, and the kernel ABI (stated assumptions).
+
+The ratchet (scripts/meter.sh, landed in a5a99cf2): every run prints the
+@trusted functions and their function lines in all and per directory
+("trusteddir") and the intrinsics in the trusted base; --check fails above
+ARCHITECTURE.md's "Trusted ratchet: trusted <= F functions and <= L
+function lines" and "Trusted base ratchet: intrinsics <= N" lines, and
+notes when they can come down. Until the registry exists the meter counts
+tl0c/lex.tl's builtins S_EXIT .. S_NW_LAST (36); once it exists it counts
+the registry's "// intrinsic " lines, so an intrinsic added to replace
+@trusted functions raises N there, with its reason.
+
+At 47b1a659: 1,106 @trusted functions, 8,878 function lines (2.1%), 36
+intrinsics, 0 @legacy. By directory (functions / lines): crypto 117 /
+2,575, store 160 / 1,942, exec 290 / 1,263, net 108 / 655, node 129 / 666,
+xe 89 / 626, consensus 117 / 544, the rest 96 / 607.
+
+### Classes of the trusted rows and their lanes
+
+Every row classified by its stated reason (docs/trusted_classes.tsv: file,
+function, class, lane; at 47b1a659). Each class is attacked with one general
+mechanism, not per-function proofs.
+
+| class | what the reason stands for (the obligation) | regions lane | crypto lane | syscall lane | general mechanism |
+|---|---|---|---|---|---|
+| region_global | a global pointer is 0 or a block, mapping or shared region of known size made once; the index is checked or masked | 440 | 19 | 0 | span globals (tl0c/region.tl rg_gspans) widened: any @span(return, n) allocator, constant-expression sizes, returns after a halt never reached, regions carved from one mapping (xm_at), pointer tables, (pointer, length) global pairs |
+| region_param | a pointer parameter or call result has the bytes the caller promises | 89 | 12 | 0 | the promise as a declared @span / @span(return) the checker proves at every call |
+| call_unchecked | a wrapper over code that was not checked yet | 119 | 5 | 0 | none needed once the callee checks: the wrapper's own sites prove |
+| hook | a seam the node or a driver defines (several definitions) | 42 | 0 | 0 | each definition checked in the build that links it |
+| arena_alloc | an allocator wrapper returns a span of the arena or a mapping | 43 | 3 | 0 | arena_alloc / rt_alloc / mmap results as spans of their size argument, sums included |
+| other | the rest (a gas product the caller bounds, a halting helper) | 4 | 0 | 0 | per case |
+| syscall | a raw syscall the typed table does not cover | 0 | 7 | 192 | typed syscalls: each number's buffers as spans, in the intrinsic registry |
+| argv | the argv intrinsic into a fixed buffer | 0 | 2 | 35 | argv typed as an intrinsic with a span |
+| jit_cpu | call2 into generated code, CPU instruction stubs (fences, rdtsc, movnti) | 0 | 49 | 12 | CPU instructions as intrinsics with contracts; JIT entry points with declared effects |
+| futex_atomic | a futex word or atomic protocol | 0 | 0 | 2 | a typed atomic cell intrinsic |
+| crypto_core | limb and accumulator bounds the interval prover does not keep | 0 | 18 | 0 | crypto lane |
+| byte_loop | hot byte or word loops over caller buffers | 0 | 18 | 0 | crypto lane |
+| all | | 736 | 133 | 241 | |
+
+Lanes: "regions" is this lane (types: trusted base), the region, ownership
+and "other" classes outside crypto/; "crypto" is "trusted: crypto cores and
+byte loops" (every row in crypto/, and byte loops and arithmetic cores
+anywhere); "syscall" is "trusted: syscall and CPU intrinsics" (raw
+syscalls, argv, JIT stubs, CPU instructions, futex words), which owns the
+intrinsic registry. A lane that lands a mechanism updates its counts here.
 
 ## Target corpus
 
