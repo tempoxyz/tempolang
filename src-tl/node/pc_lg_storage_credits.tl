@@ -170,19 +170,19 @@ fn tlg_storage_credits_sstore_create(a: u64) -> u64 {
     return 0;
 }
 
+var tlg_storage_credits_wb: [u8; 1184];
 var tlg_storage_credits_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1184) fn tlg_storage_credits_ws() -> u64 {
+@once @span(return, 1184) fn tlg_storage_credits_ws() -> u64 {
     if tlg_storage_credits_w == 0 {
-        tlg_storage_credits_w = arena_alloc(1184);
-        lr_zero(tlg_storage_credits_w);
-        lr_set(tlg_storage_credits_w + 544, 18446744073709551615, 0, 0, 0);
-        lr_set(tlg_storage_credits_w + 576, 0, 0, 0, 0);
-        lr_set(tlg_storage_credits_w + 608, 1, 0, 0, 0);
-        lr_set(tlg_storage_credits_w + 640, 2, 0, 0, 0);
-        lr_set(tlg_storage_credits_w + 672, 0, 0, 274726912, 0);
+        tlg_storage_credits_w = 1;
+        lr_set(bufaddr(tlg_storage_credits_wb) + 544, 18446744073709551615, 0, 0, 0);
+        lr_set(bufaddr(tlg_storage_credits_wb) + 576, 0, 0, 0, 0);
+        lr_set(bufaddr(tlg_storage_credits_wb) + 608, 1, 0, 0, 0);
+        lr_set(bufaddr(tlg_storage_credits_wb) + 640, 2, 0, 0, 0);
+        lr_set(bufaddr(tlg_storage_credits_wb) + 672, 0, 0, 274726912, 0);
     }
-    return tlg_storage_credits_w;
+    return bufaddr(tlg_storage_credits_wb);
 }
 
 @pre(c < 5) @span(return, 32) fn tlg_storage_credits_const(c: u64) -> u64 {

@@ -799,19 +799,19 @@ fn tlg_fee_manager_node_distribute_fees(a: u64) -> u64 {
     return 0;
 }
 
+var tlg_fee_manager_node_wb: [u8; 1184];
 var tlg_fee_manager_node_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1184) fn tlg_fee_manager_node_ws() -> u64 {
+@once @span(return, 1184) fn tlg_fee_manager_node_ws() -> u64 {
     if tlg_fee_manager_node_w == 0 {
-        tlg_fee_manager_node_w = arena_alloc(1184);
-        lr_zero(tlg_fee_manager_node_w);
-        lr_set(tlg_fee_manager_node_w + 544, 9970, 0, 0, 0);
-        lr_set(tlg_fee_manager_node_w + 576, 9985, 0, 0, 0);
-        lr_set(tlg_fee_manager_node_w + 608, 10000, 0, 0, 0);
-        lr_set(tlg_fee_manager_node_w + 640, 1000, 0, 0, 0);
-        lr_set(tlg_fee_manager_node_w + 672, 0, 0, 549453824, 0);
+        tlg_fee_manager_node_w = 1;
+        lr_set(bufaddr(tlg_fee_manager_node_wb) + 544, 9970, 0, 0, 0);
+        lr_set(bufaddr(tlg_fee_manager_node_wb) + 576, 9985, 0, 0, 0);
+        lr_set(bufaddr(tlg_fee_manager_node_wb) + 608, 10000, 0, 0, 0);
+        lr_set(bufaddr(tlg_fee_manager_node_wb) + 640, 1000, 0, 0, 0);
+        lr_set(bufaddr(tlg_fee_manager_node_wb) + 672, 0, 0, 549453824, 0);
     }
-    return tlg_fee_manager_node_w;
+    return bufaddr(tlg_fee_manager_node_wb);
 }
 
 @pre(c < 5) @span(return, 32) fn tlg_fee_manager_node_const(c: u64) -> u64 {

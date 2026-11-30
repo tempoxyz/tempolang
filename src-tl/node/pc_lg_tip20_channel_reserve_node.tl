@@ -58,16 +58,16 @@ fn tlg_tip20_channel_reserve_node_storage_credits_of(a: u64) -> u64 {
     return 0;
 }
 
+var tlg_tip20_channel_reserve_node_wb: [u8; 1088];
 var tlg_tip20_channel_reserve_node_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1088) fn tlg_tip20_channel_reserve_node_ws() -> u64 {
+@once @span(return, 1088) fn tlg_tip20_channel_reserve_node_ws() -> u64 {
     if tlg_tip20_channel_reserve_node_w == 0 {
-        tlg_tip20_channel_reserve_node_w = arena_alloc(1088);
-        lr_zero(tlg_tip20_channel_reserve_node_w);
-        lr_set(tlg_tip20_channel_reserve_node_w + 544, 900, 0, 0, 0);
-        lr_set(tlg_tip20_channel_reserve_node_w + 576, 7016292814078327784, 6389782047945983030, 5142689524342029403, 5129798656442885410);
+        tlg_tip20_channel_reserve_node_w = 1;
+        lr_set(bufaddr(tlg_tip20_channel_reserve_node_wb) + 544, 900, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip20_channel_reserve_node_wb) + 576, 7016292814078327784, 6389782047945983030, 5142689524342029403, 5129798656442885410);
     }
-    return tlg_tip20_channel_reserve_node_w;
+    return bufaddr(tlg_tip20_channel_reserve_node_wb);
 }
 
 @pre(c < 2) @span(return, 32) fn tlg_tip20_channel_reserve_node_const(c: u64) -> u64 {

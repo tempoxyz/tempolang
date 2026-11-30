@@ -223,18 +223,18 @@ fn tlg_address_registry_is_implicitly_approved(a: u64) -> u64 {
     return 0;
 }
 
+var tlg_address_registry_wb: [u8; 1120];
 var tlg_address_registry_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1120) fn tlg_address_registry_ws() -> u64 {
+@once @span(return, 1120) fn tlg_address_registry_ws() -> u64 {
     if tlg_address_registry_w == 0 {
-        tlg_address_registry_w = arena_alloc(1120);
-        lr_zero(tlg_address_registry_w);
-        lr_set(tlg_address_registry_w + 544, 0, 0, 0, 0);
-        lr_set(tlg_address_registry_w + 576, 0, 0, 4276879360, 0);
-        lr_set(tlg_address_registry_w + 608, 0, 0, 3737124864, 0);
-        lr_set(tlg_address_registry_w + 640, 0, 0, 1297108992, 0);
+        tlg_address_registry_w = 1;
+        lr_set(bufaddr(tlg_address_registry_wb) + 544, 0, 0, 0, 0);
+        lr_set(bufaddr(tlg_address_registry_wb) + 576, 0, 0, 4276879360, 0);
+        lr_set(bufaddr(tlg_address_registry_wb) + 608, 0, 0, 3737124864, 0);
+        lr_set(bufaddr(tlg_address_registry_wb) + 640, 0, 0, 1297108992, 0);
     }
-    return tlg_address_registry_w;
+    return bufaddr(tlg_address_registry_wb);
 }
 
 @pre(c < 4) @span(return, 32) fn tlg_address_registry_const(c: u64) -> u64 {

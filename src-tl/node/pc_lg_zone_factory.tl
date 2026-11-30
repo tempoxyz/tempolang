@@ -167,14 +167,10 @@ fn tlg_zone_factory_is_zone_portal(a: u64) -> u64 {
     return 0;
 }
 
-var tlg_zone_factory_w: u64;
+var tlg_zone_factory_wb: [u8; 1152];
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1152) fn tlg_zone_factory_ws() -> u64 {
-    if tlg_zone_factory_w == 0 {
-        tlg_zone_factory_w = arena_alloc(1152);
-        lr_zero(tlg_zone_factory_w);
-    }
-    return tlg_zone_factory_w;
+@total @span(return, 1152) fn tlg_zone_factory_ws() -> u64 {
+    return bufaddr(tlg_zone_factory_wb);
 }
 
 @pre(c < 1) @span(return, 32) fn tlg_zone_factory_const(c: u64) -> u64 {

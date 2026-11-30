@@ -313,20 +313,20 @@ fn tlg_receive_policy_guard_balance_of(a: u64) -> u64 {
     return 0;
 }
 
+var tlg_receive_policy_guard_wb: [u8; 1184];
 var tlg_receive_policy_guard_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1184) fn tlg_receive_policy_guard_ws() -> u64 {
+@once @span(return, 1184) fn tlg_receive_policy_guard_ws() -> u64 {
     if tlg_receive_policy_guard_w == 0 {
-        tlg_receive_policy_guard_w = arena_alloc(1184);
-        lr_zero(tlg_receive_policy_guard_w);
-        lr_set(tlg_receive_policy_guard_w + 544, 1, 0, 0, 0);
-        lr_set(tlg_receive_policy_guard_w + 576, 0, 0, 2970353664, 0);
-        lr_set(tlg_receive_policy_guard_w + 608, 18446744073709551615, 0, 0, 0);
-        lr_set(tlg_receive_policy_guard_w + 640, 1, 0, 0, 0);
-        lr_set(tlg_receive_policy_guard_w + 672, 2, 0, 0, 0);
-        lr_set(tlg_receive_policy_guard_w + 704, 1, 0, 0, 0);
+        tlg_receive_policy_guard_w = 1;
+        lr_set(bufaddr(tlg_receive_policy_guard_wb) + 544, 1, 0, 0, 0);
+        lr_set(bufaddr(tlg_receive_policy_guard_wb) + 576, 0, 0, 2970353664, 0);
+        lr_set(bufaddr(tlg_receive_policy_guard_wb) + 608, 18446744073709551615, 0, 0, 0);
+        lr_set(bufaddr(tlg_receive_policy_guard_wb) + 640, 1, 0, 0, 0);
+        lr_set(bufaddr(tlg_receive_policy_guard_wb) + 672, 2, 0, 0, 0);
+        lr_set(bufaddr(tlg_receive_policy_guard_wb) + 704, 1, 0, 0, 0);
     }
-    return tlg_receive_policy_guard_w;
+    return bufaddr(tlg_receive_policy_guard_wb);
 }
 
 @pre(c < 6) @span(return, 32) fn tlg_receive_policy_guard_const(c: u64) -> u64 {

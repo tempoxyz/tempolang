@@ -208,19 +208,19 @@ fn tlg_nonce_get_nonce(a: u64) -> u64 {
     return 0;
 }
 
+var tlg_nonce_wb: [u8; 1184];
 var tlg_nonce_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1184) fn tlg_nonce_ws() -> u64 {
+@once @span(return, 1184) fn tlg_nonce_ws() -> u64 {
     if tlg_nonce_w == 0 {
-        tlg_nonce_w = arena_alloc(1184);
-        lr_zero(tlg_nonce_w);
-        lr_set(tlg_nonce_w + 544, 18446744073709551615, 0, 0, 0);
-        lr_set(tlg_nonce_w + 576, 300, 0, 0, 0);
-        lr_set(tlg_nonce_w + 608, 3000000, 0, 0, 0);
-        lr_set(tlg_nonce_w + 640, 30, 0, 0, 0);
-        lr_set(tlg_nonce_w + 672, 300000, 0, 0, 0);
+        tlg_nonce_w = 1;
+        lr_set(bufaddr(tlg_nonce_wb) + 544, 18446744073709551615, 0, 0, 0);
+        lr_set(bufaddr(tlg_nonce_wb) + 576, 300, 0, 0, 0);
+        lr_set(bufaddr(tlg_nonce_wb) + 608, 3000000, 0, 0, 0);
+        lr_set(bufaddr(tlg_nonce_wb) + 640, 30, 0, 0, 0);
+        lr_set(bufaddr(tlg_nonce_wb) + 672, 300000, 0, 0, 0);
     }
-    return tlg_nonce_w;
+    return bufaddr(tlg_nonce_wb);
 }
 
 @pre(c < 5) @span(return, 32) fn tlg_nonce_const(c: u64) -> u64 {

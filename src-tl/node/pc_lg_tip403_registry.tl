@@ -3061,30 +3061,30 @@ fn tlg_tip403_registry_compound_policy_data(a: u64) -> u64 {
     return 0;
 }
 
+var tlg_tip403_registry_wb: [u8; 1216];
 var tlg_tip403_registry_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1216) fn tlg_tip403_registry_ws() -> u64 {
+@once @span(return, 1216) fn tlg_tip403_registry_ws() -> u64 {
     if tlg_tip403_registry_w == 0 {
-        tlg_tip403_registry_w = arena_alloc(1216);
-        lr_zero(tlg_tip403_registry_w);
-        lr_set(tlg_tip403_registry_w + 544, 0, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 576, 2, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 608, 18446744073709551615, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 640, 0, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 672, 1, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 704, 2, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 736, 0, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 768, 1, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 800, 0, 0, 2970353664, 0);
-        lr_set(tlg_tip403_registry_w + 832, 1, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 864, 2, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 896, 3, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 928, 4, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 960, 0, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 992, 1, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 1024, 2, 0, 0, 0);
+        tlg_tip403_registry_w = 1;
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 544, 0, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 576, 2, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 608, 18446744073709551615, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 640, 0, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 672, 1, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 704, 2, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 736, 0, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 768, 1, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 800, 0, 0, 2970353664, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 832, 1, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 864, 2, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 896, 3, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 928, 4, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 960, 0, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 992, 1, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 1024, 2, 0, 0, 0);
     }
-    return tlg_tip403_registry_w;
+    return bufaddr(tlg_tip403_registry_wb);
 }
 
 @pre(c < 16) @span(return, 32) fn tlg_tip403_registry_const(c: u64) -> u64 {
