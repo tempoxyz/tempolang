@@ -54,8 +54,10 @@
 // Each other log is rlp([address, [3 topics], data]), 157 bytes (0xf8 0x9b ..).
 // The bloom has each log's address's and topics' three bits (import.tl
 // imp_bloom_add: 11-bit indices from the first six bytes of keccak256 of
-// the 20 or 32 bytes). The fee token's and the fee manager's bits and the
-// Transfer topic's are worked out once (xsl_init); an address's bits as a
+// the 20 or 32 bytes). The fee manager's bits and the topics' are worked
+// out once (xsl_init), the fee token columns' when they change (xsl_cols:
+// a receipt's fee token is its record's fee column's, so the call's token
+// pays when none is named); an address's bits as a
 // log address and as a topic word are kept in xsl_bc, so a block hashes
 // only the addresses it has not seen, 8 at a time (xsl_bpre).
 //
@@ -78,9 +80,10 @@
 // assumed at 350 (xsl_k32's @cost), keccak256_many's batches are outside
 // every budget. The gap between bound and target is the work left.
 //
-// Use: xsl_init(fee token) once; per block, for each transaction k < n,
+// Use: xsl_init() once; xsl_cols(fee token columns) before the first block
+// and when they change; per block, for each transaction k < n,
 // xsl_put or xsl_put_xr (the hot shape: its raw bytes, its record (XR),
-// status, gas used, fee)
+// status, gas used, fee; its fee token its record's fee column's)
 // or xsl_put_gen (any other: its raw bytes and its receipt's bytes, gas used
 // and bloom), then xsl_block(n, out). xsl_val and xsl_root are the ordered
 // trie alone over (address, length) values; xsl_mpt_root is xsl_root over
@@ -109,6 +112,14 @@ const XSL_NLEV = 40;              // levels, at most (each at most two per key n
 
 const XSL_LOG = 157;              // one hot log: 0xf8 0x9b, then 155 bytes
 const XSL_MLOG = 190;             // a TransferWithMemo log: 0xf8 0xbc, then 188 bytes
+
+// A hot receipt's shape: which of its logs it has (xsl_hhead, xsl_hbase,
+// xsl_htail).
+const XSL_H_OK = 1;               // the call succeeded: the token's Transfer
+const XSL_H_MEMO = 2;             // and its TransferWithMemo (a transferWithMemo; only with XSL_H_OK)
+const XSL_H_FEE = 4;              // the fee's Transfer by the fee token (a nonzero fee)
+const XSL_NCOL = 16;              // fee token columns (xsl_cols), at most
+const XSL_CTB = 512;              // XSL_NCOL * 32
 
 // The record's hot kind and calldata offset are in its flags (xr_flags,
 // xe/xe_rec.tl XR_K_SHIFT, XR_K_TRANSFER, XR_K_MEMO, XR_CD_SHIFT).
@@ -164,10 +175,12 @@ var xsl_bl: [u8; 256];            // the block's bloom
 
 // ---- bloom constants and the address cache ----
 var xsl_topic: [u8; 32];          // Transfer(address,address,uint256)
-var xsl_ftok: [u8; 32];           // the fee token (20 bytes)
+var xsl_ctok: [u8; XSL_CTB];      // the fee token columns (xsl_cols): column c's address at 32 c
+var xsl_colm: [u64; XSL_NCOL];    // column c's bits (as a log address)
+var xsl_ncol: u64;
+var xsl_mf: [u64; XSL_MAXN];      // hot receipt k's fee token's bits (its record's fee column's)
 var xsl_fm: [u8; 32];             // the fee manager 0xfeec.. (20 bytes)
 var xsl_m_t: u64;                 // the Transfer topic's bits
-var xsl_m_ft: u64;                // the fee token's (as a log address)
 var xsl_m_fm: u64;                // the fee manager's (as a topic word)
 var xsl_mtopic: [u8; 32];         // TransferWithMemo(address,address,uint256,bytes32)
 var xsl_m_mt: u64;                // its bits
@@ -582,23 +595,26 @@ fn xsl_shape(n: u64) -> u64 {
     return 1 + xsl_blen(v);
 }
 
-// Hot receipt k's length: 0x76, 0xf9 and two length bytes, then the
-// payload: status, cumulative gas, the bloom (0xb9 0x01 0x00 and 256
-// bytes), the log list.
-@halts("unreviewed") fn xsl_rlen(k: u64) -> u64 {
-    if k >= XSL_MAXN {
-        return xsl_halt();
-    }
+// The log list's payload for shape sh: its logs' bytes.
+@total fn xsl_hlp(sh: u64) -> u64 {
     let lp = 0;
-    if (xsl_rs[k] & 255) == 1 {
+    if (sh & XSL_H_OK) != 0 {
         lp = XSL_LOG;
-        if xsl_mo[k] != 0 {
+        if (sh & XSL_H_MEMO) != 0 {
             lp = lp + XSL_MLOG;
         }
     }
-    if xsl_rf[k] != 0 {
+    if (sh & XSL_H_FEE) != 0 {
         lp = lp + XSL_LOG;
     }
+    return lp;
+}
+
+// A hot receipt's tail length for shape sh (xsl_htail): the bloom (0xb9
+// 0x01 0x00 and 256 bytes), the log list's header (0xc0 alone, else 0xf8
+// and one length byte or 0xf9 and two) and its logs.
+@total fn xsl_tlen(sh: u64) -> u64 {
+    let lp = xsl_hlp(sh);
     let lh = 1;
     if lp > 0 {
         lh = 2;
@@ -606,7 +622,41 @@ fn xsl_shape(n: u64) -> u64 {
             lh = 3;
         }
     }
-    return 4 + 1 + xsl_ulen(xsl_cum[k]) + 259 + lh + lp;
+    return 259 + lh + lp;
+}
+
+// A hot receipt's length for shape sh and cumulative gas cum: its head
+// (xsl_hhead: 0x76, 0xf9 and two length bytes, the status, the cumulative
+// gas), then its tail (xsl_tlen).
+@total fn xsl_hlen(sh: u64, cum: u64) -> u64 {
+    return 5 + xsl_ulen(cum) + xsl_tlen(sh);
+}
+
+// Hot receipt k's shape: from xsl_put's status, memo and fee.
+// k past XSL_MAXN: 0 (its callers check k first).
+@total fn xsl_hsh(k: u64) -> u64 {
+    if k >= XSL_MAXN {
+        return 0;
+    }
+    let sh = 0;
+    if (xsl_rs[k] & 255) == 1 {
+        sh = XSL_H_OK;
+        if xsl_mo[k] != 0 {
+            sh = sh | XSL_H_MEMO;
+        }
+    }
+    if xsl_rf[k] != 0 {
+        sh = sh | XSL_H_FEE;
+    }
+    return sh;
+}
+
+// Hot receipt k's length.
+@halts("k past XSL_MAXN: an index no put took, as xsl_vlen") fn xsl_rlen(k: u64) -> u64 {
+    if k >= XSL_MAXN {
+        return xsl_halt();
+    }
+    return xsl_hlen(xsl_hsh(k), xsl_cum[k]);
 }
 
 // Value i's length in trie t (at most XSL_VMAX: the puts refuse longer).
@@ -719,6 +769,198 @@ fn xsl_vhlen(t: u64, i: u64, vl: u64) -> u64 {
     return 0;
 }
 
+// ---- the hot receipt encoder ----
+//
+// One encoder for every hot receipt Tempo's xe builds (xsl_block's here,
+// xe/xe_x3.tl x3_tail's on the leader, xe/xe_x4.tl x4_zhot's on the
+// sealer): xsl_hhead writes the head, xsl_hbase the bloom bits a shape,
+// token and fee token fix (a caller may keep and copy them), xsl_htail the
+// rest: the bloom's header and the sender's, recipient's and memo's bits,
+// then the log list. A caller that puts the receipt into a trie through
+// node/import.tl imp_receipt_tail writes no head (that function encodes it).
+
+// Hot receipt head at d (len bytes in all: xsl_hlen(sh, cum)): 0x76, 0xf9
+// and the payload's length (len - 4, two bytes), the status (1 with
+// XSL_H_OK, else 0) and the cumulative gas cum: its length, 5 +
+// xsl_ulen(cum), or 0 (nothing written) for a len outside 266..65535. Its
+// stores reach 14 bytes into d: write the tail (xsl_hbase, xsl_htail)
+// after it.
+@span(d, len) fn xsl_hhead(d: u64, len: Len, sh: u64, cum: u64) -> u64 {
+    if len < 266 || len > 65535 {
+        return 0;
+    }
+    let pay = len - 4;
+    let st = 0x80;
+    if (sh & XSL_H_OK) != 0 {
+        st = 1;
+    }
+    let h = mpt_sl(d, len, 0, 14);
+    store64(h, 0x76 | (0xf9 << 8) | (((pay >> 8) & 255) << 16) | ((pay & 255) << 24) | (st << 32));
+    if cum == 0 {
+        store8(h + 5, 0x80);
+        return 6;
+    }
+    if cum < 128 {
+        store8(h + 5, cum);
+        return 6;
+    }
+    let n = xsl_blen(cum);
+    store8(h + 5, 0x80 + n);
+    store64(h + 6, xsl_bswap(cum) >> (8 * (8 - n)));
+    return 6 + n;
+}
+
+// The bloom bits of shape sh that xsl_htail does not add, into the 256
+// bytes at bl (cleared first): with XSL_H_OK the token's mt (as a log
+// address) and the Transfer topic's, with XSL_H_MEMO the TransferWithMemo
+// topic's, with XSL_H_FEE the fee token's mf (as a log address), the
+// Transfer topic's and the fee manager's (as a topic word). The same for
+// every receipt of one shape, token and fee token.
+@span(bl, 256) fn xsl_hbase(bl: u64, sh: u64, mt: u64, mf: u64) -> u64 {
+    xsl_bzero(bl);
+    if (sh & XSL_H_OK) != 0 {
+        xsl_bits(bl, mt);
+        xsl_bits(bl, xsl_m_t);
+        if (sh & XSL_H_MEMO) != 0 {
+            xsl_bits(bl, xsl_m_mt);
+        }
+    }
+    if (sh & XSL_H_FEE) != 0 {
+        xsl_bits(bl, mf);
+        xsl_bits(bl, xsl_m_t);
+        xsl_bits(bl, xsl_m_fm);
+    }
+    return 0;
+}
+
+// A hot receipt's tail at q (ql bytes: xsl_tlen(sh)), the 256 bytes at q +
+// 3 already holding xsl_hbase's bits for sh (or a copy of them): the
+// bloom's header (0xb9 0x01 0x00), the bits of the sender (sb) and the
+// recipient (rb) as topic words and with XSL_H_MEMO of the memo (mm), then
+// the log list: with XSL_H_OK Transfer(sender, recipient, amount) by the
+// token ta, with XSL_H_MEMO TransferWithMemo(sender, recipient, amount,
+// memo) by ta, with XSL_H_FEE Transfer(sender, fee manager, fee) by the
+// fee token fa; the sender, recipient and amount from the record r (XR).
+// memo is read only with XSL_H_MEMO, fa only with XSL_H_FEE. With warm 1
+// q holds a tail of the same shape this function wrote (a caller that
+// encodes into one buffer a shape): only what changes from one receipt
+// to the next is written (the bloom bits, the logs' addresses, memo and
+// amounts), not the headers, topics and fee manager. ql, or 0 (refused,
+// nothing written) for a shape with XSL_H_MEMO but not XSL_H_OK or a ql
+// other than xsl_tlen(sh).
+// Budget: the static bound today; target 200 (est.): the bloom's three
+// address bit sets, two or three logs as word stores.
+@span(q, ql, r, XR_SZ, ta, 20, memo, 32, fa, 20) fn xsl_htail(q: u64, ql: u64, sh: u64, warm: u64, sb: u64, rb: u64, mm: u64, r: u64, ta: u64, memo: u64, fa: u64, fee: u64) -> u64 {
+    if sh > 7 || (sh & 3) == XSL_H_MEMO || ql != xsl_tlen(sh) {
+        return 0;
+    }
+    let bh = mpt_sl(q, ql, 0, 259);
+    let bl = mpt_sl(bh, 259, 3, 256);
+    if (sh & XSL_H_OK) != 0 {
+        xsl_bits(bl, sb);
+        xsl_bits(bl, rb);
+        if (sh & XSL_H_MEMO) != 0 {
+            xsl_bits(bl, mm);
+        }
+    } else if (sh & XSL_H_FEE) != 0 {
+        xsl_bits(bl, sb);
+    }
+    let lp = xsl_hlp(sh);
+    let o = 259;
+    if warm == 1 {
+        return xsl_hwarm(q, ql, sh, lp, r, ta, memo, fa, fee);
+    }
+    store8(bh, 0xb9);
+    store8(bh + 1, 1);
+    store8(bh + 2, 0);
+    if lp == 0 {
+        store8(mpt_sl(q, ql, o, 1), 0xc0);
+        return ql;
+    }
+    // 157 to 504 bytes of logs follow: 0xf8 and one length byte, or 0xf9
+    // and two
+    let lh = mpt_sl(q, ql, o, 3);
+    if lp < 256 {
+        store8(lh, 0xf8);
+        store8(lh + 1, lp);
+        o = o + 2;
+    } else {
+        store8(lh, 0xf9);
+        store8(lh + 1, (lp >> 8) & 255);
+        store8(lh + 2, lp & 255);
+        o = o + 3;
+    }
+    if (sh & XSL_H_OK) != 0 {
+        let hi = load64(r + XR_AMT + 8);
+        let lo = load64(r + XR_AMT);
+        xsl_log(mpt_sl(q, ql, o, XSL_LOG), ta, r + XR_SENDER, r + XR_TO, hi, lo);
+        o = o + XSL_LOG;
+        if (sh & XSL_H_MEMO) != 0 {
+            xsl_mlog(mpt_sl(q, ql, o, XSL_MLOG), ta, r + XR_SENDER, r + XR_TO, memo, hi, lo);
+            o = o + XSL_MLOG;
+        }
+    }
+    if (sh & XSL_H_FEE) != 0 {
+        xsl_log(mpt_sl(q, ql, o, XSL_LOG), fa, r + XR_SENDER, bufaddr(xsl_fm), 0, fee);
+        o = o + XSL_LOG;
+    }
+    if o != ql {
+        return 0;                 // never: ql is xsl_tlen(sh)
+    }
+    return ql;
+}
+
+// A log's fields at d (xsl_log's layout): its address a (@3) and its
+// topic words' addresses t1 (@71) and t2 (@104).
+@total @span(d, XSL_LOG, a, 20, t1, 20, t2, 20) fn xsl_lfld(d: u64, a: u64, t1: u64, t2: u64) -> u64 {
+    xsl_cp20(d + 3, a);
+    xsl_cp20(d + 71, t1);
+    xsl_cp20(d + 104, t2);
+    return 0;
+}
+
+// xsl_htail's warm path: q holds a tail of shape sh (lp bytes of logs)
+// that xsl_htail wrote; the logs' addresses, memo and amounts written.
+@span(q, ql, r, XR_SZ, ta, 20, memo, 32, fa, 20) fn xsl_hwarm(q: u64, ql: u64, sh: u64, lp: u64, r: u64, ta: u64, memo: u64, fa: u64, fee: u64) -> u64 {
+    let o = 259;
+    if lp == 0 {
+        return ql;
+    }
+    o = o + 2;
+    if lp > 255 {
+        o = o + 1;
+    }
+    if (sh & XSL_H_OK) != 0 {
+        let hi = load64(r + XR_AMT + 8);
+        let lo = load64(r + XR_AMT);
+        let d = mpt_sl(q, ql, o, XSL_LOG);
+        xsl_lfld(d, ta, r + XR_SENDER, r + XR_TO);
+        xsl_amt(d + 124, hi, lo);
+        o = o + XSL_LOG;
+        if (sh & XSL_H_MEMO) != 0 {
+            let m = mpt_sl(q, ql, o, XSL_MLOG);
+            xsl_lfld(mpt_sl(m, XSL_MLOG, 0, XSL_LOG), ta, r + XR_SENDER, r + XR_TO);
+            store64(m + 125, load64(memo));
+            store64(m + 133, load64(memo + 8));
+            store64(m + 141, load64(memo + 16));
+            store64(m + 149, load64(memo + 24));
+            xsl_amt(m + 157, hi, lo);
+            o = o + XSL_MLOG;
+        }
+    }
+    if (sh & XSL_H_FEE) != 0 {
+        let f = mpt_sl(q, ql, o, XSL_LOG);
+        xsl_cp20(f + 3, fa);
+        xsl_cp20(f + 71, r + XR_SENDER);
+        xsl_amt(f + 124, 0, fee);
+        o = o + XSL_LOG;
+    }
+    if o != ql {
+        return 0;                 // never: ql is xsl_tlen(sh)
+    }
+    return ql;
+}
+
 // Hot receipt k (rl bytes: xsl_rlen) at b[off..off + rl) of the cap-byte
 // span b, its bloom from xsl_prep's bits: rl.
 // Budget: the static bound today; target 250 (est.): one hot receipt: its
@@ -727,91 +969,26 @@ fn xsl_vhlen(t: u64, i: u64, vl: u64) -> u64 {
     if k >= XSL_MAXN || off > cap || rl > cap - off || rl < 266 || rl > 65535 {
         return xsl_halt();
     }
-    let ok = (xsl_rs[k] & 255) == 1;
-    let fee = xsl_rf[k];
-    let cum = xsl_cum[k];
+    let sh = xsl_hsh(k);
     let r = xsl_rec(k);
-    // 0x76, 0xf9 and the payload's length, the status, the cumulative gas
-    let pay = rl - 4;
-    let st = 0x80;
-    if ok {
-        st = 1;
+    let d = mpt_sl(b, cap, off, rl);
+    let hl = xsl_hhead(d, rl, sh, xsl_cum[k]);
+    let tl = rl - hl;
+    let q = mpt_sl(d, rl, hl, tl);
+    xsl_hbase(mpt_sl(q, tl, 3, 256), sh, xsl_mt[k], xsl_mf[k]);
+    let fc = xr_fee_col(r);
+    if fc >= XSL_NCOL {
+        fc = 0;                   // no fee log (xsl_prep refuses a fee in another column)
     }
-    let h = mpt_sl(b, cap, off, 14);
-    store64(h, 0x76 | (0xf9 << 8) | (((pay >> 8) & 255) << 16) | ((pay & 255) << 24) | (st << 32));
-    let cl = 1;
-    if cum == 0 {
-        store8(h + 5, 0x80);
-    } else if cum < 128 {
-        store8(h + 5, cum);
+    let fa = mpt_sl(bufaddr(xsl_ctok), XSL_CTB, 32 * fc, 20);
+    let e = 0;
+    if (sh & XSL_H_MEMO) != 0 {
+        let n = xsl_tl[k];
+        e = xsl_htail(q, tl, sh, 0, xsl_ms[k], xsl_mr[k], xsl_mm[k], r, r + XR_TOKEN, mpt_sl(xsl_tsrc(k, n), n, xsl_mo[k], 32), fa, xsl_rf[k]);
     } else {
-        let n = xsl_blen(cum);
-        if n == 0 || n > 8 {
-            return xsl_halt();
-        }
-        store8(h + 5, 0x80 + n);
-        store64(h + 6, xsl_bswap(cum) >> (8 * (8 - n)));
-        cl = 1 + n;
+        e = xsl_htail(q, tl, sh, 0, xsl_ms[k], xsl_mr[k], 0, r, r + XR_TOKEN, bufaddr(xsl_pad), fa, xsl_rf[k]);
     }
-    let o = off + 5 + cl;
-    // the bloom
-    let bh = mpt_sl(b, cap, o, 259);
-    store8(bh, 0xb9);
-    store8(bh + 1, 1);
-    store8(bh + 2, 0);
-    let bl = mpt_sl(bh, 259, 3, 256);
-    xsl_bzero(bl);
-    let lp = 0;
-    let mo = xsl_mo[k];
-    if ok {
-        lp = XSL_LOG;
-        xsl_bits4(bl, xsl_mt[k], xsl_m_t, xsl_ms[k], xsl_mr[k]);
-        if mo != 0 {
-            lp = lp + XSL_MLOG;
-            xsl_bits(bl, xsl_m_mt);
-            xsl_bits(bl, xsl_mm[k]);
-        }
-    }
-    if fee != 0 {
-        lp = lp + XSL_LOG;
-        xsl_bits4(bl, xsl_m_ft, xsl_m_t, xsl_ms[k], xsl_m_fm);
-    }
-    o = o + 259;
-    // the logs: the token's Transfer (and TransferWithMemo), then the fee's
-    if lp == 0 {
-        store8(mpt_sl(b, cap, o, 1), 0xc0);
-        o = o + 1;
-    } else {
-        // 157 to 504 bytes of logs follow: 0xf8 and one length byte, or
-        // 0xf9 and two
-        let lh = mpt_sl(b, cap, o, 3);
-        if lp < 256 {
-            store8(lh, 0xf8);
-            store8(lh + 1, lp);
-            o = o + 2;
-        } else {
-            store8(lh, 0xf9);
-            store8(lh + 1, (lp >> 8) & 255);
-            store8(lh + 2, lp & 255);
-            o = o + 3;
-        }
-    }
-    if ok {
-        let hi = load64(r + XR_AMT + 8);
-        let lo = load64(r + XR_AMT);
-        xsl_log(mpt_sl(b, cap, o, XSL_LOG), r + XR_TOKEN, r + XR_SENDER, r + XR_TO, hi, lo);
-        o = o + XSL_LOG;
-        if mo != 0 {
-            let tl = xsl_tl[k];
-            xsl_mlog(mpt_sl(b, cap, o, XSL_MLOG), r + XR_TOKEN, r + XR_SENDER, r + XR_TO, mpt_sl(xsl_tsrc(k, tl), tl, mo, 32), hi, lo);
-            o = o + XSL_MLOG;
-        }
-    }
-    if fee != 0 {
-        xsl_log(mpt_sl(b, cap, o, XSL_LOG), bufaddr(xsl_ftok), r + XR_SENDER, bufaddr(xsl_fm), 0, fee);
-        o = o + XSL_LOG;
-    }
-    if o != off + rl {
+    if e != tl {
         return xsl_halt();
     }
     return rl;
@@ -1634,7 +1811,13 @@ fn xsl_prep(n: u64) -> u64 {
                 }
             }
             if xsl_rf[k] != 0 {
-                xsl_bits4(bl, xsl_m_ft, xsl_m_t, xsl_ms[k], xsl_m_fm);
+                // its fee token: its record's fee column (xsl_cols)
+                let fc = xr_fee_col(xsl_rec(k));
+                if fc >= xsl_ncol || fc >= XSL_NCOL {
+                    return XSL_E_PUT;
+                }
+                xsl_mf[k] = xsl_colm[fc];
+                xsl_bits4(bl, xsl_mf[k], xsl_m_t, xsl_ms[k], xsl_m_fm);
             }
         }
         k = k + 1;
@@ -1642,10 +1825,9 @@ fn xsl_prep(n: u64) -> u64 {
     return 0;
 }
 
-// Once, before any block: the fee token (20 bytes at ftok) and the
-// constants (the Transfer topic, the fee manager, their bits, the empty
-// root).
-@span(ftok, 20) fn xsl_init(ftok: u64) -> u64 {
+// Once, before any block: the constants (the Transfer and TransferWithMemo
+// topics, the fee manager, their bits, the empty root).
+fn xsl_init() -> u64 {
     let tp = bufaddr(xsl_topic);
     store64(tp, xsl_bswap(0xddf252ad1be2c89b));
     store64(tp + 8, xsl_bswap(0x69c2b068fc378daa));
@@ -1655,9 +1837,6 @@ fn xsl_prep(n: u64) -> u64 {
     xsl_bzero32(fm);
     store8(fm, 0xfe);
     store8(fm + 1, 0xec);
-    let ft = bufaddr(xsl_ftok);
-    xsl_bzero32(ft);
-    xsl_cp20(ft, ftok);
     xsl_m_t = xsl_bits1(tp, 32);
     let mt = bufaddr(xsl_mtopic);
     store64(mt, xsl_bswap(0x57bc7354aa85aed3));
@@ -1665,13 +1844,38 @@ fn xsl_prep(n: u64) -> u64 {
     store64(mt + 16, xsl_bswap(0x29466af35f0772c8));
     store64(mt + 24, xsl_bswap(0xf8ee1145927de7f0));
     xsl_m_mt = xsl_bits1(mt, 32);
-    xsl_m_ft = xsl_bits1(ft, 20);
     let w = bufaddr(xsl_pad);
     xsl_word(w, fm);
     xsl_m_fm = xsl_bits1(w, 32);
     xsl_e80[0] = 0x80;
     keccak256(bufaddr(xsl_e80), 1, bufaddr(xsl_eroot));
     xsl_ready = 1;
+    return 0;
+}
+
+// The fee tokens of the next blocks (kept until the next call): len / 32
+// token columns (at most XSL_NCOL), column c's address the first 20 bytes
+// of the 32 at p + 32 c, as xe/xe_x4.tl's X4_C_TOK lays them. A hot
+// receipt's fee token is its record's fee column's (xr_fee_col); a fee in
+// a column past them is refused (xsl_block: XSL_E_PUT). 0, else XSL_E_PUT
+// (nothing changed).
+@span(p, len) fn xsl_cols(p: u64, len: Len) -> u64 {
+    if len > XSL_CTB || (len & 31) != 0 {
+        return XSL_E_PUT;
+    }
+    let nc = len >> 5;
+    let c = 0;
+    while c < nc && c < XSL_NCOL fuel XSL_NCOL {
+        let d = mpt_sl(bufaddr(xsl_ctok), XSL_CTB, 32 * c, 32);
+        let a = mpt_sl(p, len, 32 * c, 32);
+        if xsl_colm[c] == 0 || load64(d) != load64(a) || load64(d + 8) != load64(a + 8) || load64(d + 12) != load64(a + 12) {
+            xsl_bzero32(d);
+            xsl_cp20(d, a);
+            xsl_colm[c] = xsl_bits1(mpt_sl(d, 32, 0, 20), 20);
+        }
+        c = c + 1;
+    }
+    xsl_ncol = nc;
     return 0;
 }
 
@@ -1921,7 +2125,8 @@ fn xsl_mkey(e: u64, k: u64) -> u64 {
 }
 
 // Hot receipt k of the last xsl_block at b[off..] of the cap-byte span b:
-// its length.
-@insns(2560) @span(b, cap) fn xsl_receipt(k: u64, b: u64, cap: u64, off: Off) -> u64 {
+// its length. Only src-tl/tests/xe_seal reads receipts back (no node path
+// calls it); its budget is xsl_rput's encoder plus xsl_rlen.
+@insns(2618) @span(b, cap) fn xsl_receipt(k: u64, b: u64, cap: u64, off: Off) -> u64 {
     return xsl_rput(k, b, cap, off, xsl_rlen(k));
 }
