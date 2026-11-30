@@ -2292,8 +2292,8 @@ fn tlg_stablecoin_dex_node_do_create_pair(x0: u64) -> PcStatus {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = PcStatus.Ok;
         let e = tlg_stablecoin_dex_node_balance_of(a);
@@ -2315,7 +2315,7 @@ fn tlg_stablecoin_dex_node_do_create_pair(x0: u64) -> PcStatus {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 0, 32);
+        w_from_be(a, np_arg(inp, n, 0), 0, 32);
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = PcStatus.Ok;
         let e = tlg_stablecoin_dex_node_books(a);
@@ -2340,7 +2340,7 @@ fn tlg_stablecoin_dex_node_do_create_pair(x0: u64) -> PcStatus {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 30, 2);
+        w_from_be(a, np_arg(inp, n, 0), 30, 2);
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = PcStatus.Ok;
         let e = tlg_stablecoin_dex_node_tick_to_price(a);
@@ -2360,7 +2360,7 @@ fn tlg_stablecoin_dex_node_do_create_pair(x0: u64) -> PcStatus {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 28, 4);
+        w_from_be(a, np_arg(inp, n, 0), 28, 4);
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = PcStatus.Ok;
         let e = tlg_stablecoin_dex_node_price_to_tick(a);
@@ -2395,7 +2395,7 @@ fn tlg_stablecoin_dex_node_do_create_pair(x0: u64) -> PcStatus {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = PcStatus.Ok;
         let e = tlg_stablecoin_dex_node_storage_credits_of(a);
@@ -2420,7 +2420,7 @@ fn tlg_stablecoin_dex_node_do_create_pair(x0: u64) -> PcStatus {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 0, 32);
+        w_from_be(a, np_arg(inp, n, 0), 0, 32);
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = PcStatus.Ok;
         let e = tlg_stablecoin_dex_node_book_index_for_key(a);
@@ -2446,7 +2446,7 @@ fn tlg_stablecoin_dex_node_do_create_pair(x0: u64) -> PcStatus {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 28, 4);
+        w_from_be(a, np_arg(inp, n, 0), 28, 4);
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = PcStatus.Ok;
         let e = tlg_stablecoin_dex_node_book_key_for_index(a);
@@ -2468,8 +2468,8 @@ fn tlg_stablecoin_dex_node_do_create_pair(x0: u64) -> PcStatus {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
         r = np_dex_pk_key(a);
         if r != PcStatus.Ok {
             return r;
@@ -2500,7 +2500,7 @@ fn tlg_stablecoin_dex_node_do_create_pair(x0: u64) -> PcStatus {
         if r != PcStatus.Ok {
             return r;
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         r = np_dex_cp_key(a);
         if r != PcStatus.Ok {
             return r;
@@ -2538,7 +2538,7 @@ fn tlg_stablecoin_dex_node_do_create_pair(x0: u64) -> PcStatus {
         if r != PcStatus.Ok {
             return r;
         }
-        w_from_be(a, np_arg(inp, 0), 28, 4);
+        w_from_be(a, np_arg(inp, n, 0), 28, 4);
         r = np_dex_sbi_key(a);
         if r != PcStatus.Ok {
             return r;
@@ -2564,7 +2564,7 @@ fn tlg_stablecoin_dex_node_do_create_pair(x0: u64) -> PcStatus {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 16, 16);
+        w_from_be(a, np_arg(inp, n, 0), 16, 16);
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = PcStatus.Ok;
         let e = tlg_stablecoin_dex_node_get_order(a);
@@ -2603,8 +2603,8 @@ fn tlg_stablecoin_dex_node_do_create_pair(x0: u64) -> PcStatus {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 1), 16, 16);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 1), 16, 16);
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = PcStatus.Ok;
         let e = tlg_stablecoin_dex_node_withdraw(a);
@@ -2629,9 +2629,9 @@ fn tlg_stablecoin_dex_node_do_create_pair(x0: u64) -> PcStatus {
         if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 30, 2);
-        w_from_be(a + 64, np_arg(inp, 2), 31, 1);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 30, 2);
+        w_from_be(a + 64, np_arg(inp, n, 2), 31, 1);
         r = np_dex_lvl_key(a);
         if r != PcStatus.Ok {
             return r;
