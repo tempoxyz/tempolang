@@ -87,7 +87,7 @@ set -eu
 impl=$1; ds=$2
 bin=$(impl_bin "$impl"); src=$(impl_datadir "$impl" "$ds")
 case ${CPUS:-} in *-*) [ -n "${TXGEN_CPUS:-}" ] || TXGEN_CPUS=$(( ${CPUS#*-} + 1 ))-$(( ${CPUS#*-} * 2 + 1 - ${CPUS%-*} )) ;; esac
-export TXGEN_CPUS=${TXGEN_CPUS:-} TXGEN_WORKERS=${TXGEN_WORKERS:-8}
+export TXGEN_CPUS=${TXGEN_CPUS:-}
 # TXGEN_PIPES (default 1): txgen pipelines (generate | bench send) per phase,
 # run side by side. One pipeline offers at most ~40-55k tx/s on 8 cores
 # (generate's single driver thread and bench send's per-request cost, both
@@ -149,6 +149,9 @@ if [ -f "$SD/$ds/state_bloat.bin" ]; then
   bloat_mib=$(( (HOLDERS * TOKENS * 64 + TOKENS * 104) / 1048576 ))
 fi
 mkdir -p "$SD/logs"; log=$SD/logs/load-$impl-$ds-$(date +%s).log; out=$log.d; mkdir -p "$out"
+# LOAD_LOGFILE=<file>: this run's node log path written there (its outputs are
+# in <log>.d), for a caller that runs several loads (scripts/engine/xe_box.sh)
+[ -z "${LOAD_LOGFILE:-}" ] || echo "$log" > "$LOAD_LOGFILE"
 url=http://127.0.0.1:$PORT
 TXGEN_SSH=${TXGEN_SSH:-}
 if [ -n "$TXGEN_SSH" ]; then
@@ -171,20 +174,27 @@ rm -rf "$dd"; cp -a "$src" "$dd"
 # preset (tip20: tip20_weight=1.0, the rest 0) generates the same stream
 # either way; a mixed preset runs with count weights mixw.py derived from its
 # gas shares instead (LOAD_MIX, header; the spec rewrite after render-spec).
-# Its generate gets --signing-workers TXGEN_WORKERS (default 8; txgen's own
-# default of 2 signs about 1,400 tx/s, under what either node includes), and
-# txgen runs on TXGEN_CPUS (default: the cores after CPUS's, off the node's).
+# Its generate gets --signing-workers TXGEN_WORKERS (default: the CPUs of its
+# pipeline's share of TXGEN_CPUS, or of the host's online CPUs over
+# TXGEN_PIPES when unpinned, at least 1; txgen's own default of 2 signs about
+# 1,400 tx/s, under what either node includes), and txgen runs on TXGEN_CPUS
+# (default: the cores after CPUS's, off the node's).
 # pipe_dir i: pipeline i's wrappers (pipeline 0's in $out itself)
 pipe_dir() { if [ "$1" = 0 ]; then echo "$out"; else echo "$out/p$1"; fi; }
 i=0
 while [ $i -lt "$TXGEN_PIPES" ]; do
   pd=$(pipe_dir $i); mkdir -p "$pd"
   pc=$(pipe_cpus $i) || sb_die "load: TXGEN_CPUS=$TXGEN_CPUS has fewer CPUs than TXGEN_PIPES=$TXGEN_PIPES"
+  # its signing workers: TXGEN_WORKERS, else one per CPU of its share
+  if [ -n "${TXGEN_WORKERS:-}" ]; then pw=$TXGEN_WORKERS
+  elif [ -n "$pc" ]; then pw=$(echo "$pc" | tr ',' '\n' | awk -F- 'NF { n += ($2 == "" ? 1 : $2 - $1 + 1) } END { print n + 0 }')
+  else pw=$(( $(nproc) / TXGEN_PIPES )); fi
+  [ "$pw" -ge 1 ] || pw=1
   # generate's --seed moved by i (each pipeline its own stream)
   cat > "$pd/txgen-tempo" << EOF
 #!/bin/sh
 g=0; sd=0; for a; do shift; [ \$sd = 0 ] || a=\$((a + $i)); sd=0; [ "\$a" != --seed ] || sd=1; [ "\$a" = --gas-weighted-mix ] || set -- "\$@" "\$a"; [ "\$a" != generate ] || g=1; done
-[ \$g = 0 ] || set -- "\$@" --signing-workers ${TXGEN_WORKERS:-8}
+[ \$g = 0 ] || set -- "\$@" --signing-workers $pw
 exec ${pc:+taskset -c $pc} "$TXGEN_TEMPO_BIN" "\$@"
 EOF
   if [ "$TXGEN_PIPES" = 1 ]; then
