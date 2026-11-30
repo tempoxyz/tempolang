@@ -32,7 +32,7 @@ var cd_hexb: [u8; 4096];
 var cd_snap: u64;
 
 // The n bytes at p (memory the node handed back: output, code, logs) in
-// hex, copied out 4096 at a time (exec/state.tl sx_bytes_copy).
+// hex, copied out 4096 at a time (exec/evm.tl ev_move).
 fn cd_hex_raw(p: u64, n: u64) -> u64 {
     let b = bufaddr(cd_hexb);
     let k = 0;
@@ -45,7 +45,7 @@ fn cd_hex_raw(p: u64, n: u64) -> u64 {
         if m > 4096 {
             m = 4096;
         }
-        sx_bytes_copy(b, wadd(p, o), m);
+        ev_move(b, wadd(p, o), m);
         put_hex(b, m);
         k = k + 1;
     }
