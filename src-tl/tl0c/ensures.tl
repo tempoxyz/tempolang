@@ -63,6 +63,18 @@
 //                     written it; a caller then keeps its word fact at
 //                     b + K0 + K across the call, even one that writes
 //                     other memory.
+//     g[x]            a term of C (not of P): element x of g, an array
+//                     global of integers (u8 or u64 elements, any unit), at
+//                     the return, x a parameter (its value on entry), a
+//                     number or a const; old(g[x]), old(g[x]) + K and
+//                     old(g[x]) - K are that element on entry. Proven from
+//                     cell facts (below): "g[x] == n" after "g[x] = n;",
+//                     "g[x] == old(g[x]) + 1" after "g[x] = g[x] + 1;" or
+//                     "let v = g[x]; .. g[x] = v + 1;", "g[x] == old(g[x])"
+//                     while nothing wrote it, "result == g[x]" after
+//                     "return g[x];" (or of a local read from it). A caller
+//                     of f whose clause names g[x], x bound to a local a
+//                     (or a constant), gets the fact for g[a] (es_cpost).
 //     @modifies(g, ...)  the function, and everything it calls, store no
 //                     global outside the list: a scalar global assigned,
 //                     an array or struct global stored through an index or
@@ -103,17 +115,35 @@
 // interval. (A callee that writes through a listed span clobbers every
 // fact: nothing yet proves the span it writes apart from the others.)
 //
+// Cell facts. In a program that uses g[x] terms, the walk keeps up to
+// ES_CC facts (es_c*, pseudo symbols as the word facts'): "g[I]", I a
+// local or parameter at its current version or a constant, is in
+// [lo, hi], equals a local at a version, and differs from its entry value
+// by an exact signed change. A clause's cells are tagged at entry
+// (unchanged); "g[I] = e;" sets the fact (e's interval, e when it is a bare
+// local, the change when e is "g[I] +/- K" or "y +/- K" with y the local
+// the element equals); "let v = g[I];" narrows v and makes the element
+// equal v. Gone: every other fact of g at a store to g (any other or
+// unknown index), all of g's at a call that may store g (no @modifies, a
+// list naming g, call2; builtins keep them), at a branch or loop doing
+// either (joined back, es_chavoc), and always for a g whose address some
+// mention other than a @modifies name takes (raw stores may reach it). A
+// read of g[I] gets the fact's interval.
+//
 // A term that is none of the above, old() of anything else, result in a
-// function without a return type, a global or u64at in a when-condition, a
-// u64at of anything but a @span parameter and a constant offset, or a
-// @modifies name that is neither a global nor a @span parameter is 134 at
-// the attribute. tlc check0 prints, for a program that uses them, "ensures
-// fns N returns M calls K", "ensures when N vacuous M assumed K"
-// (when-clauses, returns where one held vacuously, and the times a caller
-// assumed one), "ensures words N assumed K" (u64at terms, and the word
-// facts callers took from them), "modifies fns N reached M" and "modifies
-// spans N read-only M calls kept K" (listed and unlisted @span parameters,
-// and calls across which a caller kept live word facts).
+// function without a return type, a global, u64at or g[x] in a
+// when-condition, a u64at of anything but a @span parameter and a constant
+// offset, a g[x] of anything but an integer array global and a parameter
+// or constant index, or a @modifies name that is neither a global nor a
+// @span parameter is 134 at the attribute. tlc check0 prints, for a
+// program that uses them, "ensures fns N returns M calls K", "ensures when
+// N vacuous M assumed K" (when-clauses, returns where one held vacuously,
+// and the times a caller assumed one), "ensures words N assumed K" (u64at
+// terms, and the word facts callers took from them), "ensures cells N
+// assumed K" (g[x] terms, and the cell facts callers took from them),
+// "modifies fns N reached M" and "modifies spans N read-only M calls kept
+// K" (listed and unlisted @span parameters, and calls across which a
+// caller kept live word facts).
 //
 // Bug class it stops: glue state that must be clear when a step ends (an
 // owed side step, a mode flag) left set on some path, a helper that grows
@@ -168,11 +198,17 @@ const ES_K_OLDP = 5;
 const ES_K_OLDG = 6;
 const ES_K_WORD = 7;
 const ES_K_OWORD = 8;
+const ES_K_CELL = 9;
+const ES_K_OCELL = 10;
 var es_tk: u64;
 var es_tx: u64;
 var es_tpk: u64;
 var es_tv: u64;
 var es_tneg: u64;
+var es_ti: u64;          // a g[x] term's x (its symbol, or the constant)
+var es_cbad: u64;
+var es_ai: u64;
+var es_bi: u64;
 // es_term met a malformed u64at( (134's word 11).
 var es_wbad: u64;
 // A parsed conjunct: both sides and the operator.
@@ -265,6 +301,16 @@ var es_neq: [u64; MAX_TOK];
 var es_neqn: u64;
 // Per global: bufaddr(g) takes its address somewhere.
 var es_gad: [u8; SYM_CAP];
+// Cell facts (ES_CC slots, es_csym): globals some g[x] term names (1;
+// 2 when a mention takes the global's address).
+const ES_CC = 8;
+var es_cgl: [u8; SYM_CAP];
+var es_con: u64;
+var es_crr: u64;
+var es_kg: u64;
+var es_kix: u64;
+var es_kver: u64;
+var es_pcel: u64;        // the "[" of the last "G[" place read (safety.tl)
 // Counts for tlc check0.
 var es_nspl: u64;
 var es_nspu: u64;
@@ -278,6 +324,8 @@ var es_nfn: u64;
 var es_nret: u64;
 var es_ncall: u64;
 var es_nmod: u64;
+var es_ncell: u64;
+var es_ncas: u64;
 var es_nreach: u64;
 
 var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
@@ -397,6 +445,7 @@ var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
     es_tpk = SF_NONE;
     es_tv = 0;
     es_tneg = 0;
+    es_ti = 0;
     if t >= MAX_TOK - 8 {
         fail_at(1, 0);
     }
@@ -423,6 +472,33 @@ var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
         }
         es_tk = ES_K_OWORD;
         return t + 9;
+    }
+    if es_is(s, 1) && sf_isp(t + 1, P_LP) && tok_kind[t + 2] == TK_IDENT && sf_isp(t + 3, P_LS) {
+        // old(g[x]), old(g[x]) + K or old(g[x]) - K: the element on entry.
+        if es_cterm(t + 2, j) == 0 || !sf_isp(t + 6, P_RP) {
+            return t;
+        }
+        es_tk = ES_K_OCELL;
+        let pm = sf_isp(t + 7, P_PLUS) || sf_isp(t + 7, P_MINUS);
+        if pm && tok_kind[t + 8] == TK_NUM {
+            es_tv = tok_val[t + 8];
+            es_tneg = sf_isp(t + 7, P_MINUS);
+            return t + 9;
+        }
+        if pm && tok_kind[t + 8] == TK_IDENT && cn_def[sf_ts(t + 8)] {
+            es_tv = cn_val[sf_ts(t + 8)];
+            es_tneg = sf_isp(t + 7, P_MINUS);
+            return t + 9;
+        }
+        return t + 7;
+    }
+    if sf_isp(t + 1, P_LS) {
+        // g[x]: the element at the return.
+        if es_cterm(t, j) == 0 {
+            return t;
+        }
+        es_tk = ES_K_CELL;
+        return t + 4;
     }
     if es_is(s, 1) && sf_isp(t + 1, P_LP) {
         if tok_kind[t + 2] != TK_IDENT || !sf_isp(t + 3, P_RP) {
@@ -481,6 +557,7 @@ var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
     es_apk = es_tpk;
     es_av = es_tv;
     es_aneg = es_tneg;
+    es_ai = es_ti;
     if es_ak == 0 || t >= e || tok_kind[t] != TK_P || !sf_cmp_op(tok_val[t]) {
         return SF_NONE;
     }
@@ -491,6 +568,7 @@ var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
     es_bpk = es_tpk;
     es_bv = es_tv;
     es_bneg = es_tneg;
+    es_bi = es_ti;
     if es_bk == 0 || u > e {
         return SF_NONE;
     }
@@ -511,18 +589,18 @@ var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
 // ---- messages ----
 
 var es_ptxt: [u8; 96] = "-> == != <= >= << >> && || ( ) { } [ ] ; : , . + - * / % & | ^ ! < > = @ ";
-var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0 does not list \0, stored in \0 reaches call2 in \0@ensures term is not result, a parameter, a scalar global, a number, a const or old(x) +/- K\0@modifies names no global or span parameter\0@ensures when-condition term is not result, a parameter, a number, a const or old(x) +/- K\0 does not list span \0, written or passed on in \0@ensures u64at(p, K) needs a @span parameter p and a number or const K\0";
+var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0 does not list \0, stored in \0 reaches call2 in \0@ensures term is not result, a parameter, a scalar global, a number, a const or old(x) +/- K\0@modifies names no global or span parameter\0@ensures when-condition term is not result, a parameter, a number, a const or old(x) +/- K\0 does not list span \0, written or passed on in \0@ensures u64at(p, K) needs a @span parameter p and a number or const K\0@ensures g[x] needs an array global g of integers and x a parameter, a number or a const\0";
 
 @total fn es_putw(w: u64) -> u64 {
     let i = 0;
     let k = 0;
-    while k < w && i < 512 fuel 512 {
+    while k < w && i < 640 fuel 640 {
         if es_msg[i] == 0 {
             k = k + 1;
         }
         i = i + 1;
     }
-    while i < 512 && es_msg[i] != 0 fuel 512 {
+    while i < 640 && es_msg[i] != 0 fuel 640 {
         err_put(es_msg[i]);
         i = i + 1;
     }
@@ -714,9 +792,10 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
     }
     // Which functions may write memory (es_ro_arg reads it), and word
     // facts.
-    if es_nmod != 0 || es_nword != 0 {
+    if es_nmod != 0 || es_nword != 0 || es_ncell != 0 {
         es_mw_all();
         es_mon = n_sym < SYM_CAP - 3 * ES_MC - 2;
+        es_con = es_ncell != 0 && n_sym < SYM_CAP - 3 * ES_MC - 5 * ES_CC - 2;
     }
     i = 0;
     while i < n_fl fuel SF_FN {
@@ -786,7 +865,11 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
         }
         let w = es_when(o, e);
         es_wbad = 0;
+        es_cbad = 0;
         if es_vpart(o + 1, w, i, ret, 0) == 0 {
+            if es_cbad {
+                return es_fail134(line, 12);
+            }
             if es_wbad {
                 return es_fail134(line, 11);
             }
@@ -824,8 +907,18 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
         }
         let aw = es_ak == ES_K_WORD || es_ak == ES_K_OWORD;
         let bw = es_bk == ES_K_WORD || es_bk == ES_K_OWORD;
-        if g && (es_ak == ES_K_GLB || es_bk == ES_K_GLB || aw || bw) {
+        let ac = es_ak == ES_K_CELL || es_ak == ES_K_OCELL;
+        let bc = es_bk == ES_K_CELL || es_bk == ES_K_OCELL;
+        if g && (es_ak == ES_K_GLB || es_bk == ES_K_GLB || aw || bw || ac || bc) {
             return 0;
+        }
+        if g == 0 && ac && es_ax < SYM_CAP {
+            es_ncell = sf_add64(es_ncell, 1);
+            es_cgl[es_ax] = 1;
+        }
+        if g == 0 && bc && es_bx < SYM_CAP {
+            es_ncell = sf_add64(es_ncell, 1);
+            es_cgl[es_bx] = 1;
         }
         if g == 0 && aw {
             es_nword = sf_add64(es_nword, 1);
@@ -1208,7 +1301,12 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
     let t = 1;
     while t < MAX_TOK && t + 3 < t0_n_tok fuel MAX_TOK {
         if t < MAX_TOK - 4 && tok_kind[t] == TK_IDENT && es_gaddr(t) {
-            es_gad[sf_ts(t)] = 1;
+            let g = sf_ts(t);
+            es_gad[g] = 1;
+            // A cell global's address, but for a name in a @modifies list.
+            if es_cgl[g] != 0 && es_inmod(t) == 0 {
+                es_cgl[g] = 2;
+            }
         }
         t = t + 1;
     }
@@ -1270,6 +1368,26 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
     return 0;
 }
 
+// Whether the name at t is one of a @modifies list's.
+@total fn es_inmod(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        return 0;
+    }
+    let u = t;
+    let it = 0;
+    while u > 2 && it < 64 fuel 64 {
+        it = it + 1;
+        u = u - 1;
+        if sf_isp(u, P_LP) {
+            return tok_kind[u - 1] == TK_IDENT && sf_word_of(sf_ts(u - 1)) == 28 && sf_isp(u - 2, P_AT);
+        }
+        if tok_kind[u] != TK_IDENT && !sf_isp(u, P_COMMA) {
+            return 0;
+        }
+    }
+    return 0;
+}
+
 // Whether the mention at t takes a global array or struct's address: it
 // is no element or field access (bufaddr(g), an argument g, any value g).
 @total fn es_gaddr(t: u64) -> u64 {
@@ -1286,11 +1404,11 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
     return 1;
 }
 
-// The place stored at the "=" at t, "G[..] =" or "G.f =" with G a global
-// whose address no mention takes: its bytes alias no word fact's (1).
-@total fn es_gplace(t: u64) -> u64 {
+// The root of the place stored at the "=" at t, G of "G[..] =" or
+// "G.f =" (G a symbol not after a "."), else SF_NONE.
+@total fn es_proot(t: u64) -> u64 {
     if t < 2 || t >= MAX_TOK {
-        return 0;
+        return SF_NONE;
     }
     let r = SF_NONE;
     if sf_isp(t - 1, P_RS) {
@@ -1321,6 +1439,13 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
     } else if sf_isp(t - 2, P_DOT) && t >= 3 && tok_kind[t - 3] == TK_IDENT && (t < 4 || !sf_isp(t - 4, P_DOT)) {
         r = sf_ts(t - 3);
     }
+    return r;
+}
+
+// The place stored at the "=" at t, "G[..] =" or "G.f =" with G a global
+// whose address no mention takes: its bytes alias no word fact's (1).
+@total fn es_gplace(t: u64) -> u64 {
+    let r = es_proot(t);
     if r >= SYM_CAP {
         return 0;
     }
@@ -1587,6 +1712,7 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
 // Before a call of n: a callee with @modifies that writes no memory (nor
 // anything it calls) keeps every word fact; any other call clobbers them.
 @total fn es_mcall(n: u64) -> u64 {
+    es_ccall(n);
     if es_mon == 0 || n >= SYM_CAP {
         return 0;
     }
@@ -1617,6 +1743,7 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
 // Tokens s..e ran on some path the walk joins back (a branch, a loop): a
 // call or a write there may have changed any word.
 @total fn es_mhavoc(s: u64, e: u64) -> u64 {
+    es_chavoc(s, e);
     // Nothing to forget, or nothing in s..e (es_next) can write.
     if es_mon == 0 || es_mlive() == 0 {
         return 0;
@@ -1651,6 +1778,543 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
         return c;
     }
     return q;
+}
+
+// ---- cell facts ----
+
+// Whether g is a global array of integers (u8 or u64 elements, any unit).
+@total fn es_carr(g: u64) -> u64 {
+    if g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if gv_def[g] == 0 {
+        return 0;
+    }
+    let t = gv_ty[g];
+    if t >= MAX_TY {
+        return 0;
+    }
+    let k = ty_kind[t];
+    if k != TYK_ARR && k != TYK_ARRN {
+        return 0;
+    }
+    let el = ty_a[t];
+    if el >= MAX_TY {
+        return 0;
+    }
+    let ek = ty_kind[el];
+    return ek == TYK_U64 || ek == TYK_U8;
+}
+
+// The largest value of array global g's element.
+@total fn es_cemax(g: u64) -> u64 {
+    if g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let t = gv_ty[g];
+    if t >= MAX_TY {
+        return T0_U64_MAX;
+    }
+    let el = ty_a[t];
+    if el < MAX_TY && ty_kind[el] == TYK_U8 {
+        return 255;
+    }
+    return T0_U64_MAX;
+}
+
+// g[x] at t of function j's clause (g an array global, x a parameter, a
+// number or a const): es_tx (g), es_tpk (x's position, SF_NONE for a
+// constant), es_ti (x, or the constant), 1; else 0 with es_cbad set.
+@total fn es_cterm(t: u64, j: u64) -> u64 {
+    if t >= MAX_TOK - 8 {
+        fail_at(1, 0);
+    }
+    es_cbad = 1;
+    let g = sf_ts(t);
+    if es_carr(g) == 0 || !sf_isp(t + 1, P_LS) || !sf_isp(t + 3, P_RS) {
+        return 0;
+    }
+    if tok_kind[t + 2] == TK_NUM {
+        es_ti = tok_val[t + 2];
+    } else if tok_kind[t + 2] == TK_IDENT {
+        let x = sf_ts(t + 2);
+        let k = sf_pidx(j, x);
+        if k != SF_NONE {
+            es_tpk = k;
+            es_ti = x;
+        } else if cn_def[x] {
+            es_ti = cn_val[x];
+        } else {
+            return 0;
+        }
+    } else {
+        return 0;
+    }
+    es_cbad = 0;
+    es_tx = g;
+    return 1;
+}
+
+// Slot k's pseudo symbol w (0 value, 1 global and index, 2 index version,
+// 3 the local it equals, 4 its change since entry), below the word facts'.
+@total fn es_csym(k: u64, w: u64) -> u64 {
+    if k >= ES_CC || w > 4 {
+        fail_at(1, 0);
+    }
+    return SYM_CAP - 1 - 3 * ES_MC - (5 * k + w);
+}
+
+// A local or parameter (no global): an index or value a cell fact names.
+@total fn es_cloc(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    return sf_loc[s] != 0 && sf_loc[s] != 3 && gv_def[s] == 0;
+}
+
+// The place "G[I]" at t, G an array global and I a local, a number or a
+// const: es_kg, es_kix (I or its value), es_kver (I's version, T0_U64_MAX
+// for a constant); returns the token after "]", else SF_NONE.
+@total fn es_ckey(t: u64) -> u64 {
+    es_kg = SF_NONE;
+    if t >= MAX_TOK - 4 {
+        return SF_NONE;
+    }
+    if tok_kind[t] != TK_IDENT || !sf_isp(t + 1, P_LS) || !sf_isp(t + 3, P_RS) {
+        return SF_NONE;
+    }
+    let g = sf_ts(t);
+    if es_carr(g) == 0 {
+        return SF_NONE;
+    }
+    if tok_kind[t + 2] == TK_NUM {
+        es_kix = tok_val[t + 2];
+        es_kver = T0_U64_MAX;
+    } else if tok_kind[t + 2] == TK_IDENT {
+        let x = sf_ts(t + 2);
+        if cn_def[x] {
+            es_kix = cn_val[x];
+            es_kver = T0_U64_MAX;
+        } else if es_cloc(x) {
+            es_kix = x;
+            es_kver = sf_ver[x];
+        } else {
+            return SF_NONE;
+        }
+    } else {
+        return SF_NONE;
+    }
+    es_kg = g;
+    return t + 4;
+}
+
+// The live slot for g[ix] (ver: ix's version, T0_U64_MAX for a constant),
+// or ES_CC.
+@total fn es_cfind(g: u64, ix: u64, ver: u64) -> u64 {
+    if es_con == 0 {
+        return ES_CC;
+    }
+    let i = 0;
+    while i < ES_CC fuel ES_CC {
+        let m = es_csym(i, 1);
+        if sf_loc[es_csym(i, 0)] != 0 && sf_vlo[m] == g && sf_vhi[m] == ix && sf_vlo[es_csym(i, 2)] == ver {
+            return i;
+        }
+        i = i + 1;
+    }
+    return ES_CC;
+}
+
+// Whether some cell fact is live.
+@total fn es_clive() -> u64 {
+    if es_con == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < ES_CC fuel ES_CC {
+        if sf_loc[es_csym(i, 0)] != 0 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Every cell fact of g (SF_NONE: of any global) but slot keep is gone.
+@total fn es_ckill(g: u64, keep: u64) -> u64 {
+    if es_con == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < ES_CC fuel ES_CC {
+        let v = es_csym(i, 0);
+        if i != keep && sf_loc[v] != 0 && (g == SF_NONE || sf_vlo[es_csym(i, 1)] == g) {
+            sf_set(v, 0, 0, T0_U64_MAX);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The slot for g[ix], found or new (any value, equal to no local, its
+// change since entry unknown); ES_CC for a global whose address some
+// mention takes (raw stores may reach it).
+@total fn es_cnew(g: u64, ix: u64, ver: u64) -> u64 {
+    if es_con == 0 || g >= SYM_CAP || es_cgl[g] != 1 {
+        return ES_CC;
+    }
+    let i = es_cfind(g, ix, ver);
+    if i < ES_CC {
+        return i;
+    }
+    i = 0;
+    while i < ES_CC && sf_loc[es_csym(i, 0)] != 0 fuel ES_CC {
+        i = i + 1;
+    }
+    if i == ES_CC {
+        i = es_crr % ES_CC;
+        es_crr = sf_add64(es_crr, 1);
+    }
+    sf_set(es_csym(i, 1), 1, g, ix);
+    sf_set(es_csym(i, 2), 1, ver, 0);
+    sf_set(es_csym(i, 3), 0, 0, 0);
+    sf_set(es_csym(i, 4), 0, 0, 0);
+    sf_set(es_csym(i, 0), 1, 0, es_cemax(g));
+    return i;
+}
+
+// The local slot i's element equals, live at its version, or SF_NONE.
+@total fn es_ceq(i: u64) -> u64 {
+    let q = es_csym(i, 3);
+    if sf_loc[q] == 0 {
+        return SF_NONE;
+    }
+    let y = sf_vlo[q];
+    if y >= SYM_CAP || sf_loc[y] == 0 || sf_ver[y] != sf_vhi[q] {
+        return SF_NONE;
+    }
+    return y;
+}
+
+// At entry: g[x] (x parameter pk's symbol, or the constant x when pk is
+// SF_NONE) holds its entry value, changed by 0.
+@total fn es_ctag(g: u64, pk: u64, x: u64) -> u64 {
+    if es_con == 0 {
+        return 0;
+    }
+    let ver = T0_U64_MAX;
+    if pk != SF_NONE {
+        if x >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        es_snap(ES_K_PAR, x);
+        ver = sf_ver[x];
+    }
+    let i = es_cnew(g, x, ver);
+    if i < ES_CC {
+        sf_set(es_csym(i, 4), 1, 0, 0);
+    }
+    return 0;
+}
+
+// The slot a clause's g[x] names at a return (x its value on entry).
+@total fn es_cslot(g: u64, pk: u64, x: u64) -> u64 {
+    if pk == SF_NONE {
+        return es_cfind(g, x, T0_U64_MAX);
+    }
+    if x >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    return es_cfind(g, x, es_sver[x]);
+}
+
+// A side g[x] (k ES_K_CELL) or old(g[x]) +/- v (n) (ES_K_OCELL) of the
+// walked function's clause at a return: es_lo, es_hi, es_sy.
+@total fn es_cside_ret(k: u64, g: u64, pk: u64, x: u64, v: u64, n: u64) -> u64 {
+    es_sy = SF_NONE;
+    es_lo = 0;
+    es_hi = T0_U64_MAX;
+    let i = es_cslot(g, pk, x);
+    if i < ES_CC {
+        let now = k == ES_K_CELL;
+        let d = es_csym(i, 4);
+        if k == ES_K_OCELL && sf_loc[d] != 0 && sf_vlo[d] == 0 {
+            // Unchanged since entry: the entry value is the one now.
+            now = 1;
+        }
+        if now {
+            let w = es_csym(i, 0);
+            es_lo = sf_vlo[w];
+            es_hi = sf_vhi[w];
+            es_sy = w;
+            let y = es_ceq(i);
+            if y < SYM_CAP {
+                es_sy = y;
+                es_lo = sf_max(es_lo, sf_vlo[y]);
+                es_hi = sf_min(es_hi, sf_vhi[y]);
+                if es_lo > es_hi {
+                    es_lo = sf_vlo[y];
+                    es_hi = sf_vhi[y];
+                }
+            }
+        }
+    }
+    if k == ES_K_OCELL {
+        es_shift(v, n);
+    }
+    return 0;
+}
+
+// "g[x] op old(g[x]) +/- (v, vn)" from the element's exact change since
+// entry, else 0.
+@total fn es_cdelta(g: u64, pk: u64, x: u64, op: u64, v: u64, vn: u64) -> u64 {
+    let i = es_cslot(g, pk, x);
+    if i >= ES_CC {
+        return 0;
+    }
+    let d = es_csym(i, 4);
+    if sf_loc[d] == 0 {
+        return 0;
+    }
+    return es_scmp(op, sf_vlo[d], sf_vhi[d], v, vn);
+}
+
+// A store "G[I] = RHS;" (s0 its first token, eqt its "=", semi its ";",
+// RHS in [lo, hi]): the element's fact is RHS's interval, the local RHS
+// is (a bare local or parameter), and its change since entry when RHS is
+// "G[I] +/- K" or "y +/- K" with y the local G[I] equals; every other
+// fact of G is gone (any store to G at another or unknown index).
+@total fn es_cstore(s0: u64, eqt: u64, semi: u64, lo: u64, hi: u64) -> u64 {
+    if es_con == 0 || eqt >= MAX_TOK - 4 || semi >= MAX_TOK - 4 {
+        return 0;
+    }
+    let g = es_proot(eqt);
+    if g >= SYM_CAP || es_cgl[g] == 0 {
+        return 0;
+    }
+    if es_ckey(s0) != eqt || es_kg != g {
+        return es_ckill(g, ES_CC);
+    }
+    let kix = es_kix;
+    let kver = es_kver;
+    let old = es_cfind(g, kix, kver);
+    let dl = 0;
+    let dm = 0;
+    let dn = 0;
+    let r = eqt + 1;
+    if old < ES_CC && sf_loc[es_csym(old, 4)] != 0 {
+        let d = es_csym(old, 4);
+        let u = SF_NONE;
+        let ru = es_ckey(r);
+        if ru != SF_NONE && es_kg == g && es_kix == kix && es_kver == kver {
+            u = ru;
+        } else if tok_kind[r] == TK_IDENT && es_ceq(old) != SF_NONE && sf_ts(r) == es_ceq(old) {
+            u = r + 1;
+        }
+        if u == semi {
+            dl = 1;
+            dm = sf_vlo[d];
+            dn = sf_vhi[d];
+        } else if u < MAX_TOK - 4 && u + 2 == semi && (sf_isp(u, P_PLUS) || sf_isp(u, P_MINUS)) {
+            let kk = SF_NONE;
+            if tok_kind[u + 1] == TK_NUM {
+                kk = tok_val[u + 1];
+            } else if tok_kind[u + 1] == TK_IDENT && cn_def[sf_ts(u + 1)] {
+                kk = cn_val[sf_ts(u + 1)];
+            }
+            if kk != SF_NONE && es_sadd(sf_vlo[d], sf_vhi[d], kk, sf_isp(u, P_MINUS)) {
+                dl = 1;
+                dm = es_lo;
+                dn = es_hi;
+            }
+        }
+    }
+    let eql = 0;
+    let eqs = 0;
+    let eqv = 0;
+    if tok_kind[r] == TK_IDENT && r + 1 == semi && es_cloc(sf_ts(r)) {
+        eql = 1;
+        eqs = sf_ts(r);
+        eqv = sf_ver[eqs];
+    }
+    es_ckill(g, old);
+    let k = es_cnew(g, kix, kver);
+    if k >= ES_CC {
+        return 0;
+    }
+    sf_set(es_csym(k, 0), 1, lo, sf_min(hi, es_cemax(g)));
+    sf_set(es_csym(k, 3), eql, eqs, eqv);
+    sf_set(es_csym(k, 4), dl, dm, dn);
+    return 0;
+}
+
+// "let n = G[I];" or "n = G[I];" (s0..semi its value): n is in the
+// element's interval, and the element equals n unless it already equals
+// a live local.
+@total fn es_clet(n: u64, s0: u64, semi: u64) -> u64 {
+    if es_con == 0 || n >= SYM_CAP || sf_loc[n] == 0 {
+        return 0;
+    }
+    if es_ckey(s0) != semi {
+        return 0;
+    }
+    let i = es_cfind(es_kg, es_kix, es_kver);
+    if i >= ES_CC {
+        return 0;
+    }
+    let w = es_csym(i, 0);
+    let lo = sf_max(sf_vlo[n], sf_vlo[w]);
+    let hi = sf_min(sf_vhi[n], sf_vhi[w]);
+    if lo <= hi {
+        sf_set(n, sf_loc[n], lo, hi);
+    }
+    if es_ceq(i) == SF_NONE {
+        sf_set(es_csym(i, 3), 1, n, sf_ver[n]);
+    }
+    return 0;
+}
+
+// A place's value read (sf_val), tp just after it: when it is "G[I]"
+// (es_pcel its "["), its interval narrowed by the element's cell fact
+// and the live local the element equals.
+@total fn es_cread() -> u64 {
+    let c = es_pcel;
+    es_pcel = SF_NONE;
+    if es_con == 0 || c == 0 || c >= MAX_TOK {
+        return 0;
+    }
+    if es_ckey(c - 1) != tp {
+        return 0;
+    }
+    let i = es_cfind(es_kg, es_kix, es_kver);
+    if i >= ES_CC {
+        return 0;
+    }
+    let w = es_csym(i, 0);
+    let lo = sf_max(sf_rlo, sf_vlo[w]);
+    let hi = sf_min(sf_rhi, sf_vhi[w]);
+    let y = es_ceq(i);
+    if y < SYM_CAP {
+        lo = sf_max(lo, sf_vlo[y]);
+        hi = sf_min(hi, sf_vhi[y]);
+    }
+    if lo <= hi {
+        sf_rlo = lo;
+        sf_rhi = hi;
+    }
+    return 0;
+}
+
+// "return G[I];" (s0 its value): the symbol the element's fact names
+// (the local it equals, or its slot's), for es_ret; else SF_NONE.
+@total fn es_crs(s0: u64) -> u64 {
+    if es_con == 0 {
+        return SF_NONE;
+    }
+    let u = es_ckey(s0);
+    if u == SF_NONE || !sf_isp(u, P_SEMI) {
+        return SF_NONE;
+    }
+    let i = es_cfind(es_kg, es_kix, es_kver);
+    if i >= ES_CC {
+        return SF_NONE;
+    }
+    let y = es_ceq(i);
+    if y != SF_NONE {
+        return y;
+    }
+    return es_csym(i, 0);
+}
+
+// A call of n: the cell facts of every global it (or anything it calls)
+// may store are gone; a callee whose @modifies leaves g out keeps g's, and
+// a builtin keeps them all (raw stores never reach a global whose address
+// no mention takes).
+@total fn es_ccall(n: u64) -> u64 {
+    if es_con == 0 || n >= SYM_CAP {
+        return 0;
+    }
+    if n != S_CALL2 && sf_user(n) == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < ES_CC fuel ES_CC {
+        let v = es_csym(i, 0);
+        if sf_loc[v] != 0 {
+            let g = sf_vlo[es_csym(i, 1)];
+            let keep = n != S_CALL2 && es_mod[n] != 0 && g < SYM_CAP && es_lists(n, g) == 0;
+            if keep == 0 {
+                sf_set(v, 0, 0, T0_U64_MAX);
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Tokens s..e ran on a path the walk joins back: a store to G there, or
+// a call that may store G, ends G's cell facts.
+@total fn es_chavoc(s: u64, e: u64) -> u64 {
+    if es_clive() == 0 {
+        return 0;
+    }
+    let t = es_next(s);
+    let q = 0;
+    while t < e && t < T0_TOK1 && q < MAX_TOK fuel MAX_TOK {
+        q = q + 1;
+        if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) {
+            es_ccall(sf_ts(t));
+        } else if sf_isp(t, P_EQ) && t > 0 {
+            let g = es_proot(t);
+            if g < SYM_CAP && es_cgl[g] != 0 {
+                es_ckill(g, ES_CC);
+            }
+        }
+        t = es_next(t + 1);
+    }
+    return 0;
+}
+
+// After a call: callee j's "g[x] op [blo, bhi]" (bs: the symbol of the
+// other side), x its parameter pk (or the constant x), whose argument is
+// a local or a constant: the caller's fact for that element narrowed, and
+// for == a local it then equals.
+@total fn es_cpost(g: u64, pk: u64, x: u64, op: u64, blo: u64, bhi: u64, bs: u64) -> u64 {
+    if es_con == 0 || g >= SYM_CAP {
+        return 0;
+    }
+    let ix = x;
+    let ver = T0_U64_MAX;
+    if pk != SF_NONE {
+        if pk >= ES_PA || pk >= es_lna {
+            return 0;
+        }
+        let a = es_las[pk];
+        if a < SYM_CAP && es_cloc(a) {
+            ix = a;
+            ver = sf_ver[a];
+        } else if es_lalo[pk] == es_lahi[pk] {
+            ix = es_lalo[pk];
+        } else {
+            return 0;
+        }
+    }
+    let i = es_cnew(g, ix, ver);
+    if i >= ES_CC {
+        return 0;
+    }
+    let w = es_csym(i, 0);
+    if es_narrow(op, sf_vlo[w], sf_vhi[w], blo, bhi) == 0 {
+        return 0;
+    }
+    sf_set(w, 1, es_lo, es_hi);
+    if op == P_EQEQ && bs < SYM_CAP && es_cloc(bs) {
+        sf_set(es_csym(i, 3), 1, bs, sf_ver[bs]);
+    }
+    if sf_quiet == 0 && sf_infer == 0 {
+        es_ncas = sf_add64(es_ncas, 1);
+    }
+    return 0;
 }
 
 // Whether function s's @modifies lists global g.
@@ -1821,8 +2485,9 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
         fail_at(1, 0);
     }
     es_pclear();
-    // A new function: no word fact of another walk is live.
+    // A new function: no word or cell fact of another walk is live.
     es_mkill();
+    es_ckill(SF_NONE, ES_CC);
     es_cur = es_ens[s];
     if es_cur == 0 {
         return 0;
@@ -1866,6 +2531,16 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
         }
         if es_bk == ES_K_OWORD {
             es_mtag(es_bx, es_bv);
+        }
+        let bx = es_bx;
+        let bpk = es_bpk;
+        let bi = es_bi;
+        let bc = es_bk == ES_K_CELL || es_bk == ES_K_OCELL;
+        if es_ak == ES_K_CELL || es_ak == ES_K_OCELL {
+            es_ctag(es_ax, es_apk, es_ai);
+        }
+        if bc {
+            es_ctag(bx, bpk, bi);
         }
         t = u + 1;
     }
@@ -2116,7 +2791,7 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
     if x >= SYM_CAP {
         fail_at(1, 0);
     }
-    if k == ES_K_OWORD {
+    if k == ES_K_OWORD || k == ES_K_CELL || k == ES_K_OCELL {
         return 0;
     }
     if k == ES_K_WORD {
@@ -2260,13 +2935,31 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
         let bx = es_bx;
         let bv = es_bv;
         let bn = es_bneg;
+        let bpk = es_bpk;
+        let bi = es_bi;
         es_bad = 0;
-        es_side(es_ak, es_ax, es_av, es_aneg, rlo, rhi, rs);
+        let ac = es_ak == ES_K_CELL || es_ak == ES_K_OCELL;
+        let bc = bk == ES_K_CELL || bk == ES_K_OCELL;
+        if ac {
+            es_cside_ret(es_ak, es_ax, es_apk, es_ai, es_av, es_aneg);
+        } else {
+            es_side(es_ak, es_ax, es_av, es_aneg, rlo, rhi, rs);
+        }
         let alo = es_lo;
         let ahi = es_hi;
         let la = es_sy;
-        es_side(bk, bx, bv, bn, rlo, rhi, rs);
+        if bc {
+            es_cside_ret(bk, bx, bpk, bi, bv, bn);
+        } else {
+            es_side(bk, bx, bv, bn, rlo, rhi, rs);
+        }
         let ord = 0;
+        let same = ac && bc && es_ax == bx && es_apk == bpk && es_ai == bi;
+        if same && es_ak == ES_K_CELL && bk == ES_K_OCELL {
+            ord = es_cdelta(bx, bpk, bi, op, bv, bn);
+        } else if same && es_ak == ES_K_OCELL && bk == ES_K_CELL {
+            ord = es_cdelta(bx, bpk, bi, es_flip(op), es_av, es_aneg);
+        }
         if es_ak == ES_K_GLB && bk == ES_K_OLDG && es_ax == bx {
             ord = es_delta(bx, op, bv, bn);
         } else if es_ak == ES_K_OLDG && bk == ES_K_GLB && es_ax == bx {
@@ -2735,6 +3428,8 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
         let apk = es_apk;
         let an = es_aneg;
         let bn = es_bneg;
+        let ai = es_ai;
+        let bi = es_bi;
         let bval = es_cside(bk, bx, bpk, bv, bn);
         let blo = es_lo;
         let bhi = es_hi;
@@ -2762,6 +3457,10 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
             es_mword(apk, av, op, blo, bhi);
         } else if bk == ES_K_WORD && aval && q == 0 {
             es_mword(bpk, bv, es_flip(op), es_lo, es_hi);
+        } else if ak == ES_K_CELL && bval && q == 0 {
+            es_cpost(ax, apk, ai, op, blo, bhi, bs);
+        } else if bk == ES_K_CELL && aval && q == 0 {
+            es_cpost(bx, bpk, bi, es_flip(op), es_lo, es_hi, es_sy);
         }
         t = u + 1;
     }
@@ -2869,6 +3568,7 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
 // es_call_post left some of f's when-clauses open: each becomes open on n,
 // for es_narrowed.
 @total fn es_let(n: u64, s0: u64, semi: u64) -> u64 {
+    es_clet(n, s0, semi);
     if es_lj == 0 || es_lseq != sf_ncall || n >= SYM_CAP {
         es_lj = 0;
         return 0;
@@ -3167,18 +3867,18 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
 
 // ---- report ----
 
-var es_txt: [u8; 256] = "ensures fns \0 returns \0 calls \0modifies fns \0 reached \0ensures when \0 vacuous \0 assumed \0modifies spans \0 read-only \0 calls kept \0ensures words \0 assumed \0";
+var es_txt: [u8; 288] = "ensures fns \0 returns \0 calls \0modifies fns \0 reached \0ensures when \0 vacuous \0 assumed \0modifies spans \0 read-only \0 calls kept \0ensures words \0 assumed \0ensures cells \0";
 
 @total fn es_rputw(w: u64) -> u64 {
     let i = 0;
     let k = 0;
-    while k < w && i < 256 fuel 256 {
+    while k < w && i < 288 fuel 288 {
         if es_txt[i] == 0 {
             k = k + 1;
         }
         i = i + 1;
     }
-    while i < 256 && es_txt[i] != 0 fuel 256 {
+    while i < 288 && es_txt[i] != 0 fuel 288 {
         put(es_txt[i]);
         i = i + 1;
     }
@@ -3210,6 +3910,13 @@ var es_txt: [u8; 256] = "ensures fns \0 returns \0 calls \0modifies fns \0 reach
         put_num(es_nword);
         es_rputw(12);
         put_num(es_nwas2);
+        put('\n');
+    }
+    if es_ncell != 0 {
+        es_rputw(13);
+        put_num(es_ncell);
+        es_rputw(12);
+        put_num(es_ncas);
         put('\n');
     }
     if es_nmod != 0 {

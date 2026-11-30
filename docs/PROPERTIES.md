@@ -237,6 +237,25 @@ a number or const).
   are narrowed to the clause, a relation between a global and an argument
   is kept, and a global the clause keeps (`g == old(g)`) keeps the
   caller's facts across the call.
+- Array elements (cell terms): `g[x]` is element x of an array global g
+  of integers (any unit) at the return, x a parameter (its value on entry),
+  a number or a const; `old(g[x])`, `old(g[x]) + K` and `old(g[x]) - K` are
+  that element on entry. Proven from cell facts the walk keeps: after
+  `g[x] = e;` the element has e's interval, equals e when e is a bare local
+  or parameter (so `sx_nonce[i] == n` after `sx_nonce[i] = n;`), and keeps
+  its exact change since entry when e is `g[x] +/- K` or `y +/- K` with y a
+  local read by `let y = g[x];` (so `g[x] == old(g[x]) + 1`); `g[x] ==
+  old(g[x])` holds while nothing wrote it, and `result == g[x]` after
+  `return g[x];` or a return of the local read from it. A store to g at
+  another or unknown index, a call that may store g (one without
+  `@modifies`, one whose list names g, a `call2`), a branch or loop doing
+  either, or g's address taken by any mention but a `@modifies` name ends
+  g's facts. A read of `g[x]` gets the fact's interval, and after a call
+  whose clause names `g[x]` with x bound to a local or constant argument,
+  the caller keeps the fact for that element. Cell terms are not allowed in
+  a when-condition; a malformed one (g no integer array global, x neither a
+  parameter nor a constant) is 134. `tlc check0` prints `ensures cells N
+  assumed K` (cell terms, and the cell facts callers took from them).
 - `@modifies(g, ...)`: the function and everything it calls store no global
   outside the list: a scalar assigned, an array or struct global stored
   through an index or field, or a non-scalar global whose address is taken
@@ -249,13 +268,17 @@ a number or const).
   `@modifies` name that is no global. `tlc check0` prints `ensures fns N
   returns M calls K` and `modifies fns N reached M` when a program uses them.
 
-Tests: tests/safety/ok_ensures, ok_ensures_delta and
+Tests: tests/safety/ok_ensures, ok_ensures_delta, ok_ensures_cell,
+reject_ensures_cell_{value,index,after,call,term} and
 reject_{ensures_path,ensures_old,ensures_delta,ensures_term,modifies,modifies_addr},
 tests/tl0/ensures and ensures_reject. On the node: np_lg_init
 (`np_lg_kn == 0`, and a `@modifies` of the glue state it sets) and np_lg_mint
 in node/pc_tip20.tl, and rpc_pool.tl's pl_free_slot, pl_put and pl_remove
-counters; bugrev/lg_mint_rw_owed (130) and bugrev/lg_init_hidden_store
-(131) put plausible bugs back into them.
+counters, and exec/state.tl's nonce accessors (acct_nonce: `result ==
+sx_nonce[i]`, acct_set_nonce and sx_set_nonce: `sx_nonce[i] == n`);
+bugrev/lg_mint_rw_owed (130), bugrev/lg_init_hidden_store (131),
+bugrev/sx_set_nonce_plus1 and bugrev/acct_set_nonce_index (130) put
+plausible bugs back into them.
 
 Gas and fork state on the node path (each proven on every validator
 build, modular per function, from the walk's intervals and relations; none
