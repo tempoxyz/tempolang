@@ -490,6 +490,25 @@ var fw_lk: [u8; 128] = "fw_stats s= pid= loops= req= ep= zw= ent= clk= efd= rcv=
     return n;
 }
 
+// A sender already recovered from the bytes of the next transaction
+// fw_sender takes (xe's front end recovered it for a hot record admission
+// sent back to today's path: src-tl/xe/xe_in.tl xin_fw_ready), so that
+// transaction is not recovered twice; fw_sender clears it, as does
+// fw_known_clear (the caller's, after the one call it covers).
+var fw_ks: [u8; 24];
+var fw_ksn: u64;
+var fw_n_ks: u64;            // senders fw_sender took from fw_known_sender
+@span(a20, 20) fn fw_known_sender(a20: u64) -> u64 {
+    hd_copy(mem_sl(bufaddr(fw_ks), 24, 0, 20), a20, 20);
+    fw_ksn = 1;
+    return 0;
+}
+
+@total fn fw_known_clear() -> u64 {
+    fw_ksn = 0;
+    return 0;
+}
+
 // node/rpc_pool.tl rfr_dispatch's staged call at ring position i,
 // decoded as slot t (POOL: not one transaction): its sender, as pl_admit
 // would recover it (a 0x76 transaction's only with a primitive secp256k1
@@ -497,8 +516,12 @@ var fw_lk: [u8; 128] = "fw_stats s= pid= loops= req= ep= zw= ent= clk= efd= rcv=
 // (crypto/hooks.tl srq_*: one inversion for up to EB_MAX signatures),
 // flushed when the queue fills and once per loop (fw_flush); and the
 // admission's stateless part (node/adm_fast.tl af_wpre, then af_wfin once
-// the sender is known).
+// the sender is known). With a sender fw_known_sender gave, the queued
+// recovery is dropped again (recover_sender still computed the signing
+// payload af_wpre keeps) and that sender taken.
 fn fw_sender(t: u64, i: u64) -> u64 {
+    let ks = fw_ksn;
+    fw_ksn = 0;
     let e = rfr_ent(rwp_ms, i);
     store64(e + AFE_FL, 0);
     if t >= POOL || tx_direct_secp(t) == 0 {
@@ -511,6 +534,14 @@ fn fw_sender(t: u64, i: u64) -> u64 {
         return 0;
     }
     af_wpre(t, e);
+    if ks == 1 && pos < 256 && srq_n == pos + 1 {
+        srq_n = pos;
+        hd_copy(mem_sl(e, RFR_ES, 48, 20), mem_sl(bufaddr(fw_ks), 24, 0, 20), 20);
+        fw_n_ks = wadd(fw_n_ks, 1);
+        store64(e + 8, 1);
+        af_wfin(e);
+        return 0;
+    }
     if srq_n > pos && pos < 256 {
         fw_qi[pos] = wadd(i, 1);
         if srq_full() == 1 {
