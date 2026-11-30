@@ -797,6 +797,18 @@ if [ -f scripts/tvx.sh ] && [ -f src-tl/tvx/tvx.files ] && grp tv && want tvx; t
   fi
   took tvx
 fi
+# HOOK: equivalence of the fee-spend and SSTORE gas fast paths with their
+# references (tests/eqx/run.sh, src-tl/tvx/eq.tl on the xe validator's
+# input: hd_spend == xe_spend, hd_ftt_sg == np_sstore and == xe_sst_gas,
+# and planted edits of each refuted).
+if [ -f tests/eqx/run.sh ] && [ -f src-tl/tvx/eqx.files ] && grp tv && want eqx; then
+  if TL0C="$TL0C" sh tests/eqx/run.sh > "$T/eqx" 2>&1; then
+    ok "eqx ($(grep '^eqx: hd_spend == xe_spend ok' "$T/eqx" | sed 's/^eqx: //'); $(tail -n 1 "$T/eqx" | sed 's/^eqx: //'))"
+  else
+    bad eqx "$(grep 'FAIL\|SURVIVES\|does not' "$T/eqx" | head -n 3 | tr '\n' ' ') $(tail -n 2 "$T/eqx" | tr '\n' ' ')"
+  fi
+  took eqx
+fi
 
 # HOOK: the tl-ledger language tests (scripts/lang2-test.sh: tests/lang2
 # against tests/golden-tl/lang2; FEES=1 adds the long fees programs).
