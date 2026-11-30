@@ -22,7 +22,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/fin.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc, xe_x4),
 #              val_full (and par), sync_bench, fin_follow, conc (the
@@ -1468,6 +1468,15 @@ fi
 if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi_gossip; then
   if GOSSIP=1 VERIFY=1 bash tests/xe/multi.sh > "$T/xe_multi_gossip.log" 2>&1; then ok "xe_multi_gossip ($(grep 'xe proposals with' "$T/xe_multi_gossip.log" | head -n 1 | cut -c10-200))"; else bad xe_multi_gossip "$(grep FAIL "$T/xe_multi_gossip.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_multi_gossip
+fi
+
+# The RPC store's filer process (tests/xe/fin.sh: a lone xe validator with
+# TL_XE_FIN_W=1, its committed blocks filed by the filer: every reported
+# block readable with its receipts, REF's import of the RPC chain, and a
+# 30,000+ transaction block's JSON against the full node's).
+if [ -f tests/xe/fin.sh ] && grp xe && want xe_fin; then
+  if bash tests/xe/fin.sh > "$T/xe_fin.log" 2>&1; then ok "xe_fin ($(tail -n 1 "$T/xe_fin.log" | cut -c1-200))"; else bad xe_fin "$(grep FAIL "$T/xe_fin.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_fin
 fi
 
 # One keep-alive sender's answer latency through xe's intake (tests/xe/lat.sh:
