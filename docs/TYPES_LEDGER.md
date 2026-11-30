@@ -222,7 +222,7 @@ mechanism, not per-function proofs.
 
 | class | what the reason stands for (the obligation) | regions lane | crypto lane | syscall lane | general mechanism |
 |---|---|---|---|---|---|
-| region_global | a global pointer is 0 or a block, mapping or shared region of known size made once; the index is checked or masked | 440 | 19 | 0 | span globals (tl0c/region.tl rg_gspans) widened: any @span(return, n) allocator, constant-expression sizes, returns after a halt never reached, regions carved from one mapping (xm_at), pointer tables, (pointer, length) global pairs |
+| region_global | a global pointer is 0 or a block, mapping or shared region of known size made once; the index is checked or masked | 440 | 18 | 0 | span globals (tl0c/region.tl rg_gspans) widened: any @span(return, n) allocator, constant-expression sizes, returns after a halt never reached, regions carved from one mapping (xm_at), pointer tables, (pointer, length) global pairs |
 | region_param | a pointer parameter or call result has the bytes the caller promises | 89 | 12 | 0 | the promise as a declared @span / @span(return) the checker proves at every call |
 | call_unchecked | a wrapper over code that was not checked yet | 119 | 4 | 0 | none needed once the callee checks: the wrapper's own sites prove |
 | hook | a seam the node or a driver defines (several definitions) | 42 | 0 | 0 | each definition checked in the build that links it |
@@ -232,9 +232,9 @@ mechanism, not per-function proofs.
 | argv | the argv intrinsic into a fixed buffer | 0 | 2 | 35 | argv typed as an intrinsic with a span |
 | jit_cpu | call2 into generated code, CPU instruction stubs (fences, rdtsc, movnti) | 0 | 49 | 12 | CPU instructions as intrinsics with contracts; JIT entry points with declared effects |
 | futex_atomic | a futex word or atomic protocol | 0 | 0 | 2 | a typed atomic cell intrinsic |
-| crypto_core | limb and accumulator bounds the interval prover does not keep | 0 | 12 | 0 | crypto lane |
+| crypto_core | limb and accumulator bounds the interval prover does not keep | 0 | 8 | 0 | crypto lane |
 | byte_loop | hot byte or word loops over caller buffers | 0 | 16 | 0 | crypto lane |
-| all | | 736 | 124 | 241 | |
+| all | | 736 | 119 | 241 | |
 
 Lanes: "regions" is this lane (types: trusted base), the region, ownership
 and "other" classes outside crypto/; "crypto" is "trusted: crypto cores and
