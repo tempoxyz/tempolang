@@ -17,6 +17,6 @@
 class=parity-semantics
 fix="bd7bd9d7 (fix(disk3): the xe seam takes a group without ACC as commitment zero), in part"
 file=node/state_disk3_xe.tl
-edit='s/(        xs_cp32\(c, d3e_vp\(wadd\(i, 3\), old\)\);\n        t = 4;\n    \})\n/$1 else {\n        d3e_rt_aget(d3e_rt_acct(xk_addr(kid)), bufaddr(d3e_b));\n        xs_cp32(c, mpt_sl(bufaddr(d3e_b), 112, 80, 32));\n    }\n/'
+edit='s/(        std_bytes_cp32\(c, d3e_vp\(wadd\(i, 3\), old\)\);\n        t = 4;\n    \})\n/$1 else {\n        d3e_rt_aget(d3e_rt_acct(xk_addr(kid)), bufaddr(d3e_b));\n        std_bytes_cp32(c, mpt_sl(bufaddr(d3e_b), 112, 80, 32));\n    }\n/'
 test='for f in $(cat src-tl/tests/refck_d3xe.files); do cat "src-tl/$f"; printf "\n\034"; done > rk.src && "$TL0C" build0 < rk.src > rk && chmod +x rk && ./rk 0 2 1 0 3 2 1 2 2 1'
 want='refck_d3xe: REJECT phase=apply what=root'

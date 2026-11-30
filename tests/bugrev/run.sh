@@ -112,7 +112,7 @@ compile() {
     files:*)
       lst=$ROOT/src-tl/tests/${2#files:}.files
       [ -f "$lst" ] || { echo "bugrev: no list $lst" > "$3.log"; return 2; }
-      (cd "$1/src-tl" && for f in $(cat "$lst"); do cat "$f"; printf '\n\034'; done) > "$3.src" || return 2
+      (cd "$1/src-tl" && for f in $(sh "$ROOT/scripts/std.sh" expand --prefix '' $(cat "$lst")); do cat "$f"; printf '\n\034'; done) > "$3.src" || return 2
       "$TL0C" build0 < "$3.src" > "$3" 2> "$3.log" && chmod +x "$3" ;;
     list:*)
       lst=$ROOT/${2#list:}

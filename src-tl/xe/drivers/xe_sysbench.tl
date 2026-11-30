@@ -58,6 +58,8 @@
 // hugetlb populate and first touch (per 4 KiB of a 2 MiB page) when
 // hugepages are reserved.
 
+use std::mem;
+
 const XB_MAXC = 4294967296;      // cells, accounts, queries: below 2^32
 const XB_MAXQ = 268435456;       // queries, transfers, records per run
 const XB_SPIN = 1099511627776;   // polls before a wait gives up (halts)
@@ -957,7 +959,7 @@ fn xb_ring() -> u64 {
         xo_exit(0);
         return 0;
     }
-    if xo_bad(pid) == 1 {
+    if sk_bad(pid) == 1 {
         return xb_halt();
     }
     xo_pin(acpu);
@@ -1096,7 +1098,7 @@ fn xb_bar() -> u64 {
             me = i;
             break;
         }
-        if xo_bad(pid) == 1 {
+        if sk_bad(pid) == 1 {
             return xb_halt();
         }
         if pid0 == 0 {

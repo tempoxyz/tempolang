@@ -12,7 +12,8 @@ set -eu
 if [ "${1:-}" = build0 ]; then
   shift; files=
   while [ $# -gt 0 ]; do case $1 in -o) shift 2 ;; *) files="$files $1"; shift ;; esac; done
-  if [ -n "$files" ]; then for f in $files; do cat "$f"; printf '\n\034'; done; else cat; fi > "$C0_OUT.tl"
+  # with the std modules the files use (scripts/std.sh, as tests/crypto/tlc.sh)
+  if [ -n "$files" ]; then for f in $(sh scripts/std.sh expand $files); do cat "$f"; printf '\n\034'; done; else cat; fi > "$C0_OUT.tl"
   "$C0_TLC" check0 < "$C0_OUT.tl" > "$C0_OUT.out" 2>&1 || :
   exit 1
 fi

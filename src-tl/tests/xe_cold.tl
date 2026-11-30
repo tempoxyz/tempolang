@@ -11,6 +11,8 @@
 //
 //   xe_cold mode [seed] [blocks] [ops]
 
+use std::bytes;
+
 // The node/iface.tl seam's results (a state backend, the precompile
 // dispatch): node/iface.tl declares them, and a program that links a
 // stub in its place declares the same enum.
@@ -114,7 +116,7 @@ fn xd_op(mode: u64) -> u64 {
         }
         xc_fa[a] = 1;
         xc_fn[a] = n;
-        xs_cp32(xd_fbp(a), bufaddr(xc_v));
+        std_bytes_cp32(xd_fbp(a), bufaddr(xc_v));
         return 0;
     }
     // storage only on genesis accounts (always present)
@@ -130,7 +132,7 @@ fn xd_op(mode: u64) -> u64 {
     }
     let k = a * XC_NS + s;
     xc_fs[k] = 1;
-    xs_cp32(xd_fvp(k), bufaddr(xc_v));
+    std_bytes_cp32(xd_fvp(k), bufaddr(xc_v));
     return 0;
 }
 
@@ -222,7 +224,7 @@ fn xd_acc() -> u64 {
         return xd_fail(21, 1);
     }
     xk_hseal(o);
-    xs_zero32(bufaddr(xc_v));
+    std_bytes_zero32(bufaddr(xc_v));
     xc_fill(o, kb, XsKind.ABal, bufaddr(xc_o));
     xw_put(w, kb, XsKind.ABal, bufaddr(xc_v), bufaddr(xc_o));
     xc_fill(o, kb, XsKind.ANonce, bufaddr(xc_o));
@@ -290,7 +292,7 @@ fn main() -> u64 {
         xc_slot[i] = kvr_next(bufaddr(xc_rng)) & 255;
         i = i + 1;
     }
-    xs_zero32(bufaddr(xc_r));
+    std_bytes_zero32(bufaddr(xc_r));
     if mode == 2 {
         return xd_acc();
     }
@@ -356,7 +358,7 @@ fn main() -> u64 {
                 if xd_eq(bufaddr(xc_r), bufaddr(xc_root)) == 0 {
                     xd_fail(6, b);
                 }
-                xs_zero32(bufaddr(xc_r));
+                std_bytes_zero32(bufaddr(xc_r));
             }
             // the block commits at once here: release its range, free its
             // slot keys (reclaimed two blocks later, or revived first)
@@ -377,7 +379,7 @@ fn main() -> u64 {
             state_root(bufaddr(xc_root));
         }
         st_commit_one();
-        xs_cp32(bufaddr(xc_prev), bufaddr(xc_root));
+        std_bytes_cp32(bufaddr(xc_prev), bufaddr(xc_root));
         mv_num(b); mv_put(' '); xd_hex(bufaddr(xc_root)); mv_put(10);
         b = b + 1;
     }

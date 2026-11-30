@@ -61,6 +61,8 @@
 // and exits 1. Success prints the counts and exits 0; a run whose
 // coverage misses a case it must cover exits 3.
 
+use std::bytes;
+
 // The node/iface.tl seam's results (a state backend, the precompile
 // dispatch): node/iface.tl declares them, and a program that links a
 // stub in its place declares the same enum.
@@ -346,7 +348,7 @@ var rk_m_rel: [u8; 16] = "release";
 // Field kind of field state f (0: absent, every field zero) into out.
 @trusted("refinement checker: f < 4, out 32 bytes") fn rk_fexp(f: u64, kind: u64, out: u64) -> u64 {
     if f == 0 {
-        return xs_zero32(out);
+        return std_bytes_zero32(out);
     }
     if kind == XsKind.ABal {
         return xc_word(out, rk_fbal[f]);
@@ -355,12 +357,12 @@ var rk_m_rel: [u8; 16] = "release";
         return xc_word(out, rk_fnon[f]);
     }
     if kind == XsKind.ACh {
-        return xs_cp32(out, rk_chp(f));
+        return std_bytes_cp32(out, rk_chp(f));
     }
     if kind == XsKind.Acc {
-        return xs_cp32(out, rk_ccp(f));
+        return std_bytes_cp32(out, rk_ccp(f));
     }
-    return xs_zero32(out);
+    return std_bytes_zero32(out);
 }
 
 // rr_'s root of map c (from scratch, once per map).
@@ -370,7 +372,7 @@ var rk_m_rel: [u8; 16] = "release";
     }
     let p = bufaddr(rk_rc) + 32 * c;
     if rk_rcv[c] == 1 {
-        return xs_cp32(out, p);
+        return std_bytes_cp32(out, p);
     }
     rk_dec(c);
     rr_reset();
@@ -395,7 +397,7 @@ var rk_m_rel: [u8; 16] = "release";
     rr_root(p);
     rk_rcv[c] = 1;
     rk_nstates = rk_nstates + 1;
-    return xs_cp32(out, p);
+    return std_bytes_cp32(out, p);
 }
 
 // Op o decoded into rk_ak, rk_aa, rk_af, rk_sk, rk_sv.
@@ -509,7 +511,7 @@ var rk_m_rel: [u8; 16] = "release";
     let got = bufaddr(rk_old);
     if rk_can == 3 && kind == XsKind.Acc {
         // canary 3: an abstraction that reads every commitment as zero
-        xs_zero32(bufaddr(rk_got));
+        std_bytes_zero32(bufaddr(rk_got));
         got = bufaddr(rk_got);
     }
     if r != IfRes.Ok || rk_eq(got, bufaddr(rk_exp)) == 0 {
@@ -594,8 +596,8 @@ var rk_m_rel: [u8; 16] = "release";
         let i = wadd(off, j);
         let q = rk_pn + j;
         rk_pkk[q] = xw_kid(i) | (xw_kind(i) << 32);
-        xs_cp32(bufaddr(rk_pv) + 32 * q, xw_val(i));
-        xs_cp32(bufaddr(rk_po) + 32 * q, xw_oldp(i));
+        std_bytes_cp32(bufaddr(rk_pv) + 32 * q, xw_val(i));
+        std_bytes_cp32(bufaddr(rk_po) + 32 * q, xw_oldp(i));
         j = j + 1;
     }
     rk_pn = rk_pn + n;
@@ -1051,8 +1053,8 @@ var rk_m_rel: [u8; 16] = "release";
         while j < rk_gc[g] fuel 4096 {
             let q = rk_gs[g] + j;
             rk_tkk[np + j] = rk_pkk[q];
-            xs_cp32(bufaddr(rk_tv) + 32 * (np + j), bufaddr(rk_pv) + 32 * q);
-            xs_cp32(bufaddr(rk_to) + 32 * (np + j), bufaddr(rk_po) + 32 * q);
+            std_bytes_cp32(bufaddr(rk_tv) + 32 * (np + j), bufaddr(rk_pv) + 32 * q);
+            std_bytes_cp32(bufaddr(rk_to) + 32 * (np + j), bufaddr(rk_po) + 32 * q);
             j = j + 1;
         }
         // the new range ng: its tables at RK_GMAX / 2 + ng first
@@ -1076,8 +1078,8 @@ var rk_m_rel: [u8; 16] = "release";
     let q = 0;
     while q < np fuel 65536 {
         rk_pkk[q] = rk_tkk[q];
-        xs_cp32(bufaddr(rk_pv) + 32 * q, bufaddr(rk_tv) + 32 * q);
-        xs_cp32(bufaddr(rk_po) + 32 * q, bufaddr(rk_to) + 32 * q);
+        std_bytes_cp32(bufaddr(rk_pv) + 32 * q, bufaddr(rk_tv) + 32 * q);
+        std_bytes_cp32(bufaddr(rk_po) + 32 * q, bufaddr(rk_to) + 32 * q);
         q = q + 1;
     }
     let g2 = 0;
@@ -1242,8 +1244,8 @@ var rk_gap: [u64; 12];
     rk_fbal[2] = 2;
     rk_fnon[3] = 1;
     rk_fbal[3] = 1;
-    xs_cp32(rk_chp(1), bufaddr(st_keb));
-    xs_cp32(rk_chp(3), bufaddr(st_keb));
+    std_bytes_cp32(rk_chp(1), bufaddr(st_keb));
+    std_bytes_cp32(rk_chp(3), bufaddr(st_keb));
     i = 0;
     while i < 32 fuel 32 {
         rk_fch[64 + i] = kvr_next(bufaddr(rk_rng)) & 255;

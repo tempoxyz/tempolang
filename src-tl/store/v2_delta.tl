@@ -38,6 +38,8 @@
 // pending block | 48 oldest live id | 56 next id | 1024 + 16 i: reader slot
 // i's layer pin (id + 1) | its pid | 8192 + 8 l: layer l's id.
 
+use std::bytes;
+
 @deterministic;
 
 const V2L_LCAP = 4096;            // layers
@@ -800,7 +802,7 @@ fn v2_pub_pending(block: u64) -> u64 {
             return 9;
         }
         let ce = v2l_at(wadd(coff, wmul(c, V2L_CE)), V2L_CE);
-        v2_cp32(ce, cs);
+        std_bytes_cp32(ce, cs);
         pf_w64(ce, V2L_CE, 32, len);
         pf_w64(ce, V2L_CE, 40, bo);
         rlp_copy_from(v2l_at(bo, len), len, 0, v2_cbuf, V2_CBUF, pf_r64(cs, 48, 32), len);
@@ -963,7 +965,7 @@ fn v2l_drop(k: u64) -> u64 {
         let r = v2lu_se(v2lu_rd(2 + v2lu_sc, p));
         let c = v2l_scmp(r, hk, hs);
         if c == 1 {
-            v2_cp32(out, mpt_sl(r, V2_SSE, 64, 32));
+            std_bytes_cp32(out, mpt_sl(r, V2_SSE, 64, 32));
             v2l_hits = wadd(v2l_hits, 1);
             return 1;
         }
@@ -973,7 +975,7 @@ fn v2l_drop(k: u64) -> u64 {
         p = p + 1;
     }
     if v2lu_wiped(hk) == 1 {
-        v2_zero32(out);
+        std_bytes_zero32(out);
         return 1;
     }
     return 0;
@@ -991,7 +993,7 @@ fn v2l_drop(k: u64) -> u64 {
             let r = v2l_se(l, p);
             let c = v2l_scmp(r, hk, hs);
             if c == 1 {
-                v2_cp32(out, mpt_sl(r, V2_SSE, 64, 32));
+                std_bytes_cp32(out, mpt_sl(r, V2_SSE, 64, 32));
                 v2l_hits = wadd(v2l_hits, 1);
                 return 1;
             }
@@ -1001,7 +1003,7 @@ fn v2l_drop(k: u64) -> u64 {
             p = p + 1;
         }
         if v2l_wiped(l, hk) == 1 {
-            v2_zero32(out);
+            std_bytes_zero32(out);
             return 1;
         }
     }
@@ -1035,7 +1037,7 @@ fn v2l_drop(k: u64) -> u64 {
 
 // Slot entry r as a leaf at lr (vlen 0: a delete).
 @span(r, V2_SSE, lr, V2_LR) fn v2l_slr(r: u64, lr: u64) -> u64 {
-    v2_cp32(lr, mpt_sl(r, V2_SSE, 32, 32));
+    std_bytes_cp32(lr, mpt_sl(r, V2_SSE, 32, 32));
     let v = mpt_sl(r, V2_SSE, 64, 32);
     if v2_z32(v) == 1 {
         pf_w64(lr, V2_LR, 32, 0);
@@ -1049,7 +1051,7 @@ fn v2l_drop(k: u64) -> u64 {
 // Account entry e as a leaf at lr (vlen 0: deleted).
 @span(e, V2L_AE, lr, V2_LR) fn v2l_alr(e: u64, lr: u64) -> u64 {
     if pf_r64(e, V2L_AE, 216) == 0 {
-        v2_cp32(lr, e);
+        std_bytes_cp32(lr, e);
         pf_w64(lr, V2_LR, 32, 0);
         return 0;
     }
@@ -1418,7 +1420,7 @@ var v2l_it_lhs: [u8; 32];
         it = it + 1;
         if v2l_it_ph == 0 && v2l_it_pend == 0 && v2l_it_wiped == 0 {
             if v2_next_page(mpt_sl(pr, 96, 64, 32), mpt_sl(pr, 96, 32, 32)) == 1 {
-                v2_cp32(pr, bufaddr(v2_it_hs));
+                std_bytes_cp32(pr, bufaddr(v2_it_hs));
                 v2l_it_ph = 1;
             } else {
                 v2l_it_pend = 1;
@@ -1440,9 +1442,9 @@ var v2l_it_lhs: [u8; 32];
         }
         if c == 0 {
             v2l_it_ph = 0;
-            v2_cp32(kout, mpt_sl(pr, 96, 64, 32));
-            v2_cp32(vout, mpt_sl(pr, 96, 32, 32));
-            v2_cp32(bufaddr(v2l_it_lhs), pr);
+            std_bytes_cp32(kout, mpt_sl(pr, 96, 64, 32));
+            std_bytes_cp32(vout, mpt_sl(pr, 96, 32, 32));
+            std_bytes_cp32(bufaddr(v2l_it_lhs), pr);
             return 1;
         }
         if c == 1 {
@@ -1451,9 +1453,9 @@ var v2l_it_lhs: [u8; 32];
         let r = v2l_ovp(0, v2l_it_i);
         v2l_it_i = wadd(v2l_it_i, 1);
         if v2_z32(mpt_sl(r, V2L_OVE, 64, 32)) == 0 {
-            v2_cp32(kout, mpt_sl(r, V2L_OVE, 96, 32));
-            v2_cp32(vout, mpt_sl(r, V2L_OVE, 64, 32));
-            v2_cp32(bufaddr(v2l_it_lhs), mpt_sl(r, V2L_OVE, 32, 32));
+            std_bytes_cp32(kout, mpt_sl(r, V2L_OVE, 96, 32));
+            std_bytes_cp32(vout, mpt_sl(r, V2L_OVE, 64, 32));
+            std_bytes_cp32(bufaddr(v2l_it_lhs), mpt_sl(r, V2L_OVE, 32, 32));
             return 1;
         }
     }
@@ -1518,7 +1520,7 @@ fn v2l_it_accts() -> u64 {
         it = it + 1;
         if v2l_ai_ph == 0 && v2l_ai_pend == 0 {
             if v2_next_account_page(mpt_sl(pa, 32, 0, 20), pd) == 1 {
-                v2_cp32(ph, bufaddr(v2_ai_hk));
+                std_bytes_cp32(ph, bufaddr(v2_ai_hk));
                 v2l_ai_ph = 1;
             } else {
                 v2l_ai_pend = 1;

@@ -54,6 +54,8 @@
 // installed from windows), x3r_win (slots read on L by (w) and the end),
 // x3r_us (L's us for it, a one-time cost), x3r_ns (windows not still).
 
+use std::bytes;
+
 @deterministic;
 
 // A knob or a one-shot flag of this file (a machine, not a number).
@@ -212,7 +214,7 @@ fn x3r_runs(p: u64, d: u64) -> u64 {
     let bad = 0;
     if xn_rd(nm, ck, 0, cv) == 0 || mem_eq(cv, rs, 32) == 0 {
         bad = 1;
-    } else if xe_w32z(rs) == 0 {
+    } else if std_bytes_is_zero32(rs) == 0 {
         hd_map(ck, rs, 32, HD_SEEN);
         if xn_rd(nm, ck, 0, cv) == 0 || hd_iszero(cv, 24) == 0 {
             bad = 1;
@@ -262,7 +264,7 @@ fn x3r_take() -> u64 {
             x3_hold(i);
             x3r_n_ins = wadd(x3r_n_ins, 1);
             let e = bswap(load64(tu + 88));
-            if e != 0 && xe_w32z(rs) == 0 && xe_seen_find(mm, rs) == 0 {
+            if e != 0 && std_bytes_is_zero32(rs) == 0 && xe_seen_find(mm, rs) == 0 {
                 xe_seen_put(mm, rs, i, e);
             }
             if x3r_check == X3rFlag.On {

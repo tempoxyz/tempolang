@@ -11,8 +11,10 @@ rlp.tl
 store/mpt.tl
 store/pages.tl
 store/mpt_mem.tl
+lib/mem.tl
 xe/xe_sys.tl
 store/r3_sys.tl
+std/bytes.tl
 store/r3.tl
 tests/refck_root.tl
 tests/refck_r3.tl

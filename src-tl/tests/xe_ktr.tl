@@ -57,6 +57,8 @@
 // The state checks (xk_balcheck, xk_ringcheck, xk_seencheck,
 // xk_closecheck) compare a kernel state with any model state.
 
+use std::bytes;
+
 const XK_PER = 20;                   // blocks per chain
 const XK_C = 0;                      // model states: committed (xa_* reads state 0)
 const XK_S = 1;                      //   the run, transaction by transaction
@@ -585,7 +587,7 @@ fn xk_oos(b: u64, r: u64, j: u64) -> u64 {
         return 0;
     }
     let ring = m + XE_RING + 32 * q;
-    if xe_zero32(ring) == 0 {
+    if std_bytes_is_zero32(ring) == 0 {
         let oc = xe_seen_find(m, ring);
         if oc != 0 && oc <= XE_SCAP {
             xe_seen_del(m, oc - 1);

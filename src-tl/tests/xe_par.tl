@@ -30,6 +30,8 @@
 //
 // Exit 1 on a mismatch, 2 when a case the test relies on never occurred.
 
+use std::bytes;
+
 const XPT_NS = 5;
 const XPT_MAXA = 512;
 const XPT_MAXN = 256;
@@ -458,7 +460,7 @@ fn xpt_prefill() -> u64 {
         while k < XPT_NS fuel XPT_NS {
             let m = xpt_s(k);
             let rp = m + XE_RING + 32 * slot;
-            if xe_zero32(rp) == 0 {
+            if std_bytes_is_zero32(rp) == 0 {
                 let c = xe_seen_find(m, rp);
                 if c != 0 && c <= XE_SCAP {
                     xe_seen_del(m, c - 1);
@@ -851,7 +853,7 @@ fn xpt_ref(n: u64) -> u64 {
                 }
                 if why == 0 {
                     let rp = m + XE_RING + 32 * xpt_slot(j);
-                    if xe_zero32(rp) == 0 {
+                    if std_bytes_is_zero32(rp) == 0 {
                         xr0_ev[j] = 1;
                         if xe_seen_val(m, rp) > now {
                             why = 7;

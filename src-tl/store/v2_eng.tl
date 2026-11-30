@@ -18,6 +18,8 @@
 // this process may use), TL_V2_BUCKET (leaves per bucket; default 512),
 // TL_V2_CANARY (store/v2_import.tl's canaries, for tests).
 
+use std::bytes;
+
 @deterministic;
 
 const ENG_MMAX = 256;
@@ -310,7 +312,7 @@ fn eng_bulk_dump(fd: u64, size: u64) -> u64 {
         return 12;
     }
     let cur = bufaddr(v2e_v);
-    v2_zero32(cur);
+    std_bytes_zero32(cur);
     v2_slot(addr, slot, cur);
     if pf_cmp(cur, val) == 2 {
         return v2_put_slot(addr, slot, cur);

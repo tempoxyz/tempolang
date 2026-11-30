@@ -68,6 +68,8 @@
 // Checked: every region is a span global of constant size, read through
 // accessors that halt outside it (exit V3T_HALT).
 
+use std::bytes;
+
 @deterministic;
 
 const V3T_AE = 224;              // account entry
@@ -1152,7 +1154,7 @@ fn v3t_mcell(six: u64, h: u64, hd: u64, tc: u64) -> u64 {
     v3t_am_hd = load64(px);
     v3t_am_tc = c;
     v3t_am_g = v3t_ixg;
-    v3t_cp20(bufaddr(v3t_am_k), addr);
+    std_bytes_cp20(bufaddr(v3t_am_k), addr);
     if v3t_ast_n != 0 && v3t_canary != 16 {
         // a fill both of whose buckets were refused (v3t_st_slot)
         let fo = v3t_afind_st(h, a0, a1, a2);
@@ -1192,14 +1194,6 @@ fn v3t_mcell(six: u64, h: u64, hd: u64, tc: u64) -> u64 {
         i = wadd(i, 1);
         n = n + 1;
     }
-    return 0;
-}
-
-@insns(42)
-@total @span(d, 20, s, 20) fn v3t_cp20(d: u64, s: u64) -> u64 {
-    store64(d, load64(s));
-    store64(d + 8, load64(s + 8));
-    store64(d + 12, load64(s + 12));
     return 0;
 }
 
