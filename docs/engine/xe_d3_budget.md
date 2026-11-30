@@ -23,7 +23,7 @@ matches the 10 GiB runs' (9.91, 11.48); each row is a subtree's inclusive time.
 | xe pipeline outside the import (xe_hot_put / x3_tail 1.78, key hashing keccak256_many 0.85 in part) | SCHED | 2.48 | 0.3 (selection) | |
 | state reads on L (d3_slot: v3t_sfind 1.0, hot-table answers 0.5, slot hashing 0.3; inside the rows above) | W8 (P stage) / W1 | 1.95 | 0.5 resident, 0 cold | keep every miss off L (ENGINE.md 10.2) |
 | block begin (xe_block_begin: disk3's v2 view advance on L, d3x_pre / sd2r_advance / v2_load_index 1.02) | W1 | 1.79 | 0 | the reader view's index reload belongs off L; TL_V2_SHX: d3x_pre 0.68 -> 0.46-0.53 by L's timers, banks taken for ~40% of generations (the lagging mempool reader's pin holds the rest); left: the meta chain's parse ~28 ms and the layers' union ~35 ms an advance |
-| seal (xe_seal_block: disk3 seal and keep, d3x_build staging 1.16 incl. 0.6 kernel (madvise, faults); tx and receipts tries 0.63) | W1 (staging), SCHED (tries) | 1.58 | 1.0 build+seal, 0 receipts root | TL_D3X_RING=512 (default): d3x_build 1.01 -> 0.20 and d3x_reclaim 0.24 -> 0 by L's timers |
+| seal (xe_seal_block: disk3 seal and keep, d3x_build staging 1.16 incl. 0.6 kernel (madvise, faults); tx and receipts tries 0.63) | W1 (staging), SCHED (tries) | 1.58 | 1.0 build+seal, 0 receipts root | TL_D3X_RING (default the record budget / 16 within 512..1024 MiB): d3x_build 1.01 -> 0.20 and d3x_reclaim 0.24 -> 0 by L's timers; at bloat1gf on bfae3922 0.87 -> 0.17 and 0.24 -> 0, L's page faults 0.294 -> 0.009 a transaction (docs/REAL_STATE.md) |
 | finalize and commit (vt_fin_ovl: d3_commit_to 1.11: record-table commit 0.40, nonce-ring tables' adopt 0.41-0.72) | W1 | 1.45 | 0.5 | d3_commit_to 1.07 -> 0.61 by L's timers: v3t_commit1's one walk (TL_D3_CFUSE) 0.38 -> 0.20, the ring's reclaim gone; the nonce feeder's adopt (d3hf_step) 0.37 either way (TL_D3HF_KEEP neutral at 10 GiB) |
 | consensus thread work on L (sx_report, cct) | W6 | ~0.5 | 0 (own thread at 300k) | |
 | **L total** | | **10.80** (9.91-11.48 at 10 GiB) | **5.1** | |
@@ -47,6 +47,8 @@ cap is the senders' answered rate (55-57k offered against 2,000 in-flight slots)
 | **node total** | | **75.3-75.4** | **44** |
 
 ## Changes
+
+- 2026-11-30, bfae3922, the store-off-L landing by its knobs on one binary (before: TL_D3X_RING=0 TL_D3_CFUSE=0 TL_V2_SHX=0; docs/REAL_STATE.md): bloat1gf, 150k offered, TL_XE_SRC=1, N=3 interleaved on one m4-metal-large (sv_w8MVaoAwwN23g, 4,060-4,061 MHz): L 10.10 -> 9.08 us/tx, L's page faults 0.294 -> 0.009 a transaction, included 85,469 -> 93,182 tx/s (+9.0%). By the L line: d3x_build 0.87 -> 0.17, d3x_reclaim 0.24 -> 0, d3s_commit1 0.36 -> 0.19, d3_commit_to 1.0-1.2 -> 0.44-0.49, d3x_pre 0.07-0.26 -> 0.44-0.53 (the bank wait); the five -1.4 us/tx. TL_D3X_RING=1024, TL_V3_RT_POP=2 and TL_D3R_SXOWN=1: within noise (+0.9%, +0.3%, +1.3% tx/s; L 9.03-9.29), no default changed. The ring takes ~1,183 bytes a transaction: 512 MiB holds ~15 blocks of 30k.
 
 - 2026-11-30, 8202b934 at X-M4 settings (xe's intake, admission in its own process): L 12.07 µs/tx over disk3 against 7.36 in memory; the 4.7 split in docs/REAL_STATE.md ("the disk tier costs L 4.7 µs/tx"): ring and seen fill +1.61 (W8), staging for the stager +1.06 with 0.29 page faults per transaction (W1), block begin +1.05 (W1), finalize and commit +1.03 (W1), record-table version chains for the general segment and x3's puts +1.85 (W8/IFACE, state_iface.md phase 2).
 
