@@ -3740,7 +3740,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/import.tl` | `imp_env_read` | open(2), read(2) and close(2) of /proc/self/environ (the NUL-terminated path imp_px_env) into the IMP_ENVCAP-byte span b: its length, at most IMP_ENVCAP |
 | `src-tl/node/import.tl` | `cr_open` | open(2) of the NUL-terminated name in its own 16-byte cr_fn (tl-crit.bin), O_WRONLY   O_CREAT   O_TRUNC, mode 0644: the fd or a negative errno |
 | `src-tl/node/mempool.tl` | `mp_sys_open` | open(2) of the caller's 0-terminated path, O_RDONLY   O_NONBLOCK (a raw syscall; the kernel reads the path and fails on a bad pointer) |
-| `src-tl/node/mempool.tl` | `mp_raw_of` | mp_raw[s] is 0 or maps mp_cap[s] bytes: every assignment sets both (mp_add: an arena block of that size; rcw_one: the job's len bytes; node_build's nbk_fill/nbp_fill: an entry's len bytes, checked inside the NBP_SEL-byte selection; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s] |
+| `src-tl/node/mempool.tl` | `mp_raw_of` | mp_raw[s] is 0 or maps mp_cap[s] bytes: every assignment sets both (mp_init: slot s's MP_SLOT bytes of its slab; mp_add: slot s's buffer of mp_cap[s] = 512 << k bytes at mp_rb[k] + s * mp_cap[s], inside class k's MP_N such buffers (class 0 the slab, the others mp_init's mappings); rcw_one: the job's len bytes; node_build's nbk_fill/nbp_fill: an entry's len bytes, checked inside the NBP_SEL-byte selection; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s] |
 | `src-tl/node/mempool.tl` | `mp_key` | load64 of the caller's hash: every caller passes a 32-byte hash (mp_hh, a slot's mp_h entry, a driver's or RPC request's hash buffer), as callers pass mem_eq its buffers |
 | `src-tl/node/mempool.tl` | `sc_sys_open` | open(2) of the 0-terminated global path sc_envp, read-only (a raw syscall) |
 | `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers check np_need(n, i + 1) first, so the input holds its 32 bytes |
@@ -3771,10 +3771,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/state_full.tl` | `sf_sys_stat` | stat(2) of the caller's NUL-terminated path into the 256-byte sf_stb (struct stat is 144 bytes; the kernel reads the path and fails on a bad pointer) |
 | `src-tl/node/state_full.tl` | `sf_unmap` | munmap(2) of the n bytes at p that the caller mapped and drops after (prestate_bloat_file's mmap(n), node/snap.tl's sn_map_ro(fd, n)) |
 | `src-tl/node/val_glue.tl` | `vg_rawb` | vg_rawa is the RAW_CAP-byte arena block node_start allocated into raw (its only assignment, made with raw's; the arena never frees); halts unless raw is that block |
-| `src-tl/node/val_glue.tl` | `vg_gbp` | vg_gb is 0 or the VG_GB_CAP-byte block node_gossip_tx allocated (its only assignment); halts on 0 and on n > VG_GB_CAP |
+| `src-tl/node/val_glue.tl` | `vg_gbp` | vg_gb is 0 or the VG_GB_CAP-byte block vg_gb_buf allocated (its only assignment); halts on 0 and on n > VG_GB_CAP |
 | `src-tl/node/val_glue.tl` | `vgl_sf_bl_root` | the state backend's sf_bl_root (node/state_full.tl, node/state_disk3.tl) is 0 or its 32-byte bloated root (bufaddr of a 32-byte global): the state files' root into the 32 bytes at out32, 0 when none was loaded |
 | `src-tl/node/val_glue.tl` | `vgl_vr_anchor` | node/val_rpc.tl's vr_anchor of the vt_tip_len block bytes at vt_tip_raw (the voter's tip block, a pointer without a span) |
-| `src-tl/node/voter.tl` | `vt_rawb` | vt_raw[i] / vt_cap[i] are assigned together only in vt_init, to nd_mmap(VT_SLOTB) / VT_SLOTB (never unmapped), and in vt_keep_slot, to nd_alloc(c) / c (an arena block; the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i] |
+| `src-tl/node/voter.tl` | `vt_rawb` | vt_raw[i] / vt_cap[i] are assigned together only in vt_init, to nd_mmap(VT_SLOTB) / VT_SLOTB (never unmapped), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i] |
 | `src-tl/node/voter.tl` | `vtx_ovl_has` | the state backend's ovl_has for node/vpx.tl and node/pipe.tl: d32 is 32 bytes (vpx_vdig, vpx_vpar and pp_dg slot digests, which carry no span) |
 | `src-tl/node/voter.tl` | `vtx_ovl_seal` | the state backend's ovl_seal for node/vpx.tl: d32 is 32 bytes (a vpx_at entry digest) |
 | `src-tl/node/voter.tl` | `vtx_ovl_commit` | the state backend's ovl_commit for node/vpx.tl: d32 is 32 bytes (a vpx_at entry digest) |
@@ -4055,7 +4055,7 @@ left out; the run-phase reach is 6,067 functions in the full build and
 6,728 in the xe build (5,050 and 5,519 from the consensus handlers alone at
 47b1a659). docs/TYPES_LEDGER.md lists them by file and lane.
 
-Static allocation ratchet: static_alloc <= 21 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
+Static allocation ratchet: static_alloc <= 13 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
 

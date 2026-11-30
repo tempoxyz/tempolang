@@ -283,7 +283,7 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 
 @halts("unreviewed") fn vtx_imp_seal(blk: u64) -> u64 { return imp_seal(blk); }
 // Slot i's block (vt_raw / vt_len) as a span of its n bytes.
-@trusted("vt_raw[i] / vt_cap[i] are assigned together only in vt_init, to nd_mmap(VT_SLOTB) / VT_SLOTB (never unmapped), and in vt_keep_slot, to nd_alloc(c) / c (an arena block; the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i]") @span(return, n) fn vt_rawb(i: u64, n: u64) -> u64 {
+@trusted("vt_raw[i] / vt_cap[i] are assigned together only in vt_init, to nd_mmap(VT_SLOTB) / VT_SLOTB (never unmapped), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i]") @span(return, n) fn vt_rawb(i: u64, n: u64) -> u64 {
     if i >= VT_N || vt_raw[i] == 0 || n != vt_len[i] || n > vt_cap[i] {
         rt_fatal(70);
         return 0;
@@ -316,9 +316,10 @@ fn vtx_pl(i: u64) -> u64 {
 // allocation, as TigerBeetle's: sized at start-up, nothing allocated once
 // the node runs): each slot's VT_SLOTB bytes, the finalized tip's, and the
 // receipts ring's VT_RXN entries (vt_rx_save). The mappings are lazy, so a
-// buffer's pages are touched only as far as its largest block. The growth
-// paths in vt_keep_slot, vt_keep_tip and vt_rx_save stay for a block past
-// the limit (none decodes: node/vectors.tl RAW_CAP).
+// buffer's pages are touched only as far as its largest block. Nothing
+// grows past them: vt_node_block and vt_anchor refuse a block past
+// VT_SLOTB (none decodes: node/vectors.tl RAW_CAP), so vt_keep_slot and
+// vt_keep_tip always copy into these.
 const VT_SLOTB = 134217728;     // a block's bytes at most (node/vectors.tl RAW_CAP)
 @once fn vt_init() -> u64 {
     if vt_ready == 1 {
@@ -510,38 +511,23 @@ var vt_dc_pn: u64;
     return vt_decode(p, n);
 }
 
-// A kept block buffer's new capacity for n bytes: at least twice the old
-// one (and 64 KiB), so a buffer outgrown by blocks that grow a little at a
-// time is replaced a logarithmic number of times. The arena never frees: a
-// buffer regrown at every new maximum (n + 64) left ~310 MiB behind over a
-// 60 s ramp at 36k tx/s (53 + 33 regrowths, scripts/engine/xe_box.sh).
-@total fn vt_grow(old: u64, n: u64) -> u64 {
-    let c = wadd(n, 64);
-    if c < 65536 {
-        c = 65536;
-    }
-    if old < 4611686018427387904 && c < 2 * old {
-        c = 2 * old;
-    }
-    return c;
-}
-
 // Copies n bytes at p into slot s's buffer (vt_raw, vt_cap), or the
-// finalized tip's (vt_tip_raw, vt_tip_cap), grown in the arena when too
-// small; returns the buffer (nothing to copy when p is that buffer
-// already: vt_node_block's).
+// finalized tip's (vt_tip_raw, vt_tip_cap), which vt_init maps at
+// VT_SLOTB, a block's bytes at most; returns the buffer (nothing to copy
+// when p is that buffer already: vt_node_block's). Nothing grows on the
+// block path: a block past VT_SLOTB (vt_node_block refuses one) is not
+// copied, and p itself is returned.
 fn vt_keep_slot(s: u64, p: u64, n: u64) -> u64 {
     if s >= VT_N || n > VT_NONE - 64 {
         rt_fatal(70);
         return 0;
     }
+    vt_init();
     if p != 0 && p == vt_raw[s] && n <= vt_cap[s] {
         return p;
     }
     if vt_cap[s] < n || vt_raw[s] == 0 {
-        let c = vt_grow(vt_cap[s], n);
-        vt_raw[s] = nd_alloc(c);
-        vt_cap[s] = c;
+        return p;               // never: n <= VT_SLOTB (vt_node_block)
     }
     mem_copy(vt_raw[s], p, n);
     return vt_raw[s];
@@ -552,10 +538,9 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
+    vt_init();
     if vt_tip_cap < n || vt_tip_raw == 0 {
-        let c = vt_grow(vt_tip_cap, n);
-        vt_tip_raw = nd_alloc(c);
-        vt_tip_cap = c;
+        return p;               // never: a kept block's n <= VT_SLOTB
     }
     mem_copy(vt_tip_raw, p, n);
     return vt_tip_raw;
@@ -566,6 +551,12 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
 @grant(decode) @span(digest, 32) fn vt_node_block(digest: u64, bytes: u64, len: Len) -> u64 {
     vt_init();
     vt_n_block = wadd(vt_n_block, 1);
+    if len > VT_SLOTB {
+        // past every slot's buffer: far over a block's RLP limit (PR_CAP),
+        // so no node takes it; not kept, as a block that does not decode
+        vt_n_baddig = wadd(vt_n_baddig, 1);
+        return 0;
+    }
     if vt_find(digest) != VT_NONE {
         return 0;
     }
@@ -2050,8 +2041,8 @@ fn vt_prune() -> u64 {
 // a follow run) without executing it: its bytes become the tip.
 @grant(decode) fn vt_anchor(bytes: u64, len: Len) -> u64 {
     vt_init();
-    if vt_decode(bytes, len) != 0 {
-        return 1;
+    if len > VT_SLOTB || vt_decode(bytes, len) != 0 {
+        return 1;               // past the tip's buffer (vt_keep_tip), or no block
     }
     let b = vt_keep_tip(bytes, len);
     vt_tip_len = len;

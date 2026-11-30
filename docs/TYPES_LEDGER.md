@@ -191,6 +191,34 @@ rcw_worker; r3_prod_set), map 2 (sr3_mapsh, st_shm_back), direct 6
 (nd_alloc, nd_map, nd_mmap from callers outside a guard; ax_new, kx_new per
 dev-p2p handshake; mpt_block).
 
+The last 35 (2026-11-30, m4-metal-large sv in FRA, base main 5aec1b6d, xe
+at 150k offered with the X-M4 settings, 6 interleaved rounds, every chain
+imported all_ok by the full validator; main drifted 109.5k to 105.0k over
+the session, so arms are compared within each round):
+
+| arm | landed tx/s (6 rounds) | median | vs main |
+|---|---|---|---|
+| main 5aec1b6d | 109,501 / 107,866 / 104,991 / 105,411 / 106,323 / 106,473 | 106,398 | |
+| RPC + consensus/net/xe (#927, #930) | 104,428 / 105,283 / 106,565 / 105,680 / 109,165 / 106,004 | 105,842 | -0.5% (paired -0.05%) |
+| + node pipeline (this change) | 109,027 / 106,763 / 103,837 / 104,559 / 106,124 / 105,057 | 105,591 | -0.8%, ranges overlap |
+| + store (r3 setup, flush tables, slots overlay, the parallel rebuild split) | 104,798 / 104,737 / 104,691 / 104,787 / 105,364 / 102,710 | 104,762 | -1.5%: didn't pay |
+
+Didn't pay: the store arm (r3_prep building r3's JIT, rings and handle page
+at startup, the R3_SHB shared map made before the early forks, the flush
+tables and slots overlay mapped at startup, st_compact split into a serial
+block-path rebuild and a snapshot-load parallel one). It removes 8 functions
+(r3_respawn, r3_prod_set, sr3_first, sr3_mapsh, st_shm_back, st_compact_par,
+mm_flush_begin, mpt_block) but measured ~1% below the arm without it in 5
+of 6 rounds; it stays on its branch. A first box with all four lanes
+measured 105,159 against main's 107,827 (-2.5%).
+
+Left after this change: the store arm's 8 above; bnj_init and
+p384_jit_init (precompile JITs: building them at startup writes code pages
+runs that never call them would not); sf_init (the input's state sizes are
+read later in node_start); x4_start (forks the sealer under TL_XE=4); nd_map
+(the speculative build child's own shared map, made after its fork on
+purpose).
+
 ## Zero @trusted: the trusted base
 
 Goal: 0 @trusted functions and 0 @legacy files under src-tl. What stays

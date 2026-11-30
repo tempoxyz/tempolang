@@ -178,6 +178,20 @@ const T_NONCE_KEY = 6;
 var imp_have_parent: u64;
 var imp_p_hash: BlockHash;     // 32
 var imp_p_state_root: StateRoot; // 32
+// 1 once imp_init ran (its buffers are mapped): imp_p_hash is mapped at
+// startup (imp_p_hash_buf), so its 0 no longer says imp_init has not run.
+var imp_p_on: u64;
+unitless imp_p_on "a 0/1 flag: imp_init ran, not a count";
+
+// imp_p_hash on first use: at startup by node/val_glue.tl nd_warm, so a
+// worker forked before imp_init (node/propose.tl rcw_worker) inherits the
+// untouched block in place of making its own; imp_init maps its own.
+@total fn imp_p_hash_buf() -> u64 {
+    if imp_p_hash == 0 {
+        imp_p_hash = nd_alloc(32);
+    }
+    return 0;
+}
 // Deferred state roots (a bulk replay, the follower's Q line): with
 // imp_root_every > 1 only a block whose number is a multiple of it computes
 // and checks the state root, which then covers every block since the last
@@ -252,6 +266,7 @@ fn imp_init(chain: SchedChain) -> u64 {
     imp_root = nd_alloc(32);
     imp_b_rroot = nd_alloc(32);
     imp_p_hash = nd_alloc(32);
+    imp_p_on = 1;
     imp_p_state_root = nd_alloc(32);
     imp_sys = nd_alloc(IMP_MAX_TX);
     imp_skip = nd_alloc(IMP_MAX_TX);
@@ -1179,21 +1194,31 @@ var imp_kept_used: u64;
 var imp_kept_over: u64;
 var imp_kept_num: BlockNum;
 
-// node/rpc.tl's mappings (span globals: nd_mmap of these sizes, 0 before;
-// imp_keep_tx maps them on first use where rpc.tl did not).
+// The kept receipts' mappings (span globals: nd_mmap of these sizes, 0
+// before): made on first use, at startup by node/val_glue.tl nd_warm (and
+// node/rpc.tl rpc_init where that runs first), untouched until a receipt
+// is kept. Whether receipts are kept is imp_keep, not these pointers.
 const IMP_KEPT_REC = 2097152;   // IMP_MAX_TX * 32
-@span(return, IMP_KEPT_REC) fn imp_kept_m() -> u64 {
+@total fn imp_kept_map() -> u64 {
     if imp_kept == 0 {
         imp_kept = nd_mmap(IMP_KEPT_REC);
     }
-    if imp_kept == 0 { exit(95); }
-    return imp_kept;
+    return 0;
 }
-@span(return, IMP_KEPT_CAP) fn imp_kept_logs_m() -> u64 {
+@total fn imp_kept_logs_map() -> u64 {
     if imp_kept_logs == 0 {
         imp_kept_logs = nd_mmap(IMP_KEPT_CAP);
         nd_pool_note(imp_kept_logs, IMP_KEPT_CAP, ND_P_IMP_KEPT_LOGS);
     }
+    return 0;
+}
+@span(return, IMP_KEPT_REC) fn imp_kept_m() -> u64 {
+    imp_kept_map();
+    if imp_kept == 0 { exit(95); }
+    return imp_kept;
+}
+@span(return, IMP_KEPT_CAP) fn imp_kept_logs_m() -> u64 {
+    imp_kept_logs_map();
     if imp_kept_logs == 0 { exit(95); }
     return imp_kept_logs;
 }

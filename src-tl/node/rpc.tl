@@ -177,9 +177,8 @@ world rpc_ring_os { disk: rs_fmap, rs_fdmap; }
     rs_tx_tab = nd_mmap(rs_txht * 16);
     rs_tmp = nd_alloc(256);
     rs_bloom = nd_alloc(256);
-    imp_kept = nd_mmap(IMP_KEPT_REC);
-    imp_kept_logs = nd_mmap(IMP_KEPT_CAP);
-    nd_pool_note(imp_kept_logs, IMP_KEPT_CAP, ND_P_IMP_KEPT_LOGS);
+    imp_kept_map();                 // node/import.tl (made at startup by nd_warm where it runs)
+    imp_kept_logs_map();
     imp_keep = 1;
     // node/rpc_logz.tl's dictionary, index and buffers
     lz_dict = nd_mmap(LZ_DB);

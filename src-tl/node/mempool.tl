@@ -48,6 +48,19 @@ enum MpState {
     Ok,   // decodes as a transaction (node_propose)
 }
 
+// The raw transactions' buffers, in size classes: class k holds MP_N
+// buffers of 512 << k bytes (512 .. MP_MAXTX), slot s's at mp_rb[k] + s
+// times that. Class 0 is mp_init's slab (MP_SLOT = 512, faulted in by
+// mp_touch before the clock); classes 1 .. MP_RCL are one reserved private
+// mapping each (MAP_NORESERVE, on 4 KiB pages: MADV_NOHUGEPAGE), so a
+// larger buffer costs only the pages its bytes touch. mp_add copies a
+// transaction into its slot's buffer of the smallest class that holds it,
+// unless the slot's buffer already does: nothing is allocated per
+// transaction, and no outgrown buffer is left behind as the arena's were.
+const MP_RC = 9;
+const MP_RCL = 8;                   // the last class: 512 << MP_RCL is MP_MAXTX
+var mp_rb: [u64; MP_RC];
+
 var mp_ready: u64;
 var mp_fd: u64;                   // 0: no source
 var mp_on: u64;                   // 1: blocks are watched (mp_open, mp_enable)
@@ -278,8 +291,23 @@ var mp_cmp_on: u64;               // 0 not read yet, 1 off, 2 on
         mp_cap[s] = MP_SLOT;
         s = s + 1;
     }
+    mp_rb[0] = slab;
+    let k = 1;
+    while k < MP_RC fuel MP_RC {
+        mp_rb[k] = mp_rb_map(MP_N * (512 << k));
+        k = k + 1;
+    }
     mp_ready = 1;
     return 0;
+}
+
+// Class mappings (mp_rb): n private bytes kept on 4 KiB pages (node/hex.tl
+// nd_map under nd_shm_sparse), 0 when the mapping fails.
+@total @span(return, n) fn mp_rb_map(n: u64) -> u64 {
+    nd_shm_sparse = 1;
+    let m = nd_map(n, 0);
+    nd_shm_sparse = 0;
+    return m;
 }
 
 // The slot buffers' pages faulted in now (the validator, before its
@@ -327,7 +355,7 @@ fn mp_enable() -> u64 {
 }
 
 // Slot s's raw transaction (its first n bytes) and its 32-byte hash.
-@trusted("mp_raw[s] is 0 or maps mp_cap[s] bytes: every assignment sets both (mp_add: an arena block of that size; rcw_one: the job's len bytes; node_build's nbk_fill/nbp_fill: an entry's len bytes, checked inside the NBP_SEL-byte selection; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s]") @span(return, n) fn mp_raw_of(s: u64, n: u64) -> u64 {
+@trusted("mp_raw[s] is 0 or maps mp_cap[s] bytes: every assignment sets both (mp_init: slot s's MP_SLOT bytes of its slab; mp_add: slot s's buffer of mp_cap[s] = 512 << k bytes at mp_rb[k] + s * mp_cap[s], inside class k's MP_N such buffers (class 0 the slab, the others mp_init's mappings); rcw_one: the job's len bytes; node_build's nbk_fill/nbp_fill: an entry's len bytes, checked inside the NBP_SEL-byte selection; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s]") @span(return, n) fn mp_raw_of(s: u64, n: u64) -> u64 {
     if s >= MP_N { rt_fatal(99); return 0; }
     if mp_raw[s] == 0 || n > mp_cap[s] { rt_fatal(99); return 0; }
     return mp_raw[s];
@@ -501,11 +529,24 @@ fn mp_unseen(h32: u64) -> u64 {
 sealed MpIn = mp_add;
 
 // Adds n raw bytes at p. 1 added, 0 refused (counted).
-@mem_grow("mp_raw[s] regrows to n + 64 bytes in the arena, which keeps every outgrown buffer: less than doubling (215), left for the block-path allocation work") @run(report) fn mp_add(p: u64, n: u64) -> MpIn {
+@run(report) fn mp_add(p: u64, n: u64) -> MpIn {
     mp_init();
     let hh = mp_hhp();
     if n == 0 || n > MP_MAXTX {
         mp_n_bad = wadd(mp_n_bad, 1);
+        return 0;
+    }
+    // the smallest class that holds n (mp_rb; MP_MAXTX is the last's)
+    let rk = 0;
+    while rk < MP_RCL fuel MP_RCL {
+        if (512 << rk) >= n {
+            break;
+        }
+        rk = rk + 1;
+    }
+    let rc = 512 << rk;
+    if rc < n || mp_rb[rk] == 0 {
+        mp_n_bad = wadd(mp_n_bad, 1);       // never: mp_init maps every class
         return 0;
     }
     // the hash the caller has already (node/spv.tl spv_pump)
@@ -563,12 +604,8 @@ sealed MpIn = mp_add;
     let s = mp_slot(t1);
     mp_tail = t1 + 1;
     if mp_raw[s] == 0 || mp_cap[s] < n {
-        let c = n + 64;
-        if c < 512 {
-            c = 512;
-        }
-        mp_raw[s] = nd_alloc(c);
-        mp_cap[s] = c;
+        mp_raw[s] = wadd(mp_rb[rk], wmul(s, rc));   // s < MP_N, rc <= MP_MAXTX: inside the class's buffers
+        mp_cap[s] = rc;
     }
     mem_copy(mp_raw[s], p, n);
     mp_len[s] = n;
