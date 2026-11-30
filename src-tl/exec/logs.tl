@@ -99,11 +99,10 @@ var lg_hp: u64;     // bytes used
 }
 
 // out[off..off + n] = the heap's bytes [h..h + n], 8 at a time: one bounds
-// check for the whole run instead of one per byte (lg_w8 / lg_hb).
-@trusted("passes out + off and lg_h() + h, n bytes each, inside the checked ranges: off + n <= cap and h + n <= LG_HEAP") @span(out, cap) fn lg_cp(out: u64, cap: u64, off: Off, h: u64, n: u64) -> u64 {
-    if n > cap || off > cap - n { rt_fatal(93); return 0; }
-    if n > LG_HEAP || h > LG_HEAP - n { rt_fatal(93); return 0; }
-    return ex_copy_s(out + off, lg_h() + h, n);
+// check for the whole run instead of one per byte (lg_w8 / lg_hb): mem_sl's
+// (off + n <= cap and h + n <= LG_HEAP, halting otherwise).
+@span(out, cap) @pre(n <= LG_HEAP) fn lg_cp(out: u64, cap: u64, off: Off, h: u64, n: u64) -> u64 {
+    return ex_copy_s(mem_sl(out, cap, off, n), mem_sl(lg_h(), LG_HEAP, h, n), n);
 }
 
 @total fn lg_reset() -> u64 {
