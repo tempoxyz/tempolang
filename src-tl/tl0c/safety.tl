@@ -161,7 +161,7 @@ var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
 const SF_WBUF = 400;     // sf_words's bytes
-var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined untrusted mem_input mem_budget halts mem_fill mem_once mem_grow cell unspecced span0 ";
+var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined untrusted mem_input mem_budget halts mem_fill mem_once mem_grow cell unspecced span0 cstr ";
 // @modifies_assumed("reason") per function symbol, and the pending one: the
 // function's call2 sites run generated code assumed to store no tl0 global
 // (tests/jit_stores checks the generated code; scripts/scorecard.sh counts
@@ -608,7 +608,7 @@ var sf_usl: [u64; SF_US];
 // The attribute word symbol s spells: 1 init .. 6 consensus .. 10 trusted,
 // 11 legacy .. 30 jit, 31 modifies_assumed, 32 deterministic .. 36 sorts,
 // 37 mode .. 40 ghost, 41 refines, 42 unrefined, 43 untrusted .. 51
-// unspecced, 52 span0, or 0.
+// unspecced, 52 span0, 53 cstr, or 0.
 @total fn sf_word_of(s: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
@@ -959,6 +959,17 @@ fn sf_attrs() -> u64 {
             sp_attr(0);
         } else if w == 51 {
             sp_attr(1);
+        } else if w == 53 {
+            // @cstr(p, K): tl0c/region.tl.
+            if tk_is_p(P_LP) == 0 {
+                t0_fail(60);
+            }
+            let tq = tp;
+            if tq >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            rg_pcstr = tq + 1;
+            tp = sf_match(tp) + 1;
         }
     }
     if any && tk_is_p(P_SEMI) {
@@ -1038,6 +1049,7 @@ fn sf_attrs() -> u64 {
     sf_pr = 0;
     rg_vsp[name] = rg_pspan;
     rg_pspan = 0;
+    rg_pcstr = 0;
     cy_attr_var(name);
     dt_attr_var(name);
     mm_attr_var(name);
@@ -1069,6 +1081,8 @@ fn sf_attrs() -> u64 {
     rg_pspan = 0;
     rg_sp0[name] = rg_psp0;
     rg_psp0 = 0;
+    rg_csn[name] = rg_pcstr;
+    rg_pcstr = 0;
     sf_trs[name] = sf_ptr;
     sf_once[name] = sf_pon;
     sf_pon = 0;
@@ -6434,152 +6448,6 @@ fn sf_unary() -> u64 {
     return oh <= lim && lh <= lim - oh;
 }
 
-// A syscall6 whose number (the argument at stack index base) is one value
-// the table knows, with every buffer it passes the kernel inside a region
-// (tl0c/region.tl) as long as the kernel may touch: close, dup2, fork,
-// kill, exit and exit_group pass none; read and write (fd, b, n) n bytes at b
-// (or b = x + y and n = m - y with x m bytes, rg_subspan_ok);
-// pipe2 eight at fds; wait4 four at status, with no rusage; poll eight per
-// pollfd; socket and listen none; accept and accept4 none (a zero address
-// and length); connect and bind (fd, a, n) and setsockopt (fd, level, opt,
-// v, n) n bytes at a or v; sendto and recvfrom (fd, b, n, flags) as write
-// and read, with a zero address and length; sched_yield and getpid none;
-// clock_gettime (clk, ts) sixteen at ts; nanosleep (req, rem) sixteen at
-// req and a zero rem or sixteen at it; lseek, fsync, ftruncate,
-// epoll_create1, eventfd2 and getppid none, fcntl none for its flag
-// commands (F_GETFD to F_SETFL); pread and pwrite (fd, b, n, off) as read
-// and write; fstat (fd, st) 144 at st; socketpair (d, t, p, sv) eight at
-// sv; sched_getaffinity (pid, n, m) n bytes at m; epoll_ctl (ep, op, fd,
-// ev) twelve at ev or a zero ev; epoll_wait (ep, ev, k, ms) twelve per
-// event; clone with a constant flags word of CLONE_FILES, CLONE_PARENT
-// and the exit signal only and no stack or id addresses (a fork that may
-// share the file table or be its parent's sibling); open (path, flags,
-// mode) and rename (from, to) with every path in a region of PATH_MAX
-// (4096) bytes, which is as far as the kernel reads a path whatever its
-// NUL, open's flags a constant of access mode, O_CREAT, O_EXCL, O_NOCTTY,
-// O_TRUNC, O_APPEND, O_NONBLOCK, O_DSYNC, O_DIRECTORY, O_NOFOLLOW and
-// O_CLOEXEC only (no O_PATH, O_TMPFILE or O_DIRECT) and its mode at most
-// 07777; mmap read-only of a file (sf_mmap_ro), which maps new pages
-// and touches none of ours, and mmap MAP_FIXED | MAP_PRIVATE (optionally
-// MAP_POPULATE) of a file over n bytes at a region with n bytes, which
-// replaces pages the program already owns. Others (execve: a path;
-// writev, sendmsg, recvmsg: their iovecs point anywhere; other mmaps,
-// munmap, mremap, mprotect: they unmap or remap pages regions rely on)
-// stay raw.
-fn sf_sys_ok(base: u64) -> u64 {
-    if base >= SF_ARGS - 7 {
-        return 0;
-    }
-    let v = sf_asl[base];
-    if v != sf_ash[base] {
-        return 0;
-    }
-    if v == 3 || v == 33 || v == 57 || v == 60 || v == 62 || v == 231 {
-        return 1;
-    }
-    if v == 0 || v == 1 {
-        return rg_span_ok(base + 2, base + 3, 0) || rg_subspan_ok(base + 2, base + 3);
-    }
-    if v == 293 {
-        return rg_span_ok(base + 1, SF_NONE, 8);
-    }
-    if v == 61 {
-        return sf_ash[base + 4] == 0 && rg_span_ok(base + 2, SF_NONE, 4);
-    }
-    if v == 7 {
-        let k = sf_ash[base + 2];
-        return k <= 1024 && rg_span_ok(base + 1, SF_NONE, k * 8);
-    }
-    if v == 41 || v == 50 {
-        return 1;
-    }
-    if v == 43 || v == 288 {
-        return sf_ash[base + 2] == 0 && sf_ash[base + 3] == 0;
-    }
-    if v == 42 || v == 49 {
-        return rg_span_ok(base + 2, base + 3, 0);
-    }
-    if v == 54 {
-        return rg_span_ok(base + 4, base + 5, 0);
-    }
-    if v == 44 || v == 45 {
-        return sf_ash[base + 5] == 0 && sf_ash[base + 6] == 0 && (rg_span_ok(base + 2, base + 3, 0) || rg_subspan_ok(base + 2, base + 3));
-    }
-    if v == 24 || v == 39 {
-        return 1;
-    }
-    if v == 228 {
-        return rg_span_ok(base + 2, SF_NONE, 16);
-    }
-    if v == 35 {
-        return rg_span_ok(base + 1, SF_NONE, 16) && (sf_ash[base + 2] == 0 || rg_span_ok(base + 2, SF_NONE, 16));
-    }
-    if v == 8 || v == 74 || v == 77 || v == 291 || v == 290 || v == 110 {
-        return 1;
-    }
-    if v == 72 {
-        return sf_asl[base + 2] >= 1 && sf_ash[base + 2] <= 4;
-    }
-    if v == 17 || v == 18 {
-        return rg_span_ok(base + 2, base + 3, 0) || rg_subspan_ok(base + 2, base + 3);
-    }
-    if v == 5 {
-        return rg_span_ok(base + 2, SF_NONE, 144);
-    }
-    if v == 53 {
-        return rg_span_ok(base + 4, SF_NONE, 8);
-    }
-    if v == 204 {
-        return rg_span_ok(base + 3, base + 2, 0);
-    }
-    if v == 233 {
-        return sf_ash[base + 4] == 0 || rg_span_ok(base + 4, SF_NONE, 12);
-    }
-    if v == 232 {
-        let k = sf_ash[base + 3];
-        return k <= 1024 && rg_span_ok(base + 2, SF_NONE, k * 12);
-    }
-    if v == 2 {
-        let f = sf_ash[base + 2];
-        return rg_span_ok(base + 1, SF_NONE, 4096) && sf_asl[base + 2] == f && (f & 18446744073708822588) == 0 && sf_ash[base + 3] <= 4095;
-    }
-    if v == 82 {
-        return rg_span_ok(base + 1, SF_NONE, 4096) && rg_span_ok(base + 2, SF_NONE, 4096);
-    }
-    if v == 9 {
-        if sf_mmap_ro(base) {
-            return 1;
-        }
-        let p = sf_ash[base + 3];
-        let f = sf_ash[base + 4];
-        return sf_asl[base + 3] == p && (p == 1 || p == 3) && sf_asl[base + 4] == f && (f == 18 || f == 32786) && rg_span_ok(base + 1, base + 2, 0);
-    }
-    if v == 56 {
-        let f = sf_ash[base + 1];
-        return sf_asl[base + 1] == f && (f & 18446744073709517568) == 0 && sf_ash[base + 2] == 0 && sf_ash[base + 3] == 0 && sf_ash[base + 4] == 0 && sf_ash[base + 5] == 0;
-    }
-    // getrandom(2) of (b, n, flags): n bytes at b (tl0c/det.tl's rand seams)
-    if v == 318 {
-        return rg_span_ok(base + 1, base + 2, 0) || rg_subspan_ok(base + 1, base + 2);
-    }
-    return 0;
-}
-
-// mmap(0, n, PROT_READ, flags, fd, off) at stack index base: no hint,
-// read-only, flags a constant of MAP_SHARED or MAP_PRIVATE with at most
-// MAP_NORESERVE and MAP_POPULATE besides (no MAP_FIXED or
-// MAP_ANONYMOUS). The kernel maps fresh pages below 2^47 (no hint) or
-// fails with -errno, at or above it; the result is a span of n bytes
-// where a stable local holds it and is known below 2^47 (rg_let).
-@total fn sf_mmap_ro(base: u64) -> u64 {
-    if base >= SF_ARGS - 7 {
-        return 0;
-    }
-    let p = sf_ash[base + 3];
-    let f = sf_ash[base + 4];
-    return sf_asl[base] == 9 && sf_ash[base] == 9 && sf_ash[base + 1] == 0 && sf_asl[base + 3] == p && p == 1 && sf_asl[base + 4] == f && ((f & 3) == 1 || (f & 3) == 2) && (f & 18446744073709502460) == 0;
-}
-
 // A call after "(": its arguments, cost and sites; rlo/rhi its result.
 // The wide forms vcopy(d, s, n), vzero(d, n), viszero(a, n) and veq(a, b,
 // n) (lex.tl; gen.tl t0_vop) touch the n bytes at each address argument,
@@ -6853,7 +6721,7 @@ fn sf_call(n: u64) -> u64 {
     } else if n == S_ADC || n == S_SBB {
         sf_sitek(a2 <= 1, line, 10);
     } else if n == S_LOAD8 {
-        if rg_raw(base, 1) == 0 {
+        if rg_raw_rd(base) == 0 {
             sf_raw(line);
         }
         sf_rhi = 255;
@@ -6929,11 +6797,15 @@ fn sf_call(n: u64) -> u64 {
             fail_at(1, 0);
         }
         rg_arena(sf_asl[base], sf_ass[base]);
-    } else if n == S_SYSCALL6 && na == 7 && at >= 2 && sf_mmap_ro(base) {
+    } else if n == S_SYSCALL6 && na == 7 && at >= 2 && sf_mmap_fresh(base) {
         if base >= SF_ARGS - 7 {
             fail_at(1, 0);
         }
-        rg_mmap(sf_csub(at, 2), sf_ass[base + 2]);
+        let mk = 0;
+        if in_one(base + 2) {
+            mk = sf_ash[base + 2];
+        }
+        rg_mmap(sf_csub(at, 2), sf_ass[base + 2], mk);
     } else if n == S_BUFADDR && na == 1 && bab < SYM_CAP && gv_def[bab] && ty_kind[gv_ty[bab]] == TYK_ARR {
         // bufaddr(g) of a global array: g's bytes, as g itself (rg_name).
         rg_none();
@@ -8919,6 +8791,26 @@ fn sf_while() -> u64 {
     }
     let bs = ce + 2;
     let be = sf_match(bs);
+    // A C-string loop (region.tl rg_cs_loop) entered with its cursor i at
+    // most the string's 0 (i is 0, or already a cursor): at every arrival
+    // at the head i <= z still (induction: the guard gives p[i] != 0, so
+    // i < z in the body, where only the step moves i, by one, after which
+    // i <= z), and the loop runs at most z - i < K times.
+    let csp = SF_NONE;
+    let csx = SF_NONE;
+    let csk = SF_NONE;
+    if rg_cs_loop(cs, ce, bs, be) {
+        let p = rg_csq;
+        let x = rg_csix;
+        if x >= SYM_CAP || p >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if sf_vhi[x] == 0 || rg_cs_has(x, p) {
+            csp = p;
+            csx = x;
+            csk = rg_fl[p];
+        }
+    }
     // Each condition local's lower bound on entry, before the havoc
     // forgets it (sf_iters: a local the body only steps up keeps it).
     // Entries past the stack's room stay unrecorded (lower bound 0).
@@ -9031,6 +8923,9 @@ fn sf_while() -> u64 {
     sf_nwx = w0;
     sf_ij_put(b, kj);
     sf_ijn = b;
+    if csx != SF_NONE {
+        rg_cs_add(csx, csp);
+    }
     // The locals the body assigns, for the join of its breaks' states.
     let kb = 0;
     if sf_has_kw(bs, be, S_BREAK) {
@@ -9048,6 +8943,9 @@ fn sf_while() -> u64 {
     }
     tp = c_tp + 1;
     let it = sf_iters(cs, ce, bs, be, wb, wn);
+    if csx != SF_NONE {
+        it = sf_min(it, csk);
+    }
     sf_wlon = wb;
     sf_sitek(it <= fv, line, 14);
     // Proven on every real walk (the loop runs at most fv times): gen.tl
@@ -9205,6 +9103,7 @@ fn sf_walk(i: u64) -> u64 {
     let bs = tp;
     rg_spans(i, s, line);
     rg_spans0(i, s, line);
+    rg_cstrs(i, s, line);
     let bs = tp;
     if sf_pret[s] != 0 {
         // @pre holds on entry (each caller proves it, or counts the site).
@@ -9626,6 +9525,7 @@ fn sf_check() -> u64 {
     ow_check();
     rg_scan_addr();
     rg_gspans();
+    rg_cs_scan();
     ef_check();
     af_check();
     es_check();

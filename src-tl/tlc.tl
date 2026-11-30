@@ -3070,13 +3070,13 @@ fn tlc_cost_cmd(a: u64) -> u64 {
 var tlc_env_p: [u8; 24] = "/proc/self/environ\0";
 var tlc_env_b: [u8; 4096];
 var tlc_env_e: [u8; 64];
-var tlc_lay_s: [u8; 48] = "TL_ALIGN_FN=\0TL_ALIGN_LOOP=\0TL_TEXT_PAD=\0";
-var tlc_lay_m: [u8; 104] = "tlc build0: TL_ALIGN_FN and TL_ALIGN_LOOP take 0 or 2..4096 (a power of two), TL_TEXT_PAD 0..65536\n";
+var tlc_lay_s: [u8; 56] = "TL_ALIGN_FN=\0TL_ALIGN_LOOP=\0TL_TEXT_PAD=\0TL_COLD=\0";
+var tlc_lay_m: [u8; 128] = "tlc build0: TL_ALIGN_FN and TL_ALIGN_LOOP take 0 or 2..4096 (a power of two), TL_TEXT_PAD 0..65536, TL_COLD 0 or 1\n";
 
 // 1 when the environment entry in tlc_env_e (n bytes) starts with
 // tlc_lay_s[o..o + l), an option's name.
 fn tlc_lay_pre(n: u64, o: u64, l: u64) -> u64 {
-    if l > n || l > 16 || o > 32 {
+    if l > n || l > 16 || o > 48 {
         return 0;
     }
     let i = 0;
@@ -3109,10 +3109,10 @@ fn tlc_lay_val(n: u64, l: u64) -> u64 {
 }
 
 // The environment entry in tlc_env_e (n bytes, the first 64 kept): when it
-// is TL_ALIGN_FN=, TL_ALIGN_LOOP= or TL_TEXT_PAD= its value is set (exit 2
+// is TL_ALIGN_FN=, TL_ALIGN_LOOP=, TL_TEXT_PAD= or TL_COLD= its value is set (exit 2
 // when gen does not take it) and 1, else 0.
 fn tlc_lay_entry(n: u64) -> u64 {
-    let k = 3;
+    let k = T0_LAY_N;
     let l = 0;
     if tlc_lay_pre(n, 0, 12) {
         k = T0_LAY_FN;
@@ -3123,13 +3123,16 @@ fn tlc_lay_entry(n: u64) -> u64 {
     } else if tlc_lay_pre(n, 28, 12) {
         k = T0_LAY_PAD;
         l = 12;
+    } else if tlc_lay_pre(n, 41, 8) {
+        k = T0_LAY_COLD;
+        l = 8;
     }
-    if k == 3 {
+    if k == T0_LAY_N {
         return 0;
     }
     let v = tlc_lay_val(n, l);
     if v == U64_ALL || t0_lay_set(k, v) == 0 {
-        write(2, tlc_lay_m, 0, 99);
+        write(2, tlc_lay_m, 0, 115);
         rt_fatal(2);
     }
     return 1;

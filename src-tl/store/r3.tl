@@ -5704,9 +5704,7 @@ var r3_wq_steps: u64;      // stats: steps taken
 // A WARM record (in r3_rec): its owner queued.
 @total fn r3_warm_add() -> u64 {
     if r3_inline == 1 || r3_wq_n >= R3_WQ {
-        r3_wq_done = wadd(r3_wq_done, 1);
-        r3_shw(1024 * (r3_w & 15) + 640, r3_wq_done);
-        return 0;
+        return r3_warm_did(0);
     }
     let q = r3_wq_n;
     let j = 0;
@@ -5782,9 +5780,16 @@ var r3_wq_steps: u64;      // stats: steps taken
     r3_warm_hash(rb);
     r3_wq_i = q + 1;
     r3_wq_end = 0;
+    return r3_warm_did(1);
+}
+
+// One more warm-up done (this worker): its warm-ups-done word, woken for
+// r3_warm_wait, which sleeps on it. Returns r.
+@total fn r3_warm_did(r: u64) -> u64 {
     r3_wq_done = wadd(r3_wq_done, 1);
     r3_shw(1024 * (r3_w & 15) + 640, r3_wq_done);
-    return 1;
+    r3s_wake(mpt_sl(r3_sh(), R3_SHB, 1024 * (r3_w & 15) + 640, 8));
+    return r;
 }
 
 // Every worker reveals and hashes owner's storage trie (32 bytes, hashed)
@@ -5810,16 +5815,26 @@ var r3_wq_steps: u64;      // stats: steps taken
 var r3_wq_post: u64;       // warm-ups posted since the workers started
 
 // Waits at most ms for every warm-up posted (r3_warm_done): 1 done, 0 not
-// yet.
+// yet. It sleeps on the warm-ups-done word of the first worker not done,
+// at the value it read (the worker wakes it when it finishes one).
 @total fn r3_warm_wait(ms: Millis) -> u64 {
+    if r3_inline == 1 {
+        return 1;
+    }
     let t0 = r3s_now();
+    let w = 0;
     let it = 0;
-    while r3_warm_done() == 0 && it < 100000000 fuel 100000000 {
-        if wsub(r3s_now(), t0) > wmul(ms, 1000000) {
-            return 0;
-        }
-        r3s_wait(mpt_sl(r3_sh(), R3_SHB, 640, 8), r3_shr(640), 1000000);
+    while w < r3_r && w < R3_WMAX && it < 100000000 fuel 100000000 {
         it = it + 1;
+        let d = r3_shr(1024 * w + 640);
+        if d >= r3_wq_post {
+            w = w + 1;
+        } else {
+            if wsub(r3s_now(), t0) > wmul(ms, 1000000) {
+                return 0;
+            }
+            r3s_wait(mpt_sl(r3_sh(), R3_SHB, 1024 * w + 640, 8), d, 1000000);
+        }
     }
     return r3_warm_done();
 }

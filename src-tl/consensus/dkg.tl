@@ -213,7 +213,7 @@ const DK_OUTMAX = 18446744073709551551;   // 2^64 - 1 - 64
 // The world seam of the DKG journal (tl0c/det.tl).
 world dkg_disk { disk: dkx_fdatasync; }
 
-@trusted("fdatasync(2) syscall") fn dkx_fdatasync(fd: u64) -> u64 {
+@total fn dkx_fdatasync(fd: u64) -> u64 {
     return syscall6(75, fd, 0, 0, 0, 0, 0);
 }
 

@@ -20,6 +20,7 @@ x86dec.tl
 tl0c/target_zen4.tl
 tl0c/gen.tl
 tl0c/safety.tl
+tl0c/intrinsics.tl
 tl0c/region.tl
 tl0c/units.tl
 tl0c/session.tl

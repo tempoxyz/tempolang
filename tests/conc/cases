@@ -136,9 +136,8 @@ v3_fork v3 4 f 1 0 2 0 2
 #   MODE R NA NS B SPIN PB RUNS TOUT SW SHOW NOORACLE
 # MODE 0 a producer and R workers, 1 plus a forked copy of the producer, 2
 # the copy calls r3_prod, 3 a warm-up first. The real code leans on its
-# futex timeouts (r3_warm_wait, a full ring), so its cases run with TOUT 1
-# and r3fix (tests/conc/r3fix.files: the fixes proposed for each) with
-# TOUT 0.
+# futex timeouts for a full ring, so its cases run with TOUT 1 and r3fix
+# (tests/conc/r3fix.files: the fix proposed for it) with TOUT 0.
 r3_r1_pb2 r3 4 0 1 1 1 1 1 2 0 1 1
 r3_r1_b2 r3 4 0 1 1 0 2 1 1 0 1 1
 r3_r2 r3 4 0 2 0 0 1 1 1 0 1 1
@@ -151,13 +150,13 @@ r3fix_r2_acct r3fix 4 0 2 2 1 1 1 1 0 0 1
 r3fix_warm r3fix 2 3 1 1 0 1 1 1 0 0 1
 r3fix_ring r3ringfix 4 0 1 1 3 1 1 1 0 0 1
 # the real code without timeouts: r3_stop's wait for C_GONE, which the
-# worker wakes, and r3_wait_all's and r3_wait_p3's, which sleep on the
-# value their check read, need none
+# worker wakes, r3_wait_all's and r3_wait_p3's, which sleep on the value
+# their check read, and r3_warm_wait's, on a worker's warm-ups-done word
+# it wakes, need none
 r3_stop_gone r3 1 0 1 1 1 1 1 0 0 0 1
 r3_bar_wake r3 2 0 2 1 0 1 1 1 0 0 1
 r3_p3_wake r3 2 0 1 1 1 1 1 1 0 0 1
-# each wake r3 still leaves to a timeout, lost
-!deadlock r3_lost_warm r3 1 3 1 1 0 1 1 0 0 0 1
+r3_warm_wake r3 1 3 1 1 0 1 1 0 0 0 1
 # rings of 4 records: the producer spins on a full ring while the worker
 # naps on a head nobody woke (only its 1 ms timeout ends it)
 !depth r3_ring_nap r3ring 1 0 1 1 3 1 1 1 0 1 1
@@ -300,31 +299,29 @@ attach attach 4 0 2 2 0 0 1
 # fv N MID PB RUNS TOUT
 fv_pair fv 2 3 0 2 0 1
 fv_mid fv 2 3 1 2 0 1
-# d3_fv_stop stores the stop flag and wakes the head word, which it leaves
-# as it is: a reader that read the flag 0 and is about to wait sleeps until
-# its 2 ms timeout (fv_pair and fv_mid pass only with that backstop)
-!deadlock fv_stop_lost fv 1 3 0 2 0 0
+# every post and d3_fv_stop change the reader's futex word (D3E_FVC
+# 192), which d3_fv_loop reads before the stop flag and the head:
+# no wake is lost with the 2 ms timeout off (it was: the stop woke the head
+# word without changing it, so a reader that read the flag 0 and was about
+# to wait slept until the timeout)
+fv_stop fv 1 3 0 2 0 0
+fv_stop_mid fv 2 3 1 2 0 0
+fv_stop_n4 fv 2 4 1 2 0 0
 # the request ring of 2: posts wait for answers taken, slots reused
 fv_wrap fv_m_wrap 2 3 1 2 0 1
-# a proposed fix (tests/conc/fv_m_fix.files): every post and the stop change
-# the reader's futex word; no timeout needed
-fvfix_pair fv_m_fix 2 3 0 2 0 0
-fvfix_mid fv_m_fix 2 3 1 2 0 0
-fvfix_n4 fv_m_fix 2 4 1 2 0 0
 # the block store's forked writer (src-tl/tests/mc_bs.tl over net/bstore.tl):
 # bs N BL MID PB RUNS TOUT
 bs_pair bs 4 3 8 0 2 0 1
 bs_mid bs 4 3 8 1 2 0 1
-# bs_wstop stores STOP and wakes HEAD, which it leaves as it is: a writer
-# that read STOP 0 and is about to wait sleeps until its 1 ms timeout
-# (bs_pair and bs_mid pass only with that backstop)
-!deadlock bs_stop_lost bs 1 2 8 0 1 0 0
+# every put and bs_wstop change the writer's futex word (BS_W_WAKE),
+# which bs_wloop reads before HEAD and STOP: no wake is lost with
+# the 1 ms timeout off (it was: the stop woke HEAD without changing it, so a
+# writer that read STOP 0 and was about to wait slept until the timeout)
+bs_stop bs 1 2 8 0 1 0 0
+bs_stop_pair bs 4 3 8 0 2 0 0
+bs_stop_mid bs 4 3 8 1 2 0 0
 # a ring of three 128-byte entries: a skip entry and a reused slot
 bs_wrap bs_m_wrap 4 4 8 0 2 0 1
-# a proposed fix (tests/conc/bs_m_fix.files): every put and the stop change
-# the writer's futex word; no timeout needed
-bsfix_pair bs_m_fix 4 3 8 0 2 0 0
-bsfix_mid bs_m_fix 4 3 8 1 2 0 0
 # the publish order broken (tests/conc/*_m_order.files edit the copy): the
 # head stored before what it publishes is a race
 !race fv_mut_order fv_m_order 2 2 0 2 0 1

@@ -368,6 +368,12 @@ const TZ_PREFETCH_HINT = 1;
 // tlc_env_layout): a layout control for A/B runs.
 const TZ_ALIGN_FN_DEFAULT = 0;
 const TZ_ALIGN_LOOP_DEFAULT = 0;
+// Cold blocks (gen.tl t0_cold_move): an if's then block that always exits
+// and starts with a call (a refusal's or a fatal's report) moves past the
+// code's end, so the hot path falls through instead of jumping over it;
+// 1 since layout-ab.sh measured xe_kern faster with it (docs/PERF.md).
+// TL_COLD=0 or 1 sets it for one build.
+const TZ_COLD_DEFAULT = 1;
 // The padding is multi-byte NOPs, longest first (0f 1f /0 with a ModRM,
 // SIB and displacement, then 66 prefixes: 3 to 11 bytes; 90 and 66 90 for
 // 1 and 2), so a fall-through into an aligned head runs as few as it can.

@@ -496,7 +496,7 @@ fn rjc_receipts(s: u64) -> u64 {
 // addresses (any block when it names none or more than 14).
 @span(bloom, 256) fn rjc_bloom_may(bloom: u64) -> u64 {
     let fan = rpc_fa_n;
-    if fan == 0 || fan > 14 || rjc_fb == 0 || rpc_fa == 0 {
+    if fan == 0 || fan > 14 || rjc_fb == 0 || rpc_f_ok == 0 || rpc_fa == 0 {
         return 1;
     }
     if rjc_fb_ok == 0 {
@@ -528,7 +528,7 @@ fn rjc_receipts(s: u64) -> u64 {
 // Whether log i of the logs array t (tn bytes) passes the filter (as
 // node/rpc.tl rpc_log_match).
 @total @span(t, tn) fn rjc_log_match(t: u64, tn: u64, i: u64) -> u64 {
-    if i >= RJC_TABN || rpc_fa == 0 || rpc_ft == 0 {
+    if i >= RJC_TABN || rpc_f_ok == 0 || rpc_fa == 0 || rpc_ft == 0 {
         return 0;
     }
     let ent = mem_sl(t, tn, RJC_LHDR + i * RJC_LENT, RJC_LENT);

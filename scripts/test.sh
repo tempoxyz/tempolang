@@ -17,7 +17,7 @@
 #              with the tl driver's output; only after a reviewed change to
 #              what a driver prints
 #   GROUP=a,b  run only these groups (CI runs one per job): core (the
-#              programs, goldens, tl0, bootstrap, list lint, mutants), tv,
+#              programs, goldens, tl0, intrin, bootstrap, list lint, mutants), tv,
 #              lang2, drivers (src-tl/tests), evm, oracle, node (tests/node
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
@@ -26,7 +26,7 @@
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc, xe_x4),
 #              val_full (and par), sync_bench, fin_follow, conc (the
-#              model checker's cases, tests/conc/run.sh); tlnet, bloat and rpconly run only when named
+#              model checker's cases, tests/conc/run.sh); tlnet, bloat, rpconly and lean run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
 #              and CI gives them their own job)
 #   SHARD=i/n  only the i-th of n slices of src-tl/tests, of the oracle's
@@ -91,7 +91,7 @@ x86_elf    rt.tl elf.tl drivers/x86_elf.tl
 x86_exe    rt.tl x86.tl elf.tl drivers/x86_exe.tl
 interp     rt.tl u256.tl num.tl lex.tl parse.tl interp.tl drivers/interp.tl drivers/interp_main.tl
 dst        rt.tl sys.tl u256.tl num.tl lex.tl parse.tl interp.tl errs.tl prover.tl lin.tl aara.tl costw.tl gen0.tl dst/rng.tl dst/store.tl dst/native_g0.tl dst/modes.tl dst/steer2.tl dst/main.tl dst/stdin.tl
-tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl x86dec.tl tl0c/target_zen4.tl tl0c/gen.tl tl0c/safety.tl tl0c/region.tl tl0c/units.tl tl0c/session.tl tl0c/gens.tl tl0c/modes.tl tl0c/taint.tl tl0c/capck.tl tl0c/effects.tl tl0c/cost.tl tl0c/mem.tl tl0c/det.tl tl0c/after.tl tl0c/ensures.tl tl0c/specs.tl tl0c/pure.tl tl0c/own.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
+tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl x86dec.tl tl0c/target_zen4.tl tl0c/gen.tl tl0c/safety.tl tl0c/intrinsics.tl tl0c/region.tl tl0c/units.tl tl0c/session.tl tl0c/gens.tl tl0c/modes.tl tl0c/taint.tl tl0c/capck.tl tl0c/effects.tl tl0c/cost.tl tl0c/mem.tl tl0c/det.tl tl0c/after.tl tl0c/ensures.tl tl0c/specs.tl tl0c/pure.tl tl0c/own.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
 progs      rt.tl tests/lib/progs.tl sys.tl drivers/progs.tl
 u256       rt.tl u256.tl ../tests/drivers/u256_limbs.tl
 parse_tables rt.tl u256.tl lex.tl parse.tl drivers/parse_tables.tl
@@ -172,6 +172,20 @@ if grp core && want jit_stores && command -v python3 > /dev/null; then
     bad jit_stores "$(grep 'FAIL' "$T/jit_stores" | head -n 3)"
   fi
   took jit_stores
+fi
+
+# tests/intrin: each syscall contract of src-tl/tl0c/intrinsics.tl against
+# the running kernel (a buffer of the contract's size ending at a PROT_NONE
+# page, and one byte less where the kernel touches it all), syscall6's
+# instruction sequence, and tests/intrin/cpu when present; built with the
+# tlc of this tree (tests/intrin/README.md).
+if grp core && want intrin; then
+  if sh tests/intrin/run.sh "$T/tlc" > "$T/intrin" 2>&1; then
+    ok "intrin ($(tail -n 1 "$T/intrin" | sed 's/^intrin: //'))"
+  else
+    bad intrin "$(grep '^FAIL' "$T/intrin" | head -n 3 | tr '\n' ' ')"
+  fi
+  took intrin
 fi
 
 if grp core && want quotient_bounds; then
@@ -511,17 +525,18 @@ fi
 # tlc build0 syms (scripts/prof.sh's function map): the seed's map of tlc
 # itself starts with _start at the ELF's entry point, has one line per fn
 # in increasing address order inside the code segment, and its names are
-# the source's fn names.
+# the source's fn names; a last _cold line starts the cold blocks
+# (tl0c/gen.tl t0_cold_move), past every fn.
 if want syms; then
   for f in $(cat seed/FILES); do cat "src-tl/$f"; printf '\n\034'; done > "$T/syms_in"
   "$TL0C" build0 < "$T/syms_in" > "$T/syms_elf" && "$TL0C" build0 syms < "$T/syms_in" > "$T/syms"
   le64() { od -An -tu8 -j"$2" -N8 "$1" | tr -d ' '; }
   entry=$(le64 "$T/syms_elf" 24); codeend=$(( 4194304 + $(le64 "$T/syms_elf" 96) ))
   sed -En 's/^(@[^{]* )?fn ([A-Za-z0-9_]+)\(.*/\2/p' "$T/syms_in" | sort > "$T/syms_fns"
-  nfn=$(wc -l < "$T/syms_fns"); nsym=$(( $(wc -l < "$T/syms") - 1 ))
+  nfn=$(wc -l < "$T/syms_fns"); nsym=$(( $(grep -vc ' _cold$' "$T/syms") - 1 ))
   if [ "$(head -1 "$T/syms" | cut -d' ' -f2)" = _start ] && [ $((0x$(head -1 "$T/syms" | cut -d' ' -f1))) = "$entry" ] && [ "$nsym" = "$nfn" ] \
     && awk -v end="$codeend" 'BEGIN { p = -1 } { a = 0; h = $1; for (i = 1; i <= 16; i++) a = a * 16 + index("0123456789abcdef", substr(h, i, 1)) - 1; if (a <= p || a >= end) exit 1; p = a }' "$T/syms" \
-    && [ "$(tail -n +2 "$T/syms" | cut -d' ' -f2 | sort)" = "$(cat "$T/syms_fns")" ]; then
+    && [ "$(tail -n +2 "$T/syms" | cut -d' ' -f2 | grep -vx _cold | sort)" = "$(cat "$T/syms_fns")" ]; then
     ok "syms ($nsym functions)"
   else
     bad syms "entry=$entry nfn=$nfn nsym=$nsym"
@@ -1173,6 +1188,19 @@ fi
 if [ -f tests/node/synth/run.sh ] && grp val_full && want synth; then
   if sh tests/node/synth/run.sh "$TL0C" > "$T/synth.log" 2>&1; then ok "synth"; else bad synth "$(tail -n 3 "$T/synth.log" | tr '\n' ' ')"; fi
   took synth
+fi
+
+# HOOK: the Lean semantics of tl0 against tl0c's native code
+# (scripts/lean-diff.sh, lean/README.md): 200 random core programs and
+# mutants, no divergence. Only when GROUP names lean: it needs a Lean
+# toolchain (elan), which CI does not install; no network at test time.
+if [ -f scripts/lean-diff.sh ] && case ",${GROUP:-}," in *,lean,*) true ;; *) false ;; esac && want lean; then
+  if TL0C="$TL0C" sh scripts/lean-diff.sh 200 1 "$T/lean" > "$T/lean.log" 2>&1; then
+    ok "lean ($(grep '^grammar: ' "$T/lean.log" | sed 's/^grammar: //; s/,.*//'))"
+  else
+    bad lean "$(grep -E '^DIVERGE|^grammar|^mutants|lean-diff' "$T/lean.log" | head -n 4 | tr '\n' ' ')"
+  fi
+  took lean
 fi
 
 # A network of tempolang validators only (tests/node/tlnet/run.sh): 5 of 7

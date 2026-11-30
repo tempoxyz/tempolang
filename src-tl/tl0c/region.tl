@@ -415,32 +415,41 @@ fn rg_param(i: u64, p: u64, k: u64) -> u64 {
     return 0;
 }
 
-// A read-only file mmap (safety.tl sf_mmap_ro) whose call's name is
-// token rg_mmt (0: none) and whose length is the stable local rg_mms;
+// A fresh mmap (intrinsics.tl sf_mmap_fresh) whose call's name is
+// token rg_mmt (0: none) and whose length is the stable local rg_mms, or
+// the constant rg_mmk (0: none);
 // the tokens of the let initializer rg_let is given (rg_lls to the ";" at
 // rg_lle); per symbol, the epoch in which its form is such a mapping's
 // (rg_fcd), a span only while its value is known below 2^47 (rg_name).
 var rg_mmt: u64;
 var rg_mms: u64;
+var rg_mmk: u64;
 var rg_lls: u64;
 var rg_lle: u64;
 var rg_fcd: [u64; SYM_CAP];
 
-// The read-only file mmap whose name is token t, s its length's symbol.
-@total fn rg_mmap(t: u64, s: u64) -> u64 {
+// The fresh mmap whose name is token t, s its length's symbol, k its
+// length when that is a constant (else 0).
+@total fn rg_mmap(t: u64, s: u64, k: u64) -> u64 {
     rg_none();
+    rg_mmk = 0;
     if rg_stable(s) {
         rg_mmt = t;
         rg_mms = s;
+    } else if k != 0 && k <= SF_ADDR_TOP {
+        rg_mmt = t;
+        rg_mms = SF_NONE;
+        rg_mmk = k;
     }
     return 0;
 }
 
 // "let n = <expr>;" just walked, its form in rg_x*. A let with no form
 // clears the one an earlier let of n (in a disjoint scope) left. A let
-// whose whole initializer is a read-only file mmap of a stable length m
-// (rg_mmap) gives n the form of a span of m bytes that holds only where
-// n is known below 2^47: an error return (-errno) lies above.
+// whose whole initializer is a fresh mmap of a stable length m (rg_mmap)
+// gives n the form of a span of m bytes, or of a constant length k k bytes
+// mapped, that holds only where n is known below 2^47: an error return
+// (-errno) lies above.
 @total fn rg_let(n: u64) -> u64 {
     if n >= SYM_CAP {
         fail_at(1, 0);
@@ -449,6 +458,17 @@ var rg_fcd: [u64; SYM_CAP];
     rg_fcd[n] = 0;
     let mt = rg_mmt;
     rg_mmt = 0;
+    let mk = rg_mmk;
+    rg_mmk = 0;
+    if mt != 0 && mk != 0 && mt == rg_lls && mt < MAX_TOK - 1 && sf_match(mt + 1) + 1 == rg_lle && rg_xk == RG_NONE && rg_sep[n] == rg_ep && rg_cnt[n] == 1 && rg_par[n] == 0 {
+        rg_fep[n] = rg_ep;
+        rg_fcd[n] = rg_ep;
+        rg_fk[n] = RG_AVAIL;
+        rg_fv[n] = mk;
+        rg_fr[n] = 0;
+        rg_fl[n] = 0;
+        return 0;
+    }
     if mt != 0 && mt == rg_lls && mt < MAX_TOK - 1 && sf_match(mt + 1) + 1 == rg_lle && rg_xk == RG_NONE && rg_sep[n] == rg_ep && rg_cnt[n] == 1 && rg_par[n] == 0 && rg_stable(rg_mms) {
         rg_fep[n] = rg_ep;
         rg_fcd[n] = rg_ep;
@@ -511,7 +531,10 @@ var rg_fcd: [u64; SYM_CAP];
             rg_xl = 0;
             return 0;
         }
-        if rg_fep[n] == rg_ep && rg_ep != 0 && !(rg_fcd[n] == rg_ep && sf_vhi[n] >= SF_ADDR_TOP) {
+        // A fresh mmap's value (rg_fcd) is a mapping below 2^47 or a
+        // -errno at or above 2^64 - 4095 (intrinsics.tl): known below either
+        // bound, it is the mapping.
+        if rg_fep[n] == rg_ep && rg_ep != 0 && !(rg_fcd[n] == rg_ep && sf_vhi[n] >= SF_ADDR_TOP && sf_vhi[n] >= T0_U64_MAX - 4094) {
             rg_xk = rg_fk[n];
             rg_xv = rg_fv[n];
             rg_xr = rg_fr[n];
@@ -755,6 +778,9 @@ var rg_mk: u64;
 // SF_NONE.
 @total fn rg_add(lk: u64, lv: u64, ll: u64, lr: u64, blo: u64, bhi: u64, bs: u64, bk: u64) -> u64 {
     rg_none();
+    if lk == RG_CSTR {
+        return rg_cs_add_ok(lv, lr, bs, bk);
+    }
     if lk == RG_SPAN {
         // Off the base of a span of K * n bytes by bk * b, with b + d <= n
         // known and bk <= K: at least K * n - lv - K * b >= K * d - lv
@@ -965,6 +991,7 @@ fn rg_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
     }
     rg_span_call(j, base, na, line);
     rg_span0_call(j, base, na, line);
+    rg_cs_call(j, base, na, line);
     return 0;
 }
 
@@ -2493,3 +2520,441 @@ fn rg_gcap_ok(g: u64, c: u64) -> u64 {
     return d == 0;
 }
 @halts("the compiler: a bad program or a full table stops it with its error code");
+
+// ---- C-string parameters (docs/ARCHITECTURE.md, "C-string parameters") ----
+// @cstr(p, K) on a function: p points at bytes p[0..z] that are mapped,
+// p[z] == 0 with z < K, and that nothing writes while the function runs.
+// Every call proves it (rg_cs_call): the argument is the caller's own
+// @cstr parameter with a K no larger, or exactly the name of a global
+// [u8; S] array whose bytes hold a 0 at an index z < K (its string
+// initializer is shorter than S or holds a 0; no initializer is all 0)
+// and whose name appears nowhere else in the program except as such an
+// argument or inside the source argument of mem_copy (rg_cs_scan), so no
+// store can reach it. In the body p has form RG_CSTR; p + i, i a cursor of
+// p (i <= z, sf_while's C-string loop), has form RG_CREAD: one byte that
+// load8 may read (never store8: the string's 0 must stay).
+const RG_CSTR = 4;
+const RG_CREAD = 5;
+// Cursor facts i <= z(p) in safety.tl's relation table: i to p + RG_CSREL.
+const RG_CSREL = 6 * SYM_CAP;
+const RG_CSKMAX = 1048576;
+var rg_pcstr: u64;
+var rg_csn: [u64; SYM_CAP];
+// Per global array: the index of its first 0 byte plus one, when the
+// program never names it outside a C-string argument (0: not such).
+var rg_cz: [u64; SYM_CAP];
+// rg_cs_attr's results: the parameter's symbol and K.
+var rg_csq: u64;
+var rg_csk: u64;
+// rg_cs_pos's argument index.
+var rg_csix: u64;
+var rg_csmc: [u8; 16] = "mem_copy";
+
+// Function j's (symbol y) @cstr(p, K): p's parameter index (rg_csq its
+// symbol, rg_csk K), else SF_NONE.
+@total fn rg_cs_attr(j: u64, y: u64) -> u64 {
+    if y >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let t = rg_csn[y];
+    if t == 0 || t >= MAX_TOK - 4 {
+        return SF_NONE;
+    }
+    if tok_kind[t] != TK_IDENT || !sf_isp(t + 1, P_COMMA) || !sf_isp(t + 3, P_RP) || sf_match(t - 1) != t + 3 {
+        return SF_NONE;
+    }
+    let k = 0;
+    let kt = t + 2;
+    if tok_kind[kt] == TK_NUM {
+        k = tok_val[kt];
+    } else if tok_kind[kt] == TK_IDENT {
+        let kv = tok_val[kt];
+        if kv >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if cn_def[kv] {
+            k = cn_val[kv];
+        }
+    }
+    if k == 0 || k > RG_CSKMAX {
+        return SF_NONE;
+    }
+    let p = tok_val[t];
+    if p >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    rg_csq = p;
+    rg_csk = k;
+    return rg_pof(j, p);
+}
+
+// After function i's (name s) parameters: its @cstr parameter's form.
+fn rg_cstrs(i: u64, s: u64, line: u64) -> u64 {
+    if s >= SYM_CAP || i >= SF_FN {
+        fail_at(1, 0);
+    }
+    if rg_csn[s] == 0 {
+        return 0;
+    }
+    let pk = rg_cs_attr(i, s);
+    let p = rg_csq;
+    if pk == SF_NONE || pk >= RG_PMAX || p >= SYM_CAP || es_spanp(s, p) {
+        sf_viol(60, line);
+        return 0;
+    }
+    if rg_cnt[p] != 0 || rg_addr[i] != 0 {
+        // Assigned, or the function is called through its address (calls
+        // the checker does not see): no form.
+        return 0;
+    }
+    rg_fep[p] = rg_ep;
+    rg_fk[p] = RG_CSTR;
+    rg_fv[p] = 0;
+    rg_fr[p] = p;
+    rg_fl[p] = rg_csk;
+    return 0;
+}
+
+// Whether local x is a cursor of C-string parameter p (x <= z(p)) at x's
+// version.
+@total fn rg_cs_has(x: u64, p: u64) -> u64 {
+    if x >= SYM_CAP || p >= SYM_CAP {
+        return 0;
+    }
+    let i = 0;
+    while i < sf_nrl fuel SF_REL {
+        if sf_rla[i] == x && sf_rlb[i] == p + RG_CSREL && sf_rlva[i] == sf_ver[x] && sf_rlvb[i] == sf_ver[p] {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// x is a cursor of p at x's and p's versions.
+@total fn rg_cs_add(x: u64, p: u64) -> u64 {
+    if sf_nrl < SF_REL {
+        if x >= SYM_CAP || p >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        sf_rls[sf_nrl] = 0;
+        sf_rlg[sf_nrl] = 0;
+        sf_rla[sf_nrl] = x;
+        sf_rlb[sf_nrl] = p + RG_CSREL;
+        sf_rlva[sf_nrl] = sf_ver[x];
+        sf_rlvb[sf_nrl] = sf_ver[p];
+        sf_nrl = sf_nrl + 1;
+    }
+    return 0;
+}
+
+// p (form RG_CSTR, rg_xr p) plus local b: one readable byte when b is a
+// cursor of p (rg_add).
+@total fn rg_cs_add_ok(lv: u64, lr: u64, bs: u64, bk: u64) -> u64 {
+    if lv == 0 && bk == 1 && bs != SF_NONE && lr < SYM_CAP && rg_cs_has(bs, lr) {
+        rg_xk = RG_CREAD;
+        rg_xv = 0;
+        rg_xl = 0;
+        rg_xr = lr;
+        return 1;
+    }
+    return 0;
+}
+
+// A load8 at the argument at stack index a: proven at a C-string byte
+// (RG_CREAD, or the string's first byte, which is at most its 0).
+fn rg_raw_rd(a: u64) -> u64 {
+    if a >= SF_ARGS {
+        fail_at(1, 0);
+    }
+    let k = rg_ak[a];
+    if sf_quiet == 0 && sf_infer == 0 && (k == RG_CREAD || (k == RG_CSTR && rg_av[a] == 0)) {
+        let ic1 = rg_nraw;
+        if ic1 >= T0_U64_MAX {
+            fail_at(1, 0);
+        }
+        rg_nraw = ic1 + 1;
+        return 1;
+    }
+    return rg_raw(a, 1);
+}
+
+// Whether the loop "while load8(p + i) != 0 fuel F" (condition tokens
+// cs..ce-1, body bs..be) is a C-string loop: p a C-string parameter, i a
+// local the body steps by exactly 1 once, ahead of every continue, and
+// never assigns otherwise (sf_inc_ok). Sets rg_csq (p) and rg_csix (i).
+fn rg_cs_loop(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
+    if cs >= MAX_TOK - 9 || ce != cs + 8 {
+        return 0;
+    }
+    if sf_tk(cs) != TK_IDENT || sf_ts(cs) != S_LOAD8 || !sf_isp(cs + 1, P_LP) || sf_tk(cs + 2) != TK_IDENT || !sf_isp(cs + 3, P_PLUS) || sf_tk(cs + 4) != TK_IDENT || !sf_isp(cs + 5, P_RP) || !sf_isp(cs + 6, P_NE) || sf_tk(cs + 7) != TK_NUM || sf_tv(cs + 7) != 0 {
+        return 0;
+    }
+    let p = sf_ts(cs + 2);
+    let x = sf_ts(cs + 4);
+    if p >= SYM_CAP || x >= SYM_CAP || p == x || sf_loc[x] != 1 {
+        return 0;
+    }
+    if rg_fep[p] != rg_ep || rg_ep == 0 || rg_fk[p] != RG_CSTR || rg_fr[p] != p || !rg_stable(p) {
+        return 0;
+    }
+    if sf_inc_ok(x, bs, be, 0) != 1 {
+        return 0;
+    }
+    rg_csq = p;
+    rg_csix = x;
+    return 1;
+}
+
+// Token t as an argument of a call (the whole argument): the callee's
+// symbol, with its index in rg_csix, else SF_NONE.
+@total fn rg_cs_pos(t: u64) -> u64 {
+    if t < 2 || t >= MAX_TOK - 1 {
+        return SF_NONE;
+    }
+    let last = t;
+    if sf_tk(t) == TK_IDENT && sf_ts(t) == S_BUFADDR && sf_isp(t + 1, P_LP) {
+        last = sf_match(t + 1);
+        if last >= MAX_TOK - 1 {
+            return SF_NONE;
+        }
+    }
+    if !(sf_isp(t - 1, P_LP) || sf_isp(t - 1, P_COMMA)) || !(sf_isp(last + 1, P_COMMA) || sf_isp(last + 1, P_RP)) {
+        return SF_NONE;
+    }
+    let u = t - 1;
+    let d = 0;
+    let ix = 0;
+    let q = 0;
+    while u > 0 && q < 65536 fuel 65536 {
+        q = q + 1;
+        if sf_isp(u, P_RP) || sf_isp(u, P_RS) {
+            if d >= 65536 {
+                return SF_NONE;
+            }
+            d = d + 1;
+        } else if sf_isp(u, P_LS) || sf_isp(u, P_LB) || sf_isp(u, P_RB) || sf_isp(u, P_SEMI) {
+            if d == 0 || sf_isp(u, P_LB) || sf_isp(u, P_RB) || sf_isp(u, P_SEMI) {
+                return SF_NONE;
+            }
+            d = d - 1;
+        } else if sf_isp(u, P_LP) {
+            if d == 0 {
+                if sf_tk(u - 1) != TK_IDENT {
+                    return SF_NONE;
+                }
+                rg_csix = ix;
+                return sf_ts(u - 1);
+            }
+            d = d - 1;
+        } else if sf_isp(u, P_COMMA) && d == 0 {
+            if ix >= 65536 {
+                return SF_NONE;
+            }
+            ix = ix + 1;
+        }
+        u = u - 1;
+    }
+    return SF_NONE;
+}
+
+// Whether symbol f is named mem_copy.
+@total fn rg_cs_ismc(f: u64) -> u64 {
+    if f >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if sym_len[f] != 8 {
+        return 0;
+    }
+    let st = sym_start[f];
+    if st >= POOL_CAP {
+        return 0;
+    }
+    let i = 0;
+    while i < 8 fuel 8 {
+        let q = st + i;
+        if q >= POOL_CAP {
+            return 0;
+        }
+        if sym_pool[q] != rg_csmc[i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// Whether the use of a global at token t is a C-string argument: the whole
+// argument at a @cstr parameter, or bufaddr of it (or it) as mem_copy's
+// source.
+fn rg_cs_use(t: u64) -> u64 {
+    let f = rg_cs_pos(t);
+    if f == SF_NONE {
+        return 0;
+    }
+    if f == S_BUFADDR {
+        // bufaddr(g) as mem_copy's source
+        if t < 2 || t >= MAX_TOK - 1 || !sf_isp(t + 1, P_RP) {
+            return 0;
+        }
+        let f2 = rg_cs_pos(t - 2);
+        if f2 == SF_NONE {
+            return 0;
+        }
+        return rg_cs_at(f2, rg_csix);
+    }
+    return rg_cs_at(f, rg_csix);
+}
+
+// Whether argument ix of a call of f is a C-string argument: mem_copy's
+// source or a @cstr parameter.
+fn rg_cs_at(f: u64, ix: u64) -> u64 {
+    if f >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if rg_cs_ismc(f) {
+        return ix == 1;
+    }
+    let j = sf_fi[f];
+    if j == 0 || j > SF_FN || fn_def[f] == 0 {
+        return 0;
+    }
+    let pk = rg_cs_attr(j - 1, f);
+    return pk != SF_NONE && pk == ix;
+}
+
+// The globals C-string arguments may name (rg_cz), after pass 2.
+fn rg_cs_scan() -> u64 {
+    let n = t0_n_tok;
+    if n > MAX_TOK {
+        fail_at(1, 0);
+    }
+    let v = 0;
+    while v < n_vr && v < MAX_VR fuel MAX_VR {
+        let g = vr_sym[v];
+        if g >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        rg_cz[g] = 0;
+        let ty = gv_ty[g];
+        if gv_def[g] && ty < MAX_TY && ty_kind[ty] == TYK_ARRN {
+            ty = ty_resolve(ty);
+        }
+        let el = MAX_TY;
+        if ty < MAX_TY && ty_kind[ty] == TYK_ARR {
+            el = ty_a[ty];
+        }
+        if gv_def[g] && el < MAX_TY && ty_kind[el] == TYK_U8 {
+            let sz = ty_size(ty);
+            let init = vr_init[v];
+            let z = 0;
+            if init != 0 {
+                if init > MAX_TOK {
+                    fail_at(1, 0);
+                }
+                let s = tok_val[init - 1];
+                let bl = tok_len[init - 1];
+                z = bl;
+                let k = 0;
+                if s >= STR_CAP {
+                    fail_at(1, 0);
+                }
+                while k < bl && k < STR_CAP fuel STR_CAP {
+                    let q = s + k;
+                    if q >= STR_CAP {
+                        fail_at(1, 0);
+                    }
+                    if str_pool[q] == 0 && z == bl {
+                        z = k;
+                    }
+                    k = k + 1;
+                }
+            }
+            if z < sz && z < RG_CSKMAX {
+                rg_cz[g] = z + 1;
+            }
+        }
+        v = v + 1;
+    }
+    let t = 1;
+    while t < n fuel MAX_TOK {
+        if sf_tk(t) == TK_IDENT {
+            let g = sf_ts(t);
+            if g >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            if rg_cz[g] != 0 && !sf_iskw(t - 1, S_VAR) && !rg_cs_use(t) {
+                rg_cz[g] = 0;
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// A call of function j: its @cstr argument (rg_cs_scan, rg_cstrs).
+fn rg_cs_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
+    if j >= MAX_FN {
+        fail_at(1, 0);
+    }
+    let y = fl_sym[j];
+    if y >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if rg_csn[y] == 0 {
+        return 0;
+    }
+    let pk = rg_cs_attr(j, y);
+    if pk == SF_NONE || pk >= na || pk >= SF_ARGS || base >= SF_ARGS {
+        return 0;
+    }
+    let k = rg_csk;
+    let a = base + pk;
+    if a >= SF_ARGS {
+        fail_at(1, 0);
+    }
+    let ok = 0;
+    let p = rg_ar[a];
+    if rg_ak[a] == RG_CSTR && rg_av[a] == 0 && p < SYM_CAP {
+        if rg_fep[p] == rg_ep && rg_fk[p] == RG_CSTR && rg_fr[p] == p && rg_fl[p] <= k {
+            ok = 1;
+        }
+    }
+    let t = rg_at[a];
+    if t < MAX_TOK - 4 && sf_tk(t) == TK_IDENT && sf_ts(t) == S_BUFADDR && sf_isp(t + 1, P_LP) && sf_isp(t + 3, P_RP) {
+        // bufaddr(g)
+        t = t + 2;
+        if !(sf_isp(t + 2, P_COMMA) || sf_isp(t + 2, P_RP)) {
+            t = MAX_TOK;
+        }
+    } else if t < MAX_TOK - 1 && !(sf_isp(t + 1, P_COMMA) || sf_isp(t + 1, P_RP)) {
+        t = MAX_TOK;
+    }
+    if ok == 0 && t < MAX_TOK - 1 && sf_tk(t) == TK_IDENT {
+        let g = sf_ts(t);
+        if g >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if sf_loc[g] == 0 && gv_def[g] && rg_cz[g] != 0 && rg_cz[g] <= k {
+            ok = 1;
+        }
+    }
+    if sf_quiet == 0 && sf_infer == 0 {
+        let ic3 = rg_ncall;
+        let ns = rg_nspc;
+        let nk = rg_nspan;
+        if ic3 >= T0_U64_MAX || ns >= T0_U64_MAX || nk >= T0_U64_MAX {
+            fail_at(1, 0);
+        }
+        rg_ncall = ic3 + 1;
+        rg_nspc = ns + 1;
+        if ok {
+            rg_nspan = nk + 1;
+        }
+    }
+    sf_pv_ur(j, ok);
+    sf_pv_us(j, ok);
+    sf_sitek(ok, line, 19);
+    return 0;
+}
+

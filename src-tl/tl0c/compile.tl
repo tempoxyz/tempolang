@@ -22,6 +22,8 @@ fn tl0c_main() -> u64 {
     gen_program();
     // @insns budgets (tl0c/cost.tl) on the code just emitted
     ic_check();
+    // TL_COLD: the cold blocks past the end (gen.tl t0_cold_move)
+    t0_cold_move();
     if asm_len > ELF_CODE_CAP {
         t0_lim(12);
     }
@@ -55,6 +57,7 @@ fn tl0c_syms() -> u64 {
     sf_check();
     sf_pv_final();
     gen_program();
+    t0_cold_move();
     t0_sym_line(0, 0);
     let i = 0;
     while i < n_fl fuel MAX_FN {
@@ -68,6 +71,9 @@ fn tl0c_syms() -> u64 {
         }
         t0_sym_line(asm_label_pos[lb], s + 1);
         i = i + 1;
+    }
+    if t0_cold_pos != 0 {
+        t0_sym_line(t0_cold_pos, SYM_CAP + 1);
     }
     t0_sym_budgets();
     flush();
@@ -93,6 +99,9 @@ fn t0_sym_budgets() -> u64 {
             if s + 1 == f {
                 let pa = t0_sym_pos(s);
                 let pe = asm_len + 1;
+                if t0_cold_pos != 0 {
+                    pe = t0_cold_pos;
+                }
                 if i + 1 < n_fl {
                     pe = t0_sym_pos(fl_sym[i + 1]);
                 }
@@ -164,6 +173,13 @@ fn t0_sym_line(pos: u64, s: u64) -> u64 {
         put('a');
         put('r');
         put('t');
+    } else if s == SYM_CAP + 1 {
+        // the cold blocks (gen.tl t0_cold_move)
+        put('_');
+        put('c');
+        put('o');
+        put('l');
+        put('d');
     } else {
         // A symbol's spelling is in sym_pool.
         if s > SYM_CAP {

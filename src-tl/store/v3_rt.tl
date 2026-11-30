@@ -300,7 +300,7 @@ const V3T_E_OWN = 92;                    // v3t_own's exit
 // mappings forked readers use (spawn), and a 20 us nanosleep (clock).
 world v3_rt_os { spawn: v3t_wof, v3t_shm; clock: v3t_rd_nap; }
 
-@trusted("raw syscalls: mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero") @span(return, 4096) fn v3t_wof() -> u64 {
+@halts("start-up allocation: halts when the mmap or MADV_WIPEONFORK fails") @span(return, 4096) fn v3t_wof() -> u64 {
     let p = syscall6(9, 0, 4096, 3, 34, 18446744073709551615, 0);
     if p <= 18446744073709547520 && syscall6(28, p, 4096, 18, 0, 0, 0) == 0 {
         return p;
@@ -378,7 +378,7 @@ world v3_rt_os { spawn: v3t_wof, v3t_shm; clock: v3t_rd_nap; }
 // (shmem_enabled): a DRAM miss on the table costs 114 ns with THP against
 // 140 ns on 4 KiB pages (docs/engine/microbench.md); the advice is only a
 // hint, its failure changes nothing.
-@trusted("raw syscalls: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE), halting when it fails, so the result maps n bytes shared with the processes forked after it; then madvise(p, n, MADV_HUGEPAGE) of that mapping, its result ignored") @span(return, n) fn v3t_shm(n: u64) -> u64 {
+@halts("start-up allocation: halts when the mmap fails") @span(return, n) fn v3t_shm(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
     if p > 18446744073709547520 {
         exit(V3T_HALT);
@@ -398,7 +398,7 @@ world v3_rt_os { spawn: v3t_wof, v3t_shm; clock: v3t_rd_nap; }
 // (Linux 5.14) maps them present and writable without changing a byte;
 // on a kernel without it, one word of each page is written with its own
 // value (the owner is the regions' only writer).
-@trusted("raw syscall: madvise(p + off, len, MADV_POPULATE_WRITE) of the n-byte mapping p names, only when off + len is within it (else 1, nothing done): its pages present and writable, their contents unchanged; the result (0, or a negative errno)") @span(p, n) fn v3t_madv_pop(p: u64, n: u64, off: Off, len: Len) -> u64 {
+@total @span(p, n) fn v3t_madv_pop(p: u64, n: u64, off: Off, len: Len) -> u64 {
     if off > n || len > n - off || len == 0 {
         return 1;
     }

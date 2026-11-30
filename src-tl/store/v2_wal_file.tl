@@ -63,7 +63,7 @@ world v2_wal_file_os { disk: v2wd_open_fd, v2wd_grow_fd, v2wd_pread1, v2wd_pwrit
     return v2wd_bytes;
 }
 
-@trusted("raw syscalls: fallocate(fd, 0, 0, size), or ftruncate(fd, size) when the filesystem refuses fallocate, on the open WAL file") fn v2wd_grow_fd(size: u64) -> u64 {
+@total fn v2wd_grow_fd(size: u64) -> u64 {
     if syscall6(285, v2wd_fd, 0, 0, size, 0, 0) != 0 {
         if syscall6(77, v2wd_fd, size, 0, 0, 0, 0) != 0 {
             return 1;
@@ -86,11 +86,11 @@ fn v2wd_grow(size: u64) -> u64 {
     return 0;
 }
 
-@trusted("raw syscall: pread64 of at most n bytes at off of the WAL file into the n-byte span dst") @span(dst, n) fn v2wd_pread1(dst: u64, n: u64, off: Off) -> u64 {
+@total @span(dst, n) fn v2wd_pread1(dst: u64, n: u64, off: Off) -> u64 {
     return syscall6(17, v2wd_fd, dst, n, off, 0, 0);
 }
 
-@trusted("raw syscall: pwrite64 of at most n bytes of the n-byte span src at off of the WAL file") @span(src, n) fn v2wd_pwrite1(src: u64, n: u64, off: Off) -> u64 {
+@total @span(src, n) fn v2wd_pwrite1(src: u64, n: u64, off: Off) -> u64 {
     return syscall6(18, v2wd_fd, src, n, off, 0, 0);
 }
 
@@ -134,7 +134,7 @@ fn v2wd_grow(size: u64) -> u64 {
     return 0;
 }
 
-@trusted("raw syscall: fdatasync of the open WAL file") fn v2wd_sync() -> u64 {
+@total fn v2wd_sync() -> u64 {
     if syscall6(75, v2wd_fd, 0, 0, 0, 0, 0) != 0 {
         return 1;
     }
@@ -210,7 +210,7 @@ var v2wd_sfly: u64;               // 1: a request is not answered yet
 var v2wd_sp: [u8; 16];
 var v2wd_sm: [u8; 8];
 
-@trusted("raw syscalls, in the forked syncer only: read 8 bytes from the request pipe rq into its own 8-byte v2wd_sm (retried on EINTR), fdatasync of the open WAL file, write one status byte to the answer pipe ws; exit_group(0) on EOF, a short read or a 0 request; never returns") fn v2wd_syncer_loop(rq: u64, ws: u64) -> ! {
+@halts("the forked syncer: exit_group(0) on EOF, a short read or a 0 request; never returns") fn v2wd_syncer_loop(rq: u64, ws: u64) -> ! {
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
         it = it + 1;
@@ -336,7 +336,7 @@ fn v2wd_syncer_stop() -> u64 {
     return 0;
 }
 
-@trusted("raw syscall: close of the open WAL file") fn v2wd_close() -> u64 {
+@total fn v2wd_close() -> u64 {
     v2wd_syncer_stop();
     if v2wd_isopen == 1 {
         syscall6(3, v2wd_fd, 0, 0, 0, 0, 0);
@@ -346,7 +346,7 @@ fn v2wd_syncer_stop() -> u64 {
     return 0;
 }
 
-@trusted("raw syscalls: clock_gettime(CLOCK_REALTIME) into its own 16-byte v2wd_ts and getpid, mixed into a WAL id") fn v2wd_nonce() -> u64 {
+@total fn v2wd_nonce() -> u64 {
     syscall6(228, 0, bufaddr(v2wd_ts), 0, 0, 0, 0);
     let x = wadd(wmul(load64(bufaddr(v2wd_ts)), 1000000000), load64(bufaddr(v2wd_ts) + 8));
     x = x ^ (syscall6(39, 0, 0, 0, 0, 0, 0) << 40);
@@ -369,7 +369,7 @@ const V2WD_RUN = 18446744073709551615;
     return 1;
 }
 
-@trusted("raw syscall: fork; 0 in the child, the child's pid in the parent, halts (78) when it fails") fn v2wd_fork() -> u64 {
+@halts("halts (78) when fork fails") fn v2wd_fork() -> u64 {
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if slt(pid, 0) == 1 {
         exit(78);
@@ -379,7 +379,7 @@ const V2WD_RUN = 18446744073709551615;
 
 // pid's exit status (0-255; 255 when a signal ended it), or V2WD_RUN when
 // nohang is 1 and it is still running.
-@trusted("raw syscall: wait4(pid, &status, WNOHANG when nohang is 1, NULL) into its own 16-byte v2wd_st4, retried on EINTR") fn v2wd_wait(pid: u64, nohang: u64) -> u64 {
+@total fn v2wd_wait(pid: u64, nohang: u64) -> u64 {
     let t = 0;
     while t < 1000000 fuel 1000000 {
         t = t + 1;
@@ -401,16 +401,16 @@ const V2WD_RUN = 18446744073709551615;
     return 255;
 }
 
-@trusted("raw syscall: kill(pid, SIGKILL)") fn v2wd_kill(pid: u64) -> u64 {
+@total fn v2wd_kill(pid: u64) -> u64 {
     syscall6(62, pid, 9, 0, 0, 0, 0);
     return 0;
 }
 
-@trusted("raw syscall: getpid") fn v2wd_getpid() -> u64 {
+@total fn v2wd_getpid() -> u64 {
     return syscall6(39, 0, 0, 0, 0, 0, 0);
 }
 
-@trusted("raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a forked merger or reader dies with the process that forked it, and exits at once (exit_group 79) if that one is already gone") fn v2wd_pdeath(ppid: u64) -> u64 {
+@halts("a forked child: exits when its parent already died") fn v2wd_pdeath(ppid: u64) -> u64 {
     syscall6(157, 1, 9, 0, 0, 0, 0);
     if syscall6(110, 0, 0, 0, 0, 0, 0) != ppid {
         syscall6(231, 79, 0, 0, 0, 0, 0);
@@ -418,7 +418,7 @@ const V2WD_RUN = 18446744073709551615;
     return 0;
 }
 
-@trusted("raw syscall: exit_group(code), without flushing the output buffer the forking process still owns") fn v2wd_exit(code: u64) -> ! {
+@halts("halt primitive: exit_group(code), without flushing the output buffer the forking process still owns") fn v2wd_exit(code: u64) -> ! {
     syscall6(231, code & 255, 0, 0, 0, 0, 0);
     return 0;
 }
@@ -431,7 +431,7 @@ const V2WD_RUN = 18446744073709551615;
     return p;
 }
 
-@trusted("raw syscall: nanosleep of us microseconds (below 1 s) on its own 16-byte v2wd_ts") fn v2wd_nap(us: u64) -> u64 {
+@total fn v2wd_nap(us: u64) -> u64 {
     store64(bufaddr(v2wd_ts), 0);
     store64(bufaddr(v2wd_ts) + 8, (us % 1000000) * 1000);
     syscall6(35, bufaddr(v2wd_ts), 0, 0, 0, 0, 0);

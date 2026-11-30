@@ -51,29 +51,36 @@ var r_ty: u64;
         fail_at(1, 0);
     }
     ic_rewind(l);
+    t0_cold_rewind(l);
     asm_len = l;
     return 0;
 }
 
 // ---- code layout (tl0c/target_zen4.tl, "code layout") ----
-// t0_lay[k], k = T0_LAY_FN, T0_LAY_LOOP, T0_LAY_PAD: the option's value + 1
+// t0_lay[k], k = T0_LAY_FN, T0_LAY_LOOP, T0_LAY_PAD, T0_LAY_COLD: the option's value + 1
 // when tlc build0's environment gave it (tlc.tl tlc_env_layout), else 0
 // and the target's default.
 const T0_LAY_FN = 0;
 const T0_LAY_LOOP = 1;
 const T0_LAY_PAD = 2;
-const T0_LAY_N = 3;
+const T0_LAY_COLD = 3;
+const T0_LAY_N = 4;
 const T0_PAD_MAX = 65536;
 var t0_lay: [u64; 4];
 
 // Set option k to v: 1, or 0 when v is not a value it takes (an alignment
-// 0 or a power of two from 2 to 4096, a pad at most T0_PAD_MAX bytes).
+// 0 or a power of two from 2 to 4096, a pad at most T0_PAD_MAX bytes, cold
+// blocks moved 0 or 1).
 @total fn t0_lay_set(k: u64, v: u64) -> u64 {
     if k >= T0_LAY_N {
         return 0;
     }
     if k == T0_LAY_PAD {
         if v > T0_PAD_MAX {
+            return 0;
+        }
+    } else if k == T0_LAY_COLD {
+        if v > 1 {
             return 0;
         }
     } else if v != 0 {
@@ -101,6 +108,351 @@ var t0_lay: [u64; 4];
         return d;
     }
     return x - 1;
+}
+
+// ---- cold blocks (TL_COLD, target_zen4.tl "code layout") ----
+// By default (TZ_COLD_DEFAULT; TL_COLD=0 turns it off) an if with no else
+// whose then block always exits and starts with a call statement (xe_tx's
+// "xe_slow(m, res, 7); return wo;", a refusal's or a fatal's report) is a
+// cold block: gen_if emits it in
+// place as always and notes it here, and t0_cold_move, after ic_check (so
+// every bound is the inline code's), moves its code past the program's
+// end. The condition's last jump, which skipped the block, flips to jump
+// to it, and the hot path falls through to the code after the if. Each
+// path runs as many instructions as before (the flipped jcc is still one
+// instruction), and a jmp back follows each moved block for a block that
+// could end (none does: it always exits).
+const T0_CR_CAP = 65536;
+const T0_COLD_BUF = 4194304;
+// A noted block's code [b0, b1), its condition's jcc fixup and the label
+// the jcc jumped to (bound at b1), in code order; blocks nested in a later
+// one are dropped from the list as it is noted (they move inside it).
+var t0_cr_b0: [u64; T0_CR_CAP];
+var t0_cr_b1: [u64; T0_CR_CAP];
+var t0_cr_fx: [u64; T0_CR_CAP];
+var t0_cr_f: [u64; T0_CR_CAP];
+// t0_cold_move: the kept blocks in order, each one's offset in the cold
+// code (its jmp back after it) and the bytes of the kept blocks before it
+// (its offset in t0_cold_b).
+var t0_cv_b0: [u64; T0_CR_CAP];
+var t0_cv_b1: [u64; T0_CR_CAP];
+var t0_cv_co: [u64; T0_CR_CAP];
+var t0_cv_rm: [u64; T0_CR_CAP];
+var t0_cv_fx: [u64; T0_CR_CAP];
+var t0_cv_f: [u64; T0_CR_CAP];
+var t0_cold_b: [u8; T0_COLD_BUF];
+var t0_cr_n: u64;
+var t0_cv_n: u64;
+// Where the cold code starts (asm_label_pos style, offset + 1; 0 when
+// nothing moved), for tl0c_syms.
+var t0_cold_pos: u64;
+
+// The code just emitted ends in jcc rel32 to f, outside a ct_ function:
+// its fixup + 1, else 0. A label bound right after it (an || condition's
+// jumps into the then block) moves with the block.
+@total fn t0_cold_jcc(f: u64) -> u64 {
+    let al = asm_len;
+    let nf = asm_n_fixups;
+    if nf == 0 || nf > ASM_MAX_FIXUPS || al < 6 || al > ASM_CAP {
+        return 0;
+    }
+    if asm_fix_at[nf - 1] != al - 4 || asm_fix_label[nf - 1] != f {
+        return 0;
+    }
+    if asm_code[al - 6] != 0x0f || (asm_code[al - 5] & 0xf0) != 0x80 {
+        return 0;
+    }
+    if t0_ct_fn() {
+        return 0;
+    }
+    return nf;
+}
+
+// Whether tokens from t are "{ f(...);" for a function f (a call
+// statement first in the block).
+@total fn t0_cold_at(t: u64) -> u64 {
+    if t >= T0_TOK2 {
+        return 0;
+    }
+    if !(tok_kind[t] == TK_P && tok_val[t] == P_LB) {
+        return 0;
+    }
+    let u = t + 1;
+    let f = tok_val[u];
+    if tok_kind[u] != TK_IDENT || f >= SYM_CAP || f <= S_CONTINUE {
+        return 0;
+    }
+    if fn_def[f] == 0 || tok_kind[u + 1] != TK_P || tok_val[u + 1] != P_LP {
+        return 0;
+    }
+    let depth = 0;
+    let i = u + 1;
+    while i < T0_TOK1 && tok_kind[i] != TK_EOF fuel MAX_TOK {
+        if depth >= MAX_TOK {
+            fail_at(1, 0);
+        }
+        if tok_kind[i] == TK_P && tok_val[i] == P_LP {
+            depth = depth + 1;
+        } else if tok_kind[i] == TK_P && tok_val[i] == P_RP {
+            if depth == 0 {
+                return 0;
+            }
+            depth = depth - 1;
+            if depth == 0 {
+                return tok_kind[i + 1] == TK_P && tok_val[i + 1] == P_SEMI;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Note the cold block [b0, b1) whose condition's jcc is fixup fx, to f.
+@total fn t0_cold_note(b0: u64, b1: u64, fx: u64, f: u64) -> u64 {
+    if b1 <= b0 {
+        return 0;
+    }
+    let n = t0_cr_n;
+    if n > T0_CR_CAP {
+        fail_at(1, 0);
+    }
+    while n > 0 && t0_cr_b0[n - 1] >= b0 fuel T0_CR_CAP {
+        n = n - 1;
+    }
+    if n >= T0_CR_CAP {
+        t0_cr_n = n;
+        return 0;
+    }
+    t0_cr_b0[n] = b0;
+    t0_cr_b1[n] = b1;
+    t0_cr_fx[n] = fx;
+    t0_cr_f[n] = f;
+    t0_cr_n = n + 1;
+    return 0;
+}
+
+// t0_rewind to l: the blocks whose code does not all remain are dropped.
+@total fn t0_cold_rewind(l: u64) -> u64 {
+    let n = t0_cr_n;
+    if n > T0_CR_CAP {
+        fail_at(1, 0);
+    }
+    while n > 0 && t0_cr_b1[n - 1] > l fuel T0_CR_CAP {
+        n = n - 1;
+    }
+    t0_cr_n = n;
+    return 0;
+}
+
+// Code position p (0 <= p <= asm_len) after the move: the hot code closes
+// up over the blocks, which follow it from h on.
+@total fn t0_cold_map(p: u64, h: u64) -> u64 {
+    let n = t0_cv_n;
+    if n == 0 || n > T0_CR_CAP {
+        return p;
+    }
+    if p < t0_cv_b0[0] {
+        return p;
+    }
+    // the last kept block with b0 <= p
+    let lo = 0;
+    let hi = n;
+    let it = 0;
+    while it < 64 fuel 64 {
+        it = it + 1;
+        if lo + 1 >= hi {
+            break;
+        }
+        let mid = wadd(lo, hi) >> 1;
+        if mid >= T0_CR_CAP {
+            fail_at(1, 0);
+        }
+        if t0_cv_b0[mid] <= p {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    if lo >= T0_CR_CAP {
+        fail_at(1, 0);
+    }
+    let b0 = t0_cv_b0[lo];
+    let b1 = t0_cv_b1[lo];
+    if p < b1 {
+        return wadd(wadd(h, t0_cv_co[lo]), wsub(p, b0));
+    }
+    return wsub(p, wadd(t0_cv_rm[lo], wsub(b1, b0)));
+}
+
+// Whether noted block [b0, b1) (jcc fixup fx to label f) still holds its
+// shape in code of al bytes, after the kept blocks ending at last, with rm
+// of their bytes before it.
+@total fn t0_cold_ok(b0: u64, b1: u64, fx: u64, f: u64, al: u64, last: u64, rm: u64) -> u64 {
+    if b0 < 6 || b0 >= ASM_CAP || b0 < last || b1 <= b0 || b1 > al || b1 >= ASM_CAP || rm > T0_COLD_BUF {
+        return 0;
+    }
+    if fx >= asm_n_fixups || fx >= ASM_MAX_FIXUPS || f >= asm_n_labels || f >= ASM_MAX_LABELS {
+        return 0;
+    }
+    if asm_fix_at[fx] != b0 - 4 || asm_fix_label[fx] != f || asm_label_pos[f] != b1 + 1 {
+        return 0;
+    }
+    if asm_code[b0 - 6] != 0x0f || (asm_code[b0 - 5] & 0xf0) != 0x80 {
+        return 0;
+    }
+    if b1 - b0 > T0_COLD_BUF - rm {
+        return 0;
+    }
+    return 1;
+}
+
+// After gen_program (its asm_finish) and ic_check: move the noted cold
+// blocks past the end of the code and resolve the jumps again.
+fn t0_cold_move() -> u64 {
+    t0_cold_pos = 0;
+    t0_cv_n = 0;
+    let n = t0_cr_n;
+    if n == 0 || n > T0_CR_CAP {
+        return 0;
+    }
+    let al = asm_len;
+    if al > ASM_CAP {
+        fail_at(1, 0);
+    }
+    // the blocks that still hold their shape, in order and apart
+    let k = 0;
+    let rm = 0;
+    let last = 0;
+    let i = 0;
+    while i < T0_CR_CAP && i < n fuel T0_CR_CAP {
+        let b0 = t0_cr_b0[i];
+        let b1 = t0_cr_b1[i];
+        let fx = t0_cr_fx[i];
+        let f = t0_cr_f[i];
+        if k < T0_CR_CAP && rm <= T0_COLD_BUF && t0_cold_ok(b0, b1, fx, f, al, last, rm) {
+            t0_cv_b0[k] = b0;
+            t0_cv_b1[k] = b1;
+            t0_cv_co[k] = wadd(rm, wmul(5, k));
+            t0_cv_rm[k] = rm;
+            t0_cv_fx[k] = fx;
+            t0_cv_f[k] = f;
+            rm = wadd(rm, wsub(b1, b0));
+            last = b1;
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    t0_cv_n = k;
+    if k == 0 || rm > al || rm > T0_COLD_BUF {
+        return 0;
+    }
+    let h = al - rm;
+    // the cold code's bytes, and each condition's jcc flipped: taken when
+    // its block runs
+    let j = 0;
+    while j < T0_CR_CAP && j < k fuel T0_CR_CAP {
+        let b0 = t0_cv_b0[j];
+        let b1 = t0_cv_b1[j];
+        let co = t0_cv_rm[j];
+        if b0 < 5 || b0 >= ASM_CAP || b1 < b0 || b1 > ASM_CAP || co > T0_COLD_BUF {
+            fail_at(1, 0);
+        }
+        let nb = b1 - b0;
+        let q = 0;
+        while q < T0_COLD_BUF && q < nb fuel T0_COLD_BUF {
+            let d = wadd(co, q);
+            let s = wadd(b0, q);
+            if d >= T0_COLD_BUF || s >= ASM_CAP {
+                fail_at(1, 0);
+            }
+            t0_cold_b[d] = asm_code[s];
+            q = q + 1;
+        }
+        let c = b0 - 5;
+        asm_code[c] = asm_code[c] ^ 1;
+        j = j + 1;
+    }
+    // every label and jump site moves
+    let lb = 0;
+    while lb < ASM_MAX_LABELS && lb < asm_n_labels fuel ASM_MAX_LABELS {
+        let v = asm_label_pos[lb];
+        if v != 0 {
+            let nv = t0_cold_map(v - 1, h);
+            if nv >= ASM_CAP {
+                fail_at(1, 0);
+            }
+            asm_label_pos[lb] = nv + 1;
+        }
+        lb = lb + 1;
+    }
+    let fi = 0;
+    while fi < ASM_MAX_FIXUPS && fi < asm_n_fixups fuel ASM_MAX_FIXUPS {
+        let nv = t0_cold_map(asm_fix_at[fi], h);
+        if nv >= ASM_CAP {
+            fail_at(1, 0);
+        }
+        asm_fix_at[fi] = nv;
+        fi = fi + 1;
+    }
+    // the hot code closes up: the piece after block j moves down to w
+    let w = t0_cv_b0[0];
+    j = 0;
+    while j < T0_CR_CAP && j < k fuel T0_CR_CAP {
+        let r0 = t0_cv_b1[j];
+        let end = al;
+        if j + 1 < k && j + 1 < T0_CR_CAP {
+            end = t0_cv_b0[j + 1];
+        }
+        let r = r0;
+        while r < ASM_CAP && r < end fuel ASM_CAP {
+            if w >= ASM_CAP {
+                fail_at(1, 0);
+            }
+            asm_code[w] = asm_code[r];
+            w = w + 1;
+            r = r + 1;
+        }
+        j = j + 1;
+    }
+    if w != h {
+        fail_at(1, 0);
+    }
+    // then the cold code: each block under a new label the flipped jcc
+    // takes, and its jmp back
+    asm_len = h;
+    j = 0;
+    while j < T0_CR_CAP && j < k fuel T0_CR_CAP {
+        let cl = asm_label();
+        if cl >= asm_n_labels || cl >= ASM_MAX_LABELS {
+            fail_at(1, 0);
+        }
+        asm_bind(cl);
+        let fx = t0_cv_fx[j];
+        if fx >= ASM_MAX_FIXUPS {
+            fail_at(1, 0);
+        }
+        asm_fix_label[fx] = cl;
+        let co = t0_cv_rm[j];
+        let nb = wsub(t0_cv_b1[j], t0_cv_b0[j]);
+        let q = 0;
+        while q < T0_COLD_BUF && q < nb fuel T0_COLD_BUF {
+            let d = wadd(co, q);
+            if d >= T0_COLD_BUF {
+                fail_at(1, 0);
+            }
+            asm_byte(t0_cold_b[d]);
+            q = q + 1;
+        }
+        let fl = t0_cv_f[j];
+        if fl >= asm_n_labels {
+            fail_at(1, 0);
+        }
+        asm_jmp(fl);
+        j = j + 1;
+    }
+    t0_cold_pos = h + 1;
+    asm_finish();
+    return 0;
 }
 
 // One NOP of n bytes, 1 <= n <= TZ_NOP_MAX: 90; 0f 1f 00; 0f 1f 40 00;
@@ -8471,6 +8823,12 @@ var t0_kf_at: u64;    // the rest of its condition (after &&)
     } else {
         t0_cond(dep - 1, f);
     }
+    // a cold block's condition ends in one jcc to f (TL_COLD)
+    let cj = 0;
+    if kf == 0 && mh == 0 && rc_mode == 0 && t0_lay_get(T0_LAY_COLD, TZ_COLD_DEFAULT) != 0 {
+        cj = t0_cold_jcc(f);
+    }
+    let cb0 = asm_len;
     ic_ev(IC_IF, 0);
     let c1 = tp;
     // The then block runs with the condition's bounds; what it changes
@@ -8481,6 +8839,9 @@ var t0_kf_at: u64;    // the rest of its condition (after &&)
     gen_block(dep - 1);
     let ex = t0_exit;
     t0_bm_join(s0, s1);
+    if cj != 0 && ex != 0 && tk_is_kw(S_ELSE) == 0 && t0_cold_at(c1) {
+        t0_cold_note(cb0, asm_len, cj - 1, f);
+    }
     if ex == 0 && tk_is_kw(S_ELSE) {
         // past the else (with no else, or a then block that always
         // exits, nothing follows to jump over)

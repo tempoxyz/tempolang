@@ -190,7 +190,7 @@ var v2r_key4: [u8; 16] = "TL_V2_SEAL2=";
 // messages, the environment (TL_V2_* knobs) and the clock (timings only).
 world v2_root_os { spawn: v2r_shm, v2r_fork, v2r_pdeath, v2r_getpid, v2r_reap, v2r_pair, v2r_close, v2r_wmsg, v2r_rmsg; env: v2r_env_read; clock: v2r_ns; }
 
-@trusted("raw syscall: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it") @span(return, n) fn v2r_shm(n: u64) -> u64 {
+@halts("start-up allocation: halts when the mmap fails") @span(return, n) fn v2r_shm(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
     if p > 18446744073709547520 {
         exit(V2R_HALT);
@@ -208,7 +208,7 @@ world v2_root_os { spawn: v2r_shm, v2r_fork, v2r_pdeath, v2r_getpid, v2r_reap, v
     return pid;
 }
 
-@trusted("raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a worker dies with the process that forked it, and exits at once if that one is already gone") fn v2r_pdeath(ppid: u64) -> u64 {
+@halts("a forked child: exits when its parent already died") fn v2r_pdeath(ppid: u64) -> u64 {
     syscall6(157, 1, 9, 0, 0, 0, 0);
     if syscall6(110, 0, 0, 0, 0, 0, 0) != ppid {
         syscall6(231, 0, 0, 0, 0, 0, 0);
@@ -238,7 +238,7 @@ world v2_root_os { spawn: v2r_shm, v2r_fork, v2r_pdeath, v2r_getpid, v2r_reap, v
     return 0;
 }
 
-@trusted("raw syscall: socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) into its own 16-byte v2r_ms; the two fds into v2r_ch at 2w (the parent's end) and 2w + 1 (the worker's; w < V2R_WMAX checked); 1 when it fails") fn v2r_pair(w: u64) -> u64 {
+@total fn v2r_pair(w: u64) -> u64 {
     if w >= V2R_WMAX {
         return 1;
     }

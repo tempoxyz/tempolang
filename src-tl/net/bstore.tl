@@ -723,7 +723,7 @@ fn bs_open(path: u64, cap: u64) -> u64 {
     return 1;
 }
 
-@trusted("fdatasync(2) syscall") fn bs_sync() -> u64 {
+@total fn bs_sync() -> u64 {
     if bs_fd != 0 {
         return syscall6(75, bs_fd, 0, 0, 0, 0, 0);
     }
@@ -771,6 +771,7 @@ const BS_W_ERR = 192;      // a write failed (writer)
 const BS_W_STOP = 256;     // drain and exit (producer)
 const BS_W_N = 320;        // records written (writer)
 const BS_W_NS = 328;       // ns the writer spent summing and writing (writer)
+const BS_W_WAKE = 384;     // puts and the stop (producer; the writer's futex word: each changes it)
 
 var bs_wc: u64;            // the control page (shared, 4096 bytes) or 0
 var bs_wr: u64;            // the ring (shared, BS_WRN bytes) or 0
@@ -809,11 +810,11 @@ fn bs_sysc(nr: u64, a: u64, b: u64) -> u64 {
     return 0;
 }
 
-@trusted("raw syscall: flock(fd, op) on scalar arguments, no buffers; raw kernel result") fn bs_flock(fd: u64, op: u64) -> u64 {
+@total fn bs_flock(fd: u64, op: u64) -> u64 {
     return syscall6(73, fd, op, 0, 0, 0, 0);
 }
 
-@trusted("raw syscall: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE), halting when it fails: the result maps n bytes shared with the processes forked after it") @span(return, n) fn bs_shm(n: u64) -> u64 {
+@halts("start-up allocation: halts when the mmap fails") @span(return, n) fn bs_shm(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
     if p > 18446744073709547520 {
         rt_fatal(70);
@@ -880,7 +881,7 @@ fn bs_clock() -> u64 {
     return wadd(wmul(load64(bufaddr(bs_wts)), 1000000000), load64(bufaddr(bs_wts) + 8));
 }
 
-@trusted("raw syscall: futex on the 8-byte word at a (its declared span), shared (not FUTEX_PRIVATE): FUTEX_WAIT while its low 32 bits are v (op 0) with the relative timeout its caller bs_futex set in its own 16-byte bs_wts, or FUTEX_WAKE of all (any other op)") @span(a, 8) fn bs_fx(a: u64, op: u64, v: u64) -> u64 {
+@total @span(a, 8) fn bs_fx(a: u64, op: u64, v: u64) -> u64 {
     if op != 0 {
         return syscall6(202, a, 1, 2147483647, 0, 0, 0);
     }
@@ -996,7 +997,9 @@ fn bs_wroom(hd: u64, n: u64) -> u64 {
     hd = wadd(hd, need);
     bs_whead = hd;
     bs_wcw(BS_W_HEAD, hd);
-    bs_futex(BS_W_HEAD, 1, 0);
+    // then the writer's futex word, which HEAD's store precedes
+    bs_wcw(BS_W_WAKE, wadd(bs_wcr(BS_W_WAKE), 1));
+    bs_futex(BS_W_WAKE, 1, 0);
     return 1;
 }
 
@@ -1025,12 +1028,15 @@ fn bs_wsee(end: u64) -> u64 {
     let it = 0;
     while it < 1099511627776 fuel 1099511627776 {
         it = it + 1;
+        // BS_W_WAKE before HEAD and STOP: a put or the stop after these
+        // reads changes it, so the wait below returns at once
+        let g = bs_wcr(BS_W_WAKE);
         let hd = bs_wcr(BS_W_HEAD);
         if hd == tail {
             if bs_wcr(BS_W_STOP) == 1 || bs_sysc(110, 0, 0) != ppid {
                 return 0;
             }
-            bs_futex(BS_W_HEAD, 0, hd & 4294967295);
+            bs_futex(BS_W_WAKE, 0, g & 4294967295);
         } else {
             let pos = tail % BS_WRN;
             let at = bs_wat(pos);
@@ -1091,6 +1097,7 @@ fn bs_wstart() -> u64 {
     bs_wcw(BS_W_STOP, 0);
     bs_wcw(BS_W_N, 0);
     bs_wcw(BS_W_NS, 0);
+    bs_wcw(BS_W_WAKE, 0);
     bs_whead = 0;
     // LOCK_EX | LOCK_NB: bs_open waited for any other holder
     if bs_flock(bs_fd, 6) != 0 {
@@ -1128,8 +1135,12 @@ fn bs_wstop() -> u64 {
     }
     if bs_wmine() == 1 {
         bs_wsee(bs_size);
+        // STOP, then the writer's futex word: a writer that read STOP 0
+        // and is about to wait does not sleep out its 1 ms (tests/conc
+        // bs_stop)
         bs_wcw(BS_W_STOP, 1);
-        bs_futex(BS_W_HEAD, 1, 0);
+        bs_wcw(BS_W_WAKE, wadd(bs_wcr(BS_W_WAKE), 1));
+        bs_futex(BS_W_WAKE, 1, 0);
         bs_sysc(61, bs_wpid, 0);
         if bs_fd != 0 {
             bs_flock(bs_fd, 8);

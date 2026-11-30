@@ -2546,10 +2546,37 @@ and reject_span_fit_scaled (an `n * 8` callee span) pin it (65). Next: global
 invariants (`@range` on node counters) and spans in place of the
 32-byte-cell `@trusted` word primitives.
 
+C-string parameters (region.tl rg_cs_*, safety.tl sf_while). `@cstr(p, K)`
+on a function says p points at bytes p[0..z] that are mapped, with p[z] ==
+0, z < K and nothing writing them while it runs. Every call proves it: the
+argument is the caller's own `@cstr` parameter with a K no larger, or
+exactly `g` or `bufaddr(g)` for a global `[u8; S]` whose bytes hold a 0 at
+an index below both S and K (its string is shorter than S or holds a
+`\0`) and whose name the program uses nowhere else but as such an
+argument or as `mem_copy`'s source (rg_cs_scan, over every token), so no
+store, `bufaddr` copy or other escape can reach its 0. In the body p is
+read only: `load8(p)` is proven, and `p + i` is one readable byte when i
+is a cursor of p (i <= z). A loop `while load8(p + i) != 0 fuel F` whose
+body steps i by exactly one once, ahead of every continue, and assigns it
+nowhere else (sf_inc_ok), entered with i == 0 or i already a cursor, keeps
+i a cursor at its head (the guard gives p[i] != 0, so i < z before the step
+and i <= z after it), so every `load8(p + i)` in the guard and the body is
+proven, and the loop runs fewer than K times (its fuel must cover K). An
+assigned p, a function called through its address, or `store8` at a
+cursor gets nothing. `tests/safety/ok_cstr_loop.tl` (exit 42) and
+reject_cstr_written, _alias and _dst (the global written, its address
+copied, or passed as mem_copy's destination), _full and _long (no 0 inside
+the array, or its 0 at K or past it), _step and _twice (a step of 2, or a
+second step), _entry (a cursor starting at 5), _past (`p + i + 1`), _store,
+_moved (p assigned), _other (one string's cursor on another pointer), _fwd
+(forwarding to a smaller K) and _local (a plain pointer argument) pin it
+(65).
+
 #### Typed syscalls
 
 A `syscall6` is a raw site unless its number (a literal, or a const the
-prover sees as one value) is in tl0c/safety.tl's table (`sf_sys_ok`) and
+prover sees as one value) is in the registry's table (tl0c/intrinsics.tl
+`sf_sys_ok`, "The intrinsic registry" below) and
 every buffer that syscall hands the kernel lies in a region at least as
 long as the kernel may touch: close (3), dup2 (33), fork (57), exit (60)
 and exit_group (231) pass none; read (0) and write (1) of (fd, b, n) need
@@ -2617,6 +2644,76 @@ with CLONE_VM) and `reject_sys_epoll_short.tl` (two events in 16 bytes) pin it. 
 `cell_addr` returns `@span(return, 32)` of `dst_cellmem`, so its callers'
 cell loads and stores check too.
 
+#### The intrinsic registry
+
+`src-tl/tl0c/intrinsics.tl` is the one place the checker takes anything on
+trust: every builtin tl0c compiles, one `// intrinsic NAME: contract` line
+each, and every syscall contract, one `// syscall NR name (args): contract`
+line each, with `sf_sys_ok` and `sf_mmap_fresh` (moved there from
+tl0c/safety.tl) the code that holds each `syscall6` site to its line. A
+site that meets its contract is proven and counts as checked, so a wrapper
+whose sites all meet theirs needs no `@trusted`: "zero `@trusted` under
+src-tl" leaves exactly the registry trusted, plus the stated assumptions
+(the kernel's x86-64 syscall ABI as the registry reads it, and the committed
+seed). `scripts/meter.sh` counts the registry as the trusted base ("trusted
+base: N intrinsics", the Trusted base ratchet), its syscall contracts
+("syscall contracts: N") and the `@trusted` functions that still hold a raw
+`syscall6`, `call2` or `mprotect` site ("intrinsic class: N trusted
+functions ..."), the last two under the Intrinsic class ratchet below.
+
+| contract | the kernel may touch | proven by |
+|---|---|---|
+| read, write, pread64, pwrite64, sendto, recvfrom, getrandom | n bytes at b (or the rest of a span) | a region of n at b |
+| open, rename, unlink, access, chdir, stat | 4096 bytes at each path (PATH_MAX); stat 144 at st | regions of 4096 (and 144) |
+| fstat, getrusage | 144 bytes | a region of 144 |
+| clock_gettime, nanosleep, futex wait timeout, getrlimit, setrlimit | 16 bytes | a region of 16 (or a zero pointer where the kernel allows one) |
+| futex (FUTEX_WAIT, FUTEX_WAKE, private or shared) | the 8-byte word (the kernel reads 4) | a region of 8 at the word; op a constant |
+| mmap fresh (no hint, PROT_READ or PROT_READ \| PROT_WRITE, MAP_SHARED or MAP_PRIVATE with ANONYMOUS, NORESERVE, POPULATE, HUGETLB) | none of the program's pages | the flags; its result let to a local is a region of n (a stable length or a constant) once it is known below 2^47 or below the -errno range (2^64 - 4095 up) |
+| mmap MAP_FIXED of a file over (a, n) | the pages over [a, a + n) | a region of n at a (page-multiple assumption) |
+| madvise | hints (0-3, 11, 14-17, 19-23): no bytes; zeroing advice (DONTNEED, FREE, REMOVE, WIPEONFORK): the pages over [a, a + n) | the advice a constant; for zeroing, a region of n at a (page-multiple assumption) |
+| poll, epoll_wait, epoll_ctl, pipe2, socketpair, wait4, sched_getaffinity, sched_setaffinity, mbind, getsockopt SO_ERROR, io_uring_setup, setsockopt, connect, bind | their fixed or counted buffers | regions of those sizes |
+| close, fork, clone (CLONE_FILES, CLONE_PARENT, exit signal), exit, exit_group, kill, prctl PR_SET_PDEATHSIG, fsync, fdatasync, ftruncate, fallocate, fadvise64, flock, lseek, fcntl 1..4, mlock, munlock, setpgid, setpriority, sched_yield, getpid, getppid, socket, listen, accept with no address, eventfd2, epoll_create1, dup2, alarm | no memory | the number (and a constant option where the call has one) |
+| mfence, pause, rdtsc, sfence, fence_sl (one or two CPU instructions where written) | no memory: an effect; rdtsc returns a plain u64 | nothing to prove (tests/tl0 fence_pause_rdtsc, sfence_store64_nt, fence_sl) |
+| load32, store32, store64_nt | 4, 4 and 8 bytes at a (store32 traps on v >= 2^32 unless proven below it) | a region at a, as load64 and store64 (tests/tl0 load32_store32, store32_trap, store32_checked, sfence_store64_nt) |
+
+The page-multiple assumption is the registry's one stated gap: the kernel
+rounds a MAP_FIXED or zeroing madvise length up to whole pages, so the
+checker proves a constant length is a multiple of 4096 and assumes it of a
+variable one (node/snap.tl's MAP_FIXED of a snapshot region, the stores'
+punch and drop leaves). Raw, with the reason in the registry: execve (argv
+and envp string arrays), memfd_create (a name read to its NUL), munmap and
+mremap (they unmap pages regions rely on), mprotect, other mmaps (an
+executable mapping, a hint), MADV_DONTFORK (a child loses the pages), brk,
+rt_sigaction (a handler is a code address), io_uring_enter (its SQEs name
+buffers anywhere), perf_event_open, getsockname, getpeername and accept with
+an address (the kernel writes as many bytes as *lenp says), writev, sendmsg,
+recvmsg and ioctl. tests/safety `ok_sys_intrin.tl` (exit 0) runs every new
+contract, and `reject_sys_futex_word.tl` (a 4-byte futex word),
+`reject_sys_futex_timeout.tl` (an 8-byte timeout), `reject_sys_mmap_exec.tl`
+(PROT_EXEC), `reject_sys_madv_dontfork.tl`, `reject_sys_madv_partial.tl` (a
+100-byte MADV_DONTNEED) and `reject_sys_mmap_nocheck.tl` (an mmap result
+returned as a span with -errno not ruled out) are error 65 on the call's
+line. The follower ELFs (both state modes) are byte-identical with and without the
+registry. The validator ELFs (full, xe and disk3) differ only by inlining:
+gen.tl inlines a later @total callee, never a @trusted one (il_order), so
+the net/ leaves that left @trusted (bs_sync, bs_flock, bs_shm, bs_fx,
+np_qmap, dw_sys_soerr) can now inline into their callers (main with only
+net/'s changes reproduces the difference); built by a scratch
+compiler with that forward inlining off, main's validator and this one are
+byte-identical.
+With it, 62 syscall leaves dropped `@trusted` for `@total`, or `@halts("reason")` for the 19 that halt (the futex
+leaves xo_wait, xo_wake, r3s_futex, bs_fx and imp_px_futex; the shared and
+private mmaps r3s_shm, bs_shm, v2r_shm, v3t_shm, xs_pmap and np_qmap and the
+MADV_WIPEONFORK pages r3s_wof, v3t_wof and xs_wof; the death-signal, fork,
+reap, kill, pin and mbind leaves; the datadir files' pread, pwrite, grow and
+sync leaves; fdatasync, flock and madvise leaves): @trusted functions
+1,077 -> 1,015 and their lines (ratchet 8,696) -> 8,319, and the intrinsic class
+(scripts/meter.d/syscall.sh: @trusted functions that still hold a raw
+syscall6, call2 or mprotect site) 246 -> 184. tests/intrin checks every
+syscall contract against the running kernel: 66 numbers and syscall6's own
+instruction sequence, 111 of the checks tight (one byte less is -EFAULT);
+tests/intrin/README.md maps each contract to its checks.
+
 The meter, `scripts/meter.sh` (`tlc meter0` per file), counts function
 lines (first attribute or `fn` to the closing brace) of every tl0 file
 under src-tl/ but src-tl/tests/ and src-tl/bench*/. scripts/test.sh's core
@@ -2634,7 +2731,7 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4793 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
+Halt ratchet: halts_input <= 4817 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
 
 Raised from 4792 to 4793 for xe/xe_pool.tl xh_alive: xe_pool's leader halts (XH_HALT) on a worker that died, where its gather would otherwise wait for good.
 
@@ -2645,6 +2742,8 @@ Raised from 4600 to 4764 when 209 functions came off @trusted (the checker prove
 Raised from 4593 to 4599 when node/pipe_cand.tl's ppc_stop was declared `-> !` (rule 225: it never returns, it calls vd_die): its six calls stop the pipelined validator when JOURNAL.cand's contents are unknown (a failed fdatasync, cut, open or directory sync), the vote journal's policy (journal_persist); they are I/O failures, not refusals of a peer's input, and no halt site was added elsewhere. Lowered to 4598 when node/codec.tl's dec_txl_gaslim (added by #786) returned its does-not-fit value for a slot outside the pool instead of halting.
 
 Raised from 4598 to 4600 when a failed fdatasync of the block store stops the validator: vg_commit's vd_die(66) before the state commit (node/val_glue.tl) and ppc_drop's ppc_stop(11) before JOURNAL.cand is emptied (node/pipe_cand.tl), the same policy as the vote journal; after a failed fdatasync the kernel may have dropped the pages, so a retry cannot make the blocks durable.
+
+Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trusted, and a halt site counts only in a checked function, so the halts those leaves always had are counted now (start-up mmaps that halt on failure: bs_shm, np_qmap, r3s_shm, r3s_wof, v2r_shm, v3t_shm, v3t_wof, xs_pmap, xs_wof; forked children that exit when the parent died: imp_pdeath, r3s_pdeath, st_pdeath, v2r_pdeath, v2wd_pdeath, xo_pdeath; v2wd_fork, imp_px_proc, the WAL syncer v2wd_syncer_loop and v2wd_exit). No halt was added; each of those functions says @halts("reason").
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
@@ -2831,6 +2930,10 @@ secret it holds is followed on the tl0 path); an index that names an
 them).
 The check is source-and-binary, all inputs: it runs on the program, not on
 executions.
+
+Intrinsic class ratchet: raw_intrinsic_fns <= 184 trusted functions under src-tl that still hold a raw syscall6, call2 or mprotect site (scripts/meter.d/syscall.sh; 246 before the intrinsic registry; it only falls: lower it in the push that proves one; docs, "The intrinsic registry").
+
+Syscall contracts ratchet: syscall_contracts <= 31 "// syscall" contracts in src-tl/tl0c/intrinsics.tl (each a contract the kernel is trusted to keep; a new one comes with its differential test in tests/intrin and raises this with a reason).
 
 Ratchet: legacy files <= 0 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
@@ -3150,7 +3253,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/dkg.tl` | `dkx_fr_add` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
 | `src-tl/consensus/dkg.tl` | `dkx_fr_to_mont` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
 | `src-tl/consensus/dkg.tl` | `dkx_fr_from_mont` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
-| `src-tl/consensus/dkg.tl` | `dkx_fdatasync` | fdatasync(2) syscall |
 | `src-tl/consensus/dkg.tl` | `dk_sk_m` | dk_sk is 0 or the 32-byte key dk_init was given (its only assignment; dk_init's @span makes its callers prove 32 bytes); halts on 0 |
 | `src-tl/consensus/dkg.tl` | `dk_pk_m` | dk_pk is 0 or the 32-byte key dk_init was given (its only assignment; dk_init's @span makes its callers prove 32 bytes); halts on 0 |
 | `src-tl/consensus/dkg.tl` | `dk_pcoef_of` | dk_pcoef / dk_pcn are dk_round's coef and cn, set together from its @span(coef, cn) (their only assignment) and kept mapped by its caller for the round; halts unless n is dk_pcn and dk_pcoef is set |
@@ -3206,7 +3308,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/verify.tl` | `cwv_h2cb` | h2c_buf is 0 or the 1024-byte arena_alloc of h2c's init (its only assignment); halts on 0 |
 | `src-tl/consensus/verify.tl` | `cwv_bptr_of` | cwv_bptr[k] and cwv_blen[k] are set together from cw_cbuf and cw_clen (cwv_batch_add), a span cw_decode_cert got; halts unless n is cwv_blen[k] |
 | `src-tl/consensus/verify.tl` | `cwv_getrandom` | getrandom(2) into cwv_dg; a halting check keeps it inside |
-| `src-tl/consensus/verify.tl` | `cwv_vb_rand` | getrandom(2) into cwv_vbr, a fixed 24-byte buffer |
 | `src-tl/crypto/aes_ctr.tl` | `ax_new` | a new AX_SIZE-byte context in the arena; arena_alloc halts when the arena is full |
 | `src-tl/crypto/aes_ctr.tl` | `ax_iv8` | byte i < 16 of the caller's 16-byte IV, or 0 when iv is 0 |
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_g1_flush` | q is a Straus table entry or its negation at EM_NEG, chosen per digit |
@@ -3301,7 +3402,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/x86_jit.tl` | `xj_copy` | runs xj_copy_build's rep movsb page through call2 on the 16-byte block xj_cpc (dst, src): it writes only the n bytes at dst (the caller's span) from the n at src; halts when it is not built |
 | `src-tl/crypto/x86_jit.tl` | `xj_probe` | CPUID and XGETBV probes: runs xjn_probe_build's page (k 0) or xjk_xgetbv_build's (k 1) through call2, which writes to the 16-byte arena block xjn_cpu, and reads the u32 at off (at most 12) back |
 | `src-tl/crypto/x86_jit.tl` | `xj_patch32` | patches the 4 bytes at offset at (at + 4 <= xj_pos: the rel32 of a forward jcc xjk_fwd or jmp/call xjk_fwd5 emitted) in the JIT page xj_code |
-| `src-tl/drivers/cons_fuzz.tl` | `cf_unlink` | unlink(2) of cf_path, the NUL-terminated block store path main writes there before any call |
 | `src-tl/drivers/engine_admit.tl` | `eal_vr_anchor` | node/val_rpc.tl's vr_anchor of the n block bytes at b (ea_gen_synth's block, a buffer without a span) |
 | `src-tl/drivers/engine_admit.tl` | `eal_spv_sink` | node/val_rpc.tl's spv_sink of a pool entry's n raw bytes at p and its 32-byte hash at h32 (node/rpc_pool.tl's entry slots, which carry no span) |
 | `src-tl/drivers/engine_admit.tl` | `eal_state_account` | the state front's state_account of the 20 bytes at a20 into the 32-byte bal32 and codehash32 (@legacy or trusted) |
@@ -3546,17 +3646,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/bstore.tl` | `bs_tst` | bs_tab halts unless word i is inside word table k (a bs_open mem_alloc64 span of its length) |
 | `src-tl/net/bstore.tl` | `bs_ed` | entry e's 32 bytes in bs_edig, the 32*bs_cap-byte mem_alloc8 span bs_open made when it set bs_cap (its only assignment); halts unless e < bs_cap |
 | `src-tl/net/bstore.tl` | `bs_sys_open` | open(2) syscall |
-| `src-tl/net/bstore.tl` | `bs_sync` | fdatasync(2) syscall |
-| `src-tl/net/bstore.tl` | `bs_flock` | raw syscall: flock(fd, op) on scalar arguments, no buffers; raw kernel result |
-| `src-tl/net/bstore.tl` | `bs_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE), halting when it fails: the result maps n bytes shared with the processes forked after it |
-| `src-tl/net/bstore.tl` | `bs_fx` | raw syscall: futex on the 8-byte word at a (its declared span), shared (not FUTEX_PRIVATE): FUTEX_WAIT while its low 32 bits are v (op 0) with the relative timeout its caller bs_futex set in its own 16-byte bs_wts, or FUTEX_WAKE of all (any other op) |
 | `src-tl/net/conn.tl` | `nc_g_out` | nc_out is 0 or the rt_alloc(nc_cap) block nc_room made (its only assignment), nc_cap >= 65536; halts on 0 |
 | `src-tl/net/devp2p.tl` | `dp_outb` | dp_out is 0 or the DP_OUT-byte block dp_bufs made (its only assignment); halts on 0 |
 | `src-tl/net/devp2p.tl` | `dp_tmpb` | dp_tmp is 0 or the DP_TMP-byte block dp_bufs made (its only assignment); halts on 0 |
 | `src-tl/net/devp2p.tl` | `dw_in_msg` | dp_msg maps dp_n bytes (dp_take set both to the frame or dp_tmp); a..a+n inside it is checked here; halts otherwise |
 | `src-tl/net/dpeers.tl` | `dw_sys_recv` | recvfrom(2) of at most n bytes into buf, MSG_DONTWAIT |
 | `src-tl/net/dpeers.tl` | `dw_sys_send` | sendto(2) of n bytes from buf, MSG_DONTWAIT   MSG_NOSIGNAL |
-| `src-tl/net/dpeers.tl` | `dw_sys_soerr` | getsockopt(2) SO_ERROR into dw_sol (its length in dw_sol + 8) |
 | `src-tl/net/dpeers.tl` | `dw_sys_accept` | accept4(2) SOCK_NONBLOCK, the peer's address into dw_aaddr/dw_alen |
 | `src-tl/net/dpeers.tl` | `dw_sys_poll` | poll(2) on the k pollfds of dw_pfd (k <= 20), no wait |
 | `src-tl/net/dpeers.tl` | `dw_block_n` | node_dw_block's hash 0 asks by number: it reads no hash bytes |
@@ -3579,7 +3674,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/peers.tl` | `np_sendto` | sendto(2) MSG_DONTWAIT   MSG_NOSIGNAL from the caller's buffer buf..buf+n |
 | `src-tl/net/peers.tl` | `np_peername` | getpeername(2) into np_sa (16 bytes, length in np_salen) |
 | `src-tl/net/peers.tl` | `np_pollfds` | poll(2) on np_pfd's first k entries |
-| `src-tl/net/peers.tl` | `np_qmap` | raw syscall: mmap(NULL, NP_SHALL, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE), halting when it fails: the result maps NP_SHALL bytes, shared with the processes cloned or forked after it |
 | `src-tl/net/resolver.tl` | `rv_txg` | rv_tx is 0 or rv_txb + RV_HEAD, the last RV_TXN bytes of the RV_TXBN-byte block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_msgs` | rv_m and rv_mn are set only in rv_decode, from its @span(m, n) parameters, so rv_m maps rv_mn bytes; m == rv_m and n == rv_mn are checked |
 | `src-tl/net/rlpx.tl` | `rx_ax` | call into crypto/aes_ctr.tl: ax_init of the AX_SIZE-byte context x (rx_derive passes a connection's RX_XENC, RX_XDEC or RX_XMAC) under a 32-byte key |
@@ -3622,11 +3716,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/import.tl` | `imp_rt_put` | rt is imp_rt_pick's: imp_px_rt (imp_px_bloom's record) or if_rtail (node/handler.tl), each a u64 length then that many bytes, the bloom string (259 bytes) first |
 | `src-tl/node/import.tl` | `imp_rq_roots` | walks the cnt entries imp_rq_put staged at p (type, status, cumulative gas, log list length, the list padded to 8), which its callers (node/pipe.tl, drivers/node_build.tl, store/trie_async.tl) keep inside the buffer the entries were staged or copied to; root32 and bloom are their 32- and 256-byte outputs |
 | `src-tl/node/import.tl` | `imp_now_us` | clock_gettime(2) (CLOCK_MONOTONIC) into imp_clk, the 16-byte arena block imp_init allocates (the arena never frees), read back as us |
-| `src-tl/node/import.tl` | `imp_px_futex` | futex(2) FUTEX_WAIT or FUTEX_WAKE (shared) on the 8-byte word a spans, its timeout the 16-byte imp_px_fts or none: the kernel reads nothing else |
-| `src-tl/node/import.tl` | `imp_px_proc` | setpgid(2) (nr 109) or clone(2) (nr 56) with flags CLONE_PARENT and SIGCHLD (32785) and no stack: no memory arguments; halts on any other call |
 | `src-tl/node/import.tl` | `imp_pa_at` | imp_pa_tab is 0 or exec/par_ahead.tl's pax_tab, the nd_shm map of PAX_REG0 + pax_w * PAX_WREG bytes pax_init makes (never unmapped): its control page, headers and the record regions whose offsets and lengths the headers hold; halts on 0 and on an offset or length past 2^40 |
 | `src-tl/node/import.tl` | `imp_env_read` | open(2), read(2) and close(2) of /proc/self/environ (the NUL-terminated path imp_px_env) into the IMP_ENVCAP-byte span b: its length, at most IMP_ENVCAP |
-| `src-tl/node/import.tl` | `imp_pdeath` | prctl(2) PR_SET_PDEATHSIG, getppid(2) and exit_group(2): no memory arguments |
 | `src-tl/node/import.tl` | `cr_open` | open(2) of the NUL-terminated name in its own 16-byte cr_fn (tl-crit.bin), O_WRONLY   O_CREAT   O_TRUNC, mode 0644: the fd or a negative errno |
 | `src-tl/node/mempool.tl` | `mp_sys_open` | open(2) of the caller's 0-terminated path, O_RDONLY   O_NONBLOCK (a raw syscall; the kernel reads the path and fails on a bad pointer) |
 | `src-tl/node/mempool.tl` | `mp_raw_of` | mp_raw[s] is 0 or maps mp_cap[s] bytes: every assignment sets both (mp_add: an arena block of that size; rcw_one: the job's len bytes; node_build's nbk_fill/nbp_fill: an entry's len bytes, checked inside the NBP_SEL-byte selection; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s] |
@@ -3638,7 +3729,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pipe.tl` | `pp_xbuild` | node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound |
 | `src-tl/node/pipe.tl` | `pp_xseal` | node/propose.tl's pr_seal of the open block under node/import.tl's imp_b_defer (@legacy, not checked yet): kept verified with its overlay and the state left at it (pr_fx_kid); 1 when sealed with its overlay, else 0 |
 | `src-tl/node/pipe.tl` | `pp_xhist` | store/state.tl's state_sload / state_sstore (@legacy, not checked yet) on pp_hbuf (96 bytes): the open block's EIP-2935 history slot (num - 1) % 8191 rewritten from old32 to new32 when it holds old32; 1 when rewritten |
-| `src-tl/node/pipe_cand.tl` | `ppc_kill_group` | kill(2): SIGKILL of the caller's process group (pid 0); no memory argument |
 | `src-tl/node/rlp.tl` | `enc_at` | wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP |
 | `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
 | `src-tl/node/rpc.tl` | `rs_fdmap` | mmap(2) MAP_SHARED   MAP_FIXED of fd, a file of at least n bytes, over [at, at + n), a range this process mapped read-write (rs_mem's first rs_cap bytes): 1 when the range maps the file; else MAP_PRIVATE   MAP_ANONYMOUS   MAP_FIXED   MAP_NORESERVE over it again and 0, so the range stays mapped |
@@ -3648,13 +3738,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |
 | `src-tl/node/rpc_json.tl` | `rq_at` | b + i for an index i of the caller's span b (no wrap) |
 | `src-tl/node/rpc_json.tl` | `rq_eq_at` | raw loads of the NUL-terminated literal s, stopping at its NUL, and of b[o + i] for o + i < o + l <= n (checked here) |
-| `src-tl/node/rpc_pool.tl` | `pl_rawn` | entry i's raw bytes: pl_big[i] maps pl_bcap[i] >= pl_len[i] bytes (pl_put allocates it when longer than PL_SMALL), else its PL_SMALL-byte slot of pl_raw (PL_N * PL_SMALL bytes); n == pl_len[i] and i < PL_N are checked here |
+| `src-tl/node/rpc_pool.tl` | `pl_rawn` | entry i's raw bytes: its PL_MAXIN-byte slot of pl_bigm (PL_N * PL_MAXIN bytes; pl_put refuses a longer one) when longer than PL_SMALL, else its PL_SMALL-byte slot of pl_raw (PL_N * PL_SMALL bytes); both mapped together with pl_raw (pl_maps); n == pl_len[i] and i < PL_N are checked here |
 | `src-tl/node/rpc_trace.tl` | `trf_code` | words w, w + 1 of an account record (14/15 pre, 16/17 post) are the code address and length exec/trace.tl's tr_state_pre/tr_state_post took from state.tl's code (if_code, if_code_len), mapped while the trace is written; halts unless n is that length |
 | `src-tl/node/snap.tl` | `sn_tab` | sn_reg's calls only: t is st_atab, st_stab or st_ctab, which st_init maps for 8 * c bytes (c its cell count st_acap, st_scap or st_ccap; st_fmap halts unless it maps them) and nothing unmaps; halts on 0 or n past 8 * c |
 | `src-tl/node/state_disk3.tl` | `d3_slurp` | raw syscalls: open(2) O_RDONLY of the path in its own 4096-byte d3_cgp (its callers end it with a NUL inside it), read(2) into the caller's cap-byte span dst at most cap bytes in all, close(2); returns the bytes read, at most cap |
-| `src-tl/node/state_disk3.tl` | `d3_punch` | raw syscall: madvise(p, n, MADV_REMOVE) of the caller's n-byte span p, which its callers take from a shared anonymous mapping (the nonce tables, node/state_disk3_hot.tl d3h_tab; page-aligned ranges of the stager's byte ring, node/state_disk3_stx.tl d3x_span): only those pages are freed, and they read back as zeros in every process that maps them |
 | `src-tl/node/state_disk3.tl` | `d3_raw` | p is a caller's buffer of n bytes: a 32-byte root or digest the node passes, a NUL-terminated path read only up to its NUL, or the write-set buffer of n bytes ovl_dump and ovl_load are given |
-| `src-tl/node/state_disk3_hot.tl` | `d3h_nice` | raw syscall: setpriority(PRIO_PROCESS, this process, 10): the builder yields the cores to the node; no memory argument |
 | `src-tl/node/state_disk3_hot.tl` | `d3h_wait` | raw syscall: wait4(pid, d3h_wst, WNOHANG when nohang, 0) on the builder this process forked, retried on EINTR; its own 16-byte status buffer |
 | `src-tl/node/state_disk3_pfb.tl` | `d3pf_snd` | senders is node/import.tl's imp_senders (arena_alloc(IMP_MAX_TX * 32), 32 bytes a tx) the seam passes, and k < n <= IMP_MAX_TX its transaction, so senders + 32 * k maps 32 bytes (the address in its first 20) |
 | `src-tl/node/state_disk3_pfb.tl` | `d3pf_need` | need is node/import.tl's imp_px_need (arena_alloc(IMP_MAX_TX), a byte a tx) the seam passes when nonzero, and k < n <= IMP_MAX_TX its transaction, so need + k maps a byte |
@@ -3749,13 +3837,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/r3.tl` | `r3_jbatch` | calls f, r3_bbj (from r3_bown_j), generated once by its builder in the process that starts r3 and never rewritten, only when it is not 0, with r3_bcb[0] <= r3_bcb[1] <= R3_JCAP and r3_bcb[2] < R3_MN: r3_bbj reads r3_bsn and r3_bsd at jobs below r3_bcb[1] and the 768 bytes of each node id below R3_PU - 16 they name, writes r3_bmj's bytes of message slots below R3_MN in r3_mb, those slots' words of r3_mid, r3_mpar, r3_mof, r3_mlen, r3_msrc and r3_mdst, the dirty bit of each node it encodes and r3_bcb[0] and [2], and returns 0, 1 or 2 |
 | `src-tl/store/r3.tl` | `r3_wse` | r3_wsb is 0 or the R3_WSE * r3_wscap-byte shared mapping r3_ws_attach was given (its contract; r3_wscap a power of two, both set only there, before the workers fork); i is masked by r3_wscap - 1; halts on 0 |
 | `src-tl/store/r3.tl` | `r3_kte` | r3_ktb is 0 or the R3_WSKE * r3_ktcap-byte shared mapping r3_ws_attach was given (its contract; r3_ktcap a power of two, both set only there, before the workers fork); kid is masked by r3_ktcap - 1; halts on 0 |
-| `src-tl/store/r3_sys.tl` | `r3s_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |
-| `src-tl/store/r3_sys.tl` | `r3s_wof` | raw syscalls: mmap(NULL, 4096, PROT_READ   PROT_WRITE, MAP_PRIVATE   MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero |
-| `src-tl/store/r3_sys.tl` | `r3s_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent, a negative errno (above 2^64 - 4096) when it fails |
 | `src-tl/store/r3_sys.tl` | `r3s_rdonly` | raw syscall: mprotect(a & ~4095, n rounded up to pages, PROT_READ) of a region the caller names (another store's shared map in a forked worker): no buffers; the result ignored |
-| `src-tl/store/r3_sys.tl` | `r3s_pdeath` | raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a worker dies with the process that forked it, and exits at once if that one is already gone |
-| `src-tl/store/r3_sys.tl` | `r3s_futex` | raw syscall: futex on the 8-byte word at a (its declared span), from its two callers below: FUTEX_WAIT while it holds v (op 0) with the relative timeout in its own 16-byte r3s_ws, or FUTEX_WAKE of all (any other op) |
-| `src-tl/store/r3_sys.tl` | `r3s_reap` | raw syscall: wait4(pid, its own 8-byte r3s_wst, nohang ? WNOHANG : 0, NULL): the kernel writes at most the 4-byte status there |
 | `src-tl/store/r3_sys.tl` | `r3s_madv` | raw syscall: madvise(a, n, advice) on the caller's n-byte span at a, advice MADV_HUGEPAGE (14, a hint) or MADV_POPULATE_WRITE (23, the pages faulted in, zero as they were) from its two callers below: no contents change; its result is ignored |
 | `src-tl/store/simdisk.tl` | `sd_at` | sd_mem maps sd_memsz bytes once sd_init set both (sd_alloc's n-byte span, never freed); sd_mem != 0, off <= sd_memsz and k <= sd_memsz - off are checked (halts otherwise), so sd_mem + off maps k bytes |
 | `src-tl/store/simdisk.tl` | `sd_bread` | p is a raw page address from the caller's bufs word array; sd_get_batch's contract is that every bufs[i] has SD_BPAGE bytes |
@@ -3764,7 +3846,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/state.tl` | `st_shm_back` | mmap(2) MAP_PRIVATE   MAP_FIXED   MAP_NORESERVE of memfd fd over [at, at + len), the range st_shm_over mapped from it: the same pages, copy on write, so it stays mapped; close(2) of fd, madvise(2) MADV_HUGEPAGE (a hint) |
 | `src-tl/store/state.tl` | `st_shmap` | mmap(2) MAP_SHARED   MAP_ANONYMOUS of n bytes, shared with forked workers: n bytes mapped, or 0 when the mapping fails (callers test it before use) |
 | `src-tl/store/state.tl` | `st_unmap` | munmap(2) of the n bytes at p that st_shmap mapped (callers drop p) |
-| `src-tl/store/state.tl` | `st_pdeath` | prctl(2) PR_SET_PDEATHSIG SIGKILL and getppid(2) take no memory; exit_group(2) when the parent is gone |
 | `src-tl/store/state_r3.tl` | `sr3_memfd` | memfd_create(2) of the NUL-terminated 16-byte sr3_mfn, then ftruncate(2) to n bytes (sparse); the fd, or 0 when either fails (the fd closed) |
 | `src-tl/store/state_r3.tl` | `sr3_pwrite` | pwrite(2) of the n bytes at p, a range of the node pool this process maps (sr3_share), to fd at offset off, until all are written: 0, or 1 when a write fails |
 | `src-tl/store/state_r3.tl` | `sr3_mapsh` | mmap(2) of [at, at + n), a page-aligned range of the node pool this process maps, MAP_SHARED   MAP_FIXED from fd at offset off, where sr3_pwrite just put the same bytes: the range stays mapped with its contents; 0, or 1 when mmap fails |
@@ -3795,7 +3876,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/trie_async.tl` | `pv_verify` | verifier: messages ta_take finds in the ring, bounded by their token, copied into the shared message; shared-page stores; exits |
 | `src-tl/store/trie_async.tl` | `pv_stats` | shared-page stores of the verifier's timing |
 | `src-tl/store/trie_async_stub.tl` | `ta_start` | stub: a follower build without the full state refuses an A line and halts (exit 8) |
-| `src-tl/store/uring.tl` | `ur_sys_setup` | raw syscall: io_uring_setup(entries, ur_p): the kernel reads and writes the 120 bytes of struct io_uring_params in its own 128-byte ur_p |
 | `src-tl/store/uring.tl` | `ur_sys_enter` | raw syscall: io_uring_enter(fd, to_submit, min_complete, flags) with no signal mask; the kernel reads the SQEs this file wrote, reads or writes the buffers they name (ur_push: a caller page of UR_PAGE bytes; ur_sk_push: its checked span, only inside this call) and writes CQEs into the ring mapping |
 | `src-tl/store/uring.tl` | `ur_map_ring` | raw syscall: mmap(MAP_SHARED, read and write) of the ring fd's SQ and CQ rings at offset 0; halts unless it maps n bytes |
 | `src-tl/store/uring.tl` | `ur_map_sqes` | raw syscall: mmap(MAP_SHARED, read and write) of the ring fd's 256 SQEs of 64 bytes at IORING_OFF_SQES; halts unless it maps them |
@@ -3808,14 +3888,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/uring.tl` | `ur_scribble` | stores into bytes k to UR_PAGE of the caller's buffer p, k <= UR_PAGE checked; ur_get_batch's contract is that every bufs[i] has UR_PAGE bytes |
 | `src-tl/store/uring.tl` | `ur_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own UR_ENVB-byte ur_envb, close; returns the bytes read |
 | `src-tl/store/v2_delta.tl` | `v2l_shm` | raw syscalls: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it; then, for n of 2 MiB or more, madvise(p, n, MADV_HUGEPAGE) of that mapping, its result ignored |
-| `src-tl/store/v2_delta.tl` | `v2l_punch_raw` | raw syscall: madvise(p, n, MADV_REMOVE) of the n-byte span p, a page-aligned range of the shared layer arena (v2l_punch passes it through v2l_at): only those pages are freed, and they read back as zeros |
 | `src-tl/store/v2_eng.tl` | `v2e_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own V2E_ENVB-byte v2e_env, close; the bytes read |
 | `src-tl/store/v2_eng.tl` | `v2e_cc_in` | cc is 0 or a caller's 32-byte TIP-1108 commitment (eng_put_account's contract, as eng.tl's eng_bulk_cc) |
 | `src-tl/store/v2_file.tl` | `v2d_open_fd` | raw syscalls: open(O_RDWR   O_CLOEXEC, with O_CREAT when create is 1) of v2d_path, which v2d_open NUL-terminates within its 4096 bytes; flock(LOCK_EX   LOCK_NB), retried 50 times 20 ms apart (nanosleep on its own 16-byte v2d_ts) while another process holds it; fstat into its own 256-byte v2d_st (st_size at +48); close on failure |
-| `src-tl/store/v2_file.tl` | `v2d_grow_fd` | raw syscalls: fallocate(fd, 0, 0, size), or ftruncate(fd, size) when the filesystem refuses fallocate, on the open datadir file |
-| `src-tl/store/v2_file.tl` | `v2d_pread1` | raw syscall: pread64 of at most n bytes at off into the n-byte span dst |
-| `src-tl/store/v2_file.tl` | `v2d_pwrite1` | raw syscall: pwrite64 of at most n bytes of the n-byte span src at off |
-| `src-tl/store/v2_file.tl` | `v2d_sync` | raw syscall: fdatasync of the open datadir file |
 | `src-tl/store/v2_import.tl` | `v2i_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |
 | `src-tl/store/v2_import.tl` | `v2i_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent, halts when it fails |
 | `src-tl/store/v2_import.tl` | `v2i_pdeath` | raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a worker dies with the process that forked it, and exits at once if that one is already gone |
@@ -3828,29 +3903,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_import.tl` | `v2i_pread1` | raw syscall: pread64(fd) of at most n bytes at off into the n-byte span dst |
 | `src-tl/store/v2_import.tl` | `v2i_pwrite1` | raw syscall: pwrite64(fd) of at most n bytes of the n-byte span src at off |
 | `src-tl/store/v2_import.tl` | `v2i_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte v2i_ms |
-| `src-tl/store/v2_root.tl` | `v2r_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |
-| `src-tl/store/v2_root.tl` | `v2r_pdeath` | raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a worker dies with the process that forked it, and exits at once if that one is already gone |
-| `src-tl/store/v2_root.tl` | `v2r_pair` | raw syscall: socketpair(AF_UNIX, SOCK_SEQPACKET   SOCK_CLOEXEC, 0, sv) into its own 16-byte v2r_ms; the two fds into v2r_ch at 2w (the parent's end) and 2w + 1 (the worker's; w < V2R_WMAX checked); 1 when it fails |
 | `src-tl/store/v2_root.tl` | `v2r_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own V2R_ENVB-byte v2r_envb, close; returns the bytes read |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_open_fd` | raw syscalls: open(O_RDWR   O_CLOEXEC, with O_CREAT when create is 1) of v2wd_path, which v2wd_open NUL-terminates within its 4096 bytes; fstat into its own 256-byte v2wd_st (st_size at +48); close on failure |
-| `src-tl/store/v2_wal_file.tl` | `v2wd_grow_fd` | raw syscalls: fallocate(fd, 0, 0, size), or ftruncate(fd, size) when the filesystem refuses fallocate, on the open WAL file |
-| `src-tl/store/v2_wal_file.tl` | `v2wd_pread1` | raw syscall: pread64 of at most n bytes at off of the WAL file into the n-byte span dst |
-| `src-tl/store/v2_wal_file.tl` | `v2wd_pwrite1` | raw syscall: pwrite64 of at most n bytes of the n-byte span src at off of the WAL file |
-| `src-tl/store/v2_wal_file.tl` | `v2wd_sync` | raw syscall: fdatasync of the open WAL file |
-| `src-tl/store/v2_wal_file.tl` | `v2wd_syncer_loop` | raw syscalls, in the forked syncer only: read 8 bytes from the request pipe rq into its own 8-byte v2wd_sm (retried on EINTR), fdatasync of the open WAL file, write one status byte to the answer pipe ws; exit_group(0) on EOF, a short read or a 0 request; never returns |
-| `src-tl/store/v2_wal_file.tl` | `v2wd_close` | raw syscall: close of the open WAL file |
-| `src-tl/store/v2_wal_file.tl` | `v2wd_nonce` | raw syscalls: clock_gettime(CLOCK_REALTIME) into its own 16-byte v2wd_ts and getpid, mixed into a WAL id |
-| `src-tl/store/v2_wal_file.tl` | `v2wd_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent, halts (78) when it fails |
-| `src-tl/store/v2_wal_file.tl` | `v2wd_wait` | raw syscall: wait4(pid, &status, WNOHANG when nohang is 1, NULL) into its own 16-byte v2wd_st4, retried on EINTR |
-| `src-tl/store/v2_wal_file.tl` | `v2wd_kill` | raw syscall: kill(pid, SIGKILL) |
-| `src-tl/store/v2_wal_file.tl` | `v2wd_getpid` | raw syscall: getpid |
-| `src-tl/store/v2_wal_file.tl` | `v2wd_pdeath` | raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a forked merger or reader dies with the process that forked it, and exits at once (exit_group 79) if that one is already gone |
-| `src-tl/store/v2_wal_file.tl` | `v2wd_exit` | raw syscall: exit_group(code), without flushing the output buffer the forking process still owns |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts (78) when it fails, so the result maps n bytes shared with the processes forked after it |
-| `src-tl/store/v2_wal_file.tl` | `v2wd_nap` | raw syscall: nanosleep of us microseconds (below 1 s) on its own 16-byte v2wd_ts |
-| `src-tl/store/v3_rt.tl` | `v3t_wof` | raw syscalls: mmap(NULL, 4096, PROT_READ   PROT_WRITE, MAP_PRIVATE   MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero |
-| `src-tl/store/v3_rt.tl` | `v3t_shm` | raw syscalls: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE), halting when it fails, so the result maps n bytes shared with the processes forked after it; then madvise(p, n, MADV_HUGEPAGE) of that mapping, its result ignored |
-| `src-tl/store/v3_rt.tl` | `v3t_madv_pop` | raw syscall: madvise(p + off, len, MADV_POPULATE_WRITE) of the n-byte mapping p names, only when off + len is within it (else 1, nothing done): its pages present and writable, their contents unchanged; the result (0, or a negative errno) |
 | `src-tl/sys.tl` | `sys_open` | syscall: open(2), retried on EINTR |
 | `src-tl/sys.tl` | `sys_argv_raw` | copies argument i into sys_arg[0..4095] (4096 bytes): its length |
 | `src-tl/sys.tl` | `sys_execve` | execve(2): av is a 0-terminated array of NUL-terminated string addresses the caller built, av[0] the path; sys_envp is the saved 0-terminated envp |
@@ -3893,9 +3948,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_seal.tl` | `xsl_rec` | xsl_rp[k] is the address of an XR_SZ-byte record: xsl_put's contract with its caller, which keeps it mapped and unchanged until xsl_block returns; k < XSL_MAXN is checked (halts otherwise) |
 | `src-tl/xe/xe_shadow.tl` | `xe_sh_logs` | if_logs and if_logs_len are set together by exec_tx (node/handler.tl hd_logs_build: the list in its hd_out buffer, mapped for the block); halts unless n is if_logs_len and if_logs is set |
 | `src-tl/xe/xe_shadow.tl` | `xe_sh_rtail` | if_rtail is node/handler.tl hd_out, whose list if_logs is at if_rtail + 267 (hd_logs_build sets them together); halts unless that holds |
-| `src-tl/xe/xe_st.tl` | `xs_pmap` | mmap(2) MAP_PRIVATE   MAP_ANONYMOUS   MAP_POPULATE of n bytes; halts when it fails, so the result maps n zeroed bytes |
-| `src-tl/xe/xe_st.tl` | `xs_wof` | mmap(2) of one private page, then madvise(2) MADV_WIPEONFORK: every later fork's child sees it zero-filled; halts when either fails |
-| `src-tl/xe/xe_st.tl` | `xs_getpid` | raw syscall: getpid |
 | `src-tl/xe/xe_st.tl` | `xk_ent` | xs_kt is 0 or the XS_KE * xs_kcap-byte shared region xs_open took from xe_mem's plan (xm_at); kid is checked below xs_kcap (a halt otherwise), so the entry lies inside it; halts on 0 |
 | `src-tl/xe/xe_st.tl` | `xs_icell` | xs_ix is 0 or the 8 * xs_icap-byte shared region xs_open took from xe_mem's plan (xm_at) (xs_icap a power of two); c is masked by xs_icap - 1; halts on 0 |
 | `src-tl/xe/xe_st.tl` | `xs_fqe` | xs_fq is 0 or the 16 * xs_kcap-byte private mapping xs_open made (xs_kcap a power of two); i is masked by xs_kcap - 1; halts on 0 |
@@ -3903,20 +3955,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_st.tl` | `xw_ent` | xs_ws is 0 or the XS_WE * xs_wcap-byte shared region xs_open took from xe_mem's plan (xm_at) (xs_wcap a power of two); i is masked by xs_wcap - 1; halts on 0 |
 | `src-tl/xe/xe_st.tl` | `xw_oldp` | xs_wo is 0 or the 32 * xs_wcap-byte shared region xs_open took from xe_mem's plan (xm_at) (xs_wcap a power of two); i is masked by xs_wcap - 1; halts on 0 |
 | `src-tl/xe/xe_st.tl` | `xs_ctlp` | xs_ctl is 0 or the xs_ctlb-byte shared region xs_open took from xe_mem's plan (xm_at), xs_ctlb >= XS_CTLB; halts on 0 |
-| `src-tl/xe/xe_sys.tl` | `xo_populate` | raw syscall: madvise(a, n, MADV_POPULATE_WRITE) on the caller's n-byte span at a; when the kernel refuses it (before Linux 5.14) rewrites the byte at every 4 KiB step with its own value, which faults the zero-filled pages in unchanged; 1 when the madvise did it |
 | `src-tl/xe/xe_sys.tl` | `xo_map` | raw syscalls: mmap(NULL, len, PROT_READ   PROT_WRITE, MAP_SHARED or MAP_PRIVATE   MAP_ANONYMOUS, with MAP_HUGETLB   MAP_HUGE_2MB and len = n rounded up to 2 MiB first when asked, else MAP_NORESERVE and len = n), then madvise(MADV_HUGEPAGE or MADV_NOHUGEPAGE) on that mapping, then xo_populate when asked; with XO_HUGE1G and XO_HUGETLB first the same with MAP_HUGE_1GB and len = n rounded up to 1 GiB; halts when the plain mmap fails, so the result maps at least n bytes |
 | `src-tl/xe/xe_sys.tl` | `xo_unmap` | raw syscall: munmap(a, len) of a mapping xo_map made with this n, len rounded to 2 MiB or 1 GiB as xo_map rounded it when got says hugetlb; the caller drops its span |
-| `src-tl/xe/xe_sys.tl` | `xo_mlock` | raw syscall: mlock(a, n) on the caller's n-byte span at a; touches no bytes |
 | `src-tl/xe/xe_sys.tl` | `xo_madv` | raw syscall: madvise(a, n, how) on the caller's n-byte span at a, how DONTNEED 4 (pages read back as zeros), DONTFORK 10 or DOFORK 11 (only what a later fork inherits); no bytes outside the span |
-| `src-tl/xe/xe_sys.tl` | `xo_mbind` | raw syscall: mbind(a, n, MPOL_PREFERRED, &xo_nmask, 64, 0) on the caller's n-byte span at a, the node mask in its own 8-byte global with bit node set alone (node < 64 by the precondition); touches no bytes of the span |
 | `src-tl/xe/xe_sys.tl` | `xo_faults` | raw syscall: getrusage(RUSAGE_SELF) into its own 144-byte xo_ru (struct rusage), reading ru_minflt @64 and ru_majflt @72 |
-| `src-tl/xe/xe_sys.tl` | `xo_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent, a negative errno (above 2^64 - 4096) when it fails |
-| `src-tl/xe/xe_sys.tl` | `xo_getpid` | raw syscall: getpid |
-| `src-tl/xe/xe_sys.tl` | `xo_pdeath` | raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a forked worker dies with the process that forked it, and exits at once if that one is already gone |
 | `src-tl/xe/xe_sys.tl` | `xo_reap` | raw syscall: wait4(pid, NULL, 0, NULL): no buffers; the pid reaped or a negative errno |
-| `src-tl/xe/xe_sys.tl` | `xo_pin` | raw syscall: sched_setaffinity(0, 128, xo_mask), the 128-byte mask in its own global array with bit cpu set alone (cpu < 1024 by the precondition) |
-| `src-tl/xe/xe_sys.tl` | `xo_wait` | raw syscall: futex(a, FUTEX_WAIT, v, timeout) on the 8-byte word at a (its declared span), the relative timeout in its own 16-byte xo_ws |
-| `src-tl/xe/xe_sys.tl` | `xo_wake` | raw syscall: futex(a, FUTEX_WAKE, n) on the 8-byte word at a (its declared span) |
 | `src-tl/xe/xe_sys.tl` | `xo_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte xo_ts; nanoseconds |
 | `src-tl/xe/xe_sys.tl` | `xo_cpu` | raw syscall: clock_gettime(CLOCK_PROCESS_CPUTIME_ID) into its own 16-byte xo_cs; this process's CPU time in nanoseconds |
 | `src-tl/xe/xe_sys.tl` | `xo_jit_init` | raw mmap(2) of one 4096-byte private page, 104 constant code bytes stored into its first 104, then mprotect(2) to read+exec; the page's address goes to xo_jit, which only this function sets |
@@ -3926,8 +3969,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_sys.tl` | `xo_sfence` | call2 into xo_jit_init's read+exec page at offset 48: sfence; ret, which touches no memory |
 | `src-tl/xe/xe_sys.tl` | `xo_ntcpy` | call2 into xo_jit_init's read+exec page at offset 64 with rdi = its own 32-byte xo_ntb holding d, s and n: reads n & ~7 bytes at s and writes them at d (both the caller's n-byte spans), 8 at a time with movnti; touches nothing else |
 | `src-tl/xe/xe_sys.tl` | `xo_wof` | raw syscalls: mmap(NULL, 4096, PROT_READ   PROT_WRITE, MAP_PRIVATE   MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero |
-| `src-tl/xe/xe_sys.tl` | `xo_kill` | raw syscall: kill(pid, sig): no buffers |
-| `src-tl/xe/xe_sys.tl` | `xo_wait4` | raw syscall: wait4(pid, xo_wst, nohang ? WNOHANG : 0, NULL), the status into its own 8-byte xo_wst, copied to xo_wstat |
 | `src-tl/xe/xe_sys.tl` | `xo_allowed` | raw syscall: sched_getaffinity(0, 128, xo_amask) into its own 128-byte global array, zeroed first |
 | `src-tl/xe/xe_sys.tl` | `xo_environ` | raw syscalls: open(2) of the NUL-terminated path in its own xo_envp read-only, read(2) into the caller's cap bytes at b (its declared span), close(2) |
 | `src-tl/xe/xe_sys.tl` | `xo_readf` | raw syscalls: open(2) of the path in its own 128-byte xo_path read-only (xo_path_put keeps byte 127 NUL), read(2) of at most 63 bytes into its own 64-byte xo_fbuf, close(2) |
@@ -4014,7 +4055,7 @@ left out; the run-phase reach is 6,067 functions in the full build and
 6,728 in the xe build (5,050 and 5,519 from the consensus handlers alone at
 47b1a659). docs/TYPES_LEDGER.md lists them by file and lane.
 
-Static allocation ratchet: static_alloc <= 26 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
+Static allocation ratchet: static_alloc <= 21 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
 
@@ -10495,20 +10536,19 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | xe_topo's shard pool, start gate, stop and supervisor (xe/xe_topo.tl) | mc_xtopo | xn_wait1/xn_post's Dekker pair loses no wake, every role dying handled, one writer | bugrev/xn_post_fence |
 | xe_stage's waits (xe/xe_stage.tl, no caller yet) | mc_xstage | no lost wake, no slot reused early | xsg_done without its wake; found and fixed: xsg_wait_done's sleep on a stale read of the word, xsg_wait_free's on a word no stage wakes, a slot reused after a drop |
 | xe_seal's root helper (xe/xe_seal.tl) | mc_xseal | no lost wake, the answer ordered after the root, a dead helper survived | bugrev/xsl_answer_early |
-| r3's rings, close session (p1, barrier, p2, p3), root handoff, warm-up and stop (store/r3.tl) | mc_r3 | roots equal the inline engine's in every schedule, records and exports race-free, one producer | bugrev/r3_fork_mc (r3fork); 6 planted orders; 2 waits woken only by their timeout today (r3fix.files carries the fix); fixed, with timeouts off: r3_stop's C_GONE wait (r3_stop_gone), r3_wait_all's and r3_wait_p3's re-read (r3_bar_wake, r3_p3_wake) |
+| r3's rings, close session (p1, barrier, p2, p3), root handoff, warm-up and stop (store/r3.tl) | mc_r3 | roots equal the inline engine's in every schedule, records and exports race-free, one producer | bugrev/r3_fork_mc (r3fork); 6 planted orders; a full ring's wait woken only by its timeout today (r3fix.files carries the fix); fixed, with timeouts off: r3_stop's C_GONE wait (r3_stop_gone), r3_wait_all's and r3_wait_p3's re-read (r3_bar_wake, r3_p3_wake), r3_warm_wait's missing waker (r3_warm_wake) |
 | disk3's record table: one writer, forked readers (store/v3_rt.tl) | mc_v3 | every value a reader takes is the committed state at its pinned epoch; one writer; a forked child stays off the write paths | bugrev/mc_v3_miss_store_ahead (d3rd), mc_v3_fork_fill (d3fill), mc_v3_own_write (d3write); 8 reader canaries, 3 publication-order mutants |
 | disk3's stager and r3's restart under it (node/state_disk3_stx.tl, store/v2_merge.tl) | mc_d3x | never two flips from one base generation, at most one merge at a time, every finalized entry in the pages at the new workers' fork | bugrev/d3x_r3_merge_inflight_mc (r3bound); 2 waits woken only by their timeout today |
 | disk3's verifier workers (node/state_disk3_par.tl) | mc_d3w | a kept base holds exactly the hand's bytes; a kept block read no commit made after its hand | 7 planted check removals |
-| xe's forked fill reader and the block store's writer (node/state_disk3_xe.tl, net/bstore.tl) | mc_fv, mc_bs | requests and entries race-free | stop wakes woken only by their timeout (must-fail cases; fixes in fv_m_fix, bs_m_fix) |
+| xe's forked fill reader and the block store's writer (node/state_disk3_xe.tl, net/bstore.tl) | mc_fv, mc_bs | requests and entries race-free; no lost wake with timeouts off (every post, put and stop changes the sleeper's futex word) | the head published before what it announces (fv_m_order, bs_m_order: races); before the fix both stops slept out their timeout (fv_stop, bs_stop) |
 | TL_PAR's publish/nap, imp_px_bar, the phase marks, TL_PARX's phase-1 words, the warm-build mailbox (node/import.tl, exec/par_ahead.tl) | mc_px | the committer gives up a dead worker's records and never naps after; a fallback for every transaction given up pending (#654); one writer per barrier word | bugrev/mc_parx_sibling_654, mc_parx_push_654 (#654), mc_px_given_up, mc_wm_stale_done; the warm-build post's check-then-act (two posters race: must-fail case) |
 | disk2's root workers and attach (retired; models from git history) | mc_model_v2r, mc_model_attach | own regions: results are f(own jobs); bump-and-flip: a reader's copy is whole | bugrev/sealer_shared_regions_mc, attach_inplace_mc |
 
 Findings (each a must-fail case today with the fix's variant passing with
-timeouts off; fixes land separately): r3_warm_wait has no waker (1 ms a check); the stager loop
-checks R3REQ, then sleeps on PUT, which a restart request does not change
+timeouts off; fixes land separately): the stager loop checks R3REQ, then
+sleeps on PUT, which a restart request does not change
 (up to 100 ms on the close that restarts r3); d3x_r3_request reads ACK twice
-(1 ms); the fv reader's and the block-store writer's stop wake their
-word without changing it (2 ms and 1 ms, test paths); imp_wm_hand's holder
+(1 ms); imp_wm_hand's holder
 check is a load, then the post's stores, so the validator and its
 speculative child can both post one generation (two committers on one set of
 headers); TL_PAR's publish/nap is an unfenced Dekker pair whose lost wake
@@ -10534,7 +10574,16 @@ worker with wait4 and halts (XH_HALT) on its exit (xh_alive).
 r3_wait_all and r3_wait_p3 slept on a second read of their word (a store
 between the check and that read was slept through until the 0.2 ms
 timeout; they now sleep on the value the check read, and r3_bar_wake and
-r3_p3_wake pass with timeouts off).
+r3_p3_wake pass with timeouts off); r3_warm_wait had no waker (1 ms a
+check: it slept on a second read of worker 0's warm-ups-done word, which
+nobody woke; each worker now wakes its word, the wait sleeps on the first
+worker not done at the value it read, and r3_warm_wake passes with
+timeouts off).
+The fv reader's and the block-store
+writer's stop woke their word without changing it, so a sleeper that read
+the flag 0 slept out its timeout, 2 ms and 1 ms (every post, put and stop
+now change the sleeper's futex word, D3E_FVC 192 and BS_W_WAKE: fv_stop,
+bs_stop).
 
 The rule, on by default: every function under src-tl (but src-tl/tests)
 that makes a futex call (tests/conc/futex_fns.sh: xo_wait, xo_wake, a raw
@@ -10545,7 +10594,7 @@ tests/conc/unmodeled.txt. `scripts/meter.sh` (its plugin scripts/meter.d/conc.sh
 futex functions, M model-checked, U unmodeled, N unlisted; H harnesses" and
 meter conc_checked, and `--check` fails on an unlisted one or when M drops below the ratchet.
 
-Concurrency ratchet: conc_checked >= 48 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
+Concurrency ratchet: conc_checked >= 49 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
 
 What it rests on: the bound (PB preemptions, the workloads' sizes; no case
 is unbounded), x86-TSO as the memory model (non-temporal stores' weaker
@@ -11076,6 +11125,8 @@ facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
 
 Translation validation ratchet: tvx >= 8000 functions of the disk3 validator validated (8006 of 9648 with while loops; 5610 and 5612 of 9647 with the intrinsics, 4925 to 4927 before; rounded down: main's own edits move the count by a few; it only rises)
 Translation validation strict ratchet: tvx_strict >= 3620 functions validated with no checker fact assumed (3624 with loops, 3245 with the intrinsics, 2787 to 2791 before; rounded down; it only rises)
+
+The strict ratchet was lowered from 3240 to 3230 before loops landed, by the intrinsic registry: its syscall leaves left @trusted, so gen.tl inlines them into callers defined before them, and three disk3 validator functions (v2m_exited, v2m_kill, v2m_reap) then held an inlined while loop, which tvx skipped until loops (src-while).
 Translation validation share ratchet: tvx_share >= 825 tenths of a percent of the disk3 validator's functions (829 with loops, 581 with the intrinsics, 510 before; rounded down; it only rises)
 
 ## Oracle

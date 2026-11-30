@@ -1407,7 +1407,7 @@ const D3E_FVN = 16384;             // requests (and answers) in flight
 const D3E_FVQB = 131072;           // the request ring: a kid a word
 const D3E_FVE = 384;               // an answer: 0 kid | 8 ev | 16 the owner's ev | 24 flags (1 answered, 2 owner, 4 a slot) | 32 addr 20 | 56 slot 32 | 96 value (D3E_FE: an account in v3t_rd_a's layout, a slot's word) | 224 the owner account (128)
 const D3E_FVB = 6291456;           // D3E_FVN * D3E_FVE
-const D3E_FVC = 4096;              // control: 0 requests posted (L; the reader's futex word) | 64 answered (the reader) | 128 stop (L)
+const D3E_FVC = 4096;              // control: 0 requests posted (L) | 64 answered (the reader) | 128 stop (L) | 192 posts and stops (L; the reader's futex word: every post and the stop change it)
 var d3e_fvq: u64;                  // D3E_FVQB (shared)
 var d3e_fva: u64;                  // D3E_FVB (shared)
 var d3e_fvc: u64;                  // D3E_FVC (shared)
@@ -1489,7 +1489,9 @@ fn d3_fv_open() -> u64 {
         // the requests before the head (one writer, stores in order)
         let c = d3e_fvcp();
         pf_w64(c, D3E_FVC, 0, d3e_fvp);
-        xo_wake(mpt_sl(c, D3E_FVC, 0, 8), 1);
+        // then the reader's futex word, which the head's store precedes
+        pf_w64(c, D3E_FVC, 192, wadd(pf_r64(c, D3E_FVC, 192), 1));
+        xo_wake(mpt_sl(c, D3E_FVC, 192, 8), 1);
     }
     d3e_n_fvpost = wadd(d3e_n_fvpost, m);
     return m;
@@ -1643,7 +1645,9 @@ fn d3e_fv_chkbad(kind: u64) -> ! {
     return 0;
 }
 
-// L: the reader asked to stop (d3_fv_loop returns).
+// L: the reader asked to stop (d3_fv_loop returns): the flag, then the
+// reader's futex word changed, so a reader that read the flag 0 and is
+// about to wait does not sleep out its timeout (tests/conc fv_stop).
 fn d3_fv_stop() -> u64 {
     d3e_owner(30);
     if d3e_fvc == 0 {
@@ -1651,7 +1655,8 @@ fn d3_fv_stop() -> u64 {
     }
     let c = d3e_fvcp();
     pf_w64(c, D3E_FVC, 128, 1);
-    xo_wake(mpt_sl(c, D3E_FVC, 0, 8), 1);
+    pf_w64(c, D3E_FVC, 192, wadd(pf_r64(c, D3E_FVC, 192), 1));
+    xo_wake(mpt_sl(c, D3E_FVC, 192, 8), 1);
     return 0;
 }
 
@@ -1732,18 +1737,21 @@ fn d3_fv_serve(max: u64) -> u64 {
     return 1;
 }
 
-// The reader's loop: answers until L asks it to stop, sleeping on the
-// request head when it has none (2 ms at a time).
+// The reader's loop: answers until L asks it to stop, sleeping on word 192
+// (read before the stop flag and the head, so a post or the stop after
+// those reads changes it and the wait returns) when it has none, 2 ms at a
+// time.
 fn d3_fv_loop() -> u64 {
     let it = 0;
     while it < 4611686018427387904 fuel 4611686018427387904 {
         let c = d3e_fvcp();
+        let g = pf_r64(c, D3E_FVC, 192);
         if pf_r64(c, D3E_FVC, 128) == 1 {
             return 0;
         }
         let h = pf_r64(c, D3E_FVC, 0);
         if pf_r64(c, D3E_FVC, 64) >= h {
-            xo_wait(mpt_sl(c, D3E_FVC, 0, 8), h, 2000000);
+            xo_wait(mpt_sl(c, D3E_FVC, 192, 8), g, 2000000);
         } else {
             d3_fv_serve(256);
         }
