@@ -65,6 +65,7 @@ enum ImpErr {
     IncentiveGas, // T4+: a tx spilled past the non-shared or general (non-payment) gas budget
     DkgOutcome,   // T15+: a boundary block's DKG outcome differs from the parent state
     Beneficiary,   // T14+: the beneficiary is not the proposer's ValidatorConfigV2 fee recipient
+    TxGasLimit,    // a tx's gas limit exceeds the gas the block has left before it
     // imp_execute: a hook the stage needs is still a stub.
     UnavSender = 101,
     UnavState,
@@ -74,7 +75,7 @@ enum ImpErr {
     UnavCap,        // a capacity limit was hit (cap_full)
     UnavPxw,        // a persistent TL_PAR worker ran its part (node/vpx.tl)
 }
-const E_COUNT = 36;    // one past ImpErr.Beneficiary: the driver labels follow this order
+const E_COUNT = 37;    // one past ImpErr.TxGasLimit: the driver labels follow this order
 
 // Header field positions in alloy's Header (after the I_* in tempo.tl).
 const I_OMMERS = 1;
@@ -1751,6 +1752,29 @@ fn imp_is_payment(t: u64, hf: Hardfork) -> u64 {
         return pool_v(fld(c, 3));
     }
     return pool_v(fld(c, 4));
+}
+
+// validate_transaction_gas_limit (evm2 crates/evm2/src/block/ethereum/mod.rs
+// EthBlockExecutor, which tempo's TempoBlockExecutor runs before every tx):
+// tx t's gas limit must not exceed the block's gas limit gl less the gas
+// the block's earlier txs used (used: their cumulative receipt gas; Tempo
+// runs without EIP-8037's split block gas). evm2 caps the gas limit at the
+// fork's per-tx cap first; a gas limit over that cap is invalid in the
+// handler anyway (validate_tx_gas_limit_cap), so the block's verdict is the
+// same without it. A tx the committer keeps as its bytes (FieldKind.TxL: TL_PARX's
+// workers decode it) has its gas limit read from them (codec.tl
+// dec_txl_gaslim). 1 when it fits.
+fn imp_tx_gas_fits(t: u64, gl: Gas, used: Gas) -> u64 {
+    if used > gl {
+        return 0;
+    }
+    let lim: Gas = 0;
+    if pool_k(t) == FieldKind.TxL {
+        lim = dec_txl_gaslim(t);
+    } else {
+        lim = imp_tx_gaslim(t);
+    }
+    return lim <= gl - used;
 }
 
 @total @bound(IMP_STEP_COST) fn imp_lanes_begin(hdr: u64) -> u64 {
@@ -6520,6 +6544,13 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
             }
             if seen_sys == 1 {
                 return ImpErr.SystemTx;
+            }
+            // a block's tx whose gas limit no longer fits the gas the block
+            // has left (its gas limit less the gas used so far) makes the
+            // block invalid, whatever gas it then uses (imp_tx_gas_fits)
+            if skipping == 0 && imp_tx_gas_fits(t, imp_u(hdr, I_GAS_LIMIT), imp_gas_sum) == 0 {
+                imp_bad_tx = k;
+                return ImpErr.TxGasLimit;
             }
             // building: a tx whose gas limit no longer fits the gas the
             // block has left (its non-shared gas, and the general gas for a
