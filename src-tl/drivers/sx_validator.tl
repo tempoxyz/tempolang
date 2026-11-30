@@ -207,6 +207,11 @@ var vd_m_b3: [u8; 48] = " b3 sent/ahead_kb/max_kb/out_us/max_us ";
 //     channel (7: any other), out once per member queued
 //   " sealed_all S at_ms M" every record sealed (those after a queue
 //     compaction are not in excl_n seal) and the wall clock (unix ms)
+//   with TL_NSEND (net/peers.tl np_nq_stat), " nsend_us seal/wr/enq S/W/E"
+//     and " nsend_n seal/wr/enq ...": the sender process's seals and
+//     writes (off this thread; excl seal and wr here stay 0) and this
+//     thread's enqueue (NP_PF_ENQ: framing straight into the ring, so
+//     excl frame stays 0), and " nsend_sealed S" the records it sealed
 var vd_m_np: [u8; 24] = " netprof wall_us/tip ";
 var vd_m_np_c: [u8; 16] = " clock_ns ";
 var vd_m_np_xu: [u8; 48] = " excl_us seal/open/wr/rd/poll/frame ";
@@ -218,6 +223,16 @@ var vd_m_np_bi: [u8; 16] = " bytes_in ch0-7 ";
 var vd_m_np_bo: [u8; 24] = " bytes_out ch0-7 ";
 var vd_m_np_s: [u8; 16] = " sealed_all ";
 var vd_m_np_w: [u8; 8] = " at_ms ";
+var vd_m_nq_u: [u8; 32] = " nsend_us seal/wr/enq ";
+var vd_m_nq_n: [u8; 32] = " nsend_n seal/wr/enq ";
+var vd_m_nq_s: [u8; 16] = " nsend_sealed ";
+// TL_NSEND (net/peers.tl np_nq_stat), on every stat line: frames dropped
+// (a member's full outbound buffer in the sender, or the full ring here),
+// members dropped as stuck, members the sender gave up (stuck or a failed
+// write), frames the full ring refused, the sender's sleeps, its sleeps
+// that timed out with entries waiting (lost wake-ups) and the wake-ups this
+// thread sent it (eventfd writes)
+var vd_m_nq: [u8; 48] = " nsend drops/stuck/dead/full/sleeps/lost/kicks ";
 @pre(a < 11 && b <= 11) fn vd_np_us(a: u64, b: u64) -> u64 {
     let i = a;
     while i < b fuel 11 {
@@ -287,6 +302,22 @@ fn vd_np_stats() -> u64 {
     na_enum(np_sent);
     na_eputs(bufaddr(vd_m_np_w), 8);
     na_enum(now / 1000);
+    if np_nq == 1 {
+        na_eputs(bufaddr(vd_m_nq_u), 32);
+        na_enum(np_nq_stat(0));
+        na_eput(47);
+        na_enum(np_nq_stat(2));
+        na_eput(47);
+        na_enum(np_pf_us[NP_PF_ENQ]);
+        na_eputs(bufaddr(vd_m_nq_n), 32);
+        na_enum(np_nq_stat(1));
+        na_eput(47);
+        na_enum(np_nq_stat(3));
+        na_eput(47);
+        na_enum(np_pf_n[NP_PF_ENQ]);
+        na_eputs(bufaddr(vd_m_nq_s), 16);
+        na_enum(np_nq_stat(7));
+    }
     return 0;
 }
 @total fn vd_div(a: u64, b: u64) -> u64 {
@@ -3109,6 +3140,22 @@ fn vd_stats() -> u64 {
         }
         na_enum(vd_lu[li] / 1000);
         li = li + 1;
+    }
+    if np_nq == 1 {
+        na_eputs(bufaddr(vd_m_nq), 48);
+        na_enum(wadd(np_nq_stat(4), np_nq_stat(11)));
+        let qk = 5;
+        while qk < 11 fuel 6 {
+            na_eput(47);
+            if qk == 7 {
+                na_enum(np_nq_stat(10));
+            } else if qk == 10 {
+                na_enum(np_nq_stat(12));
+            } else {
+                na_enum(np_nq_stat(qk));
+            }
+            qk = qk + 1;
+        }
     }
     if np_pf_on == 1 {
         vd_np_stats();
