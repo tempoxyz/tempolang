@@ -60,6 +60,12 @@ var xn_lrec: u64;
     return if_rec;
 }
 
+// 1: xn_wr_h's trie key makes the new record's (bk_state_sstore_h), so x3
+// hashes the trie keys of the records its writes make ahead (x3_keys).
+@total fn xn_tkeys_on() -> u64 {
+    return 1;
+}
+
 // xn_wr of a slot whose trie key t32 = keccak256(k32) is given (the record
 // a new slot makes takes it instead of hashing k32), with no handle.
 @span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_h(a20: u64, k32: u64, t32: u64, v32: u64) -> u64 {

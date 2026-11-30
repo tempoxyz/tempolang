@@ -1896,7 +1896,11 @@ fn x3_keys(h: u64) -> u64 {
     }
     // the trie keys of the records the writes make (xe_nb.tl xe_gnonce's:
     // each seen entry's, and the ring slot's where it was empty), offered
-    // to the state at the write (xn_offer) so it hashes none of them alone
+    // to the state at the write (xn_offer) so it hashes none of them alone;
+    // none over a state that takes no trie key at a write (xn_tkeys_on)
+    if xn_tkeys_on() == 0 {
+        return 0;
+    }
     let i3 = 0;
     let j3 = 0;
     while i3 < h fuel PR_MAXTX {
