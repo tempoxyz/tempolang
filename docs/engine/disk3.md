@@ -929,7 +929,10 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   the 2 GiB ring was resident whole after its first lap (shared memory counts against the memory
   cgroup); the ring is 1 GiB now, resident only for the entries not taken yet and the window, and the
   "stx" line counts the bytes given back (punched=).
-- **The ring resident** (TL_D3X_RING=N MiB, 64..1024, default 512; 0: given back as above): the ring
+- **The ring resident** (TL_D3X_RING=N MiB, 64..1024, default the record budget's MiB / 16 within 512..1024:
+  640 at 10 GiB; 0: given back as above). One block's entries and the kept chain must fit in it
+  (`d3x_room` exits 95 when they cannot), so a node whose blocks carry many more transactions than the
+  box's ~30k sets it higher or a larger budget. The ring
   wraps at N MiB of its mapping, populated whole at the open before anything forks and never given back,
   so `d3x_reclaim` does nothing and entry writes fault no page; N MiB of shared memory stay resident. Bench
   box (xe over disk3, 150k offered, bloat10gf, N=3 interleaved, this lane's knobs against none):

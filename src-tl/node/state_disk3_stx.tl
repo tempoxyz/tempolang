@@ -2132,7 +2132,17 @@ fn d3x_open() -> u64 {
     d3x_pa = 0;
     d3x_rb = D3X_AB;
     d3x_res = 0;
-    let rmib = d3_env_num(bufaddr(d3x_kring), 12, 512, 0);
+    // the default scales with the record budget (d3_mib / 16, 512 at
+    // most budgets up to 8 GiB, 640 at 10 GiB, at most the mapping): one
+    // block's entries and the kept chain must fit, else d3x_room exits 95
+    let rdef = d3_mib / 16;
+    if rdef < 512 {
+        rdef = 512;
+    }
+    if rdef > D3X_AB / 1048576 {
+        rdef = D3X_AB / 1048576;
+    }
+    let rmib = d3_env_num(bufaddr(d3x_kring), 12, rdef, 0);
     if rmib != 0 {
         if rmib < 64 {
             rmib = 64;
