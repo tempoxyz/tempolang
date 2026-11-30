@@ -325,7 +325,7 @@ fn spv_apply(op: u64, pn: u64) -> u64 {
     return 0;
 }
 
-fn spv_replay() -> u64 {
+@run(report) fn spv_replay() -> u64 {
     let k = 0;
     while k < 64 fuel 64 {
         let c = spv_ctlp();

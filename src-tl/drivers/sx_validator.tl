@@ -1708,7 +1708,7 @@ var vd_dv_last: u64;
     return mem_sl(rv_sy_digg(), RV_SY_DIGN, wsub(rv_sy_d, rv_sy_digg()), 32);
 }
 
-fn vd_sync(now: u64) -> u64 {
+@run(report) fn vd_sync(now: u64) -> u64 {
     if vd_sy_later != 0 && vd_sy_later <= vd_epoch {
         vd_sy_later = 0;
         node_sync_later(vd_epoch, 0, now);
@@ -2029,7 +2029,7 @@ fn vd_dv_tick(max: u64) -> u64 {
     return 0;
 }
 
-@span(b, n) fn vd_on_block(now: u64, b: u64, n: u64) -> u64 {
+@run @span(b, n) fn vd_on_block(now: u64, b: u64, n: u64) -> u64 {
     let e = sb_next % VD_NB;
     sb_len[e] = 0;
     if sb_parse(e, b, n) == 0 {

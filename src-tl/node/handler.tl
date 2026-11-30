@@ -1637,7 +1637,7 @@ fn exec_start() -> u64 {
     return IF_OK;
 }
 
-@roots(report) @span(sender, 20, env, BE_SIZE) fn exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
+@run(report) @roots(report) @span(sender, 20, env, BE_SIZE) fn exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     if dec_txl(tx) != 0 {
         return IF_INVALID;       // kept as its bytes (codec.tl dec_lazy), not decoding
     }

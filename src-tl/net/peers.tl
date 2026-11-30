@@ -2195,7 +2195,7 @@ fn nq_export() -> u64 {
 // the ring's entries in order, NQ_BATCH at a time, then every member's
 // queued bytes written; NQ_SPIN_US past its last entry it sleeps (nq_wait,
 // NQ_NAP ms at most). Exits when its parent is gone; never returns.
-fn nq_run(ppid: u64) -> u64 {
+@run fn nq_run(ppid: u64) -> u64 {
     np_nq = 2;
     np_qdrops = 0;
     np_qstuck = 0;

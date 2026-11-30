@@ -2354,7 +2354,7 @@ fn vg_iq_admit(end: u64) -> u64 {
 // (drivers/sx_validator.tl): the intake queue and the RPC's requests, for
 // about VG_IN_US (the queue half of it first, the RPC at least one
 // request). Returns the RPC's busy level (node/val_rpc.tl vr_poll_until).
-fn node_intake(now: u64) -> u64 {
+@run(report) fn node_intake(now: u64) -> u64 {
     vt_settle(VT_DS_INTAKE);         // voter.tl vt_ds
     vg_inf_pub();
     if spv_role == 1 {
@@ -3629,7 +3629,7 @@ fn vg_dl_run() -> u64 {
     return 0;
 }
 
-fn node_idle(now: u64) -> u64 {
+@run(report) fn node_idle(now: u64) -> u64 {
     vt_settle(VT_DS_IDLE);           // voter.tl vt_ds
     np_pf_tip = vt_tip_num;          // TL_NETPROF's stat line
     vg_dl_run();
@@ -3752,7 +3752,7 @@ fn vg_spec_want(digest: u64, v: u64) -> u64 {
 
 // The pending speculative build: not near an epoch's boundary (its
 // outcome, re-proposal and dealer logs go through node_propose).
-fn vg_spec_run() -> u64 {
+@run(report) fn vg_spec_run() -> u64 {
     vg_sp_pend = 0;
     if pr_ready == 0 {
         return 0;

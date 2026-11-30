@@ -804,7 +804,7 @@ fn sr3_wait() -> u64 {
 }
 
 // The first half of state_root (the API above): N's root posted, a ticket.
-fn sr3_post() -> u64 {
+@run fn sr3_post() -> u64 {
     if st_ready == 0 {
         return 0;
     }
@@ -832,7 +832,7 @@ fn sr3_post() -> u64 {
 
 // The second half: ticket t's root (sr3_post's latest) into out32, waited
 // for when it is still being computed. 0; halts (74) on any other ticket.
-@span(out32, 32) fn sr3_take(t: u64, out32: u64) -> u64 {
+@run @span(out32, 32) fn sr3_take(t: u64, out32: u64) -> u64 {
     if t == 0 || t != sr3_seq || sr3_pst == 0 {
         return sr3_fail(R3_E_SEQ);
     }

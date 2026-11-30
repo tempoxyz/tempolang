@@ -888,7 +888,7 @@ fn xpp_txroot() -> u64 {
 // Seal: 1 with the digest at out, the block kept as a verified candidate
 // on parent; else 0 (vt_propose_code).
 @budget(stage=xe_seal, us_tx=1.5, ratchet=20, field=P.seal_us, per=P.t)
-@after(pr_fee_own) @grant(decode) @span(parent, 32, out, 32) fn xe_seal_block(b: XeExecuted, parent: u64, ts_ms: u64, view: u64, out: u64) -> XeSealed {
+@run @after(pr_fee_own) @grant(decode) @span(parent, 32, out, 32) fn xe_seal_block(b: XeExecuted, parent: u64, ts_ms: u64, view: u64, out: u64) -> XeSealed {
     let t0 = imp_now_us();
     mem_copy(bufaddr(xpp_sr), imp_root_m(), 32);
     mem_copy(bufaddr(xpp_rr), imp_b_rroot_m(), 32);
@@ -1037,7 +1037,7 @@ fn xfn_back(i: u64) -> u64 {
 // chain freed, those on no path to parent (a nullified view's, or below
 // the tip on another branch) back to the queue. O(their transactions).
 @budget(stage=xe_finalize, us_tx=0.2, ratchet=5.0, field=P.lres_us, per=P.t)
-@span(parent, 32) fn xe_fin_poll(parent: u64) -> u64 {
+@run @span(parent, 32) fn xe_fin_poll(parent: u64) -> u64 {
     let t0 = imp_now_us();
     xpp_l_freed = 0;
     xpp_l_back = 0;
@@ -1188,7 +1188,7 @@ fn xfn_back(i: u64) -> u64 {
 // A block on parent at view, timestamp ts_ms, through xe's pipeline: 1
 // with its digest at out, else 0 (vt_propose_code; xpp_xfail 1 when its
 // execution failed whole, its refs back to the queue).
-@span(parent, 32, out, 32) fn xg_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+@run @span(parent, 32, out, 32) fn xg_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vt_init();
     pr_init();
     xsv_init();

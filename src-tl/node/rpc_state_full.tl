@@ -6,7 +6,7 @@ fn rpc_acct_known(a20: u64) -> u64 {
 
 // node/spv.tl's mempool loop after each intake slice (disk3 reads the
 // slice's transactions ahead; nothing here).
-@total fn rpc_admit_flush() -> u64 {
+@run(report) @total fn rpc_admit_flush() -> u64 {
     return 0;
 }
 

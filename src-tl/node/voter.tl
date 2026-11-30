@@ -702,7 +702,7 @@ fn vt_vs_start() -> u64 {
 
 // Worker w of n: recovers the senders of its positions' jobs until the
 // validator exits.
-@grant(decode) fn vs_worker(w: u64, n: u64, armed: PdArmed) -> u64 {
+@run(report) @grant(decode) fn vs_worker(w: u64, n: u64, armed: PdArmed) -> u64 {
     let p = w;
     let idle = 0;
     while n > 0 fuel 18446744073709551615 {
@@ -1017,7 +1017,7 @@ fn vt_ctx_ok() -> u64 {
 
 // Imports slot s's block on the current parent record and state (applied,
 // not committed). 0 when every check and root matches.
-@grant(decode) @roots(report) fn vt_apply(s: u64, check_ctx: u64) -> u64 {
+@run(report) @grant(decode) @roots(report) fn vt_apply(s: u64, check_ctx: u64) -> u64 {
     if s >= VT_N {
         px_exit(70);
         return 0;

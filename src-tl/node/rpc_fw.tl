@@ -1513,7 +1513,7 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
 }
 
 // One loop: wait, take what is ready, stage, post, answer, send.
-@span(h, 128) fn fw_loop(h: u64) -> u64 {
+@run(report) @span(h, 128) fn fw_loop(h: u64) -> u64 {
     let tmo = 50;
     if fw_cur != fw_cons || fw_held == 1 || fw_hn > 0 || fw_actn > 0 {
         tmo = 2;

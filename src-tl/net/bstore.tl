@@ -984,7 +984,7 @@ fn bs_wsee(end: u64) -> u64 {
 
 // The writer: entries in order until told to stop or orphaned, and the
 // ring drained either way. Returns its exit code.
-fn bs_wloop(ppid: u64) -> u64 {
+@run fn bs_wloop(ppid: u64) -> u64 {
     let tail = bs_wcr(BS_W_TAIL);
     let it = 0;
     while it < 1099511627776 fuel 1099511627776 {

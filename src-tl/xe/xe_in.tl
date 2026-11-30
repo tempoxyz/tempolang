@@ -483,7 +483,7 @@ fn xin_achild(pp: u64) -> u64 {
 // Admission's process: passes until the consensus process is gone
 // (PR_SET_PDEATHSIG); after XIN_ASPIN passes that found nothing, each
 // further one waits XIN_ANAP first.
-fn xin_aloop() -> u64 {
+@run(report) fn xin_aloop() -> u64 {
     let k = 0;
     while k < XQ_FUEL fuel XQ_FUEL {
         let n = xin_astep();
@@ -1716,7 +1716,7 @@ fn xin_apub() -> u64 {
 // the leader, admission's ready refs moved onto the leader's queue and the
 // finalized ones sent back (xe_src_adm.tl xsa_pump, each A ref's sender's
 // balance refreshed first), the stats line. What it did.
-fn xin_lstep() -> u64 {
+@run(report) fn xin_lstep() -> u64 {
     if xin_popd == 0 {
         xin_popd = 1;
         xin_pop_tables();

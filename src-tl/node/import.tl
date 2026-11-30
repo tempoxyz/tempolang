@@ -2757,7 +2757,7 @@ const WM_IDLE_MS = 50;
 
 // Builder, after the build's imp_execute: the workers leave what is left
 // of its own build (never a later generation another builder posted).
-@total fn imp_wm_done() -> u64 {
+@run(report) @total fn imp_wm_done() -> u64 {
     if imp_wm_box != 0 && imp_wm_pend == 1 {
         let bx = imp_wm_bx();
         store64(bx + 16, imp_wm_g);
@@ -4849,7 +4849,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 // then, once every tx's sender is known (byte 52 of its header), its own
 // txs in order, keeping their writes. Header word 64: w + 1, and 256 when
 // the tx wrote to this worker's node state.
-@total fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
+@run(report) @total fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
     let nw = imp_px_w;
     if n > IMP_MAX_TX || w >= PX_MAXW || nw == 0 || nw > PX_MAXW {
         exit(95);
@@ -5264,7 +5264,7 @@ var imp_px_lastn: u64;      // txs of the last parallel block
     return 0;
 }
 
-@total fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
+@run(report) @total fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
     // the death signal is armed already (imp_pdeath: imp_px_start, imp_px_spawn)
     if_txquiet = 1;
     imp_px_fresh(w, n);
@@ -6160,7 +6160,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     return 0;
 }
 
-@roots(report) fn imp_execute1(blk: u64) -> u64 {
+@run(report) @roots(report) fn imp_execute1(blk: u64) -> u64 {
     // A block that failed after trie_begin left its receipts trie open:
     // close it so trie nesting stays balanced.
     if imp_trie_open == 1 {

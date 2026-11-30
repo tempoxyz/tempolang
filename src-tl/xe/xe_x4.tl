@@ -930,7 +930,7 @@ fn x4_zgen(typ: u64, st: u64, cum: u64, lo: u64, ll: u64, o: u64) -> u64 {
 }
 
 // Z's answer to one request.
-fn x4_zserve() -> u64 {
+@run(report) fn x4_zserve() -> u64 {
     let t0 = xo_now();
     let op = x4_rd(X4_C_OP);
     let blk = x4_rd(X4_C_BLK);

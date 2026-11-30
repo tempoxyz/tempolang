@@ -2074,7 +2074,7 @@ fn state_root_pre() -> u64 {
     return 0;
 }
 
-@refines(rs_root, rk_check_all) @span(out32, 32) fn state_root(out32: u64) -> u64 {
+@run @refines(rs_root, rk_check_all) @span(out32, 32) fn state_root(out32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -2639,7 +2639,7 @@ fn st_unshare_slab() -> u64 {
     return st_hsrc;
 }
 
-fn st_hash_range(lo: u64, hi: u64) -> u64 {
+@run(report) fn st_hash_range(lo: u64, hi: u64) -> u64 {
     let hs = st_hb();
     let i = lo;
     let it = 0;
@@ -2775,7 +2775,7 @@ fn st_load_count(a: u64, k: u64) -> u64 {
 
 // Worker w: its tasks' tries in its region, hashed in one flush; its bytes
 // used + 1 into pres (8 per worker).
-@span(tk, tsz, pres, 8 * ST_PAR_MAX) @pre(w < ST_PAR_MAX) fn st_par_work(w: u64, tk: u64, tsz: u64, pres: u64) -> u64 {
+@run(report) @span(tk, tsz, pres, 8 * ST_PAR_MAX) @pre(w < ST_PAR_MAX) fn st_par_work(w: u64, tk: u64, tsz: u64, pres: u64) -> u64 {
     mm_pp = st_preg[w];
     mm_hw = mm_pp;
     mm_lim = wadd(mm_pp, st_plen[w]);

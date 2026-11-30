@@ -536,7 +536,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
 }
 
 // Its part of a handed block: 0 done, 1 stopped short.
-@grant(decode) fn vpx_w_exec(w: u64) -> u64 {
+@run(report) @grant(decode) fn vpx_w_exec(w: u64) -> u64 {
     let p = vpx_bufp();
     let rl = vpx_ld64(p, VPX_BUF / 8, 1);
     let nh = vpx_ld64(p, VPX_BUF / 8, 2);
@@ -599,7 +599,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
 }
 
 // Its part of a warm build (imp_wm_pay): 0 done, 1 stopped short.
-@grant(wmbox) fn vpx_w_build(w: u64) -> u64 {
+@run(report) @grant(wmbox) fn vpx_w_build(w: u64) -> u64 {
     let t0 = imp_now_us();
     let p = vpx_wpayp();
     let g = vpx_ld64(p, WM_PAY / 8, 0);

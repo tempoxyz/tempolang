@@ -2030,7 +2030,7 @@ var vt_n_sel_wait: u64;           // selections that left recent arrivals to the
 // ec_recover_batch's two shared inversions) and the jobs are marked done
 // in order.
 var rcw_bpos: [u64; 256];          // batch job k: its queue position + 1, 0 recovered at once
-fn rcw_worker(w: u64, armed: PdArmed) -> u64 {
+@run(report) fn rcw_worker(w: u64, armed: PdArmed) -> u64 {
     if imp_p_hash == 0 {
         imp_p_hash = nd_alloc(32);            // forked before imp_init
     }
@@ -2680,7 +2680,7 @@ var pr_rt_n: u64;
 // transaction that does not import and, after the deadline, the rest:
 // 0 with pr_sel the transactions that executed and the roots in pr_*,
 // else the import code.
-@after(pr_fee_own) @grant(decode) @roots(report) fn pr_build(ts: u64, view: u64) -> u64 {
+@run(report) @after(pr_fee_own) @grant(decode) @roots(report) fn pr_build(ts: u64, view: u64) -> u64 {
     pr_skipped = 0;
     let len = pr_block(ts, view, bufaddr(pr_zero), bufaddr(pr_eroot), bufaddr(pr_eroot), bufaddr(pr_zero), 0);
     let e = vt_decode(pr_buf, len);
@@ -3596,7 +3596,7 @@ fn pr_fx_reap(st: u64) -> u64 {
 }
 
 // The child: builds and reports, then exits.
-fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
+@run(report) fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
     pb_fx_kid();                                   // TL_BP=1: its stream into the mapping, never sent from here
     if imp_wm_box != 0 && imp_px_pool == 1 {
         imp_px_pub = 0;                            // TL_WARM_BUILD: the verifier's workers (node/vpx.tl), not its hands

@@ -4713,7 +4713,7 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
 
 // Apply the records in this worker's ring: returns 1 after a CLOSE (its
 // block done), 2 on STOP, 0 when the ring is empty.
-@total fn r3_drain() -> u64 {
+@run @total fn r3_drain() -> u64 {
     let ro = 1024 * (r3_w & 15);
     let head = r3_shr(ro);
     let tail = r3_shr(ro + 128);
@@ -5413,7 +5413,7 @@ var r3_wq_steps: u64;      // stats: steps taken
 }
 
 // One step: the next prefix of the owner being revealed.
-@total fn r3_warm_step() -> u64 {
+@run(report) @total fn r3_warm_step() -> u64 {
     let q = r3_wq_i;
     if q >= r3_wq_n || q >= R3_WQ {
         return 0;
@@ -5525,7 +5525,7 @@ var r3_wq_post: u64;       // warm-ups posted since the workers started
 }
 
 // Block bn's writes end (blocks close in order, from any first number).
-@refines(r3k_ref_step, r3k_abs) @total fn r3_close(p: R3Prod, bn: u64) -> u64 {
+@run @refines(r3k_ref_step, r3k_abs) @total fn r3_close(p: R3Prod, bn: u64) -> u64 {
     r3p_tc[bn & 63] = r3s_now();
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
@@ -5619,7 +5619,7 @@ var r3_stat_every: u64;
 }
 
 // Root of block bn into out (32 bytes): 0, or an error (a worker's).
-@refines(r3k_ref_step, r3k_abs) @span(out, 32) fn r3_root(bn: u64, out: u64) -> u64 {
+@run @refines(r3k_ref_step, r3k_abs) @span(out, 32) fn r3_root(bn: u64, out: u64) -> u64 {
     let t0 = r3s_now();
     let e = r3_wait_p3(wadd(bn, 1));
     if e != 0 {
