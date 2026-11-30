@@ -10953,9 +10953,9 @@ facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
 
   | validator | validated / functions | strict | assumed | skipped | failed | paths | run time |
   |---|---|---|---|---|---|---|---|
-  | full | 4740 / 8355 | 2734 | 2006 | 3615 | 0 | 74076 | @TF@ |
-  | disk3 | 5612 / 9647 (58.2%) | 3245 | 2367 | 4035 | 0 | 89153 | @TD@ |
-  | xe | 5215 / 9018 | 2964 | 2251 | 3803 | 0 | 81315 | @TX@ |
+  | full | 4740 / 8355 | 2734 | 2006 | 3615 | 0 | 74076 | 41.5 s |
+  | disk3 | 5612 / 9647 (58.2%) | 3245 | 2367 | 4035 | 0 | 89153 | 42.9 s |
+  | xe | 5215 / 9018 | 2964 | 2251 | 3803 | 0 | 81315 | 43.2 s |
 
   With syscalls, the allocation intrinsics, call2 and constant division
   in (tvx/intr), the top skip reasons (full / disk3 / xe) are a while loop
@@ -10969,7 +10969,7 @@ facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
   lg_addr). Planted intrinsic edits: 11/11 refuted. Planted tl0c edits: 4/4 refuted (179f9a92 on pv_index_trap
   and pv_trusted_chain_trap, 00520437 on pv_trusted_spanlen_trap and
   pv_trusted_spanlen_const_trap: each "FAIL outcome x86=1 src=2 on path
-  0"). Building tvx: 2.2 s (tlc 2.9 s); the whole gate 696 s with the intrinsic edits (validators 2 at a time, then 50 mutants, 4 tl0c edits and 11 intrinsic edits, each building tvx from an edited copy; run beside other gates). Run times vary by about 15% between runs on the shared Hand.
+  0"). Building tvx: 2.2 s (tlc 2.9 s); the whole gate 421 s with the intrinsic edits (validators 2 at a time, then 50 mutants, 4 tl0c edits and 11 intrinsic edits, each building tvx from an edited copy; run beside other gates). Run times vary by about 15% between runs on the shared Hand.
 - Meter (scripts/meter.d/tvx.sh, reusing the gate's kept output when the
   input's and tvx's sha256 match): tvx, the disk3 validator's functions
   validated (strict and assumed); tvx_strict, those with no fact assumed;
