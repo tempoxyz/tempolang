@@ -19,8 +19,9 @@
 #      nothing, with -v first "tvx: jcc K NAME" a site, " eq" after one
 #      whose rel32 is 0; TVX_MUT=k prints "tvx: mutant k flips the jcc at
 #      offset O in NAME", with " (equivalent: target is the fall-through)"
-#      when its rel32 is 0, and validates that function alone; k > J exits
-#      2);
+#      when its rel32 is 0, and validates that function alone, printing
+#      "tvx: mutant k equivalent: no path reaches it" after its ok line when
+#      no path executed the flipped jcc; k > J exits 2);
 #   3. refutes planted tl0c edits: past miscompiles put back into
 #      src-tl/tl0c/gen.tl (docs/BUGS.md 179f9a92, 00520437), a tlc and a tvx
 #      built from the edited copy; the edit must change the witness
@@ -222,6 +223,9 @@ if [ -n "$in" ]; then
             code=$(sed -n 's/^exit \([0-9]*\)$/\1/p' "$m" | tail -n 1)
             case $ml in *"(equivalent: "*) me=$((me + 1)); continue ;; esac
             if grep -q "^tvx: $fn skip" "$m"; then ms=$((ms + 1)); continue; fi
+            # validated, but no path of the function reaches the flipped jcc
+            # (code after a return or a never-returning call): equivalent
+            if grep -q "^tvx: mutant $k equivalent: no path reaches it" "$m"; then me=$((me + 1)); continue; fi
             mn=$((mn + 1))
             if [ "$code" = 1 ] && grep -q "^tvx: $fn FAIL" "$m"; then
                 mk=$((mk + 1))

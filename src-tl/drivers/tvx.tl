@@ -231,6 +231,7 @@ fn tvx_mutate(k: u64) -> u64 {
                 put(' ');
                 let g = tvx_fn_at(at - 2);
                 tvx_mut_fn = g;
+                tvx86_mpos = at - 1;
                 if g != 0 {
                     tvx_put_fn(g - 1);
                 } else {
@@ -294,7 +295,7 @@ fn tvx_jmap() -> u64 {
     }
     return 0;
 }
-var tvx_lits: [u8; 320] = " flips the jcc at offset | ok (| paths| assumed| FAIL | on path | skip |/| functions validated (| strict, | with checker facts assumed; | skipped, | failed; | (equivalent: target is the fall-through)|jcc sites |jcc |";
+var tvx_lits: [u8; 320] = " flips the jcc at offset | ok (| paths| assumed| FAIL | on path | skip |/| functions validated (| strict, | with checker facts assumed; | skipped, | failed; | (equivalent: target is the fall-through)|jcc sites |jcc |mutant | equivalent: no path reaches it|";
 fn tvx_lit(k: u64) -> u64 {
     let n = 0;
     let i = 0;
@@ -469,6 +470,14 @@ fn main() -> u64 {
                     ns = wadd(ns, 1);
                 }
                 put(')');
+                if tvx86_mpos != 0 && tvx86_mhit == 0 {
+                    // no path of the function reaches the flipped jcc
+                    put(10);
+                    tvx_pfx();
+                    tvx_lit(16);
+                    put_num(tvx_mut);
+                    tvx_lit(17);
+                }
             } else if r == 1 {
                 nk = wadd(nk, 1);
                 tvx_lit(6);

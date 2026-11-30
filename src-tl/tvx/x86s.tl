@@ -969,7 +969,9 @@ var tvx86_fr: u64;
 var tvx86_fsz: u64;
 var tvx86_fcfk: u64;          // CF: 0 from the kind, 1 tvx86_fcf, 2 not modelled
 var tvx86_fcf: u64;
-var tvx86_f10: u64;           // the flags came from an op on r10 (the depth guard)
+var tvx86_f10: u64;           // the flags came from an op on r10: 1 a cmp with a constant near ASM_MAX_DEPTH (the depth guard's), 2 any other
+var tvx86_mpos: u64;          // TVX_MUT's flipped jcc: its offset + 1 (0: none)
+var tvx86_mhit: u64;          // some path executed it
 var tvx86_np: u64;            // this function's argument count
 var tvx86_next: u64;          // where execution continues
 var tvx86_eas: u64;           // the memory operand: 1 a frame address (raw tvx86_eav)
@@ -1589,7 +1591,13 @@ fn tvx86_alu_ex() -> u64 {
     let b = tvx86_rop(tvx86_sk, tvx86_sr, sz);
     if o == TVX86_O_CMP {
         tvx86_setf(TVX86_F_SUB, a, b, tvx86_mask(tvt_sub(a, b), sz), sz);
-        tvx86_f10 = dk == TVX86_K_REG && dr == 10;
+        tvx86_f10 = 0;
+        if dk == TVX86_K_REG && dr == 10 {
+            tvx86_f10 = 2;
+            if sz == 8 && tvt_isk(b) && tvt_kval(b) >= ASM_MAX_DEPTH / 2 && tvt_kval(b) <= ASM_MAX_DEPTH {
+                tvx86_f10 = 1;
+            }
+        }
         return 0;
     }
     if o == TVX86_O_TEST {
@@ -2043,7 +2051,10 @@ fn tvx86_step(pc: u64, a: u64, b: u64) -> u64 {
         let t = tvx86_tgt;
         if t == tvc_trap_pos {
             if tvp_decide(p) != 0 {
-                if tvx86_f10 != 0 {
+                // the depth guard as tl0c emits it: cmp r10, K (K near
+                // ASM_MAX_DEPTH) then ja or jae, a trap only for a depth
+                // near the limit; any other trap on r10's flags is a trap
+                if tvx86_f10 == 1 && ((tvx86_cc & 15) == 7 || (tvx86_cc & 15) == 3) {
                     tvc_out(TVC_X86, TVO_DTRAP, 0);
                 } else {
                     tvc_out(TVC_X86, TVO_TRAP, 0);
@@ -2190,6 +2201,9 @@ fn tvx86_run(i: u64) -> u64 {
         }
         tvx86_next = pc + l;
         tvx86_ninsn = wadd(tvx86_ninsn, 1);
+        if tvx86_mpos != 0 && wadd(pc, 1) == tvx86_mpos {
+            tvx86_mhit = 1;
+        }
         tvx86_step(pc, a, b);
         if tvx86_tron != 0 {
             put(' ');

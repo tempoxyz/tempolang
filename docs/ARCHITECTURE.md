@@ -10996,11 +10996,13 @@ facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
   validators either validates or is skipped, and none fails (the inputs are
   build-validator.sh's KEEP_SRC with whole-line comments emptied, made
   without building the ELFs and kept in target/tvx/in under their sha256,
-  with tvx's output in target/tvx/res); about 50 jcc mutants of the disk3
-  validator's code (TVX_MUT=k flips the k-th conditional jump, every Kth of
-  them) each fail in the function they name, a mutant in a skipped function
-  not counting and one whose jump targets its own fall-through counting as
-  equivalent; and the two past miscompiles above, put back into
+  with tvx's output in target/tvx/res); 50 jcc mutants of the disk3
+  validator's code (TVX_MUT=k flips the k-th conditional jump; the sites are
+  spread evenly over the jcc sites of the functions tvx validated, from
+  TVX_MUT=0 -v's site map) each fail in the function they name, a mutant
+  whose function tvx then skips not counting and a jump that targets its own
+  fall-through being an equivalent edit, left out (TVX_MUT past the last
+  site exits 2); and the two past miscompiles above, put back into
   tl0c/gen.tl, change their witnesses' code (tests/tl0/pv_index_trap,
   pv_trusted_chain_trap, pv_trusted_spanlen_trap,
   pv_trusted_spanlen_const_trap), which tvx from the fixed tree validates and
