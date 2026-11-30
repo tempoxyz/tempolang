@@ -175,7 +175,8 @@ var rg_ncall: u64;
 @total fn rg_scan_addr() -> u64 {
     let t = 0;
     while t < t0_n_tok fuel MAX_TOK {
-        if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) == 0 {
+        // (the name in a "unitless NAME" item is no value: tl0c/units.tl)
+        if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) == 0 && un_esc_name(t) == 0 {
             let s = tok_val[t];
             if s < SYM_CAP {
                 // A function's index + 1, or 0.

@@ -199,3 +199,39 @@ fn read_all() -> u64 {
 @trusted("call into generated code: f is the entry of a JIT page the caller built and made executable") fn rt_call2(f: u64, a: u64, b: u64) -> u64 {
     return call2(f, a, b);
 }
+// ---- Domain units (src-tl/tl0c/units.tl; docs/ARCHITECTURE.md, "Units and
+// sealed types"). Every program lists rt.tl, so they are declared once here
+// for all of them. A unit is a u64 to the code generator, so no ELF changes:
+// mixing two of them (Gas + Timestamp, a BlockNum where a Nonce goes) is a
+// compile error (110 to 113), and plain u64 mixes with each.
+unit Gas;                    // gas
+unit GasPrice;               // wei per gas as a u64 (a base fee, a tip)
+unit Wei = Gas * GasPrice;   // a fee in wei as a u64
+unit Nonce;                  // an account's (or a 2D key's) nonce
+unit BlockNum;               // a block's number, its height in the chain
+unit View;                   // a consensus view (round)
+unit Epoch;                  // a consensus epoch
+unit Timestamp;              // seconds since the Unix epoch
+unit Millis;                 // milliseconds (a timestamp or a duration)
+unit Micros;                 // microseconds
+unit Nanos;                  // nanoseconds
+unit ChainId;                // an EIP-155 chain id
+unit Len;                    // a length: bytes or items
+unit Off + Len;              // an offset into a buffer: Off + Len and Off - Len are Off, Off - Off is Len
+// The addresses of 32- and 20-byte values, named for what the bytes are:
+// a state root where a block hash goes is 112.
+unit BlockHash;
+unit StateRoot;
+unit StorageRoot;            // an account's storage trie root
+unit TxRoot;
+unit RcptRoot;
+unit TxHash;
+unit CodeHash;
+unit AmountW;                // a 256-bit amount word
+unit PriceW;                 // a 256-bit price word
+unit Addr20;                 // an account's 20 bytes
+// A storage slot's key word and a packed struct key (node/pc.tl: np_sstore
+// takes a Slot, which a Packed key cannot be), and a slot's value word.
+unit Slot;
+unit Packed;
+unit SlotVal;

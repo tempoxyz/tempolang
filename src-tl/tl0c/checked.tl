@@ -551,6 +551,8 @@ fn tl0c_meter0() -> u64 {
         mt_str(mrs);
         put(10);
     }
+    // U and V: the domain-name rule (tl0c/units.tl un_meter0)
+    un_meter0();
     flush();
     return 0;
 }

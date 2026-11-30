@@ -54,20 +54,9 @@
 
 @deterministic;
 
-// Units (tl0c/units.tl): u64 quantities that mixing is a compile error
-// for (Gas + Timestamp, a BlockNum where a Nonce goes, ...). Plain u64
-// still mixes with each; Wei amounts are 256-bit words, not u64.
-unit Gas;
-unit Nonce;
-unit BlockNum;
-unit Timestamp;
-unit Millis;
-// Fee amounts and prices are 256-bit words; these units are the address of
-// one, so a price where an amount goes, or an account's 20 bytes where a
-// word goes, is a compile error (node/handler.tl's fee paths).
-unit AmountW;
-unit PriceW;
-unit Addr20;
+// Units (tl0c/units.tl): Gas, Nonce, BlockNum, Timestamp, Millis and the
+// addresses of fee words (AmountW, PriceW, Addr20) are rt.tl's domain
+// units, declared once for every program.
 
 const FORK_CANCUN = 0;
 const FORK_PRAGUE = 1;
