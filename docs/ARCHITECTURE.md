@@ -10525,15 +10525,14 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | xe_seal's root helper (xe/xe_seal.tl) | mc_xseal | no lost wake, the answer ordered after the root, a dead helper survived | bugrev/xsl_answer_early |
 | r3's rings, close session (p1, barrier, p2, p3), root handoff, warm-up and stop (store/r3.tl) | mc_r3 | roots equal the inline engine's in every schedule, records and exports race-free, one producer | bugrev/r3_fork_mc (r3fork); 6 planted orders; a full ring's wait woken only by its timeout today (r3fix.files carries the fix); fixed, with timeouts off: r3_stop's C_GONE wait (r3_stop_gone), r3_wait_all's and r3_wait_p3's re-read (r3_bar_wake, r3_p3_wake), r3_warm_wait's missing waker (r3_warm_wake) |
 | disk3's record table: one writer, forked readers (store/v3_rt.tl) | mc_v3 | every value a reader takes is the committed state at its pinned epoch; one writer; a forked child stays off the write paths | bugrev/mc_v3_miss_store_ahead (d3rd), mc_v3_fork_fill (d3fill), mc_v3_own_write (d3write); 8 reader canaries, 3 publication-order mutants |
-| disk3's stager and r3's restart under it (node/state_disk3_stx.tl, store/v2_merge.tl) | mc_d3x | never two flips from one base generation, at most one merge at a time, every finalized entry in the pages at the new workers' fork | bugrev/d3x_r3_merge_inflight_mc (r3bound); 1 wait woken only by its timeout today; the stager loop's lost wake (asleep on PUT, which a restart request did not change) fixed |
+| disk3's stager and r3's restart under it (node/state_disk3_stx.tl, store/v2_merge.tl) | mc_d3x | never two flips from one base generation, at most one merge at a time, every finalized entry in the pages at the new workers' fork | bugrev/d3x_r3_merge_inflight_mc (r3bound); the stager loop's and d3x_r3_request's lost wakes (fixed: d3x_req_woken, d3x_ack_woken) |
 | disk3's verifier workers (node/state_disk3_par.tl) | mc_d3w | a kept base holds exactly the hand's bytes; a kept block read no commit made after its hand | 7 planted check removals |
 | xe's forked fill reader and the block store's writer (node/state_disk3_xe.tl, net/bstore.tl) | mc_fv, mc_bs | requests and entries race-free; no lost wake with timeouts off (every post, put and stop changes the sleeper's futex word) | the head published before what it announces (fv_m_order, bs_m_order: races); before the fix both stops slept out their timeout (fv_stop, bs_stop) |
 | TL_PAR's publish/nap, imp_px_bar, the phase marks, TL_PARX's phase-1 words, the warm-build mailbox (node/import.tl, exec/par_ahead.tl) | mc_px | the committer gives up a dead worker's records and never naps after; a fallback for every transaction given up pending (#654); one writer per barrier word; at most one warm-build post at a time | bugrev/mc_parx_sibling_654, mc_parx_push_654 (#654), mc_px_given_up, mc_wm_stale_done; the warm-build post's check-then-act, now an exclusive claim (px_wm_two_posts, px_wm_post_window: two posters raced before it) |
 | disk2's root workers and attach (retired; models from git history) | mc_model_v2r, mc_model_attach | own regions: results are f(own jobs); bump-and-flip: a reader's copy is whole | bugrev/sealer_shared_regions_mc, attach_inplace_mc |
 
 Findings (each a must-fail case today with the fix's variant passing with
-timeouts off; fixes land separately): d3x_r3_request reads ACK twice
-(1 ms); TL_PAR's publish/nap is an unfenced Dekker pair whose lost wake
+timeouts off; fixes land separately): TL_PAR's publish/nap is an unfenced Dekker pair whose lost wake
 costs one PX_NAP_NS nap (by design; a hardware litmus saw none in 1.7M
 naps). Redundant: xq_sleep's, xh_until's and
 xn_wait1's waiter-side fences (the futex syscall drains the store buffer
@@ -10573,7 +10572,10 @@ px_wm_two_posts, px_wm_post_window).
 The stager loop checked R3REQ, then slept
 on PUT, which a restart request does not change (up to 100 ms on the close
 that restarts r3); it sleeps on a bell (D3X_BELL) that every publish and
-request ring, read before both words (d3x_req_woken).
+request ring, read before both words (d3x_req_woken); d3x_r3_request
+read ACK twice (an answer between the check and the wait's read slept
+through until the 1 ms timeout): it sleeps on the value it checked
+(d3x_ack_woken).
 
 The rule, on by default: every function under src-tl (but src-tl/tests)
 that makes a futex call (tests/conc/futex_fns.sh: xo_wait, xo_wake, a raw

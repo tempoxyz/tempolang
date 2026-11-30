@@ -1725,13 +1725,17 @@ fn d3x_r3_request(nw: u64, fl: u64) -> u64 {
     d3x_cw(D3X_R3REQ, n);
     d3x_cw(D3X_BELL, wadd(d3x_cr(D3X_BELL), 1));
     r3s_wake(d3x_cwp(D3X_BELL));
+    // the wait sleeps on the ACK it checked: an answer stored after that
+    // read changes the word, so the wait returns at once
     let it = 0;
-    while d3x_cr(D3X_R3ACK) != n && it < 600000 fuel 600000 {
+    let a = d3x_cr(D3X_R3ACK);
+    while a != n && it < 600000 fuel 600000 {
         d3x_check();
-        r3s_wait(d3x_cwp(D3X_R3ACK), d3x_cr(D3X_R3ACK), 1000000);
+        r3s_wait(d3x_cwp(D3X_R3ACK), a, 1000000);
+        a = d3x_cr(D3X_R3ACK);
         it = it + 1;
     }
-    if d3x_cr(D3X_R3ACK) != n {
+    if a != n {
         return D3X_NONE;
     }
     return d3x_cr(D3X_R3P);
