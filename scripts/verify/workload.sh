@@ -164,7 +164,7 @@ record)
   py scan "$out" "$out.scan" 0
   { echo "preset=public-mix"; echo "seed=99"; echo "tps=$tps"; echo "duration=$dur"; echo "count=$n"
     echo "chain_id=$(jq -r .config.chainId "$SD/$DS/genesis.json")"; echo "dataset=$DS"; echo "mode=expiring-deferred-signing"
-    echo "recorded_on=$impl"; echo "tempo_ref=$(git -C "$SD/src/tempo" describe --tags 2> /dev/null || echo unknown)"
+    echo "recorded_on=$impl"; echo "tempo_version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$SD/src/tempo/Cargo.toml" | head -n 1)"
     echo "txgen_ref=${TXGEN_REF:-ca43732}"; echo "txgen_sha256=$(sha256sum "$tx" | cut -c1-64)"
     echo "bench_sha256=$(sha256sum "${TXGEN_BENCH_BIN:-$SD/bin/bench}" | cut -c1-64)"
     echo "file_sha256=$(sha256sum "$out" | cut -c1-64)"; echo "setup_sha256=$(sha256sum "$out.setup" | cut -c1-64)"
