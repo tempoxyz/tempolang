@@ -9,11 +9,16 @@
 #   xe_vfy  the run's STATE_FILES=xe bundle, TL_XE=3 TL_XE_VERIFY=2: each
 #           block's leading hot run on xe's kernel, xe's cache kept across
 #           blocks (an XVB line a block: its phases)
+#   xe_vfy_r3  the same with TL_FULL_R3=1: the state root through r3's
+#           workers, as a validator's import roots with an r3 bundle (not
+#           in the default ARMS)
 #   xe_gen  the same bundle, TL_XE=3: the generic import (what a follower
 #           verifies with today)
-# No arm runs r3 (TL_FULL_R3 is left unset: each computes its roots with
-# its own trie, independently of the leader's r3); TL_FULL_R3=1 is only an
-# argument of the leader's xe_box.sh run below.
+# No other arm runs r3 (TL_FULL_R3 is left unset: each computes its roots
+# with its own trie, independently of the leader's r3); TL_FULL_R3=1 is
+# otherwise only an argument of the leader's xe_box.sh run below.
+# xe_vfy_r3's all_ok is therefore not an independent check of the chain:
+# it measures the cost, the other arms check.
 #   full    the STATE_FILES=full bundle, its defaults (xe_box.sh verify's)
 # Each replay runs on CPUS (0-7, the node's cores in xe_box.sh run) with
 # "U 1" and TL_STAGES=1 on its node input, so the catch-up's "vx summary"
@@ -67,6 +72,7 @@ replay() { # replay <arm> <rep>
   local arm=$1 rep=$2 b e vd vo in bin port g p t0 t1 m ms ok t its end
   case $arm in
     xe_vfy) b=$xe; e="TL_XE=3 TL_XE_VERIFY=2" ;;
+    xe_vfy_r3) b=$xe; e="TL_XE=3 TL_XE_VERIFY=2 TL_FULL_R3=1" ;;
     xe_gen) b=$xe; e="TL_XE=3" ;;
     full) b=$full; e= ;;
     *) echo "xe_verify_box: unknown arm $arm" >&2; return 1 ;;
