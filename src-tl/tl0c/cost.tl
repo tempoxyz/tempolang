@@ -58,8 +58,9 @@
 // @cost if it has one); a call cycle whose members carry a proven @rec depth
 // B (1 + K + ... + K^N) (ic_rec_*). Inlined calls are in the caller's code, with their
 // loops and ifs, so they count as compiled. A cycle estimate goes beside it:
-// each instruction's issue cost on the machine (tz_cost), @cost callees at
-// TZ_CPI_CC a cycle each.
+// each instruction's issue cost on the machine (tz_cost; a VEX form the wide
+// memory forms emit, tz_f_cost: ic_icost), @cost callees at TZ_CPI_CC a
+// cycle each.
 //
 // tlc check0 prints one line per @insns function,
 //     insns <fn> line L ins N budget B cycles C top <a> N, <b> N, <c> N
@@ -1341,6 +1342,99 @@ var ic_xd: [u8; XD_SZ];
     return asm_code[q];
 }
 
+// ---- the wide memory forms' own prices ----
+// VEX.L of the VEX instruction in the decoder's block (xd_dec decoded it
+// last): 1 for 256 bits (ymm), 0 for 128 (xmm). Legacy prefixes before
+// the VEX prefix are skipped as xd_dec skips them.
+@total fn ic_vl() -> u64 {
+    let xs = bufaddr(ic_xd);
+    let i = 0;
+    while i < 14 && xd_prefix(xd_at(xs, i)) fuel 14 {
+        i = i + 1;
+    }
+    let b = xd_at(xs, i);
+    if b == 0xc5 {
+        return (xd_at(xs, i + 1) >> 2) & 1;
+    }
+    if b == 0xc4 {
+        return (xd_at(xs, i + 2) >> 2) & 1;
+    }
+    return 0;
+}
+
+// The form (TZ_F_*, tl0c/target_zen4.tl) of the VEX instruction in the
+// decoder's block, one of those gen.tl's wide memory forms emit (t0_vop,
+// t0_vtest): vmovdqu loads (f3 0f 6f) and stores (f3 0f 7f), vpxor (66 0f
+// ef), vpor (66 0f eb), vpcmpeqb (66 0f 74), vpmovmskb (66 0f d7) and
+// vptest (66 0f38 17), ymm or xmm by VEX.L; TZ_NF for any other.
+@total fn ic_vform() -> u64 {
+    let xs = bufaddr(ic_xd);
+    if xd_get(xs, XD_W_K) != TZ_K_VEC || xd_get(xs, XD_W_VEX) != 1 {
+        return TZ_NF;
+    }
+    let map = xd_get(xs, XD_W_MAP);
+    let op = xd_get(xs, XD_W_OP);
+    let pp = xd_get(xs, XD_W_PP);
+    let mem = xd_get(xs, XD_W_MEM);
+    // the xmm form of each is its ymm form's id + x
+    let x = 0;
+    if ic_vl() == 0 {
+        x = TZ_F_XLOAD - TZ_F_VLOAD;
+    }
+    if map == 1 && pp == 2 && mem {
+        if op == 0x6f {
+            return TZ_F_VLOAD + x;
+        }
+        if op == 0x7f {
+            return TZ_F_VSTORE + x;
+        }
+        return TZ_NF;
+    }
+    if map == 1 && pp == 1 {
+        if op == 0xef {
+            return TZ_F_VPXOR + x;
+        }
+        if op == 0xeb {
+            return TZ_F_VPOR + x;
+        }
+        if op == 0x74 {
+            return TZ_F_VPCMPEQB + x;
+        }
+        if op == 0xd7 && mem == 0 {
+            return TZ_F_VPMOVMSKB + x;
+        }
+        return TZ_NF;
+    }
+    if map == 2 && pp == 1 && op == 0x17 {
+        return TZ_F_VPTEST + x;
+    }
+    return TZ_NF;
+}
+
+// The issue cost (hundredths of a cycle) of the instruction in the
+// decoder's block, of class k: a wide form's own (tz_f_cost; one that
+// reads a memory source, as vpxor v0, v0, [b], adds its load's, as
+// TZ_C_LDOP is a load's and an ALU op's), else its class's (tz_cost).
+@total fn ic_icost(k: u64) -> u64 {
+    if k != TZ_K_VEC {
+        return tz_cost(k);
+    }
+    let f = ic_vform();
+    if f >= TZ_NF {
+        return tz_cost(k);
+    }
+    let c = tz_f_cost(f);
+    let xs = bufaddr(ic_xd);
+    if xd_get(xs, XD_W_MEM) && f != TZ_F_VLOAD && f != TZ_F_XLOAD && f != TZ_F_VSTORE && f != TZ_F_XSTORE {
+        if f >= TZ_F_XLOAD {
+            c = c + tz_f_cost(TZ_F_XLOAD);
+        } else {
+            c = c + tz_f_cost(TZ_F_VLOAD);
+        }
+    }
+    return c;
+}
+
 // Instructions in code [a, b): their count in ic_sn, their issue cost in
 // ic_sc (hundredths of a cycle); ic_sx when one calls through a pointer.
 var ic_sn: u64;
@@ -1368,7 +1462,7 @@ var ic_sxn: u64;                 // the calls through a pointer among them
         }
         let k = xd_get(xs, XD_W_K);
         n = sf_sadd(n, 1);
-        c = sf_sadd(c, tz_cost(k));
+        c = sf_sadd(c, ic_icost(k));
         if k == TZ_K_ICALL {
             ic_sx = 1;
             ic_sxn = sf_sadd(ic_sxn, 1);

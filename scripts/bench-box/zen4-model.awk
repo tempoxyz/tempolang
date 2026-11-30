@@ -42,11 +42,25 @@ function cls(t,   a, m, ops, mem, dst) {
   if (m ~ /^set/) return mem ? K["STORE"] : K["ALU"]
   if (m ~ /^(shl|shr|sar|sal|rol|ror|rcl|rcr|bswap|shld|shrd)/) return mem ? K["LDOP"] : K["SHIFT"]
   return mem ? K["LDOP"] : K["ALU"] }
+# a VEX wide form's own issue cost in hundredths (target_zen4.tl TZ_FC_*,
+# as tl0c/cost.tl ic_icost prices it: a memory source adds its load's), or
+# -1 for any other instruction (its class prices it)
+function fcost(t,   a, m, ops, w, mem, dst, f) {
+  split(t, a, " "); m = a[1]
+  ops = t; sub(/^[^ ]+ */, "", ops); gsub(/ /, "", ops); sub(/#.*/, "", ops)
+  if (ops ~ /%zmm|%k[0-7]|\{/) return -1
+  if (ops ~ /%ymm/) w = "V"; else if (ops ~ /%xmm/) w = "X"; else return -1
+  mem = (ops ~ /\(/)
+  if (m == "vmovdqu") { if (!mem) return -1; dst = ops; sub(/.*,/, "", dst); return FC[w (dst ~ /\(/ ? "STORE" : "LOAD")] }
+  if (m == "vpxor") f = "PXOR"; else if (m == "vpor") f = "POR"; else if (m == "vpcmpeqb") f = "PCMPEQB"; else if (m == "vptest") f = "PTEST"
+  else if (m == "vpmovmskb" && !mem) f = "PMOVMSKB"; else return -1
+  return FC[w f] + (mem ? FC[w "LOAD"] : 0) }
 BEGIN {
   if (top == "") top = 30
   while ((getline l < md) > 0) {
     if (l ~ /^const TZ_K_[A-Z0-9]+ = [0-9]+;/) { split(l, x, /[ ;=]+/); k = x[2]; sub(/^TZ_K_/, "", k); K[k] = x[3] + 0; KN[x[3] + 0] = k }
     if (l ~ /^const TZ_C_[A-Z0-9]+ = [0-9]+;/) { split(l, x, /[ ;=]+/); k = x[2]; sub(/^TZ_C_/, "", k); C[k] = x[3] + 0 }
+    if (l ~ /^const TZ_FC_[A-Z0-9]+ = [0-9]+;/) { split(l, x, /[ ;=]+/); k = x[2]; sub(/^TZ_FC_/, "", k); FC[k] = x[3] + 0 }
   }
   # the TZ_K_* classes live in the decoder, src-tl/x86dec.tl, beside
   # tl0c/ (kd= overrides; a tree from before the move has them in md)
@@ -65,12 +79,12 @@ BEGIN {
 }
 { n = split($0, f, "\t"); if (n < 3) next; a = f[1]; gsub(/[ :]/, "", a); a = hex(a)
   if (dyn && !(a in IP)) next
-  k = cls(f[3]); fn = fn_of(a)
-  if (!dyn) { SI[fn]++; SM[fn] += COST[k]; SK[fn, k]++; GI++; GK[k]++; GM += COST[k]; next }
+  k = cls(f[3]); fn = fn_of(a); ic = fcost(f[3]); ic = (ic < 0) ? COST[k] : ic / 100
+  if (!dyn) { SI[fn]++; SM[fn] += ic; SK[fn, k]++; GI++; GK[k]++; GM += ic; next }
   DONE[a] = 1; ins = E[a, "instructions"]; cyc = E[a, "cycles"]
-  FI[fn] += ins; FC[fn] += cyc; FM[fn] += ins * COST[k]; FB[fn] += E[a, "branch-misses"]; FL[fn] += E[a, "L1-dcache-load-misses"]
-  CI[k] += ins; CC[k] += cyc; CM[k] += ins * COST[k]; CB[k] += E[a, "branch-misses"]; CL[k] += E[a, "L1-dcache-load-misses"]
-  TI += ins; TC += cyc; TM += ins * COST[k] }
+  FI[fn] += ins; FC[fn] += cyc; FM[fn] += ins * ic; FB[fn] += E[a, "branch-misses"]; FL[fn] += E[a, "L1-dcache-load-misses"]
+  CI[k] += ins; CC[k] += cyc; CM[k] += ins * ic; CB[k] += E[a, "branch-misses"]; CL[k] += E[a, "L1-dcache-load-misses"]
+  TI += ins; TC += cyc; TM += ins * ic }
 END {
   if (!dyn) {
     # class-mix: every function's static instructions, model CPI and its
