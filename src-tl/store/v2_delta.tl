@@ -405,14 +405,15 @@ fn v2l_view_set(n: u64, fin: u64) -> u64 {
     v2l_fin = fin;
     if ext == 1 {
         let a = v2l_n;
+        let a0 = a;
         while a < n && a < V2L_LCAP fuel V2L_LCAP {
             v2l_set_id(a, v2l_cr(V2L_IDS + 8 * a));
             v2l_n = a + 1;
-            v2lu_add(a);
             a = a + 1;
         }
+        v2lu_add_many(a0, v2l_n);
         v2l_vadds = wadd(v2l_vadds, 1);
-        return 0;
+        return v2lu_check();
     }
     // a merge folded the view's oldest layers into the pages: the union
     // without them (v2lu_shift), then the appended ones merged in
@@ -433,9 +434,9 @@ fn v2l_view_set(n: u64, fin: u64) -> u64 {
         while a2 < n && a2 < V2L_LCAP fuel V2L_LCAP {
             v2l_set_id(a2, v2l_cr(V2L_IDS + 8 * a2));
             v2l_n = a2 + 1;
-            v2lu_add(a2);
             a2 = a2 + 1;
         }
+        v2lu_add_many(keep, v2l_n);
         v2l_vshifts = wadd(v2l_vshifts, 1);
         return v2lu_check();
     }
@@ -451,7 +452,7 @@ fn v2l_view_set(n: u64, fin: u64) -> u64 {
 var v2l_vadds: u64;               // views a reader took by merging only the appended layers
 var v2l_vshifts: u64;             // and by dropping the oldest ones first (v2lu_shift)
 var v2lu_noshift: u64;            // 1: a view that dropped layers rebuilds the union (as before v2lu_shift)
-var v2lu_vcheck: u64;             // 1: each shifted union checked against a rebuild (tests; v2lu_check)
+var v2lu_vcheck: u64;             // 1: each shifted union checked against a rebuild (tests; v2lu_check); 2 also its canary (v2lu_shift)
 
 // A reader's view of the layers kept across its reload of the pages
 // (store/v2.tl v2_rd_load: v2_reset drops it), so the view that follows
@@ -1702,6 +1703,12 @@ var v2lu_a: u64;                  // V2LU_B: account references
 var v2lu_a2: u64;                 // V2LU_B: the next one being merged
 var v2lu_s: u64;                  // V2LU_B: slot references
 var v2lu_s2: u64;
+var v2lu_da: u64;                 // V2LU_B each: a delta union of several layers (arrays 4 to 7, v2lu_add_many)
+var v2lu_da2: u64;
+var v2lu_ds: u64;
+var v2lu_ds2: u64;
+var v2lu_dready: u64;
+@range(5) var v2lu_o: u64;        // v2lu_add's arrays: 0 the union's, 4 the delta's
 @range(8388609) var v2lu_na: u64;
 @range(8388609) var v2lu_ns: u64;
 var v2lu_ready: u64;
@@ -1731,10 +1738,26 @@ fn v2lu_fresh() -> u64 {
     return 0;
 }
 
-// Reference i of array b (0 v2lu_a, 1 v2lu_a2, 2 v2lu_s, 3 v2lu_s2).
+@once fn v2lu_dinit() -> u64 {
+    if v2lu_dready == 1 {
+        return 0;
+    }
+    v2lu_da = mpt_block(V2LU_B, 1);
+    v2lu_da2 = mpt_block(V2LU_B, 1);
+    v2lu_ds = mpt_block(V2LU_B, 1);
+    v2lu_ds2 = mpt_block(V2LU_B, 1);
+    v2lu_dready = 1;
+    return 0;
+}
+
+// Reference i of array b (0 v2lu_a, 1 v2lu_a2, 2 v2lu_s, 3 v2lu_s2; 4 to
+// 7 the delta's, v2lu_da, v2lu_da2, v2lu_ds, v2lu_ds2).
 fn v2lu_rd(b: u64, i: u64) -> u64 {
     if i >= V2LU_CAP {
         exit(V2L_HALT);
+    }
+    if b >= 4 {
+        return pf_r64(v2lu_base(b), V2LU_B, 8 * i);
     }
     if b == 0 {
         if v2lu_a == 0 {
@@ -1763,6 +1786,9 @@ fn v2lu_rd(b: u64, i: u64) -> u64 {
 fn v2lu_wr(b: u64, i: u64, v: u64) -> u64 {
     if i >= V2LU_CAP {
         exit(V2L_HALT);
+    }
+    if b >= 4 {
+        return pf_w64(v2lu_base(b), V2LU_B, 8 * i, v);
     }
     if b == 0 {
         if v2lu_a == 0 {
@@ -1807,10 +1833,22 @@ fn v2lu_wr(b: u64, i: u64, v: u64) -> u64 {
     if b == 2 && v2lu_s != 0 {
         return mpt_sl(v2lu_s, V2LU_B, 0, V2LU_B);
     }
-    if b != 3 || v2lu_s2 == 0 {
+    if b == 3 && v2lu_s2 != 0 {
+        return mpt_sl(v2lu_s2, V2LU_B, 0, V2LU_B);
+    }
+    if b == 4 && v2lu_da != 0 {
+        return mpt_sl(v2lu_da, V2LU_B, 0, V2LU_B);
+    }
+    if b == 5 && v2lu_da2 != 0 {
+        return mpt_sl(v2lu_da2, V2LU_B, 0, V2LU_B);
+    }
+    if b == 6 && v2lu_ds != 0 {
+        return mpt_sl(v2lu_ds, V2LU_B, 0, V2LU_B);
+    }
+    if b != 7 || v2lu_ds2 == 0 {
         exit(V2L_HALT);
     }
-    return mpt_sl(v2lu_s2, V2LU_B, 0, V2LU_B);
+    return mpt_sl(v2lu_ds2, V2LU_B, 0, V2LU_B);
 }
 
 // References [si, si + n) of array sb copied to [di, di + n) of array db.
@@ -1911,8 +1949,9 @@ fn v2lu_add(l: u64) -> u64 {
     }
     let z = bufaddr(v2l_ai_addr);
     // accounts: the layer's entry replaces the union's; a wipe sticks
-    let sb = v2lu_ac;
-    let db = 1 - sb;
+    let ac = v2lu_ac & 1;
+    let sb = v2lu_o + ac;
+    let db = v2lu_o + (1 - ac);
     let n = v2lu_na;
     let i = 0;
     let k = 0;
@@ -1941,12 +1980,13 @@ fn v2lu_add(l: u64) -> u64 {
     if k > V2LU_CAP {
         return v2l_halt(V2L_HALT + 1);
     }
-    v2lu_ac = db;
+    v2lu_ac = 1 - ac;
     v2lu_na = k;
     // slots: an owner the layer wipes loses its older slots (a wipe sorts
     // before the owner's slots, so the layer's own slots of it stay)
-    let ssb = 2 + v2lu_sc;
-    let sdb = 3 - v2lu_sc;
+    let sc = v2lu_sc & 1;
+    let ssb = v2lu_o + 2 + sc;
+    let sdb = v2lu_o + (3 - sc);
     n = v2lu_ns;
     i = 0;
     k = 0;
@@ -1999,7 +2039,157 @@ fn v2lu_add(l: u64) -> u64 {
     if k > V2LU_CAP {
         return v2l_halt(V2L_HALT + 1);
     }
-    v2lu_sc = 1 - v2lu_sc;
+    v2lu_sc = 1 - sc;
+    v2lu_ns = k;
+    v2lu_adds = wadd(v2lu_adds, 1);
+    return 0;
+}
+
+// Layers [a, b) merged into the union at once: merged into an empty delta
+// first (arrays 4 to 7, each add copying only the delta), then the delta
+// into the union in one pass (v2lu_merge_d), so k appended layers cost one
+// copy of the union instead of k (a view after an adoption appends every
+// layer finalized since the last one). The same union as one v2lu_add per
+// layer, in order (v2lu_check): the delta's references are the newest of
+// its keys, its wipe bits those of its layers, and a wipe in it hides
+// every older slot of the owner, the union's included. One layer, or the
+// layers' canary on, adds as before.
+fn v2lu_add_many(a: u64, b: u64) -> u64 {
+    if b <= a {
+        return 0;
+    }
+    if wsub(b, a) == 1 || v2l_canary != 0 {
+        let l = a;
+        while l < b && l < V2L_LCAP fuel V2L_LCAP {
+            v2lu_add(l);
+            l = l + 1;
+        }
+        return 0;
+    }
+    v2lu_init();
+    v2lu_dinit();
+    let uac = v2lu_ac;
+    let usc = v2lu_sc;
+    let una = v2lu_na;
+    let uns = v2lu_ns;
+    v2lu_o = 4;
+    v2lu_ac = 0;
+    v2lu_sc = 0;
+    v2lu_na = 0;
+    v2lu_ns = 0;
+    let l2 = a;
+    while l2 < b && l2 < V2L_LCAP fuel V2L_LCAP {
+        v2lu_add(l2);
+        l2 = l2 + 1;
+    }
+    let dac = v2lu_ac;
+    let dsc = v2lu_sc;
+    let dna = v2lu_na;
+    let dns = v2lu_ns;
+    v2lu_o = 0;
+    v2lu_ac = uac;
+    v2lu_sc = usc;
+    v2lu_na = una;
+    v2lu_ns = uns;
+    v2lu_manys = wadd(v2lu_manys, 1);
+    return v2lu_merge_d(4 + dac, 6 + dsc, dna, dns);
+}
+var v2lu_manys: u64;
+
+// The delta (accounts in array da, dna of them; slots in ds, dns) merged
+// into the union, newer than every layer in it.
+fn v2lu_merge_d(da: u64, ds: u64, dna: u64, dns: u64) -> u64 {
+    if dna > V2LU_CAP || dns > V2LU_CAP || v2lu_na > V2LU_CAP - dna || v2lu_ns > V2LU_CAP - dns {
+        return v2l_halt(V2L_HALT + 1);
+    }
+    let z = bufaddr(v2l_ai_addr);
+    let ac = v2lu_ac & 1;
+    let sb = ac;
+    let db = 1 - ac;
+    let n = v2lu_na;
+    let i = 0;
+    let k = 0;
+    let j = 0;
+    while j < dna && j < V2LU_CAP fuel V2LU_CAP {
+        let r = v2lu_rd(da, j);
+        let key = mpt_sl(v2lu_ae(r), V2L_AE, 0, 32);
+        let p = v2lu_gallop(0, sb, i, n, key, z);
+        v2lu_cp(sb, i, db, k, wsub(p, i));
+        k = wadd(k, wsub(p, i));
+        i = p;
+        let w = 0;
+        if i < n && pf_cmp(v2lu_ae(v2lu_rd(sb, i)), key) == 1 {
+            w = v2lu_rd(sb, i) & V2LU_W;
+            i = wadd(i, 1);
+        }
+        v2lu_wr(db, k, r | w);
+        k = wadd(k, 1);
+        j = j + 1;
+    }
+    v2lu_cp(sb, i, db, k, wsub(n, i));
+    k = wadd(k, wsub(n, i));
+    if k > V2LU_CAP {
+        return v2l_halt(V2L_HALT + 1);
+    }
+    v2lu_ac = db;
+    v2lu_na = k;
+    // slots: an owner the delta wiped loses the union's slots (all older)
+    let sc = v2lu_sc & 1;
+    let ssb = 2 + sc;
+    let sdb = 3 - sc;
+    n = v2lu_ns;
+    i = 0;
+    k = 0;
+    let ja = 0;
+    let js = 0;
+    let it = 0;
+    while it < V2LU_EV fuel V2LU_EV {
+        it = it + 1;
+        let t = 0;
+        while ja < dna && (v2lu_rd(da, ja) & V2LU_W) == 0 && t < V2LU_CAP fuel V2LU_CAP {
+            ja = wadd(ja, 1);
+            t = t + 1;
+        }
+        let wipe = 0;
+        if ja < dna {
+            if js >= dns {
+                wipe = 1;
+            } else if pf_cmp(mpt_sl(v2lu_ae(v2lu_rd(da, ja)), V2L_AE, 0, 32), mpt_sl(v2lu_se(v2lu_rd(ds, js)), V2_SSE, 0, 32)) != 2 {
+                wipe = 1;
+            }
+        }
+        if wipe == 1 {
+            let ow = mpt_sl(v2lu_ae(v2lu_rd(da, ja)), V2L_AE, 0, 32);
+            let p0 = v2lu_gallop(2, ssb, i, n, ow, z);
+            v2lu_cp(ssb, i, sdb, k, wsub(p0, i));
+            k = wadd(k, wsub(p0, i));
+            i = v2lu_gallop(3, ssb, p0, n, ow, z);
+            ja = wadd(ja, 1);
+        } else if js < dns {
+            let rs = v2lu_rd(ds, js);
+            let se = v2lu_se(rs);
+            let o = mpt_sl(se, V2_SSE, 0, 32);
+            let h = mpt_sl(se, V2_SSE, 32, 32);
+            let p1 = v2lu_gallop(1, ssb, i, n, o, h);
+            v2lu_cp(ssb, i, sdb, k, wsub(p1, i));
+            k = wadd(k, wsub(p1, i));
+            i = p1;
+            if i < n && v2l_scmp(v2lu_se(v2lu_rd(ssb, i)), o, h) == 1 {
+                i = wadd(i, 1);
+            }
+            v2lu_wr(sdb, k, rs);
+            k = wadd(k, 1);
+            js = wadd(js, 1);
+        } else {
+            break;
+        }
+    }
+    v2lu_cp(ssb, i, sdb, k, wsub(n, i));
+    k = wadd(k, wsub(n, i));
+    if k > V2LU_CAP {
+        return v2l_halt(V2L_HALT + 1);
+    }
+    v2lu_sc = 1 - sc;
     v2lu_ns = k;
     v2lu_adds = wadd(v2lu_adds, 1);
     return 0;
@@ -2018,8 +2208,9 @@ fn v2lu_add(l: u64) -> u64 {
 // of every live layer.
 fn v2lu_shift(m: u64) -> u64 {
     v2lu_init();
-    let sb = v2lu_ac;
-    let db = 1 - sb;
+    let ac = v2lu_ac & 1;
+    let sb = ac;
+    let db = 1 - ac;
     let k = 0;
     let i = 0;
     while i < v2lu_na && i < V2LU_CAP fuel V2LU_CAP {
@@ -2033,6 +2224,10 @@ fn v2lu_shift(m: u64) -> u64 {
             }
             v2lu_wr(db, k, nr);
             k = wadd(k, 1);
+        } else if v2lu_vcheck == 2 {
+            // canary (tests): a folded layer's reference kept
+            v2lu_wr(db, k, r & 0xFFFFFFFF);
+            k = wadd(k, 1);
         }
         i = i + 1;
     }
@@ -2041,8 +2236,9 @@ fn v2lu_shift(m: u64) -> u64 {
     }
     v2lu_ac = db;
     v2lu_na = k;
-    let ssb = 2 + v2lu_sc;
-    let sdb = 3 - v2lu_sc;
+    let sc = v2lu_sc & 1;
+    let ssb = 2 + sc;
+    let sdb = 3 - sc;
     k = 0;
     i = 0;
     while i < v2lu_ns && i < V2LU_CAP fuel V2LU_CAP {
@@ -2057,7 +2253,7 @@ fn v2lu_shift(m: u64) -> u64 {
     if k > V2LU_CAP {
         return v2l_halt(V2L_HALT + 1);
     }
-    v2lu_sc = 1 - v2lu_sc;
+    v2lu_sc = 1 - sc;
     v2lu_ns = k;
     v2lu_shifts = wadd(v2lu_shifts, 1);
     return 0;
@@ -2103,7 +2299,7 @@ fn v2lu_digest() -> u64 {
 // Tests (v2lu_vcheck): the union a shift made against a rebuild from the
 // live layers; exit V2L_HALT + 4 when they differ. 0.
 fn v2lu_check() -> u64 {
-    if v2lu_vcheck != 1 {
+    if v2lu_vcheck == 0 {
         return 0;
     }
     let d = v2lu_digest();

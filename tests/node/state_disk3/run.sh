@@ -484,6 +484,8 @@ xrest_runs() {
 # takes the bank then (deferred advances counted, dfr; an advance an
 # eviction forces before the bank is counted in dto and loads the index
 # itself); alike, most generations still from a bank.
+# The union shift's canary (TL_V2LU_CHECK=2: a folded layer's reference
+# kept) is caught by the check against a rebuild (exit 93).
 # TL_V3_RT_POP=2 populates the account and slot slabs to their budgets at
 # the open: alike, and the L line's pop_mib= past TL_V3_RT_POP=1's.
 ltv() { grep '^state_disk3 L: ' "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
@@ -491,7 +493,7 @@ sxv() { grep '^v2sx ' "$1" | tail -1 | tr ' ' '
 ' | sed -n "s/^$2=//p"; }
 sx_runs() {
 "$W/sf" "$STEPS" 1 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
-for c in 0 1 2 off idle idle-own own own3 late; do
+for c in 0 1 2 off idle idle-own own own3 late ucan; do
   cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
   e="TL_V2SX_CAN=$c"
   case $c in
@@ -502,6 +504,7 @@ for c in 0 1 2 off idle idle-own own own3 late; do
   own) e="TL_D3R_SXOWN=1" ;;
   own3) e="TL_D3R_SXOWN=1 TL_V2SX_CAN=3" ;;
   late) e="TL_V2SX_CAN=4" ;;
+  ucan) e="TL_V2LU_CHECK=2" ;;
   esac
   rx=0
   # shellcheck disable=SC2086
@@ -515,16 +518,18 @@ for c in 0 1 2 off idle idle-own own own3 late; do
     lc=$(ltv "$W/x.out" commits); lf=$(ltv "$W/x.out" minflt)
     if [ "${lc:-0}" -ge 1 ] 2> /dev/null && [ "${lf:-0}" -ge 1 ] 2> /dev/null && ltv "$W/x.out" majflt | grep -q '^[0-9][0-9]*$'; then ok "L line: commits=$lc minflt=$lf"; else bad "L line: $(grep '^state_disk3 L: ' "$W/x.out" | tail -1 || :)"; fi
     # the validator's view after an adoption drops the folded layers from
-    # its union (store/v2_delta.tl v2lu_shift), each shift checked against
-    # a rebuild (TL_V2LU_CHECK=1: exit 93 on a difference)
+    # its union (store/v2_delta.tl v2lu_shift) and merges the appended ones
+    # in one pass (v2lu_add_many), each such view checked against a
+    # rebuild (TL_V2LU_CHECK=1: exit 93 on a difference)
     us=$(ltv "$W/x.out" ush); uc=$(ltv "$W/x.out" uchk)
-    if [ "${us:-0}" -ge 10 ] 2> /dev/null && [ "$uc" = "$us" ]; then ok "union shifts: $us, each one a rebuild's"; else bad "union shifts: ush=$us uchk=$uc"; fi ;;
+    if [ "${us:-0}" -ge 10 ] 2> /dev/null && [ "${uc:-0}" -ge "$us" ] 2> /dev/null; then ok "union shifts: $us, views checked against a rebuild: $uc"; else bad "union shifts: ush=$us uchk=$uc"; fi ;;
   1) if [ "$rx" = 0 ] && [ "$same" = 1 ] && [ "$(sxv "$W/x.out" bad)" -ge 1 ] 2> /dev/null && [ "$(sxv "$W/x.out" inst)" = 0 ]; then ok "$t (refused)"; else bad "$t (alike $same)"; fi ;;
   2) if [ "$rx" != 0 ] || [ "$same" = 0 ]; then ok "shared index canary 2 caught: exit $rx alike $same"; else bad "shared index canary 2 not caught: $t"; fi ;;
   off) if [ "$rx" = 0 ] && [ "$same" = 1 ] && ! grep -q '^v2sx ' "$W/x.out"; then ok "$t (alike, no bank)"; else bad "$t (alike $same)"; fi ;;
   idle) if [ "$rx" = 0 ] && [ "$same" = 1 ]; then ok "$t (alike)"; else bad "$t (alike $same)"; fi ;;
   idle-own|own) if [ "$rx" = 0 ] && [ "$same" = 1 ] && [ "$(sxv "$W/x.out" inst)" -ge 10 ] 2> /dev/null && [ "$(sxv "$W/x.out" pub)" -ge 20 ] 2> /dev/null && [ "$(( $(sxv "$W/x.out" skip) * 10 ))" -le "$(sxv "$W/x.out" pub)" ] 2> /dev/null && [ "$(sxv "$W/x.out" bad)" = 0 ]; then ok "$t (alike)"; else bad "$t (alike $same)"; fi ;;
   own3) if [ "$rx" != 0 ] || [ "$same" = 0 ]; then ok "shared index canary 3 caught: exit $rx alike $same"; else bad "shared index canary 3 not caught: $t"; fi ;;
+  ucan) if [ "$rx" = 93 ]; then ok "union shift canary (a folded layer's reference kept) caught: exit 93"; else bad "union shift canary not caught: exit $rx alike $same"; fi ;;
   late) if [ "$rx" = 0 ] && [ "$same" = 1 ] && [ "$(sxv "$W/x.out" inst)" -ge 10 ] 2> /dev/null && [ "$(sxv "$W/x.out" dfr)" -ge 5 ] 2> /dev/null && [ "$(sxv "$W/x.out" bad)" = 0 ]; then ok "$t (late bank: alike)"; else bad "$t (late bank: alike $same)"; fi ;;
   esac
 done
