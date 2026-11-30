@@ -195,6 +195,73 @@ the arena invalidation below are being built.
   (sections 3 and 4). One switch moves both tiers. Until then a key has one writer only because the
   seam is not linked: with the general tier writing through `bk_state`, a key xe holds would have two.
 
+### 7.1 Phase 2: the plan (2026-11-30)
+
+The approved disk-tier plan. Measured: xe over disk3 costs L 12.07 µs/tx against 7.36 in memory (docs/REAL_STATE.md, "the disk
+tier costs L 4.7 µs/tx"). Phase 2 removes the version chains on L (~1.85 µs/tx: d3_slot, bk_state_sstore) and the ring and
+seen fill's reads (~1.61). It is fitted to xe's pipeline: L executes block N+1 while later stages finish N. A finalize stage
+off L takes each block's sealed write set. Roots, then the seal, go through pipe.tl's deferred-root path. Parallel
+execution merges its shards' writes into one write set per block before the seam sees them.
+
+**Contract.**
+
+1. **Reads on L come from xe's arenas only.** The block's own writes are there, and so is every key xe holds. A key the
+   arenas lack is handed over through xc_fill / d3_fill_ahead (section 2): its committed value becomes an arena cell and the
+   record-table entry is marked xe-owned. L calls no d3_slot, v3t_sfill or bk_state_*. A key not prefetched is read
+   through the forked reader (d3_fv_post / d3_fv_take), never from the store on L; a miss on L is counted (d3_xe_stat).
+   Under TL_XE_PF_STRICT=1 (tests) it halts.
+2. **Writes on L go to the arenas and the write set**, in program order: the hot segment's entries, then the general
+   tier's (coalesced on L), with account groups and DELs where they occur, each carrying the key's old value. Both tiers
+   share one ring and one range per block. The record table makes no version for an xe-owned key, and its journal
+   (v3t_jpush) is not written for one. x3's invalidation reads the block's write-set range instead (xn_jn / xn_jent
+   over xw_*).
+   **xw_coalesce** (IFACE) runs on the finalize stage over the closed range, before r3 and the stager read it:
+   - it keeps the last entry per kid, carrying the first entry's old value;
+   - it drops every Slot entry of an account that a later DEL in the block removes;
+   - its output is in section 3's order: account groups and DELs first, then one Slot entry per key.
+
+   Section 3's order therefore holds for what r3 and the stager read, not for what L writes. The one exception is the
+   expiring-nonce slices that stream to r3 before finalize (xr3_part): they cover only keys the general tier cannot
+   write, and xw_coalesce counts any violation.
+3. **Finalize (off L, one version per block).** It takes block N's sealed range (xw_begin..xw_end), streams it once to
+   r3 (xc_block: d3_r3_range for the entries already final, the rest at close) and registers it with disk3
+   (d3_block_ws). When consensus finalizes N, d3_commit hands the range to the stager, which stages it from the ring and
+   the key table (section 4: nothing hashed or staged twice). Finalize then acknowledges.
+4. **Retention.** The arenas keep block N's entries, and the stager and r3 may read N's range, until finalize
+   acknowledges r3's close and the stager's done for N. Only then are N's ring range and freed kids released
+   (xs_set_committed, xw_release, xk_reclaim). Keys whose last write is at or below the watermark may then go back to
+   disk3 (d3_release; section 2). The tip retained is pipeline depth × block writes: at 400k tx/s, 3 blocks of
+   ~160k tx × ~5.75 entries × 72 B ≈ 0.2 GB of write-set ring (est.). IFACE measures it against ALLOC's 25.77 GB budget.
+5. **Forked readers** (the split mempool process under TL_XE_SRC=0, verifier and build children) keep reading the
+   table at a pinned epoch. An xe-owned entry is a miss for them, answered by the store at that epoch (section 2's rule,
+   canaries 12 and 13). Fork switches undo through xc_undo (section 5).
+6. **Build and knob.** node/sources.sh links node/state_disk3_xe.tl (D3_XE=1) into STATE_FILES=xe XE_COLD=disk3, in
+   place of state_disk3_xestub.tl. At run time TL_XE_D3P2=1 turns phase 2 on; TL_XE_D3P2=0, the default until its
+   box A/B wins, keeps phase 1 (bk_state on L). One switch moves both tiers: no key ever has two writers.
+
+**Ownership.**
+
+| piece | owner | files |
+|---|---|---|
+| the contract above, the build switch and knob, finalize streaming (d3_block_ws, d3_commit, xc_block from finalize), retention and release, the tests below | W8 | node/sources.sh, node/state_disk3_xe.tl, xe/xe_nst_d3.tl |
+| xn_wr's switch to xw_put, the write set's sizing and retention measurement | IFACE | xe/xe_st.tl, xe/xe_nst_d3.tl's xn_wr |
+| the general tier's write front over the arena and write set, and the d3_xe_on() branches in bk_state_* | W13 | a new xe/xe_gw_d3.tl, node/state_disk3.tl |
+| the ring and seen fill: the nonce tables' dump into xe's ring and seen arenas off L (xn_ring_dump_req / xn_ring_dump_get in xe_nst_d3.tl, 0 elsewhere) | W14 | node/state_disk3_hot.tl's d3hf_*, a new xe file, those two accessors |
+| the commit split: L's d3_commit keeps its bookkeeping, v3t_xe_commit and the destroys' wipes; d3x_build_xe and d3x_publish move into the finalize stage, which publishes to the stager and acknowledges durability (D3X_DBLK >= N); r3's roots ring (d3e_xa) shared, mapped before the forks | W12 with ADMIT | node/state_disk3_xe.tl's d3_commit, node/state_disk3_stx.tl |
+| the stager taking the range (section 4) | W1b | node/state_disk3_stx.tl |
+| the finalize stage it hooks into | ADMIT / ALLOC (xe) | |
+
+**Checks, before the knob is on by default.**
+
+- tests/node/state_disk3/xe.sh and the xe_d3 group's pipe_devnet run under TL_XE_D3P2=1 must match STATE_FILES=disk3 and
+  STATE_FILES=full on every state root, receipts root and transaction result. This includes TL_D3H_CHECK=1, a restart
+  (step 4) and the canaries: a stale xe-owned value taken by a forked reader, a write that skipped the write set, and a
+  release below the watermark. Each must be caught.
+- TL_XE_PF_STRICT=1 runs show no store read on L.
+- Box A/B, N=3 interleaved at 10 and 75 GiB, 150k offered, against TL_XE_D3P2=0 and against xe in memory at the same commit,
+  with L's µs/tx per stage. Every chain is replayed (the disk3 replayer, and the full validator once the importers' block 0
+  agrees).
+
 ## 8. Parallel execution over disk3
 
 Two kinds of parallel execution have to run over disk3, and they need different things from it.
