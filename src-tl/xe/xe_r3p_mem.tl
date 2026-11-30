@@ -47,13 +47,27 @@
 // a storage trie at its first storage question: open addressing over
 // XPM_IXCAP cells of BSS (untouched cells cost nothing), a cell holding the
 // entry number + 1 and 24 more bits of the hashed key; an entry (xpm_dk,
-// xpm_dn: the hashed key and the storage trie's root node) is copied from
-// the account record when the index is built, so a question reads no
-// account record (store/state_r3.tl builds the index in the node right
-// before it forks the workers, xpm_ix_build, and forks them without the
-// account slab). The index is of the base: an owner it lacks had no storage
-// at the base, so every prefix r3 asks about there is EMPTY. Cost: two
-// passes over the account slab (xpm_stat 6, 7).
+// xpm_dn, xpm_dr: the hashed key, the storage trie's root node and the
+// account record's number) is copied from the account record when the
+// index is built, so a worker's question reads no account record
+// (store/state_r3.tl builds the index in the node right before it forks the
+// workers, xpm_ix_build, and forks them without the account slab). The
+// index is of the base: an owner it lacks had no storage at the base, so
+// every prefix r3 asks about there is EMPTY. Cost: two passes over the
+// account slab (xpm_stat 6, 7).
+//
+// The inline engine reads the live tries, whose root nodes move: mpt_mem
+// inserts and deletes in place, but a split or collapse at a trie's top
+// gives it another root node (the old one then lies inside the trie, or
+// elsewhere), and a rebuild (state.tl st_compact, mm_reset) reuses the whole
+// pool. state_root moves them in a test that roots through mpt_mem;
+// store/state_r3.tl's catch-up (sr3_catchup) and rebuild move them in the
+// node. So inline, a storage trie's root is read from its account record at
+// each question (xpm_live: ST_A_SNODE now), never the index's copy from
+// the build, which a walk from the old node would follow into the wrong
+// subtrie (xe_r3p's inline seeds 2..5 did, from block 4). Records keep their
+// numbers (state.tl appends them; a load, which renumbers, halts an inline
+// engine: state_r3.tl sr3_rebase).
 
 const XPM_IXCAP = 268435456;      // index cells (2 GiB of BSS, touched as used)
 const XPM_IXLOW = 1099511627775;  // a cell's low 40 bits: entry number + 1
@@ -64,6 +78,7 @@ const XPM_REC = 140;              // r3p_leaves' recursion: a level per nibble a
 var xpm_ix: [u64; 268435456];
 var xpm_dk: [u64; 67108864];      // entry e's hashed key: words 4e..4e+3 (BSS, touched as used)
 var xpm_dn: [u64; 16777216];      // entry e's storage trie root node at the base
+var xpm_dr: [u64; 16777216];      // entry e's account record number (the inline engine's live root: xpm_live)
 var xpm_ixm: u64;                 // the built index's cells - 1
 var xpm_ixon: u64;                // 1: built (in this process; see xpm_ix_ok)
 var xpm_ixw: u64;                 // 1: built in a forked worker
@@ -178,6 +193,7 @@ fn xpm_ix_build() -> u64 {
             xpm_dk[4 * e + 2] = load64(a + ST_A_HKEY + 16);
             xpm_dk[4 * e + 3] = load64(a + ST_A_HKEY + 24);
             xpm_dn[e] = load64(a + ST_A_SNODE);
+            xpm_dr[e] = i;
             let h = k0 & m;
             let cell = wadd(e, 1) | ((k0 >> 40) << 40);
             let it = 0;
@@ -239,6 +255,22 @@ fn xpm_ix_build() -> u64 {
     return 0;
 }
 
+// The inline engine's storage trie root of account record i, whose hashed
+// key is owner: its root node now (0: none, or the account is gone).
+@span(owner, 32) fn xpm_live(i: u64, owner: u64) -> u64 {
+    if i >= st_an {
+        return xpm_bad();
+    }
+    let a = st_arec(i);
+    if load64(a + ST_A_HKEY) != load64(owner) || load64(a + ST_A_HKEY + 8) != load64(owner + 8) || load64(a + ST_A_HKEY + 16) != load64(owner + 16) || load64(a + ST_A_HKEY + 24) != load64(owner + 24) {
+        return xpm_bad();
+    }
+    if load64(a + ST_A_EXISTS) != 1 {
+        return 0;
+    }
+    return load64(a + ST_A_SNODE);
+}
+
 // The root node of the trie asked about (0: empty).
 // Budget: the static bound today; target 60 (est.): the last owner again,
 // else xpm_owner.
@@ -253,6 +285,9 @@ fn xpm_ix_build() -> u64 {
     let n = 0;
     if e != 0 && e <= XPM_DCAP {
         n = xpm_dn[e - 1];
+        if r3_inline == 1 {
+            n = xpm_live(xpm_dr[e - 1], owner);
+        }
     }
     xpm_rok = 1;
     xpm_rst = st;

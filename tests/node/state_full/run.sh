@@ -93,6 +93,19 @@ for v in presto_genesis moderato_genesis; do
     case $cfg in TL_FULL_R3=1*) grep -q 'r3_posted=[1-9]' "$OUT/dlog" || { echo "$v defer $cfg: no root posted"; fail=1; } ;; esac
   done
 done
+# The inline engine across the tries' catch-ups (sr3_mm_cur: a split or
+# collapse at a storage trie's top gives it another root node, which
+# xe/xe_r3p_mem.tl reads from the account record at each question): seeds
+# 4, 5 and 6 failed (mismatches and exit 76, or the provider's halt) while
+# it walked from the root nodes its index copied at its build.
+for seed in 4 5 6; do
+  rc=0
+  TL_FULL_R3=1 TL_FULL_R3_W=0 "$OUT/sf" 500 $seed 0 50 1 < "$OUT/presto_genesis.txt" > "$OUT/dlog" 2>&1 || rc=$?
+  grep '^state_full defer' "$OUT/dlog" | sed "s|^|presto_genesis inline seed $seed: |"
+  if [ $rc = 0 ] && grep -q 'mismatches=0 ' "$OUT/dlog" && grep -q ' tries=[1-9]' "$OUT/dlog"; then :; else
+    echo "presto_genesis inline seed $seed: exit $rc, $(grep -v '^state_full' "$OUT/dlog" | head -n 3 | tr '\n' ' ')"; fail=1
+  fi
+done
 # the deferred root's canaries: mutants of store/state_r3.tl
 SR3="$T/state_r3.tl"
 mutant() {

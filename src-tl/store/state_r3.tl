@@ -1009,7 +1009,11 @@ fn sr3_img_ready() -> u64 {
     return st_img_ready();
 }
 
-// sr3_mm_cur right after a root (no dirty record): the catch-up.
+// sr3_mm_cur right after a root (no dirty record): the catch-up. An inline
+// engine (TL_FULL_R3_W=0) goes on over the caught-up or rebuilt tries
+// without a restart: r3 holds every write the tries took, and its provider
+// reads each storage trie's root node from the account record at each
+// question (xe/xe_r3p_mem.tl xpm_live), since the catch-up moves them.
 fn sr3_mm_root() -> u64 {
     sr3_n_cur = wadd(sr3_n_cur, 1);
     st_cp32(bufaddr(sr3_rt), bufaddr(st_rootb));
