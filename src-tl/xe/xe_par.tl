@@ -348,16 +348,10 @@ var xy_k_node: u64;               // 1 (a node's pool, xe_shard.tl): the leader 
 
 // ---- mixing ----
 
-@total fn xy_mix(z0: u64) -> u64 {
-    let z = wmul(z0 ^ (z0 >> 30), 0xbf58476d1ce4e5b9);
-    z = wmul(z ^ (z >> 27), 0x94d049bb133111eb);
-    return z ^ (z >> 31);
-}
-
 // A transaction's result cell c in the block's digest (a sum, so shards
 // add theirs).
 @total fn xy_rmix(j: u64, c: u64) -> u64 {
-    return xy_mix(wadd(xy_mix(wadd(j, 0x9e3779b97f4a7c15)), c));
+    return xo_mix(wadd(xo_mix(wadd(j, 0x9e3779b97f4a7c15)), c));
 }
 
 // ---- ownership ----

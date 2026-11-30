@@ -211,7 +211,7 @@ fn xpt_perm() -> u64 {
 }
 
 @total fn xpt_mix(h: u64, v: u64) -> u64 {
-    return xy_mix(wadd(wmul(h, 0x9e3779b97f4a7c15), v));
+    return xo_mix(wadd(wmul(h, 0x9e3779b97f4a7c15), v));
 }
 
 // ---- output ----

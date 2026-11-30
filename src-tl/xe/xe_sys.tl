@@ -41,6 +41,14 @@ const XO_MAXB = 1099511627776; // the largest mapping xo_map takes (1 TiB)
 var xo_got: XoGot;
 var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 0 when it fell back to touching
 
+// splitmix64's finalizer, a 64-bit mix of x: xe_aix.tl's hash keys,
+// xe_par.tl's results digest and the tests' generators.
+@total fn xo_mix(x: u64) -> u64 {
+    let z = wmul(x ^ (x >> 30), 0xbf58476d1ce4e5b9);
+    z = wmul(z ^ (z >> 27), 0x94d049bb133111eb);
+    return z ^ (z >> 31);
+}
+
 // n rounded up to a whole number of 2 MiB pages.
 @total @pre(n < XO_MAXB) fn xo_r2m(n: u64) -> u64 {
     return (n + 2097151) / 2097152 * 2097152;
