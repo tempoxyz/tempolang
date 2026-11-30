@@ -83,11 +83,11 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
 
 // ---- checked access: the mappings' spans, the raw syscalls ----
 
-@trusted("vpx_ctl is 0 or the 4096-byte shared control page vpx_init maps with nd_shm (its only assignment; never unmapped); halts on 0") @span(return, 4096) fn vpx_ctlp() -> u64 {
+@span(return, 4096) fn vpx_ctlp() -> u64 {
     if vpx_ctl == 0 { rt_fatal(70); return 0; }
     return vpx_ctl;
 }
-@trusted("vpx_log is 0 or the VPX_LOG-byte shared ring vpx_init maps with nd_shm (its only assignment; never unmapped); halts on 0") @span(return, VPX_LOG) fn vpx_logp() -> u64 {
+@span(return, VPX_LOG) fn vpx_logp() -> u64 {
     if vpx_log == 0 { rt_fatal(70); return 0; }
     return vpx_log;
 }
@@ -157,8 +157,8 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
     if i > n { rt_fatal(70); return 0; }
     return base + i;
 }
-@trusted("mmap (tl's builtin) of n private bytes, at start-up only (vpx_init)") fn vpx_mmap(n: u64) -> u64 { return mmap(n); }
-@trusted("arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init)") fn vpx_alloc(n: u64) -> u64 { return arena_alloc(n); }
+fn vpx_mmap(n: u64) -> u64 { return mmap(n); }
+fn vpx_alloc(n: u64) -> u64 { return arena_alloc(n); }
 @halts("halt primitive: stops the process") fn vpx_exit(c: u64) -> ! { return syscall6(60, c, 0, 0, 0, 0, 0); }
 
 // World seam (tl0c/det.tl): the sleep.
@@ -788,7 +788,7 @@ fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
 }
 
 // ---- calls into files not checked yet ----
-@trusted("the state front's state_begin_block with parent root 0 (none), which its @span(parent_root32, 32) cannot state") fn vpl_state_begin_block(number: BlockNum, parent_root32: u64) -> u64 { return state_begin_block(number, parent_root32); }
+fn vpl_state_begin_block(number: BlockNum, parent_root32: u64) -> u64 { return state_begin_block(number, parent_root32); }
 fn vpl_imp_px_pdone(w: u64) -> u64 { return imp_px_pdone(w); }
 fn vpl_imp_px_hot(txs: u64, n: u64) -> u64 { return imp_px_hot(txs, n); }
 

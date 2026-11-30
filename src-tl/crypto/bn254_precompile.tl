@@ -70,7 +70,6 @@ fn bnp_g1(o: u64, j: u64) -> u64 {
 }
 
 // The affine coordinates of slot j, big-endian, at out (left zero for infinity).
-@trusted("call into crypto (bn254.tl's bn_pt_affine and bn_fp_to_be writing the 64 bytes at out)")
 @slots(bnf, j) @span(out, 64)
 fn bnp_affine_be(j: u64, out: u64) -> u64 {
     if bn_pt_is_inf(j) == 1 {

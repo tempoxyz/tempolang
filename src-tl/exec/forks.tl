@@ -33,17 +33,17 @@ fn fk_init() -> u64 {
     return 0;
 }
 
-@trusted("fk_a is 0 or the 32-byte block fk_init made (its only assignment); halts on 0") @span(return, 32) fn fk_ap() -> u64 {
+@span(return, 32) fn fk_ap() -> u64 {
     if fk_a == 0 { rt_fatal(99); return 0; }
     return fk_a;
 }
 
-@trusted("fk_v is 0 or the 32-byte block fk_init made (its only assignment); halts on 0") @span(return, 32) fn fk_vp() -> u64 {
+@span(return, 32) fn fk_vp() -> u64 {
     if fk_v == 0 { rt_fatal(99); return 0; }
     return fk_v;
 }
 
-@trusted("fk_code is 0 or the ZR_MAX-byte block fk_init made (its only assignment); halts on 0") @span(return, ZR_MAX) fn fk_codep() -> u64 {
+@span(return, ZR_MAX) fn fk_codep() -> u64 {
     if fk_code == 0 { rt_fatal(99); return 0; }
     return fk_code;
 }

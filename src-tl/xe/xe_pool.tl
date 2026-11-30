@@ -60,14 +60,14 @@ var xh_spin: u64;                 // TSC ticks to poll before sleeping
 var xh_args: [u64; 8];            // the next round's arguments (the leader's)
 var xh_pids: [u64; 16];           // pid of shard s (the leader's copy)
 
-@trusted("xh_ctl is 0 or the XH_CTLB-byte shared mapping xh_open made (its only assignment); halts on 0") @span(return, XH_CTLB) fn xh_cp() -> u64 {
+@span(return, XH_CTLB) fn xh_cp() -> u64 {
     if xh_ctl == 0 {
         exit(XH_HALT);
     }
     return xh_ctl;
 }
 
-@trusted("xh_ctl is 0 or the XH_CTLB-byte shared mapping xh_open made; off is checked to leave 8 bytes inside it (a halt otherwise); halts on 0") @span(return, 8) fn xh_word(off: Off) -> u64 {
+@span(return, 8) fn xh_word(off: Off) -> u64 {
     if xh_ctl == 0 || off > XH_LASTW {
         exit(XH_HALT);
     }

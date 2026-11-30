@@ -259,7 +259,7 @@ world xe_st_os {
     return xs_ctl;
 }
 
-@trusted("xs_wp0 is 0 or the 4096-byte private page xs_wof made in xs_open (its only assignment); halts on 0") @span(return, 4096) fn xs_wp() -> u64 {
+@span(return, 4096) fn xs_wp() -> u64 {
     if xs_wp0 == 0 {
         exit(XS_HALT);
     }

@@ -333,22 +333,22 @@ fn mp_enable() -> u64 {
     return mp_raw[s];
 }
 
-@trusted("mp_h is 0 or the MP_N * 32-byte arena block mp_init allocated (its only assignment); halts on 0 and on s >= MP_N") @span(return, 32) fn mp_hash_of(s: u64) -> u64 {
+@span(return, 32) fn mp_hash_of(s: u64) -> u64 {
     if mp_h == 0 || s >= MP_N { rt_fatal(99); return 0; }
     return mp_h + s * 32;
 }
 
-@trusted("mp_hh is 0 or the 32-byte arena block mp_init allocated (its only assignment; the arena never frees); halts on 0") @span(return, 32) fn mp_hhp() -> u64 {
+@span(return, 32) fn mp_hhp() -> u64 {
     if mp_hh == 0 { rt_fatal(99); return 0; }
     return mp_hh;
 }
 
-@trusted("mp_lb is 0 or the MP_LB-byte arena block mp_init allocated (its only assignment; the arena never frees); halts on 0") @span(return, MP_LB) fn mp_lbp() -> u64 {
+@span(return, MP_LB) fn mp_lbp() -> u64 {
     if mp_lb == 0 { rt_fatal(99); return 0; }
     return mp_lb;
 }
 
-@trusted("mp_tx is 0 or the MP_MAXTX-byte arena block mp_init allocated (its only assignment; the arena never frees); halts on 0") @span(return, MP_MAXTX) fn mp_txp() -> u64 {
+@span(return, MP_MAXTX) fn mp_txp() -> u64 {
     if mp_tx == 0 { rt_fatal(99); return 0; }
     return mp_tx;
 }
@@ -1188,7 +1188,7 @@ fn sc_enabled() -> u64 {
     return 1;
 }
 
-@trusted("sc_tab is 0 or the SC_N * SC_SZ-byte arena block sc_tab_buf allocated (its only assignment; callers call sc_enabled first), halts on 0; the entry index is masked below SC_N; reads the first 8 bytes of the caller's 32-byte hash h32 (mp_key)") @span(return, SC_SZ) fn sc_slot(h32: u64) -> u64 {
+@span(return, SC_SZ) fn sc_slot(h32: u64) -> u64 {
     if sc_tab == 0 { rt_fatal(99); return 0; }
     return sc_tab + (mp_key(h32) & (SC_N - 1)) * SC_SZ;
 }

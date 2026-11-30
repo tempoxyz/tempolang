@@ -277,7 +277,7 @@ const SX_CERTN = 65536;    // SX_NI * SX_W * SX_CMAX
 const SX_PKSN = 2048;      // SX_NI * SX_NMAX * 32
 
 // The mappings by their sizes (load and test; a use before sx_mem_init halts).
-@trusted("sx_dig is 0 or the SX_DIGN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_DIGN) fn sx_dig_m() -> u64 {
+@span(return, SX_DIGN) fn sx_dig_m() -> u64 {
     if sx_dig == 0 {
         rt_fatal(70);
         return 0;
@@ -285,7 +285,7 @@ const SX_PKSN = 2048;      // SX_NI * SX_NMAX * 32
     return sx_dig;
 }
 
-@trusted("sx_findig is 0 or the SX_IDN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_IDN) fn sx_findig_m() -> u64 {
+@span(return, SX_IDN) fn sx_findig_m() -> u64 {
     if sx_findig == 0 {
         rt_fatal(70);
         return 0;
@@ -293,7 +293,7 @@ const SX_PKSN = 2048;      // SX_NI * SX_NMAX * 32
     return sx_findig;
 }
 
-@trusted("sx_jbuf is 0 or the SX_JBN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_JBN) fn sx_jbuf_m() -> u64 {
+@span(return, SX_JBN) fn sx_jbuf_m() -> u64 {
     if sx_jbuf == 0 {
         rt_fatal(70);
         return 0;
@@ -301,7 +301,7 @@ const SX_PKSN = 2048;      // SX_NI * SX_NMAX * 32
     return sx_jbuf;
 }
 
-@trusted("sx_tmp is 0 or the SX_TMPN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_TMPN) fn sx_tmp_m() -> u64 {
+@span(return, SX_TMPN) fn sx_tmp_m() -> u64 {
     if sx_tmp == 0 {
         rt_fatal(70);
         return 0;
@@ -309,7 +309,7 @@ const SX_PKSN = 2048;      // SX_NI * SX_NMAX * 32
     return sx_tmp;
 }
 
-@trusted("sx_ob_dig is 0 or the SX_OBN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_OBN) fn sx_ob_dig_m() -> u64 {
+@span(return, SX_OBN) fn sx_ob_dig_m() -> u64 {
     if sx_ob_dig == 0 {
         rt_fatal(70);
         return 0;
@@ -317,7 +317,7 @@ const SX_PKSN = 2048;      // SX_NI * SX_NMAX * 32
     return sx_ob_dig;
 }
 
-@trusted("sx_fin_dig is 0 or the SX_OBN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_OBN) fn sx_fin_dig_m() -> u64 {
+@span(return, SX_OBN) fn sx_fin_dig_m() -> u64 {
     if sx_fin_dig == 0 {
         rt_fatal(70);
         return 0;
@@ -325,7 +325,7 @@ const SX_PKSN = 2048;      // SX_NI * SX_NMAX * 32
     return sx_fin_dig;
 }
 
-@trusted("sx_mem is 0 or the SX_IDN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_IDN) fn sx_mem_m() -> u64 {
+@span(return, SX_IDN) fn sx_mem_m() -> u64 {
     if sx_mem == 0 {
         rt_fatal(70);
         return 0;
@@ -333,7 +333,7 @@ const SX_PKSN = 2048;      // SX_NI * SX_NMAX * 32
     return sx_mem;
 }
 
-@trusted("sx_anc_dig is 0 or the SX_IDN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_IDN) fn sx_anc_dig_m() -> u64 {
+@span(return, SX_IDN) fn sx_anc_dig_m() -> u64 {
     if sx_anc_dig == 0 {
         rt_fatal(70);
         return 0;
@@ -341,7 +341,7 @@ const SX_PKSN = 2048;      // SX_NI * SX_NMAX * 32
     return sx_anc_dig;
 }
 
-@trusted("sa_dig is 0 or the SX_SAN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_SAN) fn sa_dig_m() -> u64 {
+@span(return, SX_SAN) fn sa_dig_m() -> u64 {
     if sa_dig == 0 {
         rt_fatal(70);
         return 0;
@@ -349,7 +349,7 @@ const SX_PKSN = 2048;      // SX_NI * SX_NMAX * 32
     return sa_dig;
 }
 
-@trusted("sx_cert is 0 or the SX_CERTN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_CERTN) fn sx_cert_m() -> u64 {
+@span(return, SX_CERTN) fn sx_cert_m() -> u64 {
     if sx_cert == 0 {
         rt_fatal(70);
         return 0;
@@ -357,7 +357,7 @@ const SX_PKSN = 2048;      // SX_NI * SX_NMAX * 32
     return sx_cert;
 }
 
-@trusted("sx_pks is 0 or the SX_PKSN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_PKSN) fn sx_pks_m() -> u64 {
+@span(return, SX_PKSN) fn sx_pks_m() -> u64 {
     if sx_pks == 0 {
         rt_fatal(70);
         return 0;
@@ -1209,7 +1209,7 @@ fn sx_set_hook(v: u64, pv: u64, leader: u64) -> u64 {
     return node_verify(parent, digest);
 }
 
-@trusted("node hook: defined by the node or driver") fn sx_node_certify(digest: u64) -> u64 {
+fn sx_node_certify(digest: u64) -> u64 {
     return node_certify(digest);
 }
 
@@ -1225,7 +1225,7 @@ fn sx_set_hook(v: u64, pv: u64, leader: u64) -> u64 {
     return node_finalized(digest, epoch, view, cert, certlen);
 }
 
-@trusted("node hook: defined by the node or driver") fn sx_journal_persist(addr: u64, len: u64) -> u64 {
+fn sx_journal_persist(addr: u64, len: u64) -> u64 {
     return journal_persist(addr, len);
 }
 

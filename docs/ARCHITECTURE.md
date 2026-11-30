@@ -2569,7 +2569,9 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4600 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
+Halt ratchet: halts_input <= 4764 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
+
+Raised from 4600 to 4764 when 209 functions came off @trusted (the checker proves them: span-global getters that halt on 0, arena_alloc wrappers, hooks and wrappers whose callees check; docs/TYPES_LEDGER.md, "Zero @trusted"): the meter counts halts only in checked code, so their 164 existing halt sites are counted now; no halt site was added.
 
 Raised from 4593 to 4599 when node/pipe_cand.tl's ppc_stop was declared `-> !` (rule 225: it never returns, it calls vd_die): its six calls stop the pipelined validator when JOURNAL.cand's contents are unknown (a failed fdatasync, cut, open or directory sync), the vote journal's policy (journal_persist); they are I/O failures, not refusals of a peer's input, and no halt site was added elsewhere. Lowered to 4598 when node/codec.tl's dec_txl_gaslim (added by #786) returned its does-not-fit value for a slot outside the pool instead of halting.
 
@@ -2577,9 +2579,9 @@ Raised from 4598 to 4600 when a failed fdatasync of the block store stops the va
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 1062 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 853 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 8420 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 7413 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -2589,9 +2591,9 @@ Raised from 36 to 43 for the shared-memory intrinsics: mfence(), pause(), rdtsc(
 
 Raised from 43 to 44 for fence_sl(): lock or qword [rsp], 0, the store-before-load order on write-back memory; its test is tests/tl0 fence_sl (the store-buffering litmus over two processes).
 
-Crypto lane ratchet: crypto_trusted <= 117 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+Crypto lane ratchet: crypto_trusted <= 115 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
 
-Crypto lines ratchet: crypto_trusted_lines <= 2309 function lines of @trusted functions in src-tl/crypto.
+Crypto lines ratchet: crypto_trusted_lines <= 2295 function lines of @trusted functions in src-tl/crypto.
 
 Ratchet: constant time >= 1956 secret-handling functions in the crypto, consensus and transport programs and the node's validator, validator_xe and follower programs (the BLS threshold share and the DKG's secrets declared, the secp256k1 key followed into the nonce derivation; 1571 before), each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
@@ -3078,31 +3080,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/dkg.tl` | `dkx_fr_to_mont` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
 | `src-tl/consensus/dkg.tl` | `dkx_fr_from_mont` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
 | `src-tl/consensus/dkg.tl` | `dkx_fdatasync` | fdatasync(2) syscall |
-| `src-tl/consensus/dkg.tl` | `dk_buf_m` | dk_buf is 0 or the DK_BUFN-byte mapping dk_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/dkg.tl` | `dk_sum_m` | dk_sum is 0 or the 32-byte mapping dk_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/dkg.tl` | `dk_tr_m` | dk_tr is 0 or the TR_BYTES-byte mapping dk_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/dkg.tl` | `dk_dsum_m` | dk_dsum is 0 or the 32-byte mapping dk_deal_start made (its only assignment); halts on 0 |
-| `src-tl/consensus/dkg.tl` | `dk_tmp_m` | dk_tmp is 0 or the 64-byte mapping dk_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/dkg.tl` | `dk_e1_m` | dk_e1 is 0 or the 96-byte mapping dk_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/dkg.tl` | `dk_e2_m` | dk_e2 is 0 or the 96-byte mapping dk_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/dkg.tl` | `dk_r_m` | dk_r is 0 or the 32-byte mapping dk_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/dkg.tl` | `dk_share_m` | dk_share is 0 or the 32-byte mapping dk_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/dkg.tl` | `dk_reply_m` | dk_reply is 0 or the 128-byte mapping dk_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/dkg.tl` | `dk_pub_m` | dk_pub is 0 or the DK_PUBN-byte mapping dk_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/dkg.tl` | `dk_priv_m` | dk_priv is 0 or the DK_32N-byte mapping dk_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/dkg.tl` | `dk_ack_m` | dk_ack is 0 or the DK_64N-byte mapping dk_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/dkg.tl` | `dk_lph_m` | dk_lph is 0 or the DK_32N-byte mapping dk_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/dkg.tl` | `dk_rev_m` | dk_rev is 0 or the DK_32N-byte mapping dk_init made (its only assignment); halts on 0 |
 | `src-tl/consensus/dkg.tl` | `dk_sk_m` | dk_sk is 0 or the 32-byte key dk_init was given (its only assignment; dk_init's @span makes its callers prove 32 bytes); halts on 0 |
 | `src-tl/consensus/dkg.tl` | `dk_pk_m` | dk_pk is 0 or the 32-byte key dk_init was given (its only assignment; dk_init's @span makes its callers prove 32 bytes); halts on 0 |
 | `src-tl/consensus/dkg.tl` | `dk_pcoef_of` | dk_pcoef / dk_pcn are dk_round's coef and cn, set together from its @span(coef, cn) (their only assignment) and kept mapped by its caller for the round; halts unless n is dk_pcn and dk_pcoef is set |
 | `src-tl/consensus/dkg.tl` | `dk_dealersw` | dk_dealers / dk_dealersn are dk_round's dealers and dn, set together from its @span(dealers, dn) (their only assignment) and kept mapped by its caller for the round; halts unless n is dk_dealersn |
 | `src-tl/consensus/dkg.tl` | `dk_playersw` | dk_players / dk_playersn are dk_round's players and pn, set together from its @span(players, pn) (their only assignment) and kept mapped by its caller for the round; halts unless n is dk_playersn |
-| `src-tl/consensus/dkg.tl` | `dk_dpoly_m` | dk_dpoly is 0 or the DK_32N-byte mapping dk_deal_start made (its only assignment); halts on 0 |
-| `src-tl/consensus/dkg.tl` | `dk_dcom_m` | dk_dcom is 0 or the DK_PUBCAP-byte mapping dk_deal_start made (its only assignment); halts on 0 |
-| `src-tl/consensus/dkg.tl` | `dk_dpriv_m` | dk_dpriv is 0 or the DK_32N-byte mapping dk_deal_start made (its only assignment); halts on 0 |
-| `src-tl/consensus/dkg.tl` | `dk_dack_m` | dk_dack is 0 or the DK_64N-byte mapping dk_deal_start made (its only assignment); halts on 0 |
-| `src-tl/consensus/dkg.tl` | `dk_dmsg_m` | dk_dmsg is 0 or the DK_MSGN-byte mapping dk_deal_start made (its only assignment); halts on 0 |
 | `src-tl/consensus/epoch.tl` | `ep_coef` | ep_o_coef / ep_o_cn are set by ep_outcome only (their only assignments), ep_o_cn = 96 * ep_o_t after cw_take checked those bytes inside its @span(a, n) outcome, which callers keep mapped while they use it; halts unless n is ep_o_cn and nonzero |
 | `src-tl/consensus/epoch.tl` | `ep_odealersw` | ep_o_dealers / ep_o_dealersn are set by ep_outcome only (their only assignments), together, after ep_set read the set encoding at ep_o_dealers inside its @span(a, n) outcome (q <= r <= n checked), which callers keep mapped while they use it; halts unless n is ep_o_dealersn |
 | `src-tl/consensus/epoch.tl` | `ep_oplayersw` | ep_o_players / ep_o_playersn are set by ep_outcome only (their only assignments), together, after ep_set read the set encoding at ep_o_players inside its @span(a, n) outcome (q <= r <= n checked), which callers keep mapped while they use it; halts unless n is ep_o_playersn |
@@ -3111,33 +3093,14 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/epoch.tl` | `ep_hpar` | ep_h_b / ep_h_n are assigned only in ep_hdr: zeroed at its start, set to its b / n only at its successful end, after ep_h_parent (field 0, rd_len 32) was set by that same call; b maps n bytes by ep_hdr's @span(b, n) and stays mapped (the arena never frees); halts unless ep_h_b != 0 and ep_h_parent..+32 lies inside ep_h_b..+ep_h_n |
 | `src-tl/consensus/epoch.tl` | `ep_rename` | rename(2) syscall |
 | `src-tl/consensus/epoch.tl` | `ep_readall` | open(2)/read(2) syscalls into the caller's buffer s..s+cap |
-| `src-tl/consensus/outcome.tl` | `oc_tmp_m` | oc_tmp is 0 or the 64-byte mapping oc_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/outcome.tl` | `oc_dl_m` | oc_dl is 0 or the OC_DLB-byte mapping oc_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/outcome.tl` | `oc_e1_m` | oc_e1 is 0 or the 96-byte mapping oc_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/outcome.tl` | `oc_e2_m` | oc_e2 is 0 or the 96-byte mapping oc_init made (its only assignment); halts on 0 |
 | `src-tl/consensus/outcome.tl` | `oc_kp_of` | oc_kp[i] is 0 or an oc_kc[i]-byte mapping (oc_keep sets the two together) and oc_kn[i] <= oc_kc[i]; halts unless i < OC_NK, oc_kp[i] != 0 and n <= oc_kc[i] |
 | `src-tl/consensus/outcome.tl` | `ocx_g2_set_inf` | call into crypto (bls12381): d is an fe slot index, which its @slots checks, not an address |
 | `src-tl/consensus/sign.tl` | `cws_coef_of` | cws_coef / cws_cn are set only by cws_poly from its @span(coef, n) with n == 96 * t (callers keep it mapped); halts unless n is cws_cn and 96 * cws_t |
 | `src-tl/consensus/sign.tl` | `cws_m` | cws_msg is 0 or the 256-byte mapping made here (its only assignment) |
-| `src-tl/consensus/simplex.tl` | `sx_dig_m` | sx_dig is 0 or the SX_DIGN-byte mapping sx_mem_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/simplex.tl` | `sx_findig_m` | sx_findig is 0 or the SX_IDN-byte mapping sx_mem_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/simplex.tl` | `sx_jbuf_m` | sx_jbuf is 0 or the SX_JBN-byte mapping sx_mem_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/simplex.tl` | `sx_tmp_m` | sx_tmp is 0 or the SX_TMPN-byte mapping sx_mem_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/simplex.tl` | `sx_ob_dig_m` | sx_ob_dig is 0 or the SX_OBN-byte mapping sx_mem_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/simplex.tl` | `sx_fin_dig_m` | sx_fin_dig is 0 or the SX_OBN-byte mapping sx_mem_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/simplex.tl` | `sx_mem_m` | sx_mem is 0 or the SX_IDN-byte mapping sx_mem_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/simplex.tl` | `sx_anc_dig_m` | sx_anc_dig is 0 or the SX_IDN-byte mapping sx_mem_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/simplex.tl` | `sa_dig_m` | sa_dig is 0 or the SX_SAN-byte mapping sx_mem_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/simplex.tl` | `sx_cert_m` | sx_cert is 0 or the SX_CERTN-byte mapping sx_mem_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/simplex.tl` | `sx_pks_m` | sx_pks is 0 or the SX_PKSN-byte mapping sx_mem_init made (its only assignment); halts on 0 |
 | `src-tl/consensus/simplex.tl` | `sx_node_verify` | node hook: defined by the node or driver |
-| `src-tl/consensus/simplex.tl` | `sx_node_certify` | node hook: defined by the node or driver |
 | `src-tl/consensus/simplex.tl` | `sx_node_propose` | node hook: defined by the node or driver |
 | `src-tl/consensus/simplex.tl` | `sx_node_block` | node hook: defined by the node or driver |
 | `src-tl/consensus/simplex.tl` | `sx_node_finalized` | node hook: defined by the node or driver |
-| `src-tl/consensus/simplex.tl` | `sx_journal_persist` | node hook: defined by the node or driver |
-| `src-tl/consensus/vcfg.tl` | `vc_sload_h` | node hook: defined by the node or driver |
-| `src-tl/consensus/vcfg.tl` | `vc_b` | vc_buf is 0 or the VC_BUF-byte mapping vcv_init made (its only assignment); halts on 0 |
 | `src-tl/consensus/verify.tl` | `cwx_fp_zero_raw` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwx_fp_push_hex` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwx_fp_raw_byte` | call into crypto (bls12381) |
@@ -3169,9 +3132,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/verify.tl` | `cwx_g1_mul_u64_pub` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwx_g1_mul_x2_jac` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwx_h2c_q` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwv_nsp` | cwv_ns is 0 or the 256-byte mapping cwv_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/verify.tl` | `cwv_nsk` | namespace k is inside the 256-byte cwv_nsp mapping at 64 k (k <= 3); halts unless n == cwv_nslen[k] and n <= 64 |
-| `src-tl/consensus/verify.tl` | `cwv_dstp` | h2c_dstpop is 0 or the 64-byte arena_alloc of h2c init (its only assignment), which holds the 43-byte DST; halts on 0 |
 | `src-tl/consensus/verify.tl` | `cwv_h2cb` | h2c_buf is 0 or the 1024-byte arena_alloc of h2c's init (its only assignment); halts on 0 |
 | `src-tl/consensus/verify.tl` | `cwv_bptr_of` | cwv_bptr[k] and cwv_blen[k] are set together from cw_cbuf and cw_clen (cwv_batch_add), a span cw_decode_cert got; halts unless n is cwv_blen[k] |
 | `src-tl/consensus/verify.tl` | `cwv_getrandom` | getrandom(2) into cwv_dg; a halting check keeps it inside |
@@ -3212,7 +3172,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/bls12381_pairing.tl` | `miller_multi` | a pair's line table tb comes from bl_lb (BL_GEN or a BL_CACHE entry), set at run time |
 | `src-tl/crypto/bn254_jit.tl` | `bnj_protect` | mprotect(2) of the BNJ_PAGE-byte page p (bnj_code, rt_mmap's mapping of BNJ_PAGE bytes) to prot 5 (read + exec) or 3 (read + write): the page stays mapped, so its span holds; bnj_b writes it only between a prot 3 and the next prot 5, and bnj_init's prot 5 is the last |
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_g1` | call into crypto (bn254.tl's Fp decode of bnp_buf[o..o+64), o <= 128, slot copies and curve check) |
-| `src-tl/crypto/bn254_precompile.tl` | `bnp_affine_be` | call into crypto (bn254.tl's bn_pt_affine and bn_fp_to_be writing the 64 bytes at out) |
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_pair_one` | call into crypto (bn254.tl's Fp decode of bnp_buf[64..192), G2 curve and subgroup checks and bn_pair_add) |
 | `src-tl/crypto/chacha20poly1305.tl` | `ct_cc_jcall` | calls chacha_jit.tl's generated ChaCha20 code (cp_jit_cc, cj_cc_build): reads the control block c (cp_jctl) and the 256 ng bytes at its src and writes the 256 ng bytes at its dst |
 | `src-tl/crypto/chacha20poly1305.tl` | `ct_py_jcall` | calls chacha_jit.tl's generated Poly1305 code (cp_jit_py, cj_py_build): updates the accumulator in c (cp_jpc) and reads the 16 nb bytes at the address in its word 6 |
@@ -3238,7 +3197,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/keccak_jit.tl` | `kj_state` | the plain code's 880-byte state, once: 64-byte aligned inside the 960-byte k_jit_stb; raw stores of krc at +400..+592 inside it |
 | `src-tl/crypto/keccak_jit.tl` | `kj_ctl` | the AVX-512 control block (XJK_CTL bytes), once: 64-byte aligned inside the 960-byte k_jit_ctlb; raw stores at constant offsets inside it |
 | `src-tl/crypto/keccak_jit.tl` | `kj8_ctl` | the 8-way control block (K8_SIZE bytes), once: 64-byte aligned inside the 6912-byte k8_ctlb; raw stores at constant offsets inside it |
-| `src-tl/crypto/keccak_stream.tl` | `kx_new` | a new KX_SIZE-byte context in the arena; arena_alloc halts when the arena is full |
 | `src-tl/crypto/secp256k1.tl` | `ct_sk_mulraw` | sk_u column accumulators below 2^40 across the product loops, a bound the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ct_sk_foldn` | sk_u column accumulators below 2^40 across the fold loops, a bound the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ec_wnaf` | wNAF digit loop: bit skips and window steps keep bit <= nb <= 263 and words below 2^w, which the fuel and interval proofs do not see |
@@ -3319,19 +3277,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/ws_client.tl` | `wc_argv1` | argv: copies command-line argument 1 into the 16-byte wc_arg, at most 16 bytes |
 | `src-tl/drivers/xe_intake.tl` | `xit_argv` | argv: copies command-line argument i (at most 23 bytes) into the 24-byte xit_arg |
 | `src-tl/dst/rng.tl` | `dst_argv` | calls the argv builtin, which writes at most 64 bytes into dst_abuf ([u8; 64]) |
-| `src-tl/exec/alist.tl` | `al_ap` | al_a is 0 or the 20 * AL_AMAX-byte block al_init made (its only assignment); halts on 0 |
-| `src-tl/exec/alist.tl` | `al_ahtp` | al_aht is 0 or the 8 * AL_AHT-byte block al_init made (its only assignment); halts on 0 |
-| `src-tl/exec/alist.tl` | `al_kp` | al_k is 0 or the 32 * AL_KMAX-byte block al_init made (its only assignment); halts on 0 |
-| `src-tl/exec/alist.tl` | `al_kap` | al_ka is 0 or the 8 * AL_KMAX-byte block al_init made (its only assignment); halts on 0 |
-| `src-tl/exec/alist.tl` | `al_khtp` | al_kht is 0 or the 8 * AL_KHT-byte block al_init made (its only assignment); halts on 0 |
-| `src-tl/exec/alist.tl` | `al_xp` | al_x is 0 or the 20 * AL_XMAX-byte block al_init made (its only assignment); halts on 0 |
-| `src-tl/exec/alist.tl` | `al_tp` | al_t is 0 or the 64-byte block al_init made (its only assignment); halts on 0 |
-| `src-tl/exec/alist.tl` | `al_aat` | al_a is 0 or the 20 * AL_AMAX-byte block al_init made; i < AL_AMAX so the 20 bytes at 20 * i lie inside; halts on 0 |
-| `src-tl/exec/alist.tl` | `al_kat` | al_k is 0 or the 32 * AL_KMAX-byte block al_init made; j < AL_KMAX so the 32 bytes at 32 * j lie inside; halts on 0 |
-| `src-tl/exec/alist.tl` | `al_xat` | al_x is 0 or the 20 * AL_XMAX-byte block al_init made; i < AL_XMAX so the 20 bytes at 20 * i lie inside; halts on 0 |
-| `src-tl/exec/alist.tl` | `al_tw` | al_t is 0 or the 64-byte block al_init made; bytes 32..52 lie inside; halts on 0 |
-| `src-tl/exec/alist.tl` | `al_tk` | al_t is 0 or the 64-byte block al_init made; bytes 44..64 lie inside; halts on 0 |
-| `src-tl/exec/aot_prof.tl` | `ap_ebp` | ap_eb is 0 or the 1 MiB block ap_env_read mapped (its only assignment); halts on 0 |
 | `src-tl/exec/aot_prof.tl` | `ap_now` | clock_gettime(2) into the 16-byte ap_ts, read as seconds and nanoseconds |
 | `src-tl/exec/aot_prof.tl` | `ap_env_read` | open, read and close of /proc/self/environ into the 1 MiB ap_eb, at most 1048000 bytes |
 | `src-tl/exec/aot_prof.tl` | `ap_sys` | open, write of ap_ln[0..ap_ll) (ap_ll <= 255) and close of the profile file |
@@ -3366,9 +3311,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/drivers/authscratch.tl` | `as_guard` | tz_auth is the 32 * 6 * TZ_MAXAUTH-byte block tz_init made (its only assignment), at least 32 bytes; halts unless it starts where tz_t's 512-byte scratch block ends |
 | `src-tl/exec/drivers/canary.tl` | `cz_st8` | cz_buf has cz_cap bytes: cz_begin and sb_code assign the two together; n < cz_cap checked |
 | `src-tl/exec/drivers/canary.tl` | `cz_code` | cz_bs[k] maps cz_bc[k] bytes: only cz_note writes them, called by cz_begin and sb_code with the buffer they just rt_alloc'd and its size; code checked equal to a nonzero cz_bs[k] with n <= cz_bc[k]; halts otherwise |
-| `src-tl/exec/drivers/canary.tl` | `cz_tp` | cz_tmp is 0 or rt_alloc(32) (its only assignment); halts on 0 |
 | `src-tl/exec/drivers/canary.tl` | `cz_zw` | cz_zero is 0 or w_new() (its only assignment), a 32-byte word; halts on 0 |
-| `src-tl/exec/drivers/canary.tl` | `cz_mxp` | cz_mx is 0 or rt_alloc(256) (its only assignment); halts on 0 |
 | `src-tl/exec/drivers/diff.tl` | `df_ga` | df_a is 0 or rt_alloc(8 * DF_MAXL) = DF_TBYTES bytes (main, its only assignment); halts on 0 |
 | `src-tl/exec/drivers/diff.tl` | `df_gal` | df_al is 0 or rt_alloc(8 * DF_MAXL) = DF_TBYTES bytes (main, its only assignment); halts on 0 |
 | `src-tl/exec/drivers/diff.tl` | `df_gb` | df_b is 0 or rt_alloc(8 * DF_MAXL) = DF_TBYTES bytes (main, its only assignment); halts on 0 |
@@ -3394,7 +3337,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/drivers/evm_fuse.tl` | `fz_outp` | fz_out is 0 or rt_alloc(4096) (main, its only assignment); halts on 0 |
 | `src-tl/exec/drivers/evm_fuse.tl` | `fz_pacp` | ev_pac_hit(p, n) means p is an EV_PAC entry start (ev_pac_ent bit) analysed for n bytes whose ev_an_size(n)-byte block from p - 8 lies inside the arena, so p maps n code bytes; halts unless it holds |
 | `src-tl/exec/drivers/evm_pac.tl` | `pc_pacp` | ev_pac_hit(p, n): p - 16 is an EV_PAC entry's length word n, so p - 8 starts its ev_an_size(n)-byte analysis block; off + len within that block and the arena are checked, halting otherwise |
-| `src-tl/exec/drivers/evmsmoke.tl` | `sm_g` | sm_code is 0 or rt_alloc(SM_CAP) (main, its only assignment); halts on 0 |
 | `src-tl/exec/drivers/tempotest.tl` | `tt_rt` | fk_runtime(id) is runtime id's decoded code, rt_alloc(zr_len(id) + 8); halts unless n == zr_len(id) |
 | `src-tl/exec/drivers/tempotest.tl` | `tt_aa_access_gas` | tempo.tl's tp_aa_access_gas, not checked yet: the per-call access gas of the n targets and create flags |
 | `src-tl/exec/drivers/wordtest.tl` | `wt_byp` | wt_by is 0 or rt_alloc(WT_BY) (main, its only assignment); halts on 0 |
@@ -3404,22 +3346,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/dump.tl` | `dp_lgdata` | logs.tl's lg_data: lg_head reserved the complete record and lg_dlen(k) data bytes after its topics; live k and matching positive length checked |
 | `src-tl/exec/dump.tl` | `dp_slot_kv` | dp_dump_slots' table sl holds only its rt_alloc(64) results (its dp_st64 stores), which dp_sort permutes; halts on 0 or an address past user space |
 | `src-tl/exec/dump.tl` | `dp_ibn` | dp_ib and dp_in are assigned only in dp_exec, from its p and n, and dp_exec's @span(p, n) makes callers prove p maps n bytes; halts on 0 or unless n == dp_in |
-| `src-tl/exec/evm.tl` | `ev_envw` | ev_env is 0 or the 32 * ENV_N-byte block ev_init_mem made (its only assignment); k < ENV_N checked; halts otherwise |
-| `src-tl/exec/evm.tl` | `ev_pricep` | ev_price is 0 or the 32-byte block ev_init_mem made (its only assignment); halts on 0 |
-| `src-tl/exec/evm.tl` | `ev_blobfeep` | ev_blobfee is 0 or the 32-byte block ev_init_mem made (its only assignment); halts on 0 |
-| `src-tl/exec/evm.tl` | `ev_blobsp` | ev_blobs is 0 or the 32 * 64-byte block ev_init_mem made (its only assignment); halts on 0 |
-| `src-tl/exec/evm.tl` | `ev_bufp` | ev_buf is 0 or the 256-byte block ev_init_mem made (its only assignment); halts on 0 |
-| `src-tl/exec/evm.tl` | `ev_tw` | ev_t is 0 or the 32 * 16-byte block ev_init_mem made (its only assignment); k < 16; halts on 0 |
 | `src-tl/exec/evm.tl` | `ev_cwin` | inside a frame cf_code is the analysis block with (cf_clen + 47) / 8 * 8 >= cf_clen + 40 bytes (ev_analyze lays it out); outside one it is 0, checked here; n checked equal to cf_clen + 40; halts otherwise |
 | `src-tl/exec/evm.tl` | `ev_jdwin` | inside a frame cf_jd is the jumpdest map of (cf_clen + 47) / 8 * 8 >= cf_clen bytes (ev_analyze lays it out); outside one it is 0, checked here unless n is 0; n checked equal to cf_clen; halts otherwise |
 | `src-tl/exec/evm.tl` | `ev_mwin` | cf_mem has cf_mwords * 32 bytes (ev_mem grows it); off + n checked against it, n == 0 passes; halts otherwise |
 | `src-tl/exec/evm.tl` | `ev_sxcode` | sx_code[i] holds sx_clen[i] bytes (acct_set_code, sx_halloc); n checked equal to sx_clen[i]; halts otherwise |
-| `src-tl/exec/evm.tl` | `ev_addrp` | sx_addr is 0 or the 32 * SX_MAXA-byte block sx_init made; halts on 0 or i >= SX_MAXA |
 | `src-tl/exec/evm.tl` | `ev_an_jdp` | dst maps sz bytes (its declared span); halts unless n <= EV_CODEMAX and 8 + (n + 47) / 8 * 8 + n <= sz, so the map at dst + 8 + (n + 47) / 8 * 8 maps n bytes |
-| `src-tl/exec/evm.tl` | `ev_chb` | ev_ch is 0 or the EV_CHB-byte block ev_init_mem made (its only assignment); halts on 0 |
 | `src-tl/exec/evm.tl` | `ev_valp` | cf_value is ev_vals + 32 * depth, a 32-byte slot of the value table (ev_frame_enter); halts on 0 |
 | `src-tl/exec/evm.tl` | `ev_routp` | ev_r_out is 0 or ev_alloc_nz(ev_r_len) (every assignment pairs them); n checked equal to ev_r_len; halts otherwise |
-| `src-tl/exec/evm.tl` | `ev_v2p` | ev_vals is 0 or the 32 * (EV_MAXDEPTH + 2)-byte block ev_init_mem made; returns its last slot; halts on 0 |
 | `src-tl/exec/evm.tl` | `ev_alloc_nz` | ev_fh is 0 or the EV_FH-byte frame heap ev_init_mem maps (halts on 0); a = ev_fh + ev_ftop with ev_ftop + m <= EV_FH checked and m >= n |
 | `src-tl/exec/evm.tl` | `ev_zero` | passes its n-byte buffer |
 | `src-tl/exec/evm.tl` | `ev_move` | passes the caller's n-byte destination and source buffers |
@@ -3429,9 +3362,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/evm.tl` | `ev_pac_hit` | raw loads of ev_pac_ent's bit for word (code - ev_pac) / 8 (< EV_PAC_BYTES / 8, so inside its EV_PAC_ENTB bytes, mapped with ev_pac) and of the length word 16 bytes before code, only for an 8-aligned code inside ev_pac |
 | `src-tl/exec/evm.tl` | `ev_run` | dispatch entry: cf_code - 8 and cf_jd have 8 + (cf_clen + 47) / 8 * 8 bytes each (ev_an_size), cf_stk - EV_SLO has EV_STKB (ev_frame_enter) |
 | `src-tl/exec/evm.tl` | `ev_slot` | stack slot address at cf_sp: ev_run checked the stack height against ev_tab, so cf_sp < 1024 |
-| `src-tl/exec/forks.tl` | `fk_ap` | fk_a is 0 or the 32-byte block fk_init made (its only assignment); halts on 0 |
-| `src-tl/exec/forks.tl` | `fk_vp` | fk_v is 0 or the 32-byte block fk_init made (its only assignment); halts on 0 |
-| `src-tl/exec/forks.tl` | `fk_codep` | fk_code is 0 or the ZR_MAX-byte block fk_init made (its only assignment); halts on 0 |
 | `src-tl/exec/forks.tl` | `fk_if_account` | node state interface: the embedder's state_account |
 | `src-tl/exec/forks.tl` | `fk_if_set_code` | node state interface: the embedder's state_set_code |
 | `src-tl/exec/forks.tl` | `fk_if_set_account` | node state interface: the embedder's state_set_account |
@@ -3446,14 +3376,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/logs.tl` | `lg_stkw` | cf_stk is 0 or ev_frame_enter's stack base, with 32 * 2048 bytes above it (EV_STKB); halts on cf_stk == 0, t >= 4, j >= 4 or unless 3 + t <= cf_sp <= 1024, so ev_a(2 + t) = cf_stk + 32 * (cf_sp - 3 - t) is a 32-byte slot of that stack |
 | `src-tl/exec/logs.tl` | `lg_rp` | hp + len <= LG_HEAP, checked: the record lies inside lg_h()'s LG_HEAP bytes; halts otherwise |
 | `src-tl/exec/logs.tl` | `lg_o` | lg_out is 0 or the LG_HEAP-byte mapping lg_init made (its only assignment); halts on 0 |
-| `src-tl/exec/node_adapter.tl` | `na_tw` | na_w is 0 or the 32 * 16-byte block na_init allocated (its only assignment); halts on 0, and k <= 15 keeps the word inside |
-| `src-tl/exec/node_adapter.tl` | `na_bh_put` | node/iface.tl's if_bh_put: block n's 32-byte hash at h32 into the ring |
-| `src-tl/exec/node_adapter.tl` | `na_bh_get` | node/iface.tl's if_bh_get: block n's hash from the ring into the 32 bytes at out32 |
 | `src-tl/exec/node_adapter.tl` | `na_extra` | if_extra..+if_extra_len is the extra-data field of the header import.tl decoded (both set together, before exec_block_end); halts unless l is that length and a non-empty field has a pointer |
 | `src-tl/exec/node_adapter.tl` | `na_np_committee` | node/pc.tl's np_init and the generated committee entry: the np 32-byte keys at a + off of the header's extra data, a zeroed np_tw word as the sender |
 | `src-tl/exec/par_ahead.tl` | `pax_g_tab` | pax_tab is 0 or the nd_shm map pax_init makes (its only assignment) of PAX_REG0 + w * PAX_WREG bytes, at least PAX_TABW * 8; halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_g_off` | pax_off is 0, pax_init's rt_alloc(16 * 65536) or a worker's pax_stg + p * PAX_SSZ + PAX_STAGE (the 16 * 65536 slot bytes ending its PAX_SSZ staging buffer); halts on 0 |
-| `src-tl/exec/par_ahead.tl` | `pax_g_bn` | pax_bn is 0 or pax_init's rt_alloc(8 * 65536) (its only assignment); halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_g_pp` | pax_pp is 0 or the nd_shm map pax_init makes (its only assignment) of 8 * PAX_MAXW bytes; halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_lg_at` | pax_lgm is 0 or the 2 * PAX_LOGCAP-byte nd_shm map pax_init makes (its only assignment); halts unless it is mapped, off <= 2 * PAX_LOGCAP and n <= 2 * PAX_LOGCAP - off |
 | `src-tl/exec/par_ahead.tl` | `pax_onote` | handler.tl's exec_par_onote of a node write's address (20 bytes) and slot (32), px_onote_a when the slot is 0 |
@@ -3462,9 +3388,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_affine_pid` | sched_setaffinity(2) of process pid to the 128-byte mask m |
 | `src-tl/exec/par_ahead.tl` | `pax_fresh` | madvise(2) MADV_POPULATE_WRITE of exec's caches and the slots overlay: handler.tl exec_nocow_fresh, store/state.tl st_x_fresh |
 | `src-tl/exec/par_ahead.tl` | `pax_spop` | madvise(2) MADV_POPULATE_WRITE of staging buffer p below n bytes, n at most PAX_STAGE |
-| `src-tl/exec/par_ahead.tl` | `pax_settle` | node state interface: the backend's state_par_settle |
-| `src-tl/exec/par_ahead.tl` | `pax_abort` | node state interface: the backend's state_abort |
-| `src-tl/exec/par_ahead.tl` | `pax_sbegin0` | node state interface: state_begin_block without a number or root (a worker's log replay) |
 | `src-tl/exec/par_ahead.tl` | `pax_set_cc` | node state interface: the backend's state_set_config_commitment |
 | `src-tl/exec/par_ahead.tl` | `pax_destroy` | node state interface: the backend's state_destroy |
 | `src-tl/exec/par_ahead.tl` | `pax_dec` | node codec's dec_field over the len bytes at p into the parse tables' block 0: 0 when the block decodes whole |
@@ -3474,22 +3397,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_par_run` | handler.tl's exec_par_run: tx t's record into cap bytes at rec |
 | `src-tl/exec/pc_jit.tl` | `pcj_stp` | pcx_st and xjn_st are 0 or the 512-byte blocks pcj_setup and crypto/x86_jit.tl allocate (their only assignments); halts on 0 |
 | `src-tl/exec/pc_jit.tl` | `pcj_run` | call into generated code: the sha256 block function on the 512-byte state st and the n blocks at src |
-| `src-tl/exec/pc_kzg.tl` | `pck_tmpp` | pck_tmp is 0 or the 64-byte block pck_x_setup made (its only assignment); halts on 0 |
 | `src-tl/exec/pc_kzg.tl` | `pck_raw_bytes` | crypto's fp_zero_raw and fp_push_hex over the n <= 64 bytes at addr (pck_tmp or inside the 192-byte input) |
-| `src-tl/exec/pc_kzg.tl` | `pck_x_setup` | crypto's bls_init, curve_init and pairing_init, and the arena allocation of pck_tmp (64 bytes), once |
-| `src-tl/exec/pc_kzg.tl` | `pck_g1` | crypto's g1_decompress and g1_in_subgroup on the 48 bytes at addr (inside the 192-byte input) |
-| `src-tl/exec/pc_modexp.tl` | `pcm_mp` | pcm_m is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0 |
-| `src-tl/exec/pc_modexp.tl` | `pcm_bp` | pcm_b is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0 |
-| `src-tl/exec/pc_modexp.tl` | `pcm_rp` | pcm_r is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0 |
-| `src-tl/exec/pc_modexp.tl` | `pcm_vnp` | pcm_vn is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0 |
-| `src-tl/exec/pc_modexp.tl` | `pcm_pp` | pcm_p is 0 or the 8 * PCM_PL-byte block pcm_init made; halts on 0 |
 | `src-tl/exec/pc_modexp.tl` | `pcm_cost` | modexp gas: the caller checked iter <= PCM_HUGE / mc, so mc * iter fits |
-| `src-tl/exec/precompile.tl` | `pc_outp` | pc_out is 0 or the PC_OUT_CAP-byte block pc_init made (its only assignment); halts on 0 |
-| `src-tl/exec/precompile.tl` | `pc_blkp` | pc_blk is 0 or the 256-byte block pc_init made (its only assignment); halts on 0 |
-| `src-tl/exec/precompile.tl` | `pc_memop` | pc_memo_buf is 0 or the PC_MEMO_CAP + 8-byte block pc_init made (its only assignment); halts on 0 |
-| `src-tl/exec/precompile.tl` | `pc_inp` | the caller's @span(buf, len) maps the input and every caller passes off 0 (pc_call's callers all do; halts otherwise) |
 | `src-tl/exec/precompile.tl` | `pc_x_bls_gas` | precompile: pc_bls_gas for any input length, as before (its @pre bounds its cost walk, not its arithmetic) |
-| `src-tl/exec/precompile.tl` | `pc_sub` | o + n <= len, checked: the window lies inside the span; halts otherwise |
 | `src-tl/exec/precompile.tl` | `pc_wld` | w < len / 8, checked: bytes 8w .. 8w + 8 lie inside the len bytes at p; halts otherwise |
 | `src-tl/exec/root.tl` | `er_sr_account` | store/state_root.tl's sr_account: 20- and 32-byte arguments in er_b |
 | `src-tl/exec/root.tl` | `er_sr_slot` | store/state_root.tl's sr_slot: 32-byte key and value in er_b |
@@ -3498,7 +3408,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/state.tl` | `sx_lw_set` | raw store: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists) |
 | `src-tl/exec/state.tl` | `sx_rsort` | sx_rs_init allocates the 8388608-byte scratch and 8192-byte counts once (their only assignments), then passes them with the 8n-byte span p as nb = 8n <= 8388608 |
 | `src-tl/exec/state.tl` | `sx_wset64` | raw limb access: its word arguments are 32-byte cells |
-| `src-tl/exec/state.tl` | `sx_heapb` | sx_heap is 0 or the SX_HEAP-byte state heap sx_init made; halts on 0 |
 | `src-tl/exec/state.tl` | `sx_bytes_copy` | passes its n-byte destination and source |
 | `src-tl/exec/state.tl` | `sx_ahash_of` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_ah` | raw load: sx_ahash holds SX_AMASK + 1 words |
@@ -3511,8 +3420,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/state.tl` | `sx_ef_set` | raw store: sx_sto holds SX_MAXS entries of SX_SE bytes |
 | `src-tl/exec/state.tl` | `sx_tf` | raw load: sx_ts holds SX_MAXT entries of SX_TE bytes |
 | `src-tl/exec/state.tl` | `sx_tf_set` | raw store: sx_ts holds SX_MAXT entries of SX_TE bytes |
-| `src-tl/exec/state.tl` | `sx_addrp` | sx_addr is 0 or sx_init's rt_alloc(32 * SX_MAXA) (its only assignment); halts on 0 |
-| `src-tl/exec/state.tl` | `sx_balp` | sx_bal is 0 or sx_init's rt_alloc(32 * SX_MAXA) (its only assignment); halts on 0 |
 | `src-tl/exec/state.tl` | `sx_shash_of` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_dla_at` | raw load of dirty-list entry q of the SX_MAXA cells sx_dl_on allocates |
 | `src-tl/exec/statetest.tl` | `st_t0p` | every assignment of st_t0 (here and in blocktest.tl) is a w_new() (32 bytes) or st_argv's rt_alloc(72); halts on 0 |
@@ -3522,48 +3429,19 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/statetest.tl` | `st_fb` | st_fbuf is 0 or st_argv(1)'s 72-byte rt_alloc buffer (its only assignment); halts on 0 or l > 64 |
 | `src-tl/exec/statetest.tl` | `st_hexb` | j_hex_bytes decodes into an arena buffer of j_hex_len(n) bytes; halts unless l == j_hex_len(n) |
 | `src-tl/exec/statetest.tl` | `st_codeb` | acct_set_code's @span(buf, n) proves the stored buffer maps n == acct_code_len(i) bytes; halts unless i < SX_MAXA and l == acct_code_len(i) |
-| `src-tl/exec/tempo.tl` | `tp_envg` | tp_env is 0 or the TPE_SIZE-byte block tp_init allocated (its only assignment); halts on 0 |
-| `src-tl/exec/tempo.tl` | `tp_evenv` | ev_env is 0 or the TP_ENVB-byte block evm.tl's init (rt_alloc(32 * ENV_N)) allocated (its only assignment); halts on 0 |
-| `src-tl/exec/tempo.tl` | `tp_tg` | tp_t is 0 or the 512-byte block (32 * 16) tp_init allocated (its only assignment); halts on 0 |
-| `src-tl/exec/tempo.tl` | `tp_mbb` | tp_mb is 0 or the 128-byte block tp_init made (its only assignment); halts on 0 |
 | `src-tl/exec/tempo.tl` | `tp_ifcode` | if_code holds if_code_len bytes once tp_if_code returned IfRes.Ok (the interface sets them together); halts unless n == if_code_len and if_code != 0 |
-| `src-tl/exec/tempo.tl` | `tp_ccb` | tp_cc is 0 or the TP_CCB-byte block tp_cc_alloc allocated (its only assignment); allocates it here; halts on 0 |
 | `src-tl/exec/tempo.tl` | `tp_bh_acct` | raw loads of the caller's 20-byte address |
-| `src-tl/exec/tempo.tl` | `tp_if_account` | node state interface: the embedder's state_account |
-| `src-tl/exec/tempo.tl` | `tp_if_sload` | node state interface: the embedder's state_sload |
-| `src-tl/exec/tempo.tl` | `tp_if_code` | node state interface: the embedder's state_code |
-| `src-tl/exec/tempo.tl` | `tp_if_cc` | node state interface: the embedder's state_config_commitment |
-| `src-tl/exec/tempo.tl` | `tp_if_exists` | node state interface: the embedder's state_exists |
-| `src-tl/exec/tempo.tl` | `tp_if_has_storage` | node state interface: the embedder's state_has_storage |
-| `src-tl/exec/tempo.tl` | `tp_if_destroy` | node state interface: the embedder's state_destroy |
-| `src-tl/exec/tempo.tl` | `tp_if_set_code` | node state interface: the embedder's state_set_code |
-| `src-tl/exec/tempo.tl` | `tp_if_set_account` | node state interface: the embedder's state_set_account |
-| `src-tl/exec/tempo.tl` | `tp_if_set_cc` | node state interface: the embedder's state_set_config_commitment |
-| `src-tl/exec/tempo.tl` | `tp_if_sstore` | node state interface: the embedder's state_sstore |
 | `src-tl/exec/tempo.tl` | `tp_if_precompile_call` | node seam: the embedder's tempo_precompile_call |
 | `src-tl/exec/tempo.tl` | `tp_if_account_call` | node seam: the embedder's tempo_account_call |
 | `src-tl/exec/tempo.tl` | `tp_cfcode` | cf_code maps cf_clen bytes (the frame's code copy); halts unless n == cf_clen |
 | `src-tl/exec/tempo.tl` | `tp_sxcode` | sx_code[s] maps sx_clen[s] bytes (account s's code); halts unless n == sx_clen[s] |
 | `src-tl/exec/tempo.tl` | `tp_pcw_is` | passes state.tl's 32-byte address cell i (i < SX_MAXA) |
 | `src-tl/exec/tempo.tl` | `tp_cd_get` | tp_cdp[k] and tp_cdl[k] are stored together only by tp_cd_set, whose @span(p, n) proved the n bytes (arena memory stays mapped); halts unless n is tp_cdl[k] |
-| `src-tl/exec/tempo.tl` | `px_efg` | px_ef is 0 or the TP_SXSB-byte block px_begin allocated (its only assignment); halts on 0 |
 | `src-tl/exec/tempo.tl` | `px_u` | parallel-execution record: px_buf maps px_cap bytes (px_begin's @span); halts unless px_pos + 8 <= px_cap |
 | `src-tl/exec/tempo.tl` | `px_ent` | parallel-execution record: px_buf maps px_cap bytes (px_begin's @span) and px_u/px_b keep px_pos <= px_cap; halts unless off + sz <= px_pos <= px_cap |
 | `src-tl/exec/tempo.tl` | `px_b` | parallel-execution record: px_buf maps px_cap bytes (px_begin's @span); halts unless px_pos + m <= px_cap; p maps n bytes (its @span) |
 | `src-tl/exec/tempo.tl` | `px_eqb` | raw byte compare: callers pass n-byte buffers (record and row fields) |
-| `src-tl/exec/tempo.tl` | `px_ptg` | px_pt is 0 or the PX_PTB-byte block px_begin allocated (its only assignment); halts on 0 |
-| `src-tl/exec/tempo.tl` | `px_urp` | px_ut is 0 or px_begin's rt_alloc(PX_UROW * PX_UMAX + 32) (its only assignment), so row i < PX_UMAX lies inside; halts on 0 or i >= PX_UMAX |
-| `src-tl/exec/tempo.tl` | `px_wsg` | px_ws is 0 or the PX_WSB-byte block px_wbegin allocated (its only assignment); halts on 0 |
-| `src-tl/exec/tempo.tl` | `px_wslg` | px_wsl is 0 or the PX_WSLB-byte block px_wbegin allocated (its only assignment); halts on 0 |
 | `src-tl/exec/tempo.tl` | `tp_empty_hash_at` | raw limb access: its argument is a 32-byte cell |
-| `src-tl/exec/tempo.tl` | `tp_wlg` | tp_wl is 0 or the TP_WLB-byte block tp_wb_lists allocated (its only assignment); halts on 0 |
-| `src-tl/exec/tempo.tl` | `tp_elg` | tp_el is 0 or the TP_SXSB-byte block tp_wb_lists allocated (its only assignment); halts on 0 |
-| `src-tl/exec/tempo.tl` | `tp_wlmg` | tp_wlm is 0 or the TP_SXAB-byte block tp_wb_lists allocated (its only assignment); halts on 0 |
-| `src-tl/exec/tempo.tl` | `tp_bag` | tp_ba is 0 or the TP_SXAB-byte block tp_bat_begin allocated (its only assignment); halts on 0 |
-| `src-tl/exec/tempo.tl` | `tp_bamg` | tp_bam is 0 or the TP_SXAB-byte block tp_bat_begin allocated (its only assignment); halts on 0 |
-| `src-tl/exec/tempo.tl` | `tp_beg` | tp_be is 0 or the TP_SXSB-byte block tp_bat_begin allocated (its only assignment); halts on 0 |
-| `src-tl/exec/tempo.tl` | `tp_bemg` | tp_bem is 0 or the TP_SXSB-byte block tp_bat_begin allocated (its only assignment); halts on 0 |
-| `src-tl/exec/tempo.tl` | `tp_beog` | tp_beo is 0 or the TP_BEOB-byte block tp_bat_begin allocated (its only assignment); halts on 0 |
 | `src-tl/exec/tempo_iface_stub.tl` | `tns_alloc_pad` | arena_alloc(n + 8) maps n + 8 >= n bytes and halts when the arena is full |
 | `src-tl/exec/tempo_iface_stub.tl` | `tns_ag` | tns_a is 0 or the TNS_AB-byte block tns_reset allocated (its only assignment); halts on 0 |
 | `src-tl/exec/tempo_iface_stub.tl` | `tns_sg` | tns_s is 0 or the TNS_SB-byte block tns_reset allocated (its only assignment); halts on 0 |
@@ -3574,7 +3452,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/trace.tl` | `tr_am` | tr_a is 0 or the TR_AS * TR_MAXA-byte mapping tr_init made (its only assignment); halts on 0 |
 | `src-tl/exec/trace.tl` | `tr_sm` | tr_s is 0 or the TR_SS * TR_MAXS-byte mapping tr_init made (its only assignment); halts on 0 |
 | `src-tl/exec/trace.tl` | `tr_ent` | tr_ep(e, 0) is sx_ent(e), the SX_SE-byte entry e < SX_MAXS of the SX_SE * SX_MAXS-byte sx_sto; it halts while sx_sto is 0 and otherwise |
-| `src-tl/exec/trace.tl` | `tr_jw` | jr_w is 0 or the 32 * SX_JMAX-byte block sx_init made (its only assignment); halts on 0 or j >= SX_JMAX |
 | `src-tl/exec/trace.tl` | `tr_stm` | tr_st is 0 or the TR_STS * TR_MAXST-byte mapping tr_steps_init made (its only assignment); halts on 0 |
 | `src-tl/exec/trace.tl` | `tr_st2m` | tr_st2 is 0 or the TR_STS2 * TR_MAXST-byte mapping tr_steps_init made (its only assignment); halts on 0 |
 | `src-tl/exec/trace.tl` | `tr_hm` | tr_heap is 0 or the TR_HEAP-byte mapping tr_init made (its only assignment); halts on 0 |
@@ -3587,9 +3464,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tx.tl` | `tz_f` | tz_w is 0 or the 32 * TX_N-byte block tz_init made (its only assignment); k < TX_N checked; halts otherwise |
 | `src-tl/exec/word.tl` | `w_sg` | raw load: w_init allocates w_scr with 128 cells |
 | `src-tl/exec/word.tl` | `w_ss` | raw store: w_init allocates w_scr with 128 cells |
-| `src-tl/exec/word.tl` | `w_init` | arena allocation of the 1 KB scratch at init; arena_alloc traps when full |
-| `src-tl/exec/word.tl` | `w_s` | w_scr's only assignment is w_init's arena_alloc(1024), which traps when full; halts while w_scr is 0 |
-| `src-tl/exec/word.tl` | `w_new` | arena allocation of one 32-byte WORD; arena_alloc traps when full |
 | `src-tl/exec/word.tl` | `w_store4` | passes its 32-byte word cell |
 | `src-tl/exec/word.tl` | `w_copy` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_low64` | raw limb access: its word arguments are 32-byte cells |
@@ -3600,7 +3474,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/word.tl` | `w_slt` | passes its two 32-byte word cells |
 | `src-tl/exec/word.tl` | `w_add_c` | passes its three 32-byte word cells |
 | `src-tl/exec/word.tl` | `w_sub` | passes its three 32-byte word cells |
-| `src-tl/exec/word.tl` | `w_neg` | passes its two 32-byte word cells |
 | `src-tl/exec/word.tl` | `w_and` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_or` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_xor` | raw limb access: its word arguments are 32-byte cells |
@@ -3621,19 +3494,14 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/lib/cap.tl` | `cap_key_st` | raw store into the caller's n-word key array; @pre keeps s below n |
 | `src-tl/lib/json.tl` | `js_read_chunk` | raw read(2) into rt.tl's src, copied to js_in[js_len..js_len + r] with js_len + r < JS_CAP checked |
 | `src-tl/lib/json.tl` | `js_ib` | js_in is 0 or the JS_CAP-byte mapping js_read_all made (its only assignment); halts on 0 |
-| `src-tl/lib/json.tl` | `js_sb` | js_scratch is 0 or the JS_CAP-byte mapping js_init or j_parse made (its only assignments); halts on 0 |
-| `src-tl/lib/json.tl` | `j_sk` | j_stk is 0 or the J_STACK_CAP * 8-byte mapping j_init made (its only assignment); halts on 0 |
-| `src-tl/lib/json.tl` | `j_kd` | j_kids is 0 or the J_STK_BYTES-byte mapping j_init made (its only assignment); halts on 0 |
 | `src-tl/lib/json.tl` | `j_ib` | j_in is 0 or js_in (j_read_stdin, its only assignment), the JS_CAP-byte input mapping; halts on 0 |
 | `src-tl/lib/json.tl` | `j_node` | j_nodes is the J_NODE_CAP * 32-byte mapping j_init made, and 0 < n < j_count <= J_NODE_CAP (j_count is 0 before j_init, so the check halts then) |
-| `src-tl/lib/json.tl` | `j_hexc_clr` | j_hexc is 0 or the J_NODE_CAP * 16-byte mapping j_init made (its only assignment); id < J_NODE_CAP checked |
 | `src-tl/lib/json.tl` | `j_sptr` | a string or number node's bytes lie in the JS_CAP-byte input from j_start(n); halts unless off + l fits below JS_CAP |
 | `src-tl/lib/json.tl` | `j_kbuf` | j_name_add stores only buffers its @span proves to map n bytes; k < J_NAMES and l == j_klen[k] checked |
 | `src-tl/lib/json.tl` | `j_hex_word` | raw stores of a 32-byte word cell from at most 64 hex digits |
 | `src-tl/lib/json.tl` | `j_hex_bytes` | decodes into an arena buffer of j_hex_len bytes; the cache j_hexc (J_NODE_CAP * 16 bytes, private) holds (buffer, length) per node id < J_NODE_CAP, filled only here, and a cached buffer is returned only when its length equals j_hex_len(n); raw loads of the node's digits |
 | `src-tl/lib/layout.tl` | `ly_aff` | raw syscalls: sched_getaffinity(2) or sched_setaffinity(2) of process pid with one of its own 128-byte global masks, ly_rm, ly_pm or ly_lm |
 | `src-tl/lib/mem.tl` | `mem_alloc64` | arena allocation at init |
-| `src-tl/lib/mem.tl` | `mem_alloc8` | arena allocation at init |
 | `src-tl/lib/mem.tl` | `mem_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/lib/mem.tl` | `mem_at` | address inside a span; @pre and a halting check keep i within it |
 | `src-tl/mixnet_follow/follow.tl` | `mf_sys_abi` | execve(2) (nr 59: path the executable, a and b the 0-terminated mf_av and mf_env tables) or access(2), chdir(2), unlink(2) (nr 21, 80, 87) of path: every string passed is NUL-terminated (a literal, an argv copy or an mf_pool string mf_len measured) |
@@ -3648,7 +3516,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/bstore.tl` | `bs_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE), halting when it fails: the result maps n bytes shared with the processes forked after it |
 | `src-tl/net/bstore.tl` | `bs_fx` | raw syscall: futex on the 8-byte word at a (its declared span), shared (not FUTEX_PRIVATE): FUTEX_WAIT while its low 32 bits are v (op 0) with the relative timeout its caller bs_futex set in its own 16-byte bs_wts, or FUTEX_WAKE of all (any other op) |
 | `src-tl/net/conn.tl` | `nc_g_out` | nc_out is 0 or the rt_alloc(nc_cap) block nc_room made (its only assignment), nc_cap >= 65536; halts on 0 |
-| `src-tl/net/devp2p.tl` | `dp_inb` | dp_in is 0 or the DP_IN-byte block dp_bufs made (its only assignment); halts on 0 |
 | `src-tl/net/devp2p.tl` | `dp_outb` | dp_out is 0 or the DP_OUT-byte block dp_bufs made (its only assignment); halts on 0 |
 | `src-tl/net/devp2p.tl` | `dp_tmpb` | dp_tmp is 0 or the DP_TMP-byte block dp_bufs made (its only assignment); halts on 0 |
 | `src-tl/net/devp2p.tl` | `dw_in_msg` | dp_msg maps dp_n bytes (dp_take set both to the frame or dp_tmp); a..a+n inside it is checked here; halts otherwise |
@@ -3657,7 +3524,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/dpeers.tl` | `dw_sys_soerr` | getsockopt(2) SO_ERROR into dw_sol (its length in dw_sol + 8) |
 | `src-tl/net/dpeers.tl` | `dw_sys_accept` | accept4(2) SOCK_NONBLOCK, the peer's address into dw_aaddr/dw_alen |
 | `src-tl/net/dpeers.tl` | `dw_sys_poll` | poll(2) on the k pollfds of dw_pfd (k <= 20), no wait |
-| `src-tl/net/dpeers.tl` | `dw_live` | the program's hook node_dw_live: slot i turned live |
 | `src-tl/net/dpeers.tl` | `dw_block_n` | node_dw_block's hash 0 asks by number: it reads no hash bytes |
 | `src-tl/net/dpeers.tl` | `dw_cpw` | halts unless word i (bytes 8i..8i+8) lies inside the n-byte spans dst and src |
 | `src-tl/net/dpeers.tl` | `dw_gp_at` | dw_gp maps dw_gn bytes (dw_get / dw_block recorded the hook's length); gn == dw_gn and a..a+n inside it are checked here; halts otherwise |
@@ -3665,10 +3531,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/dpeers.tl` | `dw_conn` | dw_c[i] is 0 or the RX_SIZE-byte rt_alloc block dw_slot made (its only assignment); halts on 0 or i >= DW_MAX |
 | `src-tl/net/dpeers.tl` | `dw_in_at` | dw_ib[i] is 0 or the DW_IN-byte block dw_slot made (its only assignment); i < DW_MAX and off + n <= DW_IN are checked here; halts otherwise |
 | `src-tl/net/dpeers.tl` | `dw_out_at` | dw_ob[i] is 0 or the DW_OUT-byte block dw_slot made (its only assignment); i < DW_MAX and off + n <= DW_OUT are checked here; halts otherwise |
-| `src-tl/net/dpeers.tl` | `dw_ahb` | dw_ah is 0 or the 32 * DW_ANN-byte block dw_start made (its only assignment); halts on 0 |
-| `src-tl/net/dpeers.tl` | `dw_wantb` | dw_want is 0 or the 32 * DW_WANT-byte block dw_start made (its only assignment); halts on 0 |
-| `src-tl/net/dpeers.tl` | `dw_rtagb` | dw_rtag is 0 or the 8 * DW_RT-byte block dw_start made (its only assignment); halts on 0 |
-| `src-tl/net/dpeers.tl` | `dw_rtimeb` | dw_rtime is 0 or the 8 * DW_RT-byte block dw_start made (its only assignment); halts on 0 |
 | `src-tl/net/ecies.tl` | `ei_ctx` | call into crypto/aes_ctr.tl: the AES-128-CTR context under ei_k |
 | `src-tl/net/ecies.tl` | `ei_ctr` | call into crypto/aes_ctr.tl: CTR keystream over n caller bytes |
 | `src-tl/net/ecies.tl` | `ei_mul` | call into crypto/secp256k1_ecdh.tl: the constant-time ladder |
@@ -3693,27 +3555,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/peers.tl` | `np_peername` | getpeername(2) into np_sa (16 bytes, length in np_salen) |
 | `src-tl/net/peers.tl` | `np_pollfds` | poll(2) on np_pfd's first k entries |
 | `src-tl/net/peers.tl` | `np_qmap` | raw syscall: mmap(NULL, NP_SHALL, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE), halting when it fails: the result maps NP_SHALL bytes, shared with the processes cloned or forked after it |
-| `src-tl/net/resolver.tl` | `rv_init` | arena allocation of the resolver's buffers at init |
-| `src-tl/net/resolver.tl` | `rv_digg` | rv_dig is 0 or the RV_DIGN-byte arena block rv_init made (its only assignment); halts on 0 |
-| `src-tl/net/resolver.tl` | `rv_got_digg` | rv_got_dig is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0 |
-| `src-tl/net/resolver.tl` | `rv_txbg` | rv_txb is 0 or the RV_TXBN-byte arena block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_txg` | rv_tx is 0 or rv_txb + RV_HEAD, the last RV_TXN bytes of the RV_TXBN-byte block rv_init made (its only assignment); halts on 0 |
-| `src-tl/net/resolver.tl` | `rv_nbufg` | rv_nbuf is 0 or the RV_NBUFN-byte arena block rv_init made (its only assignment); halts on 0 |
-| `src-tl/net/resolver.tl` | `rv_fdigg` | rv_fdig is 0 or the RV_FDIGN-byte arena block rv_init made (its only assignment); halts on 0 |
-| `src-tl/net/resolver.tl` | `rv_fbufg` | rv_fbuf is 0 or the RV_FBUFN-byte arena block rv_init made (its only assignment); halts on 0 |
-| `src-tl/net/resolver.tl` | `rv_bparg` | rv_bpar is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0 |
-| `src-tl/net/resolver.tl` | `rv_aparg` | rv_apar is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0 |
-| `src-tl/net/resolver.tl` | `rv_sdigg` | rv_sdig is 0 or the RV_SDIGN-byte arena block rv_init made (its only assignment); halts on 0 |
-| `src-tl/net/resolver.tl` | `rv_sbufg` | rv_sbuf is 0 or the RV_SBUFN-byte arena block rv_init made (its only assignment); halts on 0 |
-| `src-tl/net/resolver.tl` | `rv_lbufg` | rv_lbuf is 0 or the RV_LBUFN-byte arena block rv_init made (its only assignment); halts on 0 |
-| `src-tl/net/resolver.tl` | `rv_bf_digg` | rv_bf_dig is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_msgs` | rv_m and rv_mn are set only in rv_decode, from its @span(m, n) parameters, so rv_m maps rv_mn bytes; m == rv_m and n == rv_mn are checked |
-| `src-tl/net/resolver.tl` | `rv_np_send` | node hook: np_send of net/peers.tl or the driver |
-| `src-tl/net/resolver.tl` | `rv_sy_bufg` | rv_sy_buf is 0 or the RV_SY_BUFN-byte arena block rv_sy_alloc made (its only assignment); halts on 0 |
-| `src-tl/net/resolver.tl` | `rv_sy_digg` | rv_sy_dig is 0 or the RV_SY_DIGN-byte arena block rv_sy_alloc made (its only assignment); halts on 0 |
-| `src-tl/net/resolver.tl` | `rv_sy_tipg` | rv_sy_tip is 0 or the 32-byte arena block rv_sy_alloc made (its only assignment); halts on 0 |
-| `src-tl/net/resolver.tl` | `rv_sy_hbg` | rv_sy_hb is 0 or the 32-byte arena block rv_sy_alloc made (its only assignment); halts on 0 |
-| `src-tl/net/resolver.tl` | `rv_dv_bufg` | rv_dv_buf is 0 or the RV_DV_BUFN-byte arena block rv_dv_alloc made (its only assignment); halts on 0 |
 | `src-tl/net/rlpx.tl` | `rx_ax` | call into crypto/aes_ctr.tl: an AES-256 context under a 32-byte key |
 | `src-tl/net/rlpx.tl` | `rx_ecb` | call into crypto/aes_ctr.tl: one AES block, 16 bytes in and out |
 | `src-tl/net/rlpx.tl` | `rx_kx` | call into crypto/keccak_stream.tl: a new or reset state |
@@ -3734,10 +3577,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/stream.tl` | `ns_x` | call into crypto (x25519.tl) |
 | `src-tl/net/stream.tl` | `ns_cp_seal` | call into crypto (chacha20poly1305.tl) |
 | `src-tl/net/stream.tl` | `ns_cp_open` | call into crypto (chacha20poly1305.tl) |
-| `src-tl/net/sxres.tl` | `sq_zb` | sq_zbuf is 0 or the SQ_ZB-byte block sq_init made (its only assignment); halts on 0 |
-| `src-tl/net/sxres.tl` | `sq_xb` | sq_xbuf is 0 or the SQ_ZB-byte block sq_init made (its only assignment); halts on 0 |
-| `src-tl/net/sxres.tl` | `sq_fb` | sq_fbuf is 0 or the SQ_FB-byte block sq_init made (its only assignment); halts on 0 |
-| `src-tl/net/sxres.tl` | `sq_txb` | sq_tx is 0 or the SQ_TXN-byte block sq_init made (its only assignment); halts on 0 |
 | `src-tl/node/codec.tl` | `pool_span` | dec_field sets po[f] and pl[f] together to bytes inside the [p, lim) it decodes (dec_txl_at inside the list payload dec_listof recorded), which the caller keeps mapped while it reads the pool; f >= POOL or n != pl[f] halts (checked here) |
 | `src-tl/node/fin.tl` | `nfin_id96` | id is a nonzero nfin_identity result: one of the NFIN_SLOTS 96-byte entries of nfin_ids or the 96-byte nfin_anchor (arena blocks nfin_init allocated, never freed); halts otherwise |
 | `src-tl/node/fin.tl` | `nfin_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
@@ -3749,17 +3588,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/handler.tl` | `hd_lg_add` | logs.tl's record layout in lg_init's LG_HEAP-byte heap and LG_MAX-entry table; halts unless ntop <= 4 and the 44 + 32 * ntop + n record bytes at lg_hp fit in LG_HEAP, and past LG_MAX logs; copies a20 (20 bytes), ntop topic words and n data bytes |
 | `src-tl/node/handler.tl` | `hd_wa_at` | sg_wa, sg_wa_len are set together (sig_prim: the WebAuthn data, inside the decoded span (a, n) sig_parse read, which stays mapped with the pool; saves restore both); halts unless k == sg_wa_len |
 | `src-tl/node/handler.tl` | `hd_hx_rec` | hd_hx is imp_hx, import.tl's arena_alloc(IMP_MAX_TX * HD_HX) (its only assignment, beside hd_hx_n, the block's tx count); 0 outside the block's hd_hx_n slots, else record tx - hd_hx_t0; halts unless hd_hx_n <= IMP_MAX_TX |
-| `src-tl/node/handler_key.tl` | `hd_kct` | hd_kc_topic is 0 or the 32-byte nd_alloc of hd_kc_init (its only assignment); halts on 0 |
 | `src-tl/node/handler_par_tail.tl` | `px_pn_rec` | px_pn pair j holds a record and its length n, stored together by px_pn_put from its @span(rec, n) (records stay mapped for the block); halts unless n matches |
 | `src-tl/node/handler_par_tail.tl` | `px_exec_tx` | node interface: exec_tx (handler.tl) runs pool transaction tx from sender with env, its only effects the worker's state and the px record px_begin opened |
 | `src-tl/node/handler_par_tail.tl` | `px_hint_find` | node state interface: the embedder's state_hint_find, reading the key's 20 (and 32) bytes |
-| `src-tl/node/hex.tl` | `nd_alloc` | arena_alloc halts when the arena is full |
-| `src-tl/node/hex.tl` | `nd_mmap` | mmap halts when the mapping fails, and maps at least n bytes |
 | `src-tl/node/hex.tl` | `nd_map` | mmap(2) of n read-write MAP_ANONYMOUS and MAP_NORESERVE bytes, MAP_SHARED when sh is 1 and MAP_PRIVATE otherwise; 0 when the mapping fails; then madvise(2) MADV_HUGEPAGE of a mapping of 2 MiB or more (ND_HUGE), MADV_NOHUGEPAGE under nd_mmap_sparse (nd_shm_sparse 1), a hint that changes no contents |
 | `src-tl/node/hex.tl` | `nd_prefault` | madvise(2) MADV_POPULATE_WRITE (23) of the whole pages over [a, a + n): it only faults in pages already mapped read-write, contents kept, and fails harmlessly past them; with touch 1 (after EINVAL or ENOSYS) or 2, rewrites the byte at a and at every 4 KiB page start in (a, a + n) with its own value, which callers that ask pass only for n bytes at a they mapped read-write and no other process writes yet |
 | `src-tl/node/import.tl` | `imp_logs_of` | if_logs and if_logs_len are set together by the handler (its log list, mapped for the block) or imp_receipt_put (imp_nologs, 1 byte); halts unless n is if_logs_len and if_logs is set |
 | `src-tl/node/import.tl` | `imp_rt_put` | rt is imp_rt_pick's: imp_px_rt (imp_px_bloom's record) or if_rtail (node/handler.tl), each a u64 length then that many bytes, the bloom string (259 bytes) first |
-| `src-tl/node/import.tl` | `imp_rq_m` | imp_rq_buf is 0 or IMP_RQ_CAP mapped bytes: imp_rq_start's and node/pipe.tl's mmap(IMP_RQ_CAP), or drivers/node_build.tl's nbk_rq slot of its NBP_D x IMP_RQ_CAP ring; halts on 0 |
 | `src-tl/node/import.tl` | `imp_rq_roots` | walks the cnt entries imp_rq_put staged at p (type, status, cumulative gas, log list length, the list padded to 8), which its callers (node/pipe.tl, drivers/node_build.tl, store/trie_async.tl) keep inside the buffer the entries were staged or copied to; root32 and bloom are their 32- and 256-byte outputs |
 | `src-tl/node/import.tl` | `imp_now_us` | clock_gettime(2) (CLOCK_MONOTONIC) into imp_clk, the 16-byte arena block imp_init allocates (the arena never frees), read back as us |
 | `src-tl/node/import.tl` | `imp_px_futex` | futex(2) FUTEX_WAIT or FUTEX_WAKE (shared) on the 8-byte word a spans, its timeout the 16-byte imp_px_fts or none: the kernel reads nothing else |
@@ -3767,19 +3602,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/import.tl` | `imp_pa_at` | imp_pa_tab is 0 or exec/par_ahead.tl's pax_tab, the nd_shm map of PAX_REG0 + pax_w * PAX_WREG bytes pax_init makes (never unmapped): its control page, headers and the record regions whose offsets and lengths the headers hold; halts on 0 and on an offset or length past 2^40 |
 | `src-tl/node/import.tl` | `imp_env_read` | open(2), read(2) and close(2) of /proc/self/environ (the NUL-terminated path imp_px_env) into the IMP_ENVCAP-byte span b: its length, at most IMP_ENVCAP |
 | `src-tl/node/import.tl` | `imp_pdeath` | prctl(2) PR_SET_PDEATHSIG, getppid(2) and exit_group(2): no memory arguments |
-| `src-tl/node/import.tl` | `imp_st_begin` | node/iface.tl's state_begin_block: number, and 0 (no parent root: deferred) or the parent's 32-byte state root, which the backends take though its span names 32 bytes |
 | `src-tl/node/import.tl` | `cr_open` | open(2) of the NUL-terminated name in its own 16-byte cr_fn (tl-crit.bin), O_WRONLY   O_CREAT   O_TRUNC, mode 0644: the fd or a negative errno |
 | `src-tl/node/mempool.tl` | `mp_sys_open` | open(2) of the caller's 0-terminated path, O_RDONLY   O_NONBLOCK (a raw syscall; the kernel reads the path and fails on a bad pointer) |
 | `src-tl/node/mempool.tl` | `mp_raw_of` | mp_raw[s] is 0 or maps mp_cap[s] bytes: every assignment sets both (mp_add: an arena block of that size; rcw_one: the job's len bytes; node_build's nbk_fill/nbp_fill: an entry's len bytes, checked inside the NBP_SEL-byte selection; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s] |
-| `src-tl/node/mempool.tl` | `mp_hash_of` | mp_h is 0 or the MP_N * 32-byte arena block mp_init allocated (its only assignment); halts on 0 and on s >= MP_N |
-| `src-tl/node/mempool.tl` | `mp_hhp` | mp_hh is 0 or the 32-byte arena block mp_init allocated (its only assignment; the arena never frees); halts on 0 |
-| `src-tl/node/mempool.tl` | `mp_lbp` | mp_lb is 0 or the MP_LB-byte arena block mp_init allocated (its only assignment; the arena never frees); halts on 0 |
-| `src-tl/node/mempool.tl` | `mp_txp` | mp_tx is 0 or the MP_MAXTX-byte arena block mp_init allocated (its only assignment; the arena never frees); halts on 0 |
 | `src-tl/node/mempool.tl` | `mp_key` | load64 of the caller's hash: every caller passes a 32-byte hash (mp_hh, a slot's mp_h entry, a driver's or RPC request's hash buffer), as callers pass mem_eq its buffers |
 | `src-tl/node/mempool.tl` | `sc_sys_open` | open(2) of the 0-terminated global path sc_envp, read-only (a raw syscall) |
-| `src-tl/node/mempool.tl` | `sc_slot` | sc_tab is 0 or the SC_N * SC_SZ-byte arena block sc_tab_buf allocated (its only assignment; callers call sc_enabled first), halts on 0; the entry index is masked below SC_N; reads the first 8 bytes of the caller's 32-byte hash h32 (mp_key) |
-| `src-tl/node/pc.tl` | `np_c20` | arena_alloc(32) maps 32 fresh bytes (it halts when full); stores at offsets 0..3 |
-| `src-tl/node/pc.tl` | `np_c32` | arena_alloc(32) maps 32 fresh bytes (it halts when full); four 8-byte stores at offsets 0..24 |
 | `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers check np_need(n, i + 1) first, so the input holds its 32 bytes |
 | `src-tl/node/pc_dex.tl` | `dx_alloc` | bump allocation inside dx_heap; halts (exit 93) past DX_HEAP |
 | `src-tl/node/pc_p384_jit.tl` | `p384j_rd` | raw loads of p384v's first and last words at base = bufaddr(p384v_at) + 8, the address the layout puts p384v at |
@@ -3788,7 +3615,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pipe.tl` | `pp_xhist` | store/state.tl's state_sload / state_sstore (@legacy, not checked yet) on pp_hbuf (96 bytes): the open block's EIP-2935 history slot (num - 1) % 8191 rewritten from old32 to new32 when it holds old32; 1 when rewritten |
 | `src-tl/node/pipe.tl` | `pp_xbuf` | pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates: the n bytes at p (a candidate slot's raw bytes and length) copied there as the last block built (pr_p = n); halts on n > PR_CAP |
 | `src-tl/node/pipe_cand.tl` | `ppc_kill_group` | kill(2): SIGKILL of the caller's process group (pid 0); no memory argument |
-| `src-tl/node/propose.tl` | `pr_x_begin_block` | the state backend's state_begin_block of slot s's block number with no parent root pointer (0, which the backends read as the zero root) |
 | `src-tl/node/rlp.tl` | `enc_at` | wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP |
 | `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
 | `src-tl/node/rpc.tl` | `rs_fdmap` | mmap(2) MAP_SHARED   MAP_FIXED of fd, a file of at least n bytes, over [at, at + n), a range this process mapped read-write (rs_mem's first rs_cap bytes): 1 when the range maps the file; else MAP_PRIVATE   MAP_ANONYMOUS   MAP_FIXED   MAP_NORESERVE over it again and 0, so the range stays mapped |
@@ -3806,8 +3632,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/state_disk3.tl` | `d3_raw` | p is a caller's buffer of n bytes: a 32-byte root or digest the node passes, a NUL-terminated path read only up to its NUL, or the write-set buffer of n bytes ovl_dump and ovl_load are given |
 | `src-tl/node/state_disk3_hot.tl` | `d3h_nice` | raw syscall: setpriority(PRIO_PROCESS, this process, 10): the builder yields the cores to the node; no memory argument |
 | `src-tl/node/state_disk3_hot.tl` | `d3h_wait` | raw syscall: wait4(pid, d3h_wst, WNOHANG when nohang, 0) on the builder this process forked, retried on EINTR; its own 16-byte status buffer |
-| `src-tl/node/state_disk3_hot.tl` | `d3h_tab` | d3h_mem is 0 (halts) or the D3H_M-byte mapping nd_shm made (d3h_init): returned with that span |
-| `src-tl/node/state_disk3_hot.tl` | `d3hf_tab` | d3hf_mem is 0 (halts) or the D3HF_M-byte mapping nd_shm made (d3h_init): returned with that span |
 | `src-tl/node/state_disk3_pfb.tl` | `d3pf_snd` | senders is node/import.tl's imp_senders (arena_alloc(IMP_MAX_TX * 32), 32 bytes a tx) the seam passes, and k < n <= IMP_MAX_TX its transaction, so senders + 32 * k maps 32 bytes (the address in its first 20) |
 | `src-tl/node/state_disk3_pfb.tl` | `d3pf_need` | need is node/import.tl's imp_px_need (arena_alloc(IMP_MAX_TX), a byte a tx) the seam passes when nonzero, and k < n <= IMP_MAX_TX its transaction, so need + k maps a byte |
 | `src-tl/node/state_disk3_pftx.tl` | `d3pf_coinbase` | imp_env is node/import.tl's BE_SIZE-byte arena block (imp_init's arena_alloc(BE_SIZE), its only assignment; the arena never frees), nonzero (checked by the caller), and BE_COINBASE + 20 <= BE_SIZE: its 20-byte beneficiary |
@@ -3818,11 +3642,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/state_full.tl` | `sf_sys_stat` | stat(2) of the caller's NUL-terminated path into the 256-byte sf_stb (struct stat is 144 bytes; the kernel reads the path and fails on a bad pointer) |
 | `src-tl/node/state_full.tl` | `sf_unmap` | munmap(2) of the n bytes at p that the caller mapped and drops after (prestate_bloat_file's mmap(n), node/snap.tl's sn_map_ro(fd, n)) |
 | `src-tl/node/val_glue.tl` | `vg_rawb` | vg_rawa is the RAW_CAP-byte arena block node_start allocated into raw (its only assignment, made with raw's; the arena never frees); halts unless raw is that block |
-| `src-tl/node/val_glue.tl` | `vg_gkey` | vg_g_keys is 0 or the 32 * VG_GMAX-byte arena block vg_gossip_line allocated (its only assignment; the arena never frees); halts on 0 and on j >= VG_GMAX |
 | `src-tl/node/val_glue.tl` | `vg_gbp` | vg_gb is 0 or the VG_GB_CAP-byte block node_gossip_tx allocated (its only assignment); halts on 0 and on n > VG_GB_CAP |
-| `src-tl/node/val_glue.tl` | `vg_dwbp` | vg_dwb is 0 or the VG_DWB-byte block allocated here (its only assignment); nd_alloc halts rather than return 0 |
 | `src-tl/node/val_glue.tl` | `vgl_sf_bl_root` | the state backend's sf_bl_root (node/state_full.tl, node/state_disk3.tl) is 0 or its 32-byte bloated root (bufaddr of a 32-byte global): the state files' root into the 32 bytes at out32, 0 when none was loaded |
-| `src-tl/node/val_glue.tl` | `vgl_state_sload` | store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
 | `src-tl/node/val_glue.tl` | `vgl_vr_anchor` | node/val_rpc.tl's vr_anchor of the vt_tip_len block bytes at vt_tip_raw (the voter's tip block, a pointer without a span) |
 | `src-tl/node/voter.tl` | `vt_rawb` | vt_raw[i] / vt_cap[i] are assigned together only in vt_init, to nd_mmap(VT_SLOTB) / VT_SLOTB (never unmapped), and in vt_keep_slot, to nd_alloc(c) / c (an arena block; the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i] |
 | `src-tl/node/voter.tl` | `vtx_ovl_has` | the state backend's ovl_has for node/vpx.tl and node/pipe.tl: d32 is 32 bytes (vpx_vdig, vpx_vpar and pp_dg slot digests, which carry no span) |
@@ -3830,24 +3651,16 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/voter.tl` | `vtx_ovl_commit` | the state backend's ovl_commit for node/vpx.tl: d32 is 32 bytes (a vpx_at entry digest) |
 | `src-tl/node/voter.tl` | `vt_now_ms` | clock_gettime(2) (CLOCK_REALTIME) into vt_ts, the 16-byte arena block vt_init allocates (its only assignment; the arena never frees), read back as ms (seconds * 1000 does not wrap for 584 million years); halts on 0 |
 | `src-tl/node/voter.tl` | `vt_bytes` | p is vt_raw[s] / vt_tip_raw with n = vt_len[s] / vt_tip_len (vt_keep_slot sized them), vt_raw[s] with n at most vt_cap[s] (vt_node_block, after vt_keep_slot sized it to n) or a caller's received message of n bytes; halts if [p, p + n) wraps |
-| `src-tl/node/voter.tl` | `vtx_hint_flag` | imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): stores v at byte 0 of hint k; halts on 0, on k >= IMP_MAX_TX and on v > 255 |
-| `src-tl/node/voter.tl` | `vtx_hint_from` | imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): bytes 1..21 of hint k, its sender; halts on 0 and on k >= IMP_MAX_TX |
 | `src-tl/node/voter.tl` | `vtx_sc_from` | e is a nonzero sc_get result (node/mempool.tl): an SC_SZ-byte entry of the sender cache sc_tab, whose bytes 32..52 hold the sender; halts on 0 |
 | `src-tl/node/voter.tl` | `vtx_rxm` | vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init, to nd_mmap(VT_RXCAP) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e] |
-| `src-tl/node/vpx.tl` | `vpx_ctlp` | vpx_ctl is 0 or the 4096-byte shared control page vpx_init maps with nd_shm (its only assignment; never unmapped); halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_logp` | vpx_log is 0 or the VPX_LOG-byte shared ring vpx_init maps with nd_shm (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_payp` | vpx_pay is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_bufp` | vpx_buf is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_ehp` | vpx_eh is 0 or the VPX_HDR-byte arena block vpx_init allocates (its only assignment; the arena never frees); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
-| `src-tl/node/vpx.tl` | `vpx_mmap` | mmap (tl's builtin) of n private bytes, at start-up only (vpx_init) |
-| `src-tl/node/vpx.tl` | `vpx_alloc` | arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init) |
-| `src-tl/node/vpx.tl` | `vpl_state_begin_block` | the state front's state_begin_block with parent root 0 (none), which its @span(parent_root32, 32) cannot state |
 | `src-tl/oracle/native_g0.tl` | `nat_g_errors` | calls errs.tl's g_errors, which is not @total |
 | `src-tl/oracle/native_g0.tl` | `g0n_const` | g0m_const(c) for c < n_consts, the module's own constant count (gen0 emits no name for it) |
 | `src-tl/oracle/replay.tl` | `side_call` | calls interp.tl's interp_call until interp.tl is checked by the compiler swarm |
 | `src-tl/proto/mc.tl` | `mc_slot` | mc_states_mem maps mc_alloc * KW words (mc_init sets both together); k < mc_alloc is checked, so the slot's KW words lie inside it |
-| `src-tl/proto/mc.tl` | `mc_tp` | mc_tmp is 0 or the KW * 8 + 8-byte mapping mc_init made (its only assignment); halts on 0 |
 | `src-tl/proto/mc.tl` | `mc_rp` | mc_r1..mc_r4 are 0 or the KW * 8 + 8-byte mappings mc_init made (their only assignments); halts on 0 or k past 4 |
 | `src-tl/proto/mc.tl` | `mc_tab_ld` | mc_table maps mc_slots words (mc_init sets both together); halts unless n is mc_slots and the table is mapped; mc_ld checks i < n |
 | `src-tl/proto/mc.tl` | `mc_tab_st` | mc_table maps mc_slots words (mc_init sets both together); halts unless n is mc_slots and the table is mapped; mc_st checks i < n |
@@ -3866,7 +3679,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/rlp.tl` | `rlp_copy_from` | copies src[i..i + n] to buf[o..o + n]: buf and src are spans of cap and sn bytes, and o + n <= cap and i + n <= sn are checked (halts otherwise) |
 | `src-tl/rlp.tl` | `rlp_check` | buf + off and buf + end are addresses in the caller's buffer |
 | `src-tl/rt.tl` | `rt_mmap` | mmap(2) of n bytes |
-| `src-tl/rt.tl` | `rt_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/rt.tl` | `rt_call2` | call into generated code: f is the entry of a JIT page the caller built and made executable |
 | `src-tl/store/datadir.tl` | `dd_gse` | dd_gs maps dd_gs_cap entries of DD_GS_E bytes (dd_gs_alloc); i < dd_gs_cap is checked (halts otherwise) |
 | `src-tl/store/datadir.tl` | `dd_now_ms` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte dd_ts |
@@ -3905,15 +3717,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/drivers/v3_rt_bench.tl` | `vb_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte vb_arg; its length |
 | `src-tl/store/drivers/v3_rt_fork.tl` | `f_argv` | the argv intrinsic: at most 28 bytes of argument i into the 32-byte f_arg; its length |
 | `src-tl/store/lines.tl` | `mv_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte mv_arg; its length |
-| `src-tl/store/mpt.tl` | `mpt_block` | arena_alloc and mmap halt when they fail, and give at least n bytes |
 | `src-tl/store/mpt.tl` | `mpt_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/store/mpt.tl` | `mpt_slw` | base maps n bytes (its declared span); k <= n / 8 and off <= n - 8 k are checked (halts otherwise), so base + off maps 8 k bytes |
 | `src-tl/store/mpt_mem.tl` | `mm_at` | mm_pool maps mm_cap bytes once mm_init set it (mm_os_init halts unless it maps them; state.tl's pool sharing only remaps them MAP_FIXED, and mm_fork_skip's MADV_DONTFORK keeps them mapped in this process); p - mm_pool <= mm_cap and k <= mm_cap - (p - mm_pool) are checked (halts otherwise) |
 | `src-tl/store/mpt_mem.tl` | `mm_os_init` | mmap(2) of n bytes for the pool (halts when it fails, so the result maps n bytes) and madvise(2) MADV_HUGEPAGE on them; mprotect(2) read+exec of img, a page mapped for the stubs alone (mm_pf_build) that nothing writes after: mm_pf_code |
 | `src-tl/store/mpt_mem.tl` | `mm_pf` | call2 of a stub mm_pf_build assembled (mm_os_init sealed it read+exec): + 0 and + 64 only prefetch (never fault, write nothing); + 512 reads node words of the trie its cursor a (in mm_pw) names, and the cursor's 32-byte key, and writes only the cursor |
 | `src-tl/store/mpt_mem.tl` | `mm_madv` | madvise(2): 14 (MADV_HUGEPAGE), 22 (MADV_POPULATE_READ) and 23 (MADV_POPULATE_WRITE) of pool pages, and of store/state.tl's tables, slabs and overlay, keep them mapped with their contents (a hint, or the pages faulted in); 10/11 (MADV_DONTFORK/DOFORK) of the pool around forks of workers that never touch the trie (node/import.tl imp_px_start), and of the pool, tables and slabs store/state.tl mapped at its fixed range around forks of processes that read no state (mm_fork_idle), and of the whole private mappings store/state_r3.tl sr3_scan found in /proc/self/maps (start and length as listed) around forks of r3's workers, which never read them (sr3_fork_skip), so they stay mapped in every process that reads them |
-| `src-tl/store/r3.tl` | `r3_wp` | r3_wp0 is 0 or the 4096-byte private page r3s_wof made in r3_respawn (its only assignment); halts on 0 |
-| `src-tl/store/r3.tl` | `r3_sh` | r3_sh0 is 0 or the R3_SHB-byte shared mapping r3s_shm made in r3_start (its only assignment); halts on 0 |
 | `src-tl/store/r3.tl` | `r3_pool` | r3_pw is a global array of R3_PW words, R3_PB bytes: its address (an argument naming a global array passes its address) maps R3_PB bytes |
 | `src-tl/store/r3.tl` | `r3_lmj_call` | calls r3_lmj, generated once by r3_lmj_build in the process that starts r3 and never rewritten, only when it is not 0, with d below 256 in the top byte of the user address ln: it reads only ln[0, 96) and writes only w[49, 169), and returns 0 or len << 16 plus 76 or 77, the message being len bytes from there |
 | `src-tl/store/r3.tl` | `r3_bmj_call` | calls r3_bmj, generated once by r3_bmj_build in the process that starts r3 and never rewritten, only when it is not 0: it reads only xn[0, 768) and writes only w[5, 537), and returns 0 or len << 16 plus 5 or 6, the message being len bytes from w + 5 or w + 6 |
@@ -3928,7 +3737,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/r3_sys.tl` | `r3s_futex` | raw syscall: futex on the 8-byte word at a (its declared span), from its two callers below: FUTEX_WAIT while it holds v (op 0) with the relative timeout in its own 16-byte r3s_ws, or FUTEX_WAKE of all (any other op) |
 | `src-tl/store/r3_sys.tl` | `r3s_reap` | raw syscall: wait4(pid, its own 8-byte r3s_wst, nohang ? WNOHANG : 0, NULL): the kernel writes at most the 4-byte status there |
 | `src-tl/store/r3_sys.tl` | `r3s_madv` | raw syscall: madvise(a, n, advice) on the caller's n-byte span at a, advice MADV_HUGEPAGE (14, a hint) or MADV_POPULATE_WRITE (23, the pages faulted in, zero as they were) from its two callers below: no contents change; its result is ignored |
-| `src-tl/store/simdisk.tl` | `sd_alloc` | arena_alloc halts when the arena is full, and gives n zeroed bytes |
 | `src-tl/store/simdisk.tl` | `sd_at` | sd_mem maps sd_memsz bytes once sd_init set both (sd_alloc's n-byte span, never freed); sd_mem != 0, off <= sd_memsz and k <= sd_memsz - off are checked (halts otherwise), so sd_mem + off maps k bytes |
 | `src-tl/store/simdisk.tl` | `sd_bread` | p is a raw page address from the caller's bufs word array; sd_get_batch's contract is that every bufs[i] has SD_BPAGE bytes |
 | `src-tl/store/state.tl` | `st_mapat` | mmap(2) of n read-write private anonymous MAP_NORESERVE bytes at a with MAP_FIXED_NOREPLACE (never over an existing mapping; one the kernel placed elsewhere is unmapped), else the mmap builtin, which halts when the mapping fails: maps at least n bytes |
@@ -4004,7 +3812,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_root.tl` | `v2r_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |
 | `src-tl/store/v2_root.tl` | `v2r_pdeath` | raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a worker dies with the process that forked it, and exits at once if that one is already gone |
 | `src-tl/store/v2_root.tl` | `v2r_pair` | raw syscall: socketpair(AF_UNIX, SOCK_SEQPACKET   SOCK_CLOEXEC, 0, sv) into its own 16-byte v2r_ms; the two fds into v2r_ch at 2w (the parent's end) and 2w + 1 (the worker's; w < V2R_WMAX checked); 1 when it fails |
-| `src-tl/store/v2_root.tl` | `v2r_hash` | keccak256_many over the caller arrays v2r_ks, v2r_kl and v2r_kd (V2R_CH words each, v2r_bsetup mapped them), whose first cnt <= V2R_CH entries v2r_kset filled: messages inside v2r_mg, 32-byte digests inside v2r_lref, v2r_br or the result region |
 | `src-tl/store/v2_root.tl` | `v2r_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own V2R_ENVB-byte v2r_envb, close; returns the bytes read |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_open_fd` | raw syscalls: open(O_RDWR   O_CLOEXEC, with O_CREAT when create is 1) of v2wd_path, which v2wd_open NUL-terminates within its 4096 bytes; fstat into its own 256-byte v2wd_st (st_size at +48); close on failure |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_grow_fd` | raw syscalls: fallocate(fd, 0, 0, size), or ftruncate(fd, size) when the filesystem refuses fallocate, on the open WAL file |
@@ -4023,7 +3830,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_wal_file.tl` | `v2wd_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts (78) when it fails, so the result maps n bytes shared with the processes forked after it |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_nap` | raw syscall: nanosleep of us microseconds (below 1 s) on its own 16-byte v2wd_ts |
 | `src-tl/store/v3_rt.tl` | `v3t_wof` | raw syscalls: mmap(NULL, 4096, PROT_READ   PROT_WRITE, MAP_PRIVATE   MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero |
-| `src-tl/store/v3_rt.tl` | `v3t_wp` | v3t_wof0 is 0 or the 4096-byte private page v3t_wof made in v3t_init (its only assignment); halts on 0 |
 | `src-tl/store/v3_rt.tl` | `v3t_shm` | raw syscalls: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE), halting when it fails, so the result maps n bytes shared with the processes forked after it; then madvise(p, n, MADV_HUGEPAGE) of that mapping, its result ignored |
 | `src-tl/store/v3_rt.tl` | `v3t_madv_pop` | raw syscall: madvise(p + off, len, MADV_POPULATE_WRITE) of the n-byte mapping p names, only when off + len is within it (else 1, nothing done): its pages present and writable, their contents unchanged; the result (0, or a negative errno) |
 | `src-tl/sys.tl` | `sys_open` | syscall: open(2), retried on EINTR |
@@ -4054,31 +3860,21 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_par.tl` | `xy_st` | xy_m is 0 or an XE_BYTES-byte kernel state the leader named (xy_open, xy_use; a worker takes it from the round's arguments), each mapped shared by the leader's caller before the pool's fork; halts on 0 |
 | `src-tl/xe/xe_par.tl` | `xy_arena` | xy_reg is 0 or the xy_np * XY_ARB-byte shared mapping xy_open made (its only assignment); s is checked below xy_np, so arena s lies inside it; halts on 0 |
 | `src-tl/xe/xe_par.tl` | `xy_slice` | xy_wsr is 0 or the xy_np * XY_SLB-byte shared mapping xy_open made; s is checked below xy_np; halts on 0 |
-| `src-tl/xe/xe_par.tl` | `xy_pvp` | xy_pv is 0 or the XY_PVB-byte private mapping this process made (xy_open in the leader, xy_worker in a forked worker: their only assignments); halts on 0 |
-| `src-tl/xe/xe_par.tl` | `xy_dcp` | xy_dc is 0 or the XY_DCB-byte shared mapping xy_open made (its only assignment); halts on 0 |
 | `src-tl/xe/xe_par.tl` | `xy_ref` | xe_par_block's and xe_ser_block's caller maps xy_n u32 refs at xy_refs; j is checked below xy_n, so its 4 bytes lie inside; halts on 0 |
 | `src-tl/xe/xe_par.tl` | `xy_rec` | the record (XR) of position j: the caller maps xy_ns records of XR_SZ bytes at xy_slab (admission's pool slab); its ref is checked below xy_ns; halts on 0 |
 | `src-tl/xe/xe_par.tl` | `xy_cell` | result cell j: the caller maps xy_n cells of XE_RES bytes at xy_res, shared with the pool's workers (mapped before the fork); j is checked below xy_n; halts on 0 |
-| `src-tl/xe/xe_par.tl` | `xy_ent` | entry e (esz bytes) of chunk c in arena s: c is checked below XY_NCH and 16 + (e + 1) * esz within the chunk, and a chunk or the slack page follows every chunk, so 48 bytes from the entry are mapped |
 | `src-tl/xe/xe_par.tl` | `xy_msg` | a message address taken from this round's lists (an entry of a chunk in an arena, kept in a table or a deferred list): checked to lie in the arenas with 48 bytes left, which every chunk entry has (a chunk or the slack page follows each chunk) |
-| `src-tl/xe/xe_par.tl` | `xy_slw` | the write-set slice of shard s from offset off, checked at most XY_SLWL so XE_WSB bytes follow inside the slice |
-| `src-tl/xe/xe_pool.tl` | `xh_cp` | xh_ctl is 0 or the XH_CTLB-byte shared mapping xh_open made (its only assignment); halts on 0 |
-| `src-tl/xe/xe_pool.tl` | `xh_word` | xh_ctl is 0 or the XH_CTLB-byte shared mapping xh_open made; off is checked to leave 8 bytes inside it (a halt otherwise); halts on 0 |
 | `src-tl/xe/xe_ring.tl` | `xq_reg` | xq_base[q] is 0 or the shared mapping of at least XQ_HDR bytes xq_mk made for q (its only assignment); q is checked below xq_n; halts on 0 |
 | `src-tl/xe/xe_ring.tl` | `xq_ent` | ring q maps XQ_HDR + (xq_mask[q] + 1) << xq_esh[q] bytes (xq_mk); idx is masked by xq_mask[q] and k is checked against 1 << xq_esh[q] (halts otherwise), so the k bytes lie inside entry idx |
 | `src-tl/xe/xe_ring.tl` | `xq_runp` | ring q maps XQ_HDR + (xq_mask[q] + 1) << xq_esh[q] bytes (xq_mk); (idx & mask) << esh + bytes <= (mask + 1) << esh is checked (halts otherwise), so the bytes lie inside the entries |
 | `src-tl/xe/xe_ring.tl` | `xq_abyte` | arena a maps XQ_HDR + xq_mask[a] + 1 bytes (xq_mk); (off & mask) + len <= mask + 1 is checked (halts otherwise), so the len bytes lie inside it |
 | `src-tl/xe/xe_ring.tl` | `xq_regn` | xq_base[q] maps xq_bytes[q] bytes (xq_mk sets both, their only assignment); q is checked below xq_n and n against xq_bytes[q] (halts otherwise) |
-| `src-tl/xe/xe_ring.tl` | `xq_sl8` | base maps 4096 bytes (its declared span) and off <= 4088 (the precondition), so base + off maps 8 |
-| `src-tl/xe/xe_ring.tl` | `xq_rp` | xq_rp0 is 0 or the 4096-byte private page xo_wof made in xq_roleinit (its only assignment); halts on 0 |
 | `src-tl/xe/xe_ring.tl` | `xq_ntlines` | d maps (len + 63) & ~63 bytes (xq_abyte over the line-rounded reservation xq_aput made) and s maps len (the caller's span): xo_ntcpy writes d[0, len & ~7) from s, then one word built in the 8-byte xq_tw from s's last len & 7 bytes at d + (len & ~7), then zeros from the 64-byte xq_z64 up to the rounded end; reads s only below len |
 | `src-tl/xe/xe_seal.tl` | `xsl_tsrc` | xsl_tp[k] is the address of xsl_tl[k] readable bytes: xsl_val, xsl_put and xsl_put_gen's contract with their caller, which keeps them mapped and unchanged until xsl_root or xsl_block returns; k < XSL_MAXN and l == xsl_tl[k] are checked (halts otherwise) |
 | `src-tl/xe/xe_seal.tl` | `xsl_qsrc` | xsl_qp[k] is the address of xsl_ql[k] readable bytes: xsl_put_gen's contract with its caller, which keeps them mapped and unchanged until xsl_block returns; k < XSL_MAXN and l == xsl_ql[k] are checked (halts otherwise) |
 | `src-tl/xe/xe_seal.tl` | `xsl_rec` | xsl_rp[k] is the address of an XR_SZ-byte record: xsl_put's contract with its caller, which keeps it mapped and unchanged until xsl_block returns; k < XSL_MAXN is checked (halts otherwise) |
-| `src-tl/xe/xe_seal.tl` | `xsl_shp` | xsl_sh is 0 or the XSL_SH-byte shared mapping xsl_start made (xo_map); xsl_stop and xsl_hwait (a dead helper) set it back to 0, and its callers run only while it is set; halts on 0 |
 | `src-tl/xe/xe_shadow.tl` | `xe_sh_logs` | if_logs and if_logs_len are set together by exec_tx (node/handler.tl hd_logs_build: the list in its hd_out buffer, mapped for the block); halts unless n is if_logs_len and if_logs is set |
 | `src-tl/xe/xe_shadow.tl` | `xe_sh_rtail` | if_rtail is node/handler.tl hd_out, whose list if_logs is at if_rtail + 267 (hd_logs_build sets them together); halts unless that holds |
-| `src-tl/xe/xe_shadow.tl` | `xe_sh_meta` | node/import.tl imp_px_meta (@legacy): reads the fields of decoded pool slot t (a transaction of the open block, which xe_admit decoded) and the block env's hardfork, and returns its facts as bits; it writes only the encoder's scratch (enc_init) when the transaction carries a key authorization, which xe's shape never does |
 | `src-tl/xe/xe_st.tl` | `xs_pmap` | mmap(2) MAP_PRIVATE   MAP_ANONYMOUS   MAP_POPULATE of n bytes; halts when it fails, so the result maps n zeroed bytes |
 | `src-tl/xe/xe_st.tl` | `xs_wof` | mmap(2) of one private page, then madvise(2) MADV_WIPEONFORK: every later fork's child sees it zero-filled; halts when either fails |
 | `src-tl/xe/xe_st.tl` | `xs_getpid` | raw syscall: getpid |
@@ -4089,7 +3885,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_st.tl` | `xw_ent` | xs_ws is 0 or the XS_WE * xs_wcap-byte shared region xs_open took from xe_mem's plan (xm_at) (xs_wcap a power of two); i is masked by xs_wcap - 1; halts on 0 |
 | `src-tl/xe/xe_st.tl` | `xw_oldp` | xs_wo is 0 or the 32 * xs_wcap-byte shared region xs_open took from xe_mem's plan (xm_at) (xs_wcap a power of two); i is masked by xs_wcap - 1; halts on 0 |
 | `src-tl/xe/xe_st.tl` | `xs_ctlp` | xs_ctl is 0 or the xs_ctlb-byte shared region xs_open took from xe_mem's plan (xm_at), xs_ctlb >= XS_CTLB; halts on 0 |
-| `src-tl/xe/xe_st.tl` | `xs_wp` | xs_wp0 is 0 or the 4096-byte private page xs_wof made in xs_open (its only assignment); halts on 0 |
 | `src-tl/xe/xe_sys.tl` | `xo_populate` | raw syscall: madvise(a, n, MADV_POPULATE_WRITE) on the caller's n-byte span at a; when the kernel refuses it (before Linux 5.14) rewrites the byte at every 4 KiB step with its own value, which faults the zero-filled pages in unchanged; 1 when the madvise did it |
 | `src-tl/xe/xe_sys.tl` | `xo_map` | raw syscalls: mmap(NULL, len, PROT_READ   PROT_WRITE, MAP_SHARED or MAP_PRIVATE   MAP_ANONYMOUS, with MAP_HUGETLB   MAP_HUGE_2MB and len = n rounded up to 2 MiB first when asked, else MAP_NORESERVE and len = n), then madvise(MADV_HUGEPAGE or MADV_NOHUGEPAGE) on that mapping, then xo_populate when asked; with XO_HUGE1G and XO_HUGETLB first the same with MAP_HUGE_1GB and len = n rounded up to 1 GiB; halts when the plain mmap fails, so the result maps at least n bytes |
 | `src-tl/xe/xe_sys.tl` | `xo_unmap` | raw syscall: munmap(a, len) of a mapping xo_map made with this n, len rounded to 2 MiB or 1 GiB as xo_map rounded it when got says hugetlb; the caller drops its span |
@@ -4118,8 +3913,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_sys.tl` | `xo_allowed` | raw syscall: sched_getaffinity(0, 128, xo_amask) into its own 128-byte global array, zeroed first |
 | `src-tl/xe/xe_sys.tl` | `xo_environ` | raw syscalls: open(2) of the NUL-terminated path in its own xo_envp read-only, read(2) into the caller's cap bytes at b (its declared span), close(2) |
 | `src-tl/xe/xe_sys.tl` | `xo_readf` | raw syscalls: open(2) of the path in its own 128-byte xo_path read-only (xo_path_put keeps byte 127 NUL), read(2) of at most 63 bytes into its own 64-byte xo_fbuf, close(2) |
-| `src-tl/xe/xe_topo.tl` | `xn_sh` | xn_sh0 is 0 or the XN_SHB-byte shared mapping xn_init made with xo_map (its only assignment); halts on 0 |
-| `src-tl/xe/xe_topo.tl` | `xn_wp` | xn_sh() maps XN_SHB bytes; i <= XN_SHB - 8 is checked (halts otherwise), so the word at sh + i lies inside it |
 <!-- trusted:end -->
 
 

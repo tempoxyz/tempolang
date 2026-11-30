@@ -33,7 +33,7 @@ const MEM_BAD = 70;
     return arena_alloc(n * 8);
 }
 
-@init @trusted("arena allocation at init") @span(return, n) fn mem_alloc8(n: u64) -> u64 {
+@init @span(return, n) fn mem_alloc8(n: u64) -> u64 {
     return arena_alloc(n);
 }
 
