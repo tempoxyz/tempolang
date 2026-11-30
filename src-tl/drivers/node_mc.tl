@@ -482,6 +482,15 @@ var vg_m_node: [u8; 16] = "node:";
 // are unknown (a failed open, fdatasync or cut): the proposal never
 // reaches the voter, so the case ends there, counted; anywhere else a stop
 // is a violation.
+// net/bstore.tl's durability, which node/pipe_cand.tl's ppc_settled asks
+// before it empties JOURNAL.cand: P3 takes the finalized blocks as durable
+// in JOURNAL.blocks (each restart replays them), so they are here; the
+// block store's own order is tests/node/pipe_devnet LOSE_AT's. node/
+// val_glue.tl's simulated power loss (TL_PIPE_DIE_AT=5) is off.
+fn bs_durable_h(h: u64) -> u64 { return 1; }
+fn bs_wstat(i: u64) -> u64 { return 0; }
+fn bs_flush() -> u64 { return 0; }
+fn vg_lose_go(tip: u64) -> u64 { return 0; }
 var nm_mdie: [u8; 64] = "nodemc: P3 violated: the node stopped (vd_die) with code ";
 // The stub is the harness's world seam (tl0c/det.tl): node/pipe_cand.tl is
 // @deterministic and reaches vd_die, which reports and exits here.

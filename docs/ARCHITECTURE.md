@@ -7169,7 +7169,9 @@ the blocks kept there above the committed tip to the node and verifies
 them on their parents (ppc_init: node_block, vt_node_certify), then
 declines once (code 97) so the voter asks again with the parent known.
 The file is emptied before an append once every block in it is finalized
-(a lone validator keeps one or two records). TL_PIPE_DIE=<h>
+and durable in the block store (net/bstore.tl bs_durable_h; with
+TL_BS_W=1 the writer's next fdatasync, else bs_flush on the caller), so a
+lone validator keeps one to three records. TL_PIPE_DIE=<h>
 TL_PIPE_DIE_AT=<p> (armed only when the file was empty at the start) kills
 the process group at block h: 1 proposed, not kept; 2 kept, not voted; 3
 at pp_st_attach (node/pipe.tl pp_attach, so every backend: on disk2 the
@@ -11157,11 +11159,26 @@ net-shim back in the tree.
   are the held ancestors it finalizes (without a certificate: they answer
   Block, not Finalized, until the backfill fetches their finalizations).
   Reopening re-indexes the file and cuts a torn tail (a short header or
-  body, or a bad checksum on the last record):
-  1013 records (878 KB) in 14 ms live. Gate net_bstore: 2000 synthetic
+  body, or a bad checksum on any record in the last 64 MiB, BS_TAILV: a
+  power loss can tear any record written since the last fdatasync, not
+  only the last), then fdatasyncs what it kept:
+  1013 records (878 KB) in 14 ms live. Durability: bs_put only writes;
+  the forked writer (TL_BS_W=1) fdatasyncs each batch it drained (or every
+  32 MiB) and publishes the end it made durable (bs_durable, bs_durable_h),
+  and bs_flush makes every stored record durable (the writer's sync waited
+  for, else an fdatasync on the caller). node/val_glue.tl vg_commit stores
+  and flushes the blocks a disk state (st_fetch 1: disk3) commits before it
+  finalizes them, so a power loss leaves the store at or ahead of the state
+  (replayed), never behind it (vg_store_replay's exit 64); node/pipe_cand.tl
+  drops its kept proposals only once the store holds them durably. The
+  in-memory state, which replays the store at every start, keeps the old
+  order with no flush. Gate net_bstore: 2000 synthetic
   heights, 500 Finalized, 500 Block and 300 Notarized requests answered
-  with exact bytes, unknown keys Error, restart, three torn tails, the
-  bounded index, and the heights of the capture's real blocks.
+  with exact bytes, unknown keys Error, restart, three torn tails, a torn
+  middle record, flush and the durable end, the bounded index, and the
+  heights of the capture's real blocks. tests/node/pipe_devnet LOSE_AT
+  cuts the store to its durable end at block h and kills the validator
+  (a simulated power loss), then checks the restart.
 
 net_devnet's capture also carries the genesis polynomial ("P"), so the
 replay gate BLS-checks every captured vote against its signer's share key

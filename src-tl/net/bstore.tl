@@ -34,11 +34,35 @@
 //                                  verified; bs_cl, bs_bl its lengths
 //   bs_ecl(e) / bs_ebl(e) / bs_eh(e)  an entry's certificate and block
 //                                  lengths and height
-//   bs_sync()                      fdatasync
+//   bs_flush()                     every record stored so far durable: with
+//                                  this process's writer, waits until the
+//                                  writer's own fdatasync passed them; else
+//                                  fdatasync here. Halts (70) when an
+//                                  fdatasync fails (the file's pages are then
+//                                  unknown: no later record could be trusted)
+//   bs_durable() / bs_durable_h(h) the file's bytes known durable (every
+//                                  record below them written and fdatasync'd)
+//                                  / 1 when height h's record is below them
 //   bs_wstart() -> 1 forked        the writes on a forked writer from here on
 //                                  (below); bs_wstop() / bs_wdrain()
 // bs_n entries indexed, bs_size the file's length, bs_trunc the bytes cut
 // off a torn tail at open, bs_puts records appended since.
+//
+// Durability. bs_put only writes (pwrite: the page cache), so a power loss
+// can take any record past the last fdatasync, whole or in part, in any
+// order of pages. bs_open makes what it found durable (one fdatasync after
+// its cut) and reads every record in the last BS_TAILV bytes whole, cutting
+// the file at the first whose checksum fails, not only at a torn last one;
+// past that window a damaged record is found by bs_read's checksum. The
+// writer fdatasyncs each batch it drained (the ring empty, or BS_W_SYNCB
+// bytes written since its last sync) and publishes the end it made durable
+// (BS_W_SYNC), so neither the producer nor the consensus thread runs it;
+// without the writer, bs_flush runs it on the caller. Who needs the order:
+// a node whose state is durable on disk (node/val_glue.tl vg_commit: the
+// blocks it commits are stored and flushed before the state that holds them
+// is finalized, so a power loss cannot leave the state ahead of the store,
+// vg_store_replay's exit 64), and node/pipe_cand.tl, which drops its kept
+// proposals only once the block store holds them durably (bs_durable_h).
 //
 // The forked writer (bs_wstart, the validator with TL_BS_W=1: node/
 // val_glue.tl node_start, before the state loads). bs_put on the process
@@ -69,6 +93,9 @@ const BS_BMAX = 8388608;
 const BS_RMAX = 8389696;
 // BS_CMAX + BS_BMAX: the largest body
 const BS_BODYMAX = 8389632;
+// bs_open reads the records in the file's last BS_TAILV bytes whole: more
+// than the writer leaves unsynced (BS_W_SYNCB plus a record)
+const BS_TAILV = 67108864;
 const BS_FNV0 = 14695981039346656037;
 const BS_FNVP = 1099511628211;
 const BS_GOLD = 11400714819323198485;
@@ -90,6 +117,8 @@ var bs_trunc: u64;
 var bs_puts: u64;
 var bs_cl: u64;
 var bs_bl: u64;
+var bs_dur: u64;           // the file's bytes known durable (without this process's writer)
+var bs_nsync: u64;         // fdatasyncs bs_flush ran here
 @range(1099511627775) var bs_hmask: u64;
 @range(1099511627776) var bs_hs: u64;
 @range(40) var bs_hbits: u64;
@@ -598,32 +627,49 @@ fn bs_open(path: u64, cap: u64) -> u64 {
             }
         }
     }
+    // pass 2: index; a record in the last BS_TAILV bytes is read whole and
+    // its checksum checked (a power loss can tear any record written since
+    // the last fdatasync, not only the last one): the file ends before the
+    // first that fails
+    let p = 0;
+    let done = 0;
+    k = 0;
+    while done == 0 && k < BS_SCAN fuel 4294967296 {
+        if p >= off || p > BS_FMAX {
+            done = 1;
+        } else {
+            bs_pread(hd, BS_HDR, p);
+            let len = bs_rlen(hd);
+            if len > BS_RMAX || len < BS_HDR {
+                rt_fatal(70);
+                return 0;
+            }
+            if wadd(p, BS_TAILV) >= off && (bs_pread(wb, len, p) == 0 || bs_sum(wb, len - BS_HDR) != bs_get64(wb + 56)) {
+                off = p;
+                done = 1;
+            } else {
+                bs_index(hd, p);
+                p = p + len;
+            }
+        }
+        k = k + 1;
+    }
+    if done == 0 {
+        // the scan's fuel ran out
+        rt_fatal(70);
+        return 0;
+    }
     if off < size {
         bs_trunc = size - off;
         bs_sys_trunc(fd, off);
     }
     bs_size = off;
-    // pass 2: index
-    let p = 0;
-    k = 0;
-    while k < BS_SCAN fuel 4294967296 {
-        if p >= off || p > BS_FMAX {
-            return 1;
-        }
-        bs_pread(hd, BS_HDR, p);
-        bs_index(hd, p);
-        let len = bs_rlen(hd);
-        if len > BS_RMAX {
-            rt_fatal(70);
-            return 0;
-        }
-        p = p + len;
-        k = k + 1;
-    }
-    if p < off {
-        // the scan's fuel ran out
+    // what it holds now (and the cut) durable: bs_durable starts here
+    if sk_bad(bs_sync()) {
         rt_fatal(70);
+        return 0;
     }
+    bs_dur = off;
     return 1;
 }
 
@@ -710,10 +756,69 @@ fn bs_open(path: u64, cap: u64) -> u64 {
     return 1;
 }
 
+// fdatasync(2) of the store: its result (negative: failed), 0 when none is open.
 @trusted("fdatasync(2) syscall") fn bs_sync() -> u64 {
     if bs_fd != 0 {
-        syscall6(75, bs_fd, 0, 0, 0, 0, 0);
+        return syscall6(75, bs_fd, 0, 0, 0, 0, 0);
     }
+    return 0;
+}
+
+// The file's bytes known durable: every record below written and
+// fdatasync'd (this process's writer's published sync while it runs).
+fn bs_durable() -> u64 {
+    if bs_wmine() == 1 {
+        return bs_wcr(BS_W_SYNC);
+    }
+    return bs_dur;
+}
+
+// 1 when the record the index holds for height h is durable.
+fn bs_durable_h(h: u64) -> u64 {
+    let e = bs_by_height(h);
+    if e == U64_ALL || e >= bs_cap {
+        return 0;
+    }
+    let w = bs_elw(e);
+    let len = wadd(BS_HDR, wadd(w >> 32, w & 4294967295));
+    if wadd(bs_tld(1, e), len) <= bs_durable() {
+        return 1;
+    }
+    return 0;
+}
+
+// Every record stored so far durable (see "Durability" above): this
+// process's writer's sync waited for, else an fdatasync here. Halts (70)
+// when an fdatasync failed (here or in the writer: BS_W_ERR).
+fn bs_flush() -> u64 {
+    if bs_cap == 0 || bs_fd == 0 {
+        return 0;
+    }
+    let end = bs_size;
+    if bs_wmine() == 1 {
+        // the writer syncs once it drained the ring, which no bs_put refills
+        // while this waits
+        bs_futex(BS_W_HEAD, 1, 0);
+        let k = 0;
+        while bs_wcr(BS_W_SYNC) < end && k < 100000000 fuel 100000000 {
+            bs_werr();
+            bs_nap(20);
+            k = k + 1;
+        }
+        if bs_wcr(BS_W_SYNC) < end {
+            rt_fatal(70);
+        }
+        return 0;
+    }
+    if bs_dur >= end {
+        return 0;
+    }
+    if sk_bad(bs_sync()) {
+        rt_fatal(70);
+        return 0;
+    }
+    bs_dur = end;
+    bs_nsync = wadd(bs_nsync, 1);
     return 0;
 }
 
@@ -735,6 +840,11 @@ const BS_W_ERR = 192;      // a write failed (writer)
 const BS_W_STOP = 256;     // drain and exit (producer)
 const BS_W_N = 320;        // records written (writer)
 const BS_W_NS = 328;       // ns the writer spent summing and writing (writer)
+const BS_W_SYNC = 384;     // the file's durable end: every record below it written and fdatasync'd (writer)
+const BS_W_NSY = 448;      // fdatasyncs the writer ran (writer)
+// The writer fdatasyncs when it drained the ring, or once this many bytes
+// were written since its last sync (a ring that never drains).
+const BS_W_SYNCB = 33554432;
 
 var bs_wc: u64;            // the control page (shared, 4096 bytes) or 0
 var bs_wr: u64;            // the ring (shared, BS_WRN bytes) or 0
@@ -886,7 +996,8 @@ fn bs_wmine() -> u64 {
 
 fn bs_werr() -> u64 {
     if bs_wcr(BS_W_ERR) != 0 {
-        // the writer failed a write (it exited): the store lost a record
+        // the writer failed a write or an fdatasync (it exited): the store
+        // lost a record, or cannot say which it holds
         rt_fatal(70);
     }
     return 0;
@@ -982,8 +1093,24 @@ fn bs_wsee(end: u64) -> u64 {
     return 0;
 }
 
+// The writer: what it wrote up to end made durable (fdatasync) and
+// published, 0; 1 when the fdatasync failed (BS_W_ERR 3: the producer halts).
+fn bs_wsync(end: u64) -> u64 {
+    if bs_wcr(BS_W_SYNC) >= end {
+        return 0;
+    }
+    if sk_bad(bs_sync()) {
+        bs_wcw(BS_W_ERR, 3);
+        return 1;
+    }
+    bs_wcw(BS_W_SYNC, end);
+    bs_wcw(BS_W_NSY, wadd(bs_wcr(BS_W_NSY), 1));
+    return 0;
+}
+
 // The writer: entries in order until told to stop or orphaned, and the
-// ring drained either way. Returns its exit code.
+// ring drained either way; each drained batch made durable (bs_wsync)
+// before it waits or exits. Returns its exit code.
 @run fn bs_wloop(ppid: u64) -> u64 {
     let tail = bs_wcr(BS_W_TAIL);
     let it = 0;
@@ -991,6 +1118,9 @@ fn bs_wsee(end: u64) -> u64 {
         it = it + 1;
         let hd = bs_wcr(BS_W_HEAD);
         if hd == tail {
+            if bs_wsync(bs_wcr(BS_W_END)) != 0 {
+                return 75;
+            }
             if bs_wcr(BS_W_STOP) == 1 || bs_sysc(110, 0, 0) != ppid {
                 return 0;
             }
@@ -1019,6 +1149,10 @@ fn bs_wsee(end: u64) -> u64 {
                 bs_wcw(BS_W_N, wadd(bs_wcr(BS_W_N), 1));
                 bs_wcw(BS_W_NS, wadd(bs_wcr(BS_W_NS), wsub(bs_clock(), t0)));
                 tail = wadd(tail, bs_wneed(len));
+                // a ring that does not drain: synced every BS_W_SYNCB bytes
+                if wsub(off + len, bs_wcr(BS_W_SYNC)) > BS_W_SYNCB && bs_wsync(off + len) != 0 {
+                    return 75;
+                }
             }
             bs_wcw(BS_W_TAIL, tail);
         }
@@ -1055,6 +1189,8 @@ fn bs_wstart() -> u64 {
     bs_wcw(BS_W_STOP, 0);
     bs_wcw(BS_W_N, 0);
     bs_wcw(BS_W_NS, 0);
+    bs_wcw(BS_W_SYNC, bs_dur);
+    bs_wcw(BS_W_NSY, 0);
     bs_whead = 0;
     // LOCK_EX | LOCK_NB: bs_open waited for any other holder
     if bs_flock(bs_fd, 6) != 0 {
@@ -1098,16 +1234,28 @@ fn bs_wstop() -> u64 {
         if bs_fd != 0 {
             bs_flock(bs_fd, 8);
         }
+        // it synced what it drained before it exited
+        bs_dur = bs_wcr(BS_W_SYNC);
     }
     bs_wpid = 0;
     return 0;
 }
 
 // Counters: 0 running (this process's), 1 records written, 2 writer ms,
-// 3 producer naps for ring room, 4 naps in bs_read.
+// 3 producer naps for ring room, 4 naps in bs_read, 5 fdatasyncs (the
+// writer's, else bs_flush's here), 6 the durable end (bs_durable).
 fn bs_wstat(i: u64) -> u64 {
     if i == 0 {
         return bs_wmine();
+    }
+    if i == 6 {
+        return bs_durable();
+    }
+    if i == 5 {
+        if bs_wmine() == 1 {
+            return bs_wcr(BS_W_NSY);
+        }
+        return bs_nsync;
     }
     if i == 3 {
         return bs_wwaits;

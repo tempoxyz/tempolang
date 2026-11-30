@@ -50,10 +50,14 @@
 //   keccak(header) == digest and vt_node_certify every root, so a damaged
 //   body is never voted on.
 // The file is emptied before a record is appended when every block it
-// holds is at or below the committed tip (finalized: in JOURNAL.blocks), so
-// a lone validator keeps one or two records; it never grows past PPC_FMAX
-// bytes (then it is emptied first: only a validator whose proposals went
-// unfinalized that long loses older ones).
+// holds is at or below the committed tip (finalized) and durable in
+// JOURNAL.blocks (net/bstore.tl bs_durable_h: the store's pwrite alone is
+// lost to a power loss): with the store's forked writer (TL_BS_W=1) its
+// next fdatasync passes them, so a record or two more wait behind them;
+// without it ppc_settled runs the store's fdatasync here (bs_flush). So a
+// lone validator keeps one to three records; the file never grows past
+// PPC_FMAX bytes (then it is emptied first, after the store's flush: only a
+// validator whose proposals went unfinalized that long loses older ones).
 // Prints "node: candidates <records> restored <verified> above <tip> cut
 // <bytes>" at the start when the file held any, and "node: candidates fail
 // <code>" when it cannot be opened, read or written (a proposal not kept
@@ -72,6 +76,10 @@
 //   4 the next proposal's call on parent h while h is not finalized
 //     (notarized and voted, not finalized: TL_PIPE_TS ahead of the clock
 //     keeps h's certification waiting)
+//   5 not a kill but a simulated power loss (node/val_glue.tl vg_lose_go:
+//     the block store cut to what it made durable, then the group killed)
+//     right after the file was emptied before the record of block h or a
+//     later one: the blocks it held must be durable in the store by then
 // and TL_PIPE_FAIL=<h> (armed the same way) fails the first append of
 // block h as a short write would: its header written, its body not, then
 // the failure path (the torn record cut, the proposal declined; the voter's
@@ -361,7 +369,13 @@ unit PpcKept = ppc_keep;
         return 0;
     }
     let rec = wadd(PPC_HDR, bl);
-    if (ppc_top != 0 && vt_have_tip == 1 && ppc_top <= vt_tip_num) || wadd(ppc_size, rec) > PPC_FMAX {
+    let full = 0;
+    if wadd(ppc_size, rec) > PPC_FMAX {
+        full = 1;
+        // what the store holds of them durable before they go
+        bs_flush();
+    }
+    if full == 1 || ppc_settled() == 1 {
         // nothing appended yet: a failed emptying leaves the file as it was
         if sk_bad(bs_sys_trunc(ppc_fd, 0)) {
             ppc_say_fail(6);
@@ -369,6 +383,9 @@ unit PpcKept = ppc_keep;
         }
         ppc_size = 0;
         ppc_top = 0;
+        if ppc_die_p == 5 && ppc_die_h != 0 && num >= ppc_die_h {
+            vg_lose_go(vt_tip_num);
+        }
     }
     let h = bufaddr(ppc_hdr);
     mem_st64(h, 8, 0, PPC_MAGIC);
@@ -404,6 +421,23 @@ unit PpcKept = ppc_keep;
     ppc_die(2, num);
     vt_propose_code = 0;
     return 1;
+}
+
+// 1 when every block JOURNAL.cand holds is finalized (at or below the
+// tip) and durable in the block store, so its records can go (see above).
+fn ppc_settled() -> u64 {
+    if ppc_top == 0 || vt_have_tip == 0 || ppc_top > vt_tip_num {
+        return 0;
+    }
+    if bs_durable_h(ppc_top) == 1 {
+        return 1;
+    }
+    if bs_wstat(0) == 1 {
+        // the writer's next fdatasync passes them
+        return 0;
+    }
+    bs_flush();
+    return bs_durable_h(ppc_top);
 }
 
 // vgl_vt_node_propose's "proposed" (1): only after ppc_keep kept it, with

@@ -62,6 +62,18 @@
 #   T15        1: every fork the genesis leaves unscheduled at time 0 (T14,
 #              T15), as scripts/storage/load.sh's chain (default 0)
 #   VAL_ENV    extra environment for VAL, e.g. "TL_PIPE=1" (default empty)
+#   LOSE_AT    h: step 4's first run stops by a simulated power loss
+#              instead of KILL_AT's SIGKILL (TL_BS_LOSE=h, node/val_glue.tl
+#              vg_lose: once block h is committed, the block store is cut to
+#              what it made durable and the process group SIGKILLed); the
+#              restart must then pass step 4's checks as after the SIGKILL,
+#              its finalized height reaching the first run's (the store may
+#              resume lower: an in-memory node does not flush it, and
+#              JOURNAL.cand restores the rest)
+#   FIRST_ENV  extra environment for step 4's first run only, a knob that
+#              stops it by a simulated power loss (as LOSE_AT; e.g.
+#              "TL_PIPE_DIE=20 TL_PIPE_DIE_AT=5": node/pipe_cand.tl's
+#              power loss right after JOURNAL.cand is emptied)
 #   KEEP_FAIL  h: step 1's pipelined VAL runs with TL_PIPE_FAIL=h
 #              (node/pipe_cand.tl: the first append of block h to
 #              JOURNAL.cand fails as a short write would), and must decline
@@ -603,12 +615,19 @@ if has 4; then
   echo "== 4. SIGKILL and restart"
   n=kill
   cp -a --sparse=always "$W/master-$VAL_STATE" "$W/dd-$n"
-  start $n "$VAL" "$VAL_STATE" "$W/dd-$n" $VPORT $SK2 "$D/signing.share" "$VRPC" "$VAL_ENV"
+  fenv=${FIRST_ENV:-}; [ -z "${LOSE_AT:-}" ] || fenv="$fenv TL_BS_LOSE=$LOSE_AT"
+  start $n "$VAL" "$VAL_STATE" "$W/dd-$n" $VPORT $SK2 "$D/signing.share" "$VRPC" "$VAL_ENV $fenv"
   if wait_rpc $n "$VRPC"; then
     feed $n 0 "$NCH" &
     fp=$!
     want=$((TOTAL * KILL_AT / 100)); end=$(( $(now_ms) + TIMEOUT * 1000 ))
-    while [ "$(included "$W/$n.out")" -lt "$want" ] && alive $n && [ "$(now_ms)" -lt $end ]; do sleep 0.05; done
+    if [ -n "$fenv" ]; then
+      while alive $n && [ "$(now_ms)" -lt $end ]; do sleep 0.05; done
+      if grep -q '^node: power loss at ' "$W/$n.out"; then ok "lose: $(grep -h '^node: power loss at ' "$W/$n.out" | head -1)"
+      else bad "lose: no simulated power loss ($fenv)"; fi
+    else
+      while [ "$(included "$W/$n.out")" -lt "$want" ] && alive $n && [ "$(now_ms)" -lt $end ]; do sleep 0.05; done
+    fi
     hardkill $n
     k_inc=$(included "$W/$n.out"); k_h=$(fin_h "$W/$n.out"); fins "$W/$n.out" > "$W/kill.fins"
     echo "  SIGKILL (the process group) at height $k_h with $k_inc of $TOTAL transfers included"
@@ -617,7 +636,14 @@ if has 4; then
     start $n "$VAL" "$VAL_STATE" "$W/dd-$n" $VPORT $SK2 "$D/signing.share" "$VRPC" "$VAL_ENV"
     if wait_rpc $n "$VRPC"; then
       r_h=$(awk '/^node: caught up to / { print $5 }' "$W/$n.out" | tail -1)
-      if [ -n "$r_h" ] && [ "$r_h" -ge "$k_h" ]; then ok "restart: resumed at height $r_h ($k_h finalized before the kill; $(grep -h '^node: from the block store\|^node: caught up' "$W/$n.out" | tr '\n' ' '))"
+      if [ -n "$fenv" ]; then
+        # after a power loss the store may resume lower; the chain must
+        # still come back to the first run's height and go on
+        end=$(( $(now_ms) + TIMEOUT * 1000 ))
+        while [ "$(fin_h "$W/$n.out")" -le "$k_h" ] && alive $n && [ "$(now_ms)" -lt $end ]; do sleep 0.2; done
+        if [ "$(fin_h "$W/$n.out")" -gt "$k_h" ]; then ok "restart: finalized $(fin_h "$W/$n.out") past the $k_h finalized before the power loss (store resumed at ${r_h:-?}; $(grep -h '^node: from the block store\|^node: caught up\|^node: candidates [0-9]' "$W/$n.out" | tr '\n' ' '))"
+        else bad "restart: finalized $(fin_h "$W/$n.out"), not past the $k_h finalized before the power loss (store resumed at ${r_h:-?})"; fi
+      elif [ -n "$r_h" ] && [ "$r_h" -ge "$k_h" ]; then ok "restart: resumed at height $r_h ($k_h finalized before the kill; $(grep -h '^node: from the block store\|^node: caught up' "$W/$n.out" | tr '\n' ' '))"
       else bad "restart: resumed at ${r_h:-?}, below the $k_h finalized before the kill"; fi
       # what the first run did not include is still in the mempool file
       # counted over the chain above the kill's last F line: a block the

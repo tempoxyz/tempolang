@@ -1033,6 +1033,19 @@ applied locally (it is not in this change); on main that run fails in both arms.
   for every transaction of the hot segment, with either feed (big_ref.sh: 64,032 differences in a 32,016-transaction
   block); TL_XE=1 gives the senders.
 
+## xe leader: the block store's writer fdatasyncs each drained batch (TL_BS_W=1) (2026-11-30)
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold. Not a node-vs-node comparison: xe has not run with peers.*
+
+boxctl m4-metal-large FRA (server sv_PVwea4PjmaB9O, AMD EPYC 9254), 4,060 MHz all-core on CPUs 0-7 (xe_box.sh gate, before and after the rows). The runs used scripts/engine/xe_box.sh run with bundle `FULL_R3=1 STATE_FILES=xe`, MEM_CAP=24G, DRAIN_TIMEOUT=20 and TL_XE_SRC=1 TL_XE_ADM_PROC=1 TL_RPCW=8 TL_XE=3 TL_FULL_R3=1 TL_FULL_R3_W=4 TL_PAR=0 TL_WARM_BUILD=0 TL_BS_W=1 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000, with tip20 at 150k offered. Base was 1e63a4bd (fix(node): decline a proposal JOURNAL.cand did not keep). The treatment was 29b075c1, the block store change, which is runtime-identical for this bundle to the commit that landed: the later edits touch only tests, docs, the pipelined build's files and a test knob's kill. Arms ran interleaved b5 n5 b6 n6 b7 n7, N=3, after 8 earlier rows that were discarded because another agent's test.sh runs shared the box. Every row's chain was imported by a STATE_FILES=full validator (xe_box.sh verify) with all_ok.
+
+| arm | landed tx/s (load.sh) | block p50 / p99 ms | blocks | import |
+|---|---|---|---|---|
+| base b5 / b6 / b7 | 110,473 / 103,535 / 105,329 | 243-277 / 418-426 | 247 / 227 / 230 | all_ok x3 |
+| writer fdatasync n5 / n6 / n7 | 104,065 / 111,185 / 111,259 | 234-273 / 417-424 | 229 / 257 / 258 | all_ok x3 |
+
+No cost measured. Medians were 105,329 (base) and 111,185 (treatment), and the paired differences per round were -6,407, +7,649 and +5,931, inside the rows' own spread (+-4%). The fdatasync runs in the writer process: it syncs each batch it drained, at most every 32 MiB, after its pwrite. L never runs it, and in-memory states (full, xe) never wait on it. Only a disk state (st_fetch 1: disk3) waits in vg_commit for the store's flush before it finalizes. disk3's commit now waits on the writer, which is what kept TL_BS_W=1 off for disk3 ("Default off" in the section below). This box did not measure that path.
+
 ## xe leader: the block store's writes on a forked writer (TL_BS_W=1) (2026-11-29)
 
 *Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*

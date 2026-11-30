@@ -1468,6 +1468,9 @@ world node_host {
 fn node_start(gen: u64) -> u64 {
     // the history ring's MiB (node/state_full.tl sfh_init; 0: its default)
     nd_sfh_mb = imp_env(bufaddr(vg_k_sfh), 10, 0);
+    if bs_size == 0 {
+        vg_lose_h = imp_env(bufaddr(vg_k_lose), 11, 0);
+    }
     if imp_env(bufaddr(vg_bsw_k), 8, ly_count(LY_BSW)) == 1 {
         ly_use(LY_BSW, 1);
         bs_wstart();
@@ -4684,6 +4687,16 @@ var vg_sr_n: u64;
 
 var vg_m_sdk: [u8; 40] = " disk state ahead of the block store ";
 
+// A state ahead of the store (exit 64) cannot follow from a crash or a
+// power loss: vg_commit stores the blocks a disk state commits and makes
+// them durable (net/bstore.tl bs_flush) before it finalizes them, and the
+// store's open cuts only what was never made durable. It means a datadir
+// whose state was copied or restored without its block store (scripts/
+// storage/stage100.sh's copies). Fetching the missing blocks from peers
+// instead would have to anchor each one on the state (vt_anchor) rather
+// than execute it, through the catch-up path, and a lone validator has no
+// peer to fetch from; the exit keeps it from running on a store it cannot
+// serve.
 fn vg_store_replay() -> u64 {
     // STATE_FILES=disk2 and disk3: the node's store already holds the state of every
     // block up to sb; those blocks are anchored, not executed again
@@ -4780,7 +4793,15 @@ fn vg_store_replay() -> u64 {
 
 // vt_node_finalized, keeping the extra data of every block it commits and
 // appending each one the block store lacks to it, so the store holds every
-// committed height and a restart resumes from it (vg_store_replay). The
+// committed height and a restart resumes from it (vg_store_replay). A
+// state on disk (st_fetch 1: disk3, or a disk store under the full state)
+// is durable once vt_node_finalized commits a block, so the blocks are
+// stored first and made durable (bs_flush: the store's forked writer's own
+// fdatasync with TL_BS_W=1, else one here): a power loss then leaves the
+// store at or ahead of the state, which vg_store_replay replays (a block
+// stored and not committed is executed there), never behind it (exit 64).
+// The in-memory state replays the store at every start and keeps the old
+// order, with no wait. The
 // blocks below the finalized one are stored without a certificate (the
 // resolver adds one when it gets it, or backfills it); the finalized one
 // gets the finalization the voter or the catch-up passed with it (checked:
@@ -4816,6 +4837,17 @@ fn vg_commit(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> 
     if n == 1 {
         vpx_want(digest, 0);         // a block committed unverified (node/vpx.tl)
     }
+    if st_fetch == 1 {
+        // the store before the state on disk (above)
+        i = 0;
+        while i < n && i < VT_DEPTH fuel VT_DEPTH {
+            if vg_ch[i] > tip0 {
+                vg_store_one(vg_cs[i], vg_ch[i]);
+            }
+            i = i + 1;
+        }
+        bs_flush();
+    }
     vt_node_finalized(digest, epoch, view, cert, certlen);
     i = 0;
     while i < n && i < VT_DEPTH fuel VT_DEPTH {
@@ -4823,15 +4855,71 @@ fn vg_commit(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> 
             let c = vg_cs[i];
             let cl = vt_len[c];
             vg_keep_block(vt_rawb(c, cl), cl, vgc_v32(c));
-            let cl2 = vt_len[c];
-            let z = 0;
-            if bs_by_height(vg_ch[i]) == U64_ALL && bs_put(vg_ch[i], vgc_v32(c), mem_sl(bufaddr(vg_va), 32, 0, z), z, vt_rawb(c, cl2), cl2) == 1 {
-                vg_n_stored = wadd(vg_n_stored, 1);
-                rv_bf_stored(vg_ch[i]);
-            }
+            vg_store_one(c, vg_ch[i]);
         }
         i = i + 1;
     }
+    vg_lose(vt_tip_num);
+    return 0;
+}
+
+// Slot c's block, height h, appended to the block store unless it holds h
+// (without a certificate: vgc_cert adds the finalized one's).
+fn vg_store_one(c: u64, h: u64) -> u64 {
+    if c >= VT_N {
+        return 0;
+    }
+    let cl = vt_len[c];
+    let z = 0;
+    if bs_by_height(h) == U64_ALL && bs_put(h, vgc_v32(c), mem_sl(bufaddr(vg_va), 32, 0, z), z, vt_rawb(c, cl), cl) == 1 {
+        vg_n_stored = wadd(vg_n_stored, 1);
+        rv_bf_stored(h);
+    }
+    return 0;
+}
+
+// Test knob (tests/node/pipe_devnet LOSE_AT): TL_BS_LOSE=<h>, armed only
+// when the block store was empty at node_start (a first run), simulates a
+// power loss once block h is committed: the store's forked writer killed,
+// the file cut to what the store made durable (bs_durable), and the
+// process group SIGKILLed, after "node: power loss at <tip> block store cut
+// to <bytes> of <bytes>". The other files a validator syncs (its vote
+// journal, JOURNAL.cand, the state's WAL) keep what they wrote: the knob
+// tests the block store's order against them.
+var vg_lose_h: u64;
+var vg_k_lose: [u8; 16] = "TL_BS_LOSE=";
+var vg_m_lose: [u8; 16] = " power loss at ";
+var vg_m_lcut: [u8; 24] = " block store cut to ";
+var vg_m_lof: [u8; 8] = " of ";
+
+fn vg_lose(tip: u64) -> u64 {
+    if vg_lose_h == 0 || tip < vg_lose_h {
+        return 0;
+    }
+    return vg_lose_go(tip);
+}
+
+// The simulated power loss itself (also node/pipe_cand.tl's die point 5).
+fn vg_lose_go(tip: u64) -> u64 {
+    let size = bs_size;
+    let w = bs_wpid;
+    if bs_wstat(0) == 1 && w != 0 {
+        // kill(2): SIGKILL (a typed syscall, no buffer)
+        syscall6(62, w, 9, 0, 0, 0, 0);
+        bs_sysc(61, w, 0);
+    }
+    let d = bs_durable();
+    bs_sys_trunc(bs_fd, d);
+    vga_puts(bufaddr(vg_m_node), 16);
+    vga_puts(bufaddr(vg_m_lose), 16);
+    put_num(tip);
+    vga_puts(bufaddr(vg_m_lcut), 24);
+    put_num(d);
+    vga_puts(bufaddr(vg_m_lof), 8);
+    put_num(size);
+    put(10);
+    flush();
+    syscall6(62, 0, 9, 0, 0, 0, 0);
     return 0;
 }
 

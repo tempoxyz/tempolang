@@ -14,7 +14,9 @@ notarized fetch checks 4
 restart indexed 2000
 restart answered exact 943
 torn tails cut 3
-bounded indexed 209
+durable after flush 5
+torn middle record cut 1
+bounded indexed 211
 writer orphan drained 40
 backfill requests 105
 backfill heights stored 100
@@ -28,4 +30,4 @@ backfill refused 2
 backfill answered exact 20
 real blocks read 18
 real blocks chained 17
-net_bstore 2049/2049
+net_bstore 2056/2056

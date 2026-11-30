@@ -107,6 +107,8 @@ var tb_m_unk: [u8; 32] = "unknown keys answered error";
 var tb_m_rest: [u8; 32] = "restart indexed";
 var tb_m_rans: [u8; 32] = "restart answered exact";
 var tb_m_torn: [u8; 32] = "torn tails cut";
+var tb_m_dur: [u8; 32] = "durable after flush";
+var tb_m_mid: [u8; 32] = "torn middle record cut";
 var tb_m_nf: [u8; 32] = "notarized fetch checks";
 var tb_m_bnd: [u8; 32] = "bounded indexed";
 var tb_m_real: [u8; 32] = "real blocks read";
@@ -1443,6 +1445,60 @@ fn main() -> u64 {
     tb_check(bs_put(TB_N + 7, tb_d(1), tb_c(1) + 1, cl1 - 1, b2, blN), 14);
     tb_reopen();
     tb_check(bs_n == TB_N + 1 && bs_trunc == 0 && bs_by_height(TB_N + 7) != U64_ALL, 15);
+    // durability: bs_open made what it found durable; a record stored since
+    // is durable once bs_flush returns (the writer's own sync, or an
+    // fdatasync here), and only then for bs_durable_h
+    if tb_wmode == 1 {
+        tb_check(bs_wstart(), 32);
+    }
+    let dur = 0;
+    dur = dur + (bs_durable() == bs_size && bs_durable_h(TB_N + 7) == 1);
+    let bl8 = tb_len[2];
+    tb_check(bs_put(TB_N + 8, tb_d(2), tb_c(1), 0, tb_bs(2, bl8), bl8), 17);
+    let ns0 = bs_wstat(5);
+    if tb_wmode == 0 {
+        // nothing synced it yet
+        dur = dur + (bs_durable_h(TB_N + 8) == 0 && bs_durable() < bs_size);
+    } else {
+        dur = dur + 1;
+    }
+    bs_flush();
+    dur = dur + (bs_durable() == bs_size && bs_durable_h(TB_N + 8) == 1);
+    dur = dur + (bs_wstat(5) > ns0 || (tb_wmode == 1 && bs_wstat(5) > 0));
+    if tb_wmode == 1 {
+        // its last sync handed over at the stop
+        bs_wstop();
+        dur = dur + (bs_durable() == bs_size);
+    } else {
+        dur = dur + 1;
+    }
+    tb_word(bufaddr(tb_m_dur), 32, dur);
+    tb_check(dur == 5, 18);
+    // a power loss tears records written since the last fdatasync in any
+    // order of their pages, not only the last one: three records stored and
+    // not flushed, the middle one's body damaged; the reopen cuts the file
+    // before it (a check of the last record alone kept it indexed, its body
+    // unreadable, and the next store of its height skipped)
+    let size8 = bs_size;
+    let k = 0;
+    while k < 3 fuel 3 {
+        let blk = tb_len[3 + k];
+        tb_check(bs_put(TB_N + 10 + k, tb_d(3 + k), tb_c(1), 0, tb_bs(3 + k, blk), blk), 19);
+        if k == 0 {
+            size8 = bs_size;
+        }
+        k = k + 1;
+    }
+    let size11 = bs_size;
+    bs_wdrain();
+    tb_damage(mem_add(size8, BS_HDR + 20));
+    tb_reopen();
+    let mid = 0;
+    if bs_size == size8 && bs_trunc == mem_sub(size11, size8) && bs_by_height(TB_N + 10) != U64_ALL && bs_by_height(TB_N + 11) == U64_ALL && bs_by_height(TB_N + 12) == U64_ALL {
+        mid = 1;
+    }
+    tb_word(bufaddr(tb_m_mid), 32, mid);
+    tb_check(mid == 1, 22);
     // bounded: room for 256
     sys_close(bs_fd);
     bs_fd = 0;
