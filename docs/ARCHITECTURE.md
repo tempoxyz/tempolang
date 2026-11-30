@@ -1364,7 +1364,7 @@ byte, and a ghost parameter of it carries the verdict to the steps that
 need it with nothing passed at run time (tests/units ok_sealed_okv,
 reject_sealed_okv_zero: the plain form's check admits the failures;
 reject_sealed_okv_unchecked; reject_sealed_okv_forged). Applied: node/sighash.tl
-`sealed SenderOk = recover_sender == IfRes.Ok;`, taken as a ghost by the
+`sealed SenderOk = recover_sender == 0;` (0 is IfRes.Ok), taken as a ghost by the
 front worker's admission (node/adm_fast.tl af_wpre; bugrev/fw_sender_unchecked). Struct
 fields are not tracked (the tree has one struct); node records are words
 at offsets, typed by `field K: U;` ("Domain units by default" below), or
