@@ -4358,6 +4358,8 @@ var vg_k_pa: [u8; 8] = "pa_ms";
 var vg_k_fin: [u8; 8] = "fin_us";
 var vg_k_dr: [u8; 8] = "dr";
 var vg_pa_ms: Millis;
+var vg_k_rx: [u8; 8] = "rx";
+var vg_k_rxhit: [u8; 8] = "rxhit";
 
 @budget(stage=broadcast, us_tx=0.2, ratchet=1.3, field=P.send_us, per=P.t)
 @span(parent, 32, out, 32) fn node_propose(parent: u64, view: u64, ts_ms: Millis, out: u64) -> u64 {
@@ -4683,6 +4685,10 @@ var vg_pa_ms: Millis;
         // the commit's time on this thread: the store's finalization of
         // the blocks it covers, the certificate kept
         vg_kv(bufaddr(vg_k_fin), 8, fu);
+        // finalized blocks executed again for their receipts, and those
+        // whose execution's were kept (node/voter.tl vt_fin_ovl)
+        vg_kv(bufaddr(vg_k_rx), 8, vt_n_rx);
+        vg_kv(bufaddr(vg_k_rxhit), 8, vt_n_rxhit);
     } else if vgc_failed(digest) == 1 {
         vg_fin_bad = wadd(vg_fin_bad, 1);
         put(' ');
