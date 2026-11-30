@@ -229,8 +229,8 @@ mechanism, not per-function proofs.
 | jit_cpu | call2 into generated code, CPU instruction stubs (fences, rdtsc, movnti) | 0 | 49 | 12 | CPU instructions as intrinsics with contracts; JIT entry points with declared effects |
 | futex_atomic | a futex word or atomic protocol | 0 | 0 | 2 | a typed atomic cell intrinsic |
 | crypto_core | limb and accumulator bounds the interval prover does not keep | 0 | 18 | 0 | crypto lane |
-| byte_loop | hot byte or word loops over caller buffers | 0 | 18 | 0 | crypto lane |
-| all | | 736 | 133 | 241 | |
+| byte_loop | hot byte or word loops over caller buffers | 0 | 17 | 0 | crypto lane |
+| all | | 736 | 132 | 241 | |
 
 Lanes: "regions" is this lane (types: trusted base), the region, ownership
 and "other" classes outside crypto/; "crypto" is "trusted: crypto cores and

@@ -931,7 +931,6 @@ src-tl/store/trie_async.tl	ta_apply	region_global	regions
 src-tl/store/trie_async.tl	pv_wait	syscall	sys
 src-tl/store/trie_async.tl	pv_big	region_global	regions
 src-tl/store/trie_async.tl	pv_branch	region_global	regions
-src-tl/store/trie_async.tl	pv_slot_val	byte_loop	crypto
 src-tl/store/trie_async.tl	pv_touch	region_global	regions
 src-tl/store/trie_async.tl	pv_child	region_global	regions
 src-tl/store/trie_async.tl	pv_flush_touched	region_global	regions
