@@ -5149,7 +5149,9 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
         it = it + 1;
         let r = r3_drain();
         if r == 2 {
+            // r3_stop sleeps on this word until it is 1: wake it
             r3_shw(ro + R3_C_GONE, 1);
+            r3s_wake(mpt_sl(r3_sh(), R3_SHB, ro + R3_C_GONE, 8));
             return r3s_exit(0);
         }
         if r == 1 {
