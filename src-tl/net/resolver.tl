@@ -223,7 +223,7 @@ var rv_nid: u64;
 @range(140737488357376) var rv_tx: u64;
 
 @range(140737488355328) var rv_sdig: u64;
-@range(140737488355328) var rv_sbuf: u64;
+var rv_sbuf: u64;
 @range(8388608) var rv_slen: [u64; RV_NS];
 var rv_snext: u64;
 
@@ -318,7 +318,7 @@ var rv_m_cut: [u8; 16] = " cut ";
 var rv_m_ms: [u8; 8] = " ms ";
 var rv_hexd: [u8; 16] = "0123456789abcdef";
 
-@trusted("arena allocation of the resolver's buffers at init") fn rv_init(now: u64) -> u64 {
+@trusted("arena allocation of the resolver's buffers at init, and the block store's slots as one bs_shm mapping") fn rv_init(now: u64) -> u64 {
     mpt_init();
     rv_dig = arena_alloc(32 * RV_W);
     rv_got_dig = arena_alloc(32);
@@ -330,7 +330,7 @@ var rv_hexd: [u8; 16] = "0123456789abcdef";
     rv_bpar = arena_alloc(32);
     rv_apar = arena_alloc(32);
     rv_sdig = arena_alloc(32 * RV_NS);
-    rv_sbuf = arena_alloc(RV_BMAX * RV_NS);
+    rv_sbuf = bs_shm(RV_SBUFN);
     rv_lbuf = arena_alloc(BS_HDR + BS_CMAX + BS_BMAX);
     rv_bf_dig = arena_alloc(32);
     rv_nid = (now & 1099511627775) << 16;
@@ -428,7 +428,16 @@ const RV_LBUFN = 8389696;
     return rv_sdig;
 }
 
-@trusted("rv_sbuf is 0 or the RV_SBUFN-byte arena block rv_init made (its only assignment); halts on 0") @span(return, RV_SBUFN) fn rv_sbufg() -> u64 {
+// The block store's slots (rv_store's copy of every block received or
+// proposed): a shared mapping (net/bstore.tl bs_shm), not the arena,
+// because a fork of this process (a speculative build, the mempool
+// process) write-protects every private page, so each block's copy into a
+// private slot took a fault per page after every fork; a shared page stays
+// writable here. Only this process writes it (rv_store runs on the
+// validator's thread; no child calls it). Address space only (NORESERVE):
+// a slot's pages are faulted in by its first block, none after the ring's
+// first lap.
+@trusted("rv_sbuf is 0 or the RV_SBUFN-byte bs_shm mapping rv_init made (its only assignment); halts on 0") @span(return, RV_SBUFN) fn rv_sbufg() -> u64 {
     if rv_sbuf == 0 {
         rt_fatal(70);
         return 0;

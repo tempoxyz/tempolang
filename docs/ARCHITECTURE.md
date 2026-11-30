@@ -3609,7 +3609,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/peers.tl` | `np_peername` | getpeername(2) into np_sa (16 bytes, length in np_salen) |
 | `src-tl/net/peers.tl` | `np_pollfds` | poll(2) on np_pfd's first k entries |
 | `src-tl/net/peers.tl` | `np_qmap` | raw syscall: mmap(NULL, NP_SHALL, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE), halting when it fails: the result maps NP_SHALL bytes, shared with the processes cloned or forked after it |
-| `src-tl/net/resolver.tl` | `rv_init` | arena allocation of the resolver's buffers at init |
+| `src-tl/net/resolver.tl` | `rv_init` | arena allocation of the resolver's buffers at init, and the block store's slots as one bs_shm mapping |
 | `src-tl/net/resolver.tl` | `rv_digg` | rv_dig is 0 or the RV_DIGN-byte arena block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_got_digg` | rv_got_dig is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_txbg` | rv_txb is 0 or the RV_TXBN-byte arena block rv_init made (its only assignment); halts on 0 |
@@ -3620,7 +3620,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/resolver.tl` | `rv_bparg` | rv_bpar is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_aparg` | rv_apar is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_sdigg` | rv_sdig is 0 or the RV_SDIGN-byte arena block rv_init made (its only assignment); halts on 0 |
-| `src-tl/net/resolver.tl` | `rv_sbufg` | rv_sbuf is 0 or the RV_SBUFN-byte arena block rv_init made (its only assignment); halts on 0 |
+| `src-tl/net/resolver.tl` | `rv_sbufg` | rv_sbuf is 0 or the RV_SBUFN-byte bs_shm mapping rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_lbufg` | rv_lbuf is 0 or the RV_LBUFN-byte arena block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_bf_digg` | rv_bf_dig is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_msgs` | rv_m and rv_mn are set only in rv_decode, from its @span(m, n) parameters, so rv_m maps rv_mn bytes; m == rv_m and n == rv_mn are checked |
