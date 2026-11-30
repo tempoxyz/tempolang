@@ -1999,9 +1999,9 @@ ratchet line no plugin prints, and a plugin that fails or prints no summary
 line. meter.sh ends with one `meters:` block, a line a meter: its value,
 its ratchet, ok or FAIL ("ok, can move to N" when the ratchet trails it).
 
-Corpus ratchet: bugrev >= 135 cases (tests/bugrev/*.rev: past bugs put back into the real tree, each refused by the build or a named test; docs/BUGS.md; scripts/meter.d/corpus.sh).
+Corpus ratchet: bugrev >= 153 cases (tests/bugrev/*.rev: past bugs put back into the real tree, each refused by the build or a named test; docs/BUGS.md; scripts/meter.d/corpus.sh).
 
-Corpus ratchet: corpus_open <= 79 rows (docs/TYPES_LEDGER.md's target corpus rows with no regression yet: no bugrev or harness case that puts the bug back and shows it refused; it only falls).
+Corpus ratchet: corpus_open <= 76 rows (docs/TYPES_LEDGER.md's target corpus rows with no regression yet: no bugrev or harness case that puts the bug back and shows it refused; it only falls).
 
 Raised to 93.8% when gen.tl, tv.tl and their drivers were retired (370,914 of 395,188 function lines, 93.85%). Raised to 87.4% when crypto/bls12381_jit.tl and its bench driver drivers/bls_bench.tl dropped @legacy (304,370 of 348,203 function lines, 87.41%). Raised to 86.4% when crypto/bn254_jit.tl dropped @legacy (299,336 of
 346,179 function lines, 86.47%).
