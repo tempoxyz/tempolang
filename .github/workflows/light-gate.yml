@@ -13,9 +13,12 @@ name: Light gate
 permissions:
   contents: read
 
+# One run a branch (a pull request's head, or main): a newer push cancels
+# the run before it, so a main run finishes for the latest commit rather
+# than waiting behind older ones and timing out.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   checks:

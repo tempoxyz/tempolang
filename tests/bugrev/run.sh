@@ -291,30 +291,50 @@ report() {
 }
 
 # weigh: "W NAME" for each name on stdin, W its seconds in
-# tests/bugrev/weights.txt ("NAME seconds [mem]" lines, # comments; a
+# tests/bugrev/weights.txt ("NAME seconds [mem|solo]" lines, # comments; a
 # case not listed weighs WDEF), heaviest first, then by name in C-locale
-# order, with "mem" after a case marked so.
+# order, with "mem" or "solo" after a case marked so.
 WDEF=30
 weigh() {
   wf=$D/weights.txt; [ -f "$wf" ] || wf=/dev/null
-  awk -v wf="$wf" -v def="$WDEF" 'FILENAME == wf { if ($1 !~ /^#/ && NF >= 2) { w[$1] = $2; if ($3 == "mem") m[$1] = 1 }; next }
-    NF { print (($1 in w) ? w[$1] : def), $1, (($1 in m) ? "mem" : "") }' "$wf" - | LC_ALL=C sort -k1,1nr -k2,2
+  awk -v wf="$wf" -v def="$WDEF" 'FILENAME == wf { if ($1 !~ /^#/ && NF >= 2) { w[$1] = $2; if ($3 == "mem" || $3 == "solo") m[$1] = $3 }; next }
+    NF { print (($1 in w) ? w[$1] : def), $1, (($1 in m) ? m[$1] : "") }' "$wf" - | LC_ALL=C sort -k1,1nr -k2,2
+}
+# res: the host's free disk under T, available memory and this user's
+# processes, for the time lines (a case that stops the runner or loses
+# its lanes leaves these as the last word on why).
+res() {
+  printf 'disk %sM free, mem %sM avail, %s procs' "$(df -Pm "$T" 2> /dev/null | awk 'NR == 2 { print $4 }')" \
+    "$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo 2> /dev/null)" "$(ps -u "$(id -u)" -o pid= 2> /dev/null | wc -l | tr -d ' ')"
+}
+# run1 NAME: one case, its work directory removed after (unless KEEP=1),
+# then its "time bugrev/NAME Ns" line with res before and after.
+run1() {
+  t0=$(date +%s) r0=$(res)
+  ( one "$1"; [ -n "${KEEP:-}" ] || rm -rf "${T:?}/$1" ) > "$T/$1.res" 2>&1
+  echo "time bugrev/$1 $(($(date +%s) - t0))s (before: $r0; after: $(res))"
 }
 # spread N: "B NAME" for weigh's lines, each name to the bin (1..N) with the
 # least weight so far, the lowest such bin on a tie: deterministic. A mem
-# case (a big state suite: two at once on one 16 GB runner have stopped it)
-# goes to the lightest bin holding no mem case while there is one.
+# or solo case (a big state suite, or a localnet of validators: two at once
+# on one 16 GB runner have stopped it) goes to the lightest bin holding no
+# such case while there is one.
 spread() {
   awk -v n="$1" '{ b = 0
-    if ($3 == "mem") for (k = 1; k <= n; k++) if (!h[k] && (b == 0 || l[k] < l[b])) b = k
+    if ($3 != "") for (k = 1; k <= n; k++) if (!h[k] && (b == 0 || l[k] < l[b])) b = k
     if (b == 0) { b = 1; for (k = 2; k <= n; k++) if (l[k] < l[b]) b = k }
-    l[b] += $1; if ($3 == "mem") h[b] = 1; print b, $2 }'
+    l[b] += $1; if ($3 != "") h[b] = 1; print b, $2 }'
 }
 # The cases run at once in JOBS lanes (default nproc), each lane its share
 # of the cases (spread by weight) one after another, so a long case holds
-# one lane and not a whole batch; the verdicts print in order. Each case's
-# work directory goes as soon as it finishes (unless KEEP=1), so the disk
-# holds JOBS copies of the tree at most, not one per case.
+# one lane and not a whole batch; the verdicts print in order. A solo case
+# (weights.txt) runs after the lanes, alone: tests/node/tlnet/verify_net.sh's
+# five validators took some 12 GB and 145 processes on their own, and
+# beside three other lanes they stopped a 16 GB runner ("The runner has
+# received a shutdown signal") and took every case left in their lanes
+# with them. Each case's work directory goes as soon as it finishes
+# (unless KEEP=1), so the disk holds JOBS copies of the tree at most, not
+# one per case.
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)}
 # SHARD=i/n keeps the names spread puts in bin i of n (the light CI gate
 # runs n shards as parallel jobs): the heaviest cases land in different
@@ -343,19 +363,19 @@ if [ -n "${LIST:-}" ]; then
   for n in $sel; do echo "$n"; done
   reported=1; exit 0
 fi
-lanes=$(for n in $sel; do echo "$n"; done | weigh | spread "$JOBS")
+wsel=$(for n in $sel; do echo "$n"; done | weigh)
+solo=$(echo "$wsel" | awk '$3 == "solo" { print $2 }')
+lanes=$(echo "$wsel" | awk '$3 != "solo"' | spread "$JOBS")
+echo "bugrev: $(echo $sel | wc -w) cases, $JOBS lanes, solo after:$(echo "" $solo); $(res)"
 j=0
 while [ "$j" -lt "$JOBS" ]; do
   j=$((j + 1))
   ln=$(echo "$lanes" | awk -v j="$j" '$1 == j { print $2 }')
   [ -n "$ln" ] || continue
-  for n in $ln; do
-    t0=$(date +%s)
-    ( one "$n"; [ -n "${KEEP:-}" ] || rm -rf "$T/$n" ) > "$T/$n.res" 2>&1
-    echo "time bugrev/$n $(($(date +%s) - t0))s"
-  done &
+  for n in $ln; do run1 "$n"; done &
 done
 wait
+for n in $solo; do run1 "$n"; done
 report
 
 if [ $# -eq 0 ] && case ${SHARD:-} in ''|1/*) true ;; *) false ;; esac; then
