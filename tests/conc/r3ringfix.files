@@ -29,15 +29,6 @@ edit store/pages.tl s/\bload8\(((?:[^()]++|\((?1)\))*)\)/(load8($1) & 255)/g
 # rings of 4 records (R3_RCAP), so a few writes wrap them and the producer
 # waits for room (r3_slot_wait); the rings stay at their offsets
 edit store/r3.tl s/const R3_RCAP = 65536;/const R3_RCAP = 4;/
-# r3_snapv: the value fix 3 read, kept for the futex
-edit store/r3.tl s/\z/\nvar r3_snapv: u64;\n/
-# fix 3 (proposed): a worker wakes its warm-ups-done word (both places it
-# writes it), and r3_warm_wait sleeps on the word of a worker not done
-# yet, at the value it read (r3_wlag; appended at the end), not on a
-# second read of worker 0's
-edit store/r3.tl s/(r3_shw\(1024 \* \(r3_w & 15\) \+ 640, r3_wq_done\);)/$1 r3s_wake(mpt_sl(r3_sh(), R3_SHB, 1024 * (r3_w & 15) + 640, 8));/g
-edit store/r3.tl s/r3s_wait\(mpt_sl\(r3_sh\(\), R3_SHB, 640, 8\), r3_shr\(640\), 1000000\);/let lw = r3_wlag(); if lw < R3_WMAX { r3s_wait(mpt_sl(r3_sh(), R3_SHB, 1024 * lw + 640, 8), r3_snapv, 1000000); }/
-edit store/r3.tl s/\z/\n\@total fn r3_wlag() -> u64 {\n    let w = 0;\n    while w < r3_r && w < R3_WMAX fuel 16 {\n        r3_snapv = r3_shr(1024 * w + 640);\n        if r3_snapv < r3_wq_post {\n            return w;\n        }\n        w = w + 1;\n    }\n    return R3_WMAX;\n}\n/
 # fix 4 (proposed): a full ring wakes its worker once before the producer
 # spins on its tail (r3_slot, r3_acct publish without a wake: a worker
 # napping on its head would leave the ring full for its 1 ms nap)

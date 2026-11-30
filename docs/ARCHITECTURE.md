@@ -10465,7 +10465,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | xe_topo's shard pool, start gate, stop and supervisor (xe/xe_topo.tl) | mc_xtopo | xn_wait1/xn_post's Dekker pair loses no wake, every role dying handled, one writer | bugrev/xn_post_fence |
 | xe_stage's waits (xe/xe_stage.tl, no caller yet) | mc_xstage | no lost wake, no slot reused early | xsg_done without its wake; found and fixed: xsg_wait_done's sleep on a stale read of the word, xsg_wait_free's on a word no stage wakes, a slot reused after a drop |
 | xe_seal's root helper (xe/xe_seal.tl) | mc_xseal | no lost wake, the answer ordered after the root, a dead helper survived | bugrev/xsl_answer_early |
-| r3's rings, close session (p1, barrier, p2, p3), root handoff, warm-up and stop (store/r3.tl) | mc_r3 | roots equal the inline engine's in every schedule, records and exports race-free, one producer | bugrev/r3_fork_mc (r3fork); 6 planted orders; 2 waits woken only by their timeout today (r3fix.files carries the fix); fixed, with timeouts off: r3_stop's C_GONE wait (r3_stop_gone), r3_wait_all's and r3_wait_p3's re-read (r3_bar_wake, r3_p3_wake) |
+| r3's rings, close session (p1, barrier, p2, p3), root handoff, warm-up and stop (store/r3.tl) | mc_r3 | roots equal the inline engine's in every schedule, records and exports race-free, one producer | bugrev/r3_fork_mc (r3fork); 6 planted orders; a full ring's wait woken only by its timeout today (r3fix.files carries the fix); fixed, with timeouts off: r3_stop's C_GONE wait (r3_stop_gone), r3_wait_all's and r3_wait_p3's re-read (r3_bar_wake, r3_p3_wake), r3_warm_wait's missing waker (r3_warm_wake) |
 | disk3's record table: one writer, forked readers (store/v3_rt.tl) | mc_v3 | every value a reader takes is the committed state at its pinned epoch; one writer; a forked child stays off the write paths | bugrev/mc_v3_miss_store_ahead (d3rd), mc_v3_fork_fill (d3fill), mc_v3_own_write (d3write); 8 reader canaries, 3 publication-order mutants |
 | disk3's stager and r3's restart under it (node/state_disk3_stx.tl, store/v2_merge.tl) | mc_d3x | never two flips from one base generation, at most one merge at a time, every finalized entry in the pages at the new workers' fork | bugrev/d3x_r3_merge_inflight_mc (r3bound); 2 waits woken only by their timeout today |
 | disk3's verifier workers (node/state_disk3_par.tl) | mc_d3w | a kept base holds exactly the hand's bytes; a kept block read no commit made after its hand | 7 planted check removals |
@@ -10474,8 +10474,8 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | disk2's root workers and attach (retired; models from git history) | mc_model_v2r, mc_model_attach | own regions: results are f(own jobs); bump-and-flip: a reader's copy is whole | bugrev/sealer_shared_regions_mc, attach_inplace_mc |
 
 Findings (each a must-fail case today with the fix's variant passing with
-timeouts off; fixes land separately): r3_warm_wait has no waker (1 ms a check); the stager loop
-checks R3REQ, then sleeps on PUT, which a restart request does not change
+timeouts off; fixes land separately): the stager loop checks R3REQ, then
+sleeps on PUT, which a restart request does not change
 (up to 100 ms on the close that restarts r3); d3x_r3_request reads ACK twice
 (1 ms); the fv reader's and the block-store writer's stop wake their
 word without changing it (2 ms and 1 ms, test paths); imp_wm_hand's holder
@@ -10504,7 +10504,11 @@ worker with wait4 and halts (XH_HALT) on its exit (xh_alive).
 r3_wait_all and r3_wait_p3 slept on a second read of their word (a store
 between the check and that read was slept through until the 0.2 ms
 timeout; they now sleep on the value the check read, and r3_bar_wake and
-r3_p3_wake pass with timeouts off).
+r3_p3_wake pass with timeouts off); r3_warm_wait had no waker (1 ms a
+check: it slept on a second read of worker 0's warm-ups-done word, which
+nobody woke; each worker now wakes its word, the wait sleeps on the first
+worker not done at the value it read, and r3_warm_wake passes with
+timeouts off).
 
 The rule, on by default: every function under src-tl (but src-tl/tests)
 that makes a futex call (tests/conc/futex_fns.sh: xo_wait, xo_wake, a raw
@@ -10515,7 +10519,7 @@ tests/conc/unmodeled.txt. `scripts/meter.sh` (its plugin scripts/meter.d/conc.sh
 futex functions, M model-checked, U unmodeled, N unlisted; H harnesses" and
 meter conc_checked, and `--check` fails on an unlisted one or when M drops below the ratchet.
 
-Concurrency ratchet: conc_checked >= 48 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
+Concurrency ratchet: conc_checked >= 49 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
 
 What it rests on: the bound (PB preemptions, the workloads' sizes; no case
 is unbounded), x86-TSO as the memory model (non-temporal stores' weaker

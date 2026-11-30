@@ -136,9 +136,8 @@ v3_fork v3 4 f 1 0 2 0 2
 #   MODE R NA NS B SPIN PB RUNS TOUT SW SHOW NOORACLE
 # MODE 0 a producer and R workers, 1 plus a forked copy of the producer, 2
 # the copy calls r3_prod, 3 a warm-up first. The real code leans on its
-# futex timeouts (r3_warm_wait, a full ring), so its cases run with TOUT 1
-# and r3fix (tests/conc/r3fix.files: the fixes proposed for each) with
-# TOUT 0.
+# futex timeouts for a full ring, so its cases run with TOUT 1 and r3fix
+# (tests/conc/r3fix.files: the fix proposed for it) with TOUT 0.
 r3_r1_pb2 r3 4 0 1 1 1 1 1 2 0 1 1
 r3_r1_b2 r3 4 0 1 1 0 2 1 1 0 1 1
 r3_r2 r3 4 0 2 0 0 1 1 1 0 1 1
@@ -151,13 +150,13 @@ r3fix_r2_acct r3fix 4 0 2 2 1 1 1 1 0 0 1
 r3fix_warm r3fix 2 3 1 1 0 1 1 1 0 0 1
 r3fix_ring r3ringfix 4 0 1 1 3 1 1 1 0 0 1
 # the real code without timeouts: r3_stop's wait for C_GONE, which the
-# worker wakes, and r3_wait_all's and r3_wait_p3's, which sleep on the
-# value their check read, need none
+# worker wakes, r3_wait_all's and r3_wait_p3's, which sleep on the value
+# their check read, and r3_warm_wait's, on a worker's warm-ups-done word
+# it wakes, need none
 r3_stop_gone r3 1 0 1 1 1 1 1 0 0 0 1
 r3_bar_wake r3 2 0 2 1 0 1 1 1 0 0 1
 r3_p3_wake r3 2 0 1 1 1 1 1 1 0 0 1
-# each wake r3 still leaves to a timeout, lost
-!deadlock r3_lost_warm r3 1 3 1 1 0 1 1 0 0 0 1
+r3_warm_wake r3 1 3 1 1 0 1 1 0 0 0 1
 # rings of 4 records: the producer spins on a full ring while the worker
 # naps on a head nobody woke (only its 1 ms timeout ends it)
 !depth r3_ring_nap r3ring 1 0 1 1 3 1 1 1 0 1 1
