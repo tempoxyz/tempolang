@@ -234,6 +234,23 @@ storage handles (store/).
 | XnChild | xe/xe_topo.tl (the topology's supervisor) | `-> XnLive by xn_live; XnLive -> by xn_park; -> XnLive by xn_unpark; XnLive -> by xn_reaped; XnLive -> by xn_kill; XnLive -> by xn_not_ours; parks xn_pid; drain xn_exit; callers; outlives;` each role process forked once by xn_start waits in xn_pid until the supervisor reaps it (xn_supervise's wait4) or kills and reaps it (xn_died, xn_exit); a role's copy of the table is forgotten right after its fork | none fixed yet (preventive, #518's class): an exit of code that starts the topology other than through xn_exit is 124 (tests/xe_topo's run part had one: its exit after the run now goes through xn_exit) |
 | XnEpoch, XnBlock | xe/xe_topo.tl (the shard pool) | `-> XnShOwn by xn_epoch_begin; XnShOwn: xn_ep_block; XnShOwn: xn_ep_base; XnShOwn: xn_ep_n; XnShOwn -> XnShMerge by xn_phase_a; XnShMerge -> by xn_epoch_end;` (a shard's block, minted in the shard from L's posted command, phase A, the barrier, phase B, done) and `-> XnPosted by xn_blk_post; XnPosted -> by xn_blk_join;` (L's block: posted, joined once every shard ended it). The pool's command and done words carry plain numbers; each token is minted in its own process (its high byte the role that minted it; a step under another role halts, XN_HALT) | none fixed yet (preventive): a block posted and never joined, or a shard that skips the barrier or ends a block twice, does not compile (124, 112, 123) |
 
+### Lifecycle coverage
+
+docs/lifecycle.list names the steps of the transaction and block path
+(decode, recover and check a transaction, admit it, apply it; select,
+build, seal, finalize and commit a block; compute, attach and compare its
+state root; log and apply it in the datadir; xe's intake and block; the
+consensus side's peer blocks, certificates and votes), one function per
+line with its stage. scripts/meter.d/lifecycle.sh (scripts/lifecycle.awk,
+lexing only) counts a listed step as typed when a session line or a sealed
+or minted declaration names it (a start, transition, use, peek, end or
+drain, or the validator that mints), or when its signature takes or
+returns a session state, a sealed type or a minted unit. It prints the
+share per stage and overall (LIFECYCLE_ALL=1 lists every step not typed
+yet), and meter.sh --check holds it to ARCHITECTURE.md's "Lifecycle
+ratchet: lifecycle >= N" line. A listed function missing from its file
+fails the meter, so the list follows renames and deletions.
+
 ### Multi-step protocols not yet sessions
 
 The protocols in src-tl that still move through steps with no token, in
