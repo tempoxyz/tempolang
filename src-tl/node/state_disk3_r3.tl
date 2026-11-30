@@ -907,7 +907,8 @@ fn d3s_xcatch(a: u64, b: u64) -> u64 {
 // TL_D3S_XCAN (tests): 1 the catch-up streams no record, 2 it
 // starts one entry late (P + 1); either must fail the run. 3: the stager
 // makes r3's own region read-only in the workers it forks, so they die and
-// the error line must name their signal.
+// the error line must name their signal. 4: with TL_D3X_SETTLE=stream the
+// catch-up streams one finalized layer too few (the newest).
 var d3s_xcan: u64;
 // a restart under the stager that failed (the error line's number; exit 74):
 // a catch-up entry's op of a size no op has, r3_rings_reset refused, no ack
@@ -915,13 +916,16 @@ var d3s_xcan: u64;
 const D3S_E_XOP = 120;
 const D3S_E_XRESET = 121;
 const D3S_E_XACK = 122;
+const D3S_E_XVIEW = 123;           // TL_D3X_SETTLE=stream: the validator's view is not the store the workers forked over
 var d3s_k_xcan: [u8; 16] = "TL_D3S_XCAN=";
 
 // r3 restarted under the stager between blocks: the workers stopped, the
 // rings reset, the stager forks the new ones over its store (every layer
-// merged into its pages, so they read the pages alone at entry P), and
-// the published entries from P stream in; the kept slots and the path
-// stream at the next sync, as after any restart.
+// merged into its pages, so they read the pages alone at entry P; with
+// TL_D3X_SETTLE=stream over the pages as they are, and the finalized
+// layers above them stream in first), and the published entries from P
+// stream in; the kept slots and the path stream at the next sync, as
+// after any restart.
 fn d3s_xrestart() -> u64 {
     r3_stop(r3_prod(D3S_P_STOP));
     if r3_rings_reset(d3s_nw, d3s_flush) != 0 {
@@ -949,6 +953,15 @@ fn d3s_xrestart() -> u64 {
     d3s_np = 0;
     d3s_top = V3T_NONE;
     d3s_fins = 0;
+    if d3x_stream == 1 {
+        // the workers read the pages as the stager had them: its finalized
+        // layers above them first (node/state_disk3_stx.tl d3x_r3_layers)
+        let lm = d3x_r3_layers();
+        if lm == D3X_NONE {
+            return d3s_fail(D3S_E_XVIEW);
+        }
+        d3s_n_xcatch = wadd(d3s_n_xcatch, lm);
+    }
     d3s_xcatch(pq, d3x_put);
     d3s_warm(0);
     d3s_n_xrest = wadd(d3s_n_xrest, 1);
