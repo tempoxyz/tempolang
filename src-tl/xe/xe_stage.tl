@@ -353,11 +353,16 @@ fn xsg_drop(e: u64, to: u64) -> u64 {
             return 0;
         }
         if it > xsg_spin {
-            // the laggard's done word, slept on with the value just read
+            // the laggard's done word, slept on with the value just read;
+            // after each nap a registered stage process that exited halts L
+            // (xsg_alive): stage k, or a stage it waits on, would otherwise
+            // leave this wait for good. A stage process's own poll finds no
+            // child (wait4 answers ECHILD): L notices, and it dies with L.
             let w = xsg_lagw(k, e);
             let d = load64(w);
             if d < e {
                 xo_wait(w, d, 1000000);
+                xsg_alive();
             }
         }
         it = it + 1;

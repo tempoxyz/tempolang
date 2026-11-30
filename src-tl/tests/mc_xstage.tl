@@ -15,6 +15,12 @@
 //     (xsg_wait_done), reads it, writes its own and marks it done.
 //     DROP 1: L posts 1 and 2, drops 2 back to 1 (xsg_drop), then posts 3
 //     (E is 3).
+//   mc_xstage E NP0 DROP PB RUNS TOUT DIE
+//     DIE d: participant d (1..NP0 a roots process, NP0 + 1 the seal
+//     stage) dies as it starts (mc_die); with the shim of
+//     tests/conc/xstage_die.files (xsg_alive's wait4 reads the
+//     participants' ends) L must halt (XSG_HALT: a crash), not wait for
+//     the dead stage's done word for good.
 //
 // Checks: the slots' headers and output areas are data (races: L reuses
 // slot E % XSG_NB only once every stage process finished E - XSG_NB; a
@@ -32,6 +38,25 @@
 var ms_e: u64;
 var ms_np0: u64;
 var ms_drop: u64;
+var ms_die: u64;
+
+// xsg_alive's wait4(pid, WNOHANG) of stage process (k, p) (index 16 k + p)
+// under tests/conc/xstage_die.files: 1 once its participant died, its
+// clock joined into the reaper's as a reaped exit's (the checker forks the
+// participants, the pids registered stay 0).
+@trusted("mc harness: xsg_alive's wait4 of stage process (k, p): 1 once its participant died") fn mch_reaped(i: u64) -> u64 {
+    let s = (i % 16) + 1;
+    if i >= 16 {
+        s = ms_np0 + 1;
+    }
+    if s >= MC_MAXP || mc_alive(s) == 1 {
+        return 0;
+    }
+    if mc_me != 0 {
+        mc_join(mc_me - 1, MC_PB0 + MC_PBW * s + PS_VC);
+    }
+    return 1;
+}
 
 @total @span(d, 32, s, 32) fn xe_cp32(d: u64, s: u64) -> u64 {
     store64(d, load64(s));
@@ -129,6 +154,9 @@ var ms_drop: u64;
 }
 
 @trusted("mc harness") fn mch_proc(p: u64) -> u64 {
+    if p != 0 && p == ms_die {
+        mc_die();
+    }
     if p == 0 {
         return ms_leader();
     }
@@ -145,6 +173,7 @@ fn main() -> u64 {
     let pb = mv_argnum(4, 2);
     let runs = mv_argnum(5, 1000000);
     let tout = mv_argnum(6, 0);
+    ms_die = mv_argnum(7, 0);
     if ms_e == 0 || ms_e > 16 || ms_np0 == 0 || ms_np0 > 2 {
         return 2;
     }

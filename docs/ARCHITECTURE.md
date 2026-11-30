@@ -10592,7 +10592,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | xe_pool's control page (xe/xe_pool.tl) | mc_xh | no lost wake (the wakers' fences carry it; the waiter's is redundant), one writer, step payload race-free, a dead worker halts L | bugrev/xh_wake_nofence, xh_mark_nofence; found and fixed: L waited forever on a worker that died |
 | xe_par's sharded block (xe/xe_par.tl over xe_pool and xe_kern's seen table) | mc_xy | data-race freedom under the barriers' happens-before; the block's result (return, result cells, digest, state, seen cells) the same in every schedule; equal to xe_ser_block's (seen compared logically) or the flag with the state unchanged | bugrev/xy_def1_early (race), xy_insert_first (differs from serial); tests/xe_par's 3 mutants |
 | xe_topo's shard pool, start gate, stop and supervisor (xe/xe_topo.tl) | mc_xtopo | xn_wait1/xn_post's Dekker pair loses no wake, every role dying handled, one writer | bugrev/xn_post_fence |
-| xe_stage's waits (xe/xe_stage.tl, no caller yet) | mc_xstage | no lost wake, no slot reused early | xsg_done without its wake; found and fixed: xsg_wait_done's sleep on a stale read of the word, xsg_wait_free's on a word no stage wakes, a slot reused after a drop |
+| xe_stage's waits (xe/xe_stage.tl, no caller yet) | mc_xstage | no lost wake, no slot reused early, a dead stage process halts L | xsg_done without its wake; found and fixed: xsg_wait_done's sleep on a stale read of the word, xsg_wait_free's on a word no stage wakes, a slot reused after a drop, xsg_wait_done's wait for good on a stage that died |
 | xe_seal's root helper (xe/xe_seal.tl) | mc_xseal | no lost wake, the answer ordered after the root, a dead helper survived | bugrev/xsl_answer_early |
 | r3's rings, close session (p1, barrier, p2, p3), root handoff, warm-up and stop (store/r3.tl) | mc_r3 | roots equal the inline engine's in every schedule, records and exports race-free, one producer | bugrev/r3_fork_mc (r3fork); 6 planted orders; a full ring's wait woken only by its timeout today (r3fix.files carries the fix); fixed, with timeouts off: r3_stop's C_GONE wait (r3_stop_gone), r3_wait_all's and r3_wait_p3's re-read (r3_bar_wake, r3_p3_wake), r3_warm_wait's missing waker (r3_warm_wake) |
 | disk3's record table: one writer, forked readers (store/v3_rt.tl) | mc_v3 | every value a reader takes is the committed state at its pinned epoch, across the cuckoo index's moves (a fill that moves the read key to its other bucket) and its overflow behind both buckets; one writer; a forked child stays off the write paths | bugrev/mc_v3_miss_store_ahead (d3rd), mc_v3_fork_fill (d3fill), mc_v3_own_write (d3write); 10 reader canaries (the move sequence ignored or probed while odd, a move that keeps its cell's bucket flag, probes that skip the overflow among them), 3 publication-order mutants |
@@ -10628,7 +10628,11 @@ drop was at or past its epoch, so a drop of epoch 2 back to 1 let
 epoch 3 take epoch 1's slot before every stage read it; it frees one
 early only for an epoch the drop abandoned. xe_pool's leader waited
 forever on a worker that died; after each nap of its gather it polls
-that worker with wait4 and halts (XH_HALT) on its exit (xh_alive). The
+that worker with wait4 and halts (XH_HALT) on its exit (xh_alive).
+xsg_wait_done had no such poll, so a stage process that died left L (and
+any stage waiting on it) waiting for good; after each nap it polls the
+stage processes (xsg_alive, as xsg_wait_free does) and halts L
+(XSG_HALT). The
 fv reader's and the block-store writer's stop woke their word without
 changing it, so a sleeper that read the flag 0 slept out its timeout,
 2 ms and 1 ms; every post, put and stop changes the sleeper's futex
