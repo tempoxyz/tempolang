@@ -1,0 +1,229 @@
+# Disk budget: what 100k tx/s may ask of the NVMe, and what it costs in CPU
+
+The published disk3 runs barely touch the device: 19 B to 3.8 KB read per
+transaction, about 1% of the array, because DRAM and the page cache absorb
+the reads. This page measures the bench box's NVMe ceilings, turns them into a
+per-transaction budget at 100k tx/s, says what the CPU per IO must fall to
+for the device (not the 8 node cores) to be the limit, and records the first
+runs of the load mode built to reach the device (load.sh WORKLOAD=disk).
+
+## 1. Device ceilings (fio, N=3 interleaved rounds, median [min-max])
+
+Two m4-metal-large boxes, each with two 3.84 TB data NVMe as md RAID0 (512 KiB
+chunk, ext4 noatime, lazy init off), governor performance, kernel
+7.0.0-44-generic, AMD EPYC 9254, fio 3.36, test file 64 GiB, page cache
+dropped before each round, 10 s + 2 s ramp per job. "CPU" is (usr+sys) x jobs
+/ IOPS. Boxes of this plan ship with different drives: check the model.
+
+- **Box F**: FRA, server sv_BDXM5E7vm0rpk, 2 x Micron 7450 MTFDKCB3T8TFR,
+  `scripts/engine/fio_suite.sh /data OUT budget` (every job below) and
+  `raw_suite.sh` (the CPU decomposition).
+- **Box A**: AMS, server sv_g3PYaRLX3Nyoz, 2 x Micron 7500 PRO
+  MTFDKCC3T8TGP, the six ceiling jobs only (the box the 100 GiB loads ran on).
+
+Clocks: all-core average read from /proc/cpuinfo at the end of each suite,
+3,160 MHz (F) and 3,024 MHz (A); not a load gate.
+
+| Ceiling | Box F (7450) | Box A (7500 PRO) | Jobs x QD |
+|---|---|---|---|
+| 4 KiB random read, O_DIRECT io_uring | **2,057,441** [2,053,605-2,058,002] IOPS | **2,266,529** [2,261,340-2,268,202] | 16 x 128 (CPUs 0-15) |
+| same, the node's 8 cores | 1,386,892 [1,327,210-1,439,020] | | 8 x 128 |
+| same, one core | 188,480 [145,617-190,299] (5.30 us CPU/IO) | 190,002 (5.26) | 1 x 64 |
+| 4 KiB random write, O_DIRECT | 1,240,378 [1,228,693-1,284,914] (FOB) | 1,297,793 [1,253,534-1,304,737] (FOB) | 8 x 32 |
+| 1 MiB sequential write | **10.0 GB/s** [9.99-10.15] | **10.9 GB/s** [10.8-10.9] | 4 x 32 |
+| 50/50 4 KiB random read/write | 798,551 r + 799,381 w | 958,144 r + 957,708 w | 16 x 128 |
+| 70/30 4 KiB random read/write | 1,201,417 r + 515,029 w | | 16 x 128 |
+| 16 KiB random read | (not rerun; 7.9 GB/s on the PM9A3 box, microbench.md) | | |
+
+QD1 latency is 64.8 us p50 on both (one read at a time from the execution
+thread caps it at ~15k reads/s). One core saturates at QD32: past it latency
+grows linearly and IOPS do not.
+
+**Random writes are fresh-out-of-box numbers**: both arrays were new (their
+NAND not preconditioned), and a 10 s job does not reach steady state, which
+for random writes is lower (not measured here: preconditioning 7 TB twice
+does not fit a box's 2 h next to the loads). The budget below therefore puts the
+store's writes on sequential bandwidth (what the merge writes) and treats
+4 KiB random writes as unbudgeted.
+
+### CPU per 4 KiB read, by path (box F, 1 job, QD64 unless noted)
+
+| Path | CPU us/IO | IOPS one core |
+|---|---|---|
+| buffered `pread` that misses the page cache (psync, the store's read today) | **7.21** [7.17-7.24] (A: 7.18) | 13,929 (QD1) |
+| buffered io_uring that misses (io-wq) | 6.91 | 144,644 (QD32) |
+| libaio O_DIRECT | 6.16 | 162,251 (QD32) |
+| O_DIRECT `pread` (psync) | 5.63 | 14,154 (QD1) |
+| O_DIRECT io_uring, ext4 file on md | **5.30** [5.25-6.86] | 188,480 |
+| + registered file and buffers | 4.83 | 207,039 |
+| md RAID0 block device, no fs | 4.77 | 209,714 |
+| one raw NVMe | 4.06 | 246,281 |
+| one raw NVMe + registered file and buffers | **3.63** | 275,580 |
+| NVMe passthrough (io_uring_cmd) | did not run on this box (raw_suite's ng jobs wrote no result); 2.93 on the PM9A3 box (microbench.md) | |
+| page-cache hit, `pread` | 0.98 (microbench.md, PM9A3 box) | 1.02M |
+
+At 16 jobs the same O_DIRECT file read costs 6.5-6.7 us (the device queue
+backs up), at 8 jobs 5.8. The 5.0 us of microbench.md was a PM9A3 box on an
+older kernel; on this kernel the same path is 5.3.
+
+## 2. The budget at 100k tx/s
+
+Eight node cores give 80 core-us per transaction; the device, per
+transaction at 100k tx/s (box F; box A is ~10% more):
+
+| Resource | Device ceiling | Per tx at 100k tx/s |
+|---|---|---|
+| 4 KiB random reads | 2.06M/s | **20.6 reads** (84 KB) |
+| sequential write | 10.0 GB/s | **100 KB** |
+| 4 KiB random reads with writes alongside (50/50) | 0.80M + 0.80M/s | 8.0 reads + 8.0 writes |
+
+A mix uses the device's time as reads/20.6 + write bytes/100 KB, but less
+than additively: the saturated mixed rows sum to 0.72 (50/50) and 0.79
+(70/30), so a mix saturates near **0.75** of that sum. load.sh reports the sum
+as `dev_util_pct` (100 = each side at its own ceiling; read ~75 as saturated
+for a mix).
+
+### What the transfer needs if nothing is cached
+
+The 2-reads-2-writes transfer (sender's and recipient's balances; the
+recipient uniform over 100 GiB of holders, the sender over millions), every
+key a first touch:
+
+| Component | Reads/tx | Write B/tx | Basis |
+|---|---|---|---|
+| sender balance, recipient balance | 2 | | one 4 KiB page each (v2: index bisect in RAM, then one page, DISK_NODE.md) |
+| sender account, payer's pathUSD balance (3 in 4) | 1.75 | | coldload.md's key list |
+| recipient receive policy (absent key) | 0-1 | | 1 unless the in-RAM index proves it absent |
+| expiring-nonce ring and seen set | 0 | | resident (state_disk3_hot.tl) |
+| merge rewriting the updated records (~3.75 updates/tx, est.) | | 11,000 | 4096 P(1-e^(-D/P))/D B/update at 100 GiB (P = 15.65M pages): 3.0 KB at D = 10M updates per merge (store_structures.md) |
+| WAL | | 150 | ~40 B/update |
+| blocks, receipts, transactions | | ~500 (est.) | |
+| **total** | **~4.75** | **~11.7 KB** | |
+
+That is 23% of the read ceiling plus 12% of write bandwidth: **~35% of the
+device's sum at 100k tx/s**; with a mix saturating near 0.75 of the sum,
+this workload saturates the device near **~210k tx/s** if nothing else
+limits it. The device has room; the CPU does
+not:
+
+### What the CPU per IO must fall to
+
+| | Reads/s | CPU at today's 7.2 us (buffered miss) | at 5.3 us (O_DIRECT io_uring) | at 3.6 us (raw + fixed) |
+|---|---|---|---|---|
+| this workload at 100k tx/s (4.75 reads/tx) | 475k | **3.4 cores** | 2.5 | 1.7 |
+| the device saturated (2.06M) | 2.06M | 14.8 | 10.9 | 7.4 |
+
+- For the device to be the limit at all, the node's 8 cores must issue 2.06M
+  reads/s with time left for execution: **at most ~1 us per IO** if IO gets two
+  cores, ~0.5 us with one. No kernel path measured here gets below 3.6 us; the
+  remaining steps are polled completion queues (IOPOLL, needs nvme
+  poll_queues at boot: 0 on these boxes) with SQPOLL, or a userspace driver.
+- For this workload at 100k tx/s, IO must fit in ~1 core (12% of the CPU
+  budget): **<= 2.1 us per read** at 4.75 reads/tx, or fewer reads per tx at
+  today's cost. Bigger pages that pack hot records help only per IO: 16 KiB
+  reads cost about the same CPU as 4 KiB.
+- **O_DIRECT with our own cache, not buffered pread.** A buffered miss is
+  7.2 us against 5.3 (O_DIRECT io_uring) or 4.8 (registered buffers) for the
+  same device read, and the page cache double-caches what the record table
+  holds while counting against MEM_CAP; a hit in our own table costs ~0.1 us
+  against 0.98 us for a cached pread. The one thing buffered reads give,
+  readahead for scans, the merge does not need (it streams with O_DIRECT
+  already, DISK_NODE.md).
+
+## 3. The load that reaches the device (load.sh WORKLOAD=disk)
+
+`WORKLOAD=disk` is WORKLOAD=cold's uniform recipients plus senders spread
+over every signable holder (LOAD_ACCOUNTS = SIGNABLE / (2 x TXGEN_PIPES)),
+and LOAD_DROP=1: every second, POSIX_FADV_DONTNEED over every file of the
+node's datadir copy (scripts/storage/diskio.py), so the page cache cannot
+hold the store. Dirty and mapped pages stay (the kernel's rule), and the
+record table is anonymous memory, untouched: what it holds is the node's
+own cache, which is the point.
+
+Dataset bloat100gfs: `SIZE_MIB=102400 BLOAT_BALANCE=16777215
+SIGNABLE=4000000` (1,683,721,732 slots, 107.8 GB dump, generated in 63 s),
+txgen with scripts/storage/txgen-fast-signers.patch. Working set: recipients
+uniform over 4 x (HOLDERS - SIGNABLE) ~ 1.68B balance slots (~270 GB of 160 B
+entries), senders 2M a phase (4 pipelines x 500k) with ~2.75 keys each (~5.5M
+keys, ~1 GB): together far past the record table (TL_V3_RT_MIB: 4,096 MiB
+under MEM_CAP=24G, 8,192 uncapped). Senders alone fit in the table; making
+them outgrow it needs ~30M signable senders, which txgen's signer derivation
+(~37 s per million) makes a slow phase start.
+
+Every phase now reports (any WORKLOAD) the data device's IOPS, MB/s, ops and
+bytes per transaction and, against DISK_CEIL (the box's fio ceilings), the
+percentage used of each and dev_util_pct; node_* for the node cgroup's own
+IO; and each process's read and write MB/s (/proc/PID/io) in
+`<log>.d/disk-<phase>.procs`. `xe_box.sh show` prints them as
+`disk_cold=util%:..,r_iops:..,w_iops:..,r_mbs:..,w_mbs:..,r_b_tx:..,w_b_tx:..,node_util%:..,top_proc_bw%:..`.
+
+## 4. First runs: disk3 at 100 GiB under WORKLOAD=disk (box A)
+
+disk3 at main ea6864b (bundle 0.1.0-tempolang+8dcb69c40195: ea6864b plus
+these harness scripts), box A, gate 4,053-4,060 MHz on CPUS 0-7, MEM_CAP=24G,
+COLD=1, txgen 4 pipelines on CPUs 8-23,32-47, 50,000 tx/s offered, one 60 s
+cold phase, arms interleaved A1 B1 A2 B2 A3 B3 (A1 rerun last after a harness
+fault), N=3, medians. Import: 814 s, datadir 64.1 GB. **tx/s are
+UNVERIFIED** (VERIFY=0: Rust's import of 100 GiB does not fit a 2 h box next
+to these runs); the device and CPU columns are what this page is about.
+
+| Arm | tx/s | dev reads/tx | read B/tx | writes/tx | write B/tx | read IOPS | read MB/s | write MB/s | dev_util | node CPU us/tx |
+|---|---|---|---|---|---|---|---|---|---|---|
+| A: WORKLOAD=disk, LOAD_DROP=1 | 898 [895-898] | **23.6** | **309,861** | 1.9 | 34,239 | 21,169 | 278 | 30.8 | **3.28%** | 2,094 |
+| B: WORKLOAD=disk, LOAD_DROP=0 | 1,258 [1,257-1,271] | 13.5 | 137,349 | 4.9 | 41,465 | 17,146 | 174 | 52.4 | 2.35% | 2,103 |
+| C: WORKLOAD=cold (20k senders), N=1 | 1,584 | 6.0 | 69,598 | 4.0 | 35,521 | 9,558 | 110 | 56.3 | 1.70% | 1,731 |
+
+The busiest second reached 65-112k IOPS (5% of the read ceiling). The
+fadvise pass over the datadir took 36 ms a second.
+
+**The device is still 97% idle, and the node is 26x over its CPU budget.**
+At 898 tx/s the node spends 2,094 us of CPU per transaction against the 80
+us that 100k tx/s on 8 cores allows. The serial thread's wall time per
+transaction is mostly the wait for r3's root (P lines, blocks of >= 100
+transactions): root_us 927-957 us/tx in A, 581-593 in B, 464 in C; the
+selection's merge 71 us/tx in A, 8.5 in B. So the next limit at 100 GiB with
+cold senders is r3's root on cold keys, not the store's reads.
+
+**Per transaction the store asks 5x the reads and 16x the read bytes the
+budget allows.** Against section 2's ~4.75 reads/tx of 4 KiB, A reads 23.6
+IOs of 13.1 KB on average (B 10.2 KB, C 11.5 KB): more reads per key than
+one page, and each read 3x a page. md127's read_ahead_kb is 2,048 on these
+boxes; whether readahead on the buffered preads or multi-page reads in v2
+make the size is the next thing to measure (an A/B with read_ahead_kb 0 or
+POSIX_FADV_RANDOM on the store file). At A's per-transaction demand the
+device itself would cap the node at **~27k tx/s** (dev_util 3.28% at 898
+tx/s), B's at ~53k, C's at ~93k: the store's IO shape, not the device, sets
+those caps.
+
+| Per tx at 100k tx/s | Budget (section 2) | Today (A) | Over by |
+|---|---|---|---|
+| device reads | <= 4.75 (natural), <= 20.6 (device saturated) | 23.6 | 5.0x / 1.15x |
+| device read bytes | <= 19.5 KB (4.75 x 4 KiB) | 310 KB | 16x |
+| device write bytes | <= 11.7 KB | 34.2 KB | 2.9x |
+| node CPU (8 cores) | 80 us, of which IO <= ~10 us | 2,094 us | 26x |
+| CPU per device read | <= 2.1 us (IO in 1 core), <= 1 us (device-bound) | 7.2 us (buffered pread miss, fio) | 3.4x / 7x |
+
+Where the device's IO comes from (A1, <log>.d/disk-cold.procs, /proc/PID/io
+over the measured window): one long-lived child of the validator's root
+process issues 183 MB/s of the 278 MB/s read (66%) and 29.8 of 30.8 MB/s of
+writes; the root process 53 MB/s of reads (19%); short-lived children (4-10 s
+each, forked by that child) 10-14 MB/s of reads and ~5 MB/s of writes each
+while they live. No process uses more than 2.2% of the box's read or write
+bandwidth ceiling. (/proc/PID/io's read_bytes counts readahead the process
+triggered and write_bytes counts pages as they are dirtied, so process rows
+can add up to more than the device served.)
+
+## Reproduce
+
+```
+# fio ceilings, on the box's fresh /data (md RAID0 of the data NVMe, ext4, lazy init off)
+N=3 scripts/engine/fio_suite.sh /data OUT budget && python3 scripts/engine/fio_summary.py OUT
+sudo N=3 scripts/engine/raw_suite.sh OUT2   # its device names are the PM9A3 box's: point them at a data member
+# the disk load
+export SD=/data/storage DS=bloat100gfs SIZE_MIB=102400 BLOAT_BALANCE=16777215 SIGNABLE=4000000 \
+  TXGEN_PATCH=scripts/storage/txgen-fast-signers.patch DISK_CEIL=riops=..,wiops=..,rmbs=..,wmbs=..
+sudo -E sh scripts/storage/stage100.sh prep tempolang@disk3 && sudo -E sh scripts/storage/stage100.sh data
+sudo -E env VERIFY=0 bash scripts/engine/xe_box.sh d3run dA1 $SD/bundle/tl-disk3 WORKLOAD=disk LOAD_DROP=1 TPS=50000
+sudo -E env VERIFY=0 bash scripts/engine/xe_box.sh d3run dB1 $SD/bundle/tl-disk3 WORKLOAD=disk LOAD_DROP=0 TPS=50000
+bash scripts/engine/xe_box.sh show dA1 dB1
+```

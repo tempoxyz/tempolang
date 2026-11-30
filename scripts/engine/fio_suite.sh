@@ -5,14 +5,16 @@
 # min-max over rounds.
 #   scripts/engine/fio_suite.sh DIR OUT [GROUPS]
 # DIR: a directory on the data NVMe (the test file DIR/fio.dat, SIZE big);
-# OUT: where the JSON goes. GROUPS (default all): rand4k rand16k seqw wal mixed
-# cache. env: N (rounds, 3), SIZE (64G), RT (seconds per job, 10), RAMP (2),
+# OUT: where the JSON goes. GROUPS (default all): rand4k rand16k seqw randw wal
+# mixed buffered cache (budget: rand4k randw seqw mixed buffered, the device
+# ceilings docs/engine/disk_budget.md cites). env: N (rounds, 3), SIZE (64G), RT (seconds per job, 10), RAMP (2),
 # CPUS (fio's CPU list, 0-7: the node's CPUs on the scoreboard).
 # Each random-read job: ioengine=io_uring, direct=1, randrepeat=0,
 # norandommap, iodepth QD per job, numjobs J (in flight = QD x J), all jobs
 # over the same file, group_reporting. Page cache dropped before each round.
 set -euo pipefail
-D=${1:?DIR}; O=${2:?OUT}; G=${3:-rand4k rand16k seqw wal mixed cache}
+D=${1:?DIR}; O=${2:?OUT}; G=${3:-rand4k rand16k seqw randw wal mixed buffered cache}
+[ "$G" = budget ] && G="rand4k randw seqw mixed buffered"
 N=${N:-3}; SIZE=${SIZE:-64G}; RT=${RT:-10}; RAMP=${RAMP:-2}; CPUS=${CPUS:-0-7}
 F=$D/fio.dat
 mkdir -p "$O"
@@ -30,14 +32,32 @@ for r in $(seq 1 "$N"); do
   drop
   for g in $G; do case $g in
   rand4k)
-    for j in 1 4 8; do for q in 1 8 32 64 128 256; do
-      run "rand4k_qd${q}_j${j}" --rw=randread --bs=4k --ioengine=io_uring --direct=1 --iodepth=$q --numjobs=$j --randrepeat=0 --norandommap
-    done; done ;;
+    for j in 1 4 8 16; do for q in 1 8 32 64 128 256; do
+      [ $j = 16 ] && [ $q != 32 ] && [ $q != 128 ] && continue
+      x=; [ $j = 16 ] && x=--cpus_allowed=0-15  # the devices' ceiling needs more than the node's 8 cores
+      run "rand4k_qd${q}_j${j}" $x --rw=randread --bs=4k --ioengine=io_uring --direct=1 --iodepth=$q --numjobs=$j --randrepeat=0 --norandommap
+    done; done
+    # libaio, the engine io_uring replaces: CPU per IO on the same path
+    for j in 1 8; do run "aio4k_qd32_j${j}" --rw=randread --bs=4k --ioengine=libaio --direct=1 --iodepth=32 --numjobs=$j --randrepeat=0 --norandommap; done ;;
   rand16k)
     for j in 1 8; do run "rand16k_qd64_j${j}" --rw=randread --bs=16k --ioengine=io_uring --direct=1 --iodepth=64 --numjobs=$j --randrepeat=0 --norandommap; done ;;
   seqw)
     for q in 1 32; do run "seqw1m_qd${q}_j1" --rw=write --bs=1M --ioengine=io_uring --direct=1 --iodepth=$q --numjobs=1; done
     run "seqw1m_qd32_j4" --rw=write --bs=1M --ioengine=io_uring --direct=1 --iodepth=32 --numjobs=4 --offset_increment=16G --size=16G ;;
+  randw)
+    # 4 KiB random write, O_DIRECT: one job (the CPU per IO) and 8 (the device)
+    for j in 1 8; do run "randw4k_qd32_j${j}" --rw=randwrite --bs=4k --ioengine=io_uring --direct=1 --iodepth=32 --numjobs=$j --randrepeat=0 --norandommap; done ;;
+  buffered)
+    # the same 4 KiB random reads through the page cache (cache dropped, the
+    # file far larger than what a 10 s job touches): what a pread of a page
+    # the cache lost costs, against direct=1 in rand4k. psync is the
+    # merge's synchronous pread; io_uring buffered reads go through io-wq.
+    for j in 1 8; do
+      drop; run "buf4k_psync_j${j}" --rw=randread --bs=4k --ioengine=psync --direct=0 --invalidate=1 --numjobs=$j --randrepeat=0 --norandommap
+      drop; run "buf4k_uring_qd32_j${j}" --rw=randread --bs=4k --ioengine=io_uring --direct=0 --invalidate=1 --iodepth=32 --numjobs=$j --randrepeat=0 --norandommap
+    done
+    run "dir4k_psync_j1" --rw=randread --bs=4k --ioengine=psync --direct=1 --numjobs=1 --randrepeat=0 --norandommap
+    drop; run "bufw4k_rand_j1" --rw=randwrite --bs=4k --ioengine=psync --direct=0 --numjobs=1 --end_fsync=1 --randrepeat=0 --norandommap ;;
   wal)
     # buffered sequential append + fdatasync after every write (the WAL
     # shape): psync, fresh file each time (extending appends), and an
@@ -52,7 +72,10 @@ for r in $(seq 1 "$N"); do
     rm -f "$D/wal.dat" ;;
   mixed)
     run "mixed7030_qd64_j1" --rw=randrw --rwmixread=70 --bs=4k --ioengine=io_uring --direct=1 --iodepth=64 --numjobs=1 --randrepeat=0 --norandommap
-    run "mixed7030_qd64_j8" --rw=randrw --rwmixread=70 --bs=4k --ioengine=io_uring --direct=1 --iodepth=64 --numjobs=8 --randrepeat=0 --norandommap ;;
+    run "mixed7030_qd64_j8" --rw=randrw --rwmixread=70 --bs=4k --ioengine=io_uring --direct=1 --iodepth=64 --numjobs=8 --randrepeat=0 --norandommap
+    run "mixed7030_qd128_j16" --cpus_allowed=0-15 --rw=randrw --rwmixread=70 --bs=4k --ioengine=io_uring --direct=1 --iodepth=128 --numjobs=16 --randrepeat=0 --norandommap
+    # 50/50: the 2-reads-2-writes transfer shape if every access reached the device
+    run "mixed5050_qd128_j16" --cpus_allowed=0-15 --rw=randrw --rwmixread=50 --bs=4k --ioengine=io_uring --direct=1 --iodepth=128 --numjobs=16 --randrepeat=0 --norandommap ;;
   cache)
     # buffered random 4K reads from a file fully in the page cache (8 GiB,
     # read once first): the cost of a syscall + copy, no device. invalidate=0:

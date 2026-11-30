@@ -176,7 +176,7 @@ data() {
 # one run.sh call (an axis list for one impl), skipped once done
 axis() { # axes impl [env...]
   ax=$1; im=$2; shift 2; tag=$(echo "$ax" | tr ' ' '+')
-  case " $* " in *" WORKLOAD=cold "*) tag=$tag-coldload ;; esac
+  case " $* " in *" WORKLOAD=cold "*) tag=$tag-coldload ;; *" WORKLOAD=disk "*) tag=$tag-diskload ;; esac
   done_f=$SD/results/$GROUP.done; o=$SD/results/$GROUP.$tag.$im.out
   grep -qxF "$tag $im" "$done_f" 2> /dev/null && { log "$tag $im: done before"; return 0; }
   log "$tag $im: start, load $(cut -d' ' -f1-3 /proc/loadavg)"

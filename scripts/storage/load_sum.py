@@ -15,6 +15,8 @@
 # the phase, load.sh): cpu_us_tx, its CPU from the first kept block's
 # timestamp to the last's (each interpolated between the samples around it)
 # over the transactions tps counts, and cpu_cores, that CPU over the span.
+# <out>.win: the window's first and last kept block timestamps (ms), which
+# diskio.py sum measures the device over.
 #   load_sum.py <rpc url> <lo> <read bytes> <out>
 import json, os, sys, urllib.request
 url, lo, rd, out = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
@@ -59,4 +61,8 @@ if os.environ.get("LOAD_CPU") and len(k) > 1:
     if a is not None and b is not None:
         cu = b - a
 print("cpu_us_tx", round(cu / tx, 2) if cu is not None and tx else "")
+# the window measured, for diskio.py sum (load.sh): <out>.win "t0_ms t1_ms"
+if len(k) > 1:
+    with open(out + ".win", "w") as f:
+        f.write("%d %d\n" % (k[0]["timestamp_ms"], k[-1]["timestamp_ms"]))
 print("cpu_cores", round(cu / 1e6 / span, 2) if cu is not None and span else "")

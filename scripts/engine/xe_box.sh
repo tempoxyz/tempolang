@@ -557,6 +557,12 @@ show)
           gib(v["cgroup_peak_bytes"]), gib(v["cgroup_mem_max_bytes"]), v["cgroup_high_events"], v["cgroup_max_events"], v["cgroup_oom_events"]
         if ((v["oom"] != "" && v["oom"] != 0 && v["oom"] != "false") || v["cgroup_max_events"] + 0 > 0 || v["cgroup_oom_events"] + 0 > 0) printf " INVALID(mem)"
       }' "$SD/results/$t".load.*.out 2> /dev/null
+    # the data device over the cold phase (load.sh's diskio.py): % of the fio
+    # ceilings used (util: 100 is saturated), IOPS, MB/s and bytes per tx,
+    # and the node cgroup's and its busiest process's share
+    awk '$2 ~ /^(load|coldload|diskload)_cold\.(dev|node|proc)_/ { split($2, a, "."); v[a[2]] = $5 }
+      END { if (length(v)) printf " disk_cold=util%%:%s,r_iops:%s,w_iops:%s,r_mbs:%s,w_mbs:%s,r_b_tx:%s,w_b_tx:%s,node_util%%:%s,top_proc_bw%%:%s",
+        v["dev_util_pct"], v["dev_r_iops"], v["dev_w_iops"], v["dev_r_mbs"], v["dev_w_mbs"], v["dev_r_b_tx"], v["dev_w_b_tx"], v["node_util_pct"], v["proc_top_bw_pct"] }' "$SD/results/$t".*.out 2> /dev/null
     printf ' import_roots="%s"' "$(sed -n 's/.*"metric":"import_roots","value":"\([^"]*\)".*/\1/p' "$SD/results/$t.jsonl" 2> /dev/null | tail -n 1)"
     printf ' env="%s"' "$(sed -n 's/.*"metric":"env","value":"\([^"]*\)".*/\1/p' "$SD/results/$t.jsonl" 2> /dev/null | head -1)"
     # last on the line (tests/harness/guards.sh reads it there)

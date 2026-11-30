@@ -77,6 +77,33 @@
 # transaction (LOAD_TRIM_IDLE=1: txgen derives each sender's key, ~2 ms
 # apiece, before sending, so the first blocks after the phase starts are
 # empty for ~10 s).
+# WORKLOAD=disk: the load that makes the store use the device
+# (docs/engine/disk_budget.md): WORKLOAD=cold's uniform recipients, its
+# senders spread over every signable holder (LOAD_ACCOUNTS defaults to
+# SIGNABLE / (2 * TXGEN_PIPES): each pipeline of each phase its own share, so
+# on a dataset made with SIGNABLE in the millions and the fast-signers txgen
+# both the debit and the credit of a transfer land on a key the record table
+# has not seen: 2 balance reads and 2 balance writes a transfer, uniform), and
+# LOAD_DROP=1 (below). Metrics on axes diskload, diskload_cold and
+# diskload_warm. Meant for bloat100gf-sized state (100 GiB, past MEM_CAP and
+# the record table's TL_V3_RT_MIB), with SIGNABLE large enough that the
+# phase's senders alone outgrow the table (calc in disk_budget.md).
+# LOAD_DROP=1 (WORKLOAD=disk's default, 0 otherwise): every LOAD_DROP_S s (1)
+# of each phase, POSIX_FADV_DONTNEED over every file of the node's datadir
+# copy (scripts/storage/diskio.py), so its clean page cache keeps going and
+# reads the cache used to absorb reach the device.
+# Every phase also reports what it asked of the datadir's device (diskio.py,
+# sampled each second; md arrays counted at their member disks) over the
+# window tps counts: dev_r_iops, dev_w_iops, dev_r_mbs, dev_w_mbs,
+# dev_r_ops_tx, dev_w_ops_tx, dev_r_b_tx, dev_w_b_tx, dev_peak_iops, and
+# against DISK_CEIL ("riops=N,wiops=N,rmbs=N,wmbs=N", the device's fio
+# ceilings; default: the bench box's, docs/engine/disk_budget.md) the
+# percentage used: dev_r_iops_pct, dev_w_iops_pct, dev_r_bw_pct, dev_w_bw_pct
+# and dev_util_pct (100: each side at its ceiling; a mix saturates near
+# 75). node_* is the same for the node
+# cgroup's own IO (io.stat), and <log>.d/disk-<phase>.procs each of its
+# processes' read and write MB/s and share of the ceiling bandwidth
+# (/proc/PID/io), busiest first (proc_top_bw_pct: the busiest one's).
 # TXGEN_SSH=<user@host>: txgen on another box (two-box mode, for offered
 # rates one box's spare cores cannot generate): the node's RPC and metrics
 # bind NODE_HTTP_ADDR (default 0.0.0.0 in this mode, else 127.0.0.1), and
@@ -133,7 +160,13 @@ pipe_cpus() {
 }
 PORT=${PORT:-18545}; TPS=${TPS:-50000}; DURATION=${DURATION:-90}; PRESET=${PRESET:-tip20}
 READY_TIMEOUT=${READY_TIMEOUT:-1800}
-WORKLOAD=${WORKLOAD:-hot}; ax=load; [ "$WORKLOAD" != cold ] || ax=coldload
+WORKLOAD=${WORKLOAD:-hot}; ax=load; [ "$WORKLOAD" != cold ] || ax=coldload; [ "$WORKLOAD" != disk ] || ax=diskload
+LOAD_DROP=${LOAD_DROP:-$([ "$WORKLOAD" = disk ] && echo 1 || echo 0)}; LOAD_DROP_S=${LOAD_DROP_S:-1}
+# the bench box's data device (m4-metal-large: 2 x Micron 7450 3.84 TB, md
+# RAID0, ext4), fio_suite.sh budget, docs/engine/disk_budget.md. Boxes of
+# the plan also ship other drives (Micron 7500 PRO): check lsblk's model
+# and pass that box's own fio ceilings.
+DISK_CEIL=${DISK_CEIL-riops=2057441,wiops=1240378,rmbs=8428,wmbs=10035}
 [ -d "$src" ] && [ -n "$bin" ] || { sb_emit $ax "$impl" "$ds" supported 0 bool; exit 0; }
 # txgen's pipeline (lib.sh SB_NU_MIN): an older nu failed in txgen.nu's
 # "source bench-e2e.nu" with its error in argv.removed and nothing on stderr
@@ -307,9 +340,13 @@ fi
 # --signable-count (its counts file; generate-state-bloat's 10,000 without)
 case $WORKLOAD in
 hot) ;;
-cold)
-  [ -f "$SD/$ds/state_bloat.bin" ] || sb_die "load: WORKLOAD=cold needs the dataset's dump ($SD/$ds/state_bloat.bin)"
+cold | disk)
+  [ -f "$SD/$ds/state_bloat.bin" ] || sb_die "load: WORKLOAD=$WORKLOAD needs the dataset's dump ($SD/$ds/state_bloat.bin)"
   sg=${SIGNABLE:-10000}
+  if [ "$WORKLOAD" = disk ]; then
+    LOAD_ACCOUNTS=${LOAD_ACCOUNTS:-$((sg / (2 * TXGEN_PIPES)))}
+    [ "$sg" -ge 1000000 ] || echo "storage: load $impl $ds: WORKLOAD=disk with SIGNABLE=$sg: the senders fit in the record table, so only the credits are cold (make the dataset with SIGNABLE in the millions)" >&2
+  fi
   LOAD_ACCOUNTS=${LOAD_ACCOUNTS:-$((sg / 2))}
   [ $((LOAD_ACCOUNTS * 2)) -le "$sg" ] || sb_die "load: WORKLOAD=cold: two phases of LOAD_ACCOUNTS=$LOAD_ACCOUNTS senders need more than the dump's $sg signable holders"
   mkdir -p "$out/cold"
@@ -318,7 +355,7 @@ cold)
   spec=$out/cold/$(basename "$spec")
   export LOAD_TRIM_IDLE=${LOAD_TRIM_IDLE:-1}
   ;;
-*) sb_die "load: WORKLOAD is hot or cold" ;;
+*) sb_die "load: WORKLOAD is hot, cold or disk" ;;
 esac
 # TXGEN_VALID_SECS (unset: the preset's own valid_for_secs, tip20's 10 s):
 # every expiring template's validity window (expiring_nonce: true), 1 to 300 s
@@ -422,6 +459,9 @@ for phase in ${PHASES:-cold warm}; do
   if [ -n "${SB_CG:-}" ] && [ -r "$SB_CG/cpu.stat" ]; then
     ( while read -r _k _u < "$SB_CG/cpu.stat"; do [ "$_k" != usage_usec ] || echo "$(sb_now_ms) $_u"; sleep "$SB_TICK"; done ) > "$cpf" 2> /dev/null & cpp=$!
   fi
+  # the device each second, and LOAD_DROP's cache drops (diskio.py)
+  _ds=0; [ "$LOAD_DROP" != 1 ] || _ds=$LOAD_DROP_S
+  python3 -I "$SB_ROOT/scripts/storage/diskio.py" sample "$out/disk-$phase" "$dev" "${SB_CG:-}" "$dd" "$_ds" 2> "$out/disk-$phase.err" & dsp=$!
   k=0; [ $phase = cold ] || k=1
   i=0; pids=
   if [ -n "$TXGEN_SSH" ]; then
@@ -458,11 +498,16 @@ for phase in ${PHASES:-cold warm}; do
     done
   done
   # shellcheck disable=SC2086 # cpp: empty without a cgroup
-  { kill "$smp" $cpp; wait "$smp" $cpp; } 2> /dev/null || :
+  { kill "$smp" $cpp "$dsp"; wait "$smp" $cpp "$dsp"; } 2> /dev/null || :
   if node_gone "$phase"; then sb_emit "${ax}_$phase" "$impl" "$ds" node_exited 1 bool; break; fi
   r1=$(rsect "$dev")
   LOAD_CPU=$cpf python3 -I "$SB_ROOT/scripts/storage/load_sum.py" "$url" "$h0" $(( (r1 - r0) * 512 )) "$out/blocks-$phase" > "$out/sum-$phase" && sok=1 || sok=0
   [ $sok = 1 ] || { echo "storage: load $impl $ds $phase: no summary ($out/sum-$phase)" >&2; continue; }
+  if [ -f "$out/blocks-$phase.win" ]; then
+    python3 -I "$SB_ROOT/scripts/storage/diskio.py" sum "$out/disk-$phase.jsonl" "$out/blocks-$phase.win" \
+      "$(awk '$1 == "txs" { print $2 }' "$out/sum-$phase")" "$DISK_CEIL" "$out/disk-$phase.procs" >> "$out/sum-$phase" ||
+      echo "storage: load $impl $ds $phase: no disk summary ($out/disk-$phase.jsonl)" >&2
+  fi
   # submissions rejected for want of fee token (0 unless the phase outran its accounts' funding)
   sb_emit "${ax}_$phase" "$impl" "$ds" funding_failures "$(cat "$out/txgen-$phase.log" "$out"/txgen-$phase-p*.log 2> /dev/null | grep -c 'insufficient funds' || :)" 1
   # what txgen offered: every pipeline's bench send totals (its log's last
@@ -481,7 +526,8 @@ for phase in ${PHASES:-cold warm}; do
     sb_emit "${ax}_$phase" "$impl" "$ds" "$m" "$v" "$u"
   done < "$out/offer-$phase"
   while read -r m v; do
-    case $m in blocks | txs | cpu_cores) u=1 ;; span_s) u=s ;; tps) u=tx/s ;; mgas_s) u=Mgas/s ;; *_ms) u=ms ;; cpu_us_tx) u=us ;; *) u=B ;; esac
+    case $m in blocks | txs | cpu_cores | *_ops_tx | proc_n | drop_passes) u=1 ;; span_s) u=s ;; tps) u=tx/s ;; mgas_s) u=Mgas/s ;; *_ms | drop_ms_mean) u=ms ;; cpu_us_tx) u=us ;;
+      *_iops) u=IO/s ;; *_mbs) u=MB/s ;; *_pct) u=% ;; *) u=B ;; esac
     sb_emit "${ax}_$phase" "$impl" "$ds" "$m" "$v" "$u"
   done < "$out/sum-$phase"
 done
