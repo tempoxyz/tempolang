@@ -150,32 +150,32 @@ var bt_fb: u64;             // fork from timestamp 15000 on
 var bt_target: [u64; 8];    // blob schedule per fork id
 var bt_bmax: [u64; 8];
 var bt_frac: [u64; 8];
-@range(140737488355328) var bt_head: u64;           // header records
-@range(140737488355328) var bt_cur: u64;
+@range(140737488355328) @span(H_SIZE) var bt_head: u64;           // header records
+@range(140737488355328) @span(H_SIZE) var bt_cur: u64;
 var bt_gen: u64;            // genesis header
-@range(140737488355328) var bt_ring: u64;           // 256 block hashes by number % 256 (evm.tl ev_bh)
+@range(140737488355328) @span(BT_RINGB) var bt_ring: u64;           // 256 block hashes by number % 256 (evm.tl ev_bh)
 var bt_err: u64;            // last rejection reason
 var bt_errn: u64;           // its number (txerr)
-@range(140737488355328) var bt_w: u64;              // scratch words bt_w + 32k, k < 32
-@range(140737488355328) var bt_b: u64;              // 4096 scratch bytes
-@range(140737488355328) var bt_sbuf: u64;           // signing payloads, request hashing (mmap'd)
-@range(140737488355328) var bt_rbuf: u64;           // receipts (mmap'd)
+@range(140737488355328) @span(1024) var bt_w: u64;              // scratch words bt_w + 32k, k < 32
+@range(140737488355328) @span(4096) var bt_b: u64;              // 4096 scratch bytes
+@range(140737488355328) @span(BT_SBUF) var bt_sbuf: u64;           // signing payloads, request hashing (mmap'd)
+@range(140737488355328) @span(BT_RBUF) var bt_rbuf: u64;           // receipts (mmap'd)
 var bt_rtop: u64;
-@range(140737488355328) var bt_roff: u64;           // per tx: receipt offset, length; raw tx address, length
-@range(140737488355328) var bt_rlen: u64;
-@range(140737488355328) var bt_toff: u64;
-@range(140737488355328) var bt_tlen: u64;
+@range(140737488355328) @span(BT_TXB) var bt_roff: u64;           // per tx: receipt offset, length; raw tx address, length
+@range(140737488355328) @span(BT_TXB) var bt_rlen: u64;
+@range(140737488355328) @span(BT_TXB) var bt_toff: u64;
+@range(140737488355328) @span(BT_TXB) var bt_tlen: u64;
 var bt_ntx: u64;
-@range(140737488355328) var bt_bloom: u64;          // block bloom, 256 bytes
-@range(140737488355328) var bt_tbloom: u64;         // tx bloom, 256 bytes
-@range(140737488355328) var bt_dep: u64;            // EIP-6110 deposit requests (mmap'd)
+@range(140737488355328) @span(256) var bt_bloom: u64;          // block bloom, 256 bytes
+@range(140737488355328) @span(256) var bt_tbloom: u64;         // tx bloom, 256 bytes
+@range(140737488355328) @span(BT_QBUF) var bt_dep: u64;            // EIP-6110 deposit requests (mmap'd)
 var bt_deplen: u64;
-@range(140737488355328) var bt_q1: u64;             // EIP-7002 output
+@range(140737488355328) @span(BT_QBUF) var bt_q1: u64;             // EIP-7002 output
 var bt_q1len: u64;
-@range(140737488355328) var bt_q2: u64;             // EIP-7251 output
+@range(140737488355328) @span(BT_QBUF) var bt_q2: u64;             // EIP-7251 output
 var bt_q2len: u64;
-@range(140737488355328) var bt_acc: u64;            // accepted blocks: rlp address, length
-@range(140737488355328) var bt_accl: u64;
+@range(140737488355328) @span(BT_BLKB) var bt_acc: u64;            // accepted blocks: rlp address, length
+@range(140737488355328) @span(BT_BLKB) var bt_accl: u64;
 @capacity(BT_MAXBLK, drop) var bt_nacc: u64;
 var bt_dirty: u64;          // the state holds a rejected block's partial writes
 var bt_test: u64;           // the test object
@@ -212,107 +212,107 @@ const BT_TXB = 2097152;     // 8 * BT_MAXTX: bt_toff, bt_tlen, bt_roff, bt_rlen 
 const BT_BLKB = 524288;     // 8 * BT_MAXBLK: bt_acc, bt_accl bytes
 const BT_RINGB = 8192;      // 256 * 32: bt_ring bytes
 
-@trusted("bt_dep is 0 or the BT_QBUF-byte mmap bt_main made (its only assignment); halts on 0") @span(return, BT_QBUF) fn bt_depp() -> u64 {
+@span(return, BT_QBUF) fn bt_depp() -> u64 {
     if bt_dep == 0 { rt_fatal(99); return 0; }
     return bt_dep;
 }
 
-@trusted("bt_q1 is 0 or the BT_QBUF-byte mmap bt_main made (its only assignment); halts on 0") @span(return, BT_QBUF) fn bt_q1p() -> u64 {
+@span(return, BT_QBUF) fn bt_q1p() -> u64 {
     if bt_q1 == 0 { rt_fatal(99); return 0; }
     return bt_q1;
 }
 
-@trusted("bt_q2 is 0 or the BT_QBUF-byte mmap bt_main made (its only assignment); halts on 0") @span(return, BT_QBUF) fn bt_q2p() -> u64 {
+@span(return, BT_QBUF) fn bt_q2p() -> u64 {
     if bt_q2 == 0 { rt_fatal(99); return 0; }
     return bt_q2;
 }
 
-@trusted("bt_rbuf is 0 or the BT_RBUF-byte mmap bt_main made (its only assignment); halts on 0") @span(return, BT_RBUF) fn bt_rbufp() -> u64 {
+@span(return, BT_RBUF) fn bt_rbufp() -> u64 {
     if bt_rbuf == 0 { rt_fatal(99); return 0; }
     return bt_rbuf;
 }
 
-@trusted("bt_mbuf is 0 or the BT_MBUFB-byte mmap bt_main made (its only assignment); halts on 0") @span(return, BT_MBUFB) fn bt_mbufp() -> u64 {
+@span(return, BT_MBUFB) fn bt_mbufp() -> u64 {
     if bt_mbuf == 0 { rt_fatal(99); return 0; }
     return bt_mbuf;
 }
 
-@trusted("bt_sbuf is 0 or the BT_SBUF-byte mmap bt_main made (its only assignment); halts on 0") @span(return, BT_SBUF) fn bt_sbufp() -> u64 {
+@span(return, BT_SBUF) fn bt_sbufp() -> u64 {
     if bt_sbuf == 0 { rt_fatal(99); return 0; }
     return bt_sbuf;
 }
 
-@trusted("bt_bloom is 0 or the 256-byte block bt_main allocated (its only assignment); halts on 0") @span(return, 256) fn bt_bloomp() -> u64 {
+@span(return, 256) fn bt_bloomp() -> u64 {
     if bt_bloom == 0 { rt_fatal(99); return 0; }
     return bt_bloom;
 }
 
-@trusted("bt_tbloom is 0 or the 256-byte block bt_main allocated (its only assignment); halts on 0") @span(return, 256) fn bt_tbloomp() -> u64 {
+@span(return, 256) fn bt_tbloomp() -> u64 {
     if bt_tbloom == 0 { rt_fatal(99); return 0; }
     return bt_tbloom;
 }
 
-@trusted("bt_toff is 0 or the 8 * BT_MAXTX-byte mmap bt_main made (its only assignment); halts on 0") @span(return, BT_TXB) fn bt_toffp() -> u64 {
+@span(return, BT_TXB) fn bt_toffp() -> u64 {
     if bt_toff == 0 { rt_fatal(99); return 0; }
     return bt_toff;
 }
 
-@trusted("bt_tlen is 0 or the 8 * BT_MAXTX-byte mmap bt_main made (its only assignment); halts on 0") @span(return, BT_TXB) fn bt_tlenp() -> u64 {
+@span(return, BT_TXB) fn bt_tlenp() -> u64 {
     if bt_tlen == 0 { rt_fatal(99); return 0; }
     return bt_tlen;
 }
 
-@trusted("bt_roff is 0 or the 8 * BT_MAXTX-byte mmap bt_main made (its only assignment); halts on 0") @span(return, BT_TXB) fn bt_roffp() -> u64 {
+@span(return, BT_TXB) fn bt_roffp() -> u64 {
     if bt_roff == 0 { rt_fatal(99); return 0; }
     return bt_roff;
 }
 
-@trusted("bt_rlen is 0 or the 8 * BT_MAXTX-byte mmap bt_main made (its only assignment); halts on 0") @span(return, BT_TXB) fn bt_rlenp() -> u64 {
+@span(return, BT_TXB) fn bt_rlenp() -> u64 {
     if bt_rlen == 0 { rt_fatal(99); return 0; }
     return bt_rlen;
 }
 
-@trusted("bt_acc is 0 or the 8 * BT_MAXBLK-byte mmap bt_main made (its only assignment); halts on 0") @span(return, BT_BLKB) fn bt_accp() -> u64 {
+@span(return, BT_BLKB) fn bt_accp() -> u64 {
     if bt_acc == 0 { rt_fatal(99); return 0; }
     return bt_acc;
 }
 
-@trusted("bt_accl is 0 or the 8 * BT_MAXBLK-byte mmap bt_main made (its only assignment); halts on 0") @span(return, BT_BLKB) fn bt_acclp() -> u64 {
+@span(return, BT_BLKB) fn bt_acclp() -> u64 {
     if bt_accl == 0 { rt_fatal(99); return 0; }
     return bt_accl;
 }
 
-@trusted("bt_cur is 0 or the H_SIZE-byte header record bt_main allocated (its only assignment); halts on 0") @span(return, H_SIZE) fn bt_curp() -> u64 {
+@span(return, H_SIZE) fn bt_curp() -> u64 {
     if bt_cur == 0 { rt_fatal(99); return 0; }
     return bt_cur;
 }
 
-@trusted("bt_head is 0 or the H_SIZE-byte header record bt_main allocated (its only assignment); halts on 0") @span(return, H_SIZE) fn bt_headp() -> u64 {
+@span(return, H_SIZE) fn bt_headp() -> u64 {
     if bt_head == 0 { rt_fatal(99); return 0; }
     return bt_head;
 }
 
-@trusted("bt_mbase is 0 or the H_SIZE-byte header record bt_main allocated (its only assignment); halts on 0") @span(return, H_SIZE) fn bt_mbasep() -> u64 {
+@span(return, H_SIZE) fn bt_mbasep() -> u64 {
     if bt_mbase == 0 { rt_fatal(99); return 0; }
     return bt_mbase;
 }
 
-@trusted("bt_ring is 0 or the 256 * 32-byte block bt_main allocated (its only assignment); halts on 0") @span(return, BT_RINGB) fn bt_ringp() -> u64 {
+@span(return, BT_RINGB) fn bt_ringp() -> u64 {
     if bt_ring == 0 { rt_fatal(99); return 0; }
     return bt_ring;
 }
 
-@trusted("bt_mzero is 0 or the 64-byte block bt_main allocated (its only assignment); halts on 0") @span(return, 64) fn bt_mzerop() -> u64 {
+@span(return, 64) fn bt_mzerop() -> u64 {
     if bt_mzero == 0 { rt_fatal(99); return 0; }
     return bt_mzero;
 }
 
-@trusted("bt_b is 0 or the 4096-byte block bt_main allocated (its only assignment); halts on 0") @span(return, 4096) fn bt_bp() -> u64 {
+@span(return, 4096) fn bt_bp() -> u64 {
     if bt_b == 0 { rt_fatal(99); return 0; }
     return bt_b;
 }
 
-@trusted("bt_w is 0 or the 32 * 32-byte block bt_main allocated (its only assignment); halts on 0") @span(return, 1024) fn bt_wp() -> u64 {
+@span(return, 1024) fn bt_wp() -> u64 {
     if bt_w == 0 { rt_fatal(99); return 0; }
     return bt_w;
 }
@@ -2165,10 +2165,10 @@ fn bt_main() -> u64 {
 const BM_N = 25;
 const BM_ACCEPT = 23;       // 23: extra data of 32 bytes; 24: gas limit up by adj - 1 (no txs)
 var bt_mode_mut: u64;
-@range(140737488355328) var bt_mbuf: u64;           // the mutant block (mmap'd, BT_MBUFB bytes)
+@range(140737488355328) @span(BT_MBUFB) var bt_mbuf: u64;           // the mutant block (mmap'd, BT_MBUFB bytes)
 const BT_MBUFB = 67108864;
-@range(140737488355328) var bt_mbase: u64;          // the last valid block's header record
-@range(140737488355328) var bt_mzero: u64;          // 40 zero bytes (extra data)
+@range(140737488355328) @span(H_SIZE) var bt_mbase: u64;          // the last valid block's header record
+@range(140737488355328) @span(64) var bt_mzero: u64;          // 40 zero bytes (extra data)
 var bt_mkill: u64;
 var bt_mtot: u64;
 

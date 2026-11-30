@@ -123,7 +123,7 @@ var xs_hkid: [u64; 256];  //   and their kids
 var xs_ws: u64;           // write-set ring, XS_WE * xs_wcap (shared)
 var xs_wo: u64;           // old values, 32 * xs_wcap (shared)
 @range(268435456) var xs_wcap: u64;
-var xs_ctl: u64;          // control page and slices (shared)
+@span(XS_CTLB) var xs_ctl: u64;          // control page and slices (shared)
 var xs_ctlb: u64;
 var xs_wp0: u64;          // the owner's handle page (MADV_WIPEONFORK)
 var xs_boff: u64;
@@ -234,14 +234,14 @@ var xs_m_own: [u8; 40] = "\nxe_st: owner call outside the owner: ";
     return xs_wo + 32 * (i & (xs_wcap - 1));
 }
 
-@trusted("xs_ctl is 0 or the xs_ctlb-byte shared region xs_open took from xe_mem's plan (xm_at), xs_ctlb >= XS_CTLB; halts on 0") @span(return, XS_CTLB) fn xs_ctlp() -> u64 {
+@span(return, XS_CTLB) fn xs_ctlp() -> u64 {
     if xs_ctl == 0 {
         exit(XS_HALT);
     }
     return xs_ctl;
 }
 
-@trusted("xs_wp0 is 0 or the 4096-byte private page xs_wof made in xs_open (its only assignment); halts on 0") @span(return, 4096) fn xs_wp() -> u64 {
+@span(return, 4096) fn xs_wp() -> u64 {
     if xs_wp0 == 0 {
         exit(XS_HALT);
     }

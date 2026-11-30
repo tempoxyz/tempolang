@@ -1591,12 +1591,12 @@ fn hd_gas_limit(tx: u64) -> Gas {
     return pool_v(fld(s, 4));
 }
 
-var hd_env: u64;        // block env of the current tx (BE_* record)
+@span(BE_SIZE) var hd_env: u64;        // block env of the current tx (BE_* record)
 // Seams to callees in @legacy files (not checked yet).
 @total fn hdl_tlg_nonce_mark(h: u64, vb: u64) -> u64 { return tlg_nonce_do_check_and_mark_expiring_nonce(h, vb); }
 @total fn hdl_tlg_nonce_incr(a: u64, k: u64) -> u64 { return tlg_nonce_do_increment_nonce(a, k); }
 
-@trusted("hd_env is 0 or the BE_SIZE-byte block env record hd_aa was given (its only assignment); halts on 0") @span(return, BE_SIZE) fn hd_envp() -> u64 {
+@span(return, BE_SIZE) fn hd_envp() -> u64 {
     if hd_env == 0 { exit(95); }
     return hd_env;
 }
@@ -1773,7 +1773,7 @@ fn exec_fork_fresh() -> u64 {
     return 0;
 }
 
-fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
+@span(env, BE_SIZE) fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     lg_reset();
     hd_fee_log = 0;
     hd_env = env;

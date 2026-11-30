@@ -279,7 +279,7 @@ const V3T_E_OWN = 92;                    // v3t_own's exit
     return p;
 }
 
-@trusted("v3t_wof0 is 0 or the 4096-byte private page v3t_wof made in v3t_init (its only assignment); halts on 0") @span(return, 4096) fn v3t_wp() -> u64 {
+@span(return, 4096) fn v3t_wp() -> u64 {
     if v3t_wof0 == 0 {
         exit(V3T_HALT);
     }

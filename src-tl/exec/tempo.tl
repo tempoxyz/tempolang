@@ -90,17 +90,17 @@ const TP_SH_IDX = 1099511627775;   // a handle's bits (40); sx_gen's low 24 bits
 
 const TP_ENVB = 288;        // 32 * ENV_N: evm.tl ev_env
 
-@trusted("tp_env is 0 or the TPE_SIZE-byte block tp_init allocated (its only assignment); halts on 0") @span(return, TPE_SIZE) fn tp_envg() -> u64 {
+@span(return, TPE_SIZE) fn tp_envg() -> u64 {
     if tp_env == 0 { rt_fatal(93); return 0; }
     return tp_env;
 }
 
-@trusted("ev_env is 0 or the TP_ENVB-byte block evm.tl's init (rt_alloc(32 * ENV_N)) allocated (its only assignment); halts on 0") @span(return, TP_ENVB) fn tp_evenv() -> u64 {
+@span(return, TP_ENVB) fn tp_evenv() -> u64 {
     if ev_env == 0 { rt_fatal(93); return 0; }
     return ev_env;
 }
 
-@trusted("tp_t is 0 or the 512-byte block (32 * 16) tp_init allocated (its only assignment); halts on 0") @span(return, 512) fn tp_tg() -> u64 {
+@span(return, 512) fn tp_tg() -> u64 {
     if tp_t == 0 { rt_fatal(93); return 0; }
     return tp_t;
 }
@@ -175,7 +175,7 @@ fn tempo_set_registered(addr_w: u64, on: u64) -> u64 {
 
 // The TIP-1108 config commitment of account slot i (32 bytes, zero when
 // it has none): as loaded by tp_cc_load, or as tp_cc_set last wrote it.
-@trusted("tp_mb is 0 or the 128-byte block tp_init made (its only assignment); halts on 0") @span(return, 128) fn tp_mbb() -> u64 {
+@span(return, 128) fn tp_mbb() -> u64 {
     if tp_mb == 0 { rt_fatal(99); return 0; }
     return tp_mb;
 }
@@ -188,7 +188,7 @@ fn tempo_set_registered(addr_w: u64, on: u64) -> u64 {
 }
 
 const TP_CCB = 2097152;       // 32 * 65536: tp_cc's bytes
-@trusted("tp_cc is 0 or the TP_CCB-byte block tp_cc_alloc allocated (its only assignment); allocates it here; halts on 0") @span(return, TP_CCB) fn tp_ccb() -> u64 {
+@span(return, TP_CCB) fn tp_ccb() -> u64 {
     tp_cc_alloc();
     if tp_cc == 0 { rt_fatal(99); return 0; }
     return tp_cc;
@@ -239,47 +239,47 @@ fn tp_wbb_alloc() -> u64 {
 var tp_bh_guard: u64;
 var tp_bh_hit: u64;
 
-@trusted("raw loads of the caller's 20-byte address") fn tp_bh_acct(a20: u64) -> u64 {
+fn tp_bh_acct(a20: u64) -> u64 {
     if load64(a20) == 0x3ac5f12708f90000 && load64(a20 + 8) == 0x53175b33027acb10 && load64(a20 + 12) == 0x3529002053175b33 {
         tp_bh_hit = 1;
     }
     return 0;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) @trusted("node state interface: the embedder's state_account") fn tp_if_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn tp_if_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
     if tp_bh_guard == 1 {
         tp_bh_acct(addr20);
     }
     return state_account(addr20, bal32, codehash32);
 }
-@span(addr20, 20, slot32, 32, out32, 32) @trusted("node state interface: the embedder's state_sload") fn tp_if_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
+@span(addr20, 20, slot32, 32, out32, 32) fn tp_if_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     return state_sload(addr20, slot32, out32);
 }
-@span(codehash32, 32) @trusted("node state interface: the embedder's state_code") fn tp_if_code(codehash32: u64) -> u64 {
+@span(codehash32, 32) fn tp_if_code(codehash32: u64) -> u64 {
     return state_code(codehash32);
 }
-@span(addr20, 20, out32, 32) @trusted("node state interface: the embedder's state_config_commitment") fn tp_if_cc(addr20: u64, out32: u64) -> u64 {
+@span(addr20, 20, out32, 32) fn tp_if_cc(addr20: u64, out32: u64) -> u64 {
     return state_config_commitment(addr20, out32);
 }
-@span(addr20, 20) @trusted("node state interface: the embedder's state_exists") fn tp_if_exists(addr20: u64) -> u64 {
+@span(addr20, 20) fn tp_if_exists(addr20: u64) -> u64 {
     return state_exists(addr20);
 }
-@span(addr20, 20) @trusted("node state interface: the embedder's state_has_storage") fn tp_if_has_storage(addr20: u64) -> u64 {
+@span(addr20, 20) fn tp_if_has_storage(addr20: u64) -> u64 {
     return state_has_storage(addr20);
 }
-@span(addr20, 20) @trusted("node state interface: the embedder's state_destroy") fn tp_if_destroy(addr20: u64) -> u64 {
+@span(addr20, 20) fn tp_if_destroy(addr20: u64) -> u64 {
     return state_destroy(addr20);
 }
-@span(addr20, 20, code, n) @trusted("node state interface: the embedder's state_set_code") fn tp_if_set_code(addr20: u64, code: u64, n: u64) -> u64 {
+@span(addr20, 20, code, n) fn tp_if_set_code(addr20: u64, code: u64, n: u64) -> u64 {
     return state_set_code(addr20, code, n);
 }
-@span(addr20, 20, bal32, 32, ch32, 32) @trusted("node state interface: the embedder's state_set_account") fn tp_if_set_account(addr20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, ch32, 32) fn tp_if_set_account(addr20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
     return state_set_account(addr20, nonce, bal32, ch32);
 }
-@span(addr20, 20, h32, 32) @trusted("node state interface: the embedder's state_set_config_commitment") fn tp_if_set_cc(addr20: u64, h32: u64) -> u64 {
+@span(addr20, 20, h32, 32) fn tp_if_set_cc(addr20: u64, h32: u64) -> u64 {
     return state_set_config_commitment(addr20, h32);
 }
-@span(addr20, 20, k32, 32, v32, 32) @trusted("node state interface: the embedder's state_sstore") fn tp_if_sstore(addr20: u64, k32: u64, v32: u64) -> u64 {
+@span(addr20, 20, k32, 32, v32, 32) fn tp_if_sstore(addr20: u64, k32: u64, v32: u64) -> u64 {
     return state_sstore(addr20, k32, v32);
 }
 @trusted("node seam: the embedder's tempo_precompile_call") fn tp_if_precompile_call(a20: u64, c20: u64, v32: u64, inp: u64, n: u64, gas: Gas, env: u64) -> u64 {
@@ -1248,7 +1248,7 @@ var px_ser: u64;          // this tx's serial for px_ef
 const TP_SXSB = 4194304;    // 8 * SX_MAXS
 const TP_SXAB = 524288;     // 8 * SX_MAXA
 
-@trusted("px_ef is 0 or the TP_SXSB-byte block px_begin allocated (its only assignment); halts on 0") @span(return, TP_SXSB) fn px_efg() -> u64 {
+@span(return, TP_SXSB) fn px_efg() -> u64 {
     if px_ef == 0 { rt_fatal(93); return 0; }
     return px_ef;
 }
@@ -1553,7 +1553,7 @@ const PX_PMAX = 8;
 
 const PX_PTB = 1056;        // PX_PROW * PX_PMAX + 96
 
-@trusted("px_pt is 0 or the PX_PTB-byte block px_begin allocated (its only assignment); halts on 0") @span(return, PX_PTB) fn px_ptg() -> u64 {
+@span(return, PX_PTB) fn px_ptg() -> u64 {
     if px_pt == 0 { rt_fatal(93); return 0; }
     return px_pt;
 }
@@ -1680,7 +1680,7 @@ const PX_UROW = 96;       // a20(24) k32(32) room(32) failed(8)
 const PX_UMAX = 8;
 
 // Row i of the table.
-@trusted("px_ut is 0 or px_begin's rt_alloc(PX_UROW * PX_UMAX + 32) (its only assignment), so row i < PX_UMAX lies inside; halts on 0 or i >= PX_UMAX") @span(return, PX_UROW) fn px_urp(i: u64) -> u64 {
+@span(return, PX_UROW) fn px_urp(i: u64) -> u64 {
     if px_ut == 0 || i >= PX_UMAX { rt_fatal(93); return 0; }
     return px_ut + PX_UROW * i;
 }
@@ -1951,12 +1951,12 @@ var px_wson: u64;             // 1: the committer notes its node writes
 const PX_WSB = 1048576;     // 8 * PX_WSN
 const PX_WSLB = 786432;     // 8 * PX_WSMAX
 
-@trusted("px_ws is 0 or the PX_WSB-byte block px_wbegin allocated (its only assignment); halts on 0") @span(return, PX_WSB) fn px_wsg() -> u64 {
+@span(return, PX_WSB) fn px_wsg() -> u64 {
     if px_ws == 0 { rt_fatal(93); return 0; }
     return px_ws;
 }
 
-@trusted("px_wsl is 0 or the PX_WSLB-byte block px_wbegin allocated (its only assignment); halts on 0") @span(return, PX_WSLB) fn px_wslg() -> u64 {
+@span(return, PX_WSLB) fn px_wslg() -> u64 {
     if px_wsl == 0 { rt_fatal(93); return 0; }
     return px_wsl;
 }
@@ -2484,17 +2484,17 @@ var tp_eln: u64;
 
 const TP_WLB = 1048576;     // 8 * TP_WLN
 
-@trusted("tp_wl is 0 or the TP_WLB-byte block tp_wb_lists allocated (its only assignment); halts on 0") @span(return, TP_WLB) fn tp_wlg() -> u64 {
+@span(return, TP_WLB) fn tp_wlg() -> u64 {
     if tp_wl == 0 { rt_fatal(93); return 0; }
     return tp_wl;
 }
 
-@trusted("tp_el is 0 or the TP_SXSB-byte block tp_wb_lists allocated (its only assignment); halts on 0") @span(return, TP_SXSB) fn tp_elg() -> u64 {
+@span(return, TP_SXSB) fn tp_elg() -> u64 {
     if tp_el == 0 { rt_fatal(93); return 0; }
     return tp_el;
 }
 
-@trusted("tp_wlm is 0 or the TP_SXAB-byte block tp_wb_lists allocated (its only assignment); halts on 0") @span(return, TP_SXAB) fn tp_wlmg() -> u64 {
+@span(return, TP_SXAB) fn tp_wlmg() -> u64 {
     if tp_wlm == 0 { rt_fatal(93); return 0; }
     return tp_wlm;
 }
@@ -3045,27 +3045,27 @@ var tp_n_flush: u64;     // flushes (a count)
 
 const TP_BEOB = 16777216;   // 32 * SX_MAXS
 
-@trusted("tp_ba is 0 or the TP_SXAB-byte block tp_bat_begin allocated (its only assignment); halts on 0") @span(return, TP_SXAB) fn tp_bag() -> u64 {
+@span(return, TP_SXAB) fn tp_bag() -> u64 {
     if tp_ba == 0 { rt_fatal(93); return 0; }
     return tp_ba;
 }
 
-@trusted("tp_bam is 0 or the TP_SXAB-byte block tp_bat_begin allocated (its only assignment); halts on 0") @span(return, TP_SXAB) fn tp_bamg() -> u64 {
+@span(return, TP_SXAB) fn tp_bamg() -> u64 {
     if tp_bam == 0 { rt_fatal(93); return 0; }
     return tp_bam;
 }
 
-@trusted("tp_be is 0 or the TP_SXSB-byte block tp_bat_begin allocated (its only assignment); halts on 0") @span(return, TP_SXSB) fn tp_beg() -> u64 {
+@span(return, TP_SXSB) fn tp_beg() -> u64 {
     if tp_be == 0 { rt_fatal(93); return 0; }
     return tp_be;
 }
 
-@trusted("tp_bem is 0 or the TP_SXSB-byte block tp_bat_begin allocated (its only assignment); halts on 0") @span(return, TP_SXSB) fn tp_bemg() -> u64 {
+@span(return, TP_SXSB) fn tp_bemg() -> u64 {
     if tp_bem == 0 { rt_fatal(93); return 0; }
     return tp_bem;
 }
 
-@trusted("tp_beo is 0 or the TP_BEOB-byte block tp_bat_begin allocated (its only assignment); halts on 0") @span(return, TP_BEOB) fn tp_beog() -> u64 {
+@span(return, TP_BEOB) fn tp_beog() -> u64 {
     if tp_beo == 0 { rt_fatal(93); return 0; }
     return tp_beo;
 }

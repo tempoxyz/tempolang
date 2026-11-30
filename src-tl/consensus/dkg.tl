@@ -87,8 +87,8 @@ var dk_llog: [u8; 4] = "log";
 var dk_rhex: [u8; 72] = "73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001";
 
 var dk_ready: u64;
-var dk_sk: u64;
-var dk_pk: u64;
+@span(32) var dk_sk: u64;
+@span(32) var dk_pk: u64;
 var dk_tr: u64;
 var dk_buf: u64;
 var dk_sum: u64;
@@ -234,71 +234,71 @@ fn dk_hexval(c: u64) -> u64 {
     return 0;
 }
 
-@trusted("dk_buf is 0 or the DK_BUFN-byte mapping dk_init made (its only assignment); halts on 0") @span(return, DK_BUFN) fn dk_buf_m() -> u64 {
+@span(return, DK_BUFN) fn dk_buf_m() -> u64 {
     if dk_buf == 0 { rt_fatal(70); return 0; }
     return dk_buf;
 }
-@trusted("dk_sum is 0 or the 32-byte mapping dk_init made (its only assignment); halts on 0") @span(return, 32) fn dk_sum_m() -> u64 {
+@span(return, 32) fn dk_sum_m() -> u64 {
     if dk_sum == 0 { rt_fatal(70); return 0; }
     return dk_sum;
 }
-@trusted("dk_tr is 0 or the TR_BYTES-byte mapping dk_init made (its only assignment); halts on 0") @span(return, TR_BYTES) fn dk_tr_m() -> u64 {
+@span(return, TR_BYTES) fn dk_tr_m() -> u64 {
     if dk_tr == 0 { rt_fatal(70); return 0; }
     return dk_tr;
 }
-@trusted("dk_dsum is 0 or the 32-byte mapping dk_deal_start made (its only assignment); halts on 0") @span(return, 32) fn dk_dsum_m() -> u64 {
+@span(return, 32) fn dk_dsum_m() -> u64 {
     if dk_dsum == 0 { rt_fatal(70); return 0; }
     return dk_dsum;
 }
-@trusted("dk_tmp is 0 or the 64-byte mapping dk_init made (its only assignment); halts on 0") @span(return, 64) fn dk_tmp_m() -> u64 {
+@span(return, 64) fn dk_tmp_m() -> u64 {
     if dk_tmp == 0 { rt_fatal(70); return 0; }
     return dk_tmp;
 }
-@trusted("dk_e1 is 0 or the 96-byte mapping dk_init made (its only assignment); halts on 0") @span(return, 96) fn dk_e1_m() -> u64 {
+@span(return, 96) fn dk_e1_m() -> u64 {
     if dk_e1 == 0 { rt_fatal(70); return 0; }
     return dk_e1;
 }
-@trusted("dk_e2 is 0 or the 96-byte mapping dk_init made (its only assignment); halts on 0") @span(return, 96) fn dk_e2_m() -> u64 {
+@span(return, 96) fn dk_e2_m() -> u64 {
     if dk_e2 == 0 { rt_fatal(70); return 0; }
     return dk_e2;
 }
-@trusted("dk_r is 0 or the 32-byte mapping dk_init made (its only assignment); halts on 0") @span(return, 32) fn dk_r_m() -> u64 {
+@span(return, 32) fn dk_r_m() -> u64 {
     if dk_r == 0 { rt_fatal(70); return 0; }
     return dk_r;
 }
-@trusted("dk_share is 0 or the 32-byte mapping dk_init made (its only assignment); halts on 0") @span(return, 32) fn dk_share_m() -> u64 {
+@span(return, 32) fn dk_share_m() -> u64 {
     if dk_share == 0 { rt_fatal(70); return 0; }
     return dk_share;
 }
-@trusted("dk_reply is 0 or the 128-byte mapping dk_init made (its only assignment); halts on 0") @span(return, 128) fn dk_reply_m() -> u64 {
+@span(return, 128) fn dk_reply_m() -> u64 {
     if dk_reply == 0 { rt_fatal(70); return 0; }
     return dk_reply;
 }
-@trusted("dk_pub is 0 or the DK_PUBN-byte mapping dk_init made (its only assignment); halts on 0") @span(return, DK_PUBN) fn dk_pub_m() -> u64 {
+@span(return, DK_PUBN) fn dk_pub_m() -> u64 {
     if dk_pub == 0 { rt_fatal(70); return 0; }
     return dk_pub;
 }
-@trusted("dk_priv is 0 or the DK_32N-byte mapping dk_init made (its only assignment); halts on 0") @span(return, DK_32N) fn dk_priv_m() -> u64 {
+@span(return, DK_32N) fn dk_priv_m() -> u64 {
     if dk_priv == 0 { rt_fatal(70); return 0; }
     return dk_priv;
 }
-@trusted("dk_ack is 0 or the DK_64N-byte mapping dk_init made (its only assignment); halts on 0") @span(return, DK_64N) fn dk_ack_m() -> u64 {
+@span(return, DK_64N) fn dk_ack_m() -> u64 {
     if dk_ack == 0 { rt_fatal(70); return 0; }
     return dk_ack;
 }
-@trusted("dk_lph is 0 or the DK_32N-byte mapping dk_init made (its only assignment); halts on 0") @span(return, DK_32N) fn dk_lph_m() -> u64 {
+@span(return, DK_32N) fn dk_lph_m() -> u64 {
     if dk_lph == 0 { rt_fatal(70); return 0; }
     return dk_lph;
 }
-@trusted("dk_rev is 0 or the DK_32N-byte mapping dk_init made (its only assignment); halts on 0") @span(return, DK_32N) fn dk_rev_m() -> u64 {
+@span(return, DK_32N) fn dk_rev_m() -> u64 {
     if dk_rev == 0 { rt_fatal(70); return 0; }
     return dk_rev;
 }
-@trusted("dk_sk is 0 or the 32-byte key dk_init was given (its only assignment; dk_init's @span makes its callers prove 32 bytes); halts on 0") @span(return, 32) fn dk_sk_m() -> u64 {
+@span(return, 32) fn dk_sk_m() -> u64 {
     if dk_sk == 0 { rt_fatal(70); return 0; }
     return dk_sk;
 }
-@trusted("dk_pk is 0 or the 32-byte key dk_init was given (its only assignment; dk_init's @span makes its callers prove 32 bytes); halts on 0") @span(return, 32) fn dk_pk_m() -> u64 {
+@span(return, 32) fn dk_pk_m() -> u64 {
     if dk_pk == 0 { rt_fatal(70); return 0; }
     return dk_pk;
 }
@@ -1138,23 +1138,23 @@ var dk_dmsg: u64;
 var dk_n_dacks: u64;
 var dk_n_dackbad: u64;
 
-@trusted("dk_dpoly is 0 or the DK_32N-byte mapping dk_deal_start made (its only assignment); halts on 0") @span(return, DK_32N) fn dk_dpoly_m() -> u64 {
+@span(return, DK_32N) fn dk_dpoly_m() -> u64 {
     if dk_dpoly == 0 { rt_fatal(70); return 0; }
     return dk_dpoly;
 }
-@trusted("dk_dcom is 0 or the DK_PUBCAP-byte mapping dk_deal_start made (its only assignment); halts on 0") @span(return, DK_PUBCAP) fn dk_dcom_m() -> u64 {
+@span(return, DK_PUBCAP) fn dk_dcom_m() -> u64 {
     if dk_dcom == 0 { rt_fatal(70); return 0; }
     return dk_dcom;
 }
-@trusted("dk_dpriv is 0 or the DK_32N-byte mapping dk_deal_start made (its only assignment); halts on 0") @span(return, DK_32N) fn dk_dpriv_m() -> u64 {
+@span(return, DK_32N) fn dk_dpriv_m() -> u64 {
     if dk_dpriv == 0 { rt_fatal(70); return 0; }
     return dk_dpriv;
 }
-@trusted("dk_dack is 0 or the DK_64N-byte mapping dk_deal_start made (its only assignment); halts on 0") @span(return, DK_64N) fn dk_dack_m() -> u64 {
+@span(return, DK_64N) fn dk_dack_m() -> u64 {
     if dk_dack == 0 { rt_fatal(70); return 0; }
     return dk_dack;
 }
-@trusted("dk_dmsg is 0 or the DK_MSGN-byte mapping dk_deal_start made (its only assignment); halts on 0") @span(return, DK_MSGN) fn dk_dmsg_m() -> u64 {
+@span(return, DK_MSGN) fn dk_dmsg_m() -> u64 {
     if dk_dmsg == 0 { rt_fatal(70); return 0; }
     return dk_dmsg;
 }

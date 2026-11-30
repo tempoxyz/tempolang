@@ -84,7 +84,7 @@ world peers { net: np_connect, np_nodelay, np_nonblock, np_peername, np_pollfds,
 
 @range(16) var np_n: u64;
 var np_me: u64;
-var np_sk: u64;
+@span(32) var np_sk: u64;
 var np_ns: u64;
 var np_nsn: u64;
 var np_lfd: u64;
@@ -303,7 +303,7 @@ const NP_HBB = 1280;
     return npv_out;
 }
 
-@trusted("np_sk is 0 or npv_init's sk, which npv_init's @span(sk, 32) proves maps 32 bytes (its only assignment); halts on 0") @span(return, 32) fn np_g_sk() -> u64 {
+@span(return, 32) fn np_g_sk() -> u64 {
     if np_sk == 0 {
         rt_fatal(70);
         return 0;

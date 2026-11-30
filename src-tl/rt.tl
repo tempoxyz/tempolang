@@ -187,7 +187,7 @@ fn read_all() -> u64 {
 }
 
 // n fresh bytes from the bump arena, as a span; arena_alloc halts when the arena is full.
-@trusted("arena_alloc halts when the arena is full") @span(return, n) fn rt_alloc(n: u64) -> u64 {
+@span(return, n) fn rt_alloc(n: u64) -> u64 {
     return arena_alloc(n);
 }
 

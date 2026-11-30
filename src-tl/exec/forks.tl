@@ -18,7 +18,7 @@
 @range(140737488355328) var fk_h: u64;        // 32
 @range(140737488355328) var fk_k: u64;        // slot key, 32
 @range(140737488355328) var fk_v: u64;        // slot value, 32
-@range(140737488355328) var fk_code: u64;     // ZR_MAX bytes
+@range(140737488355328) @span(ZR_MAX) var fk_code: u64;     // ZR_MAX bytes
 
 fn fk_init() -> u64 {
     fk_a = rt_alloc(32);
@@ -31,17 +31,17 @@ fn fk_init() -> u64 {
     return 0;
 }
 
-@trusted("fk_a is 0 or the 32-byte block fk_init made (its only assignment); halts on 0") @span(return, 32) fn fk_ap() -> u64 {
+@span(return, 32) fn fk_ap() -> u64 {
     if fk_a == 0 { rt_fatal(99); return 0; }
     return fk_a;
 }
 
-@trusted("fk_v is 0 or the 32-byte block fk_init made (its only assignment); halts on 0") @span(return, 32) fn fk_vp() -> u64 {
+@span(return, 32) fn fk_vp() -> u64 {
     if fk_v == 0 { rt_fatal(99); return 0; }
     return fk_v;
 }
 
-@trusted("fk_code is 0 or the ZR_MAX-byte block fk_init made (its only assignment); halts on 0") @span(return, ZR_MAX) fn fk_codep() -> u64 {
+@span(return, ZR_MAX) fn fk_codep() -> u64 {
     if fk_code == 0 { rt_fatal(99); return 0; }
     return fk_code;
 }

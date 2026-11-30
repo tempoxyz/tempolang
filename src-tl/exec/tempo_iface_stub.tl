@@ -72,13 +72,13 @@ const TNS_SE = 72;        // slot: account index, key32, val32
 const TNS_AB = 8192;     // TNS_AE * TNS_MAXA: the account table
 const TNS_SB = 18432;    // TNS_SE * TNS_MAXS: the slot table
 var tns_on: u64;
-@range(140737488355328) var tns_a: u64;
+@range(140737488355328) @span(TNS_AB) var tns_a: u64;
 @capacity(TNS_MAXA, fatal) var tns_na: u64;
-@range(140737488355328) var tns_s: u64;
+@range(140737488355328) @span(TNS_SB) var tns_s: u64;
 @capacity(TNS_MAXS, fatal) var tns_ns: u64;
-@range(140737488355328) var tns_eh: u64;          // keccak256("")
+@range(140737488355328) @span(32) var tns_eh: u64;          // keccak256("")
 var tns_destroys: u64;    // state_destroy calls
-@range(140737488355328) var tns_dl: u64;          // addr20 of the last state_destroy
+@range(140737488355328) @span(32) var tns_dl: u64;          // addr20 of the last state_destroy
 
 const TNS_TOP = 140737488355328;   // 2^47: every arena block lies below it
 
@@ -110,22 +110,22 @@ fn tns_reset() -> u64 {
 }
 
 // The tables tns_reset maps (their only assignments), halting before it ran.
-@trusted("tns_a is 0 or the TNS_AB-byte block tns_reset allocated (its only assignment); halts on 0") @span(return, TNS_AB) fn tns_ag() -> u64 {
+@span(return, TNS_AB) fn tns_ag() -> u64 {
     if tns_a == 0 { rt_fatal(93); return 0; }
     return tns_a;
 }
 
-@trusted("tns_s is 0 or the TNS_SB-byte block tns_reset allocated (its only assignment); halts on 0") @span(return, TNS_SB) fn tns_sg() -> u64 {
+@span(return, TNS_SB) fn tns_sg() -> u64 {
     if tns_s == 0 { rt_fatal(93); return 0; }
     return tns_s;
 }
 
-@trusted("tns_eh is 0 or the 32-byte block tns_reset allocated (its only assignment); halts on 0") @span(return, 32) fn tns_ehg() -> u64 {
+@span(return, 32) fn tns_ehg() -> u64 {
     if tns_eh == 0 { rt_fatal(93); return 0; }
     return tns_eh;
 }
 
-@trusted("tns_dl is 0 or the 32-byte block tns_reset allocated (its only assignment); halts on 0") @span(return, 32) fn tns_dlg() -> u64 {
+@span(return, 32) fn tns_dlg() -> u64 {
     if tns_dl == 0 { rt_fatal(93); return 0; }
     return tns_dl;
 }

@@ -133,7 +133,7 @@ var nc_sa: [u8; 160];
     return ns_listen_end(c, nc_msg);
 }
 
-var nc_out: u64;
+@span(NC_OMIN) var nc_out: u64;
 var nc_cap: u64;
 var nc_hdr: [u8; 32];
 
@@ -167,7 +167,7 @@ fn nc_room(n: u64) -> u64 {
 
 // The record buffer: at least NC_OMIN bytes (nc_room's smallest cap).
 const NC_OMIN = 65536;
-@trusted("nc_out is 0 or the rt_alloc(nc_cap) block nc_room made (its only assignment), nc_cap >= 65536; halts on 0") @span(return, NC_OMIN) fn nc_g_out() -> u64 {
+@span(return, NC_OMIN) fn nc_g_out() -> u64 {
     if nc_out == 0 {
         rt_fatal(70);
         return 0;

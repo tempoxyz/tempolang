@@ -16,11 +16,11 @@ var fz_n: u64;
 var fz_rng: u64;
 var fz_c: u64;
 var fz_s: u64;
-var fz_w: u64;
-var fz_h: u64;
+@span(32) var fz_w: u64;
+@span(32) var fz_h: u64;
 var fz_r: u64;
 var fz_gas: u64;
-var fz_out: u64;
+@span(4096) var fz_out: u64;
 var fz_len: u64;
 var fz_hs: u64;
 var fz_hop: u64;
@@ -32,15 +32,15 @@ const FZ_BIG = 40000;     // the long PUSH run's buffer
 var fz_vec: [u8; 128] = "600356600560060100|6001600557808001005b00|6005565b0000|600160020100|610004565b00|600160075700005b00|80600100|";
 
 // The scratch buffers as spans for the checker.
-@trusted("fz_w is 0 or w_new() (main, its only assignment), a 32-byte word; halts on 0") @span(return, 32) fn fz_wp() -> u64 {
+@span(return, 32) fn fz_wp() -> u64 {
     if fz_w == 0 { rt_fatal(SPAN_BAD); return 0; }
     return fz_w;
 }
-@trusted("fz_h is 0 or rt_alloc(32) (main, its only assignment); halts on 0") @span(return, 32) fn fz_hp() -> u64 {
+@span(return, 32) fn fz_hp() -> u64 {
     if fz_h == 0 { rt_fatal(SPAN_BAD); return 0; }
     return fz_h;
 }
-@trusted("fz_out is 0 or rt_alloc(4096) (main, its only assignment); halts on 0") @span(return, 4096) fn fz_outp() -> u64 {
+@span(return, 4096) fn fz_outp() -> u64 {
     if fz_out == 0 { rt_fatal(SPAN_BAD); return 0; }
     return fz_out;
 }

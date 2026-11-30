@@ -43,7 +43,7 @@ const VC_MAXN = 256;
     return 0;
 }
 
-@trusted("node hook: defined by the node or driver") @span(slot32, 32, out32, 32) fn vc_sload_h(slot32: u64, out32: u64) -> u64 {
+@span(slot32, 32, out32, 32) fn vc_sload_h(slot32: u64, out32: u64) -> u64 {
     vc_sload(slot32, out32);
     return 0;
 }
@@ -55,7 +55,7 @@ const VC_MAXN = 256;
     return 0;
 }
 
-@trusted("vc_buf is 0 or the VC_BUF-byte mapping vcv_init made (its only assignment); halts on 0") @span(return, VC_BUF) fn vc_b() -> u64 {
+@span(return, VC_BUF) fn vc_b() -> u64 {
     if vc_buf == 0 { rt_fatal(70); return 0; }
     return vc_buf;
 }

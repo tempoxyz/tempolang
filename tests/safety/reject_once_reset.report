@@ -1,7 +1,8 @@
-fn init line 8 cost 7 traps 2 unproven 1 raw 0 run
+fn init line 8 cost 7 traps 2 unproven 0 raw 0 run
 fn on_msg line 17 cost 15 traps 1 unproven 0 raw 1 run @run
 fn main line 26 cost 194 traps 3 unproven 0 raw 0
-site 13 kind 12
 site 19 kind 15
 violation 73 line 21
-summary fns 3 bounded 3 recursive 0 unbounded 0 bound_attr 0 total_attr 0 traps 6 unproven 1 raw 1 alloc_fns 0 run_reach 2 alloc_in_run 0 violations 1 inferred 0 dropped 0
+summary fns 3 bounded 3 recursive 0 unbounded 0 bound_attr 0 total_attr 0 traps 6 unproven 0 raw 1 alloc_fns 0 run_reach 2 alloc_in_run 0 violations 1 inferred 0 dropped 0
+infer init line 8
+infer: 1 functions, 8 lines

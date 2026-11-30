@@ -197,7 +197,7 @@ var mpt_ld: u64;
 var mpt_lk: u64;
 
 // n bytes from the arena (m == 0) or a fresh mapping.
-@trusted("arena_alloc and mmap halt when they fail, and give at least n bytes") @span(return, n) fn mpt_block(n: u64, m: u64) -> u64 {
+@span(return, n) fn mpt_block(n: u64, m: u64) -> u64 {
     if m == 0 {
         return arena_alloc(n);
     }

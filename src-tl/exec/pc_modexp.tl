@@ -40,23 +40,23 @@ fn pcm_init() -> u64 {
 }
 
 // The buffers pcm_init made (their only assignments); each halts on 0.
-@trusted("pcm_m is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0") @span(return, PCM_LIMBS * 8) fn pcm_mp() -> u64 {
+@span(return, PCM_LIMBS * 8) fn pcm_mp() -> u64 {
     if pcm_m == 0 { rt_fatal(SPAN_BAD); return 0; }
     return pcm_m;
 }
-@trusted("pcm_b is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0") @span(return, PCM_LIMBS * 8) fn pcm_bp() -> u64 {
+@span(return, PCM_LIMBS * 8) fn pcm_bp() -> u64 {
     if pcm_b == 0 { rt_fatal(SPAN_BAD); return 0; }
     return pcm_b;
 }
-@trusted("pcm_r is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0") @span(return, PCM_LIMBS * 8) fn pcm_rp() -> u64 {
+@span(return, PCM_LIMBS * 8) fn pcm_rp() -> u64 {
     if pcm_r == 0 { rt_fatal(SPAN_BAD); return 0; }
     return pcm_r;
 }
-@trusted("pcm_vn is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0") @span(return, PCM_LIMBS * 8) fn pcm_vnp() -> u64 {
+@span(return, PCM_LIMBS * 8) fn pcm_vnp() -> u64 {
     if pcm_vn == 0 { rt_fatal(SPAN_BAD); return 0; }
     return pcm_vn;
 }
-@trusted("pcm_p is 0 or the 8 * PCM_PL-byte block pcm_init made; halts on 0") @span(return, PCM_PL * 8) fn pcm_pp() -> u64 {
+@span(return, PCM_PL * 8) fn pcm_pp() -> u64 {
     if pcm_p == 0 { rt_fatal(SPAN_BAD); return 0; }
     return pcm_p;
 }

@@ -108,27 +108,27 @@ fn ev_init_mem() -> u64 {
 // Halting getters of the blocks ev_init_mem maps (each global's only
 // assignment); 0 before ev_init.
 // Word k of the transaction context.
-@trusted("ev_env is 0 or the 32 * ENV_N-byte block ev_init_mem made (its only assignment); k < ENV_N checked; halts otherwise") @span(return, 32) fn ev_envw(k: u64) -> u64 {
+@span(return, 32) fn ev_envw(k: u64) -> u64 {
     if ev_env == 0 || k >= ENV_N { rt_fatal(99); return 0; }
     return ev_env + 32 * k;
 }
 
-@trusted("ev_price is 0 or the 32-byte block ev_init_mem made (its only assignment); halts on 0") @span(return, 32) fn ev_pricep() -> u64 {
+@span(return, 32) fn ev_pricep() -> u64 {
     if ev_price == 0 { rt_fatal(99); return 0; }
     return ev_price;
 }
 
-@trusted("ev_blobfee is 0 or the 32-byte block ev_init_mem made (its only assignment); halts on 0") @span(return, 32) fn ev_blobfeep() -> u64 {
+@span(return, 32) fn ev_blobfeep() -> u64 {
     if ev_blobfee == 0 { rt_fatal(99); return 0; }
     return ev_blobfee;
 }
 
-@trusted("ev_blobs is 0 or the 32 * 64-byte block ev_init_mem made (its only assignment); halts on 0") @span(return, 2048) fn ev_blobsp() -> u64 {
+@span(return, 2048) fn ev_blobsp() -> u64 {
     if ev_blobs == 0 { rt_fatal(99); return 0; }
     return ev_blobs;
 }
 
-@trusted("ev_buf is 0 or the 256-byte block ev_init_mem made (its only assignment); halts on 0") @span(return, 256) fn ev_bufp() -> u64 {
+@span(return, 256) fn ev_bufp() -> u64 {
     if ev_buf == 0 { rt_fatal(99); return 0; }
     return ev_buf;
 }
@@ -200,7 +200,7 @@ fn ev_init_mem() -> u64 {
     return 0;
 }
 
-@trusted("ev_t is 0 or the 32 * 16-byte block ev_init_mem made (its only assignment); k < 16; halts on 0") @span(return, 32) @pre(k < 16) fn ev_tw(k: u64) -> u64 {
+@span(return, 32) @pre(k < 16) fn ev_tw(k: u64) -> u64 {
     if ev_t == 0 { rt_fatal(99); return 0; }
     return ev_t + 32 * k;
 }
@@ -273,7 +273,7 @@ fn ev_pc_add(n: u64) -> u64 {
     return sx_code[i];
 }
 
-@trusted("sx_addr is 0 or the 32 * SX_MAXA-byte block sx_init made; halts on 0 or i >= SX_MAXA") @span(return, 32) @pre(i < SX_MAXA) fn ev_addrp(i: u64) -> u64 {
+@span(return, 32) @pre(i < SX_MAXA) fn ev_addrp(i: u64) -> u64 {
     if sx_addr == 0 || i >= SX_MAXA { rt_fatal(99); return 0; }
     return acct_addr(i);
 }
@@ -286,7 +286,7 @@ fn ev_pc_add(n: u64) -> u64 {
     return dst + 8 + (n + 47) / 8 * 8;
 }
 
-@trusted("ev_ch is 0 or the EV_CHB-byte block ev_init_mem made (its only assignment); halts on 0") @span(return, EV_CHB) fn ev_chb() -> u64 {
+@span(return, EV_CHB) fn ev_chb() -> u64 {
     if ev_ch == 0 { rt_fatal(99); return 0; }
     return ev_ch;
 }
@@ -301,7 +301,7 @@ fn ev_pc_add(n: u64) -> u64 {
     return ev_r_out;
 }
 
-@trusted("ev_vals is 0 or the 32 * (EV_MAXDEPTH + 2)-byte block ev_init_mem made; returns its last slot; halts on 0") @span(return, 32) fn ev_v2p() -> u64 {
+@span(return, 32) fn ev_v2p() -> u64 {
     if ev_vals == 0 { rt_fatal(99); return 0; }
     return ev_vals + 32 * (EV_MAXDEPTH + 1);
 }

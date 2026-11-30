@@ -274,7 +274,7 @@ var v2r_key4: [u8; 16] = "TL_V2_SEAL2=";
     return 0;
 }
 
-@trusted("keccak256_many over the caller arrays v2r_ks, v2r_kl and v2r_kd (V2R_CH words each, v2r_bsetup mapped them), whose first cnt <= V2R_CH entries v2r_kset filled: messages inside v2r_mg, 32-byte digests inside v2r_lref, v2r_br or the result region") fn v2r_hash(cnt: u64) -> u64 {
+fn v2r_hash(cnt: u64) -> u64 {
     if cnt > V2R_CH || v2r_ks == 0 || v2r_kl == 0 || v2r_kd == 0 {
         exit(V2R_HALT);
     }

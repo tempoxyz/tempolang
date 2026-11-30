@@ -272,7 +272,7 @@ session Build {
 @span(return, n) fn pp_xbytes(n: u64) -> u64 {
     return mem_sl(pr_bufm(), PR_CAP, 0, n);
 }
-@trusted("pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates: the n bytes at p (a candidate slot's raw bytes and length) copied there as the last block built (pr_p = n); halts on n > PR_CAP") fn pp_xbuf(p: u64, n: u64) -> u64 {
+fn pp_xbuf(p: u64, n: u64) -> u64 {
     if n > PR_CAP || pr_buf == 0 {
         rt_fatal(70);
         return 0;

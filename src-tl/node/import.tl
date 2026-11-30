@@ -1017,7 +1017,7 @@ var imp_rq_cnt: u64;         // receipts this block
 
 // The staging buffer: imp_rq_start's mapping, node/pipe.tl's, or a
 // sequence's ring slot (drivers/node_build.tl nbk_rq), IMP_RQ_CAP bytes each.
-@trusted("imp_rq_buf is 0 or IMP_RQ_CAP mapped bytes: imp_rq_start's and node/pipe.tl's mmap(IMP_RQ_CAP), or drivers/node_build.tl's nbk_rq slot of its NBP_D x IMP_RQ_CAP ring; halts on 0") @span(return, IMP_RQ_CAP) fn imp_rq_m() -> u64 {
+@span(return, IMP_RQ_CAP) fn imp_rq_m() -> u64 {
     if imp_rq_buf == 0 { exit(95); }
     return imp_rq_buf;
 }

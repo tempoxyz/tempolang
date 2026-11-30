@@ -318,7 +318,7 @@ var rv_m_cut: [u8; 16] = " cut ";
 var rv_m_ms: [u8; 8] = " ms ";
 var rv_hexd: [u8; 16] = "0123456789abcdef";
 
-@trusted("arena allocation of the resolver's buffers at init") fn rv_init(now: u64) -> u64 {
+fn rv_init(now: u64) -> u64 {
     mpt_init();
     rv_dig = arena_alloc(32 * RV_W);
     rv_got_dig = arena_alloc(32);
@@ -348,7 +348,7 @@ const RV_SDIGN = 2048;
 const RV_SBUFN = 536870912;
 const RV_LBUFN = 8389696;
 
-@trusted("rv_dig is 0 or the RV_DIGN-byte arena block rv_init made (its only assignment); halts on 0") @span(return, RV_DIGN) fn rv_digg() -> u64 {
+@span(return, RV_DIGN) fn rv_digg() -> u64 {
     if rv_dig == 0 {
         rt_fatal(70);
         return 0;
@@ -356,7 +356,7 @@ const RV_LBUFN = 8389696;
     return rv_dig;
 }
 
-@trusted("rv_got_dig is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0") @span(return, 32) fn rv_got_digg() -> u64 {
+@span(return, 32) fn rv_got_digg() -> u64 {
     if rv_got_dig == 0 {
         rt_fatal(70);
         return 0;
@@ -364,7 +364,7 @@ const RV_LBUFN = 8389696;
     return rv_got_dig;
 }
 
-@trusted("rv_txb is 0 or the RV_TXBN-byte arena block rv_init made (its only assignment); halts on 0") @span(return, RV_TXBN) fn rv_txbg() -> u64 {
+@span(return, RV_TXBN) fn rv_txbg() -> u64 {
     if rv_txb == 0 {
         rt_fatal(70);
         return 0;
@@ -380,7 +380,7 @@ const RV_LBUFN = 8389696;
     return rv_tx;
 }
 
-@trusted("rv_nbuf is 0 or the RV_NBUFN-byte arena block rv_init made (its only assignment); halts on 0") @span(return, RV_NBUFN) fn rv_nbufg() -> u64 {
+@span(return, RV_NBUFN) fn rv_nbufg() -> u64 {
     if rv_nbuf == 0 {
         rt_fatal(70);
         return 0;
@@ -388,7 +388,7 @@ const RV_LBUFN = 8389696;
     return rv_nbuf;
 }
 
-@trusted("rv_fdig is 0 or the RV_FDIGN-byte arena block rv_init made (its only assignment); halts on 0") @span(return, RV_FDIGN) fn rv_fdigg() -> u64 {
+@span(return, RV_FDIGN) fn rv_fdigg() -> u64 {
     if rv_fdig == 0 {
         rt_fatal(70);
         return 0;
@@ -396,7 +396,7 @@ const RV_LBUFN = 8389696;
     return rv_fdig;
 }
 
-@trusted("rv_fbuf is 0 or the RV_FBUFN-byte arena block rv_init made (its only assignment); halts on 0") @span(return, RV_FBUFN) fn rv_fbufg() -> u64 {
+@span(return, RV_FBUFN) fn rv_fbufg() -> u64 {
     if rv_fbuf == 0 {
         rt_fatal(70);
         return 0;
@@ -404,7 +404,7 @@ const RV_LBUFN = 8389696;
     return rv_fbuf;
 }
 
-@trusted("rv_bpar is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0") @span(return, 32) fn rv_bparg() -> u64 {
+@span(return, 32) fn rv_bparg() -> u64 {
     if rv_bpar == 0 {
         rt_fatal(70);
         return 0;
@@ -412,7 +412,7 @@ const RV_LBUFN = 8389696;
     return rv_bpar;
 }
 
-@trusted("rv_apar is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0") @span(return, 32) fn rv_aparg() -> u64 {
+@span(return, 32) fn rv_aparg() -> u64 {
     if rv_apar == 0 {
         rt_fatal(70);
         return 0;
@@ -420,7 +420,7 @@ const RV_LBUFN = 8389696;
     return rv_apar;
 }
 
-@trusted("rv_sdig is 0 or the RV_SDIGN-byte arena block rv_init made (its only assignment); halts on 0") @span(return, RV_SDIGN) fn rv_sdigg() -> u64 {
+@span(return, RV_SDIGN) fn rv_sdigg() -> u64 {
     if rv_sdig == 0 {
         rt_fatal(70);
         return 0;
@@ -428,7 +428,7 @@ const RV_LBUFN = 8389696;
     return rv_sdig;
 }
 
-@trusted("rv_sbuf is 0 or the RV_SBUFN-byte arena block rv_init made (its only assignment); halts on 0") @span(return, RV_SBUFN) fn rv_sbufg() -> u64 {
+@span(return, RV_SBUFN) fn rv_sbufg() -> u64 {
     if rv_sbuf == 0 {
         rt_fatal(70);
         return 0;
@@ -436,7 +436,7 @@ const RV_LBUFN = 8389696;
     return rv_sbuf;
 }
 
-@trusted("rv_lbuf is 0 or the RV_LBUFN-byte arena block rv_init made (its only assignment); halts on 0") @span(return, RV_LBUFN) fn rv_lbufg() -> u64 {
+@span(return, RV_LBUFN) fn rv_lbufg() -> u64 {
     if rv_lbuf == 0 {
         rt_fatal(70);
         return 0;
@@ -444,7 +444,7 @@ const RV_LBUFN = 8389696;
     return rv_lbuf;
 }
 
-@trusted("rv_bf_dig is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0") @span(return, 32) fn rv_bf_digg() -> u64 {
+@span(return, 32) fn rv_bf_digg() -> u64 {
     if rv_bf_dig == 0 {
         rt_fatal(70);
         return 0;
@@ -493,7 +493,7 @@ var rv_m: u64;
 }
 
 // Node hooks (net/peers.tl, or a driver's).
-@trusted("node hook: np_send of net/peers.tl or the driver") fn rv_np_send(peer: u64, m: u64, n: u64) -> u64 {
+fn rv_np_send(peer: u64, m: u64, n: u64) -> u64 {
     return np_send(peer, RV_CH, 0, m, n);
 }
 
@@ -2247,7 +2247,7 @@ var rv_sy_bad: u64;
 var rv_sy_app: u64;
 var rv_m_sy: [u8; 48] = " sync req/got/err/tmo/bad/applied ";
 
-@trusted("arena allocation of the catch-up window's buffers on first use") fn rv_sy_alloc() -> u64 {
+fn rv_sy_alloc() -> u64 {
     rv_sy_buf = arena_alloc(RV_SY_SLOT * RV_SY_W);
     rv_sy_dig = arena_alloc(32 * RV_SY_W);
     rv_sy_tip = arena_alloc(32);
@@ -2258,7 +2258,7 @@ var rv_m_sy: [u8; 48] = " sync req/got/err/tmo/bad/applied ";
 const RV_SY_BUFN = 536936448;
 const RV_SY_DIGN = 2048;
 
-@trusted("rv_sy_buf is 0 or the RV_SY_BUFN-byte arena block rv_sy_alloc made (its only assignment); halts on 0") @span(return, RV_SY_BUFN) fn rv_sy_bufg() -> u64 {
+@span(return, RV_SY_BUFN) fn rv_sy_bufg() -> u64 {
     if rv_sy_buf == 0 {
         rt_fatal(70);
         return 0;
@@ -2266,7 +2266,7 @@ const RV_SY_DIGN = 2048;
     return rv_sy_buf;
 }
 
-@trusted("rv_sy_dig is 0 or the RV_SY_DIGN-byte arena block rv_sy_alloc made (its only assignment); halts on 0") @span(return, RV_SY_DIGN) fn rv_sy_digg() -> u64 {
+@span(return, RV_SY_DIGN) fn rv_sy_digg() -> u64 {
     if rv_sy_dig == 0 {
         rt_fatal(70);
         return 0;
@@ -2274,7 +2274,7 @@ const RV_SY_DIGN = 2048;
     return rv_sy_dig;
 }
 
-@trusted("rv_sy_tip is 0 or the 32-byte arena block rv_sy_alloc made (its only assignment); halts on 0") @span(return, 32) fn rv_sy_tipg() -> u64 {
+@span(return, 32) fn rv_sy_tipg() -> u64 {
     if rv_sy_tip == 0 {
         rt_fatal(70);
         return 0;
@@ -2282,7 +2282,7 @@ const RV_SY_DIGN = 2048;
     return rv_sy_tip;
 }
 
-@trusted("rv_sy_hb is 0 or the 32-byte arena block rv_sy_alloc made (its only assignment); halts on 0") @span(return, 32) fn rv_sy_hbg() -> u64 {
+@span(return, 32) fn rv_sy_hbg() -> u64 {
     if rv_sy_hb == 0 {
         rt_fatal(70);
         return 0;
@@ -2920,14 +2920,14 @@ var rv_dv_c: u64;
 var rv_dv_ccl: u64;
 var rv_dv_hh: u64;
 
-@trusted("arena allocation of the deferred finalizations on first use") fn rv_dv_alloc() -> u64 {
+fn rv_dv_alloc() -> u64 {
     rv_dv_buf = arena_alloc(RV_DV_CL * RV_DV_N);
     return 0;
 }
 
 const RV_DV_BUFN = 65536;
 
-@trusted("rv_dv_buf is 0 or the RV_DV_BUFN-byte arena block rv_dv_alloc made (its only assignment); halts on 0") @span(return, RV_DV_BUFN) fn rv_dv_bufg() -> u64 {
+@span(return, RV_DV_BUFN) fn rv_dv_bufg() -> u64 {
     if rv_dv_buf == 0 {
         rt_fatal(70);
         return 0;

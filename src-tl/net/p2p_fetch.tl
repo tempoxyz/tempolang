@@ -57,14 +57,14 @@ var pf_pip: [u64; PF_MAXP];
 var pf_pport: [u64; PF_MAXP];
 @range(31) var pf_cur: u64;   // < PF_MAXP
 
-var pf_c: u64;
+@span(RX_SIZE) var pf_c: u64;
 var pf_fd: u64;
 var pf_tempo: u64;            // the peer offers tempo/1
 var pf_rid: u64;              // the last request id
 var pf_last_ping: u64;
 
 var pf_rh: [u8; 8192];        // PF_RING * 32: certified block hashes
-var pf_rc: u64;               // PF_RING * PF_CERT: their certificates
+@span(PF_RCN) var pf_rc: u64;               // PF_RING * PF_CERT: their certificates
 var pf_rn: [u64; PF_RING];
 var pf_rpos: u64;
 var pf_tip: [u8; 32];         // the block of the highest round seen
@@ -78,18 +78,18 @@ var pf_next: u64;
 var pf_last: [u8; 32];        // hash of the block before pf_next
 var pf_have_last: u64;
 
-var pf_hb: u64;
-var pf_hoff: u64;
-var pf_hlen: u64;
-var pf_hh: u64;
-var pf_bb: u64;
-var pf_boff: u64;
-var pf_blen: u64;
+@span(PF_HBN) var pf_hb: u64;
+@span(PF_TBLN) var pf_hoff: u64;
+@span(PF_TBLN) var pf_hlen: u64;
+@span(PF_HHN) var pf_hh: u64;
+@span(PF_BBN) var pf_bb: u64;
+@span(PF_TBLN) var pf_boff: u64;
+@span(PF_TBLN) var pf_blen: u64;
 var pf_nb: u64;
-var pf_raw: u64;
+@span(PF_RAWN) var pf_raw: u64;
 // The block's list header, copied to the front of pf_raw.
 var pf_lh: [u8; 16];
-var pf_msg: u64;
+@span(PF_MSGN) var pf_msg: u64;
 
 var pf_n_blocks: u64;
 var pf_n_certs: u64;
@@ -158,7 +158,7 @@ fn pf_mul(a: u64, b: u64) -> u64 {
 // net/rlpx.tl, net/sock.tl, net/forkid.tl, rlp.tl's writers) and the raw
 // leaves of this tool (argv, exit, arena allocation): each is one call.
 // pf_c: the connection block of the current peer (pf_dial sets it).
-@trusted("pf_c is 0 or the RX_SIZE-byte block pf_session got from rx_blk (pf_dial, its only assignment); halts on 0") @span(return, RX_SIZE) fn pf_cg() -> u64 {
+@span(return, RX_SIZE) fn pf_cg() -> u64 {
     if pf_c == 0 {
         rt_fatal(70);
         return 0;
@@ -281,7 +281,7 @@ const PF_RAWN = 8388608;
 const PF_MSGN = 4194432;
 const PF_TBLN = 8200;         // (PF_BMAX + 1) * 8
 const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
-@trusted("pf_rc is 0 or the PF_RCN-byte mapping rt_alloc made in main (its only assignment); halts on 0") @span(return, PF_RCN) fn pf_rcg() -> u64 {
+@span(return, PF_RCN) fn pf_rcg() -> u64 {
     if pf_rc == 0 {
         rt_fatal(70);
         return 0;
@@ -289,7 +289,7 @@ const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
     return pf_rc;
 }
 
-@trusted("pf_hb is 0 or the PF_HBN-byte mapping rt_alloc made in main (its only assignment); halts on 0") @span(return, PF_HBN) fn pf_hbg() -> u64 {
+@span(return, PF_HBN) fn pf_hbg() -> u64 {
     if pf_hb == 0 {
         rt_fatal(70);
         return 0;
@@ -297,7 +297,7 @@ const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
     return pf_hb;
 }
 
-@trusted("pf_bb is 0 or the PF_BBN-byte mapping rt_alloc made in main (its only assignment); halts on 0") @span(return, PF_BBN) fn pf_bbg() -> u64 {
+@span(return, PF_BBN) fn pf_bbg() -> u64 {
     if pf_bb == 0 {
         rt_fatal(70);
         return 0;
@@ -305,7 +305,7 @@ const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
     return pf_bb;
 }
 
-@trusted("pf_raw is 0 or the PF_RAWN-byte mapping rt_alloc made in main (its only assignment); halts on 0") @span(return, PF_RAWN) fn pf_rawg() -> u64 {
+@span(return, PF_RAWN) fn pf_rawg() -> u64 {
     if pf_raw == 0 {
         rt_fatal(70);
         return 0;
@@ -313,7 +313,7 @@ const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
     return pf_raw;
 }
 
-@trusted("pf_msg is 0 or the PF_MSGN-byte mapping rt_alloc made in main (its only assignment); halts on 0") @span(return, PF_MSGN) fn pf_msgg() -> u64 {
+@span(return, PF_MSGN) fn pf_msgg() -> u64 {
     if pf_msg == 0 {
         rt_fatal(70);
         return 0;
@@ -321,7 +321,7 @@ const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
     return pf_msg;
 }
 
-@trusted("pf_hh is 0 or the PF_HHN-byte mapping rt_alloc made in main (its only assignment); halts on 0") @span(return, PF_HHN) fn pf_hhg() -> u64 {
+@span(return, PF_HHN) fn pf_hhg() -> u64 {
     if pf_hh == 0 {
         rt_fatal(70);
         return 0;
@@ -329,7 +329,7 @@ const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
     return pf_hh;
 }
 
-@trusted("pf_hoff is 0 or the PF_TBLN-byte mapping rt_alloc made in main (its only assignment); halts on 0") @span(return, PF_TBLN) fn pf_hoffg() -> u64 {
+@span(return, PF_TBLN) fn pf_hoffg() -> u64 {
     if pf_hoff == 0 {
         rt_fatal(70);
         return 0;
@@ -337,7 +337,7 @@ const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
     return pf_hoff;
 }
 
-@trusted("pf_hlen is 0 or the PF_TBLN-byte mapping rt_alloc made in main (its only assignment); halts on 0") @span(return, PF_TBLN) fn pf_hleng() -> u64 {
+@span(return, PF_TBLN) fn pf_hleng() -> u64 {
     if pf_hlen == 0 {
         rt_fatal(70);
         return 0;
@@ -345,7 +345,7 @@ const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
     return pf_hlen;
 }
 
-@trusted("pf_boff is 0 or the PF_TBLN-byte mapping rt_alloc made in main (its only assignment); halts on 0") @span(return, PF_TBLN) fn pf_boffg() -> u64 {
+@span(return, PF_TBLN) fn pf_boffg() -> u64 {
     if pf_boff == 0 {
         rt_fatal(70);
         return 0;
@@ -353,7 +353,7 @@ const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
     return pf_boff;
 }
 
-@trusted("pf_blen is 0 or the PF_TBLN-byte mapping rt_alloc made in main (its only assignment); halts on 0") @span(return, PF_TBLN) fn pf_bleng() -> u64 {
+@span(return, PF_TBLN) fn pf_bleng() -> u64 {
     if pf_blen == 0 {
         rt_fatal(70);
         return 0;

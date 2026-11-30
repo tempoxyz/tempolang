@@ -824,6 +824,10 @@ fn sf_attrs() -> u64 {
         if want == S_FN && sf_pa == 0 && sf_prf == 0 && sf_pon == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && sf_proot == 0 && rg_pspan == 0 && sf_psl == 0 && bg_n == bg_p0 && ic_pending() == 0 && gn_want(j) != 0 {
             want = sf_tv(j);
         }
+        // @span(K) alone may come before a var (tl0c/region.tl rg_gspans).
+        if want == S_FN && rg_pspan != 0 && sf_pa == 0 && sf_pon == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && sf_proot == 0 && sf_psl == 0 && bg_n == bg_p0 && ic_pending() == 0 && es_pe == 0 && es_pm == 0 && sf_pc2 == 0 && sf_iskw(j, S_VAR) {
+            want = S_VAR;
+        }
         // @slots alone may also come before a const (tl0c/own.tl).
         let lone = sf_psl != 0 && sf_pa == 0 && sf_prf == 0 && sf_pon == 0 && rg_pspan == 0 && sf_proot == 0 && cy_pn == 0 && sf_pr == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && bg_n == bg_p0 && ic_pending() == 0 && es_pe == 0 && es_pm == 0;
         if !(sf_tk(j) == TK_IDENT && sf_tv(j) == want) && !(lone && sf_iskw(j, S_CONST)) {
@@ -844,6 +848,8 @@ fn sf_attrs() -> u64 {
     }
     sf_vrng[name] = sf_pr;
     sf_pr = 0;
+    rg_vsp[name] = rg_pspan;
+    rg_pspan = 0;
     cy_attr_var(name);
     dt_attr_var(name);
     return 0;
@@ -5501,7 +5507,13 @@ fn sf_call(n: u64) -> u64 {
             sf_cy_keep(cm);
         }
         sf_raw(line);
-    } else if n == S_READ || n == S_WRITE || n == S_ARGV || n == S_MPROTECT || n == S_ARENA || n == S_MMAP || n == S_ARENA_RESERVE {
+    } else if n == S_ARENA || n == S_MMAP {
+        // An allocation intrinsic: its contract is the bytes asked for,
+        // fresh, mapped and below 2^47, or a halt when the arena or the
+        // address space is exhausted (fail-stop, never a wrong address),
+        // so the site is proven by the contract, as exit's is.
+        sf_sitek(1, line, 12);
+    } else if n == S_READ || n == S_WRITE || n == S_ARGV || n == S_MPROTECT || n == S_ARENA_RESERVE {
         sf_sitek((n == S_READ || n == S_WRITE) && na == 4 && sf_rw_ok(rwb, base, rwx), line, 12);
     }
     // Word facts (tl0c/ensures.tl).
@@ -5525,7 +5537,8 @@ fn sf_call(n: u64) -> u64 {
     if n == S_SYSCALL6 {
         rg_mmt = 0;
     }
-    if n == S_ARENA {
+    if n == S_ARENA || n == S_MMAP {
+        // arena_alloc(n) and mmap(n): n fresh bytes (or a halt)
         if base >= SF_ARGS {
             fail_at(1, 0);
         }
@@ -6125,7 +6138,9 @@ fn sf_stmt() -> u64 {
             if s0 >= MAX_TOK {
                 fail_at(1, 0);
             }
-            rg_return(tok_line[s0], sf_dvx);
+            // a return after a statement that leaves (sf_dead) is never
+            // reached: it proves nothing and needs nothing
+            rg_return(tok_line[s0], sf_dvx, sf_dead);
             if sf_dvx == 0 && sf_dead == 0 {
                 sf_cretr = 1;
             }
@@ -6249,6 +6264,9 @@ fn sf_stmt() -> u64 {
             } else {
                 sf_viol(71, line);
             }
+        }
+        if k == SFK_NAME && tv != SF_NONE {
+            rg_gstore(tv, line, sf_cadd(eqt, 1));
         }
         if gs != SF_NONE {
             let lo = sf_rlo;

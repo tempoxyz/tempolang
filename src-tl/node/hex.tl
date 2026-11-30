@@ -147,11 +147,11 @@
 // runtime intrinsics halt when they cannot allocate, so a caller never sees a
 // failed allocation; @total callers (first-use and @once initializers) call
 // these instead of the intrinsics.
-@trusted("arena_alloc halts when the arena is full") @span(return, n) fn nd_alloc(n: u64) -> u64 {
+@span(return, n) fn nd_alloc(n: u64) -> u64 {
     return arena_alloc(n);
 }
 
-@trusted("mmap halts when the mapping fails, and maps at least n bytes") @span(return, n) fn nd_mmap(n: u64) -> u64 {
+@span(return, n) fn nd_mmap(n: u64) -> u64 {
     return mmap(n);
 }
 

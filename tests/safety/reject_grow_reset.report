@@ -1,9 +1,7 @@
-fn keep line 9 cost 11 traps 5 unproven 1 raw 1 run
+fn keep line 9 cost 11 traps 5 unproven 0 raw 1 run
 fn on_msg line 22 cost 14 traps 3 unproven 0 raw 0 run @run
-fn main line 26 cost 186 traps 6 unproven 1 raw 0 alloc
-site 11 kind 12
+fn main line 26 cost 186 traps 6 unproven 0 raw 0 alloc
 site 14 kind 15
-site 27 kind 12
 violation 74 line 17
-summary fns 3 bounded 3 recursive 0 unbounded 0 bound_attr 0 total_attr 0 traps 14 unproven 2 raw 1 alloc_fns 1 run_reach 2 alloc_in_run 0 violations 1 inferred 0 dropped 0
+summary fns 3 bounded 3 recursive 0 unbounded 0 bound_attr 0 total_attr 0 traps 14 unproven 0 raw 1 alloc_fns 1 run_reach 2 alloc_in_run 0 violations 1 inferred 0 dropped 0
 region: 1 raw sites and 2 additions proven, 4 call sites checked, 2 functions with requirements

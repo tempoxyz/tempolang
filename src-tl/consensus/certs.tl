@@ -52,7 +52,7 @@ var cct_buf: u64;
 var cct_seed: u64;
 var cct_out: u64;
 var cct_sig: u64;
-var cct_ident: u64;
+@span(96) var cct_ident: u64;
 var cct_t: u64;
 var cct_epoch: u64;
 @capacity(CT_Q, drop) var cct_qn: u64;
@@ -114,7 +114,7 @@ fn cct_inc(x: u64) -> u64 {
 }
 
 // The mappings cct_init made (their only assignments, together, sizes fixed).
-@trusted("cct_ident is 0 or cct_init's ident, which its @span(ident, 96) proved (its only assignment) and its caller keeps mapped for the epoch; halts on 0") @span(return, 96) fn cct_identp() -> u64 {
+@span(return, 96) fn cct_identp() -> u64 {
     if cct_ident == 0 { rt_fatal(70); return 0; }
     return cct_ident;
 }

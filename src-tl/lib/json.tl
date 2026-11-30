@@ -43,7 +43,7 @@ const JS_FALSE = 10;
 const JS_NULL = 11;
 const JS_ERR = 12;
 
-@range(140737488355328) var js_in: u64;     // input bytes (mmap'd, JS_CAP)
+@range(140737488355328) @span(JS_CAP) var js_in: u64;     // input bytes (mmap'd, JS_CAP)
 @range(JS_CAP) var js_len: u64;
 @range(JS_CAP) var js_pos: u64;
 var js_tok: u64;
@@ -152,7 +152,7 @@ fn js_read_all() -> u64 {
     return 0;
 }
 
-@trusted("js_in is 0 or the JS_CAP-byte mapping js_read_all made (its only assignment); halts on 0") @span(return, JS_CAP) fn js_ib() -> u64 {
+@span(return, JS_CAP) fn js_ib() -> u64 {
     if js_in == 0 { rt_fatal(2); return 0; }
     return js_in;
 }
@@ -452,7 +452,7 @@ fn js_init() -> u64 {
     return 0;
 }
 
-@trusted("js_scratch is 0 or the JS_CAP-byte mapping js_init or j_parse made (its only assignments); halts on 0") @span(return, JS_CAP) fn js_sb() -> u64 {
+@span(return, JS_CAP) fn js_sb() -> u64 {
     if js_scratch == 0 { rt_fatal(2); return 0; }
     return js_scratch;
 }
@@ -966,7 +966,7 @@ const J_STK_BYTES = 134217728;   // J_STACK_CAP * 8
 const J_DEPTH = 512;
 const J_NAMES = 256;
 
-@range(140737488355328) var j_in: u64;      // input bytes (js_in once read)
+@range(140737488355328) @span(JS_CAP) var j_in: u64;      // input bytes (js_in once read)
 @range(JS_CAP) var j_n: u64;       // input length
 @range(140737488355328) var j_nodes: u64;   // node table (address)
 @capacity(J_NODE_CAP, fatal) var j_count: u64;
@@ -1045,7 +1045,7 @@ fn j_init() -> u64 {
     return 0;
 }
 
-@trusted("j_stk is 0 or the J_STACK_CAP * 8-byte mapping j_init made (its only assignment); halts on 0") @span(return, J_STK_BYTES) fn j_sk() -> u64 {
+@span(return, J_STK_BYTES) fn j_sk() -> u64 {
     if j_stk == 0 { rt_fatal(2); return 0; }
     return j_stk;
 }
@@ -1053,12 +1053,12 @@ fn j_init() -> u64 {
 // Every container's child ids, at the byte offset its record's field 2
 // holds: a node is the child of at most one container, so all of them fit
 // in J_NODE_CAP words.
-@trusted("j_kids is 0 or the J_STK_BYTES-byte mapping j_init made (its only assignment); halts on 0") @span(return, J_STK_BYTES) fn j_kd() -> u64 {
+@span(return, J_STK_BYTES) fn j_kd() -> u64 {
     if j_kids == 0 { rt_fatal(2); return 0; }
     return j_kids;
 }
 
-@trusted("j_in is 0 or js_in (j_read_stdin, its only assignment), the JS_CAP-byte input mapping; halts on 0") @span(return, JS_CAP) fn j_ib() -> u64 {
+@span(return, JS_CAP) fn j_ib() -> u64 {
     if j_in == 0 { rt_fatal(2); return 0; }
     return j_in;
 }
@@ -1081,7 +1081,7 @@ fn j_read_stdin() -> u64 {
 }
 
 // Node id's hex cache entry (j_hexc, private to this file) back to empty.
-@trusted("j_hexc is 0 or the J_NODE_CAP * 16-byte mapping j_init made (its only assignment); id < J_NODE_CAP checked") fn j_hexc_clr(id: u64) -> u64 {
+fn j_hexc_clr(id: u64) -> u64 {
     if j_hexc == 0 || id >= J_NODE_CAP { rt_fatal(2); return 0; }
     store64(j_hexc + id * 16, 0);
     store64(j_hexc + id * 16 + 8, 0);

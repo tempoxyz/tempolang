@@ -238,7 +238,7 @@ fn xq_attach() -> u64 {
     return xo_stack(XO_STKF);
 }
 
-@trusted("base maps 4096 bytes (its declared span) and off <= 4088 (the precondition), so base + off maps 8") @span(base, 4096, return, 8) @pre(off <= 4088) fn xq_sl8(base: u64, off: u64) -> u64 {
+@span(base, 4096, return, 8) @pre(off <= 4088) fn xq_sl8(base: u64, off: u64) -> u64 {
     return base + off;
 }
 
@@ -270,7 +270,7 @@ fn xq_attach() -> u64 {
 
 // ---- roles ----
 
-@trusted("xq_rp0 is 0 or the 4096-byte private page xo_wof made in xq_roleinit (its only assignment); halts on 0") @span(return, 4096) fn xq_rp() -> u64 {
+@span(return, 4096) fn xq_rp() -> u64 {
     if xq_rp0 == 0 {
         exit(XQ_HALT);
     }

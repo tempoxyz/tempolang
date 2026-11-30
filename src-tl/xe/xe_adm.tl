@@ -169,7 +169,7 @@ const XAD_R_ACCT = 12;         // the sender's account refused (code, unreadable
 const XAD_R_HEAD = 13;         // no head facts yet
 
 var xad_ready: u64;
-var xad_mem0: u64;             // the pool's memory (XAD_MEMB, the caller's)
+@span(XAD_MEMB) var xad_mem0: u64;             // the pool's memory (XAD_MEMB, the caller's)
 var xad_pt: [u64; 1048576];    // pending: key (replay hash bytes 0..8), ref + 1
 var xad_dt: [u64; 2097152];    // debits: sender idx + 1, count, lo, hi
 @range(16) var xad_pc: u64;    // the probe cap in use: XAD_PCAP (tests lower it)
@@ -297,7 +297,7 @@ var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
 }
 
 // The pool's memory: XAD_POOL records, then their raw bytes.
-@insns(17) @trusted("xad_mem0 is 0 or the XAD_MEMB-byte block passed to xe_adm_init (its @span, proven at that call; its only assignment), which its caller keeps mapped; halts on 0") @span(return, XAD_MEMB) fn xad_mem() -> u64 {
+@insns(17) @span(return, XAD_MEMB) fn xad_mem() -> u64 {
     if xad_mem0 == 0 {
         exit(XAD_HALT);
     }

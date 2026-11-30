@@ -169,7 +169,7 @@ var np_v: u64;            // 32-byte value scratch
 }
 
 // 20-byte address whose first 4 bytes are hi32, the rest zero (32 allocated).
-@trusted("arena_alloc(32) maps 32 fresh bytes (it halts when full); stores at offsets 0..3") @span(return, 32) fn np_c20(hi32: u64) -> u64 {
+@span(return, 32) fn np_c20(hi32: u64) -> u64 {
     let a = arena_alloc(32);
     hd_zero(a, 32);
     store8(a, (hi32 >> 24) & 255);
@@ -179,7 +179,7 @@ var np_v: u64;            // 32-byte value scratch
     return a;
 }
 
-@trusted("arena_alloc(32) maps 32 fresh bytes (it halts when full); four 8-byte stores at offsets 0..24") @span(return, 32) fn np_c32(a: u64, b: u64, c: u64, d: u64) -> u64 {
+@span(return, 32) fn np_c32(a: u64, b: u64, c: u64, d: u64) -> u64 {
     let p = arena_alloc(32);
     hd_put64be(p, a);
     hd_put64be(p + 8, b);

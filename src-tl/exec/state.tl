@@ -428,7 +428,7 @@ var sx_rs_cnt: u64;      // 1024 words
     return sx_n > SX_MAXA / 2 || sx_sn > SX_MAXS / 2 || sx_htop > SX_HEAP / 2;
 }
 
-@trusted("sx_heap is 0 or the SX_HEAP-byte state heap sx_init made; halts on 0") @span(return, SX_HEAP) fn sx_heapb() -> u64 {
+@span(return, SX_HEAP) fn sx_heapb() -> u64 {
     if sx_heap == 0 { rt_fatal(97); return 0; }
     return sx_heap;
 }
@@ -719,12 +719,12 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
     return i;
 }
 
-@trusted("sx_addr is 0 or sx_init's rt_alloc(32 * SX_MAXA) (its only assignment); halts on 0") @span(return, 32 * SX_MAXA) fn sx_addrp() -> u64 {
+@span(return, 32 * SX_MAXA) fn sx_addrp() -> u64 {
     if sx_addr == 0 { rt_fatal(99); return 0; }
     return sx_addr;
 }
 
-@trusted("sx_bal is 0 or sx_init's rt_alloc(32 * SX_MAXA) (its only assignment); halts on 0") @span(return, 32 * SX_MAXA) fn sx_balp() -> u64 {
+@span(return, 32 * SX_MAXA) fn sx_balp() -> u64 {
     if sx_bal == 0 { rt_fatal(99); return 0; }
     return sx_bal;
 }

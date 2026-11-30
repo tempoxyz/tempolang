@@ -19,7 +19,7 @@ var ap_ll: u64;
 var ap_pk: [u64; 64];
 @range(140737488355328) var ap_eb: u64;   // the environment's bytes (1 MiB mmap)
 
-@trusted("ap_eb is 0 or the 1 MiB block ap_env_read mapped (its only assignment); halts on 0") @span(return, 1048576) fn ap_ebp() -> u64 {
+@span(return, 1048576) fn ap_ebp() -> u64 {
     if ap_eb == 0 { rt_fatal(99); return 0; }
     return ap_eb;
 }

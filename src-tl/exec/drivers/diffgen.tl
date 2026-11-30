@@ -64,27 +64,27 @@ var dg_cb: [u8; DG_CAPN];
 var dg_nc: u64;          // contracts in this case
 var dg_aun: [u64; 8];    // authority k: 0 absent, else 1 + nonce
 var dg_auc: [u64; 8];    // authority k has real (non-delegation) code
-var dg_kb: u64;          // keccak / signing scratch (arena, DG_KB bytes)
-var dg_kd: u64;          // 32 bytes
-var dg_key: u64;         // 32 bytes
-var dg_sig: u64;         // 72 bytes
+@span(DG_KB) var dg_kb: u64;          // keccak / signing scratch (arena, DG_KB bytes)
+@span(32) var dg_kd: u64;          // 32 bytes
+@span(32) var dg_key: u64;         // 32 bytes
+@span(72) var dg_sig: u64;         // 72 bytes
 var dg_ca: [u8; 20];     // a computed CREATE address
 const DG_KB = 256;
 
 // The scratch buffers as spans: each is 0 or its rt_alloc in main (its only assignment).
-@trusted("dg_kb is 0 or rt_alloc(DG_KB) (main, its only assignment); halts on 0") @span(return, DG_KB) fn dg_kbp() -> u64 {
+@span(return, DG_KB) fn dg_kbp() -> u64 {
     if dg_kb == 0 { rt_fatal(SPAN_BAD); return 0; }
     return dg_kb;
 }
-@trusted("dg_kd is 0 or rt_alloc(32) (main, its only assignment); halts on 0") @span(return, 32) fn dg_kdp() -> u64 {
+@span(return, 32) fn dg_kdp() -> u64 {
     if dg_kd == 0 { rt_fatal(SPAN_BAD); return 0; }
     return dg_kd;
 }
-@trusted("dg_key is 0 or rt_alloc(32) (main, its only assignment); halts on 0") @span(return, 32) fn dg_keyp() -> u64 {
+@span(return, 32) fn dg_keyp() -> u64 {
     if dg_key == 0 { rt_fatal(SPAN_BAD); return 0; }
     return dg_key;
 }
-@trusted("dg_sig is 0 or rt_alloc(72) (main, its only assignment); halts on 0") @span(return, 72) fn dg_sigp() -> u64 {
+@span(return, 72) fn dg_sigp() -> u64 {
     if dg_sig == 0 { rt_fatal(SPAN_BAD); return 0; }
     return dg_sig;
 }

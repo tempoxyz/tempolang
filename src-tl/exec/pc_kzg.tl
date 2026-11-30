@@ -26,7 +26,7 @@ var pck_ready: u64;
 @range(140737488355328) var pck_tmp: u64;          // arena, 64 bytes
 
 // pck_tmp, the 64-byte scratch pck_x_setup allocates.
-@trusted("pck_tmp is 0 or the 64-byte block pck_x_setup made (its only assignment); halts on 0") @span(return, 64) fn pck_tmpp() -> u64 {
+@span(return, 64) fn pck_tmpp() -> u64 {
     if pck_tmp == 0 { rt_fatal(SPAN_BAD); return 0; }
     return pck_tmp;
 }
@@ -138,7 +138,7 @@ fn pck_raw_bytes(d: u64, addr: u64, n: u64) -> u64 {
     return 0;
 }
 
-@trusted("crypto's bls_init, curve_init and pairing_init, and the arena allocation of pck_tmp (64 bytes), once") fn pck_x_setup() -> u64 {
+fn pck_x_setup() -> u64 {
     bls_init();
     curve_init();
     pairing_init();

@@ -567,7 +567,7 @@ var hx: [u8; 32];
 
 // Run op with its arguments in slots IS_ARG..: a STOP_* code, and for
 // STOP_REVERT the reason's name in src[stop_s..stop_e].
-@trusted("calls interp.tl's interp_call until interp.tl is checked by the compiler swarm") fn side_call(op: u64) -> u64 { return interp_call(op); }
+fn side_call(op: u64) -> u64 { return interp_call(op); }
 
 // Keys of cell c into IS_K0, IS_K1.
 @total fn cell_keys(c: u64) -> u64 {

@@ -66,11 +66,11 @@ var vpx_n: u64;
 var vpx_gen: u64;                // the last generation handed
 var vpx_hd: [u8; 32];            // and its block
 var vpx_rd: u64;                 // worker: its replayed length
-var vpx_buf: u64;                // worker: an entry's payload
-var vpx_eh: u64;                 // worker: an entry's header
+@span(VPX_BUF) var vpx_buf: u64;                // worker: an entry's payload
+@span(VPX_HDR) var vpx_eh: u64;                 // worker: an entry's header
 var vpx_stale: u64;              // worker: its copy no longer follows the verifier's
 var vpx_ts: [u8; 16];
-var vpx_pay: u64;                // verifier: a block entry's payload scratch
+@span(VPX_BUF) var vpx_pay: u64;                // verifier: a block entry's payload scratch
 // Counters (val_glue's stats line).
 var vpx_forks: u64;
 var vpx_hands: u64;
@@ -81,23 +81,23 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
 
 // ---- checked access: the mappings' spans, the raw syscalls ----
 
-@trusted("vpx_ctl is 0 or the 4096-byte shared control page vpx_init maps with nd_shm (its only assignment; never unmapped); halts on 0") @span(return, 4096) fn vpx_ctlp() -> u64 {
+@span(return, 4096) fn vpx_ctlp() -> u64 {
     if vpx_ctl == 0 { rt_fatal(70); return 0; }
     return vpx_ctl;
 }
-@trusted("vpx_log is 0 or the VPX_LOG-byte shared ring vpx_init maps with nd_shm (its only assignment; never unmapped); halts on 0") @span(return, VPX_LOG) fn vpx_logp() -> u64 {
+@span(return, VPX_LOG) fn vpx_logp() -> u64 {
     if vpx_log == 0 { rt_fatal(70); return 0; }
     return vpx_log;
 }
-@trusted("vpx_pay is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0") @span(return, VPX_BUF) fn vpx_payp() -> u64 {
+@span(return, VPX_BUF) fn vpx_payp() -> u64 {
     if vpx_pay == 0 { rt_fatal(70); return 0; }
     return vpx_pay;
 }
-@trusted("vpx_buf is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0") @span(return, VPX_BUF) fn vpx_bufp() -> u64 {
+@span(return, VPX_BUF) fn vpx_bufp() -> u64 {
     if vpx_buf == 0 { rt_fatal(70); return 0; }
     return vpx_buf;
 }
-@trusted("vpx_eh is 0 or the VPX_HDR-byte arena block vpx_init allocates (its only assignment; the arena never frees); halts on 0") @span(return, VPX_HDR) fn vpx_ehp() -> u64 {
+@span(return, VPX_HDR) fn vpx_ehp() -> u64 {
     if vpx_eh == 0 { rt_fatal(70); return 0; }
     return vpx_eh;
 }
@@ -155,8 +155,8 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
     if i > n { rt_fatal(70); return 0; }
     return base + i;
 }
-@trusted("mmap (tl's builtin) of n private bytes, at start-up only (vpx_init)") fn vpx_mmap(n: u64) -> u64 { return mmap(n); }
-@trusted("arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init)") fn vpx_alloc(n: u64) -> u64 { return arena_alloc(n); }
+fn vpx_mmap(n: u64) -> u64 { return mmap(n); }
+fn vpx_alloc(n: u64) -> u64 { return arena_alloc(n); }
 @total fn vpx_exit(c: u64) -> u64 { return syscall6(60, c, 0, 0, 0, 0, 0); }
 
 // nanosleep(2) of us microseconds (callers pass 50), its timespec the

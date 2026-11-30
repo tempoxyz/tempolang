@@ -245,14 +245,14 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
     return xy_wsr + XY_SLB * s;
 }
 
-@trusted("xy_pv is 0 or the XY_PVB-byte private mapping this process made (xy_open in the leader, xy_worker in a forked worker: their only assignments); halts on 0") @span(return, XY_PVB) fn xy_pvp() -> u64 {
+@span(return, XY_PVB) fn xy_pvp() -> u64 {
     if xy_pv == 0 {
         exit(XY_HALT);
     }
     return xy_pv;
 }
 
-@trusted("xy_dc is 0 or the XY_DCB-byte shared mapping xy_open made (its only assignment); halts on 0") @span(return, XY_DCB) fn xy_dcp() -> u64 {
+@span(return, XY_DCB) fn xy_dcp() -> u64 {
     if xy_dc == 0 {
         exit(XY_HALT);
     }
@@ -284,7 +284,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
 }
 
 
-@trusted("entry e (esz bytes) of chunk c in arena s: c is checked below XY_NCH and 16 + (e + 1) * esz within the chunk, and a chunk or the slack page follows every chunk, so 48 bytes from the entry are mapped") @span(return, 48) fn xy_ent(s: u64, c: u64, e: u64, esz: u64) -> u64 {
+@span(return, 48) fn xy_ent(s: u64, c: u64, e: u64, esz: u64) -> u64 {
     if c >= XY_NCH || esz == 0 || esz > 48 || e > 512 || 16 + (e + 1) * esz > XY_CHB {
         exit(XY_HALT);
     }
@@ -298,7 +298,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
     return a;
 }
 
-@trusted("the write-set slice of shard s from offset off, checked at most XY_SLWL so XE_WSB bytes follow inside the slice") @span(return, XE_WSB) fn xy_slw(s: u64, off: u64) -> u64 {
+@span(return, XE_WSB) fn xy_slw(s: u64, off: u64) -> u64 {
     if off > XY_SLWL {
         exit(XY_HALT);
     }

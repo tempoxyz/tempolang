@@ -39,8 +39,8 @@ const DP_TMP = 4893418;
 const DP_MSG = 512;
 
 var dp_in: u64;
-var dp_out: u64;
-var dp_tmp: u64;
+@span(DP_OUT) var dp_out: u64;
+@span(DP_TMP) var dp_tmp: u64;
 var dp_id: u64;
 var dp_msg: u64;
 var dp_n: u64;
@@ -57,7 +57,7 @@ var dp_hs: [u8; 1024];
 
 // The buffers dp_bufs made (their only assignments: DP_IN, DP_OUT and
 // DP_TMP bytes); each halts on 0.
-@trusted("dp_in is 0 or the DP_IN-byte block dp_bufs made (its only assignment); halts on 0") @span(return, DP_IN) fn dp_inb() -> u64 {
+@span(return, DP_IN) fn dp_inb() -> u64 {
     if dp_in == 0 {
         rt_fatal(70);
         return 0;
@@ -65,7 +65,7 @@ var dp_hs: [u8; 1024];
     return dp_in;
 }
 
-@trusted("dp_out is 0 or the DP_OUT-byte block dp_bufs made (its only assignment); halts on 0") @span(return, DP_OUT) fn dp_outb() -> u64 {
+@span(return, DP_OUT) fn dp_outb() -> u64 {
     if dp_out == 0 {
         rt_fatal(70);
         return 0;
@@ -73,7 +73,7 @@ var dp_hs: [u8; 1024];
     return dp_out;
 }
 
-@trusted("dp_tmp is 0 or the DP_TMP-byte block dp_bufs made (its only assignment); halts on 0") @span(return, DP_TMP) fn dp_tmpb() -> u64 {
+@span(return, DP_TMP) fn dp_tmpb() -> u64 {
     if dp_tmp == 0 {
         rt_fatal(70);
         return 0;

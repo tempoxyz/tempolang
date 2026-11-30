@@ -12,7 +12,7 @@ const TZ_MAXAUTH = 16384;  // Tempo's 30M tx cap / 25000 per tuple = 1200; Ether
 
 var tz_inited: u64;
 @range(140737488355328) var tz_w: u64;          // TX_N words
-@range(140737488355328) var tz_data: u64;
+@range(140737488355328) @span(TZ_DATACAP) var tz_data: u64;
 @range(16777216) var tz_dlen: u64;       // at most TZ_DATACAP
 @range(140737488355328) var tz_al: u64;         // access list address words
 @range(65536) var tz_nal: u64;          // at most TZ_MAXAL
@@ -24,7 +24,7 @@ var tz_fork: u64;
 var tz_tempo: Fork;     // Fork.None for Ethereum
 @range(140737488355328) var tz_auth: u64;       // EIP-7702 authorizations: 6 words each (chain, address, nonce, y, r, s)
 @range(16384) var tz_nauth: u64;        // at most TZ_MAXAUTH
-@range(140737488355328) var tz_ab: u64;         // 128 bytes: authorization signing message
+@range(140737488355328) @span(128) var tz_ab: u64;         // 128 bytes: authorization signing message
 var tz_gas_used: Gas;   // of the last applied transaction
 var tz_status: u64;     // frame status of the last applied transaction
 var tz_refund: Gas;     // gas refund applied to the last transaction (after the cap)
@@ -87,7 +87,7 @@ fn tz_init() -> u64 {
     return tz_t + 32 * k;
 }
 
-@trusted("tz_ab is 0 or the 128-byte block tz_init made (its only assignment); halts on 0") @span(return, 128) fn tz_abp() -> u64 {
+@span(return, 128) fn tz_abp() -> u64 {
     if tz_ab == 0 { rt_fatal(99); return 0; }
     return tz_ab;
 }
@@ -97,7 +97,7 @@ fn tz_init() -> u64 {
     return tz_data;
 }
 
-@trusted("tz_data is 0 or the TZ_DATACAP-byte block tz_init made (its only assignment); halts on 0") @span(return, TZ_DATACAP) fn tz_datap() -> u64 {
+@span(return, TZ_DATACAP) fn tz_datap() -> u64 {
     if tz_data == 0 { rt_fatal(99); return 0; }
     return tz_data;
 }

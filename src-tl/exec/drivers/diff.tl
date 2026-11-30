@@ -30,28 +30,28 @@ var df_count: [u64; 32];
 var df_logs: u64;
 var df_all: u64;
 // line tables (DF_MAXL entries each): start offsets into j_in and lengths
-var df_a: u64;
-var df_al: u64;
+@span(DF_TBYTES) var df_a: u64;
+@span(DF_TBYTES) var df_al: u64;
 var df_na: u64;
-var df_b: u64;
-var df_bl: u64;
+@span(DF_TBYTES) var df_b: u64;
+@span(DF_TBYTES) var df_bl: u64;
 var df_nb: u64;
 const DF_TBYTES = 67108864;   // 8 * DF_MAXL: one line table
 
 // The line tables as spans for the checker.
-@trusted("df_a is 0 or rt_alloc(8 * DF_MAXL) = DF_TBYTES bytes (main, its only assignment); halts on 0") @span(return, DF_TBYTES) fn df_ga() -> u64 {
+@span(return, DF_TBYTES) fn df_ga() -> u64 {
     if df_a == 0 { rt_fatal(SPAN_BAD); return 0; }
     return df_a;
 }
-@trusted("df_al is 0 or rt_alloc(8 * DF_MAXL) = DF_TBYTES bytes (main, its only assignment); halts on 0") @span(return, DF_TBYTES) fn df_gal() -> u64 {
+@span(return, DF_TBYTES) fn df_gal() -> u64 {
     if df_al == 0 { rt_fatal(SPAN_BAD); return 0; }
     return df_al;
 }
-@trusted("df_b is 0 or rt_alloc(8 * DF_MAXL) = DF_TBYTES bytes (main, its only assignment); halts on 0") @span(return, DF_TBYTES) fn df_gb() -> u64 {
+@span(return, DF_TBYTES) fn df_gb() -> u64 {
     if df_b == 0 { rt_fatal(SPAN_BAD); return 0; }
     return df_b;
 }
-@trusted("df_bl is 0 or rt_alloc(8 * DF_MAXL) = DF_TBYTES bytes (main, its only assignment); halts on 0") @span(return, DF_TBYTES) fn df_gbl() -> u64 {
+@span(return, DF_TBYTES) fn df_gbl() -> u64 {
     if df_bl == 0 { rt_fatal(SPAN_BAD); return 0; }
     return df_bl;
 }
