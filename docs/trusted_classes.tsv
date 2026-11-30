@@ -121,8 +121,6 @@ src-tl/crypto/aes_ctr.tl	ax_new	arena_alloc	crypto
 src-tl/crypto/aes_ctr.tl	ax_iv8	region_param	crypto
 src-tl/crypto/blake2f.tl	b2f_rounds	region_global	crypto
 src-tl/crypto/bls12381_curve.tl	curve_init	call_unchecked	crypto
-src-tl/crypto/bls12381_curve.tl	g1_in_subgroup	region_param	crypto
-src-tl/crypto/bls12381_curve.tl	g2_in_subgroup	region_param	crypto
 src-tl/crypto/bls12381_eip2537.tl	em_g1_flush	region_param	crypto
 src-tl/crypto/bls12381_eip2537.tl	em_g2_flush	region_param	crypto
 src-tl/crypto/bls12381_eip2537.tl	em_take	region_global	crypto
