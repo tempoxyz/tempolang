@@ -2587,10 +2587,15 @@ fn sf_file_size(path: u64) -> u64 {
     return sb_store_load(path);
 }
 
-@total fn sf_bl_root() -> u64 {
+// The state files' bloated root: 1 when one was loaded, and its 32 bytes.
+@total fn sf_bl_has() -> u64 {
     if sf_al_sealed == 0 {
         return 0;
     }
+    return 1;
+}
+
+@total @span(return, 32) fn sf_bl_root32() -> u64 {
     return bufaddr(sf_al_tb);
 }
 

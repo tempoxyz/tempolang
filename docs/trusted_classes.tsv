@@ -484,7 +484,6 @@ src-tl/node/state_full.tl	sf_sys_stat	syscall	sys
 src-tl/node/state_full.tl	sf_unmap	syscall	sys
 src-tl/node/val_glue.tl	vg_rawb	region_global	regions
 src-tl/node/val_glue.tl	vg_gbp	region_global	regions
-src-tl/node/val_glue.tl	vgl_sf_bl_root	call_unchecked	regions
 src-tl/node/val_glue.tl	vgl_vr_anchor	call_unchecked	regions
 src-tl/node/voter.tl	vt_rawb	region_global	regions
 src-tl/node/voter.tl	vtx_ovl_has	call_unchecked	regions
