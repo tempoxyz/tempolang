@@ -210,23 +210,154 @@ var xsn_miss: u64;
     return xe_adm_tcol(a);
 }
 
-// Before xm_open: the pool's region (XM_R_RECS, XAD_MEMB bytes on its own
-// huge pages) and the general tier's footprints (XM_R_FP, XFP_REGB bytes:
-// xe_rec.tl's layout), prefaulted with the rest by xm_open. 0, or 1.
-@insns(551)
+// The pool's size, chosen once at startup (xe_adm_size, from xe_adm_plan):
+// its slots and why (XSN_PW_*).
+var xsn_pn: u64;
+var xsn_pwhy: u64;
+var xsn_prate: u64;            // the rate it was sized for (tx/s)
+var xsn_pmem: u64;             // memory.max (bytes; 0: unlimited or unreadable)
+var xsn_k_pool: [u8; 16] = "TL_XE_POOL=";
+var xsn_k_prate: [u8; 24] = "TL_XE_POOL_RATE=";
+var xsn_cgp: [u8; 32] = "/sys/fs/cgroup/memory.max";
+var xsn_cgb: [u8; 64];
+var xsn_m_pool: [u8; 32] = "node: xe pool slots=";
+var xsn_m_by: [u8; 8] = " by=";
+var xsn_m_w0: [u8; 8] = "floor";
+var xsn_m_w1: [u8; 8] = "rate";
+var xsn_m_w2: [u8; 8] = "memory";
+var xsn_m_w3: [u8; 16] = "TL_XE_POOL";
+var xsn_m_rate: [u8; 16] = " rate=";
+var xsn_m_mem: [u8; 24] = " memory_max=";
+var xsn_m_mb: [u8; 16] = " slab_mb=";
+const XSN_PSECS = 2;           // seconds of the target rate the pool holds
+const XSN_PRATE = 200000;      // the target rate (tx/s) without TL_XE_POOL_RATE
+const XSN_PMEMDIV = 50;        // the pool spends at most 1/50 (2%) of memory.max
+const XSN_POMIN = 65536;       // TL_XE_POOL at least (room for the leader's general slots and a worker's ring)
+const XSN_PW_FLOOR = 0;
+const XSN_PW_RATE = 1;
+const XSN_PW_MEM = 2;
+const XSN_PW_ENV = 3;
+
+// This cgroup's memory.max in bytes (cgroup v2), 0 when unlimited ("max")
+// or unreadable.
+fn xsn_memmax() -> u64 {
+    let b = bufaddr(xsn_cgb);
+    let n = sys_read_file(bufaddr(xsn_cgp), b, 64);
+    if n == 18446744073709551615 || n == 0 || n > 63 {
+        return 0;
+    }
+    let v = 0;
+    let i = 0;
+    while i < n && i < 64 fuel 64 {
+        let c = xsn_cgb[i];
+        if c < '0' || c > '9' {
+            break;
+        }
+        if v > 100000000000000000 {
+            return 0;
+        }
+        v = v * 10 + (c - '0');
+        i = i + 1;
+    }
+    if i == 0 {
+        return 0;
+    }
+    return v;
+}
+
+// The pool's slots: TL_XE_POOL when set (XSN_POMIN .. XAD_PMAX); else
+// XSN_PSECS seconds of TL_XE_POOL_RATE (default XSN_PRATE tx/s), at most
+// what 1/XSN_PMEMDIV of the cgroup's memory.max buys at XAD_SLOTCOST bytes
+// a slot (shared slab and rings, admission's and the leader's private
+// tables), at least XAD_PMIN (also when memory.max is unlimited or
+// unreadable), at most XAD_PMAX. Once; logged.
+fn xe_adm_size() -> u64 {
+    if xsn_pn != 0 {
+        return xsn_pn;
+    }
+    let want = imp_env(bufaddr(xsn_k_pool), 11, 0);
+    let rate = imp_env(bufaddr(xsn_k_prate), 16, XSN_PRATE);
+    if rate > 1000000000 {
+        rate = 1000000000;
+    }
+    xsn_prate = rate;
+    xsn_pmem = xsn_memmax();
+    let n = XAD_PMIN;
+    let why = XSN_PW_FLOOR;
+    if want != 0 {
+        n = want;
+        if n < XSN_POMIN {
+            n = XSN_POMIN;
+        }
+        why = XSN_PW_ENV;
+    } else if xsn_pmem != 0 {
+        let r = XSN_PSECS * rate;
+        let m = xsn_pmem / XSN_PMEMDIV / XAD_SLOTCOST;
+        if r > XAD_PMIN || m > XAD_PMIN {
+            if r <= m {
+                n = r;
+                why = XSN_PW_RATE;
+            } else {
+                n = m;
+                why = XSN_PW_MEM;
+            }
+        }
+        if n < XAD_PMIN {
+            n = XAD_PMIN;
+            why = XSN_PW_FLOOR;
+        }
+    }
+    if n > XAD_PMAX {
+        n = XAD_PMAX;
+    }
+    xsn_pn = n;
+    xsn_pwhy = why;
+    na_eputs(bufaddr(xsn_m_pool), 20);
+    na_enum(n);
+    na_eputs(bufaddr(xsn_m_by), 4);
+    if why == XSN_PW_RATE {
+        na_eputs(bufaddr(xsn_m_w1), 4);
+    } else if why == XSN_PW_MEM {
+        na_eputs(bufaddr(xsn_m_w2), 6);
+    } else if why == XSN_PW_ENV {
+        na_eputs(bufaddr(xsn_m_w3), 10);
+    } else {
+        na_eputs(bufaddr(xsn_m_w0), 5);
+    }
+    na_eputs(bufaddr(xsn_m_rate), 6);
+    na_enum(rate);
+    na_eputs(bufaddr(xsn_m_mem), 12);
+    na_enum(xsn_pmem);
+    na_eputs(bufaddr(xsn_m_mb), 9);
+    na_enum(n * XAD_SLOTB / 1048576);
+    na_eput(10);
+    na_eflush();
+    return n;
+}
+
+// Before xm_open, after xe_adm_size: the pool's region (XM_R_RECS, its slots * XAD_SLOTB
+// bytes on its own huge pages) and the general tier's footprints (XM_R_FP,
+// XFP_REGB bytes: xe_rec.tl's layout), prefaulted with the rest by
+// xm_open. 0, or 1.
+@insns(557)
 fn xe_adm_plan() -> u64 {
     xsn_init();
-    if xm_plan(XM_R_RECS, XAD_MEMB, 2097152) != 0 {
+    let n = xsn_pn;
+    if n < XAD_PMIN0 || n > XAD_PMAX || xm_plan(XM_R_RECS, n * XAD_SLOTB, 2097152) != 0 {
         return 1;
     }
     return xm_plan(XM_R_FP, XFP_REGB, 2097152);
 }
 
 // After xm_open (and xai_init), in the admission process: admission over
-// the regions.
-@insns(884977)
+// the regions, with xe_adm_plan's slots.
+@insns(5341520)
 fn xe_adm_open() -> u64 {
-    xe_adm_init(xm_at(XM_R_RECS, XAD_MEMB));
+    let n = xsn_pn;
+    let b = xm_len(XM_R_RECS);
+    if xe_adm_init(xm_at(XM_R_RECS, b), b, n) != 0 {
+        exit(XAD_HALT);
+    }
     return xe_adm_fp_init();
 }
 
