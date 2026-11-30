@@ -2351,6 +2351,27 @@ with q only 8 bytes in, 65) pin it, with reject_span_sub_lo, reject_span_sub_twi
 reject_span_sub_hi, reject_avail_sub_hi and reject_span_stale_lo (each kills a mutant of
 the bound arithmetic or a call result's stale lower bound).
 
+Lower-bound span offsets (region.tl rg_sub_rel, read by safety.tl's
+sf_expr_d). `p + b` with p a span of K * n bytes and b a local known by a
+relation to have b + d <= n (`i <= n` gives d = 0, `i < n` d = 1), b's
+scale at most K, leaves at least K * d bytes past the address, and the
+offset is at least lo(b). The checker keeps that fact for the very next
+operator of the same expression only: `p + b - c` with hi(c) <= lo(b)
+stays at or above p and has at least K * d + lo(c) bytes left (RG_AVAIL).
+So mem_copy's word loop, `let i = 8; while i <= n { load64(src + i - 8);
+...; i = i + 8; }`, reads 8 bytes of the n-byte span each trip, with
+i's lower bound 8 from its start and its steps. A let between the two
+operators (`let e = src + i; load64(e - 8)`), a parenthesized `src + (i -
+8)` or a relation that no longer holds (b or n assigned since the guard)
+gives no fact. `tests/safety/ok_span_low.tl` (exit 42) and
+reject_span_low_wrap (i from 0), reject_span_low_under (`- 9` under
+lo(i) = 8), reject_span_low_wide (`- 7`: 7 bytes for a load64),
+reject_span_low_other (b bounded by another span's length),
+reject_span_low_moved (i stepped before the read), reject_span_low_exit
+(after the loop, i > n), reject_span_low_scaled (`i * 8` in an n-byte
+span), reject_span_low_var (c a parameter up to 16) and
+reject_span_low_paren (the address kept in a let) pin it (65).
+
 Optional buffers (`@span0(p, K)`, tl0c/region.tl rg_spans0 and
 rg_span0_call). An API that takes a buffer or 0 (an IV that defaults to
 zeros, a point that defaults to the generator) cannot say so with
