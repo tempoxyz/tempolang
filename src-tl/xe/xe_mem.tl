@@ -75,7 +75,7 @@ var xm_rnode: [u64; 32];          // preferred NUMA node + 1 (0: none)
 @range(549755813888) var xm_total: u64;   // the plan's end (bytes)
 var xm_base: u64;                 // the mapping (0: not open); set once by xm_open
 @range(549755813888) var xm_size: u64;    // its bytes: xm_total rounded up to 2 MiB
-var xm_got: u64;                  // XO_GOT_* of the mapping
+var xm_got: XoGot;                // what the mapping got
 var xm_pop: u64;                  // 1: MADV_POPULATE_WRITE did the prefault
 var xm_lock: u64;                 // 0: locked; else mlock's negative errno (1: not asked)
 var xm_nbind: u64;                // regions mbind accepted

@@ -76,9 +76,9 @@
 // writer and the barrier orders the writes before the reads.
 //
 // Write set (ws != 0). Each shard emits the final value of each key it
-// owns, once per block, into its own slice: XW_BAL (the kernel's entry) per
-// balance cell it wrote, XY_W_RING (ring slot, then the hash) per slot and
-// XY_W_SEEN (expiry, then the hash; 0 when evicted and not inserted again)
+// owns, once per block, into its own slice: XwKind.Bal (the kernel's entry) per
+// balance cell it wrote, XwKind.Ring (ring slot, then the hash) per slot and
+// XwKind.Seen (expiry, then the hash; 0 when evicted and not inserted again)
 // per seen key; L appends xe_close's entries (the fee manager's balance,
 // collected fees, ring pointer). xe_ser_block's slice is the kernel's own
 // per-transaction write set. Keys become xe_st.tl kids where L interns them.
@@ -127,7 +127,7 @@ const XY_H_FJ = 1152;             // + 8 t: first j + 1 paying in token t
 const XY_H_RC = 1216;             // + 8 r: flags for reason r
 
 // flag reasons
-const XY_F_STATIC = 1;            // the kernel would not run it here (XE_SLOW's cases)
+const XY_F_STATIC = 1;            // the kernel would not run it here (XeStat.Slow's cases)
 const XY_F_INV = 2;               // invalid without state: price, gas, window
 const XY_F_FEE = 3;               // the fee check fails on the lower bound
 const XY_F_AMT = 4;               // the transfer exceeds the lower bound
@@ -141,9 +141,7 @@ const XY_F_EVINS = 11;            // the evicted hash is inserted earlier in the
 const XY_F_FEEOVF = 12;           // the fee manager's balance or collected fees overflow
 const XY_NF = 16;
 
-// write-set kinds beyond the kernel's XW_*
-const XY_W_RING = 5;              // pos << 32 | kind; 0; 0; 0; then the hash
-const XY_W_SEEN = 6;              // kind; expiry; 0; 0; then the hash
+// write-set kinds beyond the kernel's: XwKind.Ring and XwKind.Seen (xe_kern.tl)
 
 // debits and credits (shared, one writer per cell: the account's owner):
 // per token a column of XE_MAXA 32-byte cells, D (u128) then C (u128),
@@ -791,7 +789,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
         xy_touch(pv, te, (tok << 24) | s);
         xy_add128(te, amlo, amhi);
     }
-    xe_out(xy_cell(j), XE_OK, used);
+    xe_out(xy_cell(j), XeStat.Ok, used);
     if unch == 0 {
         let co = xy_put(ar, xy_owner(t), XY_K_CRED, 32);
         if co > XY_ARB - 48 {
@@ -834,7 +832,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
         xy_pfj[ftk] = j + 1;
     }
     xy_pgas = wadd(xy_pgas, used);
-    xy_pdg = wadd(xy_pdg, xy_rmix(j, XE_OK | (used << 8)));
+    xy_pdg = wadd(xy_pdg, xy_rmix(j, XeStat.Ok | (used << 8)));
     xy_pnok = wadd(xy_pnok, 1);
     return 0;
 }
@@ -1269,7 +1267,7 @@ fn xy_ph_m(o: XhOwn) -> u64 {
     if c != 0 && c <= XE_SCAP {
         xe_seen_del(m, c - 1);
         if emit != 0 {
-            xy_ws4(XY_W_SEEN, 0, 0, 0);
+            xy_ws4(XwKind.Seen, 0, 0, 0);
             xy_ws_hash(h);
         }
     }
@@ -1293,9 +1291,9 @@ fn xy_ph_m(o: XhOwn) -> u64 {
         store64(rp + 16, load64(h + 16));
         store64(rp + 24, load64(h + 24));
         if xy_wsf != 0 {
-            xy_ws4(XY_W_RING | (slot << 32), 0, 0, 0);
+            xy_ws4(XwKind.Ring | (slot << 32), 0, 0, 0);
             xy_ws_hash(h);
-            xy_ws4(XY_W_SEEN, vb, 0, 0);
+            xy_ws4(XwKind.Seen, vb, 0, 0);
             xy_ws_hash(h);
         }
     }
@@ -1435,7 +1433,7 @@ fn xy_ph_b1(o: XhOwn) -> u64 {
             store64(cp + 16, 0);
             store64(cp + 24, 0);
             if xy_wsf != 0 {
-                xy_ws4(XW_BAL | (tok << 8) | (t << 32), lo, hi, 0);
+                xy_ws4(XwKind.Bal | (tok << 8) | (t << 32), lo, hi, 0);
             }
         }
         q = q + 1;
@@ -1767,7 +1765,7 @@ fn xy_close() -> u64 {
         }
         t = t + 1;
     }
-    let st = mi + XM_STAT + 8 * XE_OK;
+    let st = mi + XM_STAT + 8 * XeStat.Ok;
     store64(st, wadd(load64(st), xy_n));
     if xy_wsf != 0 {
         let off = xy_wso;
@@ -1922,7 +1920,7 @@ fn xy_wfaults(p: u64) -> u64 {
 // The same block (xe_par_block's arguments) on the kernel alone, one
 // core: xe_batch over it in batches of XE_BATCH (8 transactions prefetched
 // ahead), then xe_close when ws != 0 (the slice of shard 0 holds the
-// per-transaction write set). 0 when every transaction is XE_OK, else 1 +
+// per-transaction write set). 0 when every transaction is XeStat.Ok, else 1 +
 // the first that is not; the state holds the whole block either way. The
 // digest words as xe_par_block's (the fees: what the collected-fee words
 // gained).
@@ -1969,7 +1967,7 @@ fn xy_wfaults(p: u64) -> u64 {
         let k = 0;
         while k < nb && k < XE_BATCH fuel XE_BATCH {
             let w0 = load64(xy_cell(i + k));
-            if (w0 & 255) != XE_OK && first == 0 {
+            if (w0 & 255) != XeStat.Ok && first == 0 {
                 first = i + k + 1;
             }
             r = wadd(r, xy_rmix(i + k, w0));

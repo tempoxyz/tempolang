@@ -685,3 +685,4 @@ fn rjc_warm() -> u64 {
 
 unitless rjc_len "the address of the mapped table of per-part JSON lengths, not a length";
 unitless rjc_off "the address of the mapped table of per-part array offsets, not an offset";
+@kinds("compares RJC_ kinds as numbers: those families are not enums yet");

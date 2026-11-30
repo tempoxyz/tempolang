@@ -55,3 +55,4 @@ fn rk_cleanup() -> u64 { return 0; }
     }
     return 0;
 }
+@kinds("a test or tool driver: compares its IF_ kinds as numbers");

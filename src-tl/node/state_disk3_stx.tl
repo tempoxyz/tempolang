@@ -65,10 +65,12 @@ const D3X_AB = 1073741824;         // the byte ring (NORESERVE; its taken pages 
 const D3X_HB = 128;                // an entry's header: block @0 | epoch @8 | ops @16 | op bytes @24 | srs bytes @32 | records bytes @40 | flags @48 | root @64 | xe's ws range @96, @104
 const D3X_FXE = 1;                 // flags: an xe block (node/state_disk3_xe.tl): the stager stages its ws range itself
 const D3X_OB = 192;                // an op's scratch
-const D3X_OPDEL = 1;               // kind @0 | bytes @8 | addr @16 | hk @40
-const D3X_OPPUT = 2;               //   | nonce @72 | balance @80 | code hash @112 | cc @144
-const D3X_OPCODE = 3;              // kind | bytes | hash @16 | offset @48 | length @56 (in the shared code cache)
-const D3X_OPSLOT = 4;              // kind | bytes | addr @16 | hk @40 | slot @72 | hs @104 | value @136
+enum D3xOp {
+    Del = 1,               // kind @0 | bytes @8 | addr @16 | hk @40
+    Put,               //   | nonce @72 | balance @80 | code hash @112 | cc @144
+    Code,              // kind | bytes | hash @16 | offset @48 | length @56 (in the shared code cache)
+    Slot,              // kind | bytes | addr @16 | hk @40 | slot @72 | hs @104 | value @136
+}
 const D3X_SRB = 75497472;          // state_disk3_r3.tl's d3s_srs
 // control words
 const D3X_PUT = 0;                 // entries published (validator)
@@ -497,7 +499,7 @@ fn d3x_advance() -> u64 {
     d3x_vadopt = v2e_adoptions();
     sd2r_advance();
     d3x_v = d;
-    v3t_evict_lim(v3t_own(D3_O_EVLIM), wadd(d, 1));
+    v3t_evict_lim(v3t_own(D3Site.Evlim), wadd(d, 1));
     d3x_n_adv = wadd(d3x_n_adv, 1);
     return 0;
 }
@@ -655,7 +657,7 @@ fn d3x_app_op(from: u64) -> u64 {
     return 0;
 }
 
-fn d3x_op(kind: u64, n: u64) -> u64 {
+fn d3x_op(kind: D3xOp, n: u64) -> u64 {
     let o = bufaddr(d3x_ob);
     pf_zero(o, D3X_OB);
     pf_w64(o, D3X_OB, 0, kind);
@@ -673,7 +675,7 @@ fn d3x_stage_a(from: u64, e: u64, ep: u64) -> u64 {
     let ex = v3t_r(b, 112, 0);
     let n = 0;
     if v3t_awipe(e) != 0 || (ex == 0 && v3t_r(v3t_a(e), V3T_AE, 80) == 1) {
-        d3x_op(D3X_OPDEL, 72);
+        d3x_op(D3xOp.Del, 72);
         rlp_copy_from(o, D3X_OB, 16, v3t_aaddr(e), 20, 0, 20);
         rlp_copy_from(o, D3X_OB, 40, v3t_ahk(e), 32, 0, 32);
         d3x_app_op(from);
@@ -682,7 +684,7 @@ fn d3x_stage_a(from: u64, e: u64, ep: u64) -> u64 {
     if ex == 0 {
         return n;
     }
-    d3x_op(D3X_OPPUT, 176);
+    d3x_op(D3xOp.Put, 176);
     rlp_copy_from(o, D3X_OB, 16, v3t_aaddr(e), 20, 0, 20);
     rlp_copy_from(o, D3X_OB, 40, v3t_ahk(e), 32, 0, 32);
     pf_w64(o, D3X_OB, 72, v3t_r(b, 112, 8));
@@ -696,7 +698,7 @@ fn d3x_stage_a(from: u64, e: u64, ep: u64) -> u64 {
         let ce = d3_ce(c);
         if (v3t_r(ce, D3_CE, 48) & 1) == 0 && v3t_r(ce, D3_CE, 56) != ep {
             v3t_w(ce, D3_CE, 56, ep);
-            d3x_op(D3X_OPCODE, 64);
+            d3x_op(D3xOp.Code, 64);
             rlp_copy_from(o, D3X_OB, 16, ce, D3_CE, 0, 32);
             pf_w64(o, D3X_OB, 48, v3t_r(ce, D3_CE, 32));
             pf_w64(o, D3X_OB, 56, v3t_r(ce, D3_CE, 40));
@@ -722,7 +724,7 @@ fn d3x_stage_s(from: u64, s: u64, u: u64, x: u64, xon: u64) -> u64 {
             let oh = bufaddr(d3x_oh);
             let hk = v3t_ahk(a);
             let ae = v3t_a(a);
-            pf_w64(oh, 72, 0, D3X_OPSLOT);
+            pf_w64(oh, 72, 0, D3xOp.Slot);
             pf_w64(oh, 72, 8, 168);
             pf_w64(oh, 72, 16, pf_r64(ae, V3T_AE, 24));
             pf_w64(oh, 72, 24, pf_r64(ae, V3T_AE, 32));
@@ -769,7 +771,7 @@ fn d3x_stage_s0(from: u64, s: u64) -> u64 {
         return 0;
     }
     let o = bufaddr(d3x_ob);
-    d3x_op(D3X_OPSLOT, 168);
+    d3x_op(D3xOp.Slot, 168);
     rlp_copy_from(o, D3X_OB, 16, v3t_aaddr(a), 20, 0, 20);
     rlp_copy_from(o, D3X_OB, 40, v3t_ahk(a), 32, 0, 32);
     rlp_copy_from(o, D3X_OB, 72, v3t_sslot32(s), 32, 0, 32);
@@ -862,7 +864,7 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
     pf_zero(h, D3X_HB);
     d3x_app(from, h, D3X_HB, 0, D3X_HB);
     let ep = v3t_stamp_new();
-    let ow = v3t_own(D3_O_STAMP);
+    let ow = v3t_own(D3Site.Stamp);
     d3x_ca = 0;
     let nops = 0;
     let v = v3t_ov_alist(x);
@@ -1304,20 +1306,20 @@ fn d3x_apply(q: u64) -> u64 {
     let i = 0;
     while i < nops && i < 4294967296 fuel 4294967296 {
         d3x_get_at(p, o, D3X_OB, 0, 16);
-        let kind = pf_r64(o, D3X_OB, 0);
+        let kind = D3xOp(pf_r64(o, D3X_OB, 0));
         let n = pf_r64(o, D3X_OB, 8);
         if n < 16 || n > D3X_OB {
             return d3x_fail(95);
         }
         d3x_get_at(wadd(p, 16), o, D3X_OB, 16, n - 16);
-        if kind == D3X_OPDEL {
+        if kind == D3xOp.Del {
             d3x_rc(v2_del_account_h(mpt_sl(o, D3X_OB, 16, 20), mpt_sl(o, D3X_OB, 40, 32)), 1);
-        } else if kind == D3X_OPPUT {
+        } else if kind == D3xOp.Put {
             d3x_rc(v2_put_account_h(mpt_sl(o, D3X_OB, 16, 20), mpt_sl(o, D3X_OB, 40, 32), pf_r64(o, D3X_OB, 72), mpt_sl(o, D3X_OB, 80, 32), mpt_sl(o, D3X_OB, 112, 32), mpt_sl(o, D3X_OB, 144, 32)), 2);
-        } else if kind == D3X_OPCODE {
+        } else if kind == D3xOp.Code {
             let cl = pf_r64(o, D3X_OB, 56);
             d3x_rc(v2_put_code(mpt_sl(o, D3X_OB, 16, 32), d3_cbytes(pf_r64(o, D3X_OB, 48), cl), cl), 5);
-        } else if kind == D3X_OPSLOT {
+        } else if kind == D3xOp.Slot {
             d3x_rc(v2_put_slot_hh(mpt_sl(o, D3X_OB, 16, 20), mpt_sl(o, D3X_OB, 40, 32), mpt_sl(o, D3X_OB, 72, 32), mpt_sl(o, D3X_OB, 104, 32), mpt_sl(o, D3X_OB, 136, 32)), 3);
         } else {
             return d3x_fail(95);
@@ -1481,7 +1483,7 @@ fn d3x_open() -> u64 {
     sd2r_start(slot);
     d3x_v = ep;
     d3x_vadopt = v2e_adoptions();
-    v3t_evict_lim(v3t_own(D3_O_EVLIM), wadd(ep, 1));
+    v3t_evict_lim(v3t_own(D3Site.Evlim), wadd(ep, 1));
     d3_say(bufaddr(d3x_m_on), 40);
     put_num(pid);
     put(10);

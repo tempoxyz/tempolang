@@ -21,7 +21,7 @@
 //
 // Preconditions (the store's side, at r3_start): state_root has just run
 // (every node on a walked path is clean; a dirty one halts the worker with
-// R3_E_PROV); the node pool, the account slab and st_atrie are private
+// R3Err.Prov); the node pool, the account slab and st_atrie are private
 // mappings the workers inherit (no MADV_DONTFORK around r3_start:
 // mpt_mem.tl mm_fork_skip / mm_fork_idle; no shared slab:
 // state.tl st_share_slab); st_fetch is 0 (the tables are the whole state).
@@ -134,8 +134,8 @@ var xpm_n: [u64; 8];
 // A question the store cannot answer (a dirty node, a malformed trie): the
 // worker stops with r3's provider error.
 @halts("halt primitive: stops the process") fn xpm_bad() -> ! {
-    r3_err = R3_E_PROV;
-    return r3_halt(R3_HALT + R3_E_PROV);
+    r3_err = R3Err.Prov;
+    return r3_halt(R3_HALT + R3Err.Prov);
 }
 
 // ---- the hashed-owner index ----
@@ -396,8 +396,8 @@ var xpm_kp: u64;
     while n != 0 && it < 130 fuel 130 {
         it = it + 1;
         let s = xpm_node(n);
-        let t = load64(s);
-        if t == MM_BRANCH {
+        let t = MmKind(load64(s));
+        if t == MmKind.Branch {
             if pos >= d {
                 xpm_fd = pos;
                 return n;
@@ -422,11 +422,11 @@ var xpm_kp: u64;
             if xpm_same(p, pl, pos, m) == 0 {
                 return 0;
             }
-            if t == MM_LEAF || wadd(pos, pl) >= d {
+            if t == MmKind.Leaf || wadd(pos, pl) >= d {
                 xpm_fd = pos;
                 return n;
             }
-            if t != MM_EXT {
+            if t != MmKind.Ext {
                 return xpm_bad();
             }
             n = load64(s + 8 * MM_XC);
@@ -526,29 +526,29 @@ fn xpm_kept(root: XpmNode) -> u64 {
 // Leaf node s (its path from depth pos) as a LEAF answer.
 // Budget: the static bound today; target 200 (est.): a LEAF answer: its key
 // and value.
-@insns(4501) @span(s, MM_NB, out, R3_SB) fn xpm_leaf_out(s: u64, pos: u64, out: u64) -> u64 {
+@insns(4501) @span(s, MM_NB, out, R3_SB) fn xpm_leaf_out(s: u64, pos: u64, out: u64) -> R3Sum {
     let pl = load64(s + 8 * MM_PL);
     if pl > 64 || wadd(pos, pl) != 64 {
-        return xpm_bad();
+        return R3Sum(xpm_bad());
     }
     xpm_set(mm_at(load64(s + 8 * MM_PA), pl), pl, pos);
     let vl = load64(s + 8 * MM_VL);
     if vl == 0 || vl > R3_VMAX {
-        return xpm_bad();
+        return R3Sum(xpm_bad());
     }
     xpm_pack(out, R3_SB, 0);
     pf_w64(out, R3_SB, 88, vl);
     xpm_vcopy(mpt_sl(out, R3_SB, 96, vl), mm_at(load64(s + 8 * MM_VA), vl), vl);
     xpm_count(2, 1);
-    return R3_LEAF;
+    return R3Sum.Leaf;
 }
 
 // Budget: the static bound today; target 700 (est.): one question: the
 // root, the key's nibbles, the walk and the answer.
-@insns(28454481574) @span(owner, 32, key, 32, out, 288) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> u64 {
+@insns(28454481574) @span(owner, 32, key, 32, out, 288) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> R3Sum {
     xpm_count(0, 1);
     if d == 0 || d > 64 {
-        return xpm_bad();
+        return R3Sum(xpm_bad());
     }
     let root = xpm_root(st, owner);
     xpm_unpack(key);
@@ -556,35 +556,35 @@ fn xpm_kept(root: XpmNode) -> u64 {
     xpm_kept(root);
     if n == 0 {
         xpm_count(3, 1);
-        return R3_EMPTY;
+        return R3Sum.Empty;
     }
     let s = xpm_node(n);
-    let t = load64(s);
+    let t = MmKind(load64(s));
     let pos = xpm_fd;
-    if t == MM_LEAF {
+    if t == MmKind.Leaf {
         return xpm_leaf_out(s, pos, out);
     }
     let c = n;
     let b = pos;
-    if t == MM_EXT {
+    if t == MmKind.Ext {
         // the sample takes the extension's nibbles; its branch is below
         let pl = load64(s + 8 * MM_PL);
         if pl > 64 {
-            return xpm_bad();
+            return R3Sum(xpm_bad());
         }
         xpm_set(mm_at(load64(s + 8 * MM_PA), pl), pl, pos);
         b = wadd(pos, pl);
         c = load64(s + 8 * MM_XC);
     }
     let cs = xpm_node(c);
-    if load64(cs) != MM_BRANCH || b < d || b >= 64 {
-        return xpm_bad();
+    if load64(cs) != MmKind.Branch || b < d || b >= 64 {
+        return R3Sum(xpm_bad());
     }
     let rl = load64(cs + 8 * MM_RL);
     if rl != 33 && xpm_canary != 2 {
         // an inline branch: its leaves, so r3 makes the reference itself
         xpm_count(4, 1);
-        return R3_LEAVES;
+        return R3Sum.Leaves;
     }
     xpm_pack(out, R3_SB, 0);
     pf_w64(out, R3_SB, 32, b);
@@ -601,7 +601,7 @@ fn xpm_kept(root: XpmNode) -> u64 {
     } else {
         // canary 2: a hash of the inline encoding, as a careless store might
         if rl == 0 || rl > 33 {
-            return xpm_bad();
+            return R3Sum(xpm_bad());
         }
         pf_w8(out, R3_SB, 48, 0xa0);
         xpm_k(mpt_sl(cs, MM_NB, 8 * MM_REF, rl), rl, mpt_sl(out, R3_SB, 49, 32));
@@ -610,7 +610,7 @@ fn xpm_kept(root: XpmNode) -> u64 {
         pf_w8(out, R3_SB, 49, pf_r8(out, R3_SB, 49) ^ 1);
     }
     xpm_count(1, 1);
-    return R3_NODE;
+    return R3Sum.Node;
 }
 
 // Every leaf under node n (its path starting at depth pos) into buf's
@@ -620,8 +620,8 @@ fn xpm_kept(root: XpmNode) -> u64 {
         return xpm_bad();
     }
     let s = xpm_node(n);
-    let t = load64(s);
-    if t == MM_BRANCH {
+    let t = MmKind(load64(s));
+    if t == MmKind.Branch {
         if pos >= 64 {
             return xpm_bad();
         }
@@ -641,10 +641,10 @@ fn xpm_kept(root: XpmNode) -> u64 {
         return xpm_bad();
     }
     xpm_set(mm_at(load64(s + 8 * MM_PA), pl), pl, pos);
-    if t == MM_EXT {
+    if t == MmKind.Ext {
         return xpm_lv_r(r - 1, load64(s + 8 * MM_XC), wadd(pos, pl), buf, cap);
     }
-    if t != MM_LEAF || wadd(pos, pl) != 64 {
+    if t != MmKind.Leaf || wadd(pos, pl) != 64 {
         return xpm_bad();
     }
     let k = xpm_lvn;

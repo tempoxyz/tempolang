@@ -28,13 +28,15 @@ const XO_POP = 16;          // prefault every page (MADV_POPULATE_WRITE, else a 
 const XO_HUGE1G = 32;       // with XO_HUGETLB: 1 GiB hugetlb pages first, then 2 MiB, then plain
 
 // What the last xo_map got (xo_got): its pages.
-const XO_GOT_PLAIN = 0;     // plain pages, no hint (shared memory with shmem THP off: 4 KiB)
-const XO_GOT_HUGETLB = 1;   // 2 MiB hugetlb pages
-const XO_GOT_THP = 2;       // plain pages with MADV_HUGEPAGE accepted (huge only if the kernel's THP mode allows)
-const XO_GOT_4K = 3;        // plain pages with MADV_NOHUGEPAGE accepted
-const XO_GOT_HUGE1G = 4;    // 1 GiB hugetlb pages
+enum XoGot {
+    Plain, // plain pages, no hint (shared memory with shmem THP off: 4 KiB)
+    HugeTlb, // 2 MiB hugetlb pages
+    Thp, // plain pages with MADV_HUGEPAGE accepted (huge only if the kernel's THP mode allows)
+    Small4K, // plain pages with MADV_NOHUGEPAGE accepted
+    Huge1G, // 1 GiB hugetlb pages
+}
 const XO_MAXB = 1099511627776; // the largest mapping xo_map takes (1 TiB)
-var xo_got: u64;
+var xo_got: XoGot;
 var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 0 when it fell back to touching
 
 @total fn xo_bad(r: u64) -> u64 {
@@ -84,7 +86,7 @@ world xe_os {
     if (opt & XO_PRIV) != 0 {
         share = 2;
     }
-    xo_got = XO_GOT_PLAIN;
+    xo_got = XoGot.Plain;
     xo_popok = 0;
     let p = 0;
     if (opt & XO_HUGETLB) != 0 && (opt & XO_HUGE1G) != 0 {
@@ -92,7 +94,7 @@ world xe_os {
         let g = syscall6(9, 0, xo_r1g(n), 3, share | 32 | 262144 | 2013265920, 18446744073709551615, 0);
         if xo_bad(g) == 0 {
             p = g;
-            xo_got = XO_GOT_HUGE1G;
+            xo_got = XoGot.Huge1G;
         }
     }
     if p == 0 && (opt & XO_HUGETLB) != 0 {
@@ -100,7 +102,7 @@ world xe_os {
         let q = syscall6(9, 0, xo_r2m(n), 3, share | 32 | 262144 | 1409286144, 18446744073709551615, 0);
         if xo_bad(q) == 0 {
             p = q;
-            xo_got = XO_GOT_HUGETLB;
+            xo_got = XoGot.HugeTlb;
         }
     }
     if p == 0 {
@@ -111,11 +113,11 @@ world xe_os {
         }
         if (opt & (XO_THP | XO_HUGETLB)) != 0 {
             if syscall6(28, p, n, 14, 0, 0, 0) == 0 {
-                xo_got = XO_GOT_THP;
+                xo_got = XoGot.Thp;
             }
         } else if (opt & XO_NOTHP) != 0 {
             if syscall6(28, p, n, 15, 0, 0, 0) == 0 {
-                xo_got = XO_GOT_4K;
+                xo_got = XoGot.Small4K;
             }
         }
     }
@@ -125,10 +127,10 @@ world xe_os {
     return p;
 }
 
-@trusted("raw syscall: munmap(a, len) of a mapping xo_map made with this n, len rounded to 2 MiB or 1 GiB as xo_map rounded it when got says hugetlb; the caller drops its span") @span(a, n) @pre(n < XO_MAXB) fn xo_unmap(a: u64, n: u64, got: u64) -> u64 {
-    if got == XO_GOT_HUGE1G {
+@trusted("raw syscall: munmap(a, len) of a mapping xo_map made with this n, len rounded to 2 MiB or 1 GiB as xo_map rounded it when got says hugetlb; the caller drops its span") @span(a, n) @pre(n < XO_MAXB) fn xo_unmap(a: u64, n: u64, got: XoGot) -> u64 {
+    if got == XoGot.Huge1G {
         syscall6(11, a, xo_r1g(n), 0, 0, 0, 0);
-    } else if got == XO_GOT_HUGETLB {
+    } else if got == XoGot.HugeTlb {
         syscall6(11, a, xo_r2m(n), 0, 0, 0, 0);
     } else {
         syscall6(11, a, n, 0, 0, 0, 0);

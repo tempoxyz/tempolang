@@ -69,3 +69,4 @@ fn sr3_post() -> u64 {
 @total fn sr3_early() -> u64 {
     return 0;
 }
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

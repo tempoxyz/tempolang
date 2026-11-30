@@ -73,17 +73,19 @@ var st_fetch: u64;
 // store serves them, 3 in the split mempool process forked over it
 // (node/spv.tl), which reads it as one.
 var st_fork_rd: u64;
-const ST_BK_ACCT = 1;     // (addr20, cell): the account's record, created from the store
-const ST_BK_SLOT = 2;     // (a, e): fill new slot record e from the store
-const ST_BK_LOADALL = 3;  // (a, wipe): every stored slot of a into the tables
-const ST_BK_CODE = 4;     // (ch32, cell): the code entry from the store, or 0
-const ST_BK_DIRTY_A = 5;  // (a): account record a was written
-const ST_BK_DIRTY_S = 6;  // (s): slot record s was written
-const ST_BK_NEWCODE = 7;  // (e): code entry e was created by a write
-const ST_BK_FINAL = 8;    // (block): the state as it stands is final: commit it
-const ST_BK_BLOCK = 9;    // (): the store's last committed block
-const ST_BK_WARM = 10;    // (out, 0, 0) a reader's entries taken; (0, p, n) the owner keeps them (store/warm.tl)
-const ST_BK_IDLE = 11;    // (): a commit is over (st_commit_one, node/state_full.tl ovl_commit): disk2 may empty the tables
+enum StBack {
+    Acct = 1,            // (addr20, cell): the account's record, created from the store
+    Slot,                // (a, e): fill new slot record e from the store
+    LoadAll,             // (a, wipe): every stored slot of a into the tables
+    Code,                // (ch32, cell): the code entry from the store, or 0
+    DirtyA,              // (a): account record a was written
+    DirtyS,              // (s): slot record s was written
+    NewCode,             // (e): code entry e was created by a write
+    Final,               // (block): the state as it stands is final: commit it
+    Block,               // (): the store's last committed block
+    Warm,                // (out, 0, 0) a reader's entries taken; (0, p, n) the owner keeps them (store/warm.tl)
+    Idle,                // (): a commit is over (st_commit_one, node/state_full.tl ovl_commit): disk2 may empty the tables
+}
 // The table caps (st_acap, st_scap, st_ccap: powers of two at least twice
 // their slab's records) stay below ST_CAP_MAX, so the configured record
 // counts stay at most ST_CFG_MAX (st_init halts with exit 84 otherwise).
@@ -1008,7 +1010,7 @@ var st_hs_n: u64;      // stats: offers taken
     let h = st_probe_a(st_atab, st_acap, bufaddr(st_tb));
     let e = st_aent(h);
     if e == 0 && st_fetch == 1 {
-        e = st_back(ST_BK_ACCT, addr20, h, 0);
+        e = st_back(StBack.Acct, addr20, h, 0);
     }
     if e != 0 {
         st_mem_set(e);
@@ -1140,7 +1142,7 @@ fn st_anew(h: u64) -> u64 {
     let h = st_probe_a(st_atab, st_acap, bufaddr(st_tb));
     let e = st_aent(h);
     if e == 0 && st_fetch == 1 {
-        e = st_back(ST_BK_ACCT, addr20, h, 0);
+        e = st_back(StBack.Acct, addr20, h, 0);
     }
     if e != 0 {
         st_mem_set(e);
@@ -1482,7 +1484,7 @@ fn st_q_flush() -> u64 {
     if e != ST_FULL {
         st_hslot_o(slot32, st_sr(e) + ST_S_HSLOT);
         if st_fetch == 1 && load64(a + ST_A_PSEQ) == 0 {
-            st_back(ST_BK_SLOT, a, e, 0);
+            st_back(StBack.Slot, a, e, 0);
         }
     }
     return e;
@@ -1500,7 +1502,7 @@ fn st_q_flush() -> u64 {
     if e != ST_FULL {
         st_cp32(st_sr(e) + ST_S_HSLOT, hslot32);
         if st_fetch == 1 && load64(a + ST_A_PSEQ) == 0 {
-            st_back(ST_BK_SLOT, a, e, 0);
+            st_back(StBack.Slot, a, e, 0);
         }
     }
     return e;
@@ -1849,7 +1851,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
     let ch = st_probe_c(st_ctab, st_ccap, codehash32);
     let e = st_cent(ch);
     if e == 0 && st_fetch == 1 {
-        e = st_back(ST_BK_CODE, codehash32, ch, 0);
+        e = st_back(StBack.Code, codehash32, ch, 0);
     }
     if e == 0 {
         if_code = 0;
@@ -1931,7 +1933,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
             }
             rlp_copy(st_cbuf(load64(st_cr(e) + 32), code_len), code, code_len);
             if st_fetch == 1 {
-                st_back(ST_BK_NEWCODE, e, 0, 0);
+                st_back(StBack.NewCode, e, 0, 0);
             }
             if st_cnewn < ST_CN_CAP && st_cnew != 0 {
                 store64(st_cnew + 8 * st_cnewn, e);
@@ -2012,7 +2014,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
     }
     if st_fetch == 1 {
         // the stored slots first, so the loop below clears every one
-        st_back(ST_BK_LOADALL, a, 1, 0);
+        st_back(StBack.LoadAll, a, 1, 0);
     }
     st_jacct(a);
     store64(a + ST_A_EXISTS, 0);
@@ -2136,7 +2138,7 @@ fn st_commit_one() -> u64 {
     st_jn = 0;
     st_jep = wadd(st_jep, 1);
     st_in_block = 0;
-    if st_fetch == 1 { st_back(ST_BK_IDLE, 0, 0, 0); }
+    if st_fetch == 1 { st_back(StBack.Idle, 0, 0, 0); }
     return IF_OK;
 }
 
@@ -3034,7 +3036,7 @@ var st_par_ran: u64;
                 g = g + 1;
             }
             if all == 1 {
-                let b = mm_node(MM_BRANCH);
+                let b = mm_node(MmKind.Branch);
                 g = 0;
                 while g < 16 fuel 16 {
                     mm_set(b, MM_CH + g, load64(st_task(tk, tsz, wadd(t, g)) + 24));
@@ -3093,7 +3095,7 @@ var st_par_ran: u64;
 // node/state_full.tl name it. (The persistence hooks st_persist_root,
 // st_persist_block and st_persist_abort, and st_pmode, were datadir v1's and
 // disk2's, both deleted.)
-fn st_back(op: u64, x: u64, y: u64, z: u64) -> ! {
+fn st_back(op: StBack, x: u64, y: u64, z: u64)-> ! {
     exit(88);
     return 0;
 }

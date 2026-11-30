@@ -1140,3 +1140,4 @@ fn dp_at(q: u64, j: u64) -> u64 {
     store64(a + o, v);
     return 0;
 }
+@kinds("compares DP_, J_ kinds as numbers: those families are not enums yet");

@@ -119,7 +119,7 @@ mutant() {
   if grep -q "^M " "$OUT/m$1/log" || [ $rc = 76 ]; then echo "presto_genesis: canary $1 caught"; else echo "presto_genesis: canary $1 NOT caught"; fail=1; fi
 }
 mkdir -p "$OUT/m3" "$OUT/m4" "$OUT/m5"
-mutant 3 's/(return sr3_fail\(R3_E_SEQ\);\n    \}\n)    if sr3_wait\(\) == 1 \{\n        sr3_cap\(\);\n    \}\n/$1/'
+mutant 3 's/(return sr3_fail\(R3Err\.Seq\);\n    \}\n)    if sr3_wait\(\) == 1 \{\n        sr3_cap\(\);\n    \}\n/$1/'
 mutant 4 's/(    sr3_stream1\(1\);\n(    \/\/[^\n]*\n)*)    st_tgen = wadd\(st_tgen, 1\);\n/$1/'
 mutant 5 's/    if st_root_ok == 2 \{\n        st_cp32\(bufaddr\(st_rootb\)/    if st_root_ok != 1 {\n        st_cp32(bufaddr(st_rootb)/'
 # r3's leaf close numbers coming round (the driver's wrap run, argument 6:

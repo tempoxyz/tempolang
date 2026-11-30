@@ -3,7 +3,7 @@
 # chain kept its chain id's built-in schedule (1337: T13 at genesis): on a
 # genesis with T14 and T15 at time 0 it executed block 1 as T13 (no 0xAACC
 # marker) while the builder and the reference ran T15, and refused the
-# builder's block 1 with E_STATE_ROOT. imp_v_gas carries @effect(vline)
+# builder's block 1 with ImpErr.StateRoot. imp_v_gas carries @effect(vline)
 # and only imp_v_line, which applies the whole line, holds the grant.
 class=wrong-fork-gate
 fix="vline forks (2026-11-29)"

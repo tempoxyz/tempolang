@@ -64,29 +64,37 @@ const D3_DEF_MIB = 8192;
 const D3_MAX_MIB = 1048576;
 // v3t_own's sites (store/v3_rt.tl: its exit 92 message names one when a
 // process other than the table's owner gets there)
-const D3_O_ACCT = 1;               // d3_acct's miss
-const D3_O_SLOT = 2;               // d3_slot's miss
-const D3_O_CODE = 3;               // d3_code_get's miss (the shared code cache)
-const D3_O_SETCODE = 4;            // bk_state_set_code's d3_cadd
-const D3_O_PFA = 5;                // the prefetch's account fill (node/state_disk3_pfb.tl)
-const D3_O_PFS = 6;                // the prefetch's slot fill
-const D3_O_FEED = 7;               // the nonce feeder's adopt (node/state_disk3_hot.tl d3hf_adopt)
-// ... and its writes (every entry of store/v3_rt.tl that writes a shared
-// word takes the token too)
-const D3_O_APUT = 8;               // an account written (node/state_disk3_r3.tl d3s_aput)
-const D3_O_SPUT = 9;               // a slot written (d3s_sput)
-const D3_O_AKILL = 10;             // an account destroyed (d3s_akill)
-const D3_O_REVERT = 11;            // state_revert (d3s_revert)
-const D3_O_ABORT = 12;             // the open block dropped (d3s_abort)
-const D3_O_DROP = 13;              // sealed blocks dropped (d3s_drop)
-const D3_O_COMMIT = 14;            // a block committed (d3s_commit1)
-const D3_O_EVICT = 15;             // eviction (d3_evict_idle)
-const D3_O_SRNE = 16;              // an account's stored-storage emptiness learned (v3t_aset_srne)
-const D3_O_STORE = 17;             // the store's epoch published ahead (v3t_store_ahead)
-const D3_O_STAMP = 18;             // staging's dedup stamp (v3t_stamp)
-const D3_O_EVLIM = 19;             // eviction's stamp limit (v3t_evict_lim, node/state_disk3_stx.tl)
-const D3_O_KID = 20;               // the build child's export dedup (node/state_disk3_kid.tl d3c_export)
-const D3_O_LOAD = 21;              // a loaded write set's code (node/state_disk3_kid.tl ovl_load)
+enum D3Site {
+    Acct = 1,               // d3_acct's miss
+    Slot,               // d3_slot's miss
+    Code,               // d3_code_get's miss (the shared code cache)
+    Setcode,            // bk_state_set_code's d3_cadd
+    Pfa,                // the prefetch's account fill (node/state_disk3_pfb.tl)
+    Pfs,                // the prefetch's slot fill
+    Feed,               // the nonce feeder's adopt (node/state_disk3_hot.tl d3hf_adopt)
+    // ... and its writes (every entry of store/v3_rt.tl that writes a shared
+    // word takes the token too)
+    Aput,               // an account written (node/state_disk3_r3.tl d3s_aput)
+    Sput,               // a slot written (d3s_sput)
+    Akill,             // an account destroyed (d3s_akill)
+    Revert,            // state_revert (d3s_revert)
+    Abort,             // the open block dropped (d3s_abort)
+    Drop,              // sealed blocks dropped (d3s_drop)
+    Commit,            // a block committed (d3s_commit1)
+    Evict,             // eviction (d3_evict_idle)
+    Srne,              // an account's stored-storage emptiness learned (v3t_aset_srne)
+    Store,             // the store's epoch published ahead (v3t_store_ahead)
+    Stamp,             // staging's dedup stamp (v3t_stamp)
+    Evlim,             // eviction's stamp limit (v3t_evict_lim, node/state_disk3_stx.tl)
+    Kid,               // the build child's export dedup (node/state_disk3_kid.tl d3c_export)
+    Load,              // a loaded write set's code (node/state_disk3_kid.tl ovl_load)
+    // node/state_disk3_xe.tl's sites
+    Fill,
+    Rel,
+    XeCommit,
+    Fv,
+    Evall,
+}
 const D3_E_NORD = 92;              // a forked process's state call without a reader slot (d3_rd)
 
 var d3_ready: u64;
@@ -703,7 +711,7 @@ fn d3_kept_fins() -> u64 {
         return c;
     }
     // the store's bytes land in the shared cache: the owner's only
-    let o = v3t_own(D3_O_CODE);
+    let o = v3t_own(D3Site.Code);
     if d3_cn >= D3_CMAX || d3_cbn > D3_CBYTES - D3_CODE_CAP {
         return d3_die(95);
     }
@@ -729,7 +737,7 @@ fn d3_kept_fins() -> u64 {
     }
     // a miss fills the shared table: the owner's only (a forked process
     // halts here, exit 92, before it reads the store)
-    let o = v3t_own(D3_O_ACCT);
+    let o = v3t_own(D3Site.Acct);
     d3_n_fills_a = wadd(d3_n_fills_a, 1);
     let b = bufaddr(d3_v2a);
     let found = 0;
@@ -817,7 +825,7 @@ var d3_n_shint_miss: u64;          // hints given that no longer held
     if s != 0 {
         return s;
     }
-    let o = v3t_own(D3_O_SLOT);
+    let o = v3t_own(D3Site.Slot);
     let a = d3_acct(addr20);
     d3_n_fills_s = wadd(d3_n_fills_s, 1);
     let v = bufaddr(d3_sv);
@@ -1092,7 +1100,7 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
         let k = 0;
         while u != 0 && k < V3T_SVMAX fuel V3T_SVMAX {
             let s = v3t_sv_ent(u);
-            if v3t_sacct(s) == e && v3t_stamp(v3t_own(D3_O_STAMP), 2, s, ep) == 1 {
+            if v3t_sacct(s) == e && v3t_stamp(v3t_own(D3Site.Stamp), 2, s, ep) == 1 {
                 v3t_sget(s, v);
                 if v3t_zero(v) == 0 {
                     return 1;
@@ -1125,7 +1133,7 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
                 st = 1 + d3_any_stored(v3t_aaddr(e));
             }
         }
-        v3t_aset_srne(v3t_own(D3_O_SRNE), e, st);
+        v3t_aset_srne(v3t_own(D3Site.Srne), e, st);
     }
     if st == 1 {
         return 0;
@@ -1281,7 +1289,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
         st_keccak256(code, code_len, ch);
     }
     if code_len > 0 {
-        d3_cadd(v3t_own(D3_O_SETCODE), ch, code, code_len, 0);
+        d3_cadd(v3t_own(D3Site.Setcode), ch, code, code_len, 0);
     }
     d3_wrote();
     d3_touch(e);
@@ -1403,7 +1411,7 @@ fn d3_stage_path(x: u64, stop: u64) -> u64 {
         let k = 0;
         while v != 0 && k < V3T_AVMAX fuel V3T_AVMAX {
             let e = v3t_av_ent(v);
-            if v3t_stamp(v3t_own(D3_O_STAMP), 1, e, ep) == 1 {
+            if v3t_stamp(v3t_own(D3Site.Stamp), 1, e, ep) == 1 {
                 d3_stage_a(e, ep);
             }
             v = v3t_av_next(v);
@@ -1419,7 +1427,7 @@ fn d3_stage_path(x: u64, stop: u64) -> u64 {
         let k2 = 0;
         while u != 0 && k2 < V3T_SVMAX fuel V3T_SVMAX {
             let s = v3t_sv_ent(u);
-            if v3t_stamp(v3t_own(D3_O_STAMP), 2, s, ep) == 1 {
+            if v3t_stamp(v3t_own(D3Site.Stamp), 2, s, ep) == 1 {
                 d3_stage_s(s);
             }
             u = v3t_sv_next(u);
@@ -1772,7 +1780,7 @@ fn d3_commit1(x: u64) -> u64 {
     let wipes = v3t_ov_wipes(x);
     if d3_nk > 0 && d3_kept[0] == x {
         // its rooted batch is the bottom kept layer: final without a root
-        v3t_store_ahead(v3t_own(D3_O_STORE));
+        v3t_store_ahead(v3t_own(D3Site.Store));
         if d3x_on == 1 {
             // its entry, built at the keep, to the stager
             // (node/state_disk3_stx.tl)
@@ -1801,7 +1809,7 @@ fn d3_commit1(x: u64) -> u64 {
             d3s_fin(x);
         } else {
             d3_stage_path(x, V3T_NONE);
-            v3t_store_ahead(v3t_own(D3_O_STORE));
+            v3t_store_ahead(v3t_own(D3Site.Store));
             v3p_note_staged();
             d3_rc(v2_finalize(d3_onum[x]), 6);
         }
@@ -1886,7 +1894,7 @@ fn d3_evict_idle() -> u64 {
     // the nonce ring's tables take what commits wrote first: an evicted
     // entry's committed value leaves the table
     d3h_sync();
-    let o = v3t_own(D3_O_EVICT);
+    let o = v3t_own(D3Site.Evict);
     let n = v3t_evict(o, v3t_budget(1), v3t_budget(2));
     if d3x_on == 1 && (v3t_stat(0) > v3t_budget(1) || v3t_stat(1) > v3t_budget(2)) && d3x_v < v3t_epoch {
         // what the stager's view held back: the view moved on, again
@@ -2391,3 +2399,4 @@ fn sf_store_block() -> u64 {
 }
 
 unitless d3_cbytes.len "a byte length, kept u64: callers pass D3_CODE_CAP and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

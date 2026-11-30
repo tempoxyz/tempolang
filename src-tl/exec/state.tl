@@ -24,19 +24,22 @@ const SX_K1 = 0x9E3779B97F4A7C15;
 const SX_K2 = 0xC2B2AE3D27D4EB4F;
 const SX_K3 = 0x165667B19E3779F9;
 
-const J_BAL = 1;
-const J_NONCE = 2;
-const J_CODE = 3;
-const J_STO = 4;
-const J_TSTO = 5;
-const J_WARMA = 6;
-const J_WARMS = 7;
-const J_LIVE = 8;
-const J_DEAD = 9;
-const J_TOUCH = 10;
-const J_REFUND = 11;
-const J_CMASK = 12;
-const J_CC = 13;      // TIP-1108 config commitment (tempo.tl tp_cc_set): b = old registration, w = old 32 bytes
+enum JrKind {
+    Bal = 1,
+    Nonce,
+    Code,
+    Sto,
+    Tsto,
+    Warma,
+    Warms,
+    Live,
+    Dead,
+    Touch,
+    Refund,
+    Cmask,
+    Cc,             // TIP-1108 config commitment (tempo.tl tp_cc_set): b = old registration, w = old 32 bytes
+    Log = 64,       // a journaled log (exec/logs.tl): a = its index
+}
 
 var sx_inited: u64;
 @range(140737488355328) var sx_addr: u64;
@@ -78,7 +81,7 @@ var sx_gen: u64;           // bumped by sx_reset: code addresses are stable with
 // cache holds, which made a block's cost grow with the square of its
 // transactions. sx_nl lists the accounts loaded since the last write-back
 // (written back once, as the full scan did). A CREATE over existing
-// storage (J_CMASK) masks entries without journaling each: it lists the
+// storage (JrKind.Cmask) masks entries without journaling each: it lists the
 // account and each entry it masks (sx_mask_created, and sx_sfind_s for
 // one loaded later). sx_dfull (the first transaction after sx_dl_on) makes
 // the next boundaries scan everything, as do builds without sx_dl_on.
@@ -1178,7 +1181,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 
 // ---- journal ----
 
-@halts("unreviewed") @pre(k <= 255) fn jr_push(k: u64, a: u64, b: u64) -> u64 {
+@halts("unreviewed") @pre(k <= 255) fn jr_push(k: JrKind, a: u64, b: u64) -> u64 {
     let j = jr_n;
     if j >= SX_JMAX {
         rt_fatal(94); return 0;
@@ -1188,9 +1191,9 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     jr_b[j] = b;
     jr_n = j + 1;
     if sx_lists == 1 {
-        if k == J_STO || k == J_WARMS {
+        if k == JrKind.Sto || k == JrKind.Warms {
             sx_dl_ent(a);
-        } else if k != J_TSTO && k != J_REFUND {
+        } else if k != JrKind.Tsto && k != JrKind.Refund {
             sx_dl_acct(a);
         }
     }
@@ -1206,70 +1209,70 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
         }
         j = j - 1;
         jr_n = j;
-        let k = jr_k[j];
+        let k = JrKind(jr_k[j]);
         let a = jr_a[j];
         let b = jr_b[j];
         let w = jr_w + 32 * j;
-        if k == J_BAL {
+        if k == JrKind.Bal {
             if a >= SX_MAXA {
                 rt_fatal(94); return 0;
             }
             w_copy(sx_bal + 32 * a, w);
-        } else if k == J_NONCE {
+        } else if k == JrKind.Nonce {
             if a >= SX_MAXA {
                 rt_fatal(94); return 0;
             }
             sx_nonce[a] = b;
-        } else if k == J_CODE {
+        } else if k == JrKind.Code {
             if a >= SX_MAXA {
                 rt_fatal(94); return 0;
             }
             sx_code[a] = b;
             sx_clen[a] = w_low64(w);
-        } else if k == J_STO {
+        } else if k == JrKind.Sto {
             if a >= SX_MAXS {
                 rt_fatal(94); return 0;
             }
             w_copy((sx_sto + SX_SE * a) + 40, w);
-        } else if k == J_TSTO {
+        } else if k == JrKind.Tsto {
             if a >= SX_MAXT {
                 rt_fatal(94); return 0;
             }
             w_copy((sx_ts + SX_TE * a) + 40, w);
-        } else if k == J_WARMA {
+        } else if k == JrKind.Warma {
             if a >= SX_MAXA {
                 rt_fatal(94); return 0;
             }
             sx_warm[a] = 0;
-        } else if k == J_WARMS {
+        } else if k == JrKind.Warms {
             if a >= SX_MAXS {
                 rt_fatal(94); return 0;
             }
             sx_ef_set(a, 13, 0);
-        } else if k == J_LIVE {
+        } else if k == JrKind.Live {
             if a >= SX_MAXA {
                 rt_fatal(94); return 0;
             }
             sx_live[a] = b & 1;
             sx_new[a] = (b >> 1) & 1;
-        } else if k == J_DEAD {
+        } else if k == JrKind.Dead {
             if a >= SX_MAXA {
                 rt_fatal(94); return 0;
             }
             sx_dead[a] = 0;
-        } else if k == J_TOUCH {
+        } else if k == JrKind.Touch {
             if a >= SX_MAXA {
                 rt_fatal(94); return 0;
             }
             sx_touch[a] = 0;
-        } else if k == J_REFUND {
+        } else if k == JrKind.Refund {
             sx_refund = b;
-        } else if k == J_CMASK {
+        } else if k == JrKind.Cmask {
             if a >= SX_MAXA {
                 rt_fatal(94); return 0;
             }
             sx_unmask(a, 0);
-        } else if k == J_CC {
+        } else if k == JrKind.Cc {
             tp_cc_undo(a, b, w);
         }
         c = c + 1;
@@ -1280,20 +1283,20 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 // ---- journaled setters (used while a transaction runs) ----
 
 @total @pre(i < SX_MAXA) fn sx_set_bal(i: u64, w: u64) -> u64 {
-    let jw = jr_push(J_BAL, i, 0);
+    let jw = jr_push(JrKind.Bal, i, 0);
     w_copy(jw, sx_bal + 32 * i);
     w_copy(sx_bal + 32 * i, w);
     return 0;
 }
 
 @total @pre(i < SX_MAXA) fn sx_set_nonce(i: u64, n: Nonce) -> u64 {
-    jr_push(J_NONCE, i, sx_nonce[i]);
+    jr_push(JrKind.Nonce, i, sx_nonce[i]);
     sx_nonce[i] = n;
     return 0;
 }
 
 @total @span(a, n) @pre(i < SX_MAXA) fn sx_set_code(i: u64, a: u64, n: u64) -> u64 {
-    let jw = jr_push(J_CODE, i, sx_code[i]);
+    let jw = jr_push(JrKind.Code, i, sx_code[i]);
     sx_wset64(jw, sx_clen[i]);
     sx_code[i] = a;
     sx_clen[i] = n;
@@ -1302,7 +1305,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 
 @total @pre(e < SX_MAXS) fn sx_sto_write(e: u64, w: u64) -> u64 {
     let a = (sx_sto + SX_SE * e) + 40;
-    let jw = jr_push(J_STO, e, 0);
+    let jw = jr_push(JrKind.Sto, e, 0);
     w_copy(jw, a);
     w_copy(a, w);
     return 0;
@@ -1310,7 +1313,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 
 @total @pre(e < SX_MAXT) fn sx_t_write(e: u64, w: u64) -> u64 {
     let a = (sx_ts + SX_TE * e) + 40;
-    let jw = jr_push(J_TSTO, e, 0);
+    let jw = jr_push(JrKind.Tsto, e, 0);
     w_copy(jw, a);
     w_copy(a, w);
     return 0;
@@ -1321,7 +1324,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     if sx_warm[i] == 1 {
         return 0;
     }
-    jr_push(J_WARMA, i, 0);
+    jr_push(JrKind.Warma, i, 0);
     sx_warm[i] = 1;
     return 1;
 }
@@ -1330,7 +1333,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     if sx_ef(e, 13) == 1 {
         return 0;
     }
-    jr_push(J_WARMS, e, 0);
+    jr_push(JrKind.Warms, e, 0);
     sx_ef_set(e, 13, 1);
     return 1;
 }
@@ -1339,14 +1342,14 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     if sx_live[i] == 1 {
         return 0;
     }
-    jr_push(J_LIVE, i, sx_live[i] | (sx_new[i] << 1));
+    jr_push(JrKind.Live, i, sx_live[i] | (sx_new[i] << 1));
     sx_live[i] = 1;
     return 0;
 }
 
 // Created in this transaction (EIP-6780).
 @total @pre(i < SX_MAXA) fn sx_mark_new(i: u64) -> u64 {
-    jr_push(J_LIVE, i, sx_live[i] | (sx_new[i] << 1));
+    jr_push(JrKind.Live, i, sx_live[i] | (sx_new[i] << 1));
     sx_live[i] = 1;
     sx_new[i] = 1;
     return 0;
@@ -1370,14 +1373,14 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return 0;
 }
 
-// The mask's entries go on the dirty entry list (J_CMASK lists the
+// The mask's entries go on the dirty entry list (JrKind.Cmask lists the
 // account), so the transaction's boundaries and write-back still visit
 // only its lists.
 @halts("unreviewed") @pre(i < SX_MAXA) fn sx_mask_created(i: u64) -> u64 {
     if sx_cmask[i] == 1 {
         return 0;
     }
-    jr_push(J_CMASK, i, 0);
+    jr_push(JrKind.Cmask, i, 0);
     sx_cmask[i] = 1;
     let e1 = sx_shd(i);
     let c1 = 0;
@@ -1430,7 +1433,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     if sx_dead[i] == 1 {
         return 0;
     }
-    jr_push(J_DEAD, i, 0);
+    jr_push(JrKind.Dead, i, 0);
     sx_dead[i] = 1;
     return 0;
 }
@@ -1439,14 +1442,14 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     if sx_touch[i] == 1 {
         return 0;
     }
-    jr_push(J_TOUCH, i, 0);
+    jr_push(JrKind.Touch, i, 0);
     sx_touch[i] = 1;
     return 0;
 }
 
 // sx_refund += d (two's complement, may go negative inside a transaction).
 @total fn sx_refund_add(d: u64) -> u64 {
-    jr_push(J_REFUND, 0, sx_refund);
+    jr_push(JrKind.Refund, 0, sx_refund);
     sx_refund = wadd(sx_refund, d);
     return 0;
 }

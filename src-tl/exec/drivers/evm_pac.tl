@@ -338,7 +338,7 @@ fn pc_an(p: u64, n: u64, m: u64) -> u64 {
     w_set64(w, 0);
     let o = w_new();
     sto_get(c, w, o);
-    pc_check(r == 0 && w_low64(o) == 9);
+    pc_check(r == TxErr.None && w_low64(o) == 9);
     pc_check(ev_tab[0x1e] == EV_TBAD);
     // the same schedule again keeps the tables; another rebuilds them, and
     // the next top-level frame's dispatch table follows

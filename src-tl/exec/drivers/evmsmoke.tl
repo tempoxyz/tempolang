@@ -72,7 +72,7 @@ var sm_code: u64;
     put_num(tz_status);
     put(' ');
     put_num(acct_nonce(s));
-    if r != 0 || w_low64(o) != want || (want_gas != 0 && tz_gas_used != want_gas) {
+    if r != TxErr.None || w_low64(o) != want || (want_gas != 0 && tz_gas_used != want_gas) {
         put(' ');
         put('F');
         sm_bad = wadd(sm_bad, 1);

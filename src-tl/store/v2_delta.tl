@@ -1100,7 +1100,7 @@ fn v2l_merge_older(n: u64, m: u64) -> u64 {
 // in leaf array 2 (vlen 0: deleted): its count. v2l_wipe is 1 when a layer
 // wiped the owner, so the pages hold none of its leaves. Arrays 0 and 1
 // are scratch.
-@span(owner, 32) fn v2l_leaves(x: u64, owner: u64, lo8: u64, hi8: u64) -> u64 {
+@span(owner, 32) fn v2l_leaves(x: V2Idx, owner: u64, lo8: u64, hi8: u64) -> u64 {
     if v2l_canary == 1 || v2l_rscan == 1 {
         return v2l_leaves_scan(x, owner, lo8, hi8);
     }
@@ -1109,7 +1109,7 @@ fn v2l_merge_older(n: u64, m: u64) -> u64 {
     // it directly (a pop leaves it stale until its next use, v2lu_fresh)
     v2lu_fresh();
     let n = 0;
-    if x == V2X_FS {
+    if x == V2Idx.Fs {
         v2l_wipe = v2lu_wiped(owner);
         let p = v2lu_slo(owner, lo8);
         let it = 0;
@@ -1154,10 +1154,10 @@ fn v2l_merge_older(n: u64, m: u64) -> u64 {
 
 // v2l_leaves by a merge of every layer's run (the union's reference, and
 // canary 1: the DSTs must agree either way).
-@span(owner, 32) fn v2l_leaves_scan(x: u64, owner: u64, lo8: u64, hi8: u64) -> u64 {
+@span(owner, 32) fn v2l_leaves_scan(x: V2Idx, owner: u64, lo8: u64, hi8: u64) -> u64 {
     v2l_wipe = 0;
     let lo = 0;
-    if x == V2X_FS {
+    if x == V2Idx.Fs {
         let l = v2l_n;
         while l > 0 fuel V2L_LCAP {
             l = l - 1;
@@ -1173,7 +1173,7 @@ fn v2l_merge_older(n: u64, m: u64) -> u64 {
     while l2 > lo fuel V2L_LCAP {
         l2 = l2 - 1;
         let m = 0;
-        if x == V2X_FS {
+        if x == V2Idx.Fs {
             let p = v2l_slo(l2, owner, lo8);
             let it = 0;
             while p < v2l_ns(l2) && it < V2_LRCAP fuel V2_LRCAP {

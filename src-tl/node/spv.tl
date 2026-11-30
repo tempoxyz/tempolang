@@ -491,3 +491,4 @@ fn spv_child(armed: PdArmed) -> u64 {
     return 0;
 }
 
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

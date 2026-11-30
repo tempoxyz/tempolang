@@ -1065,3 +1065,4 @@ fn main() -> u64 {
     }
     return fc_run();
 }
+@kinds("a test or tool driver: compares its FC_, STOP_ kinds as numbers");

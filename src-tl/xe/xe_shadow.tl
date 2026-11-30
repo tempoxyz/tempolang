@@ -201,3 +201,4 @@ fn xe_sh_summary() -> u64 {
     }
     return 0;
 }
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

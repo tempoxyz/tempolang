@@ -31,10 +31,13 @@
 //   rx_open_body(c, in, size) -> 0 | U64_ALL   checks the frame MAC and
 //       decrypts in place (frame-data at in[0..size])
 
-const RX_E_ECIES = 1;
-const RX_E_RLP = 2;
-const RX_E_SIG = 3;
-const RX_E_KEY = 4;
+enum RxErr {
+    None,           // ok
+    Ecies,
+    Rlp,
+    Sig,
+    Key,
+}
 
 const RX_PRIV = 0;       // 32 static private key
 const RX_PUB = 32;       // 64 static public key
@@ -422,67 +425,67 @@ fn rx_list(m: u64) -> u64 {
     return rx_cpo(dst, rx_pb, RX_PKT, rd_off - b, n);
 }
 
-@span(c, RX_SIZE, pkt, n) fn rx_read_ack(c: u64, pkt: u64, n: u64) -> u64 {
+@span(c, RX_SIZE, pkt, n) fn rx_read_ack(c: u64, pkt: u64, n: u64) -> RxErr {
     let m = rx_unwrap(c, pkt, n);
     if m == U64_ALL {
-        return RX_E_ECIES;
+        return RxErr.Ecies;
     }
     if n > RX_PKT {
         rt_fatal(70);
-        return 0;
+        return RxErr.None;
     }
     rx_cp(c + RX_ACK, pkt, n);
     rx_st(c, RX_ACKN, n);
     if rx_list(m) != 0 {
-        return RX_E_RLP;
+        return RxErr.Rlp;
     }
     let q = rd_off;
     let e = rd_end;
     if rlp_fixed(q, e, 64) != 0 {
-        return RX_E_RLP;
+        return RxErr.Rlp;
     }
     rx_take(c + RX_REPUB, 64);
     q = rd_end;
     if rlp_fixed(q, e, 32) != 0 {
-        return RX_E_RLP;
+        return RxErr.Rlp;
     }
     rx_take(c + RX_RNONCE, 32);
     return rx_derive(c);
 }
 
-@span(c, RX_SIZE, pkt, n) fn rx_read_auth(c: u64, pkt: u64, n: u64) -> u64 {
+@span(c, RX_SIZE, pkt, n) fn rx_read_auth(c: u64, pkt: u64, n: u64) -> RxErr {
     rx_st(c, RX_INIT, 0);
     let m = rx_unwrap(c, pkt, n);
     if m == U64_ALL {
-        return RX_E_ECIES;
+        return RxErr.Ecies;
     }
     if n > RX_PKT {
         rt_fatal(70);
-        return 0;
+        return RxErr.None;
     }
     rx_cp(c + RX_AUTH, pkt, n);
     rx_st(c, RX_AUTHN, n);
     if rx_list(m) != 0 {
-        return RX_E_RLP;
+        return RxErr.Rlp;
     }
     let q = rd_off;
     let e = rd_end;
     if rlp_fixed(q, e, 65) != 0 {
-        return RX_E_RLP;
+        return RxErr.Rlp;
     }
     rx_take(rx_sig, 65);
     q = rd_end;
     if rlp_fixed(q, e, 64) != 0 {
-        return RX_E_RLP;
+        return RxErr.Rlp;
     }
     rx_take(c + RX_RPUB, 64);
     q = rd_end;
     if rlp_fixed(q, e, 32) != 0 {
-        return RX_E_RLP;
+        return RxErr.Rlp;
     }
     rx_take(c + RX_RNONCE, 32);
     if rx_sigmsg(c, c + RX_RNONCE) == 0 {
-        return RX_E_KEY;
+        return RxErr.Key;
     }
     // recover the initiator's ephemeral key from the signature
     let i = 0;
@@ -496,14 +499,14 @@ fn rx_list(m: u64) -> u64 {
         i = i + 1;
     }
     if rx_sig[64] > 1 || rx_recover(rx_sig[64]) == 0 {
-        return RX_E_SIG;
+        return RxErr.Sig;
     }
     i = 0;
     while i < 64 fuel 64 {
         mem_st8(c, RX_SIZE, RX_REPUB + i, ec_out[i]);
         i = i + 1;
     }
-    return 0;
+    return RxErr.None;
 }
 
 // keccak256 of rx_h[0..n] into dst.
@@ -530,10 +533,10 @@ fn rx_list(m: u64) -> u64 {
     return k;
 }
 
-@span(c, RX_SIZE) fn rx_derive(c: u64) -> u64 {
+@span(c, RX_SIZE) fn rx_derive(c: u64) -> RxErr {
     let h = bufaddr(rx_h);
     if ei_ecdh(c + RX_EPRIV, rx_at(c, RX_REPUB), rx_h) == 0 {
-        return RX_E_KEY;
+        return RxErr.Key;
     }
     // h = ephemeral-key || keccak(recipient-nonce || initiator-nonce)
     let ro = RX_RNONCE;
@@ -561,7 +564,7 @@ fn rx_list(m: u64) -> u64 {
         rx_st(c, RX_EMAC, k);
         rx_st(c, RX_IMAC, a);
     }
-    return 0;
+    return RxErr.None;
 }
 
 // ---- frames ----

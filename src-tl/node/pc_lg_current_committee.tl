@@ -50,7 +50,7 @@ var tlg_current_committee_w: u64;
 
 var tlg_current_committee_nb: u64;
 var tlg_current_committee_m: u64;
-var tlg_current_committee_err: u64;
+var tlg_current_committee_err: PcStatus;
 
 // The precompile's account (node account np_a_cc), set by np_init before any
 // call.
@@ -213,7 +213,7 @@ fn tlg_current_committee_lslot(out32: u64, base32: u64, i: u64) -> u64 {
     }
     hd_copy(b, sl, 32);
     keccak256(b, 32, b + 32);
-    if tz_tempo >= Fork.T5 {
+    if fork_at(tz_tempo, Fork.T5) {
         tlg_current_committee_rawld(b, b + 64);
         let prev = np_be(b + 88, 8);
         if hd_iszero(b + 64, 24) && prev > n {
@@ -249,7 +249,7 @@ fn tlg_current_committee_lslot(out32: u64, base32: u64, i: u64) -> u64 {
 fn tlg_current_committee_cput(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     let sl = tlg_current_committee_slot(s, k0, k1);
     if tlg_current_committee_c == 0 {
-        if tlg_current_committee_err == NP_OK {
+        if tlg_current_committee_err == PcStatus.Ok {
             // unreachable: see above
             tlg_current_committee_err = np_uns(162);
         }
@@ -294,11 +294,11 @@ fn tlg_current_committee_cput(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     let sl = tlg_current_committee_slot(s, k0, k1);
     if tlg_current_committee_m != 0 {
         lr_zero(d);
-        if tlg_current_committee_err != NP_OK {
+        if tlg_current_committee_err != PcStatus.Ok {
             return 0;
         }
         let r = np_sload(tlg_current_committee_acct(), sl, sl + 32);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             tlg_current_committee_err = r;
             return 0;
         }
@@ -315,11 +315,11 @@ fn tlg_current_committee_cput(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     let sl = tlg_current_committee_slot(s, k0, k1);
     w_to_be(sl, 32, v);
     if tlg_current_committee_m != 0 {
-        if tlg_current_committee_err != NP_OK {
+        if tlg_current_committee_err != PcStatus.Ok {
             return 0;
         }
         let r = np_sstore(tlg_current_committee_acct(), sl, sl + 32);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             tlg_current_committee_err = r;
         }
         return 0;
@@ -341,9 +341,9 @@ fn tlg_current_committee_do_set_committee_members(x0: u64, x1: u64, x2: u64, n2:
 }
 
 // The precompile's call: input inp[0..n].
-@span(c20, 20, inp, n) fn tlg_current_committee_abi(c20: u64, inp: u64, n: u64) -> u64 {
+@span(c20, 20, inp, n) fn tlg_current_committee_abi(c20: u64, inp: u64, n: u64) -> PcStatus {
     let r = np_use(np_input_cost(n));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if n < 4 {
@@ -361,7 +361,7 @@ fn tlg_current_committee_do_set_committee_members(x0: u64, x1: u64, x2: u64, n2:
             return np_rev_empty();
         }
         r = np_mut();
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if hd_iszero(c20, 20) {
@@ -374,19 +374,19 @@ fn tlg_current_committee_do_set_committee_members(x0: u64, x1: u64, x2: u64, n2:
         w_from_be(a + 32, np_arg(inp, 0), 24, 8);
         lr_zero(a + 64);
         tlg_current_committee_m = 1;
-        tlg_current_committee_err = NP_OK;
+        tlg_current_committee_err = PcStatus.Ok;
         let e = tlg_current_committee_set_committee_members(a);
         tlg_current_committee_m = 0;
         r = tlg_current_committee_rev(e);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         np_out_len = 0;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if sel == 0xb2a275f9 {
         r = np_sload(tlg_current_committee_acct(), tlg_current_committee_slot(tlg_current_committee_S_epoch, 0, 0), o);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if hd_iszero(o, 24) == 0 {
@@ -395,11 +395,11 @@ fn tlg_current_committee_do_set_committee_members(x0: u64, x1: u64, x2: u64, n2:
             hd_zero(np_o() + 4, 32);
             store8(np_o() + 35, 17);
             np_out_len = 36;
-            return NP_REV;
+            return PcStatus.Rev;
         }
         let sl = tlg_current_committee_slot(tlg_current_committee_S_ids, 0, 0);
         r = np_sload(tlg_current_committee_acct(), sl, o + 64);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if hd_iszero(o + 64, 28) == 0 {
@@ -408,12 +408,12 @@ fn tlg_current_committee_do_set_committee_members(x0: u64, x1: u64, x2: u64, n2:
             hd_zero(np_o() + 4, 32);
             store8(np_o() + 35, 17);
             np_out_len = 36;
-            return NP_REV;
+            return PcStatus.Rev;
         }
         let cnt = np_be(o + 64 + 24, 8);
         if cnt > 65536 {
             // its reads cost past what a transaction's gas buys
-            return NP_OOG;
+            return PcStatus.Oog;
         }
         let b = tlg_current_committee_lbuf();
         keccak256(sl, 32, b + 32);
@@ -421,21 +421,21 @@ fn tlg_current_committee_do_set_committee_members(x0: u64, x1: u64, x2: u64, n2:
         while i < cnt fuel 65536 {
             tlg_current_committee_lslot(b + 96, b + 32, i);
             r = np_sload(tlg_current_committee_acct(), b + 96, o + 96 + 32 * i);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 return r;
             }
             i = i + 1;
         }
         np_u64_32(o + 32, 64);
         np_out_len = 96 + 32 * cnt;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     return np_unknown_sel(sel);
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
-fn tlg_current_committee_rev(e: u64) -> u64 {
-    if tlg_current_committee_err != NP_OK {
+fn tlg_current_committee_rev(e: u64) -> PcStatus {
+    if tlg_current_committee_err != PcStatus.Ok {
         return tlg_current_committee_err;
     }
     if e == tlg_current_committee_E_Unauthorized {

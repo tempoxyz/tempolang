@@ -1156,3 +1156,4 @@ fn p384j_cpuid7_ebx() -> u64 {
     p384j_binvn = fbn;
     return 1;
 }
+@kinds("compares P384J_ kinds as numbers: those families are not enums yet");

@@ -139,11 +139,11 @@ fn pf_walk(id: u64, emit: u64) -> u64 {
         if n >= WT_MAXN || d > 64 {
             exit(WT_HALT);
         }
-        let k = wn_kind[n];
-        if k == WK_EMPTY {
+        let k = WtKind(wn_kind[n]);
+        if k == WtKind.Empty {
             return 0;
         }
-        if k == WK_HASH {
+        if k == WtKind.Hash {
             pf_miss = 1;
             return 2;
         }
@@ -158,7 +158,7 @@ fn pf_walk(id: u64, emit: u64) -> u64 {
             wt_sp = save;
         }
         let rest = 64 - d;
-        if k == WK_LEAF {
+        if k == WtKind.Leaf {
             if wn_b[n] == rest && mem_eq(wt_mem(wn_a[n], rest), mem_sl(bufaddr(pf_nib), 64, d, rest), rest) == 1 {
                 pf_wv = wn_c[n];
                 pf_wvl = wn_d[n];
@@ -166,7 +166,7 @@ fn pf_walk(id: u64, emit: u64) -> u64 {
             }
             return 0;
         }
-        if k == WK_EXT {
+        if k == WtKind.Ext {
             let pl = wn_b[n];
             if pl > rest || mem_eq(wt_mem(wn_a[n], pl), mem_sl(bufaddr(pf_nib), 64, d, pl), pl) == 0 {
                 return 0;

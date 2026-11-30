@@ -424,7 +424,7 @@ fn fpx_w_exec(w: u64) -> u64 {
     pn = 1;
     codec_err = 0;
     cap_full = 0;
-    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, p + 24, rl);
+    let e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, 0, p + 24, rl);
     if e != 0 || rd_end != p + 24 + rl {
         return 1;
     }
@@ -462,7 +462,7 @@ fn fpx_w_exec(w: u64) -> u64 {
     }
     state_abort();
     state_par_settle();
-    if e == U_PXW {
+    if e == ImpErr.UnavPxw {
         return 0;
     }
     return 1;
@@ -531,3 +531,4 @@ fn fpx_w_exec(w: u64) -> u64 {
     }
     return 0;
 }
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

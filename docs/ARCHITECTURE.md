@@ -2249,6 +2249,14 @@ Units ratchet: units_typed >= 1092 declarations (the domain-named globals, param
 
 Units rule ratchet: units_untyped <= 0 declarations (those with neither a unit nor an unitless escape, error 148: scripts/meter.sh --check prints each FILE:LINE).
 
+Fork ratchet: raw_forks <= 0 under src-tl (scripts/meter.d/kinds.sh: a comparison or cast of a Fork or Hardfork outside exec/gas.tl and its gate functions; tl0c rejects them as error 161, and the meter keeps the files no build reaches at 0 too).
+
+Kinds ratchet: raw_kinds <= 356 in node/, exec/, store/, xe/, net/, consensus/ (scripts/meter.d/kinds.sh: == or != with a const of a kind family; it only goes down as families become enums).
+
+Enum share ratchet: enum_share >= 893 tenths of a percent of the kind comparisons there on enums (it only goes up).
+
+Kinds escape ratchet: kinds_escapes <= 55 files under those directories marked @kinds("why") (it only goes down).
+
 Class meters. Every meter but checked, legacy and trusted is a file of its
 own, `scripts/meter.d/NAME.sh` (determinism is `det.sh`), so a class adds
 its meter without editing meter.sh or another class's lines. A plugin reads
@@ -3724,6 +3732,84 @@ is_t0(): not Genesis), so the keychain's expiry check cannot run under
 Genesis again (#104; tests/tl0/enum_fold_*.tl, bugrev/genesis_t0_104).
 The lax pre-T11 decoding (#88, #99-#102) is one gate, np_abi_ok
 (bugrev/lax_gate_t11).
+
+Forks as types. Fork is a gated enum (`enum Fork gate(na_tempo, ...) { .. }`
+in exec/gas.tl): its values are compared (== != < > <= >=), matched or cast
+only in the file that declares it and in the bodies of the functions its
+gate list names (error 161 elsewhere, `tests/tl0/enum_gate_*.tl`). Every
+fork gate elsewhere asks one of gas.tl's predicates: `tempo_at(Fork.T11)`
+(Rust's is_t11(): from T11 on), `tempo_before`, `tempo_on`, and for another
+Fork value `fork_at`, `fork_before`, `fork_after` (strictly later: a fork
+past the known ones), `fork_is`, `fork_isnt`, so a gate reads as the
+reference's and cannot compare the counter with a number or an ordinal. A
+block's hardfork ordinal is the gated enum `Hardfork` (Genesis 0, T0 1, ..,
+T15 19, gas.tl), with its own predicates `hf_at`, `hf_before`, `hf_after`,
+`hf_is`, `hf_isnt`, `hf_load` (the ordinal import.tl stored in a block env)
+and `hf_num` (the ordinal as a number, for arithmetic and table indexes).
+Its gate list is the chainspec reader: `imp_hf_at` (the schedule's lookup
+over what imp_init's built-in schedule and the V lines set) makes it,
+`na_tempo` turns it into the block's Fork (Genesis runs T0), and the few
+places that carry a stored ordinal back (`rcw_cls`, `rc_be_hf`, `pl_env_hf`,
+`ea_env_hf`) are named there too, as are the test drivers that run a fork
+they are given (`cd_fork`, `px_fork`, `df_setup`, `gc_fork`, and the dump
+driver's `dp_tempo_id`). So a Fork for a block is made from the chainspec's
+schedule and nowhere else: a driver or process that picks its own fork (a
+cast, or a number where a Fork is expected, error 82) does not compile,
+which is the shape of the T15 bug (ba7b200d: the validator ran its chain
+id's built-in schedule while the builder read the genesis chainspec's) at
+any site other than the reader itself; ba7b200d's own site, a driver
+reading a V line's gas override without its forks, stays error 90
+(`@effect(vline)`, bugrev/vline_forks_dropped). Typing the ordinal found the
+proposer's fee classes (pr_shf, pr_fee_class, pr_classify, eb_*) and xe's
+pipeline comparing ordinals with Fork variants: the numbers agree from T0
+on, so no block ran differently, but the two kinds are now distinct
+(`tests/tl0/enum_gate_ordinal.tl`). 425 gates go through the predicates and
+no raw fork comparison remains, from 372 (the Fork ratchet). The follower's and
+validator's ELFs are byte-identical: the predicates are `@expand`.
+
+`@expand fn p(a: A) -> T { return expr; }` is a predicate the enum pass
+expands in place: each call becomes `(expr)` with the parameters replaced
+by the arguments, and the function has no body at run time, so a call
+compiles to exactly the comparison it names: the parentheses are left out
+where the expansion is a primary or stands where both its neighbours end
+it (if, while, return, an argument, && or ||) and has no || of its own,
+since they are not free in tl0c's code (around an operand, and in the
+inliner's token budget). Its body is one return and calls no @expand function; an
+argument may (16 deep). An argument whose parameter the body names more
+than once is a name, a number or a variant; one named once is evaluated
+where it stands. A cast E(x) of a primary x (a name, a number, a variant or
+a call) is now emitted as x, not (x): the parentheses changed tl0c's code
+around a call's argument or a returned call (a push from memory became a
+move and a push), which kept the node's conversions from typing such
+places; with the bare form the five ELFs are still byte-identical, so the
+casts already on main cost nothing either. Error 162 for a malformed one or a call that breaks these
+(`tests/tl0/enum_expand_*.tl`). The call's arguments get the enum checks of
+a normal call (82).
+
+Kind families (error 160). A run of three or more consecutive top-level
+consts (`const E_A = 1; const E_B = 2; ...`, nothing but comments between
+them) whose names share the part before their first '_' and whose values
+count up by one is a family of kinds: == or != with one of its consts
+compares a kind as a number, which the family's enum would check (82, 80),
+so it is error 160 unless the file carries `@kinds("why");` (the meter
+counts those files). Bit flags, offsets and sizes do not count up by one
+and are not families, nor are names that do not start with a capital
+(gen0's generated slot ids). The pass runs in every program that declares
+an enum or an @expand function (every node, xe, store and net build); a
+program that only spells @kinds (tlc itself, which links x86dec.tl) drops
+the attribute without checking. Error 160 is on: 81 kind families in
+node/, exec/, store/, xe/, net/ and consensus/ became enums for it
+(PcStatus, the precompiles' status, 1,562 comparisons and 394 typed
+signatures across the hand-written and gen0-generated precompiles; FieldKind,
+SigType, MpState, VtSt, ImpErr, XeStat, XsKind, R3Kind, V2Kind, EvStatus,
+TxErr, PxKind and the rest), the enum share of kind comparisons went from
+8.9% to 89.3% (2,980 enum comparisons and arms, 356 raw left) and enum-typed
+parameters and returns from 24 to 764, with the five ELFs byte-identical.
+119 files carry @kinds, 55 of them in the node's directories, mostly for
+node/iface.tl's IF_ seam results that every state backend returns through
+u64 (the next family to convert); scripts/meter.d/kinds.sh counts what is
+left (the Kinds ratchet).
+
 
 Three more kinds are enums the same way. A transaction's type is `TxType`
 (`node/tempo.tl`: Legacy 0, Eip2930 1, Eip1559 2, Eip7702 4, Tempo 0x76, the

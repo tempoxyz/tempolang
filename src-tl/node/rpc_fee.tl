@@ -811,9 +811,9 @@ fn m_fee_history() -> u64 {
     i = 0;
     while i < cnt fuel RF_MAXB { rj_qty(rf_bf[i]); i = i + 1; }
     let f = imp_hf_at(rf_ts);
-    if f >= HF_T7 {
+    if hf_at(f, Hardfork.T7) {
         rj_qty(imp_t7_base_fee(rf_bf[last], rf_gu[last]));
-    } else if f >= HF_T1 {
+    } else if hf_at(f, Hardfork.T1) {
         rj_qty(T1_BASE_FEE);
     } else {
         rj_qty(T0_BASE_FEE);

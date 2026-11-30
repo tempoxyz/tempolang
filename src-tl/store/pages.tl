@@ -55,12 +55,22 @@
 // owner[0..4) path[0..4); a lookup bisects to the last key8 <= the key's and
 // reads that page (equal key8s step back by the page's own first key).
 
+enum PageKind {
+    Fs = 1,
+    Fa,
+    Fp,
+    Tp,
+    // datadir v2 page kinds (store/v2.tl): code chunks, top-table summaries,
+    // index chunks and the meta chain. Their payload is the v2 engine's; a page
+    // of any kind has the same header, seal and checksum.
+    Code,
+    Tt,
+    Ix,
+    Meta,
+}
+
 @deterministic;
 
-const PF_FS = 1;
-const PF_FA = 2;
-const PF_FP = 3;
-const PF_TP = 4;
 const PF_HDR = 48;
 const PF_FPH = 80;
 const PF_TPH = 88;
@@ -76,13 +86,6 @@ const PF_IE = 16;
 const PF_REC = 70;
 const PF_PAY = 560;
 const PF_LMAX = 1099511627776;
-// datadir v2 page kinds (store/v2.tl): code chunks, top-table summaries,
-// index chunks and the meta chain. Their payload is the v2 engine's; a page
-// of any kind has the same header, seal and checksum.
-const PF_CODE = 5;
-const PF_TT = 6;
-const PF_IX = 7;
-const PF_META = 8;
 const PF_FS_BIS = 1;
 const PF_FS_PRE = 2;
 
@@ -375,9 +378,9 @@ const PF_FS_PRE = 2;
 
 // Bytes in use: header, entries and directory (FS, FA) or nodes (TP, FP).
 @total @span(pg, psz) fn pf_used(pg: u64, psz: u64) -> u64 {
-    let k = pf_r8(pg, psz, 0);
+    let k = PageKind(pf_r8(pg, psz, 0));
     let u = pf_end(pg, psz);
-    if k == PF_FS || k == PF_FA {
+    if k == PageKind.Fs || k == PageKind.Fa {
         u = u + 2 * pf_n(pg, psz);
     }
     return u;
@@ -399,7 +402,7 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
     if mode > 3 {
         return pf_halt(PF_HALT);
     }
-    pf_page_init(pg, psz, PF_FS, mode, PF_HDR, owner);
+    pf_page_init(pg, psz, PageKind.Fs, mode, PF_HDR, owner);
     return 0;
 }
 
@@ -531,7 +534,7 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
 // pf_fs_decode to rsz-byte records (64, or 96: the raw slot at 64, zero on
 // a page without preimages).
 @span(pg, psz, out, ocap) fn pf_fs_decode_r(pg: u64, psz: u64, out: u64, ocap: u64, rsz: u64) -> u64 {
-    if pf_page_ok(pg, psz, PF_FS) == 0 {
+    if pf_page_ok(pg, psz, PageKind.Fs) == 0 {
         return PF_BAD;
     }
     return pf_fs_decode_v(pg, psz, out, ocap, rsz);
@@ -542,7 +545,7 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
 // checksum again. Entries decode straight into their records; the order
 // check compares each key with the previous record's.
 @span(pg, psz, out, ocap) fn pf_fs_decode_v(pg: u64, psz: u64, out: u64, ocap: u64, rsz: u64) -> u64 {
-    if pf_psz_ok(psz) == 0 || pf_r8(pg, psz, 0) != PF_FS {
+    if pf_psz_ok(psz) == 0 || pf_r8(pg, psz, 0) != PageKind.Fs {
         return PF_BAD;
     }
     if rsz != PF_DE && rsz != 96 {
@@ -678,7 +681,7 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
 // --- FP -------------------------------------------------------------------------
 
 @span(pg, psz, owner, 32, first, 32) fn pf_fp_init(pg: u64, psz: u64, owner: u64, first: u64) -> u64 {
-    pf_page_init(pg, psz, PF_FP, 0, PF_FPH, owner);
+    pf_page_init(pg, psz, PageKind.Fp, 0, PF_FPH, owner);
     rlp_copy_from(pg, psz, PF_HDR, first, 32, 0, 32);
     return 0;
 }
@@ -702,7 +705,7 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
 // Decode FP page pg to out (32-byte raw keys, left-padded): the count, or
 // PF_BAD.
 @span(pg, psz, out, ocap) fn pf_fp_decode(pg: u64, psz: u64, out: u64, ocap: u64) -> u64 {
-    if pf_page_ok(pg, psz, PF_FP) == 0 {
+    if pf_page_ok(pg, psz, PageKind.Fp) == 0 {
         return PF_BAD;
     }
     let n = pf_n(pg, psz);
@@ -738,7 +741,7 @@ var pf_ab: [u8; 32];
 
 @span(pg, psz) fn pf_fa_init(pg: u64, psz: u64) -> u64 {
     pf_zero(bufaddr(pf_ab), 32);
-    pf_page_init(pg, psz, PF_FA, 0, PF_HDR, bufaddr(pf_ab));
+    pf_page_init(pg, psz, PageKind.Fa, 0, PF_HDR, bufaddr(pf_ab));
     return 0;
 }
 
@@ -919,7 +922,7 @@ var pf_ab: [u8; 32];
 // Decode every entry of FA page pg to out (PF_AR-byte records): the count,
 // or PF_BAD.
 @span(pg, psz, out, ocap) fn pf_fa_decode(pg: u64, psz: u64, out: u64, ocap: u64) -> u64 {
-    if pf_page_ok(pg, psz, PF_FA) == 0 {
+    if pf_page_ok(pg, psz, PageKind.Fa) == 0 {
         return PF_BAD;
     }
     return pf_fa_decode_v(pg, psz, out, ocap);
@@ -927,7 +930,7 @@ var pf_ab: [u8; 32];
 
 // pf_fa_decode of a page whose kind and checksum the caller checked.
 @span(pg, psz, out, ocap) fn pf_fa_decode_v(pg: u64, psz: u64, out: u64, ocap: u64) -> u64 {
-    if pf_psz_ok(psz) == 0 || pf_r8(pg, psz, 0) != PF_FA {
+    if pf_psz_ok(psz) == 0 || pf_r8(pg, psz, 0) != PageKind.Fa {
         return PF_BAD;
     }
     let n = pf_n(pg, psz);
@@ -1304,7 +1307,7 @@ var pf_town: [u8; 32];
     let e = pf_tb_end;
     if np == 0 || e > psz || sz > psz - e {
         let pn0 = mpt_sl(tb, tcap, wmul(np, psz), psz);
-        pf_page_init(pn0, psz, PF_TP, pf_tb_fl, PF_TPH, bufaddr(pf_town));
+        pf_page_init(pn0, psz, PageKind.Tp, pf_tb_fl, PF_TPH, bufaddr(pf_town));
         pf_w8(pn0, psz, 48, d);
         let i = 0;
         while i < d && i < 64 fuel 64 {
@@ -1535,7 +1538,7 @@ var pf_tv_psz: u64;
             return PF_BAD;
         }
         let pv0 = mpt_sl(tb, tcap, wmul(pf_tv_pg, psz), psz);
-        if pf_page_ok(pv0, psz, PF_TP) == 0 {
+        if pf_page_ok(pv0, psz, PageKind.Tp) == 0 {
             return PF_BAD;
         }
         if pf_r8(pv0, psz, 48) != d {

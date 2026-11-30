@@ -2124,3 +2124,4 @@ fn tg_print() -> u64 {
     tg_n = mark;
     return 0;
 }
+@kinds("a test or tool driver: compares its A_, E_, I_, O_, S_, T_ kinds as numbers");

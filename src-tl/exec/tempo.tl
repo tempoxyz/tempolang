@@ -314,14 +314,14 @@ var tp_bh_hit: u64;
 
 // Journaled commitment write (storage/evm.rs set_config_commitment's
 // set_extension): slot i's commitment := h32 (32 bytes), its registration
-// follows; a revert restores both (state.tl J_CC). tp_write_back gives it
+// follows; a revert restores both (state.tl JrKind.Cc). tp_write_back gives it
 // to the node (state_set_config_commitment).
 fn tp_cc_set(i: u64, h32: u64) -> u64 {
     let c = tp_cc_ptr(i);
     if i >= SX_MAXA {
         rt_fatal(99); return 0;
     }
-    let jw = jr_push(J_CC, i, tp_reg[i]);
+    let jw = jr_push(JrKind.Cc, i, tp_reg[i]);
     ev_move(jw, c, 32);
     ev_move(c, h32, 32);
     let on = 0;
@@ -354,7 +354,7 @@ fn tp_cc_set(i: u64, h32: u64) -> u64 {
     }
     tp_reg[i] = 0;
     tp_ccd[i] = 0;
-    if tz_tempo < Fork.T14 {
+    if fork_before(tz_tempo, Fork.T14) {
         return 0;
     }
     let c = tp_cc_ptr(i);
@@ -390,7 +390,7 @@ fn tp_op_millis() -> u64 {
     if ovf != 0 {
         w_store4(d, TP_MAX, TP_MAX, TP_MAX, TP_MAX);
     }
-    return ev_pushw(d) + EV_CONT;
+    return ev_pushw(d) + EvStatus.Cont;
 }
 
 // ---- TIP-1060 storage credits (T7+) --------------------------------------
@@ -508,7 +508,7 @@ fn tp_op_millis() -> u64 {
 // pending refunds, burn min(pending, balance) credits and refund 245k gas
 // each. Returns the gas refunded (already added to sx_refund).
 @grant(rawstate) fn tp_settle_credits(success: u64) -> u64 {
-    if gas_tempo < Fork.T7 || success == 0 {
+    if tempo_before(Fork.T7) || success == 0 {
         return 0;
     }
     let f = sx_lookup(tp_cred);
@@ -582,11 +582,11 @@ fn tp_op_millis() -> u64 {
 // the registered check uses the frame's own account (CALL / STATICCALL).
 fn tp_op_ef() -> u64 {
     let cl = cf_clen;
-    if gas_tempo < Fork.T14 || cl != 1 {
-        return EV_ERR;
+    if tempo_before(Fork.T14) || cl != 1 {
+        return EvStatus.Err;
     }
     if span_ld8(tp_cfcode(cl), cl, 0) != 0xef {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     // cf_code is the interpreter's padded copy (perf lane), so match on the
     // frame's account: registered with code exactly [0xef]. A DELEGATECALL
@@ -597,31 +597,31 @@ fn tp_op_ef() -> u64 {
     }
     let sl = sx_clen[s];
     if tp_reg[s] == 0 || sl != 1 {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     if span_ld8(tp_sxcode(s, sl), sl, 0) != 0xef {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     let a20 = tp_addr20(acct_addr(s), 0);
     let r = tp_if_account_call(a20, cf_data, cf_dlen, cf_gas, tp_env_rec());
     if r != IF_OK {
         tp_unsup = wadd(tp_unsup, 1);
         evm_unsupported = 33;
-        return EV_ERR;
+        return EvStatus.Err;
     }
     if if_pc_gas > cf_gas {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     cf_gas = cf_gas - if_pc_gas;
     if if_pc_success == 2 {
-        return EV_ERR;               // halt (PrecompileError)
+        return EvStatus.Err;               // halt (PrecompileError)
     }
     cf_oaddr = if_pc_out;
     cf_olen = if_pc_out_len;
     if if_pc_success == 1 {
-        return EV_OK;
+        return EvStatus.Ok;
     }
-    return EV_REVERT;
+    return EvStatus.Revert;
 }
 
 // ---- Tempo precompile addresses ------------------------------------------
@@ -632,7 +632,7 @@ fn tp_op_ef() -> u64 {
 // bytes 12..19.
 @span(a, 32) fn tp_is_precompile(a: u64) -> u64 {
     let t = gas_tempo;
-    if t == Fork.None || w_ld(a, 3) != 0 {
+    if fork_is(t, Fork.None) || w_ld(a, 3) != 0 {
         return 0;
     }
     let ext = tp_if_precompile_set(a);   // seam: 0 / 1 decided by the build (zone EVM), 2 the L1 list below
@@ -644,7 +644,7 @@ fn tp_op_ef() -> u64 {
 
 // Tempo L1's is_precompile(spec) for address word a at Tempo fork t,
 // whatever the build's precompile set (zones use it for account namespaces).
-@total fn tp_l1_precompile(a: u64, t: u64) -> u64 {
+@total fn tp_l1_precompile(a: u64, t: Fork) -> u64 {
     if w_ld(a, 3) != 0 {
         return 0;
     }
@@ -669,28 +669,28 @@ fn tp_op_ef() -> u64 {
     if hi == 0x403C0000 || hi == 0xFEEC0000 || hi == 0xDEC00000 || hi == 0xAAAAAAAA || hi == 0xCCCCCCCC || hi == 0x20FC0000 {
         return 1;                    // Genesis
     }
-    if t >= Fork.T3 && (hi == 0xFDC00000 || hi == 0x51653000) {
+    if fork_at(t, Fork.T3) && (hi == 0xFDC00000 || hi == 0x51653000) {
         return 1;
     }
-    if t >= Fork.T5 && hi == 0x4D505000 {
+    if fork_at(t, Fork.T5) && hi == 0x4D505000 {
         return 1;
     }
-    if t >= Fork.T6 && hi == 0xB10C0000 {
+    if fork_at(t, Fork.T6) && hi == 0xB10C0000 {
         return 1;
     }
-    if t >= Fork.T7 && hi == 0x10600000 {
+    if fork_at(t, Fork.T7) && hi == 0x10600000 {
         return 1;
     }
-    if t >= Fork.T8 && hi == 0xC077E000 {
+    if fork_at(t, Fork.T8) && hi == 0xC077E000 {
         return 1;
     }
-    if t >= Fork.T10 && hi == 0x5AF20000 {
+    if fork_at(t, Fork.T10) && hi == 0x5AF20000 {
         return 1;
     }
-    if t >= Fork.T13 && hi == 0x5A560000 {
+    if fork_at(t, Fork.T13) && hi == 0x5A560000 {
         return 1;
     }
-    if t >= Fork.T14 && hi == 0xAACC0000 {
+    if fork_at(t, Fork.T14) && hi == 0xAACC0000 {
         return 1;
     }
     return 0;
@@ -700,7 +700,7 @@ fn tp_op_ef() -> u64 {
 // a TIP-1022 virtual address (bytes 4..13 = 0xFD), not a Tempo precompile,
 // not an Ethereum base precompile (Osaka's set: Tempo forks map to Osaka),
 // not a zone portal id (0x5AD0 0000 0000 0000 0000 0000 prefix, id != 0).
-@span(a, 32) fn tp_valid_native_account(a: u64, t: u64) -> u64 {
+@span(a, 32) fn tp_valid_native_account(a: u64, t: Fork) -> u64 {
     if w_ld(a, 3) != 0 {
         return 1;
     }
@@ -738,7 +738,7 @@ fn tp_op_ef() -> u64 {
 // 0 on Tempo L1 (gas_zone 0) and before T14. Opt-in helper for a zone
 // build's intrinsic seam; tx.tl does not call it.
 @span(to_w, 32) fn tp_zone_reads_gas(sender_w: u64, to_w: u64, has_to: u64) -> Gas {
-    if gas_zone == 0 || gas_tempo < Fork.T14 {
+    if gas_zone == 0 || tempo_before(Fork.T14) {
         return 0;
     }
     let g = gp(GP_COLD_ACCOUNT);
@@ -793,13 +793,13 @@ fn tp_env_rec() -> u64 {
     return ev_pc_delegate;
 }
 
-fn tp_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
+fn tp_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> EvStatus {
     let caller = cf_self;
     if tp_caller != 0 {
         caller = tp_caller - 1;
     }
     if i >= SX_MAXA || caller >= SX_MAXA {
-        rt_fatal(99); return 0;
+        rt_fatal(99); return EvStatus(0);
     }
     let a20 = tp_addr20(acct_addr(i), 0);
     let c20 = tp_addr20(acct_addr(caller), 1);
@@ -812,19 +812,19 @@ fn tp_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
     if r != IF_OK {
         tp_unsup = wadd(tp_unsup, 1);
         evm_unsupported = 34;
-        return EV_ERR;
+        return EvStatus.Err;
     }
     if if_pc_gas > gas || if_pc_success == 2 {
-        return EV_ERR;
+        return EvStatus.Err;
     }
     ev_r_gas = gas - if_pc_gas;
     ev_r_len = if_pc_out_len;
     ev_r_out = ev_alloc_nz(if_pc_out_len);
     ev_move(ev_r_out, if_pc_out, if_pc_out_len);
     if if_pc_success == 1 {
-        return EV_OK;
+        return EvStatus.Ok;
     }
-    return EV_REVERT;
+    return EvStatus.Revert;
 }
 
 // ---- Ethereum built-in precompiles under Tempo ---------------------------
@@ -837,7 +837,7 @@ fn tp_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
 // precompile addresses (TIP-20, fee manager, ...) are NOT prewarmed.
 // Returns the fork whose built-in precompile set and pricing apply.
 @total fn tp_pc_fork(fork: u64) -> u64 {
-    if gas_tempo != Fork.None && gas_tempo < Fork.T1C && fork > FORK_PRAGUE {
+    if tempo_on() && tempo_before(Fork.T1C) && fork > FORK_PRAGUE {
         return FORK_PRAGUE;
     }
     return fork;
@@ -970,7 +970,7 @@ var tp_pwc_gen: u64;
 // configurable roles, so a non-AA tx's validation gas is always 0 and only
 // the validity check is observable.
 @total @pre(i < SX_MAXA) fn tp_root_key_retired(i: u64) -> u64 {
-    if gas_tempo < Fork.T14 {
+    if tempo_before(Fork.T14) {
         return 0;
     }
     return tp_reg[i] != 0;
@@ -982,7 +982,7 @@ var tp_pwc_gen: u64;
 // already charged (the caller dedups; pass charged = 1). Returns the gas, or
 // TP_MAX when the account's root key is retired (tx invalid).
 fn tp_root_key_gas(i: u64, caller: u64, charged: u64) -> Gas {
-    if gas_tempo < Fork.T14 {
+    if tempo_before(Fork.T14) {
         return 0;
     }
     if i >= SX_MAXA {
@@ -1087,7 +1087,7 @@ fn tp_pw_has(t: u64) -> u64 {
     }
     let cold = gp(GP_COLD_ACCOUNT);
     let warm = gp(GP_WARM);
-    if gas_tempo < Fork.T14 {
+    if tempo_before(Fork.T14) {
         return tp_mul(cold, ncalls - 1);
     }
     let g = 0;
@@ -1222,17 +1222,20 @@ fn tp_cd_len(k: u64) -> Len {
 // (the subtraction is a refund of an earlier add in the same tx), so with
 // both values and every amount below 2^192 no sum wraps and the outcome
 // is the same as running the tx on the committer's value.
-const PX_R_ACCT = 1;      // a20(24) status nonce balance(32) codehash(32) load_failed live_empty hint
-const PX_R_SLOT = 2;      // entry a20(24) slot(32) status value(32) additive need(32); additive 3: packed, need = least high half, most low half; 5: capped, need = most; then hint
-const PX_R_EXISTS = 3;    // a20(24) answer
-const PX_R_HASST = 4;     // a20(24) answer
-const PX_R_CC = 5;        // a20(24) status commitment(32)
-const PX_W_DESTROY = 10;  // a20(24)
-const PX_W_CODE = 11;     // a20(24) length code (padded to 8)
-const PX_W_ACCT = 12;     // a20(24) nonce balance(32) codehash(32) hint
-const PX_W_CC = 13;       // a20(24) commitment(32)
-const PX_W_SLOT = 14;     // a20(24) slot(32) value(32) hint
-const PX_END = 15;
+enum PxKind {
+    None,          // no entry: a kind cleared (node/handler_par_tail.tl, a read taken as seen)
+    RAcct,         // a20(24) status nonce balance(32) codehash(32) load_failed live_empty hint
+    RSlot,         // entry a20(24) slot(32) status value(32) additive need(32); additive 3: packed, need = least high half, most low half; 5: capped, need = most; then hint
+    RExists,       // a20(24) answer
+    RHasst,        // a20(24) answer
+    RCc,           // a20(24) status commitment(32)
+    WDestroy = 10, // a20(24)
+    WCode,         // a20(24) length code (padded to 8)
+    WAcct,         // a20(24) nonce balance(32) codehash(32) hint
+    WCc,           // a20(24) commitment(32)
+    WSlot,         // a20(24) slot(32) value(32) hint
+    End,
+}
 
 var px_rec: u64;          // recording this tx (worker)
 var px_div: u64;          // writes are recorded, not passed to the node
@@ -1347,19 +1350,19 @@ fn px_end() -> u64 {
     if px_room(8) == 0 {
         return 0;
     }
-    px_u(PX_END);
+    px_u(PxKind.End);
     if px_bad == 1 {
         return 0;
     }
     let p = 0;
     let j = 0;
     while p < px_pos && j < PX_SCAN fuel PX_SCAN {
-        let k = span_ld64(px_ent(p, 8), 1, 0);
-        if k == PX_END {
+        let k = PxKind(span_ld64(px_ent(p, 8), 1, 0));
+        if k == PxKind.End {
             return px_pos;
         }
-        if k == PX_R_SLOT {
-            // a PX_R_SLOT entry: words a + 8k, k < 19 (a + 112 is limb 2 of the word at a + 96)
+        if k == PxKind.RSlot {
+            // a PxKind.RSlot entry: words a + 8k, k < 19 (a + 112 is limb 2 of the word at a + 96)
             let a = px_ent(p, 152);
             let se = span_ld64(a, 19, 1);
             if se >= SX_MAXS {
@@ -1390,33 +1393,33 @@ fn px_end() -> u64 {
 }
 const PX_SCAN = 1048576;     // entries a record scan visits at most
 
-// The length of a record entry of kind k; c is its code length (PX_W_CODE).
-fn px_klen(k: u64, c: u64) -> u64 {
-    if k == PX_R_SLOT { return 160; }     // the most common kinds first
-    if k == PX_W_SLOT { return 104; }
-    if k == PX_R_ACCT { return 136; }
-    if k == PX_W_ACCT { return 112; }
-    if k == PX_R_EXISTS || k == PX_R_HASST { return 40; }
-    if k == PX_R_CC { return 72; }
-    if k == PX_W_DESTROY { return 32; }
-    if k == PX_W_CODE { return tp_add(40, tp_add(c, 7) & 18446744073709551608); }
-    if k == PX_W_CC { return 64; }
+// The length of a record entry of kind k; c is its code length (PxKind.WCode).
+fn px_klen(k: PxKind, c: u64) -> u64 {
+    if k == PxKind.RSlot { return 160; }     // the most common kinds first
+    if k == PxKind.WSlot { return 104; }
+    if k == PxKind.RAcct { return 136; }
+    if k == PxKind.WAcct { return 112; }
+    if k == PxKind.RExists || k == PxKind.RHasst { return 40; }
+    if k == PxKind.RCc { return 72; }
+    if k == PxKind.WDestroy { return 32; }
+    if k == PxKind.WCode { return tp_add(40, tp_add(c, 7) & 18446744073709551608); }
+    if k == PxKind.WCc { return 64; }
     return 8;
 }
 
 // The length of the record entry at address a (a copy of the record): an
-// entry other than PX_END, followed by at least PX_END's 8 bytes, so 40
-// bytes (the shortest entry, PX_W_DESTROY, has 32).
+// entry other than PxKind.End, followed by at least PxKind.End's 8 bytes, so 40
+// bytes (the shortest entry, PxKind.WDestroy, has 32).
 @span(a, 40) @pre(a < TP_ADDR_MAX) fn px_oplen(a: u64) -> u64 {
-    let k = load64(a);
-    if k == PX_W_CODE { return px_klen(k, load64(a + 32)); }
+    let k = PxKind(load64(a));
+    if k == PxKind.WCode { return px_klen(k, load64(a + 32)); }
     return px_klen(k, 0);
 }
 
 // The length of the record entry at off of px_buf.
 fn px_oplen_at(off: Off) -> u64 {
-    let k = span_ld64(px_ent(off, 8), 1, 0);
-    if k == PX_W_CODE { return px_klen(k, span_ld64(px_ent(off, 40), 5, 4)); }
+    let k = PxKind(span_ld64(px_ent(off, 8), 1, 0));
+    if k == PxKind.WCode { return px_klen(k, span_ld64(px_ent(off, 40), 5, 4)); }
     return px_klen(k, 0);
 }
 
@@ -1804,12 +1807,12 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
 @span(a20, 20) @total fn px_exists(a20: u64) -> u64 {
     let x = tp_if_exists(a20);
     if px_rec == 1 {
-        px_r_ans(PX_R_EXISTS, a20, x);
+        px_r_ans(PxKind.RExists, a20, x);
     }
     return x;
 }
 
-@span(a20, 20) fn px_rhead(k: u64, a20: u64, n: u64) -> u64 {
+@span(a20, 20) fn px_rhead(k: PxKind, a20: u64, n: u64) -> u64 {
     if px_nw != 0 {
         px_bad = 1;
     }
@@ -1822,7 +1825,7 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
 }
 
 @span(a20, 20, bal32, 32, ch32, 32) fn px_r_acct(a20: u64, st: u64, bal32: u64, ch32: u64) -> u64 {
-    if px_rhead(PX_R_ACCT, a20, 136) == 1 {
+    if px_rhead(PxKind.RAcct, a20, 136) == 1 {
         px_u(st);
         px_u(if_nonce);
         px_b(bal32, 32);
@@ -1840,7 +1843,7 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
         px_bad = 1;
     }
     if px_room(160) == 1 {
-        px_u(PX_R_SLOT);
+        px_u(PxKind.RSlot);
         px_u(e);
         px_b(a20, 20);
         px_b(k32, 32);
@@ -1853,7 +1856,7 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
     return 0;
 }
 
-@span(a20, 20) fn px_r_ans(k: u64, a20: u64, ans: u64) -> u64 {
+@span(a20, 20) fn px_r_ans(k: PxKind, a20: u64, ans: u64) -> u64 {
     if px_rhead(k, a20, 40) == 1 {
         px_u(ans);
     }
@@ -1861,14 +1864,14 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
 }
 
 @span(a20, 20, h32, 32) fn px_r_cc(a20: u64, st: u64, h32: u64) -> u64 {
-    if px_rhead(PX_R_CC, a20, 72) == 1 {
+    if px_rhead(PxKind.RCc, a20, 72) == 1 {
         px_u(st);
         px_b(h32, 32);
     }
     return 0;
 }
 
-@span(a20, 20) fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
+@span(a20, 20) fn px_whead(k: PxKind, a20: u64, n: u64) -> u64 {
     px_nw = wadd(px_nw, 1);
     if px_room(n) == 0 {
         return 0;
@@ -1881,7 +1884,7 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
 // tp_write_back's node writes, through the record when px_rec is on
 @span(a20, 20) @pre(a20 < TP_ADDR_MAX) fn px_destroy(a20: u64) -> u64 {
     if px_rec == 1 {
-        px_whead(PX_W_DESTROY, a20, 32);
+        px_whead(PxKind.WDestroy, a20, 32);
     }
     if px_div == 1 {
         return IF_OK;
@@ -1891,7 +1894,7 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
 }
 
 @span(a20, 20, code, n) @pre(a20 < TP_ADDR_MAX) fn px_set_code(a20: u64, code: u64, n: u64) -> u64 {
-    if px_rec == 1 && px_whead(PX_W_CODE, a20, tp_add(48, n)) == 1 {
+    if px_rec == 1 && px_whead(PxKind.WCode, a20, tp_add(48, n)) == 1 {
         px_u(n);
         px_b(code, n);
     }
@@ -1903,7 +1906,7 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
 }
 
 @span(a20, 20, bal32, 32, ch32, 32) @pre(a20 < TP_ADDR_MAX) fn px_set_account(a20: u64, nonce: Nonce, bal32: u64, ch32: CodeHash) -> u64 {
-    if px_rec == 1 && px_whead(PX_W_ACCT, a20, 112) == 1 {
+    if px_rec == 1 && px_whead(PxKind.WAcct, a20, 112) == 1 {
         px_u(nonce);
         px_b(bal32, 32);
         px_b(ch32, 32);
@@ -1917,7 +1920,7 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
 }
 
 @span(a20, 20, h32, 32) @pre(a20 < TP_ADDR_MAX) fn px_set_cc(a20: u64, h32: u64) -> u64 {
-    if px_rec == 1 && px_whead(PX_W_CC, a20, 64) == 1 {
+    if px_rec == 1 && px_whead(PxKind.WCc, a20, 64) == 1 {
         px_b(h32, 32);
     }
     if px_div == 1 {
@@ -1928,7 +1931,7 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
 }
 
 @span(a20, 20, k32, 32, v32, 32) @pre(a20 < TP_ADDR_MAX) fn px_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
-    if px_rec == 1 && px_whead(PX_W_SLOT, a20, 104) == 1 {
+    if px_rec == 1 && px_whead(PxKind.WSlot, a20, 104) == 1 {
         px_b(k32, 32);
         px_b(v32, 32);
         px_u(0);                 // hint (node/handler.tl px_hints)
@@ -2133,19 +2136,19 @@ var px_hm_h4: u64;
 var px_hm_aa: u64;
 var px_hm_h1: u64;
 
-// 1 when a record's read must be checked: kind PX_R_ACCT, PX_R_EXISTS,
-// PX_R_HASST, PX_R_CC of the account; px_wreadk: PX_R_SLOT of slot k32.
-@span(a20, 20) @pre(a20 < TP_ADDR_MAX) fn px_wread(kind: u64, a20: u64) -> u64 {
+// 1 when a record's read must be checked: kind PxKind.RAcct, PxKind.RExists,
+// PxKind.RHasst, PxKind.RCc of the account; px_wreadk: PxKind.RSlot of slot k32.
+@span(a20, 20) @pre(a20 < TP_ADDR_MAX) fn px_wread(kind: PxKind, a20: u64) -> u64 {
     if px_wson == 0 {
         return 1;
     }
-    if kind == PX_R_CC {
+    if kind == PxKind.RCc {
         return px_whas(px_wha(a20, 5));
     }
-    if kind == PX_R_HASST {
+    if kind == PxKind.RHasst {
         return px_whas(px_wha(a20, 4));
     }
-    if kind == PX_R_EXISTS {
+    if kind == PxKind.RExists {
         return px_whas(px_wha(a20, 1)) | px_whas(px_wha(a20, 4));
     }
     return px_whas(px_wha(a20, 1));
@@ -2459,7 +2462,7 @@ fn tp_miss_slot_post(e: u64, st: u64) -> u64 {
     let a20 = tp_addr20(sx_addr + 32 * i, 0);
     let h = tp_if_has_storage(a20);
     if px_rec == 1 {
-        px_r_ans(PX_R_HASST, a20, h);
+        px_r_ans(PxKind.RHasst, a20, h);
     }
     if h == 1 {
         return 1;
@@ -3212,3 +3215,4 @@ fn tp_bat_bound() -> u64 {
     return 0;
 }
 unitless tp_hk_off "a 0/1 flag (the backend takes no hash offers), not an offset";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

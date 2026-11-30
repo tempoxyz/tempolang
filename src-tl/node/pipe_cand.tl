@@ -9,7 +9,7 @@
 // node_propose returns. A validator SIGKILLed between that vote and the
 // block's finalization restarts at the block below it (vg_store_replay)
 // with a journal that re-forms the notarization of a block nobody holds: a
-// lone validator then proposes on it in every later view (PR_NOPARENT, 201)
+// lone validator then proposes on it in every later view (PrNoBlock.NoParent, 201)
 // forever, as tests/node/pipe_devnet step 4 found with the pipelined
 // propose's zero cadence. So vgl_vt_node_propose (node/pipe_glue.tl) gives
 // a proposal to the voter only after ppc_keep appended the block's bytes to
@@ -228,7 +228,7 @@ fn ppc_restore() -> u64 {
             node_block(d, b, bl);
             vt_node_certify(d);
             let s = vt_find(d);
-            if s < VT_N && vt_st[s] == VT_VALID {
+            if s < VT_N && vt_st[s] == VtSt.Valid {
                 ppc_n_rest = wadd(ppc_n_rest, 1);
             }
         }

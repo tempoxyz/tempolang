@@ -212,16 +212,16 @@ var b_lvk: [u8; 32];
     return c;
 }
 
-@span(owner, 32, key, 32, out, 288) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> u64 {
+@span(owner, 32, key, 32, out, 288) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> R3Sum {
     let n = b_bloat / 4;
     if st == 1 {
         if b_isbloat(owner) == 0 {
-            return R3_EMPTY;
+            return R3Sum.Empty;
         }
         n = b_bloat;
     }
     if n == 0 {
-        return R3_EMPTY;
+        return R3Sum.Empty;
     }
     if b_count(n, d) >= 128 {
         // a full branch at depth d
@@ -231,9 +231,9 @@ var b_lvk: [u8; 32];
         pf_w64(out, 288, 40, 33);
         pf_w8(out, 288, 48, 0xa0);
         b_k32(mpt_sl(out, 288, 49, 32), h, 7);
-        return R3_NODE;
+        return R3Sum.Node;
     }
-    return R3_LEAVES;
+    return R3Sum.Leaves;
 }
 
 @span(owner, 32, key, 32, buf, 917504) fn r3p_leaves(st: u64, owner: u64, key: u64, d: u64, buf: u64, cap: u64) -> u64 {

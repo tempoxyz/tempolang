@@ -80,13 +80,15 @@ const DW_EINPROGRESS = 18446744073709551501;
 const DW_DW = 64;
 const DW_DWNS = 16448;
 
-const DW_FREE = 0;
-const DW_CONN = 1;      // dialing: waiting for the connect
-const DW_ACKW = 2;      // auth sent, waiting for ack
-const DW_AUTHW = 3;     // accepted, waiting for auth
-const DW_HELLO = 4;     // Hello sent, waiting for theirs
-const DW_STATUS = 5;    // Status sent, waiting for theirs
-const DW_LIVE = 6;
+enum DwState {
+    Free,
+    Conn,           // dialing: waiting for the connect
+    Ackw,           // auth sent, waiting for ack
+    Authw,          // accepted, waiting for auth
+    Hello,          // Hello sent, waiting for theirs
+    Status,         // Status sent, waiting for theirs
+    Live,
+}
 
 // A connection's handshake as a session (docs/TYPESTATE.md, "Parking"):
 // slot i's state waits in the park table dw_st between polls, and only
@@ -145,7 +147,7 @@ var dw_net: u64;
 var dw_head: [u8; 32];
 var dw_headn: u64;
 var dw_fd: [u64; DW_MAX];
-var dw_st: [u64; DW_MAX];
+var dw_st: [DwState; DW_MAX];
 var dw_c: [u64; DW_MAX];
 var dw_ib: [u64; DW_MAX];
 var dw_in: [u64; DW_MAX];
@@ -835,7 +837,7 @@ fn dw_listen(port: u64) -> u64 {
 fn dw_slot(now: u64) -> DwFree {
     let i = 0;
     while i < DW_MAX fuel DW_MAX {
-        if dw_st[i] == DW_FREE {
+        if dw_st[i] == DwState.Free {
             if dw_ib[i] == 0 {
                 dw_ib[i] = rt_alloc(DW_IN);
                 dw_ob[i] = rt_alloc(DW_OUT);
@@ -944,7 +946,7 @@ fn dw_ecies_rnd() -> u64 {
 }
 
 // Slot i's token while it is in state st, else 0.
-fn dw_is(i: u64, st: u64) -> u64 {
+fn dw_is(i: u64, st: DwState) -> u64 {
     if i < DW_MAX && dw_st[i] == st {
         return i + 1;
     }
@@ -952,32 +954,32 @@ fn dw_is(i: u64, st: u64) -> u64 {
 }
 
 fn dw_dial_of(i: u64) -> DwDial {
-    return dw_is(i, DW_CONN);
+    return dw_is(i, DwState.Conn);
 }
 
 fn dw_ackw_of(i: u64) -> DwAckW {
-    return dw_is(i, DW_ACKW);
+    return dw_is(i, DwState.Ackw);
 }
 
 fn dw_authw_of(i: u64) -> DwAuthW {
-    return dw_is(i, DW_AUTHW);
+    return dw_is(i, DwState.Authw);
 }
 
 fn dw_hellow_of(i: u64) -> DwHelloW {
-    return dw_is(i, DW_HELLO);
+    return dw_is(i, DwState.Hello);
 }
 
 fn dw_statusw_of(i: u64) -> DwStatusW {
-    return dw_is(i, DW_STATUS);
+    return dw_is(i, DwState.Status);
 }
 
 fn dw_live_of(i: u64) -> DwLive {
-    return dw_is(i, DW_LIVE);
+    return dw_is(i, DwState.Live);
 }
 
 // Live slot i's licence for eth and tempo/1 messages (0: not live).
 fn dw_up_of(i: u64) -> DwUp {
-    return dw_is(i, DW_LIVE);
+    return dw_is(i, DwState.Live);
 }
 
 // The slot of token value t (the slot + 1), halting on 0 or past DW_MAX.
@@ -999,38 +1001,38 @@ fn dw_ix(t: u64) -> u64 {
 // Each state's close: the slot freed (a live one counted out).
 fn dw_end_dial(t: DwDial) -> u64 {
     let i = dw_ix(t + 0);
-    dw_st[i] = DW_FREE;
+    dw_st[i] = DwState.Free;
     return dw_shut(i);
 }
 
 fn dw_end_ackw(t: DwAckW) -> u64 {
     let i = dw_ix(t + 0);
-    dw_st[i] = DW_FREE;
+    dw_st[i] = DwState.Free;
     return dw_shut(i);
 }
 
 fn dw_end_authw(t: DwAuthW) -> u64 {
     let i = dw_ix(t + 0);
-    dw_st[i] = DW_FREE;
+    dw_st[i] = DwState.Free;
     return dw_shut(i);
 }
 
 fn dw_end_hellow(t: DwHelloW) -> u64 {
     let i = dw_ix(t + 0);
-    dw_st[i] = DW_FREE;
+    dw_st[i] = DwState.Free;
     return dw_shut(i);
 }
 
 fn dw_end_statusw(t: DwStatusW) -> u64 {
     let i = dw_ix(t + 0);
-    dw_st[i] = DW_FREE;
+    dw_st[i] = DwState.Free;
     return dw_shut(i);
 }
 
 fn dw_end_live(t: DwLive) -> u64 {
     let i = dw_ix(t + 0);
     dw_n_live = mem_sub(dw_n_live, 1);
-    dw_st[i] = DW_FREE;
+    dw_st[i] = DwState.Free;
     return dw_shut(i);
 }
 
@@ -1182,7 +1184,7 @@ fn dw_end_live(t: DwLive) -> u64 {
 // A devp2p base message (Ping, Pong, Disconnect) to slot i once its
 // frames are keyed (our Hello queued), else nothing: 1 queued.
 @grant(dwframe) @span(data, n) @pre(i < DW_MAX) fn dw_send_p2p(i: u64, id: u64, data: u64, n: u64) -> u64 {
-    if id > 3 || dw_st[i] < DW_HELLO {
+    if id > 3 || dw_st[i] < DwState.Hello {
         return 0;
     }
     return dw_send(i, id, data, n);
@@ -1235,7 +1237,7 @@ var dw_ping0: [u8; 8];
         return 0;
     }
     dw_send(i, 0x10, dw_bld, n);
-    dw_st[i] = DW_STATUS;
+    dw_st[i] = DwState.Status;
     return 0;
 }
 
@@ -1243,7 +1245,7 @@ var dw_ping0: [u8; 8];
 // other peers first, then the pool and the newest certificate to it.
 fn dw_go_live(t: DwStatusW) -> u64 {
     let i = dw_ix(t + 0);
-    dw_st[i] = DW_LIVE;
+    dw_st[i] = DwState.Live;
     dw_n_live = mem_inc(dw_n_live);
     dw_n_lived = mem_inc(dw_n_lived);
     // the queued announcements go to every live peer first, so the
@@ -1258,13 +1260,13 @@ fn dw_go_live(t: DwStatusW) -> u64 {
 // queued; 1 when the slot was closed (a bad ack).
 @grant(dwframe) @span(p, pn) fn dw_go_ack(t: DwAckW, p: u64, pn: u64) -> u64 {
     let i = dw_ix(t + 0);
-    if rx_read_ack(dw_conn(i), p, pn) != 0 {
+    if rx_read_ack(dw_conn(i), p, pn) != RxErr.None {
         dw_n_bad = mem_inc(dw_n_bad);
         dw_end_ackw(t);
         return 1;
     }
     dw_hello(i);
-    dw_st[i] = DW_HELLO;
+    dw_st[i] = DwState.Hello;
     dw_t0[i] = dw_now;
     return 0;
 }
@@ -1296,7 +1298,7 @@ fn dw_go_live(t: DwStatusW) -> u64 {
 @pre(t < DW_TGT) fn dw_go_dial(f: DwFree, fd: u64, t: u64) -> u64 {
     let i = dw_ix(f + 0);
     dw_fd[i] = fd;
-    dw_st[i] = DW_CONN;
+    dw_st[i] = DwState.Conn;
     dw_tg[i] = t;
     dw_out[i] = 1;
     dw_hask[i] = 1;
@@ -1338,7 +1340,7 @@ fn dw_go_auth(t: DwDial) -> u64 {
         dw_n_bad = mem_inc(dw_n_bad);
         return dw_end_dial(t);
     }
-    dw_st[i] = DW_ACKW;
+    dw_st[i] = DwState.Ackw;
     dw_t0[i] = dw_now;
     return dw_flush(i);
 }
@@ -1382,7 +1384,7 @@ fn dw_go_accept(f: DwFree, fd: u64) -> u64 {
     let i = dw_ix(f + 0);
     dw_nodelay(fd);
     dw_fd[i] = fd;
-    dw_st[i] = DW_AUTHW;
+    dw_st[i] = DwState.Authw;
     dw_n_in = mem_inc(dw_n_in);
     return 0;
 }
@@ -1419,7 +1421,7 @@ fn dw_accept() -> u64 {
 @span(kb, kbl) fn dw_has_conn(kb: u64, kbl: u64, ko: u64) -> u64 {
     let i = 0;
     while i < DW_MAX fuel DW_MAX {
-        if dw_st[i] != DW_FREE && dw_hask[i] == 1 && dw_eq2(dw_keys, 1024, 64 * i, kb, kbl, ko, 64) == 1 {
+        if dw_st[i] != DwState.Free && dw_hask[i] == 1 && dw_eq2(dw_keys, 1024, 64 * i, kb, kbl, ko, 64) == 1 {
             return 1;
         }
         i = i + 1;
@@ -1912,7 +1914,7 @@ var dw_fcn: u64;
     dw_fcn = n;
     let i = 0;
     while i < DW_MAX fuel DW_MAX {
-        if dw_st[i] == DW_LIVE && dw_tp[i] == 1 {
+        if dw_st[i] == DwState.Live && dw_tp[i] == 1 {
             dw_send_eth(dw_up_of(i), DP_NEW_FIN, dw_fc, n);
             dw_n_fin = mem_inc(dw_n_fin);
         }
@@ -1964,7 +1966,7 @@ fn dw_read_status() -> u64 {
     if id == 3 {
         return 0;
     }
-    if dw_st[i] == DW_HELLO {
+    if dw_st[i] == DwState.Hello {
         if id != 0 || dw_read_hello() != 0 {
             dw_n_bad = mem_inc(dw_n_bad);
             dw_drop(i, 2);
@@ -1990,7 +1992,7 @@ fn dw_read_status() -> u64 {
         }
         return 0;
     }
-    if dw_st[i] == DW_STATUS {
+    if dw_st[i] == DwState.Status {
         if id != 0x10 {
             return 0;
         }
@@ -1999,7 +2001,7 @@ fn dw_read_status() -> u64 {
             dw_drop(i, 0x10);
             return 1;
         }
-        if fi_validate(dw_gen, dw_gtime, dw_headn, dw_now / 1000, dp_fhash, dp_fnext) != FI_OK {
+        if fi_validate(dw_gen, dw_gtime, dw_headn, dw_now / 1000, dp_fhash, dp_fnext) != ForkIdCheck.Ok {
             dw_n_bad = mem_inc(dw_n_bad);
             dw_drop(i, 0x10);
             return 1;
@@ -2007,7 +2009,7 @@ fn dw_read_status() -> u64 {
         // a second connection to a key already live (both sides dialed)
         let j = 0;
         while j < DW_MAX fuel DW_MAX {
-            if j != i && dw_st[j] == DW_LIVE && dw_eq2(dw_keys, 1024, 64 * j, dw_keys, 1024, 64 * i, 64) == 1 {
+            if j != i && dw_st[j] == DwState.Live && dw_eq2(dw_keys, 1024, 64 * j, dw_keys, 1024, 64 * i, 64) == 1 {
                 dw_n_dup = mem_inc(dw_n_dup);
                 dw_drop(i, 5);
                 return 1;
@@ -2020,7 +2022,7 @@ fn dw_read_status() -> u64 {
         }
         return 0;
     }
-    if dw_st[i] != DW_LIVE {
+    if dw_st[i] != DwState.Live {
         return 0;
     }
     if id == 0x12 {
@@ -2059,7 +2061,7 @@ fn dw_read_status() -> u64 {
 @grant(dwframe) @span(p, pn) fn dw_go_authed(t: DwAuthW, p: u64, pn: u64) -> u64 {
     let i = dw_ix(t + 0);
     let c = dw_conn(i);
-    if rx_read_auth(c, p, pn) != 0 {
+    if rx_read_auth(c, p, pn) != RxErr.None {
         dw_n_bad = mem_inc(dw_n_bad);
         dw_end_authw(t);
         return 1;
@@ -2079,7 +2081,7 @@ fn dw_read_status() -> u64 {
         return 1;
     }
     dw_hello(i);
-    dw_st[i] = DW_HELLO;
+    dw_st[i] = DwState.Hello;
     dw_t0[i] = dw_now;
     return 0;
 }
@@ -2109,13 +2111,13 @@ fn dw_read_status() -> u64 {
     let pos = 0;
     let it = 0;
     while it < DW_LOOP fuel 1048576 {
-        if dw_st[i] == DW_FREE {
+        if dw_st[i] == DwState.Free {
             break;
         }
         let have = mem_sub(dw_in[i], pos);
         let p = mem_add(ib, pos);
         let st = dw_st[i];
-        if st == DW_ACKW || st == DW_AUTHW {
+        if st == DwState.Ackw || st == DwState.Authw {
             if have < 2 {
                 break;
             }
@@ -2172,7 +2174,7 @@ fn dw_read_status() -> u64 {
                 break;
             }
             let bp = dw_in_at(i, mem_add(pos, 32), bl);
-            if rx_open_body(c, bp, fs, bl) != 0 || dp_take(c, dw_in_at(i, mem_add(pos, 32), fs), fs) != 0 {
+            if rx_open_body(c, bp, fs, bl) != 0 || dp_take(c, dw_in_at(i, mem_add(pos, 32), fs), fs) != DpErr.None {
                 dw_n_bad = mem_inc(dw_n_bad);
                 dw_close(i);
                 return 1;
@@ -2186,12 +2188,12 @@ fn dw_read_status() -> u64 {
         }
         it = it + 1;
     }
-    if it == DW_LOOP && dw_st[i] != DW_FREE {
+    if it == DW_LOOP && dw_st[i] != DwState.Free {
         // the old loop's fuel ran out
         rt_fatal(70);
         return 1;
     }
-    if dw_st[i] == DW_FREE {
+    if dw_st[i] == DwState.Free {
         return 1;
     }
     if pos > 0 {
@@ -2255,7 +2257,7 @@ var dw_apeer: u64;
         rt_fatal(70);
         return 0;
     }
-    if dw_st[i] != DW_LIVE {
+    if dw_st[i] != DwState.Live {
         return 0;
     }
     dw_ann_q(raw, n, h32);
@@ -2316,9 +2318,9 @@ fn dw_flush_ann() -> u64 {
     rlp_put_hdr_s(dw_bld, DW_BLDN, 16 - h, 0xc0, k);
     let i = 0;
     while i < DW_MAX fuel DW_MAX {
-        if dw_st[i] == DW_LIVE && dw_apeer == 0 && dw_skip_tl == 1 && dw_tl[i] == 1 {
+        if dw_st[i] == DwState.Live && dw_apeer == 0 && dw_skip_tl == 1 && dw_tl[i] == 1 {
             dw_n_askip = mem_add(dw_n_askip, m);
-        } else if dw_st[i] == DW_LIVE && (dw_apeer == 0 || dw_apeer == i + 1) {
+        } else if dw_st[i] == DwState.Live && (dw_apeer == 0 || dw_apeer == i + 1) {
             let sn = mem_add(k, h);
             if dw_send_eth(dw_up_of(i), 0x18, dw_bld_at(mem_sub(16, h), sn), sn) == 1 {
                 dw_n_aout = mem_add(dw_n_aout, m);
@@ -2469,9 +2471,9 @@ fn dw_poll(now: u64) -> u64 {
     }
     let i = 0;
     while i < DW_MAX fuel DW_MAX {
-        if dw_st[i] != DW_FREE {
+        if dw_st[i] != DwState.Free {
             let ev = 1;
-            if dw_st[i] == DW_CONN || dw_ot[i] > dw_oh[i] {
+            if dw_st[i] == DwState.Conn || dw_ot[i] > dw_oh[i] {
                 ev = 5;
             }
             if k >= 20 || ev > 5 {
@@ -2507,7 +2509,7 @@ fn dw_poll(now: u64) -> u64 {
                 // dw_pmap holds slots and U64_ALL
                 rt_fatal(70);
                 return 0;
-            } else if dw_st[s] == DW_CONN {
+            } else if dw_st[s] == DwState.Conn {
                 if (rev & 28) != 0 {
                     dw_connected(s);
                 }
@@ -2524,23 +2526,23 @@ fn dw_poll(now: u64) -> u64 {
     i = 0;
     while i < DW_MAX fuel DW_MAX {
         let st = dw_st[i];
-        if st != DW_FREE {
-            if st != DW_LIVE && now > mem_add(dw_t0[i], DW_HS_MS) {
-                if st == DW_CONN {
+        if st != DwState.Free {
+            if st != DwState.Live && now > mem_add(dw_t0[i], DW_HS_MS) {
+                if st == DwState.Conn {
                     dw_n_dfail = mem_inc(dw_n_dfail);
                 } else {
                     dw_n_bad = mem_inc(dw_n_bad);
                 }
                 dw_drop(i, 0x0b);
-            } else if st == DW_LIVE && now > mem_add(dw_last[i], DW_IDLE_MS) {
+            } else if st == DwState.Live && now > mem_add(dw_last[i], DW_IDLE_MS) {
                 dw_drop(i, 0x0b);
             } else {
-                if st == DW_LIVE && now >= mem_add(dw_ping[i], DW_PING_MS) {
+                if st == DwState.Live && now >= mem_add(dw_ping[i], DW_PING_MS) {
                     dw_ping0[0] = 0xc0;
                     dw_send_p2p(i, 2, dw_ping0, 1);
                     dw_ping[i] = now;
                 }
-                if dw_ot[i] > dw_oh[i] && dw_st[i] != DW_CONN {
+                if dw_ot[i] > dw_oh[i] && dw_st[i] != DwState.Conn {
                     if dw_flush(i) == 0 && dw_ot[i] > dw_oh[i] && now > mem_add(dw_moved[i], DW_STUCK_MS) {
                         dw_drop(i, 255);
                     }

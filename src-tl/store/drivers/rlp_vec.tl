@@ -142,3 +142,4 @@ fn main() -> u64 {
     flush();
     return 0;
 }
+@kinds("a test or tool driver: compares its JS_ kinds as numbers");

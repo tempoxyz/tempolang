@@ -871,3 +871,4 @@ fn main() -> u64 {
     }
     return sd_dst();
 }
+@kinds("a test or tool driver: compares its IF_ kinds as numbers");

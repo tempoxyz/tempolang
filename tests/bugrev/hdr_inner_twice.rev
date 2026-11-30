@@ -1,7 +1,7 @@
 # The val_rpc driver (drivers/node_valrpc.tl) compared each proposal's gas
 # used with imp_u(inner, I_GAS_USED) and imp_u(in2, I_GAS_USED): imp_u
 # applies imp_inner itself, so both sides read a field of the inner
-# header's inner (pool words earlier decodes left; the K_FIX fast path never
+# header's inner (pool words earlier decodes left; the FieldKind.Fix fast path never
 # sets pv). They were equal by chance (0 and 0) until 45b7866f's classification
 # decoded alone left other words there, and tests/node/val_rpc failed on
 # proposals whose gas matched Rust's. imp_inner now returns an InnerHdr and

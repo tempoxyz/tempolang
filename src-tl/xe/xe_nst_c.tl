@@ -53,3 +53,4 @@
     }
     return 2 * n + c;
 }
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

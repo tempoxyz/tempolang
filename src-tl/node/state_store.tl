@@ -33,15 +33,19 @@ const SV_W32B = 33554432;     // SV_MAXA x 32
 const SS_W32B = 134217728;    // SV_MAXS x 32
 const SJ_W32B = 134217728;    // SV_MAXJ x 32
 const WS_POSTB = 8388608;     // SV_MAXA x 8
-const SVJ_ACCT = 1;   // account fields changed: old values saved
-const SVJ_NEWA = 2;   // account appended
-const SVJ_SLOT = 3;   // slot changed: old value saved
-const SVJ_NEWS = 4;   // slot appended
-const SVJ_FLAG = 5;   // account existence flags changed: old sv_st | sv_wiped << 8 | sv_set << 16 saved
-const SVJ_CC = 6;     // config commitment changed: old sv_cc in sj_w1, old sv_ccw in sj_nonce
-const SVS_PARENT = 0; // sv_st: as in the parent state (not created or destroyed this block)
-const SVS_LIVE = 1;   // sv_st: written or created this block, exists
-const SVS_GONE = 2;   // sv_st: destroyed this block and not recreated
+enum SvJournal {
+    Acct = 1, // account fields changed: old values saved
+    NewAcct,  // account appended
+    Slot,     // slot changed: old value saved
+    NewSlot,  // slot appended
+    Flag,     // account existence flags changed: old sv_st | sv_wiped << 8 | sv_set << 16 saved
+    Cc,       // config commitment changed: old sv_cc in sj_w1, old sv_ccw in sj_nonce
+}
+enum SvStatus {
+    Parent, // sv_st: as in the parent state (not created or destroyed this block)
+    Live,   // sv_st: written or created this block, exists
+    Gone,   // sv_st: destroyed this block and not recreated
+}
 
 var sv_ready: u64;
 @capacity(SV_MAXA, drop) var sv_n: u64;
@@ -181,13 +185,13 @@ fn sv_init() -> u64 {
     return SV_NONE;
 }
 
-fn sj_push(kind: u64, idx: u64) -> u64 {
+fn sj_push(kind: SvJournal, idx: u64) -> u64 {
     if sv_loading == 1 {
         return 0;
     }
     if sj_n >= SV_MAXJ {
-        // Journal full: the last entry is the sink (the block is U_CAP).
-        cap_hit(CAP_JOURNAL);
+        // Journal full: the last entry is the sink (the block is ImpErr.UnavCap).
+        cap_hit(CapKind.Journal);
         sj_n = SV_MAXJ - 1;
     }
     let j = sj_n;
@@ -202,8 +206,8 @@ fn sj_push(kind: u64, idx: u64) -> u64 {
 
 @span(addr20, 20) fn sv_add(addr20: u64) -> u64 {
     if sv_n >= SV_MAXA {
-        // Account table full: the last entry is the sink (the block is U_CAP).
-        cap_hit(CAP_ACCOUNTS);
+        // Account table full: the last entry is the sink (the block is ImpErr.UnavCap).
+        cap_hit(CapKind.Accounts);
         sv_n = SV_MAXA - 1;
     }
     let i = sv_n;
@@ -215,10 +219,10 @@ fn sj_push(kind: u64, idx: u64) -> u64 {
     sv_codelen[i] = 0;
     sv_set[i] = 0;
     sv_ccw[i] = 0;
-    sv_st[i] = SVS_PARENT;
+    sv_st[i] = SvStatus.Parent;
     sv_wiped[i] = 0;
     sv_n = i + 1;
-    sj_push(SVJ_NEWA, i);
+    sj_push(SvJournal.NewAcct, i);
     return i;
 }
 
@@ -241,7 +245,7 @@ fn sv_save(i: u64) -> u64 {
     if i >= SV_MAXA {
         exit(SV_HALT);
     }
-    let j = sj_push(SVJ_ACCT, i);
+    let j = sj_push(SvJournal.Acct, i);
     if j >= SV_MAXJ {
         exit(SV_HALT);
     }
@@ -263,7 +267,7 @@ fn sv_save(i: u64) -> u64 {
         return 0;
     }
     if sv_loading == 0 {
-        let j = sj_push(SVJ_FLAG, i);
+        let j = sj_push(SvJournal.Flag, i);
         if j >= SV_MAXJ {
             exit(SV_HALT);
         }
@@ -279,8 +283,8 @@ fn sv_live(i: u64) -> u64 {
     if i >= SV_MAXA {
         exit(SV_HALT);
     }
-    if sv_st[i] != SVS_LIVE {
-        sv_flag(i, SVS_LIVE, sv_wiped[i]);
+    if sv_st[i] != SvStatus.Live {
+        sv_flag(i, SvStatus.Live, sv_wiped[i]);
     }
     return 0;
 }
@@ -401,8 +405,8 @@ fn prestate_reset() -> u64 {
     let a = sv_get(addr20);
     if ss_find(a, key32) == SV_NONE {
         if ss_n >= SV_MAXS {
-            // Slot table full: the last entry is the sink (the block is U_CAP).
-            cap_hit(CAP_SLOTS);
+            // Slot table full: the last entry is the sink (the block is ImpErr.UnavCap).
+            cap_hit(CapKind.Slots);
             ss_trunc(SV_MAXS - 1);   // the old sink leaves the index
             ss_n = SV_MAXS - 1;      // (ss_trunc's bound, for the capacity check)
         }
@@ -488,7 +492,7 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
         exit(SV_HALT);
     }
     if sv_loading == 0 {
-        let j = sj_push(SVJ_CC, i);
+        let j = sj_push(SvJournal.Cc, i);
         if j >= SV_MAXJ {
             exit(SV_HALT);
         }
@@ -517,7 +521,7 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
             mem_copy(out32, sv_cp(i), 32);
             return IF_OK;
         }
-        if sv_st[i] == SVS_GONE || sv_wiped[i] == 1 {
+        if sv_st[i] == SvStatus.Gone || sv_wiped[i] == 1 {
             return IF_OK;
         }
     }
@@ -623,8 +627,8 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
     let s = ss_find(a, slot32);
     if s == SV_NONE {
         if ss_n >= SV_MAXS {
-            // Slot table full: the last entry is the sink (the block is U_CAP).
-            cap_hit(CAP_SLOTS);
+            // Slot table full: the last entry is the sink (the block is ImpErr.UnavCap).
+            cap_hit(CapKind.Slots);
             ss_trunc(SV_MAXS - 1);   // the old sink leaves the index
             ss_n = SV_MAXS - 1;      // (ss_trunc's bound, for the capacity check)
         }
@@ -634,11 +638,11 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
         sv_zero(ss_vp(ns), 32);
         ss_link(ns);
         ss_n = ns + 1;
-        sj_push(SVJ_NEWS, ns);
+        sj_push(SvJournal.NewSlot, ns);
         ss_dirty[ns] = 0;
         s = ns;
     } else {
-        let j = sj_push(SVJ_SLOT, s);
+        let j = sj_push(SvJournal.Slot, s);
         mem_copy(sj_1p(j), ss_vp(s), 32);
     }
     mem_copy(ss_vp(s), val32, 32);
@@ -705,16 +709,16 @@ fn state_revert(cp: u64) -> u64 {
     while sj_n > cp && it < SV_MAXJ fuel SV_MAXJ {
         sj_n = sj_n - 1;
         let j = sj_n;
-        let k = sj_kind[j];
+        let k = SvJournal(sj_kind[j]);
         let i = sj_idx[j];
         it = it + 1;
-        if k == SVJ_NEWA {
+        if k == SvJournal.NewAcct {
             if i <= SV_MAXA {
                 sv_n = i;
             }
-        } else if k == SVJ_SLOT {
+        } else if k == SvJournal.Slot {
             mem_copy(ss_vp(i), sj_1p(j), 32);
-        } else if k == SVJ_NEWS {
+        } else if k == SvJournal.NewSlot {
             if i <= SV_MAXS {
                 ss_trunc(i);
             }
@@ -722,13 +726,13 @@ fn state_revert(cp: u64) -> u64 {
             if i >= SV_MAXA {
                 exit(SV_HALT);
             }
-            if k == SVJ_ACCT {
+            if k == SvJournal.Acct {
                 sv_nonce[i] = sj_nonce[j];
                 sv_code[i] = sj_code[j];
                 sv_codelen[i] = sj_codelen[j];
                 mem_copy(sv_bp(i), sj_1p(j), 32);
                 mem_copy(sv_hp(i), sj_2p(j), 32);
-            } else if k == SVJ_FLAG {
+            } else if k == SvJournal.Flag {
                 sv_st[i] = sj_nonce[j] & 255;
                 sv_wiped[i] = (sj_nonce[j] >> 8) & 255;
                 sv_set[i] = (sj_nonce[j] >> 16) & 255;
@@ -1112,13 +1116,13 @@ fn ws_ext(q: u64, qe: u64) -> u64 {
     let s = 0;
     while s < ss_n fuel SV_MAXS {
         if ss_acct[s] == i && ws_is_zero(ss_vp(s), 32) == 0 {
-            let j = sj_push(SVJ_SLOT, s);
+            let j = sj_push(SvJournal.Slot, s);
             mem_copy(sj_1p(j), ss_vp(s), 32);
             sv_zero(ss_vp(s), 32);
         }
         s = s + 1;
     }
-    sv_flag(i, SVS_GONE, 1);
+    sv_flag(i, SvStatus.Gone, 1);
     sv_set[i] = 1;   // journaled by sv_flag (restored on revert)
     sv_set_cc(i, ws_zero32);
     return IF_OK;
@@ -1142,10 +1146,10 @@ fn ws_ext(q: u64, qe: u64) -> u64 {
     if i >= SV_MAXA {
         exit(SV_HALT);
     }
-    if sv_st[i] == SVS_GONE {
+    if sv_st[i] == SvStatus.Gone {
         return 0;
     }
-    if sv_st[i] == SVS_LIVE {
+    if sv_st[i] == SvStatus.Live {
         return 1;
     }
     if ws_live == 1 {
@@ -1182,7 +1186,7 @@ fn ws_ext(q: u64, qe: u64) -> u64 {
         if i >= SV_MAXA {
             exit(SV_HALT);
         }
-        if sv_st[i] == SVS_GONE {
+        if sv_st[i] == SvStatus.Gone {
             return 0;
         }
         let s = 0;
@@ -1329,7 +1333,7 @@ fn ws_root(out32: u64) -> u64 {
                 // absent, or destroyed this block: storage starts empty
                 mem_copy(ws_sroot, wt_emptyp(), 32);
             }
-            if sv_st[i] == SVS_GONE {
+            if sv_st[i] == SvStatus.Gone {
                 let mg = wt_need_n;
                 root = wt_del(root, ws_keyp(), 64, 0);
                 ws_tag_needs(mg, i * 2);

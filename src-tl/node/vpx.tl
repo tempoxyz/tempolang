@@ -393,7 +393,7 @@ fn vpx_idle() -> u64 {
     if vpx_on == 1 && imp_px_pub == 1 && mem_eq(d, bufaddr(vpx_hd), 32) == 1 {
         return 1;
     }
-    if vt_st[s] != VT_HAVE || vtx_ovl_has(d) == 1 {
+    if vt_st[s] != VtSt.Have || vtx_ovl_has(d) == 1 {
         return 0;
     }
     let pd = vpx_vpar(s);
@@ -590,7 +590,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
     }
     vtx_ovl_drop(0);
     state_par_settle();
-    if e == U_PXW {
+    if e == ImpErr.UnavPxw {
         return 0;
     }
     return 1;
@@ -679,7 +679,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
     }
     vtx_ovl_drop(0);
     state_par_settle();
-    if e == U_PXW {
+    if e == ImpErr.UnavPxw {
         return 0;
     }
     return 1;
@@ -794,3 +794,4 @@ fn vpl_imp_px_hot(txs: u64, n: u64) -> u64 { return imp_px_hot(txs, n); }
 
 unitless vpx_sl.off "a byte offset in a span, kept u64: callers pass 24 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
 unitless vpl_state_begin_block.parent_root32 "the parent state root, kept u64: callers pass 0 (none) and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

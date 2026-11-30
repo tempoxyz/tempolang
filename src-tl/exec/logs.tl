@@ -22,10 +22,10 @@
 //                                    (valid until the next lg_rlp / lg_hash)
 //   lg_item_rlp(k, out, cap) -> len  one log's RLP at out (receipts)
 //   lg_hash(out32)                   keccak256(lg_rlp bytes)
-// Reverts: each journaled log pushes a journal entry of its own kind (LG_J,
+// Reverts: each journaled log pushes a journal entry of its own kind (JrKind.Log,
 // which jr_revert ignores) naming the log, so a log survives exactly while
 // that entry is still in the journal: below jr_n and not overwritten by
-// entries pushed after a revert (kind LG_J and index k at its slot).
+// entries pushed after a revert (kind JrKind.Log and index k at its slot).
 // lg_sync() (also run at every add, so survivors stay a prefix) drops
 // reverted logs; an lg_append log (jpos LG_KEEP) always survives. Records
 // live in an mmap'd heap: per log
@@ -33,7 +33,6 @@
 
 @deterministic;
 
-const LG_J = 64;              // journal kind (state.tl's J_x stop at 11)
 const LG_MAX = 1048576;       // logs per transaction
 const LG_HEAP = 1073741824;   // record bytes (mmap'd, touched on use)
 const LG_HEAPW = 134217728;   // LG_HEAP / 8 words
@@ -138,7 +137,7 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
         }
         let jn = jr_n;
         if j < jn && j < SX_JMAX {
-            if jr_k[j] == LG_J && jr_a[j] == n - 1 {
+            if jr_k[j] == JrKind.Log && jr_a[j] == n - 1 {
                 break;
             }
         }
@@ -174,7 +173,7 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
     let jpos = LG_KEEP;
     if keep == 0 {
         jpos = jr_n;
-        jr_push(LG_J, ln, 0);
+        jr_push(JrKind.Log, ln, 0);
     }
     span_st64(lg_t(), LG_MAX + 1, ln, hp);
     lg_sw(hp, jpos);

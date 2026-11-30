@@ -700,3 +700,4 @@ fn main() -> u64 {
     }
     return 0;
 }
+@kinds("a test or tool driver: compares its CB_ kinds as numbers");

@@ -11,17 +11,19 @@ const RLP_E_CAP = 13;
 // Capacity limits. A fixed-size table, pool or buffer that a block (or the
 // input stream) would overflow sets cap_full to the first CAP_* hit instead
 // of ending the process: the caller gets an error or a sink, and the block
-// is reported unavailable (U_CAP), never valid or invalid. Drivers clear
+// is reported unavailable (ImpErr.UnavCap), never valid or invalid. Drivers clear
 // cap_full before each block.
-const CAP_INPUT = 1;     // an input line longer than the input buffer
-const CAP_POOL = 2;      // codec pool slots
-const CAP_ENC = 3;       // RLP encoder buffer
-const CAP_JOURNAL = 4;   // state journal entries
-const CAP_ACCOUNTS = 5;  // accounts touched by one block
-const CAP_SLOTS = 6;     // storage slots touched by one block
+enum CapKind {
+    Input = 1,     // an input line longer than the input buffer
+    Pool,      // codec pool slots
+    Enc,       // RLP encoder buffer
+    Journal,   // state journal entries
+    Accounts,  // accounts touched by one block
+    Slots,     // storage slots touched by one block
+}
 var cap_full: u64;
 
-@total fn cap_hit(c: u64) -> u64 {
+@total fn cap_hit(c: CapKind) -> u64 {
     if cap_full == 0 {
         cap_full = c;
     }
@@ -102,7 +104,7 @@ var enc_nh: u64;
 @halts("unreviewed") fn enc_byte(b: u64) -> u64 {
     let p = wp;
     if p >= ENC_CAP {
-        return cap_hit(CAP_ENC);
+        return cap_hit(CapKind.Enc);
     }
     if b > 255 {
         exit(72);
@@ -115,7 +117,7 @@ var enc_nh: u64;
 @span(a, n) fn enc_copy(a: u64, n: u64) -> u64 {
     let p = wp;
     if n > ENC_CAP || p > ENC_CAP - n {
-        return cap_hit(CAP_ENC);
+        return cap_hit(CapKind.Enc);
     }
     enc_mv(enc_at(p, n), a, n);
     wp = p + n;

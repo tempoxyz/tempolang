@@ -34,24 +34,24 @@
 // finalized view). bp_dec checks a part; bp_rx picks its slot (bp_pick)
 // and loads it into bps_*, where bp_seq places it by the stream's rules.
 // Part 0 of view v opens a stream when v is the node's view or the next
-// (part 0 of any other view is dropped: BP_R_VIEW; a slot whose stream is
-// of neither is reused, an open one aborted: BP_R_NEWER); every later part
+// (part 0 of any other view is dropped: BpWhy.View; a slot whose stream is
+// of neither is reused, an open one aborted: BpWhy.Newer); every later part
 // must come from the same peer, of the same epoch and view, with the next
-// index (else BP_R_ORDER: a gap, a duplicate, a part out of order); a part
+// index (else BpWhy.Order: a gap, a duplicate, a part out of order); a part
 // of a view no slot holds is dropped (BP_A_STALE when a slot holds a later
 // view); a part from a peer the caller says does not lead the view aborts
-// its stream (BP_R_LEADER); a malformed one too (BP_R_MALFORMED: the
+// its stream (BpWhy.Leader); a malformed one too (BpWhy.Malformed: the
 // stream of its view, or with its header unread the sender's open stream);
 // a final part whose count differs from the transactions streamed
-// (BP_R_COUNT); the leader's abort part (BP_R_PEER). A stream of a view
+// (BpWhy.Count); the leader's abort part (BpWhy.Peer). A stream of a view
 // the node has not entered never times out; once it has, an open stream
 // with no part for BP_TMO_MS since the view started or since its last
 // part, whichever is later, is aborted (bp_due, then bp_tick:
-// BP_R_TIMEOUT). The final part ends the stream (bps_st 2) with its digest,
+// BpWhy.Timeout). The final part ends the stream (bps_st 2) with its digest,
 // until the view's channel 3 block arrives, the view is finalized or
 // BP_KEEP_MS pass after it (bp_cur), or a newer stream reuses its slot. The
-// glue adds BP_R_BLOCK (the block came before the final part), BP_R_VERIFY
-// (the verifier gave up) and BP_R_LEADER for a stream whose part 0 came
+// glue adds BpWhy.Block (the block came before the final part), BpWhy.Verify
+// (the verifier gave up) and BpWhy.Leader for a stream whose part 0 came
 // before its view's leader was known (provisional) once that leader is
 // known and is not the stream's peer.
 
@@ -75,29 +75,35 @@ const BP_KEEP_MS = 10000;       // an ended stream waits this long for its block
 const BP_NS = 2;                // stream slots: the node's view and the next
 
 // Errors of bp_dec.
-const BP_E_SHORT = 1;           // shorter than the header
-const BP_E_TAG = 2;             // another tag or version
-const BP_E_FLAGS = 3;           // unknown flags, or final and abort both
-const BP_E_ABORT = 4;           // an abort part with bytes after its header
-const BP_E_ENV = 5;             // part 0 shorter than its env record
-const BP_E_EXTRA = 6;           // the extra data past BP_XMAX or the part
-const BP_E_COUNT = 7;           // no count, or over BP_TXS
-const BP_E_TX = 8;              // a transaction of length 0 or past the part
-const BP_E_FIN = 9;             // a final part without its digest and count
-const BP_E_TRAIL = 10;          // bytes after the part's end
+enum BpErr {
+    None,           // read
+    Short,          // shorter than the header
+    Tag,            // another tag or version
+    Flags,          // unknown flags, or final and abort both
+    Abort,          // an abort part with bytes after its header
+    Env,            // part 0 shorter than its env record
+    Extra,          // the extra data past BP_XMAX or the part
+    Count,          // no count, or over BP_TXS
+    Tx,             // a transaction of length 0 or past the part
+    Fin,            // a final part without its digest and count
+    Trail,          // bytes after the part's end
+}
 
 // Abort reasons (the glue's counters are indexed by them).
-const BP_R_MALFORMED = 1;
-const BP_R_LEADER = 2;
-const BP_R_ORDER = 3;
-const BP_R_TIMEOUT = 4;
-const BP_R_NEWER = 5;
-const BP_R_PEER = 6;
-const BP_R_COUNT = 7;
-const BP_R_BLOCK = 8;
-const BP_R_VERIFY = 9;
-const BP_NR = 10;
-const BP_R_VIEW = 10;           // a drop reason only: part 0 of a view neither the node's nor the next
+enum BpWhy {
+    None,           // none (a stream gone with its block)
+    Malformed,
+    Leader,
+    Order,
+    Timeout,
+    Newer,
+    Peer,
+    Count,
+    Block,
+    Verify,
+    View,           // a drop reason only: part 0 of a view neither the node's nor the next
+}
+const BP_NR = 10;               // the abort reasons are below this (the glue's counters)
 
 // bp_seq's actions (bits).
 const BP_A_BEGIN = 1;           // a stream opened: its env at bpd_env
@@ -130,7 +136,7 @@ var bps_from: u64;              // the peer that sent part 0
 var bps_next: u64;              // the next part's index
 var bps_n: u64;                 // transactions so far
 var bps_t: u64;                 // the last part's time, or the view's start when later (ms)
-var bps_why: u64;               // the last abort or drop reason
+var bps_why: BpWhy;              // the last abort or drop reason
 var bps_dig: [u8; 32];          // ended: the header digest
 
 // The slots (bps_* each, and what bp_rx and bp_cur keep beside).
@@ -174,11 +180,11 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
     return q;
 }
 
-// Part p (n bytes) checked and read into bpd_*: 0, or a BP_E_* error.
+// Part p (n bytes) checked and read into bpd_*: BpErr.None, or the error.
 // Budget: today's static bound, ratchets down (a part's header, then
 // bp_walk over at most BP_TXS records; target ~20k).
 @insns(57544)
-@span(p, n) fn bp_dec(p: u64, n: u64) -> u64 {
+@span(p, n) fn bp_dec(p: u64, n: u64) -> BpErr {
     bpd_env = 0;
     bpd_xn = 0;
     bpd_k = 0;
@@ -187,15 +193,15 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
     bpd_dig = 0;
     bpd_total = 0;
     if n < BP_HDR || n > BP_PMAX {
-        return BP_E_SHORT;
+        return BpErr.Short;
     }
     let h = mem_sl(p, n, 0, BP_HDR);
     if load8(h) != BP_TAG || load8(h + 1) != BP_VER {
-        return BP_E_TAG;
+        return BpErr.Tag;
     }
     let f = load8(h + 2);
     if f >= 3 {
-        return BP_E_FLAGS;
+        return BpErr.Flags;
     }
     bpd_flags = f;
     bpd_epoch = load64(h + 3);
@@ -203,38 +209,38 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
     bpd_idx = load64(h + 19);
     if f == BP_F_ABORT {
         if n != BP_HDR {
-            return BP_E_ABORT;
+            return BpErr.Abort;
         }
-        return 0;
+        return BpErr.None;
     }
     let o = BP_HDR;
     if bpd_idx == 0 {
         if n < BP_HDR + BP_ENV {
-            return BP_E_ENV;
+            return BpErr.Env;
         }
         let xn = load64(mem_sl(p, n, BP_HDR + 124, 8));
         bpd_env = BP_HDR;
         if xn > BP_XMAX || xn > n - (BP_HDR + BP_ENV) {
-            return BP_E_EXTRA;
+            return BpErr.Extra;
         }
         bpd_xn = xn;
         o = BP_HDR + BP_ENV + xn;
     }
     if o > n {
-        return BP_E_COUNT;
+        return BpErr.Count;
     }
     let r0 = n - o;
     if r0 < 8 {
-        return BP_E_COUNT;
+        return BpErr.Count;
     }
     let k = load64(mem_sl(p, n, o, 8));
     if k > BP_TXS {
-        return BP_E_COUNT;
+        return BpErr.Count;
     }
     let t0 = o + 8;
     let q = bp_walk(p, n, t0, k);
     if q < t0 || q > n {
-        return BP_E_TX;
+        return BpErr.Tx;
     }
     bpd_tx = t0;
     bpd_k = k;
@@ -243,21 +249,21 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
     if f == BP_F_FINAL {
         let r = n - q;
         if r < BP_FIN {
-            return BP_E_FIN;
+            return BpErr.Fin;
         }
         bpd_dig = q;
         bpd_total = load64(mem_sl(p, n, q + 32, 8));
         e = q + BP_FIN;
     }
     if e != n {
-        return BP_E_TRAIL;
+        return BpErr.Trail;
     }
-    return 0;
+    return BpErr.None;
 }
 
 // The open stream aborted for reason r: BP_A_ABORT, or BP_A_DROP when none
 // was open (an ended stream stays).
-@total fn bp_kill(r: u64) -> u64 {
+@total fn bp_kill(r: BpWhy) -> u64 {
     bps_why = r;
     if bps_st == 1 {
         bps_st = 0;
@@ -275,7 +281,7 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
 @insns(159)
 @span(p, n) fn bp_seq(p: u64, n: u64, e: u64, from: u64, lok: u64, now: u64) -> u64 {
     if e != 0 {
-        return bp_kill(BP_R_MALFORMED);
+        return bp_kill(BpWhy.Malformed);
     }
     let v = bpd_view;
     let same = 0;
@@ -283,7 +289,7 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
         same = 1;
     }
     if bpd_flags == BP_F_ABORT {
-        bps_why = BP_R_PEER;
+        bps_why = BpWhy.Peer;
         if same == 1 {
             bps_st = 0;
             return BP_A_ABORT;
@@ -291,7 +297,7 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
         return BP_A_DROP;
     }
     if lok == 0 {
-        return bp_kill(BP_R_LEADER);
+        return bp_kill(BpWhy.Leader);
     }
     if bps_st != 0 && v < bps_view {
         return BP_A_STALE;
@@ -301,14 +307,14 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
         if bps_st != 0 && v == bps_view {
             // a second part 0 for the view: an ended stream goes too
             bps_st = 0;
-            bps_why = BP_R_ORDER;
+            bps_why = BpWhy.Order;
             return BP_A_ABORT;
         }
         if bpd_flags == BP_F_FINAL && bpd_total != bpd_k {
-            return bp_kill(BP_R_COUNT);
+            return bp_kill(BpWhy.Count);
         }
         if bps_st == 1 {
-            bps_why = BP_R_NEWER;
+            bps_why = BpWhy.Newer;
             a = BP_A_ABORT;
         }
         bps_st = 1;
@@ -324,13 +330,13 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
             // after the final part, from the stream's own leader: it goes too
             if bps_st == 2 && same == 1 {
                 bps_st = 0;
-                bps_why = BP_R_ORDER;
+                bps_why = BpWhy.Order;
                 return BP_A_ABORT;
             }
-            return bp_kill(BP_R_ORDER);
+            return bp_kill(BpWhy.Order);
         }
         if bpd_flags == BP_F_FINAL && bpd_total != wadd(bps_n, bpd_k) {
-            return bp_kill(BP_R_COUNT);
+            return bp_kill(BpWhy.Count);
         }
         bps_next = wadd(bps_next, 1);
         bps_n = wadd(bps_n, bpd_k);
@@ -346,7 +352,7 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
 }
 
 // The loaded open stream with neither a part nor its view's start since
-// BP_TMO_MS before now (bps_t): aborted (BP_R_TIMEOUT), 1. Only for a
+// BP_TMO_MS before now (bps_t): aborted (BpWhy.Timeout), 1. Only for a
 // stream of a view the node has entered (bp_due loads it).
 // Budget: today's static bound, ratchets down (a timeout compare).
 @insns(25)
@@ -355,7 +361,7 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
         return 0;
     }
     bps_st = 0;
-    bps_why = BP_R_TIMEOUT;
+    bps_why = BpWhy.Timeout;
     return 1;
 }
 
@@ -407,16 +413,16 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
 // whose stream is of neither (the older first); with its header unread,
 // the sender's open stream (the older first). BP_NS: none (bp_seq places
 // it in an empty stream: dropped), BP_NS + 1: part 0 of another view
-// (BP_R_VIEW), BP_NS + 2: a part older than a slot's stream (BP_A_STALE).
+// (BpWhy.View), BP_NS + 2: a part older than a slot's stream (BP_A_STALE).
 // Budget: today's static bound, ratchets down (compares over both slots).
 @insns(95)
-@total fn bp_pick(e: u64, from: u64, lok: u64) -> u64 {
+@total fn bp_pick(e: BpErr, from: u64, lok: u64) -> u64 {
     let v = bpd_view;
     let st0 = bpx_st[0];
     let st1 = bpx_st[1];
     let v0 = bpx_view[0];
     let v1 = bpx_view[1];
-    if e != 0 && e < BP_E_ABORT {
+    if e != BpErr.None && e < BpErr.Abort {
         let o = BP_NS;
         if st0 == 1 && bpx_from[0] == from {
             o = 0;
@@ -432,7 +438,7 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
     if st1 != 0 && v1 == v {
         return 1;
     }
-    if e == 0 && lok != 0 && bpd_idx == 0 && bpd_flags != BP_F_ABORT {
+    if e == BpErr.None && lok != 0 && bpd_idx == 0 && bpd_flags != BP_F_ABORT {
         if bpd_epoch != bp_ce || v < bp_cv || v - bp_cv > 1 {
             return BP_NS + 1;
         }
@@ -473,16 +479,16 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
 // when it does not come from its view's leader, 2 when the leader is not
 // known yet (the stream is provisional until a part with lok 1 or the
 // glue confirms it). bp_seq's BP_A_* actions (an abort of the stream a new
-// one replaced: BP_A_ABORT, BP_R_NEWER); bps_s is the slot (BP_NS: none)
+// one replaced: BP_A_ABORT, BpWhy.Newer); bps_s is the slot (BP_NS: none)
 // and bps_* its stream.
 // Budget: today's static bound, ratchets down (bp_pick, the slot's load
 // and store and bp_seq).
 @insns(477)
-@span(p, n) fn bp_rx(p: u64, n: u64, e: u64, from: u64, lok: u64, now: u64) -> u64 {
+@span(p, n) fn bp_rx(p: u64, n: u64, e: BpErr, from: u64, lok: u64, now: u64) -> u64 {
     let s = bp_pick(e, from, lok);
     if s == BP_NS + 1 {
         bps_s = BP_NS;
-        bps_why = BP_R_VIEW;
+        bps_why = BpWhy.View;
         return BP_A_DROP;
     }
     if s == BP_NS + 2 {
@@ -490,11 +496,11 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
         return BP_A_STALE;
     }
     let ev = 0;
-    if e == 0 && s < BP_NS && bpx_st[s] != 0 && bpx_view[s] != bpd_view {
+    if e == BpErr.None && s < BP_NS && bpx_st[s] != 0 && bpx_view[s] != bpd_view {
         // a new stream reuses the slot
         if bpx_st[s] == 1 {
             ev = BP_A_ABORT;
-            bps_why = BP_R_NEWER;
+            bps_why = BpWhy.Newer;
         }
         bpx_st[s] = 0;
     }
@@ -569,7 +575,7 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
 
 // Slot s's provisional stream once its view's leader is known: ok 1 (the
 // leader is the stream's peer) confirms it; ok 0 aborts it, ended or not
-// (BP_R_LEADER): BP_A_ABORT, bps_s = s. 0 otherwise.
+// (BpWhy.Leader): BP_A_ABORT, bps_s = s. 0 otherwise.
 @total fn bp_conf(s: u64, ok: u64) -> u64 {
     if s >= BP_NS || bpx_st[s] == 0 || bpx_pv[s] == 0 {
         return 0;
@@ -580,12 +586,12 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
     }
     bpx_st[s] = 0;
     bps_s = s;
-    bps_why = BP_R_LEADER;
+    bps_why = BpWhy.Leader;
     return BP_A_ABORT;
 }
 
 // The channel 3 block of view v (epoch) arrived: a stream still open for v
-// or an earlier view goes (bit s: aborted, BP_R_BLOCK), an ended one of an
+// or an earlier view goes (bit s: aborted, BpWhy.Block), an ended one of an
 // earlier view too (bit BP_NS + s: its block never came); bps_h is the
 // slot whose stream of v ended (its digest to compare; the glue empties it,
 // bp_drop), BP_NS when none. A later view's stream stays.

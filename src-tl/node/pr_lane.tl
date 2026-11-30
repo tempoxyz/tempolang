@@ -177,3 +177,4 @@ fn prl_short(l: u64) -> u64 {
     vt_n_prl_late = wadd(vt_n_prl_late, 1);
     return 1;
 }
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

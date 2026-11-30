@@ -18,7 +18,7 @@
 //   inv 1 with base fee 0); gas <= the head's gas limit and the fork's
 //   per-tx cap (inv 2, 21); valid_after <= now < valid_before (inv 3, 4,
 //   16); one call, not a create, value 0 (inv 6, 7, 8); a plain secp256k1
-//   signature (sig_parse, sg_type SG_SECP, no keychain user: inv 9, 23,
+//   signature (sig_parse, sg_type SigType.Secp, no keychain user: inv 9, 23,
 //   no access-key paths); intrinsic gas (tp_aa_intrinsic for one call:
 //   GP_TX + calldata tokens * GP_TX_DATA_ZERO, plus HD_EXP_GAS, and the
 //   EIP-7623 floor; hd_intr_ok, inv 10); the fee token the tx's own
@@ -35,7 +35,7 @@
 // adds one check: the sender's root key is not retired (tp_root_key_retired:
 // its config commitment, exec/tempo.tl tp_cc_load, is zero, read IF_OK, or
 // exec_tx would make the tx unavailable, tp_cc_bad). Its roles add no gas:
-// no configurable signature (sg_prim SG_SECP), no keychain, key
+// no configurable signature (sg_prim SigType.Secp), no keychain, key
 // authorization or fee payer, so hd_ca_role and hd_t14_roles charge 0 and
 // the intrinsic gas is T12's; ca_seed only writes transient storage; one
 // call, so tp_aa_access_gas's T14 rule is not reached; gas_set_fork's T14
@@ -206,7 +206,7 @@ const AF_PUB = 62;
 // The pl_exec flags before exec_tx (moved from node/rpc_pool.tl): no
 // simulation, validation only unless TL_POOL_EXEC=1 (xmode), the halt and
 // return state cleared.
-@ensures(result == 0 && hd_rpc == 0 && tz_rpc == 0 && hd_inv_last == 0 && ev_halt_set == 0 && ev_halt_create == 0 && ev_r_out == 0 && ev_r_len == 0 && na_txerr == 0 && hd_fc_last == 0)
+@ensures(result == 0 && hd_rpc == 0 && tz_rpc == 0 && hd_inv_last == 0 && ev_halt_set == 0 && ev_halt_create == 0 && ev_r_out == 0 && ev_r_len == 0 && na_txerr == TxErr.None && hd_fc_last == 0)
 @modifies(hd_rpc, tz_rpc, hd_inv_last, hd_vonly, tz_vonly, ev_halt_set, ev_halt_create, ev_r_out, ev_r_len, na_txerr, hd_fc_last)
 fn af_pre(xmode: u64) -> u64 {
     hd_rpc = 0;
@@ -220,7 +220,7 @@ fn af_pre(xmode: u64) -> u64 {
     ev_halt_create = 0;
     ev_r_out = 0;
     ev_r_len = 0;
-    na_txerr = 0;
+    na_txerr = TxErr.None;
     hd_fc_last = 0;
     return 0;
 }
@@ -300,7 +300,7 @@ fn af_shape(t: u64) -> u64 {
     }
     let f = fld(s, T_SIG);
     let fl = pool_l(f);
-    if sig_parse(DEC_DEP, pool_span(f, fl), fl, SIGM_TEMPO) != 0 || sg_type != SG_SECP || sg_prim != SG_SECP || sg_user != 0 {
+    if sig_parse(DEC_DEP, pool_span(f, fl), fl, SigMode.Tempo) != 0 || sg_type != SigType.Secp || sg_prim != SigType.Secp || sg_user != 0 {
         return 0;
     }
     let gl: Gas = pool_v(fld(s, 3));
@@ -320,13 +320,13 @@ fn af_shape(t: u64) -> u64 {
 // The per-head facts for env (header above): 1 when they all hold.
 @ensures(result <= 1)
 @span(env, BE_SIZE) fn af_facts(env: u64) -> u64 {
-    let hf = load64(env + BE_HARDFORK);
+    let hf = hf_load(env + BE_HARDFORK);
     let fk = na_tempo(hf);
-    if hf == 0 || fk < Fork.T12 || fk > Fork.T15 {
+    if hf_is(hf, Hardfork.Genesis) || fork_before(fk, Fork.T12) || fork_after(fk, Fork.T15) {
         return 0;
     }
     af_t14 = 0;
-    if fk >= Fork.T14 {
+    if fork_at(fk, Fork.T14) {
         af_t14 = 1;
     }
     gas_set_fork(FORK_OSAKA, fk);
@@ -699,3 +699,4 @@ fn af_take() -> u64 {
     af_n_fast = wadd(af_n_fast, 1);
     return 1;
 }
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

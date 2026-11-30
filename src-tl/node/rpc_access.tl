@@ -315,7 +315,7 @@ fn ra_write(used: u64, err: u64) -> u64 {
     return p;
 }
 
-// The error message of a failed run (k: RC_REVERT / RC_HALT) into rc_msg;
+// The error message of a failed run (k: RcOutcome.Revert / RcOutcome.Halt) into rc_msg;
 // eth_call's own error path builds it (the error it sets is not sent). A
 // Tempo precompile error prints as tempo's to_string of it: the Debug form
 // of the jsonrpsee ErrorObject (code 3, the message, the data).
@@ -323,8 +323,8 @@ var ra_m1: [u8; 48] = "ErrorObject { code: ServerError(3), message: ";
 var ra_m2: [u8; 32] = ", data: Some(RawValue(";
 var ra_m3: [u8; 8] = ")) }";
 var ra_bufb: [u8; 65536];
-fn ra_err_msg(k: u64, gl: u64) -> u64 {
-    if k != RC_REVERT {
+fn ra_err_msg(k: RcOutcome, gl: u64) -> u64 {
+    if k != RcOutcome.Revert {
         rc_fail_halt(rc_halt, gl);
         return 0;
     }
@@ -393,10 +393,10 @@ fn ra_err_msg(k: u64, gl: u64) -> u64 {
     rc_trace = 2;
     let k = rc_exec(gl);
     rc_trace = 0;
-    if k == RC_INVALID {
+    if k == RcOutcome.Invalid {
         return rc_fail_invalid();
     }
-    if k == RC_NA {
+    if k == RcOutcome.Na {
         return rpc_fail(1, 32603, rc_m_na, 40);
     }
     let used = rc_used;
@@ -423,7 +423,7 @@ fn ra_err_msg(k: u64, gl: u64) -> u64 {
         return rpc_fail(1, 32000, rm_ra_big, 32);
     }
     ra_sorted();
-    if k != RC_OK {
+    if k != RcOutcome.Ok {
         ra_err_msg(k, gl);
         return ra_write(used, 1);
     }
@@ -431,13 +431,13 @@ fn ra_err_msg(k: u64, gl: u64) -> u64 {
         return rpc_fail(1, 32000, rm_ra_big, 32);
     }
     let k2 = rc_exec(gl);
-    if k2 == RC_INVALID {
+    if k2 == RcOutcome.Invalid {
         return rc_fail_invalid();
     }
-    if k2 == RC_NA {
+    if k2 == RcOutcome.Na {
         return rpc_fail(1, 32603, rc_m_na, 40);
     }
-    if k2 != RC_OK {
+    if k2 != RcOutcome.Ok {
         ra_err_msg(k2, gl);
         return ra_write(rc_used, 1);
     }

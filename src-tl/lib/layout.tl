@@ -954,3 +954,4 @@ fn ly_report_to(fd: u64) -> u64 {
     syscall6(1, fd, bufaddr(ly_ob), ly_on, 0, 0, 0);
     return 0;
 }
+@kinds("outside the node: compares its LY_ kinds as numbers");

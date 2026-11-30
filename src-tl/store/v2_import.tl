@@ -1482,7 +1482,7 @@ fn v2i_assemble() -> u64 {
         let q = 0;
         while q < k && q < V2I_PGCAP fuel V2I_PGCAP {
             let ie = v2i_ixe(wadd(e0, q));
-            v2x_bulk_add(V2X_FS, pf_r64(ie, 24, 0), pf_r64(ie, 24, 8), pf_r32(ie, 24, 16), pf_r32(ie, 24, 20));
+            v2x_bulk_add(V2Idx.Fs, pf_r64(ie, 24, 0), pf_r64(ie, 24, 8), pf_r32(ie, 24, 16), pf_r32(ie, 24, 20));
             q = q + 1;
         }
         p = p + 1;

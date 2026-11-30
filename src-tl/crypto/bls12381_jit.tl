@@ -3152,3 +3152,4 @@ fn ct_g2_lookup(d: u64, t: u64, b: u64) -> u64 {
     }
     return 0;
 }
+@kinds("outside the node: compares its BJ_ kinds as numbers");

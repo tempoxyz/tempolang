@@ -1218,3 +1218,4 @@ fn rk_close_k(ks: u64) -> u64 {
     rk_cleanup();
     return 0;
 }
+@kinds("a test or tool driver: compares its IF_ kinds as numbers");

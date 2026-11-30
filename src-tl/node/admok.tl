@@ -91,7 +91,7 @@ var ak_t: [u8; 32];                // ak_put20's scratch cell
 }
 
 // pr_classify's fields of entry a from its worker's classification (the
-// copy's words at the job offsets rcw_cls wrote): entry a is MP_OK, 1.
+// copy's words at the job offsets rcw_cls wrote): entry a is MpState.Ok, 1.
 // Fixed-size copies only (ak_put20, w_copy), so its cost has a bound; the
 // sender cache's copy of the sender is pr_classify's (sc_put, after it).
 // @insns: its static bound when it got one (2026-11-29), a ratchet that
@@ -114,7 +114,7 @@ var ak_t: [u8; 32];                // ak_put20's scratch cell
     pr_hs[a] = 1;
     pr_nchk[a] = ak_w(21);
     pr_non[a] = ak_w(20);
-    pr_kc[a] = PR_K_NONE;
+    pr_kc[a] = PrKey.None;
     pr_va[a] = 0;
     pr_vb[a] = 0;
     pr_gapc[a] = 0;
@@ -131,7 +131,7 @@ var ak_t: [u8; 32];                // ak_put20's scratch cell
         // an expiring one's seen slot and hashed key (rcw_cls's hd_seen_pair),
         // kept with the replay hash and the mempool hash they are for (pr_seen
         // uses them only while both still match the entry's)
-        if pr_nchk[a] == PR_N_EXP && pr_xs != 0 {
+        if pr_nchk[a] == PrNonce.Exp && pr_xs != 0 {
             let x = wadd(pr_xs, a * 128);
             w_copy(x, wadd(r, RCW_A_XS));
             w_copy(wadd(x, 32), wadd(r, RCW_A_XS + 32));
@@ -146,7 +146,7 @@ var ak_t: [u8; 32];                // ak_put20's scratch cell
     rcw_jp[a] = 0;
     vt_n_rcw_hit = wadd(vt_n_rcw_hit, 1);
     vt_n_rcw_cls = wadd(vt_n_rcw_cls, 1);
-    mp_st[a] = MP_OK;
+    mp_st[a] = MpState.Ok;
     return 1;
 }
 
@@ -164,3 +164,4 @@ var ak_t: [u8; 32];                // ak_put20's scratch cell
     }
     return ak_fill(s);
 }
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

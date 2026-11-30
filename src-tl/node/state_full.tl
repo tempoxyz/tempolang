@@ -316,7 +316,7 @@ var sf_stacked: u64;          // blocks stacked on an open one (stats)
         return 0;
     }
     if st_fetch == 1 && load64(ar + ST_A_PSEQ) == 0 {
-        st_back(ST_BK_LOADALL, a, 0, 0);
+        st_back(StBack.LoadAll, a, 0, 0);
     }
     let s = load64(ar + ST_A_SLOTS);
     let n = 0;
@@ -748,7 +748,7 @@ fn sf_under(i: u64, x: u64) -> u64 {
     sf_position(x);
     if st_fetch == 1 {
         // the disk store (node/state_disk2.tl): the path is final
-        st_back(ST_BK_FINAL, sf_ov_num[x], 0, 0);
+        st_back(StBack.Final, sf_ov_num[x], 0, 0);
     }
     // the mempool process's stream: each overlay on the committed path,
     // oldest first, as a commit's write set (op 5)
@@ -811,11 +811,11 @@ fn sf_under(i: u64, x: u64) -> u64 {
     if sf_ml != 0 {
         sf_ml_op(2, d32, d32, 0, bufaddr(sf_mlhb), 0);
     }
-    if st_fetch == 1 { st_back(ST_BK_IDLE, 0, 0, 0); }
+    if st_fetch == 1 { st_back(StBack.Idle, 0, 0, 0); }
     return IF_OK;
 }
 
-// ovl_commit ends with ST_BK_IDLE on a disk store (st_fetch 1), as
+// ovl_commit ends with StBack.Idle on a disk store (st_fetch 1), as
 // store/state.tl's st_commit_one does: the commit is over, and
 // STATE_FILES=disk2 may empty the tables there (node/state_disk2_ev.tl).
 
@@ -1097,7 +1097,7 @@ fn sf_store_block() -> u64 {
     if st_fetch == 0 {
         return 0;
     }
-    return st_back(ST_BK_BLOCK, 0, 0, 0);
+    return st_back(StBack.Block, 0, 0, 0);
 }
 
 @refines(rs_commit, rk_check_all) fn bk_state_commit() -> u64 {
@@ -1111,7 +1111,7 @@ fn sf_store_block() -> u64 {
     sf_tpos = 0;
     if st_fetch == 1 && st_in_block == 1 {
         // the disk store (node/state_disk2.tl): the block is final
-        st_back(ST_BK_FINAL, st_number, 0, 0);
+        st_back(StBack.Final, st_number, 0, 0);
     }
     return st_commit_one();
 }
@@ -1866,26 +1866,28 @@ var sf_m2why: u64;            // which check set sf_m2bad
 //                            spill files, as in every harness dump; within
 //                            one buffer, a dump under ~100 MB, reth-etl's
 //                            unstable sort leaves the winner undefined,
-//                            which zempo and this follow as greater). 0 ok; SB_E_ACCT when
+//                            which zempo and this follow as greater). 0 ok; SbErr.Acct when
 //                            addr20 is no genesis account (the reference's
 //                            "state bloat references account ... that is
-//                            missing from genesis"); SB_E_FULL when the slot
+//                            missing from genesis"); SbErr.Full when the slot
 //                            slab is full (size it with the node input's L
 //                            line). A zero value is skipped, as the
 //                            reference's import skips it
 // prestate_account / prestate_slot (above) overwrite instead.
-const SB_E_OPEN = 1;
-const SB_E_READ = 2;
-const SB_E_TRUNC = 3;
-const SB_E_MAGIC = 4;
-const SB_E_VERSION = 5;
-const SB_E_FLAGS = 6;
-const SB_E_EMPTYBLK = 7;
-const SB_E_EMPTY = 8;
-const SB_E_ACCT = 9;
-const SB_E_FULL = 10;
-const SB_E_SEALED = 11;
-const SB_E_FORMAT = 12;     // not a state-bloat dump (node/val_glue.tl dispatch)
+enum SbErr {
+    Open = 1,
+    Read,
+    Trunc,
+    Magic,
+    Version,
+    Flags,
+    Emptyblk,
+    Empty,
+    Acct,
+    Full,
+    Sealed,
+    Format,     // not a state-bloat dump (node/val_glue.tl dispatch)
+}
 var sf_al_on: u64;            // 1: a dump was loaded, the alias is on
 var sf_al_sealed: u64;        // 1: sf_al_tb set
 var sf_al_fb: [u8; 32];       // the alloc-only root (block 0's header)
@@ -1975,7 +1977,7 @@ fn prestate_bloat_begin() -> u64 {
     }
     let ne = st_snew(a, key32, c);
     if ne == ST_FULL {
-        return SB_E_FULL;
+        return SbErr.Full;
     }
     let s = st_sr(ne);
     st_cp32(s + ST_S_HSLOT, hkey32);
@@ -1985,15 +1987,15 @@ fn prestate_bloat_begin() -> u64 {
 
 @span(addr20, 20, key32, 32, hkey32, 32, val32, 32) fn prestate_bloat_slot(addr20: u64, key32: u64, hkey32: u64, val32: u64) -> u64 {
     if sf_gen == 0 {
-        return SB_E_SEALED;
+        return SbErr.Sealed;
     }
     let a = st_aget(addr20);
     if a == 0 {
-        return SB_E_ACCT;
+        return SbErr.Acct;
     }
     let ar = st_ar(a);
     if load64(ar + ST_A_EXISTS) == 0 {
-        return SB_E_ACCT;
+        return SbErr.Acct;
     }
     sf_bl_n = wadd(sf_bl_n, 1);
     if st_is_zero32(val32) == 1 {
@@ -2050,17 +2052,17 @@ var sf_bl_magic: [u8; 8] = "TEMPOSB";
 // state: blocks of a 40-byte header ("TEMPOSB\0", version u16 BE = 1,
 // flags u16 = 0, account 20 bytes, pairs u64 BE > 0) and pairs x (slot 32,
 // value 32 BE); at least one block. Rejects what the reference rejects
-// (zempo src/sync/bloat/dump.zig): a short header or pair (SB_E_TRUNC), bad
+// (zempo src/sync/bloat/dump.zig): a short header or pair (SbErr.Trunc), bad
 // magic, version or flags, a block of 0 pairs, an empty file; then an
-// account that is no genesis account. 0, or an SB_E_ code; on an error the
+// account that is no genesis account. 0, or an SbErr; on an error the
 // caller stops the node (the state is partly loaded).
 @nondeterministic("loads the genesis state-bloat dump from its file and closes the fd inline: the loaded state depends only on the file's bytes") fn prestate_bloat_file(path: u64) -> u64 {
     if prestate_bloat_begin() != 0 {
-        return SB_E_SEALED;
+        return SbErr.Sealed;
     }
     let fd = sf_sys_open(path);
     if slt(fd, 0) == 1 {
-        return SB_E_OPEN;
+        return SbErr.Open;
     }
     let buf = nd_mmap(SF_BL_BUF);
     let src = nd_mmap(SF_BL_IDX);
@@ -2075,45 +2077,45 @@ var sf_bl_magic: [u8; 8] = "TEMPOSB";
         it = it + 1;
         let g = sf_bl_read(fd, h, 40);
         if g == SF_NONE {
-            err = SB_E_READ;
+            err = SbErr.Read;
             break;
         }
         if g == 0 {
             if blocks == 0 {
-                err = SB_E_EMPTY;
+                err = SbErr.Empty;
             }
             break;
         }
         if g < 40 {
-            err = SB_E_TRUNC;
+            err = SbErr.Trunc;
             break;
         }
         if st_eq(h, bufaddr(sf_bl_magic), 8) == 0 {
-            err = SB_E_MAGIC;
+            err = SbErr.Magic;
             break;
         }
         if load8(h + 8) != 0 || load8(h + 9) != 1 {
-            err = SB_E_VERSION;
+            err = SbErr.Version;
             break;
         }
         if load8(h + 10) != 0 || load8(h + 11) != 0 {
-            err = SB_E_FLAGS;
+            err = SbErr.Flags;
             break;
         }
         let pairs = sf_be64(h + 32);
         if pairs == 0 {
-            err = SB_E_EMPTYBLK;
+            err = SbErr.Emptyblk;
             break;
         }
         blocks = wadd(blocks, 1);
         let a = st_aget(h + 12);
         if a == 0 {
-            err = SB_E_ACCT;
+            err = SbErr.Acct;
             break;
         }
         let ar = st_ar(a);
         if load64(ar + ST_A_EXISTS) == 0 {
-            err = SB_E_ACCT;
+            err = SbErr.Acct;
             break;
         }
         let left = pairs;
@@ -2126,11 +2128,11 @@ var sf_bl_magic: [u8; 8] = "TEMPOSB";
             }
             let got = sf_bl_read(fd, buf, 64 * m);
             if got == SF_NONE {
-                err = SB_E_READ;
+                err = SbErr.Read;
                 break;
             }
             if got != 64 * m {
-                err = SB_E_TRUNC;
+                err = SbErr.Trunc;
                 break;
             }
             let q = 0;
@@ -2201,13 +2203,13 @@ fn sf_file_size(path: u64) -> u64 {
 
 // A genesis state file (the node input's F line): a state-bloat dump v1
 // (magic "TEMPOSB\0", prestate_bloat_file), else node/store_load.tl's
-// format (sb_store_load: 0 ok, else its own error code, SB_E_FORMAT from
+// format (sb_store_load: 0 ok, else its own error code, SbErr.Format from
 // the stub when the build has no store_load.tl). Either way block 0 keeps
 // the alloc-only root (the alias above). 0, or the error.
 @nondeterministic("opens the genesis state file to read its magic, closes the fd inline, and loads it by its format: depends only on the file's bytes") fn prestate_load_file(path: u64) -> u64 {
     let fd = sf_sys_open(path);
     if slt(fd, 0) == 1 {
-        return SB_E_OPEN;
+        return SbErr.Open;
     }
     let m = bufaddr(sf_tb) + 192;
     let g = sf_bl_read(fd, m, 8);
@@ -2220,7 +2222,7 @@ fn sf_file_size(path: u64) -> u64 {
         return prestate_bloat_file(path);
     }
     if prestate_bloat_begin() != 0 {
-        return SB_E_SEALED;
+        return SbErr.Sealed;
     }
     return sb_store_load(path);
 }
@@ -2234,3 +2236,4 @@ fn sf_file_size(path: u64) -> u64 {
 
 
 unitless sf_mlat.off "an offset in the write-set scratch, kept u64: callers pass 0 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

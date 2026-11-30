@@ -688,3 +688,4 @@ fn cx_sumline(ntx: u64, nxok: u64) -> u64 {
     cx_part(15);
     return 0;
 }
+@kinds("outside the node: compares its IC_ kinds as numbers");

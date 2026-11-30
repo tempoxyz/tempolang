@@ -62,9 +62,11 @@
 const V2_HALT = 93;
 const V2_CORRUPT = 94;
 const V2_FMT = 2;
-const V2_EMPTY = 0;
-const V2_LEAF = 1;
-const V2_NODE = 2;
+enum V2Kind {
+    Empty,
+    Leaf,
+    Node,
+}
 const V2_SE = 80;                 // a summary in RAM
 const V2_TE = 40;                 // a summary on a TT page
 const V2_TPP = 101;               // summaries per TT page
@@ -620,7 +622,7 @@ fn v2_pc_clear() -> u64 {
 
 // Page pid, which its parent says has kind and checksum cs, into dst: 1,
 // or 0 when it does not (v2_corrupt).
-@span(dst, 4096) fn v2_pget(pid: u64, cs: u64, kind: u64, dst: u64) -> u64 {
+@span(dst, 4096) fn v2_pget(pid: u64, cs: u64, kind: PageKind, dst: u64) -> u64 {
     if pid < 2 || pid >= v2_np || pid > 4294967295 || cs > 4294967295 {
         v2_corrupt(2);
         return 0;
@@ -842,7 +844,7 @@ fn v2_trie_drop(t: u64) -> u64 {
             exit(V2_HALT);
         }
         let s = mpt_sl(v2_lv, V2_LVB, wadd(off, wmul(i, V2_SE)), V2_SE);
-        if load8(s + 64) == V2_LEAF {
+        if load8(s + 64) == V2Kind.Leaf {
             v2_vfree(pf_r64(s, V2_SE, 72));
         }
         i = i + 1;
@@ -905,8 +907,8 @@ fn v2_vfree(i: u64) -> u64 {
 // known 0: a level-D summary read from a TT page whose key (NODE with lcp
 // > D) or value (LEAF) is not loaded yet (v2_lazy).
 
-@total @span(s, V2_SE) fn v2_s_kind(s: u64) -> u64 {
-    return load8(s + 64);
+@total @span(s, V2_SE) fn v2_s_kind(s: u64) -> V2Kind {
+    return V2Kind(load8(s + 64));
 }
 
 @total @span(s, V2_SE) fn v2_s_lcp(s: u64) -> u64 {
@@ -942,14 +944,14 @@ fn v2_vfree(i: u64) -> u64 {
         pf_w64(u, V2_UE, 16, i);
         v2_s_cp(mpt_sl(u, V2_UE, 24, V2_SE), s);
         v2_nun = v2_nun + 1;
-        if v2_s_kind(s) == V2_LEAF {
+        if v2_s_kind(s) == V2Kind.Leaf {
             if v2_nuf >= V2_VCAP {
                 return v2_halt(V2_HALT + 5);
             }
             v2_u32w(5, v2_nuf, pf_r64(s, V2_SE, 72));
             v2_nuf = v2_nuf + 1;
         }
-    } else if v2_s_kind(s) == V2_LEAF {
+    } else if v2_s_kind(s) == V2Kind.Leaf {
         v2_vfree(pf_r64(s, V2_SE, 72));
     }
     v2_s_cp(s, src);
@@ -1181,11 +1183,11 @@ fn v2_undo_keep() -> u64 {
 // d - 1, or the root at 0 with force): its length; EMPTY gives 0x80.
 @span(s, V2_SE, out, 33) fn v2_sref(s: u64, d: u64, out: u64, force: u64) -> u64 {
     let kind = v2_s_kind(s);
-    if kind == V2_EMPTY {
+    if kind == V2Kind.Empty {
         store8(out, 0x80);
         return 1;
     }
-    if kind == V2_LEAF {
+    if kind == V2Kind.Leaf {
         let vp = v2_vp(pf_r64(s, V2_SE, 72));
         let vl = pf_r64(vp, V2_VE, 0);
         if vl > V2_VMAX {
@@ -1207,7 +1209,7 @@ fn v2_undo_keep() -> u64 {
 
 // The root hash of summary s at depth 0.
 @span(s, V2_SE, out, 32) fn v2_sroot(s: u64, out: u64) -> u64 {
-    if v2_s_kind(s) == V2_EMPTY {
+    if v2_s_kind(s) == V2Kind.Empty {
         v2_cp32(out, bufaddr(v2_eroot));
         return 0;
     }
@@ -1282,7 +1284,7 @@ var v2_cref: [u8; 2178];          // 66 levels of a child reference
         pf_w64(vp, V2_VE, 0, vl);
         rlp_copy_from(vp, V2_VE, 8, l0, V2_LR, 40, vl);
         v2_cp32(mpt_sl(out, V2_SE, 32, 32), l0);
-        store8(out + 64, V2_LEAF);
+        store8(out + 64, V2Kind.Leaf);
         store8(out + 65, 64);
         store8(out + 66, 1);
         pf_w32(out, V2_SE, 68, 1);
@@ -1330,7 +1332,7 @@ var v2_cref: [u8; 2178];          // 66 levels of a child reference
     pn = v2_pay_add(lcp, pn, cr2, 1);
     v2_branch_hash(lcp, pn, out);
     v2_cp32(mpt_sl(out, V2_SE, 32, 32), l0);
-    store8(out + 64, V2_NODE);
+    store8(out + 64, V2Kind.Node);
     store8(out + 65, lcp);
     store8(out + 66, 1);
     pf_w32(out, V2_SE, 68, n & 0xFFFFFFFF);
@@ -1348,7 +1350,7 @@ fn v2_fix(t: u64, k: u64, i: u64) -> u64 {
     let c = 0;
     while c < 16 fuel 16 {
         let ch = v2_sp(t, k + 1, i * 16 + c);
-        if v2_s_kind(ch) != V2_EMPTY {
+        if v2_s_kind(ch) != V2Kind.Empty {
             m = wadd(m, 1);
             cnt = wadd(cnt, v2_s_cnt(ch));
             last = c;
@@ -1361,7 +1363,7 @@ fn v2_fix(t: u64, k: u64, i: u64) -> u64 {
         let one = v2_sp(t, k + 1, i * 16 + last);
         v2_lazy(t, k + 1, i * 16 + last);
         v2_s_cp(out, one);
-        if v2_s_kind(one) == V2_LEAF {
+        if v2_s_kind(one) == V2Kind.Leaf {
             let vi = v2_valloc();
             let src = v2_vp(pf_r64(one, V2_SE, 72));
             let dst = v2_vp(vi);
@@ -1384,7 +1386,7 @@ fn v2_fix(t: u64, k: u64, i: u64) -> u64 {
         let c2 = 0;
         while c2 < 16 fuel 16 {
             let ch2 = v2_sp(t, k + 1, i * 16 + c2);
-            if v2_s_kind(ch2) != V2_EMPTY {
+            if v2_s_kind(ch2) != V2Kind.Empty {
                 v2_lazy(t, k + 1, i * 16 + c2);
             }
             let rl = v2_sref(ch2, k + 1, bufaddr(v2_ref), 0);
@@ -1394,7 +1396,7 @@ fn v2_fix(t: u64, k: u64, i: u64) -> u64 {
         v2_ref[0] = 0x80;
         pn = v2_pay_add(k, pn, bufaddr(v2_ref), 1);
         v2_branch_hash(k, pn, out);
-        store8(out + 64, V2_NODE);
+        store8(out + 64, V2Kind.Node);
         store8(out + 65, k & 255);
         store8(out + 66, 1);
         pf_w32(out, V2_SE, 68, cnt & 0xFFFFFFFF);
@@ -1423,8 +1425,8 @@ fn v2_fix(t: u64, k: u64, i: u64) -> u64 {
 
 // Page pg of index x (FS pages of owner) decoded into v2_dec (96-byte slot
 // records, or PF_AR account records): the count, or 0 when it is corrupt.
-@span(pg, 4096, owner, 32) fn v2_decode(x: u64, pg: u64, owner: u64) -> u64 {
-    if x == V2X_FS {
+@span(pg, 4096, owner, 32) fn v2_decode(x: V2Idx, pg: u64, owner: u64) -> u64 {
+    if x == V2Idx.Fs {
         if pf_cmp(mpt_sl(pg, 4096, 16, 32), owner) != 1 {
             v2_corrupt(2);
             return 0;
@@ -1472,7 +1474,7 @@ fn v2_fix(t: u64, k: u64, i: u64) -> u64 {
 }
 
 // The position of owner's first page in index x (k1), or V2X_NONE.
-fn v2_first(x: u64, k1: u64) -> u64 {
+fn v2_first(x: V2Idx, k1: u64) -> u64 {
     let pos = v2x_find(x, k1, 0);
     if pos == V2X_NONE {
         pos = v2x_next(x, V2X_NONE);
@@ -1492,7 +1494,7 @@ fn v2_first(x: u64, k1: u64) -> u64 {
 // state whose keys' first 8 bytes lie in [lo8, hi8], into leaf array 0
 // from n: the new count. With delta layers (store/v2_delta.tl) the pages'
 // leaves go under the layers' (arrays 1 and 2 are scratch then).
-@span(owner, 32) fn v2_read_leaves(x: u64, owner: u64, lo8: u64, hi8: u64, n: u64) -> u64 {
+@span(owner, 32) fn v2_read_leaves(x: V2Idx, owner: u64, lo8: u64, hi8: u64, n: u64) -> u64 {
     if v2l_on() == 1 && n == 0 {
         let nc = v2l_leaves(x, owner, lo8, hi8);
         if nc > 0 || v2l_wipe == 1 {
@@ -1508,9 +1510,9 @@ fn v2_first(x: u64, k1: u64) -> u64 {
 
 // The stored leaves of index x whose keys' first 8 bytes lie in [lo8,
 // hi8], appended to leaf array a from n: the new count.
-@span(owner, 32) fn v2_read_pages(a: u64, x: u64, owner: u64, lo8: u64, hi8: u64, n: u64) -> u64 {
+@span(owner, 32) fn v2_read_pages(a: u64, x: V2Idx, owner: u64, lo8: u64, hi8: u64, n: u64) -> u64 {
     let k1 = 0;
-    if x == V2X_FS {
+    if x == V2Idx.Fs {
         k1 = v2_k8(owner);
     }
     let pos = v2x_find(x, k1, lo8);
@@ -1520,9 +1522,9 @@ fn v2_first(x: u64, k1: u64) -> u64 {
         pos = v2x_next(x, pos);
     }
     let m = n;
-    let kind = PF_FA;
-    if x == V2X_FS {
-        kind = PF_FS;
+    let kind = PageKind.Fa;
+    if x == V2Idx.Fs {
+        kind = PageKind.Fs;
     }
     let it = 0;
     while pos != V2X_NONE && it < 4294967296 fuel 4294967296 {
@@ -1541,7 +1543,7 @@ fn v2_first(x: u64, k1: u64) -> u64 {
             if m >= V2_LRCAP {
                 return v2_halt(V2_HALT + 11);
             }
-            if x == V2X_FS {
+            if x == V2Idx.Fs {
                 let r = v2_decr(i);
                 let k8 = v2_k8(r);
                 if k8 >= lo8 && k8 <= hi8 {
@@ -1585,14 +1587,14 @@ fn v2_first(x: u64, k1: u64) -> u64 {
 // bucket's leaves.
 fn v2_lazy(t: u64, k: u64, i: u64) -> u64 {
     let s = v2_sp(t, k, i);
-    if load8(s + 66) == 1 || v2_s_kind(s) == V2_EMPTY {
+    if load8(s + 66) == 1 || v2_s_kind(s) == V2Kind.Empty {
         return 0;
     }
     let r = v2_trp(t);
     let d = v2_tr_d(r);
-    let x = V2X_FS;
+    let x = V2Idx.Fs;
     if pf_r64(r, V2_TRE, 40) == 1 {
-        x = V2X_FA;
+        x = V2Idx.Fa;
     }
     let n = v2_read_leaves(x, r, v2_lo8(i, d), v2_hi8(i, d), 0);
     let sv = v2_undo_on;
@@ -1604,10 +1606,10 @@ fn v2_lazy(t: u64, k: u64, i: u64) -> u64 {
     if v2_s_kind(bs) != v2_s_kind(s) || v2_s_cnt(bs) != v2_s_cnt(s) {
         v2_corrupt(2);
     }
-    if v2_s_kind(bs) == V2_NODE && v2_eq32(bs, s) == 0 {
+    if v2_s_kind(bs) == V2Kind.Node && v2_eq32(bs, s) == 0 {
         v2_corrupt(2);
     }
-    if v2_s_kind(bs) == V2_LEAF && v2_eq32(mpt_sl(bs, V2_SE, 32, 32), mpt_sl(s, V2_SE, 32, 32)) == 0 {
+    if v2_s_kind(bs) == V2Kind.Leaf && v2_eq32(mpt_sl(bs, V2_SE, 32, 32), mpt_sl(s, V2_SE, 32, 32)) == 0 {
         v2_corrupt(2);
     }
     v2_s_cp(s, bs);
@@ -1655,16 +1657,16 @@ fn v2_lazy(t: u64, k: u64, i: u64) -> u64 {
 
 // The account record of haddr hk on the pages alone into v2_rec: 1, or 0.
 @span(hk, 32) fn v2_acct_page(hk: u64) -> u64 {
-    let pos = v2x_find(V2X_FA, 0, v2_k8(hk));
+    let pos = v2x_find(V2Idx.Fa, 0, v2_k8(hk));
     if pos == V2X_NONE {
         return 0;
     }
-    let e = v2x_at(V2X_FA, pos);
+    let e = v2x_at(V2Idx.Fa, pos);
     let pg = v2_pgb(0);
-    if v2_pget(v2x_pid(e), v2x_cs(e), PF_FA, pg) == 0 {
+    if v2_pget(v2x_pid(e), v2x_cs(e), PageKind.Fa, pg) == 0 {
         return 0;
     }
-    let d = v2_decode(V2X_FA, pg, hk);
+    let d = v2_decode(V2Idx.Fa, pg, hk);
     let i = 0;
     while i < d && i < 5041 fuel 5041 {
         let ar = v2_deca(i);
@@ -1822,21 +1824,21 @@ var v2q_db: u64;                    // a page's decoded records (524288 bytes)
     }
     let found = 0;
     let k1 = v2_k8(hk);
-    let pos = v2x_find(V2X_FS, k1, 0);
+    let pos = v2x_find(V2Idx.Fs, k1, 0);
     if pos == V2X_NONE {
-        pos = v2x_next(V2X_FS, V2X_NONE);
-    } else if v2x_k1(v2x_at(V2X_FS, pos)) != k1 {
-        pos = v2x_next(V2X_FS, pos);
+        pos = v2x_next(V2Idx.Fs, V2X_NONE);
+    } else if v2x_k1(v2x_at(V2Idx.Fs, pos)) != k1 {
+        pos = v2x_next(V2Idx.Fs, pos);
     }
     let it = 0;
     while pos != V2X_NONE && it < 4294967296 fuel 4294967296 {
         it = it + 1;
-        let e = v2x_at(V2X_FS, pos);
+        let e = v2x_at(V2Idx.Fs, pos);
         if v2x_k1(e) != k1 {
             break;
         }
         let pg = v2_pgb(7);
-        if v2_pget(v2x_pid(e), v2x_cs(e), PF_FS, pg) == 0 {
+        if v2_pget(v2x_pid(e), v2x_cs(e), PageKind.Fs, pg) == 0 {
             return V2_NONE;
         }
         if pf_cmp(mpt_sl(pg, 4096, 16, 32), hk) == 1 {
@@ -1854,7 +1856,7 @@ var v2q_db: u64;                    // a page's decoded records (524288 bytes)
                 i = i + 1;
             }
         }
-        pos = v2x_next(V2X_FS, pos);
+        pos = v2x_next(V2Idx.Fs, pos);
     }
     let l = 0;
     while l < v2l_count() && l < 4096 fuel 4096 {
@@ -1926,16 +1928,16 @@ var v2q_db: u64;                    // a page's decoded records (524288 bytes)
         return 1 - v2_z32(out);
     }
     let k1 = v2_k8(hk);
-    let pos = v2x_find(V2X_FS, k1, v2_k8(bufaddr(v2_key)));
+    let pos = v2x_find(V2Idx.Fs, k1, v2_k8(bufaddr(v2_key)));
     if pos == V2X_NONE {
         return 0;
     }
-    let e = v2x_at(V2X_FS, pos);
+    let e = v2x_at(V2Idx.Fs, pos);
     if v2x_k1(e) != k1 {
         return 0;
     }
     let pg = v2_pgb(0);
-    if v2_pget(v2x_pid(e), v2x_cs(e), PF_FS, pg) == 0 {
+    if v2_pget(v2x_pid(e), v2x_cs(e), PageKind.Fs, pg) == 0 {
         return 0;
     }
     if pf_cmp(mpt_sl(pg, 4096, 16, 32), hk) != 1 {
@@ -1979,7 +1981,7 @@ var v2q_db: u64;                    // a page's decoded records (524288 bytes)
         }
         let w = pf_r64(v2_cp, V2_CPB, (p0 + j) * 8);
         let pg = v2_pgb(2);
-        if v2_pget(w & 0xFFFFFFFF, w >> 32, PF_CODE, pg) == 0 {
+        if v2_pget(w & 0xFFFFFFFF, w >> 32, PageKind.Code, pg) == 0 {
             return 0;
         }
         let m = wsub(len, off);
@@ -2056,7 +2058,7 @@ var v2q_db: u64;                    // a page's decoded records (524288 bytes)
         return 0;
     }
     st_keccak256(addr, 20, bufaddr(v2_it_own));
-    v2_it_pos = v2_first(V2X_FS, v2_k8(bufaddr(v2_it_own)));
+    v2_it_pos = v2_first(V2Idx.Fs, v2_k8(bufaddr(v2_it_own)));
     v2_it_i = 0;
     v2_it_n = 0;
     v2_it_on = 1;
@@ -2103,13 +2105,13 @@ var v2q_db: u64;                    // a page's decoded records (524288 bytes)
             v2_it_on = 0;
             return 0;
         }
-        let e = v2x_at(V2X_FS, v2_it_pos);
+        let e = v2x_at(V2Idx.Fs, v2_it_pos);
         if v2x_k1(e) != v2_k8(bufaddr(v2_it_own)) {
             v2_it_on = 0;
             return 0;
         }
         let pg = v2_pgb(3);
-        if v2_pget(v2x_pid(e), v2x_cs(e), PF_FS, pg) == 0 {
+        if v2_pget(v2x_pid(e), v2x_cs(e), PageKind.Fs, pg) == 0 {
             v2_it_on = 0;
             return 0;
         }
@@ -2129,7 +2131,7 @@ var v2q_db: u64;                    // a page's decoded records (524288 bytes)
         }
         v2_it_n = d;
         v2_it_i = 0;
-        v2_it_pos = v2x_next(V2X_FS, v2_it_pos);
+        v2_it_pos = v2x_next(V2Idx.Fs, v2_it_pos);
     }
     return 0;
 }
@@ -2139,7 +2141,7 @@ fn v2_accounts_iter() -> u64 {
     if v2_isopen == 0 {
         return 0;
     }
-    v2_ai_pos = v2x_next(V2X_FA, V2X_NONE);
+    v2_ai_pos = v2x_next(V2Idx.Fa, V2X_NONE);
     v2_ai_i = 0;
     v2_ai_n = 0;
     v2_ai_on = 1;
@@ -2173,9 +2175,9 @@ fn v2_accounts_iter() -> u64 {
             v2_ai_on = 0;
             return 0;
         }
-        let e = v2x_at(V2X_FA, v2_ai_pos);
+        let e = v2x_at(V2Idx.Fa, v2_ai_pos);
         let pg = v2_pgb(3);
-        if v2_pget(v2x_pid(e), v2x_cs(e), PF_FA, pg) == 0 {
+        if v2_pget(v2x_pid(e), v2x_cs(e), PageKind.Fa, pg) == 0 {
             v2_ai_on = 0;
             return 0;
         }
@@ -2190,7 +2192,7 @@ fn v2_accounts_iter() -> u64 {
         }
         v2_ai_n = d;
         v2_ai_i = 0;
-        v2_ai_pos = v2x_next(V2X_FA, v2_ai_pos);
+        v2_ai_pos = v2x_next(V2Idx.Fa, v2_ai_pos);
     }
     return 0;
 }
@@ -3029,7 +3031,7 @@ fn v2_merge(na: u64, nc: u64) -> u64 {
         pf_w64(vp, V2_VE, 0, vl);
         rlp_copy_from(vp, V2_VE, 8, l0, V2_LR, 40, vl);
         v2_cp32(mpt_sl(bs, V2_SE, 32, 32), l0);
-        store8(bs + 64, V2_LEAF);
+        store8(bs + 64, V2Kind.Leaf);
         store8(bs + 65, 64);
         store8(bs + 66, 1);
         pf_w32(bs, V2_SE, 68, 1);
@@ -3088,9 +3090,9 @@ fn v2_sk8(kind: u64, s: u64) -> u64 {
         return v2_halt(V2_HALT);
     }
     let sh = 64 - 4 * d;
-    let x = V2X_FS;
+    let x = V2Idx.Fs;
     if kind == 1 {
-        x = V2X_FA;
+        x = V2Idx.Fa;
     }
     let nd = 0;
     let s = i;
@@ -3123,7 +3125,7 @@ fn v2_sk8(kind: u64, s: u64) -> u64 {
             v2_build(66, 1, 0, nb, d, bs);
             if fe != V2_NONE {
                 v2f_check(fe, bs);
-                if v2_s_kind(bs) == V2_LEAF {
+                if v2_s_kind(bs) == V2Kind.Leaf {
                     v2f_checkv(fe, v2_vp(pf_r64(bs, V2_SE, 72)));
                 }
             }
@@ -3180,7 +3182,7 @@ fn v2_sk8(kind: u64, s: u64) -> u64 {
         }
         n = nc;
     } else {
-        let na = v2_read_leaves(V2X_FS, owner, 0, 18446744073709551615, 0);
+        let na = v2_read_leaves(V2Idx.Fs, owner, 0, 18446744073709551615, 0);
         let nc2 = v2_slots_lr(i, j, 0);
         n = v2_merge(na, nc2);
     }
@@ -3361,7 +3363,7 @@ var v2_bkt_p: u64;
     if d >= 1 {
         v2_trie_update(0, 1, zero, 0, v2_nsa, out);
     } else {
-        let na = v2_read_leaves(V2X_FA, zero, 0, 18446744073709551615, 0);
+        let na = v2_read_leaves(V2Idx.Fa, zero, 0, 18446744073709551615, 0);
         let nc = v2_accts_lr(0, v2_nsa);
         let nb = v2_merge(na, nc);
         v2_acct_n = nb;
@@ -3401,13 +3403,13 @@ const V2_MRB = 872415232;         // V2_MRCAP * PF_AR
 // records) as fresh pages, their index entries appended to the open op.
 // Strict fences: a page is never cut between two keys that share their
 // first 8 bytes.
-@span(owner, 32) fn v2_encode(x: u64, owner: u64, n: u64) -> u64 {
+@span(owner, 32) fn v2_encode(x: V2Idx, owner: u64, n: u64) -> u64 {
     if n == 0 {
         return 0;
     }
     let k1 = 0;
     let mode = PF_FS_BIS;
-    if x == V2X_FS {
+    if x == V2Idx.Fs {
         k1 = v2_k8(owner);
         if (v2_flags & 1) != 0 {
             mode = mode | PF_FS_PRE;
@@ -3458,23 +3460,23 @@ const V2_MRB = 872415232;         // V2_MRCAP * PF_AR
     return 0;
 }
 
-@span(pg, 4096, owner, 32) fn v2_pinit(x: u64, pg: u64, owner: u64, mode: u64) -> u64 {
-    if x == V2X_FS {
+@span(pg, 4096, owner, 32) fn v2_pinit(x: V2Idx, pg: u64, owner: u64, mode: u64) -> u64 {
+    if x == V2Idx.Fs {
         return pf_fs_init(pg, 4096, owner, mode);
     }
     return pf_fa_init(pg, 4096);
 }
 
-@span(pg, 4096) fn v2_padd(x: u64, pg: u64, i: u64) -> u64 {
-    if x == V2X_FS {
+@span(pg, 4096) fn v2_padd(x: V2Idx, pg: u64, i: u64) -> u64 {
+    if x == V2Idx.Fs {
         let r = v2_mrs(i);
         return pf_fs_addp(pg, 4096, r, mpt_sl(r, 96, 32, 32), mpt_sl(r, 96, 64, 32));
     }
     return pf_fa_add(pg, 4096, v2_mra(i));
 }
 
-fn v2_samek8(x: u64, a: u64, b: u64) -> u64 {
-    if x == V2X_FS {
+fn v2_samek8(x: V2Idx, a: u64, b: u64) -> u64 {
+    if x == V2Idx.Fs {
         if pf_fence8(v2_mrs(a), v2_mrs(b)) == 0 {
             return 1;
         }
@@ -3487,9 +3489,9 @@ fn v2_samek8(x: u64, a: u64, b: u64) -> u64 {
 }
 
 // Page pg written (its first record is v2_mr[first]): an entry of the open op.
-@span(pg, 4096) fn v2_pflush(x: u64, pg: u64, k1: u64, first: u64) -> u64 {
+@span(pg, 4096) fn v2_pflush(x: V2Idx, pg: u64, k1: u64, first: u64) -> u64 {
     let k2 = 0;
-    if x == V2X_FS {
+    if x == V2Idx.Fs {
         k2 = v2_k8(v2_mrs(first));
     } else {
         k2 = v2_k8(v2_mra(first));
@@ -3501,7 +3503,7 @@ fn v2_samek8(x: u64, a: u64, b: u64) -> u64 {
 // Decoded records d of a page (v2_dec) merged with sorted staged items
 // [s, e) of kind into v2_mr: the count. Slots: a zero value deletes;
 // accounts: one that does not exist after the batch is deleted.
-fn v2_merge_recs(x: u64, d: u64, s: u64, e: u64) -> u64 {
+fn v2_merge_recs(x: V2Idx, d: u64, s: u64, e: u64) -> u64 {
     let i = 0;
     let j = s;
     let k = 0;
@@ -3516,7 +3518,7 @@ fn v2_merge_recs(x: u64, d: u64, s: u64, e: u64) -> u64 {
             c = 0;
         } else if i >= d {
             c = 2;
-        } else if x == V2X_FS {
+        } else if x == V2Idx.Fs {
             let ka = v2_skey(0, j);
             c = pf_cmp(v2_decr(i), ka);
         } else {
@@ -3524,7 +3526,7 @@ fn v2_merge_recs(x: u64, d: u64, s: u64, e: u64) -> u64 {
             c = pf_cmp(v2_deca(i), kb);
         }
         if c == 0 {
-            if x == V2X_FS {
+            if x == V2Idx.Fs {
                 rlp_copy_from(v2_mrs(k), 96, 0, v2_decr(i), 96, 0, 96);
             } else {
                 rlp_copy_from(v2_mra(k), PF_AR, 0, v2_deca(i), PF_AR, 0, PF_AR);
@@ -3532,7 +3534,7 @@ fn v2_merge_recs(x: u64, d: u64, s: u64, e: u64) -> u64 {
             k = k + 1;
             i = wadd(i, 1);
         } else {
-            if x == V2X_FS {
+            if x == V2Idx.Fs {
                 let r = v2_ssp(v2_u32(0, j));
                 if v2_z32(mpt_sl(r, V2_SSE, 64, 32)) == 0 {
                     let m = v2_mrs(k);
@@ -3561,7 +3563,7 @@ fn v2_merge_recs(x: u64, d: u64, s: u64, e: u64) -> u64 {
 // The position a key of owner (k1) with first bytes k2 routes to: the page
 // that would hold it, or the owner's first page; V2X_NONE when the owner
 // has no page.
-fn v2_route(x: u64, k1: u64, k2: u64, first: u64) -> u64 {
+fn v2_route(x: V2Idx, k1: u64, k2: u64, first: u64) -> u64 {
     let pos = v2x_find(x, k1, k2);
     if pos == V2X_NONE {
         return first;
@@ -3574,7 +3576,7 @@ fn v2_route(x: u64, k1: u64, k2: u64, first: u64) -> u64 {
 
 // The insert position for a new run of owner k1 with no pages: before the
 // first entry past (k1, 0).
-fn v2_ins_pos(x: u64, k1: u64) -> u64 {
+fn v2_ins_pos(x: V2Idx, k1: u64) -> u64 {
     let pos = v2x_find(x, k1, 0);
     if pos == V2X_NONE {
         return V2X_NONE;
@@ -3743,7 +3745,7 @@ var v2_patchno: u64;              // pages encoded again
 // every byte from the flags to the page's end and its directory alike, or
 // a halt (V2_HALT + 32).
 @span(pg, 4096) fn v2_patch_check(pg: u64, d: u64, s: u64, e: u64) -> u64 {
-    let n = v2_merge_recs(V2X_FS, d, s, e);
+    let n = v2_merge_recs(V2Idx.Fs, d, s, e);
     let c = bufaddr(v2_pt_chk);
     let mode = PF_FS_BIS;
     if (v2_flags & 1) != 0 {
@@ -3786,15 +3788,15 @@ fn v2_patch_checks(on: u64) -> u64 {
     return 0;
 }
 
-// The page rewrite of one owner's (or, x = V2X_FA, the accounts') sorted
+// The page rewrite of one owner's (or, x = V2Idx.Fa, the accounts') sorted
 // staged items [i, j) of kind: ops on index x.
-@span(owner, 32) fn v2_rewrite(x: u64, owner: u64, wiped: u64, i: u64, j: u64) -> u64 {
+@span(owner, 32) fn v2_rewrite(x: V2Idx, owner: u64, wiped: u64, i: u64, j: u64) -> u64 {
     let kind = 0;
     let k1 = 0;
-    let pkind = PF_FA;
-    if x == V2X_FS {
+    let pkind = PageKind.Fa;
+    if x == V2Idx.Fs {
         k1 = v2_k8(owner);
-        pkind = PF_FS;
+        pkind = PageKind.Fs;
     } else {
         kind = 1;
     }
@@ -3807,7 +3809,7 @@ fn v2_patch_checks(on: u64) -> u64 {
         let n = v2_merge_recs(x, 0, i, j);
         if first == V2X_NONE {
             if n > 0 {
-                v2x_op_begin(v2_ins_pos(x, k1), V2X_INSERT);
+                v2x_op_begin(v2_ins_pos(x, k1), V2xOp.Insert);
                 v2_encode(x, owner, n);
             }
             return 0;
@@ -3821,7 +3823,7 @@ fn v2_patch_checks(on: u64) -> u64 {
             if v2x_k1(e) != k1 {
                 break;
             }
-            v2x_op_begin(pos, V2X_REPLACE);
+            v2x_op_begin(pos, V2xOp.Replace);
             v2_pfree_later(v2x_pid(e));
             if pos == first {
                 v2_encode(x, owner, n);
@@ -3850,16 +3852,16 @@ fn v2_patch_checks(on: u64) -> u64 {
         if v2_bad != 0 {
             return 2;
         }
-        if x == V2X_FS && d > 0 && v2_patch(pg, d, s, e2) == 1 {
+        if x == V2Idx.Fs && d > 0 && v2_patch(pg, d, s, e2) == 1 {
             // every item a new value of a key the page holds, as long as
             // the old one: the page's own bytes with the values written over
-            v2x_op_begin(pos2, V2X_REPLACE);
+            v2x_op_begin(pos2, V2xOp.Replace);
             v2_pfree_later(v2x_pid(ent));
             let pid = v2_pnew(pg);
             v2x_op_ent(k1, v2_k8(v2_decr(0)), pid, pf_r32(pg, 4096, 12));
         } else {
             let n2 = v2_merge_recs(x, d, s, e2);
-            v2x_op_begin(pos2, V2X_REPLACE);
+            v2x_op_begin(pos2, V2xOp.Replace);
             v2_pfree_later(v2x_pid(ent));
             v2_encode(x, owner, n2);
         }
@@ -3889,7 +3891,7 @@ fn v2_commit_codes() -> u64 {
             let done = 0;
             while j < np && j < V2_CPCAP fuel V2_CPCAP {
                 let pg = v2_pgb(2);
-                pf_page_init(pg, 4096, PF_CODE, 0, PF_HDR, cs);
+                pf_page_init(pg, 4096, PageKind.Code, 0, PF_HDR, cs);
                 let m = wsub(len, done);
                 if m > 4048 {
                     m = 4048;
@@ -3933,9 +3935,9 @@ fn v2_commit_codes() -> u64 {
 fn v2_trie_fill(t: u64) -> u64 {
     let r = v2_trp(t);
     let d = v2_tr_d(r);
-    let x = V2X_FS;
+    let x = V2Idx.Fs;
     if pf_r64(r, V2_TRE, 40) == 1 {
-        x = V2X_FA;
+        x = V2Idx.Fa;
     }
     let nb = v2_p16(d);
     let b = 0;
@@ -4060,7 +4062,7 @@ fn v2_acct_trie_rebuild(d: u64) -> u64 {
 // Summary s as a TT page stores it (V2_TE bytes at te): the key of a LEAF,
 // else the hash | kind u8 | lcp u8 | 0 u16 | cnt u32.
 @span(s, V2_SE, te, V2_TE) fn v2_tt_enc(s: u64, te: u64) -> u64 {
-    if v2_s_kind(s) == V2_LEAF {
+    if v2_s_kind(s) == V2Kind.Leaf {
         rlp_copy_from(te, V2_TE, 0, s, V2_SE, 32, 32);
     } else {
         rlp_copy_from(te, V2_TE, 0, s, V2_SE, 0, 32);
@@ -4078,21 +4080,21 @@ fn v2_acct_trie_rebuild(d: u64) -> u64 {
 @span(te, V2_TE) fn v2_tt_dec(t: u64, d2: u64, b: u64, te: u64) -> u64 {
     let s = v2_sp(t, d2, b);
     pf_zero(s, V2_SE);
-    let kind = pf_r8(te, V2_TE, 32);
+    let kind = V2Kind(pf_r8(te, V2_TE, 32));
     let lcp = pf_r8(te, V2_TE, 33);
-    if kind > 2 || (kind == V2_NODE && (lcp < d2 || lcp > 63)) {
+    if kind > V2Kind.Node || (kind == V2Kind.Node && (lcp < d2 || lcp > 63)) {
         v2_corrupt(2);
         return 2;
     }
     store8(s + 64, kind);
     store8(s + 65, lcp);
     pf_w32(s, V2_SE, 68, pf_r32(te, V2_TE, 36));
-    if kind == V2_LEAF {
+    if kind == V2Kind.Leaf {
         rlp_copy_from(s, V2_SE, 32, te, V2_TE, 0, 32);
     } else {
         rlp_copy_from(s, V2_SE, 0, te, V2_TE, 0, 32);
     }
-    if kind == V2_NODE && lcp == d2 {
+    if kind == V2Kind.Node && lcp == d2 {
         store8(s + 66, 1);
     }
     return 0;
@@ -4129,7 +4131,7 @@ fn v2_write_tt() -> u64 {
                 let e = v2_ttp(t, j);
                 if pf_r64(e, 16, 8) != 0 {
                     let pg = v2_pgb(1);
-                    pf_page_init(pg, 4096, PF_TT, 0, PF_HDR, r);
+                    pf_page_init(pg, 4096, PageKind.Tt, 0, PF_HDR, r);
                     let i = 0;
                     let b0 = j * V2_TPP;
                     while i < V2_TPP && b0 + i < nb fuel V2_TPP {
@@ -4165,7 +4167,7 @@ fn v2_write_ix() -> u64 {
                 let own = bufaddr(v2_key2);
                 v2_zero32(own);
                 // the header, keeping the entries
-                pf_w8(pg, 4096, 0, PF_IX);
+                pf_w8(pg, 4096, 0, PageKind.Ix);
                 pf_w8(pg, 4096, 1, x);
                 pf_w16(pg, 4096, 2, n);
                 pf_w16(pg, 4096, 4, PF_HDR + n * V2X_IE);
@@ -4228,8 +4230,8 @@ fn v2_meta_build() -> u64 {
     v2_mw(0x324154454D3256);
     v2_mw(V2_FMT);
     v2_mw(v2_flags);
-    v2_mw(v2x_nchunks(0));
-    v2_mw(v2x_nchunks(1));
+    v2_mw(v2x_nchunks(V2Idx.Fa));
+    v2_mw(v2x_nchunks(V2Idx.Fs));
     v2_mw(live);
     v2_mw(v2_ncd);
     v2_mw(v2_cphw);
@@ -4317,7 +4319,7 @@ fn v2_meta_write() -> u64 {
         let pg = v2_pgb(1);
         let own = bufaddr(v2_key2);
         v2_zero32(own);
-        pf_page_init(pg, 4096, PF_META, 0, PF_HDR, own);
+        pf_page_init(pg, 4096, PageKind.Meta, 0, PF_HDR, own);
         let off = wmul(j, pay);
         let m = wsub(v2_mbn, off);
         if m > pay {
@@ -4464,7 +4466,7 @@ fn v2_commit_data(tries: u64) -> u64 {
     }
     // FS: owners in haddr order (every owner with staged slots has a staged
     // account: v2_put_slot makes one)
-    v2x_ops_begin(V2X_FS);
+    v2x_ops_begin(V2Idx.Fs);
     let i = 0;
     let q = 0;
     while q < v2_nsa && q < V2_SACAP fuel V2_SACAP {
@@ -4479,7 +4481,7 @@ fn v2_commit_data(tries: u64) -> u64 {
             wiped = 1;
         }
         if j > i || wiped == 1 {
-            if v2_rewrite(V2X_FS, hk, wiped, i, j) != 0 {
+            if v2_rewrite(V2Idx.Fs, hk, wiped, i, j) != 0 {
                 return 2;
             }
         }
@@ -4491,7 +4493,7 @@ fn v2_commit_data(tries: u64) -> u64 {
     }
     v2x_ops_apply();
     // FA: the accounts whose leaf changes
-    v2x_ops_begin(V2X_FA);
+    v2x_ops_begin(V2Idx.Fa);
     let zero = bufaddr(v2_val);
     v2_zero32(zero);
     if v2_fa_rewrite(zero) != 0 {
@@ -4524,7 +4526,7 @@ fn v2_commit_data(tries: u64) -> u64 {
         }
         q = q + 1;
     }
-    return v2_rewrite(V2X_FA, zero, 0, 0, n);
+    return v2_rewrite(V2Idx.Fa, zero, 0, 0, n);
 }
 
 
@@ -4640,7 +4642,7 @@ fn v2_reset() -> u64 {
     let k = 0;
     while k < np && k < 1048576 fuel 1048576 {
         let pg = v2_pgb(4);
-        if v2_pget(pid, cs, PF_META, pg) == 0 {
+        if v2_pget(pid, cs, PageKind.Meta, pg) == 0 {
             return 2;
         }
         let m = pf_end(pg, 4096);
@@ -4783,7 +4785,7 @@ fn v2_load_index() -> u64 {
         while ci < nc && ci < V2X_DCAP fuel V2X_DCAP {
             let d = v2x_de(x, ci);
             let pg = v2_pgb(4);
-            if v2_pget(pf_r32(d, V2X_DE, 24), pf_r32(d, V2X_DE, 28), PF_IX, pg) == 0 {
+            if v2_pget(pf_r32(d, V2X_DE, 24), pf_r32(d, V2X_DE, 28), PageKind.Ix, pg) == 0 {
                 return 2;
             }
             if v2x_load_chunk(x, ci, pg) != 0 {
@@ -4815,7 +4817,7 @@ fn v2_load_pages() -> u64 {
             while j < ttn && j < V2_TTCAP fuel V2_TTCAP {
                 let e = v2_ttp(t, j);
                 let pg2 = v2_pgb(4);
-                if v2_pget(pf_r32(e, 16, 0), pf_r32(e, 16, 4), PF_TT, pg2) == 0 {
+                if v2_pget(pf_r32(e, 16, 0), pf_r32(e, 16, 4), PageKind.Tt, pg2) == 0 {
                     return 2;
                 }
                 let i = 0;

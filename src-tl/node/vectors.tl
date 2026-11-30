@@ -47,7 +47,7 @@ fn read_in() -> u64 {
         if n == IN_CAP {
             // Input larger than the buffer: keep the complete lines read so
             // far and drop the rest (in_trunc tells the driver).
-            cap_hit(CAP_INPUT);
+            cap_hit(CapKind.Input);
             in_trunc = 1;
             while n > 0 && inb[n - 1] != '\n' fuel IN_CAP {
                 n = n - 1;

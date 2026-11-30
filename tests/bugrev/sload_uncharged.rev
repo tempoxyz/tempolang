@@ -6,7 +6,7 @@
 class=missing-gas-charge
 fix="#670 (679b84cc)"
 file=node/pc.tl
-edit='s/(fn np_sload\(a20: u64, k32: u64, out32: u64\) -> u64 \{\n)    if ev_use\(gp\(GP_WARM\)\) == 0 \{\n        return NP_OOG;\n    \}\n/$1/'
+edit='s/(fn np_sload\(a20: u64, k32: u64, out32: u64\) -> PcStatus \{\n)    if ev_use\(gp\(GP_WARM\)\) == 0 \{\n        return PcStatus.Oog;\n    \}\n/$1/'
 build=validator
 expect=132
 at='if np_cold_skip\(a20, k32\) == 1'

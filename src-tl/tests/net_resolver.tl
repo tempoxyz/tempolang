@@ -422,7 +422,7 @@ var tc_fd: u64;
     let buf = rt_alloc(TC_BUF);
     let tx = rt_alloc(TC_BUF);
     tc_fd = sk_connect(2130706433, port);
-    if nc_dial(c, tc_fd, 0, 0, sk, bufaddr(tr_ns), 5, lpk) != 0 {
+    if nc_dial(c, tc_fd, 0, 0, sk, bufaddr(tr_ns), 5, lpk) != NsErr.None {
         exit(20);
     }
     let out = rt_alloc(RV_TXN);

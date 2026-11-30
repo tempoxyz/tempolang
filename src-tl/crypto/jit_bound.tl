@@ -815,3 +815,4 @@ fn jb_build8() -> u64 {
     jb_check(f, KJ8_C, KJ8_K, 7);
     return f;
 }
+@kinds("outside the node: compares its TZ_, XD_ kinds as numbers");

@@ -13,7 +13,7 @@ var fol_eof: u64;
 var fol_scan: u64;   // inb[ip..fol_scan] holds no newline
 var fol_ts: [u8; 16]; // struct timespec
 var fol_skip: u64;   // dropping the rest of a line longer than IN_CAP
-var fol_ncap: u64;   // lines dropped that way (cap_full CAP_INPUT)
+var fol_ncap: u64;   // lines dropped that way (cap_full CapKind.Input)
 
 @total fn fol_init() -> u64 {
     fol_ring_init();
@@ -113,7 +113,7 @@ fn fol_line() -> u64 {
         if m == IN_CAP && fol_skip == 0 {
             // One line longer than the buffer: drop it (its block never
             // imports; the next block re-anchors) and count it.
-            cap_hit(CAP_INPUT);
+            cap_hit(CapKind.Input);
             fol_ncap = wadd(fol_ncap, 1);
             fol_skip = 1;
             ip = m;

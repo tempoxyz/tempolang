@@ -642,7 +642,7 @@ fn xt_load() -> u64 {
         let kw = xfp_kid_at(f0 + i);
         let kid = kw & 4294967295;
         let en = base + 128 * i;
-        if kid == 0 || xk_kind(kid) != XS_K_SLOT || (kw >> 32) != (load64(en + 56) & 255) {
+        if kid == 0 || xk_kind(kid) != XsKind.Slot || (kw >> 32) != (load64(en + 56) & 255) {
             return xt_fail(22);
         }
         let ka = xk_addr(kid);
@@ -751,7 +751,7 @@ fn xt_life(o: XsOwn, k0: u64) -> u64 {
     i = 0;
     while i < d1 && i < 48 fuel 48 {
         let kid = load64(bufaddr(xt_k1) + 8 * i);
-        let f = xk_find(o, xk_addr(kid), xk_slot(kid), XS_K_SLOT);
+        let f = xk_find(o, xk_addr(kid), xk_slot(kid), XsKind.Slot);
         if xt_has(bufaddr(xt_k2), dv, kid) == 1 {
             if f != kid || xk_freed(kid) != 0 {
                 return xt_fail(47);

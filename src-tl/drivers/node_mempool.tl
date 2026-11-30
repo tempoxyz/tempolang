@@ -70,7 +70,7 @@ fn tm_tx(i: u64, tag: u64) -> u64 {
         if s >= MP_N {
             exit(1);
         }
-        if mp_st[s] != MP_FREE && mem_eq(mp_hash_of(s), h32, 32) == 1 {
+        if mp_st[s] != MpState.Free && mem_eq(mp_hash_of(s), h32, 32) == 1 {
             return s;
         }
         q = wadd(q, 1);
@@ -291,7 +291,7 @@ fn main() -> u64 {
         if s >= MP_N {
             exit(1);
         }
-        if mp_st[s] != MP_FREE && now <= wadd(mp_t[s], MP_TTL_MS) {
+        if mp_st[s] != MpState.Free && now <= wadd(mp_t[s], MP_TTL_MS) {
             keep = wadd(keep, 1);
         }
         q = wadd(q, 1);

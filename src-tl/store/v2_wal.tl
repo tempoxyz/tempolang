@@ -780,16 +780,16 @@ var v2g_krefused: u64;            // keeps refused: a storage root unknown
         return 0;
     }
     let k1 = v2_k8(hk);
-    let pos = v2x_find(V2X_FS, k1, v2_k8(hs));
+    let pos = v2x_find(V2Idx.Fs, k1, v2_k8(hs));
     if pos == V2X_NONE {
         return 0;
     }
-    let e = v2x_at(V2X_FS, pos);
+    let e = v2x_at(V2Idx.Fs, pos);
     if v2x_k1(e) != k1 {
         return 0;
     }
     let pg = v2_pgb(0);
-    if v2_pget(v2x_pid(e), v2x_cs(e), PF_FS, pg) == 0 {
+    if v2_pget(v2x_pid(e), v2x_cs(e), PageKind.Fs, pg) == 0 {
         return 0;
     }
     if pf_cmp(mpt_sl(pg, 4096, 16, 32), hk) != 1 {
@@ -1901,7 +1901,7 @@ fn v2_seg_export(block: u64, h: u64) -> u64 {
         let t = pf_r64(u, V2_UE, 0);
         let s = v2_sp(t, pf_r64(u, V2_UE, 8), pf_r64(u, V2_UE, 16));
         let leaf = 0;
-        if v2_s_kind(s) == V2_LEAF {
+        if v2_s_kind(s) == V2Kind.Leaf {
             if ((pf_r64(s, V2_SE, 64) >> 16) & 255) != 1 {
                 return 0;
             }
@@ -1991,7 +1991,7 @@ fn v2_seg_check(block: u64, h: u64) -> u64 {
             return 4;
         }
         o2 = o2 + V2K_SE;
-        if v2_s_kind(mpt_sl(e, V2K_SE, 56, V2_SE)) == V2_LEAF {
+        if v2_s_kind(mpt_sl(e, V2K_SE, 56, V2_SE)) == V2Kind.Leaf {
             o2 = o2 + V2_VE;
         }
         j = j + 1;
@@ -2040,7 +2040,7 @@ fn v2_keep_import(block: u64, h: u64) -> u64 {
         let e2 = mpt_sl(p, V2K_HALF, o, V2K_SE);
         v2_s_cp(s, mpt_sl(e2, V2K_SE, 56, V2_SE));
         o = o + V2K_SE;
-        if v2_s_kind(s) == V2_LEAF {
+        if v2_s_kind(s) == V2Kind.Leaf {
             let vi = v2_valloc();
             rlp_copy_from(v2_vp(vi), V2_VE, 0, mpt_sl(p, V2K_HALF, o, V2_VE), V2_VE, 0, V2_VE);
             pf_w64(s, V2_SE, 72, vi);
@@ -2223,7 +2223,7 @@ fn v2_keep_attach(block: u64, h: u64) -> u64 {
             return 9;
         }
         o2 = o2 + V2K_SE;
-        if v2_s_kind(mpt_sl(e, V2K_SE, 56, V2_SE)) == V2_LEAF {
+        if v2_s_kind(mpt_sl(e, V2K_SE, 56, V2_SE)) == V2Kind.Leaf {
             o2 = o2 + V2_VE;
         }
         j = j + 1;
@@ -2270,7 +2270,7 @@ fn v2_keep_attach(block: u64, h: u64) -> u64 {
         let e2 = mpt_sl(p, V2K_HALF, o3, V2K_SE);
         v2_s_cp(s, mpt_sl(e2, V2K_SE, 56, V2_SE));
         o3 = o3 + V2K_SE;
-        if v2_s_kind(s) == V2_LEAF {
+        if v2_s_kind(s) == V2Kind.Leaf {
             let vi = v2_valloc();
             rlp_copy_from(v2_vp(vi), V2_VE, 0, mpt_sl(p, V2K_HALF, o3, V2_VE), V2_VE, 0, V2_VE);
             pf_w64(s, V2_SE, 72, vi);

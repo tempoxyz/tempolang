@@ -168,7 +168,7 @@ fn snonce() -> u64 {
 }
 
 // Legacy tx from sender(): to (0 = create), value, gas limit, gas price, data.
-fn txrun(to: u64, value: u64, gl: u64, price: u64, data: u64, dlen: u64) -> u64 {
+fn txrun(to: u64, value: u64, gl: u64, price: u64, data: u64, dlen: u64) -> TxErr {
     tx_reset();
     tx_set(TX_NONCE, w64(snonce()));
     tx_set(TX_SENDER, sender());
@@ -219,7 +219,7 @@ fn top_begin(t: u64) -> u64 {
     return cz_zero;
 }
 
-fn top_frame(t: u64, code: u64, n: u64, gas: Gas) -> u64 {
+fn top_frame(t: u64, code: u64, n: u64, gas: Gas) -> EvStatus {
     let st = ev_exec_frame(EV_REC, cz_code(code, n), n, t, acct_get(sender()), cz_zw(), 0, 0, 0, gas, 0);
     cz_used = wsub(gas, ev_r_gas);
     return st;
@@ -265,7 +265,7 @@ fn batch_call_memory_starts_empty() -> u64 {
     setup(FORK_OSAKA, Fork.T0);
     let ti = mk(t, 0, 0);
     top_begin(ti);
-    chk(101, top_frame(ti, c2, n2, 100000), EV_OK);
+    chk(101, top_frame(ti, c2, n2, 100000), EvStatus.Ok);
     let alone = cz_used;
     chk(102, ev_r_len, 64);
     chk(103, out_nonzero(), 0);
@@ -273,8 +273,8 @@ fn batch_call_memory_starts_empty() -> u64 {
     setup(FORK_OSAKA, Fork.T0);
     ti = mk(t, 0, 0);
     top_begin(ti);
-    chk(104, top_frame(ti, c1, n1, 100000), EV_OK);
-    chk(105, top_frame(ti, c2, n2, 100000), EV_OK);
+    chk(104, top_frame(ti, c1, n1, 100000), EvStatus.Ok);
+    chk(105, top_frame(ti, c2, n2, 100000), EvStatus.Ok);
     chk(106, ev_r_len, 64);
     chk(107, out_byte(31), 0);       // MSIZE at the start of call 2
     chk(108, out_byte(63), 0);       // MLOAD(0) at the start of call 2
@@ -299,10 +299,10 @@ fn destroyed_account_refunded_keeps_storage_wiped() -> u64 {
     cb2(0x60, 0x00); cb(0xff);
     let icn = cz_n;
     chk(201, txrun(0, w64(0), 200000, w64(0), ic, icn), 0);
-    chk(202, tz_status, EV_OK);
+    chk(202, tz_status, EvStatus.Ok);
     chk(203, sx_live[sx_slot(aw)], 0);    // acct_get would create it
     chk(204, txrun(aw, w64(5), 100000, w64(0), 0, 0), 0);
-    chk(205, tz_status, EV_OK);
+    chk(205, tz_status, EvStatus.Ok);
     let a = acct_get(aw);
     chk(206, sx_live[sx_slot(aw)], 1);
     chk(207, w_low64(acct_balance(a)), 5);
@@ -353,7 +353,7 @@ fn warm_set_reverts_with_frame_and_resets_per_tx() -> u64 {
     setup(FORK_CANCUN, Fork.None);
     warm_contracts();
     chk(301, txrun(cz_C, w64(0), 1000000, w64(0), 0, 0), 0);
-    chk(302, tz_status, EV_OK);
+    chk(302, tz_status, EvStatus.Ok);
     chk(303, sto(cz_C, 0), 2607);            // B cold again after D reverted
     // B ended tx 1 warm; tx 2 starts with an empty warm set
     chk(304, txrun(cz_C, w64(0), 1000000, w64(0), 0, 0), 0);
@@ -370,7 +370,7 @@ fn warm_set_reverts_with_frame_and_resets_per_tx() -> u64 {
     tx_set(TX_GASLIMIT, w64(1000000));
     tx_set(TX_TYPE, w64(1));
     tx_add_access(cz_B);
-    chk(306, tx_run(), TXERR_FUNDS);
+    chk(306, tx_run(), TxErr.Funds);
     tps_pre_fail = 0;
     chk(307, snonce(), 1);
     chk(308, sx_warm[acct_get(cz_B)], 0);
@@ -470,7 +470,7 @@ fn modexp_huge_lengths_fail_with_all_gas() -> u64 {
 
 // ---- 5xx: upfront cost overflow ----
 
-fn upfront_overflow_case(id: u64, price: u64, value: u64, want: u64) -> u64 {
+fn upfront_overflow_case(id: u64, price: u64, value: u64, want: TxErr) -> u64 {
     let s = acct_get(sender());
     let bal = w_new();
     w_copy(bal, acct_balance(s));
@@ -493,12 +493,12 @@ fn upfront_cost_overflow_is_invalid_tx() -> u64 {
             setup(FORK_OSAKA, Fork.T0);     // fees via the fee manager: no balance check
         }
         w_copy(acct_balance(acct_get(sender())), wmax());
-        upfront_overflow_case(500 + 10 * tempo, price, w64(0), TXERR_FUNDS);
+        upfront_overflow_case(500 + 10 * tempo, price, w64(0), TxErr.Funds);
         // 100000 + (2^256 - 1); Tempo rejects any native value first
         // (handler/config.rs validate_no_native_value): invalid all the same
-        let want = TXERR_FUNDS;
+        let want = TxErr.Funds;
         if tempo == 1 {
-            want = TXERR_OTHER;
+            want = TxErr.Other;
         }
         upfront_overflow_case(503 + 10 * tempo, w64(1), wmax(), want);
         tempo = tempo + 1;
@@ -630,7 +630,7 @@ fn sb_halt(ti: u64, items: u64, op: u64) -> u64 {
     ti = mk(t, 0, 0);
     top_begin(ti);
     let st = top_frame(ti, c, n, 1000000);
-    if st != EV_OK && cz_used == 1000000 {
+    if st != EvStatus.Ok && cz_used == 1000000 {
         return 1;
     }
     return 0;

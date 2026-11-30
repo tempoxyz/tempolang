@@ -43,7 +43,7 @@
 //
 // Exit 1 when the protocol fails either check or fewer than the expected
 // number of the SXM_N voter mutants are caught. At 200 seeds x 4 views all
-// five are caught (SXM_NO_PARENT_NOTAR the rarest, ~4% of seeds).
+// five are caught (SxMutant.NoParentNotar the rarest, ~4% of seeds).
 
 const DSX_EXPECT = 4;
 const DQ = 16384;

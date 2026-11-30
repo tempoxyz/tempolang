@@ -54,7 +54,7 @@ var hd_ft_b: u64;
 sealed FtTx = hd_ft_admit;
 
 fn hd_ft_admit(sender20: u64, keychain: u64, has_ka: u64, expiring: u64) -> FtTx {
-    if HD_FT != 1 || px_rec != 0 || hd_rpc != 0 || gas_tempo < Fork.T12 || expiring != 1 || keychain != 0 || has_ka != 0 {
+    if HD_FT != 1 || px_rec != 0 || hd_rpc != 0 || tempo_before(Fork.T12) || expiring != 1 || keychain != 0 || has_ka != 0 {
         return 0;
     }
     if hd_ncalls != 1 || hd_cto[0] == 0 || hd_ctol[0] != 20 || hd_clen[0] != 68 || hd_is_tip20(hd_cto_at(0)) == 0 || hd_get32be(hd_cdata_at(0, 4)) != 0xa9059cbb {
@@ -343,7 +343,7 @@ var hd_ftg_s: [u8; 160];
 // hd_aa takes a record's hash (hd_ftk_hh) only within the block it was made
 // for (the current serial, and hd_hx_t0 and hd_hx_n as hd_ftk_block set
 // them; it runs at every block's start), for the same pool slot (a block's
-// slots are not rewritten while it runs; only decoded slots, K_TX, are
+// slots are not rewritten while it runs; only decoded slots, FieldKind.Tx, are
 // hashed, never one dec_txl would still decode) and the same sender bytes;
 // hd_ftn_mark takes a seen slot (hd_ftk_seen) only for the same hash.
 // Anything else hashes as before. Nothing else changes: the encoder (its
@@ -456,7 +456,7 @@ var hd_ftk_nmk: u64;           // stats: records made
         let tx = wadd(t0, k);
         let ok = 0;
         if tx < POOL {
-            if pool_k(tx) == K_TX {
+            if pool_k(tx) == FieldKind.Tx {
                 ok = hd_ftp_parse(tx);
             }
         }
@@ -1516,7 +1516,7 @@ fn hd_ftt_sld(e: u64) -> u64 {
     ev_r_out = ro;
     hd_ftt_n = wadd(hd_ftt_n, 1);
     hd_ft_count(3);
-    return EV_OK;
+    return EvStatus.Ok;
 }
 
 // ---- the replay hash's signing payload ------------------------------------

@@ -85,7 +85,7 @@ fn mh_mark(s: u64) -> u64 {
     if mh_cnum == 0 || s >= MP_N {
         return 0;
     }
-    if mp_st[s] == MP_FREE {
+    if mp_st[s] == MpState.Free {
         return 0;
     }
     mh_num[s] = mh_cnum;

@@ -56,10 +56,10 @@
 //   h  hot: 0x76 expiring nonce, fee token pathUSD, pathUSD transfer a -> b
 //   m  hot: the same shape, transferWithMemo b -> a
 //   r  hot shape that reverts: c sends 2^101 pathUSD (it holds 2^100): the
-//      kernel's XE_REVERT, taken back out of the arenas by x3_undo, then the
+//      kernel's XeStat.Revert, taken back out of the arenas by x3_undo, then the
 //      general segment's (a failed receipt)
 //   f  hot shape from d, which holds 1,000 pathUSD units, below the fee it
-//      offers: the kernel's invalid (XE_INV_FEE: nothing written), then the
+//      offers: the kernel's invalid (XeStat.InvFee: nothing written), then the
 //      general segment's, which refuses it too (struck, retried)
 //   g  general: EIP-1559 pathUSD transfer a -> c on a's protocol nonce (the
 //      tip's, plus the g transactions before it in the block: x3_order must
@@ -1807,3 +1807,4 @@ var rx3_t0: u64;
     }
     return 0;
 }
+@kinds("a test or tool driver: compares its IF_ kinds as numbers");

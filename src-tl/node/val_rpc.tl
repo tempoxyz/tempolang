@@ -145,12 +145,12 @@ fn vr_fr_go() -> u64 {
 // its answer's return in rpc_extra_ret.
 @grant(lanegap) @span(m, mn) fn pl_sink_more(m: u64, mn: u64) -> u64 {
     let k = vh_method(m, mn);
-    if k == 0 {
+    if k == VhMethod.None {
         return 0;
     }
     pl_init();
     let n = 0;
-    if k == VH_FUND {
+    if k == VhMethod.Fund {
         if rpc_np < 1 {
             rpc_extra_ret = flt_no_more();
             return 1;
@@ -172,7 +172,7 @@ fn vr_fr_go() -> u64 {
         }
         mem_copy(bufaddr(vh_hs), pl_tw(14), 32);
         n = 1;
-    } else if k != VH_CVER {
+    } else if k != VhMethod.Cver {
         // every pool entry removed, the block builder's copy too
         let i = 0;
         while i < PL_N fuel PL_N {

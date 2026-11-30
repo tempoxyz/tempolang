@@ -756,3 +756,4 @@ fn dst_run(seed: u64, views: u64, m: u64, max_steps: u64) -> u64 {
 }
 
 @deterministic;
+@kinds("outside the node: compares its K_, M_ kinds as numbers");

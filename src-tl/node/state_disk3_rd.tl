@@ -881,12 +881,12 @@ fn d3r_batch_fill() -> u64 {
     let i = 0;
     while i < n && i < V3P_CAP fuel V3P_CAP {
         if (v3p_status(i) & (V3P_BAD | V3P_NOSTORE | V3P_SIDE)) == 0 {
-            if v3p_kind(i) == V3P_ACCT {
+            if v3p_kind(i) == V3pKey.Acct {
                 let f = v3p_out_acct(i, b);
                 d3r_arec(f, b, o);
                 d3r_cput_a(v3p_addrp(i), o);
                 m = wadd(m, 1);
-            } else if v3p_kind(i) == V3P_SLOT {
+            } else if v3p_kind(i) == V3pKey.Slot {
                 v3t_z32(v, 32, 0);
                 v3p_out_slot(i, v);
                 if d3r_cchk == 2 {

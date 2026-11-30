@@ -59,16 +59,23 @@
 // g2_decompress, ct_g2_from_affine, g2_in_subgroup; fe slots 13280..13291
 // are this file's), and arena_alloc.
 
+enum DkgRes {
+    Ok,
+    Reject,
+    Unavailable,
+}
+
+enum DkgWhy {
+    None,
+    Decode,
+    Epoch,
+    Players,
+    Full,
+    State,
+}
+
 @deterministic;
 
-const DKG_OK = 0;
-const DKG_REJECT = 1;
-const DKG_UNAVAILABLE = 2;
-const DKG_R_DECODE = 1;
-const DKG_R_EPOCH = 2;
-const DKG_R_PLAYERS = 3;
-const DKG_R_FULL = 4;
-const DKG_R_STATE = 5;
 const DKG_MAXP = 65535;          // MAX_VALIDATORS (u16::MAX)
 const DKG_MAXV = 4096;           // active validators modelled (more: unavailable)
 const DKG_STRCAP = 4096;         // longest endpoint string modelled (more: unavailable)
@@ -77,7 +84,7 @@ const DKG_FAIL = 18446744073709551615;
 @slots(fe, 4) const DKG_AFF = 13282;           // affine G2 (4)
 @slots(fe, 6) const DKG_PJ = 13286;            // projective G2 (6)
 
-var dkg_reason: u64;
+var dkg_reason: DkgWhy;
 var dkg_ran: u64;        // 1: V2 was initialized at the parent, the outcome compared
 var dkg_cap: u64;        // 1: unavailable because a cap was hit, not a state read
 // The decoded outcome (offsets into the extra data).
@@ -201,12 +208,12 @@ var dkg_set_at: u64;     // dkg_set: offset of the first key
 
 // ---- state ---------------------------------------------------------------
 
-// ValidatorConfigV2 slot s32 into out32: 0, or DKG_UNAVAILABLE.
+// ValidatorConfigV2 slot s32 into out32: 0, or DkgRes.Unavailable.
 // exec/tempo.tl's tp_if_sload: the node state interface's state_sload,
 // @trusted while the state backends are @legacy.
 @span(s32, 32, out32, 32) fn dkg_sload(s32: u64, out32: u64) -> u64 {
     if tp_if_sload(bufaddr(dkg_a), s32, out32) != IF_OK {
-        return DKG_UNAVAILABLE;
+        return DkgRes.Unavailable;
     }
     return 0;
 }
@@ -268,7 +275,7 @@ var dkg_set_at: u64;     // dkg_set: offset of the first key
 }
 
 // The Solidity string at slot s32 into dst (dkg_sl its length): 0,
-// DKG_REJECT (a state error, dkg_reason set) or DKG_UNAVAILABLE.
+// DkgRes.Reject (a state error, dkg_reason set) or DkgRes.Unavailable.
 @span(s32, 32, dst, 4128) fn dkg_load_str(s32: u64, dst: u64) -> u64 {
     let v = dkg_w(4);
     let r = dkg_sload(s32, v);
@@ -280,24 +287,24 @@ var dkg_set_at: u64;     // dkg_set: offset of the first key
     if (b31 & 1) == 0 {
         l = b31 / 2;
         if l > 31 {
-            dkg_reason = DKG_R_STATE;
-            return DKG_REJECT;
+            dkg_reason = DkgWhy.State;
+            return DkgRes.Reject;
         }
         hd_copy(dst, v, l);
     } else {
         // (value - 1) / 2 must fit a u32.
         if dkg_zero(v, 24) == 0 {
-            dkg_reason = DKG_R_STATE;
-            return DKG_REJECT;
+            dkg_reason = DkgWhy.State;
+            return DkgRes.Reject;
         }
         l = np_be(v + 24, 8) >> 1;
         if l > 4294967295 {
-            dkg_reason = DKG_R_STATE;
-            return DKG_REJECT;
+            dkg_reason = DkgWhy.State;
+            return DkgRes.Reject;
         }
         if l > DKG_STRCAP {
             dkg_cap = 1;
-            return DKG_UNAVAILABLE;
+            return DkgRes.Unavailable;
         }
         let ds = dkg_w(5);
         let ck = dkg_w(6);
@@ -318,8 +325,8 @@ var dkg_set_at: u64;     // dkg_set: offset of the first key
         }
     }
     if dkg_utf8(dst, l) == 0 {
-        dkg_reason = DKG_R_STATE;
-        return DKG_REJECT;
+        dkg_reason = DkgWhy.State;
+        return DkgRes.Reject;
     }
     dkg_sl = l;
     return 0;
@@ -533,8 +540,8 @@ var dkg_set_at: u64;     // dkg_set: offset of the first key
 
 // dkg_ceremony_config(number) and boundary_outcome's player filter: 0 with
 // dkg_keys / dkg_exp_n (sorted, deduplicated) and dkg_next_full; 3 when V2
-// is not initialized as of number - 1; DKG_REJECT (state) or
-// DKG_UNAVAILABLE.
+// is not initialized as of number - 1; DkgRes.Reject (state) or
+// DkgRes.Unavailable.
 fn dkg_config(number: BlockNum) -> u64 {
     let s = dkg_w(0);
     let v = dkg_w(1);
@@ -560,13 +567,13 @@ fn dkg_config(number: BlockNum) -> u64 {
         return r;
     }
     if dkg_zero(v, 28) == 0 {
-        dkg_reason = DKG_R_STATE;
-        return DKG_REJECT;
+        dkg_reason = DkgWhy.State;
+        return DkgRes.Reject;
     }
     let cnt = np_be(v + 24, 8);
     if cnt > DKG_MAXV {
         dkg_cap = 1;
-        return DKG_UNAVAILABLE;
+        return DkgRes.Unavailable;
     }
     dkg_active = cnt;
     dkg_exp_n = 0;
@@ -580,8 +587,8 @@ fn dkg_config(number: BlockNum) -> u64 {
         }
         let idx1 = np_be(v + (24 - 8 * (i % 4)), 8);
         if idx1 == 0 || idx1 > 4294967296 {
-            dkg_reason = DKG_R_STATE;
-            return DKG_REJECT;
+            dkg_reason = DkgWhy.State;
+            return DkgRes.Reject;
         }
         dkg_add(b, bufaddr(dkg_vbase), 6 * (idx1 - 1));
         r = dkg_sload(b, bufaddr(dkg_pk));
@@ -617,8 +624,8 @@ fn dkg_config(number: BlockNum) -> u64 {
         return r;
     }
     if dkg_zero(v, 24) == 0 {
-        dkg_reason = DKG_R_STATE;
-        return DKG_REJECT;
+        dkg_reason = DkgWhy.State;
+        return DkgRes.Reject;
     }
     dkg_next_full = np_be(v + 24, 8);
     dkg_sort();
@@ -871,9 +878,9 @@ fn dkg_rawload(d: u64, a: u64) -> u64 {
 
 // ---- the check -------------------------------------------------------------
 
-@span(extra, extra_len) fn dkg_boundary_check(number: BlockNum, epoch_len: Len, extra: u64, extra_len: Len) -> u64 {
+@span(extra, extra_len) fn dkg_boundary_check(number: BlockNum, epoch_len: Len, extra: u64, extra_len: Len) -> DkgRes {
     dkg_init();
-    dkg_reason = 0;
+    dkg_reason = DkgWhy.None;
     dkg_ran = 0;
     dkg_cap = 0;
     dkg_epoch = 0;
@@ -883,56 +890,56 @@ fn dkg_rawload(d: u64, a: u64) -> u64 {
     dkg_exp_full = 0;
     dkg_active = 0;
     if epoch_len == 0 {
-        return DKG_OK;
+        return DkgRes.Ok;
     }
     let nx = number;
     if number < DKG_FAIL {
         nx = number + 1;
     }
     if nx % epoch_len != 0 {
-        return DKG_OK;
+        return DkgRes.Ok;
     }
     let r = dkg_config(number);
     if r == 3 {
-        return DKG_OK;
+        return DkgRes.Ok;
     }
     if r != 0 {
-        return r;
+        return DkgRes(r);
     }
     dkg_ran = 1;
     if dkg_decode(extra, extra_len) != 0 {
-        dkg_reason = DKG_R_DECODE;
-        return DKG_REJECT;
+        dkg_reason = DkgWhy.Decode;
+        return DkgRes.Reject;
     }
     let next = wadd(number / epoch_len, 1);
     dkg_exp_full = dkg_next_full == next;
     if dkg_epoch != next {
-        dkg_reason = DKG_R_EPOCH;
-        return DKG_REJECT;
+        dkg_reason = DkgWhy.Epoch;
+        return DkgRes.Reject;
     }
     if dkg_np != dkg_exp_n {
-        dkg_reason = DKG_R_PLAYERS;
-        return DKG_REJECT;
+        dkg_reason = DkgWhy.Players;
+        return DkgRes.Reject;
     }
     let i = 0;
     let at = dkg_np_at;
     while i < dkg_np && i < DKG_MAXV fuel 65535 {
         let off = at + 32 * i;
         if off > extra_len || extra_len - off < 32 {
-            dkg_reason = DKG_R_PLAYERS;
-            return DKG_REJECT;
+            dkg_reason = DkgWhy.Players;
+            return DkgRes.Reject;
         }
         if dkg_cmp(extra + off, dkg_key(i)) != 1 {
-            dkg_reason = DKG_R_PLAYERS;
-            return DKG_REJECT;
+            dkg_reason = DkgWhy.Players;
+            return DkgRes.Reject;
         }
         i = i + 1;
     }
     if dkg_full != dkg_exp_full {
-        dkg_reason = DKG_R_FULL;
-        return DKG_REJECT;
+        dkg_reason = DkgWhy.Full;
+        return DkgRes.Reject;
     }
-    return DKG_OK;
+    return DkgRes.Ok;
 }
 
 // ---- the proposer's fee recipient (T14) -------------------------------------
@@ -953,8 +960,8 @@ fn dkg_rawload(d: u64, a: u64) -> u64 {
 // them; the fee recipient is +4's bytes 12..31.
 // dkg_fee_recipient(number, pk32, out20): 0 with the fee recipient at
 // out20, DKG_NONE when V2 is not initialized at the parent or pk32 has no
-// record, DKG_REJECT (dkg_reason DKG_R_STATE) for storage the Rust read
-// refuses, DKG_UNAVAILABLE when a read answered IF_UNAVAILABLE or a string
+// record, DkgRes.Reject (dkg_reason DkgWhy.State) for storage the Rust read
+// refuses, DkgRes.Unavailable when a read answered IF_UNAVAILABLE or a string
 // is past DKG_STRCAP. Reads only state_sload (no BLS or ed25519 setup).
 
 const DKG_NONE = 3;
@@ -987,7 +994,7 @@ var dkg_mk: [u8; 64];            // pk32 || pad(3): pubkey_to_index's key preima
 
 @span(pk32, 32, out20, 20) fn dkg_fee_recipient(number: BlockNum, pk32: u64, out20: u64) -> u64 {
     dkg_v2_init();
-    dkg_reason = 0;
+    dkg_reason = DkgWhy.None;
     dkg_cap = 0;
     let s = dkg_w(0);
     let v = dkg_w(1);
@@ -1012,8 +1019,8 @@ var dkg_mk: [u8; 64];            // pk32 || pad(3): pubkey_to_index's key preima
         return r;
     }
     if dkg_zero(v, 24) == 0 {
-        dkg_reason = DKG_R_STATE;
-        return DKG_REJECT;
+        dkg_reason = DkgWhy.State;
+        return DkgRes.Reject;
     }
     let idx1 = np_be(v + 24, 8);
     if idx1 == 0 {
@@ -1048,7 +1055,7 @@ var dkg_mk: [u8; 64];            // pk32 || pad(3): pubkey_to_index's key preima
 
 // The public key of ValidatorConfigV2's first record (validators[0] +0)
 // into out32: 0, 1 when V2 is not initialized or has no record, else
-// DKG_UNAVAILABLE. The offline builder (drivers/node_build.tl) proposes as
+// DkgRes.Unavailable. The offline builder (drivers/node_build.tl) proposes as
 // it on a T14 chain, where a block must name a registered proposer.
 @span(out32, 32) fn dkg_first_key(out32: u64) -> u64 {
     dkg_v2_init();
@@ -1056,20 +1063,21 @@ var dkg_mk: [u8; 64];            // pk32 || pad(3): pubkey_to_index's key preima
     let v = dkg_w(1);
     dkg_u64_32(s, 0);
     if dkg_sload(s, v) != 0 {
-        return DKG_UNAVAILABLE;
+        return DkgRes.Unavailable;
     }
     if load8(v + 11) == 0 {
         return 1;
     }
     dkg_u64_32(s, 1);
     if dkg_sload(s, v) != 0 {
-        return DKG_UNAVAILABLE;
+        return DkgRes.Unavailable;
     }
     if dkg_zero(v, 32) == 1 {
         return 1;
     }
     if dkg_sload(bufaddr(dkg_vbase), out32) != 0 {
-        return DKG_UNAVAILABLE;
+        return DkgRes.Unavailable;
     }
     return 0;
 }
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

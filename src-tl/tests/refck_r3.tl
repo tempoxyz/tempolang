@@ -475,13 +475,13 @@ var p_val: [u8; 256];
     g_calls = wadd(g_calls, 1);
     let n = p_find(st, owner, key, d);
     if n == 0 {
-        return R3_EMPTY;
+        return R3Sum.Empty;
     }
     if n == 1 {
         rlp_copy_from(out, 288, 0, p_key(st, 0), 32, 0, 32);
         let vl = p_value(st, 0, out, 288, 96);
         pf_w64(out, 288, 88, vl);
-        return R3_LEAF;
+        return R3Sum.Leaf;
     }
     let b = 64;
     let i = 1;
@@ -503,7 +503,7 @@ var p_val: [u8; 256];
         pick = 1;
     }
     if pick == 1 && n <= R3_LVCAP {
-        return R3_LEAVES;
+        return R3Sum.Leaves;
     }
     if b >= 64 {
         return pf_halt(71);
@@ -524,7 +524,7 @@ var p_val: [u8; 256];
     pf_w64(out, 288, 40, 33);
     pf_w8(out, 288, 48, 0xa0);
     mm_root(mpt_sl(out, 288, 49, 32));
-    return R3_NODE;
+    return R3Sum.Node;
 }
 
 @span(owner, 32, key, 32, buf, 917504) fn r3p_leaves(st: u64, owner: u64, key: u64, d: u64, buf: u64, cap: u64) -> u64 {
@@ -1651,3 +1651,4 @@ fn rnd() -> u64 {
     return exh(r, flush, z_num(6, 0), z_num(12, 0), parts, jobs);
 }
 @halts("a test or tool: bad input or a failed check stops it");
+@kinds("a test or tool driver: compares its OP_ kinds as numbers");

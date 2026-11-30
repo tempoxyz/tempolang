@@ -1596,3 +1596,4 @@ fn j_put_str(s: u64) -> u64 {
     }
     return 0;
 }
+@kinds("outside the node: compares its JE_, JS_, J_ kinds as numbers");

@@ -234,7 +234,7 @@ fn xsa_unpool(r: u64) -> u64 {
     }
     let s = mp_slot(wsub(xsa_mp[r], 1));
     let x = xe_src_rec(r);
-    if mp_st[s] != MP_FREE && mem_eq(mp_hash_of(s), x + XR_HASH, 32) == 1 {
+    if mp_st[s] != MpState.Free && mem_eq(mp_hash_of(s), x + XR_HASH, 32) == 1 {
         mp_drop(s);
     }
     return 0;

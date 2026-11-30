@@ -16,7 +16,7 @@
 // The calls tlg_zone_factory_abi (pc_lg_zone_factory.tl, generated from
 // examples/precompiles/zone_factory.tl) leaves here, after it charged the
 // input and checked the selector's arguments: createZone and zones().
-@span(c20, 20, inp, n) fn np_zf_rest(c20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+@span(c20, 20, inp, n) fn np_zf_rest(c20: u64, inp: u64, n: u64, sel: u64) -> PcStatus {
     if sel == 0x89677d9e {
         return zc_create(c20, inp, n);
     }
@@ -242,11 +242,11 @@ const ZC_T_CREATED = 5;
 // load_bytes_like of the string at slot s32 of account a20: its length,
 // with the bytes in dst (32) when it is 31 bytes or shorter (longer metadata
 // is TokenMetadataTooLong, so only its chunk reads matter); r into zc_r.
-var zc_r: u64;
+var zc_r: PcStatus;
 @total @span(a20, 20, s32, 32, dst, 32) fn zc_load_str(a20: u64, s32: u64, dst: u64) -> u64 {
     let v = zc_wd(0);
     zc_r = np_sload(a20, s32, v);
-    if zc_r != NP_OK {
+    if zc_r != PcStatus.Ok {
         return 0;
     }
     if (load8(v + 31) & 1) == 0 {
@@ -272,14 +272,14 @@ var zc_r: u64;
     // the reference runs out of gas first.
     let nc = (l + 31) / 32;
     if nc > ZF_FUEL {
-        zc_r = NP_OOG;
+        zc_r = PcStatus.Oog;
         return 0;
     }
     let i = 0;
     while i < nc fuel ZF_FUEL {
         vc_slot(ck, ds, i);
         zc_r = np_sload(a20, ck, v);
-        if zc_r != NP_OK {
+        if zc_r != PcStatus.Ok {
             return 0;
         }
         if l <= 31 {
@@ -292,19 +292,19 @@ var zc_r: u64;
 
 // Vec<Address>::store at length slot s32 of a20 (FULL: T5+ clears a longer
 // old tail first): the c addresses of the list at byte o of (base, bn).
-@halts("unreviewed") @span(a20, 20, s32, 32, base, bn) fn zc_store_list(a20: u64, s32: u64, base: u64, bn: Len, o: u64, c: u64) -> u64 {
+@halts("unreviewed") @span(a20, 20, s32, 32, base, bn) fn zc_store_list(a20: u64, s32: u64, base: u64, bn: Len, o: u64, c: u64) -> PcStatus {
     if c > ZF_FUEL {
         rt_fatal(97);                           // unreachable: zc_list bounds every list
-        return 0;
+        return PcStatus.Ok;
     }
     let v = zc_wd(6);
     let ds = zc_wd(7);
     let ck = zc_wd(8);
     keccak256(s32, 32, ds);
-    let r = NP_OK;
-    if gas_tempo >= Fork.T5 {
+    let r = PcStatus.Ok;
+    if tempo_at(Fork.T5) {
         r = np_sload(a20, s32, v);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if hd_iszero(v, 28) == 0 {
@@ -315,14 +315,14 @@ var zc_r: u64;
             // one SSTORE (at least 100 gas) per old entry: past ZF_FUEL of
             // them the reference runs out of gas first
             if pl > ZF_FUEL {
-                return NP_OOG;
+                return PcStatus.Oog;
             }
             hd_zero(v, 32);
             let j = c;
             while j < pl fuel ZF_FUEL {
                 vc_slot(ck, ds, j);
                 r = np_sstore(a20, ck, v);
-                if r != NP_OK {
+                if r != PcStatus.Ok {
                     return r;
                 }
                 j = j + 1;
@@ -331,7 +331,7 @@ var zc_r: u64;
     }
     np_u64_32(v, c);
     r = np_sstore(a20, s32, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let i = 0;
@@ -340,17 +340,17 @@ var zc_r: u64;
         hd_zero(v, 12);
         hd_copy(v + 12, zc_el(base, bn, o, i), 20);
         r = np_sstore(a20, ck, v);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         i = i + 1;
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // The rpcUrl string (the input's bytes or their lossy copy) stored at slot
 // s32 of a20 (store_bytes_like).
-@span(a20, 20, s32, 32, inp, n) fn zc_store_rpc(a20: u64, s32: u64, inp: u64, n: u64) -> u64 {
+@span(a20, 20, s32, 32, inp, n) fn zc_store_rpc(a20: u64, s32: u64, inp: u64, n: u64) -> PcStatus {
     let l = zc_rn;
     if zc_rlz != 0 {
         let q = mem_sl(zc_lzb(), ZC_LZN, 0, l);
@@ -362,16 +362,16 @@ var zc_r: u64;
 
 // Read-modify-write of nb bytes (value val, big-endian at byte index off)
 // of slot 'slot' of a20.
-@halts("unreviewed") @span(a20, 20) fn zc_put(a20: u64, slot: u64, off: Off, nb: u64, val: u64) -> u64 {
+@halts("unreviewed") @span(a20, 20) fn zc_put(a20: u64, slot: u64, off: Off, nb: u64, val: u64) -> PcStatus {
     if off > 32 || nb > 8 || nb > 32 - off {
         rt_fatal(97);                   // unreachable: callers name fixed fields
-        return 0;
+        return PcStatus.Ok;
     }
     let k = zc_wd(9);
     let v = zc_wd(10);
     np_u64_32(k, slot);
     let r = np_sload(a20, k, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let e = off + nb;
@@ -380,7 +380,7 @@ var zc_r: u64;
         let at = wsub(wsub(e, 1), i);   // off + nb - 1 - i, i < nb
         if at >= 32 {
             rt_fatal(97);               // unreachable: off + nb <= 32
-            return 0;
+            return PcStatus.Ok;
         }
         store8(v + at, (val >> (8 * i)) & 255);
         i = i + 1;
@@ -389,16 +389,16 @@ var zc_r: u64;
 }
 
 // The same for a 20-byte address at bytes off..off+19.
-@halts("unreviewed") @span(a20, 20, x20, 20) fn zc_put_addr(a20: u64, slot: u64, off: Off, x20: u64) -> u64 {
+@halts("unreviewed") @span(a20, 20, x20, 20) fn zc_put_addr(a20: u64, slot: u64, off: Off, x20: u64) -> PcStatus {
     if off > 12 {
         rt_fatal(97);                   // unreachable: callers name fixed fields
-        return 0;
+        return PcStatus.Ok;
     }
     let k = zc_wd(9);
     let v = zc_wd(10);
     np_u64_32(k, slot);
     let r = np_sload(a20, k, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     hd_copy(v + off, x20, 20);
@@ -406,7 +406,7 @@ var zc_r: u64;
 }
 
 // role[a20] = role (portal mapping 20).
-@total @span(a20, 20) fn zc_role(a20: u64, role: u64) -> u64 {
+@total @span(a20, 20) fn zc_role(a20: u64, role: u64) -> PcStatus {
     let k = zc_wd(11);
     let v = zc_wd(12);
     hd_map(k, a20, 20, 20);
@@ -416,10 +416,10 @@ var zc_r: u64;
 
 // Event topic t (ZC_T_*) as topic 0 and the topics and data built in
 // zc_evtb / zc_evb, emitted by a20.
-@halts("unreviewed") @span(a20, 20) @pre(t < 6 && ntop <= 4) fn zc_emit(a20: u64, t: u64, ntop: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(a20, 20) @pre(t < 6 && ntop <= 4) fn zc_emit(a20: u64, t: u64, ntop: u64, n: u64) -> PcStatus {
     if n > ZC_EVN {
         rt_fatal(97);                   // unreachable: every event's data fits
-        return 0;
+        return PcStatus.Ok;
     }
     hd_copy(bufaddr(zc_evtb), bufaddr(zc_topb) + 32 * t, 32);
     return np_emit(a20, ntop, bufaddr(zc_evtb), bufaddr(zc_evb), n);
@@ -629,7 +629,7 @@ var zc_r: u64;
         let rec = zc_rec(base, j);
         if j > 0 {
             if hd_eqs(rec, zc_rec(base, j - 1), 20) {
-                if gas_tempo >= Fork.T11 {
+                if tempo_at(Fork.T11) {
                     return 1;
                 }
             } else {
@@ -665,14 +665,14 @@ var zc_r: u64;
 }
 
 // RoleUpdated(account, prev, next) on the portal.
-@total @span(a20, 20) fn zc_ev_role(a20: u64, prev: u64, next: u64) -> u64 {
+@total @span(a20, 20) fn zc_ev_role(a20: u64, prev: u64, next: u64) -> PcStatus {
     zc_t_addr(1, a20);
     np_u64_32(zc_evp(0), prev);
     np_u64_32(zc_evp(32), next);
     return zc_emit(bufaddr(zc_portalb), ZC_T_ROLE, 2, 64);
 }
 
-@span(caller20, 20, inp, n) fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
+@span(caller20, 20, inp, n) fn zc_create(caller20: u64, inp: u64, n: u64) -> PcStatus {
     zc_init();
     // decode CreateZoneParams
     if np_need(n, 1) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 {
@@ -692,7 +692,7 @@ var zc_r: u64;
     // Value words are checked only from T11 (strict decoding); before it
     // alloy keeps an address's low 20 bytes and a uint8's low byte, and a
     // bool is any nonzero word. Only the normalized values are used below.
-    if gas_tempo >= Fork.T11 {
+    if tempo_at(Fork.T11) {
         if hd_iszero(tb, 12) == 0 || hd_iszero(tb + 160, 12) == 0 {
             return np_rev_empty();
         }
@@ -744,7 +744,7 @@ var zc_r: u64;
         return np_rev_empty();
     }
     if rn > ZC_RPCAP {
-        return NP_OOG;                          // unreachable: an input past 8 MiB costs more than the gas cap
+        return PcStatus.Oog;                          // unreachable: an input past 8 MiB costs more than the gas cap
     }
     let rp = mem_sl(inp, n, rpo, rn);
     zc_rp = rpo;
@@ -757,11 +757,11 @@ var zc_r: u64;
         zc_rlz = 1;
     }
     let r = np_mut();
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = np_use(ZF_CREATION_GAS);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let a = tlg_zone_factory_acct();
@@ -769,7 +769,7 @@ var zc_r: u64;
     let v0 = zc_wd(14);
     np_u64_32(k0, 0);
     r = np_sload(a, k0, v0);                    // owner()
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_eqs(v0 + 8, caller20, 20) == 0 {
@@ -780,7 +780,7 @@ var zc_r: u64;
         return np_rev(ZF_E_TOKEN);
     }
     r = np_acct_code(tok);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if np_flag == 0 {
@@ -791,7 +791,7 @@ var zc_r: u64;
     let v1 = zc_wd(16);
     hd_map(k1, tok, 20, 4);
     r = np_sload(tlg_tip403_registry_acct(), k1, v1);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if load8(v1 + 23) == 0 {
@@ -801,22 +801,22 @@ var zc_r: u64;
     if zc_in(inp, n, zc_al, aln, bufaddr(zc_msgb)) {
         return np_rev(ZF_E_LOOP);
     }
-    if gas_tempo >= Fork.T11 {
+    if tempo_at(Fork.T11) {
         // has_duplicates_metered: 20 gas per item
         r = np_use(wmul(20, wadd(aln, wadd(gwn, sqn))));
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
     let cl = zc_closed_loop(inp, n, aln, gwn, sqn);
     if cl == 2 {
-        return NP_OOG;
+        return PcStatus.Oog;
     }
     if cl != 0 {
         return np_rev(ZF_E_LOOP);
     }
     if aln > ZC_MAXM || gwn > ZC_MAXM {
-        return NP_OOG;                          // unreachable: zc_closed_loop returned 2
+        return PcStatus.Oog;                          // unreachable: zc_closed_loop returned 2
     }
     if hd_iszero(admin, 20) {
         return np_rev(ZF_E_ADMIN);
@@ -841,7 +841,7 @@ var zc_r: u64;
     }
     // next_zone_id
     r = np_sload(a, k0, v0);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let zid = np_be(v0 + 28, 4);
@@ -856,7 +856,7 @@ var zc_r: u64;
         let ks = zc_wd(17);
         np_u64_32(ks, 2 + i);
         zc_sl[i] = zc_load_str(tok, ks, zc_strp(i));
-        if zc_r != NP_OK {
+        if zc_r != PcStatus.Ok {
             return zc_r;
         }
         i = i + 1;
@@ -886,7 +886,7 @@ var zc_r: u64;
     }
     // next_zone_id.write(zone_id + 1)
     r = zc_put(a, 0, 28, 4, wadd(zid, 1));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     // ZonePortalStorage::initialize
@@ -894,14 +894,14 @@ var zc_r: u64;
     let v2 = zc_wd(20);
     np_u64_32(k2, 16);
     r = np_sload(p, k2, v2);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if load8(v2 + 11) != 0 {
         return np_rev(ZF_E_INIT);
     }
     r = np_use(wmul(45, gp(GP_CODE_DEPOSIT)));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let aw = np_tw(47);
@@ -909,7 +909,7 @@ var zc_r: u64;
     let ai = sx_slot(aw);
     if ai >= SX_MAXA {
         rt_fatal(96);                           // unreachable: sx_slot halts when the table is full
-        return 0;
+        return PcStatus.Ok;
     }
     sx_warm_acct(ai);
     let cb = sx_halloc(45);
@@ -921,7 +921,7 @@ var zc_r: u64;
     hd_zero(v2, 12);
     hd_copy(v2 + 12, admin, 20);
     r = np_sstore(p, k2, v2);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     // token_configs[token] = { enabled, deposits_active }
@@ -930,7 +930,7 @@ var zc_r: u64;
     store8(v2 + 31, 1);
     store8(v2 + 30, 1);
     r = np_sstore(p, k2, v2);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     // enabled_tokens = [token]
@@ -939,91 +939,91 @@ var zc_r: u64;
     hd_copy(one + 12, tok, 20);
     np_u64_32(k2, 7);
     r = zc_store_list(p, k2, one, 32, 0, 1);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     np_u64_32(k2, 12);
     r = zc_store_rpc(p, k2, inp, n);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = zc_put(p, 15, 28, 4, zid);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = zc_put_addr(p, 15, 8, bufaddr(zc_msgb));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = zc_put_addr(p, 16, 12, bufaddr(zc_verb));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = zc_put(p, 16, 11, 1, 1);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = zc_put(p, 16, 2, 1, threshold);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     np_u64_32(k2, 18);
     r = zc_store_list(p, k2, inp, n, zc_sq, sqn);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     i = 0;
     while i < sqn fuel 8 {
         r = zc_role(zc_el(inp, n, zc_sq, i), 1);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         i = i + 1;
     }
     r = zc_put(p, 21, 31, 1, access);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = zc_put(p, 21, 30, 1, gateway);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = zc_put_addr(p, 23, 12, zc_el(inp, n, zc_sq, 0));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = zc_put(p, 23, 4, 8, 1);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let bn = np_bn;
     r = zc_put(p, 24, 24, 8, bn);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = zc_put(p, 24, 0, 8, bn);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = zc_put(p, 25, 24, 8, 1);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     np_u64_32(k2, 26);
     r = np_sstore(p, k2, teh);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
-    if gas_tempo >= Fork.T13 {
+    if tempo_at(Fork.T13) {
         r = zc_put(p, 28, 23, 1, 1);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
     i = 0;
     while i < gwn fuel ZC_MAXM {
         r = zc_role(zc_el(inp, n, zc_gw, i), 3);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         i = i + 1;
@@ -1031,7 +1031,7 @@ var zc_r: u64;
     i = 0;
     while i < aln fuel ZC_MAXM {
         r = zc_role(zc_el(inp, n, zc_al, i), 2);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         i = i + 1;
@@ -1047,19 +1047,19 @@ var zc_r: u64;
     store8(v2 + 7, access);
     store8(v2 + 6, gateway);
     r = np_sstore(a, kz, v2);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     vc_slot(k2, kz, 1);
     hd_zero(v2, 12);
     hd_copy(v2 + 12, admin, 20);
     r = np_sstore(a, k2, v2);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     vc_slot(k2, kz, 2);
     r = zc_store_list(a, k2, inp, n, zc_sq, sqn);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     vc_slot(k2, kz, 3);
@@ -1067,19 +1067,19 @@ var zc_r: u64;
     store8(v2 + 31, threshold);
     hd_copy(v2 + 11, bufaddr(zc_verb), 20);
     r = np_sstore(a, k2, v2);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     vc_slot(k2, kz, 4);
     r = zc_store_rpc(a, k2, inp, n);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     // portal events
     np_u64_32(ev, access);
     np_u64_32(ev + 32, gateway);
     r = zc_emit(p, ZC_T_MODES, 1, 64);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     np_u64_32(zc_evtp(1), 0);
@@ -1087,7 +1087,7 @@ var zc_r: u64;
     np_u64_32(ev + 32, 64);
     let dn = wadd(64, zc_d_list(64, inp, n, zc_sq, sqn));
     r = zc_emit(p, ZC_T_SEQSET, 2, dn);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     hd_zero(zc_evtp(1), 32);
@@ -1095,7 +1095,7 @@ var zc_r: u64;
     np_u64_32(zc_evtp(3), 1);
     np_u64_32(ev, bn);
     r = zc_emit(p, ZC_T_LEADER, 4, 32);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     // previous roles: a repeat of an earlier entry of the same list (the
@@ -1103,7 +1103,7 @@ var zc_r: u64;
     i = 0;
     while i < gwn fuel ZC_MAXM {
         r = zc_ev_role(zc_el(inp, n, zc_gw, i), 3 * zc_flag(aln + i), 3);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         i = i + 1;
@@ -1111,7 +1111,7 @@ var zc_r: u64;
     i = 0;
     while i < aln fuel ZC_MAXM {
         r = zc_ev_role(zc_el(inp, n, zc_al, i), 2 * zc_flag(i), 2);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         i = i + 1;
@@ -1125,7 +1125,7 @@ var zc_r: u64;
         i = i + 1;
     }
     r = zc_emit(p, ZC_T_TOKEN, 2, at);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     // ZoneCreated(zoneId, portal, initialToken, accessMode, gatewayMode,
@@ -1144,7 +1144,7 @@ var zc_r: u64;
     hd_copy(ev + 204, bufaddr(zc_verb), 20);
     dn = wadd(224, zc_d_list(224, inp, n, zc_sq, sqn));
     r = zc_emit(a, ZC_T_CREATED, 3, dn);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let npo1 = np_o();
@@ -1152,7 +1152,7 @@ var zc_r: u64;
     hd_zero(npo1 + 32, 12);
     hd_copy(npo1 + 44, p, 20);
     np_out_len = 64;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 unitless zc_sift.root "the heap index of the subtree's top record, not a trie root";

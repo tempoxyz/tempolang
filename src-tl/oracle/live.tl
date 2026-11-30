@@ -1452,3 +1452,4 @@ fn lv_seed(fork: u64, seed: u64, steps: u64) -> u64 {
     return wadd(rp_div, rn_div);
 }
 @halts("a test or tool: bad input or a failed check stops it");
+@kinds("outside the node: compares its LV_ kinds as numbers");

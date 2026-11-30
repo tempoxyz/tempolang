@@ -2540,7 +2540,7 @@ fn vd_not_next() -> u64 {
         vd_sp_v[spi] = 0;
         spi = spi + 1;
     }
-    sx_elector(0, SX_EL_V1);
+    sx_elector(0, SxElect.V1);
     let pnb = wmul(n, 32);
     sx_participants(0, mem_sl(pset, pn, 1, pnb), pnb);
     sx_now[0] = now;
@@ -2689,7 +2689,7 @@ fn vd_transition(now: u64, c: u64) -> u64 {
             ok = 1;
             ep_cpy(dk_share_m(), bufaddr(vd_share), 32);
         }
-        dk_why = DK_W_ROUND;
+        dk_why = DkWhy.Round;
     } else {
         let ocn = ep_o_cn;
         let opn2088 = ep_o_playersn;

@@ -12,7 +12,7 @@
 // the 2^23 seen cells and their expiry column, the misc page with the ring
 // pointer, collected fees and the drain words of the capped seen probes)
 // plus what the generic path keeps for the transactions the kernel leaves
-// to it (XE_SLOW): the TIP-1060 credit counters and 2D nonces (rx_gcred,
+// to it (XeStat.Slow): the TIP-1060 credit counters and 2D nonces (rx_gcred,
 // rx_gn2d). The abstraction rx_abs maps that whole state into one of
 // xe_ref's state slots:
 //   balances[t][a]   the kernel's cell (column rx_col[t], index rx_ix[a]),
@@ -40,9 +40,9 @@
 // strictly: the reject order is observed), gas used, the fee, the
 // transaction's write set (its nonce entry and balance entries with the
 // reference's values), and at a block close xe_close's write set. A
-// transaction the kernel answers XE_SLOW must leave abs unchanged and
+// transaction the kernel answers XeStat.Slow must leave abs unchanged and
 // write nothing; the generic path's effects are then the reference's (the
-// stand-in, as tests/xe_kprop), and XE_SLOW on a transaction inside the
+// stand-in, as tests/xe_kprop), and XeStat.Slow on a transaction inside the
 // kernel's shape is a mismatch too (check slow_in_shape).
 //
 // After each root's enumeration (serial lanes) the arena is put back to
@@ -70,7 +70,7 @@
 //      equal the sequential reference of what it kept, then its close
 //   4  wide: single steps near 2^128 (kernel only: the reference model's
 //      values stay below 2^60): a recipient overflow, a wide sender, the
-//      fee manager's balance and collected fees at the top must be XE_SLOW
+//      fee manager's balance and collected fees at the top must be XeStat.Slow
 //      with nothing written
 //   5  random (tested, not bounded): BOUND random sequences of up to 16
 //      steps over rx_tier2 from each of the 3 roots, each ending before
@@ -80,7 +80,7 @@
 // cell, 3 abs reads the fee manager in the other column, 4 abs ignores
 // the ring pointer; lane 3: xe_par.tl's own mutants xy_k_mut 1-3), which
 // must be rejected (exit 1). Argument 4 = 1 prints each serial transaction
-// (letter, kernel status, the handler's, why XE_SLOW is right, valid, the
+// (letter, kernel status, the handler's, why XeStat.Slow is right, valid, the
 // invalid reason).
 //
 // The first mismatch prints
@@ -1033,7 +1033,7 @@ var lk_h: [u64; 64];
 var lk_vbm: [u64; 64];               // 0: valid_before 0; 1: now + v; 2: now - v
 var lk_vbv: [u64; 64];
 var lk_memo: [u64; 64];
-var lk_nb: [u64; 64];                // XK_TWOD: 0 the account's nonce, 1 one past it
+var lk_nb: [u64; 64];                // XrKind.TwoD: 0 the account's nonce, 1 one past it
 
 // The transfer shape with defaults: valid, gas 100,000, max fee 20,
 // priority 1, valid for 100 s.
@@ -1043,7 +1043,7 @@ var lk_nb: [u64; 64];                // XK_TWOD: 0 the account's nonce, 1 one pa
         return 0;
     }
     lk_op[i] = 0;
-    lk_kind[i] = XK_HOT;
+    lk_kind[i] = XrKind.Hot;
     lk_snd[i] = snd;
     lk_rcp[i] = rcp;
     lk_pay[i] = snd;
@@ -1101,12 +1101,12 @@ var rx_nl: u64;
     rx_lx(11, 0, 1, 0, 0, 1, 3);              // priority above max fee
     lk_prio[11] = 30;
     rx_lx(12, 1, 2, 0, 0, 1, 3);              // sponsored by account 0 (general)
-    lk_kind[12] = XK_SPON;
+    lk_kind[12] = XrKind.Spon;
     lk_pay[12] = 0;
     rx_lx(13, 0, 2, 0, 0, 1, 1);              // a 2D nonce (general), the account's
-    lk_kind[13] = XK_TWOD;
+    lk_kind[13] = XrKind.TwoD;
     rx_lx(14, 0, 2, 0, 0, 1, 1);              // a 2D nonce one past it
-    lk_kind[14] = XK_TWOD;
+    lk_kind[14] = XrKind.TwoD;
     lk_nb[14] = 1;
     rx_lclose(15, 1);
     rx_lclose(16, 300);
@@ -1254,7 +1254,7 @@ var rx_nl: u64;
         kind = XR_K_MEMO;
     }
     let fl = XE_XF_WANT | (kind << XR_K_SHIFT);
-    if lk_kind[li] != XK_HOT {
+    if lk_kind[li] != XrKind.Hot {
         fl = fl & not(XR_F_HOT);
     }
     rx_recset(r, rx_ix[lk_snd[li] % 3], rx_ix[lk_rcp[li] % 3], rx_col[lk_ttk[li] & 1], rx_col[lk_ftk[li] & 1], fl);
@@ -1284,39 +1284,39 @@ var rx_mf: u64;
 var rx_mmark: u64;
 var rx_mold: u64;                    // the ring slot's hash before the mark
 var rx_mhs: u64;                     // hd_aa's outcome as a kernel status
-var rx_mwhy: u64;                    // why the kernel may answer XE_SLOW (0: it must not)
+var rx_mwhy: u64;                    // why the kernel may answer XeStat.Slow (0: it must not)
 
 // hd_aa's outcome of row j as a kernel status (tests/xe_kprop's map).
 @trusted("test driver: bounded model checker arithmetic and table indexes over its own small universe") fn rx_hstat(j: u64) -> u64 {
     if xr_res(RX_R1, j, 0) == 1 {
         if xr_res(RX_R1, j, 1) == 1 {
-            return XE_OK;
+            return XeStat.Ok;
         }
-        return XE_REVERT;
+        return XeStat.Revert;
     }
     let inv = xr_res(RX_R1, j, 4);
     if inv == 1 {
-        return XE_INV_PRICE;
+        return XeStat.InvPrice;
     }
     if inv == 2 || inv == 10 {
-        return XE_INV_GAS;
+        return XeStat.InvGas;
     }
     if inv == 4 || inv == 16 {
-        return XE_INV_TIME;
+        return XeStat.InvTime;
     }
     if inv == 31 {
-        return XE_INV_FEE;
+        return XeStat.InvFee;
     }
     if inv == 17 {
         if xr_last_mark == 4 {
-            return XE_INV_REPLAY;
+            return XeStat.InvReplay;
         }
         if xr_last_mark == 6 {
-            return XE_INV_RING;
+            return XeStat.InvRing;
         }
-        return XE_INV_TIME;
+        return XeStat.InvTime;
     }
-    return XE_SLOW;
+    return XeStat.Slow;
 }
 
 // The reference transaction step (REF): letter li at row j on model slot
@@ -1368,11 +1368,11 @@ var rx_mwhy: u64;                    // why the kernel may answer XE_SLOW (0: it
         rx_mf = xr_spend(rx_mg, xr_price(RX_B, j));
     }
     rx_mhs = rx_hstat(j);
-    // why XE_SLOW is right (tests/xe_kprop xk_oos, with the memo's gas)
+    // why XeStat.Slow is right (tests/xe_kprop xk_oos, with the memo's gas)
     let snd = lk_snd[li];
     let rcp = lk_rcp[li];
     let why = 0;
-    if lk_kind[li] != XK_HOT {
+    if lk_kind[li] != XrKind.Hot {
         why = 1;
     } else if snd == rcp {
         why = 2;
@@ -1398,7 +1398,7 @@ var rx_mwhy: u64;                    // why the kernel may answer XE_SLOW (0: it
     return 0;
 }
 
-// The generic path's stand-in after XE_SLOW: the reference's effects of
+// The generic path's stand-in after XeStat.Slow: the reference's effects of
 // the step into the engine (every universe balance, the fee manager,
 // collected fees, credits and nonces, and the nonce mark as hd_ftn_mark
 // writes it, through the kernel's seen table).
@@ -1458,7 +1458,7 @@ var rx_ea: [u64; 4];
     if wo > 192 {
         return 9;
     }
-    if load64(w) != (XW_NONCE | (ev << 8) | (q << 32)) || load64(w + 8) != rx_ktime(xr_f(RX_B, j, XF_VB)) {
+    if load64(w) != (XwKind.Nonce | (ev << 8) | (q << 32)) || load64(w + 8) != rx_ktime(xr_f(RX_B, j, XF_VB)) {
         return 1;
     }
     let hb = bufaddr(rx_hb);
@@ -1479,7 +1479,7 @@ var rx_ea: [u64; 4];
     let ftk = lk_ftk[li];
     let ttk = lk_ttk[li];
     let n = 0;
-    if st == XE_OK {
+    if st == XeStat.Ok {
         if ftk != ttk {
             rx_et[0] = ttk;
             rx_ea[0] = snd;
@@ -1500,7 +1500,7 @@ var rx_ea: [u64; 4];
         let e = w + o + 32 * i;
         let a = rx_ea[i] % 3;
         let t = rx_et[i] & 1;
-        if load64(e) != (XW_BAL | (rx_col[t] << 8) | (rx_ix[a] << 32)) {
+        if load64(e) != (XwKind.Bal | (rx_col[t] << 8) | (rx_ix[a] << 32)) {
             return 5;
         }
         if load64(e + 8) != xr_bal_get(RX_S, t, a) || load64(e + 16) != 0 || load64(e + 24) != 0 {
@@ -1512,7 +1512,7 @@ var rx_ea: [u64; 4];
 }
 
 // One transaction letter through the engine (the kernel's xe_batch on one
-// record, then the generic stand-in on XE_SLOW) and the reference.
+// record, then the generic stand-in on XeStat.Slow) and the reference.
 @trusted("rx_recs, rx_ref0, rx_res and rx_ws are the driver's buffers; cells of its arena") fn rx_tx(li: u64) -> u64 {
     let j = rx_bj;
     if j >= 32 {
@@ -1537,17 +1537,17 @@ var rx_ea: [u64; 4];
     if ks < 9 {
         rx_inc(RN_ST + ks);
     }
-    if ks == XE_OK && rx_canary == 1 {
+    if ks == XeStat.Ok && rx_canary == 1 {
         let tb = rx_cella(rx_col[lk_ttk[li] & 1], rx_ix[lk_rcp[li] % 3]);
         store64(tb, load64(tb) + 1);
     }
-    if ks == XE_OK && rx_canary == 2 {
+    if ks == XeStat.Ok && rx_canary == 2 {
         let hc = xe_seen_find(rx_m, r + XR_REPLAY);
         if hc != 0 && hc <= XE_SCAP {
             xe_seen_del(rx_m, hc - 1);
         }
     }
-    if ks == XE_SLOW {
+    if ks == XeStat.Slow {
         if wo != 0 {
             return rx_bad(RC_SLOWW, 0, wo);
         }
@@ -1568,7 +1568,7 @@ var rx_ea: [u64; 4];
         put_num(xr_res(RX_R1, j, 4));
         put('\n');
     }
-    if ks == XE_SLOW {
+    if ks == XeStat.Slow {
         if rx_mwhy == 0 {
             return rx_bad(RC_SLOWI, rx_mhs, ks);
         }
@@ -1663,18 +1663,18 @@ fn rx_kclose() -> u64 {
     while kt < XE_NTOK fuel XE_NTOK {
         let t = rx_tok_of(kt);
         if t < RX_NT && (rx_cfg[t] & XC_FEE) != 0 {
-            if load64(w + o) != (XW_BAL | (kt << 8) | (rx_ix[RX_FM] << 32)) || load64(w + o + 8) != xr_fm_get(RX_S, t) || load64(w + o + 16) != 0 {
+            if load64(w + o) != (XwKind.Bal | (kt << 8) | (rx_ix[RX_FM] << 32)) || load64(w + o + 8) != xr_fm_get(RX_S, t) || load64(w + o + 16) != 0 {
                 return rx_bad(RC_CLOSE, xr_fm_get(RX_S, t), load64(w + o + 8));
             }
             let cs = xr_col[(RX_S * XR_MC + xr_cb) * XR_MT + t];
-            if load64(w + o + 32) != (XW_COLL | (kt << 8)) || load64(w + o + 40) != cs || load64(w + o + 48) != 0 {
+            if load64(w + o + 32) != (XwKind.Coll | (kt << 8)) || load64(w + o + 40) != cs || load64(w + o + 48) != 0 {
                 return rx_bad(RC_CLOSE, cs, load64(w + o + 40));
             }
             o = o + 64;
         }
         kt = kt + 1;
     }
-    if cw != o + 32 || load64(w + o) != XW_PTR || load64(w + o + 8) != rx_kslot(xr_ptr_get(RX_S)) {
+    if cw != o + 32 || load64(w + o) != XwKind.Ptr || load64(w + o + 8) != rx_kslot(xr_ptr_get(RX_S)) {
         return rx_bad(RC_CLOSE, rx_kslot(xr_ptr_get(RX_S)), load64(w + o + 8));
     }
     rx_inc(RN_CLOSE);
@@ -1820,7 +1820,7 @@ var rx_rng: u64;
 }
 
 // ---- lane 4: near 2^128 (kernel only) --------------------------------------------
-// One transaction from root 0 with a cell override: XE_SLOW and nothing
+// One transaction from root 0 with a cell override: XeStat.Slow and nothing
 // written (every region's bytes as before).
 @trusted("cells of the driver's arena as rx_erase lists them; rx_ks level 1 holds the regions") fn rx_wide1(c: u64) -> u64 {
     rx_restore(0);
@@ -1854,8 +1854,8 @@ var rx_rng: u64;
     let ks = load64(cc) & 255;
     rx_depth = 1;
     rx_path[0] = c;
-    if ks != XE_SLOW || wo != 0 {
-        return rx_bad(RC_SLOWW, XE_SLOW, ks);
+    if ks != XeStat.Slow || wo != 0 {
+        return rx_bad(RC_SLOWW, XeStat.Slow, ks);
     }
     let o = RX_KSW;
     let rg = 0;
@@ -1984,17 +1984,17 @@ var rx_pmold: [u64; 16];
             j = 0;
             while j < nk && j < 16 fuel 16 {
                 let w0 = rx_pcell(j);
-                if rx_pmhs[j] != XE_OK || rx_pmwhy[j] != 0 {
+                if rx_pmhs[j] != XeStat.Ok || rx_pmwhy[j] != 0 {
                     return rx_bad(RC_PACC, rx_pmhs[j] * 100 + rx_pmwhy[j], w0 & 255);
                 }
-                if (w0 & 255) != XE_OK || (w0 >> 8) != rx_pmg[j] {
+                if (w0 & 255) != XeStat.Ok || (w0 >> 8) != rx_pmg[j] {
                     return rx_bad(RC_PCELL, rx_pmg[j], w0 >> 8);
                 }
                 let kf = xe_res_fee(rx_m, rx_rb + XR_SZ * j, w0);
                 if kf != rx_pmf[j] {
                     return rx_bad(RC_FEE, rx_pmf[j], kf);
                 }
-                rx_inc(RN_ST + XE_OK);
+                rx_inc(RN_ST + XeStat.Ok);
                 if rx_pmold[j] != 0 {
                     rx_inc(RN_EVK);
                 }
@@ -2019,7 +2019,7 @@ var rx_pmold: [u64; 16];
             let li = rx_kept[j];
             rx_ref_tx(li, j);
             let w0 = rx_pcell(j);
-            if rx_mhs != XE_OK || (w0 & 255) != XE_OK || (w0 >> 8) != rx_mg {
+            if rx_mhs != XeStat.Ok || (w0 & 255) != XeStat.Ok || (w0 >> 8) != rx_mg {
                 return rx_bad(RC_PCELL, rx_mhs * 100000000 + rx_mg, w0);
             }
             rx_bj = j + 1;
@@ -2164,7 +2164,7 @@ var rx_pmold: [u64; 16];
         }
     }
     if rx_lane == 3 {
-        if rx_c[RN_PACC] == 0 || rx_c[RN_PFLAG] == 0 || rx_c[RN_PDEF] == 0 || rx_c[RN_ST + XE_OK] == 0 || rx_c[RN_EVK] == 0 || rx_c[RN_WRAP] == 0 {
+        if rx_c[RN_PACC] == 0 || rx_c[RN_PFLAG] == 0 || rx_c[RN_PDEF] == 0 || rx_c[RN_ST + XeStat.Ok] == 0 || rx_c[RN_EVK] == 0 || rx_c[RN_WRAP] == 0 {
             return 30;
         }
     }

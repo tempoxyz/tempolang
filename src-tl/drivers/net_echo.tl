@@ -88,7 +88,7 @@ fn main() -> u64 {
             ne_die(1);
         }
         let r = nc_dial(c, fd, sv, cv, sk, ns, nsn, peer);
-        if r != 0 {
+        if r != NsErr.None {
             ne_die(10 + r);
         }
         na_eputs(bufaddr(ne_ok), 32);
@@ -96,7 +96,7 @@ fn main() -> u64 {
         let i = 0;
         while i < 5 fuel 5 {
             ne_ping[4] = 48 + i;
-            if nc_send(c, fd, bufaddr(ne_ping), 5) != 0 {
+            if nc_send(c, fd, bufaddr(ne_ping), 5) != NsErr.None {
                 ne_die(2);
             }
             let n = nc_recv(c, fd, buf, 1 << 20, 10000);
@@ -131,7 +131,7 @@ fn main() -> u64 {
             ne_die(1);
         }
         let r = nc_listen(c, fd, sv, cv, sk, ns, nsn, peer);
-        if r != 0 {
+        if r != NsErr.None {
             ne_die(10 + r);
         }
         na_eputs(bufaddr(ne_ok), 32);
@@ -147,7 +147,7 @@ fn main() -> u64 {
                 break;
             }
             let rn = ne_reply(msg, buf, n);
-            if nc_send(c, fd, msg, rn) != 0 {
+            if nc_send(c, fd, msg, rn) != NsErr.None {
                 ne_die(6);
             }
             k = k + 1;

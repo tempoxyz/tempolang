@@ -206,7 +206,7 @@ if [ "${STATE_FILES:-}" = full ]; then
   # older-block proofs) around st_commit_one.
   STATE_FILES="$STATE_FILES $S/node/state_full.tl"
   # sb_store_load (the node input's F line of a file that is no
-  # state-bloat dump): a stub loader (SB_E_FORMAT) in full builds.
+  # state-bloat dump): a stub loader (SbErr.Format) in full builds.
   STATE_FILES="$STATE_FILES $S/node/store_load_stub.tl"
   SD=$(mktemp -d)
   # sf_exec_full (state_full.tl calls it before each block): tells tl-exec it

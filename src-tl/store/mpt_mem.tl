@@ -7,7 +7,7 @@
 //
 // Nodes are word blocks in a pool (mm_reset() frees all of them), each on
 // a 64-byte line whose first line holds what a parent's encoding reads:
-//   0 type (MM_LEAF, MM_EXT, MM_BRANCH)   1 dirty   2 ref len
+//   0 type (MmKind.Leaf, MmKind.Ext, MmKind.Branch)   1 dirty   2 ref len
 //   3..7 ref bytes (up to 33, the cached reference)
 //   8 path nibbles   9 path addr   10 value addr   11 value len
 //   12 ext child   13..28 branch children
@@ -31,11 +31,14 @@
 // mapping's last MM_NB bytes (mm_alloc), so every node has MM_NB bytes
 // mapped, a leaf's too.
 
+enum MmKind {
+    Leaf = 1,
+    Ext,
+    Branch,
+}
+
 @deterministic;
 
-const MM_LEAF = 1;
-const MM_EXT = 2;
-const MM_BRANCH = 3;
 // node words (above)
 const MM_DIRTY = 1;
 const MM_RL = 2;
@@ -206,14 +209,14 @@ fn mm_set(n: u64, i: u64, v: u64) -> u64 {
 }
 
 // A node's bytes: 256 for a branch, 128 for a leaf or extension.
-@total fn mm_nsz(t: u64) -> u64 {
-    if t == MM_BRANCH {
+@total fn mm_nsz(t: MmKind) -> u64 {
+    if t == MmKind.Branch {
         return 256;
     }
     return 128;
 }
 
-fn mm_node(t: u64) -> u64 {
+fn mm_node(t: MmKind) -> u64 {
     // on a line of its own; its words zeroed but the reference bytes
     // (written before they are read), and the pool past its high-water
     // mark is still zero from mmap
@@ -272,14 +275,14 @@ fn mm_node(t: u64) -> u64 {
 }
 
 @span(a, len, v, vl) fn mm_leaf(pre: u64, a: u64, len: u64, v: u64, vl: u64) -> u64 {
-    let n = mm_node(MM_LEAF);
+    let n = mm_node(MmKind.Leaf);
     mm_path(n, pre, a, len);
     mm_val(n, v, vl);
     return n;
 }
 
 @span(a, len) fn mm_ext(pre: u64, a: u64, len: Len, child: u64) -> u64 {
-    let n = mm_node(MM_EXT);
+    let n = mm_node(MmKind.Ext);
     mm_path(n, pre, a, len);
     mm_set(n, MM_XC, child);
     return n;
@@ -318,9 +321,9 @@ fn mm_node(t: u64) -> u64 {
     }
     n = mm_own(n);
     let s = mm_at(n, MM_NB);
-    let t = load64(s);
+    let t = MmKind(load64(s));
     store64(s + 8 * MM_DIRTY, 1);
-    if t == MM_BRANCH {
+    if t == MmKind.Branch {
         if d >= kl {
             mm_val(n, v, vl);
             return n;
@@ -335,7 +338,7 @@ fn mm_node(t: u64) -> u64 {
     let pl = load64(s + 8 * MM_PL);
     let p = mm_at(pa, pl);
     let c = mm_common(p, pl, k + d, kl - d);
-    if t == MM_LEAF && c == pl && c == kl - d {
+    if t == MmKind.Leaf && c == pl && c == kl - d {
         // a new value of an existing leaf goes in its old buffer when it
         // fits there (mm_alloc rounded that to whole words): only this
         // leaf points at it, so updates take no fresh pool memory (but
@@ -349,12 +352,12 @@ fn mm_node(t: u64) -> u64 {
         store64(s + 8 * MM_VL, vl);
         return n;
     }
-    if t == MM_EXT && c == pl {
+    if t == MmKind.Ext && c == pl {
         let x = mm_ins_r(r - 1, load64(s + 8 * MM_XC), k, kl, d + c, v, vl);
         store64(s + 8 * MM_XC, x);
         return n;
     }
-    if c > pl || (t == MM_EXT && c == pl) {
+    if c > pl || (t == MmKind.Ext && c == pl) {
         exit(86);
     }
     let at = 0;
@@ -365,12 +368,12 @@ fn mm_node(t: u64) -> u64 {
     // are made, so the old node keeps its own path's tail (p + c + 1) and
     // its value, and a new extension takes the head (p, c), with nothing
     // allocated or copied for either.
-    let b = mm_node(MM_BRANCH);
+    let b = mm_node(MmKind.Branch);
     let bs = mm_at(b, MM_NB);
-    if t == MM_LEAF && c == pl {
+    if t == MmKind.Leaf && c == pl {
         store64(bs + 8 * MM_VA, load64(s + 8 * MM_VA));
         store64(bs + 8 * MM_VL, load64(s + 8 * MM_VL));
-    } else if t == MM_LEAF {
+    } else if t == MmKind.Leaf {
         store64(s + 8 * MM_PL, wsub(pl, c + 1));
         store64(s + 8 * MM_PA, wadd(pa, c + 1));
         store64(bs + 8 * (MM_CH + at), n);
@@ -388,7 +391,7 @@ fn mm_node(t: u64) -> u64 {
     }
     b = mm_ins_r(r - 1, b, k, kl, d + c, v, vl);
     if c > 0 {
-        let e = mm_node(MM_EXT);
+        let e = mm_node(MmKind.Ext);
         let es = mm_at(e, MM_NB);
         store64(es + 8 * MM_PL, c);
         store64(es + 8 * MM_PA, pa);
@@ -409,7 +412,7 @@ fn mm_node(t: u64) -> u64 {
 // Merge nibble prefix (pre < 16 or none) + path a[0..al) onto child c.
 @span(a, al) fn mm_join(pre: u64, a: u64, al: u64, c: u64) -> u64 {
     let cs = mm_at(c, MM_NB);
-    let ct = load64(cs);
+    let ct = MmKind(load64(cs));
     // a branch's path word is 0
     let cl = load64(cs + 8 * MM_PL);
     if al > MPT_DATA || cl > MPT_DATA {
@@ -426,13 +429,13 @@ fn mm_node(t: u64) -> u64 {
     let ko = o + al;
     let kn = ko + cl;
     let r = 0;
-    if ct == MM_BRANCH {
+    if ct == MmKind.Branch {
         r = mm_ext(16, mpt_sl(buf, m, 0, ko), ko, c);
     } else {
         let cp = mm_at(load64(cs + 8 * MM_PA), cl);
         rlp_copy_from(buf, m, ko, cp, cl, 0, cl);
         let kb = mpt_sl(buf, m, 0, kn);
-        if ct == MM_LEAF {
+        if ct == MmKind.Leaf {
             let vl = load64(cs + 8 * MM_VL);
             let vp = mm_at(load64(cs + 8 * MM_VA), vl);
             r = mm_leaf(16, kb, kn, vp, vl);
@@ -457,13 +460,13 @@ fn mm_node(t: u64) -> u64 {
     }
     n = mm_own(n);
     let s = mm_at(n, MM_NB);
-    let t = load64(s);
+    let t = MmKind(load64(s));
     store64(s + 8 * MM_DIRTY, 1);
-    if t != MM_BRANCH {
+    if t != MmKind.Branch {
         let pl = load64(s + 8 * MM_PL);
         let p = mm_at(load64(s + 8 * MM_PA), pl);
         let cm = mm_common(p, pl, k + d, kl - d);
-        if t == MM_LEAF {
+        if t == MmKind.Leaf {
             if pl == kl - d && cm == pl {
                 return 0;
             }
@@ -476,7 +479,7 @@ fn mm_node(t: u64) -> u64 {
         if x == 0 {
             return 0;
         }
-        if mm_w(x, 0) == MM_BRANCH {
+        if mm_w(x, 0) == MmKind.Branch {
             store64(s + 8 * MM_XC, x);
             return n;
         }
@@ -633,17 +636,17 @@ var mm_eo: u64;
         exit(86);
     }
     let s = mm_at(n, MM_NB);
-    let t = load64(s);
+    let t = MmKind(load64(s));
     let vl = load64(s + 8 * MM_VL);
     let pl = load64(s + 8 * MM_PL);
     if cap < wadd(640, wadd(vl, pl)) {
         exit(86);
     }
     let p = 3;
-    if t == MM_LEAF {
+    if t == MmKind.Leaf {
         p = p + mm_hp(out, cap, p, mm_at(load64(s + 8 * MM_PA), pl), pl, 1);
         p = p + rlp_put_bytes_s(out, cap, p, mm_at(load64(s + 8 * MM_VA), vl), vl);
-    } else if t == MM_EXT {
+    } else if t == MmKind.Ext {
         p = p + mm_hp(out, cap, p, mm_at(load64(s + 8 * MM_PA), pl), pl, 0);
         p = wadd(p, mm_ref_r(r - 1, out, cap, p, load64(s + 8 * MM_XC)));
     } else {
@@ -885,17 +888,17 @@ fn mm_col(n: u64) -> u64 {
     if load64(s + 8 * MM_DIRTY) == 0 {
         return 0;
     }
-    let t = load64(s);
-    if t == MM_LEAF {
+    let t = MmKind(load64(s));
+    if t == MmKind.Leaf {
         // a leaf needs no child's hash: encoded now, while it is in the
         // cache, and its hash queued
         mm_fl_queue(n);
         return 1;
     }
     let h = 0;
-    if t == MM_EXT {
+    if t == MmKind.Ext {
         h = mm_col_r(r - 1, load64(s + 8 * MM_XC));
-    } else if t == MM_BRANCH {
+    } else if t == MmKind.Branch {
         let m = load64(s + 8 * MM_DM);
         let i = 0;
         let more = 0;
@@ -1142,7 +1145,7 @@ fn mm_own(n: u64) -> u64 {
         return n;
     }
     let s = mm_at(n, MM_NB);
-    let sz = mm_nsz(load64(s));
+    let sz = mm_nsz(MmKind(load64(s)));
     mm_pp = wadd(mm_pp, 63) / 64 * 64;
     let c = mm_alloc(sz);
     rlp_copy_from(c, sz, 0, s, MM_NB, 0, sz);
@@ -1319,7 +1322,7 @@ fn mm_pw_add(root: u64, key: u64) -> u64 {
 }
 
 fn mm_pf_kids(n: u64) -> u64 {
-    if mm_pf_code != 0 && mm_w(n, 0) == MM_BRANCH {
+    if mm_pf_code != 0 && mm_w(n, 0) == MmKind.Branch {
         mm_pf(64, n, 0);
     }
     return 0;
@@ -1456,13 +1459,13 @@ fn mm_pfw_go() -> u64 {
             let n = mm_pfw_n[c];
             if n != 0 {
                 let s = mm_at(n, MM_NB);
-                let t = load64(s);
+                let t = MmKind(load64(s));
                 let d = mm_pfw_d[c];
                 let ch = 0;
-                if t == MM_EXT {
+                if t == MmKind.Ext {
                     d = wadd(d, load64(s + 8 * MM_PL));
                     ch = load64(s + 8 * MM_XC);
-                } else if t == MM_BRANCH && d < 64 {
+                } else if t == MmKind.Branch && d < 64 {
                     // byte d / 2 of the key: word d / 16, little-endian
                     let b = (mm_pfw_k[4 * c + d / 16] >> (8 * ((d / 2) % 8))) & 255;
                     if d % 2 == 0 {

@@ -1250,3 +1250,4 @@ var sc_cells: u64;
     return 0;
 }
 @halts("a test or tool: bad input or a failed check stops it");
+@kinds("outside the node: compares its STOP_, T_ kinds as numbers");

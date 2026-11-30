@@ -2,11 +2,11 @@
 // + net/sock.tl): the SAKE exchange as commonware_stream::sake::Sake does it
 // (prelude, Syn, SynAck, Ack, each frame bounded by its fixed size) and CUPS
 // records. Build after net/stream.tl and net/sock.tl. Names nc_.
-//   nc_dial(c, fd, sv, cv, sk, ns, nsn, peer) -> 0 | NS_E_* | NC_E_IO
-//   nc_listen(c, fd, sv, cv, sk, ns, nsn, want) -> 0 | ...  want: the
+//   nc_dial(c, fd, sv, cv, sk, ns, nsn, peer) -> NsErr.None | another NsErr
+//   nc_listen(c, fd, sv, cv, sk, ns, nsn, want) -> as nc_dial;  want: the
 //       expected dialer key (the bouncer), or 0 to accept any; the
 //       dialer's key is then at c + NS_PEER
-//   nc_send(c, fd, msg, n) -> 0 | NC_E_IO
+//   nc_send(c, fd, msg, n) -> NsErr.None | NsErr.Io
 //   nc_recv(c, fd, out, cap, ms) -> length | NS_FAIL (error) | NC_TIMEOUT
 // Timestamps: a peer's must lie in [now - NC_AGE, now + NC_BOUND) as
 // commonware's Sake checks it (Tempo's defaults: handshake_stale_after and
@@ -14,7 +14,6 @@
 // getrandom. Handshake reads time out after NC_HS_MS (nc_hs_ms when a
 // caller sets it: net/peers.tl's np_dial, inside the validator's loop).
 
-const NC_E_IO = 7;
 const NC_TIMEOUT = 18446744073709551614;
 const NC_AGE = 10000;
 const NC_BOUND = 5000;
@@ -51,29 +50,29 @@ var nc_msg: [u8; 512];
 }
 
 // A handshake frame of exactly want bytes into nc_msg; 0 ok.
-fn nc_recv_frame(fd: u64, want: u64) -> u64 {
+fn nc_recv_frame(fd: u64, want: u64) -> NsErr {
     ns_vreset();
     let i = 0;
     while i < 5 fuel 5 {
         if sk_read_exact(fd, mem_at(bufaddr(nc_buf), 512, i), 1, nc_hs()) != 0 {
-            return NC_E_IO;
+            return NsErr.Io;
         }
         let r = ns_vfeed(nc_buf[i]);
         i = i + 1;
         if r == 2 {
-            return NS_E_FRAME;
+            return NsErr.Frame;
         }
         if r == 1 {
             if ns_vval != want || want > 512 {
-                return NS_E_FRAME;
+                return NsErr.Frame;
             }
             if sk_read_exact(fd, bufaddr(nc_msg), want, nc_hs()) != 0 {
-                return NC_E_IO;
+                return NsErr.Io;
             }
-            return 0;
+            return NsErr.None;
         }
     }
-    return NS_E_FRAME;
+    return NsErr.Frame;
 }
 
 // Handshake scratch (static: nothing per connection, so neither dialing
@@ -81,55 +80,55 @@ fn nc_recv_frame(fd: u64, want: u64) -> u64 {
 var nc_peer: [u8; 32];
 var nc_sa: [u8; 160];
 
-@span(c, NS_BYTES, sk, 32, peer, 32) fn nc_dial(c: u64, fd: u64, sv: u64, cv: u64, sk: u64, ns: u64, nsn: u64, peer: u64) -> u64 {
+@span(c, NS_BYTES, sk, 32, peer, 32) fn nc_dial(c: u64, fd: u64, sv: u64, cv: u64, sk: u64, ns: u64, nsn: u64, peer: u64) -> NsErr {
     nc_init(c, sv, cv, sk);
     if nc_send_frame(fd, c + NS_PK, 32) != 0 {
-        return NC_E_IO;
+        return NsErr.Io;
     }
     ns_dial_start(c, ns, nsn, peer, nc_sa);
     if nc_send_frame(fd, nc_sa, NS_SYN) != 0 {
-        return NC_E_IO;
+        return NsErr.Io;
     }
     let r = nc_recv_frame(fd, NS_SYNACK);
-    if r != 0 {
+    if r != NsErr.None {
         return r;
     }
     r = ns_dial_end(c, nc_msg, bufaddr(nc_sa));
-    if r != 0 {
+    if r != NsErr.None {
         return r;
     }
     if nc_send_frame(fd, nc_sa, NS_ACK) != 0 {
-        return NC_E_IO;
+        return NsErr.Io;
     }
-    return 0;
+    return NsErr.None;
 }
 
-@span(c, NS_BYTES, sk, 32, want, 32) fn nc_listen(c: u64, fd: u64, sv: u64, cv: u64, sk: u64, ns: u64, nsn: u64, want: u64) -> u64 {
+@span(c, NS_BYTES, sk, 32, want, 32) fn nc_listen(c: u64, fd: u64, sv: u64, cv: u64, sk: u64, ns: u64, nsn: u64, want: u64) -> NsErr {
     let r = nc_recv_frame(fd, 32);
-    if r != 0 {
+    if r != NsErr.None {
         return r;
     }
     ns_copy(nc_peer, nc_msg, 32);
     if want != 0 {
         if ns_eq(nc_peer, want, 32) == 0 {
-            return NS_E_PEER;
+            return NsErr.Peer;
         }
     }
     r = nc_recv_frame(fd, NS_SYN);
-    if r != 0 {
+    if r != NsErr.None {
         return r;
     }
     // the clock is read after the Syn arrives, as commonware does
     nc_init(c, sv, cv, sk);
     r = ns_listen_start(c, ns, nsn, nc_peer, nc_msg, nc_sa);
-    if r != 0 {
+    if r != NsErr.None {
         return r;
     }
     if nc_send_frame(fd, nc_sa, NS_SYNACK) != 0 {
-        return NC_E_IO;
+        return NsErr.Io;
     }
     r = nc_recv_frame(fd, NS_ACK);
-    if r != 0 {
+    if r != NsErr.None {
         return r;
     }
     return ns_listen_end(c, nc_msg);
@@ -177,17 +176,17 @@ const NC_OMIN = 65536;
     return nc_out;
 }
 
-@span(c, NS_BYTES) fn nc_send(c: u64, fd: u64, msg: u64, n: u64) -> u64 {
+@span(c, NS_BYTES) fn nc_send(c: u64, fd: u64, msg: u64, n: u64) -> NsErr {
     if n > CP_NMAX {
         // larger than a record's plaintext (crypto/chacha20poly1305.tl)
-        return NC_E_IO;
+        return NsErr.Io;
     }
     nc_room(mem_add(n, 64));
     let k = ns_seal(c, msg, n, nc_g_out());
     if sk_write_all(fd, nc_out, k) != 0 {
-        return NC_E_IO;
+        return NsErr.Io;
     }
-    return 0;
+    return NsErr.None;
 }
 
 // One record into out (cap bytes of plaintext at most); waits up to ms for

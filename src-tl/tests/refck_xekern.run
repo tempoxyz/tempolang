@@ -12,7 +12,7 @@
 # 2 roots on 5 pool configurations (1, 2 and 4 shards), the builder's
 # deferrals to an accepted block (~8 s).
 3 3
-# Lane 4: near 2^128, XE_SLOW with nothing written (<1 s).
+# Lane 4: near 2^128, XeStat.Slow with nothing written (<1 s).
 4 0
 # Lane 5 (tested, not bounded): 2,000 random sequences of up to 16 steps a
 # root (~1 s).

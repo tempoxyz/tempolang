@@ -3426,3 +3426,4 @@ fn t0_msg(k: u64) -> u64 {
     return 0;
 }
 @halts("the compiler: a bad program or a full table stops it with its error code");
+@kinds("outside the node: compares its M0_, MC_, MK_, T0F_, T0N_ kinds as numbers");

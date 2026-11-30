@@ -1370,7 +1370,7 @@ fn main() -> u64 {
                 }
                 pn = 1;
                 codec_err = 0;
-                let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, rb, rawlen);
+                let e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, 0, rb, rawlen);
                 if e != 0 || rd_end != rb + rawlen {
                     exit(10);
                 }

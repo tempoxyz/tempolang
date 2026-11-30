@@ -339,8 +339,8 @@ fn xu_lead(me: XnMe) -> ! {
         let cre = 0;
         let cnt = 0;
         let k2 = 0;
-        while k2 < xn_count(XN_K_S) && k2 < XN_SMAX fuel 16 {
-            let r = xn_rid(XN_K_S, k2);
+        while k2 < xn_count(XnRole.Shard) && k2 < XN_SMAX fuel 16 {
+            let r = xn_rid(XnRole.Shard, k2);
             if xn_user(r, 0) != blk {
                 xu_fail(11, blk, k2);
             }
@@ -353,13 +353,13 @@ fn xu_lead(me: XnMe) -> ! {
             xu_fail(12, blk, n);
         }
         // every shard's write-set entries for the block, from its ring
-        let w0 = xn_user(xn_rid(XN_K_S, 0), 7);
-        let w1 = xn_user(xn_rid(XN_K_S, 1), 7);
+        let w0 = xn_user(xn_rid(XnRole.Shard, 0), 7);
+        let w1 = xn_user(xn_rid(XnRole.Shard, 1), 7);
         let g0 = xu_ws_take(me, cw0, sw0, w0);
         let c0 = xu_wck;
         let g1 = xu_ws_take(me, cw1, sw1, w1);
         let c1 = xu_wck;
-        if wadd(g0, g1) != n || c0 != xn_user(xn_rid(XN_K_S, 0), 8) || c1 != xn_user(xn_rid(XN_K_S, 1), 8) || wadd(c0, c1) != wck {
+        if wadd(g0, g1) != n || c0 != xn_user(xn_rid(XnRole.Shard, 0), 8) || c1 != xn_user(xn_rid(XnRole.Shard, 1), 8) || wadd(c0, c1) != wck {
             xu_fail(14, blk, wadd(g0, g1));
         }
         xu_wsn = wadd(xu_wsn, wadd(g0, g1));
@@ -587,7 +587,7 @@ fn xu_ws_take(me: XnMe, c: XqC, cs: u64, want: u64) -> u64 {
 }
 
 fn xu_shard(me: XnMe, k: u64) -> u64 {
-    let ns = xn_count(XN_K_S);
+    let ns = xn_count(XnRole.Shard);
     if ns != 2 {
         return xn_leave(me, 3);
     }
@@ -731,19 +731,19 @@ fn xu_seal(me: XnMe) -> ! {
 fn xu_role(r: u64) -> u64 {
     let me = xn_me(600);
     let kind = xn_kind_of(r);
-    if kind == XN_K_F {
+    if kind == XnRole.Front {
         return xu_front(me, xn_index_of(r));
     }
-    if kind == XN_K_A {
+    if kind == XnRole.Adm {
         return xu_adm(me);
     }
-    if kind == XN_K_L {
+    if kind == XnRole.Lead {
         return xu_lead(me);
     }
-    if kind == XN_K_S {
+    if kind == XnRole.Shard {
         return xu_shard(me, xn_index_of(r));
     }
-    if kind == XN_K_Z {
+    if kind == XnRole.Seal {
         return xu_seal(me);
     }
     return xn_leave(me, 0);
@@ -807,7 +807,7 @@ fn xu_wrong(c: u64) -> u64 {
             return xo_exit(0);
         }
         if c == 1 {
-            xq_set_role(xn_rid(XN_K_S, 0));
+            xq_set_role(xn_rid(XnRole.Shard, 0));
             let me = xn_me(701);
             let t = xn_blk_post(me, 1, 0, 1);
             if t != 0 {
@@ -815,7 +815,7 @@ fn xu_wrong(c: u64) -> u64 {
             }
             return xo_exit(0);
         }
-        xq_set_role(xn_rid(XN_K_F, 0));
+        xq_set_role(xn_rid(XnRole.Front, 0));
         let ca = xq_cons(xu_qa, 702);
         xq_avail(ca);
         return xo_exit(0);
@@ -839,11 +839,11 @@ fn xu_run(kill: u64) -> u64 {
         return 1;
     }
     xu_killb = kill;
-    xu_qf[0] = xq_new(4096, 64, xn_rid(XN_K_F, 0), xn_rid(XN_K_A, 0), 0);
-    xu_qf[1] = xq_new(4096, 64, xn_rid(XN_K_F, 1), xn_rid(XN_K_A, 0), 0);
-    xu_qa = xq_new(65536, 8, xn_rid(XN_K_A, 0), xn_rid(XN_K_L, 0), 0);
-    xu_ql = xq_new(65536, 8, xn_rid(XN_K_L, 0), xn_rid(XN_K_A, 0), 0);
-    xu_qz = xq_new(1024, 32, xn_rid(XN_K_L, 0), xn_rid(XN_K_Z, 0), 0);
+    xu_qf[0] = xq_new(4096, 64, xn_rid(XnRole.Front, 0), xn_rid(XnRole.Adm, 0), 0);
+    xu_qf[1] = xq_new(4096, 64, xn_rid(XnRole.Front, 1), xn_rid(XnRole.Adm, 0), 0);
+    xu_qa = xq_new(65536, 8, xn_rid(XnRole.Adm, 0), xn_rid(XnRole.Lead, 0), 0);
+    xu_ql = xq_new(65536, 8, xn_rid(XnRole.Lead, 0), xn_rid(XnRole.Adm, 0), 0);
+    xu_qz = xq_new(1024, 32, xn_rid(XnRole.Lead, 0), xn_rid(XnRole.Seal, 0), 0);
     if xn_pool(4096, 16, XQ_FLAT) != 0 || xn_pool_ws(XU_BMAX, XU_SLE) != 0 {
         return 1;
     }
@@ -862,8 +862,8 @@ fn xu_run(kill: u64) -> u64 {
         return xu_role(r);
     }
     let st = xn_supervise(120000000000);
-    let L = xn_rid(XN_K_L, 0);
-    let Z = xn_rid(XN_K_Z, 0);
+    let L = xn_rid(XnRole.Lead, 0);
+    let Z = xn_rid(XnRole.Seal, 0);
     if kill != 0 {
         let gone = 0;
         let q = 1;
@@ -881,7 +881,7 @@ fn xu_run(kill: u64) -> u64 {
         put('/'); put_num(xn_roles());
         put(10);
         flush();
-        if st != XN_DEAD || xn_dead() != xn_rid(XN_K_S, 1) || gone != xn_roles() {
+        if st != XN_DEAD || xn_dead() != xn_rid(XnRole.Shard, 1) || gone != xn_roles() {
             return 1;
         }
         return XN_DEAD;
@@ -900,9 +900,9 @@ fn xu_run(kill: u64) -> u64 {
     let fbad = 0;
     let fsum = 0;
     let s = 0;
-    while s < xn_count(XN_K_S) && s < XN_SMAX fuel 16 {
-        fbad = wadd(fbad, xn_user(xn_rid(XN_K_S, s), 5));
-        fsum = wadd(fsum, xn_user(xn_rid(XN_K_S, s), 6));
+    while s < xn_count(XnRole.Shard) && s < XN_SMAX fuel 16 {
+        fbad = wadd(fbad, xn_user(xn_rid(XnRole.Shard, s), 5));
+        fsum = wadd(fsum, xn_user(xn_rid(XnRole.Shard, s), 6));
         s = s + 1;
     }
     let recs = xn_user(Z, 1);
@@ -924,7 +924,7 @@ fn xu_run(kill: u64) -> u64 {
     put(' '); put('e'); put('r'); put('r'); put('='); put_num(errs);
     put(' '); put('f'); put('o'); put('l'); put('d'); put('e'); put('d'); put('='); put_num(xn_is_folded());
     put(' '); put('w'); put('s'); put('='); put_num(xn_user(L, 7));
-    put(' '); put('c'); put('r'); put('o'); put('s'); put('s'); put('='); put_num(xn_cross(xn_rid(XN_K_F, 0), L));
+    put(' '); put('c'); put('r'); put('o'); put('s'); put('s'); put('='); put_num(xn_cross(xn_rid(XnRole.Front, 0), L));
     put(' '); put('s'); put('h'); put('a'); put('r'); put('d'); put('_'); put('f'); put('a'); put('u'); put('l'); put('t'); put('s'); put('='); put_num(fsum);
     put(' '); put('f'); put('a'); put('u'); put('l'); put('t'); put('y'); put('_'); put('b'); put('l'); put('o'); put('c'); put('k'); put('s'); put('='); put_num(fbad);
     put(' '); put('s'); put('t'); put('='); put_num(st);

@@ -3,13 +3,12 @@
 // that let's value at its require as the error's argument word.
 
 const revert_let = 1;
-const NP_REV = 1;
 var np_out_len: u64;
 var t_out: [u8; 256];
 var t_in: [u8; 256];
 
 fn np_use(c: u64) -> u64 {
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn np_input_cost(n: u64) -> u64 {
@@ -69,17 +68,17 @@ fn np_ret64(v: u64) -> u64 {
     hd_zero(bufaddr(t_out), 32);
     hd_u64_32(bufaddr(t_out), v);
     np_out_len = 32;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
-// pc.tl's: the selector as the output, NP_REV
+// pc.tl's: the selector as the output, PcStatus.Rev
 fn np_rev(sel: u64) -> u64 {
     np_out_len = 4;
     store8(np_o(), (sel >> 24) & 255);
     store8(np_o() + 1, (sel >> 16) & 255);
     store8(np_o() + 2, (sel >> 8) & 255);
     store8(np_o() + 3, sel & 255);
-    return NP_REV;
+    return PcStatus.Rev;
 }
 
 fn t_call(x: u64) -> u64 {
@@ -114,24 +113,24 @@ fn t_high0() -> u64 {
 fn main() -> u64 {
     w_init();
     // passes: out = x + 7
-    t_want(1, t_call(5), NP_OK);
+    t_want(1, t_call(5), PcStatus.Ok);
     t_want(2, np_out_len, 32);
     t_want(3, np_be(bufaddr(t_out) + 24, 8), 12);
     // TooBig(x + 7): the let before its require
-    t_want(4, t_call(150), NP_REV);
+    t_want(4, t_call(150), PcStatus.Rev);
     t_want(5, np_out_len, 36);
     t_want(6, np_be(bufaddr(t_out), 4), 0xaabbccdd);
     t_want(7, t_arg(), 157);
     t_want(8, t_high0(), 1);
     // Odd(x * 2): the let in its require's branch
-    t_want(9, t_call(60), NP_REV);
+    t_want(9, t_call(60), PcStatus.Rev);
     t_want(10, np_out_len, 36);
     t_want(11, np_be(bufaddr(t_out), 4), 0x11223344);
     t_want(12, t_arg(), 120);
     t_want(13, t_high0(), 1);
     // a later TooBig carries its own value, not a stale one
-    t_want(14, t_call(99), NP_OK);
-    t_want(15, t_call(101), NP_REV);
+    t_want(14, t_call(99), PcStatus.Ok);
+    t_want(15, t_call(101), PcStatus.Rev);
     t_want(16, t_arg(), 108);
     exit(t_fail);
     return t_fail;

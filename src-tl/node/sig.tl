@@ -1,21 +1,27 @@
 // TempoSignature, AccountSignature and PrimitiveSignature bytes as
 // tempoxyz/tempo crates/primitives/src/transaction/tt_signature.rs and
-// configurable_account/mod.rs decode them. sig_check is the codec's K_SIG
+// configurable_account/mod.rs decode them. sig_check is the codec's FieldKind.Sig
 // hook; sig_parse leaves the typed fields of the last top-level parse in the
 // sg_* globals and sig_encode writes them back.
 
+enum SigMode {
+    Tempo,   // TempoSignature: primitive, keychain or configurable
+    Account, // AccountSignature: primitive or configurable, no keychain
+    Prim,    // PrimitiveSignature
+}
+
 @deterministic;
 
-const SIGM_TEMPO = 0;    // TempoSignature: primitive, keychain or configurable
-const SIGM_ACCOUNT = 1;  // AccountSignature: primitive or configurable, no keychain
 const SIGM_PRIM = 2;     // PrimitiveSignature
 
-const SG_SECP = 0;       // 65 bytes r || s || v, no type byte
-const SG_P256 = 1;       // 0x01 r s x y pre_hash (129 bytes)
-const SG_WEBAUTHN = 2;   // 0x02 webauthn_data r s x y (128..=2048 after the type)
-const SG_KEYCHAIN = 3;   // 0x03 user_address inner (V1)
-const SG_KEYCHAIN2 = 4;  // 0x04 user_address inner (V2)
-const SG_CONFIG = 5;     // 0x05 rlp(ConfigurableAccountSignature)
+enum SigType {
+    Secp,      // 65 bytes r || s || v, no type byte
+    P256,      // 0x01 r s x y pre_hash (129 bytes)
+    WebAuthn,  // 0x02 webauthn_data r s x y (128..=2048 after the type)
+    Keychain,  // 0x03 user_address inner (V1)
+    Keychain2, // 0x04 user_address inner (V2)
+    Config,    // 0x05 rlp(ConfigurableAccountSignature)
+}
 
 const SIG_E_EMPTY = 20;
 const SIG_E_SHORT = 21;
@@ -31,8 +37,8 @@ const SIG_E_CA = 29;       // configurable account signature failed to decode or
 const MAX_WEBAUTHN = 2048;
 
 // Typed fields of a primitive signature (the inner one for a keychain).
-var sg_type: u64;     // SG_* of the whole signature
-var sg_prim: u64;     // SG_SECP, SG_P256, SG_WEBAUTHN or SG_CONFIG for the approval
+var sg_type: SigType; // of the whole signature
+var sg_prim: SigType; // SigType.Secp, SigType.P256, SigType.WebAuthn or SigType.Config for the approval
 var sg_r: u64;        // address of r (32 bytes)
 var sg_s: u64;        // address of s (32 bytes)
 var sg_v: u64;        // secp256k1: the raw v byte
@@ -65,7 +71,7 @@ var sg_depth: u64;
 
 @total fn sig_secp(a: u64) -> u64 {
     let v = load8(a + 64);
-    sg_prim = SG_SECP;
+    sg_prim = SigType.Secp;
     sg_r = a;
     sg_s = a + 32;
     sg_v = v;
@@ -88,12 +94,12 @@ var sg_depth: u64;
     if n < 2 {
         return SIG_E_SHORT;
     }
-    let t = load8(a);
-    if t == SG_P256 {
+    let t = SigType(load8(a));
+    if t == SigType.P256 {
         if n != 130 {
             return SIG_E_P256LEN;
         }
-        sg_prim = SG_P256;
+        sg_prim = SigType.P256;
         sg_r = a + 1;
         sg_s = a + 33;
         sg_x = a + 65;
@@ -101,12 +107,12 @@ var sg_depth: u64;
         sg_pre = load8(a + 129);
         return 0;
     }
-    if t == SG_WEBAUTHN {
+    if t == SigType.WebAuthn {
         let m = n - 1;
         if m < 128 || m > MAX_WEBAUTHN {
             return SIG_E_WALEN;
         }
-        sg_prim = SG_WEBAUTHN;
+        sg_prim = SigType.WebAuthn;
         sg_wa = a + 1;
         sg_wa_len = m - 128;
         let q = a + 1 + m - 128;
@@ -135,14 +141,14 @@ var sg_depth: u64;
     let c = pool_alloc(1);
     let save_err = codec_err;
     let save_at = codec_err_at;
-    let e = dec_field(dep - 1, K_STRUCT, S_CA_SIG, c, a, n);
+    let e = dec_field(dep - 1, FieldKind.Struct, S_CA_SIG, c, a, n);
     codec_err = save_err;
     codec_err_at = save_at;
     if e != 0 || rd_end != a + n {
         return SIG_E_CA;
     }
     e = ca_validate(c);
-    sg_prim = SG_CONFIG;
+    sg_prim = SigType.Config;
     sg_ca = c;
     return e;
 }
@@ -244,10 +250,10 @@ var ca_top: [u64; 8];
         return SIG_E_CA;                // never: no signature nests DEC_DEP deep
     }
     let t = sig_type_id(a, n);
-    if t == SG_KEYCHAIN || t == SG_KEYCHAIN2 {
+    if t == SigType.Keychain || t == SigType.Keychain2 {
         return SIG_E_KCNEST;
     }
-    if t == SG_CONFIG && n > 0 {        // (a type byte means n >= 2)
+    if t == SigType.Config && n > 0 {        // (a type byte means n >= 2)
         return sig_config(dep - 1, a + 1, n - 1);
     }
     return sig_prim(a, n);
@@ -262,7 +268,7 @@ var ca_top: [u64; 8];
         return SIG_E_EMPTY;
     }
     let t = sig_type_id(a, n);
-    if t == SG_KEYCHAIN || t == SG_KEYCHAIN2 {
+    if t == SigType.Keychain || t == SigType.Keychain2 {
         if n < 21 {                     // n - 1 < 20
             return SIG_E_KCSHORT;
         }
@@ -270,7 +276,7 @@ var ca_top: [u64; 8];
         if e != 0 {
             return e;
         }
-        if t == SG_KEYCHAIN && sg_prim == SG_CONFIG {
+        if t == SigType.Keychain && sg_prim == SigType.Config {
             return SIG_E_KCV1CA;
         }
         sg_user = a + 1;
@@ -279,7 +285,7 @@ var ca_top: [u64; 8];
     return sig_account(dep - 1, a, n);
 }
 
-// Parses signature bytes [a, a + n) in mode SIGM_*; on success sg_* hold it.
+// Parses signature bytes [a, a + n) in mode (a SigMode); on success sg_* hold it.
 @total @rec(DEC_DEP) @span(a, n) fn sig_parse(dep: u64, a: u64, n: u64, mode: u64) -> u64 {
     if dep == 0 {
         return SIG_E_CA;                // never: no signature nests DEC_DEP deep
@@ -288,9 +294,9 @@ var ca_top: [u64; 8];
     sg_len = n;
     sg_user = 0;
     let e = 0;
-    if mode == SIGM_TEMPO {
+    if mode == SigMode.Tempo {
         e = sig_tempo(dep - 1, a, n);
-    } else if mode == SIGM_ACCOUNT {
+    } else if mode == SigMode.Account {
         e = sig_account(dep - 1, a, n);
     } else {
         e = sig_prim(a, n);
@@ -300,12 +306,12 @@ var ca_top: [u64; 8];
     }
     sg_type = sg_prim;
     if sg_user != 0 && n > 0 {          // (a keychain has n >= 21)
-        sg_type = load8(a);
+        sg_type = SigType(load8(a));
     }
     return 0;
 }
 
-// Codec hook (K_SIG): nested configurable signatures re-enter sig_parse, so
+// Codec hook (FieldKind.Sig): nested configurable signatures re-enter sig_parse, so
 // the globals are saved around it.
 var sgs: [u64; 18];
 @halts("unreviewed") @rec(DEC_DEP) @span(a, n) fn sig_check(dep: u64, a: u64, n: u64, mode: u64) -> u64 {
@@ -327,7 +333,7 @@ var sgs: [u64; 18];
     sg_depth = d0 + 1;
     let e = sig_parse(dep - 1, a, n, mode);
     sg_depth = d0;                      // nested calls put it back to d0 + 1
-    sg_type = t0; sg_prim = t1; sg_r = t2; sg_s = t3; sg_v = t4; sg_par = t5;
+    sg_type = SigType(t0); sg_prim = SigType(t1); sg_r = t2; sg_s = t3; sg_v = t4; sg_par = t5;
     sg_x = t6; sg_y = t7; sg_pre = t8; sg_wa = t9; sg_wa_len = t10; sg_user = t11;
     sg_ca = t12; sg_off = t13; sg_len = t14;
     if e != 0 {
@@ -346,7 +352,7 @@ var sgs: [u64; 18];
 // (secp256k1 v as 27 + parity, pre_hash as 0/1). (a, n) is the span the
 // last sig_parse read.
 @total @span(a, n) fn sig_enc_prim(a: u64, n: u64) -> u64 {
-    if sg_prim == SG_SECP {
+    if sg_prim == SigType.Secp {
         enc_copy(sig_fld(a, n, sg_r, 32), 32);
         enc_copy(sig_fld(a, n, sg_s, 32), 32);
         if sg_par != 0 {
@@ -354,8 +360,8 @@ var sgs: [u64; 18];
         }
         return enc_byte(27);
     }
-    if sg_prim == SG_P256 {
-        enc_byte(SG_P256);
+    if sg_prim == SigType.P256 {
+        enc_byte(SigType.P256);
         enc_copy(sig_fld(a, n, sg_r, 32), 32);
         enc_copy(sig_fld(a, n, sg_s, 32), 32);
         enc_copy(sig_fld(a, n, sg_x, 32), 32);
@@ -365,16 +371,16 @@ var sgs: [u64; 18];
         }
         return enc_byte(0);
     }
-    if sg_prim == SG_WEBAUTHN {
+    if sg_prim == SigType.WebAuthn {
         let w = sg_wa_len;
-        enc_byte(SG_WEBAUTHN);
+        enc_byte(SigType.WebAuthn);
         enc_copy(sig_fld(a, n, sg_wa, w), w);
         enc_copy(sig_fld(a, n, sg_r, 32), 32);
         enc_copy(sig_fld(a, n, sg_s, 32), 32);
         enc_copy(sig_fld(a, n, sg_x, 32), 32);
         return enc_copy(sig_fld(a, n, sg_y, 32), 32);
     }
-    enc_byte(SG_CONFIG);
+    enc_byte(SigType.Config);
     return enc_field(DEC_DEP, sg_ca);
 }
 

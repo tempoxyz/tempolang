@@ -1106,7 +1106,7 @@ fn p3_restart(path: u64, i: u64) -> u64 {
         let d = mem_sl(s, P3_SSZ, 64 + 32 * j, 32);
         let t = vt_find(d);
         let ok = 0;
-        if t < VT_N && vt_st[t] == VT_VALID {
+        if t < VT_N && vt_st[t] == VtSt.Valid {
             ok = 1;
         }
         // finalized: the replayed tip or below it
@@ -1615,3 +1615,4 @@ fn main() -> u64 {
     }
     return 0;
 }
+@kinds("a test or tool driver: compares its NM_ kinds as numbers");

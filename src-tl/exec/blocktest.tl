@@ -1354,13 +1354,13 @@ fn bt_syscall(aw: u64, d: u64, n: u64, fork: u64, checked: u64) -> u64 {
     w_zero(zero);
     let tcl = sx_clen[t];
     let st = ev_exec_frame(EV_REC, ev_sxcode(t, tcl), tcl, t, sys, zero, d, n, 0, BT_SYS_GAS, 0);
-    if st != EV_OK {
+    if st != EvStatus.Ok {
         jr_revert(0);
     }
     lg_sync();
     sx_tx_end();
     lg_reset();
-    if checked && st != EV_OK {
+    if checked && st != EvStatus.Ok {
         return 1;
     }
     return 0;
@@ -1701,13 +1701,13 @@ fn bt_root(m: u64, out: u64) -> u64 {
             bt_errn = evm_unsupported;
             return bt_fail_blk(BE_UNSUPPORTED);
         }
-        if r != 0 {
+        if r != TxErr.None {
             bt_errn = r;
             return bt_fail_blk(BE_TXERR);
         }
         cum = wadd(cum, tz_gas_used);
         cumblob = cumblob + bg;
-        if bt_receipt(i, tz_status == EV_OK, cum, f) != 0 {
+        if bt_receipt(i, tz_status == EvStatus.Ok, cum, f) != 0 {
             return bt_fail_blk(BE_DEPOSIT);
         }
         lg_reset();
@@ -2496,3 +2496,4 @@ fn bt_mutants() -> u64 {
     return sha256_to(src, n, dst);
 }
 
+@kinds("compares BE_, BK_ kinds as numbers: those families are not enums yet");

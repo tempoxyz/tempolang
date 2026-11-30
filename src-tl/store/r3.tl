@@ -68,10 +68,12 @@ const R3_HALT = 87;
 const R3_WMAX = 16;
 
 // ---- provider summaries (r3p_sum's out, R3_SB bytes) ----
-const R3_EMPTY = 0;
-const R3_LEAF = 1;
-const R3_NODE = 2;
-const R3_LEAVES = 3;
+enum R3Sum {
+    Empty,
+    Leaf,
+    Node,
+    Leaves,
+}
 const R3_SB = 288;        // key 32 @0 | b @32 | bref len @40 | bref 40 @48 | vlen @88 | value 176 @96
 const R3_LE = 224;        // r3p_leaves entry: key 32 @0 | vlen @32 | value 176 @40
 const R3_LVCAP = 4096;    // leaves of one r3p_leaves answer
@@ -87,7 +89,7 @@ const R3_VMAX = 176;      // a leaf's value bytes (RLP of the slot value, or the
 //   stub (1 unit: a branch never revealed): sample key @1 | bref 40 bytes
 //      @w5 (the branch's reference); a reveal puts a branch in its place
 //   lazy child (no node: the child word R3_LZ, id 15 below the bump start,
-//      whose header says R3_K_LAZY): a branch a reveal found right below
+//      whose header says R3Kind.Lazy): a branch a reveal found right below
 //      its parent (no extension), its reference only in the parent's slot;
 //      the first walk that reaches it asks the provider again for its
 //      stub (r3_lazy_mat), as does a collapse that would move it
@@ -111,12 +113,14 @@ const R3_VMAX = 176;      // a leaf's value bytes (RLP of the slot value, or the
 const R3_PW = 2147483648;
 const R3_PU = 134217728;
 const R3_PB = 17179869184;
-const R3_K_LEAF = 1;
-const R3_K_BRANCH = 2;
-const R3_K_STUB = 3;
-const R3_K_LONG = 4;      // a leaf of 2 units (value over 48 bytes)
-const R3_K_ROOT = 5;
-const R3_K_LAZY = 6;      // the header of node R3_LZ
+enum R3Kind {
+    Leaf = 1,
+    Branch,
+    Stub,
+    Long,                // a leaf of 2 units (value over 48 bytes)
+    Root,
+    Lazy,                // the header of node R3_LZ
+}
 const R3_LZ = 15;         // a child word: a branch never revealed, kept only as its parent's reference (r3_lazy_mat)
 const R3_GROW = 14;       // r3_walk_put's answer: the branch at pool word r3_sloc is full (r3_grow)
 const R3_H_RP = 512;      // header bit 9 of a branch: its children changed since its references were packed (r3_repack)
@@ -179,14 +183,16 @@ const R3_SHB_W = R3_SHB - 8;
 const R3_SHB_REC = R3_SHB - 128;
 
 // ring record kinds
-const R3_R_SLOT = 1;
-const R3_R_ACCT = 2;      // nonce @8 | addr @16 | balance @48 | codehash @80; then an ACCT2 record: cc @16
-const R3_R_ACCT2 = 3;
-const R3_R_DEL = 4;
-const R3_R_CLOSE = 5;
-const R3_R_STOP = 6;
-const R3_R_WARM = 7;      // owner @16: reveal its storage trie ahead (r3_warm)
-const R3_R_WSR = 8;       // off @8 | n @16 | mark @24: entries [off, off + n) of the attached write set (r3_wsr)
+enum R3Rec {
+    Slot = 1,
+    Acct,                // nonce @8 | addr @16 | balance @48 | codehash @80; then an ACCT2 record: cc @16
+    Acct2,
+    Del,
+    Close,
+    Stop,
+    Warm,                // owner @16: reveal its storage trie ahead (r3_warm)
+    Wsr,                 // off @8 | n @16 | mark @24: entries [off, off + n) of the attached write set (r3_wsr)
+}
 
 // account flags (root block w7)
 const R3_A_PUT = 1;
@@ -194,20 +200,22 @@ const R3_A_WIPED = 2;
 const R3_A_STOR = 4;
 
 // errors (a worker's err word, r3_root's result)
-const R3_E_RING = 1;
-const R3_E_EXPORT = 2;
-const R3_E_JOBS = 3;
-const R3_E_POOL = 4;
-const R3_E_DIR = 5;
-const R3_E_NOACCT = 6;
-const R3_E_PROV = 7;
-const R3_E_DEAD = 8;
-const R3_E_VALUE = 9;
-const R3_E_STUB = 10;
-const R3_E_SEQ = 11;
-const R3_E_LEAVES = 12;
-const R3_E_PROD = 13;      // a publish outside r3's producer (r3_prod): exit 100
-const R3_E_WS = 14;        // a WSR with no write set attached, over the ring, or an entry whose routing nibble (carried, else kid & 15) is not its slot's first nibble
+enum R3Err {
+    Ring = 1,
+    Export,
+    Jobs,
+    Pool,
+    Dir,
+    NoAcct,
+    Prov,
+    Dead,
+    Value,
+    Stub,
+    Seq,
+    Leaves,
+    Prod,                // a publish outside r3's producer (r3_prod): exit 100
+    Ws,                  // a WSR with no write set attached, over the ring, or an entry whose routing nibble (carried, else kid & 15) is not its slot's first nibble
+}
 
 var r3_sh0: u64;          // the shared mapping
 var r3_r: u64;            // workers
@@ -326,7 +334,7 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
         put_num(site);
         put(10);
         flush();
-        exit(R3_HALT + R3_E_PROD);
+        exit(R3_HALT + R3Err.Prod);
         return 0;
     }
     return 1;
@@ -365,13 +373,13 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
     return 0;
 }
 
-@total fn r3_kind(id: u64) -> u64 {
-    return r3_g(id, 0) & 255;
+@total fn r3_kind(id: u64) -> R3Kind {
+    return R3Kind(r3_g(id, 0) & 255);
 }
 
 @total fn r3_isleaf(id: u64) -> u64 {
     let k = r3_kind(id);
-    if k == R3_K_LEAF || k == R3_K_LONG {
+    if k == R3Kind.Leaf || k == R3Kind.Long {
         return 1;
     }
     return 0;
@@ -578,8 +586,8 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
             t = 16;
         }
         if units > 16 || t >= R3_PU - 32 {
-            r3_err = R3_E_POOL;
-            return r3_halt(R3_HALT + R3_E_POOL);
+            r3_err = R3Err.Pool;
+            return r3_halt(R3_HALT + R3Err.Pool);
         }
         id = t;
         r3_top = t + units;
@@ -613,14 +621,14 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
     return id;
 }
 
-@total fn r3_kunits(k: u64) -> u64 {
-    if k == R3_K_LEAF || k == R3_K_STUB {
+@total fn r3_kunits(k: R3Kind) -> u64 {
+    if k == R3Kind.Leaf || k == R3Kind.Stub {
         return 1;
     }
-    if k == R3_K_LONG {
+    if k == R3Kind.Long {
         return 2;
     }
-    if k == R3_K_ROOT {
+    if k == R3Kind.Root {
         return 7;
     }
     return 6;
@@ -628,10 +636,10 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 
 @total fn r3_units(id: u64) -> u64 {
     let h = r3_g(id, 0);
-    if (h & 255) == R3_K_BRANCH && ((h >> 12) & 7) != 0 {
+    if (h & 255) == R3Kind.Branch && ((h >> 12) & 7) != 0 {
         return (h >> 12) & 7;
     }
-    return r3_kunits(h & 255);
+    return r3_kunits(R3Kind(h & 255));
 }
 
 // (Its header read once, the units worked out in place: a free is on
@@ -646,13 +654,13 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
     }
     let w = id << 4;
     let h = r3_pw[w];
-    let k = h & 7;
+    let k = R3Kind(h & 7);
     let u = 6;
-    if k == R3_K_LEAF || k == R3_K_STUB {
+    if k == R3Kind.Leaf || k == R3Kind.Stub {
         u = 1;
-    } else if k == R3_K_LONG {
+    } else if k == R3Kind.Long {
         u = 2;
-    } else if k == R3_K_ROOT {
+    } else if k == R3Kind.Root {
         u = 7;
     } else if ((h >> 12) & 7) != 0 {
         u = (h >> 12) & 7;
@@ -667,10 +675,10 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 
 // A new node: header kind, dirty, rdepth none.
 @insns(3800)
-@total fn r3_new(kind: u64) -> u64 {
+@total fn r3_new(kind: R3Kind) -> u64 {
     let id = r3_alloc(r3_kunits(kind));
     let occ = 0;
-    if kind == R3_K_ROOT {
+    if kind == R3Kind.Root {
         occ = 65535;
     }
     r3_s(id, 0, kind | 256 | (R3_NONE << 16) | (occ << 48));
@@ -682,12 +690,12 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 @insns(4600)
 @halts("unreviewed") fn r3_new_leaf(vl: u64) -> u64 {
     if vl > R3_VMAX {
-        r3_err = R3_E_VALUE;
-        return r3_halt(R3_HALT + R3_E_VALUE);
+        r3_err = R3Err.Value;
+        return r3_halt(R3_HALT + R3Err.Value);
     }
-    let kind = R3_K_LEAF;
+    let kind = R3Kind.Leaf;
     if vl > R3_SHORT {
-        kind = R3_K_LONG;
+        kind = R3Kind.Long;
     }
     let id = r3_new(kind);
     r3_kset(id);
@@ -740,12 +748,12 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 @insns(4800)
 @halts("unreviewed") fn r3_setval(id: u64, vl: u64) -> u64 {
     if vl > R3_VMAX {
-        r3_err = R3_E_VALUE;
-        return r3_halt(R3_HALT + R3_E_VALUE);
+        r3_err = R3Err.Value;
+        return r3_halt(R3_HALT + R3Err.Value);
     }
     let k = r3_kind(id);
     let n = id;
-    if (k == R3_K_LEAF && vl > R3_SHORT) || (k == R3_K_LONG && vl <= R3_SHORT) {
+    if (k == R3Kind.Leaf && vl > R3_SHORT) || (k == R3Kind.Long && vl <= R3_SHORT) {
         let j = 0;
         while j < 4 fuel 4 {
             r3_kw[j] = r3_g(id, 1 + j);
@@ -766,8 +774,8 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 // made yet.
 @total fn r3_new_branch2(b: u64, x: u64, cx: u64, y: u64, cy: u64) -> u64 {
     let id = r3_alloc(3);
-    r3_s(id, 0, R3_K_BRANCH | 256 | R3_H_RP | (R3_NONE << 16) | (3 << 12));
-    r3_nk[R3_K_BRANCH] = wadd(r3_nk[R3_K_BRANCH], 1);
+    r3_s(id, 0, R3Kind.Branch | 256 | R3_H_RP | (R3_NONE << 16) | (3 << 12));
+    r3_nk[R3Kind.Branch] = wadd(r3_nk[R3Kind.Branch], 1);
     r3_kset(id);
     r3_hset(id, 24, 255, b);
     r3_setchild(id, x, cx);
@@ -860,7 +868,7 @@ var r3_rpb: [u8; 576];    // r3_repack's copy of the packed references
 @total fn r3_repack(p: u64) -> u64 {
     let pn = r3_nd(p);
     let hd = load64(pn);
-    if (hd & R3_H_RP) == 0 || (hd & 255) != R3_K_BRANCH {
+    if (hd & R3_H_RP) == 0 || (hd & 255) != R3Kind.Branch {
         return 0;
     }
     let po = (hd >> 48) & 65535;
@@ -949,7 +957,7 @@ var r3_rpb: [u8; 576];    // r3_repack's copy of the packed references
         us = 0;
     }
     store64(dst, (load64(dst) & not(7 << 12)) | (us << 12));
-    r3_nk[R3_K_BRANCH] = wadd(r3_nk[R3_K_BRANCH], 1);
+    r3_nk[R3Kind.Branch] = wadd(r3_nk[R3Kind.Branch], 1);
     r3_wset(loc, n);
     r3_free(p);
     return n;
@@ -1099,8 +1107,8 @@ var r3_ops: u64;          // writes since the last flush
         if c == R3_LZ {
             // a lazy child: revealed as a stub is (r3_reveal makes it one)
             if stubs == 0 {
-                r3_err = R3_E_STUB;
-                return r3_halt(R3_HALT + R3_E_STUB);
+                r3_err = R3Err.Stub;
+                return r3_halt(R3_HALT + R3Err.Stub);
             }
             r3_sloc = loc;
             r3_sld = d;
@@ -1147,8 +1155,8 @@ var r3_ops: u64;          // writes since the last flush
         }
         let cn = r3_nd(c);
         let hd = load64(cn);
-        let k = hd & 255;
-        if k == R3_K_LEAF || k == R3_K_LONG {
+        let k = R3Kind(hd & 255);
+        if k == R3Kind.Leaf || k == R3Kind.Long {
             if r3_keq(c) == 1 {
                 if r3_veq(c, vl) == 1 {
                     return 0;
@@ -1168,7 +1176,7 @@ var r3_ops: u64;          // writes since the last flush
             r3_mark(r3_np);
             return 0;
         }
-        if k != R3_K_BRANCH && k != R3_K_STUB {
+        if k != R3Kind.Branch && k != R3Kind.Stub {
             return r3_halt(R3_HALT + 21);
         }
         let b = (hd >> 24) & 255;
@@ -1189,10 +1197,10 @@ var r3_ops: u64;          // writes since the last flush
             r3_mark(r3_np);
             return 0;
         }
-        if k == R3_K_STUB {
+        if k == R3Kind.Stub {
             if stubs == 0 {
-                r3_err = R3_E_STUB;
-                return r3_halt(R3_HALT + R3_E_STUB);
+                r3_err = R3Err.Stub;
+                return r3_halt(R3_HALT + R3Err.Stub);
             }
             r3_sloc = loc;
             return c;
@@ -1342,8 +1350,8 @@ var r3_hlfull: u64;
         }
         let cn = r3_nd(c);
         let hd = load64(cn);
-        let k = hd & 255;
-        if k == R3_K_LEAF || k == R3_K_LONG {
+        let k = R3Kind(hd & 255);
+        if k == R3Kind.Leaf || k == R3Kind.Long {
             if r3_keq(c) == 1 {
                 // no longer listed: the next close's writes count afresh
                 store64(cn, hd & not(R3_H_HL));
@@ -1351,7 +1359,7 @@ var r3_hlfull: u64;
             }
             return 0;
         }
-        if k != R3_K_BRANCH {
+        if k != R3Kind.Branch {
             return 0;
         }
         let b = (hd >> 24) & 255;
@@ -1397,8 +1405,8 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
             return 0;
         }
         let hd = load64(r3_nd(c));
-        let k = hd & 255;
-        if k == R3_K_LEAF || k == R3_K_LONG {
+        let k = R3Kind(hd & 255);
+        if k == R3Kind.Leaf || k == R3Kind.Long {
             if r3_keq(c) == 0 {
                 return 0;
             }
@@ -1465,14 +1473,14 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
             r3_mark(q);
             return 0;
         }
-        if k != R3_K_BRANCH && k != R3_K_STUB {
+        if k != R3Kind.Branch && k != R3Kind.Stub {
             return r3_halt(R3_HALT + 25);
         }
         let b = (hd >> 24) & 255;
         if b > d && r3_lcpk(c) < b {
             return 0;
         }
-        if k == R3_K_STUB {
+        if k == R3Kind.Stub {
             r3_sloc = loc;
             return c;
         }
@@ -1512,7 +1520,7 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
             return 0;
         }
         let k = r3_kind(c);
-        if k == R3_K_LEAF || k == R3_K_LONG {
+        if k == R3Kind.Leaf || k == R3Kind.Long {
             if r3_keq(c) == 1 {
                 return c;
             }
@@ -1522,7 +1530,7 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
         if b > d && r3_lcpk(c) < b {
             return 0;
         }
-        if k == R3_K_STUB {
+        if k == R3Kind.Stub {
             r3_sloc = loc;
             return wadd(c, R3_PU);
         }
@@ -1552,31 +1560,31 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
 }
 
 // A node from the summary in r3_sb (EMPTY: 0); the key words come from it.
-@halts("unreviewed") fn r3_from_sum(kind: u64) -> u64 {
-    if kind == R3_EMPTY {
+@halts("unreviewed") fn r3_from_sum(kind: R3Sum) -> u64 {
+    if kind == R3Sum.Empty {
         return 0;
     }
     r3_kload(bufaddr(r3_sb), 0);
-    if kind == R3_LEAF {
+    if kind == R3Sum.Leaf {
         let vl = pf_r64(bufaddr(r3_sb), R3_SB, 88);
         if vl > R3_VMAX || vl == 0 {
-            r3_err = R3_E_PROV;
-            return r3_halt(R3_HALT + R3_E_PROV);
+            r3_err = R3Err.Prov;
+            return r3_halt(R3_HALT + R3Err.Prov);
         }
         rlp_copy_from(bufaddr(r3_vb), 256, 0, bufaddr(r3_sb), R3_SB, 96, vl);
         return r3_new_leaf(vl);
     }
-    if kind != R3_NODE {
-        r3_err = R3_E_PROV;
-        return r3_halt(R3_HALT + R3_E_PROV);
+    if kind != R3Sum.Node {
+        r3_err = R3Err.Prov;
+        return r3_halt(R3_HALT + R3Err.Prov);
     }
     let b = pf_r64(bufaddr(r3_sb), R3_SB, 32);
     let bl = pf_r64(bufaddr(r3_sb), R3_SB, 40);
     if b >= 64 || bl > 33 || bl == 0 {
-        r3_err = R3_E_PROV;
-        return r3_halt(R3_HALT + R3_E_PROV);
+        r3_err = R3Err.Prov;
+        return r3_halt(R3_HALT + R3Err.Prov);
     }
-    let id = r3_new(R3_K_STUB);
+    let id = r3_new(R3Kind.Stub);
     r3_kset(id);
     r3_hset(id, 24, 255, b);
     r3_hset(id, 32, 255, bl);
@@ -1587,8 +1595,8 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
 // Insert the n leaves in r3_lvb into the trie of rb (no stubs may be met).
 @halts("unreviewed") fn r3_put_leaves(rb: u64, n: u64) -> u64 {
     if n > R3_LVCAP {
-        r3_err = R3_E_LEAVES;
-        return r3_halt(R3_HALT + R3_E_LEAVES);
+        r3_err = R3Err.Leaves;
+        return r3_halt(R3_HALT + R3Err.Leaves);
     }
     let i = 0;
     while i < n && i < R3_LVCAP fuel 4096 {
@@ -1596,8 +1604,8 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
         r3_kload(mpt_sl(bufaddr(r3_lvb), 917504, e, 32), 0);
         let vl = pf_r64(bufaddr(r3_lvb), 917504, e + 32);
         if vl > R3_VMAX || vl == 0 {
-            r3_err = R3_E_PROV;
-            return r3_halt(R3_HALT + R3_E_PROV);
+            r3_err = R3Err.Prov;
+            return r3_halt(R3_HALT + R3Err.Prov);
         }
         rlp_copy_from(bufaddr(r3_vb), 256, 0, bufaddr(r3_lvb), 917504, e + 40, vl);
         let g = r3_walk_put(rb, vl, 0);
@@ -1669,9 +1677,9 @@ var r3_vbs: [u8; 256];
     r3_save();
     r3_rb_okb(rb);
     r3_prefix_kb(0, 1, n);
-    let kind = r3p_sum(r3_st(rb), bufaddr(r3_okb), bufaddr(r3_kb), 1, bufaddr(r3_sb));
+    let kind = R3Sum(r3p_sum(r3_st(rb), bufaddr(r3_okb), bufaddr(r3_kb), 1, bufaddr(r3_sb)));
     r3_s(rb, R3_W_LD, r3_g(rb, R3_W_LD) | (1 << n));
-    if kind == R3_LEAVES {
+    if kind == R3Sum.Leaves {
         let cnt = r3p_leaves(r3_st(rb), bufaddr(r3_okb), bufaddr(r3_kb), 1, bufaddr(r3_lvb), R3_LVCAP);
         r3_put_leaves(rb, cnt);
     } else {
@@ -1699,7 +1707,7 @@ var r3_sld: u64;          // its depth, when it is a lazy child (R3_LZ)
     }
     let b = r3_b(s0);
     let loc = r3_sloc;
-    if b >= 64 || r3_kind(s0) != R3_K_STUB || r3_wget(loc) != s0 {
+    if b >= 64 || r3_kind(s0) != R3Kind.Stub || r3_wget(loc) != s0 {
         return r3_halt(R3_HALT + 30);
     }
     r3_save();
@@ -1712,28 +1720,28 @@ var r3_sld: u64;          // its depth, when it is a lazy child (R3_LZ)
         r3_s(s, j, r3_g(s0, j));
         j = j + 1;
     }
-    r3_hset(s, 0, 255, R3_K_BRANCH);
+    r3_hset(s, 0, 255, R3Kind.Branch);
     r3_hset(s, 8, 1, 1);
-    r3_nk[R3_K_BRANCH] = wadd(r3_nk[R3_K_BRANCH], 1);
+    r3_nk[R3Kind.Branch] = wadd(r3_nk[R3Kind.Branch], 1);
     r3_wset(loc, s);
     r3_free(s0);
     let lzm = 0;
     let i = 0;
     while i < 16 fuel 16 {
         r3_prefix_kb(s, b + 1, i);
-        let kind = r3p_sum(r3_st(rb), bufaddr(r3_okb), bufaddr(r3_kb), b + 1, bufaddr(r3_sb));
-        if kind == R3_LEAVES {
+        let kind = R3Sum(r3p_sum(r3_st(rb), bufaddr(r3_okb), bufaddr(r3_kb), b + 1, bufaddr(r3_sb)));
+        if kind == R3Sum.Leaves {
             // the walk puts the first one in s's child i (r3_kid_ins: s has
             // room for 16), the rest under it
             let cnt = r3p_leaves(r3_st(rb), bufaddr(r3_okb), bufaddr(r3_kb), b + 1, bufaddr(r3_lvb), R3_LVCAP);
             r3_put_leaves(rb, cnt);
-        } else if kind == R3_NODE && pf_r64(bufaddr(r3_sb), R3_SB, 32) == b + 1 && pf_r64(bufaddr(r3_sb), R3_SB, 40) == 33 {
+        } else if kind == R3Sum.Node && pf_r64(bufaddr(r3_sb), R3_SB, 32) == b + 1 && pf_r64(bufaddr(r3_sb), R3_SB, 40) == 33 {
             // a branch right below s: its reference (s's own for it, with
             // no extension between) in s's slot and no node (r3_lazy_mat)
             r3_kid_ins(s, i, R3_LZ);
             rlp_copy_from(bufaddr(r3_lzr), 528, 33 * i, bufaddr(r3_sb), R3_SB, 48, 33);
             lzm = lzm | (1 << i);
-            r3_s(R3_LZ, 0, R3_K_LAZY);
+            r3_s(R3_LZ, 0, R3Kind.Lazy);
             r3_nlazy = wadd(r3_nlazy, 1);
         } else {
             let x = r3_from_sum(kind);
@@ -1781,10 +1789,10 @@ var r3_nlazy: u64;        // lazy children made (r3_wstat 22: made, not yet aske
     let p = (loc - R3_W_KID) >> 4;
     let i = (loc - R3_W_KID) & 15;
     let rl = r3_crl(p, i);
-    if rl != 33 || r3_kind(p) != R3_K_BRANCH {
+    if rl != 33 || r3_kind(p) != R3Kind.Branch {
         return r3_halt(R3_HALT + 55);
     }
-    let s = r3_new(R3_K_STUB);
+    let s = r3_new(R3Kind.Stub);
     let j = 0;
     while j < 4 fuel 4 {
         let w = r3_kw[j];
@@ -1883,7 +1891,7 @@ var r3_std: [u64; 4194304];
         sp = sp - 1;
         let n = r3_stn[sp];
         let k = r3_kind(n);
-        if k == R3_K_BRANCH {
+        if k == R3Kind.Branch {
             let i = 0;
             while i < 16 fuel 16 {
                 let ch = r3_child(n, i);
@@ -2725,8 +2733,8 @@ var r3_stp: [u64; 4194304];
 
 @halts("unreviewed") fn r3_jleaf(id: u64, d: u64, par: u64) -> u64 {
     if r3_nl >= R3_JCAP {
-        r3_err = R3_E_JOBS;
-        return r3_halt(R3_HALT + R3_E_JOBS);
+        r3_err = R3Err.Jobs;
+        return r3_halt(R3_HALT + R3Err.Jobs);
     }
     r3_ljn[r3_nl] = id;
     r3_ljd[r3_nl] = d;
@@ -2737,8 +2745,8 @@ var r3_stp: [u64; 4194304];
 
 @halts("unreviewed") fn r3_jbranch(id: u64, d: u64, eonly: u64, par: u64) -> u64 {
     if r3_nbj >= R3_JCAP {
-        r3_err = R3_E_JOBS;
-        return r3_halt(R3_HALT + R3_E_JOBS);
+        r3_err = R3Err.Jobs;
+        return r3_halt(R3_HALT + R3Err.Jobs);
     }
     r3_bjn[r3_nbj] = id;
     r3_bjd[r3_nbj] = d | (eonly << 8);   // d carries b << 16
@@ -2801,8 +2809,8 @@ const R3_QPF = 16;
 @halts("unreviewed") fn r3_qpush(x: u64, d: u64, par: u64) -> u64 {
     let q = r3_qt;
     if q >= R3_SCAP - 1 {
-        r3_err = R3_E_JOBS;
-        return r3_halt(R3_HALT + R3_E_JOBS);
+        r3_err = R3Err.Jobs;
+        return r3_halt(R3_HALT + R3Err.Jobs);
     }
     r3_stn[q] = x;
     r3_std[q] = d;
@@ -2846,20 +2854,20 @@ const R3_QPF = 16;
         let par = r3_stp[qi];
         let xn = r3_nd(x);
         let hd = load64(xn);
-        let k = hd & 255;
+        let k = R3Kind(hd & 255);
         let rdep = (hd >> 16) & 255;
         let bx = (hd >> 24) & 255;
         let dirty = (hd >> 8) & 1;
         // in a hash-ahead pass, a node that is done in this pass (anything
         // but a deferred branch) need not be descended into again: its bit
         // leaves its deferred parent's (or root block's) mask
-        if r3_inahead == 1 && pdef == 1 && (k != R3_K_BRANCH || bx >= r3_ahk) {
+        if r3_inahead == 1 && pdef == 1 && (k != R3Kind.Branch || bx >= r3_ahk) {
             let pn = r3_nd(par >> 9);
             store64(pn + 80, load64(pn + 80) & not(1 << (par & 15)));
         }
         // a clean node at the depth its reference was made at is redone only
         // when its parent holds no reference to it (read only then)
-        if k == R3_K_LEAF || k == R3_K_LONG {
+        if k == R3Kind.Leaf || k == R3Kind.Long {
             let skip = 0;
             if r3_inahead == 1 && dirty == 1 && rdep == d && r3_hot(hd) == 1 && r3_nohot == 0 && r3_hlfull == 0 {
                 // hot, so listed: the close walks its key and hashes it
@@ -2877,18 +2885,18 @@ const R3_QPF = 16;
             } else if r3_pref(par) == 0 {
                 r3_jleaf(x, d, par);
             }
-        } else if k == R3_K_STUB {
+        } else if k == R3Kind.Stub {
             if rdep != d {
                 r3_jbranch(x, d | (bx << 16), 1, par);
             } else if r3_pref(par) == 0 {
                 r3_jbranch(x, d | (bx << 16), 1, par);
             }
-        } else if k == R3_K_LAZY {
+        } else if k == R3Kind.Lazy {
             // its reference is in its parent from the reveal on
             if r3_pref(par) == 0 {
                 return r3_halt(R3_HALT + 56);
             }
-        } else if k == R3_K_BRANCH {
+        } else if k == R3Kind.Branch {
             // its references packed for the children it holds now, before
             // they or it are hashed (their references go into its slots)
             if (hd & R3_H_RP) != 0 {
@@ -3182,20 +3190,20 @@ const R3_AHK = 4;          // dev Hand, 3M ring: 4 -> 17 ms close-to-root, 5 -> 
     pf_w64(buf, cap, off + 32, n);
     let c = r3_child(rb, n);
     if c == 0 {
-        pf_w64(buf, cap, off + 40, R3_EMPTY);
+        pf_w64(buf, cap, off + 40, R3Sum.Empty);
         pf_w64(buf, cap, off + 48, 0);
         return 0;
     }
-    let kind = R3_NODE;
+    let kind = R3Sum.Node;
     if r3_isleaf(c) == 1 {
-        kind = R3_LEAF;
+        kind = R3Sum.Leaf;
     }
     pf_w64(buf, cap, off + 40, kind);
     let rl = r3_putcref(buf, cap, off + 56, rb, n);
     pf_w64(buf, cap, off + 48, rl);
     // the root at depth 0, were this slot the trie's only one
     let s = 0;
-    if kind == R3_LEAF {
+    if kind == R3Sum.Leaf {
         s = r3_leaf_msg(bufaddr(r3_one), 640, 0, c, 0);
     } else {
         s = r3_ext_msg(bufaddr(r3_one), 640, 0, c, 0);
@@ -3218,7 +3226,7 @@ const R3_AHK = 4;          // dev Hand, 3M ring: 4 -> 17 ms close-to-root, 5 -> 
     let n = 0;
     while n < 16 fuel 16 {
         let r = wadd(off, st * n);
-        if pf_r64(buf, cap, wadd(r, 40)) != R3_EMPTY {
+        if pf_r64(buf, cap, wadd(r, 40)) != R3Sum.Empty {
             cnt = wadd(cnt, 1);
             one = r;
         }
@@ -3240,7 +3248,7 @@ const R3_AHK = 4;          // dev Hand, 3M ring: 4 -> 17 ms close-to-root, 5 -> 
         if o > 600 {
             return r3_halt(R3_HALT + 42);
         }
-        if pf_r64(buf, cap, wadd(r2, 40)) == R3_EMPTY {
+        if pf_r64(buf, cap, wadd(r2, 40)) == R3Sum.Empty {
             pf_w8(bufaddr(r3_one), 640, o, 0x80);
             o = o + 1;
         } else {
@@ -3316,10 +3324,10 @@ var r3_oc: [u64; 64];
     }
     let nd = r3_ndir;
     if l == R3_DCAP || nd >= R3_DCAP / 2 {
-        r3_err = R3_E_DIR;
-        return r3_halt(R3_HALT + R3_E_DIR);
+        r3_err = R3Err.Dir;
+        return r3_halt(R3_HALT + R3Err.Dir);
     }
-    let rb = r3_new(R3_K_ROOT);
+    let rb = r3_new(R3Kind.Root);
     let j = 0;
     while j < 4 fuel 4 {
         r3_s(rb, 1 + j, r3_ow[j]);
@@ -3368,8 +3376,8 @@ var r3_cur: R3Close;      // epoch of the block being applied (its close count +
     }
     if load64(r3_nd(rb) + 40) != r3_cur {
         if r3_ntl >= R3_TCAP {
-            r3_err = R3_E_EXPORT;
-            return r3_halt(R3_HALT + R3_E_EXPORT);
+            r3_err = R3Err.Export;
+            return r3_halt(R3_HALT + R3Err.Export);
         }
         r3_s(rb, 5, r3_cur);
         r3_tl[r3_ntl] = rb;
@@ -3381,8 +3389,8 @@ var r3_cur: R3Close;      // epoch of the block being applied (its close count +
 @halts("unreviewed") fn r3_pend(rb: u64) -> u64 {
     if r3_g(rb, 6) != r3_cur {
         if r3_nal >= R3_TCAP {
-            r3_err = R3_E_EXPORT;
-            return r3_halt(R3_HALT + R3_E_EXPORT);
+            r3_err = R3Err.Export;
+            return r3_halt(R3_HALT + R3Err.Export);
         }
         r3_s(rb, 6, r3_cur);
         r3_s(rb, 7, 0);
@@ -3469,7 +3477,7 @@ var r3_cur: R3Close;      // epoch of the block being applied (its close count +
 // the 32-byte big-endian value (zero deletes) where they lie, a SLOT
 // record's bytes or a write-set entry and its key-table row (a WSR), so
 // both go through one path (the dirty marks, the hash-ahead count r3_ops,
-// the bucket notes and, at the close, the storage roots and R3_E_NOACCT).
+// the bucket notes and, at the close, the storage roots and R3Err.NoAcct).
 @span(own, 32, slot, 32, val, 32) fn r3_apply_slot_kv(own: u64, slot: u64, val: u64) -> u64 {
     r3_kload(own, 1);
     r3_kload(slot, 0);
@@ -3582,7 +3590,7 @@ var r3_cur: R3Close;      // epoch of the block being applied (its close count +
     let vl = r3_vlen(id);
     let base = r3_bo(id, R3_B_VAL);
     if vl < 70 || vl > R3_VMAX {
-        return r3_halt(R3_HALT + R3_E_NOACCT);
+        return r3_halt(R3_HALT + R3Err.NoAcct);
     }
     let o = 0;
     let h = pf_r8(r3_pool(), R3_PB, base);
@@ -3594,7 +3602,7 @@ var r3_cur: R3Close;      // epoch of the block being applied (its close count +
     let k = 0;
     while k < 2 fuel 2 {
         if o >= vl {
-            return r3_halt(R3_HALT + R3_E_NOACCT);
+            return r3_halt(R3_HALT + R3Err.NoAcct);
         }
         let x = pf_r8(r3_pool(), R3_PB, base + o);
         if x < 0x80 {
@@ -3602,12 +3610,12 @@ var r3_cur: R3Close;      // epoch of the block being applied (its close count +
         } else if x <= 0xb7 {
             o = o + 1 + (x - 0x80);
         } else {
-            return r3_halt(R3_HALT + R3_E_NOACCT);
+            return r3_halt(R3_HALT + R3Err.NoAcct);
         }
         k = k + 1;
     }
     if o + 33 > vl || pf_r8(r3_pool(), R3_PB, base + o) != 0xa0 {
-        return r3_halt(R3_HALT + R3_E_NOACCT);
+        return r3_halt(R3_HALT + R3Err.NoAcct);
     }
     return o + 1;
 }
@@ -3618,7 +3626,7 @@ var r3_xs: [u8; 2048];
 
 @total fn r3_cache_load(rb: u64) -> u64 {
     let cb = r3_cache(rb);
-    let t = r3_new(R3_K_ROOT);
+    let t = r3_new(R3Kind.Root);
     r3_kcopy(t, rb);
     r3_hset(t, 8, 1, 0);
     let n = 0;
@@ -3700,8 +3708,8 @@ var r3_xs: [u8; 2048];
         while n < 16 && m != 0 fuel 16 {
             if ((m >> n) & 1) == 1 {
                 if cnt >= R3_XCAP {
-                    r3_err = R3_E_EXPORT;
-                    return r3_halt(R3_HALT + R3_E_EXPORT);
+                    r3_err = R3Err.Export;
+                    return r3_halt(R3_HALT + R3Err.Export);
                 }
                 let skip = 0;
                 if r3_canary == 3 && cnt == 0 {
@@ -3957,8 +3965,8 @@ var r3_bkrec: [u8; 296];
             return r3_bk_kind(0, cnt);
         }
         let hd = r3_g(c, 0);
-        let k = hd & 255;
-        if k == R3_K_LEAF || k == R3_K_LONG {
+        let k = R3Kind(hd & 255);
+        if k == R3Kind.Leaf || k == R3Kind.Long {
             if r3_lcpk(c) < d {
                 return r3_bk_kind(0, cnt);
             }
@@ -3975,7 +3983,7 @@ var r3_bkrec: [u8; 296];
             rlp_copy_from(rec, 296, 144, r3_pool(), R3_PB, r3_bo(c, R3_B_VAL), vl);
             return r3_bk_kind(1, cnt);
         }
-        if k != R3_K_BRANCH && k != R3_K_STUB {
+        if k != R3Kind.Branch && k != R3Kind.Stub {
             return 0;
         }
         let bx = (hd >> 24) & 255;
@@ -4008,7 +4016,7 @@ var r3_bkrec: [u8; 296];
             }
             return 1;
         }
-        if k == R3_K_STUB {
+        if k == R3Kind.Stub {
             // never along a written path; revealed, then walked again
             r3_sloc = loc;
             r3_reveal(rb, c);
@@ -4245,8 +4253,8 @@ var r3_acs: [u8; 2048];   // this worker's account slots' summaries (16 records)
         } else if (f & R3_A_STOR) != 0 {
             let lf2 = r3_get(1);
             if lf2 == 0 {
-                r3_err = R3_E_NOACCT;
-                return r3_halt(R3_HALT + R3_E_NOACCT);
+                r3_err = R3Err.NoAcct;
+                return r3_halt(R3_HALT + R3Err.NoAcct);
             }
             let so2 = r3_sroot_off(lf2);
             r3_cache_root(rb2);
@@ -4316,7 +4324,7 @@ var r3_twait: u64;
                     let x = 0;
                     while x < r3_r && x < R3_WMAX fuel 16 {
                         if r3_wdead(x) == 1 {
-                            return R3_E_DEAD;
+                            return R3Err.Dead;
                         }
                         x = x + 1;
                     }
@@ -4426,7 +4434,7 @@ fn r3_close_end(c: R3Combined, q: u64, bn: R3Close) -> u64 {
     let q = bn & 1;
     let f = r3_close_p1(q, bn);
     if f == 0 {
-        return R3_E_SEQ;
+        return R3Err.Seq;
     }
     let s = r3_close_bar(f, bn);
     if s == 0 {
@@ -4434,7 +4442,7 @@ fn r3_close_end(c: R3Combined, q: u64, bn: R3Close) -> u64 {
     }
     let c = r3_close_p2(s, q, bn);
     if c == 0 {
-        return R3_E_SEQ;
+        return R3Err.Seq;
     }
     return r3_close_end(c, q, bn);
 }
@@ -4474,7 +4482,7 @@ var r3_wkk: [u64; 64];
 // Start walker s on the SLOT record at shared offset at.
 @total @pre(at <= R3_SHB_REC) fn r3_wk_start(s: u64, at: u64) -> u64 {
     let rp = mpt_sl(r3_sh(), R3_SHB, at, 128);
-    if load64(rp) != R3_R_SLOT {
+    if load64(rp) != R3Rec.Slot {
         r3_wkn[s & 15] = 0;
         return 0;
     }
@@ -4514,7 +4522,7 @@ var r3_wkk: [u64; 64];
     }
     let xn = r3_nd(x);
     let hd = load64(xn);
-    if (hd & 255) != R3_K_BRANCH {
+    if (hd & 255) != R3Kind.Branch {
         r3_wkn[w] = 0;
         return 0;
     }
@@ -4538,7 +4546,7 @@ var r3_wkk: [u64; 64];
         if x != 0 && x < R3_PU - 16 {
             let xn = mpt_sl(pool, R3_PB, x << 7, 216);
             let hd = load64(xn);
-            if (hd & 255) != R3_K_BRANCH {
+            if (hd & 255) != R3Kind.Branch {
                 r3_wkn[w] = 0;
             } else {
                 let b = (hd >> 24) & 63;
@@ -4574,7 +4582,7 @@ var r3_wkk: [u64; 64];
 // carrying it). So each worker applies only its own nibbles' SLOT entries
 // and skips the rest without reading their keys; the worker that applies an
 // entry checks the nibble it routed by against the key-table row's hashed
-// slot (R3_E_WS when they differ, or when bits 40..44 hold over 16); every other kind is the producer's (it posts
+// slot (R3Err.Ws when they differ, or when bits 40..44 hold over 16); every other kind is the producer's (it posts
 // those as ACCT and DEL records ahead of the WSR). The WSR sits in each ring
 // at the producer's position, so records before and after it are ordered
 // against its writes as any SLOT record's. Each entry goes through
@@ -4622,14 +4630,14 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
 // Write-set entry i (a monotonic index, masked) and kid's key-table row.
 @trusted("r3_wsb is 0 or the R3_WSE * r3_wscap-byte shared mapping r3_ws_attach was given (its contract; r3_wscap a power of two, both set only there, before the workers fork); i is masked by r3_wscap - 1; halts on 0") @span(return, R3_WSE) fn r3_wse(i: u64) -> u64 {
     if r3_wsb == 0 || r3_wscap == 0 {
-        exit(R3_HALT + R3_E_WS);
+        exit(R3_HALT + R3Err.Ws);
     }
     return r3_wsb + R3_WSE * (i & (r3_wscap - 1));
 }
 
 @trusted("r3_ktb is 0 or the R3_WSKE * r3_ktcap-byte shared mapping r3_ws_attach was given (its contract; r3_ktcap a power of two, both set only there, before the workers fork); kid is masked by r3_ktcap - 1; halts on 0") @span(return, R3_WSKE) fn r3_kte(kid: u64) -> u64 {
     if r3_ktb == 0 || r3_ktcap == 0 {
-        exit(R3_HALT + R3_E_WS);
+        exit(R3_HALT + R3Err.Ws);
     }
     return r3_ktb + R3_WSKE * (kid & (r3_ktcap - 1));
 }
@@ -4641,13 +4649,13 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
 @span(rp, 128) fn r3_wsr_step(rp: u64) -> u64 {
     let ro = 1024 * (r3_w & 15);
     if r3_wsb == 0 || r3_ktb == 0 {
-        r3_shw(ro + 384, R3_E_WS);
+        r3_shw(ro + 384, R3Err.Ws);
         return 2;
     }
     if r3_wsr_on == 0 {
         let n = load64(rp + 16);
         if n > r3_wscap {
-            r3_shw(ro + 384, R3_E_WS);
+            r3_shw(ro + 384, R3Err.Ws);
             return 2;
         }
         r3_wsr_scan = load64(rp + 8);
@@ -4669,7 +4677,7 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
             if ((kk >> 32) & R3_WS_KMASK) != 0 {
                 r3_wss = wadd(r3_wss, 1);
             } else if nb > 15 {
-                r3_shw(ro + 384, R3_E_WS);
+                r3_shw(ro + 384, R3Err.Ws);
                 return 2;
             } else if ((mine >> nb) & 1) == 1 {
                 r3_wsq[r3_wsq_h & (R3_WSQ - 1)] = r3_wsr_scan;
@@ -4703,7 +4711,7 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
             // class) must be its slot's first nibble, or the write would
             // land in another worker's subtrie
             if (load8(ke + 32) >> 4) != r3_ws_nib(kk) {
-                r3_shw(ro + 384, R3_E_WS);
+                r3_shw(ro + 384, R3Err.Ws);
                 return 2;
             }
             // canary 15: the range's last own entry is dropped
@@ -4731,7 +4739,7 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
         // records past the published head were taken: something other
         // than the parent's r3_head published into this ring (a forked
         // copy of the producer); stop rather than wait forever
-        r3_shw(ro + 384, R3_E_SEQ);
+        r3_shw(ro + 384, R3Err.Seq);
         return 2;
     }
     if tail == head {
@@ -4753,13 +4761,13 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
         }
         r3_nrec = wadd(r3_nrec, 1);
         let rp = mpt_sl(r3_sh(), R3_SHB, at, 128);
-        let kind = load64(rp);
-        if kind == R3_R_SLOT {
+        let kind = R3Rec(load64(rp));
+        if kind == R3Rec.Slot {
             // applied from the ring: the producer does not reuse a record
             // before the tail passes it
             r3_apply_slot_at(rp);
             tail = tail + 1;
-        } else if kind == R3_R_WSR {
+        } else if kind == R3Rec.Wsr {
             // its entries count as records (r3_wsr_step), not the record
             r3_nrec = wsub(r3_nrec, 1);
             let ws = r3_wsr_step(rp);
@@ -4772,7 +4780,7 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
             }
         } else if r3_rec_copy(rp) != R3_RE {
             return r3_halt(R3_HALT);
-        } else if kind == R3_R_ACCT {
+        } else if kind == R3Rec.Acct {
             if tail + 1 >= head {
                 // its ACCT2 is not published yet
                 r3_shw(ro + 128, tail);
@@ -4783,13 +4791,13 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
             rlp_copy_from(bufaddr(r3_rec), 256, 128, r3_sh(), R3_SHB, at2, R3_RE);
             r3_apply_acct();
             tail = tail + 2;
-        } else if kind == R3_R_DEL {
+        } else if kind == R3Rec.Del {
             r3_apply_del();
             tail = tail + 1;
-        } else if kind == R3_R_WARM {
+        } else if kind == R3Rec.Warm {
             r3_warm_add();
             tail = tail + 1;
-        } else if kind == R3_R_CLOSE {
+        } else if kind == R3Rec.Close {
             let bn = pf_r64(bufaddr(r3_rec), 256, 8);
             tail = tail + 1;
             r3_shw(ro + 128, tail);
@@ -4800,12 +4808,12 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
                 return 2;
             }
             return 1;
-        } else if kind == R3_R_STOP {
+        } else if kind == R3Rec.Stop {
             tail = tail + 1;
             r3_shw(ro + 128, tail);
             return 2;
         } else {
-            r3_shw(ro + 384, R3_E_SEQ);
+            r3_shw(ro + 384, R3Err.Seq);
             return 2;
         }
         if r3_flush_ops != 0 && r3_ops >= r3_flush_ops {
@@ -4852,7 +4860,7 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
         r3_s(1, k, 0);
         k = k + 1;
     }
-    r3_s(1, 0, R3_K_ROOT | (65535 << 48));
+    r3_s(1, 0, R3Kind.Root | (65535 << 48));
     r3s_huge(r3_pool(), R3_PB);
     r3_cur = 1;
     let mine = r3_mine();
@@ -5205,14 +5213,14 @@ var r3_ahset: u64;
         }
         r3_ptail[w] = r3_shr(1024 * w + 128);
         if r3_shr(1024 * w + 384) != 0 {
-            r3_err = r3_shr(1024 * w + 384);
-            return r3_halt(R3_HALT + R3_E_RING);
+            r3_err = R3Err(r3_shr(1024 * w + 384));
+            return r3_halt(R3_HALT + R3Err.Ring);
         }
         // a worker that died without saying so (its provider halted, a
         // kill) never drains its ring: stop instead of waiting forever
         if r3_inline == 0 && it % 65536 == 0 && r3_wdead(w) == 1 {
-            r3_err = R3_E_DEAD;
-            return r3_halt(R3_HALT + R3_E_DEAD);
+            r3_err = R3Err.Dead;
+            return r3_halt(R3_HALT + R3Err.Dead);
         }
     }
     return 0;
@@ -5255,7 +5263,7 @@ var r3_ahset: u64;
     let w = r3_wof(pf_r8(slot, 32, 0) >> 4);
     let at = r3_slot_at(w);
     let sh = r3_sh();
-    pf_w64(sh, R3_SHB, at, R3_R_SLOT);
+    pf_w64(sh, R3_SHB, at, R3Rec.Slot);
     r3_cp32(mpt_sl(sh, R3_SHB, at + 16, 32), owner);
     r3_cp32(mpt_sl(sh, R3_SHB, at + 48, 32), slot);
     r3_cp32(mpt_sl(sh, R3_SHB, at + 80, 32), val);
@@ -5268,14 +5276,14 @@ var r3_ahset: u64;
     let w = r3_wof(pf_r8(addr, 32, 0) >> 4);
     let at = r3_slot_at(w);
     let sh = r3_sh();
-    pf_w64(sh, R3_SHB, at, R3_R_ACCT);
+    pf_w64(sh, R3_SHB, at, R3Rec.Acct);
     pf_w64(sh, R3_SHB, at + 8, nonce);
     r3_cp32(mpt_sl(sh, R3_SHB, at + 16, 32), addr);
     r3_cp32(mpt_sl(sh, R3_SHB, at + 48, 32), bal);
     r3_cp32(mpt_sl(sh, R3_SHB, at + 80, 32), code);
     r3_head[w] = wadd(r3_head[w], 1);
     let at2 = r3_slot_at(w);
-    pf_w64(sh, R3_SHB, at2, R3_R_ACCT2);
+    pf_w64(sh, R3_SHB, at2, R3Rec.Acct2);
     r3_cp32(mpt_sl(sh, R3_SHB, at2 + 16, 32), cc);
     r3_head[w] = wsub(r3_head[w], 1);
     return r3_publish(w, 2);
@@ -5288,7 +5296,7 @@ var r3_ahset: u64;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let at = r3_slot_at(w);
         let sh = r3_sh();
-        pf_w64(sh, R3_SHB, at, R3_R_DEL);
+        pf_w64(sh, R3_SHB, at, R3Rec.Del);
         r3_cp32(mpt_sl(sh, R3_SHB, at + 16, 32), addr);
         r3_publish(w, 1);
         w = w + 1;
@@ -5329,7 +5337,7 @@ var r3_ahset: u64;
     }
     let at = r3_slot_at(w);
     let sh = r3_sh();
-    pf_w64(sh, R3_SHB, at, R3_R_WSR);
+    pf_w64(sh, R3_SHB, at, R3Rec.Wsr);
     pf_w64(sh, R3_SHB, at + 8, off);
     pf_w64(sh, R3_SHB, at + 16, n);
     pf_w64(sh, R3_SHB, at + 24, mark);
@@ -5493,7 +5501,7 @@ var r3_wq_steps: u64;      // stats: steps taken
     while w < r3_r && w < R3_WMAX fuel 16 {
         let at = r3_slot_at(w);
         let sh = r3_sh();
-        pf_w64(sh, R3_SHB, at, R3_R_WARM);
+        pf_w64(sh, R3_SHB, at, R3Rec.Warm);
         r3_cp32(mpt_sl(sh, R3_SHB, at + 16, 32), owner);
         r3_publish(w, 1);
         r3s_wake(mpt_sl(r3_sh(), R3_SHB, 1024 * w, 8));
@@ -5541,7 +5549,7 @@ var r3_wq_post: u64;       // warm-ups posted since the workers started
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let at = r3_slot_at(w);
-        pf_w64(r3_sh(), R3_SHB, at, R3_R_CLOSE);
+        pf_w64(r3_sh(), R3_SHB, at, R3Rec.Close);
         pf_w64(r3_sh(), R3_SHB, at + 8, bn);
         r3_publish(w, 1);
         r3s_wake(mpt_sl(r3_sh(), R3_SHB, 1024 * w, 8));
@@ -5645,7 +5653,7 @@ var r3_stat_every: u64;
     }
     let ro = R3_OOFF + 64 * (bn % 64);
     if r3_shr(ro) != wadd(bn, 1) {
-        return R3_E_SEQ;
+        return R3Err.Seq;
     }
     rlp_copy_from(out, 32, 0, r3_sh(), R3_SHB, ro + 8, 32);
     return 0;
@@ -5669,7 +5677,7 @@ var r3_stat_every: u64;
                 let x = 0;
                 while x < r3_r && x < R3_WMAX fuel 16 {
                     if r3_wdead(x) == 1 {
-                        return R3_E_DEAD;
+                        return R3Err.Dead;
                     }
                     x = x + 1;
                 }
@@ -5730,7 +5738,7 @@ var r3_stat_every: u64;
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let at = r3_slot_at(w);
-        pf_w64(r3_sh(), R3_SHB, at, R3_R_STOP);
+        pf_w64(r3_sh(), R3_SHB, at, R3Rec.Stop);
         r3_publish(w, 1);
         r3s_wake(mpt_sl(r3_sh(), R3_SHB, 1024 * w, 8));
         w = w + 1;

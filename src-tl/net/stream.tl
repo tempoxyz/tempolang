@@ -34,9 +34,9 @@
 // API: a connection lives in NS_BYTES of arena at c (arena_alloc(NS_BYTES)).
 //   ns_init(c, sv, cv, sk32, time_ms, lo, hi, esk32)   keys and versions
 //   ns_dial_start(c, ns, nsn, peer32, out) -> 104      Syn into out
-//   ns_dial_end(c, synack, out) -> 0 | NS_E_*          Ack (32) into out
-//   ns_listen_start(c, ns, nsn, peer32, syn, out) -> 0 | NS_E_*  SynAck (136)
-//   ns_listen_end(c, ack) -> 0 | NS_E_*
+//   ns_dial_end(c, synack, out) -> NsErr.None | another NsErr          Ack (32) into out
+//   ns_listen_start(c, ns, nsn, peer32, syn, out) -> NsErr.None | another NsErr  SynAck (136)
+//   ns_listen_end(c, ack) -> NsErr.None | another NsErr
 //   ns_frame_s(out, on, msg, n) -> framed length       varint(n) || msg
 //   ns_unframe(buf, n, want) -> offset of the message, or NS_FAIL
 //   ns_seal(c, pt, n, out) -> record length (out may not overlap pt)
@@ -53,12 +53,16 @@
 // as CUPS requires. Names ns_ / NS_.
 
 const NS_FAIL = 18446744073709551615;
-const NS_E_TIME = 1;
-const NS_E_SIG = 2;
-const NS_E_EPK = 3;
-const NS_E_CONF = 4;
-const NS_E_FRAME = 5;
-const NS_E_PEER = 6;
+enum NsErr {
+    None,
+    Time,
+    Sig,
+    Epk,
+    Conf,
+    Frame,
+    Peer,
+    Io,             // net/conn.tl: the socket failed
+}
 
 const NS_SYN = 104;
 const NS_SYNACK = 136;
@@ -337,40 +341,40 @@ var ns_sum2: [u8; 32];
     return NS_SYN;
 }
 
-@span(c, NS_BYTES, m, NS_SYNACK) fn ns_dial_end(c: u64, m: u64, out: u64) -> u64 {
+@span(c, NS_BYTES, m, NS_SYNACK) fn ns_dial_end(c: u64, m: u64, out: u64) -> NsErr {
     let tl = mem_get_be64(m);
     if ns_time_ok(c, tl) == 0 {
-        return NS_E_TIME;
+        return NsErr.Time;
     }
     ns_ks_synack(c, tl, mem_at(m, NS_SYNACK, 8));
     if ns_ed_verify(ns_at(c, NS_PEER), ns_at(c, NS_SUM), 32, mem_at(m, NS_SYNACK, 40)) != 0 {
-        return NS_E_SIG;
+        return NsErr.Sig;
     }
     if ns_x(ns_at(c, NS_SS), ns_at(c, NS_ESK), mem_at(m, NS_SYNACK, 8)) != 0 {
-        return NS_E_EPK;
+        return NsErr.Epk;
     }
     ns_ks_secret(c, ns_at(c, NS_SS), bufaddr(ns_sum2), out);
     // ct-declassify: the confirmation check's verdict
     if ns_eq(ns_sum2, m + 104, 32) == 0 {
-        return NS_E_CONF;
+        return NsErr.Conf;
     }
     // dialer: receives l2d, sends d2l
     ns_ks_cups(c, ns_at(c, NS_RKEY), ns_at(c, NS_SKEY));
     ns_st(c, NS_DEAD, 0);
-    return 0;
+    return NsErr.None;
 }
 
-@span(c, NS_BYTES, peer, 32, m, NS_SYN, out, NS_SYNACK) fn ns_listen_start(c: u64, ns: u64, nsn: u64, peer: u64, m: u64, out: u64) -> u64 {
+@span(c, NS_BYTES, peer, 32, m, NS_SYN, out, NS_SYNACK) fn ns_listen_start(c: u64, ns: u64, nsn: u64, peer: u64, m: u64, out: u64) -> NsErr {
     ns_st(c, NS_ROLE, 1);
     ns_copy(c + NS_PEER, peer, 32);
     let td = mem_get_be64(m);
     if ns_time_ok(c, td) == 0 {
-        return NS_E_TIME;
+        return NsErr.Time;
     }
     ns_ks_start(c, ns, nsn);
     ns_ks_syn(c, td, ns_at(c, NS_PK), ns_at(c, NS_PEER), mem_at(m, NS_SYN, 8));
     if ns_ed_verify(ns_at(c, NS_PEER), ns_at(c, NS_SUM), 32, mem_at(m, NS_SYN, 40)) != 0 {
-        return NS_E_SIG;
+        return NsErr.Sig;
     }
     ns_ks_syn_post(c, ns_at(c, NS_PEER));
     let tl = ns_ld(c, NS_TIME);
@@ -379,21 +383,21 @@ var ns_sum2: [u8; 32];
     ns_copy(out + 8, c + NS_EPK, 32);
     ns_ed_sign(ns_at(c, NS_SK), ns_at(c, NS_SUM), 32, mem_at(out, NS_SYNACK, 40));
     if ns_x(ns_at(c, NS_SS), ns_at(c, NS_ESK), mem_at(m, NS_SYN, 8)) != 0 {
-        return NS_E_EPK;
+        return NsErr.Epk;
     }
     ns_ks_secret(c, ns_at(c, NS_SS), mem_at(out, NS_SYNACK, 104), ns_at(c, NS_CONF));
-    return 0;
+    return NsErr.None;
 }
 
-@span(c, NS_BYTES, ack, 32) fn ns_listen_end(c: u64, ack: u64) -> u64 {
+@span(c, NS_BYTES, ack, 32) fn ns_listen_end(c: u64, ack: u64) -> NsErr {
     // ct-declassify: the confirmation check's verdict
     if ns_eq(c + NS_CONF, ack, 32) == 0 {
-        return NS_E_CONF;
+        return NsErr.Conf;
     }
     // listener: sends l2d, receives d2l
     ns_ks_cups(c, ns_at(c, NS_SKEY), ns_at(c, NS_RKEY));
     ns_st(c, NS_DEAD, 0);
-    return 0;
+    return NsErr.None;
 }
 
 // --- framing ------------------------------------------------------------------

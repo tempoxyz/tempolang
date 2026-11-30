@@ -13,8 +13,14 @@
 // then NewAccountCost - 5000 for a first write and NewAccountCost again when
 // the account is still empty; a first write installs the one-byte code
 // [0xef] (code hash 0x309b88..). Both the code and the commitment go
-// through the journal (state.tl J_CODE, tempo.tl tp_cc_set), so a revert of
+// through the journal (state.tl JrKind.Code, tempo.tl tp_cc_set), so a revert of
 // the call or the transaction undoes them.
+
+enum CaElig {
+    Authlist,
+    NotRoot,
+    Root,
+}
 
 @deterministic;
 
@@ -41,8 +47,6 @@ const CA_T_ORIGIN = 0;
 const CA_T_DIRECT = 1;
 const CA_T_ELIG = 2;
 // UpgradeEligibility
-const CA_ELIG_AUTHLIST = 0;
-const CA_ELIG_NOT_ROOT = 1;
 const CA_ELIG_ROOT = 2;
 
 var ca_inited: u64;
@@ -136,8 +140,8 @@ unit NpSigHash;
 // ConfigurableAccount::set_authority (unmetered): origin20, direct20 (the
 // outer configurable signature's account, or 0 for none) and the
 // UpgradeEligibility of the transaction. Only from T14.
-@total fn ca_seed(origin20: u64, direct20: u64, elig: u64) -> u64 {
-    if gas_tempo < Fork.T14 {
+@total fn ca_seed(origin20: u64, direct20: u64, elig: CaElig) -> u64 {
+    if tempo_before(Fork.T14) {
         return 0;
     }
     ca_init();
@@ -152,7 +156,7 @@ unit NpSigHash;
 }
 
 // t_read of a transient field into out32 (TLOAD: 100).
-@total fn ca_tread(key: u64, out32: u64) -> u64 {
+@total fn ca_tread(key: u64, out32: u64) -> PcStatus {
     let k = ca_w(3);
     hd_zero(k, 32);
     store8(k + 31, key & 255);              // key: CA_T_* (0..2)
@@ -362,29 +366,29 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
 
 // storage.keccak256 of the commitment preimage into out32 (metered).
 // el: the n owner pairs (an owner array's arr + 32).
-@total @span(salt32, 32, el, n * 64) @pre(n <= CA_MAX_OWNERS) fn ca_commit_hash(salt32: u64, version: u64, threshold: u64, el: u64, n: u64, out32: u64) -> u64 {
+@total @span(salt32, 32, el, n * 64) @pre(n <= CA_MAX_OWNERS) fn ca_commit_hash(salt32: u64, version: u64, threshold: u64, el: u64, n: u64, out32: u64) -> PcStatus {
     ca_cfg_pre(salt32, version, threshold, el, n);
     let len = 75 + 21 * n;               // ca_cfg_pre's length
     let r = np_use(ca_kgas(len));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     keccak256(bufaddr(ca_bb), len, out32);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // ---- account state -------------------------------------------------------------
 
 // with_loaded_account(a20) (warm read 100, cold 2500 more): sets ca_slot.
-@total fn ca_acct(a20: u64) -> u64 {
+@total fn ca_acct(a20: u64) -> PcStatus {
     let r = np_acct_code(a20);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let aw = ca_w(4);
     w_from_be(aw, a20, 0, 20);
     ca_slot = sx_slot(aw);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // AccountInfo::is_empty: nonce 0, balance 0, no code (code the witness
@@ -394,12 +398,12 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
 }
 
 // set_config_commitment(a20, h32, Precompile) on the loaded slot i.
-@total fn ca_write(i: u64, h32: u64) -> u64 {
+@total fn ca_write(i: u64, h32: u64) -> PcStatus {
     if i >= SX_MAXA {
         return np_uns(161);                     // unreachable: account slots are below SX_MAXA
     }
     let r = np_use(CA_UPDATE_GAS);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let prev = tp_cc_ptr(i);
@@ -411,13 +415,13 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
     }
     if first {
         r = np_use(ga - CA_UPDATE_GAS);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
     if creates {
         r = np_use(gp(GP_NEW_ACCOUNT));
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
@@ -426,7 +430,7 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
     }
     sx_make_live(i);
     tp_cc_set(i, h32);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // Event data tail: the owner array at data offset off (length then owners):
@@ -458,7 +462,7 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
     return 1;
 }
 
-@total @span(inp, n) fn ca_derive(inp: u64, n: u64) -> u64 {
+@total @span(inp, n) fn ca_derive(inp: u64, n: u64) -> PcStatus {
     if n > KC_MAXN || np_need(n, 3) == 0 || hd_iszero(np_arg(inp, 1), 31) == 0 {
         return np_rev_empty();
     }
@@ -478,7 +482,7 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
     }
     let len = ca_acct_pre(salt, thr, el, cnt);
     let r = np_use(ca_kgas(len));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let h = ca_w(7);
@@ -502,18 +506,18 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
     return np_ret_addr(acct);
 }
 
-@total fn ca_get(inp: u64, n: u64) -> u64 {
+@total fn ca_get(inp: u64, n: u64) -> PcStatus {
     if np_need(n, 1) == 0 {
         return np_rev_empty();
     }
     let r = ca_acct(np_arg_addr(inp, 0));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     return np_ret32(tp_cc_ptr(ca_slot));
 }
 
-@total @span(caller20, 20, inp, n) fn ca_update(caller20: u64, inp: u64, n: u64) -> u64 {
+@total @span(caller20, 20, inp, n) fn ca_update(caller20: u64, inp: u64, n: u64) -> PcStatus {
     if n > KC_MAXN || np_need(n, 3) == 0 || hd_iszero(np_arg(inp, 1), 31) == 0 {
         return np_rev_empty();
     }
@@ -540,7 +544,7 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
     }
     let ncnt = ca_n;
     let r = np_mut();
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_iszero(caller20, 20) {
@@ -548,14 +552,14 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
     }
     let d = ca_w(6);
     r = ca_tread(CA_T_DIRECT, d);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_iszero(d, 12) == 0 || hd_eq(d + 12, caller20, 20) == 0 {
         return np_rev(CA_E_UNAUTHORIZED);
     }
     r = ca_acct(caller20);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let si = ca_slot;
@@ -568,7 +572,7 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
     }
     let h = ca_w(7);
     r = ca_commit_hash(salt, version, cthr, cel, ccnt, h);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_eq(h, tp_cc_ptr(si), 32) == 0 {
@@ -586,14 +590,14 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
         return np_uns(161);                     // unreachable: ca_check allows 48
     }
     r = ca_commit_hash(salt, version + 1, nthr, nel, ncnt, h);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_iszero(h, 32) {
         return np_rev(CA_E_INVALID_CONFIG);
     }
     r = ca_write(si, h);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     // ConfigurableAccountConfigUpdated(account indexed, salt, version, threshold, owners)
@@ -613,7 +617,7 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
     return r;
 }
 
-@total @span(caller20, 20, inp, n) fn ca_upgrade(caller20: u64, inp: u64, n: u64) -> u64 {
+@total @span(caller20, 20, inp, n) fn ca_upgrade(caller20: u64, inp: u64, n: u64) -> PcStatus {
     if n > KC_MAXN || np_need(n, 2) == 0 || hd_iszero(np_arg(inp, 0), 31) == 0 {
         return np_rev_empty();
     }
@@ -624,30 +628,30 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
     let cnt = ca_n;
     let thr = load8(np_arg(inp, 0) + 31);
     let r = np_mut();
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let v = ca_w(6);
     r = ca_tread(CA_T_ORIGIN, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_iszero(v, 12) == 0 || hd_eq(v + 12, caller20, 20) == 0 {
         return np_rev(CA_E_DIRECT);
     }
     r = ca_tread(CA_T_ELIG, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let eg = load8(v + 31);
-    if eg == CA_ELIG_AUTHLIST {
+    if eg == CaElig.Authlist {
         return np_rev(CA_E_DIRECT);
     }
-    if eg == CA_ELIG_NOT_ROOT {
+    if eg == CaElig.NotRoot {
         return np_rev(CA_E_PRIMITIVE_ROOT);
     }
     r = ca_acct(caller20);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let si = ca_slot;
@@ -673,7 +677,7 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
     }
     hd_copy(b + 34, caller20, 20);
     r = np_use(ca_kgas(54));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let salt = ca_w(5);
@@ -686,14 +690,14 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
     }
     let h = ca_w(7);
     r = ca_commit_hash(salt, 1, thr, el, cnt, h);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_iszero(h, 32) {
         return np_rev(CA_E_INVALID_CONFIG);
     }
     r = ca_write(si, h);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     // AccountUpgraded(account indexed, commitment indexed, salt, threshold, owners)
@@ -709,16 +713,16 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
     ca_put_owners(dd + 96, dd + 128, el, cnt);
     let dl = 96 + 32 + 64 * cnt;             // ca_put_owners' length
     r = np_emit(bufaddr(ca_ab), 3, tp, dd, dl);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     return np_ret32(h);
 }
 
-@total @span(caller20, 20, inp, n) fn np_ca(caller20: u64, inp: u64, n: u64) -> u64 {
+@total @span(caller20, 20, inp, n) fn np_ca(caller20: u64, inp: u64, n: u64) -> PcStatus {
     ca_init();
     let r = np_use(np_input_cost(n));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if n < 4 {
@@ -836,7 +840,7 @@ var ca_sactb: [u8; 20];
     if n == 65 {
         return 3000;
     }
-    if n < 129 || load8(a) == SG_P256 {
+    if n < 129 || load8(a) == SigType.P256 {
         return 8000;                            // (n < 129: never a WebAuthn shape)
     }
     return wadd(8000, ca_tg_at(a + 1, n - 1, n - 129));
@@ -993,7 +997,7 @@ var ca_hb: [u8; 32];     // ca_commit_ok's account hash
 // not name this registered (or derivable) account, else its owner quorum
 // over hash32 (InvalidSignature() when it fails) and np_flag = 1.
 // np_ca_vsig over the len-byte signature at the start of the m bytes at q.
-@total @span(acct20, 20, hash32, 32, q, m) fn np_ca_vsig_at(acct20: u64, hash32: NpSigHash, q: u64, m: u64, len: Len) -> u64 {
+@total @span(acct20, 20, hash32, 32, q, m) fn np_ca_vsig_at(acct20: u64, hash32: NpSigHash, q: u64, m: u64, len: Len) -> PcStatus {
     let l = len;
     if l > m {
         return np_rev_empty();                  // redundant: the caller checked len <= m
@@ -1001,9 +1005,9 @@ var ca_hb: [u8; 32];     // ca_commit_ok's account hash
     return np_ca_vsig(acct20, hash32, q, l);
 }
 
-@total @span(acct20, 20, hash32, 32, sig, len) fn np_ca_vsig(acct20: u64, hash32: NpSigHash, sig: u64, len: Len) -> u64 {
+@total @span(acct20, 20, hash32, 32, sig, len) fn np_ca_vsig(acct20: u64, hash32: NpSigHash, sig: u64, len: Len) -> PcStatus {
     ca_init();
-    if sig_parse(DEC_DEP, sig, len, SIGM_TEMPO) != 0 || sg_prim != SG_CONFIG || sg_user != 0 {
+    if sig_parse(DEC_DEP, sig, len, SigMode.Tempo) != 0 || sg_prim != SigType.Config || sg_user != 0 {
         return np_rev(0x257aa23b);              // InvalidFormat()
     }
     return np_ca_vsig_c(acct20, hash32, sg_ca);
@@ -1012,9 +1016,9 @@ var ca_hb: [u8; 32];     // ca_commit_ok's account hash
 // verify_configurable_signature(acct20, hash32, c) for the decoded
 // S_CA_SIG slot c (np_ca_vsig past the format check); on np_flag = 1 the
 // account's commitment is at tp_cc_ptr(ca_slot).
-@total @span(acct20, 20, hash32, 32) fn np_ca_vsig_c(acct20: u64, hash32: NpSigHash, c: u64) -> u64 {
+@total @span(acct20, 20, hash32, 32) fn np_ca_vsig_c(acct20: u64, hash32: NpSigHash, c: u64) -> PcStatus {
     let r = ca_acct(acct20);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let si = ca_slot;
@@ -1028,14 +1032,14 @@ var ca_hb: [u8; 32];     // ca_commit_ok's account hash
         g = wadd(g, ca_kgas(34 + 32 + 2 + 21 * sn));
     }
     r = np_use(g);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     np_flag = 0;
     let aw = ca_w(4);
     w_from_be(aw, acct20, 0, 20);
     if hd_eq(bufaddr(ca_sactb), acct20, 20) == 0 || tp_valid_native_account(aw, gas_tempo) == 0 || ca_code_ok(si) == 0 || ca_commit_ok(arr, tp_cc_ptr(si)) == 0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let e = ca_verify(DEC_DEP, c, hash32);
     if e == 1 {
@@ -1049,7 +1053,7 @@ var ca_hb: [u8; 32];     // ca_commit_ok's account hash
         return np_rev(0x8baa579f);              // InvalidSignature()
     }
     np_flag = 1;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // The protocol-installed account code [0xef] (configurable_account/shim.rs
@@ -1059,15 +1063,15 @@ var ca_hb: [u8; 32];     // ca_commit_ok's account hash
 // 0xffffffff) or onERC721Received(address,address,uint256,bytes) (its own
 // selector); empty input returns nothing; anything else, or input the
 // lenient decoder rejects, reverts with no data.
-@total @span(account20, 20, inp, n) fn ca_shim(account20: u64, inp: u64, n: u64) -> u64 {
+@total @span(account20, 20, inp, n) fn ca_shim(account20: u64, inp: u64, n: u64) -> PcStatus {
     ca_init();
     let r = np_use(np_input_cost(n));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     np_out_len = 0;
     if n == 0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if n < 4 {
         return np_rev_empty();
@@ -1086,11 +1090,11 @@ var ca_hb: [u8; 32];     // ca_commit_ok's account hash
             return np_rev_empty();
         }
         r = np_use(np_input_cost(32));
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         r = np_ca_vsig_at(account20, np_arg(inp, 0), inp + so, n - so, sl);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         hd_zero(np_o(), 32);
@@ -1108,7 +1112,7 @@ var ca_hb: [u8; 32];     // ca_commit_ok's account hash
             store8(npo2 + 3, 0xff);
         }
         np_out_len = 32;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if sel == 0x150b7a02 {
         if np_need(n, 4) == 0 || np_arg_bytes(inp, n, 3) == 0 {
@@ -1121,7 +1125,7 @@ var ca_hb: [u8; 32];     // ca_commit_ok's account hash
         store8(npo3 + 2, 0x7a);
         store8(npo3 + 3, 0x02);
         np_out_len = 32;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     return np_rev_empty();
 }

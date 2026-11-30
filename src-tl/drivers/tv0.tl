@@ -144,3 +144,4 @@ fn main() -> u64 {
     }
     return 0;
 }
+@kinds("a test or tool driver: compares its W0_ kinds as numbers");

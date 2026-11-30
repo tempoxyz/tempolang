@@ -189,7 +189,7 @@ var rs_pn_save: u64;
     let ce = codec_err;
     let cf = cap_full;
     codec_err = 0;
-    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, root, p, n);
+    let e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, root, p, n);
     let ok = e == 0 && rd_end == wadd(p, n);
     codec_err = ce;
     cap_full = cf;
@@ -225,13 +225,13 @@ var rs_hx_dst: [u8; 2048];
 }
 
 // The EIP-2718 envelope of slot t when it holds a transaction kept as its
-// bytes (K_TXL, the block's list item): the item itself for a legacy one
+// bytes (FieldKind.TxL, the block's list item): the item itself for a legacy one
 // (a list), else the string's payload. 1 with it in rs_env_p / rs_env_n,
 // else 0 (t is decoded, or its bytes do not read as an item).
 var rs_env_p: u64;
 var rs_env_n: u64;
 fn rs_txl_env(t: u64) -> u64 {
-    if t >= POOL || pk[t] != K_TXL {
+    if t >= POOL || pk[t] != FieldKind.TxL {
         return 0;
     }
     let n = pl[t];
@@ -252,7 +252,7 @@ fn rs_txl_env(t: u64) -> u64 {
 
 // Whether the 0x76 transaction kept as its bytes in slot t carries a fee
 // payer signature (S_TEMPO field T_FEE_PAYER is not the empty string 0x80,
-// as dec_field's K_OPTSTRUCT reads it): 1 yes, 0 no, 2 when its bytes do
+// as dec_field's FieldKind.OptStruct reads it): 1 yes, 0 no, 2 when its bytes do
 // not read as one (the caller decodes it). It walks the field headers
 // only, where a decode built every field and call of every transaction.
 fn rs_txl_fp(t: u64) -> u64 {
@@ -495,7 +495,7 @@ fn rs_txl_fp(t: u64) -> u64 {
         // only when its fee payer field is not empty (rs_txl_fp)
         let ty = po[t];
         let fpv = 1;
-        if pk[t] == K_TXL {
+        if pk[t] == FieldKind.TxL {
             ty = pv[t];
             if TxType(ty) == TxType.Tempo {
                 fpv = rs_txl_fp(t);
@@ -2641,3 +2641,4 @@ unitless m_block_by.by_hash "a 0/1 flag: select the block by hash rather than by
 unitless m_count_by.by_hash "a 0/1 flag: select the block by hash rather than by number, not a hash";
 unitless m_uncles_by.by_hash "a 0/1 flag: select the block by hash rather than by number, not a hash";
 unitless m_tx_by_idx.by_hash "a 0/1 flag: select the block by hash rather than by number, not a hash";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

@@ -13,11 +13,11 @@
 // {"jsonrpc","id","result"}) without a JSON parse. Each transaction is
 // decoded, hashed and recovered exactly once.
 //
-// Statuses of xe_fe_stage: XFE_OK (staged: the record is slot
-// xe_fe_count() - 1, the request took xe_fe_used() bytes), XFE_NOTMINE
+// Statuses of xe_fe_stage: XfeStat.Ok (staged: the record is slot
+// xe_fe_count() - 1, the request took xe_fe_used() bytes), XfeStat.NotMine
 // (not a request this path takes: the caller runs the existing path on
-// it, which also answers every malformed one), XFE_MORE (the request is
-// not complete yet: read more), XFE_FULL (XFE_B records staged: run
+// it, which also answers every malformed one), XfeStat.More (the request is
+// not complete yet: read more), XfeStat.Full (XFE_B records staged: run
 // xe_fe_batch and xe_fe_reset first). Not mine is always safe, so the
 // parser refuses anything outside the shapes below rather than guessing:
 // - HTTP: "POST / HTTP/1.1", header names content-length (once, decimal),
@@ -38,7 +38,7 @@
 // are the caller's (it knows its ring position and arena offset). Flags
 // bit 1 (XR_F_SENDER) and the sender when the sender is one secp256k1
 // recovery of the signing hash and it succeeded (EIP-2 low s): a 0x76 with
-// a 65-byte signature (sig_parse's SG_SECP without a keychain user), and
+// a 65-byte signature (sig_parse's SigType.Secp without a keychain user), and
 // any EIP-1559, EIP-2930, EIP-7702 or legacy transaction with nonzero r
 // and s; a keychain, P256, WebAuthn or configurable signature's sender
 // stays admission's, as with node/rpc_workers.tl rfr_dispatch. Bit 0
@@ -86,10 +86,12 @@ const XFE_SLB = 65536;       // XFE_SLS * XFE_B
 const XFE_STB = 671744;      // one front worker's staging: XFE_XRB + XFE_PBB + XFE_SLB
 const XFE_BAD = 18446744073709551615;
 
-const XFE_OK = 0;
-const XFE_NOTMINE = 1;
-const XFE_MORE = 2;
-const XFE_FULL = 3;
+enum XfeStat {
+    Ok,
+    NotMine,
+    More,
+    Full,
+}
 
 // A slot's small area: the signing hash, r and s (32 bytes each, big
 // endian), the seen slot's preimage (the replay hash, then pad32(1)), the
@@ -1350,30 +1352,30 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 // returns), the record decoded (xe_fe_rec(xe_fe_count() - 1)). Statuses in
 // the header.
 // budget (comment): stage=fe_stage us_tx=1.5 with xe_fe_answer (the header)
-@refines(rfxi_refview, rfxi_abs_intake) @must @span(req, n, raw, rcap) @pre(n <= 16777216 && rcap <= 16777216) fn xe_fe_stage(req: u64, n: u64, raw: u64, rcap: u64) -> u64 {
+@refines(rfxi_refview, rfxi_abs_intake) @must @span(req, n, raw, rcap) @pre(n <= 16777216 && rcap <= 16777216) fn xe_fe_stage(req: u64, n: u64, raw: u64, rcap: u64) -> XfeStat {
     if xfe_xr == 0 {
-        return XFE_NOTMINE;
+        return XfeStat.NotMine;
     }
     if xfe_n == XFE_B {
-        return XFE_FULL;
+        return XfeStat.Full;
     }
     let s = xfe_n;
     let b = xfe_head(req, n);
     if b == 0 {
-        return XFE_NOTMINE;
+        return XfeStat.NotMine;
     }
     if b == XFE_BAD {
         if n >= XFE_MAXREQ {
-            return XFE_NOTMINE;
+            return XfeStat.NotMine;
         }
-        return XFE_MORE;
+        return XfeStat.More;
     }
     let cl = xfe_cl;
     if b > XFE_MAXREQ || cl > XFE_MAXREQ - b {
-        return XFE_NOTMINE;
+        return XfeStat.NotMine;
     }
     if b > n || cl > n - b {
-        return XFE_MORE;
+        return XfeStat.More;
     }
     let e = b + cl;
     let rm0 = rcap;
@@ -1382,16 +1384,16 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
     }
     let rm = rm0;
     if xfe_json(mem_sl(req, n, 0, e), e, b, mem_sl(raw, rcap, 0, rm), rm) == 0 {
-        return XFE_NOTMINE;
+        return XfeStat.NotMine;
     }
     let m = xfe_rawl;
     if m == 0 || m > rm {
-        return XFE_NOTMINE;
+        return XfeStat.NotMine;
     }
     let ido = xfe_ido;
     let idl = xfe_idl;
     if idl > XFE_IDMAX || ido > e || idl > e - ido {
-        return XFE_NOTMINE;
+        return XfeStat.NotMine;
     }
     let x = xe_fe_rec(s);
     let pb = xfe_pbp(s);
@@ -1407,7 +1409,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
         w = xfe_legacy(r, m, x, pb, sl);
     }
     if w != 0 {
-        return XFE_NOTMINE;
+        return XfeStat.NotMine;
     }
     hd_copy(mem_sl(sl, XFE_SLS, XFS_ID, idl), mem_sl(req, n, ido, idl), idl);
     // the seen slot's preimage: the replay hash (xe_fe_batch), then pad32(1)
@@ -1420,7 +1422,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
     xfe_idn[s] = idl;
     xfe_used = e;
     xfe_n = s + 1;
-    return XFE_OK;
+    return XfeStat.Ok;
 }
 
 // ---- the batch ------------------------------------------------------------------

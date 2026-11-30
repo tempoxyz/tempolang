@@ -94,7 +94,7 @@ var tlg_tip20_channel_reserve_node_w: u64;
 
 var tlg_tip20_channel_reserve_node_nb: u64;
 var tlg_tip20_channel_reserve_node_m: u64;
-var tlg_tip20_channel_reserve_node_err: u64;
+var tlg_tip20_channel_reserve_node_err: PcStatus;
 
 // The precompile's account (node account ch_a), set by np_init before any
 // call.
@@ -175,11 +175,11 @@ var tlg_tip20_channel_reserve_node_pc: u64;
     let sl = tlg_tip20_channel_reserve_node_slot(s, k0, k1);
     if tlg_tip20_channel_reserve_node_m != 0 {
         lr_zero(d);
-        if tlg_tip20_channel_reserve_node_err != NP_OK {
+        if tlg_tip20_channel_reserve_node_err != PcStatus.Ok {
             return 0;
         }
         let r = np_sload(tlg_tip20_channel_reserve_node_acct(), sl, sl + 32);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             tlg_tip20_channel_reserve_node_err = r;
             return 0;
         }
@@ -207,10 +207,10 @@ var tlg_tip20_channel_reserve_node_pc: u64;
     }
     if s == tlg_tip20_channel_reserve_node_S_ch_settled {
         tlg_tip20_channel_reserve_node_pword(s, k0, k1, 0);
-        if tlg_tip20_channel_reserve_node_m != 0 && gas_tempo >= Fork.T4 && tlg_tip20_channel_reserve_node_err == NP_OK {
+        if tlg_tip20_channel_reserve_node_m != 0 && tempo_at(Fork.T4) && tlg_tip20_channel_reserve_node_err == PcStatus.Ok {
             // a field store loads its word again (Packable::store)
             let r = np_sload(tlg_tip20_channel_reserve_node_acct(), tlg_tip20_channel_reserve_node_pbuf(), tlg_tip20_channel_reserve_node_pbuf() + 64);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 tlg_tip20_channel_reserve_node_err = r;
             }
         }
@@ -220,10 +220,10 @@ var tlg_tip20_channel_reserve_node_pc: u64;
     }
     if s == tlg_tip20_channel_reserve_node_S_ch_deposit {
         tlg_tip20_channel_reserve_node_pword(s, k0, k1, 0);
-        if tlg_tip20_channel_reserve_node_m != 0 && gas_tempo >= Fork.T4 && tlg_tip20_channel_reserve_node_err == NP_OK {
+        if tlg_tip20_channel_reserve_node_m != 0 && tempo_at(Fork.T4) && tlg_tip20_channel_reserve_node_err == PcStatus.Ok {
             // a field store loads its word again (Packable::store)
             let r = np_sload(tlg_tip20_channel_reserve_node_acct(), tlg_tip20_channel_reserve_node_pbuf(), tlg_tip20_channel_reserve_node_pbuf() + 64);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 tlg_tip20_channel_reserve_node_err = r;
             }
         }
@@ -233,10 +233,10 @@ var tlg_tip20_channel_reserve_node_pc: u64;
     }
     if s == tlg_tip20_channel_reserve_node_S_ch_close_at {
         tlg_tip20_channel_reserve_node_pword(s, k0, k1, 0);
-        if tlg_tip20_channel_reserve_node_m != 0 && gas_tempo >= Fork.T4 && tlg_tip20_channel_reserve_node_err == NP_OK {
+        if tlg_tip20_channel_reserve_node_m != 0 && tempo_at(Fork.T4) && tlg_tip20_channel_reserve_node_err == PcStatus.Ok {
             // a field store loads its word again (Packable::store)
             let r = np_sload(tlg_tip20_channel_reserve_node_acct(), tlg_tip20_channel_reserve_node_pbuf(), tlg_tip20_channel_reserve_node_pbuf() + 64);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 tlg_tip20_channel_reserve_node_err = r;
             }
         }
@@ -247,16 +247,16 @@ var tlg_tip20_channel_reserve_node_pc: u64;
     let sl = tlg_tip20_channel_reserve_node_slot(s, k0, k1);
     w_to_be(sl, 32, v);
     if tlg_tip20_channel_reserve_node_m != 0 {
-        if tlg_tip20_channel_reserve_node_err != NP_OK {
+        if tlg_tip20_channel_reserve_node_err != PcStatus.Ok {
             return 0;
         }
         let r = np_sstore(tlg_tip20_channel_reserve_node_acct(), sl, sl + 32);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             tlg_tip20_channel_reserve_node_err = r;
         }
         return 0;
     }
-    if tlg_tip20_channel_reserve_node_err != NP_OK {
+    if tlg_tip20_channel_reserve_node_err != PcStatus.Ok {
         return 0;
     }
     return hd_sstore(tlg_tip20_channel_reserve_node_acct(), sl, sl + 32);
@@ -324,9 +324,9 @@ var tlg_tip20_channel_reserve_node_pc: u64;
     hd_zero(b + 32, 32);
     if tlg_tip20_channel_reserve_node_m != 0 && rd != 0 {
         tlg_tip20_channel_reserve_node_pl = 1;
-        if tlg_tip20_channel_reserve_node_err == NP_OK {
+        if tlg_tip20_channel_reserve_node_err == PcStatus.Ok {
             let r = np_sload(tlg_tip20_channel_reserve_node_acct(), b, b + 32);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 tlg_tip20_channel_reserve_node_err = r;
             }
         }
@@ -340,7 +340,7 @@ var tlg_tip20_channel_reserve_node_pc: u64;
 @grant(rawstate) fn tlg_tip20_channel_reserve_node_pdone() -> u64 {
     let b = tlg_tip20_channel_reserve_node_pbuf();
     if tlg_tip20_channel_reserve_node_m == 0 {
-        if tlg_tip20_channel_reserve_node_err != NP_OK {
+        if tlg_tip20_channel_reserve_node_err != PcStatus.Ok {
             return 0;
         }
         return hd_sstore(tlg_tip20_channel_reserve_node_acct(), b, b + 32);
@@ -350,13 +350,13 @@ var tlg_tip20_channel_reserve_node_pc: u64;
 }
 
 fn tlg_tip20_channel_reserve_node_pflush() -> u64 {
-    if tlg_tip20_channel_reserve_node_pd != 0 && tlg_tip20_channel_reserve_node_err == NP_OK {
+    if tlg_tip20_channel_reserve_node_pd != 0 && tlg_tip20_channel_reserve_node_err == PcStatus.Ok {
         let b = tlg_tip20_channel_reserve_node_pbuf();
         let r = np_group_load(tlg_tip20_channel_reserve_node_acct(), b);
-        if r == NP_OK {
+        if r == PcStatus.Ok {
             r = np_sstore(tlg_tip20_channel_reserve_node_acct(), b, b + 32);
         }
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             tlg_tip20_channel_reserve_node_err = r;
         }
     }
@@ -366,9 +366,9 @@ fn tlg_tip20_channel_reserve_node_pflush() -> u64 {
 }
 
 // The precompile's call: input inp[0..n].
-@span(c20, 20, inp, n) fn tlg_tip20_channel_reserve_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
+@span(c20, 20, inp, n) fn tlg_tip20_channel_reserve_node_abi(c20: u64, inp: u64, n: u64) -> PcStatus {
     let r = np_use(np_input_cost(n));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if n < 4 {
@@ -386,7 +386,7 @@ fn tlg_tip20_channel_reserve_node_pflush() -> u64 {
             return np_rev_empty();
         }
         tlg_tip20_channel_reserve_node_m = 1;
-        tlg_tip20_channel_reserve_node_err = NP_OK;
+        tlg_tip20_channel_reserve_node_err = PcStatus.Ok;
         let e = tlg_tip20_channel_reserve_node_close_grace_period(a);
         tlg_tip20_channel_reserve_node_m = 0;
         if e == 0 || tlg_tip20_channel_reserve_node_pd != 0 {
@@ -395,19 +395,19 @@ fn tlg_tip20_channel_reserve_node_pflush() -> u64 {
         tlg_tip20_channel_reserve_node_pl = 0;
         tlg_tip20_channel_reserve_node_pd = 0;
         r = tlg_tip20_channel_reserve_node_rev(e);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         w_to_be(o, 0, tlg_tip20_channel_reserve_node_nw() + 640);
         np_out_len = 32;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if sel == 0x94739e87 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
         tlg_tip20_channel_reserve_node_m = 1;
-        tlg_tip20_channel_reserve_node_err = NP_OK;
+        tlg_tip20_channel_reserve_node_err = PcStatus.Ok;
         let e = tlg_tip20_channel_reserve_node_voucher_typehash(a);
         tlg_tip20_channel_reserve_node_m = 0;
         if e == 0 || tlg_tip20_channel_reserve_node_pd != 0 {
@@ -416,12 +416,12 @@ fn tlg_tip20_channel_reserve_node_pflush() -> u64 {
         tlg_tip20_channel_reserve_node_pl = 0;
         tlg_tip20_channel_reserve_node_pd = 0;
         r = tlg_tip20_channel_reserve_node_rev(e);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         w_to_be(o, 0, tlg_tip20_channel_reserve_node_nw() + 640);
         np_out_len = 32;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if sel == 0xd18da8b1 {
         if np_need(n, 1) == 0 {
@@ -429,7 +429,7 @@ fn tlg_tip20_channel_reserve_node_pflush() -> u64 {
         }
         w_from_be(a, np_arg(inp, 0), 0, 32);
         tlg_tip20_channel_reserve_node_m = 1;
-        tlg_tip20_channel_reserve_node_err = NP_OK;
+        tlg_tip20_channel_reserve_node_err = PcStatus.Ok;
         let e = tlg_tip20_channel_reserve_node_get_channel_state(a);
         tlg_tip20_channel_reserve_node_m = 0;
         if e == 0 || tlg_tip20_channel_reserve_node_pd != 0 {
@@ -438,16 +438,16 @@ fn tlg_tip20_channel_reserve_node_pflush() -> u64 {
         tlg_tip20_channel_reserve_node_pl = 0;
         tlg_tip20_channel_reserve_node_pd = 0;
         r = tlg_tip20_channel_reserve_node_rev(e);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         w_to_be(o, 0, tlg_tip20_channel_reserve_node_nw() + 640);
         w_to_be(o, 32, tlg_tip20_channel_reserve_node_nw() + 672);
         w_to_be(o, 64, tlg_tip20_channel_reserve_node_nw() + 704);
         np_out_len = 96;
-        return NP_OK;
+        return PcStatus.Ok;
     }
-    if sel == 0x4d65338b && gas_tempo < Fork.T7 {
+    if sel == 0x4d65338b && tempo_before(Fork.T7) {
         return np_unknown_sel(sel);
     }
     if sel == 0x4d65338b {
@@ -456,7 +456,7 @@ fn tlg_tip20_channel_reserve_node_pflush() -> u64 {
         }
         w_from_be(a, np_arg(inp, 0), 12, 20);
         tlg_tip20_channel_reserve_node_m = 1;
-        tlg_tip20_channel_reserve_node_err = NP_OK;
+        tlg_tip20_channel_reserve_node_err = PcStatus.Ok;
         let e = tlg_tip20_channel_reserve_node_storage_credits_of(a);
         tlg_tip20_channel_reserve_node_m = 0;
         if e == 0 || tlg_tip20_channel_reserve_node_pd != 0 {
@@ -465,19 +465,19 @@ fn tlg_tip20_channel_reserve_node_pflush() -> u64 {
         tlg_tip20_channel_reserve_node_pl = 0;
         tlg_tip20_channel_reserve_node_pd = 0;
         r = tlg_tip20_channel_reserve_node_rev(e);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         w_to_be(o, 0, tlg_tip20_channel_reserve_node_nw() + 640);
         np_out_len = 32;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     return np_chan_rest(c20, inp, n, sel);
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
-fn tlg_tip20_channel_reserve_node_rev(e: u64) -> u64 {
-    if tlg_tip20_channel_reserve_node_err != NP_OK {
+fn tlg_tip20_channel_reserve_node_rev(e: u64) -> PcStatus {
+    if tlg_tip20_channel_reserve_node_err != PcStatus.Ok {
         return tlg_tip20_channel_reserve_node_err;
     }
     if e != 0 {
@@ -493,8 +493,8 @@ fn tlg_tip20_channel_reserve_node_rev(e: u64) -> u64 {
 // an unmetered entry returns P_err.
 fn tlg_tip20_channel_reserve_node_ovf(d: u64) -> u64 {
     lr_zero(d);
-    if tlg_tip20_channel_reserve_node_err == NP_OK {
-        tlg_tip20_channel_reserve_node_err = NP_REV;
+    if tlg_tip20_channel_reserve_node_err == PcStatus.Ok {
+        tlg_tip20_channel_reserve_node_err = PcStatus.Rev;
         if tlg_tip20_channel_reserve_node_m != 0 {
             np_rev(0x4e487b71);
             hd_zero(np_o() + 4, 32);

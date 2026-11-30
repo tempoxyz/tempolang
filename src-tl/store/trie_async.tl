@@ -1328,7 +1328,7 @@ fn pv_bget(k8: u64) -> u64 {
         ta_minc = 16;
     }
     let r = st_atrie;
-    if r == 0 || mm_w(r, 0) != MM_BRANCH || mm_w(r, MM_DIRTY) != 0 {
+    if r == 0 || mm_w(r, 0) != MmKind.Branch || mm_w(r, MM_DIRTY) != 0 {
         return 1;
     }
     let tsz = PV_BREF + 2 * PV_REF * 16 * PV_BIGCAP;
@@ -1361,7 +1361,7 @@ fn pv_bget(k8: u64) -> u64 {
     while i < st_an && pv_nbig < PV_BIGCAP fuel 1099511627776 {
         let a = st_aslab + ST_A_SIZE * i;
         let n = load64(a + ST_A_SNODE);
-        if load64(a + ST_A_EXISTS) == 1 && n != 0 && mm_w(n, 0) == MM_BRANCH && mm_w(n, MM_DIRTY) == 0 {
+        if load64(a + ST_A_EXISTS) == 1 && n != 0 && mm_w(n, 0) == MmKind.Branch && mm_w(n, MM_DIRTY) == 0 {
             let cnt = 0;
             g = 0;
             while g < 16 fuel 16 {

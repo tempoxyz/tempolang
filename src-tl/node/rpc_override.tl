@@ -1030,3 +1030,4 @@ fn ro_end() -> u64 {
 
 unitless ro_has_time "a 0/1 flag: the block override set a timestamp";
 unitless ro_err_len "writes the serde 'invalid length' error and returns its status, not a length";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

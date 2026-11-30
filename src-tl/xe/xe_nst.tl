@@ -241,3 +241,4 @@ fn xn_jacct(i: u64) -> u64 {
 fn xn_root_early() -> u64 {
     return sr3_early();
 }
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

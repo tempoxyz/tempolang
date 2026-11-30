@@ -18,13 +18,13 @@
 var na_inited: u64;
 var na_full_state: u64;    // 1 when the node answers account absence authoritatively (full state or witness):
                            // enables the EIP-2935 skip and the fork-marker deploys
-var na_genesis_fork: u64;  // Fork of the chain's genesis timestamp, set by the node; 0 (unknown)
+var na_genesis_fork: Fork; // Fork of the chain's genesis timestamp, set by the node; 0 (unknown)
                            // counts as pre-T13, so Zone runtime upgrades apply whenever live
 var na_w: u64;             // scratch words na_w + 32k, k < 16
 var na_b: u64;             // 64 scratch bytes
 var na_logs: u64;          // 8 bytes: the empty log list
 var na_pre: u64;          // accounts preloaded this block (count)
-var na_txerr: u64;        // tx.tl's TXERR_* of the last na_exec_tx that was not includable (0 otherwise)
+var na_txerr: TxErr;      // tx.tl's TxErr of the last na_exec_tx that was not includable (None otherwise)
 
 fn na_init() -> u64 {
     if na_inited == 1 {
@@ -122,7 +122,7 @@ fn na_p(i: u64) -> u64 {
     return rt_fatal(NA_BAD);
 }
 
-// Word d from the big-endian span of codec slot f (K_UINT / K_FIX).
+// Word d from the big-endian span of codec slot f (FieldKind.Uint / FieldKind.Fix).
 fn na_span(d: u64, f: u64) -> u64 {
     w_zero(d);
     if na_l(f) != 0 {
@@ -139,8 +139,8 @@ fn na_span(d: u64, f: u64) -> u64 {
 
 // Node hardfork ordinal (Genesis, T0, T1, T1A, ..., T13) to gas.tl Fork:
 // the same numbering from T0; Genesis runs T0 rules.
-@total fn na_tempo(hf: u64) -> Fork {
-    if hf == 0 {
+@total fn na_tempo(hf: Hardfork) -> Fork {
+    if hf == Hardfork.Genesis {
         return Fork.T0;
     }
     return Fork(hf);       // a hardfork ordinal past Genesis is the Fork of the same number
@@ -164,7 +164,7 @@ fn na_span(d: u64, f: u64) -> u64 {
     w_from_be(w, env, 104, 32);      // BE_PREVRANDAO
     env_set(ENV_PREVRANDAO, w);
     tx_set_fork(FORK_OSAKA);
-    tx_set_tempo(na_tempo(load64(env + TPE_HARDFORK)));
+    tx_set_tempo(na_tempo(hf_load(env + TPE_HARDFORK)));
     gas_genesis = 0;
     if load64(env + TPE_HARDFORK) == 0 {
         gas_genesis = 1;
@@ -359,7 +359,7 @@ var na_cerr: u64;
 }
 
 @span(env, TPE_SIZE) fn na_committee(env: u64) -> u64 {
-    if tz_tempo < Fork.T8 {
+    if fork_before(tz_tempo, Fork.T8) {
         return IF_OK;
     }
     let el = if_epoch_len;
@@ -555,13 +555,13 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
         return IF_UNAVAILABLE;
     }
     na_txerr = r;
-    if r != 0 {
+    if r != TxErr.None {
         return IF_INVALID;
     }
     if tz_vonly == 1 {
         return IF_OK;
     }
-    if_success = tz_status == EV_OK;
+    if_success = tz_status == EvStatus.Ok;
     if_gas_used = tz_gas_used;
     // Receipt-form RLP log list (logs.tl; tx_run already ran lg_sync).
     if_logs_len = lg_rlp();
@@ -579,3 +579,4 @@ fn na_bat_end() -> u64 {
 fn na_write_back() -> u64 {
     return tp_write_back();
 }
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

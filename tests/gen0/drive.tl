@@ -33,7 +33,7 @@ fn main() -> u64 {
     // load and one sstore at the end
     let a = tlp_nw() + 128;
     tlp_m = 1;
-    tlp_err = NP_OK;
+    tlp_err = PcStatus.Ok;
     tlp_bump(a);
     t_count(10, 1, 0, 0);
     tlp_pflush();

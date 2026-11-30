@@ -689,7 +689,7 @@ fn st_case(test: u64, entry: u64) -> u64 {
         return 0;
     }
     let expect = j_get(entry, K_EXPECT);
-    if expect != 0 && r == 0 {
+    if expect != 0 && r == TxErr.None {
         st_fail(SM_APPLIED);
         put(' ');
         j_put_str(expect);
@@ -697,7 +697,7 @@ fn st_case(test: u64, entry: u64) -> u64 {
         st_fail = wadd(st_fail, 1);
         return 0;
     }
-    if expect == 0 && r != 0 {
+    if expect == 0 && r != TxErr.None {
         st_fail(SM_REJECTED);
         put_num(r);
         st_end();
@@ -955,3 +955,4 @@ fn st_jstr(n: u64) -> u64 {
 }
 
 unitless st_check_hex.root "a node index of the parsed JSON tree (its top object), not a state root";
+@kinds("compares J_ kinds as numbers: those families are not enums yet");

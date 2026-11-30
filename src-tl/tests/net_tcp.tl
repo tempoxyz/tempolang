@@ -42,7 +42,7 @@ fn tt_child(lfd: u64, sv: u64, cv: u64, sk: u64, want: u64) -> ! {
     let fd = sk_accept(lfd);
     let c = rt_alloc(NS_BYTES);
     let r = nc_listen(c, fd, sv, cv, sk, bufaddr(tt_ns), 6, want);
-    if r != 0 {
+    if r != NsErr.None {
         exit(10 + r);
     }
     let buf = rt_alloc(100000);
@@ -53,7 +53,7 @@ fn tt_child(lfd: u64, sv: u64, cv: u64, sk: u64, want: u64) -> ! {
         if n == NS_FAIL || n == NC_TIMEOUT {
             exit(2);
         }
-        if nc_send(c, fd, buf, n) != 0 {
+        if nc_send(c, fd, buf, n) != NsErr.None {
             exit(3);
         }
         if n == 0 {
@@ -99,7 +99,7 @@ fn tt_run(sv: u64, cv: u64, ka: u64, kb: u64, expect_pk: u64) -> u64 {
     let fd = sk_connect(2130706433, port);
     let c = rt_alloc(NS_BYTES);
     let r = nc_dial(c, fd, sv, cv, ka, bufaddr(tt_ns), 6, expect_pk);
-    if r == 0 {
+    if r == NsErr.None {
         let msg = rt_alloc(70000);
         let got = rt_alloc(70000);
         let k = 0;
@@ -113,12 +113,12 @@ fn tt_run(sv: u64, cv: u64, ka: u64, kb: u64, expect_pk: u64) -> u64 {
                 store8(msg + i, (i + k * 13) & 255);
                 i = i + 1;
             }
-            if nc_send(c, fd, msg, n) != 0 {
-                r = 100;
+            if nc_send(c, fd, msg, n) != NsErr.None {
+                r = NsErr(100);
             }
             let m = nc_recv(c, fd, got, 70000, 10000);
             if m != n || ns_eq(msg, got, n) == 0 {
-                r = 101;
+                r = NsErr(101);
             }
             k = k + 1;
         }
@@ -146,7 +146,7 @@ fn main() -> u64 {
     // the dialer expects its own key as the listener's: the listener's Syn
     // check fails (V1 binds both identities into the signed summary)
     tt_check(tt_run(1, 1, ka, kb, ka + 0) != 0, 30);
-    tt_check(tt_child_rc == 10 + NS_E_SIG, 31);
+    tt_check(tt_child_rc == 10 + NsErr.Sig, 31);
     put('n'); put('e'); put('t'); put('_'); put('t'); put('c'); put('p'); put(' ');
     put_num(tt_pass);
     put('/');

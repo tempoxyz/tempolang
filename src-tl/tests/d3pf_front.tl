@@ -239,3 +239,4 @@ fn state_abort() -> u64 { return bk_state_abort(); }
 @span(addr20, 20) fn state_exists(addr20: u64) -> u64 { return bk_state_exists(addr20); }
 @span(addr20, 20) fn state_has_storage(addr20: u64) -> u64 { return bk_state_has_storage(addr20); }
 @span(addr20, 20) fn state_destroy(addr20: u64) -> u64 { return bk_state_destroy(addr20); }
+@kinds("a test or tool driver: compares its IF_ kinds as numbers");

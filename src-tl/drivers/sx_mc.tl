@@ -3351,3 +3351,4 @@ fn main() -> u64 {
     flush();
     return bad;
 }
+@kinds("a test or tool driver: compares its CK_ kinds as numbers");

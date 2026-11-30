@@ -8,7 +8,7 @@
 // Conventions: every argument is a u64; byte strings are arena addresses
 // (an address is 20 bytes, a hash or U256 word 32 bytes, big-endian);
 // functions return a status, and further results go in the if_* globals.
-// tx is a codec pool slot of kind K_TX (node/tempo.tl): po[tx] = the type
+// tx is a codec pool slot of kind FieldKind.Tx (node/tempo.tl): po[tx] = the type
 // byte, pv[tx] = the struct slot of its fields.
 
 @deterministic;

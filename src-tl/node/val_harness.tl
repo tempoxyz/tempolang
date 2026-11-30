@@ -602,29 +602,32 @@ fn vh_fork_idle(on: u64) -> u64 {
 
 // ---- JSON-RPC methods -----------------------------------------------------
 
-const VH_FUND = 1;
-const VH_DCLR = 2;
-const VH_ACLR = 3;
-const VH_CVER = 4;
+enum VhMethod {
+    None,
+    Fund,
+    Dclr,
+    Aclr,
+    Cver,
+}
 
-// Which of the methods m is (0: none of them).
-@span(m, mn) fn vh_method(m: u64, mn: u64) -> u64 {
+// Which of the methods m is (VhMethod.None: none of them).
+@span(m, mn) fn vh_method(m: u64, mn: u64) -> VhMethod {
     if mn > 65536 {
-        return 0;
+        return VhMethod.None;
     }
     if vh_fon == 1 && rq_eq(m, mn, bufaddr(vh_k_fund)) == 1 {
-        return VH_FUND;
+        return VhMethod.Fund;
     }
     if rq_eq(m, mn, bufaddr(vh_k_dclr)) == 1 {
-        return VH_DCLR;
+        return VhMethod.Dclr;
     }
     if rq_eq(m, mn, bufaddr(vh_k_aclr)) == 1 {
-        return VH_ACLR;
+        return VhMethod.Aclr;
     }
     if rq_eq(m, mn, bufaddr(vh_k_cver)) == 1 {
-        return VH_CVER;
+        return VhMethod.Cver;
     }
-    return 0;
+    return VhMethod.None;
 }
 
 const VH_CAP = 16384;
@@ -883,7 +886,7 @@ fn vh_fund(base_fee: u64) -> u64 {
         i = i + 1;
     }
     if vh_ntok == 0 {
-        vh_ret = vh_answer(VH_FUND, 0);
+        vh_ret = vh_answer(VhMethod.Fund, 0);
         return 0;
     }
     let tn = vh_mint_tx(base_fee);
@@ -895,8 +898,8 @@ fn vh_fund(base_fee: u64) -> u64 {
 
 // Method k's answer once its pool part is done (node/val_rpc.tl): for the
 // faucet the array of vh_hs (n != 0) or none, for admin_clearTxpool n.
-fn vh_answer(k: u64, n: u64) -> u64 {
-    if k == VH_FUND {
+fn vh_answer(k: VhMethod, n: u64) -> u64 {
+    if k == VhMethod.Fund {
         rj_arr();
         if n != 0 {
             rj_hex(bufaddr(vh_hs), 32);
@@ -904,10 +907,10 @@ fn vh_answer(k: u64, n: u64) -> u64 {
         rj_end_arr();
         return 0;
     }
-    if k == VH_DCLR {
+    if k == VhMethod.Dclr {
         return rj_null();
     }
-    if k == VH_ACLR {
+    if k == VhMethod.Aclr {
         return rj_num(n);
     }
     return rj_str(bufaddr(vh_cver), 16);

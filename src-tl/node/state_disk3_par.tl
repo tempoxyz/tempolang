@@ -773,12 +773,12 @@ fn d3w_take(k: u64) -> u64 {
     v3t_rdhold_set();
     if d3w_v[11] == 4 {
         // a write to the table: the owner's token halts here (92)
-        v3t_own(D3_O_KID);
+        v3t_own(D3Site.Kid);
         exit(D3W_X_BAD);
     }
     if d3w_v[11] == 5 && d3s_up == 1 {
         // r3's stream: its producer's token halts here (100)
-        r3_prod(D3S_P_CLOSE);
+        r3_prod(D3sProd.Close);
         exit(D3W_X_BAD);
     }
     return 0;

@@ -2911,7 +2911,7 @@ fn pax_blk_open(hdr: u64) -> u64 {
     pn = 1;
     codec_err = 0;
     cap_full = 0;
-    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, p, len);
+    let e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, 0, p, len);
     if e != 0 || rd_end != p + len {
         return 1;
     }
@@ -2958,7 +2958,7 @@ fn pax_tkind(t: u64) -> u64 {
         return 0;                // neither legacy (a system tx) nor 0x76 (an expiring nonce)
     }
     let kx = 0;
-    if ty == 0x76 && pool_k(t) == K_TXL {
+    if ty == 0x76 && pool_k(t) == FieldKind.TxL {
         // phase 1 asks of every window transaction: a 0x76 one kept as its
         // bytes is never a system tx, and its nonce key, read in place,
         // says whether it can be an expiring one
@@ -3025,3 +3025,4 @@ unitless pax_bn "the address of the per-window-block table of transaction counts
 unitless pax_g_bn "returns pax_bn, the address of the per-block transaction-count table, not a block number";
 unitless pax_next.off "a 0/nonzero flag (the caller passes pe | pipe_child: pipelined verification), not an offset";
 unitless pax_blk.root "a 0/1 flag asking imp_pa_blk to check the transactions root, not a root";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

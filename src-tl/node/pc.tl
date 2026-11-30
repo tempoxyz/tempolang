@@ -19,14 +19,14 @@
 //   account info (is_initialized) 100 + 2500 when cold
 //   input   ceil(len / 32) * (6 before T11, 30 from T11)
 // Storage is state.tl's (sx_*): reads see the block's writes, writes are
-// journaled, so a revert or halt of the call (EV_REVERT / EV_ERR in
+// journaled, so a revert or halt of the call (EvStatus.Revert / EvStatus.Err in
 // tp_precompile) undoes them, and logs go through the journaled log list
 // (hd_lg_add, the same record as logs.tl's lg_add).
 //
-// Status of every np_* step: NP_OK, NP_REV (revert, np_out holds the
-// revert data), NP_OOG (out of gas: exceptional halt, all gas consumed),
-// NP_UNS (a path not modelled yet: the seam answers IF_UNAVAILABLE so the
-// block counts as unavailable instead of wrong).
+// Status of every np_* step, the enum PcStatus: Ok, Rev (revert, np_out
+// holds the revert data), Oog (out of gas: exceptional halt, all gas
+// consumed), Uns (a path not modelled yet: the seam answers IF_UNAVAILABLE
+// so the block counts as unavailable instead of wrong), NotPc: no precompile.
 //
 // Call context (tl-exec tempo.tl tp_pc_is_static / tp_pc_is_delegate, set
 // by its CALL path): a DELEGATECALL / CALLCODE into a precompile reverts
@@ -36,13 +36,14 @@
 // exceptional halt from T12; np_mut), and a storage write that gets past
 // that halts (storage/evm.rs ensure_not_static in sstore and tstore).
 
+enum PcStatus { Ok,     // the step succeeded: go on
+    Rev,                // revert: np_out holds the revert data
+    Oog,                // out of gas: exceptional halt, all gas consumed
+    Uns,                // a path not modelled yet (IF_UNAVAILABLE)
+    NotPc, }
+
 @deterministic;
 
-const NP_OK = 0;
-const NP_REV = 1;
-const NP_OOG = 2;
-const NP_UNS = 3;
-const NP_NOTPC = 4;
 
 const NP_DEBUG = 0;       // 1: print "PCG <addr> <selector> <gas used> <status>" per call
 
@@ -76,7 +77,7 @@ var np_flag: u64;         // boolean results of the np_* checks
 var np_pid: u64;          // transfer policy id result
 var np_nuns: u64;         // calls answered IF_UNAVAILABLE
 var np_nomint: u64;       // 1: TIP-1060 x->0 clears mint no credit (set_tip1060_storage_credit_minting(false))
-var np_uns_why: u64;      // reason code of the last NP_UNS
+var np_uns_why: u64;      // reason code of the last PcStatus.Uns
 var np_ncalls: u64;
 var np_a_403: u64;        // 20-byte constants
 var np_a_kc: u64;        // bufaddr(np_akc): checked code names np_akc itself
@@ -206,11 +207,11 @@ sealed Tip20Addr = np_is_tip20(a20);
 
 // ---- metered storage context (storage/evm.rs) ------------------------------
 
-@total fn np_use(g: u64) -> u64 {
+@total fn np_use(g: u64) -> PcStatus {
     if ev_use(g) == 0 {
-        return NP_OOG;
+        return PcStatus.Oog;
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // T4+ (storage/evm.rs skip_cold_load): once the static part is paid, a
@@ -233,7 +234,7 @@ sealed Tip20Addr = np_is_tip20(a20);
 }
 
 @grant(rawstate) @halts("unreviewed") @after(ev_use) fn np_cold_skip(a20: u64, k32: u64) -> u64 {
-    if gas_tempo < Fork.T4 || cf_gas >= wsub(gp(GP_COLD_SLOAD), gp(GP_WARM)) {
+    if tempo_before(Fork.T4) || cf_gas >= wsub(gp(GP_COLD_SLOAD), gp(GP_WARM)) {
         return 0;
     }
     let aw = np_tw(60);
@@ -255,16 +256,16 @@ sealed Tip20Addr = np_is_tip20(a20);
 }
 
 // SLOAD of a20 at k32 into out32 (sload_inner).
-@halts("unreviewed") @span(a20, 20, k32, 32) fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
+@halts("unreviewed") @span(a20, 20, k32, 32) fn np_sload(a20: u64, k32: u64, out32: u64) -> PcStatus {
     if ev_use(gp(GP_WARM)) == 0 {
-        return NP_OOG;
+        return PcStatus.Oog;
     }
     if np_cold_skip(a20, k32) == 1 {
-        return NP_OOG;
+        return PcStatus.Oog;
     }
     let e = np_ent_c(a20, k32);
     if e >= SX_MAXS {
-        rt_fatal(95); return NP_OOG;
+        rt_fatal(95); return PcStatus.Oog;
     }
     let cold = np_warm(a20, e);
     if NP_DEBUG == 2 {
@@ -272,37 +273,37 @@ sealed Tip20Addr = np_is_tip20(a20);
     }
     if cold {
         if ev_use(wsub(gp(GP_COLD_SLOAD), gp(GP_WARM))) == 0 {
-            return NP_OOG;
+            return PcStatus.Oog;
         }
     }
     w_to_be(out32, 0, sx_ent(e) + 40);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // SSTORE of v32 to a20 at k32 (sstore_inner): the opcode's gas, TIP-1060
 // credits, T4+ refund.
-@grant(rawstate) @halts("unreviewed") @span(a20, 20, k32, 32, v32, 32) fn np_sstore(a20: u64, k32: Slot, v32: u64) -> u64 {
+@grant(rawstate) @halts("unreviewed") @span(a20, 20, k32, 32, v32, 32) fn np_sstore(a20: u64, k32: Slot, v32: u64) -> PcStatus {
     if tp_pc_is_static() == 1 {
-        return NP_OOG;                       // ensure_not_static: halt
+        return PcStatus.Oog;                       // ensure_not_static: halt
     }
-    if gas_tempo >= Fork.T12 && cf_gas <= gp(GP_SSTORE_STIPEND) {
-        return NP_OOG;
+    if tempo_at(Fork.T12) && cf_gas <= gp(GP_SSTORE_STIPEND) {
+        return PcStatus.Oog;
     }
-    if gas_tempo >= Fork.T4 {
+    if tempo_at(Fork.T4) {
         // the static part first; a cold load the rest cannot pay is skipped
         if ev_use(gp(GP_WARM)) == 0 {
-            return NP_OOG;
+            return PcStatus.Oog;
         }
         let skip = np_cold_skip(a20, k32);
         cf_gas = wadd(cf_gas, gp(GP_WARM));  // charged again below with the dynamic part
         if skip == 1 {
             cf_gas = wsub(cf_gas, gp(GP_WARM));
-            return NP_OOG;
+            return PcStatus.Oog;
         }
     }
     let e = hd_ent(a20, k32);
     if e >= SX_MAXS {
-        rt_fatal(95); return NP_OOG;
+        rt_fatal(95); return PcStatus.Oog;
     }
     let ea = sx_ent(e);
     let cur = ea + 40;
@@ -353,29 +354,29 @@ sealed Tip20Addr = np_is_tip20(a20);
     // charge runs out of gas is written anyway. Both show only where the
     // OOG is swallowed with no checkpoint revert: the DEX's pre-T1A flip.
     if ev_use(warm) == 0 || ev_use(wsub(g, warm)) == 0 {
-        if gas_tempo < Fork.T4 && w_eq(cur, val) == 0 {
+        if tempo_before(Fork.T4) && w_eq(cur, val) == 0 {
             sx_sto_write(e, val);
         }
-        return NP_OOG;
+        return PcStatus.Oog;
     }
-    if gas_tempo >= Fork.T7 {
+    if tempo_at(Fork.T7) {
         let aw = np_tw(62);
         w_from_be(aw, a20, 0, 20);
         if w_is_zero(cur) == 0 && w_is_zero(val) && (np_nomint == 1 || np_noncred(a20, k32) == 1) {
             if np_credit_read(aw) == 0 {
-                return NP_OOG;
+                return PcStatus.Oog;
             }
         } else if tp_sstore_credits(sx_slot(aw), cur, val) == 0 {
-            return NP_OOG;
+            return PcStatus.Oog;
         }
     }
-    if rf != 0 && gas_tempo >= Fork.T4 {
+    if rf != 0 && tempo_at(Fork.T4) {
         sx_refund_add(rf);
     }
     if w_eq(cur, val) == 0 {
         sx_sto_write(e, val);
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // NonCreditableSlots (T7, set by collect_fee when it collected a fee): the
@@ -476,9 +477,9 @@ var np_nc_s2: u64;       // 32 bytes
 }
 
 // TLOAD of a20 at k32 into out32.
-@halts("unreviewed") fn np_tload(a20: u64, k32: u64, out32: u64) -> u64 {
+@halts("unreviewed") fn np_tload(a20: u64, k32: u64, out32: u64) -> PcStatus {
     if ev_use(gp(GP_WARM)) == 0 {
-        return NP_OOG;
+        return PcStatus.Oog;
     }
     let aw = np_tw(62);
     w_from_be(aw, a20, 0, 20);
@@ -486,23 +487,23 @@ var np_nc_s2: u64;       // 32 bytes
     w_from_be(kw, k32, 0, 32);
     let t1 = np_find_c(1, sx_slot(aw), kw);
     if t1 == 0 {
-        rt_fatal(95); return NP_OOG;
+        rt_fatal(95); return PcStatus.Oog;
     }
     if t1 > SX_MAXT {
-        rt_fatal(95); return NP_OOG;
+        rt_fatal(95); return PcStatus.Oog;
     }
     let te = t1 - 1;
     w_to_be(out32, 0, sx_tent(te) + 40);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // TSTORE of v32 to a20 at k32 (100).
-@halts("unreviewed") fn np_tstore(a20: u64, k32: u64, v32: u64) -> u64 {
+@halts("unreviewed") fn np_tstore(a20: u64, k32: u64, v32: u64) -> PcStatus {
     if tp_pc_is_static() == 1 {
-        return NP_OOG;                       // ensure_not_static: halt
+        return PcStatus.Oog;                       // ensure_not_static: halt
     }
     if ev_use(gp(GP_WARM)) == 0 {
-        return NP_OOG;
+        return PcStatus.Oog;
     }
     let aw = np_tw(62);
     w_from_be(aw, a20, 0, 20);
@@ -510,25 +511,25 @@ var np_nc_s2: u64;       // 32 bytes
     w_from_be(kw, k32, 0, 32);
     let t1 = np_find_c(1, sx_slot(aw), kw);
     if t1 == 0 {
-        rt_fatal(95); return NP_OOG;
+        rt_fatal(95); return PcStatus.Oog;
     }
     if t1 > SX_MAXT {
-        rt_fatal(95); return NP_OOG;
+        rt_fatal(95); return PcStatus.Oog;
     }
     let te = t1 - 1;
     let vw = np_tw(60);
     w_from_be(vw, v32, 0, 32);
     sx_t_write(te, vw);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // emit_event: LOG gas, then the journaled log record.
-@total @span(a20, 20, topics, ntop * 32, data, n) @pre(ntop <= 4 && n <= 16777216) fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
+@total @span(a20, 20, topics, ntop * 32, data, n) @pre(ntop <= 4 && n <= 16777216) fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> PcStatus {
     if ev_use(375 + 375 * ntop + 8 * n) == 0 {
-        return NP_OOG;
+        return PcStatus.Oog;
     }
     hd_lg_add(a20, ntop, topics, data, n);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // Before T4 a struct store loads each packed slot group first
@@ -543,18 +544,18 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
 // SLOAD, charged gas: #49 skipped it for the keychain's spending limit).
 // (Slot and Packed are rt.tl's domain units.)
 
-@total @span(a20, 20, k32, 32) fn np_group_load(a20: u64, k32: Packed) -> u64 {
-    if gas_tempo >= Fork.T4 {
-        return NP_OK;
+@total @span(a20, 20, k32, 32) fn np_group_load(a20: u64, k32: Packed) -> PcStatus {
+    if tempo_at(Fork.T4) {
+        return PcStatus.Ok;
     }
     let k: u64 = k32;
     return np_sload(a20, k, bufaddr(np_glb));
 }
 
 // Store v32 at a struct's first word k32: the pre-T4 group load, then SSTORE.
-@total @span(a20, 20, k32, 32, v32, 32) fn np_group_store(a20: u64, k32: Packed, v32: u64) -> u64 {
+@total @span(a20, 20, k32, 32, v32, 32) fn np_group_store(a20: u64, k32: Packed, v32: u64) -> PcStatus {
     let r = np_group_load(a20, k32);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let k: u64 = k32;
@@ -563,96 +564,96 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
 
 // with_account_info: sets np_flag = 1 when a20 has code (non-empty code hash;
 // code a lazy witness left out, tp_cmiss, has a non-empty hash).
-@total fn np_acct_code(a20: u64) -> u64 {
+@total fn np_acct_code(a20: u64) -> PcStatus {
     if ev_use(gp(GP_WARM)) == 0 {
-        return NP_OOG;
+        return PcStatus.Oog;
     }
     let aw = np_tw(62);
     w_from_be(aw, a20, 0, 20);
     let i = sx_slot(aw);
     if sx_warm_acct(i) {
         if ev_use(wsub(gp(GP_COLD_ACCOUNT), gp(GP_WARM))) == 0 {
-            return NP_OOG;
+            return PcStatus.Oog;
         }
     }
     np_flag = 0;
     if acct_code_len(i) > 0 || tp_cmiss[i] == 1 {
         np_flag = 1;
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // is_retired_root(a) into np_flag (storage/thread_local.rs, TIP-1113): from
 // T14, with_loaded_account's gas (np_acct_code's), then a nonzero
 // configuration commitment in the account extension (exec's tp_reg, set
 // through tempo_set_registered). Before T14: false, no read, no gas.
-@total fn np_retired_root(a20: u64) -> u64 {
+@total fn np_retired_root(a20: u64) -> PcStatus {
     np_flag = 0;
-    if gas_tempo < Fork.T14 {
-        return NP_OK;
+    if tempo_before(Fork.T14) {
+        return PcStatus.Ok;
     }
     let r = np_acct_code(a20);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let aw = np_tw(62);
     w_from_be(aw, a20, 0, 20);
     np_flag = tp_root_key_retired(sx_slot(aw));
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // Calldata decoding gas (lib.rs input_cost).
 @total fn np_input_cost(n: u64) -> u64 {
     let w = n / 32 + (n % 32 + 31) / 32;
-    if gas_tempo >= Fork.T11 {
+    if tempo_at(Fork.T11) {
         return w * 30;
     }
     return w * 6;
 }
 
-// dispatch.rs mutate: NP_OK outside a static context; inside one, revert
+// dispatch.rs mutate: PcStatus.Ok outside a static context; inside one, revert
 // StaticCallNotAllowed() before T12 and halt from T12. Each mutating entry
 // point calls it once its arguments decoded.
-@total fn np_mut() -> u64 {
+@total fn np_mut() -> PcStatus {
     if tp_pc_is_static() == 0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
-    if gas_tempo >= Fork.T12 {
-        return NP_OOG;
+    if tempo_at(Fork.T12) {
+        return PcStatus.Oog;
     }
     return np_rev(E_STATIC_CALL);
 }
 
 // ---- results ---------------------------------------------------------------
 
-@total fn np_rev(sel: u64) -> u64 {
+@total fn np_rev(sel: u64) -> PcStatus {
     np_out_len = 4;
     let o = np_o();
     store8(o, (sel >> 24) & 255);
     store8(o + 1, (sel >> 16) & 255);
     store8(o + 2, (sel >> 8) & 255);
     store8(o + 3, sel & 255);
-    return NP_REV;
+    return PcStatus.Rev;
 }
 
 // A revert with one address argument, such as RootKeyRetired(address).
-@total @span(a20, 20) fn np_rev_addr(sel: u64, a20: u64) -> u64 {
+@total @span(a20, 20) fn np_rev_addr(sel: u64, a20: u64) -> PcStatus {
     np_rev(sel);
     let o = np_o();
     hd_zero(o + 4, 12);
     hd_copy(o + 16, a20, 20);
     np_out_len = 36;
-    return NP_REV;
+    return PcStatus.Rev;
 }
 
-@total fn np_rev_empty() -> u64 {
+@total fn np_rev_empty() -> PcStatus {
     np_out_len = 0;
-    return NP_REV;
+    return PcStatus.Rev;
 }
 
 // A selector the precompile's interface lacks (dispatch.rs
 // unknown_selector_result): revert UnknownFunctionSelector(bytes4).
-@total fn np_unknown_sel(sel: u64) -> u64 {
+@total fn np_unknown_sel(sel: u64) -> PcStatus {
     np_rev(0xaa4bc69a);
     let npo1 = np_o();
     hd_zero(npo1 + 4, 32);
@@ -661,44 +662,44 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
     store8(npo1 + 6, (sel >> 8) & 255);
     store8(npo1 + 7, sel & 255);
     np_out_len = 36;
-    return NP_REV;
+    return PcStatus.Rev;
 }
 
 // Calldata shorter than a selector (dispatch.rs missing_selector_result):
 // an empty revert from T1, an exceptional halt before.
-@total fn np_nosel() -> u64 {
-    if gas_tempo >= Fork.T1 {
+@total fn np_nosel() -> PcStatus {
+    if tempo_at(Fork.T1) {
         return np_rev_empty();
     }
-    return NP_OOG;
+    return PcStatus.Oog;
 }
 
-@total fn np_uns(why: u64) -> u64 {
+@total fn np_uns(why: u64) -> PcStatus {
     np_uns_why = why;
-    return NP_UNS;
+    return PcStatus.Uns;
 }
 
 // Return one 32-byte word (big-endian at p).
-@total @span(p, 32) fn np_ret32(p: u64) -> u64 {
+@total @span(p, 32) fn np_ret32(p: u64) -> PcStatus {
     hd_copy(np_o(), p, 32);
     np_out_len = 32;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
-@total fn np_ret64(v: u64) -> u64 {
+@total fn np_ret64(v: u64) -> PcStatus {
     let o = np_o();
     hd_zero(o, 24);
     hd_put64be(o + 24, v);
     np_out_len = 32;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
-@total @span(a20, 20) fn np_ret_addr(a20: u64) -> u64 {
+@total @span(a20, 20) fn np_ret_addr(a20: u64) -> PcStatus {
     let o = np_o();
     hd_zero(o, 12);
     hd_copy(o + 12, a20, 20);
     np_out_len = 32;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // ---- ABI arguments ---------------------------------------------------------
@@ -722,7 +723,7 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
 
 // ---- the seam --------------------------------------------------------------
 
-@span(addr20, 20, caller20, 20, inp, n) fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
+@span(addr20, 20, caller20, 20, inp, n) fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> PcStatus {
     if np_is_tip20(addr20) {
         np_t20_a = np_t20_acct(addr20);     // the module's account
         return tlg_tip20_node_abi(caller20, inp, n);
@@ -816,7 +817,7 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
     let saved = cf_gas;
     cf_gas = gas;
     np_out_len = 0;
-    let st = NP_OK;
+    let st = PcStatus.Ok;
     if tp_pc_is_delegate() == 1 {
         st = np_rev(E_DELEGATE_CALL);      // lib.rs execute: destination != call target
     } else {
@@ -829,23 +830,23 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
         if in_len >= 4 { hd_phex(inp, 4); } else { put(45); }
         put(32); put_num(np_gas_used(gas, left)); put(32); put_num(st); put(32); put_num(np_uns_why); put(10);
     }
-    if st == NP_UNS {
+    if st == PcStatus.Uns {
         np_nuns = wadd(np_nuns, 1);
         return IF_UNAVAILABLE;
     }
-    if st == NP_NOTPC {
+    if st == PcStatus.NotPc {
         return IF_NOT_PRECOMPILE;
     }
     if_pc_out = np_out;
     if_pc_out_len = np_out_len;
-    if st == NP_OOG {
+    if st == PcStatus.Oog {
         if_pc_gas = gas;
         if_pc_out_len = 0;
         if_pc_success = 2;
         return IF_OK;
     }
     if_pc_gas = np_gas_used(gas, left);
-    if st == NP_OK {
+    if st == PcStatus.Ok {
         if_pc_success = 1;
     } else {
         if_pc_success = 0;
@@ -868,20 +869,20 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
     let st = ca_shim(account20, inp, in_len);
     let left = cf_gas;
     cf_gas = saved;
-    if st == NP_UNS {
+    if st == PcStatus.Uns {
         np_nuns = wadd(np_nuns, 1);
         return IF_UNAVAILABLE;
     }
     if_pc_out = np_out;
     if_pc_out_len = np_out_len;
-    if st == NP_OOG {
+    if st == PcStatus.Oog {
         if_pc_gas = gas;
         if_pc_out_len = 0;
         if_pc_success = 2;
         return IF_OK;
     }
     if_pc_gas = np_gas_used(gas, left);
-    if st == NP_OK {
+    if st == PcStatus.Ok {
         if_pc_success = 1;
     } else {
         if_pc_success = 0;
@@ -894,13 +895,13 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
 // value's data slots past the new length are zeroed (#57: a shorter token
 // logo URI left its old tail slots, a state root mismatch); full = 0 is
 // INIT (a fresh slot: no read). The clear lives only here, so no caller can
-// store a string without it. Returns NP_OK, np_sload's or np_sstore's
+// store a string without it. Returns PcStatus.Ok, np_sload's or np_sstore's
 // error, or Panic(0x11) when the old head's length is past u32::MAX (the
 // reference's calc_string_length UnderOverflow). l is at most u32::MAX
 // (every caller's string is a calldata or storage string, bounded far
 // below that by gas): a longer one is np_uns(97), unreachable.
 const NP_STR_CH = 134217728;            // (u32::MAX + 31) / 32 data slots
-@total @span(a20, 20, s32, 32, p, l) fn np_store_str(a20: u64, s32: u64, p: u64, l: u64, full: u64) -> u64 {
+@total @span(a20, 20, s32, 32, p, l) fn np_store_str(a20: u64, s32: u64, p: u64, l: u64, full: u64) -> PcStatus {
     if l > 0xffffffff {
         return np_uns(97);                  // unreachable: calldata- and storage-bounded strings
     }
@@ -909,16 +910,16 @@ const NP_STR_CH = 134217728;            // (u32::MAX + 31) / 32 data slots
     let base = np_tw(27);
     let cw = np_tw(28);
     let inc = np_tw(8);
-    let r = NP_OK;
+    let r = PcStatus.Ok;
     let nch = 0;
     if l > 31 {
         nch = (l + 31) / 32;
     }
     keccak256(s32, 32, ck);
     w_from_be(base, ck, 0, 32);
-    if full != 0 && gas_tempo >= Fork.T5 {
+    if full != 0 && tempo_at(Fork.T5) {
         r = np_sload(a20, s32, v);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if (load8(v + 31) & 1) != 0 {
@@ -935,7 +936,7 @@ const NP_STR_CH = 134217728;            // (u32::MAX + 31) / 32 data slots
             while j < pch fuel NP_STR_CH {
                 w_to_be(ck, 0, cw);
                 r = np_sstore(a20, ck, v);
-                if r != NP_OK {
+                if r != PcStatus.Ok {
                     return r;
                 }
                 w_add(cw, cw, inc);
@@ -951,7 +952,7 @@ const NP_STR_CH = 134217728;            // (u32::MAX + 31) / 32 data slots
     }
     hd_put64be(v + 24, l * 2 + 1);
     r = np_sstore(a20, s32, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     w_set64(inc, 0);
@@ -975,12 +976,12 @@ const NP_STR_CH = 134217728;            // (u32::MAX + 31) / 32 data slots
             hd_copy(v, mem_sl(p, l, o, c), c);
         }
         r = np_sstore(a20, ck, v);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         w_add(cw, cw, inc);
         i = i + 1;
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 

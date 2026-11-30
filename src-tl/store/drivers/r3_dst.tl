@@ -44,7 +44,7 @@
 // carried nibble; the rest carry none (r3 routes by kid & 15). CANARY 15
 // drops each range's last entry per worker. WS 4: as WS 1 with one carried
 // nibble wrong (the third range's first carried entry): r3 must stop with
-// R3_E_WS (r3_root's error: exit 3, the error printed as w0_hashes=14).
+// R3Err.Ws (r3_root's error: exit 3, the error printed as w0_hashes=14).
 // WRAP 1: a smaller base, and groups of leaves hot in one close and written
 // again 255, 256, 257, 511 and 512 closes later (d_wround below), so a
 // leaf's 8-bit close number has come round; run 600 blocks or more. CANARY
@@ -1223,13 +1223,13 @@ var r_t: u64;
     let lo = r_lo;
     let hi = r_hi;
     if hi <= lo {
-        return R3_EMPTY;
+        return R3Sum.Empty;
     }
     if hi - lo == 1 {
         rlp_copy_from(out, 288, 0, r_key(r_t, lo), 32, 0, 32);
         let vl = r_val(out, 288, 96, lo);
         pf_w64(out, 288, 88, vl);
-        return R3_LEAF;
+        return R3Sum.Leaf;
     }
     let b = pf_lcpn(r_key(r_t, lo), r_key(r_t, hi - 1));
     let pick = 0;
@@ -1242,7 +1242,7 @@ var r_t: u64;
         pick = 1;
     }
     if pick == 1 && hi - lo <= R3_LVCAP {
-        return R3_LEAVES;
+        return R3Sum.Leaves;
     }
     if b >= 64 {
         return pf_halt(71);
@@ -1265,7 +1265,7 @@ var r_t: u64;
     pf_w64(out, 288, 40, 33);
     pf_w8(out, 288, 48, 0xa0);
     mm_root(mpt_sl(out, 288, 49, 32));
-    return R3_NODE;
+    return R3Sum.Node;
 }
 
 // The v2 bucket depth of every trie (BKD), and a bucket's leaves at the

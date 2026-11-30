@@ -205,29 +205,35 @@ var vt_n_sel_cap: u64;             // selections that stopped at the time-fitted
 var vt_n_sel_slow: u64;            // selections that stopped at vt_sel_ms
 var vt_n_sel_cc: u64;              // balance reads the selection cache saved
 // Per mempool slot (pr_classify): its sender (pr_hs 1: recovered), its
-// nonce lane (pr_nchk PR_N_*, pr_non the nonce, pr_nkey a 2D key), the 0x76
+// nonce lane (pr_nchk a PrNonce, pr_non the nonce, pr_nkey a 2D key), the 0x76
 // validity window, an expiring nonce's replay hash and the fee check
-// (pr_fk PR_F_*, pr_ftok, pr_maxw); pr_mark: pr_bid when taken.
-const PR_N_NONE = 0;
-const PR_N_ACCT = 1;
-const PR_N_2D = 2;
-const PR_N_EXP = 3;
-const PR_F_NONE = 0;               // not checked
-const PR_F_FIXED = 1;              // the token in pr_ftok
-const PR_F_INFER = 2;              // the stored token, else pr_ftok, else the fallback
-const PR_F_FALL = 3;               // the stored token, else the fallback
-const PR_F_DEX = 4;                // the stored token, else pr_ftok (a DEX swap's tokenIn), else the fallback
-// The access key check (pr_kc PR_K_*): an existing key of the sender's
+// (pr_fk a PrFee, pr_ftok, pr_maxw); pr_mark: pr_bid when taken.
+enum PrNonce {
+    None,
+    Acct,
+    TwoD,
+    Exp,
+}
+enum PrFee {
+    None,               // not checked
+    Fixed,              // the token in pr_ftok
+    Infer,              // the stored token, else pr_ftok, else the fallback
+    Fall,               // the stored token, else the fallback
+    Dex,                // the stored token, else pr_ftok (a DEX swap's tokenIn), else the fallback
+}
+// The access key check (pr_kc a PrKey): an existing key of the sender's
 // (pr_kid, its signature type pr_kty, pr_kka 1 with a key authorization),
 // or a key the tx authorizes itself with inline limits (pr_kl entries of
 // pr_klim: token, limit word).
-const PR_K_NONE = 0;
-const PR_K_KEY = 1;
-const PR_K_INLINE = 2;
+enum PrKey {
+    None,
+    Key,
+    Inline,
+}
 const PR_KL = 4;
 var pr_from: u64;                  // MP_N * 32
 var pr_hs: [u64; MP_N];
-var pr_nchk: [u64; MP_N];
+var pr_nchk: [PrNonce; MP_N];
 var pr_non: [u64; MP_N];
 var pr_nkey: u64;                  // MP_N * 32
 var pr_va: [u64; MP_N];
@@ -237,11 +243,11 @@ var pr_xh: u64;                    // MP_N * 32
 // expiring entry's replay hash, the slot's hashed key, that replay hash and
 // the mempool hash it came with (node/handler.tl hd_seen_at)
 var pr_xs: u64;
-var pr_fk: [u64; MP_N];
+var pr_fk: [PrFee; MP_N];
 var pr_ftok: u64;                  // MP_N * 32
 var pr_maxw: u64;                  // MP_N * 32: a word
 var pr_payer: u64;                 // MP_N * 32: the fee payer
-var pr_kc: [u64; MP_N];
+var pr_kc: [PrKey; MP_N];
 var pr_kid: u64;                   // MP_N * 32
 var pr_kty: [u64; MP_N];
 var pr_kka: [u64; MP_N];
@@ -309,7 +315,7 @@ var pr_bw: [u8; 64];               // word scratch
 // One selection's limits and sums.
 var pr_now: u64;                   // the block's timestamp (s)
 var pr_nanc: u64;                  // unfinalized ancestors under the parent (0: the tip)
-var pr_shf: u64;                   // its fork
+var pr_shf: Hardfork;                   // its fork
 var pr_glim: u64;
 var pr_gen: u64;
 var pr_budget: u64;
@@ -319,10 +325,12 @@ var pr_bytes: u64;
 // vt_propose_code when no block was built (import codes otherwise):
 // the parent is not held, held but its chain to the tip is incomplete
 // (pending), invalid, or an ancestor is missing.
-const PR_NOPARENT = 201;
-const PR_UNVERIFIED = 202;
-const PR_INVALID = 203;
-const PR_NOPATH = 204;
+enum PrNoBlock {
+    NoParent = 201,
+    Unverified,
+    Invalid,
+    NoPath,
+}
 
 // The arena blocks pr_init allocates (each global's only assignments are
 // nd_alloc of its size, or 0 before pr_init), read through spans: a whole
@@ -523,7 +531,7 @@ fn pr_block_w(ts_ms: Millis, view: View, sr32: u64, txr32: u64, rr32: u64, bloom
     let gl = imp_p_gas_limit;
     let f = imp_hf_at(ts);
     let shared = gl / 10;
-    if f >= HF_T4 {
+    if hf_at(f, Hardfork.T4) {
         shared = 0;
     }
     let general = imp_general_gas(f, gl, shared);
@@ -564,7 +572,7 @@ fn pr_block_w(ts_ms: Millis, view: View, sr32: u64, txr32: u64, rr32: u64, bloom
     // consensus context; from T14 none without a proposer key (a driver
     // without consensus, as a Rust --dev block: node/import.tl
     // imp_benef_check reads a context's proposer)
-    if f < HF_T14 || hd_iszero(bufaddr(vt_ctx_leader), 32) == 0 {
+    if hf_before(f, Hardfork.T14) || hd_iszero(bufaddr(vt_ctx_leader), 32) == 0 {
         pr_open();
         pr_u64(vt_ctx_epoch);
         pr_u64(view);
@@ -646,7 +654,7 @@ fn pr_is_max(f: u64) -> u64 {
 // from T2, the sender's own (the tx never imports), else 1. A recovery
 // worker's (rcw_cls) is node/enc_bnd.tl eb_fee: the same parts, its calls
 // at most EB_NC.
-fn pr_fee_class(t: u64, s: u64, hf: u64) -> u64 {
+fn pr_fee_class(t: u64, s: u64, hf: Hardfork) -> u64 {
     if s >= MP_N { rt_fatal(97); return 0; }
     pr_fee_head(t, s);
     let ty = TxType(pool_o(t));
@@ -666,7 +674,7 @@ fn pr_fee_class(t: u64, s: u64, hf: u64) -> u64 {
         if e != 0 {
             return 2;                // InvalidFeePayerSignature
         }
-        if hf >= Fork.T2 && mem_eq(pay, snd, 20) == 1 {
+        if hf_at(hf, Hardfork.T2) && mem_eq(pay, snd, 20) == 1 {
             return 2;                // SelfSponsoredFeePayer
         }
     }
@@ -686,7 +694,7 @@ fn pr_fee_class(t: u64, s: u64, hf: u64) -> u64 {
 // pr_g[s] times its max fee per gas) into pr_maxw, its fee payer the sender.
 fn pr_fee_head(t: u64, s: u64) -> u64 {
     if s >= MP_N { rt_fatal(97); return 0; }
-    pr_fk[s] = PR_F_NONE;
+    pr_fk[s] = PrFee.None;
     let ty = TxType(pool_o(t));
     let c = pool_v(t);
     let pf = 3;
@@ -701,7 +709,7 @@ fn pr_fee_head(t: u64, s: u64) -> u64 {
     return 0;
 }
 
-// A 0x76 tx t's fee token, when it names one: into pr_ftok (PR_F_FIXED;
+// A 0x76 tx t's fee token, when it names one: into pr_ftok (PrFee.Fixed;
 // one not of 20 bytes is left unchecked), 1; else 0.
 fn pr_fee_named(t: u64, s: u64) -> u64 {
     if s >= MP_N { rt_fatal(97); return 0; }
@@ -713,19 +721,19 @@ fn pr_fee_named(t: u64, s: u64) -> u64 {
         return 1;
     }
     prl_cp20(mem_sl(pr_ftok_at(s), 32, 0, 20), pool_span(ft, 20));
-    pr_fk[s] = PR_F_FIXED;
+    pr_fk[s] = PrFee.Fixed;
     return 1;
 }
 
 // 1 when call j (hd_calls_of's) is a TIP-20 transfer to the token at to0:
 // transfer or transferWithMemo, before T7 also 0x940a4e45; else 0.
-@span(to0, 20) @pre(j < 1024) fn pr_fee_same1(hf: u64, to0: u64, j: u64) -> u64 {
+@span(to0, 20) @pre(j < 1024) fn pr_fee_same1(hf: Hardfork, to0: u64, j: u64) -> u64 {
     if hd_cto[j] == 0 || prl_eq20(hd_cto_at(j), to0) == 0 {
         return 0;
     }
     let sl = hd_sel(j);
     if sl != 0xa9059cbb && sl != 0x95777d59 {
-        if hf >= Fork.T7 || sl != 0x940a4e45 {
+        if hf_at(hf, Hardfork.T7) || sl != 0x940a4e45 {
             return 0;
         }
     }
@@ -733,7 +741,7 @@ fn pr_fee_named(t: u64, s: u64) -> u64 {
 }
 
 // 1 when every call (hd_calls_of's) is a transfer to the token at to0.
-@span(to0, 20) fn pr_fee_same(hf: u64, to0: u64) -> u64 {
+@span(to0, 20) fn pr_fee_same(hf: Hardfork, to0: u64) -> u64 {
     let j = 0;
     while j < hd_ncalls && j < 1024 fuel 1024 {
         if pr_fee_same1(hf, to0, j) == 0 {
@@ -750,7 +758,7 @@ fn pr_fee_calls(s: u64, hf: u64, aa: u64, self_pay: u64, same: u64) -> u64 {
     if s >= MP_N { rt_fatal(97); return 0; }
     if hd_ncalls == 0 || hd_cto[0] == 0 {
         if hd_ncalls != 0 {
-            pr_fk[s] = PR_F_FALL;    // a create first
+            pr_fk[s] = PrFee.Fall;    // a create first
         }
         return 1;
     }
@@ -761,14 +769,14 @@ fn pr_fee_calls(s: u64, hf: u64, aa: u64, self_pay: u64, same: u64) -> u64 {
     // low 20 bytes of the word, trailing bytes allowed)
     if aa == 0 && prl_eq20(to0, mem_sl(hd_afm(), 32, 0, 20)) == 1 && hd_clen[0] >= 36 && hd_sel(0) == 0xe7897444 {
         prl_cp20(tk, mem_sl(hd_cdata_at(0, 36), 36, 16, 20));
-        pr_fk[s] = PR_F_FIXED;
+        pr_fk[s] = PrFee.Fixed;
         return 1;
     }
     // TIP-20 transfers to one token name it (a 0x76 tx's only when its
     // sender pays)
     if same == 1 && imp_is_tip20(to0) == 1 && (aa == 0 || self_pay == 1) {
         prl_cp20(tk, to0);
-        pr_fk[s] = PR_F_INFER;
+        pr_fk[s] = PrFee.Infer;
         return 1;
     }
     // swapExactAmountIn / swapExactAmountOut(tokenIn, tokenOut, uint128,
@@ -777,11 +785,11 @@ fn pr_fee_calls(s: u64, hf: u64, aa: u64, self_pay: u64, same: u64) -> u64 {
         let sw = hd_sel(0);
         if sw == 0xf8856c0f || sw == 0xf0122b75 {
             prl_cp20(tk, mem_sl(hd_cdata_at(0, 36), 36, 16, 20));
-            pr_fk[s] = PR_F_DEX;
+            pr_fk[s] = PrFee.Dex;
             return 1;
         }
     }
-    pr_fk[s] = PR_F_FALL;
+    pr_fk[s] = PrFee.Fall;
     return 1;
 }
 
@@ -792,7 +800,7 @@ fn pr_fee_calls(s: u64, hf: u64, aa: u64, self_pay: u64, same: u64) -> u64 {
 fn pr_key_class(t: u64, s: u64, ot: u64) -> u64 {
     if s >= MP_N { rt_fatal(97); return 0; }
     let c = pool_v(t);
-    pr_kc[s] = PR_K_KEY;
+    pr_kc[s] = PrKey.Key;
     pr_kty[s] = ot;
     pr_kka[s] = 0;
     pr_kl[s] = 0;
@@ -809,7 +817,7 @@ fn pr_key_class(t: u64, s: u64, ot: u64) -> u64 {
         return 0;
     }
     // same-tx authorization: its limits (none: unlimited)
-    pr_kc[s] = PR_K_NONE;
+    pr_kc[s] = PrKey.None;
     let lim = hd_ka_optf(a, 4);
     let nl = 0;
     if lim != 0 { nl = pool_l(lim); }
@@ -830,7 +838,7 @@ fn pr_key_class(t: u64, s: u64, ot: u64) -> u64 {
         j = j + 1;
     }
     pr_kl[s] = nl;
-    pr_kc[s] = PR_K_INLINE;
+    pr_kc[s] = PrKey.Inline;
     return 0;
 }
 
@@ -842,11 +850,11 @@ fn pr_key_class(t: u64, s: u64, ot: u64) -> u64 {
 // hd_aa: from T1B keccak(signing payload || sender snd), before it the tx
 // hash h32), for a 2D one the nonce key at pr_nkey.
 @ensures(result == 0)
-@grant(decode) fn pr_cls_nonce(t: u64, s: u64, hf: u64, snd: u64, h32: u64) -> u64 {
+@grant(decode) fn pr_cls_nonce(t: u64, s: u64, hf: Hardfork, snd: u64, h32: u64) -> u64 {
     if s >= MP_N { rt_fatal(97); return 0; }
     if pr_cls_nhead(t, s, hf, h32) == 1 {
         if tx_sigenc(t) != 0 || wp + 20 > MP_MAXTX + 64 {
-            pr_nchk[s] = PR_N_NONE;
+            pr_nchk[s] = PrNonce.None;
         } else {
             let n = wp;
             let x = pr_xbufm();
@@ -859,17 +867,17 @@ fn pr_key_class(t: u64, s: u64, ot: u64) -> u64 {
 }
 
 // pr_cls_nonce's work but an expiring nonce's replay hash from T1B: 1 when
-// that hash is left to do (pr_nchk[s] is PR_N_EXP), else 0. A recovery
+// that hash is left to do (pr_nchk[s] is PrNonce.Exp), else 0. A recovery
 // worker's (rcw_cls) is node/enc_bnd.tl eb_nonce: this, and that hash from
 // the bytes the transaction came as.
-fn pr_cls_nhead(t: u64, s: u64, hf: u64, h32: u64) -> u64 {
+fn pr_cls_nhead(t: u64, s: u64, hf: Hardfork, h32: u64) -> u64 {
     if s >= MP_N { rt_fatal(97); return 0; }
     let ty = TxType(pool_o(t));
     let c = pool_v(t);
     pr_va[s] = 0;
     pr_vb[s] = 0;
     pr_non[s] = 0;
-    pr_nchk[s] = PR_N_NONE;
+    pr_nchk[s] = PrNonce.None;
     let nf = 1;
     if ty == TxType.Legacy {
         nf = 0;
@@ -883,20 +891,20 @@ fn pr_cls_nhead(t: u64, s: u64, hf: u64, h32: u64) -> u64 {
     let f = fld(c, nf);
     if pool_l(f) > 8 { return 0; }
     pr_non[s] = pool_v(f);
-    pr_nchk[s] = PR_N_ACCT;
+    pr_nchk[s] = PrNonce.Acct;
     if ty != TxType.Tempo { return 0; }
     let nk = fld(c, T_NONCE_KEY);
     let nl = pool_l(nk);
     if nl > 32 {
-        pr_nchk[s] = PR_N_NONE;
-    } else if nl != 0 && pr_is_max(nk) == 1 && hf >= Fork.T1 {
-        pr_nchk[s] = PR_N_EXP;
-        if hf >= Fork.T1B {
+        pr_nchk[s] = PrNonce.None;
+    } else if nl != 0 && pr_is_max(nk) == 1 && hf_at(hf, Hardfork.T1) {
+        pr_nchk[s] = PrNonce.Exp;
+        if hf_at(hf, Hardfork.T1B) {
             return 1;
         }
         w_copy(pr_xh_at(s), h32);
     } else if nl != 0 {
-        pr_nchk[s] = PR_N_2D;
+        pr_nchk[s] = PrNonce.TwoD;
         let kp = pr_nkey_at(s);
         w_zero(kp);
         eb_cp32(mem_sl(kp, 32, 32 - nl, nl), pool_span(nk, nl), nl);
@@ -905,10 +913,10 @@ fn pr_cls_nhead(t: u64, s: u64, hf: u64, h32: u64) -> u64 {
 }
 
 @ensures(result <= 1 && pr_dqn <= 256)
-@grant(decode) fn pr_classify(s: u64, ts: Millis, view: View, hf: u64) -> u64 {
+@grant(decode) fn pr_classify(s: u64, ts: Millis, view: View, hf: Hardfork) -> u64 {
     if s >= MP_N { rt_fatal(97); return 0; }
     let hf1 = wadd(hf, 1);
-    if mp_st[s] == MP_OK && pr_hf[s] == hf1 {
+    if mp_st[s] == MpState.Ok && pr_hf[s] == hf1 {
         return 1;
     }
     pr_unlink(s);
@@ -944,9 +952,9 @@ fn pr_cls_nhead(t: u64, s: u64, hf: u64, h32: u64) -> u64 {
     pr_pay[s] = imp_is_payment(t, hf);
     pr_hf[s] = hf1;
     pr_hs[s] = 0;
-    pr_nchk[s] = PR_N_NONE;
-    pr_fk[s] = PR_F_NONE;
-    pr_kc[s] = PR_K_NONE;
+    pr_nchk[s] = PrNonce.None;
+    pr_fk[s] = PrFee.None;
+    pr_kc[s] = PrKey.None;
     pr_va[s] = 0;
     pr_vb[s] = 0;
     pr_gapc[s] = 0;
@@ -1028,7 +1036,7 @@ fn pr_cls_nhead(t: u64, s: u64, hf: u64, h32: u64) -> u64 {
         if sch == 0 && dq == 0 {
             sc_put(mp_hash_of(s), pr_from_at(s), kc, ot, pr_kid_at(s));
         }
-        if kc == 1 && ot == SG_CONFIG {
+        if kc == 1 && ot == SigType.Config {
             ot = 3;
         }
         pr_cls_nonce(t, s, hf, pr_from_at(s), mp_hash_of(s));
@@ -1048,7 +1056,7 @@ fn pr_cls_nhead(t: u64, s: u64, hf: u64, h32: u64) -> u64 {
         pr_dqn = q + 1;
         return 1;
     }
-    mp_st[s] = MP_OK;
+    mp_st[s] = MpState.Ok;
     if pr_lhf == hf1 {
         pr_link(s);
     }
@@ -1064,7 +1072,7 @@ var pr_dq_p: [u64; 256];
 @capacity(256, drop) var pr_dqn: u64;
 var vt_n_dfr: u64;                 // senders recovered in such batches
 
-fn pr_dresolve(hf: u64) -> u64 {
+fn pr_dresolve(hf: Hardfork) -> u64 {
     if pr_dqn == 0 {
         return 0;
     }
@@ -1083,8 +1091,8 @@ fn pr_dresolve(hf: u64) -> u64 {
             // in (a queued entry has no fee payer signature)
             mem_copy(pr_payer_at(s), pr_from_at(s), 20);
             sc_put(mp_hash_of(s), pr_from_at(s), 0, 0, pr_kid_at(s));
-            mp_st[s] = MP_OK;
-            if pr_lhf == hf + 1 {
+            mp_st[s] = MpState.Ok;
+            if pr_lhf == hf_num(hf) + 1 {
                 pr_link(s);
             }
         }
@@ -1100,7 +1108,7 @@ fn pr_dresolve(hf: u64) -> u64 {
     hd_zero(k, 64);
     mem_copy(k, pr_from_at(s), 20);
     store64(k + 24, pr_nchk[s]);
-    if pr_nchk[s] == PR_N_2D {
+    if pr_nchk[s] == PrNonce.TwoD {
         mem_copy(k + 32, pr_nkey_at(s), 32);
     }
     return 0;
@@ -1111,10 +1119,10 @@ fn pr_dresolve(hf: u64) -> u64 {
 fn pr_lfind(s: u64) -> u64 {
     if s >= MP_N { rt_fatal(99); return MP_NONE; }
     let a = pr_from_at(s);
-    let kd = pr_nchk[s];
+    let kd = PrNonce(pr_nchk[s]);
     let kp = pr_nkey_at(s);
     let x = load64(a) ^ load64(a + 8) ^ load8(a + 19) ^ kd;
-    if kd == PR_N_2D {
+    if kd == PrNonce.TwoD {
         x = x ^ load64(kp) ^ load64(kp + 8) ^ load64(kp + 16) ^ load64(kp + 24);
     }
     let h = x % PR_LT;
@@ -1123,7 +1131,7 @@ fn pr_lfind(s: u64) -> u64 {
         c = c + 1;
         let l = wsub(pr_lt[h], 1);
         let k = pr_lkey_at(l);
-        if load64(k + 24) == kd && mem_eq(k, a, 20) == 1 && (kd != PR_N_2D || mem_eq(k + 32, kp, 32) == 1) {
+        if load64(k + 24) == kd && mem_eq(k, a, 20) == 1 && (kd != PrNonce.TwoD || mem_eq(k + 32, kp, 32) == 1) {
             return l;
         }
         h = (h + 1) % PR_LT;
@@ -1255,7 +1263,7 @@ fn pr_link_to(l: u64, s: u64) -> u64 {
 }
 
 @pre(s < MP_N) fn pr_lane_of(s: u64) -> u64 {
-    if pr_nchk[s] == PR_N_ACCT || pr_nchk[s] == PR_N_2D {
+    if pr_nchk[s] == PrNonce.Acct || pr_nchk[s] == PrNonce.TwoD {
         return pr_lfind(s);
     }
     return PR_LOOSE;
@@ -1292,7 +1300,7 @@ fn pr_lcompact() -> u64 {
     let c = 0;
     while c < MP_N && q < mp_tail fuel MP_N {
         let s = mp_slot(q);
-        if mp_st[s] == MP_OK && pr_hf[s] == pr_lhf {
+        if mp_st[s] == MpState.Ok && pr_hf[s] == pr_lhf {
             pr_link_to(pr_lane_of(s), s);
         }
         q = q + 1;
@@ -1331,7 +1339,7 @@ fn pr_link(s: u64) -> u64 {
     if s >= MP_N {
         return 0;
     }
-    return mp_st[s] == MP_OK && pr_hf[s] == pr_lhf;
+    return mp_st[s] == MpState.Ok && pr_hf[s] == pr_lhf;
 }
 
 // The first live entry of lane l from entry p on (dead ones unlinked).
@@ -1487,8 +1495,8 @@ fn pr_lres(l: u64) -> u64 {
     }
     if l != PR_LOOSE {
         let k = pr_lkey_at(l);
-        let kd = load64(k + 24);
-        if kd == PR_N_ACCT {
+        let kd = PrNonce(load64(k + 24));
+        if kd == PrNonce.Acct {
             if tp_if_account(k, bufaddr(pr_acct), mem_sl(bufaddr(pr_acct), 64, 32, 32)) == IF_OK {
                 pr_lst[l] = if_nonce;
             }
@@ -1658,15 +1666,15 @@ fn pr_usd(tok20: u64) -> u64 {
 // the parent state tells; the token it resolved into pr_tok (pr_tok_ok 1).
 @pre(s < MP_N) fn pr_fee_ok(s: u64) -> u64 {
     pr_tok_ok = 0; prl_for(s);
-    let k = pr_fk[s];
-    if k == PR_F_NONE {
+    let k = PrFee(pr_fk[s]);
+    if k == PrFee.None {
         return 1;
     }
     let payer = pr_payer_at(s);
     let w = pr_maxw_at(s);
     let tk = pr_ftok_at(s);
     pr_tok_ok = 1;
-    if k == PR_F_FIXED {
+    if k == PrFee.Fixed {
         mem_copy(bufaddr(pr_tok), tk, 20);
         return pr_covers(bufaddr(pr_tok), payer, w);
     }
@@ -1679,12 +1687,12 @@ fn pr_usd(tok20: u64) -> u64 {
         mem_copy(bufaddr(pr_tok), bufaddr(pr_v) + 12, 20);
         return pr_covers(bufaddr(pr_tok), payer, w);
     }
-    if (k == PR_F_INFER || (k == PR_F_DEX && hd_is_tip20(tk) == 1)) && pr_usd(tk) == 1 {
+    if (k == PrFee.Infer || (k == PrFee.Dex && hd_is_tip20(tk) == 1)) && pr_usd(tk) == 1 {
         mem_copy(bufaddr(pr_tok), tk, 20);
         return pr_covers(bufaddr(pr_tok), payer, w);
     }
     mem_copy(bufaddr(pr_tok), hd_a_path, 20);
-    if pr_shf < Fork.T13 || w_is_zero(w) {
+    if hf_before(pr_shf, Hardfork.T13) || w_is_zero(w) {
         return pr_covers(bufaddr(pr_tok), payer, w);
     }
     if pr_covers(bufaddr(pr_tok), payer, w) == 1 {
@@ -1702,14 +1710,14 @@ fn pr_usd(tok20: u64) -> u64 {
 // effective gas price / 1e12) at the block's base fee, and only when the
 // sender pays.
 @pre(s < MP_N) fn pr_key_ok(s: u64) -> u64 {
-    let k = pr_kc[s];
-    if k == PR_K_NONE {
+    let k = PrKey(pr_kc[s]);
+    if k == PrKey.None {
         return 1;
     }
     let snd = pr_from_at(s);
     let kid = pr_kid_at(s);
     let lim = 1;
-    if k == PR_K_KEY {
+    if k == PrKey.Key {
         hd_map(bufaddr(pr_k), snd, 20, HD_KC_KEYS);
         hd_map2(bufaddr(pr_k), kid, 20, bufaddr(pr_k));
         if tp_if_sload(hd_akc(), bufaddr(pr_k), bufaddr(pr_v)) != IF_OK {
@@ -1730,7 +1738,7 @@ fn pr_usd(tok20: u64) -> u64 {
         if pr_now >= expiry {
             return 2;                // KeyExpired
         }
-        if (pr_kka[s] == 1 || pr_shf >= Fork.T1) && load8(bufaddr(pr_v) + 31) != pr_kty[s] && pr_kty[s] != 3 {
+        if (pr_kka[s] == 1 || hf_at(pr_shf, Hardfork.T1)) && load8(bufaddr(pr_v) + 31) != pr_kty[s] && pr_kty[s] != 3 {
             return 0;                // SignatureTypeMismatch
         }
         lim = load8(bufaddr(pr_v) + 22);      // enforce_limits
@@ -1748,7 +1756,7 @@ fn pr_usd(tok20: u64) -> u64 {
     if w_is_zero(bufaddr(pr_w)) {
         return 1;
     }
-    if k == PR_K_INLINE {
+    if k == PrKey.Inline {
         // the last entry for the token, else 0
         let j = pr_kl[s];
         if j > PR_KL { exit(95); }   // pr_klim_at's halt on the first entry read
@@ -1772,7 +1780,7 @@ fn pr_usd(tok20: u64) -> u64 {
         return 1;
     }
     w_from_be(bufaddr(pr_bw), bufaddr(pr_v), 0, 32);
-    if pr_shf >= Fork.T3 {
+    if hf_at(pr_shf, Hardfork.T3) {
         let rmax = hd_is_max32(bufaddr(pr_v));
         hd_add32(bufaddr(pr_k), bufaddr(pr_k), 1);
         if tp_if_sload(hd_akc(), bufaddr(pr_k), bufaddr(pr_v)) != IF_OK {
@@ -1781,7 +1789,7 @@ fn pr_usd(tok20: u64) -> u64 {
         if hd_iszero(bufaddr(pr_v) + 8, 8) == 0 {
             // periodic: an exhausted one is stored as max from T7; past
             // its period end it starts again at max
-            if pr_shf >= Fork.T7 && rmax == 1 {
+            if hf_at(pr_shf, Hardfork.T7) && rmax == 1 {
                 w_zero(bufaddr(pr_bw));
             }
             let pend = 0;
@@ -1823,8 +1831,8 @@ fn pr_usd(tok20: u64) -> u64 {
     if pr_va[s] != 0 && now < pr_va[s] {
         wait = 1;
     }
-    if pr_nchk[s] == PR_N_EXP {
-        if pr_vb[s] == 0 || (pr_shf < Fork.T12 && pr_non[s] != 0) {
+    if pr_nchk[s] == PrNonce.Exp {
+        if pr_vb[s] == 0 || (hf_before(pr_shf, Hardfork.T12) && pr_non[s] != 0) {
             vt_n_build_expired = wadd(vt_n_build_expired, 1);
             mp_drop(s);
             return 0;
@@ -1839,7 +1847,7 @@ fn pr_usd(tok20: u64) -> u64 {
             return 0;
         }
         let maxs = 30;
-        if pr_shf >= Fork.T11 {
+        if hf_at(pr_shf, Hardfork.T11) {
             maxs = 300;
         }
         if pr_vb[s] > wadd(now, maxs) {
@@ -2171,7 +2179,7 @@ var rcw_qpos: u64;                 // srq_n before the job's recovery (rcw_worke
     let hf1 = load64(rcw_ctl());
     let aa = TxType(pool_o(t)) == TxType.Tempo;
     if hf1 == 0 || (aa && (load8(j + 56) != 0 || srq_n > rcw_qpos || tx_sbn(t) == 1 || pool_p(fld(pool_v(t), T_FEE_PAYER)) != 0)) { return 0; }
-    let hf = hf1 - 1;
+    let hf = Hardfork(hf1 - 1);    // rcw_ctl holds imp_hf_at's ordinal + 1 (Hardfork's gate list)
     if len > RCW_PAY || eb_canon(t, mem_sl(j, RCW_SZ, RCW_HDR, len), len) == 0 || imp_is_system(t) == 1 { return 0; }
     pr_g[0] = imp_tx_gaslim(t);
     w_copy(pr_from, j + 32);         // 32-byte cells: slot 0's padding is the worker's scratch
@@ -2187,7 +2195,7 @@ var rcw_qpos: u64;                 // srq_n before the job's recovery (rcw_worke
         store64(j + RCW_A_VA, pr_va[0]); store64(j + RCW_A_VB, pr_vb[0]);
         w_copy(j + RCW_A_PAY, pr_payer);   // its last 12 bytes: RCW_A_H's, written next
         let hs = pr_nkey;            // a 2D nonce's key, or an expiring one's replay hash
-        if pr_nchk[0] == PR_N_EXP { hs = pr_xh; hd_seen_pair(j + RCW_A_XS, pr_xh_at(0), mem_sl(pr_xbufm(), PR_XBUF, 0, 64)); }
+        if pr_nchk[0] == PrNonce.Exp { hs = pr_xh; hd_seen_pair(j + RCW_A_XS, pr_xh_at(0), mem_sl(pr_xbufm(), PR_XBUF, 0, 64)); }
         w_copy(j + RCW_A_H, hs);
         store64(j + RCW_A_ON, 1); prl_job(j);   // node/pr_lane.tl
     }
@@ -2197,8 +2205,8 @@ var rcw_qpos: u64;                 // srq_n before the job's recovery (rcw_worke
 
 // pr_classify of entry s taken from its worker's classification (node/
 // admok.tl ak_admit filled it from its own copy of the job): linked, 1.
-@ensures(result == 1) fn rcw_take_cls(s: u64, hf: u64) -> u64 {
-    if pr_lhf == hf + 1 {
+@ensures(result == 1) fn rcw_take_cls(s: u64, hf: Hardfork) -> u64 {
+    if pr_lhf == hf_num(hf) + 1 {
         pr_link(s);
     }
     return 1;
@@ -2269,14 +2277,14 @@ fn rcw_dispatch() -> u64 {
         // not posted (pr_classify takes it)
         let ce = 0;
         let kc = 0;                      // its keychain flag
-        if mp_st[s] == MP_NEW && mp_len[s] <= RCW_PAY && rcw_state(s) == 0 && sc_get(mp_hash_of(s)) != 0 {
+        if mp_st[s] == MpState.New && mp_len[s] <= RCW_PAY && rcw_state(s) == 0 && sc_get(mp_hash_of(s)) != 0 {
             let e = sc_slot(mp_hash_of(s));  // the entry sc_get found
             ce = e;
             kc = load8(e + 52);
         }
         if ce != 0 && load8(mp_raw_of(s, 1)) == 0x76 && kc != 0 {
             vt_n_rcw_cached = wadd(vt_n_rcw_cached, 1);
-        } else if mp_st[s] == MP_NEW && mp_len[s] <= RCW_PAY && rcw_state(s) == 0 {
+        } else if mp_st[s] == MpState.New && mp_len[s] <= RCW_PAY && rcw_state(s) == 0 {
             let p = rcw_post;
             let j = rcw_job(p);
             if p >= RCW_N && load64(j + 8) != wadd(p - RCW_N, 1) {
@@ -2356,7 +2364,7 @@ fn rcw_state(s: u64) -> u64 {
 // 1 when entry s waits on a worker that should finish soon: the
 // classification passes stop there rather than recover it themselves.
 fn rcw_pending(s: u64, now: u64) -> u64 {
-    if mp_st[s] != MP_NEW || rcw_state(s) != 2 {
+    if mp_st[s] != MpState.New || rcw_state(s) != 2 {
         return 0;
     }
     return now < wadd(mp_t[s], RCW_WAIT_MS);
@@ -2377,7 +2385,7 @@ fn pr_preclassify(ts_ms: u64, max_ms: Millis) -> u64 {
     }
     pr_init();
     let hf = imp_hf_at(ts_ms / 1000);
-    if pr_lhf != hf + 1 {
+    if pr_lhf != hf_num(hf) + 1 {
         pr_lreset(hf);
     }
     let t0 = imp_now_ms();
@@ -2399,7 +2407,7 @@ fn pr_preclassify(ts_ms: u64, max_ms: Millis) -> u64 {
         if rcw_pending(s, t0) == 1 {
             break;                   // its worker is on it
         }
-        if mp_st[s] == MP_NEW || (mp_st[s] == MP_OK && pr_hf[s] != hf + 1) {
+        if mp_st[s] == MpState.New || (mp_st[s] == MpState.Ok && pr_hf[s] != hf_num(hf) + 1) {
             pr_classify(s, ts_ms, 0, hf);
             if pr_dqn >= nb {
                 pr_dresolve(hf);
@@ -2409,7 +2417,7 @@ fn pr_preclassify(ts_ms: u64, max_ms: Millis) -> u64 {
                 q = q + 1;
                 break;
             }
-        } else if mp_st[s] == MP_OK && pr_eln[s] == 0 {
+        } else if mp_st[s] == MpState.Ok && pr_eln[s] == 0 {
             pr_link(s);
         }
         q = q + 1;
@@ -2473,7 +2481,7 @@ fn pr_select(ts_ms: u64, view: View) -> u64 {
     // between messages) are classified and linked on their lanes.
     let st0 = imp_now_ms();
     let su0 = imp_now_us();
-    if pr_lhf != hf + 1 {
+    if pr_lhf != hf_num(hf) + 1 {
         pr_lreset(hf);
     }
     let q = pr_pcq;
@@ -2498,7 +2506,7 @@ fn pr_select(ts_ms: u64, view: View) -> u64 {
             break;
         }
         q = q + 1;
-        if mp_st[s] == MP_NEW || (mp_st[s] == MP_OK && pr_hf[s] != hf + 1) {
+        if mp_st[s] == MpState.New || (mp_st[s] == MpState.Ok && pr_hf[s] != hf_num(hf) + 1) {
             pr_classify(s, ts_ms, view, hf);
             if pr_dqn >= nb {
                 pr_dresolve(hf);
@@ -2512,7 +2520,7 @@ fn pr_select(ts_ms: u64, view: View) -> u64 {
                 vt_n_sel_slow = wadd(vt_n_sel_slow, 1);
                 break;
             }
-        } else if mp_st[s] == MP_OK && pr_eln[s] == 0 {
+        } else if mp_st[s] == MpState.Ok && pr_eln[s] == 0 {
             pr_link(s);
         }
     }
@@ -2629,7 +2637,7 @@ fn pr_hints() -> u64 {
         let s = pr_sel[k];
         // (pr_hs and pr_from are a slot's: a later entry in the slot,
         // not classified yet, has neither)
-        if s < MP_N && pr_hs[s] == 1 && mp_st[s] == MP_OK {
+        if s < MP_N && pr_hs[s] == 1 && mp_st[s] == MpState.Ok {
             vtx_hint_flag(k, 0);
             mem_copy(vtx_hint_from(k), pr_from_at(s), 20);
         } else {
@@ -2658,7 +2666,7 @@ fn pr_root(ts: Millis, view: View) -> u64 {
         k = k + 1;
     }
     if r != IF_OK || trie_root(bufaddr(pr_txroot)) != IF_OK {
-        return U_TRIE;
+        return ImpErr.UnavTrie;
     }
     pr_rt_n = pr_nsel;
     return 0;
@@ -2780,7 +2788,7 @@ var pr_rt_n: u64;
                 st = pr_lst[l];
             } else {
                 let k = pr_lkey_at(l);
-                if load64(k + 24) == PR_N_ACCT {
+                if load64(k + 24) == PrNonce.Acct {
                     if tp_if_account(k, bufaddr(pr_acct), mem_sl(bufaddr(pr_acct), 64, 32, 32)) == IF_OK {
                         st = if_nonce;
                     }
@@ -2855,7 +2863,7 @@ var pr_rt_n: u64;
         }
     }
     vt_rewind();
-    return U_CAP;
+    return ImpErr.UnavCap;
 }
 
 // Seals the block built (pr_sel, roots in pr_*): 1 valid (digest at out),
@@ -2898,7 +2906,7 @@ var pr_rt_n: u64;
             vt_node_keep(out, pr_buf, len, imp_u(hdr, I_NUMBER), imp_ms(hdr), vtx_po(fld(imp_inner(hdr), I_PARENT)));
             let s = vt_find(out);
             if s < VT_N && mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 1 {
-                if vt_st[s] != VT_VALID && ovl_on() == 1 {
+                if vt_st[s] != VtSt.Valid && ovl_on() == 1 {
                     vtx_ovl_seal(out);
                 }
                 // its receipts are the build's, whose roots it seals
@@ -2957,8 +2965,8 @@ var pr_rt_n: u64;
     if vt_have_tip == 0 || mem_eq(parent, bufaddr(vt_tip), 32) == 0 {
         let s = vt_find(parent);
         if s >= VT_N {
-            c = PR_NOPARENT;
-        } else if vt_st[s] != VT_VALID {
+            c = PrNoBlock.NoParent;
+        } else if vt_st[s] != VtSt.Valid {
             // a parent that arrived after its view (fetched, or a block
             // the voter never asked about): verify it and its ancestors
             let save = vt_ctx_on;
@@ -2966,17 +2974,17 @@ var pr_rt_n: u64;
             let pv = vt_node_verify(bufaddr(vt_par) + s * 32, parent);
             vt_ctx_on = save;
             s = vt_find(parent);
-            if pv != 1 || s >= VT_N || vt_st[s] != VT_VALID {
-                c = PR_UNVERIFIED;
+            if pv != 1 || s >= VT_N || vt_st[s] != VtSt.Valid {
+                c = PrNoBlock.Unverified;
                 if pv == 0 {
-                    c = PR_INVALID;
+                    c = PrNoBlock.Invalid;
                 }
             }
         }
         if c == 0 {
             n = vt_path(s);
-            if n == VT_NONE || n == VT_DEPTH + VT_INVALID {
-                c = PR_NOPATH;
+            if n == VT_NONE || n == VT_DEPTH + VtSt.Invalid {
+                c = PrNoBlock.NoPath;
             }
         }
     }
@@ -3014,7 +3022,7 @@ fn pr_fee_own(ts_ms: u64, ok: u64) -> u64 {
     if ts <= imp_p_ms {
         ts = wadd(imp_p_ms, 1);
     }
-    if imp_hf_at(ts / 1000) < HF_T14 {
+    if hf_before(imp_hf_at(ts / 1000), Hardfork.T14) {
         return 0;
     }
     // no proposer key (a driver without consensus, such as a --dev chain's
@@ -3042,7 +3050,7 @@ fn pr_fee_own(ts_ms: u64, ok: u64) -> u64 {
 // state the caller set up: its genesis), and pr_fee_own then gives each
 // block that record's fee recipient. Before T14 the key stays zero.
 fn pr_lead_first(ts_ms: u64) -> u64 {
-    if imp_hf_at(ts_ms / 1000) < HF_T14 {
+    if hf_before(imp_hf_at(ts_ms / 1000), Hardfork.T14) {
         return 0;
     }
     if dkg_first_key(bufaddr(vt_ctx_leader)) != 0 {
@@ -3650,7 +3658,7 @@ fn pr_fx_reap(st: u64) -> u64 {
     store64(h + 208, pr_mns);
     if r == 1 && vt_extra_n == 0 {
         let s = vt_find(h + 136);
-        if s < VT_N && vt_st[s] == VT_VALID && vt_len[s] <= PR_FX_RAW {
+        if s < VT_N && vt_st[s] == VtSt.Valid && vt_len[s] <= PR_FX_RAW {
             let w = ovl_dump(mem_sl(h, PR_FX_SZ, 136, 32), mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, PR_FX_SZ - PR_FX_HDR - PR_FX_RAW), PR_FX_SZ - PR_FX_HDR - PR_FX_RAW);
             if w <= PR_FX_SZ - PR_FX_HDR - PR_FX_RAW {           // else none (it did not fit)
                 mem_copy(h + PR_FX_HDR, vt_raw[s], vt_len[s]);
@@ -3737,10 +3745,10 @@ fn pr_fx_reap(st: u64) -> u64 {
 var pr_fx_hs: u64;                 // the taken child's head start: the view's ts less its fork's (ms)
 var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's load waits for the block's broadcast
 // The taken block's overlay from the child's write set (slot s, its parent
-// parent): 1 when it holds it (VT_VALID), else 0 (counted as lost).
+// parent): 1 when it holds it (VtSt.Valid), else 0 (counted as lost).
 @pre(s < VT_N) @span(parent, 32) fn pr_fx_load(s: u64, parent: u64) -> u64 {
     pr_fx_ps = 0;
-    if vt_st[s] == VT_VALID { return 1; }
+    if vt_st[s] == VtSt.Valid { return 1; }
     state_abort();
     let at = parent;
     if vt_have_tip == 1 && mem_eq(parent, bufaddr(vt_tip), 32) == 1 { at = bufaddr(vt_tip); }
@@ -3813,7 +3821,7 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
         vt_n_spec_lost = wadd(vt_n_spec_lost, 1);
         return 0;
     }
-    if vt_st[s] != VT_VALID && pr_fx_dd == 1 { pr_fx_ps = 1; } else if pr_fx_load(s, parent) == 0 { return 0; }
+    if vt_st[s] != VtSt.Valid && pr_fx_dd == 1 { pr_fx_ps = 1; } else if pr_fx_load(s, parent) == 0 { return 0; }
     // the child's receipts, kept as pr_seal keeps a build's
     vt_rx_take(dig, h, PR_FX_SZ, PR_FX_RX);
     mem_copy(out, dig, 32);
@@ -3848,7 +3856,7 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
     if pr_sp_ok == 1 && view == pr_sp_view && vt_extra_n == 0 && vt_ctx_epoch == pr_sp_epoch && vt_ctx_pview == pr_sp_pview && ts_ms <= wadd(pr_sp_ts, PR_SP_AGE_MS) && mem_eq(parent, bufaddr(pr_sp_par), 32) == 1 {
         pr_sp_ok = 0;
         let s = vt_find(bufaddr(pr_sp_dig));
-        if s < VT_N && vt_st[s] == VT_VALID && mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 1 {
+        if s < VT_N && vt_st[s] == VtSt.Valid && mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 1 {
             mem_copy(out, bufaddr(pr_sp_dig), 32);
             pr_ms = pr_sp_ms;
             pr_ms_sel = pr_sp_sel;
@@ -3884,3 +3892,4 @@ unitless pr_spec_classify.ts "milliseconds, divided by 1000 inline into imp_hf_a
 unitless pr_block_decode.gas "gas used, kept u64: this one-line forwarder is inlined where callers pass the literal 0, and tl0c binds a literal argument as an immediate only for a parameter spelled u64 (a unit here changes the ELF)";
 unitless pr_block.gas "gas used, kept u64: this one-line forwarder is inlined where callers pass the literal 0, and tl0c binds a literal argument as an immediate only for a parameter spelled u64 (a unit here changes the ELF)";
 unitless pr_fee_own.ts_ms "milliseconds, kept plain: its copy ts goes to imp_hf_at's Timestamp divided by 1000, and typing it would need a typed let, which stops tl0c inlining this function (an ELF change)";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

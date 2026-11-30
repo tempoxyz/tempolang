@@ -38,7 +38,7 @@ const TRF_IN = 40;           // heap offset, length
 const TRF_INN = 48;
 const TRF_OUT = 56;
 const TRF_OUTN = 64;
-const TRF_ST = 72;           // EV_OK / EV_REVERT / EV_ERR (EV_CONT while open)
+const TRF_ST = 72;           // EvStatus.Ok / EvStatus.Revert / EvStatus.Err (EvStatus.Cont while open)
 const TRF_HALT = 80;         // the Halt of a frame that did not succeed
 const TRF_NCH = 88;          // children so far
 const TRF_FIRST = 96;        // first child + 1
@@ -283,7 +283,7 @@ fn tr_enter(kind: TraceKind, from_w: u64, to_w: u64, value_w: u64, inp: u64, n: 
     }
     tr_fsw(f, TRF_KIND / 8, kind);
     tr_fsw(f, TRF_GAS / 8, gas);
-    tr_fsw(f, TRF_ST / 8, EV_CONT);
+    tr_fsw(f, TRF_ST / 8, EvStatus.Cont);
     tr_fsw(f, TRF_ID / 8, f);
     tr_fsw(f, TRF_LOGK / 8, tr_logk);
     tr_fsw(f, TRF_IN / 8, tr_bytes(inp, n));
@@ -315,7 +315,7 @@ fn tr_enter(kind: TraceKind, from_w: u64, to_w: u64, value_w: u64, inp: u64, n: 
 }
 
 // Closes the open frame: status st, gas left, output.
-fn tr_exit(st: u64, left: Gas, out: u64, outn: u64) -> u64 {
+fn tr_exit(st: EvStatus, left: Gas, out: u64, outn: u64) -> u64 {
     let cur = tr_cur;
     if cur == 0 {
         return 0;
@@ -325,12 +325,12 @@ fn tr_exit(st: u64, left: Gas, out: u64, outn: u64) -> u64 {
     tr_fsw(f, TRF_LEFT / 8, left);
     tr_fsw(f, TRF_OUT / 8, tr_bytes(out, outn));
     tr_fsw(f, TRF_OUTN / 8, outn);
-    if st == EV_REVERT {
+    if st == EvStatus.Revert {
         tr_fsw(f, TRF_HALT / 8, Halt.Revert);
-    } else if st == EV_ERR && tr_fw(f, TRF_HALT / 8) == Halt.None {
+    } else if st == EvStatus.Err && tr_fw(f, TRF_HALT / 8) == Halt.None {
         tr_fsw(f, TRF_HALT / 8, Halt.OutOfGas);
     }
-    if st != EV_OK {
+    if st != EvStatus.Ok {
         tr_logk = tr_fw(f, TRF_LOGK / 8);  // evm2-inspectors: a failed frame's logs leave the count
     }
     let par = tr_fw(f, TRF_PARENT / 8);
@@ -377,7 +377,7 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
     return 0;
 }
 
-// Why a frame stopped with EV_ERR at op with gas left and stack height sp
+// Why a frame stopped with EvStatus.Err at op with gas left and stack height sp
 // (evm.tl ev_exec_frame, before it restores the caller): the reasons revm
 // names, from the same checks ev_run makes.
 // op is a byte, stk an arena stack of at most 1024 words.
@@ -562,17 +562,17 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
         let c1 = c + 1;
         if c1 > jn { rt_fatal(99); return 0; }
         let j = jn - c1;
-        let k = jr_k[j];
+        let k = JrKind(jr_k[j]);
         let a = jr_a[j];
         let w = jr_w + 32 * j;
-        if k == J_BAL {
+        if k == JrKind.Bal {
             w_copy(tr_ap(a, 32), w);
-        } else if k == J_NONCE {
+        } else if k == JrKind.Nonce {
             tr_asw(a, 96 / 8, jr_b[j]);
-        } else if k == J_CODE {
+        } else if k == JrKind.Code {
             tr_asw(a, 112 / 8, jr_b[j]);
             tr_asw(a, 120 / 8, span_ld64(tr_jw(j), 4, 0));    // the journal's 32-byte cell: the old length
-        } else if k == J_LIVE {
+        } else if k == JrKind.Live {
             tr_asw(a, 152 / 8, (tr_ar(a, 152 / 8) & 2) | (jr_b[j] & 1));
         }
         c = c + 1;
@@ -980,14 +980,14 @@ fn tr_frame_code(code: u64, n: u64) -> u64 {
 
 // The running frame ended with status st: its open step ends here (a halt
 // names its reason on it).
-fn tr_frame_end(st: u64) -> u64 {
+fn tr_frame_end(st: EvStatus) -> u64 {
     let d = cf_depth;
     if d >= 1026 { rt_fatal(99); return 0; }
     let pe = tr_pend[d];
     if pe != 0 {
         let i = pe - 1;
         tr_step_end(i, cf_gas);
-        if st == EV_ERR && tr_cur != 0 {
+        if st == EvStatus.Err && tr_cur != 0 {
             tr_s2w(i, 96 / 8, 1);
         }
         tr_pend[d] = 0;

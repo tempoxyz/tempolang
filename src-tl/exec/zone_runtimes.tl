@@ -105,3 +105,4 @@ fn zr_hex(id: u64, k: u64) -> u64 {
     }
     return 48;
 }
+@kinds("compares ZR_ kinds as numbers: those families are not enums yet");

@@ -216,7 +216,7 @@ unit KcRow = hd_kc_row until KcKey;
     if now >= expiry {
         return 62;                   // KeyExpired
     }
-    if (has_ka || gas_tempo >= Fork.T1) && load8(v + 31) != otype {
+    if (has_ka || tempo_at(Fork.T1)) && load8(v + 31) != otype {
         // accepts_signature_type: a primitive key also takes its migrated
         // delegate's owner quorum (a nonzero commitment, read now; T14)
         let kw = hd_xw(9);
@@ -227,7 +227,7 @@ unit KcRow = hd_kc_row until KcKey;
     }
     if has_ka {
         let adm = load8(v + 20) != 0;
-        if gas_tempo >= Fork.T14 {
+        if tempo_at(Fork.T14) {
             adm = 0;
         }
         if adm == 0 {
@@ -249,7 +249,7 @@ unit KcRow = hd_kc_row until KcKey;
     }
     let rem = hd_xw(7);
     hd_sload(hd_akc(), st, rem);
-    if gas_tempo < Fork.T3 {
+    if tempo_before(Fork.T3) {
         // pre-T3 verify_and_update_spending: the row is only its remaining
         // word (no period) and no AccessKeySpend event is emitted
         let r0 = hd_xw(4);
@@ -271,7 +271,7 @@ unit KcRow = hd_kc_row until KcKey;
     let rw = hd_xw(4);
     w_from_be(rw, rem, 0, 32);
     if periodic {
-        if gas_tempo >= Fork.T7 && hd_is_max32(rem) {
+        if tempo_at(Fork.T7) && hd_is_max32(rem) {
             w_zero(rw);
         }
         let pend = (load8(pk) << 56) | (load8(pk + 1) << 48) | (load8(pk + 2) << 40) | (load8(pk + 3) << 32) | (load8(pk + 4) << 24) | (load8(pk + 5) << 16) | (load8(pk + 6) << 8) | load8(pk + 7);
@@ -307,7 +307,7 @@ unit KcRow = hd_kc_row until KcKey;
     w_to_be(out, 0, rw);
     let ev = hd_bp() + 320;
     hd_copy(ev + 32, out, 32);
-    if periodic && gas_tempo >= Fork.T7 && w_is_zero(rw) {
+    if periodic && tempo_at(Fork.T7) && w_is_zero(rw) {
         let i = 0;
         while i < 32 fuel 32 {
             store8(out + i, 255);
@@ -332,7 +332,7 @@ unit KcRow = hd_kc_row until KcKey;
 }
 
 @grant(rawstate) @span(sender20, 20, token20, 20) fn hd_kc_refund(sender20: Addr20, token20: Addr20, amount: AmountW) -> u64 {
-    if gas_tempo < Fork.T1C || w_is_zero(amount) {
+    if tempo_before(Fork.T1C) || w_is_zero(amount) {
         return 0;
     }
     let st = hd_xw(8);
@@ -341,7 +341,7 @@ unit KcRow = hd_kc_row until KcKey;
     }
     let rem = hd_xw(7);
     hd_sload(hd_akc(), st, rem);
-    if gas_tempo < Fork.T3 {
+    if tempo_before(Fork.T3) {
         // pre-T3 refund_spending_limit: remaining saturating_add amount
         let r0 = hd_xw(4);
         w_from_be(r0, rem, 0, 32);
@@ -362,7 +362,7 @@ unit KcRow = hd_kc_row until KcKey;
     let periodic = hd_iszero(pk + 8, 8) == 0;
     let rw = hd_xw(4);
     w_from_be(rw, rem, 0, 32);
-    if gas_tempo >= Fork.T7 && periodic && hd_is_max32(rem) {
+    if tempo_at(Fork.T7) && periodic && hd_is_max32(rem) {
         w_copy(rw, amount);
     } else {
         let c = hd_xw(3);

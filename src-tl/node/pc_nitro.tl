@@ -1171,7 +1171,7 @@ fn zv_verify_parsed(now: u64) -> u64 {
 }
 
 @total fn zv_pcr_ok() -> u64 {
-    if gas_tempo < Fork.T13 {
+    if tempo_before(Fork.T13) {
         return 0;
     }
     return zv_pcr_is(0, 0xd64354677406bfda, 0x618e6f694528eec9, 0xe96c967296a40212, 0x49ad0153234f10f9, 0x5861cd13509fbb72, 0x40f7a6d38ce69302)
@@ -1182,33 +1182,33 @@ fn zv_verify_parsed(now: u64) -> u64 {
 // The Nitro checks of the call's non-empty proof under the Nitro
 // configuration: np_flag, and their gas (verify_with_policy past its
 // configuration checks).
-fn zv_attest() -> u64 {
+fn zv_attest() -> PcStatus {
     np_flag = 0;
     let now = np_now;
     if zv_proofn > ZV_MAX_DOC {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let r = np_use(ZV_BASE_GAS);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if zv_parse(zv_docn) == 0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let ncab = zv_ncab;
     if ncab > ZV_MAX_CA {
-        return NP_OK;                   // never: zv_parse_payload caps it
+        return PcStatus.Ok;                   // never: zv_parse_payload caps it
     }
     r = np_use((ncab + 1) * ZV_SIG_GAS);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if zv_verify_parsed(now) == 0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     zv_nver = wadd(zv_nver, 1);
     if zv_pcr_ok() == 0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let maxts = TP_MAX;
     if now < 18446744073709000 {
@@ -1216,7 +1216,7 @@ fn zv_attest() -> u64 {
     }
     let ud = zv_ud;
     if zv_ts > maxts || zv_ud_n != 32 || ud > ZV_MAX_DOC - 32 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     // EIP-712 hashStruct(NitroBatchAttestation)
     let b = bufaddr(zv_sb);
@@ -1233,7 +1233,7 @@ fn zv_attest() -> u64 {
     let cm = zv_c(4);
     keccak256(b, 19 * 32, cm);
     np_flag = hd_eqs(cm, bufaddr(zv_doc) + ud, 32);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // What the host reads of the call: the caller, the ABI head's words 0..14,
@@ -1287,10 +1287,10 @@ fn zv_attest() -> u64 {
 // than MAX_DOCUMENT_SIZE) answers false after its input cost, before
 // decoding; the rest is the generated module's (pc_lg_zone_verifier.tl,
 // from examples/precompiles/zone_verifier.tl).
-@span(caller20, 20, inp, n) fn np_zv_abi(caller20: u64, inp: u64, n: u64) -> u64 {
+@span(caller20, 20, inp, n) fn np_zv_abi(caller20: u64, inp: u64, n: u64) -> PcStatus {
     if n > 4 + 17 * 32 + 64 + 32 + ZV_MAX_DOC && np_be(inp, 4) == 0xebb2ddc9 {
         let r = np_use(np_input_cost(n));
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         return np_ret64(0);
@@ -1304,7 +1304,7 @@ fn zv_attest() -> u64 {
 // (portal_address(zoneId), the 0x5ad0 prefix and the zone id), the
 // configuration and proof flags, and attested, the Nitro checks with their
 // gas, run only when verify reads it.
-@span(a, 64) fn np_zv_host(a: u64) -> u64 {
+@span(a, 64) fn np_zv_host(a: u64) -> PcStatus {
     let p = bufaddr(tlg_zone_verifier_in_portal_of);
     hd_zero(p, 20);
     store8(p, 0x5a);
@@ -1319,11 +1319,11 @@ fn zv_attest() -> u64 {
     tlg_zone_verifier_in_attested = 0;
     if nitro && zv_proofn != 0 && hd_eqs(p, bufaddr(zv_c20b), 20) == 1 {
         let r = zv_attest();
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         tlg_zone_verifier_in_attested = np_flag;
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 unitless zv_name.len "a byte length kept u64: tl0c inlines this small helper and binds a constant argument only to a parameter spelled u64 (gen.tl il_pu64), so a unit here would change the code";

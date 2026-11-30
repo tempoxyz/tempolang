@@ -89,7 +89,7 @@ const RFXI_OCHAIN = 1338;
 const RFXI_T0 = 1795684700;     // the first head's timestamp
 const RFXI_DT = 100;            // a new head's step (s): windows cross within a few
 const RFXI_GL = 500000000;      // the head's block gas limit
-const RFXI_HF = 18;             // HF_T14
+const RFXI_HF = 18;             // Hardfork.T14
 const RFXI_MAXF = 20000000000;  // max fee per gas (the base fee is 0)
 const RFXI_QM = 8191;           // the publish queue's mask (positions -> tx)
 const RFXI_SEQ = 64;            // steps a sequence holds at most (printed)
@@ -492,9 +492,9 @@ var rfxi_o: u64;                // the writer's position in its buffer
     }
     gas_ver = 0;
     if rfxi_canary == 4 {
-        gas_set_fork(FORK_CANCUN, na_tempo(RFXI_HF));
+        gas_set_fork(FORK_CANCUN, na_tempo(Hardfork.T14));
     } else {
-        gas_set_fork(FORK_OSAKA, na_tempo(RFXI_HF));
+        gas_set_fork(FORK_OSAKA, na_tempo(Hardfork.T14));
     }
     return 0;
 }
@@ -764,7 +764,7 @@ var rfxi_o: u64;                // the writer's position in its buffer
     let f = fld(s, T_SIG);
     let fl = pool_l(f);
     rfxi_rsg[i] = 0;
-    if sig_parse(DEC_DEP, pool_span(f, fl), fl, SIGM_TEMPO) == 0 {
+    if sig_parse(DEC_DEP, pool_span(f, fl), fl, SigMode.Tempo) == 0 {
         rfxi_rsg[i] = hd_prim_sig_gas();
     }
     let c = fld(fld(s, 4), 0);
@@ -1044,7 +1044,7 @@ var rfxi_o: u64;                // the writer's position in its buffer
 
 // G: the gas table set at the head's fork (hd_aa's call)
 @trusted("test driver") fn rfxi_s_gas() -> u64 {
-    gas_set_fork(FORK_OSAKA, na_tempo(RFXI_HF));
+    gas_set_fork(FORK_OSAKA, na_tempo(Hardfork.T14));
     return 0;
 }
 
@@ -1110,7 +1110,7 @@ var rfxi_o: u64;                // the writer's position in its buffer
         let n = rfxi_reqn[i];
         let st = xe_fe_stage(bufaddr(rfxi_req) + i * RFXI_REQ, n, mem_sl(xin_rawm(), XIN_RAWB, k * XIN_RAWS, XIN_RAWS), XIN_RAWS);
         let took = 0;
-        if st == XFE_OK {
+        if st == XfeStat.Ok {
             let x = xe_fe_rec(k);
             if xe_fe_used() != n || (xr_flags(x) & XR_F_HOT) == 0 {
                 xe_fe_drop_last();
@@ -1172,17 +1172,17 @@ var rfxi_o: u64;                // the writer's position in its buffer
                     // canary: an admitted ref dropped from the pool
                     xe_adm_drop(ref);
                 }
-            } else if code == XAD_R_DUP {
+            } else if code == XadRej.Dup {
                 rfxi_nchk = wadd(rfxi_nchk, 1);
                 if rfxi_pool[i] == 0 {
                     rfxi_fail(15, i, code, 0);
                 }
-            } else if code == XIN_R_INCL {
+            } else if code == XadRej.Incl {
                 rfxi_nchk = wadd(rfxi_nchk, 1);
                 if rfxi_seen[i] == 0 || rfxi_seen[i] <= xad_now {
                     rfxi_fail(16, i, code, rfxi_seen[i]);
                 }
-            } else if code == XAD_R_FULL {
+            } else if code == XadRej.Full {
                 rfxi_nchk = wadd(rfxi_nchk, 1);
             } else {
                 rfxi_today(i);

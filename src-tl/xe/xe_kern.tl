@@ -46,7 +46,7 @@
 // writes a record. Each transaction's outcome goes to its result cell
 // (XE_RES bytes, one per block position). The kernel does every check
 // first, reading only, and writes only once the outcome is known: an
-// invalid transaction or one that needs the generic path (XE_SLOW) leaves
+// invalid transaction or one that needs the generic path (XeStat.Slow) leaves
 // the state untouched, so the generic handler can run it from the start.
 // No allocation per transaction; no hashing.
 
@@ -101,15 +101,17 @@ const XP_XFER = 2;
 const XP_NONCE = 4;
 
 // statuses (a result cell's low 8 bits)
-const XE_OK = 0;          // executed, the call succeeded
-const XE_REVERT = 1;      // executed (nonce marked, fee charged), the call reverted: InsufficientBalance
-const XE_INV_PRICE = 2;   // invalid: priority fee above max fee, or max fee below the base fee
-const XE_INV_GAS = 3;     // invalid: gas limit above the block's or the cap, or below intrinsic / floor
-const XE_INV_TIME = 4;    // invalid: valid_before <= now, or more than 300 s ahead
-const XE_INV_FEE = 5;     // invalid: the payer's fee-token balance is below gas_limit * max_fee
-const XE_INV_REPLAY = 6;  // invalid: seen[hash] > now
-const XE_INV_RING = 7;    // invalid: the ring slot's hash has not expired (ring full)
-const XE_SLOW = 8;        // not this kernel's case: nothing written, run the generic path
+enum XeStat {
+    Ok, // executed, the call succeeded
+    Revert, // executed (nonce marked, fee charged), the call reverted: InsufficientBalance
+    InvPrice, // invalid: priority fee above max fee, or max fee below the base fee
+    InvGas, // invalid: gas limit above the block's or the cap, or below intrinsic / floor
+    InvTime, // invalid: valid_before <= now, or more than 300 s ahead
+    InvFee, // invalid: the payer's fee-token balance is below gas_limit * max_fee
+    InvReplay, // invalid: seen[hash] > now
+    InvRing, // invalid: the ring slot's hash has not expired (ring full)
+    Slow, // not this kernel's case: nothing written, run the generic path
+}
 const XE_NSTAT = 9;
 
 const XE_RES = 8;         // a result cell: status | gas used << 8
@@ -120,12 +122,17 @@ const XE_WSL_TX = 48960;  // XE_WSB - XE_WS_TX: the last offset a transaction ma
 const XE_WSL_E = 49120;   // XE_WSB - 32: the last entry
 const XE_WSL_CL = 48832;  // XE_WSB - 320: the last offset xe_close may start at
 
-// write-set entry kinds (32-byte entries; XW_NONCE is followed by the new
+// write-set entry kinds (32-byte entries; XwKind.Nonce is followed by the new
 // hash, then the evicted one when bit 8 of its first word is set)
-const XW_BAL = 1;         // tok << 8 | idx << 32; lo; hi; 0
-const XW_NONCE = 2;       // evicted << 8 | pos << 32; expiry; 0; 0
-const XW_COLL = 3;        // tok << 8; lo; hi; 0 (block close)
-const XW_PTR = 4;         // 0; ring pointer; 0; 0 (block close)
+enum XwKind {
+    Bal = 1, // tok << 8 | idx << 32; lo; hi; 0
+    Nonce, // evicted << 8 | pos << 32; expiry; 0; 0
+    Coll, // tok << 8; lo; hi; 0 (block close)
+    Ptr, // 0; ring pointer; 0; 0 (block close)
+    // xe_par.tl's entries:
+    Ring, // pos << 32 | kind; 0; 0; 0; then the hash
+    Seen, // kind; expiry; 0; 0; then the hash
+}
 
 const XE_SCALE = 1000000000000;   // TEMPO_GAS_PRICE_SCALING_FACTOR: gas * price / 1e12 = token units
 const XE_TXCAP = 30000000;        // TEMPO_T1_TX_GAS_LIMIT_CAP
@@ -143,9 +150,9 @@ const XE_U64 = 18446744073709551615;
 // Transfer. The memo's bytes are not read here: no state depends on them;
 // the receipt builder takes them (TransferWithMemo's third topic, the
 // bloom) from the raw transaction. Bits 16-27 (the calldata's offset) are
-// the sealer's. Any other record is XE_SLOW. The hot shape (XR_F_HOT)
+// the sealer's. Any other record is XeStat.Slow. The hot shape (XR_F_HOT)
 // already holds the amount below 2^128, the fees below 2^64 and a plain
-// secp256k1 signature; a valid_after (line 1) is XE_SLOW too.
+// secp256k1 signature; a valid_after (line 1) is XeStat.Slow too.
 const XE_XF_MASK = 4026597135;   // 0xf000ff0f: flags bits 0-3, 8-15 (the refusal), 28-31
 const XE_XF_WANT = 7;            // XR_F_HOT | XR_F_SENDER | XR_F_ADMIT
 // transferWithMemo's input words (4 x 30) and TransferWithMemo(from, to,
@@ -172,7 +179,7 @@ const XE_MEMO_LOG = 2131;
 // SSTORE of val over cur, orig the slot's value at the transaction's start
 // (EIP-2200 with Tempo's T7 table, as hd_ftt_sg): 100 when unchanged or
 // already dirty, 2900 for a clean nonzero slot. (A clean zero slot is the
-// 0 -> x TIP-1060 credit case: XE_SLOW before this. The refunds of that
+// 0 -> x TIP-1060 credit case: XeStat.Slow before this. The refunds of that
 // table are all 0 on the cases the kernel runs.)
 @total @pre(eqcv <= 1 && eqoc <= 1) fn xe_sst_gas(eqcv: u64, eqoc: u64) -> Gas {
     if eqcv == 1 || eqoc == 0 {
@@ -520,9 +527,9 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 }
 
 // The transaction's result cell: status | gas used << 8. (The fee charged
-// follows from the gas, the record and the block: xe_res_fee.) For XE_SLOW
+// follows from the gas, the record and the block: xe_res_fee.) For XeStat.Slow
 // the gas field is instead which case sent it to the generic path (the
-// node's xe_why reports 100 + it; nothing reads gas from an XE_SLOW cell).
+// node's xe_why reports 100 + it; nothing reads gas from an XeStat.Slow cell).
 // The record, fee and call checks store their group's first code (1, 6,
 // 10), which xe_slow_rec, xe_slow_fee and xe_slow_xfer refine from the
 // same inputs outside xe_tx (src-tl/xe/xe_nb.tl xe_slow_case), keeping
@@ -546,7 +553,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 //   18 balances[to] past 2^128
 //   19 the gas left could run out (the generic path meters it)
 //   20 the fee manager's balance or collected_fees past 2^128
-@total @span(res, XE_RES) @pre(gas <= XE_TXCAP) fn xe_out(res: u64, st: u64, gas: u64) -> u64 {
+@total @span(res, XE_RES) @pre(gas <= XE_TXCAP) fn xe_out(res: u64, st: XeStat, gas: u64) -> XeStat {
     store64(res, st | (gas << 8));
     return st;
 }
@@ -554,11 +561,11 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 // The fee the transaction of record r (XR) with result cell c was charged,
 // on state m with the block's base fee still in its misc words:
 // ceil(gas used * price / 1e12), price = min(max fee, base fee + priority
-// fee) (xe_tx's); 0 when it paid nothing (invalid, XE_SLOW) or the fee
+// fee) (xe_tx's); 0 when it paid nothing (invalid, XeStat.Slow) or the fee
 // part is off.
 @total @span(m, XE_BYTES, r, XR_SZ) fn xe_res_fee(m: u64, r: u64, c: u64) -> u64 {
     let st = c & 255;
-    if (st != XE_OK && st != XE_REVERT) || (load64(m + XE_MISC + XM_PARTS) & XP_FEE) == 0 {
+    if (st != XeStat.Ok && st != XeStat.Revert) || (load64(m + XE_MISC + XM_PARTS) & XP_FEE) == 0 {
         return 0;
     }
     let maxf = load64(r + XR_MAXFEE);
@@ -589,22 +596,22 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
     return load8(refs) | (load8(refs + 1) << 8) | (load8(refs + 2) << 16) | (load8(refs + 3) << 24);
 }
 
-@total @span(m, XE_BYTES) @pre(st < XE_NSTAT) fn xe_count(m: u64, st: u64) -> u64 {
+@total @span(m, XE_BYTES) @pre(st < XE_NSTAT) fn xe_count(m: u64, st: XeStat) -> u64 {
     let a = m + XE_MISC + XM_STAT + 8 * st;
     store64(a, wadd(load64(a), 1));
     return 0;
 }
 
 // Status st with nothing written.
-@total @span(m, XE_BYTES, res, XE_RES) @pre(st < XE_NSTAT) fn xe_none(m: u64, res: u64, st: u64) -> u64 {
+@total @span(m, XE_BYTES, res, XE_RES) @pre(st < XE_NSTAT) fn xe_none(m: u64, res: u64, st: XeStat) -> u64 {
     xe_count(m, st);
     return xe_out(res, st, 0);
 }
 
-// XE_SLOW with its case (xe_out's list) in the gas field.
+// XeStat.Slow with its case (xe_out's list) in the gas field.
 @total @span(m, XE_BYTES, res, XE_RES) @pre(sub <= 20) fn xe_slow(m: u64, res: u64, sub: u64) -> u64 {
-    xe_count(m, XE_SLOW);
-    return xe_out(res, XE_SLOW, sub);
+    xe_count(m, XeStat.Slow);
+    return xe_out(res, XeStat.Slow, sub);
 }
 
 // The case of xe_tx's first refusal (the record's fields).
@@ -671,7 +678,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 // One write-set balance entry at w + wo.
 @total @span(w, XE_WSB) @pre(wo <= XE_WSL_E && tok < XE_NTOK && idx < XE_MAXA) fn xe_ws_bal(w: u64, wo: u64, tok: u64, idx: u64, lo: u64, hi: u64) -> u64 {
     let e = w + wo;
-    store64(e, XW_BAL | (tok << 8) | (idx << 32));
+    store64(e, XwKind.Bal | (tok << 8) | (idx << 32));
     store64(e + 8, lo);
     store64(e + 16, hi);
     store64(e + 24, 0);
@@ -687,13 +694,13 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 //   line 0  sender_idx, recip_idx (the sender pays: no sponsor); token_col
 //           and fee_col, the balance columns, which are the kernel's token
 //           ids (admission's column numbering is the kernel's: a column at
-//           or past XE_NTOK, XR_NOCOL included, is XE_SLOW); the flags
+//           or past XE_NTOK, XR_NOCOL included, is XeStat.Slow); the flags
 //           (XE_XF_MASK above, the kind); gas limit, valid_before, max fee
 //           and priority fee per gas, the amount (u128)
 //   line 1  intrinsic gas (the front worker's: 21000 + 16 per nonzero and
 //           4 per zero calldata byte + 13000 for the expiring nonce, or the
 //           EIP-7623 floor 21000 + 10 per token when that is more), and
-//           valid_after (nonzero: XE_SLOW)
+//           valid_after (nonzero: XeStat.Slow)
 //   line 2  the replay hash (keccak256(0x76 || signing payload || sender))
 // No floor here: the floor can't bind on this shape. Its tokens are the
 // calldata's (zero bytes + 4 x nonzero bytes), at most 4 x 100 = 400 for
@@ -748,25 +755,25 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
     let bf = load64(mi + XM_BASEFEE);
     // ---- validity (hd_aa before the fee): nothing read from state
     if prio > maxf || maxf < bf {
-        xe_none(m, res, XE_INV_PRICE);
+        xe_none(m, res, XeStat.InvPrice);
         return wo;
     }
     // hd_aa's order: the block's and the fork's gas caps (handler.tl:2282,
     // 2286), then an expired valid_before (vb != 0, now >= vb: 2303), then
     // intrinsic gas (2525); vb == 0 only after the fee check (below).
     if gl > load64(mi + XM_GASLIM) || gl > XE_TXCAP {
-        xe_none(m, res, XE_INV_GAS);
+        xe_none(m, res, XeStat.InvGas);
         return wo;
     }
     if vb != 0 && vb <= now {
-        xe_none(m, res, XE_INV_TIME);
+        xe_none(m, res, XeStat.InvTime);
         return wo;
     }
     if gl < intr {
-        xe_none(m, res, XE_INV_GAS);
+        xe_none(m, res, XeStat.InvGas);
         return wo;
     }
-    let st = XE_OK;
+    let st = XeStat.Ok;
     // price = min(max fee, base fee + priority fee)
     let price = maxf;
     if bf <= maxf - prio {
@@ -795,12 +802,12 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
             return wo;
         }
         if pbhi == 0 && pblo < maxw {
-            xe_none(m, res, XE_INV_FEE);
+            xe_none(m, res, XeStat.InvFee);
             return wo;
         }
     }
     if vb == 0 {
-        xe_none(m, res, XE_INV_TIME);
+        xe_none(m, res, XeStat.InvTime);
         return wo;
     }
     // ---- the expiring nonce (hd_ftn_mark), read only
@@ -815,7 +822,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
     let evict = 0;
     if (parts & XP_NONCE) != 0 {
         if vb <= now || vb - now > XE_WINDOW {
-            st = XE_INV_TIME;
+            st = XeStat.InvTime;
         } else {
             let hc = xe_seen_kfind(m, h);
             if hc > XE_SCAP {
@@ -826,10 +833,10 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
             }
             if hc != 0 {
                 if xe_seen_exp(m, hc - 1) > now {
-                    st = XE_INV_REPLAY;
+                    st = XeStat.InvReplay;
                 }
             }
-            if st == XE_OK && xe_zero32(ring) == 0 {
+            if st == XeStat.Ok && xe_zero32(ring) == 0 {
                 evict = 1;
                 oldc = xe_seen_kfind(m, ring);
                 if oldc > XE_SCAP {
@@ -840,12 +847,12 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
                 }
                 if oldc != 0 {
                     if xe_seen_exp(m, oldc - 1) > now {
-                        st = XE_INV_RING;
+                        st = XeStat.InvRing;
                     }
                 }
             }
         }
-        if st != XE_OK {
+        if st != XeStat.Ok {
             xe_none(m, res, st);
             return wo;
         }
@@ -888,7 +895,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
         nflo = sbb(flo, amlo, 0);
         nfhi = sbb(fhi, amhi, carry());
         if carry() != 0 {
-            st = XE_REVERT;          // InsufficientBalance: the call reverts here
+            st = XeStat.Revert;          // InsufficientBalance: the call reverts here
         } else {
             let fz = 0;
             if (flo | fhi) == 0 {
@@ -973,7 +980,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
     if (parts & XP_NONCE) != 0 {
         let dr = 0;                  // xe_seen_kdel's state: 0 done (or no eviction)
         let ne = w + wo;
-        store64(ne, XW_NONCE | (evict << 8) | (ptr << 32));
+        store64(ne, XwKind.Nonce | (evict << 8) | (ptr << 32));
         store64(ne + 8, vb);
         store64(ne + 16, 0);
         store64(ne + 24, 0);
@@ -1023,7 +1030,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
     if (parts & XP_FEE) != 0 {
         pw = 1;
     }
-    if st == XE_OK && (parts & XP_XFER) != 0 {
+    if st == XeStat.Ok && (parts & XP_XFER) != 0 {
         if same == 1 {
             // the payer's final balance: less the fee and the amount
             plo = sbb(plo, amlo, 0);
@@ -1264,7 +1271,7 @@ const XE_PFR_K = 1;
         if (load64(mi + XM_CFG + 8 * t) & XC_FEE) != 0 && fm < XE_MAXA && o <= XE_WSL_E - 32 {
             let b = m + XE_COLB * t + 16 * fm;
             xe_ws_bal(w, o, t, fm, load64(b), load64(b + 8));
-            xe_ws4(w, o + 32, XW_COLL | (t << 8), load64(mi + XM_COLL + 16 * t), load64(mi + XM_COLL + 16 * t + 8), 0);
+            xe_ws4(w, o + 32, XwKind.Coll | (t << 8), load64(mi + XM_COLL + 16 * t), load64(mi + XM_COLL + 16 * t + 8), 0);
             o = o + 64;
         }
         t = t + 1;
@@ -1273,7 +1280,7 @@ const XE_PFR_K = 1;
         rt_fatal(96);
         return o;
     }
-    xe_ws4(w, o, XW_PTR, load64(mi + XM_PTR), 0, 0);
+    xe_ws4(w, o, XwKind.Ptr, load64(mi + XM_PTR), 0, 0);
     return o + 32;
 }
 unitless xe_out.gas "the gas used, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";

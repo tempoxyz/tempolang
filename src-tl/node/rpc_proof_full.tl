@@ -114,14 +114,14 @@ fn pf_oldest() -> u64 {
         }
         rj_hex(e, el);
         mpt_sp = save;
-        let t = mm_w(n, 0);
-        if t == MM_BRANCH {
+        let t = MmKind(mm_w(n, 0));
+        if t == MmKind.Branch {
             if d >= 64 {
                 return 0;
             }
             n = mm_w(n, MM_CH + pf_nib[d]);
             d = d + 1;
-        } else if t == MM_EXT {
+        } else if t == MmKind.Ext {
             let pl = mm_w(n, MM_PL);
             if d > 64 || pl > 64 - d || mem_eq(mm_at(mm_w(n, MM_PA), pl), mem_sl(bufaddr(pf_nib), 64, d, pl), pl) == 0 {
                 return 0;
@@ -153,3 +153,4 @@ fn pf_oldest() -> u64 {
     }
     return pf_walk(load64(mem_sl(st_ar(a), ST_A_SIZE, ST_A_SNODE, 8)), key32, 32);
 }
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

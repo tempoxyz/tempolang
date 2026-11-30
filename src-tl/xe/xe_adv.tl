@@ -5,47 +5,50 @@
 // half-full ring with live and expired entries) and then blocks whose
 // transactions stress what the parallel model must get right:
 //
-//   XA_HOTSND   the block's hot sender, many times
-//   XA_SELF     recipient == sender
-//   XA_CREDIT   a spend only an earlier (or later) same-block credit covers
-//   XA_SAMETOK  fee token == transfer token, amount near balance - fee
-//   XA_DUPH     a replay hash from this block or a recent one
-//   XA_EXPIRED  past valid_before, no valid_before, past the window, a bad
+//   XaCase.HotSnd   the block's hot sender, many times
+//   XaCase.Self     recipient == sender
+//   XaCase.Credit   a spend only an earlier (or later) same-block credit covers
+//   XaCase.SameTok  fee token == transfer token, amount near balance - fee
+//   XaCase.DupH     a replay hash from this block or a recent one
+//   XaCase.Expired  past valid_before, no valid_before, past the window, a bad
 //               price or gas limit
-//   XA_GENERAL  sponsored (fee payer != sender, sometimes == sender) on an
+//   XaCase.General  sponsored (fee payer != sender, sometimes == sender) on an
 //               expiring nonce, or a 2D nonce (right, early or late)
-//   XA_ZERO     amount 0
-//   XA_EXACT    the balance exactly the amount (or amount plus fee)
-//   XA_FRESH    a recipient with no balance (0 -> x)
-//   XA_OOG      a gas limit between the plain call's gas and the 0 -> x one
-//   XA_FEELOW   a max fee far above the price (fee check above the charge)
-//   XA_EVICT    a hash some ring slot holds (eviction meets insertion)
+//   XaCase.Zero     amount 0
+//   XaCase.Exact    the balance exactly the amount (or amount plus fee)
+//   XaCase.Fresh    a recipient with no balance (0 -> x)
+//   XaCase.Oog      a gas limit between the plain call's gas and the 0 -> x one
+//   XaCase.FeeLow   a max fee far above the price (fee check above the charge)
+//   XaCase.Evict    a hash some ring slot holds (eviction meets insertion)
 //
 // xa_fp = 1 adds the footprinted general ops (the last section; off by
 // default, when the stream is exactly what it always was).
 //
 // Knobs: xa_world's choices (xr_na accounts, xr_nt tokens, xa_nblk block
 // size, xr_rs ring size, xr_mexp window, xa_nh hash ids, xa_w weights);
-// xa_multi (set by the driver, 0 by default: XA_EXPIRED then draws exactly
-// what it always did) gives half the XA_EXPIRED transactions a second
+// xa_multi (set by the driver, 0 by default: XaCase.Expired then draws exactly
+// what it always did) gives half the XaCase.Expired transactions a second
 // defect, so the order of hd_aa's checks shows.
+
+enum XaCase {
+    Plain,
+    HotSnd,
+    Self,
+    Credit,
+    SameTok,
+    DupH,
+    Expired,
+    General,
+    Zero,
+    Exact,
+    Fresh,
+    Oog,
+    FeeLow,
+    Evict,
+}
 
 @deterministic;
 
-const XA_PLAIN = 0;
-const XA_HOTSND = 1;
-const XA_SELF = 2;
-const XA_CREDIT = 3;
-const XA_SAMETOK = 4;
-const XA_DUPH = 5;
-const XA_EXPIRED = 6;
-const XA_GENERAL = 7;
-const XA_ZERO = 8;
-const XA_EXACT = 9;
-const XA_FRESH = 10;
-const XA_OOG = 11;
-const XA_FEELOW = 12;
-const XA_EVICT = 13;
 const XA_NC = 14;
 
 var xa_rng: u64;
@@ -60,7 +63,7 @@ var xa_cc: [u64; 16];                // transactions per case
 var xa_hs: u64;                      // the block's hot sender
 var xa_n2: [u64; 64];                // the next 2D nonce per account in this block
 var xa_calm: u64;                    // 1: a calm block (rich senders, small amounts)
-var xa_multi: u64;                   // 1: an XA_EXPIRED transaction may get two of its defects (0 by default)
+var xa_multi: u64;                   // 1: an XaCase.Expired transaction may get two of its defects (0 by default)
 
 fn xa_next() -> u64 {
     xa_rng = wadd(xa_rng, 0x9e3779b97f4a7c15);
@@ -172,7 +175,7 @@ fn xa_world(seed: u64, c: u64) -> u64 {
     i = 0;
     while i < XA_NC fuel XA_NC {
         let w = xa_in(1, 8);
-        if i == XA_PLAIN {
+        if i == XaCase.Plain {
             w = 12;
         }
         if xa_pct(15) == 1 {
@@ -236,18 +239,18 @@ fn xa_env() -> u64 {
     return 0;
 }
 
-fn xa_case() -> u64 {
+fn xa_case() -> XaCase {
     let x = xa_below(xa_wsum);
     let i = 0;
     while i < XA_NC fuel XA_NC {
         let w = xa_w[i];
         if x < w {
-            return i;
+            return XaCase(i);
         }
         x = x - w;
         i = i + 1;
     }
-    return XA_PLAIN;
+    return XaCase.Plain;
 }
 
 // Appends a hot transaction with default fields to block b: its index, or
@@ -287,7 +290,7 @@ fn xa_tx(b: u64, cs: u64) -> u64 {
         xr_fset(b, n, f, 0);
         f = f + 1;
     }
-    xr_fset(b, n, XF_KIND, XK_HOT);
+    xr_fset(b, n, XF_KIND, XrKind.Hot);
     xr_fset(b, n, XF_SND, snd);
     xr_fset(b, n, XF_RCP, rcp);
     xr_fset(b, n, XF_PAY, snd);
@@ -390,23 +393,23 @@ fn xa_expire(b: u64, j: u64) -> u64 {
 }
 
 // One case's transactions appended to block b.
-fn xa_gen(b: u64, cs: u64) -> u64 {
+fn xa_gen(b: u64, cs: XaCase) -> u64 {
     let j = xa_tx(b, cs);
     if j >= XR_MN {
         return 0;
     }
     let ttk = xr_f(b, j, XF_TTK);
     let snd = xr_f(b, j, XF_SND);
-    if cs == XA_HOTSND {
+    if cs == XaCase.HotSnd {
         xa_sender(b, j, xa_hs);
         let bal = xr_bal_get(0, ttk, xa_hs);
         xr_fset(b, j, XF_AMT, xa_below(bal / 6 + 1));
         if xa_pct(50) == 1 {
             xr_fset(b, j, XF_FTK, ttk);
         }
-    } else if cs == XA_SELF {
+    } else if cs == XaCase.Self {
         xr_fset(b, j, XF_RCP, snd);
-    } else if cs == XA_CREDIT {
+    } else if cs == XaCase.Credit {
         // s spends more than it has; a rich account credits the rest
         let s = snd;
         let bs = xr_bal_get(0, ttk, s);
@@ -420,7 +423,7 @@ fn xa_gen(b: u64, cs: u64) -> u64 {
             amt = amt - ex;
         }
         xr_fset(b, j, XF_AMT, amt);
-        let k = xa_tx(b, XA_CREDIT);
+        let k = xa_tx(b, XaCase.Credit);
         if k < XR_MN {
             xa_sender(b, k, xa_rich(ttk));
             xr_fset(b, k, XF_TTK, ttk);
@@ -437,9 +440,9 @@ fn xa_gen(b: u64, cs: u64) -> u64 {
                 }
             }
         }
-    } else if cs == XA_SAMETOK && xa_calm == 1 {
+    } else if cs == XaCase.SameTok && xa_calm == 1 {
         xr_fset(b, j, XF_FTK, ttk);
-    } else if cs == XA_SAMETOK {
+    } else if cs == XaCase.SameTok {
         xr_fset(b, j, XF_FTK, ttk);
         let bs = xr_bal_get(0, ttk, snd);
         let co = xa_coll(b, j);
@@ -451,23 +454,23 @@ fn xa_gen(b: u64, cs: u64) -> u64 {
             }
             xr_fset(b, j, XF_AMT, rest);
         }
-    } else if cs == XA_DUPH {
+    } else if cs == XaCase.DupH {
         xr_fset(b, j, XF_HASH, xa_old_hash());
-    } else if cs == XA_EXPIRED {
+    } else if cs == XaCase.Expired {
         xa_expire(b, j);
         if xa_multi == 1 && xa_pct(50) == 1 {
             xa_expire(b, j);         // a second one: which check fails first
         }
-    } else if cs == XA_GENERAL {
+    } else if cs == XaCase.General {
         if xa_pct(50) == 1 {
-            xr_fset(b, j, XF_KIND, XK_SPON);
+            xr_fset(b, j, XF_KIND, XrKind.Spon);
             let p = xa_rich(xr_f(b, j, XF_FTK));
             if xa_pct(10) == 1 {
                 p = snd;
             }
             xr_fset(b, j, XF_PAY, p);
         } else {
-            xr_fset(b, j, XF_KIND, XK_TWOD);
+            xr_fset(b, j, XF_KIND, XrKind.TwoD);
             xr_fset(b, j, XF_VB, 0);
             let nn = xa_n2[snd % 64];
             if xa_pct(80) == 1 {
@@ -478,9 +481,9 @@ fn xa_gen(b: u64, cs: u64) -> u64 {
             }
             xr_fset(b, j, XF_NONCE, nn);
         }
-    } else if cs == XA_ZERO {
+    } else if cs == XaCase.Zero {
         xr_fset(b, j, XF_AMT, 0);
-    } else if cs == XA_EXACT {
+    } else if cs == XaCase.Exact {
         let bs = xr_bal_get(0, ttk, snd);
         if xr_f(b, j, XF_FTK) == ttk {
             let co = xa_coll(b, j);
@@ -490,18 +493,18 @@ fn xa_gen(b: u64, cs: u64) -> u64 {
         } else {
             xr_fset(b, j, XF_AMT, bs);
         }
-    } else if cs == XA_FRESH {
+    } else if cs == XaCase.Fresh {
         xr_fset(b, j, XF_RCP, xa_fresh(ttk));
         xr_fset(b, j, XF_AMT, xa_in(1, 100));
-    } else if cs == XA_OOG {
+    } else if cs == XaCase.Oog {
         xr_fset(b, j, XF_GL, xa_in(XR_INTR + 9000, 14000));
         if xa_pct(50) == 1 {
             xr_fset(b, j, XF_RCP, xa_fresh(ttk));
         }
-    } else if cs == XA_FEELOW {
+    } else if cs == XaCase.FeeLow {
         xr_fset(b, j, XF_MAXF, xr_add(xr_bf, 40));
         xr_fset(b, j, XF_GL, xa_in(XR_INTR + 300000, 300000));
-    } else if cs == XA_EVICT {
+    } else if cs == XaCase.Evict {
         // a hash a ring slot near the pointer holds
         let p = xr_ptr_get(0);
         let q = xr_add(p, xa_below(wadd(xa_nblk, 1)));
@@ -518,24 +521,24 @@ fn xa_gen(b: u64, cs: u64) -> u64 {
 // A calm block's case: plain transfers mostly, the hot sender, self,
 // fee token == transfer token, zero amounts, and now and then a spend
 // only a same-block credit covers.
-fn xa_case_calm() -> u64 {
+fn xa_case_calm() -> XaCase {
     if xa_pct(8) == 1 {
-        return XA_CREDIT;
+        return XaCase.Credit;
     }
     let k = xa_below(8);
     if k == 4 {
-        return XA_HOTSND;
+        return XaCase.HotSnd;
     }
     if k == 5 {
-        return XA_SELF;
+        return XaCase.Self;
     }
     if k == 6 {
-        return XA_SAMETOK;
+        return XaCase.SameTok;
     }
     if k == 7 {
-        return XA_ZERO;
+        return XaCase.Zero;
     }
-    return XA_PLAIN;
+    return XaCase.Plain;
 }
 
 // Appends a block's new transactions to block b (which may already hold
@@ -573,7 +576,7 @@ fn xa_block(b: u64) -> u64 {
         let ng = xa_below(3);
         let g = 0;
         while g < ng && g < 3 fuel 3 {
-            xa_gen(b, XA_GENERAL);
+            xa_gen(b, XaCase.General);
             g = g + 1;
         }
         return 0;
@@ -604,34 +607,36 @@ fn xa_block(b: u64) -> u64 {
 // credits) and a block's draws are general ops xa_fpp percent of the time,
 // in these cases (xa_fw weights; XF_CASE 16 + case):
 //
-//   XA_F_MINT    a mint by an issuer, sometimes two to an account holding none
-//   XA_F_MINTHOT a mint to the block's hot sender, who spends more than it
+//   XaOp.Mint    a mint by an issuer, sometimes two to an account holding none
+//   XaOp.MintHot a mint to the block's hot sender, who spends more than it
 //                held before (in either order)
-//   XA_F_CAP     past the supply cap: one mint, or two only together
-//   XA_F_BURN    a burn: within, near or past the balance, by an issuer or
+//   XaOp.Cap     past the supply cap: one mint, or two only together
+//   XaOp.Burn    a burn: within, near or past the balance, by an issuer or
 //                the hot sender
-//   XA_F_SETCAP  a new cap (sometimes below the supply), then sometimes a
+//   XaOp.SetCap  a new cap (sometimes below the supply), then sometimes a
 //                mint between the old cap and the new
-//   XA_F_OPEN    a channel open: an id the block opened already, the hot
+//   XaOp.Open    a channel open: an id the block opened already, the hot
 //                sender near its balance, a zero deposit, another token's id
-//   XA_F_ZDEP    a portal deposit, by the hot sender, two on one portal
-//   XA_F_ZWD     a withdrawal near or past the portal's balance
-//   XA_F_VAULT   a vault deposit or redemption
-//   XA_F_FEETOK  a burn, open or deposit in the sender's fee token, its
+//   XaOp.ZDep    a portal deposit, by the hot sender, two on one portal
+//   XaOp.ZWd     a withdrawal near or past the portal's balance
+//   XaOp.Vault   a vault deposit or redemption
+//   XaOp.FeeTok  a burn, open or deposit in the sender's fee token, its
 //                amount near the balance less the fee
-//   XA_F_ROLE    the token's admin revokes an issuer (or grants an
+//   XaOp.Role    the token's admin revokes an issuer (or grants an
 //                account) the issuer role, then sometimes that account mints
-const XA_F_MINT = 0;
-const XA_F_MINTHOT = 1;
-const XA_F_CAP = 2;
-const XA_F_BURN = 3;
-const XA_F_SETCAP = 4;
-const XA_F_OPEN = 5;
-const XA_F_ZDEP = 6;
-const XA_F_ZWD = 7;
-const XA_F_VAULT = 8;
-const XA_F_FEETOK = 9;
-const XA_F_ROLE = 10;
+enum XaOp {
+    Mint,
+    MintHot,
+    Cap,
+    Burn,
+    SetCap,
+    Open,
+    ZDep,
+    ZWd,
+    Vault,
+    FeeTok,
+    Role,
+}
 const XA_FNC = 11;
 
 var xa_fp: u64;                      // 1: general ops (tests/xe_fprop.tl)
@@ -656,7 +661,7 @@ fn xa_fworld(c: u64) -> u64 {
         i = i + 1;
     }
     if xa_fwsum == 0 {
-        xa_fw[XA_F_MINT] = 1;
+        xa_fw[XaOp.Mint] = 1;
         xa_fwsum = 1;
     }
     let t = 0;
@@ -700,18 +705,18 @@ fn xa_fworld(c: u64) -> u64 {
     return 0;
 }
 
-fn xa_fcase() -> u64 {
+fn xa_fcase() -> XaOp {
     let x = xa_below(xa_fwsum);
     let i = 0;
     while i < XA_FNC fuel XA_FNC {
         let w = xa_fw[i];
         if x < w {
-            return i;
+            return XaOp(i);
         }
         x = x - w;
         i = i + 1;
     }
-    return XA_F_MINT;
+    return XaOp.Mint;
 }
 
 // An issuer of token t (committed state 0), or any account.
@@ -750,7 +755,7 @@ fn xa_room(t: u64) -> u64 {
 
 // Appends general op kind by sender s on token t to block b: its index, or
 // XR_MN when b is full. The caller sets the amount and the rest.
-fn xa_ftx(b: u64, kind: u64, s: u64, t: u64, cs: u64) -> u64 {
+fn xa_ftx(b: u64, kind: XrKind, s: u64, t: u64, cs: u64) -> u64 {
     let n = xr_len(b);
     if n >= XR_MN || s >= XR_MA || t >= XR_MT {
         return XR_MN;
@@ -766,19 +771,19 @@ fn xa_ftx(b: u64, kind: u64, s: u64, t: u64, cs: u64) -> u64 {
         ftk = xa_tok();
     }
     let base = XG_MINT;
-    if kind == XK_BURN {
+    if kind == XrKind.Burn {
         base = XG_BURN;
-    } else if kind == XK_SETCAP {
+    } else if kind == XrKind.SetCap {
         base = XG_CAP;
-    } else if kind == XK_OPEN {
+    } else if kind == XrKind.Open {
         base = XG_OPEN;
-    } else if kind == XK_ZDEP {
+    } else if kind == XrKind.ZDep {
         base = XG_ZDEP;
-    } else if kind == XK_ZWD {
+    } else if kind == XrKind.ZWd {
         base = XG_ZWD;
-    } else if kind == XK_ROLE {
+    } else if kind == XrKind.Role {
         base = XG_ROLE;
-    } else if kind == XK_VDEP || kind == XK_VWD {
+    } else if kind == XrKind.VDep || kind == XrKind.VWd {
         base = XG_VDEP;
     }
     let gl = xr_add(XR_INTR + base, xa_in(6000, 30000));
@@ -816,8 +821,8 @@ fn xa_fcoll(b: u64, j: u64) -> u64 {
 }
 
 // A mint of amount m by an issuer of t to r.
-fn xa_mint(b: u64, t: u64, r: u64, m: u64, cs: u64) -> u64 {
-    let j = xa_ftx(b, XK_MINT, xa_issuer(t), t, cs);
+fn xa_mint(b: u64, t: u64, r: u64, m: u64, cs: XaOp) -> u64 {
+    let j = xa_ftx(b, XrKind.Mint, xa_issuer(t), t, cs);
     if j < XR_MN {
         xr_fset(b, j, XF_RCP, r);
         xr_fset(b, j, XF_AMT, m);
@@ -830,7 +835,7 @@ fn xa_fgen(b: u64) -> u64 {
     let cs = xa_fcase();
     let t = xa_tok();
     let room = xa_room(t);
-    if cs == XA_F_MINT {
+    if cs == XaOp.Mint {
         let r = xa_held(t);
         let fr = xa_pct(20);
         if fr == 1 {
@@ -840,13 +845,13 @@ fn xa_fgen(b: u64) -> u64 {
         if fr == 1 && xa_pct(50) == 1 {
             xa_mint(b, t, r, xa_below(room / 3 + 2), cs);   // 0 -> x, then x -> y
         }
-    } else if cs == XA_F_MINTHOT {
+    } else if cs == XaOp.MintHot {
         let m = xa_in(1, room / 4 + 1);
         let first = xa_pct(70);
         if first == 1 {
             xa_mint(b, t, xa_hs, m, cs);
         }
-        let k = xa_tx(b, XA_HOTSND);
+        let k = xa_tx(b, XaCase.HotSnd);
         if k < XR_MN {
             xr_fset(b, k, XF_TTK, t);
             xa_sender(b, k, xa_hs);
@@ -855,7 +860,7 @@ fn xa_fgen(b: u64) -> u64 {
         if first == 0 {
             xa_mint(b, t, xa_hs, m, cs);
         }
-    } else if cs == XA_F_CAP {
+    } else if cs == XaOp.Cap {
         if xa_pct(50) == 1 {
             xa_mint(b, t, xa_held(t), xr_add(room, xa_in(1, 500)), cs);
         } else {
@@ -863,12 +868,12 @@ fn xa_fgen(b: u64) -> u64 {
             xa_mint(b, t, xa_held(t), m, cs);
             xa_mint(b, t, xa_held(t), m, cs);
         }
-    } else if cs == XA_F_BURN {
+    } else if cs == XaOp.Burn {
         let s = xa_issuer(t);
         if xa_pct(30) == 1 {
             s = xa_hs;
         }
-        let j = xa_ftx(b, XK_BURN, s, t, cs);
+        let j = xa_ftx(b, XrKind.Burn, s, t, cs);
         if j < XR_MN {
             let bs = xr_bal_get(0, t, s);
             let amt = xa_below(bs / 2 + 1);
@@ -880,20 +885,20 @@ fn xa_fgen(b: u64) -> u64 {
             }
             xr_fset(b, j, XF_AMT, amt);
         }
-    } else if cs == XA_F_SETCAP {
+    } else if cs == XaOp.SetCap {
         let sup = xr_x_get(0, XO_SUP + t);
         let nc = xr_add(sup, xa_below(3000));
         if xa_pct(15) == 1 && sup > 600 {
             nc = xr_sub(sup, xa_in(1, 500));
         }
-        let j = xa_ftx(b, XK_SETCAP, xa_issuer(t), t, cs);
+        let j = xa_ftx(b, XrKind.SetCap, xa_issuer(t), t, cs);
         if j < XR_MN {
             xr_fset(b, j, XF_AMT, nc);
         }
         if nc >= sup && xa_pct(50) == 1 {
             xa_mint(b, t, xa_held(t), xr_add(nc - sup, xa_in(1, 500)), cs);
         }
-    } else if cs == XA_F_OPEN || (cs == XA_F_FEETOK && xa_pct(33) == 1) {
+    } else if cs == XaOp.Open || (cs == XaOp.FeeTok && xa_pct(33) == 1) {
         let s = xa_acct();
         if xa_pct(30) == 1 {
             s = xa_hs;
@@ -910,7 +915,7 @@ fn xa_fgen(b: u64) -> u64 {
         if xa_pct(10) == 1 {
             ct = xa_tok();
         }
-        let j = xa_ftx(b, XK_OPEN, s, ct, cs);
+        let j = xa_ftx(b, XrKind.Open, s, ct, cs);
         if j < XR_MN {
             let bs = xr_bal_get(0, ct, s);
             let amt = xa_below(bs / 2 + 1);
@@ -920,7 +925,7 @@ fn xa_fgen(b: u64) -> u64 {
             if xa_pct(5) == 1 {
                 amt = 0;
             }
-            if cs == XA_F_FEETOK {
+            if cs == XaOp.FeeTok {
                 xr_fset(b, j, XF_FTK, ct);
                 let co = xa_fcoll(b, j);
                 if bs > co {
@@ -931,7 +936,7 @@ fn xa_fgen(b: u64) -> u64 {
             xr_fset(b, j, XF_HASH, ch);
             xa_lch = wadd(ch, 1);
         }
-    } else if cs == XA_F_ZDEP || (cs == XA_F_FEETOK && xa_pct(50) == 1) {
+    } else if cs == XaOp.ZDep || (cs == XaOp.FeeTok && xa_pct(50) == 1) {
         let z = xa_below(XR_MZ);
         let nd = 1;
         if xa_pct(40) == 1 {
@@ -943,11 +948,11 @@ fn xa_fgen(b: u64) -> u64 {
             if d == 0 && xa_pct(40) == 1 {
                 s = xa_hs;
             }
-            let j = xa_ftx(b, XK_ZDEP, s, t, cs);
+            let j = xa_ftx(b, XrKind.ZDep, s, t, cs);
             if j < XR_MN {
                 let bs = xr_bal_get(0, t, s);
                 let amt = xa_below(bs / 3 + 1);
-                if cs == XA_F_FEETOK {
+                if cs == XaOp.FeeTok {
                     xr_fset(b, j, XF_FTK, t);
                     let co = xa_fcoll(b, j);
                     if bs > co {
@@ -959,13 +964,13 @@ fn xa_fgen(b: u64) -> u64 {
             }
             d = d + 1;
         }
-    } else if cs == XA_F_ZWD {
+    } else if cs == XaOp.ZWd {
         let z = xa_below(XR_MZ);
         let s = xr_x_get(0, XO_ZSQ + z % XR_MZ);
         if xa_pct(15) == 1 {
             s = xa_acct();
         }
-        let j = xa_ftx(b, XK_ZWD, s, t, cs);
+        let j = xa_ftx(b, XrKind.ZWd, s, t, cs);
         if j < XR_MN {
             let zb = xr_x_get(0, xr_o_zt(XO_ZBAL, z, t));
             let amt = xa_below(xr_add(zb, 200));
@@ -980,7 +985,7 @@ fn xa_fgen(b: u64) -> u64 {
             xr_fset(b, j, XF_HASH, z);
             xr_fset(b, j, XF_RCP, r);
         }
-    } else if cs == XA_F_ROLE {
+    } else if cs == XaOp.Role {
         let a = xa_issuer(t);
         let has = 0;
         if xa_pct(40) == 1 {
@@ -991,35 +996,35 @@ fn xa_fgen(b: u64) -> u64 {
         if xa_pct(10) == 1 {
             ad = xa_acct();
         }
-        let j = xa_ftx(b, XK_ROLE, ad, t, cs);
+        let j = xa_ftx(b, XrKind.Role, ad, t, cs);
         if j < XR_MN {
             xr_fset(b, j, XF_RCP, a);
             xr_fset(b, j, XF_AMT, has);
         }
         if xa_pct(60) == 1 {
-            let k = xa_ftx(b, XK_MINT, a, t, cs);
+            let k = xa_ftx(b, XrKind.Mint, a, t, cs);
             if k < XR_MN {
                 xr_fset(b, k, XF_RCP, xa_held(t));
                 xr_fset(b, k, XF_AMT, xa_below(room / 3 + 2));
             }
         }
-    } else if cs == XA_F_VAULT {
+    } else if cs == XaOp.Vault {
         let s = xa_acct();
         if xa_pct(50) == 1 {
-            let j = xa_ftx(b, XK_VDEP, s, t, cs);
+            let j = xa_ftx(b, XrKind.VDep, s, t, cs);
             if j < XR_MN {
                 xr_fset(b, j, XF_AMT, xa_below(xr_bal_get(0, t, s) / 3 + 1));
             }
         } else {
-            let j = xa_ftx(b, XK_VWD, s, t, cs);
+            let j = xa_ftx(b, XrKind.VWd, s, t, cs);
             if j < XR_MN {
                 xr_fset(b, j, XF_AMT, xa_below(xr_add(xr_x_get(0, xr_o_ta(XO_VSH, t, s)), 2)));
             }
         }
     } else {
-        // XA_F_FEETOK's burn
+        // XaOp.FeeTok's burn
         let s = xa_issuer(t);
-        let j = xa_ftx(b, XK_BURN, s, t, cs);
+        let j = xa_ftx(b, XrKind.Burn, s, t, cs);
         if j < XR_MN {
             xr_fset(b, j, XF_FTK, t);
             let bs = xr_bal_get(0, t, s);

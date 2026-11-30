@@ -531,7 +531,7 @@ var tl_vf: u64;
     let tx = rt_alloc(1048576);
     let mx = rt_alloc(4096);
     tl_fd = sk_connect(2130706433, port);
-    if nc_dial(c, tl_fd, 0, 0, sk, bufaddr(tr_ns), 5, lpk) != 0 {
+    if nc_dial(c, tl_fd, 0, 0, sk, bufaddr(tr_ns), 5, lpk) != NsErr.None {
         exit(20);
     }
     let out = rt_alloc(4096);

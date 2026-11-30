@@ -33,7 +33,7 @@
 // (XS_W_NIB_SHIFT, nibble + 1; the rest none, routed by kid & 15), set here
 // before each post (xr_carry) from a hash of the entry's index, so the
 // draws stay MODE 1's. CANARY 40 (this test's, not r3's): block 3's first
-// carried nibble is wrong, which r3 must stop with R3_E_WS.
+// carried nibble is wrong, which r3 must stop with R3Err.Ws.
 
 const XR_NA = 40;
 const XR_NS = 256;
@@ -471,7 +471,7 @@ fn xr_shard(s: u64, q: u64) -> u64 {
     let j = q;
     while j < xr_nw && j < XR_LMAX && k < m fuel 8192 {
         if j % 3 == s {
-            xw_se_set(xq_slot(p, f, k, XS_SLE), xr_wk[j], XS_K_SLOT, xr_svp(xr_wl[j]), bufaddr(xr_z));
+            xw_se_set(xq_slot(p, f, k, XS_SLE), xr_wk[j], XsKind.Slot, xr_svp(xr_wl[j]), bufaddr(xr_z));
             k = k + 1;
         }
         j = j + 1;
@@ -489,7 +489,7 @@ fn xr_carry(n: u64, a: u64, b: u64) -> u64 {
         j = j + 1;
         let e = xw_ent(i);
         let kk = load64(e);
-        if ((kk >> 32) & 255) == XS_K_SLOT && (wmul(i, 11400714819323198485) >> 63) == 1 {
+        if ((kk >> 32) & 255) == XsKind.Slot && (wmul(i, 11400714819323198485) >> 63) == 1 {
             let nb = (load8(xk_hslot(kk & 4294967295)) >> 4) + 1;
             if xr_badnib == 1 && n == 3 {
                 nb = nb % 16 + 1;
@@ -509,7 +509,7 @@ fn xr_post_ws(p: R3Prod, n: u64) -> u64 {
     let i = 0;
     while i < xr_nw && i < XR_LMAX fuel 8192 {
         let k = xr_wl[i] % XR_NK;
-        let kid = xk_intern(o, xr_ap(k / XR_NS), xr_sp(k % XR_NS), XS_K_SLOT);
+        let kid = xk_intern(o, xr_ap(k / XR_NS), xr_sp(k % XR_NS), XsKind.Slot);
         if kid == 0 {
             return xr_fail(1, n, k);
         }
@@ -524,8 +524,8 @@ fn xr_post_ws(p: R3Prod, n: u64) -> u64 {
     let off = xw_off();
     i = 0;
     while i < xr_nd && i < XR_NA fuel 40 {
-        let kd = xk_intern(o, xr_ap(xr_dl[i]), bufaddr(xr_z), XS_K_ABAL);
-        if kd == 0 || xw_put(b, kd, XS_K_DEL, bufaddr(xr_z), bufaddr(xr_z)) != 0 {
+        let kd = xk_intern(o, xr_ap(xr_dl[i]), bufaddr(xr_z), XsKind.ABal);
+        if kd == 0 || xw_put(b, kd, XsKind.Del, bufaddr(xr_z), bufaddr(xr_z)) != 0 {
             xr_fail(3, n, i);
         }
         i = i + 1;
@@ -534,12 +534,12 @@ fn xr_post_ws(p: R3Prod, n: u64) -> u64 {
     i = 0;
     while i < xr_ng && i < XR_NA fuel 40 {
         let a = xr_gl[i] % XR_NA;
-        let ka = xk_intern(o, xr_ap(a), bufaddr(xr_z), XS_K_ABAL);
+        let ka = xk_intern(o, xr_ap(a), bufaddr(xr_z), XsKind.ABal);
         if ka == 0 {
             xr_fail(4, n, i);
         } else if xr_ae[a] == 1 {
             xr_word(bufaddr(xr_v), xr_an[a]);
-            if xw_put(b, ka, XS_K_ABAL, xr_bal(a), bufaddr(xr_z)) != 0 || xw_put(b, ka, XS_K_ANONCE, bufaddr(xr_v), bufaddr(xr_z)) != 0 || xw_put(b, ka, XS_K_ACH, xr_code(a), bufaddr(xr_z)) != 0 || xw_put(b, ka, XS_K_ACC, xr_cc(a), bufaddr(xr_z)) != 0 {
+            if xw_put(b, ka, XsKind.ABal, xr_bal(a), bufaddr(xr_z)) != 0 || xw_put(b, ka, XsKind.ANonce, bufaddr(xr_v), bufaddr(xr_z)) != 0 || xw_put(b, ka, XsKind.ACh, xr_code(a), bufaddr(xr_z)) != 0 || xw_put(b, ka, XsKind.Acc, xr_cc(a), bufaddr(xr_z)) != 0 {
                 xr_fail(5, n, i);
             }
         }
@@ -556,7 +556,7 @@ fn xr_post_ws(p: R3Prod, n: u64) -> u64 {
     let q = xr_nw / 3;
     i = 0;
     while i < q && i < XR_LMAX fuel 8192 {
-        if xw_put(b, xr_wk[i], XS_K_SLOT, xr_svp(xr_wl[i]), bufaddr(xr_z)) != 0 {
+        if xw_put(b, xr_wk[i], XsKind.Slot, xr_svp(xr_wl[i]), bufaddr(xr_z)) != 0 {
             xr_fail(7, n, i);
         }
         i = i + 1;
@@ -622,7 +622,7 @@ fn xr_frees(n: u64) -> u64 {
     let j = 0;
     while j < m && j < 40 fuel 40 {
         let k = xr_below(XR_NK);
-        let kid = xk_find(o, xr_ap(k / XR_NS), xr_sp(k % XR_NS), XS_K_SLOT);
+        let kid = xk_find(o, xr_ap(k / XR_NS), xr_sp(k % XR_NS), XsKind.Slot);
         if kid != 0 && xk_freed(kid) == 0 {
             xk_free(o, kid, n);
         }

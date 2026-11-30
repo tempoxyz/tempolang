@@ -61,10 +61,10 @@ mutant() {
 
 # The incremental trie descends into an extension whose path merely shares
 # a prefix with the key (not all of it), skipping the split for the new leaf.
-mutant ext_prefix_descend mpt_mem.tl 's/if t == MM_EXT && c == pl \{/if t == MM_EXT && c > 0 {/'
+mutant ext_prefix_descend mpt_mem.tl 's/if t == MmKind\.Ext && c == pl \{/if t == MmKind.Ext && c > 0 {/'
 # An insert does not invalidate the cached references on its path, so the
 # root keeps reflecting the pre-insert trie.
-mutant insert_keeps_cached_ref mpt_mem.tl 's/(let t = load64\(s\);\n)    store64\(s \+ 8 \* MM_DIRTY, 1\);\n(    if t == MM_BRANCH \{)/$1$2/'
+mutant insert_keeps_cached_ref mpt_mem.tl 's/(let t = MmKind\(load64\(s\)\);\n)    store64\(s \+ 8 \* MM_DIRTY, 1\);\n(    if t == MmKind\.Branch \{)/$1$2/'
 # A leaf's new value goes in its old buffer even when it is longer than
 # the buffer, over whatever the pool holds after it.
 mutant value_reuse_overflow mpt_mem.tl 's/if wadd\(vl, 8\) \/ 8 > wadd\(load64\(s \+ 8 \* MM_VL\), 8\) \/ 8 \|\| vp < mm_cow_lim \{/if vl > 1048576 || vp < mm_cow_lim {/'
@@ -75,7 +75,7 @@ mutant value_reuse_overflow mpt_mem.tl 's/if wadd\(vl, 8\) \/ 8 > wadd\(load64\(
 # mm_madv lets MADV_DONTNEED (4) through.)
 mutant prefault_frees_live mpt_mem.tl 's/mm_madv\(lo, hi - lo, 23\);\n    mm_popd = hi;/mm_madv(mm_pool, wsub(hi, mm_pool), 4);\n    mm_popd = hi;/; s/if adv != 10 && adv != 11 && adv != 23 \{/if adv != 4 && adv != 10 && adv != 11 && adv != 23 {/'
 # Path copying copies a branch as a leaf (its upper children are lost).
-mutant cow_branch_short mpt_mem.tl 's/    let sz = mm_nsz\(load64\(s\)\);\n    mm_pp/    let sz = 128;\n    mm_pp/'
+mutant cow_branch_short mpt_mem.tl 's/    let sz = mm_nsz\(MmKind\(load64\(s\)\)\);\n    mm_pp/    let sz = 128;\n    mm_pp/'
 # The batched flush encodes a height's nodes before the hashes of the
 # height below are written (parents embed stale child references).
 # A rebuild's grouped insert loses slots (every one lands on the first).

@@ -217,11 +217,11 @@ var px_zk: [u8; 32];         // zero: the slot word of an account key
 
 
 
-@total @span(e, 64, a20, 20, k32, 32) fn px_bw_same(e: u64, kind: u64, a20: u64, k32: u64) -> u64 {
+@total @span(e, 64, a20, 20, k32, 32) fn px_bw_same(e: u64, kind: PxKind, a20: u64, k32: u64) -> u64 {
     if load64(e) != kind || load64(e + 8) != load64(a20) || load64(e + 16) != load64(a20 + 8) || load64(e + 20) != load64(a20 + 12) {
         return 0;
     }
-    if kind == PX_W_SLOT && w_eq(e + 32, k32) == 0 {
+    if kind == PxKind.WSlot && w_eq(e + 32, k32) == 0 {
         return 0;
     }
     return 1;
@@ -547,3 +547,4 @@ fn px_fxw(i: u64) -> u64 {
 }
 
 unitless exec_par_time "TL_PAR_TIME's switch (on: the split timers), read from the environment, not a time";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

@@ -1117,3 +1117,4 @@ fn main() -> u64 {
     }
     return 0;
 }
+@kinds("outside the node: compares its T_ kinds as numbers");

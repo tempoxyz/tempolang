@@ -317,7 +317,7 @@ fn xpp_close() -> u64 {
     let gl = imp_p_gas_limit;
     let f = imp_hf_at(ts);
     let shared = gl / 10;
-    if f >= HF_T4 {
+    if hf_at(f, Hardfork.T4) {
         shared = 0;
     }
     let general = imp_general_gas(f, gl, shared);
@@ -352,7 +352,7 @@ fn xpp_close() -> u64 {
     xpp_str(bufaddr(xpp_rh), 32);     // requests hash
     xpp_close();
     // consensus context; from T14 none without a proposer key (node/propose.tl pr_block_w)
-    if f < HF_T14 || hd_iszero(bufaddr(vt_ctx_leader), 32) == 0 {
+    if hf_before(f, Hardfork.T14) || hd_iszero(bufaddr(vt_ctx_leader), 32) == 0 {
         xpp_open();
         xpp_u64(vt_ctx_epoch);
         xpp_u64(view);
@@ -661,7 +661,7 @@ fn xpp_hints(b: u64) -> u64 {
 @after(pr_fee_own) @grant(decode) fn xpp_exec_once(ts_ms: Millis, view: View, first: u64) -> u64 {
     let b = x3_base();
     if b > xpp_n {
-        return U_CAP;
+        return ImpErr.UnavCap;
     }
     xpp_bo = b;
     let len = xpp_block(ts_ms, view, bufaddr(xpp_zero), bufaddr(xpp_eroot), bufaddr(xpp_eroot), bufaddr(xpp_zero), 0);
@@ -705,7 +705,7 @@ fn xpp_hints(b: u64) -> u64 {
         return e;
     }
     if n > PR_MAXTX || n > IMP_MAX_TX || xpp_n > PR_MAXTX {
-        return U_CAP;
+        return ImpErr.UnavCap;
     }
     let sk = imp_skip_m();
     let cut = imp_b_cut;
@@ -835,7 +835,7 @@ fn xpp_fp(b: u64) -> u64 {
 
 // The transactions root of xpp_refs over their kept raw bytes into xpp_txr
 // (node/propose.tl pr_root's trie, built as xe/xe_seal.tl's ordered trie:
-// xsl_root, bottom-up with keccak256_many): 0, else U_TRIE.
+// xsl_root, bottom-up with keccak256_many): 0, else ImpErr.UnavTrie.
 fn xpp_txroot() -> u64 {
     let n = xpp_n;
     if n == 0 {
@@ -857,7 +857,7 @@ fn xpp_txroot() -> u64 {
         k = k + 1;
     }
     if xsl_root(n, bufaddr(xpp_txr)) != 0 {
-        return U_TRIE;
+        return ImpErr.UnavTrie;
     }
     return 0;
 }
@@ -916,7 +916,7 @@ fn xpp_txroot() -> u64 {
         vt_node_keep(out, xpp_buf, len, num, ts_ms, parent);
         let s = vt_find(out);
         if s < VT_N && mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 1 {
-            if vt_st[s] != VT_VALID && ovl_on() == 1 {
+            if vt_st[s] != VtSt.Valid && ovl_on() == 1 {
                 ovl_seal(out);
             }
             // its receipts are the execution's, whose roots it seals
@@ -947,7 +947,7 @@ fn xpp_txroot() -> u64 {
         return 0;
     }
     if mem_eq(bufaddr(imp_hash), out, 32) == 0 {
-        vt_propose_code = PR_INVALID;
+        vt_propose_code = PrNoBlock.Invalid;
         xpp_l_seal = wsub(imp_now_us(), t0);
         return 0;
     }

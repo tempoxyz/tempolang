@@ -9,8 +9,8 @@
 // not: duplicates and order are handled); fi_compute(genesis32,
 // genesis_time, head_number, head_time) -> FORK_HASH, with FORK_NEXT in
 // fi_next. fi_crc(addr, n, crc) is plain CRC-32 continuation (start 0).
-// fi_validate(genesis32, gtime, head, htime, rhash, rnext) -> FI_OK |
-// FI_STALE | FI_INCOMPAT: EIP-2124's rules for a remote (hash, next)
+// fi_validate(genesis32, gtime, head, htime, rhash, rnext) -> ForkIdCheck.Ok |
+// ForkIdCheck.Stale | ForkIdCheck.Incompat: EIP-2124's rules for a remote (hash, next)
 // against the local forks (geth's forkid.newFilter, reth's ForkFilter).
 
 // An EIP-2124 FORK_HASH: a CRC-32 value (fi_crc), compared and sent as
@@ -195,9 +195,11 @@ fn fi_upd(crc: u64, v: u64) -> u64 {
 }
 
 
-const FI_OK = 0;
-const FI_STALE = 1;
-const FI_INCOMPAT = 2;
+enum ForkIdCheck {
+    Ok,
+    Stale,
+    Incompat,
+}
 
 var fi_hs: [ForkHash; 129];
 var fi_fs: [u64; 129];
@@ -255,11 +257,11 @@ fn fi_passed(i: u64, head: BlockNum, htime: Timestamp) -> u64 {
     return fi_fs[i] <= head;
 }
 
-@span(genesis, 32) fn fi_validate(genesis: u64, gtime: Timestamp, head: BlockNum, htime: Timestamp, rhash: ForkHash, rnext: u64) -> u64 {
+@span(genesis, 32) fn fi_validate(genesis: u64, gtime: Timestamp, head: BlockNum, htime: Timestamp, rhash: ForkHash, rnext: u64) -> ForkIdCheck {
     let k = fi_all(genesis, gtime);
     if k > 128 {
         rt_fatal(70);
-        return 0;
+        return ForkIdCheck(0);
     }
     let c = 0;
     while c < k && fi_passed(c + 1, head, htime) == 1 fuel 128 {
@@ -267,11 +269,11 @@ fn fi_passed(i: u64, head: BlockNum, htime: Timestamp) -> u64 {
     }
     if c > 128 {
         rt_fatal(70);
-        return 0;
+        return ForkIdCheck(0);
     }
     if rhash == fi_hs[c] {
         if rnext == 0 {
-            return FI_OK;
+            return ForkIdCheck.Ok;
         }
         // the remote's next fork already passed here: a value at or past
         // mainnet's genesis timestamp is a time, as geth reads it
@@ -280,17 +282,17 @@ fn fi_passed(i: u64, head: BlockNum, htime: Timestamp) -> u64 {
             past = rnext <= htime;
         }
         if past == 1 {
-            return FI_INCOMPAT;
+            return ForkIdCheck.Incompat;
         }
-        return FI_OK;
+        return ForkIdCheck.Ok;
     }
     let i = 0;
     while i < c fuel 128 {
         if rhash == fi_hs[i] {
             if rnext == fi_fs[i + 1] {
-                return FI_OK;
+                return ForkIdCheck.Ok;
             }
-            return FI_STALE;
+            return ForkIdCheck.Stale;
         }
         i = i + 1;
     }
@@ -298,11 +300,11 @@ fn fi_passed(i: u64, head: BlockNum, htime: Timestamp) -> u64 {
     // k - c <= 128 turns
     while i <= k fuel 129 {
         if rhash == fi_hs[i] {
-            return FI_OK;
+            return ForkIdCheck.Ok;
         }
         i = i + 1;
     }
-    return FI_INCOMPAT;
+    return ForkIdCheck.Incompat;
 }
 
 unitless fi_add_time "returns a status (0), not a time; its parameter v is the fork's activation Timestamp";

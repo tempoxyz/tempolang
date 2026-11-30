@@ -210,7 +210,7 @@ EOF
   canary two_calls $CF base 'if pool_l(cs) != 1 {' 'if pool_l(cs) == 0 {'
   canary key_auth $CF base 'pool_p(fld(s, T_KEYAUTH)) != 0 || ' ''
   canary fee_payer $CF base 'pool_p(fld(s, T_FEE_PAYER)) != 0 || ' ''
-  canary keychain_sig $CF base 'sg_type != SG_SECP || sg_prim != SG_SECP || sg_user != 0' 'sg_prim != SG_SECP'
+  canary keychain_sig $CF base 'sg_type != SigType.Secp || sg_prim != SigType.Secp || sg_user != 0' 'sg_prim != SigType.Secp'
   canary fork_t11 T11 base 'fk < Fork.T12' 'fk < Fork.T11'
   canary paused $CF paused 'hd_u64_32(sl, 12);\n    if tp_if_sload(pa, sl, v) != IF_OK || hd_iszero(v, 32) == 0 {' 'hd_u64_32(sl, 12);\n    if tp_if_sload(pa, sl, v) != IF_OK {'
   canary policy $CF blacklist 'if np_be(v + 24, 8) != 1 {' 'if np_be(v + 24, 8) == 0 {'

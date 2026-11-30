@@ -19,8 +19,12 @@
 // The registry's AuthRole for is_authorized_as. Callers pass the role they
 // mean at every fork: the registry asks every role as Transfer before T2
 // (examples/precompiles/tip403_registry.tl, #674).
-const NP_ROLE_SENDER = 1;
-const NP_ROLE_RECIPIENT = 2;
+enum NpRole {
+    Sender = 1,
+    Recipient,
+    Mint,
+}
+
 const NP_ROLE_MINT = 3;
 
 @total @span(return, 32) @pre(k <= 63) fn np_pb(k: u64) -> u64 {
@@ -42,52 +46,52 @@ const NP_ROLE_MINT = 3;
 
 // authorize_transfer(account, token, amount word): the transaction's access
 // key spends from its limit when account is the tx origin.
-@total @span(acct20, 20, tok20, 20) fn np_kc_authorize(acct20: u64, tok20: u64, amount: u64) -> u64 {
+@total @span(acct20, 20, tok20, 20) fn np_kc_authorize(acct20: u64, tok20: u64, amount: u64) -> PcStatus {
     let k = np_pb(30);
     let key = np_pb(31);
     np_u64_32(k, 4);
     let r = np_tload(np_a_kc, k, key);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_iszero(key, 32) {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let org = np_pb(32);
     np_u64_32(k, 5);
     let r2 = np_tload(np_a_kc, k, org);
-    if r2 != NP_OK {
+    if r2 != PcStatus.Ok {
         return r2;
     }
     if hd_eq(acct20, org + 12, 20) == 0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     return np_kc_spend(acct20, key + 12, tok20, amount);
 }
 
 // authorize_approve: only an increase of the allowance spends.
-@total @span(acct20, 20, tok20, 20, old, 32, new, 32) fn np_kc_approve(acct20: u64, tok20: u64, old: u64, new: u64) -> u64 {
+@total @span(acct20, 20, tok20, 20, old, 32, new, 32) fn np_kc_approve(acct20: u64, tok20: u64, old: u64, new: u64) -> PcStatus {
     let k = np_pb(30);
     let key = np_pb(31);
     np_u64_32(k, 4);
     let r = np_tload(np_a_kc, k, key);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_iszero(key, 32) {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let org = np_pb(32);
     np_u64_32(k, 5);
     let r2 = np_tload(np_a_kc, k, org);
-    if r2 != NP_OK {
+    if r2 != PcStatus.Ok {
         return r2;
     }
     if hd_eq(acct20, org + 12, 20) == 0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if w_gt(new, old) == 0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let inc = np_tw(30);
     w_sub(inc, new, old);
@@ -96,9 +100,9 @@ const NP_ROLE_MINT = 3;
 
 // verify_and_update_spending(account, key, token, amount word). The block
 // timestamp is kc_now (np_now, np_env's BE_TIMESTAMP).
-@total @span(acct20, 20, key20, 20, tok20, 20) fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
+@total @span(acct20, 20, key20, 20, tok20, 20) fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> PcStatus {
     if hd_iszero(key20, 20) {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let now = kc_now();
     let akc = bufaddr(np_akc);
@@ -109,7 +113,7 @@ const NP_ROLE_MINT = 3;
     hd_map2(ks, key20, 20, s0);
     let kv = np_pb(35);
     let r = np_sload(akc, ks, kv);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if load8(kv + 21) != 0 {
@@ -123,7 +127,7 @@ const NP_ROLE_MINT = 3;
         return np_rev(0x2572e3a9);           // KeyExpired()
     }
     if load8(kv + 22) == 0 {
-        return NP_OK;                        // no limits enforced
+        return PcStatus.Ok;                        // no limits enforced
     }
     let lk = np_pb(36);
     kc_ak(acct20, key20, lk);
@@ -140,10 +144,10 @@ const NP_ROLE_MINT = 3;
     w_to_be(st1, 0, sw);
     let rem = np_pb(57);
     let r2 = np_sload(akc, st, rem);
-    if r2 != NP_OK {
+    if r2 != PcStatus.Ok {
         return r2;
     }
-    if gas_tempo < Fork.T3 {
+    if tempo_before(Fork.T3) {
         // pre-T3: the row is only its remaining word, and no AccessKeySpend
         let r0 = np_tw(33);
         w_from_be(r0, rem, 0, 32);
@@ -157,7 +161,7 @@ const NP_ROLE_MINT = 3;
     }
     let pk = np_pb(58);
     let r3 = np_sload(akc, st1, pk);
-    if r3 != NP_OK {
+    if r3 != PcStatus.Ok {
         return r3;
     }
     let period = np_be(pk + 8, 8);
@@ -166,7 +170,7 @@ const NP_ROLE_MINT = 3;
     let rw = np_tw(33);
     w_from_be(rw, rem, 0, 32);
     if period != 0 {                     // periodic
-        if gas_tempo >= Fork.T7 && hd_is_max32(rem) {
+        if tempo_at(Fork.T7) && hd_is_max32(rem) {
             w_zero(rw);
         }
         if now >= pend {
@@ -200,7 +204,7 @@ const NP_ROLE_MINT = 3;
     w_to_be(evd, 0, amount);
     hd_copy(evd + 32, out, 32);
     if periodic {
-        if gas_tempo >= Fork.T7 && w_is_zero(rw) {
+        if tempo_at(Fork.T7) && w_is_zero(rw) {
             let i = 0;
             while i < 32 fuel 32 {
                 store8(out + i, 255);
@@ -208,18 +212,18 @@ const NP_ROLE_MINT = 3;
             }
         }
         let r4 = np_sstore(akc, st, out);
-        if r4 != NP_OK {
+        if r4 != PcStatus.Ok {
             return r4;
         }
         // pre-T4 the struct store loads the packed group (max, period,
         // period_end) before writing it
         let r5 = np_group_store(akc, st1, pk);
-        if r5 != NP_OK {
+        if r5 != PcStatus.Ok {
             return r5;
         }
     } else {
         let r6 = np_sstore(akc, st, out);
-        if r6 != NP_OK {
+        if r6 != PcStatus.Ok {
             return r6;
         }
     }
@@ -245,8 +249,8 @@ const NP_ROLE_MINT = 3;
 // The view zones(), after tlg_zone_factory_abi charged the input, checked
 // the selector's arguments and answered owner(), nextZoneId() and
 // isZonePortal() (pc_zone.tl's np_zf_rest).
-@total @span(inp, n) fn np_zone_factory(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
-    let r = NP_OK;
+@total @span(inp, n) fn np_zone_factory(caller20: u64, inp: u64, n: u64, sel: u64) -> PcStatus {
+    let r = PcStatus.Ok;
     np_zf_a();
     let a = bufaddr(np_zfb);
     let k = np_pb(20);
@@ -269,14 +273,14 @@ const NP_ROLE_MINT = 3;
         w_set64(one, 1);
         let s0 = np_pb(24);
         r = np_sload(a, base, s0);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         let s1 = np_pb(25);
         w_add(bw, bw, one);
         w_to_be(k, 0, bw);
         r = np_sload(a, k, s1);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         let s2 = np_pb(26);
@@ -285,7 +289,7 @@ const NP_ROLE_MINT = 3;
         let k2 = np_pb(27);
         hd_copy(k2, k, 32);
         r = np_sload(a, k, s2);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if hd_iszero(s2, 28) == 0 {
@@ -295,7 +299,7 @@ const NP_ROLE_MINT = 3;
         if ns > 65536 {
             // reading them takes over 137M gas (2100 a slot, or 1900 each
             // in an access list), past the 30M transaction cap (T1+)
-            return NP_OOG;
+            return PcStatus.Oog;
         }
         // head (9 words) | sequencers (1 + ns) | rpc_url
         let o = np_o();
@@ -320,7 +324,7 @@ const NP_ROLE_MINT = 3;
             w_to_be(k, 0, ew);
             let ev = np_pb(29);
             r = np_sload(a, k, ev);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 return r;
             }
             hd_copy(seq + 32 + 32 * i, ev, 32);
@@ -333,7 +337,7 @@ const NP_ROLE_MINT = 3;
         w_add(bw, bw, one);
         w_to_be(k, 0, bw);
         r = np_sload(a, k, s3);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         hd_zero(h + 192, 64);
@@ -346,7 +350,7 @@ const NP_ROLE_MINT = 3;
         w_to_be(k, 0, bw);
         let sv = np_pb(31);
         r = np_sload(a, k, sv);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         let last = load8(sv + 31);
@@ -357,7 +361,7 @@ const NP_ROLE_MINT = 3;
                 return vc_panic(0x11);          // calc_string_length UnderOverflow (vc_long_len's all-ones)
             }
             if ll > 32 * 65536 {
-                return NP_OOG;                  // over 65536 chunks, as for the sequencers above
+                return PcStatus.Oog;                  // over 65536 chunks, as for the sequencers above
             }
             let nch = (ll + 31) / 32;
             let pad = 0;
@@ -374,7 +378,7 @@ const NP_ROLE_MINT = 3;
             while c < nch fuel 65536 {
                 w_to_be(k, 0, cw);
                 r = np_sload(a, k, tail + 32 + 32 * c);
-                if r != NP_OK {
+                if r != PcStatus.Ok {
                     return r;
                 }
                 w_add(cw, cw, one);
@@ -382,7 +386,7 @@ const NP_ROLE_MINT = 3;
             }
             hd_zero(tail + 32 + ll, pad);
             np_out_len = 32 + toff + 32 + ll + pad;
-            return NP_OK;
+            return PcStatus.Ok;
         }
         let sl = last / 2;
         if sl > 31 {
@@ -397,7 +401,7 @@ const NP_ROLE_MINT = 3;
         if sl > 0 {
             np_out_len = np_out_len + 32;
         }
-        return NP_OK;
+        return PcStatus.Ok;
     }
     return np_unknown_sel(sel);
 }
@@ -427,28 +431,28 @@ const NP_ROLE_MINT = 3;
         // ensure_transfer_authorized(payer, fee manager) (T2+: the recipient
         // check is skipped once the sender fails): PolicyForbids or a policy
         // lookup error makes the transaction invalid (1); 2 when tl cannot
-        // model the lookup (NP_UNS).
+        // model the lookup (PcStatus.Uns).
         let r = tlg_tip403_registry_do_token_policy_id(tok20);
         let pid = tlg_tip403_registry_rd_view_out;
-        if r == NP_OK {
-            r = tlg_tip403_registry_do_is_authorized_as(pid, payer20, NP_ROLE_SENDER);
+        if r == PcStatus.Ok {
+            r = tlg_tip403_registry_do_is_authorized_as(pid, payer20, NpRole.Sender);
         }
-        if r == NP_OK && tlg_tip403_registry_rd_auth_out == 0 {
+        if r == PcStatus.Ok && tlg_tip403_registry_rd_auth_out == 0 {
             forbid = 1;
         }
-        if r == NP_OK && gas_tempo < Fork.T8 && (gas_tempo < Fork.T2 || tlg_tip403_registry_rd_auth_out == 1) {
-            r = tlg_tip403_registry_do_is_authorized_as(pid, hd_a_fm, NP_ROLE_RECIPIENT);
-            if r == NP_OK && tlg_tip403_registry_rd_auth_out == 0 {
+        if r == PcStatus.Ok && tempo_before(Fork.T8) && (tempo_before(Fork.T2) || tlg_tip403_registry_rd_auth_out == 1) {
+            r = tlg_tip403_registry_do_is_authorized_as(pid, hd_a_fm, NpRole.Recipient);
+            if r == PcStatus.Ok && tlg_tip403_registry_rd_auth_out == 0 {
                 forbid = 1;
             }
         }
-        if r == NP_UNS {
+        if r == PcStatus.Uns {
             forbid = 2;
-        } else if r != NP_OK {
+        } else if r != PcStatus.Ok {
             forbid = 1;
         }
         np_t20_paused(tok20);
-        if gas_tempo < Fork.T8 {
+        if tempo_before(Fork.T8) {
             // transfer_fee_pre_tx's update_rewards(payer) reads (no state change modelled)
             let b = np_pb(61);
             hd_map(b, payer20, 20, 17);
@@ -521,7 +525,7 @@ const NP_NOFF = 0xffffffffffffffff;
 // verification InvalidSignature() after it. np_sv_type: the parsed type.
 var np_sv_type: u64;
 
-@total @span(hash32, 32, sig, len, out20, 20) fn np_sig_recover(hash32: NpSigHash, sig: u64, len: Len, out20: u64) -> u64 {
+@total @span(hash32, 32, sig, len, out20, 20) fn np_sig_recover(hash32: NpSigHash, sig: u64, len: Len, out20: u64) -> PcStatus {
     if len == 65 {
         let par = sig_normalize_v(load8(sig + 64));
         if par > 1 {
@@ -529,13 +533,13 @@ var np_sv_type: u64;
         }
         np_sv_type = 0;
         let r = np_use(3000);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if secp256k1_recover(hash32, par, sig, sig + 32, out20) != 0 {
             return np_rev(0x8baa579f);         // InvalidSignature()
         }
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if len < 2 {
         return np_rev(0x257aa23b);
@@ -547,7 +551,7 @@ var np_sv_type: u64;
         }
         np_sv_type = 1;
         let r2 = np_use(8000);
-        if r2 != NP_OK {
+        if r2 != PcStatus.Ok {
             return r2;
         }
         let e = 0;
@@ -575,7 +579,7 @@ var np_sv_type: u64;
         }
         np_sv_type = 2;
         let r3 = np_use(8000);
-        if r3 != NP_OK {
+        if r3 != PcStatus.Ok {
             return r3;
         }
         return np_sv_webauthn(hash32, sig + 1, len - 1, out20);
@@ -585,7 +589,7 @@ var np_sv_type: u64;
 
 // np_sig_recover's WebAuthn verification over the wn bytes at w (the
 // signature past its type byte): webauthn_data, then r s x y.
-@total @span(hash32, 32, w, wn, out20, 20) fn np_sv_webauthn(hash32: NpSigHash, w: u64, wn: u64, out20: u64) -> u64 {
+@total @span(hash32, 32, w, wn, out20, 20) fn np_sv_webauthn(hash32: NpSigHash, w: u64, wn: u64, out20: u64) -> PcStatus {
     if wn < 128 {
         return np_rev(0x257aa23b);              // redundant: np_sig_recover checked 128 <= wn
     }
@@ -597,7 +601,7 @@ var np_sv_type: u64;
 }
 
 // webauthn_data (k bytes at w) and r s x y (the qn >= 128 bytes at q).
-@total @span(hash32, 32, w, k, q, qn, out20, 20) fn np_sv_wa(hash32: NpSigHash, w: u64, k: u64, q: u64, qn: u64, out20: u64) -> u64 {
+@total @span(hash32, 32, w, k, q, qn, out20, 20) fn np_sv_wa(hash32: NpSigHash, w: u64, k: u64, q: u64, qn: u64, out20: u64) -> PcStatus {
     if qn < 128 {
         return np_rev(0x257aa23b);              // redundant: np_sv_webauthn passes 128
     }
@@ -613,7 +617,7 @@ var np_sv_type: u64;
 
 // np_sig_recover over the len-byte signature at the start of the m bytes
 // at q.
-@total @span(hash32, 32, q, m, out20, 20) fn np_sig_at(hash32: NpSigHash, q: u64, m: u64, len: Len, out20: u64) -> u64 {
+@total @span(hash32, 32, q, m, out20, 20) fn np_sig_at(hash32: NpSigHash, q: u64, m: u64, len: Len, out20: u64) -> PcStatus {
     let l = len;
     if l > m {
         return np_rev_empty();                  // redundant: the caller checked len <= m
@@ -622,11 +626,11 @@ var np_sv_type: u64;
 }
 
 // derive_p256_address: keccak(x || y)[12..] of the 64 bytes at xy.
-@total @span(xy, 64, out20, 20) fn np_p256_addr(xy: u64, out20: u64) -> u64 {
+@total @span(xy, 64, out20, 20) fn np_p256_addr(xy: u64, out20: u64) -> PcStatus {
     let hh = np_pb(29);
     keccak256(xy, 64, hh);
     hd_copy(out20, hh + 12, 20);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // verify_keychain / verify_keychain_admin (T6+) into np_flag for the
@@ -640,7 +644,7 @@ var np_sv_type: u64;
 // (load_active_key: not revoked, nonzero expiry, now < expiry), from T14 of
 // the inner signature's type, and for admin stored as admin (never from
 // T14). verifyKeychain with a ConfigurableAccount delegate (T14):
-// np_sv_delegate, which the caller runs when np_sv_keychain returns NP_OK
+// np_sv_delegate, which the caller runs when np_sv_keychain returns PcStatus.Ok
 // with np_sv_dg set.
 var np_svp: [u8; 53];       // 0x04 || hash || user_address (signing_hash preimage)
 var np_svh: [u8; 32];       // keccak of np_svp
@@ -651,7 +655,7 @@ var np_sv_dg: u64;
 
 // np_sv_keychain over the len-byte signature at the start of the m bytes
 // at q.
-@total @span(acct20, 20, hash32, 32, q, m) fn np_sv_kc_at(acct20: u64, hash32: NpSigHash, q: u64, m: u64, len: Len, admin: u64) -> u64 {
+@total @span(acct20, 20, hash32, 32, q, m) fn np_sv_kc_at(acct20: u64, hash32: NpSigHash, q: u64, m: u64, len: Len, admin: u64) -> PcStatus {
     let l = len;
     if l > m {
         return np_rev_empty();                  // redundant: the caller checked len <= m
@@ -659,7 +663,7 @@ var np_sv_dg: u64;
     return np_sv_keychain(acct20, hash32, q, l, admin);
 }
 
-@total @span(acct20, 20, hash32, 32, sig, len) fn np_sv_keychain(acct20: u64, hash32: NpSigHash, sig: u64, len: Len, admin: u64) -> u64 {
+@total @span(acct20, 20, hash32, 32, sig, len) fn np_sv_keychain(acct20: u64, hash32: NpSigHash, sig: u64, len: Len, admin: u64) -> PcStatus {
     kc_init();
     np_flag = 0;
     np_sv_dg = 0;
@@ -670,9 +674,9 @@ var np_sv_dg: u64;
         return np_rev(0x257aa23b);
     }
     if len != 21 + 65 && len >= 21 + 2 && load8(sig + 21) == 5 {
-        if admin == 0 && gas_tempo >= Fork.T14 {
+        if admin == 0 && tempo_at(Fork.T14) {
             np_sv_dg = 1;                       // the caller runs np_sv_delegate
-            return NP_OK;
+            return PcStatus.Ok;
         }
         return np_rev(0x257aa23b);
     }
@@ -684,44 +688,44 @@ var np_sv_dg: u64;
     keccak256(b, 53, sh);
     let key = bufaddr(np_svk);
     let r = np_sig_recover(sh, sig + 21, len - 21, key);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_eq(sig + 1, acct20, 20) == 0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let sigty = np_sv_type;
     r = np_retired_root(key);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if np_flag != 0 {
         np_flag = 0;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if admin != 0 && hd_eq(key, acct20, 20) {
         np_flag = 1;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let ks = bufaddr(np_svs);
     kc_key_slot(acct20, key, ks);
     let v = bufaddr(np_svv);
     r = np_sload(bufaddr(np_akc), ks, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let expiry = np_be(v + 23, 8);
     if load8(v + 21) != 0 || expiry == 0 || kc_now() >= expiry {
-        return NP_OK;
+        return PcStatus.Ok;
     }
-    if gas_tempo >= Fork.T14 && load8(v + 31) != sigty {
-        return NP_OK;                            // SignatureTypeMismatch
+    if tempo_at(Fork.T14) && load8(v + 31) != sigty {
+        return PcStatus.Ok;                            // SignatureTypeMismatch
     }
-    if admin != 0 && (gas_tempo >= Fork.T14 || load8(v + 20) == 0) {
-        return NP_OK;
+    if admin != 0 && (tempo_at(Fork.T14) || load8(v + 20) == 0) {
+        return PcStatus.Ok;
     }
     np_flag = 1;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // verify_keychain's T14 branch for a keychain signature whose inner
@@ -733,7 +737,7 @@ var np_sv_dg: u64;
 // ConfigurableAccount or, primitive, with a nonzero delegate commitment.
 // np_sv_delegate over the len-byte signature at the start of the m bytes
 // at q.
-@total @span(acct20, 20, hash32, 32, q, m) fn np_sv_dg_at(acct20: u64, hash32: NpSigHash, q: u64, m: u64, len: Len) -> u64 {
+@total @span(acct20, 20, hash32, 32, q, m) fn np_sv_dg_at(acct20: u64, hash32: NpSigHash, q: u64, m: u64, len: Len) -> PcStatus {
     let l = len;
     if l > m {
         return np_rev_empty();                  // redundant: the caller checked len <= m
@@ -741,9 +745,9 @@ var np_sv_dg: u64;
     return np_sv_delegate(acct20, hash32, q, l);
 }
 
-@total @span(acct20, 20, hash32, 32, sig, len) fn np_sv_delegate(acct20: u64, hash32: NpSigHash, sig: u64, len: Len) -> u64 {
+@total @span(acct20, 20, hash32, 32, sig, len) fn np_sv_delegate(acct20: u64, hash32: NpSigHash, sig: u64, len: Len) -> PcStatus {
     ca_init();
-    if sig_parse(DEC_DEP, sig, len, SIGM_TEMPO) != 0 || sg_user == 0 || sg_prim != SG_CONFIG {
+    if sig_parse(DEC_DEP, sig, len, SigMode.Tempo) != 0 || sg_user == 0 || sg_prim != SigType.Config {
         return np_rev(0x257aa23b);
     }
     let c = sg_ca;
@@ -751,7 +755,7 @@ var np_sv_dg: u64;
         return np_rev(0x257aa23b);              // redundant: a keychain signature is 0x04 || user || inner
     }
     if hd_eq(sig + 1, acct20, 20) == 0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let b = bufaddr(np_svp);
     store8(b, 4);
@@ -762,11 +766,11 @@ var np_sv_dg: u64;
     let deleg = bufaddr(np_svk);
     hd_copy(deleg, pool_span(fld(c, 0), 20), 20);
     let r = np_ca_vsig_c(deleg, sh, c);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if np_flag == 0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     np_flag = 0;
     let reg = hd_iszero(tp_cc_ptr(ca_slot), 32) == 0;
@@ -774,28 +778,28 @@ var np_sv_dg: u64;
     kc_key_slot(acct20, deleg, ks);
     let v = bufaddr(np_svv);
     r = np_sload(bufaddr(np_akc), ks, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let expiry = np_be(v + 23, 8);
     if load8(v + 21) != 0 || expiry == 0 || kc_now() >= expiry {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if load8(v + 31) == 3 || reg {
         np_flag = 1;
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
-@total @span(inp, n) fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
+@total @span(inp, n) fn np_sigver(caller20: u64, inp: u64, n: u64) -> PcStatus {
     let r = np_use(np_input_cost(n));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if n > 4 + 32 * 4 + 2080 {
         // T14: verifyKeychain / verifyConfigurableAccount input is bounded by its decoder
         let big = 0;
-        if gas_tempo >= Fork.T14 && n >= 4 {
+        if tempo_at(Fork.T14) && n >= 4 {
             let s0 = np_be(inp, 4);
             big = s0 == 0x6c0c731e || s0 == 0x8a4c1645;
         }
@@ -822,7 +826,7 @@ var np_sv_dg: u64;
             return np_rev_empty();
         }
         r = np_sig_at(np_arg(inp, 0), inp + o1, n - o1, l1, a);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         return np_ret_addr(a);
@@ -838,12 +842,12 @@ var np_sv_dg: u64;
             return np_rev_empty();
         }
         r = np_sig_at(np_arg(inp, 1), inp + o2, n - o2, l2, a);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         return np_ret64(hd_eq(a, np_arg_addr(inp, 0), 20));
     }
-    if (sel == 0x6c0c731e || sel == 0x5f6fc5b7) && gas_tempo >= Fork.T6 {
+    if (sel == 0x6c0c731e || sel == 0x5f6fc5b7) && tempo_at(Fork.T6) {
         // verifyKeychain / verifyKeychainAdmin(address account, bytes32 hash, bytes signature) -> bool
         if np_need(n, 3) == 0 {
             return np_rev_empty();
@@ -854,15 +858,15 @@ var np_sv_dg: u64;
             return np_rev_empty();
         }
         r = np_sv_kc_at(np_arg_addr(inp, 0), np_arg(inp, 1), inp + o3, n - o3, l3, sel == 0x5f6fc5b7);
-        if r == NP_OK && np_sv_dg != 0 {
+        if r == PcStatus.Ok && np_sv_dg != 0 {
             r = np_sv_dg_at(np_arg_addr(inp, 0), np_arg(inp, 1), inp + o3, n - o3, l3);
         }
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         return np_ret64(np_flag);
     }
-    if sel == 0x8a4c1645 && gas_tempo >= Fork.T14 {
+    if sel == 0x8a4c1645 && tempo_at(Fork.T14) {
         // verifyConfigurableAccount(address account, bytes32 hash, bytes signature) -> bool (T14)
         if np_need(n, 3) == 0 {
             return np_rev_empty();
@@ -873,7 +877,7 @@ var np_sv_dg: u64;
             return np_rev_empty();
         }
         r = np_ca_vsig_at(np_arg_addr(inp, 0), np_arg(inp, 1), inp + o4, n - o4, l4);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         return np_ret64(np_flag);
@@ -903,35 +907,35 @@ var np_zfb: [u8; 32];     // a copy of np_zf_addr's 32 bytes (np_zf_a), for chec
 @total fn np_403_virtual(k0: u64) -> u64 {
     let p = np_pb(57);
     w_to_be(p, 0, k0);
-    return gas_tempo >= Fork.T3 && np_is_virtual(p + 12);
+    return tempo_at(Fork.T3) && np_is_virtual(p + 12);
 }
 
 // setReceivePolicy's host (the model's invalid_recovery_authority input):
 // the recovery authority at a + 96 is a precompile or virtual.
-@total fn np_403_recv_host(a: u64) -> u64 {
+@total fn np_403_recv_host(a: u64) -> PcStatus {
     let p = np_pb(57);
     w_to_be(p, 0, a + 96);
     tlg_tip403_registry_in_invalid_recovery_authority = tp_is_precompile(a + 96) || np_is_virtual(p + 12);
     tlg_tip403_registry_in_factory_is_tip20 = 0;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // tokenTransferPolicyId's host (the model's factory_is_tip20 input):
 // TIP20Factory::is_tip20 of the token at a, its prefix and then its code
 // (a metered account load).
-@total fn np_403_tip20(a: u64) -> u64 {
+@total fn np_403_tip20(a: u64) -> PcStatus {
     let p = np_pb(57);
     w_to_be(p, 0, a);
     tlg_tip403_registry_in_factory_is_tip20 = 0;
     if np_is_tip20(p + 12) == 0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let r = np_acct_code(p + 12);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     tlg_tip403_registry_in_factory_is_tip20 = np_flag != 0;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // Per-element input host for the source migration batch. k0 is the
@@ -940,12 +944,12 @@ var np_zfb: [u8; 32];     // a copy of np_zf_addr's 32 bytes (np_zf_a), for chec
 // Guard the full TIP-20 prefix BEFORE the fallible metered account load;
 // a prefix miss is ordinary false, not OOG, even with no account gas left.
 // This helper needs no generated state; the scalar ABI host is separate.
-@total fn np_403_migration_tip20(k0: u64) -> u64 {
+@total fn np_403_migration_tip20(k0: u64) -> PcStatus {
     let p = np_pb(57);
     w_to_be(p, 0, k0);
     np_flag = 0;
     if np_is_tip20(p + 12) == 0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     return np_acct_code(p + 12);
 }
@@ -964,7 +968,7 @@ var np_zfb: [u8; 32];     // a copy of np_zf_addr's 32 bytes (np_zf_a), for chec
 // roles[admin][DEFAULT_ADMIN] = true with RoleMembershipUpdated, and the
 // factory's TokenCreated. Strings have no length cap (only the calldata
 // bounds them); the verdicts only strict decoding (T11+) gives come from
-// pc_abi.tl's decoder first, and answer NP_UNS here.
+// pc_abi.tl's decoder first, and answer PcStatus.Uns here.
 
 const TF_E_RESERVED = 0x98387502;    // AddressReserved()
 const TF_E_QUOTE = 0xd15b4fe2;       // InvalidQuoteToken()
@@ -1099,7 +1103,7 @@ var tf_sl: u64;
     if l > TF_MAXL {
         return 2;
     }
-    if gas_tempo >= Fork.T11 && l + (32 - l % 32) % 32 > qn - 36 {
+    if tempo_at(Fork.T11) && l + (32 - l % 32) % 32 > qn - 36 {
         return 2;
     }
     return tf_str_d(q + 36, qn - 36, l, i);
@@ -1114,7 +1118,7 @@ var tf_sl: u64;
     tf_sl = l;
     let k = 0;
     if tf_utf8(p, l) == 0 {
-        if gas_tempo >= Fork.T11 {
+        if tempo_at(Fork.T11) {
             return 2;
         }
         // String detokenize before T11: String::from_utf8_lossy
@@ -1228,7 +1232,7 @@ var tf_sl: u64;
 
 // store_bytes_like(bytes, slot s of tok) for a string field of a token:
 // np_store_str (pc.tl), FULL.
-@total @span(tok, 20, p, l) fn tf_store_str(tok: u64, s: u64, p: u64, l: u64) -> u64 {
+@total @span(tok, 20, p, l) fn tf_store_str(tok: u64, s: u64, p: u64, l: u64) -> PcStatus {
     let k = tf_w(0);
     np_u64_32(k, s);
     return np_store_str(tok, k, p, l, 1);
@@ -1300,7 +1304,7 @@ var tf_sl: u64;
     return load8(p) == 0x55 && load8(p + 1) == 0x53 && load8(p + 2) == 0x44;
 }
 
-@total @span(tok, 20, inp, n) @pre(i < 8) fn tf_arg_store(tok: u64, s: u64, inp: u64, n: u64, i: u64) -> u64 {
+@total @span(tok, 20, inp, n) @pre(i < 8) fn tf_arg_store(tok: u64, s: u64, inp: u64, n: u64, i: u64) -> PcStatus {
     let l = tf_sla[i];
     if tf_sk[i] != 0 {
         let b = tf_slot(i);
@@ -1313,7 +1317,7 @@ var tf_sl: u64;
     return tf_store_p(tok, s, inp + o, n - o, l);
 }
 
-@total @span(tok, 20, p, pn) fn tf_store_p(tok: u64, s: u64, p: u64, pn: u64, l: u64) -> u64 {
+@total @span(tok, 20, p, pn) fn tf_store_p(tok: u64, s: u64, p: u64, pn: u64, l: u64) -> PcStatus {
     if l > pn {
         return np_uns(72);                      // unreachable: tf_str found it inside
     }
@@ -1355,7 +1359,7 @@ var tf_sl: u64;
 }
 
 // write_logo_uri of argument i (l <= 256) on tok (np_t20_write_logo).
-@total @span(tok, 20, caller20, 20, inp, n) @pre(i < 8) fn tf_arg_logo_w(tok: Tip20Addr, caller20: u64, inp: u64, n: u64, i: u64) -> u64 {
+@total @span(tok, 20, caller20, 20, inp, n) @pre(i < 8) fn tf_arg_logo_w(tok: Tip20Addr, caller20: u64, inp: u64, n: u64, i: u64) -> PcStatus {
     let l = tf_sla[i];
     if tf_sk[i] != 0 {
         let b = tf_slot(i);
@@ -1368,7 +1372,7 @@ var tf_sl: u64;
     return tf_logo_w_p(tok, caller20, inp + o, n - o, l);
 }
 
-@total @span(tok, 20, caller20, 20, p, pn) fn tf_logo_w_p(tok: Tip20Addr, caller20: u64, p: u64, pn: u64, l: u64) -> u64 {
+@total @span(tok, 20, caller20, 20, p, pn) fn tf_logo_w_p(tok: Tip20Addr, caller20: u64, p: u64, pn: u64, l: u64) -> PcStatus {
     if l > pn || l > 256 {
         return np_uns(72);                      // unreachable: tf_str found it inside, np_factory_rest checked l
     }
@@ -1376,9 +1380,9 @@ var tf_sl: u64;
 }
 
 // TIP20Token::initialize(sender, name, symbol, currency, quote, admin) at tok.
-@total @span(tok, 20, sender20, 20, inp, n, quote20, 20, admin20, 20) fn tf_initialize(tok: u64, sender20: u64, inp: u64, n: u64, quote20: u64, admin20: u64) -> u64 {
+@total @span(tok, 20, sender20, 20, inp, n, quote20, 20, admin20, 20) fn tf_initialize(tok: u64, sender20: u64, inp: u64, n: u64, quote20: u64, admin20: u64) -> PcStatus {
     let r = np_use(gp(GP_CODE_DEPOSIT));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let aw = np_tw(29);
@@ -1394,7 +1398,7 @@ var tf_sl: u64;
     let i = 0;
     while i < 3 fuel 3 {
         r = tf_arg_store(tok, 2 + i, inp, n, i);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         i = i + 1;
@@ -1405,17 +1409,17 @@ var tf_sl: u64;
     hd_zero(v, 12);
     hd_copy(v + 12, quote20, 20);
     r = np_sstore(tok, k, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     np_u64_32(k, 7);
     r = np_sload(tok, k, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     hd_copy(v + 12, quote20, 20);
     r = np_sstore(tok, k, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     np_u64_32(k, 13);
@@ -1426,10 +1430,10 @@ var tf_sl: u64;
         j = j + 1;
     }
     r = np_sstore(tok, k, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
-    if gas_tempo >= Fork.T9 {
+    if tempo_at(Fork.T9) {
         hd_map(k, tok, 20, 4);
         hd_zero(v, 32);
         store8(v + 23, 1);
@@ -1442,14 +1446,14 @@ var tf_sl: u64;
     } else {
         np_u64_32(k, 7);
         r = np_sload(tok, k, v);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         hd_zero(v + 4, 8);
         store8(v + 11, 1);
         r = np_sstore(tok, k, v);
     }
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let ff = tf_w(5);
@@ -1460,7 +1464,7 @@ var tf_sl: u64;
     }
     hd_map(k, ff, 32, 1);
     r = np_sstore(tok, k, ff);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let rb = tf_w(6);
@@ -1470,7 +1474,7 @@ var tf_sl: u64;
     hd_map2(k, z, 32, rb);
     np_u64_32(v, 1);
     r = np_sstore(tok, k, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let tp = bufaddr(tf_tpb);
@@ -1484,9 +1488,9 @@ var tf_sl: u64;
 }
 
 // Decodes the string arguments name, symbol, currency (and with lg the
-// logoURI, argument 6) into tf_spa / tf_sla (tf_sk, tf_so): NP_OK, a decode error's empty
-// revert, or NP_UNS for a strict-only verdict (tf_str 2).
-@total @span(inp, n) fn tf_args(inp: u64, n: u64, lg: u64) -> u64 {
+// logoURI, argument 6) into tf_spa / tf_sla (tf_sk, tf_so): PcStatus.Ok, a decode error's empty
+// revert, or PcStatus.Uns for a strict-only verdict (tf_str 2).
+@total @span(inp, n) fn tf_args(inp: u64, n: u64, lg: u64) -> PcStatus {
     let c = 0;
     let bad = 0;
     let i = 0;
@@ -1509,20 +1513,20 @@ var tf_sl: u64;
     if bad == 1 {
         return np_uns(71);                      // unreachable: pc_abi.tl rejects these first, or past TF_MAXL (tf_str)
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
-@total @span(sender20, 20, inp, n) fn tf_create(sender20: u64, inp: u64, n: u64) -> u64 {
+@total @span(sender20, 20, inp, n) fn tf_create(sender20: u64, inp: u64, n: u64) -> PcStatus {
     if np_need(n, 6) == 0 {
         return np_rev_empty();
     }
     let i = 0;
     let ms = tf_args(inp, n, 0);
-    if ms != NP_OK {
+    if ms != PcStatus.Ok {
         return ms;
     }
     ms = np_mut();
-    if ms != NP_OK {
+    if ms != PcStatus.Ok {
         return ms;
     }
     let quote = np_arg_addr(inp, 3);
@@ -1531,7 +1535,7 @@ var tf_sl: u64;
     let tok = tf_w(10);
     let id = tf_addr(sender20, salt, tok);
     let r = np_acct_code(tok);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if np_flag == 1 {
@@ -1540,13 +1544,13 @@ var tf_sl: u64;
         hd_zero(npo1 + 4, 12);
         hd_copy(npo1 + 16, tok, 20);
         np_out_len = 36;
-        return NP_REV;
+        return PcStatus.Rev;
     }
     if np_is_tip20(quote) == 0 {
         return np_rev(TF_E_QUOTE);
     }
     r = np_acct_code(quote);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if np_flag == 0 {
@@ -1554,7 +1558,7 @@ var tf_sl: u64;
     }
     if tf_arg_usd(inp, n, 2) == 1 {
         r = np_t20_is_usd(quote);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if np_flag == 0 {
@@ -1565,7 +1569,7 @@ var tf_sl: u64;
         return np_rev(TF_E_RESERVED);
     }
     r = tf_initialize(tok, sender20, inp, n, quote, admin);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     // TokenCreated(token indexed, name, symbol, currency, quoteToken, admin, salt)
@@ -1597,7 +1601,7 @@ var tf_sl: u64;
     store8(fa, 0x20);
     store8(fa + 1, 0xfc);
     r = np_emit(fa, 2, tp, d, at);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     return np_ret_addr(tok);
@@ -1605,7 +1609,7 @@ var tf_sl: u64;
 
 // getTokenAddress's host (the generated module's token_id input): the id
 // of compute_tip20_address(sender at a, salt at a + 32).
-@total fn tf_addr_host(a: u64) -> u64 {
+@total fn tf_addr_host(a: u64) -> PcStatus {
     tf_init();
     let s20 = tf_w(28);
     w_to_be(s20, 0, a);
@@ -1613,33 +1617,33 @@ var tf_sl: u64;
     w_to_be(salt, 0, wadd(a, 32));         // a: the arguments, an arena pointer
     let t = tf_w(10);
     tlg_tip20_factory_node_in_token_id = tf_addr(s20 + 12, salt, t);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // The factory's selectors the generated module (pc_lg_tip20_factory_node.tl,
 // examples/precompiles/tip20_factory_node.tl: isTIP20, getTokenAddress) does
 // not run: it has charged the input, checked the selector's ABI and found
 // sel none of its own.
-@total @span(caller20, 20, inp, n) fn np_factory_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+@total @span(caller20, 20, inp, n) fn np_factory_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> PcStatus {
     tf_init();
-    let r = NP_OK;
+    let r = PcStatus.Ok;
     if sel == 0x68130445 {
         return tf_create(caller20, inp, n);
     }
-    if sel == 0x5323d222 && gas_tempo >= Fork.T5 {
+    if sel == 0x5323d222 && tempo_at(Fork.T5) {
         // createToken(..., logoURI): an empty logoURI is createToken.
         if np_need(n, 7) == 0 {
             return np_rev_empty();
         }
         r = tf_args(inp, n, 1);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         // mutate rejects a static call first; create_token_with_logo then
         // runs validate_logo_uri up front (no gas), create_token, and
         // write_logo_uri on the new token
         r = np_mut();
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         let ll = tf_sla[6];
@@ -1650,7 +1654,7 @@ var tf_sl: u64;
             return np_rev(E_LOGO_BAD);
         }
         r = tf_create(caller20, inp, n);
-        if r != NP_OK || ll == 0 {
+        if r != PcStatus.Ok || ll == 0 {
             return r;
         }
         let tok = tf_w(30);
@@ -1661,7 +1665,7 @@ var tf_sl: u64;
             return np_rev_empty();
         }
         r = tf_arg_logo_w(tok, caller20, inp, n, 6);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         return np_ret_addr(tok);

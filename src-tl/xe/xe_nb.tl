@@ -91,7 +91,7 @@ var xe_bltv: [u64; 32];   // 1: template j is built
 // The block (xe_block_begin).
 var xe_blk: u64;       // 1: this block may run xe
 var xe_bwhy: u64;      // else why not (xe_why's 1-5)
-var xe_fk: u64;        // the block's Tempo fork
+var xe_fk: Fork;       // the block's Tempo fork
 var xe_t0: u64;
 var xe_bn: Len;
 var xe_now: u64;
@@ -462,10 +462,10 @@ fn xe_init() -> u64 {
     if hd_ftk_n != n || hd_ftk_t0 != t0 {
         return 0;
     }
-    let hf = load64(env + BE_HARDFORK);
+    let hf = hf_load(env + BE_HARDFORK);
     let fk = na_tempo(hf);
     xe_bwhy = 3;
-    if fk < Fork.T12 || fk > Fork.T15 {
+    if fork_before(fk, Fork.T12) || fork_after(fk, Fork.T15) {
         return 0;
     }
     xe_bwhy = 4;
@@ -473,7 +473,7 @@ fn xe_init() -> u64 {
         return 0;
     }
     xe_bwhy = 5;
-    if hf >= 4294967296 {
+    if hf_num(hf) >= 4294967296 {
         return 0;
     }
     xe_bwhy = 0;
@@ -532,7 +532,7 @@ fn xe_init() -> u64 {
 //     evicted entry; 48 the ring pointer
 //   50 + the kernel's status for the transaction it stopped at (51 a
 //     revert, 52-57 invalid: price, gas, time, fee, replay, the ring full;
-//     58 XE_SLOW with no case), and for XE_SLOW 100 + its case (1-20,
+//     58 XeStat.Slow with no case), and for XeStat.Slow 100 + its case (1-20,
 //     src-tl/xe/xe_kern.tl xe_out's list: 106-109 the fee part, 110-115
 //     the call's configs and flags, 116-118 TIP-1060 and overflow, 119 gas)
 //   the gather's 41 splits into 31 the calldata length, 32 the sender's
@@ -542,8 +542,8 @@ const XE_NWHY = 128;
 var xe_why: [u64; 128];
 var xe_awhy: u64;      // xe_admit's last refusal
 var xe_gwhy: u64;      // the gather's
-var xe_kst: u64;       // the kernel's status for the transaction it stopped at
-var xe_ksub: u64;      // its XE_SLOW case (xe_kern.tl xe_out's list)
+var xe_kst: XeStat;      // the kernel's status for the transaction it stopped at
+var xe_ksub: u64;      // its XeStat.Slow case (xe_kern.tl xe_out's list)
 
 @total fn xe_no(c: u64) -> u64 {
     xe_awhy = c;
@@ -555,7 +555,7 @@ var xe_ksub: u64;      // its XE_SLOW case (xe_kern.tl xe_out's list)
     return 0;
 }
 
-// XE_SLOW's case for run transaction i, the kernel's code sub refined: the
+// XeStat.Slow's case for run transaction i, the kernel's code sub refined: the
 // record, fee and call checks store their group's first code (1, 6, 10),
 // and xe_kern.tl's xe_slow_rec, xe_slow_fee and xe_slow_xfer say which from
 // the same inputs (the kernel wrote nothing for the transaction, so the
@@ -594,9 +594,9 @@ var xe_ksub: u64;      // its XE_SLOW case (xe_kern.tl xe_out's list)
     return xe_slow_fee(xe_spend(gl, maxf), xe_spend(gl, price), load64(mi + XM_CFG + 8 * ftk), fs);
 }
 
-// The pass reason of a kernel status st (with its XE_SLOW case sub).
-@total fn xe_kwhy(st: u64, sub: u64) -> u64 {
-    if st == XE_SLOW && sub >= 1 && sub <= 27 {
+// The pass reason of a kernel status st (with its XeStat.Slow case sub).
+@total fn xe_kwhy(st: XeStat, sub: u64) -> u64 {
+    if st == XeStat.Slow && sub >= 1 && sub <= 27 {
         return 100 + sub;
     }
     return 50 + (st & 15);
@@ -631,7 +631,7 @@ fn xe_admit(k: u64, t: u64) -> u64 {
     if t >= POOL || k >= IMP_MAX_TX || k >= HD_FTK_MAX {
         return xe_no(11);
     }
-    if pool_k(t) != K_TX || pool_o(t) != 0x76 {
+    if pool_k(t) != FieldKind.Tx || pool_o(t) != 0x76 {
         return xe_no(12);
     }
     let s = pool_v(t);
@@ -833,7 +833,7 @@ fn xe_detect(k: u64) -> u64 {
         // from T14 an account with a configuration commitment has its root
         // key retired (node/handler.tl hd_aa: RootKeyRetired for a sender
         // signing with it, tempo.tl tp_root_key_retired): the generic path's
-        if xe_fk >= Fork.T14 {
+        if fork_at(xe_fk, Fork.T14) {
             if xn_cc(r + 12, v) == 0 {
                 return 0;
             }
@@ -1068,7 +1068,7 @@ fn xe_detect(k: u64) -> u64 {
     xr_set_len(r, dl, ig);
     store64(r + XR_VA, 0);
     hd_copy(r + XR_REPLAY, mem_sl(hr, HD_FTK_REC, 0, 32), 32);
-    store64(xe_resc(i), XE_SLOW);
+    store64(xe_resc(i), XeStat.Slow);
     store64(x + XNB_FL, 0);
     store64(x + XNB_VB, vb);
     return 1;
@@ -1348,8 +1348,8 @@ fn xe_kernel(m: u64) -> u64 {
         let r = xe_rec(i);
         let rc = xe_resc(i);
         wo = xe_tx1(mm, r, rc, w, wo);
-        if (load64(rc) & 255) != XE_OK {
-            xe_kst = load64(rc) & 255;
+        if (load64(rc) & 255) != XeStat.Ok {
+            xe_kst = XeStat(load64(rc) & 255);
             xe_ksub = xe_slow_case(mm, i, load64(rc) >> 8);
             break;
         }
@@ -1830,3 +1830,4 @@ fn xe_summary() -> u64 {
     return 0;
 }
 unitless xe_ts "the address of run transaction i's XE_TS-byte scratch (xe_tsm's), not a timestamp";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

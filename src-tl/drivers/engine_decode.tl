@@ -794,7 +794,7 @@ fn dbx_keep_dec(i: u64) -> u64 {
 fn dbx_sig(t: u64) -> u64 {
     let f = fld(pool_v(t), T_SIG);
     let fl = pool_l(f);
-    return sig_parse(DEC_DEP, pool_span(f, fl), fl, SIGM_TEMPO);
+    return sig_parse(DEC_DEP, pool_span(f, fl), fl, SigMode.Tempo);
 }
 
 // hd_aa's replay hash of tx i: the payload (at hb, wn bytes) || sender.
@@ -916,7 +916,7 @@ fn dbx_drain() -> u64 {
     let f = fld(pool_v(t), T_SIG);
     let fl = pool_l(f);
     let sa = pool_span(f, fl);
-    if sig_parse(DEC_DEP, sa, fl, SIGM_TEMPO) != 0 {
+    if sig_parse(DEC_DEP, sa, fl, SigMode.Tempo) != 0 {
         rs_pool_release();
         return dbx_bad(16);
     }
@@ -1469,7 +1469,7 @@ fn dbx_arg_num(i: u64, d: u64) -> u64 {
     let f = fld(pool_v(t), T_SIG);
     let fl = pool_l(f);
     let sa = pool_span(f, fl);
-    if sig_parse(DEC_DEP, sa, fl, SIGM_TEMPO) != 0 || sg_prim != SG_SECP || sg_user != 0 {
+    if sig_parse(DEC_DEP, sa, fl, SigMode.Tempo) != 0 || sg_prim != SigType.Secp || sg_user != 0 {
         return dbx_bad(37);
     }
     let rs = dbx_rsp(i);

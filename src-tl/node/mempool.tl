@@ -42,9 +42,11 @@ const MP_HOLD_MS = 10000;         // a full ring drops its oldest entry only pas
 const MP_INC = 65536;
 const MP_IXN = 262144;           // mp_ix: 2 * MP_N
 const MP_INCXN = 131072;          // mp_incx: 2 * MP_INC
-const MP_FREE = 0;
-const MP_NEW = 1;                 // not decoded yet
-const MP_OK = 2;                  // decodes as a transaction (node_propose)
+enum MpState {
+    Free,
+    New,  // not decoded yet
+    Ok,   // decodes as a transaction (node_propose)
+}
 
 var mp_ready: u64;
 var mp_fd: u64;                   // 0: no source
@@ -339,8 +341,8 @@ fn mp_drop(s: u64) -> u64 {
         rt_fatal(99);
         return 0;
     }
-    if mp_st[s] != MP_FREE {
-        mp_st[s] = MP_FREE;
+    if mp_st[s] != MpState.Free {
+        mp_st[s] = MpState.Free;
         let lv = mp_live;
         if lv == 0 {
             rt_fatal(99);                   // where the old decrement trapped
@@ -352,12 +354,12 @@ fn mp_drop(s: u64) -> u64 {
     let h = mp_head;
     let t = mp_tail;
     let c = 0;
-    while c < MP_N && h < t && mp_st[mp_slot(h)] == MP_FREE fuel MP_N {
+    while c < MP_N && h < t && mp_st[mp_slot(h)] == MpState.Free fuel MP_N {
         c = c + 1;
         h = h + 1;
     }
     mp_head = h;
-    if c == MP_N && h < t && mp_st[mp_slot(h)] == MP_FREE {
+    if c == MP_N && h < t && mp_st[mp_slot(h)] == MpState.Free {
         rt_fatal(97);                       // where the old loop ran out of fuel
     }
     return 0;
@@ -389,14 +391,14 @@ fn mp_compact() -> u64 {
         if tl - hd < MP_N {
             return 1;
         }
-        if mp_live >= MP_N || mp_st[mp_slot(hd)] == MP_FREE {
+        if mp_live >= MP_N || mp_st[mp_slot(hd)] == MpState.Free {
             return 0;                       // no hole to reclaim (mp_drop leaves a live head)
         }
         let t1 = wadd(tl, 1);
         mp_tail = t1;
         let h = wadd(hd, 1);
         let c = 0;
-        while c < MP_N && h < t1 && mp_st[mp_slot(h)] == MP_FREE fuel MP_N {
+        while c < MP_N && h < t1 && mp_st[mp_slot(h)] == MpState.Free fuel MP_N {
             c = c + 1;
             h = wadd(h, 1);
         }
@@ -500,7 +502,7 @@ fn mp_add(p: u64, n: u64) -> u64 {
         // tx/s on the box), so the newcomer is refused instead and the
         // nonce chains already held stay whole.
         let h0 = mp_slot(hd);
-        if mp_st[h0] != MP_FREE {
+        if mp_st[h0] != MpState.Free {
             let t0 = mp_t[h0];
             let lim = MP_NONE - MP_HOLD_MS;
             if t0 > lim {
@@ -534,7 +536,7 @@ fn mp_add(p: u64, n: u64) -> u64 {
     }
     mem_copy(mp_raw[s], p, n);
     mp_len[s] = n;
-    mp_st[s] = MP_NEW;
+    mp_st[s] = MpState.New;
     mp_strk[s] = 0;
     mp_t[s] = mp_now;
     mp_h64[s] = load64(hh);
@@ -704,7 +706,7 @@ fn mp_expire(now: u64) -> u64 {
         c = c + 1;
         let hd = mp_head;
         let s = mp_slot(hd);
-        if mp_st[s] == MP_FREE {
+        if mp_st[s] == MpState.Free {
             if hd >= MP_NONE {
                 rt_fatal(99);               // hd < mp_tail
                 return 0;

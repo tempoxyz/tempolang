@@ -1538,7 +1538,7 @@ fn ys_child(w: u64, off: u64, cnt: u64) -> u64 {
             codec_err = 0;
             let e = 1;
             if total <= RAW_CAP {
-                e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, rp, total);
+                e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, 0, rp, total);
             }
             let nt = 0;
             let bad = 1;
@@ -2328,7 +2328,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         return 0;
     }
     let rp = bufaddr(fl_raw);
-    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, rp, rawlen);
+    let e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, 0, rp, rawlen);
     imp_st_mark(ST_DEC);
     if have_b == 0 {
         // An R line alone: the number is the header's (the previous block's
@@ -2358,7 +2358,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         w(22);
         if cap_full != 0 {
             put(' ');
-            put_code(U_CAP);
+            put_code(ImpErr.UnavCap);
         }
         put('\n');
         imp_have_parent = 0;
@@ -2494,9 +2494,9 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     // receipts staged for the verifier (imp_rq_on): their root and bloom
     // count once it checked them (ta_finish), as the state root does
     let rq = imp_rq_on;
-    if e == E_RECEIPTS_ROOT {
+    if e == ImpErr.ReceiptsRoot {
         v = 1;
-    } else if e == 0 || e == E_BLOOM || e == E_STATE_ROOT || e == U_STATE_ROOT {
+    } else if e == 0 || e == ImpErr.Bloom || e == ImpErr.StateRoot || e == ImpErr.UnavStateRoot {
         v = 0;
         if rq == 0 {
             n_rcpt_ok = wadd(n_rcpt_ok, 1);
@@ -2529,7 +2529,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         if wadd(num, 1) % bel == 0 {
             n_bnd_ok = wadd(n_bnd_ok, 1);
         }
-    } else if e == E_STATE_ROOT {
+    } else if e == ImpErr.StateRoot {
         v = 1;
     }
     let state_v = v;
@@ -2559,7 +2559,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     }
     // Same commit / abort rule as drivers/node_import.tl.
     let committed = 0;
-    if e == 0 || e == U_STATE_ROOT {
+    if e == 0 || e == ImpErr.UnavStateRoot {
         state_commit();
         committed = 1;
         if ta_on == 1 {
@@ -3231,3 +3231,4 @@ fn main() -> u64 {
     return 0;
 }
 @halts("a test or tool: bad input or a failed check stops it");
+@kinds("a test or tool driver: compares its IF_ kinds as numbers");

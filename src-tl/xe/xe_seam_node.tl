@@ -123,21 +123,21 @@ var xsn_miss: u64;
 }
 
 // The sender's committed pathUSD balance into out (u128 LE, saturated):
-// 0, or XAD_R_ACCT when the sender has code or a read failed. The state's
+// 0, or XadRej.Acct when the sender has code or a read failed. The state's
 // reads: the account (no code), then balances[a].
 @span(a, 20, out, 16) fn xsn_bal_read(a: u64, out: u64) -> u64 {
     store64(out, 0);
     store64(out + 8, 0);
     if xsn_ready == 0 {
-        return XAD_R_ACCT;
+        return XadRej.Acct;
     }
     let ch = bufaddr(xsn_ch);
     if tp_if_account(a, bufaddr(xsn_bal), ch) != IF_OK {
-        return XAD_R_ACCT;
+        return XadRej.Acct;
     }
     let ke = bufaddr(xsn_ke);
     if load64(ch) != load64(ke) || load64(ch + 8) != load64(ke + 8) || load64(ch + 16) != load64(ke + 16) || load64(ch + 24) != load64(ke + 24) {
-        return XAD_R_ACCT;
+        return XadRej.Acct;
     }
     // balances[a]: keccak(pad32(a) || pad32(HD_T20_BALANCES))
     let mb = bufaddr(xsn_mb);
@@ -156,7 +156,7 @@ var xsn_miss: u64;
     keccak256(mb, 64, sl);
     let v = bufaddr(xsn_v);
     if tp_if_sload(bufaddr(xsn_path), sl, v) != IF_OK {
-        return XAD_R_ACCT;
+        return XadRej.Acct;
     }
     if xsn_be8(v) != 0 || xsn_be8(v + 8) != 0 {
         store64(out, 18446744073709551615);
@@ -615,13 +615,13 @@ fn xsn_ap_on() -> u64 {
 
 // Admission's xe_adm_bal: account idx's cell when it is known (filled, not
 // torn, and read within XSN_BAGE heads): its code, the balance into out;
-// else xsn_unk = 1, an ask, and XAD_R_ACCT (the caller waits). A sender
-// with no index has no cell: XAD_R_ACCT, today's path answers it.
+// else xsn_unk = 1, an ask, and XadRej.Acct (the caller waits). A sender
+// with no index has no cell: XadRej.Acct, today's path answers it.
 @span(a, 20, out, 16) fn xsn_bal_get(a: u64, idx: u64, out: u64) -> u64 {
     store64(out, 0);
     store64(out + 8, 0);
     if idx >= XR_NOIDX || idx >= xsn_baln {
-        return XAD_R_ACCT;
+        return XadRej.Acct;
     }
     let c = xsn_balc(idx);
     let s1 = load64(c);
@@ -636,7 +636,7 @@ fn xsn_ap_on() -> u64 {
     }
     xsn_unk = 1;
     xsn_ask(XSN_RK_BAL, idx, a);
-    return XAD_R_ACCT;
+    return XadRej.Acct;
 }
 
 // The leader: account idx's cell from the state (xsn_bal_read of a) at
@@ -772,3 +772,4 @@ fn xsn_tok_refresh() -> u64 {
     if k == 6 { return xsn_n_del; }
     return xsn_n_ev;
 }
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

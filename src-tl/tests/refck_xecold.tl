@@ -355,16 +355,16 @@ var rk_m_rel: [u8; 16] = "release";
     if f == 0 {
         return xs_zero32(out);
     }
-    if kind == XS_K_ABAL {
+    if kind == XsKind.ABal {
         return xc_word(out, rk_fbal[f]);
     }
-    if kind == XS_K_ANONCE {
+    if kind == XsKind.ANonce {
         return xc_word(out, rk_fnon[f]);
     }
-    if kind == XS_K_ACH {
+    if kind == XsKind.ACh {
         return xs_cp32(out, rk_chp(f));
     }
-    if kind == XS_K_ACC {
+    if kind == XsKind.Acc {
         return xs_cp32(out, rk_ccp(f));
     }
     return xs_zero32(out);
@@ -507,14 +507,14 @@ var rk_m_rel: [u8; 16] = "release";
 // or slot value v; the old value lands in rk_old. 1 when it differs.
 @trusted("refinement checker: xc_fill into its own buffers") fn rk_fill(kid: u64, kind: u64, f: u64, v: u64, ph: u64, key: u64, quiet: u64) -> u64 {
     let o = xs_own(20);
-    let r = xc_fill(o, kid, kind, bufaddr(rk_old));
-    if kind == XS_K_SLOT {
+    let r = xc_fill(o, kid, XsKind(kind), bufaddr(rk_old));
+    if kind == XsKind.Slot {
         xc_word(bufaddr(rk_exp), v);
     } else {
         rk_fexp(f, kind, bufaddr(rk_exp));
     }
     let got = bufaddr(rk_old);
-    if rk_can == 3 && kind == XS_K_ACC {
+    if rk_can == 3 && kind == XsKind.Acc {
         // canary 3: an abstraction that reads every commitment as zero
         xs_zero32(bufaddr(rk_got));
         got = bufaddr(rk_got);
@@ -547,20 +547,20 @@ var rk_m_rel: [u8; 16] = "release";
             }
             bad = bad + 1;
         }
-        let kind = XS_K_ABAL;
-        while kind <= XS_K_ACC fuel 4 {
+        let kind = XsKind.ABal;
+        while kind <= XsKind.Acc fuel 4 {
             if rk_fill(rk_ka[a], kind, f, 0, ph, 100 + 10 * a + kind, 1) != 0 {
                 if quiet == 0 {
                     rk_fail(ph, bufaddr(rk_m_field), 100 + 10 * a + kind);
                 }
                 bad = bad + 1;
             }
-            kind = kind + 1;
+            kind = XsKind(kind + 1);
         }
         let s = 0;
         while s < rk_ns && s < 2 fuel 2 {
             let k = a * rk_ns + s;
-            if rk_fill(rk_ks[k], XS_K_SLOT, 0, rk_dsv[k], ph, 200 + k, 1) != 0 {
+            if rk_fill(rk_ks[k], XsKind.Slot, 0, rk_dsv[k], ph, 200 + k, 1) != 0 {
                 if quiet == 0 {
                     rk_fail(ph, bufaddr(rk_m_slotv), 200 + k);
                 }
@@ -625,7 +625,7 @@ var rk_m_rel: [u8; 16] = "release";
     while j < n fuel 4096 {
         let q = rk_gs[g] + j;
         let kk = rk_pkk[q];
-        if xw_put(w, kk & 4294967295, kk >> 32, bufaddr(rk_pv) + 32 * q, bufaddr(rk_po) + 32 * q) != 0 {
+        if xw_put(w, kk & 4294967295, XsKind(kk >> 32), bufaddr(rk_pv) + 32 * q, bufaddr(rk_po) + 32 * q) != 0 {
             xw_end(w);
             rk_fail(PH_BACK, bufaddr(rk_m_ring), g);
             return 0;
@@ -688,8 +688,8 @@ var rk_m_rel: [u8; 16] = "release";
         let kid = rk_ka[a];
         let f0 = rk_dst[a];
         if rk_ak == 3 || rk_ak == 4 {
-            xc_fill(o, kid, XS_K_DEL, bufaddr(rk_old));
-            xw_put(w, kid, XS_K_DEL, bufaddr(rk_z), bufaddr(rk_old));
+            xc_fill(o, kid, XsKind.Del, bufaddr(rk_old));
+            xw_put(w, kid, XsKind.Del, bufaddr(rk_z), bufaddr(rk_old));
             del = 1;
             und = 0;
         }
@@ -702,15 +702,15 @@ var rk_m_rel: [u8; 16] = "release";
         if rk_ak == 1 || rk_ak == 3 {
             nf = rk_af;
         }
-        let kind = XS_K_ABAL;
-        while kind <= XS_K_ACH fuel 3 {
+        let kind = XsKind.ABal;
+        while kind <= XsKind.ACh fuel 3 {
             rk_fill(kid, kind, f0, 0, PH_APPLY, 100 + 10 * a + kind, 0);
             rk_fexp(nf, kind, bufaddr(rk_w));
             xw_put(w, kid, kind, bufaddr(rk_w), bufaddr(rk_old));
-            kind = kind + 1;
+            kind = XsKind(kind + 1);
         }
-        rk_fill(kid, XS_K_ACC, f0, 0, PH_APPLY, 100 + 10 * a + XS_K_ACC, 0);
-        rk_fexp(nf, XS_K_ACC, bufaddr(rk_w));
+        rk_fill(kid, XsKind.Acc, f0, 0, PH_APPLY, 100 + 10 * a + XsKind.Acc, 0);
+        rk_fexp(nf, XsKind.Acc, bufaddr(rk_w));
         let acc = 0;
         if rk_zero(bufaddr(rk_w)) == 0 || rk_eq(bufaddr(rk_w), bufaddr(rk_old)) == 0 {
             acc = 1;
@@ -722,7 +722,7 @@ var rk_m_rel: [u8; 16] = "release";
             acc = 0;
         }
         if acc == 1 {
-            xw_put(w, kid, XS_K_ACC, bufaddr(rk_w), bufaddr(rk_old));
+            xw_put(w, kid, XsKind.Acc, bufaddr(rk_w), bufaddr(rk_old));
             if nf == 0 {
                 accrm = 1;
             }
@@ -730,9 +730,9 @@ var rk_m_rel: [u8; 16] = "release";
     }
     if rk_sk != RK_BAD {
         let kid = rk_ks[rk_sk];
-        rk_fill(kid, XS_K_SLOT, 0, rk_dsv[rk_sk], PH_APPLY, 200 + rk_sk, 0);
+        rk_fill(kid, XsKind.Slot, 0, rk_dsv[rk_sk], PH_APPLY, 200 + rk_sk, 0);
         xc_word(bufaddr(rk_w), rk_sv);
-        xw_put(w, kid, XS_K_SLOT, bufaddr(rk_w), bufaddr(rk_old));
+        xw_put(w, kid, XsKind.Slot, bufaddr(rk_w), bufaddr(rk_old));
         if del == 1 && rk_sk / rk_ns == rk_aa {
             rk_ndel = rk_ndel + 1;
         }
@@ -763,18 +763,18 @@ var rk_m_rel: [u8; 16] = "release";
         let kid = rk_ka[a];
         if fs != ts {
             if ts == 0 && rk_hasst(a) == 1 {
-                xw_put(w, kid, XS_K_DEL, bufaddr(rk_z), bufaddr(rk_z));
+                xw_put(w, kid, XsKind.Del, bufaddr(rk_z), bufaddr(rk_z));
             }
-            let kind = XS_K_ABAL;
-            while kind <= XS_K_ACH fuel 3 {
+            let kind = XsKind.ABal;
+            while kind <= XsKind.ACh fuel 3 {
                 rk_fexp(ts, kind, bufaddr(rk_w));
                 xw_put(w, kid, kind, bufaddr(rk_w), bufaddr(rk_z));
-                kind = kind + 1;
+                kind = XsKind(kind + 1);
             }
-            rk_fexp(ts, XS_K_ACC, bufaddr(rk_w));
-            rk_fexp(fs, XS_K_ACC, bufaddr(rk_old));
+            rk_fexp(ts, XsKind.Acc, bufaddr(rk_w));
+            rk_fexp(fs, XsKind.Acc, bufaddr(rk_old));
             if rk_zero(bufaddr(rk_w)) == 0 || rk_eq(bufaddr(rk_w), bufaddr(rk_old)) == 0 {
-                xw_put(w, kid, XS_K_ACC, bufaddr(rk_w), bufaddr(rk_old));
+                xw_put(w, kid, XsKind.Acc, bufaddr(rk_w), bufaddr(rk_old));
             }
         }
         a = a + 1;
@@ -784,7 +784,7 @@ var rk_m_rel: [u8; 16] = "release";
         let a2 = k / rk_ns;
         if rk_tst[a2] != 0 && rk_dsv[k] != rk_tsv[k] {
             xc_word(bufaddr(rk_w), rk_tsv[k]);
-            xw_put(w, rk_ks[k], XS_K_SLOT, bufaddr(rk_w), bufaddr(rk_z));
+            xw_put(w, rk_ks[k], XsKind.Slot, bufaddr(rk_w), bufaddr(rk_z));
         }
         k = k + 1;
     }
@@ -1326,13 +1326,13 @@ var rk_gap: [u64; 12];
     let o = xs_own(30);
     let a = 0;
     while a < rk_na && a < RK_AMAX fuel 3 {
-        rk_ka[a] = xk_intern(o, rk_ap(a), bufaddr(rk_z), XS_K_ABAL);
+        rk_ka[a] = xk_intern(o, rk_ap(a), bufaddr(rk_z), XsKind.ABal);
         if rk_ka[a] == 0 {
             return 1;
         }
         let s = 0;
         while s < rk_ns && s < 2 fuel 2 {
-            rk_ks[a * rk_ns + s] = xk_intern(o, rk_ap(a), rk_spp(s), XS_K_SLOT);
+            rk_ks[a * rk_ns + s] = xk_intern(o, rk_ap(a), rk_spp(s), XsKind.Slot);
             if rk_ks[a * rk_ns + s] == 0 {
                 return 1;
             }
@@ -1482,3 +1482,4 @@ var rk_gap: [u64; 12];
     }
     return 0;
 }
+@kinds("a test or tool driver: compares its IF_, PH_ kinds as numbers");

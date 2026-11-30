@@ -887,3 +887,4 @@ fn dkw_val(k: u64) -> u64 {
     }
     return dkw_rhands;
 }
+@kinds("a test or tool driver: compares its IF_ kinds as numbers");

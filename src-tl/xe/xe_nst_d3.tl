@@ -356,3 +356,4 @@ fn xn_jacct(i: u64) -> u64 {
 @total fn xn_root_early() -> u64 {
     return 0;
 }
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

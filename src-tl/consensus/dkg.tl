@@ -72,13 +72,16 @@ const DK_PUBCAP = 6400;
 @slots(fe, 1) const DK_PR = 8643;
 @slots(fe, 1) const DK_SUM = 8644;
 
-// dk_why
-const DK_W_NOPLAYER = 1;
-const DK_W_DEALER = 2;
-const DK_W_MISSING = 3;
-const DK_W_LAGRANGE = 4;
-const DK_W_CHECK = 5;
-const DK_W_ROUND = 6;
+// dk_why: why dk_finish gave no share
+enum DkWhy {
+    None,
+    Noplayer,
+    Dealer,
+    Missing,
+    Lagrange,
+    Check,
+    Round,
+}
 
 var dk_ns: [u8; 40] = "_COMMONWARE_CRYPTOGRAPHY_BLS12381_DKG";
 var dk_app: [u8; 8] = "TEMPO";
@@ -116,7 +119,7 @@ var dk_playersn: u64;
 var dk_me: u64;
 var dk_q: u64;
 var dk_new: u64;
-var dk_why: u64;
+var dk_why: DkWhy;
 
 var dk_got: [u64; DK_MAXD];
 @range(DK_PUBCAP) var dk_publen: [u64; DK_MAXD];
@@ -1006,14 +1009,14 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
 }
 
 @span(coef, cn, dealers, dn, players, pn) fn dk_finish(coef: u64, cn: u64, t: u64, dealers: u64, dn: u64, nd: u64, players: u64, pn: u64, np: u64) -> u64 {
-    dk_why = 0;
+    dk_why = DkWhy.None;
     if dk_on == 0 {
-        dk_why = DK_W_ROUND;
+        dk_why = DkWhy.Round;
         return 0;
     }
     let me = ep_set_find(players, pn, np, dk_pk_m());
     if me == U64_ALL || nd == 0 || nd > TH_MAX {
-        dk_why = DK_W_NOPLAYER;
+        dk_why = DkWhy.Noplayer;
         return 0;
     }
     // ep_set_find gives an index below EP_MAXSET
@@ -1026,7 +1029,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
     while i < nd && i < DK_MAXD fuel DK_MAXD {
         let d = dk_dfind(ep_set_key(dealers, dn, i));
         if d == U64_ALL {
-            dk_why = DK_W_DEALER;
+            dk_why = DkWhy.Dealer;
             return 0;
         }
         if d >= EP_MAXSET {
@@ -1042,7 +1045,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
         return 0;
     }
     if dk_full == 0 && dkx_lagrange0(nd) == 0 {
-        dk_why = DK_W_LAGRANGE;
+        dk_why = DkWhy.Lagrange;
         return 0;
     }
     dkx_fr_from_u64(DK_SUM, 0);
@@ -1070,7 +1073,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
             dk_n_used_rev = dk_inc(dk_n_used_rev);
         }
         if s == 0 {
-            dk_why = DK_W_MISSING;
+            dk_why = DkWhy.Missing;
             return 0;
         }
         // s is d's private share slot or its revealed one
@@ -1091,12 +1094,12 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
     dkx_fr_from_mont(DK_S, DK_SUM);
     cws_raw_bytes(DK_S, dk_share_m(), 32);
     if dk_g2_eval(coef, cn, t, me + 1, dk_e1_m()) == 0 {
-        dk_why = DK_W_CHECK;
+        dk_why = DkWhy.Check;
         return 0;
     }
     dk_g2_base(dk_share_m(), dk_e2_m());
     if ep_eq(dk_e1_m(), dk_e2_m(), 96) == 0 {
-        dk_why = DK_W_CHECK;
+        dk_why = DkWhy.Check;
         return 0;
     }
     return 1;

@@ -100,10 +100,12 @@
 const SR3_ENVB = 65536;
 const SR3_PMAX = 2097152;          // catch-up list entries: half of ST_D_CAP, as the catch-up adds the slots' accounts to the account list
 // r3_prod's sites (its exit 100 message names one)
-const SR3_P_ACCT = 11;             // sr3_stream's accounts
-const SR3_P_SLOT = 12;             // its slots
-const SR3_P_CLOSE = 13;            // sr3_root's close
-const SR3_P_STOP = 14;             // sr3_stop
+enum Sr3Site {
+    Acct = 11,           // sr3_stream's accounts
+    Slot,                // its slots
+    Close,               // sr3_root's close
+    Stop,                // sr3_stop
+}
 
 var sr3_envpath: [u8; 32] = "/proc/self/environ";
 var sr3_env: [u8; 65536];
@@ -501,7 +503,7 @@ fn sr3_go() -> u64 {
         }
     }
     if e != 0 {
-        return sr3_fail(R3_E_DEAD);
+        return sr3_fail(R3Err.Dead);
     }
     sr3_up = 1;
     sr3_bn = 0;
@@ -521,7 +523,7 @@ fn sr3_stop() -> u64 {
         return 0;
     }
     sr3_wait();
-    r3_stop(r3_prod(SR3_P_STOP));
+    r3_stop(r3_prod(Sr3Site.Stop));
     sr3_up = 0;
     return 0;
 }
@@ -562,7 +564,7 @@ fn sr3_rebase() -> u64 {
         return 0;
     }
     if sr3_inl == 1 {
-        return sr3_fail(R3_E_SEQ);
+        return sr3_fail(R3Err.Seq);
     }
     return sr3_stop();
 }
@@ -618,7 +620,7 @@ fn sr3_stream1(early: u64) -> u64 {
     let i = 0;
     if an > 0 {
         let dl = st_da_s();
-        let p = r3_prod(SR3_P_ACCT);
+        let p = r3_prod(Sr3Site.Acct);
         while i < an fuel ST_D_CAP {
             let a = st_ar(load64(dl + 8 * i));
             store64(a + ST_A_DIRTY, 0);
@@ -642,7 +644,7 @@ fn sr3_stream1(early: u64) -> u64 {
     let kept = 0;
     if dn > 0 {
         let ds = st_ds_s();
-        let q = r3_prod(SR3_P_SLOT);
+        let q = r3_prod(Sr3Site.Slot);
         while i < dn fuel ST_D_CAP {
             let s = st_sr(load64(ds + 8 * i));
             let o = st_ar(load64(s + ST_S_ACCT));
@@ -697,7 +699,7 @@ fn sr3_close1() -> u64 {
     sr3_stream();
     st_tgen = wadd(st_tgen, 1);
     let bn = sr3_bn;
-    r3_close(r3_prod(SR3_P_CLOSE), bn);
+    r3_close(r3_prod(Sr3Site.Close), bn);
     sr3_bn = wadd(bn, 1);
     sr3_ns_stream = wadd(sr3_ns_stream, wsub(r3s_now(), t0));
     return bn;
@@ -757,7 +759,7 @@ fn sr3_wait() -> u64 {
 // for when it is still being computed. 0; halts (74) on any other ticket.
 @run @span(out32, 32) fn sr3_take(t: u64, out32: u64) -> u64 {
     if t == 0 || t != sr3_seq || sr3_pst == 0 {
-        return sr3_fail(R3_E_SEQ);
+        return sr3_fail(R3Err.Seq);
     }
     if sr3_wait() == 1 {
         sr3_cap();
@@ -778,7 +780,7 @@ fn sr3_root() -> u64 {
     if sr3_up == 0 {
         if sr3_shend > mm_pool && r3s_getpid() != sr3_pid {
             // forked over the shared pool: its inserts would be the node's
-            return sr3_fail(R3_E_PROD);
+            return sr3_fail(R3Err.Prod);
         }
         st_root_mm();
         // r3's base: the tries at this root (see "start")

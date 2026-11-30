@@ -633,3 +633,4 @@ fn or_main(seeds: u64, views: u64, base: u64, cfg: u64) -> u64 {
 
 
 @deterministic;
+@kinds("outside the node: compares its K_ kinds as numbers");

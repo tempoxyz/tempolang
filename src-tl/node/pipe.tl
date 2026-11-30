@@ -76,17 +76,20 @@
 
 const PP_REAL = 0;                 // pp_exec: on a real parent
 const PP_PROV = 1;                 // pp_exec: on the pending block's provisional digest
-const PP_E_SKIP = 1;               // pp_xbuild: a transaction was struck (rewound)
-const PP_E_BH = 2;                 // pp_xbuild: a parent's hash was read before it was known (rewound)
-const PP_E_NONE = 3;               // pp_xbuild: nothing was selected (rewound)
-const PP_E_EXEC = 4;               // pp_xbuild: another import code (rewound)
+enum PpErr {
+    Ok,                 // pp_xbuild: the block is open
+    Skip,               // pp_xbuild: a transaction was struck (rewound)
+    Bh,                 // pp_xbuild: a parent's hash was read before it was known (rewound)
+    None,               // pp_xbuild: nothing was selected (rewound)
+    Exec,               // pp_xbuild: another import code (rewound)
+}
 const PP_E_STORE = 98;             // vt_propose_code: the store lost a deferred root
 const PP_HIST_N = 8191;            // EIP-2935 HISTORY_SERVE_WINDOW
 // pp_why: why the last call left its block to vt_node_propose
 const PP_W_OFF = 1;                // the pipeline off, or vt_self_check
 const PP_W_EXTRA = 2;              // extra data the caller does not vouch for (pp_xok 0)
 const PP_W_BEGIN = 3;              // the selection failed (pr_begin)
-// 3 + a PP_E_* code: the deferred build was rewound (4 struck, 5 a
+// 3 + a PpErr: the deferred build was rewound (4 struck, 5 a
 // BLOCKHASH miss, 6 nothing selected: an empty pool, 7 another import code)
 const PP_W_POST = 8;               // the provisional seal failed
 
@@ -176,14 +179,14 @@ session Build {
 @budget(stage=select.pick, us_tx=0.1, ratchet=0.9, field=PP.sel_us-P.cls_us-P.merge_us|P.s*1000-P.cls_us-P.merge_us, per=PP.nt)
 @span(parent, 32) fn pp_xbegin(parent: u64, view: View, ts_ms: Millis) -> Selected { return pr_begin(parent, view, ts_ms); }
 @budget(stage=execute, us_tx=5.0, ratchet=26, field=PP.exe_us|P.x*1000, per=PP.nt)
-@after(pr_fee_own) @trusted("node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound") fn pp_xbuild(b: Selected, view: View) -> u64 {
+@after(pr_fee_own) @trusted("node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound") fn pp_xbuild(b: Selected, view: View) -> PpErr {
     if imp_rq_buf == 0 {
         imp_rq_buf = mmap(IMP_RQ_CAP);
     }
     let ts = pr_b_ts;
     if pr_nsel == 0 {
         vt_rewind();
-        return PP_E_NONE;
+        return PpErr.None;
     }
     imp_b_defer = 1;
     let e = pr_build(ts, view);
@@ -196,17 +199,17 @@ session Build {
         tp_bh_hit = 0;
         vt_rewind();
         if bh == 1 {
-            return PP_E_BH;
+            return PpErr.Bh;
         }
-        return PP_E_EXEC;
+        return PpErr.Exec;
     }
     if pr_skipped > 0 || pr_nsel == 0 {
         vt_rewind();
-        return PP_E_SKIP;
+        return PpErr.Skip;
     }
     if pr_root(ts, view) != 0 || imp_rq_roots(imp_rq_buf, imp_rq_cnt, bufaddr(pr_rr), bufaddr(pr_bl)) != 0 {
         vt_rewind();
-        return PP_E_EXEC;
+        return PpErr.Exec;
     }
     hd_zero(bufaddr(pr_sr), 32);
     // the build's work per transaction, kept as pr_end keeps it (without
@@ -227,7 +230,7 @@ session Build {
             pr_zns = (pr_zns * 3 + zs) / 4;
         }
     }
-    return 0;
+    return PpErr.Ok;
 }
 @after(pr_fee_own) @trusted("node/propose.tl's pr_seal of the open block under node/import.tl's imp_b_defer (@legacy, not checked yet): kept verified with its overlay and the state left at it (pr_fx_kid); 1 when sealed with its overlay, else 0") fn pp_xseal(parent: u64, ts: Millis, view: View, out: u64) -> u64 {
     imp_b_defer = 1;
@@ -451,9 +454,9 @@ session BlockPipe {
     let e = pp_xbuild(b, view);
     imp_b_preal = 0;
     pp_c_exe = wadd(pp_c_exe, wsub(imp_now_us(), t1));
-    if e != 0 {
+    if e != PpErr.Ok {
         pp_why = wadd(PP_W_BEGIN, e);
-        if e == PP_E_BH {
+        if e == PpErr.Bh {
             pp_bhre = 1;
         }
         return 0;
@@ -590,7 +593,7 @@ fn pp_attach(p: Posted) -> Attached {
     let dq = bufaddr(pp_dg) + 32 * q;
     let ok = 0;
     let s = vt_find(dq);
-    if s < VT_N && vt_st[s] == VT_VALID {
+    if s < VT_N && vt_st[s] == VtSt.Valid {
         pp_psel(q, 1);
         pp_prec(q, 1);
         let len = pp_xblock(pp_tm[q], view, bufaddr(pp_rt) + 32 * q, bufaddr(pp_tx) + 32 * q, bufaddr(pp_rc) + 32 * q, bufaddr(pp_bm) + 256 * q, pp_gs[q]);
@@ -674,7 +677,7 @@ fn pp_fix(x: Executed, prov: u64, d32: u64) -> u64 {
         return 0;
     }
     let s = vt_find(d);
-    if s >= VT_N || vt_st[s] != VT_VALID || vtx_ovl_has(d) != 1 {
+    if s >= VT_N || vt_st[s] != VtSt.Valid || vtx_ovl_has(d) != 1 {
         return 0;
     }
     return 1;
@@ -797,7 +800,7 @@ fn pp_hx_arm() -> u64 {
         if_bh_put(vt_tip_num, bufaddr(vt_tip));
     }
     let s = vt_find(d32);
-    if s < VT_N && vt_st[s] == VT_VALID {
+    if s < VT_N && vt_st[s] == VtSt.Valid {
         let n = vt_path(s);
         if n <= VT_DEPTH {
             let i = 0;
@@ -890,7 +893,7 @@ fn pp_flush() -> u64 {
     pp_last_piped = 0;
     let x = pp_exec(0, parent, view, ts_ms, PP_REAL);
     if x == 0 {
-        if pp_why == wadd(PP_W_BEGIN, PP_E_NONE) {
+        if pp_why == wadd(PP_W_BEGIN, PpErr.None) {
             pp_n_empty = wadd(pp_n_empty, 1);
         } else {
             pp_n_idle = wadd(pp_n_idle, 1);
@@ -943,7 +946,7 @@ fn pp_flush() -> u64 {
             pp_drop_x(b);
         }
         vt_rewind();
-        vt_propose_code = PR_INVALID;
+        vt_propose_code = PrNoBlock.Invalid;
         return 0;
     }
     pp_done(sd);
@@ -992,3 +995,4 @@ fn pp_flush() -> u64 {
     pr_gas = pp_gs[r];
     return 0;
 }
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

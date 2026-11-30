@@ -1065,7 +1065,7 @@ var vg_m_vxo: [u8; 8] = " ok=";
 // vt_rw_help; all / by the recovery workers), dl_us= the last seal of a
 // verified block after its vote, so the block before this one's (voter.tl
 // vt_settle: its us, the seals deferred and failed so far, the site that
-// ran it, VT_DS_*, and the us from its verdict to it; dls= its split,
+// ran it, a VtSite, and the us from its verdict to it; dls= its split,
 // vg_vx_dls), and with
 // TL_STAGES=1 st= each import stage's us (node/import.tl ST_*) in it.
 var vg_vs_us: u64;
@@ -1962,7 +1962,7 @@ var vg_m_cpu: [u8; 16] = " cpu self/fw ";
 
 // Appends transaction p (n bytes) to the batch going out; 1 queued.
 fn node_gossip_tx(p: u64, n: u64) -> u64 {
-    vt_settle(VT_DS_GOSSIP);         // voter.tl vt_ds
+    vt_settle(VtSite.Gossip);         // voter.tl vt_ds
     if vg_g_all == 0 && vg_g_n == 0 {
         return 0;
     }
@@ -2046,7 +2046,7 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
 }
 
 @span(p, n) fn vg_tx_in(p: u64, n: u64) -> u64 {
-    vt_settle(VT_DS_TXIN);           // voter.tl vt_ds
+    vt_settle(VtSite.Txin);           // voter.tl vt_ds
     if n >= 2 && load8(p) == BP_TAG && load8(p + 1) == BP_VER {
         return vg_bp_in(p, n);
     }
@@ -2365,7 +2365,7 @@ fn vg_iq_admit(end: u64) -> u64 {
 // about VG_IN_US (the queue half of it first, the RPC at least one
 // request). Returns the RPC's busy level (node/val_rpc.tl vr_poll_until).
 @run(report) fn node_intake(now: u64) -> u64 {
-    vt_settle(VT_DS_INTAKE);         // voter.tl vt_ds
+    vt_settle(VtSite.Intake);         // voter.tl vt_ds
     vg_inf_pub();
     if spv_role == 1 {
         return spv_pump(now);
@@ -2587,7 +2587,7 @@ var vg_m_pool: [u8; 64] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/
 // its view's leader was known is confirmed or aborted once it is
 // (vgb_bp_conf). When the view's channel 3 block arrives (node_block), a
 // stream that ended with its digest is a hit, else a miss (an open stream
-// is aborted: BP_R_BLOCK); an ended stream also goes when its view is
+// is aborted: BpWhy.Block); an ended stream also goes when its view is
 // finalized or BP_KEEP_MS after it. With TL_RX3=1 each block
 // whose stream ended prints "node: bp rx3 view=<v> p0_us=<us> fin_us=<us>
 // hit=<0|1> txs=<n> parts=<k>": from part 0's arrival and from the final
@@ -2646,7 +2646,7 @@ var vg_n_bp_drop: u64;           // parts dropped (stale, or bad with no stream 
 var vg_n_bp_ab: [u64; 10];       // streams aborted, by reason (net/bparts.tl BP_R_*)
 var vg_n_bp_nopen: u64;          // streams opened before the node entered their view (the next view's)
 var vg_n_bp_nhit: u64;           // ... hits among them
-var vg_n_bp_vdrop: u64;          // part 0s dropped: neither the node's view nor the next (BP_R_VIEW)
+var vg_n_bp_vdrop: u64;          // part 0s dropped: neither the node's view nor the next (BpWhy.View)
 var vg_m_bp: [u8; 72] = " bp sent/bytes/in/end/hit/miss/match/mismatch/drop ";
 var vg_m_bpa: [u8; 80] = " bp aborts malformed/leader/order/timeout/newer/peer/count/block/verify ";
 var vg_m_bpn: [u8; 32] = " bp next open/hit/viewdrop ";
@@ -3150,11 +3150,11 @@ var vg_bp_itn: u64;
 //     (envn = BP_ENV + its length). Nothing has executed yet.
 //   vgb_sx_txs(s, recs, n, k)  the stream's next k transactions in
 //     execution order, as n bytes of records (u64 LE length, raw bytes).
-//     1 go on; 0 the verifier gave up (the stream is aborted, BP_R_VERIFY).
+//     1 go on; 0 the verifier gave up (the stream is aborted, BpWhy.Verify).
 //   vgb_sx_end(s, digest, total)  the final part: the header digest the
 //     channel 3 proposal will have and the stream's transaction count. The
 //     verdict (W7: 1 valid, 0 invalid, 2 pending); today 1.
-//   vgb_sx_abort(s, why)  the stream is gone (BP_R_*, 0 when its block
+//   vgb_sx_abort(s, why)  the stream is gone (a BpWhy, None when its block
 //     came): drop its state (today's records are reset by the next begin).
 @span(env, envn) fn vgb_sx_begin(s: u64, epoch: Epoch, view: View, env: u64, envn: u64) -> u64 {
     if s >= BP_NS {
@@ -3191,14 +3191,14 @@ var vg_bp_itn: u64;
     return 1;
 }
 
-fn vgb_sx_abort(s: u64, why: u64) -> u64 {
+fn vgb_sx_abort(s: u64, why: BpWhy) -> u64 {
     return 0;
 }
 
 // The loaded stream (net/bparts.tl bps_s) was aborted for reason r:
 // counted, the seam told.
-fn vgb_bp_ab(r: u64) -> u64 {
-    if r < BP_NR {
+fn vgb_bp_ab(r: BpWhy) -> u64 {
+    if r < BpWhy.View {     // an abort reason (BP_NR)
         vg_n_bp_ab[r] = wadd(vg_n_bp_ab[r], 1);
     }
     return vgb_sx_abort(bps_s, r);
@@ -3233,7 +3233,7 @@ fn vgb_bp_ab(r: u64) -> u64 {
 
 // Slot s's provisional stream once its view's leader is known (this
 // epoch's): confirmed when the leader is the stream's peer, else aborted,
-// ended or not (BP_R_LEADER; net/bparts.tl bp_conf). 1 aborted.
+// ended or not (BpWhy.Leader; net/bparts.tl bp_conf). 1 aborted.
 // Budget: today's static bound, ratchets down (the view's leader key lookup and compare).
 @insns(1378)
 fn vgb_bp_conf(s: u64) -> u64 {
@@ -3256,7 +3256,7 @@ fn vgb_bp_conf(s: u64) -> u64 {
     if bp_conf(s, ok) == 0 {
         return 0;
     }
-    vgb_bp_ab(BP_R_LEADER);
+    vgb_bp_ab(BpWhy.Leader);
     return 1;
 }
 
@@ -3266,10 +3266,10 @@ fn vgb_bp_conf(s: u64) -> u64 {
 fn vg_bp_view(now: u64) -> u64 {
     let d = bp_cur(vd_epoch, sx_view[0], sx_finv[0], now);
     if (d & 1) != 0 {
-        vgb_sx_abort(0, BP_R_BLOCK);
+        vgb_sx_abort(0, BpWhy.Block);
     }
     if (d & 2) != 0 {
-        vgb_sx_abort(1, BP_R_BLOCK);
+        vgb_sx_abort(1, BpWhy.Block);
     }
     return d;
 }
@@ -3284,7 +3284,7 @@ fn vg_bp_view(now: u64) -> u64 {
     vg_bp_view(now);
     let e = bp_dec(p, n);
     let lok = 0;
-    if e == 0 {
+    if e == BpErr.None {
         lok = vgb_bp_lok(p, n);
     }
     let a = bp_rx(p, n, e, np_from, lok, now);
@@ -3294,7 +3294,7 @@ fn vg_bp_view(now: u64) -> u64 {
     }
     if (a & (BP_A_STALE | BP_A_DROP)) != 0 {
         vg_n_bp_drop = wadd(vg_n_bp_drop, 1);
-        if a == BP_A_DROP && bps_why == BP_R_VIEW {
+        if a == BP_A_DROP && bps_why == BpWhy.View {
             vg_n_bp_vdrop = wadd(vg_n_bp_vdrop, 1);
         }
     }
@@ -3319,7 +3319,7 @@ fn vg_bp_view(now: u64) -> u64 {
     if (a & BP_A_TXS) != 0 && tn > 0 {
         if vgb_sx_txs(s, mem_sl(p, n, to, tn), tn, bpd_k) == 0 {
             bp_drop(s);
-            vgb_bp_ab(BP_R_VERIFY);
+            vgb_bp_ab(BpWhy.Verify);
             return 0;
         }
     }
@@ -3338,7 +3338,7 @@ fn vg_bp_view(now: u64) -> u64 {
 @insns(106)
 fn vg_bp_idle() -> u64 {
     if vg_bp != 0 && bps_st == 1 && bp_tick(sk_now_ms()) == 1 {
-        vgb_bp_ab(BP_R_TIMEOUT);
+        vgb_bp_ab(BpWhy.Timeout);
     }
     return 0;
 }
@@ -3428,7 +3428,7 @@ fn vg_bp_slots() -> u64 {
 // node_block's channel 3 path: the block b (n bytes, digest d) of a view
 // has arrived. A stream of the view that ended with its digest is a hit
 // (W7's verified child's verdict is adopted here, later), else a miss; a
-// stream still open for it or an earlier view is aborted (BP_R_BLOCK), an
+// stream still open for it or an earlier view is aborted (BpWhy.Block), an
 // ended one of an earlier view dropped; the next view's stays.
 @span(d, 32, b, n) fn vg_bp_blk(d: u64, b: u64, n: u64) -> u64 {
     if vg_bp == 0 || np_ch != 3 {
@@ -3449,10 +3449,10 @@ fn vg_bp_slots() -> u64 {
     while s < BP_NS fuel BP_NS {
         if (x & (1 << s)) != 0 {
             bps_s = s;
-            vgb_bp_ab(BP_R_BLOCK);
+            vgb_bp_ab(BpWhy.Block);
         }
         if (x & (1 << (BP_NS + s))) != 0 {
-            vgb_sx_abort(s, BP_R_BLOCK);    // its block never came
+            vgb_sx_abort(s, BpWhy.Block);    // its block never came
         }
         s = s + 1;
     }
@@ -3486,7 +3486,7 @@ fn vg_bp_slots() -> u64 {
             na_eflush();
         }
         bp_drop(h);
-        vgb_sx_abort(h, 0);
+        vgb_sx_abort(h, BpWhy.None);
     }
     if hit == 1 {
         vg_n_bp_hit = wadd(vg_n_bp_hit, 1);
@@ -3554,7 +3554,7 @@ const VG_DW_POOL = 16384;
     while n < MP_N && q < mp_tail fuel MP_N {
         n = n + 1;
         let s = mp_slot(q);
-        if mp_st[s] != MP_FREE {
+        if mp_st[s] != MpState.Free {
             let rn = mp_len[s];
             dw_ann_add(i, mp_raw_of(s, rn), rn, mp_hash_of(s));
         }
@@ -3606,7 +3606,7 @@ var vg_gen_h: [u8; 32];
 
 // A devp2p peer's transaction: queued for admission as channel 6's are.
 @span(p, n) fn node_dw_tx(p: u64, n: u64) -> u64 {
-    vt_settle(VT_DS_DWTX);           // voter.tl vt_ds
+    vt_settle(VtSite.Dwtx);           // voter.tl vt_ds
     if spv_role == 1 {
         return spv_gin_put(2, p, n);
     }
@@ -3627,7 +3627,7 @@ var vg_dl_out: [u8; 32];
 var vg_dl_view: View;
 var vg_dl_ts: Millis;
 fn vg_dl_run() -> u64 {
-    vt_settle(VT_DS_DL);             // a verified block's seal (voter.tl vt_ds)
+    vt_settle(VtSite.Dl);             // a verified block's seal (voter.tl vt_ds)
     pb_fx_pump();                    // TL_BP=1: a speculative child's parts, on every hook (node/pr_bp.tl)
     if vg_dl_on == 0 {
         return 0;
@@ -3640,7 +3640,7 @@ fn vg_dl_run() -> u64 {
 }
 
 @run(report) fn node_idle(now: u64) -> u64 {
-    vt_settle(VT_DS_IDLE);           // voter.tl vt_ds
+    vt_settle(VtSite.Idle);           // voter.tl vt_ds
     np_pf_tip = vt_tip_num;          // TL_NETPROF's stat line
     vg_dl_run();
     if vg_inrun == 1 && vg_fed() == 1 && now >= vg_idle_t && now - vg_idle_t >= VG_IDLE_MS {
@@ -3802,7 +3802,7 @@ fn vg_spec_want(digest: u64, v: VgView) -> u64 {
 }
 
 @span(digest, 32, bytes, len) fn node_block(digest: u64, bytes: u64, len: Len) -> u64 {
-    vt_settle(VT_DS_BLOCK);          // voter.tl vt_ds
+    vt_settle(VtSite.Block);          // voter.tl vt_ds
     vg_dl_run();
     // TL_NETPROF: the compare is NP_PF_BP's (TL_BP on), folded into
     // channel 3's handling (NP_PF_CH3R) when that is open
@@ -3865,7 +3865,7 @@ fn vg_inf_count() -> u64 {
     let s = 0;
     while s < VT_N fuel 256 {
         let num = vt_num[s];
-        if vt_st[s] == VT_VALID && num > tip && wsub(num, tip) <= 16 && vg_inf_d[s] != 0 && vg_inf_d[s] == mem_ld64(vgc_v32(s), 4, 0) {
+        if vt_st[s] == VtSt.Valid && num > tip && wsub(num, tip) <= 16 && vg_inf_d[s] != 0 && vg_inf_d[s] == mem_ld64(vgc_v32(s), 4, 0) {
             let k = wsub(wsub(num, tip), 1);
             if k < 16 && vg_inf_n[s] < vg_inf_min[k] {
                 vg_inf_min[k] = vg_inf_n[s];
@@ -3914,7 +3914,7 @@ fn vg_inf_pub() -> u64 {
 
 @span(parent, 32, digest, 32) fn node_verify(parent: u64, digest: u64) -> u64 {
     let q = imp_now_us();
-    vt_settle(VT_DS_NVERIFY);        // voter.tl vt_ds
+    vt_settle(VtSite.Nverify);        // voter.tl vt_ds
     vg_dl_run();
     q = vg_nv(0, q);
     // the epoch's boundary block re-proposed in a later view (commonware
@@ -4020,7 +4020,7 @@ var vg_cpar: [u8; 32];
         vg_want_missing(digest, wadd(sx_now[0], vd_fetch));
         return 2;
     }
-    if vt_st[s] == VT_HAVE && sx_hook_leader != SX_NOLEADER {
+    if vt_st[s] == VtSt.Have && sx_hook_leader != SX_NOLEADER {
         mem_copy(bufaddr(vg_cpar), bufaddr(vt_par) + s * 32, 32);
         if node_verify(bufaddr(vg_cpar), digest) == 0 {
             return 0;
@@ -4149,7 +4149,7 @@ var vg_pa_ms: Millis;
     if vd_tr != 0 {
         vd_tr_ev('b', view, 0);
     }
-    vt_settle(VT_DS_PROPOSE);        // voter.tl vt_ds
+    vt_settle(VtSite.Propose);        // voter.tl vt_ds
     vg_dl_run();
     pr_fx_ps = 0;                    // a deferred load not made by now is not made
     let qu = imp_now_us();
@@ -4241,7 +4241,7 @@ var vg_pa_ms: Millis;
         // and print a view's failure once per code
         vg_prop_fail = wadd(vg_prop_fail, 1);
         let c = vt_propose_code;
-        if c == PR_NOPARENT || c == PR_UNVERIFIED || c == PR_NOPATH {
+        if c == PrNoBlock.NoParent || c == PrNoBlock.Unverified || c == PrNoBlock.NoPath {
             vg_prop_wait = wadd(vg_prop_wait, 1);
             vg_want_missing(parent, sx_now[0]);
         }
@@ -4422,7 +4422,7 @@ var vg_pa_ms: Millis;
 @budget(stage=finalize, us_tx=1.0, ratchet=4.8, field=F.fin_us, per=F.txs)
 @budget(stage=finalize.commit, us_tx=0.5, ratchet=3.0, field=PD.commit_us, per=P.t)
 @span(digest, 32, cert, certlen) fn node_finalized(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> u64 {
-    vt_settle(VT_DS_FINAL);          // voter.tl vt_ds
+    vt_settle(VtSite.Final);          // voter.tl vt_ds
     vg_dl_run();
     vd_fin = wadd(vd_fin, 1);
     if vd_tr != 0 {
@@ -4795,7 +4795,7 @@ fn vg_commit(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> 
     let s = vt_find(digest);
     if s != VT_NONE {
         n = vt_path(s);
-        if n == VT_NONE || n == VT_DEPTH + VT_INVALID {
+        if n == VT_NONE || n == VT_DEPTH + VtSt.Invalid {
             n = 0;
         }
     }
@@ -4915,11 +4915,11 @@ fn vg_outcome(parent: u64, e: u64, h: u64) -> u64 {
     let n = 0;
     if vt_have_tip == 0 || mem_eq(parent, bufaddr(vt_tip), 32) == 0 {
         let s = vt_find(parent);
-        if s >= VT_N || vt_st[s] != VT_VALID {
+        if s >= VT_N || vt_st[s] != VtSt.Valid {
             return 0;
         }
         n = vt_path(s);
-        if n == VT_NONE || n == VT_DEPTH + VT_INVALID {
+        if n == VT_NONE || n == VT_DEPTH + VtSt.Invalid {
             return 0;
         }
     }
@@ -5095,7 +5095,7 @@ fn vg_bd_keep(e: u64, d: u64, x: u64, xn: u64) -> u64 {
 }
 
 fn node_boundary(e: u64, d: u64, x: u64, cap: u64) -> u64 {
-    vt_settle(VT_DS_BOUND);          // voter.tl vt_ds
+    vt_settle(VtSite.Bound);          // voter.tl vt_ds
     let i = e % VG_NBD;
     if vg_bd_n[i] == 0 || vg_bd_ep[i] != e || vg_bd_n[i] > cap {
         return 0;
@@ -5123,7 +5123,7 @@ var vg_sy_lat_t: u64;
 var vg_sy_lat_h: u64;
 
 fn node_sync(tip: u64, now: u64) -> u64 {
-    vt_settle(VT_DS_SYNC);           // voter.tl vt_ds
+    vt_settle(VtSite.Sync);           // voter.tl vt_ds
     vg_sy_run = 0;
     if vg_inrun == 0 || vt_have_tip == 0 || (vg_pfin_on == 0 && vg_sy_later == 0) {
         vg_sy_since = 0;
@@ -5179,7 +5179,7 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 }
 
 @span(digest, 32, cert, certlen) fn node_sync_commit(digest: u64, h: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> u64 {
-    vt_settle(VT_DS_SYNCC);          // voter.tl vt_ds
+    vt_settle(VtSite.Syncc);          // voter.tl vt_ds
     if vt_have_tip == 1 && vt_tip_num >= h {
         return 1;
     }
@@ -5195,7 +5195,7 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 // --- snapshot (node/snap.tl) -------------------------------------------------
 
 @span(path, pn) fn node_stop(path: u64, pn: u64) -> u64 {
-    vt_settle(VT_DS_STOP);           // voter.tl vt_ds
+    vt_settle(VtSite.Stop);           // voter.tl vt_ds
     if path == 0 || vg_anchored == 0 || vt_have_tip == 0 {
         return 0;
     }
@@ -5215,10 +5215,11 @@ fn node_sync(tip: u64, now: u64) -> u64 {
     st_cp32(out32, r);
     return 1;
 }
-@trusted("store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { vt_settle(VT_DS_SLOAD); return state_sload(addr20, slot32, out32); }
+@trusted("store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { vt_settle(VtSite.Sload); return state_sload(addr20, slot32, out32); }
 @trusted("node/val_rpc.tl's vr_anchor of the vt_tip_len block bytes at vt_tip_raw (the voter's tip block, a pointer without a span)") fn vgl_vr_anchor(raw: u64, n: u64) -> u64 { return vr_anchor(raw, n); }
 
 unitless vga_nap.ts "the address of a 16-byte struct timespec for nanosleep(2), not a timestamp";
 unitless vg_bp_view "returns bp_cur's bit set of ended streams (bit 0, bit 1), not a view";
 unitless node_propose.view "the consensus view as simplex hands it, left plain: it goes on to View parameters and to vg_spec_want's VgView (a view as the low part of an epoch's position), and no unit turns one into the other";
 unitless vgb_bp_env.ts_ms "the proposal's ms timestamp, left plain: the body turns it into seconds (ts_ms / 1000) for imp_next_base_fee's Timestamp, a conversion no unit rule expresses";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

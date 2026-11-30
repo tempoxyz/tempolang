@@ -119,7 +119,7 @@ var eb_fault: u64;
 @insns(2937 + 243 * n)
 @span(a, n) fn eb_canon(t: u64, a: u64, n: u64) -> u64 {
     eb_t = POOL;
-    if t >= POOL || n > RCW_PAY || pk[t] != K_TX {
+    if t >= POOL || n > RCW_PAY || pk[t] != FieldKind.Tx {
         return 0;
     }
     let r = dec_tx_raw(t);
@@ -151,7 +151,7 @@ var eb_fault: u64;
 // What enc_field writes for an item of each kind (pk) and presence (pp),
 // at kind * 2 + pp: 1 an integer (enc_u64), 2 0x80 (an absent option), 3 a
 // boolean, 4 a string, 5 a list, 6 nothing (an absent key authorization),
-// 7 a present option's field; 0 none in a transaction (K_TREE, K_TX). As
+// 7 a present option's field; 0 none in a transaction (FieldKind.Tree, FieldKind.Tx). As
 // the digits' characters ('0' is 48).
 var eb_kc: [u8; 40] = "00114444442455552565003300271111440000";
 
@@ -232,14 +232,14 @@ var eb_kc: [u8; 40] = "00114444442455552565003300271111440000";
         let p2 = pos + 2;
         let kd = pk[i];
         let pr = pp[i];
-        if kd == K_TOPT && pr == 1 {
+        if kd == FieldKind.TOpt && pr == 1 {
             i = pv[i];              // a present option: its field
             if i >= POOL {
                 return 0;
             }
             kd = pk[i];
             pr = pp[i];
-            if kd == K_TOPT {
+            if kd == FieldKind.TOpt {
                 return 0;           // never: no option's field is an option
             }
         }
@@ -408,7 +408,7 @@ var eb_kc: [u8; 40] = "00114444442455552565003300271111440000";
 // pr_cls_nonce(t, 0, hf, snd, h32) after eb_canon(t) returned 1, for a
 // transaction without a fee payer signature: 1, or 0 when it has one or
 // eb_canon's offsets are not t's (nothing is classified then).
-@span(snd, 20) fn eb_nonce(t: u64, hf: u64, snd: u64, h32: u64) -> u64 {
+@span(snd, 20) fn eb_nonce(t: u64, hf: Hardfork, snd: u64, h32: u64) -> u64 {
     if eb_t != t || t >= POOL {
         return 0;
     }
@@ -423,7 +423,7 @@ var eb_kc: [u8; 40] = "00114444442455552565003300271111440000";
     sh_init();
     sh_chain = 0;
     if sh_r == 0 || sh_s == 0 {
-        pr_nchk[0] = PR_N_NONE;     // (tx_sigenc's 2)
+        pr_nchk[0] = PrNonce.None;     // (tx_sigenc's 2)
         return 1;
     }
     let r = dec_tx_raw(t);
@@ -483,7 +483,7 @@ fn eb_calls_of(tx: u64) -> u64 {
 // than EB_NPAY calls with a to and a selector, none in RCW_PAY bytes). A
 // call without a to or a selector is no transfer: once none is, every call
 // is at least 28 bytes.
-@span(to0, 20) fn eb_fee_same(hf: u64, to0: u64) -> u64 {
+@span(to0, 20) fn eb_fee_same(hf: Hardfork, to0: u64) -> u64 {
     let n = hd_ncalls;
     let j = 0;
     while j < n && j < EB_NC fuel EB_NC {
@@ -510,7 +510,7 @@ fn eb_calls_of(tx: u64) -> u64 {
 // EB_NC (nothing is classified then). @insns: its static bound
 // (2026-11-29), a ratchet; target 25,000 (hd_spend's division is 21,127).
 @insns(45116)
-fn eb_fee(t: u64, hf: u64) -> u64 {
+fn eb_fee(t: u64, hf: Hardfork) -> u64 {
     let c = pool_v(t);
     let aa = TxType(pool_o(t)) == TxType.Tempo;
     if aa && pool_p(fld(c, T_FEE_PAYER)) != 0 {
@@ -538,7 +538,7 @@ fn eb_fee(t: u64, hf: u64) -> u64 {
 // or eb_canon's offsets are not t's (nothing is classified then).
 // @insns: its static bound (2026-11-29), a ratchet; target 30,000.
 @insns(31290)
-fn eb_paym(t: u64, hf: u64) -> u64 {
+fn eb_paym(t: u64, hf: Hardfork) -> u64 {
     if eb_t != t {
         return 2;
     }
@@ -556,7 +556,7 @@ fn eb_paym(t: u64, hf: u64) -> u64 {
     } else if ty == TxType.Eip7702 {
         ito = 5; iin = 7; ial = 8; iau = 9;
     }
-    if hf < HF_T5 {
+    if hf_before(hf, Hardfork.T5) {
         if ty == TxType.Tempo {
             let cs = fld(c, 4);
             let nc = pool_l(cs);
@@ -575,7 +575,7 @@ fn eb_paym(t: u64, hf: u64) -> u64 {
         return imp_to_tip20(fld(c, ito));
     }
     let maxtr = 0;
-    if hf >= HF_T15 {
+    if hf_at(hf, Hardfork.T15) {
         maxtr = MAX_PAYMENT_TRAILING;
     }
     if ty == TxType.Tempo {

@@ -236,13 +236,13 @@ fn xb_pages(pg: u64) -> u64 {
     return 0;
 }
 
-fn xb_got(g: u64) -> u64 {
+fn xb_got(g: XoGot) -> u64 {
     xb_ps(xb_k_got, 8);
-    if g == XO_GOT_HUGETLB {
+    if g == XoGot.HugeTlb {
         xb_ps(xb_s_htlb, 8);
-    } else if g == XO_GOT_THP {
+    } else if g == XoGot.Thp {
         xb_ps(xb_s_thp, 8);
-    } else if g == XO_GOT_4K {
+    } else if g == XoGot.Small4K {
         xb_ps(xb_s_4k, 8);
     } else {
         xb_ps(xb_s_plain, 8);
@@ -465,7 +465,7 @@ fn xb_hugekb() -> u64 {
     return err;
 }
 
-fn xb_probe_line(na: u64, pg: u64, got: u64, cell: u64, mode: u64, ns100: u64, hkb: u64, err: u64) -> u64 {
+fn xb_probe_line(na: u64, pg: u64, got: XoGot, cell: u64, mode: u64, ns100: u64, hkb: u64, err: u64) -> u64 {
     xb_ps(xb_s_head, 16);
     xb_ps(xb_s_probe, 8);
     xb_ps(xb_k_size, 8);
@@ -651,7 +651,7 @@ var xb_bfail: u64;
     return coll;
 }
 
-fn xb_bal_line(na: u64, pg: u64, got: u64, w: u64, hot: u64, mode: u64, ns100: u64, hkb: u64, err: u64) -> u64 {
+fn xb_bal_line(na: u64, pg: u64, got: XoGot, w: u64, hot: u64, mode: u64, ns100: u64, hkb: u64, err: u64) -> u64 {
     xb_ps(xb_s_head, 16);
     xb_ps(xb_s_bal, 8);
     xb_ps(xb_k_size, 8);
@@ -1193,7 +1193,7 @@ fn xb_fault() -> u64 {
     xo_unmap(c, n, xo_got);
     // hugetlb, when reserved: populate one, first-touch another
     let d = xo_map(n, XO_HUGETLB);
-    if xo_got == XO_GOT_HUGETLB {
+    if xo_got == XoGot.HugeTlb {
         t0 = xo_now();
         xo_populate(d, n);
         t1 = xo_now();
@@ -1201,7 +1201,7 @@ fn xb_fault() -> u64 {
     }
     xo_unmap(d, n, xo_got);
     let e = xo_map(n, XO_HUGETLB);
-    if xo_got == XO_GOT_HUGETLB {
+    if xo_got == XoGot.HugeTlb {
         t0 = xo_now();
         xb_touch(e, n);
         t1 = xo_now();

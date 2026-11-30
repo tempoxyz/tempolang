@@ -445,7 +445,7 @@ var tlg_validator_config_w: u64;
 
 var tlg_validator_config_nb: u64;
 var tlg_validator_config_m: u64;
-var tlg_validator_config_err: u64;
+var tlg_validator_config_err: PcStatus;
 
 // The precompile's account (node account np_a_vc), set by np_init before any
 // call.
@@ -536,7 +536,7 @@ var tlg_validator_config_cv: [u8; 32];
     if tlg_validator_config_rl == 0 {
         hd_copy(b + 256, b + 288, 32);
         let r = vc_rload(b + 300, b);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             tlg_validator_config_err = r;
             return 1;
         }
@@ -549,7 +549,7 @@ var tlg_validator_config_cv: [u8; 32];
     if tlg_validator_config_rl == 1 {
         hd_copy(b + 672, b + 288, 32);
         let r = vc_rload(b + 300, b + 416);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             tlg_validator_config_err = r;
             return 1;
         }
@@ -566,7 +566,7 @@ var tlg_validator_config_cv: [u8; 32];
 
 @grant(rawstate) fn tlg_validator_config_rget(d: u64, s: u64, k0: u64) -> u64 {
     lr_zero(d);
-    if tlg_validator_config_err != NP_OK {
+    if tlg_validator_config_err != PcStatus.Ok {
         return 0;
     }
     let b = tlg_validator_config_rbuf();
@@ -576,7 +576,7 @@ var tlg_validator_config_cv: [u8; 32];
         w = b + 128;
         w_to_be(b + 288, 0, k0);
         let r = vc_rload(b + 300, b + 128);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             tlg_validator_config_err = r;
             return 0;
         }
@@ -609,7 +609,7 @@ var tlg_validator_config_cv: [u8; 32];
 }
 
 @grant(rawstate) fn tlg_validator_config_rput(s: u64, k0: u64, v: u64) -> u64 {
-    if tlg_validator_config_err != NP_OK {
+    if tlg_validator_config_err != PcStatus.Ok {
         return 0;
     }
     let o = tlg_validator_config_rat(k0);
@@ -621,7 +621,7 @@ var tlg_validator_config_cv: [u8; 32];
     if tlg_validator_config_rdm(o, s) {
         let r = vc_rdel(tlg_validator_config_rbuf() + o + 268);
         tlg_validator_config_rd = tlg_validator_config_rd & (2 - o / 416);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             tlg_validator_config_err = r;
         }
     }
@@ -712,15 +712,15 @@ fn tlg_validator_config_rbit(s: u64) -> u64 {
 
 fn tlg_validator_config_rend(e: u64) -> u64 {
     let b = tlg_validator_config_rbuf();
-    if (tlg_validator_config_rd & 1) != 0 && e == 0 && tlg_validator_config_err == NP_OK {
+    if (tlg_validator_config_rd & 1) != 0 && e == 0 && tlg_validator_config_err == PcStatus.Ok {
         let r = vc_rstore(b + 268, b);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             tlg_validator_config_err = r;
         }
     }
-    if (tlg_validator_config_rd & 2) != 0 && e == 0 && tlg_validator_config_err == NP_OK {
+    if (tlg_validator_config_rd & 2) != 0 && e == 0 && tlg_validator_config_err == PcStatus.Ok {
         let r = vc_rstore(b + 684, b + 416);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             tlg_validator_config_err = r;
         }
     }
@@ -748,12 +748,12 @@ fn tlg_validator_config_risr(s: u64) -> u64 {
         return 0;
     }
     lr_zero(d);
-    if tlg_validator_config_err != NP_OK {
+    if tlg_validator_config_err != PcStatus.Ok {
         return 0;
     }
     let sl = tlg_validator_config_slot(s, k0, k1);
     let r = np_sload(tlg_validator_config_acct(), sl, sl + 32);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         tlg_validator_config_err = r;
         return 0;
     }
@@ -774,7 +774,7 @@ fn tlg_validator_config_risr(s: u64) -> u64 {
 // word slot 32, word 64, string data base 96, data slot 128, data word
 // 160, list base 192, list slot 224.
 var tlg_validator_config_vb: u64;
-var tlg_validator_config_verr: u64;
+var tlg_validator_config_verr: PcStatus;
 
 @once @span(return, 256) fn tlg_validator_config_vbuf() -> u64 {
     if tlg_validator_config_vb != 0 {
@@ -796,7 +796,7 @@ var tlg_validator_config_verr: u64;
 fn tlg_validator_config_vstr(s32: u64, at: u64) -> u64 {
     let b = tlg_validator_config_vbuf();
     let r = np_sload(tlg_validator_config_acct(), s32, b + 64);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         tlg_validator_config_verr = r;
         return 0;
     }
@@ -828,7 +828,7 @@ fn tlg_validator_config_vstr(s32: u64, at: u64) -> u64 {
         hd_zero(np_o() + 4, 32);
         store8(np_o() + 35, 17);
         np_out_len = 36;
-        tlg_validator_config_verr = NP_REV;
+        tlg_validator_config_verr = PcStatus.Rev;
         return 0;
     }
     let w = (l + 31) / 32 * 32;
@@ -844,7 +844,7 @@ fn tlg_validator_config_vstr(s32: u64, at: u64) -> u64 {
     while i < nc fuel 524288 {
         np_slot_add(b + 128, b + 96, i);
         r = np_sload(tlg_validator_config_acct(), b + 128, b + 160);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             tlg_validator_config_verr = r;
             return 0;
         }
@@ -881,18 +881,18 @@ var tlg_validator_config_vkey: [u8; 32];
     let o = np_o() + at;
     hd_map(b, k + 12, 20, 2);
     let t = 192;
-    let r = NP_OK;
+    let r = PcStatus.Ok;
     let n = 0;
     np_slot_add(b + 32, b, 0);
     r = np_sload(tlg_validator_config_acct(), b + 32, b + 64);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         tlg_validator_config_verr = r;
         return 0;
     }
     hd_copy(o + 0, b + 64 + 0, 32);
     np_slot_add(b + 32, b, 1);
     r = np_sload(tlg_validator_config_acct(), b + 32, b + 64);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         tlg_validator_config_verr = r;
         return 0;
     }
@@ -925,27 +925,27 @@ var tlg_validator_config_vkey: [u8; 32];
 
 // An abi's returns rec G (G an address): record G as the call's one
 // tuple.
-fn tlg_validator_config_vone(g: u64) -> u64 {
+fn tlg_validator_config_vone(g: u64) -> PcStatus {
     w_to_be(bufaddr(tlg_validator_config_vkey), 0, g);
-    tlg_validator_config_verr = NP_OK;
+    tlg_validator_config_verr = PcStatus.Ok;
     np_u64_32(np_o(), 32);
     let n = tlg_validator_config_vrec(bufaddr(tlg_validator_config_vkey), 32, 0);
-    if tlg_validator_config_verr != NP_OK {
+    if tlg_validator_config_verr != PcStatus.Ok {
         return tlg_validator_config_verr;
     }
     np_out_len = wadd(32, n);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // view rec = SEL each L C [key F]: the records the address vec L names
 // (element j at keccak256(pad32(LN)) + j, its low 20 bytes), C its length
 // (Panic(0x11) past u32), as an ABI tuple[]; key F: field F is the element.
-fn tlg_validator_config_veach() -> u64 {
+fn tlg_validator_config_veach() -> PcStatus {
     let b = tlg_validator_config_vbuf();
     let o = np_o();
     hd_u64_32(b + 224, 1);
     let r = np_sload(tlg_validator_config_acct(), b + 224, b + 64);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_iszero(b + 64, 28) == 0 {
@@ -954,7 +954,7 @@ fn tlg_validator_config_veach() -> u64 {
         hd_zero(np_o() + 4, 32);
         store8(np_o() + 35, 17);
         np_out_len = 36;
-        return NP_REV;
+        return PcStatus.Rev;
     }
     let cnt = np_be(b + 88, 8);
     if cnt > (NP_OUTCAP - 64) / 32 {
@@ -970,20 +970,20 @@ fn tlg_validator_config_veach() -> u64 {
     while i < cnt fuel 524288 {
         np_slot_add(b + 224, b + 192, i);
         r = np_sload(tlg_validator_config_acct(), b + 224, bufaddr(tlg_validator_config_vkey));
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         np_u64_32(o + 64 + 32 * i, wsub(at, 64));
-        tlg_validator_config_verr = NP_OK;
+        tlg_validator_config_verr = PcStatus.Ok;
         let n = tlg_validator_config_vrec(bufaddr(tlg_validator_config_vkey), at, 1);
-        if tlg_validator_config_verr != NP_OK {
+        if tlg_validator_config_verr != PcStatus.Ok {
             return tlg_validator_config_verr;
         }
         at = wadd(at, n);
         i = i + 1;
     }
     np_out_len = at;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
@@ -1085,7 +1085,7 @@ fn tlg_validator_config_veach() -> u64 {
         return lr_copy(d, tlg_validator_config_nw() + 640);
     }
     if s == tlg_validator_config_S_pre_t1 {
-        return lr_set(d, gas_tempo < Fork.T1, 0, 0, 0);
+        return lr_set(d, tempo_before(Fork.T1), 0, 0, 0);
     }
     if s == tlg_validator_config_S_ip_port_invalid {
         return lr_set(d, vc_ip_bad(k0), 0, 0, 0);
@@ -1102,11 +1102,11 @@ fn tlg_validator_config_veach() -> u64 {
     let sl = tlg_validator_config_slot(s, k0, k1);
     if tlg_validator_config_m != 0 {
         lr_zero(d);
-        if tlg_validator_config_err != NP_OK {
+        if tlg_validator_config_err != PcStatus.Ok {
             return 0;
         }
         let r = np_sload(tlg_validator_config_acct(), sl, sl + 32);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             tlg_validator_config_err = r;
             return 0;
         }
@@ -1151,7 +1151,7 @@ fn tlg_validator_config_veach() -> u64 {
         tlg_validator_config_pword(s, k0, k1, 0);
         w_to_be(tlg_validator_config_pbuf() + 64, 0, v);
         hd_copy(tlg_validator_config_pbuf() + 32 + 31, tlg_validator_config_pbuf() + 64 + 31, 1);
-        if gas_tempo >= Fork.T4 {
+        if tempo_at(Fork.T4) {
             hd_zero(tlg_validator_config_pbuf() + 32 + 0, 3);
         }
         return tlg_validator_config_pdone();
@@ -1160,7 +1160,7 @@ fn tlg_validator_config_veach() -> u64 {
         tlg_validator_config_pword(s, k0, k1, 0);
         w_to_be(tlg_validator_config_pbuf() + 64, 0, v);
         hd_copy(tlg_validator_config_pbuf() + 32 + 23, tlg_validator_config_pbuf() + 64 + 24, 8);
-        if gas_tempo >= Fork.T4 {
+        if tempo_at(Fork.T4) {
             hd_zero(tlg_validator_config_pbuf() + 32 + 0, 3);
         }
         return tlg_validator_config_pdone();
@@ -1169,7 +1169,7 @@ fn tlg_validator_config_veach() -> u64 {
         tlg_validator_config_pword(s, k0, k1, 0);
         w_to_be(tlg_validator_config_pbuf() + 64, 0, v);
         hd_copy(tlg_validator_config_pbuf() + 32 + 3, tlg_validator_config_pbuf() + 64 + 12, 20);
-        if gas_tempo >= Fork.T4 {
+        if tempo_at(Fork.T4) {
             hd_zero(tlg_validator_config_pbuf() + 32 + 0, 3);
         }
         return tlg_validator_config_pdone();
@@ -1177,16 +1177,16 @@ fn tlg_validator_config_veach() -> u64 {
     let sl = tlg_validator_config_slot(s, k0, k1);
     w_to_be(sl, 32, v);
     if tlg_validator_config_m != 0 {
-        if tlg_validator_config_err != NP_OK {
+        if tlg_validator_config_err != PcStatus.Ok {
             return 0;
         }
         let r = np_sstore(tlg_validator_config_acct(), sl, sl + 32);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             tlg_validator_config_err = r;
         }
         return 0;
     }
-    if tlg_validator_config_err != NP_OK {
+    if tlg_validator_config_err != PcStatus.Ok {
         return 0;
     }
     return hd_sstore(tlg_validator_config_acct(), sl, sl + 32);
@@ -1254,9 +1254,9 @@ fn tlg_validator_config_veach() -> u64 {
     hd_zero(b + 32, 32);
     if tlg_validator_config_m != 0 && rd != 0 {
         tlg_validator_config_pl = 1;
-        if tlg_validator_config_err == NP_OK {
+        if tlg_validator_config_err == PcStatus.Ok {
             let r = np_sload(tlg_validator_config_acct(), b, b + 32);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 tlg_validator_config_err = r;
             }
         }
@@ -1270,7 +1270,7 @@ fn tlg_validator_config_veach() -> u64 {
 @grant(rawstate) fn tlg_validator_config_pdone() -> u64 {
     let b = tlg_validator_config_pbuf();
     if tlg_validator_config_m == 0 {
-        if tlg_validator_config_err != NP_OK {
+        if tlg_validator_config_err != PcStatus.Ok {
             return 0;
         }
         return hd_sstore(tlg_validator_config_acct(), b, b + 32);
@@ -1280,13 +1280,13 @@ fn tlg_validator_config_veach() -> u64 {
 }
 
 fn tlg_validator_config_pflush() -> u64 {
-    if tlg_validator_config_pd != 0 && tlg_validator_config_err == NP_OK {
+    if tlg_validator_config_pd != 0 && tlg_validator_config_err == PcStatus.Ok {
         let b = tlg_validator_config_pbuf();
         let r = np_group_load(tlg_validator_config_acct(), b);
-        if r == NP_OK {
+        if r == PcStatus.Ok {
             r = np_sstore(tlg_validator_config_acct(), b, b + 32);
         }
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             tlg_validator_config_err = r;
         }
     }
@@ -1296,9 +1296,9 @@ fn tlg_validator_config_pflush() -> u64 {
 }
 
 // The precompile's call: input inp[0..n].
-@span(c20, 20, inp, n) fn tlg_validator_config_abi(c20: u64, inp: u64, n: u64) -> u64 {
+@span(c20, 20, inp, n) fn tlg_validator_config_abi(c20: u64, inp: u64, n: u64) -> PcStatus {
     let r = np_use(np_input_cost(n));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if n < 4 {
@@ -1316,13 +1316,13 @@ fn tlg_validator_config_pflush() -> u64 {
             return np_rev_empty();
         }
         r = np_mut();
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         w_from_be(a, c20, 0, 20);
         w_from_be(a + 32, np_arg(inp, 0), 12, 20);
         tlg_validator_config_m = 1;
-        tlg_validator_config_err = NP_OK;
+        tlg_validator_config_err = PcStatus.Ok;
         let e = tlg_validator_config_change_owner(a);
         tlg_validator_config_m = 0;
         if e == 0 || tlg_validator_config_pd != 0 {
@@ -1332,24 +1332,24 @@ fn tlg_validator_config_pflush() -> u64 {
         tlg_validator_config_pd = 0;
         tlg_validator_config_rend(e);
         r = tlg_validator_config_rev(e);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         np_out_len = 0;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if sel == 0xc3576d46 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         r = np_mut();
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         w_from_be(a, c20, 0, 20);
         w_from_be(a + 32, np_arg(inp, 0), 24, 8);
         tlg_validator_config_m = 1;
-        tlg_validator_config_err = NP_OK;
+        tlg_validator_config_err = PcStatus.Ok;
         let e = tlg_validator_config_set_next_full_dkg_ceremony(a);
         tlg_validator_config_m = 0;
         if e == 0 || tlg_validator_config_pd != 0 {
@@ -1359,18 +1359,18 @@ fn tlg_validator_config_pflush() -> u64 {
         tlg_validator_config_pd = 0;
         tlg_validator_config_rend(e);
         r = tlg_validator_config_rev(e);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         np_out_len = 0;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if sel == 0xa1b3f4a9 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         r = np_mut();
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         w_from_be(a, c20, 0, 20);
@@ -1378,7 +1378,7 @@ fn tlg_validator_config_pflush() -> u64 {
         w_from_be(a + 64, np_arg(inp, 1), 0, 32);
         tlg_validator_config_rp = 1;
         tlg_validator_config_m = 1;
-        tlg_validator_config_err = NP_OK;
+        tlg_validator_config_err = PcStatus.Ok;
         let e = tlg_validator_config_change_validator_status(a);
         tlg_validator_config_m = 0;
         if e == 0 || tlg_validator_config_pd != 0 {
@@ -1388,13 +1388,13 @@ fn tlg_validator_config_pflush() -> u64 {
         tlg_validator_config_pd = 0;
         tlg_validator_config_rend(e);
         r = tlg_validator_config_rev(e);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         np_out_len = 0;
-        return NP_OK;
+        return PcStatus.Ok;
     }
-    if sel == 0x5aa3d0e1 && gas_tempo < Fork.T1 {
+    if sel == 0x5aa3d0e1 && tempo_before(Fork.T1) {
         return np_unknown_sel(sel);
     }
     if sel == 0x5aa3d0e1 {
@@ -1402,14 +1402,14 @@ fn tlg_validator_config_pflush() -> u64 {
             return np_rev_empty();
         }
         r = np_mut();
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         w_from_be(a, c20, 0, 20);
         w_from_be(a + 32, np_arg(inp, 0), 24, 8);
         w_from_be(a + 64, np_arg(inp, 1), 0, 32);
         tlg_validator_config_m = 1;
-        tlg_validator_config_err = NP_OK;
+        tlg_validator_config_err = PcStatus.Ok;
         let e = tlg_validator_config_change_validator_status_by_index(a);
         tlg_validator_config_m = 0;
         if e == 0 || tlg_validator_config_pd != 0 {
@@ -1419,11 +1419,11 @@ fn tlg_validator_config_pflush() -> u64 {
         tlg_validator_config_pd = 0;
         tlg_validator_config_rend(e);
         r = tlg_validator_config_rev(e);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         np_out_len = 0;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if sel == 0xfa52c7d8 {
         if np_need(n, 1) == 0 {
@@ -1431,7 +1431,7 @@ fn tlg_validator_config_pflush() -> u64 {
         }
         w_from_be(a, np_arg(inp, 0), 12, 20);
         tlg_validator_config_m = 1;
-        tlg_validator_config_err = NP_OK;
+        tlg_validator_config_err = PcStatus.Ok;
         let e = tlg_validator_config_validators_of(a);
         tlg_validator_config_m = 0;
         if e == 0 || tlg_validator_config_pd != 0 {
@@ -1441,7 +1441,7 @@ fn tlg_validator_config_pflush() -> u64 {
         tlg_validator_config_pd = 0;
         tlg_validator_config_rend(e);
         r = tlg_validator_config_rev(e);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         return tlg_validator_config_vone(tlg_validator_config_nw() + 640);
@@ -1451,7 +1451,7 @@ fn tlg_validator_config_pflush() -> u64 {
             return np_rev_empty();
         }
         r = np_mut();
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         w_from_be(a, c20, 0, 20);
@@ -1461,7 +1461,7 @@ fn tlg_validator_config_pflush() -> u64 {
         lr_set(a + 128, 0xffffffffffffff03, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
         lr_set(a + 160, np_abi_bool(inp, 2), 0, 0, 0);
         tlg_validator_config_m = 1;
-        tlg_validator_config_err = NP_OK;
+        tlg_validator_config_err = PcStatus.Ok;
         let e = tlg_validator_config_add_validator(a);
         tlg_validator_config_m = 0;
         if e == 0 || tlg_validator_config_pd != 0 {
@@ -1471,18 +1471,18 @@ fn tlg_validator_config_pflush() -> u64 {
         tlg_validator_config_pd = 0;
         tlg_validator_config_rend(e);
         r = tlg_validator_config_rev(e);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         np_out_len = 0;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if sel == 0x09970c76 {
         if np_need(n, 4) == 0 || vc_str_arg(inp, n, 2, 0, bufaddr(tlg_validator_config_sa) + 0) == 0 || vc_str_arg(inp, n, 3, 1, bufaddr(tlg_validator_config_sa) + 16) == 0 {
             return np_rev_empty();
         }
         r = np_mut();
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         w_from_be(a, c20, 0, 20);
@@ -1492,7 +1492,7 @@ fn tlg_validator_config_pflush() -> u64 {
         lr_set(a + 128, 0xffffffffffffff03, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
         tlg_validator_config_rp = 1;
         tlg_validator_config_m = 1;
-        tlg_validator_config_err = NP_OK;
+        tlg_validator_config_err = PcStatus.Ok;
         let e = tlg_validator_config_update_validator(a);
         tlg_validator_config_m = 0;
         if e == 0 || tlg_validator_config_pd != 0 {
@@ -1502,24 +1502,24 @@ fn tlg_validator_config_pflush() -> u64 {
         tlg_validator_config_pd = 0;
         tlg_validator_config_rend(e);
         r = tlg_validator_config_rev(e);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         np_out_len = 0;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if sel == 0x8da5cb5b {
         r = np_sload(tlg_validator_config_acct(), tlg_validator_config_slot(tlg_validator_config_S_owner, 0, 0), o);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         hd_zero(o, 12);
         np_out_len = 32;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if sel == 0x281a69ec {
         r = np_sload(tlg_validator_config_acct(), tlg_validator_config_slot(tlg_validator_config_S_next_dkg_ceremony, 0, 0), o);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if hd_iszero(o, 24) == 0 {
@@ -1528,14 +1528,14 @@ fn tlg_validator_config_pflush() -> u64 {
             hd_zero(np_o() + 4, 32);
             store8(np_o() + 35, 17);
             np_out_len = 36;
-            return NP_REV;
+            return PcStatus.Rev;
         }
         np_out_len = 32;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if sel == 0x0f43a677 {
         r = np_sload(tlg_validator_config_acct(), tlg_validator_config_slot(tlg_validator_config_S_validator_count, 0, 0), o);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if hd_iszero(o, 28) == 0 {
@@ -1544,10 +1544,10 @@ fn tlg_validator_config_pflush() -> u64 {
             hd_zero(np_o() + 4, 32);
             store8(np_o() + 35, 17);
             np_out_len = 36;
-            return NP_REV;
+            return PcStatus.Rev;
         }
         np_out_len = 32;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if sel == 0x031fadbd {
         if np_need(n, 1) == 0 {
@@ -1559,12 +1559,12 @@ fn tlg_validator_config_pflush() -> u64 {
             hd_zero(np_o() + 4, 32);
             store8(np_o() + 35, 50);
             np_out_len = 36;
-            return NP_REV;
+            return PcStatus.Rev;
         }
         w_set64(a, np_be(np_arg(inp, 0) + 24, 8));
         hd_u64_32(a + 32, 1);
         r = np_sload(tlg_validator_config_acct(), a + 32, o);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if hd_iszero(o, 28) == 0 {
@@ -1573,7 +1573,7 @@ fn tlg_validator_config_pflush() -> u64 {
             hd_zero(np_o() + 4, 32);
             store8(np_o() + 35, 17);
             np_out_len = 36;
-            return NP_REV;
+            return PcStatus.Rev;
         }
         if np_be(np_arg(inp, 0) + 24, 8) >= np_be(o + 24, 8) {
             // past the length: Panic(0x32), as the reference's bounds check
@@ -1581,15 +1581,15 @@ fn tlg_validator_config_pflush() -> u64 {
             hd_zero(np_o() + 4, 32);
             store8(np_o() + 35, 50);
             np_out_len = 36;
-            return NP_REV;
+            return PcStatus.Rev;
         }
         r = np_sload(tlg_validator_config_acct(), tlg_validator_config_slot(tlg_validator_config_S_validators_array, a, 0), o);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         hd_zero(o, 12);
         np_out_len = 32;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     if sel == 0xb7ab4db5 {
         return tlg_validator_config_veach();
@@ -1598,8 +1598,8 @@ fn tlg_validator_config_pflush() -> u64 {
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
-fn tlg_validator_config_rev(e: u64) -> u64 {
-    if tlg_validator_config_err != NP_OK {
+fn tlg_validator_config_rev(e: u64) -> PcStatus {
+    if tlg_validator_config_err != PcStatus.Ok {
         return tlg_validator_config_err;
     }
     if e == tlg_validator_config_E_Unauthorized {
@@ -1633,8 +1633,8 @@ fn tlg_validator_config_rev(e: u64) -> u64 {
 // an unmetered entry returns P_err.
 fn tlg_validator_config_ovf(d: u64) -> u64 {
     lr_zero(d);
-    if tlg_validator_config_err == NP_OK {
-        tlg_validator_config_err = NP_REV;
+    if tlg_validator_config_err == PcStatus.Ok {
+        tlg_validator_config_err = PcStatus.Rev;
         if tlg_validator_config_m != 0 {
             np_rev(0x4e487b71);
             hd_zero(np_o() + 4, 32);

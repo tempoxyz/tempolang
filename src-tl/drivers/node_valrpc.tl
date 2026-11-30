@@ -100,7 +100,7 @@ fn mp_state(num: u64) -> u64 {
     let x = 0;
     let s = 0;
     while s < MP_N fuel MP_N {
-        if mp_st[s] != MP_FREE {
+        if mp_st[s] != MpState.Free {
             x = x ^ load64(mp_hash_of(s));
         }
         s = s + 1;

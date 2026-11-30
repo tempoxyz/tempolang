@@ -3,7 +3,7 @@
 # gp(GP_TX_DATA_ZERO) still 0), so the first hot transactions were staged
 # with only the expiring nonce's part of their intrinsic gas (13,000), which
 # TL_XE=3's kernel trusts and charged (33,446 instead of ~55,000): a full
-# validator's import of the block stopped at E_GAS_SUM. The fix publishes
+# validator's import of the block stopped at ImpErr.GasSum. The fix publishes
 # nothing until the chain id and the gas table are both set; the edit takes
 # the table's test out again. refck_xein (src-tl/tests/refck_xein.tl, a
 # bounded refinement check of the intake against the node's own view of each

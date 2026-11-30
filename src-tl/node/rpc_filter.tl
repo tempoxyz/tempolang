@@ -33,10 +33,14 @@ const FLT_IDB = 16384;         // FLT_MAX * 16: flt_id's bytes
 const FLT_JB = 16777216;       // FLT_MAX * FLT_JCAP: flt_json's bytes
 const FLT_TTL = 300;
 const FLT_NONE = 18446744073709551615;
-const FLT_LOG = 1;
-const FLT_BLOCK = 2;
-const FLT_PEND = 3;
-const FLT_PEND_FULL = 4;
+// A filter slot's kind (flt_kind; Free = an unused slot).
+enum FilterKind {
+    Free,
+    Log,
+    Block,
+    Pending,
+    PendingFull,
+}
 const FLTQ_CAP = 65536;
 const FLTQ_RB = 2097152;       // FLTQ_CAP * 32: fltq_ring's bytes
 const FLTQ_TB = 524288;        // FLTQ_CAP * 8: fltq_tx's bytes
@@ -179,7 +183,7 @@ fn flt_now() -> u64 {
     let k = n - 2;
     let i = 0;
     while i < FLT_MAX fuel FLT_MAX {
-        if flt_kind[i] != 0 {
+        if flt_kind[i] != FilterKind.Free {
             flt_fmt(i);
             if flt_idn == k && k <= 48 {
                 if mem_eq(bufaddr(flt_idb), mem_sl(a, n, 1, k), k) == 1 {
@@ -198,9 +202,9 @@ fn flt_now() -> u64 {
     let i = 0;
     while i < FLT_MAX fuel FLT_MAX {
         let t = flt_poll[i];
-        if flt_kind[i] != 0 && now >= t {
+        if flt_kind[i] != FilterKind.Free && now >= t {
             if now - t >= FLT_TTL {
-                flt_kind[i] = 0;
+                flt_kind[i] = FilterKind.Free;
             }
         }
         i = i + 1;
@@ -213,7 +217,7 @@ fn flt_now() -> u64 {
     let i = 0;
     let old = 0;
     while i < FLT_MAX fuel FLT_MAX {
-        if flt_kind[i] == 0 {
+        if flt_kind[i] == FilterKind.Free {
             return i;
         }
         if flt_poll[i] < flt_poll[old] {
@@ -226,7 +230,7 @@ fn flt_now() -> u64 {
 
 // Installs a filter of kind k (jn <= FLT_JCAP bytes of filter JSON at jo);
 // answers its id.
-@total @span(jo, jn) @pre(jn <= FLT_JCAP) fn flt_install(k: u64, jo: u64, jn: u64) -> u64 {
+@total @span(jo, jn) @pre(jn <= FLT_JCAP) fn flt_install(k: FilterKind, jo: u64, jn: u64) -> u64 {
     let i = flt_alloc();
     if i >= FLT_MAX {
         return rpc_inv(); // never: flt_alloc answers a slot
@@ -425,29 +429,29 @@ var flt_vn: u64;
     if flt_check(o, n) != 0 {
         return 1;
     }
-    return flt_install(FLT_LOG, o, n);
+    return flt_install(FilterKind.Log, o, n);
 }
 
 @total fn m_new_block_filter() -> u64 {
     flt_init();
     flt_sweep();
-    return flt_install(FLT_BLOCK, bufaddr(flt_ts), 0);
+    return flt_install(FilterKind.Block, bufaddr(flt_ts), 0);
 }
 
 // eth_newPendingTransactionFilter [full]: true for whole transactions.
 @total fn m_new_pending_filter() -> u64 {
     flt_init();
     flt_sweep();
-    let k = FLT_PEND;
+    let k = FilterKind.Pending;
     if rpc_np >= 1 {
         let n = rpc_pl[0];
         let a = rq_param(0, n);
         if n == 4 && load8(a) == 't' {
-            k = FLT_PEND_FULL;
+            k = FilterKind.PendingFull;
         } else if n == 5 && load8(a) == 'f' {
-            k = FLT_PEND;
+            k = FilterKind.Pending;
         } else if n == 4 && load8(a) == 'n' {
-            k = FLT_PEND;
+            k = FilterKind.Pending;
         } else if n >= 2 && load8(a) == '"' {
             let m = flt_put_lit(0, bufaddr(rm_invstr), 32);
             let j = 1;
@@ -652,7 +656,7 @@ var flt_vn: u64;
             return rpc_inv(); // never: checked above, and nothing unmaps it
         }
         let h = mem_sl(fltq_ring, FLTQ_RB, r * 32, 32);
-        if flt_kind[i] == FLT_PEND_FULL {
+        if flt_kind[i] == FilterKind.PendingFull {
             if fltq_tx == 0 {
                 return rpc_inv(); // never: checked above, and nothing unmaps it
             }
@@ -695,8 +699,8 @@ var flt_vn: u64;
     }
     flt_block[i] = wadd(best, 1);
     flt_poll[i] = flt_now();
-    let k = flt_kind[i];
-    if k == FLT_BLOCK {
+    let k = FilterKind(flt_kind[i]);
+    if k == FilterKind.Block {
         rj_arr();
         let c = best - start;
         let j = 0;
@@ -710,7 +714,7 @@ var flt_vn: u64;
         rj_end_arr();
         return 0;
     }
-    if k == FLT_LOG {
+    if k == FilterKind.Log {
         return flt_log_changes(i, start, best);
     }
     return flt_drain(i);
@@ -726,7 +730,7 @@ var flt_vn: u64;
     if i >= FLT_MAX {
         return rpc_fail(1, 32000, rm_nofilter, 24); // FLT_NONE
     }
-    if flt_kind[i] != FLT_LOG {
+    if flt_kind[i] != FilterKind.Log {
         return rpc_fail(1, 32000, rm_nofilter, 24);
     }
     flt_poll[i] = flt_now();
@@ -743,7 +747,7 @@ var flt_vn: u64;
     if i >= FLT_MAX {
         return rj_bool(0); // FLT_NONE
     }
-    flt_kind[i] = 0;
+    flt_kind[i] = FilterKind.Free;
     return rj_bool(1);
 }
 

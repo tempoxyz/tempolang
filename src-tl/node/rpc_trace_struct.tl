@@ -334,8 +334,8 @@ fn trl_return_value() -> u64 {
         }
         f = l - 1;
     }
-    let st = tr_fw(f, TRF_ST / 8);
-    if st != EV_OK && st != EV_REVERT {
+    let st = EvStatus(tr_fw(f, TRF_ST / 8));
+    if st != EvStatus.Ok && st != EvStatus.Revert {
         return rj_hex(bufaddr(trl_wb), 0);
     }
     let n = tr_fw(f, TRF_OUTN / 8);
@@ -386,7 +386,7 @@ fn trf_struct() -> u64 {
     rj_obj();
     rj_key(rk_failed);
     let failed = 1;
-    if tr_batch == 0 && tr_nf > 0 && tr_fw(0, TRF_ST / 8) == EV_OK {
+    if tr_batch == 0 && tr_nf > 0 && tr_fw(0, TRF_ST / 8) == EvStatus.Ok {
         failed = 0;
     }
     if tr_nf == 0 && if_success == 1 {

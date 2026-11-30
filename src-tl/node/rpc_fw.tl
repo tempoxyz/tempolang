@@ -1730,3 +1730,4 @@ fn fw_child(armed: PdArmed) -> u64 {
 
 unitless fw_ep.ms "the epoll_wait timeout in ms, kept u64: this one-line syscall wrapper is inlined, and tl0c binds a literal or lone-local argument only to a parameter spelled u64 (a unit here changes the ELF)";
 unitless rfr_hold_sum.off "a header word offset, kept u64: this small summing helper is inlined at callers passing literal offsets, and tl0c binds a literal argument only to a parameter spelled u64 (a unit here changes the ELF)";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

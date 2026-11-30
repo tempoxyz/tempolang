@@ -139,7 +139,7 @@ const EA_PC = 1048576;
 
 // ---- node code it drives through wrappers ------------------------------------
 
-@trusted("node/rpc_pool.tl's pl_lost_fill of pl_lfpk(the 20 bytes at a20, kind, the 32-byte key32) (@legacy, not checked yet)") fn eal_pl_lost_fill(a20: u64, kind: u64, key32: u64, nonce: u64) -> u64 { return pl_lost_fill(pl_lfpk(a20, kind, key32), nonce); }
+@trusted("node/rpc_pool.tl's pl_lost_fill of pl_lfpk(the 20 bytes at a20, kind, the 32-byte key32) (@legacy, not checked yet)") fn eal_pl_lost_fill(a20: u64, kind: NonceKind, key32: u64, nonce: u64) -> u64 { return pl_lost_fill(pl_lfpk(a20, kind, key32), nonce); }
 @grant(lanegap) fn eal_pl_remove(i: u64) -> u64 { return pl_remove(i); }
 @trusted("node/val_rpc.tl's vr_anchor of the n block bytes at b (ea_gen_synth's block, a buffer without a span)") fn eal_vr_anchor(b: u64, n: u64) -> u64 { return vr_anchor(b, n); }
 @trusted("node/val_rpc.tl's spv_sink of a pool entry's n raw bytes at p and its 32-byte hash at h32 (node/rpc_pool.tl's entry slots, which carry no span)") fn eal_spv_sink(p: u64, n: u64, h32: u64) -> u64 { return spv_sink(p, n, h32); }
@@ -157,6 +157,8 @@ fn ea_env64(off: u64) -> u64 {
     if pl_env == 0 || off > BE_SIZE - 8 { return 0; }
     return load64(pl_env + off);
 }
+// The block env's hardfork ordinal; on Hardfork's gate list.
+@expand fn ea_env_hf() -> Hardfork { return Hardfork(ea_env64(BE_HARDFORK)); }
 fn ea_xenv_set(off: u64, v: u64) -> u64 {
     if pl_xenv == 0 || off > BE_SIZE - 8 { return 0; }
     store64(pl_xenv + off, v);
@@ -688,7 +690,7 @@ fn ea_stateless(n: u64) -> u64 {
         return 6;
     }
     if ty != TxType.Tempo {
-        gas_set_fork(FORK_OSAKA, na_tempo(ea_env64(BE_HARDFORK)));
+        gas_set_fork(FORK_OSAKA, na_tempo(ea_env_hf()));
         pl_intrinsic(t);
         if plf_gas < pl_ireq || plf_gas < pl_freq {
             return 7;
@@ -705,7 +707,7 @@ fn ea_exec(t: u64) -> u64 {
         pl_bal = nd_alloc(32);
         pl_ch = nd_alloc(32);
     }
-    pl_txerr = 0;
+    pl_txerr = TxErr.None;
     pl_inv = 0;
     // node/adm_fast.tl's fast path: its time goes to exec_tx (tick 9)
     if eal_af_admit(t, a20) == 1 {
@@ -722,10 +724,10 @@ fn ea_exec(t: u64) -> u64 {
         eal_state_abort();
         return IF_UNAVAILABLE;
     }
-    gas_set_fork(FORK_OSAKA, na_tempo(ea_env64(BE_HARDFORK)));
-    if plf_kind == PL_K2D {
+    gas_set_fork(FORK_OSAKA, na_tempo(ea_env_hf()));
+    if plf_kind == NonceKind.TwoD {
         ea_k2d(a20);
-    } else if plf_kind == PL_KPROTO {
+    } else if plf_kind == NonceKind.Proto {
         eal_state_account(a20, pl_bal, pl_ch);
         eal_state_set_account(a20, plf_nonce, pl_bal, pl_ch);
     }
@@ -807,7 +809,7 @@ fn ea_seq(i: u64, rec: u64) -> u64 {
         return 17;
     }
     pl_vsn = 0;
-    if plf_kind != PL_KEXP {
+    if plf_kind != NonceKind.Expiring {
         let sn = pl_state_nonce(bufaddr(pl_from20), plf_kind, plf_nk);
         pl_vsn = sn;
         if plf_nonce < sn {
@@ -836,7 +838,7 @@ fn ea_seq(i: u64, rec: u64) -> u64 {
         rs_pool_release();
         return 22;
     }
-    if plf_kind != PL_KEXP {
+    if plf_kind != NonceKind.Expiring {
         eal_pl_lost_fill(bufaddr(pl_from20), plf_kind, plf_nkp(), plf_nonce);
     }
     pl_put(s, n, h);
@@ -1768,3 +1770,4 @@ fn main() -> u64 {
     }
     return 0;
 }
+@kinds("a test or tool driver: compares its IF_ kinds as numbers");

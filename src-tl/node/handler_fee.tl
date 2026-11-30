@@ -40,7 +40,7 @@ const HD_FM_RESV = 6;
 const HD_FM_HOP = 7;
 
 fn hd_fee_reserve() -> u64 {
-    if gas_tempo < Fork.T1C || hd_eqs(hd_ftok(), hd_vtok(), 20) {
+    if tempo_before(Fork.T1C) || hd_eqs(hd_ftok(), hd_vtok(), 20) {
         return 0;
     }
     if hd_iszero(hd_fhop(), 20) {

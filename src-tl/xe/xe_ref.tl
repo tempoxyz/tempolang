@@ -53,19 +53,32 @@ const XR_TA = 256;                   // XR_MT * XR_MA
 const XR_CT = 8;                     // XR_MC * XR_MT
 const XR_NX = 1024;                  // xr_x cells per state slot
 
-// Transaction kinds. XK_HOT is the hot shape (an expiring nonce, the payer
+// Transaction kinds. XrKind.Hot is the hot shape (an expiring nonce, the payer
 // is the sender, one transfer(to, amount) into a TIP-20). The others are
-// general and run serially: XK_SPON is sponsored (fee payer != sender) on
-// an expiring nonce, XK_TWOD a 2D nonce paid by the sender.
-const XK_HOT = 1;
-const XK_SPON = 2;
-const XK_TWOD = 3;
+// general and run serially: XrKind.Spon is sponsored (fee payer != sender) on
+// an expiring nonce, XrKind.TwoD a 2D nonce paid by the sender.
+// XrKind.Mint and after are the general tier's TIP-20, channel, zone and
+// vault calls (listed before xf_cells below). XK_N is one past the last.
+enum XrKind {
+    Hot = 1,
+    Spon,
+    TwoD,
+    Mint,
+    Burn,
+    SetCap,
+    Open,
+    ZDep,
+    ZWd,
+    Role,
+    VDep,
+    VWd,
+}
 
 // Fields of a transaction.
 const XF_KIND = 0;
 const XF_SND = 1;
 const XF_RCP = 2;
-const XF_PAY = 3;                    // fee payer (the sender unless XK_SPON)
+const XF_PAY = 3;                    // fee payer (the sender unless XrKind.Spon)
 const XF_FTK = 4;                    // fee token
 const XF_TTK = 5;                    // the transfer's token
 const XF_AMT = 6;
@@ -74,7 +87,7 @@ const XF_MAXF = 8;                   // max fee per gas
 const XF_PRIO = 9;                   // priority fee per gas
 const XF_HASH = 10;                  // replay hash id (expiring nonce)
 const XF_VB = 11;                    // valid_before
-const XF_NONCE = 12;                 // XK_TWOD: the nonce it carries
+const XF_NONCE = 12;                 // XrKind.TwoD: the nonce it carries
 const XF_DEF = 13;                   // times the builder deferred it
 const XF_ID = 14;                    // the generator's serial number
 const XF_CASE = 15;                  // the generator's case
@@ -94,23 +107,37 @@ const XR_SCALE = 1000;               // gas * price / XR_SCALE, rounded up: toke
 const XR_PMAX = 4294967296;          // gas limits and prices stay below it
 
 // Reasons a transaction is flagged by the parallel model (xr_pf).
-const XR_F_STATIC = 1;               // invalid on its own fields (price, gas, window)
-const XR_F_SEEN = 2;                 // committed seen[hash] is live
-const XR_F_OLD = 3;                  // committed ring slot's old entry is live
-const XR_F_FEE = 4;                  // fee check: max fee above committed - own debits
-const XR_F_AMT = 5;                  // amount above committed - own debits
-const XR_F_ZS = 6;                   // sender's transfer balance may reach 0
-const XR_F_ZR = 7;                   // recipient's transfer balance may be 0
-const XR_F_DUP = 8;                  // the same hash earlier in the segment
-const XR_F_EVICT = 9;                // evicts a hash the segment inserted earlier
-const XR_F_WRAP = 10;                // the segment wraps the ring
+enum XrWhy {
+    Static = 1, // invalid on its own fields (price, gas, window)
+    Seen, // committed seen[hash] is live
+    Old, // committed ring slot's old entry is live
+    Fee, // fee check: max fee above committed - own debits
+    Amt, // amount above committed - own debits
+    ZSnd, // sender's transfer balance may reach 0
+    ZRcp, // recipient's transfer balance may be 0
+    Dup, // the same hash earlier in the segment
+    Evict, // evicts a hash the segment inserted earlier
+    Wrap, // the segment wraps the ring
+    // the general tier's footprint scheduler's reasons (xf_conf, xf_par_gen):
+    GStat, // invalid on its own fields or nonce
+    GFee, // fee check above committed - own debits
+    GExact, // an exact cell another position touches
+    GOrder, // an order cell another position touches
+    GReadW, // reads a cell another position writes
+    GWin, // a window the conservative bound does not prove
+    GZero, // a balance it credits may be 0
+    GUnk, // no known footprint
+}
 const XR_F_N = 11;
 
 // Mutants of the parallel model (tests/xe_prop.run: each must fail).
-const XR_M_CREDITS = 1;              // the debit bound counts the block's credits
-const XR_M_NOZERO = 2;               // no zero-balance rule
-const XR_M_NONCE = 3;                // no in-segment nonce conflict rule
-const XR_M_ORDER = 4;                // merge inserts before evictions
+enum XrMut {
+    None, // no mutant
+    Credits, // the debit bound counts the block's credits
+    NoZero, // no zero-balance rule
+    Nonce, // no in-segment nonce conflict rule
+    Order, // merge inserts before evictions
+}
 
 // ---- the block environment and the run's parameters -----------------------
 var xr_now: u64;                     // block timestamp
@@ -584,7 +611,7 @@ fn xr_res_n(r: u64) -> u64 {
 // 2275, gas limit 2283, now >= valid_before 2304, intrinsic 2525, self
 // sponsorship 2544): 0, or the hd_inv number.
 fn xr_static_pre(b: u64, j: u64) -> u64 {
-    let kind = xr_f(b, j, XF_KIND);
+    let kind = XrKind(xr_f(b, j, XF_KIND));
     let maxf = xr_f(b, j, XF_MAXF);
     let prio = xr_f(b, j, XF_PRIO);
     let gl = xr_f(b, j, XF_GL);
@@ -601,7 +628,7 @@ fn xr_static_pre(b: u64, j: u64) -> u64 {
     if gl < XR_INTR {
         return 10;
     }
-    if kind == XK_SPON && xr_f(b, j, XF_PAY) == xr_f(b, j, XF_SND) {
+    if kind == XrKind.Spon && xr_f(b, j, XF_PAY) == xr_f(b, j, XF_SND) {
         return 12;                   // SelfSponsoredFeePayer (T2+)
     }
     if maxf >= XR_PMAX || prio >= XR_PMAX || gl >= XR_PMAX || xr_bf >= XR_PMAX {
@@ -616,9 +643,9 @@ fn xr_static_pre(b: u64, j: u64) -> u64 {
 // (its error 3, reported as hd_inv 17 at 2756; handler_ft.tl:590, 300 s
 // there). 0, or the hd_inv number.
 fn xr_static_post(b: u64, j: u64) -> u64 {
-    let kind = xr_f(b, j, XF_KIND);
+    let kind = XrKind(xr_f(b, j, XF_KIND));
     let vb = xr_f(b, j, XF_VB);
-    if kind != XK_TWOD {
+    if kind != XrKind.TwoD {
         if vb == 0 {
             return 16;
         }
@@ -869,14 +896,14 @@ var xr_last_mark: u64;
 // Transaction j of block b on state s, its result in row j of slot r: the
 // gas it used (0 when invalid; an invalid transaction writes nothing).
 fn xr_seq_tx(s: u64, b: u64, j: u64, r: u64) -> u64 {
-    let kind = xr_f(b, j, XF_KIND);
-    if kind >= XK_MINT {
+    let kind = XrKind(xr_f(b, j, XF_KIND));
+    if kind >= XrKind.Mint {
         return xr_seq_gen(s, b, j, r);
     }
     let snd = xr_f(b, j, XF_SND);
     let rcp = xr_f(b, j, XF_RCP);
     let pay = snd;
-    if kind == XK_SPON {
+    if kind == XrKind.Spon {
         pay = xr_f(b, j, XF_PAY);
     }
     let ftk = xr_f(b, j, XF_FTK);
@@ -914,7 +941,7 @@ fn xr_seq_tx(s: u64, b: u64, j: u64, r: u64) -> u64 {
         return 0;
     }
     // the nonce
-    if kind == XK_TWOD {
+    if kind == XrKind.TwoD {
         let nn = xr_n2d_get(s, snd);
         if nn != xr_f(b, j, XF_NONCE) {
             xr_res_set(r, j, 0, 0, 0, xr_res_gas(r, 0), 18);
@@ -1005,7 +1032,7 @@ fn xr_seq_block(c: u64, d: u64, b: u64, r: u64) -> u64 {
 fn xr_segment(b: u64) -> u64 {
     let n = xr_len(b);
     let j = 0;
-    while j < n && j < XR_MN && xr_f(b, j, XF_KIND) == XK_HOT fuel XR_MN {
+    while j < n && j < XR_MN && xr_f(b, j, XF_KIND) == XrKind.Hot fuel XR_MN {
         j = j + 1;
     }
     return j;
@@ -1025,7 +1052,7 @@ var xr_amint: [u64; 64];
 var xr_aburn: [u64; 64];
 // Phase A's debits: [shard][token][account], each shard its own accounts.
 var xr_dk: [u64; 2048];
-// XR_M_CREDITS: every transfer credit of the segment, [token][account].
+// XrMut.Credits: every transfer credit of the segment, [token][account].
 var xr_cin: [u64; 256];
 
 fn xr_dk_get(k: u64, t: u64, a: u64) -> u64 {
@@ -1079,7 +1106,7 @@ fn xr_pflag(j: u64, f: u64) -> u64 {
 // shard can compute alone. Position j marks slot (ptr + j) mod the ring
 // size; past the ring's size the segment would overwrite its own entries
 // (still live: valid_before > now), so it is flagged.
-fn xr_par_plan(c: u64, b: u64, n: u64, mutant: u64) -> u64 {
+fn xr_par_plan(c: u64, b: u64, n: u64, mutant: XrMut) -> u64 {
     if xr_rs == 0 || xr_rs > XR_MR || n > XR_MN {
         rt_fatal(XR_BAD);
         return 0;
@@ -1113,7 +1140,7 @@ fn xr_par_plan(c: u64, b: u64, n: u64, mutant: u64) -> u64 {
         }
         j = j + 1;
     }
-    if mutant == XR_M_NONCE {
+    if mutant == XrMut.Nonce {
         return 0;
     }
     // in-segment conflicts, flagged at the later position: a position past
@@ -1124,7 +1151,7 @@ fn xr_par_plan(c: u64, b: u64, n: u64, mutant: u64) -> u64 {
     j = 0;
     while j < n && j < XR_MN fuel XR_MN {
         if j >= xr_rs {
-            xr_pflag(j, XR_F_WRAP);
+            xr_pflag(j, XrWhy.Wrap);
         }
         let h = xr_f(b, j, XF_HASH);
         let old = xr_pold[j];
@@ -1132,10 +1159,10 @@ fn xr_par_plan(c: u64, b: u64, n: u64, mutant: u64) -> u64 {
         while i < j fuel XR_MN {
             let hi = xr_f(b, i, XF_HASH);
             if hi == h {
-                xr_pflag(j, XR_F_DUP);
+                xr_pflag(j, XrWhy.Dup);
             }
             if old != 0 && hi == old {
-                xr_pflag(j, XR_F_EVICT);
+                xr_pflag(j, XrWhy.Evict);
             }
             i = i + 1;
         }
@@ -1145,7 +1172,7 @@ fn xr_par_plan(c: u64, b: u64, n: u64, mutant: u64) -> u64 {
 }
 
 // The credits each account receives from the segment's transfers
-// (XR_M_CREDITS only: what a debit check that counts credits would add).
+// (XrMut.Credits only: what a debit check that counts credits would add).
 fn xr_par_cin(b: u64, n: u64) -> u64 {
     let i = 0;
     while i < XR_TA fuel XR_TA {
@@ -1177,7 +1204,7 @@ fn xr_bound(v: u64, dd: u64) -> u64 {
 }
 
 // Phase A for segment position j, sender owned by shard k.
-fn xr_par_tx(c: u64, b: u64, j: u64, k: u64, mutant: u64) -> u64 {
+fn xr_par_tx(c: u64, b: u64, j: u64, k: u64, mutant: XrMut) -> u64 {
     let snd = xr_f(b, j, XF_SND);
     let rcp = xr_f(b, j, XF_RCP);
     let ftk = xr_f(b, j, XF_FTK);
@@ -1190,15 +1217,15 @@ fn xr_par_tx(c: u64, b: u64, j: u64, k: u64, mutant: u64) -> u64 {
         return 0;
     }
     if xr_static(b, j) != 0 {
-        xr_pflag(j, XR_F_STATIC);
+        xr_pflag(j, XrWhy.Static);
         return 0;
     }
     // the nonce at its planned slot, against the committed seen and ring
     if xr_mark_check(c, h, xr_pslot[j]) != 0 {
         if xr_seen_get(c, h) > xr_now {
-            xr_pflag(j, XR_F_SEEN);
+            xr_pflag(j, XrWhy.Seen);
         } else {
-            xr_pflag(j, XR_F_OLD);
+            xr_pflag(j, XrWhy.Old);
         }
         return 0;
     }
@@ -1207,18 +1234,18 @@ fn xr_par_tx(c: u64, b: u64, j: u64, k: u64, mutant: u64) -> u64 {
     let coll = xr_spend(gl, price);
     // the fee check against committed - own debits
     let lf = xr_bound(xr_bal_get(c, ftk, snd), xr_dk_get(k, ftk, snd));
-    if mutant == XR_M_CREDITS {
+    if mutant == XrMut.Credits {
         lf = xr_add(lf, xr_cin_get(ftk, snd));
     }
     if lf < maxw {
-        xr_pflag(j, XR_F_FEE);
+        xr_pflag(j, XrWhy.Fee);
         return 0;
     }
     // the transfer against committed - own debits (less this coll when the
     // fee token is the transfer's)
     let wt = ftk == ttk;
     let of = xr_bound(xr_bal_get(c, ttk, snd), xr_dk_get(k, ttk, snd));
-    if mutant == XR_M_CREDITS {
+    if mutant == XrMut.Credits {
         of = xr_add(of, xr_cin_get(ttk, snd));
     }
     let cf = of;
@@ -1226,22 +1253,22 @@ fn xr_par_tx(c: u64, b: u64, j: u64, k: u64, mutant: u64) -> u64 {
         cf = xr_sub(of, coll);
     }
     if cf < amt {
-        xr_pflag(j, XR_F_AMT);
+        xr_pflag(j, XrWhy.Amt);
         return 0;
     }
     let self = rcp == snd;
     let ct = xr_bal_get(c, ttk, rcp);
-    if mutant != XR_M_NOZERO && amt != 0 {
+    if mutant != XrMut.NoZero && amt != 0 {
         // the gas of both SSTOREs and TIP-1060 depend on which balances are
         // 0: the sender's may reach 0 only when this bound does
         if cf - amt == 0 {
-            xr_pflag(j, XR_F_ZS);
+            xr_pflag(j, XrWhy.ZSnd);
             return 0;
         }
         // the recipient's committed balance must be nonzero (the merge then
         // checks no debit in the block can bring it to 0)
         if self == 0 && ct == 0 {
-            xr_pflag(j, XR_F_ZR);
+            xr_pflag(j, XrWhy.ZRcp);
             return 0;
         }
     }
@@ -1269,7 +1296,7 @@ fn xr_par_tx(c: u64, b: u64, j: u64, k: u64, mutant: u64) -> u64 {
 // against the committed state c (read only) less the shard's own earlier
 // debits, every same-block credit ignored. Writes only its own debit rows
 // and its own transactions' phase A outputs.
-fn xr_par_shard(c: u64, b: u64, n: u64, k: u64, nk: u64, mutant: u64) -> u64 {
+fn xr_par_shard(c: u64, b: u64, n: u64, k: u64, nk: u64, mutant: XrMut) -> u64 {
     if nk == 0 || nk > XR_MK || k >= nk {
         rt_fatal(XR_BAD);
         return 0;
@@ -1302,7 +1329,7 @@ fn xr_dtot(nk: u64, t: u64, a: u64) -> u64 {
 // The merge: debits, credits, fees and nonce writes as commutative deltas,
 // owner shard by owner shard (in reverse, to show the order is free); the
 // receipts' cumulative gas as a prefix sum and the bloom as an OR.
-fn xr_par_merge(c: u64, d: u64, b: u64, n: u64, nk: u64, r: u64, mutant: u64) -> u64 {
+fn xr_par_merge(c: u64, d: u64, b: u64, n: u64, nk: u64, r: u64, mutant: XrMut) -> u64 {
     if nk == 0 || nk > XR_MK || n > XR_MN || xr_rs == 0 || xr_rs > XR_MR {
         rt_fatal(XR_BAD);
         return 0;
@@ -1351,7 +1378,7 @@ fn xr_par_merge(c: u64, d: u64, b: u64, n: u64, nk: u64, r: u64, mutant: u64) ->
         kk = kk - 1;
     }
     // fees: the fee manager keeps coll - refund = actual, collected_fees
-    // gains actual; credit counters (no change unless XR_M_NOZERO)
+    // gains actual; credit counters (no change unless XrMut.NoZero)
     let j = 0;
     while j < n && j < XR_MN fuel XR_MN {
         let ftk = xr_f(b, j, XF_FTK);
@@ -1372,14 +1399,14 @@ fn xr_par_merge(c: u64, d: u64, b: u64, n: u64, nk: u64, r: u64, mutant: u64) ->
         xr_cred_set(d, ttk, nc);
         j = j + 1;
     }
-    // the nonce: every eviction, then every insert (XR_M_ORDER: the other
+    // the nonce: every eviction, then every insert (XrMut.Order: the other
     // way round), the ring slots and the pointer
     let pass = 0;
     while pass < 2 fuel 2 {
         j = 0;
         while j < n && j < XR_MN fuel XR_MN {
             let ins = pass == 1;
-            if mutant == XR_M_ORDER {
+            if mutant == XrMut.Order {
                 ins = pass == 0;
             }
             if ins {
@@ -1415,11 +1442,11 @@ fn xr_par_merge(c: u64, d: u64, b: u64, n: u64, nk: u64, r: u64, mutant: u64) ->
 // parallel result is the block's); xr_pf holds each position's reason.
 var xr_pn: u64;                      // the last run's segment length
 
-fn xr_par_block(c: u64, d: u64, b: u64, nk: u64, r: u64, mutant: u64) -> u64 {
+fn xr_par_block(c: u64, d: u64, b: u64, nk: u64, r: u64, mutant: XrMut) -> u64 {
     let n = xr_segment(b);
     xr_pn = n;
     xr_par_plan(c, b, n, mutant);
-    if mutant == XR_M_CREDITS {
+    if mutant == XrMut.Credits {
         xr_par_cin(b, n);
     }
     // phase A: the shards, which share only c and the block
@@ -1434,9 +1461,9 @@ fn xr_par_block(c: u64, d: u64, b: u64, nk: u64, r: u64, mutant: u64) -> u64 {
     while j < n && j < XR_MN fuel XR_MN {
         let rcp = xr_f(b, j, XF_RCP);
         let ttk = xr_f(b, j, XF_TTK);
-        if mutant != XR_M_NOZERO && xr_pf[j] == 0 && rcp != xr_f(b, j, XF_SND) && xr_f(b, j, XF_AMT) != 0 {
+        if mutant != XrMut.NoZero && xr_pf[j] == 0 && rcp != xr_f(b, j, XF_SND) && xr_f(b, j, XF_AMT) != 0 {
             if xr_bal_get(c, ttk, rcp) <= xr_dtot(nk, ttk, rcp) {
-                xr_pflag(j, XR_F_ZR);
+                xr_pflag(j, XrWhy.ZRcp);
             }
         }
         j = j + 1;
@@ -1466,7 +1493,7 @@ fn xr_par_block(c: u64, d: u64, b: u64, nk: u64, r: u64, mutant: u64) -> u64 {
 // ---- the verifier and the builder ------------------------------------------------
 // The verifier: the parallel result, or on any flag the sequential one.
 // Returns the parallel model's flag count.
-fn xr_verify(c: u64, d: u64, b: u64, nk: u64, r: u64, mutant: u64) -> u64 {
+fn xr_verify(c: u64, d: u64, b: u64, nk: u64, r: u64, mutant: XrMut) -> u64 {
     let nf = xr_par_block(c, d, b, nk, r, mutant);
     if nf != 0 {
         xr_seq_block(c, d, b, r);
@@ -1506,7 +1533,7 @@ fn xr_compact(b: u64) -> u64 {
 // and result slot r as scratch. Returns the transactions deferred.
 var xr_bdrop: u64;                   // dropped by the last build
 
-fn xr_build(c: u64, d: u64, bm: u64, bo: u64, bd: u64, nk: u64, r: u64, mutant: u64) -> u64 {
+fn xr_build(c: u64, d: u64, bm: u64, bo: u64, bd: u64, nk: u64, r: u64, mutant: XrMut) -> u64 {
     let n = xr_len(bm);
     xr_setlen(bo, 0);
     xr_setlen(bd, 0);
@@ -1515,7 +1542,7 @@ fn xr_build(c: u64, d: u64, bm: u64, bo: u64, bd: u64, nk: u64, r: u64, mutant: 
     while pass < 2 fuel 2 {
         let j = 0;
         while j < n && j < XR_MN fuel XR_MN {
-            let hot = xr_f(bm, j, XF_KIND) == XK_HOT;
+            let hot = xr_f(bm, j, XF_KIND) == XrKind.Hot;
             if hot == (pass == 0) {
                 xr_append(bo, bm, j);
             }
@@ -1539,7 +1566,7 @@ fn xr_build(c: u64, d: u64, bm: u64, bo: u64, bd: u64, nk: u64, r: u64, mutant: 
             if xr_pf[j] != 0 {
                 xr_keep[j] = 0;
                 let dc = xr_f(bo, j, XF_DEF);
-                if xr_pf[j] != XR_F_STATIC && dc < 2 && xr_append(bd, bo, j) == 1 {
+                if xr_pf[j] != XrWhy.Static && dc < 2 && xr_append(bd, bo, j) == 1 {
                     let nb = xr_len(bd);
                     if nb > 0 {
                         xr_fset(bd, nb - 1, XF_DEF, dc + 1);
@@ -1631,17 +1658,17 @@ fn xr_digest(s: u64, r: u64) -> u64 {
 // cap), XF_RCP the account it credits (mint's to, open's payee, a
 // withdrawal's to), XF_HASH the channel or zone portal.
 //
-//   XK_MINT    TIP-20 mint(to, amount) by an issuer      tip20_core.tl mint
-//   XK_BURN    burn(amount) of the issuer's own balance  tip20_core.tl burn
-//   XK_SETCAP  setSupplyCap(cap) by an issuer            tip20_core.tl set_supply_cap
-//   XK_ROLE    setRole(issuer, XF_RCP, XF_AMT) by the token's admin
+//   XrKind.Mint    TIP-20 mint(to, amount) by an issuer      tip20_core.tl mint
+//   XrKind.Burn    burn(amount) of the issuer's own balance  tip20_core.tl burn
+//   XrKind.SetCap  setSupplyCap(cap) by an issuer            tip20_core.tl set_supply_cap
+//   XrKind.Role    setRole(issuer, XF_RCP, XF_AMT) by the token's admin
 //                                                         precompiles/tip20_node.tl set_role
-//   XK_OPEN    channel reserve open(payee, channel, deposit)
+//   XrKind.Open    channel reserve open(payee, channel, deposit)
 //                                       precompiles/tip20_channel_reserve.tl open
-//   XK_ZDEP    zone portal deposit(token, amount)         a Solidity proxy: no spec
-//   XK_ZWD     the portal's sequencer pays a withdrawal   a Solidity proxy: no spec
-//   XK_VDEP    vault deposit(token, assets)               no spec
-//   XK_VWD     vault redeem(token, shares)                no spec
+//   XrKind.ZDep    zone portal deposit(token, amount)         a Solidity proxy: no spec
+//   XrKind.ZWd     the portal's sequencer pays a withdrawal   a Solidity proxy: no spec
+//   XrKind.VDep    vault deposit(token, assets)               no spec
+//   XrKind.VWd     vault redeem(token, shares)                no spec
 //
 // Their cells (xr_x, per state slot) and the class gen0 gives each (op,
 // cell) pair, as docs/engine/xe_parallel.md "Footprint scheduling" lists
@@ -1655,15 +1682,6 @@ fn xr_digest(s: u64, r: u64) -> u64 {
 // the node (tip20_channel_reserve_node.tl ch_settled, ch_deposit,
 // ch_close_at), so its state is one exact cell here (XO_CHO open flag,
 // XO_ESC escrow, XO_HEAD headroom move together).
-const XK_MINT = 4;
-const XK_BURN = 5;
-const XK_SETCAP = 6;
-const XK_OPEN = 7;
-const XK_ZDEP = 8;
-const XK_ZWD = 9;
-const XK_ROLE = 10;
-const XK_VDEP = 11;
-const XK_VWD = 12;
 const XK_N = 13;
 
 const XR_MCH = 64;                   // channel ids
@@ -1775,8 +1793,8 @@ fn xr_muldiv(a: u64, b: u64, c: u64) -> u64 {
 
 // The account op j's log names besides its sender.
 fn xr_gen_peer(b: u64, j: u64) -> u64 {
-    let kind = xr_f(b, j, XF_KIND);
-    if kind == XK_MINT || kind == XK_OPEN || kind == XK_ZWD || kind == XK_ROLE {
+    let kind = XrKind(xr_f(b, j, XF_KIND));
+    if kind == XrKind.Mint || kind == XrKind.Open || kind == XrKind.ZWd || kind == XrKind.Role {
         return xr_f(b, j, XF_RCP);
     }
     return xr_f(b, j, XF_SND);
@@ -1789,7 +1807,7 @@ var xr_g_gas: Gas;
 var xr_g_v: u64;
 
 fn xr_gen_eval(s: u64, b: u64, j: u64) -> u64 {
-    let kind = xr_f(b, j, XF_KIND);
+    let kind = XrKind(xr_f(b, j, XF_KIND));
     let snd = xr_f(b, j, XF_SND);
     let rcp = xr_f(b, j, XF_RCP);
     let t = xr_f(b, j, XF_TTK);
@@ -1803,7 +1821,7 @@ fn xr_gen_eval(s: u64, b: u64, j: u64) -> u64 {
         return 0;
     }
     let bs = xr_bal_get(s, t, snd);
-    if kind == XK_MINT {
+    if kind == XrKind.Mint {
         if xr_x_get(s, xr_o_ta(XO_ROLE, t, snd)) == 0 {
             return 0;                // Unauthorized
         }
@@ -1814,21 +1832,21 @@ fn xr_gen_eval(s: u64, b: u64, j: u64) -> u64 {
         xr_g_gas = xr_add(XG_MINT, xr_gsst(br, xr_add(br, amt)));
         return 1;
     }
-    if kind == XK_BURN {
+    if kind == XrKind.Burn {
         if xr_x_get(s, xr_o_ta(XO_ROLE, t, snd)) == 0 || amt > bs {
             return 0;
         }
         xr_g_gas = xr_add(XG_BURN, xr_gsst(bs, xr_sub(bs, amt)));
         return 1;
     }
-    if kind == XK_SETCAP {
+    if kind == XrKind.SetCap {
         if xr_x_get(s, xr_o_ta(XO_ROLE, t, snd)) == 0 || amt < xr_x_get(s, XO_SUP + t) || amt > XR_CAPMAX {
             return 0;                // InvalidSupplyCap, SupplyCapExceeded
         }
         xr_g_gas = XG_CAP;
         return 1;
     }
-    if kind == XK_OPEN {
+    if kind == XrKind.Open {
         if amt == 0 || amt > XR_HMAX || aux % xr_nt != t {
             return 0;                // ZeroDeposit, AbiDecodeError; another token's id
         }
@@ -1842,14 +1860,14 @@ fn xr_gen_eval(s: u64, b: u64, j: u64) -> u64 {
         xr_g_gas = g;
         return 1;
     }
-    if kind == XK_ZDEP {
+    if kind == XrKind.ZDep {
         if aux >= XR_MZ || xr_x_get(s, xr_o_zt(XO_ZACT, aux % XR_MZ, t)) == 0 || amt > bs {
             return 0;
         }
         xr_g_gas = xr_add(XG_ZDEP, xr_gsst(bs, xr_sub(bs, amt)));
         return 1;
     }
-    if kind == XK_ZWD {
+    if kind == XrKind.ZWd {
         if aux >= XR_MZ || xr_x_get(s, XO_ZSQ + aux % XR_MZ) != snd || amt > xr_x_get(s, xr_o_zt(XO_ZBAL, aux % XR_MZ, t)) {
             return 0;
         }
@@ -1857,7 +1875,7 @@ fn xr_gen_eval(s: u64, b: u64, j: u64) -> u64 {
         xr_g_gas = xr_add(XG_ZWD, xr_gsst(br, xr_add(br, amt)));
         return 1;
     }
-    if kind == XK_ROLE {
+    if kind == XrKind.Role {
         if xr_x_get(s, XO_ADM + t) != snd {
             return 0;                // Unauthorized
         }
@@ -1867,7 +1885,7 @@ fn xr_gen_eval(s: u64, b: u64, j: u64) -> u64 {
     let va = xr_x_get(s, XO_VA + t);
     let vs = xr_x_get(s, XO_VS + t);
     let vh = xr_x_get(s, xr_o_ta(XO_VSH, t, snd));
-    if kind == XK_VDEP {
+    if kind == XrKind.VDep {
         let sh = xr_muldiv(amt, xr_add(vs, 1), xr_add(va, 1));
         if amt == 0 || amt > bs || xr_g_ovf == 1 || sh == 0 {
             return 0;
@@ -1876,7 +1894,7 @@ fn xr_gen_eval(s: u64, b: u64, j: u64) -> u64 {
         xr_g_gas = xr_add(xr_add(XG_VDEP, xr_gsst(bs, xr_sub(bs, amt))), xr_gsst(vh, xr_add(vh, sh)));
         return 1;
     }
-    if kind == XK_VWD {
+    if kind == XrKind.VWd {
         let out = xr_muldiv(amt, xr_add(va, 1), xr_add(vs, 1));
         if amt == 0 || amt > vh || amt > vs || xr_g_ovf == 1 || out > va {
             return 0;
@@ -1894,7 +1912,7 @@ fn xr_gen_eval(s: u64, b: u64, j: u64) -> u64 {
 // the parallel merge passes 0, having applied every sender's debits from
 // phase A and every credit owner shard by owner shard.
 fn xr_gen_fx(s: u64, b: u64, j: u64, deb: u64) -> u64 {
-    let kind = xr_f(b, j, XF_KIND);
+    let kind = XrKind(xr_f(b, j, XF_KIND));
     let snd = xr_f(b, j, XF_SND);
     let rcp = xr_f(b, j, XF_RCP);
     let t = xr_f(b, j, XF_TTK);
@@ -1905,21 +1923,21 @@ fn xr_gen_fx(s: u64, b: u64, j: u64, deb: u64) -> u64 {
         return 0;
     }
     let z = aux % XR_MZ;
-    if deb == 1 && (kind == XK_BURN || kind == XK_OPEN || kind == XK_ZDEP || kind == XK_VDEP) {
+    if deb == 1 && (kind == XrKind.Burn || kind == XrKind.Open || kind == XrKind.ZDep || kind == XrKind.VDep) {
         xr_bal_set(s, t, snd, xr_sub(xr_bal_get(s, t, snd), amt));
     }
-    if kind == XK_MINT {
+    if kind == XrKind.Mint {
         xr_x_set(s, XO_SUP + t, xr_add(xr_x_get(s, XO_SUP + t), amt));
         if deb == 1 {
             xr_bal_set(s, t, rcp, xr_add(xr_bal_get(s, t, rcp), amt));
         }
-    } else if kind == XK_BURN {
+    } else if kind == XrKind.Burn {
         xr_x_set(s, XO_SUP + t, xr_sub(xr_x_get(s, XO_SUP + t), amt));
-    } else if kind == XK_SETCAP {
+    } else if kind == XrKind.SetCap {
         xr_x_set(s, XO_CAP + t, amt);
-    } else if kind == XK_ROLE {
+    } else if kind == XrKind.Role {
         xr_x_set(s, xr_o_ta(XO_ROLE, t, rcp), amt);
-    } else if kind == XK_OPEN {
+    } else if kind == XrKind.Open {
         xr_x_set(s, XO_RSV + t, xr_add(xr_x_get(s, XO_RSV + t), amt));
         xr_x_set(s, XO_CHO + aux, 1);
         xr_x_set(s, XO_ESC + aux, xr_add(xr_x_get(s, XO_ESC + aux), amt));
@@ -1929,24 +1947,24 @@ fn xr_gen_fx(s: u64, b: u64, j: u64, deb: u64) -> u64 {
             xr_x_set(s, XO_SCR + snd, sc - 1);
         }
         xr_x_set(s, XO_OTX + aux, 1);
-    } else if kind == XK_ZDEP {
+    } else if kind == XrKind.ZDep {
         let o = xr_o_zt(XO_ZBAL, z, t);
         xr_x_set(s, o, xr_add(xr_x_get(s, o), amt));
         xr_x_set(s, XO_ZQ + z, xr_mix(xr_mix(xr_mix(xr_x_get(s, XO_ZQ + z), snd), t), amt));
-    } else if kind == XK_ZWD {
+    } else if kind == XrKind.ZWd {
         let o = xr_o_zt(XO_ZBAL, z, t);
         xr_x_set(s, o, xr_sub(xr_x_get(s, o), amt));
         if deb == 1 {
             xr_bal_set(s, t, rcp, xr_add(xr_bal_get(s, t, rcp), amt));
         }
         xr_x_set(s, XO_ZW + z, xr_mix(xr_mix(xr_mix(xr_x_get(s, XO_ZW + z), rcp), t), amt));
-    } else if kind == XK_VDEP {
+    } else if kind == XrKind.VDep {
         let sh = xr_g_v;
         xr_x_set(s, XO_VA + t, xr_add(xr_x_get(s, XO_VA + t), amt));
         xr_x_set(s, XO_VS + t, xr_add(xr_x_get(s, XO_VS + t), sh));
         let o = xr_o_ta(XO_VSH, t, snd);
         xr_x_set(s, o, xr_add(xr_x_get(s, o), sh));
-    } else if kind == XK_VWD {
+    } else if kind == XrKind.VWd {
         let out = xr_g_v;
         let o = xr_o_ta(XO_VSH, t, snd);
         xr_x_set(s, o, xr_sub(xr_x_get(s, o), amt));
@@ -2085,22 +2103,18 @@ const XC_COL = 8512;                 // + coinbase * XR_MT + token
 const XC_CRED = 8576;                // + token
 
 // Flags of general positions (xr_pf; the hot ones keep XR_F_*).
-const XR_F_GSTAT = 11;               // invalid on its own fields or nonce
-const XR_F_GFEE = 12;                // fee check above committed - own debits
-const XR_F_GEXACT = 13;              // an exact cell another position touches
-const XR_F_GORDER = 14;              // an order cell another position touches
-const XR_F_GREADW = 15;              // reads a cell another position writes
-const XR_F_GWIN = 16;                // a window the conservative bound does not prove
-const XR_F_GZERO = 17;               // a balance it credits may be 0
-const XR_F_GUNK = 18;                // no known footprint
+// The scheduler's reasons are XrWhy.GStat .. XrWhy.GUnk; XR_FG_N is one past them.
 const XR_FG_N = 19;
 
 // Mutants of the scheduler (tests/xe_fprop.run: each must fail).
-const XR_FM_ORDER = 1;               // order cells conflict with nothing
-const XR_FM_WIN = 2;                 // windows checked on committed values alone
-const XR_FM_READW = 3;               // a cell another position writes counts as read only
-const XR_FM_EXACT = 4;               // exact cells conflict with nothing
-const XR_FM_ZERO = 5;                // no zero rule for the balances general ops credit
+enum XrFMut {
+    None, // no mutant
+    Order, // order cells conflict with nothing
+    Win, // windows checked on committed values alone
+    ReadW, // a cell another position writes counts as read only
+    Exact, // exact cells conflict with nothing
+    Zero, // no zero rule for the balances general ops credit
+}
 
 const XF_MC = 16;                    // cells per position
 var xf_cid: [u64; 1024];             // [position][cell]
@@ -2140,7 +2154,7 @@ fn xf_bal(t: u64, a: u64) -> u64 {
 // a zone portal unless xr_fdecl, a sponsored or 2D-nonce transfer, which
 // the hot shape refused).
 fn xf_cells(b: u64, p: u64) -> u64 {
-    let kind = xr_f(b, p, XF_KIND);
+    let kind = XrKind(xr_f(b, p, XF_KIND));
     let snd = xr_f(b, p, XF_SND);
     let rcp = xr_f(b, p, XF_RCP);
     let ftk = xr_f(b, p, XF_FTK);
@@ -2153,7 +2167,7 @@ fn xf_cells(b: u64, p: u64) -> u64 {
     xf_cn[p] = 0;
     let fm = XC_FM + ftk;
     let col = XC_COL + xr_cb * XR_MT + ftk;
-    if kind == XK_HOT {
+    if kind == XrKind.Hot {
         xf_add(p, xf_bal(ftk, snd), XM_A | XM_WL);
         xf_add(p, xf_bal(t, snd), XM_A | XM_WL);
         xf_add(p, xf_bal(t, rcp), XM_A);
@@ -2162,10 +2176,10 @@ fn xf_cells(b: u64, p: u64) -> u64 {
         xf_add(p, XC_CRED + t, XM_R);
         return 1;
     }
-    if kind < XK_MINT || kind >= XK_VDEP {
+    if kind < XrKind.Mint || kind >= XrKind.VDep {
         return 0;
     }
-    if (kind == XK_ZDEP || kind == XK_ZWD) && xr_fdecl == 0 {
+    if (kind == XrKind.ZDep || kind == XrKind.ZWd) && xr_fdecl == 0 {
         return 0;
     }
     // the fee and the nonce
@@ -2175,32 +2189,32 @@ fn xf_cells(b: u64, p: u64) -> u64 {
     xf_add(p, XC_N2D + snd, XM_X);
     let ch = aux % XR_MCH;
     let z = aux % XR_MZ;
-    if kind == XK_MINT {
+    if kind == XrKind.Mint {
         // tlg_tip20_core_fp_mint: total_supply add+upper, supply_cap
         // read+lower, balance[to] add
         xf_add(p, xr_o_ta(XO_ROLE, t, snd), XM_R);
         xf_add(p, XO_SUP + t, XM_A | XM_WU);
         xf_add(p, XO_CAP + t, XM_R | XM_WL);
         xf_add(p, xf_bal(t, rcp), XM_A);
-    } else if kind == XK_BURN {
+    } else if kind == XrKind.Burn {
         // tlg_tip20_core_fp_burn: balance[from] add+lower, total_supply add
         xf_add(p, xr_o_ta(XO_ROLE, t, snd), XM_R);
         xf_add(p, xf_bal(t, snd), XM_A | XM_WL);
         xf_add(p, XO_SUP + t, XM_A);
-    } else if kind == XK_SETCAP {
+    } else if kind == XrKind.SetCap {
         // tlg_tip20_core_fp_set_supply_cap: total_supply read+upper,
         // supply_cap exact
         xf_add(p, xr_o_ta(XO_ROLE, t, snd), XM_R);
         xf_add(p, XO_SUP + t, XM_R | XM_WU);
         xf_add(p, XO_CAP + t, XM_X);
-    } else if kind == XK_ROLE {
+    } else if kind == XrKind.Role {
         // tlg_tip20_node_fp_set_role (depth 1): role_admins[role] read,
         // roles[account][role] exact; the depth-1 key roles[sender][admin]
         // is read too, its admin role resolved on the committed
         // role_admins, which no op here writes
         xf_add(p, XO_ADM + t, XM_R);
         xf_add(p, xr_o_ta(XO_ROLE, t, rcp), XM_X);
-    } else if kind == XK_OPEN {
+    } else if kind == XrKind.Open {
         // open: balance[sender] add+lower, reserve_balance add, ch_open,
         // headroom, opened_this_tx and storage_credits[sender] exact (escrow
         // add in the program; one packed word with the channel's state in
@@ -2210,7 +2224,7 @@ fn xf_cells(b: u64, p: u64) -> u64 {
         xf_add(p, XO_CHO + ch, XM_X);
         xf_add(p, XO_OTX + ch, XM_X);
         xf_add(p, XO_SCR + snd, XM_X);
-    } else if kind == XK_ZDEP {
+    } else if kind == XrKind.ZDep {
         // declared: the token's deposits flag read, the sender's balance
         // add+lower, the portal's balance add, the deposit queue order
         xf_add(p, xr_o_zt(XO_ZACT, z, t), XM_R);
@@ -2229,7 +2243,7 @@ fn xf_cells(b: u64, p: u64) -> u64 {
 }
 
 // The conflict between modes mi and mj on one cell: 0, or the flag.
-fn xf_conf(mi: u64, mj: u64, mutant: u64) -> u64 {
+fn xf_conf(mi: u64, mj: u64, mutant: XrFMut) -> u64 {
     let w = XM_A | XM_X | XM_O;
     let wi = (mi & w) != 0;
     let wj = (mj & w) != 0;
@@ -2237,10 +2251,10 @@ fn xf_conf(mi: u64, mj: u64, mutant: u64) -> u64 {
         return 0;
     }
     if ((mi | mj) & XM_O) != 0 {
-        if mutant == XR_FM_ORDER {
+        if mutant == XrFMut.Order {
             return 0;
         }
-        return XR_F_GORDER;
+        return XrWhy.GOrder;
     }
     if wi == 0 || wj == 0 {
         let rd = mi;
@@ -2252,29 +2266,29 @@ fn xf_conf(mi: u64, mj: u64, mutant: u64) -> u64 {
         if (rd & (XM_WL | XM_WU)) != 0 && (wr & XM_X) == 0 {
             return 0;                // a window over additive changes: proven below
         }
-        if mutant == XR_FM_READW {
+        if mutant == XrFMut.ReadW {
             return 0;
         }
-        return XR_F_GREADW;
+        return XrWhy.GReadW;
     }
     if ((mi | mj) & XM_X) != 0 {
-        if mutant == XR_FM_EXACT {
+        if mutant == XrFMut.Exact {
             return 0;
         }
-        return XR_F_GEXACT;
+        return XrWhy.GExact;
     }
     return 0;
 }
 
 // Flags the general position of each conflicting pair (the later one when
 // both are general).
-fn xf_conflicts(b: u64, n: u64, mutant: u64) -> u64 {
+fn xf_conflicts(b: u64, n: u64, mutant: XrFMut) -> u64 {
     let j = 0;
     while j < n && j < XR_MN fuel XR_MN {
         let i = 0;
         while i < j fuel XR_MN {
-            let gj = xr_f(b, j, XF_KIND) != XK_HOT;
-            let gi = xr_f(b, i, XF_KIND) != XK_HOT;
+            let gj = xr_f(b, j, XF_KIND) != XrKind.Hot;
+            let gi = xr_f(b, i, XF_KIND) != XrKind.Hot;
             if gi == 1 || gj == 1 {
                 let q = 0;
                 while q < xf_cn[j] && q < XF_MC fuel XF_MC {
@@ -2322,8 +2336,8 @@ fn xf_fin(b: u64, j: u64, ok: u64, g: u64) -> u64 {
 // less the shard's earlier debits of its account. Mint, setSupplyCap and a
 // withdrawal wait for the leader (their windows are on cells no account
 // owns).
-fn xf_par_gen(c: u64, b: u64, j: u64, k: u64, mutant: u64) -> u64 {
-    let kind = xr_f(b, j, XF_KIND);
+fn xf_par_gen(c: u64, b: u64, j: u64, k: u64, mutant: XrFMut) -> u64 {
+    let kind = XrKind(xr_f(b, j, XF_KIND));
     let snd = xr_f(b, j, XF_SND);
     let ftk = xr_f(b, j, XF_FTK);
     let t = xr_f(b, j, XF_TTK);
@@ -2336,22 +2350,22 @@ fn xf_par_gen(c: u64, b: u64, j: u64, k: u64, mutant: u64) -> u64 {
     }
     xf_pend[j] = 0;
     if xr_static_pre(b, j) != 0 || xr_n2d_get(c, snd) != xr_f(b, j, XF_NONCE) {
-        xr_pflag(j, XR_F_GSTAT);
+        xr_pflag(j, XrWhy.GStat);
         return 0;
     }
     let price = xr_price(b, j);
     let maxw = xr_spend(gl, xr_f(b, j, XF_MAXF));
     let coll = xr_spend(gl, price);
     let lf = xr_bal_get(c, ftk, snd);
-    if mutant != XR_FM_WIN {
+    if mutant != XrFMut.Win {
         lf = xr_bound(lf, xr_dk_get(k, ftk, snd));
     }
     if lf < maxw {
-        xr_pflag(j, XR_F_GFEE);
+        xr_pflag(j, XrWhy.GFee);
         return 0;
     }
     let of = xr_bal_get(c, t, snd);
-    if mutant != XR_FM_WIN {
+    if mutant != XrFMut.Win {
         of = xr_bound(of, xr_dk_get(k, t, snd));
     }
     let cf = of;
@@ -2360,25 +2374,25 @@ fn xf_par_gen(c: u64, b: u64, j: u64, k: u64, mutant: u64) -> u64 {
     }
     xr_acoll[j] = coll;
     xr_dk_add(k, ftk, snd, coll);
-    if kind == XK_MINT || kind == XK_SETCAP || kind == XK_ZWD {
+    if kind == XrKind.Mint || kind == XrKind.SetCap || kind == XrKind.ZWd {
         xf_pend[j] = 1;
         return 0;
     }
     let ok = 0;
     let g = 0;
-    if kind == XK_BURN {
+    if kind == XrKind.Burn {
         if xr_x_get(c, xr_o_ta(XO_ROLE, t, snd)) != 0 {
             if amt > cf {
-                xr_pflag(j, XR_F_GWIN);
+                xr_pflag(j, XrWhy.GWin);
                 return 0;
             }
             ok = 1;
             g = xr_add(XG_BURN, xr_gdeb(amt));
         }
-    } else if kind == XK_OPEN {
+    } else if kind == XrKind.Open {
         if amt != 0 && amt <= XR_HMAX && aux % xr_nt == t && xr_x_get(c, XO_CHO + aux) == 0 && xr_x_get(c, XO_OTX + aux) == 0 {
             if amt > cf {
-                xr_pflag(j, XR_F_GWIN);
+                xr_pflag(j, XrWhy.GWin);
                 return 0;
             }
             ok = 1;
@@ -2387,26 +2401,26 @@ fn xf_par_gen(c: u64, b: u64, j: u64, k: u64, mutant: u64) -> u64 {
                 g = xr_add(g, XR_RESET);
             }
         }
-    } else if kind == XK_ROLE {
+    } else if kind == XrKind.Role {
         if xr_x_get(c, XO_ADM + t) == snd {
             ok = 1;
             g = XG_ROLE;
         }
-    } else if kind == XK_ZDEP {
+    } else if kind == XrKind.ZDep {
         if aux < XR_MZ && xr_x_get(c, xr_o_zt(XO_ZACT, aux % XR_MZ, t)) == 1 {
             if amt > cf {
-                xr_pflag(j, XR_F_GWIN);
+                xr_pflag(j, XrWhy.GWin);
                 return 0;
             }
             ok = 1;
             g = xr_add(XG_ZDEP, xr_gdeb(amt));
         }
     } else {
-        xr_pflag(j, XR_F_GUNK);
+        xr_pflag(j, XrWhy.GUnk);
         return 0;
     }
     // burn, open and a deposit debit the sender; setRole debits nothing
-    if xf_fin(b, j, ok, g) == 1 && kind != XK_ROLE {
+    if xf_fin(b, j, ok, g) == 1 && kind != XrKind.Role {
         xr_dk_add(k, t, snd, amt);
     }
     return 0;
@@ -2416,7 +2430,7 @@ fn xf_par_gen(c: u64, b: u64, j: u64, k: u64, mutant: u64) -> u64 {
 // against every change the segment makes to them, the outcomes of mint,
 // setSupplyCap and withdrawals, then the zero rules (hot recipients as
 // xr_par_block; the balances general ops credit likewise).
-fn xf_leader(c: u64, b: u64, n: u64, nk: u64, mutant: u64) -> u64 {
+fn xf_leader(c: u64, b: u64, n: u64, nk: u64, mutant: XrFMut) -> u64 {
     let i = 0;
     while i < 16 fuel 16 {
         if i < XR_MT {
@@ -2428,7 +2442,7 @@ fn xf_leader(c: u64, b: u64, n: u64, nk: u64, mutant: u64) -> u64 {
     }
     let j = 0;
     while j < n && j < XR_MN fuel XR_MN {
-        let kind = xr_f(b, j, XF_KIND);
+        let kind = XrKind(xr_f(b, j, XF_KIND));
         let t = xr_f(b, j, XF_TTK);
         let amt = xr_f(b, j, XF_AMT);
         let aux = xr_f(b, j, XF_HASH);
@@ -2436,11 +2450,11 @@ fn xf_leader(c: u64, b: u64, n: u64, nk: u64, mutant: u64) -> u64 {
             rt_fatal(XR_BAD);
             return 0;
         }
-        if kind == XK_MINT {
+        if kind == XrKind.Mint {
             xf_up[t] = xr_add(xf_up[t], amt);
-        } else if kind == XK_BURN {
+        } else if kind == XrKind.Burn {
             xf_dn[t] = xr_add(xf_dn[t], amt);
-        } else if kind == XK_ZWD {
+        } else if kind == XrKind.ZWd {
             let o = (aux % XR_MZ) * XR_MT + t;
             xf_zdn[o] = xr_add(xf_zdn[o], amt);
         }
@@ -2449,7 +2463,7 @@ fn xf_leader(c: u64, b: u64, n: u64, nk: u64, mutant: u64) -> u64 {
     j = 0;
     while j < n && j < XR_MN fuel XR_MN {
         if xf_pend[j] == 1 && xr_pget(j) == 0 {
-            let kind = xr_f(b, j, XF_KIND);
+            let kind = XrKind(xr_f(b, j, XF_KIND));
             let snd = xr_f(b, j, XF_SND);
             let rcp = xr_f(b, j, XF_RCP);
             let t = xr_f(b, j, XF_TTK);
@@ -2462,10 +2476,10 @@ fn xf_leader(c: u64, b: u64, n: u64, nk: u64, mutant: u64) -> u64 {
             let sup = xr_x_get(c, XO_SUP + t);
             let br = xr_bal_get(c, t, rcp);
             let role = xr_x_get(c, xr_o_ta(XO_ROLE, t, snd));
-            if kind == XK_MINT {
+            if kind == XrKind.Mint {
                 // the cap holds over every mint in the segment, in any order
                 let hi = xr_add(sup, xf_up[t]);
-                if mutant == XR_FM_WIN {
+                if mutant == XrFMut.Win {
                     hi = xr_add(sup, amt);
                 }
                 if role == 0 {
@@ -2473,9 +2487,9 @@ fn xf_leader(c: u64, b: u64, n: u64, nk: u64, mutant: u64) -> u64 {
                 } else if hi <= xr_x_get(c, XO_CAP + t) {
                     xf_fin(b, j, 1, xr_add(XG_MINT, xr_gsst(br, xr_add(br, amt))));
                 } else {
-                    xr_pflag(j, XR_F_GWIN);
+                    xr_pflag(j, XrWhy.GWin);
                 }
-            } else if kind == XK_SETCAP {
+            } else if kind == XrKind.SetCap {
                 // cap >= supply whatever the segment's mints and burns do
                 let hi = xr_add(sup, xf_up[t]);
                 let lo = 0;
@@ -2483,7 +2497,7 @@ fn xf_leader(c: u64, b: u64, n: u64, nk: u64, mutant: u64) -> u64 {
                 if sup > dn {
                     lo = sup - dn;
                 }
-                if mutant == XR_FM_WIN {
+                if mutant == XrFMut.Win {
                     hi = sup;
                     lo = sup;
                 }
@@ -2494,13 +2508,13 @@ fn xf_leader(c: u64, b: u64, n: u64, nk: u64, mutant: u64) -> u64 {
                 } else if lo > amt {
                     xf_fin(b, j, 0, 0);
                 } else {
-                    xr_pflag(j, XR_F_GWIN);
+                    xr_pflag(j, XrWhy.GWin);
                 }
             } else {
                 // the portal covers every withdrawal of the segment
                 let z = aux % XR_MZ;
                 let need = xf_zdn[z * XR_MT + t];
-                if mutant == XR_FM_WIN {
+                if mutant == XrFMut.Win {
                     need = amt;
                 }
                 if aux >= XR_MZ || xr_x_get(c, XO_ZSQ + z) != snd {
@@ -2508,7 +2522,7 @@ fn xf_leader(c: u64, b: u64, n: u64, nk: u64, mutant: u64) -> u64 {
                 } else if need <= xr_x_get(c, xr_o_zt(XO_ZBAL, z, t)) {
                     xf_fin(b, j, 1, xr_add(XG_ZWD, xr_gsst(br, xr_add(br, amt))));
                 } else {
-                    xr_pflag(j, XR_F_GWIN);
+                    xr_pflag(j, XrWhy.GWin);
                 }
             }
         }
@@ -2518,18 +2532,18 @@ fn xf_leader(c: u64, b: u64, n: u64, nk: u64, mutant: u64) -> u64 {
     // segment, so it is nonzero in both executions
     j = 0;
     while j < n && j < XR_MN fuel XR_MN {
-        let kind = xr_f(b, j, XF_KIND);
+        let kind = XrKind(xr_f(b, j, XF_KIND));
         let rcp = xr_f(b, j, XF_RCP);
         let t = xr_f(b, j, XF_TTK);
         let amt = xr_f(b, j, XF_AMT);
         if xr_pget(j) == 0 && amt != 0 {
-            if kind == XK_HOT && rcp != xr_f(b, j, XF_SND) {
+            if kind == XrKind.Hot && rcp != xr_f(b, j, XF_SND) {
                 if xr_bal_get(c, t, rcp) <= xr_dtot(nk, t, rcp) {
-                    xr_pflag(j, XR_F_ZR);
+                    xr_pflag(j, XrWhy.ZRcp);
                 }
-            } else if (kind == XK_MINT || kind == XK_ZWD) && xr_ast[j] == 1 && mutant != XR_FM_ZERO {
+            } else if (kind == XrKind.Mint || kind == XrKind.ZWd) && xr_ast[j] == 1 && mutant != XrFMut.Zero {
                 if xr_bal_get(c, t, rcp) <= xr_dtot(nk, t, rcp) {
-                    xr_pflag(j, XR_F_GZERO);
+                    xr_pflag(j, XrWhy.GZero);
                 }
             }
         }
@@ -2569,7 +2583,7 @@ fn xf_plan(c: u64, b: u64, n: u64) -> u64 {
     let nh = 0;
     j = 0;
     while j < n && j < XR_MN fuel XR_MN {
-        if xr_f(b, j, XF_KIND) == XK_HOT {
+        if xr_f(b, j, XF_KIND) == XrKind.Hot {
             xr_pslot[j] = q;
             xr_pold[j] = xr_ring_get(c, q);
             q = q + 1;
@@ -2577,20 +2591,20 @@ fn xf_plan(c: u64, b: u64, n: u64) -> u64 {
                 q = 0;
             }
             if nh >= xr_rs {
-                xr_pflag(j, XR_F_WRAP);
+                xr_pflag(j, XrWhy.Wrap);
             }
             nh = wadd(nh, 1);
             let h = xr_f(b, j, XF_HASH);
             let old = xr_pold[j];
             let i = 0;
             while i < j fuel XR_MN {
-                if xr_f(b, i, XF_KIND) == XK_HOT {
+                if xr_f(b, i, XF_KIND) == XrKind.Hot {
                     let hi = xr_f(b, i, XF_HASH);
                     if hi == h {
-                        xr_pflag(j, XR_F_DUP);
+                        xr_pflag(j, XrWhy.Dup);
                     }
                     if old != 0 && hi == old {
-                        xr_pflag(j, XR_F_EVICT);
+                        xr_pflag(j, XrWhy.Evict);
                     }
                 }
                 i = i + 1;
@@ -2638,12 +2652,12 @@ fn xf_merge(c: u64, d: u64, b: u64, n: u64, nk: u64, r: u64) -> u64 {
         }
         let j = 0;
         while j < n && j < XR_MN fuel XR_MN {
-            let kind = xr_f(b, j, XF_KIND);
+            let kind = XrKind(xr_f(b, j, XF_KIND));
             let rcp = xr_f(b, j, XF_RCP);
             let snd = xr_f(b, j, XF_SND);
             let ttk = xr_f(b, j, XF_TTK);
             let ftk = xr_f(b, j, XF_FTK);
-            let credit = kind == XK_HOT || kind == XK_MINT || kind == XK_ZWD;
+            let credit = kind == XrKind.Hot || kind == XrKind.Mint || kind == XrKind.ZWd;
             if credit && xr_ast[j] == 1 && rcp % nk == k {
                 xr_bal_set(d, ttk, rcp, xr_add(xr_bal_get(d, ttk, rcp), xr_f(b, j, XF_AMT)));
             }
@@ -2659,8 +2673,8 @@ fn xf_merge(c: u64, d: u64, b: u64, n: u64, nk: u64, r: u64) -> u64 {
     let jj = n;
     while jj > 0 fuel XR_MN {
         let j = jj - 1;
-        let kind = xr_f(b, j, XF_KIND);
-        if kind != XK_HOT {
+        let kind = XrKind(xr_f(b, j, XF_KIND));
+        if kind != XrKind.Hot {
             let snd = xr_f(b, j, XF_SND);
             xr_n2d_set(d, snd, xr_add(xr_n2d_get(d, snd), 1));
             if xr_ast[j] == 1 {
@@ -2695,7 +2709,7 @@ fn xf_merge(c: u64, d: u64, b: u64, n: u64, nk: u64, r: u64) -> u64 {
     while pass < 2 fuel 2 {
         j = 0;
         while j < n && j < XR_MN fuel XR_MN {
-            if xr_f(b, j, XF_KIND) == XK_HOT {
+            if xr_f(b, j, XF_KIND) == XrKind.Hot {
                 if pass == 1 {
                     let h = xr_f(b, j, XF_HASH);
                     xr_seen_set(d, h, xr_f(b, j, XF_VB));
@@ -2715,9 +2729,9 @@ fn xf_merge(c: u64, d: u64, b: u64, n: u64, nk: u64, r: u64) -> u64 {
         let g = xr_agas[j];
         xr_res_set(r, j, 1, xr_ast[j], g, xr_res_gas(r, g), 0);
         let snd = xr_f(b, j, XF_SND);
-        let kind = xr_f(b, j, XF_KIND);
+        let kind = XrKind(xr_f(b, j, XF_KIND));
         if xr_ast[j] == 1 {
-            if kind == XK_HOT {
+            if kind == XrKind.Hot {
                 xr_res_bloom(r, xr_bit(xr_f(b, j, XF_TTK), snd, xr_f(b, j, XF_RCP)));
             } else {
                 xr_res_bloom(r, xr_bit(wadd(XR_MT, kind), snd, xr_gen_peer(b, j)));
@@ -2732,7 +2746,7 @@ fn xf_merge(c: u64, d: u64, b: u64, n: u64, nk: u64, r: u64) -> u64 {
 // Block b on committed state c, its first n positions the parallel
 // segment, with nk shards: the merged state in d and results in slot r, or
 // the number of flagged positions (xr_pf holds each one's reason).
-fn xr_fp_block(c: u64, d: u64, b: u64, n: u64, nk: u64, r: u64, mutant: u64) -> u64 {
+fn xr_fp_block(c: u64, d: u64, b: u64, n: u64, nk: u64, r: u64, mutant: XrFMut) -> u64 {
     if n > xr_len(b) || nk == 0 || nk > XR_MK {
         rt_fatal(XR_BAD);
         return 0;
@@ -2742,7 +2756,7 @@ fn xr_fp_block(c: u64, d: u64, b: u64, n: u64, nk: u64, r: u64, mutant: u64) -> 
     let j = 0;
     while j < n && j < XR_MN fuel XR_MN {
         if xf_cells(b, j) == 0 {
-            xr_pflag(j, XR_F_GUNK);
+            xr_pflag(j, XrWhy.GUnk);
         }
         j = j + 1;
     }
@@ -2758,11 +2772,11 @@ fn xr_fp_block(c: u64, d: u64, b: u64, n: u64, nk: u64, r: u64, mutant: u64) -> 
         j = 0;
         while j < n && j < XR_MN fuel XR_MN {
             let snd = xr_f(b, j, XF_SND);
-            let kind = xr_f(b, j, XF_KIND);
+            let kind = XrKind(xr_f(b, j, XF_KIND));
             if snd % nk == k {
-                if kind == XK_HOT {
-                    xr_par_tx(c, b, j, k, 0);
-                } else if xr_pget(j) != XR_F_GUNK {
+                if kind == XrKind.Hot {
+                    xr_par_tx(c, b, j, k, XrMut.None);
+                } else if xr_pget(j) != XrWhy.GUnk {
                     xf_par_gen(c, b, j, k, mutant);
                 }
             }
@@ -2853,7 +2867,7 @@ fn xf_form(bm: u64, bo: u64) -> u64 {
     return seg;
 }
 
-fn xr_fp_build(c: u64, d: u64, bm: u64, bo: u64, bd: u64, nk: u64, r: u64, mutant: u64) -> u64 {
+fn xr_fp_build(c: u64, d: u64, bm: u64, bo: u64, bd: u64, nk: u64, r: u64, mutant: XrFMut) -> u64 {
     let n = xr_len(bm);
     xr_setlen(bd, 0);
     xf_bdef = 0;
@@ -2861,9 +2875,9 @@ fn xr_fp_build(c: u64, d: u64, bm: u64, bo: u64, bd: u64, nk: u64, r: u64, mutan
     let j = 0;
     while j < XR_MN fuel XR_MN {
         xf_out[j] = 0;
-        if j < n && xr_f(bm, j, XF_KIND) != XK_HOT && xf_cells(bm, j) == 0 {
+        if j < n && xr_f(bm, j, XF_KIND) != XrKind.Hot && xf_cells(bm, j) == 0 {
             xf_out[j] = 2;
-            xf_why[XR_F_GUNK] = wadd(xf_why[XR_F_GUNK], 1);
+            xf_why[XrWhy.GUnk] = wadd(xf_why[XrWhy.GUnk], 1);
         }
         j = j + 1;
     }
@@ -2881,10 +2895,10 @@ fn xr_fp_build(c: u64, d: u64, bm: u64, bo: u64, bd: u64, nk: u64, r: u64, mutan
             let f = xr_pget(p);
             let src = xf_src[p];
             if f != 0 && src < XR_MN {
-                if xr_f(bo, p, XF_KIND) == XK_HOT {
+                if xr_f(bo, p, XF_KIND) == XrKind.Hot {
                     xf_out[src] = 1;
                     let dc = xr_f(bo, p, XF_DEF);
-                    if f != XR_F_STATIC && dc < 2 && xr_append(bd, bo, p) == 1 {
+                    if f != XrWhy.Static && dc < 2 && xr_append(bd, bo, p) == 1 {
                         let nb = xr_len(bd);
                         if nb > 0 {
                             xr_fset(bd, nb - 1, XF_DEF, dc + 1);

@@ -1,6 +1,6 @@
 // v2_index.tl: datadir v2's page index (docs/DISK_NODE.md 2.5), prefix
-// v2x_. Two indexes, x = V2X_FA (account pages, keyed by keccak(addr)) and
-// x = V2X_FS (slot pages, keyed by keccak(owner) then keccak(slot)). An
+// v2x_. Two indexes, x = V2Idx.Fa (account pages, keyed by keccak(addr)) and
+// x = V2Idx.Fs (slot pages, keyed by keccak(owner) then keccak(slot)). An
 // index is a sorted run of 24-byte entries, one per data page:
 //   k1 u64 | k2 u64 | page id u32 | checksum u32
 // k1 is the owner's first 8 bytes big-endian (0 for accounts), k2 the
@@ -9,7 +9,7 @@
 // lookup: the key's page is the last entry <= (k1, k2) of the key.
 //
 // The run is cut into chunks of at most V2X_ICAP entries, each a 4 KiB
-// page image in RAM (PF_IX: the pages.tl header, entries from byte 48) that
+// page image in RAM (PageKind.Ix: the pages.tl header, entries from byte 48) that
 // is the page written to disk, so a commit writes only the chunks it
 // changed (copy-on-write: a new page id, the old one freed). The directory
 // holds one 48-byte record per chunk, in key order:
@@ -22,10 +22,13 @@
 // globals of constant size (v2x_init), read through accessors that halt
 // outside them.
 
+enum V2Idx {
+    Fa,
+    Fs,
+}
+
 @deterministic;
 
-const V2X_FA = 0;
-const V2X_FS = 1;
 const V2X_IE = 24;
 const V2X_ICAP = 168;
 const V2X_IFILL = 126;           // a bulk build and a split fill chunks to 3/4
@@ -45,8 +48,11 @@ const V2X_GCAP = 16777216;       // a chunk's entries while it is rebuilt
 const V2X_GB = 402653184;        // V2X_GCAP * V2X_IE
 const V2X_NONE = 18446744073709551615;
 const V2X_HALT = 92;
-const V2X_REPLACE = 1;           // op kinds: replace entry pos by the list
-const V2X_INSERT = 0;            //           insert the list before pos
+// op kinds
+enum V2xOp {
+    Insert,                      // insert the list before pos
+    Replace,                     // replace entry pos by the list
+}
 
 var v2x_dir: u64;                // V2X_DIRB: index x's chunk ci at (x * V2X_DCAP + ci) * V2X_DE
 var v2x_cb: u64;                 // V2X_CBB: chunk buffer b at b * 4096
@@ -60,7 +66,7 @@ var v2x_dtmp: u64;               // V2X_DTB: a directory being rebuilt
 var v2x_nch: [u64; 2];            // chunks per index
 @range(V2X_OCAP) var v2x_nops: u64;
 @range(16777217) var v2x_nope: u64;
-var v2x_opx: u64;                // the index the open op list is for
+var v2x_opx: V2Idx;               // the index the open op list is for
 var v2x_ready: u64;
 // chunk pages a commit replaced or removed (store/v2.tl frees them once
 // its superblock is durable): their page ids
@@ -91,7 +97,7 @@ var v2x_gone: u64;               // V2X_FREEB
 // --- accessors ------------------------------------------------------------------
 
 @span(return, V2X_DE) fn v2x_de(x: u64, ci: u64) -> u64 {
-    if v2x_dir == 0 || x > 1 || ci >= V2X_DCAP {
+    if v2x_dir == 0 || x > V2Idx.Fs || ci >= V2X_DCAP {
         exit(V2X_HALT);
     }
     return mpt_sl(v2x_dir, V2X_DIRB, (x * V2X_DCAP + ci) * V2X_DE, V2X_DE);
@@ -200,7 +206,7 @@ var v2x_gone: u64;               // V2X_FREEB
 }
 
 // The entry at position pos of index x.
-@span(return, V2X_IE) fn v2x_at(x: u64, pos: u64) -> u64 {
+@span(return, V2X_IE) fn v2x_at(x: V2Idx, pos: u64) -> u64 {
     let ci = pos / 256;
     let i = pos % 256;
     if ci >= v2x_nchunks(x) {
@@ -295,7 +301,7 @@ fn v2x_reset() -> u64 {
 
 // The position of the last entry of index x that is <= (k1, k2), or
 // V2X_NONE when every entry is greater (or the index is empty).
-fn v2x_find(x: u64, k1: u64, k2: u64) -> u64 {
+fn v2x_find(x: V2Idx, k1: u64, k2: u64) -> u64 {
     let nc = v2x_nchunks(x);
     if nc == 0 {
         return V2X_NONE;
@@ -345,7 +351,7 @@ fn v2x_find(x: u64, k1: u64, k2: u64) -> u64 {
 
 // The position after pos, or V2X_NONE at the end; V2X_NONE's successor is
 // the first entry.
-fn v2x_next(x: u64, pos: u64) -> u64 {
+fn v2x_next(x: V2Idx, pos: u64) -> u64 {
     let nc = v2x_nchunks(x);
     if pos == V2X_NONE {
         if nc == 0 {
@@ -368,7 +374,7 @@ fn v2x_next(x: u64, pos: u64) -> u64 {
 }
 
 // The number of entries of index x (pages it names).
-fn v2x_count(x: u64) -> u64 {
+fn v2x_count(x: V2Idx) -> u64 {
     let nc = v2x_nchunks(x);
     let s = 0;
     let ci = 0;
@@ -383,7 +389,7 @@ fn v2x_count(x: u64) -> u64 {
 
 // Append an entry to index x, whose entries so far are all < (k1, k2)
 // (halts otherwise): the import's sorted stream. Chunks fill to V2X_IFILL.
-fn v2x_bulk_add(x: u64, k1: u64, k2: u64, pid: u64, cs: u64) -> u64 {
+fn v2x_bulk_add(x: V2Idx, k1: u64, k2: u64, pid: u64, cs: u64) -> u64 {
     let nc = v2x_nchunks(x);
     let ci = nc;
     if nc > 0 {
@@ -403,7 +409,7 @@ fn v2x_bulk_add(x: u64, k1: u64, k2: u64, pid: u64, cs: u64) -> u64 {
             return 0;
         }
     }
-    if ci >= V2X_DCAP || x > 1 {
+    if ci >= V2X_DCAP || x > V2Idx.Fs {
         return v2x_halt(V2X_HALT + 4);
     }
     let b = v2x_balloc();
@@ -424,7 +430,7 @@ fn v2x_bulk_add(x: u64, k1: u64, k2: u64, pid: u64, cs: u64) -> u64 {
 // Directory record ci of index x as the meta chain stores it (k1, k2, page
 // id, checksum); the chunk itself is loaded after (v2x_load_chunk).
 fn v2x_load_dir(x: u64, ci: u64, k1: u64, k2: u64, pid: u64, cs: u64) -> u64 {
-    if ci >= V2X_DCAP || x > 1 {
+    if ci >= V2X_DCAP || x > V2Idx.Fs {
         return v2x_halt(V2X_HALT);
     }
     let d = v2x_de(x, ci);
@@ -462,35 +468,35 @@ fn v2x_load_dir(x: u64, ci: u64, k1: u64, k2: u64, pid: u64, cs: u64) -> u64 {
 
 // --- ops: a commit's changes to one index ---------------------------------------
 
-fn v2x_ops_begin(x: u64) -> u64 {
+fn v2x_ops_begin(x: V2Idx) -> u64 {
     v2x_nops = 0;
     v2x_nope = 0;
     v2x_opx = x;
     return 0;
 }
 
-// Start an op at pos: replace that entry (V2X_REPLACE) or insert before it
-// (V2X_INSERT; pos may be one past a chunk's last entry, or V2X_NONE: before
+// Start an op at pos: replace that entry (V2xOp.Replace) or insert before it
+// (V2xOp.Insert; pos may be one past a chunk's last entry, or V2X_NONE: before
 // the first entry, or into an empty index). Ops come in position order (a
 // V2X_NONE op first), an insert before a replace of the same position.
 // Its entries follow (v2x_op_ent).
-fn v2x_op_begin(pos: u64, kind: u64) -> u64 {
+fn v2x_op_begin(pos: u64, kind: V2xOp) -> u64 {
     if v2x_nops >= V2X_OCAP {
         return v2x_halt(V2X_HALT + 5);
     }
     if v2x_nops > 0 {
         let p = v2x_op(v2x_nops - 1);
         let pp = pf_r64(p, V2X_OE, 0);
-        let pk = pf_r64(p, V2X_OE, 8);
+        let pk = V2xOp(pf_r64(p, V2X_OE, 8));
         // consecutive inserts at one position: one op, entries in order
-        if pos == pp && pk == V2X_INSERT && kind == V2X_INSERT {
+        if pos == pp && pk == V2xOp.Insert && kind == V2xOp.Insert {
             return 0;
         }
         if pos == V2X_NONE {
             if pp != V2X_NONE {
                 return v2x_halt(V2X_HALT + 6);
             }
-        } else if pp != V2X_NONE && (pos < pp || (pos == pp && (pk == V2X_REPLACE || kind == V2X_INSERT))) {
+        } else if pp != V2X_NONE && (pos < pp || (pos == pp && (pk == V2xOp.Replace || kind == V2xOp.Insert))) {
             return v2x_halt(V2X_HALT + 6);
         }
     }
@@ -590,8 +596,8 @@ fn v2x_emit(nd: u64, ng: u64) -> u64 {
 
 // The rebuilt directory (nd records in v2x_dtmp) becomes index x's; checks
 // that chunks stay in key order.
-fn v2x_dir_swap(x: u64, nd: u64) -> u64 {
-    if x > 1 {
+fn v2x_dir_swap(x: V2Idx, nd: u64) -> u64 {
+    if x > V2Idx.Fs {
         return v2x_halt(V2X_HALT);
     }
     let i = 0;
@@ -625,7 +631,7 @@ fn v2x_ops_apply() -> u64 {
     let oi = 0;
     if nc == 0 {
         let o = v2x_op(0);
-        if v2x_nops != 1 || pf_r64(o, V2X_OE, 8) != V2X_INSERT {
+        if v2x_nops != 1 || pf_r64(o, V2X_OE, 8) != V2xOp.Insert {
             return v2x_halt(V2X_HALT + 8);
         }
         let ng0 = v2x_gather_op(0, 0);
@@ -662,7 +668,7 @@ fn v2x_ops_apply() -> u64 {
                 let pos = ci * 256 + i;
                 let rep = 0;
                 while oi < v2x_nops && pf_r64(v2x_op(oi), V2X_OE, 0) == pos fuel V2X_OCAP {
-                    if pf_r64(v2x_op(oi), V2X_OE, 8) == V2X_REPLACE {
+                    if pf_r64(v2x_op(oi), V2X_OE, 8) == V2xOp.Replace {
                         rep = 1;
                     }
                     ng = v2x_gather_op(oi, ng);

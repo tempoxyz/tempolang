@@ -401,7 +401,7 @@ fn np_dial(i: u64, ip: u64, port: u64) -> u64 {
     nc_hs_ms = NP_CONN_MS;
     let hr = nc_dial(c, fd, 0, 0, np_g_sk(), np_ns, np_nsn, np_key(i));
     nc_hs_ms = 0;
-    if hr != 0 {
+    if hr != NsErr.None {
         sys_close(fd);
         np_dfails = mem_inc(np_dfails);
         return 0;
@@ -691,7 +691,7 @@ fn np_accept() -> u64 {
         ns_copy(peer, c + NS_PEER, 32);
         nc_init(c, 0, 0, np_g_sk());
         let sa = bufaddr(np_hsa);
-        if ns_listen_start(c, np_ns, np_nsn, peer, hs + 1, np_hsa) != 0 {
+        if ns_listen_start(c, np_ns, np_nsn, peer, hs + 1, np_hsa) != NsErr.None {
             return np_hreject(p);
         }
         let sb = mem_at(sa, 320, NS_SYNACK);
@@ -703,7 +703,7 @@ fn np_accept() -> u64 {
         np_hst[p] = 2;
         return 0;
     }
-    if ns_listen_end(c, hs + 1) != 0 {
+    if ns_listen_end(c, hs + 1) != NsErr.None {
         return np_hreject(p);
     }
     let i = np_index(c + NS_PEER);
@@ -2251,3 +2251,4 @@ unitless np_bcast.epoch "the message's Epoch, kept u64: tl0c inlines np_bcast an
 unitless np_send0.epoch "the message's Epoch, kept u64: tl0c inlines np_send0 and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
 unitless nq_size.len "the entry's Len, kept u64: tl0c inlines nq_size and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
 @deterministic;
+@kinds("compares NQ_ kinds as numbers: those families are not enums yet");

@@ -1485,3 +1485,4 @@ var rk_envp: [u8; 24] = "/proc/self/environ";
     flush();
     return rc;
 }
+@kinds("a test or tool driver: compares its IF_, RK_ kinds as numbers");

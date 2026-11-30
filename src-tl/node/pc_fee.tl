@@ -57,10 +57,10 @@ var fe_pb: [u8; 64];     // fe_pool_id's preimage
 }
 
 // TIP20Factory::is_tip20(token): prefix and deployed code, into np_flag.
-@total @span(tok, 20) fn fe_is_tip20(tok: u64) -> u64 {
+@total @span(tok, 20) fn fe_is_tip20(tok: u64) -> PcStatus {
     np_flag = 0;
     if np_is_tip20(tok) == 0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     return np_acct_code(tok);
 }
@@ -76,21 +76,21 @@ var fe_pb: [u8; 64];     // fe_pool_id's preimage
 }
 
 // ensure_authorized_as(token, (user, role)): one pair against the token's policy np_pid.
-@total fn fe_auth1(pid: u64, user20: u64, role: u64) -> u64 {
+@total fn fe_auth1(pid: u64, user20: u64, role: NpRole) -> PcStatus {
     let r = tlg_tip403_registry_do_is_authorized_as(pid, user20, role);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if tlg_tip403_registry_rd_auth_out == 0 {
         return np_rev(E_POLICY_FORBIDS);
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // setUserToken and setValidatorToken are gen0's (pc_lg_fee_manager_node.tl);
 // their host inputs, each at the token's (or the caller's) key word k0:
 // TIP20Factory::is_tip20 (prefix and code, metered) into np_flag,
-@total @span(k0, 32) fn fe_tip20_in(k0: u64) -> u64 {
+@total @span(k0, 32) fn fe_tip20_in(k0: u64) -> PcStatus {
     fe_init();
     let p = fe_bw(19);
     w_to_be(p, 0, k0);
@@ -100,14 +100,14 @@ var fe_pb: [u8; 64];     // fe_pool_id's preimage
 // validate_usd_currency's currency() == "USD" (every chunk of the string
 // metered) into np_flag, for a token is_tip20 has passed (so its prefix
 // check, TIP20Token::from_address, holds),
-@total @span(k0, 32) fn fe_usd_in(k0: u64) -> u64 {
+@total @span(k0, 32) fn fe_usd_in(k0: u64) -> PcStatus {
     fe_init();
     let p = fe_bw(19);
     w_to_be(p, 0, k0);
     let t = p + 12;
     np_flag = 0;
     if np_is_tip20(t) == 0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     return np_t20_is_usd(t);
 }
@@ -126,40 +126,40 @@ var fe_pb: [u8; 64];     // fe_pool_id's preimage
 // getPoolId's and getPool's witness: the pool id of the user and validator
 // tokens at a and a + 32 into the module's pool_id_of (fe_pool_id's scratch
 // is fe_pb, the tokens sit in words 4 and 5, mint's).
-@total @span(a, 256) fn fe_pid_host(a: u64) -> u64 {
+@total @span(a, 256) fn fe_pid_host(a: u64) -> PcStatus {
     fe_init();
     let b = fe_bw(4);
     w_to_be(b, 0, a);
     let c = fe_bw(5);
     w_to_be(c, 0, a + 32);
     fe_pool_id(b + 12, c + 12, bufaddr(tlg_fee_manager_node_in_pool_id_of));
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // distributeFees is gen0's (pc_lg_fee_manager_node.tl distribute_fees); its
 // host steps: first, credit minting off for the rest of the call (pc.tl
 // np_nomint), true;
 
-@total fn fe_dist_begin(k0: u64) -> u64 {
+@total fn fe_dist_begin(k0: u64) -> PcStatus {
     fe_init();
     np_nomint = 1;
     w_zero(fe_bw(18));
     np_flag = 1;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // where the op writes paid, the nonzero amount it zeroed (kept);
-@total fn fe_dist_paid(v: u64) -> u64 {
+@total fn fe_dist_paid(v: u64) -> PcStatus {
     w_copy(fe_bw(18), v);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // after the op, for a kept amount: TIP20Token::from_address(token), the
 // transfer to the validator, FeesDistributed(validator, token, amount).
-@total @span(a, 256) fn fe_dist_send(a: u64) -> u64 {
+@total @span(a, 256) fn fe_dist_send(a: u64) -> PcStatus {
     let amt = fe_bw(18);
     if w_is_zero(amt) {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let b = fe_bw(17);
     w_to_be(b, 0, a + 32);
@@ -171,7 +171,7 @@ var fe_pb: [u8; 64];     // fe_pool_id's preimage
     w_to_be(vb, 0, a);
     let val20 = vb + 12;
     let r = np_t20_xfer(tok, bufaddr(fe_fmb), val20, amt);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let tp = bufaddr(fe_tpb);
@@ -190,11 +190,11 @@ var fe_pb: [u8; 64];     // fe_pool_id's preimage
 // rebalanceSwap's reservation (node input reserved host fe_resv_in
 // metered): pending_fee_swap_reservation[pool at k0] (transient slot 6, a
 // u128: the word's low 16 bytes) at out32 from T1C, 0 before.
-@total @span(k0, 32, out32, 32) fn fe_resv_in(k0: u64, out32: u64) -> u64 {
+@total @span(k0, 32, out32, 32) fn fe_resv_in(k0: u64, out32: u64) -> PcStatus {
     fe_init();
     hd_zero(out32, 32);
-    if gas_tempo < Fork.T1C {
-        return NP_OK;
+    if tempo_before(Fork.T1C) {
+        return PcStatus.Ok;
     }
     let p = fe_bw(25);
     w_to_be(p, 0, k0);
@@ -202,11 +202,11 @@ var fe_pb: [u8; 64];     // fe_pool_id's preimage
     hd_map(k, p, 32, 6);
     let v = fe_bw(27);
     let r = np_tload(bufaddr(fe_fmb), k, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     hd_copy(out32 + 16, v + 16, 16);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // rebalanceSwap's step after the op (gen0's rebalance_swap: the checks and
@@ -217,7 +217,7 @@ var fe_pb: [u8; 64];     // fe_pool_id's preimage
 // to, RebalanceSwap(userToken, validatorToken, caller, amount_in,
 // amountOut). amount_in = amountOut * N / SCALE + 1 again (amountOut is
 // a u128 here).
-@total @span(a, 256) fn fe_rebal_em(a: u64) -> u64 {
+@total @span(a, 256) fn fe_rebal_em(a: u64) -> PcStatus {
     fe_init();
     let ub = fe_bw(16);
     w_to_be(ub, 0, a);
@@ -245,7 +245,7 @@ var fe_pb: [u8; 64];     // fe_pool_id's preimage
     }
     // system_transfer_from(fee manager, caller, amount_in) on the validator token
     let r = np_t20_sys_move(vt, caller20, bufaddr(fe_fmb), ain);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     np_nomint = 1;
@@ -253,7 +253,7 @@ var fe_pb: [u8; 64];     // fe_pool_id's preimage
         return np_rev(FE_E_INVALID_TOKEN);
     }
     r = np_t20_xfer(ut, bufaddr(fe_fmb), to20, aout);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let tp = bufaddr(fe_tpb);
@@ -278,7 +278,7 @@ var fe_pb: [u8; 64];     // fe_pool_id's preimage
 // host's: userToken, validatorToken, amount, to, the caller).
 var fe_args: u64;
 
-@total @span(k0, 32) fn fe_usd_chk(k0: u64) -> u64 {
+@total @span(k0, 32) fn fe_usd_chk(k0: u64) -> PcStatus {
     fe_init();
     let p = fe_bw(19);
     w_to_be(p, 0, k0);
@@ -291,7 +291,7 @@ var fe_args: u64;
 
 // The policy of the token at k0 (T8+): its id into
 // tlg_tip403_registry_rd_view_out; np_uns(164) before the witness host.
-@total @span(k0, 32) fn fe_pol_in(k0: u64) -> u64 {
+@total @span(k0, 32) fn fe_pol_in(k0: u64) -> PcStatus {
     if fe_args == 0 {
         return np_uns(164);                     // unreachable: the witness host sets it first
     }
@@ -308,66 +308,66 @@ var fe_args: u64;
 }
 
 // burn: the caller a sender.
-@total @span(k0, 32) fn fe_sender_in(k0: u64) -> u64 {
+@total @span(k0, 32) fn fe_sender_in(k0: u64) -> PcStatus {
     fe_init();
     np_flag = 1;
-    if gas_tempo < Fork.T8 {
-        return NP_OK;
+    if tempo_before(Fork.T8) {
+        return PcStatus.Ok;
     }
     let r = fe_pol_in(k0);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
-    r = fe_auth1(tlg_tip403_registry_rd_view_out, fe_arg20(4, 20), NP_ROLE_SENDER);
+    r = fe_auth1(tlg_tip403_registry_rd_view_out, fe_arg20(4, 20), NpRole.Sender);
     np_flag = 1;
     return r;
 }
 
 // mint, the user token: the caller a sender, the fee manager and to
 // recipients.
-@total @span(k0, 32) fn fe_mint_ut_in(k0: u64) -> u64 {
+@total @span(k0, 32) fn fe_mint_ut_in(k0: u64) -> PcStatus {
     fe_init();
     np_flag = 1;
-    if gas_tempo < Fork.T8 {
-        return NP_OK;
+    if tempo_before(Fork.T8) {
+        return PcStatus.Ok;
     }
     let r = fe_pol_in(k0);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let pid = tlg_tip403_registry_rd_view_out;
-    r = fe_auth1(pid, fe_arg20(4, 20), NP_ROLE_SENDER);
-    if r != NP_OK {
+    r = fe_auth1(pid, fe_arg20(4, 20), NpRole.Sender);
+    if r != PcStatus.Ok {
         return r;
     }
-    r = fe_auth1(pid, bufaddr(fe_fmb), NP_ROLE_RECIPIENT);
-    if r != NP_OK {
+    r = fe_auth1(pid, bufaddr(fe_fmb), NpRole.Recipient);
+    if r != PcStatus.Ok {
         return r;
     }
-    r = fe_auth1(pid, fe_arg20(3, 21), NP_ROLE_RECIPIENT);
+    r = fe_auth1(pid, fe_arg20(3, 21), NpRole.Recipient);
     np_flag = 1;
     return r;
 }
 
 // mint, the validator token: to a recipient.
-@total @span(k0, 32) fn fe_mint_vt_in(k0: u64) -> u64 {
+@total @span(k0, 32) fn fe_mint_vt_in(k0: u64) -> PcStatus {
     fe_init();
     np_flag = 1;
-    if gas_tempo < Fork.T8 {
-        return NP_OK;
+    if tempo_before(Fork.T8) {
+        return PcStatus.Ok;
     }
     let r = fe_pol_in(k0);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
-    r = fe_auth1(tlg_tip403_registry_rd_view_out, fe_arg20(3, 21), NP_ROLE_RECIPIENT);
+    r = fe_auth1(tlg_tip403_registry_rd_view_out, fe_arg20(3, 21), NpRole.Recipient);
     np_flag = 1;
     return r;
 }
 
 // burn's and mint's witness host: the pool id (fe_pid_host), and the
 // arguments for their inputs and host steps.
-@total @span(a, 256) fn fe_pid_args(a: u64) -> u64 {
+@total @span(a, 256) fn fe_pid_args(a: u64) -> PcStatus {
     fe_args = a;
     return fe_pid_host(a);
 }
@@ -375,7 +375,7 @@ var fe_args: u64;
 // mint's host step (node hook mint step, v the amount), where the reference
 // transfers: system_transfer_from(fee manager, caller, amount) on the
 // validator token.
-@total @span(v, 32) fn fe_mint_xfer(v: u64) -> u64 {
+@total @span(v, 32) fn fe_mint_xfer(v: u64) -> PcStatus {
     fe_init();
     let vt = fe_arg20(1, 17);
     let caller20 = fe_arg20(4, 20);
@@ -387,7 +387,7 @@ var fe_args: u64;
 
 // mint's step after the op: Mint(caller, to, userToken, validatorToken,
 // amount, liquidity), the liquidity in the ghost out.
-@total @span(a, 256) fn fe_mint_em(a: u64) -> u64 {
+@total @span(a, 256) fn fe_mint_em(a: u64) -> PcStatus {
     fe_init();
     fe_args = 0;
     let ub = fe_bw(16);
@@ -421,7 +421,7 @@ var fe_args: u64;
 // ghosts out and out_b): the user token's transfer of its amount to to,
 // the validator token's, Burn(caller, userToken, validatorToken, amounts,
 // liquidity, to).
-@total @span(a, 256) fn fe_burn_em(a: u64) -> u64 {
+@total @span(a, 256) fn fe_burn_em(a: u64) -> PcStatus {
     fe_init();
     fe_args = 0;
     let ub = fe_bw(16);
@@ -443,11 +443,11 @@ var fe_args: u64;
         return np_rev(FE_E_INVALID_TOKEN);
     }
     let r = np_t20_xfer(ut, bufaddr(fe_fmb), to20, au);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = np_t20_xfer(vt, bufaddr(fe_fmb), to20, av);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let tp = bufaddr(fe_tpb);

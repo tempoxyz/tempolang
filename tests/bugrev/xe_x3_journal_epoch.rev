@@ -5,7 +5,7 @@
 # once an epoch, so exec's batched write-back of a balance the hot segment
 # had written left no journal entry, x3_after's refresh (x3_inv) never saw
 # it, the stale cached balance went into a later block and the validator
-# refused it (E_STATE_ROOT). The fix opens a new epoch (xn_jmark:
+# refused it (ImpErr.StateRoot). The fix opens a new epoch (xn_jmark:
 # state_checkpoint) after the segment's writes; the edit marks the
 # journal's length without one. tests/refck_x3 (src-tl/tests/refck_x3.tl)
 # rejects it after the first block with a hot transfer from a and a's
