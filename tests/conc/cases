@@ -242,6 +242,16 @@ d3x_ack_woken d3x 3 2 1 0 1 1 1 0 0
 d3x_req_woken d3x 3 2 2 1 1 1 1 0 0
 d3x_woken d3x 5 2 3 1 1 1 1 0 0
 d3x_woken_busy d3x 5 2 2 0 1 1 1 0 0
+# TL_D3X_SETTLE=stream (ST 1): the new workers fork over the pages as they
+# are, beside a merge in flight, and the stager takes no entry and adopts
+# nothing until the validator's d3x_r3_layers holds that store (check 15);
+# its wait on HELD is woken (it sleeps on the value it checked)
+d3x_stream d3x 5 2 2 0 1 1 1 0 0 1
+d3x_stream_idle d3x 5 2 2 1 1 1 1 0 0 1
+d3x_stream2 d3x 5 3 5 1 1 1 1 0 0 1
+# planted: the stream fork goes on without waiting for HELD
+# (tests/conc/d3x_m_noheld.files): an entry taken before it (check 15)
+!assert d3x_stream_noheld d3x_m_noheld 3 2 2 0 1 1 1 0 0 1
 # the corpus bug d3x_r3_merge_inflight (check 9: a merge in line beside the
 # one in flight) and a settle that forks the last merge without adopting it
 # (the stager's own d3x_fail 97: a layer left for the new workers)
