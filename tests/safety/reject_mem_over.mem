@@ -1,0 +1,4 @@
+mem bound 9441808 data 48 text 481 stack 8388608 arena 0 maps 1052671 files 0 sites 2 trusted_sys 0 call2 0 forks 0
+mem init 9441808 arena 0 maps 1052671 files 0
+mem site line 10 bytes 1052671 kind maps
+violation 212 line 10
