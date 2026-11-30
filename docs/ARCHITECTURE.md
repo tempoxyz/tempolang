@@ -3399,6 +3399,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/evm.tl` | `ev_jdwin` | inside a frame cf_jd is the jumpdest map of (cf_clen + 47) / 8 * 8 >= cf_clen bytes (ev_analyze lays it out); outside one it is 0, checked here unless n is 0; n checked equal to cf_clen; halts otherwise |
 | `src-tl/exec/evm.tl` | `ev_mwin` | cf_mem has cf_mwords * 32 bytes (ev_mem grows it); off + n checked against it, n == 0 passes; halts otherwise |
 | `src-tl/exec/evm.tl` | `ev_cdwin` | cf_data maps cf_dlen bytes: ev_frame_enter sets them together from its data and dlen (the CALL input's ev_mwin window, the transaction's tz_datawin data, the handler's hd_cdata_at call data, or 0 and 0) and ev_restore_cf puts back a saved pair; n checked equal to cf_dlen; halts otherwise |
+| `src-tl/exec/evm.tl` | `ev_rdwin` | cf_rd maps cf_rdlen bytes: they are set together, from ev_r_out and ev_r_len (ev_routp's pair), to 0 and 0, or back from the frame save area (ev_restore_cf); off <= cf_rdlen and n <= cf_rdlen - off checked; halts otherwise |
 | `src-tl/exec/evm.tl` | `ev_sxcode` | sx_code[i] holds sx_clen[i] bytes (acct_set_code, sx_halloc); n checked equal to sx_clen[i]; halts otherwise |
 | `src-tl/exec/evm.tl` | `ev_addrp` | sx_addr is 0 or the 32 * SX_MAXA-byte block sx_init made; halts on 0 or i >= SX_MAXA |
 | `src-tl/exec/evm.tl` | `ev_an_jdp` | dst maps sz bytes (its declared span); halts unless n <= EV_CODEMAX and 8 + (n + 47) / 8 * 8 + n <= sz, so the map at dst + 8 + (n + 47) / 8 * 8 maps n bytes |

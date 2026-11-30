@@ -278,6 +278,11 @@ fn ev_pc_add(n: u64) -> u64 {
     return cf_data;
 }
 
+@trusted("cf_rd maps cf_rdlen bytes: they are set together, from ev_r_out and ev_r_len (ev_routp's pair), to 0 and 0, or back from the frame save area (ev_restore_cf); off <= cf_rdlen and n <= cf_rdlen - off checked; halts otherwise") @span(return, n) fn ev_rdwin(off: u64, n: u64) -> u64 {
+    if off > cf_rdlen || n > cf_rdlen - off { rt_fatal(99); return 0; }
+    return wadd(cf_rd, off);
+}
+
 @trusted("sx_code[i] holds sx_clen[i] bytes (acct_set_code, sx_halloc); n checked equal to sx_clen[i]; halts otherwise") @span(return, n) @pre(i < SX_MAXA) fn ev_sxcode(i: u64, n: u64) -> u64 {
     if sx_clen[i] != n { rt_fatal(99); return 0; }
     return sx_code[i];
@@ -492,7 +497,7 @@ fn ev_mem(off_w: u64, size_w: u64) -> u64 {
 }
 
 // dst[0..n) = src[off..off+n) with zero fill past slen; off is a word.
-fn ev_copy_pad(dst: u64, src: u64, slen: u64, off_w: u64, n: u64) -> u64 {
+@span(dst, n, src, slen) @pre(n <= EV_MEMCAP) fn ev_copy_pad(dst: u64, src: u64, slen: u64, off_w: u64, n: u64) -> u64 {
     if n == 0 {
         return 0;
     }
@@ -508,7 +513,8 @@ fn ev_copy_pad(dst: u64, src: u64, slen: u64, off_w: u64, n: u64) -> u64 {
         avail = n;
     }
     if avail > 0 {
-        ev_move(dst, wadd(src, off), avail);
+        let k = avail;
+        ev_move_s(mem_sl(dst, n, 0, k), mem_sl(src, slen, off, k), k);
     }
     let rest = 0;
     if n > avail {
@@ -2031,7 +2037,8 @@ fn ev_env_op(op: u64) -> u64 {
         return ev_pushw(cf_value) + EvStatus.Cont;
     }
     if op == 0x35 {
-        ev_copy_pad(ev_buf, cf_data, cf_dlen, ev_a(0), 32);
+        let dl = cf_dlen;
+        ev_copy_pad(ev_bufp(), ev_cdwin(dl), dl, ev_a(0), 32);
         w_from_be(ev_a(0), ev_buf, 0, 32);
         return EvStatus.Cont;
     }
@@ -2043,10 +2050,17 @@ fn ev_env_op(op: u64) -> u64 {
             return EvStatus.Err;
         }
         let n = ev_size(ev_a(2));
+        if n > EV_MEMCAP {
+            return EvStatus.Err;           // ev_copy_cost's ev_mem took only sizes up to EV_MEMCAP
+        }
+        let m = ev_mwin(ev_moff, n);
         if op == 0x37 {
-            ev_copy_pad(ev_add(cf_mem, ev_moff), cf_data, cf_dlen, ev_a(1), n);
+            let dl = cf_dlen;
+            ev_copy_pad(m, ev_cdwin(dl), dl, ev_a(1), n);
         } else {
-            ev_copy_pad(ev_add(cf_mem, ev_moff), cf_code, cf_clen, ev_a(1), n);
+            let cl = cf_clen;
+            let cn = ev_add(cl, 40);
+            ev_copy_pad(m, mem_sl(ev_cwin(cn), cn, 0, cl), cl, ev_a(1), n);
         }
         ev_pop(3);
         return EvStatus.Cont;
@@ -2070,7 +2084,11 @@ fn ev_env_op(op: u64) -> u64 {
             return EvStatus.Err;
         }
         let n = ev_size(ev_a(3));
-        ev_copy_pad(ev_add(cf_mem, ev_moff), sx_code[i], sx_clen[i], ev_a(2), n);
+        if n > EV_MEMCAP {
+            return EvStatus.Err;           // ev_copy_cost's ev_mem took only sizes up to EV_MEMCAP
+        }
+        let sl = sx_clen[i];
+        ev_copy_pad(ev_mwin(ev_moff, n), ev_sxcode(i, sl), sl, ev_a(2), n);
         ev_pop(4);
         return EvStatus.Cont;
     }
@@ -2091,8 +2109,11 @@ fn ev_env_op(op: u64) -> u64 {
         if ev_copy_cost(ev_a(0), s) == 0 {
             return EvStatus.Err;
         }
+        if n > EV_MEMCAP {
+            return EvStatus.Err;           // ev_copy_cost's ev_mem took only sizes up to EV_MEMCAP
+        }
         if n > 0 {
-            ev_move(ev_add(cf_mem, ev_moff), ev_add(cf_rd, off), n);
+            ev_move_s(ev_mwin(ev_moff, n), ev_rdwin(off, n), n);
         }
         ev_pop(3);
         return EvStatus.Cont;
@@ -2302,8 +2323,11 @@ fn ev_jump_ok(d: u64) -> u64 {
             return EvStatus.Err;
         }
         let n = ev_size(zw);
+        if n > EV_MEMCAP {
+            return EvStatus.Err;           // ev_mem took only sizes up to EV_MEMCAP
+        }
         if n > 0 {
-            ev_move(ev_add(cf_mem, ev_moff), ev_add(cf_mem, so), n);
+            ev_move_s(ev_mwin(ev_moff, n), ev_mwin(so, n), n);
         }
         ev_pop(3);
         return EvStatus.Cont;
@@ -2545,7 +2569,11 @@ fn ev_call_out(st: EvStatus, ooff: u64, osz: u64) -> u64 {
         n = cf_rdlen;
     }
     if n > 0 {
-        ev_move(ev_add(cf_mem, ooff), cf_rd, n);
+        let k = n;
+        if k > EV_MEMCAP {
+            return EvStatus.Err;           // never: osz passed ev_mem, which takes sizes up to EV_MEMCAP
+        }
+        ev_move_s(ev_mwin(ooff, k), ev_rdwin(0, k), k);
     }
     return ev_push64(st == EvStatus.Ok) + EvStatus.Cont;
 }
@@ -2959,3 +2987,4 @@ fn ev_selfdestruct() -> EvStatus {
     return EvStatus.Ok;
 }
 unitless ev_mwin.off "a byte offset into the frame's memory; kept u64: seed/tlc inlines this small helper and binds a literal or const argument as an immediate only for a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless ev_rdwin.off "a byte offset into the frame's return data; kept u64 for the same reason as ev_mwin.off: seed/tlc binds a literal or const argument as an immediate only for a parameter spelled u64 (tl0c/gen.tl il_pu64)";
