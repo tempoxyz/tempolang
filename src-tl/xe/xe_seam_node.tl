@@ -211,9 +211,9 @@ var xsn_miss: u64;
 }
 
 // The pool's size, chosen once at startup (xe_adm_size, from xe_adm_plan):
-// its slots and why (XSN_PW_*).
+// its slots and why (XsnPw).
 var xsn_pn: u64;
-var xsn_pwhy: u64;
+var xsn_pwhy: XsnPw;
 var xsn_prate: u64;            // the rate it was sized for (tx/s)
 var xsn_prv: u64;              // the target rate xe_adm_size used (for xe_in.tl's log line)
 var xsn_pmem: u64;             // memory.max (bytes; 0: unlimited or unreadable)
@@ -234,10 +234,12 @@ const XSN_PSECS = 2;           // seconds of the target rate the pool holds
 const XSN_PRATE = 200000;      // the target rate (tx/s) without TL_XE_POOL_RATE
 const XSN_PMEMDIV = 50;        // the pool spends at most 1/50 (2%) of memory.max
 const XSN_POMIN = 65536;       // TL_XE_POOL at least (room for the leader's general slots and a worker's ring)
-const XSN_PW_FLOOR = 0;
-const XSN_PW_RATE = 1;
-const XSN_PW_MEM = 2;
-const XSN_PW_ENV = 3;
+enum XsnPw {
+    Floor, // the floor (XAD_PMIN), also when memory.max is unlimited or unreadable
+    Rate, // XSN_PSECS of the target rate
+    Mem, // capped by memory.max
+    Env, // TL_XE_POOL
+}
 
 // This cgroup's memory.max in bytes (cgroup v2), 0 when unlimited ("max")
 // or unreadable.
@@ -284,28 +286,28 @@ fn xe_adm_size() -> u64 {
     xsn_prate = rate;
     xsn_pmem = xsn_memmax();
     let n = XAD_PMIN;
-    let why = XSN_PW_FLOOR;
+    let why = XsnPw.Floor;
     if want != 0 {
         n = want;
         if n < XSN_POMIN {
             n = XSN_POMIN;
         }
-        why = XSN_PW_ENV;
+        why = XsnPw.Env;
     } else if xsn_pmem != 0 {
         let r = XSN_PSECS * rate;
         let m = xsn_pmem / XSN_PMEMDIV / XAD_SLOTCOST;
         if r > XAD_PMIN || m > XAD_PMIN {
             if r <= m {
                 n = r;
-                why = XSN_PW_RATE;
+                why = XsnPw.Rate;
             } else {
                 n = m;
-                why = XSN_PW_MEM;
+                why = XsnPw.Mem;
             }
         }
         if n < XAD_PMIN {
             n = XAD_PMIN;
-            why = XSN_PW_FLOOR;
+            why = XsnPw.Floor;
         }
     }
     if n > XAD_PMAX {
