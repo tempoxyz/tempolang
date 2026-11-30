@@ -2602,8 +2602,11 @@ fn x3_sh_round(j: u64, nc: u64, h: u64, left: u64) -> u64 {
     if n < 2 || n > PR_MAXTX - h {
         return 0;
     }
-    // each position's ring slot as the serial loop reads it
+    // each position's ring slot as the serial loop reads it (the tables'
+    // bases taken once, outside the loops)
     let mm = xe_mm();
+    let tsm = x3_tsm();
+    let rsm = x3_resm();
     let p0 = load64(xe_misc() + XM_PTR);
     if p0 >= XE_RN {
         return 0;
@@ -2616,8 +2619,8 @@ fn x3_sh_round(j: u64, nc: u64, h: u64, left: u64) -> u64 {
         }
         let hq = wadd(h, q);
         if p < XE_RN && hq < PR_MAXTX {
-            let x = x3_tsp(hq);
-            let rg = xe_ring(p);
+            let x = mem_sl(tsm, X3_TSB, X3_TS * hq, X3_TS);
+            let rg = mem_sl(mm, XE_BYTES, XE_RING + 32 * p, 32);
             store64(x + X3_TOLD, load64(rg));
             store64(x + X3_TOLD + 8, load64(rg + 8));
             store64(x + X3_TOLD + 16, load64(rg + 16));
@@ -2652,7 +2655,7 @@ fn x3_sh_round(j: u64, nc: u64, h: u64, left: u64) -> u64 {
     while c < k && c < XSD_NMAX fuel XSD_NMAX {
         let hc = wadd(h, c);
         if hc < PR_MAXTX {
-            store64(x3_cell(hc), xsd_cell(c));
+            store64(mem_sl(rsm, X3_RESB, XE_RES * hc, XE_RES), xsd_cell(c));
         }
         c = c + 1;
     }

@@ -408,7 +408,6 @@ fn xe_init() -> u64 {
         xe_bad = 1;
         return 1;
     }
-    xsd_start();                    // TL_XE_SHARD: the arenas mapped shared, the shard pool forked (xe_shard.tl)
     if xe_mode == 4 {
         xe_mode = 3;
         xe_x4 = 1;
