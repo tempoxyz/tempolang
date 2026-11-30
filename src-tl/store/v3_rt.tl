@@ -2387,11 +2387,9 @@ fn v3t_seal() -> u64 {
     return x;
 }
 
-// Every version of slot x unlinked and freed (the slot stays).
-fn v3t_free_versions(o: V3Own, x: u64) -> u64 {
-    if x >= V3T_OV {
-        return v3t_halt(V3T_HALT);
-    }
+// Every version of slot x unlinked and freed (the slot stays); its one
+// caller, v3t_free_slot, checks x.
+@pre(x < V3T_OV) fn v3t_free_versions(o: V3Own, x: u64) -> u64 {
     let v = v3t_ov_ah[x];
     let n = 0;
     while v != 0 && n < V3T_AVMAX fuel V3T_AVMAX {

@@ -430,7 +430,7 @@ var md_clk: u64;
             }
             md_restart();
         }
-        d3x_publish(e, e + 1, bufaddr(md_root));
+        d3x_publish(d3x_pub(6), e, e + 1, bufaddr(md_root));
         e = e + 1;
     }
     d3x_drain();
