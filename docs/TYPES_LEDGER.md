@@ -385,3 +385,84 @@ named below as they land); the rest go to the lane that owns the class.
 | catch-up waits 100 ms after each Error answer before asking the next untried peer, one in flight per height | net/resolver.tl:1711,1773,2115 | consensus (no lane) |
 
 <!-- end: docs/TYPES_LEDGER.md -->
+
+## Perf: auto-saturate worker pools
+
+Every pool's default comes from one module, src-tl/lib/layout.tl (prefix
+ly_), linked after lib/mem.tl in every build list. At startup it reads the
+affinity mask, each CPU's core (thread_siblings_list) and L3
+(cache/index3/id), the cgroup's cpu.max and memory.max (and every
+ancestor's) and MemTotal; each pool's own variable still overrides. The
+validator prints one line at the end of node_start, e.g. on the bench node:
+"layout: cpus=8 cores=8 l3=2 quota=- mem=24576Mc leader=0 adm=1 seal=-
+pool=2-7 front=6 adms=1 r3=4 ... vsw=4 rcw=2 bsw=1" (a starred count is
+a default of a pool this process did not start).
+
+Hot roles: xe's intake reserves the leader's core and admission's on the
+L3 with the most allowed cores (from 6 cores; at most a third of them),
+pins both, and every forked worker narrows itself to the remaining CPUs
+(ly_child); r3's workers also take the leader's core, which waits for them
+at a block's close (TL_FULL_R3_ONL=0 keeps them off it).
+
+| pool | where | was | now (n CPUs, f pool CPUs, m MiB) | override |
+|---|---|---|---|---|
+| RPC front workers | node/val_rpc.tl, xe/xe_in.tl | 2 (4 over a disk store) | f, 2..16 | TL_RPCW |
+| xe admission | xe/xe_in.tl | 1, pinned to XE_TOPO's CPU 4 | 1, on its own core beside the leader's | TL_XE_ADM_PROC, TL_XE_ADM_CPU |
+| r3 (full, xe) | store/state_r3.tl | build-time 4 (xe) / 2 (full) | n/2, 1..16, at most m / 6144 (xe) or 12288 (full) | TL_FULL_R3_W |
+| r3 (disk3) | node/state_disk3_r3.tl | 4 | n/2, 1..16, at most m/4 / 1536 | TL_D3_R3_W |
+| v2 roots | store/v2_root.tl | 8 | n, 1..16 | TL_V2_ROOTW |
+| v2 import | store/v2_import.tl | its own sched_getaffinity | n, 1..32, at most m / 512 | TL_V2_WORKERS |
+| TL_PAR (full validator) | node/val_glue.tl | n/4 (own probe) | n/4; 0 in an xe validator (below) | TL_PAR |
+| verify senders | node/voter.tl | n/2 (own probe) | n/2, 1..16 | TL_VSW |
+| recovery workers | node/val_glue.tl | 2 | n/4, 2..16 | W line (TL_RECW) |
+| pipelined verifiers | drivers/node_follow.tl | 4 | n/2, 1..16 | O line |
+| block-store writer | node/val_glue.tl | off | on from 4 CPUs | TL_BS_W |
+| follower root pinning | node/import.tl imp_rc_pin | its own probe | ly_pin_nth | TL_RC |
+
+Not changed here: TL_PARX (off by default, its own placement in
+exec/par_ahead.tl), TL_NSEND (off by default; networked only, not
+measurable on the lone bench), witness fetch jobs (network-bound), the xe
+shard pool (not in the node). XE_TOPO's default table from the plan is
+TPC's (xe/xe_topo.tl). Removed probes: v2_import.tl v2i_ncpu (trusted),
+import.tl imp_rc_pin's own (trusted), voter.tl and val_glue.tl and
+rpc_workers.tl popcounts: @trusted 1,100 -> 1,099.
+
+Found on the way: xe/xe_nb.tl drops TL_PAR's default only at the first
+proposal, after node/import.tl imp_px_init has read it, so an xe validator
+without TL_PAR=0 in its environment ran TL_PAR workers and x3 ran no block
+(x3_hot 0, 58,828 tx/s at 150k on the bench). val_glue's default is now 0
+in an xe validator with TL_XE >= 3.
+
+Bench (m4-metal-large AMS, EPYC 9254, 4,060 MHz all-core on CPUs 0-7 by
+turbostat before every run; servers sv_dYjv5rE8wNqp7 and sv_zZOo0lK6OaKQY):
+scripts/engine/xe_box.sh run, bloat1gf, tip20 at 150k offered, cold 60 s,
+MEM_CAP=24G, TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_WARM_BUILD=0
+TL_XE_ACCTS=262144 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000; manual = main
+c4ed2641 with today's best TL_PAR=0 TL_RPCW=8 TL_BS_W=1 TL_FULL_R3_W=4;
+auto = the branch on c4ed2641 with no worker count in the environment.
+Three code layouts per arm (TL_TEXT_PAD 0, 192, 384), arms interleaved.
+Every run's chain imported all_ok by main's STATE_FILES=full validator
+(FULL_R3=0); the branch's own full validator (its defaults) imported
+ab8-auto-1 (blocks 1..345) and ab12-auto-1 (1..379) all_ok.
+
+| node CPUs | manual tx/s (3 runs) | median | auto tx/s (3 runs) | median | |
+|---|---|---|---|---|---|
+| 0-7 (r3 on the leader's core, the default) | 111,016 / 107,340 / 111,692 | 111,016 | 119,029 / 111,461 / 110,370 | **111,461** | +0.4% |
+| 0-11 (two CCDs; r3 on the pool's CPUs only) | 110,167 / 110,975 / 110,051 | 110,167 | 132,137 / 102,869 / 111,221 | **111,221** | +1.0% |
+
+At 12 CPUs both arms build blocks at the selection cap (31,890 txs), so
+the cadence, not the build, sets the rate. A bigger plan than
+m4-metal-large was not available; 0-11 is the larger allotment on it.
+
+Didn't pay (kept out):
+- r3's workers on the pool's CPUs only, 8 CPUs: 102,567 / 105,706 /
+  106,060 against 101,619 / 108,545 / 108,223 (-2.3% at the median, box
+  sv_dYjv5rE8wNqp7). The leader's own work fell (exec less the root wait
+  2.53 against 2.78 us/tx, pinned), but the root wait rose from 0.90-0.95
+  to 1.55-1.61 us/tx: at a close the workers queued behind six polling
+  front workers while the leader's core idled. On the leader's core too:
+  0.94-1.05 us/tx.
+- Front workers at nice 10 (TL_FW_NICE, removed), 8 CPUs, N=1: 101,940:
+  the root wait fell to 0.92 us/tx and blocks grew to 31,890 txs, but the
+  block interval rose to 299 ms (intake behind).
+
