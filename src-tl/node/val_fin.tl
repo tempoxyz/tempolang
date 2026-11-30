@@ -6,6 +6,10 @@
 
 @deterministic;
 
+// The F line's receipt counters (node/voter.tl vt_n_rx, vt_n_rxhit).
+var vg_k_rx: [u8; 8] = "rx";
+var vg_k_rxhit: [u8; 8] = "rxhit";
+
 // 1 when digest d's slot failed its verification (an import code below 100).
 fn vgc_failed(d: u64) -> u64 {
     let s = vt_find(d);
@@ -85,6 +89,10 @@ fn vgc_failed(d: u64) -> u64 {
         // the commit's time on this thread: the store's finalization of
         // the blocks it covers, the certificate kept
         vg_kv(bufaddr(vg_k_fin), 8, fu);
+        // finalized blocks executed again for their receipts, and those
+        // whose execution's were kept (node/voter.tl vt_fin_ovl)
+        vg_kv(bufaddr(vg_k_rx), 8, vt_n_rx);
+        vg_kv(bufaddr(vg_k_rxhit), 8, vt_n_rxhit);
     } else if vgc_failed(digest) == 1 {
         vg_fin_bad = wadd(vg_fin_bad, 1);
         put(' ');

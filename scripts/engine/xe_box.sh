@@ -14,14 +14,18 @@
 #   sudo -E bash scripts/engine/xe_box.sh run TAG BUNDLE [VAR=value ...]
 #                                                          one cold phase at TPS (150000) offered;
 #                                                          fails when a front worker's Private_Dirty
-#                                                          passes FWPD_MAX_KB (loadprof/fwpd.py)
+#                                                          passes FWPD_MAX_KB (loadprof/fwpd.py) or
+#                                                          finalization executed a block again for its
+#                                                          receipts (the F lines' rx=)
 #   sudo -E bash scripts/engine/xe_box.sh run-rust TAG [VAR=value ...]
 #                                                          the same load on Rust tempo ($SD/bin/tempo-reth,
 #                                                          reth's import of DS), same env and defaults; no
 #                                                          verify (it is the reference)
 #   bash scripts/engine/xe_box.sh show TAG...              tps, block p50/p99, CPU per tx, the clock gate,
-#                                                          memory against the cap, import, env; fails on
-#                                                          a TAG with a metric twice
+#                                                          memory against the cap, import, env, fin_rx
+#                                                          (FIN-REEXEC when finalization executed a block
+#                                                          again for its receipts); fails on a TAG with a
+#                                                          metric twice
 # A TAG that has results ($SD/results/TAG.*) is refused: FORCE=1 deletes them
 # (and the GROUP's .done list stage100.sh skips by) first.
 #   sudo -E bash scripts/engine/xe_box.sh d3run TAG BUNDLE [VAR=value ...]
@@ -312,6 +316,11 @@ run | run-rust)
   printf '{"metric":"fw_private_dirty_max_kb","value":%s}\n' "${fw:-0}" >> "$SD/results/$tag.jsonl"
   fwfail=0
   if [ "${fw:-0}" -gt "${FWPD_MAX_KB:-32768}" ]; then echo "xe_box: $tag: FAIL: a front worker held ${fw} kB private (over ${FWPD_MAX_KB:-32768})" >&2; fwfail=1; fi
+  # finalized blocks executed again for their receipts (the node log's last
+  # F line's rx=, node/voter.tl vt_n_rx): a bench row needs none
+  frx=$(awk '$1 == "F" { for (i = 4; i <= NF; i++) if ($i ~ /^rx=/) rx = substr($i, 4) } END { print rx + 0 }' "$(cat "$SD/results/$tag.logname")" 2> /dev/null)
+  printf '{"metric":"fin_rx","value":%s}\n' "${frx:-0}" >> "$SD/results/$tag.jsonl"
+  if [ "${frx:-0}" -gt 0 ]; then echo "xe_box: $tag: FAIL: finalization executed ${frx} blocks again for their receipts" >&2; fwfail=1; fi
   # every xe row carries its chain's import by a full validator
   vr=0; [ "${VERIFY:-1}" = 0 ] || bash "$0" verify "$tag" || vr=1
   [ "$fwfail" = 0 ] && [ "$vr" = 0 ] ;;
@@ -559,6 +568,10 @@ show)
       }' "$SD/results/$t".load.*.out 2> /dev/null
     printf ' import_roots="%s"' "$(sed -n 's/.*"metric":"import_roots","value":"\([^"]*\)".*/\1/p' "$SD/results/$t.jsonl" 2> /dev/null | tail -n 1)"
     printf ' env="%s"' "$(sed -n 's/.*"metric":"env","value":"\([^"]*\)".*/\1/p' "$SD/results/$t.jsonl" 2> /dev/null | head -1)"
+    # finalized blocks executed again for their receipts (the node log's
+    # last F line, node/voter.tl vt_n_rx): a bench row needs none
+    awk '$1 == "F" { for (i = 4; i <= NF; i++) { if ($i ~ /^rx=/) rx = substr($i, 4); if ($i ~ /^rxhit=/) rh = substr($i, 7) } }
+      END { if (rx != "") { printf " fin_rx=%s fin_rxhit=%s", rx, rh; if (rx + 0 > 0) printf " FIN-REEXEC" } }' "$(cat "$SD/results/$t.logname" 2> /dev/null)" 2> /dev/null
     # last on the line (tests/harness/guards.sh reads it there)
     printf ' rust_field=%s' "$(grep -ho '"metric":"rust_field","value":"[^"]*"' "$SD/results/$t.jsonl" 2> /dev/null | tail -n 1 | sed 's/.*:"//; s/"$//')"
     echo
