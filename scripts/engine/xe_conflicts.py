@@ -28,7 +28,8 @@ Per block, and summed over the range:
              keccak(holder || i), i < 16, of the transaction's sender, its
              transfer recipients, the block's beneficiary and the fee manager;
              a slot of the fee manager is feemanager.slot (fee accrual), of the
-             nonce precompile nonce.slot (a sender's 2D nonce); a key that
+             nonce precompile nonce.slot (a sender's 2D nonce), except its
+             slot 3, nonce.ringptr (expiring_nonce_ring_ptr); a key that
              matches none is global (a contract's counter, total supply)
   component  the largest connected component of the conflict graph
              (transactions joined by a key one writes and another touches),
@@ -41,7 +42,12 @@ Per block, and summed over the range:
              merged at block end: global keys, the beneficiary's and the fee
              manager's own keys and the fee manager's slots written by more
              than one transaction (fee accrual, total supply, the fee
-             recipient's and the fee manager's token balances)
+             recipient's and the fee manager's token balances), and
+             nonce.ringptr: every expiring-nonce transaction adds one, so its
+             value for a transaction is the pointer at the block's start plus
+             the expiring-nonce transactions before it in the block, known
+             from the block's order alone (TL_PAR_XPTR's guess; the ring slot
+             each one writes is then its own)
   writes     written keys per transaction and distinct written keys per
              block (the write set's size before and after coalescing)
 """
@@ -106,6 +112,8 @@ def norm(a):
 
 FEE_MANAGER = '0xfeec' + '0' * 36
 NONCE = '0x4e4f4e4345' + '0' * 30
+RING_PTR = '0x' + '0' * 63 + '3'
+RING_CAP = 3000000
 
 
 def slot_hex(s):
@@ -223,7 +231,7 @@ def label(key, holders, beneficiary):
     if addr == FEE_MANAGER:
         return 'feemanager.slot'
     if addr == NONCE:
-        return 'nonce.slot'
+        return 'nonce.ringptr' if f == RING_PTR else 'nonce.slot'
     for holder, who in [(beneficiary, 'beneficiary'), (FEE_MANAGER, 'feemanager')] + holders:
         for i in range(16):
             if map_slot(holder, i) == f:
@@ -298,7 +306,7 @@ def block_stats(n):
             hs.append((senders[i], 'sender'))
             hs += [(r, 'recipient') for r in rcp[i]]
         labels[k] = label(k, hs, beneficiary)
-    commut = {k for k in shared_w if labels[k] in ('global', 'feemanager.slot') or labels[k].startswith('beneficiary')
+    commut = {k for k in shared_w if labels[k] in ('global', 'feemanager.slot', 'nonce.ringptr') or labels[k].startswith('beneficiary')
               or labels[k].startswith('map[beneficiary]') or labels[k].startswith('map[feemanager]')}
     # components over conflict keys
     def comp(keys):
@@ -348,6 +356,7 @@ def block_stats(n):
     return {'block': n, 'txs': T, 'ww': ww, 'any': anyc, 'largest': big, 'largest_after_commutative': big_c,
             'shards': shard, 'commutative_keys': len(commut), 'pre_only': pre_only,
             'writes': sum(len(w) for w in write), 'distinct_writes': len(wcount),
+            'ring': wcount.get((NONCE, RING_PTR), 0),
             'top_keys': [{'key': '%s:%s' % k, 'label': labels[k], 'writers': wcount.get(k, 0), 'touchers': tcount[k],
                           'commutative': k in commut} for k in top]}
 
@@ -381,6 +390,12 @@ def main():
                                         sorted(100 * r['largest_after_commutative'] / r['txs'] for r in rows)[len(rows) // 2]))
     print('writes: %.2f keys/tx, %.2f distinct keys/tx after coalescing per block; %d accounts in a diff pre only' % (
         sum(r['writes'] for r in rows) / T, sum(r['distinct_writes'] for r in rows) / T, sum(r['pre_only'] for r in rows)))
+    # the ring holds RING_CAP hashes (node/handler_ft.tl): a block's
+    # expiring-nonce transactions take distinct ring slots while fewer than
+    # that, and each evicts a hash written RING_CAP such transactions ago
+    rmax = max(r['ring'] for r in rows)
+    print('ring: expiring-nonce transactions per block max %d of the ring\'s %d slots: %s' % (
+        rmax, RING_CAP, 'no slot taken twice in a block' if rmax < RING_CAP else 'a block wraps onto its own slots'))
     for P in (2, 4, 6, 8):
         print('shards P=%d: cross-shard conflicting %.2f%% before, %.2f%% after commutative deltas' % (
             P, 100 * sum(r['shards'][P][0] for r in rows) / T, 100 * sum(r['shards'][P][1] for r in rows) / T))
