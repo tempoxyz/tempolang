@@ -2581,12 +2581,35 @@ fn vd_cm_wait(pid: u64) -> u64 {
     return 65280;
 }
 
+// A fork, retried while the kernel is short of processes or memory (EAGAIN,
+// ENOMEM: a loaded machine) for up to about 10 s; past that a FAIL line
+// with the errno, then exit 77.
+var vd_cm_slp: [u8; 16];
 fn vd_cm_fork() -> u64 {
     flush();
-    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
-    if slt(pid, 0) == 1 {
-        exit(77);
+    let t = 0;
+    let pid = 0;
+    let hard = 0;
+    while t < 1000 && hard == 0 fuel 1000 {
+        t = t + 1;
+        pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+        if slt(pid, 0) == 0 {
+            return pid;
+        }
+        if pid != 18446744073709551605 && pid != 18446744073709551604 {
+            hard = 1;
+        } else {
+            store64(bufaddr(vd_cm_slp), 0);
+            store64(bufaddr(vd_cm_slp) + 8, 10000000);
+            syscall6(35, bufaddr(vd_cm_slp), 0, 0, 0, 0, 0);
+        }
     }
+    vd_cm_word(79);
+    put_num(wsub(0, pid));
+    vd_cm_word(78);
+    put(10);
+    flush();
+    exit(77);
     return pid;
 }
 
@@ -2797,18 +2820,18 @@ fn vd_cm_reads() -> u64 {
 
 // --- failure reports ---
 
-var vd_cm_wd: [u8; 1152] = "create|finalize|close|open|settle|replay|end|open failed|damage reported|recovered a block outside the range|root differs|meta differs|reads differ|probe root differs|clean close failed|reopen failed|reopen differs|recovery process died|second recovery process died|crashmc FAIL point k=| op=write off=| len=| op=fsync| op=after-the-last| kind=|given|plain| phase=| blocks |..| pending=| outcome=| then recovery lost power at its op | with its writes lost| with its writes whole|: | (got |crashmc kinds=| blocks=| bucket=| lanes=| P=| omax=| samples=| rj=| points=| of=| exhaustive=| sampled=| outcomes=| recovery_crashes=| recoveries=| most_pending=| most_pending_exhaustive=| first_failing_point=| fail=|meter: crashmc points | of | checked (exhaustive |, sampled |), outcomes |, recoveries |, P<=|, | s|crash point process died (wait status)| reopens=|crashmc points by phase:|wrap|flip protocol: a superblock written with a generation other than the durable one's + 1|flip protocol: the durable superblock's own slot written|flip protocol: a page the durable superblock names written before the flip| flip_checks=|kept|";
+var vd_cm_wd: [u8; 1408] = "create|finalize|close|open|settle|replay|end|open failed|damage reported|recovered a block outside the range|root differs|meta differs|reads differ|probe root differs|clean close failed|reopen failed|reopen differs|recovery process died|second recovery process died|crashmc FAIL point k=| op=write off=| len=| op=fsync| op=after-the-last| kind=|given|plain| phase=| blocks |..| pending=| outcome=| then recovery lost power at its op | with its writes lost| with its writes whole|: | (got |crashmc kinds=| blocks=| bucket=| lanes=| P=| omax=| samples=| rj=| points=| of=| exhaustive=| sampled=| outcomes=| recovery_crashes=| recoveries=| most_pending=| most_pending_exhaustive=| first_failing_point=| fail=|meter: crashmc points | of | checked (exhaustive |, sampled |), outcomes |, recoveries |, P<=|, | s|crash point process died (wait status)| reopens=|crashmc points by phase:|wrap|flip protocol: a superblock written with a generation other than the durable one's + 1|flip protocol: the durable superblock's own slot written|flip protocol: a page the durable superblock names written before the flip| flip_checks=|kept|crashmc FAIL lane |: died before reporting its totals (wait status |: its server died or answered short (wait status |: reported twice|)|crashmc FAIL fork failed (errno |: a record from no such lane|";
 
 fn vd_cm_word(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 1152 && w < k fuel 1152 {
+    while i < 1408 && w < k fuel 1408 {
         if vd_cm_wd[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 1152 && vd_cm_wd[i] != '|' fuel 1152 {
+    while i < 1408 && vd_cm_wd[i] != '|' fuel 1408 {
         put(vd_cm_wd[i]);
         i = i + 1;
     }
@@ -3728,8 +3751,27 @@ fn vd_cm_work(blocks: u64) -> u64 {
     return 0;
 }
 
-// One lane: its server forked first, then the workload; its totals and
-// the workload's op count to out.
+// A lane's record: its number, its 24 totals, its server's wait status
+// (| 65536 when its totals came short).
+const VD_CMREC = 208;
+var vd_cm_rec: [u8; 208];
+var vd_cm_lpid: [u64; 64];      // each lane's pid, and whether its record came
+var vd_cm_lgot: [u64; 64];
+fn vd_cm_lfail(l: u64, w: u64, st: u64) -> u64 {
+    vd_cm_word(74);
+    put_num(l);
+    vd_cm_word(w);
+    if w == 75 || w == 76 {
+        put_num(st);
+        vd_cm_word(78);
+    }
+    put(10);
+    flush();
+    return 0;
+}
+
+// One lane: its server forked first, then the workload; its record (its
+// totals and the workload's op count) to out.
 fn vd_cm_lane(lane: u64, lanes: u64, blocks: u64, out: u64) -> ! {
     let rq = vd_cm_pipe();
     let rs = vd_cm_pipe();
@@ -3752,20 +3794,35 @@ fn vd_cm_lane(lane: u64, lanes: u64, blocks: u64, out: u64) -> ! {
     vd_cm_work(blocks);
     let ops = sd_ops;
     sd_wword(vd_cm_reqw, 6);
+    let short = 0;
     let i = 0;
     while i < 24 fuel 24 {
-        vd_cm_tot[i] = sd_rword(vd_cm_rsp);
+        let v = sd_rword(vd_cm_rsp);
+        if v == SD_MAXSIZE + 1 {
+            short = 1;
+            v = 0;
+        }
+        vd_cm_tot[i] = v;
         i = i + 1;
     }
-    vd_cm_wait(spid);
+    let sst = vd_cm_wait(spid);
     vd_cm_tot[10] = ops;
     vd_cm_tot[12] = vd_fail;
+    // one write of the whole record (VD_CMREC bytes, under PIPE_BUF): the
+    // lanes share the pipe, and records written word by word interleave
+    // when lanes finish together (a loaded machine)
+    let r = bufaddr(vd_cm_rec);
+    store64(r, lane);
     i = 0;
     while i < 24 fuel 24 {
-        sd_wword(out, vd_cm_tot[i]);
+        store64(r + 8 + 8 * i, vd_cm_tot[i]);
         i = i + 1;
     }
+    store64(r + 200, sst | (short << 16));
     flush();
+    // a short write leaves no record: the parent says the lane died
+    // before reporting
+    sd_wall(out, r, VD_CMREC);
     exit(0);
     return 0;
 }
@@ -3852,25 +3909,44 @@ fn vd_cm_main(seed: u64, blocks: u64, bucket: u64, pre: u64) -> u64 {
                     vd_cm_close(rp >> 32);
                     vd_cm_lane(l, lanes, blocks, rp & 0xFFFFFFFF);
                 }
+                vd_cm_lpid[l] = pid;
+                vd_cm_lgot[l] = 0;
                 l = l + 1;
             }
             vd_cm_close(rp & 0xFFFFFFFF);
-            l = 0;
-            while l < lanes && l < 64 fuel 64 {
+            // the lanes' records, in the order they finish, until every
+            // lane's write end closed
+            let nrec = 0;
+            let eof = 0;
+            while nrec < 128 && eof == 0 fuel 128 {
+                nrec = nrec + 1;
+                let rb = bufaddr(vd_cm_rec);
+                if sd_rall(rp >> 32, rb, VD_CMREC) != 0 {
+                    eof = 1;
+                    store64(rb, 64);
+                    store64(rb + 200, 0);
+                }
+                l = load64(rb);
                 let j = 0;
-                let got = 1;
                 while j < 24 fuel 24 {
-                    let v = sd_rword(rp >> 32);
-                    if v == SD_MAXSIZE + 1 {
-                        got = 0;
-                        v = 0;
-                    }
-                    vd_cm_w[j] = v;
+                    vd_cm_w[j] = load64(rb + 8 + 8 * j);
                     j = j + 1;
                 }
-                if got == 0 {
+                let sst = load64(rb + 200);
+                if eof == 1 {
+                    l = 0;
+                } else if l >= lanes || l >= 64 {
+                    vd_cm_lfail(l, 80, 0);
+                    fails = wadd(fails, 1);
+                } else if vd_cm_lgot[l % 64] != 0 {
+                    vd_cm_lfail(l, 77, 0);
+                    fails = wadd(fails, 1);
+                } else if sst != 0 {
+                    vd_cm_lgot[l % 64] = 1;
+                    vd_cm_lfail(l, 76, sst);
                     fails = wadd(fails, 1);
                 } else {
+                    vd_cm_lgot[l % 64] = 1;
                     let c = 0;
                     while c < 6 fuel 6 {
                         vd_cm_cnt[c] = wadd(vd_cm_cnt[c], vd_cm_w[c]);
@@ -3898,13 +3974,16 @@ fn vd_cm_main(seed: u64, blocks: u64, bucket: u64, pre: u64) -> u64 {
                         K = wadd(K, wadd(vd_cm_w[10], 1));
                     }
                 }
-                l = l + 1;
             }
             vd_cm_close(rp >> 32);
-            // reap the lanes
+            // reap the lanes: one whose record never came failed, said so
             l = 0;
             while l < lanes && l < 64 fuel 64 {
-                syscall6(61, 18446744073709551615, bufaddr(vd_cm_st), 0, 0, 0, 0);
+                let st = vd_cm_wait(vd_cm_lpid[l]);
+                if vd_cm_lgot[l] == 0 {
+                    vd_cm_lfail(l, 75, st);
+                    fails = wadd(fails, 1);
+                }
                 l = l + 1;
             }
         }

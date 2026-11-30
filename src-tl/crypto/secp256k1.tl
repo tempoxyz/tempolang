@@ -5991,7 +5991,7 @@ fn ecb_ninv(d: u64, a: u64) -> u64 {
 
 // Pass 1's checks for entry i: 1 with r in K6_BAT + 4 i (R's x) and at
 // K6N_BAT + 2 i, 0 when r, s or recid is out of range.
-@trusted("IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep")
+@pre(i < EB_MAX)
 fn ecb_range(i: u64) -> u64 {
     let off = 97 * i;
     let recid = ecb_in[off + 96];
@@ -6014,7 +6014,7 @@ fn ecb_range(i: u64) -> u64 {
 
 // Pass 1's square root for entry i past ecb_range: 1 with R's y in
 // K6_BAT + 4 i + 1, 0 when r is no curve point's x.
-@trusted("IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep")
+@pre(i < EB_MAX)
 fn ecb_root(i: u64) -> u64 {
     let recid = ecb_in[97 * i + 96];
     let rx = K6_BAT + 4 * i;
@@ -6036,7 +6036,7 @@ fn ecb_root(i: u64) -> u64 {
 }
 
 // Pass 1 for entry i: 1 with R in K6_BAT + 4 i, r at K6N_BAT + 2 i.
-@total
+@pre(i < EB_MAX)
 fn ecb_point(i: u64) -> u64 {
     if ecb_range(i) == 0 {
         return 0;
@@ -6046,7 +6046,7 @@ fn ecb_point(i: u64) -> u64 {
 
 // Pass 3 for entry i (1/r at K6N_BAT + 2 i): 1 with u1 G + u2 R Jacobian
 // in K6_BAT + 4 i .. + 2, 0 at infinity.
-@trusted("IFMA engine path: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep")
+@pre(i < EB_MAX)
 fn ecb_mul(i: u64) -> u64 {
     let off = 97 * i;
     let e = K6_BAT + 4 * i;
@@ -6177,7 +6177,7 @@ const ECV_NREC = 82;
 const ECV_PAD = 3;          // groups with fewer entries: on the scalar code
 const ECV_SPAD = 2;         // square roots: fewer than this, scalar code
 
-var ecb_vidx: [u64; 8];
+@range(255) var ecb_vidx: [u64; 8];
 var ecb_nvec: u64;          // lanes the engine recovered (tests)
 var ecb_nfb: u64;           // lanes it handed to ecb_mul
 var ecb_vec_off: u64;       // 1: passes 1 and 3 on the scalar code only (tests)
@@ -6225,7 +6225,7 @@ fn ecv_fill(l: u64, i: u64) -> u64 {
 // ecb_mul, written into their lanes (ecv_lane_put); pass 4: every 1/Z mod p
 // the same way (ecv_inv8p), x = X / Z^2 and y = Y / Z^3 per lane in the
 // vector code, then the bytes.
-var ecb_gidx: [u64; 256];
+@range(255) var ecb_gidx: [u64; 256];
 
 @trusted("IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep")
 fn ecv_gaddr(g: u64) -> u64 {
@@ -6263,7 +6263,7 @@ fn ecv_lane_copy(g: u64, l: u64, k: u64) -> u64 {
 
 // Entry i into lane l of group g on the scalar code: X, Y, Z (ecb_mul), or
 // (0, 0, 1) at infinity (ecb_ok[i] = 0).
-@trusted("IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep")
+@pre(i < EB_MAX)
 fn ecv_lane_mul(g: u64, l: u64, i: u64) -> u64 {
     let e = K6_BAT + 4 * i;
     ecb_ok[i] = ecb_mul(i);
@@ -6407,7 +6407,8 @@ fn ecv_inv8p() -> u64 {
 
 // 32 big-endian bytes of ecb_out at off = the four 64-bit words at
 // p, p + 64, p + 128, p + 192 (least significant first).
-@trusted("8-byte loads in kv's group slots (KV_MAP bytes mmap'd by kv_build); off below 16352 from entry indices below EB_MAX")
+@span(p, 200)
+@pre(off <= 16352)
 fn ecv_out32(off: u64, p: u64) -> u64 {
     let j = 0;
     while j < 4 fuel 4 {
@@ -6426,6 +6427,7 @@ fn ecv_out32(off: u64, p: u64) -> u64 {
 // Passes 2 to 4 for ecb_ok's valid entries (more than ECV_PAD - 1 of them)
 // on the engine; returns how many recovered.
 @modifies_assumed("secp256k1_jit.tl's pages store only through their arguments, their own stack and the arrays k6v, k6n, ec_naf (tests/jit_stores)") @trusted("group and lane indices below EB_MAX / 8 and 8 from ecb_gidx, words at kv's group slots (KV_MAP bytes mmap'd by kv_build); runs the engine's inversions through call2")
+@pre(n <= EB_MAX)
 fn ecv_batch(n: u64) -> u64 {
     let ng = 0;
     let nv = 0;

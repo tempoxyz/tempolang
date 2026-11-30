@@ -1616,7 +1616,7 @@ holds each rule's reject_X and the ok_X shapes (run from
 src-tl/tests/units.run). `tlc check0` ends with "sessions: ..." when the
 program declares one.
 
-Lifecycle ratchet: lifecycle >= 58 functions typed of docs/lifecycle.list
+Lifecycle ratchet: lifecycle >= 65 functions typed of docs/lifecycle.list
 (scripts/meter.d/lifecycle.sh; docs/TYPESTATE.md, "Lifecycle coverage": a
 step of the transaction and block path that a session or a sealed or minted
 declaration names, or whose signature takes or returns a session state, a
@@ -2448,7 +2448,23 @@ allocators of lib, net, node and exec (j_alloc, mem_alloc8, nc_alloc,
 rx_alloc, pf_alloc, dx_alloc, tz_alloc, fk_alloc, st_alloc, tns_alloc,
 bz_arena_alloc) carry `@span(return, n)`. `tests/safety/ok_span_ret.tl`
 (exit 42), `reject_span_ret.tl` (a return of an 8-byte span for n) and
-`reject_span_sub.tl` (`p + i` with `n - j`) pin it. Next: global
+`reject_span_sub.tl` (`p + i` with `n - j`) pin it.
+
+Fit-guard sub-spans (region.tl rg_fitspan_ok, safety.tl sf_bnd). A guard
+`n > m - y` that failed, or `n <= m - y` that held, with n, y and m locals,
+computed `m - y` without a trap, so y <= m and y + n <= m with no wrap in
+either; the checker keeps that as a three-local fact (dropped when any of
+them is assigned). A call `f(x + y, n)` to `@span(p, n) fn f(p, n)` then
+passes n bytes at x + y when x has m bytes (its span's length, a local
+known at most it, or a bound its region covers): `rlp_copy(buf + o, src +
+i, n)` under `if o > cap || n > cap - o || i > sn || n > sn - i`. Only an
+unscaled callee span uses it (y + n <= m counts bytes), and `wsub` or any
+other non-trapping difference gives no fact. `tests/safety/ok_span_fit.tl`
+(exit 42) and reject_span_fit_then (the guard's true branch),
+reject_span_fit_moved and reject_span_fit_len (the offset or length
+assigned after the guard), reject_span_fit_other (a bound that is not x's
+span), reject_span_fit_wrap (`n > wsub(cap, o)`, which wraps when o > cap)
+and reject_span_fit_scaled (an `n * 8` callee span) pin it (65). Next: global
 invariants (`@range` on node counters) and spans in place of the
 32-byte-cell `@trusted` word primitives.
 
@@ -2548,9 +2564,9 @@ Raised from 4598 to 4600 when a failed fdatasync of the block store stops the va
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 1069 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 1064 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 8561 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 8459 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -2560,9 +2576,9 @@ Raised from 36 to 43 for the shared-memory intrinsics: mfence(), pause(), rdtsc(
 
 Raised from 43 to 44 for fence_sl(): lock or qword [rsp], 0, the store-before-load order on write-back memory; its test is tests/tl0 fence_sl (the store-buffering litmus over two processes).
 
-Crypto lane ratchet: crypto_trusted <= 124 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+Crypto lane ratchet: crypto_trusted <= 119 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
 
-Crypto lines ratchet: crypto_trusted_lines <= 2450 function lines of @trusted functions in src-tl/crypto.
+Crypto lines ratchet: crypto_trusted_lines <= 2348 function lines of @trusted functions in src-tl/crypto.
 
 Ratchet: constant time >= 1956 secret-handling functions in the crypto, consensus and transport programs and the node's validator, validator_xe and follower programs (the BLS threshold share and the DKG's secrets declared, the secp256k1 key followed into the nonce derivation; 1571 before), each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
@@ -3225,19 +3241,14 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/secp256k1.tl` | `k6_adds` | table offsets from ec_naf digits, which ec_wnaf keeps below 2^(w+1) but no @range states |
 | `src-tl/crypto/secp256k1.tl` | `k6_shamir` | runs the JIT-generated Shamir loop through call2 and counts bails in an unbounded counter |
 | `src-tl/crypto/secp256k1.tl` | `ecb_ninv` | dispatches to JIT-generated code through call2 on k6n addresses |
-| `src-tl/crypto/secp256k1.tl` | `ecb_range` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
-| `src-tl/crypto/secp256k1.tl` | `ecb_root` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
-| `src-tl/crypto/secp256k1.tl` | `ecb_mul` | IFMA engine path: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ecv_fill` | 8-byte stores at k6j_kv + KV_IZ..KV_IY rows (KV_MAP bytes mmap'd by kv_build) for lane l < 8, entry i < EB_MAX from ec_recover_batch |
 | `src-tl/crypto/secp256k1.tl` | `ecv_gaddr` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ecv_lane_put` | 8-byte stores into kv's group slots (KV_MAP bytes mmap'd by kv_build) for g below EB_MAX / 8, lane l < 8, slot j < 8; k6v slot a from ec_recover_batch's entries |
 | `src-tl/crypto/secp256k1.tl` | `ecv_lane_copy` | 8-byte loads and stores in kv's group slots (KV_MAP bytes mmap'd by kv_build) for g below EB_MAX / 8, lanes l, k < 8 |
-| `src-tl/crypto/secp256k1.tl` | `ecv_lane_mul` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ecv_got` | 8-byte loads at k6j_kv + KV_BADH and KV_OW rows (KV_MAP bytes mmap'd by kv_build) for lane l < 8 |
 | `src-tl/crypto/secp256k1.tl` | `ecv_run` | runs the IFMA engine through call2 on k6j_kv and a group's address, counts lanes in unbounded counters |
 | `src-tl/crypto/secp256k1.tl` | `ecv_inv8n` | 8-byte loads and stores at k6j_kv + KV_NI rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8 |
 | `src-tl/crypto/secp256k1.tl` | `ecv_inv8p` | 8-byte loads and stores at k6j_kv + KV_NI rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8 |
-| `src-tl/crypto/secp256k1.tl` | `ecv_out32` | 8-byte loads in kv's group slots (KV_MAP bytes mmap'd by kv_build); off below 16352 from entry indices below EB_MAX |
 | `src-tl/crypto/secp256k1.tl` | `ecv_batch` | group and lane indices below EB_MAX / 8 and 8 from ecb_gidx, words at kv's group slots (KV_MAP bytes mmap'd by kv_build); runs the engine's inversions through call2 |
 | `src-tl/crypto/secp256k1.tl` | `ecv_sqrt` | 8-byte loads and stores at k6j_kv + KV_QX..KV_QD rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8, entries below EB_MAX from ec_recover_batch; runs the engine's square root through call2 |
 | `src-tl/crypto/secp256k1.tl` | `ec_recover_batch` | batch indices from ecb_prev links, which hold earlier entry numbers below 256 that no @range states |
@@ -4594,10 +4605,26 @@ mc_sync_base_192, mc_cand_unkept_w3 and mc_cand_nosync_w3 put the bugs
 back in forms the type rules do not see (an empty held arm, a held arm
 that returns 1, a run failed through rv_sy_accept and rv_sy_unapplied, a
 proposal returned without ppc_keep or ppc_voted, no fdatasync) and
-node_mc rejects each. P4 (#159, the F line after the commit) is
-node/val_glue.tl's node_finalized, which needs the whole validator:
-node_mc does not check it (132 does), nor JOURNAL.blocks' durability
-against the state (vg_commit).
+node_mc rejects each. P4 (#159, the F line after the durable commit):
+node_finalized, vg_fline, vg_commit and vg_fin_state live in
+node/val_fin.tl (split from val_glue.tl, which build-validator.sh
+concatenates it to with no separator: every function's size in the
+validator ELF is unchanged), so node_mc links the real ones over stubs for
+the simplex state and a block-store seam (bs_put and bs_durable record the
+output position at which each height was stored and made durable; the
+node's stdout goes to a pipe node_mc reads back). Over 192 cases (each
+subset of b1, b2, x1 held, verified or not, then one or two finalizations
+of b1, b2 or x1) an F line that says n=h names the voter's committed tip h
+and every height it committed is in the block store, durable, before the
+line's first byte. The faithful edits (bugrev/fline_commit_159,
+bugrev/bs_commit_unsynced) are error 132 before node_mc runs;
+bugrev/mc_fline_commit_159 prints the line's head itself ahead of
+vg_commit (no vg_fline) and bugrev/mc_commit_unsynced commits through
+vt_node_finalized without bs_durable (no vg_fin_state), neither of which
+132 sees, and P4 rejects each (64 of 192 cases). Not covered: bstore's own
+writer and fdatasync (bs_durable returning is taken as durable), ' *' and
+the leader count (no simplex slot), certificates (vgc_cert stubbed; every
+case passes none).
 
 scripts/meter.d/sxmc.sh runs the default suite in `scripts/meter.sh` and
 prints the coverage rows refined; the run must pass (no violation, every
@@ -4605,7 +4632,7 @@ mutant caught, the lint clean).
 
 Consensus model ratchet: sxmc_transitions >= 14 of the voter's 14 transitions exercised and refined against proto/simplex.tl by sx_mc's default suite (scripts/meter.d/sxmc.sh; it only goes up).
 
-Node consensus ratchet: nodemc_properties >= 3 of node_mc's four node-level properties checked over the real node code (P1 #119, P2 #192, P3 the W3 restart; P4 #159 not yet: scripts/meter.d/nodemc.sh; it only goes up).
+Node consensus ratchet: nodemc_properties >= 4 of node_mc's four node-level properties checked over the real node code (P1 #119, P2 #192, P3 the W3 restart, P4 #159: scripts/meter.d/nodemc.sh; it only goes up).
 
 Datadir v2's crash consistency is enumerated, not sampled: crashmc
 (store/drivers/v2_dst.tl mode E over store/simdisk.tl's outcome selector,
@@ -10620,7 +10647,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | xe_topo's shard pool, start gate, stop and supervisor (xe/xe_topo.tl) | mc_xtopo | xn_wait1/xn_post's Dekker pair loses no wake, every role dying handled, one writer | bugrev/xn_post_fence |
 | xe_stage's waits (xe/xe_stage.tl, no caller yet) | mc_xstage | with the proposed fix: no lost wake, no slot reused early | today: two waits woken only by their 1 ms timeout and a slot reused after a drop (must-fail cases) |
 | xe_seal's root helper (xe/xe_seal.tl) | mc_xseal | no lost wake, the answer ordered after the root, a dead helper survived | bugrev/xsl_answer_early |
-| r3's rings, close session (p1, barrier, p2, p3), root handoff, warm-up and stop (store/r3.tl) | mc_r3 | roots equal the inline engine's in every schedule, records and exports race-free, one producer | bugrev/r3_fork_mc (r3fork); 6 planted orders; 4 waits woken only by their timeout today (r3fix.files carries the fix) |
+| r3's rings, close session (p1, barrier, p2, p3), root handoff, warm-up and stop (store/r3.tl) | mc_r3 | roots equal the inline engine's in every schedule, records and exports race-free, one producer | bugrev/r3_fork_mc (r3fork); 6 planted orders; 3 waits woken only by their timeout today (r3fix.files carries the fix); r3_stop's C_GONE wait, fixed (r3_stop_gone, timeouts off) |
 | disk3's record table: one writer, forked readers (store/v3_rt.tl) | mc_v3 | every value a reader takes is the committed state at its pinned epoch; one writer; a forked child stays off the write paths | bugrev/mc_v3_miss_store_ahead (d3rd), mc_v3_fork_fill (d3fill), mc_v3_own_write (d3write); 8 reader canaries, 3 publication-order mutants |
 | disk3's stager and r3's restart under it (node/state_disk3_stx.tl, store/v2_merge.tl) | mc_d3x | never two flips from one base generation, at most one merge at a time, every finalized entry in the pages at the new workers' fork | bugrev/d3x_r3_merge_inflight_mc (r3bound); 2 waits woken only by their timeout today |
 | disk3's verifier workers (node/state_disk3_par.tl) | mc_d3w | a kept base holds exactly the hand's bytes; a kept block read no commit made after its hand | 7 planted check removals |
@@ -10629,9 +10656,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | disk2's root workers and attach (retired; models from git history) | mc_model_v2r, mc_model_attach | own regions: results are f(own jobs); bump-and-flip: a reader's copy is whole | bugrev/sealer_shared_regions_mc, attach_inplace_mc |
 
 Findings (each a must-fail case today with the fix's variant passing with
-timeouts off; fixes land separately): r3_stop sleeps out a 1 ms timeout on
-almost every stop of stager-forked workers (C_GONE is stored without a
-wake); r3_warm_wait has no waker (1 ms a check); r3_wait_all and
+timeouts off; fixes land separately): r3_warm_wait has no waker (1 ms a check); r3_wait_all and
 r3_wait_p3 sleep on a second read of their word (a store between the check
 and that read is slept through until the 0.2 ms timeout); the stager loop
 checks R3REQ, then sleeps on PUT, which a restart request does not change
@@ -10646,7 +10671,9 @@ costs one PX_NAP_NS nap (by design; a hardware litmus saw none in 1.7M
 naps); xe_pool's leader waits forever on a worker that died (xe_par is
 linked only by tests and a bench). Redundant: xq_sleep's, xh_until's and
 xn_wait1's waiter-side fences (the futex syscall drains the store buffer
-before it compares the word).
+before it compares the word). Fixed: r3_stop slept out a 1 ms timeout on
+almost every stop of stager-forked workers (C_GONE was stored without a
+wake; the worker now wakes it, and r3_stop_gone passes with timeouts off).
 
 The rule, on by default: every function under src-tl (but src-tl/tests)
 that makes a futex call (tests/conc/futex_fns.sh: xo_wait, xo_wake, a raw

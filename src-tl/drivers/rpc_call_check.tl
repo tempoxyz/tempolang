@@ -103,7 +103,6 @@ var n_gas_ok: u64;
 var n_rcpt_ok: u64;
 var n_bloom_ok: u64;
 var n_state_ok: u64;
-var n_all_ok: u64;
 var n_reorg: u64;
 var n_gap: u64;
 var n_txs: u64;
@@ -168,6 +167,33 @@ var rep_unlink: u64;   // this block broke the held run's chain
 var rep_drop_n: u64;   // held blocks a reorg dropped at this block
 var rep_drop_first: u64;
 var rep_drop_last: u64;
+
+// The state root's verdict and the summary's all ok count, as types
+// (docs/TYPESTATE.md): a block counts all ok only through fol_all_ok,
+// which takes a RootOk that only fol_root_ok makes, from the error code
+// imp_execute (or imp_genesis) gave the block, 0 when its state root was
+// compared with the header's and did not match. n_all_ok is a unit only
+// fol_all_ok makes, so a count written anywhere else is 115 and a verdict
+// passed on unchecked is 116 (bugrev/allok_root_mismatch).
+sealed RootOk = fol_root_ok;
+unit AllOkN = fol_all_ok;
+var n_all_ok: AllOkN;              // blocks counted all ok (fol_all_ok only)
+
+// RootOk for a block that left imp_execute with error code e: 1 unless its
+// state root was compared and did not match (state=bad); a root deferred
+// to a covering check or unavailable (state=na) is not refuted here.
+fn fol_root_ok(e: u64) -> RootOk {
+    if e == ImpErr.StateRoot {
+        return 0;
+    }
+    return 1;
+}
+
+// One more block all ok, its root verdict r checked.
+fn fol_all_ok(r: RootOk) -> u64 {
+    n_all_ok = wadd(n_all_ok, 1);
+    return 0;
+}
 
 // Word k of clbl (which = 0), ulbl (1), fw (2) or fw2 (3). Past the
 // table it reads ' ' (every word ends inside it).
@@ -642,7 +668,10 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         if e == 0 && hash_ok == 1 {
             w(15);
             n_genesis_ok = wadd(n_genesis_ok, imp_genesis_root_ok);
-            n_all_ok = wadd(n_all_ok, 1);
+            let gk = fol_root_ok(e);
+            if gk != 0 {
+                fol_all_ok(gk);
+            }
             imp_advance(0);
             fol_ring_save();
         } else {
@@ -793,8 +822,14 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         n_fin_na = wadd(n_fin_na, 1);
     }
     let fin_v = v;
+    // all ok: every check that ran passed; a state root compared with
+    // the header's that did not match (state=bad) is not ok, one deferred
+    // to a later covering check or unavailable (state=na) still counts
+    let rk = fol_root_ok(e);
     if gas_v == 0 && rcpt_v == 0 && bloom_v == 0 && first == 0 && hash_ok == 1 && linked + anchored > 0 {
-        n_all_ok = wadd(n_all_ok, 1);
+        if rk != 0 {
+            fol_all_ok(rk);
+        }
     }
     if first == 0 {
         first = e;

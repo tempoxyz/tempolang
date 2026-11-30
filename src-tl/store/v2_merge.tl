@@ -543,7 +543,7 @@ fn v2m_child(ppid: u64) -> ! {
     return v2wd_exit(rc);
 }
 
-fn v2m_fork() -> MjLive {
+@after(v2r_ah_wait) fn v2m_fork() -> MjLive {
     flush();
     let ppid = v2wd_getpid();
     let pid = v2wd_fork();
@@ -1347,7 +1347,7 @@ fn v2m_merge_g(child: u64) -> u64 {
 // After v2m_adopt, for a job forked with given finalizations: its export
 // (of the generation adopted) applied, so the summaries describe the new
 // superblock. 0, or 4.
-fn v2g_adopt() -> u64 {
+@after(v2m_adopt) fn v2g_adopt() -> u64 {
     if v2g_xb == 0 || pf_r64(v2g_xb, V2G_XB, 0) != V2G_MAGIC || pf_r64(v2g_xb, V2G_XB, 24) != v2_gen {
         v2_corrupt(2);
         return 4;

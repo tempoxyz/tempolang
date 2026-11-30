@@ -42,8 +42,8 @@ src-tl/node/propose.tl pr_build block
 src-tl/node/propose.tl pr_seal block
 src-tl/node/propose.tl pr_end block
 src-tl/node/propose.tl pr_root block
-src-tl/node/val_glue.tl vg_commit block
-src-tl/node/val_glue.tl node_finalized block
+src-tl/node/val_fin.tl vg_commit block
+src-tl/node/val_fin.tl node_finalized block
 src-tl/node/pipe.tl pp_xbegin block
 src-tl/node/pipe.tl pp_xbuild block
 src-tl/node/pipe.tl pp_exec block
@@ -60,7 +60,7 @@ src-tl/node/state_api.tl state_commit block
 src-tl/node/state_api.tl state_abort block
 src-tl/exec/node_adapter.tl exec_block_begin block
 src-tl/exec/node_adapter.tl exec_block_end block
-# root: compute, attach, compare (verify), deferred roots
+# root: compute, attach, compare (verify), deferred roots, the drivers' all ok count
 src-tl/node/import.tl imp_execute root
 src-tl/node/import.tl imp_body root
 src-tl/node/import.tl imp_st_root root
@@ -78,6 +78,10 @@ src-tl/store/r3.tl r3_close_p1 root
 src-tl/store/r3.tl r3_close_bar root
 src-tl/store/r3.tl r3_close_p2 root
 src-tl/store/r3.tl r3_close_end root
+src-tl/drivers/node_follow.tl fol_root_ok root
+src-tl/drivers/node_follow.tl fol_all_ok root
+src-tl/drivers/rpc_call_check.tl fol_root_ok root
+src-tl/drivers/rpc_call_check.tl fol_all_ok root
 # store: the datadir v2 block log
 src-tl/store/v2_wal.tl v2b_built store
 src-tl/store/v2_wal.tl v2b_root store

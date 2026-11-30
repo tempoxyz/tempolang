@@ -133,6 +133,9 @@ const SF_REL = 65536;
 // sf_fit_add's kinds, past every symbol.
 const SF_FIT_SUM = SYM_CAP;
 const SF_FIT_MUL = SYM_CAP + SYM_CAP;
+// A fit-guard bound a + b <= m (sf_bnd_add): kept as the relation a to
+// b + SF_FIT_BND with m in sf_rls and m's version in sf_rlvm.
+const SF_FIT_BND = SYM_CAP + SYM_CAP + SYM_CAP;
 const SF_IJ = 4096;          // if-join entries over all open ifs and loops
 const SF_LW_BUDGET = 65536;  // tokens a function's loop joins may walk quietly
 const SF_LW_PASSES = 16;     // quiet body walks for a loop's invariant
@@ -546,6 +549,8 @@ var sf_rlb: [u64; SF_REL];
 var sf_rlva: [u64; SF_REL];
 var sf_rlvb: [u64; SF_REL];
 var sf_rls: [u64; SF_REL];
+// m's version for a fit-guard bound entry (SF_FIT_BND).
+var sf_rlvm: [u64; SF_REL];
 @capacity(SF_REL, drop) var sf_nrl: u64;
 // The relation an accessor guard's call left (sf_gd_call): 1, else 0.
 var sf_rlg: [u8; SF_REL];
@@ -5170,6 +5175,53 @@ fn sf_infer_ranges() -> u64 {
     return 0;
 }
 
+// a + b <= m is known (a, b and m locals: a fit guard "a > m - b" failed,
+// whose m - b was computed without a trap): kept as the relation a to
+// b + SF_FIT_BND, which no a <= b or fit query matches.
+@total fn sf_bnd_add(a: u64, b: u64, m: u64) -> u64 {
+    if sf_nrl < SF_REL {
+        if a >= SYM_CAP || b >= SYM_CAP || m >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        sf_rls[sf_nrl] = m;
+        sf_rlg[sf_nrl] = 0;
+        sf_rla[sf_nrl] = a;
+        sf_rlb[sf_nrl] = b + SF_FIT_BND;
+        sf_rlva[sf_nrl] = sf_ver[a];
+        sf_rlvb[sf_nrl] = sf_ver[b];
+        sf_rlvm[sf_nrl] = sf_ver[m];
+        sf_nrl = sf_nrl + 1;
+    }
+    return 0;
+}
+
+// Whether a + b <= m is known, in either order (none of the three
+// assigned since).
+@total fn sf_bnd(a: u64, b: u64, m: u64) -> u64 {
+    if a >= SYM_CAP || b >= SYM_CAP || m >= SYM_CAP {
+        return 0;
+    }
+    let i = 0;
+    while i < sf_nrl fuel SF_REL {
+        let x = sf_rla[i];
+        let y = sf_rlb[i];
+        if sf_rls[i] == m && ((x == a && y == b + SF_FIT_BND) || (x == b && y == a + SF_FIT_BND)) {
+            let yb = a;
+            if x == a {
+                yb = b;
+            }
+            if x >= SYM_CAP || yb >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            if sf_rlva[i] == sf_ver[x] && sf_rlvb[i] == sf_ver[yb] && sf_rlvm[i] == sf_ver[m] {
+                return 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // Whether a + b (or a * b, by k) is known to fit, in either order (both
 // locals, neither assigned since).
 @total fn sf_fits(a: u64, b: u64, k: u64) -> u64 {
@@ -5230,6 +5282,13 @@ fn sf_infer_ranges() -> u64 {
         return 0;
     }
     sf_fit_add(x, y, k);
+    // K a local too: x + y <= K (region.tl's fit-guard sub-spans).
+    let m = tok_val[s + 2];
+    if k == SF_FIT_SUM && tok_kind[s + 2] == TK_IDENT && m < SYM_CAP {
+        if sf_loc[m] != 0 && sf_loc[m] != 3 && sf_loc[x] != 3 && sf_loc[y] != 3 && !cy_stale(m) {
+            sf_bnd_add(x, y, m);
+        }
+    }
     return 0;
 }
 
