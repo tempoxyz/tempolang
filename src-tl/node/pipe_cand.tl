@@ -153,6 +153,8 @@ fn ppc_stop(code: u64) -> ! {
     return 0;
 }
 
+unitless ppc_cut.off "the byte length JOURNAL.cand is cut back to (ppc_size or the end of its last whole record), a file size passed to bs_sys_trunc, not a block, log or record offset";
+
 // JOURNAL.cand cut to off bytes, or the validator stops: a torn record
 // left in place would hide every record appended after it.
 fn ppc_cut(off: u64, code: u64) -> u64 {
