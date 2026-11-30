@@ -1919,6 +1919,32 @@ var rx_rb: u64;                      // the shared slab, refs and cells
     return 0;
 }
 
+// The reference block step (REF for a parallel block): rx_ref_tx over the
+// kept letters in block order on model slot RX_S (from the root, as
+// rx_precs left it), each position's observations kept.
+var rx_pmhs: [u64; 16];
+var rx_pmwhy: [u64; 16];
+var rx_pmg: [u64; 16];
+var rx_pmf: [u64; 16];
+var rx_pmold: [u64; 16];
+
+@trusted("test driver: bounded model checker arithmetic and table indexes over its own small universe") fn rx_ref_block(n: u64) -> u64 {
+    xr_res_begin(RX_R1, n);
+    rx_bj = 0;
+    let j = 0;
+    while j < n && j < 16 fuel 16 {
+        rx_ref_tx(rx_kept[j], j);
+        rx_pmhs[j] = rx_mhs;
+        rx_pmwhy[j] = rx_mwhy;
+        rx_pmg[j] = rx_mg;
+        rx_pmf[j] = rx_mf;
+        rx_pmold[j] = rx_mold;
+        rx_bj = j + 1;
+        j = j + 1;
+    }
+    return 0;
+}
+
 @trusted("cell j of the shared slab's result cells, j < 16") fn rx_pcell(j: u64) -> u64 {
     return load64(rx_rb + RX_RESO + XE_RES * (j & 15));
 }
@@ -1952,23 +1978,22 @@ var rx_rb: u64;                      // the shared slab, refs and cells
         rx_bj = 0;
         if f == 0 {
             rx_inc(RN_PACC);
+            rx_ref_block(nk);
             j = 0;
             while j < nk && j < 16 fuel 16 {
-                let li = rx_kept[j];
-                rx_ref_tx(li, j);
                 let w0 = rx_pcell(j);
-                if rx_mhs != XE_OK || rx_mwhy != 0 {
-                    return rx_bad(RC_PACC, rx_mhs * 100 + rx_mwhy, w0 & 255);
+                if rx_pmhs[j] != XE_OK || rx_pmwhy[j] != 0 {
+                    return rx_bad(RC_PACC, rx_pmhs[j] * 100 + rx_pmwhy[j], w0 & 255);
                 }
-                if (w0 & 255) != XE_OK || (w0 >> 8) != rx_mg {
-                    return rx_bad(RC_PCELL, rx_mg, w0 >> 8);
+                if (w0 & 255) != XE_OK || (w0 >> 8) != rx_pmg[j] {
+                    return rx_bad(RC_PCELL, rx_pmg[j], w0 >> 8);
                 }
                 let kf = xe_res_fee(rx_m, rx_rb + XR_SZ * j, w0);
-                if kf != rx_mf {
-                    return rx_bad(RC_FEE, rx_mf, kf);
+                if kf != rx_pmf[j] {
+                    return rx_bad(RC_FEE, rx_pmf[j], kf);
                 }
                 rx_inc(RN_ST + XE_OK);
-                if rx_mold != 0 {
+                if rx_pmold[j] != 0 {
                     rx_inc(RN_EVK);
                 }
                 if rx_kslot(j) == XE_RN - 1 {
