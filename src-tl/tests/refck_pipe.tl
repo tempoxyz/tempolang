@@ -72,7 +72,7 @@
 // pipe_r3_heat_wrap); alphabet 9, random letters of alphabet 0 for D
 // blocks from seed first (tested, not exhaustive).
 //
-//   refck_pipe D alphabet sweep canary [first [count]] [workers]
+//   refck_pipe D alphabet sweep canary [first [count]] [workers [epoch]]
 // canary: 1 the engine's own mutant (full: a drop leaves the dropped
 // writes applied, sf_canary 2; disk3: the keep at an attach staged with
 // the open block shown, TL_D3P_CANARY=1), 2 the 5th deferred root taken
@@ -80,7 +80,8 @@
 // attach, here), 3 a wrong abs (the open block over a deferred one checked
 // against the deferred block's parent), 4 a wrong reference (a drop that
 // keeps the block). Each must be rejected.
-// workers (disk3): r3's workers (0 inline).
+// workers (disk3): r3's workers (0 inline); epoch: r3 restarted every
+// epoch finalizations (TL_D3_R3_EPOCH; 0: the store's default, 256).
 // Prints "refck_pipe sched= steps= blocks= deferred= refused= attached=
 // renamed= dropped= finalized= roots= reads= us=" and exits 0.
 
@@ -131,6 +132,7 @@ var rk_sched: u64;
 var rk_step: u64;
 var rk_canary: u64;
 var rk_sweep: u64;
+var rk_epoch: u64;                 // disk3: TL_D3_R3_EPOCH (0: the store's default)
 var rk_ndef: u64;                  // deferrals the engine took (canary 2: the 5th)
 // letters
 var rk_lw: u64;
@@ -1089,6 +1091,7 @@ fn rk_close_k(ks: u64) -> u64 {
     let first = rk_arg(5, 0);
     let count = rk_arg(6, 0);
     let workers = rk_arg(7, 1);
+    rk_epoch = rk_arg(8, 0);
     if d == 0 || d > 1000 || (al > 2 && al < 7) || al > 9 || rk_canary > 4 {
         return rk_bad_args();
     }

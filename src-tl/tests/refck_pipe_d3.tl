@@ -6,7 +6,8 @@
 // removed by the run. The knobs are read from the environment at the
 // store's open, so the run executes itself again with them (rk_mode_env):
 // TL_PIPE=1, TL_D3_R3=1, TL_D3_R3_W=<workers> (0: r3 inline),
-// TL_D3_R3_WARM=0 and, for canaries 1 and 2, TL_D3P_CANARY.
+// TL_D3_R3_WARM=0, for canaries 1 and 2 TL_D3P_CANARY, and with an
+// epoch argument TL_D3_R3_EPOCH.
 // What node/state_disk3.tl needs that this build does not link:
 // tests/node/state_disk/build.sh's stubs.
 
@@ -32,7 +33,7 @@ var rkd_lr: [u8; 32];
 var rkd_made: u64;
 var rkd_hnum: [u64; 256];          // finalized blocks' numbers + 1 by number % 256
 var rkd_hroot: [u8; 8192];         // and their reference roots
-var rkd_txt: [u8; 256] = "TL_PIPE=1|TL_D3_R3=1|TL_D3_R3_WARM=0|REFCK_PIPE_X=1|TL_D3_R3_W=|TL_D3P_CANARY=|/refck_pipe_|.v2|/tmp|.wal|refck_pipe_d3: no store|";
+var rkd_txt: [u8; 256] = "TL_PIPE=1|TL_D3_R3=1|TL_D3_R3_WARM=0|REFCK_PIPE_X=1|TL_D3_R3_W=|TL_D3P_CANARY=|/refck_pipe_|.v2|/tmp|.wal|refck_pipe_d3: no store|TL_D3_R3_EPOCH=|";
 
 // Segment id of rkd_txt appended at p: the new end.
 @trusted("test driver: writes at most 64 bytes at p, inside the caller's buffer") fn rkd_cat(p: u64, id: u64) -> u64 {
@@ -97,6 +98,14 @@ var rkd_txt: [u8; 256] = "TL_PIPE=1|TL_D3_R3=1|TL_D3_R3_WARM=0|REFCK_PIPE_X=1|TL
             e = e + 1;
         }
         id = id + 1;
+    }
+    if rk_epoch > 0 {
+        store64(ep + 8 * n, e);
+        n = n + 1;
+        e = rkd_cat(e, 11);
+        e = rkd_num(e, rk_epoch);
+        store8(e, 0);
+        e = e + 1;
     }
     store64(ep + 8 * n, 0);
     let av = bufaddr(rkd_av);
