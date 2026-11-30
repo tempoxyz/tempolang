@@ -99,9 +99,9 @@ run() { # run <name> <env...>: the bench's output in $o
   if [ -n "$keep" ]; then
     d=$keep/$(printf '%02d' "$scenario")
     mkdir "$d"
-    printf '%s\n' "$@" "W=$W" RCW=1 CHECK=1 "SIGNERS=$S" > "$d/settings"
+    printf '%s\n' "$@" "W=$W" RCW=1 CHECK=1 CANARIES=1 "SIGNERS=$S" > "$d/settings"
   fi
-  if o=$(env "$@" W=$W RCW=1 CHECK=1 SIGNERS=$S sh scripts/node-build/bench.sh 2>&1); then rc=0; else rc=$?; fi
+  if o=$(env "$@" W=$W RCW=1 CHECK=1 CANARIES=1 SIGNERS=$S sh scripts/node-build/bench.sh 2>&1); then rc=0; else rc=$?; fi
   capture
   [ "$rc" = 0 ] || { echo "$o"; echo "build_bench: FAIL ($n: bench)"; exit 1; }
   echo "== $n"; echo "$o"

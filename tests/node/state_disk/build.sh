@@ -28,7 +28,9 @@ echo 'var if_root_here: u64;' >> "$TMPD/sf_exec.tl"
 # and its if_par_veto, which node/state_disk3.tl sets at the store's open
 echo 'var if_par_veto: u64;' >> "$TMPD/sf_exec.tl"
 # shellcheck disable=SC2154
-SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| [^ ]*/state_full.tl | |; s| $S/node/store_load[_a-z]*.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
+# (the driver sets sf_canary: src-tl/tests/sf_canary.tl in place of the
+# node's no-op seam)
+SF=$(echo " $ST " | sed "s| $S/node/state_full_canary_none.tl | $S/tests/sf_canary.tl |; s| $T/mpt.tl | |; s| [^ ]*/state_full.tl | |; s| $S/node/store_load[_a-z]*.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
 SFULL=$S/node/state_full.tl
 # eng_kept_fast: blocks the store finalized from a kept root (0 here; disk3
 # answers it below)

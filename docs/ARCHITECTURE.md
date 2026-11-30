@@ -2492,7 +2492,7 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4595 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
+Halt ratchet: halts_input <= 4593 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
@@ -2763,12 +2763,29 @@ seam canary TL_D3E_CAN into node/state_disk3_xe_canary_none.tl and
 tests/d3xe_canary.tl, linked with D3_XE=1 (bugrev/d3_canary_kid). The
 meter, scripts/meter.d/testonly.sh, reads each node build's list
 (TL_NODE_LIST: the build writes it and compiles nothing) and also counts
-the canary knobs still named in node files (meter testonly_canaries: the
-keys left are node/import.tl's, the handler's, xe's and state_full's).
+the canary knobs still named in node files (meter testonly_canaries).
+The last of them followed: the parallel import's (TL_PAR_CANARY,
+TL_VPX_CANARY, TL_WM_CANARY, and the canary values TL_PAR_TRUST=2 and 3
+and TL_PARX_OWN=2 of two knobs the node keeps) into node/canary_none.tl,
+linked first in sources.sh's HOOKS, and tests/canary.tl; exec/tempo.tl's
+write-back canary (TL_WBCANARY) into exec/tempo_canary_none.tl, ahead of
+it in exec/build.d/60-tempo.list, and tests/tempo_canary.tl; xe's kernel
+canaries (TL_XE_CANARY, TL_XE3_CANARY, TL_XE4_CANARY) into
+xe/xe_canary_none.tl, first in xe/xe.files, and tests/xe_canary.tl; and
+state_full.tl's overlay canaries (sf_canary, which only test drivers set)
+into node/state_full_canary_none.tl and tests/sf_canary.tl, which those
+drivers' builds and lists link (bugrev/par_canary_node). The validator,
+follower and builder that tests/node/par, build_bench, difffuzz,
+builder_writeback, xe_m1, xe_x3 and tests/xe/refck_x3.sh run are test
+builds: CANARIES=1 (node/sources.sh) links the three test-only halves in
+place of their seams, the one test-only link scripts/testonly.sh lets a
+node build script make; scripts/node-build/bench.sh keeps such builders in
+their own bin directory and builds CHECK's validator without them. The test
+halves read their knobs at their first call in each process.
 
 Testonly ratchet: testonly_linked <= 0 files (test-only files in any node build's file list, scripts/meter.d/testonly.sh; the builds refuse them too).
 
-Canaries ratchet: testonly_canaries <= 7 keys (canary env keys, ending CANARY= or CAN=, named by files the node builds link, scripts/meter.d/testonly.sh; 14 before disk3's moved behind their seams; it only falls).
+Canaries ratchet: testonly_canaries <= 0 keys (canary env keys, ending CANARY= or CAN=, named by files the node builds link, scripts/meter.d/testonly.sh; 14 before disk3's moved behind their seams, 7 before the parallel import's and xe's did; it only falls).
 
 Raised to 93.8% when gen.tl, tv.tl and their drivers were retired (370,914 of 395,188 function lines, 93.85%). Raised to 87.4% when crypto/bls12381_jit.tl and its bench driver drivers/bls_bench.tl dropped @legacy (304,370 of 348,203 function lines, 87.41%). Raised to 86.4% when crypto/bn254_jit.tl dropped @legacy (299,336 of
 346,179 function lines, 86.47%).

@@ -104,7 +104,6 @@ unitless sf_epoch "the capture set's generation counter, each cell stamped with 
 var sf_applied: u64;          // records written by switches (stats)
 var sf_cm: [u64; SF_OV_MAX];  // sf_compact's marks
 var sf_cgen: u64;
-var sf_canary: u64;           // tests only: 1 seal loses a record, 2 drop leaves the dropped writes applied
 var sf_blk_first: BlockNum;        // number of the first block of the open stack
 var sf_ov_num: [BlockNum; SF_OV_MAX];   // an overlay's block number
 var sf_ov_first: [BlockNum; SF_OV_MAX]; // and the first block its records cover
@@ -624,7 +623,7 @@ fn sf_set_add(e: u64) -> u64 {
         }
         j = j + 1;
     }
-    if sf_canary == 1 && sf_pn > rs {
+    if tsf_seal() == 1 && sf_pn > rs {
         sf_pn = sf_pn - 1;
     }
     st_commit_one();
@@ -713,7 +712,7 @@ fn sf_under(i: u64, x: u64) -> u64 {
     while d > p fuel SF_OV_MAX {
         d = d - 1;
         sf_depth = d;
-        if sf_canary != 2 {
+        if tsf_drop() == 0 {
             sf_unapply(sf_path[d]);
         }
     }

@@ -32,7 +32,7 @@ fn main() -> u64 {
     let r = bw_driver_main();
     put('W'); put('B');
     nb_kv('f', 'l', 'u', tp_n_flush);
-    nb_kv('c', 'a', 'n', tp_bat_cn);
+    nb_kv('c', 'a', 'n', tct_wb_state());
     nb_kv('s', 'l', 'f', vt_n_self);
     nb_kv('f', 'b', 'k', vt_n_build_fallback);
     nb_kv('w', 'm', 'h', imp_wm_hands);

@@ -355,12 +355,9 @@ const PX_TFN = 131072;        // PX_TFB / 8
 var px_tr_off: u64;           // 1: not for the rest of the block
 unitless px_tr_off "a 0/1 switch: taking records is off for the rest of the block, not an offset";
 var px_ntr: u64;              // records taken here
-var px_tr_can: u64;           // TL_PAR_TRUST=2 (tests): other workers' writes ignored, which must break a chain with conflicts; 3 (px_tr_can 2): the ring pointer's read unchecked
-
-@total fn exec_par_trust_canary(on: u64) -> u64 {
-    px_tr_can = on;
-    return 0;
-}
+// TL_PAR_TRUST=2 and 3 (the test builds' canaries, tests/canary.tl
+// tcy_trust): other workers' writes ignored, the ring pointer's read
+// unchecked
 
 fn px_tf_set(h: u64) -> u64 {
     let b = (h >> 44) & (PX_TFB - 1);
@@ -382,15 +379,10 @@ fn px_tf_has(h: u64) -> u64 {
 }
 
 
-var px_canary: u64;   // TL_PAR_CANARY: 1 replays every record unchecked, 2 prints why one is not
-
-// The canary for the differential tests (node/import.tl, TL_PAR_CANARY=1):
+// The canary for the differential tests (TL_PAR_CANARY=1, the test
+// builds' tests/canary.tl tcy_par; node/canary_none.tl's 0 in the node):
 // the committer replays records without checking their reads, so a block
 // with a conflict must give the wrong state.
-@total fn exec_par_canary(on: u64) -> u64 {
-    px_canary = on;
-    return 0;
-}
 
 // Worker (sender affinity): on 1 exec_par_run passes the tx's writes on to
 // this process's node state as well as recording them.
@@ -413,7 +405,7 @@ var px_full: u64;
 // TL_PAR_CANARY=2 (diagnostics): the read that sent a record back, as
 // "PXI <kind> <address word> <slot word>".
 @total @span(p, 120) fn px_why(p: u64) -> u64 {
-    if px_canary == 2 {
+    if tcy_par() == 2 {
         put(80); put(88); put(73); put(32); put_num(load64(p)); put(32);
         put_num(load64(p + 16)); put(32); put_num(load64(p + 40)); put(32); put_num(load64(p + 112)); put(10);
     }

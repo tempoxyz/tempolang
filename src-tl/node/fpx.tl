@@ -513,7 +513,7 @@ fn fpx_w_exec(w: u64) -> u64 {
         if op == 5 {
             // TL_VPX_CANARY=1 (tests): the commits are skipped, the worker
             // staying on its old state
-            if fpx_stale == 0 && imp_px_vcan == 0 && fpx_w_commit(n) != 0 {
+            if fpx_stale == 0 && tcy_vpx() == 0 && fpx_w_commit(n) != 0 {
                 fpx_stale = 1;
             }
         } else if op == 4 {

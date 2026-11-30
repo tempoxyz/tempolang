@@ -96,7 +96,11 @@ if [ "$CHECK" = 1 ] && [ "$VR3" != 0 ] && [ "${CHECK_SELF:-0}" != 1 ]; then
   echo "bench: CHECK refused: the importing validator would root with r3 (VR3=$VR3); leave VR3 unset, or CHECK_SELF=1 for a self-check" >&2; exit 1
 fi
 mkdir -p "$W"
-SRC=$(cat src-tl/drivers/node_build*.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl src-tl/xe/*.tl src-tl/xe/xe.files | sha256sum | cut -c1-12)
+# CANARIES=1 (node/sources.sh): the builder a test build, with the canaries'
+# test-only halves (src-tl/tests/canary.tl, tempo_canary.tl, xe_canary.tl):
+# binaries of their own (bin-SRC hashes the flag and those files). CHECK's
+# validator is built without them.
+SRC=$( { cat src-tl/drivers/node_build*.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl src-tl/xe/*.tl src-tl/xe/xe.files src-tl/tests/canary.tl src-tl/tests/tempo_canary.tl src-tl/tests/xe_canary.tl; echo "canaries=${CANARIES:-0}"; } | sha256sum | cut -c1-12)
 B=${BENCH_BIN:-$W/bin-$SRC}; mkdir -p "$B"
 one() { # one <out> <files under src-tl>
   o=$1; shift
@@ -121,7 +125,7 @@ NBS=${STATE_FILES:-full}; [ "${XE:-0}" != 0 ] && NB=$NB-xe && NBS=xe
 # CHECK's validator: built without r3 (FULL_R3=0: the seam's stub) unless
 # a self-check asks for it (VR3=1)
 VB=$B/val-mm; VF=0; [ "$VR3" = 1 ] && VB=$B/val && VF=1
-if [ "$CHECK" = 1 ] && [ ! -x "$VB" ]; then env -u PIPE_PROPOSE -u STATE_FILES -u XE_PIPE FULL_R3=$VF sh scripts/node-devnet/build-validator.sh "${TL0C:-seed/tlc}" "$VB" > /dev/null; fi
+if [ "$CHECK" = 1 ] && [ ! -x "$VB" ]; then env -u PIPE_PROPOSE -u STATE_FILES -u XE_PIPE -u CANARIES FULL_R3=$VF sh scripts/node-devnet/build-validator.sh "${TL0C:-seed/tlc}" "$VB" > /dev/null; fi
 case $GENESIS in *.gz) gzip -dc "$GENESIS" > "$W/genesis.json" ;; *) cp "$GENESIS" "$W/genesis.json" ;; esac
 # BH: two contracts in the genesis that read block hashes, each storing the
 # hash it read in its slot 0 and logging it, at depth slot2 + amount % slot1

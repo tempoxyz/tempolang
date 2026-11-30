@@ -548,7 +548,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
         return 1;                // not an entry vpx_hand wrote (24 + rl + hints <= VPX_BUF)
     }
     let pad = (rl + 7) / 8 * 8;
-    if vtx_ovl_open(vpx_at(vpx_ehp(), VPX_HDR, 48)) != IfRes.Ok && (imp_px_vcan == 0 || vtx_ovl_open(0) != IfRes.Ok) {
+    if vtx_ovl_open(vpx_at(vpx_ehp(), VPX_HDR, 48)) != IfRes.Ok && (tcy_vpx() == 0 || vtx_ovl_open(0) != IfRes.Ok) {
         return 1;
     }
     if vt_decode(vpx_at(p, VPX_BUF, 24), rl) != 0 {
@@ -717,7 +717,7 @@ fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
             bseen = bg;
             imp_px_beat(w);          // node/import.tl: the committer's wait sees progress
             let f = 1;
-            if vpx_stale == 0 && imp_px_vcan == 0 {
+            if vpx_stale == 0 && tcy_vpx() == 0 {
                 f = vpx_w_build(w);
             }
             vpx_done_st(w, wadd(wmul(2, bseen), f));
@@ -755,17 +755,17 @@ fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
         if op == 1 {
             // TL_VPX_CANARY=1 (tests): the seals are skipped, the worker
             // staying on its old state
-            if vpx_stale == 0 && imp_px_vcan == 0 && vpx_w_seal(pn) != 0 {
+            if vpx_stale == 0 && tcy_vpx() == 0 && vpx_w_seal(pn) != 0 {
                 vpx_stale = 1;
             }
-        } else if op == 2 && imp_px_vcan == 0 {
+        } else if op == 2 && tcy_vpx() == 0 {
             if vpx_stale == 0 {
                 if vtx_ovl_commit(vpx_at(eh, VPX_HDR, 16)) != IfRes.Ok {
                     vpx_stale = 1;
                 }
                 state_par_settle();
             }
-        } else if op == 3 && imp_px_vcan == 0 {
+        } else if op == 3 && tcy_vpx() == 0 {
             if vpx_stale == 0 {
                 if vtx_ovl_drop(vpx_at(eh, VPX_HDR, 16)) != IfRes.Ok {
                     vpx_stale = 1;

@@ -4,6 +4,9 @@
 # named *_glue.tl is the validator's glue (sources.sh XE_GLUE): linked
 # after node/val_glue.tl in place of node/val_glue_prop.tl, not into the
 # offline builder.
+# the kernel canaries' test-only seam (no-ops; the test builds link
+# src-tl/tests/xe_canary.tl in its place: node/sources.sh CANARIES=1)
+xe/xe_canary_none.tl
 xe/xe_rec.tl
 xe/xe_sys.tl
 xe/xe_mem.tl

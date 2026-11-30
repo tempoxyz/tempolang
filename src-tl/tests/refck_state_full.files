@@ -15,6 +15,7 @@ store/mpt_mem.tl
 store/state.tl
 store/state_r3_none.tl
 tests/refck_state_full_m.tl
+tests/sf_canary.tl
 node/state_full.tl
 node/state_api.tl
 node/store_load_stub.tl

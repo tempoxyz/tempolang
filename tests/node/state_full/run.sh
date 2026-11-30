@@ -64,7 +64,9 @@ echo 'var if_root_here: u64;' >> "$OUT/sf_exec.tl"
 # store/state_r3.tl's r3 (in $ST) needs the JIT keccak
 K="$K $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl $JITCK"
 # (with FULL_R3=1, sources.sh puts store/mpt.tl in $ST; it is linked below)
-SF=$(echo " $ST " | sed "s| $S/node/state_full.tl | |; s| $T/mpt.tl | |; s| [^ ]*/sf_exec.tl | $OUT/sf_exec.tl |")
+# (the driver sets sf_canary: src-tl/tests/sf_canary.tl in place of the
+# node's no-op seam)
+SF=$(echo " $ST " | sed "s| $S/node/state_full_canary_none.tl | $S/tests/sf_canary.tl |; s| $S/node/state_full.tl | |; s| $T/mpt.tl | |; s| [^ ]*/sf_exec.tl | $OUT/sf_exec.tl |")
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
   $S/node/state_full.tl $S/node/state_api.tl $S/sys.tl $S/drivers/node_state_full.tl -o "$OUT/sf" > /dev/null
 fail=0
