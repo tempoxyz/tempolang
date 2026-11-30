@@ -203,6 +203,9 @@ var d3_lns: [u64; 8];
 var d3_m_lt: [u8; 128] = "state_disk3 L: commits=| pre_us=| build_us=| reclaim_us=| c1_us=| hf_us=| x_us=| commit_us=|";
 var d3_m_lt2: [u8; 128] = " views=| view_us=| sxi=| sxf=| sxb=| ld0_us=| ldm_us=| ldi_us=| sxpub=| sxskip=| hfb=| hfk=| hfr=|";
 var d3_m_mem5: [u8; 16] = " budget MiB ";
+// the stager's counters on the node's log after the mem line (its
+// "stx built=" line, node/state_disk3_stx.tl d3x_report)
+var d3_m_stx: [u8; 16] = "state_disk3 ";
 
 // --- small helpers ---------------------------------------------------------------
 
@@ -424,7 +427,12 @@ fn d3_memline() -> u64 {
     put_num(d3x_stat(15) / 1048576);
     put(10);
     d3_ltline();
-    return flush();
+    flush();
+    if d3x_stat(0) == 1 {
+        d3_say(bufaddr(d3_m_stx), 16);
+        d3x_report();
+    }
+    return 0;
 }
 
 // Stage i's ns since t0 added (d3_lns).

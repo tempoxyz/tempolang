@@ -986,11 +986,19 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   flight goes on beside the restart: it writes only pages no superblock names, and the workers' slots pin G. Tests:
   the stager restart section at 1 and 2 workers and with a merge forked every block, alike to full mode; canaries
   1 and 2 in both modes and 4 (the newest layer not streamed) caught.
+  Box A/B (docs/REAL_STATE.md, "Stager timings and the streamed settle", N=1 per cell): **it fails, and merge stays
+  the default.** The settle drops from 2.8-7.7 s to 0.05-0.39 s, but the restart block's root does not: cold-heavy
+  at 10 GiB 8,406 tx/s against merge's 9,605, restart roots 4.3-11.3 s against 4.0-9.5 s, block p99 7.1 s against
+  0.57 s. At 75 GiB with TL_D3_R3_MIB=512 it collapses (cold 442 tx/s against 2,186): the catch-up puts up to K
+  finalized layers (k = 14-49 at the restarts) into the new workers' pools, which then pass the budget at once, so
+  r3 restarts every block. A restart's root is the workers' catch-up and rewarm, not the merge; under 1 s needs r3
+  bounded without restarts (docs/engine/r3_bound.md), not a faster settle.
 - Counters: the line "stx built= kpub= fpub= cut= drains= advances= waits= bytes= stms= rec= taken=
   xrest= xcat= unreaped= punched= padv= views= viewus= radv= radvus= adopts= adms= admax= adin= merges= mergems=
   mergemax= mergemb= mergecpu= settles= settlems= settlemax= gapmax=" after r3's (`d3s_report`):
   padv the views moved at a block's begin (`d3x_pre`), views and viewus every view advance and the us
-  in them (`sd2r_advance`), radv and radvus those a read made (`sd2r_begin`).
+  in them (`sd2r_advance`), radv and radvus those a read made (`sd2r_begin`). The node prints the same line, prefixed "state_disk3 ", after each
+  "state_disk3 mem" line (every 64 blocks; `d3_memline`).
 - Tests (tests/node/state_disk3/run.sh, the stager section): every G, E, R and C line alike at 1 and 4
   workers with the store's root after every commit the head's (the driver's check, after the stager
   took every block), most blocks from their keep, 48 of 48 pipelined; inline r3 runs none; merges every
