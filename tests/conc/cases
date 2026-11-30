@@ -313,16 +313,15 @@ fv_wrap fv_m_wrap 2 3 1 2 0 1
 # bs N BL MID PB RUNS TOUT
 bs_pair bs 4 3 8 0 2 0 1
 bs_mid bs 4 3 8 1 2 0 1
-# bs_wstop stores STOP and wakes HEAD, which it leaves as it is: a writer
-# that read STOP 0 and is about to wait sleeps until its 1 ms timeout
-# (bs_pair and bs_mid pass only with that backstop)
-!deadlock bs_stop_lost bs 1 2 8 0 1 0 0
+# every put and bs_wstop change the writer's futex word (BS_W_WAKE),
+# which bs_wloop reads before HEAD and STOP: no wake is lost with
+# the 1 ms timeout off (it was: the stop woke HEAD without changing it, so a
+# writer that read STOP 0 and was about to wait slept until the timeout)
+bs_stop bs 1 2 8 0 1 0 0
+bs_stop_pair bs 4 3 8 0 2 0 0
+bs_stop_mid bs 4 3 8 1 2 0 0
 # a ring of three 128-byte entries: a skip entry and a reused slot
 bs_wrap bs_m_wrap 4 4 8 0 2 0 1
-# a proposed fix (tests/conc/bs_m_fix.files): every put and the stop change
-# the writer's futex word; no timeout needed
-bsfix_pair bs_m_fix 4 3 8 0 2 0 0
-bsfix_mid bs_m_fix 4 3 8 1 2 0 0
 # the publish order broken (tests/conc/*_m_order.files edit the copy): the
 # head stored before what it publishes is a race
 !race fv_mut_order fv_m_order 2 2 0 2 0 1
