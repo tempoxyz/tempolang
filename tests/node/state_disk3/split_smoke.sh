@@ -52,7 +52,7 @@ KEY=$(cat $D/signing.key.hex)
 # each with its own journal (a disk validator's store is anchored by the
 # block store the journal keeps: val_glue.tl vg_store_replay)
 TL_SPLITVAL=1 "$W/vf" $PF "$KEY" $D/signing.share "$W/genesis.json" 300 "$W/jf" < "$W/in_full.txt" > "$W/full.out" 2> "$W/full.err" & PIDS+=($!)
-TL_SPLITVAL=1 TL_V3_RT_MIB=64 TL_D3R_SEEN=2 "$W/v3" $P3 "$KEY" $D/signing.share "$W/genesis.json" 300 "$W/j3" < "$W/in_d3.txt" > "$W/d3.out" 2> "$W/d3.err" & PIDS+=($!)
+TL_SPV_SHARDS=${SPV_SHARDS:-1} TL_SPLITVAL=1 TL_V3_RT_MIB=64 TL_D3R_SEEN=2 "$W/v3" $P3 "$KEY" $D/signing.share "$W/genesis.json" 300 "$W/j3" < "$W/in_d3.txt" > "$W/d3.out" 2> "$W/d3.err" & PIDS+=($!)
 rpc() { curl -s -m 5 -X POST -H 'content-type: application/json' --data "$2" "http://127.0.0.1:$1"; }
 head_of() { rpc "$1" '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' 2> /dev/null | jq -r '.result // empty' 2> /dev/null || :; }
 for port in $RF $R3; do

@@ -143,6 +143,21 @@ fn vr_fr_go() -> u64 {
 // A pool entry leaves the block builder and the pool together.
 @effect(lanegap) fn vrl_pl_drop(i: u64) -> u64 { pl_sink_del(pl_hashp(i)); return pl_remove(i); }
 
+// Every pool entry removed, the block builder's copy too: how many.
+@grant(lanegap) fn vr_pool_clear() -> u64 {
+    pl_init();
+    let n = 0;
+    let i = 0;
+    while i < PL_N fuel PL_N {
+        if pl_used[i] != 0 {
+            vrl_pl_drop(i);
+            n = wadd(n, 1);
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
 // node/rpc.tl rpc_extra's hook: the validator's own methods
 // (node/val_harness.tl vh_method), their pool part here: 1 when m is one,
 // its answer's return in rpc_extra_ret.
@@ -176,14 +191,12 @@ fn vr_fr_go() -> u64 {
         mem_copy(bufaddr(vh_hs), pl_tw(14), 32);
         n = 1;
     } else if k != VH_CVER {
-        // every pool entry removed, the block builder's copy too
-        let i = 0;
-        while i < PL_N fuel PL_N {
-            if pl_used[i] != 0 {
-                vrl_pl_drop(i);
-                n = wadd(n, 1);
-            }
-            i = i + 1;
+        // every pool entry removed, the block builder's copy too; the
+        // shards (TL_SPV_SHARDS) clear theirs at their next loop
+        n = vr_pool_clear();
+        if spv_nsh > 1 && spv_role == 2 && spv_ctl != 0 {
+            let c = spv_ctlp();
+            store64(c + SPV_C_CLR, wadd(load64(c + SPV_C_CLR), 1));
         }
     }
     rpc_extra_ret = vh_answer(k, n);
@@ -204,7 +217,7 @@ fn vr_hold_tick() -> u64 {
     if vr_hold_n == 0 && vrh_rn == 0 {
         return 0;
     }
-    let p = wadd(pl_cn[2 * PL_PENDING], pl_cn[2 * PL_PENDING + 1]);
+    let p = spv_pend_all(wadd(pl_cn[2 * PL_PENDING], pl_cn[2 * PL_PENDING + 1]));
     if vr_hold == 0 && vrh_want(vrh_cnt(p, imp_now_ms()), vrh_n(vr_hold_n), 0) == 1 {
         vr_hold = 1;
         vr_n_hold = wadd(vr_n_hold, 1);
@@ -229,7 +242,7 @@ fn vr_hold_ms() -> u64 {
 // 1 when the pool's pending subpool is at least TL_GOSSIP_DEEP deep.
 fn vr_backlog() -> u64 {
     if vr_gdeep == 0 { return 0; }
-    if wadd(pl_cn[2 * PL_PENDING], pl_cn[2 * PL_PENDING + 1]) >= vr_gdeep { return 1; }
+    if spv_pend_all(wadd(pl_cn[2 * PL_PENDING], pl_cn[2 * PL_PENDING + 1])) >= vr_gdeep { return 1; }
     return 0;
 }
 var vr_fr_k: u64;                  // front workers asked for (TL_RPCW)
@@ -281,6 +294,10 @@ fn vr_fr_one(s: u64, d: u64) -> u64 {
 }
 
 fn vr_fr_drain(end: u64) -> u64 {
+    // sharded, a shard forked before the workers (vr_fr_n 0 there) too
+    if spv_nsh > 1 && spv_role == 2 && fw_ring != 0 {
+        return vr_fr_drain_sh(end);
+    }
     if vr_fr_n == 0 {
         return 0;
     }
@@ -317,6 +334,66 @@ fn vr_fr_drain(end: u64) -> u64 {
         s = s + 1;
     }
     return k;
+}
+
+// vr_fr_drain sharded (TL_SPV_SHARDS, spv_nsh > 1): this shard's entries
+// admitted, each worker's ring from this shard's cursor on, the others'
+// stepped over; shard 0 then moves each ring's done word to the shards'
+// lowest cursor and wakes the worker. How many this shard admitted, and
+// in shard 0 the entries the done words moved over too.
+fn vr_fr_drain_sh(end: u64) -> u64 {
+    let c = spv_ctlp();
+    let k = 0;
+    let adv = 0;
+    let s = 0;
+    // every slot: a shard forked before the workers knows none of their
+    // pids, and a slot no worker took stays at 0 posted
+    while s < FW_MAX fuel FW_MAX {
+        if spv_shi != 0 || rwp_pid[s] != 0 {
+            let h = rfr_hdr(s);
+            let fw = c + spv_fcw(spv_shi, s);
+            let d = load64(fw);
+            let stop = 0;
+            let it = 0;
+            while d < load64(h) && stop == 0 && it < RFR_N fuel RFR_N {
+                if spv_owner(rfr_ent(s, d)) == spv_shi {
+                    vr_fr_one(s, d);
+                    k = wadd(k, 1);
+                    if end == 0 && k >= VR_FR_MAX {
+                        stop = 1;
+                    }
+                    if end != 0 && (k & 15) == 0 && imp_now_us() >= end {
+                        stop = 1;
+                    }
+                }
+                d = wadd(d, 1);
+                store64(fw, d);
+                it = it + 1;
+            }
+            if spv_shi == 0 {
+                let lo = d;
+                let j = 1;
+                while j < spv_nsh && j < SPV_SH_MAX fuel SPV_SH_MAX {
+                    let dj = load64(c + spv_fcw(j, s));
+                    if dj < lo {
+                        lo = dj;
+                    }
+                    j = j + 1;
+                }
+                let d0 = load64(h + 64);
+                if lo > d0 {
+                    store64(h + 64, lo);
+                    adv = wadd(adv, lo - d0);
+                    rfr_wake(s);
+                }
+            }
+            if stop == 1 {
+                return wadd(k, adv);
+            }
+        }
+        s = s + 1;
+    }
+    return wadd(k, adv);
 }
 
 // How soon the validator's loop should poll again (its network wait,
@@ -696,7 +773,15 @@ fn pl_sink_lost() -> u64 {
         return 0;
     }
     if spv_role == 2 {
-        if spv_rdy != 0 && spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 2, h32, 32, h32, 0) == 1 {
+        let ok = 0;
+        if spv_shi == 0 {
+            if spv_rdy != 0 {
+                ok = spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 2, h32, 32, h32, 0);
+            }
+        } else if spv_rdyx != 0 {
+            ok = spv_rput(spv_rdyj(spv_shi & 7), SPV_RDY, spv_shw(spv_shi, 0), spv_shw(spv_shi, 8), 2, h32, 32, h32, 0);
+        }
+        if ok == 1 {
             vr_n_del = wadd(vr_n_del, 1);
         }
         return 0;
@@ -777,6 +862,139 @@ const SPV_C_OPS = 88;
 const SPV_C_GDROP = 96;       // gin records refused (consensus)
 const SPV_C_TIP = 104;        // the mempool process's RPC head
 const SPV_C_PID = 112;
+// Admission sharded by sender (TL_SPV_SHARDS=<k>, default 1: the one
+// mempool process, as before; at most SPV_SH_MAX). With k > 1 the mempool
+// process (shard 0) forks k - 1 shard processes right after its front
+// workers (node/spv.tl spv_sh_fork). A front worker's entry whose sender it
+// recovered belongs to shard spv_part(sender, k), any other to shard 0:
+// each shard admits its own entries into its own pool (so a sender's nonce
+// lanes stay in one process) and posts them on its own ready ring, which
+// the consensus process drains round-robin (spv_pump). Each shard keeps a
+// cursor per worker ring and one on the state stream; shard 0 publishes
+// their minimum as the ring's done word (+64) and the stream's replayed
+// word (SPV_C_MR), the only words the workers and the writer read. Shard 0
+// alone serves everything else (other methods, peers' transactions, the
+// hold, the head for the workers' precompute, node/adm_fast.tl af_pub).
+const SPV_SH_MAX = 8;
+const SPV_C_CLR = 136;        // pool clears asked (pl_sink_more): each shard clears its own
+const SPV_C_SH = 1024;        // shard j's words at SPV_C_SH + 64 j: ready written, read,
+                              // state replayed, pending count, us busy, pid, loops, queued count
+const SPV_C_FC = 2048;        // shard j's front-worker cursors at SPV_C_FC + 128 j + 8 s
+var spv_nsh: u64;             // shards (0 or 1: not sharded)
+var spv_shi: u64;             // this process's shard (0: the mempool process)
+var spv_rdyx: u64;            // shards 1 .. SPV_SH_MAX - 1: their ready rings, SPV_RDY bytes each (shard 0's is spv_rdy)
+const SPV_RDYX = 1879048192;  // (SPV_SH_MAX - 1) * SPV_RDY
+var spv_k_sh: [u8; 16] = "TL_SPV_SHARDS=";
+
+// The shard of the 20-byte sender at a among n (the partition every
+// sharded intake uses: k = the three little-endian words of the sender
+// xored, h = the top 32 bits of the low 64 of k * 0x9e3779b97f4a7c15,
+// shard = (h * n) >> 32; lib/snd_part.tl's snd_part once it lands).
+@total @span(a, 20) fn spv_part(a: u64, n: u64) -> u64 {
+    if n <= 1 {
+        return 0;
+    }
+    let t = load8(a + 16) | (load8(a + 17) << 8) | (load8(a + 18) << 16) | (load8(a + 19) << 24);
+    let k = load64(a) ^ load64(a + 8) ^ t;
+    let h = wmul(k, 0x9e3779b97f4a7c15) >> 32;
+    let s = wmul(h, n) >> 32;
+    if s >= n {
+        return n - 1;
+    }
+    return s;
+}
+
+// Shard j's shared words (SPV_C_SH; w: 0 ready written, 8 read, 16 state
+// replayed, 24 pending, 32 us busy, 40 pid, 48 loops, 56 queued).
+@ensures(result <= 1528)
+@total fn spv_shw(j: u64, w: u64) -> u64 {
+    return SPV_C_SH + 64 * (j & 7) + (w & 56);
+}
+
+// Shard j's cursor on front worker s's ring.
+@ensures(result <= 3064)
+@total fn spv_fcw(j: u64, s: u64) -> u64 {
+    return SPV_C_FC + 128 * (j & 7) + 8 * (s & 15);
+}
+
+// Shard j's ready ring (1 <= j < SPV_SH_MAX; spv_rdyx mapped).
+@span(return, SPV_RDY) fn spv_rdyj(j: u64) -> u64 {
+    if spv_rdyx == 0 || j == 0 || j >= SPV_SH_MAX {
+        exit(72);
+    }
+    return mem_sl(spv_rdyx, SPV_RDYX, (j - 1) * SPV_RDY, SPV_RDY);
+}
+
+// The shard a front worker's entry e belongs to.
+@span(e, RFR_ES) fn spv_owner(e: u64) -> u64 {
+    if spv_nsh <= 1 || (load64(e + 8) & 1) == 0 {
+        return 0;
+    }
+    return spv_part(e + 48, spv_nsh);
+}
+
+// This process's admission shard (0: the mempool process, or no split),
+// for the files node/rpc_sink_none.tl stands in for (node/adm_fast.tl).
+@total fn pl_sink_shard() -> u64 {
+    return spv_shi;
+}
+
+// node/rpc_pool.tl's txpool_status: the other shards' pending (sub 0) or
+// queued (sub 1) entries, as each last published them.
+fn pl_sink_others(sub: u64) -> u64 {
+    if spv_nsh <= 1 || spv_ctl == 0 || spv_role != 2 {
+        return 0;
+    }
+    let c = spv_ctlp();
+    let w = 24;
+    if sub == 1 {
+        w = 56;
+    }
+    let t = 0;
+    let j = 0;
+    while j < spv_nsh && j < SPV_SH_MAX fuel SPV_SH_MAX {
+        if j != spv_shi {
+            t = wadd(t, load64(c + spv_shw(j, w)));
+        }
+        j = j + 1;
+    }
+    return t;
+}
+
+// This shard's pending and queued counts for the others (spv_pend_all,
+// pl_sink_others).
+fn spv_pend_pub() -> u64 {
+    if spv_nsh <= 1 || spv_ctl == 0 {
+        return 0;
+    }
+    pl_init();
+    let p = pl_scn(PL_PENDING);
+    let q = 0;
+    if pl_count > p {
+        q = pl_count - p;
+    }
+    let c = spv_ctlp();
+    store64(c + spv_shw(spv_shi, 24), p);
+    store64(c + spv_shw(spv_shi, 56), q);
+    return 0;
+}
+
+// The pool's pending entries, every shard's (each publishes its own count).
+fn spv_pend_all(own: u64) -> u64 {
+    if spv_nsh <= 1 || spv_ctl == 0 {
+        return own;
+    }
+    let c = spv_ctlp();
+    let t = own;
+    let j = 0;
+    while j < spv_nsh && j < SPV_SH_MAX fuel SPV_SH_MAX {
+        if j != spv_shi {
+            t = wadd(t, load64(c + spv_shw(j, 24)));
+        }
+        j = j + 1;
+    }
+    return t;
+}
 
 @total @span(base, cap, src, n) fn spv_cp(base: u64, cap: u64, p: u64, src: u64, n: u64) -> u64 {
     if cap == 0 {
@@ -811,6 +1029,18 @@ fn spv_map() -> u64 {
     if spv_ctl == 0 || spv_rdy == 0 || spv_gin == 0 || spv_ob == 0 {
         return 0;
     }
+    // the shards' ready rings: as many shards as rings mapped
+    let k = spv_nsh;
+    if k > SPV_SH_MAX {
+        k = SPV_SH_MAX;
+    }
+    if k > 1 {
+        spv_rdyx = nd_shm(SPV_RDYX);
+        if spv_rdyx == 0 {
+            k = 1;
+        }
+    }
+    spv_nsh = k;
     return 1;
 }
 
@@ -937,7 +1167,16 @@ var spv_rn: u64;
     }
     store64(rh, f);
     store64(rh + 144, n);
-    if spv_rdy == 0 || spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 1, rh, 152, p, n) == 0 {
+    // this shard's ready ring (TL_SPV_SHARDS; shard 0's is spv_rdy)
+    let ok = 0;
+    if spv_shi == 0 {
+        if spv_rdy != 0 {
+            ok = spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 1, rh, 152, p, n);
+        }
+    } else if spv_rdyx != 0 {
+        ok = spv_rput(spv_rdyj(spv_shi & 7), SPV_RDY, spv_shw(spv_shi, 0), spv_shw(spv_shi, 8), 1, rh, 152, p, n);
+    }
+    if ok == 0 {
         // counted (pl_sink_lost): the pool offers it again after the block
         spv_n_rdrop = wadd(spv_n_rdrop, 1);
         pl_sink_miss = 1;

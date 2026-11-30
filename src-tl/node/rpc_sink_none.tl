@@ -53,3 +53,13 @@ fn pl_sink_del(h32: u64) -> u64 {
 @total fn pl_sc_note(t: u64, h32: u64, from20: u64) -> u64 {
     return 0;
 }
+
+// No other admission shards (node/val_rpc.tl pl_sink_others,
+// pl_sink_shard).
+@total fn pl_sink_others(sub: u64) -> u64 {
+    return 0;
+}
+
+@total fn pl_sink_shard() -> u64 {
+    return 0;
+}

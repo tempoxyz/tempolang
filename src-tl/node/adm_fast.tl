@@ -469,7 +469,9 @@ fn af_hchk(t: u64, chain: u64, glh: u64, now: u64, gtx: u64, gzero: u64, gfloor:
 // front workers (ok 1), or none (ok 0); written only when they change.
 @ensures(result == 0)
 @span(env, BE_SIZE) fn af_pub(env: u64, ok: u64) -> u64 {
-    if fw_ring == 0 {
+    // one writer: the shards (TL_SPV_SHARDS) leave it to shard 0, as
+    // af_take checks every entry's stamp against its own head anyway
+    if fw_ring == 0 || pl_sink_shard() != 0 {
         return 0;
     }
     let h = rfr_hdr(AF_PUB);

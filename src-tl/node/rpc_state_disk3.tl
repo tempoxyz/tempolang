@@ -33,3 +33,27 @@ fn rpc_slot_known(a20: u64, k32: u64) -> u64 {
 fn witness_more(p: u64, n: u64) -> u64 {
     return 0;
 }
+
+// Admission sharded by sender (TL_SPV_SHARDS, node/spv.tl): the consensus
+// process reserves one more v2 reader slot per shard past the first, as the
+// store reserved the mempool process's at open (node/state_disk3.tl
+// d3_rslot): its id + 1, 0 none (then no more shards).
+fn rpc_shard_slot() -> u64 {
+    if d3_rslot == 0 {
+        return 0;
+    }
+    return v2e_reserve();
+}
+
+// In shard j's process, forked before the mempool process's first state
+// read: it reads through its own slot, and its reads ahead feed only its
+// own epoch cache (TL_V3_PF_ADM=2's: the side table has one writer, the
+// mempool process).
+fn rpc_shard_child(slot: u64) -> u64 {
+    d3_rslot = slot;
+    d3pf_init();
+    if d3pf_adm != 2 {
+        d3pf_adm = 2;
+    }
+    return 0;
+}

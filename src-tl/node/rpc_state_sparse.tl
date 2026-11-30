@@ -41,3 +41,13 @@ fn witness_more(p: u64, n: u64) -> u64 {
     }
     return sv_wiped[a];
 }
+
+// Admission sharded by sender (TL_SPV_SHARDS, node/spv.tl): not over the
+// sparse state (0: no shard).
+@total fn rpc_shard_slot() -> u64 {
+    return 0;
+}
+
+@total fn rpc_shard_child(slot: u64) -> u64 {
+    return 0;
+}

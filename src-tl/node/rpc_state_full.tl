@@ -22,3 +22,14 @@ fn rpc_slot_known(a20: u64, k32: u64) -> u64 {
 fn witness_more(p: u64, n: u64) -> u64 {
     return 0;
 }
+
+// Admission sharded by sender (TL_SPV_SHARDS, node/spv.tl): over the full
+// state each shard replays the stream into its own copy, so it needs no
+// reader slot (1: go on).
+@total fn rpc_shard_slot() -> u64 {
+    return 1;
+}
+
+@total fn rpc_shard_child(slot: u64) -> u64 {
+    return 0;
+}

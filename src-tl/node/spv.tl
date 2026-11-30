@@ -25,6 +25,10 @@ var spv_n_add: u64;           // of which the mempool took
 var spv_n_gin: u64;           // gin records posted
 var spv_n_gdrop: u64;         // and refused, the ring full
 var spv_said: u64;
+var spv_shslot: [u64; 8];     // shard j's reader slot (node/rpc_state_*.tl rpc_shard_slot)
+var spv_shpid: [u64; 8];      // shard j's pid (the mempool process)
+var spv_shpr: u64;            // the ready ring spv_pump starts at (round-robin)
+var spv_clr: u64;             // a shard: the pool clears it followed (SPV_C_CLR)
 var spv_c_stale: u64;         // the mempool process's words, as spv_pump last read them
 var spv_c_busy: u64;
 var spv_c_rep: u64;
@@ -78,11 +82,30 @@ fn spv_start() -> u64 {
     if vr_on == 0 || spv_role != 0 || st_fetch > st_fork_rd || imp_env(bufaddr(spv_k), 12, wmul(spv_dflt, wsub(1, st_fetch))) != 1 {
         return 0;
     }
+    // admission sharded by sender (TL_SPV_SHARDS, node/val_rpc.tl): a reader
+    // slot per shard past the first, reserved here as the store's reserved
+    // the mempool process's (node/rpc_state_*.tl rpc_shard_slot), as many
+    // shards as slots
+    spv_nsh = imp_env(bufaddr(spv_k_sh), 14, 1);
+    if spv_nsh > SPV_SH_MAX {
+        spv_nsh = SPV_SH_MAX;
+    }
+    if spv_nsh < 1 {
+        spv_nsh = 1;
+    }
     let mapped = spv_map();
     spv_m2 = nd_shm(SPV_M2);
     if mapped == 0 || spv_m2 == 0 {
         vr_fr_n = rfr_start(vr_fr_k);
         return 0;
+    }
+    let j = 1;
+    while j < spv_nsh && j < SPV_SH_MAX fuel SPV_SH_MAX {
+        spv_shslot[j] = rpc_shard_slot();
+        if spv_shslot[j] == 0 {
+            spv_nsh = j;
+        }
+        j = j + 1;
     }
     spv_sb = nd_mmap(SPV_SB);
     nd_pool_note(spv_sb, SPV_SB, ND_P_SPV_SB);
@@ -176,6 +199,20 @@ fn spv_take(typ: u64) -> u64 {
     return r;
 }
 
+// The next record of shard j's ready ring into spv_sb: its type, 0 none.
+fn spv_rget_sh(j: u64) -> u64 {
+    if j == 0 {
+        if spv_rdy == 0 {
+            return 0;
+        }
+        return spv_rget(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, spv_sbp(), SPV_SB);
+    }
+    if spv_rdyx == 0 || j >= SPV_SH_MAX {
+        return 0;
+    }
+    return spv_rget(spv_rdyj(j), SPV_RDY, spv_shw(j, 0), spv_shw(j, 8), spv_sbp(), SPV_SB);
+}
+
 // node_intake in the consensus process: the ready ring into the builder's
 // mempool for at most SPV_PUMP_US; 2 or 1 while it is busy (as
 // vr_poll_until's), 0 when it was empty.
@@ -183,20 +220,32 @@ fn spv_pump(now: u64) -> u64 {
     let t0 = imp_now_us();
     let k = 0;
     let more = 0;
-    while 1 fuel 18446744073709551615 {
-        let typ = 0;
-        if spv_rdy != 0 {
-            typ = spv_rget(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, spv_sbp(), SPV_SB);
+    // the shards' rings in turn (TL_SPV_SHARDS), each until empty, a
+    // different one first each call
+    let ns = spv_nsh;
+    if ns < 1 {
+        ns = 1;
+    }
+    if ns > SPV_SH_MAX {
+        ns = SPV_SH_MAX;
+    }
+    spv_shpr = wadd(spv_shpr, 1);
+    let q = 0;
+    while q < ns && more == 0 fuel SPV_SH_MAX {
+        let j = wadd(spv_shpr, q) % ns;
+        while 1 fuel 18446744073709551615 {
+            let typ = spv_rget_sh(j);
+            if typ == 0 {
+                break;
+            }
+            spv_take(typ);
+            k = wadd(k, 1);
+            if (k & 31) == 0 && imp_now_us() >= wadd(t0, SPV_PUMP_US) {
+                more = 1;
+                break;
+            }
         }
-        if typ == 0 {
-            break;
-        }
-        spv_take(typ);
-        k = wadd(k, 1);
-        if (k & 31) == 0 && imp_now_us() >= wadd(t0, SPV_PUMP_US) {
-            more = 1;
-            break;
-        }
+        q = q + 1;
     }
     spv_n_take = wadd(spv_n_take, k);
     let c = spv_ctlp();
@@ -290,11 +339,17 @@ fn spv_apply(op: u64, pn: u64) -> u64 {
 }
 
 fn spv_replay() -> u64 {
+    // sharded (TL_SPV_SHARDS): each shard's own cursor; shard 0 publishes
+    // their lowest as the replayed word the writer reads (spv_mr_pub)
+    let mr = SPV_C_MR;
+    if spv_nsh > 1 {
+        mr = spv_shw(spv_shi, 16);
+    }
     let k = 0;
     while k < 64 fuel 64 {
         let c = spv_ctlp();
         let w = load64(c + SPV_C_MW);
-        let r = load64(c + SPV_C_MR);
+        let r = load64(c + mr);
         if w == r {
             break;
         }
@@ -320,12 +375,33 @@ fn spv_replay() -> u64 {
         if pn > 0 {
             spv_cg(spv_m2p(), SPV_M2, wadd(r, SPV_EH), spv_sbp(), pn);
         }
-        store64(c + SPV_C_MR, wadd(r, len));
+        store64(c + mr, wadd(r, len));
         spv_apply(op, pn);
         store64(c + SPV_C_OPS, wadd(load64(c + SPV_C_OPS), 1));
         k = k + 1;
     }
     return k;
+}
+
+// Shard 0: the shards' lowest state cursor as the replayed word.
+fn spv_mr_pub() -> u64 {
+    if spv_nsh <= 1 || spv_shi != 0 {
+        return 0;
+    }
+    let c = spv_ctlp();
+    let lo = load64(c + spv_shw(0, 16));
+    let j = 1;
+    while j < spv_nsh && j < SPV_SH_MAX fuel SPV_SH_MAX {
+        let r = load64(c + spv_shw(j, 16));
+        if r < lo {
+            lo = r;
+        }
+        j = j + 1;
+    }
+    if lo > load64(c + SPV_C_MR) {
+        store64(c + SPV_C_MR, lo);
+    }
+    return 0;
 }
 
 // Peers' transactions the consensus process received, into the intake
@@ -392,6 +468,123 @@ fn spv_child_line(busy: u64, rep: u64) -> u64 {
     return 0;
 }
 
+// The mempool process (shard 0): shards 1 .. spv_nsh - 1 forked, their
+// cursors at the rings' and the stream's current positions first.
+fn spv_sh_fork() -> u64 {
+    let c = spv_ctlp();
+    let j = 0;
+    while j < spv_nsh && j < SPV_SH_MAX fuel SPV_SH_MAX {
+        store64(c + spv_shw(j, 16), load64(c + SPV_C_MR));
+        store64(c + spv_shw(j, 24), 0);
+        let s = 0;
+        while s < FW_MAX fuel FW_MAX {
+            store64(c + spv_fcw(j, s), load64(rfr_hdr(s) + 64));
+            s = s + 1;
+        }
+        j = j + 1;
+    }
+    flush();
+    na_eflush();
+    let me = nd_getpid();
+    j = 1;
+    while j < spv_nsh && j < SPV_SH_MAX fuel SPV_SH_MAX {
+        let pid = nd_fork();
+        if pid == 0 {
+            spv_shard(j, me, imp_pdeath(me));
+        }
+        if pid > 18446744073709547520 {
+            // no fork: the shards already forked partition by spv_nsh, so
+            // the count cannot shrink under them; the mempool process
+            // stops (its children with it: their death signal)
+            na_eputs(bufaddr(spv_m_shf), 32);
+            na_enum(j);
+            na_eput(10);
+            na_eflush();
+            spv_exit_group();
+        }
+        spv_shpid[j] = pid;
+        j = j + 1;
+    }
+    return 0;
+}
+
+var spv_m_sh: [u8; 16] = "node: mshard ";
+var spv_m_shf: [u8; 32] = "node: mshard fork failed ";
+var spv_m_sh1: [u8; 32] = " busy/rep/ops ";
+var spv_m_sh2: [u8; 16] = " adm ";
+
+// Shard j's loop (a child of the mempool process me): the state stream at
+// its own cursor (pool maintenance at each committed block), then its own
+// entries of the front workers' rings; nothing else.
+fn spv_shard(j: u64, me: u64, armed: PdArmed) -> u64 {
+    spv_shi = j;
+    rpc_shard_child(spv_shslot[j & 7]);
+    let c = spv_ctlp();
+    store64(c + spv_shw(j, 40), nd_getpid());
+    spv_clr = load64(c + SPV_C_CLR);
+    let busy = 0;
+    let rep = 0;
+    let idle = 0;
+    let next = wadd(imp_now_ms(), 1000);
+    while 1 fuel 18446744073709551615 {
+        let t0 = imp_now_us();
+        let did = spv_replay();
+        let t1 = imp_now_us();
+        if did > 0 {
+            rep = wadd(rep, wsub(t1, t0));
+        }
+        if load64(c + SPV_C_CLR) != spv_clr {
+            spv_clr = load64(c + SPV_C_CLR);
+            vr_pool_clear();
+        }
+        let k = vr_fr_drain(wadd(imp_now_us(), VG_IN_US));
+        if k > 0 {
+            did = wadd(did, k);
+        }
+        rpc_admit_flush();
+        spv_pend_pub();
+        if did > 0 {
+            busy = wadd(busy, wsub(imp_now_us(), t0));
+            idle = 0;
+        } else {
+            idle = wadd(idle, 1);
+            if idle < 32 {
+                nd_yield();
+            } else {
+                spv_nap(100);
+            }
+        }
+        let now = imp_now_ms();
+        if now >= next {
+            next = wadd(now, 1000);
+            store64(c + spv_shw(j, 32), busy);
+            store64(c + spv_shw(j, 48), wadd(load64(c + spv_shw(j, 48)), 1));
+            na_eputs(bufaddr(spv_m_sh), 16);
+            na_enum(j);
+            na_eputs(bufaddr(spv_m_sh1), 32);
+            na_enum(busy / 1000);
+            na_eput(47);
+            na_enum(rep / 1000);
+            na_eput(47);
+            na_enum(vr_n_blk);
+            na_eputs(bufaddr(spv_m_sh2), 16);
+            na_enum(vr_n_fr);
+
+            na_eputs(bufaddr(spv_m_rdy), 24);
+            na_enum(spv_n_rput);
+            na_eput(47);
+            na_enum(spv_n_rdrop);
+            vg_pool_stats();
+            na_eput(10);
+            na_eflush();
+            if nd_getppid() != me {
+                spv_exit_group();
+            }
+        }
+    }
+    return 0;
+}
+
 // armed: its death signal, made after the fork (#518)
 fn spv_child(armed: PdArmed) -> u64 {
     spv_role = 2;
@@ -404,6 +597,19 @@ fn spv_child(armed: PdArmed) -> u64 {
     // the RPC's front workers and the sender recovery workers, this
     // process's own, forked without the state they never read
     // (node/val_harness.tl vh_fork_idle)
+    // the shards (TL_SPV_SHARDS): before this process's first state read
+    // (each takes its own reader slot at its own; vh_fork_idle(1) claims
+    // this process's), so before the front workers, whose ring they share
+    // (mapped here first), and the recovery workers (a shard recovers what
+    // it needs itself)
+    if spv_nsh > 1 {
+        if vr_fr_k == 0 || rh_lfd == 0 {
+            spv_nsh = 1;
+        } else {
+            fw_map();
+            spv_sh_fork();
+        }
+    }
     vh_fork_idle(1);
     vr_fr_n = rfr_start(vr_fr_k);
     rcw_start(vg_recw);
@@ -424,6 +630,10 @@ fn spv_child(armed: PdArmed) -> u64 {
         did = did + spv_gin_drain();
         node_intake(imp_now_ms());
         rpc_admit_flush();
+        if spv_nsh > 1 {
+            spv_mr_pub();
+            spv_pend_pub();
+        }
         if did > 0 || wadd(wadd(vr_n_req, vg_n_iq_adm), vr_n_fr) != req0 {
             busy = wadd(busy, wsub(imp_now_us(), t0));
             idle = 0;

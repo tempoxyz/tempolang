@@ -3375,6 +3375,9 @@ fn m_txpool_status() -> u64 {
     if pl_count > p {
         q = pl_count - p;
     }
+    // the other admission shards' (TL_SPV_SHARDS, node/val_rpc.tl)
+    p = wadd(p, pl_sink_others(0));
+    q = wadd(q, pl_sink_others(1));
     rj_obj();
     rj_key(rk_pending_p);
     rj_qty(p);
