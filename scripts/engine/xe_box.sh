@@ -10,7 +10,14 @@
 #   STATE_FILES=xe bash scripts/engine/xe_box.sh pack OUT   scripts/harness/pack.sh with syms
 #   sudo -E bash scripts/engine/xe_box.sh run TAG BUNDLE [VAR=value ...]
 #                                                          one cold phase at TPS (150000) offered
-#   bash scripts/engine/xe_box.sh show TAG...              tps, block p50/p99, oom, peak memory, import
+#   sudo -E bash scripts/engine/xe_box.sh run-rust TAG [VAR=value ...]
+#                                                          the same load on Rust tempo ($SD/bin/tempo-reth,
+#                                                          reth's import of DS), same env and defaults; no
+#                                                          verify (it is the reference)
+#   bash scripts/engine/xe_box.sh show TAG...              tps, block p50/p99, CPU per tx, oom, peak memory,
+#                                                          import; fails on a TAG with a metric twice
+# A TAG that has results ($SD/results/TAG.*) is refused: FORCE=1 deletes them
+# (and the GROUP's .done list stage100.sh skips by) first.
 #   sudo -E bash scripts/engine/xe_box.sh d3run TAG BUNDLE [VAR=value ...]
 #                                                          the same over disk3 (tempolang@disk3, BUNDLE a
 #                                                          v2 bundle: disk3's or xe over disk3's,
@@ -29,8 +36,17 @@
 #                                                          counted (xe_chain_check.py): all_ok, or the
 #                                                          first bad block and its code; run does it
 #                                                          after each load
-# env: SD (/data/storage), DS (bloat1gf), TPS (150000), DURATION (60), MEM_CAP (24G:
-# the scoreboard's; a larger cap is a diagnostic row), VERIFY (1: run verifies
+# env, the same for every arm (run, run-rust, d3run; VAR=value arguments of
+# these names count as env): SD (/data/storage), DS (bloat1gf), TPS (150000),
+# DURATION (60), PHASES (cold), COLD (1), CPUS (0-7: the node's), MEM_CAP (24G:
+# the scoreboard's; a larger cap is a diagnostic row), REF_BUDGET (1: the
+# reference harness's node budget instead, tempo's bench-e2e.nu E2E_A_CPUS and
+# E2E_A_MEMORY: CPUS=REF_CPUS (0-7,16-23) and MEM_CAP=REF_MEM_CAP (60G)),
+# TXGEN_CPUS (default: the online CPUs outside CPUS and their cores' SMT
+# siblings), TXGEN_PIPES (default: one per TXGEN_PIPE_CPUS (8) of TXGEN_CPUS,
+# load.sh's ~40-55k tx/s a pipeline on 8 cores; at least 1), TXGEN_WORKERS
+# (default: load.sh's, one per CPU of a pipeline's share), TXGEN_SEND_ARGS
+# (--max-pending 0); TAG.env records what a run used. VERIFY (1: run verifies
 # its load's chain; 0 skips), VERIFY_BUNDLE (the verifier; default a
 # STATE_FILES=full FULL_R3=0 bundle of this checkout, packed once per commit
 # into $SD/bundle-verify-full-<commit>, so its roots never go through the r3
@@ -47,7 +63,7 @@ set -u
 R=$(cd "$(dirname "$0")/../.." && pwd); cd "$R" || exit 1
 export SD=${SD:-/data/storage}
 DS=${DS:-bloat1gf}
-cmd=${1:?usage: xe_box.sh setup|gate|pack|run|d3run|show|verify}; shift
+cmd=${1:?usage: xe_box.sh setup|gate|pack|run|run-rust|d3run|show|verify}; shift
 # the verifier's bundle (VERIFY_BUNDLE, or this checkout's STATE_FILES=full
 # FULL_R3=0 bundle: store/state_r3_none.tl, no r3 code linked), packed when
 # absent: keyed by the commit and, in a tree with changes, their sha256, so a
@@ -72,6 +88,41 @@ venv() {
   # shellcheck disable=SC2086 # VERIFY_ENV: VAR=value words
   env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME="${HOME:-/root}" TL_FULL_R3=0 ${VERIFY_ENV:-} "$@"
 }
+# a taskset list's CPUs, one per line (cpus_list 0-3,8 -> 0 1 2 3 8)
+cpus_list() { echo "$1" | tr ',' '\n' | awk -F- 'NF { for (c = $1; c <= ($2 == "" ? $1 : $2); c++) print c }'; }
+# the online CPUs outside a taskset list and its cores' SMT siblings, as a list
+cpus_off() {
+  _x=$(for c in $(cpus_list "$1"); do cat "/sys/devices/system/cpu/cpu$c/topology/thread_siblings_list" 2> /dev/null || echo "$c"; done | tr '\n' ',')
+  cpus_list "$(cat /sys/devices/system/cpu/online)" | grep -vxF -f <(cpus_list "$_x"; cpus_list "$1") |
+    awk 'NR == 1 { a = b = $1; next } $1 == b + 1 { b = $1; next } { printf "%s%s,", a, (a == b ? "" : "-" b); a = b = $1 } END { if (NR) printf "%s%s\n", a, (a == b ? "" : "-" b) }'
+}
+# the load's settings, every arm alike (header): VAR=value arguments of the
+# harness's own names exported first; then TAG.env says what the run used
+arm_env() { # tag args...
+  _t=$1; shift
+  for _a; do case $_a in CPUS=* | MEM_CAP=* | REF_BUDGET=* | REF_CPUS=* | REF_MEM_CAP=* | TPS=* | DURATION=* | PHASES=* | COLD=* | TXGEN_*=*) export "${_a?}" ;; esac; done
+  if [ "${REF_BUDGET:-0}" = 1 ]; then CPUS=${REF_CPUS:-0-7,16-23}; MEM_CAP=${REF_MEM_CAP:-60G}; fi
+  CPUS=${CPUS:-0-7}; MEM_CAP=${MEM_CAP:-24G}
+  TXGEN_CPUS=${TXGEN_CPUS:-$(cpus_off "$CPUS")}
+  [ -n "$TXGEN_CPUS" ] || { echo "xe_box: $_t: no CPU left for txgen outside CPUS=$CPUS and its SMT siblings: set TXGEN_CPUS" >&2; exit 1; }
+  _n=$(cpus_list "$TXGEN_CPUS" | wc -l); _pc=${TXGEN_PIPE_CPUS:-8}
+  TXGEN_PIPES=${TXGEN_PIPES:-$(( _n / _pc > 0 ? _n / _pc : 1 ))}
+  export DS CPUS MEM_CAP TXGEN_CPUS TXGEN_PIPES COLD=${COLD:-1} DURATION=${DURATION:-60} PHASES=${PHASES:-cold} TPS=${TPS:-150000} PROFILE=${PROFILE:-0}
+  export TXGEN_SEND_ARGS=${TXGEN_SEND_ARGS:---max-pending 0}
+  mkdir -p "$SD/results"
+  echo "DS=$DS CPUS=$CPUS MEM_CAP=$MEM_CAP REF_BUDGET=${REF_BUDGET:-0} TPS=$TPS DURATION=$DURATION PHASES=$PHASES COLD=$COLD TXGEN_CPUS=$TXGEN_CPUS TXGEN_PIPES=$TXGEN_PIPES TXGEN_WORKERS=${TXGEN_WORKERS:-} TXGEN_SEND_ARGS=$TXGEN_SEND_ARGS" > "$SD/results/$_t.env"
+  echo "xe_box: $_t: $(cat "$SD/results/$_t.env")" >&2
+}
+# a TAG's results must not exist (a rerun appended to them, and stage100.sh's
+# GROUP .done list skipped its load): refused, or deleted with FORCE=1
+tag_fresh() { # tag
+  case $1 in '' | *[!A-Za-z0-9._@+-]*) echo "xe_box: TAG $1: letters, digits and ._@+- only" >&2; exit 2 ;; esac
+  _old=$(ls -d "$SD/results/$1".* 2> /dev/null)
+  [ -n "$_old" ] || return 0
+  [ "${FORCE:-0}" = 1 ] || { echo "xe_box: TAG $1 has results ($(echo "$_old" | wc -l) files: $SD/results/$1.*): another TAG, or FORCE=1 to delete them" >&2; exit 1; }
+  echo "xe_box: FORCE=1: deleting $SD/results/$1.* (with its .done list)" >&2
+  rm -rf "$SD/results/$1".*
+}
 case $cmd in
 setup)
   for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo performance > "$g"; done
@@ -88,26 +139,30 @@ gate)
   kill $pids ;;
 pack)
   out=${1:?pack OUT}; mkdir -p "$(dirname "$out")"; TL_SYMS=1 sh scripts/harness/pack.sh "$out" ;;
-run)
-  tag=${1:?run TAG BUNDLE}; bundle=${2:?run TAG BUNDLE}; shift 2
-  export DS TL_FRONT_MEM=$bundle CPUS=0-7 MEM_CAP=${MEM_CAP:-24G} COLD=1 DURATION=${DURATION:-60} TXGEN_PIPES=4 TXGEN_CPUS=8-23,32-47 PROFILE=0 PHASES=cold
+run | run-rust)
+  if [ "$cmd" = run ]; then
+    tag=${1:?run TAG BUNDLE}; bundle=${2:?run TAG BUNDLE}; shift 2; impl=tempolang@mem; gi="imp-mem"
+    export TL_FRONT_MEM=$bundle
+  else
+    tag=${1:?run-rust TAG}; shift; impl=reth; gi="imp-reth"
+  fi
+  tag_fresh "$tag"; arm_env "$tag" "$@"
   # the imported datadir every run copies; a failed import can leave it empty
-  imp="$SD/dd/tempolang@mem-$DS"
-  [ -n "$(ls -A "$imp" 2> /dev/null)" ] || { rm -rf "$imp"; GROUP=imp-mem AXES=import sh scripts/storage/stage100.sh import tempolang@mem; }
-  [ -n "$(ls -A "$imp" 2> /dev/null)" ] || { echo "xe_box: import of $DS failed ($imp is empty)" >&2; exit 1; }
-  python3 scripts/engine/loadprof/psamp.py "$SD/results/$tag" 900 0.01 & sp=$!
-  rm -f "$SD/results/$tag.store" "$SD/results/$tag.chain"
-  # the node's chain (hashes and transaction counts, no raw blocks: verify
-  # replays the block store) for verify's check of every replayed block
-  env "$@" LOAD_STORE="$SD/results/$tag.store" LOAD_CHAIN="$SD/results/$tag.chain" XE_CHAIN_RAW=0 TPS=${TPS:-150000} TXGEN_SEND_ARGS="--max-pending 0" GROUP=$tag sh scripts/storage/stage100.sh load tempolang@mem || echo "xe_box: load $tag failed" >&2
-  kill $sp; wait $sp 2> /dev/null
-  ls -t "$SD"/logs/load-tempolang-$DS-*.log | head -1 > "$SD/results/$tag.logname"
+  imp="$SD/dd/$impl-$DS"
+  [ -n "$(ls -A "$imp" 2> /dev/null)" ] || { rm -rf "$imp"; GROUP=$gi AXES=import sh scripts/storage/stage100.sh import "$impl"; }
+  [ -n "$(ls -A "$imp" 2> /dev/null)" ] || { echo "xe_box: $impl import of $DS failed ($imp is empty)" >&2; exit 1; }
+  sp=; [ "$impl" = reth ] || { python3 scripts/engine/loadprof/psamp.py "$SD/results/$tag" 900 0.01 & sp=$!; }
+  # tempolang: its block store and its chain over RPC (hashes and
+  # transaction counts, no raw blocks) for verify
+  la=(); [ "$impl" = reth ] || la=(LOAD_STORE="$SD/results/$tag.store" LOAD_CHAIN="$SD/results/$tag.chain" XE_CHAIN_RAW=0)
+  env "$@" "${la[@]}" LOAD_LOGFILE="$SD/results/$tag.logname" GROUP="$tag" sh scripts/storage/stage100.sh load "$impl" || echo "xe_box: load $tag failed" >&2
+  [ -z "$sp" ] || { kill "$sp"; wait "$sp" 2> /dev/null; }
   # every xe row carries its chain's import by a full validator
-  [ "${VERIFY:-1}" = 0 ] || bash "$0" verify "$tag" ;;
+  [ "$impl" = reth ] || [ "${VERIFY:-1}" = 0 ] || bash "$0" verify "$tag" ;;
 d3run)
   tag=${1:?d3run TAG BUNDLE}; bundle=${2:?d3run TAG BUNDLE}; shift 2
-  export DS TL_FRONT_DISK3=$bundle CPUS=0-7 MEM_CAP=${MEM_CAP:-24G} COLD=1 DURATION=${DURATION:-60} PROFILE=0 PHASES=${PHASES:-cold}
-  export TXGEN_PIPES=${TXGEN_PIPES:-4} TXGEN_CPUS=${TXGEN_CPUS:-8-23}
+  export TL_FRONT_DISK3=$bundle
+  tag_fresh "$tag"; arm_env "$tag" "$@"
   # the datadir v2 import every run copies (stage100.sh's tempolang@disk3)
   imp3="$SD/dd/tempolang@disk3-$DS"
   [ -n "$(ls -A "$imp3" 2> /dev/null)" ] || { rm -rf "$imp3"; GROUP=imp-d3 AXES=import sh scripts/storage/stage100.sh import tempolang@disk3; }
@@ -120,9 +175,7 @@ d3run)
     impm="$SD/dd/tempolang@mem-$DS"
     [ -n "$(ls -A "$impm" 2> /dev/null)" ] || { rm -rf "$impm"; TL_FRONT_MEM=$full GROUP=imp-mem AXES=import sh scripts/storage/stage100.sh import tempolang@mem; }
   fi
-  rm -f "$SD/results/$tag.store" "$SD/results/$tag.chain"
-  env "$@" LOAD_STORE="$SD/results/$tag.store" LOAD_CHAIN="$SD/results/$tag.chain" XE_CHAIN_RAW=0 TPS=${TPS:-150000} TXGEN_SEND_ARGS="${TXGEN_SEND_ARGS:---max-pending 0}" GROUP=$tag sh scripts/storage/stage100.sh load tempolang@disk3 || echo "xe_box: d3run $tag failed" >&2
-  ls -t "$SD"/logs/load-tempolang-$DS-*.log | head -1 > "$SD/results/$tag.logname"
+  env "$@" LOAD_STORE="$SD/results/$tag.store" LOAD_CHAIN="$SD/results/$tag.chain" XE_CHAIN_RAW=0 LOAD_LOGFILE="$SD/results/$tag.logname" GROUP="$tag" sh scripts/storage/stage100.sh load tempolang@disk3 || echo "xe_box: d3run $tag failed" >&2
   [ "${VERIFY:-1}" = 0 ] || VERIFY_BUNDLE=$full bash "$0" verify "$tag" ;;
 verify)
   tag=${1:?verify TAG}
@@ -213,18 +266,26 @@ verify)
     else bad=$(( ${m:-0} + 1 )); why="the block store ends or does not read there"; fi
     echo "xe_box: verify $tag: FAIL: the replay of 1..$n stopped at block $bad (code $code$([ -n "$die" ] && echo ", validator exit $die")${why:+, $why}; caught up to ${m:-none}): $vo.out $vo.err"
   fi
+  # a rerun of verify replaces the TAG's import rows
+  sed -i '/"metric":"import_/d' "$SD/results/$tag.jsonl" 2> /dev/null || :
   printf '{"metric":"import_ok","value":%s,"verifier":"%s","verifier_sha256":"%s","verifier_r3":%s,"verifier_env":"TL_FULL_R3=0 %s"}\n' "$ok" "$vver" "$vsha" "$vr3" "${VERIFY_ENV:-}" >> "$SD/results/$tag.jsonl"
   printf '{"metric":"import_first_bad","value":%s}\n{"metric":"import_code","value":%s}\n{"metric":"import_blocks","value":%s}\n' "$bad" "$code" "${m:-0}" >> "$SD/results/$tag.jsonl"
   printf '{"metric":"import_chain_ok","value":%s}\n{"metric":"import_chain_lines","value":%s}\n{"metric":"import_chain_rows","value":%s}\n' "${cok:-null}" "${clines:-0}" "${crows:-0}" >> "$SD/results/$tag.jsonl"
   [ "$ok" = 1 ] ;;
 show)
+  st=0
   for t in "$@"; do
+    # an axis's metric twice: a TAG run twice into one file (before tag_fresh)
+    dup=$(awk -F'"' '{ a = ""; m = ""; for (i = 2; i < NF; i += 2) { if ($i == "axis") a = $(i + 2); if ($i == "metric") m = $(i + 2) }
+      if (m != "") c[a "." m]++ } END { for (k in c) if (c[k] > 1) printf " %s(x%d)", k, c[k] }' "$SD/results/$t.jsonl" 2> /dev/null)
+    [ -z "$dup" ] || { echo "xe_box: show $t: metrics more than once in $SD/results/$t.jsonl:$dup" >&2; st=1; continue; }
     printf '%s' "$t"
     for m in tps block_p50_ms block_p99_ms blocks cpu_us_tx cpu_cores import_ok import_first_bad; do
       printf ' %s=%s' $m "$(grep -ho "\"metric\":\"$m\",\"value\":[0-9.]*" "$SD/results/$t.jsonl" 2> /dev/null | head -1 | sed 's/.*://')"
     done
-    awk '$2 ~ /^load\.(oom|peak_rss_bytes|cgroup_peak_bytes)$/ { printf " %s=%s", substr($2, 6), $5 }' $SD/results/$t.load.tempolang@*.out 2> /dev/null
+    awk '$2 ~ /^load\.(oom|peak_rss_bytes|cgroup_peak_bytes)$/ { printf " %s=%s", substr($2, 6), $5 }' "$SD/results/$t".load.*.out 2> /dev/null
     echo
-  done ;;
+  done
+  exit $st ;;
 *) echo "xe_box.sh: unknown command $cmd" >&2; exit 2 ;;
 esac
