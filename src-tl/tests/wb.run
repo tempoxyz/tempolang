@@ -1,0 +1,6 @@
+# wb (docs/WORKBENCH.md): the tables tl0.syn generates (the lexer table,
+# literals, productions with levels), and a small program's tree and
+# resolution. tests/wb/run.sh (scripts/test.sh) runs the differential.
+gen src-tl/wb/lang/tl0.syn => tests/wb/tl0.gen
+parse src-tl/wb/lang/tl0.syn < tests/wb/reject_block.tl => tests/wb/reject_block.aterm
+resolve src-tl/wb/lang/tl0.syn src-tl/wb/lang/tl0.bind < tests/wb/reject_priv.tl => tests/wb/reject_priv.resolve

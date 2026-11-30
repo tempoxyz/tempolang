@@ -550,6 +550,15 @@ if [ -n "$drivers" ]; then
   took drivers
   echo "slowest drivers (s): $(sort -rn "$T/driver_times" | head -n 12 | tr '\n' ' ')"
 fi
+# tests/wb (docs/WORKBENCH.md): wb's generated tl0 front end (t_wb,
+# src-tl/tests/wb.files) against tl0c's hand-written one on every file and
+# program of src-tl, through wbref (tl0c's lexer and file scopes,
+# src-tl/tests/wbref.files; tests/wb/run.sh builds it when this shard did
+# not).
+if [ -x "$T/t_wb" ]; then
+  wbref=-; [ -x "$T/t_wbref" ] && wbref=$T/t_wbref
+  if sh tests/wb/run.sh "$T/t_wb" "$wbref" "$TL0C" > "$T/wb.log" 2>&1; then ok "tests/wb ($(grep -c '^PASS' "$T/wb.log") checks)"; else bad "tests/wb" "$(grep '^FAIL' "$T/wb.log" | head -n 3 | tr '\n' ' ')"; fi
+fi
 # tests/gens (src-tl/tl0c/gens.tl): each ok_X.tl, built by the drivers' tlc
 # (t_gens), runs to exit 0: a memo, a cache the ender empties or a stage
 # the compiler got wrong shows here, not only a build.

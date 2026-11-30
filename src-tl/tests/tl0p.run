@@ -1,0 +1,3 @@
+# tl0p (src-tl/wb/tl0p.tl): the tables wb emit generated from tl0.syn,
+# built in; its tree is wb's (the same golden as wb.run's).
+parse < tests/wb/reject_block.tl => tests/wb/reject_block.aterm

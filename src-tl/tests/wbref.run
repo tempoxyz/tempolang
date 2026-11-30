@@ -1,0 +1,5 @@
+# wbref (src-tl/wb/ref.tl): tl0c's own tokens and file scopes, which tests/wb/run.sh
+# compares wb against; here the two-file priv case: the priv helper of
+# the first file is a symbol of its own.
+tokens < tests/wb/reject_priv.tl => tests/wb/reject_priv.tokens
+scope < tests/wb/reject_priv.tl => tests/wb/reject_priv.scope

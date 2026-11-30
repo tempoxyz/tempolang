@@ -1,0 +1,26 @@
+4 I priv
+4 I fn
+4 I helper
+4 P (
+4 P )
+4 P ->
+4 I u64
+4 P {
+5 I return
+5 N 1
+5 P ;
+6 P }
+8 I fn
+8 I main
+8 P (
+8 P )
+8 P ->
+8 I u64
+8 P {
+9 I return
+9 I helper
+9 P (
+9 P )
+9 P ;
+10 P }
+11 $

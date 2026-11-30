@@ -1,0 +1,67 @@
+// tl0's name binding (docs/WORKBENCH.md), over the constructors of
+// tl0.syn: which names each construct declares, where, and which it
+// refers to. tests/wb checks the resolution against tl0c's (scope.tl's
+// file-private names) and by renaming: a program with every declaration
+// renamed and its references with it compiles to the same ELF.
+namespaces val type attr fn effect
+prelude fn exit read write wadd wsub wmul sar slt neg arena_alloc mmap load64 load8 store64 store8 argc argv mprotect call2 syscall6 bufaddr arena_reserve mulhi adc sbb carry rotl rotr not bswap prefetch calldepth
+prelude type u64 u8
+prelude attr result old fatal drop full trusted evict const fork chain block tx dynamic _
+keep main
+
+// A program: one global scope; each file a scope under it, where the
+// file's priv items are declared (so only the file sees them).
+Program.Program: let global = new root; scope $1 global
+File.File: let file = new global; scope $1 file
+
+Item.ModAttr: skip $2
+Item.Fn: let pub = $2 ? file : global; decl $3 fn in pub; let f = new cur; scope $1 f; with $1 attr; scope $4 f; scope $5 f; scope $6 f
+Item.Var: let pub = $2 ? file : global; decl $3 val in pub; with $1 attr
+Item.Const: let pub = $2 ? file : global; decl $3 val in pub; with $1 attr
+Item.Struct: let pub = $2 ? file : global; decl $3 type in pub; with $1 attr
+Item.Enum: let pub = $1 ? file : global; decl $2 type in pub
+Item.Unit: decl $1 type in global
+Item.Sealed: decl $1 type in global
+Item.Session: decl? $1 type in global
+Item.Gen: decl $1 type in global
+
+// Effect names (tl0c/effects.tl) are atoms: every @effect or @grant
+// naming one refers to the same one.
+Attr.Effect: decl? $1 effect in global
+Attr.Grant: decl? $1 effect in global
+AArg.RetKV: with $1 attr
+AArg.KV: skip $2
+AArg.Named: ref $1 val; with $2 attr
+Param.Param: decl $1 val in cur
+
+UnitDef.Until: ref $1 fn
+UnitDef.Eq: with $1 fn
+UnitDef.Of: ref $1 type
+SealDef.Call: ref $1 fn; skip $2
+SealDef.Eq: ref $1 fn
+
+SessRule.Init: decl? $1 type in global; ref $2 fn
+SessRule.End: decl? $1 type in global; ref $2 fn
+SessRule.Step: decl? $1 type in global; decl? $2 type in global; ref $3 fn
+SessRule.Parks: ref $1 val
+SessRule.Uses: decl? $1 type in global; ref $2 fn
+SessRule.Drain: ref $1 fn
+GenClause.Ends: ref $1 fn
+GenClause.Counter: ref $1 val
+GenClause.Grows: ref $1 fn
+GenClause.Protects: ref $1 val|fn
+GenClause.Reads: ref $1 val|fn
+
+Type.Named: ref $1 type
+
+// A block's statements see the lets before them: each let opens a scope
+// for the statements after it, so a later let of the same name shadows.
+Block.Block: let b = new cur; scope $1 b; seq $1
+Stmt.Let: decl $1 val in next
+Stmt.Match: with $2 attr
+Fuel.Name: ref $1 val
+
+// A call names a function (or an enum, as a cast): tl0 keeps functions
+// apart from values, so a var and a fn may share a name.
+Exp.CallN: ref $1 fn|type
+Exp.Var: ref $1 val|type
