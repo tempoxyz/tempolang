@@ -3,6 +3,8 @@
 // device (store/v2_sim.tl keeps the state file below them), so a power
 // loss tears, drops and reorders WAL writes with the state's.
 
+@deterministic;
+
 var v2wd_isopen: u64;
 var v2wd_ctr: u64;
 

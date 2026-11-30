@@ -6,6 +6,8 @@
 // it halts. It halts through rt_fatal, which exits in src-tl/rt.tl and traps
 // in src-tl/spf/rt_core.tl, where exit is not allowed.
 
+@deterministic;
+
 const SPAN_BAD = 70;
 
 @total @span(base, n * 8) @pre(i < n) fn span_ld64(base: u64, n: u64, i: u64) -> u64 {

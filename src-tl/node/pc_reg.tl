@@ -17,6 +17,8 @@
 // keccak(sender || salt) to start with four zero bytes (masterId = bytes
 // 4..7) and a valid master (not zero, virtual or a TIP-20 address).
 
+@deterministic;
+
 const RG_E_UNREG = 0xda56842c;          // VirtualAddressUnregistered()
 
 // The registration's externs, computed on the host from its arguments at a

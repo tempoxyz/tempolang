@@ -19,6 +19,8 @@
 //
 // Checked: the store reads keep the spans store/v2.tl declares.
 
+@deterministic;
+
 const SD2R_TRIES = 8;
 
 var sd2r_on: u64;                 // 1: this process is a reader

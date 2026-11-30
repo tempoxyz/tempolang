@@ -5,6 +5,8 @@
 // Storage is walked straight over state.tl's slot table (sx_ent, as
 // sto_slot does, but in one pass per account instead of one per slot).
 
+@deterministic;
+
 var er_b: [u8; 160];      // address || balance || code hash || slot key || value
 var er_ready: u64;
 

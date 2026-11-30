@@ -3,6 +3,8 @@
 // disk3 build without xe (node/sources.sh without D3_XE=1): no xe block
 // is ever handed to the stager, so staging one is a failure (95).
 
+@deterministic;
+
 fn d3e_stx_stage(off: u64, n: u64, num: u64) -> u64 {
     return 95;
 }

@@ -50,6 +50,8 @@
 // Exits: 93 a commit, a root or an overlay move here; 95 the overlay
 // full; 98 no view after D3R_TRIES (node/state_disk2_rd.tl's).
 
+@deterministic;
+
 const D3R_AE = 160;          // account: addr (24) | 24 written | 32 exists | 40 nonce | 48 balance | 80 code hash | 112 cc | 144 wipe | 152 its cell
 const D3R_SE = 112;          // slot: addr (24) | 24 slot | 56 written | 64 write position | 72 value | 104 its cell
 const D3R_AN = 262144;       // records at most (a base sizes the index for itself: d3r_base_begin)
@@ -139,14 +141,16 @@ var d3r_ixcap: [u64; 2];     // the index's cells in use, accounts and slots (po
 var d3r_wp: u64;
 var d3r_ab: u64;
 var d3r_sb: u64;
-var d3r_aix: u64;
-var d3r_six: u64;
+// The overlay's index and the store-read caches are homed by store/v3_rt.tl's
+// keyed hash (v3t_ahash, v3t_shash), so their layout follows its key.
+@keyed(v3t_k0) var d3r_aix: u64;
+@keyed(v3t_k0) var d3r_six: u64;
 var d3r_jb: u64;
 var d3r_cent: u64;
 var d3r_cb: u64;
 var d3r_rb: u64;             // a store code read
-var d3r_ca: u64;
-var d3r_cs: u64;
+@keyed(v3t_k0) var d3r_ca: u64;
+@keyed(v3t_k0) var d3r_cs: u64;
 var d3r_n_chit: u64;         // store reads the epoch's cache answered
 var d3r_an: u64;
 var d3r_sn: u64;

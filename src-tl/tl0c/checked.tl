@@ -150,7 +150,7 @@ var mt_l1: [u64; SF_FN];
 var mt_sym: [u64; SF_FN];
 var mt_tot: [u8; SF_FN];
 var mt_tr: [u64; SF_FN];
-var mt_det: [u8; SF_FN];        // @deterministic (tl0c/det.tl)
+var mt_det: [u8; SF_FN];        // 1 @deterministic, 2 @nondeterministic (tl0c/det.tl)
 // @refines(REF, ABS): REF's token + 1 and ABS's (0: none); @unrefined:
 // its reason's token + 1 (scripts/meter.sh's refinement lines)
 var mt_rf: [u64; SF_FN];
@@ -341,6 +341,27 @@ fn tl0c_meter0() -> u64 {
                 prs = 0;
                 t = t + 1;
             }
+        } else if depth == 0 && dt_item_at(t) != 0 {
+            // a world item (tl0c/det.tl): its names are this file's seams
+            // (the world's, not counted as deterministic)
+            let len = dt_item_at(t);
+            if len > MAX_TOK || t >= MAX_TOK - len {
+                fail_at(1, 0);
+            }
+            let e = t + len;
+            let j = t + 3;
+            let it = 0;
+            while it < MAX_TOK && j < e fuel MAX_TOK {
+                it = it + 1;
+                let y = dt_id(j);
+                if y < SYM_CAP && (dt_isp(j + 1, P_COMMA) || dt_isp(j + 1, P_SEMI)) {
+                    dt_seam[y] = 1;
+                }
+                j = j + 1;
+            }
+            pl = 0;
+            pdet = 0;
+            t = e;
         } else if depth == 0 && tok_kind[t] == TK_IDENT && tok_val[t] == S_FN && un_tk(t + 1) == TK_IDENT {
             if mt_n == SF_FN {
                 t0_lim(7);
@@ -352,7 +373,7 @@ fn tl0c_meter0() -> u64 {
             mt_sym[mt_n] = un_tv(t + 1);
             // ptot is 0 or 1.
             mt_tot[mt_n] = ptot != 0;
-            mt_det[mt_n] = pdet == 1;
+            mt_det[mt_n] = pdet & 3;
             pdet = 0;
             mt_rf[mt_n] = prf;
             mt_ra[mt_n] = pra;
@@ -415,6 +436,9 @@ fn tl0c_meter0() -> u64 {
     let nt = 0;
     let nl = 0;
     let nd = 0;
+    let ne = 0;
+    let nef = 0;
+    let ns = 0;
     let i = 0;
     while i < mt_n fuel SF_FN {
         let l0 = mt_l0[i];
@@ -422,12 +446,23 @@ fn tl0c_meter0() -> u64 {
         // A function ends on or after its first line, and lines number
         // at most MAX_SRC. Functions share at most a line with each other,
         // so each sum stays at most MAX_SRC + SF_FN < 2^32.
-        if l0 > l1 || l1 > MAX_SRC || nc >= 4294967296 || nt >= 4294967296 || nl >= 4294967296 || nd >= 4294967296 {
+        if l0 > l1 || l1 > MAX_SRC || nc >= 4294967296 || nt >= 4294967296 || nl >= 4294967296 || nd >= 4294967296 || ne >= 4294967296 || nef >= 4294967296 || ns >= 4294967296 {
             fail_at(1, 0);
         }
         let n = l1 - l0 + 1;
-        if (dmode == 1 || mt_det[i] != 0) && (dmode & 2) == 0 {
-            nd = nd + n;
+        let y = mt_sym[i];
+        if y >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if mt_det[i] == 2 {
+            ne = ne + n;
+            nef = nef + 1;
+        } else if (dmode == 1 || mt_det[i] == 1) && (dmode & 2) == 0 {
+            if dt_seam[y] != 0 {
+                ns = ns + n;
+            } else {
+                nd = nd + n;
+            }
         }
         if mt_tot[i] || (mode == 0 && mt_tr[i] == 0) {
             nc = nc + n;
@@ -451,12 +486,22 @@ fn tl0c_meter0() -> u64 {
     put_num(nl);
     put(10);
     // D <deterministic lines> <1 if the file carries the escape>
+    // <escaped functions> <their lines> <seam function lines> <the file's
+    // mode: 0 none, 1 @deterministic;, 2 @nondeterministic(..);, 3 both>
     // (tl0c/det.tl; scripts/meter.sh)
     put('D');
     put(' ');
     put_num(nd);
     put(' ');
     put_num((dmode >> 1) & 1);
+    put(' ');
+    put_num(nef);
+    put(' ');
+    put_num(ne);
+    put(' ');
+    put_num(ns);
+    put(' ');
+    put_num(dmode);
     put(10);
     i = 0;
     while i < mt_n fuel SF_FN {

@@ -42,6 +42,8 @@
 //    sender first posts its jobs with the sender, j + 58, and was not hit).
 //    The job is decoded again by rcw_one with the sender as the job's.
 
+@deterministic;
+
 const PRL_J = 336;                 // a job's bytes 336..368: the fee payer's balance slot (rcw_cls, a 0x76 job)
 const PRL_W = 64;                  // a record: the balance slot (32), the payer it is of (20), 1 at 52 when set
 const PRL_TAB = 8388608;           // MP_N * PRL_W

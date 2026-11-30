@@ -4,6 +4,8 @@
 // low-s rule); output is the 32-byte word 1 on success, else empty. Gas is
 // charged either way (pc_call).
 
+@deterministic;
+
 @span(buf, len) fn pc_p256(buf: u64, off: u64, len: u64) -> u64 {
     pc_out_len = p256_verify_precompile(pc_inp(buf, off, len), len, pc_outp());
     return 0;

@@ -9,6 +9,8 @@
 // Tables, journal, root and semantics: docs/ARCHITECTURE.md, "State
 // tables (store/state.tl)".
 
+@deterministic;
+
 // hot fields first: a read touches bytes 0..112
 const ST_A_ADDR = 0;      // table key: the address, zero padded to 32
 const ST_A_EXISTS = 32;
@@ -206,6 +208,12 @@ const ST_FIX = 35184372088832;    // 0x200000000000
 const ST_FIX_AL = 1073741824;
 var st_fix: u64;
 var st_fixp: u64;
+
+// The store's memory and process system calls, each the syscall(s) with
+// argument and result handling only: anonymous and memfd mappings shared
+// with forked rebuild workers, munmap, prctl(PR_SET_PDEATHSIG) and wait4
+// (retried on EINTR).
+world state_os { spawn: st_mapat, st_shm_over, st_shm_back, st_shmap, st_unmap, st_pdeath, st_wait; }
 
 // n zeroed bytes (MAP_NORESERVE) at address a, else anywhere.
 @trusted("mmap(2) of n read-write private anonymous MAP_NORESERVE bytes at a with MAP_FIXED_NOREPLACE (never over an existing mapping; one the kernel placed elsewhere is unmapped), else the mmap builtin, which halts when the mapping fails: maps at least n bytes") @span(return, n) fn st_mapat(a: u64, n: u64) -> u64 {
@@ -2678,7 +2686,7 @@ fn st_wait(pid: u64) -> u64 {
 }
 
 // 0: every slot hashed by nw workers.
-fn st_par_hash(nw0: u64) -> u64 {
+@nondeterministic("forks the slot-key hashing workers (getpid, fork, exit_group inline); each hashes a fixed contiguous range of the slot slab and a failed worker makes the caller hash in one process, so the keys are the same") fn st_par_hash(nw0: u64) -> u64 {
     let nw = nw0;
     if nw > ST_PAR_MAX {
         nw = ST_PAR_MAX;
@@ -2830,7 +2838,7 @@ fn st_load_count(a: u64, k: u64) -> u64 {
 // Once a process (a snapshot load's rebuild): a later call is not done, so
 // st_compact builds serially.
 var st_par_ran: u64;
-@once fn st_compact_par() -> u64 {
+@nondeterministic("forks the parallel storage-trie rebuild workers (getpid, fork, exit_group inline); tasks go to workers by a fixed least-loaded order over the account records, roots come from each trie's contents, and a failed worker falls back to the serial build") @once fn st_compact_par() -> u64 {
     if st_par_ran == 1 {
         return 1;
     }

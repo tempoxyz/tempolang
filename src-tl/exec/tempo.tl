@@ -14,6 +14,8 @@
 //   tempo_account_call(account20, inp, in_len, gas, env)     (0xef shim, T14+)
 // both answering IF_OK / IF_UNAVAILABLE / IF_NOT_PRECOMPILE with if_pc_*.
 
+@deterministic;
+
 // Block-env record (same offsets as node/iface.tl's BE_*).
 const TPE_NUMBER = 0;
 const TPE_TIMESTAMP = 8;

@@ -2,6 +2,8 @@
 // (rlp_hdr/rlp_list/rlp_str/rlp_fixed/rlp_uint/rlp_u64/rlp_bool, rd_*,
 // RLP_E_*) is the shared src-tl/rlp.tl, linked ahead of this file.
 
+@deterministic;
+
 // A decode table full: past the shared decoder's codes (RLP_E_TRAILING 11,
 // RLP_E_DEPTH 12).
 const RLP_E_CAP = 13;

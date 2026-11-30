@@ -12,6 +12,8 @@
 // vt_committed would. Off (or when a ring cannot be mapped) the validator
 // is one process, as before. Names spv_.
 
+@deterministic;
+
 var spv_ppid: u64;
 var spv_pid: u64;
 var spv_m2: u64;
@@ -43,6 +45,8 @@ var spv_drain_us: u64;        // and its time (us)
 var spv_l_drain: u64;         // the last drain's records (the P line's dr=)
 
 
+// World seam (tl0c/det.tl): the sleep.
+world spv_os { clock: spv_nanosleep; }
 // Raw syscalls without memory arguments, and the calls into files that are
 // not checked yet, each a one-line audited forwarder.
 @total fn spv_nanosleep() -> u64 { return syscall6(35, bufaddr(spv_ts), 0, 0, 0, 0, 0); }

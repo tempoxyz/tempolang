@@ -72,6 +72,8 @@
 // role; a step in a process of another role halts (XN_HALT) naming the pid
 // and the call site.
 
+@deterministic;
+
 const XN_HALT = 96;       // a topology call in the wrong process, or a bad table
 const XN_DEAD = 97;       // the supervisor stopped the topology: a role died
 

@@ -25,6 +25,8 @@
 // answers J lines (so recorded fixtures replay), and from getrandom once it
 // listens over HTTP (rh_lfd).
 
+@deterministic;
+
 const FLT_MAX = 1024;
 const FLT_JCAP = 16384;
 const FLT_IDB = 16384;         // FLT_MAX * 16: flt_id's bytes
@@ -86,6 +88,9 @@ var rk_pending_flt: [u8; 8] = "pending";
     fltq_tx = nd_mmap(FLTQ_TB);
     return 0;
 }
+
+// the world seam: thin syscall wrappers a simulation world replaces
+world rpc_filter_os { clock: flt_now; rand: flt_getrandom; }
 
 fn flt_now() -> u64 {
     syscall6(228, 1, bufaddr(flt_ts), 0, 0, 0, 0);

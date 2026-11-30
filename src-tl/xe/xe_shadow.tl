@@ -11,6 +11,8 @@
 // not at a state root blocks later. Shadow runs are slow (a flush and a
 // gather per transaction): a check, never a measurement.
 
+@deterministic;
+
 var xe_sh_k: u64;      // the transaction planned + 1, 0 none
 var xe_sh_ok: u64;     // transactions compared equal
 var xe_sh_b: u64;      // the planned receipt tail (XE_RT2 bytes)

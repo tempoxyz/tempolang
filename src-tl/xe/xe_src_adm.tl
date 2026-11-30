@@ -35,6 +35,8 @@
 // block's refs return to the queue (xsa_back). xsa_live counts admission's
 // refs only then.
 
+@deterministic;
+
 const XSA_N = 131072;          // refs: admission's pool slots (XAD_POOL)
 const XSA_NM = 131071;
 const XSA_OUT = 2;             // popped (in a block being built or sealed)

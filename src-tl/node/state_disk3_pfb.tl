@@ -38,6 +38,8 @@
 // pf blocks .. keys .. held .. filled a/s .. misses a/s .. pages .. ios ..
 // over ..", over the keys a full list or batch dropped.
 
+@deterministic;
+
 const D3PF_FLUSH = 16128;          // V3K_CAP - 256: a batch is read before the list fills
 const D3PF_EVERY = 64;             // blocks between two stats lines
 const D3PF_KAB = 327680;           // V3K_CAP * 20: the list's addresses, packed

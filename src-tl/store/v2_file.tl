@@ -5,6 +5,8 @@
 // with fallocate in whole steps (v2d_grow); a filesystem that refuses
 // fallocate gets ftruncate (sparse).
 
+@deterministic;
+
 const V2D_EINTR = 18446744073709551612;   // -4
 
 var v2d_fd: u64;
@@ -13,6 +15,10 @@ var v2d_bytes: u64;
 var v2d_st: [u8; 256];
 var v2d_ts: [u8; 16];
 var v2d_path: [u8; 4096];
+
+// The datadir file's syscalls (store/v2_sim.tl defines the same functions
+// over the simulated disk).
+world v2_file_os { disk: v2d_open_fd, v2d_grow_fd, v2d_pread1, v2d_pwrite1, v2d_sync, v2d_drop_fd, v2d_close; }
 
 // 0 opened with data, 1 opened empty (new), 6 locked, 7 cannot open (or
 // missing, without create).

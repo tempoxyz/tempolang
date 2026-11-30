@@ -17,6 +17,8 @@
 // decoder and the encoder) carry a @rec(WT_REC) depth: a 64-nibble key's
 // path has at most 130 nodes, so WT_REC halts only on a corrupt trie.
 
+@deterministic;
+
 const WT_MAXN = 4194304;      // nodes per block
 const WT_DATA = 268435456;    // per-block bytes (paths, values, child arrays)
 const WT_TCAP = 4194304;      // witness table slots (power of two)

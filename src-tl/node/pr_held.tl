@@ -35,6 +35,8 @@
 // of the unfinalized chain per selection. TL_PURGE=0 turns it off (the
 // tests' canary: every such entry read again). Names mh_.
 
+@deterministic;
+
 const MH_D = 64;                   // unfinalized ancestors tracked (deeper ones read state)
 var mh_k: [u8; 16] = "TL_PURGE=";
 var mh_on: u64;                    // 0 not read yet, 1 off, 2 on

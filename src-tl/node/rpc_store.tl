@@ -5,6 +5,8 @@
 // rs_tx_key, rs_tx_num and rs_tx_idx of rs_txht words, fixed by rpc_init
 // (@once) before it maps them. The readers are node/rpc_leaf.tl's.
 
+@deterministic;
+
 // Word e of the cap-word table tab (0 past it); its store (none past it).
 @total @span(tab, cap * 8) fn rs_wget(tab: u64, cap: u64, e: u64) -> u64 {
     if e >= cap {

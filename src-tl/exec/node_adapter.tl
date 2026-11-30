@@ -13,6 +13,8 @@
 // tp_write_back). The EIP-7610 collision check asks state_has_storage for
 // addresses whose slots were never loaded.
 
+@deterministic;
+
 var na_inited: u64;
 var na_full_state: u64;    // 1 when the node answers account absence authoritatively (full state or witness):
                            // enables the EIP-2935 skip and the fork-marker deploys

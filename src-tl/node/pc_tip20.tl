@@ -11,6 +11,8 @@
 // (| transfer_policy_id u64 at offset 20), total_supply 8, balances 9,
 // allowances 10, permit_nonces 11, paused 12, supply_cap 13.
 
+@deterministic;
+
 const T20_ROLES = 0;
 const T20_TOTAL = 8;
 const T20_BAL = 9;

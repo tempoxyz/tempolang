@@ -12,6 +12,8 @@
 // publisher that lags (a long verify, a stalled consensus loop) makes the
 // RPC hold earlier, never admit more. Names vrh_.
 
+@deterministic;
+
 const VRH_STALE_MS = 500;
 const VRH_C_INFL = 120;    // spv's shared words (node/val_rpc.tl SPV_C_*): the in-flight count
 const VRH_C_INFT = 128;    // and the monotonic ms (imp_now_ms) it was counted at

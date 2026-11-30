@@ -7,6 +7,8 @@
 // be non-empty (an empty value is a delete in mpt.tl). Calls nest like marks:
 // each trie_begin starts a trie that the next trie_root closes.
 
+@deterministic;
+
 const STI_DEPTH = 64;
 var sti_marks: [u64; STI_DEPTH];
 @capacity(STI_DEPTH, fatal) var sti_depth: u64;

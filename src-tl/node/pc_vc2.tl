@@ -36,6 +36,8 @@
 // are parsed by pc_ip.tl (std's SocketAddr / IpAddr, IPv4 and IPv6); string
 // arguments decode as in pc_vc.tl (vc_arg_str, vc_sput).
 
+@deterministic;
+
 const V2_E_ALREADY_INIT = 0x0dc149f0;    // AlreadyInitialized()
 const V2_E_INGRESS = 0x8591b353;         // IngressAlreadyExists(string)
 const V2_E_EMPTY_V1 = 0x77c218dd;        // EmptyV1ValidatorSet()

@@ -84,6 +84,8 @@
 // cache never saw runs hot and the chain must differ
 // (tests/node/xe_x3/run.sh).
 
+@deterministic;
+
 const X3_AR = 128;                 // an account's cache record
 const X3_ARB = 134217728;          // XI_MAX * X3_AR
 const X3_AFE = 0;                  // the epoch its facts (flags byte) were filled in, 0 none

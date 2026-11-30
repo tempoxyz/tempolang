@@ -52,6 +52,8 @@
 // merge_us the selection's, lres_us the finalization poll's, root_us the
 // execution's roots and seal_us the seal's (@budget lines below).
 
+@deterministic;
+
 const XPP_CAP = 8388608;             // block bytes: PR_CAP
 const XPP_REFB = 131072;             // PR_MAXTX * 4: a block's refs
 const XPP_ROUNDS = 4;                // executions a block, at most

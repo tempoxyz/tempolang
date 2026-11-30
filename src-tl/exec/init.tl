@@ -7,6 +7,8 @@
 // Node-safe: only files a node build links (no root.tl, store/, json).
 // Prefix ei_.
 
+@deterministic;
+
 var ei_ready: u64;
 
 fn exec_init() -> u64 {

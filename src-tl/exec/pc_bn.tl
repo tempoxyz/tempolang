@@ -2,6 +2,8 @@
 // crypto/bn254_precompile.tl straight from pc_call). pc_* contract as in
 // precompile.tl: return 0 ok / 1 failure, set pc_gas, pc_out, pc_out_len.
 
+@deterministic;
+
 var pcb_in: [u8; 192];
 
 // pcb_in[0..n) = the input bytes [s, s+n), zero past its end.

@@ -1396,7 +1396,7 @@ fixed point. Measured Nov 28 on bench machines:
   gain.
 - Moderato sync from genesis (scripts/node-replay/run.sh NET=moderato, the
   hillclimb build, a bench machine): every block through the last summary matched state root, receipts, bloom and gas (last=367999 rcpt_ok=367999 state_ok=367999 all_ok=368000 txs_total=9623502 wall_ms=3915944 boundary_ok=17 0). The public RPC limits it to
-  ~94 blocks/s, so the 46.3M-block chain needs a block archive, not RPC.
+  `94 blocks/s, so the 46.3M-block chain needs a block archive, not RPC.
 - Not measured: the gens memoisation on the validator's landed path (the
   builder bench in the gens section measured -0.036% instructions).
 
@@ -1903,17 +1903,125 @@ it. Node builds change only by the keyed hashing (node/hex.tl's new
 functions and the two tables' homes). seed/ is bootstrap --update's output
 and a fixed point.
 
+### Default on: node/, exec/, store/, xe/
+
+The rule is the default in node/, exec/, store/ and xe/ as it was in
+consensus/, proto/ and world/: every .tl file of these directories but
+their drivers/ carries `@deterministic;` (gen0 writes it into every module
+it generates) or `@nondeterministic("why");`, and scripts/meter.sh --check
+fails on a file with functions and neither ("Determinism scope" in
+ARCHITECTURE.md), so a new file is checked without anyone asking. tl0c
+cannot see paths (a build is files joined by 0x1c), which is why the
+marker is written once per file and the meter enforces it, rather than the
+compiler reading a directory.
+
+What changed in tl0c/det.tl:
+
+- `@nondeterministic("why") fn f` is a function's escape, the narrowest
+  one: f is no root, a call to it ends the reach as a seam's does, it is
+  207 inside a fold, and the meter counts its lines as escaped
+  ("Determinism escape ratchet"). Before a var it is 60, and with
+  `@deterministic` on the same function 60.
+- A parameter or let shadows a global of its name for 204's address
+  taint: rt.tl's `var src` holds no address, but a function that stored an
+  mmap address into a local named src tainted the global, so every
+  parameter named src in the program was an address (crypto/x86_jit.tl's
+  `8 * src`).
+- rt.tl and sys.tl declare their own seams (world rt: flush, rt_retry,
+  read_all; world os: the sys_* file, process and argument calls), so a
+  program has the OS world whether or not its list names world/os.tl
+  (which stays, empty). check0 prints the determinism line only for a
+  program with a root, an escape or a violation.
+- The report adds `escapes E escape_calls C`. scripts/meter.d/det.sh
+  prints three meters: `deterministic` (seam functions, named by a world
+  item of their own file, are the world's and no longer count),
+  `det_escaped` (the lines of escaped files and functions) and
+  `det_unmarked` (scope files with neither marker), each with its ratchet
+  in ARCHITECTURE.md.
+
+Applied: 235 functions became seams in 47 new world items next to them
+(spawn 105, disk 57, clock 29, env 21, net 11, out 9, rand 3), and 51
+functions carry an escape with its reason: the forked workers' bodies and
+their spin-waits (node/import.tl's TL_PAR workers and committer wait,
+node/fpx.tl, the warm builder's hand-off, store/state.tl's parallel hash
+and compaction, store/trie_async.tl's root verifiers), the JSON-RPC
+server's socket loops (node/rpc_fw.tl, rpc_http.tl, rpc_workers.tl,
+rpc_ws.tl), the metrics process (node/val_harness.tl), the proposer's
+speculative-build wait (node/propose.tl pr_fx_take) and the statetest and
+blocktest entries' argc. A thin wrapper (the syscall and its marshalling)
+is a seam; a function that mixes a source with logic is escaped, and the
+escapes that a few extracted lines would turn into seams are listed in the
+lane's notes (most are an inline sched_yield where node/hex.tl's nd_yield
+seam exists). No statement changed.
+
+| dir | deterministic function lines before (8202b934) | after | without drivers/ |
+|---|---|---|---|
+| node | 938 of 115,352 (0.8%) | 111,443 (96.6%) | same (no drivers) |
+| exec | 0 of 24,317 | 18,305 (75.3%) | 18,305 of 18,606 (98.4%) |
+| store | 0 of 52,103 | 33,522 (64.3%) | 33,522 of 35,173 (95.3%) |
+| xe | 0 of 27,248 | 23,289 (85.5%) | 23,289 of 23,492 (99.1%) |
+| src-tl | 25,372 of 437,259 (5.8%) | 210,584 of 437,362 (48.1%) | |
+
+The rest of each directory is seams (3,327 lines tree-wide) and escapes
+(4,225 lines: 51 functions and net/p2p_fetch.tl). consensus/ and proto/
+show 99.5% now only because their seam functions stopped counting.
+
+Keyed tables in scope: besides the mempool's and the RPC pool's,
+store/v3_rt.tl's record index and overflow (v3t_aix, v3t_six, v3t_ast,
+v3t_sst) and node/state_disk3_rd.tl's overlay index and caches, homed by
+the same hash, are `@keyed(v3t_k0)`; node/state_disk3_dix.tl's digest cells
+and stash `@keyed(d3d_seed)` (d3d_stat a fold); xe/xe_aix.tl's account index
+`@keyed(xai_k0)`, each with its hash and probe functions. No walk of them
+outside their own code reaches a result: eviction runs a clock hand in
+entry order, commits and wipes walk slabs and lists in insertion order.
+The rule sees one key word per table (v3t_k1..k6 and xai_k1..k2 are read
+unchecked) and only loops that name the table's global, so the walks
+through v3_rt's span accessors were read by hand.
+
+Cost: none. Every build list (src-tl/tests/*.files: the 151 programs that
+build at the base), the validator in seven configurations (default,
+PIPE_PROPOSE=1, STATE_FILES=xe with and without admission's source,
+disk3, disk3 pipelined, FULL_R3=0), the follower, the offline builder in
+four, and the exec drivers are byte-identical built from this tree by
+this compiler and from 8202b934 by its seed; only tlc itself, the tools
+that link gen0.tl (dst, fuzz_native) and fuzz_tlc (its program buffer
+grew) differ.
+
+Bugs: the corpus has no fixed bug of this rule's classes that it rejects
+on the bug's line. A search of every fix on main found the
+nondeterminism bugs to be fork and shared-memory races (#629's warm-build
+mailbox read after the fork, r3fork, d3fill, d3write, the retired disk2
+sealer, 8208c413's xe publication order, c6412a3a's two builders over one
+mailbox) and one host dependence (48253325, the CPU count past a loop's
+fuel). The rule sees the fork, futex or shared mmap (205) but not the
+racing load or store, and those sites are now seams or escapes, so no
+bugrev case would fail on the bug's line. No fixed bug was an iteration
+order, address, time-in-a-result or indirect-call bug (204, 206-209).
+
+Found on the way (not fixed here):
+
+- node/state_disk3_xe.tl seeds disk3's xe digest index with
+  `xo_now() ^ wmul(xo_getpid(), ...)` and xe/xe_in.tl the account index
+  with the clock: lookups do not depend on them, but whether a stash
+  overflows (a halt in disk3's index, the general tier in xe's) does. Both
+  should draw from the world's rand.
+- node/import.tl imp_px_exec: whether a transaction's result comes from a
+  TL_PAR worker's record or the committer depends on timing; results are
+  equal only if exec_par_commit's read validation and the exec_par_trust
+  path (which commits a record without re-checking its reads) are right
+  for every interleaving.
+- store/v2_wal.tl's WAL id is the clock and pid (datadir bytes differ
+  between runs; not consensus data); store/v2_import.tl's worker count
+  comes from sched_getaffinity, so the datadir an import writes may differ
+  between machines while its roots do not.
+
 ### Gaps, and why
 
-- The node below the voter's host hooks is not deterministic: it forks
-  workers over shared memory (in-block parallel execution, the warm
-  builder, the RPC workers), spins on shared flags with sched_yield,
-  madvises, and reads /proc and its environment. In the full validator the
-  host hooks are a declared seam, so consensus is checked up to them.
-  Making the node a root means routing those calls through node/hex.tl's
-  node_os seam and running forked workers as resumable steps, which they
-  are not written as. VOPR interleaves nodes (each a cooperative actor
-  that the seed pauses and resumes), not one node's forked workers.
+- A seam's result is not followed: a clock or pid read through a seam can
+  still reach a result (the xe digest index's seed above). Forked workers
+  over shared memory are escapes, so a race between them is outside the
+  rule; VOPR interleaves nodes (each a cooperative actor that the seed
+  pauses and resumes), not one node's forked workers.
 - 204 is syntactic: an address operand must stand next to the operator
   (a + b & m with only a an address is missed), relative comparisons of
   addresses from different mmaps are allowed, and addresses passed through
@@ -1927,7 +2035,6 @@ and a fixed point.
   at what one journal copy survives (torn in-flight writes, transient read
   errors); latent corruption is an option that finds the expected double
   vote. The full node (execution, state, the resolver) is not in it.
-- rpc_pool.tl is keyed but not a root (still @legacy).
 
 ## Implemented: modes (OxCaml and vox)
 
@@ -1954,7 +2061,7 @@ inferred inside bodies (a let's mode is the join of everything assigned to
 it, to a fixed point, as gens.tl did for stages) and declared at signatures,
 so a caller relies on the callee's @mode without looking inside it. All
 axes are bit sets in one word (md_ev): join is OR, actual <= expected is
-(actual & ~expected) == 0, a chain a < b < c is the down-closed masks
+(actual & `expected) == 0, a chain a < b < c is the down-closed masks
 1 < 3 < 7. Locality also carries, per value, the parameters it derives from
 (md_ep), from which the per-function escape summaries are computed over the
 call graph.

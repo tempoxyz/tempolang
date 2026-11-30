@@ -42,6 +42,8 @@
 // process that opened the store may), 95 a table is full, 96 a code past
 // D3_CODE_CAP, 97 a storage check that needs slot preimages.
 
+@deterministic;
+
 const D3_NONE = 18446744073709551615;
 const D3_OV = 1040;                // v3t's overlay slots
 const D3_CODE_CAP = 16777216;      // one code
@@ -252,6 +254,9 @@ fn d3_env_read() -> u64 {
     d3_cgp[18] = 0;
     return d3_slurp(mpt_sl(bufaddr(d3_envb), D3_ENVB, 0, D3_ENVB), D3_ENVB);
 }
+
+// the world seam: thin syscall wrappers a simulation world replaces
+world state_disk3_os { env: d3_slurp; disk: d3_punch; }
 
 @trusted("raw syscalls: open(2) O_RDONLY of the path in its own 4096-byte d3_cgp (its callers end it with a NUL inside it), read(2) into the caller's cap-byte span dst at most cap bytes in all, close(2); returns the bytes read, at most cap") @span(dst, cap) fn d3_slurp(dst: u64, cap: u64) -> u64 {
     let fd = syscall6(2, bufaddr(d3_cgp), 0, 0, 0, 0, 0);

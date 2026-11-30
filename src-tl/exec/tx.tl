@@ -4,6 +4,8 @@
 // EIP-2929 set, execute, refund (capped), pay the priority fee to the
 // coinbase and finalize (EIP-6780 deletions, EIP-161 touched-empty).
 
+@deterministic;
+
 const TZ_DATACAP = 16777216;
 const TZ_MAXAL = 65536;    // Tempo's 30M tx cap (T7+) / 2400 per address = 12500; Ethereum forks without a cap up to 157M gas
 const TZ_MAXKEYS = 65536;

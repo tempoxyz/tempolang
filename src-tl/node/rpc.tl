@@ -28,6 +28,8 @@
 // eth_getBalance answers tempo's NATIVE_BALANCE_PLACEHOLDER for any block,
 // as the Rust node does.
 
+@deterministic;
+
 const RS_CAP = 6442450944;
 const RS_MAX = 68719476736;  // rs_mem maps this many bytes (MAP_NORESERVE); rs_cap is at most it
 const RS_SLOTS = 65536;

@@ -54,6 +54,8 @@
 // evict when every slot is taken (#59: a lagging node's table filled with
 // blocks near the network's tip and dropped the blocks it commits next).
 
+@deterministic;
+
 const VT_N = 256;
 const VT_EMPTY = 0;
 const VT_HAVE = 1;     // bytes kept, not verified
@@ -347,6 +349,8 @@ const VT_SLOTB = 134217728;     // a block's bytes at most (node/vectors.tl RAW_
     return 0;
 }
 
+// The voter's world seam (tl0c/det.tl): its wall clock.
+world voter_os { clock: vt_now_ms; }
 @trusted("clock_gettime(2) (CLOCK_REALTIME) into vt_ts, the 16-byte arena block vt_init allocates (its only assignment; the arena never frees), read back as ms (seconds * 1000 does not wrap for 584 million years); halts on 0") fn vt_now_ms() -> u64 {
     if vt_ts == 0 { rt_fatal(70); return 0; }
     syscall6(228, 0, vt_ts, 0, 0, 0, 0);

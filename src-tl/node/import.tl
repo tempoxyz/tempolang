@@ -26,6 +26,8 @@
 // it. From T14 the executor reads its proposer (imp_benef_check).
 // Build after rt, hex, keccak, rlp, codec, tempo and node/iface.tl.
 
+@deterministic;
+
 // Result codes (0 = ok). Labels in the driver follow this order.
 const E_MILLIS = 1;
 const E_SHARED_GAS = 2;
@@ -1869,6 +1871,17 @@ var imp_clk: u64;         // 16
     return imp_now_us() / 1000;
 }
 
+// The import's world seam (tl0c/det.tl): its clocks and instruction counter,
+// the TL_PAR workers' process primitives (kill, wait4, futex, clone,
+// setpgid, barrier, parent-death signal, affinity), stderr, the environment
+// and the critical-path profile's file.
+world import_os {
+    clock: imp_now_us, imp_ins_now, imp_px_clkc, cr_now, cr_slowdown;
+    spawn: px_kill, pr_fx_end, imp_px_futex, imp_px_proc, imp_wm_alive, imp_px_pdone, imp_px_bar, imp_pdeath, imp_px_reap, imp_px_waitall, imp_rc_pin;
+    out: imp_pxs_oflush;
+    env: imp_env_read;
+    disk: cr_open, cr_wr, cr_write;
+}
 // The monotonic clock in us (the parallel import's timings too).
 @bound(IMP_STEP_COST) @trusted("clock_gettime(2) (CLOCK_MONOTONIC) into imp_clk, the 16-byte arena block imp_init allocates (the arena never frees), read back as us") fn imp_now_us() -> u64 {
     syscall6(228, 1, imp_clk, 0, 0, 0, 0);
@@ -2623,7 +2636,7 @@ const WM_IDLE_MS = 50;
 
 // 1 when every persistent worker finished generation g (or died), waiting
 // at most ms.
-@total fn imp_wm_idle(g: u64, ms: u64) -> u64 {
+@nondeterministic("waits for the warm-build workers to go idle: polls their done slots with sched_yield and gives up after a monotonic-clock timeout, and the build then runs without them") @total fn imp_wm_idle(g: u64, ms: u64) -> u64 {
     imp_px_pgen = g;
     let t0 = imp_now_ms();
     let w = 0;
@@ -2661,7 +2674,7 @@ const WM_IDLE_MS = 50;
 // Builder: posts the block just decoded from raw (rl bytes, its hints in
 // imp_hint) to the persistent workers; 1 posted (imp_execute then commits
 // their records), else 0 (it runs alone).
-@total fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
+@nondeterministic("hands a build to the warm workers over shared memory, probing the other builder's process and forking and reaping (wait4) a child that ends the previous build; a refused hand runs the build serially") @total fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
     imp_wm_pend = 0;
     if imp_wm == 0 || imp_wm_box == 0 || imp_px_pool == 0 || imp_px_role != 0 || imp_px_w == 0 || imp_px_mem == 0 {
         return 0;
@@ -4626,7 +4639,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 // lanes' counts, and the txs of a lane past TL_PAR_HOT percent of the
 // block marked to run on the committer (imp_px_hk), worker w publishing
 // state 2 for its own (txs w, w + n, ...) at once.
-@total fn imp_px_lanes(w: u64, txs: u64, n: u64) -> u64 {
+@nondeterministic("a TL_PAR worker's lane marks: spins with sched_yield until the other workers publish each transaction's sender header in shared memory") @total fn imp_px_lanes(w: u64, txs: u64, n: u64) -> u64 {
     let nw = imp_px_w;
     if n > IMP_MAX_TX || nw == 0 {
         return 0;
@@ -4849,7 +4862,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 // then, once every tx's sender is known (byte 52 of its header), its own
 // txs in order, keeping their writes. Header word 64: w + 1, and 256 when
 // the tx wrote to this worker's node state.
-@run(report) @total fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
+@nondeterministic("a forked TL_PAR worker's body: recovers senders and executes its share of the block into shared memory, spinning with sched_yield on the other workers' headers; the committer checks and merges the records in transaction order") @run(report) @total fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
     let nw = imp_px_w;
     if n > IMP_MAX_TX || w >= PX_MAXW || nw == 0 || nw > PX_MAXW {
         exit(95);
@@ -5450,7 +5463,7 @@ var imp_pd_canary: u64;
     return 0;
 }
 
-fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
+@nondeterministic("forks the per-block TL_PAR workers (fork, setpgid); when fewer start than asked the block runs without them, with the same results") fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     if imp_px_pool == 1 {
         // persistent workers (node/vpx.tl): this block only when it was
         // handed to them (headers cleared there), else run it alone
@@ -5614,7 +5627,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     return 0;
 }
 
-@total fn imp_px_stop() -> u64 {
+@nondeterministic("SIGKILLs and reaps (wait4) the per-block TL_PAR workers' process group and turns exec's parallel mode off: process management, not block results") @total fn imp_px_stop() -> u64 {
     if imp_px_pool == 1 {
         imp_px_nk = 0;               // persistent workers stay (node/vpx.tl)
         exec_par_begin(0);
@@ -5699,7 +5712,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
 
 // The committer leaves out tx k (building): a worker that ran it and kept
 // its writes has left the committer's state.
-@total fn imp_px_drop(k: u64) -> u64 {
+@nondeterministic("waits with sched_yield for a TL_PAR worker's record of transaction k, then releases its worker; gives up when a worker died") @total fn imp_px_drop(k: u64) -> u64 {
     if imp_px_aff == 0 {
         return 0;
     }
@@ -5845,7 +5858,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     return exec_par_commit(rec, n, env);
 }
 
-@pre(k < IMP_MAX_TX) @span(env, BE_SIZE) fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
+@nondeterministic("the committer's wait on the TL_PAR workers for transaction k: spins with sched_yield and naps until a worker publishes its record, else runs it here; which side runs it depends on timing, and a worker's record is committed only through exec_par_trust or exec_par_commit's checks") @pre(k < IMP_MAX_TX) @span(env, BE_SIZE) fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     let h = imp_px_hdr(k);
     let w = 0;
     if imp_px_on == 2 {

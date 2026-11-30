@@ -53,6 +53,8 @@
 //
 // Checked.
 
+@deterministic;
+
 const D3X_NONE = 18446744073709551615; // d3x_r3_request: the stager failed
 const D3X_CB = 4096;               // the control page (shared)
 const D3X_RN = 1024;               // ring entries

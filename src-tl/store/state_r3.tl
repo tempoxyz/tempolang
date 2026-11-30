@@ -95,6 +95,8 @@
 // posted root, once read, is the tables' root (st_rootb). A write after the
 // post sets it to 0, so the take never passes N's root off as N + 1's.
 
+@deterministic;
+
 const SR3_ENVB = 65536;
 const SR3_PMAX = 2097152;          // catch-up list entries: half of ST_D_CAP, as the catch-up adds the slots' accounts to the account list
 // r3_prod's sites (its exit 100 message names one)
@@ -149,6 +151,11 @@ var sr3_pst: u64;                  // 0 none, 1 posted (r3_close(sr3_pbn), not r
 var sr3_pbn: u64;                  // its close
 var sr3_seq: u64;                  // the latest ticket
 var sr3_prt: [u8; 32];             // its root, once read
+
+// r3's system calls on the store side: sr3_slurp reads a whole /proc file
+// (environ, maps) by path; sr3_memfd and sr3_mapsh make and map the pool's
+// shared memfd; sr3_pwrite copies pool bytes into it (pwrite until done).
+world state_r3_os { env: sr3_slurp; spawn: sr3_memfd, sr3_mapsh; disk: sr3_pwrite; }
 
 // The file at the NUL-terminated path read into p[0..n): the bytes read,
 // 0 when it cannot be opened or read (node/state_full.tl's sf_sys_open and

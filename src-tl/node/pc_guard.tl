@@ -25,6 +25,8 @@
 // receipt with gd_abi_key, and the selectors it does not declare come to
 // np_guard_rest.
 
+@deterministic;
+
 const GD_E_INVALID_RECEIPT = 0xc0098aac;
 const GD_E_INVALID_CLAIM_ADDR = 0x1f842a90;
 const GD_E_UNAUTHORIZED = 0x5c4aa7dc;

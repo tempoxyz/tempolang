@@ -36,6 +36,8 @@
 // exceptional halt from T12; np_mut), and a storage write that gets past
 // that halts (storage/evm.rs ensure_not_static in sstore and tstore).
 
+@deterministic;
+
 const NP_OK = 0;
 const NP_REV = 1;
 const NP_OOG = 2;

@@ -41,6 +41,8 @@
 // Checked: every buffer is a span global of constant size (v3p_init,
 // mapped NORESERVE), read through accessors that halt outside it.
 
+@deterministic;
+
 const V3P_CAP = 16384;            // keys per batch
 const V3P_KE = 320;               // a key: 0 kind | 8 status | 16 page slot + 1 | 32 addr (20) | 64 slot | 96 hk | 128 hs | 160 value (136)
 const V3P_KB = 5242880;           // V3P_CAP * V3P_KE

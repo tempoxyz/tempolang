@@ -55,6 +55,8 @@
 // owner[0..4) path[0..4); a lookup bisects to the last key8 <= the key's and
 // reads that page (equal key8s step back by the page's own first key).
 
+@deterministic;
+
 const PF_FS = 1;
 const PF_FA = 2;
 const PF_FP = 3;

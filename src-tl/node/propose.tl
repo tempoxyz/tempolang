@@ -82,6 +82,8 @@
 // again without it, up to PR_TRIES times, then empty; vt_n_build_fallback).
 // pr_ms is the last build's time in ms.
 
+@deterministic;
+
 var vt_fee_recipient: u64;  // 20 bytes (zero by default; from T14 pr_fee_own's)
 var pr_fr: [u8; 32];        // pr_fee_own: the proposer's fee recipient (20)
 var vt_n_fee_own: u64;      // T14+ builds whose beneficiary pr_fee_own set
@@ -2015,6 +2017,11 @@ var vt_n_sel_wait: u64;           // selections that left recent arrivals to the
     if rcw_base == 0 { exit(95); }
     return mem_sl(rcw_base, RCW_RING, RCW_CTL, 8);
 }
+// The proposer's world seam (tl0c/det.tl): its sleep, and forking and probing its worker and speculative-build children.
+world propose_os {
+    clock: rcw_nap;
+    spawn: rcw_fork, pr_dk_dead, pr_fx_zgone, pr_fx_spawn;
+}
 // Sleeps ns nanoseconds.
 @total fn rcw_nap(ns: u64) -> u64 {
     store64(bufaddr(rcw_ts), 0);
@@ -3736,7 +3743,7 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
 // 0. With pr_fx_dd its overlay is left to the next call (pr_fx_ps: found by its digest), which
 // node_propose makes after it broadcast the block: the peers start their
 // verification without waiting for the load.
-@span(parent, 32, out, 32) fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+@nondeterministic("takes the speculative build child's proposal when it matches the parent, view and age, waiting for it (0.2 ms nanosleep) until a monotonic-clock deadline: the proposal's contents depend on timing, validators re-execute it") @span(parent, 32, out, 32) fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if pr_fx_ps == 1 {
         let ps = vt_find(pr_fxm() + 136);
         if ps < VT_N && mem_eq(bufaddr(vt_par) + ps * 32, parent, 32) == 1 { return pr_fx_load(ps, parent); }

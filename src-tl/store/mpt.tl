@@ -17,6 +17,8 @@
 // reached (it read or wrote outside its buffers instead), except that
 // mpt_build's recursion stops (exit 75) for keys over MPT_KEY_MAX bytes.
 
+@deterministic;
+
 // The trie key of a new slot record (store/state.tl st_smk): its keccak,
 // except in a TL_PARX worker (st_hlazy, set by exec/par_ahead.tl
 // pax_worker), whose state takes no root and ships nothing: there it stays

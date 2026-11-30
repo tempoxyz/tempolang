@@ -1,7 +1,12 @@
 // ---- TEMPOSB v1 ----
 
+@deterministic;
+
 var dd_sbmagic: [u8; 8] = "TEMPOSB";
 var dd_st: [u8; 256];        // fstat's struct stat (dd_sys_fsize)
+
+// The TEMPOSB reader's file syscalls.
+world datadir_import_os { disk: dd_sys_open_ro, dd_sys_close, dd_sys_fsize, dd_sys_pread; }
 
 // Its open fd, or a negative errno; path is NUL-terminated in its 4200 bytes.
 @trusted("raw syscall: open(path, O_RDONLY) of a path datadir_tool's dt_arg NUL-terminates within 4200 bytes") @span(path, 4200) fn dd_sys_open_ro(path: u64) -> u64 {

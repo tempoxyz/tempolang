@@ -6,6 +6,8 @@
 // of its WAL. The ring is the file but its last page (the header that names
 // the datadir's WAL id), grown once with fallocate.
 
+@deterministic;
+
 const V2WD_EINTR = 18446744073709551612;   // -4
 
 var v2wd_fd: u64;
@@ -14,6 +16,11 @@ var v2wd_bytes: u64;
 var v2wd_st: [u8; 256];
 var v2wd_ts: [u8; 16];
 var v2wd_path: [u8; 4096];
+
+// The WAL file's syscalls, its forked syncer and the forked mergers' and
+// readers' process calls (store/v2_wal_sim.tl defines the same functions
+// over the simulated disk).
+world v2_wal_file_os { disk: v2wd_open_fd, v2wd_grow_fd, v2wd_pread1, v2wd_pwrite1, v2wd_sync, v2wd_syncer_loop, v2wd_close; spawn: v2wd_syncer_start, v2wd_sync_req, v2wd_sync_ans, v2wd_sync_close_fds, v2wd_fork, v2wd_wait, v2wd_kill, v2wd_getpid, v2wd_pdeath, v2wd_shm; rand: v2wd_nonce; clock: v2wd_nap; }
 
 @trusted("raw syscalls: open(O_RDWR | O_CLOEXEC, with O_CREAT when create is 1) of v2wd_path, which v2wd_open NUL-terminates within its 4096 bytes; fstat into its own 256-byte v2wd_st (st_size at +48); close on failure") fn v2wd_open_fd(create: u64) -> u64 {
     let fl = 524290;

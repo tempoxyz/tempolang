@@ -6,6 +6,8 @@
 // decode then encode reproduces the input only if it was canonical and the
 // schema matches Tempo's types exactly.
 
+@deterministic;
+
 const K_U64 = 1;      // canonical integer <= 8 bytes (value in pv)
 const K_UINT = 2;     // canonical integer <= arg bytes (span)
 const K_FIX = 3;      // string of exactly arg bytes (span)

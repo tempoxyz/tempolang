@@ -3,6 +3,8 @@
 // (transaction/envelope.rs: legacy 0x00, EIP-2930 0x01, EIP-1559 0x02,
 // EIP-7702 0x04, Tempo 0x76) and TempoTransaction (tempo_transaction.rs).
 
+@deterministic;
+
 // A tx slot's po[] holds its type byte; TxType(po[t]) reads it as the enum.
 enum TxType {
     Legacy = 0,

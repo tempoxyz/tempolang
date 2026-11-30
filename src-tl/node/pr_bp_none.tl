@@ -5,6 +5,8 @@
 // calls pb_tick (imp_bp_on stays 0), and no speculative build streams
 // (pb_sp_*, pb_fx_*).
 
+@deterministic;
+
 @total fn pb_open(view: u64, ts_ms: u64) -> u64 { return 0; }
 @total fn pb_again(view: u64, ts_ms: u64) -> u64 { return 0; }
 @total fn pb_abort() -> u64 { return 0; }

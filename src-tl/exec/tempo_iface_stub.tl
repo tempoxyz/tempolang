@@ -3,6 +3,8 @@
 // file and takes iface.tl's (or the precompiles lane's) definitions;
 // tempo_account_call is new here and goes into iface.tl next to
 // tempo_precompile_call.
+@deterministic;
+
 const IF_OK = 0;
 const IF_UNAVAILABLE = 1;
 const IF_INVALID = 2;

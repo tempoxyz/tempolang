@@ -30,6 +30,8 @@
 // The seam answers 2 (unavailable) for a path that leaves what the build
 // holds; the request is then -32000 "state unavailable".
 
+@deterministic;
+
 const PF_MAXK = 1024;
 const PF_WINDOW = 5000;
 

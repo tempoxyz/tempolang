@@ -59,6 +59,8 @@
 // g2_decompress, ct_g2_from_affine, g2_in_subgroup; fe slots 13280..13291
 // are this file's), and arena_alloc.
 
+@deterministic;
+
 const DKG_OK = 0;
 const DKG_REJECT = 1;
 const DKG_UNAVAILABLE = 2;

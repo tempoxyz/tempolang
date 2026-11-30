@@ -43,6 +43,8 @@
 // through accessors that halt outside them; the raw syscalls are the
 // @trusted leaves below (rows in ARCHITECTURE.md's trusted table).
 
+@deterministic;
+
 const V2I_RS = 104;               // spool record: hslot 32 | value 32 | raw 32 | owner u32 | 0 u32
 const V2I_WMAX = 32;
 const V2I_PCAP = 65536;           // partitions
@@ -134,6 +136,11 @@ var v2i_pgk: u64;                 // V2I_PGKB: k1 | k2 per page
 }
 
 // --- syscalls -------------------------------------------------------------------
+
+// The import's OS seam: its forked workers, their shared memory and pipes,
+// spool files, the CPU count (the default worker count) and the clock
+// (timings only).
+world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait, v2i_pipe, v2i_wmsg, v2i_rmsg, v2i_close; disk: v2i_spool_open, v2i_pread1, v2i_pwrite1; env: v2i_ncpu; clock: v2i_now; }
 
 @trusted("raw syscall: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it") @span(return, n) fn v2i_shm(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);

@@ -7,6 +7,8 @@
 // while a transaction runs goes through a journaled setter; a snapshot is
 // the journal length and jr_revert(snap) undoes back to it.
 
+@deterministic;
+
 const SX_MAXA = 65536;
 const SX_AMASK = 131071;
 const SX_MAXS = 524288;

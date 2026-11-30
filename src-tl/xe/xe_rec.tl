@@ -33,6 +33,8 @@
 // entries of 128 bytes in gen0's footprint layout (slot 32 @0 | account 20
 // @32 | flags u64 @56 | key words @64, @96: xe_st.tl xk_intern_fp's).
 
+@deterministic;
+
 const XR_SZ = 256;
 const XR_IDX = 0;            // u32 sender_idx, u32 recip_idx
 const XR_COLF = 8;           // u16 token_col, u16 fee_col, u32 flags

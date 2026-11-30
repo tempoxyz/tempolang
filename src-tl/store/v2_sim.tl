@@ -3,6 +3,8 @@
 // the whole process, which the driver sizes and seeds with sd_init before
 // v2_open; paths are ignored.
 
+@deterministic;
+
 var v2d_isopen: u64;
 var v2d_resv: u64;                 // bytes at the device's end for the WAL (store/v2_wal_sim.tl)
 

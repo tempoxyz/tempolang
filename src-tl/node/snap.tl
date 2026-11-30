@@ -39,6 +39,8 @@
 // root check covers addresses and slots too; code is checked against its
 // hash.
 
+@deterministic;
+
 // Checked: the buffers are span globals of constant size (sn_init), taken
 // through sn_b, sn_s and the other getters; every record of the state is
 // read through store/state.tl's halting readers (st_arec, st_sr, st_crec,
@@ -177,6 +179,9 @@ var sn_cnc: u64;
 
 // ---- syscalls: each a typed site (tl0c/safety.tl sf_sys_ok), paths in
 // their 4096 bytes ----
+
+// the world seam: thin syscall wrappers a simulation world replaces
+world snap_disk { disk: sn_open, sn_close, sn_commit, sn_fsize, sn_pread, sn_write, sn_map_ro, sn_map_at, sn_pread_data; }
 
 // open(2) of the NUL-terminated path in its 4096 bytes: to write (w 1:
 // O_WRONLY | O_CREAT | O_TRUNC, mode 0644) or to read (w 0). The fd or a

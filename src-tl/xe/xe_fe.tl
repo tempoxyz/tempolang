@@ -72,6 +72,8 @@
 // lines), so they are comments here, measured by
 // scripts/engine/xe_intake_bench.sh (lines "xe_intake fe_* best median").
 
+@deterministic;
+
 const XFE_B = 256;           // records per batch (crypto/hooks.tl EB_MAX)
 const XFE_MAXRAW = 2048;     // raw transaction bytes this path takes
 const XFE_MAXREQ = 16384;    // request bytes (head and body) it takes

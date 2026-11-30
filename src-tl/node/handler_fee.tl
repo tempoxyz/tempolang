@@ -4,6 +4,8 @@
 // reserve_fee_liquidity). Globals and helpers stay in handler.tl, which is
 // built first.
 
+@deterministic;
+
 // resolve_fee_token's call-named tokens (evm/src/fee_manager.rs), for the
 // first call (to20, data, n bytes; to20 0 for a create). The calls are
 // decoded with alloy's default abi_decode on every fork: no validation, so

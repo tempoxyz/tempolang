@@ -1,5 +1,7 @@
 // node/rpc.tl over the full state (node/state_full.tl): every account and
 // slot of the head is known.
+@deterministic;
+
 fn rpc_acct_known(a20: u64) -> u64 {
     return 1;
 }

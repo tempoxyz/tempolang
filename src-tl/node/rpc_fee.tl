@@ -37,6 +37,8 @@
 // nearest double by long division, then picks the digits with Steele and
 // White's free-format algorithm on 160-bit integers (5 limbs of 32 bits).
 
+@deterministic;
+
 const RF_MAXB = 1024;          // reth max_block_history / max_header_history
 const RF_MAXP = 100;           // reth max_reward_percentile_count
 const RF_PSCALE = 1000000;     // percentiles as integers * 10^6

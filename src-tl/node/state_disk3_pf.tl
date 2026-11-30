@@ -19,6 +19,8 @@
 // executor makes building blocks of TIP-20 transfers (txgen's tip20 preset:
 // expiring nonces, pathUSD fees).
 
+@deterministic;
+
 const V3K_CAP = 16384;            // keys per list (store/v3_pf.tl's V3P_CAP)
 const V3K_E = 64;                 // 0 kind (1 account, 2 slot) | 8 addr (20) | 32 slot (32)
 const V3K_B = 1048576;            // V3K_CAP * V3K_E

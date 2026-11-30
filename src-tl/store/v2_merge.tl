@@ -12,6 +12,8 @@
 // must be the newest layer's: a merge that would make another state halts.
 // On a real file it runs in a forked process (the section below).
 
+@deterministic;
+
 session Merge {
     -> Planned by v2m_plan;
     Planned -> Written by v2m_write;

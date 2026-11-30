@@ -130,6 +130,8 @@
 // 53), fin 200 (xad_free: the static bound of its two capped probes and
 // shifts is the worst case; the expected walk is a few cells).
 
+@deterministic;
+
 const XAD_HALT = 90;
 const XAD_POOL = 131072;       // pool slots (2^17)
 const XAD_PMK = 131071;

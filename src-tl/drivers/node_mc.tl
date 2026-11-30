@@ -889,6 +889,11 @@ var p3_fdig: [u8; 64];
 var p3_flen: [u64; 2];
 var p3_count: u64;                // 1: this run counts crash points and states (worker 0's)
 
+// The determinism world (tl0c/det.tl): the pipelined propose calls this
+// host hook (node/pipe_cand.tl ppc_restore); it records the state to the
+// checker's pipe.
+world node_mc_host { host: p3_state; }
+
 @span(src, n) fn p3_state(op: u64, src: u64, n: u64, gone: u64) -> u64 {
     if nm_rec == 0 || n > P3_SB {
         return 0;

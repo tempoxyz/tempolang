@@ -4,6 +4,8 @@
 // hook; sig_parse leaves the typed fields of the last top-level parse in the
 // sg_* globals and sig_encode writes them back.
 
+@deterministic;
+
 const SIGM_TEMPO = 0;    // TempoSignature: primitive, keychain or configurable
 const SIGM_ACCOUNT = 1;  // AccountSignature: primitive or configurable, no keychain
 const SIGM_PRIM = 2;     // PrimitiveSignature

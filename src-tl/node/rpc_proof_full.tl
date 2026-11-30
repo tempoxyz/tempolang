@@ -9,6 +9,8 @@
 // (state_full.tl's history: the records of every block since then written
 // back to their values before, state_root, and forward again after).
 
+@deterministic;
+
 var pf_nib: [u8; 64];      // 64 nibbles of the hashed key
 var pf_h: [u8; 64];        // scratch
 var pf_head_root: [u8; 32]; // the head's root (pf_ready)

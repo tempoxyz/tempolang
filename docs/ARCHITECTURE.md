@@ -2071,11 +2071,27 @@ tl0c/cost.tl, so a change that grows one past its budget does not compile;
 docs/TYPES_LEDGER.md, "proofs to speed"; set when the leader's per-transaction
 helpers, xe_tx1 and xe_batch were budgeted).
 
-Determinism ratchet: deterministic >= 24021 function lines (tl0c/det.tl:
-functions of `@deterministic` files and functions; docs/HILLCLIMB.md,
-"Implemented: determinism"; set when consensus/, proto/, net/ but
-p2p_fetch.tl, node/mempool.tl, world/sim.tl and drivers/vopr.tl were
-marked).
+Determinism ratchet: deterministic >= 210584 function lines (tl0c/det.tl:
+functions of `@deterministic` files and functions, less the world's seam
+functions and the escaped ones; docs/HILLCLIMB.md, "Implemented:
+determinism" and "Default on: node/, exec/, store/, xe/"; raised from 24021
+when the rule became the default in node/, exec/, store/ and xe/: 210,584 of
+437,362 function lines, 48.1%).
+
+Determinism scope: consensus proto world node exec store xe (tl0c/det.tl:
+every .tl file of these directories but their drivers/ that has functions
+carries `@deterministic;` or `@nondeterministic("why");`, so the rule
+applies to every function there unless a reason says why not;
+scripts/meter.d/det.sh counts a file with neither, and its ratchet holds
+the count at 0, so a new file is checked by default).
+
+Determinism scope ratchet: det_unmarked <= 0 files (the scope's files
+without either marker; scripts/meter.d/det.sh lists them as detunmarked).
+
+Determinism escape ratchet: det_escaped <= 4225 function lines (the lines of
+`@nondeterministic("why")` functions and of escaped files under src-tl: 51
+functions and net/p2p_fetch.tl when it was set; it only goes down, in the
+push that narrows an escape into a seam).
 
 Class meters. Every meter but checked, legacy and trusted is a file of its
 own, `scripts/meter.d/NAME.sh` (determinism is `det.sh`), so a class adds

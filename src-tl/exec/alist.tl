@@ -19,6 +19,8 @@
 //   al_an / al_kn              addresses and keys held; al_full when a cap was hit
 //   al_addr(i), al_key(j), al_key_acct(j)   the entries (20 / 32 bytes, owner index)
 
+@deterministic;
+
 const AL_AMAX = 16384;
 const AL_AHT = 32768;
 const AL_KMAX = 65536;

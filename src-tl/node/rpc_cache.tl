@@ -24,6 +24,8 @@
 // line's fifth number 1 turns the cache off (rjc_no; tests/node/rpc
 // compares the answers with and without it byte for byte). Names rjc_.
 
+@deterministic;
+
 const RJC_CAP = 268435456;    // 256 MiB: the recent blocks' parts (a one-pass read of every block, as a load run's receipts sweep, would fill any size)
 const RJC_PARTS = 4;
 const RJC_HASHES = 0;
@@ -69,6 +71,9 @@ var rjc_fills: u64;
     nd_pool_note(rjc_meta, RJC_METAN, ND_P_RJC_META);
     return 0;
 }
+
+// the world seam: thin syscall wrappers a simulation world replaces
+world rpc_cache_clock { clock: rjc_now; }
 
 @total fn rjc_now() -> u64 {
     syscall6(228, 1, bufaddr(rjc_ts), 0, 0, 0, 0);

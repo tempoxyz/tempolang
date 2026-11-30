@@ -21,6 +21,8 @@
 // movePrecompileToAddress is parsed and ignored: reth moves precompiles for
 // eth_simulateV1 only. difficulty and beaconRoot have no effect after the
 // merge (the call env runs no beacon root call).
+@deterministic;
+
 const RO_AMAX = 256;            // overridden accounts
 const RO_SMAX = 65536;          // overridden slots
 const RO_SKB = 2097152;         // 32 * RO_SMAX: ro_sk's and ro_sv's bytes

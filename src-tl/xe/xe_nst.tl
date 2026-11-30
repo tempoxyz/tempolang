@@ -9,6 +9,8 @@
 // that the record is this address's slot and looks the slot up when it is
 // not (store/state.tl st_hint_slot), so a stale handle is only slower.
 
+@deterministic;
+
 // The value of slot k32 of a20 (32 big-endian bytes) into out32; h a
 // handle or 0. 1 when the state answered.
 @span(a20, 20, k32, 32, out32, 32) fn xn_rd(a20: u64, k32: u64, h: u64, out32: u64) -> u64 {

@@ -15,6 +15,8 @@
 // the word it waits on, against the writer's word store then its load of
 // the flag): put xo_fence() between the store and the load on both sides.
 
+@deterministic;
+
 const XO_HALT = 87;
 
 // xo_map options.
@@ -59,6 +61,16 @@ var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 
         i = i + 4096;
     }
     return 0;
+}
+
+// The OS seam of xe's system leaves (tl0c/det.tl): each function named here
+// is its syscall(s) plus argument and result marshalling, so a call to one
+// ends a deterministic caller's reach; a simulation world defines the same.
+world xe_os {
+    clock: xo_now, xo_cpu, xo_tsc;
+    spawn: xo_map, xo_wof, xo_fork, xo_getpid, xo_pdeath, xo_reap, xo_kill, xo_wait4, xo_wait, xo_wake, xo_pin, xo_allowed, xo_mlock, xo_mbind;
+    disk: xo_unmap, xo_dontneed, xo_madv;
+    env: xo_environ, xo_readf, xo_faults;
 }
 
 // n bytes of zeroed memory, shared with every process forked after the

@@ -7,6 +7,8 @@
 // fixed arrays, and the buffers other files read (sh_r, sh_s, sh_buf) as
 // span globals made once by sh_init.
 
+@deterministic;
+
 const FEE_PAYER_MAGIC = 0x78;
 
 var sh_recid: u64;    // y parity of the sender signature (secp256k1 types)

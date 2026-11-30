@@ -4,6 +4,8 @@
 // (hd_kc_row, hd_kc_spend, hd_kc_refund). Moved out of node/handler.tl,
 // whose globals and helpers these use; checked (no @legacy).
 
+@deterministic;
+
 // SLOAD of keychain slot k32 into v32, metered.
 @effect(rawstate) @span(k32, 32, v32, 32) fn hd_kload(k32: u64, v32: u64) -> u64 {
     let e = hd_ent(hd_akc(), k32);

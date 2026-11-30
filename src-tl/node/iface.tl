@@ -11,6 +11,8 @@
 // tx is a codec pool slot of kind K_TX (node/tempo.tl): po[tx] = the type
 // byte, pv[tx] = the struct slot of its fields.
 
+@deterministic;
+
 const IF_OK = 0;
 const IF_UNAVAILABLE = 1;   // stub: the owning lane has not implemented it
 const IF_INVALID = 2;       // the input is invalid (block must be rejected)

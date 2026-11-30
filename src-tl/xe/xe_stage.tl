@@ -68,6 +68,8 @@
 // wait that sees a registered stage process gone (xo_wait4) halts L (exit
 // XSG_HALT): a block's stage work is never skipped silently.
 
+@deterministic;
+
 const XSG_HALT = 92;
 const XSG_NB = 8;                  // block slots: L runs at most XSG_NB - 1 epochs past the slowest stage
 const XSG_NS = 8;                  // stages

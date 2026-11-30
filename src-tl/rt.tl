@@ -21,6 +21,11 @@ var out: [u8; OUT_CAP];
 // non-blocking (a shared pipe or terminal), after poll waits until fd is
 // ready (events 1 for reading, 4 for writing).
 var rt_pfd: [u8; 8];
+
+// The determinism world (tl0c/det.tl): stdout, stdin and the wait for a
+// stdio descriptor are the OS's, so deterministic code reaches them only
+// through these seams (a simulation world defines the same functions).
+world rt { out: flush, rt_retry; env: read_all; }
 @total fn rt_retry(r: u64, fd: u64, events: u64) -> u64 {
     if r == wsub(0, 4) {
         return 1;

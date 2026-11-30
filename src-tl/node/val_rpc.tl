@@ -56,6 +56,8 @@
 // drops comes back after the next block while the RPC pool holds it.
 // Builds without RPC link node/vt_commit_none.tl instead. Names vr_.
 
+@deterministic;
+
 var vr_on: u64;
 var vr_n_sink: u64;          // handed to the mempool
 var vr_n_reoffer: u64;       // of which offered again after a block (not gossiped again)

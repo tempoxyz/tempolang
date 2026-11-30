@@ -31,6 +31,8 @@
 // carries LZ_ENC for an encoded list; node/rpc.tl's rs_logs gives every
 // reader the RLP bytes either way.
 
+@deterministic;
+
 const LZ_DCAP = 1048576;     // dictionary values
 const LZ_DB = 33554432;      // their bytes (32 each)
 const LZ_HT = 2097152;       // index cells: id + 1 (0 empty)

@@ -20,6 +20,8 @@
 // node handler.tl (drivers/diff_fee.tl) instead of drivers/diff_nofee.tl.
 // EIP-7702: "tx auth <chain> <addr> <nonce> <y> <r> <s>" per tuple (type 4).
 
+@deterministic;
+
 var dp_pool: [u8; 512] = "case|fork|env|acct|slot|tx|run|coinbase|number|timestamp|gaslimit|basefee|prevrandao|difficulty|excessblobgas|type|from|to|value|gas|gasprice|maxfee|maxprio|nonce|maxblobfee|data|access|key|blob|Cancun|Prague|Osaka|auth|chainid|";
 const DP_CASE = 0;
 const DP_FORK = 1;

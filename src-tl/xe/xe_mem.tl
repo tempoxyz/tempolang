@@ -43,6 +43,8 @@
 // which cores touch a line, not where its page sits; xm_node matters only
 // on a machine with NUMA per CCD).
 
+@deterministic;
+
 const XM_HALT = 86;
 const XM_RMAX = 32;
 const XM_MAXB = 549755813888;     // 512 GiB: the largest plan

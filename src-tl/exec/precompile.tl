@@ -10,6 +10,8 @@
 // crypto/x86_jit.tl), 0x0a KZG (pc_kzg.tl), 0x0b-0x11 BLS12-381 (pc_bls.tl),
 // 0x100 P256VERIFY (pc_p256.tl over crypto/p256.tl).
 
+@deterministic;
+
 const PC_OUT_CAP = 1048576;
 const PC_OUT_W = PC_OUT_CAP / 8;
 const PC_BLK_CAP = 256;

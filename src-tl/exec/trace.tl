@@ -22,6 +22,8 @@
 // one) and each slot's original value; tr_state_post (after sx_tx_end)
 // the values the transaction leaves.
 
+@deterministic;
+
 const TR_MAXF = 262144;
 const TR_FS = 328;           // frame record bytes
 const TR_FSW = 41;           // TR_FS / 8 words

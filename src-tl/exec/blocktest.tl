@@ -30,6 +30,8 @@
 // rejected as expected, "REJECT <network> <name> block <i> <reason> | <the
 // fixture's expectException>". Prefix bt_.
 
+@deterministic;
+
 var bt_pool: [u8; 256] = "network|genesisRLP|blocks|rlp|postState|postStateHash|lastblockhash|config|chainid|blobSchedule|target|max|baseFeeUpdateFraction|BPO1|BPO2|BPO3|BPO4|";
 const BK_NETWORK = 45;      // after statetest.tl's 45 names
 const BK_GENESIS = 46;
@@ -2003,7 +2005,7 @@ fn bt_run_test(test: u64) -> u64 {
     return 0;
 }
 
-fn bt_main() -> u64 {
+@nondeterministic("the blocktest command's entry: reads argc to choose the why, count or mutants mode; the tests it runs come from stdin and every function it calls is checked") fn bt_main() -> u64 {
     exec_init();
     er_init();
     j_init();

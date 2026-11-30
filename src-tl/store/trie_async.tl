@@ -44,6 +44,8 @@
 // each as a bad block (bad 1 the state root, 2 the receipts root, 3 the
 // bloom).
 
+@deterministic;
+
 const TA_HDR = 64;
 const TA_ACC = 176;
 const TA_SLOT = 136;
@@ -97,6 +99,13 @@ var ta_cl: u64;               // reader: its linear position
 var ta_cn: u64;               // reader: its token's bytes from there
 var ta_cz: u64;               // reader: the bytes of the message at ta_cp, once used
 var ta_tk: [u8; 16];          // writer: a token (position, bytes)
+
+// The channel to the forked root verifiers (pipes and a shared page, so
+// spawn): ta_write_all writes until done, ta_take reads one 16-byte token,
+// ta_await polls the pipe, pv_wait waits on a shared progress word
+// (sched_yield, nanosleep, wait4 WNOHANG); clock: pv_now reads the
+// monotonic clock for its spin budget.
+world trie_async_os { spawn: ta_write_all, ta_take, ta_await, pv_wait; clock: pv_now; }
 
 @trusted("raw write(2) loop of n bytes from a caller buffer at p") fn ta_write_all(fd: u64, p: u64, n: u64) -> u64 {
     let t0 = imp_now_us();
@@ -259,7 +268,7 @@ fn ta_await() -> u64 {
 
 // Forks the verifier (call with no block open, after flush()); 1 when the
 // pipe or fork failed (nothing changed: roots stay synchronous).
-@trusted("mmap of the rings and the shared page, sigaction, pipe2, fork; the child runs ta_verify and exits") fn ta_start() -> u64 {
+@nondeterministic("maps the rings and shared page and forks the state and receipts root verifiers (mmap, sigaction, pipe2, fork inline); the executor's roots and blocks do not depend on them, they only check its roots") @trusted("mmap of the rings and the shared page, sigaction, pipe2, fork; the child runs ta_verify and exits") fn ta_start() -> u64 {
     if ta_on == 1 {
         return 0;
     }
@@ -399,7 +408,7 @@ fn ta_await() -> u64 {
 // one: the ring's start (a new lap, after flushing) when they do not fit
 // before its end or the reader took everything; first waits until the
 // reader took the bytes they would overwrite, unless it is gone.
-@trusted("poll(2) of the pipe's write end in ta_tmp; a load of the shared page") fn ta_room(c: u64, n: u64, need: u64) -> u64 {
+@nondeterministic("waits (poll, sched_yield inline) until the forked verifier has read the ring bytes about to be overwritten; the offset it returns depends only on the ring positions") @trusted("poll(2) of the pipe's write end in ta_tmp; a load of the shared page") fn ta_room(c: u64, n: u64, need: u64) -> u64 {
     let rd = ta_shm + 112 + 8 * c;
     if n + need > TA_CAP || (n > 0 && n == ta_f[c] && load64(rd) == ta_wl[c] + n) {
         ta_flush();
@@ -536,7 +545,7 @@ fn ta_await() -> u64 {
 
 // The end (executor): the rest to the verifier, then its counts; returns
 // ta_bad, 0 when every shipped block's root was checked and matched.
-@trusted("close and wait4 on the verifier, raw loads of the shared page") fn ta_finish() -> u64 {
+@nondeterministic("closes the verifier pipes and reaps the forked root verifiers (close, wait4 inline), then reads their counts from the shared page") @trusted("close and wait4 on the verifier, raw loads of the shared page") fn ta_finish() -> u64 {
     if ta_on == 0 {
         return 0;
     }
@@ -1295,7 +1304,7 @@ fn pv_bget(k8: u64) -> u64 {
 }
 
 // A helper: blocks as the verifier publishes them, until it quits.
-@trusted("prctl(PR_SET_PDEATHSIG); raw loads of the shared page; exits") fn pv_helper() -> u64 {
+@nondeterministic("a forked root helper's main loop: sets PR_SET_PDEATHSIG inline, then applies each block the verifier publishes") @trusted("prctl(PR_SET_PDEATHSIG); raw loads of the shared page; exits") fn pv_helper() -> u64 {
     syscall6(157, 1, 9, 0, 0, 0, 0);
     let k = 1;
     while 1 == 1 fuel 18446744073709551615 {
@@ -1311,7 +1320,7 @@ fn pv_bget(k8: u64) -> u64 {
 // Verifier, before its first block: the big accounts, the shared tables
 // from the clean tries, the helpers. 1 when the tries do not allow a split
 // (the verifier then stays alone: ta_nw = 1).
-@trusted("mmap of the shared page, message and tables; raw node and record loads; fork") fn pv_setup() -> u64 {
+@nondeterministic("maps the parallel root processes' shared tables and forks the helpers (mmap, fork inline); subtries are split between them by key nibble, so each root is the same as one process's") @trusted("mmap of the shared page, message and tables; raw node and record loads; fork") fn pv_setup() -> u64 {
     if ta_nw > PV_MAXW {
         ta_nw = PV_MAXW;
     }

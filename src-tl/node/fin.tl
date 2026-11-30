@@ -46,6 +46,8 @@
 // (from epoch 2042) is the fallback for epochs with none registered, as
 // tempo's FinalizationVerifier does (nfin_chain).
 
+@deterministic;
+
 const NFIN_SLOTS = 8;
 const NFIN_IDB = 768;     // 96 * NFIN_SLOTS: nfin_ids
 const NFIN_MAXSET = 65535;

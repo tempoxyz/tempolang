@@ -28,6 +28,8 @@
 // releases its steps and finishes it on every path (124 otherwise); a
 // shard takes it (XhGot), arrives at its steps and rests at its end.
 
+@deterministic;
+
 const XH_PMAX = 16;               // processes in a pool, the leader included
 const XH_CTLB = 4096;
 const XH_LASTW = 4088;            // the last word offset in the page

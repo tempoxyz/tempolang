@@ -33,6 +33,8 @@
 //            yet is not hot (the general tier: still admitted)
 // Every read is advisory, as before: the kernel checks it all again.
 
+@deterministic;
+
 var xsn_ready: u64;            // 1 once xsn_init ran (xe_adm_plan, before the fork)
 var xsn_path: [u8; 32];       // pathUSD 0x20c0.., the nonce precompile 0x4e4f4e4345..
 var xsn_non: [u8; 32];

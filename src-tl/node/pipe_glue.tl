@@ -35,6 +35,8 @@
 // start restores the blocks kept there above the committed tip (ppc_init),
 // so a restart never holds a notarize vote for a block it cannot serve.
 
+@deterministic;
+
 var ppg_have: u64;
 var ppg_bms: u64;                  // the node input's cadence (vg_block_ms before the pipeline)
 var ppg_k1: [u8; 8] = "piped";

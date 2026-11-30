@@ -46,6 +46,8 @@
 // path, byte for byte, on random and adversarial transactions under every
 // fork, and that its canaries (eb_fault) are caught.
 
+@deterministic;
+
 const EB_DEP = 12;                 // lists open at once
 const EB_STEPS = 897;              // RCW_PAY + 1: eb_walk's steps (its fuel; its bound is bn + 1)
 const EB_NF = 16;                  // body fields recorded (S_TEMPO has 15)

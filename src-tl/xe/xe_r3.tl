@@ -33,6 +33,8 @@
 // zero: an emitter must send ACC with every group of an account whose
 // commitment is not zero.
 
+@deterministic;
+
 var xr3_on: u64;           // 1 once a range went out (xr3_pos holds)
 var xr3_pos: u64;          // the next write-set index not posted to r3
 var xr3_z: [u8; 32];       // zero

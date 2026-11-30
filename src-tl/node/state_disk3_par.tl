@@ -69,6 +69,8 @@
 //
 // Checked.
 
+@deterministic;
+
 const D3W_MAXW = 32;               // workers at most
 const D3W_KEEP = 8;                // v2 reader slots d3w_reserve leaves free
 const D3W_HN = 64;                 // hand descriptors (a ring)

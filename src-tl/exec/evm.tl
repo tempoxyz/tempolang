@@ -8,6 +8,8 @@
 // the mark, so the caller keeps it as return data). The heap is reset per
 // transaction by tx.tl.
 
+@deterministic;
+
 const EV_OK = 0;
 const EV_REVERT = 1;
 const EV_ERR = 2;

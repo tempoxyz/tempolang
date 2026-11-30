@@ -2,6 +2,8 @@
 // the store's ring (node/rpc_files.sh: a full-state build): no ring, so a
 // front worker reads and sends with one syscall per connection
 // (node/rpc_fw.tl fw_read, fw_send).
+@deterministic;
+
 const UR_OP_SEND = 26;
 const UR_OP_RECV = 27;
 var ur_sk_ud: [u64; 256];

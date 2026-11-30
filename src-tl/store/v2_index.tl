@@ -22,6 +22,8 @@
 // globals of constant size (v2x_init), read through accessors that halt
 // outside them.
 
+@deterministic;
+
 const V2X_FA = 0;
 const V2X_FS = 1;
 const V2X_IE = 24;

@@ -19,6 +19,8 @@
 // Storage goes through state.tl (sx_*), so reads see this block's writes;
 // na_write_back() pushes the fee writes to the node state.
 
+@deterministic;
+
 const HD_OUTCAP = 268435456;     // receipt log list bytes (mmap'd)
 const HD_SCALE = 1000000000000;  // TEMPO_GAS_PRICE_SCALING_FACTOR (1e12)
 // Byte sizes of the fixed scratch allocations (constants, so the checker
@@ -1704,6 +1706,8 @@ fn hd_fk_set() -> u64 {
     return 0;
 }
 
+// World seam (tl0c/det.tl): madvise of exec's index and cache pages around forks (DONTNEED, WIPEONFORK, KEEPONFORK, POPULATE_WRITE).
+world handler_os { spawn: hd_fk_madv; }
 // madvise(2) of entry i of hd_fk_a / hd_fk_l with advice adv, unless empty.
 @trusted("hd_fk_a[i], hd_fk_l[i] are 0 or a page-aligned interior of an exec index (hd_fk_set) or hd_mc's HD_MC_BYTES (exec_nocow_fresh), their only stores; adv is one of its callers' literals 4, 18, 19, 23, which keep the range mapped") @pre(i < 4) fn hd_fk_madv(i: u64, adv: u64) -> u64 {
     if hd_fk_l[i] != 0 {

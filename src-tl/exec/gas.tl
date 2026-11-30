@@ -8,6 +8,8 @@
 // (crates/hardfork/src/gas_params.rs in tempoxyz/tempo) are rows applied
 // on top of Osaka, the SpecId every Tempo fork maps to.
 
+@deterministic;
+
 const GP_WARM = 0;              // warm account or slot access (EIP-2929)
 const GP_COLD_ACCOUNT = 1;      // cold account access, total (2600)
 const GP_COLD_SLOAD = 2;        // cold SLOAD, total (2100)

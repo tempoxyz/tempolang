@@ -3,6 +3,8 @@
 // handshake's Sec-WebSocket-Accept and frame headers. Needs crypto/sha1.tl.
 // Names rws_ (helpers) and wsf_ (frames).
 
+@deterministic;
+
 var rws_guid: [u8; 40] = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 var rws_b64: [u8; 72] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 var rws_kb: [u8; 128];

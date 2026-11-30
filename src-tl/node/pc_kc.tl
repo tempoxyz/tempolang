@@ -33,6 +33,8 @@
 // Before T4 every struct store loads its packed slot group first
 // (np_group_load): AuthorizedKey and the second SpendingLimitState word.
 
+@deterministic;
+
 const KC_E_UNAUTHORIZED = 0x5c427cd9;    // UnauthorizedCaller()
 const KC_E_NOT_FOUND = 0x5f3f479c;       // KeyNotFound()
 const KC_E_EXISTS = 0xaa1ba2f8;          // KeyAlreadyExists()

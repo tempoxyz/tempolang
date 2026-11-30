@@ -53,6 +53,8 @@
 // that long before reading each request, so L often posts a block's FIN
 // before Z read its HOT (Z then builds both: x4_zserve).
 
+@deterministic;
+
 const X4_HALT = 91;
 const X4_SHB = 524288;             // Z's control region: the control page, then the block's refs
 const X4_C_REQ = 0;                // L: the request's sequence number (the futex word Z sleeps on)

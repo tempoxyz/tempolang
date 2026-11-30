@@ -20,6 +20,8 @@
 // verified post-state trie, so they are checked against the block's state
 // root as they are read.
 
+@deterministic;
+
 var pf_nib: [u8; 64];  // 64 nibbles of the hashed key
 var pf_h: [u8; 64];    // scratch
 var pf_wv: u64;      // value bytes of the last pf_get

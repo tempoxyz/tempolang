@@ -17,6 +17,8 @@
 // and answers "historical state unavailable" when the block's records are
 // gone or a read missed them.
 
+@deterministic;
+
 var rn_dtTx: [u8; 24] = "debug_traceTransaction";
 var rn_dtNum: [u8; 32] = "debug_traceBlockByNumber";
 var rn_dtHash: [u8; 32] = "debug_traceBlockByHash";

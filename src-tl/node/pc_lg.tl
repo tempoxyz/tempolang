@@ -6,6 +6,8 @@
 // tl-ledger checker proved impossible, which the module turns into
 // LR_FAULT. Products and quotients use exec/word.tl.
 
+@deterministic;
+
 const LR_FAULT = 4294967295;
 
 var lr_k: [u8; 32]; // one process-lifetime scratch word (constant operands)

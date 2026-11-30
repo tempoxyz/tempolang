@@ -22,6 +22,8 @@
 // block's blob base fee from the head's excess and used blob gas
 // (LoadFee::blob_base_fee: node/rpc_fee.tl's Prague parameters).
 
+@deterministic;
+
 const RG_BLOCKS = 20;          // gpo.blocks
 const RG_PCT = 60;             // gpo.percentile
 const RG_SAMPLE = 3;           // SAMPLE_NUMBER

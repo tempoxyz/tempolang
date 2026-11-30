@@ -50,6 +50,8 @@
 // the state untouched, so the generic handler can run it from the start.
 // No allocation per transaction; no hashing.
 
+@deterministic;
+
 const XE_NTOK = 4;
 const XE_MAXA = 2097152;          // accounts
 const XE_COLB = 33554432;         // XE_MAXA * 16: one token's column

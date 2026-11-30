@@ -36,6 +36,8 @@
 // bytes is left to the mempool (xsv_n_big): the v0 cells hold the transfer
 // shape.
 
+@deterministic;
+
 // 1 in a STATE_FILES=xe validator (scripts/node-devnet/build-validator.sh
 // links a copy of this file with it set, after src-tl/xe/xe_src_adm.tl):
 // while xe's intake feeds the pipeline (xin_src_on, src-tl/xe/xe_in.tl)

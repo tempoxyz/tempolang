@@ -47,6 +47,8 @@
 // the caller skips fsyncs), the oldest writes are written back in order, as
 // a real cache evicts dirty blocks.
 
+@deterministic;
+
 const SD_SECTOR = 512;
 const SD_PEND_MAX = 2048;
 const SD_PEND_BYTES = 8388608;
@@ -658,6 +660,10 @@ var sd_xw: [u8; 64];
     sd_event(2);
     return 3;
 }
+
+// The determinism world (tl0c/det.tl): a dump's bytes go to and come
+// from a file descriptor, the OS's.
+world simdisk_os { disk: sd_wall, sd_rall; }
 
 // Every byte of n at p written to fd (0), or 1.
 @total @span(p, n) fn sd_wall(fd: u64, p: u64, n: u64) -> u64 {
