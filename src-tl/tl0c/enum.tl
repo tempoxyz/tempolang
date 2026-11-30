@@ -74,7 +74,7 @@ const EN_MAXM = 1024;
 const EN_LIT = 4294967295;
 const EN_NONE = 18446744073709551615;
 
-var en_text: [u8; 72] = "enum match names count priv _ __en folded expand gate kinds needs ";
+var en_text: [u8; 96] = "enum match names count priv _ __en folded expand gate kinds needs Ok ignore ";
 var en_nbuf: [u8; 512];
 var en_sym_enum: u64;           // symbol + 1, 0 when the source never spells it
 var en_sym_match: u64;
@@ -141,7 +141,7 @@ var en_mstamp: u64;             // the current match's coverage
 var en_fn: u64;                 // the current function's symbol + 1
 var en_tmp: u64;                // hidden scrutinee lets so far
 
-var en_msg: [u8; 640] = "match on | misses |expected |, found |a number or plain const|u64 (cast with |(x))|duplicate arm |no variant | in |arm |unreachable arm after _|_ arm after every variant|duplicate enum name |malformed enum|malformed match|duplicate value in |names need default values in |comparing | with | with arms of |duplicate variant | is folded (another state runs as it), so a comparison with it is no gate: use its predicate|";
+var en_msg: [u8; 1024] = "match on | misses |expected |, found |a number or plain const|u64 (cast with |(x))|duplicate arm |no variant | in |arm |unreachable arm after _|_ arm after every variant|duplicate enum name |malformed enum|malformed match|duplicate value in |names need default values in |comparing | with | with arms of |duplicate variant | is folded (another state runs as it), so a comparison with it is no gate: use its predicate|error result of | dropped: handle it or mark it @ignore(why)| == Ok: a failure falls through (no else, the branch does not leave)|@ignore covers no dropped or falling-through error result|malformed @ignore(why)|";
 
 // ---- errors ----
 
@@ -171,16 +171,16 @@ var en_msg: [u8; 640] = "match on | misses |expected |, found |a number or plain
         fail_at(1, 0);
     }
     while j < k fuel 64 {
-        while p < 640 && en_msg[p] != '|' fuel 640 {
+        while p < 1024 && en_msg[p] != '|' fuel 1024 {
             p = p + 1;
         }
-        if p >= 512 {
+        if p >= 1024 {
             fail_at(1, 0);
         }
         p = p + 1;
         j = j + 1;
     }
-    while p < 512 && en_msg[p] != '|' fuel 512 {
+    while p < 1024 && en_msg[p] != '|' fuel 1024 {
         err_put(en_msg[p]);
         p = p + 1;
     }
@@ -416,22 +416,22 @@ var en_msg: [u8; 640] = "match on | misses |expected |, found |a number or plain
         fail_at(1, 0);
     }
     while j < k fuel 16 {
-        while p < 72 && en_text[p] != ' ' fuel 72 {
+        while p < 96 && en_text[p] != ' ' fuel 96 {
             p = p + 1;
         }
         // Every word of en_text ends with a space.
-        if p >= 72 {
+        if p >= 96 {
             fail_at(1, 0);
         }
         p = p + 1;
         j = j + 1;
     }
     let n = 0;
-    if p >= 72 {
+    if p >= 96 {
         fail_at(1, 0);
     }
     let q = p;
-    while n < 72 && q < 72 && en_text[q] != ' ' fuel 72 {
+    while n < 96 && q < 96 && en_text[q] != ' ' fuel 96 {
         en_nbuf[n] = en_text[q];
         n = n + 1;
         q = q + 1;
@@ -805,6 +805,12 @@ var en_egate: [u8; EN_MAXE];
 var en_ehome: [u64; EN_MAXE];   // a gated enum's file + 1
 var en_curf: u64;               // the rewrite's file + 1
 var en_mute: u64;               // 1 inside an @expand function's own item
+var en_sym_ok: u64;              // Ok, symbol + 1 (0 when never spelled)
+var en_sym_ignore: u64;          // ignore, symbol + 1
+var en_ign: u64;                 // the token an @ignore(why) precedes + 1, 0 none
+var en_ign_used: u64;            // that @ignore covered an error-result site
+var en_noret: [u8; SYM_CAP];     // a function declared -> !
+var en_nook: [u8; SYM_CAP];      // a function whose every return is a constant failure
 var en_lnov: u64;               // the line of the call being expanded
 var en_inx: u64;                // 1 while an expansion is emitted
 var en_sym_expand: u64;
@@ -1630,6 +1636,71 @@ fn en_ty_at(i: u64) -> u64 {
     return 0;
 }
 
+// Function f at line was declared "-> !" (the sugar's table, tl0c/lex.tl
+// ds0_nvb): it never returns, so a branch ending in its call leaves (237).
+@total fn en_noret_mark(f: u64, line: u64) -> u64 {
+    if f >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let r = 0;
+    while r < ds0_nnv && r < DS_NV fuel DS_NV {
+        let n = ds0_nvl[r];
+        if n <= 4096 && sym_len[f] == n && ds0_nvline[r] == line {
+            let b = sym_start[f];
+            let o = ds0_nvo[r];
+            let k = 0;
+            while k < n && b < POOL_CAP && o < DS_NVB fuel 4096 {
+                let q1 = b + k;
+                let q2 = o + k;
+                if q1 >= POOL_CAP || q2 >= DS_NVB || sym_pool[q1] != ds0_nvb[q2] {
+                    break;
+                }
+                k = k + 1;
+            }
+            if k == n {
+                en_noret[f] = 1;
+            }
+        }
+        r = r + 1;
+    }
+    return 0;
+}
+
+// Function f returns enum en_fret[f], its type at t: when it is an error
+// result and every return in the body is "return E.V;" with V not Ok, f
+// cannot report success (np_rev writes revert data and always returns
+// PcStatus.Rev), so its result holds no failure to handle (237's drop rule
+// skips it).
+@total fn en_nook_mark(f: u64, t: u64) -> u64 {
+    if f >= SYM_CAP || t >= EN_TOK1 {
+        fail_at(1, 0);
+    }
+    let e = en_fret[f];
+    if e == 0 {
+        return 0;
+    }
+    let lb = t + 1;
+    if en_p(lb, P_LB) == 0 {
+        return 0;
+    }
+    let rb = en_close(lb);
+    let j = lb;
+    let nret = 0;
+    while j < rb && j < MAX_TOK - 5 fuel MAX_TOK {
+        if tok_kind[j] == TK_IDENT && tok_val[j] == S_RETURN {
+            if en_enum_at(j + 1) != e || en_p(j + 2, P_DOT) == 0 || tok_kind[j + 3] != TK_IDENT || en_isid(j + 3, en_sym_ok) || en_p(j + 4, P_SEMI) == 0 {
+                return 0;
+            }
+            nret = 1;
+        }
+        j = j + 1;
+    }
+    if nret > 0 {
+        en_nook[f] = 1;
+    }
+    return 0;
+}
+
 @total fn en_scan_fn(i: u64) -> u64 {
     if i >= EN_TOK1 {
         fail_at(1, 0);
@@ -1678,6 +1749,8 @@ fn en_ty_at(i: u64) -> u64 {
             fail_at(1, 0);
         }
         en_fret[f] = en_ty_at(c + 2);
+        en_noret_mark(f, tok_line[i]);
+        en_nook_mark(f, c + 2);
     }
     return 0;
 }
@@ -2594,6 +2667,260 @@ fn en_call(i: u64) -> u64 {
     return 0;
 }
 
+// ---- error results (237) ----
+//
+// An enum whose first variant (value 0) is Ok is an error result: IfRes,
+// PcStatus, XeStat, EvStatus, PpErr, ... Its non-Ok values are failures a
+// caller must handle on every path; two shapes are error 237:
+//
+//   - a call of a function declared to return one, as an expression
+//     statement (f(x);): the failure is thrown away;
+//   - a positive test of success, f(x) == E.Ok, as a top-level term of an
+//     if or else-if condition whose chain has no else and whose branch does
+//     not leave (its last statement is not return, break, continue or a
+//     call of a function that never returns): a failure falls through to
+//     the code after the chain, which runs as if the step had succeeded
+//     (imp_body's transactions-root check, 764af903 / #782).
+//
+// An intended ignore says why: @ignore("why") just before the statement
+// (the call, or the if whose condition holds the test; else @ignore("why")
+// if ... for an else-if). The attribute emits nothing, an @ignore that
+// covers no such site is 237 too, and scripts/meter.d/ignores.sh counts
+// them under a ratchet.
+
+// Whether enum e (id + 1) is an error result: its first variant is Ok.
+@total fn en_isres(e: u64) -> u64 {
+    if e == 0 || en_sym_ok == 0 {
+        return 0;
+    }
+    if e > EN_MAXE {
+        fail_at(1, 0);
+    }
+    if en_nv[e - 1] == 0 {
+        return 0;
+    }
+    let x = en_vfirst[e - 1];
+    if x >= EN_MAXV {
+        fail_at(1, 0);
+    }
+    return en_vs[x] == en_sym_ok - 1;
+}
+
+// A 237 at line, message k (with the callee's symbol f when f != EN_NONE).
+@total fn en_res_err(line: u64, f: u64, k: u64) -> ! {
+    en_err(237, line);
+    if f != EN_NONE {
+        en_m(23);
+        en_sym(f);
+    }
+    en_m(k);
+    en_end();
+    return 0;
+}
+
+// The statement at i is covered by an @ignore: it is used.
+@total fn en_ign_at(i: u64) -> u64 {
+    if en_ign != 0 && en_ign == i + 1 {
+        en_ign_used = 1;
+        return 1;
+    }
+    return 0;
+}
+
+// The pending @ignore covered nothing: 237.
+@total fn en_ign_close() -> u64 {
+    if en_ign != 0 && en_ign_used == 0 {
+        let t = en_ign - 1;
+        if t >= MAX_TOK {
+            fail_at(1, 0);
+        }
+        en_res_err(tok_line[t], EN_NONE, 26);
+    }
+    en_ign = 0;
+    en_ign_used = 0;
+    return 0;
+}
+
+// A call statement at i (en_fret[f] an error result): dropped unless
+// ignored.
+fn en_res_drop(i: u64) -> u64 {
+    if i >= EN_TOK1 {
+        fail_at(1, 0);
+    }
+    let f = tok_val[i];
+    if f >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if en_isres(en_fret[f]) == 0 || en_nook[f] != 0 || en_p(i + 1, P_LP) == 0 {
+        return 0;
+    }
+    if en_stmt_start(i) == 0 && en_ign != i + 1 {
+        return 0;
+    }
+    let c = en_close(i + 1);
+    if c >= EN_TOK1 || en_p(c + 1, P_SEMI) == 0 {
+        return 0;
+    }
+    if en_ign_at(i) {
+        return 0;
+    }
+    en_res_err(tok_line[i], f, 24);
+    return 0;
+}
+
+// The { that opens the block after a condition starting at i (skipping
+// bracket groups), or EN_NONE at ; or }.
+@total fn en_cond_lb(i: u64) -> u64 {
+    let m = i;
+    let it = 0;
+    while it < MAX_TOK && m < MAX_TOK && tok_kind[m] != TK_EOF fuel MAX_TOK {
+        it = it + 1;
+        if en_p(m, P_LB) {
+            return m;
+        }
+        if en_p(m, P_SEMI) || en_p(m, P_RB) {
+            return EN_NONE;
+        }
+        if en_p(m, P_LP) || en_p(m, P_LS) {
+            m = en_close(m);
+        }
+        m = m + 1;
+    }
+    return EN_NONE;
+}
+
+// Whether the block lb..rb surely leaves: its last statement is return,
+// break, continue, exit(...) or a call of a function that never returns.
+@total fn en_leaves(lb: u64, rb: u64) -> u64 {
+    if rb >= MAX_TOK || lb >= MAX_TOK || rb < lb + 2 || en_p(rb - 1, P_SEMI) == 0 {
+        return 0;
+    }
+    let k = rb - 2;
+    let it = 0;
+    while it < MAX_TOK && k > lb fuel MAX_TOK {
+        it = it + 1;
+        if en_p(k, P_SEMI) || en_p(k, P_LB) || en_p(k, P_RB) {
+            break;
+        }
+        if en_p(k, P_RP) || en_p(k, P_RS) {
+            let o = en_open(k);
+            if o >= MAX_TOK || o <= lb {
+                return 0;
+            }
+            k = o;
+        }
+        k = k - 1;
+    }
+    let st = k + 1;
+    if st >= MAX_TOK || tok_kind[st] != TK_IDENT {
+        return 0;
+    }
+    let v = tok_val[st];
+    if v == S_RETURN || v == S_BREAK || v == S_CONTINUE || v == S_EXIT {
+        return 1;
+    }
+    if v >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    return en_noret[v] != 0 && en_p(st + 1, P_LP);
+}
+
+// A comparison == at i: f(..) == E.Ok, E an error result, as a top-level
+// term of an if condition whose chain has no else, its branch not leaving.
+fn en_res_fall(i: u64) -> u64 {
+    if i < 3 || i >= MAX_TOK - 4 {
+        return 0;
+    }
+    let r = i + 1;
+    let e = en_enum_at(r);
+    if e == 0 || en_p(r + 1, P_DOT) == 0 || en_isid(r + 2, en_sym_ok) == 0 || en_isres(e) == 0 {
+        return 0;
+    }
+    if en_p(i - 1, P_RP) == 0 {
+        return 0;
+    }
+    let o = en_open(i - 1);
+    if o >= MAX_TOK {
+        return 0;
+    }
+    if o == 0 || tok_kind[o - 1] != TK_IDENT || en_enum_at(o - 1) != 0 {
+        return 0;
+    }
+    let s = o - 1;
+    let f = tok_val[s];
+    // Back to the if: other terms may stand before, inside no bracket.
+    let k = s;
+    let hd = EN_NONE;
+    let it = 0;
+    while it < MAX_TOK && k > 0 && hd == EN_NONE fuel MAX_TOK {
+        it = it + 1;
+        k = k - 1;
+        if tok_kind[k] == TK_IDENT {
+            let v = tok_val[k];
+            if v == S_IF {
+                hd = k;
+                break;
+            }
+            if v == S_WHILE || v == S_RETURN || v == S_LET || v == S_ELSE {
+                return 0;
+            }
+        } else if tok_kind[k] == TK_P {
+            let p = tok_val[k];
+            if p == P_SEMI || p == P_LB || p == P_RB || p == P_EQ || p == P_LP || p == P_LS || p == P_COMMA {
+                return 0;
+            }
+            if p == P_RP || p == P_RS {
+                let q = en_open(k);
+                if q >= MAX_TOK {
+                    return 0;
+                }
+                k = q;
+            }
+        }
+    }
+    if hd == EN_NONE {
+        return 0;
+    }
+    let lb = en_cond_lb(r + 3);
+    if lb == EN_NONE {
+        return 0;
+    }
+    // The test must end its term: { && or || right after E.Ok.
+    if lb != r + 3 && en_p(r + 3, P_ANDAND) == 0 && en_p(r + 3, P_OROR) == 0 {
+        return 0;
+    }
+    if lb >= EN_TOK2 {
+        return 0;
+    }
+    let rb = en_close(lb);
+    if rb >= EN_TOK2 || en_leaves(lb, rb) {
+        return 0;
+    }
+    // The rest of the chain: an else { handles the failure.
+    let q = rb + 1;
+    let n = 0;
+    while n < MAX_TOK && q < EN_TOK2 fuel MAX_TOK {
+        n = n + 1;
+        if tok_kind[q] != TK_IDENT || tok_val[q] != S_ELSE {
+            break;
+        }
+        if en_p(q + 1, P_LB) {
+            return 0;
+        }
+        let lb2 = en_cond_lb(q + 1);
+        if lb2 >= EN_TOK2 {
+            return 0;
+        }
+        q = en_close(lb2) + 1;
+    }
+    if en_ign_at(hd) {
+        return 0;
+    }
+    en_res_err(tok_line[i], f, 25);
+    return 0;
+}
+
+
 // The checks at input token i (nothing is emitted).
 fn en_check(i: u64) -> u64 {
     if i >= MAX_TOK {
@@ -2604,6 +2931,9 @@ fn en_check(i: u64) -> u64 {
     if k == TK_P {
         if v == P_EQEQ || v == P_NE || v == P_LT || v == P_GT || v == P_LE || v == P_GE {
             en_cmp(i);
+        }
+        if v == P_EQEQ && en_fn != 0 {
+            en_res_fall(i);
         }
         if v == P_EQEQ || v == P_NE || v == P_LT || v == P_GT || v == P_LE || v == P_GE {
             en_gate_adj(i);
@@ -2667,6 +2997,9 @@ fn en_check(i: u64) -> u64 {
     }
     if v >= SYM_CAP {
         fail_at(1, 0);
+    }
+    if en_fret[v] {
+        en_res_drop(i);
     }
     // Inside a function body (en_fn != 0), so i > 0.
     if en_fp[v] && en_p(i + 1, P_LP) && (i == 0 || tok_kind[i - 1] != TK_IDENT || tok_val[i - 1] != S_FN) {
@@ -2789,6 +3122,7 @@ fn en_rewrite() -> u64 {
                 en_copy(i);
                 i = i + 1;
                 if depth == 0 {
+                    en_ign_close();
                     en_fn = 0;
                     en_mute = 0;
                 }
@@ -2804,6 +3138,16 @@ fn en_rewrite() -> u64 {
                         i = en_arm_head(i);
                     }
                 }
+            } else if depth > 0 && en_p(i, P_AT) && en_isid(i + 1, en_sym_ignore) {
+                if i >= MAX_TOK - 5 {
+                    fail_at(1, 0);
+                }
+                if en_p(i + 2, P_LP) == 0 || tok_kind[i + 3] != TK_STR || en_p(i + 4, P_RP) == 0 {
+                    en_fail(84, tok_line[i], 27);
+                }
+                en_ign_close();
+                en_ign = i + 6;
+                i = i + 5;
             } else if depth > 0 && en_isid(i, en_sym_match) && en_stmt_start(i) && en_p(i + 1, P_EQ) == 0 && en_p(i + 1, P_SEMI) == 0 {
                 i = en_match(i, depth);
             } else {
@@ -2834,7 +3178,9 @@ fn t0_enum() -> u64 {
     en_sym_expand = en_word(8, 0);
     en_sym_kinds = en_word(10, 0);
     en_sym_needs = en_word(11, 0);
-    if en_sym_enum == 0 && en_sym_expand == 0 && en_sym_kinds == 0 {
+    en_sym_ok = en_word(12, 0);
+    en_sym_ignore = en_word(13, 0);
+    if en_sym_enum == 0 && en_sym_expand == 0 && en_sym_kinds == 0 && en_sym_ignore == 0 {
         return 0;
     }
     // Kind families are checked in programs that declare an enum or an

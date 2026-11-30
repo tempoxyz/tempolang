@@ -1552,12 +1552,12 @@ fn pr_lres(l: u64) -> u64 {
         let k = pr_lkey_at(l);
         let kd = PrNonce(load64(k + 24));
         if kd == PrNonce.Acct {
-            if tp_if_account(k, bufaddr(pr_acct), mem_sl(bufaddr(pr_acct), 64, 32, 32)) == IfRes.Ok {
+            @ignore("an unreadable nonce leaves pr_lst at MP_NONE, handled below") if tp_if_account(k, bufaddr(pr_acct), mem_sl(bufaddr(pr_acct), 64, 32, 32)) == IfRes.Ok {
                 pr_lst[l] = if_nonce;
             }
         } else {
             hd_nonce_slot(bufaddr(pr_k), k, k + 32);
-            if tp_if_sload(pr_anon(), bufaddr(pr_k), bufaddr(pr_v)) == IfRes.Ok && hd_iszero(bufaddr(pr_v), 24) == 1 {
+            @ignore("an unreadable nonce leaves pr_lst at MP_NONE, handled below") if tp_if_sload(pr_anon(), bufaddr(pr_k), bufaddr(pr_v)) == IfRes.Ok && hd_iszero(bufaddr(pr_v), 24) == 1 {
                 pr_lst[l] = hd_be64(bufaddr(pr_v));
             }
         }
@@ -2860,12 +2860,12 @@ var pr_rt_n: u64;
             } else {
                 let k = pr_lkey_at(l);
                 if load64(k + 24) == PrNonce.Acct {
-                    if tp_if_account(k, bufaddr(pr_acct), mem_sl(bufaddr(pr_acct), 64, 32, 32)) == IfRes.Ok {
+                    @ignore("an unreadable nonce leaves st at its default") if tp_if_account(k, bufaddr(pr_acct), mem_sl(bufaddr(pr_acct), 64, 32, 32)) == IfRes.Ok {
                         st = if_nonce;
                     }
                 } else {
                     hd_nonce_slot(bufaddr(pr_k), k, k + 32);
-                    if hd_a_nonce != 0 && tp_if_sload(pr_anon(), bufaddr(pr_k), bufaddr(pr_v)) == IfRes.Ok && hd_iszero(bufaddr(pr_v), 24) == 1 {
+                    @ignore("an unreadable nonce leaves st at its default") if hd_a_nonce != 0 && tp_if_sload(pr_anon(), bufaddr(pr_k), bufaddr(pr_v)) == IfRes.Ok && hd_iszero(bufaddr(pr_v), 24) == 1 {
                         st = hd_be64(bufaddr(pr_v));
                     }
                 }
@@ -3331,7 +3331,7 @@ fn pr_dk_fix() -> u64 {
     store8(k + 30, x >> 8);
     store8(k + 31, x & 255);
     let real = mem_sl(d, PR_DK_SZ, PR_DK_H + 32 * (p % 256), 32);
-    if tp_if_sload(a, k, v) == IfRes.Ok && mem_eq(v, imp_p_hash_m(), 32) == 1 {
+    @ignore("the slot is rewritten only when read and equal to the placeholder") if tp_if_sload(a, k, v) == IfRes.Ok && mem_eq(v, imp_p_hash_m(), 32) == 1 {
         tp_if_sstore(a, k, real);
     }
     pr_dk_sync();
@@ -3902,7 +3902,7 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
     let h = pr_fxm();
     let ok = 0;
     let wn = mem_ld64(h, PR_FX_SZ / 8, 3);      // the write set's length (a bad one: not loaded)
-    if vtx_ovl_open(at) == IfRes.Ok && pr_x_begin_block(s) == IfRes.Ok && wn <= PR_FX_SZ - PR_FX_HDR - PR_FX_RAW && ovl_load(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, wn), wn) == IfRes.Ok && vtx_ovl_seal(mem_sl(h, PR_FX_SZ, 136, 32)) == IfRes.Ok { ok = 1; }
+    @ignore("any failed step leaves ok 0, handled on the next lines") if vtx_ovl_open(at) == IfRes.Ok && pr_x_begin_block(s) == IfRes.Ok && wn <= PR_FX_SZ - PR_FX_HDR - PR_FX_RAW && ovl_load(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, wn), wn) == IfRes.Ok && vtx_ovl_seal(mem_sl(h, PR_FX_SZ, 136, 32)) == IfRes.Ok { ok = 1; }
     vt_rewind_rec();                            // the tip by its kept record (no decode)
     if ok == 0 { vt_n_spec_lost = wadd(vt_n_spec_lost, 1); return 0; }
     vt_mark_ok(s);

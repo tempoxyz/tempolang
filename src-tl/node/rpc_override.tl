@@ -660,7 +660,7 @@ fn ro_apply() -> u64 {
             }
         } else if (f & RO_STATE) != 0 && mem_eq(ch, ro_eh, 32) == 0 {
             // the destroy below drops the code: keep it
-            if tp_if_code(ch) == IfRes.Ok {
+            @ignore("no code to keep: kept stays 0") if tp_if_code(ch) == IfRes.Ok {
                 cn = if_code_len;
                 if cn != 0 {
                     c = tp_ifcode(cn);

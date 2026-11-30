@@ -1208,7 +1208,7 @@ var rc_tr: u64;
             if rc_is_create() {
                 // a create answers the deployed code
                 rc_create_addr(nonce);
-                if tp_if_account(rc_p_ka(), rc_p_bal(), rc_p_ch()) == IfRes.Ok && tp_if_code(rc_p_ch()) == IfRes.Ok {
+                @ignore("no deployed code to answer: the output stays empty") if tp_if_account(rc_p_ka(), rc_p_bal(), rc_p_ch()) == IfRes.Ok && tp_if_code(rc_p_ch()) == IfRes.Ok {
                     rc_take_out(if_code, if_code_len);
                 }
             } else if rc_aa == 1 {

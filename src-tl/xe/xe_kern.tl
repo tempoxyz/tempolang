@@ -1099,7 +1099,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
         return wo;
     }
     xe_count(m, st);
-    xe_out(res, st, used);
+    @ignore("writes the result record; its return only echoes st") xe_out(res, st, used);
     return wo;
 }
 
