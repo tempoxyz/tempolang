@@ -42,6 +42,8 @@ var pt_tmp: [u8; 256];      // pt_sort's held record
 var pt_pre: [u8; 32];       // pt_gen's shared prefix
 var pt_v: [u8; 32];         // a looked-up value
 var pt_abs: [u8; 32];       // an absent key
+var pt_fk: [u8; 32];        // pt_fa_finds' probe
+var pt_fr: [u8; 208];       // pf_fa_find's record
 var pt_rv: [u8; 512];       // pt_oracle's leaf value
 var pt_pay: [u8; 400];      // pt_oracle's account payload
 var pt_o1: [u8; 32];
@@ -548,12 +550,63 @@ fn pt_fa(n: u64, psz: u64) -> u64 {
             pt_ok(ok, 15);
             j = j + 1;
         }
+        pt_fa_finds(pt_page(p, psz), psz, k, d);
         k = wadd(k, d);
         p = p + 1;
     }
     pt_ok(k == n, 16);
     pt_n_fa = wadd(pt_n_fa, k);
     return np;
+}
+
+// pf_fa_find on FA page pg, whose d records pf_fa_decode put at pt_out
+// from record k: each key finds its own record; its key with the last
+// byte one more (254 for 255), the zero key and the all-ones key find what a scan
+// of the decoded records finds (absent unless one of them is that key).
+@span(pg, psz) fn pt_fa_finds(pg: u64, psz: u64, k: u64, d: u64) -> u64 {
+    let fk = mpt_sl(bufaddr(pt_fk), 32, 0, 32);
+    let fr = mpt_sl(bufaddr(pt_fr), 208, 0, PF_AR);
+    let j = 0;
+    while j < d && j < PF_LMAX fuel PF_LMAX {
+        let r = pt_outp(wmul(wadd(k, j), PF_AR), PF_AR);
+        pt_cp(fk, mpt_sl(r, PF_AR, 0, 32), 32);
+        pt_ok(pf_fa_find(pg, psz, fk, fr) == 1 && pt_eq(fr, r, PF_AR) == 1, 28);
+        let t = 0;
+        while t < 3 fuel 3 {
+            if t == 0 {
+                // the key with its last byte one more (or one less)
+                let x = pf_r8(fk, 32, 31);
+                if x < 255 {
+                    pf_w8(fk, 32, 31, wadd(x, 1));
+                } else {
+                    pf_w8(fk, 32, 31, 254);
+                }
+            } else {
+                let fill = 0;
+                if t == 2 {
+                    fill = 255;
+                }
+                let z = 0;
+                while z < 32 fuel 32 {
+                    pf_w8(fk, 32, z, fill);
+                    z = z + 1;
+                }
+            }
+            // what a scan of the decoded records finds
+            let want = 0;
+            let q = 0;
+            while q < d && q < PF_LMAX fuel PF_LMAX {
+                if pt_eq(mpt_sl(pt_outp(wmul(wadd(k, q), PF_AR), PF_AR), PF_AR, 0, 32), fk, 32) == 1 {
+                    want = 1;
+                }
+                q = q + 1;
+            }
+            pt_ok(pf_fa_find(pg, psz, fk, fr) == want, 29);
+            t = t + 1;
+        }
+        j = j + 1;
+    }
+    return 0;
 }
 
 // mpt.tl's root over the records: storage (kind 0, value RLP) or accounts

@@ -53,7 +53,6 @@ const V3P_HCAP = 32768;           // dedupe cells: (page slot + 1) << 32 | pid, 
 const V3P_HB = 262144;            // V3P_HCAP * 8
 const V3P_MCAP = 32768;           // keccak messages: two per slot key
 const V3P_MB = 262144;            // V3P_MCAP * 8
-const V3P_DECB = 1048576;         // a decoded FA page (PF_AR records)
 const V3P_HALT = 86;
 const V3P_NONE = 18446744073709551615;
 
@@ -85,10 +84,9 @@ var v3p_ht: u64;                  // V3P_HB
 var v3p_ms: u64;                  // V3P_MB: message addresses
 var v3p_ml: u64;                  // V3P_MB: lengths
 var v3p_md: u64;                  // V3P_MB: digest addresses
-var v3p_dec: u64;                 // V3P_DECB
 @capacity(16384, drop) var v3p_nk: u64;
 @capacity(16384, fatal) var v3p_np: u64;
-var v3p_decs: u64;                // page slot + 1 whose records v3p_dec holds
+var v3p_ar: [u8; 208];             // PF_AR: the account record pf_fa_find found
 var v3p_warm: u64;                // 1: pages read go into v2's page cache too
 var v3p_nopc: u64;                // 1: never take a page from v2's page cache
 var v3p_pfcanary: u64;              // tests/store/v3_pf.sh: 1 the layers ignored, 2 a layer's wipe ignored; the side table's: 3 pops not noted, 4 wipes not noted, 5 the rule not applied, 6 the seqlock not checked
@@ -121,7 +119,6 @@ var v3p_sside: u64;               // keys the side table answered in v3p_run
     v3p_ms = mpt_block(V3P_MB, 1);
     v3p_ml = mpt_block(V3P_MB, 1);
     v3p_md = mpt_block(V3P_MB, 1);
-    v3p_dec = mpt_block(V3P_DECB, 1);
     v3p_ready = 1;
     return 0;
 }
@@ -147,13 +144,6 @@ var v3p_sside: u64;               // keys the side table answered in v3p_run
         exit(V3P_HALT);
     }
     return mpt_sl(v3p_area, V3P_AB, a * 4096, 4096);
-}
-
-@span(return, PF_AR) fn v3p_decp(i: u64) -> u64 {
-    if v3p_dec == 0 || i >= 5041 {
-        exit(V3P_HALT);
-    }
-    return mpt_sl(v3p_dec, V3P_DECB, i * PF_AR, PF_AR);
 }
 
 fn v3p_count() -> u64 {
@@ -220,7 +210,6 @@ fn v3p_unpage() -> u64 {
         j = j + 1;
     }
     v3p_np = 0;
-    v3p_decs = 0;
     return 0;
 }
 
@@ -508,23 +497,6 @@ fn v3p_check(j: u64) -> V3pPage {
     return v3p_areap(pf_r64(v3p_ppp(wsub(ok, 1)), V3P_PE, 24));
 }
 
-// The FA page's records decoded into v3p_dec (once per page): the count,
-// or PF_BAD.
-fn v3p_fa(ok: V3pPage) -> u64 {
-    if v3p_decs == ok {
-        return pf_n(v3p_pg(ok), 4096);
-    }
-    v3p_decs = 0;
-    if v3p_dec == 0 {
-        return v3p_halt(V3P_HALT);
-    }
-    let d = pf_fa_decode_v(v3p_pg(ok), 4096, v3p_dec, V3P_DECB);
-    if d != PF_BAD {
-        v3p_decs = ok;
-    }
-    return d;
-}
-
 // 5. Key i's record from its checked page.
 fn v3p_finish(i: u64) -> u64 {
     let e = v3p_kp(i);
@@ -542,21 +514,17 @@ fn v3p_finish(i: u64) -> u64 {
     }
     let hk = mpt_sl(e, V3P_KE, 96, 32);
     if pf_r64(e, V3P_KE, 0) == V3P_ACCT {
-        let d = v3p_fa(ok);
-        if d == PF_BAD {
+        // the key's record alone (pf_fa_find), as v2_account reads it
+        let ar = mpt_sl(bufaddr(v3p_ar), 208, 0, PF_AR);
+        let f = pf_fa_find(v3p_pg(ok), 4096, hk, ar);
+        if f == PF_BAD {
             v2_corrupt(2);
             v3p_st_or(i, V3P_BAD);
             return 0;
         }
-        let k = 0;
-        while k < d && k < 5041 fuel 5041 {
-            let ar = v3p_decp(k);
-            if v2_eq32(ar, hk) == 1 {
-                v2_ar_out(ar, mpt_sl(e, V3P_KE, 160, 136));
-                v3p_st_or(i, V3P_PRESENT);
-                return 0;
-            }
-            k = k + 1;
+        if f == 1 {
+            v2_ar_out(ar, mpt_sl(e, V3P_KE, 160, 136));
+            v3p_st_or(i, V3P_PRESENT);
         }
         return 0;
     }
