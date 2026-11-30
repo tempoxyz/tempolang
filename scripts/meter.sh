@@ -113,6 +113,23 @@ awk '
 /^m / { r = $0; sub(/^m /, "", r); printf "| `%s` | (module) | %s |\n", f, r; next }
 ' "$T/raw" > "$T/rows"
 if [ "$mode" = --rows ]; then cat "$T/rows"; exit 0; fi
+# The crypto lane's class (docs/TYPES_LEDGER.md, "Classes of the trusted
+# rows"): @trusted functions in src-tl/crypto and the rows outside it that
+# docs/trusted_classes.tsv gives lane crypto (byte loops and arithmetic
+# cores), by class (a crypto/ row missing from the tsv is "unclassified").
+awk -F'\t' '
+NR == FNR { if (FNR > 1 && $4 == "crypto") cls[$1 " " $2] = $3; next }
+{
+    split($0, q, sprintf("%c", 96))
+    k = q[2] " " q[4]
+    if (k in cls) c = cls[k]; else if (q[2] ~ /^src-tl\/crypto\//) c = "unclassified"; else next
+    N++; by[c]++
+}
+END {
+    s = ""
+    for (c in by) s = s " " c " " by[c]
+    printf "cryptolane %d functions:%s\n", N + 0, s
+}' docs/trusted_classes.tsv "$T/rows" > "$T/cryptolane"
 awk '
 function pct(a, b) { return b ? sprintf("%.1f%%", 100 * a / b) : "-" }
 /^F / { f = $2; g = ($3 == "G"); d = f; sub(/^src-tl\//, "", d); if (d ~ /\//) sub(/\/.*/, "", d); else d = "(top)"; next }
@@ -141,6 +158,10 @@ END {
     printf "share %d\n", N ? int(1000 * C / N) : 0
 }' "$T/raw" > "$T/sum"
 grep -v '^share \|^detlines \|^trustedfns \|^trustedlines ' "$T/sum"
+clf=$(sed -n 's/^cryptolane \([0-9]*\) functions.*/\1/p' "$T/cryptolane")
+cll=$(sed -n 's/^trusteddir crypto functions [0-9]* lines \([0-9]*\)$/\1/p' "$T/sum")
+[ -n "$cll" ] || cll=0
+echo "crypto lane: $(sed 's/^cryptolane //' "$T/cryptolane"); src-tl/crypto trusted lines $cll"
 # the intrinsics the checker trusts: the registry's entries, or until it
 # exists the builtin symbols tl0c/lex.tl declares from S_EXIT to S_NW_LAST
 reg=src-tl/tl0c/intrinsics.tl
@@ -229,6 +250,19 @@ elif [ "$nint" -gt "$iwant" ]; then
     ok=1
 elif [ "$nint" -lt "$iwant" ]; then
     echo "meter: note: $nint intrinsics, below the trusted base ratchet's $iwant: lower it in $doc"
+fi
+# the crypto lane's ratchet: its @trusted functions and src-tl/crypto's
+# trusted function lines may only go down
+cwf=$(sed -n 's/^Crypto lane ratchet: trusted <= \([0-9]*\) functions and src-tl\/crypto <= \([0-9]*\) function lines.*/\1/p' "$doc" | head -1)
+cwl=$(sed -n 's/^Crypto lane ratchet: trusted <= \([0-9]*\) functions and src-tl\/crypto <= \([0-9]*\) function lines.*/\2/p' "$doc" | head -1)
+if [ -z "$cwf" ] || [ -z "$cwl" ]; then
+    echo "meter: FAIL: no 'Crypto lane ratchet: trusted <= F functions and src-tl/crypto <= L function lines ...' line in $doc" >&2
+    ok=1
+elif [ "$clf" -gt "$cwf" ] || [ "$cll" -gt "$cwl" ]; then
+    echo "meter: FAIL: the crypto lane has $clf @trusted functions and src-tl/crypto $cll trusted function lines, above the ratchet's $cwf and $cwl ($doc): prove the new code (spans, limb ranges, JIT entry declarations), or raise the ratchet there with a reason" >&2
+    ok=1
+elif [ "$clf" -lt "$cwf" ] || [ "$cll" -lt "$cwl" ]; then
+    echo "meter: note: the crypto lane has $clf @trusted functions, src-tl/crypto $cll trusted lines, below the ratchet's $cwf and $cwl: lower it in $doc"
 fi
 sed -n '/<!-- trusted:begin -->/,/<!-- trusted:end -->/p' "$doc" | grep '^| `' > "$T/doc_rows" || :
 if ! cmp -s "$T/rows" "$T/doc_rows"; then
