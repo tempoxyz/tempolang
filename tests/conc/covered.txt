@@ -18,6 +18,7 @@ store/r3.tl:r3_close
 store/r3.tl:r3_close_end
 store/r3.tl:r3_close_p1
 store/r3.tl:r3_close_p2
+store/r3.tl:r3_slot_wait
 store/r3.tl:r3_stop
 store/r3.tl:r3_wait_all
 store/r3.tl:r3_wait_p3

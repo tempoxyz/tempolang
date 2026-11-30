@@ -45,14 +45,12 @@
 // r3_wait_all's and r3_wait_p3's, which sleep on the value their check
 // read, and r3_warm_wait's, on a worker's warm-ups-done word, which the
 // worker wakes, need no timeout: r3_stop_gone, r3_bar_wake, r3_p3_wake,
-// r3_warm_wake). r3 leans on its timeouts in one place, a planted case on
-// the real code (tests/conc/cases): r3_slot, r3_acct and r3_delacct
-// publish without a wake, so a full ring waits out its worker's 1 ms nap
-// (r3_slot_wait spins). So the passing cases over the real code run with
-// TOUT >= 1, and tests/conc/r3fix.files (the same code with the fix
-// proposed for it) with TOUT 0. A ring that fills is only
-// modelled in r3ring (rings of 4 records): the real code's spin there is a
-// livelock to the model (depth), as the producer can always move.
+// r3_warm_wake). Nor does a full ring's: r3_slot, r3_acct and r3_delacct
+// publish without a wake, and r3_slot_wait wakes the worker once before it
+// spins on its tail (before, the ring waited out the worker's 1 ms nap: a
+// livelock to the model, depth). So the cases over the real code run with
+// TOUT 0. A ring that fills is only modelled in r3ring (rings of 4
+// records: r3_ring_nap).
 
 var mr_mode: u64;
 var mr_r: u64;
