@@ -1162,8 +1162,7 @@ fn ev_pac_init() -> u64 {
 // so DUP16 and SWAP16 operands of any height stay in the span (ev_tab
 // rejects an underflow before they are read).
 @trusted("dispatch entry: cf_code - 8 and cf_jd have 8 + (cf_clen + 47) / 8 * 8 bytes each and the block table after the map 8 + 8 times as many (ev_an_size), cf_stk - EV_SLO has EV_STKB (ev_frame_enter)") @rec(EV_REC) @pre(r >= 3) fn ev_run(r: u64) -> EvStatus {
-    let cl = 8 + (cf_clen + 47) / 8 * 8;
-    return ev_loop(r - 1, cf_code - 8, cl, cf_jd, cf_jd + cl, cl + 1, cf_stk - EV_SLO);
+    return ev_loop(r - 1, cf_code - 8, 8 + (cf_clen + 47) / 8 * 8, cf_jd, cf_jd + 8 + (cf_clen + 47) / 8 * 8, 9 + (cf_clen + 47) / 8 * 8, cf_stk - EV_SLO);
 }
 
 // The guards marked "never" cost a compare each and fail on no state the
@@ -1179,7 +1178,7 @@ fn ev_pac_init() -> u64 {
     // blocks (ev_bx) when not tracing, from a block table of the current
     // ev_tab (one an older ev_tab filled starts over)
     let bxon = 0;
-    if ev_trace == 0 && btn >= 2 && btn < 1073741824 && ev_bx_off == 0 {
+    if ev_trace == 0 && btn >= 2 && btn < 1073741824 && ev_bx_no == 0 {
         if load64(bt) != ev_tab_ver {
             let zi = 1;
             while zi < btn fuel 1073741824 {
@@ -1762,7 +1761,7 @@ fn ev_pac_init() -> u64 {
 // Entry: bit 63 set; op count (0: the op at pc is not class 1) in bits
 // 0..7, static gas in 8..23, lowest height in 24..31, highest in 32..42.
 const EV_BTV = 9223372036854775808;   // 1 << 63
-var ev_bx_off: u64;                   // 1: no blocks, ev_loop steps every op (drivers/evm_fuse.tl)
+var ev_bx_no: u64;                   // 1: no blocks, ev_loop steps every op (drivers/evm_fuse.tl)
 
 // The block table entry for a block starting at pc0 (code is cb + 8,
 // clen bytes of it before the padding), from the current ev_tab.
@@ -1827,7 +1826,7 @@ var ev_bx_off: u64;                   // 1: no blocks, ev_loop steps every op (d
 
 // The static gas of the m ops from pc (ev_bx gives it back when it hands
 // a block over before them).
-@span(cb, cl) fn ev_bt_gas(cb: u64, cl: u64, pc0: u64, m: u64) -> u64 {
+@span(cb, cl) fn ev_bt_gas(cb: u64, cl: u64, pc0: u64, m: u64) -> Gas {
     let p = pc0;
     let s = 0;
     let i = 0;

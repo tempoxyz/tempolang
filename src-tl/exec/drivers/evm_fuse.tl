@@ -1,7 +1,7 @@
 // evm_fuse: ev_run's fused pairs (a PUSH, DUP or SWAP and the op after it
 // in one step, the JUMPDEST a jump lands on in the same step; evm.tl
 // ev_an_build marks them) and its blocks (ev_bx: one gas and stack check a
-// straight-line run), each on and off (ev_bx_off), against ev_run with
+// straight-line run), each on and off (ev_bx_no), against ev_run with
 // fusion off (ev_trace 4, no output). Random programs (PUSH0..PUSH32, DUP, SWAP, arithmetic, MLOAD and
 // MSTORE, GAS, POP, forward, backward and bad jumps, JUMPDESTs), each run
 // from the frame heap and from a copy kept by code hash at a sweep of gas
@@ -132,9 +132,9 @@ fn fz_runk(p: u64, n: u64, g: u64, tr: u64) -> u64 {
     fz_check(fz_same(fz_run(code, cap, n, g, 0)), 1);
     fz_check(fz_same(fz_runk(p, n, g, 0)), 2);
     // fused one op at a time (no blocks: evm.tl ev_bx)
-    ev_bx_off = 1;
+    ev_bx_no = 1;
     fz_check(fz_same(fz_run(code, cap, n, g, 0)), 3);
-    ev_bx_off = 0;
+    ev_bx_no = 0;
     return 0;
 }
 
