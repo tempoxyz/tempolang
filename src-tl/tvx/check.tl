@@ -427,6 +427,13 @@ fn tvc_fn(i: u64) -> u64 {
             return 1;
         }
         if v != 0 && tvp_infeasible() == 0 {
+            if tvc_ok[1] == TVO_TRAP && tvs_tnx != 0 && tvc_ok[0] != TVO_TRAP && tvl_nact != 0 {
+                // past a loop head (tvx/loop.tl): a check x86 has no test
+                // for (a u8 store's or an index's, which gen dropped on its
+                // own bound facts), as 304
+                tvc_why = 304;
+                return 1;
+            }
             if tvl_soft != 0 {
                 // the loop invariant was a guess (tvx/loop.tl): a failure
                 // to prove, not a miscompile shown

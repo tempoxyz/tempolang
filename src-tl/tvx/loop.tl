@@ -309,14 +309,17 @@ fn tvl_mark(rbp: u64) -> u64 {
         tvl_wr[0] = 1;
         tvl_wr[2] = 1;
     }
+    // what a call or syscall clobbers; the registers its wrapping pushes
+    // and pops restore (rbx, r8-r15) are left to the cut's check
     if o == TVX86_O_CALL || o == TVX86_O_CALLR || o == TVX86_O_SYSCALL || o == TVX86_O_SYS || o == TVX86_O_VEC {
         tvl_wr[0] = 1;
         tvl_wr[1] = 1;
         tvl_wr[2] = 1;
-        tvl_wr[3] = 1;
         tvl_wr[6] = 1;
         tvl_wr[7] = 1;
-        tvl_wr[11] = 1;
+    }
+    if o == TVX86_O_SYS {
+        tvl_wr[3] = 1;
     }
     return 0;
 }
@@ -765,6 +768,19 @@ fn tvl_counted(c: u64, j: u64, fv: u64) -> u64 {
         bound = cv;
     } else if ck == TK_IDENT && cv > S_CONTINUE && cv < SYM_CAP && cn_def[cv] != 0 {
         bound = cn_val[cv];
+    } else if ck == TK_IDENT && tvs_local(cv) != 0 {
+        // an inlined body's parameter bound to a constant (tl0c binds it
+        // as a const): its term is that constant, and the body must not
+        // assign it
+        let lc = tvs_local(cv);
+        if lc == 0 || lc > TVS_ENV {
+            return 0;
+        }
+        let ct = tvs_ev[lc - 1];
+        if tvt_isk(ct) == 0 || tvl_assigned(cv, j + 2, sf_match(j + 2)) != 0 {
+            return 0;
+        }
+        bound = tvt_kval(ct);
     } else {
         return 0;
     }
@@ -906,6 +922,15 @@ fn tvl_s_cut(a: u64, fz: u64, v: u64) -> u64 {
     let a = tvl_sact;
     tvl_sact = wadd(a, 1);
     if a >= tvl_nact || a >= TVL_NA {
+        // a ct_ loop (unrotated) is not handled
+        let k = 0;
+        while k < tvl_nd && k < TVL_ND fuel TVL_ND {
+            if tvl_dc[k] == c0 && tvl_dct[k] != 0 {
+                tvs_stop(TSR_WHILE);
+                return 0;
+            }
+            k = k + 1;
+        }
         // x86 never reached this loop on the path
         tvs_st = 1;
         tvc_out(TVC_SRC, TVO_LFAIL, 4);
