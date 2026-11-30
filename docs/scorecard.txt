@@ -16,11 +16,11 @@ max forwarders 4
 max legacy_files 0
 max cost_assumed 13
 max cost_events 6
-max duplicates 35
+max duplicates 34
 max modifies_assumed 21
 max dup_names 0
 max dup_renames 0
-max dup_bodies 35
+max dup_bodies 34
 max spec_only 8
 max spec_only_twins 6
 min proven_lines 24727
