@@ -793,7 +793,6 @@ src-tl/node/val_glue.tl	vg_gkey	region_global	regions
 src-tl/node/val_glue.tl	vg_gbp	region_global	regions
 src-tl/node/val_glue.tl	vgb_blk	region_global	regions
 src-tl/node/val_glue.tl	vg_dwbp	region_global	regions
-src-tl/node/val_glue.tl	vgl_sf_bl_root	call_unchecked	regions
 src-tl/node/val_glue.tl	vgl_state_sload	call_unchecked	regions
 src-tl/node/val_glue.tl	vgl_vr_anchor	call_unchecked	regions
 src-tl/node/voter.tl	vt_rawb	region_global	regions
