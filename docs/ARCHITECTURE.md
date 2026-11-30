@@ -3474,6 +3474,79 @@ depth 8 (2,048 runs, 2 views, about 4 s, in tests/simplex_dst.run) honest
 runs are clean and all 5 voter mutants are caught; depth 10 is 13,056 runs
 with the same result.
 
+That prefix enumeration is not every schedule; sx_mc (src-tl/drivers/sx_mc.tl,
+tests/sx_mc) is an explicit-state model checker over the same real
+handlers. Its state is the whole concurrent system: every voter variable
+that can change later behaviour (scalars, anchors and older anchors with
+their digests, each claimed view slot with its votes, proposals and
+digests, the journal), the model's state and per-node knowledge, the
+in-flight network (a set), the budgets, the hook answers and the safety
+oracle's finalized chain. One walk (ss_walk) both saves it (a snapshot
+and a 64-bit fingerprint) and restores it, our votes through the
+sessions' own steps; the search is a DFS over states with a visited set,
+so within its bounds every reachable state is expanded once. The parent
+expands the first states breadth first up to a frontier of 1,024, then
+forks one worker per CPU (sched_getaffinity) that take frontier states
+from a shared counter and share one visited table (a racing insert can
+expand a state twice, never skip one); the union of states, the coverage
+rows hit and K do not depend on the worker count. The driver has no @trusted
+code of its own: its regions are span globals over node/hex.tl's nd_mmap
+and nd_mmap_shared. Transitions: deliver,
+drop or duplicate any in-flight message (drops D, duplicates U), a timeout
+at any node's deadline (views <= V), a crash and sx_restore (C), node 3's
+byzantine vote (notarize or finalize of any block of views <= V, nullify
+of any view <= V, to any honest node: E), a certificate of 2f+1 sent votes
+(sx_on_cert: Q) and, with hooks pending, node_verify and node_certify
+answering ok or reject after any number of pendings. Every fresh vote must
+be an enabled action of model node j (F1-F4 as in proto/simplex.tl's
+header), every view entered reachable, a retransmission in the model's
+journal, a restore at the model's restored view, a fresh vote already in
+the journal (journal before broadcast), a finalize after certify ok and a
+notarize after verify ok, a reported finalization finalized in node j's
+model knowledge (or an ancestor of one), an equivocation drop a real
+second vote, and every finalized digest of every node on one chain. From
+every state (or every Nth by fingerprint, as a row says) a GST
+continuation (every message delivered in order, hooks ok, every
+certificate some honest node's votes make relayed, as certs.tl
+broadcasts them, no drops, crashes or byzantine votes, timeouts only once
+all is delivered) must make every honest node finalize a block above
+every view finalized before within K = 3 rounds of timeouts: bounded
+liveness. A replay check runs the path to every 64th state again from
+fresh voters and compares fingerprints, so a voter variable the snapshot
+misses shows (dropping sx_anc_jn from it fails with code 90; dropping
+sx_proposed fails liveness); a lint fails when consensus/simplex.tl
+declares a global the checker's map (sx_known) does not classify or an
+@run handler the search did not drive. Abstractions, each argued in the
+driver: time (a handler always leaves deadline = now + timeout, checked,
+so events interleave freely), a message a receiver already holds is
+pruned from the network (its delivery only reruns the idempotent
+sx_step), a crash puts every vote the node had received back in flight
+(over-approximating retransmissions, so the pruning loses nothing),
+round-robin leaders (SX_EL_RR, the model's), one epoch, no certificate
+bytes, and the byzantine node's votes carry their block's true parent
+view. The default run (tests/sx_mc.run, about 19 s of CPU on the 5-CPU
+Hand) is four byzantine rows at V = 1 (the base; one drop; one crash;
+hooks pending; GST from every state in the first, every 8th in the
+others): 243,226 states, K = 2, 12 of the 14 coverage rows refined (no
+equivocation drop and no jump past views at V = 1 without byzantine
+votes), all five SXM_* mutants rejected with a trace; it prints the meter
+line. The heavy run (tests/sx_mc.heavy) is V = 2 with a certificate, and
+V = 1 with two byzantine votes, with hooks pending and a certificate, with
+a crash and with a drop: 9,544,567 states (V = 2 with a certificate:
+6,087,249 states, 50.6 million transitions, depth 21; two byzantine votes
+1,610,923; hooks and a certificate 1,695,557; a crash 107,124; a drop
+43,714), K = 2, all 14 coverage rows refined, about 23 CPU minutes (12
+minutes on the shared Hand). Four honest voters are the expensive shape:
+at V = 1 without a crash they did not finish in 6.5 minutes on 5 workers,
+so neither suite has an honest row (mode 2 runs one), and crashes are
+checked with three honest voters beside the byzantine node 3. Nothing is
+proven for unbounded views or budgets, fingerprints are 64-bit (a
+collision would skip a state: about 2.5 in a million at 9.5 million
+states), and
+liveness is one GST schedule per state, not every post-GST schedule.
+tests/bugrev/sxmc_* put six compiling voter bugs back (docs/BUGS.md); each
+is rejected with its code.
+
 Two checks need no attribute and run on every program tl0c builds:
 
 - **Pure results** (`src-tl/tl0c/pure.tl`, error 95): a function with no
@@ -3544,6 +3617,9 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   where the seed signature is the certificate's last 48 bytes.
   simplex_dst runs four voters against the model (differential, crash,
   byzantine node, pending hooks).
+  sx_mc model-checks the real handlers over every schedule within its
+  bounds (explicit states, refinement, bounded GST liveness; Verification
+  above).
 - **Wire and signatures**: consensus/codec.tl (Vote and Certificate codec) and
   consensus/verify.tl (BLS vote and seed signatures; certificates against the
   network identity) are tested byte for byte against commonware's own output
