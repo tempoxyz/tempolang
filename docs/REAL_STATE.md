@@ -112,6 +112,34 @@ sampled every 0.5 s. memory.events high / max / oom were 0 / 0 / 0 in all 27 run
   transaction (52-53 against 62-63 us); the cold phase differs (30 against 60 s), so the comparison is indicative.
 - xe is a lone-validator mode (multi-validator networks take TL_XE_MULTI's follower path).
 
+## xe over disk3: the validator's view keeps no layer union (TL_D3X_VSCAN, 2026-11-30)
+
+**With xe's intake the validator's v2 view keeps no union of the delta layers (TL_D3X_VSCAN=1, off by default). A view advance then copies the layers' ids instead of merging every live layer back in at each new generation. The view advances' time on L falls from 1.44-1.89 s to 0.11 s over a 30 s run, and included tx/s rise from 94,622 to 101,191 (+6.9%, N=3 medians).**
+One m4-metal-large (AMS, server sv_BDXM5EY8z5rpk, EPYC 9254), clock gate 4,060-4,061 MHz before every run.
+scripts/engine/xe_box.sh d3run on one bundle (pack.sh STATE_FILES=xe XE_COLD=disk3 FULL_R3=1, at 371ea7a3), bloat1gf,
+150k offered, TXGEN_PIPES=4 TXGEN_CPUS=8-23,32-47, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s. Run arguments:
+TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=8 TL_RPC_HOLD=110000
+TL_POOL_PENDING=120000, with TL_D3X_VSCAN=0 or 1. The arms were interleaved over three rounds (a b, b a, a b). Every
+row: memory.events high/max/oom 0/0/0, cgroup peak 18.7-19.7 GiB of 24. The stage times are the "state_disk3 L:" line's
+totals over the run's 192 commits.
+
+| arm | included tx/s (runs) | median | view_us (s) | pre_us (s) | commit_us (s) | block p50 / p99 |
+|---|---|---|---|---|---|---|
+| TL_D3X_VSCAN=0 | 94,622 / 95,830 / 92,872 | 94,622 | 1.89 / 1.56 / 1.44 | 1.06 / 1.56 / 1.14 | 2.21 / 1.40 / 1.72 | 291-301 / 523-579 ms |
+| **TL_D3X_VSCAN=1** | 101,191 / 101,649 / 97,745 | **101,191 (+6.9%)** | **0.11 / 0.11 / 0.11** | **0.075 / 0.077 / 0.080** | 1.50 / 1.49 / 1.50 | 287-295 / 428-429 ms |
+
+- Rust tempo 1.19.0 replayed w11-b-1's chain block by block, 207 of 207 blocks, checking every header, tx root, sender,
+  gas, receipts root, bloom and state root: all_ok. The node's chain matched the block store (import_chain_ok=1). The
+  other five chains were not replayed. The tempolang full validator's import stopped at block 1 with code 0 ("block
+  store replay stopped at 1"), a harness gap that is not a state mismatch.
+- By the arm's means, view_us per included transaction is ~0.55 -> 0.04 us and pre_us ~0.44 -> 0.03 us (over 30 s at
+  each run's tx/s). With the union gone, the advance's remainder is the meta chain (ldm_us 33-48 ms a run) and the
+  index (ldi_us ~76 ms, mostly banks).
+- Off by default: these runs predate cb0f18586, whose build child keeps the validator's view only when that view has a
+  union (v2lu_is_fresh), so with TL_D3X_VSCAN=1 the child takes the newest view as before. The two are to be measured
+  together before the default changes.
+- p99 block time drops from 523-579 ms to 428-429 ms. The advances that each re-merged the layers were the long blocks.
+
 ## xe over disk3: the store-off-L landing by its knobs on one binary (main bfae3922), and three disk3 knobs (2026-11-30)
 
 **On one binary, the landing's knobs (stager ring resident, fused commit walk, the index banks) take L's page faults from 0.294 to 0.009 a transaction and L from 10.10 to 9.08 us/tx, and included tx/s from 85,469 to 93,182 (+9.0%, N=3). TL_D3X_RING=1024, TL_V3_RT_POP=2 and TL_D3R_SXOWN=1 are within noise (+0.9%, +0.3%, +1.3%); no default changed.**
