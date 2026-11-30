@@ -150,7 +150,7 @@ world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait,
     return p;
 }
 
-@trusted("raw syscall: fork; 0 in the child, the child's pid in the parent, halts when it fails") fn v2i_fork() -> u64 {
+@halts("halts when fork fails") fn v2i_fork() -> u64 {
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if slt(pid, 0) == 1 {
         exit(V2I_HALT);
@@ -158,7 +158,7 @@ world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait,
     return pid;
 }
 
-@trusted("raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a worker dies with the process that forked it, and exits at once if that one is already gone") fn v2i_pdeath(ppid: u64) -> u64 {
+@halts("a forked child: exits when its parent already died") fn v2i_pdeath(ppid: u64) -> u64 {
     syscall6(157, 1, 9, 0, 0, 0, 0);
     if syscall6(110, 0, 0, 0, 0, 0, 0) != ppid {
         exit(V2I_HALT + 13);
@@ -166,11 +166,11 @@ world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait,
     return 0;
 }
 
-@trusted("raw syscall: getpid") fn v2i_getpid() -> u64 {
+@total fn v2i_getpid() -> u64 {
     return syscall6(39, 0, 0, 0, 0, 0, 0);
 }
 
-@trusted("raw syscall: wait4(pid, &status, 0, NULL) into its own 16-byte v2i_ms, retried on EINTR; the child's exit status, or 255 when it did not exit normally") fn v2i_wait(pid: u64) -> u64 {
+@total fn v2i_wait(pid: u64) -> u64 {
     let t = 0;
     while t < 1000000 fuel 1000000 {
         t = t + 1;
@@ -189,7 +189,7 @@ world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait,
     return 255;
 }
 
-@trusted("raw syscall: pipe2(fds, O_CLOEXEC) into its own 16-byte v2i_ms; halts when it fails") fn v2i_pipe(slot: u64) -> u64 {
+@halts("halts when pipe2 fails or the slot is out of range") fn v2i_pipe(slot: u64) -> u64 {
     if syscall6(293, bufaddr(v2i_ms), 524288, 0, 0, 0, 0) != 0 {
         exit(V2I_HALT);
     }
@@ -207,11 +207,11 @@ world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait,
     return 0;
 }
 
-@trusted("raw syscall: write(fd) of the 16 bytes of v2i_msg (a pipe message, under PIPE_BUF: atomic)") fn v2i_wmsg(fd: u64) -> u64 {
+@total fn v2i_wmsg(fd: u64) -> u64 {
     return syscall6(1, fd, bufaddr(v2i_msg), 16, 0, 0, 0);
 }
 
-@trusted("raw syscall: read(fd) of at most 16 bytes into v2i_msg (64 bytes)") fn v2i_rmsg(fd: u64) -> u64 {
+@total fn v2i_rmsg(fd: u64) -> u64 {
     return syscall6(0, fd, bufaddr(v2i_msg), 16, 0, 0, 0);
 }
 
@@ -219,7 +219,7 @@ world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait,
     return syscall6(3, fd, 0, 0, 0, 0, 0);
 }
 
-@trusted("raw syscalls: open(path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600) of the NUL-terminated path in its 4096-byte span, then unlink(path): an anonymous spool file; the fd, or halts") @span(path, 4096) fn v2i_spool_open(path: u64) -> u64 {
+@halts("halts when the spool file cannot be opened") @span(path, 4096) fn v2i_spool_open(path: u64) -> u64 {
     let fd = syscall6(2, path, 524866, 384, 0, 0, 0);
     if slt(fd, 0) == 1 {
         exit(V2I_HALT);
@@ -228,11 +228,11 @@ world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait,
     return fd;
 }
 
-@trusted("raw syscall: pread64(fd) of at most n bytes at off into the n-byte span dst") @span(dst, n) fn v2i_pread1(fd: u64, dst: u64, n: u64, off: Off) -> u64 {
+@total @span(dst, n) fn v2i_pread1(fd: u64, dst: u64, n: u64, off: Off) -> u64 {
     return syscall6(17, fd, dst, n, off, 0, 0);
 }
 
-@trusted("raw syscall: pwrite64(fd) of at most n bytes of the n-byte span src at off") @span(src, n) fn v2i_pwrite1(fd: u64, src: u64, n: u64, off: Off) -> u64 {
+@total @span(src, n) fn v2i_pwrite1(fd: u64, src: u64, n: u64, off: Off) -> u64 {
     return syscall6(18, fd, src, n, off, 0, 0);
 }
 

@@ -60,11 +60,11 @@ var ut_lbls: [u8; 512] = "uring items= batches= mismatches= short= ring= why= er
     return syscall6(17, fd, p, n, off, 0, 0);
 }
 
-@trusted("raw syscall: fadvise64(fd, 0, 0, POSIX_FADV_DONTNEED): no memory argument") fn ut_dontneed(fd: u64) -> u64 {
+@total fn ut_dontneed(fd: u64) -> u64 {
     return syscall6(221, fd, 0, 0, 4, 0, 0);
 }
 
-@trusted("raw syscall: fadvise64(fd, 0, 0, POSIX_FADV_RANDOM): no memory argument") fn ut_fadv_random(fd: u64) -> u64 {
+@total fn ut_fadv_random(fd: u64) -> u64 {
     return syscall6(221, fd, 0, 0, 1, 0, 0);
 }
 

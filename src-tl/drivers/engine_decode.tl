@@ -201,7 +201,7 @@ var dbx_t256: [u8; 16] = "total_b256";
 @total fn dbx_epoll_create() -> u64 { return syscall6(291, 0, 0, 0, 0, 0, 0); }
 @total fn dbx_epoll_ctl(ep: u64, op: u64, fd: u64) -> u64 { return syscall6(233, ep, op, fd, bufaddr(dbx_ev), 0, 0); }
 @total fn dbx_epoll_wait(ep: u64) -> u64 { return syscall6(232, ep, bufaddr(dbx_ev), 1, 0, 0, 0); }
-@trusted("raw syscall: futex FUTEX_WAKE of one waiter on its own 8-byte word dbx_fw") fn dbx_futex_wake() -> u64 { return syscall6(202, bufaddr(dbx_fw), 1, 1, 0, 0, 0); }
+@total fn dbx_futex_wake() -> u64 { return syscall6(202, bufaddr(dbx_fw), 1, 1, 0, 0, 0); }
 
 // ---- buffers ---------------------------------------------------------------------
 
