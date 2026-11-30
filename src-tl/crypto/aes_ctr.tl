@@ -41,13 +41,12 @@ fn ax_load(ctx: u64) -> u64 {
     return 0;
 }
 
-@span(key, n) fn ax_new(key: u64, n: u64, iv: u64) -> u64 {
+@span(key, n) @span0(iv, 16) fn ax_new(key: u64, n: u64, iv: u64) -> u64 {
     return ax_init(arena_alloc(AX_SIZE), key, n, iv);
 }
 
-// Byte i of the IV: iv is 0 (all zero) or the caller's 16 bytes, which a
-// span cannot say.
-@trusted("byte i < 16 of the caller's 16-byte IV, or 0 when iv is 0") fn ax_iv8(iv: u64, i: u64) -> u64 {
+// Byte i of the IV: iv is 0 (all zero) or the caller's 16 bytes.
+@span0(iv, 16) @pre(i < 16) fn ax_iv8(iv: u64, i: u64) -> u64 {
     if iv == 0 {
         return 0;
     }
@@ -55,7 +54,7 @@ fn ax_load(ctx: u64) -> u64 {
 }
 
 // ax_new on an existing context (a reused connection's).
-@span(ctx, AX_SIZE, key, n)
+@span(ctx, AX_SIZE, key, n) @span0(iv, 16)
 fn ax_init(ctx: u64, key: u64, n: u64, iv: u64) -> u64 {
     aes_set_key(key, n);
     let i = 0;

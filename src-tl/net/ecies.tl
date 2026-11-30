@@ -38,7 +38,7 @@ var ei_cx: [u8; 1056];       // the one AES-CTR context ECIES reuses (AX_SIZE by
 
 // --- crypto calls (crypto/*.tl is not checked) -------------------------------
 
-@trusted("call into crypto/aes_ctr.tl: the AES-128-CTR context under ei_k, in ei_cx (AX_SIZE = 1056 bytes)") fn ei_ctx(iv: u64) -> u64 {
+@trusted("call into crypto/aes_ctr.tl: the AES-128-CTR context under ei_k, in ei_cx (AX_SIZE = 1056 bytes)") @span0(iv, 16) fn ei_ctx(iv: u64) -> u64 {
     return ax_init(bufaddr(ei_cx), bufaddr(ei_k), 16, iv);
 }
 
@@ -145,7 +145,7 @@ fn ei_kdf() -> u64 {
         return 0;
     }
     ei_kdf();
-    let iv = mem_at(rnd, 48, 32);
+    let iv = rnd + 32;
     let ivo = mem_at(out, on, 65);
     ei_cp(out + 65, on - 65, rnd + 32, 48 - 32, 16);
     let co = mem_at(out, on, 81);
@@ -207,7 +207,7 @@ fn ei_kdf() -> u64 {
         return U64_ALL;
     }
     ei_kdf();
-    let ivi = mem_at(in, n, 65);
+    let ivi = in + 65;
     ei_mac(ivi, 16 + m, s2, s2n);
     let tp = 81 + m;
     if tp > n {

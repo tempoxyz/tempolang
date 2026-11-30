@@ -73,7 +73,6 @@ src-tl/consensus/verify.tl	cwx_h2c_q	call_unchecked	regions
 src-tl/consensus/verify.tl	cwv_h2cb	region_global	regions
 src-tl/consensus/verify.tl	cwv_bptr_of	region_global	regions
 src-tl/consensus/verify.tl	cwv_getrandom	syscall	sys
-src-tl/crypto/aes_ctr.tl	ax_iv8	region_param	crypto
 src-tl/crypto/bls12381_eip2537.tl	em_g1_flush	region_param	crypto
 src-tl/crypto/bls12381_eip2537.tl	em_g2_flush	region_param	crypto
 src-tl/crypto/bls12381_eip2537.tl	em_take	region_global	crypto
@@ -151,7 +150,6 @@ src-tl/crypto/secp256k1.tl	ecv_inv8n	region_global	crypto
 src-tl/crypto/secp256k1.tl	ecv_inv8p	region_global	crypto
 src-tl/crypto/secp256k1.tl	ecv_batch	jit_cpu	crypto
 src-tl/crypto/secp256k1.tl	ecv_sqrt	jit_cpu	crypto
-src-tl/crypto/secp256k1_ecdh.tl	ct_ecdh_load_pt	region_param	crypto
 src-tl/crypto/secp256k1_jit.tl	kj_word	region_global	crypto
 src-tl/crypto/secp256k1_jit.tl	kj_cpuid	jit_cpu	crypto
 src-tl/crypto/secp256k1_jit.tl	kv_env_open	syscall	crypto
