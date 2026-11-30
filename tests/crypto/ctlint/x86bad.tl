@@ -46,8 +46,11 @@ fn ct_ok(x: u64) -> u64 {
     return ct_callee(acc) + (x == 3);
 }
 
+// The typed let keeps it out of line (tl0c inlines no body with one), so
+// ct_call_plain calls it though it comes later in the source.
 fn plain(x: u64) -> u64 {
-    return x + 1;
+    let r: u64 = x + 1;
+    return r;
 }
 
 fn main() -> u64 {
