@@ -181,5 +181,15 @@ for s in $(seq 1 "$SEEDS"); do
 done
 if [ "$caught" = 1 ]; then ok "canary 6 caught by the stager's check (seed $s, exit $rc)"; else bad "canary 6 not caught by the stager's check"; fi
 
+# canary 8: a range left uncoalesced (a slot written ahead of its block's
+# accounts, as L writes before xw_coalesce orders it); the stager's order
+# check must stop the run with its message
+caught=0
+for s in $(seq 1 "$SEEDS"); do
+  rc=0; x3run "$W/d.out" "$s" TL_D3E_CAN=8 || rc=$?
+  if [ "$rc" != 0 ] && grep -q "xe stager: an entry out of the write set's order" "$W/d.out" "$W/d.out.err"; then caught=1; break; fi
+done
+if [ "$caught" = 1 ]; then ok "canary 8 caught by the stager's order check (seed $s, exit $rc)"; else bad "canary 8 not caught by the stager's order check"; fi
+
 echo "state_disk3 xe: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

@@ -138,6 +138,7 @@ var d3e_n_undo: u64;
 var d3e_m_bad: [u8; 48] = "\nstate_disk3: xe seam: a call outside it, site ";
 var d3e_m_reuse: [u8; 64] = "\nstate_disk3: xe stager: a kid freed before its block, kid ";
 var d3e_m_rblk: [u8; 8] = " block ";
+var d3e_m_order: [u8; 64] = "\nstate_disk3: xe stager: an entry out of the write set's order ";
 
 @halts("halt primitive: stops the process") fn d3e_bad(site: u64) -> ! {
     flush();
@@ -1791,7 +1792,13 @@ fn d3e_sdeladd(kid: u64) -> u64 {
 // code (95: entries outside the contract, or a kid xe freed in a block
 // before num: the owner may give it to another key once the watermark
 // reaches that block, which can happen before this block is staged; a kid
-// freed in num itself keeps its keys until num is finalized).
+// freed in num itself keeps its keys until num is finalized). The range
+// must be in section 3's order (docs/engine/state_iface.md), as the
+// finalize stage's xw_coalesce leaves it: every account group and DEL
+// before the first Slot entry. An entry other than a Slot after a Slot
+// (an uncoalesced range, in program order: a slot written before a later
+// DEL of its account would be put back after the delete) is refused,
+// named (95).
 fn d3e_stx_stage(off: Off, n: Len, num: BlockNum) -> u64 {
     if n > xs_wcap {
         return 95;
@@ -1800,6 +1807,7 @@ fn d3e_stx_stage(off: Off, n: Len, num: BlockNum) -> u64 {
     d3e_sdn = 0;
     let i = off;
     let g = 0;
+    let sl = 0;
     while i < end && g < D3E_WMAX fuel D3E_WMAX {
         g = g + 1;
         let kid = xw_kid(i);
@@ -1807,10 +1815,14 @@ fn d3e_stx_stage(off: Off, n: Len, num: BlockNum) -> u64 {
         if num > 0 && xk_reusable(kid, num - 1) != 0 {
             return d3e_stx_reused(kid, num);
         }
+        if k != XsKind.Slot && sl == 1 {
+            return d3e_stx_order(wsub(i, off), num);
+        }
         if k == XsKind.Slot {
             if d3e_isacct(kid) != 0 {
                 return 95;
             }
+            sl = 1;
             i = wadd(i, 1);
         } else if k == XsKind.Del {
             let rc = v2_del_account_h(xk_addr(kid), xk_hown(kid));
@@ -1862,6 +1874,19 @@ fn d3e_stx_reused(kid: u64, num: u64) -> u64 {
     put('f');
     put(' ');
     put_num(xk_freed(kid));
+    put(10);
+    flush();
+    return 95;
+}
+
+// The stager met an entry other than a Slot after a Slot, at index k of
+// block num's range: named, then 95.
+fn d3e_stx_order(k: u64, num: u64) -> u64 {
+    flush();
+    d3_say(bufaddr(d3e_m_order), 64);
+    put_num(k);
+    d3_say(bufaddr(d3e_m_rblk), 8);
+    put_num(num);
     put(10);
     flush();
     return 95;

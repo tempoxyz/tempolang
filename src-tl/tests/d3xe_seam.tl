@@ -292,6 +292,20 @@ var dz_rn: u64;
     }
     let first = n;
     let bad = 0;
+    if d3t_ecan == 8 {
+        // canary 8: the range left uncoalesced (no xw_coalesce): the
+        // block's first slot also written first, ahead of its accounts, as
+        // L writes in program order; the later write of the key wins, so
+        // only the stager's order check can tell
+        let f8 = dz_can8(w, wb, n);
+        if f8 < n {
+            let e8 = mpt_sl(w, wb, wmul(f8, DX_WE), DX_WE);
+            if xw_put(b, dz_xk(pf_r32(e8, DX_WE, 0)), XsKind.Slot, mpt_sl(e8, DX_WE, 8, 32), mpt_sl(e8, DX_WE, 40, 32)) != 0 {
+                bad = 1;
+            }
+            first = 0;
+        }
+    }
     let k = 0;
     while k < n && k < DX_WMAX fuel DX_WMAX {
         let at = wmul(k, DX_WE);
@@ -324,6 +338,23 @@ var dz_rn: u64;
     dz_roff = off;
     dz_rn = cnt;
     return 0;
+}
+
+// Canary 8: the index of the first Slot entry of the n writes (w, wb
+// bytes), or n when there is none.
+@span(w, wb) fn dz_can8(w: u64, wb: u64, n: u64) -> u64 {
+    let k = 0;
+    while k < n && k < DX_WMAX fuel DX_WMAX {
+        let at = wmul(k, DX_WE);
+        if at > wb || wb - at < DX_WE {
+            return n;
+        }
+        if XsKind(pf_r32(mpt_sl(w, wb, at, DX_WE), DX_WE, 4)) == XsKind.Slot {
+            return k;
+        }
+        k = k + 1;
+    }
+    return n;
 }
 
 fn dz_undo(x: u64) -> u64 {
