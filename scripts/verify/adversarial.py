@@ -9,9 +9,10 @@
 # Senders are mnemonic accounts (txgen's "test ... junk") 9000..9099 (funded
 # bloat holders that the workload never uses) and 20000.. (no balance).
 import json, os, sys, time, urllib.request
+import rlp
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from workload import encode, decode, sighash, recover, sign, i2b, b2i, rpc, keccak, SECP_N  # noqa: E402
+from workload import encode, decode, sighash, recover, sign, i2b, b2i, rpc, keccak, SECP_N, TT  # noqa: E402
 from eth_account import Account  # noqa: E402
 from eth_keys import keys as ekeys  # noqa: E402
 
@@ -87,6 +88,77 @@ def nonce(url, a):
 def bal(url, token, a):
     r, _ = rpc(url, "eth_call", [{"to": "0x" + token.hex(), "data": "0x70a08231" + "0" * 24 + a[2:]}, "latest"])
     return int(r, 16) if r and r != "0x" else None
+
+
+# ---- edge cases that must execute exactly as the reference does (step 3)
+TOK2 = bytes.fromhex("20c0000000000000000000000000000000000002")
+MEMO_SEL = keccak(b"transferWithMemo(address,uint256,bytes32)")[:4]
+
+
+def sign_sponsored(items, sender_i, payer_i):
+    # tempo_transaction.rs: the sender signs the fields with the fee token
+    # left out and a 0x00 placeholder for the fee payer signature; the fee
+    # payer signs 0x78 || rlp(fields with the sender's address in that place,
+    # fee token kept) and its signature goes in as a [v, r, s] list
+    f = list(items[:-1])
+    fs = list(f); fs[10] = b""; fs[11] = b"\x00"
+    sg = key(sender_i).sign_msg_hash(keccak(bytes([TT]) + rlp.encode(fs)))
+    fp = list(f); fp[11] = bytes.fromhex(addr(sender_i)[2:])
+    pg = key(payer_i).sign_msg_hash(keccak(bytes([0x78]) + rlp.encode(fp)))
+    f[11] = [i2b(pg.v), i2b(pg.r), i2b(pg.s)]
+    return f + [sg.r.to_bytes(32, "big") + sg.s.to_bytes(32, "big") + bytes([27 + sg.v])]
+
+
+def raw_items(i, nonce=0, chain_id=1337, calls=None, nonce_key=0, valid_before=None, valid_after=None, fee_token=PATHUSD,
+              max_fee=100 * GWEI, prio=100 * GWEI, gas=300000):
+    return [i2b(chain_id), i2b(prio), i2b(max_fee), i2b(gas), calls, [], i2b(nonce_key), i2b(nonce),
+            i2b(valid_before or 0), i2b(valid_after or 0), fee_token, b"", [], b""]
+
+
+def edge_cases(cid, now):
+    to = addr(9099)
+    tr = lambda tok, amt=1: [tok, b"", transfer(to, amt)]
+    memo = [PATHUSD, b"", MEMO_SEL + bytes(12) + bytes.fromhex(to[2:]) + (1).to_bytes(32, "big") + bytes(range(32))]
+    E = []
+    def e(name, i, items, payer=None):
+        E.append((name, i, payer, sign_sponsored(items, i, payer) if payer else sign(items, key(i))))
+    e("edge_token2_transfer", 9100, raw_items(9100, chain_id=cid, calls=[tr(TOK2)]))
+    e("edge_fee_token_alpha", 9101, raw_items(9101, chain_id=cid, calls=[tr(PATHUSD)], fee_token=TOK1))
+    e("edge_fee_token_token2", 9102, raw_items(9102, chain_id=cid, calls=[tr(PATHUSD)], fee_token=TOK2))
+    e("edge_fee_token_none", 9103, raw_items(9103, chain_id=cid, calls=[tr(PATHUSD)], fee_token=b""))
+    e("edge_transfer_with_memo", 9104, raw_items(9104, chain_id=cid, calls=[memo]))
+    e("edge_2d_nonce_key_5", 9105, raw_items(9105, chain_id=cid, calls=[tr(PATHUSD)], nonce_key=5))
+    e("edge_valid_after_past_protocol", 9106, raw_items(9106, chain_id=cid, calls=[tr(PATHUSD)], valid_after=now - 100))
+    e("edge_valid_after_past_expiring", 9107, raw_items(9107, chain_id=cid, calls=[tr(PATHUSD)], nonce_key=U256MAX, nonce=5151, valid_before=now + 20, valid_after=now - 100))
+    e("edge_two_calls", 9108, raw_items(9108, chain_id=cid, calls=[tr(PATHUSD), tr(TOK2, 2)]))
+    e("edge_call_value_nonzero", 9109, raw_items(9109, chain_id=cid, calls=[[PATHUSD, i2b(1), transfer(to, 1)]]))
+    e("edge_sponsored_pathusd", 9110, raw_items(9110, chain_id=cid, calls=[tr(PATHUSD)]), payer=9111)
+    e("edge_sponsored_alpha_fee", 9112, raw_items(9112, chain_id=cid, calls=[tr(PATHUSD)], fee_token=TOK1), payer=9113)
+    e("edge_sponsored_unfunded_payer", 9114, raw_items(9114, chain_id=cid, calls=[tr(PATHUSD)]), payer=20014)
+    e("edge_expiring_fee_alpha", 9115, raw_items(9115, chain_id=cid, calls=[tr(PATHUSD)], nonce_key=U256MAX, nonce=6161, valid_before=now + 20, fee_token=TOK1))
+    e("edge_expiring_token3", 9116, raw_items(9116, chain_id=cid, calls=[tr(bytes.fromhex("20c0000000000000000000000000000000000003"))], nonce_key=U256MAX, nonce=7171, valid_before=now + 20))
+    e("edge_transfer_to_zero", 9117, [*raw_items(9117, chain_id=cid, calls=[[PATHUSD, b"", transfer("0x" + "00" * 20, 1)]])])
+    e("edge_prio_below_max", 9118, raw_items(9118, chain_id=cid, calls=[tr(PATHUSD)], max_fee=100 * GWEI, prio=1))
+    e("edge_gas_exact_low", 9119, raw_items(9119, chain_id=cid, calls=[tr(PATHUSD)], gas=30000))
+    return E
+
+
+def run_edges(url, cid, res):
+    now = int(time.time())
+    E = edge_cases(cid, now)
+    sent = [(n, i, p, it, send(url, it)) for n, i, p, it in E]
+    wait_blocks(url, 6)
+    time.sleep(1)
+    toks = [PATHUSD, TOK1, TOK2]
+    for n, i, p, it, r in sent:
+        h = txhash(it)
+        row = {"case": n, "step": 3, "hash": h, "sender": addr(i), **r, "receipt": receipt(url, h),
+               "sender_nonce_after": nonce(url, addr(i)),
+               "balances_after": {("0x" + t.hex()[-2:]): bal(url, t, addr(i)) for t in toks},
+               "recipient_balances_after": {("0x" + t.hex()[-2:]): bal(url, t, addr(9099)) for t in toks}}
+        if p:
+            row["payer_balances_after"] = {("0x" + t.hex()[-2:]): bal(url, t, addr(p)) for t in toks}
+        res.append(row)
 
 
 def early(url, od, secs):
@@ -205,6 +277,7 @@ def main():
         res.append(row)
     res.append({"case": "balances_after", "20011_pathusd": bal(url, PATHUSD, addr(20011)),
                 "9013_tok1": bal(url, TOK1, addr(9013)), "9013_pathusd": bal(url, PATHUSD, addr(9013))})
+    run_edges(url, cid, res)
     ep = os.path.join(od, "early.json")
     if os.path.exists(ep):
         ea = json.load(open(ep))
@@ -216,7 +289,7 @@ def main():
     json.dump(res, open(os.path.join(od, "adversarial.json"), "w"), indent=1)
     for r in res:
         if "step" in r:
-            print("%-32s acc=%-5s incl=%s rpc=%s" % (r["case"], r["accepted"], r["receipt"] and (r["receipt"]["block"], r["receipt"]["status"]),
+            print("%-34s acc=%-5s incl=%s rpc=%s" % (r["case"], r["accepted"], r["receipt"] and (r["receipt"]["block"], r["receipt"]["status"]),
                                                json.dumps(r["rpc"])[:120]))
 
 
