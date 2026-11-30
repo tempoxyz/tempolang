@@ -433,6 +433,38 @@ m4-metal-large AMS (EPYC 9254, sv_gXQvNeYJENzpb), gate 4,060 MHz before every ru
 
 **Where L's 4.65 us/tx goes (perf, 13.6k samples; JIT samples given to their caller):** execution 2.17 (x3_hot 1.03: x3_prep 0.36, x3_put_nonce 0.32, x3_ring_need 0.31; the receipts root, now xsl_mpt_root, 0.46), finalize 1.06 (rpc_after_block 0.60: receipt-log encoding 0.18, kernel 0.08, the fee-payer field walk rs_txl_fp 0.06, rs_tx_put 0.03, rpool_on_block 0.03; ovl_commit and the rest), seal 0.61 (xpp_txroot 0.26, ovl_seal 0.18), the next block's open 0.18, admission's drain 0.27 (xin_lref 0.22: its balance read puts the lazy head back, bk_state_home_s -> sf_position, 518 of the gate's 538 samples), keccak256_many under all of it 0.76. Syscalls on L in 8 s: 15,089 clock_gettime, 1,984 futex, 1,434 nanosleep, 859 getrusage, 852 poll, 634 madvise.
 
+## xe leader: kept hashes and receipts survive the next seal (2026-11-30)
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 150k offered, 60 s cold. Not a node-vs-node comparison.*
+
+**Run.** m4-metal-large FRA (EPYC 9254), 4,051-4,060 MHz all-core on CPUs 0-7 by
+xe_box.sh gate (gate_mhz=4060 on every row). Bundles `FULL_R3=1 STATE_FILES=xe`: main bfae3922 (TL_XE_FULL=2 the
+default, the refill from sealed records in) against the same commit plus the change (576af97f; landed rebased as
+e74543b7). xe_box.sh run with TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 TL_FULL_R3=1 TL_XE=3 TL_XE_SRC=1 TL_PAR=0
+TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=8, arms interleaved (base new x3). Every chain replayed by a
+STATE_FILES=full validator, every root checked: all_ok in all 6 runs (381-385 blocks each), memory events 0/0/0.
+Rust's replay ran on new1 alone (all_ok, 382 blocks, 1,855 s); the other runs skipped it (VERIFY_TL_ONLY=1), so the rows read TL_ONLY.
+L's finalize is the F line's fin_us per transaction over full blocks (XP n >= 1000, block > 20).
+
+**What changed.** mempool.tl's mp_hx kept one block's transaction hashes: sealing block N+1 before N finalized
+overwrote N's, so N's finalization refilled them from its sealed records (xe_fin_hx) or decoded and hashed again,
+and the RPC store's rs_hx_has missed. mp_hx is now 8 slots keyed by digest, freed after the block's finalization
+and RPC store took them; over admission the seal marks which transactions came from the mempool, so finalization
+skips an included-set insert and a pool probe for the hot ones. voter.tl's receipts ring grows from 4 to 32 entries
+keyed by digest.
+
+| arm | landed tx/s (TL_ONLY) | L finalize us/tx | refills (fhx) | rx / rxhit / hxhit |
+|---|---|---|---|---|
+| main bfae3922 | 136,866 / 135,851 / 136,737 | 1.039 / 0.970 / 1.004 | 243 / 229 / 226 | (not counted) |
+| + kept slots | 136,426 / 135,924 / 136,276 | 0.825 / 0.842 / 0.841 | 0 / 0 / 0 | 0 / 381 / 381 each |
+
+- Finalize on L drops 0.13-0.21 us/tx (-17%) in every pair; landed tx/s within noise (medians 136,737 and 136,276).
+  With blocks proposed at once (TL_XE_FULL=2) the next seal lands before most blocks finalize: main's refill ran
+  for ~60% of blocks, the ring for none.
+- No finalized block was executed again for its receipts (rx=0) and every block's kept hashes were found.
+- Earlier A/Bs at main 6abe7071 (before TL_XE_FULL=2) and 24f49b62 (before the refill) read 0.740-0.757 against
+  0.598-0.600 and 0.817-0.830 against 0.616-0.629.
+
 ## xe leader: finalize takes a sealed block's hashes from its refs (2026-11-30)
 
 *Scope: lone validator, tip20 hot shape, bloat1gf, 150k offered, TL_XE_FULL=1 (blocks proposed at once when full), 60 s cold. Not a node-vs-node comparison.*
