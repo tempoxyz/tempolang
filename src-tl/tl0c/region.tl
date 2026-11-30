@@ -1437,6 +1437,65 @@ fn rg_subspan_ok(a: u64, b: u64) -> u64 {
     return h <= SF_ADDR_TOP && rg_has(k, v, r, h);
 }
 
+// A fit-guard sub-span argument pair "x + y" (at a) and "n" (at b): the
+// bytes [x + y, x + y + n) are mapped when x has m bytes and y + n <= m is
+// known (safety.tl sf_bnd: a guard "n > m - y" failed, its m - y computed
+// without a trap, so neither the sum nor the difference wrapped). y and n
+// are locals, so both arguments read the values the guard compared.
+fn rg_fitspan_ok(a: u64, b: u64) -> u64 {
+    if a >= SF_ARGS || b >= SF_ARGS {
+        fail_at(1, 0);
+    }
+    let ta = rg_at[a];
+    let tb = rg_at[b];
+    if ta >= MAX_TOK - 4 || tb >= MAX_TOK - 4 {
+        return 0;
+    }
+    if tok_kind[ta] != TK_IDENT || !sf_isp(ta + 1, P_PLUS) || tok_kind[ta + 2] != TK_IDENT || tok_kind[tb] != TK_IDENT {
+        return 0;
+    }
+    if !(sf_isp(ta + 3, P_COMMA) || sf_isp(ta + 3, P_RP)) || !(sf_isp(tb + 1, P_COMMA) || sf_isp(tb + 1, P_RP)) {
+        return 0;
+    }
+    let y = tok_val[ta + 2];
+    let n = tok_val[tb];
+    if y >= SYM_CAP || n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if !rg_local(y) || !rg_local(n) {
+        return 0;
+    }
+    rg_name(tok_val[ta]);
+    let k = rg_xk;
+    let v = rg_xv;
+    let r = rg_xr;
+    rg_none();
+    if k == RG_SPAN && v == 0 {
+        // x's own span length m, or a local known at most it.
+        let sn = rg_sn(r);
+        if sf_bnd(y, n, sn) {
+            return 1;
+        }
+    }
+    // Any local m with y + n <= m whose upper bound x's region covers.
+    let i = 0;
+    while i < sf_nrl fuel SF_REL {
+        let m = sf_rls[i];
+        let rb = sf_rlb[i];
+        if rb >= SF_FIT_BND && m < SYM_CAP && sf_bnd(y, n, m) {
+            if k == RG_SPAN && v == 0 && sf_rel(m, rg_sn(r)) {
+                return 1;
+            }
+            let h = sf_vhi[m];
+            if h <= SF_ADDR_TOP && rg_has(k, v, r, h) {
+                return 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // A scaled span argument: the argument at a has k times as many bytes
 // mapped as the argument at b says (@span(p, n * k)). Either the base of a
 // span of m * K bytes (a scaled span parameter, or a getter's
@@ -1508,6 +1567,9 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
                 ok = rg_span_ok(base + pk, base + sc, 0);
                 if ok == 0 {
                     ok = rg_subspan_ok(base + pk, base + sc);
+                }
+                if ok == 0 {
+                    ok = rg_fitspan_ok(base + pk, base + sc);
                 }
             } else if lk == 2 && sc < na {
                 if base >= SF_ARGS || pk >= SF_ARGS || sc >= SF_ARGS {

@@ -2448,7 +2448,23 @@ allocators of lib, net, node and exec (j_alloc, mem_alloc8, nc_alloc,
 rx_alloc, pf_alloc, dx_alloc, tz_alloc, fk_alloc, st_alloc, tns_alloc,
 bz_arena_alloc) carry `@span(return, n)`. `tests/safety/ok_span_ret.tl`
 (exit 42), `reject_span_ret.tl` (a return of an 8-byte span for n) and
-`reject_span_sub.tl` (`p + i` with `n - j`) pin it. Next: global
+`reject_span_sub.tl` (`p + i` with `n - j`) pin it.
+
+Fit-guard sub-spans (region.tl rg_fitspan_ok, safety.tl sf_bnd). A guard
+`n > m - y` that failed, or `n <= m - y` that held, with n, y and m locals,
+computed `m - y` without a trap, so y <= m and y + n <= m with no wrap in
+either; the checker keeps that as a three-local fact (dropped when any of
+them is assigned). A call `f(x + y, n)` to `@span(p, n) fn f(p, n)` then
+passes n bytes at x + y when x has m bytes (its span's length, a local
+known at most it, or a bound its region covers): `rlp_copy(buf + o, src +
+i, n)` under `if o > cap || n > cap - o || i > sn || n > sn - i`. Only an
+unscaled callee span uses it (y + n <= m counts bytes), and `wsub` or any
+other non-trapping difference gives no fact. `tests/safety/ok_span_fit.tl`
+(exit 42) and reject_span_fit_then (the guard's true branch),
+reject_span_fit_moved and reject_span_fit_len (the offset or length
+assigned after the guard), reject_span_fit_other (a bound that is not x's
+span), reject_span_fit_wrap (`n > wsub(cap, o)`, which wraps when o > cap)
+and reject_span_fit_scaled (an `n * 8` callee span) pin it (65). Next: global
 invariants (`@range` on node counters) and spans in place of the
 32-byte-cell `@trusted` word primitives.
 
