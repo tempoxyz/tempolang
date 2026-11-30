@@ -108,7 +108,8 @@ TLC=$1
 export TL_VPX=0                  # 1 to 6: the per-block forks (8 the persistent workers)
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
-STATE_FILES=full TL0C="${TL0C:-$TLC}" sh scripts/node-follow/build.sh tests/crypto/tlc.sh "$OUT/nf" > /dev/null
+# a test build (CANARIES=1, node/sources.sh): the canaries below
+STATE_FILES=full CANARIES=1 TL0C="${TL0C:-$TLC}" sh scripts/node-follow/build.sh tests/crypto/tlc.sh "$OUT/nf" > /dev/null
 gzip -dc tests/node/val_full/mix.txt.gz > "$OUT/mix.txt"
 fail=0
 blk() { grep '^blk ' "$1" | sed 's/ us=.*//'; }
@@ -332,7 +333,7 @@ done
 # the mixed devnet run commits every block through them (forked once, kept
 # on its state by the overlay mirror), every state root matched; with the
 # mirror skipped (TL_VPX_CANARY=1) the chain must break
-sh scripts/node-devnet/build-validator.sh "${TL0C:-$TLC}" "$OUT/val" > /dev/null
+CANARIES=1 sh scripts/node-devnet/build-validator.sh "${TL0C:-$TLC}" "$OUT/val" > /dev/null
 gzip -dc tests/node/val_full/genesis.json.gz > "$OUT/genesis.json"
 H=$(awk '$1 == "B" { h = substr($3, 3) } END { print h }' "$OUT/mix.txt")
 { echo "U 1"; cat "$OUT/mix.txt"; } > "$OUT/vmix.txt"

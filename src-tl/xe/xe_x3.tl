@@ -141,7 +141,6 @@ var x3_vrecs: [u8; X3_VRB];        // (static: no allocation on the block path; 
 var x3_vraws: [u8; X3_VWB];
 var x3_vskip: u64;                 // xe_hot_skip: the block's leading transactions xe_hot_put wrote (verifying)
 
-var x3_k1: [u8; 16] = "TL_XE3_CANARY=";
 var x3_k2: [u8; 16] = "TL_XE3_ARRIVAL=";
 var x3_k3: [u8; 16] = "TL_XE3_NOR3E=";
 var x3_k4: [u8; 16] = "TL_XE3_R3E_N=";
@@ -187,7 +186,6 @@ var x3_rtmp: [u8; 131072];         // the selection's refs while x3_order reorde
 var x3_lwhy: [u64; 128];           // this proposal's reasons
 var x3_twhy: [u64; 128];           // the run's
 var x3_ready: u64;
-var x3_can: u64;                   // TL_XE3_CANARY (1 or 2)
 var x3_rsm_p: u64;
 var x3_hlm_p: u64;
 var x3_hln: u64;                   // slots held this epoch (x3_hold)
@@ -517,11 +515,6 @@ fn x3_init() -> u64 {
         return 0;
     }
     x3_ready = 1;
-    x3_can = 0;
-    let cv = xe_getenv(bufaddr(x3_k1), 14);
-    if cv == 1 || cv == 2 {
-        x3_can = cv;
-    }
     x3_arr = 0;
     if xe_getenv(bufaddr(x3_k2), 15) == 1 {
         x3_arr = 1;
@@ -1609,7 +1602,7 @@ fn x3_ring_need(nc: u64) -> u64 {
             xe_pf_seen(mm, load64(x3_rec(x3_cand[jf]) + XR_REPLAY));
         }
         let pk = x3_cand[jq];
-        if pk < PR_MAXTX && x3_can != 2 {
+        if pk < PR_MAXTX && tcx_x3() != 2 {
             let rc = x3_rec(pk);
             if xe_seen_find(mm, rc + XR_REPLAY) == 0 {
                 store64(xq + X3_TCF, 1);
@@ -2308,7 +2301,7 @@ fn x3_keys(h: u64) -> u64 {
         }
         j = j + 1;
     }
-    if xe_can == 1 && h > 0 && x3_cand[0] < PR_MAXTX {
+    if tcx_bal() == 1 && h > 0 && x3_cand[0] < PR_MAXTX {
         // TL_XE_CANARY: the first recipient's balance one higher
         let r3 = x3_rec(x3_cand[0]);
         let ti = xr_recip_idx(r3);
@@ -2316,7 +2309,7 @@ fn x3_keys(h: u64) -> u64 {
         if ti < XE_MAXA && tok3 < XE_NTOK {
             let cc = xe_cell(tok3, ti);
             store64(cc, wadd(load64(cc), 1));
-            xe_can = 2;
+            tcx_bal_spent();
         }
     }
     x3_h = h;
@@ -3031,7 +3024,7 @@ fn x3_after1(ok: u64) -> u64 {
         x3_l_ring = cnt;
         x3_n_ring = wadd(x3_n_ring, cnt);
     }
-    if x3_can != 1 {
+    if tcx_x3() != 1 {
         x3_inv();
     }
     x3_n_inv = wadd(x3_n_inv, x3_l_inv);

@@ -17,7 +17,7 @@ W=$(mktemp -d "${METER_DIR:-${TMPDIR:-/tmp}}/testonly.XXXXXX")
 trap 'rm -rf "$W"' EXIT INT TERM
 lst() {
   n=$1; b=$2; shift 2
-  env "$@" TL_NODE_LIST="$W/$n.list" sh "$b" /bin/false "$W/$n.bin" > /dev/null 2>&1 || :
+  env "$@" CANARIES= TL_NODE_LIST="$W/$n.list" sh "$b" /bin/false "$W/$n.bin" > /dev/null 2>&1 || :
 }
 V=scripts/node-devnet/build-validator.sh
 lst validator $V STATE_FILES=full &

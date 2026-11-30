@@ -49,7 +49,7 @@ for f in $files; do
 done > "$out"
 EOF
   chmod +x "$T/tlc"
-  STATE_FILES=xe XE_PIPE=1 sh scripts/node-build/build.sh "$T/tlc" "$T/nb.src" > "$T/nb.log" 2>&1 ||
+  STATE_FILES=xe XE_PIPE=1 CANARIES=1 sh scripts/node-build/build.sh "$T/tlc" "$T/nb.src" > "$T/nb.log" 2>&1 ||
     { echo "refck_x3: FAIL the builder's source: $(tail -n 2 "$T/nb.log" | tr '\n' ' ')"; exit 1; }
   n=$(grep -c '^fn rx3_nbmain() -> u64 {$' "$T/nb.src")
   [ "$n" = 1 ] || { echo "refck_x3: FAIL the builder's source has $n mains"; exit 1; }

@@ -205,7 +205,9 @@ if [ "${STATE_FILES:-}" = full ]; then
   # state_full.tl's bk_state_begin_block stacks pending blocks on tl-store's
   # st_begin_one, and its bk_state_commit files the block's records (for
   # older-block proofs) around st_commit_one.
-  STATE_FILES="$STATE_FILES $S/node/state_full.tl"
+  # (ahead of it its test-only seam's no-ops, node/state_full_canary_none.tl:
+  # the test drivers link src-tl/tests/sf_canary.tl there)
+  STATE_FILES="$STATE_FILES $S/node/state_full_canary_none.tl $S/node/state_full.tl"
   # sb_store_load (the node input's F line of a file that is no
   # state-bloat dump): a stub loader (SbErr.Format) in full builds.
   STATE_FILES="$STATE_FILES $S/node/store_load_stub.tl"
@@ -276,7 +278,25 @@ XE_HOOK=$S/xe/xe_none.tl
 # (scripts/node-devnet/build-validator.sh sets BP_HOOK empty); every other
 # build their no-ops, src-tl/node/pr_bp_none.tl.
 BP_HOOK=${BP_HOOK-$S/node/pr_bp_none.tl}
-HOOKS="$STATE_API $PC $ST $EXEC ${HANDLER_FILES:-} $XE_HOOK $BP_HOOK $DKG"
+# The parallel import's test-only seam (node/canary_none.tl's no-ops),
+# first so it links ahead of every caller (the handler, node/import.tl,
+# vpx.tl, fpx.tl), with exec's (exec/tempo_canary_none.tl, in EXEC) and
+# xe's (xe/xe_canary_none.tl, first in XE_FILES). CANARIES=1: a test build,
+# which links their test-only halves instead (src-tl/tests/canary.tl,
+# tempo_canary.tl and xe_canary.tl: the canary knobs, such as
+# TL_PAR_CANARY, the tests set; scripts/testonly.sh lets such a build link
+# those three and no other test-only file). Node builds leave it unset.
+CANARY=$S/node/canary_none.tl
+if [ "${CANARIES:-0}" = 1 ]; then
+  CANARY=$S/tests/canary.tl
+  EXEC=$(echo " $EXEC " | sed "s| [^ ]*/src-tl/exec/tempo_canary_none.tl | $S/tests/tempo_canary.tl |; s|^ *||; s| *$||")
+  case " $EXEC " in *" $S/tests/tempo_canary.tl "*) ;; *) echo "sources.sh: CANARIES=1: no exec/tempo_canary_none.tl in EXEC" >&2; exit 1;; esac
+  if [ -n "$XE_FILES" ]; then
+    XE_FILES=$(echo " $XE_FILES " | sed "s| $S/xe/xe_canary_none.tl | $S/tests/xe_canary.tl |; s|^ *||; s| *$||")
+    case " $XE_FILES " in *" $S/tests/xe_canary.tl "*) ;; *) echo "sources.sh: CANARIES=1: no xe/xe_canary_none.tl in XE_FILES" >&2; exit 1;; esac
+  fi
+fi
+HOOKS="$CANARY $STATE_API $PC $ST $EXEC ${HANDLER_FILES:-} $XE_HOOK $BP_HOOK $DKG"
 # FIN=1: node/fin.tl (finalization certificates, network identity) over
 # consensus/codec.tl + verify.tl and CRYPTO_DIR's BLS files; FINS links
 # after HOOKS (exec, when it lists them, already carries the BLS files).

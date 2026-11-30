@@ -2502,7 +2502,6 @@ var imp_px_kh: [u8; 16] = "TL_PAR_HOT=";
 var imp_px_xptr: u64;
 var imp_px_kx: [u8; 16] = "TL_PAR_XPTR=";
 var imp_px_xone: u64;        // 1: the last expiring-hot block's expiring txs were mostly one sender's (imp_px_xnote)
-var imp_px_xcan: u64;        // TL_PAR_CANARY=5 and 6 (tests): every prediction one too high
 var imp_px_xa: [u8; 32];     // the Nonce precompile's address
 var imp_px_xk: [u8; 32];     // slot 3
 var imp_px_xv: [u8; 32];
@@ -2612,8 +2611,6 @@ var imp_px_pgen: u64;
 var imp_px_role: u64;
 var imp_px_vpx: u64;         // TL_VPX (default 1): the validator's verification takes persistent workers
 var imp_px_k12: [u8; 8] = "TL_VPX=";
-var imp_px_vcan: u64;        // TL_VPX_CANARY=1 (tests): the persistent workers skip the mirror
-var imp_px_k13: [u8; 16] = "TL_VPX_CANARY=";
 var imp_px_k14: [u8; 16] = "TL_PX_HINT=";  // TL_PX_HINT (default 1): record hints (handler.tl px_hints)
 
 // Warm build (TL_WARM_BUILD=1, with TL_PAR=): a build's transactions run on
@@ -2655,8 +2652,6 @@ var imp_wm_hands: u64;
 var imp_wm_miss: u64;       // builds not posted (the workers busy or off)
 var imp_wm_held: u64;       // of those, another live builder held the workers
 var imp_wm_g: u64;          // builder: the generation it posted
-var imp_wm_can: u64;        // TL_WM_CANARY (tests): 1 a stale builder ends after each post, 2 each build left at once
-var imp_wm_kc: [u8; 16] = "TL_WM_CANARY=";
 var imp_wm_lbl: [u8; 64] = " wm_hands= wm_miss= wm_lat_us= wm_dec_us= wm_run_us=";
 const WM_PAY = 16777216;
 const WM_RAW = 128;
@@ -2770,7 +2765,7 @@ const WM_IDLE_MS = 50;
     imp_wm_pend = 1;
     imp_wm_g = g;
     imp_wm_hands = wadd(imp_wm_hands, 1);
-    if imp_wm_can == 1 {
+    if tcy_wm() == 1 {
         // a builder that posted generation g - 1 ends its build now, as
         // the speculative child did after the validator's post
         let pid = nd_fork();
@@ -2782,7 +2777,7 @@ const WM_IDLE_MS = 50;
         if slt(pid, 0) == 0 {
             syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0);
         }
-    } else if imp_wm_can == 2 {
+    } else if tcy_wm() == 2 {
         store64(bx + 16, g);         // left at once: the committer runs the block itself
     }
     return 1;
@@ -2910,7 +2905,6 @@ var imp_sn_us: u64;
 var imp_sn_ftk: u64;
 var imp_wb_tx: u64;      // TL_WBTX=1: write back per tx (tempo.tl tp_bat off)
 var imp_wb_k1: [u8; 8] = "TL_WBTX=";
-var imp_wb_k2: [u8; 16] = "TL_WBCANARY=";
 var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec st_end st_rroot st_sroot st_commit st_snap";
 
 @total fn imp_st_mark(i: u64) -> u64 {
@@ -3088,7 +3082,6 @@ var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec 
 var imp_px_env: [u8; 24] = "/proc/self/environ";
 var imp_px_k1: [u8; 8] = "TL_PAR=";
 var imp_px_k2: [u8; 16] = "TL_PAR_MIN=";
-var imp_px_k3: [u8; 16] = "TL_PAR_CANARY=";
 var imp_px_k4: [u8; 16] = "TL_PAR_AFF=";
 var imp_px_k5: [u8; 16] = "TL_PAR_BUILD=";
 var imp_nc_k: [u8; 16] = "TL_NOCOW=";
@@ -4438,13 +4431,6 @@ fn imp_px_init() -> u64 {
         bd = 0;
     }
     imp_px_min = imp_env(bufaddr(imp_px_k2), 11, 128);
-    let cn = imp_env(bufaddr(imp_px_k3), 14, 0);
-    imp_px_xcan = 0;
-    if cn == 5 || cn == 6 {
-        imp_px_xcan = 1;         // 5: caught by commit's checks; 6: with them off (canary 1)
-        cn = wsub(cn, 5);
-    }
-    exec_par_canary(cn);
     imp_px_xptr = imp_env(bufaddr(imp_px_kx), 12, 1);
     imp_px_aff = imp_env(bufaddr(imp_px_k4), 11, 1);
     imp_px_hotp = imp_env(bufaddr(imp_px_kh), 11, 50);
@@ -4454,12 +4440,10 @@ fn imp_px_init() -> u64 {
     imp_px_nofk = imp_env(bufaddr(imp_px_k8), 14, 0);
     imp_px_trust = imp_env(bufaddr(imp_px_k9), 13, 1);
     if imp_px_trust == 2 || imp_px_trust == 3 {
-        exec_par_trust_canary(wsub(imp_px_trust, 1));   // 3: the ring pointer's read unchecked
-        imp_px_trust = 1;
+        imp_px_trust = 1;        // the test builds' canaries (tests/canary.tl tcy_trust)
     }
     imp_px_nowk = imp_env(bufaddr(imp_px_k10), 14, 0);
     imp_px_vpx = imp_env(bufaddr(imp_px_k12), 7, 1);
-    imp_px_vcan = imp_env(bufaddr(imp_px_k13), 14, 0);
     // warm builds: on by default in the validator whenever it has workers
     // (TL_WARM_BUILD=0 turns them off)
     let wd = imp_wm_dflt;
@@ -4467,7 +4451,6 @@ fn imp_px_init() -> u64 {
         wd = 0;
     }
     imp_wm = imp_env(bufaddr(imp_wm_k), 14, wd);
-    imp_wm_can = imp_env(bufaddr(imp_wm_kc), 13, 0);
     exec_par_hints(imp_env(bufaddr(imp_px_k14), 11, 1));
     imp_rq_dis = imp_env(bufaddr(imp_rq_k), 9, 1);
     if imp_px_tim < 3 {
@@ -4478,9 +4461,6 @@ fn imp_px_init() -> u64 {
     ta_hold = imp_env(bufaddr(cr_hk), 11, 0);
     imp_rc = imp_env(bufaddr(imp_rc_k), 6, 2);
     imp_wb_tx = imp_env(bufaddr(imp_wb_k1), 8, 0);
-    if imp_env(bufaddr(imp_wb_k2), 12, 0) != 0 {
-        tp_bat_cn = 1;
-    }
     if w > PX_MAXW {
         w = PX_MAXW;
     }
@@ -4980,7 +4960,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
             xp = 1;
         }
         if mine == 1 && xp == 1 {
-            imp_px_xset(wadd(wadd(x0, nx), imp_px_xcan));
+            imp_px_xset(wadd(wadd(x0, nx), tcy_par_x()));
         }
         nx = wadd(nx, xp);
         if mine == 1 {

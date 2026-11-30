@@ -3084,7 +3084,6 @@ var tp_bser: u64;        // the lists' serial: marks equal to it are listed
 @range(140737488355328) var tp_bem: u64;   // SX_MAXS words
 @capacity(SX_MAXS, fatal) var tp_ben: u64;
 @range(140737488355328) var tp_beo: u64;   // 32 per entry: its value at the block's start
-var tp_bat_cn: u64;      // canary: 1 armed, 2 spent
 var tp_n_flush: u64;     // flushes (a count)
 
 const TP_BEOB = 16777216;   // 32 * SX_MAXS
@@ -3199,26 +3198,7 @@ fn tp_bat_flush() -> u64 {
     }
     sx_sort(tp_bag(), tp_ban);
     sx_sort(tp_beg(), tp_ben);
-    if tp_bat_cn == 1 {
-        let q = 0;
-        let nb = tp_ben;
-        if nb > SX_MAXS {
-            rt_fatal(99); return 0;
-        }
-        let found = 0;
-        while q < nb && found == 0 fuel 524288 {
-            let e = span_ld64(tp_beg(), SX_MAXS, q);
-            if e >= SX_MAXS {
-                rt_fatal(99); return 0;
-            }
-            if w_eq(sx_ent(e) + 40, tp_beo + 32 * e) == 0 {
-                w_copy(tp_beo + 32 * e, sx_ent(e) + 40);
-                tp_bat_cn = 2;
-                found = 1;
-            }
-            q = q + 1;
-        }
-    }
+    tct_wb_flush();
     tp_n_flush = wadd(tp_n_flush, 1);
     let r = tp_wb_run(1, tp_ban, tp_bag(), tp_ben, tp_beg(), tp_beog(), 0);
     tp_bat_reset();

@@ -69,7 +69,6 @@ const X4_C_BF = 160;               // L: the block's base fee
 field X4_C_BF: GasPrice;
 const X4_C_FEE = 168;              // L: 1 when the kernel's fee part is on (xe_res_fee)
 const X4_C_TXR = 176;              // L: 1: the transactions root too (TL_XE4_TXR)
-const X4_C_CAN = 184;              // L: TL_XE4_CANARY
 const X4_C_USED = 192;             // L: imp_kept_used after the block (with X4_OP_FIN)
 const X4_C_LAG = 200;              // L: TL_XE4_LAG: us Z waits before reading each request (tests: a FIN posted before Z read its HOT)
 const X4_C_NAP = 208;              // Z: the word its lag waits on (never written)
@@ -111,12 +110,10 @@ var x4_early: u64;                 // L: 1 when x4_leave posted this block's FIN
 var x4_tk: u64;                    // L: 1 when this proposal took Z's answer (x4_take), for x4_sealed
 var x4_kforced: u64;               // L: 1 when x4_start turned imp_keep on (no RPC: x3_senders has nobody to keep senders for)
 var x4_txr: u64;                   // TL_XE4_TXR
-var x4_can: u64;                   // TL_XE4_CANARY
 var x4_ready: u64;
 var x4_zero: [u8; 32];
 var x4_w: [u8; 32];                // Z: a topic word's scratch (pad32 of an address)
 var x4_k1: [u8; 16] = "TL_XE4_TXR=";
-var x4_k2: [u8; 16] = "TL_XE4_CANARY=";
 var x4_k3: [u8; 16] = "TL_XE4_LAG=";
 var x4_lag: u64;                   // TL_XE4_LAG (us)
 // Z's per-block state
@@ -184,7 +181,6 @@ fn x4_init() -> u64 {
     if xe_getenv(bufaddr(x4_k1), 11) == 1 {
         x4_txr = 1;
     }
-    x4_can = xe_getenv(bufaddr(x4_k2), 14);
     x4_lag = xe_getenv(bufaddr(x4_k3), 11);
     if x4_lag > 1000000 {
         x4_lag = 1000000;
@@ -367,7 +363,6 @@ fn x4_hot(h: u64, n: u64) -> u64 {
     }
     x4_wr(X4_C_FEE, fe);
     x4_wr(X4_C_TXR, x4_txr);
-    x4_wr(X4_C_CAN, x4_can);
     x4_wr(X4_C_LAG, x4_lag);
     x4_wr(X4_C_USED, off);
     if xi_fm < XI_MAX {
@@ -725,7 +720,7 @@ fn x4_zfacts() -> u64 {
         }
     }
     let cw = cum;
-    if x4_rd(X4_C_CAN) == 1 && k == 0 {
+    if tcx_x4() == 1 && k == 0 {
         cw = wadd(cw, 1);
     }
     let cl = 1;

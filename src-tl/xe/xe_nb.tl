@@ -68,11 +68,8 @@ const XB_CK = 288;     // collected_fees[coinbase]'s inner key
 const XB_MTOPIC = 320; // the TransferWithMemo topic
 
 var xe_k1: [u8; 8] = "TL_XE=";
-var xe_k2: [u8; 16] = "TL_XE_CANARY=";
 var xe_mode: u64;      // TL_XE: 0 off, 1 on, 2 shadow
 var xe_x4: u64;        // TL_XE=4: TL_XE=3 (xe_mode 3) with the hot segment's receipts and receipts root off the leader (src-tl/xe/xe_x4.tl)
-var xe_can: u64;       // TL_XE_CANARY=1: 1
-var xe_canz: u64;      // TL_XE_CANARY=2: 1, no evicted seen entry zeroed
 var xe_ready: u64;
 var xe_m: u64;         // the kernel's arenas (XE_BYTES)
 var xe_recs: u64;      // the run's records (XR, a private slab as admission's) and result cells
@@ -366,15 +363,6 @@ fn xe_init() -> u64 {
     if xe_mode == 4 {
         xe_mode = 3;
         xe_x4 = 1;
-    }
-    xe_can = 0;
-    xe_canz = 0;
-    let cv = xe_getenv(bufaddr(xe_k2), 13);
-    if cv == 1 {
-        xe_can = 1;
-    }
-    if cv == 2 {
-        xe_canz = 1;
     }
     xe_gcap = XE_RUNMAX;
     if xe_mode == 0 {
@@ -1368,7 +1356,7 @@ fn xe_kernel(m: u64) -> u64 {
         i = i + 1;
     }
     xe_rel_run(xe_ptr0, m);          // the ring and expiry pages behind the pointer
-    if xe_can == 1 && e > 0 {
+    if tcx_bal() == 1 && e > 0 {
         // TL_XE_CANARY=1: the first recipient's balance one higher, every
         // run (a block the builder builds again runs it again)
         let ti = xr_recip_idx(xe_rec(0));
@@ -1584,7 +1572,7 @@ fn xe_wb(n: u64) -> u64 {
     let nm = xe_fixa_nm();
     let z = mem_sl(s, XE_SB, XB_Z, 32);
     let i1 = 0;
-    while i1 < n && xe_canz == 0 fuel XE_RUNMAX {
+    while i1 < n && tcx_z() == 0 fuel XE_RUNMAX {
         let x1 = xe_ts(i1);
         if load64(x1 + XNB_FL) == 1 {
             if xn_wr(nm, x1 + XNB_OSEEN, 0, z) == 0 {
