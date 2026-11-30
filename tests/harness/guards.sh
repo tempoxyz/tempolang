@@ -17,6 +17,10 @@
 #                 a433e0cd8 did) and a committed merge conflict marker
 #   doc_append    lint-tree.sh refuses rows appended after a doc's end
 #                 line, and --fix moves them above it
+#   generic_env   lint-tree.sh refuses a script that takes ONLY or BIN from
+#                 the environment (3814e95c, aa9a8fe0, 1967b171)
+#   preflight     scripts/gate-preflight.sh names a missing host tool
+#                 (perl) before any test runs (cb83d066)
 #   unverified    show labels a row's tx/s UNVERIFIED when its chain did not
 #                 import all_ok (a verifier import failure), SELF when only
 #                 a self-check passed, INLINE for an inline-root leader
@@ -102,6 +106,27 @@ if want doc_append; then
   sh scripts/lint-tree.sh --fix "$L" > /dev/null 2>&1
   sh scripts/lint-tree.sh "$L" > /dev/null 2>&1 && grep -q '^| a lane row appended' "$L/docs/TYPES_LEDGER.md" || { ok=0; bad doc_append "--fix did not move the row above the end line"; }
   [ $ok = 0 ] || pass "doc_append (a row after the end line, and --fix)"
+fi
+if want generic_env; then
+  # 3814e95c: tests/node/xe_m1/run.sh took its inputs from ONLY, test.sh's
+  # test selector; aa9a8fe0: the tlnet scripts ran a bare BIN
+  ok=1; L=$T/ge; mkdir -p "$L/docs" "$L/tests/node/xe_m1" "$L/tests/node/tlnet"
+  for f in docs/REAL_STATE.md docs/EXEC_ENGINE.md docs/ARCHITECTURE.md docs/BUGS.md docs/TYPES_LEDGER.md; do cp "$f" "$L/$f"; done
+  printf 'set -eu\nINPUTS=\044{ONLY:-all}\n' > "$L/tests/node/xe_m1/run.sh"
+  if sh scripts/lint-tree.sh "$L" > "$T/ge1" 2>&1; then ok=0; bad generic_env "a script reading ONLY passed"
+  elif ! grep -q 'takes a generic name from the environment.*tests/node/xe_m1/run.sh' "$T/ge1"; then ok=0; bad generic_env "refused for another reason: $(head -c 200 "$T/ge1")"; fi
+  rm "$L/tests/node/xe_m1/run.sh"; printf 'V=\044{BIN:-./sx_validator_full}\n' > "$L/tests/node/tlnet/rpc.sh"
+  if sh scripts/lint-tree.sh "$L" > "$T/ge2" 2>&1; then ok=0; bad generic_env "a script reading BIN passed"; fi
+  [ $ok = 0 ] || pass "generic_env (ONLY, BIN from the environment)"
+fi
+if want preflight; then
+  # cb83d066: test.sh checked only jq, so a host without perl failed far
+  # from the cause; gate-preflight.sh names what a group needs first
+  P=$T/pf; mkdir -p "$P"
+  for t in sh jq awk tar sed mktemp git python3 xxd sha256sum cat head; do x=$(command -v $t) && ln -sf "$x" "$P/$t"; done
+  if PATH=$P sh scripts/gate-preflight.sh core > "$T/pf.out" 2>&1; then bad preflight "a host without perl passed the preflight"
+  elif grep -q '^needs perl' "$T/pf.out"; then pass "preflight (a host without perl)"
+  else bad preflight "refused for another reason: $(head -c 200 "$T/pf.out")"; fi
 fi
 if want unverified; then
   ok=1; mkdir -p "$T/sd/results"
