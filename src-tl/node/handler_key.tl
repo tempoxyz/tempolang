@@ -150,9 +150,23 @@
     return 0;
 }
 
+// A key's generation (tl0c/taint.tl): revocation ends it. The keychain
+// precompile's revokeKey is generated code (node/pc_lg_account_keychain.tl)
+// reached only through the precompile dispatcher, so np_dispatch (every
+// precompile call) is the ender. What hd_kc_row read of the key (whether it
+// enforces limits, and where its limit row is) is a KcRow only hd_kc_row
+// makes, and a KcRow read after a call that may reach a precompile is 212,
+// kept in a global 213. Every use reads it again after the calls: the fee
+// refund after the tx's calls (hd_fee_post) calls hd_kc_row anew, which
+// sees a revoked key's record (revoke_key writes enforce_limits false) as
+// one with no limits, as the reference's refund_spending_limit skips a
+// revoked key.
+gen KcKey ends by np_dispatch;
+unit KcRow = hd_kc_row until KcKey;
+
 // The limit row of (sender, hd_kid, token) into st32; returns 1 when the key
 // enforces limits.
-@grant(rawstate) @span(sender20, 20, token20, 20, st32, 32) fn hd_kc_row(sender20: u64, token20: u64, st32: u64) -> u64 {
+@grant(rawstate) @span(sender20, 20, token20, 20, st32, 32) fn hd_kc_row(sender20: u64, token20: u64, st32: u64) -> KcRow {
     let s0 = hd_xw(12);
     hd_map(s0, sender20, 20, HD_KC_KEYS);
     let ks = hd_xw(11);

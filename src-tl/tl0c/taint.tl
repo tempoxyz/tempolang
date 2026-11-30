@@ -579,3 +579,42 @@ fn tn_report() -> u64 {
     put(10);
     return 0;
 }
+
+// ---- revocable authorizations (212, 213) ----
+//
+//     gen Kc ends by kc_revoke;          revocation ends a key's generation
+//     unit KcAuth = kc_verify until Kc;  an authorization only kc_verify
+//                                        makes (115 elsewhere), valid
+//                                        until Kc's ender may run
+//
+// units.tl reads the item; the unit is then sealed by its maker (as "unit
+// NAME = f;") and a value of the generation (as "unit NAME@G;"), so
+// gens.tl's checks apply with their own numbers: a local or parameter of it
+// read after a call that may reach the ender (call-graph reachability, a
+// loop whose body may reach it making it stale at entry) without a new
+// value since is 212 (gens' 154), and one stored into a global, an
+// element or memory that is not a @cache of the generation (which the
+// ender empties) is 213 (gens' 155): it would outlive the key.
+
+var tn_ku: [u8; SYM_CAP];
+
+// units.tl: unit symbol n is "= f until G".
+fn tn_until_gen(n: u64) -> u64 {
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    tn_ku[n] = 1;
+    return 0;
+}
+
+// gens.tl's error for unit u (a symbol + 1): auth for an authorization,
+// else plain.
+@total fn tn_auth_code(u: u64, plain: u64, auth: u64) -> u64 {
+    if u == 0 || u > SYM_CAP {
+        return plain;
+    }
+    if tn_ku[u - 1] != 0 {
+        return auth;
+    }
+    return plain;
+}

@@ -2392,8 +2392,82 @@ marked.
 
 - The validator, the xe validator, the follower and the full-state
   follower built by this compiler from this tree (with the attributes) are
-  byte-identical to main's (4a011b6f) built by main's seed (sha256
-  b9d49fa5..., 327830d3..., e8cd8bb3..., 3ce666ac...).
+  byte-identical to main's (8ec68d95) built by main's seed (sha256
+  3a4418f7..., a33b010f..., 1abe88a6..., 7ca2da32...).
 - The analysis is within the noise of the validator's check0 on the shared
   Hand: 6.9, 7.4, 7.3 s with it against 7.2, 11.6, 7.5 s for main's seed
   on main's source, interleaved.
+
+## Implemented: revocable authorizations
+
+Status: on main. An authorization proven against a key is a value only its
+verifier makes, valid until the key's generation ends: revocation is the
+generation's ender (gens.tl's "gen ... ends by"). The item is read by
+units.tl; the check is gens.tl's, reported under its own numbers by
+src-tl/tl0c/taint.tl. No code changes.
+
+### Syntax
+
+    gen Kc ends by kc_revoke;          revocation ends a key's generation
+    unit KcAuth = kc_verify until Kc;  an authorization only kc_verify makes,
+                                        valid until Kc's ender may run
+
+"unit NAME = f until fork;" (units.tl's process facts) keeps its meaning;
+any other name after until must be a generation (150 otherwise).
+
+### Rules and error numbers (212-213, and 115)
+
+The unit is sealed by its maker (as "unit NAME = f;": a plain value turned
+into one elsewhere is 115) and is a value of the generation (as "unit
+NAME@G;"), so gens.tl's rules apply:
+
+| error | rule |
+|---|---|
+| 212 | an authorization (a local or parameter of the unit) read after a call that may reach the generation's ender (call-graph reachability; a loop whose body may reach it makes an earlier value stale at entry) without a new value since: gens' 154 |
+| 213 | an authorization stored into a global, an element or memory that is not a @cache of the generation (which the ender empties): it would outlive the key; gens' 155 |
+
+### Applied to the node
+
+node/handler_key.tl declares gen KcKey and unit KcRow = hd_kc_row until
+KcKey: what hd_kc_row read of the signing access key (whether it enforces
+spending limits, and its limit row) is an authorization. The keychain
+precompile's revokeKey is generated code (node/pc_lg_account_keychain.tl,
+reached only through tlg_account_keychain_abi), so the ender is the
+hand-written dispatcher every precompile call passes, node/pc.tl's np_dispatch
+(conservative: any precompile call may revoke). Naming the generated
+tlg_account_keychain_revoke_key itself as the ender makes it a non-inlined
+ender, and the region proofs of its raw loads, discharged by its callers'
+requirements, open again (30 sites of 65 in check0), so it is not used.
+
+Sites checked: hd_kc_row's three callers. hd_kc_spend (the fee's spend, in
+the transaction's prologue, before any call) and hd_noncred_set use the
+row at once; the fee refund after the transaction's calls (hd_fee_post ->
+hd_kc_refund) calls hd_kc_row anew rather than keeping the prologue's,
+and a revoked key's record (revoke_key writes enforce_limits false, expiry
+0) reads as a key with no limits, so the refund is skipped, as the
+reference's refund_spending_limit skips a revoked key. The rest of the
+keychain keeps its authorization as handler globals (hd_kid, hd_kc_on)
+checked once in the prologue (hd_kc_validate) and as storage the
+generated precompile re-reads on every op (authorize_transfer requires
+the key unrevoked at each spend), so there is no other value to type
+without changing code. No session or subscription state outlives a key in
+the node (the RPC's subscriptions hold filters, not keys). check0: 0
+violations on the follower and validator builds; the validator, the xe
+validator, the follower and the full-state follower are byte-identical to
+main's (8ec68d95) with and without the declarations.
+
+### Tests
+
+tests/taint: reject_auth_stale (212: a use after a helper that reaches the
+revocation), reject_auth_loop (212: a loop whose body revokes),
+reject_auth_store (213: kept in a global), reject_auth_forge (115: made
+outside its verifier), ok_auth_fresh (proven again after the revocation;
+a plain "unit NAME = f" beside it is untouched). No past bug of this shape
+is in docs/BUGS.md, so there is no bugrev case. Mutants of the new lines
+(one per line, three samples of 17): 5, 7 and 7 killed at first, then
+units.tl's "else if uf" branch (if0, if1) killed after ok_auth_fresh
+gained its plain sealed unit; the survivors are index guards no input
+reaches, fail_at's codes, the return of a hook whose result is unused,
+units.tl's own lines for "until fork" and sealed items (killed by
+tests/units, outside the taint area) and gens' plain 154/155 numbers
+(killed by tests/gens).
