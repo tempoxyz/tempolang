@@ -58,6 +58,22 @@ build0 < tests/safety/ok_ne_exact.tl
 check0 < tests/safety/ok_ne_exact.tl => tests/safety/ok_ne_exact.report
 !1 build0 < tests/safety/reject_rel_assigned.tl => tests/safety/reject_rel_assigned.out
 !1 check0 < tests/safety/reject_rel_assigned.tl => tests/safety/reject_rel_assigned.report
+build0 < tests/safety/ok_block_cursor.tl
+check0 < tests/safety/ok_block_cursor.tl => tests/safety/ok_block_cursor.report
+!1 build0 < tests/safety/reject_block_cursor_entry.tl => tests/safety/reject_block_cursor_entry.out
+!1 check0 < tests/safety/reject_block_cursor_entry.tl => tests/safety/reject_block_cursor_entry.report
+!1 build0 < tests/safety/reject_block_cursor_step.tl => tests/safety/reject_block_cursor_step.out
+!1 check0 < tests/safety/reject_block_cursor_step.tl => tests/safety/reject_block_cursor_step.report
+!1 build0 < tests/safety/reject_block_cursor_moved.tl => tests/safety/reject_block_cursor_moved.out
+!1 check0 < tests/safety/reject_block_cursor_moved.tl => tests/safety/reject_block_cursor_moved.report
+!1 build0 < tests/safety/reject_block_cursor_twice.tl => tests/safety/reject_block_cursor_twice.out
+!1 check0 < tests/safety/reject_block_cursor_twice.tl => tests/safety/reject_block_cursor_twice.report
+!1 build0 < tests/safety/reject_block_cursor_break.tl => tests/safety/reject_block_cursor_break.out
+!1 check0 < tests/safety/reject_block_cursor_break.tl => tests/safety/reject_block_cursor_break.report
+!1 build0 < tests/safety/reject_block_cursor_rest_moved.tl => tests/safety/reject_block_cursor_rest_moved.out
+!1 check0 < tests/safety/reject_block_cursor_rest_moved.tl => tests/safety/reject_block_cursor_rest_moved.report
+!1 build0 < tests/safety/reject_block_cursor_rest_other.tl => tests/safety/reject_block_cursor_rest_other.out
+!1 check0 < tests/safety/reject_block_cursor_rest_other.tl => tests/safety/reject_block_cursor_rest_other.report
 !1 build0 < tests/safety/reject_not_ident.tl => tests/safety/reject_not_ident.out
 !1 check0 < tests/safety/reject_not_ident.tl => tests/safety/reject_not_ident.report
 !1 build0 < tests/safety/reject_rel_strict.tl => tests/safety/reject_rel_strict.out

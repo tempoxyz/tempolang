@@ -136,6 +136,11 @@ const SF_FIT_MUL = SYM_CAP + SYM_CAP;
 // A fit-guard bound a + b <= m (sf_bnd_add): kept as the relation a to
 // b + SF_FIT_BND with m in sf_rls and m's version in sf_rlvm.
 const SF_FIT_BND = SYM_CAP + SYM_CAP + SYM_CAP;
+// Block cursor facts (sf_bc_*), past those and below region.tl's
+// RG_CSREL (6 * SYM_CAP): b - a <= v (SF_BC_DIFF) and v == b - a, v a
+// local (SF_BC_EQ), kept as the relation a to b + kind.
+const SF_BC_DIFF = 4 * SYM_CAP;
+const SF_BC_EQ = 5 * SYM_CAP;
 const SF_IJ = 4096;          // if-join entries over all open ifs and loops
 const SF_LW_BUDGET = 65536;  // tokens a function's loop joins may walk quietly
 const SF_LW_PASSES = 16;     // quiet body walks for a loop's invariant
@@ -5400,6 +5405,122 @@ fn sf_infer_ranges() -> u64 {
     return 0;
 }
 
+// ---- block cursors ----
+// A loop "while N - P >= K fuel F { ... P = P + S; ... }", N and P locals,
+// K >= 1 a number or const, the body assigning P once, as that top-level
+// step ahead of every continue (sf_inc_ok) with 1 <= S <= K, and never
+// assigning or declaring N: entered with P <= N, P <= N holds at every
+// arrival at the head (induction: the guard, computed without a borrow,
+// gives P + K <= N in the body; neither moves before the step, after it
+// P + S <= P + K <= N, and nothing moves them after it), so the guard's
+// "-" is proven there, the loop runs at most (hi(N) - K - lo(P)) / S + 1
+// times (P >= its entry low and P + K <= N on each trip), and when it
+// ends without a break N - P < K. sf_bc_shape sets these for a match.
+var sf_bcn: u64;
+var sf_bcp: u64;
+var sf_bck: u64;
+var sf_bcs: u64;
+
+// Whether the body bs..be assigns or declares local n.
+@total fn sf_bc_asg(n: u64, bs: u64, be: u64) -> u64 {
+    if bs == 0 || be >= MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
+    let t = bs;
+    while t <= be fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && tok_val[t] == n && !sf_isp(t - 1, P_DOT) {
+            if sf_iskw(t - 1, S_LET) || sf_isp(t + 1, P_EQ) {
+                return 1;
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Whether the loop condition cs..ce and body bs..be are a block cursor.
+fn sf_bc_shape(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
+    if cs >= MAX_TOK - 6 || ce != cs + 5 {
+        return 0;
+    }
+    if sf_tk(cs) != TK_IDENT || !sf_isp(cs + 1, P_MINUS) || sf_tk(cs + 2) != TK_IDENT || !sf_isp(cs + 3, P_GE) {
+        return 0;
+    }
+    let k = 0;
+    if sf_tk(cs + 4) == TK_NUM {
+        k = sf_tv(cs + 4);
+    } else if sf_tk(cs + 4) == TK_IDENT && cn_def[sf_ts(cs + 4)] {
+        k = cn_val[sf_ts(cs + 4)];
+    } else {
+        return 0;
+    }
+    let n = sf_ts(cs);
+    let p = sf_ts(cs + 2);
+    if k == 0 || n == p || sf_loc[n] != 1 || sf_loc[p] != 1 {
+        return 0;
+    }
+    let st = sf_inc_ok(p, bs, be, 0);
+    if st == 0 || st > k || sf_bc_asg(n, bs, be) {
+        return 0;
+    }
+    sf_bcn = n;
+    sf_bcp = p;
+    sf_bck = k;
+    sf_bcs = st;
+    return 1;
+}
+
+// The fact a to b + kind with value v (rls), at a's and b's versions.
+@total fn sf_bc_add(a: u64, b: u64, kind: u64, v: u64) -> u64 {
+    if sf_nrl < SF_REL {
+        if a >= SYM_CAP || b >= SYM_CAP || (kind != SF_BC_DIFF && kind != SF_BC_EQ) || kind > SF_BC_EQ {
+            fail_at(1, 0);
+        }
+        sf_rls[sf_nrl] = v;
+        sf_rlg[sf_nrl] = 0;
+        sf_rla[sf_nrl] = a;
+        sf_rlb[sf_nrl] = b + kind;
+        sf_rlva[sf_nrl] = sf_ver[a];
+        sf_rlvb[sf_nrl] = sf_ver[b];
+        sf_nrl = sf_nrl + 1;
+    }
+    return 0;
+}
+
+// The least v of a known fact a to b + kind (neither assigned since), else
+// SF_NONE.
+@total fn sf_bc_get(a: u64, b: u64, kind: u64) -> u64 {
+    if a >= SYM_CAP || b >= SYM_CAP || (kind != SF_BC_DIFF && kind != SF_BC_EQ) || kind > SF_BC_EQ {
+        return SF_NONE;
+    }
+    let best = SF_NONE;
+    let i = 0;
+    while i < sf_nrl fuel SF_REL {
+        if sf_rla[i] == a && sf_rlb[i] == b + kind && sf_rlva[i] == sf_ver[a] && sf_rlvb[i] == sf_ver[b] && sf_rls[i] < best {
+            best = sf_rls[i];
+        }
+        i = i + 1;
+    }
+    return best;
+}
+
+// After "let v = n - p;" (tokens s..e, e the ";"): v == n - p while
+// neither n nor p is assigned (the "-" traps on a borrow, so it is exact).
+@total fn sf_bc_let(v: u64, s: u64, e: u64) -> u64 {
+    if s >= MAX_TOK - 4 || e != s + 3 {
+        return 0;
+    }
+    if sf_tk(s) != TK_IDENT || !sf_isp(s + 1, P_MINUS) || sf_tk(s + 2) != TK_IDENT {
+        return 0;
+    }
+    let n = sf_ts(s);
+    let p = sf_ts(s + 2);
+    if v >= SYM_CAP || n == p || v == n || v == p || sf_loc[n] != 1 || sf_loc[p] != 1 || sf_loc[v] != 1 {
+        return 0;
+    }
+    return sf_bc_add(p, n, SF_BC_EQ, v);
+}
+
 // Every local assigned or declared in tokens s..e loses its facts.
 @total fn sf_havoc(s: u64, e: u64) -> u64 {
     es_mhavoc(s, e);
@@ -6075,6 +6196,13 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
         sf_rhi = 0;
         if ahi >= blo {
             sf_rhi = ahi - blo;
+        }
+        // A block cursor's remainder (sf_bc_*): b - a below its K.
+        if ok && ls != SF_NONE && rs != SF_NONE {
+            let dh = sf_bc_get(rs, ls, SF_BC_DIFF);
+            if dh != SF_NONE && dh >= sf_rlo && dh < sf_rhi {
+                sf_rhi = dh;
+            }
         }
         return 0;
     }
@@ -7376,6 +7504,7 @@ fn sf_stmt() -> u64 {
         rg_lls = ls;
         rg_lle = sf_csub(tp, 1);
         rg_let(n);
+        sf_bc_let(n, ls, sf_csub(tp, 1));
         if must {
             sf_pend(n, line);
         }
@@ -8659,11 +8788,13 @@ fn sf_lw_move(b: u64, k: u64, cs: u64, ce: u64, be: u64) -> u64 {
 // break leaves the loop and adds nothing to the head. Walks already quiet
 // (a @rec cycle's re-walks, infer's) keep the havoc alone.
 fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64, fv: u64) -> u64 {
-    return sf_lw_fix_d(ASM_MAX_DEPTH, st, cs, ce, bs, be, b, k, fv);
+    return sf_lw_fix_d(ASM_MAX_DEPTH, st, cs, ce, bs, be, b, k, fv, SF_NONE, SF_NONE);
 }
 
 // sf_lw_fix with a depth budget dep, which the call-depth trap bounds anyway.
-@rec(ASM_MAX_DEPTH) fn sf_lw_fix_d(dep: u64, st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64, fv: u64) -> u64 {
+// bp, bn: a block cursor's P and N (sf_bc_shape) entered with P <= N, whose
+// P <= N holds at the head, else SF_NONE.
+@rec(ASM_MAX_DEPTH) fn sf_lw_fix_d(dep: u64, st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64, fv: u64, bp: u64, bn: u64) -> u64 {
     if dep == 0 {
         rt_fatal(2);
     }
@@ -8736,6 +8867,9 @@ fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64, fv: u6
         sf_havoc(st, sf_cadd(be, 1));
         sf_gh_span(cs, be);
         sf_ij_put(b, k);
+        if bp != SF_NONE {
+            sf_rel_add(bp, bn, 0);
+        }
         tp = cs;
         sf_ecost = 0;
         sf_val(sf_expr(1));
@@ -8841,6 +8975,31 @@ fn sf_while() -> u64 {
             csk = rg_fl[p];
         }
     }
+    // A block cursor entered with P <= N (sf_bc_shape): its P, N, K and its
+    // trip bound.
+    let bcp = SF_NONE;
+    let bcn = SF_NONE;
+    let bck = 0;
+    let bcb = SF_NONE;
+    if sf_bc_shape(cs, ce, bs, be) {
+        let p = sf_bcp;
+        let n = sf_bcn;
+        if sf_rel(p, n) || sf_vhi[p] <= sf_vlo[n] {
+            bcp = p;
+            bcn = n;
+            bck = sf_bck;
+            bcb = 0;
+            let nh = sf_vhi[n];
+            let pl = sf_vlo[p];
+            let bst = sf_bcs;
+            if nh >= bck && bst != 0 {
+                let room = nh - bck;
+                if room >= pl {
+                    bcb = sf_add64((room - pl) / bst, 1);
+                }
+            }
+        }
+    }
     // Each condition local's lower bound on entry, before the havoc
     // forgets it (sf_iters: a local the body only steps up keeps it).
     // Entries past the stack's room stay unrecorded (lower bound 0).
@@ -8875,7 +9034,7 @@ fn sf_while() -> u64 {
     if sf_quiet == 0 {
         kj = sf_ij_push(st, be + 1);
         sf_ij_take(b, kj);
-        if kj != 0 && sf_lw_fix_d(dep - 1, st, cs, ce, bs, be, b, kj, fv) == 0 {
+        if kj != 0 && sf_lw_fix_d(dep - 1, st, cs, ce, bs, be, b, kj, fv, bcp, bcn) == 0 {
             kj = 0;
         }
     }
@@ -8956,6 +9115,9 @@ fn sf_while() -> u64 {
     if csx != SF_NONE {
         rg_cs_add(csx, csp);
     }
+    if bcp != SF_NONE {
+        sf_rel_add(bcp, bcn, 0);
+    }
     // The locals the body assigns, for the join of its breaks' states.
     let kb = 0;
     if sf_has_kw(bs, be, S_BREAK) {
@@ -8976,6 +9138,7 @@ fn sf_while() -> u64 {
     if csx != SF_NONE {
         it = sf_min(it, csk);
     }
+    it = sf_min(it, bcb);
     sf_wlon = wb;
     sf_sitek(it <= fv, line, 14);
     // Proven on every real walk (the loop runs at most fv times): gen.tl
@@ -9007,6 +9170,11 @@ fn sf_while() -> u64 {
     sf_gh_span(cs, be);
     if sf_has_kw(bs, be, S_BREAK) == 0 {
         sf_assume(cs, ce, 0);
+        if bcp != SF_NONE && bck != 0 {
+            // The body's walk moved P's version: the head's P <= N again.
+            sf_rel_add(bcp, bcn, 0);
+            sf_bc_add(bcp, bcn, SF_BC_DIFF, bck - 1);
+        }
     } else {
         // A break leaves with the body's state at that point, which the
         // head's invariant need not cover. Only what the body assigns before

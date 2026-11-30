@@ -1,12 +1,12 @@
 // Whole trips under the bound: w136 at 135 counts its constant and no
-// block (tl0c/cost.tl ic_ss*), 29 for b135, over the stated 28.
+// block (tl0c/cost.tl ic_ss*), 28 for b135, over the stated 27.
 var buf: [u64; 64];
 
 fn main() -> u64 {
     return b135() & 1;
 }
 
-@insns(28)
+@insns(27)
 fn b135() -> u64 {
     return w136(135);
 }

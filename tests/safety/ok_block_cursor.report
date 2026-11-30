@@ -1,0 +1,4 @@
+fn blocks line 9 cost 35184372088900 traps 16 unproven 0 raw 0 @total
+fn main line 25 cost 35184372089098 traps 6 unproven 0 raw 0 @total
+summary fns 2 bounded 2 recursive 0 unbounded 0 bound_attr 0 total_attr 2 traps 22 unproven 0 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 0 inferred 0 dropped 0
+region: 2 raw sites and 4 additions proven, 1 call sites checked, 0 functions with requirements, 1 of 1 span arguments proven
