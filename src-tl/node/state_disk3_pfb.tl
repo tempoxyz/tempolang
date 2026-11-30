@@ -38,6 +38,8 @@
 // pf blocks .. keys .. held .. filled a/s .. misses a/s .. pages .. ios ..
 // over ..", over the keys a full list or batch dropped.
 
+@deterministic;
+
 const D3PF_FLUSH = 16128;          // V3K_CAP - 256: a batch is read before the list fills
 const D3PF_EVERY = 64;             // blocks between two stats lines
 const D3PF_KAB = 327680;           // V3K_CAP * 20: the list's addresses, packed
@@ -233,11 +235,9 @@ fn d3pf_open() -> u64 {
         v3p_open_epoch();
         v3p_sfirst = 1;
         d3pf_sd = 1;
-        // tests/node/state_disk3's canary: the side table's rule not
-        // applied (entries of older views taken)
-        if d3pf_on == 9 {
-            v3p_pfcanary = 5;
-        }
+        // tests/node/state_disk3's canary (TL_V3_PF=9 in the test builds,
+        // tests/d3_canary.tl): the side table's rule not applied
+        d3t_pf_side(d3pf_on);
     }
     return v2d_batch_open();
 }
@@ -307,10 +307,10 @@ fn d3_prefetch() -> u64 {
     }
     let j = 0;
     while j < m && j < V3P_CAP fuel V3P_CAP {
-        if v3p_kind(j) == V3P_ACCT {
+        if v3p_kind(j) == V3pKey.Acct {
             let a20 = v3p_addrp(j);
             if v3t_afind(a20) == 0 {
-                d3_afill_rec(v3t_own(D3_O_PFA), a20, v3p_out_acct(j, d3_v2rec()));
+                d3_afill_rec(v3t_own(D3Site.Pfa), a20, v3p_out_acct(j, d3_v2rec()));
                 d3pf_fa = wadd(d3pf_fa, 1);
             }
         }
@@ -318,7 +318,7 @@ fn d3_prefetch() -> u64 {
     }
     j = 0;
     while j < m && j < V3P_CAP fuel V3P_CAP {
-        if v3p_kind(j) == V3P_SLOT {
+        if v3p_kind(j) == V3pKey.Slot {
             let s20 = v3p_addrp(j);
             let s32 = v3p_slotp(j);
             if v3t_sfind(s20, s32) == 0 {
@@ -337,7 +337,7 @@ fn d3_prefetch() -> u64 {
                             v3p_out_slot(j, z);
                         }
                     }
-                    v3t_sfill(v3t_own(D3_O_PFS), a, s20, s32, z);
+                    v3t_sfill(v3t_own(D3Site.Pfs), a, s20, s32, z);
                     d3pf_fs = wadd(d3pf_fs, 1);
                 }
             }
@@ -606,7 +606,7 @@ fn d3pf_tick() -> u64 {
     }
     let hk = bufaddr(d3pf_hk);
     st_keccak256(addr20, 20, hk);
-    let r = v3p_side_get(V3P_ACCT, hk, bufaddr(d3pf_z32), out);
+    let r = v3p_side_get(V3pKey.Acct, hk, bufaddr(d3pf_z32), out);
     if r != 0 {
         d3pf_xa = wadd(d3pf_xa, 1);
     }
@@ -624,7 +624,7 @@ fn d3pf_tick() -> u64 {
     st_keccak256(addr20, 20, hk);
     st_keccak256(slot32, 32, hs);
     let b = bufaddr(d3pf_sv);
-    let r = v3p_side_get(V3P_SLOT, hk, hs, b);
+    let r = v3p_side_get(V3pKey.Slot, hk, hs, b);
     if r == 0 {
         return 0;
     }

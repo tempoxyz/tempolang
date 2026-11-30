@@ -15,6 +15,8 @@
 // Two cells (num % 2): the pipeline defers a block only after it attached
 // or dropped the one before.
 
+@deterministic;
+
 var ppf_ready: u64;
 var ppf_root: [u8; 64];
 var ppf_num: [u64; 2];             // number + 1 of the root each cell keeps, 0 none
@@ -22,7 +24,7 @@ var ppf_n: u64;                    // defers asked
 var ppf_refuse: u64;
 var ppf_k: [u8; 16] = "TL_PIPE_REFUSE=";
 
-fn pp_st_defer(num: u64) -> u64 {
+@refines(ppk_ref_step, ppk_abs) fn pp_st_defer(num: u64) -> u64 {
     if ppf_ready == 0 {
         ppf_ready = 1;
         ppf_refuse = imp_env(bufaddr(ppf_k), 15, 0);
@@ -39,7 +41,7 @@ fn pp_st_defer(num: u64) -> u64 {
     return 0;
 }
 
-fn pp_st_ready(num: u64) -> u64 {
+@refines(ppk_ref_step, ppk_abs) fn pp_st_ready(num: u64) -> u64 {
     let c = num % 2;
     if ppf_num[c] == wadd(num, 1) {
         return 1;
@@ -47,7 +49,7 @@ fn pp_st_ready(num: u64) -> u64 {
     return 0;
 }
 
-fn pp_st_attach(num: u64, out32: u64) -> u64 {
+@refines(ppk_ref_step, ppk_abs) fn pp_st_attach(num: u64, out32: u64) -> u64 {
     let c = num % 2;
     if ppf_num[c] != wadd(num, 1) {
         return 1;
@@ -57,7 +59,7 @@ fn pp_st_attach(num: u64, out32: u64) -> u64 {
     return 0;
 }
 
-fn pp_st_drop(num: u64) -> u64 {
+@refines(ppk_ref_drop, ppk_abs) fn pp_st_drop(num: u64) -> u64 {
     let c = num % 2;
     if ppf_num[c] == wadd(num, 1) {
         ppf_num[c] = 0;

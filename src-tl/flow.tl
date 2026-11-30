@@ -666,4 +666,4 @@ fn fl_op(o: u64) -> u64 {
     }
     return og_g[j];
 }
-
+@halts("the compiler: a bad program or a full table stops it with its error code");

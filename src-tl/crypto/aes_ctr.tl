@@ -13,9 +13,12 @@
 // A context is AX_SIZE bytes: the 120-word fixsliced schedule, the key
 // size, the next counter block, 64 bytes of key stream and its position.
 
+// ct-public
 const AX_NK = 960;
+// ct-public
 const AX_CTR = 968;
 const AX_KS = 984;
+// ct-public
 const AX_POS = 1048;
 const AX_SIZE = 1056;
 

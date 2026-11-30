@@ -65,6 +65,8 @@
 // Checked: every region is a span global of constant size, read through
 // accessors that halt outside it (exit V3T_HALT).
 
+@deterministic;
+
 const V3T_AE = 224;              // account entry
 const V3T_SE = 160;              // slot entry
 const V3T_AV = 160;              // account version
@@ -108,6 +110,9 @@ const V3T_HDB = 4096;            // the shared header: 0 the table's epoch | 8 t
 
 // An overlay slot (a pending block): never a block number or an entry.
 unit V3Ov;
+// The table's commit epoch (commits so far, v3t_epoch): an entry's stamp,
+// the view a reader pins (v3t_rd_epoch).
+unit V3Epoch;
 
 // The table's one writer (docs/engine/disk3.md "Fork safety"): the process
 // that mapped it (v3t_init). Its handle is word 0 of a private page v3t_wof
@@ -140,13 +145,16 @@ unit V3Ov;
 unit V3Own = v3t_own until fork;
 
 var v3t_ready: u64;
-var v3t_aslab: u64;
-var v3t_sslab: u64;
+// Touched bytes (tl0c/mem.tl @mem_fill, tlc mem0's "mem fill" lines): the
+// slabs' entries 1..v3t_ahw / v3t_shw and v3t_ahead's window past them
+// (V3T_APOP / V3T_SPOP); the indexes' cells below v3t_acap / v3t_scap.
+@mem_fill(v3t_ahw, V3T_AE, 16777216, "entries are handed out only by v3t_anew (v3t_ahw's increment, or v3t_afree's list of entries it handed out), every index read back from the index, a list or the overlay is one it handed out, and v3t_ahead populates V3T_APOP past v3t_ahw") var v3t_aslab: u64;
+@mem_fill(v3t_shw, V3T_SE, 67108864, "entries are handed out only by v3t_snew (v3t_shw's increment, or v3t_sfree's list of entries it handed out), every index read back from the index, a list or the overlay is one it handed out, and v3t_ahead populates V3T_SPOP past v3t_shw") var v3t_sslab: u64;
 var v3t_avslab: u64;
 var v3t_svslab: u64;
 var v3t_jslab: u64;
-var v3t_aix: u64;
-var v3t_six: u64;
+@keyed(v3t_k0) @mem_fill(v3t_acap, 8, 0, "every cell is read and written at its hash masked by v3t_acap - 1 (v3t_aixc, the probe and the eviction's shift), and v3t_pop_init populates v3t_acap cells") var v3t_aix: u64;
+@keyed(v3t_k0) @mem_fill(v3t_scap, 8, 0, "every cell is read and written at its hash masked by v3t_scap - 1 (v3t_sixc, the probe and the eviction's shift), and v3t_pop_init populates v3t_scap cells") var v3t_six: u64;
 // The overflow: a fill whose first empty index cell is past the probe
 // limit takes a cell here instead (a second linear-probe table per index,
 // V3T_STC cells, homes from v3t_sth of the key's hash, probes of at most
@@ -155,16 +163,18 @@ var v3t_six: u64;
 // header words 48 / 56 for forked readers); eviction empties its cells as
 // the index's. Counted: v3t_stat 8-11. Past V3T_STN entries, or with no
 // empty cell within V3T_STP, a fill is refused as a full table.
-var v3t_ast: u64;
-var v3t_sst: u64;
+@keyed(v3t_k0) var v3t_ast: u64;
+@keyed(v3t_k0) var v3t_sst: u64;
 var v3t_ast_n: u64;
 var v3t_sst_n: u64;
 var v3t_n_ovf_a: u64;                    // account fills that took an overflow cell
 var v3t_n_ovf_s: u64;
-@range(33554432) var v3t_acap: u64;     // account index cells (a power of two)
-@range(268435456) var v3t_scap: u64;    // slot index cells
-@range(16777216) var v3t_amaxn: u64;    // account entries at most (3/4 of the cells)
-@range(134217728) var v3t_smaxn: u64;
+// The table's capacities, derived from v3t_init's budget (TL_V3_RT_MIB):
+// memory inputs (tl0c/mem.tl), so the resident bound names them.
+@range(33554432) @mem_input("v3t_acap") var v3t_acap: u64;     // account index cells (a power of two)
+@range(268435456) @mem_input("v3t_scap") var v3t_scap: u64;    // slot index cells
+@range(16777216) @mem_input("v3t_amaxn") var v3t_amaxn: u64;    // account entries at most (3/4 of the cells)
+@range(134217728) @mem_input("v3t_smaxn") var v3t_smaxn: u64;
 // The probe limit: every used index cell is less than this many cells from
 // its entry's home (v3t_ix_dist), so a probe that walked it without the
 // key's entry or an empty cell has a miss (then the overflow, v3t_st_*),
@@ -242,7 +252,7 @@ var v3t_hdr: u64;                        // V3T_HDB, shared
 var v3t_evlim: u64;                      // eviction's stamp limit (v3t_evict_lim; 0 none; published at 32)
 var v3t_evseq: u64;                      // eviction passes * 2 (published at 16; odd during one)
 var v3t_wep: u64;                        // the last epoch whose commit carried a wipe (published at 24)
-var v3t_epoch: u64;                      // commits so far (published at 0)
+var v3t_epoch: V3Epoch;                      // commits so far (published at 0)
 var v3t_sepoch: u64;                     // the store's epoch (published at 8): v3t_epoch, or one more while a block finalizes
 var v3t_nst: u64;                        // the stamp a commit gives what it changes
 var v3t_slow: u64;                       // tests only: spins inside each change, so readers meet it
@@ -263,10 +273,15 @@ var v3t_wof0: u64;                       // the owner's handle page (v3t_wof, in
 var v3t_m_own: [u8; 64] = "\nv3_rt: a write outside the table's owner (forked), site ";
 const V3T_E_OWN = 92;                    // v3t_own's exit
 
-@total fn v3t_halt(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn v3t_halt(code: u64) -> ! {
     exit(code);
     return 0;
 }
+
+// The v3 runtime's system calls, each the syscall(s) with argument and
+// result handling only: the wipe-on-fork handle page and the shared
+// mappings forked readers use (spawn), and a 20 us nanosleep (clock).
+world v3_rt_os { spawn: v3t_wof, v3t_shm; clock: v3t_rd_nap; }
 
 @trusted("raw syscalls: mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero") @span(return, 4096) fn v3t_wof() -> u64 {
     let p = syscall6(9, 0, 4096, 3, 34, 18446744073709551615, 0);
@@ -301,7 +316,7 @@ const V3T_E_OWN = 92;                    // v3t_own's exit
 
 // The owner's token, for a write by the caller at site (a number its
 // file lists; 0 the drivers); outside the owner: a message and exit 92.
-@total fn v3t_own(site: u64) -> V3Own {
+@halts("unreviewed") fn v3t_own(site: u64) -> V3Own {
     if v3t_wof0 == 0 || pf_r64(v3t_wp(), 4096, 0) != 1 {
         flush();
         let i = 0;
@@ -368,7 +383,7 @@ const V3T_E_OWN = 92;                    // v3t_own's exit
 // (Linux 5.14) maps them present and writable without changing a byte;
 // on a kernel without it, one word of each page is written with its own
 // value (the owner is the regions' only writer).
-@trusted("raw syscall: madvise(p + off, len, MADV_POPULATE_WRITE) of the n-byte mapping p names, only when off + len is within it (else 1, nothing done): its pages present and writable, their contents unchanged; the result (0, or a negative errno)") @span(p, n) fn v3t_madv_pop(p: u64, n: u64, off: u64, len: u64) -> u64 {
+@trusted("raw syscall: madvise(p + off, len, MADV_POPULATE_WRITE) of the n-byte mapping p names, only when off + len is within it (else 1, nothing done): its pages present and writable, their contents unchanged; the result (0, or a negative errno)") @span(p, n) fn v3t_madv_pop(p: u64, n: u64, off: Off, len: Len) -> u64 {
     if off > n || len > n - off || len == 0 {
         return 1;
     }
@@ -437,6 +452,16 @@ var v3t_nopop: u64;                 // tests: 1 populates nothing (the faults as
 // the keys and hashes alike. The seed is also published in the shared
 // header (word 40). Tests pin it (store/seed.tl st_seed_pin before
 // v3t_init; the node's TL_V3_RT_SEED) so a run repeats.
+// The index (v3t_aix, v3t_six) and its overflow (v3t_ast, v3t_sst) are
+// @keyed(v3t_k0) (tl0c/det.tl): v3t_k0 is the key word both hashes read.
+// Their own code that reads it or names them in a loop is @keyed too (the
+// two hashes, v3t_afind, v3t_sfind, v3t_aslot, v3t_sslot). The rule takes
+// one key a table, so reads of v3t_k1 .. v3t_k6 and v3t_seed are not
+// checked (v3t_keys, v3t_seed_get, header word 40), and it sees only loops
+// that name a table: walks through the accessors (v3t_aixc, v3t_sixc,
+// v3t_stc, v3t_ixr) are probes and v3t_ix_del's shift, plus v3t_ix_dmax
+// and v3t_st_dmax (a maximum). Eviction walks the slabs in entry order,
+// which does not depend on the key.
 
 // The seven keys of seed s: odd, so each word's multiply keeps all its bits.
 fn v3t_keys(s: u64) -> u64 {
@@ -672,7 +697,7 @@ fn v3t_ahead() -> u64 {
 }
 
 // 32 bytes at d + doff (d of dn bytes) from s + soff (s of sn bytes).
-@total @span(d, dn, s, sn) fn v3t_cp32(d: u64, dn: u64, doff: u64, s: u64, sn: u64, soff: u64) -> u64 {
+@halts("unreviewed") @span(d, dn, s, sn) fn v3t_cp32(d: u64, dn: u64, doff: u64, s: u64, sn: u64, soff: u64) -> u64 {
     if doff > dn || dn - doff < 32 || soff > sn || sn - soff < 32 {
         return v3t_halt(V3T_HALT);
     }
@@ -691,7 +716,7 @@ fn v3t_ahead() -> u64 {
     return 0;
 }
 
-@total @span(d, dn) fn v3t_z32(d: u64, dn: u64, doff: u64) -> u64 {
+@halts("unreviewed") @span(d, dn) fn v3t_z32(d: u64, dn: u64, doff: u64) -> u64 {
     if doff > dn || dn - doff < 32 {
         return v3t_halt(V3T_HALT);
     }
@@ -700,7 +725,7 @@ fn v3t_ahead() -> u64 {
 }
 
 // 1 when the 32 bytes at a + aoff and b + boff are equal.
-@total @span(a, an, b, bn) fn v3t_eq32(a: u64, an: u64, aoff: u64, b: u64, bn: u64, boff: u64) -> u64 {
+@halts("unreviewed") @span(a, an, b, bn) fn v3t_eq32(a: u64, an: u64, aoff: u64, b: u64, bn: u64, boff: u64) -> u64 {
     if aoff > an || an - aoff < 32 || boff > bn || bn - boff < 32 {
         return v3t_halt(V3T_HALT);
     }
@@ -863,13 +888,13 @@ fn v3t_gate_map() -> u64 {
 // folded once more. Budgets: v3t_ahash 53 (57 before the keys; the keyed
 // hash is 6 shorter), v3t_shash 102 (97 before; the keys add 7: 82 -> 89
 // in the v3_rt DST build, 102 in the disk3 validator).
-@insns(53)
+@keyed(v3t_k0) @insns(53)
 @total @span(addr, 20) fn v3t_ahash(addr: u64) -> u64 {
     let a = v3t_mum(load64(addr) ^ v3t_k0, load64(addr + 8) ^ v3t_k1);
     return v3t_mum(a ^ v3t_k2, (load64(addr + 12) >> 32) ^ v3t_k3);
 }
 
-@insns(102)
+@keyed(v3t_k0) @insns(102)
 @total @span(addr, 20, slot, 32) fn v3t_shash(addr: u64, slot: u64) -> u64 {
     let a = v3t_mum(load64(addr) ^ v3t_k0, load64(addr + 8) ^ v3t_k1);
     let b = v3t_mum(load64(slot) ^ v3t_k2, load64(slot + 8) ^ v3t_k3);
@@ -878,7 +903,7 @@ fn v3t_gate_map() -> u64 {
 }
 
 // 1 when entry span p (n bytes) holds the 20-byte address at off.
-@total @span(p, n, addr, 20) fn v3t_aeq(p: u64, n: u64, off: u64, addr: u64) -> u64 {
+@halts("unreviewed") @span(p, n, addr, 20) fn v3t_aeq(p: u64, n: u64, off: u64, addr: u64) -> u64 {
     if off > n || n - off < 24 {
         return v3t_halt(V3T_HALT);
     }
@@ -891,7 +916,7 @@ fn v3t_gate_map() -> u64 {
     return 1;
 }
 
-@total @span(p, n, addr, 20) fn v3t_aset(p: u64, n: u64, off: u64, addr: u64) -> u64 {
+@halts("unreviewed") @span(p, n, addr, 20) fn v3t_aset(p: u64, n: u64, off: u64, addr: u64) -> u64 {
     if off > n || n - off < 24 {
         return v3t_halt(V3T_HALT);
     }
@@ -915,7 +940,7 @@ fn v3t_gate_map() -> u64 {
 // (v3t_amaxn): 199 a hit, 392 a miss; at 1/2 170 and 218; at 1/4 160 and
 // 186. Target: 50-70 a probe once tl0c's codegen gaps close. Budget -4
 // (135,291 before) with the keyed v3t_ahash.
-@insns(135287)
+@keyed(v3t_k0) @insns(135287)
 @span(addr, 20) fn v3t_afind(addr: u64) -> u64 {
     let h = v3t_ahash(addr);
     if v3t_aix == 0 || v3t_aslab == 0 || v3t_acap == 0 {
@@ -1009,7 +1034,7 @@ fn v3t_gate_map() -> u64 {
     return 1;
 }
 
-@total fn v3t_table_full() -> u64 {
+@halts("halt primitive: stops the process") fn v3t_table_full() -> ! {
     return v3t_halt(V3T_HALT);
 }
 
@@ -1040,7 +1065,7 @@ fn v3t_anew(o: V3Own) -> u64 {
 
 // Index cell for a new entry of hash h: its number, or an overflow cell
 // (v3t_st_slot) when no cell within the probe limit is empty.
-@insns(26672)
+@keyed(v3t_k0) @insns(26672)
 fn v3t_aslot(h: u64) -> u64 {
     if v3t_aix == 0 || v3t_acap == 0 {
         return v3t_halt(V3T_HALT);
@@ -1066,7 +1091,7 @@ fn v3t_aslot(h: u64) -> u64 {
 // The entry of addr with its committed state (exists 0: absent, the rest
 // ignored), or the entry already there unchanged. srne: 1 the stored
 // storage is empty, 2 it is not, 0 unknown.
-@span(addr, 20, bal, 32, ch, 32, cc, 32) fn v3t_afill(o: V3Own, addr: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64, srne: u64) -> u64 {
+@span(addr, 20, bal, 32, ch, 32, cc, 32) fn v3t_afill(o: V3Own, addr: u64, exists: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64, srne: u64) -> u64 {
     let h = v3t_ahash(addr);
     let cell = 0;
     if v3t_amiss_holds(addr, h) == 1 {
@@ -1157,7 +1182,7 @@ fn v3t_anslots(e: u64) -> u64 {
 // subtracted, at 3/4 full (N 786000, table MiB 64): 290 a hit, 485 a miss;
 // at 1/2 259 and 301; at 1/4 249 and 267. Target: 60-80 instructions a
 // probe once tl0c's codegen gaps close (v3t_shash is 89 today).
-@insns(175300)
+@keyed(v3t_k0) @insns(175300)
 @span(addr, 20, slot, 32) fn v3t_sfind(addr: u64, slot: u64) -> u64 {
     let h = v3t_shash(addr, slot);
     if v3t_six == 0 || v3t_sslab == 0 || v3t_scap == 0 {
@@ -1348,7 +1373,7 @@ fn v3t_snew(o: V3Own) -> u64 {
 }
 
 // v3t_aslot's for a slot entry.
-@insns(26672)
+@keyed(v3t_k0) @insns(26672)
 fn v3t_sslot(h: u64) -> u64 {
     if v3t_six == 0 || v3t_scap == 0 {
         return v3t_halt(V3T_HALT);
@@ -1489,7 +1514,7 @@ fn v3t_sacct(e: u64) -> u64 {
 
 // 1 when entry e (account: kind 1, slot: 2) was not stamped with this
 // epoch yet (it is now): staging's dedup.
-fn v3t_stamp(o: V3Own, kind: u64, e: u64, epoch: u64) -> u64 {
+fn v3t_stamp(o: V3Own, kind: u64, e: u64, epoch: V3Epoch) -> u64 {
     if kind == 1 {
         let p = v3t_a(e);
         if v3t_r(p, V3T_AE, 208) == epoch {
@@ -1832,7 +1857,7 @@ fn v3t_sown(o: V3Own, e: u64) -> u64 {
 
 // Account entry e written in the open block: exists, nonce, balance, code
 // hash and cc (a destroy since stays: its slots stay wiped).
-@span(bal, 32, ch, 32, cc, 32) fn v3t_aput(o: V3Own, e: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+@span(bal, 32, ch, 32, cc, 32) fn v3t_aput(o: V3Own, e: u64, exists: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64) -> u64 {
     let v = v3t_aown(o, e);
     let q = v3t_av(v);
     v3t_wp = wadd(v3t_wp, 1);
@@ -2781,7 +2806,7 @@ fn v3t_xo_mark_s(o: V3Own, e: u64) -> u64 {
 // Account entry e handed back by xe with its final committed state (exists
 // 0: absent, the rest ignored): 0, or 1 when it was not xe-owned (nothing
 // changed).
-@span(bal, 32, ch, 32, cc, 32) fn v3t_xo_rel_a(o: V3Own, e: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+@span(bal, 32, ch, 32, cc, 32) fn v3t_xo_rel_a(o: V3Own, e: u64, exists: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64) -> u64 {
     let p = v3t_a(e);
     if (v3t_r(p, V3T_AE, 0) & V3T_XO) == 0 {
         return 1;
@@ -3045,7 +3070,7 @@ fn v3t_swent(c: u64) -> u64 {
 // A process forked after v3t_init; none of these writes.
 
 // The published epoch: a view to pin.
-fn v3t_rd_epoch() -> u64 {
+fn v3t_rd_epoch() -> V3Epoch {
     return v3t_r(v3t_hd(), V3T_HDB, 0);
 }
 
@@ -3351,3 +3376,8 @@ fn v3t_rd_lag_need(ev: u64, slot: u64) -> u64 {
     }
     return v3t_nwipe;
 }
+
+unitless v3t_sq_off "ends a seqlocked change (the seqlock's busy bit off) and returns the word, not an offset";
+unitless v3t_eq32.bn "a length, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
+unitless v3t_aeq.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
+unitless v3t_aset.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";

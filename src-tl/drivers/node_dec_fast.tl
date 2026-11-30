@@ -1,6 +1,6 @@
 // dec_field's fast paths (codec.tl) against dec_field_strict (built like
 // drivers/node_replay.tl; no input): every leaf kind the fast paths take
-// (K_FIX, K_U64, K_UINT, K_BYTES, K_OPTFIX at several sizes), at every first
+// (FieldKind.Fix, FieldKind.U64, FieldKind.Uint, FieldKind.Bytes, FieldKind.OptFix at several sizes), at every first
 // byte, with second bytes at the canonical edges (0x00, 0x01, 0x7f, 0x80,
 // 0xff) and every limit from the item's start to 60 bytes past it: the same
 // error, error position, pool slot (kind, value, span, present flag) and,
@@ -39,7 +39,7 @@ fn df_fill(i: u64) -> u64 {
 
 // Kind k at buf[0..lim) both ways (slots 1 and 2).
 fn df_check(k: u64, lim: u64) -> u64 {
-    let kind = df_kind[k];
+    let kind = FieldKind(df_kind[k]);
     let arg = df_arg[k];
     if df_buf == 0 || lim > 256 {
         exit(1);
@@ -89,18 +89,18 @@ fn main() -> u64 {
     if df_buf == 0 {
         exit(1);
     }
-    df_kind[0] = K_FIX; df_arg[0] = 2;
-    df_kind[1] = K_FIX; df_arg[1] = 20;
-    df_kind[2] = K_FIX; df_arg[2] = 32;
-    df_kind[3] = K_FIX; df_arg[3] = 55;
-    df_kind[4] = K_U64; df_arg[4] = 0;
-    df_kind[5] = K_UINT; df_arg[5] = 1;
-    df_kind[6] = K_UINT; df_arg[6] = 16;
-    df_kind[7] = K_UINT; df_arg[7] = 32;
-    df_kind[8] = K_BYTES; df_arg[8] = 0;
-    df_kind[9] = K_OPTFIX; df_arg[9] = 20;
-    df_kind[10] = K_FIX; df_arg[10] = 1;
-    df_kind[11] = K_OPTFIX; df_arg[11] = 1;
+    df_kind[0] = FieldKind.Fix; df_arg[0] = 2;
+    df_kind[1] = FieldKind.Fix; df_arg[1] = 20;
+    df_kind[2] = FieldKind.Fix; df_arg[2] = 32;
+    df_kind[3] = FieldKind.Fix; df_arg[3] = 55;
+    df_kind[4] = FieldKind.U64; df_arg[4] = 0;
+    df_kind[5] = FieldKind.Uint; df_arg[5] = 1;
+    df_kind[6] = FieldKind.Uint; df_arg[6] = 16;
+    df_kind[7] = FieldKind.Uint; df_arg[7] = 32;
+    df_kind[8] = FieldKind.Bytes; df_arg[8] = 0;
+    df_kind[9] = FieldKind.OptFix; df_arg[9] = 20;
+    df_kind[10] = FieldKind.Fix; df_arg[10] = 1;
+    df_kind[11] = FieldKind.OptFix; df_arg[11] = 1;
     df_second[0] = 0x00; df_second[1] = 0x01; df_second[2] = 0x7f;
     df_second[3] = 0x80; df_second[4] = 0xff;
     let i = 2;

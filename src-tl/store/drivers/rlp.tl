@@ -26,7 +26,7 @@ var rv_have_i: u64;
 // [lo, hi] with the payload's rd_len bytes before the end.
 var rv_ro: u64;
 var rv_re: u64;
-@total fn rv_item(lo: u64, hi: u64) -> u64 {
+@halts("unreviewed") fn rv_item(lo: u64, hi: u64) -> u64 {
     let kb = bufaddr(rv_kb);
     let a = rd_off;
     let b = rd_end;
@@ -51,7 +51,7 @@ var rv_re: u64;
 
 // Re-encode the item rv_kb[off..end) at out from its decoded parts; dep
 // bounds the nesting.
-@total @rec(RV_DEP) @span(out, cap) fn rv_reenc(dep: u64, off: u64, end: u64, out: u64, cap: u64) -> u64 {
+@halts("unreviewed") @rec(RV_DEP) @span(out, cap) fn rv_reenc(dep: u64, off: Off, end: u64, out: u64, cap: u64) -> u64 {
     if dep == 0 || off > end || end > RV_BUF {
         exit(20);
         return 0;
@@ -132,7 +132,7 @@ var rv_re: u64;
 
 // Encode the tree whose first token is current (mv_tok_s..mv_tok_e) at out;
 // dep bounds the nesting (exit 22 past 1024 levels).
-@total @rec(RV_DEP) @span(out, cap) fn rv_enc_tree(dep: u64, out: u64, cap: u64) -> u64 {
+@halts("unreviewed") @rec(RV_DEP) @span(out, cap) fn rv_enc_tree(dep: u64, out: u64, cap: u64) -> u64 {
     if dep == 0 {
         exit(22);
         return 0;
@@ -226,7 +226,7 @@ var rv_re: u64;
 
 // A V or X line (tag c): 1 when it passes; e is rlp_check's code.
 var rv_e: u64;
-@total fn rv_vector(c: u64) -> u64 {
+@halts("unreviewed") fn rv_vector(c: u64) -> u64 {
     let kb = bufaddr(rv_kb);
     let l = mv_unhex(kb, RV_BUF);
     if l > RV_BUF {

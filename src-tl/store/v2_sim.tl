@@ -3,6 +3,8 @@
 // the whole process, which the driver sizes and seeds with sd_init before
 // v2_open; paths are ignored.
 
+@deterministic;
+
 var v2d_isopen: u64;
 var v2d_resv: u64;                 // bytes at the device's end for the WAL (store/v2_wal_sim.tl)
 
@@ -59,3 +61,5 @@ fn v2d_close() -> u64 {
 @total fn v2d_crashed() -> u64 {
     return sd_crashed;
 }
+unitless v2d_read.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
+unitless v2d_write.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";

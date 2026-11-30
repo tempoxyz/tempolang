@@ -37,12 +37,12 @@ BP_HOOK=
 # JITCK_LAST: the page check (crypto/jit_bound.tl) links last, then
 # chacha_jit.tl's (crypto/jit_bound_cp.tl)
 JITCK_LAST=1
-# STATE_FILES=full: r3 linked by default (sources.sh FULL_R3=1:
-# store/state_r3.tl), off at run time unless TL_FULL_R3=1 (its default is 0,
-# docs/REAL_STATE.md "In-memory node: state roots through r3"); FULL_R3=0
-# links the seam's stub (store/state_r3_none.tl) and no r3 code, as the
-# verifier of scripts/engine/xe_box.sh verify is built. xe and disk3 builds
-# are unchanged.
+# STATE_FILES=full: the in-memory node links r3's roots by default
+# (sources.sh FULL_R3=1: store/state_r3.tl), on at run time only with
+# TL_FULL_R3=1 (default 0 since 9dfdcc94: inline mpt_mem roots, until the
+# node fits 24G with r3); FULL_R3=0 links the seam's stub (store/state_r3_none.tl)
+# and no r3 code, as scripts/engine/xe_box.sh verify's verifier of an r3 run
+# is built. xe and disk3 builds are unchanged.
 if [ "$STATE_FILES" = full ]; then export FULL_R3="${FULL_R3:-1}"; fi
 . "$S/node/sources.sh" > /dev/null
 # STATE_FILES=xe: xe's intake owns the mempool role (src-tl/xe/xe_in.tl), so
@@ -82,7 +82,7 @@ PST=${PIPE_ST-}
 [ -n "${XE_GLUE:-}" ] && VGP="$XE_GLUE"
 SD2=$(mktemp -d)
 HEAD="$S/rt.tl $S/world/os.tl $S/sys.tl $S/node/hex.tl"
-CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
+CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 NODE="$CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/node/mempool.tl $S/node/voter.tl $S/node/propose.tl $S/node/admok.tl $S/node/pr_lane.tl $S/node/enc_bnd.tl $S/node/pr_hx.tl $S/node/pr_held.tl $S/node/vt_cert_none.tl $XE_FILES"
 # the validator's list, minus what the node already links and the stub hooks
 SX=""
@@ -95,8 +95,14 @@ for x in $(cat "$S/tests/sx_validator.files"); do
 done
 # each file, a newline and the 0x1c separator that scopes priv items
 # (scripts/test.sh). Whole-line comments are emptied (line numbers stay) so
-# the validator's source stays under tlc's MAX_SRC.
-NC='s|^[[:space:]]*//.*$||'
+# the validator's source stays under tlc's MAX_SRC, but for the constant-time
+# annotations (// ct-...) that ctx86 reads from KEEP_SRC; the build below
+# empties those too.
+NC='\|^[[:space:]]*// ct-|!s|^[[:space:]]*//.*$||'
+# no test-only file (scripts/testonly.sh)
+. "$(dirname "$0")/../testonly.sh"
+# shellcheck disable=SC2086
+testonly_refuse build-validator $HEAD $NODE $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $SNAP $S/node/vpx.tl $S/node/spv.tl $S/net/bparts.tl $S/node/pr_bp.tl $RPC $DP $S/node/val_glue.tl $VGP $JITCK $S/crypto/jit_bound_cp.tl
 { for x in $HEAD $NODE; do sed "$NC" "$x"; printf '\n\034'; done
   for x in $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl; do sed "$NC" "$x"; printf '\n\034'; done
   for x in $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $SNAP $S/node/vpx.tl $S/node/spv.tl $S/net/bparts.tl $S/node/pr_bp.tl $RPC $DP; do sed "$NC" "$x"; printf '\n\034'; done

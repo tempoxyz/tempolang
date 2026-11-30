@@ -46,6 +46,8 @@
 // (from epoch 2042) is the fallback for epochs with none registered, as
 // tempo's FinalizationVerifier does (nfin_chain).
 
+@deterministic;
+
 const NFIN_SLOTS = 8;
 const NFIN_IDB = 768;     // 96 * NFIN_SLOTS: nfin_ids
 const NFIN_MAXSET = 65535;
@@ -69,7 +71,7 @@ var nfin_lt_ok: u64;
 var nfin_n_lines: u64;   // line tables computed
 var nfin_n_verify: u64;  // certificates whose signatures were checked
 
-var nfin_o_epoch: u64;
+var nfin_o_epoch: Epoch;
 var nfin_o_id: u64;
 var nfin_o_total: u64;
 var nfin_o_coeffs: u64;
@@ -78,8 +80,8 @@ var nfin_o_next_full: u64;
 
 // Round monotonicity across verified certificates.
 var nfin_seen: u64;
-var nfin_r_epoch: u64;
-var nfin_r_view: u64;
+var nfin_r_epoch: Epoch;
+var nfin_r_view: View;
 
 @total fn nfin_hexval(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
@@ -122,14 +124,14 @@ fn nfin_init() -> u64 {
     return nfin_ids;
 }
 
-@total @span(return, 4096) fn nfin_bufp() -> u64 {
+@halts("unreviewed") @span(return, 4096) fn nfin_bufp() -> u64 {
     if nfin_buf == 0 {
         exit(72);
     }
     return nfin_buf;
 }
 
-@total @span(return, 96) fn nfin_ltidp() -> u64 {
+@halts("unreviewed") @span(return, 96) fn nfin_ltidp() -> u64 {
     if nfin_lt_id == 0 {
         exit(72);
     }
@@ -156,7 +158,7 @@ fn nfin_init() -> u64 {
 }
 
 // base + off as a k-byte span inside base's n bytes.
-@trusted("base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes") @span(base, n, return, k) fn nfin_sl(base: u64, n: u64, off: u64, k: u64) -> u64 {
+@trusted("base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes") @span(base, n, return, k) fn nfin_sl(base: u64, n: u64, off: Off, k: u64) -> u64 {
     if off > n || k > n - off {
         exit(72);
     }
@@ -165,7 +167,7 @@ fn nfin_init() -> u64 {
 
 // UInt length then n strictly increasing 32-byte keys at cw_pos of buf;
 // returns n (cw_err set on any violation).
-@span(buf, bn) fn nfin_set_keys(buf: u64, bn: u64, lo: u64) -> u64 {
+@span(buf, bn) fn nfin_set_keys(buf: u64, bn: Len, lo: u64) -> u64 {
     let n = cw_uint_s(buf, bn, 32);
     if cw_err != 0 || n < lo || n > NFIN_MAXSET {
         cw_err = 1;
@@ -239,7 +241,7 @@ fn nfin_init() -> u64 {
 }
 
 // Slot of epoch's identity, or NFIN_SLOTS.
-@total fn nfin_find(epoch: u64) -> u64 {
+@total fn nfin_find(epoch: Epoch) -> u64 {
     let i = 0;
     while i < NFIN_SLOTS fuel NFIN_SLOTS {
         if nfin_valid[i] == 1 && nfin_ep[i] == epoch {
@@ -250,7 +252,7 @@ fn nfin_init() -> u64 {
     return NFIN_SLOTS;
 }
 
-@span(id, 96) fn nfin_set(epoch: u64, id: u64) -> u64 {
+@span(id, 96) fn nfin_set(epoch: Epoch, id: u64) -> u64 {
     let s = nfin_find(epoch);
     if s >= NFIN_SLOTS {
         s = nfin_next % NFIN_SLOTS;
@@ -293,7 +295,7 @@ fn nfin_init() -> u64 {
 }
 
 // Address of epoch's identity, or 0.
-@total fn nfin_identity(epoch: u64) -> u64 {
+@total fn nfin_identity(epoch: Epoch) -> u64 {
     let s = nfin_find(epoch);
     if s < NFIN_SLOTS {
         return nfin_ids + 96 * s;
@@ -333,7 +335,7 @@ fn nfin_init() -> u64 {
     return cwv_both_lt(lt);
 }
 
-@span(cert, n, hash, 32) fn nfin_verify(cert: u64, n: u64, hash: u64, number: u64, epoch_len: u64) -> u64 {
+@span(cert, n, hash, 32) fn nfin_verify(cert: u64, n: u64, hash: BlockHash, number: BlockNum, epoch_len: Len) -> u64 {
     if n > 4095 {
         return 1;
     }

@@ -242,3 +242,4 @@ fn wf_word(s: u64) -> u64 {
     wf_n = 0; wf_bytes(bufaddr(wf_word_scratch), 64); return wf_save();
 }
 
+@kinds("outside the node: compares its J_ kinds as numbers");

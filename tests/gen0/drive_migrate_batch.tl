@@ -12,7 +12,7 @@ var pa_len: u64;
 var t_factory_calls: u64;
 
 fn np_use(c: u64) -> u64 {
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn np_input_cost(n: u64) -> u64 {
@@ -61,13 +61,13 @@ fn np_arg(inp: u64, i: u64) -> u64 {
 }
 
 
-fn np_mut() -> u64 { return NP_OK; }
+fn np_mut() -> u64 { return PcStatus.Ok; }
 fn np_rev(sel: u64) -> u64 { return 95; }
 fn np_o() -> u64 { return bufaddr(t_out); }
 fn np_ret64(n: u64) -> u64 {
     hd_u64_32(bufaddr(t_out), n);
     np_out_len = 32;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn t_factory(k0: u64) -> u64 {
@@ -76,11 +76,11 @@ fn t_factory(k0: u64) -> u64 {
     w_to_be(p, 0, k0);
     np_flag = 0;
     if load8(p + 12) != 0x20 || load8(p + 13) != 0xc0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let i = 14;
     while i < 24 fuel 10 {
-        if load8(p + i) != 0 { return NP_OK; }
+        if load8(p + i) != 0 { return PcStatus.Ok; }
         i = i + 1;
     }
     return np_acct_code(p + 12);
@@ -179,23 +179,23 @@ fn main() -> u64 {
     let empty = t_token(0x53);
     let bad = t_token(0x54); store8(bad + 11, 1);
     t_reset(a, b);
-    t_want(1, t_call(5, bad, empty, a, a, b), NP_OK);
+    t_want(1, t_call(5, bad, empty, a, a, b), PcStatus.Ok);
     t_want(2, np_be(bufaddr(t_out) + 24, 8), 2);
     t_want(3, t_code_calls, 4);
     t_want(4, t_sl, 7); t_want(5, t_ss, 4);
     t_bytes(100, a, 42); t_bytes(200, b, 99);
     // Already bound and duplicate skips: code and binding read only.
-    t_want(6, t_call(2, a, a, b, b, b), NP_OK);
+    t_want(6, t_call(2, a, a, b, b, b), PcStatus.Ok);
     t_want(7, np_be(bufaddr(t_out) + 24, 8), 0);
     t_want(8, t_ss, 4);
     t_reset(a, b);
-    t_want(9, t_call(0, a, b, b, b, b), NP_OK);
+    t_want(9, t_call(0, a, b, b, b, b), PcStatus.Ok);
     t_want(10, np_be(bufaddr(t_out) + 24, 8), 0);
     t_want(11, t_nt, 0);
     // Exact first-token ordering, including the generic packed flush's
     // group-load call (a no-op in the real node at every fork >= T9).
     t_reset(a, b);
-    t_want(12, t_call(2, a, b, b, b, b), NP_OK);
+    t_want(12, t_call(2, a, b, b, b, b), PcStatus.Ok);
     t_step(300, 0, 4, 0x51, 0);
     t_step(303, 1, 1, 0x40, 0x51);
     t_step(306, 2, 1, 0x51, 7);
@@ -205,12 +205,12 @@ fn main() -> u64 {
     t_step(318, 6, 2, 0x51, 7);
     // First account OOG, with stale true np_flag: no storage or token two.
     t_reset(a, b); t_code_fail = 1;
-    t_want(20, t_call(2, a, b, b, b, b), NP_OOG);
+    t_want(20, t_call(2, a, b, b, b, b), PcStatus.Oog);
     t_want(21, t_nt, 1); t_want(22, t_factory_calls, 1);
     // Later OOG retains the stub's earlier writes: journal rollback is NOT
     // mocked as success here. The real caller must roll them back.
     t_reset(a, b); t_code_fail = 2;
-    t_want(23, t_call(2, a, b, b, b, b), NP_OOG);
+    t_want(23, t_call(2, a, b, b, b, b), PcStatus.Oog);
     t_want(24, t_nt, 8); t_bytes(400, a, 42);
     let i = 1;
     while i <= 3 fuel 3 {
@@ -243,7 +243,7 @@ fn main() -> u64 {
     store8(t_binding(a) + 22, 1);
     store8(t_binding(a) + 23, 1);
     store8(t_binding(a) + 31, 1);
-    t_want(600, tlm_do_set_policy(a, 0), NP_OK);
+    t_want(600, tlm_do_set_policy(a, 0), PcStatus.Ok);
     t_want(601, t_code_calls, 0);
     t_want(602, t_factory_calls, 0);
     t_want(603, t_sl, 0);

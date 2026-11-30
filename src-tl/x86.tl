@@ -846,3 +846,4 @@ const ASM_SYS_EXIT = 60;
     asm_frame_store(fd);
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

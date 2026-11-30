@@ -26,6 +26,14 @@ var sys_junk: [u8; 4096];
 var sys_stb: [u8; 8];
 var sys_envp: [u8; 8];
 
+// The determinism world (tl0c/det.tl): files, processes and arguments are
+// the OS's.
+world os {
+    disk: sys_open, sys_close, sys_read_file, sys_write_part, sys_write_all, sys_write_file, sys_load_src;
+    spawn: sys_fork_capture, sys_collect, sys_spawn_pipes, sys_wait, sys_execve, sys_run_capture;
+    env: sys_argv_raw, sys_argv;
+}
+
 @total fn sys_close(fd: u64) -> u64 {
     return syscall6(SYS_CLOSE, fd, 0, 0, 0, 0, 0);
 }
@@ -145,7 +153,7 @@ fn sys_load_src(path: u64) -> u64 {
 // Write n bytes at addr to the file path (created or truncated); 1 on failure.
 // Halts (70) on more than 2^40 bytes, if write(2) reports more bytes than
 // asked, or after 2^30 rounds without finishing (the old fuel trap).
-@total @span(addr, n) fn sys_write_file(path: u64, addr: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(addr, n) fn sys_write_file(path: u64, addr: u64, n: u64) -> u64 {
     if n > 1099511627776 {
         rt_fatal(70);
         return 1;

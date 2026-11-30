@@ -18,7 +18,7 @@
 // than the input buffer (synth.sh's chains); the first window is read
 // before the clock starts, which for an input of at most NB_TXN
 // transactions is all of it.
-// usage: node_build <block ms> <feed> <recovery workers> <max blocks> [chain] [pipe] [hold] [seal] [sb] [ins]
+// usage: node_build <block ms> <feed> <recovery workers> <max blocks> [chain] [pipe] [hold] [seal] [unused] [ins]
 //   ins: 1 counts the execution's instructions (instructions:u of this
 //     thread by perf_event_open(2); node/import.tl imp_ins_now), without
 //     the roots: each nb line's exec_ins= and the RESULT line's exec_ins=
@@ -108,33 +108,8 @@ var nb_k: [u8; 64];
 const NB_BN = 65536;
 var nb_bt: [u64; NB_BN];    // per block: transactions
 
-// SB (argument 9, 0: off): sub-blocks (node/val_glue.tl vg_sb_*) offline.
-// Each block's pool is split among SB partitions by sender; each
-// partition's sub-block is built (propose.tl pr_subblock, every
-// transaction recorded) as SB validators would build theirs at once, here
-// one after another, each timed; then the union of their transactions, in
-// the order (block + j) mod SB, is executed with their records
-// (node/import.tl imp_sb_commit) and sealed as the leader would seal it
-// (pr_end), and finalized as any block. Prints "SB" with the partitions'
-// slowest and summed build time, the union's, and the transactions a
-// second: built_tx_s over the slowest partition (what SB builders build
-// at once), union_tx_s over the union, round_tx_s over both.
-const NB_SBN = 8;
-const NB_SBR = 268435456;
-var nb_sb: u64;
-var nb_sbrec: u64;          // NB_SBR bytes (nd_alloc) when nb_sb > 0
-var nb_sbsel: [u64; PR_MAXTX];
-var nb_sbrk: [u64; PR_MAXTX];
-var nb_sbn: u64;
-var nb_sb_pmax: u64;
-var nb_sb_psum: u64;
-var nb_sb_uni: u64;
-var nb_sb_ptx: u64;
-var nb_w2: [u8; 160] = "SB parts part_max_us part_sum_us union_us part_tx built_tx_s union_tx_s round_tx_s rep rerun norec at_ms sel_ms bld_ms ";
-
 // The buffers nd_alloc'd at start (span globals), each halting on 0.
 @span(return, NB_TXB) fn nb_txbm() -> u64 { if nb_txb == 0 { exit(95); } return nb_txb; }
-@span(return, NB_SBR) fn nb_sbrecm() -> u64 { if nb_sbrec == 0 { exit(95); } return nb_sbrec; }
 @span(return, PR_CAP) fn nb_blkm() -> u64 { if nb_blk == 0 { exit(95); } return nb_blk; }
 
 // The word at off in the n bytes at b; halts past them.
@@ -188,106 +163,6 @@ fn nb_div(a: u64, b: u64) -> u64 {
 // n * 10^6 / (us + 1).
 fn nb_rate(n: u64, us: u64) -> u64 {
     return nb_div(wmul(n, 1000000), wadd(us, 1));
-}
-
-fn nb_sbw(k: u64, v: u64) -> u64 {
-    let i = 0;
-    let n = 0;
-    while i < 160 && n < k fuel 160 {
-        if nb_w2[i] == 32 {
-            n = n + 1;
-        }
-        i = i + 1;
-    }
-    put(' ');
-    while i < 160 && nb_w2[i] != 32 fuel 160 {
-        put(nb_w2[i]);
-        i = i + 1;
-    }
-    put('=');
-    put_num(v);
-    return 0;
-}
-
-@span(bh, 32, out, 32) fn nb_sb_propose(bh: u64, num: u64, ts: u64, out: u64) -> u64 {
-    let np = nb_sb;
-    if np == 0 || np > NB_SBN {
-        return 0;
-    }
-    let rp = 0;
-    nb_sbn = 0;
-    nb_sb_pmax = 0;
-    nb_sb_psum = 0;
-    let j = 0;
-    while j < np fuel NB_SBN {
-        let q = wadd(num, j) % np;
-        pr_sb_np = np;
-        pr_sb_mask = 1 << q;
-        pr_sb_cap = 0;
-        let t0 = nb_us();
-        let v = pr_subblock(bh, num, ts);
-        let dt = wsub(nb_us(), t0);
-        pr_sb_np = 0;
-        if dt > nb_sb_pmax {
-            nb_sb_pmax = dt;
-        }
-        nb_sb_psum = wadd(nb_sb_psum, dt);
-        if v == 1 {
-            let k = pr_nsel;
-            if k > PR_MAXTX {
-                k = PR_MAXTX;
-            }
-            let m0 = nb_sbn;
-            let m = m0;
-            let i = 0;
-            while i < k && m < PR_MAXTX fuel PR_MAXTX {
-                nb_sbsel[m] = pr_sel[i];
-                nb_sbrk[m] = 0;
-                let rl = imp_sb_rln[i];
-                if rl > 0 && rp <= NB_SBR && rl <= NB_SBR - rp {
-                    let d = mem_sl(nb_sbrecm(), NB_SBR, rp, rl);
-                    mem_copy(d, mem_sl(imp_sb_rbuf_m(), IMP_SB_RCAP, wsub(imp_sb_rof[i], 1), rl), rl);
-                    nb_sbrk[m] = d;
-                    rp = wadd(rp, wadd(rl, 7) & 18446744073709551608);
-                }
-                m = m + 1;
-                i = i + 1;
-            }
-            nb_sb_ptx = wadd(nb_sb_ptx, wsub(m, m0));
-            nb_sbn = m;
-        }
-        j = j + 1;
-    }
-    // the leader: nothing of its own to select, the union with its records
-    let t1 = nb_us();
-    pr_sb_np = np;
-    pr_sb_mask = 0;
-    pr_sb_cap = 1;
-    let ok = pr_begin(bh, num, ts);
-    pr_sb_np = 0;
-    pr_sb_cap = 0;
-    if ok == 0 {
-        return 0;
-    }
-    pr_sb_ustart();
-    let n = nb_sbn;
-    if n > PR_MAXTX {
-        n = PR_MAXTX;
-    }
-    let i = 0;
-    while i < n fuel PR_MAXTX {
-        if pr_sb_take(nb_sbsel[i], nb_sbrk[i]) == 0 {
-            break;
-        }
-        i = i + 1;
-    }
-    imp_sb_n = pr_nsel;
-    pr_sb_union = 1;
-    let r = pr_end(ok, bh, num, out);
-    pr_sb_union = 0;
-    imp_sb_n = 0;
-    nb_sb_uni = wsub(nb_us(), t1);
-    return r;
 }
 
 fn nb_us() -> u64 {
@@ -1117,7 +992,7 @@ fn nbp_put(k: u64) -> u64 {
 }
 
 // The selector process: never returns.
-fn nbp_selector(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
+fn nbp_selector(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> ! {
     imp_pdeath(nbp_ppid);               // PR_SET_PDEATHSIG, SIGKILL
     let h = nbp_m();
     if nw > 0 {
@@ -1566,7 +1441,7 @@ fn nbp_fill(k: u64) -> u64 {
         mp_cap[i] = len;                 // mp_raw_of: the entry's bytes, inside the selection
         mp_len[i] = len;
         mp_strk[i] = 0;
-        mp_st[i] = MP_OK;                // classified by the selector: pr_hints passes its sender
+        mp_st[i] = MpState.Ok;                // classified by the selector: pr_hints passes its sender
         pr_hs[i] = 1;
         pr_out[i] = 0;
         pr_sel[i] = i;
@@ -2005,7 +1880,11 @@ fn main() -> u64 {
             chain = get_dec();
         } else if tag == 'E' {
             if inited == 0 {
-                imp_init(chain);
+                if imp_cfg_any == 0 {
+                    imp_init(imp_sched_builtin(chain));   // no V lines: the chain id's built-in schedule (1337 when no C line)
+                } else {
+                    imp_init(imp_sched_spec(chain));
+                }
                 vt_init();
                 inited = 1;
             }
@@ -2066,16 +1945,9 @@ fn main() -> u64 {
     nb_pull();
     let pm = nb_arg(6, 0);
     nbk_on = nb_arg(8, 0);
-    nb_sb = nb_arg(9, 0);
     let ins = nb_arg(10, 0);
     if ins == 1 {
         nb_ins_open();
-    }
-    if nb_sb > NB_SBN {
-        nb_sb = NB_SBN;
-    }
-    if nb_sb > 0 {
-        nb_sbrec = nd_alloc(NB_SBR);
     }
     nbk_lag = imp_env(bufaddr(nb_ek1), 12, 0);
     nbk_kill = imp_env(bufaddr(nb_ek2), 13, 0);
@@ -2117,9 +1989,6 @@ fn main() -> u64 {
     let t_cls = 0;
     let t_lres = 0;
     let t_merge = 0;
-    let t_sbmax = 0;
-    let t_sbsum = 0;
-    let t_sbuni = 0;
     let t_exec = 0;
     let t_exec_f = 0;            // pr_us_exec: the exec time in us
     let t_root = 0;
@@ -2156,31 +2025,23 @@ fn main() -> u64 {
         vt_build_ms = nb_bdl;
         vt_build_maxtx = nb_maxtx;
         vpx_wm_tick();
-        let pr = 0;
-        if nb_sb > 0 {
-            pr = nb_sb_propose(bh, num, ts, out);
-            t_sbmax = wadd(t_sbmax, nb_sb_pmax);
-            t_sbsum = wadd(t_sbsum, nb_sb_psum);
-            t_sbuni = wadd(t_sbuni, nb_sb_uni);
-        } else {
-            let dc = nb_decoy;
-            if dc > 0 && num % dc == 0 {
-                // a decoy first (NB_DECOY): a proposal on the same parent
-                // in another view, kept verified and never finalized
-                if nb_propose(bh, wadd(num, NB_DECOY_VIEW), ts, out) == 1 {
-                    nb_ndecoy = wadd(nb_ndecoy, 1);
-                }
-                hd_copy(bh, bufaddr(vt_tip), 32);
+        let dc = nb_decoy;
+        if dc > 0 && num % dc == 0 {
+            // a decoy first (NB_DECOY): a proposal on the same parent
+            // in another view, kept verified and never finalized
+            if nb_propose(bh, wadd(num, NB_DECOY_VIEW), ts, out) == 1 {
+                nb_ndecoy = wadd(nb_ndecoy, 1);
             }
-            let xk = nb_extra;
-            if xk > 0 && num % xk == 0 {
-                nb_xfill(num);
-                vt_extra = bufaddr(nb_xd);
-                vt_extra_n = NB_XN;
-            }
-            pr = nb_propose(bh, num, ts, out);
-            vt_extra_n = 0;
+            hd_copy(bh, bufaddr(vt_tip), 32);
         }
+        let xk = nb_extra;
+        if xk > 0 && num % xk == 0 {
+            nb_xfill(num);
+            vt_extra = bufaddr(nb_xd);
+            vt_extra_n = NB_XN;
+        }
+        let pr = nb_propose(bh, num, ts, out);
+        vt_extra_n = 0;
         let td = nb_us();
         let k = pr_nsel;
         let len = pr_p;
@@ -2275,24 +2136,6 @@ fn main() -> u64 {
     let p50 = nb_p50(num);
     let total = wadd(wadd(t_admit, t_rec), wadd(t_prop, t_fin));
     let sel = wadd(wadd(t_cls, t_lres), t_merge);
-    if nb_sb > 0 {
-        put('S'); put('B');
-        nb_sbw(1, nb_sb);
-        nb_sbw(2, t_sbmax);
-        nb_sbw(3, t_sbsum);
-        nb_sbw(4, t_sbuni);
-        nb_sbw(5, nb_sb_ptx);
-        nb_sbw(6, nb_rate(ntx, t_sbmax));
-        nb_sbw(7, nb_rate(ntx, t_sbuni));
-        nb_sbw(8, nb_rate(ntx, wadd(t_sbmax, t_sbuni)));
-        nb_sbw(9, imp_sb_rep);
-        nb_sbw(10, imp_sb_rerun);
-        nb_sbw(11, imp_sb_norec);
-        nb_sbw(12, pr_sb_tat);
-        nb_sbw(13, pr_sb_tsel);
-        nb_sbw(14, pr_sb_tbld);
-        put('\n');
-    }
     put('R'); put('E'); put('S'); put('U'); put('L'); put('T');
     nb_kw(11, num);
     nb_kw(12, ntx);
@@ -2342,3 +2185,4 @@ fn main() -> u64 {
     flush();
     return 0;
 }
+@kinds("a test or tool driver: compares its IF_ kinds as numbers");

@@ -41,7 +41,7 @@ fn do_canary(num: u64, rawlen: u64) -> u64 {
     if rawlen > RAW_CAP || raw == 0 || mut == 0 {
         exit(4);
     }
-    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, rawlen);
+    let e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, 0, raw, rawlen);
     if e != 0 {
         n_skip = wadd(n_skip, 1);
         return 0;
@@ -69,7 +69,7 @@ fn do_canary(num: u64, rawlen: u64) -> u64 {
         pn = wadd(pn0, 1);
         codec_err = 0;
         cap_full = 0;
-        e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, pn0, mut, n);
+        e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, pn0, mut, n);
         n_mutants = wadd(n_mutants, 1);
         if e == 0 && rd_end == mut + n {
             n_accepted = wadd(n_accepted, 1);

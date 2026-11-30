@@ -607,7 +607,7 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
     return 0;
 }
 
-@total fn es_end() -> u64 {
+@total fn es_end() -> ! {
     err_put('\n');
     err_flush();
     rt_fatal(1);
@@ -3230,3 +3230,4 @@ var es_txt: [u8; 256] = "ensures fns \0 returns \0 calls \0modifies fns \0 reach
     }
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

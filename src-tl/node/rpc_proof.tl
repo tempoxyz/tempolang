@@ -30,6 +30,8 @@
 // The seam answers 2 (unavailable) for a path that leaves what the build
 // holds; the request is then -32000 "state unavailable".
 
+@deterministic;
+
 const PF_MAXK = 1024;
 const PF_WINDOW = 5000;
 
@@ -61,7 +63,7 @@ var pf_n_old: u64;           // answers at an older block (stats)
 var pf_addr: [u8; 32];
 var pf_val: [u8; 32];
 // filled by the seam's pf_account
-var pf_nonce: u64;
+var pf_nonce: Nonce;
 var pf_bal: [u8; 32];
 var pf_ch: [u8; 32];
 var pf_sroot: [u8; 32];
@@ -76,7 +78,7 @@ var pf_sroot: [u8; 32];
 const PF_MSGN = 256;
 
 // pf_msg, the error message buffer (pf_buf_init maps it first).
-@total @span(return, PF_MSGN) fn pf_msgp() -> u64 {
+@halts("unreviewed") @span(return, PF_MSGN) fn pf_msgp() -> u64 {
     if pf_msg == 0 {
         exit(99);
     }
@@ -84,7 +86,7 @@ const PF_MSGN = 256;
 }
 
 // Key i's 32 bytes in pf_keys (i < PF_MAXK).
-@total @span(return, 32) fn pf_keyp(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn pf_keyp(i: u64) -> u64 {
     if i >= PF_MAXK {
         exit(99);
     }
@@ -146,7 +148,7 @@ const PF_MSGN = 256;
     return n;
 }
 
-@total @span(a, len) fn pf_cat_hex(n: u64, a: u64, len: u64) -> u64 {
+@total @span(a, len) fn pf_cat_hex(n: u64, a: u64, len: Len) -> u64 {
     n = pf_put(n, '0');
     n = pf_put(n, 'x');
     let i = 0;
@@ -468,3 +470,4 @@ fn pf_answer() -> u64 {
     rj_end_obj();
     return 0;
 }
+

@@ -125,8 +125,8 @@ var sq_to: u64;
 var sq_id: u64;
 var sq_kind: u64;
 var sq_kview: u64;
-var sq_off: u64;
-var sq_len: u64;
+var sq_off: Off;
+var sq_len: Len;
 var sq_pos: u64;
 var sq_bad_rd: u64;
 @range(255) var sq_ce: u64;
@@ -200,7 +200,7 @@ fn sq_init() -> u64 {
     return sq_tx;
 }
 
-@total fn sq_select(i: u64) -> u64 {
+@halts("unreviewed") fn sq_select(i: u64) -> u64 {
     if i < SQ_NI {
         sq_inst = i;
         return 0;
@@ -270,7 +270,7 @@ fn sq_reset(ep: u64) -> u64 {
 
 // --- codec ----------------------------------------------------------------------
 
-@span(out, 17) fn sq_req(out: u64, id: u64, view: u64) -> u64 {
+@span(out, 17) fn sq_req(out: u64, id: u64, view: View) -> u64 {
     mem_put_be64(out, id);
     mem_st8(out, 17, 8, 0);
     mem_put_be64(out + 9, view);

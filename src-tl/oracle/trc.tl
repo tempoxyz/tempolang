@@ -242,3 +242,4 @@ var tc_bad: u64;
     tc_delta = 1;
     return 0;
 }
+@halts("a test or tool: bad input or a failed check stops it");

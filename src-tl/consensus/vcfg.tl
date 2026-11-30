@@ -285,4 +285,5 @@ fn vc_rotation() -> u64 {
     return m;
 }
 
+unitless vc_at.off "an Off into vc_buf, kept u64: tl0c inlines vc_at and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
 @deterministic;

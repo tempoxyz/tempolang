@@ -1,6 +1,7 @@
 src-tl/rt.tl
 src-tl/world/os.tl
 src-tl/lib/mem.tl
+src-tl/lib/layout.tl
 src-tl/sys.tl
 src-tl/rlp.tl
 src-tl/crypto/sha256.tl

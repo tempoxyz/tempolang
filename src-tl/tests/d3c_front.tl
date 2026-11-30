@@ -266,7 +266,7 @@ fn dkc_take() -> u64 {
 }
 
 // The watcher, claimed: its rounds; it exits.
-fn dkc_watch(step: u64) -> u64 {
+fn dkc_watch(step: u64) -> ! {
     let v = dkc_v();
     let r = 0;
     while r < DKC_ROUNDS fuel DKC_ROUNDS {
@@ -714,3 +714,4 @@ fn dkc_val(k: u64) -> u64 {
     }
     return d3c_stat(1);
 }
+@kinds("a test or tool driver: compares its IF_ kinds as numbers");

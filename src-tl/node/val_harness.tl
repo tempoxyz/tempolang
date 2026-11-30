@@ -45,6 +45,8 @@
 // setsockopt 54, bind 49, listen 50, accept 43, poll 7, read 0, write 1,
 // close 3, pipe2 293, fork 57, clock_gettime 228. Names vh_.
 
+@deterministic;
+
 var vh_k_fund: [u8; 24] = "tempo_fundAddress";
 var vh_k_dclr: [u8; 24] = "debug_clearTxpool";
 var vh_k_aclr: [u8; 24] = "admin_clearTxpool";
@@ -192,6 +194,8 @@ var vh_mfd: [u64; 2];
 var vh_sa: [u8; 16];
 var vh_one: [u8; 8];
 
+// The benchmark harness's world seam (tl0c/det.tl): the metrics listeners, the counters pipe's write and its read in the metrics process.
+world val_harness_os { net: vh_listen, vh_drain; out: vh_fin; }
 fn vh_listen(a: u64, port: u64) -> u64 {
     let fd = syscall6(41, 2, 1, 0, 0, 0, 0);
     if fd > 4294967295 {
@@ -323,7 +327,7 @@ var vh_pp: [u8; 8];
 
 // node_finalized (node/val_glue.tl), after the commit: height, and whether
 // this validator led the view.
-fn vh_fin(height: u64, led: u64) -> u64 {
+fn vh_fin(height: BlockNum, led: u64) -> u64 {
     if vh_wfd == 0 {
         return 0;
     }
@@ -495,7 +499,7 @@ fn vh_drain() -> u64 {
 
 // The metrics process: answers each connection on the listeners and closes
 // it; exits when the pipe ends. Never returns.
-fn vh_serve() -> u64 {
+@nondeterministic("the forked metrics process's loop: polls the listeners and the counters pipe, accepts and answers Prometheus scrapes; answers depend on clients, never on block results") fn vh_serve() -> u64 {
     syscall6(3, wsub(vh_wfd, 1), 0, 0, 0, 0, 0);
     while 1 == 1 fuel 18446744073709551615 {
         let np = 0;
@@ -566,7 +570,7 @@ fn vh_fork_idle(on: u64) -> u64 {
 
 // Before the mempool process forks (node/val_glue.tl, before spv_start,
 // after the RPC's front workers): the metrics process when X or Y listens.
-fn vh_go() -> u64 {
+@nondeterministic("creates the counters pipe (pipe2) and forks the metrics process: process setup outside block results") fn vh_go() -> u64 {
     if vh_mfd[0] == 0 && vh_mfd[1] == 0 {
         return 0;
     }
@@ -580,6 +584,7 @@ fn vh_go() -> u64 {
     vh_fork_idle(1);
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
+        ly_child();
         vh_serve();
     }
     vh_fork_idle(0);
@@ -597,29 +602,32 @@ fn vh_go() -> u64 {
 
 // ---- JSON-RPC methods -----------------------------------------------------
 
-const VH_FUND = 1;
-const VH_DCLR = 2;
-const VH_ACLR = 3;
-const VH_CVER = 4;
+enum VhMethod {
+    None,
+    Fund,
+    Dclr,
+    Aclr,
+    Cver,
+}
 
-// Which of the methods m is (0: none of them).
-@span(m, mn) fn vh_method(m: u64, mn: u64) -> u64 {
+// Which of the methods m is (VhMethod.None: none of them).
+@span(m, mn) fn vh_method(m: u64, mn: u64) -> VhMethod {
     if mn > 65536 {
-        return 0;
+        return VhMethod.None;
     }
     if vh_fon == 1 && rq_eq(m, mn, bufaddr(vh_k_fund)) == 1 {
-        return VH_FUND;
+        return VhMethod.Fund;
     }
     if rq_eq(m, mn, bufaddr(vh_k_dclr)) == 1 {
-        return VH_DCLR;
+        return VhMethod.Dclr;
     }
     if rq_eq(m, mn, bufaddr(vh_k_aclr)) == 1 {
-        return VH_ACLR;
+        return VhMethod.Aclr;
     }
     if rq_eq(m, mn, bufaddr(vh_k_cver)) == 1 {
-        return VH_CVER;
+        return VhMethod.Cver;
     }
-    return 0;
+    return VhMethod.None;
 }
 
 const VH_CAP = 16384;
@@ -778,7 +786,7 @@ var vh_ret: u64;           // vh_fund's answer when it made one
 
 // The signed mint transaction for vh_to in vh_e: its length, 0 when
 // signing failed.
-fn vh_mint_tx(base_fee: u64) -> u64 {
+@nondeterministic("reads the wall clock for the faucet transaction's valid-before time (now + 25 s): a transaction this node submits to its pool, not a block result") fn vh_mint_tx(base_fee: u64) -> u64 {
     // mint(address,uint256)
     vh_cd[0] = 0x40;
     vh_cd[1] = 0xc1;
@@ -878,7 +886,7 @@ fn vh_fund(base_fee: u64) -> u64 {
         i = i + 1;
     }
     if vh_ntok == 0 {
-        vh_ret = vh_answer(VH_FUND, 0);
+        vh_ret = vh_answer(VhMethod.Fund, 0);
         return 0;
     }
     let tn = vh_mint_tx(base_fee);
@@ -890,8 +898,8 @@ fn vh_fund(base_fee: u64) -> u64 {
 
 // Method k's answer once its pool part is done (node/val_rpc.tl): for the
 // faucet the array of vh_hs (n != 0) or none, for admin_clearTxpool n.
-fn vh_answer(k: u64, n: u64) -> u64 {
-    if k == VH_FUND {
+fn vh_answer(k: VhMethod, n: u64) -> u64 {
+    if k == VhMethod.Fund {
         rj_arr();
         if n != 0 {
             rj_hex(bufaddr(vh_hs), 32);
@@ -899,10 +907,10 @@ fn vh_answer(k: u64, n: u64) -> u64 {
         rj_end_arr();
         return 0;
     }
-    if k == VH_DCLR {
+    if k == VhMethod.Dclr {
         return rj_null();
     }
-    if k == VH_ACLR {
+    if k == VhMethod.Aclr {
         return rj_num(n);
     }
     return rj_str(bufaddr(vh_cver), 16);

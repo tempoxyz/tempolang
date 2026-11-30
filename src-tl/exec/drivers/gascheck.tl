@@ -19,6 +19,11 @@ fn row(fork: u64, tempo: Fork, want: u64) -> u64 {
     return 0;
 }
 
+// Fork T1C + k (on Fork's gate list: the rows run every fork from T1C on).
+@pre(k < 32) fn gc_fork(k: u64) -> Fork {
+    return Fork(Fork.T1C + k);
+}
+
 fn main() -> u64 {
     exec_init();
     let bad = 0;
@@ -30,8 +35,9 @@ fn main() -> u64 {
     bad = wadd(bad, row(FORK_OSAKA, Fork.T1A, 151));
     bad = wadd(bad, row(FORK_OSAKA, Fork.T1B, 151));
     let i = 0;
-    while i <= Fork.T13 - Fork.T1C && i < 32 fuel 32 {
-        bad = wadd(bad, row(FORK_OSAKA, Fork(Fork.T1C + i), 150));
+    let nf = Fork.T13 - Fork.T1C;
+    while i <= nf && i < 32 fuel 32 {
+        bad = wadd(bad, row(FORK_OSAKA, gc_fork(i), 150));
         i = i + 1;
     }
     bad = wadd(bad, row(FORK_OSAKA, Fork.T14, 151));

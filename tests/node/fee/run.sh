@@ -38,7 +38,7 @@ HF=$(unset HANDLER_FILES; . "$S/node/sources.sh" > /dev/null; echo $HANDLER_FILE
 export HANDLER_FILES=$(echo " $HF " | sed "s| $S/node/handler.tl | $OUT/handler.tl |")
 . "$S/node/sources.sh" > /dev/null
 HEAD="$S/rt.tl $S/node/hex.tl"
-CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
+CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 V="$S/node/vectors.tl"
 SIG="$S/node/sighash.tl $S/node/authhash.tl"
 "$TLC" build0 $HEAD $CRYPTO $CODEC $V $SIG $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/drivers/node_import.tl -o "$OUT/import" > /dev/null

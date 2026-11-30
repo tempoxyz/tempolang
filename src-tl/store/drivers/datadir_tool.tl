@@ -31,7 +31,7 @@ var dt_usage: [u8; 64] = "usage: datadir_tool <command> <state> [args] (see sour
     return argv(i, dt_av, 0, 4095);
 }
 
-@total fn dt_die() -> u64 {
+@halts("halt primitive: stops the process") fn dt_die() -> ! {
     syscall6(1, 2, bufaddr(dt_usage), 59, 0, 0, 0);
     exit(2);
     return 0;

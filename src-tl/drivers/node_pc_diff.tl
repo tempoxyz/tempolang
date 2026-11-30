@@ -621,3 +621,4 @@ fn main() -> u64 {
     return bad;
 }
 
+@kinds("a test or tool driver: compares its IF_ kinds as numbers");

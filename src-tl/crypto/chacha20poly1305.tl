@@ -811,6 +811,8 @@ fn cp_jtag(aad: u64, aad_n: u64, ct: u64, n: u64) -> u64 {
 // ct-public: key nonce aad aad_n pt n out tag
 @span(key, 32, nonce, 12, aad, aad_n, pt, n, out, n, tag, 16) @pre(aad_n <= CP_NMAX && n <= CP_NMAX)
 // Budget: today's static bound, ratchets down (a CP_NMAX record on the tl0 rounds, the CPU-without-AVX-512 path; the generated path is ~130M).
+// ct-public-out: out tag
+// ct-secret: key
 @insns(3780418846)
 fn cp_seal(key: u64, nonce: u64, aad: u64, aad_n: u64, pt: u64, n: u64, out: u64, tag: u64) -> u64 {
     ct_cp_setup(key, nonce, 0);
@@ -854,6 +856,7 @@ fn ct_cp_zero(dst: u64, n: u64) -> u64 {
 // ct-public: key nonce aad aad_n ct m tag out
 @span(key, 32, nonce, 12, aad, aad_n, ct, m, tag, 16, out, m) @pre(aad_n <= CP_NMAX && m <= CP_NMAX)
 // Budget: today's static bound, ratchets down (as cp_seal).
+// ct-secret: key
 @insns(3802056619)
 fn cp_open(key: u64, nonce: u64, aad: u64, aad_n: u64, ct: u64, m: u64, tag: u64, out: u64) -> u64 {
     ct_cp_setup(key, nonce, 0);

@@ -71,7 +71,7 @@ fn px_out_is(sel: u64) -> u64 {
 
 @pre(base < 1000) fn px_fork(base: u64, fork: u64) -> u64 {
     gas_set_fork(FORK_OSAKA, Fork(fork));
-    let t12 = fork >= Fork.T12;
+    let t12 = fork_at(fork, Fork.T12);
     let inp = bufaddr(px_inpb);
     let tok = bufaddr(px_tokb);
     let who = bufaddr(px_whob);

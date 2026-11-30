@@ -5,7 +5,7 @@
 const acct = 1;
 
 fn np_use(c: u64) -> u64 {
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn np_input_cost(n: u64) -> u64 {
@@ -61,7 +61,7 @@ fn main() -> u64 {
     // Same slot, different accounts: the read must not see t_acct's 99.
     t_set(bufaddr(t_acct), 7, 11, 99);
     t_set(who, 7, 11, 42);
-    t_want(1, tla_do_copy(who), NP_OK);
+    t_want(1, tla_do_copy(who), PcStatus.Ok);
     t_want(2, t_sl, 1);
     t_want(3, t_la, 0x51);
     t_want(4, t_low(2), 42);

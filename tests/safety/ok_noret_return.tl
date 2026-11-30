@@ -6,16 +6,16 @@ const CAP = 8;
 var n_q: u64;
 var q_v: [u64; CAP];
 
-@trusted("halts the program") fn halt(code: u64) -> u64 {
+@trusted("halts the program") fn halt(code: u64) -> ! {
     exit(code);
     return 0;
 }
 
-@total fn fail_with(code: u64) -> u64 {
+@halts("stops the process") fn fail_with(code: u64) -> ! {
     return halt(code);
 }
 
-@total fn push(v: u64) -> u64 {
+@halts("stops the process") fn push(v: u64) -> u64 {
     if n_q == 8 { // a literal: a const would make n_q a fill counter (76)
         fail_with(45);
     }

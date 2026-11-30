@@ -17,7 +17,7 @@ build)
   S=src-tl
   FIN=0
   . "$S/node/sources.sh" > /dev/null
-  "$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl \
+  "$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl \
     $S/node/sig.tl $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/drivers/node_senders.tl -o "$OUTB" > /dev/null
   ;;
 run)

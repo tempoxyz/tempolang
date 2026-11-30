@@ -1797,26 +1797,19 @@ fn assume_cmp(d: u64, op: u64, l: u64, r: u64) -> u64 {
 }
 
 @total fn copy_to_row(r: u64, l: u64) -> u64 {
-    if !p_row_fits(r) {
+    // A row past prover.tl's tables: the call answers 0, with p_over.
+    if r >= MAX_ROWS {
+        p_over = 1;
         return 0;
+    }
+    if l >= CK_NLINS {
+        fail(K_LIMIT, 0);
     }
     let b = p_row(0, r) * 8;
     let i = 0;
     while i < CK_LW fuel CK_LW {
-        if l >= CK_WORDS / CK_LW {
-            fail(K_LIMIT, 0);
-        }
-        if l >= CK_WORDS / CK_LW {
-            fail(K_LIMIT, 0);
-        }
-        if i >= CK_LW {
-            fail(K_LIMIT, 0);
-        }
         let wi = b + i;
         let li = l * CK_LW + i;
-        if wi >= W_LIMBS || li >= CK_WORDS {
-            fail(K_LIMIT, 0);
-        }
         w[wi] = ck_lw[li];
         i = i + 1;
     }
@@ -7510,3 +7503,4 @@ fn fx_width(d: u64, st: u64, v: u64) -> u64 {
     ck_limline = sll;
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

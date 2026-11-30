@@ -207,7 +207,7 @@ fn pp_big(d: u64) -> u64 {
     return 0;
 }
 
-fn pp_bad(code: u64) -> u64 {
+fn pp_bad(code: u64) -> ! {
     put_str_pp(code);
     flush();
     exit(3);
@@ -443,9 +443,6 @@ fn pp_prop_nonneg(seeds: u64) -> u64 {
 fn pp_fix(q: u64, mx: u64, add: u64, a0: u64, a1: u64) -> u64 {
     let b = p_row(0, q);
     p_zero_row(b);
-    if b >= NUM_WWORDS {
-        rt_fatal(1);
-    }
     if mx > 0 {
         w[b * 8] = U64_MAX;
         w[b * 8 + 1] = U64_MAX;

@@ -49,7 +49,7 @@ fn t_set_admin(k: u64, a: u64) -> u64 {
     lr_set(p, k, 0, 0, 0);
     lr_set(p + 32, a, 0, 0, 0);
     tlh_m = 1;
-    tlh_err = NP_OK;
+    tlh_err = PcStatus.Ok;
     tlh_set_admin(p);
     tlh_pflush();
     tlh_m = 0;
@@ -61,7 +61,7 @@ fn t_set_lo(x: u64) -> u64 {
     let p = tlh_nw() + 128;
     lr_set(p, x, 0, 0, 0);
     tlh_m = 1;
-    tlh_err = NP_OK;
+    tlh_err = PcStatus.Ok;
     tlh_set_lo(p);
     tlh_pflush();
     tlh_m = 0;
@@ -78,7 +78,7 @@ fn main() -> u64 {
     t_want(1, t_ff(t_mw(3, 1), 11), 11);
     t_want(2, load8(t_mw(3, 1) + 31), 2);
     t_want(3, load8(t_mw(3, 1) + 30), 7);
-    t_want(4, t_set_admin(1, 9), NP_OK);
+    t_want(4, t_set_admin(1, 9), PcStatus.Ok);
     t_want(5, t_ff(t_mw(3, 1), 11), 11);
     t_want(6, load8(t_mw(3, 1) + 30), 9);
     // from T4: every write of the word's cells clears them
@@ -89,7 +89,7 @@ fn main() -> u64 {
     t_want(11, load8(t_mw(3, 2) + 31), 3);
     t_want(12, load8(t_mw(3, 2) + 30), 8);
     t_dirty(t_mw(3, 2), 11);
-    t_want(13, t_set_admin(2, 5), NP_OK);
+    t_want(13, t_set_admin(2, 5), PcStatus.Ok);
     t_want(14, t_ff(t_mw(3, 2), 11), 0);
     t_want(15, load8(t_mw(3, 2) + 31), 3);
     t_want(16, load8(t_mw(3, 2) + 30), 5);
@@ -105,14 +105,14 @@ fn main() -> u64 {
     t_sl = 0;
     t_gl = 0;
     t_ss = 0;
-    t_want(30, t_set_lo(5), NP_OK);
+    t_want(30, t_set_lo(5), PcStatus.Ok);
     t_count(31, 1, 1, 1);
     t_want(34, t_ff(t_sw(4), 16), 16);
     t_want(35, load8(t_sw(4) + 31), 5);
-    t_want(36, t_set_admin(2, 6), NP_OK);
+    t_want(36, t_set_admin(2, 6), PcStatus.Ok);
     t_count(37, 0, 1, 1);
     gas_tempo = Fork.T0;
-    t_want(40, t_set_lo(6), NP_OK);
+    t_want(40, t_set_lo(6), PcStatus.Ok);
     t_count(41, 0, 1, 1);
     t_want(44, load8(t_sw(4) + 31), 6);
     exit(t_fail);

@@ -7,17 +7,21 @@
 // so fol_line() reads only until the next complete line is buffered and
 // compacts consumed input so a run of any length fits in inb.
 
+@deterministic;
+
 var fol_eof: u64;
 var fol_scan: u64;   // inb[ip..fol_scan] holds no newline
 var fol_ts: [u8; 16]; // struct timespec
 var fol_skip: u64;   // dropping the rest of a line longer than IN_CAP
-var fol_ncap: u64;   // lines dropped that way (cap_full CAP_INPUT)
+var fol_ncap: u64;   // lines dropped that way (cap_full CapKind.Input)
 
 @total fn fol_init() -> u64 {
     fol_ring_init();
     return 0;
 }
 
+// The follower's world seam (tl0c/det.tl): its clock read.
+world follow_os { clock: fol_now_us; }
 // Wall clock in microseconds (clock_gettime(CLOCK_REALTIME), syscall 228).
 @total fn fol_now_us() -> u64 {
     syscall6(228, 0, bufaddr(fol_ts), 0, 0, 0, 0);
@@ -26,7 +30,7 @@ var fol_ncap: u64;   // lines dropped that way (cap_full CAP_INPUT)
 
 // Moves inb[ip..in_len] to the front (fol_line calls it with ip <= fol_scan
 // <= in_len <= IN_CAP).
-@total fn fol_compact() -> u64 {
+@halts("unreviewed") fn fol_compact() -> u64 {
     let m = in_len;
     let p = ip;
     if m > IN_CAP || p > m || fol_scan < p {
@@ -109,7 +113,7 @@ fn fol_line() -> u64 {
         if m == IN_CAP && fol_skip == 0 {
             // One line longer than the buffer: drop it (its block never
             // imports; the next block re-anchors) and count it.
-            cap_hit(CAP_INPUT);
+            cap_hit(CapKind.Input);
             fol_ncap = wadd(fol_ncap, 1);
             fol_skip = 1;
             ip = m;
@@ -133,14 +137,14 @@ fn fol_line() -> u64 {
 const FOL_RING = 1024;
 const FOL_NONE = 18446744073709551615;
 var fol_r_num: [u64; FOL_RING];
-var fol_r_ms: [u64; FOL_RING];
+var fol_r_ms: [Millis; FOL_RING];
 var fol_r_gl: [u64; FOL_RING];
 var fol_r_gu: [u64; FOL_RING];
 var fol_r_bf: [u64; FOL_RING];
 var fol_r_ex: [u64; FOL_RING];
 var fol_r_bu: [u64; FOL_RING];
 var fol_r_hash: [u8; FOL_RING * 32];
-var fol_r_root: u64;   // 32 per slot
+var fol_r_root: StateRoot;   // 32 per slot
 
 @total fn fol_ring_init() -> u64 {
     fol_r_root = nd_alloc(FOL_RING * 32);
@@ -154,7 +158,7 @@ var fol_r_root: u64;   // 32 per slot
 
 // After imp_advance: remember the parent record it set.
 @total fn fol_ring_save() -> u64 {
-    let s = imp_p_number % FOL_RING;
+    let s: u64 = imp_p_number % FOL_RING;
     fol_r_num[s] = imp_p_number;
     fol_r_ms[s] = imp_p_ms;
     fol_r_gl[s] = imp_p_gas_limit;
@@ -193,7 +197,7 @@ var fol_r_root: u64;   // 32 per slot
 }
 
 // Forgets ring blocks above num (they are on the abandoned branch).
-@total fn fol_ring_drop_above(num: u64, upto: u64) -> u64 {
+@halts("unreviewed") fn fol_ring_drop_above(num: u64, upto: u64) -> u64 {
     if num == 0xffffffffffffffff || upto == 0xffffffffffffffff {
         rt_fatal(97);                   // num + 1 or the walk past upto overflows: halts as the old loop trapped
         return 0;

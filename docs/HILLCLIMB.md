@@ -1396,7 +1396,7 @@ fixed point. Measured Nov 28 on bench machines:
   gain.
 - Moderato sync from genesis (scripts/node-replay/run.sh NET=moderato, the
   hillclimb build, a bench machine): every block through the last summary matched state root, receipts, bloom and gas (last=367999 rcpt_ok=367999 state_ok=367999 all_ok=368000 txs_total=9623502 wall_ms=3915944 boundary_ok=17 0). The public RPC limits it to
-  ~94 blocks/s, so the 46.3M-block chain needs a block archive, not RPC.
+  `94 blocks/s, so the 46.3M-block chain needs a block archive, not RPC.
 - Not measured: the gens memoisation on the validator's landed path (the
   builder bench in the gens section measured -0.036% instructions).
 
@@ -1903,17 +1903,125 @@ it. Node builds change only by the keyed hashing (node/hex.tl's new
 functions and the two tables' homes). seed/ is bootstrap --update's output
 and a fixed point.
 
+### Default on: node/, exec/, store/, xe/
+
+The rule is the default in node/, exec/, store/ and xe/ as it was in
+consensus/, proto/ and world/: every .tl file of these directories but
+their drivers/ carries `@deterministic;` (gen0 writes it into every module
+it generates) or `@nondeterministic("why");`, and scripts/meter.sh --check
+fails on a file with functions and neither ("Determinism scope" in
+ARCHITECTURE.md), so a new file is checked without anyone asking. tl0c
+cannot see paths (a build is files joined by 0x1c), which is why the
+marker is written once per file and the meter enforces it, rather than the
+compiler reading a directory.
+
+What changed in tl0c/det.tl:
+
+- `@nondeterministic("why") fn f` is a function's escape, the narrowest
+  one: f is no root, a call to it ends the reach as a seam's does, it is
+  207 inside a fold, and the meter counts its lines as escaped
+  ("Determinism escape ratchet"). Before a var it is 60, and with
+  `@deterministic` on the same function 60.
+- A parameter or let shadows a global of its name for 204's address
+  taint: rt.tl's `var src` holds no address, but a function that stored an
+  mmap address into a local named src tainted the global, so every
+  parameter named src in the program was an address (crypto/x86_jit.tl's
+  `8 * src`).
+- rt.tl and sys.tl declare their own seams (world rt: flush, rt_retry,
+  read_all; world os: the sys_* file, process and argument calls), so a
+  program has the OS world whether or not its list names world/os.tl
+  (which stays, empty). check0 prints the determinism line only for a
+  program with a root, an escape or a violation.
+- The report adds `escapes E escape_calls C`. scripts/meter.d/det.sh
+  prints three meters: `deterministic` (seam functions, named by a world
+  item of their own file, are the world's and no longer count),
+  `det_escaped` (the lines of escaped files and functions) and
+  `det_unmarked` (scope files with neither marker), each with its ratchet
+  in ARCHITECTURE.md.
+
+Applied: 235 functions became seams in 47 new world items next to them
+(spawn 105, disk 57, clock 29, env 21, net 11, out 9, rand 3), and 51
+functions carry an escape with its reason: the forked workers' bodies and
+their spin-waits (node/import.tl's TL_PAR workers and committer wait,
+node/fpx.tl, the warm builder's hand-off, store/state.tl's parallel hash
+and compaction, store/trie_async.tl's root verifiers), the JSON-RPC
+server's socket loops (node/rpc_fw.tl, rpc_http.tl, rpc_workers.tl,
+rpc_ws.tl), the metrics process (node/val_harness.tl), the proposer's
+speculative-build wait (node/propose.tl pr_fx_take) and the statetest and
+blocktest entries' argc. A thin wrapper (the syscall and its marshalling)
+is a seam; a function that mixes a source with logic is escaped, and the
+escapes that a few extracted lines would turn into seams are listed in the
+lane's notes (most are an inline sched_yield where node/hex.tl's nd_yield
+seam exists). No statement changed.
+
+| dir | deterministic function lines before (8202b934) | after | without drivers/ |
+|---|---|---|---|
+| node | 938 of 115,352 (0.8%) | 111,443 (96.6%) | same (no drivers) |
+| exec | 0 of 24,317 | 18,305 (75.3%) | 18,305 of 18,606 (98.4%) |
+| store | 0 of 52,103 | 33,522 (64.3%) | 33,522 of 35,173 (95.3%) |
+| xe | 0 of 27,248 | 23,289 (85.5%) | 23,289 of 23,492 (99.1%) |
+| src-tl | 25,372 of 437,259 (5.8%) | 210,584 of 437,362 (48.1%) | |
+
+The rest of each directory is seams (3,327 lines tree-wide) and escapes
+(4,225 lines: 51 functions and net/p2p_fetch.tl). consensus/ and proto/
+show 99.5% now only because their seam functions stopped counting.
+
+Keyed tables in scope: besides the mempool's and the RPC pool's,
+store/v3_rt.tl's record index and overflow (v3t_aix, v3t_six, v3t_ast,
+v3t_sst) and node/state_disk3_rd.tl's overlay index and caches, homed by
+the same hash, are `@keyed(v3t_k0)`; node/state_disk3_dix.tl's digest cells
+and stash `@keyed(d3d_seed)` (d3d_stat a fold); xe/xe_aix.tl's account index
+`@keyed(xai_k0)`, each with its hash and probe functions. No walk of them
+outside their own code reaches a result: eviction runs a clock hand in
+entry order, commits and wipes walk slabs and lists in insertion order.
+The rule sees one key word per table (v3t_k1..k6 and xai_k1..k2 are read
+unchecked) and only loops that name the table's global, so the walks
+through v3_rt's span accessors were read by hand.
+
+Cost: none. Every build list (src-tl/tests/*.files: the 151 programs that
+build at the base), the validator in seven configurations (default,
+PIPE_PROPOSE=1, STATE_FILES=xe with and without admission's source,
+disk3, disk3 pipelined, FULL_R3=0), the follower, the offline builder in
+four, and the exec drivers are byte-identical built from this tree by
+this compiler and from 8202b934 by its seed; only tlc itself, the tools
+that link gen0.tl (dst, fuzz_native) and fuzz_tlc (its program buffer
+grew) differ.
+
+Bugs: the corpus has no fixed bug of this rule's classes that it rejects
+on the bug's line. A search of every fix on main found the
+nondeterminism bugs to be fork and shared-memory races (#629's warm-build
+mailbox read after the fork, r3fork, d3fill, d3write, the retired disk2
+sealer, 8208c413's xe publication order, c6412a3a's two builders over one
+mailbox) and one host dependence (48253325, the CPU count past a loop's
+fuel). The rule sees the fork, futex or shared mmap (205) but not the
+racing load or store, and those sites are now seams or escapes, so no
+bugrev case would fail on the bug's line. No fixed bug was an iteration
+order, address, time-in-a-result or indirect-call bug (204, 206-209).
+
+Found on the way (not fixed here):
+
+- node/state_disk3_xe.tl seeds disk3's xe digest index with
+  `xo_now() ^ wmul(xo_getpid(), ...)` and xe/xe_in.tl the account index
+  with the clock: lookups do not depend on them, but whether a stash
+  overflows (a halt in disk3's index, the general tier in xe's) does. Both
+  should draw from the world's rand.
+- node/import.tl imp_px_exec: whether a transaction's result comes from a
+  TL_PAR worker's record or the committer depends on timing; results are
+  equal only if exec_par_commit's read validation and the exec_par_trust
+  path (which commits a record without re-checking its reads) are right
+  for every interleaving.
+- store/v2_wal.tl's WAL id is the clock and pid (datadir bytes differ
+  between runs; not consensus data); store/v2_import.tl's worker count
+  comes from sched_getaffinity, so the datadir an import writes may differ
+  between machines while its roots do not.
+
 ### Gaps, and why
 
-- The node below the voter's host hooks is not deterministic: it forks
-  workers over shared memory (in-block parallel execution, the warm
-  builder, the RPC workers), spins on shared flags with sched_yield,
-  madvises, and reads /proc and its environment. In the full validator the
-  host hooks are a declared seam, so consensus is checked up to them.
-  Making the node a root means routing those calls through node/hex.tl's
-  node_os seam and running forked workers as resumable steps, which they
-  are not written as. VOPR interleaves nodes (each a cooperative actor
-  that the seed pauses and resumes), not one node's forked workers.
+- A seam's result is not followed: a clock or pid read through a seam can
+  still reach a result (the xe digest index's seed above). Forked workers
+  over shared memory are escapes, so a race between them is outside the
+  rule; VOPR interleaves nodes (each a cooperative actor that the seed
+  pauses and resumes), not one node's forked workers.
 - 204 is syntactic: an address operand must stand next to the operator
   (a + b & m with only a an address is missed), relative comparisons of
   addresses from different mmaps are allowed, and addresses passed through
@@ -1927,7 +2035,6 @@ and a fixed point.
   at what one journal copy survives (torn in-flight writes, transient read
   errors); latent corruption is an option that finds the expected double
   vote. The full node (execution, state, the resolver) is not in it.
-- rpc_pool.tl is keyed but not a root (still @legacy).
 
 ## Implemented: modes (OxCaml and vox)
 
@@ -1954,7 +2061,7 @@ inferred inside bodies (a let's mode is the join of everything assigned to
 it, to a fixed point, as gens.tl did for stages) and declared at signatures,
 so a caller relies on the callee's @mode without looking inside it. All
 axes are bit sets in one word (md_ev): join is OR, actual <= expected is
-(actual & ~expected) == 0, a chain a < b < c is the down-closed masks
+(actual & `expected) == 0, a chain a < b < c is the down-closed masks
 1 < 3 < 7. Locality also carries, per value, the parameters it derives from
 (md_ep), from which the per-function escape summaries are computed over the
 call graph.
@@ -2270,3 +2377,219 @@ BUILD_JOBS=2); the tests below were run again after the rebase onto them:
   straight line; tests/modes/ok_unique.tl's addto 112 to 108. No node
   function is annotated unique (see Uniqueness), so no production code
   changes and no box run was made.
+## Implemented: size taint
+
+Status: on main. A length, count or depth read from outside the program
+reaches an allocation, a mapping, a write or a long loop only after a guard
+bounds it. The check is src-tl/tl0c/taint.tl, with hooks in safety.tl
+(the attribute word, the summaries before the walks, and one call each in
+sf_call and sf_while, where the interval prover has already turned every
+dominating guard into a range) and parse.tl (the item hooks). It adds no
+code: every ELF is byte for byte what it was.
+
+### Syntax
+
+    @untrusted fn rq_qty(a: u64, n: u64) -> u64    its result is read from input
+    @untrusted var rd_val: u64;                     every read of the global is
+
+Annotations are needed only at the sources: the few primitive readers.
+Everything else is inferred.
+
+### Rules and error numbers (210-211)
+
+Taint flows through lets and assignments (each local joined over all its
+assignments, to a fixed point), arithmetic and the arithmetic intrinsics,
+calls (a function's result summary: tainted, and which parameters flow to
+it, solved over the call graph to a fixed point), scalar globals (a global
+assigned a tainted value, "g = e;", is tainted in every function) and
+returns. A sink is checked on the safety walk against the prover's upper
+bound for its value at that point:
+
+| error | rule |
+|---|---|
+| 210 | a tainted value (or arithmetic over one, a product included) whose proven upper bound is above 2^32 sizes arena_alloc, arena_reserve, mmap or an mmap syscall6, is write's length, or is the argument for a callee's sink parameter |
+| 211 | a loop whose trip count is tainted runs more than 2^32 times: the smaller of its fuel and its proven iteration bound is above 2^32. The trip count is what sets each counted conjunct of a top-level && (sf_iters' shapes: T in x < T with x stepped up, x itself in T < x with x stepped down); another conjunct only ends the loop sooner. With no counted conjunct, the whole condition |
+
+A callee's sink parameters are found on the same walk (postorder, so a
+callee is done before its callers): a parameter whose value reaches a sink
+(an intrinsic above, a long loop, or a callee's sink parameter) with no
+bound below 2^32 at that point. A @pre on it, or a guard in the callee,
+bounds it there, so it is not one; nor is the length of a @span(p, n) pair,
+which every call proves to be bytes that exist. A guard against a constant
+(if n > MAX { return E; }) or a @capacity counter's bound gives the range;
+a guard against another tainted value does not. @untrusted takes no
+arguments and stands before a fn or alone before a var; anything else is
+60. check0 prints "taint: S sources, K sinks, P tainted proven, F
+sink-parameter functions, V flagged" when the program names a source.
+
+Not followed, so their readers are marked instead: a load (the readers that
+load input are the sources), a table element or memory a tainted value is
+stored into, and a global a callee stores one of its parameters into.
+Followed, that last one spread the taint of lengths already bounded by
+bytes in memory into the RLP decoder's and the block keeper's scratch
+globals (rd_off, rd_end, vt_tip_cap): 8 sinks on the validator, all false
+(hashes and copies of bytes that exist, an arena block grown to a block
+already received). Table indexes and raw memory offsets are not sinks: in
+checked code the safety walk already proves each in bounds (65), tainted or
+not.
+
+### Applied to the node
+
+Sources (13): rlp.tl's rd_len and rd_val (every RLP length and integer),
+node/codec.tl's pool_l (a decoded item's length or element count),
+consensus/codec.tl's cw_uint_s, net/p2p.tl's pp_varint and
+net/p2p_fetch.tl's pf_varint (commonware varints), net/stream.tl's
+ns_v0_len and ns_v1_open_hdr (frame lengths read before the frame),
+net/rlpx.tl's rx_open_hdr (the RLPx frame size), net/snappy.tl's sn_v (a
+snappy block's declared length), node/rpc_json.tl's rq_qty and rq_elems
+(a JSON-RPC quantity and an array's element count) and node/witness.tl's
+wt_be.
+
+tlc check0 on the validator: 11 sources, 4,635 sinks checked, 109 tainted
+sinks proven bounded, 70 functions with sink parameters (the arena and
+mapping wrappers, the hash and copy helpers, the block keeper), 0 flagged;
+on the follower: 7, 3,435, 97, 42, 0. The one site a first version
+flagged, once drivers/node_follow.tl became checked code, was the
+follower's Y sender waiting for room in its ring for a block's records
+(nt from pool_l, already guarded by nt * YS_REC <= YS_HREG): the wait is
+counted by its own step (s3 < 2^40) and the tainted conjunct only ends it
+sooner, which is why the trip count is taken from the counted conjuncts. Every size from those readers
+reaches its sinks through a guard that was already there (rlp_hdr's checks
+against the enclosing item, the callees' @pre caps, snappy's 2^32 @range,
+rx_open_hdr's 24 bits), so no real bug was found and no node code changed
+but the 13 attributes. tests/node/check0/run.sh: 0 violations on all four
+builds.
+
+EVM words are left to gas: with exec/word.tl's w_low64 and
+exec/pc_modexp.tl's pcm_word marked, three sites are flagged, all bounded
+by gas rather than by a constant: KECCAK256's and CREATE2's lengths (the
+memory expansion checked them against EV_MEMCAP and charged before, on a
+read of the same stack word the prover does not connect) and modexp's
+exponent walk (es < 2^40 by its mask, its cost charged before the walk).
+Those are charge-before-touch questions, not size bounds, and are not
+marked.
+
+### Tests
+
+- tests/taint (src-tl/tests/taint.run, the drivers group, built with
+  src-tl/tests/taint.files; scripts/test.sh runs the ok programs): 21
+  reject programs (210: an allocation through a sink parameter, directly,
+  under a guard against another tainted value, a product of guarded
+  factors, mmap, an mmap syscall6, arena_reserve, write, a span function's
+  other parameter, one past 2^32, a flow through a result, a scalar global,
+  a second argument and a sink parameter two calls deep, a global whose
+  writer the summaries see after its reader, a local tainted by a later
+  assignment, a loop with no counted conjunct through its parameter; 211: a
+  loop over an unchecked count, counted down, written n > i, and counted
+  by both a tainted count and a large constant; 60: @untrusted with
+  arguments, before a const, and another function attribute alone before
+  a var) and 10 ok programs that build and run to exit 0 (a constant
+  guard, a @capacity bound, a callee's @pre, a @span length, a @span
+  length against a region of any size, exactly 2^32, an unrelated local, a
+  size not from input, a wait counted by its own step with a tainted
+  conjunct, the same in a function called with input), plus two check0
+  goldens for the counts.
+- bugrev/pool_al_taint (docs/BUGS.md, the pool intrinsic gas row): the
+  access-list walk of node/rpc_pool.tl pl_intrinsic bounded by the count
+  alone (k < na, na from pool_l) under a fuel too large to run out has no
+  open trap site for 65 to see, and is 211 at that line.
+- scripts/mutate.sh gains a taint area (tests/taint against the mutant
+  compiler). The tool cannot drop a mutant of a loop's step (the build
+  fails with 65 at the while, not at the mutated line), so the runs used
+  SITES lists without them. Two samples of 70 lines: 54 mutants, 35 killed
+  after the test additions (from 27); 56 mutants, 30 killed. Every survivor
+  is equivalent: the result of a function its callers ignore (tn_attr_var,
+  tn_local, tn_locals_clear, the report's), an internal-error code or an
+  index guard no input reaches (fail_at's arguments, n >= SYM_CAP made >),
+  a flag set to 2 instead of 1, a fixed point that runs more rounds
+  (deleting "ch = 0" or reporting a change always), or a redundant clear.
+  The trip-count conjuncts (one site per line, 18 mutants): 7 killed at
+  first; reject_loop_down, reject_loop_flip, reject_loop_uncounted and
+  ok_loop_param were added for the survivors that were not equivalent (the
+  flipped and stepped-down forms, the fallback with no counted conjunct, a
+  stray parameter bit); the rest are index guards and a depth count for
+  parentheses no test shape tells apart.
+
+### Measured
+
+- The validator, the xe validator, the follower and the full-state
+  follower built by this compiler from this tree (with the attributes) are
+  byte-identical to main's (cbec8957) built by main's seed (sha256
+  d738f939..., e6355822..., e4d99e9a..., b13a43ca...).
+- The analysis is within the noise of the validator's check0 on the shared
+  Hand: 6.9, 7.4, 7.3 s with it against 7.2, 11.6, 7.5 s for main's seed
+  on main's source, interleaved.
+
+## Implemented: revocable authorizations
+
+Status: on main. An authorization proven against a key is a value only its
+verifier makes, valid until the key's generation ends: revocation is the
+generation's ender (gens.tl's "gen ... ends by"). The item is read by
+units.tl; the check is gens.tl's, reported under its own numbers by
+src-tl/tl0c/taint.tl. No code changes.
+
+### Syntax
+
+    gen Kc ends by kc_revoke;          revocation ends a key's generation
+    unit KcAuth = kc_verify until Kc;  an authorization only kc_verify makes,
+                                        valid until Kc's ender may run
+
+"unit NAME = f until fork;" (units.tl's process facts) keeps its meaning;
+any other name after until must be a generation (150 otherwise).
+
+### Rules and error numbers (212-213, and 115)
+
+The unit is sealed by its maker (as "unit NAME = f;": a plain value turned
+into one elsewhere is 115) and is a value of the generation (as "unit
+NAME@G;"), so gens.tl's rules apply:
+
+| error | rule |
+|---|---|
+| 212 | an authorization (a local or parameter of the unit) read after a call that may reach the generation's ender (call-graph reachability; a loop whose body may reach it makes an earlier value stale at entry) without a new value since: gens' 154 |
+| 213 | an authorization stored into a global, an element or memory that is not a @cache of the generation (which the ender empties): it would outlive the key; gens' 155 |
+
+### Applied to the node
+
+node/handler_key.tl declares gen KcKey and unit KcRow = hd_kc_row until
+KcKey: what hd_kc_row read of the signing access key (whether it enforces
+spending limits, and its limit row) is an authorization. The keychain
+precompile's revokeKey is generated code (node/pc_lg_account_keychain.tl,
+reached only through tlg_account_keychain_abi), so the ender is the
+hand-written dispatcher every precompile call passes, node/pc.tl's np_dispatch
+(conservative: any precompile call may revoke). Naming the generated
+tlg_account_keychain_revoke_key itself as the ender makes it a non-inlined
+ender, and the region proofs of its raw loads, discharged by its callers'
+requirements, open again (30 sites of 65 in check0), so it is not used.
+
+Sites checked: hd_kc_row's three callers. hd_kc_spend (the fee's spend, in
+the transaction's prologue, before any call) and hd_noncred_set use the
+row at once; the fee refund after the transaction's calls (hd_fee_post ->
+hd_kc_refund) calls hd_kc_row anew rather than keeping the prologue's,
+and a revoked key's record (revoke_key writes enforce_limits false, expiry
+0) reads as a key with no limits, so the refund is skipped, as the
+reference's refund_spending_limit skips a revoked key. The rest of the
+keychain keeps its authorization as handler globals (hd_kid, hd_kc_on)
+checked once in the prologue (hd_kc_validate) and as storage the
+generated precompile re-reads on every op (authorize_transfer requires
+the key unrevoked at each spend), so there is no other value to type
+without changing code. No session or subscription state outlives a key in
+the node (the RPC's subscriptions hold filters, not keys). check0: 0
+violations on the follower and validator builds; the validator, the xe
+validator, the follower and the full-state follower are byte-identical to
+main's (cbec8957).
+
+### Tests
+
+tests/taint: reject_auth_stale (212: a use after a helper that reaches the
+revocation), reject_auth_loop (212: a loop whose body revokes),
+reject_auth_store (213: kept in a global), reject_auth_forge (115: made
+outside its verifier), ok_auth_fresh (proven again after the revocation;
+a plain "unit NAME = f" beside it is untouched). No past bug of this shape
+is in docs/BUGS.md, so there is no bugrev case. Mutants of the new lines
+(one per line, three samples of 17): 5, 7 and 7 killed at first, then
+units.tl's "else if uf" branch (if0, if1) killed after ok_auth_fresh
+gained its plain sealed unit; the survivors are index guards no input
+reaches, fail_at's codes, the return of a hook whose result is unused,
+units.tl's own lines for "until fork" and sealed items (killed by
+tests/units, outside the taint area) and gens' plain 154/155 numbers
+(killed by tests/gens).

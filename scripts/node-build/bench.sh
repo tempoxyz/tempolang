@@ -27,18 +27,18 @@
 #      TASKSET (a CPU list the bench runs on, e.g. 0-3), VERBOSE, PIPE (1:
 #      the selection in its own process while the build runs, 2: also
 #      conflict groups for the PAR workers; docs/ARCHITECTURE.md
-#      "Pipelined building"; default 0), SB (partitions: each block built as
-#      SB sub-blocks by sender, then their union sealed with their records,
-#      node/val_glue.tl vg_sb_*; prints an "SB" line; default 0), SEAL (1, with PIPE: the roots, seal
+#      "Pipelined building"; default 0), SEAL (1, with PIPE: the roots, seal
 #      and finalization in a sealer process, one block behind the executor;
 #      "Deferred sealing"; default 1, 0 seals in the executor), BH (1 or 2:
 #      a quarter of the transfers go to a contract reading its parent's hash
 #      by BLOCKHASH and another quarter to one reading it from the EIP-2935
 #      history contract, 2 at depths 0 to 259 instead; default 0), VPAR
 #      (CHECK: the importing validator's TL_PAR, default PAR), VR3
-#      (CHECK: the importing validator's TL_FULL_R3, e.g. 0 for its
-#      mpt_mem roots; default unset: r3's), FULL_R3 (1: the builder
-#      linked with r3's roots, store/state_r3.tl), PREWARM
+#      (CHECK: the importing validator's TL_FULL_R3: default 0, its
+#      mpt_mem roots, when the builder roots with r3, else 1; a check
+#      with the builder's own engine is refused unless CHECK_SELF=1),
+#      FULL_R3 (1: the builder linked with r3's roots, store/state_r3.tl,
+#      and run with TL_FULL_R3=1: r3 is off by default), PREWARM
 #      (CHECK: 1 fills the validator's mempool with the transactions first,
 #      their senders recovered by VRCW workers, default 2)
 #      MIX (drivers/node_load.tl's kind weights w1559 wproto w2d wfresh wexp
@@ -70,6 +70,16 @@ W=${W:-$HOME/.cache/tl-build-bench}; TLC=${TLC:-tests/crypto/tlc.sh}; CHECK=${CH
 MIX=${MIX:-1}; set -- $MIX 0 0 0 0 0 0; MIX6="$1 $2 $3 $4 $5 $6"; VALID=${VALID:-3600}; TXG=${TXG:-0}
 [ "$TXG" = 1 ] && MIX6="0 0 0 0 0 0"
 ZMIX=${ZMIX:-}
+# the builder's root engine: r3 only linked (FULL_R3=1) and on
+# (TL_FULL_R3=1, which r3 needs: it is off by default). CHECK's validator
+# roots with the other engine (mpt_mem for an r3 builder): a bug in an
+# engine both used would root both chains the same wrong way and pass
+# (docs/BUGS.md, the harness rows).
+BR3=0; [ "${FULL_R3:-0}" = 1 ] && BR3=1
+VR3=${VR3:-$((1 - BR3))}
+if [ "$CHECK" = 1 ] && [ "$VR3" = "$BR3" ] && [ "${CHECK_SELF:-0}" != 1 ]; then
+  echo "bench: CHECK refused: the importing validator would root with the builder's own engine (TL_FULL_R3=$VR3 both); leave VR3 unset, or CHECK_SELF=1 for a self-check" >&2; exit 1
+fi
 mkdir -p "$W"
 SRC=$(cat src-tl/drivers/node_build*.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl src-tl/xe/*.tl src-tl/xe/xe.files | sha256sum | cut -c1-12)
 B=$W/bin-$SRC; mkdir -p "$B"
@@ -158,12 +168,13 @@ echo "bench: input $IN" >&2
 TS=; [ -n "${TASKSET:-}" ] && TS="taskset -c $TASKSET"
 [ "$PAR" -gt 0 ] && TS="env TL_PAR=$PAR $TS"
 [ "${XE:-0}" != 0 ] && TS="env TL_XE=$XE $TS"
-$TS "$NB" "$BMS" "$FEED" "$RCW" "$BLOCKS" 0 "$PIPE" 0 "$SEAL" "${SB:-0}" < "$IN" > "$W/out" 2> "$W/err" || { echo "bench: node_build failed: $(tail -3 "$W/err")" >&2; tail -3 "$W/out" >&2; exit 1; }
+[ "$BR3" = 0 ] || TS="env TL_FULL_R3=1 $TS"
+$TS "$NB" "$BMS" "$FEED" "$RCW" "$BLOCKS" 0 "$PIPE" 0 "$SEAL" < "$IN" > "$W/out" 2> "$W/err" || { echo "bench: node_build failed: $(tail -3 "$W/err")" >&2; tail -3 "$W/out" >&2; exit 1; }
 [ "${VERBOSE:-0}" = 1 ] && grep '^nb ' "$W/out"
 grep '^nb fail' "$W/out" >&2 || :
 grep '^RESULT' "$W/out"
 if [ "$CHECK" = 1 ]; then
-  $TS "$NB" "$BMS" "$FEED" "$RCW" "$BLOCKS" 1 "$PIPE" 0 "$SEAL" "${SB:-0}" < "$IN" > "$W/chain.raw" 2> "$W/err" || { echo "bench: chain run failed" >&2; exit 1; }
+  $TS "$NB" "$BMS" "$FEED" "$RCW" "$BLOCKS" 1 "$PIPE" 0 "$SEAL" < "$IN" > "$W/chain.raw" 2> "$W/err" || { echo "bench: chain run failed" >&2; exit 1; }
   # genesis lines, the funding slots, then B/R per block
   { sh src-tl/node/genesis.sh "$W/genesis.json" - | grep -v '^E ' | awk -v gl="$GAS_LIMIT" '$1 == "G" { $4 = gl } { print }'; grep '^[ASBR] ' "$W/chain.raw"; } > "$W/chain.tmp"
   # PREWARM=1: the validator's mempool holds the transactions first (U 2:
@@ -183,7 +194,7 @@ if [ "$CHECK" = 1 ]; then
   # next one
   VP=${VPAR:-$PAR}; VTS=; [ -n "${TASKSET:-}" ] && VTS="taskset -c $TASKSET"
   [ "$VP" -gt 0 ] && VTS="env TL_PAR=$VP $VTS"
-  [ -n "${VR3:-}" ] && VTS="env TL_FULL_R3=$VR3 $VTS"
+  VTS="env TL_FULL_R3=$VR3 $VTS"
   for t in 1 2 3; do
     env -u TL_XE $VTS "$B/val" $PORT $NK - "$W/genesis.json" 0 < "$W/chain" > "$W/check" 2> "$W/check.err" || :
     grep -q 'sx_validator: fail 8$' "$W/check.err" || break
@@ -191,7 +202,7 @@ if [ "$CHECK" = 1 ]; then
   done
   ok=0; grep -q "^node: caught up to $N $H\$" "$W/check" && ok=1
   [ $ok = 1 ] || grep '^node:' "$W/check" | tail -3 >&2
-  echo "RESULT check all_ok=$ok blocks=$N"
+  echo "RESULT check all_ok=$ok blocks=$N builder_r3=$BR3 checker_r3=$VR3$([ "$VR3" = "$BR3" ] && echo " self=1")"
   # verify: each imported block's execution (the validator's "node: vx"
   # lines) for the blocks of at least 1000 transactions; ms_15k is a
   # block's time scaled to 15,000 transactions (median, min, max)

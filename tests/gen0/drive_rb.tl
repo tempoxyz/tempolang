@@ -8,7 +8,7 @@ var np_out_len: u64;
 var t_in: [u8; 512];
 
 fn np_use(c: u64) -> u64 {
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn np_input_cost(n: u64) -> u64 {
@@ -76,7 +76,7 @@ fn np_rev(sel: u64) -> u64 {
 }
 
 fn np_ret64(v: u64) -> u64 {
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // add(tag, [k0, k1, ...]): the selector, tag, the offset 64, the length,
@@ -118,7 +118,7 @@ fn main() -> u64 {
     hd_zero(me, 20);
     store8(me + 19, 5);
     // two elements, no revert: cnt and each element written
-    t_want(1, t_add(me, 7, 64, 2, 1, 2, 0, 5), NP_OK);
+    t_want(1, t_add(me, 7, 64, 2, 1, 2, 0, 5), PcStatus.Ok);
     t_want(2, t_ss, 3);
     t_ss = 0;
     // a revert inside the loop after cnt and the first element are
@@ -130,7 +130,7 @@ fn main() -> u64 {
     t_want(5, t_set(me, 9), 0x77);
     t_want(6, t_ss, 1);
     t_ss = 0;
-    t_want(7, t_set(me, 1), NP_OK);
+    t_want(7, t_set(me, 1), PcStatus.Ok);
     t_want(8, t_ss, 1);
     exit(t_fail);
     return t_fail;

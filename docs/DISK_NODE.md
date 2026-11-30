@@ -436,6 +436,91 @@ without buckets ahead, and the layers' lookups in planning (M2).
   test on a real file, and a differential: the same random workload on v2,
   mpt_mem and the reference (the oracle) gives the same roots.
 
+### 5.1 Crash points, enumerated
+
+tests/store/v2_dst.sh loses power at random ops with random outcomes;
+store/drivers/v2_dst.tl mode E (`src-tl/tests/crashmc.run`, `sh
+tests/store/crashmc.sh`) does it at every op and, within bounds, with every
+outcome, and checks each recovery against a model.
+
+- **The workload** (fixed per seed): create, blocks finalized through the
+  WAL with in-line merges every 2 blocks (an aborted block in five, meta every
+  third), a clean close and reopen, two blocks left unmerged and then a drop
+  and a WAL replay that merges them, a clean close. Twice: on the plain path
+  (`v2_finalize`) and on disk3's given-root path (`v2_finalize_given` with
+  the model's storage roots and bucket records, every merge's summaries
+  exported, undone and imported as a forked merger's adoption takes them,
+  `v2_given_settle` after the replay).
+- **Crash points**: before every disk op k = 1..K (each write and each fsync,
+  numbered by simdisk) and after the last, simdisk (`sd_cm_emit`) sends what a
+  power loss there leaves: the durable image and the writes pending since the
+  last fsync, with the blocks it may recover to, lo (the last block whose
+  finalize returned) to hi (the one in flight).
+- **Outcomes**: each pending write lost, landed whole, or torn at a sector
+  boundary (its first t sectors landed), applied in issue order, so of two
+  writes to one sector the later one that landed wins (simdisk `sd_sel`, a
+  deterministic selector beside the random fault model, which draws as
+  before). Every combination when at most P writes are pending and the
+  product of (sectors + 1) is at most OMAX (exhaustive); else a fixed set
+  (sampled: all lost, all whole, issue-order prefixes, a prefix with the next
+  write torn half way, each write lost alone and landed alone, seeded random
+  ones).
+- **Recovery** of each outcome runs in a fresh process: a server forked
+  before any store code ran keeps the crash point's image and forks a child
+  per outcome, which applies it and opens the store (`v2w_open`: v2.tl's
+  superblock choice, WAL recovery and its merges). It must open (a crash
+  inside create may also leave no datadir), report no damage, give a block B
+  with lo <= B <= hi whose root, meta, accounts, slots (and their
+  iteration) and codes are the model's of B, root a probe block staged over
+  it as the model does, and (after the all-lost and all-whole outcomes, or
+  every outcome at LEVEL 4) give B and the same reads again after a clean
+  close and reopen. For the all-lost and all-whole outcomes, recovery itself
+  also loses power at each of its first RJ ops (its pending writes all lost,
+  all whole) and another fresh process recovers that.
+- **The flip protocol**, checked at every crash point against the durable
+  image (opened by v2.tl's `v2_open` in a child, which reports its
+  generation and the pages it names): a superblock is written with the
+  durable generation + 1 into the slot the durable one does not use, and no
+  other page the durable superblock names is written before the flip.
+- **Lanes**: crash points split by k mod LANES (one per online CPU by
+  default), each lane replaying the workload with its own server, so every
+  count is the same whatever LANES is.
+
+The default run (`E 1 6 2 1 0 3 3 64 3 0 10 1 3`: 6 blocks, bucket 2, both
+paths, P <= 3, OMAX 64, 10 sampled outcomes, RJ 3) prints one line,
+`meter: crashmc points X of K checked (exhaustive Y, sampled Z), outcomes O,
+recoveries R, P<=3, T s`; src-tl/tests/crashmc.heavy runs 15 blocks at two
+bucket sizes with P <= 4, OMAX 1024, 48 samples, RJ 64 and the reopen after
+every outcome. tests/bugrev's crash_* cases put back b1dd9c68 (the meta
+chain unset at open) and the crash-related canaries (a merge's flip before
+the pages' fsync, an acknowledgment before the WAL's fdatasync, the
+simulated syncer's answer without the sync, a merge that keeps the old WAL
+low water); each is rejected with its crash point and outcome. Kind 4 (wrap:
+records over half of a 1 MiB WAL ring) is a known failure on main, kept in
+crashmc.run as an expected exit 1: the third record wraps to offset 0 over
+the second, acknowledged and not merged (v2b_log's guard misses at + n ==
+the low water, where v2w_live reads 0).
+
+What it does not prove. Exhaustive means every outcome of the pending
+writes at the points within the bounds; points past them are sampled, and
+the workload is one fixed sequence of small blocks, so states it does not
+reach (deep tries at the default bucket, rings that wrap, kept and pipelined
+layers, imports) are not covered. Assumed: 512-byte sectors are atomic;
+fsync makes every write issued before it durable, and nothing written after
+it reaches the media before it returns; no write lands somewhere else and
+nothing rots (bit rot and misdirected writes are tests/store/v2_dst.sh mode
+X's). The device is simdisk through store/v2_sim.tl and v2_wal_sim.tl, not
+the real file seam (store/v2_file.tl, v2_wal_file.tl, uring.tl): files are
+never created, grown or renamed and directories never fsynced (state.v2 and
+wal.v2 are created without a directory fsync), the WAL's syncer is the
+simulated one, and merges run in-line, so no forked merge is ever in flight
+beside another (disk3's stager restart, bugrev/d3x_r3_merge_inflight, does
+not run over simdisk; the flip check above is what would catch two flips
+from one free list). Reader pins are not modeled (bugrev/v2_retired_reopen
+passes). The server and its children start from a process that ran the
+configuration and `v2_setup` but no store call, so a fault that needs a
+cold process image before setup is not modeled.
+
 ## 6. Processes and pipeline
 
 tl0 has no threads, so every stage off the validator thread is a forked process

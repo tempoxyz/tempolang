@@ -4,7 +4,7 @@
 # so a lone pipelined validator SIGKILLed after block 83 was notarized and
 # before it was finalized restarted at 82 with a journal that re-formed
 # view 83's notarization on a block nobody held: every later proposal on it
-# failed PR_NOPARENT (201), forever. node/pipe_glue.tl returns a proposal
+# failed PrNoBlock.NoParent (201), forever. node/pipe_glue.tl returns a proposal
 # through ppc_voted, @after(ppc_keep) (node/pipe_cand.tl: the block appended
 # to JOURNAL.cand and fdatasync'd), so a proposal returned unkept is 132.
 class=out-of-order-state

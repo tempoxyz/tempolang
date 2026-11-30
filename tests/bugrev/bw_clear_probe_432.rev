@@ -9,7 +9,7 @@
 class=capacity
 fix="#432 (871e5afb)"
 file=node/handler_par_tail.tl
-edit='s/store64\(px_bwtg\(\) \+ 8 \* \(load64\(e \+ 136\) & \(PX_BWTAB - 1\)\), 0\);/store64(px_bwtg() + 8 * (px_bw_sloth(px_bw_hash(load64(e), e + 8, e + 32), load64(e), e + 8, e + 32) \& (PX_BWTAB - 1)), 0);/'
+edit='s/store64\(px_bwtg\(\) \+ 8 \* \(load64\(e \+ 136\) & \(PX_BWTAB - 1\)\), 0\);/store64(px_bwtg() + 8 * (px_bw_sloth(px_bw_hash(PxKind(load64(e)), e + 8, e + 32), PxKind(load64(e)), e + 8, e + 32) \& (PX_BWTAB - 1)), 0);/'
 build=validator
 expect=90
 at='px_bw_sloth\(px_bw_hash'

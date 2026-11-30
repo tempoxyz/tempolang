@@ -70,11 +70,11 @@ fn xt_fail(what: u64, a: u64, b: u64) -> u64 {
 
 // Key u's address, slot (zero for an account) and kind.
 @pre(u < XT_NU) fn xt_a(u: u64) -> u64 { return u / (XT_NS + 1); }
-@pre(u < XT_NU) fn xt_kind(u: u64) -> u64 {
+@pre(u < XT_NU) fn xt_kind(u: u64) -> XsKind {
     if u % (XT_NS + 1) == XT_NS {
-        return XS_K_ABAL;
+        return XsKind.ABal;
     }
-    return XS_K_SLOT;
+    return XsKind.Slot;
 }
 @span(return, 32) @pre(u < XT_NU) fn xt_slotp(u: u64) -> u64 {
     let s = u % (XT_NS + 1);
@@ -109,7 +109,7 @@ var xt_st: [u8; 8];
 // 1 when a slot kid's low nibble is the first nibble of key u's r3 trie
 // key (keccak(slot), hashed here); an account's kid may take any class.
 @pre(u < XT_NU) fn xt_class_ok(u: u64, kid: u64) -> u64 {
-    if xt_kind(u) != XS_K_SLOT {
+    if xt_kind(u) != XsKind.Slot {
         return 1;
     }
     keccak256(xt_slotp(u), 32, bufaddr(xt_h));
@@ -126,7 +126,7 @@ var xt_st: [u8; 8];
     if xt_eq32(bufaddr(xt_h), xk_hown(kid)) == 0 {
         return 0;
     }
-    if xt_kind(u) == XS_K_SLOT {
+    if xt_kind(u) == XsKind.Slot {
         keccak256(xt_slotp(u), 32, bufaddr(xt_h));
     } else {
         xs_zero32(bufaddr(xt_h));
@@ -388,7 +388,7 @@ fn xt_shard(s: u64, blocks: u64) -> u64 {
         while j < m fuel 64 {
             xt_word(bufaddr(xt_v), wadd(wmul(n, 1000000), wadd(wmul(s, 1000), j)));
             xt_word(bufaddr(xt_o), wsub(0, j));
-            xw_se_set(xq_slot(p, f, j, XS_SLE), 1 + (wadd(wmul(s, 31), j)) % 1000, XS_K_SLOT, bufaddr(xt_v), bufaddr(xt_o));
+            xw_se_set(xq_slot(p, f, j, XS_SLE), 1 + (wadd(wmul(s, 31), j)) % 1000, XsKind.Slot, bufaddr(xt_v), bufaddr(xt_o));
             j = j + 1;
         }
         xq_pub(p, f, m);
@@ -423,7 +423,7 @@ fn xt_ws(blocks: u64) -> u64 {
         // the owner's own entries first: kid 1000 + n, old value n
         xt_word(bufaddr(xt_v), n);
         xt_word(bufaddr(xt_o), wadd(n, 7));
-        if xw_put(b, 1000 + n, XS_K_ABAL, bufaddr(xt_v), bufaddr(xt_o)) != 0 {
+        if xw_put(b, 1000 + n, XsKind.ABal, bufaddr(xt_v), bufaddr(xt_o)) != 0 {
             xt_fail(21, n, 0);
         }
         let s = 0;
@@ -441,7 +441,7 @@ fn xt_ws(blocks: u64) -> u64 {
         let cnt = xw_end(b);
         // check the range: the owner's entry, then each slice in order
         let i = off;
-        if xw_kid(i) != 1000 + n || xw_kind(i) != XS_K_ABAL || xt_wv(xw_val(i)) != n || xt_wv(xw_oldp(i)) != n + 7 {
+        if xw_kid(i) != 1000 + n || xw_kind(i) != XsKind.ABal || xt_wv(xw_val(i)) != n || xt_wv(xw_oldp(i)) != n + 7 {
             xt_fail(25, n, i);
         }
         i = wadd(i, 1);
@@ -488,7 +488,7 @@ var xt_fk: [u8; 384];
 
 @span(e, 128) fn xt_fpfind(e: u64) -> u64 {
     let o = xs_own(7);
-    return xk_find(o, e + 32, e, XS_K_SLOT);
+    return xk_find(o, e + 32, e, XsKind.Slot);
 }
 
 fn xt_footprint() -> u64 {
@@ -562,7 +562,7 @@ fn xt_adopt() -> u64 {
             exit(4);
         }
         let o = xs_own(4);
-        if xk_intern(o, xt_ap(0), xt_sp(0), XS_K_SLOT) == 0 {
+        if xk_intern(o, xt_ap(0), xt_sp(0), XsKind.Slot) == 0 {
             exit(5);
         }
         exit(0);
@@ -628,7 +628,7 @@ fn xt_cap() -> u64 {
             store64(p + 8 * w, kvr_next(bufaddr(xt_rng)));
             w = w + 1;
         }
-        let hm = xk_hash(a, p, XS_K_SLOT) & m;
+        let hm = xk_hash(a, p, XsKind.Slot) & m;
         if got == 0 {
             home = hm;
             got = 1;
@@ -643,14 +643,14 @@ fn xt_cap() -> u64 {
     let o = xs_own(9);
     let j = 0;
     while j < 8 fuel 8 {
-        xt_ck[j] = xk_intern(o, a, xt_csp(j), XS_K_SLOT);
+        xt_ck[j] = xk_intern(o, a, xt_csp(j), XsKind.Slot);
         if xt_ck[j] == 0 {
             xt_fail(82, j, 0);
         }
         j = j + 1;
     }
     let o2 = xs_own(10);
-    if xk_intern(o2, a, xt_csp(8), XS_K_SLOT) != 0 || xk_find(o2, a, xt_csp(8), XS_K_SLOT) != 0 {
+    if xk_intern(o2, a, xt_csp(8), XsKind.Slot) != 0 || xk_find(o2, a, xt_csp(8), XsKind.Slot) != 0 {
         xt_fail(83, 0, 0);
     }
     if xk_pending() != 8 {
@@ -661,16 +661,16 @@ fn xt_cap() -> u64 {
         xt_fail(85, 0, 0);
     }
     xs_set_committed(o2, 1);
-    if xk_reclaim(o2, 1) != 1 || xk_pending() != 7 || xk_find(o2, a, xt_csp(3), XS_K_SLOT) != 0 {
+    if xk_reclaim(o2, 1) != 1 || xk_pending() != 7 || xk_find(o2, a, xt_csp(3), XsKind.Slot) != 0 {
         xt_fail(86, xk_pending(), 0);
     }
-    xt_ck[8] = xk_intern(o2, a, xt_csp(8), XS_K_SLOT);
+    xt_ck[8] = xk_intern(o2, a, xt_csp(8), XsKind.Slot);
     if xt_ck[8] == 0 {
         xt_fail(87, 0, 0);
     }
     j = 0;
     while j < 9 fuel 9 {
-        let k = xk_find(o2, a, xt_csp(j), XS_K_SLOT);
+        let k = xk_find(o2, a, xt_csp(j), XsKind.Slot);
         if j == 3 {
             if k != 0 {
                 xt_fail(88, j, k);
@@ -699,18 +699,18 @@ fn xt_cap() -> u64 {
         j = j + 1;
     }
     // a revival keeps the kid's state: pending, then (after a seal) sealed
-    let kz = xk_intern(o2, xt_ap(1), bufaddr(xt_zero), XS_K_ABAL);
-    if kz == 0 || xk_hsealed(kz) != 0 || xk_pending() != 1 || xk_kind(kz) != XS_K_ABAL {
+    let kz = xk_intern(o2, xt_ap(1), bufaddr(xt_zero), XsKind.ABal);
+    if kz == 0 || xk_hsealed(kz) != 0 || xk_pending() != 1 || xk_kind(kz) != XsKind.ABal {
         xt_fail(92, kz, xk_pending());
     }
-    if xk_free(o2, kz, 2) != 0 || xk_intern(o2, xt_ap(1), bufaddr(xt_zero), XS_K_ABAL) != kz || xk_hsealed(kz) != 0 || xk_pending() != 1 {
+    if xk_free(o2, kz, 2) != 0 || xk_intern(o2, xt_ap(1), bufaddr(xt_zero), XsKind.ABal) != kz || xk_hsealed(kz) != 0 || xk_pending() != 1 {
         xt_fail(93, kz, xk_pending());
     }
     keccak256(xt_ap(1), 20, bufaddr(xt_h));
     if xk_hseal(o2) != 1 || xk_hsealed(kz) != 1 || xt_eq32(bufaddr(xt_h), xk_hown(kz)) == 0 || xt_eq32(bufaddr(xt_zero), xk_hslot(kz)) == 0 {
         xt_fail(94, kz, 0);
     }
-    if xk_free(o2, kz, 3) != 0 || xk_intern(o2, xt_ap(1), bufaddr(xt_zero), XS_K_ABAL) != kz || xk_hsealed(kz) != 1 || xk_pending() != 0 {
+    if xk_free(o2, kz, 3) != 0 || xk_intern(o2, xt_ap(1), bufaddr(xt_zero), XsKind.ABal) != kz || xk_hsealed(kz) != 1 || xk_pending() != 0 {
         xt_fail(95, kz, xk_pending());
     }
     mv_put('c'); mv_put('a'); mv_put('p'); mv_put(' '); mv_num(t); mv_put(' '); mv_num(xt_bad); mv_put(10);

@@ -72,6 +72,8 @@
 // role; a step in a process of another role halts (XN_HALT) naming the pid
 // and the call site.
 
+@deterministic;
+
 const XN_HALT = 96;       // a topology call in the wrong process, or a bad table
 const XN_DEAD = 97;       // the supervisor stopped the topology: a role died
 
@@ -80,13 +82,15 @@ const XN_KMAX = 16;       // kind codes 0..15
 const XN_SMAX = 16;       // shards
 const XN_CPUMAX = 1024;
 
-const XN_K_L = 1;
-const XN_K_S = 2;
-const XN_K_A = 3;
-const XN_K_Z = 4;
-const XN_K_F = 5;
-const XN_K_R = 6;
-const XN_K_P = 7;
+enum XnRole {
+    Lead = 1,
+    Shard,
+    Adm,
+    Seal,
+    Front,
+    Root,
+    Persist,
+}
 
 // The shared mapping: the control page, one counter block per role, the
 // shard pool's lines.
@@ -169,7 +173,7 @@ var xn_m_fold: [u8; 32] = "xe_topo: pin folded onto ";
 }
 
 // sh[i..i + 8) as a u64, and its store, checked against the mapping.
-@total fn xn_r(i: u64) -> u64 {
+@halts("unreviewed") fn xn_r(i: u64) -> u64 {
     if i > XN_SHB - 8 {
         exit(XN_HALT);
         return 0;
@@ -177,7 +181,7 @@ var xn_m_fold: [u8; 32] = "xe_topo: pin folded onto ";
     return load64(xn_sh() + i);
 }
 
-@total fn xn_w(i: u64, v: u64) -> u64 {
+@halts("unreviewed") fn xn_w(i: u64, v: u64) -> u64 {
     if i > XN_SHB - 8 {
         exit(XN_HALT);
         return 0;
@@ -221,8 +225,8 @@ var xn_m_fold: [u8; 32] = "xe_topo: pin folded onto ";
 }
 
 // 1 for the kinds that spin (L, S, A).
-@total fn xn_hot(kind: u64) -> u64 {
-    if kind == XN_K_L || kind == XN_K_S || kind == XN_K_A {
+@total fn xn_hot(kind: XnRole) -> u64 {
+    if kind == XnRole.Lead || kind == XnRole.Shard || kind == XnRole.Adm {
         return 1;
     }
     return 0;
@@ -364,7 +368,7 @@ var xn_m_fold: [u8; 32] = "xe_topo: pin folded onto ";
         }
         i = i + 1;
     }
-    if st != 0 || xn_kn[XN_K_L] != 1 || xn_kn[XN_K_S] > XN_SMAX {
+    if st != 0 || xn_kn[XnRole.Lead] != 1 || xn_kn[XnRole.Shard] > XN_SMAX {
         return xn_bad(xn_specn);
     }
     return 0;
@@ -421,7 +425,7 @@ var xn_m_hot: [u8; 40] = "\nxe_topo: bad table: a hot role shares ";
     while a <= xn_nrole && a < XN_RMAX fuel 64 {
         let b = a + 1;
         while b <= xn_nrole && b < XN_RMAX fuel 64 {
-            if xn_cpu[a] == xn_cpu[b] && (xn_hot(xn_kind[a]) == 1 || xn_hot(xn_kind[b]) == 1) {
+            if xn_cpu[a] == xn_cpu[b] && (xn_hot(XnRole(xn_kind[a])) == 1 || xn_hot(XnRole(xn_kind[b])) == 1) {
                 return xn_bad_hot(a, b);
             }
             b = b + 1;
@@ -450,7 +454,7 @@ var xn_m_hot: [u8; 40] = "\nxe_topo: bad table: a hot role shares ";
     while a <= xn_nrole && a < XN_RMAX fuel 64 {
         let b = a + 1;
         while b <= xn_nrole && b < XN_RMAX fuel 64 {
-            if xn_pcpu[a] == xn_pcpu[b] && (xn_hot(xn_kind[a]) == 1 || xn_hot(xn_kind[b]) == 1) {
+            if xn_pcpu[a] == xn_pcpu[b] && (xn_hot(XnRole(xn_kind[a])) == 1 || xn_hot(XnRole(xn_kind[b])) == 1) {
                 xn_crowded = 1;
             }
             b = b + 1;
@@ -562,15 +566,15 @@ fn xn_init() -> u64 {
 // ---- the table, read ----
 
 @total fn xn_roles() -> u64 { return xn_nrole; }
-@total fn xn_count(kind: u64) -> u64 { return xn_kn[kind % XN_KMAX]; }
+@total fn xn_count(kind: XnRole) -> u64 { return xn_kn[kind % XN_KMAX]; }
 // Role id of the k-th role of kind (0 when there is none).
-@total fn xn_rid(kind: u64, k: u64) -> u64 {
+@total fn xn_rid(kind: XnRole, k: u64) -> u64 {
     if k >= xn_kn[kind % XN_KMAX] {
         return 0;
     }
     return (xn_k0[kind % XN_KMAX] % XN_RMAX + k % XN_RMAX) % XN_RMAX;
 }
-@total fn xn_kind_of(r: u64) -> u64 { return xn_kind[r % XN_RMAX]; }
+@total fn xn_kind_of(r: u64) -> XnRole { return XnRole(xn_kind[r % XN_RMAX]); }
 @total fn xn_index_of(r: u64) -> u64 { return xn_idx[r % XN_RMAX]; }
 @total fn xn_cpu_of(r: u64) -> u64 { return xn_pcpu[r % XN_RMAX]; }
 @total fn xn_is_folded() -> u64 { return xn_folded; }
@@ -579,7 +583,7 @@ fn xn_init() -> u64 {
 // Polls before a wait sleeps: a hot role spins (with pause) unless the
 // table is crowded; a cold role sleeps at once.
 @total fn xn_polls(r: u64) -> u64 {
-    if xn_hot(xn_kind[r % XN_RMAX]) == 0 {
+    if xn_hot(XnRole(xn_kind[r % XN_RMAX])) == 0 {
         return 0;
     }
     if xn_crowded == 1 {
@@ -598,7 +602,7 @@ unit XnMe = xn_me until fork;
 
 // A topology call in a process whose role does not allow it: a message
 // naming the pid, its role and the call site, then exit XN_HALT.
-@total fn xn_wrong(r: u64, site: u64) -> u64 {
+@halts("halt primitive: stops the process") fn xn_wrong(r: u64, site: u64) -> ! {
     flush();
     let i = 0;
     while i < 40 fuel 40 {
@@ -625,7 +629,7 @@ unit XnMe = xn_me until fork;
 }
 
 @insns(27)  // target: one load of the role word + a range check (~10)
-@total fn xn_me(site: u64) -> XnMe {
+@halts("unreviewed") fn xn_me(site: u64) -> XnMe {
     let r = xq_role();
     if r == 0 || r > xn_nrole {
         xn_wrong(r, site);
@@ -636,7 +640,7 @@ unit XnMe = xn_me until fork;
 
 // The calling process's role id, halting unless it is of kind (site names
 // the caller).
-@total fn xn_need(kind: u64, site: u64) -> u64 {
+@halts("unreviewed") fn xn_need(kind: XnRole, site: u64) -> u64 {
     let r = xq_role();
     if r == 0 || r > xn_nrole || xn_kind[r % XN_RMAX] != kind {
         xn_wrong(r, site);
@@ -666,7 +670,7 @@ session XnChild {
     outlives;
 }
 var xn_pid: [u64; XN_RMAX];
-@total fn xn_live(p: u64) -> XnLive { return p; }
+@halts("unreviewed") fn xn_live(p: u64) -> XnLive { return p; }
 @total fn xn_park(r: u64, c: XnLive) -> u64 { xn_pid[r % XN_RMAX] = c; xn_opid = xo_getpid(); return 0; }
 @total fn xn_unpark(r: u64) -> XnLive { let c = xn_pid[r % XN_RMAX]; xn_pid[r % XN_RMAX] = 0; return c; }
 @total fn xn_reaped(c: XnLive) -> u64 { return 0; }
@@ -675,7 +679,7 @@ var xn_pid: [u64; XN_RMAX];
 
 // The drain: every exit of the supervisor's code, and of each role (whose
 // copy holds nothing), goes through here.
-@total fn xn_exit(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn xn_exit(code: u64) -> ! {
     let own = xn_opid == xo_getpid();
     let r = 0;
     while r < XN_RMAX fuel 64 {
@@ -896,14 +900,14 @@ fn xn_supervise(deadline_ns: u64) -> u64 {
 // stops.
 @insns(1050)
 @total fn xn_stop(me: XnMe) -> u64 {
-    let r = xn_need(XN_K_L, 1);
+    let r = xn_need(XnRole.Lead, 1);
     if r == 0 {
         return 0;
     }
     xn_w(XN_C_STOP, 1);
     xo_fence();
     xo_wake(xn_wp(XN_C_STOP), 2147483647);
-    if xn_kn[XN_K_S] > 0 {
+    if xn_kn[XnRole.Shard] > 0 {
         xn_pool_stop(r);
     }
     return 0;
@@ -921,7 +925,7 @@ fn xn_supervise(deadline_ns: u64) -> u64 {
 // A role's end: its clocks into its counter block; with code 0 it waits
 // (asleep) for L's stop first, so a role done early is not taken for dead.
 // Never returns.
-@total fn xn_leave(me: XnMe, code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn xn_leave(me: XnMe, code: u64) -> ! {
     let r = xq_role();
     if r != 0 && r <= xn_nrole {
         xn_w(xn_cbo(r, XN_W_T1), xo_now());
@@ -1119,7 +1123,7 @@ var xn_s_prof: [u8; 16] = "xe_topo role=";
 // value: the caller loops while it is short. r is the waiter's role
 // (counters), slp its sleeping word.
 @insns(466 + 127 * polls)  // target: polls x (one load + pause), then one sleep; the pause is a call2 (150) until tl0c has it inline (~3)
-@total @pre(polls <= XN_PMAX) fn xn_wait1(r: u64, off: u64, v: u64, polls: u64, slp: u64) -> u64 {
+@total @pre(polls <= XN_PMAX) fn xn_wait1(r: u64, off: Off, v: u64, polls: u64, slp: u64) -> u64 {
     let x = xn_r(off);
     let k = 0;
     while k < polls fuel 65536 {
@@ -1152,10 +1156,10 @@ var xn_s_prof: [u8; 16] = "xe_topo role=";
 
 // Store v at off (a pool word), then wake its sleepers.
 @insns(802)  // target: one index store + one fence + one load of each sleeper flag (~10 + 3 per shard; the fence is a call2, 150, until inline)
-@total fn xn_post(r: u64, off: u64, v: u64) -> u64 {
+@total fn xn_post(r: u64, off: Off, v: u64) -> u64 {
     xn_w(off, v);
     xo_fence();
-    let ns = xn_kn[XN_K_S];
+    let ns = xn_kn[XnRole.Shard];
     let k = 0;
     let woke = 0;
     while k < 17 fuel 17 {
@@ -1221,7 +1225,7 @@ session XnBlock {
 
 // A token's process check: its high byte is the role that minted it.
 @insns(31)  // target: one role load, a shift and a compare (~8)
-@total fn xn_tok(t: u64, site: u64) -> u64 {
+@halts("unreviewed") fn xn_tok(t: u64, site: u64) -> u64 {
     let r = xq_role();
     if (t >> 56) != r || r == 0 {
         xn_wrong(r, site);
@@ -1247,8 +1251,8 @@ session XnBlock {
 // The posted command for this shard (xn_epoch_wait said it is there; a
 // call before halts); 0 once L stopped the pool.
 @insns(76)  // target: role check, 3 loads (~30)
-@total fn xn_epoch_begin(me: XnMe, site: u64) -> XnShOwn {
-    let r = xn_need(XN_K_S, site);
+@halts("unreviewed") fn xn_epoch_begin(me: XnMe, site: u64) -> XnShOwn {
+    let r = xn_need(XnRole.Shard, site);
     if r == 0 {
         return 0;
     }
@@ -1290,7 +1294,7 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
 @insns(1890)  // target: barrier arrive ~10 + one fence (the fence is a call2, 150, until inline)
 @total fn xn_phase_a(t: XnShOwn, b: XqB) -> XnShMerge {
     xn_tok(t | 0, 5);
-    if xn_kn[XN_K_S] > 1 {
+    if xn_kn[XnRole.Shard] > 1 {
         xn_bg = xq_barrive(b);
     }
     return t;
@@ -1302,7 +1306,7 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
 @insns(2481 + 111 * polls)  // target: polls x (load + pause) on the first shard short + one sleep (xe_ring.tl xq_bstep)
 @total @pre(polls <= XN_PMAX) fn xn_phase_wait(m: XnShMerge, b: XqB, polls: u64) -> u64 {
     xn_tok(m | 0, 9);
-    if xn_kn[XN_K_S] < 2 {
+    if xn_kn[XnRole.Shard] < 2 {
         return 1;
     }
     return xq_bstep(b, xn_bg, polls);
@@ -1320,8 +1324,8 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
 // L: block blk's command (its refs at base, n of them) to every shard.
 @insns(911)  // target: 4 stores + one index store + one fence + the sleeper scan (~60; the fence is a call2, 150, until inline)
 @total fn xn_blk_post(me: XnMe, blk: u64, base: u64, n: u64) -> XnPosted {
-    let r = xn_need(XN_K_L, 7);
-    if r == 0 || xn_kn[XN_K_S] == 0 {
+    let r = xn_need(XnRole.Lead, 7);
+    if r == 0 || xn_kn[XnRole.Shard] == 0 {
         return 0;
     }
     xn_w(XN_POOL + 8, blk);
@@ -1338,7 +1342,7 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
 @insns(7893 + 2032 * polls)  // target: per shard still running, polls x (load + pause) + one sleep
 @total @pre(polls <= XN_PMAX) fn xn_blk_wait(me: XnMe, polls: u64) -> u64 {
     let r = xq_role();
-    let ns = xn_kn[XN_K_S];
+    let ns = xn_kn[XnRole.Shard];
     let k = 0;
     let all = 1;
     while k < XN_SMAX fuel 16 {
@@ -1356,10 +1360,10 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
 // L: the posted block, which every shard ended (xn_blk_wait said so; a
 // call before halts).
 @insns(501)  // target: token check + one load per shard (~15 + 5 per shard)
-@total fn xn_blk_join(t: XnPosted) -> u64 {
+@halts("unreviewed") fn xn_blk_join(t: XnPosted) -> u64 {
     let g = xn_tok(t | 0, 8);
     let r = xq_role();
-    let ns = xn_kn[XN_K_S];
+    let ns = xn_kn[XnRole.Shard];
     let k = 0;
     while k < XN_SMAX fuel 16 {
         if k >= ns {
@@ -1405,14 +1409,14 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
 // (xe_st.tl xw_take). 0, or 1 without shards or L, after the start, or
 // when a ring cannot be made.
 fn xn_pool_ws(cap: u64, esz: u64) -> u64 {
-    let ns = xn_kn[XN_K_S];
-    let l = xn_rid(XN_K_L, 0);
+    let ns = xn_kn[XnRole.Shard];
+    let l = xn_rid(XnRole.Lead, 0);
     if ns == 0 || l == 0 || xn_started != 0 {
         return 1;
     }
     let k = 0;
     while k < ns && k < XN_SMAX fuel 16 {
-        let q = xn_qnew(cap, esz, xn_rid(XN_K_S, k), l);
+        let q = xn_qnew(cap, esz, xn_rid(XnRole.Shard, k), l);
         if q == XQ_NONE {
             return 1;
         }
@@ -1481,13 +1485,13 @@ fn xn_qnew(cap: u64, esz: u64, prole: u64, crole: u64) -> u64 {
 // delta ring of cap entries of esz bytes from every shard to every other.
 // 0, or 1 without shards, after the start, or when a region cannot be made.
 fn xn_pool(cap: u64, esz: u64, kind: u64) -> u64 {
-    let ns = xn_kn[XN_K_S];
+    let ns = xn_kn[XnRole.Shard];
     if ns == 0 || xn_started != 0 {
         return 1;
     }
     xn_bar = XQ_NONE;
     if ns > 1 {
-        xn_bar = xq_bnew(ns, xn_rid(XN_K_S, 0), kind);
+        xn_bar = xq_bnew(ns, xn_rid(XnRole.Shard, 0), kind);
         if xn_bar == XQ_NONE {
             return 1;
         }
@@ -1500,7 +1504,7 @@ fn xn_pool(cap: u64, esz: u64, kind: u64) -> u64 {
         let j = 0;
         while j < ns && j < XN_SMAX fuel 16 {
             if i != j {
-                let q = xn_qnew(cap, esz, xn_rid(XN_K_S, i), xn_rid(XN_K_S, j));
+                let q = xn_qnew(cap, esz, xn_rid(XnRole.Shard, i), xn_rid(XnRole.Shard, j));
                 if q == XQ_NONE {
                     return 1;
                 }
@@ -1513,3 +1517,4 @@ fn xn_pool(cap: u64, esz: u64, kind: u64) -> u64 {
     return 0;
 }
 
+unitless xn_fwait.timedout "1 when the caller's futex wait timed out, else 0: a flag, not a time";

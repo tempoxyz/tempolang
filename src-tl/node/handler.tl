@@ -19,6 +19,8 @@
 // Storage goes through state.tl (sx_*), so reads see this block's writes;
 // na_write_back() pushes the fee writes to the node state.
 
+@deterministic;
+
 const HD_OUTCAP = 268435456;     // receipt log list bytes (mmap'd)
 const HD_SCALE = 1000000000000;  // TEMPO_GAS_PRICE_SCALING_FACTOR (1e12)
 // Byte sizes of the fixed scratch allocations (constants, so the checker
@@ -35,7 +37,7 @@ var hd_inited: u64;
 @range(140737488355328) var hd_w: u64;          // scratch words hd_w + 32k, k < 24
 var hd_b: u64;          // 512 scratch bytes
 var hd_out: u64;        // receipt log list
-var hd_out_len: u64;
+var hd_out_len: Len;
 var hd_a_fm: u64;       // 20-byte constants
 var hd_a_path: u64;
 var hd_a_ousd: u64;
@@ -325,7 +327,7 @@ var hd_ac: [u64; 512];
 }
 
 // state.tl entry of slot k32 (32 bytes) of account a20, loaded on first sight.
-@effect(rawstate) @total @span(a20, 20, k32, 32) fn hd_ent(a20: u64, k32: u64) -> u64 {
+@effect(rawstate) @halts("unreviewed") @span(a20, 20, k32, 32) fn hd_ent(a20: u64, k32: u64) -> u64 {
     let ai = hd_acct(a20);
     let kw = hd_tw(21);
     w_from_be(kw, k32, 0, 32);
@@ -349,7 +351,7 @@ var hd_ac: [u64; 512];
 // Storage reads and writes through the EVM storage provider warm the slot
 // and its account (storage/evm.rs sload_journal: account.warm()). e is
 // hd_ent's entry for a20, which holds a20's account index (field 0).
-@total fn hd_warm(a20: u64, e: u64) -> u64 {
+@halts("unreviewed") fn hd_warm(a20: u64, e: u64) -> u64 {
     if e >= SX_MAXS {
         rt_fatal(95); return 0;
     }
@@ -605,7 +607,7 @@ const HD_FM_COLLECTED = 2;
 }
 
 // Warm slot kw of account slot ai (an access list entry: intrinsic gas).
-@grant(rawstate) @effect(txstate) @total fn hd_tx_warm_slot(ai: u64, kw: u64) -> u64 {
+@grant(rawstate) @effect(txstate) @halts("unreviewed") fn hd_tx_warm_slot(ai: u64, kw: u64) -> u64 {
     let e = sx_sfind(0, ai, kw, 1);
     if e == 0 {
         rt_fatal(95); return 0;
@@ -618,7 +620,7 @@ const HD_FM_COLLECTED = 2;
 }
 
 // Transient slot kk of account slot ai := kv.
-@grant(rawstate) @effect(txstate) @total fn hd_tx_tset(ai: u64, kk: u64, kv: u64) -> u64 {
+@grant(rawstate) @effect(txstate) @halts("unreviewed") fn hd_tx_tset(ai: u64, kk: u64, kv: u64) -> u64 {
     let ke = sx_sfind(1, ai, kk, 1);
     if ke == 0 {
         rt_fatal(95); return 0;
@@ -962,7 +964,7 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
             if hd_cto[j] == 0 || hd_eq(hd_cto[j], to, 20) == 0 {
                 can = 0;
             } else if s != 0xa9059cbb && s != 0x95777d59 {
-                if gas_tempo >= Fork.T7 || s != 0x940a4e45 {
+                if tempo_at(Fork.T7) || s != 0x940a4e45 {
                     can = 0;
                 }
             }
@@ -992,7 +994,7 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
             return IF_OK;
         }
     }
-    if gas_tempo < Fork.T13 || w_is_zero(maxw) {
+    if tempo_before(Fork.T13) || w_is_zero(maxw) {
         hd_copy(hd_ftok(), hd_apath(), 20);
         return IF_OK;
     }
@@ -1197,7 +1199,7 @@ fn hd_fee_check(maxw: AmountW) -> u64 {
     if hd_fee_reserve() != 0 {
         return 1;
     }
-    if gas_tempo >= Fork.T7 {
+    if tempo_at(Fork.T7) {
         hd_noncred_set();
     }
     return 0;
@@ -1388,7 +1390,7 @@ var hd_fp_b: u64;     // 64 bytes scratch
     if hd_pool_enough(user20, val20, out) {
         return 1;
     }
-    if gas_tempo < Fork.T5 {
+    if tempo_before(Fork.T5) {
         return 0;
     }
     let k = hd_fpw(9);
@@ -1412,7 +1414,7 @@ var hd_fp_b: u64;     // 64 bytes scratch
     return 1;
 }
 
-@grant(rawstate) @total fn hd_fm_twrite(k32: u64, v32: u64) -> u64 {
+@grant(rawstate) @halts("unreviewed") fn hd_fm_twrite(k32: u64, v32: u64) -> u64 {
     let aw = hd_fpw(15);
     w_from_be(aw, hd_afm(), 0, 20);
     let ai = sx_slot(aw);
@@ -1593,7 +1595,7 @@ fn hd_gas_limit(tx: u64) -> Gas {
 
 var hd_env: u64;        // block env of the current tx (BE_* record)
 // Seams to callees in @legacy files (not checked yet).
-@total fn hdl_tlg_nonce_mark(h: u64, vb: u64) -> u64 { return tlg_nonce_do_check_and_mark_expiring_nonce(h, vb); }
+@halts("unreviewed") fn hdl_tlg_nonce_mark(h: u64, vb: u64) -> u64 { return tlg_nonce_do_check_and_mark_expiring_nonce(h, vb); }
 @total fn hdl_tlg_nonce_incr(a: u64, k: u64) -> u64 { return tlg_nonce_do_increment_nonce(a, k); }
 
 @trusted("hd_env is 0 or the BE_SIZE-byte block env record hd_aa was given (its only assignment); halts on 0") @span(return, BE_SIZE) fn hd_envp() -> u64 {
@@ -1626,7 +1628,7 @@ const HD_TXDEBUG = 1;
 // exec_init) and the handler's own allocations, once at node start.
 // node/iface.tl exec_genesis_fork: the chain's genesis hardfork (node ordinal)
 // for tl-exec's fork-boundary writes (forks.tl: which runtime set genesis runs).
-@total fn exec_genesis_fork(hf: u64) -> u64 {
+@total fn exec_genesis_fork(hf: Hardfork) -> u64 {
     na_genesis_fork = na_tempo(hf);
     return 0;
 }
@@ -1637,7 +1639,7 @@ fn exec_start() -> u64 {
     return IF_OK;
 }
 
-@roots(report) @span(sender, 20, env, BE_SIZE) fn exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
+@run(report) @roots(report) @span(sender, 20, env, BE_SIZE) fn exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     if dec_txl(tx) != 0 {
         return IF_INVALID;       // kept as its bytes (codec.tl dec_lazy), not decoding
     }
@@ -1704,6 +1706,8 @@ fn hd_fk_set() -> u64 {
     return 0;
 }
 
+// World seam (tl0c/det.tl): madvise of exec's index and cache pages around forks (DONTNEED, WIPEONFORK, KEEPONFORK, POPULATE_WRITE).
+world handler_os { spawn: hd_fk_madv; }
 // madvise(2) of entry i of hd_fk_a / hd_fk_l with advice adv, unless empty.
 @trusted("hd_fk_a[i], hd_fk_l[i] are 0 or a page-aligned interior of an exec index (hd_fk_set) or hd_mc's HD_MC_BYTES (exec_nocow_fresh), their only stores; adv is one of its callers' literals 4, 18, 19, 23, which keep the range mapped") @pre(i < 4) fn hd_fk_madv(i: u64, adv: u64) -> u64 {
     if hd_fk_l[i] != 0 {
@@ -1781,8 +1785,8 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     hd_kc_on = 0;
     hd_ctx_tx = tx;
     hd_ctx_ok = 0;
-    tx_set_tempo(na_tempo(load64(env + BE_HARDFORK)));
-    gas_set_fork(FORK_OSAKA, na_tempo(load64(env + BE_HARDFORK)));
+    tx_set_tempo(na_tempo(hf_load(env + BE_HARDFORK)));
+    gas_set_fork(FORK_OSAKA, na_tempo(hf_load(env + BE_HARDFORK)));
     if TxType(pool_o(tx)) == TxType.Tempo {
         return hd_aa(tx, sender, env);
     }
@@ -1853,9 +1857,9 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     // seed_upgrade_authority (T14+): an EIP-7702 authorization list makes
     // upgradeAccount a non-direct call; every other non-0x76 tx is signed
     // by a primitive root key.
-    let el = CA_ELIG_ROOT;
+    let el = CaElig.Root;
     if TxType(pool_o(hd_ctx_tx)) == TxType.Eip7702 && pool_l(fld(pool_v(hd_ctx_tx), 9)) != 0 {
-        el = CA_ELIG_AUTHLIST;
+        el = CaElig.Authlist;
     }
     ca_seed(hd_snd(), 0, el);
     let coll: AmountW = hd_tw(4);
@@ -1905,7 +1909,7 @@ const HD_SEEN = 1;               // expiring_nonce_seen 1, expiring_nonce_ring 2
 const HD_RING = 2;               // expiring_nonce_ring_ptr 3
 const HD_RING_PTR = 3;
 
-var hd_a_nonce: u64;     // 0x4e4f4e4345 00.. (20 bytes)
+var hd_a_nonce: Addr20;     // 0x4e4f4e4345 00.. (20 bytes)
 var hd_buf: u64;         // signing payload || sender (mmap'd)
 const HD_BUFN = 16777280;  // hd_buf's bytes: 16 MiB + 64
 var hd_ctw: u64;         // call target words (HD_MAXC)
@@ -1978,7 +1982,7 @@ var hd_aa_outn: u64;
     if ntop > 4 || n > LG_HEAP - 172 { rt_fatal(93); return 0; }
     if lg_hp > LG_HEAP - 44 - 32 * ntop - n { rt_fatal(93); return 0; }
     let jpos = jr_n;
-    jr_push(LG_J, lg_n, 0);
+    jr_push(JrKind.Log, lg_n, 0);
     store64(lg_tab + 8 * lg_n, lg_hp);
     let r = lg_heap + lg_hp;
     store64(r, jpos);
@@ -2034,11 +2038,11 @@ var hd_aa_outn: u64;
 // TempoSignature verification gas of the parsed approval (signature_gas.rs
 // intrinsic_verification_gas): secp256k1 0, P256 5000, WebAuthn 5000 plus
 // its data's calldata cost.
-fn hd_prim_sig_gas() -> u64 {
-    if sg_prim == SG_P256 {
+fn hd_prim_sig_gas() -> Gas {
+    if sg_prim == SigType.P256 {
         return 5000;
     }
-    if sg_prim != SG_WEBAUTHN {
+    if sg_prim != SigType.WebAuthn {
         return 0;
     }
     let g = 5000;
@@ -2121,7 +2125,7 @@ var hd_au_b: u64;        // 3 words + 64 bytes: authority, delegated address, ch
                 rf = rf + gr;
             }
             let ad = fld(au, 1);
-            if hd_iszero(pool_span(ad, 20), 20) {      // K_FIX 20 (S_TAUTH)
+            if hd_iszero(pool_span(ad, 20), 20) {      // FieldKind.Fix 20 (S_TAUTH)
                 sx_set_code(ai, b + 96, 0);
             } else {
                 let cb = sx_halloc(23);      // sx_set_code keeps the pointer
@@ -2149,10 +2153,10 @@ var hd_au_b: u64;        // 3 words + 64 bytes: authority, delegated address, ch
 // sig_parse just read: a V1 keychain (0x03) from T1C, or a V2 keychain (0x04)
 // before T1C, makes the tx invalid.
 @total fn hd_kc_version_bad() -> u64 {
-    if sg_type == SG_KEYCHAIN && gas_tempo >= Fork.T1C {
+    if sg_type == SigType.Keychain && tempo_at(Fork.T1C) {
         return 1;
     }
-    return sg_type == SG_KEYCHAIN2 && gas_tempo < Fork.T1C;
+    return sg_type == SigType.Keychain2 && tempo_before(Fork.T1C);
 }
 
 // validate_chain_id (handler.rs:1464): a 0x76 tx's chain id (field 0 of
@@ -2209,7 +2213,7 @@ var hd_hx_h: u64;        // arena 32
     let s = pool_v(t);
     let f = fld(s, T_SIG);
     let fl = pool_l(f);
-    if sig_parse(DEC_DEP, pool_span(f, fl), fl, SIGM_TEMPO) == 0 && sg_user != 0 {
+    if sig_parse(DEC_DEP, pool_span(f, fl), fl, SigMode.Tempo) == 0 && sg_user != 0 {
         store8(rec, 0);
     }
     if fp != 0 && pool_p(fld(s, T_FEE_PAYER)) != 0 {
@@ -2308,10 +2312,10 @@ sealed IntrOk = hd_intr_ok;
         let au = fld(auths, ai0);
         let af = fld(au, 3);
         let afl = pool_l(af);
-        if sig_parse(DEC_DEP, pool_span(af, afl), afl, SIGM_TEMPO) != 0 {
+        if sig_parse(DEC_DEP, pool_span(af, afl), afl, SigMode.Tempo) != 0 {
             return hd_inv(74);
         }
-        if sg_prim == SG_CONFIG {
+        if sg_prim == SigType.Config {
             return hd_inv(75);       // ConfigurableAccountError::InvalidSignatureContext
         }
         if hd_kc_version_bad() {
@@ -2321,7 +2325,7 @@ sealed IntrOk = hd_intr_ok;
         if sg_user != 0 {
             au_gas = tp_add(au_gas, HD_KC_GAS);
         }
-        if gas_tempo >= Fork.T1 && pool_v(fld(au, 2)) == 0 {
+        if tempo_at(Fork.T1) && pool_v(fld(au, 2)) == 0 {
             au_gas = tp_add(au_gas, gp(GP_NEW_ACCOUNT));
         }
         ai0 = ai0 + 1;
@@ -2374,10 +2378,10 @@ sealed IntrOk = hd_intr_ok;
         return hd_inv(4);
     }
     let expiring = 0;
-    if load64(nkw) == TP_MAX && load64(nkw + 8) == TP_MAX && load64(nkw + 16) == TP_MAX && load64(nkw + 24) == TP_MAX && gas_tempo >= Fork.T1 {
+    if load64(nkw) == TP_MAX && load64(nkw + 8) == TP_MAX && load64(nkw + 16) == TP_MAX && load64(nkw + 24) == TP_MAX && tempo_at(Fork.T1) {
         expiring = 1;
     }
-    if expiring == 1 && gas_tempo < Fork.T12 && nonce != 0 {
+    if expiring == 1 && tempo_before(Fork.T12) && nonce != 0 {
         return hd_inv(5);
     }
     // calls
@@ -2399,7 +2403,7 @@ sealed IntrOk = hd_intr_ok;
         let c = fld(cs, k);
         let vf = fld(c, 1);
         let vl = pool_l(vf);
-        if vl > 32 { exit(99); }     // K_UINT 32: the decoder keeps the value within 32 bytes
+        if vl > 32 { exit(99); }     // FieldKind.Uint 32: the decoder keeps the value within 32 bytes
         if vl != 0 && hd_iszero(pool_span(vf, vl), vl) == 0 {
             return hd_inv(7);       // ValueTransferNotAllowedInAATx
         }
@@ -2426,12 +2430,12 @@ sealed IntrOk = hd_intr_ok;
     // signature gas
     let f = fld(s, T_SIG);
     let fl = pool_l(f);
-    if sig_parse(DEC_DEP, pool_span(f, fl), fl, SIGM_TEMPO) != 0 {
+    if sig_parse(DEC_DEP, pool_span(f, fl), fl, SigMode.Tempo) != 0 {
         return hd_inv(9);
     }
     let sg = hd_prim_sig_gas();
-    if sg_prim == SG_CONFIG {
-        if gas_tempo < Fork.T14 {
+    if sg_prim == SigType.Config {
+        if tempo_before(Fork.T14) {
             return hd_inv(71);       // ConfigurableAccountError::UnsupportedContext
         }
         // TempoSignature::ConfigurableAccount, or a keychain signature by a
@@ -2450,12 +2454,15 @@ sealed IntrOk = hd_intr_ok;
         return hd_inv(23);
     }
     // T3+: an access key may not CREATE in the first call (handler.rs:1429)
-    if gas_tempo >= Fork.T3 && keychain && hd_cto[0] == 0 {
+    if tempo_at(Fork.T3) && keychain && hd_cto[0] == 0 {
         return hd_inv(24);
     }
-    let otype = sg_prim;             // the tx's (inner) signature type
-    if otype == SG_CONFIG {
-        otype = 3;                   // SignatureType::ConfigurableAccount
+    // The tx's (inner) signature type as Rust's SignatureType numbers it:
+    // SigType's, but ConfigurableAccount is 3 (SigType's Keychain value,
+    // which sg_prim never holds).
+    let otype = sg_prim;
+    if otype == SigType.Config {
+        otype = SigType(3);          // SignatureType::ConfigurableAccount
     }
     if keychain {
         sg = tp_add(sg, HD_KC_GAS);
@@ -2486,16 +2493,16 @@ sealed IntrOk = hd_intr_ok;
         // validate_key_authorization (handler.rs), the access-key parts
         if keychain {
             if hd_eq(hd_ka_kid, kid, 20) {
-                if gas_tempo >= Fork.T3 && pool_v(fld(fld(ka, 0), 1)) != otype {
+                if tempo_at(Fork.T3) && pool_v(fld(fld(ka, 0), 1)) != otype {
                     return hd_inv(55);   // key_type does not match the keychain signature type
                 }
-                if gas_tempo >= Fork.T6 && hd_ka_root == 0 {
+                if tempo_at(Fork.T6) && hd_ka_root == 0 {
                     return hd_inv(56);   // admin-signed: the tx key must be the signer
                 }
                 same_tx = 1;             // the key exists only after authorization
                 hd_kc_on = 0;
             } else {
-                if gas_tempo < Fork.T6 {
+                if tempo_before(Fork.T6) {
                     return hd_inv(57);   // AccessKeyCannotAuthorizeOtherKeys
                 }
                 if hd_ka_root {
@@ -2573,7 +2580,7 @@ sealed IntrOk = hd_intr_ok;
     let ng: NonceGas = 0;
     if expiring == 1 {
         ng = HD_EXP_GAS;
-    } else if gas_tempo >= Fork.T1 && nonce == 0 {
+    } else if tempo_at(Fork.T1) && nonce == 0 {
         ng = HD_NEW_ACCT;
     } else if w_is_zero(nkw) == 0 {
         if nonce == 0 {
@@ -2581,7 +2588,7 @@ sealed IntrOk = hd_intr_ok;
         } else {
             ng = 2100 + 2900;
         }
-        if gas_tempo >= Fork.T2 {
+        if tempo_at(Fork.T2) {
             ng = ng + 200;
         }
     }
@@ -2610,7 +2617,7 @@ sealed IntrOk = hd_intr_ok;
                 return hd_inv(11);
             }
         }
-        if gas_tempo >= Fork.T2 && hd_eq(hd_fpay(), sender, 20) {
+        if tempo_at(Fork.T2) && hd_eq(hd_fpay(), sender, 20) {
             return hd_inv(12);       // SelfSponsoredFeePayer
         }
     }
@@ -2678,7 +2685,7 @@ sealed IntrOk = hd_intr_ok;
     // T14 validate_state (configurable_account/mod.rs:171) runs after the
     // warm set above and before the beneficiary is warm: root-key retirement
     // and the role / granted-key account access gas, part of intrinsic gas.
-    if gas_tempo >= Fork.T14 {
+    if tempo_at(Fork.T14) {
         // validate_configurable_roles: a keychain tx's registered sender
         // must carry the marker; the outer configurable role is checked
         // against its account's state and pays for its registration
@@ -2733,13 +2740,13 @@ sealed IntrOk = hd_intr_ok;
     // the directly authorized one; only a bare primitive signature may
     // migrate its sender, and not in a transaction with an authorization list.
     if nau != 0 {
-        ca_seed(sender, hd_ca_outer, CA_ELIG_AUTHLIST);
+        ca_seed(sender, hd_ca_outer, CaElig.Authlist);
     } else if hd_ca_outer != 0 {
-        ca_seed(sender, hd_ca_outer, CA_ELIG_NOT_ROOT);
+        ca_seed(sender, hd_ca_outer, CaElig.NotRoot);
     } else if keychain {
-        ca_seed(sender, 0, CA_ELIG_NOT_ROOT);
+        ca_seed(sender, 0, CaElig.NotRoot);
     } else {
-        ca_seed(sender, 0, CA_ELIG_ROOT);
+        ca_seed(sender, 0, CaElig.Root);
     }
     // fee token
     let maxw: AmountW = hd_xw(16);
@@ -2771,7 +2778,7 @@ sealed IntrOk = hd_intr_ok;
     }
     // apply_nonce: from T14 a registered configurable sender carries the
     // [0xef] marker and may still send owner- or keychain-signed txs
-    let ca_sender = gas_tempo >= Fork.T14 && (hd_ca_outer != 0 || keychain) && tp_reg[si] && sx_clen[si] == 1 && load8(tp_sxcode(si, 1)) == 0xef;
+    let ca_sender = tempo_at(Fork.T14) && (hd_ca_outer != 0 || keychain) && tp_reg[si] && sx_clen[si] == 1 && load8(tp_sxcode(si, 1)) == 0xef;
     if sx_clen[si] != 0 && ev_delegate(si) == 0 && ca_sender == 0 && hd_rpc == 0 {
         return hd_tx_drop(txj, hd_inv(14));           // RejectCallerWithCode (EIP-3607)
     }
@@ -2793,7 +2800,7 @@ sealed IntrOk = hd_intr_ok;
             return hd_tx_drop(txj, hd_inv(16));
         }
         let hh = hd_xw(17);
-        if gas_tempo >= Fork.T1B && HD_FT == 1 {
+        if tempo_at(Fork.T1B) && HD_FT == 1 {
             // the same bytes: the payload tx_sighash hashes, then the
             // sender, hashed once in the encoder's buffer
             if hd_ftk_hh(tx, sender, hh) == 0 {   // node/handler_ft.tl
@@ -2804,7 +2811,7 @@ sealed IntrOk = hd_intr_ok;
                 let wq = wp;
                 keccak256(enc_at(0, wq), wq, hh);
             }
-        } else if gas_tempo >= Fork.T1B {
+        } else if tempo_at(Fork.T1B) {
             hd_aa_enc(tx, 1, hh);
             let wn = wp; if wn > 16777216 { exit(99); }   // a signing payload fits hd_buf (HD_BUFN) with the sender
             hd_copy(hd_bufp(), enc_at(0, wn), wn);
@@ -2947,33 +2954,33 @@ sealed IntrOk = hd_intr_ok;
     if !unb {
         remaining = tp_sub(gl, intr);
     }
-    let st = EV_OK;
-    if keychain && gas_tempo >= Fork.T3 {
+    let st = EvStatus.Ok;
+    if keychain && tempo_at(Fork.T3) {
         hd_scopes(sender);
         if hd_sc_gas > remaining {
-            st = EV_ERR;
+            st = EvStatus.Err;
             remaining = 0;
         } else {
             remaining = remaining - hd_sc_gas;
             if hd_sc_fail != 0 {
-                st = EV_REVERT;
+                st = EvStatus.Revert;
             }
         }
-        if st != EV_OK {
+        if st != EvStatus.Ok {
             jr_revert(snap);
         }
     }
     let zero = hd_xw(22);
     w_zero(zero);
     evm_unsupported = 0;
-    if tr_on == 1 && st == EV_OK {
+    if tr_on == 1 && st == EvStatus.Ok {
         // tempo's handler runs the calls one level below the transaction,
         // so tracers nest them under one root (handler.rs execute_batch)
         tr_enter(TraceKind.Call, acct_addr(si), zero, 0, 0, 0, remaining);   // exec/trace.tl
         tr_batch = 1;
     }
     k = 0;
-    while k < n && st == EV_OK fuel HD_MAXC {
+    while k < n && st == EvStatus.Ok fuel HD_MAXC {
         let dl = hd_clen[k];
         let d = hd_cdata_at(k, dl);
         if load8(ccr + k) == 1 {
@@ -3028,7 +3035,7 @@ sealed IntrOk = hd_intr_ok;
                     if fs == HD_FTT_NO {
                         st = ev_precompile(t, d, dl, remaining);
                     } else {
-                        st = fs;
+                        st = EvStatus(fs);
                     }
                     tp_caller = 0;
                 } else if sx_clen[codei] == 0 {
@@ -3047,7 +3054,7 @@ sealed IntrOk = hd_intr_ok;
             return hd_tx_drop(txj, IF_UNAVAILABLE);
         }
         remaining = ev_r_gas;
-        if st != EV_OK {
+        if st != EvStatus.Ok {
             jr_revert(snap);
             if nk_zero && load8(ccr) == 1 {
                 sx_set_nonce(si, tp_add(sx_nonce[si], 1));   // burn_create_nonce_on_failure
@@ -3057,12 +3064,12 @@ sealed IntrOk = hd_intr_ok;
         k = k + 1;
     }
     if tr_on == 1 && tr_batch == 1 {
-        tr_exit(EV_OK, remaining, 0, 0);
+        tr_exit(EvStatus.Ok, remaining, 0, 0);
     }
     tz_status = st;
     hd_aa_out = ev_r_out;            // the last call's output (eth_call answers it)
     hd_aa_outn = ev_r_len;
-    tp_settle_credits(st == EV_OK);
+    tp_settle_credits(st == EvStatus.Ok);
     // unbounded (Genesis): spent against the original limit saturates to
     // zero, so the floor settles it
     let used: Gas = 0;
@@ -3095,7 +3102,7 @@ sealed IntrOk = hd_intr_ok;
     }
     lg_sync();
     hd_tx_close(txj);
-    if_success = st == EV_OK;
+    if_success = st == EvStatus.Ok;
     if_gas_used = used;
     hd_logs_build();
     return na_write_back();
@@ -3472,7 +3479,7 @@ var hd_rw: u64;          // 16 scratch words
 
 // The fee path's rewards step for holder moving amount (add = 1: refund in).
 @grant(txstate) @span(tok, 20, holder20, 20, amount, 32) fn hd_rw_fee(tok: Addr20, holder20: Addr20, amount: AmountW, add: u64) -> u64 {
-    if gas_tempo >= Fork.T8 {
+    if tempo_at(Fork.T8) {
         return 0;
     }
     let d = hd_bp() + 448;
@@ -3500,6 +3507,7 @@ var hd_kaw: u64;         // 4 scratch words
 var hd_ka_gas: Gas;      // intrinsic gas of the last checked authorization
 var hd_ka_kid: u64;      // its key id (20 bytes)
 var hd_ka_root: u64;     // 1: signed by the sender (root), 0: by an admin key (T6)
+unitless hd_ka_root "a 0/1 flag: the authorization was signed by the sender's root key, not a trie root";
 var hd_ka_signer: u64;   // 20: the account that signed it
 var hd_ka_sigty: u64;    // its signature type (0 secp256k1, 1 P256, 2 WebAuthn)
 var hd_ka_deleg: u64;    // 1: admin-signed authorization used by its signer's tx (T6)
@@ -3610,7 +3618,7 @@ fn hd_ka_scope_slots(c: u64) -> u64 {
     }
     if sets > POOL || sels > POOL || cons > POOL || recips > POOL { exit(99); }   // distinct decoded slots
     hd_ka_extra = 5000 + 7000 * n + 7000 * sels + 5000 * recips;
-    if gas_tempo >= Fork.T4 {
+    if tempo_at(Fork.T4) {
         return 1 + n * 2 + 1 + sels * 2 + sets + cons + recips * 2;
     }
     return 1 + n * 3 + sels * 3 + cons + recips * 2;
@@ -3623,34 +3631,34 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
     hd_ka_init();
     let a = fld(ka, 0);
     let cid = pool_v(fld(a, 0));
-    if cid != chain && (cid != 0 || gas_tempo >= Fork.T1C) {
+    if cid != chain && (cid != 0 || tempo_at(Fork.T1C)) {
         return hd_inv(40);
     }
-    if pool_v(fld(a, 1)) > 3 || (pool_v(fld(a, 1)) == 3 && gas_tempo < Fork.T14) {
+    if pool_v(fld(a, 1)) > 3 || (pool_v(fld(a, 1)) == 3 && tempo_before(Fork.T14)) {
         return hd_inv(50);           // UnsupportedContext / InvalidSignatureType
     }
     if hd_ka_kid == 0 { exit(99); }   // hd_ka_init allocated it
-    hd_copy(hd_ka_kid, pool_span(fld(a, 2), 20), 20);   // K_FIX 20
+    hd_copy(hd_ka_kid, pool_span(fld(a, 2), 20), 20);   // FieldKind.Fix 20
     if hd_iszero(hd_ka_kid, 20) {
         return hd_inv(41);           // ZeroPublicKey
     }
     let wit = hd_ka_has(a, 6);
-    if wit && gas_tempo < Fork.T5 {
+    if wit && tempo_before(Fork.T5) {
         return hd_inv(48);
     }
     let adm = hd_ka_has(a, 7);
     if adm {
-        if gas_tempo < Fork.T6 || hd_ka_has(a, 3) || hd_ka_has(a, 4) || hd_ka_has(a, 5) || hd_eq(hd_ka_kid, sender, 20) {
+        if tempo_before(Fork.T6) || hd_ka_has(a, 3) || hd_ka_has(a, 4) || hd_ka_has(a, 5) || hd_eq(hd_ka_kid, sender, 20) {
             return hd_inv(49);
         }
-        if gas_tempo >= Fork.T14 {
+        if tempo_at(Fork.T14) {
             return hd_inv(51);       // TIP-1137 authorize_admin_key: InvalidKeyId
         }
     }
     let acct = fld(a, 8);
     let has_acct = hd_ka_has(a, 8);
     if has_acct {
-        if gas_tempo < Fork.T6 {
+        if tempo_before(Fork.T6) {
             return hd_inv(52);       // T6 key authorization fields before T6
         }
         if hd_eq(pool_o(pool_v(acct)), sender, 20) == 0 {
@@ -3665,23 +3673,23 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
     let sf = fld(ka, 1);
     let sl = pool_l(sf);
     let sp = pool_span(sf, sl);
-    if sig_parse(DEC_DEP, sp, sl, SIGM_ACCOUNT) != 0 {
+    if sig_parse(DEC_DEP, sp, sl, SigMode.Account) != 0 {
         return hd_inv(42);
     }
     hd_ka_sigty = sg_prim;
     let sg = 3000;
-    if sg_prim == SG_CONFIG {
+    if sg_prim == SigType.Config {
         // a configurable account's owner quorum (T14): its full
         // verification gas; the grant role is checked in validate_state
-        if gas_tempo < Fork.T14 {
+        if tempo_before(Fork.T14) {
             return hd_inv(71);       // ConfigurableAccountError::UnsupportedContext
         }
         hd_ka_ca = sg_ca;
         hd_ka_sigty = 3;
         sg = ca_sig_vgas(sg_ca);
-    } else if sg_prim == SG_P256 {
+    } else if sg_prim == SigType.P256 {
         sg = 8000;
-    } else if sg_prim == SG_WEBAUTHN {
+    } else if sg_prim == SigType.WebAuthn {
         sg = 8000;
         let wl = sg_wa_len;
         let wo = sg_wa;
@@ -3711,7 +3719,7 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
     hd_copy(hd_ka_signer, who, 20);
     hd_ka_root = hd_eq(who, sender, 20);
     if hd_ka_root == 0 {
-        if gas_tempo < Fork.T6 {
+        if tempo_before(Fork.T6) {
             return hd_inv(44);       // KeyAuthorizationNotSignedByRoot
         }
         if has_acct == 0 {
@@ -3727,45 +3735,45 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
         if nlim > 65536 { exit(99); }   // past the loop's fuel it trapped
         let j = 0;
         while j < nlim fuel 65536 {
-            if hd_ka_has(fld(lim, j), 2) && gas_tempo < Fork.T3 {
+            if hd_ka_has(fld(lim, j), 2) && tempo_before(Fork.T3) {
                 return hd_inv(45);
             }
             j = j + 1;
         }
     }
     let calls = hd_ka_optf(a, 5);
-    if calls != 0 && gas_tempo < Fork.T3 {
+    if calls != 0 && tempo_before(Fork.T3) {
         return hd_inv(46);
     }
-    if gas_tempo >= Fork.T1B {
+    if tempo_at(Fork.T1B) {
         let sload = gp(GP_COLD_SLOAD);
         let slots = nlim;
-        if gas_tempo >= Fork.T3 {
+        if tempo_at(Fork.T3) {
             slots = nlim * 2;
         }
         let ns = 1 + slots;
         let sc = hd_ka_scope_slots(calls);
-        if gas_tempo >= Fork.T3 {
+        if tempo_at(Fork.T3) {
             ns = wadd(ns, sc);       // gas terms here stay far below 2^64
         }
         let ss = wsub(gp(GP_SSTORE_SET), gp(GP_WARM));   // SstoreSetWithoutLoadCost
-        if gas_tempo >= Fork.T7 {
+        if tempo_at(Fork.T7) {
             ss = wadd(ss, 245000);   // STORAGE_CREDIT_VALUE
         }
         let g = wadd(wadd(sg, sload), wadd(wmul(ss, ns), 2000));
         if wit {
             g = wadd(wadd(g, sload), 1500);   // KEY_AUTH_EXTRA_EVENT_BUFFER
         }
-        if adm && gas_tempo >= Fork.T6 {
+        if adm && tempo_at(Fork.T6) {
             g = wadd(g, 1500);
         }
-        if gas_tempo >= Fork.T4 {
+        if tempo_at(Fork.T4) {
             g = wadd(g, hd_ka_extra);
         }
         hd_ka_gas = g;
     } else {
         hd_ka_gas = wadd(27000 + 22000 * nlim, sg);
-        if gas_tempo >= Fork.T1 {
+        if tempo_at(Fork.T1) {
             // T1/T1A (apply_key_authorization metered): authorize_key runs
             // with every gas parameter zero but SstoreSetWithoutLoadCost and
             // WarmStorageReadCost, its gas added to the intrinsic gas: TLOAD
@@ -3778,7 +3786,7 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
             while j2 < nlim fuel 65536 {
                 let af = fld(fld(lim, j2), 1);
                 let al = pool_l(af);
-                if al > 32 { exit(99); }   // K_UINT 32: at most 32 bytes
+                if al > 32 { exit(99); }   // FieldKind.Uint 32: at most 32 bytes
                 let ap = pool_span(af, al);
                 let k2 = 0;
                 let nz = 0;
@@ -4017,7 +4025,7 @@ var hd_sn: u64;          // length of the last hd_set_len
     let kb = hd_kab;
     let topic = hd_ka_topic;
     let kt = pool_v(fld(a, 1));
-    if kt > 3 { exit(99); }          // K_ENUM 3: the decoder rejects key types past 3
+    if kt > 3 { exit(99); }          // FieldKind.Enum 3: the decoder rejects key types past 3
     let s0 = hd_kb(2);
     hd_map(s0, sender, 20, HD_KC_KEYS);
     let ks = hd_kb(3);
@@ -4027,7 +4035,7 @@ var hd_sn: u64;          // length of the last hd_set_len
     if ef != 0 {
         expiry = pool_v(ef);
     }
-    if gas_tempo >= Fork.T14 {
+    if tempo_at(Fork.T14) {
         // with_warm_caller_info: a caller with a commitment carries [0xef]
         let cw = hd_kb(35);
         w_from_be(cw, sender, 0, 20);
@@ -4063,7 +4071,7 @@ var hd_sn: u64;          // length of the last hd_set_len
         nl = pool_l(lim);
     }
     if nl > 65536 { exit(99); }   // past the loop's fuel it trapped
-    if lim != 0 && gas_tempo >= Fork.T3 {
+    if lim != 0 && tempo_at(Fork.T3) {
         // seen_tokens: a token twice is InvalidSpendingLimit
         let j0 = 0;
         while j0 < nl fuel 65536 {
@@ -4082,7 +4090,7 @@ var hd_sn: u64;          // length of the last hd_set_len
         let w0 = hd_kb(26);
         hd_map(w0, sender, 20, 3);
         let w1 = hd_kb(27);
-        hd_map2(w1, pool_span(wf0, 32), 32, w0);   // K_FIX 32
+        hd_map2(w1, pool_span(wf0, 32), 32, w0);   // FieldKind.Fix 32
         let wv = hd_kb(28);
         hd_tx_sload(hd_akc(), w1, wv);
         if hd_iszero(wv, 32) == 0 {
@@ -4110,15 +4118,15 @@ var hd_sn: u64;          // length of the last hd_set_len
         while j < nl fuel 65536 {
             let it = fld(lim, j);
             let st = hd_kb(9);
-            hd_map2(st, pool_span(fld(it, 0), 20), 20, l0);   // K_FIX 20
+            hd_map2(st, pool_span(fld(it, 0), 20), 20, l0);   // FieldKind.Fix 20
             let am = hd_kb(10);
             hd_zero(am, 32);
             let af = fld(it, 1);
             let al = pool_l(af);
-            if al > 32 { exit(99); }   // K_UINT 32: at most 32 bytes
+            if al > 32 { exit(99); }   // FieldKind.Uint 32: at most 32 bytes
             hd_copy(mem_sl(am, 32, 32 - al, al), pool_span(af, al), al);
             hd_tx_sstore(hd_akc(), st, am);
-            if gas_tempo >= Fork.T3 {
+            if tempo_at(Fork.T3) {
                 if hd_iszero(am, 16) == 0 {
                     return 2;        // InvalidSpendingLimit (> u128)
                 }
@@ -4145,7 +4153,7 @@ var hd_sn: u64;          // length of the last hd_set_len
             j = j + 1;
         }
     }
-    if gas_tempo >= Fork.T3 && adm == 0 {
+    if tempo_at(Fork.T3) && adm == 0 {
         // replace_allowed_calls: key_scopes[lk] = { is_scoped, targets (Set,
         // 2 slots), target_scopes }
         let base = hd_kb(13);
@@ -4186,7 +4194,7 @@ var hd_sn: u64;          // length of the last hd_set_len
             while j2 < nc fuel 65536 {
                 // upsert_target_scope
                 let sc = fld(calls, j2);
-                let tgt = pool_span(fld(sc, 0), 20);   // K_FIX 20
+                let tgt = pool_span(fld(sc, 0), 20);   // FieldKind.Fix 20
                 r = hd_set_ins(tl, tgt, 20);
                 if r != 0 {
                     return r;
@@ -4205,7 +4213,7 @@ var hd_sn: u64;          // length of the last hd_set_len
                 let k = 0;
                 while k < nr fuel 65536 {
                     let ru = fld(rules, k);
-                    let sel = pool_span(fld(ru, 0), 4);   // K_FIX 4
+                    let sel = pool_span(fld(ru, 0), 4);   // FieldKind.Fix 4
                     r = hd_set_ins(t, sel, 4);
                     if r != 0 {
                         return r;
@@ -4215,7 +4223,7 @@ var hd_sn: u64;          // length of the last hd_set_len
                     hd_map2(sv, sel, 4, ssb);
                     if pool_l(rl) != 0 {
                         r = hd_set_write(sv, rl);
-                    } else if gas_tempo < Fork.T4 {
+                    } else if tempo_before(Fork.T4) {
                         r = hd_set_del(sv, 20);
                     }
                     if r != 0 {
@@ -4261,3 +4269,5 @@ var hd_sn: u64;          // length of the last hd_set_len
     return 0;
 }
 
+unitless hd_set_len "a status (0, or 1 + a helper code) of loading a checked length into hd_sn, not a length";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

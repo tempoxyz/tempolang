@@ -12,6 +12,8 @@
 // frame's children, a 0x76 batch runs under an all-zero root, and the root's
 // gasUsed is its frame's (before refunds).
 
+@deterministic;
+
 var rn_trTx: [u8; 24] = "trace_transaction";
 var rn_trGet: [u8; 16] = "trace_get";
 var rn_trBlock: [u8; 16] = "trace_block";
@@ -260,11 +262,11 @@ fn rpt_local_tx() -> u64 {
         return 0;
     }
     let kind = TraceKind(tr_fw(f, TRF_KIND / 8));
-    let st = tr_fw(f, TRF_ST / 8);
+    let st = EvStatus(tr_fw(f, TRF_ST / 8));
     let zero_root = f == 0 && tr_batch == 1;
     let create = kind == TraceKind.Create || kind == TraceKind.Create2;
-    let rev = st == EV_REVERT;
-    let err = st != EV_OK && zero_root == 0;
+    let rev = st == EvStatus.Revert;
+    let err = st != EvStatus.Ok && zero_root == 0;
     let want = 0;
     if zero_root {
         want = rpt_want(depth, bufaddr(rpt_z), bufaddr(rpt_z));
@@ -840,7 +842,7 @@ fn rpt_types_parse(i: u64) -> u64 {
     rpt_after = 0;
     rpt_seen = 0;
     rpt_out = 0;
-    trq_t = TRQ_PARITY;
+    trq_t = Tracer.Parity;
     return 0;
 }
 
@@ -942,7 +944,7 @@ fn m_ptrace_tx(mode: u64) -> u64 {
 
 var trp_pmode: u64;             // what trf_result writes per traced tx (m_ptrace_*)
 
-// The parity result of the traced tx (trf_result's TRQ_PARITY case).
+// The parity result of the traced tx (trf_result's Tracer.Parity case).
 fn trf_parity() -> u64 {
     if trp_pmode == 2 {
         return rpt_replay_result(0);

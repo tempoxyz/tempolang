@@ -45,6 +45,8 @@
 //                    1), u and v in registers, x1 and x2 in slots
 // Layout: p, n, 0, p's n0, n's n0 (read RIP-relative), then code.
 
+@deterministic;
+
 const P384J_PAGE = 32768;
 const P384J_CP = 0;
 const P384J_CN = 48;
@@ -1154,3 +1156,4 @@ fn p384j_cpuid7_ebx() -> u64 {
     p384j_binvn = fbn;
     return 1;
 }
+@kinds("compares P384J_ kinds as numbers: those families are not enums yet");

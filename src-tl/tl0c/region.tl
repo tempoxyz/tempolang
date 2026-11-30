@@ -175,7 +175,8 @@ var rg_ncall: u64;
 @total fn rg_scan_addr() -> u64 {
     let t = 0;
     while t < t0_n_tok fuel MAX_TOK {
-        if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) == 0 {
+        // (the name in a "unitless NAME" item is no value: tl0c/units.tl)
+        if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) == 0 && un_esc_name(t) == 0 {
             let s = tok_val[t];
             if s < SYM_CAP {
                 // A function's index + 1, or 0.
@@ -1525,6 +1526,20 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
         }
         sf_pv_ur(j, ok);
         sf_pv_us(j, ok);
+        // n * K below 2^47 by n's interval, or only by region facts
+        // (sf_pvsl: then a caller in sf_pvtr leaves it unproven)
+        if ok && sf_quiet == 0 && sf_infer == 0 && lk == 2 && sc < na && ss >= 1 && sf_pvat < MAX_TOK {
+            if base >= SF_ARGS || sc >= SF_ARGS {
+                fail_at(1, 0);
+            }
+            let xl = base + sc;
+            if xl >= SF_ARGS {
+                fail_at(1, 0);
+            }
+            if sf_ash[xl] > SF_ADDR_TOP / ss {
+                sf_pvsl[sf_pvat] = 1;
+            }
+        }
         sf_sitek(ok, line, 19);
         let st = 4;
         if sw == 3 {
@@ -2102,3 +2117,4 @@ fn rg_gcap_ok(g: u64, c: u64) -> u64 {
     }
     return d == 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

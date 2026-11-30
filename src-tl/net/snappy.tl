@@ -37,7 +37,7 @@ fn sn_max(n: u64) -> u64 {
 }
 
 // The varint at src[0..n]: value in sn_v, its byte count returned (0 bad).
-@range(4294967295) var sn_v: u64;
+@range(4294967295) @untrusted var sn_v: u64;
 @span(src, n) fn sn_varint(src: u64, n: u64) -> u64 {
     let v = 0;
     let i = 0;
@@ -56,7 +56,7 @@ fn sn_max(n: u64) -> u64 {
     return 0;
 }
 
-@span(src, n) fn sn_len(src: u64, n: u64) -> u64 {
+@span(src, n) fn sn_len(src: u64, n: u64) -> Len {
     if sn_varint(src, n) == 0 {
         return U64_ALL;
     }
@@ -226,7 +226,7 @@ fn sn_add(a: u64, b: u64) -> u64 {
 }
 
 // One copy element of 4..64 bytes at offset off (< 65536).
-@span(dst, m) fn sn_copy(dst: u64, m: u64, o: u64, off: u64, ln: u64) -> u64 {
+@span(dst, m) fn sn_copy(dst: u64, m: u64, o: u64, off: Len, ln: u64) -> u64 {
     if ln < 4 || ln > 64 || off >= 65536 {
         // the encoder never makes such a copy
         rt_fatal(70);
@@ -281,7 +281,7 @@ fn sn_sub(a: u64, b: u64) -> u64 {
 }
 
 // sn_encode into byte off of (dst, dl).
-@span(src, n, dst, dl) fn sn_encode_at(src: u64, n: u64, dst: u64, dl: u64, off: u64) -> u64 {
+@span(src, n, dst, dl) fn sn_encode_at(src: u64, n: u64, dst: u64, dl: u64, off: Off) -> u64 {
     if off > dl {
         rt_fatal(70);
         return 0;

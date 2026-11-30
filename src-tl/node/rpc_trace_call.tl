@@ -14,6 +14,8 @@
 // as eth_call); one the history does not reach answers "historical state
 // unavailable", an unknown one reth's not-found error.
 
+@deterministic;
+
 var rn_dtCall: [u8; 16] = "debug_traceCall";
 var rn_trCall: [u8; 16] = "trace_call";
 
@@ -27,11 +29,11 @@ fn rc_tr_begin() -> u64 {
     tr_begin();
     tr_on = 1;
     tr_st_vm = 0;
-    if trq_t == TRQ_STRUCT {
+    if trq_t == Tracer.Struct {
         tr_steps_init();
         ev_trace = 3;
     }
-    if trq_t == TRQ_PARITY && rpt_vm == 1 {
+    if trq_t == Tracer.Parity && rpt_vm == 1 {
         tr_steps_init();
         tr_st_vm = 1;
         tr_st_stack = 0;
@@ -150,10 +152,10 @@ fn trc_run() -> u64 {
     rc_tr = 1;
     let k = rc_exec(rc_gl);
     rc_tr = 0;
-    if k == RC_INVALID {
+    if k == RcOutcome.Invalid {
         return rc_fail_invalid();
     }
-    if k == RC_NA {
+    if k == RcOutcome.Na {
         return rpc_fail(1, 32603, rc_m_na, 40);
     }
     return 0;
@@ -213,11 +215,11 @@ fn trc_idx_hook(env: u64) -> u64 {
     if trs_miss == 1 {
         return 1;
     }
-    if k == RC_INVALID {
+    if k == RcOutcome.Invalid {
         rc_fail_invalid();
         return 3;
     }
-    if k == RC_NA {
+    if k == RcOutcome.Na {
         rpc_fail(1, 32603, rc_m_na, 40);
         return 3;
     }
@@ -357,7 +359,7 @@ fn m_trace_call() -> u64 {
     trq_parse(2);
     trl_parse(2);
     if has_idx == 1 {
-        if trq_t == TRQ_BAD {
+        if trq_t == Tracer.Bad {
             return rpc_fail(1, 32603, rm_tracer, 32);
         }
         if trq_cfg_bad == 1 {
@@ -372,7 +374,7 @@ fn m_trace_call() -> u64 {
     if rc_prepare(c0, n0) != 0 {
         return 1;
     }
-    if trq_t == TRQ_BAD {
+    if trq_t == Tracer.Bad {
         return rpc_fail(1, 32603, rm_tracer, 32);
     }
     if trq_cfg_bad == 1 {
@@ -563,16 +565,16 @@ var trc_parse_only: u64;
     let k = rc_exec(gl);
     rc_keep = 0;
     rc_tr = 0;
-    if k == RC_INVALID {
+    if k == RcOutcome.Invalid {
         if capped == 1 && rc_gas_low(k) {
             return trc_cap_err();
         }
         return rc_fail_invalid();
     }
-    if k == RC_NA {
+    if k == RcOutcome.Na {
         return rpc_fail(1, 32603, rc_m_na, 40);
     }
-    if capped == 1 && k == RC_HALT && (rc_halt == RH_OOG || rc_halt == RH_PCOOG || rc_halt == RH_CDEP) {
+    if capped == 1 && k == RcOutcome.Halt && (rc_halt == RcHalt.Oog || rc_halt == RcHalt.PcOog || rc_halt == RcHalt.CDep) {
         return trc_cap_err();
     }
     if rc_used > trc_rem {

@@ -69,6 +69,8 @@
 //
 // Checked.
 
+@deterministic;
+
 const D3W_MAXW = 32;               // workers at most
 const D3W_KEEP = 8;                // v2 reader slots d3w_reserve leaves free
 const D3W_HN = 64;                 // hand descriptors (a ring)
@@ -771,12 +773,12 @@ fn d3w_take(k: u64) -> u64 {
     v3t_rdhold_set();
     if d3w_v[11] == 4 {
         // a write to the table: the owner's token halts here (92)
-        v3t_own(D3_O_KID);
+        v3t_own(D3Site.Kid);
         exit(D3W_X_BAD);
     }
     if d3w_v[11] == 5 && d3s_up == 1 {
         // r3's stream: its producer's token halts here (100)
-        r3_prod(D3S_P_CLOSE);
+        r3_prod(D3sProd.Close);
         exit(D3W_X_BAD);
     }
     return 0;
@@ -935,3 +937,6 @@ fn d3w_held(h: u64) -> u64 {
     }
     return 1;
 }
+
+unitless d3w_cr.off "an offset in the workers control page, kept u64: callers pass D3W_C_* consts and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+unitless d3w_cw.off "an offset in the workers control page, kept u64: callers pass D3W_C_* consts and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";

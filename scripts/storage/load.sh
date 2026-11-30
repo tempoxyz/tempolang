@@ -67,6 +67,21 @@
 # transaction (LOAD_TRIM_IDLE=1: txgen derives each sender's key, ~2 ms
 # apiece, before sending, so the first blocks after the phase starts are
 # empty for ~10 s).
+# TXGEN_SSH=<user@host>: txgen on another box (two-box mode, for offered
+# rates one box's spare cores cannot generate): the node's RPC and metrics
+# bind NODE_HTTP_ADDR (default 0.0.0.0 in this mode, else 127.0.0.1), and
+# each pipeline runs on that host over ssh (BatchMode) against
+# http://TXGEN_NODE_HOST:PORT, TXGEN_NODE_HOST being this box's address as the
+# txgen box reaches it. The txgen box needs the same paths as this one: the
+# checkout ($SB_ROOT), $SD/src/tempo, TXGEN_TEMPO_BIN, TXGEN_BENCH_BIN, nu
+# and uv on PATH; $out (specs and wrappers) is copied there before each
+# phase and its reports copied back after. TXGEN_CPUS then names the txgen
+# box's cores. Every result gets load txgen_remote 1 (0 on this box).
+# Two-box setup: the txgen box needs sshd reachable from this box (key-only;
+# boxes whose sshd is masked can bind it to their public address and allow
+# only this box), and its firewall must admit the node's RPC and metrics
+# source ports from this box when those ports are NOTRACKed (untracked
+# replies match no ESTABLISHED rule).
 set -eu
 . "$(dirname "$0")/lib.sh"; . "$(dirname "$0")/impl.sh"
 impl=$1; ds=$2
@@ -135,6 +150,14 @@ if [ -f "$SD/$ds/state_bloat.bin" ]; then
 fi
 mkdir -p "$SD/logs"; log=$SD/logs/load-$impl-$ds-$(date +%s).log; out=$log.d; mkdir -p "$out"
 url=http://127.0.0.1:$PORT
+TXGEN_SSH=${TXGEN_SSH:-}
+if [ -n "$TXGEN_SSH" ]; then
+  [ -n "${TXGEN_NODE_HOST:-}" ] || sb_die "load: TXGEN_SSH needs TXGEN_NODE_HOST (this box's address as the txgen box reaches it)"
+  NODE_HTTP_ADDR=${NODE_HTTP_ADDR:-0.0.0.0}; turl=http://$TXGEN_NODE_HOST:$PORT; thost=$TXGEN_NODE_HOST
+  ssh -o BatchMode=yes "$TXGEN_SSH" true || sb_die "load: ssh $TXGEN_SSH failed"
+else
+  NODE_HTTP_ADDR=${NODE_HTTP_ADDR:-127.0.0.1}; turl=$url; thost=127.0.0.1
+fi
 [ -z "$(sb_head "$url")" ] || sb_die "load: something already answers on $url"
 nd=$(impl_lone_devnet "$ds" "$log")
 dd=$SD/dd/load-$impl-$ds
@@ -196,8 +219,14 @@ done
 _h=$SD/src/tempo/contrib/bench/txgen/helpers.nu
 ! grep -q 'ulimit -Sn unlimited' "$_h" 2> /dev/null || sed -i 's/ulimit -Sn unlimited/ulimit -Sn hard/' "$_h"
 tnu() { (cd "$SD/src/tempo" && nu -I "$SD/src/tempo" "$SB_ROOT/scripts/storage/txgen.nu" "$@"); }
+# ttnu: tnu where txgen runs (TXGEN_SSH: on that box, each argument single-quoted; none holds a quote)
+ttnu() {
+  [ -n "$TXGEN_SSH" ] || { tnu "$@"; return; }
+  _q=; for _a; do _q="$_q '$_a'"; done
+  ssh -o BatchMode=yes "$TXGEN_SSH" "cd '$SD/src/tempo' && PATH='$PATH' TXGEN_TEMPO_BIN='$TXGEN_TEMPO_BIN' TXGEN_BENCH_BIN='$TXGEN_BENCH_BIN' nu -I '$SD/src/tempo' '$SB_ROOT/scripts/storage/txgen.nu'$_q"
+}
 tnu node-args --tempo-bin "$bin" --genesis "$nd/genesis.json" --datadir "$dd" --log-dir "$out/node" \
-  --keys "$nd/127.0.0.1:8000" --http-port "$PORT" > "$out/argv.raw" 2> "$out/argv.removed"
+  --keys "$nd/127.0.0.1:8000" --http-port "$PORT" --http-addr "$NODE_HTTP_ADDR" > "$out/argv.raw" 2> "$out/argv.removed"
 awk 'f; /^ARGV$/ { f = 1 }' "$out/argv.raw" > "$out/argv"; [ -s "$out/argv" ] || sb_die "load: no node argv ($out/argv.raw)"
 spec=$(tnu render-spec --preset "$PRESET" --out-dir "$out" | tail -n 1)
 # A mixed preset (header, LOAD_MIX): its mix as count weights from its gas
@@ -338,18 +367,24 @@ for phase in ${PHASES:-cold warm}; do
   fi
   k=0; [ $phase = cold ] || k=1
   i=0; pids=
+  if [ -n "$TXGEN_SSH" ]; then
+    _k=0; while [ $_k -lt $((2 * TXGEN_PIPES)) ]; do slot_spec $_k > /dev/null; _k=$((_k + 1)); done
+    ssh -o BatchMode=yes "$TXGEN_SSH" "mkdir -p '$out' && rm -rf '$out/bar'" && tar -C "$out" -cf - --exclude=./node --exclude='./blocks-*' . |
+      ssh -o BatchMode=yes "$TXGEN_SSH" "tar -C '$out' -xf -" || sb_die "load: copying $out to $TXGEN_SSH failed"
+  fi
   while [ $i -lt "$TXGEN_PIPES" ]; do
     pd=$(pipe_dir $i); sfx=; [ $i = 0 ] || sfx=-p$i
     pspec=$(slot_spec $((k * TXGEN_PIPES + i)))
     ptps=$((TPS / TXGEN_PIPES + (i < TPS % TXGEN_PIPES ? 1 : 0)))
-    ( TXGEN_TEMPO_BIN=$pd/txgen-tempo TXGEN_BENCH_BIN=$pd/bench tnu pipeline --preset "$PRESET" --preset-path "$pspec" \
-      --accounts "$LOAD_ACCOUNTS" --rpc-url "$url" --metrics-url "http://127.0.0.1:$((PORT + 2))/metrics" --report-path "$out/report-$phase$sfx.json" \
+    ( TXGEN_TEMPO_BIN=$pd/txgen-tempo TXGEN_BENCH_BIN=$pd/bench ttnu pipeline --preset "$PRESET" --preset-path "$pspec" \
+      --accounts "$LOAD_ACCOUNTS" --rpc-url "$turl" --metrics-url "http://$thost:$((PORT + 2))/metrics" --report-path "$out/report-$phase$sfx.json" \
       --tps "$ptps" --duration "$DURATION" --bloat-mib "$bloat_mib" --phase "$phase" --git-ref "$SB_IMPL_VERSION" \
       > "$out/txgen-$phase$sfx.log" 2>&1 && rc=0 || rc=$?; echo $rc > "$out/exit-$phase$sfx"
       [ $rc = 0 ] || echo "storage: load $impl $ds $phase: txgen pipeline $i exit $rc ($out/txgen-$phase$sfx.log)" >&2 ) &
     pids="$pids $!"; i=$((i + 1))
   done
   for _p in $pids; do wait "$_p" || :; done
+  [ -z "$TXGEN_SSH" ] || ssh -o BatchMode=yes "$TXGEN_SSH" "cd '$out' && tar -cf - report-$phase*.json 2> /dev/null" | tar -C "$out" -xf - 2> /dev/null || :
   # drain: the phase ends when DRAIN_EMPTY (default 3) blocks in a row carry
   # no transaction (or after DRAIN_TIMEOUT s, default 300), so its backlog is
   # counted in it and the next phase starts on an empty pool (else its
@@ -411,6 +446,8 @@ if [ -n "${LOAD_STORE:-}" ]; then
 fi
 [ $ok = 1 ] || { echo "storage: load $impl $ds not ready (log $log):" >&2; tail -5 "$log" >&2; }
 sb_emit $ax "$impl" "$ds" oom "$SB_OOM" bool
+_tr=0; [ -z "$TXGEN_SSH" ] || _tr=1
+sb_emit $ax "$impl" "$ds" txgen_remote "$_tr" bool
 sb_emit $ax "$impl" "$ds" node_exit "$NODE_EXIT" 1
 sb_emit $ax "$impl" "$ds" peak_rss_bytes "$SB_PEAK_RSS" B
 sb_emit $ax "$impl" "$ds" cgroup_peak_bytes "$SB_CG_PEAK" B

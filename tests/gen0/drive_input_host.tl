@@ -4,7 +4,7 @@ var t_factory_calls: u64;
 var t_scalar_calls: u64;
 var t_reverts: u64;
 
-fn np_use(c: u64) -> u64 { return NP_OK; }
+fn np_use(c: u64) -> u64 { return PcStatus.Ok; }
 fn np_input_cost(n: u64) -> u64 { return 0; }
 fn np_nosel() -> u64 { return 99; }
 fn np_rev_empty() -> u64 { return 98; }
@@ -29,11 +29,11 @@ fn t_factory(k0: u64) -> u64 {
     w_to_be(p, 0, k0);
     np_flag = 0;
     if load8(p + 12) != 0x20 || load8(p + 13) != 0xc0 {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let i = 14;
     while i < 24 fuel 10 {
-        if load8(p + i) != 0 { return NP_OK; }
+        if load8(p + i) != 0 { return PcStatus.Ok; }
         i = i + 1;
     }
     return np_acct_code(p + 12);
@@ -89,7 +89,7 @@ fn main() -> u64 {
     hd_copy(bufaddr(t_code_a), a, 20);
     hd_copy(bufaddr(t_code_b), b, 20);
     store8(t_storage(a, 7) + 11, 42);
-    t_want(1, tli_do_install(a), NP_OK);
+    t_want(1, tli_do_install(a), PcStatus.Ok);
     t_want(2, t_code_calls, 1);
     t_want(3, load8(t_binding(a) + 31), 42);
     t_want(4, load8(t_binding(a) + 23), 1);
@@ -129,15 +129,15 @@ fn main() -> u64 {
     }
     // Failed code lookup is OOG, never NotToken, even with stale true flag.
     t_reset(); t_code_fail = 1;
-    t_want(110, tli_do_install(a), NP_OOG);
+    t_want(110, tli_do_install(a), PcStatus.Oog);
     t_want(111, t_reverts, 0);
     t_want(112, t_nt, 1);
     t_want(113, t_factory_calls, 1);
-    t_want(114, tli_rev(tli_E_NotToken), NP_OOG);
+    t_want(114, tli_rev(tli_E_NotToken), PcStatus.Oog);
     t_want(115, t_reverts, 0);
     // False continuation may reach token two, but must not call its host.
     t_reset(); t_code_fail = 1;
-    t_want(120, tli_do_pair(a, b), NP_OOG);
+    t_want(120, tli_do_pair(a, b), PcStatus.Oog);
     t_want(121, t_factory_calls, 1);
     t_want(122, t_nt, 1);
     // A storage failure in token one similarly suppresses token two.
@@ -148,7 +148,7 @@ fn main() -> u64 {
     t_want(133, t_nt, 4);
     // Ordered pending store succeeds BEFORE the factory code lookup.
     t_reset(); t_code_fail = 1;
-    t_want(140, tli_do_ordered(a), NP_OOG);
+    t_want(140, tli_do_ordered(a), PcStatus.Oog);
     t_want(141, t_nt, 3);
     t_step(142, 0, 3, 0x40, 0x51);
     t_step(145, 1, 2, 0x40, 0x51);
@@ -167,7 +167,7 @@ fn main() -> u64 {
     // Getter d==k0 on success, ordinary false and failure. The host must
     // see the original full address, not a zeroed or overwritten key.
     let key = arena_alloc(32);
-    t_reset(); tli_m = 1; tli_err = NP_OK;
+    t_reset(); tli_m = 1; tli_err = PcStatus.Ok;
     w_from_be(key, a, 0, 20);
     tli_get(key, tli_S_factory, key, key);
     t_want(170, load64(key), 1);
@@ -179,7 +179,7 @@ fn main() -> u64 {
     w_from_be(key, b, 0, 20);
     tli_get(key, tli_S_factory, key, key);
     t_want(173, load64(key), 0);
-    t_want(174, tli_err, NP_OOG);
+    t_want(174, tli_err, PcStatus.Oog);
     w_from_be(key, a, 0, 20);
     tli_get(key, tli_S_factory, key, key);
     t_want(175, load64(key), 0);
@@ -187,7 +187,7 @@ fn main() -> u64 {
     t_want(177, t_factory_calls, 3);
     tli_m = 0;
     t_reset();
-    t_want(180, tli_do_scalar(a), NP_OK);
+    t_want(180, tli_do_scalar(a), PcStatus.Ok);
     t_want(181, t_scalar_calls, 1);
     t_want(182, load8(t_binding(a) + 31), 7);
     exit(t_fail);

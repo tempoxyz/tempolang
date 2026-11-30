@@ -2,6 +2,8 @@
 // device of the DSTs): store/v2_file_batch.tl's call, page by page through
 // v2d_read. Returns how many pages could not be read (left zero).
 
+@deterministic;
+
 const V2DB_MAX = 65536;
 var v2db_batches: u64;
 var v2db_pages: u64;

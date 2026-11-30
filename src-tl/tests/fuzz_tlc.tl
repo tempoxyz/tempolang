@@ -102,7 +102,7 @@ var tf_me: [u64; 32];
 const TF_CAP = 16777216;
 // tg_p offsets are below TG_PCAP, a power of two: masks by TF_PM are
 // identities on them.
-const TF_PM = 2097151;
+const TF_PM = 4194303;
 const M_PROGRAMS = 0;
 const M_SLOW = 1;
 const M_REPAIRS = 2;
@@ -1418,3 +1418,5 @@ fn main() -> u64 {
     }
     return tf_garble_run();
 }
+@halts("a test or tool: bad input or a failed check stops it");
+@kinds("a test or tool driver: compares its E_, S_ kinds as numbers");

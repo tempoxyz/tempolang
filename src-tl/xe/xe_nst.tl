@@ -9,6 +9,8 @@
 // that the record is this address's slot and looks the slot up when it is
 // not (store/state.tl st_hint_slot), so a stale handle is only slower.
 
+@deterministic;
+
 // The value of slot k32 of a20 (32 big-endian bytes) into out32; h a
 // handle or 0. 1 when the state answered.
 @span(a20, 20, k32, 32, out32, 32) fn xn_rd(a20: u64, k32: u64, h: u64, out32: u64) -> u64 {
@@ -101,6 +103,13 @@ var xn_lrec: u64;
 // here.
 @total @span(k32, 32) fn xn_seen_note(k32: u64) -> u64 {
     return 0;
+}
+
+// x3's read of ring slot i (k32 its raw slot): xn_rdh's, the index given so
+// a backend that answers ring misses from its own tables finds it at once
+// (xe_nst_d3.tl); in memory, xn_rdh.
+@span(a20, 20, k32, 32, out32, 32) fn xn_ring_rd(i: u64, a20: u64, k32: u64, h: u64, out32: u64) -> u64 {
+    return xn_rdh(a20, k32, h, out32);
 }
 
 // The XP line's store reads on L since the last line (xe_nst_d3.tl over
@@ -232,3 +241,4 @@ fn xn_jacct(i: u64) -> u64 {
 fn xn_root_early() -> u64 {
     return sr3_early();
 }
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

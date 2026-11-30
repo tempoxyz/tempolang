@@ -35,7 +35,7 @@ SFULL=$S/node/state_full.tl
 echo 'fn eng_kept_fast() -> u64 { return 0; }' > "$TMPD/kept0.tl"
 # eng_root: the store's own root, which the driver reads only over a disk
 # store (st_fetch 1); full mode has none
-echo 'fn eng_root(out: u64) -> u64 { exit(88); return 0; }' >> "$TMPD/kept0.tl"
+echo 'fn eng_root(out: u64) -> ! { exit(88); return 0; }' >> "$TMPD/kept0.tl"
 # the pipelined validator's store interface (W3) for the driver's pipeline
 # phase: full roots at pp_st_defer and keep the root for
 # pp_st_attach
@@ -87,17 +87,20 @@ fn d_pipe_stat() -> u64 {
     return 0;
 }
 EOF
-  SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
+  # the canaries tests/node/state_disk3 runs (TL_D3_R3_CANARY, TL_D3_R3_PCAN,
+  # TL_V3_PF=9): src-tl/tests/d3_canary.tl in place of the node's no-op seam
+  SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |; s| $S/node/state_disk3_canary_none.tl | $S/tests/d3_canary.tl |")
+  case " $SF " in *" $S/tests/d3_canary.tl "*) ;; *) echo "state_disk/build.sh: no node/state_disk3_canary_none.tl in sources.sh's disk3 list" >&2; exit 1;; esac
   # (the JIT keccak for r3, the roots of TL_D3_R3=1)
   # the front: node/state_api.tl's forwarders, and with TL_V3_PF=1 a
   # prefetch before every block of keys the workload reads
   # (src-tl/tests/d3pf_front.tl); no handler, so no transaction fields
   # (node/state_disk3_pfstub.tl)
   # shellcheck disable=SC2086
-  "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl $S/x86dec.tl $S/crypto/jit_bound.tl $T/mpt.tl $T/state_root.tl $SF \
+  "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl $S/x86dec.tl $S/crypto/jit_bound.tl $T/mpt.tl $T/state_root.tl $SF \
     $S/node/state_disk3_pfstub.tl $S/tests/d3pf_front.tl $S/tests/d3rs_front.tl $S/tests/d3c_front.tl $S/tests/d3w_front.tl "$TMPD/d3_shim.tl" $S/sys.tl ${XSHIM:-} "${DRIVER:-$S/drivers/node_state_disk.tl}" -o "$OUT"
   exit 0
 fi
 # shellcheck disable=SC2086
-"$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
+"$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
   "$SFULL" $S/node/state_api.tl $EXTRA $S/sys.tl ${XSHIM:+$T/pages.tl} ${XSHIM:-} "${DRIVER:-$S/drivers/node_state_disk.tl}" -o "$OUT"

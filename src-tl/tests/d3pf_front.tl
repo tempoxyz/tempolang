@@ -64,7 +64,7 @@ fn dpf_keys() -> u64 {
 
 // The child: admission's reads ahead of each block the parent asks for,
 // until the parent is gone.
-fn dpf_child() -> u64 {
+fn dpf_child() -> ! {
     st_fork_rd = 3;
     let pp = nd_getppid();
     let it = 0;
@@ -239,3 +239,4 @@ fn state_abort() -> u64 { return bk_state_abort(); }
 @span(addr20, 20) fn state_exists(addr20: u64) -> u64 { return bk_state_exists(addr20); }
 @span(addr20, 20) fn state_has_storage(addr20: u64) -> u64 { return bk_state_has_storage(addr20); }
 @span(addr20, 20) fn state_destroy(addr20: u64) -> u64 { return bk_state_destroy(addr20); }
+@kinds("a test or tool driver: compares its IF_ kinds as numbers");

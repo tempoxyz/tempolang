@@ -7,6 +7,8 @@
 // fixed arrays, and the buffers other files read (sh_r, sh_s, sh_buf) as
 // span globals made once by sh_init.
 
+@deterministic;
+
 const FEE_PAYER_MAGIC = 0x78;
 
 var sh_recid: u64;    // y parity of the sender signature (secp256k1 types)
@@ -195,23 +197,28 @@ fn enc_tempo_tail(s: u64) -> u64 {
     return rlp_copy(out20, mem_sl(sh_pkh, 32, 12, 20), 20);
 }
 
+// The address of a 32-byte signing digest: what a signature signs (a
+// transaction's or key authorization's signing hash), not the hash that
+// names a transaction or block.
+unit SigHash;
+
 // Account that approved hash with the primitive or configurable approval in
 // sg_* (PrimitiveSignature::recover_signer / AccountSignature::recover_account);
 // (a, n) is the span the last sig_parse read.
-@rec(DEC_DEP) @span(a, n, hash, 32, out20, 20) fn approval_recover(dep: u64, a: u64, n: u64, hash: u64, out20: u64) -> u64 {
+@rec(DEC_DEP) @span(a, n, hash, 32, out20, 20) fn approval_recover(dep: u64, a: u64, n: u64, hash: SigHash, out20: u64) -> u64 {
     if dep == 0 {
         return 2;                       // never: approvals nest at most twice
     }
-    if sg_prim == SG_SECP {
+    if sg_prim == SigType.Secp {
         return secp256k1_recover(hash, sg_par, sig_fld(a, n, sg_r, 32), sig_fld(a, n, sg_s, 32), out20);
     }
-    if sg_prim == SG_P256 || sg_prim == SG_WEBAUTHN {
+    if sg_prim == SigType.P256 || sg_prim == SigType.WebAuthn {
         let r = sig_fld(a, n, sg_r, 32);
         let s = sig_fld(a, n, sg_s, 32);
         let x = sig_fld(a, n, sg_x, 32);
         let y = sig_fld(a, n, sg_y, 32);
         let e2 = 0;
-        if sg_prim == SG_WEBAUTHN {
+        if sg_prim == SigType.WebAuthn {
             let w = sg_wa_len;
             e2 = webauthn_verify(sig_fld(a, n, sg_wa, w), w, hash, r, s, x, y);
         } else if sg_pre != 0 {
@@ -311,7 +318,7 @@ var sh_cadom: [u8; 36] = "tempo:configurable-account:signature";
         let sg = wadd(pool_v(sigs), k);
         let m = pool_l(sg);
         let sa = pool_span(sg, m);
-        if sig_parse(DEC_DEP, sa, m, SIGM_PRIM) != 0 {
+        if sig_parse(DEC_DEP, sa, m, SigMode.Prim) != 0 {
             return 2;
         }
         let e = approval_recover(dep - 1, sa, m, sh_cdg, sh_cao);
@@ -428,15 +435,15 @@ fn sh_rs_empty(t: u64) -> u64 {
     let f = fld(pool_v(t), T_SIG);
     let n = pool_l(f);
     let a = pool_span(f, n);
-    if sig_parse(DEC_DEP, a, n, SIGM_TEMPO) != 0 {
+    if sig_parse(DEC_DEP, a, n, SigMode.Tempo) != 0 {
         return 2;
     }
     if sg_user == 0 {
         return approval_recover(DEC_DEP, a, n, sh_hash, out20);
     }
     let user = sig_fld(a, n, sg_user, 20);
-    if sg_type == SG_KEYCHAIN2 {
-        mem_st8(sh_kc, 53, 0, SG_KEYCHAIN2);
+    if sg_type == SigType.Keychain2 {
+        mem_st8(sh_kc, 53, 0, SigType.Keychain2);
         rlp_copy(mem_sl(sh_kc, 53, 1, 32), sh_hash, 32);
         rlp_copy(mem_sl(sh_kc, 53, 33, 20), user, 20);
         keccak256(bufaddr(sh_kc), 53, bufaddr(sh_h2));
@@ -464,10 +471,10 @@ fn tx_direct_secp(t: u64) -> u64 {
     }
     let f = fld(pool_v(t), T_SIG);
     let n = pool_l(f);
-    if sig_parse(DEC_DEP, pool_span(f, n), n, SIGM_TEMPO) != 0 {
+    if sig_parse(DEC_DEP, pool_span(f, n), n, SigMode.Tempo) != 0 {
         return 0;
     }
-    if sg_user == 0 && sg_prim == SG_SECP {
+    if sg_user == 0 && sg_prim == SigType.Secp {
         return 1;
     }
     return 0;
@@ -490,28 +497,28 @@ var tk_h2: [u8; 32];    // the V2 hash
     let f = fld(pool_v(t), T_SIG);
     let n = pool_l(f);
     let a = pool_span(f, n);
-    if sig_parse(DEC_DEP, a, n, SIGM_TEMPO) != 0 {
+    if sig_parse(DEC_DEP, a, n, SigMode.Tempo) != 0 {
         return 0;
     }
     if sg_user == 0 {
         return 0;
     }
-    if sg_type == SG_KEYCHAIN2 {
-        mem_st8(sh_kc, 53, 0, SG_KEYCHAIN2);
+    if sg_type == SigType.Keychain2 {
+        mem_st8(sh_kc, 53, 0, SigType.Keychain2);
         rlp_copy(mem_sl(sh_kc, 53, 1, 32), tk_h, 32);
         rlp_copy(mem_sl(sh_kc, 53, 33, 20), sig_fld(a, n, sg_user, 20), 20);
         keccak256(bufaddr(sh_kc), 53, bufaddr(tk_h2));
     } else {
         rlp_copy(tk_h2, tk_h, 32);
     }
-    if sg_prim == SG_SECP {
+    if sg_prim == SigType.Secp {
         if secp256k1_recover(tk_h2, sg_par, sig_fld(a, n, sg_r, 32), sig_fld(a, n, sg_s, 32), out20) != 0 {
             return 0;
         }
-    } else if sg_prim == SG_P256 || sg_prim == SG_WEBAUTHN {
+    } else if sg_prim == SigType.P256 || sg_prim == SigType.WebAuthn {
         p256_address(sig_fld(a, n, sg_x, 32), sig_fld(a, n, sg_y, 32), out20);
     } else {
-        if sg_type != SG_KEYCHAIN2 {
+        if sg_type != SigType.Keychain2 {
             return 0;
         }
         let o = fld(sg_ca, 0);

@@ -23,7 +23,9 @@
 #   xe_kern  ns per transaction of the xe serial kernel
 #            (scripts/engine/xe_kern.sh's binary, built per arm and pad, one
 #            run per account count XK_ACCTS at XK_PF records prefetched,
-#            pinned to CPU); lower is better
+#            pinned to CPU, once per parts value XK_PARTS: one mode
+#            xe_kern-a<accounts> with the default parts 7, else one mode
+#            xe_kern-a<accounts>-p<parts> per value); lower is better
 #   xe_sys   scripts/engine/xe_sys.sh with N=1 per run (the build inside it
 #            takes the arm's layout), one mode per summary config,
 #            ns_med; lower is better. XS_BENCHES (default "probe bal"),
@@ -50,7 +52,8 @@
 #      the same ref twice A/Bs them), ENV_A / ENV_B (run environment, as
 #      ab.sh's), WORK (default ~/bench-box), REPLAY_CORES, BLOCKS, TXS,
 #      SYNTH_ACCOUNTS (as ab.sh's), CPU (xe_kern's core, default 2), XK_TXS
-#      (1000000), XK_ACCTS ("20000"), XK_PF (8), XK_HUGE (1: 2 MiB pages
+#      (1000000), XK_ACCTS ("20000"), XK_PF (8), XK_PARTS ("7": xe_kern's
+#      parts argument; e.g. "7 0" measures both), XK_HUGE (1: 2 MiB pages
 #      when sudo -n can reserve them), BUILD_PAR (parallel builds, default
 #      4), BUILD_ONLY=1, SHUFFLE_SEED (default 1), SERVER_ID (the box's
 #      id, printed in the header with each run's MHz), ANNOTATE (function
@@ -70,7 +73,7 @@ WORK=${WORK:-$HOME/bench-box}; N=${N:-8}; MODES=${MODES:-replay xe_kern}
 P=$(nproc); RC=${REPLAY_CORES:-$([ "$P" -ge 16 ] && echo 16 || echo "$P")}
 BLOCKS=${BLOCKS:-200}; TXS=${TXS:-16000}; SACC=${SYNTH_ACCOUNTS:-100000}
 LAYOUT_A=${LAYOUT_A:-}; LAYOUT_B=${LAYOUT_B:-}; ENV_A=${ENV_A:-}; ENV_B=${ENV_B:-}
-CPU=${CPU:-2}; XK_TXS=${XK_TXS:-1000000}; XK_ACCTS=${XK_ACCTS:-20000}; XK_PF=${XK_PF:-8}; XK_HUGE=${XK_HUGE:-1}
+CPU=${CPU:-2}; XK_TXS=${XK_TXS:-1000000}; XK_ACCTS=${XK_ACCTS:-20000}; XK_PF=${XK_PF:-8}; XK_PARTS=${XK_PARTS:-7}; XK_HUGE=${XK_HUGE:-1}
 BUILD_PAR=${BUILD_PAR:-4}; SHUFFLE_SEED=${SHUFFLE_SEED:-1}; PERF=${PERF:-0}; PERF_MOD=${PERF_MOD:-u}
 PERF_EVENTS=${PERF_EVENTS:-cycles instructions ex_ret_ops op_cache_hit_miss.all_op_cache_accesses op_cache_hit_miss.op_cache_miss ic_tag_hit_miss.all_instruction_cache_accesses ic_tag_hit_miss.instruction_cache_miss ic_fetch_stall.ic_stall_any ic_fetch_stall.ic_stall_back_pressure ic_fetch_stall.ic_stall_dq_empty de_no_dispatch_per_slot.no_ops_from_frontend de_no_dispatch_per_slot.backend_stalls de_no_dispatch_per_slot.smt_contention ls_not_halted_cyc branch-misses ex_ret_brn_misp bp_l1_tlb_miss_l2_tlb_miss}
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
@@ -79,6 +82,7 @@ if [ -z "${PADS:-}" ]; then
     PADS=$(awk -v k="$K" -v s="${PAD_SEED:-1}" 'BEGIN { srand(s); printf "0"; n = 1; while (n < k) { p = 16 * int(1 + rand() * 255); if (!(p in u)) { u[p] = 1; printf " %d", p; n++ } } }')
   else PADS="0 16 32 48"; fi
 fi
+for p in $XK_PARTS; do case $p in *[!0-9]*) echo "layout-ab.sh: parts $p is not a number" >&2; exit 2;; esac; done
 for p in $PADS; do case $p in *[!0-9]*) echo "layout-ab.sh: pad $p is not a number" >&2; exit 2;; esac; done
 lay_of() { if [ "$1" = a ]; then echo "$LAYOUT_A"; else echo "$LAYOUT_B"; fi; }
 env_of() { if [ "$1" = a ]; then echo "$ENV_A"; else echo "$ENV_B"; fi; }
@@ -156,7 +160,7 @@ ID=$(date -u +%Y%m%dT%H%M%SZ)-layout-${SA:0:8}-${SB:0:8}; O=$WORK/runs/$ID; mkdi
   echo "layout-ab a=$A ($SA)${CA:+ tl0c: $(sha256sum < "$CA" | cut -c1-12)}${LAYOUT_A:+ layout: $LAYOUT_A}${ENV_A:+ env: $ENV_A} b=$B ($SB)${CB:+ tl0c: $(sha256sum < "$CB" | cut -c1-12)}${LAYOUT_B:+ layout: $LAYOUT_B}${ENV_B:+ env: $ENV_B}"
   echo "server id=${SERVER_ID:-unset} mhz_all=$(mhz "0-$((P - 1))") mhz_replay=$(mhz "0-$((RC - 1))") mhz_xe=$(mhz "$CPU") max_mhz=$(( $(cat /sys/devices/system/cpu/cpu$CPU/cpufreq/cpuinfo_max_freq 2> /dev/null || echo 0) / 1000 ))"
   echo "box host=$(hostname) cpus=$P mem_gb=$(free -g | awk '/^Mem/ { print $2 }') cpu=\"$(awk -F': ' '/^model name/ { print $2; exit }' /proc/cpuinfo)\" kernel=$(uname -r) governor=$(cat /sys/devices/system/cpu/cpu$CPU/cpufreq/scaling_governor 2> /dev/null || echo unknown)"
-  echo "settings N=$N pads=\"$PADS\" modes=\"$MODES\" replay_cores=$RC synth=${BLOCKS}x$TXS/$SACC xe_kern=cpu$CPU/txs$XK_TXS/accts\"$XK_ACCTS\"/pf$XK_PF/huge$XK_HUGE perf=$PERF"
+  echo "settings N=$N pads=\"$PADS\" modes=\"$MODES\" replay_cores=$RC synth=${BLOCKS}x$TXS/$SACC xe_kern=cpu$CPU/txs$XK_TXS/accts\"$XK_ACCTS\"/pf$XK_PF$([ "$XK_PARTS" = 7 ] || echo "/parts$(echo $XK_PARTS | tr ' ' ,)")/huge$XK_HUGE perf=$PERF"
 } | tee "$O/header"
 for arm in a b; do for pad in $PADS; do
   d=$(bin_of "$arm" "$pad"); echo "bin $arm pad=$pad $(for x in nf xkb; do [ -x "$d/$x" ] && printf '%s=%s bytes=%s ' "$x" "$(sha256sum < "$d/$x" | cut -c1-12)" "$(stat -c %s "$d/$x")"; done)"
@@ -214,15 +218,16 @@ xe_kern_prep() {
   fi
 }
 xe_kern() { # xe_kern <arm> <pad> <round>
-  local arm=$1 pad=$2 r=$3 a line ns v
-  for a in $XK_ACCTS; do
-    v=1
-    pre "$O/xe_kern-a$a-$arm-$pad-$r.perf"
-    line=$(env $(env_of "$arm") "${PRE[@]}" taskset -c "$CPU" "$(bin_of "$arm" "$pad")/xkb" 0 "$XK_TXS" "$a" "$XK_PF" 7 "$XK_HUGE" 1 1 1 0 2>&1 | grep '^xe_kern bench=kernel' | tail -1) || v=0
+  local arm=$1 pad=$2 r=$3 a pp mo line ns v
+  for a in $XK_ACCTS; do for pp in $XK_PARTS; do
+    # the mode: xe_kern-a<accounts>, with -p<parts> unless XK_PARTS is the default 7
+    v=1; mo=xe_kern-a$a; [ "$XK_PARTS" = 7 ] || mo=$mo-p$pp
+    pre "$O/$mo-$arm-$pad-$r.perf"
+    line=$(env $(env_of "$arm") "${PRE[@]}" taskset -c "$CPU" "$(bin_of "$arm" "$pad")/xkb" 0 "$XK_TXS" "$a" "$XK_PF" "$pp" "$XK_HUGE" 1 1 1 0 < /dev/null 2>&1 | grep '^xe_kern bench=kernel' | tail -1) || v=0
     ns=$(echo "$line" | tr ' ' '\n' | sed -n 's/^ns_tx=//p'); [ -n "$ns" ] || { ns=0; v=0; }
     echo "$line" | grep -q ' inv=0' || v=0
-    echo "xe_kern-a$a $arm $pad $r $ns $v $(echo "$line" | tr ' ' '\n' | grep -E '^(huge|ok|inv)=' | paste -sd' ' -) mhz=$(mhz "$CPU")" | tee -a "$RES"
-  done
+    echo "$mo $arm $pad $r $ns $v $(echo "$line" | tr ' ' '\n' | grep -E '^(huge|ok|inv)=' | paste -sd' ' -) mhz=$(mhz "$CPU")" | tee -a "$RES"
+  done; done
 }
 
 # --- xe_sys: the script itself, its build at the arm's layout ---
@@ -258,7 +263,7 @@ annotate() { # annotate <arm>
   [ -s "$d/xkb.syms" ] || { echo "layout-ab.sh: no syms for arm $arm" >&2; return 0; }
   for e in ${ANN_EVENTS:-cycles:u}; do
     ef=$(echo "$e" | tr -c 'A-Za-z0-9_.\n' '_')
-    env $(env_of "$arm") perf record -q -o "$O/annotate-$arm-$ef.data" -e "$e" -- taskset -c "$CPU" "$d/xkb" 0 "$XK_TXS" "$(echo $XK_ACCTS | cut -d' ' -f1)" "$XK_PF" 7 "$XK_HUGE" 1 1 1 0 > /dev/null 2>&1 || { echo "layout-ab.sh: perf record $e failed" >&2; continue; }
+    env $(env_of "$arm") perf record -q -o "$O/annotate-$arm-$ef.data" -e "$e" -- taskset -c "$CPU" "$d/xkb" 0 "$XK_TXS" "$(echo $XK_ACCTS | cut -d' ' -f1)" "$XK_PF" "$(echo $XK_PARTS | cut -d' ' -f1)" "$XK_HUGE" 1 1 1 0 > /dev/null 2>&1 || { echo "layout-ab.sh: perf record $e failed" >&2; continue; }
     perf script -i "$O/annotate-$arm-$ef.data" -F ip 2> /dev/null | awk '{ c[$1]++ } END { for (a in c) print a, c[a] }' > "$O/annotate-$arm-$ef.ips"
     for fn in $ANNOTATE; do
       # [lo, hi): the function's address and the next one's

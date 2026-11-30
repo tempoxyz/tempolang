@@ -516,3 +516,4 @@ fn main() -> u64 {
     tb_eflush();
     return tb_fail;
 }
+@kinds("a test or tool driver: compares its JB_ kinds as numbers");
