@@ -111,8 +111,8 @@ var xsv_n_snd: u64;                  // v0: senders the feed found
 @span(return, XR_SZ) fn xe_src_rec(r: u64) -> u64 {
     if XSV_ADM == 1 {
         if xin_src_on() == 1 {
-            // admission's pool slab (xe_adm.tl xad_rec's layout)
-            return mem_sl(xm_at(XM_R_RECS, XAD_MEMB), XAD_MEMB, XR_SZ * (r & XAD_PMK), XR_SZ);
+            // admission's pool slab (xe_adm.tl xad_rec)
+            return xe_adm_rec(r);
         }
     }
     if xsv_slab == 0 || r >= XSV_N {
@@ -125,11 +125,11 @@ var xsv_n_snd: u64;                  // v0: senders the feed found
 @span(return, n) fn xe_src_raw(r: u64, n: u64) -> u64 {
     if XSV_ADM == 1 {
         if xin_src_on() == 1 {
-            // admission's raw cells (xe_adm.tl xad_raw's layout)
+            // admission's raw cells (xe_adm.tl xad_raw)
             if n > XAD_RAWC {
                 exit(70);
             }
-            return mem_sl(xm_at(XM_R_RECS, XAD_MEMB), XAD_MEMB, XAD_SLABB + XAD_RAWC * (r & XAD_PMK), n);
+            return mem_sl(xe_adm_raw(r), XAD_RAWC, 0, n);
         }
     }
     if xsv_rawa == 0 || r >= XSV_N || n > XSV_RAWC {

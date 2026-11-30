@@ -55,7 +55,8 @@
 // (node/val_harness.tl vh_fork_idle): a worker's answer then waits for
 // admission alone, not for the leader's next step between its proposals.
 // It owns the worker rings' consumer ends, the ready ring's producer end
-// and the fin ring's consumer end, and pool slots 0 .. XAD_POOL - XIN_GEN
+// and the fin ring's consumer end, and pool slots 0 .. xin_alo (the pool's
+// slots, xe_adm_cap(), less XIN_GEN)
 // (and footprint slots below XIN_FPA); the consensus process keeps the top
 // XIN_GEN slots for the general records it pools from its mempool (xe_adm.tl
 // xe_adm_part: two admissions over one slab, never the same slot) and frees
@@ -82,13 +83,11 @@ const XIN_RAWS = 2048;         // a staged raw transaction's room (XFE_MAXRAW)
 const XIN_RAWB = 524288;       // XFE_B * XIN_RAWS
 const XIN_IDB = 262144;        // XIN_N * XFE_IDMAX
 const XIN_ANS = 4096;          // an answer's room
-const XIN_QN = 131072;         // the ready and fin rings' u32 refs (XAD_POOL)
+const XIN_QN = XAD_PMAX;       // the ready and fin rings' u32 refs at most (xin_qn: the pool's slots, a power of two)
 const XIN_R_INCL = 14;         // a verdict of xe_in's: the head shows it included (pl_admit's replay error)
-const XIN_FULL = 126976;       // pooled refs from which a hot request is answered "txpool is full" (XAD_POOL - XIN_N)
 const XIN_RAP = 3;             // admission's own process's role (TL_XE_ADM_PROC=1)
 const XIN_GEN = 16384;         // with it: the pool slots the consensus process keeps for general records (the top ones)
 const XIN_FPA = 8192;          // and the footprint slots admission's process takes (the rest are the consensus process's)
-const XIN_ALO = 114688;        // XAD_POOL - XIN_GEN: refs below are admission's process's
 const XIN_RQN = 16384;         // the request ring's entries (xe_seam_node.tl XSN_RQE bytes each)
 const XIN_C_HEAD = 512;        // control page: the leader's head facts: seq @512, timestamp @520, gas limit @528, number @536
 const XIN_C_A = 2560;          // admission's process's counters (its own lines): 16 words
@@ -108,6 +107,12 @@ var xin_q: [u64; 16];          // worker s's ring and arena ids
 var xin_a: [u64; 16];
 var xin_rq: u64;               // the ready ring (A->L) and the fin ring (L->A): u32 refs
 var xin_fq: u64;
+// The pool's size (xe_seam_node.tl xe_adm_size, chosen in xin_init before
+// any fork, so every role holds the same values).
+var xin_cap: u64;              // the pool's slots
+var xin_qn: u64;               // the ready and fin rings' entries: the power of two at least xin_cap
+var xin_alo: u64;              // xin_cap - XIN_GEN: refs below are admission's process's (with xin_aon)
+var xin_full: u64;             // xin_cap - XIN_N: xin_full_at()
 var xin_ctl: u64;              // 4096 shared bytes: version, chain, gtx, gzero, gfloor, pooled
 var xin_role: u64;             // this process: 0 none, 1 admission and the leader (only the leader when xin_aon), 2 a worker, 3 admission's own process
 var xin_aon: u64;              // 1: admission in a process of its own (the default; TL_XE_ADM_PROC=0 clears it)
@@ -182,92 +187,55 @@ const XIN_C_FLT = 1024;        // control page: worker s's page faults since its
 // 0 at run time, a value the compiler cannot fold, so the stores stay.
 var xin_z: u64;
 var xin_popd: u64;             // 1 once xin_pop_tables ran (the first drain)
-@insns(68724)
+@insns(237179)
 fn xin_pop_tables() -> u64 {
+    // the pending and debit tables: the homes in use and a probe run past
+    // the last (xe_adm.tl xad_hm: the pool's size picks them)
+    let e = 2 * ((xad_hmp & XAD_PTM) + 1 + XAD_PCAP);
     let i = 0;
-    while i < 1048576 fuel 1048576 {
+    while i < e && i < XAD_PTW fuel 8192 {
         xad_pt[i] = xad_pt[i] ^ xin_z;
         i = i + 512;
     }
-    xad_pt[1048575] = xad_pt[1048575] ^ xin_z;
+    e = 4 * ((xad_hmd & XAD_DTM) + 1 + XAD_PCAP);
     i = 0;
-    while i < 2097152 fuel 2097152 {
+    while i < e && i < XAD_DTW fuel 16384 {
         xad_dt[i] = xad_dt[i] ^ xin_z;
         i = i + 512;
     }
-    xad_dt[2097151] = xad_dt[2097151] ^ xin_z;
+    // per pool slot: the pool's slots; the rings: their mask's
+    e = xe_adm_cap();
     i = 0;
-    while i < 131072 fuel 131072 {
+    while i < e && i < XAD_PMAX fuel 1024 {
         xad_fs[i] = xad_fs[i] ^ xin_z;
-        i = i + 512;
-    }
-    xad_fs[131071] = xad_fs[131071] ^ xin_z;
-    i = 0;
-    while i < 131072 fuel 131072 {
         xad_live[i] = xad_live[i] ^ xin_z;
-        i = i + 512;
-    }
-    xad_live[131071] = xad_live[131071] ^ xin_z;
-    i = 0;
-    while i < 131072 fuel 131072 {
         xad_nlo[i] = xad_nlo[i] ^ xin_z;
-        i = i + 512;
-    }
-    xad_nlo[131071] = xad_nlo[131071] ^ xin_z;
-    i = 0;
-    while i < 131072 fuel 131072 {
         xad_nhi[i] = xad_nhi[i] ^ xin_z;
+        xad_fpr[i] = xad_fpr[i] ^ xin_z;
+        xsa_pr[i] = xsa_pr[i] ^ xin_z;
         i = i + 512;
     }
-    xad_nhi[131071] = xad_nhi[131071] ^ xin_z;
+    e = (xe_adm_qmk() & XAD_PMK) + 1;
     i = 0;
-    while i < 131072 fuel 131072 {
+    while i < e && i < XAD_PMAX fuel 1024 {
         xad_rdq[i] = xad_rdq[i] ^ xin_z;
-        i = i + 512;
-    }
-    xad_rdq[131071] = xad_rdq[131071] ^ xin_z;
-    i = 0;
-    while i < 131072 fuel 131072 {
         xad_lq[i] = xad_lq[i] ^ xin_z;
+        xsa_q[i] = xsa_q[i] ^ xin_z;
         i = i + 512;
     }
-    xad_lq[131071] = xad_lq[131071] ^ xin_z;
     i = 0;
     while i < 16384 fuel 16384 {
         xad_fps[i] = xad_fps[i] ^ xin_z;
         i = i + 512;
     }
     xad_fps[16383] = xad_fps[16383] ^ xin_z;
+    e = xe_adm_cap();
     i = 0;
-    while i < 131072 fuel 131072 {
-        xad_fpr[i] = xad_fpr[i] ^ xin_z;
-        i = i + 512;
-    }
-    xad_fpr[131071] = xad_fpr[131071] ^ xin_z;
-    i = 0;
-    while i < 131072 fuel 131072 {
-        xsa_q[i] = xsa_q[i] ^ xin_z;
-        i = i + 512;
-    }
-    xsa_q[131071] = xsa_q[131071] ^ xin_z;
-    i = 0;
-    while i < 131072 fuel 131072 {
-        xsa_pr[i] = xsa_pr[i] ^ xin_z;
-        i = i + 512;
-    }
-    xsa_pr[131071] = xsa_pr[131071] ^ xin_z;
-    i = 0;
-    while i < 131072 fuel 131072 {
+    while i < e && i < XAD_PMAX fuel 128 {
         xsa_st[i] = xsa_st[i] ^ (xin_z & 255);
-        i = i + 4096;
-    }
-    xsa_st[131071] = xsa_st[131071] ^ (xin_z & 255);
-    i = 0;
-    while i < 131072 fuel 131072 {
         xsa_try[i] = xsa_try[i] ^ (xin_z & 255);
         i = i + 4096;
     }
-    xsa_try[131071] = xsa_try[131071] ^ (xin_z & 255);
     return 0;
 }
 
@@ -318,16 +286,27 @@ fn xin_init(k: u64) -> u64 {
     if xin_aon == 1 {
         ar = XIN_RAP;
     }
+    xe_adm_size();
     if xai_plan(2 * acap) != 0 || xe_adm_plan() != 0 || xe_fe_plan(n) != 0 || xs_plan(XFP_KCAP, XFP_WCAP) != 0 || xm_open(XO_POP) != 0 || xai_init(acap, wadd(imp_now_us(), 7)) != 0 {
         return 0;
     }
+    // the pool's size (xe_adm_plan chose it): the split, the rings, the
+    // workers' threshold
+    let pn = xe_adm_size();
+    if pn < XIN_GEN + XIN_N || pn > XAD_PMAX {
+        return 0;
+    }
+    xin_cap = pn;
+    xin_alo = pn - XIN_GEN;
+    xin_full = pn - XIN_N;
+    xin_qn = xad_p2m(pn) + 1;
     xs_open(XFP_KCAP, XFP_WCAP);
     xin_ctl = nd_mmap_shared(4096);
     // nobody sleeps on these two (each side polls them in its loop): no
     // fence in their publish or release, so the leader's calls stay
     // allocation-free (xo_fence's first use maps its page)
-    xin_rq = xq_new(XIN_QN, 4, ar, XIN_RA, XQ_O_NOFENCE);
-    xin_fq = xq_new(XIN_QN, 4, XIN_RA, ar, XQ_O_NOFENCE);
+    xin_rq = xq_new(xin_qn, 4, ar, XIN_RA, XQ_O_NOFENCE);
+    xin_fq = xq_new(xin_qn, 4, XIN_RA, ar, XQ_O_NOFENCE);
     if xin_rq == XQ_NONE || xin_fq == XQ_NONE {
         return 0;
     }
@@ -470,7 +449,7 @@ fn xin_achild(pp: u64) -> u64 {
     xm_attach((1 << XM_R_RECS) | (1 << XM_R_FP) | (1 << XM_R_AIX));
     xe_adm_open();
     xe_adm_tfix();
-    if xe_adm_part(0, XIN_ALO, 0, XIN_FPA) != 0 || xsn_ap_on() != 0 {
+    if xe_adm_part(0, xin_alo, 0, XIN_FPA) != 0 || xsn_ap_on() != 0 {
         rt_fatal(97);
     }
     xin_role = 3;
@@ -527,7 +506,7 @@ fn xin_role_a() -> u64 {
     if xin_aon == 1 {
         // the general records only: the top XIN_GEN slots (its role stays
         // 1, the leader's; xin_aon says admission runs elsewhere)
-        if xe_adm_part(XIN_ALO, XAD_POOL, XIN_FPA, XFP_NS) != 0 {
+        if xe_adm_part(xin_alo, xin_cap, XIN_FPA, XFP_NS) != 0 {
             rt_fatal(97);
         }
     }
@@ -556,7 +535,34 @@ fn xin_role_a() -> u64 {
     return xin_fq;
 }
 
-// Admission's pooled count as it last published it.
+// The count from which a front worker answers a hot request "txpool is
+// full" at once (xin_stage): when the control page's word at +40 is at
+// least this. That word is xe_adm_pooled() of the process that admits hot
+// records, rewritten after each of its steps, so it counts pool slots that
+// process does not have free:
+//   TL_XE_ADM_PROC=0 (admission in the consensus process): every pooled ref
+//     of the one admission (hot records and the general records of
+//     xin_mfeed) out of the pool's xin_cap slots;
+//   admission's own process (the default): its pooled hot refs plus the
+//     consensus process's XIN_GEN general slots, counted full whether used
+//     or not (xe_adm_part leaves them off its free stack), out of xin_cap.
+// So the threshold is xin_cap - XIN_N in both modes: a ring's worth of
+// slots (XIN_N, a worker's records in flight) short of full; in admission's
+// own process that is xin_cap - XIN_GEN - XIN_N of its own refs. 0 before
+// xin_init sized the pool.
+@insns(8)
+@total fn xin_full_at() -> u64 {
+    return xin_full;
+}
+
+// The pool's slots (0 before xin_init).
+@insns(8)
+@total fn xin_pool_cap() -> u64 {
+    return xin_cap;
+}
+
+// Admission's pooled count as it last published it (the control page's
+// word at +40: xin_full_at says what it counts).
 @insns(29)
 fn xin_pooled() -> u64 {
     if xin_on != 1 {
@@ -710,7 +716,7 @@ fn xin_take_facts() -> u64 {
         xe_fe_drop_last();
         return 0;
     }
-    if load64(xin_ctlp() + 40) >= XIN_FULL {
+    if load64(xin_ctlp() + 40) >= xin_full_at() {
         // admission's pool nearly full: "txpool is full" at once, no hold
         hd_copy(mem_sl(xin_idp(p), XFE_IDMAX, 0, idn), mem_sl(xe_fe_idp(i), XFE_IDMAX, 0, idn), idn);
         xe_fe_drop_last();
@@ -1432,7 +1438,7 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
     na_eput(47);
     na_enum(wadd(xin_sv(ap, 3, xin_n_fin), xin_lfin));
     na_eput(47);
-    na_enum(wadd(xin_sv(ap, 4, 0), wsub(xe_adm_pooled(), wmul(ap, XIN_ALO))));
+    na_enum(wadd(xin_sv(ap, 4, 0), wsub(xe_adm_pooled(), wmul(ap, xin_alo))));
     // refusals by code (xe_adm.tl XAD_R_*), the nonzero ones as code:count
     // page faults: this process's (admission, the leader, the rest of the
     // consensus process) since the last line, then the workers' since their
@@ -1551,7 +1557,7 @@ var xin_m_ap: [u8; 64] = " ap cpu/wait/fwd/ask/askd/fill/ref/tok/sp/sd/ev/pass/n
 // fin ring's refs freed, every worker's ring admitted (xin_drain1: its
 // waits and forwards), the admitted refs on the ready ring, the pooled
 // count for the workers (with the leader's XIN_GEN slots counted full, so
-// the workers' XIN_FULL keeps its meaning), the counters. What it did.
+// the workers' xin_full_at() keeps its meaning), the counters. What it did.
 fn xin_astep() -> u64 {
     if xin_role != 3 {
         return 0;
@@ -1826,7 +1832,7 @@ fn xin_lready() -> u64 {
 // The leader: 1 when ref r is one of its own general records (pooled and
 // freed here), not admission's process's.
 @total fn xin_lown(r: u64) -> u64 {
-    if xin_role == 1 && xin_aon == 1 && r >= XIN_ALO {
+    if xin_role == 1 && xin_aon == 1 && r >= xin_alo {
         return 1;
     }
     return 0;
@@ -1845,7 +1851,7 @@ fn xin_lfree(r: u64) -> u64 {
 // never frees the pending debit of a transaction whose block the cell
 // does not show yet.
 fn xin_lref(r: u64) -> u64 {
-    if xin_role != 1 || xin_aon != 1 || r >= XIN_ALO {
+    if xin_role != 1 || xin_aon != 1 || r >= xin_alo {
         return 0;
     }
     // the sender's index in admission's account index (shared, its one
@@ -1881,7 +1887,7 @@ fn xin_lref(r: u64) -> u64 {
     let i = 0;
     while i < n && i < XIN_QN fuel XIN_QN {
         let r = xe_ld32(refs + i * 4) & XAD_PMK;
-        if r < XIN_ALO {
+        if r < xin_alo {
             let x = xe_src_rec(r);
             if (xr_flags(x) & XR_F_SENDER) != 0 {
                 xsn_kv_put(XSN_T_SEEN, x + XR_SEEN, load64(x + XR_VB), now);
@@ -1903,7 +1909,7 @@ fn xin_lts() -> u64 {
 // The leader: admission's ref r back on its queue (its block not
 // finalized): its seen value, if put, taken back.
 fn xin_lback(r: u64) -> u64 {
-    if xin_role != 1 || xin_aon != 1 || r >= XIN_ALO {
+    if xin_role != 1 || xin_aon != 1 || r >= xin_alo {
         return 0;
     }
     let x = xe_src_rec(r);

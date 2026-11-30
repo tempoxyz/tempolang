@@ -886,13 +886,15 @@ fn main() -> u64 {
         xt_load();
     }
     xt_vary = 1;
-    if xm_plan(XM_R_RECS, XAD_MEMB, 2097152) != 0 || xm_plan(XM_R_FP, XFP_REGB, 2097152) != 0 || xs_plan(65536, 1024) != 0 {
+    if xm_plan(XM_R_RECS, XAD_PMIN * XAD_SLOTB, 2097152) != 0 || xm_plan(XM_R_FP, XFP_REGB, 2097152) != 0 || xs_plan(65536, 1024) != 0 {
         return xt_fail(1);
     }
     if xm_open(XO_POP) != 0 || xs_open(65536, 1024) != 0 {
         return xt_fail(2);
     }
-    xe_adm_init(xm_at(XM_R_RECS, XAD_MEMB));
+    if xe_adm_init(xm_at(XM_R_RECS, XAD_PMIN * XAD_SLOTB), XAD_PMIN * XAD_SLOTB, XAD_PMIN) != 0 {
+        return xt_fail(3);
+    }
     if xe_adm_fp_init() != 0 || xe_adm_fpcount(3) != XFP_NS {
         return xt_fail(3);
     }
