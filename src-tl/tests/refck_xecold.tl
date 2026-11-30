@@ -26,8 +26,10 @@
 //   apply b: L emits b's range (DEL first, then the account group ABAL,
 //            ANONCE, ACH, then ACC whenever the commitment is nonzero or
 //            changes, then the slot write; old values from xc_fill), r3
-//            takes it (xr3_block, r3_close, r3_root) and the cold tier
-//            applies it (xc_block)
+//            takes it (a prefix cut at a record boundary the op picks as
+//            an xr3_part piece when the range follows the last one r3
+//            took, the rest by xr3_block; r3_close, r3_root) and the cold
+//            tier applies it (xc_block)
 //   U:       a fork switch undoes the newest pending range (xc_undo); a
 //            range with a DEL must be refused (IF_INVALID) and the state
 //            must not change; r3 takes the reverse diff as a block
@@ -193,6 +195,8 @@ var rk_naccrm: u64;    // ranges with an ACC after a removing group
 var rk_ndel: u64;      // ranges with a DEL then writes of the same owner
 var rk_ncommit: u64;
 var rk_nr3: u64;
+var rk_nparts: u64;
+var rk_r3end: u64;       // where the last range r3 took ends      // apply ranges posted to r3 in two pieces
 
 var rk_m_head: [u8; 32] = "refck_xecold: REJECT phase=";
 var rk_m_ph: [u8; 48] = "gen apply undo redo refuse backtrack ";
@@ -204,6 +208,7 @@ var rk_m_root: [u8; 16] = "root";
 var rk_m_r3: [u8; 16] = "r3root";
 var rk_m_r3e: [u8; 16] = "r3error";
 var rk_m_xr3: [u8; 16] = "xr3_block";
+var rk_m_xr3p: [u8; 16] = "xr3_part";
 var rk_m_xcb: [u8; 16] = "xc_block";
 var rk_m_xcu: [u8; 16] = "xc_undo";
 var rk_m_ref: [u8; 32] = "refuse.accepted";
@@ -795,9 +800,51 @@ var rk_m_rel: [u8; 16] = "release";
     if rk_can == 5 && ph == PH_APPLY && n > 0 {
         n = n - 1;
     }
-    if xr3_block(p, rk_goff[g], n) != 0 {
+    let off = rk_goff[g];
+    if ph == PH_APPLY && n > 1 && off == rk_r3end {
+        // (only when the range follows the last one r3 took: pieces go in
+        // ring order; a range after one the search put back goes whole)
+        // a prefix of the range goes out first as a piece (xr3_part: L's
+        // phase-A slices), cut at a record boundary the op picks, then the
+        // rest at the close (xr3_block)
+        let nb = 0;
+        let i = 0;
+        while i < n fuel 4096 {
+            let t = xr3_span(wadd(off, i), wadd(off, n));
+            if t == 0 {
+                break;
+            }
+            i = i + t;
+            if i < n {
+                nb = nb + 1;
+            }
+        }
+        if nb > 0 {
+            let want = 1 + rk_lastop % (nb + 1);
+            let cut = 0;
+            let seen = 0;
+            i = 0;
+            while i < n && seen < want fuel 4096 {
+                let t = xr3_span(wadd(off, i), wadd(off, n));
+                if t == 0 {
+                    break;
+                }
+                i = i + t;
+                seen = seen + 1;
+                cut = i;
+            }
+            if cut < n && seen == want {
+                if xr3_part(p, off, wadd(off, cut)) != 0 {
+                    rk_fail(ph, bufaddr(rk_m_xr3p), g);
+                }
+                rk_nparts = rk_nparts + 1;
+            }
+        }
+    }
+    if xr3_block(p, off, n) != 0 {
         rk_fail(ph, bufaddr(rk_m_xr3), g);
     }
+    rk_r3end = wadd(off, n);
     r3_close(p, rk_bn);
     let e = r3_root(rk_bn, bufaddr(rk_r3r));
     rk_bn = rk_bn + 1;
@@ -982,11 +1029,6 @@ var rk_m_rel: [u8; 16] = "release";
     if state_revert(rk_fcp[d]) != IF_OK {
         rk_fail(PH_BACK, bufaddr(rk_m_jr), d);
     }
-    if rk_code != rk_fc[d] {
-        let g = rk_diff(rk_code, rk_fc[d]);
-        rk_r3(g, rk_fc[d], PH_BACK);
-    }
-    rk_code = rk_fc[d];
     rk_pn = rk_fpn[d];
     rk_gn = rk_fgn[d];
     rk_np = rk_fnp[d];
@@ -1003,6 +1045,14 @@ var rk_m_rel: [u8; 16] = "release";
         rk_remat(rk_redo[i]);
         i = i + 1;
     }
+    // r3 last: its reverse block then ends where the next range starts
+    if rk_code != rk_fc[d] {
+        let g = rk_diff(rk_code, rk_fc[d]);
+        rk_r3(g, rk_fc[d], PH_BACK);
+        rk_pn = rk_fpn[d];
+        rk_gn = rk_fgn[d];
+    }
+    rk_code = rk_fc[d];
     rk_tail();
     rk_abs(rk_code, PH_BACK, 0);
     rk_nback = rk_nback + 1;
@@ -1342,6 +1392,7 @@ var rk_gap: [u64; 12];
     mv_put(' '); mv_put('d'); mv_put('e'); mv_put('l'); mv_put('_'); mv_put('w'); mv_put('='); mv_num(rk_ndel);
     mv_put(' '); mv_put('r'); mv_put('3'); mv_put('_'); mv_put('c'); mv_put('l'); mv_put('o'); mv_put('s'); mv_put('e'); mv_put('s'); mv_put('='); mv_num(rk_nr3);
     mv_put(' '); mv_put('m'); mv_put('a'); mv_put('p'); mv_put('s'); mv_put('='); mv_num(rk_nstates);
+    mv_put(' '); mv_put('p'); mv_put('a'); mv_put('r'); mv_put('t'); mv_put('s'); mv_put('='); mv_num(rk_nparts);
     mv_put(10);
     return 0;
 }
@@ -1413,7 +1464,7 @@ var rk_gap: [u64; 12];
     rk_line(mode, a2);
     mv_flush();
     // coverage: the cases the bound claims must occur
-    if mode == 0 && (rk_napply == 0 || rk_naccrm == 0 || rk_ndel == 0) {
+    if mode == 0 && (rk_napply == 0 || rk_naccrm == 0 || rk_ndel == 0 || rk_nparts == 0) {
         return 3;
     }
     if mode == 0 && a2 >= 2 && (rk_nundo == 0 || rk_nref == 0) {
