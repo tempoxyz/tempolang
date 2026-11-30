@@ -469,6 +469,36 @@ check0 < tests/safety/ok_span_down.tl => tests/safety/ok_span_down.report
 !1 check0 < tests/safety/reject_span_fit_scaled.tl => tests/safety/reject_span_fit_scaled.report
 build0 < tests/safety/ok_span_fit.tl
 check0 < tests/safety/ok_span_fit.tl => tests/safety/ok_span_fit.report
+!1 build0 < tests/safety/reject_cstr_written.tl => tests/safety/reject_cstr_written.out
+!1 check0 < tests/safety/reject_cstr_written.tl => tests/safety/reject_cstr_written.report
+!1 build0 < tests/safety/reject_cstr_full.tl => tests/safety/reject_cstr_full.out
+!1 check0 < tests/safety/reject_cstr_full.tl => tests/safety/reject_cstr_full.report
+!1 build0 < tests/safety/reject_cstr_long.tl => tests/safety/reject_cstr_long.out
+!1 check0 < tests/safety/reject_cstr_long.tl => tests/safety/reject_cstr_long.report
+!1 build0 < tests/safety/reject_cstr_alias.tl => tests/safety/reject_cstr_alias.out
+!1 check0 < tests/safety/reject_cstr_alias.tl => tests/safety/reject_cstr_alias.report
+!1 build0 < tests/safety/reject_cstr_dst.tl => tests/safety/reject_cstr_dst.out
+!1 check0 < tests/safety/reject_cstr_dst.tl => tests/safety/reject_cstr_dst.report
+!1 build0 < tests/safety/reject_cstr_step.tl => tests/safety/reject_cstr_step.out
+!1 check0 < tests/safety/reject_cstr_step.tl => tests/safety/reject_cstr_step.report
+!1 build0 < tests/safety/reject_cstr_entry.tl => tests/safety/reject_cstr_entry.out
+!1 check0 < tests/safety/reject_cstr_entry.tl => tests/safety/reject_cstr_entry.report
+!1 build0 < tests/safety/reject_cstr_store.tl => tests/safety/reject_cstr_store.out
+!1 check0 < tests/safety/reject_cstr_store.tl => tests/safety/reject_cstr_store.report
+!1 build0 < tests/safety/reject_cstr_past.tl => tests/safety/reject_cstr_past.out
+!1 check0 < tests/safety/reject_cstr_past.tl => tests/safety/reject_cstr_past.report
+!1 build0 < tests/safety/reject_cstr_twice.tl => tests/safety/reject_cstr_twice.out
+!1 check0 < tests/safety/reject_cstr_twice.tl => tests/safety/reject_cstr_twice.report
+!1 build0 < tests/safety/reject_cstr_moved.tl => tests/safety/reject_cstr_moved.out
+!1 check0 < tests/safety/reject_cstr_moved.tl => tests/safety/reject_cstr_moved.report
+!1 build0 < tests/safety/reject_cstr_other.tl => tests/safety/reject_cstr_other.out
+!1 check0 < tests/safety/reject_cstr_other.tl => tests/safety/reject_cstr_other.report
+!1 build0 < tests/safety/reject_cstr_fwd.tl => tests/safety/reject_cstr_fwd.out
+!1 check0 < tests/safety/reject_cstr_fwd.tl => tests/safety/reject_cstr_fwd.report
+!1 build0 < tests/safety/reject_cstr_local.tl => tests/safety/reject_cstr_local.out
+!1 check0 < tests/safety/reject_cstr_local.tl => tests/safety/reject_cstr_local.report
+build0 < tests/safety/ok_cstr_loop.tl
+check0 < tests/safety/ok_cstr_loop.tl => tests/safety/ok_cstr_loop.report
 build0 < tests/safety/ok_span_ret.tl
 check0 < tests/safety/ok_span_ret.tl => tests/safety/ok_span_ret.report
 !1 build0 < tests/safety/reject_span_ret_slot_256.tl => tests/safety/reject_span_ret_slot_256.out

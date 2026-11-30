@@ -2546,6 +2546,32 @@ and reject_span_fit_scaled (an `n * 8` callee span) pin it (65). Next: global
 invariants (`@range` on node counters) and spans in place of the
 32-byte-cell `@trusted` word primitives.
 
+C-string parameters (region.tl rg_cs_*, safety.tl sf_while). `@cstr(p, K)`
+on a function says p points at bytes p[0..z] that are mapped, with p[z] ==
+0, z < K and nothing writing them while it runs. Every call proves it: the
+argument is the caller's own `@cstr` parameter with a K no larger, or
+exactly `g` or `bufaddr(g)` for a global `[u8; S]` whose bytes hold a 0 at
+an index below both S and K (its string is shorter than S or holds a
+`\0`) and whose name the program uses nowhere else but as such an
+argument or as `mem_copy`'s source (rg_cs_scan, over every token), so no
+store, `bufaddr` copy or other escape can reach its 0. In the body p is
+read only: `load8(p)` is proven, and `p + i` is one readable byte when i
+is a cursor of p (i <= z). A loop `while load8(p + i) != 0 fuel F` whose
+body steps i by exactly one once, ahead of every continue, and assigns it
+nowhere else (sf_inc_ok), entered with i == 0 or i already a cursor, keeps
+i a cursor at its head (the guard gives p[i] != 0, so i < z before the step
+and i <= z after it), so every `load8(p + i)` in the guard and the body is
+proven, and the loop runs fewer than K times (its fuel must cover K). An
+assigned p, a function called through its address, or `store8` at a
+cursor gets nothing. `tests/safety/ok_cstr_loop.tl` (exit 42) and
+reject_cstr_written, _alias and _dst (the global written, its address
+copied, or passed as mem_copy's destination), _full and _long (no 0 inside
+the array, or its 0 at K or past it), _step and _twice (a step of 2, or a
+second step), _entry (a cursor starting at 5), _past (`p + i + 1`), _store,
+_moved (p assigned), _other (one string's cursor on another pointer), _fwd
+(forwarding to a smaller K) and _local (a plain pointer argument) pin it
+(65).
+
 #### Typed syscalls
 
 A `syscall6` is a raw site unless its number (a literal, or a const the

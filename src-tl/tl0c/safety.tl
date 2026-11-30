@@ -161,7 +161,7 @@ var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
 const SF_WBUF = 400;     // sf_words's bytes
-var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined untrusted mem_input mem_budget halts mem_fill mem_once mem_grow cell unspecced span0 ";
+var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined untrusted mem_input mem_budget halts mem_fill mem_once mem_grow cell unspecced span0 cstr ";
 // @modifies_assumed("reason") per function symbol, and the pending one: the
 // function's call2 sites run generated code assumed to store no tl0 global
 // (tests/jit_stores checks the generated code; scripts/scorecard.sh counts
@@ -608,7 +608,7 @@ var sf_usl: [u64; SF_US];
 // The attribute word symbol s spells: 1 init .. 6 consensus .. 10 trusted,
 // 11 legacy .. 30 jit, 31 modifies_assumed, 32 deterministic .. 36 sorts,
 // 37 mode .. 40 ghost, 41 refines, 42 unrefined, 43 untrusted .. 51
-// unspecced, 52 span0, or 0.
+// unspecced, 52 span0, 53 cstr, or 0.
 @total fn sf_word_of(s: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
@@ -959,6 +959,17 @@ fn sf_attrs() -> u64 {
             sp_attr(0);
         } else if w == 51 {
             sp_attr(1);
+        } else if w == 53 {
+            // @cstr(p, K): tl0c/region.tl.
+            if tk_is_p(P_LP) == 0 {
+                t0_fail(60);
+            }
+            let tq = tp;
+            if tq >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            rg_pcstr = tq + 1;
+            tp = sf_match(tp) + 1;
         }
     }
     if any && tk_is_p(P_SEMI) {
@@ -1038,6 +1049,7 @@ fn sf_attrs() -> u64 {
     sf_pr = 0;
     rg_vsp[name] = rg_pspan;
     rg_pspan = 0;
+    rg_pcstr = 0;
     cy_attr_var(name);
     dt_attr_var(name);
     mm_attr_var(name);
@@ -1069,6 +1081,8 @@ fn sf_attrs() -> u64 {
     rg_pspan = 0;
     rg_sp0[name] = rg_psp0;
     rg_psp0 = 0;
+    rg_csn[name] = rg_pcstr;
+    rg_pcstr = 0;
     sf_trs[name] = sf_ptr;
     sf_once[name] = sf_pon;
     sf_pon = 0;
@@ -6853,7 +6867,7 @@ fn sf_call(n: u64) -> u64 {
     } else if n == S_ADC || n == S_SBB {
         sf_sitek(a2 <= 1, line, 10);
     } else if n == S_LOAD8 {
-        if rg_raw(base, 1) == 0 {
+        if rg_raw_rd(base) == 0 {
             sf_raw(line);
         }
         sf_rhi = 255;
@@ -8919,6 +8933,26 @@ fn sf_while() -> u64 {
     }
     let bs = ce + 2;
     let be = sf_match(bs);
+    // A C-string loop (region.tl rg_cs_loop) entered with its cursor i at
+    // most the string's 0 (i is 0, or already a cursor): at every arrival
+    // at the head i <= z still (induction: the guard gives p[i] != 0, so
+    // i < z in the body, where only the step moves i, by one, after which
+    // i <= z), and the loop runs at most z - i < K times.
+    let csp = SF_NONE;
+    let csx = SF_NONE;
+    let csk = SF_NONE;
+    if rg_cs_loop(cs, ce, bs, be) {
+        let p = rg_csq;
+        let x = rg_csix;
+        if x >= SYM_CAP || p >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if sf_vhi[x] == 0 || rg_cs_has(x, p) {
+            csp = p;
+            csx = x;
+            csk = rg_fl[p];
+        }
+    }
     // Each condition local's lower bound on entry, before the havoc
     // forgets it (sf_iters: a local the body only steps up keeps it).
     // Entries past the stack's room stay unrecorded (lower bound 0).
@@ -9031,6 +9065,9 @@ fn sf_while() -> u64 {
     sf_nwx = w0;
     sf_ij_put(b, kj);
     sf_ijn = b;
+    if csx != SF_NONE {
+        rg_cs_add(csx, csp);
+    }
     // The locals the body assigns, for the join of its breaks' states.
     let kb = 0;
     if sf_has_kw(bs, be, S_BREAK) {
@@ -9048,6 +9085,9 @@ fn sf_while() -> u64 {
     }
     tp = c_tp + 1;
     let it = sf_iters(cs, ce, bs, be, wb, wn);
+    if csx != SF_NONE {
+        it = sf_min(it, csk);
+    }
     sf_wlon = wb;
     sf_sitek(it <= fv, line, 14);
     // Proven on every real walk (the loop runs at most fv times): gen.tl
@@ -9205,6 +9245,7 @@ fn sf_walk(i: u64) -> u64 {
     let bs = tp;
     rg_spans(i, s, line);
     rg_spans0(i, s, line);
+    rg_cstrs(i, s, line);
     let bs = tp;
     if sf_pret[s] != 0 {
         // @pre holds on entry (each caller proves it, or counts the site).
@@ -9626,6 +9667,7 @@ fn sf_check() -> u64 {
     ow_check();
     rg_scan_addr();
     rg_gspans();
+    rg_cs_scan();
     ef_check();
     af_check();
     es_check();
