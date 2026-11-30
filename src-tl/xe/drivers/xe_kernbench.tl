@@ -10,6 +10,14 @@
 //       steady state: every transaction evicts one), 0 from an empty one;
 //       MEMO the percent of transfers that are transferWithMemo (default
 //       0; public-mix's transfers are 40 memo to 25 plain, about 62%)
+//   xe_kernbench 0 T A PF PARTS HUGE TOKS SEED FILL MEMO ALGO WIN
+//       the same with ALGO 1 (TigerBeetle's prefetch phase, xe_kb_pf
+//       below): windows of WIN positions (a divisor or a multiple of
+//       XE_BATCH, at most XE_KB_WIN; default XE_BATCH), each
+//       prefetched whole before its first transaction runs, then run by
+//       xe_batch with no prefetch of its own (PF ignored); ALGO 2 prefetches
+//       window k + 1 whole before running window k; ALGO 0 (default) is
+//       xe_batch's own prefetch, PF ahead (scripts/engine/xe_tb.sh)
 //   xe_kernbench 1                               the correctness check
 //   xe_kernbench 2 T                             keccak of the slot keys
 //
@@ -69,7 +77,7 @@ fn xb_num(i: u64, def: u64) -> u64 {
     return z ^ (z >> 31);
 }
 
-var xb_words: [u8; 512] = "xe_kern bench=kernel accounts=| txs=| pf=| parts=| toks=| huge=| ns_tx=| ok=| revert=| slow=| inv=|xe_kern bench=keccak set=| way=| k64=| k32=|xe_kern check fail=| pass=|xe_kern check FAIL |slot|seen|root| memo=|";
+var xb_words: [u8; 512] = "xe_kern bench=kernel accounts=| txs=| pf=| parts=| toks=| huge=| ns_tx=| ok=| revert=| slow=| inv=|xe_kern bench=keccak set=| way=| k64=| k32=|xe_kern check fail=| pass=|xe_kern check FAIL |slot|seen|root| memo=| algo=| win=|";
 
 @total fn xb_word(k: u64) -> u64 {
     let i = 0;
@@ -208,6 +216,143 @@ const XB_MEMO_TOK = 128;
     return load64(m + XE_MISC + XM_STAT + 8 * st);
 }
 
+// ---- TigerBeetle's prefetch phase (docs/engine/xe_tigerbeetle.md) ----
+//
+// TigerBeetle runs a batch of up to 8,189 transfers as one unit: a
+// prefetch phase loads every object the batch names (each transfer's
+// accounts, the transfers its ids name) before the first event runs, and
+// then one loop executes the batch with nothing left to load
+// (src/state_machine.zig: prefetch, then commit's execute loop). xe's
+// state is in memory, so its prefetch is the CPU cache's: xe_kb_pf issues,
+// for positions i0 .. i0 + n - 1 of a block of nr refs into the slab of ns
+// records (XR), in three passes before any of them runs: every record's
+// three lines xe_tx reads; every state cell the records name (xe_pf_tx:
+// the three balance cells, the recipient's flags, the replay hash's seen
+// cell); and the n ring slots from ptr on, which those transactions mark,
+// with the seen cell of the hash each holds (xe_pf_ring: the evictions).
+// xe_batch with pf 0 then runs the window. Nothing is written; a ref at or
+// past ns is skipped (xe_batch halts on it). xe_batch's own prefetch (pf
+// ahead of each transaction, as it runs) is what it is measured against
+// (scripts/engine/xe_tb.sh); it lost there, so it lives in this driver,
+// not in the kernel.
+const XE_KB_WIN = 131072;         // positions one phase covers at most (a whole block of 100k)
+
+@total @span(m, XE_BYTES, slab, ns * XR_SZ, refs, nr * 4) @pre(n <= XE_KB_WIN) fn xe_kb_pf(m: u64, slab: u64, ns: u64, refs: u64, nr: u64, i0: u64, n: u64, ptr: u64) -> u64 {
+    if i0 >= nr || n > nr - i0 {
+        return 0;
+    }
+    let k = 0;
+    while k < n fuel XE_KB_WIN {
+        let i = wadd(i0, k);
+        if i < nr {
+            let q = xe_ref(refs, nr, i);
+            if q < ns {
+                xe_pf_rec(slab + XR_SZ * q);
+            }
+        }
+        k = k + 1;
+    }
+    k = 0;
+    while k < n fuel XE_KB_WIN {
+        let i = wadd(i0, k);
+        if i < nr {
+            let q = xe_ref(refs, nr, i);
+            if q < ns {
+                xe_pf_tx(m, slab + XR_SZ * q);
+            }
+        }
+        k = k + 1;
+    }
+    let p = ptr;
+    k = 0;
+    while k < n && p < XE_RN fuel XE_KB_WIN {
+        xe_pf_ring(m, p);
+        p = p + 1;
+        if p >= XE_RN {
+            p = 0;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// TigerBeetle's batch shape (xe_kb_pf) over the n records: windows of win
+// positions (a divisor or a multiple of XE_BATCH); algo 1 runs each
+// window's prefetch phase and then the window, algo 2 runs window k + 1's
+// prefetch phase before window k (the first window's before the loop).
+// Each window runs through xe_batch with pf 0 in batches of XE_BATCH (of
+// win when smaller), the clock set per batch from its first position as
+// xb_bench's own loop does: every algo gives the same results.
+@span(m, XE_BYTES, recs, XB_RB, refs, XB_REFB, res, XB_RESB) fn xb_kb(m: u64, recs: u64, refs: u64, n: u64, res: u64, algo: u64, win: u64) -> u64 {
+    if n == 0 || n > XB_TMAX || win == 0 || win > XE_KB_WIN || (win % XE_BATCH != 0 && XE_BATCH % win != 0) {
+        return 0;
+    }
+    let st = XE_BATCH;
+    if win < XE_BATCH {
+        st = win;
+    }
+    if st == 0 {
+        return 0;
+    }
+    let mi = m + XE_MISC;
+    if algo == 2 {
+        let c0 = n;
+        if c0 > win {
+            c0 = win;
+        }
+        let p0 = load64(mi + XM_PTR);
+        if p0 >= XE_RN {
+            p0 = 0;
+        }
+        xe_kb_pf(m, recs, XB_TMAX, refs, n, 0, c0, p0);
+    }
+    let nb = n / st;
+    if n % st != 0 {
+        nb = nb + 1;
+    }
+    let k = 0;
+    while k < nb && k < XB_TMAX fuel XB_TMAX {
+        let b = k * st;
+        if b >= n {
+            return 0;
+        }
+        if b % win == 0 {
+            let ptr = load64(mi + XM_PTR);
+            if ptr >= XE_RN {
+                ptr = 0;
+            }
+            if algo == 1 {
+                let c = n - b;
+                if c > win {
+                    c = win;
+                }
+                xe_kb_pf(m, recs, XB_TMAX, refs, n, b, c, ptr);
+            } else {
+                let w1 = b + win;
+                if w1 < n {
+                    let c1 = n - w1;
+                    if c1 > win {
+                        c1 = win;
+                    }
+                    let p1 = ptr + win;
+                    if p1 >= XE_RN {
+                        p1 = p1 - XE_RN;
+                    }
+                    xe_kb_pf(m, recs, XB_TMAX, refs, n, w1, c1, p1);
+                }
+            }
+        }
+        store64(mi + XM_NOW, XB_NOW0 + b / XB_TPS);
+        let c = n - b;
+        if c > st {
+            c = st;
+        }
+        xe_batch(m, recs, XB_TMAX, refs, n, b, c, res, bufaddr(xb_ws), 0);
+        k = k + 1;
+    }
+    return 0;
+}
+
 // Touch every 4 KiB page of the state (when MADV_POPULATE_WRITE is refused).
 fn xb_bench() -> u64 {
     let n = xb_num(2, 1000000);
@@ -218,7 +363,9 @@ fn xb_bench() -> u64 {
     let toks = xb_num(7, 1);
     xb_rng = xb_num(8, 1);
     let mpct = xb_num(10, 0);
-    if n == 0 || n > XB_TMAX || na < 2 || na >= XE_MAXA - 1 || pf > 64 || parts > 7 || mpct > 100 {
+    let algo = xb_num(11, 0);
+    let win = xb_num(12, XE_BATCH);
+    if n == 0 || n > XB_TMAX || na < 2 || na >= XE_MAXA - 1 || pf > 64 || parts > 7 || mpct > 100 || algo > 2 || win == 0 || win > XE_KB_WIN || (win % XE_BATCH != 0 && XE_BATCH % win != 0) {
         return 2;
     }
     let mopt = XO_POP;
@@ -268,8 +415,11 @@ fn xb_bench() -> u64 {
         k = k + 1;
     }
     let t0 = xo_now();
+    if algo != 0 {
+        xb_kb(m, recs, refs, n, res, algo, win);
+    }
     let b = 0;
-    while b < n && b < XB_TMAX fuel XB_TMAX {
+    while algo == 0 && b < n && b < XB_TMAX fuel XB_TMAX {
         store64(m + XE_MISC + XM_NOW, XB_NOW0 + b / XB_TPS);
         let c = n - b;
         if c > XE_BATCH {
@@ -281,7 +431,7 @@ fn xb_bench() -> u64 {
     let t1 = xo_now();
     let ns = wsub(t1, t0);
     xb_word(0); put_num(na); xb_word(1); put_num(n); xb_word(2); put_num(pf); xb_word(3); put_num(parts);
-    xb_word(4); put_num(toks); xb_word(5); put_num(xb_hg); xb_word(21); put_num(mpct); xb_word(6); xb_put2(wmul(ns, 100) / n);
+    xb_word(4); put_num(toks); xb_word(5); put_num(xb_hg); xb_word(21); put_num(mpct); xb_word(22); put_num(algo); xb_word(23); put_num(win); xb_word(6); xb_put2(wmul(ns, 100) / n);
     let inv = 0;
     let st = XE_INV_PRICE;
     while st <= XE_INV_RING fuel 8 {
