@@ -75,10 +75,10 @@ var oc_dok: [u64; DK_MAXD];      // 0 unchecked, 1 usable, 2 unusable
 var oc_floor: u64;
 var oc_kn: [u64; OC_NK];
 var oc_kh: [u64; OC_NK];
-// each kept log in its own allocation (oc_kp, oc_kc bytes), reused by later
-// logs that fit: memory follows the logs held, not OC_NK * OC_LCAP
-var oc_kp: [u64; OC_NK];
-var oc_kc: [u64; OC_NK];
+// kept log i at oc_kb + OC_LCAP * i: one OC_NK * OC_LCAP-byte mapping made
+// by oc_init, whose pages are touched only as logs are kept (the lowest
+// free slot first), so memory follows the logs held, not OC_NK * OC_LCAP
+var oc_kb: u64;
 var oc_tmp: u64;
 var oc_e1: u64;
 var oc_e2: u64;
@@ -106,6 +106,7 @@ var oc_n_dup: u64;
         return 0;
     }
     oc_dl = mem_alloc8(DK_MAXD * OC_LCAP);
+    oc_kb = rt_mmap(OC_KB);
     oc_tmp = mem_alloc8(64);
     oc_e1 = mem_alloc8(96);
     oc_e2 = mem_alloc8(96);
@@ -114,6 +115,7 @@ var oc_n_dup: u64;
 }
 
 const OC_DLB = 1048576;     // DK_MAXD * OC_LCAP: oc_dl's bytes
+const OC_KB = 67108864;     // OC_NK * OC_LCAP: oc_kb's bytes
 const OC_NEXTN = 4096;      // oc_outcome's next: 1 + 32 nn bytes, nn < 128
 
 @span(return, 64) fn oc_tmp_m() -> u64 {
@@ -137,12 +139,12 @@ const OC_NEXTN = 4096;      // oc_outcome's next: 1 + 32 nn bytes, nn < 128
 }
 
 // The kept extra data in slot i, n bytes of it.
-@trusted("oc_kp[i] is 0 or an oc_kc[i]-byte mapping (oc_keep sets the two together) and oc_kn[i] <= oc_kc[i]; halts unless i < OC_NK, oc_kp[i] != 0 and n <= oc_kc[i]") @span(return, n) fn oc_kp_of(i: u64, n: u64) -> u64 {
-    if i >= OC_NK || oc_kp[i] == 0 || n > oc_kc[i] {
+@trusted("oc_kb is 0 or the OC_KB-byte mapping oc_init made (its only assignment), slot i its OC_LCAP bytes at OC_LCAP * i; halts unless i < OC_NK, oc_kb != 0 and n <= OC_LCAP") @span(return, n) fn oc_kp_of(i: u64, n: u64) -> u64 {
+    if i >= OC_NK || oc_kb == 0 || n > OC_LCAP {
         rt_fatal(70);
         return 0;
     }
-    return oc_kp[i];
+    return oc_kb + OC_LCAP * i;
 }
 
 fn oc_begin() -> u64 {
@@ -292,7 +294,7 @@ fn oc_begin() -> u64 {
     return 1;
 }
 
-@mem_grow("oc_kp[free] regrows to n rounded up to 2 KiB in the arena, which keeps every outgrown buffer: less than doubling (215), left for the block-path allocation work") @span(x, n) fn oc_keep(h: u64, x: u64, n: u64) -> u64 {
+@span(x, n) fn oc_keep(h: u64, x: u64, n: u64) -> u64 {
     oc_init();
     if n == 0 || n > OC_LCAP {
         return 0;
@@ -320,11 +322,6 @@ fn oc_begin() -> u64 {
     }
     if free >= OC_NK {
         return 0;
-    }
-    if oc_kc[free] < n {
-        let c = (n + 2047) & 0xfffffffffffff800;
-        oc_kp[free] = mem_alloc8(c);
-        oc_kc[free] = c;
     }
     ep_cpy(oc_kp_of(free, n), x, n);
     oc_kn[free] = n;
