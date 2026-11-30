@@ -108,11 +108,11 @@ fn us_call(addr: u64, n: u64, fork: Fork, malformed: u64) -> u64 {
     let saved = cf_gas;
     us_eq(tempo_precompile_call(addr, us_zero, us_zero, us_p, n, 30000000, us_env), IfRes.Ok);
     us_eq(cf_gas, saved);
-    if malformed && fork >= Fork.T11 {
+    if malformed && fork_at(fork, Fork.T11) {
         us_eq(np_abi_bad, 1); us_eq(if_pc_success, 0); us_eq(if_pc_out_len, 0);
     } else {
         us_eq(np_abi_bad, 0);
-        if fork >= Fork.T12 {
+        if fork_at(fork, Fork.T12) {
             us_eq(if_pc_success, 2); us_eq(if_pc_out_len, 0);
         } else {
             us_eq(if_pc_success, 0); us_eq(if_pc_out_len, 4);
@@ -132,7 +132,7 @@ fn us_live(fork: Fork) -> u64 {
             let addr = np_c20(0xcccccccc); store8(addr + 19, v2);
             let n = us_vc(v2, malformed); us_call(addr, n, fork, malformed);
             us_eq(vc_lzb(0) != vc_lzb(1), 1);
-            if malformed && fork < Fork.T11 {
+            if malformed && fork_before(fork, Fork.T11) {
                 // from_utf8_lossy's bytes in each argument's own buffer
                 us_bytes(us_want, 0xefbfbd4100000000, 0, 4);
                 us_eq(hd_eq(vc_lzb(0), us_want, 4), 1);
@@ -153,7 +153,7 @@ fn us_live(fork: Fork) -> u64 {
         us_id = 220 + malformed;
         tf_sla[0] = 999; tf_sla[1] = 999; tf_sla[2] = 999; tf_sla[6] = 999;
         let n = us_factory(malformed); us_call(tf_a, n, fork, malformed);
-        if malformed && fork >= Fork.T11 {
+        if malformed && fork_at(fork, Fork.T11) {
             us_eq(tf_sla[0], 999); us_eq(tf_sla[1], 999);
             us_eq(tf_sla[2], 999); us_eq(tf_sla[6], 999);
         } else if malformed {

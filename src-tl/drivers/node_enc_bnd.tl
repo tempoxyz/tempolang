@@ -22,6 +22,7 @@ var neb_big: u64;                  // NEB_BIG bytes: a transaction past a job's
 var neb_a: [u8; 512];              // the reference's classification bytes
 var neb_n: [u64; 32];              // counters
 var neb_arg: [u8; 32];
+var neb_hfw: [u8; 8];               // a fork ordinal read back as a Hardfork (hf_load)
 var neb_mode: u64;
 var neb_pa: [u8; 128];             // perf_event_attr (neb_measure)
 var neb_g: [u8; 160];              // neb_gen's copies of the reference's words
@@ -253,7 +254,8 @@ var neb_nm: [u8; 152] = "tx      decoded canon   big     runs    classed n_none 
             }
             q = q + 1;
         }
-        if neb_mode == 0 && neb_gen(t, hf, j, line) == 1 {
+        store64(bufaddr(neb_hfw), hf);
+        if neb_mode == 0 && neb_gen(t, hf_load(bufaddr(neb_hfw)), j, line) == 1 {
             return 1;
         }
         hf = hf + 1;
@@ -265,7 +267,7 @@ var neb_nm: [u8; 152] = "tx      decoded canon   big     runs    classed n_none 
 // pr_fee_class with a fee payer signature too, imp_is_payment,
 // hd_calls_of) against main's, on decoded tx t under fork hf (j: the job,
 // its sender and hash): 1 when they differ (printed), else 0.
-@grant(decode) @span(j, RCW_SZ) fn neb_gen(t: u64, hf: u64, j: u64, line: u64) -> u64 {
+@grant(decode) @span(j, RCW_SZ) fn neb_gen(t: u64, hf: Hardfork, j: u64, line: u64) -> u64 {
     let what = 0;
     pr_cls_nonce_orig(t, 0, hf, j + 32, j + 96);
     let a0 = pr_va[0]; let a1 = pr_vb[0]; let a2 = pr_non[0]; let a3 = pr_nchk[0];
@@ -293,7 +295,7 @@ var neb_nm: [u8; 152] = "tx      decoded canon   big     runs    classed n_none 
         what = 4;
     }
     if what != 0 {
-        put(100); put(103); put(32); put_num(line); put(32); put_num(hf); put(32); put_num(what); put(10); flush();
+        put(100); put(103); put(32); put_num(line); put(32); put_num(hf_num(hf)); put(32); put_num(what); put(10); flush();
         return 1;
     }
     neb_n[7] = wadd(neb_n[7], 1);
@@ -348,8 +350,8 @@ var neb_nm: [u8; 152] = "tx      decoded canon   big     runs    classed n_none 
     // this change's
     w_copy(pr_from, j + 32);
     let g0 = imp_ins_now();
-    pr_cls_nonce_orig(t, 0, 19, j + 32, j + 96);
-    pr_fee_class_orig(t, 0, 19);
+    pr_cls_nonce_orig(t, 0, Hardfork.T15, j + 32, j + 96);
+    pr_fee_class_orig(t, 0, Hardfork.T15);
     imp_is_payment_orig(t, Hardfork.T15);
     let g1 = imp_ins_now();
     pr_cls_nonce(t, 0, Hardfork.T15, j + 32, j + 96);
@@ -363,7 +365,7 @@ var neb_nm: [u8; 152] = "tx      decoded canon   big     runs    classed n_none 
 
 // ---- main's general paths before node/enc_bnd.tl, renamed _orig ----
 
-@grant(decode) fn pr_cls_nonce_orig(t: u64, s: u64, hf: u64, snd: u64, h32: u64) -> u64 {
+@grant(decode) fn pr_cls_nonce_orig(t: u64, s: u64, hf: Hardfork, snd: u64, h32: u64) -> u64 {
     if s >= MP_N { rt_fatal(97); return 0; }
     let ty = TxType(pool_o(t));
     let c = pool_v(t);
@@ -413,7 +415,7 @@ var neb_nm: [u8; 152] = "tx      decoded canon   big     runs    classed n_none 
     return 0;
 }
 
-fn pr_fee_class_orig(t: u64, s: u64, hf: u64) -> u64 {
+fn pr_fee_class_orig(t: u64, s: u64, hf: Hardfork) -> u64 {
     if s >= MP_N { rt_fatal(97); return 0; }
     pr_fk[s] = PrFee.None;
     let ty = TxType(pool_o(t));
@@ -780,7 +782,8 @@ fn imp_to_tip20_orig(to: u64) -> u64 {
     let hf1 = load64(rcw_ctl());
     let aa = TxType(pool_o(t)) == TxType.Tempo;
     if hf1 == 0 || (aa && (load8(j + 56) != 0 || srq_n > rcw_qpos || tx_sbn(t) == 1 || pool_p(fld(pool_v(t), T_FEE_PAYER)) != 0)) { return 0; }
-    let hf = hf1 - 1;
+    store64(bufaddr(neb_hfw), hf1 - 1);   // rcw_ctl holds the ordinal + 1
+    let hf = hf_load(bufaddr(neb_hfw));
     if rcw_canon_orig(t, j, len) == 0 || imp_is_system(t) == 1 { return 0; }
     pr_g[0] = imp_tx_gaslim(t);
     w_copy(pr_from, j + 32);         // 32-byte cells: slot 0's padding is the worker's scratch

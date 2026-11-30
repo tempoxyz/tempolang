@@ -442,7 +442,7 @@ fn cd_any() -> u64 {
         } else if c == 84 {
             let o = cd_addr(a);
             let dd = cd_addr(c4);
-            ca_seed(o, dd, get_dec());
+            ca_seed(o, dd, CaElig(get_dec()));
         } else if c == 87 {
             get_hex(a, 64);
             w_from_be(b, a, 0, 20);

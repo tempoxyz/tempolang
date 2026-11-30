@@ -53,7 +53,7 @@ fn rb_call(id: u64, n: u64, want: u64) -> u64 {
 // Expected ABI verdicts are assertions, not dispatch or state-transition proofs.
 fn rb_suite(base: u64, fork: Fork) -> u64 {
     gas_tempo = fork;
-    let strict = fork >= Fork.T11;
+    let strict = fork_at(fork, Fork.T11);
 
     // zero length; checks that successful calls reset bad/memory state.
     let n = rb_array(0);
