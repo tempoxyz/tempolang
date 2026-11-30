@@ -893,3 +893,30 @@ check0 < tests/safety/ok_insns_dn_pre.tl => tests/safety/ok_insns_dn_pre.report
 build0 insns < tests/safety/ok_insns_dn_pre.tl => tests/safety/ok_insns_dn_pre.insns
 !1 build0 < tests/safety/reject_insns_dn_pre_over.tl => tests/safety/reject_insns_dn_pre_over.out
 !1 check0 < tests/safety/reject_insns_dn_pre_over.tl => tests/safety/reject_insns_dn_pre_over.report
+# Difference facts, head relations and difference trip bounds (tl0c/safety.tl
+# sf_atom_dif, sf_rel_step, sf_hc_fix, sf_dif_iters), and aligned blocks
+# (tl0c/region.tl rg_align_m).
+build0 < tests/safety/ok_dif_loop.tl
+check0 < tests/safety/ok_dif_loop.tl => tests/safety/ok_dif_loop.report
+build0 < tests/safety/ok_align_region.tl
+check0 < tests/safety/ok_align_region.tl => tests/safety/ok_align_region.report
+!1 build0 < tests/safety/reject_dif_step.tl => tests/safety/reject_dif_step.out
+!1 check0 < tests/safety/reject_dif_step.tl => tests/safety/reject_dif_step.report
+!1 build0 < tests/safety/reject_dif_entry.tl => tests/safety/reject_dif_entry.out
+!1 check0 < tests/safety/reject_dif_entry.tl => tests/safety/reject_dif_entry.report
+!1 build0 < tests/safety/reject_dif_upper.tl => tests/safety/reject_dif_upper.out
+!1 check0 < tests/safety/reject_dif_upper.tl => tests/safety/reject_dif_upper.report
+!1 build0 < tests/safety/reject_dif_trips.tl => tests/safety/reject_dif_trips.out
+!1 check0 < tests/safety/reject_dif_trips.tl => tests/safety/reject_dif_trips.report
+!1 build0 < tests/safety/reject_dif_yasg.tl => tests/safety/reject_dif_yasg.out
+!1 check0 < tests/safety/reject_dif_yasg.tl => tests/safety/reject_dif_yasg.report
+!1 build0 < tests/safety/reject_dif_down.tl => tests/safety/reject_dif_down.out
+!1 check0 < tests/safety/reject_dif_down.tl => tests/safety/reject_dif_down.report
+!1 build0 < tests/safety/reject_dif_continue.tl => tests/safety/reject_dif_continue.out
+!1 check0 < tests/safety/reject_dif_continue.tl => tests/safety/reject_dif_continue.report
+!1 build0 < tests/safety/reject_dif_break.tl => tests/safety/reject_dif_break.out
+!1 check0 < tests/safety/reject_dif_break.tl => tests/safety/reject_dif_break.report
+!1 build0 < tests/safety/reject_align_region.tl => tests/safety/reject_align_region.out
+!1 check0 < tests/safety/reject_align_region.tl => tests/safety/reject_align_region.report
+!1 build0 < tests/safety/reject_align_short.tl => tests/safety/reject_align_short.out
+!1 check0 < tests/safety/reject_align_short.tl => tests/safety/reject_align_short.report

@@ -801,6 +801,19 @@ var rg_mk: u64;
     return 0;
 }
 
+// M when c is ~M with M + 1 a power of two (1 <= M < 2^47): a & c then
+// clears the low bits of a, so it is a minus at most M (rg_sub). Else 0.
+@total fn rg_align_m(c: u64) -> u64 {
+    let m = T0_U64_MAX - c;
+    if m == 0 || m >= SF_ADDR_TOP {
+        return 0;
+    }
+    if (m & (m + 1)) != 0 {
+        return 0;
+    }
+    return m;
+}
+
 // After rg_sub returned 1, for a - the interval prover could not prove.
 @total fn rg_sub_ok() -> u64 {
     if sf_quiet || sf_infer {

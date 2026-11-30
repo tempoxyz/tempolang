@@ -1,0 +1,8 @@
+fn f line 7 cost 389 traps 7 unproven 2 raw 0 @total
+fn main line 21 cost 393 traps 2 unproven 0 raw 0 @total
+site 10 kind 2
+site 18 kind 2
+violation 65 line 10
+violation 65 line 18
+summary fns 2 bounded 2 recursive 0 unbounded 0 bound_attr 0 total_attr 2 traps 9 unproven 2 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 2 inferred 0 dropped 0
+region: 0 raw sites and 0 additions proven, 1 call sites checked, 0 functions with requirements, 1 of 1 span arguments proven
