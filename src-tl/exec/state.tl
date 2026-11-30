@@ -285,15 +285,22 @@ const SX_RSORT = 128;
 var sx_rs_tmp: u64;      // 1048576 words
 var sx_rs_cnt: u64;      // 1024 words
 
-@trusted("allocates the 8388608-byte scratch and 8192-byte counts once, then passes them with the 8n-byte span p as nb = 8n <= 8388608") @span(p, n * 8) fn sx_rsort(p: u64, n: u64) -> u64 {
+// The scratch and counts, on first use or at startup (node/handler.tl
+// hd_static_init): arena blocks, untouched until a sort runs.
+fn sx_rs_init() -> u64 {
+    if sx_rs_tmp == 0 {
+        sx_rs_tmp = rt_alloc(8 * 1048576);
+        sx_rs_cnt = rt_alloc(8 * 1024);
+    }
+    return 0;
+}
+
+@trusted("sx_rs_init allocates the 8388608-byte scratch and 8192-byte counts once (their only assignments), then passes them with the 8n-byte span p as nb = 8n <= 8388608") @span(p, n * 8) fn sx_rsort(p: u64, n: u64) -> u64 {
     if n > 1048576 {
         rt_fatal(95); return 0;
     }
     let nb = n * 8;
-    if sx_rs_tmp == 0 {
-        sx_rs_tmp = arena_alloc(8 * 1048576);
-        sx_rs_cnt = arena_alloc(8 * 1024);
-    }
+    sx_rs_init();
     if sx_rs_pass(p, sx_rs_tmp, sx_rs_cnt, nb, 0) != 0 {
         return 0;
     }
