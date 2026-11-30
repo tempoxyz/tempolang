@@ -8,3 +8,6 @@
 # The index's probe cap: a 9-key cluster of one home cell.
 1 1 2
 7 1 2
+# xw_coalesce against a model: a key both tiers write, an account destroyed
+# after hot writes, then random two-tier blocks with DELs.
+1 3000 3

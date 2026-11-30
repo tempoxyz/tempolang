@@ -778,6 +778,191 @@ fn xt_cap() -> u64 {
     return 0;
 }
 
+// Mode 3: xw_coalesce over random blocks written by two tiers (hot slot
+// entries first, then account groups, DELs and more slot writes), against
+// a model: one entry per (kid, kind), its last, carrying its first's old
+// value; a DEL dropping its account's earlier entries and its address's
+// earlier slot entries; accounts first, then slots, each in program order.
+// Two fixed blocks first: a slot both tiers write, and an account destroyed
+// after hot writes to its slots.
+var xt_qk: [u64; 512];    // block entries: kid
+var xt_qn: [u64; 512];    // kind
+var xt_qa: [u64; 512];    // address index
+var xt_qm: [u64; 512];    // the model's output: entry index | first << 32
+@pre(u < XT_NU) fn xt_ckid(o: XsOwn, u: u64) -> u64 {
+    let a = xt_a(u);
+    let kid = xk_intern(o, xt_ap(a), xt_slotp(u), xt_kind(u));
+    return kid;
+}
+// record entry n of the block being built (written by xt_cwrite)
+fn xt_cput(n: u64, kid: u64, kind: XsKind, a: u64) -> u64 {
+    if n >= 512 {
+        return n;
+    }
+    xt_qk[n] = kid;
+    xt_qn[n] = kind;
+    xt_qa[n] = a;
+    return n + 1;
+}
+// the recorded entries as block blk's range; its first index
+fn xt_cwrite(o: XsOwn, blk: u64, n: u64) -> u64 {
+    let b = xw_begin(o, blk);
+    if b == 0 {
+        xt_fail(89, blk, 0);
+        return 0;
+    }
+    let off = xw_off();
+    let i = 0;
+    while i < n && i < 512 fuel 512 {
+        xt_word(bufaddr(xt_v), wadd(1000, i));
+        xt_word(bufaddr(xt_o), wadd(5000, i));
+        if xw_put(b, xt_qk[i], XsKind(xt_qn[i]), bufaddr(xt_v), bufaddr(xt_o)) != 0 {
+            xt_fail(90, blk, i);
+        }
+        i = i + 1;
+    }
+    xw_end(b);
+    return off;
+}
+fn xt_cmodel(n: u64) -> u64 {
+    let m = 0;
+    let pass = 0;
+    while pass < 2 fuel 2 {
+        let r = 0;
+        while r < n && r < 512 fuel 512 {
+            let isl = 0;
+            if xt_qn[r] == XsKind.Slot {
+                isl = 1;
+            }
+            if isl == pass {
+                let keep = 1;
+                let first = r;
+                let q = 0;
+                while q < n && q < 512 fuel 512 {
+                    if xt_qk[q] == xt_qk[r] && xt_qn[q] == xt_qn[r] {
+                        if q > r {
+                            keep = 0;
+                        }
+                        if q < first {
+                            first = q;
+                        }
+                    }
+                    if q > r && xt_qn[q] == XsKind.Del && xt_qn[r] != XsKind.Del && xt_qa[q] == xt_qa[r] {
+                        keep = 0;
+                    }
+                    q = q + 1;
+                }
+                if keep == 1 && m < 512 {
+                    xt_qm[m] = r | (first << 32);
+                    m = m + 1;
+                }
+            }
+            r = r + 1;
+        }
+        pass = pass + 1;
+    }
+    return m;
+}
+fn xt_ccheck(blk: u64, off: u64, n: u64) -> u64 {
+    let want = xt_cmodel(n);
+    let got = xw_coalesce(off, n);
+    if got != want {
+        return xt_fail(91, blk, got);
+    }
+    let j = 0;
+    while j < want && j < 512 fuel 512 {
+        if xw_co_at(j) != (xt_qm[j] & 4294967295) || xw_co_first(j) != (xt_qm[j] >> 32) {
+            return xt_fail(92, blk, j);
+        }
+        // the kept entry's value is its last write, the old its first's
+        if xt_wv(xw_val(wadd(off, xw_co_at(j)))) != wadd(1000, xw_co_at(j)) || xt_wv(xw_oldp(wadd(off, xw_co_first(j)))) != wadd(5000, xw_co_first(j)) {
+            return xt_fail(93, blk, j);
+        }
+        j = j + 1;
+    }
+    return want;
+}
+fn xt_coal(blocks: u64) -> u64 {
+    if xs_plan(XT_KCAP, 1024) != 0 || xm_open(XO_POP) != 0 || xs_open(XT_KCAP, 1024) != 0 {
+        xt_fail(94, 0, 0);
+        mv_flush();
+        return 1;
+    }
+    xq_set_role(1);
+    let o = xs_own(10);
+    // account a's account key and its slot s's key
+    let acct = xt_ckid(o, 0 * (XT_NS + 1) + XT_NS);
+    let s0 = xt_ckid(o, 0 * (XT_NS + 1) + 0);
+    let s1 = xt_ckid(o, 0 * (XT_NS + 1) + 1);
+    let t0 = xt_ckid(o, 1 * (XT_NS + 1) + 0);
+    let acct1 = xt_ckid(o, 1 * (XT_NS + 1) + XT_NS);
+    if acct == 0 || s0 == 0 || s1 == 0 || t0 == 0 || acct1 == 0 {
+        xt_fail(95, 0, 0);
+        mv_flush();
+        return 1;
+    }
+    let nk = 0;
+    // block 1: s0 by the hot segment, then by the general tier: one entry,
+    // the general tier's value, the hot one's old value
+    nk = xt_cput(0, s0, XsKind.Slot, 0);
+    nk = xt_cput(nk, t0, XsKind.Slot, 1);
+    nk = xt_cput(nk, acct1, XsKind.ABal, 1);
+    nk = xt_cput(nk, s0, XsKind.Slot, 0);
+    let off = xt_cwrite(o, 1, nk);
+    if xt_ccheck(1, off, nk) != 3 || xw_co_at(0) != 2 || xw_co_at(2) != 3 || xw_co_first(2) != 0 {
+        xt_fail(96, 1, xw_co_at(2));
+    }
+    xw_release(o, xw_head());
+    // block 2: hot writes to s0 and s1 of account 0, then the general tier
+    // destroys account 0: only the DEL and account 1's entries stay
+    nk = xt_cput(0, s0, XsKind.Slot, 0);
+    nk = xt_cput(nk, s1, XsKind.Slot, 0);
+    nk = xt_cput(nk, t0, XsKind.Slot, 1);
+    nk = xt_cput(nk, acct, XsKind.ABal, 0);
+    nk = xt_cput(nk, acct, XsKind.Del, 0);
+    off = xt_cwrite(o, 2, nk);
+    if xt_ccheck(2, off, nk) != 2 || xw_co_at(0) != 4 || xw_co_at(1) != 2 {
+        xt_fail(97, 2, xw_co_at(0));
+    }
+    xw_release(o, xw_head());
+    // random blocks over 4 addresses, 4 slots each
+    let bi = 0;
+    while bi < blocks && bi < 100000 fuel 100000 {
+        let blk = wadd(3, bi);
+        let n = 1 + kvr_next(bufaddr(xt_rng)) % 200;
+        nk = 0;
+        let i = 0;
+        while i < n && i < 512 fuel 512 {
+            let a = kvr_next(bufaddr(xt_rng)) % 4;
+            let w = kvr_next(bufaddr(xt_rng)) % 10;
+            if w < 6 {
+                let s = kvr_next(bufaddr(xt_rng)) % 4;
+                nk = xt_cput(nk, xt_ckid(o, a * (XT_NS + 1) + s), XsKind.Slot, a);
+            } else if w < 8 {
+                nk = xt_cput(nk, xt_ckid(o, a * (XT_NS + 1) + XT_NS), XsKind.ABal, a);
+            } else if w < 9 {
+                nk = xt_cput(nk, xt_ckid(o, a * (XT_NS + 1) + XT_NS), XsKind.ANonce, a);
+            } else {
+                nk = xt_cput(nk, xt_ckid(o, a * (XT_NS + 1) + XT_NS), XsKind.Del, a);
+            }
+            i = i + 1;
+        }
+        off = xt_cwrite(o, blk, nk);
+        xt_ccheck(blk, off, nk);
+        xw_release(o, xw_head());
+        bi = bi + 1;
+    }
+    mv_puts_lit();
+    mv_put('c'); mv_put('o'); mv_put('a'); mv_put('l'); mv_put(' '); mv_num(blocks);
+    mv_put(' '); mv_put('m'); mv_put('i'); mv_put('s'); mv_put('m'); mv_put('a'); mv_put('t'); mv_put('c'); mv_put('h'); mv_put('e'); mv_put('s'); mv_put('='); mv_num(xt_bad);
+    mv_put(10);
+    mv_flush();
+    if xt_bad != 0 {
+        return 1;
+    }
+    return 0;
+}
+
 fn main() -> u64 {
     let seed = mv_argnum(1, 1);
     let ops = mv_argnum(2, 200000);
@@ -797,6 +982,9 @@ fn main() -> u64 {
     }
     if mv_argnum(3, 0) == 2 {
         return xt_cap();
+    }
+    if mv_argnum(3, 0) == 3 {
+        return xt_coal(ops);
     }
     if xs_open(XT_KCAP, 1024) == 0 {
         xt_fail(42, 0, 0);

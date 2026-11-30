@@ -958,6 +958,175 @@ session XwBlock {
     return 0;
 }
 
+// ---- coalescing a closed range (the finalize stage, before r3 and the stager) ----
+//
+// A block's range is in program order: x3's hot segment, then the general
+// tier's entries (account groups and DELs where they occur), so a key both
+// write appears twice. xw_coalesce reads the closed range [off, off + n) and
+// lists, in xs_co_ix, the entries r3 and the stager take, in their order:
+// account entries (groups and DELs) first, then slot entries, each in
+// program order, one per (kid, kind): its last entry, carrying its first
+// entry's old value (the committed one). A DEL of an account drops every
+// entry of that account (its kid, any kind but the DEL) and every slot
+// entry of its address written before it; entries after the DEL stay.
+// xs_co_ix[j] = the kept entry's index from off | the first entry's << 32.
+// Returns the count, or XS_CO_FULL when n is over XS_CO_MAXN (nothing
+// listed). Tables keyed by a per-call generation, so no clearing pass.
+const XS_CO_CAP = 524288;        // table cells, a power of two
+const XS_CO_MASK = 524287;
+const XS_CO_MAXN = 262144;       // entries per call: the table at most half full
+const XS_CO_FULL = 18446744073709551615;
+const XS_CO_ADDR = 140737488355328;       // 1 << 47: a key by address (a DEL's); keys stay below 1 << 48
+var xs_co_k: [u64; 524288];      // cell: gen << 48 | key + 1 (another gen: empty)
+var xs_co_v: [u64; 524288];      // first index | last index << 32
+var xs_co_ix: [u64; 262144];     // the kept entries, in output order
+@range(65535) var xs_co_gen: u64;
+
+@total fn xs_co_hash(k: u64) -> u64 {
+    return xs_mix(xs_mix(0x243F6A8885A308D3, k), xs_co_gen) & XS_CO_MASK;
+}
+
+// kid's address key (the account kid of a DEL, or a slot's kid)
+@total fn xs_co_akey(kid: u64) -> u64 {
+    let a = xk_addr(kid);
+    return XS_CO_ADDR | ((xs_mix(xs_mix(load64(a), load64(a + 8)), load64(a + 12))) & 140737488355327);
+}
+
+// The cell of key k (an address key: the DEL's address equal to kid's),
+// or XS_CO_CAP when none.
+@total fn xs_co_find(off: Off, k: u64, kid: u64) -> u64 {
+    let c = xs_co_hash(k);
+    let tag = (xs_co_gen << 48) | (k + 1);
+    let i = 0;
+    while i < XS_CO_CAP fuel 524288 {
+        let w = xs_co_k[c & XS_CO_MASK];
+        if (w >> 48) != xs_co_gen {
+            return XS_CO_CAP;
+        }
+        if w == tag {
+            if (k & XS_CO_ADDR) == 0 {
+                return c & XS_CO_MASK;
+            }
+            // the same address: compare with the DEL's account
+            let d = xw_kid(wadd(off, xs_co_v[c & XS_CO_MASK] >> 32));
+            let a = xk_addr(d);
+            let b = xk_addr(kid);
+            if load64(a) == load64(b) && load64(a + 8) == load64(b + 8) && load64(a + 12) == load64(b + 12) {
+                return c & XS_CO_MASK;
+            }
+        }
+        c = c + 1;
+        i = i + 1;
+    }
+    return XS_CO_CAP;
+}
+
+// Record entry r (from off) under key k: first and last index.
+@total fn xs_co_put(off: Off, k: u64, kid: u64, r: u64) -> u64 {
+    let f = xs_co_find(off, k, kid);
+    if f < XS_CO_CAP {
+        xs_co_v[f] = (xs_co_v[f] & 4294967295) | (r << 32);
+        return 0;
+    }
+    let c = xs_co_hash(k);
+    let i = 0;
+    while i < XS_CO_CAP fuel 524288 {
+        if (xs_co_k[c & XS_CO_MASK] >> 48) != xs_co_gen {
+            xs_co_k[c & XS_CO_MASK] = (xs_co_gen << 48) | (k + 1);
+            xs_co_v[c & XS_CO_MASK] = r | (r << 32);
+            return 0;
+        }
+        c = c + 1;
+        i = i + 1;
+    }
+    return 1;
+}
+
+// the last DEL of kid's address before entry r is after it: 1 when a DEL
+// at a later index drops entry r
+@total fn xs_co_deleted(off: Off, kid: u64, r: u64) -> u64 {
+    let f = xs_co_find(off, xs_co_akey(kid), kid);
+    if f >= XS_CO_CAP {
+        return 0;
+    }
+    if (xs_co_v[f] >> 32) > r {
+        return 1;
+    }
+    return 0;
+}
+
+@total fn xw_coalesce(off: Off, n: u64) -> u64 {
+    if n > XS_CO_MAXN {
+        return XS_CO_FULL;
+    }
+    if xs_co_gen >= 65534 {
+        let z = 0;
+        while z < XS_CO_CAP fuel 524288 {
+            xs_co_k[z] = 0;
+            z = z + 1;
+        }
+        xs_co_gen = 1;
+    } else {
+        xs_co_gen = xs_co_gen + 1;
+    }
+    let r = 0;
+    while r < n && r < XS_CO_MAXN fuel 262144 {
+        let i = wadd(off, r);
+        let kid = xw_kid(i);
+        let kind = xw_kind(i);
+        xs_co_put(off, kid | (kind << 32), kid, r);
+        if kind == XsKind.Del {
+            xs_co_put(off, xs_co_akey(kid), kid, r);
+        }
+        r = r + 1;
+    }
+    let m = 0;
+    let pass = 0;
+    while pass < 2 fuel 2 {
+        r = 0;
+        while r < n && r < XS_CO_MAXN fuel 262144 {
+            let i = wadd(off, r);
+            let kid = xw_kid(i);
+            let kind = xw_kind(i);
+            let slot = 0;
+            if kind == XsKind.Slot {
+                slot = 1;
+            }
+            if slot == pass {
+                let f = xs_co_find(off, kid | (kind << 32), kid);
+                if f < XS_CO_CAP && (xs_co_v[f] >> 32) == r && m < XS_CO_MAXN {
+                    let drop = 0;
+                    if kind != XsKind.Del {
+                        drop = xs_co_deleted(off, kid, r);
+                    }
+                    if drop == 0 {
+                        xs_co_ix[m] = r | ((xs_co_v[f] & 4294967295) << 32);
+                        m = m + 1;
+                    }
+                }
+            }
+            r = r + 1;
+        }
+        pass = pass + 1;
+    }
+    return m;
+}
+
+// The j-th entry xw_coalesce kept: its index from off, and its first
+// entry's (whose old value it carries).
+@total fn xw_co_at(j: u64) -> u64 {
+    if j >= XS_CO_MAXN {
+        return 0;
+    }
+    return xs_co_ix[j] & 4294967295;
+}
+@total fn xw_co_first(j: u64) -> u64 {
+    if j >= XS_CO_MAXN {
+        return 0;
+    }
+    return xs_co_ix[j] >> 32;
+}
+
 // ---- the shards' entries (on xq rings, src-tl/xe/xe_ring.tl) ----
 //
 // Each shard publishes its entries on its own SPSC ring, made before any
