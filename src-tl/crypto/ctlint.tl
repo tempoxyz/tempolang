@@ -23,9 +23,10 @@
 //   // ct-trusted: why  before a statement: it may call functions outside
 //                      the checked ones (public table setup, the SHA-NI
 //                      JIT); counted in the summary
-//   // ct-require: f g  each name must be a ct_ or ct-entry function
-//                      (tests/crypto/ctlint/required.tl lists the secret
-//                      entry points of src-tl/crypto)
+//   // ct-require: f g  each name must be a ct_ or ct-entry function (no
+//                      hand list uses it any more: crypto/cttaint.tl
+//                      derives the secret-handling functions from the
+//                      declared secrets)
 //
 // Rules inside ct_ (and ct-entry) functions:
 //   branch     no if, &&, ||, break or continue

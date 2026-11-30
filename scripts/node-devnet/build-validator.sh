@@ -93,8 +93,10 @@ for x in $(cat "$S/tests/sx_validator.files"); do
 done
 # each file, a newline and the 0x1c separator that scopes priv items
 # (scripts/test.sh). Whole-line comments are emptied (line numbers stay) so
-# the validator's source stays under tlc's MAX_SRC.
-NC='s|^[[:space:]]*//.*$||'
+# the validator's source stays under tlc's MAX_SRC, but for the constant-time
+# annotations (// ct-...) that ctx86 reads from KEEP_SRC; the build below
+# empties those too.
+NC='\|^[[:space:]]*// ct-|!s|^[[:space:]]*//.*$||'
 { for x in $HEAD $NODE; do sed "$NC" "$x"; printf '\n\034'; done
   for x in $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl; do sed "$NC" "$x"; printf '\n\034'; done
   for x in $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $SNAP $S/node/vpx.tl $S/node/spv.tl $S/net/bparts.tl $S/node/pr_bp.tl $RPC $DP; do sed "$NC" "$x"; printf '\n\034'; done

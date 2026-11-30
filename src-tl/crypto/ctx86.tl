@@ -17,11 +17,26 @@
 // fixup list names them all.
 //
 //   ctx86 LIST    LIST a build list (such as src-tl/tests/crypto_x25519.files:
-//                 paths relative to src-tl/, run from the checkout); prints
-//                 one line per violation and a summary; exit 1 on any.
+//                 paths relative to src-tl/, or absolute, run from the
+//                 checkout); prints one line per violation and a summary;
+//                 exit 1 on any.
+//   ctx86 LIST -v also every function that handles a secret (its context:
+//                 the parameter sources its callers make true, then eK for
+//                 a parameter whose memory it writes a secret into, R / P
+//                 when it returns one) and every global or field const that
+//                 holds a secret, with the store that made it so.
 //
-// build: tlc build0 rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl
-// tl0c/parse.tl tl0c/gen.tl tl0c/safety.tl tl0c/units.tl crypto/ctx86.tl -o ctx86
+// Before the machine code, crypto/cttaint.tl finds every function a
+// declared secret reaches and checks its source; such a function that is
+// not ct_ has its jumps checked too: each goes to the trap, a loop's head,
+// body or exit, an if's arm or end, or the epilogue (the labels gen.tl's
+// cost events name for cost.tl), whose conditions cttaint proved public;
+// in a branch-free function (no if, &&, || at its source) only the trap
+// and loop exits. A jump no event names in a function with branches (a
+// value-context && or ||, or inlined code) is counted as unattributed.
+//
+// build: tlc build0 $(cat tests/crypto/ctlint/ctx86.files) -o ctx86 (from
+// src-tl/: tl0c's passes, crypto/ctx86.tl and crypto/cttaint.tl)
 
 var cx_arg: [u8; 512];
 var cx_list: [u8; 65536];
@@ -80,9 +95,14 @@ fn cx_close(fd: u64) -> u64 {
     return 0;
 }
 
+// The lines read so far (the next file starts at line cx_nl + 1).
+var cx_nl: u64;
+
 // Append the file at cx_path to src (rt.tl's input buffer), then a newline
-// and the 0x1c file separator, as scripts/test.sh's build does.
-fn cx_add_file() -> u64 {
+// and the 0x1c file separator, as scripts/test.sh's build does; its path
+// (cx_path from byte off, n bytes) and first line go to cttaint's table.
+fn cx_add_file(off: u64, n: u64) -> u64 {
+    tt_add_file(wadd(cx_nl, 1), off, n);
     let fd = cx_open(bufaddr(cx_path));
     if fd >= 0x8000000000000000 {
         cx_puts(cx_m_open, 32);
@@ -112,7 +132,16 @@ fn cx_add_file() -> u64 {
         it = it + 1;
     }
     cx_close(fd);
+    // count the file's lines
+    let q = len;
+    while q < l && q < MAX_SRC fuel MAX_SRC {
+        if src[q] == '\n' {
+            cx_nl = wadd(cx_nl, 1);
+        }
+        q = q + 1;
+    }
     src[l] = '\n';
+    cx_nl = wadd(cx_nl, 1);
     src[l + 1] = 28;
     len = l + 2;
     return 0;
@@ -157,10 +186,17 @@ fn cx_read_list() -> u64 {
         if i >= m {
             break;
         }
+        // an absolute path is taken as it is; any other is under src-tl/
         let k = 0;
-        while k < 7 fuel 8 {
-            cx_path[k] = cx_pre[k];
-            k = k + 1;
+        let off = 0;
+        if cx_list[i] == '/' {
+            off = 0;
+        } else {
+            while k < 7 fuel 8 {
+                cx_path[k] = cx_pre[k];
+                k = k + 1;
+            }
+            off = 7;
         }
         while i < m && i < 65535 && cx_list[i] != ' ' && cx_list[i] != '\n' && cx_list[i] != '\t' && k < 511 fuel 65536 {
             cx_path[k] = cx_list[i];
@@ -168,7 +204,10 @@ fn cx_read_list() -> u64 {
             i = i + 1;
         }
         cx_path[k] = 0;
-        cx_add_file();
+        if k < off {
+            rt_fatal(2);
+        }
+        cx_add_file(off, k - off);
         t = t + 1;
     }
     return 0;
@@ -308,8 +347,88 @@ fn cx_call_ok(tgt: u64) -> u64 {
     return ok;
 }
 
-// Check the jumps and calls of ct_ function s at code a..b.
-fn cx_scan(s: u64, a: u64, b: u64, trap: u64) -> u64 {
+// Is code offset tgt where one of function f's ifs or loops (its events
+// recorded by gen.tl for cost.tl: an arm's start, an if's end, a loop's
+// head, body or end) puts a label, or its epilogue (an if whose arm only
+// returns jumps there)?
+fn cx_ev_target(f: u64, tgt: u64) -> u64 {
+    if f >= MAX_FN {
+        rt_fatal(4);
+    }
+    let e0 = ic_f0[f];
+    let e1 = ic_f1[f];
+    if e0 == 0 || e1 > IC_CAP {
+        return 0;
+    }
+    let e = e0 - 1;
+    while e < e1 fuel IC_CAP {
+        let k = ic_ek[e];
+        if ic_ep[e] == tgt && (k == IC_IF || k == IC_ARM || k == IC_FI || k == IC_LOOP || k == IC_LOOPC || k == IC_POOL || k == IC_HEAD || k == IC_EPI) {
+            return 1;
+        }
+        e = e + 1;
+    }
+    return 0;
+}
+
+// Is tgt inside some function's code (a call tl0c can emit: a function's
+// start, or an entry past its prologue) or in the runtime code tl0c emits
+// before the first function (its allocator and syscall glue)?
+fn cx_any_fn(tgt: u64) -> u64 {
+    if n_fl > 0 && tgt < cx_fn_start[0] {
+        return 1;
+    }
+    let j = 0;
+    while j < n_fl && j < MAX_FN fuel MAX_FN {
+        let b = asm_len;
+        if j + 1 < n_fl && j + 1 < MAX_FN {
+            b = cx_fn_start[j + 1];
+        }
+        if cx_fn_start[j] <= tgt && tgt < b {
+            return 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+var cx_nif: u64;
+var cx_nun: u64;
+
+// Is code offset p of function f inside a body gen.tl inlined there
+// (between an IC_INL event and its IC_LNI)?
+fn cx_in_inl(f: u64, p: u64) -> u64 {
+    if f >= MAX_FN {
+        rt_fatal(4);
+    }
+    let e0 = ic_f0[f];
+    let e1 = ic_f1[f];
+    if e0 == 0 || e1 > IC_CAP {
+        return 0;
+    }
+    let d = 0;
+    let e = e0 - 1;
+    while e < e1 fuel IC_CAP {
+        if ic_ep[e] > p {
+            return d > 0;
+        }
+        let k = ic_ek[e];
+        if k == IC_INL {
+            d = wadd(d, 1);
+        } else if k == IC_LNI && d > 0 {
+            d = d - 1;
+        }
+        e = e + 1;
+    }
+    return 0;
+}
+var cx_tv: u64;
+
+// Check the jumps and calls of function s (index f) at code a..b: a ct_
+// function strictly (rel 0), a function cttaint found handling a secret
+// (rel 1) with the jumps of its ifs and loops too, whose conditions
+// cttaint proved public.
+fn cx_scan(s: u64, a: u64, b: u64, trap: u64, f: u64, rel: u64) -> u64 {
     let k = 0;
     while k < asm_n_fixups && k < ASM_MAX_FIXUPS fuel ASM_MAX_FIXUPS {
         let at = asm_fix_at[k];
@@ -333,7 +452,15 @@ fn cx_scan(s: u64, a: u64, b: u64, trap: u64) -> u64 {
                     }
                     if ok {
                         cx_nloop = cx_inc(cx_nloop);
+                    } else if rel && cx_ev_target(f, tgt) {
+                        cx_nif = cx_inc(cx_nif);
+                    } else if rel && (tt_brfree_of(f) == 0 || cx_in_inl(f, at)) {
+                        // a value-context && or || (its operands cttaint
+                        // proved public) or code inlined from a callee
+                        // with branches: no event names its target
+                        cx_nun = cx_inc(cx_nun);
                     } else {
+                        cx_tv = cx_inc(cx_tv);
                         let off = at - a;
                         if off < 2 {
                             rt_fatal(4);
@@ -343,7 +470,8 @@ fn cx_scan(s: u64, a: u64, b: u64, trap: u64) -> u64 {
                 }
             } else if asm_code[at - 1] == 0xe8 {
                 cx_ncall = cx_inc(cx_ncall);
-                if !cx_call_ok(tgt) {
+                if (rel == 0 && !cx_call_ok(tgt)) || (rel && !cx_any_fn(tgt)) {
+                    cx_tv = cx_inc(cx_tv);
                     let off = at - a;
                     if off < 1 {
                         rt_fatal(4);
@@ -366,22 +494,61 @@ fn main() -> u64 {
         i = i + 1;
     }
     let trap = cx_pos(t0_g_trap);
+    // the source half: which functions handle a secret, and its rules
+    tt_run();
     let nct = 0;
     let bytes = 0;
+    let ntx = 0;
+    let nxok = 0;
     i = 0;
     while i < n_fl && i < MAX_FN fuel MAX_FN {
         let s = fl_sym[i];
+        let a = cx_fn_start[i];
+        let b = asm_len;
+        if i + 1 < n_fl && i + 1 < MAX_FN {
+            b = cx_fn_start[i + 1];
+        }
+        let tv0 = cx_tv;
         if cx_is_ct(s) {
             nct = cx_inc(nct);
-            let a = cx_fn_start[i];
-            let b = asm_len;
-            if i + 1 < n_fl && i + 1 < MAX_FN {
-                b = cx_fn_start[i + 1];
-            }
             if b >= a && b - a < ASM_CAP && bytes < 0x8000000000000000 {
                 bytes = bytes + (b - a);
             }
-            cx_scan(s, a, b, trap);
+            cx_scan(s, a, b, trap, i, 0);
+        } else if tt_tainted(i) {
+            // (tt_tainted is 0 in test harness files)
+            ntx = cx_inc(ntx);
+            cx_scan(s, a, b, trap, i, 1);
+        }
+        if tt_tainted(i) && cx_tv == tv0 {
+            nxok = cx_inc(nxok);
+        }
+        if tt_tainted(i) && argc() > 2 {
+            // ctx86 LIST -v: the functions that handle a secret
+            cx_puts(cx_m_lst, 32);
+            cx_put_sym(s);
+            put(' ');
+            tt_put_where(sf_ft(i));
+            put(' ');
+            put_num(tt_cx[i] & 0x7fffffffffffffff);
+            let k = 0;
+            while k < 31 fuel 31 {
+                if (tt_ef[tt_efi(i, k)] & CT_C) != 0 {
+                    put(' ');
+                    put('e');
+                    put_num(k);
+                }
+                k = k + 1;
+            }
+            if (tt_rs[i] & CT_C) != 0 {
+                put(' ');
+                put('R');
+            }
+            if (tt_rp[i] & CT_C) != 0 {
+                put(' ');
+                put('P');
+            }
+            put('\n');
         }
         i = i + 1;
     }
@@ -421,9 +588,103 @@ fn main() -> u64 {
     put(' ');
     put('v');
     put('\n');
+    if argc() > 2 {
+        tt_list_globals();
+    }
+    cx_sumline(ntx, nxok);
     flush();
-    if cx_nviol != 0 {
+    if cx_nviol != 0 || tt_nv != 0 {
         return 1;
     }
+    return 0;
+}
+
+var cx_m_lst: [u8; 32] = "cttaint handles a secret: ";
+var cx_m_sum: [u8; 256] = " fn handle secrets| ct_)| sources| proven at source| proven at x86 (| more scanned,| if/loop jumps,| unattributed)| declassify| trusted| v (| rounds,| harness,| public-fn,| public region,| public fields)\n";
+
+// cx_m_sum's part k (parts end at '|' or a newline, which is printed).
+fn cx_part(k: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while i < 255 && w < k fuel 256 {
+        if cx_m_sum[i] == '|' {
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    while i < 255 && cx_m_sum[i] != '|' && cx_m_sum[i] != 0 fuel 256 {
+        put(cx_m_sum[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The cttaint line: "cttaint LIST: T fn handle secrets (C ct_), S sources,
+// P proven at source, X proven at x86 (N more scanned, J if/loop jumps), D
+// declassify, R trusted, V v (K rounds)".
+fn cx_sumline(ntx: u64, nxok: u64) -> u64 {
+    put('c');
+    put('t');
+    put('t');
+    put('a');
+    put('i');
+    put('n');
+    put('t');
+    put(' ');
+    cx_puts(cx_arg, 512);
+    put(':');
+    put(' ');
+    put_num(tt_ntnt);
+    cx_part(0);
+    put(' ');
+    put('(');
+    put_num(tt_nct);
+    cx_part(1);
+    put(',');
+    put(' ');
+    put_num(tt_nsrc);
+    cx_part(2);
+    put(',');
+    put(' ');
+    put_num(tt_nok);
+    cx_part(3);
+    put(',');
+    put(' ');
+    put_num(nxok);
+    cx_part(4);
+    put_num(ntx);
+    cx_part(5);
+    put(' ');
+    put_num(cx_nif);
+    cx_part(6);
+    put(' ');
+    put_num(cx_nun);
+    cx_part(7);
+    put(',');
+    put(' ');
+    put_num(tt_ndecl);
+    cx_part(8);
+    put(',');
+    put(' ');
+    put_num(tt_ntrust);
+    cx_part(9);
+    put(',');
+    put(' ');
+    put_num(tt_nv);
+    cx_part(10);
+    put_num(tt_nround);
+    cx_part(11);
+    put(' ');
+    put_num(tt_nharn);
+    cx_part(12);
+    put(' ');
+    put_num(tt_npfn);
+    cx_part(13);
+    put(' ');
+    put_num(tt_npub);
+    cx_part(14);
+    put(' ');
+    put_num(tt_ngpub);
+    cx_part(15);
     return 0;
 }

@@ -1,0 +1,11 @@
+cttaint: tb_branch ../tests/crypto/ctlint/cttbad.tl:22: branch
+cttaint: tb_loop ../tests/crypto/ctlint/cttbad.tl:31: loop
+cttaint: tb_index ../tests/crypto/ctlint/cttbad.tl:39: index
+cttaint: tb_div ../tests/crypto/ctlint/cttbad.tl:44: div
+cttaint: tb_addr ../tests/crypto/ctlint/cttbad.tl:52: addr
+cttaint: tb_call ../tests/crypto/ctlint/cttbad.tl:58: call
+cttaint: tb_pubarg ../tests/crypto/ctlint/cttbad.tl:68: pubarg
+cttaint: tb_pubfn ../tests/crypto/ctlint/cttbad.tl:72: pubfn
+cttaint: tb_andand ../tests/crypto/ctlint/cttbad.tl:85: branch
+ctx86 tests/crypto/ctlint/cttbad.files: 0 ct_ 0 B 9 trap 0 loop 0 call 0 v
+cttaint tests/crypto/ctlint/cttbad.files: 12 fn handle secrets (0 ct_), 1 sources, 5 proven at source, 12 proven at x86 (12 more scanned, 15 if/loop jumps, 2 unattributed), 1 declassify, 0 trusted, 9 v (2 rounds, 0 harness, 1 public-fn, 1 public region, 0 public fields)
