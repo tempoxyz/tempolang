@@ -30,7 +30,7 @@ const PX_EMAX = 141836999983104;   // PX_RMAX + PX_NMAX: an entry of a record li
 // wrong guess is refused there and the tx runs on the committer as before.
 // The Moderato replay had about 6% of all transactions refused on their
 // worker this way (TxErr.Nonce), each then run on the committer.
-@span(sender, 20, rec, cap) fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
+@span(sender, 20, env, BE_SIZE, rec, cap) fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     if cap < 8192 || cap >= PX_NMAX || rec >= PX_RMAX || tx >= POOL {
         return 0;
     }
@@ -236,7 +236,7 @@ fn px_pn_flush() -> u64 {
 }
 
 // exec_tx (handler.tl) runs pool transaction tx on this worker's state.
-@trusted("node interface: exec_tx (handler.tl) runs pool transaction tx from sender with env, its only effects the worker's state and the px record px_begin opened") fn px_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
+@span(sender, 20, env, BE_SIZE) @trusted("node interface: exec_tx (handler.tl) runs pool transaction tx from sender with env, its only effects the worker's state and the px record px_begin opened") fn px_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     return exec_tx(tx, sender, env);
 }
 
