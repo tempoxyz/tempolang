@@ -53,7 +53,7 @@ Two headline milestones stand beside the tx/s ones; a tx/s row is a lone validat
 
 | Headline milestone | What passes it | Owner | Status |
 |---|---|---|---|
-| (a) multi-validator xe | n=4 validators with live followers: gossip on, followers verify with xe's own verify path, TL_XE_MULTI the default; every follower's roots identical; landed tx/s reported at the same offer as the lone validator's | IFACE, CONS | not started on the scoreboard: xe has run only as a lone validator |
+| (a) multi-validator xe | n=4 validators with live followers: gossip on, followers verify with xe's own verify path, TL_XE_MULTI the default; every follower's roots identical; landed tx/s reported at the same offer as the lone validator's | IFACE, CONS | code on main: dc2b0850e (follower xe verify, hot-transaction gossip, TL_XE_MULTI on by default); the networked n=4 row is not run yet, so every row is still a lone validator's |
 | (b) a realistic mix | a load with many tokens, fee tokens other than pathUSD, sponsored (fee-payer) transactions and a spread of sizes, against the same verify; landed tx/s reported beside tip20's | LAT50 builds the mix | load not built yet |
 
 What the budget is at 500k and 1M:
@@ -76,7 +76,7 @@ Each lane verifies its findings against the code, fixes the real ones (smallest 
 | The consensus thread spin-polls and intake sits on L (medium, perf) | CONS | rejected: at aca1aa76 L never polls with timeout 0 (702 polls in 3 s, all 1 ms); node_intake is 2.2% of L (~0.2 us/tx); the eventfd wake exists. Rows 102,449 at 150k, 108,402 at 200k |
 | Check the pace first in the main loop (low, perf) | CONS | rejected: the check costs ~0.001 us/tx; the node_due wake lost on the box, 107,966 against 106,314 median (-1.5%, N=3, every B row under every A row): proposing sooner makes smaller blocks |
 | Cut blocks when full (TL_XE_FULL=1) | CONS | rejected: -5.1% at 150k, -3.6% at 200k (verified, 386fc4446); default off |
-| Followers on xe (high, bench validity) | CONS | pending (headline milestone (a)): TL_XE_MULTI=1 (4 validators, identical roots) is on main since 759b727b; the follower verify path, x3 kept across peers' blocks, hot-record gossip and the default are in progress; the networked n=4 row is next |
+| Followers on xe (high, bench validity) | CONS | fixed in code: dc2b0850e (follower xe verify, hot-transaction gossip, TL_XE_MULTI by default); the networked n=4 row is pending. Earlier: TL_XE_MULTI=1 (4 validators, identical roots) is on main since 759b727b; the follower verify path, x3 kept across peers' blocks, hot-record gossip and the default are in progress; the networked n=4 row is next |
 | Finalize decodes the block once (directive 3) | CONS, ADMIT | pending: rpc_after_block is 30-32% of L; branch cons/finalize-decode-once (2d414179, b6cb8145) takes finalize -22% us/tx locally; the box A/B waits on quota and the split with ADMIT |
 | Auto-saturate pools (directive 1) | CONS, TPC, SHARD | pending: r3's default of 4 workers equals the best manual setting on 8 CPUs; TL_RPCW is TPC and SHARD's |
 | Static allocation on L (directive 2) | ALLOC, CONS | pending: ALLOC's 8a841cde; faults per block on L measured with the finalize A/B |
