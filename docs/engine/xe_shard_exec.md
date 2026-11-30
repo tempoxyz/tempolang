@@ -452,8 +452,8 @@ a re-proposal or a block on another parent gets a new epoch) uses slot E % 8:
 cells: xsg_post); the write set's watermark (ws_fin: entries [ws_off, ws_off + ws_fin) are final, so a streaming
 stage such as r3 takes them while the block runs: xsg_ws; the expiring nonce's keys are final when the kernel
 ends); CLOSED (ws_n final: the block's last write is in, r3's "close N": xsg_close); SEALED (L kept it as a
-candidate, its digest in the header: xsg_sealed) or DROPPED (abandoned: xsg_drop(E, to): every stage undoes what
-it applied of the epochs past to, from the write set's old values, last first; r3 needs nothing more than the old
+candidate, its digest in the header: xsg_sealed) or DROPPED (abandoned: xsg_drop(E, to) marks every epoch past
+to as abandoned, xsg_dropped, so a later drop hides none of them; every stage undoes what it applied of them, from the write set's old values, last first; r3 needs nothing more than the old
 values streamed again, its tries being canonical).
 
 **Handoff and completion.** Every word has one writer: L the control words and the slots' headers, refs and

@@ -14,7 +14,13 @@
 //     participant) takes every epoch, waits for stage 0's output
 //     (xsg_wait_done), reads it, writes its own and marks it done.
 //     DROP 1: L posts 1 and 2, drops 2 back to 1 (xsg_drop), then posts 3
-//     (E is 3).
+//     (E is 3). DROP 2: two drops before any stage need look: L posts 1
+//     and 2, drops 2 back to 1, posts 3 and 4, drops 4 back to 3, then
+//     posts 5 (E is 5; tests/conc/xstage_nb8.files keeps XSG_NB at 8, so
+//     no slot is reused). Each stage process applies an epoch only while
+//     xsg_dropped says it is not abandoned, and at its end undoes each
+//     applied epoch xsg_dropped names: what it kept must be the epochs no
+//     drop abandoned (check 4).
 //   mc_xstage E NP0 DROP PB RUNS TOUT DIE
 //     DIE d: participant d (1..NP0 a roots process, NP0 + 1 the seal
 //     stage) dies as it starts (mc_die); with the shim of
@@ -27,7 +33,8 @@
 // stage reads another's output only once it finished); every shared word
 // has one writer; check 1: a stage read a slot holding another epoch;
 // check 2: the seal stage read a roots output of another epoch; check 3:
-// L read a seal output of another epoch, or its wait failed.
+// L read a seal output of another epoch, or its wait failed; check 4: a
+// stage process kept an epoch a drop abandoned, or lost one none did.
 //
 // Shims (tests/conc/xstage.files): XSG_NB is 2 (so epoch 3 reuses
 // epoch 1's slot), the waits spin 0 polls before they sleep (xsg_spin),
@@ -39,6 +46,42 @@ var ms_e: u64;
 var ms_np0: u64;
 var ms_drop: u64;
 var ms_die: u64;
+var ms_app: [u64; 17];             // this stage process: 1 for each epoch it applied and did not undo
+
+// 1 when the harness's drops abandoned epoch e (DROP 1: 2; DROP 2: 2 and 4).
+@total fn ms_abandoned(e: u64) -> u64 {
+    if ms_drop != 0 && e == 2 {
+        return 1;
+    }
+    if ms_drop == 2 && e == 4 {
+        return 1;
+    }
+    return 0;
+}
+
+// A stage process takes epoch e: applied unless a drop abandoned it.
+@total fn ms_apply(e: u64) -> u64 {
+    if e < 17 && xsg_dropped(e) == 0 {
+        ms_app[e] = 1;
+    }
+    return 0;
+}
+
+// A stage process's end: every applied epoch a drop abandoned undone, then
+// what it kept checked against the harness's own drops (check 4).
+fn ms_kept() -> u64 {
+    let x = 1;
+    while x <= ms_e && x < 17 fuel 16 {
+        if ms_app[x] == 1 && xsg_dropped(x) == 1 {
+            ms_app[x] = 0;
+        }
+        if ms_app[x] != 1 - ms_abandoned(x) {
+            mc_fail(4, x, ms_app[x]);
+        }
+        x = x + 1;
+    }
+    return 0;
+}
 
 // xsg_alive's wait4(pid, WNOHANG) of stage process (k, p) (index 16 k + p)
 // under tests/conc/xstage_die.files: 1 once its participant died, its
@@ -99,8 +142,11 @@ var ms_die: u64;
         let s = xsg_slot(e);
         mc_hst(s + XSG_B_NUM, wmul(e, 7));
         xsg_post(e);
-        if ms_drop == 1 && e == 2 {
+        if ms_drop != 0 && e == 2 {
             xsg_drop(2, 1);
+        }
+        if ms_drop == 2 && e == 4 {
+            xsg_drop(4, 3);
         }
         e = e + 1;
     }
@@ -127,12 +173,14 @@ var ms_die: u64;
         if v != wmul(e, 7) {
             mc_fail(1, e, v);
         }
+        ms_apply(e);
         if p == 0 {
             mc_hst(xsg_out(e, 0), wmul(e, 11));
         }
         xsg_done(0, p, e, g);
         last = e;
     }
+    ms_kept();
     return 0;
 }
 
@@ -148,6 +196,7 @@ var ms_die: u64;
         if v != wmul(e, 7) {
             mc_fail(1, e, v);
         }
+        ms_apply(e);
         if xsg_wait_done(0, e) == 1 {
             let r = mc_hld(xsg_out(e, 0));
             if r != wmul(e, 11) {
@@ -158,6 +207,7 @@ var ms_die: u64;
         xsg_done(1, 0, e, g);
         last = e;
     }
+    ms_kept();
     return 0;
 }
 
@@ -182,11 +232,14 @@ fn main() -> u64 {
     let runs = mv_argnum(5, 1000000);
     let tout = mv_argnum(6, 0);
     ms_die = mv_argnum(7, 0);
-    if ms_e == 0 || ms_e > 16 || ms_np0 == 0 || ms_np0 > 2 {
+    if ms_e == 0 || ms_e > 16 || ms_np0 == 0 || ms_np0 > 2 || ms_drop > 2 {
         return 2;
     }
     if ms_drop == 1 {
         ms_e = 3;
+    }
+    if ms_drop == 2 {
+        ms_e = 5;
     }
     if runs == 0 {
         runs = 1000000;
