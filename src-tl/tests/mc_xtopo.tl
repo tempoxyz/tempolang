@@ -3,12 +3,15 @@
 // under the model checker (src-tl/tests/mc.tl). Every schedule up to PB
 // preemptions of the real xn_ code:
 //
-//   mc_xtopo MODE NS B N POLLS KIND PB RUNS TOUT DIE
+//   mc_xtopo MODE NS B N POLLS KIND PB RUNS TOUT DIE NOJOIN
 //     MODE p  the shard pool alone: L and NS shards (participants 0..NS),
 //             the start gate open before the fork. L posts B blocks of N
 //             inputs (xn_blk_post), waits for them (xn_blk_wait) and joins
 //             them (xn_blk_join), then stops the pool (xn_stop) and leaves
-//             (xn_leave); each shard takes every block (xn_epoch_wait,
+//             (xn_leave). NOJOIN 1: L stops right after it posts its
+//             last block, before it waits for or joins it: the stop must
+//             be refused (xn_stop 1, check 7), then L waits, joins and
+//             stops; each shard takes every block (xn_epoch_wait,
 //             xn_epoch_begin), reads its inputs, writes its result, meets
 //             the others at the phase-A barrier (xn_phase_a,
 //             xn_phase_wait), reads every shard's result and ends the block
@@ -40,7 +43,9 @@
 // another block; check 2: a shard read a result of another block after the
 // barrier; check 3: L read a result of another block after the join;
 // check 4: the supervisor's verdict (0, or XN_DEAD when a role died);
-// check 5: a role left with a nonzero code; check 9: every role still
+// check 5: a role left with a nonzero code; check 7: L's stop over a block
+// it posted and did not join was not refused (or its stop after the join
+// was); check 9: every role still
 // running sleeps on a futex and no store is in flight while the supervisor
 // polls (only a timeout would move the topology on: a lost wake); the
 // shard's own xn_epoch_begin halts (crash) on a generation it did not
@@ -59,6 +64,7 @@ var mt_n: u64;
 var mt_polls: u64;
 var mt_kind: u64;
 var mt_die: u64;
+var mt_nojoin: u64;
 var mt_inp: u64;            // N inputs: block * 1000 + i (L writes, shards read)
 var mt_res: u64;            // shard k's result at 128 k: block * 10 + k
 var mt_hq: u64;             // harness page: role r's exit code + 1 at 8 r (quiet)
@@ -285,6 +291,12 @@ var mt_spec2: [u8; 16] = "L:0 S:1,2";
         if mt_die == 2 && blk == 1 {
             mc_die();
         }
+        if mt_nojoin == 1 && blk == mt_b && t != 0 {
+            let sr = xn_stop(me);
+            if sr != 1 {
+                mc_fail(7, blk, sr);
+            }
+        }
         if t == 0 {
             mc_fail(6, blk, 0);
         } else {
@@ -304,7 +316,10 @@ var mt_spec2: [u8; 16] = "L:0 S:1,2";
         }
         blk = blk + 1;
     }
-    xn_stop(me);
+    let st = xn_stop(me);
+    if st != 0 {
+        mc_fail(7, blk, st);
+    }
     if mt_mode == 'p' {
         mc_result(blk);
     }
@@ -439,6 +454,7 @@ fn main() -> u64 {
     let runs = mv_argnum(8, 1000000);
     let tout = mv_argnum(9, 0);
     mt_die = mv_argnum(10, 0);
+    mt_nojoin = mv_argnum(11, 0);
     if mt_ns != 2 || mt_n > 512 || mt_polls > 16 {
         return 2;
     }
