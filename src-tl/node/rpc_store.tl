@@ -2,21 +2,25 @@
 // the ring allocator (rs_alloc) and the open-addressed block and tx hash
 // tables (rs_ht_put, rs_tx_put, rs_tx_by_hash) over node/rpc.tl's rs_*
 // globals. rs_ht_key and rs_ht_num are span globals of RS_HTB bytes;
-// rs_tx_key, rs_tx_num and rs_tx_idx of rs_txht words, fixed by rpc_init
-// (@once) before it maps them. The readers are node/rpc_leaf.tl's.
+// rs_tx_tab of rs_txht 16-byte cells (the key, then the block number << 16
+// | the index in the block), fixed by rpc_init (@once) before it maps it:
+// one cell per transaction, so an insert or a lookup touches one cache line
+// and one page of the table (three when the key, number and index were
+// three tables). The readers are node/rpc_leaf.tl's.
 
 @deterministic;
 
-// Word e of the cap-word table tab (0 past it); its store (none past it).
-@total @span(tab, cap * 8) fn rs_wget(tab: u64, cap: u64, e: u64) -> u64 {
-    if e >= cap {
+// Word w (0 the key, 1 the number and index) of cell e of the cap-cell
+// tx table tab (0 past it); its store (none past it).
+@total @span(tab, cap * 16) fn rs_cget(tab: u64, cap: u64, e: u64, w: u64) -> u64 {
+    if e >= cap || w > 1 {
         return 0;
     }
-    return load64(tab + e * 8);
+    return load64(tab + e * 16 + w * 8);
 }
-@total @span(tab, cap * 8) fn rs_wset(tab: u64, cap: u64, e: u64, v: u64) -> u64 {
-    if e < cap {
-        store64(tab + e * 8, v);
+@total @span(tab, cap * 16) fn rs_cset(tab: u64, cap: u64, e: u64, w: u64, v: u64) -> u64 {
+    if e < cap && w < 2 {
+        store64(tab + e * 16 + w * 8, v);
     }
     return 0;
 }
@@ -24,7 +28,7 @@
 // Tx by hash: returns the slot and sets rs_found_idx, or RS_NONE.
 var rs_found_idx: u64;
 @total @span(h32, 32) fn rs_tx_by_hash(h32: u64) -> u64 {
-    if rs_tx_key == 0 || rs_tx_num == 0 || rs_tx_idx == 0 || rs_txht == 0 {
+    if rs_tx_tab == 0 || rs_txht == 0 {
         return RS_NONE;
     }
     let k = rs_key(h32);
@@ -32,9 +36,10 @@ var rs_found_idx: u64;
     let j = 0;
     while j < RS_PROBE fuel RS_PROBE {
         let e = wadd(i, j) % rs_txht;
-        if rs_wget(rs_tx_key, rs_txht, e) == k {
-            let s = rs_slot(rs_wget(rs_tx_num, rs_txht, e));
-            let x = rs_wget(rs_tx_idx, rs_txht, e);
+        if rs_cget(rs_tx_tab, rs_txht, e, 0) == k {
+            let v = rs_cget(rs_tx_tab, rs_txht, e, 1);
+            let s = rs_slot(v >> 16);
+            let x = v & RS_TXI_MASK;
             if s != RS_NONE {
                 let ntx = load64(rs_rec(s) + 8);
                 if x < ntx && x < IMP_MAX_TX {
@@ -75,8 +80,11 @@ var rs_found_idx: u64;
     return 0;
 }
 
+// A transaction of a block numbered RS_TXN_LIM or above (2^48: ~8.9
+// million years of one-second blocks) or at an index past RS_TXI_MASK
+// (above IMP_MAX_TX - 1: no block holds one) is not indexed.
 @total @span(h32, 32) fn rs_tx_put(h32: u64, num: u64, idx: u64) -> u64 {
-    if rs_tx_key == 0 || rs_tx_num == 0 || rs_tx_idx == 0 || rs_txht == 0 {
+    if rs_tx_tab == 0 || rs_txht == 0 || num >= RS_TXN_LIM || idx > RS_TXI_MASK {
         return 0;
     }
     let k = rs_key(h32);
@@ -85,16 +93,15 @@ var rs_found_idx: u64;
     let pick = i;
     while j < RS_PROBE fuel RS_PROBE {
         let e = wadd(i, j) % rs_txht;
-        let ek = rs_wget(rs_tx_key, rs_txht, e);
-        if ek == 0 || ek == k || rs_slot(rs_wget(rs_tx_num, rs_txht, e)) == RS_NONE {
+        let ek = rs_cget(rs_tx_tab, rs_txht, e, 0);
+        if ek == 0 || ek == k || rs_slot(rs_cget(rs_tx_tab, rs_txht, e, 1) >> 16) == RS_NONE {
             pick = e;
             break;
         }
         j = j + 1;
     }
-    rs_wset(rs_tx_key, rs_txht, pick, k);
-    rs_wset(rs_tx_num, rs_txht, pick, num);
-    rs_wset(rs_tx_idx, rs_txht, pick, idx);
+    rs_cset(rs_tx_tab, rs_txht, pick, 0, k);
+    rs_cset(rs_tx_tab, rs_txht, pick, 1, (num << 16) | idx);
     return 0;
 }
 
