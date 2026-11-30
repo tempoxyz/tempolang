@@ -10656,7 +10656,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | xe_pool's control page (xe/xe_pool.tl) | mc_xh | no lost wake (the wakers' fences carry it; the waiter's is redundant), one writer, step payload race-free | bugrev/xh_wake_nofence, xh_mark_nofence |
 | xe_par's sharded block (xe/xe_par.tl over xe_pool and xe_kern's seen table) | mc_xy | data-race freedom under the barriers' happens-before; the block's result (return, result cells, digest, state, seen cells) the same in every schedule; equal to xe_ser_block's (seen compared logically) or the flag with the state unchanged | bugrev/xy_def1_early (race), xy_insert_first (differs from serial); tests/xe_par's 3 mutants |
 | xe_topo's shard pool, start gate, stop and supervisor (xe/xe_topo.tl) | mc_xtopo | xn_wait1/xn_post's Dekker pair loses no wake, every role dying handled, one writer | bugrev/xn_post_fence |
-| xe_stage's waits (xe/xe_stage.tl, no caller yet) | mc_xstage | with the proposed fix: no lost wake, no slot reused early | today: two waits woken only by their 1 ms timeout and a slot reused after a drop (must-fail cases) |
+| xe_stage's waits (xe/xe_stage.tl, no caller yet) | mc_xstage | xsg_wait_done loses no wake; with the proposed fix: no lost wake, no slot reused early | xsg_wait_done's sleep on a stale read of the word (fixed); today: xsg_wait_free woken only by its 1 ms timeout and a slot reused after a drop (must-fail cases) |
 | xe_seal's root helper (xe/xe_seal.tl) | mc_xseal | no lost wake, the answer ordered after the root, a dead helper survived | bugrev/xsl_answer_early |
 | r3's rings, close session (p1, barrier, p2, p3), root handoff, warm-up and stop (store/r3.tl) | mc_r3 | roots equal the inline engine's in every schedule, records and exports race-free, one producer | bugrev/r3_fork_mc (r3fork); 6 planted orders; 3 waits woken only by their timeout today (r3fix.files carries the fix); r3_stop's C_GONE wait, fixed (r3_stop_gone, timeouts off) |
 | disk3's record table: one writer, forked readers (store/v3_rt.tl) | mc_v3 | every value a reader takes is the committed state at its pinned epoch; one writer; a forked child stays off the write paths | bugrev/mc_v3_miss_store_ahead (d3rd), mc_v3_fork_fill (d3fill), mc_v3_own_write (d3write); 8 reader canaries, 3 publication-order mutants |
@@ -10672,8 +10672,8 @@ r3_wait_p3 sleep on a second read of their word (a store between the check
 and that read is slept through until the 0.2 ms timeout); the stager loop
 checks R3REQ, then sleeps on PUT, which a restart request does not change
 (up to 100 ms on the close that restarts r3); d3x_r3_request reads ACK twice
-(1 ms); xe_stage's two waits sleep on the wrong word and a slot is reused
-after a drop; the fv reader's and the block-store writer's stop wake their
+(1 ms); xe_stage's xsg_wait_free sleeps on the wrong word and a slot is
+reused after a drop; the fv reader's and the block-store writer's stop wake their
 word without changing it (2 ms and 1 ms, test paths); imp_wm_hand's holder
 check is a load, then the post's stores, so the validator and its
 speculative child can both post one generation (two committers on one set of
@@ -10684,7 +10684,12 @@ linked only by tests and a bench). Redundant: xq_sleep's, xh_until's and
 xn_wait1's waiter-side fences (the futex syscall drains the store buffer
 before it compares the word). Fixed: r3_stop slept out a 1 ms timeout on
 almost every stop of stager-forked workers (C_GONE was stored without a
-wake; the worker now wakes it, and r3_stop_gone passes with timeouts off).
+wake; the worker now wakes it, and r3_stop_gone passes with timeouts off);
+xsg_wait_done (its case now passes on the real code) slept on whatever stage process 0's done word held
+after its check, so a done store between the check and that read was
+slept through until the 1 ms timeout; it sleeps on the first laggard's
+done word only while the value it read there is below the epoch
+(xsg_lagw).
 
 The rule, on by default: every function under src-tl (but src-tl/tests)
 that makes a futex call (tests/conc/futex_fns.sh: xo_wait, xo_wake, a raw
