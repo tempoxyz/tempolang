@@ -216,7 +216,6 @@ fn xin_pop_tables() -> u64 {
         xad_nlo[i] = xad_nlo[i] ^ xin_z;
         xad_nhi[i] = xad_nhi[i] ^ xin_z;
         xad_fpr[i] = xad_fpr[i] ^ xin_z;
-        xsa_pr[i] = xsa_pr[i] ^ xin_z;
         i = i + 512;
     }
     e = (xe_adm_qmk() & XAD_PMK) + 1;
@@ -224,7 +223,7 @@ fn xin_pop_tables() -> u64 {
     while i < e && i < XAD_PMAX fuel 1024 {
         xad_rdq[i] = xad_rdq[i] ^ xin_z;
         xad_lq[i] = xad_lq[i] ^ xin_z;
-        xsa_q[i] = xsa_q[i] ^ xin_z;
+
         i = i + 512;
     }
     i = 0;
@@ -233,6 +232,23 @@ fn xin_pop_tables() -> u64 {
         i = i + 512;
     }
     xad_fps[16383] = xad_fps[16383] ^ xin_z;
+    return 0;
+}
+
+// The leader's own tables (xe_src_adm.tl xsa_*), written once as xin_pop_tables does.
+fn xin_pop_leader() -> u64 {
+    let e = xe_adm_cap();
+    let i = 0;
+    while i < e && i < XAD_PMAX fuel 1024 {
+        xsa_pr[i] = xsa_pr[i] ^ xin_z;
+        i = i + 512;
+    }
+    e = (xe_adm_qmk() & XAD_PMK) + 1;
+    i = 0;
+    while i < e && i < XAD_PMAX fuel 1024 {
+        xsa_q[i] = xsa_q[i] ^ xin_z;
+        i = i + 512;
+    }
     e = xe_adm_cap();
     i = 0;
     while i < e && i < XAD_PMAX fuel 128 {
@@ -493,7 +509,11 @@ fn xin_achild(pp: u64) -> ! {
     xq_set_role(XIN_RAP);
     // page tables over the shared regions it reads and writes (a forked
     // child has none: xe_mem.tl xm_attach)
-    xm_attach((1 << XM_R_RECS) | (1 << XM_R_FP) | (1 << XM_R_AIX));
+    // not the pool slab (XM_R_RECS): the consensus process populated it at
+    // xm_open, so admission's first touch of a slot is a minor fault, once,
+    // and its share of the slab stays the slots it has used (a small pool
+    // at a test's load, not the whole startup-sized slab)
+    xm_attach((1 << XM_R_FP) | (1 << XM_R_AIX));
     xe_adm_open();
     xe_adm_tfix();
     if xe_adm_part(0, xin_alo, 0, XIN_FPA) != 0 || xsn_ap_on() != 0 {
@@ -1093,6 +1113,7 @@ fn xin_drain() -> u64 {
         // written before them fault again at their next write here
         xin_popd = 1;
         xin_pop_tables();
+        xin_pop_leader();   // the leader's tables: not admission's process's
         if xo_stack(XO_STKF) != 0 {
             return 0;
         }
@@ -1794,6 +1815,7 @@ fn xin_apub() -> u64 {
     if xin_popd == 0 {
         xin_popd = 1;
         xin_pop_tables();
+        xin_pop_leader();   // the leader's tables: not admission's process's
         if xo_stack(XO_STKF) != 0 {
             return 0;
         }
