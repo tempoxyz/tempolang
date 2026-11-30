@@ -542,6 +542,35 @@ core: x3_prep's batched recovery is 53 s of xe verify's 113 s; 0.4 s in the
 full validator, whose TL_PAR workers recover them) and the state root (35 s
 in xe verify).
 
+**Senders off the verify thread** (Nov 30 2026, node/voter.tl and
+node/val_glue.tl, every validator, not only xe's). The sender workers
+(vt_vs_start, TL_VSW, default half the CPUs) used to take a peer block's
+transactions only when the pool was live, and kept one block's jobs, so a
+replayed block (no pool) and a block arriving before its parent imported
+(the next height while this one verifies) left their senders to the
+verify thread: x3_prep's batched recovery, one core. Now:
+
+- vt_vs_block posts every transaction of a block when no live pool knows
+  any (a catch-up's replay, a validator not fed yet), and keeps VT_VSB (4)
+  blocks' jobs in banks, so a block that arrives ahead of its parent no
+  longer takes the parent's jobs.
+- With no pool, vt_mp_hints takes them through vt_vs_hints: the jobs the
+  workers finished from the block's near end, this thread recovering
+  batches from the far end until the two meet (vt_rw_help's shape). A job
+  that failed is left to execution, which recovers it and reports the
+  failure in order, as before.
+- vg_store_replay starts the sender workers before replaying a store, and
+  keeps block h + 1 (vg_sr_ahead: read and vt_node_block, as an early
+  arrival) before importing block h, so its senders are recovered while h
+  executes.
+
+The senders reach x3v_load as hints, so x3_prep recovers none of them.
+Local check (dev run on the shared Hand, direction only): tests/xe/multi.sh
+GOSSIP=1's store replayed (34,000 transactions, 249 blocks, same tip
+digest), x3_prep's time 389 ms -> 38 ms and the catch-up's mp_hints 0 ->
+34,000. tests/xe/multi.sh takes VAL_U=1 to give each validator a "U 1" line
+(the vx line a block, with its stages under TL_STAGES=1).
+
 **Not done.** With xe's intake (TL_XE_SRC=1) the consensus process's
 mempool does not hold the transactions, so their senders come from the
 recovery workers' jobs or x3_prep's batched recovery, not from admission's

@@ -66,7 +66,8 @@
 # usage: bash tests/xe/multi.sh   env: VAL (an xe validator ELF), REF (a
 #        STATE_FILES=full one; both built when unset), VAL_ENV (default
 #        "TL_XE=3 TL_XE_MULTI=1"; OFF=1: "TL_XE=3 TL_XE_MULTI=0"), PER (2), HOT (200),
-#        FEEDS (8), FEED_MS (1500), VAL_K (3 ms), WAIT (240 s), PORT (RPC base port,
+#        FEEDS (8), FEED_MS (1500), VAL_K (3 ms), VAL_U (a "U <v>" node input line:
+#        1 prints the vx line a block), WAIT (240 s), PORT (RPC base port,
 #        19480: slot i's RPC at PORT + i), W (work dir, kept with KEEP=1 or
 #        on failure), LOCK (tests/node/tlnet/lock.sh's lock: the consensus
 #        ports 8200..8500 are fixed)
@@ -138,7 +139,7 @@ TOTAL=$(( 4 * (NP + HOT * FEEDS) ))
 tlnet_lock
 for i in $SLOTS; do
   : > "$W/m$i"
-  { echo "M $W/m$i"; echo "H $((B + i))"; echo "G *"; echo "K $VAL_K"; cat "$W/g.lines"; } > "$W/in$i"
+  { echo "M $W/m$i"; echo "H $((B + i))"; echo "G *"; echo "K $VAL_K"; [ -z "${VAL_U:-}" ] || echo "U $VAL_U"; cat "$W/g.lines"; } > "$W/in$i"
   XENV=; BIN=$VAL; [ "${NEG:-0}" != 1 ] || [ "$i" != "$NEG_SLOT" ] || { XENV=TL_XE_CANARY=1; BIN=$VALC; }
   # shellcheck disable=SC2086
   setsid env $VAL_ENV $XE_ADD $XENV "$BIN" "8${i}00" "$(cat "$W/key$i")" "$W/share$i" "$G" 100000 "$W/j$i" 2000 0 < "$W/in$i" >> "$W/o$i" 2>> "$W/e$i" &

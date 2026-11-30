@@ -590,9 +590,14 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
 // this thread while the block waits for node_verify and its body is
 // checked; vt_mp_hints takes the senders (vs_take).
 const VT_VS_WAIT_US = 8000;        // vt_mp_hints waits at most this long for them
-var vt_vs_jp: [u64; IMP_MAX_TX];   // per transaction: its job's position + 1, 0 none
-var vt_vs_d: [u8; 32];             // the block vt_vs_jp is for
-var vt_vs_n: u64;                  // its transactions (0: none)
+// VT_VSB blocks' jobs at once (a bank each, reused round-robin), so a block
+// that arrives before its parent is imported (the next height while this
+// one verifies, a replay's block posted ahead) does not take the parent's
+const VT_VSB = 4;
+var vt_vs_jp: [u64; 262144];       // bank b's transaction k at b * IMP_MAX_TX + k: its job's position + 1, 0 none
+var vt_vs_d: [u8; 128];            // the block bank b is for, at 32 b
+var vt_vs_nb: [u64; 4];            // and its transactions (0: none)
+var vt_vs_w: u64;                  // banks taken (the next one: vt_vs_w % VT_VSB)
 var vt_vs_np: u64;                 // the last block's: jobs posted (node/val_glue.tl's vx line)
 var vt_vs_prep: u64;               // and vt_vs_block's time
 var vt_vs_took: u64;               // the last hints': senders taken from the workers
@@ -618,11 +623,11 @@ var vt_vs_wus: u64;                // and the time spent waiting for jobs
 // (position + 1), 16 the item's length, 24 the code (IF_*), 32 the sender
 // (20), 64 the transaction's hash (32), from VS_ITEM the transaction as a
 // block's list item (a typed one inside its string header).
-const VS_N = 16384;
+const VS_N = 65536;                // three blocks of ~21,000 (one verifying, one posted ahead, one arriving)
 const VS_JOB = 1024;
 const VS_ITEM = 96;
 const VS_MAXB = 925;               // VS_JOB - VS_ITEM - 3: its bytes after a 3-byte header
-const VS_RING = 16781312;          // VS_N * VS_JOB + 4096: the ring, then the wake word
+const VS_RING = 67112960;          // VS_N * VS_JOB + 4096: the ring, then the wake word
 const VS_MAXW = 16;
 const VS_B = 64;
 var vs_k: [u8; 8] = "TL_VSW=";
@@ -840,6 +845,157 @@ fn vt_vs_start() -> u64 {
     return 1;
 }
 
+// The job at position p1 - 1 for the transaction of hash h32, without
+// waiting: 0 still with its worker, 1 done with a sender (copied to out20),
+// 2 none (no job, reused by now, or its recovery failed).
+@span(h32, 32, out20, 20) fn vs_peek(p1: u64, h32: u64, out20: u64) -> u64 {
+    if vs_n == 0 || p1 == 0 || p1 > vs_p || wadd(p1, VS_N) <= vs_p {
+        return 2;
+    }
+    let j = vs_job(p1 - 1);
+    if load64(j) != p1 || mem_eq(mem_sl(j, VS_JOB, 64, 32), h32, 32) == 0 {
+        return 2;
+    }
+    if load64(j + 8) != p1 {
+        return 0;
+    }
+    if load64(j + 24) != IfRes.Ok {
+        return 2;
+    }
+    mem_copy(out20, mem_sl(j, VS_JOB, 32, 20), 20);
+    vt_n_vsw_take = wadd(vt_n_vsw_take, 1);
+    return 1;
+}
+
+// The senders of the decoded block's n transactions (list txs) when no
+// pool gives any: vt_vs_block posted each one to the sender workers at the
+// block's arrival; this thread takes the jobs they finished from the near
+// end and recovers batches from the far end itself until the two meet (a
+// job it overtook is not read). Each sender taken becomes a hint
+// (imp_hint_n set); a transaction neither gave (its job failed, or none
+// was posted) is left to execution, which recovers it and reports a
+// failure in order. The senders taken (0: no jobs for this block).
+@grant(decode) fn vt_vs_hints(txs: u64, n: u64) -> u64 {
+    let bk = vt_vs_find(bufaddr(imp_hash), n);
+    if vs_n == 0 || n == 0 || n > IMP_MAX_TX || n > MP_HXN || bk >= VT_VSB {
+        return 0;
+    }
+    if imp_hint_n == n && mem_eq(bufaddr(vt_hint_d), bufaddr(imp_hash), 32) == 1 {
+        return 0;               // hinted already
+    }
+    mp_hx_for(bufaddr(imp_hash));
+    if mp_txh(0) != n {
+        return 0;
+    }
+    let t0 = vtx_pv(txs);
+    let k = 0;
+    while k < n fuel IMP_MAX_TX {
+        vtx_hint_flag(k, 1);
+        k = k + 1;
+    }
+    let nb = imp_sigbatch();
+    if nb > 256 {
+        nb = 256;
+    }
+    let qok = 1;
+    if nb < 2 || srq_n != 0 {
+        qok = 0;
+        nb = 1;
+    }
+    // the list (vt_rw_k): the transactions with a job, in block order, then
+    // those without one (the ring was full), which this thread takes first
+    let u = 0;
+    let pass = 0;
+    while pass < 2 fuel 2 {
+        let i = 0;
+        while i < n && i < IMP_MAX_TX && u < IMP_MAX_TX fuel IMP_MAX_TX {
+            let has = 0;
+            if vt_vs_jpk(bk, i) != 0 {
+                has = 1;
+            }
+            if (pass == 0 && has == 1) || (pass == 1 && has == 0) {
+                vt_rw_k[u] = i;
+                u = u + 1;
+            }
+            i = i + 1;
+        }
+        pass = pass + 1;
+    }
+    let got = 0;
+    let lo = 0;
+    let hi = u;
+    let it = 0;
+    while lo < hi && it < IMP_MAX_TX fuel IMP_MAX_TX {          // each step takes lo up or hi down
+        it = it + 1;
+        if lo >= IMP_MAX_TX {
+            break;                       // (never: lo < hi <= u)
+        }
+        let kl = vt_rw_k[lo];
+        if kl >= MP_HXN || kl >= IMP_MAX_TX {
+            break;                       // (never: each listed k < n)
+        }
+        let st = vs_peek(vt_vs_jpk(bk, kl), mp_hxp(kl), vtx_hint_from(kl));
+        if st == 1 {
+            vtx_hint_flag(kl, 0);
+            got = wadd(got, 1);
+            vt_vs_took = wadd(vt_vs_took, 1);
+            lo = lo + 1;
+        } else if st == 2 {
+            lo = lo + 1;
+        } else {
+            let c = wsub(hi, lo);
+            if c > nb {
+                c = nb;
+            }
+            let b = wsub(hi, c);
+            let j = 0;
+            while j < c && j < 256 fuel 256 {
+                let ix = wadd(b, j);
+                let ki = IMP_MAX_TX;
+                if ix < IMP_MAX_TX {
+                    ki = vt_rw_k[ix];
+                }
+                if ki >= IMP_MAX_TX {
+                    break;               // (never: b + j < hi <= u, each listed k < n)
+                }
+                let pos = srq_n;
+                if qok == 1 {
+                    pos = srq_arm(vtx_hint_from(ki));
+                }
+                let s = recover_sender(wadd(t0, ki), vtx_hint_from(ki));
+                srq_disarm();
+                if qok == 1 && srq_n > pos {
+                    vt_rw_qk[pos % 256] = ki;
+                } else if s == IfRes.Ok {
+                    vtx_hint_flag(ki, 0);
+                    got = wadd(got, 1);
+                }
+                j = j + 1;
+            }
+            let qm = 0;
+            if qok == 1 {
+                qm = srq_flush();
+            }
+            let q = 0;
+            while q < qm && q < 256 fuel 256 {
+                if srq_rc[q] == 0 {
+                    vtx_hint_flag(vt_rw_qk[q], 0);
+                    got = wadd(got, 1);
+                }
+                q = q + 1;
+            }
+            hi = b;
+        }
+    }
+    vt_rw_got = got;
+    if got > 0 {
+        imp_hint_n = n;
+        mem_copy(bufaddr(vt_hint_d), bufaddr(imp_hash), 32);
+        vt_n_mphint = wadd(vt_n_mphint, got);
+    }
+    return got;
+}
+
 // 1 when this process posts to the sender workers: they were forked from
 // it (vt_vs_start), not from a process it forked, whose ring and positions
 // are its parent's. Budget: today's static bound, ratchets down (target:
@@ -850,9 +1006,34 @@ fn vt_vs_start() -> u64 {
     }
     return 1;
 }
-fn vt_vs_block() -> u64 {
-    if vs_n == 0 || mp_on == 0 || mp_live == 0 || pr_ready == 0 || vt_find(bufaddr(imp_hash)) >= VT_N {
+// The bank holding the jobs of the block with digest d32 and n
+// transactions, VT_VSB when none does.
+@span(d32, 32) fn vt_vs_find(d32: u64, n: u64) -> u64 {
+    let b = 0;
+    while b < VT_VSB fuel VT_VSB {
+        if vt_vs_nb[b] != 0 && vt_vs_nb[b] == n && mem_eq(mem_sl(bufaddr(vt_vs_d), 128, 32 * b, 32), d32, 32) == 1 {
+            return b;
+        }
+        b = b + 1;
+    }
+    return VT_VSB;
+}
+// Bank b's job position + 1 for transaction k (0: none).
+fn vt_vs_jpk(b: u64, k: u64) -> u64 {
+    if b >= VT_VSB || k >= IMP_MAX_TX {
         return 0;
+    }
+    return vt_vs_jp[b * IMP_MAX_TX + k];
+}
+fn vt_vs_block() -> u64 {
+    if vs_n == 0 || vt_find(bufaddr(imp_hash)) >= VT_N {
+        return 0;
+    }
+    // without a live pool (a catch-up's replay, a validator not fed yet)
+    // every transaction is posted: nothing else knows a sender
+    let pool = 0;
+    if mp_on == 1 && mp_live == 1 && pr_ready == 1 {
+        pool = 1;
     }
     if vt_vs_own() == 0 {
         return 0;
@@ -863,7 +1044,13 @@ fn vt_vs_block() -> u64 {
         return 0;
     }
     let t0 = imp_now_us();
-    vt_vs_n = 0;
+    if vt_vs_find(bufaddr(imp_hash), n) < VT_VSB {
+        return 0;           // posted already
+    }
+    let bk = vt_vs_w % VT_VSB;
+    vt_vs_w = wadd(vt_vs_w, 1);
+    vt_vs_nb[bk] = 0;
+    let o = bk * IMP_MAX_TX;
     mp_hx_for(bufaddr(imp_hash));
     if mp_txh(0) != n {
         rt_fatal(70);       // the same block's transaction list
@@ -873,14 +1060,14 @@ fn vt_vs_block() -> u64 {
     let np = 0;
     let k = 0;
     while k < n && k < MP_HXN fuel IMP_MAX_TX {
-        vt_vs_jp[k] = 0;
+        vt_vs_jp[o + k] = 0;
         let h = mp_hxp(k);
-        if mp_find(h) >= MP_N && sc_get(h) == 0 {
+        if pool == 0 || (mp_find(h) >= MP_N && sc_get(h) == 0) {
             let r = dec_tx_raw(wadd(base, k));     // the bytes mp_txh hashed
             if r < POOL {
                 let rn = pool_l(r);
                 let p1 = vs_post(h, pool_span(r, rn), rn);
-                vt_vs_jp[k] = p1;
+                vt_vs_jp[o + k] = p1;
                 if p1 != 0 {
                     np = wadd(np, 1);
                 }
@@ -889,8 +1076,8 @@ fn vt_vs_block() -> u64 {
         k = k + 1;
     }
     vs_wake();                       // for the rest
-    mem_copy(bufaddr(vt_vs_d), bufaddr(imp_hash), 32);
-    vt_vs_n = n;
+    mem_copy(mem_sl(bufaddr(vt_vs_d), 128, 32 * bk, 32), bufaddr(imp_hash), 32);
+    vt_vs_nb[bk] = n;
     vt_vs_np = np;
     vt_vs_prep = wsub(imp_now_us(), t0);
     return 0;
@@ -1054,7 +1241,7 @@ fn vt_ctx_ok() -> u64 {
     // the senders the mempool cannot give go to the recovery workers now,
     // so they recover while this thread checks the body
     // (not those the sender workers have from its arrival: vt_vs_block)
-    if vt_vs_n == 0 || mem_eq(bufaddr(vt_vs_d), bufaddr(imp_hash), 32) == 0 {
+    if vt_vs_find(bufaddr(imp_hash), vtx_pl(fld(0, B_TXS))) >= VT_VSB {
         vt_rw_early(bufaddr(imp_hash), hdr);
     }
     e = imp_body(0);
@@ -1135,8 +1322,12 @@ fn vt_mp_hints(hdr: u64) -> u64 {
     vt_vs_late = 0;
     vt_vs_wus = 0;
     if mp_on == 0 || mp_live == 0 || pr_ready == 0 {
-        vt_hx_got = 0;
-        vt_hm_n(9, n);
+        // no pool: the sender workers' jobs for the block (vt_vs_block
+        // posted every transaction at its arrival), and this thread
+        vt_hx_got = vt_vs_hints(txs, n);
+        if vt_hx_got == 0 {
+            vt_hm_n(9, n);
+        }
         return 0;
     }
     if n == 0 || n > IMP_MAX_TX {
@@ -1163,7 +1354,8 @@ fn vt_mp_hints(hdr: u64) -> u64 {
     let m = 0;                // the unhinted, listed in vt_rw_u
     // the senders vt_vs_block's workers recovered, waited for until vsu
     let vs = 0;
-    if vt_vs_n == n && mem_eq(bufaddr(vt_vs_d), bufaddr(imp_hash), 32) == 1 {
+    let vbk = vt_vs_find(bufaddr(imp_hash), n);
+    if vbk < VT_VSB {
         vs = 1;
     }
     let vl0 = vt_n_vsw_late;
@@ -1203,7 +1395,7 @@ fn vt_mp_hints(hdr: u64) -> u64 {
                     vt_hm_n(2, 1);
                     took = 1;
                     rs = 3;
-                } else if vs == 1 && vt_vs_jp[k] != 0 && vs_take(vt_vs_jp[k], h, vtx_hint_from(k), vsu) == 1 {
+                } else if vs == 1 && vt_vs_jpk(vbk, k) != 0 && vs_take(vt_vs_jpk(vbk, k), h, vtx_hint_from(k), vsu) == 1 {
                     // (still counted below by why the pool had none)
                     vtx_hint_flag(k, 0);
                     got = wadd(got, 1);
