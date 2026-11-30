@@ -260,6 +260,44 @@ fn tvx_lit(k: u64) -> u64 {
     return 0;
 }
 
+// tvx -v on a failure: both sides' outcomes and effects.
+fn tvx_dump() -> u64 {
+    let sd = 0;
+    while sd < 2 fuel 2 {
+        put(10);
+        put(' ');
+        put(' ');
+        if sd == 0 {
+            put('x');
+        } else {
+            put('s');
+        }
+        put(' ');
+        put_num(tvc_ok[sd]);
+        put(' ');
+        tvt_put(10, tvc_ov[sd]);
+        let n = tvc_ne[sd];
+        let j = 0;
+        while j < n && j < TVC_NE fuel TVC_NE {
+            let e = tvc_ei(sd, j);
+            put(10);
+            put(' ');
+            put(' ');
+            put(' ');
+            put_num(tvc_ek[e]);
+            put(' ');
+            tvt_put(6, tvc_ea[e]);
+            put(' ');
+            put_num(tvc_eb[e]);
+            put(' ');
+            tvt_put(6, tvc_ec[e]);
+            j = j + 1;
+        }
+        sd = sd + 1;
+    }
+    return 0;
+}
+
 fn main() -> u64 {
     let n = tvx_argv(1);
     if n == 0 || n > 511 {
@@ -355,6 +393,9 @@ fn main() -> u64 {
             }
             tvx_lit(5);
             tvp_put_path();
+            if tvx_verbose {
+                tvx_dump();
+            }
         }
         put(10);
         i = i + 1;

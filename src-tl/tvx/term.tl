@@ -784,3 +784,98 @@ fn tvt_shbad(b: u64) -> u64 {
     return tvt_ult(tvt_k(63), b);
 }
 
+
+// ---- printing (tvx -v) ----
+
+var tvt_knames: [u8; 160] = "?|F|T|k|v|lin|mul|and|or|xor|shl|shr|sar|div|rem|mulhi|rotl|rotr|bswap|bool|ult|eq|cadd|cmul|not|slt|";
+
+fn tvt_putkind(k: u64) -> u64 {
+    let n = 0;
+    let i = 0;
+    while i < 160 fuel 160 {
+        let c = tvt_knames[i];
+        if c == 0 {
+            return 0;
+        }
+        if c == '|' {
+            n = wadd(n, 1);
+            if n > k {
+                return 0;
+            }
+        } else if n == k {
+            put(c);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn tvt_puthex(v: u64) -> u64 {
+    put('0');
+    put('x');
+    let i = 0;
+    let started = 0;
+    while i < 16 fuel 16 {
+        let d = (v >> (60 - 4 * i)) & 15;
+        if d != 0 || started || i == 15 {
+            started = 1;
+            if d < 10 {
+                put('0' + d);
+            } else {
+                put('a' + d - 10);
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+@rec(10) fn tvt_put(dep: u64, t: u64) -> u64 {
+    let k = tvt_kind(t);
+    if k == TVK_CONST {
+        tvt_puthex(tvt_ta(t));
+        return 0;
+    }
+    if k == TVK_VAR {
+        put('v');
+        put_num(tvt_ta(t));
+        put('.');
+        put_num(tvt_tb(t));
+        put('.');
+        if dep == 0 || tvt_ta(t) != TVV_LOAD {
+            put_num(tvt_tc(t));
+            return 0;
+        }
+        put('[');
+        tvt_put(dep - 1, tvt_tc(t));
+        put(']');
+        return 0;
+    }
+    if dep == 0 {
+        put('#');
+        put_num(t);
+        return 0;
+    }
+    if k == TVK_LIN {
+        put('(');
+        tvt_puthex(tvt_ta(t));
+        put('*');
+        tvt_put(dep - 1, tvt_tb(t));
+        put(' ');
+        put('+');
+        put(' ');
+        tvt_put(dep - 1, tvt_tc(t));
+        put(')');
+        return 0;
+    }
+    tvt_putkind(k);
+    put('(');
+    tvt_put(dep - 1, tvt_ta(t));
+    if k != TVK_BOOL && k != TVK_NOTP && k != TVK_EQ && k != TVK_BSWAP {
+        put(',');
+        tvt_put(dep - 1, tvt_tb(t));
+    }
+    put(')');
+    return 0;
+}
+
