@@ -2492,9 +2492,11 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4598 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
+Halt ratchet: halts_input <= 4600 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
 
 Raised from 4593 to 4599 when node/pipe_cand.tl's ppc_stop was declared `-> !` (rule 225: it never returns, it calls vd_die): its six calls stop the pipelined validator when JOURNAL.cand's contents are unknown (a failed fdatasync, cut, open or directory sync), the vote journal's policy (journal_persist); they are I/O failures, not refusals of a peer's input, and no halt site was added elsewhere. Lowered to 4598 when node/codec.tl's dec_txl_gaslim (added by #786) returned its does-not-fit value for a slot outside the pool instead of halting.
+
+Raised from 4598 to 4600 when a failed fdatasync of the block store stops the validator: vg_commit's vd_die(66) before the state commit (node/val_glue.tl) and ppc_drop's ppc_stop(11) before JOURNAL.cand is emptied (node/pipe_cand.tl), the same policy as the vote journal; after a failed fdatasync the kernel may have dropped the pages, so a retry cannot make the blocks durable.
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
@@ -7169,7 +7171,7 @@ call's arguments run first). Like @effect it runs over every function,
 np_cold_skip: from T4 the static warm charge is paid before the cold check,
 and `@after(vt_node_finalized)` on val_glue.tl vg_fline, the F line's head
 (#159: the line is printed after the commit; vg_commit counts as the
-commit, so its halting branch does not return before it). A function an
+commit, so its halting branch does not return before it), and `@after(bs_durable)` on val_glue.tl vg_fin_state (vg_commit's state commit) and pipe_cand.tl ppc_drop (JOURNAL.cand emptied): the block store is drained and fdatasync'd before either. A function an
 attribute names gets no spans inferred from its callers, so name one with
 its own `@span` (vt_node_finalized) rather than one that relies on them
 (vg_commit). Tests: `tests/safety/ok_after` and `reject_after_{branch,loop,short,order,name}`.

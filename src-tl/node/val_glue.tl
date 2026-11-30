@@ -5037,23 +5037,46 @@ fn vg_commit(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> 
     if n == 1 {
         vpx_want(digest, 0);         // a block committed unverified (node/vpx.tl)
     }
-    vt_node_finalized(digest, epoch, view, cert, certlen);
+    // the blocks it finalizes above the tip go into the block store first,
+    // and the store is durable (one fdatasync for the whole chain) before
+    // the state that includes them is committed: vg_fin_state is
+    // @after(bs_durable), so a power loss never leaves the state ahead of
+    // the store the node serves and restarts from (bugrev/bs_commit_unsynced)
     i = 0;
     while i < n && i < VT_DEPTH fuel VT_DEPTH {
-        if vt_have_tip == 1 && vg_ch[i] <= vt_tip_num && vg_ch[i] > tip0 {
+        if vt_have_tip == 1 && vg_ch[i] > tip0 {
             let c = vg_cs[i];
             let cl = vt_len[c];
-            vg_keep_block(vt_rawb(c, cl), cl, vgc_v32(c));
-            let cl2 = vt_len[c];
             let z = 0;
-            if bs_by_height(vg_ch[i]) == U64_ALL && bs_put(vg_ch[i], vgc_v32(c), mem_sl(bufaddr(vg_va), 32, 0, z), z, vt_rawb(c, cl2), cl2) == 1 {
+            if bs_by_height(vg_ch[i]) == U64_ALL && bs_put(vg_ch[i], vgc_v32(c), mem_sl(bufaddr(vg_va), 32, 0, z), z, vt_rawb(c, cl), cl) == 1 {
                 vg_n_stored = wadd(vg_n_stored, 1);
                 rv_bf_stored(vg_ch[i]);
             }
         }
         i = i + 1;
     }
+    let dr = bs_durable();
+    if sk_bad(dr) {
+        vd_die(66);
+    }
+    vg_fin_state(digest, epoch, view, cert, certlen);
+    i = 0;
+    while i < n && i < VT_DEPTH fuel VT_DEPTH {
+        if vt_have_tip == 1 && vg_ch[i] <= vt_tip_num && vg_ch[i] > tip0 {
+            let c = vg_cs[i];
+            let cl = vt_len[c];
+            vg_keep_block(vt_rawb(c, cl), cl, vgc_v32(c));
+        }
+        i = i + 1;
+    }
     return 0;
+}
+
+// vg_commit's state commit: only after the block store is durable
+// (net/bstore.tl bs_durable), so every block the committed state includes
+// is on disk in JOURNAL.blocks first; a commit before it is 132.
+@after(bs_durable) @span(digest, 32) fn vg_fin_state(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> u64 {
+    return vt_node_finalized(digest, epoch, view, cert, certlen);
 }
 
 // vg_commit's last step, for a commit with a certificate (its callers run

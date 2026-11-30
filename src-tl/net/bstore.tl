@@ -34,7 +34,16 @@
 //                                  verified; bs_cl, bs_bl its lengths
 //   bs_ecl(e) / bs_ebl(e) / bs_eh(e)  an entry's certificate and block
 //                                  lengths and height
-//   bs_sync()                      fdatasync
+//   bs_sync()                      fdatasync (the raw call; 0 ok)
+//   bs_durable() -> 0 ok           every record bs_put stored is on disk:
+//                                  the forked writer drained (bs_wdrain),
+//                                  then one fdatasync, skipped when the file
+//                                  has not grown since the last one; else
+//                                  the failed fdatasync's result (the
+//                                  caller stops: the kernel may have dropped
+//                                  the dirty pages). bs_nsyncs counts them,
+//                                  bs_sync_ns their time (the resolver's
+//                                  stats line: " store syncs N/us")
 //   bs_wstart() -> 1 forked        the writes on a forked writer from here on
 //                                  (below); bs_wstop() / bs_wdrain()
 // bs_n entries indexed, bs_size the file's length, bs_trunc the bytes cut
@@ -88,6 +97,9 @@ var bs_fd: u64;
 var bs_size: u64;
 var bs_trunc: u64;
 var bs_puts: u64;
+var bs_dsize: u64;          // bs_size at the last bs_durable fdatasync (0 at open: what the file held is synced once)
+var bs_nsyncs: u64;         // fdatasyncs bs_durable ran
+var bs_sync_ns: u64;        // ns bs_durable spent in them (the drain and the fdatasync)
 var bs_cl: u64;
 var bs_bl: u64;
 @range(1099511627775) var bs_hmask: u64;
@@ -527,6 +539,7 @@ fn bs_open(path: u64, cap: u64) -> u64 {
     bs_n = 0;
     bs_trunc = 0;
     bs_puts = 0;
+    bs_dsize = 0;
     bs_eht = mem_alloc64(cap);
     bs_eoff = mem_alloc64(cap);
     bs_elen = mem_alloc64(cap);
@@ -712,8 +725,31 @@ fn bs_open(path: u64, cap: u64) -> u64 {
 
 @trusted("fdatasync(2) syscall") fn bs_sync() -> u64 {
     if bs_fd != 0 {
-        syscall6(75, bs_fd, 0, 0, 0, 0, 0);
+        return syscall6(75, bs_fd, 0, 0, 0, 0, 0);
     }
+    return 0;
+}
+
+// The block store durable up to bs_size (see the header): the state commit
+// that includes a block (node/val_glue.tl vg_fin_state) and the drop of a
+// kept proposal (node/pipe_cand.tl ppc_drop) are @after(bs_durable).
+fn bs_durable() -> u64 {
+    if bs_fd == 0 {
+        return 0;
+    }
+    let sz = bs_size;
+    if sz == bs_dsize {
+        return 0;
+    }
+    let t0 = bs_clock();
+    bs_wdrain();
+    let r = bs_sync();
+    if sk_bad(r) {
+        return r;
+    }
+    bs_dsize = sz;
+    bs_nsyncs = wadd(bs_nsyncs, 1);
+    bs_sync_ns = wadd(bs_sync_ns, wsub(bs_clock(), t0));
     return 0;
 }
 

@@ -293,6 +293,7 @@ var rv_bf_cert: u64;
 @range(140737488355328) var rv_bf_dig: u64;
 var rv_m_bf: [u8; 32] = " backfill req/got/bad/err/skip ";
 var rv_m_lh: [u8; 16] = " store hits ";
+var rv_m_bsy: [u8; 16] = " store syncs ";
 
 // notarizations by view (cert bytes without the tag; the payload at rv_ndig)
 var rv_nep: [u64; RV_NN];
@@ -1959,6 +1960,12 @@ fn rv_stats() -> u64 {
     na_enum(rv_bf_skip);
     na_eputs(rv_m_lh, 16);
     na_enum(rv_lhit);
+    if bs_nsyncs != 0 {
+        na_eputs(rv_m_bsy, 16);
+        na_enum(bs_nsyncs);
+        na_eput(47);
+        na_enum(bs_sync_ns / 1000);
+    }
     if rv_body_bad != 0 {
         na_eputs(rv_m_body, 16);
         na_enum(rv_body_bad);
