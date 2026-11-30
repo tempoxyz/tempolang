@@ -35,6 +35,7 @@ document until it has them.
 
 | Claim | Number | PR | Merge commit | Run |
 |---|---|---|---|---|
+| The meter counts only what builds check, and a gen0 module's @trusted lines as trusted: scripts/meter.sh fails on a counted src-tl file that no build list or script names (it found 7: crypto/aes_gcm.tl and exec/aot_prof_off.tl, left from the deleted Zone SPF port, are deleted; lib/cap.tl and the hand-run exec/drivers/pctest.tl, exec/drivers/createbench.tl, store/drivers/v2_given_bench.tl and store/drivers/v2_root_bench.tl get src-tl/tests lists, check0 0 violations each); gen0 modules count only their checked lines as checked and proven | on 58a91344: checked 420,595 -> 420,193 of 429,473 -> 429,275 function lines (97.93% -> 97.88%; the ratchet reads 97.9% -> 97.8%, above 96.6%), @trusted 8,878 -> 9,082 lines (1,106 functions, unchanged; trusted ratchet raised to 9,082 with its reason), proven 24,727 -> 24,523 (5.8% -> 5.7%), legacy 0; of the 402 checked lines dropped, 204 are the pc_lg_*.tl modules' @trusted lines and 198 the deleted files (191 + 7); follower (stub and STATE_FILES=full) and validator ELFs byte-identical | this PR | squash of this PR | Hand: scripts/meter.sh --check before and after; GROUP=drivers ONLY= each new list (exec_createbench 1000 10, store_v2_given_bench 4 8 2 2, exec_pctest, lib_cap; store_v2_root_bench builds only); tlc check0 on each new list's build; node-follow/build.sh and build-validator.sh with one seed/tlc on both trees, cmp |
 | Mempool admission cost per transaction: a sender's queued count kept on its first pool entry (node/rpc_pool.tl pl_aq) instead of a walk of its list on each admission; front workers answer staged eth_sendRawTransaction calls without decoding their hex again (node/rpc_workers.tl rfr_cs); JSON string scans step over 8-byte words with no quote or backslash (node/rpc_json.tl rq_plain8) | tlnet (5 tl validators, split on, TL_RPC_HOLD=0), 60,000 signed transfers from 5 senders blasted into one over 8 connections, four interleaved pairs on the shared 5-core Hand (load 12-17): acked 32,206 / 31,266 / 43,541 / 37,783 tx/s against main's 21,329 / 23,103 / 26,338 / 34,013 (mean 36.2k against 26.2k, +38%); 43.9k against 31.6k admitted per mempool-process CPU-second (+39%); digests agree at every height in all eight | this PR | squash of this PR | Hand: tlnet blast with per-thread /proc CPU, perf on the front workers |
 | TL_PARX windows sized by transactions (exec/par_ahead.tl pax_auto: 16,384 per worker, at least two blocks; every transaction in a window), the importer never waiting on a worker, on synth.sh's 200 x 16,000 chain | every block all_ok (3,216,000 txs, 170.7 Ggas, parx_txs=3,216,000); replay Mgas/s on the shared 5-core Hand, two sessions: sequential 762 and 1,088 (1 core); TL_PARX=3 at 4 cores (2 workers, async roots) 2,348 (3.08x) and 2,891 / 2,830 (2.6x), main's 1,240 in the first; TL_PARX=1 at 2 cores 1,531 (2.01x; main's TL_PARX_WIN=13 was 856) | this PR | squash of this PR | Hand: q/bj-38 CORES='1 2 4' TXS_SWEEP=65536 SKIP_SYNTH=1 over ~/lanes/r-bench-out/h200, then 4 runs, under ~/lanes/.replay.lock |
 | Synthetic heavy replay chain (scripts/node-replay/synth.sh): 200 blocks of 16,000 payments-like transactions from 100,000 senders, deterministic from a seed, replayed from a follower snapshot of block 0 | every state root, receipts root, bloom and gas matched (all_ok=200; 3,216,000 txs, 170.7 Ggas); replay Mgas/s, medians of 2 interleaved rounds: sequential 1,027 (1 core), 1,034 (2), 1,024 (4); TL_PARX=c-1 1,232 at 2 cores (1.20x), 1,318 at 4 (1.28x), with 2.2-2.4M of the 3.2M transactions outside any TL_PARX window (a window takes blocks while their transactions fit PAX_CAP 262,144); TL_PARX_WIN=13 at 4 cores 1,691 (1.65x, one round), at 2 cores 856 (shared 5-core Hand) | [#438](https://github.com/tempoxyz/tempolang/pull/438) | [5779410240](https://github.com/tempoxyz/tempolang/commit/5779410240) | Hand: synth.sh BLOCKS=200 TXS=16000 ACCOUNTS=100000, then q/bj-35 CORES='1 2 4' ROUNDS=2 SEQ_ALL=1 under ~/lanes/.replay.lock |
@@ -1879,11 +1880,21 @@ lines (first attribute or `fn` to the closing brace) of every tl0 file
 under src-tl/ but src-tl/tests/ and src-tl/bench*/. CI's core job runs it
 with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
-functions differ from the trusted table.
+functions differ from the trusted table. The meter only lexes, so a counted
+file must be in a build CI runs, where tlc checks it: in every mode but
+`--rows` it fails, before counting, on a counted file that no build list
+(`*.files`, `*.list`) or script (`*.sh`, `*.run`, `*.heavy`, `*.py`,
+`*.yml` under scripts/, tests/, src-tl/ and .github/) names outside a
+comment line, by its path, the end of its path after a variable
+(`$S/drivers/x.tl`) or a glob whose file name starts with a literal
+(`node/pc*.tl`). A hand-run driver gets a src-tl/tests/NAME.files list (a
+`.run` of comments only builds it without running it).
 
 Ratchet: checked >= 96.6% of src-tl function lines.
 
-Trusted ratchet: trusted <= 1106 functions and <= 8878 function lines under src-tl (scripts/meter.sh --check; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 1106 functions and <= 9082 function lines under src-tl (scripts/meter.sh --check; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+
+Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
 Trusted base ratchet: intrinsics <= 36 (the compiler intrinsics whose contracts the checker assumes: src-tl/tl0c/intrinsics.tl's "// intrinsic NAME" entries once that registry exists, until then tl0c/lex.tl's builtins S_EXIT .. S_NW_LAST; a new intrinsic comes with its spec and differential test there, and raises this with a reason).
 
@@ -1928,10 +1939,13 @@ function lines checked (39.2%). Checking kv.tl puts it back. The @total
 tl0c/after.tl (@after, error 132) took it to 39.3% (122,114 of 310,701).
 
 A gen0 module that gen0 regenerates byte for byte from the program its
-first line names counts as proven, inside the checked share, as the node
-scorecard counts it: its lines come from a program the checker proved, so
-moving a hand-written twin to one no longer lowers the share. Counting the
+first line names counts as proven, inside the checked share: its checked
+lines come from a program the checker proved, so moving a hand-written twin
+to one no longer lowers the share. Counting the
 six proven modules (6,184 lines) raised the share from 34.6% to 36.7%.
+Its `@trusted` lines count as trusted, as in any other file (until 47b1a659
+they counted as checked and proven: 204 lines in the 18 node/pc_lg_*.tl
+modules, such as pc_lg_tip20_node.tl's tlg_tip20_node_ws).
 
 The loadgen and witness-state work added legacy lines without losing checked
 code, temporarily lowering the ratchet to 34.8%. Proving the existing fe64
