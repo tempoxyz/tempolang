@@ -130,11 +130,11 @@ fn eqx_read_list() -> u64 {
     return 0;
 }
 
-var eqx_lits: [u8; 512] = "eqx: |hd_spend == xe_spend| ok (| paths, | lemmas)| FAIL | path |(a) word at d != xe_spend|(b) xe_spend == XE_U64 on a u64 branch|(c) a quotient == XE_U64|a side trapped|outside the fragment: |path budget|functions not found|eqx: paths: | refuted by folding, | by L1, | hd_spend exits, | outside the precondition, | with both results compared (a); uses: L1 | L2 | L3 |; checker facts assumed |eqx: lemma spot checks | ok|";
+var eqx_lits: [u8; 1024] = "eqx: |hd_spend == xe_spend| ok (| paths, | lemmas)| FAIL | path |(a) word at d != xe_spend|(b) xe_spend == XE_U64 on a u64 branch|(c) a quotient == XE_U64|a side trapped|outside the fragment: |path budget|functions not found|eqx: paths: | refuted by folding, | by L1, | hd_spend exits, | outside the precondition, | with both results compared (a); uses: L1 | L2 | L3 |; checker facts assumed |eqx: lemma spot checks | ok| feasible, | == | statements)|statement | != | feasible (compared), | outside the word partition, | exits, | refuted by folding; statements compared |, excluded by a precondition |";
 fn eqx_lit(k: u64) -> u64 {
     let n = 0;
     let i = 0;
-    while i < 512 fuel 512 {
+    while i < 1024 fuel 1024 {
         let c = eqx_lits[i];
         if c == 0 {
             return 0;
@@ -218,7 +218,7 @@ fn main() -> u64 {
         eqx_lit(24);
     }
     put(10);
-    let r = tve_spend();
+    let r = tve_target(1);
     eqx_lit(0);
     eqx_lit(1);
     if r == 0 && sp != 0 {
@@ -246,17 +246,7 @@ fn main() -> u64 {
     put(10);
     eqx_lit(14);
     put_num(tve_nfeas);
-    put(' ');
-    put('f');
-    put('e');
-    put('a');
-    put('s');
-    put('i');
-    put('b');
-    put('l');
-    put('e');
-    put(',');
-    put(' ');
+    eqx_lit(25);
     put_num(tve_nfold);
     eqx_lit(15);
     put_num(tve_nl1);
@@ -275,8 +265,62 @@ fn main() -> u64 {
     eqx_lit(22);
     put_num(tve_nassume);
     put(10);
+    let bad = r != 0 || sp == 0;
+    // the table targets
+    let t = 2;
+    while t <= TVE_NT fuel 16 {
+        let rt = tve_target(t);
+        eqx_lit(0);
+        tve_putname(tve_tna);
+        eqx_lit(26);
+        tve_putname(tve_tnb);
+        if rt == 0 {
+            eqx_lit(2);
+            put_num(tve_npaths);
+            eqx_lit(3);
+            put_num(tve_nst);
+            eqx_lit(27);
+        } else {
+            bad = 1;
+            eqx_lit(5);
+            let w = tve_why;
+            if w == 1 {
+                eqx_lit(28);
+                tve_putname(tve_snm[tve_wst]);
+                put(':');
+                put(' ');
+                tvt_put(6, tve_lhs);
+                eqx_lit(29);
+                tvt_put(6, tve_rhs);
+            } else if w >= 4 && w <= 7 {
+                eqx_lit(6 + w);
+            }
+            if w == 5 {
+                tvs_rname(tve_skipr);
+            }
+            eqx_lit(6);
+            tvp_put_path();
+        }
+        put(10);
+        eqx_lit(14);
+        put_num(tve_nfeas);
+        eqx_lit(30);
+        put_num(tve_npart);
+        eqx_lit(31);
+        put_num(tve_nexit);
+        eqx_lit(32);
+        put_num(tve_nfold);
+        eqx_lit(33);
+        put_num(tve_ncmp);
+        eqx_lit(34);
+        put_num(tve_nexcl);
+        eqx_lit(22);
+        put_num(tve_nassume);
+        put(10);
+        t = t + 1;
+    }
     flush();
-    if r != 0 || sp == 0 {
+    if bad {
         return 1;
     }
     return 0;

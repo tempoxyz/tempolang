@@ -66,6 +66,11 @@ var tvs_tglob: u64;
 // the checker's invariant of it (sf_ghi: its @range, its stores).
 var tvs_eqx: u64;
 var tvs_eqo: [u8; SYM_CAP];
+// eqx word predicates: a call to s with tvs_eqw[s] == 1 (w_eq(a, b)) or 2
+// (w_is_zero(a)) is BOOL(EQ(W(a) - W(b))) or BOOL(EQ(W(a))), W(x) the
+// opaque word unknown at address term x (tvt_havoc(3, x)): the word
+// contracts as predicates over shared word unknowns.
+var tvs_eqw: [u8; SYM_CAP];
 
 @total fn tvs_kind(t: u64) -> u64 {
     if t >= MAX_TOK {
@@ -934,6 +939,14 @@ fn tvs_span(f: u64, inl: u64, cb: u64) -> u64 {
         if nk > 64 {
             tvs_stop(TSR_CALL);
             return 0;
+        }
+        if tvs_eqx != 0 && s < SYM_CAP && tvs_eqw[s] != 0 && nk == 3 - tvs_eqw[s] && cb < TVS_CAV - 1 {
+            tvs_cn = cb;
+            let wa = tvt_havoc(3, tvs_cav[cb]);
+            if tvs_eqw[s] == 2 {
+                return tvt_bool(tvt_eq(wa, tvt_k(0)));
+            }
+            return tvt_bool(tvt_eq(wa, tvt_havoc(3, tvs_cav[cb + 1])));
         }
         if inl == 0 {
             // the arguments, pushed only now (nested calls pushed theirs)

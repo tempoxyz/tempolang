@@ -81,12 +81,43 @@ var tve_verbose: u64;  // eqx -v: one line per path    // the source line hd_spe
 // ---- names ----
 
 // The function index + 1 whose name is the |-separated piece k of tve_nm.
-var tve_nm: [u8; 64] = "hd_spend|xe_spend|w_mul|w_add|w_div|";
-fn tve_byname(k: u64) -> u64 {
+// The names targets use, |-separated, by number (TVN_*).
+const TVE_NML = 512;
+var tve_nm: [u8; TVE_NML] = "hd_spend|xe_spend|w_mul|w_add|w_div|hd_ftt_sg|np_sstore|xe_sst_gas|sx_ent|w_eq|w_is_zero|cold|ev_use|cur|orig|val|g|rf|hd_ftt_rf|gp_tab|GP_WARM|GP_SSTORE_SET|GP_SSTORE_RESET|GP_SSTORE_CLEAR_REFUND|GP_SSTORE_SET_REFUND|let|if|";
+const TVN_HD_SPEND = 0;
+const TVN_XE_SPEND = 1;
+const TVN_W_MUL = 2;
+const TVN_W_ADD = 3;
+const TVN_W_DIV = 4;
+const TVN_HD_FTT_SG = 5;
+const TVN_NP_SSTORE = 6;
+const TVN_XE_SST_GAS = 7;
+const TVN_SX_ENT = 8;
+const TVN_W_EQ = 9;
+const TVN_W_IS_ZERO = 10;
+const TVN_COLD = 11;
+const TVN_EV_USE = 12;
+const TVN_CUR = 13;
+const TVN_ORIG = 14;
+const TVN_VAL = 15;
+const TVN_G = 16;
+const TVN_RF = 17;
+const TVN_HD_FTT_RF = 18;
+const TVN_GP_TAB = 19;
+const TVN_GP_WARM = 20;
+const TVN_GP_SET = 21;
+const TVN_GP_RESET = 22;
+const TVN_GP_CLEAR_REFUND = 23;
+const TVN_GP_SET_REFUND = 24;
+var tve_np0: u64;
+var tve_nln: u64;
+
+// Name k's offset into tve_np0 and length into tve_nln.
+fn tve_piece(k: u64) -> u64 {
     let p0 = 0;
     let n = 0;
     let i = 0;
-    while i < 64 && n < k fuel 64 {
+    while i < TVE_NML && n < k fuel TVE_NML {
         if tve_nm[i] == '|' {
             n = n + 1;
             p0 = i + 1;
@@ -94,32 +125,56 @@ fn tve_byname(k: u64) -> u64 {
         i = i + 1;
     }
     let p1 = p0;
-    while p1 < 64 && tve_nm[p1] != '|' fuel 64 {
+    while p1 < TVE_NML && tve_nm[p1] != '|' && tve_nm[p1] != 0 fuel TVE_NML {
         p1 = p1 + 1;
     }
-    let ln = wsub(p1, p0);
+    tve_np0 = p0;
+    tve_nln = wsub(p1, p0);
+    return 0;
+}
+
+// Symbol s is named name k (tve_piece(k) first).
+fn tve_symis(s: u64) -> u64 {
+    if s >= SYM_CAP || sym_len[s] != tve_nln {
+        return 0;
+    }
+    let a = sym_start[s];
+    let j = 0;
+    while j < tve_nln && j < 64 fuel 64 {
+        let q = wadd(a, j);
+        let u = wadd(tve_np0, j);
+        if q >= POOL_CAP || u >= TVE_NML || sym_pool[q] != tve_nm[u] {
+            return 0;
+        }
+        j = j + 1;
+    }
+    return 1;
+}
+
+// The function index + 1 named name k.
+fn tve_byname(k: u64) -> u64 {
+    tve_piece(k);
     let f = 0;
     while f < n_fl && f < MAX_FN fuel MAX_FN {
-        let s = fl_sym[f];
-        if s < SYM_CAP && sym_len[s] == ln {
-            let a = sym_start[s];
-            let j = 0;
-            let same = 1;
-            while j < ln && j < 64 && same == 1 fuel 64 {
-                let q = wadd(a, j);
-                let u = wadd(p0, j);
-                if q >= POOL_CAP || u >= 64 || sym_pool[q] != tve_nm[u] {
-                    same = 0;
-                }
-                j = j + 1;
-            }
-            if same == 1 {
-                return f + 1;
-            }
+        if tve_symis(fl_sym[f]) {
+            return f + 1;
         }
         f = f + 1;
     }
     return 0;
+}
+
+// The symbol named name k, SYM_CAP if none.
+fn tve_sym(k: u64) -> u64 {
+    tve_piece(k);
+    let s = 0;
+    while s < SYM_CAP fuel SYM_CAP {
+        if tve_symis(s) {
+            return s;
+        }
+        s = s + 1;
+    }
+    return SYM_CAP;
 }
 
 // ---- running a function on given argument terms ----
@@ -575,41 +630,609 @@ fn tve_notmax(r: u64) -> u64 {
     return 0;
 }
 
-// One path of hd_spend against xe_spend: 0 ok (or excluded), else the
-// failed obligation (tve_why's codes).
-fn tve_spend_path(fa: u64, fb: u64) -> u64 {
+// ---- targets ----
+//
+// A target is a small table (tve_def): function A, function B or a slice
+// of B (its statements after 'let <from> = ...;' up to the first
+// 'if <to>(...'), shared terms S[0..ns) built on each path, A's and B's
+// arguments (or B's slice locals) as S indexes, exclusion clauses (the
+// precondition's complement) and the statements compared. Both functions
+// run on the same path, B first, with the same unknowns.
+
+const TVE_NS = 16;
+const SK_PARAM = 1;   // a fresh unknown: parameter a, bounded by b when b != 0
+const SK_LOAD = 2;    // the u64 at S[a] on entry (a word's low limb)
+const SK_K = 3;       // the constant a
+const SK_CALL = 4;    // f(S[b]) + c, f the function named a (its return)
+const SK_WEQ = 5;     // BOOL(word at S[a] == word at S[b])
+const SK_WZ = 6;      // BOOL(word at S[a] == 0)
+const SK_PIN = 7;     // the global array named a, entry const named b, pinned to c
+const R_ARET = 1;     // A's return
+const R_BRET = 2;     // B's return
+const R_AGLOB = 3;    // the u64 global named x after A
+const R_BLOC = 4;     // B's slice local named x at the slice's end
+const R_S = 5;        // S[x]
+var tve_tna: u64;
+var tve_tnb: u64;
+var tve_bsl: u64;     // B is a slice
+var tve_slf: u64;
+var tve_slt: u64;
+var tve_ns: u64;
+var tve_sk: [u64; TVE_NS];
+var tve_s1: [u64; TVE_NS];
+var tve_s2: [u64; TVE_NS];
+var tve_s3: [u64; TVE_NS];
+var tve_sv: [u64; TVE_NS];    // the shared terms on this path
+var tve_naa: u64;
+var tve_aa: [u64; 8];
+var tve_nba: u64;
+var tve_ba: [u64; 8];
+var tve_bl: [u64; 8];         // a slice local's name, bound to S[tve_ba]
+var tve_nx: u64;              // exclusion clauses: literals S[x] != 0 is v, all of which hold
+var tve_xn: [u64; 8];
+var tve_xs: [u64; 32];
+var tve_xv: [u64; 32];
+var tve_nst: u64;
+var tve_lk: [u64; 4];
+var tve_lx: [u64; 4];
+var tve_rk: [u64; 4];
+var tve_rx: [u64; 4];
+var tve_sm: [u64; 4];         // the clauses (bit k: clause k) that exclude the statement
+var tve_snm: [u64; 4];        // its name, for the output
+var tve_blv: [u64; 8];        // B's slice locals at its end, by statement side (2 * st + side)
+var tve_spk: u64;             // target 1: hd_spend's own obligations
+var tve_wst: u64;             // the statement that failed
+var tve_lhs: u64;
+var tve_rhs: u64;
+var tve_npart: u64;           // paths outside the word partition (contradictory equalities)
+var tve_nexcl: u64;           // statements not compared: an exclusion clause held
+
+fn tve_tclear() -> u64 {
+    tve_ns = 0;
+    tve_naa = 0;
+    tve_nba = 0;
+    tve_nx = 0;
+    tve_nst = 0;
+    tve_bsl = 0;
+    tve_spk = 0;
+    return 0;
+}
+fn tve_add(k: u64, a: u64, b: u64, c: u64) -> u64 {
+    let i = tve_ns;
+    if i >= TVE_NS {
+        tve_bad = 1;
+        return 0;
+    }
+    tve_sk[i] = k;
+    tve_s1[i] = a;
+    tve_s2[i] = b;
+    tve_s3[i] = c;
+    tve_ns = i + 1;
+    return i;
+}
+fn tve_arga(x: u64) -> u64 {
+    if tve_naa < 8 {
+        tve_aa[tve_naa] = x;
+        tve_naa = tve_naa + 1;
+    }
+    return 0;
+}
+fn tve_argb(nm: u64, x: u64) -> u64 {
+    if tve_nba < 8 {
+        tve_bl[tve_nba] = nm;
+        tve_ba[tve_nba] = x;
+        tve_nba = tve_nba + 1;
+    }
+    return 0;
+}
+// Start exclusion clause k (k == tve_nx) and add literal (S[x] != 0) == v.
+fn tve_lit(k: u64, x: u64, v: u64) -> u64 {
+    if k >= 8 || k > tve_nx {
+        return 0;
+    }
+    if k == tve_nx {
+        tve_xn[k] = 0;
+        tve_nx = k + 1;
+    }
+    let j = tve_xn[k];
+    if j < 4 {
+        tve_xs[k * 4 + j] = x;
+        tve_xv[k * 4 + j] = v;
+        tve_xn[k] = j + 1;
+    }
+    return 0;
+}
+fn tve_stm(nm: u64, lk: u64, lx: u64, rk: u64, rx: u64, mask: u64) -> u64 {
+    let i = tve_nst;
+    if i < 4 {
+        tve_snm[i] = nm;
+        tve_lk[i] = lk;
+        tve_lx[i] = lx;
+        tve_rk[i] = rk;
+        tve_rx[i] = rx;
+        tve_sm[i] = mask;
+        tve_nst = i + 1;
+    }
+    return 0;
+}
+
+// The SSTORE twins' shared words: S0 the entry e, S1 val's address, S2
+// cur = sx_ent(e) + 40, S3 orig = sx_ent(e) + 72 (state.tl's entry layout).
+fn tve_sst_words() -> u64 {
+    tve_add(SK_PARAM, 0, 0, 0);
+    tve_add(SK_PARAM, 1, 0, 0);
+    tve_add(SK_CALL, TVN_SX_ENT, 0, 40);
+    tve_add(SK_CALL, TVN_SX_ENT, 0, 72);
+    tve_arga(0);
+    tve_arga(1);
+    return 0;
+}
+
+// The targets (1..TVE_NT).
+const TVE_NT = 3;
+fn tve_def(t: u64) -> u64 {
+    tve_tclear();
+    if t == 1 {
+        // hd_spend(d, g, price) == xe_spend(g, p), p price's low limb
+        tve_tna = TVN_HD_SPEND;
+        tve_tnb = TVN_XE_SPEND;
+        tve_add(SK_PARAM, 0, TVT_MAXK - 32, 0);  // S0 d (@span: no wrap)
+        tve_add(SK_PARAM, 1, 0, 0);              // S1 g
+        tve_add(SK_PARAM, 2, TVT_MAXK - 32, 0);  // S2 price
+        tve_add(SK_LOAD, 2, 0, 0);               // S3 p
+        tve_arga(0);
+        tve_arga(1);
+        tve_arga(2);
+        tve_argb(0, 1);
+        tve_argb(0, 3);
+        tve_spk = 1;
+        return 1;
+    }
+    if t == 2 {
+        // hd_ftt_sg(e, val) == np_sstore's dynamic part at cold == 0, for
+        // every gp_tab (its loads are shared unknowns): (g, rf)
+        tve_tna = TVN_HD_FTT_SG;
+        tve_tnb = TVN_NP_SSTORE;
+        tve_sst_words();
+        let z = tve_add(SK_K, 0, 0, 0);          // S4 0
+        tve_bsl = 1;
+        tve_slf = TVN_COLD;
+        tve_slt = TVN_EV_USE;
+        tve_argb(TVN_CUR, 2);
+        tve_argb(TVN_ORIG, 3);
+        tve_argb(TVN_VAL, 1);
+        tve_argb(TVN_G, z);
+        tve_argb(TVN_COLD, z);
+        tve_stm(TVN_G, R_ARET, 0, R_BLOC, TVN_G, 0);
+        tve_stm(TVN_RF, R_AGLOB, TVN_HD_FTT_RF, R_BLOC, TVN_RF, 0);
+        return 1;
+    }
+    if t == 3 {
+        // xe_sst_gas(cur == val, orig == cur) == hd_ftt_sg's g at the T7+
+        // table, but on a clean zero slot (0 -> x, XeStat.Slow); rf == 0
+        // on the kernel's cases (no zero transition, no restore)
+        tve_tna = TVN_HD_FTT_SG;
+        tve_tnb = TVN_XE_SST_GAS;
+        tve_sst_words();
+        let cv = tve_add(SK_WEQ, 2, 1, 0);       // S4 cur == val
+        let oc = tve_add(SK_WEQ, 3, 2, 0);       // S5 orig == cur
+        let zo = tve_add(SK_WZ, 3, 0, 0);        // S6 orig == 0
+        let zc = tve_add(SK_WZ, 2, 0, 0);        // S7 cur == 0
+        let zv = tve_add(SK_WZ, 1, 0, 0);        // S8 val == 0
+        let ov = tve_add(SK_WEQ, 3, 1, 0);       // S9 orig == val
+        tve_add(SK_PIN, TVN_GP_TAB, TVN_GP_WARM, 100);           // exec/gas.tl, T7+
+        tve_add(SK_PIN, TVN_GP_TAB, TVN_GP_SET, 5100);
+        tve_add(SK_PIN, TVN_GP_TAB, TVN_GP_RESET, 2900);
+        tve_add(SK_PIN, TVN_GP_TAB, TVN_GP_CLEAR_REFUND, 0);
+        tve_add(SK_PIN, TVN_GP_TAB, TVN_GP_SET_REFUND, 5000);
+        let z = tve_add(SK_K, 0, 0, 0);          // S15 0
+        tve_argb(0, cv);
+        tve_argb(0, oc);
+        tve_lit(0, cv, 0);                       // X0 clean zero: cur != val, orig == cur == 0
+        tve_lit(0, oc, 1);
+        tve_lit(0, zo, 1);
+        tve_lit(1, zc, 1);                       // X1, X2 a zero transition (TIP-1060 credit, Slow)
+        tve_lit(1, zv, 0);
+        tve_lit(2, zc, 0);
+        tve_lit(2, zv, 1);
+        tve_lit(3, ov, 1);                       // X3 restore: orig == val != cur
+        tve_lit(3, oc, 0);
+        tve_stm(TVN_G, R_ARET, 0, R_BRET, 0, 1);
+        tve_stm(TVN_RF, R_AGLOB, TVN_HD_FTT_RF, R_S, z, 14);
+        return 1;
+    }
+    return 0;
+}
+
+// The slice of function f: tve_slf's 'let' statement's end to the first
+// 'if tve_slt' statement, with B's locals bound; captures the statements'
+// B locals into tve_blv.
+fn tve_runslice(f: u64) -> u64 {
+    tvs_fn = f;
+    tvs_st = 0;
+    tvs_rflag = 0;
+    tvs_rv = 0;
+    tvs_en = 0;
+    tvs_eb = 0;
+    tvs_nassume = 0;
+    tvs_isym = 0;
+    let k = 0;
+    while k < 16 fuel 16 {
+        tvs_cav[k] = tvt_havoc(4, k);
+        k = k + 1;
+    }
+    tvs_cn = 16;
+    let b = tvs_params(f, 1, 0);
+    tvs_cn = 0;
+    if tvs_st != 0 || b == 0 || b >= MAX_TOK {
+        tvs_stop(TSR_SYNTAX);
+        return 0;
+    }
+    let e = sf_match(b);
+    let sf = tve_sym(tve_slf);
+    let st = tve_sym(tve_slt);
+    let ts = 0;
+    let t = b + 1;
+    while t < e && t < MAX_TOK - 2 && ts == 0 fuel MAX_TOK {
+        if tvs_iskw(t, S_LET) && tvs_kind(t + 1) == TK_IDENT && tvs_val(t + 1) == sf {
+            let u = t;
+            while u < e && u < MAX_TOK && tvs_isp(u, P_SEMI) == 0 fuel MAX_TOK {
+                u = u + 1;
+            }
+            ts = u + 1;
+        }
+        t = t + 1;
+    }
+    let te = 0;
+    t = ts;
+    while ts != 0 && t < e && t < MAX_TOK - 2 && te == 0 fuel MAX_TOK {
+        if tvs_iskw(t, S_IF) && tvs_kind(t + 1) == TK_IDENT && tvs_val(t + 1) == st {
+            te = t;
+        }
+        t = t + 1;
+    }
+    if ts == 0 || te == 0 {
+        tvs_stop(TSR_SYNTAX);
+        return 0;
+    }
+    k = 0;
+    while k < tve_nba && k < 8 fuel 8 {
+        tvs_bind(tve_sym(tve_bl[k]), tve_sv[tve_ba[k]]);
+        k = k + 1;
+    }
+    tvs_tp = ts;
+    let q = 0;
+    while tvs_tp < te && tvs_st == 0 && tvs_rflag == 0 && q < 4096 fuel 4096 {
+        tvs_stmt(TVS_DEP);
+        q = q + 1;
+    }
+    if tvs_st != 0 {
+        return 0;
+    }
+    if tvs_rflag != 0 || tvs_tp != te {
+        tvs_stop(TSR_SYNTAX);
+        return 0;
+    }
+    k = 0;
+    while k < tve_nst && k < 4 fuel 4 {
+        tve_blv[2 * k] = 0;
+        tve_blv[2 * k + 1] = 0;
+        if tve_lk[k] == R_BLOC {
+            let sl = tvs_local(tve_sym(tve_lx[k]));
+            if sl > 0 && sl <= TVS_ENV {
+                tve_blv[2 * k] = tvs_ev[sl - 1];
+            }
+        }
+        if tve_rk[k] == R_BLOC {
+            let sl = tvs_local(tve_sym(tve_rx[k]));
+            if sl > 0 && sl <= TVS_ENV {
+                tve_blv[2 * k + 1] = tvs_ev[sl - 1];
+            }
+        }
+        k = k + 1;
+    }
+    tvc_out(TVC_SRC, TVO_RET, tvt_k(0));
+    return 0;
+}
+
+// ---- the word partition ----
+
+var tve_un: [u64; 16];
+var tve_up: [u64; 16];
+var tve_nu: u64;
+
+// W(x)'s node (0 is the zero word), 16 if full or t is no word unknown.
+fn tve_unode(t: u64) -> u64 {
+    if tvt_kind(t) != TVK_VAR || tvt_ta(t) != TVV_HAVOC || tvt_tb(t) != 3 {
+        return 16;
+    }
+    let i = 1;
+    while i < tve_nu && i < 16 fuel 16 {
+        if tve_un[i] == t {
+            return i;
+        }
+        i = i + 1;
+    }
+    if tve_nu >= 16 {
+        return 16;
+    }
+    let n = tve_nu;
+    tve_un[n] = t;
+    tve_up[n] = n;
+    tve_nu = n + 1;
+    return n;
+}
+fn tve_ufind(x: u64) -> u64 {
+    let r = x;
+    let q = 0;
+    while r < 16 && tve_up[r] != r && q < 16 fuel 16 {
+        r = tve_up[r];
+        q = q + 1;
+    }
+    return r;
+}
+var tve_ux: u64;
+var tve_uy: u64;
+// The word fact predicate b: W(x) == W(y) or W(x) == 0 (y 0); 0 if not one.
+fn tve_ufact(b: u64) -> u64 {
+    if tvt_kind(b) != TVK_EQ {
+        return 0;
+    }
+    let d = tvt_ta(b);
+    let x = tve_unode(d);
+    if x < 16 {
+        tve_ux = x;
+        tve_uy = 0;
+        return 1;
+    }
+    if tvt_kind(d) != TVK_LIN || tvt_ta(d) != 1 {
+        return 0;
+    }
+    let r = tvt_tc(d);
+    if tvt_kind(r) != TVK_LIN || tvt_ta(r) != TVT_MAXK || tvt_isk(tvt_tc(r)) == 0 || tvt_kval(tvt_tc(r)) != 0 {
+        return 0;
+    }
+    x = tve_unode(tvt_tb(d));
+    let y = tve_unode(tvt_tb(r));
+    if x >= 16 || y >= 16 {
+        return 0;
+    }
+    tve_ux = x;
+    tve_uy = y;
+    return 1;
+}
+// The path's word facts are a consistent equality partition (with the
+// zero class): union the equalities, then check every disequality.
+fn tve_wfeas() -> u64 {
+    tve_nu = 1;
+    tve_up[0] = 0;
+    let pass = 0;
+    while pass < 2 fuel 2 {
+        let i = 0;
+        while i < tvp_nl && i < TVP_DV fuel TVP_DV {
+            if tve_ufact(tvp_lp[i]) {
+                let a = tve_ufind(tve_ux);
+                let c = tve_ufind(tve_uy);
+                if pass == 0 && tvp_lv[i] == 1 && a < 16 && c < 16 {
+                    tve_up[a] = c;
+                }
+                if pass == 1 && tvp_lv[i] == 0 && a == c {
+                    return 0;
+                }
+            }
+            i = i + 1;
+        }
+        pass = pass + 1;
+    }
+    return 1;
+}
+
+// ---- one path ----
+
+fn tve_build() -> u64 {
+    let i = 0;
+    while i < tve_ns && i < TVE_NS fuel TVE_NS {
+        let k = tve_sk[i];
+        let a = tve_s1[i];
+        let b = tve_s2[i];
+        let c = tve_s3[i];
+        let v = tvt_k(0);
+        if k == SK_PARAM {
+            v = tvt_param(a);
+            if b != 0 {
+                tvp_bound(v, 0, b);
+            }
+        } else if k == SK_LOAD && a < i {
+            v = tvt_loadvar(0, tve_sv[a], 8);
+        } else if k == SK_K {
+            v = tvt_k(a);
+        } else if k == SK_CALL && b < i {
+            let f = tve_byname(a);
+            tvc_side_reset(TVC_SRC);
+            tvs_cav[0] = tve_sv[b];
+            tve_run(wsub(f, 1), 1);
+            tve_nassume = wadd(tve_nassume, tvs_nassume);
+            if f == 0 || tvc_ok[TVC_SRC] != TVO_RET {
+                return 1;
+            }
+            v = tvt_add(tvc_ov[TVC_SRC], tvt_k(c));
+        } else if k == SK_WEQ && a < i && b < i {
+            v = tvt_bool(tvt_eq(tvt_havoc(3, tve_sv[a]), tvt_havoc(3, tve_sv[b])));
+        } else if k == SK_WZ && a < i {
+            v = tvt_bool(tvt_eq(tvt_havoc(3, tve_sv[a]), tvt_k(0)));
+        } else if k == SK_PIN {
+            let ga = tve_sym(a);
+            let gi = tve_sym(b);
+            if ga >= SYM_CAP || gi >= SYM_CAP || gv_def[ga] == 0 || cn_def[gi] == 0 {
+                return 1;
+            }
+            let ld = tvt_loadvar(0, tvt_k(wadd(gv_addr[ga], wmul(cn_val[gi], 8))), 8);
+            tvp_bound(ld, c, c);
+            v = tvt_k(c);
+        } else {
+            return 1;
+        }
+        tve_sv[i] = v;
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn tve_res(st: u64, side: u64, k: u64, x: u64, ra: u64, rb: u64, ne: u64) -> u64 {
+    if k == R_ARET {
+        return tve_s(ra);
+    }
+    if k == R_BRET {
+        return tve_s(rb);
+    }
+    if k == R_AGLOB {
+        let g = tve_sym(x);
+        if g >= SYM_CAP {
+            return 0;
+        }
+        return tve_s(tve_resolve(ne, tvt_k(gv_addr[g]), 8));
+    }
+    if k == R_BLOC {
+        return tve_s(tve_blv[2 * st + side]);
+    }
+    if k == R_S && x < TVE_NS {
+        return tve_s(tve_sv[x]);
+    }
+    return 0;
+}
+
+// One path of the target: 0 ok (or excluded), else the failed obligation
+// (tve_why's codes; 1 with tve_wst the statement for a table statement).
+fn tve_path(fa: u64, fb: u64) -> u64 {
     tve_gen = wadd(tve_gen, 1);
     tve_nh = 0;
     tve_bad = 0;
     tve_deep = 0;
-    let dd = tvt_param(0);
-    let g = tvt_param(1);
-    let pr = tvt_param(2);
-    let p = tvt_loadvar(0, pr, 8);
-    // hd_spend's @span(d, 32, price, 32): neither word wraps the address space
-    tvp_bound(dd, 0, TVT_MAXK - 32);
-    tvp_bound(pr, 0, TVT_MAXK - 32);
-    // xe_spend(g, p)
+    if tve_build() {
+        tve_skipr = 0;
+        return 5;
+    }
+    // the exclusion clauses' literals, decided up front
+    let c = 0;
+    while c < tve_nx && c < 8 fuel 8 {
+        let j = 0;
+        while j < tve_xn[c] && j < 4 fuel 4 {
+            tvp_decide(tvt_ne(tve_sv[tve_xs[c * 4 + j]], tvt_k(0)));
+            j = j + 1;
+        }
+        c = c + 1;
+    }
+    // B
     tvc_side_reset(TVC_SRC);
-    tvs_cav[0] = g;
-    tvs_cav[1] = p;
-    tve_run(fb, 2);
+    if tve_bsl {
+        tve_runslice(fb);
+    } else {
+        let k = 0;
+        while k < tve_nba && k < 8 fuel 8 {
+            tvs_cav[k] = tve_sv[tve_ba[k]];
+            k = k + 1;
+        }
+        tve_run(fb, tve_nba);
+    }
     let okb = tvc_ok[TVC_SRC];
     let rb = tvc_ov[TVC_SRC];
     tve_nassume = wadd(tve_nassume, tvs_nassume);
-    // hd_spend(d, gas, price)
+    // A
     tvc_side_reset(TVC_SRC);
-    tvs_cav[0] = dd;
-    tvs_cav[1] = g;
-    tvs_cav[2] = pr;
-    tve_run(fa, 3);
+    let k = 0;
+    while k < tve_naa && k < 8 fuel 8 {
+        tvs_cav[k] = tve_sv[tve_aa[k]];
+        k = k + 1;
+    }
+    tve_run(fa, tve_naa);
     let oka = tvc_ok[TVC_SRC];
+    let ra = tvc_ov[TVC_SRC];
     tve_oka = oka;
+    tve_okb = okb;
     if tvs_tp < MAX_TOK {
         tve_tline = tok_line[tvs_tp];
     }
-    tve_okb = okb;
     tve_nassume = wadd(tve_nassume, tvs_nassume);
+    if tve_spk {
+        return tve_spend_tail(oka, okb, rb, tve_sv[0], tve_sv[2]);
+    }
+    if oka == TVO_SKIP || okb == TVO_SKIP {
+        tve_skipr = tvc_ov[TVC_SRC];
+        if okb == TVO_SKIP {
+            tve_skipr = rb;
+        }
+        return 5;
+    }
+    tve_replay();
+    if tve_bad || tve_deep {
+        tve_skipr = 0;
+        return 5;
+    }
+    if oka == TVO_TRAP || okb == TVO_TRAP {
+        if tve_folded() {
+            tve_nfold = wadd(tve_nfold, 1);
+            return 0;
+        }
+        return 4;
+    }
+    if oka == TVO_EXIT || oka == TVO_DEAD || okb == TVO_EXIT || okb == TVO_DEAD {
+        tve_nexit = wadd(tve_nexit, 1);
+        return 0;
+    }
+    if oka != TVO_RET || okb != TVO_RET {
+        return 4;
+    }
+    if tve_wfeas() == 0 {
+        tve_npart = wadd(tve_npart, 1);
+        return 0;
+    }
+    if tve_folded() {
+        tve_nfold = wadd(tve_nfold, 1);
+        return 0;
+    }
+    tve_nfeas = wadd(tve_nfeas, 1);
+    let ne = tvc_ne[TVC_SRC];
+    let s = 0;
+    while s < tve_nst && s < 4 fuel 4 {
+        // excluded by a clause in its mask that holds on this path
+        let ex = 0;
+        c = 0;
+        while c < tve_nx && c < 8 fuel 8 {
+            if ((tve_sm[s] >> c) & 1) != 0 {
+                let all = 1;
+                let j = 0;
+                while j < tve_xn[c] && j < 4 fuel 4 {
+                    if tvp_known(tvt_ne(tve_sv[tve_xs[c * 4 + j]], tvt_k(0))) != tve_xv[c * 4 + j] {
+                        all = 0;
+                    }
+                    j = j + 1;
+                }
+                if all {
+                    ex = 1;
+                }
+            }
+            c = c + 1;
+        }
+        if ex {
+            tve_nexcl = wadd(tve_nexcl, 1);
+        } else {
+            let l = tve_res(s, 0, tve_lk[s], tve_lx[s], ra, rb, ne);
+            let r = tve_res(s, 1, tve_rk[s], tve_rx[s], ra, rb, ne);
+            tve_ncmp = wadd(tve_ncmp, 1);
+            if l == 0 || l != r {
+                tve_wst = s;
+                tve_lhs = l;
+                tve_rhs = r;
+                return 1;
+            }
+        }
+        s = s + 1;
+    }
+    return 0;
+}
+
+// Target 1's obligations on one path, after both runs (hd_spend == xe_spend).
+fn tve_spend_tail(oka: u64, okb: u64, rb: u64, dd: u64, pr: u64) -> u64 {
     if oka == TVO_SKIP || okb == TVO_SKIP {
         tve_skipr = tvc_ov[TVC_SRC];
         if okb == TVO_SKIP {
@@ -706,42 +1329,82 @@ fn tve_spend_path(fa: u64, fb: u64) -> u64 {
     return 0;
 }
 
-// Target 1 over every path: 0 proven, 1 a failed obligation (tve_why), 2
+
+// Name k, printed.
+fn tve_putname(k: u64) -> u64 {
+    tve_piece(k);
+    let j = 0;
+    while j < tve_nln && j < 64 fuel 64 {
+        let u = wadd(tve_np0, j);
+        if u < TVE_NML {
+            put(tve_nm[u]);
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+fn tve_mark(k: u64, v: u64, w: u64) -> u64 {
+    let f = tve_byname(k);
+    if f > 0 && f <= MAX_FN {
+        let s = fl_sym[f - 1];
+        if s < SYM_CAP {
+            tvs_eqo[s] = v;
+            tvs_eqw[s] = w;
+        }
+    }
+    return f;
+}
+
+// Target t over every path: 0 proven, 1 a failed obligation (tve_why), 2
 // not run (tve_why 5, 6 or 7).
-fn tve_spend() -> u64 {
-    let fa = tve_byname(0);
-    let fb = tve_byname(1);
-    tve_fmul = tve_byname(2);
-    tve_fadd = tve_byname(3);
-    tve_fdiv = tve_byname(4);
-    if fa == 0 || fb == 0 || tve_fmul == 0 || tve_fadd == 0 || tve_fdiv == 0 {
+fn tve_target(t: u64) -> u64 {
+    tve_npaths = 0;
+    tve_nfeas = 0;
+    tve_nfold = 0;
+    tve_nl1 = 0;
+    tve_nexit = 0;
+    tve_npre = 0;
+    tve_ul1 = 0;
+    tve_ul2 = 0;
+    tve_ul3 = 0;
+    tve_nassume = 0;
+    tve_ncmp = 0;
+    tve_npart = 0;
+    tve_nexcl = 0;
+    tve_why = 0;
+    tve_wst = 0;
+    if tve_def(t) == 0 {
+        tve_why = 7;
+        return 2;
+    }
+    let fa = tve_byname(tve_tna);
+    let fb = tve_byname(tve_tnb);
+    // the word contracts: w_mul, w_add, w_div opaque (replayed as u256
+    // operations); w_eq, w_is_zero as word predicates outside target 1
+    let wp = 1;
+    let wz = 2;
+    if tve_spk {
+        wp = 0;
+        wz = 0;
+    }
+    tve_fmul = tve_mark(TVN_W_MUL, 1, 0);
+    tve_fadd = tve_mark(TVN_W_ADD, 1, 0);
+    tve_fdiv = tve_mark(TVN_W_DIV, 1, 0);
+    let fe = tve_mark(TVN_W_EQ, wp, wp);
+    let fz = tve_mark(TVN_W_IS_ZERO, wz, wz);
+    if fa == 0 || fb == 0 || tve_fmul == 0 || tve_fadd == 0 || tve_fdiv == 0 || (tve_spk == 0 && (fe == 0 || fz == 0)) {
         tve_why = 7;
         return 2;
     }
     tvs_eqx = 1;
-    let k = 2;
-    while k < 5 fuel 3 {
-        let f = tve_byname(k);
-        if f > 0 && f <= MAX_FN {
-            let fi = f - 1;
-            let s = 0;
-            if fi < MAX_FN {
-                s = fl_sym[fi];
-            }
-            if s < SYM_CAP {
-                tvs_eqo[s] = 1;
-            }
-        }
-        k = k + 1;
-    }
     tvt_reset();
     tvp_fn_begin();
     tvc_full = 0;
-    tve_npaths = 0;
     let q = 0;
     while q < TVE_MAXP fuel TVE_MAXP {
         tvp_path_begin();
-        let v = tve_spend_path(wsub(fa, 1), wsub(fb, 1));
+        let v = tve_path(wsub(fa, 1), wsub(fb, 1));
         if tvt_ovf || tvp_ovf || tvc_full || tvp_nondet {
             tve_why = 6;
             return 2;
@@ -762,6 +1425,7 @@ fn tve_spend() -> u64 {
     tve_why = 6;
     return 2;
 }
+
 
 // ---- lemma spot checks ----
 
