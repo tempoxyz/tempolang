@@ -776,8 +776,13 @@ fn x4_zfacts() -> u64 {
     let ism = 0;
     let ll = X4_LOGS - 3;
     let rl = xr_raw_len(r);
+    let mo = 0;
     if kind == XR_K_MEMO {
-        if rl > XSV_RAWC || cd > rl || rl - cd < 100 {
+        if rl > XSV_RAWC {
+            return 0;
+        }
+        mo = xsl_memo_at(r, xe_src_raw(rf, rl), rl);
+        if mo == 0 {
             return 0;
         }
         ism = 1;
@@ -828,7 +833,7 @@ fn x4_zfacts() -> u64 {
     let fa = mem_sl(x4_c32(X4_C_TOK + 32 * ftk), 32, 0, 20);
     let e = 0;
     if ism == 1 {
-        let memo = mem_sl(xe_src_raw(rf, rl), rl, cd + 68, 32);
+        let memo = mem_sl(xe_src_raw(rf, rl), rl, mo, 32);
         e = xsl_htail(q, tl, sh, 0, sb, rb, xsl_bits1(memo, 32), r, ta, memo, fa, fee);
     } else {
         e = xsl_htail(q, tl, sh, 0, sb, rb, 0, r, ta, bufaddr(x4_w), fa, fee);
