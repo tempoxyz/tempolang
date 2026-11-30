@@ -333,7 +333,7 @@ fn vr_poll() -> u64 {
     vr_hold_tick();
     let t0 = imp_now_us();
     if FW_XE == 1 {
-        // xe's store-side stats line (src-tl/xe/xe_fin.tl)
+        // the blocks xe's filer process returned, into the store first
         xfw_drain();
     }
     let k = wadd(vr_fr_drain(0), rh_serve_ready(16));
@@ -408,7 +408,11 @@ fn vr_poll_until(end: u64) -> u64 {
         return spv_post_block(raw, n, 0);
     }
     if FW_XE == 1 {
+        // xe's filer process files it (src-tl/xe/xe_fin.tl, TL_XE_FIN_W=1)
         xfh_clear();
+        if xfw_post(raw, n, 0) == 1 {
+            return 0;
+        }
     }
     return rpc_after_block(raw, n, raw, 0);
 }
@@ -431,8 +435,12 @@ fn vr_poll_until(end: u64) -> u64 {
     vr_n_blk = wadd(vr_n_blk, 1);
     if FW_XE == 1 {
         // xe's own block's transaction hashes from its records, for the
-        // store (src-tl/xe/xe_fin.tl)
+        // store; its filer process files it (src-tl/xe/xe_fin.tl,
+        // TL_XE_FIN_W=1)
         xfh_load(mem_sl(bufaddr(vt_dig), VT_N * 32, s * 32, 32), vt_num[s]);
+        if xfw_post(raw, n, 1) == 1 {
+            return 0;
+        }
     }
     return rpc_after_block(raw, n, raw, 0);
 }

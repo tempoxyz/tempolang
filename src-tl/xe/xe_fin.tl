@@ -1,16 +1,97 @@
-// xe_fin.tl: the JSON-RPC store's side of xe's finalization, prefix xfh_
-// (and xfw_). Each block the voter commits goes to the store (node/
-// val_rpc.tl vt_committed -> node/rpc.tl rpc_after_block), which took
-// every transaction's hash by encoding it again and hashing it. A block
-// of xe's own goes there with its transaction hashes from its records
-// instead (xfh_load, from src-tl/xe/xe_pipe.tl xfn_hashes: each the hash
-// of the raw bytes the block holds), which node/rpc.tl rs_fill takes
-// (xfh_get); a peer's block, or one the old path built, is hashed there as
-// before. Every XFW_SAY_MS the validator prints
-//   node: xfh hashes kept/not <blocks>/<blocks>
-// (blocks filed with their records' hashes and without).
+// xe_fin.tl: finalization's per-transaction work off the leader, prefix
+// xfw_ (TL_XE_FIN_W=1 in a STATE_FILES=xe validator; default off). Each
+// block the voter commits goes to the JSON-RPC's store (node/val_rpc.tl
+// vt_committed -> node/rpc.tl rpc_after_block): the block decoded again,
+// every transaction's hash taken (its encoding hashed), its receipt fields,
+// sender and fee payer laid out, its logs encoded (node/rpc_logz.tl), and
+// the record filed. On the leader's thread that is ~3.4 us a transaction,
+// the largest part of the F line's fin_us. With TL_XE_FIN_W=1 a filer
+// process, forked once at node_start (xfw_start, after the front workers
+// and xe's intake), does all but the filing:
+//
+//   leader  vt_committed -> xfw_post: the block's bytes and the receipts
+//           its execution kept (imp_senders, imp_kept, imp_kept_logs, laid
+//           out as node/val_rpc.tl spv_post_block lays them out) copied once
+//           into the job ring. Nothing decoded, hashed or encoded.
+//   filer   xfw_loop: each job's receipts back where rpc_after_block reads
+//           them, node/rpc.tl rs_prep (decode, receipts flag, the logs
+//           encoded) and rs_fill (the record: header, raw block, logs, one
+//           RS_TX entry per transaction with its hash) written straight
+//           into the record ring.
+//   leader  xfw_drain (node/val_rpc.tl vr_poll and vr_poll_until, between
+//           network polls, and while a post waits for room): each record filed in
+//           order by node/rpc.tl rs_put (the copy into the store's ring,
+//           the tx and block hash tables, the slot, the head, the RPC pool
+//           and the subscriptions), as rpc_after_block files one.
+//
+// So the store's head (eth_blockNumber) moves only once the whole record,
+// receipts included, is in the store: a block is readable with its
+// receipts before the RPC reports it, as before; the RPC reports it a poll
+// later than the commit. The store holds only finalized blocks, filed in
+// commit order (a fork switch or rollback never reaches it; a re-sent
+// block or a reorg is rs_put's, as it is rpc_after_block's). The state
+// (ovl_commit, the history) stays the leader's: only the RPC's copy of
+// each block moves.
+//
+// Either way (filer or not), each committed block of xe's own goes to the
+// store with its transaction hashes from its records (xfh_load, from
+// src-tl/xe/xe_pipe.tl xfn_hashes: the hash of the raw bytes the block
+// holds), which node/rpc.tl rs_fill takes in place of encoding each
+// transaction again and hashing it (xfh_get); a peer's block, or one the
+// old path built, is hashed there as before. The filer gets them in its
+// job.
+//
+// The log encoder's dictionary (node/rpc_logz.tl lz_dict: values appended,
+// never moved) is shared: node/rpc.tl rpc_init maps it shared under
+// TL_XE_FIN_W=1, the filer appends to it (each value written before the
+// record naming it, and its count, lz_n, published with each record: the
+// leader takes it before filing the record, so its readers' id checks
+// pass), the leader's readers decode with it; after the fork only the
+// filer encodes (every vt_committed and vr_anchor goes to it).
+//
+// The rings (each XFW_RN bytes, populated at the start in both processes)
+// are net/bstore.tl's writer ring's kind (xfw_post runs under
+// the voter's commit, where nothing may map memory, so xe_ring.tl's
+// lazily mapped fence is out of reach): one shared byte ring each way, an
+// entry a 16-byte head (its length, U64_ALL a skip to the ring's start)
+// and its bytes, never split (an entry that would pass a largest entry's
+// room before the end starts the next lap), every word written by one
+// side, x86 keeping each side's stores in order (payload, then head). The
+// filer sleeps on the job ring's head (futex, 1 ms at most) and the leader
+// wakes it after each post; a full ring makes its writer nap 20 us at a
+// time (the leader filing what the filer returned meanwhile, so neither
+// waits on the other).
+//
+// The filer reads no state (forked as the front workers are, without the
+// state's range: node/val_harness.tl vh_fork_idle), dies with the
+// consensus process (PR_SET_PDEATHSIG), and the leader stops the node when
+// it died (xfw_alive, once a second). Every XFW_SAY_MS the leader prints
+//   node: xfw posted/filed/stored <n>/<n>/<n> lag <blocks> post_us=<us a block> put_us=<us a block>
+//     post_max_us=<us> put_max_us=<us> filer_us=<us a block> jdrop=<n> rdrop=<n> waits=<n>
+// (post_us: the copy into the job ring; put_us: rs_put; the largest of
+// each; filer_us: the
+// filer's rs_prep and rs_fill; jdrop: blocks past a largest job, not
+// stored; rdrop: jobs the filer stored nothing for; waits: naps for room).
 
+const XFW_RN = 134217728;        // each ring's bytes (128 MiB, every page present from the start)
+const XFW_EMAX = 67108864;       // an entry's bytes at most (64 MiB)
+const XFW_SPAN = 67108880;       // an entry's span: its head and XFW_EMAX
+const XFW_EH = 16;               // an entry's head: length, sequence
+const XFW_JH = 64;               // a job's header (spv_post_block's, then the hashes' count and block number)
 const XFW_SAY_MS = 10000;
+const XFW_NAP = 20000;           // ns a full ring's writer naps
+const XFW_TRIES = 100000000;
+// control page words, each written by one side
+const XFW_C_JH = 0;              // job bytes published (leader)
+const XFW_C_JT = 64;             // job bytes released (filer)
+const XFW_C_RH = 128;            // record bytes published (filer)
+const XFW_C_RT = 192;            // record bytes released (leader)
+const XFW_C_FILED = 256;         // filer: jobs taken, records written, its us in rs_prep and rs_fill,
+const XFW_C_REC = 264;           // jobs it stored nothing for, the dictionary's values
+const XFW_C_US = 272;            // (node/rpc_logz.tl lz_n) as of its last record,
+const XFW_C_RDROP = 280;         // naps for room in the record ring
+const XFW_C_LZN = 288;
+const XFW_C_WAIT = 296;
 
 // The committed block's transaction hashes (xfh_load), for rs_fill.
 const XFH_B = 2097152;           // IMP_MAX_TX * 32
@@ -20,7 +101,153 @@ var xfh_n: u64;                  // their count, XFH_NONE none
 var xfh_num: u64;                // the block's number
 var xfh_n_hit: u64;              // blocks filed with them, without
 var xfh_n_miss: u64;
+
+var xfw_on: u64;                 // 0 off; 1 the leader with its filer; 2 the filer
+var xfw_pid: u64;
+var xfw_c: u64;                  // the control page (shared, 4096 bytes) or 0
+var xfw_jr: u64;                 // the job ring (shared, XFW_RN bytes) or 0
+var xfw_rr: u64;                 // the record ring (shared, XFW_RN bytes) or 0
+var xfw_jhd: u64;                // leader: the job ring's head; record ring's tail
+var xfw_rtl: u64;
+var xfw_jtl: u64;                // filer: the job ring's tail; record ring's head
+var xfw_rhd: u64;
+var xfw_k: [u8; 16] = "TL_XE_FIN_W=";
+var xfw_kx: [u8; 8] = "TL_XE=";
+var xfw_n_post: u64;             // the leader's: blocks posted, records taken, stored by rs_put
+var xfw_n_filed: u64;
+var xfw_n_put: u64;
+var xfw_n_jdrop: u64;            // blocks past a largest job (not stored)
+var xfw_n_wait: u64;             // naps for room in the job ring
+var xfw_post_us: u64;
+var xfw_put_us: u64;
+var xfw_post_max: u64;           // the largest post's and rs_put's us
+var xfw_put_max: u64;
 var xfw_said: u64;               // the next stats line (ms)
+var xfw_alive_ms: u64;           // the next liveness check (ms)
+var xfw_m_line: [u8; 40] = "node: xfw posted/filed/stored ";
+var xfw_m_lag: [u8; 8] = " lag ";
+var xfw_k_post: [u8; 8] = "post_us";
+var xfw_k_put: [u8; 8] = "put_us";
+var xfw_k_fil: [u8; 16] = "filer_us";
+var xfw_k_pom: [u8; 16] = "post_max_us";
+var xfw_k_pum: [u8; 16] = "put_max_us";
+var xfw_k_jd: [u8; 8] = "jdrop";
+var xfw_k_rd: [u8; 8] = "rdrop";
+var xfw_k_w: [u8; 8] = "waits";
+var xfw_m_dead: [u8; 48] = "node: xfw filer process died, status ";
+var xfw_m_on: [u8; 40] = "node: xfw filer process ";
+
+// The control page and the rings: span globals, each one's only
+// assignment an nd_shm of a constant length in xfw_start.
+@span(return, 4096) fn xfw_cp() -> u64 {
+    if xfw_c == 0 {
+        exit(70);
+    }
+    return xfw_c;
+}
+
+@span(return, XFW_RN) fn xfw_jrg() -> u64 {
+    if xfw_jr == 0 {
+        exit(70);
+    }
+    return xfw_jr;
+}
+
+@span(return, XFW_RN) fn xfw_rrg() -> u64 {
+    if xfw_rr == 0 {
+        exit(70);
+    }
+    return xfw_rr;
+}
+
+// Control word k (a multiple of 8 below 4096).
+fn xfw_cr(k: u64) -> u64 {
+    if k >= 4096 {
+        rt_fatal(70);
+        return 0;
+    }
+    return mem_ld64(xfw_cp(), 512, k / 8);
+}
+
+fn xfw_cw(k: u64, v: u64) -> u64 {
+    if k >= 4096 {
+        rt_fatal(70);
+        return 0;
+    }
+    mem_st64(xfw_cp(), 512, k / 8, v);
+    return 0;
+}
+
+fn xfw_cadd(k: u64, v: u64) -> u64 {
+    return xfw_cw(k, wadd(xfw_cr(k), v));
+}
+
+// Control word k as a futex word.
+@span(return, 8) fn xfw_cword(k: u64) -> u64 {
+    if k > 4088 {
+        rt_fatal(70);
+    }
+    return mem_sl(xfw_cp(), 4096, k, 8);
+}
+
+// The entry slot at pos of a ring (a largest entry's room before its end;
+// mem_sl halts past it).
+@span(r, XFW_RN, return, XFW_SPAN) fn xfw_slot(r: u64, pos: u64) -> u64 {
+    return mem_sl(r, XFW_RN, pos, XFW_SPAN);
+}
+
+// The ring bytes an entry of len bytes takes.
+fn xfw_need(len: u64) -> u64 {
+    if len > XFW_EMAX {
+        rt_fatal(70);
+        return 0;
+    }
+    return (XFW_EH + len + 63) & 18446744073709551552;
+}
+
+// A writer at head hd of a ring whose reader released up to word tk:
+// until n more bytes fit (naps of XFW_NAP; the leader, drain 1, files
+// returned records between them and counts its naps, the filer counts its
+// own at XFW_C_WAIT).
+fn xfw_room(hd: u64, n: u64, tk: u64, drain: u64) -> u64 {
+    let k = 0;
+    while wsub(wadd(hd, n), xfw_cr(tk)) > XFW_RN && k < XFW_TRIES fuel XFW_TRIES {
+        if drain == 1 {
+            xfw_n_wait = wadd(xfw_n_wait, 1);
+            xfw_take();
+        } else {
+            xfw_cadd(XFW_C_WAIT, 1);
+        }
+        xo_wait(xfw_cword(tk), xfw_cr(tk), XFW_NAP);
+        k = k + 1;
+    }
+    if wsub(wadd(hd, n), xfw_cr(tk)) > XFW_RN {
+        rt_fatal(70);
+    }
+    return 0;
+}
+
+// A writer at head hd of ring r: the position its next entry of len bytes
+// starts at (a skip written first when a largest entry would not fit
+// before the end), room waited for; the head past the skip in xfw_hd.
+var xfw_hd: u64;
+@span(r, XFW_RN) fn xfw_at(r: u64, hd: u64, len: u64, tk: u64, drain: u64) -> u64 {
+    let need = xfw_need(len);
+    let pos = hd % XFW_RN;
+    let h = hd;
+    if pos > XFW_RN - XFW_SPAN {
+        let skip = XFW_RN - pos;
+        xfw_room(h, wadd(skip, need), tk, drain);
+        let s = mem_sl(r, XFW_RN, pos, 8);
+        store64(s, U64_ALL);
+        h = wadd(h, skip);
+        pos = 0;
+    } else {
+        xfw_room(h, need, tk, drain);
+    }
+    xfw_hd = h;
+    return pos;
+}
 
 // node/val_rpc.tl vt_committed: committed block d32 (number num)'s
 // transaction hashes from its records, when it is xe's own (xfn_hashes),
@@ -54,18 +281,406 @@ fn xfh_clear() -> u64 {
     return 1;
 }
 
-// node/val_rpc.tl vr_poll and vr_poll_until: the stats line when due.
-fn xfw_drain() -> u64 {
-    let now = imp_now_ms();
-    if now >= xfw_said {
-        if xfw_said != 0 {
-            xfh_line();
+// node/val_glue.tl node_start, after the front workers and xe's intake:
+// with TL_XE_FIN_W=1 and the RPC on, the shared page and rings, then the
+// filer forked. 1 when it runs.
+fn xfw_start() -> u64 {
+    if xfw_on != 0 || vr_on == 0 || spv_role != 0 || rpc_on == 0 {
+        return 0;
+    }
+    if imp_env(bufaddr(xfw_k), 12, 0) != 1 || lz_n > LZ_DCAP {
+        return 0;
+    }
+    if imp_env(bufaddr(xfw_kx), 6, 0) == 4 {
+        // TL_XE=4 maps imp_kept and imp_kept_logs shared with its sealer
+        // (xe_x4.tl), which the filer's copies of each job's receipts would
+        // overwrite: no filer there (the RPC store's stage is TL_XE=4's own)
+        return 0;
+    }
+    xfw_c = nd_shm(4096);
+    xfw_jr = nd_shm(XFW_RN);
+    xfw_rr = nd_shm(XFW_RN);
+    if xfw_c == 0 || xfw_jr == 0 || xfw_rr == 0 {
+        return 0;
+    }
+    // every ring page present now, not faulted in by a post's or a
+    // record's first lap (on the leader's commit path)
+    xo_populate(xfw_jrg(), XFW_RN);
+    xo_populate(xfw_rrg(), XFW_RN);
+    // the dictionary is shared already (node/rpc.tl rpc_init under
+    // TL_XE_FIN_W=1): its values so far
+    xfw_cw(XFW_C_LZN, lz_n);
+    let pp = xo_getpid();
+    flush();
+    na_eflush();
+    // it reads no state: forked without it
+    vh_fork_idle(1);
+    let pid = xo_fork();
+    if pid == 0 {
+        xfw_child(pp);
+        exit(0);
+    }
+    vh_fork_idle(0);
+    if pid > 18446744073709547520 {
+        // no filer: this process keeps filing (the dictionary shared with nobody)
+        return 0;
+    }
+    xfw_pid = pid;
+    xfw_on = 1;
+    vga_puts(bufaddr(xfw_m_on), 40);
+    put_num(pid);
+    put(10);
+    flush();
+    return 1;
+}
+
+// The filer after its fork: it dies with the consensus process and files
+// until then.
+fn xfw_child(pp: u64) -> u64 {
+    xo_pdeath(pp);
+    // its own page tables over the rings (a fork copies none of a shared
+    // mapping's): no fault in its loop
+    xo_populate(xfw_jrg(), XFW_RN);
+    xo_populate(xfw_rrg(), XFW_RN);
+    xfw_on = 2;
+    xfw_loop();
+    return 0;
+}
+
+// The filer's loop: the job ring's entries in order.
+fn xfw_loop() -> u64 {
+    let r = xfw_jrg();
+    let it = 0;
+    while it < 1099511627776 fuel 1099511627776 {
+        it = it + 1;
+        let hd = xfw_cr(XFW_C_JH);
+        if hd == xfw_jtl {
+            xo_wait(xfw_cword(XFW_C_JH), hd, 1000000);
+        } else {
+            let pos = xfw_jtl % XFW_RN;
+            let len = load64(mem_sl(r, XFW_RN, pos, 8));
+            if len == U64_ALL {
+                xfw_jtl = wadd(xfw_jtl, XFW_RN - pos);
+            } else {
+                if len > XFW_EMAX {
+                    rt_fatal(70);    // never: xfw_post writes at most XFW_EMAX
+                    return 0;
+                }
+                let s = xfw_slot(r, pos);
+                xfw_file(mem_sl(s, XFW_SPAN, XFW_EH, len), len);
+                xfw_jtl = wadd(xfw_jtl, xfw_need(len));
+            }
+            xfw_cw(XFW_C_JT, xfw_jtl);
+            xo_wake(xfw_cword(XFW_C_JT), 1);
         }
-        xfw_said = wadd(now, XFW_SAY_MS);
     }
     return 0;
 }
 
+// One job (q, len bytes: xfw_post's): its receipts back where
+// rpc_after_block reads them, its record written into the record ring and
+// published. A job it stores nothing for goes out as an empty record
+// (counted), so the leader's count holds.
+@span(q, len) fn xfw_file(q: u64, len: u64) -> u64 {
+    let t0 = imp_now_us();
+    xfw_cadd(XFW_C_FILED, 1);
+    if len < XFW_JH {
+        return xfw_rnone();
+    }
+    let n = load64(q);
+    let kn = load64(q + 16);
+    let used = load64(q + 24);
+    if n > XFW_EMAX || kn > IMP_MAX_TX || used > IMP_KEPT_CAP {
+        return xfw_rnone();          // never: xfw_post's bounds
+    }
+    let pad = (n + 7) & 18446744073709551608;
+    let k = kn * 32;
+    let o = XFW_JH + pad;
+    let ko = o + k;
+    let lo = ko + k;
+    let lu = lo + used;
+    if lu > len || XFW_JH + n > len {
+        return xfw_rnone();          // never: xfw_post sized it
+    }
+    if (load64(q + 40) & 1) == 1 {
+        if k > 0 {
+            vt_copy(mem_sl(imp_senders_m(), IMP_KEPT_REC, 0, k), mem_sl(q, len, o, k), k, k);
+            vt_copy(mem_sl(imp_kept_m(), IMP_KEPT_REC, 0, k), mem_sl(q, len, ko, k), k, k);
+        }
+        if used > 0 {
+            vt_copy(mem_sl(imp_kept_logs_m(), IMP_KEPT_CAP, 0, used), mem_sl(q, len, lo, used), used, used);
+        }
+        imp_kept_num = load64(q + 8);
+        imp_kept_n = kn;
+        imp_kept_used = used;
+        imp_kept_over = 0;
+        imp_exec_reached = load64(q + 32);
+    } else {
+        imp_kept_n = 0;
+        imp_kept_num = 0;
+        imp_kept_over = 1;
+        imp_exec_reached = 0;
+    }
+    // the block's hashes (xfh_load's on the leader), after the logs
+    xfh_n = XFH_NONE;
+    let hn = load64(q + 48);
+    if hn > 0 && hn <= IMP_MAX_TX {
+        let hb = hn * 32;
+        let room = len - lu;
+        if hb <= room {
+            vt_copy(mem_sl(bufaddr(xfh_h), XFH_B, 0, hb), mem_sl(q, len, lu, hb), hb, hb);
+            xfh_n = hn;
+            xfh_num = load64(q + 56);
+        }
+    }
+    let raw = mem_sl(q, len, XFW_JH, n);
+    let total = rs_prep(raw, n, 0, 0);
+    if total == RS_NONE {
+        return xfw_rnone();
+    }
+    if total > XFW_EMAX {
+        rs_p_end();
+        return xfw_rnone();
+    }
+    let r = xfw_rrg();
+    let pos = xfw_at(r, xfw_rhd, total, XFW_C_RT, 0);
+    let hd = xfw_hd;
+    let s = xfw_slot(r, pos);
+    if rs_fill(mem_sl(s, XFW_SPAN, XFW_EH, total), total, raw, n, raw, 0) != 0 {
+        return xfw_rnone();          // never: rs_prep sized it
+    }
+    // the values its logs name, for the leader's readers
+    xfw_cw(XFW_C_LZN, lz_n);
+    xfw_cadd(XFW_C_REC, 1);
+    xfw_cadd(XFW_C_US, wsub(imp_now_us(), t0));
+    return xfw_rpub(s, hd, total);
+}
+
+// The record entry at s (its bytes written) published at head hd.
+@span(s, XFW_SPAN) fn xfw_rpub(s: u64, hd: u64, total: u64) -> u64 {
+    store64(s, total);
+    store64(s + 8, 0);
+    xfw_rhd = wadd(hd, xfw_need(total));
+    xfw_cw(XFW_C_RH, xfw_rhd);
+    return 1;
+}
+
+// A job the filer stores nothing for: an empty record (length 0).
+fn xfw_rnone() -> u64 {
+    xfw_cadd(XFW_C_RDROP, 1);
+    let r = xfw_rrg();
+    let pos = xfw_at(r, xfw_rhd, 0, XFW_C_RT, 0);
+    return xfw_rpub(xfw_slot(r, pos), xfw_hd, 0);
+}
+
+// ---- the leader ----
+
+// node/val_rpc.tl vt_committed (and vr_anchor): the committed block's
+// bytes (raw, n) and its kept receipts (rx 1, as spv_post_block takes
+// them) to the filer. 1 when the filer takes it (the caller files
+// nothing), 0 when there is no filer.
+@span(raw, n) fn xfw_post(raw: u64, n: u64, rx: u64) -> u64 {
+    if xfw_on != 1 {
+        return 0;
+    }
+    let t0 = imp_now_us();
+    let kn0 = 0;
+    let used0 = 0;
+    let fl = 0;
+    if rx == 1 && imp_kept_over == 0 && imp_exec_reached >= 2 && imp_kept_n <= IMP_MAX_TX && imp_kept_used <= IMP_KEPT_CAP {
+        kn0 = imp_kept_n;
+        used0 = imp_kept_used;
+        fl = 1;
+    }
+    let kn = kn0;
+    let used = used0;
+    if n > XFW_EMAX || kn > IMP_MAX_TX || used > IMP_KEPT_CAP {
+        xfw_n_jdrop = wadd(xfw_n_jdrop, 1);
+        return 1;
+    }
+    let pad = (n + 7) & 18446744073709551608;
+    let k = kn * 32;
+    let o = XFW_JH + pad;
+    let ko = o + k;
+    let lo = ko + k;
+    let hn0 = 0;
+    if xfh_n != XFH_NONE && xfh_n <= IMP_MAX_TX {
+        hn0 = xfh_n;
+    }
+    let hn = hn0;
+    if hn > IMP_MAX_TX {
+        return 1;                    // never: hn0's bound
+    }
+    let hb = hn * 32;
+    let tot = lo + used + hb;
+    if tot > XFW_EMAX {
+        // never at xe's block caps: not stored (counted)
+        xfw_n_jdrop = wadd(xfw_n_jdrop, 1);
+        return 1;
+    }
+    let r = xfw_jrg();
+    let pos = xfw_at(r, xfw_jhd, tot, XFW_C_JT, 1);
+    let hd = xfw_hd;
+    let s = xfw_slot(r, pos);
+    let q = mem_sl(s, XFW_SPAN, XFW_EH, tot);
+    store64(q, n);
+    let kum: u64 = imp_kept_num;
+    store64(q + 8, kum);
+    store64(q + 16, kn);
+    store64(q + 24, used);
+    store64(q + 32, imp_exec_reached);
+    store64(q + 40, fl);
+    store64(q + 48, hn);
+    store64(q + 56, xfh_num);
+    vt_copy(mem_sl(q, tot, XFW_JH, n), raw, n, n);
+    if k > 0 {
+        vt_copy(mem_sl(q, tot, o, k), imp_senders_m(), IMP_KEPT_REC, k);
+        vt_copy(mem_sl(q, tot, ko, k), imp_kept_m(), IMP_KEPT_REC, k);
+    }
+    if used > 0 {
+        vt_copy(mem_sl(q, tot, lo, used), imp_kept_logs_m(), IMP_KEPT_CAP, used);
+    }
+    if hb > 0 {
+        vt_copy(mem_sl(q, tot, lo + used, hb), bufaddr(xfh_h), XFH_B, hb);
+    }
+    store64(s, tot);
+    store64(s + 8, xfw_n_post);
+    // the entry's bytes are stored before the head (x86 keeps stores in order)
+    xfw_jhd = wadd(hd, xfw_need(tot));
+    xfw_cw(XFW_C_JH, xfw_jhd);
+    xo_wake(xfw_cword(XFW_C_JH), 1);
+    xfw_n_post = wadd(xfw_n_post, 1);
+    let dt = wsub(imp_now_us(), t0);
+    xfw_post_us = wadd(xfw_post_us, dt);
+    if dt > xfw_post_max {
+        xfw_post_max = dt;
+    }
+    return 1;
+}
+
+// The records the filer returned, filed in order (node/rpc.tl rs_put):
+// how many.
+fn xfw_take() -> u64 {
+    if xfw_on != 1 {
+        return 0;
+    }
+    let r = xfw_rrg();
+    let k = 0;
+    let it = 0;
+    while it < 4096 fuel 4096 {
+        it = it + 1;
+        let hd = xfw_cr(XFW_C_RH);
+        if hd == xfw_rtl {
+            break;
+        }
+        // the dictionary's values the filer added (readers here check ids
+        // against lz_n; only the filer appends)
+        let ln = xfw_cr(XFW_C_LZN);
+        if ln > lz_n && ln <= LZ_DCAP {
+            lz_n = ln;
+        }
+        let pos = xfw_rtl % XFW_RN;
+        let len = load64(mem_sl(r, XFW_RN, pos, 8));
+        if len == U64_ALL {
+            xfw_rtl = wadd(xfw_rtl, XFW_RN - pos);
+        } else {
+            if len > XFW_EMAX {
+                rt_fatal(70);        // never: the filer writes at most XFW_EMAX
+                return k;
+            }
+            xfw_n_filed = wadd(xfw_n_filed, 1);
+            if len > 0 {
+                let t0 = imp_now_us();
+                let s = xfw_slot(r, pos);
+                if rs_put(mem_sl(s, XFW_SPAN, XFW_EH, len), len) == 1 {
+                    xfw_n_put = wadd(xfw_n_put, 1);
+                }
+                let dt = wsub(imp_now_us(), t0);
+                xfw_put_us = wadd(xfw_put_us, dt);
+                if dt > xfw_put_max {
+                    xfw_put_max = dt;
+                }
+            }
+            xfw_rtl = wadd(xfw_rtl, xfw_need(len));
+            k = wadd(k, 1);
+        }
+        xfw_cw(XFW_C_RT, xfw_rtl);
+        xo_wake(xfw_cword(XFW_C_RT), 1);
+    }
+    return k;
+}
+
+// node/val_rpc.tl vr_poll and vr_poll_until: the records the filer
+// returned filed, the filer's liveness once a second, the stats line when
+// due.
+fn xfw_drain() -> u64 {
+    let k = xfw_take();
+    let now = imp_now_ms();
+    if xfw_on == 1 && now >= xfw_alive_ms {
+        xfw_alive_ms = wadd(now, 1000);
+        xfw_alive();
+    }
+    if now >= xfw_said {
+        if xfw_said != 0 {
+            if xfw_on == 1 {
+                xfw_line();
+            }
+            xfh_line();
+        }
+        xfw_said = wadd(now, XFW_SAY_MS);
+    }
+    return k;
+}
+
+// The filer still runs (it is this process's child); the node stops when
+// it died, its RPC store's filing gone.
+fn xfw_alive() -> u64 {
+    if xfw_pid == 0 {
+        return 0;
+    }
+    if xo_wait4(xfw_pid, 1) == xfw_pid {
+        na_eputs(bufaddr(xfw_m_dead), 37);
+        na_enum(xo_wstat);
+        na_eput(10);
+        na_eflush();
+        rt_fatal(97);
+    }
+    return 0;
+}
+
+fn xfw_line() -> u64 {
+    vga_puts(bufaddr(xfw_m_line), 40);
+    put_num(xfw_n_post);
+    put('/');
+    put_num(xfw_n_filed);
+    put('/');
+    put_num(xfw_n_put);
+    vga_puts(bufaddr(xfw_m_lag), 8);
+    put_num(wsub(xfw_n_post, xfw_n_filed));
+    let b = xfw_n_post;
+    if b == 0 {
+        b = 1;
+    }
+    let r = xfw_cr(XFW_C_REC);
+    if r == 0 {
+        r = 1;
+    }
+    vg_kv(bufaddr(xfw_k_post), 8, xfw_post_us / b);
+    vg_kv(bufaddr(xfw_k_put), 8, xfw_put_us / b);
+    vg_kv(bufaddr(xfw_k_pom), 16, xfw_post_max);
+    vg_kv(bufaddr(xfw_k_pum), 16, xfw_put_max);
+    vg_kv(bufaddr(xfw_k_fil), 16, xfw_cr(XFW_C_US) / r);
+    vg_kv(bufaddr(xfw_k_jd), 8, xfw_n_jdrop);
+    vg_kv(bufaddr(xfw_k_rd), 8, xfw_cr(XFW_C_RDROP));
+    vg_kv(bufaddr(xfw_k_w), 8, wadd(xfw_n_wait, xfw_cr(XFW_C_WAIT)));
+    put(10);
+    flush();
+    return 0;
+}
+
+// The hashes' line (with or without the filer):
+//   node: xfh hashes kept/not <blocks>/<blocks>
+// (blocks filed with their records' hashes and without).
 var xfh_m_line: [u8; 32] = "node: xfh hashes kept/not ";
 fn xfh_line() -> u64 {
     vga_puts(bufaddr(xfh_m_line), 32);

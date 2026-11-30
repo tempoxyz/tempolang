@@ -65,6 +65,7 @@ var rpc_on: u64;
 var rpc_n_req: u64;
 var rpc_n_err: u64;
 var rpc_n_blocks: u64;
+var rpc_k_finw: [u8; 16] = "TL_XE_FIN_W=";
 
 // rs_txht = rs_cap / 512 cells, at least RS_TXHT.
 @total fn rs_txht_cells(cap: u64) -> u64 {
@@ -100,8 +101,14 @@ var rpc_n_blocks: u64;
     imp_kept_logs = nd_mmap(IMP_KEPT_CAP);
     nd_pool_note(imp_kept_logs, IMP_KEPT_CAP, ND_P_IMP_KEPT_LOGS);
     imp_keep = 1;
-    // node/rpc_logz.tl's dictionary, index and buffers
-    lz_dict = nd_mmap(LZ_DB);
+    // node/rpc_logz.tl's dictionary, index and buffers; the dictionary
+    // shared when xe's filer process will encode the logs (TL_XE_FIN_W=1,
+    // src-tl/xe/xe_fin.tl: it appends, this process's readers decode)
+    if FW_XE == 1 && imp_env(bufaddr(rpc_k_finw), 12, 0) == 1 {
+        lz_dict = nd_mmap_shared(LZ_DB);
+    } else {
+        lz_dict = nd_mmap(LZ_DB);
+    }
     lz_ix = nd_mmap(LZ_HTB);
     lz_scr = nd_mmap(LZ_SCRB);
     lz_chk = nd_mmap(LZ_SCRB);
@@ -212,7 +219,9 @@ var rs_pn_save: u64;
 // rpc_logz.tl), rs_fill writes the record (each transaction's hash from
 // xe's records when its builder kept them: src-tl/xe/xe_fin.tl xfh_get),
 // rs_link files it (the tx and block hash tables, its slot, the head),
-// and rs_drop_from drops what a reorg replaced.
+// and rs_drop_from drops what a reorg replaced. xe's filer process
+// (TL_XE_FIN_W=1, src-tl/xe/xe_fin.tl) runs rs_prep and rs_fill into its
+// ring's bytes, and rs_put files the record here.
 @span(p, n, cert, certlen) fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
     if rpc_on == 0 {
         return 0;
@@ -490,6 +499,31 @@ fn rs_drop_from(num: u64) -> u64 {
     rpool_on_block();
     rws_on_block(s);
     return 0;
+}
+
+// A record rs_fill wrote elsewhere (q, total bytes: xe's filer process,
+// src-tl/xe/xe_fin.tl), stored as rpc_after_block stores one: 1 filed.
+@span(q, total) fn rs_put(q: u64, total: u64) -> u64 {
+    if rpc_on == 0 || total < RS_HDR || rs_mem == 0 {
+        return 0;
+    }
+    let num = load64(q);
+    let ntx = load64(q + 8);
+    if ntx > IMP_MAX_TX || RS_HDR + ntx * RS_TX > total {
+        return 0;
+    }
+    if rs_same(num, q + 32, load64(q + 24)) == 1 {
+        return 0;
+    }
+    let o = rs_alloc(total);
+    if o == RS_NONE {
+        return 0;
+    }
+    rs_drop_from(num);
+    let rec = mem_sl(rs_mem, RS_MAX, o, total);
+    mem_copy(rec, q, total);
+    rs_link(rec, o, total);
+    return 1;
 }
 
 // ---- errors -----------------------------------------------------------------
