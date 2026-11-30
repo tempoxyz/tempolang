@@ -2632,3 +2632,45 @@ and its own in Lean when inlined (lean/examples/d1_calldepth_inline.tl is
 the hand-reduced case). The fuzzer leaves calldepth() out unless given
 --calldepth, so GROUP=lean stays green. No Lean semantics bug and no new
 unspecified behaviour showed up.
+
+## Implemented: translation validation against tl0's semantics (tl0tv)
+
+src-tl/tl0tv/ (its own tool; tlc does not link it), scripts/tl0tv.sh and
+GROUP=tl0tv in scripts/test.sh (run only when named) check, function by
+function, that the x86-64 tl0c emits refines the function's tl0 semantics:
+both sides as bitvector terms, the machine side decoded by the shared
+src-tl/x86dec.tl, queries the rewrites leave open bit-blasted to an in-repo
+CDCL solver whose unsatisfiable answers a separate checker confirms. A
+counterexample is re-run concretely; planted bugs (negated jumps, adds made
+subs) in validated functions must each be refuted. docs/CERTIFIED.md has
+the design and the first results; ARCHITECTURE.md's Verification list has
+the bullet. It was written apart from tvx (group tv), which landed on main
+the same day with its own semantics and decoder. tl0tv links tl0c's
+modules in seed/FILES's order (all but tl0c/compile.tl), so a new tl0c
+module (modes, taint, mem, det, specs since the branch was cut) comes with
+them instead of failing the build with error 65. src-tl/tl0tv/ meters at
+6,648 checked lines, 0 trusted, 0 legacy. x86dec.tl's interface is the one
+tl0tv was written against (main added only a @kinds line).
+
+exec/word.tl, seed/tlc, TIME=30, JOBS=2:
+
+| main | functions | validated | counterexamples | unknown | out of scope | planted bugs refuted |
+|---|---|---|---|---|---|---|
+| 74f1781b | 81 | 46 | 0 | 0 | 35 | 49 / 49 |
+| 04a058ab | 81 | 46 | 0 | 0 | 35 | 46 / 46 |
+| e20a023b (cold blocks out of line) | 81 | 46 | 0 | 0 | 35 | 47 / 47 |
+
+The same 46 functions validate on each base, including after main moved
+cold blocks out of line (782045e1), and the solver's own test passes.
+46, not the 57 of docs/CERTIFIED.md's run on 9113cfd0: main's
+word.tl now uses the wide memory forms (vcopy, viszero, veq: fe9425c2,
+deee0425), which tl0c emits as VEX.256 loads, stores, vpor / vpxor and one
+vptest. tl0tv's source semantics (tl0tv/src.tl) has no rule for them and its
+machine model (tl0tv/mach.tl) no ymm registers, so w_copy, w_fits64,
+w_is_zero and w_eq, and the functions that call them (w_byte, w_signext,
+w_shl, w_shr_fill, w_shr, w_sar), are out of scope rather than validated.
+That is a coverage gap, not a counterexample: no function's code disagrees
+with its semantics. Next: the four forms in src.tl over byte memory (n is a
+constant 16..256) and the VEX chunks in mach.tl as four 64-bit lanes per
+ymm. The rest of the out-of-scope count (time limits on Knuth division and
+what calls it, data-dependent loop counts, arena_alloc) is as before.
