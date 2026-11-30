@@ -37,9 +37,10 @@ BP_HOOK=
 # JITCK_LAST: the page check (crypto/jit_bound.tl) links last, then
 # chacha_jit.tl's (crypto/jit_bound_cp.tl)
 JITCK_LAST=1
-# STATE_FILES=full: the in-memory node's roots through r3 by default
-# (sources.sh FULL_R3=1: store/state_r3.tl, on at run time unless
-# TL_FULL_R3=0); FULL_R3=0 links the seam's stub (store/state_r3_none.tl).
+# STATE_FILES=full: the in-memory node links r3's roots by default
+# (sources.sh FULL_R3=1: store/state_r3.tl), on at run time only with
+# TL_FULL_R3=1 (default 0 since 9dfdcc94: inline mpt_mem roots, until the
+# node fits 24G with r3); FULL_R3=0 links the seam's stub (store/state_r3_none.tl).
 # xe and disk3 builds are unchanged.
 if [ "$STATE_FILES" = full ]; then export FULL_R3="${FULL_R3:-1}"; fi
 . "$S/node/sources.sh" > /dev/null
