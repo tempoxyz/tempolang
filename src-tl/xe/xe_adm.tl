@@ -333,7 +333,7 @@ var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
 
 // The k bytes at off of the pool's memory (xad_memn bytes: xad_pn records,
 // then their raw bytes).
-@insns(26) @trusted("xad_mem0 is 0 or the block passed to xe_adm_init (its @span(mem, memn), proven at that call) and xad_memn at most its memn (checked there; their only assignments), which its caller keeps mapped; off <= xad_memn and k <= xad_memn - off are checked; halts otherwise or on 0") @span(return, k) fn xad_at(off: u64, k: u64) -> u64 {
+@insns(26) @trusted("xad_mem0 is 0 or the block passed to xe_adm_init (its @span(mem, memn), proven at that call) and xad_memn at most its memn (checked there; their only assignments), which its caller keeps mapped; off <= xad_memn and k <= xad_memn - off are checked; halts otherwise or on 0") @span(return, k) fn xad_at(off: Off, k: Len) -> u64 {
     if xad_mem0 == 0 || off > xad_memn || k > xad_memn - off {
         exit(XAD_HALT);
     }
