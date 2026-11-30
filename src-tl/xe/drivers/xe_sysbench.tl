@@ -361,7 +361,7 @@ fn xb_hugekb() -> u64 {
 }
 
 // CELL 32: address 20 bytes | idx + 1 u32 | 8 spare.
-@span(t, tb) @pre(mask < XB_MAXC && idx < 4294967295) fn xb_ins32(t: u64, tb: u64, mask: u64, w0: u64, w1: u64, w2: u64, idx: u64) -> u64 {
+@span(t, tb) @pre(mask < XB_MAXC && (mask + 1) * 32 <= tb && idx < 4294967295) fn xb_ins32(t: u64, tb: u64, mask: u64, w0: u64, w1: u64, w2: u64, idx: u64) -> u64 {
     let c = w1 & mask;
     let it = 0;
     while it <= mask && it < XB_MAXC fuel XB_MAXC {
@@ -379,7 +379,7 @@ fn xb_hugekb() -> u64 {
 }
 
 // idx + 1 of the key, 0 when absent.
-@span(t, tb) @pre(mask < XB_MAXC) fn xb_find32(t: u64, tb: u64, mask: u64, w0: u64, w1: u64, w2: u64) -> u64 {
+@span(t, tb) @pre(mask < XB_MAXC && (mask + 1) * 32 <= tb) fn xb_find32(t: u64, tb: u64, mask: u64, w0: u64, w1: u64, w2: u64) -> u64 {
     let c = w1 & mask;
     let it = 0;
     while it <= mask && it < XB_MAXC fuel XB_MAXC {
@@ -398,7 +398,7 @@ fn xb_hugekb() -> u64 {
 }
 
 // CELL 16: fingerprint u64 (address bytes 0..8) | idx + 1 u64.
-@span(t, tb) @pre(mask < XB_MAXC && idx < 4294967295) fn xb_ins16(t: u64, tb: u64, mask: u64, w0: u64, w1: u64, idx: u64) -> u64 {
+@span(t, tb) @pre(mask < XB_MAXC && (mask + 1) * 16 <= tb && idx < 4294967295) fn xb_ins16(t: u64, tb: u64, mask: u64, w0: u64, w1: u64, idx: u64) -> u64 {
     let c = w1 & mask;
     let it = 0;
     while it <= mask && it < XB_MAXC fuel XB_MAXC {
@@ -414,7 +414,7 @@ fn xb_hugekb() -> u64 {
     return xb_halt();
 }
 
-@span(t, tb, a, ab) @pre(mask < XB_MAXC) fn xb_find16(t: u64, tb: u64, mask: u64, a: u64, ab: u64, w0: u64, w1: u64, w2: u64) -> u64 {
+@span(t, tb, a, ab) @pre(mask < XB_MAXC && (mask + 1) * 16 <= tb) fn xb_find16(t: u64, tb: u64, mask: u64, a: u64, ab: u64, w0: u64, w1: u64, w2: u64) -> u64 {
     let c = w1 & mask;
     let it = 0;
     while it <= mask && it < XB_MAXC fuel XB_MAXC {
@@ -437,7 +437,7 @@ fn xb_hugekb() -> u64 {
 
 // One pass over the nq queries (32-byte records: address words at 0, 8, 16,
 // idx at 24); the misses and wrong answers.
-@span(t, tb, a, ab, q, qb) @pre(mask < XB_MAXC && nq <= XB_MAXQ && mode <= 64 && cell <= 32) fn xb_prun(t: u64, tb: u64, mask: u64, a: u64, ab: u64, cell: u64, q: u64, qb: u64, nq: u64, mode: u64) -> u64 {
+@span(t, tb, a, ab, q, qb) @pre(mask < XB_MAXC && (mask + 1) * 32 <= tb && nq <= XB_MAXQ && mode <= 64 && cell <= 32) fn xb_prun32(t: u64, tb: u64, mask: u64, a: u64, ab: u64, cell: u64, q: u64, qb: u64, nq: u64, mode: u64) -> u64 {
     let i = 0;
     let err = 0;
     let dep = 0;
@@ -449,11 +449,7 @@ fn xb_hugekb() -> u64 {
         // dep: this query's offset waits for the last result (adds 0)
         let o = i * 32 + dep;
         let r = 0;
-        if cell == 32 {
-            r = xb_find32(t, tb, mask, xb_r64(q, qb, o), xb_r64(q, qb, o + 8), xb_r64(q, qb, o + 16));
-        } else {
-            r = xb_find16(t, tb, mask, a, ab, xb_r64(q, qb, o), xb_r64(q, qb, o + 8), xb_r64(q, qb, o + 16));
-        }
+        r = xb_find32(t, tb, mask, xb_r64(q, qb, o), xb_r64(q, qb, o + 8), xb_r64(q, qb, o + 16));
         if r != wadd(xb_r64(q, qb, o + 24), 1) && err < XB_MAXQ {
             err = err + 1;
         }
@@ -463,6 +459,43 @@ fn xb_hugekb() -> u64 {
         }
     }
     return err;
+}
+
+@span(t, tb, a, ab, q, qb) @pre(mask < XB_MAXC && (mask + 1) * 16 <= tb && nq <= XB_MAXQ && mode <= 64 && cell <= 32) fn xb_prun16(t: u64, tb: u64, mask: u64, a: u64, ab: u64, cell: u64, q: u64, qb: u64, nq: u64, mode: u64) -> u64 {
+    let i = 0;
+    let err = 0;
+    let dep = 0;
+    while i < nq && i < XB_MAXQ fuel XB_MAXQ {
+        if mode >= 8 && i + mode < nq {
+            let h = xb_r64(q, qb, (i + mode) * 32 + 8) & mask;
+            prefetch(wadd(t, h * cell));
+        }
+        // dep: this query's offset waits for the last result (adds 0)
+        let o = i * 32 + dep;
+        let r = 0;
+        r = xb_find16(t, tb, mask, a, ab, xb_r64(q, qb, o), xb_r64(q, qb, o + 8), xb_r64(q, qb, o + 16));
+        if r != wadd(xb_r64(q, qb, o + 24), 1) && err < XB_MAXQ {
+            err = err + 1;
+        }
+        i = i + 1;
+        if mode == 0 {
+            dep = r >> 40;
+        }
+    }
+    return err;
+}
+
+@span(t, tb, a, ab, q, qb) @pre(mask < XB_MAXC && nq <= XB_MAXQ && mode <= 64 && cell <= 32) fn xb_prun(t: u64, tb: u64, mask: u64, a: u64, ab: u64, cell: u64, q: u64, qb: u64, nq: u64, mode: u64) -> u64 {
+    if cell == 32 {
+        if (mask + 1) * 32 > tb {
+            return nq;                   // never: xb_probe maps tb = (mask + 1) * cell
+        }
+        return xb_prun32(t, tb, mask, a, ab, cell, q, qb, nq, mode);
+    }
+    if (mask + 1) * 16 > tb {
+        return nq;                       // never, as above
+    }
+    return xb_prun16(t, tb, mask, a, ab, cell, q, qb, nq, mode);
 }
 
 fn xb_probe_line(na: u64, pg: u64, got: XoGot, cell: u64, mode: u64, ns100: u64, hkb: u64, err: u64) -> u64 {
@@ -520,8 +553,14 @@ fn xb_probe() -> u64 {
     while i < na && i < XB_MAXQ fuel XB_MAXQ {
         xb_addr(a, ab, i * 32, seed, i);
         if cell == 32 {
+            if (mask + 1) * 32 > tb {
+                return 0;                // never: tb is nc * 32 here
+            }
             xb_ins32(t, tb, mask, xb_r64(a, ab, i * 32), xb_r64(a, ab, i * 32 + 8), xb_r64(a, ab, i * 32 + 16), i);
         } else {
+            if (mask + 1) * 16 > tb {
+                return 0;                // never: tb is nc * 16 here
+            }
             xb_ins16(t, tb, mask, xb_r64(a, ab, i * 32), xb_r64(a, ab, i * 32 + 8), i);
         }
         i = i + 1;
