@@ -124,6 +124,10 @@ var ppg_k23: [u8; 8] = "full";
     return 0;
 }
 
+// 1: the pipelined propose selects from the classified mempool, so the
+// glue classifies arrivals ahead (pr_preclassify).
+@total fn vgl_cls_ahead() -> u64 { return 1; }
+
 @budget(stage=glue, us_tx=0.3, ratchet=0.5, field=P.wait_us-PP.call_us, per=P.t)
 @span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     pp_init();

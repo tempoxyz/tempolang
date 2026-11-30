@@ -117,6 +117,21 @@ var xgg_k21: [u8; 8] = "fnote";
     return 0;
 }
 
+// 0 while xe's pipeline builds this validator's proposals (one validator,
+// or TL_XE_MULTI): xg_propose reads no classification (xe_src.tl takes each
+// sender from the sender cache or a recovery worker's job, x3 walks and
+// hashes the records itself), so the glue's classification ahead
+// (pr_preclassify after each finalization and while idle) is skipped. A
+// proposal the old path builds (several validators, or xe's execution
+// failing whole) classifies what it selects itself, as it does for arrivals
+// pr_preclassify had not reached.
+fn vgl_cls_ahead() -> u64 {
+    if vd_n > 1 && xpp_multi_on() == 0 {
+        return 1;
+    }
+    return 0;
+}
+
 @budget(stage=xe_glue, us_tx=0.3, ratchet=5.0, field=P.wait_us-P.b*1000, per=P.t)
 @span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     let nv = vd_n;

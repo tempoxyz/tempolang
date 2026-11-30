@@ -4750,7 +4750,7 @@ fn node_idle(now: u64) -> u64 {
         vg_idle_t = now;
         mp_poll(now);
         rcw_dispatch();
-        if pr_ready == 1 {
+        if pr_ready == 1 && vgl_cls_ahead() == 1 {
             pr_preclassify(now, VG_IDLE_PRE_MS);
         }
     }
@@ -5631,7 +5631,9 @@ var vg_pa_ms: u64;
     vg_stats(0);
     // what arrived meanwhile, classified now rather than in our next build
     mp_poll(sk_now_ms());
-    pr_preclassify(sk_now_ms(), VG_PRECLASS_MS);
+    if vgl_cls_ahead() == 1 {
+        pr_preclassify(sk_now_ms(), VG_PRECLASS_MS);
+    }
     return 0;
 }
 
