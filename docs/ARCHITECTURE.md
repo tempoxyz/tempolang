@@ -3600,6 +3600,8 @@ mutant caught, the lint clean).
 
 Consensus model ratchet: sxmc_transitions >= 12 of the voter's 14 transitions exercised and refined against proto/simplex.tl by sx_mc's default suite (scripts/meter.d/sxmc.sh; it only goes up).
 
+Node consensus ratchet: nodemc_properties >= 3 of node_mc's four node-level properties checked over the real node code (P1 #119, P2 #192, P3 the W3 restart; P4 #159 not yet: scripts/meter.d/nodemc.sh; it only goes up).
+
 Datadir v2's crash consistency is enumerated, not sampled: crashmc
 (store/drivers/v2_dst.tl mode E over store/simdisk.tl's outcome selector,
 tests/store/crashmc.sh; docs/DISK_NODE.md 5.1) crashes at every disk op of
