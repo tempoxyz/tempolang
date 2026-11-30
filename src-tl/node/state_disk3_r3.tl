@@ -79,6 +79,7 @@ enum D3sProd {
     Warm = 8,              // d3s_warm
     Xcatch,            // d3s_xcatch
     Evict,             // d3s_evict
+    Prof,              // d3s_post (TL_D3_R3_PROF)
 }
 
 var d3s_on: u64;
@@ -124,6 +125,11 @@ var d3s_n_evict: u64;              // evictions asked
 var d3s_k_evk: [u8; 16] = "TL_D3_R3_EVICT=";
 var d3s_k_eva: [u8; 16] = "TL_D3_R3_EVALL=";
 var d3s_m_ev0: [u8; 32] = "state_disk3: r3 evictions ";
+// TL_D3_R3_PROF=N (measurement): every N closes the workers print a
+// profile of their tries (store/r3.tl r3_prof, "r3prof" lines; each walks
+// its whole pool, so a profiled close waits for it). 0: never.
+var d3s_prof: u64;
+var d3s_k_prof: [u8; 16] = "TL_D3_R3_PROF=";
 var d3s_m_ev1: [u8; 8] = " tries ";
 var d3s_m_ev2: [u8; 16] = " refused ";
 var d3s_m_ev3: [u8; 24] = "state_disk3: r3 evict ";
@@ -398,6 +404,7 @@ fn d3s_start() -> u64 {
     d3s_xu = d3s_env(bufaddr(d3s_k_xu), 12, n, 0);
     d3s_evk = d3s_env(bufaddr(d3s_k_evk), 15, n, 0);
     d3s_evall = d3s_env(bufaddr(d3s_k_eva), 15, n, 0);
+    d3s_prof = d3s_env(bufaddr(d3s_k_prof), 14, n, 0);
     // the test builds' canary (tests/d3_canary.tl d3t_r3_evcan)
     d3s_evcan = d3t_r3_evcan();
     // the test builds' canary knobs (tests/d3_canary.tl; a no-op in a node:
@@ -1133,6 +1140,9 @@ fn d3s_post() -> R3Close {
     let bn = d3s_bn;
     d3s_bn = wadd(d3s_bn, 1);
     d3s_evict();
+    if d3s_prof != 0 && d3s_inl == 0 && d3s_bn % d3s_prof == 0 {
+        r3_prof(r3_prod(D3sProd.Prof), d3s_bn);
+    }
     return bn;
 }
 
