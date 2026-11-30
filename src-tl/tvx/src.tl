@@ -227,6 +227,14 @@ fn tvs_trap(p: u64, tok: u64) -> u64 {
         }
         v = tvp_known(p);
     }
+    if v == 1 && tok < MAX_TOK && sf_pvs[tok] == 4 {
+        // the path traps where the checker proved no trap: the path
+        // contradicts a checker fact (not a run under the facts)
+        tvs_nassume = wadd(tvs_nassume, 1);
+        tvs_st = 1;
+        tvc_out(TVC_SRC, TVO_DEAD, 0);
+        return 1;
+    }
     if v == 2 && tok < MAX_TOK && sf_pvs[tok] == 4 {
         tvp_assume(tvt_notp(p));
         tvs_nassume = wadd(tvs_nassume, 1);
