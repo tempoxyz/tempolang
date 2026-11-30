@@ -235,7 +235,7 @@ mechanism, not per-function proofs.
 | futex_atomic | a futex word or atomic protocol | 0 | 0 | 2 | a typed atomic cell intrinsic |
 | crypto_core | limb and accumulator bounds the interval prover does not keep | 0 | 4 | 0 | crypto lane |
 | byte_loop | hot byte or word loops over caller buffers | 0 | 16 | 0 | crypto lane |
-| all | | 736 | 107 | 241 | |
+| all | | 736 | 105 | 241 | |
 
 After the span-global rules (tl0c/region.tl, #838) the checker proves 209 rows, which came off @trusted (found by checking each row without its @trusted in every build list (src-tl/tests/*.files, src-tl/*/sources.list) and node build that links it, then all together): region_global 159, hook 20, arena_alloc 14, region_param 8, call_unchecked 8. That leaves 853 @trusted functions, 7,413 function lines; by class (all lanes): region_global 289, syscall 197, call_unchecked 115, region_param 94, jit_cpu 61, argv 37, hook 19, crypto_core 7, byte_loop 16, arena_alloc 12, other 4, futex_atomic 2. 140 rows sit only in programs that scripts assemble outside the build lists and node builds (drivers/engine_admit*.tl and others) and were not tried yet. docs/trusted_classes.tsv now lists exactly the meter's rows (30 rows of functions no longer @trusted dropped, 5 new ones classified). Then 46 of the 140 rows linked only by script-built programs came off too (each checked in every program its scripts build: tests/evm/blocktest.sh, scripts/engine/admit_bench.sh, tests/evm/diff.sh, fuse.sh, build-p2p.sh, the xe and store benches, PIPE_PROPOSE builds, tests/oracle/run.sh): call_unchecked 17, region_global 26, arena_alloc 1, hook 1, region_param 1; 807 @trusted functions, 7,226 lines remain.
 
