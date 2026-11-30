@@ -2384,9 +2384,9 @@ Halt ratchet: halts_input <= 4603 sites (calls of exit, of a raw exit syscall or
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 1099 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 1079 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 8935 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 8725 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -3532,26 +3532,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc.tl` | `np_c32` | arena_alloc(32) maps 32 fresh bytes (it halts when full); four 8-byte stores at offsets 0..24 |
 | `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers check np_need(n, i + 1) first, so the input holds its 32 bytes |
 | `src-tl/node/pc_dex.tl` | `dx_alloc` | bump allocation inside dx_heap; halts (exit 93) past DX_HEAP |
-| `src-tl/node/pc_fee.tl` | `fe_bw` | word k of fe_b, its init: nd_alloc(1024); k <= 28; before the init fe_b is 0 and the word is below 64 KiB, so a use faults |
-| `src-tl/node/pc_guard.tl` | `gd_bw` | word k of gd_b, gd_init: arena_alloc(1024); k <= 15; before the init gd_b is 0 and the word is below 64 KiB, so a use faults |
-| `src-tl/node/pc_lg_account_keychain.tl` | `tlg_account_keychain_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_address_registry.tl` | `tlg_address_registry_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_current_committee.tl` | `tlg_current_committee_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_dex_price_kernel.tl` | `tlg_dex_price_kernel_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_fee_manager_node.tl` | `tlg_fee_manager_node_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_nonce.tl` | `tlg_nonce_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_receive_policy_guard.tl` | `tlg_receive_policy_guard_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_stablecoin_dex_node.tl` | `tlg_stablecoin_dex_node_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_storage_credits.tl` | `tlg_storage_credits_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_tip20_channel_reserve_node.tl` | `tlg_tip20_channel_reserve_node_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_tip20_core.tl` | `tlg_tip20_core_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_tip20_factory_node.tl` | `tlg_tip20_factory_node_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_tip20_node.tl` | `tlg_tip20_node_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_tip403_registry.tl` | `tlg_tip403_registry_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_validator_config.tl` | `tlg_validator_config_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_validator_config_v2_node.tl` | `tlg_validator_config_v2_node_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_zone_factory.tl` | `tlg_zone_factory_ws` | the words of this program, allocated here on first use |
-| `src-tl/node/pc_lg_zone_verifier.tl` | `tlg_zone_verifier_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_p384_jit.tl` | `p384j_rd` | raw loads of p384v's first and last words at base = bufaddr(p384v_at) + 8, the address the layout puts p384v at |
 | `src-tl/node/pipe.tl` | `pp_xbuild` | node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound |
 | `src-tl/node/pipe.tl` | `pp_xseal` | node/propose.tl's pr_seal of the open block under node/import.tl's imp_b_defer (@legacy, not checked yet): kept verified with its overlay and the state left at it (pr_fx_kid); 1 when sealed with its overlay, else 0 |
@@ -3973,7 +3953,7 @@ left out; the run-phase reach is 6,067 functions in the full build and
 6,728 in the xe build (5,050 and 5,519 from the consensus handlers alone at
 47b1a659). docs/TYPES_LEDGER.md lists them by file and lane.
 
-Static allocation ratchet: static_alloc <= 222 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
+Static allocation ratchet: static_alloc <= 132 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
 
@@ -10565,11 +10545,12 @@ on its own:
      fuel F { ... }`); P_pfresh and P_pforget, which only tell the embedder
      which packed words to load again and read or write no cell; and
      lr_copy into P_rv, a revert's argument, outside interp's semantics.
-     P_ws must be `if P_w == 0 { P_w = arena_alloc(N); lr_zero(P_w);
-     lr_set(P_w + K, ...) ... }`: the words it sets are constants no op may
-     write, and every other word holds an unknown (what an earlier call left
-     there). tv0 also checks the module's tables: each P_E_<error> = k is
-     errs.tl's numbering (recomputed from the program), P_S_ and P_O_ name
+     P_ws must be `if P_w == 0 { P_w = 1; lr_set(bufaddr(P_wb) + K, ...)
+     ... } return bufaddr(P_wb);` over the static `var P_wb: [u8; N];` (only
+     the return when the program has no constants): the words it sets are
+     constants no op may write, and every other word holds an unknown (what
+     an earlier call left there). tv0 also checks the module's tables:
+     each P_E_<error> = k is errs.tl's numbering (recomputed from the program), P_S_ and P_O_ name
      parse.tl's state and op of that index, and P_call dispatches op N to
      P_<op N>.
    - Method: tv.tl's, moved up a level. Both sides run symbolically over
