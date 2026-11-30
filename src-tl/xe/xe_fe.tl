@@ -142,6 +142,11 @@ var xfe_ty: u64;             // xe_fe_peek: the raw transaction's first byte
 var xfe_nul: [u8; 8];        // xe_fe_peek: xfe_json's raw arena (no bytes: the hex is only checked)
 var xfe_nrec: u64;           // sender recoveries started (xe_fe_batch_recover), for a front worker's stats line
 var xfe_noft: u64;           // xfe_t76: 1 when the transaction named no fee token (and xfe_okft let it be hot)
+var xfe_hot: u64;            // 1: xe_fe_stage takes hot records only (xe_fe_hot_only; a node's front worker)
+var xfe_nrb: u64;            // xe_fe_batch_recover's recoveries: batched, one at a time (xe_fe_rcount)
+var xfe_nr1: u64;
+var xfe_sqi: [u8; 24832];    // xe_fe_batch_recover: the caller's queued recoveries set aside (ecb_in's
+var xfe_sqo: [u64; 256];     // 97 bytes and the destination of each), restored after its own flush
 
 var xfe_meth: [u8; 24] = "\"eth_sendRawTransaction\"";
 var xfe_a0: [u8; 72] = "HTTP/1.1 200 OK|Content-Type: application/json|Content-Length: ";
@@ -163,9 +168,11 @@ fn xe_fe_plan(k: u64) -> u64 {
 
 // Front worker w's staging from region XM_R_FE (after xm_open and, in a
 // forked worker, xm_attach), and the answer's head: 0, or 1 when the plan
-// has no slab w (xe_fe_init's private mapping is the fallback).
+// has no slab w (xe_fe_init's private mapping is the fallback). Either way
+// the worker stages hot records only from here on (xe_fe_hot_only(1)).
 @insns(1139)
 fn xe_fe_init_xm(w: u64) -> u64 {
+    xfe_hot = 1;                 // a node's front worker keeps only hot records (xe_fe_hot_only)
     if xfe_xr != 0 {
         return 0;
     }
@@ -226,6 +233,27 @@ fn xfe_ahead() -> u64 {
     xfe_gfloor = gfloor;
     xfe_gexp = gexp;
     return 0;
+}
+
+// 1: xe_fe_stage takes only what a node's front worker keeps, records of
+// the hot shape (XR_F_HOT), and answers XfeStat.NotMine for the rest as early as
+// it can: before the hex decode for a transaction whose type byte is not
+// 0x76 (its first two hex digits), after the walk for a 0x76 that is not
+// hot. 0 (xe_fe_init's default): every shape the header lists.
+@insns(12)
+@total fn xe_fe_hot_only(on: u64) -> u64 {
+    xfe_hot = on & 1;
+    return 0;
+}
+
+// xe_fe_batch_recover's recoveries since the process started: k 0 those
+// recovered in its batches, 1 those recovered one at a time.
+@insns(16)
+@total fn xe_fe_rcount(k: u64) -> u64 {
+    if k == 0 {
+        return xfe_nrb;
+    }
+    return xfe_nr1;
 }
 
 @insns(10)
@@ -1349,6 +1377,9 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
             if o >= n || n - o < 3 || load8(q + o) != '"' || load8(q + o + 1) != '0' || load8(q + o + 2) != 'x' {
                 return 0;
             }
+            if xfe_hot == 1 && xfe_scan == 0 && (n - o < 5 || load8(q + o + 3) != '7' || load8(q + o + 4) != '6') {
+                return 0;                // not a 0x76: not hot (xe_fe_hot_only), nothing decoded; xe_fe_peek still scans it
+            }
             let m = 0;
             if xfe_scan == 1 {
                 m = xfe_hexs(q, n, o + 3);
@@ -1446,9 +1477,15 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
     let sl = xfe_slp(s);
     let r = mem_sl(raw, rcap, 0, m);
     let ty = load8(r);
+    if xfe_hot == 1 && ty != 0x76 {
+        return XfeStat.NotMine;
+    }
     let w = 1;
     if ty == 0x76 {
         w = xfe_t76(r, m, x, pb, sl);
+        if w == 0 && xfe_hot == 1 && (xr_flags(x) & XR_F_HOT) == 0 {
+            return XfeStat.NotMine;
+        }
     } else if ty == 1 || ty == 2 || ty == 4 {
         w = xfe_typed(r, m, ty, x, pb, sl);
     } else if ty >= 0xc0 {
@@ -1550,8 +1587,8 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 
 // Completes every staged record: tx hashes and signing hashes (one
 // keccak256_many), senders (one batched recovery: srq_arm, queued
-// secp256k1_recover, srq_flush; one at a time instead when the caller left
-// recoveries queued), then the hot records' replay hashes and seen slots
+// secp256k1_recover, srq_flush; recoveries the caller left queued are set
+// aside meanwhile and queued again after it), then the hot records' replay hashes and seen slots
 // (one keccak256_many each). Returns the record count. The records stay
 // staged until xe_fe_reset.
 // budget (comment): stage=fe_keccak us_tx=0.35 (the keccaks), plus the recovery's (the header)
@@ -1584,16 +1621,20 @@ fn xe_fe_batch_hash() -> u64 {
     return n;
 }
 
-// xe_fe_batch's second: the senders (after xe_fe_batch_hash).
+// xe_fe_batch's second: the senders (after xe_fe_batch_hash), in one
+// batch. Recoveries the caller left queued (a front worker's today's path,
+// node/rpc_fw.tl fw_sender, holds up to FW_RQ_MIN - 1 of them for
+// TL_FW_RQ_US) are set aside first and queued again, in the same order and
+// positions, after this batch's flush: their caller still flushes them.
+// Recovering this batch one at a time instead costs ~27 us a signature
+// against ~7 us batched (crypto/secp256k1.tl ec_recover_batch).
 fn xe_fe_batch_recover() -> u64 {
     let n = xfe_n;
     if n == 0 || xfe_xr == 0 {
         return 0;
     }
-    let queue = 0;
-    if srq_n == 0 {
-        queue = 1;
-    }
+    let held = xfe_sq_hold();
+    let queue = 1;
     let i = 0;
     while i < n && i < XFE_B fuel XFE_B {
         xfe_q[i] = XFE_BAD;
@@ -1612,8 +1653,12 @@ fn xe_fe_batch_recover() -> u64 {
             }
             if queue == 1 && srq_n > pos {
                 xfe_q[i] = pos;
-            } else if rc == 0 {
-                xfe_flag(xs, XR_F_SENDER);
+                xfe_nrb = wadd(xfe_nrb, 1);
+            } else {
+                xfe_nr1 = wadd(xfe_nr1, 1);
+                if rc == 0 {
+                    xfe_flag(xs, XR_F_SENDER);
+                }
             }
         }
         i = i + 1;
@@ -1629,7 +1674,44 @@ fn xe_fe_batch_recover() -> u64 {
             i = i + 1;
         }
     }
+    xfe_sq_back(held);
     return n;
+}
+
+// The caller's queued recoveries (crypto/hooks.tl srq_*: srq_n of them,
+// their inputs in ecb_in, 97 bytes each, their destinations in srq_out)
+// copied aside and the queue emptied: how many.
+fn xfe_sq_hold() -> u64 {
+    let k = srq_n;
+    if k == 0 || k > 256 {
+        return 0;
+    }
+    let nb = 97 * k;
+    hd_copy(mem_sl(bufaddr(xfe_sqi), 24832, 0, nb), mem_sl(bufaddr(ecb_in), 24832, 0, nb), nb);
+    let j = 0;
+    while j < k && j < 256 fuel 256 {
+        xfe_sqo[j] = srq_out[j];
+        j = j + 1;
+    }
+    srq_n = 0;
+    return k;
+}
+
+// The k recoveries xfe_sq_hold set aside queued again (after srq_flush
+// emptied the queue), at the positions they had.
+fn xfe_sq_back(k: u64) -> u64 {
+    if k == 0 || k > 256 || srq_n != 0 {
+        return 0;
+    }
+    let nb = 97 * k;
+    hd_copy(mem_sl(bufaddr(ecb_in), 24832, 0, nb), mem_sl(bufaddr(xfe_sqi), 24832, 0, nb), nb);
+    let j = 0;
+    while j < k && j < 256 fuel 256 {
+        srq_out[j] = xfe_sqo[j];
+        j = j + 1;
+    }
+    srq_n = k;
+    return k;
 }
 
 // xe_fe_batch's third: the hot records' replay hashes (keccak(signing

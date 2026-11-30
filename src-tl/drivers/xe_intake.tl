@@ -119,6 +119,21 @@ var xit_s7: [u8; 16] = "fe_answer";
 var xit_s8: [u8; 16] = "fe_keccak";
 var xit_s9: [u8; 16] = "fe_parse";
 var xit_s10: [u8; 16] = "fe_total";
+var xit_s11: [u8; 16] = "fe_stage_hot";
+var xit_s12: [u8; 16] = "fe_recover_mix";
+var xit_m_c9: [u8; 16] = " mixed=";
+var xit_m_c10: [u8; 16] = " hotonly=";
+
+// the mixed check (xit_mixed): the queued recoveries' destinations and
+// reference senders (32 bytes each, XIT_MQ of them), the counts (0 queued
+// before the batch, 1 batched, 2 one at a time, 3 staged with a sender to
+// recover), the staged records' senders and flags (32 bytes each)
+const XIT_MQ = 4;
+var xit_mq: [u8; 128];
+var xit_mr: [u8; 128];
+var xit_mx: [u64; 4];
+var xit_ms: [u8; 8192];
+var xit_nho: u64;               // xit_hotonly: requests staged with xe_fe_hot_only(1)
 
 // request shapes for the check (| CRLF, # the Content-Length, @ "0x" and the
 // hex, $ the id)
@@ -866,6 +881,160 @@ fn xit_shapes() -> u64 {
     return 0;
 }
 
+// Mixed traffic: today's path (node/rpc_fw.tl fw_sender) holding queued
+// recoveries when the front completes a batch. Queues up to XIT_MQ
+// recoveries of transactions that are not hot but have a direct secp256k1
+// sender (srq_arm, recover_sender, as fw_sender does), then stages the
+// first requests (up to 256) and completes them (xe_fe_batch): every sender
+// the batch recovers must be recovered in its one batch (xe_fe_rcount), the
+// held recoveries still queued after it, in place; flushed, they must give
+// the reference senders; and the batch's senders and flags must equal
+// those of the same batch completed with nothing queued.
+@grant(decode) fn xit_mixed() -> u64 {
+    let kq = 0;
+    let i = 0;
+    while i < xit_n && i < XIT_MAXN && kq < XIT_MQ fuel XIT_MAXN {
+        rs_pool_mark();
+        let t = xit_refdec(i);
+        if t < POOL && tx_direct_secp(t) == 1 && xit_hot_ref(t) == 0 {
+            let rf = mem_sl(bufaddr(xit_mr), 128, 32 * kq, 20);
+            let dq = mem_sl(bufaddr(xit_mq), 128, 32 * kq, 20);
+            hd_zero(dq, 20);
+            if recover_sender(t, rf) == 0 {
+                let pos = srq_arm(dq);
+                let rc = recover_sender(t, dq);
+                srq_disarm();
+                if rc != 0 || srq_n != pos + 1 || pos != kq {
+                    xit_bad(110, i);
+                } else {
+                    kq = kq + 1;
+                }
+            }
+        }
+        rs_pool_release();
+        i = i + 1;
+    }
+    xit_mx[0] = kq;
+    if kq == 0 {
+        return 0;
+    }
+    // the batch, with kq recoveries queued
+    let k = xit_mstage();
+    let b0 = xe_fe_rcount(0);
+    let o0 = xe_fe_rcount(1);
+    xe_fe_batch();
+    let db = wsub(xe_fe_rcount(0), b0);
+    let d1 = wsub(xe_fe_rcount(1), o0);
+    xit_mx[1] = db;
+    xit_mx[2] = d1;
+    if d1 != 0 || db != xit_mx[3] {
+        xit_bad(111, d1);
+    }
+    if srq_n != kq {
+        xit_bad(112, srq_n);
+    }
+    let s = 0;
+    while s < k && s < 256 fuel 256 {
+        let x = xe_fe_rec(s);
+        hd_copy(mem_sl(bufaddr(xit_ms), 8192, 32 * s, 20), mem_sl(x, XR_SZ, XR_SENDER, 20), 20);
+        store64(mem_sl(bufaddr(xit_ms), 8192, 32 * s + 24, 8), xr_flags(x));
+        s = s + 1;
+    }
+    xe_fe_reset();
+    // the held recoveries, flushed by their owner
+    let n = srq_flush();
+    if n != kq {
+        xit_bad(113, n);
+    }
+    let j = 0;
+    while j < kq && j < XIT_MQ fuel XIT_MQ {
+        if srq_rc[j] != 0 || hd_eqs(mem_sl(bufaddr(xit_mq), 128, 32 * j, 20), mem_sl(bufaddr(xit_mr), 128, 32 * j, 20), 20) == 0 {
+            xit_bad(114, j);
+        }
+        j = j + 1;
+    }
+    // the same batch with nothing queued
+    let k2 = xit_mstage();
+    xe_fe_batch();
+    if k2 != k {
+        xit_bad(115, k2);
+    }
+    s = 0;
+    while s < k && s < k2 && s < 256 fuel 256 {
+        let x2 = xe_fe_rec(s);
+        if hd_eqs(mem_sl(bufaddr(xit_ms), 8192, 32 * s, 20), mem_sl(x2, XR_SZ, XR_SENDER, 20), 20) == 0 || load64(mem_sl(bufaddr(xit_ms), 8192, 32 * s + 24, 8)) != xr_flags(x2) {
+            xit_bad(116, s);
+        }
+        s = s + 1;
+    }
+    xe_fe_reset();
+    return 0;
+}
+
+// xit_mixed's batch: the first requests xe_fe_stage takes, up to 256; how
+// many (xit_mx[3]: those with a sender to recover).
+fn xit_mstage() -> u64 {
+    xe_fe_reset();
+    xit_mx[3] = 0;
+    let i = 0;
+    while i < xit_n && i < XIT_MAXN && xe_fe_count() < 256 fuel XIT_MAXN {
+        let rn = xit_reqn[i];
+        if rn > XIT_RQ {
+            rn = XIT_RQ;
+        }
+        let s = xe_fe_count();
+        let st = xe_fe_stage(xit_reqp(i), rn, xit_dstp(i), XIT_RAW);
+        if st == XfeStat.Ok && s < 256 {
+            if xfe_pn[s] != 0 {
+                xit_mx[3] = wadd(xit_mx[3], 1);
+            }
+        }
+        i = i + 1;
+    }
+    return xe_fe_count();
+}
+
+// A node's front worker's mode (xe_fe_hot_only(1)): each request staged
+// that way and as every shape: taken exactly when the full walk stages it
+// hot, with the same flags.
+fn xit_hotonly() -> u64 {
+    let i = 0;
+    while i < xit_n && i < XIT_MAXN fuel XIT_MAXN {
+        let rn = xit_reqn[i];
+        if rn > XIT_RQ {
+            rn = XIT_RQ;
+        }
+        xe_fe_reset();
+        xe_fe_hot_only(0);
+        let st0 = xe_fe_stage(xit_reqp(i), rn, xit_dstp(i), XIT_RAW);
+        let f0 = 0;
+        if st0 == XfeStat.Ok {
+            f0 = xr_flags(xe_fe_rec(0));
+        }
+        xe_fe_hot_only(1);
+        let s1 = xe_fe_count();
+        let st1 = xe_fe_stage(xit_reqp(i), rn, xit_dstp(i), XIT_RAW);
+        let want = XfeStat.NotMine;
+        if st0 == XfeStat.Ok && (f0 & XR_F_HOT) != 0 {
+            want = XfeStat.Ok;
+        } else if st0 != XfeStat.Ok {
+            want = st0;
+        }
+        if st1 != want {
+            xit_bad(120, i);
+        } else if st1 == XfeStat.Ok {
+            xit_nho = wadd(xit_nho, 1);
+            if xr_flags(xe_fe_rec(s1)) != f0 || xe_fe_used() != rn {
+                xit_bad(121, i);
+            }
+        }
+        i = i + 1;
+    }
+    xe_fe_reset();
+    xe_fe_hot_only(0);
+    return 0;
+}
+
 // ---- the bench ---------------------------------------------------------------------
 
 // The RLP walk of tx i (already hex-decoded at xit_dstp(i)) into staging slot i & 255.
@@ -889,7 +1058,9 @@ fn xit_walk(i: u64) -> u64 {
     return xfe_legacy(r, m, xe_fe_rec(s), xfe_pbp(s), xfe_slp(s));
 }
 
-// One pass of the per-request stage p (0 head, 1 json and hex, 2 walk).
+// One pass of the per-request stage p (0 head, 1 json and hex, 2 walk, 3
+// xe_fe_stage as a node's front worker runs it, xe_fe_hot_only(1), each
+// record dropped).
 fn xit_pass1(p: u64) -> u64 {
     let i = 0;
     while i < xit_n && i < XIT_MAXN fuel XIT_MAXN {
@@ -904,10 +1075,61 @@ fn xit_pass1(p: u64) -> u64 {
             if bo < rn {
                 xfe_json(xit_reqp(i), rn, bo, xit_dstp(i), XIT_RAW);
             }
+        } else if p == 3 {
+            xe_fe_reset();
+            if xe_fe_stage(xit_reqp(i), rn, xit_dstp(i), XIT_RAW) != XfeStat.Full {
+                xe_fe_reset();
+            }
         } else {
             xit_walk(i);
         }
         i = i + 1;
+    }
+    return 0;
+}
+
+// One pass of the staged pipeline's recovery with today's path holding
+// three recoveries queued (node/rpc_fw.tl fw_sender's, below FW_RQ_MIN)
+// when each batch completes, its time added to xit_tt[8 r + 5]: the
+// batch's xe_fe_batch_recover only (the held three are flushed after it,
+// untimed: today's path's own cost).
+fn xit_pass3(r: u64) -> u64 {
+    if r >= 64 {
+        return 0;
+    }
+    let i = 0;
+    let bt = 0;
+    while bt < 129 && i < xit_n && i < XIT_MAXN fuel 129 {
+        bt = bt + 1;
+        let k = 0;
+        while k < 256 && i < xit_n && i < XIT_MAXN fuel 256 {
+            let rn = xit_reqn[i];
+            if rn > XIT_RQ {
+                rn = XIT_RQ;
+            }
+            if xe_fe_stage(xit_reqp(i), rn, xit_dstp(i), XIT_RAW) != XfeStat.Ok {
+                xit_bad(83, i);
+            }
+            i = i + 1;
+            k = k + 1;
+        }
+        xe_fe_batch_hash();
+        let sl = xfe_slp(0);
+        let j = 0;
+        while j < 3 fuel 3 {
+            let d = mem_sl(bufaddr(xit_mq), 128, 32 * j, 20);
+            srq_arm(d);
+            secp256k1_recover(mem_sl(sl, XFE_SLS, XFS_SH, 32), xfe_par[0], mem_sl(sl, XFE_SLS, XFS_R, 32), mem_sl(sl, XFE_SLS, XFS_S, 32), d);
+            srq_disarm();
+            j = j + 1;
+        }
+        let t0 = xit_now();
+        xe_fe_batch_recover();
+        let t1 = xit_now();
+        srq_flush();
+        xe_fe_batch_seen();
+        xe_fe_reset();
+        xit_tt[8 * r + 5] = wadd(xit_tt[8 * r + 5], wsub(t1, t0));
     }
     return 0;
 }
@@ -1062,6 +1284,20 @@ fn xit_bench() -> u64 {
     xit_out2(1, 3, 9, bufaddr(xit_s8), 16);
     xit_out2(0, 4, 9, bufaddr(xit_s9), 16);
     xit_out2(8, 9, 9, bufaddr(xit_s10), 16);
+    // a node's front worker's stage (hot records only: cheaper for the rest)
+    xe_fe_hot_only(1);
+    xit_bench1(3, bufaddr(xit_s11), 16);
+    xe_fe_hot_only(0);
+    xe_fe_reset();
+    // the recovery with today's path holding queued recoveries
+    xit_pass3(63);
+    r = 0;
+    while r < xit_runs && r < 63 fuel 63 {
+        xit_tt[8 * r + 5] = 0;
+        xit_pass3(r);
+        r = r + 1;
+    }
+    xit_out2(5, 9, 9, bufaddr(xit_s12), 16);
     // tx 0, staged and completed alone
     let rn = xit_reqn[0];
     if rn > XIT_RQ {
@@ -1148,9 +1384,12 @@ fn main() -> u64 {
         xe_fe_init();
     }
     xe_fe_cfg(xit_chain, 21000, 4, 10, HD_EXP_GAS);
+    xe_fe_hot_only(0);               // every shape (xe_fe_init_xm set a front worker's)
     if mode == 1 {
         xit_check();
         xit_shapes();
+        xit_mixed();
+        xit_hotonly();
         xit_puts(bufaddr(xit_m_c), 32);
         put_num(xit_n);
         xit_puts(bufaddr(xit_m_c1), 16);
@@ -1167,6 +1406,14 @@ fn main() -> u64 {
         xit_count(5);
         xit_puts(bufaddr(xit_m_c8), 16);
         xit_count(6);
+        xit_puts(bufaddr(xit_m_c9), 16);
+        put_num(xit_mx[0]);
+        put('/');
+        put_num(xit_mx[1]);
+        put('/');
+        put_num(xit_mx[2]);
+        xit_puts(bufaddr(xit_m_c10), 16);
+        put_num(xit_nho);
         xit_puts(bufaddr(xit_m_c7), 16);
         put_num(xit_fail);
         put('\n');

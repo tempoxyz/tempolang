@@ -20,6 +20,9 @@
 #   an EIP-155 legacy transfer (EIP-155's example);
 #   tests/node/rpc_front/mix.txt.gz (direct, 2D, keychain V1/V2, P256,
 #   WebAuthn and bad-signature 0x76, EIP-1559 ones).
+# Then mixed traffic (a batch completed while today's path holds queued
+# recoveries: recovered in one batch, the held ones kept) and a node's
+# front worker's mode (xe_fe_hot_only: exactly the hot records taken).
 # usage: tests/xe/fe.sh <tlc>   (from the repository root)
 # env: XI_BIN (the driver, built from this tree, instead of building it)
 set -eu
@@ -70,4 +73,11 @@ get() { echo "$line" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
 [ "$(get notmine)" = 0 ] || fail "not mine $(get notmine)"
 [ "$(get shapes)" -ge 20 ] || fail "shapes $(get shapes)"
 [ "$(get memo)" -ge 16 ] || fail "memo $(get memo) < 16"
+# mixed traffic: today's path held queued recoveries (queued/batched/one at a
+# time); the batch still recovers in one pass, none one at a time
+mx=$(get mixed)
+[ "${mx%%/*}" -ge 1 ] || fail "mixed: nothing queued ($mx)"
+[ "${mx##*/}" = 0 ] || fail "mixed: $mx (recovered one at a time)"
+# a node's front worker's mode takes exactly the hot ones
+[ "$(get hotonly)" = "$(get hot)" ] || fail "hot only $(get hotonly) != hot $(get hot)"
 echo "xe_fe: ok"
