@@ -4870,7 +4870,7 @@ var el_ka: u64;     // a constant index's address
     } else {
         return 0;
     }
-    asm_len = al - 5;
+    t0_rewind(al - 5);
     t0_im_end = 0;
     t0_ub_end = 0;
     t0_imm(v);
@@ -5695,7 +5695,7 @@ var r3_u: u64;
                 let kl = 0;
                 if t0_im_end != 0 && t0_im_end == al && asm_bound_at != al + 1 && al >= 5 && asm_code[al - 5] == 0xb8 && t0_im_v < 0x80000000 {
                     kl = t0_im_v + 1;
-                    asm_len = al - 5;
+                    t0_rewind(al - 5);
                     t0_im_end = 0;
                     t0_ub_end = 0;
                 } else {
