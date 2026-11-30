@@ -22,6 +22,8 @@ A milestone is landed tx/s of txgen's tip20 shape in memory on one bench box, N 
 
 Rules for every row (the lead's decisions, 2026-11-30):
 
+- **Landed tx/s** is load.sh's tps (xe_box.sh show) over the whole phase, never the P lines' busy-phase rate.
+
 - **The r3 fix.** Every bench binary is built at or after 1812e072, which fixed a wrong state root in r3: a leaf's 8-bit block tag aliased every 256 blocks, so long-lived r3 workers missed dirty leaves. xe and the full node share r3, so a run on an older binary does not count, verified or not.
 - **The import's roots** (IFACE, once it lands): each row carries xe_box.sh verify's import_roots field, the full validator's root check on every block with no r3 linked.
 
@@ -35,6 +37,7 @@ Rules for every row (the lead's decisions, 2026-11-30):
 | best so far | scoreboard, TL_RPCW=6 | | | 10 s | 78,114 [78,114, 78,210, 77,969], **UNVERIFIED** | 468aef0b (before 1812e072: does not count) | **no**: import_ok=0 on every chain (verify exits 62 in genesis synthesis, before block 1) |
 | best so far, admission in its own process | scoreboard, TL_XE_ADM_PROC=1 (SHARD) | | L 7.9 us/tx serial, 90% busy | 10 s | 105.7k (N=1), **UNVERIFIED** | 4619a824 (before 1812e072: does not count) | **no**: not import-verified |
 | 100k | scoreboard: CPUS=0-7 (8 cores), MEM_CAP=24G; txgen on the same box | <= 80 core-us | 10 / 7 us | 10 s | **105,257 [104,862, 105,257, 107,916]**, TL_RPCW=6 TL_XE_ADM_PROC=1, against 79,035 with admission in the leader; 50k offered: 48,027 against 43,544 (LAT50) | 519fa95a (688a339e + the admission process, past 1812e072), **branch, pending landing on main (SHARD)** | **yes**: every chain all_ok; gate 4,060 MHz |
+| 100k (second verified row) | scoreboard: CPUS=0-7, MEM_CAP=24G; txgen on the same box | <= 80 core-us | 10 / 7 us | 10 s | **110,064 [109,266, 110,522, 110,064]**, TL_RPCW=8 TL_XE_ADM_PROC=1 TL_FULL_R3_W=4 TL_BS_W=1, perf attached to L (SCHED) | 386fc444 + 4619a824, past 1812e072, **branch, pending landing on main (SHARD)** | **yes**: every chain all_ok |
 | 200k | scoreboard: CPUS=0-7 (8 cores), MEM_CAP=24G | <= 40 core-us | 5 / 3.5 us | 10 s | - | - | - |
 | 500k | whole box: 24 cores / 48 threads | <= 96 thread-us (~60 core-us, est.) | 2 / 1.4 us | **<= 6 s** | - | - | - |
 | 1M | whole box: 24 cores / 48 threads | **<= 48 thread-us (~30 core-us, est.)** | **1 / 0.7 us** | **<= 3 s** | - | - | - |
@@ -78,7 +81,7 @@ Where xe in memory differs from ENGINE 10.1:
 
 ### The top gaps, by factor
 
-1. **L, the serial path: 7.3 -> 0.7 us/tx, 10x** (7.3x to the 1 us cap). Today L alone caps the node at ~137k tx/s at 100% busy and ~96k at 70%. At ~113k (SCHED, verified, past 1812e072) L is 86-91% busy at 7.3-7.7 us/tx: build 4.05, finalize 3.23, of which ~2.9 recomputes what L or admission already had. SHARD's unverified 105.7k with admission in its own process (TL_XE_ADM_PROC=1, 4619a824, N=1) ran L at 90% busy and 7.9 us/tx serial: L is now the bound. The verified 105,257 at 519fa95a confirms it: at 150k offered L's build takes ~130 ms of a ~250 ms cadence (exec 97-100 ms, of which the root 41-46; seal 25-27). What leaves: fill (~0.6, prefetched a block ahead), emit (~0.7, to the execution lanes and the apply process), the root wait (0.69, deferred root), seal (0.7, to a sealer), consensus, poll and feed (~1.9, to their own thread), and records and the kernel (~0.3, to the execution lanes). Owners: SCHED (TL_XE=4, docs/engine/xe_shard_exec.md, in progress), ROOTS, ADMIT, IFACE.
+1. **L, the serial path: 7.3 -> 0.7 us/tx, 10x** (7.3x to the 1 us cap). Today L alone caps the node at ~137k tx/s at 100% busy and ~96k at 70%. At 110,064 landed (SCHED, verified, past 1812e072; ~113k by P lines) L is 86-91% busy at 7.3-7.7 us/tx: build 4.05, finalize 3.23, of which ~2.9 recomputes what L or admission already had. SHARD's unverified 105.7k with admission in its own process (TL_XE_ADM_PROC=1, 4619a824, N=1) ran L at 90% busy and 7.9 us/tx serial: L is now the bound. The verified 105,257 at 519fa95a confirms it: at 150k offered L's build takes ~130 ms of a ~250 ms cadence (exec 97-100 ms, of which the root 41-46; seal 25-27). What leaves: fill (~0.6, prefetched a block ahead), emit (~0.7, to the execution lanes and the apply process), the root wait (0.69, deferred root), seal (0.7, to a sealer), consensus, poll and feed (~1.9, to their own thread), and records and the kernel (~0.3, to the execution lanes). Owners: SCHED (TL_XE=4, docs/engine/xe_shard_exec.md, in progress), ROOTS, ADMIT, IFACE.
 2. **Front-end ingress: ~21-27 -> 3 us/tx without recovery, 7-9x.** One transaction per HTTP request costs ~10-13 us of kernel time on its own. At today's cost the fronts take 21-34 cores at 1M. Owners: SHARD (JSON-RPC batches of 64 vs 1), TPC (io_uring multishot vs epoll, zero-copy receive).
 3. **The nonce ring: 3M entries / 10 s windows = 300k, 3.3x short of 1M** (1.7x short of 500k). Owner: CONS (windows <= 3 s, or a larger ring). txgen's window is settable since 030817d0 (TXGEN_VALID_SECS).
 
@@ -142,9 +145,9 @@ Bench box, 24G, load.sh tip20 150k, bloat1gf, binaries before 1812e072; the veri
 
 Intake in user space (offline, box): xe_fe's parse 1.16, four keccaks 0.44, recovery 7.3; admission 0.20 (batch) + fin 0.04. Landed tx/s was bound by answer latency x requests in flight while admission ran between L's steps; SHARD's admission process took the answer's p50 from 516 ms to 0.6 ms on a Hand.
 
-### SCHED: the leader at ~113k, and TigerBeetle's one core measured (past 1812e072)
+### SCHED: the leader at 110k landed, and TigerBeetle's one core measured (past 1812e072)
 
-**The leader at ~113k** (main 386fc444 + 4619a824, TL_XE_SRC=1 TL_XE_ADM_PROC=1 TL_RPCW=8 TL_XE=3 TL_FULL_R3=1 TL_FULL_R3_W=4 TL_BS_W=1, 24G, bench box, N=3, every chain imported all_ok; docs/REAL_STATE.md "xe leader at ~105k: build vs finalize", 068a535e). Landed 113.1k / 114.3k / 113.7k by P lines (load.sh 109-110.5k); L 7.3-7.7 us/tx of CPU, 86-91% busy.
+**The leader at ~113k** (main 386fc444 + 4619a824, TL_XE_SRC=1 TL_XE_ADM_PROC=1 TL_RPCW=8 TL_XE=3 TL_FULL_R3=1 TL_FULL_R3_W=4 TL_BS_W=1, 24G, bench box, N=3, every chain imported all_ok; docs/REAL_STATE.md "xe leader at ~105k: build vs finalize", 068a535e). Landed 109,266 / 110,522 / 110,064 by load.sh over the whole phase (113.1k / 114.3k / 113.7k by P lines, which the milestone table does not use); L 7.3-7.7 us/tx of CPU, 86-91% busy.
 
 | L's stage | us/tx | Owner |
 |---|---|---|
