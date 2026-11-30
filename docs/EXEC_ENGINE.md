@@ -28,6 +28,7 @@ Rules for every row (the lead's decisions, 2026-11-30):
 
 | Milestone | Box config | Node CPU per tx | Serial cap per tx (100% / 70% busy) | Nonce window | Verified tx/s (median [runs]) | Commit | Verify passed |
 |---|---|---|---|---|---|---|---|
+| **verified baseline** | scoreboard, TL_RPCW=8, 4 r3 workers, txgen on the same box | | | 10 s | **81,291 [80,551, 81,291, 81,301]**; in-memory full node 37,531 (+116.6%) | a1b957b51's tree on 809f5648 (ADMIT) | **yes**: every chain imported, all_ok |
 | best so far | scoreboard, TL_RPCW=6 | | | 10 s | 78,114 [78,114, 78,210, 77,969], **UNVERIFIED** | 468aef0b | **no**: import_ok=0 on every chain (verify exits 62 in genesis synthesis, before block 1) |
 | best so far, admission in its own process | scoreboard, TL_XE_ADM_PROC=1 (SHARD) | | L 7.9 us/tx serial, 90% busy | 10 s | 105.7k (N=1), **UNVERIFIED** | 4619a824 | **no**: not import-verified |
 | 100k | scoreboard: CPUS=0-7 (8 cores), MEM_CAP=24G | <= 80 core-us | 10 / 7 us | 10 s | - | - | - |
@@ -76,6 +77,8 @@ Where xe in memory differs from ENGINE 10.1:
 3. **The nonce ring: 3M entries / 10 s windows = 300k, 3.3x short of 1M** (1.7x short of 500k). Owner: CONS (windows <= 3 s, or a larger ring). txgen's window is settable since 030817d0 (TXGEN_VALID_SECS).
 
 Named floors and blockers that are not factor gaps:
+
+- **The block's byte cap and cadence.** An 8 MiB block holds 31,890 tip20 transactions; at today's ~0.33 s interval that caps the node at ~94-100k, whatever L costs (CONS, section "TigerBeetle's ideas against the 1M design"). Past it, blocks are cut when full and the propose is pipelined (execute ahead, finalize and seal off L); 1M at 8 MiB blocks needs ~31 blocks/s.
 
 - **Sender recovery** at 7.1-7.3 us/tx is 7.2 cores at 1M on every validator: a third of the parallel budget. Owner: SHARD (recovery parallel across admission shards, batches kept full).
 - **Verification.** No xe row is verified yet; every milestone waits on the verifier fix (ADMIT).
@@ -415,6 +418,44 @@ Open: admission in a process of its own reading only xe's arenas (today it runs 
 single sender pipe's answers wait up to a build: W8 measured ~34.2k vs ~41.2k offered on one pipe at 50k);
 front-worker syscalls (~10 us/tx of kernel for the loopback answer).
 
+
+## TigerBeetle's ideas against the 1M design (CONS)
+
+Status: measured model, 2026-11-30; no code change (nothing here beat the bar for an env flag at today's caps). We read [TigerBeetle](https://github.com/tigerbeetle/tigerbeetle) at 0aeb306 (docs/ARCHITECTURE.md, docs/internals/vsr.md, src/config.zig, src/vsr/checksum.zig) and tested three of its ideas: VSR's pipelined prepares (up to pipeline_prepare_queue_max = 8 in flight) with batched acks and group commit, and its AEGIS-128L checksum on every message and block. Box: m4-metal-large (EPYC 9254), performance governor, main 8ec68d95. Load rows: xe_box.sh run at 150k offered, N=3 (x150a/b/c), and one row at 250k (x250a); bundle FULL_R3=1 STATE_FILES=xe, env TL_XE_SRC=1 TL_XE=3 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_BS_W=1 TL_RPCW=6, MEM_CAP=24G. Microbenchmarks: one core (CPU 28), run while the box was idle between load rows, N=3 rounds, every round within 1% of the others. **All rows are UNVERIFIED**: the full-validator import in xe_box.sh verify failed at 8ec68d95 (import_ok=0 on every row), so import speed was not measured.
+
+**What bounds a block today (P and F lines, scripts gap.py and pf.py, medians of x150a/b/c).** Landed 79,974-81,253 tx/s (xe_box.sh show), 82,798-84,145 tx/s between proposals. The 400 ms cadence (VG_BLOCK_MS less the last build's lead) sets the interval: 323.5-329 ms p50. **PR_MAXTX = 32,768 never binds**: no block has more than 31,890 transactions. 31,890 is the 8 MiB block-bytes cap (PR_CAP less the 64 KiB reserve, ~261 bytes a tip20 transaction). Blocks alternate between 31,890, leaving 3.2-3.5k ready, and ~23.4k, which drains the queue. So at 150k offered, the cap is cadence x byte cap together with intake (~85.5k/s arriving). At 250k offered (x250a, N=1) blocks are 31,890 p50 and the rate is 92,192 tx/s between proposals (89,014 landed). So the hypothesis of 400 ms x 32,768 = 81,920 is refuted in its detail. The ceiling at this cadence is 31,890 / ~0.33 s, about 94-100k, from bytes rather than transaction count. A block's leader timeline (p50, L's thread):
+
+| P(N) -> consensus round | finalize(N) (F fin_us) | idle, the cadence wait | build N+1 (P b=) | of which exec incl. root / root / seal | send |
+|---|---|---|---|---|---|
+| 14.0 ms | 70.9-71.1 ms (2.55-2.58 us/tx) | 154-155 ms | 83.5-90 ms (3.28-3.42 us/tx) | 63-69 / 23.4-23.7 / 19.8-19.9 ms (2.55-2.66 / 1.03-1.12 / 0.71-0.72 us/tx) | 2.3 ms (0.08 us/tx) |
+
+**(a) Pipelined proposals, VSR-style.** TigerBeetle orders first and executes afterwards: a prepare carries no state root, so a primary keeps 8 prepares in flight and hash-chains them by checksum. A Tempo header carries the state, receipts and transactions roots, and block N+1's header needs N's digest. So the Tempo analogue is to execute N+1 on N's post-state while N's root, seal and finalize run elsewhere: docs/ENGINE.md's W3, node/pipe.tl for disk3. xe has no such path. On L, N+1's build starts only after F(N) (pf.py: finalize end to next build 154-155 ms, never negative in the median).
+- **At today's cadence it recovers 0 tx/s.** L idles 154 ms of each ~325 ms interval, so nothing it overlaps is on the critical path. This matches disk3's measured no-win under load (docs/REAL_STATE.md, "Pipelined disk3 with the cadence rule").
+- **Once blocks are cut when full rather than on the clock** (the "full" rule node/pipe_glue.tl already has), the serial loop per full block is about 14 + 80 + 97 = 191 ms (x250a), so about **167k tx/s**.
+- Taking finalize and the consensus round off L (commit N concurrently, as TigerBeetle replicates concurrently while it executes sequentially) leaves the build alone: 3.31 us/tx, about **300k**.
+- Moving the root wait and the seal to a sealer stage as well (N's root and seal while N+1 executes, xe_seal's stated design) takes out 1.05 + 0.69 us/tx, leaving about 1.6 us/tx, about **600k**. The rest, to 1 us/tx for 1M, is the build's records, fill and emit, not pipelining.
+- **Adopted as the design for 300k and up**: a pipelined xe propose (execute ahead, finalize and seal off L). It needs the cut-when-full cadence, or it loses the way disk3's zero cadence did (-24%). It must be tested on the Simplex VOPR (6978e86a) before a box A/B.
+- **Rejected: consensus pipeline depth above 1.** commonware Simplex, which Rust tempo pins, proposes view v+1 once v is notarized. tempolang already proposes before finalizing, so the leader's depth is 1 notarization. 8-deep like VSR would be a protocol change upstream, not a tempolang flag. It matters only on a real network: at 1M with 8 MiB blocks the chain needs about 31 blocks/s, a 32 ms block time, below a cross-region notarization round trip.
+
+**Batched acks and group commit: rejected, nothing to batch.** The block is already TigerBeetle's batch: a prepare holds ~8k transfers, a block 31,890 transactions. Per view each validator sends one notarize and one finalize. With n = 4 that is 24 vote messages a block, 0.00075 a transaction; the block's parts at BP_BYTES 256 KiB are 32 per peer. Durable writes per block on a lone validator are the two vote-journal fdatasyncs before broadcast (simplex.tl, sx_validator.tl journal_persist). A 256-byte write plus fdatasync on the box's data disk (ext4 on md RAID0 NVMe) measured **52.5-53.1 us p50, 57-59 us p90 and 147-174 us p99**, 3 x 400 operations. Two a block is 0.11 ms, 0.003 us/tx at 31,890 a block, and 3.4 ms a second even at 1M tx/s. With TL_BS_W=1 the block store is already an asynchronous group-committing writer.
+
+**(b) Per-block checksums (TigerBeetle: AEGIS-128L MAC with a zero key, src/vsr/checksum.zig).** One byte-capped block (8,323,072 bytes, 31,890 transactions) and one transaction (261 bytes), CPU time, N=3:
+
+| function | block (ms) | GB/s | per tx in the block (us) | one 261 B tx (ns) | where tempolang uses it |
+|---|---|---|---|---|---|
+| FNV-1a, a byte at a time (tl, net/bstore.tl bs_fnv) | 8.054-8.057 | 1.03 | 0.253 | 247-254 | block store record checksum (bs_sum) |
+| keccak256 one stream (tl, x86_jit permutation) | 11.293-11.299 | 0.74 | 0.354 | 389-390 | tx hash, tx and receipts roots, header digest (protocol) |
+| ChaCha20-Poly1305 seal (tl, chacha_jit) | 4.913-4.929 | 1.69 | 0.154 per peer | 400-401 | every p2p record (commonware stream, protocol) |
+| AEGIS-128L MAC (C, AES-NI) | 0.318-0.320 | 26.1 | 0.010 | 45.7 | none |
+| CRC32C, SSE4.2, 1 / 3 streams (C) | 0.755 / 0.253-0.255 | 11.0 / 32.7 | 0.024 / 0.008 | 25.8 / 20.9 | none |
+| 4-lane 64-bit word hash (tl, no AES or CRC instructions) | 0.730 | 11.4 | 0.023 | 29 | none |
+
+- **Rejected for protocol hashes and the wire cipher.** keccak (tx hashes, both roots, the digest) and ChaCha20-Poly1305 (commonware stream records) are fixed by agreement with Rust tempo. What TigerBeetle's design does carry over: hash or seal once, off L, and send the same bytes. A block's broadcast seals 4.9 ms per peer: 0.46 us/tx at n = 4, half of L's 1 us/tx budget at 1M. So per-peer sealing must run on sender workers, never on L. It is 0 on the lone-validator scoreboard, which has no peers.
+- **Adopted in principle for the block store's own record checksum** (a tempolang-only format), not implemented here. FNV-1a costs 8.05 ms a block, 0.253 us/tx: on L with TL_BS_W=0 (the default), in the writer with TL_BS_W=1 (these rows). AEGIS-128L is 25x faster, and a word-wise hash tl can run today is 11x faster. Use the header's reserved word at offset 12 as the checksum id, so readers take both formats. At 1M tx/s that saves ~0.24 of a core in the writer and nothing on L while TL_BS_W=1. The larger, already-measured win is TL_BS_W=1 itself: L -0.94 us/tx at 88e77ad, docs/REAL_STATE.md. AEGIS or CRC32C in tl needs aesenc or crc32 in tl0c or x86_jit. (This is row 18 of the shared TigerBeetle table, owner ALLOC.)
+
+**Already adopted (same idea, earlier):** TigerBeetle's prefetch-then-synchronous-commit is xe's shape. Admission gathers values into the kernel's columns, and xe_tx runs with no I/O and no hashing (section 2).
+
+**Not measured, and why:** verified import speed (the verifier was broken at 8ec68d95); the pipelined xe propose (no such code path; the numbers above model it from L's measured stages); multi-validator vote and part traffic (the scoreboard is a lone validator).
 
 ## Ideas from TigerBeetle (disk engine, toward 1M tx/s)
 
