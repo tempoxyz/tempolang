@@ -901,8 +901,6 @@ src-tl/store/r3.tl	r3_pool	region_global	regions
 src-tl/store/r3.tl	r3_lmj_call	jit_cpu	sys
 src-tl/store/r3.tl	r3_bmj_call	jit_cpu	sys
 src-tl/store/r3.tl	r3_jbatch	jit_cpu	sys
-src-tl/store/r3.tl	r3_wse	region_global	regions
-src-tl/store/r3.tl	r3_kte	region_global	regions
 src-tl/store/r3_sys.tl	r3s_shm	syscall	sys
 src-tl/store/r3_sys.tl	r3s_wof	syscall	sys
 src-tl/store/r3_sys.tl	r3s_fork	syscall	sys

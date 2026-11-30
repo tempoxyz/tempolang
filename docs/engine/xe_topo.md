@@ -59,7 +59,7 @@ Lines are 64 B cache lines moved per transaction, consumer cost at the C floor m
 | S_i -> S_j: credit deltas | 1-3 | 16-32 B | <=0.5 | ~1-2 | no |
 | S -> L: write-set slices (5.75 entries of 72 B) | 1-3 -> 0 | 414 B | 6.5 (11.5 in 128 B slots) | ~15 (26) | **L** |
 | L -> write-set ring + old values | 0 | 414 B written | 6.5 | ~15 | **L** |
-| L -> r3: one 128 B record per write today; with r3's WSR records (in progress), one record per worker per slice, and the workers scan the write-set ring in place | 0 -> 5,6,7 | 736 B today; ~230 B scanned per far worker with WSR | 11.5; ~3.6 | ~28 in CCD; to 6-7 ~290 plain, ~28 NT; with WSR ~90 plain, ~9 if L writes the ws ring NT | L writes; R reads |
+| L -> r3: one 128 B record per write | 0 -> 5,6,7 | 736 B | 11.5 | ~28 in CCD; to 6-7 ~290 plain, ~28 NT | L writes; R reads |
 | L -> Z: receipts + block close; Z reads raw bytes from A's slab for the tx root and body | 0, 4 -> 5 | ~200 B + ~300 B | ~8 | ~20 | no |
 | L -> A: fin / requeue refs | 0 -> 4 | 4 B | 0.06 | <1 | no |
 | A -> F: answers (tx hash per request) | 4 -> 6,7 | 32-64 B | 0.5-1 | ~3 NT | no |
@@ -68,7 +68,7 @@ Totals: ~45 lines per transaction cross a core. At the floor with NT on the cros
 
 The serial item to watch is L touching ~25 lines per transaction to move write sets: shards -> slices -> L's ring -> r3 records. Two ways to design it out, owned with the state interface and the root engine:
 - Keep slice entries at 72 B packed, not in 128 B slots: 6.5 lines, not 11.5.
-- Let r3's workers read the write-set ring plus the key table directly, partitioned by nibble. That's the option already named in [xe_state_iface.md](xe_state_iface.md), now in progress as r3's WSR records (kid & 15 is the key's r3 nibble). L then writes each entry once instead of three times, and writes the ws ring with NT stores so workers on the far CCD scan it at in-CCD speed.
+- Let r3's workers read the write-set ring plus the key table directly, partitioned by nibble. r3's WSR records did that and were removed (no production build called them); a future feed must carry each account's TIP-1108 commitment. L would then write each entry once instead of three times, and write the ws ring with NT stores so workers on the far CCD scan it at in-CCD speed.
 
 ## 4. tl vs the floor
 

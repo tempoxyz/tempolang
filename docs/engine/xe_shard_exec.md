@@ -32,7 +32,7 @@ transaction at 100% busy, so the leader (L) must head to about 1 us/tx of serial
 - **Node state**: store/state.tl's tables in the consensus process (accounts, storage slots, overlays for
   candidate blocks), which execution, the RPC and finalization read and write.
 - **Result cell**: per block position, status | gas used << 8 in 8 bytes. **Write set**: one 40-byte entry per
-  key a block wrote, with its final value (xe_st.tl), in a shared ring; a WSR is r3's record naming a range of it.
+  key a block wrote, with its final value (xe_st.tl), in a shared ring.
 - **r3**: the state-root engine: forked workers that keep the tries resident and apply streamed writes
   (docs/engine/r3.md).
 - **Flags**: transactions the conservative check refuses to run in parallel (Q5); flagged ones are deferred.
@@ -53,7 +53,7 @@ transaction at 100% busy, so the leader (L) must head to about 1 us/tx of serial
   serial kernel is 80-115 ns/tx; B's three passes cost 2.3-2.5x that); B (or A plus footprint workers) is what
   the general segment needs, whose transactions cost tens of us each on the generic path (est.).
 - **What both need**, built first behind TL_XE=4: receipts, bloom and roots off L (a sealer process: stage 1,
-  built), the hot segment's final values going to r3 as write-set ranges instead of through the node state
+  built), the hot segment's final values going to r3 from the write set instead of through the node state
   (stage 3), the node state owned by a process other than L (stage 4), and the state root not waited on
   (stage 5).
 - **Authority** (Q2): xe's arenas and its write set are the tip's state for the hot shape; store/state.tl is a
@@ -71,7 +71,7 @@ flowchart LR
   X -- B: P shards --> S1[shards: debit check, merge check, apply]
   E & S1 -- result cells --> Z[sealer Z: receipts, bloom, receipts root, tx root, body]
   E & S1 -- write set: final values --> WS[(write-set ring + key table)]
-  WS -- WSR ranges --> R3[r3 workers: state root]
+  WS -- final values --> R3[r3 workers: state root]
   WS -- apply --> S[state owner S: store/state.tl, general segment, RPC, overlays, finalize]
   R3 -- root N --> Z
   Z -- sealed block N --> L
@@ -177,7 +177,7 @@ it. What has to leave, and to whom:
 |---|---|---|---|
 | receipts, receipts root, bloom | ~0.55 | sealer Z | 1 (built) |
 | tx root, block bytes, header hash | ~0.3 of the seal (est.) | Z | 2 |
-| emit's r3 stream | ~0.15 (est.) | write set + WSR (Q4) | 3 |
+| emit's r3 stream | ~0.15 (est.) | write set (Q4) | 3 |
 | emit's node-state writes, ring/seen and cold fills | ~1.1 | authoritative arenas + state owner S (Q2) | 4 |
 | kernel and keys | 0.24 | E or shards | 6 |
 | r3 wait | 0.7 | deferred root (pipelined propose) | 5 |
@@ -238,14 +238,11 @@ transactions trie on a second process: xsl_start's helper) and by levels (est. 0
 
 ### Q4. r3: N producers or one merger
 
-**One producer that posts ranges, no per-entry merger.** r3 has one producer (store/r3.tl "One producer":
-R3Prod, a MADV_WIPEONFORK handle), and its WSR records (r3.md "Write-set ranges", xe_r3.tl) already let the
-producer post a range of xe's shared write-set ring that every worker reads in place, routing each entry by its
-hashed slot's first nibble (carried in bits 40-44). So the executors write their entries straight into
-disjoint sub-ranges of the block's range (shard s at [off_s, off_s + n_s), or E all of it), with non-temporal
-stores across CCDs (xe_topo.md rule 1), and the producer posts one WSR per sub-range per worker (r3_wsr_w), O(P x
-R) a block. N producers as N x R SPSC rings would work since the shards' keys are disjoint, but they need an r3
-change (ROOTS) and buy nothing over WSR. What the write set needs that it lacks in the in-memory node today:
+**One producer, no per-entry merger.** r3 has one producer (store/r3.tl "One producer":
+R3Prod, a MADV_WIPEONFORK handle). r3's zero-copy write-set feed (WSR records, which let the producer post a
+range of xe's shared write-set ring that every worker read in place) was removed: no production build called
+it, and a future feed must carry each account's TIP-1108 commitment. N producers as N x R SPSC rings would work
+since the shards' keys are disjoint, but they need an r3 change (ROOTS). What the write set needs that it lacks in the in-memory node today:
 
 - kids for every hot key: the 3,000,000 ring slots interned once at startup (~0.2 s per million), balances per
   (account, token) on first sight, and one new seen key per transaction. The seen key's kid needs keccak(seen
@@ -339,7 +336,7 @@ After the decision (section 4) every stage below runs in processes of its own ag
 | framework | per-block slots, epochs and phases, done words, outputs, the key-hash split, back-pressure, failure | SCHED: src-tl/xe/xe_stage.tl | interface built (section 7) |
 | 1, sealer | the hot segment's receipts, bloom and receipts root (and its kept log lists for the RPC) off L | SCHED: src-tl/xe/xe_x4.tl | built (section 6); the seal stage's receipts part, ADMIT's from here |
 | emit/keys | the hot segment's final values leave L as the write set (kids, section 7); the node-state writes and the keys in stage processes split by key hash; the ring and seen table authoritative in xe's arenas (x3's per-block fill goes) | SCHED | next |
-| roots | r3 fed from the write set (WSR ranges, streamed through ws_fin), and the deferred root: L never waits for r3 | ROOTS | ROOTS's (deferred root first) |
+| roots | r3 fed from the write set (streamed through ws_fin, each account's commitment carried), and the deferred root: L never waits for r3 | ROOTS | ROOTS's (deferred root first) |
 | seal + finalize | the transactions root and block bytes (Z already computes the tx root, TL_XE4_TXR=1), receipts, header, the RPC's store, logs, finalize's commit and second decode | ADMIT (the RPC store with ALLOC) | ADMIT's |
 | block store, consensus bookkeeping | net/bstore.tl's writer (TL_BS_W=1 already off L), the voter's per-block work | ADMIT / consensus | later |
 | general segment | xe_par_block's footprint scheduling (xe_parallel.md) for the general ops: the only use of shards left | SCHED | later |
@@ -443,7 +440,7 @@ a re-proposal or a block on another parent gets a new epoch) uses slot E % 8:
 | header | epoch, phase bits, block number, the parent's epoch (0: the committed head), n and h (the hot segment is positions 0 .. h - 1), timestamp, base fee, gas limit, gas used, fork, coinbase, parent digest, the digest once sealed |
 | refs | n u32 refs into admission's pool slab (XR records, XM_R_RECS): the block's order |
 | result cells | n x 8 bytes: the kernel's status \| gas << 8 (0 where the kernel did not run the position) |
-| write set | the range [ws_off, ws_off + ws_n) of xe_st.tl's shared ring (XM_R_WR: kid \| kind << 32 \| (nibble + 1) << 40, then the 32-byte value; old values in XM_R_WO): each key once, its final value for the block, kids resolved to hashed owner and slot in the key table (XM_R_KT, sealed by xk_hseal before the range is posted). r3's WSR records read such a range in place |
+| write set | the range [ws_off, ws_off + ws_n) of xe_st.tl's shared ring (XM_R_WR: kid \| kind << 32 \| (nibble + 1) << 40, then the 32-byte value; old values in XM_R_WO): each key once, its final value for the block, kids resolved to hashed owner and slot in the key table (XM_R_KT, sealed by xk_hseal before the range is posted) |
 | outputs | one 1,536-byte area per stage, written by the stage's process 0: the roots stage's state root, the seal stage's digest, receipts root and transactions root, ... |
 
 **Phases** (each a store of E into a control word after its payload, then a futex wake): POSTED (header, refs,

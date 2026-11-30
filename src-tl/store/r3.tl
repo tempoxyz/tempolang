@@ -53,10 +53,6 @@
 //              called in the workers: what lies under a key prefix, from
 //              any state at or after the engine's base (r3_start), since
 //              the engine asks only about prefixes it never wrote.
-//   write set  r3_ws_attach(ws, wcap, kt, kcap) before r3_start, then
-//              r3_wsr(p, off, n) per range of xe's write set instead of an
-//              r3_slot per write; r3_ws_done(off + n) before reusing it
-//              ("write-set ranges" below).
 // Hash-ahead: every flush_ops writes a worker hashes its dirty nodes below
 // depth r3_ahk (R3_AHK); the close does the rest, once.
 //
@@ -137,9 +133,7 @@ var r3_nk: [u64; 8];      // live nodes by kind (r3_wstat 17 + kind - 1)
 // ---- shared memory (mapped before the workers fork) ----
 // ctl: worker w at w * 1024: head @0 (parent) | close @64 (parent) |
 //   tail @128 | p1 @192 | p2 @256 | p3 @320 (worker 0) | err @384 |
-//   stats @448 (16 words, the worker's) | warm-ups done @640 | write set
-//   applied @704 (the mark of the last WSR it finished: r3_ws_done) |
-//   write-set entries skipped by kind @712 (r3_wstat 16)
+//   stats @448 (16 words, the worker's) | warm-ups done @640
 // rings: R3_RCAP records of R3_RE bytes per worker
 // exports: worker w, parity q at R3_XOFF + (2 w + q) * R3_XB: count @0,
 //   records of R3_XE bytes from @64
@@ -184,7 +178,6 @@ const R3_R_DEL = 4;
 const R3_R_CLOSE = 5;
 const R3_R_STOP = 6;
 const R3_R_WARM = 7;      // owner @16: reveal its storage trie ahead (r3_warm)
-const R3_R_WSR = 8;       // off @8 | n @16 | mark @24: entries [off, off + n) of the attached write set (r3_wsr)
 
 // account flags (root block w7)
 const R3_A_PUT = 1;
@@ -205,7 +198,6 @@ const R3_E_STUB = 10;
 const R3_E_SEQ = 11;
 const R3_E_LEAVES = 12;
 const R3_E_PROD = 13;      // a publish outside r3's producer (r3_prod): exit 100
-const R3_E_WS = 14;        // a WSR with no write set attached, over the ring, or an entry whose routing nibble (carried, else kid & 15) is not its slot's first nibble
 
 var r3_sh0: u64;          // the shared mapping
 var r3_r: u64;            // workers
@@ -3457,10 +3449,9 @@ var r3_cur: u64;          // epoch of the block being applied (its close count +
 }
 
 // A storage write in place: the hashed owner and slot (32 bytes each) and
-// the 32-byte big-endian value (zero deletes) where they lie, a SLOT
-// record's bytes or a write-set entry and its key-table row (a WSR), so
-// both go through one path (the dirty marks, the hash-ahead count r3_ops,
-// the bucket notes and, at the close, the storage roots and R3_E_NOACCT).
+// the 32-byte big-endian value (zero deletes) where they lie in a SLOT
+// record (the dirty marks, the hash-ahead count r3_ops, the bucket notes
+// and, at the close, the storage roots and R3_E_NOACCT).
 @span(own, 32, slot, 32, val, 32) fn r3_apply_slot_kv(own: u64, slot: u64, val: u64) -> u64 {
     r3_kload(own, 1);
     r3_kload(slot, 0);
@@ -4523,167 +4514,6 @@ var r3_wkk: [u64; 64];
     return 0;
 }
 
-// ---- write-set ranges (WSR): the executor's own write set, read in place ----
-//
-// xe's leader keeps every write of a block in a write-set ring (40-byte
-// entries: kid | kind << 32 | (nibble + 1) << 40 @0, the value 32 BE @8)
-// and every key in a key table (128 bytes a kid: hashed owner 32 @0, hashed slot 32 @32), shared
-// mappings made before r3_start (docs/engine/xe_state_iface.md). It gives
-// them to r3 once (r3_ws_attach, before r3_start: the workers inherit the
-// addresses at the fork) and then posts one WSR record per range to every
-// worker (r3_wsr) instead of a SLOT record per write. A SLOT entry (kind 0)
-// carries its hashed slot's first nibble + 1 in bits 40..44 of word 0
-// (R3_WS_NIB; kind is bits 32..39); 0 there means not carried, and then the
-// kid's low nibble is that nibble (xe's kid classes, while emitters move to
-// carrying it). So each worker applies only its own nibbles' SLOT entries
-// and skips the rest without reading their keys; the worker that applies an
-// entry checks the nibble it routed by against the key-table row's hashed
-// slot (R3_E_WS when they differ, or when bits 40..44 hold over 16); every other kind is the producer's (it posts
-// those as ACCT and DEL records ahead of the WSR). The WSR sits in each ring
-// at the producer's position, so records before and after it are ordered
-// against its writes as any SLOT record's. Each entry goes through
-// r3_apply_slot_kv straight from the ring and the key table (no copy, no
-// hash). A worker applies a WSR in pieces: it returns to the drain loop
-// for a hash-ahead pass every flush_ops writes and every R3_WSP entries,
-// keeping its cursor (r3_wsr_*) private, and the record stays at the tail
-// until its last entry is applied; then the worker publishes the record's
-// mark at its control word 704, and the producer keeps the range and the
-// key-table rows it names until every worker's mark reaches it (r3_ws_done).
-// The lookahead: own entries are queued R3_WSQ ahead of the apply (their
-// key-table rows prefetched as they are queued) and a walker starts R3_LA
-// queued entries ahead, as for SLOT records.
-const R3_WSE = 40;         // a write-set entry
-const R3_WSKE = 128;       // a key-table row
-const R3_WSQ = 32;         // own entries queued ahead (a power of two, >= 2 R3_LA)
-const R3_WSP = 4096;       // entries scanned or applied per piece
-
-var r3_wsb: u64;           // the write-set ring (r3_ws_attach)
-@range(268435456) var r3_wscap: u64;
-var r3_ktb: u64;           // the key table
-@range(268435456) var r3_ktcap: u64;
-var r3_wsr_on: u64;        // 1: the WSR at the tail is partly applied
-var r3_wsr_scan: u64;      // its next entry to scan
-var r3_wsr_end: u64;       // its end
-var r3_wsr_mark: u64;      // its mark
-var r3_wsq: [u64; 32];     // own SLOT entries scanned, not applied yet
-var r3_wsq_h: u64;
-var r3_wsq_t: u64;
-var r3_nws: u64;           // write-set entries applied (stats)
-var r3_wss: u64;           // write-set entries skipped by kind (not a slot: the producer's), published at word 712
-const R3_WS_NIB = 40;      // word 0's bits 40..44: the hashed slot's first nibble + 1 (0: not carried, the kid's low nibble)
-const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a SLOT entry
-
-// The nibble write-set word kk routes by: its carried nibble, else its
-// kid's low nibble; over 15 when the carried field is malformed (17..31).
-@total fn r3_ws_nib(kk: u64) -> u64 {
-    let c = (kk >> R3_WS_NIB) & 31;
-    if c == 0 {
-        return kk & 15;
-    }
-    return c - 1;
-}
-
-// Write-set entry i (a monotonic index, masked) and kid's key-table row.
-@trusted("r3_wsb is 0 or the R3_WSE * r3_wscap-byte shared mapping r3_ws_attach was given (its contract; r3_wscap a power of two, both set only there, before the workers fork); i is masked by r3_wscap - 1; halts on 0") @span(return, R3_WSE) fn r3_wse(i: u64) -> u64 {
-    if r3_wsb == 0 || r3_wscap == 0 {
-        exit(R3_HALT + R3_E_WS);
-    }
-    return r3_wsb + R3_WSE * (i & (r3_wscap - 1));
-}
-
-@trusted("r3_ktb is 0 or the R3_WSKE * r3_ktcap-byte shared mapping r3_ws_attach was given (its contract; r3_ktcap a power of two, both set only there, before the workers fork); kid is masked by r3_ktcap - 1; halts on 0") @span(return, R3_WSKE) fn r3_kte(kid: u64) -> u64 {
-    if r3_ktb == 0 || r3_ktcap == 0 {
-        exit(R3_HALT + R3_E_WS);
-    }
-    return r3_ktb + R3_WSKE * (kid & (r3_ktcap - 1));
-}
-
-// One piece of the WSR record at rp: 1 when its last entry is applied (the
-// mark published), 0 when a piece ended first (a hash-ahead pass is due,
-// or R3_WSP entries went by; the cursor stays), 2 on an error (the err
-// word set).
-@span(rp, 128) fn r3_wsr_step(rp: u64) -> u64 {
-    let ro = 1024 * (r3_w & 15);
-    if r3_wsb == 0 || r3_ktb == 0 {
-        r3_shw(ro + 384, R3_E_WS);
-        return 2;
-    }
-    if r3_wsr_on == 0 {
-        let n = load64(rp + 16);
-        if n > r3_wscap {
-            r3_shw(ro + 384, R3_E_WS);
-            return 2;
-        }
-        r3_wsr_scan = load64(rp + 8);
-        r3_wsr_end = wadd(r3_wsr_scan, n);
-        r3_wsr_mark = load64(rp + 24);
-        r3_wsq_h = 0;
-        r3_wsq_t = 0;
-        r3_wsr_on = 1;
-    }
-    let mine = r3_mine();
-    let it = 0;
-    while it < R3_WSP fuel 4096 {
-        it = it + 1;
-        // queue the next own SLOT entries (others' are skipped unread)
-        let sc = 0;
-        while wsub(r3_wsq_h, r3_wsq_t) < R3_WSQ && r3_wsr_scan != r3_wsr_end && sc < 64 fuel 64 {
-            let kk = load64(r3_wse(r3_wsr_scan));
-            let nb = r3_ws_nib(kk);
-            if ((kk >> 32) & R3_WS_KMASK) != 0 {
-                r3_wss = wadd(r3_wss, 1);
-            } else if nb > 15 {
-                r3_shw(ro + 384, R3_E_WS);
-                return 2;
-            } else if ((mine >> nb) & 1) == 1 {
-                r3_wsq[r3_wsq_h & (R3_WSQ - 1)] = r3_wsr_scan;
-                prefetch(r3_kte(kk & 4294967295));
-                r3_wsq_h = wadd(r3_wsq_h, 1);
-            }
-            r3_wsr_scan = wadd(r3_wsr_scan, 1);
-            sc = sc + 1;
-        }
-        if r3_wsq_h == r3_wsq_t {
-            if r3_wsr_scan == r3_wsr_end {
-                r3_wsr_on = 0;
-                r3_shw(ro + 712, r3_wss);
-                r3_shw(ro + 704, r3_wsr_mark);
-                return 1;
-            }
-        } else {
-            if r3_canary != 4 {
-                if wsub(r3_wsq_h, r3_wsq_t) > R3_LA {
-                    let ja = r3_wsq[wadd(r3_wsq_t, R3_LA) & (R3_WSQ - 1)];
-                    let ka = r3_kte(load64(r3_wse(ja)) & 4294967295);
-                    r3_wk_start_kv(wadd(r3_wsq_t, R3_LA), mpt_sl(ka, R3_WSKE, 0, 32), mpt_sl(ka, R3_WSKE, 32, 32));
-                }
-                r3_wk_all();
-            }
-            let e = r3_wse(r3_wsq[r3_wsq_t & (R3_WSQ - 1)]);
-            r3_wsq_t = wadd(r3_wsq_t, 1);
-            let kk = load64(e);
-            let ke = r3_kte(kk & 4294967295);
-            // the nibble the entry was routed by (carried, or the kid's
-            // class) must be its slot's first nibble, or the write would
-            // land in another worker's subtrie
-            if (load8(ke + 32) >> 4) != r3_ws_nib(kk) {
-                r3_shw(ro + 384, R3_E_WS);
-                return 2;
-            }
-            // canary 15: the range's last own entry is dropped
-            if r3_canary != 15 || r3_wsq_h != r3_wsq_t || r3_wsr_scan != r3_wsr_end {
-                r3_apply_slot_kv(mpt_sl(ke, R3_WSKE, 0, 32), mpt_sl(ke, R3_WSKE, 32, 32), mpt_sl(e, R3_WSE, 8, 32));
-                r3_nrec = wadd(r3_nrec, 1);
-                r3_nws = wadd(r3_nws, 1);
-            }
-            if r3_flush_ops != 0 && r3_ops >= r3_flush_ops {
-                return 0;
-            }
-        }
-    }
-    return 0;
-}
-
 // Apply the records in this worker's ring: returns 1 after a CLOSE (its
 // block done), 2 on STOP, 0 when the ring is empty.
 @total fn r3_drain() -> u64 {
@@ -4723,17 +4553,6 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
             // before the tail passes it
             r3_apply_slot_at(rp);
             tail = tail + 1;
-        } else if kind == R3_R_WSR {
-            // its entries count as records (r3_wsr_step), not the record
-            r3_nrec = wsub(r3_nrec, 1);
-            let ws = r3_wsr_step(rp);
-            if ws == 2 {
-                r3_shw(ro + 128, tail);
-                return 2;
-            }
-            if ws == 1 {
-                tail = tail + 1;
-            }
         } else if r3_rec_copy(rp) != R3_RE {
             return r3_halt(R3_HALT);
         } else if kind == R3_R_ACCT {
@@ -4892,9 +4711,7 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
 // A restart (W1's disk3 rebases r3 on the store now and then): the mapping
 // of the first start again, its control words, export counts, account
 // summaries and roots zeroed (the rings restart at 0 with the heads),
-// instead of a new mapping per start. Every worker's write-set mark (704)
-// and skip count (712) are in the control words: a mark left from before a
-// stop must not make r3_ws_done report a range of the new workers done.
+// instead of a new mapping per start.
 @total fn r3_reset_sh() -> u64 {
     pf_zero(mpt_sl(r3_sh(), R3_SHB, 0, R3_CTLB), R3_CTLB);
     r3_wq_post = 0;
@@ -4913,8 +4730,6 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
 // This process becomes (again) the producer of a started r3 with empty
 // rings (its forks' children see the token's page zero).
 @total fn r3_reset_prod() -> u64 {
-    r3_wsr_on = 0;
-    r3_wss = 0;
     r3_started = 1;
     r3_ppid = r3s_getpid();
     r3_prod_set(1);
@@ -5258,80 +5073,6 @@ var r3_ahset: u64;
     return 0;
 }
 
-// The write set WSR records name ("write-set ranges" above): ws maps
-// R3_WSE * wcap bytes and kt R3_WSKE * kcap bytes (wcap and kcap powers of
-// two), shared mappings made before r3_start, so the workers it forks
-// inherit them; the caller keeps them mapped while r3 runs. Before r3_start
-// (or between r3_stop and r3_respawn) only: 0, or 1 when refused (r3
-// running, a worker, a zero base or a size that is not a power of two).
-@total fn r3_ws_attach(ws: u64, wcap: u64, kt: u64, kcap: u64) -> u64 {
-    if r3_started == 1 || r3_isw == 1 || r3_isprod() == 1 {
-        return 1;
-    }
-    if ws == 0 || kt == 0 || wcap < 16 || wcap > 268435456 || wcap & (wcap - 1) != 0 || kcap < 16 || kcap > 268435456 || kcap & (kcap - 1) != 0 {
-        return 1;
-    }
-    r3_wsb = ws;
-    r3_wscap = wcap;
-    r3_ktb = kt;
-    r3_ktcap = kcap;
-    return 0;
-}
-
-// Worker w applies its own SLOT entries of [off, off + n) of the attached
-// write set at this point of its ring, then publishes mark (r3_ws_done).
-// The per-worker form lets a producer that sorted a range by first nibble
-// give each worker only its own sub-range (worker w's nibbles are
-// contiguous); every worker must get one record per range (n may be 0),
-// with marks that never go down. 0, or 1 when no write set is attached or
-// n is over the ring (nothing posted).
-@total fn r3_wsr_w(p: R3Prod, w: u64, off: u64, n: u64, mark: u64) -> u64 {
-    if r3_wsb == 0 || n > r3_wscap || w >= r3_r {
-        return 1;
-    }
-    let at = r3_slot_at(w);
-    let sh = r3_sh();
-    pf_w64(sh, R3_SHB, at, R3_R_WSR);
-    pf_w64(sh, R3_SHB, at + 8, off);
-    pf_w64(sh, R3_SHB, at + 16, n);
-    pf_w64(sh, R3_SHB, at + 24, mark);
-    r3_publish(w, 1);
-    r3s_wake(mpt_sl(r3_sh(), R3_SHB, 1024 * w, 8));
-    return 0;
-}
-
-// Entries [off, off + n) of the attached write set (r3_ws_attach), in
-// ring order, at this point of every worker's ring: each worker applies
-// the SLOT entries of its nibbles (a kid's low nibble), as r3_slot of the
-// key table's hashed owner and slot and the entry's value would; the
-// producer posts the range's other kinds itself (r3_acct, r3_delacct)
-// before it. Mark: off + n (r3_ws_done). 0, or 1 as r3_wsr_w.
-@unrefined("no refinement checker drives it yet") @total fn r3_wsr(p: R3Prod, off: u64, n: u64) -> u64 {
-    if r3_wsb == 0 || n > r3_wscap {
-        return 1;
-    }
-    let w = 0;
-    while w < r3_r && w < R3_WMAX fuel 16 {
-        r3_wsr_w(p, w, off, n, wadd(off, n));
-        w = w + 1;
-    }
-    return 0;
-}
-
-// 1 when every worker finished every WSR whose mark is below or at end, so
-// the write-set entries and key-table rows they name may be reused (the
-// workers have read past them), else 0.
-@total fn r3_ws_done(end: u64) -> u64 {
-    let w = 0;
-    while w < r3_r && w < R3_WMAX fuel 16 {
-        if r3_shr(1024 * w + 704) < end {
-            return 0;
-        }
-        w = w + 1;
-    }
-    return 1;
-}
-
 // ---- the warm-up: a trie revealed ahead of its writes ----
 // A worker starts with every storage trie unrevealed: the first write under
 // each of a trie's buckets reveals the bucket (its leaves from the provider,
@@ -5643,8 +5384,8 @@ var r3_stat_every: u64;
 
 // Worker w's stat k (ns in apply / phase1 / barrier / phase2 / root, hashes,
 // reveals, live units, closes, mid-block flush ns, process CPU ns at the
-// last close, branches deferred by hash-ahead passes); k 16: write-set
-// entries it skipped by kind (not a slot) in the WSRs it finished; k 17..21:
+// last close, branches deferred by hash-ahead passes); k 16: unused (0);
+// k 17..21:
 // its live nodes by kind at the last close (leaves, branches, stubs, long
 // leaves, root blocks), k 22 its lazy children.
 @total fn r3_wstat(w: u64, k: u64) -> u64 {
@@ -5655,7 +5396,7 @@ var r3_stat_every: u64;
         return r3_shr(1024 * w + 576 + ((k - 16) << 3));
     }
     if k == 16 {
-        return r3_shr(1024 * w + 712);
+        return 0;
     }
     return r3_shr(1024 * w + 448 + (k << 3));
 }

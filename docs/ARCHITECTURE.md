@@ -1883,7 +1883,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 96.6% of src-tl function lines.
 
-Trusted ratchet: trusted <= 1106 functions and <= 8878 function lines under src-tl (scripts/meter.sh --check; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 1104 functions and <= 8866 function lines under src-tl (scripts/meter.sh --check; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
 Trusted base ratchet: intrinsics <= 36 (the compiler intrinsics whose contracts the checker assumes: src-tl/tl0c/intrinsics.tl's "// intrinsic NAME" entries once that registry exists, until then tl0c/lex.tl's builtins S_EXIT .. S_NW_LAST; a new intrinsic comes with its spec and differential test there, and raises this with a reason).
 
@@ -2984,8 +2984,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/r3.tl` | `r3_lmj_call` | calls r3_lmj, generated once by r3_lmj_build in the process that starts r3 and never rewritten, only when it is not 0, with d below 256 in the top byte of the user address ln: it reads only ln[0, 96) and writes only w[49, 169), and returns 0 or len << 16 plus 76 or 77, the message being len bytes from there |
 | `src-tl/store/r3.tl` | `r3_bmj_call` | calls r3_bmj, generated once by r3_bmj_build in the process that starts r3 and never rewritten, only when it is not 0: it reads only xn[0, 768) and writes only w[5, 537), and returns 0 or len << 16 plus 5 or 6, the message being len bytes from w + 5 or w + 6 |
 | `src-tl/store/r3.tl` | `r3_jbatch` | calls f, r3_bbj (from r3_bown_j), generated once by its builder in the process that starts r3 and never rewritten, only when it is not 0, with r3_bcb[0] <= r3_bcb[1] <= R3_JCAP and r3_bcb[2] < R3_MN: r3_bbj reads r3_bsn and r3_bsd at jobs below r3_bcb[1] and the 768 bytes of each node id below R3_PU - 16 they name, writes r3_bmj's bytes of message slots below R3_MN in r3_mb, those slots' words of r3_mid, r3_mpar, r3_mof, r3_mlen, r3_msrc and r3_mdst, the dirty bit of each node it encodes and r3_bcb[0] and [2], and returns 0, 1 or 2 |
-| `src-tl/store/r3.tl` | `r3_wse` | r3_wsb is 0 or the R3_WSE * r3_wscap-byte shared mapping r3_ws_attach was given (its contract; r3_wscap a power of two, both set only there, before the workers fork); i is masked by r3_wscap - 1; halts on 0 |
-| `src-tl/store/r3.tl` | `r3_kte` | r3_ktb is 0 or the R3_WSKE * r3_ktcap-byte shared mapping r3_ws_attach was given (its contract; r3_ktcap a power of two, both set only there, before the workers fork); kid is masked by r3_ktcap - 1; halts on 0 |
 | `src-tl/store/r3_sys.tl` | `r3s_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |
 | `src-tl/store/r3_sys.tl` | `r3s_wof` | raw syscalls: mmap(NULL, 4096, PROT_READ   PROT_WRITE, MAP_PRIVATE   MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero |
 | `src-tl/store/r3_sys.tl` | `r3s_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent, a negative errno (above 2^64 - 4096) when it fails |
@@ -9336,7 +9334,7 @@ scripts/meter.sh --check fails on a step function with neither, on an
 differs from the source.
 
 Refinement scope: src-tl/node/state_disk3 src-tl/node/pipe_st src-tl/store/r3.tl src-tl/xe/
-Refinement steps: bk_state_begin_block bk_state_commit bk_state_abort bk_state_set_account bk_state_sstore bk_state_destroy bk_state_set_code bk_state_set_config_commitment state_checkpoint state_revert state_root ovl_open ovl_seal ovl_drop ovl_commit ovl_home pp_st_defer pp_st_ready pp_st_attach pp_st_drop pp_st_rename r3_acct r3_delacct r3_slot r3_wsr r3_close r3_root xc_put xc_block xc_undo xr3_block xr3_part d3_block_ws xin_pub_facts xin_take_facts xe_fe_stage xin_fw_flush xin_drain1 xe_adm_one xin_ahead xin_lhead
+Refinement steps: bk_state_begin_block bk_state_commit bk_state_abort bk_state_set_account bk_state_sstore bk_state_destroy bk_state_set_code bk_state_set_config_commitment state_checkpoint state_revert state_root ovl_open ovl_seal ovl_drop ovl_commit ovl_home pp_st_defer pp_st_ready pp_st_attach pp_st_drop pp_st_rename r3_acct r3_delacct r3_slot r3_close r3_root xc_put xc_block xc_undo d3_block_ws xin_pub_facts xin_take_facts xe_fe_stage xin_fw_flush xin_drain1 xe_adm_one xin_ahead xin_lhead
 Refinement ratchet: refines >= 8 engine step functions (scripts/meter.sh --check; it only goes up).
 
 The `@refines` functions (scripts/meter.sh --check compares this table with

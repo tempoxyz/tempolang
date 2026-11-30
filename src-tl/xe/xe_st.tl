@@ -69,9 +69,8 @@ const XS_K_FREED = 120;
 const XS_WE = 40;
 const XS_W_KK = 0;        // kid (low 32 bits) | kind << 32
 // A slot entry's word XS_W_KK may carry its hashed slot's first nibble + 1
-// in bits 40..44 (0: not carried; r3 then routes by kid & 15): r3's
-// workers pick their entries by it (store/r3.tl R3_WS_NIB). The kind is
-// bits 32..39 then, so a reader of the kind masks it (& 255).
+// in bits 40..44 (0: not carried). The kind is bits 32..39 then, so a
+// reader of the kind masks it (& 255).
 const XS_W_NIB_SHIFT = 40;
 const XS_W_VAL = 8;
 
