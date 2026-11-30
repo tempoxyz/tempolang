@@ -34,8 +34,9 @@ const TSR_BREAK = 12;
 const TSR_CALL = 13;
 const TSR_NORET = 14;
 const TSR_AMBIG = 15;
+const TSR_LMAP = 16;
 
-var tvs_msgs: [u8; 256] = "ok|while|struct|div-const|intrinsic|span-entry|deep|name|syntax|env|string|array-arg|break|call|noret|inline-ambiguous|";
+var tvs_msgs: [u8; 256] = "ok|while|struct|div-const|intrinsic|span-entry|deep|name|syntax|env|string|array-arg|break|call|noret|inline-ambiguous|loop-map|";
 
 var tvs_tp: u64;        // the current token
 var tvs_fn: u64;        // the function index being validated
@@ -137,6 +138,7 @@ fn tvs_bind(s: u64, v: u64) -> u64 {
     }
     tvs_es[n] = s;
     tvs_ev[n] = v;
+    tvl_swrite(n);
     tvs_en = n + 1;
     return 0;
 }
@@ -1115,7 +1117,7 @@ fn tvs_skipblock() -> u64 {
     let en0 = tvs_en;
     let q = 0;
     while q < MAX_TOK fuel MAX_TOK {
-        if tvs_st != 0 || tvs_rflag != 0 {
+        if tvs_st != 0 || tvs_rflag != 0 || tvs_jf != 0 {
             return 0;
         }
         if tvs_eatp(P_RB) {
@@ -1142,7 +1144,7 @@ fn tvs_skipblock() -> u64 {
     let v = tvp_decide(tvt_ne(c, tvt_k(0)));
     if v == 1 {
         tvs_block(dep - 1);
-        if tvs_st != 0 || tvs_rflag != 0 {
+        if tvs_st != 0 || tvs_rflag != 0 || tvs_jf != 0 {
             return 0;
         }
         // skip the else chain
@@ -1219,11 +1221,21 @@ fn tvs_skipblock() -> u64 {
         return tvs_if(dep - 1);
     }
     if tvs_iskw(t, S_WHILE) {
-        tvs_stop(TSR_WHILE);
-        return 0;
+        return tvs_while(dep - 1);
     }
     if tvs_iskw(t, S_BREAK) || tvs_iskw(t, S_CONTINUE) {
-        tvs_stop(TSR_BREAK);
+        if tvs_lsp == 0 {
+            tvs_stop(TSR_BREAK);
+            return 0;
+        }
+        let jk = 2;
+        if tvs_iskw(t, S_BREAK) {
+            jk = 1;
+        }
+        tvs_adv();
+        if tvs_wantp(P_SEMI) {
+            tvs_jf = jk;
+        }
         return 0;
     }
     if tvs_iskw(t, S_RETURN) {
@@ -1254,6 +1266,7 @@ fn tvs_skipblock() -> u64 {
         }
         if l != 0 && l <= TVS_ENV {
             tvs_ev[l - 1] = v;
+            tvl_swrite(l - 1);
             return 0;
         }
         if s < SYM_CAP && gv_def[s] != 0 {
@@ -1323,6 +1336,9 @@ fn tvs_run(i: u64) -> u64 {
     tvs_tglob = 0;
     tvs_gln = 0;
     tvs_glused = 0;
+    tvs_lsp = 0;
+    tvs_jf = 0;
+    tvl_sact = 0;
     if i >= MAX_FN {
         tvs_stop(TSR_SYNTAX);
         return 0;

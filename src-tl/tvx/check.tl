@@ -251,7 +251,12 @@ fn tvc_effeq() -> u64 {
         if k != tvc_ek[y] {
             return 0;
         }
-        if k == TVE_STORE {
+        if k == TVE_LOOP {
+            // a loop head (tvx/loop.tl): the same activation
+            if tvc_ea[x] != tvc_ea[y] {
+                return 0;
+            }
+        } else if k == TVE_STORE {
             if tvc_teq(tvc_ea[x], tvc_ea[y]) == 0 || tvc_eb[x] != tvc_eb[y] || tvc_teq(tvc_ec[x], tvc_ec[y]) == 0 {
                 return 0;
             }
@@ -295,7 +300,9 @@ const TVF_RET = 2;
 const TVF_EFF = 3;
 const TVF_X86 = 4;
 const TVF_EXIT = 5;
-var tvc_fmsgs: [u8; 128] = "ok|outcome|return value|effects|x86|exit code|";
+const TVF_LOOP = 6;   // tvx/loop.tl: the states at a loop cut differ
+const TVF_FUEL = 7;   // the source may run out of fuel where x86 has no counter
+var tvc_fmsgs: [u8; 128] = "ok|outcome|return value|effects|x86|exit code|loop state|fuel|";
 
 fn tvc_verdict() -> u64 {
     let kx = tvc_ok[0];
@@ -322,10 +329,25 @@ fn tvc_verdict() -> u64 {
         tvc_ov[0] = ob;
         return TVF_X86;
     }
+    if ks == TVO_LFAIL {
+        return TVF_LOOP;
+    }
+    if ks == TVO_FUEL {
+        return TVF_FUEL;
+    }
     if kx != ks {
         return TVF_OUT;
     }
     if kx == TVO_TRAP {
+        return 0;
+    }
+    if kx == TVO_LOOP {
+        if tvc_ov[0] != tvc_ov[1] {
+            return TVF_OUT;
+        }
+        if tvc_effeq() == 0 {
+            return TVF_EFF;
+        }
         return 0;
     }
     if kx == TVO_NORET {
@@ -405,6 +427,12 @@ fn tvc_fn(i: u64) -> u64 {
             return 1;
         }
         if v != 0 && tvp_infeasible() == 0 {
+            if tvl_soft != 0 {
+                // the loop invariant was a guess (tvx/loop.tl): a failure
+                // to prove, not a miscompile shown
+                tvc_why = 306;
+                return 1;
+            }
             if tvc_ok[1] == TVO_TRAP && tvs_tglob != 0 && tvc_ok[0] != TVO_TRAP {
                 // a body check on a value read from memory, which x86
                 // passes on the checker's bounds of stored values (infer.tl
@@ -490,6 +518,10 @@ fn tvc_putskip() -> u64 {
     }
     if w == 304 {
         tvc_lit304();
+        return 0;
+    }
+    if w == 306 {
+        tvl_lit306();
         return 0;
     }
     if w == 301 {
