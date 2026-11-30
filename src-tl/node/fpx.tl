@@ -208,7 +208,7 @@ world fpx_os { clock: fpx_nap; }
     while w < fpx_n && w < PX_MAXW fuel 64 {
         let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
         if pid == 0 {
-            fpx_worker(w, imp_pdeath(fpx_ppid));
+            fpx_worker(w, imp_pdeath_lfd(fpx_ppid));
         }
         if slt(pid, 0) == 1 {
             break;

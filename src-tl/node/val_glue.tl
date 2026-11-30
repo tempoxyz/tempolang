@@ -1653,6 +1653,9 @@ fn vg_nsend() -> u64 {
 }
 
 fn node_start(gen: u64) -> u64 {
+    // the consensus listener (drivers/sx_validator.tl np_listen, before
+    // this): closed in every forked worker (node/hex.tl nd_lfd_drop)
+    nd_lfd_add(np_lfd, ND_LFD_CONS);
     xe_warm();                      // xe's first-use buffers mapped before any fork (src-tl/xe/xe_glue.tl; a no-op without xe)
     // the handler's and exec's buffers, mapped before any fork (node/handler.tl hd_static_init)
     hd_static_init();

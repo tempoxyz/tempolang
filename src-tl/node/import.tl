@@ -5447,6 +5447,15 @@ var imp_pd_canary: u64;
     return 0;
 }
 
+// imp_pdeath, then the node's listening sockets closed in this child
+// (node/hex.tl nd_lfd_drop): a worker of the validator's that kept one
+// would hold its port past the validator's exit
+fn imp_pdeath_lfd(pp: u64) -> PdArmed {
+    let a = imp_pdeath(pp);
+    nd_lfd_drop(ND_LFD_CONS | ND_LFD_RPC);
+    return a;
+}
+
 // Worker 0 (forked by the committer): forks the other workers in a tree,
 // each a child of the committer (CLONE_PARENT) in worker 0's process
 // group, so the committer forks once per block and the page-table copies
@@ -5469,7 +5478,7 @@ var imp_pd_canary: u64;
             pid = imp_px_proc(56, 32785, 0);            // clone(CLONE_PARENT | SIGCHLD)
         }
         if pid == 0 {
-            armed = imp_pdeath(imp_px_ppid);            // the committer's child too
+            armed = imp_pdeath_lfd(imp_px_ppid);        // the committer's child too
             lo = mid;
         } else {
             if slt(pid, 0) == 1 {
@@ -5550,7 +5559,7 @@ var imp_pd_canary: u64;
     imp_px_ppid = nd_getpid();
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
-        imp_px_spawn(txs, n, env, imp_pdeath(imp_px_ppid));
+        imp_px_spawn(txs, n, env, imp_pdeath_lfd(imp_px_ppid));
     }
     exec_fork_wipe(0);
     if slt(pid, 0) == 0 {

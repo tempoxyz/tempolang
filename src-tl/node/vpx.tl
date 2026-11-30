@@ -311,7 +311,7 @@ fn vpx_stop() -> u64 {
     while w < vpx_n fuel 64 {
         let pid = nd_fork();
         if pid == 0 {
-            vpx_worker(w, imp_pdeath(vpx_ppid));
+            vpx_worker(w, imp_pdeath_lfd(vpx_ppid));
         }
         if slt(pid, 0) == 1 {
             break;

@@ -106,6 +106,7 @@ fn vr_listen(port: u64) -> u64 {
     if rh_listen(port) != 0 {
         return 1;
     }
+    nd_lfd_add(rh_lfd, ND_LFD_RPC);      // closed in forked workers (node/hex.tl)
     vr_on = 1;
     vr_hold_n = imp_env(bufaddr(vr_k_hold), 12, VR_HOLD);
     rfr_hold_ms = imp_env(bufaddr(vr_k_holdms), 15, VR_HOLD_MS);
