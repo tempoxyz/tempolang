@@ -460,8 +460,13 @@ fn x4_leave() -> u64 {
 // import's index k is position h + j for the j-th it did not skip, its kept
 // receipt at row h + k) posted when the HOT post was not the block's end,
 // then Z's answer: its receipts root replaces the import's and its hot bloom
-// joins the import's.
-fn x4_fin(ok: u64) -> u64 {
+// joins the import's. The answer is an X4Fin: the clock (us) at its start
+// when the block's FIN went to Z (posted here, or by x4_leave in the last
+// round), else 0. Only x4_fin makes one (115), and x4_take reads Z's roots
+// into the import's only for one, so no step takes Z's receipts root for a
+// block whose FIN it did not post.
+unit X4Fin = x4_fin;
+fn x4_fin(ok: u64) -> X4Fin {
     if x4_on == 0 {
         return 0;
     }
@@ -514,8 +519,9 @@ fn x4_fin(ok: u64) -> u64 {
 }
 
 // The wait for Z's answer to the block's last post, then its roots into the
-// import's (after x3_after1, which runs while Z finishes).
-fn x4_take(t0: u64) -> u64 {
+// import's (after x3_after1, which runs while Z finishes): t0 is x4_fin's
+// answer (0: nothing was posted, nothing to take).
+fn x4_take(t0: X4Fin) -> u64 {
     if t0 == 0 {
         return 0;
     }
