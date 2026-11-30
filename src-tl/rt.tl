@@ -186,6 +186,15 @@ fn read_all() -> u64 {
     return mmap(n);
 }
 
+// madvise(2) of [a, a + n) (page-aligned) with MADV_WIPEONFORK (18) or
+// MADV_POPULATE_WRITE (23) only (node/hex.tl nd_wipeonfork, nd_populate).
+@trusted("madvise(2) with advice 18 (MADV_WIPEONFORK: only a child forked later sees the pages zero-filled) or 23 (MADV_POPULATE_WRITE: pages already mapped read-write faulted in, fails harmlessly past them), halting on any other: both keep every page and its contents in this process") fn rt_madv(a: u64, n: u64, adv: u64) -> u64 {
+    if adv == 18 { syscall6(28, a, n, 18, 0, 0, 0); return 0; }
+    if adv != 23 { exit(81); }
+    syscall6(28, a, n, 23, 0, 0, 0);
+    return 0;
+}
+
 // n fresh bytes from the bump arena, as a span; arena_alloc halts when the arena is full.
 @trusted("arena_alloc halts when the arena is full") @span(return, n) fn rt_alloc(n: u64) -> u64 {
     return arena_alloc(n);

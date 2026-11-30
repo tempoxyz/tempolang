@@ -3147,6 +3147,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/rlp.tl` | `rlp_copy_from` | copies src[i..i + n] to buf[o..o + n]: buf and src are spans of cap and sn bytes, and o + n <= cap and i + n <= sn are checked (halts otherwise) |
 | `src-tl/rlp.tl` | `rlp_check` | buf + off and buf + end are addresses in the caller's buffer |
 | `src-tl/rt.tl` | `rt_mmap` | mmap(2) of n bytes |
+| `src-tl/rt.tl` | `rt_madv` | madvise(2) with advice 18 (MADV_WIPEONFORK: only a child forked later sees the pages zero-filled) or 23 (MADV_POPULATE_WRITE: pages already mapped read-write faulted in, fails harmlessly past them), halting on any other: both keep every page and its contents in this process |
 | `src-tl/rt.tl` | `rt_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/rt.tl` | `rt_call2` | call into generated code: f is the entry of a JIT page the caller built and made executable |
 | `src-tl/store/datadir.tl` | `dd_gse` | dd_gs maps dd_gs_cap entries of DD_GS_E bytes (dd_gs_alloc); i < dd_gs_cap is checked (halts otherwise) |

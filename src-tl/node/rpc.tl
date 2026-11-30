@@ -13,7 +13,9 @@
 // RPC starts). RS_CAP is 6 GiB, about 720 devnet blocks of 16k transfers
 // (8.5 MiB each: 11 minutes at 1 block/s), so a load run's blocks can be
 // read back after it; the mapping is lazy, so a quiet chain touches only
-// the bytes its blocks take. Blocks are found by number (slot number %
+// the bytes its blocks take, except what rpc_prefault faults in before a
+// validator's front workers fork (its tables, and the ring's first
+// TL_RPC_POP_MIB MiB when set). Blocks are found by number (slot number %
 // RS_SLOTS) and by hash, txs by hash (open-addressed tables whose hits are
 // checked against the record, so stale entries are harmless; the tx table
 // has rs_txht = rs_cap / 512 cells, at least RS_TXHT, about one per
@@ -112,6 +114,51 @@ var rpc_n_blocks: u64;
     lz_vall = imp_env(bufaddr(lz_k_chk), 16, 0);
     rj_init();
     rpc_err_init();
+    return 0;
+}
+
+// A validator's RPC owner (the process that answers from this store),
+// once, before it forks its front workers (node/rpc_workers.tl rfr_start,
+// which runs in no follower with read workers: those read the store in
+// their copy-on-write image): the hash tables, which every stored
+// transaction writes at a random cell (on 4 KiB pages the first block of
+// 14k transfers faulted ~48k pages in rpc_after_block, mostly these), and
+// the ring's first rs_popb bytes, faulted in now (node/hex.tl nd_populate)
+// rather than a page at a time by rpc_after_block, and made
+// MADV_WIPEONFORK: no child reads them, so none shares their pages
+// copy-on-write. rs_popb is TL_RPC_POP_MIB MiB (default
+// 0), at most rs_cap: under a 24 GiB memory cap 3072 holds the ~7.5M
+// transfers of a minute at ~125k tx/s at the ~420 bytes a stored transfer
+// takes, about what such a run grows the ring to anyway; past it the ring
+// faults its pages as before.
+var rs_k_pop: [u8; 16] = "TL_RPC_POP_MIB=";
+var rs_popd: u64;            // 1 once rpc_prefault ran
+var rs_popb: u64;            // ring bytes it faulted in
+var rs_popt: u64;            // table bytes it faulted in
+fn rpc_prefault() -> u64 {
+    if rpc_on == 0 || rs_popd == 1 || rs_mem == 0 {
+        return 0;
+    }
+    rs_popd = 1;
+    nd_wipeonfork(rs_ht_key, RS_HTB);
+    nd_wipeonfork(rs_ht_num, RS_HTB);
+    nd_populate(rs_ht_key, RS_HTB);
+    nd_populate(rs_ht_num, RS_HTB);
+    let tb = wmul(rs_txht, 8);
+    nd_wipeonfork(rs_tx_key, tb);
+    nd_wipeonfork(rs_tx_num, tb);
+    nd_wipeonfork(rs_tx_idx, tb);
+    nd_populate(rs_tx_key, tb);
+    nd_populate(rs_tx_num, tb);
+    nd_populate(rs_tx_idx, tb);
+    rs_popt = wadd(2 * RS_HTB, wmul(3, tb));
+    let p = wmul(imp_env(bufaddr(rs_k_pop), 15, 0), 1048576);
+    if p > rs_cap {
+        p = rs_cap;
+    }
+    nd_wipeonfork(rs_mem, RS_MAX);
+    nd_populate(rs_mem, p);
+    rs_popb = p;
     return 0;
 }
 

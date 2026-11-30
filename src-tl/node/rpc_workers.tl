@@ -605,6 +605,8 @@ fn rfr_start(k: u64) -> u64 {
     if k == 0 || rh_lfd == 0 || rwp_n != 0 {
         return 0;
     }
+    // the store's tables and ring faulted in, before the forks (node/rpc.tl)
+    rpc_prefault();
     fw_map();
     rwp_front = 1;
     rwp_n = k;

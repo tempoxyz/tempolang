@@ -240,6 +240,37 @@ const ND_PMASK = 18446744073709547520;  // a page's start: address & ND_PMASK
     return m;
 }
 
+// ---- prefaulting before the long-lived forks ----
+//
+// A buffer the block path writes is faulted in once at startup instead of a
+// page at a time as blocks first touch it (nd_populate: MADV_POPULATE_WRITE),
+// and made MADV_WIPEONFORK (nd_wipeonfork) by the process that writes it
+// before it forks its long-lived children (front workers, admission, r3's
+// workers, the block store's writer): a fork then gives a child those pages
+// zero-filled instead of sharing them copy-on-write, so the parent's next
+// write to each never copies a page (and a child never holds a second copy).
+// Only for buffers no child reads. Sized from a declared capacity.
+
+// The whole pages over [a, a + n) faulted in (MADV_POPULATE_WRITE).
+fn nd_populate(a: u64, n: u64) -> u64 {
+    let lo = a & 18446744073709547520;
+    let hi = wadd(wadd(a, n), 4095) & 18446744073709547520;
+    if n != 0 && hi > lo {
+        rt_madv(lo, hi - lo, 23);
+    }
+    return 0;
+}
+
+// The whole pages inside [a, a + n) MADV_WIPEONFORK.
+fn nd_wipeonfork(a: u64, n: u64) -> u64 {
+    let lo = wadd(a, 4095) & 18446744073709547520;
+    let hi = wadd(a, n) & 18446744073709547520;
+    if n != 0 && hi > lo {
+        rt_madv(lo, hi - lo, 18);
+    }
+    return 0;
+}
+
 // ---- named pools (the node's startup log of its large mappings) ----
 //
 // A large buffer mapped through nd_mmapt / nd_mmap_sharedt (or noted by the
