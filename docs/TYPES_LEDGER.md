@@ -194,6 +194,42 @@ median, spread, N, server ID, MHz and commit; "not measured" until then.
 | no-alias facts keeping globals and span words in registers | @modifies (scalar globals have no address, so only g = e writes one; across calls the callee's checked list) | x3_prep (141 global loads, 58 reloads with no call between), x3_walk, xk_cell's probe loop, xe_tx's replay hash read twice | prototype only (static): x3_prep 2,466 -> 2,507 instructions, stack loads 60 -> 109; ELF +98 KB | did not pay: tl0 locals have no address and allocated registers are callee-saved, so aliasing costs only L1-hit reloads, about 15-25 cycles a transaction; a key pays only when lane 5 gives it a register. Left to lanes 2 and 5 |
 | parallel execution without runtime conflict checks from disjoint footprints | det.tl determinism plus footprint soundness | none on L: the hot segment runs serially on xe_kern with no conflict check; checks exist only in TL_PAR's committer (dropped Nov 27) and xe_par_block's phase M (semantic bounds, not read/write conflicts) | not measured: nothing to remove on L | not pursued: the site is the general segment's future footprint scheduler (xe_fp.tl's xfp_rec_first/xfp_kid, between xpp_fp and xpp_exec_once), and the proof it needs is footprint soundness (every access inside P_fp(calldata)), not determinism |
 
+## Perf: redundant work pruned
+
+Each row is a decode, hash, copy, syscall or recovery done more than once per transaction or per block on the
+block path, how it was counted, what replaced it, and its A/B on the clock-gated m4-metal-large (N=3
+interleaved, every chain imported all_ok by the full validator). A change that measured no faster stays here as
+didn't-pay, with its numbers.
+
+| duplicate | counted (before -> after) | A/B (bench box, N=3) | verdict | commit |
+|---|---|---|---|---|
+| xe leader's finalize: the RPC store decoded each finalized block twice and re-encoded and keccaked every transaction, though the seal kept the hashes (node/rpc.tl rpc_after_block) | per block, lone xe validator: decodes 2 -> 1 (lazy: transactions as their bytes, a 0x76 decoded only for a fee payer), tx hashes 350/350 -> 0 (copied from mp_hx) | L CPU 7.18-7.56 -> 5.25-5.76 us/tx; finalize 2.80-3.25 -> 0.81-0.84; landed at TL_XE_FULL=1 111,450-112,526 -> 116,019-116,843 (+4.6%); at the default cadence 102,392-114,878 -> 102,886-105,295, paced (docs/REAL_STATE.md, "the RPC store's finalize work pruned") | pays | (this push) |
+| full validator importing a final block (the verify replay, catch-up): ovl_open, execute, ovl_seal, ovl_open again, ovl_commit, then the block copied to the tip (node/voter.tl vt_fin_ovl) | per final block: overlay opens 2 -> 1, seals 1 -> 0, commits 1 -> 0, tip copies 1 -> 0 (tests/node/val_full catch-up and store replay, 200 blocks) | one stored 358-block chain (7.2M tx) replayed by main dc9da2e0 vs head full bundles, interleaved: 126 / 127 / 126 s against 126 / 127 / 125 s, all_ok | didn't-pay: execution dominates the replay (branch perf/verify-final-no-overlay, 10482be9, not landed) | |
+
+Found by measurement or by reading, not yet fixed (us/tx are shares of the 110k profile in docs/REAL_STATE.md
+unless marked est.), for the owning lanes:
+
+- The leader's pacer paces a faster leader longer (docs/REAL_STATE.md, above): proposing at once after a full
+  block (TL_XE_FULL=1) turns L's cuts into landed tx/s. Owner: CONS (its verified A/B is in progress).
+- Seal undoes the sealed block's writes (vt_rewind_to -> ovl_home, 0.32) that the next proposal's open (0.11)
+  and finalize's ovl_commit (0.17) apply again: 3.9 sf_put per tx at seal and 3.9 later (counted, offline
+  builder). Lazy positioning needs every committed-state reader gated. Owner: state_full / IFACE.
+- vt_rx_save copies the block's kept senders, receipt words and logs out at seal (~10 MB a block) and
+  vt_rx_load copies them back at finalize although nothing executed between (est. 0.04 + 0.04). Needs a
+  generation bump in every writer of the kept buffers (import, x3, x4, the spv hand-off). Owner: this lane.
+- x3 hashes ~3 keys per tx known before L runs: the seen trie key of XR_SEEN, the ring slot key per position,
+  the evicted hash's seen key (est. 0.2; xe/xe_x3.tl x3_keys, x3_ring_need). Owner: SCHED.
+- Admission's seen put per tx at seal on L (xin_lsealed, 0.10) and a balance refresh per finalized ref with a
+  keccak the record already holds (xin_lref, est. 0.05-0.12). Owner: ADMIT.
+- The block bytes are copied 3-4 more times on L (vt_keep_slot, rv_store, np_build; est. 0.06-0.1).
+- Fee payers and keychain key ids are recovered again at import and in the RPC store although admission
+  recovered them (hints carry only the sender): one recovery, ~25 us, per sponsored or keychain transaction.
+- disk3: pr_seal decodes the whole block it just built (est. 0.34); the block store's FNV runs a byte at a time
+  on the serial thread (bs_fnv); the nonce feeder refills each index ~3x; recovery workers redo admission's
+  decode and keccaks (est. ~1.7, off the serial thread).
+- Clock reads are raw clock_gettime syscalls (imp_now_us, sk_now_us, r3s_clock: 72 ns against 21 ns through the
+  vDSO), ~23-60 per block plus 2 per store miss on disk3.
+
 ## Target corpus
 
 The bugs the existing checks missed, each with its class, the lane that
