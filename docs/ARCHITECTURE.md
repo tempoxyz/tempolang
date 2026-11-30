@@ -2705,7 +2705,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/precompile.tl` | `pc_blkp` | pc_blk is 0 or the 256-byte block pc_init made (its only assignment); halts on 0 |
 | `src-tl/exec/precompile.tl` | `pc_memop` | pc_memo_buf is 0 or the PC_MEMO_CAP + 8-byte block pc_init made (its only assignment); halts on 0 |
 | `src-tl/exec/precompile.tl` | `pc_inp` | the caller's @span(buf, len) maps the input and every caller passes off 0 (pc_call's callers all do; halts otherwise) |
-| `src-tl/exec/precompile.tl` | `pc_x_bls_gas` | precompile: pc_bls_gas for any input length, as before (its @pre bounds its cost walk, not its arithmetic) |
 | `src-tl/exec/precompile.tl` | `pc_sub` | o + n <= len, checked: the window lies inside the span; halts otherwise |
 | `src-tl/exec/precompile.tl` | `pc_wld` | w < len / 8, checked: bytes 8w .. 8w + 8 lie inside the len bytes at p; halts otherwise |
 | `src-tl/exec/root.tl` | `er_sr_account` | store/state_root.tl's sr_account: 20- and 32-byte arguments in er_b |

@@ -129,10 +129,6 @@ fn pc_init() -> u64 {
     return blake2f_precompile(p, len, out);
 }
 
-@trusted("precompile: pc_bls_gas for any input length, as before (its @pre bounds its cost walk, not its arithmetic)") fn pc_x_bls_gas(n: u64, len: u64) -> u64 {
-    return pc_bls_gas(n, len);
-}
-
 // --- sha256 (pc_jit.tl: SHA-NI, else crypto/x86_jit.tl generated code, else crypto/sha256.tl) ---
 
 // Fills the 64-byte block k of the padded message (big-endian bit length).
@@ -413,7 +409,14 @@ var pc_memo_out: [u64; 4];
         return st;
     }
     if n >= 11 && n <= 17 {
-        let cost = pc_x_bls_gas(n, len);
+        // pc_bls fails past 160,000,000 input bytes whatever the gas pays,
+        // so such a call fails here with all its gas, as it did there (and
+        // pc_bls_gas's @pre holds below)
+        if len > 160000000 {
+            pc_gas = gas;
+            return 1;
+        }
+        let cost = pc_bls_gas(n, len);
         if cost > gas {
             pc_gas = gas;
             return 1;
