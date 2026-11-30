@@ -92,11 +92,8 @@ var vt_build_ms: u64;       // build deadline in ms (0: none; set by the glue)
 var vt_build_maxtx: u64;    // seal after this many executed txs (0: no cap; drivers)
 var vt_sel_ms: u64;         // the selection's own time budget in ms (0: none; set by the glue)
 var vt_self_check: u64;     // 1: verify each own block as a peer's (drivers)
-var vt_stream: u64;         // 1: peers rebuild the selection (val_glue): no slack, no deadline cut
 var pr_b_ts: u64;           // pr_begin's header timestamp
 var pr_b_n: u64;            // and its unfinalized ancestors
-var vt_n_spec: u64;         // pr_spec builds sealed verified
-var vt_n_spec_fail: u64;    // pr_spec builds that failed
 var pr_buf: u64;
 var pr_p: u64;
 var pr_stk: [u64; 16];
@@ -2452,10 +2449,7 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
         }
         let dv = wadd(pr_xns, pr_zns);
         if dv == 0 { rt_fatal(97); return 0; }   // (0 only when the sum wraps)
-        let c = wmul(left, 1000000) / dv;
-        if vt_stream == 0 {
-            c = wadd(wmul(c, 9) / 8, 64);
-        }
+        let c = wadd(wmul(wmul(left, 1000000) / dv, 9) / 8, 64);
         if c < maxn {
             maxn = c;
             pr_selcap = c;
@@ -2537,7 +2531,7 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
             let l = pr_lact[i];
             if l >= PR_LMAX { rt_fatal(97); return 0; }
             let p = pr_lnext(pr_lhd[l]);
-            if p != MP_NONE && pr_sb_mine(l) == 1 {
+            if p != MP_NONE {
                 pr_hpush_k(l, p, pr_lmin(p, l));
             }
         }
@@ -2567,9 +2561,6 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
             maxn = c2;
             pr_selcap = c2;
         }
-    }
-    if pr_sb_cap > 0 && pr_sb_cap < maxn {
-        maxn = pr_sb_cap;
     }
     let tm0 = imp_now_ms();
     let it = 0;
@@ -2700,11 +2691,7 @@ var pr_rt_n: u64;
     imp_build = 1;
     imp_b_skip = 1;
     imp_b_deadline = 0;
-    if vt_build_ms > 0 && vt_stream == 1 && pr_xns > 0 {
-        // peers execute the selection whole: cut only an overrun of twice
-        // the deadline (then they verify our block as usual)
-        imp_b_deadline = wadd(pr_t0, wadd(vt_build_ms, vt_build_ms));
-    } else if vt_build_ms > 0 {
+    if vt_build_ms > 0 {
         // leave the measured time sealing takes (at most a third)
         let z = wmul(pr_nsel, pr_zns) / 1000000;
         if z > vt_build_ms / 3 {
@@ -2784,7 +2771,7 @@ var pr_rt_n: u64;
             let st = MP_NONE;
             if pr_lbid[l] == pr_bid {
                 st = pr_lst[l];
-            } else if imp_sb_rec == 0 {
+            } else {
                 let k = pr_lkey_at(l);
                 if load64(k + 24) == PR_N_ACCT {
                     if tp_if_account(k, bufaddr(pr_acct), mem_sl(bufaddr(pr_acct), 64, 32, 32)) == IF_OK {
@@ -2984,10 +2971,9 @@ var pr_rt_n: u64;
 
 // The beneficiary of a block at ts_ms on the parent pr_at_parent just set
 // up, from T14: the fee recipient ValidatorConfigV2 holds in the parent
-// state for the proposer key the header names (vt_ctx_leader: ours, or a
-// streamed selection's leader), as crates/payload/builder
-// maybe_override_fee_recipient sets the builder's beneficiary, into
-// vt_fee_recipient (the executor then refuses any other: node/import.tl
+// state for the proposer key the header names (vt_ctx_leader), as
+// crates/payload/builder maybe_override_fee_recipient sets the builder's
+// beneficiary, into vt_fee_recipient (the executor then refuses any other: node/import.tl
 // imp_benef_check). A proposer with none keeps vt_fee_recipient; its block
 // is refused like the Rust builder's. Before T14, or with a zero proposer
 // key (no consensus: drivers/node_voter.tl's --dev chain), the beneficiary
@@ -3090,229 +3076,6 @@ fn pr_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         return 0;
     }
     return pr_end(b, parent, view, out);
-}
-
-// A peer's streamed selection rebuilt (val_glue): the glue set pr_sel /
-// pr_nsel to its mempool slots, the consensus context, extra data and fee
-// recipient to the leader's; the block is executed and sealed as our own
-// would be (pr_seal: kept verified with its overlay when nothing was
-// struck, else verified as a peer's), so the leader's block, when it has
-// the same digest, verifies at once. 1 with the digest at out, else 0.
-// The streamed selection's entries our pool has not classified under the
-// block's fork (the bytes the stream carried, added just now): classified
-// as pr_select classifies its arrivals, their senders recovered in batches,
-// so the build takes each sender from its own entry (pr_hints) rather than
-// recovering every signature in turn.
-fn pr_spec_classify(ts: u64, view: u64) -> u64 {
-    let hf = imp_hf_at(ts / 1000);
-    pr_now = ts / 1000;
-    pr_shf = hf;
-    pr_base = imp_next_base_fee(pr_now);
-    let nb = pr_x_sigbatch();
-    pr_dfr_on = 0;
-    if nb > 1 {
-        pr_dfr_on = 1;
-    }
-    let n = pr_nsel;
-    let k = 0;
-    while k < n && k < PR_MAXTX fuel PR_MAXTX {
-        let s = pr_sel[k];
-        if s < MP_N && (mp_st[s] == MP_NEW || (mp_st[s] == MP_OK && pr_hf[s] != wadd(hf, 1))) {
-            pr_classify(s, ts, view, hf);
-            if pr_dqn >= nb {
-                pr_dresolve(hf);
-            }
-            vt_n_spec_cls = wadd(vt_n_spec_cls, 1);
-        }
-        k = k + 1;
-    }
-    pr_dresolve(hf);
-    pr_dfr_on = 0;
-    pr_nsel = n;
-    return 0;
-}
-var vt_n_spec_cls: u64;            // streamed entries pr_spec classified
-var pr_n_spf_par: u64;             // pr_spec failures: no parent state
-var pr_n_spf_build: u64;           // ... the build failed
-var pr_n_spf_seal: u64;            // ... the seal failed
-var pr_spf_code: u64;              // the last failed seal's code
-var pr_spf_sk: u64;                // transactions the failed seals' builds struck
-@span(parent, 32, out, 32) fn pr_spec(parent: u64, view: u64, ts: u64, out: u64) -> u64 {
-    vt_init();
-    pr_init();
-    let keep = pr_nsel;
-    let n = pr_at_parent(parent, ts);
-    if n == VT_NONE || ts <= imp_p_ms {
-        vt_rewind();
-        vt_n_spec_fail = wadd(vt_n_spec_fail, 1);
-        pr_n_spf_par = wadd(pr_n_spf_par, 1);
-        return 0;
-    }
-    pr_nsel = keep;
-    pr_spec_classify(ts, view);
-    let bms = vt_build_ms;
-    vt_build_ms = 0;
-    let e = pr_build(ts, view);
-    vt_build_ms = bms;
-    let v = 0;
-    if e == 0 {
-        let sk = pr_skipped;
-        v = pr_seal(parent, ts, view, out);
-        if v != 1 {
-            pr_n_spf_seal = wadd(pr_n_spf_seal, 1);
-            pr_spf_code = vt_propose_code;
-            pr_spf_sk = wadd(pr_spf_sk, sk);
-        }
-    } else {
-        vt_rewind();
-        pr_n_spf_build = wadd(pr_n_spf_build, 1);
-    }
-    if v == 1 {
-        vt_n_spec = wadd(vt_n_spec, 1);
-    } else {
-        vt_n_spec_fail = wadd(vt_n_spec_fail, 1);
-    }
-    return v;
-}
-
-// Sub-blocks (TL_SUBBLK, node/val_glue.tl vg_sb_*): the pool split by
-// sender among a round's np participants, the lanes of a sender (every
-// nonce key) in partition (the sender's last 8 bytes, LE) mod np, the
-// loose lane in partition 0. With pr_sb_np set a selection takes only the
-// lanes of the partitions in the bit mask pr_sb_mask, at most pr_sb_cap
-// transactions (0: no cap). pr_sb_union: pr_sel is the union the leader spliced from the
-// sub-blocks, which pr_end executes as it is (no selection again around a
-// struck transaction; its fallback selects the whole pool).
-var pr_sb_np: u64;
-var pr_sb_mask: u64;
-var pr_sb_cap: u64;
-var pr_sb_union: u64;
-var pr_sb_tsel: u64;               // ms in sub-block selections
-var pr_sb_tbld: u64;               // ms in sub-block builds
-var pr_sb_tat: u64;                // ms before the selection (state at the parent)
-
-fn pr_sb_of(a20: u64, np: u64) -> u64 {
-    if np == 0 {
-        return 0;
-    }
-    return load64(a20 + 12) % np;
-}
-
-fn pr_sb_mine(l: u64) -> u64 {
-    if pr_sb_np == 0 {
-        return 1;
-    }
-    let q = 0;
-    if l != PR_LOOSE {
-        q = pr_sb_of(pr_lkey_at(l), pr_sb_np);
-    }
-    if q >= 64 {
-        return 0;
-    }
-    return (pr_sb_mask >> q) & 1;
-}
-
-// A union selection (pr_sb_union), started by pr_sb_ustart after pr_begin
-// set the byte budget: pr_sb_take appends slot s with its record rk (0:
-// none) while its bytes fit (the block gas the build execution ends), 1,
-// else 0.
-var pr_ubytes: u64;
-
-@total fn pr_sb_ustart() -> u64 {
-    pr_nsel = 0;
-    pr_ubytes = 0;
-    return 0;
-}
-
-fn pr_sb_take(s: u64, rk: u64) -> u64 {
-    let k = pr_nsel;
-    if s >= MP_N || k >= PR_MAXTX {
-        return 0;
-    }
-    let u = wadd(wadd(pr_ubytes, mp_len[s]), 8);
-    if u > pr_budget {
-        return 0;
-    }
-    pr_sel[k] = s;
-    imp_sb_rk[k] = rk;
-    pr_nsel = k + 1;
-    pr_ubytes = u;
-    return 1;
-}
-
-// The sub-block of the partitions in pr_sb_mask on parent at timestamp ts (the
-// leader's header fields set by the glue): selected and executed in build
-// mode as our own block is, each transaction recorded (node/import.tl
-// imp_sb_run), then the state rewound. pr_sel / pr_nsel hold the
-// transactions that executed, imp_sb_rof / imp_sb_rln their records by
-// the same index; 1, else 0.
-const PR_SB_RCAP = 33554432;
-@span(parent, 32) fn pr_subblock(parent: u64, view: u64, ts: u64) -> u64 {
-    if imp_sb_rbuf == 0 {
-        imp_sb_rbuf = nd_alloc(PR_SB_RCAP);
-        imp_sb_rcap = PR_SB_RCAP;
-    }
-    imp_sb_rpos = 0;
-    let keep = px_keep;
-    let spec = px_spec_on;
-    let ho = px_hon;
-    exec_par_keep(1);
-    px_spec_on = 0;
-    px_hon = 0;
-    imp_sb_rec = 1;
-    let v = pr_subblock1(parent, view, ts);
-    imp_sb_rec = 0;
-    px_hon = ho;
-    px_spec_on = spec;
-    exec_par_keep(keep);
-    return v;
-}
-
-@span(parent, 32) fn pr_subblock1(parent: u64, view: u64, ts: u64) -> u64 {
-    vt_init();
-    pr_init();
-    pr_t0 = imp_now_ms();
-    pr_nsel = 0;
-    let n = pr_at_parent(parent, ts);
-    if n == VT_NONE || ts <= imp_p_ms {
-        vt_rewind();
-        return 0;
-    }
-    pr_pid = wadd(pr_pid, 1);
-    pr_nanc = n;
-    pr_ms_exec = 0;
-    pr_us_exec = 0;
-    let tq = imp_now_ms();
-    pr_select(ts, view);
-    let tb = imp_now_ms();
-    pr_sb_tsel = wadd(pr_sb_tsel, wsub(tb, tq));
-    pr_sb_tat = wadd(pr_sb_tat, wsub(tq, pr_t0));
-    let e = 0;
-    let n0 = pr_nsel;
-    if pr_nsel > 0 {
-        e = pr_build(ts, view);
-    }
-    pr_sb_tbld = wadd(pr_sb_tbld, wsub(imp_now_ms(), tb));
-    if e == 0 && imp_n_skip > 0 {
-        // the records of what executed, as pr_build kept pr_sel
-        let sk = imp_skip_m();
-        let j = 0;
-        let k = 0;
-        while k < n0 && k < PR_MAXTX fuel PR_MAXTX {
-            if load8(sk + k) == 0 && j < PR_MAXTX {
-                imp_sb_rof[j] = imp_sb_rof[k];
-                imp_sb_rln[j] = imp_sb_rln[k];
-                j = j + 1;
-            }
-            k = k + 1;
-        }
-    }
-    vt_rewind();
-    if e != 0 {
-        pr_nsel = 0;
-        return 0;
-    }
-    return 1;
 }
 
 // Pipelined building (drivers/node_build.tl PIPE=1): one process selects
@@ -3448,7 +3211,7 @@ fn pr_dk_fix() -> u64 {
 
 // The executing side: the block of pr_sel (the caller filled those
 // mempool slots' bytes and senders, pr_hs 1) built on parent and sealed as
-// pr_spec seals a streamed selection, without selecting. 1 with the digest
+// pr_end seals its selection, without selecting. 1 with the digest
 // at out, else 0 (vt_propose_code set).
 @span(parent, 32, out, 32) fn pr_pipe_build(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vt_init();
@@ -3531,12 +3294,11 @@ fn pr_dk_fix() -> u64 {
 @after(pr_fee_own) @span(parent, 32, out, 32) fn pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 {
     let ts = pr_b_ts;
     pb_open(view, ts); let e = pr_build(ts, view);   // TL_BP=1: its parts go out as it executes (node/pr_bp.tl)
-    imp_sb_n = 0;
     // A struck tx may have held back another at its nonce (a replacement):
     // select again without it, and execute again only when that changes
     // the block and the execution still fits (pr_retry_fits).
     let rounds = 0;
-    while e == 0 && pr_skipped > 0 && pr_sb_union == 0 && rounds < PR_ROUNDS && pr_retry_fits() == 1 fuel PR_ROUNDS {
+    while e == 0 && pr_skipped > 0 && rounds < PR_ROUNDS && pr_retry_fits() == 1 fuel PR_ROUNDS {
         rounds = rounds + 1;
         let n2 = pr_nsel;
         let i = 0;
@@ -3592,7 +3354,7 @@ fn pr_dk_fix() -> u64 {
     if pr_ms > vt_build_ms_max {
         vt_build_ms_max = pr_ms;
     }
-    if pr_nsel > 0 && (pr_nsel >= PR_EST_MIN || (pr_selcap > 0 && pr_selcap < PR_COLD && pr_nsel * 8 >= pr_selcap * 7)) && pr_sb_union == 0 {
+    if pr_nsel > 0 && (pr_nsel >= PR_EST_MIN || (pr_selcap > 0 && pr_selcap < PR_COLD && pr_nsel * 8 >= pr_selcap * 7)) {
         let xs = wmul(pr_ms_exec, 1000000) / pr_nsel;
         let zs = 0;
         if pr_ms > wadd(pr_ms_sel, pr_ms_exec) {
@@ -3694,24 +3456,13 @@ var vt_n_spec_used: u64;           // ... of them proposed
 // the children's parallel builds take, not the last inline build), 216
 // its pr_stg (PR_FX_STG), 320 / 328 the block's number and header ms
 // (vt_node_keep: the block stored without decoding it again); the block at PR_FX_HDR, the write set at
-// PR_FX_HDR + PR_FX_RAW. With pr_fx_st (the glue's overlap, "O 1") the
-// child builds as a streaming leader does (vt_stream: the selection whole,
-// no slack) and, between its selection and execution, leaves the
-// selection for the glue to stream: 272 its length (0 none yet), 280 the
-// header timestamp (pr_b_ts), 288 1 once both are written; at PR_FX_SEL
-// the count (u64) and per transaction its hash (32), a length (u64) and
-// that many bytes (the raw transaction, every one while they fit: the
-// peers' pools mostly lack the transactions our RPC took), val_glue's
-// streamed selection body.
-const PR_FX_SZ = 134217728;
+// PR_FX_HDR + PR_FX_RAW.
+const PR_FX_SZ = 125829120;
 const PR_FX_HDR = 4096;
 const PR_FX_RAW = 33554432;
 const PR_FX_WAIT_MS = 200;         // past the build deadline, the child is not waited for
 const PR_FX_STG = 216;             // header: the child's pr_stg (PR_G_N words)
 const PR_FX_RX = 296;              // header: where the child's receipts are (0: none): count, log bytes, number, senders, kept, logs
-const PR_FX_SEL = 125829120;       // PR_FX_SZ less 8 MiB: the streamed selection
-const PR_FX_SELCAP = 8388400;      // val_glue VG_ST_CAP less its header
-var pr_fx_st: u64;                 // 1: the child streams its selection (val_glue overlap)
 var pr_fx: u64;                    // the shared mapping, 0 none (pr_fork: nd_mmap_shared(PR_FX_SZ), its only assignment)
 @span(return, PR_FX_SZ) fn pr_fxm() -> u64 { if pr_fx == 0 { exit(95); } return pr_fx; }
 var pr_ppid: u64;                  // the validator's pid: rcw workers and the build child die with it
@@ -3825,58 +3576,6 @@ fn pr_fx_reap(st: u64) -> u64 {
 // Finished child c, which a wait4 reaped (or which was not ours).
 @total fn pr_fx_reaped(c: FxLive) -> u64 { return 0; }
 
-// The child's selection (pr_sel after pr_begin) for the glue to stream
-// (pr_fx_st): its count and per transaction hash, length and, while they
-// fit, its bytes, at PR_FX_SEL; then its length, the timestamp and
-// the ready flag. Nothing when it does not fit.
-fn pr_fx_selrec() -> u64 {
-    let n = pr_nsel;
-    if n == 0 || n > PR_MAXTX || 8 + 40 * n > PR_FX_SELCAP {
-        return 0;
-    }
-    let h = pr_fxm();
-    let b = mem_sl(h, PR_FX_SZ, PR_FX_SEL, PR_FX_SELCAP);
-    store64(b, n);
-    let o = 8;                                 // the next record's offset at b
-    let room = PR_FX_SELCAP - 8 - 40 * n;
-    let i = 0;
-    while i < n fuel PR_MAXTX {
-        let s = pr_sel[i];
-        if s >= MP_N || o > PR_FX_SELCAP - 40 { rt_fatal(97); return 0; }
-        let q = b + o;
-        mem_copy(q, mp_hash_of(s), 32);
-        store64(q + 32, 0);
-        o = o + 40;
-        let m = mp_len[s];
-        if m <= room {
-            store64(q + 32, m);
-            mem_copy(b + o, mp_raw[s], m);
-            o = o + m;
-            room = room - m;
-        }
-        i = i + 1;
-    }
-    store64(h + 272, o);
-    store64(h + 280, pr_b_ts);
-    store64(h + 288, 1);
-    return 1;
-}
-
-// The running child's streamed selection (pr_fx_st) once it is written:
-// its address (count, records), else 0; pr_fx_sel_n its length.
-var pr_fx_sel_n: u64;
-fn pr_fx_sel() -> u64 {
-    if pr_fx_pid[0] == 0 || pr_fx == 0 {
-        return 0;
-    }
-    let h = pr_fxm();
-    if load64(h) != pr_fx_gen || load64(h + 288) != 1 {
-        return 0;
-    }
-    pr_fx_sel_n = load64(h + 272);
-    return h + PR_FX_SEL;
-}
-
 // A built block's transactions in the counters.
 @total fn pr_ntx() -> u64 {
     if pr_nsel > 0 {
@@ -3915,18 +3614,7 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
     let pz = imp_px_n1nap;
     let pl = imp_px_n1late;
     let ps = imp_px_n1self;
-    let r = 0;
-    if pr_fx_st == 1 {
-        vt_stream = 1;
-        let b = pr_begin(parent, view, ts_ms);
-        if b != 0 {
-            pr_fx_selrec();
-            r = pr_end(b, parent, view, h + 136);
-        }
-        vt_stream = 0;
-    } else {
-        r = pr_propose(parent, view, ts_ms, h + 136);
-    }
+    let r = pr_propose(parent, view, ts_ms, h + 136);
     store64(h + 168, wsub(imp_px_blocks, pb));
     store64(h + 176, wsub(imp_px_rep, pp));
     store64(h + 184, wsub(imp_px_run, pn));
@@ -3939,8 +3627,8 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
     if r == 1 && vt_extra_n == 0 {
         let s = vt_find(h + 136);
         if s < VT_N && vt_st[s] == VT_VALID && vt_len[s] <= PR_FX_RAW {
-            let w = ovl_dump(mem_sl(h, PR_FX_SZ, 136, 32), mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, PR_FX_SEL - PR_FX_HDR - PR_FX_RAW), PR_FX_SEL - PR_FX_HDR - PR_FX_RAW);
-            if w <= PR_FX_SEL - PR_FX_HDR - PR_FX_RAW {           // else none (it did not fit)
+            let w = ovl_dump(mem_sl(h, PR_FX_SZ, 136, 32), mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, PR_FX_SZ - PR_FX_HDR - PR_FX_RAW), PR_FX_SZ - PR_FX_HDR - PR_FX_RAW);
+            if w <= PR_FX_SZ - PR_FX_HDR - PR_FX_RAW {           // else none (it did not fit)
                 mem_copy(h + PR_FX_HDR, vt_raw[s], vt_len[s]);
                 store64(h + 16, vt_len[s]);
                 store64(h + 320, vt_num[s]); store64(h + 328, vt_ms[s]);
@@ -3959,7 +3647,7 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
                 // its receipts (pr_seal's vt_rx_save) after the write set:
                 // the validator keeps them for its RPC, so vt_fin_ovl
                 // commits the block without executing it again for them
-                vt_rx_put(h + 136, h, PR_FX_SEL, PR_FX_HDR + PR_FX_RAW + (w + 7) / 8 * 8, PR_FX_RX);
+                vt_rx_put(h + 136, h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW + (w + 7) / 8 * 8, PR_FX_RX);
             }
         }
     }
@@ -4003,8 +3691,6 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
     store64(h + 48, vt_ctx_epoch);
     store64(h + 56, ts_ms);
     mem_copy(h + 104, parent, 32);
-    store64(h + 272, 0);
-    store64(h + 288, 0);
     store64(h + PR_FX_RX, 0);
     pr_fx_t0 = imp_now_ms();
     pb_fx_fork(view);                               // TL_BP=1: the child's parts, when we lead view (node/pr_bp.tl)
@@ -4037,7 +3723,7 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
     let h = pr_fxm();
     let ok = 0;
     let wn = mem_ld64(h, PR_FX_SZ / 8, 3);      // the write set's length (a bad one: not loaded)
-    if vtx_ovl_open(at) == IF_OK && pr_x_begin_block(s) == IF_OK && wn <= PR_FX_SEL - PR_FX_HDR - PR_FX_RAW && ovl_load(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, wn), wn) == IF_OK && vtx_ovl_seal(mem_sl(h, PR_FX_SZ, 136, 32)) == IF_OK { ok = 1; }
+    if vtx_ovl_open(at) == IF_OK && pr_x_begin_block(s) == IF_OK && wn <= PR_FX_SZ - PR_FX_HDR - PR_FX_RAW && ovl_load(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, wn), wn) == IF_OK && vtx_ovl_seal(mem_sl(h, PR_FX_SZ, 136, 32)) == IF_OK { ok = 1; }
     vt_rewind();
     if ok == 0 { vt_n_spec_lost = wadd(vt_n_spec_lost, 1); return 0; }
     vt_mark_ok(s);
@@ -4105,7 +3791,7 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
     }
     if vt_st[s] != VT_VALID && pr_fx_dd == 1 { pr_fx_ps = 1; } else if pr_fx_load(s, parent) == 0 { return 0; }
     // the child's receipts, kept as pr_seal keeps a build's
-    vt_rx_take(dig, h, PR_FX_SEL, PR_FX_RX);
+    vt_rx_take(dig, h, PR_FX_SZ, PR_FX_RX);
     mem_copy(out, dig, 32);
     pr_ms = load64(h + 64);
     pr_ms_sel = load64(h + 72);

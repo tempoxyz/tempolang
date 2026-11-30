@@ -1923,11 +1923,6 @@ fn imp_execute(blk: u64) -> u64 {
     imp_n_skip = 0;
     imp_px_on = 0;
     let e = imp_execute1(blk);
-    if imp_sb_beg == 1 {
-        exec_par_sync();
-        exec_par_begin(0);
-        imp_sb_beg = 0;
-    }
     hd_hx_n = 0;
     tp_bat_begin(0);         // off; a failed block's pending writes go
     if imp_px_on != 0 {
@@ -2670,9 +2665,6 @@ const WM_IDLE_MS = 50;
     imp_wm_pend = 0;
     if imp_wm == 0 || imp_wm_box == 0 || imp_px_pool == 0 || imp_px_role != 0 || imp_px_w == 0 || imp_px_mem == 0 {
         return 0;
-    }
-    if imp_sb_n != 0 || imp_sb_rec != 0 {
-        return 0;                    // a sub-block build or union: its own records
     }
     let n = pool_l(fld(0, B_TXS));
     if n < imp_px_min || n > IMP_MAX_TX || n == 0 {
@@ -5788,107 +5780,9 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     return 0;
 }
 
-// Sub-blocks (TL_SUBBLK, node/val_glue.tl vg_sb_*). A builder (imp_sb_rec
-// 1) runs each transaction of its build through exec_par_run, keeping its
-// writes, and notes its record (imp_sb_rof: offset + 1 in imp_sb_rbuf, 0
-// for none; imp_sb_rln: its length) by block index. The leader executing
-// a union (imp_sb_n > 0) replays the record imp_sb_rk holds for index k
-// (0: none) with every read checked against its own state
-// (exec_par_full), so a record only stands for a transaction whose every
-// read answers as it did in its builder; anything else runs here. Records
-// carry no hints (px_hon off in the builder, ignored here).
-var imp_sb_rec: u64;
-var imp_sb_rbuf: u64;
-var imp_sb_rcap: u64;
-var imp_sb_rpos: u64;
-var imp_sb_rof: [u64; IMP_MAX_TX];
-var imp_sb_rln: [u64; IMP_MAX_TX];
-var imp_sb_n: u64;
-var imp_sb_rk: [u64; IMP_MAX_TX];
-var imp_sb_beg: u64;
-var imp_sb_rep: u64;            // records replayed
-var imp_sb_rerun: u64;          // records refused (run here)
-var imp_sb_norec: u64;          // builder: transactions run without a record
-
 // Transaction k's sender word (imp_senders: 32 bytes a transaction).
 @insns(20) @total @span(return, IMP_KEPT_REC) fn imp_senders_m() -> u64 { if imp_senders == 0 { exit(95); } return imp_senders; }
 @total @span(return, 32) @pre(k < IMP_MAX_TX) fn imp_sender_at(k: u64) -> u64 { return imp_senders_m() + 32 * k; }
-
-@pre(k < IMP_MAX_TX) fn imp_sb_run(k: u64, t: u64, env: u64) -> u64 {
-    imp_sb_rof[k] = 0;
-    imp_sb_rln[k] = 0;
-    let len = 0;
-    if imp_sb_rbuf == 0 {
-        imp_sb_rbuf = nd_alloc(IMP_SB_RCAP);
-        imp_sb_rcap = IMP_SB_RCAP;
-    }
-    let pos = imp_sb_rpos;
-    let cap = imp_sb_rcap;
-    let snd = imp_sender_at(k);
-    if pos <= cap && cap - pos >= 16384 {
-        let rn = cap - pos;
-        len = exec_par_run(t, snd, env, imp_sb_buf(pos, rn), rn);
-    } else {
-        px_rok = 0;
-        px_lr = exec_tx(t, snd, env);
-        if px_lr == IF_OK {
-            px_rok = 1;
-        }
-    }
-    if len != 0 {
-        imp_sb_rof[k] = wadd(pos, 1);
-        imp_sb_rln[k] = len;
-        imp_sb_rpos = wadd(pos, wadd(len, 7) & 18446744073709551608);   // exec_par_run's record fits cap - pos
-        return IF_OK;
-    }
-    if px_rok == 1 {
-        imp_sb_norec = wadd(imp_sb_norec, 1);
-        return IF_OK;
-    }
-    if px_lr == IF_OK {
-        return IF_INVALID;
-    }
-    return px_lr;
-}
-
-// The sub-block records' buffer: a span global of IMP_SB_RCAP bytes
-// (node/propose.tl's nd_alloc(PR_SB_RCAP), the same size, or imp_sb_run's
-// on first use); the n bytes at pos.
-const IMP_SB_RCAP = 33554432;    // node/propose.tl PR_SB_RCAP
-@total @span(return, IMP_SB_RCAP) fn imp_sb_rbuf_m() -> u64 {
-    if imp_sb_rbuf == 0 { exit(95); }
-    return imp_sb_rbuf;
-}
-@total @span(return, n) fn imp_sb_buf(pos: u64, n: u64) -> u64 {
-    return mem_sl(imp_sb_rbuf_m(), IMP_SB_RCAP, pos, n);
-}
-
-// Commits the record exec_par_run wrote for transaction k (a sub-block's
-// builder): its length is in its header.
-@trusted("imp_sb_rk[k] is the exec_par_run record node/propose.tl pr_sb_take stored for selection index k (a builder's record, mapped for the block): its header word 24 is the offset of its read list, whose first word is that list's length") fn imp_sb_commit_rec(k: u64, env: u64) -> u64 {
-    let rec = imp_sb_rk[k];
-    return exec_par_commit(rec, (load64(rec + 24) + 15 + load64(rec + load64(rec + 24))) & 18446744073709551608, env);
-}
-
-@pre(k < IMP_MAX_TX) fn imp_sb_commit(k: u64, t: u64, env: u64) -> u64 {
-    // a record's hints are its builder's node addresses: never offered here
-    let ho = px_hon;
-    px_hon = 0;
-    exec_par_full(1);
-    let r = imp_sb_commit_rec(k, env);
-    exec_par_full(0);
-    px_hon = ho;
-    if r == IF_OK {
-        imp_sb_rep = wadd(imp_sb_rep, 1);
-        return IF_OK;
-    }
-    if r == IF_UNAVAILABLE {
-        return r;
-    }
-    imp_sb_rerun = wadd(imp_sb_rerun, 1);
-    exec_par_sync();
-    return exec_tx(t, imp_sender_at(k), env);
-}
 
 // The shared TL_PAR mappings imp_px_exec reads: written by worker
 // processes (header state words, records), so read through these leaves.
@@ -6212,16 +6106,16 @@ const IMP_SB_RCAP = 33554432;    // node/propose.tl PR_SB_RCAP
 }
 
 // Import keeps its existing policy. Builders batch only the ordinary serial,
-// non-deferred path. Sub-block records/unions and warm builds (current worker
-// generation or pending posted build) are excluded, including hot-veto fallback.
-@total @bound(64) fn imp_block_writeback(build: u64, defer: u64, par: u64, per_tx: u64, subblocks: u64, record: u64) -> u64 {
+// non-deferred path. Warm builds (current worker generation or pending posted
+// build) are excluded, including hot-veto fallback.
+@total @bound(64) fn imp_block_writeback(build: u64, defer: u64, par: u64, per_tx: u64, record: u64) -> u64 {
     if par != 0 || per_tx != 0 {
         return 0;
     }
     if build == 0 {
         return 1;
     }
-    if build == 1 && defer == 0 && subblocks == 0 && record == 0 {
+    if build == 1 && defer == 0 && record == 0 {
         return 1;
     }
     return 0;
@@ -6316,7 +6210,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         skipping = 1;
     }
     imp_b_cut = n;
-    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && if_par_veto == 0 && imp_sb_n == 0 && imp_sb_rec == 0 {
+    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && if_par_veto == 0 {
         imp_px_on = 1;
         // A persistent worker (imp_px_role) takes the block as handed:
         // whoever handed it (vpx_hand, imp_wm_hand) found it not hot with
@@ -6336,7 +6230,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
             imp_px_on = 2;
         }
     }
-    tp_bat_begin(imp_block_writeback(imp_build, imp_b_defer, imp_px_on, imp_wb_tx, imp_sb_n, (imp_sb_rec | imp_wm_cur | imp_wm_pend)));
+    tp_bat_begin(imp_block_writeback(imp_build, imp_b_defer, imp_px_on, imp_wb_tx, (imp_wm_cur | imp_wm_pend)));
     // plain secp256k1 senders are queued and recovered TL_SIGBATCH at a
     // time (imp_sq_resolve), before any later sender error is reported and
     // before execution, so errors keep their order
@@ -6498,10 +6392,6 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         imp_trie_open = 1;
     }
     imp_lanes_begin(hdr);
-    if imp_sb_n > 0 && imp_px_on == 0 {
-        exec_par_begin(1);
-        imp_sb_beg = 1;
-    }
     if imp_px_on == 1 && imp_px_role != 0 {
         // a persistent worker (node/vpx.tl): its part of the block, on the
         // state its copy of the verifier's left it at; the caller drops
@@ -6524,7 +6414,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     }
     imp_st_mark(ST_PRE);
     let xok = 0;
-    if imp_build == 1 && imp_b_defer == 0 && imp_px_on == 0 && imp_sb_n == 0 && imp_sb_rec == 0 && imp_rq_on == 0 && imp_wm_cur == 0 && imp_wm_pend == 0 && imp_wb_tx == 0 {
+    if imp_build == 1 && imp_b_defer == 0 && imp_px_on == 0 && imp_rq_on == 0 && imp_wm_cur == 0 && imp_wm_pend == 0 && imp_wb_tx == 0 {
         xok = 1;                 // the plain build: xe may run admitted transactions
     }
     let kk = xe_block_begin(pool_v(txs), n, env, xok);   // the receipt's index (k less the skipped), after xe's hot segment's (TL_XE=3)
@@ -6620,14 +6510,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
                     return E_SUBBLOCK_TX;
                 }
                 mt = mt | imp_px_mt;
-            } else if k < imp_sb_n && imp_sb_rk[k] != 0 {
-                s = imp_sb_commit(k, t, env);
-            } else if imp_sb_rec == 1 {
-                s = imp_sb_run(k, t, env);
             } else {
-                if imp_sb_beg == 1 {
-                    exec_par_sync();
-                }
                 s = xe_run_tx(k, t, env);         // src-tl/xe: XE_PASS unless the xe kernel ran it
                 if s == XE_PASS {
                     s = exec_tx(t, imp_sender_at(k), env);

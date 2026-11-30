@@ -2920,7 +2920,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/import.tl` | `imp_env_read` | open(2), read(2) and close(2) of /proc/self/environ (the NUL-terminated path imp_px_env) into the IMP_ENVCAP-byte span b: its length, at most IMP_ENVCAP |
 | `src-tl/node/import.tl` | `imp_px_pop` | madvise(2) MADV_POPULATE_WRITE (23) of the whole pages over [a, a + len): it only faults in pages already mapped read-write, and fails harmlessly past them |
 | `src-tl/node/import.tl` | `imp_pdeath` | prctl(2) PR_SET_PDEATHSIG, getppid(2) and exit_group(2): no memory arguments |
-| `src-tl/node/import.tl` | `imp_sb_commit_rec` | imp_sb_rk[k] is the exec_par_run record node/propose.tl pr_sb_take stored for selection index k (a builder's record, mapped for the block): its header word 24 is the offset of its read list, whose first word is that list's length |
 | `src-tl/node/import.tl` | `imp_st_begin` | node/iface.tl's state_begin_block: number, and 0 (no parent root: deferred) or the parent's 32-byte state root, which the backends take though its span names 32 bytes |
 | `src-tl/node/import.tl` | `cr_open` | open(2) of the NUL-terminated name in its own 16-byte cr_fn (tl-crit.bin), O_WRONLY   O_CREAT   O_TRUNC, mode 0644: the fd or a negative errno |
 | `src-tl/node/import.tl` | `imp_rc_pin` | sched_getaffinity(2) and sched_setaffinity(2) of process pid with the 128-byte mask imp_rc_m |
@@ -2994,7 +2993,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vg_rawb` | vg_rawa is the RAW_CAP-byte arena block node_start allocated into raw (its only assignment, made with raw's; the arena never frees); halts unless raw is that block |
 | `src-tl/node/val_glue.tl` | `vg_gkey` | vg_g_keys is 0 or the 32 * VG_GMAX-byte arena block vg_gossip_line allocated (its only assignment; the arena never frees); halts on 0 and on j >= VG_GMAX |
 | `src-tl/node/val_glue.tl` | `vg_gbp` | vg_gb is 0 or the VG_GB_CAP-byte block node_gossip_tx allocated (its only assignment); halts on 0 and on n > VG_GB_CAP |
-| `src-tl/node/val_glue.tl` | `vgb_blk` | each block is 0 or the block of its size made at its only assignment, never freed: vg_st_tx and vg_st_rx nd_alloc(VG_ST_CAP) in vg_st_init, vg_sb_tx nd_alloc(VG_SB_CAP), vg_sb_rq nd_alloc(VG_ST_CAP) and vg_sb_buf nd_alloc(VG_SB_NMAX * VG_SB_CAP) in vg_sb_init; halts on 0, on another w and on n past the block's size |
 | `src-tl/node/val_glue.tl` | `vg_dwbp` | vg_dwb is 0 or the VG_DWB-byte block allocated here (its only assignment); nd_alloc halts rather than return 0 |
 | `src-tl/node/val_glue.tl` | `vgl_sf_bl_root` | the state backend's sf_bl_root (node/state_full.tl, node/state_disk3.tl) is 0 or its 32-byte bloated root (bufaddr of a 32-byte global): the state files' root into the 32 bytes at out32, 0 when none was loaded |
 | `src-tl/node/val_glue.tl` | `vgl_state_sload` | store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
@@ -4211,178 +4209,13 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   transaction sent to the tempo RPC landed; 93% of the mempool-only ones
   did, as a candidate's transactions leave the mempool when it is verified
   and do not come back if that candidate is nullified.
-- **Streamed selections** (tl to tl only): a verifier normally executes
-  a proposal only once the whole block arrives, after the leader has
-  executed it, so every view pays for execution twice, one run after the
-  other. With "Z <ms>" on the node input, node_propose is split in two
-  (node/propose.tl pr_begin: the state at the parent and the selection;
-  pr_end: execute and seal). Between the halves val_glue sends the gossip
-  peers the selection: epoch, view, parent view, timestamp, parent digest,
-  leader key, fee recipient, extra data and the transactions' hashes in
-  order (tag 0xf5 on channel 6, version 2). A transaction that reached the
-  leader's pool less than 2 s before (VG_ST_FRESH_MS) goes with its bytes,
-  since its gossip may not have reached every peer yet; a peer whose pool
-  lacks it adds it (mp_add hashes the bytes, so the hash the leader named
-  is the one found), and counts it in " stream carried/added". A peer that
-  holds every transaction then rebuilds the block while the leader
-  executes it (pr_spec: the same
-  parent, header fields and transactions, executed and sealed as our own
-  build is, kept verified with its overlay). When the leader's block has
-  the digest the peer built, the keccak of the header covers every root
-  and the transactions root, so the block verifies at once, with no
-  second execution and no wait for its bytes. Anything that differs (a
-  transaction the peer lacks, an overrun cut, a struck transaction the
-  leader selected around) gives another digest, and the block is then
-  verified as usual, so no validity rule changes. To keep the two builds
-  the same, a streaming leader selects only what its measured work per
-  transaction fits in the budget and executes all of it (vt_stream: no
-  9/8 slack, and the deadline cuts only past twice the budget). Tempo
-  v1.18.3 registers channels 0..5 only and drops a connection that sends
-  on another, and its verifier waits for the full block from marshal, so
-  tempo validators are never sent one: in a mixed network it shortens
-  tl-led views (the leader's tl peers vote as soon as its proposal is
-  seen, so notarization waits on the second-fastest tempo verifier, not
-  the fourth-fastest of six). tests/node/tlnet/rpc.sh runs with it on
-  (STREAM=1, the default): on the five tl validators, 10 proposals with
-  transactions were streamed, the other four rebuilt each (40 of 40) and
-  all 40 verified as the block they had rebuilt, with every digest the
-  same; scripts/mixnet/up.sh TL_STREAM turns it on in devnets. A
-  peer classifies the streamed selection's entries its pool had not
-  classified yet (the bytes the stream carried, or a slot not decoded
-  yet) before it rebuilds (pr_spec_classify, senders recovered in
-  batches): before, those entries had no sender, so pr_hints marked them
-  unknown and the rebuild recovered each signature in turn or failed, and
-  on four tl validators at 30k tx/s most rebuilds missed. " stream fail
-  parse/parent/build/seal/missn" splits the misses on the node line.
-- **Overlapped build and verification** ("O 1" on the node input;
-  tl-validator-full.sh OVERLAP, scripts/mixnet/up.sh TL_OVERLAP; tl to tl
-  only, off by default). Why a view's build and its parent's consensus add
-  up: with TL_TRACE on four tl validators, the proposal of view v goes out
-  (p), each peer receives and executes it (v to w, 107 ms p50 on a 5-core
-  Hand at 14k tx/s), votes at once (n is within 2 ms of w) and holds the
-  notarization some 20 ms later (k), and finalization follows within
-  about 50 ms (f). The next leader is not known before that notarization
-  (its seed comes with it), so every validator forks a speculative build
-  of v + 1 as soon as it has verified v (vg_spec_want after node_verify;
-  the fork 227 ms after p at p50, its verification done at 187 ms), and
-  the leader's node_propose, called at the notarization, waits for that
-  child (wait_us). The block interval is therefore the parent's delivery
-  and re-execution at the next leader followed by the next build, one
-  after the other: the votes add tens of milliseconds, not 200, and the
-  cadence (VG_BLOCK_MS) does not bind under load (lead = the build time
-  up to half of it; pace_ms on 17 of 157 loaded proposals, and "T 0" made
-  idle validators propose empty blocks without raising landed tx/s). A
-  build of v + 1 needs v's post-state, which a peer has only once it has
-  executed v, so the overlap moves that execution earlier rather than
-  skipping it: the speculative child (propose.tl pr_fx_child with
-  pr_fx_st) runs pr_begin and pr_end as a streaming leader does and,
-  between them, leaves its selection in the shared mapping (PR_FX_SEL;
-  every transaction with its bytes, since peers mostly lack what our RPC
-  took: VG_ST_CAP is 8 MiB). Once the view's seed names us its leader the
-  glue streams it (vg_co_send; node_propose first waits up to 300 ms for
-  it), so the peers rebuild v while we execute it, and a peer that rebuilt
-  a streamed block forks its own build of v + 1 on it at once (vg_co_want)
-  instead of after v arrives and verifies. The proposal still verifies as
-  every streamed one does (the digest the peer built, else a full
-  verification), so no validity rule changes; a stream from a validator
-  that does not lead is never sent, since peers rebuild the first stream
-  of a view they get. q/bj-cons-overlap.sh measures it (arms main and co,
-  the overlap function: per view the next leader's readiness, notarization,
-  build start and proposal against the parent's proposal). On the Hand
-  (5 cores, shared) it did not raise blocks/s: every validator then
-  executes each block twice at once (its rebuild and its speculative
-  child), the leader's child overran twice its budget, which cuts a
-  streaming build, and the peers' rebuilds matched the proposal for 6 to
-  14 of some 50 rebuilt blocks per validator. tests/node/tlnet/run.sh
-  TLNET_OVERLAP=1 runs the localnet with it. Under TL_SUBBLK it stays off,
-  as speculative builds do.
-- **Speculative builds across epochs**: views count from 0 again in each
-  epoch, so vg_spec_want compares the epoch first; comparing the views
-  alone kept every speculative build off from an epoch's first view until
-  its views passed the previous epoch's last one (with 120-height epochs,
-  for nearly the whole of every epoch after the first: forked=0 on main
-  at 45k requested on the Hand, 110 of 121 proposals once fixed). The P
-  line's hs_ms is a taken build's head start (the view's timestamp less
-  its fork's) and pa_ms the time since the parent's proposal arrived.
-- **8 MiB blocks**: the proposer's cap PR_CAP is reth's
-  MAX_RLP_BLOCK_SIZE (8,388,608), which tempo v1.18.3's consensus Block
-  enforces and its default max message size equals, so a tempo validator
-  takes every block a tl validator builds. The block store (BS_BMAX)
-  and the resolver (RV_BMAX, RV_SY_SLOT) take the same size; devp2p
-  (DP_CAP) stays at 4 MiB a message, since it carries transactions, not
-  the consensus blocks. At 4 MiB a block held 15,989 transfers, the cap main's blocks hit
-  at 45k requested when the Hand was otherwise idle (tx_p50=15989).
-- **Sub-blocks** (TL_SUBBLK=<ms>, tl to tl only; node/val_glue.tl
-  vg_sb_*, node/propose.tl pr_sb_*, node/import.tl imp_sb_*): one
-  proposer's build deadline caps a block (about 14.4k transfers in 300 ms
-  at ~16.8 us each), so the build is split among the round's np
-  participants by sender: a sender's every lane (all its nonce keys) is in
-  partition (the sender's last 8 bytes, little-endian) mod np, the loose
-  lane in partition 0, so a sender's nonces stay in one partition and no
-  transaction is in two. The leader, asked to propose, sends its gossip
-  peers a request (tag 0xf7: epoch, view, parent view, timestamp, parent
-  digest, leader key, fee recipient, np) and builds its own partition
-  while each participant i builds partition i on that parent with those
-  header fields (pr_subblock: selected and executed in build mode within
-  TL_SUBBLK_BUILD ms, default 250, every transaction run as a TL_PAR
-  worker runs it, exec_par_run, so its record is kept; the state then
-  rewound) and sends the leader what executed (tag 0xf8: per transaction
-  its hash, its bytes, and its record: the leader need not hold a
-  transaction of another partition).
-  The leader waits until every partition came, or <ms> passed since the
-  request (node_propose returns 0 meanwhile and the voter asks again; a
-  partition that missed the last 3 rounds is not waited for), selects
-  itself every partition whose sub-block is missing or came short of a
-  builder's cap (vg_sb_bcap), after the sub-blocks and without what they
-  took, and executes the union in build mode:
-  sub-blocks in the order (view + j) mod np, j = 0..np-1, each in its
-  builder's order, up to the 8 MiB block (PR_CAP, as
-  every build) and the block gas limit. A transaction with a
-  record is committed from it with every read checked against the
-  leader's state (exec_par_full, imp_sb_commit: the committer path of
-  "Parallel execution"), at the cost of a replay rather than an
-  execution; a refused record (a read another partition's transaction
-  changed: the fee manager, a balance it spent) executes there, and one
-  that fails is struck as in any build. Records carry no hints (px_hon off
-  on both sides): a hint is a node address. The sealed block is an
-  ordinary block, its roots and receipts the leader's execution's, and
-  verifiers import it as any other, so nothing a peer sends is trusted:
-  a wrong, late or withheld sub-block costs only what it would have
-  added, and the block format is tempo's. Tempo v1.18.3 drops channel 6,
-  so the flag is tl-only: a tempo validator neither builds nor is waited
-  for after 3 missed rounds, and it verifies a sub-block union as any
-  block. Speculative builds are off under it. tests/node/tlnet/run.sh
-  with TL_SUBBLK=300 passes (every digest the same; each validator built
-  and sent sub-blocks and leaders took them: 257 built, 258 taken), and
-  on the Hand 4 tl validators at 3k tx/s offered agree (tl_vs_tl 0, every
-  proposal verified; 97% of records replayed). Build capacity
-  (scripts/node-build/bench.sh SB=4, which builds each block's four
-  partitions one after another, each timed, then seals the union; 100k
-  transfers pre-filled, 4 blocks, N=3 interleaved, Hand): main's single
-  proposer builds 29.6k tx/s (select 73k, execute 60k, roots 431k, seal
-  768k tx/s), four sub-block builders 57.9k tx/s at once (1.96x: the
-  slowest partition, 17.3 ms a thousand), and the leader's union of
-  their records 88k tx/s (96035 of 100000 replayed, none refused, the rest
-  without a record executed). A builder runs a transaction at ~28 us
-  against an unrecorded ~16.5 us (keeping its record), so a round that
-  waits for the sub-blocks and then seals the union (part_max + union)
-  is 34.8k tx/s, 1.18x main's; the landed gain needs the sub-blocks for
-  height h+1 built while the union of h is sealed (on the voted parent,
-  as speculative builds are), which this does not do yet. Box run:
-  q/bj-subblock.sh (in the workspace).
-  Past TL_GOSSIP_DEEP a pool stops gossiping its own clients'
-  transactions, and holding it drops peers' copies (node/val_rpc.tl
-  vr_backlog), so each validator holds the senders of every partition
-  sent to its RPC and a partition's builder holds only its own share:
-  when the leader selected only missing partitions, every union after
-  the first ~10 blocks was empty or nearly (box ba0e at 60k offered,
-  4 tl validators: 179-180 of ~190 blocks empty; the Hand at 15k
-  offered: 77 of 79 empty, each validator 25k live transactions in ~390
-  lanes and the sub-blocks empty). Selecting the short partitions too,
-  the Hand at 15k offered (4 tl validators, TL_SUBBLK=400, 90 s) lands
-  10,640 tx/s against main's 10,091 (69 blocks, none empty; tl_vs_tl 0
-  in both arms). The node: line's "sublead sel/took" counts the
-  leader's own selections and those that went into its unions.
+- **Removed: streamed selections, the overlapped build and sub-blocks**
+  (tl to tl, channel 6). Each was off by default and measured a loss or
+  no win (docs/PERF.md: the overlap -17% and -23.7%, sub-blocks 10,040
+  against 11,738 tx/s, streamed selections never taken behind the
+  speculative child), so they were deleted. A tl validator skips their
+  node input lines ("Z", "O"), and takes a channel 6 message with one of
+  their tags as a transaction, which its decoding refuses.
 - **Full-state validator across epochs**: the epoch's last block is the
   only one the voter may finalize at its height, so a parent at that
   height is re-proposed (payload = parent, commonware's marshal) and
@@ -6697,8 +6530,8 @@ nbp_selector, forked once the input is read) while the driver's process,
 the executor, builds. The selector owns the mempool, the recovery workers,
 the classification and the selection (propose.tl pr_pipe_select); the
 executor owns the state, the chain and the build (pr_pipe_build: the
-execution, the roots and the seal of a given selection, as pr_spec builds a
-streamed one, then node_finalized). They share one mapping with two rings
+execution, the roots and the seal of a given selection, then
+node_finalized). They share one mapping with two rings
 of four slots. The selector writes each selection (every transaction's
 bytes, sender and conflict group) to a selection slot and runs at most two
 blocks ahead; the executor fills those bytes and senders straight into its
@@ -7280,9 +7113,7 @@ Warm builds are the full validator's default: whenever it has TL_PAR
 workers (TL_PAR=<n>, or the default of a quarter of its CPUs, val_glue
 vg_par_default, 5 on a 22-CPU slice four validators share)
 TL_WARM_BUILD defaults to 1 (imp_wm_dflt), and TL_WARM_BUILD=0 turns it
-off. The offline bench and other drivers keep 0 unless it is set. A
-sub-block build or union (TL_SUBBLK) is never posted: it commits its own
-records. Box 20e5 (4 tl validators, 22 CPUs, N=3 interleaved, 8 MiB
+off. The offline bench and other drivers keep 0 unless it is set. Box 20e5 (4 tl validators, 22 CPUs, N=3 interleaved, 8 MiB
 blocks with the speculative-build epoch fix): TL_PAR=5 TL_WARM_BUILD=1
 landed 31,144 +-702 tx/s against main's 25,818 +-206 (+20.6%), build p50
 310 -> 188 ms, tl_vs_tl 0 every run.
@@ -8844,7 +8675,7 @@ fast the tl views are (TEMPO_BLOCK_MS in up.sh sets the flag for a
 devnet's tempo validators). A tl leader proposes as soon as the parent is
 notarized, then builds for up to 300 ms (VG_BUILD_MS). The next view's
 leader is drawn from the notarization's seed, so it is known only then:
-a speculative build on the verified parent (pr_spec) has to run on every
+a speculative build on the verified parent has to run on every
 validator for every view, and between messages it held back each
 validator's votes and verification for the length of the build. Now a
 forked child builds it (node/propose.tl pr_fork) and leaves the block and
@@ -8896,7 +8727,7 @@ each peer's sender itself (some 55 us), and its votes, blocks and
 certificates waited behind that in the same loop. Now (node/val_glue.tl):
 a transaction the RPC pool turns pending joins a gossip batch (tag 0xf6,
 then a u64 length and the bytes per transaction) that goes out 5 ms after
-its first transaction, at 256 KB, or before a streamed selection; a
+its first transaction or at 256 KB; a
 transaction from a peer (a batch's, an older peer's single one, devp2p's)
 is copied to an intake queue of 16 MB, dropped when it is full (a peer's
 copy: the validator it was sent to holds it) and queued once when both

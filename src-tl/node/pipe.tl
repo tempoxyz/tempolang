@@ -186,7 +186,6 @@ session Build {
     imp_b_defer = 1;
     let e = pr_build(ts, view);
     imp_b_defer = 0;
-    imp_sb_n = 0;
     if e != 0 {
         let bh = 0;
         if if_bh_miss == 1 || tp_bh_hit == 1 {
@@ -212,7 +211,7 @@ session Build {
     // the state root, which is the store's here), so the next selection's
     // cap (pr_selcap) fits the deadline rather than staying PR_COLD
     let ms = imp_now_ms() - pr_t0;
-    if (pr_nsel >= PR_EST_MIN || (pr_selcap > 0 && pr_selcap < PR_COLD && pr_nsel * 8 >= pr_selcap * 7)) && pr_sb_union == 0 {
+    if (pr_nsel >= PR_EST_MIN || (pr_selcap > 0 && pr_selcap < PR_COLD && pr_nsel * 8 >= pr_selcap * 7)) {
         let xs = pr_ms_exec * 1000000 / pr_nsel;
         let zs = 0;
         if ms > pr_ms_sel + pr_ms_exec {

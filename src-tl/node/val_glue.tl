@@ -360,76 +360,6 @@ var vg_m_npool: [u8; 16] = "node: pool ";
         na_eput(47);
         na_enum(vd_es_bad);
     }
-    if (vg_n_st_sent | vg_n_st_in) != 0 {
-        na_eputs(vg_m_st, 48);
-        na_enum(vg_n_st_sent);
-        na_eput(47);
-        na_enum(vg_n_st_in);
-        na_eput(47);
-        na_enum(vg_n_st_built);
-        na_eput(47);
-        na_enum(vg_n_st_fail);
-        na_eput(47);
-        na_enum(vg_n_st_miss);
-        na_eput(47);
-        na_enum(vg_n_st_late);
-        na_eput(47);
-        na_enum(vg_n_st_hit);
-        na_eput(47);
-        na_enum(vg_n_st_ms);
-        na_eputs(vg_m_st3, 48);
-        na_enum(vg_n_stf_parse);
-        na_eput(47);
-        na_enum(pr_n_spf_par);
-        na_eput(47);
-        na_enum(pr_n_spf_build);
-        na_eput(47);
-        na_enum(pr_n_spf_seal);
-        na_eput(47);
-        na_enum(pr_spf_code);
-        na_eput(47);
-        na_enum(pr_spf_sk);
-        na_eput(47);
-        na_enum(vt_n_spec_cls);
-        na_eput(47);
-        na_enum(vg_n_stf_miss_n);
-        na_eputs(vg_m_st2, 24);
-        na_enum(vg_n_st_carry);
-        na_eput(47);
-        na_enum(vg_n_st_add);
-    }
-    if vg_sb_on == 1 {
-        na_eputs(vg_m_sb, 72);
-        na_enum(vg_n_sb_req);
-        na_eput(47);
-        na_enum(vg_n_sb_rin);
-        na_eput(47);
-        na_enum(vg_n_sb_built);
-        na_eput(47);
-        na_enum(vg_n_sb_btx);
-        na_eput(47);
-        na_enum(vg_n_sb_bms);
-        na_eput(47);
-        na_enum(vg_n_sb_in);
-        na_eput(47);
-        na_enum(vg_n_sb_used);
-        na_eput(47);
-        na_enum(vg_n_sb_union);
-        na_eput(47);
-        na_enum(vg_n_sb_wait);
-        na_eput(47);
-        na_enum(vg_n_sb_late);
-        na_eputs(vg_m_sb2, 32);
-        na_enum(imp_sb_rep);
-        na_eput(47);
-        na_enum(imp_sb_rerun);
-        na_eput(47);
-        na_enum(imp_sb_norec);
-        na_eputs(vg_m_sb3, 24);
-        na_enum(vg_n_sb_osel);
-        na_eput(47);
-        na_enum(vg_n_sb_otake);
-    }
     if dw_on == 1 {
         na_eputs(vg_m_dw, 64);
         na_enum(dw_n_live);
@@ -541,12 +471,6 @@ var vg_m_npool: [u8; 16] = "node: pool ";
         na_enum(wsub(vt_n_build_expired, vt_n_mh_skip));
         na_eputs(vg_m_cmp, 24);
         na_enum(mp_n_compact);
-        if vg_co != 0 {
-            na_eputs(vg_m_co, 24);
-            na_enum(vg_n_co_sent);
-            na_eput('/');
-            na_enum(vg_n_co_fork);
-        }
     }
     vg_bp_stats();
     if imp_px_w != 0 {
@@ -1151,9 +1075,9 @@ var vg_m_vq7: [u8; 8] = " vpx=";
 var vg_m_vq8: [u8; 8] = " hint=";
 var vg_m_vq9: [u8; 8] = " hx_us=";
 // and the rest of node_verify's time, split: nvp= the us of node_verify's
-// steps before the snapshot (vg_dl_run, sx_participant_pk, vg_st_rebuilt,
-// vpx_want) and of the previous call's steps after the vx line
-// (vg_check_boundary, vg_spec_want); nvs= the snapshot's split of nv_us
+// steps before the snapshot (vg_dl_run, sx_participant_pk, vpx_want) and
+// of the previous call's steps after the vx line (vg_check_boundary,
+// vg_spec_want); nvs= the snapshot's split of nv_us
 // (node/voter.tl vt_nvs, its slots named there) and a last slot, the rest
 // up to the vx line; hm= why senders were or were not taken from the pool
 // (voter.tl vt_hm); snd= execution's senders (node/import.tl imp_sn_*):
@@ -1619,22 +1543,6 @@ fn node_start(gen: u64) -> u64 {
             vg_block_ms = get_dec();
         } else if tag == 'G' {
             vg_gossip_line();
-        } else if tag == 'O' {
-            vg_co = get_dec();
-            if vg_co != 0 {
-                vg_co = 1;
-                pr_fx_st = 1;
-                if vg_st_on == 0 {
-                    vg_st_on = 1;
-                    vg_st_ms = VG_BUILD_MS;
-                }
-            }
-        } else if tag == 'Z' {
-            vg_st_on = 1;
-            vg_st_ms = get_dec();
-            if vg_st_ms == 0 {
-                vg_st_ms = VG_BUILD_MS;
-            }
         } else if tag == 'I' {
             vg_bp = vg_bp_mode(get_dec());
         } else if tag == 'D' {
@@ -1905,10 +1813,10 @@ fn vg_gossip_line() -> u64 {
 // VG_GB_TAG, version 2, then per transaction a u64 LE length, the 20-byte
 // sender its pool recovered and its bytes; version 1, without the sender,
 // is still read) that goes out VG_GB_MS after its first transaction
-// (node_idle), when VG_GB_CAP bytes are reached, and before a streamed
-// selection. The RPC pool hands each entry to it once, as it first turns
-// pending (node/rpc_pool.tl pl_sink_new), and a peer's copy of one the pool
-// holds or a block included is not queued (vg_n_iq_known).
+// (node_idle) or when VG_GB_CAP bytes are reached. The RPC pool hands each
+// entry to it once, as it first turns pending (node/rpc_pool.tl
+// pl_sink_new), and a peer's copy of one the pool holds or a block
+// included is not queued (vg_n_iq_known).
 //
 // Intake. A transaction from a peer (a batch's, an older peer's single
 // one, or devp2p's, node_dw_tx) is not admitted where it is read: it is
@@ -2111,8 +2019,7 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
 
 // TL_NETPROF: node_tx_in's time on the consensus process's thread, block
 // parts (NP_PF_BP) apart from transaction batches and single transactions
-// (NP_PF_GRECV); the streamed selection's and sub-blocks' messages are not
-// timed.
+// (NP_PF_GRECV).
 @span(p, n) fn node_tx_in(p: u64, n: u64) -> u64 {
     if np_pf_on == 0 || spv_role == 2 || n < 2 {
         return vg_tx_in(p, n);
@@ -2121,8 +2028,6 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
     let tg = load8(p);
     if tg == BP_TAG {
         b = NP_PF_BP;
-    } else if tg == VG_ST_TAG || tg == VG_SB_REQ || tg == VG_SB_BLK {
-        return vg_tx_in(p, n);
     }
     let pk = np_pf_ib(b);
     let r = vg_tx_in(p, n);
@@ -2134,15 +2039,6 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
     vt_settle(VT_DS_TXIN);           // voter.tl vt_ds
     if n >= 2 && load8(p) == BP_TAG && load8(p + 1) == BP_VER {
         return vg_bp_in(p, n);
-    }
-    if n >= 2 && load8(p) == VG_ST_TAG && (load8(p + 1) == 1 || load8(p + 1) == 2) {
-        return vg_st_in(p, n);
-    }
-    if n >= 2 && load8(p) == VG_SB_REQ && load8(p + 1) == 1 {
-        return vg_sb_req_in(p, n);
-    }
-    if n >= 2 && load8(p) == VG_SB_BLK && load8(p + 1) == 1 {
-        return vg_sb_blk_in(p, n);
     }
     // the mempool process admits peers' transactions (node/spv.tl)
     if spv_role == 1 {
@@ -2511,19 +2407,6 @@ fn node_intake(now: u64) -> u64 {
     return bufaddr(vga_iqa);
 }
 
-// The glue's arena blocks as spans of n bytes: w 1 vg_st_tx, 2 vg_st_rx, 3 vg_sb_tx, 4 vg_sb_rq, 8 + q sub-block q of
-// vg_sb_buf (q < VG_SB_NMAX).
-@trusted("each block is 0 or the block of its size made at its only assignment, never freed: vg_st_tx and vg_st_rx nd_alloc(VG_ST_CAP) in vg_st_init, vg_sb_tx nd_alloc(VG_SB_CAP), vg_sb_rq nd_alloc(VG_ST_CAP) and vg_sb_buf nd_alloc(VG_SB_NMAX * VG_SB_CAP) in vg_sb_init; halts on 0, on another w and on n past the block's size") @span(return, n) fn vgb_blk(w: u64, n: u64) -> u64 {
-    let a = 0;
-    let c = 0;
-    if w == 1 { a = vg_st_tx; c = VG_ST_CAP; }
-    if w == 2 { a = vg_st_rx; c = VG_ST_CAP; }
-    if w == 3 { a = vg_sb_tx; c = VG_SB_CAP; }
-    if w == 4 { a = vg_sb_rq; c = VG_ST_CAP; }
-    if w >= 8 && w < 8 + VG_SB_NMAX && vg_sb_buf != 0 { a = vg_sb_buf + (w - 8) * VG_SB_CAP; c = VG_SB_CAP; }
-    if a == 0 || n > c { rt_fatal(99); return 0; }
-    return a;
-}
 
 
 var vg_m_rpcw: [u8; 8] = " rpcw ";
@@ -2653,407 +2536,6 @@ var vg_m_pool: [u8; 64] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/
     vg_in_max = 0;
     vg_in_rpc_max = 0;
     vg_iq_hi = 0;
-    return 0;
-}
-
-// --- streamed selections (channel 6, tempolang peers only) ------------------------
-//
-// "Z <ms>" on the node input turns streaming on with a build budget of ms
-// (0: VG_BUILD_MS). Our proposal then selects only what its measured work
-// per transaction fits in the budget and executes all of it (node/propose.tl
-// vt_stream), and between the selection and the execution sends the
-// gossip peers (the "G" lines) the selection: tag VG_ST_TAG, version 1,
-// epoch, view, parent view, timestamp (ms) as u64 LE, the parent digest,
-// our key, the fee recipient (20), the extra data's length (u64) and bytes,
-// the transaction count (u64) and per transaction its hash (32), a length
-// (u64) and that many bytes: the raw transaction when it reached our pool
-// less than VG_ST_FRESH_MS ago (one gossip may not have reached the peer
-// yet; the peer adds it to its pool, mp_add hashing it, so a lacking peer
-// still rebuilds), else none (0). A peer that holds or now has every
-// transaction rebuilds the block from it (pr_spec) while we
-// build: the same parent, header and transactions give the same digest,
-// and the block is kept verified with its overlay, so our proposal verifies
-// at once (a "hit"). Any difference (a transaction it lacks, a cut, a
-// struck transaction we selected again around) gives another digest, and
-// our block is then verified as usual. Tempo validators register no
-// channel 6 and are never sent one.
-const VG_ST_TAG = 0xf5;
-const VG_ST_CAP = 8388608;      // 8 MiB: the overlap's selections carry every transaction
-const VG_ST_HDR = 134;          // 2 + 4 * 8 + 32 + 32 + 20 + 8 + 8 (+ extra, hashes)
-const VG_ST_RING = 8;
-const VG_ST_WAIT_MS = 2000;     // a selection whose parent we lack waits this long
-const VG_ST_FRESH_MS = 2000;    // a transaction this young goes with its bytes
-const VG_ST_REC = 40;           // per transaction: hash, length (+ bytes)
-var vg_st_on: u64;
-var vg_st_ms: u64;
-// Overlap (the node input's "O 1", tl-validator-full.sh OVERLAP): the
-// speculative child (propose.tl pr_fork, pr_fx_st) leaves its selection
-// for us to stream as soon as it has made it, while it executes (not after
-// node_propose takes its block, when streaming had nothing left to do), so
-// the tempolang peers rebuild the block alongside it and verify its
-// proposal by its digest; and a peer that rebuilt a streamed block forks
-// its own next block on it at once (vg_co_want) instead of after the
-// proposal arrives and verifies. Build and verification of a height then
-// run together, and the next height's build starts when they end. Turns
-// streaming on ("Z").
-var vg_co: u64;
-var vg_co_gen: u64;              // the child generation already streamed
-var vg_n_co_sent: u64;           // selections streamed from a child
-var vg_n_co_fork: u64;           // forks on a rebuilt streamed block
-var vg_m_co: [u8; 24] = " overlap sent/fork ";
-var vg_st_tx: u64;              // VG_ST_CAP: the selection we send
-var vg_st_rx: u64;              // VG_ST_CAP: the last one received
-var vg_st_rxn: u64;
-var vg_st_have: u64;            // 1: vg_st_rx waits for its parent
-var vg_st_t: u64;
-var vg_st_ring: [u8; VG_ST_RING * 32]; // digests rebuilt
-var vg_st_ri: u64;
-var vg_st_dig: [u8; 32];
-var vg_st_led: [u8; 32];
-var vg_n_st_sent: u64;
-var vg_n_st_in: u64;
-var vg_n_st_built: u64;
-var vg_n_st_fail: u64;
-var vg_n_st_miss: u64;          // a transaction not in our pool
-var vg_n_st_late: u64;          // its parent never came
-var vg_n_st_hit: u64;           // a proposal we had rebuilt
-var vg_n_st_ms: u64;            // the rebuilds' time (ms)
-var vg_n_st_carry: u64;         // transactions sent with their bytes
-var vg_n_st_add: u64;           // received ones our pool lacked, added
-var vg_m_st: [u8; 48] = " stream sent/in/built/fail/miss/late/hit/ms ";
-var vg_m_st2: [u8; 24] = " stream carried/added ";
-var vg_m_st3: [u8; 48] = " stream fail parse/parent/build/seal/missn ";
-var vg_n_stf_parse: u64;
-var vg_n_stf_miss_n: u64;       // hashes missing, summed over missed selections
-
-@total @once fn vg_st_init() -> u64 {
-    if vg_st_tx == 0 {
-        vg_st_tx = nd_alloc(VG_ST_CAP);
-        vg_st_rx = nd_alloc(VG_ST_CAP);
-    }
-    return 0;
-}
-
-// Sends the selection pr_begin made (pr_sel, pr_b_ts) for view.
-fn vg_st_send(view: u64) -> u64 {
-    if pr_nsel == 0 || pr_nsel > PR_MAXTX || vt_extra_n > VG_ST_CAP {
-        return 0;
-    }
-    let ns = pr_nsel;
-    let xn = vt_extra_n;
-    let used = VG_ST_HDR + xn + VG_ST_REC * ns;
-    if used > VG_ST_CAP {
-        return 0;
-    }
-    vg_st_init();
-    let b = vgb_blk(1, VG_ST_CAP);
-    store8(b, VG_ST_TAG);
-    store8(b + 1, 2);
-    store64(b + 2, vt_ctx_epoch);
-    store64(b + 10, view);
-    store64(b + 18, vt_ctx_pview);
-    store64(b + 26, pr_b_ts);
-    mem_copy(b + 34, imp_p_hash, 32);
-    mem_copy(b + 66, bufaddr(vt_ctx_leader), 32);
-    mem_copy(b + 98, vt_fee_recipient, 20);
-    store64(b + 118, xn);
-    let o = 126;
-    if xn > 0 {
-        mem_copy(mem_sl(b, VG_ST_CAP, 126, xn), vt_extra, xn);
-        o = o + xn;
-    }
-    store64(mem_sl(b, VG_ST_CAP, o, 8), ns);
-    o = o + 8;
-    // the bytes of young transactions while the hash-only rest still fits
-    let room = VG_ST_CAP - used;
-    let now = sk_now_ms();
-    let i = 0;
-    while i < ns && i < PR_MAXTX fuel PR_MAXTX {
-        if o > VG_ST_CAP { rt_fatal(99); return 0; }   // o + room + the rest's records <= VG_ST_CAP
-        let s = pr_sel[i];
-        if s >= MP_N { rt_fatal(99); return 0; }       // pr_sel holds pool slots
-        rlp_copy(mem_sl(b, VG_ST_CAP, o, 32), mp_hash_of(s), 32);
-        store64(mem_sl(b, VG_ST_CAP, o + 32, 8), 0);
-        o = o + VG_ST_REC;
-        let ln = mp_len[s];
-        if now <= wadd(mp_t[s], VG_ST_FRESH_MS) && ln <= room {
-            store64(mem_sl(b, VG_ST_CAP, o - 8, 8), ln);
-            mem_copy(mem_sl(b, VG_ST_CAP, o, ln), mp_raw[s], ln);
-            o = o + ln;
-            room = room - ln;
-            vg_n_st_carry = wadd(vg_n_st_carry, 1);
-        }
-        i = i + 1;
-    }
-    vg_n_st_sent = wadd(vg_n_st_sent, 1);
-    // the transactions gossiped before it go first
-    vg_gb_flush();
-    let sn = o;
-    let sb = mem_sl(b, VG_ST_CAP, 0, sn);
-    return vg_gossip_send(sb, sn);
-}
-
-// The child's selection (vg_co), streamed once per child as vg_st_send
-// streams ours: its consensus context from the fork's header. Only once
-// its view's seed names us the leader: every validator forks a build for
-// the next view before it knows who leads it (the seed comes with the
-// parent's notarization), and the peers rebuild the first stream of a
-// view they get, so a stream from a validator that does not lead would
-// only cost them a build and the leader's block a full verification.
-fn vg_co_send() -> u64 {
-    if vg_co == 0 || pr_fx_gen == vg_co_gen {
-        return 0;
-    }
-    if pr_fx_sel() == 0 {
-        return 0;
-    }
-    let h = pr_fxm();
-    if sx_leader(load64(h + 32)) != sx_me[sx_inst] {
-        return 0;                    // only once we know we lead its view
-    }
-    vg_co_gen = pr_fx_gen;
-    let n = pr_fx_sel_n;
-    if n < 8 || n > VG_ST_CAP - 126 || n > PR_FX_SZ - PR_FX_SEL {
-        return 0;
-    }
-    let q = mem_sl(h, PR_FX_SZ, PR_FX_SEL, n);
-    vg_st_init();
-    let b = vgb_blk(1, VG_ST_CAP);
-    store8(b, VG_ST_TAG);
-    store8(b + 1, 2);
-    store64(b + 2, load64(h + 48));
-    store64(b + 10, load64(h + 32));
-    store64(b + 18, load64(h + 40));
-    store64(b + 26, load64(h + 280));
-    mem_copy(b + 34, h + 104, 32);
-    if sx_participant_pk(vd_me, b + 66) != 1 {
-        return 0;
-    }
-    mem_copy(b + 98, vt_fee_recipient, 20);
-    store64(b + 118, 0);
-    mem_copy(mem_sl(b, VG_ST_CAP, 126, n), q, n);
-    vg_n_st_sent = wadd(vg_n_st_sent, 1);
-    vg_n_co_sent = wadd(vg_n_co_sent, 1);
-    if vd_tr != 0 {
-        vd_tr_ev('s', load64(h + 32), load64(q));
-    }
-    vg_gb_flush();
-    let sn = 126 + n;
-    return vg_gossip_send(mem_sl(b, VG_ST_CAP, 0, sn), sn);
-}
-
-// node_propose for the view the child builds: its selection streamed
-// first, waiting for it (bounded) when the child has not made it yet.
-fn vg_co_wait(view: u64) -> u64 {
-    if vg_co == 0 || pr_fx_pid[0] == 0 || pr_fx == 0 || pr_fx_gen == vg_co_gen {
-        return 0;
-    }
-    let h = pr_fxm();
-    if load64(h) != pr_fx_gen || load64(h + 32) != view {
-        return 0;
-    }
-    let t0 = sk_now_ms();
-    let k = 0;
-    while k < 100000000 && pr_fx_sel() == 0 && load64(h + 8) == 1 && sk_now_ms() < wadd(t0, VG_CO_WAIT_MS) fuel 100000000 {
-        k = k + 1;
-        store64(bufaddr(vga_tmp), 0);
-        store64(bufaddr(vga_tmp) + 8, 200000);
-        vga_nap(bufaddr(vga_tmp));
-    }
-    return vg_co_send();
-}
-const VG_CO_WAIT_MS = 300;
-
-// A rebuilt streamed block of view v (vg_co): our next block forks on it
-// now, as on a verified proposal (vg_spec_want), with the stream's epoch.
-fn vg_co_want(digest: u64, v: u64, e: u64) -> u64 {
-    // sub-block rounds build on the leader's request instead (vg_spec_want)
-    if v == U64_ALL || vg_co == 0 || vg_spec == 0 || vg_inrun == 0 || vg_spec_fed() == 0 || vg_sb_cfg() == 1 {
-        return 0;
-    }
-    if e != sx_hook_epoch || (e == vg_sp_epoch && vg_sp_any == 1 && (v < vg_sp_pview || (v == vg_sp_pview && mem_eq(bufaddr(vg_sp_par), digest, 32) == 1))) {
-        return 0;
-    }
-    if vg_other_leads(v + 1) == 1 {
-        return 0;
-    }
-    vg_sp_any = 1;
-    mem_copy(bufaddr(vg_sp_par), digest, 32);
-    vg_sp_pview = v;
-    vg_sp_view = v + 1;
-    vg_sp_epoch = e;
-    vg_sp_pend = 1;
-    vg_n_co_fork = wadd(vg_n_co_fork, 1);
-    return 1;
-}
-
-fn vg_st_in(p: u64, n: u64) -> u64 {
-    vg_n_st_in = wadd(vg_n_st_in, 1);
-    if n < VG_ST_HDR || n > VG_ST_CAP || vt_ready == 0 || pr_ready == 0 {
-        return 0;
-    }
-    vg_st_init();
-    mem_copy(vgb_blk(2, VG_ST_CAP), p, n);
-    vg_st_rxn = n;
-    vg_st_have = 1;
-    vg_st_t = sk_now_ms();
-    vg_st_try();
-    return 0;
-}
-
-// Record h of the selection at b (its offset) to the next one's: a
-// 32-byte hash (version 1), or VG_ST_REC bytes and the length they end
-// with of bytes after (version 2). vg_st_try checked every record first.
-@span(b, VG_ST_CAP) fn vgb_st_next(b: u64, h: u64, ver: u64) -> u64 {
-    if h > VG_ST_CAP { rt_fatal(99); return 0; }
-    if ver != 2 {
-        return h + 32;
-    }
-    let m = load64(mem_sl(b, VG_ST_CAP, h + 32, 8));
-    if m > VG_ST_CAP { rt_fatal(99); return 0; }
-    return h + VG_ST_REC + m;
-}
-
-// The selection at b missed a hash at record h (index i of k): the
-// hashes from there on our pool lacks, counted.
-@span(b, VG_ST_CAP) fn vgb_st_missn(b: u64, h0: u64, i0: u64, k: u64, ver: u64) -> u64 {
-    let h = h0;
-    let i = i0;
-    while i < k && i < PR_MAXTX fuel PR_MAXTX {
-        if h > VG_ST_CAP { rt_fatal(99); return 0; }
-        if mp_find(mem_sl(b, VG_ST_CAP, h, 32)) == MP_NONE {
-            vg_n_stf_miss_n = wadd(vg_n_stf_miss_n, 1);
-        }
-        h = vgb_st_next(b, h, ver);
-        i = i + 1;
-    }
-    return 0;
-}
-
-// Rebuilds the waiting selection once its parent is here.
-fn vg_st_try() -> u64 {
-    if vg_st_have == 0 {
-        return 0;
-    }
-    let b = vgb_blk(2, VG_ST_CAP);
-    let n = vg_st_rxn;
-    if n > VG_ST_CAP { px_exit(99); return 0; }   // vg_st_in keeps n <= VG_ST_CAP
-    let xn = load64(b + 118);
-    if xn > n || 126 + xn + 8 > n {
-        vg_st_have = 0;
-        return 0;
-    }
-    let qo = 126 + xn;
-    let k = load64(mem_sl(b, VG_ST_CAP, qo, 8));
-    qo = qo + 8;
-    let ver = load8(b + 1);
-    let rec = 32;
-    if ver == 2 {
-        rec = VG_ST_REC;
-    }
-    if k == 0 || k > PR_MAXTX || qo + rec * k > n {
-        vg_st_have = 0;
-        return 0;
-    }
-    let parent = b + 34;
-    if vt_have_tip == 0 || mem_eq(parent, bufaddr(vt_tip), 32) == 0 {
-        let s = vt_find(parent);
-        if s == VT_NONE {
-            if sk_now_ms() > wadd(vg_st_t, VG_ST_WAIT_MS) {
-                vg_st_have = 0;
-                vg_n_st_late = wadd(vg_n_st_late, 1);
-            }
-            return 0;
-        }
-    }
-    vg_st_have = 0;
-    // first the young transactions our pool lacks (an add may drop the
-    // pool's oldest entry), then every hash to its pool slot
-    let i = 0;
-    let h = qo;
-    while ver == 2 && i < k fuel PR_MAXTX {
-        if h > n || n - h < VG_ST_REC {
-            vg_n_st_fail = wadd(vg_n_st_fail, 1);
-            vg_n_stf_parse = wadd(vg_n_stf_parse, 1);
-            return 0;
-        }
-        let m = load64(mem_sl(b, VG_ST_CAP, h + 32, 8));
-        if m > n || h + VG_ST_REC + m > n {
-            vg_n_st_fail = wadd(vg_n_st_fail, 1);
-            vg_n_stf_parse = wadd(vg_n_stf_parse, 1);
-            return 0;
-        }
-        if m > 0 && mp_find(mem_sl(b, VG_ST_CAP, h, 32)) == MP_NONE && mp_add(mem_sl(b, VG_ST_CAP, h + VG_ST_REC, m), m) == 1 {
-            vg_n_st_add = wadd(vg_n_st_add, 1);
-        }
-        h = h + VG_ST_REC + m;
-        i = i + 1;
-    }
-    i = 0;
-    h = qo;
-    while i < k fuel PR_MAXTX {
-        if h > VG_ST_CAP { px_exit(99); return 0; }
-        let s = mp_find(mem_sl(b, VG_ST_CAP, h, 32));
-        if s == MP_NONE {
-            vg_n_st_miss = wadd(vg_n_st_miss, 1);
-            vgb_st_missn(b, h, i, k, ver);
-            return 0;
-        }
-        pr_sel[i] = s;
-        h = vgb_st_next(b, h, ver);
-        i = i + 1;
-    }
-    pr_nsel = k;
-    // the leader's header fields, ours restored after
-    let fr = vt_fee_recipient;
-    let co = vt_ctx_on;
-    let ce = vt_ctx_epoch;
-    let cp = vt_ctx_pview;
-    mem_copy(vg_st_led, b + 66, 32);
-    vt_ctx_epoch = load64(b + 2);
-    vt_ctx_pview = load64(b + 18);
-    mem_copy(bufaddr(vt_ctx_leader), vg_st_led, 32);
-    vt_fee_recipient = b + 98;
-    vt_extra = b + 126;
-    vt_extra_n = xn;
-    vt_ctx_on = 0;
-    if vd_tr != 0 {
-        vd_tr_ev('y', load64(b + 10), k);
-    }
-    let t0 = sk_now_ms();
-    let v = pr_spec(parent, load64(b + 10), load64(b + 26), bufaddr(vg_st_dig));
-    if vd_tr != 0 {
-        vd_tr_ev('z', load64(b + 10), v);
-    }
-    vg_n_st_ms = wadd(vg_n_st_ms, wsub(sk_now_ms(), t0));
-    vt_fee_recipient = fr;
-    vt_extra_n = 0;
-    vt_ctx_on = co;
-    vt_ctx_epoch = ce;
-    vt_ctx_pview = cp;
-    pr_nsel = 0;
-    if v == 1 {
-        vg_n_st_built = wadd(vg_n_st_built, 1);
-        mem_copy(bufaddr(vg_st_ring) + 32 * (vg_st_ri % VG_ST_RING), bufaddr(vg_st_dig), 32);
-        vg_st_ri = wadd(vg_st_ri, 1);
-        vg_co_want(bufaddr(vg_st_dig), load64(b + 10), load64(b + 2));
-    } else {
-        vg_n_st_fail = wadd(vg_n_st_fail, 1);
-    }
-    return v;
-}
-
-@total @span(d, 32) fn vg_st_rebuilt(d: u64) -> u64 {
-    if vg_st_tx == 0 {
-        return 0;
-    }
-    let i = 0;
-    while i < VG_ST_RING fuel VG_ST_RING {
-        if mem_eq(bufaddr(vg_st_ring) + 32 * i, d, 32) == 1 {
-            return 1;
-        }
-        i = i + 1;
-    }
     return 0;
 }
 
@@ -4004,601 +3486,6 @@ fn vg_bp_slots() -> u64 {
     return hit;
 }
 
-// --- sub-blocks (TL_SUBBLK, tl to tl only) -----------------------------------
-//
-// TL_SUBBLK=<ms> (0 or unset: off) splits a block's build among the round's
-// vd_n participants by sender (node/propose.tl pr_sb_*). The leader, asked
-// to propose, sends its gossip peers (the "G" lines: tl validators only,
-// as tempo drops channel 6) a request (tag VG_SB_REQ, version 1: epoch,
-// view, parent view, timestamp, parent digest, leader key, fee recipient,
-// a zero word and the partition count np), then builds its own partition's
-// sub-block while the others build theirs. Participant i, on a request
-// from the leader, selects and executes partition i of its pool on that
-// parent with those header fields (pr_subblock, at most TL_SUBBLK_BUILD
-// ms, default VG_SB_BMS, each transaction recorded as a TL_PAR worker
-// records it: node/import.tl imp_sb_run) and sends the leader what
-// executed (tag VG_SB_BLK, version 1: epoch, view, parent digest, i, the
-// count, then per transaction its hash, the length of its bytes (always
-// sent), its record's length (0: none), the bytes and
-// the record, each padded to 8). The leader waits until every partition's
-// sub-block came, or TL_SUBBLK ms passed (node_propose returns 0
-// meanwhile and the voter asks again), not waiting for a partition that
-// missed the last VG_SB_MISS rounds (a validator that does not speak
-// this: a tempo node drops these messages). It then selects the missing
-// partitions itself and executes the union in build mode: sub-blocks in
-// the order (view + j) mod np, j = 0..np-1, each in its builder's order,
-// then its own selection. A record replays only while every read it made
-// answers the same on the leader's state (imp_sb_commit); anything else
-// executes there, and a transaction that does not import in the union is
-// struck as in any build. The sealed block is an ordinary block: its
-// digest, roots and receipts are the leader's execution's, and verifiers
-// import it as any other, so nothing a peer sends is taken on trust: a
-// wrong or withheld sub-block costs only what it would have added.
-const VG_SB_REQ = 0xf7;
-const VG_SB_BLK = 0xf8;
-const VG_SB_NMAX = 8;
-const VG_SB_CAP = 16711680;     // a sub-block's bytes (under net/peers.tl NP_CAP)
-const VG_SB_HDR = 72;           // 2 + 8 + 8 + 32 + 8 + 8, padded
-const VG_SB_TREC = 48;          // hash, bytes' length, record's length
-const VG_SB_BMS = 250;          // a builder's budget (ms)
-const VG_SB_MISS = 3;
-const VG_SB_XNS = 30000;        // a builder's first estimate (ns a transaction)
-var vg_sb_cfgd: u64;
-var vg_sb_on: u64;
-var vg_sb_ms: u64;              // the leader's wait
-var vg_sb_bms: u64;
-var vg_sb_cap: u64;
-var vg_sb_xns: u64;             // a builder's measured ns a transaction
-var vg_sb_v: u64;               // view + 1 of the round we lead (0: none)
-var vg_sb_par: [u8; 32];
-var vg_sb_t0: u64;
-var vg_sb_ts: u64;
-var vg_sb_np: u64;
-var vg_sb_got: u64;
-var vg_sb_len: [u64; VG_SB_NMAX];
-var vg_sb_miss: [u64; VG_SB_NMAX];
-var vg_sb_buf: u64;             // VG_SB_NMAX * VG_SB_CAP
-var vg_sb_tx: u64;              // VG_SB_CAP: what we send
-var vg_sb_rq: u64;              // VG_ST_CAP: the last request
-var vg_sb_rqn: u64;
-var vg_sb_rqhave: u64;
-var vg_sb_rqt: u64;
-var vg_sb_from: u64;            // the peer the request came from (the leader)
-var vg_sb_led: [u8; 32];
-var vg_sb_mark: [u64; MP_N];    // vg_sb_v of the union a slot went into
-var vg_sb_k1: [u8; 16] = "TL_SUBBLK=";
-var vg_sb_k2: [u8; 24] = "TL_SUBBLK_BUILD=";
-var vg_sb_k3: [u8; 16] = "TL_SUBBLK_CAP=";
-var vg_n_sb_req: u64;           // requests sent (rounds led)
-var vg_n_sb_rin: u64;           // requests received
-var vg_n_sb_built: u64;         // sub-blocks built and sent
-var vg_n_sb_btx: u64;           // their transactions
-var vg_n_sb_bms: u64;           // their build time (ms)
-var vg_n_sb_in: u64;            // sub-blocks received for our round
-var vg_n_sb_used: u64;          // of their transactions, in the union
-var vg_n_sb_union: u64;         // union transactions handed to the build
-var vg_n_sb_wait: u64;          // rounds sealed at the wait's end, short of a sub-block
-var vg_n_sb_late: u64;          // requests whose parent never came
-var vg_m_sb: [u8; 72] = " subblk req/rin/built/btx/bms/in/used/union/wait/late ";
-var vg_m_sb2: [u8; 32] = " subrec rep/rerun/norec ";
-var vg_n_sb_osel: u64;          // the leader's own selections for its unions
-var vg_n_sb_otake: u64;         // of those, in the union (no sub-block had them)
-var vg_m_sb3: [u8; 24] = " sublead sel/took ";
-
-fn vg_sb_cfg() -> u64 {
-    if vg_sb_cfgd == 0 {
-        vg_sb_init();
-    }
-    return vg_sb_on;
-}
-
-@once fn vg_sb_init() -> u64 {
-    if vg_sb_cfgd == 1 {
-        return 0;
-    }
-    vg_sb_cfgd = 1;
-    vg_sb_ms = imp_env(bufaddr(vg_sb_k1), 10, 0);
-    vg_sb_bms = imp_env(bufaddr(vg_sb_k2), 16, VG_SB_BMS);
-    vg_sb_cap = imp_env(bufaddr(vg_sb_k3), 14, 0);
-    vg_sb_xns = VG_SB_XNS;
-    if vg_sb_ms > 0 {
-        vg_sb_on = 1;
-        vg_sb_buf = nd_alloc(VG_SB_NMAX * VG_SB_CAP);
-        vg_sb_tx = nd_alloc(VG_SB_CAP);
-        vg_sb_rq = nd_alloc(VG_ST_CAP);
-    }
-    return 0;
-}
-
-// The parent's timestamp (ms), or U64_ALL when we lack it.
-fn vg_sb_pms(parent: u64) -> u64 {
-    let s = vt_find(parent);
-    if s != VT_NONE {
-        if s >= VT_N { rt_fatal(99); return 0; }   // vt_find: a slot or VT_NONE
-        return vt_ms[s];
-    }
-    if vt_have_tip == 1 && mem_eq(parent, bufaddr(vt_tip), 32) == 1 {
-        return vt_tip_ms;
-    }
-    return U64_ALL;
-}
-
-fn vg_sb_req_send(view: u64, parent: u64, ts: u64, np: u64) -> u64 {
-    let b = vgb_blk(3, VG_SB_CAP);
-    store8(b, VG_SB_REQ);
-    store8(b + 1, 1);
-    store64(b + 2, vt_ctx_epoch);
-    store64(b + 10, view);
-    store64(b + 18, vt_ctx_pview);
-    store64(b + 26, ts);
-    mem_copy(b + 34, parent, 32);
-    mem_copy(b + 66, bufaddr(vt_ctx_leader), 32);
-    mem_copy(b + 98, vt_fee_recipient, 20);
-    store64(b + 118, 0);
-    store64(b + 126, np);
-    vg_gb_flush();
-    return vg_gossip_send(mem_sl(b, VG_SB_CAP, 0, 134), 134);
-}
-
-fn vg_sb_req_in(p: u64, n: u64) -> u64 {
-    vg_n_sb_rin = wadd(vg_n_sb_rin, 1);
-    if vg_sb_cfg() == 0 || n < 134 || n > VG_ST_CAP || vt_ready == 0 || pr_ready == 0 {
-        return 0;
-    }
-    mem_copy(vgb_blk(4, VG_ST_CAP), p, n);
-    vg_sb_rqn = n;
-    vg_sb_from = np_from;
-    vg_sb_rqhave = 1;
-    vg_sb_rqt = sk_now_ms();
-    vg_sb_try();
-    return 0;
-}
-
-// A builder's cap: TL_SUBBLK_CAP, else what its budget executes at its
-// measured rate.
-fn vg_sb_bcap() -> u64 {
-    if vg_sb_cap > 0 {
-        return vg_sb_cap;
-    }
-    if vg_sb_xns == 0 {
-        return 0;
-    }
-    return wadd(wmul(vg_sb_bms, 1000000) / vg_sb_xns, 64);
-}
-
-// Our partition's sub-block of the request at vg_sb_rq (the header fields
-// of vg_sb_req_send) into o: its length, or 0.
-@span(o, VG_SB_CAP) fn vg_sb_build(o: u64) -> u64 {
-    let b = vgb_blk(4, VG_ST_CAP);
-    let np = load64(b + 126);
-    let parent = b + 34;
-    let bm = vt_build_ms;
-    let sm = vt_sel_ms;
-    vt_extra_n = 0;
-    vt_build_ms = vg_sb_bms;
-    vt_sel_ms = vg_sb_bms / 3;
-    pr_sb_np = np;
-    if vd_me >= 64 { px_exit(99); return 0; }   // vg_sb_try and vg_sb_lead keep vd_me < VG_SB_NMAX
-    pr_sb_mask = 1 << vd_me;
-    pr_sb_cap = vg_sb_bcap();
-    let t0 = sk_now_ms();
-    let v = pr_subblock(parent, load64(b + 10), load64(b + 26));
-    let dt = wsub(sk_now_ms(), t0);
-    pr_sb_np = 0;
-    pr_sb_cap = 0;
-    vt_build_ms = bm;
-    vt_sel_ms = sm;
-    if v != 1 {
-        pr_nsel = 0;
-        return 0;
-    }
-    vg_n_sb_bms = wadd(vg_n_sb_bms, dt);
-    let k = pr_nsel;
-    if k >= 256 {
-        let x = wmul(dt, 1000000) / k;
-        if x > 0 {
-            vg_sb_xns = wadd(wmul(vg_sb_xns, 3), x) / 4;
-        }
-    }
-    return vg_sb_write(b, o, k);
-}
-
-// The executed selection (pr_sel, records by the same index) written as
-// the sub-block for request b into o: its length.
-@span(b, VG_ST_CAP, o, VG_SB_CAP) fn vg_sb_write(b: u64, o: u64, k: u64) -> u64 {
-    let parent = b + 34;
-    store8(o, VG_SB_BLK);
-    store8(o + 1, 1);
-    store64(o + 2, load64(b + 2));
-    store64(o + 10, load64(b + 10));
-    mem_copy(o + 18, parent, 32);
-    store64(o + 50, vd_me);
-    store64(o + 66, 0);
-    let q = VG_SB_HDR;
-    let i = 0;
-    while i < k && i < PR_MAXTX fuel PR_MAXTX {
-        if q > VG_SB_CAP { rt_fatal(99); return 0; }   // each record is checked to fit
-        let s = pr_sel[i];
-        if s >= MP_N { rt_fatal(99); return 0; }       // pr_sel holds pool slots
-        // always with its bytes: the leader may never have had it (its
-        // sender is in our partition, so the RPC that took it need not be
-        // the leader's), and one it lacks it leaves out of the union, with
-        // every later nonce of that sender
-        let bl = mp_len[s];
-        let rl = imp_sb_rln[i];
-        if bl > VG_SB_CAP || rl > VG_SB_CAP {
-            break;
-        }
-        let need = VG_SB_TREC + ((bl + 7) & 18446744073709551608) + ((rl + 7) & 18446744073709551608);
-        if q + need > VG_SB_CAP {
-            break;
-        }
-        rlp_copy(mem_sl(o, VG_SB_CAP, q, 32), mp_hash_of(s), 32);
-        store64(mem_sl(o, VG_SB_CAP, q + 32, 8), bl);
-        store64(mem_sl(o, VG_SB_CAP, q + 40, 8), rl);
-        q = q + VG_SB_TREC;
-        if bl > 0 {
-            mem_copy(mem_sl(o, VG_SB_CAP, q, bl), mp_raw[s], bl);
-            q = q + ((bl + 7) & 18446744073709551608);
-        }
-        if rl > 0 {
-            mem_copy(mem_sl(o, VG_SB_CAP, q, rl), wsub(wadd(imp_sb_rbuf, imp_sb_rof[i]), 1), rl);
-            q = q + ((rl + 7) & 18446744073709551608);
-        }
-        i = i + 1;
-    }
-    store64(o + 58, i);
-    pr_nsel = 0;
-    vg_n_sb_btx = wadd(vg_n_sb_btx, i);
-    return q;
-}
-
-// Builds and sends our partition's sub-block for the waiting request once
-// its parent is here.
-fn vg_sb_try() -> u64 {
-    if vg_sb_rqhave == 0 {
-        return 0;
-    }
-    let b = vgb_blk(4, VG_ST_CAP);
-    let np = load64(b + 126);
-    if load64(b + 118) != 0 || vg_sb_rqn < 134 || np < 2 || np > VG_SB_NMAX || np != vd_n || vd_me >= np {
-        vg_sb_rqhave = 0;
-        return 0;
-    }
-    if vg_sb_pms(b + 34) == U64_ALL {
-        if sk_now_ms() > wadd(vg_sb_rqt, VG_ST_WAIT_MS) {
-            vg_sb_rqhave = 0;
-            vg_n_sb_late = wadd(vg_n_sb_late, 1);
-        }
-        return 0;
-    }
-    vg_sb_rqhave = 0;
-    let li = vg_sb_from;
-    if li >= np_n || li == np_me {
-        return 0;
-    }
-    // the leader's header fields, ours restored after
-    let co = vt_ctx_on;
-    let ce = vt_ctx_epoch;
-    let cp = vt_ctx_pview;
-    let fr = vt_fee_recipient;
-    vt_fee_recipient = b + 98;
-    mem_copy(vg_sb_led, b + 66, 32);
-    vt_ctx_epoch = load64(b + 2);
-    vt_ctx_pview = load64(b + 18);
-    mem_copy(bufaddr(vt_ctx_leader), vg_sb_led, 32);
-    vt_ctx_on = 0;
-    let tx = vgb_blk(3, VG_SB_CAP);
-    let n = vg_sb_build(tx);
-    vt_fee_recipient = fr;
-    vt_ctx_on = co;
-    vt_ctx_epoch = ce;
-    vt_ctx_pview = cp;
-    if n == 0 {
-        return 0;
-    }
-    vg_n_sb_built = wadd(vg_n_sb_built, 1);
-    vg_gb_flush();
-    np_send(li, 6, 0, mem_sl(tx, VG_SB_CAP, 0, n), n);
-    return 1;
-}
-
-// A sub-block's layout checked: 1 when every transaction's lengths stay
-// inside its n bytes.
-@span(p, n) fn vg_sb_ok(p: u64, n: u64) -> u64 {
-    if n < VG_SB_HDR || n > VG_SB_CAP {
-        return 0;                       // vg_sb_blk_in checked both
-    }
-    let k = load64(p + 58);
-    if k > PR_MAXTX {
-        return 0;
-    }
-    let q = VG_SB_HDR;
-    let i = 0;
-    while i < k fuel PR_MAXTX {
-        if q > n || n - q < VG_SB_TREC {
-            return 0;
-        }
-        let bl = load64(mem_sl(p, n, q + 32, 8));
-        let rl = load64(mem_sl(p, n, q + 40, 8));
-        if bl > MP_MAXTX || rl > VG_SB_CAP {
-            return 0;
-        }
-        q = q + VG_SB_TREC + ((bl + 7) & 18446744073709551608) + ((rl + 7) & 18446744073709551608);
-        if q > n {
-            return 0;
-        }
-        i = i + 1;
-    }
-    return 1;
-}
-
-@span(p, n) fn vg_sb_blk_in(p: u64, n: u64) -> u64 {
-    if vg_sb_cfg() == 0 || n < VG_SB_HDR || n > VG_SB_CAP || vg_sb_v == 0 {
-        return 0;
-    }
-    if wadd(load64(p + 10), 1) != vg_sb_v || mem_eq(p + 18, bufaddr(vg_sb_par), 32) == 0 {
-        return 0;
-    }
-    let part = load64(p + 50);
-    if part >= vg_sb_np || part == vd_me {
-        return 0;
-    }
-    if part >= VG_SB_NMAX { rt_fatal(99); return 0; }   // vg_sb_len[part] traps past VG_SB_NMAX
-    if vg_sb_len[part] != 0 || vg_sb_ok(p, n) == 0 {
-        return 0;
-    }
-    mem_copy(vgb_blk(8 + part, VG_SB_CAP), p, n);
-    vg_sb_len[part] = n;
-    vg_sb_got = wadd(vg_sb_got, 1);
-    vg_n_sb_in = wadd(vg_n_sb_in, 1);
-    return 0;
-}
-
-// The leader's round: 0 while it waits for the sub-blocks (the request
-// sent and its own sub-block built on the first call), 1 to seal the
-// union, 2 to build as usual.
-@span(parent, 32) fn vg_sb_lead(parent: u64, view: u64, ts: u64) -> u64 {
-    if vg_sb_v != wadd(view, 1) || mem_eq(bufaddr(vg_sb_par), parent, 32) == 0 {
-        let pms = vg_sb_pms(parent);
-        if pms == U64_ALL {
-            return 2;
-        }
-        vg_sb_v = wadd(view, 1);
-        mem_copy(bufaddr(vg_sb_par), parent, 32);
-        vg_sb_t0 = sk_now_ms();
-        vg_sb_np = vd_n;
-        vg_sb_got = 0;
-        let i = 0;
-        while i < VG_SB_NMAX fuel VG_SB_NMAX {
-            vg_sb_len[i] = 0;
-            i = i + 1;
-        }
-        vg_sb_ts = ts;
-        if vg_sb_ts <= pms {
-            vg_sb_ts = wadd(pms, 1);
-        }
-        vg_sb_req_send(view, parent, vg_sb_ts, vg_sb_np);
-        vg_n_sb_req = wadd(vg_n_sb_req, 1);
-        // our own, from the request we sent (still in vg_sb_tx)
-        let b = vgb_blk(4, VG_ST_CAP);
-        rlp_copy(mem_sl(b, VG_ST_CAP, 0, 134), mem_sl(vgb_blk(3, VG_SB_CAP), VG_SB_CAP, 0, 134), 134);
-        vg_sb_rqhave = 0;
-        if vd_me >= VG_SB_NMAX { px_exit(99); return 0; }   // vg_sb_len[vd_me] traps past VG_SB_NMAX
-        vg_sb_len[vd_me] = vg_sb_build(vgb_blk(8 + vd_me, VG_SB_CAP));
-        return 0;
-    }
-    if vg_sb_np > VG_SB_NMAX { px_exit(99); return 0; }   // the loop below traps past VG_SB_NMAX
-    let q = 0;
-    let due = 0;
-    while q < vg_sb_np && q < VG_SB_NMAX fuel VG_SB_NMAX {
-        if q != vd_me && vg_sb_len[q] == 0 && vg_sb_miss[q] < VG_SB_MISS {
-            due = wadd(due, 1);
-        }
-        q = q + 1;
-    }
-    if due == 0 {
-        return 1;
-    }
-    if sk_now_ms() >= wadd(vg_sb_t0, vg_sb_ms) {
-        vg_n_sb_wait = wadd(vg_n_sb_wait, 1);
-        return 1;
-    }
-    return 0;
-}
-
-// Record h of sub-block b (vg_sb_ok checked every record of a received
-// one, vg_sb_write wrote ours): its bytes' and its record's lengths.
-@span(b, VG_SB_CAP) fn vgb_sb_bl(b: u64, h: u64) -> u64 {
-    if h > VG_SB_CAP { rt_fatal(99); return 0; }
-    let bl = load64(mem_sl(b, VG_SB_CAP, h + 32, 8));
-    if bl > VG_SB_CAP { rt_fatal(99); return 0; }
-    return bl;
-}
-
-@span(b, VG_SB_CAP) fn vgb_sb_rl(b: u64, h: u64) -> u64 {
-    if h > VG_SB_CAP { rt_fatal(99); return 0; }
-    let rl = load64(mem_sl(b, VG_SB_CAP, h + 40, 8));
-    if rl > VG_SB_CAP { rt_fatal(99); return 0; }
-    return rl;
-}
-
-// The young transactions sub-block q carries that our pool lacks, added.
-fn vg_sb_add(q: u64) -> u64 {
-    if q >= VG_SB_NMAX { rt_fatal(99); return 0; }   // callers pass q < vg_sb_np <= VG_SB_NMAX
-    let b = vgb_blk(8 + q, VG_SB_CAP);
-    let k = load64(b + 58);
-    if k > PR_MAXTX { rt_fatal(99); return 0; }     // the loop below traps past PR_MAXTX
-    let h = VG_SB_HDR;
-    let i = 0;
-    while i < k fuel PR_MAXTX {
-        if h > VG_SB_CAP { rt_fatal(99); return 0; }
-        let bl = vgb_sb_bl(b, h);
-        let rl = vgb_sb_rl(b, h);
-        if bl > 0 && mp_find(mem_sl(b, VG_SB_CAP, h, 32)) == MP_NONE {
-            mp_add(mem_sl(b, VG_SB_CAP, h + VG_SB_TREC, bl), bl);
-        }
-        h = h + VG_SB_TREC + ((bl + 7) & 18446744073709551608) + ((rl + 7) & 18446744073709551608);
-        i = i + 1;
-    }
-    return 0;
-}
-
-// Sub-block q's transactions appended to pr_sel with their records (the
-// ones our pool holds, not in the union yet, of partition q when we know
-// their sender).
-fn vg_sb_append(q: u64) -> u64 {
-    if q >= VG_SB_NMAX { rt_fatal(99); return 0; }   // callers pass q < vg_sb_np <= VG_SB_NMAX
-    let b = vgb_blk(8 + q, VG_SB_CAP);
-    let k = load64(b + 58);
-    if k > PR_MAXTX { rt_fatal(99); return 0; }     // the loop below traps past PR_MAXTX
-    let h = VG_SB_HDR;
-    let m0 = pr_nsel;
-    let i = 0;
-    while i < k fuel PR_MAXTX {
-        if h > VG_SB_CAP { rt_fatal(99); return 0; }
-        let bl = vgb_sb_bl(b, h);
-        let rl = vgb_sb_rl(b, h);
-        let s = mp_find(mem_sl(b, VG_SB_CAP, h, 32));
-        let took = 1;
-        if s != MP_NONE {
-            if s >= MP_N { rt_fatal(99); return 0; }   // mp_find: a slot or MP_NONE
-            if vg_sb_mark[s] != vg_sb_v && (pr_hs[s] != 1 || pr_sb_of(pr_from_at(s), vg_sb_np) == q) {
-                let rk = 0;
-                if rl > 0 {
-                    rk = mem_sl(b, VG_SB_CAP, h + VG_SB_TREC + ((bl + 7) & 18446744073709551608), rl);
-                }
-                took = pr_sb_take(s, rk);
-                if took != 0 {
-                    vg_sb_mark[s] = vg_sb_v;
-                }
-            }
-        }
-        if took == 0 {
-            break;
-        }
-        h = h + VG_SB_TREC + ((bl + 7) & 18446744073709551608) + ((rl + 7) & 18446744073709551608);
-        i = i + 1;
-    }
-    if q != vd_me {
-        vg_n_sb_used = wadd(vg_n_sb_used, wsub(pr_nsel, m0));
-    }
-    return 0;
-}
-
-var vg_sb_own: [u64; PR_MAXTX];
-
-// The transactions partition q's sub-block carries (0: none came).
-fn vg_sb_count(q: u64) -> u64 {
-    if q >= VG_SB_NMAX { rt_fatal(99); return 0; }   // callers pass q < vg_sb_np <= VG_SB_NMAX
-    if vg_sb_len[q] == 0 {
-        return 0;
-    }
-    let b = vgb_blk(8 + q, VG_SB_CAP);
-    return load64(b + 58);
-}
-
-// Seals the union of our round's sub-blocks: 1 with the digest at out.
-@span(parent, 32, out, 32) fn vg_sb_seal(parent: u64, view: u64, out: u64) -> u64 {
-    let np = vg_sb_np;
-    if np == 0 || np > VG_SB_NMAX {
-        return 0;
-    }
-    let q = 0;
-    while q < np fuel VG_SB_NMAX {
-        if vg_sb_len[q] != 0 {
-            vg_sb_miss[q] = 0;
-            if q != vd_me {
-                vg_sb_add(q);
-            }
-        } else if q != vd_me && vg_sb_miss[q] < 1000 {
-            vg_sb_miss[q] = wadd(vg_sb_miss[q], 1);
-        }
-        q = q + 1;
-    }
-    if vg_st_on == 1 {
-        vt_build_ms = vg_st_ms;
-        vt_stream = 1;
-    }
-    // Selected here: the partitions no sub-block covers, and those whose
-    // sub-block came short of a builder's cap. A pool past TL_GOSSIP_DEEP
-    // stops gossiping its own clients' transactions and, holding, drops
-    // peers' copies (node/val_rpc.tl vr_backlog): it then holds the
-    // senders of every partition sent to it, the partition's builder
-    // does not, and only a leader takes them, as main's does. Ours go
-    // after the sub-blocks, those a sub-block took once (vg_sb_mark).
-    pr_sb_np = np;
-    pr_sb_mask = 0;
-    let bc = vg_sb_bcap();
-    let nm = 0;
-    q = 0;
-    while q < np fuel VG_SB_NMAX {
-        if vg_sb_len[q] == 0 || bc == 0 || vg_sb_count(q) < bc {
-            pr_sb_mask = pr_sb_mask | (1 << q);
-            if nm < VG_SB_NMAX {
-                nm = nm + 1;
-            }
-        }
-        q = q + 1;
-    }
-    if bc > U64_ALL / VG_SB_NMAX {
-        px_exit(70);
-    }
-    pr_sb_cap = bc * nm;
-    if nm == 0 {
-        pr_sb_cap = 1;
-    }
-    let ok = vgl_pr_begin(parent, view, vg_sb_ts);
-    pr_sb_np = 0;
-    pr_sb_cap = 0;
-    if ok == 0 {
-        vt_stream = 0;
-        return 0;
-    }
-    let own = 0;
-    if nm > 0 {
-        own = pr_nsel;
-        vg_n_sb_osel = wadd(vg_n_sb_osel, own);
-    }
-    let i = 0;
-    while i < own && i < PR_MAXTX fuel PR_MAXTX {
-        vg_sb_own[i] = pr_sel[i];
-        i = i + 1;
-    }
-    pr_sb_ustart();
-    let j = 0;
-    while j < np fuel VG_SB_NMAX {
-        q = wadd(view, j) % np;
-        if vg_sb_len[q] != 0 {
-            vg_sb_append(q);
-        }
-        j = j + 1;
-    }
-    i = 0;
-    while i < own && i < PR_MAXTX fuel PR_MAXTX {
-        let s = vg_sb_own[i];
-        if s < MP_N && vg_sb_mark[s] != vg_sb_v {
-            if pr_sb_take(s, 0) == 0 {
-                break;
-            }
-            vg_sb_mark[s] = vg_sb_v;
-            vg_n_sb_otake = wadd(vg_n_sb_otake, 1);
-        }
-        i = i + 1;
-    }
-    imp_sb_n = pr_nsel;
-    vg_n_sb_union = wadd(vg_n_sb_union, pr_nsel);
-    if vg_st_on == 1 {
-        vg_st_send(view);
-    }
-    pr_sb_union = 1;
-    let r = vgl_pr_end(ok, parent, view, out);
-    pr_sb_union = 0;
-    imp_sb_n = 0;
-    vt_stream = 0;
-    return r;
-}
-
 // --- devp2p (net/dpeers.tl) ---------------------------------------------------------
 
 var vg_dl: [u8; 512];
@@ -4760,15 +3647,12 @@ fn node_idle(now: u64) -> u64 {
     }
     // the stored block's receipt logs, encoded off the commit path
     lz_pend_step(LZ_IDLE_TX);
-    vg_co_send();
     if dw_on == 1 {
         dw_set_head(vgc_v32(VT_N), vt_tip_num);
         dw_poll(now);
     }
-    vg_st_try();
     vg_bp_slots();
     let pbh = pb_idle();             // TL_BP=1: a speculative child's parts (node/pr_bp.tl): 1 while it streams
-    vg_sb_try();
     // the gossip batch going out, once it is VG_GB_MS old
     if vg_gbn > 2 && now >= vg_gbt && now - vg_gbt >= VG_GB_MS {
         vg_gb_flush();
@@ -4849,14 +3733,12 @@ fn vg_spec_cut() -> u64 {
 // latest whatever its number (comparing the views alone kept every
 // speculative build off from an epoch's boundary until its views passed
 // the last epoch's: 120-height epochs on four tl validators at 30k tx/s
-// built every proposal inline). With the overlap (vg_co) a different block
-// of the same view replaces the one a rebuilt stream forked on.
+// built every proposal inline).
 fn vg_spec_want(digest: u64, v: u64) -> u64 {
-    // sub-block rounds build on the leader's request instead
-    if v == U64_ALL || vg_spec == 0 || vg_inrun == 0 || vg_spec_fed() == 0 || vg_sb_cfg() == 1 {
+    if v == U64_ALL || vg_spec == 0 || vg_inrun == 0 || vg_spec_fed() == 0 {
         return 0;
     }
-    if sx_hook_epoch < vg_sp_epoch || (sx_hook_epoch == vg_sp_epoch && vg_sp_any == 1 && (v < vg_sp_pview || (v == vg_sp_pview && (vg_co == 0 || mem_eq(bufaddr(vg_sp_par), digest, 32) == 1)))) {
+    if sx_hook_epoch < vg_sp_epoch || (sx_hook_epoch == vg_sp_epoch && vg_sp_any == 1 && v <= vg_sp_pview) {
         return 0;
     }
     vg_sp_any = 1;
@@ -5055,9 +3937,6 @@ fn vg_inf_pub() -> u64 {
         return 0;
     }
     q = vg_nv(1, q);
-    if vg_st_rebuilt(digest) == 1 {
-        vg_n_st_hit = wadd(vg_n_st_hit, 1);
-    }
     if vd_tr != 0 {
         vd_tr_ev('v', sx_hook_view, 0);
     }
@@ -5341,41 +4220,10 @@ var vg_pa_ms: u64;
     // before it selects (node/spv.tl spv_drain; TL_SPLITVAL's consensus
     // process only)
     spv_drain();
-    let sbr = 2;
-    if what == 0 && vd_n > 1 && vd_n <= VG_SB_NMAX && vd_me < vd_n && (vg_g_all == 1 || vg_g_n > 0) && vg_sb_cfg() == 1 {
-        sbr = vg_sb_lead(parent, view, ts_ms);
-        if sbr == 0 {
-            vt_extra_n = 0;
-            return 0;
-        }
-    }
-    let r = 0;
-    if sbr != 1 {
-        vg_co_wait(view);
-    }
     pb_now = 1;                      // TL_BP=1: the build below sends its parts as it executes (node/pr_bp.tl)
-    if sbr == 1 {
-        r = vg_sb_seal(parent, view, out);
-    } else if vg_st_on == 1 && pr_fx_take(parent, view, ts_ms, out) == 1 {
-        // a speculative child already built it: nothing to stream
-        vt_n_propose = wadd(vt_n_propose, 1);
-        r = 1;
-    } else if vg_st_on == 1 {
-        // streamed: the selection goes to the tempolang peers before we
-        // execute it, so they rebuild the block while we do
-        vt_build_ms = vg_st_ms;
-        vt_stream = 1;
-        let b = vgl_pr_begin(parent, view, ts_ms);
-        if b != 0 {
-            vg_st_send(view);
-            r = vgl_pr_end(b, parent, view, out);
-        }
-        vt_stream = 0;
-    } else {
-        pr_fx_dd = 1;                // the child's overlay loaded after the broadcast below
-        r = vgl_vt_node_propose(parent, view, ts_ms, out);
-        pr_fx_dd = 0;
-    }
+    pr_fx_dd = 1;                    // the child's overlay loaded after the broadcast below
+    let r = vgl_vt_node_propose(parent, view, ts_ms, out);
+    pr_fx_dd = 0;
     pb_end();                        // (a stream its build left open: aborted)
     vt_extra_n = 0;
     if r != 1 {
@@ -6357,12 +5205,5 @@ fn node_sync(tip: u64, now: u64) -> u64 {
     st_cp32(out32, r);
     return 1;
 }
-// node/propose.tl's build session, through these wrappers.
-session Build {
-    -> Selected by vgl_pr_begin;
-    Selected -> by vgl_pr_end;
-}
-@span(parent, 32) fn vgl_pr_begin(parent: u64, view: u64, ts_ms: u64) -> Selected { return pr_begin(parent, view, ts_ms); }
-@after(pr_fee_own) @span(parent, 32, out, 32) fn vgl_pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 { return pr_end(b, parent, view, out); }
 @trusted("store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { vt_settle(VT_DS_SLOAD); return state_sload(addr20, slot32, out32); }
 @trusted("node/val_rpc.tl's vr_anchor of the vt_tip_len block bytes at vt_tip_raw (the voter's tip block, a pointer without a span)") fn vgl_vr_anchor(raw: u64, n: u64) -> u64 { return vr_anchor(raw, n); }

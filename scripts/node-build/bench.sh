@@ -27,9 +27,7 @@
 #      TASKSET (a CPU list the bench runs on, e.g. 0-3), VERBOSE, PIPE (1:
 #      the selection in its own process while the build runs, 2: also
 #      conflict groups for the PAR workers; docs/ARCHITECTURE.md
-#      "Pipelined building"; default 0), SB (partitions: each block built as
-#      SB sub-blocks by sender, then their union sealed with their records,
-#      node/val_glue.tl vg_sb_*; prints an "SB" line; default 0), SEAL (1, with PIPE: the roots, seal
+#      "Pipelined building"; default 0), SEAL (1, with PIPE: the roots, seal
 #      and finalization in a sealer process, one block behind the executor;
 #      "Deferred sealing"; default 1, 0 seals in the executor), BH (1 or 2:
 #      a quarter of the transfers go to a contract reading its parent's hash
@@ -171,12 +169,12 @@ TS=; [ -n "${TASKSET:-}" ] && TS="taskset -c $TASKSET"
 [ "$PAR" -gt 0 ] && TS="env TL_PAR=$PAR $TS"
 [ "${XE:-0}" != 0 ] && TS="env TL_XE=$XE $TS"
 [ "$BR3" = 0 ] || TS="env TL_FULL_R3=1 $TS"
-$TS "$NB" "$BMS" "$FEED" "$RCW" "$BLOCKS" 0 "$PIPE" 0 "$SEAL" "${SB:-0}" < "$IN" > "$W/out" 2> "$W/err" || { echo "bench: node_build failed: $(tail -3 "$W/err")" >&2; tail -3 "$W/out" >&2; exit 1; }
+$TS "$NB" "$BMS" "$FEED" "$RCW" "$BLOCKS" 0 "$PIPE" 0 "$SEAL" < "$IN" > "$W/out" 2> "$W/err" || { echo "bench: node_build failed: $(tail -3 "$W/err")" >&2; tail -3 "$W/out" >&2; exit 1; }
 [ "${VERBOSE:-0}" = 1 ] && grep '^nb ' "$W/out"
 grep '^nb fail' "$W/out" >&2 || :
 grep '^RESULT' "$W/out"
 if [ "$CHECK" = 1 ]; then
-  $TS "$NB" "$BMS" "$FEED" "$RCW" "$BLOCKS" 1 "$PIPE" 0 "$SEAL" "${SB:-0}" < "$IN" > "$W/chain.raw" 2> "$W/err" || { echo "bench: chain run failed" >&2; exit 1; }
+  $TS "$NB" "$BMS" "$FEED" "$RCW" "$BLOCKS" 1 "$PIPE" 0 "$SEAL" < "$IN" > "$W/chain.raw" 2> "$W/err" || { echo "bench: chain run failed" >&2; exit 1; }
   # genesis lines, the funding slots, then B/R per block
   { sh src-tl/node/genesis.sh "$W/genesis.json" - | grep -v '^E ' | awk -v gl="$GAS_LIMIT" '$1 == "G" { $4 = gl } { print }'; grep '^[ASBR] ' "$W/chain.raw"; } > "$W/chain.tmp"
   # PREWARM=1: the validator's mempool holds the transactions first (U 2:
