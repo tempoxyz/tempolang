@@ -3428,7 +3428,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/hash.tl` | `w_keccak` | raw stores of the 32-byte digest into the WORD at d |
 | `src-tl/exec/logs.tl` | `lg_h` | lg_heap is 0 or the LG_HEAP-byte mapping lg_init made (its only assignment); halts on 0 |
 | `src-tl/exec/logs.tl` | `lg_t` | lg_tab is 0 or the LG_TABB-byte mapping lg_init made (its only assignment); halts on 0 |
-| `src-tl/exec/logs.tl` | `lg_cp` | passes out + off and lg_h() + h, n bytes each, inside the checked ranges: off + n <= cap and h + n <= LG_HEAP |
 | `src-tl/exec/logs.tl` | `lg_stkw` | cf_stk is 0 or ev_frame_enter's stack base, with 32 * 2048 bytes above it (EV_STKB); halts on cf_stk == 0, t >= 4, j >= 4 or unless 3 + t <= cf_sp <= 1024, so ev_a(2 + t) = cf_stk + 32 * (cf_sp - 3 - t) is a 32-byte slot of that stack |
 | `src-tl/exec/logs.tl` | `lg_rp` | hp + len <= LG_HEAP, checked: the record lies inside lg_h()'s LG_HEAP bytes; halts otherwise |
 | `src-tl/exec/logs.tl` | `lg_o` | lg_out is 0 or the LG_HEAP-byte mapping lg_init made (its only assignment); halts on 0 |
@@ -3437,6 +3436,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/node_adapter.tl` | `na_bh_get` | node/iface.tl's if_bh_get: block n's hash from the ring into the 32 bytes at out32 |
 | `src-tl/exec/node_adapter.tl` | `na_extra` | if_extra..+if_extra_len is the extra-data field of the header import.tl decoded (both set together, before exec_block_end); halts unless l is that length and a non-empty field has a pointer |
 | `src-tl/exec/node_adapter.tl` | `na_np_committee` | node/pc.tl's np_init and the generated committee entry: the np 32-byte keys at a + off of the header's extra data, a zeroed np_tw word as the sender |
+| `src-tl/exec/par_ahead.tl` | `sx_bytes_copy` | passes its n-byte destination and source |
 | `src-tl/exec/par_ahead.tl` | `pax_g_tab` | pax_tab is 0 or the nd_shm map pax_init makes (its only assignment) of PAX_REG0 + w * PAX_WREG bytes, at least PAX_TABW * 8; halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_g_off` | pax_off is 0, pax_init's rt_alloc(16 * 65536) or a worker's pax_stg + p * PAX_SSZ + PAX_STAGE (the 16 * 65536 slot bytes ending its PAX_SSZ staging buffer); halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_g_bn` | pax_bn is 0 or pax_init's rt_alloc(8 * 65536) (its only assignment); halts on 0 |
@@ -3485,7 +3485,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/state.tl` | `sx_rsort` | sx_rs_init allocates the 8388608-byte scratch and 8192-byte counts once (their only assignments), then passes them with the 8n-byte span p as nb = 8n <= 8388608 |
 | `src-tl/exec/state.tl` | `sx_wset64` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_heapb` | sx_heap is 0 or the SX_HEAP-byte state heap sx_init made; halts on 0 |
-| `src-tl/exec/state.tl` | `sx_bytes_copy` | passes its n-byte destination and source |
 | `src-tl/exec/state.tl` | `sx_ahash_of` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_ah` | raw load: sx_ahash holds SX_AMASK + 1 words |
 | `src-tl/exec/state.tl` | `sx_ah_set` | raw store: sx_ahash holds SX_AMASK + 1 words |

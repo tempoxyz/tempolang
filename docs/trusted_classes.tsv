@@ -388,7 +388,6 @@ src-tl/exec/forks.tl	fk_alloc8	arena_alloc	regions
 src-tl/exec/hash.tl	w_keccak	region_param	regions
 src-tl/exec/logs.tl	lg_h	region_global	regions
 src-tl/exec/logs.tl	lg_t	region_global	regions
-src-tl/exec/logs.tl	lg_cp	region_param	regions
 src-tl/exec/logs.tl	lg_stkw	region_global	regions
 src-tl/exec/logs.tl	lg_rp	region_global	regions
 src-tl/exec/logs.tl	lg_o	region_global	regions
@@ -445,7 +444,7 @@ src-tl/exec/state.tl	sx_lw_set	region_param	regions
 src-tl/exec/state.tl	sx_rsort	arena_alloc	regions
 src-tl/exec/state.tl	sx_wset64	region_param	regions
 src-tl/exec/state.tl	sx_heapb	region_global	regions
-src-tl/exec/state.tl	sx_bytes_copy	byte_loop	crypto
+src-tl/exec/par_ahead.tl	sx_bytes_copy	byte_loop	crypto
 src-tl/exec/state.tl	sx_ahash_of	region_param	regions
 src-tl/exec/state.tl	sx_ah	region_global	regions
 src-tl/exec/state.tl	sx_ah_set	region_global	regions
