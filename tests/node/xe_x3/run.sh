@@ -207,6 +207,13 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
   TL_XE=3 TL_XE3_ARRIVAL=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.b" || f "$inp: TL_XE=3 arrival-order chain run failed"
   TL_XE=3 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.p" || f "$inp: TL_XE=3 chain run failed"
   [ -s "$W/$inp.a" ] || f "$inp: empty chain"
+  # a TL_XE that names no mode: refused at the start (src-tl/xe/xe_nb.tl
+  # xe_mode_env), not run as another mode
+  if [ "$inp" = txg ]; then
+    if TL_XE=5 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" > "$W/$inp.bad" 2>&1; then f "$inp: TL_XE=5 (no mode) ran: $(grep -c '^B ' "$W/$inp.bad") blocks"
+    elif grep -q '^xe: TL_XE=5 is not a mode (0-4): refused' "$W/$inp.bad"; then echo "xe_x3: $inp: TL_XE=5 (no mode) refused at the start"
+    else f "$inp: TL_XE=5 (no mode) failed without the refusal: $(tail -n 2 "$W/$inp.bad" | tr '\n' ' ')"; fi
+  fi
   if cmp -s "$W/$inp.a" "$W/$inp.b"; then echo "xe_x3: $inp: arrival order: chains identical ($(grep -c '^B ' "$W/$inp.a") blocks)"; else f "$inp: the TL_XE=3 TL_XE3_ARRIVAL=1 chain differs: $(cmp "$W/$inp.a" "$W/$inp.b" 2>&1 | head -1)"; fi
   if [ "$(kv x3_gen "$r")" = 0 ]; then
     cmp -s "$W/$inp.a" "$W/$inp.p" && echo "xe_x3: $inp: every transaction hot: chains identical" || f "$inp: every transaction hot, yet the TL_XE=3 chain differs"
