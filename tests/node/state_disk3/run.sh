@@ -368,7 +368,13 @@ fi
 # layer not streamed) caught too. One stream run with TL_D3X_LOG=1 prints
 # the stager's X lines (an entry's, a merge's, a settle's), at least one
 # for each merge and settle the last stx line counts (the run goes on
-# after it). XREST_ONLY=1: only these.
+# after it). TL_D3X_SETTLE unset picks per restart (stream at few layers,
+# node/state_disk3_r3.tl d3s_xmode): alike, at 1 and 2 workers. Paced
+# restarts (TL_D3_R3_XWAIT=1, the node's default past a MiB budget: past the
+# budget a restart waits for no merge in flight and few layers or an
+# adoption, d3s_xready) with a merge every block: alike, some restarts
+# waited a close or more (stx xwaited=), and the restart line carries its
+# mode and timings. XREST_ONLY=1: only these.
 xrest_one() { # tag env...
   local t=$1; shift
   "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
@@ -384,11 +390,21 @@ xrest_one() { # tag env...
 xrest_runs() {
   for R in 1 2; do
     for s in 1 2; do
-      xrest_one "stager restart R=$R" TL_D3_R3_W=$R
+      xrest_one "stager restart R=$R" TL_D3_R3_W=$R TL_D3X_SETTLE=merge
     done
   done
   for s in 1 2; do
-    xrest_one "stager restart R=2 TL_D3_MERGE_K=1" TL_D3_R3_W=2 TL_D3_MERGE_K=1 TL_V2_RECHECK=1
+    xrest_one "stager restart R=2 TL_D3_MERGE_K=1" TL_D3_R3_W=2 TL_D3_MERGE_K=1 TL_V2_RECHECK=1 TL_D3X_SETTLE=merge
+  done
+  for R in 1 2; do
+    s=$R
+    xrest_one "stager restart auto R=$R" TL_D3_R3_W=$R TL_D3_MERGE_K=2
+  done
+  for s in 1 2; do
+    xrest_one "stager restart paced R=2 TL_D3_MERGE_K=4" TL_D3_R3_W=2 TL_D3_MERGE_K=4 TL_D3_R3_XWAIT=1 TL_D3_R3_XLAY=0 TL_D3_R3_XHARD=100000
+    xw=$(stx "$W/x.out" xwaited || :)
+    if [ "${xw:-0}" -ge 1 ] && grep -q '^state_disk3: r3 restart [0-9]* [0-9]* [0-9]* [0-9]* mode [01] layers [0-9]* waited [0-9]* stop_ms [0-9]* ack_ms [0-9]* catch_ms [0-9]*$' "$W/x.out"; then ok "paced restarts seed $s: $xw of $(stx "$W/x.out" xrest) waited $(stx "$W/x.out" xwaitc) closes, $(stx "$W/x.out" xstream) streamed"
+    else bad "paced restarts seed $s: xwaited ${xw:-none} $(grep -m1 'r3 restart' "$W/x.out" || :)"; fi
   done
   for R in 1 2; do
     for s in 1 2; do
