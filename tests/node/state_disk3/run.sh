@@ -61,7 +61,8 @@
 # only these.
 # PART=a, b or c: only that third of the rest (no section above; the wrap
 # script runs in c); the three and every section above run what one run
-# without them does.
+# without them does. DESTROYS_ONLY=1 with PART=b: only part b's nonce runs
+# with destroys (bugrev/d3h_owner_wipe's).
 # Usage: bash tests/node/state_disk3/run.sh [seeds (default 4)] [steps (default 400)]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -845,7 +846,7 @@ cp "$W/d1.bin" "$W/d2.bin"
 python3 -I tests/node/state_disk3/nonce_dump.py "$W/d2.bin" 400 3
 TL_V2_BUCKET=16 "$W/dt2" import "$W/h.v2" "$W/d2.bin" < "$W/g.lines" > /dev/null
 fi
-if part b; then
+if part b && [ -z "${DESTROYS_ONLY:-}" ]; then
 # the feeder (d3hf_*: ring and seen entries made resident between blocks,
 # their hashes from the builder's process) off in seed 1, so the misses
 # are answered, and on (the default) in seed 3 and with a 32 MiB budget in
@@ -894,6 +895,8 @@ rh=0
 TL_V3_RT_MIB=1 TL_D3H_FEED=0 TL_D3H_CHECK=1 TL_D3H_HKCAN=1 "$W/s3" "$NS" 1 0 16 "$W/i.v2" 1 1 400 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
 if [ "$rh" = 75 ] && grep -q '^state_disk3: hinted key differs' "$W/h.out"; then ok "hint canary (a taken hashed key off by a bit) caught: exit 75"
 else bad "hint canary not caught: exit $rh"; fi
+fi
+if part b; then
 # and with destroys of the precompile among the workload's (no chain makes
 # one): a committed one drops the tables (off 12), alike before and after
 for s in 2 4; do

@@ -71,13 +71,13 @@
 # usage: tests/bugrev/run.sh [NAME...]   env: TL0C (default seed/tlc), ONLY
 # (run the cases whose "bugrev/NAME" contains it), KEEP=1 (keep the work
 # directory), SHARD=i/n (the i-th of n shards, counting from 1: the cases,
-# heaviest first by tests/bugrev/weights.txt, each to the shard with the
-# least weight so far, so shards are disjoint and together every case;
-# bugrev/table runs in shard 1 only), LIST=1 (print the selected names, one
-# a line, and run nothing). Prints PASS bugrev/NAME (...) or FAIL
-# bugrev/NAME: why; exits 1 when any case fails. As each case ends it
-# prints "time bugrev/NAME Ns", its wall time (a runner's log keeps it even
-# when the job is cut off before the verdicts).
+# heaviest first by tests/bugrev/weights.txt, each to the lane of 4 per
+# shard with the least weight so far, so shards are disjoint and together
+# every case; bugrev/table runs in shard 1 only), LIST=1 (print the
+# selected names, one a line, and run nothing). Prints PASS bugrev/NAME
+# (...) or FAIL bugrev/NAME: why; exits 1 when any case fails. As each
+# case ends it prints "time bugrev/NAME Ns", its wall time (a runner's log
+# keeps it even when the job is cut off before the verdicts).
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 TL0C=${TL0C:-$ROOT/seed/tlc}
@@ -310,8 +310,11 @@ spread() {
 # work directory goes as soon as it finishes (unless KEEP=1), so the disk
 # holds JOBS copies of the tree at most, not one per case.
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)}
-# SHARD=i/n keeps the names spread puts in bin i of n (the light CI gate
-# runs n shards as parallel jobs).
+# SHARD=i/n keeps the names spread puts in shard i's lanes, of n shards of
+# SL lanes each (the light CI gate runs n shards as parallel jobs on 4-core
+# runners), so a long case shares its shard with lighter ones in the other
+# lanes. SL is fixed, never nproc, so every machine splits alike.
+SL=4
 keep=
 case ${SHARD:-} in
   '') ;;
@@ -319,7 +322,7 @@ case ${SHARD:-} in
   */*)
     si=${SHARD%/*} sn=${SHARD#*/}
     if [ "$sn" -lt 1 ] || [ "$si" -lt 1 ] || [ "$si" -gt "$sn" ]; then fail shard "SHARD=$SHARD: want i/n, 1 <= i <= n"; fails=1; exit 1; fi
-    keep=$(for n in $names; do echo "$n"; done | weigh | spread "$sn" | awk -v i="$si" '$1 == i { print $2 }') ;;
+    keep=$(for n in $names; do echo "$n"; done | weigh | spread $((sn * SL)) | awk -v i="$si" -v l="$SL" 'int(($1 - 1) / l) + 1 == i { print $2 }') ;;
   *) fail shard "SHARD=$SHARD: want i/n, 1 <= i <= n"; fails=1; exit 1 ;;
 esac
 for n in $names; do

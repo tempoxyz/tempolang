@@ -708,16 +708,23 @@ if [ -f tests/bugrev/run.sh ]; then
 fi
 took bugrev
 # Its shards (the light CI gate, .github/workflows/light-gate.yml, runs
-# several) are disjoint and together every case, for 2, 3, 4 and 6 shards.
+# several, split by tests/bugrev/weights.txt) are disjoint and together
+# every case, for 2, 3, 4, 6 and the gate's own count of shards; every
+# name in weights.txt is a case.
 if [ -f tests/bugrev/run.sh ] && want bugrev/shards; then
   LIST=1 SHARD= ONLY= sh tests/bugrev/run.sh | sort > "$T/bsh.all"
+  gn=$(sed -n 's|.*SHARD: .*}}/\([0-9]*\).*|\1|p' .github/workflows/light-gate.yml 2> /dev/null | head -n 1)
+  case " 2 3 4 6 " in *" $gn "*) gn= ;; esac
   r=""
-  for n in 2 3 4 6; do
+  for n in 2 3 4 6 $gn; do
     i=0; : > "$T/bsh.$n"
     while [ $i -lt $n ]; do i=$((i + 1)); LIST=1 SHARD=$i/$n ONLY= sh tests/bugrev/run.sh >> "$T/bsh.$n"; done
     sort "$T/bsh.$n" | cmp -s - "$T/bsh.all" || r="$r $n"
   done
-  if [ -s "$T/bsh.all" ] && [ -z "$r" ]; then ok "bugrev/shards ($(wc -l < "$T/bsh.all") cases in 2, 3, 4 and 6 shards)"; else bad bugrev/shards "the shards of$r are not every case once"; fi
+  stw=$( [ -f tests/bugrev/weights.txt ] && awk '$1 !~ /^#/ && NF { print $1 }' tests/bugrev/weights.txt | while read -r w; do [ -f "tests/bugrev/$w.rev" ] || printf ' %s' "$w"; done)
+  if [ -s "$T/bsh.all" ] && [ -z "$r" ] && [ -z "$stw" ]; then ok "bugrev/shards ($(wc -l < "$T/bsh.all") cases in 2, 3, 4, 6$([ -n "$gn" ] && echo " and $gn") shards)"
+  elif [ -n "$stw" ]; then bad bugrev/shards "tests/bugrev/weights.txt names no case:$stw"
+  else bad bugrev/shards "the shards of$r are not every case once"; fi
 fi
 
 # The bench harness's refusals (tests/harness/guards.sh, docs/BUGS.md's

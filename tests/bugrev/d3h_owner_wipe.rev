@@ -4,12 +4,12 @@
 # slot destroys the owner now drops them (d3h_commit). Without the call,
 # tests/node/state_disk3's nonce runs with destroys halt in check mode (an
 # answer differs from the store's, exit 75) or differ from STATE_FILES=full.
-# Only the run's part b (PART=b: the nonce runs, where those destroys are)
-# runs, the part whose line want= names: the whole run took about 16
-# minutes of a light-gate shard's 30.
+# Only the run's nonce runs with destroys run (PART=b DESTROYS_ONLY=1:
+# seeds 2 and 4, whose lines want= names): the whole run took over 30
+# minutes of a light-gate shard's 30, and this part about 7 alone.
 class=stale-read
 fix="d3rd, node/state_disk3_hot.tl d3h_commit (never landed)"
 file=node/state_disk3.tl
 edit='s/    d3h_commit\(x\);\n//'
-test='PART=b bash tests/node/state_disk3/run.sh 1 300'
+test='PART=b DESTROYS_ONLY=1 bash tests/node/state_disk3/run.sh 1 300'
 want='FAIL nonce seed [24] with destroys'
