@@ -1030,3 +1030,17 @@ fn tvl_lit306() -> u64 {
     }
     return 0;
 }
+
+var tvl_m307: [u8; 32] = "loop-path-mismatch";
+fn tvl_lit307() -> u64 {
+    let i = 0;
+    while i < 32 fuel 32 {
+        let c = tvl_m307[i];
+        if c == 0 {
+            return 0;
+        }
+        put(c);
+        i = i + 1;
+    }
+    return 0;
+}
