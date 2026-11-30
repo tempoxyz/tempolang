@@ -18,7 +18,14 @@
 # ignored; 2: a layer's wipe ignored; 3: pops not noted in the write
 # horizon; 4: wipes not noted; 5: the rule not applied; 6: the seqlock not
 # checked, mode T), each of which must fail at some seed of up to 30 (6:
-# within 5 runs).
+# within 5 runs). Then v2's page cache under its test knob (store/v2.tl
+# v2_pc_tbits 1: a tag matches on the page id and one checksum bit, so a
+# reused page id often meets its old tag): no hit on a page other than the
+# one named (pc_stale=0) in this process, its forked merges and, over a real
+# file, three persistent forked root workers (the reuse stamp turns those
+# tag matches into misses: pc_refused); and with the stamp ignored
+# (v2_pc_canary 1, the rule before it) a stale page must be caught. PC_ONLY=1
+# runs only that part.
 # Usage: sh tests/store/v3_pf.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -48,6 +55,42 @@ one() { # name, then the driver and its arguments; the last line must say fail=0
     esac
     LAST=$last
 }
+# v2's page cache under the test knob (see the header): no stale hit, and
+# the stamp ignored caught
+pc() {
+    s=1
+    while [ $s -le "$SEEDS" ]; do
+        one "pc sim seed $s" "$T/sim" $s 200 2 $((s % 2)) 0 1 1 0 0 1 0
+        s=$((s + 1))
+    done
+    for s in 1 2; do
+        rm -f "$T"/state.v2*
+        one "pc file seed $s" "$T/file" $s 200 2 $((s % 2)) "$T/state.v2" 1 1 0 0 1 0
+    done
+    rm -f "$T"/state.v2*
+    echo "$LAST"
+    caught=0
+    s=1
+    while [ $s -le 10 ] && [ $caught -eq 0 ]; do
+        out=$(run "$T/sim" $s 200 2 1 0 1 1 0 0 1 1 2>&1)
+        case "$(echo "$out" | tail -n 1)" in
+            *" fail=0") ;;
+            *) caught=$s ;;
+        esac
+        s=$((s + 1))
+    done
+    if [ $caught -eq 0 ]; then
+        echo "v3_pf FAIL canary pc (the stamp ignored) never caught"
+        fail=1
+    else
+        echo "v3_pf canary pc (the stamp ignored) caught at seed $caught"
+    fi
+}
+if [ "${PC_ONLY:-0}" = 1 ]; then
+    pc
+    [ $fail -eq 0 ] && echo "v3_pf pc: ok" || echo "v3_pf pc: FAILED"
+    exit $fail
+fi
 s=1
 while [ $s -le "$SEEDS" ]; do
     for b in 0 4 2; do
@@ -82,6 +125,7 @@ for s in 1 2; do
 done
 rm -f "$T/state.v2" "$T/wal.v2"
 echo "$LAST"
+pc
 # the side table across processes
 one "side table torn" "$T/sim" 1 2000000 2 1 0 1 1 0 1
 echo "v3_pf side table torn: probes hits torn $(echo "$out" | head -n 1)"
