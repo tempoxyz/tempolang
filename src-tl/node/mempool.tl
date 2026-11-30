@@ -498,6 +498,31 @@ fn mp_compact() -> u64 {
     return MP_NONE;
 }
 
+// The one live entry whose hash begins with the 8 bytes k (mp_h64, as
+// mp_key reads them), or MP_NONE when none does and MP_NONE - 1 when two or
+// more do (block parts' short ids: node/val_glue.tl vgb_bp2_txs).
+@keyed(mp_hk) fn mp_find64(k: u64) -> u64 {
+    let i = mp_home(k, MP_IXN) & (MP_IXN - 1);
+    let n = 0;
+    let r = MP_NONE;
+    while n < MP_IXN && mp_ix[i] != 0 fuel MP_IXN {
+        n = n + 1;
+        let v = mp_ix[i];
+        if v == 0 || v > MP_N {
+            return MP_NONE;                 // a cell holds a slot + 1 (mp_find halts on one)
+        }
+        let s = v - 1;
+        if mp_h64[s] == k {
+            if r != MP_NONE {
+                return MP_NONE - 1;
+            }
+            r = s;
+        }
+        i = (i + 1) & (MP_IXN - 1);
+    }
+    return r;
+}
+
 @total @span(h32, 8) fn mp_was_included(h32: u64) -> u64 {
     let k = mp_key(h32);
     if k == 0 {

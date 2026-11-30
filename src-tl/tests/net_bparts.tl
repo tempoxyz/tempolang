@@ -607,12 +607,172 @@ fn tb_slots() -> u64 {
     return 0;
 }
 
+// ---- version 2 -----------------------------------------------------------
+
+var tb_pre: [u8; 64];
+var tb_post: [u8; 8] = "post";
+var tb_ld: [u8; 32];
+
+// A version 2 part into tb_b: k entries from j0 on, entry j full when
+// (j0 + j) % 3 == 0, else the id 1000 + j0 + j; flags, total. Its length.
+fn tb_mk2(view: u64, idx: u64, flags: u64, j0: u64, k: u64, total: u64) -> u64 {
+    bp2_reset();
+    let xn = 0;
+    if idx == 0 {
+        xn = 5;
+    }
+    let j = 0;
+    while j < k fuel 4096 {
+        let q = j0 + j;
+        if q % 3 == 0 {
+            let m = tb_len(q);
+            if bp2_add_full(mem_sl(bufaddr(tb_t), 4096, tb_off(q), m), m) == 0 {
+                return 0;
+            }
+        } else if bp2_add_id(1000 + q) == 0 {
+            return 0;
+        }
+        j = j + 1;
+    }
+    if flags == BP_F_FINAL {
+        bp2_skel(bufaddr(tb_pre), 64, bufaddr(tb_post), 4, bufaddr(tb_ld));
+    }
+    return bp2_put(bufaddr(tb_b), TB_CAP, flags, 7, view, idx, bufaddr(tb_env), bufaddr(tb_x), xn, bufaddr(tb_d), total);
+}
+
+fn tb_dec2(n: u64) -> BpErr {
+    return bp2_dec(mem_sl(bufaddr(tb_b), TB_CAP, 0, n), n);
+}
+
+// The entries bp2_dec read are j0.. (ids and full entries, in order).
+fn tb_ents_are(j0: u64, k: u64) -> u64 {
+    let b = bufaddr(tb_b);
+    bp2_it0();
+    let j = 0;
+    while j < k fuel 4096 {
+        let q = j0 + j;
+        let w = bp2_next(b, TB_CAP);
+        if q % 3 == 0 {
+            let m = bpw_m;
+            let t = bpw_t;
+            if w != 2 || m != tb_len(q) || m > 64 || t > TB_CAP - 64 {
+                return 0;
+            }
+            if mem_eq(mem_sl(b, TB_CAP, t, m), mem_sl(bufaddr(tb_t), 4096, tb_off(q), m), m) == 0 {
+                return 0;
+            }
+        } else if w != 1 || bpw_id != 1000 + q {
+            return 0;
+        }
+        j = j + 1;
+    }
+    return bp2_next(b, TB_CAP) == 0;
+}
+
+fn tb_v2() -> u64 {
+    let i = 0;
+    while i < 64 fuel 64 {
+        store8(bufaddr(tb_pre) + i, i + 1);
+        i = i + 1;
+    }
+    i = 0;
+    while i < 32 fuel 32 {
+        store8(bufaddr(tb_ld) + i, 90 + i);
+        i = i + 1;
+    }
+    let b = bufaddr(tb_b);
+    bps_st = 0;
+    // part 0: env, extra, 5 entries (2 full)
+    let n = tb_mk2(60, 0, 0, 0, 5, 0);
+    tb_check(n == BP_HDR + BP_ENV + 5 + 9 + 1 + 8 * 3 + (16 + tb_len(0) + tb_len(3)), 400);
+    let e = tb_dec2(n);
+    tb_check(e == BpErr.None && bpd_ver == BP_VER2 && bpd_k == 5 && bpd_nf == 2 && bpd_xn == 5 && bpd_env == BP_HDR, 401);
+    tb_check(tb_ents_are(0, 5) == 1, 402);
+    tb_check(mem_eq(mem_sl(b, TB_CAP, BP_HDR, 124), bufaddr(tb_env), 124) == 1, 403);
+    // version 1's decoder refuses it, and the sequencer takes it as version 1's
+    tb_check(tb_dec(n) == BpErr.Tag, 404);
+    e = tb_dec2(n);
+    tb_check(tb_sq(n, e, 1, 1, 1000) == (BP_A_BEGIN | BP_A_TXS) && bps_n == 5, 405);
+    // part 1: 9 entries
+    n = tb_mk2(60, 1, 0, 5, 9, 0);
+    e = tb_dec2(n);
+    tb_check(e == BpErr.None && bpd_k == 9 && bpd_nf == 3 && bpd_env == 0, 406);
+    tb_check(tb_ents_are(5, 9) == 1, 407);
+    tb_check(tb_sq(n, e, 1, 1, 1100) == BP_A_TXS, 408);
+    // the final part: 2 entries, the block's bytes, list digest, digest, 16
+    n = tb_mk2(60, 2, BP_F_FINAL, 14, 2, 16);
+    e = tb_dec2(n);
+    tb_check(e == BpErr.None && bpd_k == 2 && bpd_total == 16 && bpd_pren == 64 && bpd_postn == 4, 409);
+    tb_check(tb_ents_are(14, 2) == 1, 410);
+    tb_check(mem_eq(mem_sl(b, TB_CAP, bpd_pre, 64), bufaddr(tb_pre), 64) == 1 && mem_eq(mem_sl(b, TB_CAP, bpd_post, 4), bufaddr(tb_post), 4) == 1, 411);
+    tb_check(mem_eq(mem_sl(b, TB_CAP, bpd_ldig, 32), bufaddr(tb_ld), 32) == 1 && mem_eq(mem_sl(b, TB_CAP, bpd_dig, 32), bufaddr(tb_d), 32) == 1, 412);
+    let a = tb_sq(n, e, 1, 1, 1200);
+    tb_check(a == (BP_A_TXS | BP_A_END) && bps_st == 2 && bps_n == 16, 413);
+    if a != (BP_A_TXS | BP_A_END) {
+        put_num(a);
+        put(32);
+        put_num(bps_why);
+        put(32);
+        put_num(bps_n);
+        put(10);
+    }
+    // an empty block: part 0 final, no entry
+    n = tb_mk2(61, 0, BP_F_FINAL, 0, 0, 0);
+    e = tb_dec2(n);
+    tb_check(e == BpErr.None && bpd_k == 0 && bpd_nf == 0 && bpd_total == 0 && n == BP_HDR + BP_ENV + 5 + 9 + 16 + 68 + 72, 414);
+    // a HELLO; a version 1 part refused by bp2_dec
+    n = bp2_hello(b, TB_CAP);
+    tb_check(n == BP2_HELLO && tb_dec2(n) == BpErr.None && bpd_flags == BP_F_HELLO, 415);
+    tb_check(tb_dec2(n - 1) == BpErr.Abort && tb_dec(n) == BpErr.Tag, 416);
+    n = tb_mk(7, 42, 0, 0, 0, 2, 0);
+    tb_check(tb_dec2(n) == BpErr.Tag, 417);
+    // malformed: a bit past k, another id kind, a short id list, a short
+    // final trailer, bytes after the end, both flags
+    n = tb_mk2(62, 1, 0, 0, 4, 0);
+    tb_check(tb_dec2(n) == BpErr.None, 418);
+    let bm = BP_HDR + 9;
+    store8(b + bm, load8(b + bm) | 128);
+    tb_check(tb_dec2(n) == BpErr.Count, 419);
+    store8(b + bm, load8(b + bm) & 127);
+    store8(b + BP_HDR + 8, 1);
+    tb_check(tb_dec2(n) == BpErr.Count, 420);
+    store8(b + BP_HDR + 8, 0);
+    tb_check(n > 40 && n < 1000, 427);
+    if n > 40 && n < 1000 {
+        tb_check(tb_dec2(n + 1) == BpErr.Trail && tb_dec2(n - 1) == BpErr.Tx, 421);
+    }
+    n = tb_mk2(62, 1, BP_F_FINAL, 1, 2, 9);
+    tb_check(n > 100 && n < 1000, 428);
+    if n > 100 && n < 1000 {
+        tb_check(tb_dec2(n) == BpErr.None && tb_dec2(n - 1) == BpErr.Fin, 422);
+    }
+    store8(b + 2, 3);
+    tb_check(tb_dec2(n) == BpErr.Flags, 423);
+    // the encoder's caps: BP_TXS entries, then no more
+    bp2_reset();
+    i = 0;
+    let ok = 1;
+    while i < BP_TXS fuel BP_TXS {
+        if bp2_add_id(i + 1) == 0 {
+            ok = 0;
+        }
+        i = i + 1;
+    }
+    tb_check(ok == 1 && bp2_add_id(9) == 0 && bp2_add_full(bufaddr(tb_t), 4) == 0, 424);
+    n = bp2_put(b, TB_CAP, 0, 7, 63, 1, bufaddr(tb_env), bufaddr(tb_x), 0, bufaddr(tb_d), 0);
+    tb_check(n == BP_HDR + 9 + 256 + 8 * BP_TXS && tb_dec2(n) == BpErr.None && bpd_k == BP_TXS && bpd_nf == 0, 425);
+    tb_check(bp2_put(b, 1000, 0, 7, 63, 1, bufaddr(tb_env), bufaddr(tb_x), 0, bufaddr(tb_d), 0) == 0, 426);
+    return 0;
+}
+
+
 fn main() -> u64 {
     tb_roundtrip();
     tb_malformed();
     tb_count_cap();
     tb_sequence();
     tb_slots();
+    tb_v2();
     tb_puts(bufaddr(tb_lab));
     put(' ');
     put_num(tb_pass);

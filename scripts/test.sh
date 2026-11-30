@@ -1281,6 +1281,16 @@ if [ -f tests/node/tlnet/run.sh ] && case ",${GROUP:-}," in *,tlnet,*) true ;; *
     took tlnet_bp_spec
     if SPDROP=2 TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/bp.sh "$TL0C" > "$T/tlnet_bp_drop.log" 2>&1; then ok "tlnet_bp_drop ($(grep -c ': ok$' "$T/tlnet_bp_drop.log") checks; $(grep -o 'speculative streams: [^:]*' "$T/tlnet_bp_drop.log" | cut -c22-))"; else bad tlnet_bp_drop "$(grep FAIL "$T/tlnet_bp_drop.log" | head -n 3 | tr '\n' ' ')"; fi
     took tlnet_bp_drop
+    # tests/node/tlnet/bp2.sh: block parts version 2 (TL_BP_V=2, short ids,
+    # net/bparts.tl, node/val_glue.tl vg_bp2_*) among the five, fed over the
+    # RPC so peers hold the transactions by gossip: blocks rebuilt from the
+    # ids, every proposal verified; tlnet_bp2_ch3 with TL_BP_CH3=0 (no
+    # channel 3 copy to v2 peers) and every 97th id taken as missing
+    # (TL_BP2_MISS: those blocks come through the resolver)
+    if TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/bp2.sh "$TL0C" > "$T/tlnet_bp2.log" 2>&1; then ok "tlnet_bp2 ($(grep -c ': ok$' "$T/tlnet_bp2.log") checks; $(grep -o 'part bytes per transaction sent [0-9.]*' "$T/tlnet_bp2.log"))"; else bad tlnet_bp2 "$(grep FAIL "$T/tlnet_bp2.log" | head -n 3 | tr '\n' ' ')"; fi
+    took tlnet_bp2
+    if CH3=0 MISS=97 TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/bp2.sh "$TL0C" > "$T/tlnet_bp2_ch3.log" 2>&1; then ok "tlnet_bp2_ch3 ($(grep -c ': ok$' "$T/tlnet_bp2_ch3.log") checks; $(grep -o 'channel 3 copies left out [0-9]*' "$T/tlnet_bp2_ch3.log"))"; else bad tlnet_bp2_ch3 "$(grep FAIL "$T/tlnet_bp2_ch3.log" | head -n 3 | tr '\n' ' ')"; fi
+    took tlnet_bp2_ch3
   else
     bad tlnet "validator build: $(tail -n 3 "$T/tlnet_build.log" | tr '\n' ' ')"
   fi

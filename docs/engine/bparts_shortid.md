@@ -1,6 +1,6 @@
 # Short-id block parts (design for 1M tx/s)
 
-W6, 2026-11-30. Status: design, no code yet. docs/ENGINE.md section 10.6 budgets block parts at 8-16 B
+W6, 2026-11-30. Status: steps 2, 3 and 5 landed behind TL_BP_V=2 (section 7). docs/ENGINE.md section 10.6 budgets block parts at 8-16 B
 per transaction per peer at 1M tx/s. Today a block costs ~205 B per transaction per peer.
 
 Block parts (net/bparts.tl, sent and received by node/val_glue.tl's vg_bp_* section) carry a view's
@@ -243,3 +243,35 @@ measurement decides m *(est.)*. CPU *(est.)*:
    run's chain verified (scripts/engine/xe_box.sh verify), mixnet, then an AWS A/B on channel 3 bytes
    and consensus-thread cipher time.
 6. Default on once steps 4 and 5 pass.
+
+## 7. Status (what landed)
+
+Steps 2, 3 and 5 landed in a first form, all behind TL_BP_V=2 (default 1, nothing changes without it):
+
+- **Codec** (net/bparts.tl bp2_dec, bp2_put and their helpers; src-tl/tests/net_bparts.tl, 29 version 2
+  cases). Id kind 0 only. The final part carries the block's header bytes and the bytes after its transaction
+  list (both, rather than only the header, so the receiver rebuilds the block byte for byte), then the list
+  digest: keccak256 of the transactions' 32-byte hashes in order. REQ and RSP are not implemented.
+- **Sender** (node/val_glue.tl vg_bp2_send_blk): node_propose's finished block, as TL_BP=2 sends it, right
+  before the channel 3 broadcast and after flushing the gossip batch. It hashes every transaction
+  (keccak256_many, 256 at a time) for the ids and the list digest. Every transaction goes as an id
+  (TL_BP2_FULL=<n> sends every n-th whole, for tests). In-build streaming (TL_BP=1) stays version 1.
+- **Receiver** (vgb_bp2_txs, vgb_bp2_end): ids resolve in the consensus process's builder mempool
+  (node/mempool.tl mp_find64; an id two live entries share counts as ambiguous). At the final part a stream
+  whose every id resolved and whose list digest matches is rebuilt into the block's RLP and handed to
+  node_block (vt_node_block checks the header against the digest, the import every root). Anything else leaves
+  the stream unused: the block comes on channel 3, or with TL_BP_CH3=0 through the resolver. There is no grace
+  period and no fetch of single transactions yet.
+- **Channel 3 off for v2 peers** (TL_BP_CH3=0): node_propose's broadcast leaves out every peer whose HELLO
+  came within VG_BP2_FRESH_MS (3.5 s; each v2 node sends one every second to its gossip peers). Tempo, zempo
+  and version 1 peers send none, so they keep the channel 3 block.
+- **Test**: tests/node/tlnet/bp2.sh (scripts/test.sh tlnet: tlnet_bp2, tlnet_bp2_ch3). Five validators on
+  loopback, each key's transfers sent to one validator's RPC only.
+
+Loopback smoke numbers (hosted Hand, 5 validators, 10,000 transfers; not a benchmark): 11.3-13.1 part bytes
+per transaction sent (one copy, the header, env and extra data included), against ~205 B on channel 3 today.
+In one run 14 of 40,000 ids did not resolve (0.035%), and 2 of 156 streams fell back to the resolver with
+TL_BP_CH3=0. Under heavier load one validator missed 1,015 of 6,836 ids, about 70 of them forced by TL_BP2_MISS (gossip still in its mempool process).
+That calls for the grace period of section 3 before step 6 (default on). Next: the grace period, the AWS A/B
+of step 4 (bytes per transaction on both channels, included tx/s), and the leader's hashing off its thread
+(xe's seal already keeps the hashes).

@@ -57,8 +57,10 @@
 
 const BP_TAG = 0xfb;
 const BP_VER = 1;
+const BP_VER2 = 2;              // short-id parts (below, "Version 2")
 const BP_F_FINAL = 1;
 const BP_F_ABORT = 2;
+const BP_F_HELLO = 4;           // version 2 only, alone: the sender reads version 2
 const BP_HDR = 27;              // tag, version, flags, epoch, view, index
 const BP_ENV = 132;             // part 0's env record (before the extra data)
 const BP_FIN = 40;              // the final part's digest and count
@@ -73,6 +75,9 @@ const BP_BYTES = 262144;
 const BP_TMO_MS = 1000;         // an open stream of an entered view with no part this long is aborted
 const BP_KEEP_MS = 10000;       // an ended stream waits this long for its block at most
 const BP_NS = 2;                // stream slots: the node's view and the next
+const BP_SKMAX = 131072;        // version 2's final part: the block's header and trailer bytes at most
+const BP2_FCAP = 2097152;       // version 2: a part's full entries' records at most (the encoder's)
+const BP2_HELLO = 29;           // a HELLO: the header, versions (u8) and id kinds (u8)
 
 // Errors of bp_dec.
 enum BpErr {
@@ -125,6 +130,17 @@ var bpd_tx: u64;                // the first one's record
 var bpd_txn: u64;               // the records' bytes
 var bpd_dig: u64;               // final: the digest's offset
 var bpd_total: u64;             // final: the stream's transaction count
+var bpd_ver: u64;               // BP_VER or BP_VER2
+// version 2 (bpd_ver == BP_VER2): bpd_k entries, bpd_tx/bpd_txn the full
+// entries' records (bpd_nf of them), and:
+var bpd_bm: u64;                // the bitmap's offset (bit i set: entry i is full)
+var bpd_ids: u64;               // the ids' offset (8 bytes each, entry order)
+var bpd_nf: u64;                // full entries
+var bpd_pre: u64;               // final: the block's header bytes (offset, length),
+var bpd_pren: u64;
+var bpd_post: u64;              // its bytes after the transaction list,
+var bpd_postn: u64;
+var bpd_ldig: u64;              // and the list digest's offset
 
 // The receiver's stream: the slot bp_load loaded (bps_s; BP_NS: none, an
 // empty stream), where bp_seq and bp_tick work.
@@ -192,6 +208,7 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
     bpd_txn = 0;
     bpd_dig = 0;
     bpd_total = 0;
+    bpd_ver = BP_VER;
     if n < BP_HDR || n > BP_PMAX {
         return BpErr.Short;
     }
@@ -760,4 +777,433 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
     store64(h + 11, view);
     store64(h + 19, idx);
     return BP_HDR;
+}
+
+
+// ---- version 2: short ids ---------------------------------------------------
+//
+// A version 2 part (docs/engine/bparts_shortid.md) keeps version 1's header,
+// part 0's env record and extra data and the stream rules; its entries are
+// either an 8-byte short id (the first 8 bytes of the transaction's hash, as
+// node/mempool.tl keys its tables: the receiver holds that transaction from
+// gossip) or a full entry (version 1's record: u64 LE length, raw bytes):
+//   k        u64 LE   entries, at most BP_TXS
+//   idkind   u8       0 (the hash's first 8 bytes; others reserved)
+//   bitmap   (k + 7) / 8 bytes, bit i (byte i / 8, bit i % 8) set: entry i is full;
+//            bits past k are 0
+//   ids      8 bytes per id entry, in entry order
+//   fulls    per full entry, in entry order: length u64 LE (>= 1), raw bytes
+// The final part then carries what rebuilds the block from its transactions:
+//   the header's bytes: length u64 LE (<= BP_SKMAX), the header's RLP;
+//   the block's bytes after its transaction list: length u64 LE, bytes;
+//   the list digest (32: keccak256 of the transactions' 32-byte hashes, in
+//   order, so a receiver that resolved an id to another transaction of the
+//   same 8 bytes finds out before it uses the block), the header digest
+//   (32) and the stream's transaction count (u64 LE).
+// A HELLO (flags BP_F_HELLO alone, BP2_HELLO bytes: the header, a versions
+// byte, bit 1 version 2, and an id kinds byte, bit 0 kind 0) says its sender
+// reads version 2. A version 1 receiver refuses every version 2 message
+// (BpErr.Tag).
+
+// Part p (n bytes) of version 2 (its second byte BP_VER2) checked and read
+// into bpd_* as bp_dec reads version 1's: BpErr.None, or the error. A HELLO
+// reads as BpErr.None with bpd_flags BP_F_HELLO.
+@span(p, n) fn bp2_dec(p: u64, n: u64) -> BpErr {
+    bpd_env = 0;
+    bpd_xn = 0;
+    bpd_k = 0;
+    bpd_tx = 0;
+    bpd_txn = 0;
+    bpd_dig = 0;
+    bpd_total = 0;
+    bpd_ver = BP_VER2;
+    bpd_bm = 0;
+    bpd_ids = 0;
+    bpd_nf = 0;
+    bpd_pre = 0;
+    bpd_pren = 0;
+    bpd_post = 0;
+    bpd_postn = 0;
+    bpd_ldig = 0;
+    if n < BP_HDR || n > BP_PMAX {
+        return BpErr.Short;
+    }
+    let h = mem_sl(p, n, 0, BP_HDR);
+    if load8(h) != BP_TAG || load8(h + 1) != BP_VER2 {
+        return BpErr.Tag;
+    }
+    let f = load8(h + 2);
+    bpd_flags = f;
+    bpd_epoch = load64(h + 3);
+    bpd_view = load64(h + 11);
+    bpd_idx = load64(h + 19);
+    if f == BP_F_HELLO {
+        if n != BP2_HELLO {
+            return BpErr.Abort;
+        }
+        return BpErr.None;
+    }
+    if f >= 3 {
+        return BpErr.Flags;
+    }
+    if f == BP_F_ABORT {
+        if n != BP_HDR {
+            return BpErr.Abort;
+        }
+        return BpErr.None;
+    }
+    let o = BP_HDR;
+    if bpd_idx == 0 {
+        if n < BP_HDR + BP_ENV {
+            return BpErr.Env;
+        }
+        let xn = load64(mem_sl(p, n, BP_HDR + 124, 8));
+        bpd_env = BP_HDR;
+        if xn > BP_XMAX || xn > n - (BP_HDR + BP_ENV) {
+            return BpErr.Extra;
+        }
+        bpd_xn = xn;
+        o = BP_HDR + BP_ENV + xn;
+    }
+    return bp2_body(p, n, o, f);
+}
+
+// Version 2's entries from offset o of part p (n bytes; flags f): bpd_*.
+// Budget: today's static bound, ratchets down (the bitmap's count, then
+// bp_walk over the full entries).
+@span(p, n) @pre(n <= BP_PMAX) fn bp2_body(p: u64, n: u64, o: u64, f: u64) -> BpErr {
+    if o > n || n - o < 9 {
+        return BpErr.Count;
+    }
+    let k = load64(mem_sl(p, n, o, 8));
+    if k > BP_TXS {
+        return BpErr.Count;
+    }
+    if load8(mem_sl(p, n, o + 8, 1)) != 0 {
+        return BpErr.Count;
+    }
+    let bm = o + 9;
+    let bml = (k + 7) / 8;
+    if bm > n || bml > n - bm {
+        return BpErr.Count;
+    }
+    let nf = bp2_pop(p, n, bm, k);
+    if nf > k {
+        return BpErr.Count;
+    }
+    let nid = k - nf;
+    let io = bm + bml;
+    if io > n || 8 * nid > n - io {
+        return BpErr.Tx;
+    }
+    let fo = io + 8 * nid;
+    let q = bp_walk(p, n, fo, nf);
+    if q < fo || q > n {
+        return BpErr.Tx;
+    }
+    bpd_k = k;
+    bpd_bm = bm;
+    bpd_ids = io;
+    bpd_nf = nf;
+    bpd_tx = fo;
+    bpd_txn = q - fo;
+    let e = q;
+    if f == BP_F_FINAL {
+        if e > n || n - e < 8 {
+            return BpErr.Fin;
+        }
+        let a = load64(mem_sl(p, n, e, 8));
+        let ra = n - e;
+        if ra < 8 || a > BP_SKMAX {
+            return BpErr.Fin;
+        }
+        if a > ra - 8 {
+            return BpErr.Fin;
+        }
+        bpd_pre = e + 8;
+        bpd_pren = a;
+        e = e + 8 + a;
+        if e > n || n - e < 8 {
+            return BpErr.Fin;
+        }
+        let c = load64(mem_sl(p, n, e, 8));
+        let rc = n - e;
+        if rc < 8 || c > BP_SKMAX || a > BP_SKMAX {
+            return BpErr.Fin;
+        }
+        if c > rc - 8 || a + c > BP_SKMAX {
+            return BpErr.Fin;
+        }
+        bpd_post = e + 8;
+        bpd_postn = c;
+        e = e + 8 + c;
+        if e > n || n - e < 72 {
+            return BpErr.Fin;
+        }
+        bpd_ldig = e;
+        bpd_dig = e + 32;
+        bpd_total = load64(mem_sl(p, n, e + 64, 8));
+        e = e + 72;
+    }
+    if e != n {
+        return BpErr.Trail;
+    }
+    return BpErr.None;
+}
+
+// The set bits among the first k of the bitmap at offset bm of p (n bytes,
+// (k + 7) / 8 of them there): their count, or k + 1 when a bit past k is set.
+@span(p, n) @pre(k <= BP_TXS) fn bp2_pop(p: u64, n: u64, bm: u64, k: u64) -> u64 {
+    let bml = (k + 7) / 8;
+    if bm > n || bml > n - bm {
+        return k + 1;
+    }
+    let c = 0;
+    let j = 0;
+    while j < bml fuel 256 {
+        let x = load8(mem_sl(p, n, bm + j, 1));
+        let b = 0;
+        while b < 8 fuel 8 {
+            if ((x >> b) & 1) == 1 {
+                if 8 * j + b >= k {
+                    return k + 1;
+                }
+                c = wadd(c, 1);
+            }
+            b = b + 1;
+        }
+        j = j + 1;
+    }
+    return c;
+}
+
+// Walking the part bp_dec just read (version 2): bp2_it0, then bp2_next per
+// entry: 1 an id (bpw_id), 2 a full entry (its raw bytes at offset bpw_t,
+// bpw_m of them), 0 past the last.
+var bpw_i: u64;
+var bpw_k: u64;
+var bpw_bm: u64;
+var bpw_io: u64;
+var bpw_fo: u64;
+var bpw_id: u64;
+var bpw_t: u64;
+var bpw_m: u64;
+@total fn bp2_it0() -> u64 {
+    bpw_i = 0;
+    bpw_k = bpd_k;
+    bpw_bm = bpd_bm;
+    bpw_io = bpd_ids;
+    bpw_fo = bpd_tx;
+    return 0;
+}
+
+@span(p, n) fn bp2_next(p: u64, n: u64) -> u64 {
+    let i = bpw_i;
+    if i >= bpw_k || i >= BP_TXS {
+        return 0;
+    }
+    bpw_i = i + 1;
+    let x = load8(mem_sl(p, n, bpw_bm + i / 8, 1));
+    if ((x >> (i & 7)) & 1) == 1 {
+        let o = bpw_fo;
+        if o > n || n - o < 8 {
+            return 0;
+        }
+        let m = load64(mem_sl(p, n, o, 8));
+        let r = n - o;
+        if r < 8 || m == 0 {
+            return 0;
+        }
+        if m > r - 8 {
+            return 0;
+        }
+        bpw_t = o + 8;
+        bpw_m = m;
+        bpw_fo = o + 8 + m;
+        return 2;
+    }
+    let io = bpw_io;
+    bpw_id = load64(mem_sl(p, n, io, 8));
+    bpw_io = wadd(io, 8);
+    return 1;
+}
+
+// The encoder: bp2_reset, then bp2_add_id / bp2_add_full per entry (each 1
+// added, 0 when the part is full: BP_TXS entries, or the full entry does
+// not fit BP2_FCAP), bp2_skel before the final part, then bp2_put.
+var bpe_k: u64;
+var bpe_nid: u64;
+var bpe_fn: u64;
+var bpe_bm: [u8; 256];
+var bpe_ids: [u8; 16384];
+var bpe_fu: [u8; BP2_FCAP];
+var bpe_sk: [u8; BP_SKMAX];
+var bpe_pren: u64;
+var bpe_postn: u64;
+var bpe_ld: [u8; 32];
+
+@total fn bp2_reset() -> u64 {
+    let b = bufaddr(bpe_bm);
+    let j = 0;
+    while j < 32 fuel 32 {
+        store64(b + 8 * j, 0);
+        j = j + 1;
+    }
+    bpe_k = 0;
+    bpe_nid = 0;
+    bpe_fn = 0;
+    return 0;
+}
+
+@total fn bp2_add_id(id: u64) -> u64 {
+    let k = bpe_k;
+    let j = bpe_nid;
+    if k >= BP_TXS || j >= BP_TXS {
+        return 0;
+    }
+    store64(mem_sl(bufaddr(bpe_ids), 16384, 8 * j, 8), id);
+    bpe_nid = j + 1;
+    bpe_k = k + 1;
+    return 1;
+}
+
+@span(t, m) fn bp2_add_full(t: u64, m: u64) -> u64 {
+    let k = bpe_k;
+    let o = bpe_fn;
+    if k >= BP_TXS || m == 0 || o > BP2_FCAP {
+        return 0;
+    }
+    let r = BP2_FCAP - o;
+    if r < 8 || m > r - 8 {
+        return 0;
+    }
+    let fu = bufaddr(bpe_fu);
+    store64(mem_sl(fu, BP2_FCAP, o, 8), m);
+    bp_copy(mem_sl(fu, BP2_FCAP, o + 8, m), t, m);
+    bpe_fn = o + 8 + m;
+    let bb = mem_sl(bufaddr(bpe_bm), 256, k / 8, 1);
+    store8(bb, load8(bb) | (1 << (k & 7)));
+    bpe_k = k + 1;
+    return 1;
+}
+
+// The final part's block bytes: the header's (pre, pn) and those after the
+// transaction list (post, qn), and the list digest ld. 1, 0 too long.
+@span(pre, pn, post, qn, ld, 32) fn bp2_skel(pre: u64, pn: u64, post: u64, qn: u64, ld: u64) -> u64 {
+    if pn > BP_SKMAX || qn > BP_SKMAX - pn {
+        return 0;
+    }
+    let sk = bufaddr(bpe_sk);
+    if pn > 0 {
+        bp_copy(mem_sl(sk, BP_SKMAX, 0, pn), pre, pn);
+    }
+    if qn > 0 {
+        bp_copy(mem_sl(sk, BP_SKMAX, pn, qn), post, qn);
+    }
+    bpe_pren = pn;
+    bpe_postn = qn;
+    bp_cp32(bufaddr(bpe_ld), ld);
+    return 1;
+}
+
+// The part the encoder holds, at b (cap bytes): the header (flags, epoch,
+// view, idx), part 0's env record and extra data (as version 1), the
+// entries and, final, the block bytes bp2_skel kept, the list digest, the
+// header digest d and the stream's count total. Its length, 0 when it does
+// not fit.
+@span(b, cap, env, BP_ENV, x, xn, d, 32) fn bp2_put(b: u64, cap: u64, flags: u64, epoch: Epoch, view: View, idx: u64, env: u64, x: u64, xn: u64, d: u64, total: u64) -> u64 {
+    let k = bpe_k;
+    let nid = bpe_nid;
+    let fl = bpe_fn;
+    if xn > BP_XMAX || k > BP_TXS || flags >= 3 || fl > BP2_FCAP || cap > BP_PMAX {
+        return 0;
+    }
+    if nid > BP_TXS {
+        return 0;
+    }
+    if nid > k {
+        return 0;
+    }
+    let pn = bpe_pren;
+    let qn = bpe_postn;
+    if pn > BP_SKMAX || qn > BP_SKMAX - pn {
+        return 0;
+    }
+    let bml = (k + 7) / 8;
+    let o = BP_HDR;
+    if idx == 0 {
+        o = BP_HDR + BP_ENV + xn;
+    }
+    let need = o + 9 + bml + 8 * nid + fl;
+    if flags == BP_F_FINAL {
+        need = need + 16 + pn + qn + 72;
+    }
+    if need > cap {
+        return 0;
+    }
+    let h = mem_sl(b, cap, 0, BP_HDR);
+    store8(h, BP_TAG);
+    store8(h + 1, BP_VER2);
+    store8(h + 2, flags);
+    store64(h + 3, epoch);
+    store64(h + 11, view);
+    store64(h + 19, idx);
+    if idx == 0 {
+        bp_copy(mem_sl(b, cap, BP_HDR, BP_ENV), env, BP_ENV);
+        store64(mem_sl(b, cap, BP_HDR + 124, 8), xn);
+        if xn > 0 {
+            bp_copy(mem_sl(b, cap, BP_HDR + BP_ENV, xn), x, xn);
+        }
+    }
+    store64(mem_sl(b, cap, o, 8), k);
+    store8(mem_sl(b, cap, o + 8, 1), 0);
+    o = o + 9;
+    if bml > 0 {
+        bp_copy(mem_sl(b, cap, o, bml), bufaddr(bpe_bm), bml);
+    }
+    o = o + bml;
+    let ni = nid * 8;
+    if ni > 16384 {
+        return 0;
+    }
+    if ni > 0 {
+        bp_copy(mem_sl(b, cap, o, ni), mem_sl(bufaddr(bpe_ids), 16384, 0, ni), ni);
+    }
+    o = o + ni;
+    if fl > 0 {
+        bp_copy(mem_sl(b, cap, o, fl), bufaddr(bpe_fu), fl);
+    }
+    o = o + fl;
+    if flags == BP_F_FINAL {
+        let sk = bufaddr(bpe_sk);
+        store64(mem_sl(b, cap, o, 8), pn);
+        if pn > 0 {
+            bp_copy(mem_sl(b, cap, o + 8, pn), sk, pn);
+        }
+        o = o + 8 + pn;
+        store64(mem_sl(b, cap, o, 8), qn);
+        if qn > 0 {
+            bp_copy(mem_sl(b, cap, o + 8, qn), mem_sl(sk, BP_SKMAX, pn, qn), qn);
+        }
+        o = o + 8 + qn;
+        bp_cp32(mem_sl(b, cap, o, 32), bufaddr(bpe_ld));
+        bp_cp32(mem_sl(b, cap, o + 32, 32), d);
+        store64(mem_sl(b, cap, o + 64, 8), total);
+        o = o + 72;
+    }
+    return o;
+}
+
+// A HELLO at b (cap bytes): BP2_HELLO.
+@span(b, cap) fn bp2_hello(b: u64, cap: u64) -> u64 {
+    let h = mem_sl(b, cap, 0, BP2_HELLO);
+    store8(h, BP_TAG);
+    store8(h + 1, BP_VER2);
+    store8(h + 2, BP_F_HELLO);
+    store64(h + 3, 0);
+    store64(h + 11, 0);
+    store64(h + 19, 0);
+    store8(h + 27, 3);
+    store8(h + 28, 1);
+    return BP2_HELLO;
 }
