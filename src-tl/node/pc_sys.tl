@@ -892,13 +892,9 @@ var np_zfb: [u8; 32];     // a copy of np_zf_addr's 32 bytes (np_zf_a), for chec
 @once @total fn np_zf_a() -> u64 {
     if np_zf_ok == 0 {
         np_zf_ok = 1;
-        let za = np_zfa_at();
-        store8(za, 0x5a);
-        store8(za + 1, 0xf2);
+        np_put20(np_zfa_at(), 0x5af20000);
         np_zf_addr = np_zfa_at();
-        let zb = bufaddr(np_zfb);             // the same 20 bytes: 5a f2, then zeros
-        store8(zb, 0x5a);
-        store8(zb + 1, 0xf2);
+        np_put20(bufaddr(np_zfb), 0x5af20000);  // the same 20 bytes: 5a f2, then zeros
     }
     return np_zf_addr;
 }
@@ -1008,9 +1004,7 @@ var tf_fab: [u8; 32];    // 0x20fc 00.. (20), then zeros
     np_put32(bufaddr(tf_tr), 0x4811f35680ba814b, 0xed6b0b926a2949c8, 0xa1000f4f2443cfe9, 0x978745d46a251aec);
     tf_t_created = bufaddr(tf_tc);
     tf_t_role = bufaddr(tf_tr);
-    let fa = tf_fa_at();
-    store8(fa, 0x20);
-    store8(fa + 1, 0xfc);
+    np_put20(tf_fa_at(), 0x20fc0000);
     tf_a = tf_fa_at();
     nd_pool_note(bufaddr(tf_lbb), TF_LBC, ND_P_TF_LP);
     return 0;

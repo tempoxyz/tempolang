@@ -66,12 +66,8 @@ var vc_lzm: [u8; VC_LZ2]; // string arguments 0 and 1, copied (from_utf8_lossy: 
         return 0;
     }
     vc_inited = 1;
-    let a = bufaddr(vc_ab);                 // 0xcccccccc 00.. (20), then zeros
-    store8(a, 0xcc);
-    store8(a + 1, 0xcc);
-    store8(a + 2, 0xcc);
-    store8(a + 3, 0xcc);
-    vc_a = a;
+    np_put20(bufaddr(vc_ab), 0xcccccccc);
+    vc_a = bufaddr(vc_ab);
     vc_b = bufaddr(vc_b_buf);
     vc_pk = bufaddr(vc_pkb);
     vc_s1 = bufaddr(vc_s1b);
