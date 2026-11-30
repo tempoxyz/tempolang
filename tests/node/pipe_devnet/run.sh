@@ -54,7 +54,10 @@
 #   VAL        validator under test: an sx_validator ELF or a scripts/harness/pack.sh
 #              bundle (default: built from this tree with STATE_FILES=VAL_STATE)
 #   VAL_STATE  disk3 (default), full, xe (built STATE_FILES=xe, run as
-#              full) or xe_d3 (xe over disk3: built STATE_FILES=xe
+#              full), xe_r3 (the same built with FULL_R3=1, so VAL_ENV
+#              may root through r3, TL_FULL_R3=1: the scoreboard's xe;
+#              with TL_XE=4 its XP lines must show the sealer sealed
+#              blocks, x4_blk > 0) or xe_d3 (xe over disk3: built STATE_FILES=xe
 #              XE_COLD=disk3, run as disk3 with TL_XE=1 and TL_SPLITVAL=0,
 #              docs/engine/state_iface.md section 7; its XP lines must show
 #              the kernel ran, xe_tx > 0): VAL's backend (a bundle with
@@ -167,12 +170,13 @@ one "$LOAD" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.
 # and not, so a commit that changes nothing they read reuses the builds
 TREE=$( { git rev-parse HEAD:src-tl HEAD:seed HEAD:scripts/node-devnet HEAD:scripts/harness; git status --porcelain -- src-tl seed scripts/node-devnet scripts/harness
   git diff HEAD -- src-tl seed scripts/node-devnet scripts/harness; } | sha256sum | cut -c1-12)
-build_val() { # build_val <full|disk3|xe|xe_d3> -> path (cached per input tree)
-  local o=$CACHE/val-$1-$TREE st=$1 xc=
+build_val() { # build_val <full|disk3|xe|xe_r3|xe_d3> -> path (cached per input tree)
+  local o=$CACHE/val-$1-$TREE st=$1 xc= r3=${FULL_R3:-}
   [ "$1" = xe_d3 ] && st=xe && xc=disk3
+  [ "$1" = xe_r3 ] && st=xe && r3=1
   if [ ! -x "$o" ]; then
-    echo "pipe_devnet: building the STATE_FILES=$st${xc:+ XE_COLD=$xc} validator (scripts/node-devnet/build-validator.sh)" >&2
-    STATE_FILES=$st XE_COLD=$xc sh scripts/node-devnet/build-validator.sh seed/tlc "$o" >&2 ||
+    echo "pipe_devnet: building the STATE_FILES=$st${xc:+ XE_COLD=$xc}${r3:+ FULL_R3=$r3} validator (scripts/node-devnet/build-validator.sh)" >&2
+    FULL_R3=$r3 STATE_FILES=$st XE_COLD=$xc sh scripts/node-devnet/build-validator.sh seed/tlc "$o" >&2 ||
       die "build failed: the STATE_FILES=$st${xc:+ XE_COLD=$xc} validator (scripts/node-devnet/build-validator.sh)"
   fi
   [ -x "$o" ] || die "build failed: no validator at $o"
@@ -198,7 +202,9 @@ else
 fi
 # an xe validator (STATE_FILES=xe: the in-memory node proposing through
 # xe's pipeline, src-tl/xe/xe_glue.tl) runs the full state's datadirs
-[ "$VAL_STATE" = xe ] && VAL_STATE=full
+XE_X4=0
+[ "$VAL_STATE" = xe_r3 ] && echo " $VAL_ENV " | grep -q ' TL_XE=4 ' && XE_X4=1
+case $VAL_STATE in xe|xe_r3) VAL_STATE=full ;; esac
 # xe over disk3 runs on disk3's datadir v2, its kernel on (TL_XE=1) and its
 # mempool in the consensus process (TL_SPLITVAL=0: xe's v0 feed takes the
 # arrivals there, src-tl/xe/xe_src.tl xe_src_v0_feed)
@@ -513,6 +519,13 @@ xe_check() {
     local k
     k=$(awk '$1 == "XP" { for (i = 4; i <= NF; i++) { if ($i ~ /^xe_tx=/ && substr($i, 7) + 0 > m) m = substr($i, 7) + 0; if ($i ~ /^x3_hot=/ && substr($i, 8) + 0 > m) m = substr($i, 8) + 0 } } END { print m + 0 }' "$W/$1.out")
     [ "$k" -gt 0 ] && ok "$1: xe's kernel ran $k transactions over disk3" || bad "$1: xe's kernel ran no transaction over disk3 (xe_tx 0)"
+  fi
+  # TL_XE=4 (src-tl/xe/xe_x4.tl): the sealer Z must have sealed blocks
+  # (x4_blk, cumulative), or L could leave it unforked unseen
+  if [ "$XE_X4" = 1 ]; then
+    local zb
+    zb=$(awk '$1 == "XP" { for (i = 4; i <= NF; i++) if ($i ~ /^x4_blk=/ && substr($i, 8) + 0 > m) m = substr($i, 8) + 0 } END { print m + 0 }' "$W/$1.out")
+    [ "$zb" -gt 0 ] && ok "$1: TL_XE=4's sealer sealed $zb blocks" || bad "$1: TL_XE=4's sealer sealed no block (x4_blk 0)"
   fi
 }
 # ---------------------------------------------------------------- steps

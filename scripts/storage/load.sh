@@ -35,9 +35,15 @@
 # 1337 with T10+ (zone portals) and nonzero bloat, as tempo's pipeline checks.
 # Per phase, from the node's own blocks over RPC (load_sum.py; txgen's report
 # exists only when every transaction was included): tps, mgas_s, block time
-# p50/p99 over the blocks after the first 5, and read_b_per_tx: bytes the
+# p50/p99 over the blocks after the first 5, read_b_per_tx: bytes the
 # block device holding the datadir read over the phase per included tx (read
-# amplification: the state bytes a payment costs from disk). Needs
+# amplification: the state bytes a payment costs from disk), and cpu_us_tx and
+# cpu_cores: the node cgroup's CPU (cpu.stat usage_usec, sampled every SB_TICK
+# s over the phase) between the first and the last block tps counts, per
+# transaction tps counts and per second of its span (null without a cgroup).
+# The run's cpu_ms_life is the cgroup's CPU over the node's whole life
+# (startup, every phase, drains and the chain's read): the metric named
+# cpu_ms before 2026-11-30. Needs
 # TXGEN_TEMPO_BIN, TXGEN_BENCH_BIN, nu >= 0.117.0 and uv (setup.sh bin
 # installs both into $SD/bin, first on PATH here; without them the load stops
 # before the node starts); the reference's source at $SD/src/tempo.
@@ -81,7 +87,7 @@ set -eu
 impl=$1; ds=$2
 bin=$(impl_bin "$impl"); src=$(impl_datadir "$impl" "$ds")
 case ${CPUS:-} in *-*) [ -n "${TXGEN_CPUS:-}" ] || TXGEN_CPUS=$(( ${CPUS#*-} + 1 ))-$(( ${CPUS#*-} * 2 + 1 - ${CPUS%-*} )) ;; esac
-export TXGEN_CPUS=${TXGEN_CPUS:-} TXGEN_WORKERS=${TXGEN_WORKERS:-8}
+export TXGEN_CPUS=${TXGEN_CPUS:-}
 # TXGEN_PIPES (default 1): txgen pipelines (generate | bench send) per phase,
 # run side by side. One pipeline offers at most ~40-55k tx/s on 8 cores
 # (generate's single driver thread and bench send's per-request cost, both
@@ -143,6 +149,9 @@ if [ -f "$SD/$ds/state_bloat.bin" ]; then
   bloat_mib=$(( (HOLDERS * TOKENS * 64 + TOKENS * 104) / 1048576 ))
 fi
 mkdir -p "$SD/logs"; log=$SD/logs/load-$impl-$ds-$(date +%s).log; out=$log.d; mkdir -p "$out"
+# LOAD_LOGFILE=<file>: this run's node log path written there (its outputs are
+# in <log>.d), for a caller that runs several loads (scripts/engine/xe_box.sh)
+[ -z "${LOAD_LOGFILE:-}" ] || echo "$log" > "$LOAD_LOGFILE"
 url=http://127.0.0.1:$PORT
 TXGEN_SSH=${TXGEN_SSH:-}
 if [ -n "$TXGEN_SSH" ]; then
@@ -165,20 +174,27 @@ rm -rf "$dd"; cp -a "$src" "$dd"
 # preset (tip20: tip20_weight=1.0, the rest 0) generates the same stream
 # either way; a mixed preset runs with count weights mixw.py derived from its
 # gas shares instead (LOAD_MIX, header; the spec rewrite after render-spec).
-# Its generate gets --signing-workers TXGEN_WORKERS (default 8; txgen's own
-# default of 2 signs about 1,400 tx/s, under what either node includes), and
-# txgen runs on TXGEN_CPUS (default: the cores after CPUS's, off the node's).
+# Its generate gets --signing-workers TXGEN_WORKERS (default: the CPUs of its
+# pipeline's share of TXGEN_CPUS, or of the host's online CPUs over
+# TXGEN_PIPES when unpinned, at least 1; txgen's own default of 2 signs about
+# 1,400 tx/s, under what either node includes), and txgen runs on TXGEN_CPUS
+# (default: the cores after CPUS's, off the node's).
 # pipe_dir i: pipeline i's wrappers (pipeline 0's in $out itself)
 pipe_dir() { if [ "$1" = 0 ]; then echo "$out"; else echo "$out/p$1"; fi; }
 i=0
 while [ $i -lt "$TXGEN_PIPES" ]; do
   pd=$(pipe_dir $i); mkdir -p "$pd"
   pc=$(pipe_cpus $i) || sb_die "load: TXGEN_CPUS=$TXGEN_CPUS has fewer CPUs than TXGEN_PIPES=$TXGEN_PIPES"
+  # its signing workers: TXGEN_WORKERS, else one per CPU of its share
+  if [ -n "${TXGEN_WORKERS:-}" ]; then pw=$TXGEN_WORKERS
+  elif [ -n "$pc" ]; then pw=$(echo "$pc" | tr ',' '\n' | awk -F- 'NF { n += ($2 == "" ? 1 : $2 - $1 + 1) } END { print n + 0 }')
+  else pw=$(( $(nproc) / TXGEN_PIPES )); fi
+  [ "$pw" -ge 1 ] || pw=1
   # generate's --seed moved by i (each pipeline its own stream)
   cat > "$pd/txgen-tempo" << EOF
 #!/bin/sh
 g=0; sd=0; for a; do shift; [ \$sd = 0 ] || a=\$((a + $i)); sd=0; [ "\$a" != --seed ] || sd=1; [ "\$a" = --gas-weighted-mix ] || set -- "\$@" "\$a"; [ "\$a" != generate ] || g=1; done
-[ \$g = 0 ] || set -- "\$@" --signing-workers ${TXGEN_WORKERS:-8}
+[ \$g = 0 ] || set -- "\$@" --signing-workers $pw
 exec ${pc:+taskset -c $pc} "$TXGEN_TEMPO_BIN" "\$@"
 EOF
   if [ "$TXGEN_PIPES" = 1 ]; then
@@ -353,11 +369,17 @@ for phase in ${PHASES:-cold warm}; do
   [ $ok = 1 ] && ! node_gone "the gap before $phase" || break
   r0=$(rsect "$dev"); h0=$(sb_head "$url")
   ( while :; do sb_sample > /dev/null 2>&1 || :; sleep 1; done ) & smp=$!
+  # the node cgroup's CPU over the phase, "<ms> <usage_usec>" every SB_TICK s,
+  # for load_sum.py's cpu_us_tx (LOAD_CPU)
+  cpf=$out/cpu-$phase; : > "$cpf"; cpp=
+  if [ -n "${SB_CG:-}" ] && [ -r "$SB_CG/cpu.stat" ]; then
+    ( while read -r _k _u < "$SB_CG/cpu.stat"; do [ "$_k" != usage_usec ] || echo "$(sb_now_ms) $_u"; sleep "$SB_TICK"; done ) > "$cpf" 2> /dev/null & cpp=$!
+  fi
   k=0; [ $phase = cold ] || k=1
   i=0; pids=
   if [ -n "$TXGEN_SSH" ]; then
     _k=0; while [ $_k -lt $((2 * TXGEN_PIPES)) ]; do slot_spec $_k > /dev/null; _k=$((_k + 1)); done
-    ssh -o BatchMode=yes "$TXGEN_SSH" "mkdir -p '$out' && rm -rf '$out/bar'" && tar -C "$out" -cf - --exclude=./node --exclude='./blocks-*' . |
+    ssh -o BatchMode=yes "$TXGEN_SSH" "mkdir -p '$out' && rm -rf '$out/bar'" && tar -C "$out" -cf - --exclude=./node --exclude='./blocks-*' --exclude='./cpu-*' . |
       ssh -o BatchMode=yes "$TXGEN_SSH" "tar -C '$out' -xf -" || sb_die "load: copying $out to $TXGEN_SSH failed"
   fi
   while [ $i -lt "$TXGEN_PIPES" ]; do
@@ -388,10 +410,11 @@ for phase in ${PHASES:-cold warm}; do
       if [ -n "$dn" ] && [ $((dn)) = 0 ]; then de=$((de + 1)); else de=0; fi
     done
   done
-  kill "$smp" 2> /dev/null || :; wait "$smp" 2> /dev/null || :
+  # shellcheck disable=SC2086 # cpp: empty without a cgroup
+  { kill "$smp" $cpp; wait "$smp" $cpp; } 2> /dev/null || :
   if node_gone "$phase"; then sb_emit "${ax}_$phase" "$impl" "$ds" node_exited 1 bool; break; fi
   r1=$(rsect "$dev")
-  python3 -I "$SB_ROOT/scripts/storage/load_sum.py" "$url" "$h0" $(( (r1 - r0) * 512 )) "$out/blocks-$phase" > "$out/sum-$phase" && sok=1 || sok=0
+  LOAD_CPU=$cpf python3 -I "$SB_ROOT/scripts/storage/load_sum.py" "$url" "$h0" $(( (r1 - r0) * 512 )) "$out/blocks-$phase" > "$out/sum-$phase" && sok=1 || sok=0
   [ $sok = 1 ] || { echo "storage: load $impl $ds $phase: no summary ($out/sum-$phase)" >&2; continue; }
   # submissions rejected for want of fee token (0 unless the phase outran its accounts' funding)
   sb_emit "${ax}_$phase" "$impl" "$ds" funding_failures "$(cat "$out/txgen-$phase.log" "$out"/txgen-$phase-p*.log 2> /dev/null | grep -c 'insufficient funds' || :)" 1
@@ -411,10 +434,16 @@ for phase in ${PHASES:-cold warm}; do
     sb_emit "${ax}_$phase" "$impl" "$ds" "$m" "$v" "$u"
   done < "$out/offer-$phase"
   while read -r m v; do
-    case $m in blocks | txs) u=1 ;; span_s) u=s ;; tps) u=tx/s ;; mgas_s) u=Mgas/s ;; *_ms) u=ms ;; *) u=B ;; esac
+    case $m in blocks | txs | cpu_cores) u=1 ;; span_s) u=s ;; tps) u=tx/s ;; mgas_s) u=Mgas/s ;; *_ms) u=ms ;; cpu_us_tx) u=us ;; *) u=B ;; esac
     sb_emit "${ax}_$phase" "$impl" "$ds" "$m" "$v" "$u"
   done < "$out/sum-$phase"
 done
+# LOAD_AFTER=<command>: run by sh with WL_URL set to the node's RPC, after
+# the phases and before the node stops (scripts/verify/workload.sh reads the
+# node's chain and the state of the accounts its workload touched)
+if [ -n "${LOAD_AFTER:-}" ] && ! node_gone "LOAD_AFTER"; then
+  WL_URL=$url sh -c "$LOAD_AFTER" || echo "storage: load $impl $ds: LOAD_AFTER failed" >&2
+fi
 # LOAD_CHAIN=<file>: the node's chain over its RPC before it stops
 # (scripts/engine/xe_chain.sh: <file> and <file>.br), for a full
 # validator's import of it (scripts/engine/xe_box.sh verify)
@@ -445,5 +474,5 @@ sb_emit $ax "$impl" "$ds" cgroup_mem_max_bytes "$SB_CG_MAX" B
 sb_emit $ax "$impl" "$ds" cgroup_high_events "$SB_CG_HIGHEV" 1
 sb_emit $ax "$impl" "$ds" cgroup_max_events "$SB_CG_MAXEV" 1
 sb_emit $ax "$impl" "$ds" cgroup_oom_events "$SB_CG_OOMEV" 1
-sb_emit $ax "$impl" "$ds" cpu_ms "$SB_CPU_MS" ms
+sb_emit $ax "$impl" "$ds" cpu_ms_life "$SB_CPU_MS" ms
 rm -rf "$dd"

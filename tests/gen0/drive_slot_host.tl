@@ -10,7 +10,7 @@ var np_out_len: u64;
 var t_out: [u8; 256];
 var t_in: [u8; 256];
 
-fn np_use(c: u64) -> u64 {
+fn np_use(c: u64) -> PcStatus {
     return PcStatus.Ok;
 }
 
@@ -18,27 +18,27 @@ fn np_input_cost(n: u64) -> u64 {
     return 0;
 }
 
-fn np_nosel() -> u64 {
-    return 99;
+fn np_nosel() -> PcStatus {
+    return PcStatus(99);
 }
 
-fn np_rev_empty() -> u64 {
-    return 98;
+fn np_rev_empty() -> PcStatus {
+    return PcStatus(98);
 }
 
-fn np_unknown_sel(sel: u64) -> u64 {
-    return 97;
+fn np_unknown_sel(sel: u64) -> PcStatus {
+    return PcStatus(97);
 }
 
-fn np_uns(why: u64) -> u64 {
-    return 96;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus(96);
 }
 
-fn np_mut() -> u64 {
+fn np_mut() -> PcStatus {
     return PcStatus.Ok;
 }
 
-fn np_rev(sel: u64) -> u64 {
+fn np_rev(sel: u64) -> PcStatus {
     let i = 0;
     while i < 4 fuel 4 {
         store8(bufaddr(t_out) + i, (sel >> (24 - 8 * i)) & 255);
@@ -160,18 +160,18 @@ fn t_shape() -> u64 {
 
 var t_ld_fail: u64;
 
-fn t_ld(a20: u64, k32: u64, out32: u64) -> u64 {
+fn t_ld(a20: u64, k32: u64, out32: u64) -> PcStatus {
     t_event(5, a20, k32);
     if t_ld_fail {
-        return T_IO_ERROR;
+        return PcStatus(T_IO_ERROR);
     }
-    return hd_sload(a20, k32, out32);
+    return PcStatus(hd_sload(a20, k32, out32));
 }
 
-fn t_st(a20: u64, k32: u64, v32: u64) -> u64 {
+fn t_st(a20: u64, k32: u64, v32: u64) -> PcStatus {
     t_event(6, a20, k32);
     hd_copy(bufaddr(t_vals) + 32 * t_ent_account(a20, k32), v32, 32);
-    return 0;
+    return PcStatus.Ok;
 }
 
 fn t_kinds() -> u64 {

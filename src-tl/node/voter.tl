@@ -681,7 +681,7 @@ fn vt_vs_start() -> u64 {
         let pid = nd_fork();
         if pid == 0 {
             ly_child();
-            vs_worker(w, n, imp_pdeath(vs_ppid));
+            vs_worker(w, n, imp_pdeath_lfd(vs_ppid));
         }
         if pid > 18446744073709547520 {
             return 0;                // a worker short: its positions would go unserved; post none

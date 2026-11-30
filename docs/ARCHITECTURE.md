@@ -2492,13 +2492,13 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4596 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
+Halt ratchet: halts_input <= 4593 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 1079 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 1077 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 8725 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 8696 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -2763,12 +2763,29 @@ seam canary TL_D3E_CAN into node/state_disk3_xe_canary_none.tl and
 tests/d3xe_canary.tl, linked with D3_XE=1 (bugrev/d3_canary_kid). The
 meter, scripts/meter.d/testonly.sh, reads each node build's list
 (TL_NODE_LIST: the build writes it and compiles nothing) and also counts
-the canary knobs still named in node files (meter testonly_canaries: the
-keys left are node/import.tl's, the handler's, xe's and state_full's).
+the canary knobs still named in node files (meter testonly_canaries).
+The last of them followed: the parallel import's (TL_PAR_CANARY,
+TL_VPX_CANARY, TL_WM_CANARY, and the canary values TL_PAR_TRUST=2 and 3
+and TL_PARX_OWN=2 of two knobs the node keeps) into node/canary_none.tl,
+linked first in sources.sh's HOOKS, and tests/canary.tl; exec/tempo.tl's
+write-back canary (TL_WBCANARY) into exec/tempo_canary_none.tl, ahead of
+it in exec/build.d/60-tempo.list, and tests/tempo_canary.tl; xe's kernel
+canaries (TL_XE_CANARY, TL_XE3_CANARY, TL_XE4_CANARY) into
+xe/xe_canary_none.tl, first in xe/xe.files, and tests/xe_canary.tl; and
+state_full.tl's overlay canaries (sf_canary, which only test drivers set)
+into node/state_full_canary_none.tl and tests/sf_canary.tl, which those
+drivers' builds and lists link (bugrev/par_canary_node). The validator,
+follower and builder that tests/node/par, build_bench, difffuzz,
+builder_writeback, xe_m1, xe_x3 and tests/xe/refck_x3.sh run are test
+builds: CANARIES=1 (node/sources.sh) links the three test-only halves in
+place of their seams, the one test-only link scripts/testonly.sh lets a
+node build script make; scripts/node-build/bench.sh keeps such builders in
+their own bin directory and builds CHECK's validator without them. The test
+halves read their knobs at their first call in each process.
 
 Testonly ratchet: testonly_linked <= 0 files (test-only files in any node build's file list, scripts/meter.d/testonly.sh; the builds refuse them too).
 
-Canaries ratchet: testonly_canaries <= 7 keys (canary env keys, ending CANARY= or CAN=, named by files the node builds link, scripts/meter.d/testonly.sh; 14 before disk3's moved behind their seams; it only falls).
+Canaries ratchet: testonly_canaries <= 0 keys (canary env keys, ending CANARY= or CAN=, named by files the node builds link, scripts/meter.d/testonly.sh; 14 before disk3's moved behind their seams, 7 before the parallel import's and xe's did; it only falls).
 
 Raised to 93.8% when gen.tl, tv.tl and their drivers were retired (370,914 of 395,188 function lines, 93.85%). Raised to 87.4% when crypto/bls12381_jit.tl and its bench driver drivers/bls_bench.tl dropped @legacy (304,370 of 348,203 function lines, 87.41%). Raised to 86.4% when crypto/bn254_jit.tl dropped @legacy (299,336 of
 346,179 function lines, 86.47%).
@@ -3602,15 +3619,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/p2p_fetch.tl` | `pf_boffg` | pf_boff is 0 or the PF_TBLN-byte mapping rt_alloc made in main (its only assignment); halts on 0 |
 | `src-tl/net/p2p_fetch.tl` | `pf_bleng` | pf_blen is 0 or the PF_TBLN-byte mapping rt_alloc made in main (its only assignment); halts on 0 |
 | `src-tl/net/peers.tl` | `np_g_c` | np_c[i] is 0 or the NS_BYTES-byte mem_alloc8 block npv_init made (its only assignment); halts on 0 |
-| `src-tl/net/peers.tl` | `np_g_rb` | np_rb[i] is 0 or the NP_RCAP-byte mem_alloc8 block np_take made (its only assignment); halts on 0 |
-| `src-tl/net/peers.tl` | `np_g_ob` | np_ob[i] is 0 or the NP_OCAP-byte mem_alloc8 block np_take or nq_ctake made (its only assignments); halts on 0 |
 | `src-tl/net/peers.tl` | `np_g_sk` | np_sk is 0 or npv_init's sk, which npv_init's @span(sk, 32) proves maps 32 bytes (its only assignment); halts on 0 |
 | `src-tl/net/peers.tl` | `np_key` | np_keys is 0 or npv_init's keys, which npv_init's @span(keys, NP_KEYB) proves maps NP_KEYB bytes (its only assignment); i < np_n <= NP_MAX is checked, so its 32 bytes at 32 * i lie inside; halts otherwise |
 | `src-tl/net/peers.tl` | `np_recv` | recvfrom(2) MSG_DONTWAIT into the caller's buffer buf..buf+n |
 | `src-tl/net/peers.tl` | `np_sendto` | sendto(2) MSG_DONTWAIT   MSG_NOSIGNAL from the caller's buffer buf..buf+n |
 | `src-tl/net/peers.tl` | `np_peername` | getpeername(2) into np_sa (16 bytes, length in np_salen) |
 | `src-tl/net/peers.tl` | `np_pollfds` | poll(2) on np_pfd's first k entries |
-| `src-tl/net/peers.tl` | `np_qmap` | raw syscall: mmap(NULL, NQ_SHB, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE   MAP_POPULATE), halting when it fails: the result maps NQ_SHB bytes, faulted in, shared with the processes cloned after it |
+| `src-tl/net/peers.tl` | `np_qmap` | raw syscall: mmap(NULL, NP_SHALL, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE), halting when it fails: the result maps NP_SHALL bytes, shared with the processes cloned or forked after it |
 | `src-tl/net/resolver.tl` | `rv_init` | arena allocation of the resolver's buffers at init |
 | `src-tl/net/resolver.tl` | `rv_digg` | rv_dig is 0 or the RV_DIGN-byte arena block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_got_digg` | rv_got_dig is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0 |
@@ -4122,7 +4137,7 @@ left out; the run-phase reach is 6,067 functions in the full build and
 6,728 in the xe build (5,050 and 5,519 from the consensus handlers alone at
 47b1a659). docs/TYPES_LEDGER.md lists them by file and lane.
 
-Static allocation ratchet: static_alloc <= 35 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
+Static allocation ratchet: static_alloc <= 34 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
 

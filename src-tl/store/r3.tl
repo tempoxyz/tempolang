@@ -195,6 +195,7 @@ enum R3Rec {
     Stop,
     Warm,                // owner @16: reveal its storage trie ahead (r3_warm)
     Wsr,                 // off @8 | n @16 | mark @24: entries [off, off + n) of the attached write set (r3_wsr)
+    Evict,               // close e @8 | next close nb @16 | idle closes k @24 | view @32 (r3_evict)
 }
 
 // account flags (root block w7)
@@ -288,6 +289,8 @@ const R3_C_PID = 720;
 const R3_C_SLOT = 728;
 const R3_C_GONE = 736;
 const R3_C_FOOT = 744;    // the worker's pool footprint in units (r3_foot), as of its last close (r3_wstat 23)
+const R3_C_EVN = 752;     // storage tries this worker evicted (r3_wstat 24)
+const R3_C_EVF = 760;     // evictions the provider's view refused (r3_wstat 25)
 var r3_remote: u64;       // producer: 1 while its workers are another process's children
 var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 
@@ -3548,11 +3551,234 @@ var r3_cur: R3Close;      // epoch of the block being applied (its close count +
 @total fn r3_cache(rb: u64) -> u64 {
     let cb = r3_g(rb, 8);
     if cb == 0 {
-        cb = r3_alloc(10);
+        if r3_frc != 0 && r3_frc < R3_PU - 16 {
+            // one an eviction freed (r3_evict_rb), made empty
+            cb = r3_frc;
+            r3_frc = r3_g(cb, 1);
+            let z = 0;
+            while z < 160 fuel 160 {
+                r3_s(cb, z, 0);
+                z = z + 1;
+            }
+            r3_live = wadd(r3_live, 10);
+        } else {
+            cb = r3_alloc(10);
+        }
         r3_s(rb, 8, cb);
         r3_s(rb, 7, r3_g(rb, 7) | 8);
     }
     return cb;
+}
+
+var r3_frc: u64;          // free combine caches (10 units), linked through w1
+
+// ---- eviction (r3_evict) ----
+
+const R3_EVCAP = 1048576;
+const R3_EVMARK = 18446744073709551615;
+var r3_evl: [u64; 1048576];   // the root blocks one eviction frees
+var r3_nev: u64;              // storage tries this worker evicted
+var r3_nevf: u64;             // evictions the provider refused
+
+// An EVICT record at r3_rec (r3_evict): the provider's view moved first
+// (refused: nothing is evicted), then every root block in the directory
+// last touched (w5: its slots written here; w6: pended as the owner's
+// account worker) at or before close e's epoch and at least k closes ago,
+// freed whole (r3_evict_rb). Canary 24 ignores e (only k), so a trie
+// touched after the view's close is freed and read back stale.
+@halts("unreviewed") fn r3_apply_evict() -> u64 {
+    let e = pf_r64(bufaddr(r3_rec), 256, 8);
+    let nb = pf_r64(bufaddr(r3_rec), 256, 16);
+    let k = pf_r64(bufaddr(r3_rec), 256, 24);
+    let view = pf_r64(bufaddr(r3_rec), 256, 32);
+    // the walkers started on records ahead hold nodes this may free
+    let s = 0;
+    while s < R3_LA fuel 16 {
+        r3_wkn[s] = 0;
+        s = s + 1;
+    }
+    if r3p_advance(view) != 0 {
+        r3_nevf = wadd(r3_nevf, 1);
+        r3_shw(1024 * (r3_w & 15) + R3_C_EVF, r3_nevf);
+        return 0;
+    }
+    // r3_cur is the epoch of close nb (the next): close e's is nb - e less
+    if e >= nb || k > r3_cur || wsub(nb, e) > r3_cur {
+        return 0;
+    }
+    let lim = wsub(r3_cur, wsub(nb, e));
+    let lk = wsub(r3_cur, k);
+    if lk < lim || r3_canary == 24 {
+        lim = lk;
+    }
+    let n = 0;
+    let j = 0;
+    while j < R3_DCAP fuel 2097152 {
+        let rb = r3_dir[j];
+        if rb >= 16 && rb < R3_PU - 16 && n < R3_EVCAP {
+            let t = r3_g(rb, 5);
+            if r3_g(rb, 6) > t {
+                t = r3_g(rb, 6);
+            }
+            if t <= lim {
+                r3_evl[n] = rb;
+                n = n + 1;
+            }
+        }
+        j = j + 1;
+    }
+    if n == 0 {
+        return 0;
+    }
+    // marked, so one pass over the bucket map finds their cells
+    let m = 0;
+    while m < n && m < R3_EVCAP fuel 1048576 {
+        r3_s(r3_evl[m], 5, R3_EVMARK);
+        m = m + 1;
+    }
+    // their bucket-map cells deleted (a cell an entry shifts into is read
+    // again; a second pass catches entries that wrapped past the end)
+    let pass = 0;
+    while pass < 2 && r3_nbm > 0 fuel 2 {
+        let i = 0;
+        let it = 0;
+        while i < R3_BMCAP && it < 4194304 fuel 4194304 {
+            it = it + 1;
+            let x = r3_bmrb[i];
+            if x > 2 && x < R3_PU - 15 && r3_g(x - 1, 5) == R3_EVMARK {
+                r3_bm_del(i);
+            } else {
+                i = i + 1;
+            }
+        }
+        pass = pass + 1;
+    }
+    m = 0;
+    while m < n && m < R3_EVCAP fuel 1048576 {
+        r3_evict_rb(r3_evl[m]);
+        m = m + 1;
+    }
+    r3_nev = wadd(r3_nev, n);
+    r3_shw(1024 * (r3_w & 15) + R3_C_EVN, r3_nev);
+    return 0;
+}
+
+// Bucket-map cell p deleted by a backward shift (every later entry of its
+// probe run that may move into p does), so no lookup misses an entry.
+@total fn r3_bm_del(p0: u64) -> u64 {
+    let p = p0 & (R3_BMCAP - 1);
+    let q = p;
+    let it = 0;
+    while it < R3_BMCAP fuel 1048576 {
+        it = it + 1;
+        q = (q + 1) & (R3_BMCAP - 1);
+        let x = r3_bmrb[q];
+        if x == 0 {
+            break;
+        }
+        let h = r3_bm_h(x - 1, r3_bmb[q]);
+        let mv = 0;
+        if p <= q {
+            if h <= p || h > q {
+                mv = 1;
+            }
+        } else if h <= p && h > q {
+            mv = 1;
+        }
+        if mv == 1 {
+            r3_bmrb[p] = x;
+            r3_bmb[p] = r3_bmb[q];
+            r3_bmc[p] = r3_bmc[q];
+            r3_bmep[p] = r3_bmep[q];
+            p = q;
+        }
+    }
+    r3_bmrb[p] = 0;
+    r3_nbm = wsub(r3_nbm, 1);
+    return 0;
+}
+
+// Root block rb freed whole: its slots' subtries, its combine cache and
+// pending account node, its directory entry (a backward shift keeps every
+// other owner's probe path) and its line in the lookup cache. 0, or 1 when
+// it is not in the directory (then it is kept, nothing freed).
+@halts("unreviewed") fn r3_evict_rb(rb: u64) -> u64 {
+    let j = 0;
+    while j < 4 fuel 4 {
+        r3_ow[j] = r3_g(rb, 1 + j);
+        j = j + 1;
+    }
+    if r3_oc[r3_ow[0] & 63] == rb {
+        r3_oc[r3_ow[0] & 63] = 0;
+    }
+    let p = r3_dhash();
+    let l = 0;
+    while l < R3_DCAP && r3_dir[p] != rb fuel 2097152 {
+        p = (p + 1) & (R3_DCAP - 1);
+        l = l + 1;
+    }
+    if r3_dir[p] != rb {
+        // not in the directory (cannot happen: it was found there): kept
+        return 1;
+    }
+    let i = 0;
+    while i < 16 fuel 16 {
+        let ch = r3_child(rb, i);
+        if ch == R3_LZ {
+            r3_nlazy = wsub(r3_nlazy, 1);
+        } else if ch != 0 {
+            r3_free_tree(ch);
+        }
+        i = i + 1;
+    }
+    let cb = r3_g(rb, 8);
+    if cb >= 16 && cb < R3_PU - 16 {
+        r3_s(cb, 0, 0);
+        r3_s(cb, 1, r3_frc);
+        r3_frc = cb;
+        r3_live = wsub(r3_live, 10);
+    }
+    let pb = r3_g(rb, 9);
+    if pb >= 16 && pb < R3_PU - 16 {
+        r3_s(pb, 0, 0);
+        r3_s(pb, 1, r3_frl[1]);
+        r3_frl[1] = pb;
+        r3_live = wsub(r3_live, 1);
+    }
+    let q = p;
+    let it = 0;
+    while it < R3_DCAP fuel 2097152 {
+        it = it + 1;
+        q = (q + 1) & (R3_DCAP - 1);
+        let x = r3_dir[q];
+        if x == 0 {
+            break;
+        }
+        let jj = 0;
+        while jj < 4 fuel 4 {
+            r3_ow[jj] = r3_g(x, 1 + jj);
+            jj = jj + 1;
+        }
+        let h = r3_dhash();
+        let mv = 0;
+        if p <= q {
+            if h <= p || h > q {
+                mv = 1;
+            }
+        } else if h <= p && h > q {
+            mv = 1;
+        }
+        if mv == 1 {
+            r3_dir[p] = x;
+            p = q;
+        }
+    }
+    r3_dir[p] = 0;
+    if r3_ndir > 0 {
+        r3_ndir = r3_ndir - 1;
+    }
+    r3_free(rb);
+    return 0;
 }
 
 // An ACCT record (nonce @8, addr @16, balance @48, codehash @80) and its
@@ -4830,6 +5056,9 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
         } else if kind == R3Rec.Warm {
             r3_warm_add();
             tail = tail + 1;
+        } else if kind == R3Rec.Evict {
+            r3_apply_evict();
+            tail = tail + 1;
         } else if kind == R3Rec.Close {
             let bn = pf_r64(bufaddr(r3_rec), 256, 8);
             tail = tail + 1;
@@ -5337,6 +5566,34 @@ var r3_ahset: u64;
     return 0;
 }
 
+// Eviction (docs/engine/r3_bound.md "Eviction"): every worker, at this
+// point of its stream (between closes), moves its provider's view to view
+// (r3p_advance: the provider's own token, such as a store generation),
+// then frees whole every storage trie it holds that was last touched at or
+// before close e and at least k closes ago; the next write to such an
+// owner loads it from the provider as a first touch does. nb is the number
+// of the next close (e < nb). The caller's contract: the view holds every
+// block up to close e on the path r3 stands on, so an owner untouched since
+// then reads back as r3 holds it.
+@total fn r3_evict(p: R3Prod, e: R3Close, nb: R3Close, k: u64, view: u64) -> u64 {
+    let w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        let at = r3_slot_at(w);
+        let sh = r3_sh();
+        pf_w64(sh, R3_SHB, at, R3Rec.Evict);
+        pf_w64(sh, R3_SHB, at + 8, e);
+        pf_w64(sh, R3_SHB, at + 16, nb);
+        pf_w64(sh, R3_SHB, at + 24, k);
+        pf_w64(sh, R3_SHB, at + 32, view);
+        r3_publish(w, 1);
+        w = w + 1;
+    }
+    r3_nevict = wadd(r3_nevict, 1);
+    return 0;
+}
+
+var r3_nevict: u64;       // EVICT records the producer published
+
 // The write set WSR records name ("write-set ranges" above): ws maps
 // R3_WSE * wcap bytes and kt R3_WSKE * kcap bytes (wcap and kcap powers of
 // two), shared mappings made before r3_start, so the workers it forks
@@ -5727,11 +5984,17 @@ var r3_stat_every: u64;
 // its live nodes by kind at the last close (leaves, branches, stubs, long
 // leaves, root blocks), k 22 its lazy children.
 @total fn r3_wstat(w: u64, k: u64) -> u64 {
-    if w >= R3_WMAX || k > 23 {
+    if w >= R3_WMAX || k > 25 {
         return 0;
     }
     if k == 23 {
         return r3_shr(1024 * w + R3_C_FOOT);
+    }
+    if k == 24 {
+        return r3_shr(1024 * w + R3_C_EVN);
+    }
+    if k == 25 {
+        return r3_shr(1024 * w + R3_C_EVF);
     }
     if k > 16 {
         return r3_shr(1024 * w + 576 + ((k - 16) << 3));
@@ -5818,3 +6081,4 @@ fn r3_place() -> u64 {
 unitless r3_config_hot.off "a switch (1: hot-leaf deferral off), not an offset";
 unitless r3_shr.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
 unitless r3_shw.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
+unitless r3_evict.view "the provider's own view token (disk3: a store generation; the test driver: a slot index), not a quantity";

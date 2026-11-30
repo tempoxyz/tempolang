@@ -25,6 +25,7 @@ devnet_blockhash sighash: blocks=257 bad=0 txs=3 sig_reenc_ok=0 sig_reenc_bad=0 
 devnet_blockhash sighash: type 2 3
 devnet_blockhash sighash: senders 2 3 0 0
 moderato_chan_virtual_close import: lane_canary 39602403 hf=16 np_gas=171488 at_budget=105 below_budget=incentive_gas
+moderato_chan_virtual_close import: gas_limit_canary 39602403 hf=16 need=267235 floor=261433 at_need=105 below_need=tx_gas_limit
 moderato_chan_virtual_close import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=4 genesis=0 genesis_root=0 unlinked=0
 moderato_chan_virtual_close import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_chan_virtual_close import: lanes payment=1 non_payment=3 system=0 np_gas_max=171488 incentive_blocks=0
@@ -52,6 +53,7 @@ moderato_chan_virtual_close sighash: type 2 2
 moderato_chan_virtual_close sighash: type 118 2
 moderato_chan_virtual_close sighash: sig 0 2
 moderato_chan_virtual_open import: lane_canary 39602657 hf=16 np_gas=82083 at_budget=105 below_budget=incentive_gas
+moderato_chan_virtual_open import: gas_limit_canary 39602657 hf=16 need=393137 floor=392228 at_need=105 below_need=tx_gas_limit
 moderato_chan_virtual_open import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
 moderato_chan_virtual_open import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_chan_virtual_open import: lanes payment=1 non_payment=1 system=0 np_gas_max=82083 incentive_blocks=0
@@ -79,6 +81,7 @@ moderato_chan_virtual_open sighash: type 2 1
 moderato_chan_virtual_open sighash: type 118 1
 moderato_chan_virtual_open sighash: sig 0 1
 moderato_chan_virtual_settle import: lane_canary 39602662 hf=16 np_gas=44388 at_budget=105 below_budget=incentive_gas
+moderato_chan_virtual_settle import: gas_limit_canary 39602662 hf=16 need=631166 floor=600000 at_need=105 below_need=tx_gas_limit
 moderato_chan_virtual_settle import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=4 genesis=0 genesis_root=0 unlinked=0
 moderato_chan_virtual_settle import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_chan_virtual_settle import: lanes payment=3 non_payment=1 system=0 np_gas_max=44388 incentive_blocks=0
@@ -106,6 +109,7 @@ moderato_chan_virtual_settle sighash: type 2 3
 moderato_chan_virtual_settle sighash: type 118 1
 moderato_chan_virtual_settle sighash: sig 0 1
 moderato_chan_virtual_topup import: lane_canary 31301165 hf=13 np_gas=22830 at_budget=105 below_budget=incentive_gas
+moderato_chan_virtual_topup import: gas_limit_canary 31301165 hf=13 need=329147 floor=328263 at_need=105 below_need=tx_gas_limit
 moderato_chan_virtual_topup import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=6 genesis=0 genesis_root=0 unlinked=0
 moderato_chan_virtual_topup import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_chan_virtual_topup import: lanes payment=5 non_payment=1 system=0 np_gas_max=22830 incentive_blocks=0
@@ -133,6 +137,7 @@ moderato_chan_virtual_topup sighash: type 2 1
 moderato_chan_virtual_topup sighash: type 118 5
 moderato_chan_virtual_topup sighash: sig 0 5
 moderato_dex_cancel_bigid import: lane_canary 12700052 hf=6 np_gas=2758456 at_budget=105 below_budget=105
+moderato_dex_cancel_bigid import: gas_limit_canary 12700052 hf=6 need=4990313 floor=3127723 at_need=105 below_need=tx_gas_limit
 moderato_dex_cancel_bigid import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=18 genesis=0 genesis_root=0 unlinked=0
 moderato_dex_cancel_bigid import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_dex_cancel_bigid import: lanes payment=10 non_payment=7 system=1 np_gas_max=2758456 incentive_blocks=0
@@ -165,6 +170,7 @@ moderato_dex_cancel_bigid sighash: senders 2 4 0 0
 moderato_dex_cancel_bigid sighash: senders 118 4 0 0
 moderato_dex_cancel_bigid sighash: sig 0 4
 moderato_factory_logo import: lane_canary 43549820 hf=17 np_gas=4637017 at_budget=105 below_budget=incentive_gas
+moderato_factory_logo import: gas_limit_canary 43549820 hf=17 need=4721326 floor=4683712 at_need=105 below_need=tx_gas_limit
 moderato_factory_logo import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
 moderato_factory_logo import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_factory_logo import: lanes payment=1 non_payment=2 system=0 np_gas_max=4637017 incentive_blocks=0
@@ -194,6 +200,7 @@ moderato_factory_logo sighash: senders 2 1 0 0
 moderato_factory_logo sighash: senders 118 2 0 0
 moderato_factory_logo sighash: sig 0 2
 moderato_factory_oldsel import: lane_canary 200030 hf=0 np_gas=209050 at_budget=105 below_budget=105
+moderato_factory_oldsel import: gas_limit_canary 200030 hf=0 need=1055999 floor=1055132 at_need=105 below_need=tx_gas_limit
 moderato_factory_oldsel import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=15 genesis=0 genesis_root=0 unlinked=0
 moderato_factory_oldsel import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_factory_oldsel import: lanes payment=12 non_payment=2 system=1 np_gas_max=209050 incentive_blocks=0
@@ -258,6 +265,7 @@ moderato_genesis canary: canary_blocks=10 mutants=390 rejected=390 accepted=0 sk
 moderato_genesis sighash: blocks=10 bad=0 txs=9 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
 moderato_genesis sighash: type 0 9
 moderato_genesis_nonce_gas import: lane_canary 626180 hf=0 np_gas=1023576 at_budget=105 below_budget=105
+moderato_genesis_nonce_gas import: gas_limit_canary 626180 hf=0 need=3737338 floor=3736957 at_need=105 below_need=tx_gas_limit
 moderato_genesis_nonce_gas import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=44 genesis=0 genesis_root=0 unlinked=0
 moderato_genesis_nonce_gas import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_genesis_nonce_gas import: lanes payment=31 non_payment=12 system=1 np_gas_max=1023576 incentive_blocks=0
@@ -279,6 +287,7 @@ moderato_genesis_nonce_gas import: canary extra tried=0 rejected=0
 moderato_genesis_nonce_gas replay: replay exited 4
 moderato_genesis_nonce_gas canary: canary exited 4
 moderato_guard_virtual_block import: lane_canary 41399996 hf=16 np_gas=8503345 at_budget=105 below_budget=incentive_gas
+moderato_guard_virtual_block import: gas_limit_canary 41399996 hf=16 need=9644243 floor=9253829 at_need=105 below_need=tx_gas_limit
 moderato_guard_virtual_block import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=35 genesis=0 genesis_root=0 unlinked=0
 moderato_guard_virtual_block import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_guard_virtual_block import: lanes payment=13 non_payment=22 system=0 np_gas_max=8503345 incentive_blocks=0
@@ -311,6 +320,7 @@ moderato_guard_virtual_block sighash: senders 2 26 0 0
 moderato_guard_virtual_block sighash: senders 118 6 0 0
 moderato_guard_virtual_block sighash: sig 0 6
 moderato_guard_virtual_claim import: lane_canary 41400001 hf=16 np_gas=2341508 at_budget=105 below_budget=incentive_gas
+moderato_guard_virtual_claim import: gas_limit_canary 41400001 hf=16 need=3338830 floor=3333028 at_need=105 below_need=tx_gas_limit
 moderato_guard_virtual_claim import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=22 genesis=0 genesis_root=0 unlinked=0
 moderato_guard_virtual_claim import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_guard_virtual_claim import: lanes payment=12 non_payment=10 system=0 np_gas_max=2341508 incentive_blocks=0
@@ -343,6 +353,7 @@ moderato_guard_virtual_claim sighash: senders 2 15 0 0
 moderato_guard_virtual_claim sighash: senders 118 6 0 0
 moderato_guard_virtual_claim sighash: sig 0 6
 moderato_kc_auth_maxexpiry import: lane_canary 19350001 hf=8 np_gas=5521377 at_budget=105 below_budget=incentive_gas
+moderato_kc_auth_maxexpiry import: gas_limit_canary 19350001 hf=8 need=7365869 floor=6625026 at_need=105 below_need=tx_gas_limit
 moderato_kc_auth_maxexpiry import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=22 genesis=0 genesis_root=0 unlinked=0
 moderato_kc_auth_maxexpiry import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_kc_auth_maxexpiry import: lanes payment=12 non_payment=10 system=0 np_gas_max=5521377 incentive_blocks=0
@@ -375,6 +386,7 @@ moderato_kc_auth_maxexpiry sighash: senders 2 5 0 0
 moderato_kc_auth_maxexpiry sighash: senders 118 10 0 0
 moderato_kc_auth_maxexpiry sighash: sig 0 10
 moderato_kc_genesis_expiry import: lane_canary 99270 hf=0 np_gas=113942 at_budget=105 below_budget=105
+moderato_kc_genesis_expiry import: gas_limit_canary 99270 hf=0 need=492598 floor=492253 at_need=105 below_need=tx_gas_limit
 moderato_kc_genesis_expiry import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=8 genesis=0 genesis_root=0 unlinked=0
 moderato_kc_genesis_expiry import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_kc_genesis_expiry import: lanes payment=5 non_payment=2 system=1 np_gas_max=113942 incentive_blocks=0
@@ -404,6 +416,7 @@ moderato_kc_genesis_expiry sighash: type 2 2
 moderato_kc_genesis_expiry sighash: type 118 4
 moderato_kc_genesis_expiry sighash: sig 0 4
 moderato_kc_getcalls_37377378 import: lane_canary 37377378 hf=15 np_gas=10244694 at_budget=105 below_budget=incentive_gas
+moderato_kc_getcalls_37377378 import: gas_limit_canary 37377378 hf=15 need=29158106 floor=29000000 at_need=105 below_need=tx_gas_limit
 moderato_kc_getcalls_37377378 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=7 genesis=0 genesis_root=0 unlinked=0
 moderato_kc_getcalls_37377378 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_kc_getcalls_37377378 import: lanes payment=3 non_payment=4 system=0 np_gas_max=10244694 incentive_blocks=0
@@ -433,6 +446,7 @@ moderato_kc_getcalls_37377378 sighash: type 2 2
 moderato_kc_getcalls_37377378 sighash: type 118 2
 moderato_kc_getcalls_37377378 sighash: sig 0 2
 moderato_kc_getcalls_37910443 import: lane_canary 37910443 hf=15 np_gas=2766474 at_budget=105 below_budget=incentive_gas
+moderato_kc_getcalls_37910443 import: gas_limit_canary 37910443 hf=15 need=2886689 floor=2828734 at_need=105 below_need=tx_gas_limit
 moderato_kc_getcalls_37910443 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=6 genesis=0 genesis_root=0 unlinked=0
 moderato_kc_getcalls_37910443 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_kc_getcalls_37910443 import: lanes payment=2 non_payment=4 system=0 np_gas_max=2766474 incentive_blocks=0
@@ -462,6 +476,7 @@ moderato_kc_getcalls_37910443 sighash: type 2 1
 moderato_kc_getcalls_37910443 sighash: type 118 2
 moderato_kc_getcalls_37910443 sighash: sig 0 2
 moderato_kc_getcalls_39355424 import: lane_canary 39355424 hf=16 np_gas=13060349 at_budget=105 below_budget=incentive_gas
+moderato_kc_getcalls_39355424 import: gas_limit_canary 39355424 hf=16 need=13188863 floor=13086191 at_need=105 below_need=tx_gas_limit
 moderato_kc_getcalls_39355424 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=5 genesis=0 genesis_root=0 unlinked=0
 moderato_kc_getcalls_39355424 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_kc_getcalls_39355424 import: lanes payment=1 non_payment=4 system=0 np_gas_max=13060349 incentive_blocks=0
@@ -491,6 +506,7 @@ moderato_kc_getcalls_39355424 sighash: type 2 2
 moderato_kc_getcalls_39355424 sighash: type 118 2
 moderato_kc_getcalls_39355424 sighash: sig 0 2
 moderato_kc_rmcalls_14995147 import: lane_canary 14995147 hf=7 np_gas=7058315 at_budget=105 below_budget=105
+moderato_kc_rmcalls_14995147 import: gas_limit_canary 14995147 hf=7 need=8790934 floor=8436583 at_need=105 below_need=tx_gas_limit
 moderato_kc_rmcalls_14995147 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=24 genesis=0 genesis_root=0 unlinked=0
 moderato_kc_rmcalls_14995147 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_kc_rmcalls_14995147 import: lanes payment=10 non_payment=13 system=1 np_gas_max=7058315 incentive_blocks=0
@@ -520,6 +536,7 @@ moderato_kc_rmcalls_14995147 sighash: type 2 8
 moderato_kc_rmcalls_14995147 sighash: type 118 2
 moderato_kc_rmcalls_14995147 sighash: sig 0 2
 moderato_kc_rmcalls_18211334 import: lane_canary 18211334 hf=8 np_gas=5005207 at_budget=105 below_budget=incentive_gas
+moderato_kc_rmcalls_18211334 import: gas_limit_canary 18211334 hf=8 need=6778043 floor=6506625 at_need=105 below_need=tx_gas_limit
 moderato_kc_rmcalls_18211334 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=18 genesis=0 genesis_root=0 unlinked=0
 moderato_kc_rmcalls_18211334 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_kc_rmcalls_18211334 import: lanes payment=9 non_payment=9 system=0 np_gas_max=5005207 incentive_blocks=0
@@ -549,6 +566,7 @@ moderato_kc_rmcalls_18211334 sighash: type 2 3
 moderato_kc_rmcalls_18211334 sighash: type 118 7
 moderato_kc_rmcalls_18211334 sighash: sig 0 7
 moderato_kc_rmcalls_23372169 import: lane_canary 23372169 hf=10 np_gas=5519387 at_budget=105 below_budget=incentive_gas
+moderato_kc_rmcalls_23372169 import: gas_limit_canary 23372169 hf=10 need=6023268 floor=6004215 at_need=105 below_need=tx_gas_limit
 moderato_kc_rmcalls_23372169 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=22 genesis=0 genesis_root=0 unlinked=0
 moderato_kc_rmcalls_23372169 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_kc_rmcalls_23372169 import: lanes payment=12 non_payment=10 system=0 np_gas_max=5519387 incentive_blocks=0
@@ -576,6 +594,7 @@ moderato_kc_rmcalls_23372169 sighash: type 2 13
 moderato_kc_rmcalls_23372169 sighash: type 118 9
 moderato_kc_rmcalls_23372169 sighash: sig 0 9
 moderato_kc_rmcalls_34492527 import: lane_canary 34492527 hf=14 np_gas=425406 at_budget=105 below_budget=incentive_gas
+moderato_kc_rmcalls_34492527 import: gas_limit_canary 34492527 hf=14 need=1106428 floor=685952 at_need=105 below_need=tx_gas_limit
 moderato_kc_rmcalls_34492527 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=11 genesis=0 genesis_root=0 unlinked=0
 moderato_kc_rmcalls_34492527 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_kc_rmcalls_34492527 import: lanes payment=5 non_payment=6 system=0 np_gas_max=425406 incentive_blocks=0
@@ -605,6 +624,7 @@ moderato_kc_rmcalls_34492527 sighash: type 2 3
 moderato_kc_rmcalls_34492527 sighash: type 118 7
 moderato_kc_rmcalls_34492527 sighash: sig 0 7
 moderato_kc_rmcalls_34629325 import: lane_canary 34629325 hf=15 np_gas=1927039 at_budget=105 below_budget=incentive_gas
+moderato_kc_rmcalls_34629325 import: gas_limit_canary 34629325 hf=15 need=3337478 floor=2917666 at_need=105 below_need=tx_gas_limit
 moderato_kc_rmcalls_34629325 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=13 genesis=0 genesis_root=0 unlinked=0
 moderato_kc_rmcalls_34629325 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_kc_rmcalls_34629325 import: lanes payment=5 non_payment=8 system=0 np_gas_max=1927039 incentive_blocks=0
@@ -634,6 +654,7 @@ moderato_kc_rmcalls_34629325 sighash: type 2 5
 moderato_kc_rmcalls_34629325 sighash: type 118 4
 moderato_kc_rmcalls_34629325 sighash: sig 0 4
 moderato_kc_rmcalls_37407231 import: lane_canary 37407231 hf=15 np_gas=78826 at_budget=105 below_budget=incentive_gas
+moderato_kc_rmcalls_37407231 import: gas_limit_canary 37407231 hf=15 need=1076618 floor=1000000 at_need=105 below_need=tx_gas_limit
 moderato_kc_rmcalls_37407231 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=4 genesis=0 genesis_root=0 unlinked=0
 moderato_kc_rmcalls_37407231 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_kc_rmcalls_37407231 import: lanes payment=1 non_payment=3 system=0 np_gas_max=78826 incentive_blocks=0
@@ -663,6 +684,7 @@ moderato_kc_rmcalls_37407231 sighash: type 2 2
 moderato_kc_rmcalls_37407231 sighash: type 118 1
 moderato_kc_rmcalls_37407231 sighash: sig 4 1
 moderato_kc_rmcalls_unauth import: lane_canary 34492469 hf=14 np_gas=102632 at_budget=105 below_budget=incentive_gas
+moderato_kc_rmcalls_unauth import: gas_limit_canary 34492469 hf=14 need=327620 floor=300000 at_need=105 below_need=tx_gas_limit
 moderato_kc_rmcalls_unauth import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=6 genesis=0 genesis_root=0 unlinked=0
 moderato_kc_rmcalls_unauth import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_kc_rmcalls_unauth import: lanes payment=2 non_payment=4 system=0 np_gas_max=102632 incentive_blocks=0
@@ -690,6 +712,7 @@ moderato_kc_rmcalls_unauth sighash: type 2 4
 moderato_kc_rmcalls_unauth sighash: type 118 2
 moderato_kc_rmcalls_unauth sighash: sig 4 2
 moderato_pre_newsender import: lane_canary 11040000 hf=6 np_gas=7681788 at_budget=105 below_budget=105
+moderato_pre_newsender import: gas_limit_canary 11040000 hf=6 need=10042048 floor=8894606 at_need=105 below_need=tx_gas_limit
 moderato_pre_newsender import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=35 genesis=0 genesis_root=0 unlinked=0
 moderato_pre_newsender import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_pre_newsender import: lanes payment=23 non_payment=11 system=1 np_gas_max=7681788 incentive_blocks=0
@@ -719,6 +742,7 @@ moderato_pre_newsender sighash: type 2 20
 moderato_pre_newsender sighash: type 118 8
 moderato_pre_newsender sighash: sig 0 8
 moderato_sv_kcadmin_access import: lane_canary 41347438 hf=16 np_gas=335043 at_budget=105 below_budget=incentive_gas
+moderato_sv_kcadmin_access import: gas_limit_canary 41347438 hf=16 need=890305 floor=600000 at_need=105 below_need=tx_gas_limit
 moderato_sv_kcadmin_access import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
 moderato_sv_kcadmin_access import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_sv_kcadmin_access import: lanes payment=1 non_payment=2 system=0 np_gas_max=335043 incentive_blocks=0
@@ -746,6 +770,7 @@ moderato_sv_kcadmin_access sighash: type 2 2
 moderato_sv_kcadmin_access sighash: type 118 1
 moderato_sv_kcadmin_access sighash: sig 0 1
 moderato_sv_kcadmin_badformat import: lane_canary 41347462 hf=16 np_gas=5593525 at_budget=105 below_budget=incentive_gas
+moderato_sv_kcadmin_badformat import: gas_limit_canary 41347462 hf=16 need=7157440 floor=7149199 at_need=105 below_need=tx_gas_limit
 moderato_sv_kcadmin_badformat import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=13 genesis=0 genesis_root=0 unlinked=0
 moderato_sv_kcadmin_badformat import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_sv_kcadmin_badformat import: lanes payment=6 non_payment=7 system=0 np_gas_max=5593525 incentive_blocks=0
@@ -801,6 +826,7 @@ moderato_sv_kcadmin_false sighash: blocks=1 bad=0 txs=2 sig_reenc_ok=1 sig_reenc
 moderato_sv_kcadmin_false sighash: type 2 1
 moderato_sv_kcadmin_false sighash: type 118 1
 moderato_sv_kcadmin_false sighash: sig 0 1
+moderato_sv_kcadmin_root import: gas_limit_canary 41348183 hf=16 need=888181 floor=600000 at_need=105 below_need=tx_gas_limit
 moderato_sv_kcadmin_root import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
 moderato_sv_kcadmin_root import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_sv_kcadmin_root import: lanes payment=0 non_payment=3 system=0 np_gas_max=354103 incentive_blocks=0
@@ -828,6 +854,7 @@ moderato_sv_kcadmin_root sighash: type 2 2
 moderato_sv_kcadmin_root sighash: type 118 1
 moderato_sv_kcadmin_root sighash: sig 0 1
 moderato_sv_kcadmin_v1 import: lane_canary 41360304 hf=16 np_gas=2054683 at_budget=105 below_budget=incentive_gas
+moderato_sv_kcadmin_v1 import: gas_limit_canary 41360304 hf=16 need=6183135 floor=4308347 at_need=105 below_need=tx_gas_limit
 moderato_sv_kcadmin_v1 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=8 genesis=0 genesis_root=0 unlinked=0
 moderato_sv_kcadmin_v1 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_sv_kcadmin_v1 import: lanes payment=4 non_payment=4 system=0 np_gas_max=2054683 incentive_blocks=0
@@ -857,6 +884,7 @@ moderato_sv_kcadmin_v1 sighash: type 2 6
 moderato_sv_kcadmin_v1 sighash: type 118 1
 moderato_sv_kcadmin_v1 sighash: sig 0 1
 moderato_sv_kcadmin_webauthn import: lane_canary 41360277 hf=16 np_gas=436272 at_budget=105 below_budget=incentive_gas
+moderato_sv_kcadmin_webauthn import: gas_limit_canary 41360277 hf=16 need=672707 floor=600000 at_need=105 below_need=tx_gas_limit
 moderato_sv_kcadmin_webauthn import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=8 genesis=0 genesis_root=0 unlinked=0
 moderato_sv_kcadmin_webauthn import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_sv_kcadmin_webauthn import: lanes payment=2 non_payment=6 system=0 np_gas_max=436272 incentive_blocks=0
@@ -886,6 +914,7 @@ moderato_sv_kcadmin_webauthn sighash: type 2 5
 moderato_sv_kcadmin_webauthn sighash: type 118 1
 moderato_sv_kcadmin_webauthn sighash: sig 0 1
 moderato_sv_kcadmin_webauthn_badsig import: lane_canary 41360281 hf=16 np_gas=162638 at_budget=105 below_budget=incentive_gas
+moderato_sv_kcadmin_webauthn_badsig import: gas_limit_canary 41360281 hf=16 need=699770 floor=656180 at_need=105 below_need=tx_gas_limit
 moderato_sv_kcadmin_webauthn_badsig import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=14 genesis=0 genesis_root=0 unlinked=0
 moderato_sv_kcadmin_webauthn_badsig import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_sv_kcadmin_webauthn_badsig import: lanes payment=10 non_payment=4 system=0 np_gas_max=162638 incentive_blocks=0
@@ -915,6 +944,7 @@ moderato_sv_kcadmin_webauthn_badsig sighash: type 2 9
 moderato_sv_kcadmin_webauthn_badsig sighash: type 118 2
 moderato_sv_kcadmin_webauthn_badsig sighash: sig 0 2
 moderato_sv_kcadmin_webauthn_false import: lane_canary 41360354 hf=16 np_gas=1804520 at_budget=105 below_budget=incentive_gas
+moderato_sv_kcadmin_webauthn_false import: gas_limit_canary 41360354 hf=16 need=3080310 floor=2932476 at_need=105 below_need=tx_gas_limit
 moderato_sv_kcadmin_webauthn_false import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=10 genesis=0 genesis_root=0 unlinked=0
 moderato_sv_kcadmin_webauthn_false import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_sv_kcadmin_webauthn_false import: lanes payment=7 non_payment=3 system=0 np_gas_max=1804520 incentive_blocks=0
@@ -944,6 +974,7 @@ moderato_sv_kcadmin_webauthn_false sighash: type 2 2
 moderato_sv_kcadmin_webauthn_false sighash: type 118 6
 moderato_sv_kcadmin_webauthn_false sighash: sig 0 6
 moderato_t2_create import: lane_canary 10072241 hf=6 np_gas=12804657 at_budget=105 below_budget=105
+moderato_t2_create import: gas_limit_canary 10072241 hf=6 need=26928804 floor=20000000 at_need=105 below_need=tx_gas_limit
 moderato_t2_create import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=26 genesis=0 genesis_root=0 unlinked=0
 moderato_t2_create import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_t2_create import: lanes payment=16 non_payment=9 system=1 np_gas_max=12804657 incentive_blocks=0
@@ -974,6 +1005,7 @@ moderato_t2_create sighash: type 118 11
 moderato_t2_create sighash: sig 0 10
 moderato_t2_create sighash: sig 4 1
 moderato_t4 import: lane_canary 17505626 hf=7 np_gas=4192252 at_budget=105 below_budget=105
+moderato_t4 import: gas_limit_canary 17505626 hf=7 need=8527379 floor=7673050 at_need=105 below_need=tx_gas_limit
 moderato_t4 import: canary 17505627 gas_limit_delta shared_gas
 moderato_t4 import: canary 17505628 gas_limit_delta shared_gas
 moderato_t4 import: canary 17505629 gas_limit_delta shared_gas
@@ -1009,6 +1041,7 @@ moderato_t4 sighash: type 2 40
 moderato_t4 sighash: type 118 162
 moderato_t4 sighash: sig 0 162
 moderato_t7 import: lane_canary 24789231 hf=11 np_gas=45360 at_budget=105 below_budget=incentive_gas
+moderato_t7 import: gas_limit_canary 24789231 hf=11 need=391162 floor=364236 at_need=105 below_need=tx_gas_limit
 moderato_t7 import: blocks=10 decoded=10 hash_ok=10 header_valid=10 with_parent=9 linked=9 body_valid=10 tx_root=10 senders=10 executed=10 matched=0 gas_ok=10 receipts_ok=10 exec_with_txs=10 txs=73 genesis=0 genesis_root=0 unlinked=0
 moderato_t7 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=10
 moderato_t7 import: lanes payment=60 non_payment=13 system=0 np_gas_max=1794421 incentive_blocks=0
@@ -1043,6 +1076,7 @@ moderato_t7 sighash: sig 0 32
 moderato_t7 sighash: sig 1 1
 moderato_t7 sighash: sig 4 1
 moderato_tip403_migrate import: lane_canary 29750001 hf=13 np_gas=28162854 at_budget=105 below_budget=incentive_gas
+moderato_tip403_migrate import: gas_limit_canary 29750001 hf=13 need=28413616 floor=28360402 at_need=105 below_need=tx_gas_limit
 moderato_tip403_migrate import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=5 genesis=0 genesis_root=0 unlinked=0
 moderato_tip403_migrate import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 moderato_tip403_migrate import: lanes payment=3 non_payment=2 system=0 np_gas_max=28162854 incentive_blocks=0
@@ -1175,6 +1209,7 @@ presto_boundary_32464799 sighash: type 118 1
 presto_boundary_32464799 sighash: senders 118 1 0 0
 presto_boundary_32464799 sighash: sig 0 1
 presto_chan_close import: lane_canary 24464226 hf=9 np_gas=123237 at_budget=105 below_budget=incentive_gas
+presto_chan_close import: gas_limit_canary 24464226 hf=9 need=224527 floor=192378 at_need=105 below_need=tx_gas_limit
 presto_chan_close import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
 presto_chan_close import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_chan_close import: lanes payment=1 non_payment=1 system=0 np_gas_max=123237 incentive_blocks=0
@@ -1228,6 +1263,7 @@ presto_chan_reqclose sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=
 presto_chan_reqclose sighash: type 118 1
 presto_chan_reqclose sighash: senders 118 1 0 0
 presto_chan_reqclose sighash: sig 4 1
+presto_chan_settle import: gas_limit_canary 26508981 hf=9 need=393589 floor=383860 at_need=105 below_need=tx_gas_limit
 presto_chan_settle import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
 presto_chan_settle import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_chan_settle import: lanes payment=2 non_payment=0 system=0 np_gas_max=0 incentive_blocks=0
@@ -1256,6 +1292,7 @@ presto_chan_settle sighash: type 118 1
 presto_chan_settle sighash: senders 2 1 0 0
 presto_chan_settle sighash: senders 118 1 0 0
 presto_chan_settle sighash: sig 0 1
+presto_chan_settle_close_t7 import: gas_limit_canary 30231287 hf=11 need=150358 floor=126040 at_need=105 below_need=tx_gas_limit
 presto_chan_settle_close_t7 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
 presto_chan_settle_close_t7 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_chan_settle_close_t7 import: lanes payment=2 non_payment=0 system=0 np_gas_max=0 incentive_blocks=0
@@ -1565,6 +1602,7 @@ presto_fee_burn_t1c sighash: type 118 1
 presto_fee_burn_t1c sighash: senders 0 1 0 0
 presto_fee_burn_t1c sighash: senders 118 1 0 0
 presto_fee_burn_t1c sighash: sig 0 1
+presto_fee_burn_t3 import: gas_limit_canary 22919975 hf=8 need=193270 floor=164623 at_need=105 below_need=tx_gas_limit
 presto_fee_burn_t3 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
 presto_fee_burn_t3 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_fee_burn_t3 import: lanes payment=0 non_payment=2 system=0 np_gas_max=164623 incentive_blocks=0
@@ -1594,6 +1632,7 @@ presto_fee_burn_t3 sighash: senders 0 1 0 0
 presto_fee_burn_t3 sighash: senders 118 1 0 0
 presto_fee_burn_t3 sighash: sig 0 1
 presto_fee_burn_t5 import: lane_canary 27552339 hf=10 np_gas=91437 at_budget=105 below_budget=incentive_gas
+presto_fee_burn_t5 import: gas_limit_canary 27552339 hf=10 need=994170 floor=980034 at_need=105 below_need=tx_gas_limit
 presto_fee_burn_t5 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
 presto_fee_burn_t5 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_fee_burn_t5 import: lanes payment=2 non_payment=1 system=0 np_gas_max=91437 incentive_blocks=0
@@ -1699,6 +1738,7 @@ presto_fee_dist_t5 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 
 presto_fee_dist_t5 sighash: type 2 1
 presto_fee_dist_t5 sighash: senders 2 1 0 0
 presto_fee_dist_t8 import: lane_canary 32483138 hf=12 np_gas=44214 at_budget=105 below_budget=incentive_gas
+presto_fee_dist_t8 import: gas_limit_canary 32483138 hf=12 need=117931 floor=106330 at_need=105 below_need=tx_gas_limit
 presto_fee_dist_t8 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
 presto_fee_dist_t8 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_fee_dist_t8 import: lanes payment=2 non_payment=1 system=0 np_gas_max=44214 incentive_blocks=0
@@ -1780,6 +1820,7 @@ presto_fee_mint_t1c sighash: senders 0 1 0 0
 presto_fee_mint_t1c sighash: senders 118 1 0 0
 presto_fee_mint_t1c sighash: sig 0 1
 presto_fee_mint_t3 import: lane_canary 22912733 hf=8 np_gas=51525 at_budget=105 below_budget=incentive_gas
+presto_fee_mint_t3 import: gas_limit_canary 22912733 hf=8 need=352826 floor=334495 at_need=105 below_need=tx_gas_limit
 presto_fee_mint_t3 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
 presto_fee_mint_t3 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_fee_mint_t3 import: lanes payment=1 non_payment=1 system=0 np_gas_max=51525 incentive_blocks=0
@@ -1831,6 +1872,7 @@ presto_fee_mint_t5 sighash: type 118 1
 presto_fee_mint_t5 sighash: senders 118 1 0 0
 presto_fee_mint_t5 sighash: sig 0 1
 presto_fee_mint_t8 import: lane_canary 33694201 hf=13 np_gas=795213 at_budget=105 below_budget=incentive_gas
+presto_fee_mint_t8 import: gas_limit_canary 33694201 hf=13 need=1146972 floor=1143309 at_need=105 below_need=tx_gas_limit
 presto_fee_mint_t8 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
 presto_fee_mint_t8 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_fee_mint_t8 import: lanes payment=2 non_payment=1 system=0 np_gas_max=795213 incentive_blocks=0
@@ -2076,6 +2118,7 @@ presto_fee_user_t5 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 
 presto_fee_user_t5 sighash: type 4 1
 presto_fee_user_t5 sighash: senders 4 1 0 0
 presto_fee_user_t8 import: lane_canary 32436791 hf=12 np_gas=27928 at_budget=105 below_budget=incentive_gas
+presto_fee_user_t8 import: gas_limit_canary 32436791 hf=12 need=73796 floor=58986 at_need=105 below_need=tx_gas_limit
 presto_fee_user_t8 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
 presto_fee_user_t8 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_fee_user_t8 import: lanes payment=1 non_payment=1 system=0 np_gas_max=27928 incentive_blocks=0
@@ -2104,6 +2147,7 @@ presto_fee_user_t8 sighash: type 118 1
 presto_fee_user_t8 sighash: senders 2 1 0 0
 presto_fee_user_t8 sighash: senders 118 1 0 0
 presto_fee_user_t8 sighash: sig 0 1
+presto_fee_val_t1c import: gas_limit_canary 10316281 hf=5 need=4474584 floor=4199360 at_need=105 below_need=tx_gas_limit
 presto_fee_val_t1c import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=4 genesis=0 genesis_root=0 unlinked=0
 presto_fee_val_t1c import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_fee_val_t1c import: lanes payment=0 non_payment=3 system=1 np_gas_max=2405515 incentive_blocks=0
@@ -2273,6 +2317,7 @@ presto_guard_blocked sighash: type 118 1
 presto_guard_blocked sighash: senders 118 1 0 0
 presto_guard_blocked sighash: sig 0 1
 presto_guard_burn import: lane_canary 48367173 hf=17 np_gas=123075 at_budget=105 below_budget=incentive_gas
+presto_guard_burn import: gas_limit_canary 48367173 hf=17 need=1123075 floor=1000000 at_need=105 below_need=tx_gas_limit
 presto_guard_burn import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
 presto_guard_burn import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_guard_burn import: lanes payment=1 non_payment=1 system=0 np_gas_max=123075 incentive_blocks=0
@@ -2402,6 +2447,7 @@ presto_guard_tokfilter_orig sighash: type 118 1
 presto_guard_tokfilter_orig sighash: senders 2 1 0 0
 presto_guard_tokfilter_orig sighash: senders 118 1 0 0
 presto_guard_tokfilter_orig sighash: sig 0 1
+presto_kc_auth_admin import: gas_limit_canary 46378811 hf=16 need=913798 floor=888900 at_need=105 below_need=tx_gas_limit
 presto_kc_auth_admin import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
 presto_kc_auth_admin import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_kc_auth_admin import: lanes payment=0 non_payment=2 system=0 np_gas_max=888900 incentive_blocks=0
@@ -2458,6 +2504,7 @@ presto_kc_auth_legacy sighash: type 118 1
 presto_kc_auth_legacy sighash: senders 0 1 0 0
 presto_kc_auth_legacy sighash: senders 118 1 0 0
 presto_kc_auth_legacy sighash: sig 2 1
+presto_kc_auth_legacy2 import: gas_limit_canary 9909107 hf=5 need=1358405 floor=1339284 at_need=105 below_need=tx_gas_limit
 presto_kc_auth_legacy2 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
 presto_kc_auth_legacy2 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_kc_auth_legacy2 import: lanes payment=0 non_payment=2 system=1 np_gas_max=1339284 incentive_blocks=0
@@ -2593,6 +2640,7 @@ presto_kc_auth_t4 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 k
 presto_kc_auth_t4 sighash: type 2 1
 presto_kc_auth_t4 sighash: senders 2 1 0 0
 presto_kc_auth_t8 import: lane_canary 40275404 hf=15 np_gas=319606 at_budget=105 below_budget=incentive_gas
+presto_kc_auth_t8 import: gas_limit_canary 40275404 hf=15 need=2374532 floor=2327849 at_need=105 below_need=tx_gas_limit
 presto_kc_auth_t8 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
 presto_kc_auth_t8 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_kc_auth_t8 import: lanes payment=1 non_payment=1 system=0 np_gas_max=319606 incentive_blocks=0
@@ -2982,6 +3030,7 @@ presto_lanes_multicall sighash: senders 118 3 0 0
 presto_lanes_multicall sighash: sig 0 2
 presto_lanes_multicall sighash: sig 4 1
 presto_lanes_t13 import: lane_canary 48873274 hf=17 np_gas=26876 at_budget=ok below_budget=incentive_gas
+presto_lanes_t13 import: gas_limit_canary 48873274 hf=17 need=327456 floor=319218 at_need=ok below_need=tx_gas_limit
 presto_lanes_t13 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=1 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
 presto_lanes_t13 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=0
 presto_lanes_t13 import: lanes payment=1 non_payment=1 system=0 np_gas_max=26876 incentive_blocks=0
@@ -3011,6 +3060,7 @@ presto_lanes_t13 sighash: senders 2 1 0 0
 presto_lanes_t13 sighash: senders 118 1 0 0
 presto_lanes_t13 sighash: sig 0 1
 presto_lanes_trailing import: lane_canary 48873306 hf=17 np_gas=31696 at_budget=ok below_budget=incentive_gas
+presto_lanes_trailing import: gas_limit_canary 48873306 hf=17 need=91094 floor=78499 at_need=ok below_need=tx_gas_limit
 presto_lanes_trailing import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=1 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
 presto_lanes_trailing import: unavailable sender=0 state=0 exec=0 trie=0 state_root=0
 presto_lanes_trailing import: lanes payment=1 non_payment=1 system=0 np_gas_max=31696 incentive_blocks=0
@@ -3040,6 +3090,7 @@ presto_lanes_trailing sighash: senders 2 1 0 0
 presto_lanes_trailing sighash: senders 118 1 0 0
 presto_lanes_trailing sighash: sig 0 1
 presto_reg_master import: lane_canary 16997897 hf=7 np_gas=275052 at_budget=105 below_budget=105
+presto_reg_master import: gas_limit_canary 16997897 hf=7 need=559039 floor=555645 at_need=105 below_need=tx_gas_limit
 presto_reg_master import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
 presto_reg_master import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_reg_master import: lanes payment=1 non_payment=1 system=1 np_gas_max=275052 incentive_blocks=0
@@ -3144,6 +3195,7 @@ presto_sv_webauthn_verify canary: canary_blocks=1 mutants=54 rejected=54 accepte
 presto_sv_webauthn_verify sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
 presto_sv_webauthn_verify sighash: type 118 1
 presto_sv_webauthn_verify sighash: sig 0 1
+presto_sv_webauthn_verify2 import: gas_limit_canary 37814276 hf=14 need=2402888 floor=2073068 at_need=105 below_need=tx_gas_limit
 presto_sv_webauthn_verify2 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
 presto_sv_webauthn_verify2 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_sv_webauthn_verify2 import: lanes payment=0 non_payment=2 system=0 np_gas_max=1579743 incentive_blocks=0
@@ -3276,6 +3328,7 @@ presto_t4 import: canary 20636962 gas_limit_delta shared_gas
 presto_t4 import: canary 20636963 gas_limit_delta shared_gas
 presto_t4 import: canary 20636964 timestamp shared_gas
 presto_t4 import: lane_canary 20636972 hf=8 np_gas=577396 at_budget=105 below_budget=incentive_gas
+presto_t4 import: gas_limit_canary 20636972 hf=8 need=1040531 floor=1000000 at_need=105 below_need=tx_gas_limit
 presto_t4 import: blocks=20 decoded=20 hash_ok=20 header_valid=20 with_parent=19 linked=19 body_valid=20 tx_root=20 senders=20 executed=20 matched=0 gas_ok=20 receipts_ok=20 exec_with_txs=13 txs=17 genesis=0 genesis_root=0 unlinked=0
 presto_t4 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=20
 presto_t4 import: lanes payment=6 non_payment=1 system=10 np_gas_max=577396 incentive_blocks=0
@@ -3306,6 +3359,7 @@ presto_t4 sighash: type 118 2
 presto_t4 sighash: sig 0 1
 presto_t4 sighash: sig 4 1
 presto_t7 import: canary 29152418 timestamp base_fee
+presto_t7 import: gas_limit_canary 29152424 hf=11 need=165901 floor=139619 at_need=105 below_need=tx_gas_limit
 presto_t7 import: blocks=20 decoded=20 hash_ok=20 header_valid=20 with_parent=19 linked=19 body_valid=20 tx_root=20 senders=20 executed=20 matched=0 gas_ok=20 receipts_ok=20 exec_with_txs=12 txs=14 genesis=0 genesis_root=0 unlinked=0
 presto_t7 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=20
 presto_t7 import: lanes payment=8 non_payment=6 system=0 np_gas_max=302225 incentive_blocks=0
@@ -3381,6 +3435,7 @@ presto_tip20_burnat sighash: type 118 1
 presto_tip20_burnat sighash: senders 118 1 0 0
 presto_tip20_burnat sighash: sig 0 1
 presto_tip20_burnat_pret12 import: lane_canary 18167782 hf=7 np_gas=241482 at_budget=105 below_budget=105
+presto_tip20_burnat_pret12 import: gas_limit_canary 18167782 hf=7 need=2147719 floor=2000000 at_need=105 below_need=tx_gas_limit
 presto_tip20_burnat_pret12 import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=4 genesis=0 genesis_root=0 unlinked=0
 presto_tip20_burnat_pret12 import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_tip20_burnat_pret12 import: lanes payment=1 non_payment=2 system=1 np_gas_max=241482 incentive_blocks=0
@@ -3463,6 +3518,7 @@ presto_tip20_cap sighash: type 0 1
 presto_tip20_cap sighash: type 2 1
 presto_tip20_cap sighash: senders 0 1 0 0
 presto_tip20_cap sighash: senders 2 1 0 0
+presto_tip20_claim import: gas_limit_canary 10129394 hf=5 need=428226 floor=424680 at_need=105 below_need=tx_gas_limit
 presto_tip20_claim import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=5 genesis=0 genesis_root=0 unlinked=0
 presto_tip20_claim import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_tip20_claim import: lanes payment=4 non_payment=0 system=1 np_gas_max=0 incentive_blocks=0
@@ -3579,6 +3635,7 @@ presto_tip20_distribute_fail sighash: senders 2 1 0 0
 presto_tip20_distribute_fail sighash: senders 118 1 0 0
 presto_tip20_distribute_fail sighash: sig 0 1
 presto_tip20_issuer_role import: lane_canary 10545001 hf=5 np_gas=4881940 at_budget=105 below_budget=105
+presto_tip20_issuer_role import: gas_limit_canary 10545001 hf=5 need=5484516 floor=5165416 at_need=105 below_need=tx_gas_limit
 presto_tip20_issuer_role import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
 presto_tip20_issuer_role import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_tip20_issuer_role import: lanes payment=1 non_payment=1 system=1 np_gas_max=4881940 incentive_blocks=0
@@ -3631,6 +3688,7 @@ presto_tip20_logo sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 k
 presto_tip20_logo sighash: type 2 1
 presto_tip20_logo sighash: senders 2 1 0 0
 presto_tip20_nextquote import: lane_canary 41850367 hf=15 np_gas=108382 at_budget=105 below_budget=incentive_gas
+presto_tip20_nextquote import: gas_limit_canary 41850367 hf=15 need=539866 floor=436924 at_need=105 below_need=tx_gas_limit
 presto_tip20_nextquote import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
 presto_tip20_nextquote import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_tip20_nextquote import: lanes payment=2 non_payment=1 system=0 np_gas_max=108382 incentive_blocks=0
@@ -3659,6 +3717,7 @@ presto_tip20_nextquote sighash: type 118 2
 presto_tip20_nextquote sighash: senders 0 1 0 0
 presto_tip20_nextquote sighash: senders 118 2 0 0
 presto_tip20_nextquote sighash: sig 0 2
+presto_tip20_permit import: gas_limit_canary 12295027 hf=6 need=3216714 floor=2847138 at_need=105 below_need=tx_gas_limit
 presto_tip20_permit import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
 presto_tip20_permit import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_tip20_permit import: lanes payment=0 non_payment=2 system=1 np_gas_max=2216911 incentive_blocks=0
@@ -3710,6 +3769,7 @@ presto_tip20_policy sighash: type 0 1
 presto_tip20_policy sighash: type 2 1
 presto_tip20_policy sighash: senders 0 1 0 0
 presto_tip20_policy sighash: senders 2 1 0 0
+presto_tip20_quote_unauth import: gas_limit_canary 10277232 hf=5 need=2035770 floor=2000000 at_need=105 below_need=tx_gas_limit
 presto_tip20_quote_unauth import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
 presto_tip20_quote_unauth import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_tip20_quote_unauth import: lanes payment=2 non_payment=0 system=1 np_gas_max=0 incentive_blocks=0
@@ -3759,6 +3819,7 @@ presto_tip20_role_views sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=1 sig_reenc_b
 presto_tip20_role_views sighash: type 118 1
 presto_tip20_role_views sighash: senders 118 1 0 0
 presto_tip20_role_views sighash: sig 0 1
+presto_tip20_setrr import: gas_limit_canary 10130301 hf=5 need=679957 floor=664766 at_need=105 below_need=tx_gas_limit
 presto_tip20_setrr import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=5 genesis=0 genesis_root=0 unlinked=0
 presto_tip20_setrr import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_tip20_setrr import: lanes payment=4 non_payment=0 system=1 np_gas_max=0 incentive_blocks=0
@@ -3790,6 +3851,7 @@ presto_tip20_setrr sighash: senders 0 1 0 0
 presto_tip20_setrr sighash: senders 2 3 0 0
 presto_tip20_setrr sighash: senders 118 1 0 0
 presto_tip20_setrr sighash: sig 0 1
+presto_tip20_unknownsel import: gas_limit_canary 10126180 hf=5 need=643080 floor=500000 at_need=105 below_need=tx_gas_limit
 presto_tip20_unknownsel import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=6 genesis=0 genesis_root=0 unlinked=0
 presto_tip20_unknownsel import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_tip20_unknownsel import: lanes payment=5 non_payment=0 system=1 np_gas_max=0 incentive_blocks=0
@@ -3920,6 +3982,7 @@ presto_tip403_policyexists sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reen
 presto_tip403_policyexists sighash: type 2 1
 presto_tip403_policyexists sighash: senders 2 1 0 0
 presto_tip403_setrecv import: lane_canary 30304245 hf=11 np_gas=577620 at_budget=105 below_budget=incentive_gas
+presto_tip403_setrecv import: gas_limit_canary 30304245 hf=11 need=631082 floor=615490 at_need=105 below_need=tx_gas_limit
 presto_tip403_setrecv import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
 presto_tip403_setrecv import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_tip403_setrecv import: lanes payment=1 non_payment=2 system=0 np_gas_max=577620 incentive_blocks=0
@@ -4020,6 +4083,7 @@ presto_vc2_deactivate2 canary: canary_blocks=1 mutants=49 rejected=49 accepted=0
 presto_vc2_deactivate2 sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
 presto_vc2_deactivate2 sighash: type 2 1
 presto_vc2_deactivate2 sighash: senders 2 1 0 0
+presto_vc2_feerecip import: gas_limit_canary 15911868 hf=6 need=851644 floor=832086 at_need=105 below_need=tx_gas_limit
 presto_vc2_feerecip import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
 presto_vc2_feerecip import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_vc2_feerecip import: lanes payment=0 non_payment=2 system=1 np_gas_max=832086 incentive_blocks=0
@@ -4047,6 +4111,7 @@ presto_vc2_feerecip sighash: type 0 1
 presto_vc2_feerecip sighash: type 2 2
 presto_vc2_feerecip sighash: senders 0 1 0 0
 presto_vc2_feerecip sighash: senders 2 2 0 0
+presto_vc2_init import: gas_limit_canary 13486706 hf=6 need=506077 floor=505222 at_need=105 below_need=tx_gas_limit
 presto_vc2_init import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=3 genesis=0 genesis_root=0 unlinked=0
 presto_vc2_init import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_vc2_init import: lanes payment=0 non_payment=2 system=1 np_gas_max=505222 incentive_blocks=0
@@ -4153,6 +4218,7 @@ presto_vc2_rotate sighash: blocks=1 bad=0 txs=1 sig_reenc_ok=0 sig_reenc_bad=0 k
 presto_vc2_rotate sighash: type 2 1
 presto_vc2_rotate sighash: senders 2 1 0 0
 presto_vc2_setip import: lane_canary 28027158 hf=10 np_gas=550957 at_budget=105 below_budget=incentive_gas
+presto_vc2_setip import: gas_limit_canary 28027158 hf=10 need=623122 floor=615144 at_need=105 below_need=tx_gas_limit
 presto_vc2_setip import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=2 genesis=0 genesis_root=0 unlinked=0
 presto_vc2_setip import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
 presto_vc2_setip import: lanes payment=1 non_payment=1 system=0 np_gas_max=550957 incentive_blocks=0

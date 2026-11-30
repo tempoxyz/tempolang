@@ -3,6 +3,10 @@
 // whole-table snapshots. hd_map and hd_map2 are keccak256's Solidity
 // layout (node/keccak.tl), so a slot is the node's.
 
+// The node's step status (node/pc.tl's PcStatus), which the generated
+// module and these stubs return.
+enum PcStatus { Ok, Rev, Oog, Uns, NotPc, }
+
 const FZ_CAP = 1024;
 const FZ_LOG = 512;
 const FZ_SNAP = 4;
@@ -157,17 +161,17 @@ fn hd_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
     return 0;
 }
 
-fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
+fn np_sload(a20: u64, k32: u64, out32: u64) -> PcStatus {
     hd_sload(a20, k32, out32);
     return PcStatus.Ok;
 }
 
-fn np_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
+fn np_sstore(a20: u64, k32: u64, v32: u64) -> PcStatus {
     hd_sstore(a20, k32, v32);
     return PcStatus.Ok;
 }
 
-fn np_group_load(a20: u64, k32: u64) -> u64 {
+fn np_group_load(a20: u64, k32: u64) -> PcStatus {
     fz_note(fz_ent(a20, k32), 0);
     return PcStatus.Ok;
 }
@@ -221,15 +225,15 @@ fn fz_same(j: u64, k: u64) -> u64 {
 
 // Node hosts the test programs bind: hb (fp.tl) loads and stores through
 // them, bad[a] is false.
-fn t_ld(a20: u64, sl: u64, out: u64) -> u64 {
+fn t_ld(a20: u64, sl: u64, out: u64) -> PcStatus {
     return np_sload(a20, sl, out);
 }
 
-fn t_st(a20: u64, sl: u64, v: u64) -> u64 {
+fn t_st(a20: u64, sl: u64, v: u64) -> PcStatus {
     return np_sstore(a20, sl, v);
 }
 
-fn t_bad(k0: u64) -> u64 {
-    return 0;
+fn t_bad(k0: u64) -> PcStatus {
+    return PcStatus.Ok;
 }
 @legacy;

@@ -378,6 +378,43 @@ var nd_pp: [u8; 64];          // 1 once val_glue.tl printed the entry
     return nd_map(n, 1);
 }
 @total fn nd_fork() -> u64 { return syscall6(57, 0, 0, 0, 0, 0, 0); }
+
+// The node's listening sockets, which a forked worker must not keep: a
+// worker holding one outlives its parent's exit by a moment (until its
+// death signal), and a validator started on that port then fails to listen
+// (drivers/sx_validator.tl: fail 8). Kinds: ND_LFD_CONS (1) the consensus
+// listener (net/peers.tl np_listen, registered by node/val_glue.tl
+// node_start), ND_LFD_RPC (2) the RPC's (registered by node/val_rpc.tl
+// vr_listen). nd_lfd_drop(kinds) in a worker's child, right after
+// imp_pdeath (node/import.tl imp_pdeath_lfd), closes those of the given kinds
+// in it (a fork's own fd table: the parent keeps them). Never in a child
+// cloned with CLONE_FILES (node/rpc_workers.tl's): it shares the parent's
+// table, so a close there closes the parent's listener.
+const ND_LFD_CONS = 1;
+const ND_LFD_RPC = 2;
+const ND_LFD_N = 8;
+var nd_lfd: [u64; 8];
+var nd_lfk: [u64; 8];
+@range(8) var nd_lfd_n: u64;
+@total fn nd_lfd_add(fd: u64, kind: u64) -> u64 {
+    if nd_lfd_n < ND_LFD_N {
+        nd_lfd[nd_lfd_n] = fd;
+        nd_lfk[nd_lfd_n] = kind;
+        nd_lfd_n = nd_lfd_n + 1;
+    }
+    return 0;
+}
+@total fn nd_lfd_drop(kinds: u64) -> u64 {
+    let i = 0;
+    while i < nd_lfd_n && i < ND_LFD_N fuel 8 {
+        if (nd_lfk[i] & kinds) != 0 {
+            syscall6(3, nd_lfd[i], 0, 0, 0, 0, 0);
+            nd_lfk[i] = 0;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
 @total fn nd_yield() -> u64 { return syscall6(24, 0, 0, 0, 0, 0, 0); }
 @total @span(m, 128) fn nd_getaff(m: u64) -> u64 {
     return syscall6(204, 0, 128, m, 0, 0, 0);
@@ -461,6 +498,6 @@ var nd_rb: [u8; 8];
 world node_os {
     out: flush;
     env: read_all;
-    spawn: nd_fork, nd_shm, nd_mmap_shared, nd_map, nd_getpid, nd_getppid, nd_yield, nd_getaff, nd_reap;
+    spawn: nd_fork, nd_shm, nd_mmap_shared, nd_map, nd_getpid, nd_getppid, nd_yield, nd_getaff, nd_reap, nd_lfd_drop;
     rand: nd_random64;
 }

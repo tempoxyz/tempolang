@@ -10,8 +10,8 @@ S=src-tl
 TL0C=${TL0C:-$ROOT/seed/tlc}
 T=$(mktemp -d "${TMPDIR:-/tmp}/tlgen0-read.XXXXXX")
 trap 'rm -rf "$T"' EXIT INT TERM
-for f in rt sys u256 num lex parse prover check x86 flow errs lin aara costw gen0 drivers/gen0; do
-    cat "$S/$f.tl"; printf '\n'
+for f in rt sys u256 num lex parse prover check flow errs lin aara costw gen0 drivers/gen0; do
+    cat "$S/$f.tl"; printf '\n\034'
 done > "$T/gen0.src"
 "$TL0C" build0 < "$T/gen0.src" > "$T/gen0" 2> "$T/gen0.err" || {
     cat "$T/gen0.err" >&2; exit 1;

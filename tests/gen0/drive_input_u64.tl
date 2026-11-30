@@ -12,7 +12,7 @@ var t_z: [u8; 32];
 var t_key: u64;
 var t_kfail: u64;
 
-fn np_use(c: u64) -> u64 {
+fn np_use(c: u64) -> PcStatus {
     return PcStatus.Ok;
 }
 
@@ -20,29 +20,29 @@ fn np_input_cost(n: u64) -> u64 {
     return 0;
 }
 
-fn np_nosel() -> u64 {
-    return 99;
+fn np_nosel() -> PcStatus {
+    return PcStatus(99);
 }
 
-fn np_rev_empty() -> u64 {
-    return 98;
+fn np_rev_empty() -> PcStatus {
+    return PcStatus(98);
 }
 
-fn np_unknown_sel(sel: u64) -> u64 {
-    return 97;
+fn np_unknown_sel(sel: u64) -> PcStatus {
+    return PcStatus(97);
 }
 
-fn np_uns(why: u64) -> u64 {
-    return 96;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus(96);
 }
 
-fn np_mut() -> u64 {
+fn np_mut() -> PcStatus {
     return PcStatus.Ok;
 }
 
 // a revert: its selector's low byte (0x11 Empty, 0x22 Unknown)
-fn np_rev(sel: u64) -> u64 {
-    return sel & 255;
+fn np_rev(sel: u64) -> PcStatus {
+    return PcStatus(sel & 255);
 }
 
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 {
@@ -75,11 +75,11 @@ fn np_o() -> u64 {
 }
 
 // known[id]: id < 5
-fn t_known(k0: u64) -> u64 {
+fn t_known(k0: u64) -> PcStatus {
     t_event(10, bufaddr(t_z), bufaddr(t_z));
     t_key = load64(k0);
     if t_kfail {
-        return 81;
+        return PcStatus(81);
     }
     np_flag = load64(k0) < 5;
     return PcStatus.Ok;

@@ -48,7 +48,7 @@ fn nv_byte(v: u64, want: u64) -> u64 {
     nv_ck(id, sig_normalize_v(v), want);
     nv_sig[64] = v;
     sg_par = 99;
-    sg_prim = 99;
+    sg_prim = SigType(99);
     sg_r = 0;
     sg_s = 0;
     sg_v = 999;

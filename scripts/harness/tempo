@@ -66,10 +66,14 @@
 #                             the node logs the setting at its start
 #   TL_PIPE                   defaults to 1 for a pipelined bundle (bin/PIPE:
 #                             pack.sh with PIPE_PROPOSE=1)
-#   TL_NSEND                  1: a sender process seals and writes every peer's
-#                             records off the consensus thread (net/peers.tl,
-#                             docs/engine/sender.md; the wire is the same); off
-#                             (unset) by default. TL_NETPROF=1 prints its counters
+#   TL_NSEND                  on by default when the validator has peers: sender
+#                             processes seal and write every peer's records off
+#                             the consensus thread (net/peers.tl, docs/engine/
+#                             sender.md; the wire is the same); 0 turns them off.
+#                             TL_NSEND_N=<n> sets how many (default: lib/
+#                             layout.tl's pool nsend). The node logs "node: nsend
+#                             <n> cpus <c> members <m> buf <bytes>"; TL_NETPROF=1
+#                             prints their counters
 #   --tl.dry-run              print the argv and node input, do not start
 set -euo pipefail
 

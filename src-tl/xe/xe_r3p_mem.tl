@@ -688,3 +688,10 @@ fn xpm_kept(root: XpmNode) -> u64 {
     return 0;
 }
 unitless xpm_pack.off "a byte offset into out, left plain: its callers pass the literal 0 and tl0c folds that constant into the inlined body only for a u64 parameter, so an Off here changes the ELF";
+
+// r3's eviction (store/r3.tl r3_evict): this provider keeps one view, so
+// it refuses to move it and nothing is evicted.
+@total fn r3p_advance(view: u64) -> u64 {
+    return 1;
+}
+unitless r3p_advance.view "the provider's own view token (disk3: a store generation; the test driver: a slot index), not a quantity";

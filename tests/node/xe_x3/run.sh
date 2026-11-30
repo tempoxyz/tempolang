@@ -115,7 +115,7 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
   sfx=; fr3=0; vr3=
   if [ $r3 = 1 ]; then sfx=-r3; fr3=1; vr3=0; export TL_FULL_R3=1 TL_XE3_R3E_N=7; else unset TL_FULL_R3 TL_XE3_R3E_N; fi
   out=$(W=$W REPLAY="$rpl" ACCOUNTS=$acc PER=$per TXG=$txg MIX="$mix" ZMIX="$zmix" GAS_LIMIT=$gl BMS=$bms FEED=$feed RCW=0 SIGNERS=4 VALID=25 \
-    GENESIS=$gen XE_PIPE=1 XE=3 CHECK=$check FULL_R3=$fr3 VR3=$vr3 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { f "$inp: bench failed: $(echo "$out" | tail -3)"; continue; }
+    GENESIS=$gen XE_PIPE=1 XE=3 CHECK=$check FULL_R3=$fr3 VR3=$vr3 CANARIES=1 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { f "$inp: bench failed: $(echo "$out" | tail -3)"; continue; }
   r=$(echo "$out" | grep '^RESULT blocks=' | head -1)
   [ $r3 = 0 ] || grep -q '^state_full: r3 roots' "$W/out" || f "$inp: the builder's roots did not go through r3"
   if [ $check = 1 ]; then echo "$out" | grep -q '^RESULT check all_ok=1 .* checker_r3=0$' || f "$inp: the validator (mpt_mem roots, checker_r3=0) did not import the TL_XE=3 chain: $(echo "$out" | grep '^RESULT check')"; fi

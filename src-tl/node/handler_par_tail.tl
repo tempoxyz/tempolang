@@ -420,7 +420,7 @@ fn px_fd_flush() -> u64 {
 
 // 1 when a writer other than wr wrote the key (kind, a20, k32).
 @span(a20, 20, k32, 32) @pre(a20 < TP_ADDR_MAX) fn px_tr_other(kind: PxKind, a20: u64, k32: u64, wr: u64) -> u64 {
-    if px_bwn == 0 || px_tr_can == 1 {
+    if px_bwn == 0 || tcy_trust() == 1 {
         return 0;
     }
     let h = px_bw_hash(kind, a20, k32);
@@ -526,7 +526,7 @@ fn px_fd_flush() -> u64 {
 // instead (TL_PAR_TRUST=3, tests: not checked), and its plain slot writes
 // are taken: every other read is checked as any record's.
 @span(rec, n, env, 8, fx, fxn) fn exec_par_trust(rec: u64, n: u64, env: u64, wr: u64, fx: u64, fxn: u64) -> u64 {
-    if px_tr_off == 1 || px_fdn != 0 || fxn == 0 || px_canary != 0 || px_full == 1 {
+    if px_tr_off == 1 || px_fdn != 0 || fxn == 0 || tcy_par() != 0 || px_full == 1 {
         return px_tr_no();
     }
     if rec >= PX_RMAX || n >= PX_NMAX || n < 32 {
@@ -599,7 +599,7 @@ fn px_fd_flush() -> u64 {
             if (load64(q4 + 112) & 1) == 0 && px_full == 2 && px_tr_xkey(q4 + 16, q4 + 40) == 1 {
                 // the guessed ring pointer, which every worker writes: its
                 // value now (buffer, else node), whoever wrote it
-                if px_tr_can != 2 && px_rslot(q4, t, dk) != 0 {
+                if tcy_trust() != 2 && px_rslot(q4, t, dk) != 0 {
                     return px_tr_no();
                 }
             } else if (load64(q4 + 112) & 1) == 0 && px_tr_other(PxKind.WSlot, q4 + 16, q4 + 40, wr) == 1 {
@@ -641,7 +641,7 @@ fn px_fd_flush() -> u64 {
                 x = px_bw_findh(hq, PxKind.WSlot, q + 16, q + 40);
             }
         }
-        if x != 0 && px_tr_can != 1 {
+        if x != 0 && tcy_trust() != 1 {
             let e = px_bwe(x - 1);
             if load64(e + 128) != wr {
                 ev_move(t, e + 64, 32);
@@ -762,12 +762,12 @@ fn px_fd_flush() -> u64 {
     let pt0 = px_now();
     px_dn = 0;
     let off = 32;
-    if px_canary == 1 {
+    if tcy_par() == 1 {
         off = px_skip_reads(rec, n, off);
     }
     let fast = px_fast;
     px_fast = 0;
-    if px_canary == 3 {
+    if tcy_par() == 3 {
         fast = 0;                // every read checked
     }
     if fast == 0 && px_pnn != 0 {
@@ -778,7 +778,7 @@ fn px_fd_flush() -> u64 {
     }
     let fx = px_fidx;
     px_fidx = 0;
-    if fast == 1 && fx != 0 && px_canary == 0 {
+    if fast == 1 && fx != 0 && tcy_par() == 0 {
         // the worker's index (exec_par_index, in px_fxb): only the
         // delta-window slot reads are checked, then straight to the writes
         let nd = px_fxw(0);
@@ -818,13 +818,13 @@ fn px_fd_flush() -> u64 {
             let q7 = rec + off;
             dw = load64(q7 + 112) & 1;
         }
-        if fast == 1 && k < PxKind.WDestroy && (k != PxKind.RSlot || dw != 1 || px_canary == 4) {
+        if fast == 1 && k < PxKind.WDestroy && (k != PxKind.RSlot || dw != 1 || tcy_par() == 4) {
             // sharded commit: no other worker wrote the key (exec_par_cls;
             // TL_PAR_CANARY=4: its delta-window slots unchecked too, their
             // writes taken as recorded)
             k = PxKind.None;
             px_nfast = wadd(px_nfast, 1);
-        } else if fast == 0 && k < PxKind.WDestroy && px_canary != 3 && px_full == 0 {
+        } else if fast == 0 && k < PxKind.WDestroy && tcy_par() != 3 && px_full == 0 {
             // a key no tx of this block wrote reads as the workers saw it
             // (a fast record's delta-window slots are always checked: the
             // writes of the fast records before it are not noted yet)
@@ -1319,7 +1319,7 @@ const PX_KCAP = 2097152;
 // TL_PAR_CANARY=4 marks every record 1 (and the committer leaves their
 // delta-window reads unchecked).
 @span(rec, n, tabs, tn) fn exec_par_cls(rec: u64, n: u64, tabs: u64, tn: u64, nw: u64, w: u64) -> u64 {
-    if px_canary == 4 {
+    if tcy_par() == 4 {
         return 1;
     }
     if rec >= PX_RMAX || n >= PX_NMAX {
@@ -1561,7 +1561,7 @@ var px_odn: u64;              // 1: a destruction was noted this window (a slot 
 var px_oon: u64;              // 1: this window's notes hold
 var px_ocur: u64;             // writer of the node writes now (0: the committer)
 var px_ow: u64;               // the record being taken: its worker + 1 (0: check every read)
-var px_omode: u64;            // TL_PARX_OWN: 0 off, 1 on, 2 canary (every plain read skipped)
+var px_omode: u64;            // TL_PARX_OWN: 0 off, 1 on (2, the test builds' canary, tests/canary.tl tcy_own: on too)
 var px_oskip: u64;            // reads not checked (exec_par_ostat 0)
 var px_ochk: u64;             // reads checked under TL_PARX (1)
 var px_ooff: u64;             // windows whose notes went off (2)
@@ -1974,7 +1974,7 @@ fn px_oother(h: u64, w1: u64) -> u64 {
     if px_oon == 0 || w1 == 0 {
         return 1;
     }
-    if px_omode == 2 {
+    if tcy_own() == 1 {
         return 0;                // the canary: every plain read taken as seen
     }
     if px_oqn != 0 {

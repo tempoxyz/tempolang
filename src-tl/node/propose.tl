@@ -2111,9 +2111,6 @@ world propose_os {
 // in order.
 var rcw_bpos: [u64; 256];          // batch job k: its queue position + 1, 0 recovered at once
 @run(report) fn rcw_worker(w: u64, armed: PdArmed) -> u64 {
-    if imp_p_hash == 0 {
-        imp_p_hash = nd_alloc(32);            // forked before imp_init
-    }
     let nb = pr_x_sigbatch();
     if nb == 0 {
         nb = 1;
@@ -2287,6 +2284,9 @@ fn rcw_start(n: u64) -> u64 {
         n = RCW_MAXW;
     }
     pr_init();
+    if imp_p_hash == 0 {
+        imp_p_hash = nd_alloc(32);   // the workers' (forked before imp_init), here rather than in each worker's loop
+    }
     rcw_base = nd_mmap_shared(RCW_RING);
     nd_pool_note(rcw_base, RCW_RING, ND_P_RCW_BASE);    // halts when the mapping fails
     rcw_n = n;
@@ -2313,13 +2313,13 @@ fn rcw_start(n: u64) -> u64 {
 // dies): its pid, 0 when the fork failed.
 fn rcw_fork(i: u64) -> RcLive {
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
-    if pid == 0 { ly_child(); rcw_worker(i, imp_pdeath(pr_ppid)); }
+    if pid == 0 { ly_child(); rcw_worker(i, imp_pdeath_lfd(pr_ppid)); }
     if pid > 18446744073709547520 { return 0; }
     return pid;
 }
 
 // Posts the mempool's new entries to the workers.
-fn rcw_dispatch() -> u64 {
+@run(report) fn rcw_dispatch() -> u64 {
     if rcw_n == 0 || rcw_ro == 1 {
         return 0;
     }
@@ -3834,7 +3834,7 @@ fn pr_fx_reap(st: u64) -> u64 {
 @span(parent, 32) fn pr_fx_spawn(parent: u64, view: View, ts_ms: Millis) -> FxLive {
     pr_ppid = nd_getpid();
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
-    if pid == 0 { ly_child(); pr_fx_child(parent, view, ts_ms, imp_pdeath(pr_ppid)); }
+    if pid == 0 { ly_child(); pr_fx_child(parent, view, ts_ms, imp_pdeath_lfd(pr_ppid)); }
     if pid > 18446744073709547520 { return 0; }
     return pid;
 }

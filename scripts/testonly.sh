@@ -8,11 +8,20 @@
 #   testonly_refuse NAME FILE...   exits 1, naming each test-only FILE, when
 #                                  the list holds any
 #
+# CANARIES=1 (a test build, node/sources.sh): the canaries' test-only halves
+# (src-tl/tests/canary.tl, tempo_canary.tl, xe_canary.tl) in place of their
+# no-op seams are allowed; any other test-only file is still refused.
+#
 # TL_NODE_LIST=PATH (scripts/meter.d/testonly.sh): the build writes its list
 # there, one path a line, and stops before the check and the compile.
 testonly_is() {
   case "$1" in src-tl/tests/*|*/src-tl/tests/*) return 0;; esac
   [ -f "$1" ] && [ "$(head -n 1 "$1")" = "// @test_only" ]
+}
+testonly_seam() {
+  [ "${CANARIES:-0}" = 1 ] || return 1
+  case "$1" in */tests/canary.tl|*/tests/tempo_canary.tl|*/tests/xe_canary.tl) return 0;; esac
+  return 1
 }
 testonly_refuse() {
   _to_name=$1; shift
@@ -22,7 +31,7 @@ testonly_refuse() {
   fi
   _to_bad=0
   for _to_f in "$@"; do
-    if testonly_is "$_to_f"; then
+    if testonly_is "$_to_f" && ! testonly_seam "$_to_f"; then
       echo "$_to_name: refused: links test-only $_to_f (docs/ARCHITECTURE.md, \"Test-only code\": node builds link its no-op seam)" >&2
       _to_bad=1
     fi

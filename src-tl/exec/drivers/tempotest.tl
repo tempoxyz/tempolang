@@ -626,6 +626,42 @@ fn tf_vectors() -> u64 {
     chk(212, w_low64(ow), 0);
     chk(213, wadd(wmul(sto(c, 0), 10), sto(c, 1)), 10);
 
+    // The credit hook's balance read warms the credits account 0x1060
+    // (evm2 load_account -> account.warm(), crates/evm/src/instructions.rs:59;
+    // precompile path storage/evm.rs:144 sload_journal). A zone portal's
+    // first deposit creates slots, then CALLs STORAGE_CREDITS.setBudget:
+    // Rust tempo 1.19.0 charges that call's account access warm (100).
+    // Code: 6001 6000 55 (0 -> x, Refund mode, no credit: no refund),
+    // 73 <0x1060..> 31 50 (BALANCE of 0x1060, POP): warm 100.
+    setup(FORK_OSAKA, Fork.T13);
+    let c7 = rt_alloc(28);
+    tt_code(c7, 28, 0, 0x60, 0x01, 0x60, 0x00);
+    tt_code(c7, 28, 4, 0x55, 0x73, 0x10, 0x60);
+    let z = 8;
+    while z < 24 fuel 4 {
+        tt_code(c7, 28, z, 0, 0, 0, 0);
+        z = z + 4;
+    }
+    tt_code(c7, 28, 24, 0, 0, 0x31, 0x50);
+    mk(c, c7, 28);
+    call(c, 0, 0, 1000000, 0);
+    chk(214, tz_status, EvStatus.Ok);
+    chk(215, tz_gas_used, 21000 + 6 + 2100 + 5100 + 100 + 2000 + 245000 + 3 + 100 + 2);
+    // Without a zero-crossing SSTORE first the account is cold: 2600.
+    setup(FORK_OSAKA, Fork.T13);
+    let c8 = rt_alloc(24);
+    tt_code(c8, 24, 0, 0x73, 0x10, 0x60, 0);
+    z = 4;
+    while z < 20 fuel 4 {
+        tt_code(c8, 24, z, 0, 0, 0, 0);
+        z = z + 4;
+    }
+    tt_code(c8, 24, 20, 0, 0x31, 0x50, 0);
+    mk(c, c8, 23);
+    call(c, 0, 0, 1000000, 0);
+    chk(216, tz_status, EvStatus.Ok);
+    chk(217, tz_gas_used, 21000 + 3 + 2600 + 2);
+
     // (3) 0xef configurable account, instructions.rs:140: code [0xef] at a
     // registered account runs the shim (stub: echo, 500 gas).
     let e = wl(0, 0xacc00000, 0, 7);

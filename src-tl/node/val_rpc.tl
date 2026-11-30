@@ -106,6 +106,7 @@ fn vr_listen(port: u64) -> u64 {
     if rh_listen(port) != 0 {
         return 1;
     }
+    nd_lfd_add(rh_lfd, ND_LFD_RPC);      // closed in forked workers (node/hex.tl)
     vr_on = 1;
     vr_hold_n = imp_env(bufaddr(vr_k_hold), 12, VR_HOLD);
     rfr_hold_ms = imp_env(bufaddr(vr_k_holdms), 15, VR_HOLD_MS);
@@ -129,6 +130,7 @@ fn vr_listen(port: u64) -> u64 {
 // 2026-11-23). The store is open by now (st_fetch).
 var vr_fr_pend: u64;
 fn vr_fr_go() -> u64 {
+    pl_init();                       // the RPC pool's buffers before the first admission (static allocation)
     vr_fr_k = ly_use(LY_FRONT, imp_env(bufaddr(vr_k_rpcw), 8, ly_count(LY_FRONT)));
     if vr_fr_pend == 1 && spv_env() != 1 {
         vr_fr_n = rfr_start(vr_fr_k);
@@ -244,8 +246,7 @@ var vr_fr_s: u64;                  // vr_fr_e is rfr_ent(vr_fr_s, vr_fr_d)
 var vr_fr_d: u64;
 fn vr_fr_one(s: u64, d: u64) -> u64 {
     let e = rfr_ent(s, d);
-    pl_init();
-    let n = load64(e);
+    let n = load64(e);           // (the pool is up: vr_fr_go, the mempool process (node/spv.tl) or xe's intake (node/spv.tl spv_start, after xin_start) start it)
     mem_copy(pl_buf, e + RFR_EBYTES, n);
     rpc_eneg = 0;
     rpc_ecode = 0;
@@ -277,7 +278,7 @@ fn vr_fr_one(s: u64, d: u64) -> u64 {
     return 0;
 }
 
-fn vr_fr_drain(end: u64) -> u64 {
+@run fn vr_fr_drain(end: u64) -> u64 {
     if vr_fr_n == 0 {
         return 0;
     }
@@ -928,7 +929,7 @@ var spv_rn: u64;
 // (type 1: flags u64 (1 gossip and announce it, 2 the sender cache entry
 // follows, 4 the pool's sender, 8 announce it only), hash 32, sender 20 (+4), sender cache
 // entry 80, its length u64, then its bytes).
-@span(p, n, h32, 32) fn spv_sink(p: u64, n: u64, h32: u64) -> u64 {
+@span(p, n, h32, 32) @run fn spv_sink(p: u64, n: u64, h32: u64) -> u64 {
     let rh = bufaddr(spv_rh);
     let f = 0;
     if pl_sink_new == 1 && pl_sink_peer == 0 {
@@ -1027,7 +1028,7 @@ var spv_rn: u64;
 
 // State op 6 in the mempool process: the block given to the RPC with its
 // receipts, as vt_committed gives it.
-@span(q, SPV_OB) fn spv_take_block(q: u64) -> u64 {
+@span(q, SPV_OB) @run fn spv_take_block(q: u64) -> u64 {
     let n = load64(q);
     let kn = load64(q + 16);
     let used = load64(q + 24);

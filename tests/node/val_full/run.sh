@@ -12,6 +12,10 @@
 #     port: must print "node: caught up to 200 <block 200's hash>"
 #     (every block's state root matched), and open the mempool file its
 #     "M" line names and read its complete lines.
+#     Its start line says TL_NSEND's default ran: "node: nsend <n> cpus
+#     <c> members 6 buf <b>" with n >= 1 sender processes for its six
+#     peers; a lone validator (tests/node/pipe_devnet's one-player
+#     genesis and key) starts none: "node: nsend 0 ... members 0".
 #  3. a key that is no genesis player: with share "-" it catches up and
 #     prints "sx_validator: no share; following from epoch 0"; with a
 #     share file it fails 4.
@@ -159,9 +163,29 @@ run "$OUT/in_m.txt"
 H=$(awk '$1 == "B" && $2 == 200 {print substr($3, 3)}' "$OUT/in.txt")
 grep '^node:' "$OUT/o"
 if grep -q "^node: caught up to 200 $H\$" "$OUT/o"; then echo "catch-up: ok"; else echo "catch-up: FAIL"; fail=1; fi
+if grep -q '^node: nsend [1-9][0-9]* cpus [0-9]* members 6 buf [0-9]*$' "$OUT/o"; then echo "nsend default: ok"; else echo "nsend default: FAIL"; fail=1; fi
+# TL_PAR's replay workers forced on: the validator turns them off below 8
+# CPUs (node/val_glue.tl vg_par_default: a quarter of them), so a 4-CPU host
+# would never run the path a 48-core box runs with 12. The same catch-up
+# with TL_PAR=4 and 12 (TL_PAR_MIN=1; the U line prints TL_PAR's counts)
+# must reach the same block 200 and digest (its blocks carry too few
+# transactions for the workers to take one: par_blocks is printed, not
+# required; tests/xe/big.sh's legs require it).
+for p in 4 12; do
+  { echo "U 1"; cat "$OUT/in.txt"; } > "$OUT/in_p.txt"
+  TL_PAR=$p TL_PAR_MIN=1 "$OUT/val" $PORT "$(cat $D/signing.key.hex)" $D/signing.share "$OUT/genesis.json" 0 < "$OUT/in_p.txt" > "$OUT/o_p" 2> "$OUT/e_p" || true
+  pb=$(sed -n 's/.* par_blocks=\([0-9]*\).*/\1/p' "$OUT/o_p" | tail -n 1)
+  if grep -q "^node: caught up to 200 $H\$" "$OUT/o_p"; then echo "catch-up TL_PAR=$p: ok (par_blocks=${pb:-0})"
+  else echo "catch-up TL_PAR=$p: FAIL (par_blocks=${pb:-none}; $(grep '^node: caught up\|^node: catch-up' "$OUT/o_p" | tr '\n' ' '))"; fail=1; fi
+done
 # its lines: two txs, a non-hex line, a duplicate, a blank line and a last
 # line without its newline (read on a later poll)
 if grep -q "^node: mempool $OUT/mempool ok\$" "$OUT/o" && grep -q '^node: mempool read 2 dup/bad 1/1$' "$OUT/o"; then echo "mempool source: ok"; else echo "mempool source: FAIL"; fail=1; fi
+# a lone validator (one-player genesis): no peer, no sender (it stops at
+# the missing genesis block right after its start line)
+gzip -dc tests/node/pipe_devnet/genesis.json.gz > "$OUT/lone.json"
+"$OUT/val" $PORT 54743dc5e24d2a413b159584c1226df6eccfc4caa8cd7b63c7cb56ff66cd60b5 tests/node/pipe_devnet/signing.share "$OUT/lone.json" 0 < /dev/null > "$OUT/o" 2> "$OUT/e" || true
+if grep -q '^node: nsend 0 cpus [0-9]* members 0 buf [0-9]*$' "$OUT/o"; then echo "nsend lone: ok ($(grep '^node: nsend' "$OUT/o"))"; else echo "nsend lone: FAIL"; fail=1; fi
 # a key that is no genesis player: without a share ("-") it catches up and
 # follows as an observer (it joins through a reshare); with one it fails 4
 NK=1111111111111111111111111111111111111111111111111111111111111111

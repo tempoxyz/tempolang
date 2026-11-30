@@ -118,6 +118,11 @@ var xpp_l_cut: u64;
 var xpp_l_freed: u64;
 var xpp_l_back: u64;
 var xpp_l_full: u64;                 // 1: the selection stopped at a cap (count, gas or bytes), not an empty source
+var xpp_l_stop: u64;                 // why it stopped: 0 an empty source, 1 the count cap, 2 gas, 3 bytes
+var xpp_l_sn: u64;                   // its transactions, raw bytes (each + 4), byte budget and count cap
+var xpp_l_sb: u64;
+var xpp_l_budget: u64;
+var xpp_l_scap: u64;
 // totals
 var xpp_n_prop: u64;
 var xpp_n_struck: u64;
@@ -575,13 +580,20 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
         pr_bid = wadd(pr_bid, 1);    // mh_held walks the parent's unfinalized chain once for this selection
     }
     xpp_l_full = 1;
+    xpp_l_stop = 1;
     while n < cap && n < PR_MAXTX && c < XSV_N fuel XSV_N {
         c = c + 1;
-        if wadd(sum, 21000) > glim || wadd(bytes, 128) > budget {
+        if wadd(sum, 21000) > glim {
+            xpp_l_stop = 2;
+            break;
+        }
+        if wadd(bytes, 128) > budget {
+            xpp_l_stop = 3;
             break;
         }
         if xe_src_pop(1, bufaddr(xpp_refs) + n * 4) == 0 {
             xpp_l_full = 0;
+            xpp_l_stop = 0;
             break;
         }
         let r = xe_ld32(bufaddr(xpp_refs) + n * 4);
@@ -611,6 +623,13 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
         xe_src_requeue(xe_ld32(mem_sl(bufaddr(xpp_held), XPP_REFB, wmul(k, 4), 4)));
     }
     xpp_l_held = nh;
+    xpp_l_sn = n;
+    xpp_l_sb = bytes;
+    xpp_l_budget = budget;
+    xpp_l_scap = cap;
+    if xpp_l_scap > PR_MAXTX {
+        xpp_l_scap = PR_MAXTX;
+    }
     xpp_n_gone = wadd(xpp_n_gone, xpp_l_gone);
     xpp_n_held = wadd(xpp_n_held, nh);
     xpp_n = n;

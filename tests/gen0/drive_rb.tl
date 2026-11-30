@@ -7,7 +7,7 @@ const rb = 1;
 var np_out_len: u64;
 var t_in: [u8; 512];
 
-fn np_use(c: u64) -> u64 {
+fn np_use(c: u64) -> PcStatus {
     return PcStatus.Ok;
 }
 
@@ -15,20 +15,20 @@ fn np_input_cost(n: u64) -> u64 {
     return 0;
 }
 
-fn np_nosel() -> u64 {
-    return 99;
+fn np_nosel() -> PcStatus {
+    return PcStatus(99);
 }
 
-fn np_rev_empty() -> u64 {
-    return 98;
+fn np_rev_empty() -> PcStatus {
+    return PcStatus(98);
 }
 
-fn np_unknown_sel(sel: u64) -> u64 {
-    return 97;
+fn np_unknown_sel(sel: u64) -> PcStatus {
+    return PcStatus(97);
 }
 
-fn np_uns(why: u64) -> u64 {
-    return 96;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus(96);
 }
 
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 {
@@ -71,11 +71,11 @@ fn hd_iszero(a: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn np_rev(sel: u64) -> u64 {
-    return sel & 255;
+fn np_rev(sel: u64) -> PcStatus {
+    return PcStatus(sel & 255);
 }
 
-fn np_ret64(v: u64) -> u64 {
+fn np_ret64(v: u64) -> PcStatus {
     return PcStatus.Ok;
 }
 

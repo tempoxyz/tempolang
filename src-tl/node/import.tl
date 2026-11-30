@@ -65,6 +65,7 @@ enum ImpErr {
     IncentiveGas, // T4+: a tx spilled past the non-shared or general (non-payment) gas budget
     DkgOutcome,   // T15+: a boundary block's DKG outcome differs from the parent state
     Beneficiary,   // T14+: the beneficiary is not the proposer's ValidatorConfigV2 fee recipient
+    TxGasLimit,    // a tx's gas limit exceeds the gas the block has left before it
     // imp_execute: a hook the stage needs is still a stub.
     UnavSender = 101,
     UnavState,
@@ -74,7 +75,7 @@ enum ImpErr {
     UnavCap,        // a capacity limit was hit (cap_full)
     UnavPxw,        // a persistent TL_PAR worker ran its part (node/vpx.tl)
 }
-const E_COUNT = 36;    // one past ImpErr.Beneficiary: the driver labels follow this order
+const E_COUNT = 37;    // one past ImpErr.TxGasLimit: the driver labels follow this order
 
 // Header field positions in alloy's Header (after the I_* in tempo.tl).
 const I_OMMERS = 1;
@@ -660,27 +661,33 @@ fn imp_body(blk: u64) -> u64 {
         imp_tx_root_checked = 1;
     } else if imp_pa_txok() == 1 {
         imp_tx_root_checked = 1;         // a TL_PARX worker matched it
-    } else if imp_list_root(txs, 1, imp_root_m()) == IfRes.Ok {
+    } else {
+        // a root that cannot be computed refuses the block, as a wrong one
+        if imp_list_root(txs, 1, imp_root_m()) != IfRes.Ok {
+            return ImpErr.TxRoot;
+        }
         if mem_eq(pool_span(txf, 32), imp_root_m(), 32) == 0 {
             return ImpErr.TxRoot;
         }
         imp_tx_root_checked = 1;
     }
     // withdrawals root: the body must carry the list when the header has a
-    // root (Shanghai), and its root must match.
+    // root (Shanghai), and its root must match. Tempo permits no
+    // withdrawals (tempo crates/evm/src/block.rs
+    // apply_pre_execution_changes: "withdrawals are not permitted"), so a
+    // body that carries any is refused whatever the header's root: with a
+    // root that differs the reference's body check refuses it
+    // (BodyWithdrawalsRootDiff), with the root of its list its executor.
     let wdf = fld(inner, I_WD_ROOT);
     if pool_l(blk) <= B_WDS {
         return ImpErr.WdRoot;
     }
     let wds = fld(blk, B_WDS);
-    if pool_l(wds) == 0 {
-        if mem_eq(pool_span(wdf, 32), imp_er_m(), 32) == 0 {
-            return ImpErr.WdRoot;
-        }
-    } else if imp_list_root(wds, 0, imp_root_m()) == IfRes.Ok {
-        if mem_eq(pool_span(wdf, 32), imp_root_m(), 32) == 0 {
-            return ImpErr.WdRoot;
-        }
+    if pool_l(wds) != 0 {
+        return ImpErr.WdRoot;
+    }
+    if mem_eq(pool_span(wdf, 32), imp_er_m(), 32) == 0 {
+        return ImpErr.WdRoot;
     }
     return 0;
 }
@@ -756,6 +763,11 @@ const IMP_BM_N = 262144;
 const IMP_BM_BYTES = 10485760;  // 40 * IMP_BM_N
 var imp_bm: u64;
 var imp_bh: [u8; 32];           // imp_bloom_add's keccak
+// 1: imp_bloom_add hashes without the imp_bm cache. Set by a forked
+// process that may lack the parent's imp_bm mapping (xe/xe_x4.tl's sealer:
+// a mapping the kernel merged into a neighbour of FKS_MIN bytes or more is
+// advised MADV_DONTFORK with it, store/fork_skip.tl).
+var imp_bm_skip: u64;
 
 // mmap'd: zero pages until an entry is written (m = 0 is empty)
 @total @once fn imp_bm_once() -> u64 {
@@ -786,7 +798,7 @@ var imp_bh: [u8; 32];           // imp_bloom_add's keccak
     let k3 = 0;
     let o = 0;
     let c = 0;
-    if (n == 20 || n == 32) && n >= 20 {
+    if (n == 20 || n == 32) && n >= 20 && imp_bm_skip == 0 {
         imp_bm_once();
         k0 = load64(a);
         k1 = load64(a + 8);
@@ -1748,6 +1760,29 @@ fn imp_is_payment(t: u64, hf: Hardfork) -> u64 {
     return pool_v(fld(c, 4));
 }
 
+// validate_transaction_gas_limit (evm2 crates/evm2/src/block/ethereum/mod.rs
+// EthBlockExecutor, which tempo's TempoBlockExecutor runs before every tx):
+// tx t's gas limit must not exceed the block's gas limit gl less the gas
+// the block's earlier txs used (used: their cumulative receipt gas; Tempo
+// runs without EIP-8037's split block gas). evm2 caps the gas limit at the
+// fork's per-tx cap first; a gas limit over that cap is invalid in the
+// handler anyway (validate_tx_gas_limit_cap), so the block's verdict is the
+// same without it. A tx the committer keeps as its bytes (FieldKind.TxL: TL_PARX's
+// workers decode it) has its gas limit read from them (codec.tl
+// dec_txl_gaslim). 1 when it fits.
+fn imp_tx_gas_fits(t: u64, gl: Gas, used: Gas) -> u64 {
+    if used > gl {
+        return 0;
+    }
+    let lim: Gas = 0;
+    if pool_k(t) == FieldKind.TxL {
+        lim = dec_txl_gaslim(t);
+    } else {
+        lim = imp_tx_gaslim(t);
+    }
+    return lim <= gl - used;
+}
+
 @total @bound(IMP_STEP_COST) fn imp_lanes_begin(hdr: u64) -> u64 {
     imp_section = ImpSec.Start;
     let gl = imp_u(hdr, I_GAS_LIMIT);
@@ -2497,7 +2532,6 @@ var imp_px_kh: [u8; 16] = "TL_PAR_HOT=";
 var imp_px_xptr: u64;
 var imp_px_kx: [u8; 16] = "TL_PAR_XPTR=";
 var imp_px_xone: u64;        // 1: the last expiring-hot block's expiring txs were mostly one sender's (imp_px_xnote)
-var imp_px_xcan: u64;        // TL_PAR_CANARY=5 and 6 (tests): every prediction one too high
 var imp_px_xa: [u8; 32];     // the Nonce precompile's address
 var imp_px_xk: [u8; 32];     // slot 3
 var imp_px_xv: [u8; 32];
@@ -2607,8 +2641,6 @@ var imp_px_pgen: u64;
 var imp_px_role: u64;
 var imp_px_vpx: u64;         // TL_VPX (default 1): the validator's verification takes persistent workers
 var imp_px_k12: [u8; 8] = "TL_VPX=";
-var imp_px_vcan: u64;        // TL_VPX_CANARY=1 (tests): the persistent workers skip the mirror
-var imp_px_k13: [u8; 16] = "TL_VPX_CANARY=";
 var imp_px_k14: [u8; 16] = "TL_PX_HINT=";  // TL_PX_HINT (default 1): record hints (handler.tl px_hints)
 
 // Warm build (TL_WARM_BUILD=1, with TL_PAR=): a build's transactions run on
@@ -2650,8 +2682,6 @@ var imp_wm_hands: u64;
 var imp_wm_miss: u64;       // builds not posted (the workers busy or off)
 var imp_wm_held: u64;       // of those, another live builder held the workers
 var imp_wm_g: u64;          // builder: the generation it posted
-var imp_wm_can: u64;        // TL_WM_CANARY (tests): 1 a stale builder ends after each post, 2 each build left at once
-var imp_wm_kc: [u8; 16] = "TL_WM_CANARY=";
 var imp_wm_lbl: [u8; 64] = " wm_hands= wm_miss= wm_lat_us= wm_dec_us= wm_run_us=";
 const WM_PAY = 16777216;
 const WM_RAW = 128;
@@ -2765,7 +2795,7 @@ const WM_IDLE_MS = 50;
     imp_wm_pend = 1;
     imp_wm_g = g;
     imp_wm_hands = wadd(imp_wm_hands, 1);
-    if imp_wm_can == 1 {
+    if tcy_wm() == 1 {
         // a builder that posted generation g - 1 ends its build now, as
         // the speculative child did after the validator's post
         let pid = nd_fork();
@@ -2777,7 +2807,7 @@ const WM_IDLE_MS = 50;
         if slt(pid, 0) == 0 {
             syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0);
         }
-    } else if imp_wm_can == 2 {
+    } else if tcy_wm() == 2 {
         store64(bx + 16, g);         // left at once: the committer runs the block itself
     }
     return 1;
@@ -2905,7 +2935,6 @@ var imp_sn_us: u64;
 var imp_sn_ftk: u64;
 var imp_wb_tx: u64;      // TL_WBTX=1: write back per tx (tempo.tl tp_bat off)
 var imp_wb_k1: [u8; 8] = "TL_WBTX=";
-var imp_wb_k2: [u8; 16] = "TL_WBCANARY=";
 var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec st_end st_rroot st_sroot st_commit st_snap";
 
 @total fn imp_st_mark(i: u64) -> u64 {
@@ -3083,7 +3112,6 @@ var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec 
 var imp_px_env: [u8; 24] = "/proc/self/environ";
 var imp_px_k1: [u8; 8] = "TL_PAR=";
 var imp_px_k2: [u8; 16] = "TL_PAR_MIN=";
-var imp_px_k3: [u8; 16] = "TL_PAR_CANARY=";
 var imp_px_k4: [u8; 16] = "TL_PAR_AFF=";
 var imp_px_k5: [u8; 16] = "TL_PAR_BUILD=";
 var imp_nc_k: [u8; 16] = "TL_NOCOW=";
@@ -4433,13 +4461,6 @@ fn imp_px_init() -> u64 {
         bd = 0;
     }
     imp_px_min = imp_env(bufaddr(imp_px_k2), 11, 128);
-    let cn = imp_env(bufaddr(imp_px_k3), 14, 0);
-    imp_px_xcan = 0;
-    if cn == 5 || cn == 6 {
-        imp_px_xcan = 1;         // 5: caught by commit's checks; 6: with them off (canary 1)
-        cn = wsub(cn, 5);
-    }
-    exec_par_canary(cn);
     imp_px_xptr = imp_env(bufaddr(imp_px_kx), 12, 1);
     imp_px_aff = imp_env(bufaddr(imp_px_k4), 11, 1);
     imp_px_hotp = imp_env(bufaddr(imp_px_kh), 11, 50);
@@ -4449,12 +4470,10 @@ fn imp_px_init() -> u64 {
     imp_px_nofk = imp_env(bufaddr(imp_px_k8), 14, 0);
     imp_px_trust = imp_env(bufaddr(imp_px_k9), 13, 1);
     if imp_px_trust == 2 || imp_px_trust == 3 {
-        exec_par_trust_canary(wsub(imp_px_trust, 1));   // 3: the ring pointer's read unchecked
-        imp_px_trust = 1;
+        imp_px_trust = 1;        // the test builds' canaries (tests/canary.tl tcy_trust)
     }
     imp_px_nowk = imp_env(bufaddr(imp_px_k10), 14, 0);
     imp_px_vpx = imp_env(bufaddr(imp_px_k12), 7, 1);
-    imp_px_vcan = imp_env(bufaddr(imp_px_k13), 14, 0);
     // warm builds: on by default in the validator whenever it has workers
     // (TL_WARM_BUILD=0 turns them off)
     let wd = imp_wm_dflt;
@@ -4462,7 +4481,6 @@ fn imp_px_init() -> u64 {
         wd = 0;
     }
     imp_wm = imp_env(bufaddr(imp_wm_k), 14, wd);
-    imp_wm_can = imp_env(bufaddr(imp_wm_kc), 13, 0);
     exec_par_hints(imp_env(bufaddr(imp_px_k14), 11, 1));
     imp_rq_dis = imp_env(bufaddr(imp_rq_k), 9, 1);
     if imp_px_tim < 3 {
@@ -4473,9 +4491,6 @@ fn imp_px_init() -> u64 {
     ta_hold = imp_env(bufaddr(cr_hk), 11, 0);
     imp_rc = imp_env(bufaddr(imp_rc_k), 6, 2);
     imp_wb_tx = imp_env(bufaddr(imp_wb_k1), 8, 0);
-    if imp_env(bufaddr(imp_wb_k2), 12, 0) != 0 {
-        tp_bat_cn = 1;
-    }
     if w > PX_MAXW {
         w = PX_MAXW;
     }
@@ -4975,7 +4990,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
             xp = 1;
         }
         if mine == 1 && xp == 1 {
-            imp_px_xset(wadd(wadd(x0, nx), imp_px_xcan));
+            imp_px_xset(wadd(wadd(x0, nx), tcy_par_x()));
         }
         nx = wadd(nx, xp);
         if mine == 1 {
@@ -5447,6 +5462,15 @@ var imp_pd_canary: u64;
     return 0;
 }
 
+// imp_pdeath, then the node's listening sockets closed in this child
+// (node/hex.tl nd_lfd_drop): a worker of the validator's that kept one
+// would hold its port past the validator's exit
+fn imp_pdeath_lfd(pp: u64) -> PdArmed {
+    let a = imp_pdeath(pp);
+    nd_lfd_drop(ND_LFD_CONS | ND_LFD_RPC);
+    return a;
+}
+
 // Worker 0 (forked by the committer): forks the other workers in a tree,
 // each a child of the committer (CLONE_PARENT) in worker 0's process
 // group, so the committer forks once per block and the page-table copies
@@ -5469,7 +5493,7 @@ var imp_pd_canary: u64;
             pid = imp_px_proc(56, 32785, 0);            // clone(CLONE_PARENT | SIGCHLD)
         }
         if pid == 0 {
-            armed = imp_pdeath(imp_px_ppid);            // the committer's child too
+            armed = imp_pdeath_lfd(imp_px_ppid);        // the committer's child too
             lo = mid;
         } else {
             if slt(pid, 0) == 1 {
@@ -5550,7 +5574,7 @@ var imp_pd_canary: u64;
     imp_px_ppid = nd_getpid();
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
-        imp_px_spawn(txs, n, env, imp_pdeath(imp_px_ppid));
+        imp_px_spawn(txs, n, env, imp_pdeath_lfd(imp_px_ppid));
     }
     exec_fork_wipe(0);
     if slt(pid, 0) == 0 {
@@ -6526,6 +6550,13 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
             }
             if seen_sys == 1 {
                 return ImpErr.SystemTx;
+            }
+            // a block's tx whose gas limit no longer fits the gas the block
+            // has left (its gas limit less the gas used so far) makes the
+            // block invalid, whatever gas it then uses (imp_tx_gas_fits)
+            if skipping == 0 && imp_tx_gas_fits(t, imp_u(hdr, I_GAS_LIMIT), imp_gas_sum) == 0 {
+                imp_bad_tx = k;
+                return ImpErr.TxGasLimit;
             }
             // building: a tx whose gas limit no longer fits the gas the
             // block has left (its non-shared gas, and the general gas for a

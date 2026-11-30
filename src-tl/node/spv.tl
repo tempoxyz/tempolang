@@ -85,7 +85,13 @@ fn spv_start() -> u64 {
     // which admits (src-tl/xe/xe_in.tl xin_start)
     if FW_XE == 1 {
         if xin_want() == 1 {
-            return xin_start();
+            let r = xin_start();
+            // the RPC pool's buffers before the front workers' first call
+            // reaches vr_fr_one (node/val_rpc.tl): this path skips vr_fr_go
+            // (src-tl/xe/xe_in.tl xin_listen); here, after xin_start's forks,
+            // so the pool's pages stay this process's own
+            pl_init();
+            return r;
         }
     }
     // over a disk store: with TL_SPLITVAL=1, when the store serves forked
@@ -119,7 +125,7 @@ fn spv_start() -> u64 {
     spv_ppid = nd_getpid();
     let pid = nd_fork();
     if pid == 0 {
-        spv_child(imp_pdeath(spv_ppid));
+        spv_child(imp_pdeath_lfd(spv_ppid));
     }
     if pid > 18446744073709547520 {
         vr_fr_n = rfr_start(vr_fr_k);
@@ -152,7 +158,7 @@ var spv_gn: [u8; 8];
 
 // One ready record (spv_sb, type typ): a transaction for the builder, or
 // one pl_sink_del took out.
-fn spv_take(typ: u64) -> u64 {
+@run fn spv_take(typ: u64) -> u64 {
     let q = spv_sbp();
     if typ == 2 {
         let s = mp_find(q);
@@ -205,7 +211,7 @@ fn spv_take(typ: u64) -> u64 {
 // node_intake in the consensus process: the ready ring into the builder's
 // mempool for at most SPV_PUMP_US; 2 or 1 while it is busy (as
 // vr_poll_until's), 0 when it was empty.
-fn spv_pump(now: u64) -> u64 {
+@run fn spv_pump(now: u64) -> u64 {
     spv_alive(now);
     return spv_pump_for(SPV_PUMP_US);
 }
@@ -492,6 +498,7 @@ fn spv_child(armed: PdArmed) -> u64 {
     vr_fr_n = rfr_start(vr_fr_k);
     rcw_start(vg_recw);
     vh_fork_idle(0);
+    pl_init();                       // the RPC pool's buffers before the first admission (static allocation)
     vg_inrun = 1;
     let busy = 0;
     let rep = 0;

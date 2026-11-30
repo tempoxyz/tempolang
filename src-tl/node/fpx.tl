@@ -208,7 +208,7 @@ world fpx_os { clock: fpx_nap; }
     while w < fpx_n && w < PX_MAXW fuel 64 {
         let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
         if pid == 0 {
-            fpx_worker(w, imp_pdeath(fpx_ppid));
+            fpx_worker(w, imp_pdeath_lfd(fpx_ppid));
         }
         if slt(pid, 0) == 1 {
             break;
@@ -513,7 +513,7 @@ fn fpx_w_exec(w: u64) -> u64 {
         if op == 5 {
             // TL_VPX_CANARY=1 (tests): the commits are skipped, the worker
             // staying on its old state
-            if fpx_stale == 0 && imp_px_vcan == 0 && fpx_w_commit(n) != 0 {
+            if fpx_stale == 0 && tcy_vpx() == 0 && fpx_w_commit(n) != 0 {
                 fpx_stale = 1;
             }
         } else if op == 4 {

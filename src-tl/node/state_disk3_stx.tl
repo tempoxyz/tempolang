@@ -115,6 +115,12 @@ const D3X_GAPMAX = 320;            // the longest finalization to finalization w
 const D3X_MGCPU = 328;             // merge children's user + system ms
 const D3X_R3G = 336;               // TL_D3X_SETTLE=stream: the generation the new workers forked over (stager)
 const D3X_R3HELD = 344;            // and the restarts whose view the validator holds (validator)
+// r3's eviction (store/r3.tl r3_evict; d3s_evict): the store's newest
+// generation and the r3 close of the block its pages hold, under a seqlock
+// (odd while written) (stager)
+const D3X_GSEQ = 352;
+const D3X_GEN = 360;               // the generation + 1 (0: none yet)
+const D3X_GCL = 368;               // the close + 1 of its pages' block (0: not known)
 
 var d3x_on: u64;                   // 1: the stager owns the store (validator, mempool process); 2 in the stager
 // TL_D3X_LOG=1: the stager prints an "X" line per entry it finalizes, per
@@ -1157,6 +1163,8 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
     pf_w64(h, D3X_HB, 24, opb);
     pf_w64(h, D3X_HB, 32, srn);
     pf_w64(h, D3X_HB, 40, bkn);
+    // the r3 close that rooted the block + 1 (the stager's eviction map)
+    pf_w64(h, D3X_HB, 56, wadd(bn, 1));
     rlp_copy_from(h, D3X_HB, 64, root, 32, 0, 32);
     d3x_put_at(from, h, D3X_HB, 0, D3X_HB);
     d3x_ew(q, 0, from);
@@ -2016,12 +2024,78 @@ fn d3x_apply(q: u64) -> u64 {
     d3xw_after();
     d3x_sx_pub();
     d3x_mnote();
+    d3x_gen_note(block, pf_r64(h, D3X_HB, 56));
     v2_root(d3x_croot());
     d3x_cw(D3X_DBLK, v2_block());
     d3x_cw(D3X_LOADS, v2g_stat(11));
     d3x_cw(D3X_DONE, ep);
     d3x_cw(D3X_NS, wadd(d3x_cr(D3X_NS), wsub(r3s_now(), t0)));
     d3x_eline(q, block, t0);
+    return 0;
+}
+
+// --- r3's eviction: the newest generation and its close (stager) -------------------------
+
+// The last D3X_GM finalized blocks and their closes + 1, and the generation
+// last published. After each finalization: when the store's generation
+// moved, its superblock's block (what its pages hold) and that block's
+// close, published for the validator (D3X_GSEQ, D3X_GEN, D3X_GCL).
+const D3X_GM = 256;
+var d3x_gmb: [u64; 256];
+var d3x_gmc: [u64; 256];
+var d3x_gmn: u64;
+var d3x_lgen: u64;                 // the generation + 1 published last
+var d3x_sbb: [u8; 4096];
+
+fn d3x_gen_note(block: u64, c1: u64) -> u64 {
+    d3x_gmb[d3x_gmn % D3X_GM] = block;
+    d3x_gmc[d3x_gmn % D3X_GM] = c1;
+    d3x_gmn = wadd(d3x_gmn, 1);
+    if wadd(v2_gen, 1) == d3x_lgen {
+        return 0;
+    }
+    let sb = bufaddr(d3x_sbb);
+    if v2d_read((v2_gen % 2) * 4096, sb, 4096) != 0 || pf_r64(sb, 4096, 16) != v2_gen {
+        return 0;
+    }
+    let m = pf_r64(sb, 4096, 24);
+    let cl = 0;
+    let k = 0;
+    while k < D3X_GM && k < d3x_gmn fuel 256 {
+        let j = wsub(wsub(d3x_gmn, 1), k) % D3X_GM;
+        if d3x_gmb[j] == m {
+            cl = d3x_gmc[j];
+            break;
+        }
+        k = k + 1;
+    }
+    d3x_lgen = wadd(v2_gen, 1);
+    d3x_cw(D3X_GSEQ, wadd(d3x_cr(D3X_GSEQ), 1));
+    d3x_cw(D3X_GCL, cl);
+    d3x_cw(D3X_GEN, d3x_lgen);
+    d3x_cw(D3X_GSEQ, wadd(d3x_cr(D3X_GSEQ), 1));
+    return 0;
+}
+
+// The validator: the stager's newest generation + 1 and its block's close
+// + 1 into gen and cl (0 0: none, or a torn read).
+var d3x_ggen: u64;
+var d3x_gcl: u64;
+
+fn d3x_gen_read() -> u64 {
+    d3x_ggen = 0;
+    d3x_gcl = 0;
+    let s1 = d3x_cr(D3X_GSEQ);
+    if (s1 & 1) == 1 {
+        return 0;
+    }
+    let g = d3x_cr(D3X_GEN);
+    let c = d3x_cr(D3X_GCL);
+    if d3x_cr(D3X_GSEQ) != s1 {
+        return 0;
+    }
+    d3x_ggen = g;
+    d3x_gcl = c;
     return 0;
 }
 

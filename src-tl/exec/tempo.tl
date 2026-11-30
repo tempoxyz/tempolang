@@ -416,6 +416,12 @@ fn tp_op_millis() -> u64 {
         return 0;
     }
     let ci = sx_slot(tp_cred);
+    // The balance read loads the credits account and warms it (EIP-2929),
+    // as the reference's backends do: the opcode hook's load_account
+    // (crates/evm/src/instructions.rs:59, evm2 account.warm()) and the
+    // precompile provider's sload_journal (storage/evm.rs:144). A later CALL
+    // to 0x1060 in the transaction then pays the warm 100, not 2600.
+    sx_warm_acct(ci);
     let key = tp_tw(2);
     w_copy(key, acct_addr(owner));   // StorageCredits::slot(owner) = left-padded address
     let e1 = sx_sfind(0, ci, key, 1);
@@ -3084,7 +3090,6 @@ var tp_bser: u64;        // the lists' serial: marks equal to it are listed
 @range(140737488355328) var tp_bem: u64;   // SX_MAXS words
 @capacity(SX_MAXS, fatal) var tp_ben: u64;
 @range(140737488355328) var tp_beo: u64;   // 32 per entry: its value at the block's start
-var tp_bat_cn: u64;      // canary: 1 armed, 2 spent
 var tp_n_flush: u64;     // flushes (a count)
 
 const TP_BEOB = 16777216;   // 32 * SX_MAXS
@@ -3199,26 +3204,7 @@ fn tp_bat_flush() -> u64 {
     }
     sx_sort(tp_bag(), tp_ban);
     sx_sort(tp_beg(), tp_ben);
-    if tp_bat_cn == 1 {
-        let q = 0;
-        let nb = tp_ben;
-        if nb > SX_MAXS {
-            rt_fatal(99); return 0;
-        }
-        let found = 0;
-        while q < nb && found == 0 fuel 524288 {
-            let e = span_ld64(tp_beg(), SX_MAXS, q);
-            if e >= SX_MAXS {
-                rt_fatal(99); return 0;
-            }
-            if w_eq(sx_ent(e) + 40, tp_beo + 32 * e) == 0 {
-                w_copy(tp_beo + 32 * e, sx_ent(e) + 40);
-                tp_bat_cn = 2;
-                found = 1;
-            }
-            q = q + 1;
-        }
-    }
+    tct_wb_flush();
     tp_n_flush = wadd(tp_n_flush, 1);
     let r = tp_wb_run(1, tp_ban, tp_bag(), tp_ben, tp_beg(), tp_beog(), 0);
     tp_bat_reset();

@@ -350,3 +350,10 @@ fn main() -> u64 {
 }
 
 unitless gb_ms "prints nanoseconds as milliseconds and returns 0, not a time";
+
+// r3's eviction (store/r3.tl r3_evict): this provider keeps one view, so
+// it refuses to move it and nothing is evicted.
+@total fn r3p_advance(view: u64) -> u64 {
+    return 1;
+}
+unitless r3p_advance.view "the provider's own view token (disk3: a store generation; the test driver: a slot index), not a quantity";

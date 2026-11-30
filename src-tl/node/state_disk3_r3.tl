@@ -78,6 +78,7 @@ enum D3sProd {
     Stop,              // d3s_stop
     Warm = 8,              // d3s_warm
     Xcatch,            // d3s_xcatch
+    Evict,             // d3s_evict
 }
 
 var d3s_on: u64;
@@ -110,6 +111,22 @@ var d3s_k_ep: [u8; 16] = "TL_D3_R3_EPOCH=";
 var d3s_k_mib: [u8; 16] = "TL_D3_R3_MIB=";
 var d3s_mib: u64;
 var d3s_k_xu: [u8; 16] = "TL_D3_R3_XU=";
+// r3's eviction under the stager (d3s_evict): TL_D3_R3_EVICT=K the idle
+// closes (0, the default: off), TL_D3_R3_EVALL=1 (tests) at every new
+// generation rather than past three quarters of the budget,
+// TL_D3_R3_EVCAN=1 (tests) the canary: the newest close named instead of
+// the generation's block's, so a trie written after the view is freed
+var d3s_evk: u64;
+var d3s_evall: u64;
+var d3s_evcan: u64;
+var d3s_evgen: u64;                // the generation + 1 of the last eviction
+var d3s_n_evict: u64;              // evictions asked
+var d3s_k_evk: [u8; 16] = "TL_D3_R3_EVICT=";
+var d3s_k_eva: [u8; 16] = "TL_D3_R3_EVALL=";
+var d3s_m_ev0: [u8; 32] = "state_disk3: r3 evictions ";
+var d3s_m_ev1: [u8; 8] = " tries ";
+var d3s_m_ev2: [u8; 16] = " refused ";
+var d3s_m_ev3: [u8; 24] = "state_disk3: r3 evict ";
 var d3s_xu: u64;                   // tests: the budget in live units instead (0: TL_D3_R3_MIB's)
 var d3s_n_xrest: u64;              // restarts forked by the stager
 var d3s_n_xdefer: u64;             // idles past the budget whose restart waited (xe's seam: node/state_disk3_xe.tl d3e_xrs)
@@ -379,6 +396,10 @@ fn d3s_start() -> u64 {
     d3s_epoch = d3s_env(bufaddr(d3s_k_ep), 15, n, 256);
     d3s_mib = d3s_env(bufaddr(d3s_k_mib), 13, n, d3s_mib_def(ly_mib(), d3s_nw));
     d3s_xu = d3s_env(bufaddr(d3s_k_xu), 12, n, 0);
+    d3s_evk = d3s_env(bufaddr(d3s_k_evk), 15, n, 0);
+    d3s_evall = d3s_env(bufaddr(d3s_k_eva), 15, n, 0);
+    // the test builds' canary (tests/d3_canary.tl d3t_r3_evcan)
+    d3s_evcan = d3t_r3_evcan();
     // the test builds' canary knobs (tests/d3_canary.tl; a no-op in a node:
     // node/state_disk3_canary_none.tl)
     d3t_env(n);
@@ -1111,7 +1132,85 @@ fn d3s_post() -> R3Close {
     r3_close(r3_prod(D3sProd.Close), d3s_bn);
     let bn = d3s_bn;
     d3s_bn = wadd(d3s_bn, 1);
+    d3s_evict();
     return bn;
+}
+
+// After a close, under the stager with TL_D3_R3_EVICT=K: when the stager
+// published a generation newer than the last eviction's (node/
+// state_disk3_stx.tl d3x_gen_note: with the r3 close of the block its pages
+// hold) and some worker's pool footprint passed three quarters of its
+// budget (TL_D3_R3_EVALL=1: always), every worker moves its view to that
+// generation and frees the storage tries untouched since that close and
+// for K closes (store/r3.tl r3_evict). A worker that cannot move refuses
+// (r3_wstat 25). The restart past the budget (d3s_over) stays the fallback.
+fn d3s_evict() -> u64 {
+    if d3s_evk == 0 || d3x_on != 1 || d3s_inl == 1 || d3s_up != 1 {
+        return 0;
+    }
+    d3x_gen_read();
+    if d3x_ggen == 0 || d3x_gcl == 0 || d3x_ggen == d3s_evgen {
+        return 0;
+    }
+    if d3s_evall != 1 && d3s_near() == 0 {
+        return 0;
+    }
+    let e = wsub(d3x_gcl, 1);
+    if d3s_evcan == 1 {
+        e = wsub(d3s_bn, 1);
+    }
+    if e >= d3s_bn {
+        return 0;
+    }
+    r3_evict(r3_prod(D3sProd.Evict), e, d3s_bn, d3s_evk, wsub(d3x_ggen, 1));
+    d3s_evgen = d3x_ggen;
+    d3s_n_evict = wadd(d3s_n_evict, 1);
+    // one line an eviction (at most one a generation): its number, the
+    // close it names, the generation, the tries freed and refused so far
+    d3_say(bufaddr(d3s_m_ev3), 24);
+    put_num(d3s_n_evict);
+    put(32);
+    put_num(e);
+    put(32);
+    put_num(wsub(d3x_ggen, 1));
+    put(32);
+    put_num(d3s_evstat(1));
+    put(32);
+    put_num(d3s_evstat(2));
+    put(10);
+    flush();
+    return 0;
+}
+
+// 1 when some worker's pool footprint passed three quarters of
+// TL_D3_R3_MIB.
+fn d3s_near() -> u64 {
+    if d3s_mib == 0 {
+        return 0;
+    }
+    let lim = wmul(d3s_mib, 6144);
+    let w = 0;
+    while w < d3s_nw && w < 16 fuel 16 {
+        if r3_wstat(w, 23) > lim {
+            return 1;
+        }
+        w = w + 1;
+    }
+    return 0;
+}
+
+// Evictions asked, tries the workers freed, and evictions a worker refused.
+fn d3s_evstat(i: u64) -> u64 {
+    if i == 0 {
+        return d3s_n_evict;
+    }
+    let s = 0;
+    let w = 0;
+    while w < d3s_nw && w < 16 fuel 16 {
+        s = wadd(s, r3_wstat(w, 23 + i));
+        w = w + 1;
+    }
+    return s;
 }
 
 // Root bn (a close d3s_post made) into out32, waiting while r3's workers
@@ -1522,6 +1621,17 @@ fn d3s_report() -> u64 {
     }
     put(10);
     flush();
+    if d3s_evk != 0 {
+        // "state_disk3: r3 evictions N tries T refused F"
+        d3_say(bufaddr(d3s_m_ev0), 32);
+        put_num(d3s_evstat(0));
+        d3_say(bufaddr(d3s_m_ev1), 8);
+        put_num(d3s_evstat(1));
+        d3_say(bufaddr(d3s_m_ev2), 16);
+        put_num(d3s_evstat(2));
+        put(10);
+        flush();
+    }
     // the stager's (node/state_disk3_stx.tl)
     return d3x_report();
 }

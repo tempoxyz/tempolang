@@ -21,7 +21,7 @@ var t_log_who: u64;
 var t_rev_sel: u64;
 var t_z: [u8; 32];
 
-fn np_use(c: u64) -> u64 {
+fn np_use(c: u64) -> PcStatus {
     return PcStatus.Ok;
 }
 
@@ -29,23 +29,23 @@ fn np_input_cost(n: u64) -> u64 {
     return 0;
 }
 
-fn np_nosel() -> u64 {
-    return 99;
+fn np_nosel() -> PcStatus {
+    return PcStatus(99);
 }
 
-fn np_rev_empty() -> u64 {
-    return 98;
+fn np_rev_empty() -> PcStatus {
+    return PcStatus(98);
 }
 
-fn np_uns(why: u64) -> u64 {
-    return 96;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus(96);
 }
 
-fn np_mut() -> u64 {
+fn np_mut() -> PcStatus {
     return PcStatus.Ok;
 }
 
-fn np_rev(sel: u64) -> u64 {
+fn np_rev(sel: u64) -> PcStatus {
     t_rev_sel = sel;
     return PcStatus.Rev;
 }
@@ -85,7 +85,7 @@ fn np_o() -> u64 {
     return bufaddr(t_out);
 }
 
-fn t_key(d: u64) -> u64 {
+fn t_key(d: u64) -> PcStatus {
     let b = arena_alloc(32);
     hd_zero(b, 32);
     store8(b + 31, load8(np_dp));
@@ -93,24 +93,24 @@ fn t_key(d: u64) -> u64 {
     return PcStatus.Ok;
 }
 
-fn t_rest(c20: u64, inp: u64, n: u64, sel: u64) -> u64 {
-    return 94;
+fn t_rest(c20: u64, inp: u64, n: u64, sel: u64) -> PcStatus {
+    return PcStatus(94);
 }
 
-fn t_paused(k0: u64) -> u64 {
+fn t_paused(k0: u64) -> PcStatus {
     t_event(10, bufaddr(t_caller), bufaddr(t_z));
     if t_in_fail == 10 {
-        return 81;
+        return PcStatus(81);
     }
     np_flag = t_hpaused;
     return PcStatus.Ok;
 }
 
 // allowed[sender]: k0 is the sender's word
-fn t_allowed(k0: u64) -> u64 {
+fn t_allowed(k0: u64) -> PcStatus {
     t_event(11, bufaddr(t_caller), bufaddr(t_z));
     if t_in_fail == 11 {
-        return 82;
+        return PcStatus(82);
     }
     let b = arena_alloc(32);
     w_to_be(b, 0, k0);
@@ -119,7 +119,7 @@ fn t_allowed(k0: u64) -> u64 {
 }
 
 // burnt -= amount: burnt reads as all ones, so v is the amount's complement
-fn t_hook(v: u64) -> u64 {
+fn t_hook(v: u64) -> PcStatus {
     t_event(12, bufaddr(t_caller), bufaddr(t_z));
     let b = arena_alloc(32);
     w_to_be(b, 0, v);
@@ -128,12 +128,12 @@ fn t_hook(v: u64) -> u64 {
         t_hook_amt = 999;
     }
     if t_hook_fail {
-        return 83;
+        return PcStatus(83);
     }
     return PcStatus.Ok;
 }
 
-fn t_log(a: u64) -> u64 {
+fn t_log(a: u64) -> PcStatus {
     t_event(13, bufaddr(t_caller), bufaddr(t_z));
     let b = arena_alloc(32);
     w_to_be(b, 0, a);

@@ -10,8 +10,8 @@
 #
 # kind key value
 max hand_written_lines 0
-max trusted_lines 7511
-max trusted_fns 831
+max trusted_lines 7482
+max trusted_fns 829
 max forwarders 4
 max legacy_files 0
 max cost_assumed 13
@@ -33,6 +33,9 @@ min proven_lines 24376
 # file a node build mode links). unlinked <path> <reason>
 unlinked src-tl/node/crypto_stub_p256.tl linked only when the crypto files lack p256_verify (a CRYPTO_DIR without it); the tree's crypto has it
 unlinked src-tl/node/state_disk3_pfstub.tl linked only by disk3 builds without node/handler.tl (state drivers, stub-exec builds); every node mode links the handler
+unlinked src-tl/tests/xe_canary.tl test-only: xe's kernel canaries, linked only by CANARIES=1 test builds (node/sources.sh) in place of xe/xe_canary_none.tl; no node mode links it
+unlinked src-tl/tests/canary.tl test-only: the parallel import canaries, linked only by CANARIES=1 test builds (node/sources.sh) in place of node/canary_none.tl; no node mode links it
+unlinked src-tl/tests/tempo_canary.tl test-only: the write-back canary, linked only by CANARIES=1 test builds (node/sources.sh) in place of exec/tempo_canary_none.tl; no node mode links it
 
 # ---- the storage scorecard (scripts/scorecard.sh --storage; docs/ARCHITECTURE.md,
 # "Storage scorecard") ----

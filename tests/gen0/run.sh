@@ -164,7 +164,7 @@ fi
 if "$T/gen0" "$D/recop.tl" tlro > "$T/recop.mod.tl" && grep -q 'fn tlro_vld(k0: u64)' "$T/recop.mod.tl" &&
    grep -q 'return tlro_vget(d, s, k0);' "$T/recop.mod.tl" && grep -q 'return tlro_vput(s, k0, v);' "$T/recop.mod.tl" &&
    grep -q 'tlro_vend(e);' "$T/recop.mod.tl" && grep -q 'r = np_store_str(t_acct, b + 32, tlro_vs + 65536 \* 1, tlro_vl\[1\], 1);' "$T/recop.mod.tl" &&
-   grep -c 'if gas_tempo < Fork.T4 {' "$T/recop.mod.tl" | grep -qx 1; then
+   grep -c 'if tempo_before(Fork.T4) {' "$T/recop.mod.tl" | grep -qx 1; then
   echo "PASS gen0 recop: an op on record cells, the record loaded and stored whole"
 else
   echo "FAIL gen0 recop: gen0 rejects tests/gen0/recop.tl or its module lacks the op record runtime"; fail=1

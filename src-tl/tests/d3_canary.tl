@@ -274,6 +274,14 @@ fn d3t_s_pq(pq: u64) -> u64 {
     return pq;
 }
 
+// TL_D3_R3_EVCAN=1: node/state_disk3_r3.tl d3s_evict names the newest close
+// instead of the generation's block's, so a trie written after the view is
+// freed and read back stale
+var d3t_k_evc: [u8; 16] = "TL_D3_R3_EVCAN=";
+fn d3t_r3_evcan() -> u64 {
+    return d3_env_num(bufaddr(d3t_k_evc), 15, 0, 0);
+}
+
 // TL_V2SX_CAN=K: store/v2.tl's shared index canaries (1 a bank's
 // directory record off by one, 2 every entry's page off by one with no
 // check, 3 the mempool process installs banks under TL_D3R_SXOWN=1)

@@ -7,7 +7,7 @@ var np_out_len: u64;
 var t_out: [u8; 256];
 var t_in: [u8; 256];
 
-fn np_use(c: u64) -> u64 {
+fn np_use(c: u64) -> PcStatus {
     return PcStatus.Ok;
 }
 
@@ -15,20 +15,20 @@ fn np_input_cost(n: u64) -> u64 {
     return 0;
 }
 
-fn np_nosel() -> u64 {
-    return 99;
+fn np_nosel() -> PcStatus {
+    return PcStatus(99);
 }
 
-fn np_rev_empty() -> u64 {
-    return 98;
+fn np_rev_empty() -> PcStatus {
+    return PcStatus(98);
 }
 
-fn np_unknown_sel(sel: u64) -> u64 {
-    return 97;
+fn np_unknown_sel(sel: u64) -> PcStatus {
+    return PcStatus(97);
 }
 
-fn np_uns(why: u64) -> u64 {
-    return 96;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus(96);
 }
 
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 {
@@ -60,7 +60,7 @@ fn np_o() -> u64 {
     return bufaddr(t_out);
 }
 
-fn np_ret64(v: u64) -> u64 {
+fn np_ret64(v: u64) -> PcStatus {
     hd_u64_32(bufaddr(t_out), v);
     np_out_len = 32;
     return PcStatus.Ok;
@@ -87,7 +87,7 @@ var t_tv: [u8; 1024];
 var t_tl: u64;
 var t_ts: u64;
 
-@total @span(k32, 32, out32, 32) fn np_tload(a20: u64, k32: u64, out32: u64) -> u64 {
+@total @span(k32, 32, out32, 32) fn np_tload(a20: u64, k32: u64, out32: u64) -> PcStatus {
     if t_tl < 1000000 {
         t_tl = t_tl + 1;
     }
@@ -95,7 +95,7 @@ var t_ts: u64;
     return PcStatus.Ok;
 }
 
-@total @span(k32, 32, v32, 32) fn np_tstore(a20: u64, k32: u64, v32: u64) -> u64 {
+@total @span(k32, 32, v32, 32) fn np_tstore(a20: u64, k32: u64, v32: u64) -> PcStatus {
     if t_ts < 1000000 {
         t_ts = t_ts + 1;
     }
@@ -103,8 +103,8 @@ var t_ts: u64;
     return PcStatus.Ok;
 }
 
-@total fn np_rev(sel: u64) -> u64 {
-    return 95;
+@total fn np_rev(sel: u64) -> PcStatus {
+    return PcStatus(95);
 }
 
 fn t_tcount(what: u64, tl: u64, ts: u64) -> u64 {

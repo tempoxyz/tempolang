@@ -18,6 +18,77 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe over disk3: the store-off-L landing by its knobs on one binary (main bfae3922), and three disk3 knobs (2026-11-30)
+
+**On one binary, the landing's knobs (stager ring resident, fused commit walk, the index banks) take L's page faults from 0.294 to 0.009 a transaction and L from 10.10 to 9.08 us/tx, and included tx/s from 85,469 to 93,182 (+9.0%, N=3). TL_D3X_RING=1024, TL_V3_RT_POP=2 and TL_D3R_SXOWN=1 are within noise (+0.9%, +0.3%, +1.3%); no default changed.**
+One m4-metal-large (FRA2, server sv_w8MVaoAwwN23g, EPYC 9254, performance governor, loopback NOTRACK), clock gate
+4,060-4,061 MHz before every run. scripts/engine/xe_box.sh d3run at bfae3922 (after f5c1d1db, TL_XE_FULL=2 xe's
+default), one bundle (pack.sh STATE_FILES=xe XE_COLD=disk3 FULL_R3=1) for every arm, bloat1gf, 150k offered,
+TXGEN_PIPES=4 TXGEN_CPUS=8-23,32-47, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s, VERIFY=0; run arguments TL_XE=3
+TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=8 TL_RPC_HOLD=110000
+TL_POOL_PENDING=120000. Five arms interleaved, three rounds, the order rotated each round. Every row: memory.events
+high/max/oom 0/0/0, no OOM, cgroup peak 17.5-21.1 GiB of 24. L us/tx: the validator's main thread's CPU (/proc, 0.5 s
+samples) over the busy blocks' transactions; L faults: that thread's minor faults over the same window; tx/s is
+load.sh's (show). "Before" is TL_D3X_RING=0 TL_D3_CFUSE=0 TL_V2_SHX=0 (the ring's punch and populate window, the old
+commit walk, no index banks).
+
+| arm | included tx/s (runs) | median | L us/tx (runs) | L faults / tx | block p50 / p99 |
+|---|---|---|---|---|---|
+| before | 85,394 / 85,469 / 85,595 | 85,469 | 10.10 / 10.14 / 10.08 | 0.293-0.296 | 329-332 / 512-534 ms |
+| **after (defaults)** | 93,182 / 94,173 / 92,943 | **93,182 (+9.0%)** | **9.02 / 9.08 / 9.10** | **0.009-0.010** | 297-298 / 520-554 ms |
+| defaults + TL_D3X_RING=1024 | 93,998 / 94,029 / 94,167 | 94,029 (+0.9%) | 9.14 / 9.13 / 9.06 | 0.008-0.010 | 294-298 / 511-551 ms |
+| defaults + TL_V3_RT_POP=2 | 93,462 / 94,820 / 93,233 | 93,462 (+0.3%) | 9.15 / 9.03 / 9.17 | 0.008 | 295-298 / 518-539 ms |
+| defaults + TL_D3R_SXOWN=1 | 94,380 / 94,439 / 92,867 | 94,380 (+1.3%) | 9.04 / 9.04 / 9.29 | 0.007-0.008 | 295-302 / 514-544 ms |
+
+- Rust tempo 1.19.0 replayed the first after-arm chain (w80c-a-1) block by block: 195 of 195 blocks, every header, root, gas and receipts check, all_ok. The other chains were not replayed (the box's lifetime), so their tx/s are UNVERIFIED in show.
+- The knob arms' gains are under 2%, below the 3-4% a node-level A/B at N=3 resolves (noise ~2%, layout ~1.4%), so
+  they read as within noise; none was run at N>=6 over K=4 layout pads.
+- The L line's stages before -> after, us per included transaction over the whole run: d3x_build 0.87 -> 0.17,
+  d3x_reclaim 0.24-0.26 -> 0, d3s_commit1 0.36 -> 0.19, d3_commit_to 1.00-1.23 -> 0.44-0.49, d3x_pre 0.07-0.26 ->
+  0.44-0.53 (view advances 0.41-0.44 -> 0.51-0.55: with the banks an advance after an adoption waits for the stager's
+  bank, up to 250 ms); the five sum 2.80-2.86 -> 1.34-1.38, -1.4 us/tx as expected. hf_us 0.21 either way.
+  Over commits 64..128 or 192 (after the open's faults) the L line's minflt is 0.289-0.295 -> 0.0064-0.0071 a
+  transaction, and 0.0024 with TL_D3R_SXOWN=1 (its tx/s and L unchanged).
+- TL_V3_RT_POP=2 populates 4,881-4,888 MiB at the open (pop_mib; 2,578-2,611 at the default) for +2.2 GiB of cgroup
+  peak and no change on L. TL_D3X_RING=1024 adds 0.5 GiB of peak and no change on L.
+- The stager ring takes 1,181-1,186 bytes a transaction (stx bytes= over the included transactions): the default at
+  bloat1gf's 4,096 MiB record budget, 512 MiB, holds about 15 blocks of 30k transactions (640 MiB at 10 GiB: ~19).
+- An earlier N=3 on the same box compared bundles of main 8202b934 and 2fbca997 (72,670 -> 90,512 tx/s, L 11.91 ->
+  9.07 us/tx, faults 0.307 -> 0.009 a transaction; both chains Rust-replayed all_ok, 190 and 183 blocks). That base
+  predates f5c1d1db, so its tx/s and L are not comparable with this table.
+
+## disk3 against xe over disk3, intake off and on, N=3, Rust-replayed (main 09dcae73, 2026-11-30)
+
+**At 10 GiB and 150k offered, xe over disk3 includes 88,347 tx/s with xe's intake (TL_XE_SRC=1) and 56,296 without it, against disk3's 48,619 (medians of 3); Rust tempo 1.19.0 replayed all nine chains.**
+Main 09dcae73, before TL_XE_FULL=2 (f5c1d1db8) became xe's default: xe rows here predate it. One m4-metal-large in AMS
+(EPYC 9254, performance governor, loopback NOTRACK), clock gate before every run (cores 0-7: 4,050-4,075 MHz;
+xe_box.sh gate_mhz 4,060-4,061, every row valid). scripts/engine/xe_box.sh d3run, bloat10gf, txgen tip20 on the node's
+box (4 pipes, TXGEN_CPUS=8-23), 150k offered, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s (DURATION=30, so nine
+Rust replays fit the box's lifetime). Three rounds rotating the arm order, 20 s apart; every load first, every chain
+verified after them.
+
+- **d3**: STATE_FILES=disk3 bundle at its defaults.
+- **xd0**: xe over disk3 (pack.sh STATE_FILES=xe XE_COLD=disk3) at its defaults (TL_XE_SRC=0).
+- **xd1**: the same bundle with TL_XE_SRC=1 (admission in its own process, the default).
+- **Verifier**: xe_box.sh verify: Rust's block-by-block replay (rust_replay.sh) of every block the run finalized, then
+  disk3's own validator on a copy of the run's datadir v2 import (VERIFY_STATE=disk3). That second check uses the same
+  root engine as the producer, so it ran as VERIFY_SELF=1 (import_self=1): a self-check, not a verification. Rust's
+  replay is what verifies these rows.
+
+CPU per transaction is the node's CPU over its lifetime divided by the transactions it included (startup and drain
+included).
+
+| bloat10gf, 150k | Included tx/s (3 runs) | Median | Offered | Block p50 / p99 | CPU / tx | cgroup peak | Rust replay |
+|---|---|---|---|---|---|---|---|
+| d3 | 46,000 / 48,799 / 48,619 | **48,619** | 50.1-54.7k | 285-294 / 437-442 ms | 91-92 us | 17.8-18.2 GB | all_ok 3/3 |
+| **xd0** | 57,412 / 55,581 / 56,296 | **56,296** (+15.8%) | 61.3-61.7k | 264-270 / 443-457 ms | 79-80 us | 18.7-18.8 GB | all_ok 3/3 |
+| **xd1** | 88,272 / 88,347 / 90,155 | **88,347** (+81.7% over d3, +56.9% over xd0) | 143.7-145.4k | 288-289 / 616-634 ms | 72-74 us | 21.3 GB | all_ok 3/3 |
+
+- memory.max 24 GiB in every run; memory.events high / max / oom 0 / 0 / 0 in all nine.
+- d3 and xd0 are bound by the node's own RPC intake: the generator's offer was paced to 50-62k of the 150k asked,
+  with no failed sends. xd1 took the offer (144k) and is node-bound (1.45-1.51M sends refused).
+- Against X2b's partial run (2d749dc7, N=1-2): d3 45,262, xd0 55,496, xd1 83,019; here 09dcae73 runs 1-7% higher.
+
 ## disk3 against xe over disk3, xe's intake off and on: 10 GiB, 150k offered, Rust-replayed (main 2d749dc7, 2026-11-30)
 
 **xe over disk3 includes 83,019 tx/s with xe's intake (TL_XE_SRC=1) and 55,496 without it, against disk3's 45,262, on bloat10gf at 150k offered; every xe-over-disk3 chain replayed by Rust tempo 1.19.0.**

@@ -69,8 +69,8 @@ fn px_out_is(sel: u64) -> u64 {
     return hd_eq(if_pc_out, b, 4);
 }
 
-@pre(base < 1000) fn px_fork(base: u64, fork: u64) -> u64 {
-    gas_set_fork(FORK_OSAKA, Fork(fork));
+@pre(base < 1000) fn px_fork(base: u64, fork: Fork) -> u64 {
+    gas_set_fork(FORK_OSAKA, fork);
     let t12 = fork_at(fork, Fork.T12);
     let inp = bufaddr(px_inpb);
     let tok = bufaddr(px_tokb);

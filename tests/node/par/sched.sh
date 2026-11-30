@@ -38,7 +38,7 @@ TLC=$1
 export TL0C="${TL0C:-$TLC}"
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
-STATE_FILES=full sh scripts/node-follow/build.sh tests/crypto/tlc.sh "$OUT/nf" > /dev/null
+STATE_FILES=full CANARIES=1 sh scripts/node-follow/build.sh tests/crypto/tlc.sh "$OUT/nf" > /dev/null
 fail=0
 blk() { grep '^blk ' "$1" | sed 's/ us=.*//'; }
 sum() { grep -o "$1=[0-9]*" "$2" | tail -n 1 | cut -d= -f2; }
