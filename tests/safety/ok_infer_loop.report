@@ -1,0 +1,10 @@
+fn link line 11 cost 1288 traps 6 unproven 0 raw 0 @total
+fn back line 27 cost 5 traps 4 unproven 0 raw 0 @total
+fn fill line 35 cost 3004 traps 4 unproven 2 raw 0 @trusted
+fn pick line 43 cost 2 traps 3 unproven 0 raw 0 @total
+fn main line 46 cost 7314 traps 6 unproven 2 raw 0
+site 37 kind 14
+site 38 kind 8
+site 51 kind 1
+site 51 kind 2
+summary fns 5 bounded 5 recursive 0 unbounded 0 bound_attr 0 total_attr 3 traps 23 unproven 4 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 0 inferred 0 dropped 1

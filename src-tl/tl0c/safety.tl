@@ -407,6 +407,11 @@ var sf_lccs: u64;
 var sf_lcce: u64;
 var sf_lcbe: u64;
 var sf_lcmv: u64;
+// 1 while tl0c/infer.tl's prepass walks a function's own statements (not
+// a nested quiet walk): its loops find invariants (sf_lw_fix) as a real
+// walk's do, so the stores and calls it joins see them.
+var sf_pwalk: u64;
+
 // The join a break of the loop body being walked feeds (sf_while): entries
 // sf_bkb..+sf_bkk; sf_bkk is 0 outside that walk and in an inner loop.
 var sf_bkb: u64;
@@ -4955,8 +4960,18 @@ fn sf_infer_ranges() -> u64 {
     if x >= SYM_CAP {
         fail_at(1, 0);
     }
-    let lo = sf_vlo[x];
-    let hi = sf_vhi[x];
+    sf_cnar(sf_vlo[x], sf_vhi[x], op, tlo, thi);
+    sf_set(x, sf_loc[x], sf_rlo, sf_rhi);
+    // A when-clause open on x may now hold (tl0c/ensures.tl).
+    es_narrowed(x);
+    return 0;
+}
+
+// [lo, hi] narrowed by "op t", t in [tlo, thi], into sf_rlo / sf_rhi
+// (lo > hi: no such value). No other state changes.
+@total fn sf_cnar(lo0: u64, hi0: u64, op: u64, tlo: u64, thi: u64) -> u64 {
+    let lo = lo0;
+    let hi = hi0;
     if op == P_LT {
         if thi == 0 {
             lo = 1;
@@ -4988,10 +5003,99 @@ fn sf_infer_ranges() -> u64 {
             }
         }
     }
-    sf_set(x, sf_loc[x], lo, hi);
-    // A when-clause open on x may now hold (tl0c/ensures.tl).
-    es_narrowed(x);
+    sf_rlo = lo;
+    sf_rhi = hi;
     return 0;
+}
+
+// Disjunction narrowing: a condition whose top-level parts (tokens s..e
+// split at sep) are each a one-token comparison of the same local x with a
+// one-token term (x op t or t op x). Assumed true with sep ||, or false
+// with sep && (negating each part), one of the parts holds, so x lies in
+// the join of the intervals the parts leave it; a part that leaves none
+// (lo > hi) adds nothing, and when none leaves any the branch cannot run
+// (x gets the empty interval, as a failing comparison gives it). 1 when
+// the shape matched (and x was narrowed), else 0 and nothing changes.
+fn sf_assume_or(s: u64, e: u64, sep: u64, pos: u64) -> u64 {
+    if e > MAX_TOK - 1 || s >= e {
+        return 0;
+    }
+    let x = SF_NONE;
+    let jlo = T0_U64_MAX;
+    let jhi = 0;
+    let any = 0;
+    let a = s;
+    let t = s;
+    let own = cy_cle == 0;
+    if own {
+        cy_cle = e;
+    }
+    let ok = 1;
+    while t <= e && ok != 0 fuel MAX_TOK {
+        if t == e || sf_isp(t, sep) {
+            // One part, tokens a..t: x op y, three tokens.
+            let a1 = sf_cadd(a, 1);
+            let a2 = sf_cadd(a, 2);
+            if t != sf_cadd(a, 3) || sf_tk(a1) != TK_P || sf_cmp_op(sf_tv(a1)) == 0 {
+                ok = 0;
+            } else {
+                let op = sf_tv(a1);
+                if pos == 0 {
+                    op = sf_negate(op);
+                }
+                let xt = a;
+                let yt = a2;
+                if x == SF_NONE {
+                    if sf_tk(a) != TK_IDENT || sf_loc[sf_ts(a)] == 0 {
+                        xt = a2;
+                        yt = a;
+                    }
+                } else if !(sf_tk(a) == TK_IDENT && sf_tv(a) == x) {
+                    xt = a2;
+                    yt = a;
+                }
+                if xt != a {
+                    op = sf_flip(op);
+                }
+                cy_clb = a;
+                if sf_tk(xt) != TK_IDENT || sf_loc[sf_ts(xt)] == 0 || cy_stale(sf_tv(xt)) {
+                    ok = 0;
+                } else if x != SF_NONE && sf_tv(xt) != x {
+                    ok = 0;
+                } else if sf_tk(yt) == TK_IDENT && sf_tv(yt) == sf_tv(xt) {
+                    ok = 0;
+                } else {
+                    x = sf_ts(xt);
+                    if sf_tk(yt) == TK_IDENT && sf_loc[sf_ts(yt)] != 0 && cy_stale(sf_tv(yt)) {
+                        sf_top();
+                    } else {
+                        sf_term(yt);
+                    }
+                    sf_cnar(sf_vlo[x], sf_vhi[x], op, sf_rlo, sf_rhi);
+                    if sf_rlo <= sf_rhi {
+                        jlo = sf_min(jlo, sf_rlo);
+                        jhi = sf_max(jhi, sf_rhi);
+                        any = 1;
+                    }
+                }
+            }
+            a = t + 1;
+        }
+        t = t + 1;
+    }
+    if own {
+        cy_cle = 0;
+    }
+    if ok == 0 || x >= SYM_CAP {
+        return 0;
+    }
+    if any == 0 {
+        sf_set(x, sf_loc[x], 1, 0);
+    } else {
+        sf_set(x, sf_loc[x], jlo, jhi);
+    }
+    es_narrowed(x);
+    return 1;
 }
 
 @total fn sf_cmp_op(op: u64) -> u64 {
@@ -5314,6 +5418,7 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
     let d = 0;
     let t = s;
     let has_or = 0;
+    let has_and = 0;
     if e > MAX_TOK {
         fail_at(1, 0);
     }
@@ -5347,11 +5452,19 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
                 d = d - 1;
             } else if d == 0 && sf_isp(t, P_OROR) {
                 has_or = 1;
+            } else if d == 0 && sf_isp(t, P_ANDAND) {
+                has_and = 1;
             }
             t = t + 1;
         }
     }
     if pos && has_or {
+        if has_and == 0 {
+            sf_assume_or(s, e, P_OROR, 1);
+        }
+        return 0;
+    }
+    if pos == 0 && has_and && has_or == 0 && sf_assume_or(s, e, P_ANDAND, 0) {
         return 0;
     }
     let sep = P_ANDAND;
@@ -7703,6 +7816,13 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
                 let op = tok_val[a + 1];
                 let xt = a;
                 let tt = a + 2;
+                // Unsigned, x != 0 is x > 0 (and 0 != x is 0 < x): a
+                // down-counter's trips as for x > 0.
+                if op == P_NE && sf_tk(a + 2) == TK_NUM && sf_tv(a + 2) == 0 {
+                    op = P_GT;
+                } else if op == P_NE && sf_tk(a) == TK_NUM && sf_tv(a) == 0 {
+                    op = P_LT;
+                }
                 if op == P_GT || op == P_GE {
                     xt = a + 2;
                     tt = a;
@@ -7931,11 +8051,93 @@ fn sf_inc_ok(x: u64, bs: u64, be: u64, dn: u64) -> u64 {
     return ok;
 }
 
-// A high bound hi that moved, widened: the least T - 1 or T >= hi over
-// the thresholds T, the numbers and consts of the loop condition (tokens
-// cs..ce) and those a comparison of the body (to be) takes, else the
-// type's top.
-fn sf_lw_up(hi: u64, cs: u64, ce: u64, be: u64) -> u64 {
+// For a fuel cap: U when the body bs..be (a block) assigns x exactly
+// once, as "x = x + U;" (U a number or const) or "x = x + A[...];" with A
+// a global array whose elements are at most U (its @range, a u8's 255 or
+// what tl0c/infer.tl bounded its stores by), at the body's top or, when
+// the body holds no loop, in any branch, and declares no x; else 0. Such
+// a step runs at most once a pass and adds at most U.
+fn sf_inc_arr(x: u64, bs: u64, be: u64) -> u64 {
+    if x >= SYM_CAP || bs >= be || be >= MAX_TOK - 1 || !sf_isp(bs, P_LB) || sf_match(bs) != be {
+        return 0;
+    }
+    if sf_loc[x] == 3 && sf_has_call(bs, be) && sf_gkept(x, bs, be) == 0 {
+        return 0;
+    }
+    let cnt = 0;
+    let u = 0;
+    let d = 0;
+    let t = bs;
+    let flat = sf_has_kw(bs, be, S_WHILE) == 0;
+    while t <= be fuel MAX_TOK {
+        if t == 0 {
+            fail_at(1, 0);
+        }
+        if sf_isp(t, P_LB) {
+            d = sf_cadd(d, 1);
+        } else if sf_isp(t, P_RB) {
+            if d == 0 {
+                fail_at(1, 0);
+            }
+            d = d - 1;
+        } else if sf_tk(t) == TK_IDENT && sf_tv(t) == x && !sf_isp(t - 1, P_DOT) {
+            if sf_iskw(t - 1, S_LET) {
+                return 0;
+            }
+            if sf_isp(t + 1, P_EQ) {
+                cnt = sf_cadd(cnt, 1);
+                let lead = (d == 1 || (d > 1 && flat)) && (sf_isp(t - 1, P_SEMI) || sf_isp(t - 1, P_LB) || sf_isp(t - 1, P_RB)) && sf_tk(t + 2) == TK_IDENT && sf_tv(t + 2) == x && sf_isp(t + 3, P_PLUS);
+                if lead && sf_isp(t + 5, P_SEMI) && sf_tk(t + 4) == TK_NUM {
+                    u = sf_tv(t + 4);
+                } else if lead && sf_isp(t + 5, P_SEMI) && sf_tk(t + 4) == TK_IDENT && cn_def[sf_ts(t + 4)] {
+                    u = cn_val[sf_ts(t + 4)];
+                } else if lead && sf_tk(t + 4) == TK_IDENT && sf_isp(t + 5, P_LS) {
+                    let a = sf_ts(t + 4);
+                    let m = sf_match(t + 5);
+                    if sf_loc[a] == 0 && gv_def[a] != 0 && m < be && sf_isp(m + 1, P_SEMI) {
+                        let eh = in_var_hi(a);
+                        if ty_kind[gv_ty[a]] == TYK_U8 {
+                            eh = sf_min(eh, 255);
+                        }
+                        let vr = sf_vrng[a];
+                        if vr != 0 {
+                            eh = sf_min(eh, vr - 1);
+                        }
+                        if eh < T0_U64_MAX {
+                            u = eh;
+                        }
+                    }
+                }
+            }
+        }
+        t = t + 1;
+    }
+    if cnt != 1 {
+        return 0;
+    }
+    return u;
+}
+
+// Whether local s is one of the loop join entries b..b+k (the body
+// assigns it).
+@total fn sf_lw_isx(b: u64, k: u64, s: u64) -> u64 {
+    let i = b;
+    let ie = sf_ijend(b, k);
+    while i < ie fuel SF_IJ {
+        if sf_ijx[i] == s {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A high bound hi of local x (a loop join entry of b..b+k) that moved,
+// widened: the least T - 1 or T >= hi over the thresholds T, the numbers
+// and consts of the loop condition (tokens cs..ce) and those a comparison
+// of the body (to be) takes, an == or != of x takes, and the high bounds
+// of the condition's locals the body does not assign; else the type's top.
+fn sf_lw_up(hi: u64, cs: u64, ce: u64, be: u64, x: u64, b: u64, k: u64) -> u64 {
     let best = T0_U64_MAX;
     let t = cs;
     if be > MAX_TOK - 1 || cs == 0 {
@@ -7948,6 +8150,15 @@ fn sf_lw_up(hi: u64, cs: u64, ce: u64, be: u64) -> u64 {
             fail_at(1, 0);
         }
         let cmp = t < ce || sf_isp(t - 1, P_LT) || sf_isp(t - 1, P_LE) || sf_isp(t - 1, P_GT) || sf_isp(t - 1, P_GE) || sf_isp(t + 1, P_LT) || sf_isp(t + 1, P_LE) || sf_isp(t + 1, P_GT) || sf_isp(t + 1, P_GE);
+        // x == C or x != C (either side) on the local x being widened: a
+        // wrap such as if x == 8 { x = 0; } keeps x below C.
+        if cmp == 0 && x != SF_NONE && t > 1 && t < MAX_TOK - 2 {
+            if (sf_isp(t - 1, P_EQEQ) || sf_isp(t - 1, P_NE)) && sf_tk(t - 2) == TK_IDENT && sf_tv(t - 2) == x {
+                cmp = 1;
+            } else if (sf_isp(t + 1, P_EQEQ) || sf_isp(t + 1, P_NE)) && sf_tk(t + 2) == TK_IDENT && sf_tv(t + 2) == x {
+                cmp = 1;
+            }
+        }
         if cmp == 0 {
             // not a threshold
         } else if sf_tk(t) == TK_NUM {
@@ -7955,6 +8166,11 @@ fn sf_lw_up(hi: u64, cs: u64, ce: u64, be: u64) -> u64 {
             has = 1;
         } else if sf_tk(t) == TK_IDENT && cn_def[sf_ts(t)] {
             v = cn_val[sf_ts(t)];
+            has = 1;
+        } else if t < ce && sf_tk(t) == TK_IDENT && sf_loc[sf_ts(t)] != 0 && sf_vhi[sf_ts(t)] < T0_U64_MAX && sf_lw_isx(b, k, sf_ts(t)) == 0 {
+            // A local of the condition the body does not assign: its high
+            // bound (what x = i or x = i + 1 under i < n reaches, from n's).
+            v = sf_vhi[sf_ts(t)];
             has = 1;
         }
         if has {
@@ -7995,10 +8211,10 @@ fn sf_lw_move(b: u64, k: u64, cs: u64, ce: u64, be: u64) -> u64 {
                 let c = sf_ijcap[i];
                 if hi > sf_ijhi[i] && c == SF_NONE {
                     moved = 1;
-                    sf_ijhi[i] = sf_lw_up(hi, cs, ce, be);
+                    sf_ijhi[i] = sf_lw_up(hi, cs, ce, be, x, b, k);
                 } else if hi > sf_ijhi[i] && sf_ijhi[i] < c {
                     moved = 1;
-                    sf_ijhi[i] = sf_min(sf_lw_up(hi, cs, ce, be), c);
+                    sf_ijhi[i] = sf_min(sf_lw_up(hi, cs, ce, be, x, b, k), c);
                 }
             }
         }
@@ -8038,6 +8254,9 @@ fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64, fv: u6
         let cx = sf_ijx[ci];
         if cx != 0 {
             let kk = sf_inc_ok(cx, bs, be, 0);
+            if kk == 0 {
+                kk = sf_inc_arr(cx, bs, be);
+            }
             let eh = sf_ijhi[ci];
             if kk != 0 && fv <= (T0_U64_MAX - eh) / kk {
                 if fv > T0_U64_MAX / kk {
@@ -8075,6 +8294,9 @@ fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64, fv: u6
             sf_lwpm[q] = sf_pm[sf_pms[q]];
             q = q + 1;
         }
+        let oq = sf_quiet;
+        let opw = sf_pwalk;
+        sf_pwalk = 0;
         sf_quiet = 1;
         sf_havoc(st, sf_cadd(be, 1));
         sf_gh_span(cs, be);
@@ -8118,7 +8340,8 @@ fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64, fv: u6
             q = q + 1;
         }
         tp = t0;
-        sf_quiet = 0;
+        sf_quiet = oq;
+        sf_pwalk = opw;
         if moved == 0 {
             return 1;
         }
@@ -8192,7 +8415,7 @@ fn sf_while() -> u64 {
     sf_bkk = 0;
     let b = sf_ijn;
     let kj = 0;
-    if sf_quiet == 0 {
+    if sf_quiet == 0 || sf_pwalk != 0 {
         kj = sf_ij_push(st, be + 1);
         sf_ij_take(b, kj);
         if kj != 0 && sf_lw_fix_d(dep - 1, st, cs, ce, bs, be, b, kj, fv) == 0 {
@@ -8227,6 +8450,8 @@ fn sf_while() -> u64 {
         let ec = sf_ecost;
         let m0 = sf_nlg;
         let rm0 = sf_nrl;
+        let opw = sf_pwalk;
+        sf_pwalk = 0;
         sf_quiet = 1;
         sf_val(sf_expr(1));
         tp = bs;
@@ -8251,6 +8476,7 @@ fn sf_while() -> u64 {
         sf_undo(m0);
         sf_nrl = rm0;
         sf_quiet = q;
+        sf_pwalk = opw;
         sf_ecost = ec;
         tp = cs;
         k = w0;

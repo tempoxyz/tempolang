@@ -23,7 +23,8 @@
 //         @trusted function
 // Followed (ow_nck): a region R of A, R + K, R + any expression, the
 // caller's own slot parameter of A (+ anything; its callers are checked)
-// and a local let once from one of these and never assigned again. The
+// and a local let once from one of these and never assigned again (x,
+// x + anything or x - K, K a literal or const). The
 // rest, only in @trusted functions, is counted (ow_nun); the report's
 // summary gives both as slot_args and slot_trusted.
 
@@ -371,7 +372,8 @@ var ow_nun: u64;
 // can be followed: a literal or const (99 unless a region of a), R + K or
 // R + any expression (R a region of a; the offset is its owner's), i's own
 // slot parameter of a alone or + anything (its callers are checked), or a
-// local let once from one of these and never assigned again.
+// local let once from one of these and never assigned again (alone, plus
+// anything, or minus a literal or const).
 @total fn ow_ok(i: u64, a: u64, s0: u64, e0: u64, line: u64) -> u64 {
     if i >= SF_FN {
         fail_at(1, 0);
@@ -403,7 +405,14 @@ var ow_nun: u64;
             }
             return 1;
         }
-        if tok_kind[s] != TK_IDENT || !plus {
+        // A local let once from a followed argument, plus anything or
+        // minus a literal or const (x - K names x's region, as R + i - K
+        // written out names R).
+        let minus = 0;
+        if n == 3 && s < OW_TOK1 - 1 && sf_isp(s + 1, P_MINUS) {
+            minus = tok_kind[s + 2] == TK_NUM || ow_iscn(s + 2);
+        }
+        if tok_kind[s] != TK_IDENT || !(plus || minus) {
             return 0;
         }
         let v = ow_let(i, s);

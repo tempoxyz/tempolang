@@ -5990,7 +5990,6 @@ fn ecb_ninv(d: u64, a: u64) -> u64 {
 
 // Pass 1's checks for entry i: 1 with r in K6_BAT + 4 i (R's x) and at
 // K6N_BAT + 2 i, 0 when r, s or recid is out of range.
-@trusted("IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep")
 fn ecb_range(i: u64) -> u64 {
     let off = 97 * i;
     let recid = ecb_in[off + 96];
@@ -6013,7 +6012,6 @@ fn ecb_range(i: u64) -> u64 {
 
 // Pass 1's square root for entry i past ecb_range: 1 with R's y in
 // K6_BAT + 4 i + 1, 0 when r is no curve point's x.
-@trusted("IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep")
 fn ecb_root(i: u64) -> u64 {
     let recid = ecb_in[97 * i + 96];
     let rx = K6_BAT + 4 * i;
@@ -6035,7 +6033,6 @@ fn ecb_root(i: u64) -> u64 {
 }
 
 // Pass 1 for entry i: 1 with R in K6_BAT + 4 i, r at K6N_BAT + 2 i.
-@total
 fn ecb_point(i: u64) -> u64 {
     if ecb_range(i) == 0 {
         return 0;
@@ -6045,7 +6042,6 @@ fn ecb_point(i: u64) -> u64 {
 
 // Pass 3 for entry i (1/r at K6N_BAT + 2 i): 1 with u1 G + u2 R Jacobian
 // in K6_BAT + 4 i .. + 2, 0 at infinity.
-@trusted("IFMA engine path: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep")
 fn ecb_mul(i: u64) -> u64 {
     let off = 97 * i;
     let e = K6_BAT + 4 * i;
@@ -6262,7 +6258,6 @@ fn ecv_lane_copy(g: u64, l: u64, k: u64) -> u64 {
 
 // Entry i into lane l of group g on the scalar code: X, Y, Z (ecb_mul), or
 // (0, 0, 1) at infinity (ecb_ok[i] = 0).
-@trusted("IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep")
 fn ecv_lane_mul(g: u64, l: u64, i: u64) -> u64 {
     let e = K6_BAT + 4 * i;
     ecb_ok[i] = ecb_mul(i);
@@ -6582,7 +6577,6 @@ fn ecv_sqrt(cnt: u64) -> u64 {
 
 // Recovers ecb_in's n entries (n <= EB_MAX); returns how many recovered.
 // ct-public-fn: recovers keys from public signatures and hashes in the field slots signing shares
-@trusted("batch indices from ecb_prev links, which hold earlier entry numbers below 256 that no @range states")
 fn ec_recover_batch(n: u64) -> u64 {
     sk_init();
     k6_gbig();
@@ -6651,19 +6645,22 @@ fn ec_recover_batch(n: u64) -> u64 {
     let u = K6N_A;
     let t = K6N_ACC;
     ecb_ninv(u, K6N_BAT + 2 * (last - 1) + 1);
-    let k = last;
-    while k != 0 fuel EB_MAX {
-        i = k - 1;
-        let p = ecb_prev[i];
-        let ri = K6N_BAT + 2 * i;
-        if p != 0 {
-            k6_nmul(t, u, K6N_BAT + 2 * (p - 1) + 1);
-            k6_nmul(u, u, ri);
-            ecb_n_copy(ri, t);
-        } else {
-            ecb_n_copy(ri, u);
+    // The valid entries below last, from the top: the ecb_prev chain's
+    // order, each linked to the one before it.
+    i = last;
+    while i > 0 fuel EB_MAX {
+        i = i - 1;
+        if ecb_ok[i] == 1 {
+            let p = ecb_prev[i];
+            let ri = K6N_BAT + 2 * i;
+            if p != 0 {
+                k6_nmul(t, u, K6N_BAT + 2 * (p - 1) + 1);
+                k6_nmul(u, u, ri);
+                ecb_n_copy(ri, t);
+            } else {
+                ecb_n_copy(ri, u);
+            }
         }
-        k = p;
     }
     // 3: u1 G + u2 R per entry, Jacobian, then the running product of the Z
     i = 0;
@@ -6698,27 +6695,28 @@ fn ec_recover_batch(n: u64) -> u64 {
     let tq = K6_V + 7;
     k6_vinv(uz, K6_BAT + 4 * (last - 1) + 3);
     let got = 0;
-    k = last;
-    while k != 0 fuel EB_MAX {
-        i = k - 1;
-        let p = ecb_prev[i];
-        let e = K6_BAT + 4 * i;
-        if p != 0 {
-            k6_vmul(zi, uz, K6_BAT + 4 * (p - 1) + 3);
-            k6_vmul(uz, uz, e + 2);
-        } else {
-            ct_k6_copy(zi, uz);
+    i = last;
+    while i > 0 fuel EB_MAX {
+        i = i - 1;
+        if ecb_ok[i] == 1 {
+            let p = ecb_prev[i];
+            let e = K6_BAT + 4 * i;
+            if p != 0 {
+                k6_vmul(zi, uz, K6_BAT + 4 * (p - 1) + 3);
+                k6_vmul(uz, uz, e + 2);
+            } else {
+                ct_k6_copy(zi, uz);
+            }
+            k6_vsqn(z2, zi, 1);
+            k6_vmul(tq, e, z2);
+            ct_k6_to32(EC_QX, tq);
+            k6_vmul(z2, z2, zi);
+            k6_vmul(tq, e + 1, z2);
+            ct_k6_to32(EC_QY, tq);
+            ecb_store(EC_QX, 64 * i);
+            ecb_store(EC_QY, 64 * i + 32);
+            got = got + 1;
         }
-        k6_vsqn(z2, zi, 1);
-        k6_vmul(tq, e, z2);
-        ct_k6_to32(EC_QX, tq);
-        k6_vmul(z2, z2, zi);
-        k6_vmul(tq, e + 1, z2);
-        ct_k6_to32(EC_QY, tq);
-        ecb_store(EC_QX, 64 * i);
-        ecb_store(EC_QY, 64 * i + 32);
-        got = got + 1;
-        k = p;
     }
     return got;
 }
@@ -6756,7 +6754,6 @@ fn sk_store_be(a: u64, off: u64) -> u64 {
 // Byte interface: ec_in = hash || r || s (32 bytes each, big-endian), v as
 // in the precompile (27 or 28; 0 and 1 are accepted as recovery ids).
 // Returns 1 with ec_out = X || Y (64 bytes), or 0 on failure.
-@trusted("v - 27 under (v == 27 or v == 28), a disjunction the prover does not narrow")
 fn ecrecover_bytes(v: u64) -> u64 {
     sk_init();
     let recid = v;

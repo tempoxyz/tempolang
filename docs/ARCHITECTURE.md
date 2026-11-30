@@ -1560,6 +1560,49 @@ when either is assigned, and proves the sum or product after it
 (tl0c/parse.tl ce_fold and ty_size, lex.tl's lx_number as two guards,
 own.tl's region ends; tests/safety ok_fit_guard and reject_fit_guard).
 
+Indexes from tables, links and wrapping counters. Five default-on rules
+in safety.tl and infer.tl, no annotation, bound what batched recovery
+(crypto/secp256k1.tl ec_recover_batch and its helpers), ecrecover_bytes
+and blake2f's rounds index with. (1) Disjunctions (sf_assume_or): a
+condition whose parts are each a one-token comparison of the same local
+x with one token (`v == 27 || v == 28`, or false: `v != 27 && v != 28`)
+gives x the join of what each part leaves it, so `v - 27` proves; a part
+of any other shape, or on another local, narrows nothing. (2) Loop
+thresholds (sf_lw_up): a bound the invariant search widens may stop at a
+constant an `==` or `!=` of that same local names (a wrap `if nv == 8 {
+nv = 0; }` keeps nv below 8) or at the high bound of a condition local
+the body does not assign (`last = i + 1` under `i < n`, n at most 256,
+stops at 256); thresholds are guesses the next walk checks, as before.
+(3) Fuel caps for accumulators (sf_inc_arr): a local assigned once in the
+body as `x = x + K` or `x = x + A[...]` (A's elements at most K by
+`@range`, u8 or inferred stores), at the body's top or in any branch of
+a body with no inner loop, stays at most its entry bound + K times the
+fuel; and `x != 0` counts trips as `x > 0` does (sf_iters). (4) The
+inference prepass now finds each loop's invariant as the real walk does
+(sf_pwalk), and the nested quiet walks of that search (candidates, the
+walk from any state) join no stores or calls (in_mute): the walk from the
+invariant passes every one again. So a link table filled as
+`prev[i] = last` is bounded by 256 and `ecb_prev[i]` indexes prove. (5)
+In the prepass a `@trusted` function's parameters take its callers'
+join too (every call is direct), so the index tables it fills (ecb_gidx
+from ecv_batch's n) are bounded; its real walk, sums, costs and budgets
+still take any u64. ec_recover_batch's two backward passes walk the
+entries below last from the top (`while i > 0`) instead of following
+the ecb_prev chain with `while k != 0`, the same entries in the same
+order, so the fuel proves; blake2f's b2f_rounds steps a round index j
+that wraps at 10 and reads the schedule at 16 j (it stepped s by 16 and
+wrapped at 160, which intervals cannot follow). Freed: ec_recover_batch
+(140 lines), ecb_range, ecb_root, ecb_mul, ecv_lane_mul, ecrecover_bytes
+and b2f_rounds (267 `@trusted` lines; ecb_point drops a redundant
+`@total` so its parameter takes its callers' join). tests/safety
+ok_or_narrow, ok_loop_bounds, ok_infer_loop and their rejects
+(reject_or_narrow_{wide,two,neg,true,mixed,assign}, reject_loop_wrap,
+reject_loop_wrap_other, reject_loop_condhi, reject_loop_capstep_nested,
+reject_loop_capstep_elem, reject_loop_nezero, reject_infer_loop_trusted,
+reject_infer_loop_link) pin it. On the follower's source check0's
+unproven trap sites fall from 1,113 to 1,028 (compiler sources unchanged
+at 13); check0 on the follower source takes about 9.2 s, from 7.1 s (a Hand under load, three runs each): the prepass walks every loop to its invariant in each of its rounds.
+
 #### Proven sums
 
 The checks run before code generation (`tl0c/compile.tl`: sf_check, then
@@ -2325,7 +2368,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/verify.tl` | `cwv_vb_rand` | getrandom(2) into cwv_vbr, a fixed 24-byte buffer |
 | `src-tl/crypto/aes_ctr.tl` | `ax_new` | a new AX_SIZE-byte context in the arena; arena_alloc halts when the arena is full |
 | `src-tl/crypto/aes_ctr.tl` | `ax_iv8` | byte i < 16 of the caller's 16-byte IV, or 0 when iv is 0 |
-| `src-tl/crypto/blake2f.tl` | `b2f_rounds` | b2f_sg[s + 15] with s a multiple of 16 below 160 (wraps at 160), entries < 16 index b2f_m; r < 2^32 rounds |
 | `src-tl/crypto/bls12381_curve.tl` | `curve_init` | calls bj_init, the run-once JIT emitter |
 | `src-tl/crypto/bls12381_curve.tl` | `g1_in_subgroup` | a is p itself or its normalized copy at T_SG, chosen at run time |
 | `src-tl/crypto/bls12381_curve.tl` | `g2_in_subgroup` | a is p itself or its normalized copy at T_SG, chosen at run time |
@@ -2384,14 +2426,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/secp256k1.tl` | `k6_adds` | table offsets from ec_naf digits, which ec_wnaf keeps below 2^(w+1) but no @range states |
 | `src-tl/crypto/secp256k1.tl` | `k6_shamir` | runs the JIT-generated Shamir loop through call2 and counts bails in an unbounded counter |
 | `src-tl/crypto/secp256k1.tl` | `ecb_ninv` | dispatches to JIT-generated code through call2 on k6n addresses |
-| `src-tl/crypto/secp256k1.tl` | `ecb_range` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
-| `src-tl/crypto/secp256k1.tl` | `ecb_root` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
-| `src-tl/crypto/secp256k1.tl` | `ecb_mul` | IFMA engine path: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ecv_fill` | 8-byte stores at k6j_kv + KV_IZ..KV_IY rows (KV_MAP bytes mmap'd by kv_build) for lane l < 8, entry i < EB_MAX from ec_recover_batch |
 | `src-tl/crypto/secp256k1.tl` | `ecv_gaddr` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ecv_lane_put` | 8-byte stores into kv's group slots (KV_MAP bytes mmap'd by kv_build) for g below EB_MAX / 8, lane l < 8, slot j < 8; k6v slot a from ec_recover_batch's entries |
 | `src-tl/crypto/secp256k1.tl` | `ecv_lane_copy` | 8-byte loads and stores in kv's group slots (KV_MAP bytes mmap'd by kv_build) for g below EB_MAX / 8, lanes l, k < 8 |
-| `src-tl/crypto/secp256k1.tl` | `ecv_lane_mul` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ecv_got` | 8-byte loads at k6j_kv + KV_BADH and KV_OW rows (KV_MAP bytes mmap'd by kv_build) for lane l < 8 |
 | `src-tl/crypto/secp256k1.tl` | `ecv_run` | runs the IFMA engine through call2 on k6j_kv and a group's address, counts lanes in unbounded counters |
 | `src-tl/crypto/secp256k1.tl` | `ecv_inv8n` | 8-byte loads and stores at k6j_kv + KV_NI rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8 |
@@ -2399,8 +2437,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/secp256k1.tl` | `ecv_out32` | 8-byte loads in kv's group slots (KV_MAP bytes mmap'd by kv_build); off below 16352 from entry indices below EB_MAX |
 | `src-tl/crypto/secp256k1.tl` | `ecv_batch` | group and lane indices below EB_MAX / 8 and 8 from ecb_gidx, words at kv's group slots (KV_MAP bytes mmap'd by kv_build); runs the engine's inversions through call2 |
 | `src-tl/crypto/secp256k1.tl` | `ecv_sqrt` | 8-byte loads and stores at k6j_kv + KV_QX..KV_QD rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8, entries below EB_MAX from ec_recover_batch; runs the engine's square root through call2 |
-| `src-tl/crypto/secp256k1.tl` | `ec_recover_batch` | batch indices from ecb_prev links, which hold earlier entry numbers below 256 that no @range states |
-| `src-tl/crypto/secp256k1.tl` | `ecrecover_bytes` | v - 27 under (v == 27 or v == 28), a disjunction the prover does not narrow |
 | `src-tl/crypto/secp256k1_ecdh.tl` | `ct_ecdh_load_pt` | p64 is ecdh_mul's nonzero point argument: 64 caller-owned bytes |
 | `src-tl/crypto/secp256k1_jit.tl` | `kj_word` | raw load of word i of the global u64 array tl0c lays out right after the 8-byte anchor buffer at at (k6v_at, k6n_at or ec_naf_at), i below that array's length; kj_find and kj_find_naf trust the address only when the patterns they wrote through the array read back |
 | `src-tl/crypto/secp256k1_jit.tl` | `kj_cpuid` | CPUID probe: f is x86_jit.tl's probe page (xjn_probe_build), which call2 runs to write cpuid(leaf)'s eax..edx to the 16 bytes at buf |
@@ -3726,7 +3762,11 @@ Two checks need no attribute and run on every program tl0c builds:
   (ct_k6_*, k6_*, kj_* and the ladder's) carry `@slots`: the validator
   build checks every slot argument it can follow: a region, `R + K`,
   `R + ` any expression, the caller's own slot parameter, or a local let
-  once from one of these; any other is 100 outside `@trusted` functions,
+  once from one of these (alone, plus anything, or minus a literal or
+  const: `a - 3` with `a = K6_BAT + 4 * l` names K6_BAT's region as
+  `K6_BAT + 4 * l - 3` written out does; `ok_slots_minus.tl`,
+  `reject_slots_minus.tl` for `a - l` and a slot parameter minus 1); any
+  other is 100 outside `@trusted` functions,
   where it is counted (`tests/safety/reject_slots_follow.tl`).
   `@slots(A, p, B, q) fn` takes slots of two arrays. Declared arrays:
   k6v and skf (secp256k1, ECDSA signing SG_* 430..504, ECDH EH_SK

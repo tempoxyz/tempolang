@@ -914,3 +914,41 @@ check0 < tests/safety/ok_jit_entry.tl => tests/safety/ok_jit_entry.report
 !1 check0 < tests/safety/reject_jit_call.tl => tests/safety/reject_jit_call.report
 !1 build0 < tests/safety/reject_jit_pre.tl => tests/safety/reject_jit_pre.out
 !1 check0 < tests/safety/reject_jit_pre.tl => tests/safety/reject_jit_pre.report
+build0 < tests/safety/ok_or_narrow.tl
+check0 < tests/safety/ok_or_narrow.tl => tests/safety/ok_or_narrow.report
+!1 build0 < tests/safety/reject_or_narrow_wide.tl => tests/safety/reject_or_narrow_wide.out
+!1 check0 < tests/safety/reject_or_narrow_wide.tl => tests/safety/reject_or_narrow_wide.report
+!1 build0 < tests/safety/reject_or_narrow_two.tl => tests/safety/reject_or_narrow_two.out
+!1 check0 < tests/safety/reject_or_narrow_two.tl => tests/safety/reject_or_narrow_two.report
+!1 build0 < tests/safety/reject_or_narrow_neg.tl => tests/safety/reject_or_narrow_neg.out
+!1 check0 < tests/safety/reject_or_narrow_neg.tl => tests/safety/reject_or_narrow_neg.report
+!1 build0 < tests/safety/reject_or_narrow_true.tl => tests/safety/reject_or_narrow_true.out
+!1 check0 < tests/safety/reject_or_narrow_true.tl => tests/safety/reject_or_narrow_true.report
+!1 build0 < tests/safety/reject_or_narrow_mixed.tl => tests/safety/reject_or_narrow_mixed.out
+!1 check0 < tests/safety/reject_or_narrow_mixed.tl => tests/safety/reject_or_narrow_mixed.report
+!1 build0 < tests/safety/reject_or_narrow_assign.tl => tests/safety/reject_or_narrow_assign.out
+!1 check0 < tests/safety/reject_or_narrow_assign.tl => tests/safety/reject_or_narrow_assign.report
+build0 < tests/safety/ok_loop_bounds.tl
+check0 < tests/safety/ok_loop_bounds.tl => tests/safety/ok_loop_bounds.report
+!1 build0 < tests/safety/reject_loop_wrap.tl => tests/safety/reject_loop_wrap.out
+!1 check0 < tests/safety/reject_loop_wrap.tl => tests/safety/reject_loop_wrap.report
+!1 build0 < tests/safety/reject_loop_wrap_other.tl => tests/safety/reject_loop_wrap_other.out
+!1 check0 < tests/safety/reject_loop_wrap_other.tl => tests/safety/reject_loop_wrap_other.report
+!1 build0 < tests/safety/reject_loop_condhi.tl => tests/safety/reject_loop_condhi.out
+!1 check0 < tests/safety/reject_loop_condhi.tl => tests/safety/reject_loop_condhi.report
+!1 build0 < tests/safety/reject_loop_capstep_nested.tl => tests/safety/reject_loop_capstep_nested.out
+!1 check0 < tests/safety/reject_loop_capstep_nested.tl => tests/safety/reject_loop_capstep_nested.report
+!1 build0 < tests/safety/reject_loop_capstep_elem.tl => tests/safety/reject_loop_capstep_elem.out
+!1 check0 < tests/safety/reject_loop_capstep_elem.tl => tests/safety/reject_loop_capstep_elem.report
+!1 build0 < tests/safety/reject_loop_nezero.tl => tests/safety/reject_loop_nezero.out
+!1 check0 < tests/safety/reject_loop_nezero.tl => tests/safety/reject_loop_nezero.report
+build0 < tests/safety/ok_infer_loop.tl
+check0 < tests/safety/ok_infer_loop.tl => tests/safety/ok_infer_loop.report
+!1 build0 < tests/safety/reject_infer_loop_trusted.tl => tests/safety/reject_infer_loop_trusted.out
+!1 check0 < tests/safety/reject_infer_loop_trusted.tl => tests/safety/reject_infer_loop_trusted.report
+!1 build0 < tests/safety/reject_infer_loop_link.tl => tests/safety/reject_infer_loop_link.out
+!1 check0 < tests/safety/reject_infer_loop_link.tl => tests/safety/reject_infer_loop_link.report
+build0 < tests/safety/ok_slots_minus.tl
+check0 < tests/safety/ok_slots_minus.tl => tests/safety/ok_slots_minus.report
+!1 build0 < tests/safety/reject_slots_minus.tl => tests/safety/reject_slots_minus.out
+!1 check0 < tests/safety/reject_slots_minus.tl => tests/safety/reject_slots_minus.report
