@@ -152,6 +152,29 @@ t15mode() { # t15mode <TL_XE> <label>
     echo "xe_node FAIL $2: the T15 chain differs from the full node's ($nb blocks; $(cmp "$T/t15_full.chain" "$T/$2.chain" 2>&1 | head -n 1))"; fail=1
   fi
 }
+# Track B (TL_XE_SHARD=P: the hot segment's transactions on P sender shards,
+# shared accumulators as per-shard deltas merged at block end,
+# src-tl/xe/xe_shard*.tl): node mode with TL_XE=3 at P = 2, 4 and 8 against
+# the full node, the chains byte for byte as above, so every block's RLP,
+# receipts and written state equal the serial build's; when the merge calls
+# the tcx_shmerge seam, a CANARIES=1 builder with TL_XESH_CANARY=1 (the
+# deltas merged in reverse shard order) must give another chain or be
+# refused by the full validator.
+shardmode() { # shardmode <P> <label>
+  TL_XE_SHARD=$1 nodemode 3 "$2"
+}
+shardcanary() { # shardcanary <P> <label>
+  w=${W:-$HOME/.cache/tl-build-bench}
+  rm -f "$w/chain.raw"
+  # shellcheck disable=SC2086
+  env $NP W="$w" CHECK=1 XE_PIPE=1 XE=3 CANARIES=1 TL_XE_SHARD=$1 TL_XESH_CANARY=1 VERBOSE=1 sh scripts/node-build/bench.sh > "$T/$2.log" 2>&1 || :
+  grep '^[BR] ' "$w/chain.raw" 2> /dev/null > "$T/$2.chain" || :
+  if grep -q '^RESULT check all_ok=1' "$T/$2.log" && cmp -s "$T/node_full.chain" "$T/$2.chain"; then
+    echo "xe_node FAIL $2: the reversed shard merge (TL_XESH_CANARY=1) gave the full node's chain: the shard legs cannot see a merge order bug"; fail=1
+  else
+    out="$out $2:caught"
+  fi
+}
 for m in $modes; do
   if [ "$m" = xe ] && [ -f src-tl/xe/xe_nb.tl ]; then
     run xe 1 xe
@@ -164,6 +187,10 @@ for m in $modes; do
       if [ -f src-tl/xe/xe_x3.tl ]; then
         nodemode 3 xe_nodemode_x3
         t15mode 3 xe_t15_x3
+        if ls src-tl/xe/xe_shard*.tl > /dev/null 2>&1; then
+          for P in 2 4 8; do shardmode $P xe_shard$P; done
+          ! grep -q tcx_shmerge src-tl/xe/xe_shard*.tl || shardcanary 4 xe_shard_canary
+        fi
       fi
     fi
   else
