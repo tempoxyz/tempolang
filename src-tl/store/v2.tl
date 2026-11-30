@@ -278,6 +278,9 @@ var v2_rehash: Len;
     v2_tmp[0] = 0;
     v2_pc = mpt_block(V2_PCB, 1);
     v2_pct = mpt_block(V2_PCT, 1);
+    v2_pcf = mpt_block(V2_PCT, 1);
+    // shared: every process forked from here sees the page writes' bumps
+    v2_pcs = v2r_shm(V2_PSB);
     v2_ready = 1;
     return 0;
 }
@@ -581,36 +584,46 @@ fn v2_plw(a: u64, i: u64, v: u64) -> u64 {
 
 // The page cache (per process: forked root workers keep their own): the
 // last V2_PCN verified pages, direct-mapped by page id, each tagged with
-// its id and the checksum its parent named when it was read. A hit needs
-// the same id and checksum, the check a read from the device makes, so a
-// reused id whose parent names the new page misses. v2_reset empties it,
-// so after an open (a crash, in the DSTs) every page is read again.
+// its id and the checksum its parent named when it was read. Page ids are
+// reused (a freed page is written again later, by this process or by a
+// forked merger, store/v2_merge.tl) and a 32-bit checksum can repeat, so
+// the tag alone does not prove the cached bytes are the page now there.
+// Every page write first bumps its id's reuse stamp (v2_pnew, v2_pc_bump:
+// V2_PSN 64-bit stamps indexed by the id's low bits, in a table mapped
+// shared at v2_setup, before any fork, so every process forked from this
+// one sees the bumps); a fill records the stamp, and a hit needs the same
+// tag and the stamp unchanged since the fill (v2_pc_hit, v2_pc_fill: the
+// only way in or out, for v2_pget and store/v3_pf.tl alike). Stamps only
+// grow (pages have one writer at a time: the node, or its one forked
+// merger while the node writes none), so a stamp a fill recorded never
+// comes back; and a process fills only pages its view names, which no
+// writer rewrites while that view is held (reader epochs), so a rewrite's
+// bump comes after the fill. Ids that share a stamp only cost a miss.
+// v2_reset empties the cache (never the stamps), so after an open (a
+// crash, in the DSTs) every page is read again.
 const V2_PCN = 8192;
 const V2_PCB = 33554432;          // V2_PCN * 4096
 const V2_PCT = 65536;             // V2_PCN * 8: tags, pid << 32 | cs (0: empty)
+const V2_PSN = 1048576;           // reuse stamps (a pid's: index pid % V2_PSN)
+const V2_PSB = 8388672;           // V2_PSN * 8, then the test knob's counts
 var v2_pc: u64;                   // V2_PCB
 var v2_pct: u64;                  // V2_PCT
+var v2_pcf: u64;                  // V2_PCT: each slot's stamp at its fill
+var v2_pcs: u64;                  // V2_PSB, shared with forked processes
 var v2_pc_hits: u64;
+// Tests only (0 in nodes): k in 1..31 makes a tag match on the id and the
+// checksum's low k bits, so a reused id meets its old tag often; a hit on
+// a page whose checksum is not the one named then counts in the shared
+// stale word (v2_pc_stale), which must stay 0. v2_pc_canary 1: a hit
+// ignores the stamp (the rule before it), which that count must catch.
+var v2_pc_tbits: u64;
+var v2_pc_canary: u64;
 
 @span(return, 4096) fn v2_pcp(s: u64) -> u64 {
     if v2_pc == 0 || s >= V2_PCN {
         exit(V2_HALT);
     }
     return mpt_sl(v2_pc, V2_PCB, s * 4096, 4096);
-}
-
-fn v2_pc_tag(s: u64) -> u64 {
-    if v2_pct == 0 || s >= V2_PCN {
-        exit(V2_HALT);
-    }
-    return pf_r64(v2_pct, V2_PCT, s * 8);
-}
-
-fn v2_pc_set(s: u64, t: u64) -> u64 {
-    if v2_pct == 0 || s >= V2_PCN {
-        exit(V2_HALT);
-    }
-    return pf_w64(v2_pct, V2_PCT, s * 8, t);
 }
 
 fn v2_pc_clear() -> u64 {
@@ -620,6 +633,71 @@ fn v2_pc_clear() -> u64 {
     return 0;
 }
 
+// Before a page is written at pid: its reuse stamp bumped, so no cached
+// copy of what pid held before is a hit again, in any process.
+fn v2_pc_bump(pid: u64) -> u64 {
+    if v2_pcs == 0 {
+        exit(V2_HALT);
+    }
+    let o = (pid & (V2_PSN - 1)) * 8;
+    return pf_w64(v2_pcs, V2_PSB, o, wadd(pf_r64(v2_pcs, V2_PSB, o), 1));
+}
+
+// The cache slot holding page pid, which its parent names with checksum cs
+// and kind: the slot, or V2_NONE (a miss).
+fn v2_pc_hit(pid: u64, cs: u64, kind: u64) -> u64 {
+    if v2_pct == 0 || v2_pcf == 0 || v2_pcs == 0 {
+        return V2_NONE;
+    }
+    let s = pid & (V2_PCN - 1);
+    let t = pf_r64(v2_pct, V2_PCT, s * 8);
+    let want = (pid << 32) | cs;
+    if t != want {
+        if v2_pc_tbits == 0 || v2_pc_tbits > 31 {
+            return V2_NONE;
+        }
+        if ((t ^ want) & (0xFFFFFFFF00000000 | ((1 << v2_pc_tbits) - 1))) != 0 {
+            return V2_NONE;
+        }
+    }
+    if pf_r64(v2_pcf, V2_PCT, s * 8) != pf_r64(v2_pcs, V2_PSB, (pid & (V2_PSN - 1)) * 8) && v2_pc_canary != 1 {
+        if v2_pc_tbits != 0 {
+            pf_w64(v2_pcs, V2_PSB, V2_PSN * 8 + 8, wadd(pf_r64(v2_pcs, V2_PSB, V2_PSN * 8 + 8), 1));
+        }
+        return V2_NONE;
+    }
+    let p = v2_pcp(s);
+    if pf_r8(p, 4096, 0) != kind {
+        return V2_NONE;
+    }
+    if v2_pc_tbits != 0 && pf_r32(p, 4096, 12) != cs {
+        pf_w64(v2_pcs, V2_PSB, V2_PSN * 8, wadd(pf_r64(v2_pcs, V2_PSB, V2_PSN * 8), 1));
+    }
+    return s;
+}
+
+// Page pid (checksum cs, checked against its parent) from page into the
+// cache, with its reuse stamp now: only a page this process's view names,
+// in that view.
+@span(page, 4096) fn v2_pc_fill(pid: u64, cs: u64, page: u64) -> u64 {
+    if v2_pct == 0 || v2_pcf == 0 || v2_pcs == 0 {
+        return 0;
+    }
+    let s = pid & (V2_PCN - 1);
+    pf_w64(v2_pcf, V2_PCT, s * 8, pf_r64(v2_pcs, V2_PSB, (pid & (V2_PSN - 1)) * 8));
+    rlp_copy_from(v2_pcp(s), 4096, 0, page, 4096, 0, 4096);
+    return pf_w64(v2_pct, V2_PCT, s * 8, (pid << 32) | cs);
+}
+
+// Under the test knob, in this process and every one forked from it: i 0
+// the stale hits, 1 the tag matches the stamp turned into misses.
+@total fn v2_pc_stale(i: u64) -> u64 {
+    if v2_pcs == 0 || i > 1 {
+        return 0;
+    }
+    return pf_r64(v2_pcs, V2_PSB, V2_PSN * 8 + i * 8);
+}
+
 // Page pid, which its parent says has kind and checksum cs, into dst: 1,
 // or 0 when it does not (v2_corrupt).
 @span(dst, 4096) fn v2_pget(pid: u64, cs: u64, kind: PageKind, dst: u64) -> u64 {
@@ -627,14 +705,11 @@ fn v2_pc_clear() -> u64 {
         v2_corrupt(2);
         return 0;
     }
-    let s = pid & (V2_PCN - 1);
-    let tag = (pid << 32) | cs;
-    if v2_pc_tag(s) == tag {
+    let s = v2_pc_hit(pid, cs, kind);
+    if s != V2_NONE {
         rlp_copy_from(dst, 4096, 0, v2_pcp(s), 4096, 0, 4096);
-        if pf_r8(dst, 4096, 0) == kind {
-            v2_pc_hits = wadd(v2_pc_hits, 1);
-            return 1;
-        }
+        v2_pc_hits = wadd(v2_pc_hits, 1);
+        return 1;
     }
     if v2_pread(pid, dst) != 0 {
         v2_corrupt(2);
@@ -644,8 +719,7 @@ fn v2_pc_clear() -> u64 {
         v2_corrupt(2);
         return 0;
     }
-    rlp_copy_from(v2_pcp(s), 4096, 0, dst, 4096, 0, 4096);
-    v2_pc_set(s, tag);
+    v2_pc_fill(pid, cs, dst);
     return 1;
 }
 
@@ -686,6 +760,7 @@ fn v2_pfree_later(pid: u64) -> u64 {
     pf_seal(pg, 4096, wadd(v2_gen, 1));
     let pid = v2_palloc();
     v2_writes = wadd(v2_writes, 1);
+    v2_pc_bump(pid);
     if v2d_write(pid * 4096, pg, 4096) != 0 {
         return v2_halt(78);
     }
