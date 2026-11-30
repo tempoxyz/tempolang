@@ -153,11 +153,34 @@ fn tvi_divtest(b: u64, lim: u64) -> u64 {
         k = (64 - (tvt_kval(r) & 63)) & 63;
         u = tvt_ta(b);
     }
-    if tvt_kind(u) != TVK_LIN {
+    if tvt_kind(u) != TVK_LIN || k > 62 {
         return TVI_NOM;
     }
-    let inv = tvt_ta(u);
-    if (inv & 1) == 0 || inv == 1 {
+    // inv is not in u by itself: u = inv * x, so each coefficient of u is
+    // inv times x's. Try each coefficient c of u and -c as inv (x's
+    // coefficient 1 or -1 there, as in a - b or b - a): any odd inv whose
+    // d = inv^-1 << k fits and gives lim makes the rewrite an identity, so
+    // the choice only decides whether x meets the source's term.
+    let w = u;
+    let q = 0;
+    while tvt_kind(w) == TVK_LIN && q < 128 fuel 128 {
+        let c = tvt_ta(w);
+        if (q & 1) == 1 {
+            c = wsub(0, c);
+            w = tvt_tc(w);
+        }
+        q = q + 1;
+        let dv = tvi_divtest1(u, k, lim, c);
+        if dv != TVI_NOM {
+            return dv;
+        }
+    }
+    return TVI_NOM;
+}
+
+// tvi_divtest with inv as given: "d does not divide d0 * u", else TVI_NOM.
+fn tvi_divtest1(u: u64, k: u64, lim: u64, inv: u64) -> u64 {
+    if (inv & 1) == 0 || inv == 1 || k > 62 {
         return TVI_NOM;
     }
     // d0 = inv^-1 mod 2^64 (each Newton step doubles the correct bits)
@@ -167,7 +190,7 @@ fn tvi_divtest(b: u64, lim: u64) -> u64 {
         d0 = wmul(d0, wsub(2, wmul(inv, d0)));
         i = i + 1;
     }
-    if wmul(inv, d0) != 1 || k > 62 {
+    if wmul(inv, d0) != 1 {
         return TVI_NOM;
     }
     let d = d0 << k;
