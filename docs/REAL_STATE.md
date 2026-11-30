@@ -12,7 +12,8 @@ load on one lone validator each.
 
 Every tempolang run's chain imported by a full validator: scripts/engine/xe_box.sh run keeps the node's block store
 (LOAD_STORE) and verify replays it block by block in a STATE_FILES=full validator, every root checked. 12 of 12
-tempolang runs: all_ok. Main 688a339e (past the r3 fix 1812e072 and the verifier a1b957b51). Bench box 48: m4-metal-large
+tempolang runs: all_ok. Main 688a339e (past the r3 fix 1812e072 and the verifier a1b957b51).
+Verifier: the STATE_FILES=full bundle of 688a339e (after 9dfdcc94; r3 linked but off: TL_FULL_R3 reached only the load as an xe_box.sh run argument, never the verifier's environment), and no verify log of the 12 contains 'state_full: r3 roots': the roots were computed without r3. Bench box 48: m4-metal-large
 AMS, EPYC 9254, performance governor, loopback NOTRACK, clock gate before every run (cores 0-7: 4,049-4,074 MHz, none
 dropped). xe_box.sh's method: bloat1gf, txgen tip20, cold phase 60 s, TXGEN_PIPES=4, txgen on the node's box
 (TXGEN_CPUS=8-23,32-47), `--max-pending 0`, node CPUS=0-7, MEM_CAP=24G, COLD=1. Three rounds rotating the arm order.
@@ -2551,6 +2552,7 @@ The load A/B again, now that intake is no longer the cap (admission prefetch off
   governors with that in mind; each row's Rust column, on the same box, is
   the matched reference.
 - Loopback conntrack (engine decision, 2026-11-29): conntrack/nftables on loopback costs ~1.9 us/tx in the front workers alone, so every bench arm (disk3, xe, xe over disk3, in-memory, Rust) runs with raw-table NOTRACK on lo (`iptables -t raw -A PREROUTING -i lo -j NOTRACK`, `-A OUTPUT -o lo -j NOTRACK`), set before the first run and recorded with the box's clock files. The bench boxes have done this since bench box 28 (public-mix at a3b1e341, 2026-11-28), and scripts/engine/xe_box.sh's setup always has. Earlier bench-box rows (M2d and before) and rows from stage100.sh or bench-box loads run elsewhere had conntrack on.
+- Chain-import verifier independence (engine decision, 2026-11-29): the verifier must compute roots without r3 (its own trie), or a bug in r3 would pass on both sides. Every STATE_FILES=full bundle packed with scripts/node-devnet/build-validator.sh's default links r3 (FULL_R3=1), and r3 runs in it only when TL_FULL_R3=1 is in the verifier process's own environment (the default between 2211b723 and 9dfdcc94). A verified row counts when its verify bundle's commit is after 9dfdcc94, TL_FULL_R3 reached the verifier at most as an xe_box.sh run argument (which verify does not inherit), and its verify logs do not contain 'state_full: r3 roots'. Until xe_box.sh pins this itself, bench verify bundles are packed fresh at the run's commit with FULL_R3=0 (store/state_r3_none.tl) and run with TL_FULL_R3=0; each verified row states its verifier's build and environment.
 - Per-transaction CPU budget (from 2026-11-27): every bench-box
   scoreboard runs `python3 -I scripts/bench-box/budget.py <results.jsonl>`,
   which derives node CPU per included transaction per load run (load.cpu_ms
