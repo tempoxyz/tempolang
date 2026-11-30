@@ -6,5 +6,5 @@
 # change, with the figure and where it was measured.
 #
 # input budget  figure  measured
-expiring 44046 43182 main + span-length entry check and narrower taint of unbacked region facts, hosted Hand, AMD EPYC, Nov 30 2026 (main 2ec3a3c74: 43363)
-txg 46801 45883 main + span-length entry check and narrower taint of unbacked region facts, hosted Hand, AMD EPYC, Nov 30 2026 (main 2ec3a3c74: 46069)
+expiring 41878 41057 main + region-end entry checks instead of marked region facts, hosted Hand, AMD EPYC, Dec 1 2026 (main caaedbe2d: 42616)
+txg 44689 43813 main + region-end entry checks instead of marked region facts, hosted Hand, AMD EPYC, Dec 1 2026 (main caaedbe2d: 45317)
