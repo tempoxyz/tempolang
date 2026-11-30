@@ -211,7 +211,7 @@ var v3t_wp: u64;                         // write position (only grows)
 var v3t_nwipe: u64;                      // live versions with a wipe mark
 var v3t_ahand: u64;                      // CLOCK hands
 var v3t_shand: u64;
-var v3t_n_ssteps: u64;                   // the slot hand's steps so far (v3t_stat 12)
+var v3t_n_ssteps: u64;                   // the slot hand's steps so far (v3t_stat 19)
 var v3t_stampc: u64;                     // v3t_stamp_new's epochs
 var v3t_cur: [u8; 112];                  // v3t_aown_fill's visible state
 // the overlay slots
@@ -4148,7 +4148,8 @@ fn v3t_rd_lag_need(ev: u64, slot: u64) -> u64 {
 // account entries the latest eviction pass walked past pinned, 14 passes
 // skipped (nothing that could unpin an entry changed since one that ended
 // over budget), 15 bytes populated (v3t_populate), 16 fills that moved
-// index cells, 17 cells moved, 18 keys placed in their other bucket.
+// index cells, 17 cells moved, 18 keys placed in their other bucket, 19
+// the slot hand's steps so far and 20 its high-water mark (v3t_shw).
 @total fn v3t_stat(i: u64) -> u64 {
     if i == 12 {
         return v3t_ev_pin_s;
@@ -4192,12 +4193,6 @@ fn v3t_rd_lag_need(ev: u64, slot: u64) -> u64 {
     if i == 6 {
         return v3t_n_wscan;
     }
-    if i == 12 {
-        return v3t_n_ssteps;
-    }
-    if i == 13 {
-        return v3t_shw;
-    }
     if i == 15 {
         return v3t_npop;
     }
@@ -4209,6 +4204,12 @@ fn v3t_rd_lag_need(ev: u64, slot: u64) -> u64 {
     }
     if i == 18 {
         return v3t_n_b2;
+    }
+    if i == 19 {
+        return v3t_n_ssteps;
+    }
+    if i == 20 {
+        return v3t_shw;
     }
     return v3t_nwipe;
 }

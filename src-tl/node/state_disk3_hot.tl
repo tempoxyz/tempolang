@@ -1287,11 +1287,11 @@ fn d3hf_lap_ok() -> u64 {
     if d3hf_keep == 0 {
         return 1;
     }
-    let shw = v3t_stat(13);
+    let shw = v3t_stat(20);
     if shw < d3hf_rshw {
         return 0;
     }
-    if wsub(v3t_stat(12), d3hf_rst) >= d3hf_rshw / 2 {
+    if wsub(v3t_stat(19), d3hf_rst) >= d3hf_rshw / 2 {
         return 0;
     }
     return 1;
@@ -1375,8 +1375,8 @@ fn d3hf_adopt(b: u64, p: u64) -> u64 {
     let i = p;
     if kept == 0 || kept >= D3H_CAP {
         // every index probed below: every referenced bit set from here
-        d3hf_rst = v3t_stat(12);
-        d3hf_rshw = v3t_stat(13);
+        d3hf_rst = v3t_stat(19);
+        d3hf_rshw = v3t_stat(20);
     }
     if kept > 0 && kept < D3H_CAP {
         // the start of the window is resident already
