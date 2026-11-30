@@ -18,6 +18,38 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## disk3 against xe over disk3, xe's intake off and on: 10 GiB, 150k offered, Rust-replayed (main 2d749dc7, 2026-11-30)
+
+**xe over disk3 includes 83,019 tx/s with xe's intake (TL_XE_SRC=1) and 55,496 without it, against disk3's 45,262, on bloat10gf at 150k offered; every xe-over-disk3 chain replayed by Rust tempo 1.19.0.**
+One m4-metal-large in AMS (EPYC 9254, performance governor, loopback NOTRACK), clock gate before every run (cores 0-7:
+4,049-4,073 MHz). scripts/engine/xe_box.sh d3run, bloat10gf (SIZE_MIB=10240), txgen tip20 on the node's box, 150k
+offered, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase **30 s** (DURATION=30) so that the Rust replay of every chain
+(15-18 min each) fit the box's lifetime. Rounds rotated the arm order, 20 s apart.
+
+- **d3**: STATE_FILES=disk3 bundle at its defaults, VERIFY=0 (not replayed).
+- **xd0**: xe over disk3 (pack.sh STATE_FILES=xe XE_COLD=disk3) at its defaults (TL_XE_SRC=0).
+- **xd1**: the same bundle with TL_XE_SRC=1 (admission in its own process, the default).
+
+CPU per transaction is the node's CPU over its lifetime divided by the transactions it included (startup and drain
+included, so it runs high against a counted window).
+
+| bloat10gf, 150k | Included tx/s | Offered tx/s | Block p50 / p99 | CPU / tx | cgroup peak | Rust replay |
+|---|---|---|---|---|---|---|
+| d3 (N=1) | 45,262 | 49,799 | 277 / 447 ms | 94 us | 16.8 GB | not run |
+| **xd0** (N=2) | 55,862 / 55,130 (mean 55,496, +22.6%) | 60,240 / 60,119 | 272-273 / 452-458 ms | 80-81 us | 17.9 GB | all_ok 2/2 (187 blocks each) |
+| **xd1** (N=1) | **83,019** (+83% over d3, +50% over xd0) | 144,379 | 320 / 742 ms | 76 us | 19.6 GB | all_ok 1/1 (186 blocks) |
+
+- d3 and xd0 are bound by the node's own RPC intake: the generator's offer was paced to 50-60k of the 150k asked, with
+  no failed sends. xd1 took the full offer (144k) and is node-bound (1.67M sends refused); its block p99 rises to 742 ms.
+- No OOM and no node exit in the counted runs.
+- N is small: the box expired after the second round (one xd1 and one d3 run per arm missing), and node-level noise
+  here is about 2% per run, so read the xd0-d3 gap as roughly 20-25% and xd1's as a single run.
+- The first round (d3 46,681, xd0 54,500, xd1 exit 139 at block 11 before any transaction) ran at a commit since
+  reverted on main and is excluded; both bundles were rebuilt at 2d749dc7 before round two.
+- xe_box.sh verify's tempolang second check reported import_ok=0 (stopped at block 1) on every xe-over-disk3 chain:
+  it ran without VERIFY_STATE=disk3, so the full validator saw a different block 0. The Rust replay is the check
+  for these rows; a rerun should set VERIFY_STATE=disk3.
+
 ## Review finding: admission's balance refresh from the kernel's cache (2026-11-30; measured, not landed)
 
 The finding: at each finalization the leader read each finalized sender's pathUSD balance again from the state
