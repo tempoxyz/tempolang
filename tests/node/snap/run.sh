@@ -19,7 +19,9 @@
 #     the full run's; a flipped root on deferred block 25 is not checked
 #     (state=na; the block fails on its hash), on block 30 stops there
 #     (state=bad, exit 7), on the last block 39 (its B line dropped, so no
-#     hash to fail) reads "deferred_root 39 bad" and writes no end snapshot.
+#     hash to fail) reads "deferred_root 39 bad", writes no end snapshot,
+#     leaves block 39 out of all_ok (39 of 40) and exits 44, with the stop
+#     on or off ("Q 100 0 10"); main counted it all ok and exited 0.
 #  6. "Y <file>": blocks 1..39 from tests/node/vectors/presto_1_39.rlp (their
 #     RLPs back to back, what tempo import reads) give the same lines as the
 #     R lines alone; a truncated file and a missing one exit 42.
@@ -127,8 +129,13 @@ if { head -1 "$OUT/g.txt"; echo "Q 100 1 10"; tail -n +2 "$OUT/g30.txt"; } | "$O
 # without block 39's B and T lines its hash is the sealed header's, so only
 # the EOF root check sees the flip
 flipb 39 | awk '/^B 39 /{k=1; next} k && /^T /{next} {k=0; print}' > "$OUT/g39.txt"
-{ head -1 "$OUT/g.txt"; echo "Q 100 1 10"; echo "P 0 $OUT/d39.snap"; tail -n +2 "$OUT/g39.txt"; } | "$OUT/nf" > "$OUT/d39.log" || true
-grep -q '^deferred_root 39 bad$' "$OUT/d39.log" && [ ! -f "$OUT/d39.snap" ] && ok 1 "deferred roots: a bad root on the last block fails at EOF, no snapshot" || ok 0 "deferred roots: a bad root on the last block fails at EOF, no snapshot"
+for q in 1 0; do
+  rm -f "$OUT/d39.snap"
+  if { head -1 "$OUT/g.txt"; echo "Q 100 $q 10"; echo "P 0 $OUT/d39.snap"; tail -n +2 "$OUT/g39.txt"; } | "$OUT/nf" > "$OUT/d39.log"; then st=0; else st=$?; fi
+  [ "$st" = 44 ] && grep -q '^deferred_root 39 bad$' "$OUT/d39.log" && [ ! -f "$OUT/d39.snap" ] && tail -1 "$OUT/d39.log" | grep -q ' blocks=40 .* all_ok=39 ' \
+    && ok 1 "deferred roots (stop $q): a bad root on the last block fails at EOF: not all ok (39 of 40), no snapshot, exit 44" \
+    || ok 0 "deferred roots (stop $q): a bad root on the last block fails at EOF (exit $st, $(tail -1 "$OUT/d39.log" | grep -o ' all_ok=[0-9]*'))"
+done
 # 6: blocks from an RLP chain file
 nob() { awk '/^B [1-9]/{k=1} k && /^[BT] /{next} {print}' "$OUT/g.txt"; }
 { head -1 "$OUT/g.txt"; echo "Q 100 1"; nob | tail -n +2; } | "$OUT/nf" | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg)=[0-9]+//g' > "$OUT/yr.log"
