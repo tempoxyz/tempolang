@@ -91,6 +91,11 @@ var in_proved: u64;
 // Whether function i's parameters may take inferred facts: only when it
 // carries no attribute (checked by default or legacy). A written contract
 // (@total, @bound, @run, @pre, @trusted, ...) must hold whoever calls it.
+// In the prepass a @trusted function takes the join too: the stores and
+// calls its body makes are then joined from the arguments its callers pass
+// (every call is direct), which bounds what it hands on (an index table it
+// fills, a callee's parameter). Its real walk, and so its sums, costs and
+// budgets, still take any u64.
 @total fn in_open(i: u64) -> u64 {
     if i >= SF_FN {
         fail_at(1, 0);
@@ -105,6 +110,9 @@ var in_proved: u64;
             fail_at(1, 0);
         }
         a = a - SF_A_TOTAL;
+    }
+    if in_on != 0 {
+        return (a | SF_A_TRUSTED) == SF_A_TRUSTED;
     }
     return a == 0;
 }
@@ -122,7 +130,7 @@ fn in_call(j: u64, base: u64, na: u64) -> u64 {
     if (a & (SF_A_TOTAL | SF_A_TRUSTED)) == 0 && in_ok[j] == 0 {
         in_bad = 1;
     }
-    if in_on == 0 {
+    if in_on == 0 || in_mute() {
         return 0;
     }
     let nc = in_nc[j];
@@ -147,6 +155,14 @@ fn in_call(j: u64, base: u64, na: u64) -> u64 {
         k = k + 1;
     }
     return 0;
+}
+
+// A nested quiet walk of the prepass (a loop's candidate invariant or its
+// walk from any state, tl0c/safety.tl sf_pwalk 0): its states are guesses,
+// so its stores and calls join nothing. The walk that follows from the
+// invariant found (or the havoc) passes every store and call again.
+@total fn in_mute() -> u64 {
+    return sf_pwalk == 0;
 }
 
 // Whether a call to j needs no 66: it is checked or inferred.
@@ -220,7 +236,7 @@ var in_pf: u64;
 
 // A store of a value at most hi to root rt (in_root's encoding).
 @total fn in_store(rt: u64, hi: u64) -> u64 {
-    if in_on == 0 || rt == 0 {
+    if in_on == 0 || rt == 0 || in_mute() {
         return 0;
     }
     let m = rt % IN_FLD;
@@ -390,7 +406,11 @@ fn in_round() -> u64 {
     let k = sf_nord;
     while k > 0 fuel SF_FN {
         k = k - 1;
+        // Loops take invariants as in the real walk (tl0c/safety.tl
+        // sf_pwalk), so a store or call in one joins bounded values.
+        sf_pwalk = 1;
         sf_walk(sf_ord[k]);
+        sf_pwalk = 0;
     }
     return 0;
 }

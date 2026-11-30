@@ -1,0 +1,12 @@
+fn k6_copy line 6 cost 16 traps 9 unproven 0 raw 0
+fn run line 14 cost 151 traps 6 unproven 0 raw 0
+fn back line 23 cost 19 traps 2 unproven 0 raw 0
+fn main line 26 cost 175 traps 2 unproven 0 raw 0
+violation 100 line 18
+violation 100 line 24
+summary fns 4 bounded 4 recursive 0 unbounded 0 bound_attr 0 total_attr 0 traps 19 unproven 0 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 slot_args 3 slot_trusted 2 violations 2 inferred 0 dropped 0
+infer k6_copy line 6
+infer run line 14
+infer back line 23
+infer main line 26
+infer: 4 functions, 24 lines
