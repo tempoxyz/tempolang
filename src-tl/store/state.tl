@@ -92,10 +92,13 @@ const ST_CAP_MASK = 1099511627775;
 const ST_CFG_MAX = 274877906944;    // 2^38
 const ST_LIST_MAX = 1099511627776;  // 2^40: an account's slot list is shorter (at most ST_CFG_MAX records)
 
-var st_cfg_acc: u64;
-var st_cfg_slots: u64;
-var st_cfg_codes: u64;
-var st_cfg_cbytes: u64;
+// The table capacities from the node input's L line or the state dump's
+// size (node/state_full.tl prestate_bloat_presize): inputs that size st_init's
+// slabs and tables, so tlc mem0's bound names them (tl0c/mem.tl).
+@mem_input("accounts") var st_cfg_acc: u64;
+@mem_input("slots") var st_cfg_slots: u64;
+@mem_input("codes") var st_cfg_codes: u64;
+@mem_input("code_bytes") var st_cfg_cbytes: u64;
 // The slabs' record capacities and bytes, fixed once by st_init before it
 // maps them (the configured counts plus one; SIZE * lim bytes), so each
 // slab is a span of its bytes and a record address in it is checked by two
