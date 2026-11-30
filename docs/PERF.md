@@ -58,7 +58,7 @@ build path (0.72x: 44,600 against tempo's 61,801 at 100,000 offered): its RPC ad
 wait_ms 1.3-3.1 s) while tempo takes all 50,000 with short=0. That row is
 the one furthest from 2x.
 
-Reproduce (box): sh scripts/bench-box/setup.sh; N=3 MODES=replay and
+Reproduce (box): bash scripts/bench-box/setup.sh; N=3 MODES=replay and
 N=3 MODES=lone SECS=40 WARM=10 bash scripts/bench-box/ab.sh tl-main hc-all;
 W=~/bl RUNS=3 BIN=<nf> TEMPO=~/devnet/bin/tempo sh
 scripts/node-replay/bench-later.sh tests/crypto/tlc.sh 12158 (and
@@ -70,7 +70,7 @@ from RPC block timestamps in [first accepted second + WARM, last].
 
 ## Measuring
 
-    sh scripts/bench-box/setup.sh            # once per box: tools, localnet, funded senders
+    bash scripts/bench-box/setup.sh          # once per box: tools, localnet, funded senders
     N=3 bash scripts/bench-box/ab.sh origin/main pr/<n>
     N=3 ENV_B="TL_PX_AHEAD=1" bash scripts/bench-box/ab.sh origin/main origin/main
 
