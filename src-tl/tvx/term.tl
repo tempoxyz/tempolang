@@ -463,19 +463,27 @@ fn tvt_xor(a: u64, b: u64) -> u64 {
     return tvt_c2(TVK_XOR, a, b);
 }
 
+// A shift or rotate count is taken mod 64 (TVK_SHL, SHR, SAR, ROTL, ROTR
+// shift by b mod 64): a mask of b with its low 6 bits set changes nothing.
+fn tvt_cnt(b: u64) -> u64 {
+    if tvt_kind(b) == TVK_AND && tvt_isk(tvt_tb(b)) && (tvt_kval(tvt_tb(b)) & 63) == 63 {
+        return tvt_ta(b);
+    }
+    return b;
+}
+
 // a << b (wrapping; the caller checks b < 64 where the source traps)
-fn tvt_shl(a: u64, b: u64) -> u64 {
+fn tvt_shl(a: u64, b0: u64) -> u64 {
+    let b = tvt_cnt(b0);
     if tvt_isk(b) {
-        let s = tvt_ta(b);
-        if s > 63 {
-            return tvt_node(TVK_SHL, a, b, 0);
-        }
+        let s = tvt_ta(b) & 63;
         return tvt_scale(a, 1 << s);
     }
     return tvt_node(TVK_SHL, a, b, 0);
 }
 
-fn tvt_shr(a: u64, b: u64) -> u64 {
+fn tvt_shr(a: u64, b0: u64) -> u64 {
+    let b = tvt_cnt(b0);
     if tvt_isk(b) {
         let s = tvt_ta(b);
         if s == 0 {
@@ -491,7 +499,8 @@ fn tvt_shr(a: u64, b: u64) -> u64 {
     return tvt_node(TVK_SHR, a, b, 0);
 }
 
-fn tvt_sar(a: u64, b: u64) -> u64 {
+fn tvt_sar(a: u64, b0: u64) -> u64 {
+    let b = tvt_cnt(b0);
     if tvt_isk(b) && tvt_ta(b) == 0 {
         return a;
     }

@@ -656,10 +656,41 @@ fn tvs_params(f: u64, inl: u64, cb: u64) -> u64 {
     if s >= SYM_CAP {
         return 0;
     }
+    let ps = sf_pret[s];
     if sf_pv_ck(f) == 0 {
+        // every call proved it: a checker fact, assumed (each && operand)
+        if ps == 0 || ps >= MAX_TOK {
+            return 0;
+        }
+        let t1 = tvs_tp;
+        tvs_tp = ps;
+        let q = 0;
+        while q < 64 fuel 64 {
+            let v = tvs_expr(dep - 1, 3);
+            if tvs_st != 0 {
+                return 0;
+            }
+            let p = tvt_ne(v, tvt_k(0));
+            let kv = tvp_known(p);
+            if kv == 0 {
+                // the path contradicts the checker's fact: not a run
+                tvs_st = 1;
+                tvs_nassume = wadd(tvs_nassume, 1);
+                tvc_out(TVC_SRC, TVO_DEAD, 0);
+                return 0;
+            }
+            if kv == 2 {
+                tvp_assume(p);
+                tvs_nassume = wadd(tvs_nassume, 1);
+            }
+            if tvs_eatp(P_ANDAND) == 0 {
+                break;
+            }
+            q = q + 1;
+        }
+        tvs_tp = t1;
         return 0;
     }
-    let ps = sf_pret[s];
     if ps == 0 || ps >= MAX_TOK {
         tvs_stop(TSR_SYNTAX);
         return 0;

@@ -147,7 +147,7 @@ fn tvp_bslot(t: u64) -> u64 {
     return TVP_FH;
 }
 
-fn tvp_lo(t: u64) -> u64 {
+fn tvp_lo0(t: u64) -> u64 {
     if tvt_isk(t) {
         return tvt_kval(t);
     }
@@ -158,7 +158,7 @@ fn tvp_lo(t: u64) -> u64 {
     return tvp_blo[i];
 }
 
-fn tvp_hi(t: u64) -> u64 {
+fn tvp_hi0(t: u64) -> u64 {
     if tvt_isk(t) {
         return tvt_kval(t);
     }
@@ -194,6 +194,49 @@ fn tvp_hi(t: u64) -> u64 {
         }
     }
     return h;
+}
+
+// Bounds of t, through a linear form x + k or k - x of one atom.
+fn tvp_lo(t: u64) -> u64 {
+    let lo = tvp_lo0(t);
+    if tvt_kind(t) == TVK_LIN && tvt_isk(tvt_tc(t)) {
+        let x = tvt_tb(t);
+        let c = tvt_ta(t);
+        let k = tvt_kval(tvt_tc(t));
+        let xl = tvp_lo0(x);
+        let xh = tvp_hi0(x);
+        let l2 = 0;
+        if c == 1 && xh <= TVT_MAXK - k {
+            l2 = wadd(xl, k);
+        } else if c == TVT_MAXK && xh <= k {
+            l2 = k - xh;
+        }
+        if l2 > lo {
+            lo = l2;
+        }
+    }
+    return lo;
+}
+
+fn tvp_hi(t: u64) -> u64 {
+    let hi = tvp_hi0(t);
+    if tvt_kind(t) == TVK_LIN && tvt_isk(tvt_tc(t)) {
+        let x = tvt_tb(t);
+        let c = tvt_ta(t);
+        let k = tvt_kval(tvt_tc(t));
+        let xl = tvp_lo0(x);
+        let xh = tvp_hi0(x);
+        let h2 = TVT_MAXK;
+        if c == 1 && xh <= TVT_MAXK - k {
+            h2 = xh + k;
+        } else if c == TVT_MAXK && xh <= k && xl <= k {
+            h2 = k - xl;
+        }
+        if h2 < hi {
+            hi = h2;
+        }
+    }
+    return hi;
 }
 
 // Record that atom t lies in lo..hi (intersected with what is known).
