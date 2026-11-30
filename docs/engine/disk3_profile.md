@@ -701,3 +701,8 @@ block (committed copies dropped before admission 179-314k against 611-739k a val
 admits 1.48-1.55M peers' transactions a phase against 1.02-1.05M, and the time it saved goes
 there. Admission's rate is not the networked cap at this offered load; the fast path stays on
 wip/w4-admfast.
+
+Next, for disk3's intake: a 150k profile on main (docs/REAL_STATE.md at 06f51f65) puts the split
+mempool process at 17.5 us/tx and ~0.8 core (pre-execution 4.8, state reads 6.1, keccak 2.2, pool
+2.1, decode 1.7), so its state reads and keccak are the next targets; 8f4f3866 already answers the
+ring and seen reads from disk3's nonce-ring tables instead of the store.
