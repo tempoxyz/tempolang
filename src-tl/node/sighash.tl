@@ -197,10 +197,15 @@ fn enc_tempo_tail(s: u64) -> u64 {
     return rlp_copy(out20, mem_sl(sh_pkh, 32, 12, 20), 20);
 }
 
+// The address of a 32-byte signing digest: what a signature signs (a
+// transaction's or key authorization's signing hash), not the hash that
+// names a transaction or block.
+unit SigHash;
+
 // Account that approved hash with the primitive or configurable approval in
 // sg_* (PrimitiveSignature::recover_signer / AccountSignature::recover_account);
 // (a, n) is the span the last sig_parse read.
-@rec(DEC_DEP) @span(a, n, hash, 32, out20, 20) fn approval_recover(dep: u64, a: u64, n: u64, hash: u64, out20: u64) -> u64 {
+@rec(DEC_DEP) @span(a, n, hash, 32, out20, 20) fn approval_recover(dep: u64, a: u64, n: u64, hash: SigHash, out20: u64) -> u64 {
     if dep == 0 {
         return 2;                       // never: approvals nest at most twice
     }

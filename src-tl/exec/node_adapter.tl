@@ -421,7 +421,7 @@ var na_cerr: u64;
 // writes it, through the raw entry of gen0's module of
 // examples/precompiles/current_committee.tl (node/pc_lg_current_committee.tl:
 // unmetered, unwarmed stores, from T5 the stale tail cleared first).
-@trusted("node/pc.tl's np_init and the generated committee entry: the np 32-byte keys at a + off of the header's extra data, a zeroed np_tw word as the sender") fn na_np_committee(epoch: u64, a: u64, off: u64, np: u64) -> u64 {
+@trusted("node/pc.tl's np_init and the generated committee entry: the np 32-byte keys at a + off of the header's extra data, a zeroed np_tw word as the sender") fn na_np_committee(epoch: Epoch, a: u64, off: Off, np: u64) -> u64 {
     np_init();
     let z = np_tw(48);
     hd_zero(z, 32);

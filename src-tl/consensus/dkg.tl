@@ -102,7 +102,7 @@ var dk_jfd: u64;
 var dk_jrec: [u8; 6464];    // DK_JRECN: one journal record
 
 var dk_on: u64;
-var dk_epoch: u64;
+var dk_epoch: Epoch;
 var dk_full: u64;
 var dk_pcoef: u64;
 var dk_pcn: u64;
@@ -523,7 +523,7 @@ fn dk_g2_in(d: u64, a: u64) -> u64 {
 }
 
 // The first len bytes of the round's player keys.
-@span(return, len) fn dk_pkn(len: u64) -> u64 {
+@span(return, len) fn dk_pkn(len: Len) -> u64 {
     let sn = dk_playersn;
     return ep_set_kn(dk_playersw(sn), sn, 0, len);
 }

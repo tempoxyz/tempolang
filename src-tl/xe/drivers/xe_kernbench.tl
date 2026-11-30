@@ -472,7 +472,7 @@ var xb_kdsa: [u8; 12288];
 
 // keccak256 of messages of len bytes, per tx per transaction, n transactions:
 // ns per transaction * 100.
-@pre(per <= 6 && len <= 64) fn xb_kset(n: u64, per: u64, len: u64, way: u64) -> u64 {
+@pre(per <= 6 && len <= 64) fn xb_kset(n: u64, per: u64, len: Len, way: u64) -> u64 {
     let src = bufaddr(xb_ksrc);
     let lns = bufaddr(xb_klen);
     let dsa = bufaddr(xb_kdsa);
@@ -584,7 +584,7 @@ var xb_ref0: [u8; 64];           // its ref: 0, the record at the front of xb_re
     return load64(bufaddr(xb_res)) & 255;
 }
 
-@total fn xb_gas(r: u64) -> u64 {
+@total fn xb_gas(r: u64) -> Gas {
     return load64(bufaddr(xb_res)) >> 8;
 }
 

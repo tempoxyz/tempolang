@@ -105,7 +105,7 @@ var l_pos: u64;
     return 0;
 }
 
-@total fn l_nonce() -> u64 {
+@total fn l_nonce() -> Nonce {
     l_hex(bufaddr(l_val), 32);
     let v = 0;
     let i = 24;

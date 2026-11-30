@@ -50,7 +50,7 @@ var trl_halts: [u8; Halt] = {
 var trl_some: [u8; 8] = "Some(";
 const TRL_HALTN = 235;          // trl_halts' bytes: each name and its '|'
 const TRL_OPSN = 1900;
-var trl_off: [u64; 257];
+var trl_off: [Off; 257];
 var trl_ready: u64;
 var trl_nost: u64;              // disableStorage
 var trl_wb: [u8; 32];           // a stack word, big-endian
@@ -472,3 +472,5 @@ fn trf_struct() -> u64 {
     rj_end_arr();
     return rj_end_obj();
 }
+
+unitless trl_s2b.off "a field offset in a step record, kept u64: this small accessor is inlined at callers passing const offsets, and tl0c binds a const argument only to a parameter spelled u64 (a unit here changes the ELF)";

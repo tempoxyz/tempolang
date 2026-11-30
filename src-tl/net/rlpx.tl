@@ -54,6 +54,8 @@ const RX_IMAC = 480;     // u64 ingress keccak
 const RX_INIT = 488;     // u64 1 initiator, 0 recipient
 const RX_AUTHN = 496;    // u64 auth packet length
 const RX_ACKN = 504;     // u64 ack packet length
+field RX_AUTHN: Len;
+field RX_ACKN: Len;
 const RX_SNAPPY = 512;   // u64 messages after Hello are snappy-compressed
 const RX_AUTH = 520;     // auth packet (at most RX_PKT bytes)
 const RX_ACK = 1544;     // ack packet
@@ -233,7 +235,7 @@ var rx_sig: [u8; 65];
 // remote static key at pkt; returns the packet's length.
 // plain is the n bytes at b[off..] (b maps bl bytes); pkt is a RX_PKT-byte
 // packet slot of c.
-@span(c, RX_SIZE, b, bl, rnd, RX_RND, pkt, RX_PKT) fn rx_wrap(c: u64, b: u64, bl: u64, off: u64, n: u64, rnd: u64, pkt: u64) -> u64 {
+@span(c, RX_SIZE, b, bl, rnd, RX_RND, pkt, RX_PKT) fn rx_wrap(c: u64, b: u64, bl: u64, off: Off, n: u64, rnd: u64, pkt: u64) -> u64 {
     if off > bl {
         rt_fatal(70);
         return 0;
@@ -597,7 +599,7 @@ var rx_dg: [u8; 32];
     return 0;
 }
 
-fn rx_body_len(size: u64) -> u64 {
+fn rx_body_len(size: u64) -> Len {
     if size > RX_SZMAX {
         // the old arithmetic overflowed (trapped)
         rt_fatal(70);
@@ -624,7 +626,7 @@ fn rx_body_len(size: u64) -> u64 {
 }
 
 // The zero padding body[n..pn], body mapping bn bytes (pn <= bn).
-@span(body, bn) fn rx_pad(body: u64, bn: u64, n: u64, pn: u64) -> u64 {
+@span(body, bn) fn rx_pad(body: u64, bn: Len, n: u64, pn: u64) -> u64 {
     let i = 0;
     while i < 16 fuel 16 {
         let j = n + i;
@@ -754,4 +756,10 @@ fn rx_body_len(size: u64) -> u64 {
     return 0;
 }
 
+unitless rx_set_eph.nonce "the address of the 32 random bytes of the RLPx handshake nonce, not an account's Nonce";
+unitless rx_sigmsg.nonce "the address of the 32 random bytes of the RLPx handshake nonce, not an account's Nonce";
+unitless rx_macinit.nonce "the address of the 32 random bytes of the RLPx handshake nonce, not an account's Nonce";
+unitless rx_at.off "an Off into the connection record, kept u64: tl0c inlines rx_at and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless rx_st.off "an Off into the connection record, kept u64: tl0c inlines rx_st and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless rx_ld.off "an Off into the connection record, kept u64: tl0c inlines rx_ld and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
 @deterministic;

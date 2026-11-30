@@ -124,7 +124,7 @@ var sr3_up: u64;                   // 1: r3 runs (its base: the tries)
 var sr3_nw: u64;
 var sr3_inl: u64;
 var sr3_flush: u64;
-var sr3_bn: u64;                   // the next close
+var sr3_bn: R3Close;                   // the next close
 var sr3_maxu: u64;                 // r3's resident nodes (128-byte units, every worker's) that restart it (0: never; TL_FULL_R3_MAXMB)
 var sr3_n_cap: u64;                // restarts for sr3_maxu
 var sr3_pa: u64;                   // the catch-up lists: account records
@@ -135,7 +135,7 @@ var sr3_pfull: u64;                // 1: a list filled up (the catch-up rebuilds
 var sr3_rt: [u8; 32];
 var sr3_n_skip: u64;               // mappings the last start left out of the workers
 // counters
-var sr3_n_roots: u64;
+var sr3_n_roots: Len;
 var sr3_n_acct: u64;
 var sr3_n_del: u64;
 var sr3_n_slot: u64;
@@ -377,7 +377,7 @@ var sr3_n_share: u64;              // bytes copied into it (stats)
     return fd;
 }
 
-@trusted("pwrite(2) of the n bytes at p, a range of the node pool this process maps (sr3_share), to fd at offset off, until all are written: 0, or 1 when a write fails") fn sr3_pwrite(fd: u64, p: u64, n: u64, off: u64) -> u64 {
+@trusted("pwrite(2) of the n bytes at p, a range of the node pool this process maps (sr3_share), to fd at offset off, until all are written: 0, or 1 when a write fails") fn sr3_pwrite(fd: u64, p: u64, n: u64, off: Off) -> u64 {
     let k = 0;
     let t = 0;
     while k < n && t < 1048576 fuel 1048576 {
@@ -394,7 +394,7 @@ var sr3_n_share: u64;              // bytes copied into it (stats)
     return 0;
 }
 
-@trusted("mmap(2) of [at, at + n), a page-aligned range of the node pool this process maps, MAP_SHARED | MAP_FIXED from fd at offset off, where sr3_pwrite just put the same bytes: the range stays mapped with its contents; 0, or 1 when mmap fails") fn sr3_mapsh(at: u64, n: u64, fd: u64, off: u64) -> u64 {
+@trusted("mmap(2) of [at, at + n), a page-aligned range of the node pool this process maps, MAP_SHARED | MAP_FIXED from fd at offset off, where sr3_pwrite just put the same bytes: the range stays mapped with its contents; 0, or 1 when mmap fails") fn sr3_mapsh(at: u64, n: u64, fd: u64, off: Off) -> u64 {
     let p = syscall6(9, at, n, 3, 17, fd, off);
     if p != at {
         return 1;

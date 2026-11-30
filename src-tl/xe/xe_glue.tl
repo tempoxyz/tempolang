@@ -120,7 +120,7 @@ var xgg_k21: [u8; 8] = "fnote";
 }
 
 @budget(stage=xe_glue, us_tx=0.3, ratchet=5.0, field=P.wait_us-P.b*1000, per=P.t)
-@span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+@span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     let nv = vd_n;
     if nv > 1 {
         if xpp_multi_on() == 0 {

@@ -44,7 +44,7 @@ and corpus_open (corpus.sh).
 
 | rank | feature (default-on) | bug classes killed | bugs caught (bugrev) | perf delta | meter | commit |
 |---|---|---|---|---|---|---|
-| - | domain units (gas, amounts, block number, nonce, time, offset vs length, slot, hash vs root) | in progress | | | | |
+| - | domain units on by default: rt.tl declares them once for every program; record fields typed at their offsets (field K: U); offsets and lengths as an affine pair; a masked or remaindered unit is narrowed, and a narrowed equality or order decides nothing alone (147); every domain-named global, parameter and result in node/, exec/, store/, xe/, consensus/, net/ has a unit or a counted escape (148, meter --check) | one quantity used as another (gas, amounts, block number, view, epoch, nonce, seconds vs ms, offset vs length, hash vs root vs storage root, chain id); a narrowed counter taken for the full one; a per-epoch number ordered across epochs | 2: bugrev/r3_close8_wrap (1812e072, error 147 at store/r3.tl r3_heat), bugrev/vg_view_epoch (42062a1a, error 147 at node/val_glue.tl vg_spec_want); tests/units: 8 reject_ and 5 ok_ cases | 0: checker and annotations only; follower and validator (full, xe, disk3, pipelined) ELFs byte-identical before and after | typed 1,092 of 1,353 domain-named declarations (80.7%, from 59 / 4.4% on main 24f49b627), 261 escaped, 0 untyped; 47 field declarations; ratchets units_typed >= 1092, units_untyped <= 0 (scripts/meter.d/units.sh) | (feat(units), this push) |
 | - | validated tokens and typestate across the tx and block lifecycle, the r3 root pipeline, store open/flush | in progress | | | | |
 | - | enums and exhaustive match for kinds; forks as types | in progress | | | | |
 | 2 | determinism by default in node/, exec/, store/, xe/ (every file there carries `@deterministic;` or `@nondeterministic("why");`, the meter enforces it; escapes per function, counted) | a syscall, clock, randomness, environment, process or shared-memory call, address arithmetic or indirect call reaching consensus code other than through a declared world seam (200-205, 209); keyed-table iteration order outside folds (206-208) | none: no fixed corpus bug is of these classes on its line (the nondeterminism fixes were fork and shared-memory races, which the rule sees only at the fork, now seams or escapes; see HILLCLIMB.md "Default on") | 0: annotation-only, the validator (7 configurations), follower, offline builder and 151 programs byte-identical | deterministic 25,372 -> 210,584 function lines (5.8% -> 48.1%); node 0.8% -> 96.6%, exec 0 -> 75.3% (98.4% without drivers/), store 0 -> 64.3% (95.3%), xe 0 -> 85.5% (99.1%); escapes: 51 functions, 4,225 lines with net/p2p_fetch.tl; 0 unmarked files | f6ef3a61 (#794) |
@@ -297,6 +297,62 @@ moves no statement):
   64 while PX_MAXW is 16; store/v2_root.tl V2R_DEF = 8, store/state.tl
   ST_PAR_MAX = 64, store/trie_async.tl PV_MAXW = 64.
 
+## Domain units: what did not pay yet
+
+- About 110 escapes are real offsets, lengths, gas or times left u64 because
+  tl0c's inliner folds a constant argument only into a parameter spelled u64
+  (tl0c/gen.tl il_pu64) and never inlines a function with a typed let, so a
+  unit there changes the ELF. Treating a unit as u64 in both places would
+  make every annotation erasable, but it changes 9 functions of today's
+  validator (they shrink by 679 bytes: already-typed callees start folding),
+  so it needs its own interleaved A/B before it lands; it then turns those
+  escapes into units.
+- View stays a plain unit in rt.tl: making it the narrowed low half of an
+  (epoch, view) position would put 147 on every view comparison in
+  consensus/, which runs within one epoch. node/val_glue.tl's speculative
+  builds use their own narrowed VgView, so consensus' sx_hook_view crosses
+  into it as an escaped plain value.
+- r3_hot's copy of the close-number compare stays untyped: naming its
+  narrowed value needs a new local, which moves registers in three ELFs.
+- A count times a per-item gas reads as the count's unit (Len), not Gas;
+  those few products go through a plain let.
+
+
+## Units lane: findings handed off
+
+Read while typing node/, exec/, store/, xe/, consensus/ and net/ (function
+names; lines at 47b1a659). Not fixed here: the units change no code.
+
+- perf, prune redundant work: net/sock.tl sk_now_us/sk_now_ms read the clock
+  with a raw clock_gettime syscall, not the vDSO, so each of the ~56 clock
+  reads in net/ and consensus/ is a syscall (np_poll every poll, pf_pump
+  every turn); node/pr_bp.tl calls nd_getpid (a raw getpid) in pb_emit,
+  pb_close, pb_sp_lead, pb_sp_skip and pb_fx_pump, the last from every idle
+  loop; xe/xe_pipe.tl xg_propose reads imp_now_ms 4-5 times a proposal, and
+  the fork and base fee are worked out twice a block (xe_x3.tl x3_hot and
+  x3_blk, then xe_pipe.tl xpp_header); xe_pipe.tl's block writer visits
+  every ref twice (xpp_item_len, then xpp_item), repeating xe_src_rec,
+  xr_raw_len and the RLP header lengths; consensus/certs.tl cct_try encodes
+  a certificate, decodes it back to verify it, and cct_drain decodes the
+  same bytes again; xe_seal.tl recomputes all three bloom lookups of a
+  receipt when one misses.
+- perf, static allocation on the block path: node/witness.tl wt_trie
+  allocates and copies 32 bytes on every trie open, every storage-trie open
+  per account included; node/state_disk3_r3.tl d3s_bk_copy copies r3's
+  bucket records one at a time (about 13 MB a 13k-transaction block, twice).
+- perf, waits: node/propose.tl pr_fx_take polls the build child's state with
+  a 0.2 ms nanosleep, a clock read and pb_fx_pump per turn instead of a
+  futex; node/state_disk3_stx.tl d3x_build_xe spins on a full entry table
+  (fuel 10^9, no sleep); net/bstore.tl's futex waits time out every 1 ms.
+- enums+forks (a possible parity gap, not a unit error): the EIP-2124 fork
+  id is computed and validated with wall-clock seconds (net/dpeers.tl
+  fi_compute and fi_validate callers, net/p2p_fetch.tl, net/rlpx_dial.tl),
+  where reth and geth use the head header's timestamp, so a node behind
+  the tip would advertise timestamp forks it has not reached.
+- units model: node/val_glue.tl vg_commit takes a View and the replay and
+  catch-up paths pass a block number there (epoch 0, deliberate); they
+  compile because the numbers are plain locals.
+
 ## Target corpus
 
 The bugs the existing checks missed, each with its class, the lane that
@@ -320,7 +376,8 @@ What the incidents need from other lanes, precisely:
   itself (r3_heat, r3_hot), so "same close" meant "same close mod 256". The
   rule: a field narrowed from a monotonic counter is a wrapping value; ==
   against the counter needs a proven gap below 2^k, else store the full
-  value or a flag (the fix's R3_H_HL).
+  value or a flag (the fix's R3_H_HL). Landed as narrowed units and
+  error 147 (bugrev/r3_close8_wrap).
 - lifecycle: the gas table (exec/gas.tl gp_tab) is set only by
   gas_set_fork; xe/xe_in.tl xin_pub_facts read gp(GP_TX) and
   gp(GP_TX_DATA_ZERO) and published them to the front workers once the
@@ -336,7 +393,7 @@ What the incidents need from other lanes, precisely:
 
 | bug | fix | class | lane | rule today | rule that rejects it | regression |
 |---|---|---|---|---|---|---|
-| r3 hot leaf: an 8-bit close number in the leaf header (r3_cur & 255, bits 24..31) aliased closes 256 apart, so a leaf written twice in close X and next in X + 256k looked listed: its write marked no path and the close hashed a stale branch (wrong state root) | 1812e072 | narrowed counter wrap | units | refinement: @refines(r3k_ref_step, r3k_abs) on r3's slot, account, close and root steps, discharged by refck_r3 (every close against the from-scratch map, gaps 1..600), rejects it (refck_r3: REJECT close=257 what=root); run time: tests/store/r3_dst.sh wraps (canary 22); found by v2's merge self-check (exit 119), not by a verify | also by type (units): a value narrowed from a monotonic counter is a Wrapping<k> type, and == against the full counter is a compile error without a proven gap < 2^k | bugrev/r3_hot_close_wrap |
+| r3 hot leaf: an 8-bit close number in the leaf header (r3_cur & 255, bits 24..31) aliased closes 256 apart, so a leaf written twice in close X and next in X + 256k looked listed: its write marked no path and the close hashed a stale branch (wrong state root) | 1812e072 | narrowed counter wrap | units | refinement: @refines(r3k_ref_step, r3k_abs) on r3's slot, account, close and root steps, discharged by refck_r3 (every close against the from-scratch map, gaps 1..600), rejects it (refck_r3: REJECT close=257 what=root); run time: tests/store/r3_dst.sh wraps (canary 22); found by v2's merge self-check (exit 119), not by a verify | by type (units, landed): R3Close narrowed by & 255 is R3Cl8, a different unit from R3Close (111 against the full counter), and an equality or order of two narrowed values decides nothing alone (147) unless a conjunct decides (the fix's R3_H_HL) | bugrev/r3_close8_wrap (error 147 at store/r3.tl r3_heat), bugrev/r3_hot_close_wrap |
 | a verify could call a wrong r3 root all_ok: the verifier shared the producer's r3 (bench.sh CHECK's validator ran r3 from 2211b723 to 9dfdcc94; VERIFY_STATE=disk3 replays with r3; the networked N3 runs' agreement was four validators sharing r3). The withdrawn X-M3a rows' verifier did not share it (mpt_mem), and the alias did not fire on those chains | this change (xe_box.sh, bench.sh) | harness: self-verification | corpus+meters | refused: xe_box.sh verify runs the verifier with the other root engine (TL_FULL_R3=0 for an r3 producer) and refuses one that is the producer's build or engine unless VERIFY_SELF=1 (row import_self=1); bench.sh CHECK refuses a checker with the builder's engine unless CHECK_SELF=1 | the same, by default | harness/self_verify, harness/bench_self |
 | front workers staged transactions before the head's gas table was set: xin_pub_facts published gp(GP_TX) = 0 before the first gas_set_fork; the kernel trusted the admitted gas (E_GAS_SUM at import) | 8208c413 | use before set (init order) | lifecycle | refinement: @refines on xin_pub_facts and the intake steps, discharged by refck_xein (staged intrinsic gas == the node's at the head, exhaustive to depth 7: refck_xein: FAIL stage-igas tx=0 got=13000 ref=34356); run time: tests/xe/in.sh's TL_XE=3 TL_FULL_R3=1 arm | also by type (lifecycle): gp() (at least xin_pub_facts' publication) takes a GasTable token only gas_set_fork returns | bugrev/xe_gas_table_early |
 | validator applied only a V line's gas override, not its forks (T15 genesis refused with E_STATE_ROOT) | ba7b200d | wrong fork gate | enums+forks | 90, @effect(vline) on imp_v_gas: covers only the gas part of a V line read without its forks. Open in the same class: imp_init's built-in schedules (node/import.tl 1337 as T13 at genesis, any unknown chain id silently mainnet's), drivers that drop V lines (sync_bench.tl, node_snapconv.tl) and drivers defaulting to chain 1337 (node_build.tl, engine_admit.tl, rpc_front_check.tl, xe_intake.tl) | imp_init takes a ForkSchedule only imp_v_line (a chainspec) or a named built-in (mainnet, Moderato) makes; an unknown chain without V lines does not compile or is refused | bugrev/vline_forks_dropped |

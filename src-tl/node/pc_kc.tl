@@ -58,7 +58,7 @@ var kc_t_admin: u64;     // AdminKeyAuthorized(address,address)
 var kc_t_limit: u64;     // SpendingLimitUpdated(address,address,address,uint256)
 var kc_t_wit: u64;       // KeyAuthorizationWitness(address,bytes32)
 var kc_t_burn: u64;      // KeyAuthorizationWitnessBurned(address,bytes32)
-var kc_len: u64;         // array length of the last kc_arr
+var kc_len: Len;         // array length of the last kc_arr
 var kc_ka_lw: u64;       // decoded authorizeKey: words per limit (2 legacy, 3 TokenLimit)
 var kc_ka_calls: u64;    //   number of allowedCalls
 var kc_ka_any: u64;      //   allowAnyCalls
@@ -1019,7 +1019,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
 }
 
 // Entry i: the key at offset off.
-@total @span(d, db) @pre(db <= KC_DDMAX) fn kc_dd_put(d: u64, db: u64, i: u64, off: u64) -> u64 {
+@total @span(d, db) @pre(db <= KC_DDMAX) fn kc_dd_put(d: u64, db: u64, i: u64, off: Off) -> u64 {
     if off >= KC_MAXN || i >= KC_MAXN {
         rt_fatal(97);                   // unreachable: both are below n <= KC_MAXN
         return 0;

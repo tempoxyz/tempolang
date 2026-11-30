@@ -34,11 +34,11 @@
 const IF_OK = 0;
 const IF_UNAVAILABLE = 1;
 const IF_INVALID = 2;
-var if_nonce: u64;
+var if_nonce: Nonce;
 var if_rec: u64;          // node/iface.tl's, which store/state.tl writes
 var if_code: u64;
 var if_shint: u64;
-var if_code_len: u64;
+var if_code_len: Len;
 
 var sc_words: [u8; 256] = "root|root_dst|rlp|ok|FAIL|checks|mismatches|seed|round|step|seeds|rounds|keys|case|";
 var sc_checks: u64;
@@ -624,3 +624,12 @@ fn main() -> u64 {
     }
     return sc_root();
 }
+
+// This program lists no rt.tl, so the units its store files are typed in
+// (rt.tl's "Domain units") are declared here, as rt.tl declares them.
+unit Nonce;
+unit BlockNum;
+unit Len;
+unit Off + Len;
+unit StateRoot;
+unit CodeHash;

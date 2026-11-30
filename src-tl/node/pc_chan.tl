@@ -189,7 +189,7 @@ var ch_cin: [u8; 324];   // 4 + 32 * 10
 }
 
 // Stores word w (< 2^96) into bufaddr(ch_stb) bytes off..off+12.
-@total @pre(off <= 20) fn ch_put96(off: u64, w: u64) -> u64 {
+@total @pre(off <= 20) fn ch_put96(off: Off, w: u64) -> u64 {
     let t = ch_bw(24);
     w_to_be(t, 0, w);
     hd_copy(bufaddr(ch_stb) + off, t + 20, 12);

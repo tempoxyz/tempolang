@@ -189,9 +189,9 @@ fn vr_fr_go() -> u64 {
 
 // The hold (TL_RPC_HOLD) from the pool's pending count: set at vr_hold_n,
 // cleared below three quarters of it. Each vr_poll and vr_poll_until.
-var vr_hold_msv: u64;              // the stats line's copies: time held (ms),
+var vr_hold_msv: Millis;              // the stats line's copies: time held (ms),
 var vr_hreq: u64;                  // requests the front workers held,
-var vr_hreq_ms: u64;               // their time held (ms),
+var vr_hreq_ms: Millis;               // their time held (ms),
 var vr_hshed: u64;                 // calls refused after the longest hold
 fn vr_hold_tick() -> u64 {
     vr_hold_msv = vr_hold_ms();
@@ -218,7 +218,7 @@ fn vr_hold_tick() -> u64 {
 }
 
 // The time held so far (ms), the current hold included.
-fn vr_hold_ms() -> u64 {
+fn vr_hold_ms() -> Millis {
     if vr_hold == 1 { return wadd(vr_hold_us, wsub(imp_now_us(), vr_hold_t)) / 1000; }
     return vr_hold_us / 1000;
 }
@@ -1065,3 +1065,5 @@ var spv_rn: u64;
     return rpc_after_block(mem_sl(q, SPV_OB, 48, n), n, q, 0);
 }
 
+
+unitless spv_rput.bn "the byte length of payload b, kept u64: callers pass 0 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";

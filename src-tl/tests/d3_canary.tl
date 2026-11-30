@@ -47,7 +47,7 @@ fn d3t_nocatch() -> u64 {
     return 0;
 }
 
-fn d3t_bk(off: u64, n: u64) -> u64 {
+fn d3t_bk(off: Off, n: Len) -> u64 {
     if v3p_canary == 5 && n > 0 {
         let c = d3s_bkat(wadd(off, 124), 1);
         store8(c, load8(c) ^ 1);

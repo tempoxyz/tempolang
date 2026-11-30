@@ -62,12 +62,12 @@ const PL_KEXP = 2;
 
 var pl_ready: u64;
 var pl_used: [u64; PL_N];
-var pl_len: [u64; PL_N];
+var pl_len: [Len; PL_N];
 var pl_kind: [u64; PL_N];
-var pl_nonce: [u64; PL_N];
+var pl_nonce: [Nonce; PL_N];
 var pl_mf: [u64; PL_N];            // max fee per gas (gas price), saturated to u64
 var pl_mp: [u64; PL_N];            // max priority fee (0 for legacy / 2930)
-var pl_gas: [u64; PL_N];
+var pl_gas: [Gas; PL_N];
 var pl_ty: [u64; PL_N];
 var pl_seq: [u64; PL_N];
 var pl_new: [u64; PL_N];           // turned pending, not announced yet
@@ -125,8 +125,8 @@ var pk_afast: [u8; 16] = "TL_ADM_FAST=";   // 0: no admission fast path (node/ad
 var pk_apre: [u8; 16] = "TL_ADM_PRE=";     // 0: the front workers' share of it unused
 
 // the decoded transaction's fields (pl_fields)
-var plf_nonce: u64;
-var plf_gas: u64;
+var plf_nonce: Nonce;
+var plf_gas: Gas;
 var plf_mf: u64;
 var plf_mp: u64;
 var plf_chain: u64;
@@ -714,7 +714,7 @@ var pl_na: [u8; 32];
 
 // The head state's nonce for (a20, kind, key32): the account nonce, or the
 // 2D key's.
-fn pl_state_nonce(a20: u64, kind: u64, key32: u64) -> u64 {
+fn pl_state_nonce(a20: u64, kind: u64, key32: u64) -> Nonce {
     if kind == PL_K2D {
         let sl = pl_tw(12);
         pl_nonce_slot(sl, a20, key32);
@@ -1456,6 +1456,7 @@ fn pl_find_slot(a20: u64) -> u64 {
 fn pl_has_nonce(a20: u64, kind: u64, key32: u64, n: u64) -> u64 {
     return pl_at(a20, kind, key32, n) != PL_NONE;
 }
+unitless pl_has_nonce "a 0/1 answer (the pool holds this nonce), not a nonce";
 
 // The first entry of sender a20, PL_NONE when it has none.
 @keyed(pl_hk) fn pl_afirst(a20: u64) -> u64 {
@@ -2941,8 +2942,8 @@ fn pl_tx_json(i: u64) -> u64 {
 const PL_AN = 4096;
 const PL_ANB = 131072;         // PL_AN * 32: pla_hash's and pla_from's bytes
 const PL_ABYTES = 33554432;
-var pla_off: [u64; PL_AN];
-var pla_len: [u64; PL_AN];
+var pla_off: [Off; PL_AN];
+var pla_len: [Len; PL_AN];
 var pla_hash: u64;
 var pla_from: u64;
 var pla_ring: u64;
@@ -3055,7 +3056,7 @@ fn pl_announce(i: u64) -> u64 {
 // eth_getTransactionCount at "pending" (node/rpc.tl): the account nonce n
 // past the sender's pooled transactions at n, n + 1, ... (reth's highest
 // consecutive transaction + 1).
-@span(a20, 20) fn rpool_pending_nonce(a20: u64, n: u64) -> u64 {
+@span(a20, 20) fn rpool_pending_nonce(a20: u64, n: u64) -> Nonce {
     if pl_ready == 0 || pl_count == 0 {
         return n;
     }
@@ -3530,3 +3531,9 @@ fn m_txpool_from() -> u64 {
     return rfr_reply();
 }
 
+
+unitless pl_hash "the address of a table of PL_N 32-byte transaction hashes, not one hash";
+unitless pl_envw.off "a byte offset into the env, kept u64: this small accessor is inlined at callers passing const offsets, and tl0c binds a const argument only to a parameter spelled u64 (a unit here changes the ELF)";
+unitless pl_xenv_set.off "a byte offset into the env, kept u64: this small setter is inlined at callers passing const offsets, and tl0c binds a const argument only to a parameter spelled u64 (a unit here changes the ELF)";
+unitless pla_hash "the address of a table of PL_AN 32-byte transaction hashes, not one hash";
+unitless pl_key_nonce "writes the nonce key as a JSON object key and returns 0, not a nonce";

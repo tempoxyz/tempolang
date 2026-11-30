@@ -65,7 +65,7 @@ fn er_init() -> u64 {
     return sr_begin();
 }
 
-@trusted("store/state_root.tl's sr_account: 20- and 32-byte arguments in er_b") fn er_sr_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 {
+@trusted("store/state_root.tl's sr_account: 20- and 32-byte arguments in er_b") fn er_sr_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     return sr_account(addr20, nonce, bal32, codehash32);
 }
 

@@ -219,7 +219,7 @@ fn top_begin(t: u64) -> u64 {
     return cz_zero;
 }
 
-fn top_frame(t: u64, code: u64, n: u64, gas: u64) -> u64 {
+fn top_frame(t: u64, code: u64, n: u64, gas: Gas) -> u64 {
     let st = ev_exec_frame(EV_REC, cz_code(code, n), n, t, acct_get(sender()), cz_zw(), 0, 0, 0, gas, 0);
     cz_used = wsub(gas, ev_r_gas);
     return st;
@@ -411,7 +411,7 @@ fn mx_begin() -> u64 {
     return 0;
 }
 
-fn mx_run(fork: u64, gas: u64) -> u64 {
+fn mx_run(fork: u64, gas: Gas) -> u64 {
     pc_count(fork);
     return pc_call(5, cz_mxp(), 0, 99, gas);
 }
@@ -696,3 +696,4 @@ fn main() -> u64 {
     }
     return 0;
 }
+unitless modexp_huge_lengths_fail_with_all_gas "a test case named for what it checks; returns 0, not an amount of gas";

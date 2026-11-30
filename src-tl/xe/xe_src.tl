@@ -354,7 +354,7 @@ var xsv_v0_pl: u64;
 // read: field 2 of a legacy transaction, 3 of a 0x01 or a Tempo 0x76, 4 of
 // a 0x02, 0x03 or 0x04.
 const XSV_GAS_UNKNOWN = 30000000;
-@span(p, n) fn xsv_v0_gas(p: u64, n: u64) -> u64 {
+@span(p, n) fn xsv_v0_gas(p: u64, n: u64) -> Gas {
     if n < 2 {
         return XSV_GAS_UNKNOWN;
     }

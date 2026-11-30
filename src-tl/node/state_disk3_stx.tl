@@ -785,7 +785,7 @@ fn d3x_stage_s0(from: u64, s: u64) -> u64 {
 // d3s_bk_copy into the records' arena and then into the ring made two, a
 // record at a time (an entry of a 13k-transaction block is ~13 MB, mostly
 // these). Their bytes, or 0 (none, gone, or more than V2F_PCAP).
-fn d3x_bk_app(from: u64, bn: u64) -> u64 {
+fn d3x_bk_app(from: u64, bn: R3Close) -> u64 {
     let n = r3_bk_n(bn);
     if n == R3_SR_NONE || n == 0 || n > V2F_PCAP {
         return 0;
@@ -841,7 +841,7 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
 // own writes at the current position's values (d3_stage_path(x, its
 // parent)), r3's storage roots of close bn already in d3s_srs (srn bytes)
 // and its bucket records (none when rec is 0), with root: its number.
-@span(root, 32) fn d3x_build(x: u64, bn: u64, srn: u64, rec: u64, root: u64) -> u64 {
+@span(root, 32) fn d3x_build(x: u64, bn: R3Close, srn: u64, rec: u64, root: StateRoot) -> u64 {
     if x >= D3_OV || srn > D3X_SRB {
         exit(95);
     }
@@ -945,7 +945,7 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
 // in the header for the stager to stage from xe's ring and key table
 // itself, then r3's storage roots (srn bytes) and bucket records (bkn) of
 // its close, its number and root.
-@span(srs, srn, bk, bkn, root, 32) fn d3x_build_xe(num: u64, off: u64, n: u64, srs: u64, srn: u64, bk: u64, bkn: u64, root: u64) -> u64 {
+@span(srs, srn, bk, bkn, root, 32) fn d3x_build_xe(num: BlockNum, off: Off, n: Len, srs: u64, srn: u64, bk: u64, bkn: u64, root: StateRoot) -> u64 {
     if srn > D3X_SRB || bkn > D3S_BKA {
         exit(95);
     }
@@ -992,7 +992,7 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
 // Entry q published for the commit that makes epoch ep (the oldest built
 // one not published: kept slots commit in their chain's order), slot x the
 // head after it (root at its root).
-@span(root, 32) fn d3x_publish(q: u64, ep: u64, root: u64) -> u64 {
+@span(root, 32) fn d3x_publish(q: u64, ep: u64, root: StateRoot) -> u64 {
     if q != d3x_put || q >= d3x_alloc {
         exit(95);
     }
@@ -1625,3 +1625,7 @@ fn d3x_report() -> u64 {
     flush();
     return 0;
 }
+
+unitless d3x_cr.off "an offset in the stager control page, kept u64: callers pass D3X_* consts and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+unitless d3x_cw.off "an offset in the stager control page, kept u64: callers pass D3X_* consts and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+unitless d3x_cwp.off "an offset in the stager control page, kept u64: callers pass D3X_* consts and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";

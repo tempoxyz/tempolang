@@ -177,7 +177,7 @@ fn rh_ready(fd: u64) -> u64 {
 // One poll of the listener and the WebSocket connections (and stdin when
 // sin is 1), waiting at most ms (4294967295: no limit); serves what is
 // ready. Bit 0: stdin is readable; bit 1: a connection was served.
-@nondeterministic("one poll of the RPC listeners and client connections, serving what is ready: depends on clients and timing") fn rh_step(sin: u64, ms: u64) -> u64 {
+@nondeterministic("one poll of the RPC listeners and client connections, serving what is ready: depends on clients and timing") fn rh_step(sin: u64, ms: Millis) -> u64 {
     // pollfd { int fd; short events; short revents; }: POLLIN 1
     let fd0 = 0;
     if sin == 0 {
@@ -475,7 +475,7 @@ const RH_MORE = 32768;       // MSG_MORE
 }
 
 // The length of the literal s (NUL-terminated in its sn bytes).
-@total @span(s, sn) fn rh_lit_len(s: u64, sn: u64) -> u64 {
+@total @span(s, sn) fn rh_lit_len(s: u64, sn: u64) -> Len {
     let n = 0;
     while n < sn && n < 4096 && load8(s + n) != 0 fuel 4096 {
         n = n + 1;

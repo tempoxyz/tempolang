@@ -750,7 +750,7 @@ var d_bkh: [u8; 32];
 
 // Every record of block bn checked, and every bucket the block touched
 // covered: the number of problems.
-@total fn d_check_bk(bn: u64) -> u64 {
+@total fn d_check_bk(bn: R3Close) -> u64 {
     if d_bkd == 0 {
         d_nt = 0;
         return 0;
@@ -905,7 +905,7 @@ var d_bkh: [u8; 32];
 }
 
 // The account leaf of a (storage root sr) at d_tmp[1024 ..]: its length.
-@span(sr, 32) fn d_acct_rlp(a: u64, sr: u64, nonce: u64, bal: u64, code: u64, cc: u64) -> u64 {
+@span(sr, 32) fn d_acct_rlp(a: u64, sr: u64, nonce: Nonce, bal: u64, code: u64, cc: u64) -> u64 {
     let pay = 1024;
     let o = 0;
     o = rlp_put_u64_s(bufaddr(d_tmp), 4096, pay, nonce);
@@ -1202,7 +1202,7 @@ var r_t: u64;
 }
 
 // Leaf value of position i into buf[off ..] (cap bytes): its length.
-@span(buf, cap) fn r_val(buf: u64, cap: u64, off: u64, i: u64) -> u64 {
+@span(buf, cap) fn r_val(buf: u64, cap: u64, off: Off, i: u64) -> u64 {
     if r_t == DA {
         let a = b_aord[i % DA] % DA;
         let n = b_avl[a];
@@ -1308,7 +1308,7 @@ var d_nsr: u64;           // records checked
 // Every storage-root record of block bn against the model (d_ref_root just
 // computed the storage roots of the existing accounts): 0, or the number of
 // records that differ.
-@total fn d_check_sroots(bn: u64) -> u64 {
+@total fn d_check_sroots(bn: R3Close) -> u64 {
     let n = r3_sroot_n(bn);
     if n > 1048576 {
         return 1;

@@ -423,7 +423,7 @@ var rf_gu: [u64; 1024];
 var rf_gl: [u64; 1024];
 var rf_bu: [u64; 1024];
 var rf_bx: [u64; 1024];      // excess blob gas + 1, 0 when the header has none
-var rf_ts: u64;
+var rf_ts: Timestamp;
 var rf_tip: [u64; IMP_MAX_TX];  // rf_rewards: the block's tips, ascending
 var rf_tg: [u64; IMP_MAX_TX];   // and each one's gas
 
@@ -1012,3 +1012,6 @@ fn m_raw_receipts() -> u64 {
     if rq_eq(m, mn, rn_rawReceipts) == 1 { rpc_extra_ret = m_raw_receipts(); return 1; }
     return 0;
 }
+
+unitless m_header_by.by_hash "a 0/1 flag: select the block by hash rather than by number, not a hash";
+unitless m_uncle_by.by_hash "a 0/1 flag: select the block by hash rather than by number, not a hash";

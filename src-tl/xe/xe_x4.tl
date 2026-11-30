@@ -62,8 +62,11 @@ const X4_C_DONE = 64;              // Z: the last sequence number it answered (t
 const X4_C_OP = 128;               // L: X4_OP_* bits
 const X4_C_BLK = 136;              // L: the block's serial (a HOT post and its FIN share it)
 const X4_C_H = 144;                // L: hot transactions, positions 0 .. h - 1
+field X4_C_H: Len;
 const X4_C_N = 152;                // L: the block's transactions (with X4_OP_FIN)
+field X4_C_N: Len;
 const X4_C_BF = 160;               // L: the block's base fee
+field X4_C_BF: GasPrice;
 const X4_C_FEE = 168;              // L: 1 when the kernel's fee part is on (xe_res_fee)
 const X4_C_TXR = 176;              // L: 1: the transactions root too (TL_XE4_TXR)
 const X4_C_CAN = 184;              // L: TL_XE4_CANARY
@@ -295,7 +298,7 @@ fn x4_post(op: u64) -> u64 {
 }
 
 // The 20 bytes at s to the control page's 32-byte field at off (zero padded).
-@span(s, 20) @pre(off <= 4064) fn x4_put20(off: u64, s: u64) -> u64 {
+@span(s, 20) @pre(off <= 4064) fn x4_put20(off: Off, s: u64) -> u64 {
     let d = x4_c32(off);
     store64(d, 0);
     store64(d + 8, 0);
@@ -1025,3 +1028,6 @@ fn x4_zmain(ppid: u64) -> u64 {
     }
     return 0;
 }
+unitless x4_rd.off "a byte offset into the control page, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless x4_wr.off "a byte offset into the control page, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless x4_c32.off "a byte offset into the control page, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";

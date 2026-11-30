@@ -745,7 +745,7 @@ var v3p_s_hit: u64;               // entries taken
 var v3p_s_miss: u64;              // no entry for the key
 var v3p_s_torn: u64;              // the seqlock moved or was odd
 var v3p_s_stale: u64;             // refused by the rule
-var v3p_s_epoch: u64;             // refused: another epoch
+var v3p_s_epoch: Len;             // refused: another epoch
 var v3p_s_notes: u64;
 
 // The shared regions, mapped before any fork (store/v2_delta.tl's v2l_shm),
@@ -1053,3 +1053,7 @@ fn v3p_side_take(i: u64) -> u64 {
     }
     return 0;
 }
+
+unitless v3p_ms "the base of the message-address table (V3P_MB), not milliseconds";
+unitless v3p_epoch "the number of store opens, which tags the prefetch side's entries; not a consensus epoch";
+unitless v3p_open_epoch "opens a new store-open epoch and returns 0, not an epoch";

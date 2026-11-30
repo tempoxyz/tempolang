@@ -895,7 +895,7 @@ session XwBlock {
 }
 
 // The open (or last closed) range's first ring index.
-@total fn xw_off() -> u64 {
+@total fn xw_off() -> Off {
     return xs_boff;
 }
 

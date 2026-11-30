@@ -58,12 +58,13 @@ var wt_tdo: u64;              // bytes of wt_tdata in use
 @capacity(WT_THALF, fatal) var wt_tn: u64;   // witness table entries
 var wt_missing: u64;          // a needed node was not in the witness
 var wt_empty_root: u64;       // 32: keccak(0x80)
+unitless wt_empty_root "the address of keccak(0x80), the empty root of every trie, state and storage alike";
 const WT_NEEDS = 256;         // missing collapse siblings kept per block
 const WT_NEEDB = 16384;       // WT_NEEDS x 64 nibbles
 var wt_need: u64;             // WT_NEEDB: paths of the missing collapse siblings
 var wt_need_l: [u64; WT_NEEDS];   // their path lengths
 var wt_need_t: [u64; WT_NEEDS];   // a tag the caller sets (state_store: account index * 2 + storage)
-var wt_need_len: u64;         // the last one's path length (at wt_need + 64 * (wt_need_n - 1))
+var wt_need_len: Len;         // the last one's path length (at wt_need + 64 * (wt_need_n - 1))
 @capacity(WT_NEEDS, trusted) var wt_need_n: u64;           // missing collapse siblings this block (may exceed WT_NEEDS) // trusted: counts misses past WT_NEEDS on purpose; only the first WT_NEEDS get a slot, guarded at the store
 var wt_debug: u64;
 var wt_gv: u64;               // wt_get result value
@@ -469,6 +470,7 @@ fn wt_resolve(id: u64) -> u64 {
 }
 
 // ---- lookup ----
+unitless wt_trie.root32 "the address of any trie's 32-byte root: the state trie's or an account's storage trie's";
 
 // Value at key (kl nibbles at key, from pos): 1 found (wt_gv, wt_gvl),
 // 0 absent, 2 a node on the path is missing from the witness.
@@ -752,7 +754,7 @@ fn wt_mkext(path: u64, pl: u64, c: u64) -> u64 {
 // ---- hashing ----
 
 // HP-encoded path (pl <= 64 nibbles at path) as an RLP string at buf[off..].
-@span(buf, cap) fn wt_hp(buf: u64, cap: u64, off: u64, path: u64, pl: u64, leaf: u64) -> u64 {
+@span(buf, cap) fn wt_hp(buf: u64, cap: u64, off: Off, path: u64, pl: u64, leaf: u64) -> u64 {
     if pl > 64 || leaf > 1 {
         exit(90);
     }
@@ -825,7 +827,7 @@ fn wt_enc(id: u64, out: u64) -> u64 {
 
 // The reference to node id (embedded RLP under 32 bytes, else 0xa0 ++ keccak)
 // at buf[off..]; returns its length. 0x80 for the empty node.
-@span(buf, cap) @rec(WT_REC) fn wt_ref_d(d: u64, id: u64, buf: u64, cap: u64, off: u64) -> u64 {
+@span(buf, cap) @rec(WT_REC) fn wt_ref_d(d: u64, id: u64, buf: u64, cap: u64, off: Off) -> u64 {
     if id >= WT_MAXN || d == 0 {
         exit(90);
     }

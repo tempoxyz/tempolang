@@ -219,7 +219,7 @@ const ZC_T_CREATED = 5;
 
 // Address element i of the list whose first word is at byte o of the span
 // (base, bn) (20 bytes).
-@total @span(base, bn, return, 20) fn zc_el(base: u64, bn: u64, o: u64, i: u64) -> u64 {
+@total @span(base, bn, return, 20) fn zc_el(base: u64, bn: Len, o: u64, i: u64) -> u64 {
     return mem_sl(base, bn, wadd(o, wadd(wmul(32, i), 12)), 20);
 }
 
@@ -292,7 +292,7 @@ var zc_r: u64;
 
 // Vec<Address>::store at length slot s32 of a20 (FULL: T5+ clears a longer
 // old tail first): the c addresses of the list at byte o of (base, bn).
-@total @span(a20, 20, s32, 32, base, bn) fn zc_store_list(a20: u64, s32: u64, base: u64, bn: u64, o: u64, c: u64) -> u64 {
+@total @span(a20, 20, s32, 32, base, bn) fn zc_store_list(a20: u64, s32: u64, base: u64, bn: Len, o: u64, c: u64) -> u64 {
     if c > ZF_FUEL {
         rt_fatal(97);                           // unreachable: zc_list bounds every list
         return 0;
@@ -362,7 +362,7 @@ var zc_r: u64;
 
 // Read-modify-write of nb bytes (value val, big-endian at byte index off)
 // of slot 'slot' of a20.
-@total @span(a20, 20) fn zc_put(a20: u64, slot: u64, off: u64, nb: u64, val: u64) -> u64 {
+@total @span(a20, 20) fn zc_put(a20: u64, slot: u64, off: Off, nb: u64, val: u64) -> u64 {
     if off > 32 || nb > 8 || nb > 32 - off {
         rt_fatal(97);                   // unreachable: callers name fixed fields
         return 0;
@@ -389,7 +389,7 @@ var zc_r: u64;
 }
 
 // The same for a 20-byte address at bytes off..off+19.
-@total @span(a20, 20, x20, 20) fn zc_put_addr(a20: u64, slot: u64, off: u64, x20: u64) -> u64 {
+@total @span(a20, 20, x20, 20) fn zc_put_addr(a20: u64, slot: u64, off: Off, x20: u64) -> u64 {
     if off > 12 {
         rt_fatal(97);                   // unreachable: callers name fixed fields
         return 0;
@@ -1154,3 +1154,6 @@ var zc_r: u64;
     np_out_len = 64;
     return NP_OK;
 }
+
+unitless zc_sift.root "the heap index of the subtree's top record, not a trie root";
+unitless zc_evp.off "a byte offset kept u64: tl0c inlines this small helper and binds a constant argument only to a parameter spelled u64 (gen.tl il_pu64), so a unit here would change the code";

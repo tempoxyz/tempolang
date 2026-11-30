@@ -93,7 +93,10 @@ var xpm_lvn: u64;                 // r3p_leaves: entries written
 // deepest branch it passed above d, so the next walk under the same prefix
 // starts there. xpm_cst: the trie's st, xpm_cown its owner (the root
 // lookup's cache).
-var xpm_croot: u64;
+// A memory trie node's id (store/mpt_mem.tl's, mm_at's argument): here a
+// trie's root node, never the address of a 32-byte root hash.
+unit XpmNode;
+var xpm_croot: XpmNode;
 var xpm_cgen: u64;
 var xpm_cok: u64;             // 1: the walk cache is set
 var xpm_cn: u64;              // the branch
@@ -102,7 +105,7 @@ var xpm_ck: [u8; 64];         // the key it was reached by, a nibble a byte
 var xpm_rok: u64;             // 1: the root cache is set
 var xpm_rst: u64;
 var xpm_rgen: u64;
-var xpm_rroot: u64;
+var xpm_rroot: XpmNode;
 var xpm_rown: [u64; 4];
 var xpm_canary: u64;              // tests: 1 a NODE answer's reference off by a bit, 2 a small branch answered as NODE (keccak of its inline encoding)
 // counters of this process: 0 sums, 1 NODE answers, 2 LEAF, 3 EMPTY,
@@ -451,7 +454,7 @@ fn xpm_lcp(p: u64) -> u64 {
 // Branch n (its bytes s) at depth p on the walk from root: the walk cache.
 // A new branch's 16 children are loaded together once, so the misses of
 // the questions about them that follow overlap here.
-@span(s, MM_NB) fn xpm_keep(root: u64, n: u64, p: u64, s: u64) -> u64 {
+@span(s, MM_NB) fn xpm_keep(root: XpmNode, n: u64, p: u64, s: u64) -> u64 {
     if xpm_cok == 1 && xpm_cn == n && xpm_cgen == st_tgen {
         return 0;
     }
@@ -478,7 +481,7 @@ fn xpm_lcp(p: u64) -> u64 {
 }
 
 // The walk cache after xpm_find(root, ..): the last branch it passed.
-fn xpm_kept(root: u64) -> u64 {
+fn xpm_kept(root: XpmNode) -> u64 {
     if xpm_kn != 0 {
         xpm_keep(root, xpm_kn, xpm_kp, xpm_node(xpm_kn));
         xpm_kn = 0;
@@ -684,3 +687,4 @@ fn xpm_kept(root: u64) -> u64 {
 @span(owner, 32, key, 32) fn r3p_cnt(st: u64, owner: u64, key: u64, d: u64) -> u64 {
     return 0;
 }
+unitless xpm_pack.off "a byte offset into out, left plain: its callers pass the literal 0 and tl0c folds that constant into the inlined body only for a u64 parameter, so an Off here changes the ELF";

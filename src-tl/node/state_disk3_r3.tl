@@ -83,9 +83,9 @@ var d3s_up: u64;                   // 1: r3 runs and roots
 var d3s_nw: u64;
 var d3s_inl: u64;
 var d3s_flush: u64;
-var d3s_epoch: u64;
+var d3s_epoch: Len;
 var d3s_fins: u64;                 // finalizations since r3 (re)started
-var d3s_bn: u64;                   // r3's next close
+var d3s_bn: R3Close;                   // r3's next close
 var d3s_top: u64;                  // r3's position: its top slot (V3T_NONE: the head)
 var d3s_p: [u64; 1040];            // the path to it, oldest first
 @range(1041) var d3s_np: u64;
@@ -129,7 +129,7 @@ var d3s_m_on: [u8; 40] = "state_disk3: r3 roots, workers ";
 var d3s_m_err: [u8; 40] = "\nstate_disk3: r3 failed, error ";
 var d3s_m_fin: [u8; 64] = "\nstate_disk3: r3's root differs from the sealed one at block ";
 // counters
-var d3s_n_roots: u64;
+var d3s_n_roots: Len;
 var d3s_n_live: u64;
 var d3s_n_sync: u64;
 var d3s_n_skeys: u64;
@@ -141,7 +141,7 @@ var d3s_n_krefused: u64;
 var d3s_ns: u64;
 var d3s_srs: [u8; 75497472];       // storage roots for v2 (V2G_SRCAP records of V2G_SRE bytes: r3_sroot_get's layout)
 var d3s_ctop: u64;                 // the position at r3's last close (d3_top then)
-var d3s_cbn: u64;                  // that close's number
+var d3s_cbn: R3Close;                  // that close's number
 var d3s_m_sr: [u8; 80] = "\nstate_disk3: r3's storage roots disagree with the store at block ";
 
 // The number after key (kn bytes, its '=' included) in the environment
@@ -972,7 +972,7 @@ var d3s_m_xr: [u8; 32] = "state_disk3: r3 restart ";
 }
 
 // The root of close bn made early (node/state_disk3.tl state_root_pre).
-@span(out32, 32) fn d3s_take_pre(bn: u64, out32: u64) -> u64 {
+@span(out32, 32) fn d3s_take_pre(bn: R3Close, out32: u64) -> u64 {
     d3s_take(bn, out32);
     d3s_ns = wadd(d3s_ns, wsub(r3s_now(), d3s_pt0));
     return 0;
@@ -983,7 +983,7 @@ var d3s_m_xr: [u8; 32] = "state_disk3: r3 restart ";
 // number, for d3s_take. A root the pipeline deferred is collected first
 // when r3 restarts (a restart forgets its roots) or the close is 32 past
 // it (r3 keeps the last 64).
-fn d3s_post() -> u64 {
+fn d3s_post() -> R3Close {
     d3_owner();
     let dch = 0;
     if d3x_on == 1 {
@@ -1026,7 +1026,7 @@ fn d3s_post() -> u64 {
 
 // Root bn (a close d3s_post made) into out32, waiting while r3's workers
 // root it; r3 failed: exit 74.
-@span(out32, 32) fn d3s_take(bn: u64, out32: u64) -> u64 {
+@span(out32, 32) fn d3s_take(bn: R3Close, out32: u64) -> u64 {
     let e = r3_root(bn, out32);
     if e != 0 {
         return d3s_fail(e);
@@ -1041,7 +1041,7 @@ var d3s_pt0: u64;                  // d3s_post's close time (ns)
 // the close before) into d3s_srs as v2 takes them (store/v2_wal.tl
 // v2_finalize_given's srs: hashed owner | storage root | exists): their
 // bytes, or D3_NONE when the export is gone or overflowed.
-fn d3s_give(bn: u64) -> u64 {
+fn d3s_give(bn: R3Close) -> u64 {
     let n = r3_sroot_n(bn);
     if n == R3_SR_NONE || n > V2G_SRCAP {
         return D3_NONE;
@@ -1268,7 +1268,7 @@ var d3s_bkready: u64;
 
 // r3's records of close bn into the arena at off, when they fit in room
 // bytes: their bytes, or 0 (gone, overflowed, or no room).
-fn d3s_bk_copy(bn: u64, off: u64, room: u64) -> u64 {
+fn d3s_bk_copy(bn: R3Close, off: u64, room: u64) -> u64 {
     if d3s_bka == 0 {
         return 0;
     }
@@ -1293,7 +1293,7 @@ fn d3s_bk_copy(bn: u64, off: u64, room: u64) -> u64 {
 
 // Block's records (n bytes at off in the arena) pending for its next
 // finalization; n 0 clears any left pending.
-fn d3s_bk_hand(block: u64, off: u64, n: u64) -> u64 {
+fn d3s_bk_hand(block: BlockNum, off: u64, n: Len) -> u64 {
     if n == 0 || d3s_bka == 0 || off > D3S_BKA || n > D3S_BKA - off {
         d3s_n_bkx = wadd(d3s_n_bkx, 1);
         return v2g_buckets(block, bufaddr(d3s_k), 0);
@@ -1308,7 +1308,7 @@ fn d3s_bk_hand(block: u64, off: u64, n: u64) -> u64 {
 
 // Kept slot x's records copied from close bn into the arena's ring, after
 // the kept chain's (x not yet on it; w 0: none).
-fn d3s_bk_keep(x: u64, bn: u64, w: u64) -> u64 {
+fn d3s_bk_keep(x: u64, bn: R3Close, w: u64) -> u64 {
     if x >= D3_OV {
         return 0;
     }
@@ -1431,3 +1431,8 @@ fn d3s_report() -> u64 {
     }
     return d3s_ns;
 }
+
+unitless d3s_aput.nonce "the account nonce, kept u64: callers pass the literal 0 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+unitless d3s_bkat.off "an arena offset, kept u64: callers pass 0 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+unitless d3s_bk_copy.off "an arena offset, kept u64: callers pass 0 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+unitless d3s_bk_hand.off "an arena offset, kept u64: callers pass 0 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";

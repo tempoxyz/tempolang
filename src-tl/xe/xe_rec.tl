@@ -39,14 +39,21 @@ const XR_SZ = 256;
 const XR_IDX = 0;            // u32 sender_idx, u32 recip_idx
 const XR_COLF = 8;           // u16 token_col, u16 fee_col, u32 flags
 const XR_GAS = 16;
+field XR_GAS: Gas;
 const XR_VB = 24;
+field XR_VB: Timestamp;
 const XR_MAXFEE = 32;
+field XR_MAXFEE: GasPrice;
 const XR_PRIO = 40;
+field XR_PRIO: GasPrice;
 const XR_AMT = 48;           // low 64 bits; the high 64 at 56
 const XR_POS = 64;
+field XR_POS: Off;
 const XR_LEN = 72;           // u32 raw_len, u32 intrinsic gas
 const XR_RAW = 80;
+field XR_RAW: Off;
 const XR_VA = 88;
+field XR_VA: Timestamp;
 const XR_HASH = 96;
 const XR_REPLAY = 128;
 const XR_SEEN = 160;
@@ -111,7 +118,7 @@ const XR_NOCOL = 65535;
 }
 
 @insns(15)
-@total @span(r, XR_SZ) fn xr_raw_len(r: u64) -> u64 {
+@total @span(r, XR_SZ) fn xr_raw_len(r: u64) -> Len {
     return load64(r + XR_LEN) & 4294967295;
 }
 
@@ -134,7 +141,8 @@ const XR_NOCOL = 65535;
 }
 
 @insns(26)
-@total @span(r, XR_SZ) fn xr_set_len(r: u64, raw_len: u64, igas: u64) -> u64 {
+@total @span(r, XR_SZ) fn xr_set_len(r: u64, raw_len: Len, igas: u64) -> u64 {
     store64(r + XR_LEN, (raw_len & 4294967295) | ((igas & 4294967295) << 32));
     return 0;
 }
+unitless xr_set_len "a setter: its result is a status (0), not a length; raw_len is a Len, and igas, the intrinsic gas, stays u64 since callers pass the constant 0 and tl0c's inliner folds a constant only into a u64 parameter (tl0c/gen.tl il_pu64), so a Gas there changes the node ELF";

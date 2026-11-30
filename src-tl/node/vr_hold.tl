@@ -30,10 +30,10 @@ var vr_hold_us: u64;               // time held, before the current hold (us)
 var vrh_k: [u8; 24] = "TL_RPC_HOLD_READY=";
 var vrh_rn: u64;                   // TL_RPC_HOLD_READY (0: the whole pending subpool against TL_RPC_HOLD)
 var vrh_inf: u64;                  // the last in-flight count read (vrh_rd)
-var vrh_inf_ms: u64;               // and when it was counted
+var vrh_inf_ms: Millis;               // and when it was counted
 
 // The in-flight count and its time, as published (node/val_glue.tl vg_inf_pub).
-@total fn vrh_rd(inf: u64, at_ms: u64) -> u64 {
+@total fn vrh_rd(inf: u64, at_ms: Millis) -> u64 {
     vrh_inf = inf;
     vrh_inf_ms = at_ms;
     return 0;
@@ -41,7 +41,7 @@ var vrh_inf_ms: u64;               // and when it was counted
 
 // The count vr_hold_tick compares at now_ms: the ready count with
 // TL_RPC_HOLD_READY, else pend; and its threshold (total: TL_RPC_HOLD).
-@total fn vrh_cnt(pend: u64, now_ms: u64) -> u64 {
+@total fn vrh_cnt(pend: u64, now_ms: Millis) -> u64 {
     if vrh_rn == 0 {
         return pend;
     }
@@ -57,7 +57,7 @@ var vrh_inf_ms: u64;               // and when it was counted
 
 // The count the hold compares: pend less inf when inf (counted at at_ms) is
 // fresh at now_ms and at most pend, else pend.
-@total fn vrh_count(pend: u64, inf: u64, at_ms: u64, now_ms: u64) -> u64 {
+@total fn vrh_count(pend: u64, inf: u64, at_ms: Millis, now_ms: Millis) -> u64 {
     if at_ms == 0 || now_ms < at_ms || now_ms - at_ms > VRH_STALE_MS || inf > pend {
         return pend;
     }

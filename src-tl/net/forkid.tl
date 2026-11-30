@@ -13,11 +13,15 @@
 // FI_STALE | FI_INCOMPAT: EIP-2124's rules for a remote (hash, next)
 // against the local forks (geth's forkid.newFilter, reth's ForkFilter).
 
+// An EIP-2124 FORK_HASH: a CRC-32 value (fi_crc), compared and sent as
+// 4 bytes; not the address of a 32-byte hash.
+unit ForkHash;
+
 var fi_tab: [u64; 256];
 var fi_ready: u64;
 var fi_blocks: [u64; 64];
 @range(64) var fi_nb: u64;
-var fi_times: [u64; 64];
+var fi_times: [Timestamp; 64];
 @range(64) var fi_nt: u64;
 var fi_next: u64;
 var fi_be: [u8; 8];
@@ -141,7 +145,7 @@ fn fi_add_block(v: u64) -> u64 {
     return 0;
 }
 
-fn fi_add_time(v: u64) -> u64 {
+fn fi_add_time(v: Timestamp) -> u64 {
     let n = fi_ins(1, fi_nt, v);
     if n > 64 {
         rt_fatal(70);
@@ -160,7 +164,7 @@ fn fi_upd(crc: u64, v: u64) -> u64 {
     return fi_crc(fi_be, 8, crc);
 }
 
-@span(genesis, 32) fn fi_compute(genesis: u64, gtime: u64, head: u64, htime: u64) -> u64 {
+@span(genesis, 32) fn fi_compute(genesis: u64, gtime: Timestamp, head: BlockNum, htime: u64) -> ForkHash {
     let h = fi_crc(genesis, 32, 0);
     fi_next = 0;
     let nb = fi_nb;
@@ -195,14 +199,14 @@ const FI_OK = 0;
 const FI_STALE = 1;
 const FI_INCOMPAT = 2;
 
-var fi_hs: [u64; 129];
+var fi_hs: [ForkHash; 129];
 var fi_fs: [u64; 129];
 var fi_tm: [u64; 129];
 
 // fi_hs[0..=k] = the hash after each fork (fi_hs[0] the genesis'),
 // fi_fs[i] = fork i's activation (1-based), fi_tm[i] = 1 for a timestamp
 // fork; returns k.
-@span(genesis, 32) fn fi_all(genesis: u64, gtime: u64) -> u64 {
+@span(genesis, 32) fn fi_all(genesis: u64, gtime: Timestamp) -> u64 {
     let h = fi_crc(genesis, 32, 0);
     fi_hs[0] = h;
     let nb = fi_nb;
@@ -239,7 +243,7 @@ var fi_tm: [u64; 129];
     return k;
 }
 
-fn fi_passed(i: u64, head: u64, htime: u64) -> u64 {
+fn fi_passed(i: u64, head: BlockNum, htime: Timestamp) -> u64 {
     if i >= 129 {
         // the array index trapped
         rt_fatal(70);
@@ -251,7 +255,7 @@ fn fi_passed(i: u64, head: u64, htime: u64) -> u64 {
     return fi_fs[i] <= head;
 }
 
-@span(genesis, 32) fn fi_validate(genesis: u64, gtime: u64, head: u64, htime: u64, rhash: u64, rnext: u64) -> u64 {
+@span(genesis, 32) fn fi_validate(genesis: u64, gtime: Timestamp, head: BlockNum, htime: Timestamp, rhash: ForkHash, rnext: u64) -> u64 {
     let k = fi_all(genesis, gtime);
     if k > 128 {
         rt_fatal(70);
@@ -301,4 +305,6 @@ fn fi_passed(i: u64, head: u64, htime: u64) -> u64 {
     return FI_INCOMPAT;
 }
 
+unitless fi_add_time "returns a status (0), not a time; its parameter v is the fork's activation Timestamp";
+unitless fi_compute.htime "seconds that callers derive inline from a Millis clock (tests/net_dpeers.tl passes sk_now_ms() / 1000), a conversion a unit cannot follow; fi_validate and fi_passed take it as a Timestamp";
 @deterministic;

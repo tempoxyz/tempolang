@@ -76,7 +76,7 @@ var sn_tmp: u64;       // arena 4096: path.tmp
 var sn_lpath: u64;     // arena 4096: the snapshot to load
 var sn_scr: u64;       // arena 256
 var sn_st: [u8; 144];  // struct stat (sn_fsize)
-var sn_epoch_len: u64; // from the last snap_load
+var sn_epoch_len: Len; // from the last snap_load
 var sn_par: u64;       // the U line's workers: tries built in that many processes
 var sn_split: u64;     // and its split size (0: the default)
 var sn_w: [u8; 160] = "snapshot snapshot_load bytes accounts slots codes us snapshot_root ok bad write_fail read_fail root yoff trie_us workers image image_fail ";
@@ -229,7 +229,7 @@ world snap_disk { disk: sn_open, sn_close, sn_commit, sn_fsize, sn_pread, sn_wri
 // The n bytes at p written to fd whole (write(2), or pwrite(2) at file
 // offset off when at is 1), retried on EINTR and short writes: 0 ok, 1
 // failed.
-@total @span(p, n) fn sn_write(fd: u64, p: u64, n: u64, at: u64, off: u64) -> u64 {
+@total @span(p, n) fn sn_write(fd: u64, p: u64, n: u64, at: u64, off: Off) -> u64 {
     let k = 0;
     let it = 0;
     while k < n && it < 1073741824 fuel 1073741824 {
@@ -288,7 +288,7 @@ world snap_disk { disk: sn_open, sn_close, sn_commit, sn_fsize, sn_pread, sn_wri
 
 // mmap(2) MAP_PRIVATE | MAP_FIXED of len bytes of fd at file offset fo
 // over the region's len bytes at a: a, or a negative errno.
-@total @span(a, len) fn sn_map_at(a: u64, len: u64, fd: u64, fo: u64) -> u64 {
+@total @span(a, len) fn sn_map_at(a: u64, len: Len, fd: u64, fo: u64) -> u64 {
     return syscall6(9, a, len, 3, 18, fd, fo);
 }
 
@@ -550,7 +550,7 @@ fn sn_kept_path() -> u64 {
 
 // The header (sn_buf, before any body) of a snapshot (kind 0) or delta
 // (kind 3) of the last committed block.
-fn sn_header(epoch_len: u64, na: u64, ns: u64, nc: u64, kind: u64) -> u64 {
+fn sn_header(epoch_len: Len, na: u64, ns: u64, nc: u64, kind: u64) -> u64 {
     let h = sn_b();
     let i = 0;
     while i < SN_HDR fuel SN_HDR {
@@ -595,7 +595,7 @@ fn sn_header(epoch_len: u64, na: u64, ns: u64, nc: u64, kind: u64) -> u64 {
     return 0;
 }
 
-fn sn_full_body(epoch_len: u64) -> u64 {
+fn sn_full_body(epoch_len: Len) -> u64 {
     let na = 0;
     let ns = 0;
     let i = 0;
@@ -647,7 +647,7 @@ fn sn_full_body(epoch_len: u64) -> u64 {
     return 0;
 }
 
-fn snap_write(epoch_len: u64) -> u64 {
+fn snap_write(epoch_len: Len) -> u64 {
     imp_st_mark(ST_COMMIT);
     sn_init();
     sf_init();
@@ -1064,7 +1064,7 @@ fn sn_bits(s: u64, n: u64) -> u64 {
     return c;
 }
 
-fn sn_delta_body(epoch_len: u64) -> u64 {
+fn sn_delta_body(epoch_len: Len) -> u64 {
     let na = sn_bits(0, st_an);
     let ns = sn_bits(1, st_sn);
     sn_header(epoch_len, na, ns, wsub(st_cn, st_trk_cn), 3);
@@ -1339,7 +1339,7 @@ fn sn_rlen(i: u64, u: u64) -> u64 {
     return 1;
 }
 
-fn snap_image_write(epoch_len: u64) -> u64 {
+fn snap_image_write(epoch_len: Len) -> u64 {
     imp_st_mark(ST_COMMIT);
     sn_init();
     sf_init();
@@ -1437,7 +1437,7 @@ fn snap_image_write(epoch_len: u64) -> u64 {
 // zero there already, SEEK_DATA / SEEK_HOLE); 0 ok.
 // An off past 2^62 or n past 2^62 is refused (1): file offsets are below
 // 2^63, and the walk's own offsets then never wrap.
-@span(p, n) fn sn_pread_data(fd: u64, p: u64, n: u64, off: u64) -> u64 {
+@span(p, n) fn sn_pread_data(fd: u64, p: u64, n: u64, off: Off) -> u64 {
     if off >= 4611686018427387904 || n >= 4611686018427387904 {
         return 1;
     }
@@ -1544,3 +1544,6 @@ fn sn_load_image(fd: u64, t0: u64) -> u64 {
     return sn_loaded(sh, ok, st_an, st_sn, st_cn, size, t0, 0, 1);
 }
 
+
+unitless sn_pread.off "a file offset, kept u64: this one-line pread(2) wrapper is inlined, and tl0c binds a literal or lone-local argument only to a parameter spelled u64 (a unit here changes the ELF)";
+unitless sn_commit.off "the file size to truncate to (ftruncate's length); kept u64: this small helper is inlined, and tl0c binds a literal or lone-local argument only to a parameter spelled u64 (a unit here changes the ELF)";

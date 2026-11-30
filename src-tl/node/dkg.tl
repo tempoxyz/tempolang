@@ -81,8 +81,8 @@ var dkg_reason: u64;
 var dkg_ran: u64;        // 1: V2 was initialized at the parent, the outcome compared
 var dkg_cap: u64;        // 1: unavailable because a cap was hit, not a state read
 // The decoded outcome (offsets into the extra data).
-var dkg_epoch: u64;
-var dkg_ep_len: u64;     // bytes of the epoch varint
+var dkg_epoch: Epoch;
+var dkg_ep_len: Len;     // bytes of the epoch varint
 var dkg_np: u64;         // next players
 var dkg_np_cnt_at: u64;  // offset of their count
 var dkg_np_at: u64;      // offset of their first key
@@ -535,7 +535,7 @@ var dkg_set_at: u64;     // dkg_set: offset of the first key
 // dkg_keys / dkg_exp_n (sorted, deduplicated) and dkg_next_full; 3 when V2
 // is not initialized as of number - 1; DKG_REJECT (state) or
 // DKG_UNAVAILABLE.
-fn dkg_config(number: u64) -> u64 {
+fn dkg_config(number: BlockNum) -> u64 {
     let s = dkg_w(0);
     let v = dkg_w(1);
     dkg_u64_32(s, 0);
@@ -778,7 +778,7 @@ fn dkg_rawload(d: u64, a: u64) -> u64 {
 }
 
 // OnchainDkgOutcome::decode of extra[0..len]: 0, or 1 on any error.
-@span(extra, len) fn dkg_decode(extra: u64, len: u64) -> u64 {
+@span(extra, len) fn dkg_decode(extra: u64, len: Len) -> u64 {
     dkg_init();
     dkg_cp = 0;
     dkg_cerr = 0;
@@ -871,7 +871,7 @@ fn dkg_rawload(d: u64, a: u64) -> u64 {
 
 // ---- the check -------------------------------------------------------------
 
-@span(extra, extra_len) fn dkg_boundary_check(number: u64, epoch_len: u64, extra: u64, extra_len: u64) -> u64 {
+@span(extra, extra_len) fn dkg_boundary_check(number: BlockNum, epoch_len: Len, extra: u64, extra_len: Len) -> u64 {
     dkg_init();
     dkg_reason = 0;
     dkg_ran = 0;
@@ -985,7 +985,7 @@ var dkg_mk: [u8; 64];            // pk32 || pad(3): pubkey_to_index's key preima
     return 0;
 }
 
-@span(pk32, 32, out20, 20) fn dkg_fee_recipient(number: u64, pk32: u64, out20: u64) -> u64 {
+@span(pk32, 32, out20, 20) fn dkg_fee_recipient(number: BlockNum, pk32: u64, out20: u64) -> u64 {
     dkg_v2_init();
     dkg_reason = 0;
     dkg_cap = 0;

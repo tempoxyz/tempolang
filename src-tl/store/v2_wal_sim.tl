@@ -43,7 +43,7 @@ var v2wd_ctr: u64;
     return 0;
 }
 
-@total @span(dst, n) fn v2wd_read(off: u64, dst: u64, n: u64) -> u64 {
+@total @span(dst, n) fn v2wd_read(off: Off, dst: u64, n: u64) -> u64 {
     if off > v2d_resv || n > v2d_resv - off || v2d_resv > sd_size {
         return 1;
     }
@@ -51,7 +51,7 @@ var v2wd_ctr: u64;
     return 0;
 }
 
-@total @span(src, n) fn v2wd_write(off: u64, src: u64, n: u64) -> u64 {
+@total @span(src, n) fn v2wd_write(off: Off, src: u64, n: u64) -> u64 {
     if off > v2d_resv || n > v2d_resv - off || v2d_resv > sd_size {
         return 1;
     }
@@ -148,3 +148,5 @@ const V2WD_RUN = 18446744073709551615;
 @total fn v2wd_nap(us: u64) -> u64 {
     return 0;
 }
+
+unitless v2wd_nonce "a random WAL id (a counter's mix), not an account nonce";

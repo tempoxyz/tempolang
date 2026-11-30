@@ -820,3 +820,5 @@ fn main() -> u64 {
     flush();
     return 0;
 }
+
+unitless b_put_ms "prints nanoseconds as milliseconds and returns 0, not a time";

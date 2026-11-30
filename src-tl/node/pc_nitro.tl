@@ -42,7 +42,7 @@ var zv_proofn: u64;
 @range(ZV_MAX_DOC) var zv_pay: u64;
 @range(ZV_MAX_PAYLOAD) var zv_pay_n: u64;
 @range(ZV_MAX_DOC) var zv_sig: u64;
-var zv_ts: u64;
+var zv_ts: Millis;
 @range(ZV_MAX_DOC) var zv_cert: u64;
 @range(ZV_MAX_DOC) var zv_cert_n: u64;
 @capacity(ZV_MAX_CA, drop) var zv_ncab: u64;
@@ -158,7 +158,7 @@ fn zv_utf8(o: u64, n: u64) -> u64 {
 }
 
 // The proof's slices (a, an) and (b, bn) are equal.
-@total fn zv_eqd(a: u64, an: u64, b: u64, bn: u64) -> u64 {
+@total fn zv_eqd(a: u64, an: u64, b: u64, bn: Len) -> u64 {
     if an != bn {
         return 0;
     }
@@ -639,7 +639,7 @@ var dr_tag: u64;
 
 // Unix seconds of a UTCTime / GeneralizedTime content (Z form), or TP_MAX
 // (der's DateTime: years from 1970).
-@pre(p <= ZV_MAX_DOC && n <= ZV_MAX_DOC) fn zv_time(tag: u64, p: u64, n: u64) -> u64 {
+@pre(p <= ZV_MAX_DOC && n <= ZV_MAX_DOC) fn zv_time(tag: u64, p: u64, n: u64) -> Timestamp {
     let y = 0;
     let q = p;
     if tag == 0x17 && n == 13 {
@@ -1272,7 +1272,7 @@ fn zv_attest() -> u64 {
 
 // The proof's pn bytes at src (the call input past the proof's offset,
 // len bytes) into zv_doc; its length, or 0 when it does not fit.
-@span(src, len) fn zv_cpin(src: u64, len: u64, pn: u64) -> u64 {
+@span(src, len) fn zv_cpin(src: u64, len: Len, pn: u64) -> u64 {
     if pn > len {
         return 0;
     }
@@ -1326,3 +1326,4 @@ fn zv_attest() -> u64 {
     }
     return NP_OK;
 }
+unitless zv_name.len "a byte length kept u64: tl0c inlines this small helper and binds a constant argument only to a parameter spelled u64 (gen.tl il_pu64), so a unit here would change the code";

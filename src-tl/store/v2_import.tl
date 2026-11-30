@@ -228,11 +228,11 @@ world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait,
     return fd;
 }
 
-@trusted("raw syscall: pread64(fd) of at most n bytes at off into the n-byte span dst") @span(dst, n) fn v2i_pread1(fd: u64, dst: u64, n: u64, off: u64) -> u64 {
+@trusted("raw syscall: pread64(fd) of at most n bytes at off into the n-byte span dst") @span(dst, n) fn v2i_pread1(fd: u64, dst: u64, n: u64, off: Off) -> u64 {
     return syscall6(17, fd, dst, n, off, 0, 0);
 }
 
-@trusted("raw syscall: pwrite64(fd) of at most n bytes of the n-byte span src at off") @span(src, n) fn v2i_pwrite1(fd: u64, src: u64, n: u64, off: u64) -> u64 {
+@trusted("raw syscall: pwrite64(fd) of at most n bytes of the n-byte span src at off") @span(src, n) fn v2i_pwrite1(fd: u64, src: u64, n: u64, off: Off) -> u64 {
     return syscall6(18, fd, src, n, off, 0, 0);
 }
 
@@ -250,7 +250,7 @@ world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait,
 }
 
 // n bytes at off of fd into dst: 0, or 1 on a short read or an error.
-@span(dst, n) fn v2i_pread(fd: u64, dst: u64, n: u64, off: u64) -> u64 {
+@span(dst, n) fn v2i_pread(fd: u64, dst: u64, n: u64, off: Off) -> u64 {
     let k = 0;
     let t = 0;
     while k < n && t < 1048576 fuel 1048576 {
@@ -270,7 +270,7 @@ world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait,
     return 0;
 }
 
-@span(src, n) fn v2i_pwrite(fd: u64, src: u64, n: u64, off: u64) -> u64 {
+@span(src, n) fn v2i_pwrite(fd: u64, src: u64, n: u64, off: Off) -> u64 {
     let k = 0;
     let t = 0;
     while k < n && t < 1048576 fuel 1048576 {
@@ -356,7 +356,7 @@ fn v2i_off_at(w: u64, r: u64, p: u64) -> u64 {
     return i * 8;
 }
 
-fn v2i_off(w: u64, r: u64, p: u64) -> u64 {
+fn v2i_off(w: u64, r: u64, p: u64) -> Off {
     let o = v2i_off_at(w, r, p);
     if v2i_offs == 0 {
         exit(V2I_HALT);
@@ -600,7 +600,7 @@ fn v2i_pgks(i: u64, w: u64, v: u64) -> u64 {
 
 // The dump's block header at off into v2i_hdr: its pair count (the header
 // is checked by datadir_import.tl's dd_sb_validate before the import).
-fn v2i_header(off: u64) -> u64 {
+fn v2i_header(off: Off) -> u64 {
     if v2i_pread(v2i_dfd, mpt_sl(bufaddr(v2i_hdr), 64, 0, 40), 40, off) != 0 {
         return v2i_halt(V2I_HALT + 2);
     }
@@ -1643,9 +1643,11 @@ var v2i_sfx: [u8; 8] = ".spool.";
     return v2i_entries;
 }
 
-@total fn v2i_time(i: u64) -> u64 {
+@total fn v2i_time(i: u64) -> Millis {
     if i >= 8 {
         return 0;
     }
     return v2i_t[i];
 }
+
+unitless v2i_root "the base of the shared table of 32-byte roots (V2I_RTB), indexed; not one root";

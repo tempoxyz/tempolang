@@ -930,7 +930,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
 var enc_plen: [u64; POOL];
 
 // Encoded size of the RLP string of the n bytes at a (enc_str).
-@total @span(a, n) fn str_len(a: u64, n: u64) -> u64 {
+@total @span(a, n) fn str_len(a: u64, n: u64) -> Len {
     if n == 1 && load8(a) < 0x80 {
         return 1;
     }
@@ -938,7 +938,7 @@ var enc_plen: [u64; POOL];
 }
 
 // Encoded size of tree_enc's output for the item at p.
-@total @rec(TREE_DEP) @span(p, n) fn tree_len(dep: u64, p: u64, n: u64) -> u64 {
+@total @rec(TREE_DEP) @span(p, n) fn tree_len(dep: u64, p: u64, n: u64) -> Len {
     if dep == 0 {
         exit(72);                       // never: tree_check bounds the depth
     }
@@ -976,7 +976,7 @@ var enc_plen: [u64; POOL];
 
 // Encoded size of slot i (what enc_field writes); a list's payload length
 // goes to enc_plen.
-@total @rec(DEC_DEP) fn enc_len(dep: u64, i: u64) -> u64 {
+@total @rec(DEC_DEP) fn enc_len(dep: u64, i: u64) -> Len {
     if dep == 0 || i >= POOL {
         exit(72);                       // never: pool trees nest under DEC_DEP
     }
@@ -1049,7 +1049,7 @@ var enc_plen: [u64; POOL];
 // A header for a payload of len bytes at wp, written straight to the buffer
 // (enc_field2 checked the room first, enc_at halts past it; no fault:
 // enc_field2 runs none).
-@total fn enc_put_hdr(base: u64, len: u64) -> u64 {
+@total fn enc_put_hdr(base: u64, len: Len) -> u64 {
     if base > 0xc0 {
         exit(72);                       // never: 0x80 or 0xc0
     }
@@ -1172,3 +1172,4 @@ var enc_plen: [u64; POOL];
     return enc_put(DEC_DEP, i);
 }
 
+unitless dec_txl_off "a packed span word: the offset from the list payload << 24 | the length, neither one offset nor one length";

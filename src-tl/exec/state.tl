@@ -760,7 +760,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
     return sx_code[i];
 }
 
-@total @pre(i < SX_MAXA) fn acct_code_len(i: u64) -> u64 {
+@total @pre(i < SX_MAXA) fn acct_code_len(i: u64) -> Len {
     return sx_clen[i];
 }
 
@@ -1624,3 +1624,9 @@ fn sx_tx_end() -> u64 {
     }
     return 0;
 }
+unitless sx_ahash "the address of the account hash table (SX_AMASK + 1 bucket words of account indexes), not a hash";
+unitless sx_shash "the address of the storage-entry hash table (SX_SMASK + 1 bucket words of entry indexes), not a hash";
+unitless sx_thash "the address of the transient-storage hash table (SX_TMASK + 1 bucket words of entry indexes), not a hash";
+unitless sx_ts "the address of the transient-storage entry table (SX_MAXT entries of SX_TE bytes), not a timestamp";
+unitless acct_set_nonce "a setter whose result is always 0, not a nonce; its nonce parameter is a Nonce";
+unitless sx_set_nonce "a setter whose result is always 0, not a nonce; its nonce parameter is a Nonce";

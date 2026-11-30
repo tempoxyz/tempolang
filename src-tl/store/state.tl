@@ -15,6 +15,7 @@
 const ST_A_ADDR = 0;      // table key: the address, zero padded to 32
 const ST_A_EXISTS = 32;
 const ST_A_NONCE = 40;
+field ST_A_NONCE: Nonce;
 const ST_A_BAL = 48;      // 32
 const ST_A_CH = 80;       // 32
 const ST_A_CC = 112;      // 32: TIP-1108 config commitment, zero when none
@@ -140,7 +141,7 @@ var st_tmp: u64;      // scratch (st_tb, for the store backends)
 var st_kempty: u64;   // keccak("") (st_keb)
 var st_tb: [u8; 4096];
 var st_keb: [u8; 32];
-var st_root: u64;     // cached root (st_rootb, for the store backends)
+var st_root: StateRoot;     // cached root (st_rootb, for the store backends)
 var st_rootb: [u8; 32];
 var st_nibb: [u8; 64];
 var st_erb: [u8; 32];    // mpt_eroot, the empty trie's root
@@ -155,7 +156,7 @@ var st_tgen: u64;     // bumped whenever the tries change (node/state_full.tl sf
 // value r3 last took. Builds without the engine link store/state_r3_none.tl.
 var st_r3: u64;
 var st_in_block: u64;
-var st_number: u64;
+var st_number: BlockNum;
 var st_cnew: u64;     // code entries created since the last commit
 @capacity(ST_CN_CAP, drop) var st_cnewn: u64;
 var st_nwiped: u64;   // bk_state_destroy calls this block
@@ -243,7 +244,7 @@ world state_os { spawn: st_mapat, st_shm_over, st_shm_back, st_shmap, st_unmap, 
 
 // The forked rebuilds' shared memory (st_share_slab, st_compact_par).
 var st_mfn: [u8; 16];      // a memfd's name
-@trusted("memfd_create(2) named by the 16-byte st_mfn, ftruncate(2) to len and mmap(2) MAP_SHARED | MAP_FIXED of it over [at, at + len), a range the caller mapped (the slot slab, the node pool): the range stays mapped, by the memfd's len bytes or, when a step fails (the fd closed, 0 returned), by its old mapping") fn st_shm_over(at: u64, len: u64, name: u64) -> u64 {
+@trusted("memfd_create(2) named by the 16-byte st_mfn, ftruncate(2) to len and mmap(2) MAP_SHARED | MAP_FIXED of it over [at, at + len), a range the caller mapped (the slot slab, the node pool): the range stays mapped, by the memfd's len bytes or, when a step fails (the fd closed, 0 returned), by its old mapping") fn st_shm_over(at: u64, len: Len, name: u64) -> u64 {
     store64(bufaddr(st_mfn), name);
     store64(bufaddr(st_mfn) + 8, 0);
     let fd = syscall6(319, bufaddr(st_mfn), 0, 0, 0, 0, 0);
@@ -257,7 +258,7 @@ var st_mfn: [u8; 16];      // a memfd's name
     return fd;
 }
 
-@trusted("mmap(2) MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE of memfd fd over [at, at + len), the range st_shm_over mapped from it: the same pages, copy on write, so it stays mapped; close(2) of fd, madvise(2) MADV_HUGEPAGE (a hint)") fn st_shm_back(at: u64, len: u64, fd: u64) -> u64 {
+@trusted("mmap(2) MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE of memfd fd over [at, at + len), the range st_shm_over mapped from it: the same pages, copy on write, so it stays mapped; close(2) of fd, madvise(2) MADV_HUGEPAGE (a hint)") fn st_shm_back(at: u64, len: Len, fd: u64) -> u64 {
     syscall6(9, at, len, 3, 0x4012, fd, 0);
     syscall6(3, fd, 0, 0, 0, 0, 0);
     syscall6(28, at, len, 14, 0, 0, 0);
@@ -1416,7 +1417,7 @@ fn st_x_flush() -> u64 {
 // present and writable in one call (madvise MADV_POPULATE_WRITE) when off
 // left chunk pc - 1, so a region written in order takes one call per 2 MiB
 // instead of a fault per 4 KiB page; the chunk + 1 (pc unchanged when off).
-@total fn st_ahead(base: u64, cap: u64, off: u64, pc: u64) -> u64 {
+@total fn st_ahead(base: u64, cap: u64, off: Off, pc: u64) -> u64 {
     if st_nocow == 0 || off >= cap {
         return pc;
     }
@@ -1507,7 +1508,7 @@ fn st_q_flush() -> u64 {
 
 // A code entry for hash ch32 with room for len bytes, entered at cell h;
 // ST_FULL when the code slabs are used up.
-@span(ch32, 32) fn st_cnew_ent(ch32: u64, len: u64, h: u64) -> u64 {
+@span(ch32, 32) fn st_cnew_ent(ch32: u64, len: Len, h: u64) -> u64 {
     let n8 = wadd(len, 7) / 8 * 8;
     if n8 < len || st_cn >= st_cfg_codes || st_cbn > st_cfg_cbytes || n8 > st_cfg_cbytes - st_cbn {
         st_n_full = wadd(st_n_full, 1);
@@ -1653,7 +1654,7 @@ fn st_q_flush() -> u64 {
 // --- the iface ------------------------------------------------------------
 
 // st_begin_one without a parent root to check.
-fn st_begin_any(number: u64) -> u64 {
+fn st_begin_any(number: BlockNum) -> u64 {
     if st_ready == 0 || st_in_block == 1 {
         return IF_INVALID;
     }
@@ -1667,7 +1668,7 @@ fn st_begin_any(number: u64) -> u64 {
 
 // Block number opens over the state whose root is the 32 bytes at
 // parent_root32 (0: no check, never read).
-@span(parent_root32, 32) fn st_begin_one(number: u64, parent_root32: u64) -> u64 {
+@span(parent_root32, 32) fn st_begin_one(number: BlockNum, parent_root32: StateRoot) -> u64 {
     if st_ready == 0 || st_in_block == 1 {
         return IF_INVALID;
     }
@@ -1682,7 +1683,7 @@ fn st_begin_any(number: u64) -> u64 {
     return st_begin_any(number);
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -1714,7 +1715,7 @@ fn st_begin_any(number: u64) -> u64 {
     return IF_OK;
 }
 
-@refines(rs_set_account, rk_check_all) @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
+@refines(rs_set_account, rk_check_all) @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -1833,7 +1834,7 @@ fn st_begin_any(number: u64) -> u64 {
     return IF_OK;
 }
 
-@span(codehash32, 32) fn bk_state_code(codehash32: u64) -> u64 {
+@span(codehash32, 32) fn bk_state_code(codehash32: CodeHash) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -1864,7 +1865,7 @@ fn st_begin_any(number: u64) -> u64 {
 // 1 when account record a already has exactly this code: empty code under
 // the empty code hash, or the code table's entry for its code hash holding
 // these bytes (every entry is stored under its bytes' keccak).
-@span(a, ST_A_SIZE, code, code_len) fn st_code_same(a: u64, code: u64, code_len: u64) -> u64 {
+@span(a, ST_A_SIZE, code, code_len) fn st_code_same(a: u64, code: u64, code_len: Len) -> u64 {
     if load64(a + ST_A_EXISTS) == 0 {
         return 0;
     }
@@ -1901,7 +1902,7 @@ fn st_begin_any(number: u64) -> u64 {
     return 1;
 }
 
-@refines(rs_set_code, rk_check_all) @span(addr20, 20, code, code_len) fn bk_state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+@refines(rs_set_code, rk_check_all) @span(addr20, 20, code, code_len) fn bk_state_set_code(addr20: u64, code: u64, code_len: Len) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -2207,7 +2208,7 @@ fn st_commit_one() -> u64 {
 // buf[0..cap); returns its length. Its
 // storage root comes from the storage trie root's cached reference, so an
 // account whose storage did not change re-encodes nothing there.
-@span(a, ST_A_SIZE, buf, cap) fn st_acct_enc(a: u64, buf: u64, cap: u64, off: u64) -> u64 {
+@span(a, ST_A_SIZE, buf, cap) fn st_acct_enc(a: u64, buf: u64, cap: u64, off: Off) -> u64 {
     let t = bufaddr(st_tb);
     let sroot = t + 1024;
     mm_root_at(load64(a + ST_A_SNODE), sroot);
@@ -2362,7 +2363,7 @@ fn st_sync() -> u64 {
 
 // The trie key of record e: a slot record's (off ST_S_HSLOT), else an
 // account record's.
-@span(return, 32) fn st_rkey(e: u64, off: u64) -> u64 {
+@span(return, 32) fn st_rkey(e: u64, off: Off) -> u64 {
     if off == ST_S_HSLOT {
         return st_sr(e) + ST_S_HSLOT;
     }
@@ -2377,7 +2378,7 @@ fn st_sync() -> u64 {
 // loaded or compacted from sorted keys keeps neighbours close); the trie is
 // the same in any order.
 const ST_SYNC_SORT = 512;
-@span(src, n * 8, return, n * 8) @pre(n <= ST_D_CAP) fn st_sync_order(src: u64, n: u64, off: u64) -> u64 {
+@span(src, n * 8, return, n * 8) @pre(n <= ST_D_CAP) fn st_sync_order(src: u64, n: u64, off: Off) -> u64 {
     if n < ST_SYNC_SORT {
         return src;
     }
@@ -3168,7 +3169,7 @@ fn st_tab_reset() -> u64 {
 // so no hashing), a slot of account record a, a code blob. No journal, no
 // dirty marks: the caller runs st_load_done() once everything is loaded.
 // Each returns ST_FULL (0) when its slab is used up.
-@span(addr20, 20, hkey32, 32, bal32, 32, ch32, 32) fn st_load_acct(addr20: u64, hkey32: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
+@span(addr20, 20, hkey32, 32, bal32, 32, ch32, 32) fn st_load_acct(addr20: u64, hkey32: u64, nonce: Nonce, bal32: u64, ch32: u64) -> u64 {
     st_akey(addr20);
     if st_atab == 0 {
         exit(81);
@@ -3217,7 +3218,7 @@ fn st_tab_reset() -> u64 {
 
 // A code entry of len bytes for hash ch32; returns where to copy the code,
 // 0 when full.
-@span(ch32, 32) fn st_load_code(ch32: u64, len: u64) -> u64 {
+@span(ch32, 32) fn st_load_code(ch32: u64, len: Len) -> u64 {
     if st_ctab == 0 {
         exit(81);
     }
@@ -3234,7 +3235,7 @@ fn st_tab_reset() -> u64 {
 }
 
 // Loading done: block number; memory mode rebuilds every trie.
-fn st_load_done(number: u64) -> u64 {
+fn st_load_done(number: BlockNum) -> u64 {
     // r3's posted root read before the rebuild rewrites the tries its
     // workers read (store/state_r3.tl)
     if st_r3 == 1 {
@@ -3270,7 +3271,7 @@ fn st_load_done(number: u64) -> u64 {
 
 // Account addr20's fields as given (exists 0: missing), marked dirty; the
 // record, 0 when the slab is full.
-@span(addr20, 20, bal32, 32, ch32, 32, cc32, 32) fn st_delta_acct(addr20: u64, exists: u64, nonce: u64, bal32: u64, ch32: u64, cc32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, ch32, 32, cc32, 32) fn st_delta_acct(addr20: u64, exists: u64, nonce: Nonce, bal32: u64, ch32: u64, cc32: u64) -> u64 {
     let a0 = st_amk(addr20);
     if a0 == ST_FULL {
         return 0;
@@ -3495,3 +3496,7 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
     st_dirty_a(ar);
     return s0;
 }
+
+unitless st_root_ok "a flag (0, 1 or 2): whether st_rootb holds the tables' root, not a root";
+unitless st_need_hash "a flag: the loaded slots' trie keys are still to hash";
+unitless st_sl.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";

@@ -77,7 +77,7 @@ fn sr_close() -> u64 {
     return 0;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn sr_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn sr_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     sr_close();
     let b = bufaddr(sr_buf);
     rlp_copy(b, addr20, 20);

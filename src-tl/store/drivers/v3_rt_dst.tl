@@ -340,7 +340,7 @@ fn rd_zw(m: u64) -> u64 {
 }
 
 // rd_bb + off := model words m..m+3
-fn rd_tobb(off: u64, m: u64) -> u64 {
+fn rd_tobb(off: Off, m: u64) -> u64 {
     let p = bufaddr(rd_bb);
     pf_w64(p, 128, off, rd_mg(m));
     pf_w64(p, 128, wadd(off, 8), rd_mg(wadd(m, 1)));
@@ -434,7 +434,7 @@ fn rd_bad(kind: u64, a: u64, s: u64, got: u64, want: u64) -> u64 {
 }
 
 // rd_bb[off..off + 32)
-@span(return, 32) fn rd_bbp(off: u64) -> u64 {
+@span(return, 32) fn rd_bbp(off: Off) -> u64 {
     return mpt_sl(bufaddr(rd_bb), 128, off, 32);
 }
 
@@ -2627,3 +2627,6 @@ fn rd_report(seed: u64, steps: u64) -> u64 {
     }
     return 0;
 }
+
+unitless rd_ms "sets model word k (model store) and returns 0, not milliseconds";
+unitless rr_lag_view "1 when the reader's pinned commit epoch reached need, else 0; not a consensus view";

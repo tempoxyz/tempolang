@@ -93,10 +93,11 @@ var d3_ready: u64;
 var d3_pid: u64;                   // the process that opened the store
 var d3_store: u64;                 // 1: a store is open
 var d3_inblk: u64;                 // 1: a block is open
-var d3_number: u64;                // the open block's (last stacked) number
-var d3_first: u64;                 // the first block of the open stack
+var d3_number: BlockNum;                // the open block's (last stacked) number
+var d3_first: BlockNum;                 // the first block of the open stack
 var d3_ovopen: u64;                // 1: ovl_open positioned the state, no seal yet
 var d3_root_ok: u64;               // 1: d3_root is the root of the state as it stands
+unitless d3_root_ok "a 1/0 flag that d3_root holds the state's current root, not a root";
 var d3_root: [u8; 32];
 var d3_head: [u8; 32];             // the committed head's digest (ovl_head)
 var d3_kempty: [u8; 32];           // keccak("")
@@ -112,8 +113,9 @@ var d3_sv2: [u8; 32];
 var d3_dig: [u8; 33280];           // 32 per slot: its digest
 var d3_oroot: [u8; 33280];         // 32 per slot: its root
 var d3_oroot_ok: [u64; 1040];
-var d3_onum: [u64; 1040];          // its block number (the last of its stack)
-var d3_ofirst: [u64; 1040];
+unitless d3_oroot_ok "per overlay slot a 1/0 flag that its root word is kept, not a root";
+var d3_onum: [BlockNum; 1040];          // its block number (the last of its stack)
+var d3_ofirst: [BlockNum; 1040];
 // codes
 var d3_cix: u64;
 var d3_cent: u64;
@@ -143,7 +145,7 @@ var d3_n_keeps: u64;
 var d3_n_kfin: u64;
 var d3_n_kpops: u64;
 // counters
-var d3_n_roots: u64;
+var d3_n_roots: Len;
 var d3_n_cached: u64;
 var d3_n_commits: u64;
 var d3_n_fills_a: u64;
@@ -565,7 +567,7 @@ fn d3_owner() -> u64 {
 }
 
 // The code entry of hash, or 0.
-@span(hash, 32) fn d3_cfind(hash: u64) -> u64 {
+@span(hash, 32) fn d3_cfind(hash: CodeHash) -> u64 {
     let h = load64(hash);
     let n = 0;
     while n < D3_CCELLS fuel D3_CCELLS {
@@ -582,7 +584,7 @@ fn d3_owner() -> u64 {
 }
 
 // len bytes of the code area at off.
-@span(return, len) fn d3_cbytes(off: u64, len: u64) -> u64 {
+@span(return, len) fn d3_cbytes(off: Off, len: u64) -> u64 {
     if d3_cb == 0 {
         exit(95);
     }
@@ -604,7 +606,7 @@ fn d3_cptr(c: u64) -> u64 {
 // Code (len bytes at p, hash) cached: its entry (the one there if any).
 // stored: 1 when the store holds it. The cache is shared memory with the
 // record table's one writer (o: store/v3_rt.tl v3t_own).
-@span(hash, 32, p, len) fn d3_cadd(o: V3Own, hash: u64, p: u64, len: u64, stored: u64) -> u64 {
+@span(hash, 32, p, len) fn d3_cadd(o: V3Own, hash: CodeHash, p: u64, len: Len, stored: u64) -> u64 {
     let f = d3_cfind(hash);
     if f != 0 {
         if stored == 1 {
@@ -660,7 +662,7 @@ fn d3_cptr(c: u64) -> u64 {
     return v2_slot(addr, slot, out);
 }
 
-@span(hash, 32, dst, cap) fn d3_v2_code(hash: u64, dst: u64, cap: u64) -> u64 {
+@span(hash, 32, dst, cap) fn d3_v2_code(hash: CodeHash, dst: u64, cap: u64) -> u64 {
     if d3x_on == 1 {
         return sd2r_code(hash, dst, cap);
     }
@@ -695,7 +697,7 @@ fn d3_kept_fins() -> u64 {
 }
 
 // The code with hash from the cache, else the store: its entry, or 0.
-@span(hash, 32) fn d3_code_get(hash: u64) -> u64 {
+@span(hash, 32) fn d3_code_get(hash: CodeHash) -> u64 {
     let c = d3_cfind(hash);
     if c != 0 || d3_store == 0 {
         return c;
@@ -979,7 +981,7 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     return 0;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_account(addr20, bal32, codehash32);
@@ -1022,7 +1024,7 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     return IF_OK;
 }
 
-@span(codehash32, 32) fn bk_state_code(codehash32: u64) -> u64 {
+@span(codehash32, 32) fn bk_state_code(codehash32: CodeHash) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_code(codehash32);
@@ -1201,7 +1203,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
 
 // --- the iface: writes --------------------------------------------------------------
 
-@refines(rs_set_account, rk_check_all) @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 {
+@refines(rs_set_account, rk_check_all) @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_set_account(addr20, nonce, bal32, codehash32);
@@ -1243,7 +1245,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
 }
 
 // 1 when entry e exists with exactly this code.
-@span(code, code_len) fn d3_code_same(e: u64, code: u64, code_len: u64) -> u64 {
+@span(code, code_len) fn d3_code_same(e: u64, code: u64, code_len: Len) -> u64 {
     let b = bufaddr(d3_ab2);
     v3t_aget(e, b);
     if v3t_r(b, 112, 0) == 0 {
@@ -1260,7 +1262,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     return mem_eq(d3_cbytes(v3t_r(d3_ce(c), D3_CE, 32), code_len), code, code_len);
 }
 
-@refines(rs_set_code, rk_check_all) @span(addr20, 20, code, code_len) fn bk_state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+@refines(rs_set_code, rk_check_all) @span(addr20, 20, code, code_len) fn bk_state_set_code(addr20: u64, code: u64, code_len: Len) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_set_code(addr20, code, code_len);
@@ -1506,7 +1508,7 @@ fn d3_path_writes(x: u64) -> u64 {
 // the close d3_close would make, made now and remembered; state_root takes
 // that close's root when nothing moved or was written since (else it closes
 // again, the early close's root left unread). TL_D3_PRE=0: nothing early.
-var d3_pre_bn: u64;                // the early close's number + 1 (0: none)
+var d3_pre_bn: R3Close;                // the early close's number + 1 (0: none)
 var d3_pre_top: u64;
 var d3_pre_wv: u64;                // d3_wv then
 var d3_pre_rs: u64;                // r3's restarts then
@@ -1578,7 +1580,7 @@ fn d3_pre_ok(x: u64) -> u64 {
 // The state-bloat alias (node/state_full.tl sf_parent_root): block 1's
 // parent root is block 0's header root (the alloc alone), its state the
 // store's.
-@span(parent_root32, 32) fn d3_parent_root(number: u64, parent_root32: u64) -> u64 {
+@span(parent_root32, 32) fn d3_parent_root(number: BlockNum, parent_root32: StateRoot) -> u64 {
     if number == 1 && d3_al_sealed == 1 && v3t_eq32(parent_root32, 32, 0, bufaddr(d3_al_from), 32, 0) == 1 {
         return bufaddr(d3_al_to);
     }
@@ -1592,7 +1594,7 @@ fn d3_pre_ok(x: u64) -> u64 {
     return v3t_eq32(r, 32, 0, want32, 32, 0);
 }
 
-@refines(rs_begin, rk_check_all) fn bk_state_begin_block(number: u64, parent_root32_in: u64) -> u64 {
+@refines(rs_begin, rk_check_all) fn bk_state_begin_block(number: BlockNum, parent_root32_in: StateRoot) -> u64 {
     // no write-back hint crosses a block boundary (d3_slot_hinted)
     if_shint = 0;
     let r = d3_begin(number, parent_root32_in);
@@ -1604,7 +1606,7 @@ fn d3_pre_ok(x: u64) -> u64 {
     return r;
 }
 
-fn d3_begin(number: u64, parent_root32_in: u64) -> u64 {
+fn d3_begin(number: BlockNum, parent_root32_in: StateRoot) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_begin_block(number);
@@ -2098,7 +2100,7 @@ fn d3_gen_seal() -> u64 {
     return 0;
 }
 
-@span(addr20, 20, bal32, 32, code, code_len) fn prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: u64) -> u64 {
+@span(addr20, 20, bal32, 32, code, code_len) fn prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: Len) -> u64 {
     d3_init();
     if d3_gen == 0 {
         return 0;
@@ -2387,3 +2389,5 @@ fn sf_store_block() -> u64 {
 @total fn bk_state_far_take() -> u64 {
     return 0;
 }
+
+unitless d3_cbytes.len "a byte length, kept u64: callers pass D3_CODE_CAP and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";

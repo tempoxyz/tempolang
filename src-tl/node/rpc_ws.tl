@@ -53,7 +53,7 @@ enum SubKind {
 }
 
 var rw_fd: [u64; RW_N];          // fd + 1, 0 free
-var rw_bn: [u64; RW_N];
+var rw_bn: [Len; RW_N];
 var rw_buf: u64;                 // RW_N x RW_IN
 var rw_asm: u64;                 // RW_N x RW_IN: a fragmented message so far
 var rw_an: [u64; RW_N];

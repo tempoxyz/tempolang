@@ -110,6 +110,9 @@ const V3T_HDB = 4096;            // the shared header: 0 the table's epoch | 8 t
 
 // An overlay slot (a pending block): never a block number or an entry.
 unit V3Ov;
+// The table's commit epoch (commits so far, v3t_epoch): an entry's stamp,
+// the view a reader pins (v3t_rd_epoch).
+unit V3Epoch;
 
 // The table's one writer (docs/engine/disk3.md "Fork safety"): the process
 // that mapped it (v3t_init). Its handle is word 0 of a private page v3t_wof
@@ -244,7 +247,7 @@ var v3t_hdr: u64;                        // V3T_HDB, shared
 var v3t_evlim: u64;                      // eviction's stamp limit (v3t_evict_lim; 0 none; published at 32)
 var v3t_evseq: u64;                      // eviction passes * 2 (published at 16; odd during one)
 var v3t_wep: u64;                        // the last epoch whose commit carried a wipe (published at 24)
-var v3t_epoch: u64;                      // commits so far (published at 0)
+var v3t_epoch: V3Epoch;                      // commits so far (published at 0)
 var v3t_sepoch: u64;                     // the store's epoch (published at 8): v3t_epoch, or one more while a block finalizes
 var v3t_nst: u64;                        // the stamp a commit gives what it changes
 var v3t_slow: u64;                       // tests only: spins inside each change, so readers meet it
@@ -375,7 +378,7 @@ world v3_rt_os { spawn: v3t_wof, v3t_shm; clock: v3t_rd_nap; }
 // (Linux 5.14) maps them present and writable without changing a byte;
 // on a kernel without it, one word of each page is written with its own
 // value (the owner is the regions' only writer).
-@trusted("raw syscall: madvise(p + off, len, MADV_POPULATE_WRITE) of the n-byte mapping p names, only when off + len is within it (else 1, nothing done): its pages present and writable, their contents unchanged; the result (0, or a negative errno)") @span(p, n) fn v3t_madv_pop(p: u64, n: u64, off: u64, len: u64) -> u64 {
+@trusted("raw syscall: madvise(p + off, len, MADV_POPULATE_WRITE) of the n-byte mapping p names, only when off + len is within it (else 1, nothing done): its pages present and writable, their contents unchanged; the result (0, or a negative errno)") @span(p, n) fn v3t_madv_pop(p: u64, n: u64, off: Off, len: Len) -> u64 {
     if off > n || len > n - off || len == 0 {
         return 1;
     }
@@ -1083,7 +1086,7 @@ fn v3t_aslot(h: u64) -> u64 {
 // The entry of addr with its committed state (exists 0: absent, the rest
 // ignored), or the entry already there unchanged. srne: 1 the stored
 // storage is empty, 2 it is not, 0 unknown.
-@span(addr, 20, bal, 32, ch, 32, cc, 32) fn v3t_afill(o: V3Own, addr: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64, srne: u64) -> u64 {
+@span(addr, 20, bal, 32, ch, 32, cc, 32) fn v3t_afill(o: V3Own, addr: u64, exists: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64, srne: u64) -> u64 {
     let h = v3t_ahash(addr);
     let cell = 0;
     if v3t_amiss_holds(addr, h) == 1 {
@@ -1506,7 +1509,7 @@ fn v3t_sacct(e: u64) -> u64 {
 
 // 1 when entry e (account: kind 1, slot: 2) was not stamped with this
 // epoch yet (it is now): staging's dedup.
-fn v3t_stamp(o: V3Own, kind: u64, e: u64, epoch: u64) -> u64 {
+fn v3t_stamp(o: V3Own, kind: u64, e: u64, epoch: V3Epoch) -> u64 {
     if kind == 1 {
         let p = v3t_a(e);
         if v3t_r(p, V3T_AE, 208) == epoch {
@@ -1849,7 +1852,7 @@ fn v3t_sown(o: V3Own, e: u64) -> u64 {
 
 // Account entry e written in the open block: exists, nonce, balance, code
 // hash and cc (a destroy since stays: its slots stay wiped).
-@span(bal, 32, ch, 32, cc, 32) fn v3t_aput(o: V3Own, e: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+@span(bal, 32, ch, 32, cc, 32) fn v3t_aput(o: V3Own, e: u64, exists: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64) -> u64 {
     let v = v3t_aown(o, e);
     let q = v3t_av(v);
     v3t_wp = wadd(v3t_wp, 1);
@@ -2798,7 +2801,7 @@ fn v3t_xo_mark_s(o: V3Own, e: u64) -> u64 {
 // Account entry e handed back by xe with its final committed state (exists
 // 0: absent, the rest ignored): 0, or 1 when it was not xe-owned (nothing
 // changed).
-@span(bal, 32, ch, 32, cc, 32) fn v3t_xo_rel_a(o: V3Own, e: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+@span(bal, 32, ch, 32, cc, 32) fn v3t_xo_rel_a(o: V3Own, e: u64, exists: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64) -> u64 {
     let p = v3t_a(e);
     if (v3t_r(p, V3T_AE, 0) & V3T_XO) == 0 {
         return 1;
@@ -3062,7 +3065,7 @@ fn v3t_swent(c: u64) -> u64 {
 // A process forked after v3t_init; none of these writes.
 
 // The published epoch: a view to pin.
-fn v3t_rd_epoch() -> u64 {
+fn v3t_rd_epoch() -> V3Epoch {
     return v3t_r(v3t_hd(), V3T_HDB, 0);
 }
 
@@ -3368,3 +3371,8 @@ fn v3t_rd_lag_need(ev: u64, slot: u64) -> u64 {
     }
     return v3t_nwipe;
 }
+
+unitless v3t_sq_off "ends a seqlocked change (the seqlock's busy bit off) and returns the word, not an offset";
+unitless v3t_eq32.bn "a length, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
+unitless v3t_aeq.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
+unitless v3t_aset.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";

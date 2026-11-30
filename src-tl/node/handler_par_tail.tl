@@ -200,7 +200,7 @@ fn px_pn_flush() -> u64 {
 
 // The offset after the entry at off (not PX_END) of record rec's n bytes;
 // halts unless the entry lies inside them.
-@span(rec, n) fn px_rnext(rec: u64, n: u64, off: u64) -> u64 {
+@span(rec, n) fn px_rnext(rec: u64, n: u64, off: Off) -> u64 {
     if rec >= PX_RMAX || n >= PX_NMAX || off > n || n - off < 40 {
         exit(70);
     }
@@ -474,7 +474,7 @@ fn px_fd_flush() -> u64 {
 
 // px_why of the read at off (its diagnostics read 120 bytes: a shorter
 // entry near the record's end is refused without them).
-@span(rec, n) fn px_whyr(rec: u64, n: u64, off: u64) -> u64 {
+@span(rec, n) fn px_whyr(rec: u64, n: u64, off: Off) -> u64 {
     if off > n || n - off < 120 {
         return IF_INVALID;
     }
@@ -1061,7 +1061,7 @@ fn px_fd_flush() -> u64 {
 }
 
 // The canary's record walk: the offset of the first write from off.
-@span(rec, n) fn px_skip_reads(rec: u64, n: u64, off: u64) -> u64 {
+@span(rec, n) fn px_skip_reads(rec: u64, n: u64, off: Off) -> u64 {
     if rec >= PX_RMAX || n >= PX_NMAX {
         exit(70);
     }

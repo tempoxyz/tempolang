@@ -51,7 +51,7 @@ var mp_fd: u64;                   // 0: no source
 var mp_on: u64;                   // 1: blocks are watched (mp_open, mp_enable)
 var mp_raw: [u64; MP_N];
 var mp_cap: [u64; MP_N];
-var mp_len: [u64; MP_N];
+var mp_len: [Len; MP_N];
 var mp_st: [u64; MP_N];
 var mp_strk: [u64; MP_N];
 var mp_t: [u64; MP_N];

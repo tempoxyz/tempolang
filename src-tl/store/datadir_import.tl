@@ -25,12 +25,12 @@ world datadir_import_os { disk: dd_sys_open_ro, dd_sys_close, dd_sys_fsize, dd_s
     return load64(bufaddr(dd_st) + 48);
 }
 
-@total @span(p, n) fn dd_sys_pread(fd: u64, p: u64, n: u64, off: u64) -> u64 {
+@total @span(p, n) fn dd_sys_pread(fd: u64, p: u64, n: u64, off: Off) -> u64 {
     return syscall6(17, fd, p, n, off, 0, 0);
 }
 
 // n bytes at off (fewer at the end of the file or on an error).
-@span(buf, n) @pre(n <= 8192) fn dd_pread(fd: u64, buf: u64, n: u64, off: u64) -> u64 {
+@span(buf, n) @pre(n <= 8192) fn dd_pread(fd: u64, buf: u64, n: u64, off: Off) -> u64 {
     let k = 0;
     let t = 0;
     while t < 4294967296 && k < n fuel 4294967296 {

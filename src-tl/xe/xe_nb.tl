@@ -48,7 +48,9 @@ const XNB_PRE = 160;    // u(1): with XNB_OLD the preimage of seen[old]'s key
 const XNB_OSEEN = 192;  // seen[old]'s slot key
 const XNB_FL = 224;     // 1: old is nonzero
 const XNB_VB = 232;     // valid_before
+field XNB_VB: Timestamp;
 const XNB_POS = 240;    // ring position
+field XNB_POS: Off;
 const XNB_KIND = 248;   // the call's kind: XR_K_TRANSFER or XR_K_MEMO
 const XNB_MEMO = 256;   // transferWithMemo's memo word (calldata 68..100)
 const XNB_MDIG = 288;   // its keccak256 (its bloom bits)
@@ -91,7 +93,7 @@ var xe_blk: u64;       // 1: this block may run xe
 var xe_bwhy: u64;      // else why not (xe_why's 1-5)
 var xe_fk: u64;        // the block's Tempo fork
 var xe_t0: u64;
-var xe_bn: u64;
+var xe_bn: Len;
 var xe_now: u64;
 var xe_bf: u64;
 var xe_bgl: u64;
@@ -1827,3 +1829,4 @@ fn xe_summary() -> u64 {
     xe_sh_summary();
     return 0;
 }
+unitless xe_ts "the address of run transaction i's XE_TS-byte scratch (xe_tsm's), not a timestamp";

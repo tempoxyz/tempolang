@@ -484,7 +484,7 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
 
 // Decode the FS entry at off against base (the previous or first key, by
 // the page's mode) to key and val (32 bytes each): its size, or PF_BAD.
-@total @span(pg, psz, base, 32, key, 32, val, 32) fn pf_fs_ent(pg: u64, psz: u64, off: u64, end: u64, base: u64, key: u64, val: u64) -> u64 {
+@total @span(pg, psz, base, 32, key, 32, val, 32) fn pf_fs_ent(pg: u64, psz: u64, off: Off, end: u64, base: u64, key: u64, val: u64) -> u64 {
     if end > psz || off >= end {
         return PF_BAD;
     }
@@ -846,7 +846,7 @@ var pf_ab: [u8; 32];
 
 // Decode the FA entry at off (after the previous key in pf_dp) to the
 // record a: its size, or PF_BAD.
-@span(pg, psz, a, PF_AR) fn pf_fa_ent(pg: u64, psz: u64, off: u64, end: u64, a: u64) -> u64 {
+@span(pg, psz, a, PF_AR) fn pf_fa_ent(pg: u64, psz: u64, off: Off, end: u64, a: u64) -> u64 {
     if end > psz || off >= end {
         return PF_BAD;
     }
@@ -1094,7 +1094,7 @@ var pf_root0: [u8; 32];
 
 // The RLP string of the hex-prefix encoding of nibbles [s, 64) of key k
 // (leaf) at buf[off..]: its length.
-@span(buf, cap, k, 32) fn pf_hp_key(buf: u64, cap: u64, off: u64, k: u64, s: u64) -> u64 {
+@span(buf, cap, k, 32) fn pf_hp_key(buf: u64, cap: u64, off: Off, k: u64, s: u64) -> u64 {
     if s > 64 {
         return pf_halt(PF_HALT);
     }
@@ -1116,7 +1116,7 @@ var pf_root0: [u8; 32];
 }
 
 // The same for pf_path's nibbles [s, t) (an extension).
-@span(buf, cap) fn pf_hp_path(buf: u64, cap: u64, off: u64, s: u64, t: u64) -> u64 {
+@span(buf, cap) fn pf_hp_path(buf: u64, cap: u64, off: Off, s: u64, t: u64) -> u64 {
     if s > t || t > 64 {
         return pf_halt(PF_HALT);
     }
@@ -1505,7 +1505,7 @@ var pf_hc: [u8; 32];
 // the hash rebuilt from the pages below it and the leaves, every page's
 // checksum, position and path; pf_mis counts what differs.
 var pf_tv_pg: u64;
-var pf_tv_off: u64;
+var pf_tv_off: Off;
 var pf_tv_left: u64;
 var pf_tv_np: u64;
 var pf_tv_li: u64;

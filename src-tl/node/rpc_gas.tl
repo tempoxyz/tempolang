@@ -258,3 +258,5 @@ var rpc_gas_ret: u64;
     if rq_eq(m, mn, rn_blobBaseFee) == 1 { rpc_gas_ret = m_blob_base_fee(); return 1; }
     return 0;
 }
+
+unitless rpc_gas_ret "the return value of the gas method rpc_gas_dispatch ran (its status), not gas";

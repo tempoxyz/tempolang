@@ -19,12 +19,12 @@ var fz_s: u64;
 var fz_w: u64;
 var fz_h: u64;
 var fz_r: u64;
-var fz_gas: u64;
+var fz_gas: Gas;
 var fz_out: u64;
-var fz_len: u64;
+var fz_len: Len;
 var fz_hs: u64;
 var fz_hop: u64;
-var fz_hgas: u64;
+var fz_hgas: Gas;
 var fz_hsp: u64;
 var fz_fix: [u64; 64];
 const FZ_CODE = 8192;     // the code buffer's size

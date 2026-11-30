@@ -113,7 +113,7 @@ fn dl_sub(a: u64, b: u64) -> u64 {
     return a - b;
 }
 
-fn dl_ms(secs: u64) -> u64 {
+fn dl_ms(secs: u64) -> Millis {
     if secs > 18446744073709551 {
         rt_fatal(70);
         return 0;
@@ -198,7 +198,7 @@ var dl_b: [u8; 8192];
 
 // Transactions: [tx] (a typed transaction is an RLP string of its bytes,
 // a legacy one its own list) at dl_b[off..].
-fn dl_txlist(off: u64) -> u64 {
+fn dl_txlist(off: Off) -> u64 {
     let b = bufaddr(dl_body);
     let k = 0;
     if dl_tx[0] >= 0xc0 {

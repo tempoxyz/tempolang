@@ -152,7 +152,7 @@ var vd_dig: u64;                // 65536 shared: 16 per block b % 2048 (b + 1 | 
 var vd_pchk: u64;
 var vd_mode: u64;
 var vd_fail: u64;
-var vd_roots: u64;
+var vd_roots: Len;
 var vd_reads: u64;
 var vd_crashes: u64;
 var vd_detected: u64;
@@ -1972,7 +1972,7 @@ fn vd_psnap() -> u64 {
 // After an attach: the entries a reader could have been reading (at the
 // offset vd_psnap saw) are as they were (the rooted ones went elsewhere),
 // and the layer names the new place.
-fn vd_pflip(l: u64, off: u64, na: u64) -> u64 {
+fn vd_pflip(l: u64, off: Off, na: u64) -> u64 {
     vd_ok(pf_r64(v2l_tp(l), V2L_TE, 32) != off, 144);
     let i = 0;
     while i < na && i < 32 fuel 32 {

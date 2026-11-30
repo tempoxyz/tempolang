@@ -50,7 +50,7 @@ fn fk_init() -> u64 {
 
 // The node/iface.tl state calls: each embedder (tempo_iface_stub.tl,
 // node_adapter.tl, the SPF) brings its own, not checked yet.
-@trusted("node state interface: the embedder's state_account") fn fk_if_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+@trusted("node state interface: the embedder's state_account") fn fk_if_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     return state_account(addr20, bal32, codehash32);
 }
 
@@ -58,7 +58,7 @@ fn fk_init() -> u64 {
     return state_set_code(addr20, code, code_len);
 }
 
-@trusted("node state interface: the embedder's state_set_account") fn fk_if_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
+@trusted("node state interface: the embedder's state_set_account") fn fk_if_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     return state_set_account(addr20, nonce, bal32, codehash32);
 }
 
@@ -175,7 +175,7 @@ fn fk_hexbyte(h: u64, l: u64) -> u64 {
 
 const FK_NRT = 8;
 var fk_rt_code: [u64; FK_NRT];
-var fk_rt_hash: [u64; FK_NRT];
+var fk_rt_hash: [CodeHash; FK_NRT];
 
 // Byte i of runtime id's code, from its hex.
 fn fk_rt_byte(id: u64, i: u64) -> u64 {
@@ -306,3 +306,4 @@ fn tempo_fork_markers(fork: u64, genesis: u64) -> u64 {
     }
     return 0;
 }
+unitless fk_if_set_code.code_len "the code's byte length; kept u64: seed/tlc inlines this small helper and binds a literal or const argument as an immediate only for a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";

@@ -39,7 +39,7 @@ var ev_save: [u64; 22660];
 @range(67108864) var ev_moff: u64;     // <= EV_MEMCAP
 var ev_r_gas: Gas;
 var ev_r_out: u64;
-var ev_r_len: u64;
+var ev_r_len: Len;
 // The exceptional halt of a top-level frame (node/rpc_call.tl names its
 // reason for eth_call): set when a depth-0 frame ends in EV_ERR, with the
 // opcode, gas left and stack height where ev_run stopped.
@@ -827,7 +827,7 @@ const EV_CHN = 16384;          // cache table entries (power of two)
 @range(67108864) var ev_chtop: u64;   // <= EV_CHB
 var ev_chgen: u64;
 var ev_ch_key: [u64; EV_CHN];
-var ev_ch_len: [u64; EV_CHN];
+var ev_ch_len: [Len; EV_CHN];
 var ev_ch_val: [u64; EV_CHN];
 var ev_ch_gen: [u64; EV_CHN];
 var ev_an_code: u64;
@@ -2619,7 +2619,7 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
 }
 
 // Address of CREATE: keccak(rlp([sender, nonce]))[12:] into d.
-@span(d, 32) @pre(sender < SX_MAXA) fn ev_create_addr(d: u64, sender: u64, nonce: u64) -> u64 {
+@span(d, 32) @pre(sender < SX_MAXA) fn ev_create_addr(d: u64, sender: u64, nonce: Nonce) -> u64 {
     let b = ev_bufp();
     w_to_be(b, 128, acct_addr(sender));
     ev_st8(b, 256, 1, 0x94);
@@ -2778,7 +2778,7 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
 
 // CREATE CREATE2 up to the depth and balance checks: operands, memory,
 // init code gas; EV_ERR, or EV_CONT with the init code at ecr_off, ecr_n.
-@range(67108864) var ecr_off: u64;
+@range(67108864) var ecr_off: Off;
 var ecr_n: u64;
 
 fn ev_create_pre(op: u64) -> u64 {
@@ -2931,3 +2931,4 @@ fn ev_selfdestruct() -> u64 {
     cf_olen = 0;
     return EV_OK;
 }
+unitless ev_mwin.off "a byte offset into the frame's memory; kept u64: seed/tlc inlines this small helper and binds a literal or const argument as an immediate only for a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";

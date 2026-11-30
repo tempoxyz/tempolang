@@ -102,7 +102,7 @@ fn pcm_pst(i: u64, v: u64) -> u64 {
 
 // The 32-byte big-endian input word at byte s as a u64; sets pcm_big when
 // it does not fit in 40 bits (the caller masks the result to 40 bits).
-@span(buf, len) fn pcm_word(buf: u64, off: u64, len: u64, s: u64) -> u64 {
+@span(buf, len) fn pcm_word(buf: u64, off: Off, len: Len, s: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < 32 fuel 32 {
@@ -121,7 +121,7 @@ fn pcm_pst(i: u64, v: u64) -> u64 {
 
 // Big-endian bytes [s, s+n) into limbs of a; returns the limb count
 // (at least 1).
-@span(buf, len, a, PCM_LIMBS * 8) fn pcm_load(a: u64, buf: u64, off: u64, len: u64, s: u64, n: u64) -> u64 {
+@span(buf, len, a, PCM_LIMBS * 8) fn pcm_load(a: u64, buf: u64, off: Off, len: Len, s: u64, n: u64) -> u64 {
     if n > PCM_NMAX4 {
         rt_fatal(SPAN_BAD);
         return 0;
@@ -412,7 +412,7 @@ fn pcm_reduce(ul: u64) -> u64 {
 }
 
 // Status as pc_call's: 0 ok, 1 failure (all gas), 2 unsupported size.
-@span(buf, len) fn pc_modexp(buf: u64, off: u64, len: u64, gas: u64) -> u64 {
+@span(buf, len) fn pc_modexp(buf: u64, off: Off, len: Len, gas: Gas) -> u64 {
     pcm_big = 0;
     let bs = pcm_word(buf, off, len, 0) & PCM_M40;
     let bbig = pcm_big;

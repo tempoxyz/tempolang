@@ -99,11 +99,11 @@ var pb_now: u64;                   // 1: node_propose builds the block it propos
 var pb_try: u64;                   // 1: this pr_end's build streams
 var pb_live: u64;                  // 1: its stream is open
 var pb_pid: u64;
-var pb_view: u64;
-var pb_ts: u64;
+var pb_view: View;
+var pb_ts: Millis;
 var pb_k: u64;                     // pr_sel[0..pb_k) emitted
-var pb_t: u64;                     // the last emit (ms)
-var pb_tf: u64;                    // the last part out (ms)
+var pb_t: Millis;                  // the last emit (ms)
+var pb_tf: Millis;                 // the last part out (ms)
 var pb_si: u64;                    // vg_bp_si then
 var pb_cfg: u64;
 var pb_cut: u64;                   // TL_BP_CUT
@@ -135,18 +135,18 @@ var pb_xn: u64;                    // the run's transactions
 var pb_fx_arm: u64;                // the validator: 1 while the child's stream may still send
 var pb_fx_run: u64;                // the run it sends
 var pb_fx_live: u64;               // 1: that stream is open
-var pb_fx_off: u64;                // the next record to send
-var pb_fx_ep: u64;                 // the build's epoch and view
-var pb_fx_view: u64;
-var pb_fx_t0: u64;                 // the fork (ms)
+var pb_fx_off: Off;                // the next record to send
+var pb_fx_ep: Epoch;               // the build's epoch and view
+var pb_fx_view: View;
+var pb_fx_t0: Millis;              // the fork (ms)
 var pb_fx_si: u64;
-var pb_fx_tf: u64;                 // the last part out (ms)
+var pb_fx_tf: Millis;              // the last part out (ms)
 var pb_sp_on: u64;                 // 1: a speculative stream ended, its block not proposed yet
-var pb_sp_ep: u64;
-var pb_sp_v: u64;
+var pb_sp_ep: Epoch;
+var pb_sp_v: View;
 var pb_sp_si: u64;
-var pb_sp_t: u64;                  // its build's start (ms)
-var pb_sp_t0: u64;                 // pb_sp_begin's
+var pb_sp_t: Millis;               // its build's start (ms)
+var pb_sp_t0: Millis;              // pb_sp_begin's
 var pb_n_sp_open: u64;             // speculative builds streamed
 var pb_n_sp_close: u64;            // ... ended with their final part
 var pb_n_sp_used: u64;             // ... and proposed
@@ -156,7 +156,7 @@ var pb_n_sp_unled: u64;            // speculative builds not streamed: their vie
 var pb_m2: [u8; 48] = " bp spec open/close/used/drop/abort/unled ";
 var pb_m: [u8; 48] = " bp build open/close/abort/again/cut ";
 
-@total fn pb_ms() -> u64 {
+@total fn pb_ms() -> Millis {
     return imp_now_us() / 1000;
 }
 
@@ -168,7 +168,7 @@ var pb_m: [u8; 48] = " bp build open/close/abort/again/cut ";
 }
 
 // Opens the stream (vg_bp_open's env from the build's context).
-fn pb_start(view: u64, ts_ms: u64) -> u64 {
+fn pb_start(view: View, ts_ms: Millis) -> u64 {
     if pb_kid == 1 {
         return pb_xstart(ts_ms);
     }
@@ -196,7 +196,7 @@ fn pb_conf() -> u64 {
     return 0;
 }
 
-fn pb_open(view: u64, ts_ms: u64) -> u64 {
+fn pb_open(view: View, ts_ms: Millis) -> u64 {
     pb_try = 0;
     pb_force = 0;
     if pb_live == 1 {
@@ -237,7 +237,7 @@ fn pb_abort() -> u64 {
     return vg_bp_abort();
 }
 
-fn pb_again(view: u64, ts_ms: u64) -> u64 {
+fn pb_again(view: View, ts_ms: Millis) -> u64 {
     if pb_try == 0 {
         return 0;
     }
@@ -400,7 +400,7 @@ fn pb_stats() -> u64 {
 
 // 1 when this validator is view's known leader and TL_BP=1 streams its
 // speculative build (TL_BP_SPEC); counted unled when TL_BP=1 does not.
-fn pb_sp_lead(view: u64) -> u64 {
+fn pb_sp_lead(view: View) -> u64 {
     if vg_bp != 1 || nd_getpid() != vg_bp_pid {
         return 0;
     }
@@ -441,7 +441,7 @@ fn pb_sp_drop() -> u64 {
 
 // vt_node_propose (pr_fx_take, or pr_sp_build's block) proposes the
 // speculative block of view: its ended stream was the block's.
-fn pb_sp_used(view: u64) -> u64 {
+fn pb_sp_used(view: View) -> u64 {
     if pb_sp_on == 0 || pb_sp_v != view {
         return 0;
     }
@@ -455,7 +455,7 @@ fn pb_sp_used(view: u64) -> u64 {
 // still going out), every n-th does not take that block (vt_node_propose
 // builds the view's block again), so its stream is dropped: aborted after
 // its final part, or before it. 1: not taken.
-fn pb_sp_skip(view: u64) -> u64 {
+fn pb_sp_skip(view: View) -> u64 {
     if vg_bp != 1 || nd_getpid() != vg_bp_pid {
         return 0;
     }
@@ -474,7 +474,7 @@ fn pb_sp_skip(view: u64) -> u64 {
 
 // pr_sp_build, before its pr_propose for view: the last speculative block
 // is replaced; this one streams when we lead view.
-fn pb_sp_begin(view: u64) -> u64 {
+fn pb_sp_begin(view: View) -> u64 {
     pb_spec = 0;
     pb_fx_gone();
     pb_sp_drop();
@@ -527,7 +527,7 @@ fn pb_idle() -> u64 {
 
 // pr_fork, before it forks the child that builds view's block: armed when
 // we lead view.
-fn pb_fx_fork(view: u64) -> u64 {
+fn pb_fx_fork(view: View) -> u64 {
     pb_fx_gone();
     pb_sp_drop();
     if pb_sp_lead(view) == 0 {
@@ -571,7 +571,7 @@ fn pb_fx_kid() -> u64 {
 }
 
 // The child: a run opens (its env record into the mapping).
-fn pb_xstart(ts_ms: u64) -> u64 {
+fn pb_xstart(ts_ms: Millis) -> u64 {
     let m = pb_xmap();
     let x = vgb_bp_env(mem_sl(m, PBX_SZ, PBX_ENV, 136), mem_sl(m, PBX_SZ, PBX_ENV + 136, BP_XMAX), ts_ms);
     if x == 0 || x > BP_XMAX + 1 {
@@ -590,7 +590,7 @@ fn pb_xstart(ts_ms: u64) -> u64 {
     return 1;
 }
 
-fn pb_xopen(view: u64, ts_ms: u64) -> u64 {
+fn pb_xopen(view: View, ts_ms: Millis) -> u64 {
     if pb_xstart(ts_ms) == 0 {
         return 0;
     }
@@ -824,3 +824,5 @@ fn pb_fx_gone() -> u64 {
     return 0;
 }
 
+
+unitless pb_off "turns the stream off (a verb): clears pb_live and imp_bp_on and returns 0, not an offset";

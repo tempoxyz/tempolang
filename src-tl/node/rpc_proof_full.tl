@@ -30,7 +30,7 @@ fn pf_ready() -> u64 {
 // Positions the state at block b, whose header names state root root32:
 // 0 done (the tries are b's), 1 unavailable (the history does not reach
 // it, or the root differs; the state is back at the head).
-@span(root32, 32) fn pf_goto(b: u64, root32: u64) -> u64 {
+@span(root32, 32) fn pf_goto(b: u64, root32: StateRoot) -> u64 {
     if sfh_goto(b) != 0 {
         return 1;
     }

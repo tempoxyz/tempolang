@@ -520,7 +520,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 // A list header for a payload of len bytes at p[o..n): the bytes written
 // (0: no room, or len too long).
 @insns(52)
-@span(p, n) @pre(n <= 16777216) fn xfe_lhdr(p: u64, n: u64, o: u64, len: u64) -> u64 {
+@span(p, n) @pre(n <= 16777216) fn xfe_lhdr(p: u64, n: u64, o: u64, len: Len) -> u64 {
     if o >= n || n - o < 3 {
         return 0;
     }

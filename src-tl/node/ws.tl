@@ -108,8 +108,8 @@ const WSF_NOMASK = 4294967296;
 // 0 none) and returns the frame's total length; 0 when incomplete.
 var wsf_fin: u64;
 var wsf_op: u64;
-var wsf_off: u64;
-var wsf_len: u64;
+var wsf_off: Off;
+var wsf_len: Len;
 var wsf_mask: u64;
 @total @span(p, 10) fn wsf_parse(p: u64, n: u64) -> u64 {
     if n < 2 {

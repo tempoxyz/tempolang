@@ -112,16 +112,16 @@ fn v2d_grow(size: u64) -> u64 {
     return 0;
 }
 
-@trusted("raw syscall: pread64 of at most n bytes at off into the n-byte span dst") @span(dst, n) fn v2d_pread1(dst: u64, n: u64, off: u64) -> u64 {
+@trusted("raw syscall: pread64 of at most n bytes at off into the n-byte span dst") @span(dst, n) fn v2d_pread1(dst: u64, n: u64, off: Off) -> u64 {
     return syscall6(17, v2d_fd, dst, n, off, 0, 0);
 }
 
-@trusted("raw syscall: pwrite64 of at most n bytes of the n-byte span src at off") @span(src, n) fn v2d_pwrite1(src: u64, n: u64, off: u64) -> u64 {
+@trusted("raw syscall: pwrite64 of at most n bytes of the n-byte span src at off") @span(src, n) fn v2d_pwrite1(src: u64, n: u64, off: Off) -> u64 {
     return syscall6(18, v2d_fd, src, n, off, 0, 0);
 }
 
 // n bytes at off into dst: 0, or 1 on a short read or an error.
-@span(dst, n) fn v2d_read(off: u64, dst: u64, n: u64) -> u64 {
+@span(dst, n) fn v2d_read(off: Off, dst: u64, n: u64) -> u64 {
     let k = 0;
     let t = 0;
     while k < n && t < 1048576 fuel 1048576 {
@@ -142,7 +142,7 @@ fn v2d_grow(size: u64) -> u64 {
 }
 
 // n bytes of src at off: 0, or 1 on an error.
-@span(src, n) fn v2d_write(off: u64, src: u64, n: u64) -> u64 {
+@span(src, n) fn v2d_write(off: Off, src: u64, n: u64) -> u64 {
     let k = 0;
     let t = 0;
     while k < n && t < 1048576 fuel 1048576 {

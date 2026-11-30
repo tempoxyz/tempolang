@@ -41,11 +41,11 @@ var sg_x: u64;        // P256/WebAuthn: public key x, y
 var sg_y: u64;
 var sg_pre: u64;      // P256: pre_hash byte (nonzero = true)
 var sg_wa: u64;       // WebAuthn data span
-var sg_wa_len: u64;
+var sg_wa_len: Len;
 var sg_user: u64;     // keychain: user_address
 var sg_ca: u64;       // configurable: pool slot of the decoded struct
 var sg_off: u64;      // the whole signature span
-var sg_len: u64;
+var sg_len: Len;
 var sg_depth: u64;
 
 // alloy normalize_v: parity 0/1, or 2 when v is not a primitive signature's
@@ -387,3 +387,5 @@ var sgs: [u64; 18];
     }
     return sig_enc_prim(a, n);
 }
+
+unitless sg_off "the address where the parsed signature's bytes start (a pointer), not an offset";

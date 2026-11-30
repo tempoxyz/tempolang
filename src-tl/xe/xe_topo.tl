@@ -1121,7 +1121,7 @@ var xn_s_prof: [u8; 16] = "xe_topo role=";
 // value: the caller loops while it is short. r is the waiter's role
 // (counters), slp its sleeping word.
 @insns(466 + 127 * polls)  // target: polls x (one load + pause), then one sleep; the pause is a call2 (150) until tl0c has it inline (~3)
-@total @pre(polls <= XN_PMAX) fn xn_wait1(r: u64, off: u64, v: u64, polls: u64, slp: u64) -> u64 {
+@total @pre(polls <= XN_PMAX) fn xn_wait1(r: u64, off: Off, v: u64, polls: u64, slp: u64) -> u64 {
     let x = xn_r(off);
     let k = 0;
     while k < polls fuel 65536 {
@@ -1154,7 +1154,7 @@ var xn_s_prof: [u8; 16] = "xe_topo role=";
 
 // Store v at off (a pool word), then wake its sleepers.
 @insns(802)  // target: one index store + one fence + one load of each sleeper flag (~10 + 3 per shard; the fence is a call2, 150, until inline)
-@total fn xn_post(r: u64, off: u64, v: u64) -> u64 {
+@total fn xn_post(r: u64, off: Off, v: u64) -> u64 {
     xn_w(off, v);
     xo_fence();
     let ns = xn_kn[XN_K_S];
@@ -1515,3 +1515,4 @@ fn xn_pool(cap: u64, esz: u64, kind: u64) -> u64 {
     return 0;
 }
 
+unitless xn_fwait.timedout "1 when the caller's futex wait timed out, else 0: a flag, not a time";

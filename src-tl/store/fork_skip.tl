@@ -173,7 +173,7 @@ fn fks_fork(on: u64) -> u64 {
     return 0;
 }
 
-@total fn fks_len(q: u64) -> u64 {
+@total fn fks_len(q: u64) -> Len {
     if q < fks_nr && q < FKS_NR {
         return fks_rl[q];
     }

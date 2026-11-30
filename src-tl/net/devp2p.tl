@@ -150,7 +150,7 @@ var dp_ib: [u8; 16];
 // Take the frame-data at base[0..size]: the id, then the payload
 // (decompressed into dp_tmp when snappy is on).
 // sn_decode of the m bytes at byte off of (base, size) into dp_tmp.
-@span(base, size) fn dp_unsnap(base: u64, size: u64, off: u64, m: u64) -> u64 {
+@span(base, size) fn dp_unsnap(base: u64, size: u64, off: Off, m: u64) -> u64 {
     if off > size {
         rt_fatal(70);
         return 0;
@@ -208,7 +208,7 @@ var dp_ib: [u8; 16];
     return a;
 }
 
-@span(c, RX_SIZE) fn dp_recv(c: u64, fd: u64, ms: u64) -> u64 {
+@span(c, RX_SIZE) fn dp_recv(c: u64, fd: u64, ms: Millis) -> u64 {
     dp_bufs();
     let ib = dp_inb();
     let w = sk_wait(fd, ms);
@@ -450,7 +450,7 @@ var dp_rkey: u64;
 // The fork id [hash as 4 bytes, next] at f (at most 15 bytes); next is
 // encoded in dp_fb and copied.
 var dp_fb: [u8; 16];
-@span(f, 16) fn dp_forkid(f: u64, fhash: u64, fnext: u64) -> u64 {
+@span(f, 16) fn dp_forkid(f: u64, fhash: ForkHash, fnext: u64) -> u64 {
     mem_st8(f, 16, 1, 0x84);
     mem_st8(f, 16, 2, (fhash >> 24) & 255);
     mem_st8(f, 16, 3, (fhash >> 16) & 255);
@@ -468,7 +468,7 @@ var dp_fb: [u8; 16];
 }
 
 // dp_forkid at byte off of (b, bl).
-@span(b, bl) fn dp_forkat(b: u64, bl: u64, off: u64, fhash: u64, fnext: u64) -> u64 {
+@span(b, bl) fn dp_forkat(b: u64, bl: u64, off: Off, fhash: ForkHash, fnext: u64) -> u64 {
     if off > bl {
         rt_fatal(70);
         return 0;
@@ -476,7 +476,7 @@ var dp_fb: [u8; 16];
     return dp_forkat_s(b + off, bl - off, fhash, fnext);
 }
 
-@span(f, fl) fn dp_forkat_s(f: u64, fl: u64, fhash: u64, fnext: u64) -> u64 {
+@span(f, fl) fn dp_forkat_s(f: u64, fl: u64, fhash: ForkHash, fnext: u64) -> u64 {
     if fl < 16 {
         rt_fatal(70);
         return 0;
@@ -484,7 +484,7 @@ var dp_fb: [u8; 16];
     return dp_forkid(f, fhash, fnext);
 }
 
-@span(out, DP_MSG, head, 32, genesis, 32) fn dp_status(out: u64, net: u64, head: u64, genesis: u64, fhash: u64, fnext: u64) -> u64 {
+@span(out, DP_MSG, head, 32, genesis, 32) fn dp_status(out: u64, net: u64, head: u64, genesis: u64, fhash: ForkHash, fnext: u64) -> u64 {
     dp_p = 4;
     dp_wu64(68);
     dp_wu64(net);
@@ -505,7 +505,7 @@ var dp_sver: u64;
 var dp_snet: u64;
 var dp_shead: u64;
 var dp_sgen: u64;
-var dp_fhash: u64;
+var dp_fhash: ForkHash;
 var dp_fnext: u64;
 
 @span(msg, n) fn dp_read_status(msg: u64, n: u64) -> u64 {

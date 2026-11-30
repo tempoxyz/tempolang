@@ -26,6 +26,12 @@ const TPE_CHAIN_ID = 56;
 const TPE_HARDFORK = 64;
 const TPE_COINBASE = 72;
 const TPE_PARENT_HASH = 136;   // 32 bytes (BE_PARENT_HASH)
+field TPE_NUMBER: BlockNum;
+field TPE_TIMESTAMP: Timestamp;
+field TPE_MILLIS: Millis;
+field TPE_GAS_LIMIT: Gas;
+field TPE_BASE_FEE: GasPrice;
+field TPE_CHAIN_ID: ChainId;
 const TPE_SIZE = 200;
 const TPE_WORDS = 25;          // TPE_SIZE / 8
 
@@ -248,7 +254,7 @@ var tp_bh_hit: u64;
     return 0;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) @trusted("node state interface: the embedder's state_account") fn tp_if_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) @trusted("node state interface: the embedder's state_account") fn tp_if_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     if tp_bh_guard == 1 {
         tp_bh_acct(addr20);
     }
@@ -257,7 +263,7 @@ var tp_bh_hit: u64;
 @span(addr20, 20, slot32, 32, out32, 32) @trusted("node state interface: the embedder's state_sload") fn tp_if_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     return state_sload(addr20, slot32, out32);
 }
-@span(codehash32, 32) @trusted("node state interface: the embedder's state_code") fn tp_if_code(codehash32: u64) -> u64 {
+@span(codehash32, 32) @trusted("node state interface: the embedder's state_code") fn tp_if_code(codehash32: CodeHash) -> u64 {
     return state_code(codehash32);
 }
 @span(addr20, 20, out32, 32) @trusted("node state interface: the embedder's state_config_commitment") fn tp_if_cc(addr20: u64, out32: u64) -> u64 {
@@ -275,7 +281,7 @@ var tp_bh_hit: u64;
 @span(addr20, 20, code, n) @trusted("node state interface: the embedder's state_set_code") fn tp_if_set_code(addr20: u64, code: u64, n: u64) -> u64 {
     return state_set_code(addr20, code, n);
 }
-@span(addr20, 20, bal32, 32, ch32, 32) @trusted("node state interface: the embedder's state_set_account") fn tp_if_set_account(addr20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, ch32, 32) @trusted("node state interface: the embedder's state_set_account") fn tp_if_set_account(addr20: u64, nonce: Nonce, bal32: u64, ch32: CodeHash) -> u64 {
     return state_set_account(addr20, nonce, bal32, ch32);
 }
 @span(addr20, 20, h32, 32) @trusted("node state interface: the embedder's state_set_config_commitment") fn tp_if_set_cc(addr20: u64, h32: u64) -> u64 {
@@ -731,7 +737,7 @@ fn tp_op_ef() -> u64 {
 // sender, not a valid native account, or one of the build's precompiles.
 // 0 on Tempo L1 (gas_zone 0) and before T14. Opt-in helper for a zone
 // build's intrinsic seam; tx.tl does not call it.
-@span(to_w, 32) fn tp_zone_reads_gas(sender_w: u64, to_w: u64, has_to: u64) -> u64 {
+@span(to_w, 32) fn tp_zone_reads_gas(sender_w: u64, to_w: u64, has_to: u64) -> Gas {
     if gas_zone == 0 || gas_tempo < Fork.T14 {
         return 0;
     }
@@ -975,7 +981,7 @@ var tp_pwc_gen: u64;
 // account access (100 warm / 2600 cold) unless it is the caller or
 // already charged (the caller dedups; pass charged = 1). Returns the gas, or
 // TP_MAX when the account's root key is retired (tx invalid).
-fn tp_root_key_gas(i: u64, caller: u64, charged: u64) -> u64 {
+fn tp_root_key_gas(i: u64, caller: u64, charged: u64) -> Gas {
     if gas_tempo < Fork.T14 {
         return 0;
     }
@@ -1073,7 +1079,7 @@ fn tp_pw_has(t: u64) -> u64 {
 // already counted, else cold once. targets: ncalls address words;
 // creates[k] = 1 for a CREATE call (no target, no access charge).
 // targets is an arena array (below 2^47), creates holds ncalls bytes.
-@span(creates, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_access_gas(targets: u64, creates: u64, ncalls: u64) -> u64 {
+@span(creates, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_access_gas(targets: u64, creates: u64, ncalls: u64) -> Gas {
     let armed = tp_pw_on;
     tp_pw_on = 0;
     if ncalls <= 1 {
@@ -1135,7 +1141,7 @@ var tp_cdl: [u64; TP_CDMAX];
     return 0;
 }
 
-fn tp_cd_len(k: u64) -> u64 {
+fn tp_cd_len(k: u64) -> Len {
     if k >= TP_CDMAX {
         rt_fatal(99); return 0;
     }
@@ -1155,7 +1161,7 @@ fn tp_cd_len(k: u64) -> u64 {
 // initcode words) + access list + EIP-7702 per-auth (+ NEW_ACCOUNT for
 // nonce 0 from T1). Calldata of call k is tp_cd_get(k, tp_cd_len(k)).
 // Value must be zero (caller checks). Returns the regular gas.
-@span(creates, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, ncalls: u64, nal: u64, nkeys: u64, nauth_gas: u64) -> u64 {
+@span(creates, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_intrinsic(sig_gas: Gas, targets: u64, creates: u64, ncalls: u64, nal: u64, nkeys: u64, nauth_gas: Gas) -> u64 {
     let tokens = 0;
     let k = 0;
     while k < ncalls fuel 65536 {
@@ -1180,7 +1186,7 @@ fn tp_cd_len(k: u64) -> u64 {
 
 // tp_aa_intrinsic with the calldata tokens counted by the caller (the
 // count its loop makes).
-@span(creates, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_intrinsic_t(sig_gas: u64, targets: u64, creates: u64, ncalls: u64, nal: u64, nkeys: u64, nauth_gas: u64, tokens: u64) -> u64 {
+@span(creates, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_intrinsic_t(sig_gas: Gas, targets: u64, creates: u64, ncalls: u64, nal: u64, nkeys: u64, nauth_gas: Gas, tokens: u64) -> u64 {
     let g = tp_add(tp_add(gp(GP_TX), sig_gas), tp_aa_access_gas(targets, creates, ncalls));
     let k = 0;
     while k < ncalls fuel 65536 {
@@ -1275,7 +1281,7 @@ fn px_room(n: u64) -> u64 {
     return 0;
 }
 // The sz bytes of the record at off, written below px_pos.
-@trusted("parallel-execution record: px_buf maps px_cap bytes (px_begin's @span) and px_u/px_b keep px_pos <= px_cap; halts unless off + sz <= px_pos <= px_cap") @span(return, sz) fn px_ent(off: u64, sz: u64) -> u64 {
+@trusted("parallel-execution record: px_buf maps px_cap bytes (px_begin's @span) and px_u/px_b keep px_pos <= px_cap; halts unless off + sz <= px_pos <= px_cap") @span(return, sz) fn px_ent(off: Off, sz: u64) -> u64 {
     if px_buf == 0 || px_pos > px_cap || sz > px_pos || off > px_pos - sz {
         rt_fatal(99); return 0;
     }
@@ -1408,7 +1414,7 @@ fn px_klen(k: u64, c: u64) -> u64 {
 }
 
 // The length of the record entry at off of px_buf.
-fn px_oplen_at(off: u64) -> u64 {
+fn px_oplen_at(off: Off) -> u64 {
     let k = span_ld64(px_ent(off, 8), 1, 0);
     if k == PX_W_CODE { return px_klen(k, span_ld64(px_ent(off, 40), 5, 4)); }
     return px_klen(k, 0);
@@ -1896,7 +1902,7 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
     return tp_if_set_code(a20, code, n);
 }
 
-@span(a20, 20, bal32, 32, ch32, 32) @pre(a20 < TP_ADDR_MAX) fn px_set_account(a20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
+@span(a20, 20, bal32, 32, ch32, 32) @pre(a20 < TP_ADDR_MAX) fn px_set_account(a20: u64, nonce: Nonce, bal32: u64, ch32: CodeHash) -> u64 {
     if px_rec == 1 && px_whead(PX_W_ACCT, a20, 112) == 1 {
         px_u(nonce);
         px_b(bal32, 32);
@@ -3205,3 +3211,4 @@ fn tp_bat_bound() -> u64 {
     tp_miss = m;
     return 0;
 }
+unitless tp_hk_off "a 0/1 flag (the backend takes no hash offers), not an offset";

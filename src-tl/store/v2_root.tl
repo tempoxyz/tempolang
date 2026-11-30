@@ -579,7 +579,7 @@ fn v2r_lviw(i: u64, v: u64) -> u64 {
 }
 
 // keccak256_many's entry k: src, len, dst.
-fn v2r_kset(k: u64, src: u64, len: u64, dst: u64) -> u64 {
+fn v2r_kset(k: u64, src: u64, len: Len, dst: u64) -> u64 {
     if k >= V2R_CH || v2r_ks == 0 || v2r_kl == 0 || v2r_kd == 0 {
         exit(V2R_HALT);
     }
@@ -2519,7 +2519,7 @@ fn v2r_ah_get(t: u64, b: u64) -> u64 {
 }
 
 // Trie t's bucket b is ahead job j, its staged leaves kept at [off, off + n).
-fn v2r_ah_put(t: u64, b: u64, j: u64, off: u64, n: u64) -> u64 {
+fn v2r_ah_put(t: u64, b: u64, j: u64, off: Off, n: u64) -> u64 {
     let key = ((t + 1) << 32) | (b & 0xFFFFFFFF);
     let h = v2_mix(key, 7) % V2R_BMAP;
     let it = 0;
@@ -3907,7 +3907,7 @@ const V2F_SRB = 10485760;         // V2_SACAP * V2F_SRE
 var v2f_sr: u64;
 var v2f_tt: u64;                  // V2_TCAP bytes: 1 a storage trie took a record in this merge
 var v2f_serial: u64;
-var v2f_ms: u64;                  // storage-trie records this merge installed
+var v2f_ms: Len;                  // storage-trie records this merge installed
 var v2f_unk: u64;                 // account buckets rebuilt: a storage root under records not given
 
 @span(return, V2F_SRE) fn v2f_srp(i: u64) -> u64 {

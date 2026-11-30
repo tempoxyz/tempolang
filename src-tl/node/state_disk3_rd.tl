@@ -620,7 +620,7 @@ fn d3r_base_begin(nops: u64) -> u64 {
 }
 
 // Account addr as it exists after the path (its wipe mark stays).
-@span(addr, 20, bal, 32, ch, 32, cc, 32) fn d3r_base_put(addr: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+@span(addr, 20, bal, 32, ch, 32, cc, 32) fn d3r_base_put(addr: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64) -> u64 {
     let r = d3r_afind(addr, 1);
     let p = d3r_a(r);
     v3t_w(p, D3R_AE, 24, 1);
@@ -1138,7 +1138,7 @@ fn d3r_need_block() -> u64 {
     return 0;
 }
 
-fn d3r_begin_block(number: u64) -> u64 {
+fn d3r_begin_block(number: BlockNum) -> u64 {
     if d3r_inblk == 0 {
         d3r_clear();
         d3r_pin();
@@ -1155,7 +1155,7 @@ fn d3r_abort() -> u64 {
     return IF_OK;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn d3r_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn d3r_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     let o = bufaddr(d3r_out);
     d3r_aget(addr20, o);
     if v3t_r(o, 128, 0) == 0 {
@@ -1248,7 +1248,7 @@ fn d3r_abort() -> u64 {
     return 1;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn d3r_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn d3r_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     if d3r_need_block() == 1 {
         return IF_UNAVAILABLE;
     }
@@ -1320,7 +1320,7 @@ fn d3r_abort() -> u64 {
     return mpt_sl(d3r_rb, D3R_RB, 0, D3R_CODE_CAP);
 }
 
-@span(return, len) fn d3r_cbytes(off: u64, len: u64) -> u64 {
+@span(return, len) fn d3r_cbytes(off: Off, len: Len) -> u64 {
     if d3r_cb == 0 {
         exit(95);
     }
@@ -1328,7 +1328,7 @@ fn d3r_abort() -> u64 {
 }
 
 // A code set in this process, by hash: its entry or 0.
-@span(hash, 32) fn d3r_cfind(hash: u64) -> u64 {
+@span(hash, 32) fn d3r_cfind(hash: CodeHash) -> u64 {
     let i = 1;
     while i <= d3r_cn && i <= D3R_CC fuel D3R_CC {
         if v3t_eq32(d3r_ce(i), D3R_CE, 0, hash, 32, 0) == 1 {
@@ -1339,7 +1339,7 @@ fn d3r_abort() -> u64 {
     return 0;
 }
 
-@span(addr20, 20, code, code_len) fn d3r_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+@span(addr20, 20, code, code_len) fn d3r_set_code(addr20: u64, code: u64, code_len: Len) -> u64 {
     if d3r_need_block() == 1 {
         return IF_UNAVAILABLE;
     }
@@ -1372,7 +1372,7 @@ fn d3r_abort() -> u64 {
 // The code with hash: the node's cache (shared; an entry is written before
 // its index cell and never changes), codes set here, else the store (into
 // this process's buffer).
-@span(codehash32, 32) fn d3r_code(codehash32: u64) -> u64 {
+@span(codehash32, 32) fn d3r_code(codehash32: CodeHash) -> u64 {
     if v3t_eq32(codehash32, 32, 0, bufaddr(d3_kempty), 32, 0) == 1 {
         if_code = bufaddr(d3_kempty);
         if_code_len = 0;
@@ -1511,3 +1511,8 @@ fn ovl_mirror2_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) ->
     d3m_n = wadd(d3m_n, 1);
     return 1;
 }
+
+unitless d3r_aput.nonce "the account nonce, kept u64: callers pass the literal 0 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+
+unitless d3r_lag_view "moves the reader's store view on (a v3_rt snapshot, not a consensus view) and returns 0";
+unitless d3r_view "the v3_rt store epoch the reader pinned (v3t_rd_epoch), not a consensus view";

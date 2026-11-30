@@ -179,7 +179,7 @@ fn v2l_cr(off: u64) -> u64 {
     return pf_r64(v2l_ctl, V2L_CB, off);
 }
 
-fn v2l_cw(off: u64, v: u64) -> u64 {
+fn v2l_cw(off: Off, v: u64) -> u64 {
     if v2l_ctl == 0 {
         return 0;
     }
@@ -486,7 +486,7 @@ fn v2l_view_word(i: u64) -> u64 {
     return v2l_tpid(v2l_id(l));
 }
 
-@span(return, n) fn v2l_at(off: u64, n: u64) -> u64 {
+@span(return, n) fn v2l_at(off: Off, n: u64) -> u64 {
     if v2l_ar == 0 || off > V2L_ARB || n > V2L_ARB - off {
         exit(V2L_HALT);
     }
@@ -701,7 +701,7 @@ fn v2l_bump(n: u64) -> u64 {
 // The staged batch (store/v2.tl, after v2_root_pending: sorted, every
 // account's post-state fields and storage root set) as the newest layer,
 // for block with root: 0, or 9 when the table or the arena is full.
-@span(root, 32) fn v2l_append(block: u64, root: u64) -> u64 {
+@span(root, 32) fn v2l_append(block: u64, root: StateRoot) -> u64 {
     v2l_init();
     if v2l_n >= V2L_LCAP {
         return 9;
@@ -739,7 +739,7 @@ fn v2_pub_pending(block: u64) -> u64 {
 
 // The staged batch written as layer id v2l_next (pend 0: layer v2l_n of
 // the node's view; 1: the pending layer): 0, or 9 when full.
-@span(root, 32) fn v2l_write(block: u64, root: u64, pend: u64) -> u64 {
+@span(root, 32) fn v2l_write(block: u64, root: StateRoot, pend: u64) -> u64 {
     if v2l_mine() == 0 {
         return 9;
     }
@@ -1007,7 +1007,7 @@ fn v2l_drop(k: u64) -> u64 {
 
 // The code with hash in the layers into dst[0..cap): len + 1 (nothing
 // copied when len > cap), or 0 when no layer has it.
-@span(hash, 32, dst, cap) fn v2l_code(hash: u64, dst: u64, cap: u64) -> u64 {
+@span(hash, 32, dst, cap) fn v2l_code(hash: CodeHash, dst: u64, cap: u64) -> u64 {
     let l = v2l_n;
     while l > 0 fuel V2L_LCAP {
         l = l - 1;
@@ -1979,3 +1979,6 @@ fn v2lu_rebuild() -> u64 {
     }
     return v2lu_ns;
 }
+
+unitless v2l_off "a switch (1: reads see the pages only), not an offset";
+unitless v2l_cr.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";

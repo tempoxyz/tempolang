@@ -97,6 +97,12 @@ var ca_cth: [u8; 128];   // updateConfig's current config head
     return bufaddr(ca_xb) + 32 * k;
 }
 
+// The address of the 32-byte message digest a signature signs (a
+// transaction's signature hash, a caller's message): the precompiles'
+// signature checks here and in pc_sys.tl take one, never a block,
+// transaction or code hash.
+unit NpSigHash;
+
 // keccak_gas(len): 30 + 6 per word.
 @total @pre(len <= 140737488355328) fn ca_kgas(len: u64) -> u64 {
     return 30 + 6 * ((len + 31) / 32);
@@ -777,7 +783,7 @@ var ca_sactb: [u8; 20];
 }
 
 // Calldata gas of n bytes at p (tokens_in_calldata * STANDARD_TOKEN_COST).
-@total @span(p, n) @pre(n <= ENC_CAP) fn ca_tokens_gas(p: u64, n: u64) -> u64 {
+@total @span(p, n) @pre(n <= ENC_CAP) fn ca_tokens_gas(p: u64, n: u64) -> Gas {
     let g = 0;
     let i = 0;
     while i < n fuel ENC_CAP {
@@ -826,7 +832,7 @@ var ca_sactb: [u8; 20];
 
 // One approval's verification gas (n bytes at a, shape checked by
 // sig_check: 65 bytes secp256k1, P256 130, WebAuthn 129..=2049).
-@total @span(a, n) fn ca_appr_gas(a: u64, n: u64) -> u64 {
+@total @span(a, n) fn ca_appr_gas(a: u64, n: u64) -> Gas {
     if n == 65 {
         return 3000;
     }
@@ -860,7 +866,7 @@ var ca_rh: u64;          // 32: the witness's commitment (bufaddr(ca_rhb))
 var ca_rhb: [u8; 32];
 var ca_hb: [u8; 32];     // ca_commit_ok's account hash
 
-@total fn ca_role_gas(c: u64, si: u64, creation_paid: u64) -> u64 {
+@total fn ca_role_gas(c: u64, si: u64, creation_paid: u64) -> Gas {
     ca_reg = 0;
     if si >= SX_MAXA {
         rt_fatal(99);                           // unreachable: account slots are below SX_MAXA
@@ -987,7 +993,7 @@ var ca_hb: [u8; 32];     // ca_commit_ok's account hash
 // not name this registered (or derivable) account, else its owner quorum
 // over hash32 (InvalidSignature() when it fails) and np_flag = 1.
 // np_ca_vsig over the len-byte signature at the start of the m bytes at q.
-@total @span(acct20, 20, hash32, 32, q, m) fn np_ca_vsig_at(acct20: u64, hash32: u64, q: u64, m: u64, len: u64) -> u64 {
+@total @span(acct20, 20, hash32, 32, q, m) fn np_ca_vsig_at(acct20: u64, hash32: NpSigHash, q: u64, m: u64, len: Len) -> u64 {
     let l = len;
     if l > m {
         return np_rev_empty();                  // redundant: the caller checked len <= m
@@ -995,7 +1001,7 @@ var ca_hb: [u8; 32];     // ca_commit_ok's account hash
     return np_ca_vsig(acct20, hash32, q, l);
 }
 
-@total @span(acct20, 20, hash32, 32, sig, len) fn np_ca_vsig(acct20: u64, hash32: u64, sig: u64, len: u64) -> u64 {
+@total @span(acct20, 20, hash32, 32, sig, len) fn np_ca_vsig(acct20: u64, hash32: NpSigHash, sig: u64, len: Len) -> u64 {
     ca_init();
     if sig_parse(DEC_DEP, sig, len, SIGM_TEMPO) != 0 || sg_prim != SG_CONFIG || sg_user != 0 {
         return np_rev(0x257aa23b);              // InvalidFormat()
@@ -1006,7 +1012,7 @@ var ca_hb: [u8; 32];     // ca_commit_ok's account hash
 // verify_configurable_signature(acct20, hash32, c) for the decoded
 // S_CA_SIG slot c (np_ca_vsig past the format check); on np_flag = 1 the
 // account's commitment is at tp_cc_ptr(ca_slot).
-@total @span(acct20, 20, hash32, 32) fn np_ca_vsig_c(acct20: u64, hash32: u64, c: u64) -> u64 {
+@total @span(acct20, 20, hash32, 32) fn np_ca_vsig_c(acct20: u64, hash32: NpSigHash, c: u64) -> u64 {
     let r = ca_acct(acct20);
     if r != NP_OK {
         return r;
@@ -1120,3 +1126,4 @@ var ca_hb: [u8; 32];     // ca_commit_ok's account hash
     return np_rev_empty();
 }
 
+unitless ca_kgas.len "a byte length kept u64: tl0c inlines this one-line helper and binds a constant argument only to a parameter spelled u64 (gen.tl il_pu64), so a unit here changes the code";

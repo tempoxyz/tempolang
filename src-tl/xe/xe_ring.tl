@@ -526,7 +526,7 @@ unit XqB = xq_btok until fork;
 // (read after a fence, unless the region's options skip it); counts the
 // wake at cnt.
 // Budget: 225 instructions on the longest path (tlc check0, the largest over the builds that link this file); target: one fence (call2 today) and one read of the sleeper's flag; the wake syscall only when it is set.
-@insns(225) @total @pre(off <= 4088 && fl <= 4088 && cnt <= 4088) fn xq_kick(q: u64, off: u64, fl: u64, cnt: u64) -> u64 {
+@insns(225) @total @pre(off <= 4088 && fl <= 4088 && cnt <= 4088) fn xq_kick(q: u64, off: Off, fl: u64, cnt: u64) -> u64 {
     if q >= XQ_MAX {
         return xq_die();
     }
@@ -546,7 +546,7 @@ unit XqB = xq_btok until fork;
 // the backstop) if it still holds them; counts the sleep at wc and a
 // timeout at tc. 1 when it slept.
 // Budget: 288 instructions on the longest path (tlc check0, the largest over the builds that link this file); target: the flag store, a fence, one futex wait: the slow path.
-@insns(288) @total @pre(off <= 4088 && fl <= 4088 && wc <= 4088 && tc <= 4088) fn xq_sleep(q: u64, off: u64, seen: u64, fl: u64, flv: u64, wc: u64, tc: u64) -> u64 {
+@insns(288) @total @pre(off <= 4088 && fl <= 4088 && wc <= 4088 && tc <= 4088) fn xq_sleep(q: u64, off: Off, seen: u64, fl: u64, flv: u64, wc: u64, tc: u64) -> u64 {
     let r = xq_reg(q);
     store64(r + fl, flv);
     xo_fence();
@@ -923,7 +923,7 @@ session XqBatch {
 
 // The padding before len bytes at offset h of arena a: 0 when they fit
 // before its end, else the bytes left before it.
-@total fn xq_apad(a: u64, h: u64, len: u64) -> u64 {
+@total fn xq_apad(a: u64, h: u64, len: Len) -> u64 {
     if a >= XQ_MAX {
         return 0;
     }
@@ -943,7 +943,7 @@ session XqBatch {
 // arena len rounded up to whole 64-byte lines (so every reservation starts
 // on a line and its non-temporal stores write whole lines: a partial line
 // costs the memory a read-modify-write).
-@total fn xq_alen(a: u64, len: u64) -> u64 {
+@total fn xq_alen(a: u64, len: Len) -> u64 {
     if a < XQ_MAX && (xq_opt[a] & XQ_O_NT) != 0 && len <= XQ_AMAX {
         return (len + 63) & 18446744073709551552;
     }
@@ -953,7 +953,7 @@ session XqBatch {
 // The offset of len (1..size) contiguous bytes of p's arena, XQ_NONE when
 // the arena has no room for them (and their padding) now.
 // Budget: 186 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~40: the padding, the cached tail, one head store.
-@insns(186) @total fn xq_aput(p: XqP, len: u64) -> u64 {
+@insns(186) @total fn xq_aput(p: XqP, len: Len) -> u64 {
     let a = xq_qof(p, XQ_K_ARENA);
     let sz = wadd(xq_mask[a], 1);
     if len == 0 || len > sz {
@@ -977,7 +977,7 @@ session XqBatch {
 // Wait until len bytes (with their padding) fit, as xq_wait_room: 1 when
 // they fit.
 // Budget: 572 + 168 * polls instructions on the longest path (tlc check0, the largest over the builds that link this file); target: <= XQ_PMAX polls of (pause + the cached tail), then one futex sleep.
-@insns(572 + 168 * polls) @total fn xq_await(p: XqP, len: u64, polls: u64) -> u64 {
+@insns(572 + 168 * polls) @total fn xq_await(p: XqP, len: Len, polls: u64) -> u64 {
     let a = xq_qof(p, XQ_K_ARENA);
     let l2 = xq_alen(a, len);
     let need = wadd(xq_apad(a, xq_ph[a], l2), l2);
@@ -989,7 +989,7 @@ session XqBatch {
 
 // The producer's view of bytes [off, off + len) it reserved.
 // Budget: 87 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~20: the reserved bytes' address.
-@insns(87) @total @span(return, len) fn xq_aw(p: XqP, off: u64, len: u64) -> u64 {
+@insns(87) @total @span(return, len) fn xq_aw(p: XqP, off: Off, len: Len) -> u64 {
     let a = xq_qof(p, XQ_K_ARENA);
     let back = wsub(xq_ph[a], off);
     if back > wadd(xq_mask[a], 1) || back < len {
@@ -1002,7 +1002,7 @@ session XqBatch {
 // non-temporal stores when the arena has XQ_O_NT (the record ring's next
 // xq_pub fences them).
 // Budget: 958 + 1363 * len / 64 instructions on the longest path (tlc check0, the largest over the builds that link this file): the larger of xq_cp's and xq_ntlines' forms; target: <= 24 per 64 bytes (whole lines; non-temporal on an XQ_O_NT arena).
-@insns(958 + 1363 * len / 64) @total @span(src, len) @pre(len <= XQ_ESZMAX) fn xq_acopy(p: XqP, off: u64, src: u64, len: u64) -> u64 {
+@insns(958 + 1363 * len / 64) @total @span(src, len) @pre(len <= XQ_ESZMAX) fn xq_acopy(p: XqP, off: Off, src: u64, len: Len) -> u64 {
     let a = xq_qof(p, XQ_K_ARENA);
     let w = xq_aw(p, off, len);
     if (xq_opt[a] & XQ_O_NT) != 0 && len <= XQ_NTLMAX {
@@ -1023,7 +1023,7 @@ var xq_z64: [u8; 64];
 // xo_ntcpy is passed len (it copies len & ~7 = w bytes either way) and
 // the zeros r & 63 (r <= 56), so the budget is linear in len.
 // Budget: 757 + len instructions on the longest path (tlc check0, the largest over the builds that link this file): xo_ntcpy's 8 + len over the words, the tail bytes and at most 56 bytes of zeros.
-@insns(757 + len) @pre(len <= XQ_NTLMAX) @trusted("d maps (len + 63) & ~63 bytes (xq_abyte over the line-rounded reservation xq_aput made) and s maps len (the caller's span): xo_ntcpy writes d[0, len & ~7) from s, then one word built in the 8-byte xq_tw from s's last len & 7 bytes at d + (len & ~7), then zeros from the 64-byte xq_z64 up to the rounded end; reads s only below len") fn xq_ntlines(d: u64, s: u64, len: u64) -> u64 {
+@insns(757 + len) @pre(len <= XQ_NTLMAX) @trusted("d maps (len + 63) & ~63 bytes (xq_abyte over the line-rounded reservation xq_aput made) and s maps len (the caller's span): xo_ntcpy writes d[0, len & ~7) from s, then one word built in the 8-byte xq_tw from s's last len & 7 bytes at d + (len & ~7), then zeros from the 64-byte xq_z64 up to the rounded end; reads s only below len") fn xq_ntlines(d: u64, s: u64, len: Len) -> u64 {
     let w = len - (len & 7);
     xo_ntcpy(d, s, len);
     let e = w;
@@ -1124,7 +1124,7 @@ var xq_z64: [u8; 64];
 // Wait until word off of barrier b reaches g: polls spins, then sleeps
 // with flag value flv (each at most the backstop). Sleeps taken.
 // Budget: 354042744143934 + 112 * polls instructions on the longest path (tlc check0, the largest over the builds that link this file). The constant is the XQ_FUEL sleeps of a wait until g arrives; xq_bstep is the bounded step.
-@insns(354042744143934 + 112 * polls) @total @pre(off <= 4088 && i < XQ_BMAX) fn xq_bspin(b: u64, i: u64, off: u64, g: u64, flv: u64, polls: u64) -> u64 {
+@insns(354042744143934 + 112 * polls) @total @pre(off <= 4088 && i < XQ_BMAX) fn xq_bspin(b: u64, i: u64, off: Off, g: u64, flv: u64, polls: u64) -> u64 {
     let r = xq_reg(b);
     let x = load64(r + off);
     let k = 0;
@@ -1271,3 +1271,9 @@ var xq_z64: [u8; 64];
     if k == 2 { return load64(r + XQ_BP + 128 * i + 32); }
     return load64(r + XQ_BP + 128 * i);
 }
+unitless xq_sl8.off "a byte offset into a header page, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless xq_word.off "a byte offset into a header page, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless xq_abyte.off "an arena offset, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless xq_abyte.len "a byte length, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless xq_ar.off "an arena offset, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless xq_ar.len "a byte length, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";

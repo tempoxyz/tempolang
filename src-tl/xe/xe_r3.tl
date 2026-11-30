@@ -45,7 +45,7 @@ var xr3_n: [u64; 4];       // accounts (r3_acct), removals (r3_delacct), ranges 
 // workers; an inline engine drains there), which no static count bounds.
 // Estimates from the parts' static bounds (store/r3.tl: r3_publish 160,
 // pf_w64 93, a 32-byte copy about 120, r3_slot_at's free path about 40).
-@cost(1100, "r3_acct when its worker's ring has room: two ring records (three words, four 32-byte copies) and a publish") @span(addr, 32, bal, 32, code, 32, cc, 32) fn xr3_r3acct(p: R3Prod, addr: u64, nonce: u64, bal: u64, code: u64, cc: u64) -> u64 {
+@cost(1100, "r3_acct when its worker's ring has room: two ring records (three words, four 32-byte copies) and a publish") @span(addr, 32, bal, 32, code, 32, cc, 32) fn xr3_r3acct(p: R3Prod, addr: u64, nonce: Nonce, bal: u64, code: u64, cc: u64) -> u64 {
     return r3_acct(p, addr, nonce, bal, code, cc);
 }
 
@@ -53,7 +53,7 @@ var xr3_n: [u64; 4];       // accounts (r3_acct), removals (r3_delacct), ranges 
     return r3_delacct(p, addr);
 }
 
-@cost(11000, "r3_wsr when the rings have room: a record of four words, a publish and a wake to each of up to R3_WMAX (16) workers") fn xr3_r3wsr(p: R3Prod, off: u64, n: u64) -> u64 {
+@cost(11000, "r3_wsr when the rings have room: a record of four words, a publish and a wake to each of up to R3_WMAX (16) workers") fn xr3_r3wsr(p: R3Prod, off: Off, n: Len) -> u64 {
     return r3_wsr(p, off, n);
 }
 
@@ -177,7 +177,7 @@ var xr3_n: [u64; 4];       // accounts (r3_acct), removals (r3_delacct), ranges 
 // xr3_pos when it lies inside the range, else all of it: a range after a
 // dropped one). The caller then closes the block (r3_close). 0, or 1 as
 // xr3_part.
-@refines(xck_ref, xck_r3) @total fn xr3_block(p: R3Prod, off: u64, n: u64) -> u64 {
+@refines(xck_ref, xck_r3) @total fn xr3_block(p: R3Prod, off: Off, n: Len) -> u64 {
     let end = wadd(off, n);
     let a = off;
     if xr3_on == 1 && xr3_pos >= off && xr3_pos <= end {

@@ -19,7 +19,7 @@ const NC_TIMEOUT = 18446744073709551614;
 const NC_AGE = 10000;
 const NC_BOUND = 5000;
 const NC_HS_MS = 10000;
-var nc_hs_ms: u64;
+var nc_hs_ms: Millis;
 
 @total fn nc_hs() -> u64 {
     if nc_hs_ms != 0 {
@@ -192,7 +192,7 @@ const NC_OMIN = 65536;
 
 // One record into out (cap bytes of plaintext at most); waits up to ms for
 // its first byte.
-@span(c, NS_BYTES) fn nc_recv(c: u64, fd: u64, out: u64, cap: u64, ms: u64) -> u64 {
+@span(c, NS_BYTES) fn nc_recv(c: u64, fd: u64, out: u64, cap: u64, ms: Millis) -> u64 {
     let w = sk_wait(fd, ms);
     if w == 0 {
         return NC_TIMEOUT;

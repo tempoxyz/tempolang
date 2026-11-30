@@ -59,8 +59,8 @@ const SD_MAXSIZE = 1099511627776;
 var sd_size: u64;
 var sd_mem: u64;
 var sd_memsz: u64;
-var sd_p_off: [u64; SD_PEND_MAX];
-var sd_p_len: [u64; SD_PEND_MAX];
+var sd_p_off: [Off; SD_PEND_MAX];
+var sd_p_len: [Len; SD_PEND_MAX];
 var sd_p_dat: [u64; SD_PEND_MAX];
 var sd_perm: [u64; SD_PEND_MAX];
 var sd_outc: [u64; SD_PEND_MAX];
@@ -84,7 +84,7 @@ var sd_dropped: u64;
 
 // sd_mem[off..off + k): sd_mem maps sd_memsz bytes (sd_alloc, set once
 // with sd_memsz); halts (74) unless off + k <= sd_memsz.
-@trusted("sd_mem maps sd_memsz bytes once sd_init set both (sd_alloc's n-byte span, never freed); sd_mem != 0, off <= sd_memsz and k <= sd_memsz - off are checked (halts otherwise), so sd_mem + off maps k bytes") @span(return, k) fn sd_at(off: u64, k: u64) -> u64 {
+@trusted("sd_mem maps sd_memsz bytes once sd_init set both (sd_alloc's n-byte span, never freed); sd_mem != 0, off <= sd_memsz and k <= sd_memsz - off are checked (halts otherwise), so sd_mem + off maps k bytes") @span(return, k) fn sd_at(off: Off, k: u64) -> u64 {
     if sd_mem == 0 || off > sd_memsz || k > sd_memsz - off {
         exit(74);
     }
@@ -92,7 +92,7 @@ var sd_dropped: u64;
 }
 
 // The durable image's bytes off..off + k (halts past the device).
-@total @span(return, k) fn sd_durp(off: u64, k: u64) -> u64 {
+@total @span(return, k) fn sd_durp(off: Off, k: u64) -> u64 {
     let sz = sd_size;
     if off > sz || k > sz - off {
         exit(74);
@@ -102,7 +102,7 @@ var sd_dropped: u64;
 }
 
 // The current image's bytes off..off + k (halts past the device).
-@total @span(return, k) fn sd_curp(off: u64, k: u64) -> u64 {
+@total @span(return, k) fn sd_curp(off: Off, k: u64) -> u64 {
     let sz = sd_size;
     if off > sz || k > sz - off || sz > SD_MAXSIZE {
         exit(74);
@@ -134,7 +134,7 @@ var sd_dropped: u64;
 }
 
 // The pending data's bytes off..off + k (halts past the cache).
-@total @span(return, k) fn sd_datp(off: u64, k: u64) -> u64 {
+@total @span(return, k) fn sd_datp(off: Off, k: u64) -> u64 {
     let sz = sd_size;
     if off > SD_PEND_BYTES || k > SD_PEND_BYTES - off || sz > SD_MAXSIZE {
         exit(74);
@@ -233,7 +233,7 @@ var sd_dropped: u64;
 }
 
 // n bytes of src reach the durable image at off; marks them written.
-@total @span(src, n) fn sd_land(off: u64, src: u64, n: u64) -> u64 {
+@total @span(src, n) fn sd_land(off: Off, src: u64, n: u64) -> u64 {
     if off > SD_MAXSIZE || n > SD_MAXSIZE {
         exit(74);
         return 0;
@@ -272,7 +272,7 @@ var sd_dropped: u64;
     return 0;
 }
 
-@total @span(src, n) fn sd_push(off: u64, src: u64, n: u64) -> u64 {
+@total @span(src, n) fn sd_push(off: Off, src: u64, n: u64) -> u64 {
     if n > SD_PEND_BYTES {
         exit(75);
         return 0;
@@ -300,7 +300,7 @@ var sd_dropped: u64;
     return 0;
 }
 
-@total @span(src, n) fn sd_write(off: u64, src: u64, n: u64) -> u64 {
+@total @span(src, n) fn sd_write(off: Off, src: u64, n: u64) -> u64 {
     if off % SD_SECTOR != 0 || n % SD_SECTOR != 0 || n == 0 || off > sd_size || n > sd_size - off {
         exit(73);
         return 0;
@@ -329,7 +329,7 @@ var sd_dropped: u64;
     return 1;
 }
 
-@total @span(dst, n) fn sd_read(off: u64, dst: u64, n: u64) -> u64 {
+@total @span(dst, n) fn sd_read(off: Off, dst: u64, n: u64) -> u64 {
     if off > sd_size || n > sd_size - off {
         exit(74);
         return 0;
@@ -925,7 +925,7 @@ world simdisk_os { disk: sd_wall, sd_rall; }
 // the items not read whole: 0 here.
 const SD_BPAGE = 4096;
 var sd_batches: u64;
-@trusted("p is a raw page address from the caller's bufs word array; sd_get_batch's contract is that every bufs[i] has SD_BPAGE bytes") fn sd_bread(off: u64, p: u64) -> u64 {
+@trusted("p is a raw page address from the caller's bufs word array; sd_get_batch's contract is that every bufs[i] has SD_BPAGE bytes") fn sd_bread(off: Off, p: u64) -> u64 {
     sd_read(off, p, SD_BPAGE);
     return 0;
 }

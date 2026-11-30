@@ -59,7 +59,7 @@ var np_w_buf: [u8; 2048];
 var np_b: u64;            // 4096 scratch bytes (np_pb: 0..2047, np_tb: 2048..)
 var np_b_buf: [u8; 4096];
 var np_out: u64;          // return / revert data
-var np_out_len: u64;
+var np_out_len: Len;
 
 @total @span(return, NP_OUTCAP) fn np_o() -> u64 {
     if np_out == 0 {
@@ -71,7 +71,7 @@ var np_out_len: u64;
 var np_env: u64;
 var np_chain: u64;        // the chain id of the call (np_env's BE_CHAIN_ID)
 var np_now: u64;          // the block timestamp of the call (np_env's BE_TIMESTAMP)          // BE_* block env of the call
-var np_bn: u64;           // the block number of the call (np_env's BE_NUMBER)
+var np_bn: BlockNum;           // the block number of the call (np_env's BE_NUMBER)
 var np_flag: u64;         // boolean results of the np_* checks
 var np_pid: u64;          // transfer policy id result
 var np_nuns: u64;         // calls answered IF_UNAVAILABLE
@@ -541,8 +541,7 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
 // Packed key cannot be (tl0c units, 112), so a hand-written struct store
 // goes through np_group_store and cannot skip the pre-T4 group load (its
 // SLOAD, charged gas: #49 skipped it for the keychain's spending limit).
-unit Slot;
-unit Packed;
+// (Slot and Packed are rt.tl's domain units.)
 
 @total @span(a20, 20, k32, 32) fn np_group_load(a20: u64, k32: Packed) -> u64 {
     if gas_tempo >= Fork.T4 {
@@ -805,7 +804,7 @@ unit Packed;
     return gas - left;
 }
 
-@span(addr20, 20, caller20, 20, value32, 32, inp, in_len, env, 64) fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_len: u64, gas: Gas, env: u64) -> u64 {
+@span(addr20, 20, caller20, 20, value32, 32, inp, in_len, env, 64) fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_len: Len, gas: Gas, env: u64) -> u64 {
     np_init();
     np_env = env;
     np_now = load64(env + BE_TIMESTAMP);
@@ -856,7 +855,7 @@ unit Packed;
 
 // TIP-1114 configurable accounts (T14+): the [0xef] account code's shim
 // (pc_ca.tl ca_shim) in account20's frame, answered like a precompile call.
-@total @span(account20, 20, inp, in_len, env, 64) fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: Gas, env: u64) -> u64 {
+@total @span(account20, 20, inp, in_len, env, 64) fn tempo_account_call(account20: u64, inp: u64, in_len: Len, gas: Gas, env: u64) -> u64 {
     np_init();
     np_env = env;
     np_now = load64(env + BE_TIMESTAMP);

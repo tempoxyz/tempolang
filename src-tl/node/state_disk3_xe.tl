@@ -76,10 +76,10 @@ var d3e_par: [u64; 1040];          // D3E_NONE: the committed head
 // pending blocks by digest: node/state_disk3_dix.tl (d3d_*), O(1) both ways
 var d3e_fs: [u64; 1040];           // free pending slots (a stack)
 var d3e_fsn: u64;
-var d3e_off: [u64; 1040];
-var d3e_n: [u64; 1040];
-var d3e_num: [u64; 1040];
-var d3e_bn: [u64; 1040];
+var d3e_off: [Off; 1040];
+var d3e_n: [Len; 1040];
+var d3e_num: [BlockNum; 1040];
+var d3e_bn: [R3Close; 1040];
 var d3e_mk: [u64; 1040];
 var d3e_pp: [u64; 1040];
 var d3e_head: [u8; 32];
@@ -88,12 +88,12 @@ var d3e_head: [u8; 32];
 // parent of a block L rejects (xc_undo of a range no pending block holds)
 var d3e_r3pos: u64;
 var d3e_rmax: u64;                 // the end of the newest registered range: a range at or past it is new
-var d3e_hnum: u64;
-var d3e_lnum: u64;                 // the last close's block number and close
-var d3e_lbn: u64;
+var d3e_hnum: BlockNum;
+var d3e_lnum: BlockNum;                 // the last close's block number and close
+var d3e_lbn: R3Close;
 var d3e_lok: u64;
 // roots taken, by close % D3E_RR
-var d3e_rbn: [u64; 1024];
+var d3e_rbn: [R3Close; 1024];
 var d3e_rroot: [u8; 32768];
 var d3e_rso: [u64; 1024];
 var d3e_rsn: [u64; 1024];
@@ -255,7 +255,7 @@ fn d3e_rt_own(site: u64) -> V3Own {
     return r3_slot(p, h, s, v);
 }
 
-@span(h, 32, bal, 32, ch, 32, cc, 32) fn d3e_r3_acct(p: R3Prod, h: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+@span(h, 32, bal, 32, ch, 32, cc, 32) fn d3e_r3_acct(p: R3Prod, h: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64) -> u64 {
     return r3_acct(p, h, nonce, bal, ch, cc);
 }
 
@@ -287,7 +287,7 @@ fn d3e_rt_own(site: u64) -> V3Own {
 
 // est.: seqlock on, the final committed fields written, the mark cleared and
 // the epoch stamped, seqlock off
-@span(bal, 32, ch, 32, cc, 32) fn d3e_rt_rel_a(o: V3Own, e: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+@span(bal, 32, ch, 32, cc, 32) fn d3e_rt_rel_a(o: V3Own, e: u64, exists: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64) -> u64 {
     return v3t_xo_rel_a(o, e, exists, nonce, bal, ch, cc);
 }
 
@@ -313,7 +313,7 @@ fn d3e_isacct(kid: u64) -> u64 {
     return ch;
 }
 
-@span(v, 32) fn d3e_nonce(v: u64) -> u64 {
+@span(v, 32) fn d3e_nonce(v: u64) -> Nonce {
     return bswap(load64(v + 24));
 }
 
@@ -450,7 +450,7 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
 // finalized (the watermark past it).
 // Budget: today's static bound; target ~500 (est.: a probe and the hand-back).
 @insns(982)
-@span(bal, 32, ch, 32, cc, 32) fn d3_release_acct(kid: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+@span(bal, 32, ch, 32, cc, 32) fn d3_release_acct(kid: u64, exists: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64) -> u64 {
     d3e_owner_x(4);
     if d3e_isacct(kid) != 1 {
         return d3e_bad(4);
@@ -656,7 +656,7 @@ fn d3e_r3_one(p: R3Prod, i: u64, end: u64, old: u64) -> u64 {
 
 // L: ring entries [off, off + n) streamed into r3 at their values, as they
 // become final (a slice, or L's own entries) while the block runs.
-fn d3_r3_range(off: u64, n: u64) -> u64 {
+fn d3_r3_range(off: Off, n: Len) -> u64 {
     d3e_owner_x(18);
     if n > xs_wcap {
         return d3e_bad(18);
@@ -676,7 +676,7 @@ fn d3_r3_range(off: u64, n: u64) -> u64 {
 
 // Ring entries [off, off + n) into r3 at their values; the streamed mark
 // moves to the range's end.
-fn d3e_r3_stream(off: u64, n: u64) -> u64 {
+fn d3e_r3_stream(off: Off, n: Len) -> u64 {
     let p = r3_prod(D3E_P_RANGE);
     let end = wadd(off, n);
     let i = off;
@@ -697,7 +697,7 @@ fn d3e_r3_stream(off: u64, n: u64) -> u64 {
 // to r3. The block is registered by d3_block_ws once rooted, or L rejects
 // it (its root, or a transaction, was wrong) and undoes it with xc_undo
 // without registering it.
-@refines(xsk_ref_do, xsk_abs) fn xc_block(o: XsOwn, off: u64, n: u64) -> u64 {
+@refines(xsk_ref_do, xsk_abs) fn xc_block(o: XsOwn, off: Off, n: Len) -> u64 {
     d3e_owner_x(19);
     if n > xs_wcap {
         return d3e_bad(19);
@@ -728,7 +728,7 @@ fn d3e_r3_stream(off: u64, n: u64) -> u64 {
 }
 
 // The ring index of account kid's group in [off, end), or D3E_NONE.
-fn d3e_gfind(kid: u64, off: u64, end: u64) -> u64 {
+fn d3e_gfind(kid: u64, off: Off, end: Off) -> u64 {
     let i = off;
     let g = 0;
     while i < end && g < D3E_WMAX fuel D3E_WMAX {
@@ -742,7 +742,7 @@ fn d3e_gfind(kid: u64, off: u64, end: u64) -> u64 {
 }
 
 // The pending block whose range starts at off, or D3E_NONE.
-fn d3e_of_range(off: u64) -> u64 {
+fn d3e_of_range(off: Off) -> u64 {
     let x = 0;
     while x < D3E_OV fuel D3E_OV {
         if d3e_st[x] == 1 && d3e_off[x] == off {
@@ -761,7 +761,7 @@ fn d3e_of_range(off: u64) -> u64 {
 // group's old fields (its storage from the store and the path). A range whose DEL has no group of its account (xe
 // emits one beside every DEL, ACH zero when it stays absent) is refused with
 // nothing streamed: the fields before it are not in the write set.
-@refines(xsk_ref_do, xsk_abs) fn xc_undo(o: XsOwn, off: u64, n: u64) -> u64 {
+@refines(xsk_ref_do, xsk_abs) fn xc_undo(o: XsOwn, off: Off, n: Len) -> u64 {
     d3e_owner_x(20);
     if n > xs_wcap {
         return d3e_bad(20);
@@ -858,13 +858,13 @@ fn d3e_tipof(x: u64) -> u64 {
 // with its fields there (exists 0: absent): gone, made again, then its
 // storage: the store's slots unless the path destroys it, and every slot of
 // it the path wrote after its last destroy, oldest first.
-@span(bal, 32, ch, 32, cc, 32, tip32, 32) fn d3_r3_rebuild(kid: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64, tip32: u64) -> u64 {
+@span(bal, 32, ch, 32, cc, 32, tip32, 32) fn d3_r3_rebuild(kid: u64, exists: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64, tip32: u64) -> u64 {
     d3e_owner(21);
     return d3e_rebuild(kid, exists, nonce, bal, ch, cc, d3e_find(tip32));
 }
 
 // d3_r3_rebuild at t: a pending block, or D3E_NONE - 1 the committed head.
-@span(bal, 32, ch, 32, cc, 32) fn d3e_rebuild(kid: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64, t: u64) -> u64 {
+@span(bal, 32, ch, 32, cc, 32) fn d3e_rebuild(kid: u64, exists: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64, t: u64) -> u64 {
     if d3e_isacct(kid) != 1 {
         return d3e_bad(21);
     }
@@ -945,7 +945,7 @@ fn d3e_tipof(x: u64) -> u64 {
 }
 
 // L: the entries streamed so far end block num in r3: r3's close.
-fn d3_xe_close(num: u64) -> u64 {
+fn d3_xe_close(num: BlockNum) -> R3Close {
     d3e_owner(22);
     let bn = d3s_bn;
     r3_close(r3_prod(D3S_P_CLOSE), bn);
@@ -983,7 +983,7 @@ fn d3e_xalloc(n: u64) -> u64 {
 // L: close bn's root into out32 (waiting while r3's workers root it), its
 // storage roots and bucket records kept for the block's commit (r3 keeps
 // them only until block bn + 2 closes).
-@span(out32, 32) fn d3_xe_root(bn: u64, out32: u64) -> u64 {
+@span(out32, 32) fn d3_xe_root(bn: R3Close, out32: u64) -> u64 {
     d3e_owner(23);
     let e = r3_root(bn, out32);
     if e != 0 {
@@ -1081,7 +1081,7 @@ fn d3e_free(x: u64) -> u64 {
 // a free slot popped and one put, which refuses a digest already pending;
 // it ratchets down).
 @insns(725)
-@refines(xsk_ref_do, xsk_abs) @span(d32, 32, parent32, 32) fn d3_block_ws(d32: u64, parent32: u64, off: u64, n: u64) -> u64 {
+@refines(xsk_ref_do, xsk_abs) @span(d32, 32, parent32, 32) fn d3_block_ws(d32: u64, parent32: u64, off: Off, n: Len) -> u64 {
     d3e_owner_x(9);
     if n > xs_wcap || d3e_lok != 1 || d3e_ishead(d32) == 1 {
         return d3e_bad(9);
@@ -1193,7 +1193,7 @@ fn d3e_free_marked() -> u64 {
 // the block). Notes at or below the range's end are dropped: every block
 // still pending is under the committed one, so its range starts past it;
 // the notes past it (pending blocks, or dropped siblings) stay.
-fn d3e_wipes(o: V3Own, off: u64, n: u64) -> u64 {
+fn d3e_wipes(o: V3Own, off: Off, n: Len) -> u64 {
     if d3e_dln > D3E_DL {
         // the list wrapped: a note was overwritten
         return d3e_bad(26);
@@ -1284,7 +1284,7 @@ fn d3e_wipes(o: V3Own, off: u64, n: u64) -> u64 {
 
 // The watermark xe publishes (xs_set_committed): the newest block the
 // stager finalized; r3 closed each block before its commit.
-fn d3_xe_committed() -> u64 {
+fn d3_xe_committed() -> BlockNum {
     if d3x_on != 1 {
         return d3e_hnum;
     }
@@ -1683,7 +1683,7 @@ fn d3_fv_loop() -> u64 {
 
 // L: a code xe's general tier set (hash, len bytes at p) into the shared
 // code cache, where the stager finds it when a committed block names it.
-@span(hash, 32, p, len) fn d3_xe_code(hash: u64, p: u64, len: u64) -> u64 {
+@span(hash, 32, p, len) fn d3_xe_code(hash: CodeHash, p: u64, len: Len) -> u64 {
     d3e_owner(25);
     return d3_cadd(v3t_own(D3_O_SETCODE), hash, p, len, 0);
 }
@@ -1721,7 +1721,7 @@ fn d3e_sdeladd(kid: u64) -> u64 {
 // before num: the owner may give it to another key once the watermark
 // reaches that block, which can happen before this block is staged; a kid
 // freed in num itself keeps its keys until num is finalized).
-fn d3e_stx_stage(off: u64, n: u64, num: u64) -> u64 {
+fn d3e_stx_stage(off: Off, n: Len, num: BlockNum) -> u64 {
     if n > xs_wcap {
         return 95;
     }

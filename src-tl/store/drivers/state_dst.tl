@@ -26,11 +26,11 @@
 const IF_OK = 0;
 const IF_UNAVAILABLE = 1;
 const IF_INVALID = 2;
-var if_nonce: u64;
+var if_nonce: Nonce;
 var if_rec: u64;          // node/iface.tl's, which store/state.tl writes
 var if_code: u64;
 var if_shint: u64;
-var if_code_len: u64;
+var if_code_len: Len;
 
 var sd_words: [u8; 256] = "state_dst|blocks|ops|root_checks|read_checks|mismatches|canary|genesis|ok|FAIL|perf|dirty|accounts|slots|MISMATCH|seed|block|root|read|code|reverts|aborts|full|compactions|destroys|slab|unavailable|";
 
@@ -104,7 +104,7 @@ var sd_cps: [u64; SD_DEPTH];
 var sd_cpm: [u64; SD_DEPTH];
 @capacity(SD_DEPTH, drop) var sd_depth: u64;
 var sd_bad: u64;
-var sd_roots: u64;
+var sd_roots: Len;
 var sd_reads: u64;
 const SD_T = 8192;
 var sd_tb: [u8; 8192];  // scratch

@@ -413,7 +413,7 @@ fn xr_clear(d: u64) -> u64 {
 
 // ---- blocks -----------------------------------------------------------------
 var xr_tx: [u64; 4096];              // [block][tx][field]
-var xr_bn: [u64; 4];                 // [block]: transactions
+var xr_bn: [Len; 4];                 // [block]: transactions
 
 fn xr_f(b: u64, j: u64, f: u64) -> u64 {
     if b >= XR_NB || j >= XR_MN || f >= XR_NF {
@@ -432,7 +432,7 @@ fn xr_fset(b: u64, j: u64, f: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn xr_len(b: u64) -> u64 {
+fn xr_len(b: u64) -> Len {
     if b >= XR_NB {
         rt_fatal(XR_BAD);
         return 0;
@@ -485,7 +485,7 @@ var xr_rg: [u64; 192];
 var xr_rcum: [u64; 192];
 var xr_rinv: [u64; 192];
 var xr_rbloom: [u64; 3];
-var xr_rgas: [u64; 3];
+var xr_rgas: [Gas; 3];
 var xr_rn: [u64; 3];                 // transactions in the result
 
 fn xr_res_set(r: u64, j: u64, v: u64, st: u64, g: u64, cum: u64, inv: u64) -> u64 {
@@ -555,7 +555,7 @@ fn xr_res_bloom(r: u64, bits: u64) -> u64 {
 }
 
 // Adds g to slot r's block gas: the new cumulative gas.
-fn xr_res_gas(r: u64, g: u64) -> u64 {
+fn xr_res_gas(r: u64, g: Gas) -> Gas {
     if r >= XR_NR {
         rt_fatal(XR_BAD);
         return 0;
@@ -1018,7 +1018,7 @@ var xr_pslot: [u64; 64];
 var xr_pold: [u64; 64];
 var xr_pf: [u64; 64];
 var xr_ast: [u64; 64];
-var xr_agas: [u64; 64];
+var xr_agas: [Gas; 64];
 var xr_acoll: [u64; 64];
 var xr_aact: [u64; 64];
 var xr_amint: [u64; 64];
@@ -1785,7 +1785,7 @@ fn xr_gen_peer(b: u64, j: u64) -> u64 {
 // Whether op j of block b succeeds on state s, its fee charged: 1 and its
 // gas in xr_g_gas, or 0 (the call reverts). xr_g_v: a vault's shares
 // minted or assets paid.
-var xr_g_gas: u64;
+var xr_g_gas: Gas;
 var xr_g_v: u64;
 
 fn xr_gen_eval(s: u64, b: u64, j: u64) -> u64 {

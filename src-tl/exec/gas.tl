@@ -90,7 +90,7 @@ enum Fork {
 }
 
 var gp_tab: [u64; 64];
-var op_gas: [u64; 256];
+var op_gas: [Gas; 256];
 @range(1) var op_valid: [u8; 256];
 var op_dyn: [u8; 256];
 var gas_fork: u64;
@@ -347,3 +347,9 @@ fn gas_op_count() -> u64 {
     }
     return 0;
 }
+unitless gas_fork "the active hardfork id (FORK_*) gas_set_fork selected, not an amount of gas";
+unitless gas_genesis "a 0/1 flag for the node's Genesis hardfork, not an amount of gas";
+unitless gas_zone "a 0/1 flag selecting the zone gas schedule, not an amount of gas";
+unitless gas_ver "a counter bumped each time the gas tables are rebuilt, not an amount of gas";
+unitless gas_set_key "the cache key (fork * 2 + zone flag) of the last schedule built, not an amount of gas";
+unitless gas_set_tempo "the Tempo fork of the last schedule built, not an amount of gas";

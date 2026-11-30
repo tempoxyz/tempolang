@@ -305,7 +305,7 @@ fn rx_sig_json(f: u64, mode: u64, with_kid: u64) -> u64 {
 
 // The big-endian integer of pool slot f (at most 32 bytes) left-padded into
 // rx_buf at off.
-@pre(off <= 64) fn rtx_pad(f: u64, off: u64) -> u64 {
+@pre(off <= 64) fn rtx_pad(f: u64, off: Off) -> u64 {
     let n = pool_l(f);
     if n > 32 {
         rt_fatal(99);
@@ -597,7 +597,7 @@ fn rx_tempo_fields(s: u64) -> u64 {
 // its struct): hash32 its hash, from20 its sender, bhash32 / number / ts the
 // block's hash, number and timestamp (seconds), idx its index in the block,
 // basefee the block's base fee (for the effective gasPrice).
-@span(hash32, 32, from20, 20, bhash32, 32) fn rpc_tx_json(t: u64, hash32: u64, from20: u64, bhash32: u64, number: u64, ts: u64, idx: u64, basefee: u64) -> u64 {
+@span(hash32, 32, from20, 20, bhash32, 32) fn rpc_tx_json(t: u64, hash32: TxHash, from20: u64, bhash32: BlockHash, number: BlockNum, ts: Timestamp, idx: u64, basefee: u64) -> u64 {
     let ty = TxType(pool_o(t));
     let s = pool_v(t);
     rj_obj();
@@ -739,3 +739,4 @@ fn rx_tempo_fields(s: u64) -> u64 {
     enc_tx_2718(t);
     return keccak256(wb, wp, out32);
 }
+

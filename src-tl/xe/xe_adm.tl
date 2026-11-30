@@ -617,7 +617,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
 // The head admission checks against: its timestamp (s), base fee and the
 // per-transaction gas cap (0: none).
 @insns(67)
-@total fn xe_adm_head(now: u64, base_fee: u64, gas_cap: u64) -> u64 {
+@total fn xe_adm_head(now: Timestamp, base_fee: u64, gas_cap: Gas) -> u64 {
     xad_hgen = wadd(xad_hgen, 1);
     let i = 0;
     while i < 8 fuel 8 {
@@ -661,7 +661,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
 
 // Copies len bytes (len <= sn) from s to d.
 @insns(2288)
-@span(d, XAD_RAWC, s, sn) fn xad_copy(d: u64, s: u64, sn: u64, len: u64) -> u64 {
+@span(d, XAD_RAWC, s, sn) fn xad_copy(d: u64, s: u64, sn: u64, len: Len) -> u64 {
     if len > sn || len > XAD_RAWC {
         return 0;
     }
@@ -914,7 +914,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
 // queue. Its len raw bytes at raw. The ref, or XAD_NONE when the pool is
 // full or the bytes do not fit a slot (XAD_RAWC).
 @insns(695 + 27 * len)
-@span(r, XR_SZ, raw, len) fn xe_adm_put(r: u64, raw: u64, len: u64) -> u64 {
+@span(r, XR_SZ, raw, len) fn xe_adm_put(r: u64, raw: u64, len: Len) -> u64 {
     if len == 0 || len > XAD_RAWC {
         return XAD_NONE;
     }

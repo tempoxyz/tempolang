@@ -897,7 +897,7 @@ fn trf_used(f: u64) -> u64 {
 // ---- 4byteTracer -------------------------------------------------------------------
 
 // Frame f's input length less its 4-byte selector.
-fn trf_args_len(f: u64) -> u64 {
+fn trf_args_len(f: u64) -> Len {
     let n = tr_fw(f, TRF_INN / 8);
     if n < 4 {
         return 0;
@@ -1401,3 +1401,9 @@ fn trf_diff() -> u64 {
     }
     return rj_end_obj();
 }
+
+unitless trf_fb.off "a field offset in a frame record, kept u64: this small accessor is inlined at callers passing const offsets, and tl0c binds a const argument only to a parameter spelled u64 (a unit here changes the ELF)";
+unitless trf_ab.off "a field offset in an account record, kept u64: this small accessor is inlined at callers passing const offsets, and tl0c binds a const argument only to a parameter spelled u64 (a unit here changes the ELF)";
+unitless trf_sb.off "a field offset in a slot record, kept u64: this small accessor is inlined at callers passing const offsets, and tl0c binds a const argument only to a parameter spelled u64 (a unit here changes the ELF)";
+unitless m_trace_block.by_hash "a 0/1 flag: select the block by hash rather than by number, not a hash";
+unitless trf_call.root "a 0/1 flag: this is the outermost call frame, not a trie root";

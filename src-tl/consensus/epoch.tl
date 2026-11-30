@@ -40,9 +40,9 @@ const EP_MAXSET = 64;
 const EP_SCAP = 32768;
 const EP_AMAX = 0x800000000000;    // addresses (user space) are below 2^47
 
-var ep_len: u64;
+var ep_len: Len;
 
-var ep_o_epoch: u64;
+var ep_o_epoch: Epoch;
 var ep_o_out: u64;      // the Output encoding (summary .. revealed)
 var ep_o_outn: u64;
 var ep_o_total: u64;
@@ -61,15 +61,15 @@ var ep_o_nnext: u64;
 var ep_o_nextn: u64;
 var ep_o_full: u64;
 
-var ep_h_num: u64;
-var ep_h_ts: u64;
+var ep_h_num: BlockNum;
+var ep_h_ts: Timestamp;
 var ep_h_parent: u64;
 var ep_h_x: u64;
 var ep_h_xn: u64;
 var ep_h_b: u64;
 var ep_h_n: u64;
 
-var ep_s_epoch: u64;
+var ep_s_epoch: Epoch;
 var ep_s_bound: u64;
 var ep_s_hasshare: u64;
 var ep_s_share: u64;
@@ -185,7 +185,7 @@ var ep_pathn: u64;          // the byte length of the last ep_path string
 // A set at cw_pos of buf (UInt n in lo..EP_MAXSET, then n strictly
 // increasing 32-byte keys); n, cw_err on a violation.
 @total @pre(buf < EP_AMAX) @span(buf, bn)
-fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
+fn ep_set(buf: u64, bn: Len, lo: u64) -> u64 {
     let n = cw_uint_s(buf, bn, 32);
     if cw_err != 0 || n < lo || n > EP_MAXSET {
         cw_err = 1;
@@ -230,7 +230,7 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
 }
 
 // Address of keys k .. k + len / 32 of the set encoding at s.
-@span(s, sn, return, len) fn ep_set_kn(s: u64, sn: u64, k: u64, len: u64) -> u64 {
+@span(s, sn, return, len) fn ep_set_kn(s: u64, sn: u64, k: u64, len: Len) -> u64 {
     // off stays U64_ALL (mem_sl halts) unless keys k .. k + len / 32 are in the set
     let off = U64_ALL;
     if k <= EP_MAXSET && len <= 32 * EP_MAXSET {
@@ -617,7 +617,7 @@ const EP_SBUF = 33024;    // EP_SCAP + 256: ep_sbuf's bytes
 
 // State file: "TLEPOCH" 0, epoch, boundary 32, has share, share 32,
 // outcome length, outcome, sha256 of everything before it (32).
-@span(path, pn, bound, 32, share, 32, out, n) fn ep_save(path: u64, pn: u64, epoch: u64, bound: u64, hs: u64, share: u64, out: u64, n: u64) -> u64 {
+@span(path, pn, bound, 32, share, 32, out, n) fn ep_save(path: u64, pn: u64, epoch: Epoch, bound: u64, hs: u64, share: u64, out: u64, n: u64) -> u64 {
     if n > EP_SCAP {
         return 0;
     }

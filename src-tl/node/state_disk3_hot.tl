@@ -94,7 +94,7 @@ var d3h_ha: u64;
 var d3h_hn: u64;                    // of them: a new hash's, noted (d3h_noted)
 var d3h_fall: u64;
 var d3h_n_rhint: u64;              // ring misses answered at the fast lane's pointer (d3h_ring_at)
-var d3h_ms: u64;
+var d3h_ms: Millis;
 var d3h_syncs: u64;
 var d3h_why: u64;
 var d3h_naddr: [u8; 32] = "NONCE";
@@ -255,6 +255,7 @@ fn d3h_off(why: u64) -> u64 {
     d3h_log(0);
     return 0;
 }
+unitless d3h_off "turns the hot lane off and returns 0; off is the verb, not an offset";
 
 // Owner hk's slots the seen table names, from the store, into vals.
 @span(oh, 32, vals, vb) fn d3h_scan(oh: u64, vals: u64, vb: u64) -> u64 {
@@ -1372,3 +1373,5 @@ fn d3h_log(n: u64) -> u64 {
     flush();
     return 0;
 }
+
+unitless d3hf_check.off "a byte offset in a tuple, kept u64: callers pass 32 and 128 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";

@@ -118,7 +118,7 @@ fn xb_num(i: u64, def: u64) -> u64 {
 }
 
 // base + off as a span of k bytes inside the span (base, n).
-@trusted("base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes") @span(base, n, return, k) fn xb_sl(base: u64, n: u64, off: u64, k: u64) -> u64 {
+@trusted("base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes") @span(base, n, return, k) fn xb_sl(base: u64, n: u64, off: Off, k: u64) -> u64 {
     if off > n || k > n - off {
         return xb_halt();
     }
@@ -787,7 +787,7 @@ fn xb_bal() -> u64 {
 
 // Polls the word at sh[off] until it is at least v; its value. PAUSE 1:
 // one xo_pause per poll.
-@span(sh, shb) fn xb_until(sh: u64, shb: u64, off: u64, v: u64, pause: u64) -> u64 {
+@span(sh, shb) fn xb_until(sh: u64, shb: u64, off: Off, v: u64, pause: u64) -> u64 {
     let x = xb_r64(sh, shb, off);
     let k = 0;
     while x < v && k < XB_SPIN fuel XB_SPIN {

@@ -788,6 +788,9 @@ fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
 }
 
 // ---- calls into files not checked yet ----
-@trusted("the state front's state_begin_block with parent root 0 (none), which its @span(parent_root32, 32) cannot state") fn vpl_state_begin_block(number: u64, parent_root32: u64) -> u64 { return state_begin_block(number, parent_root32); }
+@trusted("the state front's state_begin_block with parent root 0 (none), which its @span(parent_root32, 32) cannot state") fn vpl_state_begin_block(number: BlockNum, parent_root32: u64) -> u64 { return state_begin_block(number, parent_root32); }
 fn vpl_imp_px_pdone(w: u64) -> u64 { return imp_px_pdone(w); }
 fn vpl_imp_px_hot(txs: u64, n: u64) -> u64 { return imp_px_hot(txs, n); }
+
+unitless vpx_sl.off "a byte offset in a span, kept u64: callers pass 24 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+unitless vpl_state_begin_block.parent_root32 "the parent state root, kept u64: callers pass 0 (none) and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";

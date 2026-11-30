@@ -562,7 +562,7 @@ fn x_block(b: u64) -> u64 {
 
 // The reader: 0 when every read agreed or found the records gone, 1 on a
 // record that differs from the snapshot (a halt exits 145 itself).
-fn x_reader(bn: u64, sn: u64, bk: u64, sh: u64) -> u64 {
+fn x_reader(bn: R3Close, sn: u64, bk: u64, sh: u64) -> u64 {
     let it = 0;
     let reads = 0;
     while it < 200000 fuel 200000 {

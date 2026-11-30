@@ -90,11 +90,11 @@ var vt_n_fee_own: u64;      // T14+ builds whose beneficiary pr_fee_own set
 var vt_n_fee_none: u64;     // ... whose proposer had no fee recipient (the block is invalid)
 var vt_extra: u64;          // extra data of the next proposal (set by the glue)
 var vt_extra_n: u64;
-var vt_build_ms: u64;       // build deadline in ms (0: none; set by the glue)
+var vt_build_ms: Millis;    // build deadline in ms (0: none; set by the glue)
 var vt_build_maxtx: u64;    // seal after this many executed txs (0: no cap; drivers)
-var vt_sel_ms: u64;         // the selection's own time budget in ms (0: none; set by the glue)
+var vt_sel_ms: Millis;      // the selection's own time budget in ms (0: none; set by the glue)
 var vt_self_check: u64;     // 1: verify each own block as a peer's (drivers)
-var pr_b_ts: u64;           // pr_begin's header timestamp
+var pr_b_ts: Millis;        // pr_begin's header timestamp (ms)
 var pr_b_n: u64;            // and its unfinalized ancestors
 var pr_buf: u64;
 var pr_p: u64;
@@ -132,7 +132,7 @@ var pr_rr: [u8; 32];               // 32: built receipts root
 var pr_bl: [u8; 256];              // 256: built logs bloom
 var pr_gas: Gas;
 var pr_t0: u64;                    // vt_node_propose's start (imp_now_ms)
-var pr_ms: u64;                    // the last build's time (ms)
+var pr_ms: Millis;                 // the last build's time (ms)
 var pr_ms_sel: u64;                // of it: the first selection's (ms)
 var pr_ms_exec: u64;               // of it: build execution (imp_execute, ms)
 var pr_us_exec: u64;               // the same in us, the roots apart (imp_b_root_us)
@@ -509,17 +509,17 @@ fn pr_close() -> u64 {
 // The block's header and body as pr_block writes them, for a transaction
 // decoded inside a one-transaction block (pr_classify, rcw_one): never
 // executed or sealed, so its beneficiary is whatever vt_fee_recipient holds.
-fn pr_block_decode(ts_ms: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: u64) -> u64 {
+fn pr_block_decode(ts_ms: Millis, view: View, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: u64) -> u64 {
     return pr_block_w(ts_ms, view, sr32, txr32, rr32, bloom, gas);
 }
 
 // A block executed or sealed: its beneficiary pr_fee_own's (132 otherwise).
-@after(pr_fee_own) fn pr_block(ts_ms: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: u64) -> u64 {
+@after(pr_fee_own) fn pr_block(ts_ms: Millis, view: View, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: u64) -> u64 {
     return pr_block_w(ts_ms, view, sr32, txr32, rr32, bloom, gas);
 }
 
-fn pr_block_w(ts_ms: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: u64) -> u64 {
-    let ts = ts_ms / 1000;
+fn pr_block_w(ts_ms: Millis, view: View, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: Gas) -> u64 {
+    let ts: u64 = ts_ms / 1000;
     let gl = imp_p_gas_limit;
     let f = imp_hf_at(ts);
     let shared = gl / 10;
@@ -905,7 +905,7 @@ fn pr_cls_nhead(t: u64, s: u64, hf: u64, h32: u64) -> u64 {
 }
 
 @ensures(result <= 1 && pr_dqn <= 256)
-@grant(decode) fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
+@grant(decode) fn pr_classify(s: u64, ts: Millis, view: View, hf: u64) -> u64 {
     if s >= MP_N { rt_fatal(97); return 0; }
     let hf1 = wadd(hf, 1);
     if mp_st[s] == MP_OK && pr_hf[s] == hf1 {
@@ -2167,7 +2167,7 @@ var rcw_qpos: u64;                 // srq_n before the job's recovery (rcw_worke
 // 4 GHz).
 @insns(663138)
 @ensures(result == 0)
-@grant(decode) @span(j, RCW_SZ) fn rcw_cls(t: u64, j: u64, len: u64) -> u64 {
+@grant(decode) @span(j, RCW_SZ) fn rcw_cls(t: u64, j: u64, len: Len) -> u64 {
     let hf1 = load64(rcw_ctl());
     let aa = TxType(pool_o(t)) == TxType.Tempo;
     if hf1 == 0 || (aa && (load8(j + 56) != 0 || srq_n > rcw_qpos || tx_sbn(t) == 1 || pool_p(fld(pool_v(t), T_FEE_PAYER)) != 0)) { return 0; }
@@ -2371,7 +2371,7 @@ fn rcw_pending(s: u64, now: u64) -> u64 {
 // ms). What it caches depends on the fork only (pr_hf), never on the state.
 var pr_pcq: u64;                   // ring position classified up to
 var vt_n_preclass: u64;            // entries classified ahead of a build
-fn pr_preclassify(ts_ms: u64, max_ms: u64) -> u64 {
+fn pr_preclassify(ts_ms: u64, max_ms: Millis) -> u64 {
     if mp_live == 0 {
         return 0;
     }
@@ -2421,7 +2421,7 @@ fn pr_preclassify(ts_ms: u64, max_ms: u64) -> u64 {
     return n;
 }
 
-fn pr_select(ts_ms: u64, view: u64) -> u64 {
+fn pr_select(ts_ms: u64, view: View) -> u64 {
     pr_nsel = 0;
     pr_ccgen = wadd(pr_ccgen, 1);            // a new parent: no cached balance holds
     if mp_live == 0 {
@@ -2642,7 +2642,7 @@ fn pr_hints() -> u64 {
 }
 
 // The transactions root of pr_sel into pr_txroot: 0, else an import code.
-fn pr_root(ts: u64, view: u64) -> u64 {
+fn pr_root(ts: Millis, view: View) -> u64 {
     if pr_nsel == 0 {
         mem_copy(bufaddr(pr_txroot), bufaddr(pr_eroot), 32);
         return 0;
@@ -2687,7 +2687,7 @@ var pr_rt_n: u64;
 // transaction that does not import and, after the deadline, the rest:
 // 0 with pr_sel the transactions that executed and the roots in pr_*,
 // else the import code.
-@run(report) @after(pr_fee_own) @grant(decode) @roots(report) fn pr_build(ts: u64, view: u64) -> u64 {
+@run(report) @after(pr_fee_own) @grant(decode) @roots(report) fn pr_build(ts: Millis, view: View) -> u64 {
     pr_skipped = 0;
     let len = pr_block(ts, view, bufaddr(pr_zero), bufaddr(pr_eroot), bufaddr(pr_eroot), bufaddr(pr_zero), 0);
     let e = vt_decode(pr_buf, len);
@@ -2803,7 +2803,7 @@ var pr_rt_n: u64;
 // The fallback: executes the block of pr_sel in build mode until it
 // imports, leaving out each transaction that does not, each time executing
 // again. 0 with the roots in pr_*, else the import code (the state rewound).
-@after(pr_fee_own) @grant(decode) fn pr_build_retry(ts: u64, view: u64, n: u64) -> u64 {
+@after(pr_fee_own) @grant(decode) fn pr_build_retry(ts: Millis, view: View, n: u64) -> u64 {
     let tries = 0;
     while tries < PR_FUEL fuel PR_FUEL {
         let e = pr_root(ts, view);
@@ -2865,7 +2865,7 @@ var pr_rt_n: u64;
 // the full state, the open block becomes its overlay), and vt_node_verify
 // of it checks the consensus context only. Else it is verified as a
 // peer's.
-@after(pr_fee_own) @grant(decode) @span(parent, 32, out, 32) fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
+@after(pr_fee_own) @grant(decode) @span(parent, 32, out, 32) fn pr_seal(parent: u64, ts: Millis, view: View, out: u64) -> u64 {
     let len = pr_block(ts, view, bufaddr(pr_sr), bufaddr(pr_txroot), bufaddr(pr_rr), bufaddr(pr_bl), pr_gas);
     if pr_skipped == 0 && vt_self_check == 0 && vt_decode(pr_buf, len) == 0 {
         let hdr = fld(0, 0);
@@ -2916,7 +2916,7 @@ var pr_rt_n: u64;
 }
 
 // pr_seal, its time added to PR_G_SEAL.
-@after(pr_fee_own) @span(parent, 32, out, 32) fn pr_seal_t(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
+@after(pr_fee_own) @span(parent, 32, out, 32) fn pr_seal_t(parent: u64, ts: Millis, view: View, out: u64) -> u64 {
     let t = imp_now_us();
     let v = pr_seal(parent, ts, view, out);
     pr_stg[PR_G_SEAL] = wadd(pr_stg[PR_G_SEAL], wsub(imp_now_us(), t));
@@ -2934,7 +2934,7 @@ var pr_rt_n: u64;
 // State and parent record at parent: the tip, or a verified candidate
 // with its unfinalized ancestors applied. The number of those ancestors,
 // else VT_NONE with vt_propose_code set (the state rewound).
-@span(parent, 32) fn pr_at_parent(parent: u64, ts_ms: u64) -> u64 {
+@span(parent, 32) fn pr_at_parent(parent: u64, ts_ms: Millis) -> u64 {
     let n = 0;
     let c = 0;
     if vt_have_tip == 0 || mem_eq(parent, bufaddr(vt_tip), 32) == 0 {
@@ -3048,7 +3048,7 @@ session Build {
 // The first half of vt_node_propose: the state at parent and the selection
 // (pr_sel, pr_nsel; pr_b_ts the header timestamp). 1, else 0 (pr_fail).
 // val_glue sends the selection to tempolang peers between the halves.
-@span(parent, 32) fn pr_begin(parent: u64, view: u64, ts_ms: u64) -> Selected {
+@span(parent, 32) fn pr_begin(parent: u64, view: View, ts_ms: Millis) -> Selected {
     vt_init();
     pr_init();
     pr_t0 = imp_now_ms();
@@ -3077,7 +3077,7 @@ session Build {
 }
 
 // A block built now (vt_node_propose first takes a speculative one).
-fn pr_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+fn pr_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     let b = pr_begin(parent, view, ts_ms);
     if b == 0 {
         return 0;
@@ -3093,7 +3093,7 @@ fn pr_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
 // takes each sender's next nonces; the caller clears the marks when it
 // learns what those blocks included. Nothing is dropped as stale meanwhile
 // (pr_nanc 1). The number selected (pr_sel), each marked in flight.
-fn pr_pipe_select(ts_ms: u64, view: u64) -> u64 {
+fn pr_pipe_select(ts_ms: Millis, view: View) -> u64 {
     vt_init();
     pr_init();
     pr_t0 = imp_now_ms();
@@ -3220,7 +3220,7 @@ fn pr_dk_fix() -> u64 {
 // mempool slots' bytes and senders, pr_hs 1) built on parent and sealed as
 // pr_end seals its selection, without selecting. 1 with the digest
 // at out, else 0 (vt_propose_code set).
-@span(parent, 32, out, 32) fn pr_pipe_build(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+@span(parent, 32, out, 32) fn pr_pipe_build(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     vt_init();
     pr_init();
     pr_t0 = imp_now_ms();
@@ -3298,7 +3298,7 @@ fn pr_dk_fix() -> u64 {
 }
 
 // The second half: execute the selection, seal it (digest at out). 1, else 0.
-@after(pr_fee_own) @span(parent, 32, out, 32) fn pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 {
+@after(pr_fee_own) @span(parent, 32, out, 32) fn pr_end(b: Selected, parent: u64, view: View, out: u64) -> u64 {
     let ts = pr_b_ts;
     pb_open(view, ts); let e = pr_build(ts, view);   // TL_BP=1: its parts go out as it executes (node/pr_bp.tl)
     // A struck tx may have held back another at its nonce (a replacement):
@@ -3392,11 +3392,11 @@ const PR_SP_AGE_MS = 1500;         // a speculative block older than this is bui
 var pr_sp_ok: u64;                 // 1: pr_sp_dig holds a speculative block
 var pr_sp_par: [u8; 32];
 var pr_sp_dig: [u8; 32];
-var pr_sp_view: u64;
-var pr_sp_epoch: u64;
+var pr_sp_view: View;
+var pr_sp_epoch: Epoch;
 var pr_sp_pview: u64;
-var pr_sp_ts: u64;
-var pr_sp_ms: u64;
+var pr_sp_ts: Millis;
+var pr_sp_ms: Millis;
 var pr_sp_sel: u64;
 var pr_sp_exec: u64;
 var pr_sp_nsel: u64;
@@ -3406,7 +3406,7 @@ var vt_n_spec_used: u64;           // ... of them proposed
 
 // The block this validator would propose at view on parent (the glue set
 // the consensus context): kept for vt_node_propose. 1 built, else 0.
-@span(parent, 32) fn pr_sp_build(parent: u64, view: u64, ts_ms: u64) -> u64 {
+@span(parent, 32) fn pr_sp_build(parent: u64, view: View, ts_ms: Millis) -> u64 {
     pr_sp_ok = 0;
     pb_sp_begin(view);               // TL_BP=1: its parts go out when we lead view (node/pr_bp.tl)
     let r = pr_propose(parent, view, ts_ms, bufaddr(pr_sp_dig));
@@ -3603,7 +3603,7 @@ fn pr_fx_reap(st: u64) -> u64 {
 }
 
 // The child: builds and reports, then exits.
-@run(report) fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
+@run(report) fn pr_fx_child(parent: u64, view: View, ts_ms: Millis, armed: PdArmed) -> u64 {
     pb_fx_kid();                                   // TL_BP=1: its stream into the mapping, never sent from here
     if imp_wm_box != 0 && imp_px_pool == 1 {
         imp_px_pub = 0;                            // TL_WARM_BUILD: the verifier's workers (node/vpx.tl), not its hands
@@ -3665,7 +3665,7 @@ fn pr_fx_reap(st: u64) -> u64 {
 
 // Forks the build child (pr_fx_child builds and exits): its pid, 0 when
 // the fork failed.
-@span(parent, 32) fn pr_fx_spawn(parent: u64, view: u64, ts_ms: u64) -> FxLive {
+@span(parent, 32) fn pr_fx_spawn(parent: u64, view: View, ts_ms: Millis) -> FxLive {
     pr_ppid = nd_getpid();
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 { ly_child(); pr_fx_child(parent, view, ts_ms, imp_pdeath(pr_ppid)); }
@@ -3679,7 +3679,7 @@ fn pr_fx_reap(st: u64) -> u64 {
 // process may read builds here too: disk3's record table has one writer
 // (node/state_disk3.tl sb_store_load sets if_par_veto), so a build child
 // halted (exit 92) at its first state read, at every view.
-@span(parent, 32) fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
+@span(parent, 32) fn pr_fork(parent: u64, view: View, ts_ms: Millis) -> u64 {
     pr_fx_reap(0); pr_fx_ps = 0;                    // a new child: no deferred load of the last one's block
     pr_sp_ok = 0;
     if ovl_on() == 0 || vt_self_check != 0 || if_par_veto != 0 || if_root_here != 0 {
@@ -3743,7 +3743,7 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
 // 0. With pr_fx_dd its overlay is left to the next call (pr_fx_ps: found by its digest), which
 // node_propose makes after it broadcast the block: the peers start their
 // verification without waiting for the load.
-@nondeterministic("takes the speculative build child's proposal when it matches the parent, view and age, waiting for it (0.2 ms nanosleep) until a monotonic-clock deadline: the proposal's contents depend on timing, validators re-execute it") @span(parent, 32, out, 32) fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+@nondeterministic("takes the speculative build child's proposal when it matches the parent, view and age, waiting for it (0.2 ms nanosleep) until a monotonic-clock deadline: the proposal's contents depend on timing, validators re-execute it") @span(parent, 32, out, 32) fn pr_fx_take(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     if pr_fx_ps == 1 {
         let ps = vt_find(pr_fxm() + 136);
         if ps < VT_N && mem_eq(bufaddr(vt_par) + ps * 32, parent, 32) == 1 { return pr_fx_load(ps, parent); }
@@ -3818,7 +3818,7 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
     return 1;
 }
 
-@span(parent, 32, out, 32) fn vt_node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+@span(parent, 32, out, 32) fn vt_node_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     if pb_sp_skip(view) == 1 {
         pr_fx_reap(0);               // TL_BP_SPDROP: the speculative block not taken (node/pr_bp.tl)
         pr_sp_ok = 0;
@@ -3855,3 +3855,15 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
     pr_sp_ok = 0;
     return pr_propose(parent, view, ts_ms, out);
 }
+
+unitless vt_n_build_gas "a count of entries a build left out for lack of block gas, not an amount of gas";
+unitless vt_n_build_time "a count of entries held by their validity window, not a time";
+unitless pr_timec "per mempool slot a 0/1 flag: counted in vt_n_build_time, not a time";
+unitless pr_cls_nonce "a status (always 0): the nonce check it makes goes to pr_nchk and pr_nkey, not the result";
+unitless pr_preclassify.ts_ms "milliseconds, divided by 1000 inline into imp_hf_at's Timestamp (a unit divided by a plain number keeps its unit), so it is passed plain";
+unitless pr_select.ts_ms "milliseconds, divided by 1000 inline into imp_hf_at's Timestamp (a unit divided by a plain number keeps its unit), so it is passed plain";
+unitless pr_lead_first.ts_ms "milliseconds, divided by 1000 inline into imp_hf_at's Timestamp (a unit divided by a plain number keeps its unit), so it is passed plain";
+unitless pr_spec_classify.ts "milliseconds, divided by 1000 inline into imp_hf_at's Timestamp (a unit divided by a plain number keeps its unit), so it is passed plain";
+unitless pr_block_decode.gas "gas used, kept u64: this one-line forwarder is inlined where callers pass the literal 0, and tl0c binds a literal argument as an immediate only for a parameter spelled u64 (a unit here changes the ELF)";
+unitless pr_block.gas "gas used, kept u64: this one-line forwarder is inlined where callers pass the literal 0, and tl0c binds a literal argument as an immediate only for a parameter spelled u64 (a unit here changes the ELF)";
+unitless pr_fee_own.ts_ms "milliseconds, kept plain: its copy ts goes to imp_hf_at's Timestamp divided by 1000, and typing it would need a typed let, which stops tl0c inlining this function (an ELF change)";

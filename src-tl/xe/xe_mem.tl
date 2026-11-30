@@ -146,7 +146,7 @@ fn xm_node(id: u64, node: u64) -> u64 {
 }
 
 // Region id's planned bytes (0: not planned).
-@total fn xm_len(id: u64) -> u64 {
+@total fn xm_len(id: u64) -> Len {
     if id >= XM_RMAX {
         return 0;
     }

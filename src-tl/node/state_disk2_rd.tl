@@ -145,7 +145,7 @@ fn sd2r_retry(t: u64) -> u64 {
     return 0;
 }
 
-@span(hash, 32, dst, cap) fn sd2r_code(hash: u64, dst: u64, cap: u64) -> u64 {
+@span(hash, 32, dst, cap) fn sd2r_code(hash: CodeHash, dst: u64, cap: u64) -> u64 {
     let t = 0;
     while t < SD2R_TRIES fuel SD2R_TRIES {
         sd2r_begin();

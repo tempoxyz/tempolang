@@ -51,7 +51,7 @@ var rv_re: u64;
 
 // Re-encode the item rv_kb[off..end) at out from its decoded parts; dep
 // bounds the nesting.
-@total @rec(RV_DEP) @span(out, cap) fn rv_reenc(dep: u64, off: u64, end: u64, out: u64, cap: u64) -> u64 {
+@total @rec(RV_DEP) @span(out, cap) fn rv_reenc(dep: u64, off: Off, end: u64, out: u64, cap: u64) -> u64 {
     if dep == 0 || off > end || end > RV_BUF {
         exit(20);
         return 0;

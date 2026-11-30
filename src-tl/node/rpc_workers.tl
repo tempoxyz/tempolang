@@ -624,3 +624,5 @@ fn rfr_start(k: u64) -> u64 {
     }
     return rwp_n;
 }
+
+unitless rwp_ms "a worker's own slot index ('my slot'), not milliseconds";

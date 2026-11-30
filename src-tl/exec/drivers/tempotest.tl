@@ -105,7 +105,7 @@ fn tn_a20(w: u64) -> u64 {
     return b + 12;
 }
 
-@span(code, n) fn tn_put(w: u64, nonce: u64, bal: u64, code: u64, n: u64) -> u64 {
+@span(code, n) fn tn_put(w: u64, nonce: Nonce, bal: u64, code: u64, n: u64) -> u64 {
     let a = tn_a20(w);
     let b = rt_alloc(32);
     w_to_be(b, 0, w64(bal));
@@ -119,7 +119,7 @@ fn tn_a20(w: u64) -> u64 {
 }
 
 // tn_put with no code.
-fn tn_put0(w: u64, nonce: u64, bal: u64) -> u64 {
+fn tn_put0(w: u64, nonce: Nonce, bal: u64) -> u64 {
     return tn_put(w, nonce, bal, rt_alloc(8), 0);
 }
 
@@ -169,7 +169,7 @@ fn tn_begin() -> u64 {
 }
 
 // CREATE address of (w, nonce), computed on a throwaway state.
-fn tn_caddr(w: u64, nonce: u64) -> u64 {
+fn tn_caddr(w: u64, nonce: Nonce) -> u64 {
     let d = w_new();
     ev_create_addr(d, sx_slot(w), nonce);
     sx_reset();
@@ -184,7 +184,7 @@ fn tn_c2addr(w: u64, init: u64, n: u64) -> u64 {
 }
 
 // One tx of the block from sender() (price 0), then the write-back.
-fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: u64) -> u64 {
+fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: Nonce) -> u64 {
     tx_reset();
     tx_set(TX_SENDER, sender());
     tx_set(TX_NONCE, w64(nonce));
@@ -975,7 +975,7 @@ fn tt_swrite(se: u64, w: u64) -> u64 {
     return sx_sto_write(se - 1, w);
 }
 
-@trusted("tempo.tl's tp_aa_access_gas, not checked yet: the per-call access gas of the n targets and create flags") fn tt_aa_access_gas(targets: u64, creates: u64, n: u64) -> u64 {
+@trusted("tempo.tl's tp_aa_access_gas, not checked yet: the per-call access gas of the n targets and create flags") fn tt_aa_access_gas(targets: u64, creates: u64, n: u64) -> Gas {
     return tp_aa_access_gas(targets, creates, n);
 }
 

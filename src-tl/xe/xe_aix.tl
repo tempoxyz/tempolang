@@ -407,3 +407,4 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 @total fn xai_over_count() -> u64 {
     return load64(xai_sat(0));
 }
+unitless xai_sat.off "a byte offset into the stash, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";

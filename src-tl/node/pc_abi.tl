@@ -143,13 +143,13 @@ var pa_hhb: [u8; 32];     // its keccak
 
 // decoder state: the Decoder stack (children are made and dropped LIFO)
 var pa_data: u64;         // calldata after the selector
-var pa_len: u64;          // its length
+var pa_len: Len;          // its length
 var pa_strict: u64;
 var pa_valid: u64;
 var pa_mem: u64;          // memory_used
 var pa_v: u64;            // value of the last pa_take_off / pa_num
 var pa_base: [u64; 20];   // a decoder's buffer start in pa_data (it runs to the end)
-var pa_off: [u64; 20];    // its offset
+var pa_off: [Off; 20];    // its offset
 var pa_next: [u64; 20];   // its strict_next_offset
 var pa_start: [u64; 20];  // its start in its parent's buffer
 
@@ -1088,7 +1088,7 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
 // maximal invalid subsequence starting at i.
 // A missing continuation byte reads as 0, which no lead byte accepts, so
 // each "i >= len" exit below returns what the byte checks would.
-@span(p, len) @pre(i < len) @total fn pa_utf8_step(p: u64, i: u64, len: u64) -> u64 {
+@span(p, len) @pre(i < len) @total fn pa_utf8_step(p: u64, i: u64, len: Len) -> u64 {
     let b = load8(p + i);
     i = i + 1;
     if b < 128 {
@@ -1132,7 +1132,7 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
     return bad | i;
 }
 
-@total @span(p, len) @pre(len <= PA_FUEL) fn np_abi_utf8(p: u64, len: u64) -> u64 {
+@total @span(p, len) @pre(len <= PA_FUEL) fn np_abi_utf8(p: u64, len: Len) -> u64 {
     let i = 0;
     let k = 0;                                  // steps taken: each reads at least one byte, so k <= i
     while i < len && k < len fuel PA_FUEL {
@@ -1148,3 +1148,5 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
     }
     return 1;
 }
+
+unitless pa_take_off "a 0/1 status (the offset it reads goes to pa_v), not an offset";

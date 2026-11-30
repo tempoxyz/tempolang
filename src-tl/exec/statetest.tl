@@ -954,3 +954,4 @@ fn st_jstr(n: u64) -> u64 {
     return j_in + j_start(n);
 }
 
+unitless st_check_hex.root "a node index of the parsed JSON tree (its top object), not a state root";

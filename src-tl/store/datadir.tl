@@ -53,7 +53,7 @@ const DD_GS_MAXE = 4294967296;  // the slot table's largest capacity
 
 var dd_ready: u64;
 var dd_in: u64;              // 0 or DD_IN_CAP bytes (dd_inp)
-@range(DD_IN_CAP) var dd_in_len: u64;
+@range(DD_IN_CAP) var dd_in_len: Len;
 @range(DD_IN_CAP) var dd_ip: u64;
 var dd_code: u64;            // 0 or DD_CODE_CAP bytes (dd_codep)
 var dd_set: u64;             // 0 or DD_SET_BYTES (dd_setp)
@@ -191,8 +191,7 @@ fn dd_ch(p: u64) -> u64 {
 // The datadir tool's OS seam: the monotonic clock (timings only), stderr
 // messages before exit, and stdin reads.
 world datadir_os { clock: dd_now_ms; out: dd_emsg, dd_enl, dd_ehex, dd_fail_num; disk: dd_sys_read; }
-
-@trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte dd_ts") fn dd_now_ms() -> u64 {
+@trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte dd_ts") fn dd_now_ms() -> Millis {
     syscall6(228, 1, bufaddr(dd_ts), 0, 0, 0, 0);
     return wadd(wmul(load64(bufaddr(dd_ts)), 1000), load64(bufaddr(dd_ts) + 8) / 1000000);
 }
@@ -310,7 +309,7 @@ fn dd_iter_end(k: u64) -> u64 {
     return dd_put_hex(p, n);
 }
 
-@total fn dd_put_ms(ms: u64) -> u64 {
+@total fn dd_put_ms(ms: Millis) -> u64 {
     put_num(ms / 1000);
     put('.');
     put('0' + (ms / 100) % 10);
@@ -559,7 +558,7 @@ fn dd_tok_dec() -> u64 {
     return dd_sete(0);
 }
 
-@span(addr, 20) @pre(off < DD_IN_CAP) fn dd_set_put(addr: u64, off: u64) -> u64 {
+@span(addr, 20) @pre(off < DD_IN_CAP) fn dd_set_put(addr: u64, off: Off) -> u64 {
     let e = dd_set_slot(addr);
     if load64(e + 24) == 0 {
         let n = dd_set_n;
@@ -1369,3 +1368,5 @@ fn dd_cmd_alloc_root() -> u64 {
     flush();
     return 0;
 }
+
+unitless dd_put_ms "prints a millisecond count and returns 0, not a time";

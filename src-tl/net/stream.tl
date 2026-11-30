@@ -70,6 +70,7 @@ const NS_TR = 0;
 const NS_SV = 4160;
 const NS_CV = 4168;
 const NS_TIME = 4176;
+field NS_TIME: Millis;
 const NS_LO = 4184;
 const NS_HI = 4192;
 const NS_SCTR = 4200;
@@ -303,7 +304,7 @@ var ns_sum2: [u8; 32];
 // --- handshake --------------------------------------------------------------
 
 // ct-secret: sk esk
-@span(c, NS_BYTES, sk, 32, esk, 32) fn ns_init(c: u64, sv: u64, cv: u64, sk: u64, time: u64, lo: u64, hi: u64, esk: u64) -> u64 {
+@span(c, NS_BYTES, sk, 32, esk, 32) fn ns_init(c: u64, sv: u64, cv: u64, sk: u64, time: Millis, lo: u64, hi: u64, esk: u64) -> u64 {
     ns_st(c, NS_SV, sv);
     ns_st(c, NS_CV, cv);
     ns_st(c, NS_TIME, time);
@@ -572,7 +573,7 @@ fn ns_vfeed(b: u64) -> u64 {
     return 0;
 }
 
-@span(c, NS_BYTES) fn ns_hdr_len(c: u64) -> u64 {
+@span(c, NS_BYTES) fn ns_hdr_len(c: u64) -> Len {
     if ns_ld(c, NS_CV) == 0 {
         return 0;
     }
@@ -582,7 +583,7 @@ fn ns_vfeed(b: u64) -> u64 {
 // V0's prefix: the frame length (with tag) of buf[0..n] and its varint size
 // in ns_vlen; NS_FAIL when invalid or incomplete.
 @range(5) var ns_vlen: u64;
-@untrusted @span(buf, n) fn ns_v0_len(buf: u64, n: u64) -> u64 {
+@untrusted @span(buf, n) fn ns_v0_len(buf: u64, n: u64) -> Len {
     ns_vreset();
     let i = 0;
     while i < n && i < 5 fuel 5 {
@@ -646,4 +647,9 @@ fn ns_vfeed(b: u64) -> u64 {
     return ns_open1(c, mem_at(rec, n, 20), n - 20, out);
 }
 
+unitless ns_cp_seal.nonce "the address of the 12-byte ChaCha20-Poly1305 nonce ns_mknonce builds from the frame counter, not an account's Nonce";
+unitless ns_cp_open.nonce "the address of the 12-byte ChaCha20-Poly1305 nonce ns_mknonce builds from the frame counter, not an account's Nonce";
+unitless ns_ld.off "an Off into the connection record, kept u64: tl0c inlines ns_ld and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless ns_st.off "an Off into the connection record, kept u64: tl0c inlines ns_st and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless ns_at.off "an Off into the connection record, kept u64: tl0c inlines ns_at and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
 @deterministic;

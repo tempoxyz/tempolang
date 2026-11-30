@@ -53,7 +53,7 @@ const DP_CHAINID = 33;    // "tx chainid <v>": the tx names chain v (the case's 
 const DP_MAXTOK = 8;
 const DP_SORT = 1048576;
 
-var dp_ts: [u64; DP_MAXTOK];
+var dp_ts: [Off; DP_MAXTOK];
 var dp_tl: [u64; DP_MAXTOK];
 @capacity(DP_MAXTOK, drop) var dp_nt: u64;
 var dp_blen: u64;
@@ -65,7 +65,7 @@ var dp_ls: u64;           // label bytes of the current case
 var dp_ll: u64;
 var dp_kw: u64;           // scratch words for dumps
 var dp_vw: [u8; 32];
-@range(140737488355328) var dp_hash: u64;         // 32-byte digest buffer
+@range(140737488355328) var dp_hash: CodeHash;         // 32-byte digest buffer
 var dp_inited: u64;
 var dp_fee_mode: u64;     // 1: keep Tempo-fork fees, seed the pathUSD balance
 @range(140737488355328) var dp_txw: u64;          // TX_N words: the protocol's tx fields (fee hook reads them)
@@ -315,7 +315,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
 
 // Writes the protocol for one case (st_name, st_d, st_g, st_v set); returns 1
 // when the harness cannot express it (EIP-7702 authorizations), 0 otherwise.
-@span(fork_buf, fork_len) fn dp_emit_case(test: u64, fork_buf: u64, fork_len: u64) -> u64 {
+@span(fork_buf, fork_len) fn dp_emit_case(test: u64, fork_buf: u64, fork_len: Len) -> u64 {
     if fork_len > 64 { rt_fatal(99); return 0; }
     let tx = j_get(test, K_TX);
     let tempo = fork_len > 0 && (st_b(fork_buf, fork_len, 0) == 'T' || st_b(fork_buf, fork_len, 0) == 'G');

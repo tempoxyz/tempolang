@@ -63,7 +63,7 @@ var pf_n_old: u64;           // answers at an older block (stats)
 var pf_addr: [u8; 32];
 var pf_val: [u8; 32];
 // filled by the seam's pf_account
-var pf_nonce: u64;
+var pf_nonce: Nonce;
 var pf_bal: [u8; 32];
 var pf_ch: [u8; 32];
 var pf_sroot: [u8; 32];
@@ -148,7 +148,7 @@ const PF_MSGN = 256;
     return n;
 }
 
-@total @span(a, len) fn pf_cat_hex(n: u64, a: u64, len: u64) -> u64 {
+@total @span(a, len) fn pf_cat_hex(n: u64, a: u64, len: Len) -> u64 {
     n = pf_put(n, '0');
     n = pf_put(n, 'x');
     let i = 0;
@@ -470,3 +470,4 @@ fn pf_answer() -> u64 {
     rj_end_obj();
     return 0;
 }
+

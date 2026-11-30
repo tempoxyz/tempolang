@@ -109,9 +109,9 @@ var np_hsa: [u8; 320];
 
 var np_from: u64;
 var np_ch: u64;
-var np_epoch: u64;
+var np_epoch: Epoch;
 var np_msg: u64;
-var np_len: u64;
+var np_len: Len;
 
 var np_accepts: u64;
 var np_rejects: u64;
@@ -627,7 +627,7 @@ fn np_accept() -> u64 {
 }
 
 // Byte off of pending slot p's frame buffer.
-@pre(p < NP_PEND && off <= 160) fn np_hbuf(p: u64, off: u64) -> u64 {
+@pre(p < NP_PEND && off <= 160) fn np_hbuf(p: u64, off: Off) -> u64 {
     return mem_at(np_hb, NP_PEND * 160, 160 * p + off);
 }
 
@@ -1244,7 +1244,7 @@ fn np_total(fl: u64) -> u64 {
     return syscall6(SK_POLL, bufaddr(np_pfd), k, wait, 0, 0, 0);
 }
 
-fn np_poll(ms: u64) -> u64 {
+fn np_poll(ms: Millis) -> u64 {
     let now = sk_now_ms();
     if np_nq == 1 {
         nq_reap();
@@ -1391,7 +1391,7 @@ fn np_xdrain() -> u64 {
 
 // The lookup Data message for (ch, epoch, msg) into np_txbuf(): its length,
 // 0 when it would not fit a record.
-@span(msg, n) fn np_build(ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
+@span(msg, n) fn np_build(ch: u64, epoch: Epoch, msg: u64, n: u64) -> u64 {
     if n > NP_CAP - 32 {
         return 0;
     }
@@ -1423,7 +1423,7 @@ fn np_xdrain() -> u64 {
     return np_send_framed(i, np_txbuf(), mn);
 }
 
-@span(msg, n) fn np_send(i: u64, ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
+@span(msg, n) fn np_send(i: u64, ch: u64, epoch: Epoch, msg: u64, n: u64) -> u64 {
     if np_pf_on == 0 {
         return np_send0(i, ch, epoch, msg, n);
     }
@@ -1450,7 +1450,7 @@ fn np_xdrain() -> u64 {
 }
 
 // np_bcast to every member whose bit (1 << index) is clear in skip.
-@span(msg, n) fn np_bcast_skip(ch: u64, epoch: u64, msg: u64, n: u64, skip: u64) -> u64 {
+@span(msg, n) fn np_bcast_skip(ch: u64, epoch: Epoch, msg: u64, n: u64, skip: u64) -> u64 {
     if np_nq == 1 {
         return nq_bcast(ch, epoch, msg, n, skip);
     }
@@ -1694,7 +1694,7 @@ fn nq_size(len: u64) -> u64 {
 }
 
 // The 32-byte header of the entry at ring offset o.
-fn nq_hdr(o: u64, w0: u64, len: u64, w2: u64, w3: u64) -> u64 {
+fn nq_hdr(o: u64, w0: u64, len: Len, w2: u64, w3: u64) -> u64 {
     if o > NQ_RING - NQ_EH {
         rt_fatal(70);
         return 0;
@@ -1778,7 +1778,7 @@ fn nq_full(mask: u64) -> u64 {
 // it, straight into a ring entry for the members in mask (one copy of msg
 // however many they are): 1 queued, 0 when it would not fit a record or
 // the ring was full.
-@span(msg, n) fn nq_build(mask: u64, ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
+@span(msg, n) fn nq_build(mask: u64, ch: u64, epoch: Epoch, msg: u64, n: u64) -> u64 {
     if n > NP_CAP - 32 {
         return 0;
     }
@@ -1834,7 +1834,7 @@ fn nq_full(mask: u64) -> u64 {
 }
 
 // np_send0 with the sender: to member i.
-@span(msg, n) fn nq_send(i: u64, ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
+@span(msg, n) fn nq_send(i: u64, ch: u64, epoch: Epoch, msg: u64, n: u64) -> u64 {
     if i >= np_n || i >= NP_MAX || np_fd[i] == U64_ALL {
         return 0;
     }
@@ -1843,7 +1843,7 @@ fn nq_full(mask: u64) -> u64 {
 
 // np_bcast_skip with the sender: one entry for every connected member
 // whose bit is clear in skip; the count (0 when the ring was full).
-@span(msg, n) fn nq_bcast(ch: u64, epoch: u64, msg: u64, n: u64, skip: u64) -> u64 {
+@span(msg, n) fn nq_bcast(ch: u64, epoch: Epoch, msg: u64, n: u64, skip: u64) -> u64 {
     let mask = 0;
     let c = 0;
     let i = 0;
@@ -2145,7 +2145,7 @@ fn nq_wall() -> u64 {
 
 // The sender: poll(2) on its eventfd and the sockets with queued bytes
 // (POLLOUT), at most ms; writes those that take more. poll's result.
-fn nq_wait(ms: u64) -> u64 {
+fn nq_wait(ms: Millis) -> u64 {
     np_put_pfd(0, wsub(np_qefd, 1), 1);
     np_pidx[0] = U64_ALL;
     let k = 1;
@@ -2247,4 +2247,7 @@ fn nq_export() -> u64 {
 }
 
 
+unitless np_bcast.epoch "the message's Epoch, kept u64: tl0c inlines np_bcast and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless np_send0.epoch "the message's Epoch, kept u64: tl0c inlines np_send0 and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless nq_size.len "the entry's Len, kept u64: tl0c inlines nq_size and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
 @deterministic;

@@ -100,13 +100,14 @@ var sf_hb: [u8; 32];          // the committed head's digest
 var sf_set_key: u64;          // capture set: record pointers
 var sf_set_ep: u64;           // capture set: epoch of each cell
 var sf_epoch: u64;
+unitless sf_epoch "the capture set's generation counter, each cell stamped with it; not a consensus epoch";
 var sf_applied: u64;          // records written by switches (stats)
 var sf_cm: [u64; SF_OV_MAX];  // sf_compact's marks
 var sf_cgen: u64;
 var sf_canary: u64;           // tests only: 1 seal loses a record, 2 drop leaves the dropped writes applied
-var sf_blk_first: u64;        // number of the first block of the open stack
-var sf_ov_num: [u64; SF_OV_MAX];   // an overlay's block number
-var sf_ov_first: [u64; SF_OV_MAX]; // and the first block its records cover
+var sf_blk_first: BlockNum;        // number of the first block of the open stack
+var sf_ov_num: [BlockNum; SF_OV_MAX];   // an overlay's block number
+var sf_ov_first: [BlockNum; SF_OV_MAX]; // and the first block its records cover
 // Where the tries are (sf_tpos): a block's state_root leaves them holding
 // the tables' values exactly (no dirty record), and ovl_seal keeps that
 // position as the overlay's slot + 2 (1: the committed head, once
@@ -184,7 +185,7 @@ fn prestate_reset() -> u64 {
     return 0;
 }
 
-@span(addr20, 20, bal32, 32, code, code_len) fn prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: u64) -> u64 {
+@span(addr20, 20, bal32, 32, code, code_len) fn prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: Len) -> u64 {
     sf_init();
     if sf_gen == 0 {
         return 0;
@@ -273,7 +274,7 @@ var sf_stacked: u64;          // blocks stacked on an open one (stats)
     return p;
 }
 
-@refines(rs_begin, rk_check_all) fn bk_state_begin_block(number: u64, parent_root32_in: u64) -> u64 {
+@refines(rs_begin, rk_check_all) fn bk_state_begin_block(number: BlockNum, parent_root32_in: StateRoot) -> u64 {
     sf_init();
     sf_exec_full();
     // block 1 over a state-bloat dump: block 0's header root names the
@@ -539,6 +540,7 @@ fn sf_set_epoch(n: u64) -> u64 {
     sf_set_m = m - 1;
     return 0;
 }
+unitless sf_set_epoch "starts a new generation of the capture set's cells and returns 0; that generation is not a consensus epoch";
 
 // 1 when record pointer e is new to the capture set this epoch.
 fn sf_set_add(e: u64) -> u64 {
@@ -1270,7 +1272,7 @@ var sf_ws_code: u64;
 
 // Write set records: account a's address with these values, slot s's
 // address and slot with value v32.
-@span(p, SF_WS_A, a, ST_A_SIZE, bal32, 32, ch32, 32, cc32, 32) fn sf_ws_acct(p: u64, a: u64, nonce: u64, exists: u64, bal32: u64, ch32: u64, cc32: u64) -> u64 {
+@span(p, SF_WS_A, a, ST_A_SIZE, bal32, 32, ch32, 32, cc32, 32) fn sf_ws_acct(p: u64, a: u64, nonce: Nonce, exists: u64, bal32: u64, ch32: u64, cc32: u64) -> u64 {
     store64(p, 1);
     st_zero(p + 8, 24);
     rlp_copy(p + 8, a + ST_A_ADDR, 20);
@@ -1663,7 +1665,7 @@ fn sf_ml_commit1() -> u64 {
 }
 
 // The entry's header (SF_MLE bytes at sf_mlhb).
-@span(d32, 32, par32, 32) fn sf_ml_hdr(len: u64, op: u64, d32: u64, par32: u64, num: u64) -> u64 {
+@span(d32, 32, par32, 32) fn sf_ml_hdr(len: Len, op: u64, d32: u64, par32: u64, num: BlockNum) -> u64 {
     let h = bufaddr(sf_mlhb);
     store64(h, len);
     store64(h + 8, op);
@@ -1891,7 +1893,7 @@ var sf_al_tb: [u8; 32];       // the bloated root (block 1's parent state)
 var sf_bl_n: u64;             // dump entries read (stats)
 
 // parent_root32 as the state block number must start from (the alias).
-@span(parent_root32, 32, return, 32) fn sf_parent_root(number: u64, parent_root32: u64) -> u64 {
+@span(parent_root32, 32, return, 32) fn sf_parent_root(number: BlockNum, parent_root32: StateRoot) -> u64 {
     if parent_root32 != 0 && number == 1 && sf_al_sealed == 1 && st_eq(parent_root32, bufaddr(sf_al_fb), 32) == 1 {
         return bufaddr(sf_al_tb);
     }
@@ -1922,8 +1924,7 @@ fn sf_al_seal() -> u64 {
 var sf_tsb: [u8; 16];
 // the world seam: thin syscall wrappers a simulation world replaces
 world state_full_os { clock: sf_ms; disk: sf_bl_read, sf_sys_open, sf_sys_stat, sf_unmap; }
-
-fn sf_ms() -> u64 {
+fn sf_ms() -> Millis {
     let ts = bufaddr(sf_tsb);
     syscall6(228, 1, ts, 0, 0, 0, 0);
     return wadd(wmul(load64(ts), 1000), load64(ts + 8) / 1000000);
@@ -2231,3 +2232,5 @@ fn sf_file_size(path: u64) -> u64 {
     return bufaddr(sf_al_tb);
 }
 
+
+unitless sf_mlat.off "an offset in the write-set scratch, kept u64: callers pass 0 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";

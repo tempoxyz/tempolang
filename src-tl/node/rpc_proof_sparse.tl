@@ -65,7 +65,7 @@ fn pf_ready() -> u64 {
 
 // Older blocks: the witness build keeps only the head block's post-state
 // trie.
-@total fn pf_goto(b: u64, root32: u64) -> u64 {
+@total fn pf_goto(b: u64, root32: StateRoot) -> u64 {
     return 1;
 }
 

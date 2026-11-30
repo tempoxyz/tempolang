@@ -47,9 +47,9 @@ var vc_b_buf: [u8; 1024];
 var vc_pk: u64;          // loaded record: public key (32): bufaddr(vc_pkb)
 var vc_s1: u64;          // loaded record: packed slot 1 (32): bufaddr(vc_s1b)
 var vc_in: u64;          // loaded record: inbound address bytes: bufaddr(vc_inb)
-var vc_in_len: u64;
+var vc_in_len: Len;
 var vc_out: u64;         // loaded record: outbound address bytes: bufaddr(vc_outb)
-var vc_out_len: u64;
+var vc_out_len: Len;
 const VC_STRBUF = 8388672;           // VC_STRCAP + 64
 var vc_pkb: [u8; 32];
 var vc_s1b: [u8; 32];
@@ -118,7 +118,7 @@ var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3
 
 // Stored long-string length of head word v, or U64_MAX past u32 (the
 // reference's UnderOverflow).
-@total @span(v, 32) fn vc_long_len(v: u64) -> u64 {
+@total @span(v, 32) fn vc_long_len(v: u64) -> Len {
     if hd_iszero(v, 24) == 0 {
         return 0xffffffffffffffff;
     }
@@ -595,3 +595,5 @@ var vc_big: u64;         // a string past VC_STRCAP (unreachable: see vc_arg_str
     let l = vc_an[1];
     return vc_err_addr(VC_E_IPPORT, 14, 15, mem_sl(vc_lzb(1), VC_LZN, 0, l), l);
 }
+
+unitless vc_len "an NP_* status (the length goes to np_pid), not a length";

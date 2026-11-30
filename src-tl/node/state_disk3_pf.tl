@@ -302,7 +302,7 @@ fn v3k_hset(c: u64, v: u64) -> u64 {
 
 // The nonce precompile's address, "NONCE" then zeros... as node/handler.tl's
 // hd_a_nonce: 0x4e4f4e4345 followed by 15 zero bytes.
-@span(return, 20) fn v3k_nonce() -> u64 {
+@span(return, 20) fn v3k_nonce() -> Addr20 {
     let a = bufaddr(v3k_a);
     pf_zero(a, 32);
     pf_w8(a, 32, 0, 0x4e);

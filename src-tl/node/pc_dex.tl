@@ -363,7 +363,7 @@ const DX_CDIXN = 1048576;       // 16 DX_CD_CAP
 }
 
 // Packed field write (Slot::new_at_loc): SLOAD, insert, SSTORE.
-@total @span(k, 32) @pre(off <= 16 && n <= 16) fn dx_fwrite(k: u64, off: u64, n: u64, w: u64) -> u64 {
+@total @span(k, 32) @pre(off <= 16 && n <= 16) fn dx_fwrite(k: u64, off: Off, n: u64, w: u64) -> u64 {
     let v = dx_alloc(32);
     let r = dx_sload(k, v);
     if r != NP_OK {
@@ -373,7 +373,7 @@ const DX_CDIXN = 1048576;       // 16 DX_CD_CAP
     return dx_sstore(k, v);
 }
 
-@pre(n <= 8 && off <= 31) @total fn dx_fwrite64(k: u64, off: u64, n: u64, x: u64) -> u64 {
+@pre(n <= 8 && off <= 31) @total fn dx_fwrite64(k: u64, off: Off, n: u64, x: u64) -> u64 {
     let v = dx_alloc(32);
     let r = dx_sload(k, v);
     if r != NP_OK {
@@ -3592,3 +3592,8 @@ fn dx_quote_tick(out: u64, key32: u64, is_bid: u64, amount: u64, exact_in: u64) 
     return NP_OK;
 }
 
+unitless dx_fget.off "a byte offset kept u64: tl0c inlines this small helper and binds a constant argument only to a parameter spelled u64 (gen.tl il_pu64), so a unit here would change the code";
+unitless dx_fset.off "a byte offset kept u64: tl0c inlines this small helper and binds a constant argument only to a parameter spelled u64 (gen.tl il_pu64), so a unit here would change the code";
+unitless dx_fget_w.off "a byte offset kept u64: tl0c inlines this small helper and binds a constant argument only to a parameter spelled u64 (gen.tl il_pu64), so a unit here would change the code";
+unitless dx_fset_w.off "a byte offset kept u64: tl0c inlines this small helper and binds a constant argument only to a parameter spelled u64 (gen.tl il_pu64), so a unit here would change the code";
+unitless dx_fget_id.off "a byte offset kept u64: tl0c inlines this small helper and binds a constant argument only to a parameter spelled u64 (gen.tl il_pu64), so a unit here would change the code";

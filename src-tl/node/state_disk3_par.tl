@@ -937,3 +937,6 @@ fn d3w_held(h: u64) -> u64 {
     }
     return 1;
 }
+
+unitless d3w_cr.off "an offset in the workers control page, kept u64: callers pass D3W_C_* consts and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+unitless d3w_cw.off "an offset in the workers control page, kept u64: callers pass D3W_C_* consts and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";

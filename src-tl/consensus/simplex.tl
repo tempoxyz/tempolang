@@ -144,22 +144,22 @@ var sx_mem: u64;
 @range(16) var sxv_n: [u64; SX_NI];
 var sx_me: [u64; SX_NI];
 var sx_passive: [u64; SX_NI];
-var sx_epoch: [u64; SX_NI];
+var sx_epoch: [Epoch; SX_NI];
 var sx_loff: [u64; SX_NI];
 var sx_tmo: [u64; SX_NI];
 var sx_elect: [u64; SX_NI];
 
 // Per instance state.
-@range(SX_VLIM) var sx_view: [u64; SX_NI];
+@range(SX_VLIM) var sx_view: [View; SX_NI];
 var sx_deadline: [u64; SX_NI];
 var sx_now: [u64; SX_NI];
-@range(SX_VLIM) var sx_finv: [u64; SX_NI];
+@range(SX_VLIM) var sx_finv: [View; SX_NI];
 var sx_reported: [u64; SX_NI];
 var sx_proposed: [u64; SX_NI];
 var sx_faults: [u64; 20];
 
 // Per view slot (instance * SX_W + view % SX_W).
-@range(SX_VLIM) var sv_view: [u64; 256];
+@range(SX_VLIM) var sv_view: [View; 256];
 @range(32) var sv_np: [u64; 256];
 @range(32) var sv_cnotar: [u64; 256];
 @range(1) var sv_cnull: [u64; 256];
@@ -232,13 +232,13 @@ var sx_cert: u64;
 // Outbound queue (the last handler's own votes, in order).
 @range(SX_OBMAX) var sx_ob_n: u64;
 var sx_ob_kind: [u64; SX_OBMAX];
-var sx_ob_view: [u64; SX_OBMAX];
-var sx_ob_parent: [u64; SX_OBMAX];
+var sx_ob_view: [View; SX_OBMAX];
+var sx_ob_parent: [View; SX_OBMAX];
 var sx_ob_re: [u64; SX_OBMAX];
 var sx_ob_dig: u64;
 // Finalized log of the last handler (views; digests are in the slots).
 @capacity(SX_OBMAX, drop) var sx_fin_n: u64;
-var sx_fin_view: [u64; SX_OBMAX];
+var sx_fin_view: [View; SX_OBMAX];
 var sx_fin_dig: u64;
 var sx_fin_total: [u64; SX_NI];
 
@@ -1146,9 +1146,10 @@ fn sx_have_notar(pv: u64) -> u64 {
 
 // --- hook context ---------------------------------------------------------
 
-var sx_hook_epoch: u64;
+var sx_hook_epoch: Epoch;
 var sx_hook_view: u64;
-var sx_hook_parent_view: u64;
+var sx_hook_parent_view: View;
+unitless sx_hook_view "a View, kept plain: node/val_glue.tl passes it to vg_spec_want, whose parameter is its own narrowed VgView (VgPos & 2^32-1), a different unit for the same view";
 var sx_hook_leader: u64;
 var sx_pks: u64;
 @range(16) var sx_npks: [u64; SX_NI];
@@ -1202,15 +1203,15 @@ fn sx_set_hook(v: u64, pv: u64, leader: u64) -> u64 {
     return node_certify(digest);
 }
 
-@trusted("node hook: defined by the node or driver") fn sx_node_propose(parent: u64, view: u64, ts: u64, out: u64) -> u64 {
+@trusted("node hook: defined by the node or driver") fn sx_node_propose(parent: u64, view: u64, ts: Millis, out: u64) -> u64 {
     return node_propose(parent, view, ts, out);
 }
 
-@trusted("node hook: defined by the node or driver") fn sx_node_block(digest: u64, bytes: u64, len: u64) -> u64 {
+@trusted("node hook: defined by the node or driver") fn sx_node_block(digest: u64, bytes: u64, len: Len) -> u64 {
     return node_block(digest, bytes, len);
 }
 
-@trusted("node hook: defined by the node or driver") fn sx_node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+@trusted("node hook: defined by the node or driver") fn sx_node_finalized(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> u64 {
     return node_finalized(digest, epoch, view, cert, certlen);
 }
 
@@ -1666,7 +1667,7 @@ fn sx_begin(now: u64) -> u64 {
 // A vote that already passed signature verification. kind is VoteKind.Notarize,
 // VoteKind.Nullify or VoteKind.Finalize; parent and dig are ignored for nullify.
 // Returns the number of outbound votes (in sx_ob_*).
-@span(dig, 32) @run fn sx_on_vote(now: u64, kind: VoteKind, signer: u64, epoch: u64, v: u64, parent: u64, dig: u64) -> u64 {
+@span(dig, 32) @run fn sx_on_vote(now: u64, kind: VoteKind, signer: u64, epoch: Epoch, v: View, parent: View, dig: u64) -> u64 {
     sx_begin(now);
     if epoch != sx_epoch[sx_inst] {
         sx_fault(SX_F_EPOCH);
@@ -1760,7 +1761,7 @@ fn sx_begin(now: u64) -> u64 {
 // with its commonware-encoded bytes (cert, certlen; cert = 0 when the caller
 // has none). The bytes end with the seed signature, which sets the leader
 // of view v + 1; a finalization's bytes are kept for node_finalized.
-@span(dig, 32, cert, certlen) @run fn sx_on_cert(now: u64, kind: VoteKind, epoch: u64, v: u64, parent: u64, dig: u64, cert: u64, certlen: u64) -> u64 {
+@span(dig, 32, cert, certlen) @run fn sx_on_cert(now: u64, kind: VoteKind, epoch: Epoch, v: View, parent: View, dig: u64, cert: u64, certlen: u64) -> u64 {
     sx_begin(now);
     if epoch != sx_epoch[sx_inst] {
         sx_fault(SX_F_EPOCH);
@@ -1833,7 +1834,7 @@ fn sx_begin(now: u64) -> u64 {
 
 // Block bytes for digest arrived (from the network or the node's store):
 // handed to node_block, then pending verifications are asked again.
-@run fn sx_on_block(now: u64, digest: u64, bytes: u64, len: u64) -> u64 {
+@run fn sx_on_block(now: u64, digest: u64, bytes: u64, len: Len) -> u64 {
     sx_begin(now);
     sx_node_block(digest, bytes, len);
     sx_step();
@@ -1921,7 +1922,7 @@ fn sx_reset_state() -> u64 {
 
 // Configure instance i: n validators, own index me (n for an observer),
 // passive (1 = never vote), epoch, leader offset, timeout, 32-byte genesis.
-@span(genesis, 32) fn sxv_init(i: u64, n: u64, me: u64, passive: u64, epoch: u64, loff: u64, tmo: u64, genesis: u64) -> u64 {
+@span(genesis, 32) fn sxv_init(i: u64, n: u64, me: u64, passive: u64, epoch: Epoch, loff: u64, tmo: u64, genesis: u64) -> u64 {
     sx_mem_init();
     if i >= SX_NI || n > SX_NMAX {
         rt_fatal(70);
@@ -2213,4 +2214,7 @@ fn sx_compact(i: u64, v0: u64) -> u64 {
     return w;
 }
 
+unitless sx_node_propose.view "a View, kept plain: the validator's node_propose (node/val_glue.tl) takes it as its own narrowed VgView (VgPos & 2^32-1), a different unit for the same view";
+unitless sx_journal_persist.len "the record's Len, kept u64: tl0c inlines sx_journal_persist and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless sx_modulo.len "the seed's byte Len, kept u64: tl0c inlines sx_modulo and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
 @deterministic;

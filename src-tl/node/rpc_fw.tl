@@ -61,7 +61,7 @@ const RFR_EDATA = 4352;
 const RFR_EBYTES = 8448;
 const FW_RING = 805314560;   // 128 * RWP_MAX + FW_MAX * RFR_N * RFR_ES
 var fw_ring: u64;            // the ring (nd_mmap_shared)
-var rfr_hold_ms: u64;        // the validator's TL_RPC_HOLD_MS, set before the fork
+var rfr_hold_ms: Millis;     // the validator's TL_RPC_HOLD_MS, set before the fork
 var fw_pep: [u64; 16];       // each worker's own epoll set + 1 (node/rpc_workers.tl rwp_fresh)
 var vr_fr_e: u64;            // the validator: the entry pl_admit is admitting (node/val_rpc.tl vr_fr_one)
 var vr_n_fr: u64;            // and the calls it admitted from the rings
@@ -1727,3 +1727,6 @@ fn fw_child(armed: PdArmed) -> u64 {
     }
     return 0;
 }
+
+unitless fw_ep.ms "the epoll_wait timeout in ms, kept u64: this one-line syscall wrapper is inlined, and tl0c binds a literal or lone-local argument only to a parameter spelled u64 (a unit here changes the ELF)";
+unitless rfr_hold_sum.off "a header word offset, kept u64: this small summing helper is inlined at callers passing literal offsets, and tl0c binds a literal argument only to a parameter spelled u64 (a unit here changes the ELF)";

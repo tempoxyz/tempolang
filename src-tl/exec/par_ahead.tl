@@ -1385,7 +1385,7 @@ fn pax_after() -> u64 {
 
 // The n bytes at offset off of the two write logs (pax_lgm, 2 * PAX_LOGCAP
 // bytes). Halts unless the logs are mapped and the n bytes lie inside them.
-@trusted("pax_lgm is 0 or the 2 * PAX_LOGCAP-byte nd_shm map pax_init makes (its only assignment); halts unless it is mapped, off <= 2 * PAX_LOGCAP and n <= 2 * PAX_LOGCAP - off") @span(return, n) fn pax_lg_at(off: u64, n: u64) -> u64 {
+@trusted("pax_lgm is 0 or the 2 * PAX_LOGCAP-byte nd_shm map pax_init makes (its only assignment); halts unless it is mapped, off <= 2 * PAX_LOGCAP and n <= 2 * PAX_LOGCAP - off") @span(return, n) fn pax_lg_at(off: Off, n: u64) -> u64 {
     if pax_lgm == 0 || off > 2 * PAX_LOGCAP || n > 2 * PAX_LOGCAP - off {
         return pax_bad();
     }
@@ -1403,7 +1403,7 @@ fn pax_after() -> u64 {
 
 // An entry of len bytes (8-aligned, at least 40): its address, 0 when the
 // log is full.
-@pre(len >= 40) fn pax_lg_put(kind: u64, len: u64) -> u64 {
+@pre(len >= 40) fn pax_lg_put(kind: u64, len: Len) -> u64 {
     let ln = pax_ln;
     if len > PAX_LOGCAP - ln {
         pax_lbad = 1;
@@ -1465,7 +1465,7 @@ fn pax_lg_failed(r: u64) -> u64 {
 // to its state (state_hint_set), which takes it, without the table probes,
 // only when its own record at that address holds the key (one made before
 // the workers' fork).
-fn pax_lg_acct(a20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
+fn pax_lg_acct(a20: u64, nonce: Nonce, bal32: u64, ch32: u64) -> u64 {
     pax_onote(a20, 0, 0);
     let p = pax_lg_put(1, 120);
     if p != 0 {
@@ -1898,7 +1898,7 @@ fn pax_rflush(t: u64) -> u64 {
 }
 
 // Log entries [off, n) of log lb written to this worker's state: n.
-fn pax_apply(lb: u64, off: u64, n: u64) -> u64 {
+fn pax_apply(lb: u64, off: Off, n: u64) -> u64 {
     if n > PAX_LOGCAP {
         return pax_bad();        // the committer's log stays inside PAX_LOGCAP
     }
@@ -1918,7 +1918,7 @@ fn pax_apply(lb: u64, off: u64, n: u64) -> u64 {
 // key, store/state.tl) prefetched so pax_apply1's write finds it in cache:
 // its length. Entries this far ahead of the one applied are.
 const PAX_PFB = 1024;
-fn pax_pf1(lb: u64, off: u64) -> u64 {
+fn pax_pf1(lb: u64, off: Off) -> u64 {
     let e = pax_lg_ent(lb + off, 16);
     let k = span_ld64(e, 2, 0);
     let len = span_ld64(e, 2, 1);
@@ -1939,7 +1939,7 @@ fn pax_pf1(lb: u64, off: u64) -> u64 {
 }
 
 // Log entry lb + off written to this worker's state: its length.
-fn pax_apply1(lb: u64, off: u64) -> u64 {
+fn pax_apply1(lb: u64, off: Off) -> u64 {
     let e = pax_lg_ent(lb + off, 16);
     let k = span_ld64(e, 2, 0);
     let len = span_ld64(e, 2, 1);
@@ -2907,7 +2907,7 @@ fn pax_blk_open(hdr: u64) -> u64 {
     return env;
 }
 
-@trusted("node codec's dec_field over the len bytes at p into the parse tables' block 0: 0 when the block decodes whole") fn pax_dec(p: u64, len: u64) -> u64 {
+@trusted("node codec's dec_field over the len bytes at p into the parse tables' block 0: 0 when the block decodes whole") fn pax_dec(p: u64, len: Len) -> u64 {
     pn = 1;
     codec_err = 0;
     cap_full = 0;
@@ -3019,3 +3019,9 @@ fn pax_sigbatch() -> u64 {
 @trusted("handler.tl's exec_par_run: tx t's record into cap bytes at rec") fn pax_par_run(t: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     return exec_par_run(t, sender, env, rec, cap);
 }
+unitless pax_off "the address of the per-window-block table of (offset, length) word pairs, not an offset itself";
+unitless pax_g_off "returns pax_off, the address of the per-block (offset, length) table, not an offset";
+unitless pax_bn "the address of the per-window-block table of transaction counts, not a block number";
+unitless pax_g_bn "returns pax_bn, the address of the per-block transaction-count table, not a block number";
+unitless pax_next.off "a 0/nonzero flag (the caller passes pe | pipe_child: pipelined verification), not an offset";
+unitless pax_blk.root "a 0/1 flag asking imp_pa_blk to check the transactions root, not a root";

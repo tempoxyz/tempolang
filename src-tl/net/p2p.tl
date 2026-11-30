@@ -22,8 +22,8 @@
 
 var pp_kind: u64;
 var pp_ch: u64;
-var pp_off: u64;
-var pp_len: u64;
+var pp_off: Off;
+var pp_len: Len;
 var pp_sub: u64;
 var pp_pos: u64;
 var pp_err: u64;

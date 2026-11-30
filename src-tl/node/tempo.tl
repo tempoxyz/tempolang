@@ -381,7 +381,7 @@ const T_SIG = 14;
 
 // enc_len of tx slot i in its block-list form (enc_tx: a typed tx wrapped
 // as a string); enc_plen[i] = its EIP-2718 length.
-@total @rec(DEC_DEP) fn enc_tx_len(dep: u64, i: u64) -> u64 {
+@total @rec(DEC_DEP) fn enc_tx_len(dep: u64, i: u64) -> Len {
     if dep == 0 || i >= POOL {
         exit(72);                       // never: pool trees nest under DEC_DEP
     }

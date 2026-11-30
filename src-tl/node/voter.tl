@@ -97,9 +97,9 @@ var vt_dig: [u8; VT_N * 32];            // VT_N * 32
 var vt_par: [u8; VT_N * 32];            // VT_N * 32
 var vt_raw: [u64; VT_N];
 var vt_cap: [u64; VT_N];
-var vt_len: [u64; VT_N];
-var vt_num: [u64; VT_N];
-var vt_ms: [u64; VT_N];
+var vt_len: [Len; VT_N];
+var vt_num: [BlockNum; VT_N];
+var vt_ms: [Millis; VT_N];
 var vt_st: [u64; VT_N];
 var vt_code: [u64; VT_N];   // import code of the last verification
 var vt_chain: [u64; VT_DEPTH];
@@ -169,17 +169,17 @@ var vt_have_tip: u64;
 var vt_tip: [u8; 32];            // 32: the finalized tip's digest
 var vt_tip_raw: u64;
 var vt_tip_cap: u64;
-var vt_tip_len: u64;
-var vt_tip_num: u64;
-var vt_tip_ms: u64;         // its header's timestamp (ms)
+var vt_tip_len: Len;
+var vt_tip_num: BlockNum;
+var vt_tip_ms: Millis;         // its header's timestamp (ms)
 var vt_ts: u64;             // 16: timespec
 var vt_h: [u8; 32];              // 32 scratch
 
 // Expected consensus context of the block being verified, set by the
 // voter glue before vt_node_verify / vt_node_certify (vt_ctx_on = 0: not checked).
 var vt_ctx_on: u64;
-var vt_ctx_epoch: u64;
-var vt_ctx_view: u64;
+var vt_ctx_epoch: Epoch;
+var vt_ctx_view: View;
 var vt_ctx_pview: u64;
 var vt_ctx_leader: [u8; 32];     // 32: the leader's ed25519 key
 
@@ -351,7 +351,7 @@ const VT_SLOTB = 134217728;     // a block's bytes at most (node/vectors.tl RAW_
 
 // The voter's world seam (tl0c/det.tl): its wall clock.
 world voter_os { clock: vt_now_ms; }
-@trusted("clock_gettime(2) (CLOCK_REALTIME) into vt_ts, the 16-byte arena block vt_init allocates (its only assignment; the arena never frees), read back as ms (seconds * 1000 does not wrap for 584 million years); halts on 0") fn vt_now_ms() -> u64 {
+@trusted("clock_gettime(2) (CLOCK_REALTIME) into vt_ts, the 16-byte arena block vt_init allocates (its only assignment; the arena never frees), read back as ms (seconds * 1000 does not wrap for 584 million years); halts on 0") fn vt_now_ms() -> Millis {
     if vt_ts == 0 { rt_fatal(70); return 0; }
     syscall6(228, 0, vt_ts, 0, 0, 0, 0);
     return load64(vt_ts) * 1000 + load64(vt_ts + 8) / 1000000;
@@ -563,7 +563,7 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
 
 // ---- hooks ----
 
-@grant(decode) @span(digest, 32) fn vt_node_block(digest: u64, bytes: u64, len: u64) -> u64 {
+@grant(decode) @span(digest, 32) fn vt_node_block(digest: u64, bytes: u64, len: Len) -> u64 {
     vt_init();
     vt_n_block = wadd(vt_n_block, 1);
     if vt_find(digest) != VT_NONE {
@@ -909,7 +909,7 @@ fn vt_vs_block() -> u64 {
 // vt_node_block's slot for a block whose bytes were decoded and checked
 // against digest already (its number, header ms and parent digest at
 // par32 given): a build's seal, the forked child's block (propose.tl).
-@span(digest, 32) fn vt_node_keep(digest: u64, bytes: u64, len: u64, num: u64, ms: u64, par32: u64) -> u64 {
+@span(digest, 32) fn vt_node_keep(digest: u64, bytes: u64, len: Len, num: BlockNum, ms: Millis, par32: u64) -> u64 {
     if vt_find(digest) != VT_NONE || (vt_have_tip == 1 && num <= vt_tip_num) {
         return 0;
     }
@@ -1616,11 +1616,11 @@ const VT_ADN = 8;
 var vt_ad_d: [u8; 256];          // VT_ADN * 32: the blocks' hashes
 var vt_ad_sr: [u8; 256];         // their state roots
 var vt_ad_ok: [u64; VT_ADN];
-var vt_ad_num: [u64; VT_ADN];
-var vt_ad_ms: [u64; VT_ADN];
-var vt_ad_gl: [u64; VT_ADN];
-var vt_ad_gu: [u64; VT_ADN];
-var vt_ad_bf: [u64; VT_ADN];
+var vt_ad_num: [BlockNum; VT_ADN];
+var vt_ad_ms: [Millis; VT_ADN];
+var vt_ad_gl: [Gas; VT_ADN];
+var vt_ad_gu: [Gas; VT_ADN];
+var vt_ad_bf: [GasPrice; VT_ADN];
 var vt_ad_ex: [u64; VT_ADN];
 var vt_ad_bu: [u64; VT_ADN];
 var vt_ad_next: u64;
@@ -1650,7 +1650,7 @@ fn vt_ad_save() -> u64 {
 // its builder wrote (no blob gas: both blob fields 0). xe's seal
 // (xe/xe_pipe.tl xe_seal_block), so neither the next proposal on it nor
 // its finalization decodes the block for its header.
-@span(d32, 32, sr, 32) fn vt_ad_built(d32: u64, sr: u64, num: u64, ms: u64, gl: u64, gu: u64, bf: u64) -> u64 {
+@span(d32, 32, sr, 32) fn vt_ad_built(d32: u64, sr: u64, num: BlockNum, ms: Millis, gl: Gas, gu: Gas, bf: GasPrice) -> u64 {
     let i = vt_ad_next % VT_ADN;
     vt_ad_next = wadd(vt_ad_next, 1);
     mem_copy(bufaddr(vt_ad_d) + 32 * i, d32, 32);
@@ -2025,7 +2025,7 @@ fn vt_prune() -> u64 {
 
 // Anchors the node at a block known final (genesis, or the first block of
 // a follow run) without executing it: its bytes become the tip.
-@grant(decode) fn vt_anchor(bytes: u64, len: u64) -> u64 {
+@grant(decode) fn vt_anchor(bytes: u64, len: Len) -> u64 {
     vt_init();
     if vt_decode(bytes, len) != 0 {
         return 1;
@@ -2302,7 +2302,7 @@ var vt_rxh: [u8; 24];
     return 0;
 }
 
-@grant(final) @span(digest, 32) fn vt_node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+@grant(final) @span(digest, 32) fn vt_node_finalized(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> u64 {
     vt_init();
     vt_settle(VT_DS_FIN);
     if cert != 0 && vt_cert_ok(digest, epoch, view, cert, certlen) == 0 {
@@ -2363,3 +2363,6 @@ var vt_rxh: [u8; 24];
     vt_rewind_rec();
     return 0;
 }
+
+unitless vt_ts "the address of a 16-byte struct timespec for clock_gettime(2), not a timestamp";
+unitless vtx_rxm.off "a byte offset in a saved receipt block, kept u64: callers pass 0 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";

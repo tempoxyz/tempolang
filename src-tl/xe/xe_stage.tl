@@ -99,17 +99,27 @@ const XSG_SLOTB = 409600;
 const XSG_B_EPOCH = 0;             // the epoch in the slot
 const XSG_B_PHASE = 8;             // XSG_P_* bits
 const XSG_B_NUM = 16;              // block number
+field XSG_B_NUM: BlockNum;
 const XSG_B_PEPOCH = 24;           // the parent's epoch (0: the committed head)
 const XSG_B_N = 32;                // transactions
+field XSG_B_N: Len;
 const XSG_B_H = 40;                // of them the hot segment's (positions 0 .. h - 1)
+field XSG_B_H: Len;
 const XSG_B_TS = 48;               // timestamp (s)
+field XSG_B_TS: Timestamp;
 const XSG_B_BF = 56;               // base fee
+field XSG_B_BF: GasPrice;
 const XSG_B_GL = 64;               // gas limit
+field XSG_B_GL: Gas;
 const XSG_B_GAS = 72;              // gas used
+field XSG_B_GAS: Gas;
 const XSG_B_FORK = 80;             // Tempo fork
 const XSG_B_WSOFF = 88;            // the write set: xe_st.tl ring index of its first entry
+field XSG_B_WSOFF: Off;
 const XSG_B_WSN = 96;              //   its entries (final at CLOSED)
+field XSG_B_WSN: Len;
 const XSG_B_WSFIN = 104;           //   entries final so far (the watermark streaming stages read)
+field XSG_B_WSFIN: Len;
 const XSG_B_CB = 128;              // coinbase (20 bytes)
 const XSG_B_PDIG = 160;            // parent digest (32)
 const XSG_B_DIG = 192;             // the block's digest once SEALED (32)
@@ -377,3 +387,5 @@ fn xsg_drop(e: u64, to: u64) -> u64 {
     xo_wake(w, 64);
     return e;
 }
+unitless xsg_crd.off "a byte offset into the control region, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless xsg_cwr.off "a byte offset into the control region, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";

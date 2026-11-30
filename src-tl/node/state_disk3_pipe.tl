@@ -50,7 +50,7 @@
 var d3p_on: u64;                   // 1: TL_PIPE=1 at the store's open
 var d3p_blk: u64;                  // the deferred block + 1 (0: none)
 var d3p_x: u64;                    // its overlay slot
-var d3p_bn: u64;                   // its r3 close
+var d3p_bn: R3Close;                   // its r3 close
 var d3p_have: u64;                 // 1: its root collected (d3p_root)
 var d3p_stale: u64;                // 1: the deferred block was written after its close
 var d3p_root: [u8; 32];

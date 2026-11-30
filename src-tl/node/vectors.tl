@@ -6,7 +6,7 @@
 
 const IN_CAP = 268435456;
 var inb: [u8; IN_CAP];
-var in_len: u64;
+var in_len: Len;
 var ip: u64;
 var in_trunc: u64;   // read_in hit IN_CAP and dropped the input's tail
 
@@ -264,3 +264,5 @@ fn skip_line() -> u64 {
     ip = p;
     return 0;
 }
+
+unitless vec_read.off "the read position, kept u64: its one caller passes in_len, the length read so far (a Len), as the next write offset";

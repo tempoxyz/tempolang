@@ -372,7 +372,7 @@ fn prestate_reset() -> u64 {
 
 // The first appearance of an account in a block's trace is its state before
 // the block; later ones (after earlier txs) are ignored.
-@span(addr20, 20, bal32, 32, code, code_len) fn prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: u64) -> u64 {
+@span(addr20, 20, bal32, 32, code, code_len) fn prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: Len) -> u64 {
     sv_init();
     if sv_find(addr20) != SV_NONE {
         return 0;
@@ -441,10 +441,10 @@ var ws_sim_n: u64;            // the mark: wn_n, wt_dp, wt_missing, wt_need_n
 var ws_sim_dp: u64;
 var ws_sim_miss: u64;
 var ws_sim_need: u64;
-var ws_sim_num: u64;
+var ws_sim_num: BlockNum;
 var ws_beg_miss: u64;         // wt_missing when the block opened
 
-fn bk_state_begin_block(number: u64, parent_root32: u64) -> u64 {
+fn bk_state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
     sv_init();
     ws_init();
     sj_n = 0;
@@ -549,7 +549,7 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
     return IF_OK;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     sv_init();
     let i = sv_find(addr20);
     if i == SV_NONE && ws_live == 1 {
@@ -570,7 +570,7 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
     return IF_OK;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     sv_init();
     let i = sv_get(addr20);
     if i >= SV_MAXA {
@@ -655,7 +655,7 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
     return 0;
 }
 
-@span(codehash32, 32) fn bk_state_code(codehash32: u64) -> u64 {
+@span(codehash32, 32) fn bk_state_code(codehash32: CodeHash) -> u64 {
     sv_init();
     if_code = 0;
     if_code_len = 0;
@@ -674,7 +674,7 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
     return IF_UNAVAILABLE;
 }
 
-@span(addr20, 20, code, code_len) fn bk_state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+@span(addr20, 20, code, code_len) fn bk_state_set_code(addr20: u64, code: u64, code_len: Len) -> u64 {
     sv_init();
     let i = sv_get(addr20);
     if i >= SV_MAXA {
@@ -816,16 +816,16 @@ var ss_dirty: [u8; SV_MAXS];  // slot written this block
 var ws_ready: u64;
 var ws_first: u64;            // the next W line is the block's root node
 var ws_have: u64;
-var ws_wroot: u64;            // 32: root of the first W line
-var ws_parent: u64;           // 32: the parent state root
-var ws_post_root: u64;        // 32: ws_post's root (rpc_proof_sparse.tl checks it against the header)
+var ws_wroot: StateRoot;            // 32: root of the first W line
+var ws_parent: StateRoot;           // 32: the parent state root
+var ws_post_root: StateRoot;        // 32: ws_post's root (rpc_proof_sparse.tl checks it against the header)
 var ws_ptrie: u64;            // parent trie node id
 var ws_key: u64;              // 64 nibbles
 var ws_skey: u64;             // 64 nibbles
 var ws_buf: u64;              // 256 bytes
 var ws_nonce: Nonce;
 var ws_bal: u64;              // 32
-var ws_sroot: u64;            // 32
+var ws_sroot: StorageRoot;            // 32
 var ws_ch: u64;               // 32
 var ws_cc: u64;               // 32: the leaf's config commitment (zero: no extension)
 var ws_leaf_bad: u64;         // 1: the last leaf ws_acct_leaf decoded has an extension Tempo rejects
@@ -836,7 +836,7 @@ var ws_val: u64;              // 32
 var ws_trimmed: u64;
 var ws_missing_blocks: u64;
 var ws_live: u64;             // the parent trie is open (bk_state_begin_block)
-var ws_num: u64;
+var ws_num: BlockNum;
 var ws_read_miss: u64;          // witness misses on reads (all blocks)
 const WS_DEBUG = 0;           // 1: print this block's write set (wx/wy) and misses
 var ws_need_acct: u64;        // index of the account whose trie missed a node
@@ -899,7 +899,7 @@ fn ws_init() -> u64 {
     return ws_bal;
 }
 
-@total @span(return, 32) fn ws_srootp() -> u64 {
+@total @span(return, 32) fn ws_srootp() -> StorageRoot {
     if ws_sroot == 0 {
         exit(SV_HALT);
     }

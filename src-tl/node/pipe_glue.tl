@@ -127,7 +127,7 @@ var ppg_k23: [u8; 8] = "full";
 }
 
 @budget(stage=glue, us_tx=0.3, ratchet=0.5, field=P.wait_us-PP.call_us, per=P.t)
-@span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+@span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     pp_init();
     // the blocks our journal may have voted for, held again after a restart
     // (node/pipe_cand.tl): the voter asks again, with the parent known

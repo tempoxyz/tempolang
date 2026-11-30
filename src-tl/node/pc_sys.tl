@@ -521,7 +521,7 @@ const NP_NOFF = 0xffffffffffffffff;
 // verification InvalidSignature() after it. np_sv_type: the parsed type.
 var np_sv_type: u64;
 
-@total @span(hash32, 32, sig, len, out20, 20) fn np_sig_recover(hash32: u64, sig: u64, len: u64, out20: u64) -> u64 {
+@total @span(hash32, 32, sig, len, out20, 20) fn np_sig_recover(hash32: NpSigHash, sig: u64, len: Len, out20: u64) -> u64 {
     if len == 65 {
         let par = sig_normalize_v(load8(sig + 64));
         if par > 1 {
@@ -585,7 +585,7 @@ var np_sv_type: u64;
 
 // np_sig_recover's WebAuthn verification over the wn bytes at w (the
 // signature past its type byte): webauthn_data, then r s x y.
-@total @span(hash32, 32, w, wn, out20, 20) fn np_sv_webauthn(hash32: u64, w: u64, wn: u64, out20: u64) -> u64 {
+@total @span(hash32, 32, w, wn, out20, 20) fn np_sv_webauthn(hash32: NpSigHash, w: u64, wn: u64, out20: u64) -> u64 {
     if wn < 128 {
         return np_rev(0x257aa23b);              // redundant: np_sig_recover checked 128 <= wn
     }
@@ -597,7 +597,7 @@ var np_sv_type: u64;
 }
 
 // webauthn_data (k bytes at w) and r s x y (the qn >= 128 bytes at q).
-@total @span(hash32, 32, w, k, q, qn, out20, 20) fn np_sv_wa(hash32: u64, w: u64, k: u64, q: u64, qn: u64, out20: u64) -> u64 {
+@total @span(hash32, 32, w, k, q, qn, out20, 20) fn np_sv_wa(hash32: NpSigHash, w: u64, k: u64, q: u64, qn: u64, out20: u64) -> u64 {
     if qn < 128 {
         return np_rev(0x257aa23b);              // redundant: np_sv_webauthn passes 128
     }
@@ -613,7 +613,7 @@ var np_sv_type: u64;
 
 // np_sig_recover over the len-byte signature at the start of the m bytes
 // at q.
-@total @span(hash32, 32, q, m, out20, 20) fn np_sig_at(hash32: u64, q: u64, m: u64, len: u64, out20: u64) -> u64 {
+@total @span(hash32, 32, q, m, out20, 20) fn np_sig_at(hash32: NpSigHash, q: u64, m: u64, len: Len, out20: u64) -> u64 {
     let l = len;
     if l > m {
         return np_rev_empty();                  // redundant: the caller checked len <= m
@@ -651,7 +651,7 @@ var np_sv_dg: u64;
 
 // np_sv_keychain over the len-byte signature at the start of the m bytes
 // at q.
-@total @span(acct20, 20, hash32, 32, q, m) fn np_sv_kc_at(acct20: u64, hash32: u64, q: u64, m: u64, len: u64, admin: u64) -> u64 {
+@total @span(acct20, 20, hash32, 32, q, m) fn np_sv_kc_at(acct20: u64, hash32: NpSigHash, q: u64, m: u64, len: Len, admin: u64) -> u64 {
     let l = len;
     if l > m {
         return np_rev_empty();                  // redundant: the caller checked len <= m
@@ -659,7 +659,7 @@ var np_sv_dg: u64;
     return np_sv_keychain(acct20, hash32, q, l, admin);
 }
 
-@total @span(acct20, 20, hash32, 32, sig, len) fn np_sv_keychain(acct20: u64, hash32: u64, sig: u64, len: u64, admin: u64) -> u64 {
+@total @span(acct20, 20, hash32, 32, sig, len) fn np_sv_keychain(acct20: u64, hash32: NpSigHash, sig: u64, len: Len, admin: u64) -> u64 {
     kc_init();
     np_flag = 0;
     np_sv_dg = 0;
@@ -733,7 +733,7 @@ var np_sv_dg: u64;
 // ConfigurableAccount or, primitive, with a nonzero delegate commitment.
 // np_sv_delegate over the len-byte signature at the start of the m bytes
 // at q.
-@total @span(acct20, 20, hash32, 32, q, m) fn np_sv_dg_at(acct20: u64, hash32: u64, q: u64, m: u64, len: u64) -> u64 {
+@total @span(acct20, 20, hash32, 32, q, m) fn np_sv_dg_at(acct20: u64, hash32: NpSigHash, q: u64, m: u64, len: Len) -> u64 {
     let l = len;
     if l > m {
         return np_rev_empty();                  // redundant: the caller checked len <= m
@@ -741,7 +741,7 @@ var np_sv_dg: u64;
     return np_sv_delegate(acct20, hash32, q, l);
 }
 
-@total @span(acct20, 20, hash32, 32, sig, len) fn np_sv_delegate(acct20: u64, hash32: u64, sig: u64, len: u64) -> u64 {
+@total @span(acct20, 20, hash32, 32, sig, len) fn np_sv_delegate(acct20: u64, hash32: NpSigHash, sig: u64, len: Len) -> u64 {
     ca_init();
     if sig_parse(DEC_DEP, sig, len, SIGM_TEMPO) != 0 || sg_user == 0 || sg_prim != SG_CONFIG {
         return np_rev(0x257aa23b);
@@ -1669,3 +1669,4 @@ var tf_sl: u64;
     // createToken(..., logoURI) before T5, or not in ITIP20Factory
     return np_unknown_sel(sel);
 }
+

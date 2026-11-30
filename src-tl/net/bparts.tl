@@ -109,8 +109,8 @@ const BP_A_DROP = 32;           // dropped: bad, with no stream to abort (bps_wh
 
 // The last part bp_dec read (offsets into it).
 var bpd_flags: u64;
-var bpd_epoch: u64;
-var bpd_view: u64;
+var bpd_epoch: Epoch;
+var bpd_view: View;
 var bpd_idx: u64;
 var bpd_env: u64;               // part 0: its env record's offset (BP_HDR), else 0
 var bpd_xn: u64;                // part 0: the extra data's length
@@ -124,8 +124,8 @@ var bpd_total: u64;             // final: the stream's transaction count
 // empty stream), where bp_seq and bp_tick work.
 var bps_s: u64;
 var bps_st: u64;                // 0 none, 1 open, 2 ended (waits for its block)
-var bps_view: u64;
-var bps_epoch: u64;
+var bps_view: View;
+var bps_epoch: Epoch;
 var bps_from: u64;              // the peer that sent part 0
 var bps_next: u64;              // the next part's index
 var bps_n: u64;                 // transactions so far
@@ -135,8 +135,8 @@ var bps_dig: [u8; 32];          // ended: the header digest
 
 // The slots (bps_* each, and what bp_rx and bp_cur keep beside).
 var bpx_st: [u64; BP_NS];
-var bpx_view: [u64; BP_NS];
-var bpx_epoch: [u64; BP_NS];
+var bpx_view: [View; BP_NS];
+var bpx_epoch: [Epoch; BP_NS];
 var bpx_from: [u64; BP_NS];
 var bpx_next: [u64; BP_NS];
 var bpx_n: [u64; BP_NS];
@@ -528,7 +528,7 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
 // emptied (bit s).
 // Budget: today's static bound, ratchets down (compares over both slots).
 @insns(124)
-@total fn bp_cur(epoch: u64, view: u64, finv: u64, now: u64) -> u64 {
+@total fn bp_cur(epoch: Epoch, view: View, finv: u64, now: u64) -> u64 {
     if epoch != bp_ce || view != bp_cv {
         bp_ce = epoch;
         bp_cv = view;
@@ -591,7 +591,7 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
 // bp_drop), BP_NS when none. A later view's stream stays.
 // Budget: today's static bound, ratchets down (compares over both slots).
 @insns(92)
-@total fn bp_blk(epoch: u64, v: u64) -> u64 {
+@total fn bp_blk(epoch: Epoch, v: View) -> u64 {
     bps_h = BP_NS;
     let d = 0;
     let s = 0;
@@ -712,7 +712,7 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
 // Budget: today's static bound, ratchets down (bp_copy of the env record
 // and up to BP_XMAX bytes of extra data, linear in their lengths).
 @insns(5319407)
-@span(b, cap, env, BP_ENV, x, xn, d, 32) fn bp_put_part(b: u64, cap: u64, o: u64, flags: u64, epoch: u64, view: u64, idx: u64, env: u64, x: u64, xn: u64, k: u64, d: u64, total: u64) -> u64 {
+@span(b, cap, env, BP_ENV, x, xn, d, 32) fn bp_put_part(b: u64, cap: u64, o: u64, flags: u64, epoch: Epoch, view: View, idx: u64, env: u64, x: u64, xn: u64, k: u64, d: u64, total: u64) -> u64 {
     if xn > BP_XMAX || k > BP_TXS || flags >= 3 {
         return 0;
     }
@@ -745,7 +745,7 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
 }
 
 // An abort part for view at b (cap bytes): BP_HDR.
-@span(b, cap) fn bp_put_abort(b: u64, cap: u64, epoch: u64, view: u64, idx: u64) -> u64 {
+@span(b, cap) fn bp_put_abort(b: u64, cap: u64, epoch: Epoch, view: View, idx: u64) -> u64 {
     let h = mem_sl(b, cap, 0, BP_HDR);
     store8(h, BP_TAG);
     store8(h + 1, BP_VER);

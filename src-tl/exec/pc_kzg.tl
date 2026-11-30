@@ -82,7 +82,7 @@ fn pck_init() -> u64 {
     return 0;
 }
 
-@span(buf, len) fn pc_kzg(buf: u64, off: u64, len: u64) -> u64 {
+@span(buf, len) fn pc_kzg(buf: u64, off: Off, len: Len) -> u64 {
     if len != 192 {
         return 1;
     }

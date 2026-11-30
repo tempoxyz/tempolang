@@ -219,7 +219,7 @@ var v2_wal_seq: u64;
 var v2_wal_id: u64;                // the WAL's id: its records name it
 var v2_it_hs: [u8; 32];           // the hslot v2_next_page returned last
 var v2_ai_hk: [u8; 32];           // the haddr v2_next_account_page returned last
-var v2_rehash: u64;
+var v2_rehash: Len;
 
 @total fn v2_halt(code: u64) -> u64 {
     exit(code);
@@ -1108,7 +1108,7 @@ fn v2_undo_keep() -> u64 {
 
 // The hex-prefix RLP string of nibbles [s, e) of key k (leaf 1: a leaf's
 // path) at buf[off..]: its length.
-@span(buf, cap, k, 32) fn v2_hp(buf: u64, cap: u64, off: u64, k: u64, s: u64, e: u64, leaf: u64) -> u64 {
+@span(buf, cap, k, 32) fn v2_hp(buf: u64, cap: u64, off: Off, k: u64, s: u64, e: u64, leaf: u64) -> u64 {
     if s > e || e > 64 {
         return v2_halt(V2_HALT + 7);
     }
@@ -1953,7 +1953,7 @@ var v2q_db: u64;                    // a page's decoded records (524288 bytes)
 
 // The code with hash into dst[0..cap): len + 1, or 0 when absent; len + 1
 // with nothing copied when len > cap.
-@span(hash, 32, dst, cap) fn v2_code(hash: u64, dst: u64, cap: u64) -> u64 {
+@span(hash, 32, dst, cap) fn v2_code(hash: CodeHash, dst: u64, cap: u64) -> u64 {
     if v2l_on() == 1 {
         let lc = v2l_code(hash, dst, cap);
         if lc != 0 {
@@ -1994,7 +1994,7 @@ var v2q_db: u64;                    // a page's decoded records (524288 bytes)
 }
 
 // The index of the code with hash in the sorted code table, or V2_NONE.
-@span(hash, 32) fn v2_code_find(hash: u64) -> u64 {
+@span(hash, 32) fn v2_code_find(hash: CodeHash) -> u64 {
     let lo = 0;
     let hi = v2_ncd;
     let it = 0;
@@ -2411,7 +2411,7 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
     return i;
 }
 
-@span(addr, 20, bal, 32, ch, 32, cc, 32) fn v2_put_account(addr: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+@span(addr, 20, bal, 32, ch, 32, cc, 32) fn v2_put_account(addr: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64) -> u64 {
     if v2_isopen == 0 {
         return 12;
     }
@@ -2420,7 +2420,7 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
 }
 
 // v2_put_account with hk = keccak(addr) given.
-@span(addr, 20, hk, 32, bal, 32, ch, 32, cc, 32) fn v2_put_account_h(addr: u64, hk: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+@span(addr, 20, hk, 32, bal, 32, ch, 32, cc, 32) fn v2_put_account_h(addr: u64, hk: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64) -> u64 {
     if v2_isopen == 0 {
         return 12;
     }
@@ -2542,7 +2542,7 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
     return 0;
 }
 
-@span(hash, 32, p, len) fn v2_put_code(hash: u64, p: u64, len: u64) -> u64 {
+@span(hash, 32, p, len) fn v2_put_code(hash: CodeHash, p: u64, len: Len) -> u64 {
     if v2_isopen == 0 {
         return 12;
     }
@@ -3216,7 +3216,7 @@ var v2_bkt_p: u64;
 
 // Owner hk's storage root (and leaf count n) into the bulk table, in haddr
 // order: 0, or 9 when it is full or out of order.
-@span(hk, 32, root, 32) fn v2_bulk_add(hk: u64, root: u64, n: u64) -> u64 {
+@span(hk, 32, root, 32) fn v2_bulk_add(hk: u64, root: StorageRoot, n: u64) -> u64 {
     if v2_bkt_p == 0 {
         v2_bkt_p = mpt_block(V2_BKB, 1);
     }
@@ -5106,3 +5106,4 @@ fn v2_close() -> u64 {
     return v2_bad;
 }
 
+unitless v2_root_ver "the staging version (v2_stage_ver) the pending root was made at, not a root";

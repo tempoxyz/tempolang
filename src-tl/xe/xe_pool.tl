@@ -67,18 +67,18 @@ var xh_pids: [u64; 16];           // pid of shard s (the leader's copy)
     return xh_ctl;
 }
 
-@trusted("xh_ctl is 0 or the XH_CTLB-byte shared mapping xh_open made; off is checked to leave 8 bytes inside it (a halt otherwise); halts on 0") @span(return, 8) fn xh_word(off: u64) -> u64 {
+@trusted("xh_ctl is 0 or the XH_CTLB-byte shared mapping xh_open made; off is checked to leave 8 bytes inside it (a halt otherwise); halts on 0") @span(return, 8) fn xh_word(off: Off) -> u64 {
     if xh_ctl == 0 || off > XH_LASTW {
         exit(XH_HALT);
     }
     return xh_ctl + off;
 }
 
-@total @pre(off <= XH_LASTW) fn xh_rd(off: u64) -> u64 {
+@total @pre(off <= XH_LASTW) fn xh_rd(off: Off) -> u64 {
     return load64(xh_cp() + off);
 }
 
-@total @pre(off <= XH_LASTW) fn xh_wr(off: u64, v: u64) -> u64 {
+@total @pre(off <= XH_LASTW) fn xh_wr(off: Off, v: u64) -> u64 {
     store64(xh_cp() + off, v);
     return 0;
 }
@@ -160,7 +160,7 @@ fn xh_own() -> XhOwn {
 
 // Wait until the word at off reaches want (>=), polling, then sleeping with
 // the asleep flag at slp raised to sv; the TSC ticks waited.
-fn xh_until(off: u64, want: u64, slp: u64, sv: u64) -> u64 {
+fn xh_until(off: Off, want: u64, slp: u64, sv: u64) -> u64 {
     if off > XH_LASTW || slp > XH_LASTW {
         exit(XH_HALT);
     }
@@ -189,7 +189,7 @@ fn xh_until(off: u64, want: u64, slp: u64, sv: u64) -> u64 {
 
 // After a store to the word at off that shards wait on: wake it when any
 // shard sleeps.
-fn xh_wake_sh(off: u64) -> u64 {
+fn xh_wake_sh(off: Off) -> u64 {
     xo_fence();
     let s = 1;
     while s < xh_np && s < XH_PMAX fuel XH_PMAX {

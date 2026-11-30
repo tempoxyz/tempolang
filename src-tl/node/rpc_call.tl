@@ -53,7 +53,7 @@ var rc_has_to: u64;
 var rc_data: u64;               // mmap RC_DCAP
 var rc_dlen: u64;
 var rc_has_gas: u64;
-var rc_gas: u64;
+var rc_gas: Gas;
 var rc_has_gp: u64;
 var rc_gp: u64;                 // 32-byte BE words
 var rc_has_mf: u64;
@@ -78,7 +78,7 @@ var rc_na: [u8; 32];
 
 // A simulated block over the head state: state_begin_block with no parent
 // root (0).
-fn rcl_begin(number: u64) -> u64 { return state_begin_block(number, 0); }
+fn rcl_begin(number: BlockNum) -> u64 { return state_begin_block(number, 0); }
 
 // Address i of the request's access list (its 20 bytes).
 // (halts before rc_init and on i >= RC_ALMAX)
@@ -765,7 +765,7 @@ fn rc_enc_al() -> u64 {
 // into a codec pool slot; returns the slot, or POOL when it does not decode.
 // The bytes live in rc_txb (the pool's spans point there), not in the
 // shared encoder buffer the handler reuses.
-fn rc_build_tx(nonce: u64, gl: u64) -> u64 {
+fn rc_build_tx(nonce: Nonce, gl: u64) -> u64 {
     if rc_aa == 1 {
         return rc_build_aa(nonce, gl);
     }
@@ -867,7 +867,7 @@ var rc_sig65: [u8; 72];         // the mock signature: r = s = 0, v = 27
 
 // The AA request as a 0x76 transaction (S_TEMPO): gasPrice sets both fee
 // caps (reth_compat.rs try_into_tx_env), calls ++ [to call], no sponsor.
-fn rc_build_aa(nonce: u64, gl: u64) -> u64 {
+fn rc_build_aa(nonce: Nonce, gl: u64) -> u64 {
     enc_init();
     rc_ty = TxType.Tempo;
     let b = enc_list_begin();
@@ -928,7 +928,7 @@ fn rc_build_aa(nonce: u64, gl: u64) -> u64 {
 // key, the 2D key's stored nonce, else the account's (an open block).
 var rc_ns: [u8; 32];
 var rc_nv: [u8; 32];
-fn rc_aa_nonce(acct_nonce: u64) -> u64 {
+fn rc_aa_nonce(acct_nonce: Nonce) -> Nonce {
     let nk = rc_p_nk();
     if rc_aa == 0 || hd_iszero(nk, 32) {
         return acct_nonce;
@@ -999,7 +999,7 @@ const RH_CDEP = 9;              // code deposit out of gas (3): OutOfGas
 // The address from creates at nonce, into rc_ka.
 var rc_cb: [u8; 64];
 var rc_ch2: [u8; 32];
-fn rc_create_addr(nonce: u64) -> u64 {
+fn rc_create_addr(nonce: Nonce) -> u64 {
     let nl = 1;
     if nonce >= 0x80 {
         let bl = be_len(nonce);
@@ -2403,12 +2403,12 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // A u64 field of the call's env (rc_set_env's copy).
-@total @pre(off <= 192) fn rc_be64(off: u64) -> u64 {
+@total @pre(off <= 192) fn rc_be64(off: Off) -> u64 {
     return load64(bufaddr(rc_benvb) + off);
 }
 
 // A u64 field of the head's env (import.tl imp_env; halts before the first import).
-@total @pre(off <= 192) fn rc_imp64(off: u64) -> u64 {
+@total @pre(off <= 192) fn rc_imp64(off: Off) -> u64 {
     if imp_env == 0 {
         rt_fatal(99);
     }
@@ -2416,7 +2416,7 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // The message's length (rc_m_b stops at 65536 bytes).
-@total fn rc_m_len() -> u64 {
+@total fn rc_m_len() -> Len {
     let n = rc_mn;
     if n > 65536 {
         n = 65536;              // never
@@ -2496,7 +2496,7 @@ fn rc_enc_data() -> u64 {
 }
 
 // A u64 field of rc_base (rc_set_env's copy).
-@total @pre(off <= 192) fn rc_base64(off: u64) -> u64 {
+@total @pre(off <= 192) fn rc_base64(off: Off) -> u64 {
     return load64(bufaddr(rc_basev) + off);
 }
 
@@ -2518,6 +2518,9 @@ fn rc_enc_data() -> u64 {
 }
 
 // The m bytes of rc_errtab at off (halts past it, never: rc_et_init's offsets).
-@span(return, m) fn rc_et_bytes(off: u64, m: u64) -> u64 {
+@span(return, m) fn rc_et_bytes(off: Off, m: u64) -> u64 {
     return mem_sl(bufaddr(rc_errtab), 4096, off, m);
 }
+
+unitless rc_has_gas "a 0/1 flag: the request named a gas limit";
+unitless rc_data_at.off "a byte offset, kept u64: this small accessor is inlined, and tl0c binds a literal or lone-local argument only to a parameter spelled u64 (a unit here changes the ELF)";

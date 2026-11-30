@@ -527,7 +527,7 @@ fn tc_code_tmp_clear() -> u64 {
 
 // ---- capture -------------------------------------------------------------------
 
-fn tc_begin(number: u64) -> u64 {
+fn tc_begin(number: BlockNum) -> u64 {
     trs_init();
     if tc_on == 1 {
         tc_release_stage();
@@ -758,8 +758,8 @@ fn tc_commit() -> u64 {
 // The records of block number: their ring offset + 1 (length in
 // tc_found_len), or 0 when they were not kept or the ring has overwritten
 // them.
-var tc_found_len: u64;
-fn tc_block(number: u64) -> u64 {
+var tc_found_len: Len;
+fn tc_block(number: BlockNum) -> u64 {
     if trs_ready == 0 {
         return 0;
     }
@@ -811,7 +811,7 @@ fn tc_block(number: u64) -> u64 {
 }
 
 // Loads block number's records into the map: 0 ok, 1 not kept.
-fn trs_load(number: u64) -> u64 {
+fn trs_load(number: BlockNum) -> u64 {
     let p1 = tc_block(number);
     if p1 == 0 {
         return 1;
@@ -981,7 +981,7 @@ var trs_bnum: u64;              // the replayed block (trs_load)
 
 // ---- the iface.tl state calls ----------------------------------------------------
 
-fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
+fn state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
     if rpc_on == 1 && trs_mode == 0 {
         tc_begin(number);
     }
@@ -1019,7 +1019,7 @@ fn state_abort() -> u64 {
     return r;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     if trs_mode == 2 {
         let r = trs_get(TK_ACCT, addr20, bufaddr(tc_z32), 0);
         if r == 0 {
@@ -1061,7 +1061,7 @@ fn state_abort() -> u64 {
     return st;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     if trs_mode == 2 {
         let r = trs_get(TK_ACCT, addr20, bufaddr(tc_z32), 1);
         if r == 0 {
@@ -1152,7 +1152,7 @@ fn state_abort() -> u64 {
     return 0;
 }
 
-@span(codehash32, 32) fn state_code(codehash32: u64) -> u64 {
+@span(codehash32, 32) fn state_code(codehash32: CodeHash) -> u64 {
     if trs_mode == 2 {
         let e = tc_code_find(codehash32);
         let live = 0;
@@ -1194,7 +1194,7 @@ fn state_abort() -> u64 {
     return st;
 }
 
-@span(addr20, 20, code, code_len) fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+@span(addr20, 20, code, code_len) fn state_set_code(addr20: u64, code: u64, code_len: Len) -> u64 {
     if trs_mode == 2 {
         if trs_tmp == 0 {
             return IF_OK;

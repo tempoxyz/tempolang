@@ -68,10 +68,10 @@ var pf_rc: u64;               // PF_RING * PF_CERT: their certificates
 var pf_rn: [u64; PF_RING];
 var pf_rpos: u64;
 var pf_tip: [u8; 32];         // the block of the highest round seen
-var pf_tip_ep: u64;
-var pf_tip_view: u64;
+var pf_tip_ep: Epoch;
+var pf_tip_view: View;
 var pf_have_tip: u64;
-var pf_tip_num: u64;          // its number once its header came (0: not yet)
+var pf_tip_num: BlockNum;          // its number once its header came (0: not yet)
 var pf_tip_asked: u64;
 
 var pf_next: u64;
@@ -172,7 +172,7 @@ fn pf_mul(a: u64, b: u64) -> u64 {
     return dp_send(pf_cg(), pf_fd, id, m, n);
 }
 
-fn pf_recv(ms: u64) -> u64 {
+fn pf_recv(ms: Millis) -> u64 {
     return dp_recv(pf_cg(), pf_fd, ms);
 }
 
@@ -934,7 +934,7 @@ fn pf_go_up(t: PfStatusOk) -> u64 {
 // failure.
 var pf_mp: u64;
 var pf_me: u64;
-fn pf_pump(want: u64, ms: u64) -> u64 {
+fn pf_pump(want: u64, ms: Millis) -> u64 {
     let end = pf_add(sk_now_ms(), ms);
     let it = 0;
     while it < 1099511627776 fuel 1099511627776 {
@@ -1365,4 +1365,5 @@ fn main() -> u64 {
     return 0;
 }
 
+unitless pf_tip_number "returns a status (0 got it, 1 no reply, 2 not held yet), not a number; the number goes to pf_tip_num";
 @nondeterministic("the p2p follower fetch program: main reads its arguments and drives the fetch loop");

@@ -349,7 +349,7 @@ fn tz_apply_auths() -> u64 {
 // excess grows by blob_gas_used * (max - target) / max instead of shrinking.
 // alloy-eips 2.5.0 eip7840.rs:132 next_block_excess_blob_gas_osaka; before
 // Osaka the EIP-4844 rule (excess + used - target, floored at 0).
-fn tz_next_excess_blob_gas(fork: u64, excess: u64, used: u64, basefee: u64) -> u64 {
+fn tz_next_excess_blob_gas(fork: u64, excess: u64, used: u64, basefee: u64) -> Gas {
     let target = 6 * 131072;
     let frac = 5007716;
     if fork == FORK_CANCUN {
@@ -865,3 +865,5 @@ fn tx_run() -> u64 {
     sx_tx_end();
     return 0;
 }
+unitless tx_add_auth.nonce "the address of the authorization's 32-byte nonce word (copied with w_copy), not a u64 nonce";
+unitless tx_set_data.off "a byte offset into buf (callers pass 0); kept u64: seed/tlc inlines this small helper and binds a literal or const argument as an immediate only for a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";

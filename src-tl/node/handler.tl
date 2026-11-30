@@ -37,7 +37,7 @@ var hd_inited: u64;
 @range(140737488355328) var hd_w: u64;          // scratch words hd_w + 32k, k < 24
 var hd_b: u64;          // 512 scratch bytes
 var hd_out: u64;        // receipt log list
-var hd_out_len: u64;
+var hd_out_len: Len;
 var hd_a_fm: u64;       // 20-byte constants
 var hd_a_path: u64;
 var hd_a_ousd: u64;
@@ -1909,7 +1909,7 @@ const HD_SEEN = 1;               // expiring_nonce_seen 1, expiring_nonce_ring 2
 const HD_RING = 2;               // expiring_nonce_ring_ptr 3
 const HD_RING_PTR = 3;
 
-var hd_a_nonce: u64;     // 0x4e4f4e4345 00.. (20 bytes)
+var hd_a_nonce: Addr20;     // 0x4e4f4e4345 00.. (20 bytes)
 var hd_buf: u64;         // signing payload || sender (mmap'd)
 const HD_BUFN = 16777280;  // hd_buf's bytes: 16 MiB + 64
 var hd_ctw: u64;         // call target words (HD_MAXC)
@@ -2038,7 +2038,7 @@ var hd_aa_outn: u64;
 // TempoSignature verification gas of the parsed approval (signature_gas.rs
 // intrinsic_verification_gas): secp256k1 0, P256 5000, WebAuthn 5000 plus
 // its data's calldata cost.
-fn hd_prim_sig_gas() -> u64 {
+fn hd_prim_sig_gas() -> Gas {
     if sg_prim == SG_P256 {
         return 5000;
     }
@@ -3504,6 +3504,7 @@ var hd_kaw: u64;         // 4 scratch words
 var hd_ka_gas: Gas;      // intrinsic gas of the last checked authorization
 var hd_ka_kid: u64;      // its key id (20 bytes)
 var hd_ka_root: u64;     // 1: signed by the sender (root), 0: by an admin key (T6)
+unitless hd_ka_root "a 0/1 flag: the authorization was signed by the sender's root key, not a trie root";
 var hd_ka_signer: u64;   // 20: the account that signed it
 var hd_ka_sigty: u64;    // its signature type (0 secp256k1, 1 P256, 2 WebAuthn)
 var hd_ka_deleg: u64;    // 1: admin-signed authorization used by its signer's tx (T6)
@@ -4265,3 +4266,4 @@ var hd_sn: u64;          // length of the last hd_set_len
     return 0;
 }
 
+unitless hd_set_len "a status (0, or 1 + a helper code) of loading a checked length into hd_sn, not a length";

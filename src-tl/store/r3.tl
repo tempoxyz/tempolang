@@ -1230,10 +1230,16 @@ var r3_ops: u64;          // writes since the last flush
 // the list), else it starts again at 1 and its write marks its path.
 const R3_H_HL = 1099511627776;   // leaf header bit 40: listed in this close's hot leaves
 
+// The close count (r3_cur) and its low 8 bits, the header's close number:
+// an equality of two close numbers says the closes agree mod 256, so alone
+// it decides nothing (tl0c/units.tl, 147); R3_H_HL decides.
+unit R3Close;
+unit R3Cl8 = R3Close & 255;
+
 @total fn r3_heat(l: u64) -> u64 {
     let ln = r3_nd(l);
     let h = load64(ln);
-    let ep = (h >> 24) & 255;
+    let ep: R3Cl8 = (h >> 24) & 255;
     let cnt = (h >> 32) & 255;
     let cur = r3_cur & 255;
     if ep == cur && (cnt < 2 || (h & R3_H_HL) != 0 || r3_canary == 22) {
@@ -1916,11 +1922,11 @@ var r3_hdst: [u64; 4096];
 var r3_mid: [u64; 4096];  // the node of message j
 var r3_mof: [u64; 4096];  // its first byte in r3_mb
 @range(4096) var r3_mn: u64;
-var r3_nhash: u64;
+var r3_nhash: Len;
 
 // The hex-prefix string of nibbles [s, e) of node id's key at buf[off..]:
 // its length.
-@span(buf, cap) fn r3_hp(buf: u64, cap: u64, off: u64, id: u64, s: u64, e: u64, leaf: u64) -> u64 {
+@span(buf, cap) fn r3_hp(buf: u64, cap: u64, off: Off, id: u64, s: u64, e: u64, leaf: u64) -> u64 {
     if s > e || e > 64 {
         return r3_halt(R3_HALT + 34);
     }
@@ -1965,7 +1971,7 @@ var r3_nhash: u64;
 // length. (Five word stores: up to 7 bytes past the reference are scratch
 // the message's next item overwrites; callers leave 8 bytes of room.)
 @insns(310)
-@span(buf, cap) fn r3_putref(buf: u64, cap: u64, off: u64, id: u64) -> u64 {
+@span(buf, cap) fn r3_putref(buf: u64, cap: u64, off: Off, id: u64) -> u64 {
     let l = (r3_g(id, 0) >> 32) & 255;
     if l == 0 || l > 33 || off > cap || cap - off < 40 {
         return r3_halt(R3_HALT + 35);
@@ -2005,7 +2011,7 @@ var r3_nhash: u64;
 
 // Copy child i's reference held in p to buf[off ..]: its length (up to 7
 // scratch bytes past it, as r3_putref).
-@span(buf, cap) fn r3_putcref(buf: u64, cap: u64, off: u64, p: u64, i: u64) -> u64 {
+@span(buf, cap) fn r3_putcref(buf: u64, cap: u64, off: Off, p: u64, i: u64) -> u64 {
     let src = mpt_sl(r3_pool(), R3_PB, r3_crb(p, i), 40);
     let dst = mpt_sl(buf, cap, off, 40);
     let l = load8(src);
@@ -3168,7 +3174,7 @@ const R3_AHK = 4;          // dev Hand, 3M ring: 4 -> 17 ms close-to-root, 5 -> 
 // ---- summaries: a slot's reference at depth 1 and its root at depth 0 ----
 
 // Slot n of rb (flushed) as an export record at buf[off .. off + R3_XE).
-@span(buf, cap) fn r3_summary(buf: u64, cap: u64, off: u64, rb: u64, n: u64) -> u64 {
+@span(buf, cap) fn r3_summary(buf: u64, cap: u64, off: Off, rb: u64, n: u64) -> u64 {
     if off > cap || cap - off < R3_XE {
         return r3_halt(R3_HALT + 41);
     }
@@ -3203,7 +3209,7 @@ const R3_AHK = 4;          // dev Hand, 3M ring: 4 -> 17 ms close-to-root, 5 -> 
 // The root of 16 summaries (records of R3_XE bytes at buf[off ..], stride
 // st) into out: empty, the only one's root at depth 0, or the branch of
 // their depth-1 references.
-@span(buf, cap, out, 32) fn r3_combine(buf: u64, cap: u64, off: u64, st: u64, out: u64) -> u64 {
+@span(buf, cap, out, 32) fn r3_combine(buf: u64, cap: u64, off: Off, st: u64, out: u64) -> u64 {
     if st > 4096 || off > cap {
         return r3_halt(R3_HALT + 42);
     }
@@ -3353,7 +3359,7 @@ var r3_tl: [u64; 1048576];
 var r3_al: [u64; 1048576];
 @range(1048577) var r3_nal: u64;
 var r3_blk: u64;          // the block being applied (its number + 1; 0 before the first close)
-var r3_cur: u64;          // epoch of the block being applied (its close count + 1)
+var r3_cur: R3Close;      // epoch of the block being applied (its close count + 1)
 
 @insns(85)
 @total fn r3_touch(rb: u64) -> u64 {
@@ -3572,7 +3578,7 @@ var r3_cur: u64;          // epoch of the block being applied (its close count +
 
 // The offset of the storage root (32 bytes after 0xa0) in leaf id's
 // account value, past the list header, the nonce and the balance.
-@total fn r3_sroot_off(id: u64) -> u64 {
+@total fn r3_sroot_off(id: u64) -> Off {
     let vl = r3_vlen(id);
     let base = r3_bo(id, R3_B_VAL);
     if vl < 70 || vl > R3_VMAX {
@@ -3634,7 +3640,7 @@ var r3_xs: [u8; 2048];
 }
 
 // Cache entry n of cb from the export record at buf[off ..].
-@span(buf, cap) fn r3_cache_put(cb: u64, n: u64, buf: u64, cap: u64, off: u64) -> u64 {
+@span(buf, cap) fn r3_cache_put(cb: u64, n: u64, buf: u64, cap: u64, off: Off) -> u64 {
     if n >= 16 {
         return 0;
     }
@@ -3762,7 +3768,7 @@ var r3_blk_q: u64;        // the block whose close runs (for its exports' tag)
 // order). A reader that crossed that window, which the callers' ordering
 // rules out (each reads bn before it publishes close bn + 2), halts rather
 // than return another block's record.
-@total fn r3_tag_is(off: u64, bn: u64) -> u64 {
+@total fn r3_tag_is(off: Off, bn: R3Close) -> u64 {
     if off > R3_SHB_W || r3_shr(off) != wadd(bn, 1) {
         return r3_halt(R3_HALT + 58);
     }
@@ -3772,7 +3778,7 @@ var r3_blk_q: u64;        // the block whose close runs (for its exports' tag)
 // The parent, after r3_root(bn) and before block bn + 2 closes: the
 // number of storage-root records of block bn (every account its writes
 // changed; R3_SR_NONE when the records are gone or one worker's overflowed).
-@total fn r3_sroot_n(bn: u64) -> u64 {
+@total fn r3_sroot_n(bn: R3Close) -> u64 {
     let tot = 0;
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
@@ -3789,7 +3795,7 @@ var r3_blk_q: u64;        // the block whose close runs (for its exports' tag)
 // Record k of block bn: the hashed owner to owner32, the storage root to
 // root32; 1 when the account exists, 0 when it was deleted, R3_SR_NONE when k
 // is past the records.
-@span(owner32, 32, root32, 32) fn r3_sroot_get(bn: u64, k: u64, owner32: u64, root32: u64) -> u64 {
+@span(owner32, 32, root32, 32) fn r3_sroot_get(bn: R3Close, k: u64, owner32: u64, root32: StorageRoot) -> u64 {
     let rem = k;
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
@@ -4127,7 +4133,7 @@ var r3_bkrec: [u8; 296];
 // The parent, after r3_root(bn) and before block bn + 2 closes: the number
 // of v2 bucket records of block bn, or R3_SR_NONE when they are gone or a
 // worker's overflowed (v2 then rebuilds the block's buckets itself).
-@total fn r3_bk_n(bn: u64) -> u64 {
+@total fn r3_bk_n(bn: R3Close) -> u64 {
     let tot = 0;
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
@@ -4142,7 +4148,7 @@ var r3_bkrec: [u8; 296];
 }
 
 // Record k of block bn (R3_BKE bytes) to out: 1, or 0 past the records.
-@span(out, 296) fn r3_bk_get(bn: u64, k: u64, out: u64) -> u64 {
+@span(out, 296) fn r3_bk_get(bn: R3Close, k: u64, out: u64) -> u64 {
     let rem = k;
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
@@ -4337,7 +4343,7 @@ session R3Close {
     R3Combined -> by r3_close_end;
 }
 
-fn r3_close_p1(q: u64, bn: u64) -> R3Flushed {
+fn r3_close_p1(q: u64, bn: R3Close) -> R3Flushed {
     r3_ct[0] = r3s_now();
     r3_blk_q = bn;
     r3_phase1(q);
@@ -4348,7 +4354,7 @@ fn r3_close_p1(q: u64, bn: u64) -> R3Flushed {
 }
 
 // Every worker's phase 1 of bn done (0: a worker failed, r3_cerr says how).
-fn r3_close_bar(f: R3Flushed, bn: u64) -> R3Synced {
+fn r3_close_bar(f: R3Flushed, bn: R3Close) -> R3Synced {
     let e = r3_wait_all(192, wadd(bn, 1));
     if e != 0 {
         r3_cerr = e;
@@ -4358,7 +4364,7 @@ fn r3_close_bar(f: R3Flushed, bn: u64) -> R3Synced {
     return f;
 }
 
-fn r3_close_p2(s: R3Synced, q: u64, bn: u64) -> R3Combined {
+fn r3_close_p2(s: R3Synced, q: u64, bn: R3Close) -> R3Combined {
     r3_phase2(q);
     r3_ct[3] = r3s_now();
     r3_shw(1024 * (r3_w & 15) + 256, wadd(bn, 1));
@@ -4368,7 +4374,7 @@ fn r3_close_p2(s: R3Synced, q: u64, bn: u64) -> R3Combined {
 
 // Worker 0 folds the account trie's slots into root bn; every worker
 // publishes its counters. 0, or a worker's error.
-fn r3_close_end(c: R3Combined, q: u64, bn: u64) -> u64 {
+fn r3_close_end(c: R3Combined, q: u64, bn: R3Close) -> u64 {
     if r3_w == 0 {
         let e2 = r3_wait_all(256, wadd(bn, 1));
         if e2 != 0 {
@@ -4416,7 +4422,7 @@ fn r3_close_end(c: R3Combined, q: u64, bn: u64) -> u64 {
     return r3_shw(1024 * (r3_w & 15) + 624, r3_nlazy);
 }
 
-@total fn r3_close_w(bn: u64) -> u64 {
+@total fn r3_close_w(bn: R3Close) -> u64 {
     let q = bn & 1;
     let f = r3_close_p1(q, bn);
     if f == 0 {
@@ -5258,7 +5264,7 @@ var r3_ahset: u64;
 
 // An account's fields (the storage root is the engine's): addr its hashed
 // key, nonce, balance (32 bytes BE), codehash, cc (32 bytes; zero: none).
-@refines(r3k_ref_step, r3k_abs) @span(addr, 32, bal, 32, code, 32, cc, 32) fn r3_acct(p: R3Prod, addr: u64, nonce: u64, bal: u64, code: u64, cc: u64) -> u64 {
+@refines(r3k_ref_step, r3k_abs) @span(addr, 32, bal, 32, code, 32, cc, 32) fn r3_acct(p: R3Prod, addr: u64, nonce: Nonce, bal: u64, code: u64, cc: u64) -> u64 {
     let w = r3_wof(pf_r8(addr, 32, 0) >> 4);
     let at = r3_slot_at(w);
     let sh = r3_sh();
@@ -5317,7 +5323,7 @@ var r3_ahset: u64;
 // contiguous); every worker must get one record per range (n may be 0),
 // with marks that never go down. 0, or 1 when no write set is attached or
 // n is over the ring (nothing posted).
-@total fn r3_wsr_w(p: R3Prod, w: u64, off: u64, n: u64, mark: u64) -> u64 {
+@total fn r3_wsr_w(p: R3Prod, w: u64, off: Off, n: u64, mark: u64) -> u64 {
     if r3_wsb == 0 || n > r3_wscap || w >= r3_r {
         return 1;
     }
@@ -5338,7 +5344,7 @@ var r3_ahset: u64;
 // key table's hashed owner and slot and the entry's value would; the
 // producer posts the range's other kinds itself (r3_acct, r3_delacct)
 // before it. Mark: off + n (r3_ws_done). 0, or 1 as r3_wsr_w.
-@refines(xck_ref, xck_r3) @total fn r3_wsr(p: R3Prod, off: u64, n: u64) -> u64 {
+@refines(xck_ref, xck_r3) @total fn r3_wsr(p: R3Prod, off: Off, n: u64) -> u64 {
     if r3_wsb == 0 || n > r3_wscap {
         return 1;
     }
@@ -5501,7 +5507,7 @@ var r3_wq_post: u64;       // warm-ups posted since the workers started
 
 // Waits at most ms for every warm-up posted (r3_warm_done): 1 done, 0 not
 // yet.
-@total fn r3_warm_wait(ms: u64) -> u64 {
+@total fn r3_warm_wait(ms: Millis) -> u64 {
     let t0 = r3s_now();
     let it = 0;
     while r3_warm_done() == 0 && it < 100000000 fuel 100000000 {
@@ -5530,7 +5536,7 @@ var r3_wq_post: u64;       // warm-ups posted since the workers started
 }
 
 // Block bn's writes end (blocks close in order, from any first number).
-@run @refines(r3k_ref_step, r3k_abs) @total fn r3_close(p: R3Prod, bn: u64) -> u64 {
+@run @refines(r3k_ref_step, r3k_abs) @total fn r3_close(p: R3Prod, bn: R3Close) -> u64 {
     r3p_tc[bn & 63] = r3s_now();
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
@@ -5558,7 +5564,7 @@ var r3_wq_post: u64;       // warm-ups posted since the workers started
 }
 
 // 1 when root bn is made (r3_root(bn) would not wait), else 0.
-@total fn r3_ready(bn: u64) -> u64 {
+@total fn r3_ready(bn: R3Close) -> u64 {
     if r3_shr(320) >= wadd(bn, 1) {
         return 1;
     }
@@ -5624,7 +5630,7 @@ var r3_stat_every: u64;
 }
 
 // Root of block bn into out (32 bytes): 0, or an error (a worker's).
-@run @refines(r3k_ref_step, r3k_abs) @span(out, 32) fn r3_root(bn: u64, out: u64) -> u64 {
+@run @refines(r3k_ref_step, r3k_abs) @span(out, 32) fn r3_root(bn: R3Close, out: u64) -> u64 {
     let t0 = r3s_now();
     let e = r3_wait_p3(wadd(bn, 1));
     if e != 0 {
@@ -5762,3 +5768,6 @@ fn r3_place() -> u64 {
     }
     return ly_child();
 }
+unitless r3_config_hot.off "a switch (1: hot-leaf deferral off), not an offset";
+unitless r3_shr.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
+unitless r3_shw.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";

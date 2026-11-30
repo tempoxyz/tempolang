@@ -134,7 +134,7 @@ var v2w_syncs: u64;
 
 // A word checksum of n bytes (a multiple of 8) of the record buffer at
 // off, chained from s.
-fn v2w_sum(s: u64, off: u64, n: u64) -> u64 {
+fn v2w_sum(s: u64, off: Off, n: u64) -> u64 {
     let p = v2w_at(off, n);
     let x = s;
     let i = 0;
@@ -813,7 +813,7 @@ var v2g_krefused: u64;            // keeps refused: a storage root unknown
 // must be exact: every storage root known (else 9, nothing kept), no wipe
 // (9, as v2_keep_root1). 0, or 8, 19 (as v2g_fill), 9, 12, 17 (not under
 // given roots).
-@span(root, 32, srs, srn) fn v2_keep_given(block: u64, root: u64, srs: u64, srn: u64) -> u64 {
+@span(root, 32, srs, srn) fn v2_keep_given(block: u64, root: StateRoot, srs: u64, srn: u64) -> u64 {
     if v2_isopen == 0 || v2w_on == 0 {
         return 12;
     }
@@ -863,7 +863,7 @@ var v2g_krefused: u64;            // keeps refused: a storage root unknown
 }
 
 // The batch takes the given root: its accounts' fields set without a root.
-@span(root, 32, srs, srn) fn v2b_given(b: Built, root: u64, srs: u64, srn: u64) -> Rooted {
+@span(root, 32, srs, srn) fn v2b_given(b: Built, root: StateRoot, srs: u64, srn: u64) -> Rooted {
     let rc = v2g_fill(srs, srn);
     if rc != 0 {
         v2w_rc = rc;
@@ -939,7 +939,7 @@ fn v2g_after() -> u64 {
 // table of an import is not empty), 12, 15 (kept layers), 19 (a record's
 // exists is not the batch's: the caller's state and the batch disagree),
 // or the merger's code.
-@span(root, 32, srs, srn) fn v2_finalize_given(block: u64, root: u64, srs: u64, srn: u64) -> u64 {
+@span(root, 32, srs, srn) fn v2_finalize_given(block: u64, root: StateRoot, srs: u64, srn: u64) -> u64 {
     if v2_unfin() != 0 {
         return 15;
     }
@@ -1110,7 +1110,7 @@ fn v2_given_settle() -> u64 {
 // never replays (or silently misses) another one's.
 const V2W_HMAGIC = 0x4844524C41573256;
 
-fn v2w_hdr_off() -> u64 {
+fn v2w_hdr_off() -> Off {
     if v2wd_size() < 512 {
         return 0;
     }
@@ -2073,7 +2073,7 @@ var v2k_dfr: u64;                 // the waiting layer's kept index + 1 (0: none
 var v2k_dblk: u64;                // its block
 var v2k_defers: u64;
 var v2k_attaches: u64;
-var v2k_selfroots: u64;            // waiting layers rooted here (v2_root_waiting)
+var v2k_selfroots: Len;            // waiting layers rooted here (v2_root_waiting)
 var v2k_tsa: [u8; 256];           // a staged account rebuilt for a layer entry (v2_sa_ar)
 var v2k_flips: u64;               // attaches that wrote the rooted entries to a new place
 
@@ -2827,3 +2827,5 @@ fn v2_finalize_kept(block: u64) -> u64 {
     }
     return v2u_pops;
 }
+unitless v2w_at.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
+unitless v2w_at2.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";

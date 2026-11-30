@@ -664,7 +664,7 @@ var rs_lgenc: u64;           // 1: it is lz_scr's decoded copy (at lz_dp)
 // The receipt logs of tx entry e (RS_TX bytes) of slot s as their RLP list:
 // its length (0: no logs), decoding an encoded list into lz_scr, where
 // rs_logs_at finds it until the next rs_logs_len.
-@total @span(e, 128) fn rs_logs_len(s: u64, e: u64) -> u64 {
+@total @span(e, 128) fn rs_logs_len(s: u64, e: u64) -> Len {
     let w = load64(e + 120);
     let n = w & LZ_LEN;
     rs_lgn = n;

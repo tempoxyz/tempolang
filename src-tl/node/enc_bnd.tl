@@ -167,7 +167,7 @@ var eb_kc: [u8; 40] = "00114444442455552565003300271111440000";
 // to take: every step takes one, and an item that writes no byte (an absent
 // key authorization) only follows the type byte at pos0, so bn bytes take
 // at most bn + 1 steps (the last closes the outermost list).
-@span(b, bn) @pre(bn <= RCW_PAY) fn eb_walk(root: u64, b: u64, bn: u64, pos0: u64) -> u64 {
+@span(b, bn) @pre(bn <= RCW_PAY) fn eb_walk(root: u64, b: u64, bn: Len, pos0: u64) -> u64 {
     eb_nf = 0;
     let pos = pos0;
     let cur = root;                 // the item to take (POOL: the next one)
@@ -641,3 +641,6 @@ fn eb_paym(t: u64, hf: u64) -> u64 {
     }
     return imp_tip1045_call(fld(c, ito), fld(c, iin), maxtr);
 }
+
+unitless eb_walk.root "the codec pool slot of the transaction's outermost item, where the walk starts, not a trie root";
+unitless eb_nonce "a 0/1 result (the transaction's nonce class was recorded or not), not a nonce";

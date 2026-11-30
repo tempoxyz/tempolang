@@ -122,8 +122,8 @@ var vg_lpk: [u8; 32];
 var vg_pfin: u64;            // 32: a finalized digest not yet applied
 var vga_pfin: [u8; 32];      // the 32 bytes vg_pfin points at (node_start)
 var vg_pfin_on: u64;
-var vg_pfin_epoch: u64;
-var vg_pfin_view: u64;
+var vg_pfin_epoch: Epoch;
+var vg_pfin_view: View;
 var vg_inrun: u64;
 var vg_anchored: u64;
 var vg_caught: u64;
@@ -140,7 +140,7 @@ var vg_back: u64;
 var vg_n_stored: u64;        // committed blocks appended to the block store
 var vg_n_certs: u64;         // their finalizations attached by the commit
 var vg_prop_wait: u64;       // proposals on a parent not held or verified yet
-var vg_pf_view: u64;         // the last proposal failure printed
+var vg_pf_view: View;         // the last proposal failure printed
 var vg_pf_code: u64;
 var vg_last_stat: u64;
 const VG_GMAX = 16;
@@ -191,8 +191,8 @@ var vg_idle_t: u64;
 const VG_SEL_MS = 100;
 // The node input's "K <ms>" sets the build deadline (the selection a
 // third of it).
-var vg_build_ms: u64;
-var vg_sel_ms: u64;
+var vg_build_ms: Millis;
+var vg_sel_ms: Millis;
 // Block cadence: tempo's leader builds for its target block time
 // (--consensus.target-block-time, 550 ms by default) after the parent, so
 // its block holds what the pool gathered over that time. A tl leader
@@ -212,11 +212,11 @@ var vg_sel_ms: u64;
 // load) waited 111-116 ms of each ~350 ms block at 550 and 59-61 ms at
 // 400, landing 32,148 -> 35,738 tx/s on the box A/B (docs/PERF.md).
 const VG_BLOCK_MS = 400;
-var vg_block_ms: u64;
+var vg_block_ms: Millis;
 var vg_n_pace: u64;          // proposals that waited for the cadence
 var vg_pace_v: u64;          // the view the wait began in, + 1
-var vg_pace_t0: u64;         // and when (ms)
-var vg_pace_ms: u64;         // the last proposal's wait (ms)
+var vg_pace_t0: Millis;         // and when (ms)
+var vg_pace_ms: Millis;         // the last proposal's wait (ms)
 // Sender recovery workers (propose.tl rcw_start): the node input's
 // "W <n>" line, 0 for none; without it a quarter of the CPUs, 2 to 16
 // (lib/layout.tl).
@@ -234,8 +234,15 @@ var vg_spec: u64;
 var vg_sp_pend: u64;
 var vg_sp_par: [u8; 32];
 var vg_sp_view: u64;
-var vg_sp_pview: u64;
-var vg_sp_epoch: u64;
+unitless vg_sp_view "the view after a VgView (vg_spec_want), handed on to View parameters: the seam between the narrowed VgView and View";
+// A view restarts at 0 every epoch: it is the low part of a consensus
+// position (the epoch, then the view), so ordering or equating two views
+// decides nothing unless the epochs were settled beside it (tl0c/units.tl,
+// 147: 42062a1a ordered a later epoch's views below the last epoch's).
+unit VgPos;
+unit VgView = VgPos & 4294967295;
+var vg_sp_pview: VgView;
+var vg_sp_epoch: Epoch;
 var vg_sp_any: u64;               // 1 once a speculative build was wanted
 var vg_m_sp: [u8; 24] = " spec built/used ";
 var vg_m_fk: [u8; 32] = " spec forks/waits/lost ";
@@ -768,7 +775,7 @@ fn vg_state_presize() -> u64 {
 // tempo node to read block 0 from.
 var vg_e_on: u64;
 var vg_e_nonce: [u8; 64];        // 8
-var vg_e_ts: u64;
+var vg_e_ts: Timestamp;
 var vg_e_gl: u64;
 var vg_e_bf: u64;
 var vg_e_fl: u64;
@@ -1062,7 +1069,7 @@ var vg_m_vxo: [u8; 8] = " ok=";
 // vg_vx_dls), and with
 // TL_STAGES=1 st= each import stage's us (node/import.tl ST_*) in it.
 var vg_vs_us: u64;
-var vg_vs_ms: u64;
+var vg_vs_ms: Millis;
 var vg_vs_n: u64;
 var vg_vs_xus: u64;
 var vg_vs_c: u64;
@@ -1927,7 +1934,7 @@ var vg_m_cpu: [u8; 16] = " cpu self/fw ";
 
 // Process pid's CPU time (ms; 0: the calling process), clock_gettime of its
 // CPU-time clock (CLOCK_PROCESS_CPUTIME_ID, or the pid's: ~pid << 3 | 2).
-@total fn vg_cpu_ms(pid: u64) -> u64 {
+@total fn vg_cpu_ms(pid: u64) -> Millis {
     let c = 2;
     if pid != 0 {
         c = (((18446744073709551615 - pid) << 3) | 2) & 4294967295;
@@ -1941,7 +1948,7 @@ var vg_m_cpu: [u8; 16] = " cpu self/fw ";
 }
 
 // The front workers' CPU time (ms) this process started (node/rpc_workers.tl rwp_pid).
-@total fn vg_fw_cpu_ms() -> u64 {
+@total fn vg_fw_cpu_ms() -> Millis {
     let t = 0;
     let s = 0;
     while s < RWP_MAX fuel RWP_MAX {
@@ -2706,7 +2713,7 @@ fn vg_bp_stats() -> u64 {
 // A stream going out for view (epoch), its env record and extra data
 // (vg_bp_xn bytes) in place: part 0 starts filling. A stream still going
 // out is aborted first.
-fn vgb_bp_start(epoch: u64, view: u64) -> u64 {
+fn vgb_bp_start(epoch: Epoch, view: View) -> u64 {
     if vg_bp_son == 1 {
         vg_bp_abort();
     }
@@ -2804,7 +2811,7 @@ fn vg_bp_put(t: u64, m: u64) -> u64 {
 //   vg_bp_close(digest)  the block sealed with exactly what was emitted.
 //   vg_bp_abort()  the build cut or threw away what was emitted (a rebuild
 //     opens a new stream; the peers drop the old one on its abort part).
-fn vg_bp_open(view: u64, ts_ms: u64) -> u64 {
+fn vg_bp_open(view: View, ts_ms: Millis) -> u64 {
     if vg_bp != 1 || vg_inrun == 0 || nd_getpid() != vg_bp_pid {
         return 0;
     }
@@ -2877,7 +2884,7 @@ fn vg_bp_emit(k0: u64, k1: u64) -> u64 {
 // block is not proposed): its peers drop it. Its own buffer, so a stream
 // filling vga_bp_tx is untouched. 1 sent.
 var vga_bp_ab: [u8; 32];
-fn vg_bp_unsend(epoch: u64, view: u64, idx: u64) -> u64 {
+fn vg_bp_unsend(epoch: Epoch, view: View, idx: u64) -> u64 {
     if vg_bp != 1 || nd_getpid() != vg_bp_pid {
         return 0;
     }
@@ -3149,7 +3156,7 @@ var vg_bp_itn: u64;
 //     verdict (W7: 1 valid, 0 invalid, 2 pending); today 1.
 //   vgb_sx_abort(s, why)  the stream is gone (BP_R_*, 0 when its block
 //     came): drop its state (today's records are reset by the next begin).
-@span(env, envn) fn vgb_sx_begin(s: u64, epoch: u64, view: u64, env: u64, envn: u64) -> u64 {
+@span(env, envn) fn vgb_sx_begin(s: u64, epoch: Epoch, view: View, env: u64, envn: u64) -> u64 {
     if s >= BP_NS {
         return 0;
     }
@@ -3617,8 +3624,8 @@ var vg_gen_h: [u8; 32];
 var vg_dl_on: u64;
 var vg_dl_par: [u8; 32];
 var vg_dl_out: [u8; 32];
-var vg_dl_view: u64;
-var vg_dl_ts: u64;
+var vg_dl_view: View;
+var vg_dl_ts: Millis;
 fn vg_dl_run() -> u64 {
     vt_settle(VT_DS_DL);             // a verified block's seal (voter.tl vt_ds)
     pb_fx_pump();                    // TL_BP=1: a speculative child's parts, on every hook (node/pr_bp.tl)
@@ -3737,7 +3744,7 @@ fn vg_spec_cut() -> u64 {
 // speculative build off from an epoch's boundary until its views passed
 // the last epoch's: 120-height epochs on four tl validators at 30k tx/s
 // built every proposal inline).
-fn vg_spec_want(digest: u64, v: u64) -> u64 {
+fn vg_spec_want(digest: u64, v: VgView) -> u64 {
     if v == U64_ALL || vg_spec == 0 || vg_inrun == 0 || vg_spec_fed() == 0 {
         return 0;
     }
@@ -3794,7 +3801,7 @@ fn vg_spec_want(digest: u64, v: u64) -> u64 {
     return pr_sp_build(par, vg_sp_view, now);
 }
 
-@span(digest, 32, bytes, len) fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
+@span(digest, 32, bytes, len) fn node_block(digest: u64, bytes: u64, len: Len) -> u64 {
     vt_settle(VT_DS_BLOCK);          // voter.tl vt_ds
     vg_dl_run();
     // TL_NETPROF: the compare is NP_PF_BP's (TL_BP on), folded into
@@ -4135,10 +4142,10 @@ var vg_k_hs: [u8; 8] = "hs_ms";
 var vg_k_pa: [u8; 8] = "pa_ms";
 var vg_k_fin: [u8; 8] = "fin_us";
 var vg_k_dr: [u8; 8] = "dr";
-var vg_pa_ms: u64;
+var vg_pa_ms: Millis;
 
 @budget(stage=broadcast, us_tx=0.2, ratchet=1.3, field=P.send_us, per=P.t)
-@span(parent, 32, out, 32) fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+@span(parent, 32, out, 32) fn node_propose(parent: u64, view: u64, ts_ms: Millis, out: u64) -> u64 {
     if vd_tr != 0 {
         vd_tr_ev('b', view, 0);
     }
@@ -4399,7 +4406,7 @@ var vg_pa_ms: u64;
 // the line; bugrev/fline_commit_159). Named rather than vg_commit, whose
 // spans tl0c infers from its callers (a function an attribute names gets
 // none inferred).
-@after(vt_node_finalized) @span(digest, 32) fn vg_fline(view: u64, digest: u64, mine: u64) -> u64 {
+@after(vt_node_finalized) @span(digest, 32) fn vg_fline(view: View, digest: u64, mine: u64) -> u64 {
     put('F');
     put(' ');
     put_num(view);
@@ -4414,7 +4421,7 @@ var vg_pa_ms: u64;
 
 @budget(stage=finalize, us_tx=1.0, ratchet=4.8, field=F.fin_us, per=F.txs)
 @budget(stage=finalize.commit, us_tx=0.5, ratchet=3.0, field=PD.commit_us, per=P.t)
-@span(digest, 32, cert, certlen) fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+@span(digest, 32, cert, certlen) fn node_finalized(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> u64 {
     vt_settle(VT_DS_FINAL);          // voter.tl vt_ds
     vg_dl_run();
     vd_fin = wadd(vd_fin, 1);
@@ -4564,7 +4571,7 @@ var vg_m_oeq: [u8; 8] = "O ";
 
 // Height of the block with digest d (held by the driver or the node, or
 // the tip); U64_ALL when unknown.
-fn vg_height(d: u64) -> u64 {
+fn vg_height(d: u64) -> BlockNum {
     let s = vt_find(d);
     if s < VT_N {
         return vt_num[s];
@@ -4783,7 +4790,7 @@ fn vg_store_replay() -> u64 {
 // Certificates the commit had but cwv_known did not (kept without one).
 var vg_n_cert_unk: u64;
 
-fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+fn vg_commit(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> u64 {
     let n = 0;
     let s = vt_find(digest);
     if s != VT_NONE {
@@ -4858,10 +4865,10 @@ fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64
 // and the round fails. The hold stays well under the leader timeout, so
 // the view is not nullified for it.
 const VG_LOG_HOLD = 1200;
-var vg_hold_view: u64;
+var vg_hold_view: View;
 var vg_hold_at: u64;
 var vg_n_hold: u64;
-fn vg_log_hold(e: u64, h: u64, view: u64) -> u64 {
+fn vg_log_hold(e: Epoch, h: u64, view: View) -> u64 {
     if dk_d_on == 0 || vd_dealt == 1 || dk_epoch != e || vd_hasshare == 0 {
         return 0;
     }
@@ -5171,7 +5178,7 @@ fn node_sync(tip: u64, now: u64) -> u64 {
     return 1;
 }
 
-@span(digest, 32, cert, certlen) fn node_sync_commit(digest: u64, h: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+@span(digest, 32, cert, certlen) fn node_sync_commit(digest: u64, h: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> u64 {
     vt_settle(VT_DS_SYNCC);          // voter.tl vt_ds
     if vt_have_tip == 1 && vt_tip_num >= h {
         return 1;
@@ -5210,3 +5217,8 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 }
 @trusted("store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { vt_settle(VT_DS_SLOAD); return state_sload(addr20, slot32, out32); }
 @trusted("node/val_rpc.tl's vr_anchor of the vt_tip_len block bytes at vt_tip_raw (the voter's tip block, a pointer without a span)") fn vgl_vr_anchor(raw: u64, n: u64) -> u64 { return vr_anchor(raw, n); }
+
+unitless vga_nap.ts "the address of a 16-byte struct timespec for nanosleep(2), not a timestamp";
+unitless vg_bp_view "returns bp_cur's bit set of ended streams (bit 0, bit 1), not a view";
+unitless node_propose.view "the consensus view as simplex hands it, left plain: it goes on to View parameters and to vg_spec_want's VgView (a view as the low part of an epoch's position), and no unit turns one into the other";
+unitless vgb_bp_env.ts_ms "the proposal's ms timestamp, left plain: the body turns it into seconds (ts_ms / 1000) for imp_next_base_fee's Timestamp, a conversion no unit rule expresses";

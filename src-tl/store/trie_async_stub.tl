@@ -16,11 +16,11 @@ var ta_vidle_us: u64;
 var ta_rpid: u64;
 var ta_rbusy_us: u64;
 var ta_pid: u64;
-var ta_rq_root: u64;
+var ta_rq_root: RcptRoot;
 var ta_rq_bloom: u64;
 var ta_nw: u64;
 var ta_minc: u64;
-var ta_root_us: u64;
+var ta_root_us: Micros;
 var ta_idle_us: u64;
 var ta_max_us: u64;
 var ta_nbig: u64;
@@ -30,10 +30,11 @@ var ta_nbig: u64;
     return 1;
 }
 
-fn ta_ship(num: u64, root32: u64) -> u64 {
+fn ta_ship(num: u64, root32: StateRoot) -> u64 {
     return 0;
 }
 
 fn ta_finish() -> u64 {
     return 0;
 }
+

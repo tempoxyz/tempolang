@@ -2080,7 +2080,7 @@ fn p384_acc_dbl(k: u64) -> u64 {
 // digit i is 0 or odd with |d| < 2^(w-1), stored (|d| << 1) | negative.
 // Returns the digit count (<= 385; zeros may follow it, up to off + 391).
 // A nonzero digit leaves k a multiple of 2^w, so k then shifts by w.
-@pre(s < P384_NSLOT && w >= 2 && w <= 8 && off <= 400) fn p384_wnaf(s: u64, w: u64, off: u64) -> u64 {
+@pre(s < P384_NSLOT && w >= 2 && w <= 8 && off <= 400) fn p384_wnaf(s: u64, w: u64, off: Off) -> u64 {
     let o = s * 6;
     let k0 = p384v[o];
     let k1 = p384v[o + 1];
@@ -2634,3 +2634,6 @@ fn p384_verify_slots() -> u64 {
     s384h[7] = 0x47b5481dbefa4fa4;
     return 0;
 }
+
+unitless p384_verify_nc.hash48 "the address of the 48-byte message digest a P-384 signature signs, none of rt.tl's 32-byte hash units";
+unitless p384_verify.hash48 "the address of the 48-byte message digest a P-384 signature signs, none of rt.tl's 32-byte hash units";

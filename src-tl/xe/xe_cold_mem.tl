@@ -166,7 +166,7 @@ var xc_ch: [u8; 32];
     return 3;
 }
 
-@refines(xck_ref, xck_abs) @total fn xc_block(o: XsOwn, off: u64, n: u64) -> u64 {
+@refines(xck_ref, xck_abs) @total fn xc_block(o: XsOwn, off: Off, n: Len) -> u64 {
     let i = 0;
     let g = 0;
     while i < n && g < 268435456 fuel 268435456 {
@@ -183,7 +183,7 @@ var xc_ch: [u8; 32];
 }
 
 // The range's old values, groups whole, from the last entry back.
-@refines(xck_ref, xck_abs) @total fn xc_undo(o: XsOwn, off: u64, n: u64) -> u64 {
+@refines(xck_ref, xck_abs) @total fn xc_undo(o: XsOwn, off: Off, n: Len) -> u64 {
     let j = n;
     let g = 0;
     while j > 0 && g < 268435456 fuel 268435456 {

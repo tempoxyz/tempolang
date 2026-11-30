@@ -189,7 +189,7 @@ fn cws_coef_load(j: u64) -> u64 {
 }
 
 @span(out, CW_VMAX, dig, 32)
-fn cws_vote(out: u64, kind: VoteKind, epoch: u64, view: u64, parent: u64, dig: u64, me: u64) -> u64 {
+fn cws_vote(out: u64, kind: VoteKind, epoch: Epoch, view: View, parent: View, dig: u64, me: u64) -> u64 {
     let m = cws_m();
     let vs = m + 128;
     let ss = m + 176;

@@ -86,15 +86,15 @@ fn v2wd_grow(size: u64) -> u64 {
     return 0;
 }
 
-@trusted("raw syscall: pread64 of at most n bytes at off of the WAL file into the n-byte span dst") @span(dst, n) fn v2wd_pread1(dst: u64, n: u64, off: u64) -> u64 {
+@trusted("raw syscall: pread64 of at most n bytes at off of the WAL file into the n-byte span dst") @span(dst, n) fn v2wd_pread1(dst: u64, n: u64, off: Off) -> u64 {
     return syscall6(17, v2wd_fd, dst, n, off, 0, 0);
 }
 
-@trusted("raw syscall: pwrite64 of at most n bytes of the n-byte span src at off of the WAL file") @span(src, n) fn v2wd_pwrite1(src: u64, n: u64, off: u64) -> u64 {
+@trusted("raw syscall: pwrite64 of at most n bytes of the n-byte span src at off of the WAL file") @span(src, n) fn v2wd_pwrite1(src: u64, n: u64, off: Off) -> u64 {
     return syscall6(18, v2wd_fd, src, n, off, 0, 0);
 }
 
-@span(dst, n) fn v2wd_read(off: u64, dst: u64, n: u64) -> u64 {
+@span(dst, n) fn v2wd_read(off: Off, dst: u64, n: u64) -> u64 {
     let k = 0;
     let t = 0;
     while k < n && t < 1048576 fuel 1048576 {
@@ -114,7 +114,7 @@ fn v2wd_grow(size: u64) -> u64 {
     return 0;
 }
 
-@span(src, n) fn v2wd_write(off: u64, src: u64, n: u64) -> u64 {
+@span(src, n) fn v2wd_write(off: Off, src: u64, n: u64) -> u64 {
     let k = 0;
     let t = 0;
     while k < n && t < 1048576 fuel 1048576 {
@@ -437,3 +437,5 @@ const V2WD_RUN = 18446744073709551615;
     syscall6(35, bufaddr(v2wd_ts), 0, 0, 0, 0, 0);
     return 0;
 }
+
+unitless v2wd_nonce "a random WAL id (clock and pid mixed), not an account nonce";

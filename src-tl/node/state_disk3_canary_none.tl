@@ -30,7 +30,7 @@ fn d3t_nocatch() -> u64 {
 }
 
 // r3's records of a close copied to the arena at off, n of them (d3s_bk_copy)
-fn d3t_bk(off: u64, n: u64) -> u64 {
+fn d3t_bk(off: Off, n: Len) -> u64 {
     return 0;
 }
 

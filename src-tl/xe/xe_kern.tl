@@ -69,8 +69,11 @@ const XE_BYTES = 327155712;       // XE_MISC + 2 MiB: 156 huge pages
 // misc words (byte offsets from XE_MISC)
 const XM_PTR = 0;                 // expiring_nonce_ring_ptr
 const XM_NOW = 8;                 // block timestamp (s)
+field XM_NOW: Timestamp;
 const XM_BASEFEE = 16;
+field XM_BASEFEE: GasPrice;
 const XM_GASLIM = 24;             // block gas limit
+field XM_GASLIM: Gas;
 const XM_FM = 32;                 // the fee manager's account index
 const XM_PARTS = 40;              // XP_* bits (all three in production)
 const XM_CFG = 64;                // + 8 * t: token t's XC_* bits
@@ -159,7 +162,7 @@ const XE_MEMO_LOG = 2131;
 // and its SSTORE, balances[to] (cold) and its SSTORE, and LOG3 with 32 data
 // bytes (375 + 3 * 375 + 8 * 32 = 1756). transferWithMemo (XR_K_MEMO):
 // input 120 (4 words) instead of 90, and after Transfer its LOG4 (2131).
-@total @pre(same <= 1) fn xe_cfg_gas(same: u64) -> u64 {
+@total @pre(same <= 1) fn xe_cfg_gas(same: u64) -> Gas {
     if same == 1 {
         return 300;
     }
@@ -171,7 +174,7 @@ const XE_MEMO_LOG = 2131;
 // already dirty, 2900 for a clean nonzero slot. (A clean zero slot is the
 // 0 -> x TIP-1060 credit case: XE_SLOW before this. The refunds of that
 // table are all 0 on the cases the kernel runs.)
-@total @pre(eqcv <= 1 && eqoc <= 1) fn xe_sst_gas(eqcv: u64, eqoc: u64) -> u64 {
+@total @pre(eqcv <= 1 && eqoc <= 1) fn xe_sst_gas(eqcv: u64, eqoc: u64) -> Gas {
     if eqcv == 1 || eqoc == 0 {
         return 100;
     }
@@ -1273,3 +1276,4 @@ const XE_PFR_K = 1;
     xe_ws4(w, o, XW_PTR, load64(mi + XM_PTR), 0, 0);
     return o + 32;
 }
+unitless xe_out.gas "the gas used, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";

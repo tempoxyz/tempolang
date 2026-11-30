@@ -139,6 +139,7 @@ var imp_tmp: u64;        // 64 bytes scratch
 var imp_hash: [u8; 32];       // 32: keccak of the current header
 var imp_empty_ommers: u64; // 32: keccak(0xc0)
 var imp_empty_root: u64; // 32: keccak(0x80)
+unitless imp_empty_root "the empty trie's root keccak(0x80), copied as the empty receipts root and the empty state root alike, so no one root unit";
 var imp_env: u64;        // BE_SIZE
 var imp_senders: u64;    // 32 per tx
 // Sender hints (a follower's N line, from drivers/node_senders.tl): per tx a
@@ -152,10 +153,10 @@ var imp_hx_n: u64;       // txs a Y worker filled imp_hx for (with imp_hint_n)
 var imp_hinted: u64;     // txs whose sender came from a hint (a count)
 var imp_bloom: u64;      // 256
 var imp_rbloom: u64;     // 256
-var imp_root: u64;       // 32
+var imp_root: StateRoot;       // 32
 var imp_sys: u64;        // 1 byte per tx: 1 for a Tempo system tx
 var imp_zero20: u64;     // 32 zero bytes
-var imp_ehash: u64;      // 32: keccak("")
+var imp_ehash: CodeHash;      // 32: keccak("")
 var imp_bal: u64;        // 32 scratch
 const IMP_MAX_TX = 65536;
 // Steps a constant-time stage of the block pipeline may take (a header
@@ -179,15 +180,17 @@ const T_NONCE_KEY = 6;
 
 // The parent: the previous block imported (imp_have_parent = 1).
 var imp_have_parent: u64;
-var imp_p_hash: u64;     // 32
-var imp_p_state_root: u64; // 32
+var imp_p_hash: BlockHash;     // 32
+var imp_p_state_root: StateRoot; // 32
 // Deferred state roots (a bulk replay, the follower's Q line): with
 // imp_root_every > 1 only a block whose number is a multiple of it computes
 // and checks the state root, which then covers every block since the last
 // check, as a pipeline sync checks only its target's root; the others commit
 // with imp_root_deferred = 1 and skip their parent-root check.
 var imp_root_every: u64;
+unitless imp_root_every "a 0/1 switch: check every block's state root, not a root";
 var imp_root_deferred: u64;
+unitless imp_root_deferred "a 0/1 switch: this block's state root check is deferred, not a root";
 var imp_p_number: BlockNum;
 var imp_p_ms: Millis;
 var imp_p_gas_limit: Gas;
@@ -198,8 +201,9 @@ var imp_p_blob_used: u64;
 
 // Per-block outcomes of imp_body and imp_execute.
 var imp_tx_root_checked: u64; // 1 when the tx root was verified
+unitless imp_tx_root_checked "a 0/1 flag: the transactions root was verified, not a root";
 var imp_exec_reached: u64;    // 0 none, 1 senders, 2 executed, 3 roots matched
-var imp_gas_sum: u64;
+var imp_gas_sum: Gas;
 
 // The buffers imp_init maps, as spans (span globals: each is 0 until
 // imp_init's nd_alloc, and these halt on 0).
@@ -1068,7 +1072,7 @@ fn imp_rq_put(typ: u64, cum: u64) -> u64 {
 
 // The verifier: the receipts root and bloom of cnt entries at p into
 // root32 and bloom (256): 0, else an error.
-@trusted("walks the cnt entries imp_rq_put staged at p (type, status, cumulative gas, log list length, the list padded to 8), which its callers (node/pipe.tl, drivers/node_build.tl, store/trie_async.tl) keep inside the buffer the entries were staged or copied to; root32 and bloom are their 32- and 256-byte outputs") fn imp_rq_roots(p: u64, cnt: u64, root32: u64, bloom: u64) -> u64 {
+@trusted("walks the cnt entries imp_rq_put staged at p (type, status, cumulative gas, log list length, the list padded to 8), which its callers (node/pipe.tl, drivers/node_build.tl, store/trie_async.tl) keep inside the buffer the entries were staged or copied to; root32 and bloom are their 32- and 256-byte outputs") fn imp_rq_roots(p: u64, cnt: u64, root32: RcptRoot, bloom: u64) -> u64 {
     let i = 0;
     while i < 256 fuel 32 {
         store64(bloom + i, 0);
@@ -1396,17 +1400,17 @@ const KEY_AUTH_MAX_RLP = 1024;          // envelope.rs KEY_AUTHORIZATION_MAX_RLP
 var imp_section: u64;
 var imp_nonshared_left: u64;
 var imp_nonpay_left: u64;
-var imp_incentive_gas: u64;
+var imp_incentive_gas: Gas;
 // Per block (the last one executed) and running totals over every block
 // that reached execution, for the drivers' lane summary.
 var imp_blk_pay: u64;
 var imp_blk_nonpay: u64;
-var imp_blk_np_gas: u64;
-var imp_blk_pay_gas: u64;
+var imp_blk_np_gas: Gas;
+var imp_blk_pay_gas: Gas;
 var imp_lane_pay: u64;
 var imp_lane_nonpay: u64;
 var imp_lane_sys: u64;
-var imp_lane_np_gas_max: u64;
+var imp_lane_np_gas_max: Gas;
 var imp_lane_incentive: u64;  // blocks that used the incentive section
 var imp_dkg_checked: u64;     // T15 boundary outcomes compared and matched
 var imp_fr_checked: u64;      // T14+ blocks whose beneficiary matched their proposer's fee recipient
@@ -1805,7 +1809,7 @@ var imp_trie_open: u64;
 // (the validator glue reads genesis config.epochLength); exec's
 // node_adapter.tl na_committee makes the CurrentCommittee system call
 // (from iface.tl if_epoch_len).
-var imp_epoch_len: u64;
+var imp_epoch_len: Len;
 
 // Build mode (imp_build = 1, node/propose.tl): the header's gas used,
 // receipts root, logs bloom and state root are not compared but left in
@@ -1820,11 +1824,14 @@ var imp_epoch_len: u64;
 // imp_b_deadline (a CLOCK_MONOTONIC ms, 0 none) or past imp_b_maxtx
 // executed (0 none), the rest are left out too (imp_b_cut: the index of
 // the first, else the count): the block seals what executed so far.
+// Microseconds of import.tl's own timers (imp_now_us differences): the
+// build's and the parallel committer's root and loop times.
+unit ImpUs;
 var imp_build: u64;
 var imp_bad_tx: u64;
-var imp_b_gas: u64;
-var imp_b_rroot: u64;     // 32
-var imp_b_root_us: u64;   // the build's receipts and state roots (us)
+var imp_b_gas: Gas;
+var imp_b_rroot: RcptRoot;     // 32
+var imp_b_root_us: ImpUs;   // the build's receipts and state roots (us)
 var imp_b_skip: u64;
 var imp_b_deadline: u64;
 var imp_b_maxtx: u64;
@@ -1896,6 +1903,7 @@ world import_os {
 var imp_ins_fd: u64;
 var imp_ins_v: [u8; 8];
 var imp_b_root_ins: u64;
+unitless imp_b_root_ins "a count of CPU instructions (a perf counter) the build's root computation took, not a root";
 var imp_ins_r0: u64;
 
 @total fn imp_ins_now() -> u64 {
@@ -2143,7 +2151,7 @@ const PX_MEMSZ = 4299689984;      // PX_SLOT0 + 4096
     return m + PX_HREG + PX_WREG * w;
 }
 // The n bytes at offset off of the mapping (a record its header names).
-@total @span(return, n) fn ipx_rec(off: u64, n: u64) -> u64 {
+@total @span(return, n) fn ipx_rec(off: Off, n: u64) -> u64 {
     return mem_sl(ipx_mem(), PX_MEMSZ, off, n);
 }
 // Tx k's header cleared for a block.
@@ -2561,10 +2569,10 @@ var imp_px_nofk: u64;       // TL_PAR_NOFORK=w (tests): worker w's fork fails, a
 var imp_px_k10: [u8; 16] = "TL_PAR_NOWAKE=";
 var imp_px_nowk: u64;       // TL_PAR_NOWAKE=1 (tests): imp_px_pub wakes nobody, so every nap ends by its timeout
 var imp_px_tim: u64;        // TL_PAR_TIME=1: the per-tx timers (a clock call each, so off by default); 2: on thread CPU time
-var imp_px_troot: u64;      // parallel blocks: receipts and state roots (us)
+var imp_px_troot: ImpUs;      // parallel blocks: receipts and state roots (us)
 var imp_px_lbl4: [u8; 16] = " par_root_us=";
 var imp_px_tm: u64;         // TL_PAR_TIME: committer waiting for sharded-commit marks (us)
-var imp_px_ts: u64;         // TL_PAR_TIME: the committer's serial tx loop less its waits (us)
+var imp_px_ts: ImpUs;         // TL_PAR_TIME: the committer's serial tx loop less its waits (us)
 var imp_px_lbl5: [u8; 64] = " par_mark_us= par_ser_us= par_rcpt_us= par_fork_us=";
 var imp_px_tfk: u64;        // TL_PAR_TIME: the parent forking its workers (us)
 var imp_px_trc: u64;        // TL_PAR_TIME: the committer's receipts (us)
@@ -4988,7 +4996,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 // Worker: the logs bloom of the record at rec (len bytes) right after it
 // (header h byte 54 set), so the committer's receipt copies it: the bytes
 // used (0 when there is no room or the logs do not parse).
-@total @span(h, PX_HDR, rec, cap) fn imp_px_bloom(h: u64, rec: u64, cap: u64, len: u64) -> u64 {
+@total @span(h, PX_HDR, rec, cap) fn imp_px_bloom(h: u64, rec: u64, cap: u64, len: Len) -> u64 {
     if len < 32 || len >= cap || cap - len < 256 || cap > PX_WREG {
         return 0;
     }
@@ -5104,7 +5112,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 // Each worker wakes its own word's waiters after its store, and the kernel
 // compares the word under its futex lock, so a store before the wait
 // returns EAGAIN and a wake is never lost.
-@total fn imp_px_bar(off: u64, w: u64, ep: u64) -> u64 {
+@total fn imp_px_bar(off: Off, w: u64, ep: u64) -> u64 {
     let km = ipx_kmm();
     if off > 512 || w >= PX_MAXW {
         exit(95);
@@ -5810,7 +5818,7 @@ var imp_pd_canary: u64;
 }
 // The n bytes at offset off of the mapping the workers' records are in:
 // imp_px_mem's (TL_PAR) or imp_pa_tab's (TL_PARX).
-@span(return, n) fn imp_px_mrec(off: u64, n: u64) -> u64 {
+@span(return, n) fn imp_px_mrec(off: Off, n: u64) -> u64 {
     if imp_px_on == 2 {
         return imp_pa_at(off, n);
     }
@@ -6136,7 +6144,7 @@ const IMP_HX_BYTES = 2752512;    // IMP_MAX_TX * HD_HX
 @total @span(return, IMP_HX_BYTES) fn imp_hx_m() -> u64 { if imp_hx == 0 { exit(95); } return imp_hx; }
 @total @span(return, 32) fn imp_b_rroot_m() -> u64 { if imp_b_rroot == 0 { exit(95); } return imp_b_rroot; }
 // The block's state calls (node/iface.tl; the backends are @legacy).
-@trusted("node/iface.tl's state_begin_block: number, and 0 (no parent root: deferred) or the parent's 32-byte state root, which the backends take though its span names 32 bytes") fn imp_st_begin(number: u64, proot: u64) -> u64 {
+@trusted("node/iface.tl's state_begin_block: number, and 0 (no parent root: deferred) or the parent's 32-byte state root, which the backends take though its span names 32 bytes") fn imp_st_begin(number: BlockNum, proot: u64) -> u64 {
     return state_begin_block(number, proot);
 }
 @span(out32, 32) fn imp_st_root(out32: u64) -> u64 {
@@ -6662,11 +6670,12 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
 // the genesis alloc (A/S lines after B 0), computed through the trie hooks.
 var imp_g_have: u64;      // a G line was read
 var imp_g_nonce: u64;     // 8
+unitless imp_g_nonce "the address of the genesis header's 8-byte proof-of-work nonce field, not an account nonce";
 var imp_g_ts: Timestamp;
 var imp_g_gl: u64;
 var imp_g_bf: u64;
 var imp_g_extra: u64;     // arena
-var imp_g_extra_len: u64;
+var imp_g_extra_len: Len;
 var imp_g_mix: u64;       // 32
 var imp_g_cb: u64;        // 20 (32)
 const IMP_G_ACCTS = 1048576;      // synthetic genesis allocs too (scripts/node-replay/synth.sh)
@@ -6676,8 +6685,9 @@ var imp_g_slot: u64;      // per slot: key 32 | value 32
 @capacity(IMP_G_ACCTS, fatal) var imp_g_na: u64;
 @capacity(IMP_G_SLOTS, fatal) var imp_g_ns: u64;
 const IMP_GA = 120;
-var imp_genesis_root: u64; // 32: computed alloc root
+var imp_genesis_root: StateRoot; // 32: computed alloc root
 var imp_genesis_root_ok: u64; // 1 when the alloc root matched the header
+unitless imp_genesis_root_ok "a 0/1 flag: the alloc root matched the header, not a root";
 
 const IMP_G_ACCT_BYTES = 125829120;   // IMP_G_ACCTS * IMP_GA
 const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
@@ -6705,7 +6715,7 @@ const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
 @total @span(return, 32) fn imp_g_root_m() -> u64 { if imp_genesis_root == 0 { exit(95); } return imp_genesis_root; }
 @total @span(return, 32) fn imp_p_sroot_m() -> u64 { if imp_p_state_root == 0 { exit(95); } return imp_p_state_root; }
 
-@total fn imp_genesis_header(nonce8: u64, ts: Timestamp, gl: Gas, bf: u64, extra: u64, extra_len: u64, mix32: u64, cb20: u64) -> u64 {
+@total fn imp_genesis_header(nonce8: u64, ts: Timestamp, gl: Gas, bf: u64, extra: u64, extra_len: Len, mix32: u64, cb20: u64) -> u64 {
     imp_g_alloc();
     imp_g_have = 1;
     mem_copy(imp_g_nonce, nonce8, 8);
@@ -6727,7 +6737,7 @@ const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
 }
 
 // One alloc account (balance 32 bytes big-endian, code bytes).
-@total fn imp_genesis_account(addr20: u64, bal32: u64, nonce: u64, code: u64, code_len: u64) -> u64 {
+@total fn imp_genesis_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: Len) -> u64 {
     imp_g_alloc();
     if imp_g_na == IMP_G_ACCTS {
         exit(77);
@@ -7775,3 +7785,12 @@ fn imp_rc_pin(pid: u64, i: u64) -> u64 {
     }
     return ly_pin_nth(pid, i, need);
 }
+
+unitless imp_pa_blk.root "a 0/1 switch: also check the block's transactions root, not a root";
+unitless imp_genesis_header.nonce8 "the address of the header's 8-byte proof-of-work nonce field, not an account nonce";
+unitless imp_v_gas "a 0/1 result (a V g line was read; the gas goes to a global), not gas";
+unitless cr_ms "prints a nanosecond count as milliseconds; its parameter is nanoseconds and its result always 0";
+unitless imp_pa_at.off "a byte offset kept u64: tl0c inlines this small helper and binds a constant argument only to a parameter spelled u64 (gen.tl il_pu64), so a unit here would change the code";
+unitless imp_wm_idle.ms "a wait in milliseconds kept u64: tl0c inlines this small helper and binds a constant argument only to a parameter spelled u64 (gen.tl il_pu64), so a unit here would change the code";
+unitless imp_px_pop.len "a byte length kept u64: tl0c inlines this small helper and binds a constant argument only to a parameter spelled u64 (gen.tl il_pu64), so a unit here would change the code";
+unitless imp_st_begin.proot "the parent's state root address (or 0) kept u64: tl0c inlines this small helper and binds a constant argument only to a parameter spelled u64 (gen.tl il_pu64), so a unit here would change the code";

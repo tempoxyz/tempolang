@@ -1073,7 +1073,7 @@ fn v2m_adopt() -> u64 {
 const V2G_MKB = 4194304;
 const V2G_MKCAP = 131071;         // (V2G_MKB - 32) / 32
 
-@total fn v2g_mk_off() -> u64 {
+@total fn v2g_mk_off() -> Off {
     return V2G_XB - V2G_MKB;
 }
 
@@ -1623,3 +1623,5 @@ fn v2e_reserve_gen() -> u64 {
     }
     return slot;
 }
+
+unitless v2e_view "writes the engine's counters into out (a snapshot) and returns 0; not a consensus view";

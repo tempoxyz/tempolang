@@ -12,21 +12,23 @@
 // state: none).
 
 @deterministic;
-
-fn state_begin_block(number: u64, parent_root32: u64) -> u64 { return bk_state_begin_block(number, parent_root32); }
+fn state_begin_block(number: BlockNum, parent_root32: u64) -> u64 { return bk_state_begin_block(number, parent_root32); }
 fn state_commit() -> u64 { return bk_state_commit(); }
 fn state_abort() -> u64 { return bk_state_abort(); }
-@span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 { return bk_state_account(addr20, bal32, codehash32); }
-@span(addr20, 20, bal32, 32, codehash32, 32) fn state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 { return bk_state_set_account(addr20, nonce, bal32, codehash32); }
+@span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 { return bk_state_account(addr20, bal32, codehash32); }
+@span(addr20, 20, bal32, 32, codehash32, 32) fn state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 { return bk_state_set_account(addr20, nonce, bal32, codehash32); }
 @span(addr20, 20, slot32, 32, out32, 32) fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { return bk_state_sload(addr20, slot32, out32); }
 @span(addr20, 20, slot32, 32, val32, 32) fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 { return bk_state_sstore(addr20, slot32, val32); }
 
 // The write-back's trie-key offer (exec/tempo.tl tp_hk), to the backend.
 @total @span(k32, 32, h32, 32) fn state_hslot_offer(k32: u64, h32: u64) -> u64 { return bk_state_hslot_offer(k32, h32); }
-@span(codehash32, 32) fn state_code(codehash32: u64) -> u64 { return bk_state_code(codehash32); }
+@span(codehash32, 32) fn state_code(codehash32: CodeHash) -> u64 { return bk_state_code(codehash32); }
 @span(addr20, 20, code, code_len) fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 { return bk_state_set_code(addr20, code, code_len); }
 @span(addr20, 20, out32, 32) fn state_config_commitment(addr20: u64, out32: u64) -> u64 { return bk_state_config_commitment(addr20, out32); }
 @span(addr20, 20, h32, 32) fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 { return bk_state_set_config_commitment(addr20, h32); }
 @span(addr20, 20) fn state_exists(addr20: u64) -> u64 { return bk_state_exists(addr20); }
 @span(addr20, 20) fn state_has_storage(addr20: u64) -> u64 { return bk_state_has_storage(addr20); }
 @span(addr20, 20) fn state_destroy(addr20: u64) -> u64 { return bk_state_destroy(addr20); }
+
+unitless state_begin_block.parent_root32 "the address of the parent's 32-byte state root, or 0; kept u64: this one-line forwarder is inlined where callers pass the literal 0, and tl0c binds a literal or lone-local argument only to a parameter spelled u64 (a unit here changes the ELF)";
+unitless state_set_code.code_len "the code's byte length; kept u64: this one-line forwarder is inlined, and tl0c binds a literal or lone-local argument only to a parameter spelled u64 (a unit here changes the ELF)";

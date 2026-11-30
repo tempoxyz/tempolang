@@ -240,7 +240,7 @@ fn mm_node(t: u64) -> u64 {
 
 // Copy nibbles a[0..len) (and optionally a prefix nibble pre < 16 first)
 // as node n's path.
-@span(a, len) fn mm_path(n: u64, pre: u64, a: u64, len: u64) -> u64 {
+@span(a, len) fn mm_path(n: u64, pre: u64, a: u64, len: Len) -> u64 {
     let extra = 0;
     if pre < 16 {
         extra = 1;
@@ -278,7 +278,7 @@ fn mm_node(t: u64) -> u64 {
     return n;
 }
 
-@span(a, len) fn mm_ext(pre: u64, a: u64, len: u64, child: u64) -> u64 {
+@span(a, len) fn mm_ext(pre: u64, a: u64, len: Len, child: u64) -> u64 {
     let n = mm_node(MM_EXT);
     mm_path(n, pre, a, len);
     mm_set(n, MM_XC, child);
@@ -520,7 +520,7 @@ fn mm_node(t: u64) -> u64 {
 // one-byte header before them (a path of at most 108 nibbles is at most
 // 55 bytes, and buf[off..off + 64) must lie in buf); longer paths go
 // through scratch. Writes up to 8 bytes past its result.
-@span(buf, cap, a, n) fn mm_hp(buf: u64, cap: u64, off: u64, a: u64, n: u64, leaf: u64) -> u64 {
+@span(buf, cap, a, n) fn mm_hp(buf: u64, cap: u64, off: Off, a: u64, n: u64, leaf: u64) -> u64 {
     if n > 108 {
         return mm_hp_long(buf, cap, off, a, n, leaf);
     }
@@ -559,7 +559,7 @@ fn mm_node(t: u64) -> u64 {
     return o + 1;
 }
 
-@span(buf, cap, a, n) fn mm_hp_long(buf: u64, cap: u64, off: u64, a: u64, n: u64, leaf: u64) -> u64 {
+@span(buf, cap, a, n) fn mm_hp_long(buf: u64, cap: u64, off: Off, a: u64, n: u64, leaf: u64) -> u64 {
     if n > MPT_DATA {
         exit(86);
     }
@@ -711,7 +711,7 @@ var mm_eo: u64;
 
 // The reference to child n written at out[off..] of out[0..cap), from its
 // cache unless dirty; its length.
-@rec(MM_REC) @span(out, cap) fn mm_ref_r(r: u64, out: u64, cap: u64, off: u64, n: u64) -> u64 {
+@rec(MM_REC) @span(out, cap) fn mm_ref_r(r: u64, out: u64, cap: u64, off: Off, n: u64) -> u64 {
     if r == 0 {
         exit(86);
     }
@@ -1026,7 +1026,7 @@ var mm_pf_code: u64;
 }
 
 // madvise(2) of [at, at + len) with advice adv.
-@trusted("madvise(2): 14 (MADV_HUGEPAGE), 22 (MADV_POPULATE_READ) and 23 (MADV_POPULATE_WRITE) of pool pages, and of store/state.tl's tables, slabs and overlay, keep them mapped with their contents (a hint, or the pages faulted in); 10/11 (MADV_DONTFORK/DOFORK) of the pool around forks of workers that never touch the trie (node/import.tl imp_px_start), and of the pool, tables and slabs store/state.tl mapped at its fixed range around forks of processes that read no state (mm_fork_idle), and of the whole private mappings store/state_r3.tl sr3_scan found in /proc/self/maps (start and length as listed) around forks of r3's workers, which never read them (sr3_fork_skip), so they stay mapped in every process that reads them") fn mm_madv(at: u64, len: u64, adv: u64) -> u64 {
+@trusted("madvise(2): 14 (MADV_HUGEPAGE), 22 (MADV_POPULATE_READ) and 23 (MADV_POPULATE_WRITE) of pool pages, and of store/state.tl's tables, slabs and overlay, keep them mapped with their contents (a hint, or the pages faulted in); 10/11 (MADV_DONTFORK/DOFORK) of the pool around forks of workers that never touch the trie (node/import.tl imp_px_start), and of the pool, tables and slabs store/state.tl mapped at its fixed range around forks of processes that read no state (mm_fork_idle), and of the whole private mappings store/state_r3.tl sr3_scan found in /proc/self/maps (start and length as listed) around forks of r3's workers, which never read them (sr3_fork_skip), so they stay mapped in every process that reads them") fn mm_madv(at: u64, len: Len, adv: u64) -> u64 {
     if adv != 10 && adv != 11 && adv != 14 && adv != 22 && adv != 23 {
         exit(81);
     }
@@ -1041,7 +1041,7 @@ var mm_pf_code: u64;
 // The regions mm_fork_add registered (other memory only the committer
 // touches, such as node/state_full.tl's capture set) go with it.
 var mm_fk_at: [u64; 4];
-var mm_fk_len: [u64; 4];
+var mm_fk_len: [Len; 4];
 var mm_fk_n: u64;
 
 @total fn mm_fork_add(at: u64, len: u64) -> u64 {
@@ -1076,7 +1076,7 @@ fn mm_fork_skip(on: u64) -> u64 {
 // on 0 MADV_DOFORK again; len 0 (no such range) the pool alone, as
 // mm_fork_skip. madvise(2) advises every mapping in the range and answers
 // ENOMEM for the holes between st_init's 1 GiB-aligned mappings.
-fn mm_fork_idle(on: u64, at: u64, len: u64) -> u64 {
+fn mm_fork_idle(on: u64, at: u64, len: Len) -> u64 {
     if len == 0 {
         return mm_fork_skip(on);
     }
@@ -1485,3 +1485,13 @@ fn mm_pfw_go() -> u64 {
     mm_pfwn = 0;
     return 0;
 }
+
+unitless mm_root_node "the trie's root node id in the pool, not a hash";
+unitless mm_fl_roots "the base of the flush list of added root node ids (8 bytes each), not a root";
+unitless mm_hb_len "the base of the hash batch's array of input lengths (keccak256_many), not a length";
+unitless mm_flush_add.root "a trie node id to flush, not a hash";
+unitless mm_pw_add.root "a trie node id the prefetch walk starts at, not a hash";
+unitless mm_pfw_add.root "a trie node id the prefetch walk starts at, not a hash";
+unitless mm_leaf.len "a length, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
+unitless mm_pf.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
+unitless mm_fork_add.len "a length, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";

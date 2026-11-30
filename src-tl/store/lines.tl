@@ -7,7 +7,7 @@
 const MV_IN = 33554432;
 const MV_OB = 4096;
 var mv_in: [u8; MV_IN];
-@range(MV_IN) var mv_len: u64;
+@range(MV_IN) var mv_len: Len;
 @range(MV_IN) var mv_pos: u64;
 var mv_name_s: u64;
 var mv_name_e: u64;

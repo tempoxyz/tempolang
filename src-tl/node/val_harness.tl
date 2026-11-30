@@ -327,7 +327,7 @@ var vh_pp: [u8; 8];
 
 // node_finalized (node/val_glue.tl), after the commit: height, and whether
 // this validator led the view.
-fn vh_fin(height: u64, led: u64) -> u64 {
+fn vh_fin(height: BlockNum, led: u64) -> u64 {
     if vh_wfd == 0 {
         return 0;
     }

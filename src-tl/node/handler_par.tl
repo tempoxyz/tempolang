@@ -353,6 +353,7 @@ const PX_TFN = 131072;        // PX_TFB / 8
     return px_tf;
 }
 var px_tr_off: u64;           // 1: not for the rest of the block
+unitless px_tr_off "a 0/1 switch: taking records is off for the rest of the block, not an offset";
 var px_ntr: u64;              // records taken here
 var px_tr_can: u64;           // TL_PAR_TRUST=2 (tests): other workers' writes ignored, which must break a chain with conflicts; 3 (px_tr_can 2): the ring pointer's read unchecked
 
@@ -545,4 +546,4 @@ fn px_fxw(i: u64) -> u64 {
     return 0;
 }
 
-
+unitless exec_par_time "TL_PAR_TIME's switch (on: the split timers), read from the environment, not a time";

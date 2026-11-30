@@ -123,7 +123,7 @@ var enc_nh: u64;
 }
 
 // Bytes needed for v in big-endian without leading zeros (0 for 0).
-@total fn be_len(v: u64) -> u64 {
+@total fn be_len(v: u64) -> Len {
     let n = 0;
     while n < 8 && v > 0 fuel 8 {
         n = n + 1;
@@ -144,7 +144,7 @@ var enc_nh: u64;
 }
 
 // A header for a payload of len bytes (base 0x80 strings, 0xc0 lists).
-@total fn enc_hdr(base: u64, len: u64) -> u64 {
+@total fn enc_hdr(base: u64, len: Len) -> u64 {
     if base > 0xc0 {
         exit(72);
     }
@@ -162,7 +162,7 @@ var enc_nh: u64;
     return enc_be(len, nl);
 }
 
-@total fn hdr_size(len: u64) -> u64 {
+@total fn hdr_size(len: Len) -> u64 {
     if len <= 55 {
         return 1;
     }
@@ -282,3 +282,4 @@ fn enc_wrap_end(s: u64, base: u64) -> u64 {
     }
     return 0;
 }
+

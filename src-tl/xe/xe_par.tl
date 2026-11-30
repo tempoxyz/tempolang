@@ -114,10 +114,14 @@ const XY_K_DEF2 = 5;              //  8: from B2
 const XY_H_FA = 1024;             // first phase A flag: j + 1, 0 none
 const XY_H_FM = 1032;             // first merge flag: j + 1, 0 none
 const XY_H_GAS = 1040;            // gas of its transactions
+field XY_H_GAS: Gas;
 const XY_H_DG = 1048;             // results digest (a sum over its transactions)
 const XY_H_NOK = 1056;            // transactions that passed phase A
+field XY_H_NOK: Len;
 const XY_H_WSO = 1064;            // write-set bytes in its slice
+field XY_H_WSO: Len;
 const XY_H_NDEF = 1072;           // seen ops deferred to L
+field XY_H_NDEF: Len;
 const XY_H_FEE = 1088;            // + 16 t: fees charged in token t (u128)
 const XY_H_FJ = 1152;             // + 8 t: first j + 1 paying in token t
 const XY_H_RC = 1216;             // + 8 r: flags for reason r
@@ -211,7 +215,7 @@ var xy_novf: u64;                 // 1 once a credit sum overflowed
 var xy_rc: [u64; 16];             // flags by reason
 var xy_pfee: [u64; 8];            // fees per token (u128), this shard's transactions
 var xy_pfj: [u64; 4];             // first position + 1 paying in each token
-var xy_pgas: u64;
+var xy_pgas: Gas;
 var xy_pdg: u64;
 var xy_pnok: u64;
 var xy_fm: u64;                   // first merge flag (j + 1)
@@ -300,7 +304,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
     return a;
 }
 
-@trusted("the write-set slice of shard s from offset off, checked at most XY_SLWL so XE_WSB bytes follow inside the slice") @span(return, XE_WSB) fn xy_slw(s: u64, off: u64) -> u64 {
+@trusted("the write-set slice of shard s from offset off, checked at most XY_SLWL so XE_WSB bytes follow inside the slice") @span(return, XE_WSB) fn xy_slw(s: u64, off: Off) -> u64 {
     if off > XY_SLWL {
         exit(XY_HALT);
     }
@@ -1999,7 +2003,7 @@ fn xy_wfaults(p: u64) -> u64 {
 }
 
 // The write-set slice s's bytes after the last block, and its base.
-fn xy_ws_len(s: u64) -> u64 {
+fn xy_ws_len(s: u64) -> Len {
     if s >= xy_np {
         return 0;
     }

@@ -124,7 +124,7 @@ var pp_pbf: [u64; 2];
 var pp_pex: [u64; 2];
 var pp_pbu: [u64; 2];
 var pp_xn: [u64; 2];               // vt_extra_n when it was selected (its budget left that much)
-var pp_ms: [u64; 2];               // its build's ms (pr_ms), selection's and execution's
+var pp_ms: [Millis; 2];               // its build's ms (pr_ms), selection's and execution's
 var pp_mss: [u64; 2];
 var pp_msx: [u64; 2];
 var pp_stg: [u64; 12];             // its pr_stg (PR_G_N each)
@@ -139,7 +139,7 @@ var pp_n_drop: u64;                // pending blocks dropped (the next call on a
 var pp_n_idle: u64;                // calls left to vt_node_propose
 var pp_n_local: u64;               // blocks the store rooted at once (pp_st_defer refused)
 var pp_last_piped: u64;            // the last block returned: 1 executed in an earlier call
-var pp_last_pre_ms: u64;           // the next block's execution ahead (ms, step c)
+var pp_last_pre_ms: Millis;           // the next block's execution ahead (ms, step c)
 var pp_last_wait_us: u64;          // pp_st_attach's wait for the last block's root (us)
 var pp_last_seal_us: u64;          // its real seal (us)
 var pp_last_nt: u64;               // the next block's transactions (0: none pending)
@@ -174,9 +174,9 @@ session Build {
 @budget(stage=select.merge, us_tx=0.3, ratchet=12.5, field=P.merge_us, per=PP.nt)
 @budget(stage=select.cls, us_tx=0.1, ratchet=4.0, field=P.cls_us, per=PP.nt)
 @budget(stage=select.pick, us_tx=0.1, ratchet=0.9, field=PP.sel_us-P.cls_us-P.merge_us|P.s*1000-P.cls_us-P.merge_us, per=PP.nt)
-@span(parent, 32) fn pp_xbegin(parent: u64, view: u64, ts_ms: u64) -> Selected { return pr_begin(parent, view, ts_ms); }
+@span(parent, 32) fn pp_xbegin(parent: u64, view: View, ts_ms: Millis) -> Selected { return pr_begin(parent, view, ts_ms); }
 @budget(stage=execute, us_tx=5.0, ratchet=26, field=PP.exe_us|P.x*1000, per=PP.nt)
-@after(pr_fee_own) @trusted("node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound") fn pp_xbuild(b: Selected, view: u64) -> u64 {
+@after(pr_fee_own) @trusted("node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound") fn pp_xbuild(b: Selected, view: View) -> u64 {
     if imp_rq_buf == 0 {
         imp_rq_buf = mmap(IMP_RQ_CAP);
     }
@@ -229,7 +229,7 @@ session Build {
     }
     return 0;
 }
-@after(pr_fee_own) @trusted("node/propose.tl's pr_seal of the open block under node/import.tl's imp_b_defer (@legacy, not checked yet): kept verified with its overlay and the state left at it (pr_fx_kid); 1 when sealed with its overlay, else 0") fn pp_xseal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
+@after(pr_fee_own) @trusted("node/propose.tl's pr_seal of the open block under node/import.tl's imp_b_defer (@legacy, not checked yet): kept verified with its overlay and the state left at it (pr_fx_kid); 1 when sealed with its overlay, else 0") fn pp_xseal(parent: u64, ts: Millis, view: View, out: u64) -> u64 {
     imp_b_defer = 1;
     pr_fx_kid = 1;
     pr_skipped = 0;
@@ -242,8 +242,8 @@ session Build {
     return 1;
 }
 // node/propose.tl's pr_block: the block of pr_sel on the parent record into pr_buf; its length.
-@after(pr_fee_own) fn pp_xblock(ts: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: u64) -> u64 { return pr_block(ts, view, sr32, txr32, rr32, bloom, gas); }
-@span(parent, 32, out, 32) fn pp_xpropose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 { return vt_node_propose(parent, view, ts_ms, out); }
+@after(pr_fee_own) fn pp_xblock(ts: Millis, view: View, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: Gas) -> u64 { return pr_block(ts, view, sr32, txr32, rr32, bloom, gas); }
+@span(parent, 32, out, 32) fn pp_xpropose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 { return vt_node_propose(parent, view, ts_ms, out); }
 @trusted("store/state.tl's state_sload / state_sstore (@legacy, not checked yet) on pp_hbuf (96 bytes): the open block's EIP-2935 history slot (num - 1) % 8191 rewritten from old32 to new32 when it holds old32; 1 when rewritten") fn pp_xhist(num: u64, old32: u64, new32: u64) -> u64 {
     let a = bufaddr(pp_hbuf);
     let k = a + 32;
@@ -381,7 +381,7 @@ fn pp_keep(r: u64, parent: u64) -> u64 {
 }
 
 // Slot q's parent is the real block d32 (root at root32) now.
-fn pp_reparent(r: u64, d32: u64, root32: u64) -> u64 {
+fn pp_reparent(r: u64, d32: u64, root32: StateRoot) -> u64 {
     let q = pp_r(r);
     mem_copy(bufaddr(pp_pd) + 32 * q, d32, 32);
     mem_copy(bufaddr(pp_ph) + 32 * q, d32, 32);
@@ -422,7 +422,7 @@ session BlockPipe {
 // PP_PROV: the pending block's provisional digest, whose hash no
 // BLOCKHASH may see). Executed with the block open, else 0 with the state
 // rewound (pp_bhre 1 when it read a parent's hash not known yet).
-@span(parent, 32) fn pp_exec(r: u64, parent: u64, view: u64, ts: u64, mode: u64) -> Executed {
+@span(parent, 32) fn pp_exec(r: u64, parent: u64, view: View, ts: Millis, mode: u64) -> Executed {
     let q = pp_r(r);
     pp_bhre = 0;
     imp_b_preal = 0;
@@ -475,7 +475,7 @@ fn pp_capn() -> u64 {
 }
 
 // The pending block's header timestamp (ms), 0 with none pending.
-fn pp_pend_ms() -> u64 {
+fn pp_pend_ms() -> Millis {
     let t = pp_tok[0];
     if t == 0 {
         return 0;
@@ -497,7 +497,7 @@ fn pp_pend_full() -> u64 {
 // real digest): Posted, else 0 with its root dropped and the state
 // rewound.
 @budget(stage=post, us_tx=0.5, ratchet=0.35, field=PP.dfr_us+PP.psl_us, per=PP.nt)
-@after(pr_fee_own) fn pp_post(x: Executed, parent: u64, view: u64) -> Posted {
+@after(pr_fee_own) fn pp_post(x: Executed, parent: u64, view: View) -> Posted {
     let q = pp_slot(x + 0);
     let num = pp_nm[q];
     let t0 = imp_now_us();
@@ -584,7 +584,7 @@ fn pp_attach(p: Posted) -> Attached {
 // BLOCKHASH ring. Sealed, else 0 with the block dropped (and any open
 // block aborted).
 @budget(stage=seal, us_tx=1.0, ratchet=0.55, field=P.seal_us, per=P.t)
-@after(pr_fee_own) @grant(decode) @span(out, 32) fn pp_seal(ro: Attached, view: u64, out: u64) -> Sealed {
+@after(pr_fee_own) @grant(decode) @span(out, 32) fn pp_seal(ro: Attached, view: View, out: u64) -> Sealed {
     let q = pp_slot(ro + 0);
     let t0 = imp_now_us();
     let dq = bufaddr(pp_dg) + 32 * q;
@@ -813,7 +813,7 @@ fn pp_hx_arm() -> u64 {
 }
 
 // The next block's header timestamp after one at ts (ms).
-fn pp_next_ts(ts: u64) -> u64 {
+fn pp_next_ts(ts: Millis) -> Millis {
     if pp_tsstep > 0 {
         return wadd(ts, pp_tsstep);
     }
@@ -846,7 +846,7 @@ fn pp_flush() -> u64 {
 
 // The pipelined vt_node_propose: 1 with the digest of a block on parent at
 // out (sealed with view's consensus context), else 0 with vt_propose_code.
-@span(parent, 32, out, 32) fn pp_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+@span(parent, 32, out, 32) fn pp_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     pp_init();
     pp_c_sel = 0;
     pp_c_exe = 0;
@@ -860,7 +860,7 @@ fn pp_flush() -> u64 {
     return r;
 }
 
-@span(parent, 32, out, 32) fn pp_propose1(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+@span(parent, 32, out, 32) fn pp_propose1(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     pp_why = 0;
     if pp_on == 0 || (vt_extra_n != 0 && pp_xok == 0) || vt_self_check != 0 {
         pp_why = PP_W_OFF;
@@ -886,7 +886,7 @@ fn pp_flush() -> u64 {
 
 // b: the block on parent built now (root deferred, provisionally sealed),
 // then c..f.
-@span(parent, 32, out, 32) fn pp_fresh(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+@span(parent, 32, out, 32) fn pp_fresh(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     pp_last_piped = 0;
     let x = pp_exec(0, parent, view, ts_ms, PP_REAL);
     if x == 0 {
@@ -908,7 +908,7 @@ fn pp_flush() -> u64 {
 }
 
 // c..f with block a pending (posted, provisionally sealed on parent).
-@span(parent, 32, out, 32) fn pp_step(a: Posted, parent: u64, view: u64, out: u64) -> u64 {
+@span(parent, 32, out, 32) fn pp_step(a: Posted, parent: u64, view: View, out: u64) -> u64 {
     let q = pp_slot(a + 0);
     let nq = 0;
     if q == 0 {

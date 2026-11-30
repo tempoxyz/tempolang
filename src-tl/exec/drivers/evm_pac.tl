@@ -111,7 +111,7 @@ fn pc_check(c: u64) -> u64 {
 // analysis block, which starts 8 bytes before p (ev_pac_get_s: the length word at p - 16, then
 // the ev_an_size(n)-byte block). Halts unless ev_pac_hit(p, n) and the bytes lie in the block
 // and in the EV_PAC arena.
-@trusted("ev_pac_hit(p, n): p - 16 is an EV_PAC entry's length word n, so p - 8 starts its ev_an_size(n)-byte analysis block; off + len within that block and the arena are checked, halting otherwise") @span(return, len) fn pc_pacp(p: u64, n: u64, off: u64, len: u64) -> u64 {
+@trusted("ev_pac_hit(p, n): p - 16 is an EV_PAC entry's length word n, so p - 8 starts its ev_an_size(n)-byte analysis block; off + len within that block and the arena are checked, halting otherwise") @span(return, len) fn pc_pacp(p: u64, n: u64, off: Off, len: Len) -> u64 {
     if ev_pac_hit(p, n) == 0 { rt_fatal(SPAN_BAD); return 0; }
     let asz = ev_an_size(n);
     if off > asz || len > asz - off || asz > ev_pac + EV_PAC_BYTES - (p - 8) { rt_fatal(SPAN_BAD); return 0; }

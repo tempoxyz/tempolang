@@ -53,7 +53,7 @@ const TA_CAP = 268435456;     // buffer (huge pages asked for, populated at its 
 const TA_FLUSH = 262144;      // executor: write once this much is buffered
 // TL_TA_HOLD=1: node/import.tl ta_hold
 const TA_RQH = 304;           // receipts section head: receipts root, bloom, count, 0
-var ta_rq_root: u64;          // executor, before ta_ship: the block header's receipts root
+var ta_rq_root: RcptRoot;          // executor, before ta_ship: the block header's receipts root
 var ta_rq_bloom: u64;         // and its logs bloom (with node/import.tl imp_rq_on)
 
 var ta_on: u64;
@@ -449,7 +449,7 @@ fn ta_await() -> u64 {
 // After a committed block (executor): its dirty records to the verifier,
 // with the header's state root root32, and its staged receipts with
 // ta_rq_root and ta_rq_bloom; clears the dirty lists and the staging.
-@trusted("raw stores of dirty records and receipts into the rings; halts (exit 83) past TA_CAP") fn ta_ship(num: u64, root32: u64) -> u64 {
+@trusted("raw stores of dirty records and receipts into the rings; halts (exit 83) past TA_CAP") fn ta_ship(num: u64, root32: StateRoot) -> u64 {
     let crs = cr_ev(CR_SHIP, 0);
     // the block's staged receipts (node/import.tl imp_rq_on): the header's
     // receipts root and bloom, the count, the entries
@@ -830,7 +830,7 @@ var pv_ol: u64;               // this process's records of a phase: 8 each
 var pv_pid: [u64; 64];
 var pv_seqn: u64;
 var pv_scr: u64;              // 2048 bytes of encoding scratch
-var ta_root_us: u64;          // verifier: busy, idle (pipe), worst block
+var ta_root_us: Micros;          // verifier: busy, idle (pipe), worst block
 var ta_idle_us: u64;
 var ta_max_us: u64;
 var ta_nbig: u64;              // executor: the verifier's pv_nbig
@@ -898,7 +898,7 @@ fn pv_now() -> u64 {
 // the process pv_wait_all waits on (the tracer's wait target)
 var pv_crw: u64;
 
-fn pv_wait_all(off: u64, want: u64) -> u64 {
+fn pv_wait_all(off: Off, want: u64) -> u64 {
     let w = 0;
     while w < ta_nw && w < PV_MAXW fuel PV_MAXW {
         pv_crw = w;
@@ -1184,7 +1184,7 @@ fn pv_bget(k8: u64) -> u64 {
 
 // Account record a's leaf (storage root sroot32) at acc; its length (0:
 // the account is gone).
-@trusted("rlp encoding into pv_scr") fn pv_acct_leaf(a: u64, sroot: u64, acc: u64) -> u64 {
+@trusted("rlp encoding into pv_scr") fn pv_acct_leaf(a: u64, sroot: StorageRoot, acc: u64) -> u64 {
     if load64(a + ST_A_EXISTS) != 1 {
         return 0;
     }
@@ -1499,3 +1499,5 @@ fn pv_bget(k8: u64) -> u64 {
     return 0;
 }
 
+unitless pv_broot "the base of the big-index table of account record addresses, not a root";
+unitless pv_ts "the address of a 16-byte timespec for nanosleep, not a timestamp";

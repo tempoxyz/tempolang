@@ -45,10 +45,10 @@ const RS_F_ROOTS = 2;        // receipts, bloom and state roots matched
 
 var rs_mem: u64;
 var rs_cap: u64;             // ring bytes (RS_CAP unless the H line names a size; at most RS_MAX)
-var rs_head_off: u64;        // next write offset
+var rs_head_off: Off;        // next write offset
 var rs_num: [u64; RS_SLOTS]; // number + 1 of the record in the slot, 0 empty
-var rs_off: [u64; RS_SLOTS];
-var rs_len: [u64; RS_SLOTS];
+var rs_off: [Off; RS_SLOTS];
+var rs_len: [Len; RS_SLOTS];
 var rs_fifo_s: [u64; RS_SLOTS];  // slots in write order (ring)
 var rs_fifo_o: [u64; RS_SLOTS];  // their offsets when written
 var rs_fifo_t: u64;          // oldest
@@ -771,7 +771,7 @@ var rpc_root: u64;          // pool slot of the decoded block being written
 }
 
 
-@total fn rpc_ts() -> u64 {
+@total fn rpc_ts() -> Timestamp {
     return imp_u(fld(rpc_root, 0), I_TIMESTAMP);
 }
 
@@ -2074,7 +2074,7 @@ var rf_crc: u64;
 }
 
 // Fork id after the activations up to ts (genesis timestamp 0).
-@total fn rf_fork_id(ts: u64) -> u64 {
+@total fn rf_fork_id(ts: Timestamp) -> u64 {
     rf_crc = 0xffffffff;
     rf_crc_bytes(bufaddr(rf_gh), 32);
     let last = 0;
@@ -2635,3 +2635,9 @@ fn rpc_line() -> u64 {
     flush();
     return 0;
 }
+
+unitless rpc_root "the pool slot of the decoded block (the root node of its decoded tree), not a trie root";
+unitless m_block_by.by_hash "a 0/1 flag: select the block by hash rather than by number, not a hash";
+unitless m_count_by.by_hash "a 0/1 flag: select the block by hash rather than by number, not a hash";
+unitless m_uncles_by.by_hash "a 0/1 flag: select the block by hash rather than by number, not a hash";
+unitless m_tx_by_idx.by_hash "a 0/1 flag: select the block by hash rather than by number, not a hash";

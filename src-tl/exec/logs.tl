@@ -79,19 +79,19 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
     return lg_tab;
 }
 // Heap bytes and words by offset.
-@total fn lg_hb(off: u64) -> u64 {
+@total fn lg_hb(off: Off) -> u64 {
     if off >= LG_HEAP { rt_fatal(93); return 0; }
     return span_ld8(lg_h(), LG_HEAP, off);
 }
 
-@total fn lg_sb(off: u64, v: u64) -> u64 {
+@total fn lg_sb(off: Off, v: u64) -> u64 {
     if off >= LG_HEAP { rt_fatal(93); return 0; }
     if v > 255 { rt_fatal(93); return 0; }
     span_st8(lg_h(), LG_HEAP, off, v);
     return 0;
 }
 
-@total fn lg_sw(off: u64, v: u64) -> u64 {
+@total fn lg_sw(off: Off, v: u64) -> u64 {
     let w = off / 8;
     if w >= LG_HEAPW { rt_fatal(93); return 0; }
     span_st64(lg_h(), LG_HEAPW, w, v);
@@ -99,7 +99,7 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
 }
 
 // Byte off of the cap bytes at out.
-@total @span(out, cap) fn lg_w8(out: u64, cap: u64, off: u64, v: u64) -> u64 {
+@total @span(out, cap) fn lg_w8(out: u64, cap: u64, off: Off, v: u64) -> u64 {
     if off >= cap { rt_fatal(93); return 0; }
     if v > 255 { rt_fatal(93); return 0; }
     span_st8(out, cap, off, v);
@@ -108,7 +108,7 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
 
 // out[off..off + n] = the heap's bytes [h..h + n], 8 at a time: one bounds
 // check for the whole run instead of one per byte (lg_w8 / lg_hb).
-@trusted("passes out + off and lg_h() + h, n bytes each, inside the checked ranges: off + n <= cap and h + n <= LG_HEAP") @span(out, cap) fn lg_cp(out: u64, cap: u64, off: u64, h: u64, n: u64) -> u64 {
+@trusted("passes out + off and lg_h() + h, n bytes each, inside the checked ranges: off + n <= cap and h + n <= LG_HEAP") @span(out, cap) fn lg_cp(out: u64, cap: u64, off: Off, h: u64, n: u64) -> u64 {
     if n > cap || off > cap - n { rt_fatal(93); return 0; }
     if n > LG_HEAP || h > LG_HEAP - n { rt_fatal(93); return 0; }
     return ex_copy_s(out + off, lg_h() + h, n);
@@ -191,7 +191,7 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
 }
 
 // The record at heap offset hp, len bytes, as a span (trace.tl tr_log).
-@trusted("hp + len <= LG_HEAP, checked: the record lies inside lg_h()'s LG_HEAP bytes; halts otherwise") @span(return, len) fn lg_rp(hp: u64, len: u64) -> u64 {
+@trusted("hp + len <= LG_HEAP, checked: the record lies inside lg_h()'s LG_HEAP bytes; halts otherwise") @span(return, len) fn lg_rp(hp: u64, len: Len) -> u64 {
     if len > LG_HEAP || hp > LG_HEAP - len { rt_fatal(93); return 0; }
     return lg_h() + hp;
 }
@@ -317,7 +317,7 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
 }
 
 // RLP header length for a payload of len bytes (list or string > 55 / not).
-@total fn lg_hlen(len: u64) -> u64 {
+@total fn lg_hlen(len: Len) -> u64 {
     if len < 56 {
         return 1;
     }
@@ -348,7 +348,7 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
 
 // Writes an RLP header (base 0x80 string, 0xc0 list) at out; returns its length.
 // base is 0x80 or 0xc0; the header is at most 9 bytes.
-@total @pre(base <= 0xc0) @span(out, 9) fn lg_hdr(out: u64, base: u64, len: u64) -> u64 {
+@total @pre(base <= 0xc0) @span(out, 9) fn lg_hdr(out: u64, base: u64, len: Len) -> u64 {
     if len < 56 {
         span_st8(out, 9, 0, base + len);
         return 1;
@@ -374,7 +374,7 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
 }
 
 // lg_hdr at byte off of the cap bytes at out; returns its length.
-@total @pre(base <= 0xc0) @span(out, cap) fn lg_hdr_at(out: u64, cap: u64, off: u64, base: u64, len: u64) -> u64 {
+@total @pre(base <= 0xc0) @span(out, cap) fn lg_hdr_at(out: u64, cap: u64, off: Off, base: u64, len: Len) -> u64 {
     if cap > LG_HEAP { rt_fatal(93); return 0; }
     if off >= cap { rt_fatal(93); return 0; }
     if len < 56 {

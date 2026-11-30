@@ -137,14 +137,14 @@ fn fol_line() -> u64 {
 const FOL_RING = 1024;
 const FOL_NONE = 18446744073709551615;
 var fol_r_num: [u64; FOL_RING];
-var fol_r_ms: [u64; FOL_RING];
+var fol_r_ms: [Millis; FOL_RING];
 var fol_r_gl: [u64; FOL_RING];
 var fol_r_gu: [u64; FOL_RING];
 var fol_r_bf: [u64; FOL_RING];
 var fol_r_ex: [u64; FOL_RING];
 var fol_r_bu: [u64; FOL_RING];
 var fol_r_hash: [u8; FOL_RING * 32];
-var fol_r_root: u64;   // 32 per slot
+var fol_r_root: StateRoot;   // 32 per slot
 
 @total fn fol_ring_init() -> u64 {
     fol_r_root = nd_alloc(FOL_RING * 32);
@@ -158,7 +158,7 @@ var fol_r_root: u64;   // 32 per slot
 
 // After imp_advance: remember the parent record it set.
 @total fn fol_ring_save() -> u64 {
-    let s = imp_p_number % FOL_RING;
+    let s: u64 = imp_p_number % FOL_RING;
     fol_r_num[s] = imp_p_number;
     fol_r_ms[s] = imp_p_ms;
     fol_r_gl[s] = imp_p_gas_limit;

@@ -1240,7 +1240,8 @@ annotations is identical to the node built without them.
 Each expression gets a unit (plain u64 for unannotated code and literals,
 which mix with every unit, so annotations can be added a signature at a
 time). Errors: 110 a store of unit B into A, 111 A + B, A - B or A
-compared with B, 112 an argument of unit B for a parameter of A, 113 a
+compared with B (147 for two narrowed values decided alone, 148 for a
+domain name without a unit: "Domain units by default" below), 112 an argument of unit B for a parameter of A, 113 a
 return of B from a function of A, 114 a unit declared twice, 115 a plain
 u64 turned into a sealed type outside its validator, 116 a sealed value
 passed on before its 0 (invalid) case was ruled out (it must be a name X
@@ -1273,8 +1274,9 @@ parameter of a sealed type counts as checked on entry, since every call
 had to pass a checked name, so a callee passes it on without testing it
 again; an assignment to it drops that (ok_sealed_param,
 reject_sealed_param_reassigned). Struct
-fields are not tracked yet (the tree has one struct; node records are
-`pv`/`fld` arrays, typed at their accessors). The pass runs from
+fields are not tracked (the tree has one struct); node records are words
+at offsets, typed by `field K: U;` ("Domain units by default" below), or
+`pv`/`fld` arrays typed at their accessors. The pass runs from
 `sf_passes` (below) in every function, checked, `@trusted` or `@legacy`
 alike: in a checked function its errors go through `sf_viol`, so `tlc
 check0` lists them with the other violations. `tlc check0` ends with
@@ -1355,6 +1357,93 @@ sealed), 131 annotations and 835 checked sites; both ELFs are byte for
 byte the ones built without the fee annotations. None of these sites is in
 a checked function yet ("0 in checked functions"): the node's files are
 `@legacy`, and the meter's checked share is 0.4%.
+
+#### Domain units by default
+
+Every program lists rt.tl, so the domain units are declared once there for
+all of them (none is declared twice: 114): Gas, GasPrice, Wei = Gas *
+GasPrice, Nonce, BlockNum, View, Epoch, Timestamp (seconds), Millis, Micros,
+Nanos, ChainId, Len and Off, and the addresses of 32- and 20-byte values
+named for what the bytes are: BlockHash, StateRoot, StorageRoot, TxRoot,
+RcptRoot, TxHash, CodeHash, AmountW, PriceW, Addr20, Slot, Packed, SlotVal.
+A subsystem declares its own beside them (store/r3.tl's R3Close, net/forkid.tl's
+ForkHash, xe/xe_r3p_mem.tl's XpmNode). Four forms carry units where the code
+keeps its quantities:
+
+    field BE_GAS_LIMIT: Gas;      a record field typed at its offset const
+    unit Off + Len;               an affine pair (rt.tl declares this one)
+    unit R3Cl8 = R3Close & 255;   a narrowed unit, named
+    unitless NAME "why";          the domain-name rule's escape (below)
+
+- Record fields. A field declaration types every load and store at its
+  offset: `load64(E + K)` (or `K + E`) is a U, and `store64(E + K, v)`
+  takes one (110). One declaration types every use: node/iface.tl's BE_*
+  (the block environment: number, timestamp, millis, gas limit, base fee,
+  chain id, general and shared gas) type 67 load and store sites across the
+  node programs; exec/tempo.tl's TPE_*, store/state.tl's ST_A_NONCE, xe's
+  XR_*, XM_*, XSG_B_*, XY_H_* and X4_C_* record words, net/rlpx.tl's and
+  net/stream.tl's packet words: 47 field declarations. A field's unit is a
+  quantity unit (114 else). This is the typed half of "Range-typed values
+  through memory" below: a loaded word now carries the unit its field was
+  declared with; the bound half (a NodeId < R3_PU - 16 the code generator
+  sees) is still design.
+- Offsets and lengths. `unit Off + Len;` makes Off a position whose
+  differences are Lens: Off + Len, Len + Off and Off - Len are Off, Off -
+  Off is Len, Len - Off is Len (what is left of a length past an offset),
+  and an Off compares with a Len (a bound); a Len where an Off goes (two
+  arguments swapped) is 112. A quantity rounded down to a multiple keeps
+  its unit (`off - off % 8`, `len - (len & 7)`).
+- Narrowed units. `x & M` (M a number or const of the low bits, 2^k - 1)
+  and `x % N` of a quantity unit U is U narrowed: not U (110 to 113 where a
+  U goes, 111 beside one), and an equality or order of two narrowed values
+  says only that the low bits agree or compare, not the values: alone it
+  decides nothing (147). It may stand as one conjunct of `&&` beside a test
+  that decides (the r3 fix's listed bit, the epochs' equality before the
+  views'); joined by `||`, or as a whole condition, stored, passed or
+  returned, it is 147. A narrowed `!=` alone is sound (values whose low bits
+  differ differ), but its else, and the code past a then block that leaves,
+  run on the equality: 147. A narrowed value compared with a plain one (a
+  literal: `(off & 7) == 0`) is plain as before. 1812e072's old rule
+  (bugrev/r3_close8_wrap) and 42062a1a's view order across epochs
+  (bugrev/vg_view_epoch) are both 147 on the bug's line.
+- The domain-name rule (148, on by default in node/, exec/, store/, xe/,
+  consensus/ and net/). A global (u64 or [u64; N]), a parameter or a
+  function's result whose name says it holds a domain quantity carries a
+  unit, or a counted escape with its reason: the names (words split at
+  "_") contain gas, nonce, root, hash, time or chainid; have a whole word
+  height, number, bn, epoch or view; or end in ts, ms, off or len. A result
+  counts when its function's last word is one of those but root and hash (a
+  function named for a hash writes it through a pointer and returns a
+  status). tl0c reads a program without its files' names, so the rule runs
+  per file: `tlc meter0` (tl0c/units.tl un_meter0) prints "U typed escaped
+  untyped" and a "V line name" for each declaration without either, and
+  scripts/meter.sh --check fails with error 148 and the file:line of each
+  one in those directories (gen0 modules aside), and when the typed count
+  drops below the units ratchet. A new file or function there is typed
+  without anyone remembering: the gate names its untyped declarations.
+  The escapes are top-level items: `unitless NAME "why";` (a global, or
+  every parameter and the result of function NAME), `unitless F.P "why";`
+  (one parameter), `unitless "why";` (the file). The name in an escape is
+  no use of the function as a value (region.tl's address-taken scan skips
+  it).
+
+Measured at the commit that landed it (on main 24f49b627): of the 1,353
+domain-named declarations in those directories, 59 carried a unit before
+(4.4%) and 1,092 carry one now (80.7%), 261 are escaped, 0 untyped. By
+directory (typed / escaped): node 497 / 121, store 191 / 48, exec 164 /
+37, xe 99 / 21, net 78 / 26, consensus 63 / 8. The rule caught new code
+twice while landing: five declarations main had added meanwhile (store/r3.tl
+r3_tag_is's off and bn, r3_fork.tl x_reader's bn, state_disk3_canary_none.tl
+d3t_bk's off, store/fork_skip.tl fks_len) printed error 148 and now carry
+units. About 110 of the escapes are real
+offsets, lengths, gas or times that stay u64 only because tl0c's inliner
+binds a constant argument as an immediate when the parameter is spelled u64
+(tl0c/gen.tl il_pu64), and a function with a typed let is never inlined, so
+a unit there changes the ELF; the rest are names that are not the quantity
+(0/1 flags, statuses, table addresses, a hash-table bucket, a ChaCha20
+nonce). The follower and the validator (full, xe, disk3, pipelined) are byte
+for byte the ELFs of the tree before the annotations, and every
+src-tl/tests/*.files program builds.
 
 #### Range-typed values through memory (design, not built)
 
@@ -2092,6 +2181,10 @@ Determinism escape ratchet: det_escaped <= 4225 function lines (the lines of
 `@nondeterministic("why")` functions and of escaped files under src-tl: 51
 functions and net/p2p_fetch.tl when it was set; it only goes down, in the
 push that narrows an escape into a seam).
+
+Units ratchet: units_typed >= 1092 declarations (the domain-named globals, parameters and results of node/, exec/, store/, xe/, consensus/ and net/ that carry a unit: scripts/meter.d/units.sh, "Domain units by default"). Raise it as coverage grows.
+
+Units rule ratchet: units_untyped <= 0 declarations (those with neither a unit nor an unitless escape, error 148: scripts/meter.sh --check prints each FILE:LINE).
 
 Class meters. Every meter but checked, legacy and trusted is a file of its
 own, `scripts/meter.d/NAME.sh` (determinism is `det.sh`), so a class adds

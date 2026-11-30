@@ -203,7 +203,7 @@ var x3_fk: u64;                    // the Tempo fork the cache's facts were read
 var x3_m: u64;                     // hot candidates
 var x3_h: u64;                     // the hot segment's transactions
 var x3_cut: u64;                   // 1: the block ended in it (gas)
-var x3_gas: u64;                   // its gas
+var x3_gas: Gas;                   // its gas
 var x3_now: u64;
 var x3_bf: u64;
 var x3_gl: u64;
@@ -1735,7 +1735,7 @@ fn x3_ring_need(nc: u64) -> u64 {
 // This block's facts in the kernel's misc words and the coinbase's keys
 // (xe_nb.tl xe_block_begin's), the per-block reads (token configs, fee
 // sides) due again.
-fn x3_blk(ts: u64) -> u64 {
+fn x3_blk(ts: Timestamp) -> u64 {
     let s = xe_sbm();
     let cb = mem_sl(s, XE_SB, XB_CB, 32);
     let cn = x3_s(X3_SCN);
@@ -1927,7 +1927,7 @@ fn x3_keys(h: u64) -> u64 {
 // cut ends the block there, its rest back to the queue's head), and the
 // next import armed to write it. Nothing with TL_XE other than 3.
 // budget: fill 300 ns/tx with a warm cache, kernel 250 ns/tx (5 shared vCPUs, direction only)
-@refines(rx3_ref, rx3_abs) @span(parent, 32) fn x3_hot(parent: u64, ts_ms: u64) -> u64 {
+@refines(rx3_ref, rx3_abs) @span(parent, 32) fn x3_hot(parent: u64, ts_ms: Millis) -> u64 {
     x3_h = 0;
     x3_m = 0;
     x3_cut = 0;
@@ -1978,7 +1978,7 @@ fn x3_keys(h: u64) -> u64 {
         return 0;
     }
     let t0 = imp_now_us();
-    let ts = ts_ms / 1000;
+    let ts: u64 = ts_ms / 1000;
     let hf = imp_hf_at(ts);
     let fk = na_tempo(hf);
     if imp_px_w != 0 || imp_pa_on != 0 || fk < Fork.T12 || fk > Fork.T15 || gas_zone != 0 || hf >= 4294967296 {
@@ -3130,3 +3130,5 @@ fn x3_result() -> u64 {
     x4_print(1);
     return 0;
 }
+unitless x3_arm_off "disarms the next import (arm off): us is the microseconds the import waited and its result a status (0), not an offset";
+unitless x3_put_nonce "writes the hot segment's seen (nonce) entries: h is a transaction count and its result a status (0), neither one a nonce";

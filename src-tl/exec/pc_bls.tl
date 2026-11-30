@@ -10,7 +10,7 @@ var pcb_d1: [u8; 512] = "1000094908480797076407500738072807190712070506980692068
 var pcb_d2: [u8; 512] = "10001000092308840855083208120796078207700759074907400732072407170711070406990693068806830679067406700666066306590655065206490646064306400637063406320629062706240622062006180615061306110609060706060604060206000598059705950593059205900589058705860584058305820580057905780576057505740573057105700569056805670566056505630562056105600559055805570556055505540553055205520551055005490548054705460545054505440543054205410541054005390538053705370536053505350534053305320532053105300530052905280528052705260526052505240524";
 
 // MSM gas for k pairs: k * mul * discount(k) / 1000.
-@total @pre(k < 67108864) fn pc_bls_msm_gas(k: u64, g2: u64) -> u64 {
+@total @pre(k < 67108864) fn pc_bls_msm_gas(k: u64, g2: u64) -> Gas {
     if k < 1 {
         return 0;
     }
@@ -39,7 +39,7 @@ var pcb_d2: [u8; 512] = "1000100009230884085508320812079607820770075907490740073
 }
 
 // Gas of precompile n (0x0b..0x11) on len input bytes; saturates.
-@total @pre(len < 4294967296) fn pc_bls_gas(n: u64, len: u64) -> u64 {
+@total @pre(len < 4294967296) fn pc_bls_gas(n: u64, len: u64) -> Gas {
     if n == 11 {
         return 375;
     }
@@ -62,7 +62,7 @@ var pcb_d2: [u8; 512] = "1000100009230884085508320812079607820770075907490740073
 }
 
 // bls2537_init runs in exec_init (init.tl).
-@span(buf, len) fn pc_bls(n: u64, buf: u64, off: u64, len: u64) -> u64 {
+@span(buf, len) fn pc_bls(n: u64, buf: u64, off: Off, len: Len) -> u64 {
     // bls2537_call's bound (10^6 G1 MSM pairs): far past what any gas
     // limit pays for, so pc_call never gets here with more
     if len > 160000000 {
@@ -75,3 +75,4 @@ var pcb_d2: [u8; 512] = "1000100009230884085508320812079607820770075907490740073
     pc_out_len = k;
     return 0;
 }
+unitless pc_bls_gas.len "the input's byte length; the EIP-2537 formula multiplies its pair count (len / 384) by gas per pair, which the unit rules would read as a Len, so it stays plain";

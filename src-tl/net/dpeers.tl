@@ -139,7 +139,7 @@ var dw_lfd: u64;
 var dw_priv: [u8; 32];
 var dw_pub: [u8; 64];
 var dw_gen: [u8; 32];
-var dw_gtime: u64;
+var dw_gtime: Timestamp;
 var dw_net: u64;
 var dw_head: [u8; 32];
 var dw_headn: u64;
@@ -185,6 +185,7 @@ var dw_want: u64;
 @capacity(DW_WANT, drop) var dw_wn: u64;
 var dw_rtag: u64;
 var dw_rtime: u64;
+unitless dw_rtime "the address of the 8 * DW_RT-byte table of request send times (dw_rtimeb), not a time";
 var dw_rid: u64;
 var dw_rnd: [u8; 512];
 var dw_pfd: [u8; 160];
@@ -409,7 +410,7 @@ world dpeers_host { host: dw_have, dw_get, dw_tx, dw_live, dw_block_h, dw_block_
 }
 
 // dw_eq of n bytes of (a, an) and (b, bn); halts unless n fits both.
-@span(a, an, b, bn) fn dw_eqs(a: u64, an: u64, b: u64, bn: u64, n: u64) -> u64 {
+@span(a, an, b, bn) fn dw_eqs(a: u64, an: u64, b: u64, bn: Len, n: u64) -> u64 {
     if n > an || n > bn {
         rt_fatal(70);
         return 0;
@@ -436,7 +437,7 @@ world dpeers_host { host: dw_have, dw_get, dw_tx, dw_live, dw_block_h, dw_block_
 }
 
 // n bytes at byte off of dw_bld.
-@trusted("dw_bld maps DW_BLDN bytes (its declaration); off + n <= DW_BLDN is checked here; halts otherwise") @span(return, n) fn dw_bld_at(off: u64, n: u64) -> u64 {
+@trusted("dw_bld maps DW_BLDN bytes (its declaration); off + n <= DW_BLDN is checked here; halts otherwise") @span(return, n) fn dw_bld_at(off: Off, n: u64) -> u64 {
     if off > DW_BLDN || n > DW_BLDN - off {
         rt_fatal(70);
         return 0;
@@ -521,7 +522,7 @@ var dw_w_enode: [u8; 16] = "enode://";
 var dw_cp: u64;
 
 // dw_word at byte off of (s, n).
-@span(s, n, w, 8) fn dw_word_at(s: u64, n: u64, off: u64, w: u64) -> u64 {
+@span(s, n, w, 8) fn dw_word_at(s: u64, n: u64, off: Off, w: u64) -> u64 {
     if off > n {
         rt_fatal(70);
         return 0;
@@ -2539,4 +2540,7 @@ fn dw_poll(now: u64) -> u64 {
 }
 
 
+unitless dw_eq2.bn "b's mapped byte Len, kept u64: tl0c inlines dw_eq2 and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless dw_in_at.off "an Off into the slot's input buffer, kept u64: tl0c inlines dw_in_at and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless dw_out_at.off "an Off into the slot's output buffer, kept u64: tl0c inlines dw_out_at and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
 @deterministic;

@@ -35,6 +35,16 @@ const BE_PREVRANDAO = 104;  // 32 bytes (mix hash)
 const BE_PARENT_HASH = 136; // 32 bytes
 const BE_BEACON_ROOT = 168; // 32 bytes (parent beacon block root, zero if absent)
 const BE_SIZE = 200;
+// The env record's quantity fields (tl0c/units.tl): load64(env + BE_NUMBER) is a
+// BlockNum, a store there takes one, and so on.
+field BE_NUMBER: BlockNum;
+field BE_TIMESTAMP: Timestamp;
+field BE_MILLIS: Millis;
+field BE_GAS_LIMIT: Gas;
+field BE_BASE_FEE: GasPrice;
+field BE_GENERAL_GAS: Gas;
+field BE_SHARED_GAS: Gas;
+field BE_CHAIN_ID: ChainId;
 
 // --- sender recovery (lane node-tx) ---------------------------------------
 // Recovers the signer of tx (secp256k1, P256 or WebAuthn for 0x76 per its
@@ -53,13 +63,13 @@ const BE_SIZE = 200;
 // the tx is not includable (nonce, balance, gas limit), so the block is bad.
 var if_success: u64;
 var if_extra: u64;      // the block's header extra data (import.tl, before exec_block_end)
-var if_extra_len: u64;
-var if_epoch_len: u64;  // the chain's epoch length (the follower's E line; 0: 21600, presto)
+var if_extra_len: Len;
+var if_epoch_len: Len;  // the chain's epoch length (the follower's E line; 0: 21600, presto)
 var if_txquiet: u64;   // 1: exec_tx prints no TXG debug lines (replay)
 var if_nohist: u64;    // 1: commits file no history for older-block proofs (a replay with no RPC)
-var if_gas_used: u64;
+var if_gas_used: Gas;
 var if_logs: u64;
-var if_logs_len: u64;
+var if_logs_len: Len;
 // 0, or the receipt's tail the handler wrote with if_logs (node/handler.tl
 // hd_logs_build: import.tl imp_px_rt's layout, its bloom that list's), for
 // imp_receipt_put while if_logs is if_rtail + 267
@@ -90,6 +100,7 @@ var if_rtail: u64;
 // it to the committer with exec_par_fast(1); exec_par_trust(rec, n, env,
 // w, index, its bytes) takes a record on its index alone when it can.
 var if_root_here: u64; // 1: state roots only in this process (STATE_FILES=full with TL_FULL_R3=1: r3's producer, store/state_r3.tl): no build child
+unitless if_root_here "a 0/1 switch: state roots only in this process, not a root";
 var if_par_veto: u64;  // 1: every node read must happen in this process (trace capture; disk3's one-writer table): no workers, no build child
 
 
@@ -113,8 +124,8 @@ var if_par_veto: u64;  // 1: every node read must happen in this process (trace 
 // value; state goes through the state_* functions.
 var if_pc_success: u64;
 var if_pc_out: u64;
-var if_pc_out_len: u64;
-var if_pc_gas: u64;
+var if_pc_out_len: Len;
+var if_pc_gas: Gas;
 
 
 // TIP-1114 configurable accounts (T14 0xef marker): exec calls this for a
@@ -183,7 +194,7 @@ var if_bh_miss: u64;
 // Account of addr20: sets if_nonce and writes balance (32) to bal32 and the
 // code hash (32) to codehash32. A missing account reads as nonce 0, balance
 // 0, code hash keccak("").
-var if_nonce: u64;
+var if_nonce: Nonce;
 // The record the full state (store/state.tl) last wrote for
 // bk_state_set_account or bk_state_sstore, maybe stale: exec/par_ahead.tl
 // logs it as a hint the workers take only when it holds that key
@@ -232,7 +243,7 @@ var if_shint: u64;
 
 // Code for a code hash: sets if_code / if_code_len (arena).
 var if_code: u64;
-var if_code_len: u64;
+var if_code_len: Len;
 
 
 

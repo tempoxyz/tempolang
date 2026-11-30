@@ -1174,3 +1174,5 @@ const W_CDR = 93;
     return ((w_bitlen(a) & 511) + 7) / 8;
 }
 
+unitless w_from_be.off "a byte offset into buf; kept u64: seed/tlc inlines this small helper and binds a literal or const argument as an immediate only for a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless w_to_be.off "a byte offset into buf; kept u64: seed/tlc inlines this small helper and binds a literal or const argument as an immediate only for a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";

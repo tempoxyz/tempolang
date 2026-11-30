@@ -293,7 +293,7 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
 }
 
 // Big-endian byte index of active_indices element i inside its slot.
-@total fn v2_ai_off(i: u64) -> u64 {
+@total fn v2_ai_off(i: u64) -> Off {
     return 24 - 8 * (i % 4);
 }
 
@@ -313,7 +313,7 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
     return NP_OK;
 }
 
-@total fn v2_set_len(slot: u64, len: u64) -> u64 {
+@total fn v2_set_len(slot: u64, len: Len) -> u64 {
     let k = v2_w(2);
     let v = v2_w(3);
     np_u64_32(k, slot);
@@ -348,7 +348,7 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
 
 // Read-modify-write of nb bytes at big-endian index off of slot s32: the
 // low nb bytes of val, big-endian.
-@total @span(s32, 32) fn v2_put_packed(s32: u64, off: u64, nb: u64, val: u64) -> u64 {
+@total @span(s32, 32) fn v2_put_packed(s32: u64, off: Off, nb: u64, val: u64) -> u64 {
     let v = v2_w(7);
     let r = np_sload(v2_acct(), s32, v);
     if r != NP_OK {
@@ -1417,3 +1417,5 @@ var v2_acb: [u8; 32];     // its bytes (static: no allocation in the run phase)
     tlg_validator_config_v2_node_in_height = np_bn;
     return v2_abi(caller20, inp, n);
 }
+
+unitless v2_set_len "an NP_* status of the store; its len is typed Len";
