@@ -2080,8 +2080,13 @@ var vt_n_rxhit: u64;
 
 // An entry's mapping: the most a block keeps (n * 64 + u + 8 with n <=
 // IMP_MAX_TX, u <= IMP_KEPT_CAP: 2 * IMP_KEPT_REC + IMP_KEPT_CAP + 8),
-// mapped once (its pages are touched only as used).
+// mapped once (its pages are touched only as used). A validator with an
+// RPC faults in each one's first VT_RXPOP bytes at start (vt_rx_init): a block of PR_MAXTX (32,768) transactions keeping 64
+// bytes and up to 448 log bytes each (a TIP-20 transfer's two logs take
+// about 320), so vt_rx_save copies into pages already present; a heavier
+// block's tail faults as before.
 const VT_RXCAP = 71303176;
+const VT_RXPOP = 16777216;
 @trusted("vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init and vt_rx_save, to nd_mmap(VT_RXCAP) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e]") @span(return, k) fn vtx_rxm(e: u64, off: u64, k: u64) -> u64 {
     if e >= VT_RXN || vt_rx_mem[e] == 0 || off > vt_rx_cap[e] || k > vt_rx_cap[e] - off { rt_fatal(70); return 0; }
     return vt_rx_mem[e] + off;
@@ -2094,6 +2099,29 @@ const VT_RXCAP = 71303176;
         return rlp_copy_from(dst, n, 0, src, sn, 0, n);
     }
     return xj_copy(dst, mem_sl(src, sn, 0, n), n);
+}
+
+// The entries vt_init mapped, their first VT_RXPOP bytes faulted in
+// (node/hex.tl nd_populate) before the validator's long-lived forks
+// (node/val_glue.tl node_start, before its front workers): 64 MiB. They are
+// MADV_WIPEONFORK (nd_wipeonfork): a child forked later (a front worker,
+// admission, r3's workers) gets them zero-filled rather than shared
+// copy-on-write, so this process's writes never copy a page; a forked
+// build (node/propose.tl pr_fx_child) writes and reads only the entry its
+// own pr_seal saves.
+fn vt_rx_init() -> u64 {
+    if VT_RX == 0 || vt_wants_receipts() == 0 {
+        return 0;
+    }
+    let e = 0;
+    while e < VT_RXN fuel VT_RXN {
+        if vt_rx_mem[e] != 0 && vt_rx_cap[e] >= VT_RXPOP {
+            nd_wipeonfork(vt_rx_mem[e], vt_rx_cap[e]);
+            nd_populate(vt_rx_mem[e], VT_RXPOP);
+        }
+        e = e + 1;
+    }
+    return 0;
 }
 
 fn vt_rx_save(d32: u64, reached: u64) -> u64 {

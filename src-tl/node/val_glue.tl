@@ -1717,7 +1717,10 @@ fn node_start(gen: u64) -> u64 {
     // TL_SPLITVAL (default 1): admission in a process of its own (node/spv.tl),
     // forked before the recovery workers so each process has its own
     // the RPC's front workers and the metrics process (node/val_harness.tl)
-    // (vr_listen bit 33: after J, so its listener is in their set)
+    // (vr_listen bit 33: after J, so its listener is in their set);
+    // first the RPC's receipt entries, faulted in before any of these
+    // forks (node/voter.tl vt_rx_init)
+    vt_rx_init();
     if FW_XE == 1 {
         // xe's intake (STATE_FILES=xe): its front workers start after its
         // rings (src-tl/xe/xe_in.tl xin_listen)
