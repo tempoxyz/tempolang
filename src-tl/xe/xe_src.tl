@@ -439,6 +439,41 @@ var xsv_v0_w: [u8; 32];
     return 0;
 }
 
+// The replay hash and seen key of record x (fed from the mempool by the v0
+// feed: XR_POS its ring position) from the recovery worker's job of that
+// entry (node/propose.tl rcw_cls: an expiring nonce's replay hash at
+// RCW_A_H, its seen slot keccak256(replay || HD_SEEN) at RCW_A_XS), when
+// the job classified exactly this transaction (its hash and sender) under
+// fork hf: 1 copied into XR_REPLAY and XR_SEEN, else 0 (x3_prep hashes
+// them itself).
+var xsv_n_rs: u64;           // records whose replay hash and seen key came from a job
+@span(x, XR_SZ) fn xsv_v0_rs(x: u64, hf: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            return 0;
+        }
+    }
+    let q = load64(x + XR_POS);
+    if q < mp_head || q >= mp_tail {
+        return 0;
+    }
+    let s = mp_slot(q);
+    if rcw_state(s) != 1 || rcw_res == 0 {
+        return 0;
+    }
+    let j = rcw_job(rcw_rp);
+    if load64(j + RCW_C_HF) != wadd(hf, 1) || load64(j + RCW_A_ON) != 1 || load64(j + 168) != PR_N_EXP {
+        return 0;
+    }
+    if mem_eq(j + 96, x + XR_HASH, 32) == 0 || mem_eq(j + 32, x + XR_SENDER, 20) == 0 {
+        return 0;
+    }
+    mem_copy(x + XR_REPLAY, j + RCW_A_H, 32);
+    mem_copy(x + XR_SEEN, j + RCW_A_XS, 32);
+    xsv_n_rs = wadd(xsv_n_rs, 1);
+    return 1;
+}
+
 // Mempool slot s (ring position q) into a new ref: 1 queued, 0 not taken
 // (over XSV_RAWC bytes), 2 no free ref.
 fn xsv_v0_take(q: u64, s: u64) -> u64 {

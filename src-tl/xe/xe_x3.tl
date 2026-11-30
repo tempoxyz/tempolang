@@ -391,6 +391,7 @@ var x3_sref: [u64; 256];
 var x3_spn: [u64; 256];            // the signing payload's length, 0: nothing to hash
 var x3_spar: [u64; 256];
 var x3_sq: [u64; 256];             // the recovery's queue position
+var x3_srs: [u64; 256];            // 1: the replay hash and seen key came with the record (xsv_v0_rs)
 var x3_sadm: [u64; 256];           // 1: admission completed the record (x3_adm): only its indexes and columns are due
 
 // Record x completed by xe's admission (TL_XE_SRC=1, src-tl/xe/xe_in.tl:
@@ -657,13 +658,23 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
             j4 = j4 + 1;
         }
     }
-    // pass 4: replay hashes, then seen keys
+    // pass 4: replay hashes, then seen keys, except where a recovery
+    // worker's job already holds both (xe_src.tl xsv_v0_rs)
+    let j4b = 0;
+    while j4b < c && j4b < XE_KB fuel XE_KB {
+        x3_srs[j4b] = 0;
+        let x4b = xe_src_rec(x3_sref[j4b]);
+        if x3_spn[j4b] != 0 && (xr_flags(x4b) & XR_F_SENDER) != 0 {
+            x3_srs[j4b] = xsv_v0_rs(x4b, hf);
+        }
+        j4b = j4b + 1;
+    }
     m = 0;
     let j5 = 0;
     while j5 < c && j5 < XE_KB fuel XE_KB {
         let x5 = xe_src_rec(x3_sref[j5]);
         let pn = x3_spn[j5];
-        if pn != 0 && (xr_flags(x5) & XR_F_SENDER) != 0 && pn <= XFE_PBS - 20 && m < XE_KB {
+        if pn != 0 && x3_srs[j5] == 0 && (xr_flags(x5) & XR_F_SENDER) != 0 && pn <= XFE_PBS - 20 && m < XE_KB {
             let pb = x3_stpb(j5);
             hd_copy(mem_sl(pb, XFE_PBS, pn, 20), mem_sl(x5, XR_SZ, XR_SENDER, 20), 20);
             xe_kput(m, pb, pn + 20, x5 + XR_REPLAY);
@@ -676,7 +687,7 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
     let j6 = 0;
     while j6 < c && j6 < XE_KB fuel XE_KB {
         let x6 = xe_src_rec(x3_sref[j6]);
-        if x3_spn[j6] != 0 && (xr_flags(x6) & XR_F_SENDER) != 0 && m < XE_KB {
+        if x3_spn[j6] != 0 && x3_srs[j6] == 0 && (xr_flags(x6) & XR_F_SENDER) != 0 && m < XE_KB {
             let sl6 = x3_stsl(j6);
             hd_copy(mem_sl(sl6, XFE_SLS, XFS_SEEN, 32), x6 + XR_REPLAY, 32);
             hd_u64_32(mem_sl(sl6, XFE_SLS, XFS_SEEN + 32, 32), HD_SEEN);
@@ -2994,7 +3005,7 @@ fn x3_done(exe: u64) -> u64 {
 
 // ---- counters ----------------------------------------------------------------------
 
-var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us ";
+var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us x3_rs ";
 
 // Word k of x3_w, then "=" v.
 fn x3_kv(k: u64, v: u64) -> u64 {
@@ -3059,6 +3070,7 @@ fn x3_summary() -> u64 {
     x3_kv(24, x3_l_r3s);
     x3_kv(25, x3_l_r3w);
     x3_kv(26, pr_stg[PR_G_ROOT]);
+    x3_kv(27, xsv_n_rs);            // records whose replay hash and seen key a recovery worker gave (xe_src.tl xsv_v0_rs)
     x3_wprint(0);
     x4_print(0);
     return 0;
