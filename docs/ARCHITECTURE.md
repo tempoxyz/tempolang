@@ -1838,6 +1838,29 @@ that size (a term of the follower's bound, not 2^47 bytes). tests/safety
 ok_mem_phase3 and reject_mem_transient (a return between the mapping and
 its unmap: 212) pin the rules.
 
+Two more default-on pieces, and the claims they allow:
+
+- an or-zero first-use statement: "if G == 0 { G = W(...); }" as the
+  block's only statement, W a wrapper that maps one region of its first
+  parameter's bytes and returns it, or 0 when the mapping fails (a
+  @trusted wrapper's literal returns; wrappers of wrappers too: nd_shm,
+  nd_map). It runs only while G is 0 and maps nothing when it leaves G
+  0, so it neither resets G nor maps twice: the block maps once, and G's
+  other assignments may be such statements (node/state_disk3.tl d3h_init's
+  hot lane, 4.4e16 bytes of disk3's bound as once per F line;
+  drivers/node_follow.tl ys_eb). tests/safety ok_mem_orzero, and
+  reject_mem_orzero (a second mapping in the block: 212);
+- @mem_fill on a global array (BSS, counted whole in the data segment):
+  its bytes leave the data segment ("mem resident R maps M data D", D
+  the data segment without the claimed arrays) and its resident form
+  joins the maps terms; scripts/mem-config.sh takes D for the data
+  segment. store/r3.tl claims r3_pw, the 16 GiB node pool, by r3_top, the
+  bump, now @mem_input("r3_units") (128 bytes a unit and the 64 MiB the
+  allocator populates ahead): the validator's resident data segment is
+  4.2 GB, disk3's 1.5 GB, of 21.4 and 18.7. node/rpc.tl claims rs_mem
+  (RS_MAX, 64 GiB mapped) by rs_cap, the rpc_ring input: rs_alloc keeps
+  every record below it. tests/safety ok_mem_fill_array.
+
 Arena regrowth (215, default on, every function): a high-water block that
 replaces an arena buffer (`if CAP < n ... { BUF = ALLOC(c); CAP = c; }`,
 ALLOC arena_alloc or a wrapper of it that never returns 0) must set CAP to
@@ -1869,7 +1892,7 @@ Memory ratchet: mem_node_bounded >= 5 builds (of the node builds, follower lite 
 
 Memory ratchet: mem_escapes <= 6 annotations (@mem_once and @mem_grow in src-tl outside the tests: fpx_init and pax_init, and the four arena regrowths 215 found; it only falls).
 
-Memory ratchet: mem_resident >= 4 mappings (the node builds' fixed mappings counted at their fill counter's capacity: @mem_fill claims that hold, "mem fill ... form" lines; disk3's v3t_aslab, v3t_sslab, v3t_aix and v3t_six at the first count; it only rises).
+Memory ratchet: mem_resident >= 11 mappings (the node builds' fixed mappings counted at their fill counter's capacity: @mem_fill claims that hold, "mem fill ... form" lines; disk3's v3t_aslab, v3t_sslab, v3t_aix and v3t_six at the first count; 11 with phase 3's r3_pw (a global array, in the validator and disk3) and rs_mem (in all five); it only rises).
 
 #### Checks on by default
 

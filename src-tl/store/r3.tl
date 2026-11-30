@@ -134,8 +134,11 @@ const R3_W_LD = 97;       // its slots loaded
 const R3_W_BD = 98;       // a root block's v2 bucket depth + 1 (0: not asked yet; r3p_depth)
 const R3_NONE = 255;
 
-var r3_pw: [u64; 2147483648];
-@range(134217728) var r3_top: u64;
+// The pool's touched pages: the units below the bump (r3_top, the memory
+// bound's "r3_units" input) and the populate window r3_alloc faults ahead
+// (two 32 MiB steps), plus the 16 ids below the bump's start.
+@mem_fill(r3_top, 128, 67110912, "every pool word r3 reads or writes is in a node id below r3_top (r3_alloc's bump; r3_free's list holds ids it handed out), or in the window r3_alloc populates ahead of the bump") var r3_pw: [u64; 2147483648];
+@range(134217728) @mem_input("r3_units") var r3_top: u64;
 var r3_frl: [u64; 8];     // free nodes of u units (1..7: leaves and stubs, long leaves, branches of 3..6, root blocks), linked through w1
 var r3_live: u64;         // units in use
 var r3_nk: [u64; 8];      // live nodes by kind (r3_wstat 17 + kind - 1)

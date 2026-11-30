@@ -17,7 +17,9 @@
 # of 27.6 GB mapped). With the data segment (18.8 GB, r3_pw's 16 GiB pool
 # counted whole) that is over 24 GiB: the configuration cannot be proven
 # to fit, the slot entries the largest input term; the rest of the bound
-# is finite but far above the cap.
+# is finite but far above the cap. r3's node pool (r3_pw, claimed by its
+# bump r3_top) counts at r3_units' range, 2^27 units of 128 bytes (17.2
+# GB, then the largest term): no run measured X2's r3 pool.
 # usage: tests/mem/run.sh   ($TL0C: the compiler, default seed/tlc)
 set -u
 TL0C=${TL0C:-$PWD/seed/tlc}
@@ -38,7 +40,7 @@ if [ $c = 3 ] || [ $c = 0 ] || { [ $c = 1 ] && grep -q '^over: the bound is ' "$
 export C0_OUT=$T/xd3
 STATE_FILES=xe XE_COLD=disk3 sh scripts/node-devnet/build-validator.sh "$PWD/tests/node/check0/run.sh" "$T/b3" > /dev/null 2>&1
 "$TL0C" mem0 < "$T/xd3.tl" > "$T/xd3.mem" 2>&1 || :
-sh scripts/mem-config.sh "$T/xd3.mem" $cap TL_V3_RT_MIB=4096 rpc_ring=6442450944 > "$T/75" 2>&1
+sh scripts/mem-config.sh "$T/xd3.mem" $cap TL_V3_RT_MIB=4096 rpc_ring=6442450944 r3_units=134217728 > "$T/75" 2>&1
 c=$?
-if [ $c = 1 ] && grep -q '^fill v3t_sslab 8120176639 ' "$T/75" && grep -q '^over: .*largest: maps v3t_smaxn' "$T/75"; then echo "PASS mem/xe_d3_75g ($(grep '^fill v3t_sslab' "$T/75"); $(grep '^over' "$T/75"))"; else echo "FAIL mem/xe_d3_75g: exit $c: $(tail -n 1 "$T/75")"; f=1; fi
+if [ $c = 1 ] && grep -q '^fill v3t_sslab 8120176639 ' "$T/75" && grep -Eq '^over: .*largest: maps (v3t_smaxn|r3_units)' "$T/75"; then echo "PASS mem/xe_d3_75g ($(grep '^fill v3t_sslab' "$T/75"); $(grep '^over' "$T/75"))"; else echo "FAIL mem/xe_d3_75g: exit $c: $(tail -n 1 "$T/75")"; f=1; fi
 exit $f

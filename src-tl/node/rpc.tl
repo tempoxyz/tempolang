@@ -43,7 +43,7 @@ const RS_NONE = 18446744073709551615;
 const RS_F_RCPT = 1;         // receipts recorded (executed)
 const RS_F_ROOTS = 2;        // receipts, bloom and state roots matched
 
-var rs_mem: u64;
+@mem_fill(rs_cap, 1, 0, "rs_alloc hands out ring offsets below rs_cap (a record that would pass it wraps to 0) and every read of rs_mem is at an offset it recorded: rs_mem is touched below rs_cap of its RS_MAX bytes") var rs_mem: u64;
 @mem_input("rpc_ring") var rs_cap: u64;             // ring bytes (RS_CAP unless the H line names a size; at most RS_MAX)
 var rs_head_off: Off;        // next write offset
 var rs_num: [u64; RS_SLOTS]; // number + 1 of the record in the slot, 0 empty
