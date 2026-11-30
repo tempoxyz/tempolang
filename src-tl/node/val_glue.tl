@@ -1542,6 +1542,10 @@ fn node_start(gen: u64) -> u64 {
         bs_wstart();
     }
     vg_tr_init();
+    // the buffers first used later, mapped now (static allocation:
+    // node/voter.tl vt_init)
+    vt_init();
+    imp_bm_once();
     vg_par_default();
     tempo_schemas();
     // the transport's ChaCha20-Poly1305 on generated code (crypto/chacha_jit.tl)

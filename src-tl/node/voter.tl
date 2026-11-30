@@ -281,7 +281,7 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 
 @total fn vtx_imp_seal(blk: u64) -> u64 { return imp_seal(blk); }
 // Slot i's block (vt_raw / vt_len) as a span of its n bytes.
-@trusted("vt_raw[i] / vt_cap[i] are assigned together only in vt_keep_slot, to nd_alloc(n + 64) / n + 64 (an arena block; the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i]") @span(return, n) fn vt_rawb(i: u64, n: u64) -> u64 {
+@trusted("vt_raw[i] / vt_cap[i] are assigned together only in vt_init, to nd_mmap(VT_SLOTB) / VT_SLOTB (never unmapped), and in vt_keep_slot, to nd_alloc(c) / c (an arena block; the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i]") @span(return, n) fn vt_rawb(i: u64, n: u64) -> u64 {
     if i >= VT_N || vt_raw[i] == 0 || n != vt_len[i] || n > vt_cap[i] {
         rt_fatal(70);
         return 0;
@@ -310,11 +310,39 @@ fn vtx_pl(i: u64) -> u64 {
     return pl[i];
 }
 
+// Every block buffer is mapped here, once, at its limit (static
+// allocation, as TigerBeetle's: sized at start-up, nothing allocated once
+// the node runs): each slot's VT_SLOTB bytes, the finalized tip's, and the
+// receipts ring's VT_RXN entries (vt_rx_save). The mappings are lazy, so a
+// buffer's pages are touched only as far as its largest block. The growth
+// paths in vt_keep_slot, vt_keep_tip and vt_rx_save stay for a block past
+// the limit (none decodes: node/vectors.tl RAW_CAP).
+const VT_SLOTB = 134217728;     // a block's bytes at most (node/vectors.tl RAW_CAP)
 @once fn vt_init() -> u64 {
     if vt_ready == 1 {
         return 0;
     }
     vt_ts = nd_alloc(16);
+    let s = 0;
+    while s < VT_N fuel VT_N {
+        if vt_cap[s] < VT_SLOTB {
+            vt_raw[s] = nd_mmap(VT_SLOTB);
+            vt_cap[s] = VT_SLOTB;
+        }
+        s = s + 1;
+    }
+    if vt_tip_cap < VT_SLOTB {
+        vt_tip_raw = nd_mmap(VT_SLOTB);
+        vt_tip_cap = VT_SLOTB;
+    }
+    let e = 0;
+    while e < VT_RXN fuel VT_RXN {
+        if vt_rx_cap[e] < VT_RXCAP {
+            vt_rx_mem[e] = nd_mmap(VT_RXCAP);
+            vt_rx_cap[e] = VT_RXCAP;
+        }
+        e = e + 1;
+    }
     vt_ready = 1;
     return 0;
 }
@@ -2064,7 +2092,7 @@ var vt_n_rxhit: u64;
 // IMP_MAX_TX, u <= IMP_KEPT_CAP: 2 * IMP_KEPT_REC + IMP_KEPT_CAP + 8),
 // mapped once (its pages are touched only as used).
 const VT_RXCAP = 71303176;
-@trusted("vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_rx_save, to nd_mmap(cap) / cap, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e]") @span(return, k) fn vtx_rxm(e: u64, off: u64, k: u64) -> u64 {
+@trusted("vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init and vt_rx_save, to nd_mmap(VT_RXCAP) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e]") @span(return, k) fn vtx_rxm(e: u64, off: u64, k: u64) -> u64 {
     if e >= VT_RXN || vt_rx_mem[e] == 0 || off > vt_rx_cap[e] || k > vt_rx_cap[e] - off { rt_fatal(70); return 0; }
     return vt_rx_mem[e] + off;
 }
