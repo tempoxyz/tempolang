@@ -17,6 +17,7 @@ tl0c/capck.tl
 tl0c/effects.tl
 tl0c/cost.tl
 tl0c/det.tl
+tl0c/tick.tl
 tl0c/after.tl
 tl0c/ensures.tl
 tl0c/checked.tl

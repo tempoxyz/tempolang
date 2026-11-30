@@ -181,7 +181,7 @@ fn fw_nofile() -> u64 {
 
 // epoll(7): op 0 waits for at most n events into ev (12 bytes each: u32
 // events, u64 data, packed), else epoll_ctl of fd with the event at ev.
-@trusted("epoll_wait(2) of at most n 12-byte events into ev (op 0), else epoll_ctl(2) of fd with the 12-byte event at ev (n >= 1): the kernel touches no other memory") @span(ev, n * 12) fn fw_ep(ep: u64, op: u64, fd: u64, ev: u64, n: u64, ms: u64) -> u64 { if n == 0 { return wsub(0, 22); } if op == 0 { return syscall6(232, ep, ev, n, ms, 0, 0); } return syscall6(233, ep, op, fd, ev, 0, 0); }
+@blocks(ms) @trusted("epoll_wait(2) of at most n 12-byte events into ev (op 0), else epoll_ctl(2) of fd with the 12-byte event at ev (n >= 1): the kernel touches no other memory") @span(ev, n * 12) fn fw_ep(ep: u64, op: u64, fd: u64, ev: u64, n: u64, ms: u64) -> u64 { if n == 0 { return wsub(0, 22); } if op == 0 { return syscall6(232, ep, ev, n, ms, 0, 0); } return syscall6(233, ep, op, fd, ev, 0, 0); }
 
 // A request body p..p+n through node/rpc.tl (rpc_ws.tl's forwarder) in a
 // front worker: ph 1 stages its eth_sendRawTransaction calls into the ring
@@ -258,16 +258,16 @@ var fw_sb: u64;              // the stash
 var fw_sbn: u64;             // stash bytes used
 var fw_sblive: u64;          // stashed answers not yet written
 var fw_free: [u64; 2048];    // free connection slots
-@capacity(FW_CN, drop) var fw_fn: u64;
+@capacity(FW_CN, drop, 16384) var fw_fn: u64;
 var fw_nconn: u64;
 var fw_act: [u64; 2048];     // connections to step
-@capacity(FW_CN, drop) var fw_actn: u64;
+@capacity(FW_CN, drop, 16384) var fw_actn: u64;
 var fw_dirty: [u64; 2048];   // connections with answer bytes to send
-@capacity(FW_CN, drop) var fw_dn: u64;
+@capacity(FW_CN, drop, 16384) var fw_dn: u64;
 var fw_hc: [u64; 4096];      // staged requests in post order: connection,
 var fw_he: [u64; 4096];      // and the ring position past its entries
 var fw_hh: u64;
-@capacity(RFR_N, drop) var fw_hn: u64;
+@capacity(RFR_N, drop, 131072) var fw_hn: u64;
 var fw_ans: [u8; 4096];      // per ring entry: answered (or abandoned)
 var fw_cur: u64;             // the next ring position to stage
 var fw_cons: u64;            // ring positions below this are free again

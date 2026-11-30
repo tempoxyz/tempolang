@@ -920,7 +920,7 @@ var sfh_rs: [u64; SFH_N];       // its first record (in sfh_w's count)
 var sfh_rn: [u64; SFH_N];
 var sfh_top: u64;              // number + 1 of the last block filed
 @range(SFH_N - 1) var sfh_chain: [u64; SFH_N];    // sfh_goto's cells, newest first
-@capacity(SFH_N, full) var sfh_cn: u64;
+@capacity(SFH_N, full, 524288) var sfh_cn: u64;
 var sfh_pos: u64;              // 1 while positioned at an older block
 var sfh_blocks: u64;           // blocks filed (stats)
 var sfh_pc: u64;               // store/state.tl st_ahead's chunk of the ring (TL_NOCOW)

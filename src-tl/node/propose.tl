@@ -290,7 +290,7 @@ var pr_lv: [u64; PR_LMAX];         // the next nonce the block takes
 var pr_lcur: [u64; PR_LMAX];       // its next entry (the heap's)
 var pr_lact: [u64; PR_LMAX];       // the lanes holding entries
 var pr_nact: u64;
-@capacity(PR_LMAX, drop) var pr_nl: u64;                    // lanes in use
+@capacity(PR_LMAX, drop, 16777216) var pr_nl: u64;                    // lanes in use
 var pr_lhf: u64;                   // the fork + 1 the linked entries were classified under
 var pr_eln: [u64; MP_N];           // per entry: its lane + 1 (0: not linked)
 var pr_enx: [u64; MP_N];
@@ -1062,7 +1062,7 @@ fn pr_cls_nhead(t: u64, s: u64, hf: u64, h32: u64) -> u64 {
 var pr_dfr_on: u64;
 var pr_dq_s: [u64; 256];
 var pr_dq_p: [u64; 256];
-@capacity(256, drop) var pr_dqn: u64;
+@capacity(256, drop, 8192) var pr_dqn: u64;
 var vt_n_dfr: u64;                 // senders recovered in such batches
 
 fn pr_dresolve(hf: u64) -> u64 {

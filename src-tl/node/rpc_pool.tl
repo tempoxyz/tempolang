@@ -77,7 +77,7 @@ var pl_bcap: [u64; PL_N];          // and its capacity
 var pl_hash: u64;                  // PL_N x 32
 var pl_from: u64;                  // PL_N x 32 (20 used)
 var pl_nk: u64;                    // PL_N x 32: the nonce key (zero for the account nonce)
-@capacity(PL_N, fatal) var pl_count: u64;   // used slots; pl_put exits when all PL_N are
+@capacity(PL_N, fatal, 33554432) var pl_count: u64;   // used slots; pl_put exits when all PL_N are
 var pl_seqn: u64;
 var pl_buf: u64;                   // PL_BUFCAP: the request's bytes
 var pl_txb: u64;                   // PL_BUFCAP + 32: the decode form
@@ -1212,14 +1212,14 @@ var pl_aq: [u64; PL_N];            // on a sender's first entry: its queued entr
 var pl_gen: [u64; PL_N];           // the block pass that last classified it
 var pl_tsn: [u64; PL_N];           // that pass's state nonce for it
 var pl_fr: [u64; PL_N];            // free slots
-@capacity(PL_N, drop) var pl_nfr: u64;
+@capacity(PL_N, drop, 1048576) var pl_nfr: u64;
 var pl_nexp: u64;                  // expiring-nonce entries
 var pl_blk: u64;                   // block passes
 var pl_bf: u64;                    // the head's base fee
 var pl_bfset: u64;                 // 1 + the base fee the subpools were last set at
 var pl_vsn: u64;                   // pl_validate: the sender's state nonce
 var pl_nl: [u64; PL_N];            // entries that turned pending, to announce
-@capacity(PL_N, drop) var pl_nln: u64;
+@capacity(PL_N, drop, 1048576) var pl_nln: u64;
 var pl_gsp: [u64; PL_N];           // 1: handed to pl_sink_add as new once
 var pl_n_gknown: u64;              // a peer's transaction the pool held: refused before its sender's recovery
 var pl_n_gfull: u64;               // peers' transactions refused: the pool full

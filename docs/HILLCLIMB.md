@@ -1928,3 +1928,231 @@ and a fixed point.
   errors); latent corruption is an option that finds the expected double
   vote. The full node (execution, state, the resolver) is not in it.
 - rpc_pool.tl is keyed but not a root (still @legacy).
+
+
+## Implemented: bounded queues
+
+Status: on main. tl0c/tick.tl (a pass of its own; hooks: two lines in
+capck.tl's cy_attr and cy_store, one in cy_check, the attribute dispatch
+and three calls in safety.tl, one call in compile.tl, the two read-only
+accessors ic_bound and ic_trips at the end of cost.tl, agreed with lane 1).
+Errors 220-223. No @trusted, no @legacy; all 70-odd new functions are
+@total or checked by default, and check0 over tlc.files reports violations
+0 with the same 13 unproven sites as before.
+
+Syntax. A fill counter's @capacity takes a third argument, the queue's
+byte budget, and the policy words take aliases:
+
+    @capacity(PL_N, fatal, 33554432) var pl_count: u64;
+    @capacity(QN, reject, QB) var q_n: u64;     // reject = full
+    @bytes(q_n) var q_used: u64;                 // heap bytes q's entries own
+
+| word | is | enforced as |
+|---|---|---|
+| reject (full) | the push reports full to its caller | the inserting function is @must (74, then 64 at a caller that drops it) |
+| drop_newest (drop) | the new item is shed | nothing more |
+| drop_oldest (evict) | a ring drops its oldest record | the function evicts (x = x - ..) |
+| backpressure | the producer keeps the item, its caller sees full | as reject |
+| fatal, trusted | as before | as before |
+
+Inference instead of annotation: the queue's storage is every global array
+some code indexes with the counter itself (q_v[q_n]), plus every array of
+the counter's file declared [T; N] with the same const (or a literal of 64
+or more equal to N), each array counted for one queue. Arrays the program
+maps at run time (nd_mmap, arena_alloc) are not seen; a queue whose
+entries own heap bytes declares a @bytes counter.
+
+| error | meaning |
+|---|---|
+| 220 | the queue's inferred storage is over its byte budget |
+| 221 | an increment of a @bytes counter (x = x + e) without a guard before it: an if whose condition is x + e > K, x > K - e or e > K - x (or >=), K a const at most the room the budget leaves after the static storage, alone or as an operand of a top-level ||, whose block returns; any other store must be proven within the room (73's rule) |
+| 222 | a @bytes increment whose function does not carry out the queue's policy (74's rule) |
+| 223 | @bytes naming no @capacity counter with a budget, @bytes beside @capacity, a budget const not declared |
+
+tlc check0 prints, in a program that uses any of this lane's attributes,
+one line per queue, "queue <name> line L entries N policy P bytes S budget
+B|none", and a summary "queues Q budgeted K over O byte_counters C ticks T
+drains D blocks W stage_roots R waits X".
+
+Applied to the node (scripts/node-devnet/build-validator.sh: 75 queues; the
+follower 68). Budgets added to the 23 the task names or that hold static
+storage, each at its inferred bytes rounded up: the RPC pool (pl_count
+30,408,704 bytes in 32 MiB, its free lists pl_nfr and pl_nln 1 MiB each),
+the RPC block ring's FIFO (rs_fifo_n, 2,621,440 in 4 MiB), the vote table
+(vt_used 16,896 in 32 KiB), consensus finalizations and certificates
+(sx_fin_n 3,072 in 4 KiB, cct_qn 256 in 512), DKG selections (oc_nsel),
+signature recovery (srq_n 4 KiB), devp2p announcements and targets (dw_an,
+dw_nt), the RPC front workers' tables (fw_hn, fw_fn, fw_dn, fw_actn),
+overrides (ro_n, ro_bh_n), proposal lanes (pr_nl 10,485,840 in 16 MiB,
+pr_dqn), import's queues (imp_pon, imp_sqn), the full state's chain cache
+(sfh_cn) and json.tl's names (j_nk). Those without a budget, with the
+reason the report shows:
+
+- no @capacity counter at all: the mempool (a head/tail ring, mp_head,
+  mp_tail, mp_live), the resolver's want table (rv_st[RV_W], a fixed slot
+  table) and its local queue (rv_lqh/rv_lqt ring), the WebSocket park
+  table (rw_kind[RW_SUBS]) and its buffers (rw_buf, rw_asm: RW_N x 1 MiB
+  each, mapped at run time), the gossip peers (vg_g_keys, mapped);
+- storage mapped at run time, so 0 static bytes: rfr_ns (the RPC workers'
+  staging ring), vg_g_n, vg_iq_np, dw_wn and the exec/state tables (st_*,
+  tr_*, mm_*, px_*), whose sizes are their mappings';
+- per-entry heap: the RPC pool keeps a longer transaction in pl_big[i], a
+  buffer of its own allocated when the slot's buffer is shorter (n + 64
+  bytes, up to PL_MAXIN + 64); the old buffer is not reused, so the bytes a
+  slot has held only grow, and nothing bounds their sum statically (the
+  pool's byte caps TL_POOL_PENDING_MB / TL_POOL_QUEUED_MB count live
+  entries, and are not clamped). The mempool's mp_raw[s] does the same.
+  These want a @bytes counter and a buffer free list; reported, not changed
+  here.
+
+Every production ELF is byte-identical (the budgets are analysis only).
+
+## Implemented: tick
+
+Status: on main, same pass. Errors 224-227.
+
+    @tick(8192) fn sq_tick(..) -> u64 { .. }       // one turn of an event loop
+    @drain(QUOTA) fn drain_some() -> u64 {         // at most QUOTA a turn
+        let k = 0;
+        while k < QUOTA fuel QUOTA {
+            if q_take() == 0 { break; }
+            k = k + 1;
+        }
+        return k;
+    }
+
+| error | meaning |
+|---|---|
+| 224 | the root's constant @insns bound (cost.tl ic_bound, what an @insns budget is compared with) is above B |
+| 225 | the root has no bound |
+| 226 | a loop in a function the root reaches (calls, not @event callees) pops a @capacity queue (x = x - .. on the counter, in the loop or a callee at any depth) outside a @drain(Q) function: a drain until empty |
+| 227 | in a @drain(Q) function, such a loop whose proven trip bound (cost.tl ic_trips, from safety.tl's real walks) is above Q or missing |
+
+A loop that only reads a counter (for i < q_n) is a full sweep of a fixed
+table: accepted, its cost is charged by the bound (224). A per-event walk
+of a buffer is charged events x buffer by the bound itself
+(reject_tick_over). Calls through a pointer are not followed (the node's
+run generated crypto code). Rings (head/tail positions) are not queues to
+226 yet: only @capacity counters pop.
+
+Tests: tests/safety ok_tick (runs, exit 0) and reject_tick_over (224),
+reject_tick_unbounded (225), reject_tick_drain (226), reject_tick_drain_nested
+(226 two calls down), reject_tick_quota (227), reject_tick_attr_tick and
+_drain (60). Past bugs as bugrev cases on that reduction (test= cases on
+tests/safety/ok_tick.tl):
+
+- bugrev/tick_drain_50: #50's drain until empty (the loop bounded by the
+  queue's capacity, not the quota): 227.
+- bugrev/tick_writeback_214: #214's whole-table walk per entry taken: 224.
+
+The node's own versions are blocked on bounds: the validator's turn
+(drivers/sx_validator.tl main's loop body; sx_on_vote/cert/block/timeout
+call JIT code without @jit, "unbounded call2 in xj_copy") and the
+per-transaction write-back (tp_write_back: "unbounded size n of
+keccak256") have no instruction bound, so @tick there is 225 on the fixed
+tree; bugrev/local_drain_fuel (65) and bugrev/write_back_all_214 (90) keep
+the node's.
+
+Applied to the node: @tick(8192) on net/sxres.tl sq_tick (bound 7,282) and
+@tick(2048) on sq_on_resp (1,070), the resolver's turn and its response
+handler: both hold, no loop pops a queue. A trial @tick on 14 more roots
+(not landed) gives:
+
+| root | bound |
+|---|---|
+| sx_on_block, sx_on_timeout, cct_drain, vd_seed_drain | none: call2 into JIT pages without @jit |
+| mp_poll | none: its print path passes 2^62 |
+| pl_evict, pl_trim | none: loops bounded by the pool's runtime caps |
+| rv_tick | 34,394,955,605,145,437 (rv_bf_next_req's walk) |
+| rv_sy_tick | 1,173,513,522,584,354 |
+| rcw_drain | 217,600,000,785 |
+| vd_sr_tick | 135,193,395,526 |
+| bs_wdrain | 8,400,000,120 |
+
+and 25 loops that pop a queue with no quota (226), among them
+node/rpc_store.tl rs_alloc (evicts the block ring's FIFO until the new
+entry fits: up to RS_SLOTS = 65,536 evictions in one call, amortized),
+consensus/certs.tl cct_drain (the whole certificate queue), vd_seed_drain,
+exec state_revert (while st_jn > cp), voter vt_free_below, vt_prune and
+rpc_pool's pl_trim and rpool_on_block. Each needs a @drain quota or a
+proof that it is amortized before its root can carry @tick.
+
+## Implemented: deadlines
+
+Status: on main, same pass. Error 228.
+
+    @blocks(ms) @total fn sk_wait(fd: u64, ms: u64) -> u64 { .. }   // a wait, its timeout ms
+    @blocks fn wk_join(pid: u64) -> u64 { .. }                      // no timeout at all
+    @stage_root("the follower's RPC loop ..") fn rh_wait() -> u64 { .. }
+    @deadlines;                                                     // a file's raw waits too
+
+228: a call of a @blocks(p) function whose argument for p is not proven
+below 2^31 ms (poll and epoll take an int; -1 and 4294967295 are no
+timeout), or any call of a bare @blocks function, in a function that is not
+a @stage_root; accepted besides: the caller's own @blocks parameter passed
+on, or that parameter lowered by the min idiom (let w = ms; .. if E < w {
+w = E; }: net/peers.tl np_poll's handshake deadline). In a file with
+@deadlines; or with a @blocks or @stage_root function, raw syscall6 waits
+are checked too: poll (7) and epoll_wait (232) by their timeout argument,
+a futex wait (202, FUTEX_WAIT or _BITSET) whose timespec is the literal 0,
+a wait4 (61) without WNOHANG.
+
+Applied: @blocks on net/sock.tl sk_wait, sk_read_exact, sk_sleep_ms,
+net/peers.tl np_pollfds and np_poll, net/conn.tl nc_recv, net/devp2p.tl
+dp_recv, node/rpc_fw.tl fw_ep (epoll_wait), node/rpc_http.tl rh_step;
+@stage_root on rh_wait (its poll's 4294967295 is no timeout: the
+follower's RPC loop waits for connections until its input has a line);
+@deadlines; on node/rpc_workers.tl (the RPC worker pool: every poll,
+epoll_wait and reap there already has a deadline or WNOHANG). The
+validator checks 21 call sites, the follower 6; all hold. Found and left
+out of the opt-in, for their owners:
+
+- node/import.tl's worker pool: imp_px_futex waits with no timeout when
+  ns is 0 (the idle workers at import.tl's "sleeps only while the word is
+  still c"), imp_wm_hand joins the speculative child it just forked with a
+  blocking wait4 on the builder's path, px_kill and pr_fx_end reap after
+  SIGKILL (bounded by the kill), imp_px_stop joins at stop;
+- net/bstore.tl bs_wstop joins the writer process (bs_sysc's wait4);
+- rt.tl rt_retry polls with 4294967295 (no timeout) after EAGAIN on a
+  descriptor another process made non-blocking; sys_wait, st_wait and
+  nd_getaff join children without a deadline.
+
+Held permits across a body read (the RPC permit) are not typed yet.
+
+### Tests and evidence (all three)
+
+- src-tl/tests/tick.run (drivers group, its tick.files = safety.files):
+  70 runs over 35 programs: build0's first error and check0's report of
+  every reject, and the ok programs' builds and reports. scripts/mutate.sh
+  area tick also runs the ok programs (ok_queue_budget exit 3, ok_tick and
+  ok_wait exit 0).
+- tests/bugrev/tick_drain_50 and tick_writeback_214 (above);
+  bugrev/table: docs/BUGS.md's #50 and #214 rows name them.
+- Mutation: scripts/mutate.sh run tick (new area: tl0c/tick.tl, t_tick:
+  tick.run and the ok programs' exits), six seeds of 60 sampled sites on
+  the landed tree (MUT_NEAR=1 JOBS=2 seeds 41-44, 51-52): 218 mutants
+  built, 127 killed (58%), 152 sites dropped at compile (a mutant that
+  breaks the pass's own proofs). Earlier runs' survivors led to the tests
+  reject_queue_indexed, _bytes_and, _bytes_after, _budget_name,
+  _capacity_bytes, reject_tick_drain_nested, reject_wait_reap, _futex,
+  _module, _nested, _lowered and the guard spellings in ok_queue_budget,
+  and found two holes they now close (a byte guard joined by && counted
+  as a guard; calls through a pointer counted as pops). The survivors
+  left are mostly equivalent: the pass's internal fail_at(1, 0) guards on
+  states it cannot reach, return values nobody reads, a redundant step
+  of the call-graph fixpoint, the early return when no root exists. Not
+  yet killed: a struct element size in the storage sum, a parenthesized
+  byte guard, the 2^31 deadline boundary itself, parts of the min idiom's
+  shape. scripts/mutate.sh MUT_NEAR=1 drops the sampled site
+  nearest a compile error, after it too: a loop's fuel is proven at its
+  head from the step below it, so a dropped increment fails above its own
+  line.
+- Production ELFs byte-identical to main's: validator, validator_pipe,
+  validator_xe, validator_disk3 and the full-state follower, built by the
+  new seed from this tree and by main's seed from main (validator
+  6,577,349 bytes sha256 3a4418f7.., validator_pipe af11f24e..,
+  validator_xe a33b010f.., validator_disk3 4f24e157.., follower 7ca2da32..).
+- Not done: suggestions for these attributes in tlc check0 --suggest
+  (src-tl/tl0c/suggest.tl is not on main yet: a follow-up adds @capacity
+  budgets from the inferred bytes, @drain(Q) from a loop's trip bound and
+  @blocks from a function whose parameter reaches a wait's timeout).

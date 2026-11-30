@@ -35,7 +35,7 @@ const RO_STATE = 8;
 const RO_DIFF = 16;
 
 var ro_inited: u64;
-@capacity(RO_AMAX, full) var ro_n: u64;
+@capacity(RO_AMAX, full, 16384) var ro_n: u64;
 var ro_addr: [u8; 8192];        // 32 per account (20 used)
 var ro_fl: [u64; RO_AMAX];
 var ro_bal: [u8; 8192];         // 32 per account
@@ -68,7 +68,7 @@ var ro_b_bf: u64;
 var ro_has_bf: u64;
 var ro_b_blob: [u8; 32];        // BE
 var ro_has_blob: u64;
-@capacity(RO_BHMAX, full) var ro_bh_n: u64;
+@capacity(RO_BHMAX, full, 2048) var ro_bh_n: u64;
 var ro_bh_num: [u64; RO_BHMAX];
 var ro_bh_h: [u8; 8192];        // 32 per entry
 var ro_benv: [u8; BE_SIZE];

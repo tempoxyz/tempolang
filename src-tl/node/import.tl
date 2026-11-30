@@ -2340,7 +2340,7 @@ var imp_pa_wait: u64;        // 1: wait for each record (TL_PARX_WAIT), else run
 // read checked until the window ends), one skipped needs nothing.
 const IMP_PO_MAX = 8192;
 var imp_po: [u64; 8192];
-@capacity(8192, drop) var imp_pon: u64;
+@capacity(8192, drop, 65536) var imp_pon: u64;
 var imp_po_tn: [u64; 64];   // 1: worker w checks every read this window
 var imp_po_nt: u64;         // taints (summary parx_otaint)
 
@@ -4309,7 +4309,7 @@ var imp_envn: u64;
 // 0, or E_SENDER for the first that failed (imp_bad_tx).
 var imp_sq_k: [u64; 256];
 var imp_sq_p: [u64; 256];
-@capacity(256, drop) var imp_sqn: u64;
+@capacity(256, drop, 8192) var imp_sqn: u64;
 
 @total fn imp_sq_resolve() -> u64 {
     if imp_sqn == 0 {

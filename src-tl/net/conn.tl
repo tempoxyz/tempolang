@@ -190,7 +190,7 @@ const NC_OMIN = 65536;
 
 // One record into out (cap bytes of plaintext at most); waits up to ms for
 // its first byte.
-@span(c, NS_BYTES) fn nc_recv(c: u64, fd: u64, out: u64, cap: u64, ms: u64) -> u64 {
+@blocks(ms) @span(c, NS_BYTES) fn nc_recv(c: u64, fd: u64, out: u64, cap: u64, ms: u64) -> u64 {
     let w = sk_wait(fd, ms);
     if w == 0 {
         return NC_TIMEOUT;

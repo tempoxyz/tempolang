@@ -1,0 +1,77 @@
+# tl0c/tick.tl: queues with a byte budget (220-223), constant work per
+# tick (224-227) and deadlines on blocking waits (228). Each
+# tests/safety/reject_X.tl names in its header the "tl0c: error N line L"
+# that build0 must stop with (its .out) and check0's report (its .report,
+# exit 1); each ok_X.tl must build and check clean (.report), and its
+# "Runs: exit N" header was checked by running the built binary
+# (scripts/mutate.sh area tick runs them).
+build0 < tests/safety/ok_queue_budget.tl
+check0 < tests/safety/ok_queue_budget.tl => tests/safety/ok_queue_budget.report
+build0 < tests/safety/ok_tick.tl
+check0 < tests/safety/ok_tick.tl => tests/safety/ok_tick.report
+build0 < tests/safety/ok_wait.tl
+check0 < tests/safety/ok_wait.tl => tests/safety/ok_wait.report
+build0 < tests/safety/ok_wait_legacy.tl
+check0 < tests/safety/ok_wait_legacy.tl => tests/safety/ok_wait_legacy.report
+!1 build0 < tests/safety/reject_queue_backpressure.tl => tests/safety/reject_queue_backpressure.out
+!1 check0 < tests/safety/reject_queue_backpressure.tl => tests/safety/reject_queue_backpressure.report
+!1 build0 < tests/safety/reject_queue_budget_name.tl => tests/safety/reject_queue_budget_name.out
+!1 check0 < tests/safety/reject_queue_budget_name.tl => tests/safety/reject_queue_budget_name.report
+!1 build0 < tests/safety/reject_queue_bytes_after.tl => tests/safety/reject_queue_bytes_after.out
+!1 check0 < tests/safety/reject_queue_bytes_after.tl => tests/safety/reject_queue_bytes_after.report
+!1 build0 < tests/safety/reject_queue_bytes_and.tl => tests/safety/reject_queue_bytes_and.out
+!1 check0 < tests/safety/reject_queue_bytes_and.tl => tests/safety/reject_queue_bytes_and.report
+!1 build0 < tests/safety/reject_queue_bytes_both.tl => tests/safety/reject_queue_bytes_both.out
+!1 check0 < tests/safety/reject_queue_bytes_both.tl => tests/safety/reject_queue_bytes_both.report
+!1 build0 < tests/safety/reject_queue_bytes_guard.tl => tests/safety/reject_queue_bytes_guard.out
+!1 check0 < tests/safety/reject_queue_bytes_guard.tl => tests/safety/reject_queue_bytes_guard.report
+!1 build0 < tests/safety/reject_queue_bytes_noq.tl => tests/safety/reject_queue_bytes_noq.out
+!1 check0 < tests/safety/reject_queue_bytes_noq.tl => tests/safety/reject_queue_bytes_noq.report
+!1 build0 < tests/safety/reject_queue_bytes_policy.tl => tests/safety/reject_queue_bytes_policy.out
+!1 check0 < tests/safety/reject_queue_bytes_policy.tl => tests/safety/reject_queue_bytes_policy.report
+!1 build0 < tests/safety/reject_queue_bytes_room.tl => tests/safety/reject_queue_bytes_room.out
+!1 check0 < tests/safety/reject_queue_bytes_room.tl => tests/safety/reject_queue_bytes_room.report
+!1 build0 < tests/safety/reject_queue_capacity_bytes.tl => tests/safety/reject_queue_capacity_bytes.out
+!1 check0 < tests/safety/reject_queue_capacity_bytes.tl => tests/safety/reject_queue_capacity_bytes.report
+!1 build0 < tests/safety/reject_queue_indexed.tl => tests/safety/reject_queue_indexed.out
+!1 check0 < tests/safety/reject_queue_indexed.tl => tests/safety/reject_queue_indexed.report
+!1 build0 < tests/safety/reject_queue_over.tl => tests/safety/reject_queue_over.out
+!1 check0 < tests/safety/reject_queue_over.tl => tests/safety/reject_queue_over.report
+!1 build0 < tests/safety/reject_tick_attr_drain.tl => tests/safety/reject_tick_attr_drain.out
+!1 check0 < tests/safety/reject_tick_attr_drain.tl => tests/safety/reject_tick_attr_drain.report
+!1 build0 < tests/safety/reject_tick_attr_tick.tl => tests/safety/reject_tick_attr_tick.out
+!1 check0 < tests/safety/reject_tick_attr_tick.tl => tests/safety/reject_tick_attr_tick.report
+!1 build0 < tests/safety/reject_tick_drain.tl => tests/safety/reject_tick_drain.out
+!1 check0 < tests/safety/reject_tick_drain.tl => tests/safety/reject_tick_drain.report
+!1 build0 < tests/safety/reject_tick_drain_nested.tl => tests/safety/reject_tick_drain_nested.out
+!1 check0 < tests/safety/reject_tick_drain_nested.tl => tests/safety/reject_tick_drain_nested.report
+!1 build0 < tests/safety/reject_tick_over.tl => tests/safety/reject_tick_over.out
+!1 check0 < tests/safety/reject_tick_over.tl => tests/safety/reject_tick_over.report
+!1 build0 < tests/safety/reject_tick_quota.tl => tests/safety/reject_tick_quota.out
+!1 check0 < tests/safety/reject_tick_quota.tl => tests/safety/reject_tick_quota.report
+!1 build0 < tests/safety/reject_tick_unbounded.tl => tests/safety/reject_tick_unbounded.out
+!1 check0 < tests/safety/reject_tick_unbounded.tl => tests/safety/reject_tick_unbounded.report
+!1 build0 < tests/safety/reject_wait_attr_blocks.tl => tests/safety/reject_wait_attr_blocks.out
+!1 check0 < tests/safety/reject_wait_attr_blocks.tl => tests/safety/reject_wait_attr_blocks.report
+!1 build0 < tests/safety/reject_wait_attr_reason.tl => tests/safety/reject_wait_attr_reason.out
+!1 check0 < tests/safety/reject_wait_attr_reason.tl => tests/safety/reject_wait_attr_reason.report
+!1 build0 < tests/safety/reject_wait_attr_root.tl => tests/safety/reject_wait_attr_root.out
+!1 check0 < tests/safety/reject_wait_attr_root.tl => tests/safety/reject_wait_attr_root.report
+!1 build0 < tests/safety/reject_wait_forever.tl => tests/safety/reject_wait_forever.out
+!1 check0 < tests/safety/reject_wait_forever.tl => tests/safety/reject_wait_forever.report
+!1 build0 < tests/safety/reject_wait_futex.tl => tests/safety/reject_wait_futex.out
+!1 check0 < tests/safety/reject_wait_futex.tl => tests/safety/reject_wait_futex.report
+!1 build0 < tests/safety/reject_wait_join.tl => tests/safety/reject_wait_join.out
+!1 check0 < tests/safety/reject_wait_join.tl => tests/safety/reject_wait_join.report
+!1 build0 < tests/safety/reject_wait_lowered.tl => tests/safety/reject_wait_lowered.out
+!1 check0 < tests/safety/reject_wait_lowered.tl => tests/safety/reject_wait_lowered.report
+!1 build0 < tests/safety/reject_wait_module.tl => tests/safety/reject_wait_module.out
+!1 check0 < tests/safety/reject_wait_module.tl => tests/safety/reject_wait_module.report
+!1 build0 < tests/safety/reject_wait_nested.tl => tests/safety/reject_wait_nested.out
+!1 check0 < tests/safety/reject_wait_nested.tl => tests/safety/reject_wait_nested.report
+!1 build0 < tests/safety/reject_wait_reap.tl => tests/safety/reject_wait_reap.out
+!1 check0 < tests/safety/reject_wait_reap.tl => tests/safety/reject_wait_reap.report
+!1 build0 < tests/safety/reject_wait_syscall.tl => tests/safety/reject_wait_syscall.out
+!1 check0 < tests/safety/reject_wait_syscall.tl => tests/safety/reject_wait_syscall.report
+!1 build0 < tests/safety/reject_wait_unbounded.tl => tests/safety/reject_wait_unbounded.out
+!1 check0 < tests/safety/reject_wait_unbounded.tl => tests/safety/reject_wait_unbounded.report

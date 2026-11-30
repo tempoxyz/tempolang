@@ -22,6 +22,8 @@ fn tl0c_main() -> u64 {
     gen_program();
     // @insns budgets (tl0c/cost.tl) on the code just emitted
     ic_check();
+    // @tick, @drain, @blocks (tl0c/tick.tl)
+    qk_check();
     if asm_len > ELF_CODE_CAP {
         t0_lim(12);
     }

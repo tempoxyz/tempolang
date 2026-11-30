@@ -50,7 +50,7 @@ var rs_len: [u64; RS_SLOTS];
 var rs_fifo_s: [u64; RS_SLOTS];  // slots in write order (ring)
 var rs_fifo_o: [u64; RS_SLOTS];  // their offsets when written
 var rs_fifo_t: u64;          // oldest
-@capacity(RS_SLOTS, evict) var rs_fifo_n: u64;
+@capacity(RS_SLOTS, evict, 4194304) var rs_fifo_n: u64;
 var rs_ht_key: u64;          // RS_HT u64 (first 8 bytes of the hash, | 1)
 var rs_ht_num: u64;          // RS_HT u64: block number
 var rs_txht: u64;            // tx hash table cells: rs_cap / 512, at least RS_TXHT

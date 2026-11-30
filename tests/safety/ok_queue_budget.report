@@ -1,0 +1,14 @@
+fn q_push line 20 cost 12 traps 9 unproven 0 raw 0 @total @must
+fn q_charge_a line 37 cost 5 traps 3 unproven 0 raw 0 @total @must
+fn q_charge_b line 45 cost 5 traps 3 unproven 0 raw 0 @total @must
+fn q_charge_c line 53 cost 5 traps 3 unproven 0 raw 0 @total @must
+fn q_charge_8 line 62 cost 5 traps 3 unproven 0 raw 0 @total @must
+fn q_pop line 70 cost 8 traps 5 unproven 0 raw 0 @total
+fn r_add line 88 cost 6 traps 4 unproven 0 raw 0 @total
+fn main line 97 cost 103 traps 6 unproven 0 raw 0 @total
+summary fns 8 bounded 8 recursive 0 unbounded 0 bound_attr 0 total_attr 8 traps 36 unproven 0 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 0 inferred 2 dropped 0
+capacity vars 3 inserts 35 fatal 0 trusted 0
+region: 0 raw sites and 4 additions proven, 4 call sites checked, 2 functions with requirements
+queue q_n line 12 entries 64 policy full bytes 1088 budget 8192
+queue r_n line 85 entries 8 policy evict bytes 64 budget 64
+queues 2 budgeted 2 over 0 byte_counters 1 ticks 0 drains 0 blocks 0 stage_roots 0 waits 0

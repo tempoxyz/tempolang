@@ -90,7 +90,7 @@ const VT_NONE = 18446744073709551615;
 const VT_DEPTH = 256;
 
 var vt_ready: u64;
-@capacity(VT_N, evict) var vt_used: u64;   // slots not VT_EMPTY
+@capacity(VT_N, evict, 32768) var vt_used: u64;   // slots not VT_EMPTY
 var vt_dig: [u8; VT_N * 32];            // VT_N * 32
 var vt_par: [u8; VT_N * 32];            // VT_N * 32
 var vt_raw: [u64; VT_N];

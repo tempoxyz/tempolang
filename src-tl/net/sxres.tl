@@ -617,7 +617,7 @@ fn sq_want(ep: u64, v: u64, target: u64, at: u64) -> u64 {
     return SQ_NONE;
 }
 
-fn sq_tick(now: u64, finv: u64, up: u64, me: u64, n: u64) -> u64 {
+@tick(8192) fn sq_tick(now: u64, finv: u64, up: u64, me: u64, n: u64) -> u64 {
     let fl = 0;
     let i = 0;
     while i < SQ_W fuel SQ_W {
@@ -677,7 +677,7 @@ fn sq_tick(now: u64, finv: u64, up: u64, me: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn sq_on_resp(from: u64, now: u64) -> u64 {
+@tick(2048) fn sq_on_resp(from: u64, now: u64) -> u64 {
     let e = SQ_NONE;
     let i = 0;
     while i < SQ_W fuel SQ_W {

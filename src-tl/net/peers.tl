@@ -1214,11 +1214,11 @@ fn np_total(fl: u64) -> u64 {
     return 1;
 }
 
-@trusted("poll(2) on np_pfd's first k entries") fn np_pollfds(k: u64, wait: u64) -> u64 {
+@blocks(wait) @trusted("poll(2) on np_pfd's first k entries") fn np_pollfds(k: u64, wait: u64) -> u64 {
     return syscall6(SK_POLL, bufaddr(np_pfd), k, wait, 0, 0, 0);
 }
 
-fn np_poll(ms: u64) -> u64 {
+@blocks(ms) fn np_poll(ms: u64) -> u64 {
     let now = sk_now_ms();
     np_ping_all(now);
     np_hexpire(now);

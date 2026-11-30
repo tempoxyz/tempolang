@@ -64,7 +64,7 @@ fn secp256k1_recover(hash32: u64, recid: u64, r32: u64, s32: u64, out20: u64) ->
 // srq_n it saw before).
 var srq_on: u64;
 var srq_dst: u64;
-@capacity(EB_MAX, drop) var srq_n: u64;    // full: recovered at once
+@capacity(EB_MAX, drop, 4096) var srq_n: u64;    // full: recovered at once
 var srq_out: [u64; 256];
 var srq_rc: [u64; 256];
 

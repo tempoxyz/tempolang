@@ -542,6 +542,7 @@ fn sf_attrs() -> u64 {
     sf_proot = 0;
     sf_pc2 = 0;
     cy_pn = 0;
+    qk_reset_p();
     gn_reset_p();
     dt_reset_p();
     let any = 0;
@@ -567,6 +568,10 @@ fn sf_attrs() -> u64 {
             t0_fail(60);
         }
         let w = sf_word_of(sf_tv(tp));
+        if w == 0 {
+            // @bytes, @tick, @drain, @blocks, @stage_root: tl0c/tick.tl
+            w = qk_word(sf_tv(tp));
+        }
         if w >= 64 {
             fail_at(1, 0);
         }
@@ -725,16 +730,19 @@ fn sf_attrs() -> u64 {
             // @deterministic, @nondeterministic("r"), @commutative,
             // @keyed(K), @sorts: tl0c/det.tl
             dt_attr(w);
+        } else if w > QK_W0 {
+            qk_attr(w - QK_W0);
         }
     }
     if any && tk_is_p(P_SEMI) {
-        if es_pe != 0 || es_pm != 0 {
+        if es_pe != 0 || es_pm != 0 || qk_fpending() {
             t0_fail(60);
         }
         bg_not_fn();
         if ic_pending() {
             t0_fail(60);
         }
+        qk_module();
         return sf_module_attr();
     }
     if sf_plg {
@@ -756,7 +764,7 @@ fn sf_attrs() -> u64 {
                 t0_fail(60);
             }
             want = S_VAR;
-            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_n != bg_p0 || sf_proot != 0 || ic_pending() || gn_ppure != 0 || es_pe != 0 || es_pm != 0 || sf_pc2 != 0 {
+            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_n != bg_p0 || sf_proot != 0 || ic_pending() || gn_ppure != 0 || es_pe != 0 || es_pm != 0 || sf_pc2 != 0 || qk_fpending() {
                 tp = j;
                 t0_fail(60);
             }
@@ -789,6 +797,7 @@ fn sf_attrs() -> u64 {
     }
     sf_vrng[name] = sf_pr;
     sf_pr = 0;
+    qk_attr_var(name);
     cy_attr_var(name);
     dt_attr_var(name);
     return 0;
@@ -819,6 +828,7 @@ fn sf_attrs() -> u64 {
     bg_attr_fn(name);
     ic_attr_fn(name);
     dt_attr_fn(name);
+    qk_attr_fn(name);
     sf_root[name] = sf_proot;
     sf_proot = 0;
     sf_c2a[name] = sf_pc2;
@@ -8568,6 +8578,8 @@ fn tl0c_check0() -> u64 {
     sf_pv_final();
     gen_program();
     ic_check();
+    // @tick, @drain, @blocks (tl0c/tick.tl) on the same code
+    qk_check();
     sf_report();
     rg_report();
     sf_infer_report();
@@ -8575,6 +8587,7 @@ fn tl0c_check0() -> u64 {
     un_report();
     ses_report();
     ic_report();
+    qk_report();
     if sf_nv != 0 {
         rt_fatal(1);
     }
