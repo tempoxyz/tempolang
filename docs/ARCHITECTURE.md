@@ -2829,6 +2829,8 @@ Kinds escape ratchet: kinds_escapes <= 10 files under those directories marked @
 
 Schedule ratchet: builtin_scheds <= 7 calls of imp_sched_builtin outside node/import.tl (scripts/meter.d/kinds.sh: each runs a chain id's built-in fork schedule on purpose, the seventh the model checker's TL_PAR harness, src-tl/tests/mc_px.tl; it only goes down).
 
+Ignore ratchet: result_ignores <= 24 sites (scripts/meter.d/ignores.sh: each `@ignore("why")` escape of tl0c's error-result rule, error 237, "Error results are must-use"; it only goes down).
+
 Class meters. Every meter but checked, legacy and trusted is a file of its
 own, `scripts/meter.d/NAME.sh` (determinism is `det.sh`), so a class adds
 its meter without editing meter.sh or another class's lines. A plugin reads
@@ -4157,6 +4159,31 @@ is `SubKind` (`node/rpc_ws.tl`, Free for an unused slot; 20 uses, 9 casts).
 `crypto/ctx86.tl` and the safety report run the enum pass as `tl0c` does, so
 a program they scan may declare enums. The node suites, the RPC
 parity runs and `rpc_ws` (with its reorg) pass unchanged.
+
+Error results are must-use (error 237, `src-tl/tl0c/enum.tl`). An enum
+whose first variant (value 0) is `Ok` is an error result (IfRes, PcStatus,
+XeStat, EvStatus, PpErr, RcOutcome, ...): its other values are failures a
+caller handles on every path. Two shapes do not compile: a call of a
+function declared to return one as an expression statement (`f(x);`: the
+failure is thrown away), unless every return in its body is a constant
+failure (`return E.V;` with V not Ok: np_rev writes revert data and always
+returns PcStatus.Rev, so there is no failure to lose); and a positive test
+of success, `f(x) == E.Ok`, as a top-level term of an if or else-if
+condition whose chain has no else and whose branch does not leave (its last
+statement is not return, break, continue, exit or a call of a `-> !`
+function): a failure falls through to the code after the chain, which runs
+as if the step had succeeded. That was imp_body's transactions-root check
+before 764af903 (#782): `} else if imp_list_root(txs, 1, imp_root_m()) ==
+IfRes.Ok { ... imp_tx_root_checked = 1; }` accepted a block whose root could
+not be computed (tests/bugrev/tx_root_fallthrough). The test works on the
+comparison, so it holds for helpers declared `-> u64` that return IfRes
+values. An intended ignore says why, as `@ignore("why")` just before the
+statement (the call, or the if whose condition holds the test; on the same
+line, so line numbers and the ELF do not move); the attribute emits nothing,
+an `@ignore` that covers no such site is 237 too, and
+scripts/meter.d/ignores.sh counts them ("Ignore ratchet"). Tests:
+tests/tl0/enum_res_drop, enum_res_fall, enum_res_fall_and,
+enum_res_ignore_unused (reject) and enum_res_ok.
 
 #### Effect capabilities
 
