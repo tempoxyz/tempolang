@@ -2593,3 +2593,83 @@ reaches, fail_at's codes, the return of a hook whose result is unused,
 units.tl's own lines for "until fork" and sealed items (killed by
 tests/units, outside the taint area) and gens' plain 154/155 numbers
 (killed by tests/gens).
+
+## Implemented: translation validation of tl0c's machine code (tl0tv)
+
+src-tl/tl0tv/ (its own tool; tlc does not link it), scripts/tl0tv.sh and
+GROUP=tl0tv in scripts/test.sh (run only when named) check, function by
+function, that the x86-64 tl0c emits refines the function's tl0 semantics:
+both sides as bitvector terms, the machine side decoded by the shared
+src-tl/x86dec.tl, queries the rewrites leave open bit-blasted to an in-repo
+CDCL solver whose unsatisfiable answers a separate checker confirms. A
+counterexample is re-run concretely; planted bugs (negated jumps, adds made
+subs) in validated functions must each be refuted. docs/CERTIFIED.md has
+the design and its earlier results; ARCHITECTURE.md's Verification list
+has the bullet. tl0tv links tl0c's modules in seed/FILES's order (all but
+tl0c/compile.tl), so a new tl0c module (modes, taint, mem, det since the
+branch was cut) comes with them instead of failing the build with error 65.
+src-tl/tl0tv/ meters at 6,648 checked lines, 0 trusted, 0 legacy.
+
+On main 74f1781b, seed/tlc, TIME=30, JOBS=2 (GROUP=tl0tv, 257 s):
+
+| program | functions | validated | counterexamples | unknown | out of scope |
+|---|---|---|---|---|---|
+| exec/word.tl | 81 | 46 | 0 | 0 | 35 |
+
+Planted bugs: 49 of 49 refuted. The solver's own test passed. x86dec.tl's
+interface is the one tl0tv was written against (main added only a
+@kinds line).
+
+46, not the 57 of docs/CERTIFIED.md's run on 9113cfd0: main's word.tl now
+uses the wide memory forms (vcopy, viszero, veq: fe9425c2, deee0425),
+which tl0c emits as VEX.256 loads, stores, vpor / vpxor and one vptest.
+tl0tv's source semantics (tl0tv/src.tl) has no rule for them and its
+machine model (tl0tv/mach.tl) no ymm registers, so w_copy, w_fits64,
+w_is_zero and w_eq, and the functions that call them (w_byte, w_signext,
+w_shl, w_shr_fill, w_shr, w_sar), are out of scope rather than validated.
+That is a coverage gap, not a counterexample: no function's code
+disagrees with its semantics. Next: the four forms in src.tl over byte
+memory (n is a constant 16..256) and the VEX chunks in mach.tl as four
+64-bit lanes per ymm; the rest of the drop (time limits on Knuth division
+and over it, data-dependent loop counts, arena_alloc) is as before.
+
+## Implemented: a Lean semantics of core tl0 (lean/)
+
+lean/ is a Lake project (Lean pinned in lean/lean-toolchain, no
+dependencies) with a small-step semantics of core tl0 (Tl0/Semantics.lean),
+a parser for the core subset (Tl0/Parse.lean), a random program generator
+and a mutator of real modules (Tl0/Gen.lean, Tl0/Mutate.lean), and
+determinism and word_add proofs (Tl0/Determinism.lean, Tl0/WordAdd.lean).
+scripts/lean-diff.sh runs each program in the Lean evaluator and as the
+ELF tl0c builds and compares how it ended and every byte it wrote;
+GROUP=lean in scripts/test.sh runs 200 programs and is opt-in (it needs
+elan; no network at test time). lean/README.md has the details.
+
+On main 9862a6c1, seed/tlc as tl0c (tl0c, the seed and the corpus are the
+same at 74f1781b, where GROUP=lean passed again: 200 of 200), the
+core-subset parser accepted every program with no change to Parse.lean:
+
+| Run | Programs | Agree | Diverge | ub, not compared | Rejected by tl0c |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| grammar, seed 1 (GROUP=lean's run) | 200 | 200 | 0 | 0 | 0 |
+| mutants, seed 1 | 48 | 43 | 0 | 5 | 0 |
+| grammar, seed 7 | 2,000 | 2,000 | 0 | 0 | 0 |
+| mutants of word.tl, u256.tl, lib/mem.tl, seed 7 | 498 | 455 | 0 | 35 | 8 |
+| grammar with calldepth(), seed 777000 | 300 | 298 | 2 (both D1) | 0 | 0 |
+
+The seed-7 grammar runs ended in exit 629 times and in traps 1,371 times
+(sub 403, fuel 266, bounds 256, div 158, u8 95, shift 45, carry-in 54,
+write 32, add 30, mul 23, depth 9); 167,762 bytes of output were compared.
+The mutants' ub runs load or store outside every object (not compared);
+the 8 rejected mutants are tl0c error 30. The corpus parsed: word.tl 55
+core functions (53 targets), u256.tl 9, lib/mem.tl 5 (3 targets).
+
+Divergences: only D1, a codegen bug still present on main. calldepth() in
+an inlined body reads the caller's depth: gen_call's S_CALLDEPTH case
+emits mov rax, r10 without adding the inline level (src-tl/tl0c/gen.tl).
+Both seed-777000 divergences minimise to it: a helper whose body is
+`return calldepth();` (or stores it to a global and writes it) reads the
+caller's depth natively and its own in Lean when inlined (lean/examples/d1_calldepth_inline.tl
+is the hand-reduced case). The fuzzer leaves calldepth() out unless given
+--calldepth, so GROUP=lean stays green. No Lean semantics bug and no new
+unspecified behaviour showed up.
