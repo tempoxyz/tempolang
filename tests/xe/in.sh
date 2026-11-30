@@ -18,7 +18,9 @@
 #  - the xe run took them through xe: its XP lines' transactions (xe's
 #    pipeline, fed only by admission) cover them;
 #  - the general records' footprints admission kept are interned on the
-#    leader (xfp_n on the XP lines equals admission's fp count, > 0).
+#    leader (xfp_n on the XP lines equals admission's fp count, > 0);
+#  - one sender's NO consecutive protocol nonces, each sent on its own
+#    connection, all landed in nonce order (with TL_XE_ADM_K=2 too).
 # Deterministic on a slow, loaded host: each run takes its own free ports
 # (VPORT, VRPC, XPORT, XRPC, FPORT, FRPC from a free base), pipe_devnet's
 # waits are IN_TIMEOUT (600) s, in_send.sh's waits follow progress, a killed
@@ -26,7 +28,7 @@
 # answers whose class a block's timing decides are compared by class, and
 # every failure says why (in_send.sh's .hookerr lines among them).
 # usage: bash tests/xe/in.sh   env: VAL (an xe validator ELF), REF (a
-#        STATE_FILES=full one; both built when unset), N (40), NG (30), W (work dir),
+#        STATE_FILES=full one; both built when unset), N (40), NG (30), NO (8), W (work dir),
 #        XE_ENV (more environment for the xe validator: TL_XE_ADM_PROC=1
 #        runs admission in a process of its own)
 set -euo pipefail
@@ -34,7 +36,7 @@ R=$(cd "$(dirname "$0")/../.." && pwd -P)
 cd "$R"
 W=${W:-$(mktemp -d "${TMPDIR:-/tmp}/xe_in.XXXXXX")}
 mkdir -p "$W"
-N=${N:-40}; NG=${NG:-30}; export N NG
+N=${N:-40}; NG=${NG:-30}; NO=${NO:-8}; export N NG NO
 fail=0
 build() { # build <state> <out>
   STATE_FILES=$1 sh scripts/node-devnet/build-validator.sh seed/tlc "$2" > "$2.log" 2>&1 || { tail -n 5 "$2.log"; echo "xe_in: FAIL build $1"; exit 1; }
@@ -79,11 +81,11 @@ run xe3 "$VAL" "1 2" "TL_XE_SRC=1 TL_XE=3 TL_FULL_R3=1"
 grep -q 'REF imported its rpc chain' "$W/xe.log" && echo "xe_in: xe: $(grep -o 'REF imported its rpc chain[^(]*' "$W/xe.log" | head -1): ok" || { echo "xe_in: FAIL xe: REF did not import its chain"; fail=1; }
 a1=$W/xe/lone.ans; a0=$W/full/lone.ans
 n1=$(wc -l < "$a1" 2> /dev/null || echo 0); n0=$(wc -l < "$a0" 2> /dev/null || echo 0)
-[ "$n1" = $((N + NG + 30)) ] && [ "$n0" = "$n1" ] || { echo "xe_in: FAIL answers: $n1 and $n0 of $((N + NG + 30))"; fail=1; }
+[ "$n1" = $((N + NG + NO + 30)) ] && [ "$n0" = "$n1" ] || { echo "xe_in: FAIL answers: $n1 and $n0 of $((N + NG + NO + 30))"; fail=1; }
 # the admitted: N hot and the general ones pl_admit takes in the full run
 # (some of the mix's 2D nonces are refused there, the same in both runs)
 A=$(grep -c '"result":"0x' "$a0" || :)
-[ "$A" -gt "$N" ] && echo "xe_in: the full run admitted $A ($N hot, $((A - N)) of $NG general): ok" || { echo "xe_in: FAIL the full run admitted $A, no general one"; fail=1; }
+[ "$A" -gt "$N" ] && echo "xe_in: the full run admitted $A ($N hot, $((A - N)) of $((NG + NO)) general): ok" || { echo "xe_in: FAIL the full run admitted $A, no general one"; fail=1; }
 # each run's transaction hashes in its answers replaced by their line, and
 # its times (valid_before, the head's) by T
 norm() { awk '{ if (match($0, /"result":"0x[0-9a-f]+"/)) { $0 = substr($0, 1, RSTART - 1) "\"result\":\"H" NR "\"" substr($0, RSTART + RLENGTH) } print }' "$1" | sed -E 's/[0-9]{9,}/T/g'; }
@@ -114,6 +116,14 @@ for t in xe full; do
   inc=$(tail -n 5 "$a" | grep -c 'expiring nonce transaction already included' || :)
   [ "$inc" = 5 ] && echo "xe_in: $t: 5 repeats after inclusion, already included: ok" || { echo "xe_in: FAIL $t: $inc of 5 repeats after inclusion answered already included: $(tail -n 1 "$a")"; fail=1; }
 done
+# one sender's NO consecutive nonces, each sent on its own connection
+# (in_send.sh 2c): all landed, in nonce order
+if [ "$NO" -gt 0 ]; then
+  for t in xe full xe3; do
+    read -r on oo < "$W/$t/lone.order" 2> /dev/null || { on=0; oo=0; }
+    [ "$on" = "$NO" ] && [ "$oo" = 1 ] && echo "xe_in: $t: one sender's $NO nonces over $NO connections landed in nonce order: ok" || { echo "xe_in: FAIL $t: one sender's nonces: $on of $NO landed, in order $oo"; fail=1; }
+  done
+fi
 for t in xe full; do
   l=$(cat "$W/$t/lone.landed" 2> /dev/null || echo 0)
   [ "$l" = "$A" ] && echo "xe_in: $t: all $A admitted landed: ok" || { echo "xe_in: FAIL $t: $l of $A admitted landed"; fail=1; }
