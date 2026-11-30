@@ -1534,5 +1534,6 @@ fn st_q_step(n: u64) -> u64 {
 @total fn state_pw_pid(k: u64, pid: u64) -> u64 { return 0; }
 @total fn state_pw_claim(k: u64, h: u64) -> u64 { return 0; }
 @total fn state_pw_reaped(k: u64) -> u64 { return 0; }
+@total fn state_pw_stat(i: u64) -> u64 { return 0; }
 @total fn state_pw_begin(id: u64) -> u64 { return 0; }
 @total fn state_pw_end() -> u64 { return 0; }

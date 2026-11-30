@@ -2514,6 +2514,7 @@ var imp_px_d3h: u64;        // the hand (per-block workers), or the one posted t
 var imp_px_d3n: u64;        // per-block workers armed for it
 var imp_pw_ct: [u64; 8];    // 0 hands made, 1 refused, 2 arms refused, 3 hands posted to persistent workers, 4 generations released with no hand
 var imp_pw_lbl: [u8; 48] = " par_d3= par_d3_ref= par_d3_arm= par_d3_rel=";
+var imp_pw_lbl2: [u8; 80] = " par_d3_ring= par_d3_xslots= par_d3_xkib= par_d3_xus= par_d3_kill=";
 var imp_px_ndiv: u64;       // workers that left (summed over blocks)
 var imp_px_ht: u64;         // worker: sender table of the assignment
 var imp_px_cnt: [u64; 16];  // worker: txs assigned per worker
@@ -3187,6 +3188,19 @@ fn imp_pw_post() -> u64 {
         put_num(imp_pw_ct[2]);
         imp_px_put(mem_sl(bufaddr(imp_pw_lbl), 48, 32, 12), 12);
         put_num(imp_pw_ct[4]);
+        // the store's side (node/state_disk3_par.tl d3w_stat): path slots
+        // handed as the stager's ring entries and exported, the export's
+        // KiB and time, workers the kill rule killed
+        imp_px_put(mem_sl(bufaddr(imp_pw_lbl2), 80, 0, 13), 13);
+        put_num(state_pw_stat(2));
+        imp_px_put(mem_sl(bufaddr(imp_pw_lbl2), 80, 13, 15), 15);
+        put_num(state_pw_stat(3));
+        imp_px_put(mem_sl(bufaddr(imp_pw_lbl2), 80, 28, 13), 13);
+        put_num(state_pw_stat(5) / 1024);
+        imp_px_put(mem_sl(bufaddr(imp_pw_lbl2), 80, 41, 12), 12);
+        put_num(state_pw_stat(6) / 1000);
+        imp_px_put(mem_sl(bufaddr(imp_pw_lbl2), 80, 53, 13), 13);
+        put_num(state_pw_stat(8));
     }
     if imp_px_tim != 0 {
         imp_px_put(mem_sl(bufaddr(imp_px_lbl5), 64, 0, 13), 13);

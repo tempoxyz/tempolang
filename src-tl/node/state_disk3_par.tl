@@ -1001,6 +1001,13 @@ fn state_pw_claim(k: u64, h: u64) -> u64 {
     return d3w_claim(a, h);
 }
 
+// d3w_stat's counter i (L's: hands, refusals, slots handed as ring
+// entries, slots exported, export ops, bytes, ns, hands marked, workers
+// killed, arms, arms refused).
+fn state_pw_stat(i: u64) -> u64 {
+    return d3w_stat(i);
+}
+
 // L: worker k is gone (or never forked): its slot free.
 fn state_pw_reaped(k: u64) -> u64 {
     return d3w_reaped(k);
