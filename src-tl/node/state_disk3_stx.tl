@@ -326,25 +326,16 @@ fn d3x_pub_end(n: u64) -> u64 {
 }
 
 @span(return, 32) fn d3x_croot() -> u64 {
-    if d3x_c == 0 {
-        exit(95);
-    }
-    return mpt_sl(d3x_c, D3X_CRB, D3X_DROOT, 32);
+    return mpt_sl(d3x_cbase(), D3X_CRB, D3X_DROOT, 32);
 }
 
 // Entry q's word w (0 start, 1 bytes, 2 block, 3 epoch).
 fn d3x_er(q: u64, w: u64) -> u64 {
-    if d3x_c == 0 {
-        exit(95);
-    }
-    return pf_r64(d3x_c, D3X_CRB, D3X_CB + (q % D3X_RN) * D3X_RE + 8 * (w % 4));
+    return pf_r64(d3x_cbase(), D3X_CRB, D3X_CB + (q % D3X_RN) * D3X_RE + 8 * (w % 4));
 }
 
 fn d3x_ew(q: u64, w: u64, v: u64) -> u64 {
-    if d3x_c == 0 {
-        exit(95);
-    }
-    return pf_w64(d3x_c, D3X_CRB, D3X_CB + (q % D3X_RN) * D3X_RE + 8 * (w % 4), v);
+    return pf_w64(d3x_cbase(), D3X_CRB, D3X_CB + (q % D3X_RN) * D3X_RE + 8 * (w % 4), v);
 }
 
 // n bytes of src (a span of sn bytes) from si into buf (a span of cap
@@ -361,27 +352,23 @@ fn d3x_ew(q: u64, w: u64, v: u64) -> u64 {
 // position pos (it wraps).
 @span(src, sn) fn d3x_put_at(pos: u64, src: u64, sn: u64, si: u64, n: u64) -> u64 {
     let rb = d3x_ringb();
-    if d3x_ar == 0 || rb == 0 || n > rb || rb > D3X_AB || n > D3X_AB {
-        exit(95);
-    }
-    let p = pos % rb;
-    if p >= rb {
-        exit(95);
+    let p = 0;
+    if rb != 0 {
+        p = pos % rb;
     }
     let a = n;
-    if a > rb - p {
+    if p < rb && a > rb - p {
         a = rb - p;
     }
-    if p > D3X_AB || a > D3X_AB - p {
+    if d3x_ar == 0 || rb == 0 || n > rb || rb > D3X_AB || n > D3X_AB || p >= rb || p > D3X_AB || a > D3X_AB - p {
         exit(95);
     }
-    d3x_copy(d3x_ar, D3X_AB, p, src, sn, si, a);
+    // the wrapped tail first (rlp_copy_from keeps what is known of the
+    // ring), then the head by d3x_copy
     if a < n {
-        if d3x_ar == 0 {
-            exit(95);
-        }
-        d3x_copy(d3x_ar, D3X_AB, 0, src, sn, wadd(si, a), n - a);
+        rlp_copy_from(d3x_ar, D3X_AB, 0, src, sn, wadd(si, a), n - a);
     }
+    d3x_copy(d3x_ar, D3X_AB, p, src, sn, si, a);
     return 0;
 }
 
@@ -389,18 +376,15 @@ fn d3x_ew(q: u64, w: u64, v: u64) -> u64 {
 // bytes) at di.
 @span(dst, dn) fn d3x_get_at(pos: u64, dst: u64, dn: u64, di: u64, n: u64) -> u64 {
     let rb = d3x_ringb();
-    if d3x_ar == 0 || rb == 0 || n > rb || rb > D3X_AB || n > D3X_AB {
-        exit(95);
-    }
-    let p = pos % rb;
-    if p >= rb {
-        exit(95);
+    let p = 0;
+    if rb != 0 {
+        p = pos % rb;
     }
     let a = n;
-    if a > rb - p {
+    if p < rb && a > rb - p {
         a = rb - p;
     }
-    if p > D3X_AB || a > D3X_AB - p {
+    if d3x_ar == 0 || rb == 0 || n > rb || rb > D3X_AB || n > D3X_AB || p >= rb || p > D3X_AB || a > D3X_AB - p {
         exit(95);
     }
     rlp_copy_from(dst, dn, di, d3x_ar, D3X_AB, p, a);
@@ -837,7 +821,7 @@ fn d3x_room(from: u64, n: u64) -> u64 {
             flush();
             d3_say(bufaddr(d3x_m_big), 56);
             flush();
-            exit(95);
+            break;
         }
         d3x_wait1();
         it = it + 1;
@@ -864,11 +848,8 @@ fn d3x_room(from: u64, n: u64) -> u64 {
 // later end only makes d3x_ring_ok's check stricter).
 const D3X_RSV = 65536;
 fn d3x_rsv(from: u64, n: u64) -> u64 {
-    if d3x_ar == 0 || n > D3X_RSV {
-        exit(95);
-    }
     let rb = d3x_ringb();
-    if rb > D3X_AB || rb < D3X_RSV {
+    if d3x_ar == 0 || n > D3X_RSV || rb > D3X_AB || rb < D3X_RSV {
         exit(95);
     }
     let p = d3x_head % rb;
@@ -2779,6 +2760,9 @@ fn d3x_report() -> u64 {
 
 unitless d3x_cr.off "an offset in the stager control page, kept u64: callers pass D3X_* consts and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
 unitless d3x_cw.off "an offset in the stager control page, kept u64: callers pass D3X_* consts and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+unitless d3x_cadd.off "an offset in the stager control page, kept u64: callers pass D3X_* consts, as d3x_cr's";
+unitless d3x_cmax.off "an offset in the stager control page, kept u64: callers pass D3X_* consts, as d3x_cr's";
+unitless d3x_adtimed "a 0/1 flag (the adoption d3x_mnote sees was timed), not a time";
 unitless d3x_cwp.off "an offset in the stager control page, kept u64: callers pass D3X_* consts and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
 // The shared index's line (store/v2.tl v2sx_stat; dfr and dto the view
 // advances deferred and given up waiting), when it is on.

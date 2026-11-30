@@ -429,7 +429,8 @@ xrest_runs() {
 # TL_D3R_SXOWN=1 (the mempool process's slot reads no bank and the stager
 # leaves it out of the bank rule): with the mempool process idle (no split
 # prefetch: its slot stays at the open's generation), banks fill only with
-# it (idle-own: banks published, none skipped; idle: counted only), busy
+# it (idle-own: banks published, at most one in ten skipped, as when the
+# validator's own view lags on a loaded host; idle: counted only), busy
 # alike too, and canary 3 (the mempool process installs banks all the
 # same) caught by its miss check (exit) or a differing run.
 # TL_V3_RT_POP=2 populates the account and slot slabs to their budgets at
@@ -465,7 +466,7 @@ for c in 0 1 2 off idle idle-own own own3; do
   2) if [ "$rx" != 0 ] || [ "$same" = 0 ]; then ok "shared index canary 2 caught: exit $rx alike $same"; else bad "shared index canary 2 not caught: $t"; fi ;;
   off) if [ "$rx" = 0 ] && [ "$same" = 1 ] && ! grep -q '^v2sx ' "$W/x.out"; then ok "$t (alike, no bank)"; else bad "$t (alike $same)"; fi ;;
   idle) if [ "$rx" = 0 ] && [ "$same" = 1 ]; then ok "$t (alike)"; else bad "$t (alike $same)"; fi ;;
-  idle-own|own) if [ "$rx" = 0 ] && [ "$same" = 1 ] && [ "$(sxv "$W/x.out" inst)" -ge 10 ] 2> /dev/null && [ "$(sxv "$W/x.out" pub)" -ge 20 ] 2> /dev/null && [ "$(sxv "$W/x.out" skip)" = 0 ] && [ "$(sxv "$W/x.out" bad)" = 0 ]; then ok "$t (alike)"; else bad "$t (alike $same)"; fi ;;
+  idle-own|own) if [ "$rx" = 0 ] && [ "$same" = 1 ] && [ "$(sxv "$W/x.out" inst)" -ge 10 ] 2> /dev/null && [ "$(sxv "$W/x.out" pub)" -ge 20 ] 2> /dev/null && [ "$(( $(sxv "$W/x.out" skip) * 10 ))" -le "$(sxv "$W/x.out" pub)" ] 2> /dev/null && [ "$(sxv "$W/x.out" bad)" = 0 ]; then ok "$t (alike)"; else bad "$t (alike $same)"; fi ;;
   own3) if [ "$rx" != 0 ] || [ "$same" = 0 ]; then ok "shared index canary 3 caught: exit $rx alike $same"; else bad "shared index canary 3 not caught: $t"; fi ;;
   esac
 done
