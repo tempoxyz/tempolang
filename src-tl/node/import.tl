@@ -2467,6 +2467,7 @@ var imp_px_n1nap: u64;       // TL_PAR (imp_px_on 1): the committer's naps on a 
 var imp_px_n1late: u64;      // TL_PAR: records given up after PX_LATE_NAPS naps (the tx run here)
 var imp_px_n1self: u64;      // TL_PAR: txs run here without waiting, the block's workers given up (imp_px_dall)
 var imp_px_lbl8: [u8; 32] = " par_naps= par_late= par_self=";
+var imp_px_lbl9: [u8; 16] = " par_cg=";
 var imp_px_late: u64;        // TL_PARX: txs run here with their sender in but no record yet
 var imp_px_self: u64;        // TL_PARX: txs whose sender the committer recovered (no worker had yet)
 var imp_px_inv: u64;         // TL_PARX: records whose reads no longer matched
@@ -2503,6 +2504,25 @@ var imp_px_bad: u64;        // committer: a worker of this block stopped short
 var imp_px_ndiv: u64;       // workers that left (summed over blocks)
 var imp_px_ht: u64;         // worker: sender table of the assignment
 var imp_px_cnt: [u64; 16];  // worker: txs assigned per worker
+// Contract groups (TL_PAR_CG, default 1): a tx whose last call goes to a
+// contract the committer had to run a refused record of in an earlier
+// block (a hot contract) runs on one worker with every other tx to it in
+// the block (imp_px_assign), so a contract each of whose txs reads what
+// the one before wrote (an ERC-4626 vault's totals) chains on that worker
+// instead of every record after the first going back to the committer.
+// Keys are 64-bit fingerprints of the address: a collision only groups
+// txs, whose records the committer still checks. Forked workers inherit
+// the committer's table; persistent workers (node/vpx.tl, fpx.tl) keep
+// their fork's copy, so they group nothing.
+const PX_CGN = 16;
+var imp_px_cg: u64;           // TL_PAR_CG
+var imp_px_cgk: [u64; 16];    // committer: the hot contracts' fingerprints (0: empty)
+var imp_px_cgt: [u64; 16];    // ... the block (imp_px_blocks) each was last noted at
+var imp_px_cgw: [u64; 16];    // worker: this block's worker + 1 of each hot contract (0: none yet)
+var imp_px_cgn: u64;          // committer: refused records that noted a contract (par_cg)
+var imp_px_at0: u64;          // worker: the block's first tx slot (imp_px_child_aff), 0 outside
+var imp_px_kcg: [u8; 16] = "TL_PAR_CG=";
+const PX_CGB = 128;           // the hot contracts as a hand to persistent workers carries them (PX_CGN words)
 // Nonce lanes (worker, with the assignment): a tx's lane is its sender
 // and nonce key. A 2D nonce key (nonzero, not all ones) has its own nonce
 // slot, so each (sender, key) is a lane of its own; every expiring nonce
@@ -2738,7 +2758,7 @@ const WM_IDLE_MS = 50;
         return 0;
     }
     let pad = (rl + 7) / 8 * 8;
-    if WM_RAW + pad + 21 * nh > WM_PAY {
+    if WM_RAW + pad + 21 * nh + PX_CGB > WM_PAY {
         return 0;
     }
     if imp_px_hot(fld(0, B_TXS), n) != 0 {
@@ -2780,6 +2800,7 @@ const WM_IDLE_MS = 50;
     if nh > 0 {
         mem_copy(wadd(p, WM_RAW + pad), imp_hint, 21 * nh);
     }
+    imp_px_cg_put(mem_sl(p, WM_PAY, WM_RAW + pad + 21 * nh, PX_CGB));
     store64(bx, g);
     store64(bx + 24, imp_now_us());
     store64(bx + 32, me);
@@ -3050,6 +3071,8 @@ var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec 
     put_num(imp_px_n1late);
     imp_px_put(mem_sl(bufaddr(imp_px_lbl8), 32, 20, 10), 10);
     put_num(imp_px_n1self);
+    imp_px_put(mem_sl(bufaddr(imp_px_lbl9), 16, 0, 8), 8);
+    put_num(imp_px_cgn);
     if imp_px_tim != 0 {
         imp_px_put(mem_sl(bufaddr(imp_px_lbl5), 64, 0, 13), 13);
         put_num(imp_px_tm);
@@ -4470,6 +4493,7 @@ fn imp_px_init() -> u64 {
     imp_px_bld = imp_env(bufaddr(imp_px_k5), 13, bd);
     imp_px_shd = imp_env(bufaddr(imp_px_k6), 13, 1);
     imp_px_tim = imp_env(bufaddr(imp_px_k7), 12, 0);
+    imp_px_cg = imp_env(bufaddr(imp_px_kcg), 10, 1);
     imp_px_nofk = imp_env(bufaddr(imp_px_k8), 14, 0);
     imp_px_trust = imp_env(bufaddr(imp_px_k9), 13, 1);
     if imp_px_trust == 2 || imp_px_trust == 3 {
@@ -4827,6 +4851,17 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
     if ipx_hk_ld(k) == 1 {
         return PX_MAXW;          // its lane runs on the committer
     }
+    // a hot contract's tx: an expiring one (no nonce chain to keep) goes
+    // to the contract's worker; another only when its lane is new
+    let gi = PX_CGN;
+    if imp_px_cg == 1 && imp_px_at0 != 0 {
+        gi = imp_px_cg_find(imp_px_ckey(wadd(imp_px_at0, k)));
+    }
+    if gi < PX_CGN && imp_px_xptr == 1 && ipx_tg_ld(k) == PX_TEXP {
+        let gw_1 = imp_px_cgo(gi);
+        imp_px_cnt[gw_1] = wadd(imp_px_cnt[gw_1], 1);
+        return gw_1;
+    }
     let i = imp_px_lh(k);
     let it = 0;
     while it < PX_HTN fuel PX_HTN {
@@ -4846,16 +4881,204 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
         it = it + 1;
     }
     let b = 0;
-    let w_2 = 1;
-    while w_2 < imp_px_w && w_2 < PX_MAXW fuel PX_MAXW {
-        if imp_px_cnt[w_2] < imp_px_cnt[b] {
-            b = w_2;
-        }
-        w_2 = w_2 + 1;
+    if gi < PX_CGN {
+        b = imp_px_cgo(gi);
+    } else {
+        b = imp_px_least();
     }
     ipx_ht_st(i, wadd(k, 1) | (b << 32));
     imp_px_cnt[b] = wadd(imp_px_cnt[b], 1);
     return b;
+}
+
+// The worker with the fewest txs so far (the lowest index among equals).
+@total fn imp_px_least() -> u64 {
+    let b = 0;
+    let w = 1;
+    while w < imp_px_w && w < PX_MAXW fuel PX_MAXW {
+        if imp_px_cnt[w] < imp_px_cnt[b] {
+            b = w;
+        }
+        w = w + 1;
+    }
+    return b;
+}
+
+// Worker: the worker of hot contract gi this block (the one with the
+// fewest txs when its first tx came).
+@total fn imp_px_cgo(gi: u64) -> u64 {
+    if gi >= PX_CGN {
+        return imp_px_least();
+    }
+    if imp_px_cgw[gi] == 0 {
+        imp_px_cgw[gi] = wadd(imp_px_least(), 1);
+    }
+    let w = wsub(imp_px_cgw[gi], 1);
+    if w >= PX_MAXW {
+        return 0;
+    }
+    return w;
+}
+
+// The fingerprint of call target to (a field slot): 0 when absent, a
+// TIP-20 token or a precompile-style address (its last 8 bytes zero), whose
+// shared slots the records keep as delta windows or never read exactly.
+@halts("unreviewed") fn imp_px_cka(to: u64) -> u64 {
+    if pool_p(to) == 0 || pool_l(to) != 20 {
+        return 0;
+    }
+    let a = pool_span(to, 20);
+    if imp_is_tip20(a) == 1 || load64(a + 12) == 0 {
+        return 0;
+    }
+    return wmul(load64(a) ^ load64(a + 8) ^ load64(a + 12), 11400714819323198485) | 1;
+}
+
+// The contract key of tx t (decoded): the fingerprint of its last call
+// target that names a contract (imp_px_cka), 0 for none.
+@halts("unreviewed") fn imp_px_ckey(t: u64) -> u64 {
+    let ty = TxType(pool_o(t));
+    let c = pool_v(t);
+    if ty == TxType.Tempo {
+        let cs = fld(c, 4);
+        let nc = pool_l(cs);
+        if nc > IMP_MAX_TX {
+            return 0;
+        }
+        let x = 0;
+        let j = 0;
+        while j < nc fuel IMP_MAX_TX {
+            let y = imp_px_cka(fld(wadd(pool_v(cs), j), 0));
+            if y != 0 {
+                x = y;
+            }
+            j = j + 1;
+        }
+        return x;
+    }
+    let ito = 3;
+    if ty == TxType.Eip2930 {
+        ito = 4;
+    } else if ty == TxType.Eip1559 || ty == TxType.Eip7702 {
+        ito = 5;
+    }
+    return imp_px_cka(fld(c, ito));
+}
+
+// Worker, before the assignment (every worker the same): each lane that
+// holds a hot contract's tx goes whole to that contract's worker (its
+// first such tx's), so the sender's own txs read its balance as the
+// contract's txs left it rather than going back to the committer.
+@halts("unreviewed") fn imp_px_cg_lanes(n: u64) -> u64 {
+    if imp_px_cg != 1 || imp_px_at0 == 0 || n > IMP_MAX_TX {
+        return 0;
+    }
+    let any = 0;
+    let j = 0;
+    while j < PX_CGN fuel PX_CGN {
+        if imp_px_cgk[j] != 0 {
+            any = 1;
+        }
+        j = j + 1;
+    }
+    if any == 0 {
+        return 0;
+    }
+    let k = 0;
+    while k < n fuel IMP_MAX_TX {
+        if ipx_sys(k) == 0 && load64(ipx_h(k)) != 3 && ipx_hk_ld(k) == 0 {
+            let gi = imp_px_cg_find(imp_px_ckey(wadd(imp_px_at0, k)));
+            if gi < PX_CGN {
+                let fresh = 0;
+                if imp_px_cgw[gi] == 0 {
+                    fresh = 1;
+                }
+                let g = imp_px_cgo(gi);
+                if fresh == 1 {
+                    imp_px_cnt[g] = wadd(imp_px_cnt[g], 1);   // the next contract to another worker
+                }
+                let i = imp_px_lh(k);
+                let it = 0;
+                while it < PX_HTN fuel PX_HTN {
+                    let e = ipx_ht_ld(i);
+                    if e == 0 {
+                        ipx_ht_st(i, wadd(k, 1) | (g << 32));
+                        break;
+                    }
+                    if imp_px_leq(wsub(e & 4294967295, 1), k) == 1 {
+                        break;           // the lane went to an earlier tx's contract
+                    }
+                    i = (i + 1) & (PX_HTN - 1);
+                    it = it + 1;
+                }
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// The hot contracts into the PX_CGB bytes at p: a hand to persistent
+// workers (node/vpx.tl vpx_hand, fpx.tl fpx_hand, imp_wm_hand) carries the
+// table of the process that hands it, so every worker of the block groups
+// by the same contracts.
+@span(p, 128) fn imp_px_cg_put(p: u64) -> u64 {
+    let j = 0;
+    while j < PX_CGN fuel PX_CGN {
+        span_st64(p, 16, j, imp_px_cgk[j]);
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Persistent worker: the hot contracts the block's hand carries (the
+// PX_CGB bytes at p).
+@span(p, 128) fn imp_px_cg_get(p: u64) -> u64 {
+    let j = 0;
+    while j < PX_CGN fuel PX_CGN {
+        imp_px_cgk[j] = span_ld64(p, 16, j);
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The hot contract entry of fingerprint x, PX_CGN for none.
+@total fn imp_px_cg_find(x: u64) -> u64 {
+    if x == 0 {
+        return PX_CGN;
+    }
+    let j = 0;
+    while j < PX_CGN fuel PX_CGN {
+        if imp_px_cgk[j] == x {
+            return j;
+        }
+        j = j + 1;
+    }
+    return PX_CGN;
+}
+
+// Committer: contract x is hot from the next block on (a free entry, else
+// the one noted longest ago).
+@total fn imp_px_cg_note(x: u64) -> u64 {
+    if x == 0 {
+        return 0;
+    }
+    imp_px_cgn = wadd(imp_px_cgn, 1);
+    let o = 0;
+    let j = 0;
+    while j < PX_CGN fuel PX_CGN {
+        if imp_px_cgk[j] == x {
+            imp_px_cgt[j] = imp_px_blocks;
+            return 0;
+        }
+        if imp_px_cgt[j] < imp_px_cgt[o] {
+            o = j;
+        }
+        j = j + 1;
+    }
+    imp_px_cgk[o] = x;
+    imp_px_cgt[o] = imp_px_blocks;
+    return 0;
 }
 
 // The expiring ring pointer prediction (TL_PAR_XPTR): a worker reads the
@@ -4966,6 +5189,13 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
     imp_px_beat(w);
     exec_par_keep(1);
     imp_px_lanes(w, txs, n);
+    imp_px_at0 = t0;
+    let jg = 0;
+    while jg < PX_CGN fuel PX_CGN {
+        imp_px_cgw[jg] = 0;
+        jg = jg + 1;
+    }
+    imp_px_cg_lanes(n);
     let x0 = imp_px_xptr0();
     let nx = 0;
     let pos_2 = 0;
@@ -6152,6 +6382,9 @@ var imp_pd_canary: u64;
     }
     if tag >= 256 {
         imp_px_leave(w);
+    }
+    if st == 1 && imp_px_on == 1 && imp_px_cg == 1 && kind != FieldKind.TxL {
+        imp_px_cg_note(imp_px_ckey(t));  // its record refused: group its contract's txs from the next block
     }
     exec_par_sync();
     imp_px_run = wadd(imp_px_run, 1);
