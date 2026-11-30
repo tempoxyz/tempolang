@@ -6,6 +6,8 @@ Status: in progress (2026-11-28). The xe engine (src-tl/xe/, STATE_FILES=xe) tar
 
 Status: v1, 2026-11-30. Owner: ARCH (the swarm's architecture lane); every work lane reports its numbers into it. It builds on [docs/ENGINE.md section 10](ENGINE.md) (the 1M model for xe over disk3, 8c3e3f00) and says where xe in memory (STATE_FILES=xe, no cold tier) differs. Measured cells cite commit, box and N; *(target)* is a budget, *(est.)* an estimate that still needs a measurement. Results come only from bench boxes (m4-metal-large, EPYC 9254), N >= 3 interleaved, same-commit arms.
 
+**Scope of every xe number in this document**, unless a row says otherwise: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold. xe has run only as a lone validator: none of these numbers is a node-vs-node comparison until xe runs with peers (headline milestone (a) below). Microbenchmarks (the kernel, xai, r3_bench) are offline and name their own shape.
+
 Terms used below:
 
 - **L**: the leader's serial thread, in the consensus process. It orders blocks and today also executes, emits, seals and waits for the root.
@@ -43,6 +45,13 @@ Rules for every row (the lead's decisions, 2026-11-30):
 | 500k | whole box: 24 cores / 48 threads | <= 96 thread-us (~60 core-us, est.) | 2 / 1.4 us | **<= 6 s** | - | - | - |
 | 1M | whole box: 24 cores / 48 threads | **<= 48 thread-us (~30 core-us, est.)** | **1 / 0.7 us** | **<= 3 s** | - | - | - |
 
+Two headline milestones stand beside the tx/s ones; a tx/s row is a lone validator's until (a) passes, and the hot shape's until (b) does:
+
+| Headline milestone | What passes it | Owner | Status |
+|---|---|---|---|
+| (a) multi-validator xe | n=4 validators with live followers: gossip on, followers verify with xe's own verify path, TL_XE_MULTI the default; every follower's roots identical; landed tx/s reported at the same offer as the lone validator's | IFACE, CONS | not started on the scoreboard: xe has run only as a lone validator |
+| (b) a realistic mix | a load with many tokens, fee tokens other than pathUSD, sponsored (fee-payer) transactions and a spread of sizes, against the same verify; landed tx/s reported beside tip20's | LAT50 builds the mix | load not built yet |
+
 What the budget is at 500k and 1M:
 
 - **48 threads.** 48 hardware threads x 1 s / 1M tx = 48 us of thread time per transaction, for every node process together.
@@ -50,6 +59,14 @@ What the budget is at 500k and 1M:
 - **The load generator leaves the box.** Today txgen runs on 32 of the box's threads (TXGEN_CPUS=8-23,32-47). From 200k up it runs on a second bench box, so the node has all 48 threads at 500k and 1M.
 - **Serial at 70%.** A serial stage at 1 us/tx keeps a core 100% busy at 1M, with no room for jitter. The serial target is 0.7 us/tx; 1 us is the cap.
 - **The nonce ring.** The expiring-nonce ring holds 3M entries, so sustained tx/s <= 3M / validity window (ENGINE.md section 2): 300k at txgen's 10 s windows. 500k needs windows <= 6 s and 1M <= 3 s, or a larger ring (a protocol change; owner: CONS, the consensus lane).
+
+### Review findings (independent review of main 29a20b37)
+
+Each lane verifies its findings against the code, fixes the real ones (smallest change, A/B N >= 3 on one commit past 29a20b37, every chain imported) and pushes back on the wrong ones with evidence. ARCH keeps this table as lanes report.
+
+| Finding | Owner | Status |
+|---|---|---|
+| Label every current xe number with its scope (lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold), stop calling xe node-vs-node until it runs with peers, and add the multi-validator and realistic-mix milestones | ARCH | fixed: this section, and a scope line under every xe section of docs/REAL_STATE.md |
 
 ### The stages
 
@@ -454,7 +471,7 @@ The sealer's roots (xe_seal) have no box number yet: on a 4-vCPU dev VM they ran
 
 ## Intake, admission and the node (ADMIT)
 
-Scoreboard (docs/REAL_STATE.md, "xe milestone: the in-memory xe node under load.sh at the scoreboard's 24G"): xe
+Scoreboard (docs/REAL_STATE.md, "xe milestone: xe in memory, a lone validator, under load.sh at the scoreboard's 24G"): xe
 45,322 tx/s median (N=3, 8ca14e00) against the in-memory node's 34,771 (36c6148c; at 8ca14e00 the full node is OOM-killed
 at 24G), load.sh tip20 at 150k offered, bloat1gf, CPUS=0-7, MEM_CAP=24G.
 
