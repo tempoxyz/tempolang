@@ -173,6 +173,7 @@ var d3_ppk: [u8; 16] = "TL_V3_RT_POP=";
 var d3_shk: [u8; 16] = "TL_D3_SHINT=";
 var d3_sdk: [u8; 16] = "TL_V3_RT_SEED=";
 var d3_fdk: [u8; 16] = "TL_D3H_FEED=";
+var d3_fkk: [u8; 16] = "TL_D3HF_KEEP=";
 var d3_cfk: [u8; 16] = "TL_D3_CFUSE=";
 var d3_dwk: [u8; 16] = "TL_D3H_WAIT=";
 var d3_evk: u64;                   // tests (tests/d3_canary.tl d3t_sizes, TL_D3_EVK=k): only every k-th idle over budget evicts (its nonce sync first); 0 in a node
@@ -2328,6 +2329,7 @@ fn sb_store_load(path: u64) -> u64 {
     if d3h_cap0 == 0 || d3h_cap0 > D3H_CAP0 {
         d3h_cap0 = D3H_CAP0;
     }
+    d3hf_keep = d3_env_num(bufaddr(d3_fkk), 13, 0, 0);
     v3t_cnofuse = 0;
     if d3_env_num(bufaddr(d3_cfk), 12, 1, 0) == 0 {
         v3t_cnofuse = 1;

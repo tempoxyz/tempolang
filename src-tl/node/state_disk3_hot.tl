@@ -1095,6 +1095,12 @@ var d3hf_nb: u64;                   // buffers adopted
 var d3hf_rcs: u64;
 var d3hf_rcn: u64;
 var d3hf_rmk: u64;
+// TL_D3HF_KEEP=1 (default 0): the window stays resident across evictions
+// and syncs by the lap rule below; 0: any eviction, sync or wipe scan ends
+// it (each adoption then probes the whole window again)
+var d3hf_keep: u64;
+var d3hf_rst: u64;                  // the slot hand's steps when the window's oldest referenced bit was set
+var d3hf_rshw: u64;                 // and the slot slab's high-water mark then
 var d3hf_nk: u64;                   // indices adoptions skipped as resident
 var d3hf_wr: [u64; 16];             // a group's home cells: ring slots, seen slots
 var d3hf_ws: [u64; 16];
@@ -1252,14 +1258,49 @@ fn d3hf_ptr() -> u64 {
 // The table changes under which a resident window may not stay resident:
 // evictions, the tables' syncs and wipe scans so far (0 never matches: the
 // first adoption has nothing to keep).
+//
+// TL_D3HF_KEEP=1: wipe scans only. An adoption sets the
+// referenced bit of every window entry it probes or inserts (v3t_sref; a
+// fill sets it too), and CLOCK eviction drops an entry only at the slot
+// hand's second pass over it after that, a whole lap of the slab (v3t_shw
+// steps, which only grows) later at least. So no window entry was evicted
+// while the hand moved fewer than the high-water mark's steps since the
+// oldest bit was set (d3hf_rst, d3hf_rshw); past half of that the next
+// adoption probes the whole window again, setting every bit anew. A sync
+// writes only the ring indices committed since the last one (behind the
+// pointer, the window starts at it) and the seen slots of the hashes they
+// held and hold, which no index ahead of the pointer holds (a hash is in
+// the ring once while seen names it), so it changes nothing an adoption
+// inserted. Nothing here is needed for the answers' values: a window index
+// wrongly taken as resident only sends its miss to the store
+// (node/state_disk3.tl d3_slot), as before the feeder.
 fn d3hf_rmark() -> u64 {
-    return wadd(wadd(wadd(v3t_stat(4), v3t_stat(5)), wadd(v3t_stat(6), d3h_syncs)), 1);
+    if d3hf_keep == 0 {
+        return wadd(wadd(wadd(v3t_stat(4), v3t_stat(5)), wadd(v3t_stat(6), d3h_syncs)), 1);
+    }
+    return wadd(v3t_stat(6), 1);
+}
+
+// 1 while the window's referenced bits still hold it resident (the lap
+// rule above), with half a lap to spare.
+fn d3hf_lap_ok() -> u64 {
+    if d3hf_keep == 0 {
+        return 1;
+    }
+    let shw = v3t_stat(13);
+    if shw < d3hf_rshw {
+        return 0;
+    }
+    if wsub(v3t_stat(12), d3hf_rst) >= d3hf_rshw / 2 {
+        return 0;
+    }
+    return 1;
 }
 
 // Indices from p on the last adoption left resident (0 when it may not
 // hold any more).
 fn d3hf_kept(p: u64) -> u64 {
-    if d3hf_rcn == 0 || d3hf_rmk != d3hf_rmark() || p >= D3H_CAP || d3hf_rcs >= D3H_CAP {
+    if d3hf_rcn == 0 || d3hf_rmk != d3hf_rmark() || p >= D3H_CAP || d3hf_rcs >= D3H_CAP || d3hf_lap_ok() == 0 {
         return 0;
     }
     let d = wsub(wadd(p, D3H_CAP), d3hf_rcs);
@@ -1331,6 +1372,11 @@ fn d3hf_adopt(b: u64, p: u64) -> u64 {
     d3hf_cn = 0;
     let j = k;
     let i = p;
+    if kept == 0 || kept >= D3H_CAP {
+        // every index probed below: every referenced bit set from here
+        d3hf_rst = v3t_stat(12);
+        d3hf_rshw = v3t_stat(13);
+    }
     if kept > 0 && kept < D3H_CAP {
         // the start of the window is resident already
         d3hf_cn = kept;
@@ -1350,10 +1396,13 @@ fn d3hf_adopt(b: u64, p: u64) -> u64 {
             ok = 0;
         } else {
             let rr = mpt_sl(t, D3HF_TE, 32, 32);
-            if v3t_sfind(own, rr) == 0 {
+            let fr = v3t_sfind(own, rr);
+            if fr == 0 {
                 d3hf_check(t, 32, d3h_rv(i));
                 v3t_sfill_h(v3t_own(D3Site.Feed), a, own, rr, d3h_rv(i), mpt_sl(t, D3HF_TE, 64, 32));
                 d3hf_nr = wadd(d3hf_nr, 1);
+            } else if d3hf_keep == 1 {
+                v3t_sref(fr);
             }
             let h = d3h_rv(i);
             if v3t_zero(h) == 0 {
@@ -1361,7 +1410,11 @@ fn d3hf_adopt(b: u64, p: u64) -> u64 {
                     d3hf_nx = wadd(d3hf_nx, 1);
                 } else {
                     let sr = mpt_sl(t, D3HF_TE, 128, 32);
-                    if v3t_sfind(own, sr) == 0 {
+                    let fs = v3t_sfind(own, sr);
+                    if fs != 0 && d3hf_keep == 1 {
+                        v3t_sref(fs);
+                    }
+                    if fs == 0 {
                         let q = v2q_get(d3h_q(), D3H_QB, mpt_sl(t, D3HF_TE, 160, 32));
                         if q != V2_NONE && q < D3H_CAP {
                             d3hf_check(t, 128, d3h_svv(q));
