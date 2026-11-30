@@ -62,7 +62,8 @@ var rs_found_idx: u64;
     while j < RS_PROBE fuel RS_PROBE {
         let e = (i + j) % RS_HT;
         let ek = load64(rs_ht_key + e * 8);
-        if ek == 0 || ek == k || rs_slot(load64(rs_ht_num + e * 8)) == RS_NONE {
+        let en = load64(rs_ht_num + e * 8);
+        if ek == 0 || ek == k || (rs_slot(en) == RS_NONE && rsl_has(en) == 0) {
             pick = e;
             break;
         }
@@ -140,4 +141,60 @@ var rs_found_idx: u64;
     }
     rs_head_off = wadd(h, n);
     return h;
+}
+
+// The summary ring's (node/rpc_leaf.tl rsl_*) room for n bytes, as rs_alloc
+// does for the record ring: the oldest summaries it overlaps evicted; the
+// offset, or RS_NONE when n is too big.
+@total fn rsl_alloc(n: u64) -> u64 {
+    if n > rsl_cap / 4 || rsl_head_off > rsl_cap {
+        return RS_NONE;
+    }
+    let h = wadd(rsl_head_off, 7) / 8 * 8;
+    if wadd(h, n) > rsl_cap {
+        while rsl_fn > 0 fuel RS_SLOTS {
+            let t = rsl_ft % RS_SLOTS;
+            if rsl_fo[t] < h {
+                break;
+            }
+            let s = rsl_fs[t];
+            if s < RS_SLOTS {
+                if rsl_off[s] == rsl_fo[t] {
+                    rsl_num[s] = 0;
+                }
+            }
+            rsl_ft = (t + 1) % RS_SLOTS;
+            rsl_fn = rsl_fn - 1;
+        }
+        h = 0;
+    }
+    while rsl_fn > 0 fuel RS_SLOTS {
+        let t = rsl_ft % RS_SLOTS;
+        let s = rsl_fs[t];
+        let o = rsl_fo[t];
+        if s < RS_SLOTS {
+            if rsl_num[s] != 0 && rsl_off[s] == o {
+                if wadd(o, rsl_len[s]) <= h || o >= wadd(h, n) {
+                    break;
+                }
+                rsl_num[s] = 0;
+            }
+        }
+        rsl_ft = (t + 1) % RS_SLOTS;
+        rsl_fn = rsl_fn - 1;
+    }
+    rsl_head_off = wadd(h, n);
+    return h;
+}
+
+@total fn rsl_fifo_push(s: u64, o: u64) -> u64 {
+    if rsl_fn == RS_SLOTS {
+        rsl_ft = (rsl_ft + 1) % RS_SLOTS;
+        rsl_fn = rsl_fn - 1;
+    }
+    let i = (rsl_ft + rsl_fn) % RS_SLOTS;
+    rsl_fs[i] = s;
+    rsl_fo[i] = o;
+    rsl_fn = rsl_fn + 1;
+    return 0;
 }

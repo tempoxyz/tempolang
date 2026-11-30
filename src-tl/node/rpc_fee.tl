@@ -910,7 +910,9 @@ fn m_header_by(by_hash: u64) -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
+    rs_lean_ok = 1;
     let s = rpc_sel0(by_hash);
+    rs_lean_ok = 0;
     if rpc_bad == 1 {
         return rpc_inv();
     }

@@ -304,6 +304,15 @@ ring_32768: rpc_oldest=40000013 trace_oldest=40000024 trace_blocks=16 trace_byte
 ring_32768: debug_traceBlockByNumber traced 33/33, unavailable 22/22, older 26
 ring_32768: trace_block traced 17/17, unavailable 11/11, older 13
 ring_32768: trace_replayBlockTransactions traced 16/16, unavailable 11/11, older 13
+summary_ring: debug_getRawHeader 121/121
+summary_ring: eth_getBlockByNumber 121/121
+summary_ring: eth_getBlockTransactionCountByNumber 121/121
+summary_ring: eth_getHeaderByNumber 121/121
+summary_ring: eth_getUncleCountByBlockNumber 121/121
+summary_ring: full blocks kept 56/56, evicted (null) 65/65, oldest kept 65
+summary_ring: eth_getBlockByHash 121/121
+summary_ring: eth_getBlockTransactionCountByHash 121/121
+summary_ring: eth_getHeaderByHash 121/121
 code_presto_fin_32768: rpc_oldest=48952906 trace_oldest=48952931 trace_blocks=5 trace_bytes=16080 trace_code_bytes=24616 rpc_blocks=30 rpc_bytes=42174 within=1
 code_presto_fin_32768: debug_traceBlockByNumber traced 11/11, unavailable 50/50, older 0
 code_presto_fin_32768: trace_block traced 6/6, unavailable 25/25, older 0

@@ -28,7 +28,7 @@
 // eth_getBalance answers tempo's NATIVE_BALANCE_PLACEHOLDER for any block,
 // as the Rust node does.
 
-const RS_CAP = 6442450944;
+const RS_CAP = 1610612736;  // 1.5 GiB: a few seconds of a load's blocks in full; their summaries (rsl_) last longer
 const RS_MAX = 68719476736;  // rs_mem maps this many bytes (MAP_NORESERVE); rs_cap is at most it
 const RS_SLOTS = 65536;
 const RS_HDR = 80;           // number, ntx, rawlen, flags, hash @32, certificate offset (rel) @64 and length @72
@@ -89,6 +89,11 @@ var rpc_k_finw: [u8; 16] = "TL_XE_FIN_W=";
     }
     rs_mem = nd_mmap(RS_MAX);
     nd_pool_note(rs_mem, RS_MAX, ND_P_RS_MEM);
+    if rsl_cap == 0 {
+        rsl_cap = RSL_CAP;
+    }
+    rsl_mem = nd_mmap(RSL_MAX);
+    nd_pool_note(rsl_mem, RSL_MAX, ND_P_RSL_MEM);
     rs_ht_key = nd_mmap(RS_HTB);
     rs_ht_num = nd_mmap(RS_HTB);
     rs_txht = rs_txht_cells(rs_cap);
@@ -509,6 +514,9 @@ fn rs_drop_from(num: u64) -> u64 {
                 rs_num[ds] = 0;
                 rjc_drop(ds);
             }
+            if rsl_num[ds] == wadd(m, 1) {
+                rsl_num[ds] = 0;
+            }
             m = wadd(m, 1);
             c = c + 1;
         }
@@ -724,6 +732,7 @@ fn rs_drop_from(num: u64) -> u64 {
     rs_len[s] = total;
     rs_fifo_push(s, o);
     rs_ht_put(rec + 32, num);
+    rsl_put(rec, total);
     rs_head = num;
     rs_have = 1;
     rpc_n_blocks = wadd(rpc_n_blocks, 1);
@@ -733,6 +742,88 @@ fn rs_drop_from(num: u64) -> u64 {
     if pend == 1 {
         lz_pend_set(s, num);
     }
+    return 0;
+}
+
+// The summary of the record at rec (total bytes: its header, entries and
+// raw block, node/rpc_leaf.tl's rsl_ layout) written to the summary ring:
+// the header with RS_F_LEAN (the raw length at + 72, the summary's raw
+// block's at + 16), each transaction's hash, and the raw block with its
+// transaction list replaced by an empty one. A block that does not split
+// into its items gets none (never: it was stored).
+@span(rec, total) fn rsl_put(rec: u64, total: u64) -> u64 {
+    if rsl_mem == 0 || total < RS_HDR {
+        return 0;
+    }
+    let num = load64(rec);
+    let ntx = load64(rec + 8);
+    let n = load64(rec + 16);
+    if ntx > IMP_MAX_TX || n > total || RS_HDR + ntx * RS_TX > total - n {
+        return 0;
+    }
+    let raw = mem_sl(rec, total, RS_HDR + ntx * RS_TX, n);
+    if rlp_list(raw, wadd(raw, n)) != 0 || rd_end != wadd(raw, n) {
+        return 0;
+    }
+    let q0 = rd_off;
+    let qe = rd_end;
+    // the items' bytes, the transactions' list (item B_TXS) as an empty one
+    let pl = 0;
+    let tb = 0;
+    let te = 0;
+    let q = q0;
+    let i = 0;
+    while q < qe && i < 64 fuel 64 {
+        if rlp_hdr(q, qe) != 0 {
+            return 0;
+        }
+        if i == B_TXS {
+            tb = q;
+            te = rd_end;
+            pl = wadd(pl, 1);
+        } else {
+            pl = wadd(pl, wsub(rd_end, q));
+        }
+        q = rd_end;
+        i = i + 1;
+    }
+    if q != qe || te == 0 || tb < raw || te > wadd(raw, n) || pl > n {
+        return 0;
+    }
+    let rl = wadd(rlp_put_hdr_len(pl), pl);
+    let ln = wadd(RS_HDR + ntx * 32, rl);
+    let o = rsl_alloc(ln);
+    if o == RS_NONE {
+        return 0;
+    }
+    let d = mem_sl(rsl_mem, RSL_MAX, o, ln);
+    let dh = mem_sl(d, ln, 0, RS_HDR);
+    mem_copy(dh, mem_sl(rec, total, 0, RS_HDR), RS_HDR);
+    store64(dh + 16, rl);
+    store64(dh + 24, RS_F_LEAN);
+    store64(dh + 64, 0);
+    store64(dh + 72, n);
+    let k = 0;
+    while k < ntx && k < IMP_MAX_TX fuel IMP_MAX_TX {
+        mem_copy(mem_sl(d, ln, RS_HDR + k * 32, 32), mem_sl(rec, total, RS_HDR + k * RS_TX + 32, 32), 32);
+        k = k + 1;
+    }
+    let w = RS_HDR + ntx * 32;
+    let hl = rlp_put_hdr_s(d, ln, w, 0xc0, pl);
+    w = wadd(w, hl);
+    let a = wsub(tb, q0);
+    let b = wsub(qe, te);
+    let ob = wsub(q0, raw);
+    mem_copy(mem_sl(d, ln, w, a), mem_sl(raw, n, ob, a), a);
+    w = wadd(w, a);
+    store8(mem_sl(d, ln, w, 1), 0xc0);
+    w = wadd(w, 1);
+    mem_copy(mem_sl(d, ln, w, b), mem_sl(raw, n, wsub(te, raw), b), b);
+    let s = num % RS_SLOTS;
+    rsl_num[s] = wadd(num, 1);
+    rsl_off[s] = o;
+    rsl_len[s] = ln;
+    rsl_fifo_push(s, o);
     return 0;
 }
 
@@ -1289,14 +1380,19 @@ var rpc_to20b: [u8; 32];
     if rpc_np < 1 {
         return rpc_inv();
     }
+    // without its transactions' objects, a summary answers (rs_lean_ok)
+    if rpc_bool_param(1) == 0 {
+        rs_lean_ok = 1;
+    }
     let s = rpc_sel0(by_hash);
+    rs_lean_ok = 0;
     if rpc_bad == 1 {
         return rpc_inv();
     }
     if s == RS_NONE {
         return rj_null();
     }
-    if rjc_block(s, rpc_bool_param(1)) == 1 {
+    if s < RS_SLOTS && rjc_block(s, rpc_bool_param(1)) == 1 {
         return 0;
     }
     rs_pool_mark();
@@ -1313,7 +1409,9 @@ var rpc_to20b: [u8; 32];
     if rpc_np < 1 {
         return rpc_inv();
     }
+    rs_lean_ok = 1;
     let s = rpc_sel0(by_hash);
+    rs_lean_ok = 0;
     if rpc_bad == 1 {
         return rpc_inv();
     }
@@ -1327,7 +1425,9 @@ var rpc_to20b: [u8; 32];
     if rpc_np < 1 {
         return rpc_inv();
     }
+    rs_lean_ok = 1;
     let s = rpc_sel0(by_hash);
+    rs_lean_ok = 0;
     if rpc_bad == 1 {
         return rpc_inv();
     }
@@ -2197,7 +2297,9 @@ var rpc_dec: [u8; 24];
         return rpc_inv();
     }
     let n0 = rpc_pl[0];
+    rs_lean_ok = header_only;
     let s = rpc_sel_tag(rq_param(0, n0), n0);
+    rs_lean_ok = 0;
     if rpc_bad == 1 {
         return rpc_inv();
     }

@@ -49,7 +49,7 @@ fn rpc_block_json(full: u64) -> u64 {
         rj_end_obj();
         return 0;
     }
-    rj_key(rk_size); rj_qty(load64(rpc_hdr() + 16));
+    rj_key(rk_size); rj_qty(rpc_rawlen());
     rj_key(rk_timestampMillis); rj_qty(wadd(wmul(pool_v(fld(inner, 11)), 1000), pool_v(fld(hdr, H_MILLIS))));
     rj_key(rk_uncles);
     rj_arr();
@@ -72,7 +72,7 @@ fn rpc_block_json(full: u64) -> u64 {
         if full == 1 {
             rpc_tx_obj(k);
         } else {
-            rj_hex(mem_sl(rpc_txe(k), 128, 32, 32), 32);
+            rj_hex(rpc_txh(k), 32);
         }
         k = k + 1;
     }
