@@ -14,6 +14,11 @@
 #      paying its fee in pathUSD, one sponsored by a fee payer): not xe's
 #      hot shape, so pl_admit admits them and xe's pipeline takes them from
 #      the mempool as general records;
+#   2c. NO (8) transactions of one funded sender on its protocol nonce
+#      (node_load kind 1), consecutive nonces, each on a connection of its
+#      own (one curl each, so the front workers share them): admitted, and
+#      once landed their receipts must be in nonce order ($2.order:
+#      "<count> <1 in order, else 0>");
 #   3. 5 from senders the genesis does not fund: refused for their balance;
 #   4. 5 whose valid_before passed: refused;
 #   5. 5 not valid yet (valid_after an hour ahead): refused;
@@ -32,9 +37,9 @@
 # take at most 300), so the repeats after inclusion stay in their window;
 # the script stops at once when the validator (pid $5) exits, and its
 # poller ends with it (a trap), so nothing keeps polling the port.
-# usage: in_send.sh <rpc port> <prefix> <node_keys> <node_load> [validator pid]   env: N (40), NG (30)
+# usage: in_send.sh <rpc port> <prefix> <node_keys> <node_load> [validator pid]   env: N (40), NG (30), NO (8)
 set -u
-PORT=$1; PFX=$2; KEYS=$3; LOAD=$4; VPID=${5:-}; N=${N:-40}; NG=${NG:-30}
+PORT=$1; PFX=$2; KEYS=$3; LOAD=$4; VPID=${5:-}; N=${N:-40}; NG=${NG:-30}; NO=${NO:-8}
 REQ=${IN_REQ_S:-600}; STALL=${IN_STALL:-180}; VB=${IN_VB:-270}
 P0=0x20c0000000000000000000000000000000000000; P1=0x20c0000000000000000000000000000000000001
 NOW=$(date +%s); T0=$NOW
@@ -54,10 +59,20 @@ sign() { # sign <out> <count> <the C line past the count> <keys file>
 "$KEYS" 0 200 | awk '{ $4 = 1; print }' > "$PFX.k1"
 "$KEYS" 5000 10 > "$PFX.k2"
 "$KEYS" 300 40 | awk '{ $4 = 1; print }' > "$PFX.k3"
+"$KEYS" 500 2 | awk '{ $4 = 1; print }' > "$PFX.k4"
 # C <chain> <max fee> <gas> <now> <count> <first> <valid secs> <w1559> <wproto> <w2d> <wfresh> <wexp> <wfee>
 #   <token> <fee token> <wkey> <wsponsor> [<wexpfee> [<valid after> <prio> <value>]]
 sign "$PFX.tx1" "$N" "0 $VB 0 0 0 0 0 0 $P1 $P0 0 0 1" "$PFX.k1"
 sign "$PFX.tx2" "$NG" "1000 3600 1 1 1 1 0 1 $P1 $P0 0 1" "$PFX.k3"
+# 2c's: the first of k4's two senders (the second the recipient), nonce
+# 1 + t for its t-th, one node_load run each (its senders take turns)
+: > "$PFX.tx7"
+t=0
+while [ "$t" -lt "$NO" ]; do
+  { echo "C 1337 40000000000 300000 $NOW 1 0 3600 0 1 0 0 0 0 $P1 $P0 0 0"; awk -v n=$((1 + t)) 'NR == 1 { $4 = n } { print }' "$PFX.k4"; } | "$LOAD" | awk '$1 == "X" { print $4 }' >> "$PFX.tx7"
+  t=$((t + 1))
+done
+[ "$(wc -l < "$PFX.tx7")" = "$NO" ] || { err "node_load signed $(wc -l < "$PFX.tx7") of $NO for $PFX.tx7"; exit 1; }
 sign "$PFX.tx3" 5 "0 $VB 0 0 0 0 0 0 $P1 $P0 0 0 1" "$PFX.k2"
 NOW=$((T0 - 600)); sign "$PFX.tx4" 5 "0 $VB 0 0 0 0 0 0 $P1 $P0 0 0 1" "$PFX.k1"; NOW=$T0
 sign "$PFX.tx5" 5 "2000 $VB 0 0 0 0 0 0 $P1 $P0 0 0 1 $((NOW + 3600)) 0 0" "$PFX.k1"
@@ -121,6 +136,8 @@ while read -r t; do
   fi
 done < "$PFX.tx1"
 while read -r t; do send "$t"; done < "$PFX.tx2"
+o0=$((i + 1))
+[ "$NO" -le 0 ] || while read -r t; do send "$t"; done < "$PFX.tx7"
 while read -r t; do send "$t"; done < "$PFX.tx3"
 while read -r t; do send "$t"; done < "$PFX.tx4"
 while read -r t; do send "$t"; done < "$PFX.tx5"
@@ -140,6 +157,21 @@ while :; do
   sleep 1
 done
 echo "$got" > "$PFX.landed"
+# the one sender's transactions (2c) in nonce order: each one's receipt
+# (block number, index in it) after the one before
+if [ "$NO" -gt 0 ]; then
+  sed -n "${o0},$((o0 + NO - 1))p" "$PFX.ans" | grep -o '"result":"0x[0-9a-f]*"' | cut -d'"' -f4 > "$PFX.ohashes"
+  ord=1; last=-1; no=0
+  while read -r h; do
+    r=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"eth_getTransactionReceipt\",\"params\":[\"$h\"]}")
+    bn=$(echo "$r" | jq -r '.result.blockNumber // empty' 2> /dev/null); ti=$(echo "$r" | jq -r '.result.transactionIndex // empty' 2> /dev/null)
+    if [ -z "$bn" ] || [ -z "$ti" ]; then ord=0; err "order: no receipt for $h"; continue; fi
+    pos=$(( bn * 1000000 + ti )); no=$((no + 1))
+    [ "$pos" -gt "$last" ] || { ord=0; err "order: $h at block $((bn)) index $((ti)) is not after the one before"; }
+    last=$pos
+  done < "$PFX.ohashes"
+  echo "$no $ord" > "$PFX.order"
+fi
 # the first 5 again, now that they landed: refused as included in both runs,
 # while still in their valid_before window
 left=$((T0 + VB - $(date +%s)))
