@@ -145,13 +145,16 @@ unit V3Epoch;
 unit V3Own = v3t_own until fork;
 
 var v3t_ready: u64;
-var v3t_aslab: u64;
-var v3t_sslab: u64;
+// Touched bytes (tl0c/mem.tl @mem_fill, tlc mem0's "mem fill" lines): the
+// slabs' entries 1..v3t_ahw / v3t_shw and v3t_ahead's window past them
+// (V3T_APOP / V3T_SPOP); the indexes' cells below v3t_acap / v3t_scap.
+@mem_fill(v3t_ahw, V3T_AE, 16777216, "entries are handed out only by v3t_anew (v3t_ahw's increment, or v3t_afree's list of entries it handed out), every index read back from the index, a list or the overlay is one it handed out, and v3t_ahead populates V3T_APOP past v3t_ahw") var v3t_aslab: u64;
+@mem_fill(v3t_shw, V3T_SE, 67108864, "entries are handed out only by v3t_snew (v3t_shw's increment, or v3t_sfree's list of entries it handed out), every index read back from the index, a list or the overlay is one it handed out, and v3t_ahead populates V3T_SPOP past v3t_shw") var v3t_sslab: u64;
 var v3t_avslab: u64;
 var v3t_svslab: u64;
 var v3t_jslab: u64;
-@keyed(v3t_k0) var v3t_aix: u64;
-@keyed(v3t_k0) var v3t_six: u64;
+@keyed(v3t_k0) @mem_fill(v3t_acap, 8, 0, "every cell is read and written at its hash masked by v3t_acap - 1 (v3t_aixc, the probe and the eviction's shift), and v3t_pop_init populates v3t_acap cells") var v3t_aix: u64;
+@keyed(v3t_k0) @mem_fill(v3t_scap, 8, 0, "every cell is read and written at its hash masked by v3t_scap - 1 (v3t_sixc, the probe and the eviction's shift), and v3t_pop_init populates v3t_scap cells") var v3t_six: u64;
 // The overflow: a fill whose first empty index cell is past the probe
 // limit takes a cell here instead (a second linear-probe table per index,
 // V3T_STC cells, homes from v3t_sth of the key's hash, probes of at most
@@ -166,10 +169,12 @@ var v3t_ast_n: u64;
 var v3t_sst_n: u64;
 var v3t_n_ovf_a: u64;                    // account fills that took an overflow cell
 var v3t_n_ovf_s: u64;
-@range(33554432) var v3t_acap: u64;     // account index cells (a power of two)
-@range(268435456) var v3t_scap: u64;    // slot index cells
-@range(16777216) var v3t_amaxn: u64;    // account entries at most (3/4 of the cells)
-@range(134217728) var v3t_smaxn: u64;
+// The table's capacities, derived from v3t_init's budget (TL_V3_RT_MIB):
+// memory inputs (tl0c/mem.tl), so the resident bound names them.
+@range(33554432) @mem_input("v3t_acap") var v3t_acap: u64;     // account index cells (a power of two)
+@range(268435456) @mem_input("v3t_scap") var v3t_scap: u64;    // slot index cells
+@range(16777216) @mem_input("v3t_amaxn") var v3t_amaxn: u64;    // account entries at most (3/4 of the cells)
+@range(134217728) @mem_input("v3t_smaxn") var v3t_smaxn: u64;
 // The probe limit: every used index cell is less than this many cells from
 // its entry's home (v3t_ix_dist), so a probe that walked it without the
 // key's entry or an empty cell has a miss (then the overflow, v3t_st_*),
