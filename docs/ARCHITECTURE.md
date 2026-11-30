@@ -2978,9 +2978,9 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 632 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 631 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 5505 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 5487 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -4083,7 +4083,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_ring.tl` | `xq_runp` | ring q maps XQ_HDR + (xq_mask[q] + 1) << xq_esh[q] bytes (xq_mk); (idx & mask) << esh + bytes <= (mask + 1) << esh is checked (halts otherwise), so the bytes lie inside the entries |
 | `src-tl/xe/xe_ring.tl` | `xq_abyte` | arena a maps XQ_HDR + xq_mask[a] + 1 bytes (xq_mk); (off & mask) + len <= mask + 1 is checked (halts otherwise), so the len bytes lie inside it |
 | `src-tl/xe/xe_ring.tl` | `xq_regn` | xq_base[q] maps xq_bytes[q] bytes (xq_mk sets both, their only assignment); q is checked below xq_n and n against xq_bytes[q] (halts otherwise) |
-| `src-tl/xe/xe_ring.tl` | `xq_ntlines` | d maps (len + 63) & ~63 bytes (xq_abyte over the line-rounded reservation xq_aput made) and s maps len (the caller's span): xo_ntcpy writes d[0, len & ~7) from s, then one word built in the 8-byte xq_tw from s's last len & 7 bytes at d + (len & ~7), then zeros from the 64-byte xq_z64 up to the rounded end; reads s only below len |
 | `src-tl/xe/xe_seal.tl` | `xsl_tsrc` | xsl_tp[k] is the address of xsl_tl[k] readable bytes: xsl_val, xsl_put and xsl_put_gen's contract with their caller, which keeps them mapped and unchanged until xsl_root or xsl_block returns; k < XSL_MAXN and l == xsl_tl[k] are checked (halts otherwise) |
 | `src-tl/xe/xe_seal.tl` | `xsl_qsrc` | xsl_qp[k] is the address of xsl_ql[k] readable bytes: xsl_put_gen's contract with its caller, which keeps them mapped and unchanged until xsl_block returns; k < XSL_MAXN and l == xsl_ql[k] are checked (halts otherwise) |
 | `src-tl/xe/xe_seal.tl` | `xsl_rec` | xsl_rp[k] is the address of an XR_SZ-byte record: xsl_put's contract with its caller, which keeps it mapped and unchanged until xsl_block returns; k < XSL_MAXN is checked (halts otherwise) |

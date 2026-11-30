@@ -13,7 +13,7 @@
 // one reordering TSO allows, a later load passing an earlier store, matters
 // only to a sleep/wake handshake (a sleeper's flag store then its load of
 // the word it waits on, against the writer's word store then its load of
-// the flag): put xo_fence() between the store and the load on both sides.
+// the flag): put fence_sl() between the store and the load on both sides.
 
 @deterministic;
 

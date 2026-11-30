@@ -610,7 +610,6 @@ src-tl/xe/xe_ring.tl	xq_ent	region_global	regions
 src-tl/xe/xe_ring.tl	xq_runp	region_global	regions
 src-tl/xe/xe_ring.tl	xq_abyte	region_global	regions
 src-tl/xe/xe_ring.tl	xq_regn	region_global	regions
-src-tl/xe/xe_ring.tl	xq_ntlines	byte_loop	crypto
 src-tl/xe/xe_seal.tl	xsl_tsrc	region_param	regions
 src-tl/xe/xe_seal.tl	xsl_qsrc	region_param	regions
 src-tl/xe/xe_seal.tl	xsl_rec	region_param	regions

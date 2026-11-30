@@ -41,16 +41,16 @@
 // ring: a producer pinned on A_CPU writes batches of B 64-byte records into
 // a CAP-record ring in shared memory and publishes its tail word; a forked
 // consumer on B_CPU reads every record and publishes its head word. Spin
-// waits are plain loads (PAUSE 1: one pause through xo_pause, a call into
-// a JIT page, per spin). PINGPONG 1: the producer waits for each batch to be
-// consumed before the next (the round trip).
+// waits are plain loads (PAUSE 1: one inline pause per spin). PINGPONG 1:
+// the producer waits for each batch to be consumed before the next (the
+// round trip).
 //
 // bar: P processes on the listed CPUs, each round every process stores its
 // generation word (its own 128-byte block), then waits until every word
 // reaches it. FUTEX 1: once a wait has spun SPIN TSC ticks (checked every
-// 16 polls, through xo_tsc) the waiter flags itself and sleeps on the word
+// 16 polls, through rdtsc()) the waiter flags itself and sleeps on the word
 // it waits for (1 ms timeout); a writer that sees a flag for its word wakes
-// it (xo_fence on both sides). The budget is time, not polls, so it means
+// it (mfence on both sides). The budget is time, not polls, so it means
 // the same in tl and C.
 //
 // fault: per 4 KiB page, first touch of shared memory, the touch again, a
@@ -786,13 +786,13 @@ fn xb_bal() -> u64 {
 // ---- shared-word waits ----
 
 // Polls the word at sh[off] until it is at least v; its value. PAUSE 1:
-// one xo_pause per poll.
+// one pause per poll.
 @span(sh, shb) fn xb_until(sh: u64, shb: u64, off: Off, v: u64, pause: u64) -> u64 {
     let x = xb_r64(sh, shb, off);
     let k = 0;
     while x < v && k < XB_SPIN fuel XB_SPIN {
         if pause == 1 {
-            xo_pause();
+            pause();
         }
         x = xb_r64(sh, shb, off);
         k = k + 1;
@@ -977,14 +977,14 @@ fn xb_ring() -> u64 {
                 // every 16 polls: past the spin budget (TSC ticks) since the wait began?
                 if fx == 1 && over == 0 && (k & 15) == 0 {
                     if t0 == 0 {
-                        t0 = xo_tsc();
-                    } else if wsub(xo_tsc(), t0) > spin {
+                        t0 = rdtsc();
+                    } else if wsub(rdtsc(), t0) > spin {
                         over = 1;
                     }
                 }
                 if over == 1 && g < 72057594037927936 {
                     xb_w64(sh, shb, 128 * i + 8, g * 64 + j);
-                    xo_fence();
+                    mfence();
                     x = xb_r64(sh, shb, 128 * j);
                     if x < g {
                         xo_wait(xb_sl(sh, shb, 128 * j, 8), x, 1000000);
@@ -1012,7 +1012,7 @@ fn xb_ring() -> u64 {
     while g <= rounds && g < XB_MAXQ fuel XB_MAXQ {
         xb_w64(sh, shb, 128 * i, g);
         if fx == 1 {
-            xo_fence();
+            mfence();
             let j = 0;
             while j < p && j < XB_MAXP fuel XB_MAXP {
                 if j != i && xb_r64(sh, shb, 128 * j + 8) == g * 64 + i {

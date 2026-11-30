@@ -88,7 +88,7 @@ var xv_k_pk: [u8; 8] = " peek=";
     if xv_prof == 0 {
         return 0;
     }
-    return xo_tsc();
+    return rdtsc();
 }
 
 // ---- entry contents ----
@@ -97,10 +97,7 @@ var xv_k_pk: [u8; 8] = " peek=";
 @total @span(e, esz) fn xv_wr(e: u64, esz: u64, s: u64) -> u64 {
     if esz < 8 {
         if esz >= 4 {
-            store8(e, s & 255);
-            store8(e + 1, (s >> 8) & 255);
-            store8(e + 2, (s >> 16) & 255);
-            store8(e + 3, (s >> 24) & 255);
+            store32(e, s & 4294967295);
         }
         return 0;
     }
@@ -117,7 +114,7 @@ var xv_first: u64;
 @total @span(e, esz) fn xv_rd(e: u64, esz: u64) -> u64 {
     if esz < 8 {
         if esz >= 4 {
-            let v = load8(e) | (load8(e + 1) << 8) | (load8(e + 2) << 16) | (load8(e + 3) << 24);
+            let v = load32(e);
             xv_first = v;
             return v;
         }
@@ -136,7 +133,7 @@ var xv_first: u64;
 @span(sh, shb) fn xv_spin_until(sh: u64, shb: u64, off: Off, v: u64) -> u64 {
     let k = 0;
     while xb_r64(sh, shb, off) < v && k < XV_FUEL fuel XV_FUEL {
-        xo_pause();
+        pause();
         k = k + 1;
     }
     return 0;
@@ -161,10 +158,7 @@ var xv_first: u64;
             k = wadd(k, 2);
         }
         if o + 4 <= bytes {
-            store8(base + o, k & 255);
-            store8(base + o + 1, (k >> 8) & 255);
-            store8(base + o + 2, (k >> 16) & 255);
-            store8(base + o + 3, (k >> 24) & 255);
+            store32(base + o, k & 4294967295);
         }
         return 0;
     }
@@ -251,7 +245,7 @@ var xv_first: u64;
             k = wadd(k, 2);
         }
         if o + 4 <= bytes {
-            let v = load8(base + o) | (load8(base + o + 1) << 8) | (load8(base + o + 2) << 16) | (load8(base + o + 3) << 24);
+            let v = load32(base + o);
             sum = wadd(sum, v);
             if v != (k & 4294967295) {
                 xv_bad = wadd(xv_bad, 1);
@@ -1038,13 +1032,13 @@ fn xv_qbar() -> u64 {
 // TSC ticks per 1000 ns (over 20 ms of xo_now).
 fn xv_tpus() -> u64 {
     let n0 = xo_now();
-    let t0 = xo_tsc();
+    let t0 = rdtsc();
     let k = 0;
     while wsub(xo_now(), n0) < 20000000 && k < XV_FUEL fuel XV_FUEL {
         k = k + 1;
     }
     let dn = wsub(xo_now(), n0);
-    let dt = wsub(xo_tsc(), t0);
+    let dt = wsub(rdtsc(), t0);
     if dn == 0 || dt > 18446744073709 {
         return 1000;
     }
@@ -1078,7 +1072,7 @@ fn xv_tpus() -> u64 {
             continue;
         }
         let ts = xv_r8(xq_at(c, f, 0, 8));
-        let d = wsub(xo_tsc(), ts);
+        let d = wsub(rdtsc(), ts);
         xq_rel(c, f, 1);
         sum = wadd(sum, d);
         if d < mn {
@@ -1136,7 +1130,7 @@ fn xv_qwake() -> u64 {
             // the consumer's sleep count moves when it goes to sleep: then 20 us more
             let it = 0;
             while xq_stat(q, 0) <= r && it < XV_FUEL fuel XV_FUEL {
-                xo_pause();
+                pause();
                 it = it + 1;
             }
             let t0 = xo_now();
@@ -1153,7 +1147,7 @@ fn xv_qwake() -> u64 {
         }
         let f = xq_reserve(p, 1);
         if f != 0 {
-            xv_w8(xq_slot(p, f, 0, 8), xo_tsc());
+            xv_w8(xq_slot(p, f, 0, 8), rdtsc());
             xq_pub(p, f, 1);
         }
         let it2 = 0;
