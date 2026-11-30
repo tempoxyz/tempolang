@@ -1233,6 +1233,19 @@ if [ -f tests/xe/refck_xein.sh ] && { grp xe || grp drivers; } && want refck_xei
   took refck_xein
 fi
 
+# TL_XE=3's refinement check (tests/xe/refck_x3.sh: src-tl/tests/refck_x3.tl
+# over the offline builder's own source with STATE_FILES=xe XE_PIPE=1, a
+# generated list a NAME.files cannot give; its runs are src-tl/tests/
+# refck_x3.run, and refck_x3.heavy with TL_HEAVY=1): each block step (the
+# hot segment on the kernel, x3_undo, x3_order, the general segment,
+# x3_after, the seal) against the node's generic import of the same block,
+# the node state, the RPC's receipts and senders and the kernel's cache
+# read back after every step, exhaustive to depth 3.
+if [ -f tests/xe/refck_x3.sh ] && { grp xe || grp drivers; } && want refck_x3; then
+  if TL0C="$TL0C" sh tests/xe/refck_x3.sh > "$T/refck_x3.log" 2>&1; then ok "refck_x3 ($(grep -c '^ok ' "$T/refck_x3.log") runs)"; else bad refck_x3 "$(grep '^FAIL' "$T/refck_x3.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took refck_x3
+fi
+
 # General-tier footprints (tests/xe/fp.sh: admission's footprint slots
 # against imp_fp_call, the leader's interning into the key table, the slot
 # accounting, and canaries).
