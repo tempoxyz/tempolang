@@ -22,7 +22,14 @@ extern token_id: u64;
 state out: u256;
 state out_bool: bool;
 
-op is_tip20_token(token: address) {
+// Ledger properties (docs/PROPERTIES.md): the factory keeps no storage
+// these selectors read or write (createToken, the op that registers a
+// token, is the node's np_factory_rest), so each op's frame is its return
+// ghost.
+
+op is_tip20_token(token: address)
+    modifies out_bool
+{
     if is_tip20[token] {
         out_bool = true;
     } else {
@@ -30,7 +37,10 @@ op is_tip20_token(token: address) {
     }
 }
 
-op get_token_address(sender: address, salt: bytes32) {
+op get_token_address(sender: address, salt: bytes32)
+    modifies out
+    ensures out == TIP20_BASE + token_id
+{
     require token_id >= RESERVED_IDS else AddressReserved;
     out = TIP20_BASE + token_id;
 }

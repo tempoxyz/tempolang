@@ -132,6 +132,18 @@ extern mint_vt_ok: map[address] bool;
 // a pool's reserves are u128s (the packed word's halves)
 invariant pool_user_u128[k: bytes32]: pool_user[k] <= 340282366920938463463374607431768211455;
 invariant pool_validator_u128[k: bytes32]: pool_validator[k] <= 340282366920938463463374607431768211455;
+// LP tokens held never exceed LP supply, summed over pools (fees.tl's lp:
+// an empty pool's first mint adds MIN_LIQUIDITY to its supply and to no
+// holder). fees.tl's moves and solvent (the TIP-20 balances the fee
+// manager holds equal its reserves plus collected and escrowed fees) do not
+// hold of this program: it has no TIP-20 balance cells, since every token
+// move is a host step on the token's own contract (fe_rebal_em,
+// fe_burn_em, fe_mint_xfer, distribute_fees' transfer), and the fee
+// collection that credits collected_fees runs in node/pc_fee.tl, not here.
+// What this program states instead is each op's exact effect on the pool,
+// LP and fee cells (its ensures), with the amount it hands its host step
+// (out, out_b, step) tied to them.
+invariant lp: sum(liquidity_balances) <= sum(total_supply);
 
 op m() {
     out = M;
@@ -186,7 +198,10 @@ op liquidity_balance(pool_id: bytes32, user: address) {
     out = liquidity_balances[pool_id][user];
 }
 
-op set_user_token(sender: address, token: address) {
+op set_user_token(sender: address, token: address)
+    modifies user_tokens[sender], step
+    ensures user_tokens[sender] == token
+{
     require is_tip20[token] else InvalidToken;
     require is_usd[token] else InvalidCurrency;
     if pre_t3 {
@@ -202,7 +217,10 @@ op set_user_token(sender: address, token: address) {
     }
 }
 
-op set_validator_token(sender: address, token: address) {
+op set_validator_token(sender: address, token: address)
+    modifies validator_tokens[sender]
+    ensures validator_tokens[sender] == token
+{
     require is_tip20[token] else InvalidToken;
     require !is_coinbase[sender] else CannotChangeWithinBlock;
     require is_usd[token] else InvalidCurrency;
@@ -211,7 +229,10 @@ op set_validator_token(sender: address, token: address) {
 
 // rebalanceSwap (amm.rs rebalance_swap): the checks and the pool's write;
 // the transfers and the event are the node's step after the op
-op rebalance_swap(utoken: address, vtoken: address, amount_out: u256, to: address, sender: address, pool_id: bytes32) {
+op rebalance_swap(utoken: address, vtoken: address, amount_out: u256, to: address, sender: address, pool_id: bytes32)
+    modifies pool_validator[pool_id], pool_user[pool_id], out
+    ensures pool_validator[pool_id] == old(pool_validator[pool_id]) + out && pool_user[pool_id] == old(pool_user[pool_id]) - amount_out
+{
     require amount_out != 0 else InvalidAmount;
     let rv = pool_validator[pool_id];
     let ru = pool_user[pool_id];
@@ -230,7 +251,11 @@ op rebalance_swap(utoken: address, vtoken: address, amount_out: u256, to: addres
 // burn (amm.rs burn): the checks and the LP balance's, total supply's and
 // pool's writes; the transfers and the event are the node's step after the
 // op
-op burn(utoken: address, vtoken: address, liquidity: u256, to: address, sender: address, pool_id: bytes32) rollback {
+op burn(utoken: address, vtoken: address, liquidity: u256, to: address, sender: address, pool_id: bytes32) rollback
+    modifies liquidity_balances[pool_id][sender], total_supply[pool_id], pool_user[pool_id], pool_validator[pool_id], out, out_b
+    ensures liquidity_balances[pool_id][sender] == old(liquidity_balances[pool_id][sender]) - liquidity && total_supply[pool_id] == old(total_supply[pool_id]) - liquidity
+    ensures pool_user[pool_id] == old(pool_user[pool_id]) - out && pool_validator[pool_id] == old(pool_validator[pool_id]) - out_b
+{
     require utoken != vtoken else IdenticalAddresses;
     require liquidity != 0 else InvalidAmount;
     require usd_ok[utoken] else InvalidCurrency;
@@ -270,7 +295,14 @@ op burn(utoken: address, vtoken: address, liquidity: u256, to: address, sender: 
 // validator token's transfer is the host step step (where the reference
 // transfers), the event the node's step after the op; out the liquidity,
 // out_b the supply it adds to
-op mint(utoken: address, vtoken: address, amount: u256, to: address, sender: address, pool_id: bytes32) rollback {
+op mint(utoken: address, vtoken: address, amount: u256, to: address, sender: address, pool_id: bytes32) rollback
+    modifies total_supply[pool_id], liquidity_balances[pool_id][to], pool_validator[pool_id], out, out_b, step
+    ensures liquidity_balances[pool_id][to] == old(liquidity_balances[pool_id][to]) + out && total_supply[pool_id] == out_b + out
+    ensures pool_validator[pool_id] == old(pool_validator[pool_id]) + amount && step == amount
+    ensures out_b == old(total_supply[pool_id]) + MIN_LIQUIDITY when old(pool_user[pool_id]) == 0 && old(pool_validator[pool_id]) == 0
+    ensures out_b == old(total_supply[pool_id]) when old(pool_user[pool_id]) >= 1
+    ensures out_b == old(total_supply[pool_id]) when old(pool_validator[pool_id]) >= 1
+{
     require utoken != vtoken else IdenticalAddresses;
     require amount != 0 else InvalidAmount;
     require usd_ok[utoken] else InvalidCurrency;
@@ -307,7 +339,11 @@ op mint(utoken: address, vtoken: address, amount: u256, to: address, sender: add
     liquidity_balances[pool_id][to] = lb + out;
 }
 
-op distribute_fees(validator: address, token: address) {
+op distribute_fees(validator: address, token: address)
+    modifies collected_fees[validator][token], step
+    ensures collected_fees[validator][token] == 0
+    ensures step == old(collected_fees[validator][token]) when old(collected_fees[validator][token]) >= 1
+{
     require dist_begin[token] else Unreachable;
     let amount = collected_fees[validator][token];
     if amount > 0 {
