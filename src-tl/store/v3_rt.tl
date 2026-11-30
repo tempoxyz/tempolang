@@ -379,6 +379,10 @@ const V3T_PG = 4096;
 const V3T_PGMAX = 5242880;          // pages in the largest region (V3T_SSLAB / 4096)
 var v3t_npop: u64;                  // bytes populated (counter)
 var v3t_popfb: u64;                 // populates done by touching (no MADV_POPULATE_WRITE)
+// TL_D3_CFUSE=0 (node/state_disk3.tl): v3t_commit1 collapses the slot
+// versions, then frees them in a second walk, and rewrites the account's
+// storage mark under each slot (before 2026-11-30); default 1, one walk
+var v3t_cnofuse: u64;
 var v3t_nopop: u64;                 // tests: 1 populates nothing (the faults as before)
 
 // Bytes [from, to) of region p (n bytes) present, page-rounded and
@@ -2267,12 +2271,28 @@ fn v3t_commit1(o: V3Own, x: u64) -> u64 {
 }
 
 // Slots: committed := slot x's versions, unless written before their
-// account's wipe in x.
+// account's wipe in x. One walk (unless TL_D3_CFUSE=0): each version is
+// unlinked and freed right after its collapse (v3t_free_versions then
+// finds none), the next version's entry and the version after it are
+// asked for ahead, and an account's storage mark and stamp are written
+// once per run of its slots (the same values again otherwise: nothing
+// else writes the account between them).
 @pre(x < V3T_OV) fn v3t_collapse_s(o: V3Own, x: u64) -> u64 {
     let v = v3t_ov_sh[x];
     let n = 0;
+    let la = 0;
+    let fuse = 1;
+    if v3t_cnofuse == 1 {
+        fuse = 0;
+    }
     while v != 0 && n < V3T_SVMAX fuel V3T_SVMAX {
         let q = v3t_sv(v);
+        let nx = v3t_r(q, V3T_SV, 24);
+        if fuse == 1 && nx != 0 {
+            let qn = v3t_sv(nx);
+            v3t_pf_se(v3t_r(qn, V3T_SV, 8));
+            v3t_pf_sv(v3t_r(qn, V3T_SV, 24));
+        }
         let e = v3t_r(q, V3T_SV, 8);
         let p = v3t_s(e);
         let a = v3t_r(p, V3T_SE, 24);
@@ -2286,13 +2306,46 @@ fn v3t_commit1(o: V3Own, x: u64) -> u64 {
         }
         v3t_sq_off(p, V3T_SE, w0, v3t_nst);
         // its account's storage changed: its mark and stamp with it
-        let pa = v3t_a(a);
-        let wa = v3t_sq_on(pa, V3T_AE);
-        v3t_w(pa, V3T_AE, 192, 0);
-        v3t_sq_off(pa, V3T_AE, wa, v3t_nst);
-        v = v3t_r(q, V3T_SV, 24);
+        if fuse == 0 || a != la {
+            let pa = v3t_a(a);
+            let wa = v3t_sq_on(pa, V3T_AE);
+            v3t_w(pa, V3T_AE, 192, 0);
+            v3t_sq_off(pa, V3T_AE, wa, v3t_nst);
+            la = a;
+        }
+        if fuse == 1 {
+            v3t_sunlink(o, e, v);
+            v3t_svfree1(o, v);
+        }
+        v = nx;
         n = n + 1;
     }
+    if fuse == 1 {
+        v3t_ov_sh[x] = 0;
+        v3t_ov_ns[x] = 0;
+    }
+    return 0;
+}
+
+// Cache prefetches: slot entry e, slot version v (0: none).
+fn v3t_pf_se(e: u64) -> u64 {
+    if e == 0 || e > V3T_SMAX {
+        return 0;
+    }
+    let p = v3t_s(e);
+    prefetch(p);
+    prefetch(wadd(p, 64));
+    prefetch(wadd(p, 128));
+    return 0;
+}
+
+fn v3t_pf_sv(v: u64) -> u64 {
+    if v == 0 || v > V3T_SVMAX {
+        return 0;
+    }
+    let q = v3t_sv(v);
+    prefetch(q);
+    prefetch(wadd(q, 64));
     return 0;
 }
 
