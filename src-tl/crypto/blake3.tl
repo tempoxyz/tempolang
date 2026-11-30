@@ -44,19 +44,27 @@ var b3_mt: [u64; 16];
 var b3_v: [u64; 16];
 var b3_o: [u64; 16];
 var b3_key: [u64; 8];
+// ct-public
 var b3_flags: u64;
 var b3_ccv: [u64; 8];
 var b3_cblk: [u8; 64];
+// ct-public
 var b3_cblen: u64;
+// ct-public
 var b3_cnb: u64;
+// ct-public
 var b3_cctr: u64;
+// ct-public
 var b3_sn: u64;
 var b3_stk: [u64; 432];
 var b3_ncv: [u64; 8];
 var b3_ocv: [u64; 8];
 var b3_obw: [u64; 16];
+// ct-public
 var b3_octr: u64;
+// ct-public
 var b3_oblen: u64;
+// ct-public
 var b3_oflg: u64;
 var b3_ctxk: [u8; 32];
 

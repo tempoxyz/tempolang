@@ -42,7 +42,9 @@
 
 const TR_V0 = 0;
 const TR_V1 = 1;
+// ct-public
 const TR_PEND = 4136;
+// ct-public
 const TR_VER = 4144;
 const TR_BYTES = 4152;
 

@@ -353,9 +353,12 @@ fn ct_x2_finish(out: u64) -> u64 {
         acc = acc | load8(out + i);
         i = i + 1;
     }
+    // ct-declassify: whether the shared secret is all zero (a low-order
+    // point, which the caller rejects in public)
     return wsub(acc, 1) >> 63;
 }
 
+// ct-secret: scalar
 // ct-entry
 // ct-public: out scalar u
 @span(out, 32, scalar, 32, u, 32)
@@ -366,6 +369,8 @@ fn x25519(out: u64, scalar: u64, u: u64) -> u64 {
     return ct_x2_finish(out);
 }
 
+// ct-public-out: out
+// ct-secret: scalar
 // ct-entry
 // ct-public: out scalar
 @span(out, 32, scalar, 32)

@@ -183,6 +183,7 @@ var rx_sig: [u8; 65];
     return rx_cps(d, n, s + so, sn - so, n);
 }
 
+// ct-secret: priv
 @span(c, RX_SIZE, priv, 32, rpub, 64) fn rx_keys(c: u64, priv: u64, rpub: u64) -> u64 {
     let i = 0;
     while i < RX_AUTH fuel RX_AUTH {
@@ -206,6 +207,7 @@ var rx_sig: [u8; 65];
     return c;
 }
 
+// ct-secret: eph
 @span(c, RX_SIZE, eph, 32, nonce, 32) fn rx_set_eph(c: u64, eph: u64, nonce: u64) -> u64 {
     rx_cp(c + RX_EPRIV, eph, 32);
     ei_pub(c + RX_EPRIV, rx_at(c, RX_EPUB));
@@ -659,12 +661,15 @@ fn rx_body_len(size: u64) -> u64 {
     mem_st8(out, on, 5, 0x80);
     let enc = rx_ld(c, RX_ENC);
     let k = rx_ld(c, RX_EMAC);
+    // ct-declassify: the header ciphertext goes on the wire
     ei_ctr(enc, out, 16);
     rx_mac_hdr(c, k, out);
+    // ct-declassify: the header-mac goes on the wire
     rx_cpd(out, on, 16, rx_dg, 16);
     let body = mem_at(out, on, 32);
     rx_cpd(out, on, 32, data, n);
     rx_pad(out + 32, on - 32, n, pn);
+    // ct-declassify: the body ciphertext goes on the wire
     ei_ctr(enc, body, pn);
     let tp = 32 + pn;
     if tp > on {
@@ -676,6 +681,7 @@ fn rx_body_len(size: u64) -> u64 {
         return 0;
     }
     rx_mac_body(c, k, out + 32, on - 32, pn);
+    // ct-declassify: the frame-mac goes on the wire
     rx_cpd(out, on, tp, rx_dg, 16);
     return on;
 }
@@ -686,12 +692,15 @@ fn rx_body_len(size: u64) -> u64 {
     let d = 0;
     let i = 0;
     while i < 16 fuel 16 {
+        // ct-declassify: only its zero test is used (the header-mac
+        // check's verdict)
         d = d | (rx_dg[i] ^ mem_ld8(in, 32, 16 + i));
         i = i + 1;
     }
     if d != 0 {
         return U64_ALL;
     }
+    // ct-declassify: a frame header's plaintext (its size) is public
     ei_ctr(rx_ld(c, RX_DEC), in, 16);
     return ((mem_ld8(in, 32, 0) & 255) << 16) | ((mem_ld8(in, 32, 1) & 255) << 8) | mem_ld8(in, 32, 2);
 }
@@ -725,6 +734,8 @@ fn rx_body_len(size: u64) -> u64 {
         d = d | (rx_dg[i] ^ mem_ld8(t, tn, i));
         i = i + 1;
     }
+    // ct-declassify: only its zero test is used (the frame-mac check's
+    // verdict)
     return d;
 }
 
@@ -737,6 +748,8 @@ fn rx_body_len(size: u64) -> u64 {
     if rx_dgdiff(in + pn, e - pn) != 0 {
         return U64_ALL;
     }
+    // ct-declassify: a frame's plaintext is the peer's devp2p message
+    // (public chain data; the keys and the keystream stay secret)
     ei_ctr(rx_ld(c, RX_DEC), in, pn);
     return 0;
 }

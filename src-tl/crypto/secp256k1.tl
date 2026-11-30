@@ -5026,6 +5026,7 @@ fn k6_addtail() -> u64 {
     return k6_jadd(x, y, z);
 }
 
+// ct-trusted: secp256k1_jit.tl's field multiply (straight-line mulx/adx code, no branches; tests/jit_stores)
 @modifies_assumed("secp256k1_jit.tl's pages store only through their arguments, their own stack and the arrays k6v, k6n, ec_naf (tests/jit_stores)") @pre(d < K6_NSLOT && a < K6_NSLOT && b < K6_NSLOT)
 @trusted("dispatches to JIT-generated code through call2 on k6v addresses")
 @slots(k6v, d, a, b) fn k6_vmul(d: u64, a: u64, b: u64) -> u64 {
@@ -5037,6 +5038,7 @@ fn k6_addtail() -> u64 {
     return ct_k6_mul(d, a, b);
 }
 
+// ct-trusted: secp256k1_jit.tl's field squarings (straight-line code, n a public count; tests/jit_stores)
 @modifies_assumed("secp256k1_jit.tl's pages store only through their arguments, their own stack and the arrays k6v, k6n, ec_naf (tests/jit_stores)") @pre(d < K6_NSLOT && a < K6_NSLOT)
 @trusted("dispatches to JIT-generated code through call2 on k6v addresses")
 @slots(k6v, d, a) fn k6_vsqn(d: u64, a: u64, n: u64) -> u64 {
@@ -5825,6 +5827,7 @@ fn k6_shamir(u1: u64, u2: u64) -> u64 {
 // signature is invalid: r or s outside [1, n-1], recid > 1, r not the x
 // coordinate of a curve point, or a result at infinity. ec_low_s is 1 when
 // s <= n/2 (EIP-2), else 0.
+// ct-public-fn: recovers a key from a public signature and hash in the field slots signing shares
 fn ec_recover(recid: u64) -> u64 {
     sk_init();
     ec_low_s = 1 ^ ct_sk_lt(SK_NH, EC_S);
@@ -6578,6 +6581,7 @@ fn ecv_sqrt(cnt: u64) -> u64 {
 }
 
 // Recovers ecb_in's n entries (n <= EB_MAX); returns how many recovered.
+// ct-public-fn: recovers keys from public signatures and hashes in the field slots signing shares
 @trusted("batch indices from ecb_prev links, which hold earlier entry numbers below 256 that no @range states")
 fn ec_recover_batch(n: u64) -> u64 {
     sk_init();

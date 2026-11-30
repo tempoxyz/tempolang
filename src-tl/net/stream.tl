@@ -253,6 +253,8 @@ var ns_sum2: [u8; 32];
         ns_tr_commit(t, pkd, 32);
     }
     ns_tr_commit(t, epkd, 32);
+    // ct-declassify: the summary the dialer signs covers public handshake
+    // fields only (the shared secret is committed later)
     return ns_tr_sum(t, ns_at(c, NS_SUM));
 }
 
@@ -268,6 +270,8 @@ var ns_sum2: [u8; 32];
 @span(c, NS_BYTES) fn ns_ks_synack(c: u64, tl: u64, epkl: u64) -> u64 {
     ns_commit_u64(c, tl);
     ns_tr_commit(ns_tr(c), epkl, 32);
+    // ct-declassify: the summary the listener signs covers public handshake
+    // fields only (the shared secret is committed later)
     return ns_tr_sum(ns_tr(c), ns_at(c, NS_SUM));
 }
 
@@ -298,6 +302,7 @@ var ns_sum2: [u8; 32];
 
 // --- handshake --------------------------------------------------------------
 
+// ct-secret: sk esk
 @span(c, NS_BYTES, sk, 32, esk, 32) fn ns_init(c: u64, sv: u64, cv: u64, sk: u64, time: u64, lo: u64, hi: u64, esk: u64) -> u64 {
     ns_st(c, NS_SV, sv);
     ns_st(c, NS_CV, cv);
@@ -344,6 +349,7 @@ var ns_sum2: [u8; 32];
         return NS_E_EPK;
     }
     ns_ks_secret(c, ns_at(c, NS_SS), bufaddr(ns_sum2), out);
+    // ct-declassify: the confirmation check's verdict
     if ns_eq(ns_sum2, m + 104, 32) == 0 {
         return NS_E_CONF;
     }
@@ -379,6 +385,7 @@ var ns_sum2: [u8; 32];
 }
 
 @span(c, NS_BYTES, ack, 32) fn ns_listen_end(c: u64, ack: u64) -> u64 {
+    // ct-declassify: the confirmation check's verdict
     if ns_eq(c + NS_CONF, ack, 32) == 0 {
         return NS_E_CONF;
     }
@@ -525,6 +532,8 @@ fn ns_vfeed(b: u64) -> u64 {
     }
     let ctr = ns_ld(c, NS_RCTR);
     ns_st(c, NS_RCTR, mem_inc(ctr));
+    // ct-declassify: a record's plaintext is the peer's message, which the
+    // protocol does not keep secret (the keys and the keystream stay so)
     let r = ns_cp_open(ns_at(c, NS_RKEY), ns_mknonce(ctr), ct, n16, out);
     if r == CP_FAIL {
         ns_st(c, NS_DEAD, 1);

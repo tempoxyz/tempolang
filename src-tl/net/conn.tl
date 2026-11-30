@@ -44,6 +44,8 @@ var nc_msg: [u8; 512];
 }
 
 @span(msg, n) fn nc_send_frame(fd: u64, msg: u64, n: u64) -> u64 {
+    // ct-declassify: a handshake message (its confirmation included) goes on
+    // the wire
     let k = ns_frame_s(nc_buf, 512, msg, n);
     return sk_write_all(fd, bufaddr(nc_buf), k);
 }

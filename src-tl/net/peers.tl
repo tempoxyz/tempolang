@@ -638,6 +638,7 @@ fn np_accept() -> u64 {
 
 // The SynAck frame of the 136 bytes at sa, written after them in sa's 320.
 @span(sa, 320) fn np_hframe(sa: u64) -> u64 {
+    // ct-declassify: the SynAck (its confirmation included) goes on the wire
     return ns_frame_s(sa + NS_SYNACK, 320 - NS_SYNACK, sa, NS_SYNACK);
 }
 
