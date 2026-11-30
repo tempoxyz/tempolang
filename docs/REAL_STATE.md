@@ -8,6 +8,25 @@ load on one lone validator each.
 
 **Nov 29 2026, 1812e072:** r3 (the state-root workers xe, the in-memory node and disk3 share) computed wrong state roots on long runs: a leaf's 8-bit block tag aliased every 256 blocks, so long-lived r3 workers missed dirty leaves. Every result below measured on a binary older than 1812e072 does not count, verified or not, until rerun on 1812e072 or later. That covers M2f (630a535a), X1 (f049e15b), X-M3a (be06ba86), the networked N3 matrix (d31c6a21) and everything before them.
 
+## Review finding: the general segment's RLP round-trip and strike re-runs cost nothing measurable (2026-11-30; rejected, no change)
+
+Scope: a lone validator, tip20 hot shape, bloat1gf, 60 s cold phase at 150k offered.
+
+Finding (SCHED): `xpp_exec_once` (src-tl/xe/xe_pipe.tl) RLP-encodes the general segment into `xpp_buf` and `vt_decode`s it on every round, even when the segment is empty, and a struck round re-runs from `vt_at`. Proposed: feed `imp_execute` the refs' raw spans, skip when `b == xpp_n`, re-run from a journal mark. Rejected:
+
+- **Skipping an empty segment is not possible.** With `b == xpp_n` the import still runs the block: `xe_hot_put` (src-tl/xe/xe_x3.tl) writes the hot segment's state, receipts and gas inside `imp_execute` and sets the journal mark, and `x3_arm_on` arms it for a segment of 0 too. The encode writes only the bytes it needs (the header and the general items), not 8 MB.
+- **Strikes never happen on the bench.** 0 blocks with rounds > 1 and struck = 0 on all 2,091 XP lines of 6 runs, so the `vt_at` re-run path costs nothing here.
+- **The round-trip is ~13 us a block.** Measured with a diagnostic bundle that repeats `xpp_block` + `vt_decode` 1,000 more times a round (not committed).
+
+Box: m4-metal-large LON (FRA and FRA2 out of stock), EPYC 9254, 4,059 MHz all-core on CPUs 0-7 (gate). `xe_box.sh run`, MEM_CAP=24G TL_XE_SRC=1 TL_RPCW=8 TL_XE=3 TL_FULL_R3=1 TL_FULL_R3_W=4 TL_PAR=0 TL_WARM_BUILD=0 TL_BS_W=1, bundle `FULL_R3=1 STATE_FILES=xe` at main 9f2bd1fe. Runs w1 (warm-up), b1-b3 (base) and a1-a2 (amplified), with VERIFY=0 because no chain was changed. XP sums are over blocks of 5,000+ txs. L CPU is breakdown.py serial_us_tx.
+
+| run | landed tx/s (show) | tx a block | general a block | exe_us a block | x3_asm_us a block | x3_rest_us a block | L CPU us/tx |
+|---|---|---|---|---|---|---|---|
+| base b1 / b2 / b3 | 102,383 / 103,533 / 111,116 | 29,270 / 29,139 / 27,422 | 30.3 / 29.2 / 28.2 | 98,683 / 101,367 / 98,294 | 39.8 / 39.3 / 38.5 | 1,000 / 971 / 930 | 7.04 / 7.08 / 7.49 |
+| amplified x1,001 a1 / a2 | 106,890 / 105,703 | 27,244 / 27,316 | 27.7 / 27.8 | 109,045 / 108,651 | 13,326 / 13,358 | 14,232 / 14,238 | 7.89 / 7.94 |
+
+One encode and decode costs (13,342 - 39) / 1,000 = **13.3 us a block** of ~28 general txs (~0.48 us a general tx, the header's keccak included). That is 0.0005 us per landed tx: 0.013% of the exe window (~100 ms a block, 3.4-3.6 us/tx), and ~0.0007 of L's 7.0-7.5 us/tx by the CPU delta. The whole stretch from `x3_hot`'s end to the import (`xpp_fp`, assembly, decode and hints: x3_asm_us) is 39-41 us a block (0.0014 us/tx). Feeding `imp_execute` raw spans would need a second, decode-free entry into node/import.tl, for at most that saving.
+
 ## xe milestone X-M3b (688a339e) on the bench: import-verified (2026-11-29)
 
 *Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*
