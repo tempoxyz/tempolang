@@ -272,11 +272,11 @@ fn xin_pool_say() -> u64 {
     na_eputs(bufaddr(xsn_m_pool), 20);
     na_enum(n);
     na_eputs(bufaddr(xsn_m_by), 4);
-    if why == XSN_PW_RATE {
+    if why == XsnPw.Rate {
         na_eputs(bufaddr(xsn_m_w1), 4);
-    } else if why == XSN_PW_MEM {
+    } else if why == XsnPw.Mem {
         na_eputs(bufaddr(xsn_m_w2), 6);
-    } else if why == XSN_PW_ENV {
+    } else if why == XsnPw.Env {
         na_eputs(bufaddr(xsn_m_w3), 10);
     } else {
         na_eputs(bufaddr(xsn_m_w0), 5);
