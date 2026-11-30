@@ -465,6 +465,15 @@ fn sx_rs_init() -> u64 {
     return ex_copy_s(d, s, n);
 }
 
+// n bytes of code from s to d, a sx_halloc(n) block (so n <= SX_HEAP:
+// sx_halloc halts past it, and the guard never returns).
+@span(d, n, s, n) fn sx_code_copy(d: u64, s: u64, n: u64) -> u64 {
+    if n > SX_HEAP {
+        return 0;
+    }
+    return ex_copy_s(d, s, n);
+}
+
 // ---- accounts ----
 
 @trusted("raw limb access: its word arguments are 32-byte cells") fn sx_ahash_of(w: u64) -> u64 {
@@ -760,7 +769,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
 
 @total @span(buf, n) @pre(i < SX_MAXA) fn acct_set_code(i: u64, buf: u64, n: u64) -> u64 {
     let a = sx_halloc(n);
-    sx_bytes_copy(a, buf, n);
+    sx_code_copy(a, buf, n);
     sx_code[i] = a;
     sx_clen[i] = n;
     return 0;

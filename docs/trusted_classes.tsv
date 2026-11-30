@@ -227,7 +227,6 @@ src-tl/exec/forks.tl	fk_if_set_account	hook	regions
 src-tl/exec/forks.tl	fk_if_sstore	hook	regions
 src-tl/exec/forks.tl	fk_alloc8	arena_alloc	regions
 src-tl/exec/hash.tl	w_keccak	region_param	regions
-src-tl/exec/logs.tl	lg_cp	region_param	regions
 src-tl/exec/logs.tl	lg_stkw	region_global	regions
 src-tl/exec/logs.tl	lg_rp	region_global	regions
 src-tl/exec/node_adapter.tl	na_extra	region_global	regions

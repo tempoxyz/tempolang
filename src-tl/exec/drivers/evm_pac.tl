@@ -205,7 +205,7 @@ fn pc_an(p: u64, n: u64, m: u64) -> u64 {
     return 0;
 }
 
-// span.tl's ex_copy_s and ex_zero_s through sx_bytes_copy and ev_zero: for
+// span.tl's ex_copy_s and ex_zero_s through sx_code_copy and ev_zero: for
 // every n in 0 ..= 40, the first n bytes change and the rest of the 64 stay.
 @span(a, 64, b, 64) fn pc_copy_check(a: u64, b: u64) -> u64 {
     let n = 0;
@@ -216,7 +216,7 @@ fn pc_an(p: u64, n: u64, m: u64) -> u64 {
             span_st8(b, 64, i, 238);
             i = i + 1;
         }
-        sx_bytes_copy(b, a, n);
+        sx_code_copy(b, a, n);
         ev_zero(a, n);
         let ok = 1;
         let j = 0;
