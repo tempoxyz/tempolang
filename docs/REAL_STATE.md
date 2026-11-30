@@ -112,6 +112,24 @@ sampled every 0.5 s. memory.events high / max / oom were 0 / 0 / 0 in all 27 run
   transaction (52-53 against 62-63 us); the cold phase differs (30 against 60 s), so the comparison is indicative.
 - xe is a lone-validator mode (multi-validator networks take TL_XE_MULTI's follower path).
 
+## disk3: the speculative build in a persistent worker (TL_D3_PW=1) against the inline build, one validator (2026-11-30; landed off by default)
+
+*Scope: lone validator, disk3 (STATE_FILES=disk3), txgen tip20, bloat10gf, 150k offered. Not a node-vs-node comparison; the chains were not replayed by Rust or by a follower (tests/node/tlnet/pipe_spec.sh's five validators verified every worker-built proposal on the Hand).*
+
+m4-metal-large FRA2 (EPYC 9254, server sv_w8MVaoAwwN23g), governor performance, 48 busy loops 3,366-3,374 MHz (FRA had no stock).
+scripts/storage/run.sh bloat10gf load, CPUS=0-7 COLD=1 (MEM_CAP not applied), TXGEN_CPUS=8-23 TXGEN_PIPES=4 LOAD_ACCOUNTS=1250
+--max-pending 0, one binary, arms rotated: d3 TL_D3_FX=0, pw TL_SPEC_LONE=1 TL_D3_PW=1. P-line figures over blocks of 500+ txs.
+
+| runs | d3 cold / warm tx/s, x us/tx | pw cold / warm tx/s, worker x us/tx |
+|---|---|---|
+| N=3 (wip a524b33) | 50,889, 52,067, 51,197 / 53,305, 53,229, 54,106; 10.60-10.74 | 35,159, 37,199, 38,358 / 40,113, 40,691, 40,060; 10.84-11.31 |
+| N=2 (the landed code, 541a77d) | 50,727, 52,235 / 53,900, 54,025; 10.50-10.68 | 37,209, 37,888 / 41,054, 40,296; 10.84-10.91 |
+
+The worker executes at 1.01-1.07x the inline rate (the forked child: 1.64-1.69x), with 0.03 minor faults a transaction (the
+child: 2.25), but a lone validator loses 25-28%: the post (21 ms), the worker's job (191-198 ms) and the take (54-57 ms) are
+serial on its critical path where the inline build took ~200 ms. Details, perf and the store-side asks: docs/engine/disk3.md
+section 12, "The persistent build worker".
+
 ## xe over disk3: the store-off-L landing by its knobs on one binary (main bfae3922), and three disk3 knobs (2026-11-30)
 
 **On one binary, the landing's knobs (stager ring resident, fused commit walk, the index banks) take L's page faults from 0.294 to 0.009 a transaction and L from 10.10 to 9.08 us/tx, and included tx/s from 85,469 to 93,182 (+9.0%, N=3). TL_D3X_RING=1024, TL_V3_RT_POP=2 and TL_D3R_SXOWN=1 are within noise (+0.9%, +0.3%, +1.3%); no default changed.**
