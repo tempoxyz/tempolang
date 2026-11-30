@@ -534,3 +534,51 @@ rules above: a box A/B against main with ab.sh, N >= 3, digests and roots
 identical, and no new @legacy or growth of @trusted on the hot path
 without the typestate / props threads agreeing.
 
+
+## Perf: hpc
+
+The machine-level layer (lane hpc, Nov 28), on an m4-metal-large class box
+(AMD EPYC 9254, 24 cores / 48 threads, one NUMA node, kernel 7.0.0-44;
+THP enabled=madvise and shmem_enabled=never, the kernel's defaults).
+Based on main 56fd043.
+
+What changed:
+
+- Shared anonymous mappings ask for transparent huge pages. node/hex.tl
+  nd_shm and nd_mmap_shared madvise MADV_HUGEPAGE on any mapping of 2 MiB
+  or more (ND_HUGE): the TL_PARX regions, logs and skew tables
+  (exec/par_ahead.tl), the vpx / spv / fpx rings, the disk3 hot tables.
+  node/import.tl imp_px_init's staging (shared, now nd_mmap_shared) asks
+  too (on the measured base its two private sender tables also asked; main
+  now maps them with nd_mmap, which this change leaves as it is), and
+  store/trie_async.tl's two 256 MiB root rings are mapped, madvised, then populated
+  (MADV_POPULATE_WRITE) instead of MAP_POPULATE, so they fault in as huge
+  pages. The kernel backs shared anonymous memory with huge pages only when
+  /sys/kernel/mm/transparent_hugepage/shmem_enabled is advise or always:
+  scripts/bench-box/setup.sh now sets advise (from never). Trusted lines
+  stay at 6,865 (scorecard --check ok), the trusted table is current
+  (meter --check ok).
+- scripts/bench-box/ab.sh takes PRE_A / PRE_B: a shell command run before
+  each of that arm's runs, for machine settings an environment cannot
+  carry (here shmem_enabled per arm).
+
+| Change | Arms | Box result | Verdict |
+|---|---|---|---|
+| Shared-map huge pages + shmem_enabled advise | main 56fd043 (shmem never) vs this change (advise), MODES=replay N=6 interleaved | 19,843.0 ±64.1 -> 20,193.5 ±75.2 Mgas/s (b-a +350.6, +1.77%, CI [305.5, 395.6]); b above a in 6 of 6 pairs; 200/200 roots, receipts, blooms every run | win |
+| the same | MODES="lone replay" N=3 interleaved | lone 28,148.7 ±723.6 -> 28,887.3 ±701.1 tx/s (+2.62%, CI [-2,469, 3,946]); 6/6 valid (conflicts 0, fail 0); replay 19,745.5 ±106.6 -> 20,065.5 ±266.8 (+1.62%, CI [-136, 776]) | lone noise (box noise ~3-7% run to run), replay win at N=6 above |
+| Box-wide anonymous THP (enabled=always vs madvise), this change, shmem advise | one binary, PRE arms, replay N=4 | 20,094.7 ±152.2 -> 20,128.0 ±99.9 (+0.17%, CI [-77.6, 144.3]) | noise: the follower's private maps already ask |
+| shmem_enabled always vs advise, this change | one binary, PRE arms, replay N=4 | 20,042.7 ±50.1 -> 20,044.2 ±59.3 (+0.01%, CI [-124.5, 127.7]) | noise: the madvised maps cover the shared memory that matters |
+
+Placement (backlog #11), observed, not changed: in lone mode during the
+blast the validator's eight processes used ~1.8 of the 8 CPUs they were
+given (the main process ~55%, the others 2-34%; build p50 ~190 ms of the
+400 ms cadence), so pinning each to a core has no contention to remove
+there; the replay already places its workers and root processes
+(pax_place, TL_RC). The node runs on one NUMA node on this box class, so
+NUMA-local allocation is moot here.
+
+Next: placement for MODES=landed (four validators on 40 CPUs, where the
+validators' main processes do compete), 1 GiB / 2 MiB hugetlbfs pages
+(MAP_HUGETLB, reserved by setup.sh) for the state tables and the trie pool
+instead of THP. Lone mode is bound by the main process's build within the
+cadence, not by CPUs: per-transaction cost on that thread is what moves it.
