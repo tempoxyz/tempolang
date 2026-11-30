@@ -644,11 +644,12 @@ fn tr_same_mul(onq: u64, id: u64) -> u64 {
     let k = bufaddr(tr_lk);
     let a = bufaddr(tr_la);
     let b = bufaddr(tr_lb);
-    let p = 0;
+    let ra = 0;
     if onq != 0 {
-        p = bufaddr(tr_lq);
+        ra = ecdh_mul(k, bufaddr(tr_lq), a);
+    } else {
+        ra = ecdh_mul(k, 0, a);
     }
-    let ra = ecdh_mul(k, p, a);
     let rb = tr_ref_mul(k, onq, b);
     tr_check(ra == rb && (ra == 0 || tr_eq(a, b, 64)), id);
     return ra;

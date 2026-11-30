@@ -237,11 +237,10 @@ fn ct_ecdh_on_curve() -> u64 {
     return ((z | wsub(0, z)) >> 63) ^ 1;
 }
 
-// The point at p64 into skf slots EH_SX and EH_SY. ecdh_mul's API
-// passes a 64-byte point or 0 (for G), and calls this only when p64 is
-// not 0, a fact a @span cannot state.
+// The point at p64 into skf slots EH_SX and EH_SY (ecdh_mul calls this
+// only when its point argument is not 0).
 // ct-public: p64
-@trusted("p64 is ecdh_mul's nonzero point argument: 64 caller-owned bytes")
+@span(p64, 64)
 fn ct_ecdh_load_pt(p64: u64) -> u64 {
     ct_ecdh_load_be(EH_SX, p64);
     ct_ecdh_load_be(EH_SY, p64 + 32);
@@ -254,7 +253,7 @@ fn ct_ecdh_load_pt(p64: u64) -> u64 {
 // ct-secret: k32
 // ct-entry
 // ct-public: k32 p64 out64
-@span(k32, 32, out64, 64)
+@span(k32, 32, out64, 64) @span0(p64, 64)
 fn ecdh_mul(k32: u64, p64: u64, out64: u64) -> u64 {
     // ct-trusted: the curve's public constants, once
     sk_init();
