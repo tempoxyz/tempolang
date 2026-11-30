@@ -296,7 +296,7 @@ fn tp_bh_acct(a20: u64) -> u64 {
 @total fn tp_if_precompile_set(a: u64) -> u64 {
     return tempo_precompile_set(a);
 }
-@trusted("node seam: the embedder's tempo_account_call") fn tp_if_account_call(a20: u64, inp: u64, n: u64, gas: Gas, env: u64) -> u64 {
+@span(a20, 20, inp, n, env, 64) fn tp_if_account_call(a20: u64, inp: u64, n: u64, gas: Gas, env: u64) -> u64 {
     return tempo_account_call(a20, inp, n, gas, env);
 }
 
@@ -602,7 +602,8 @@ fn tp_op_ef() -> u64 {
         return EvStatus.Err;
     }
     let a20 = tp_addr20(acct_addr(s), 0);
-    let r = tp_if_account_call(a20, cf_data, cf_dlen, cf_gas, tp_env_rec());
+    let dl = cf_dlen;
+    let r = tp_if_account_call(a20, ev_cdwin(dl), dl, cf_gas, tp_env_rec());
     if r != IfRes.Ok {
         tp_unsup = wadd(tp_unsup, 1);
         evm_unsupported = 33;
