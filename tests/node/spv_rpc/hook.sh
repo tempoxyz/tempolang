@@ -8,6 +8,8 @@
 # eth_blockNumber answered within a second five times while the head
 # moves. Then the mempool process killed: the node must stop within 5 s
 # with its "mempool process exited" line, not finalize on without an RPC.
+# First the block ring: its startup line names the file it maps, which
+# exists, and block 2 is read back from it.
 # Prints "spv_rpc: ok ..." per check, "spv_rpc: FAIL ..." on a failure.
 # usage: hook.sh <rpc port> <prefix> <node_keys> <node_load> <validator pid>
 set -u
@@ -23,6 +25,13 @@ A=0x$("$KEYS" 0 1 | awk '{ print $3 }')
 P0=0x20c0000000000000000000000000000000000000
 end=$(( $(date +%s) + 30 ))
 while :; do h=$(head_n 2); [ -n "$h" ] && [ $((h)) -ge 3 ] && break; [ "$(date +%s)" -lt $end ] || { bad "the head did not reach 3"; exit 1; }; sleep 0.5; done
+# the RPC's block ring is the file beside the journal (node/rpc.tl
+# rs_fmap: "node: rpc_ring <bytes> file <path>"), and serves what it holds
+rl=$(grep -h '^node: rpc_ring ' "$PFX.out" 2> /dev/null | head -n 1)
+rf=${rl##* file }
+b2=$(rpc eth_getBlockByNumber '["0x2",false]' 5 | jq -r '.result.hash // empty' 2> /dev/null)
+if [ -n "$rl" ] && [ "$rf" != "$rl" ] && [ -f "$rf" ] && [ -n "$b2" ]; then ok "the block ring maps $(basename "$rf") ($(echo "$rl" | awk '{ print $3 }') bytes) and serves block 2 ($(echo "$b2" | cut -c1-12)...)"
+else bad "block ring: ${rl:-no rpc_ring line}, block 2 ${b2:-missing}"; fi
 old=0x1
 for c in "eth_getProof|[\"$A\",[],\"latest\"]" "eth_getBalance|[\"$A\",\"$old\"]" \
     "eth_getTransactionCount|[\"$A\",\"$old\"]" "eth_call|[{\"to\":\"$P0\",\"data\":\"0x70a08231000000000000000000000000${A#0x}\"},\"$old\"]"; do

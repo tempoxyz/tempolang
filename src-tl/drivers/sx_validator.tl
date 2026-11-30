@@ -3185,6 +3185,8 @@ fn main() -> u64 {
         // the journal path, copied into vd_jbuf so it has a known span
         vd_argcpy(6, bufaddr(vd_jbuf), VD_JCAP);
         jpath = bufaddr(vd_jbuf);
+        // the RPC's block ring in a file beside it (node/rpc.tl rs_fset)
+        rs_fset(bufaddr(vd_jbuf), VD_JCAP);
     }
     let tmo = 2000;
     if argc() > 7 {

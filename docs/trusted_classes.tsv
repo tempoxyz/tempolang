@@ -713,7 +713,6 @@ src-tl/node/hex.tl	nd_alloc	arena_alloc	regions
 src-tl/node/hex.tl	nd_mmap	arena_alloc	regions
 src-tl/node/hex.tl	nd_map	syscall	sys
 src-tl/node/hex.tl	nd_prefault	syscall	sys
-src-tl/node/hex.tl	nd_reap	syscall	sys
 src-tl/node/import.tl	imp_logs_of	region_global	regions
 src-tl/node/import.tl	imp_rt_put	region_param	regions
 src-tl/node/import.tl	imp_rq_m	region_global	regions
@@ -770,6 +769,7 @@ src-tl/node/pipe_cand.tl	ppc_kill_group	syscall	sys
 src-tl/node/propose.tl	pr_x_begin_block	call_unchecked	regions
 src-tl/node/rlp.tl	enc_at	region_global	regions
 src-tl/node/rlp.tl	mem_copy	byte_loop	crypto
+src-tl/node/rpc.tl	rs_fdmap	syscall	sys
 src-tl/node/rpc_fw.tl	fw_rlimit	syscall	sys
 src-tl/node/rpc_fw.tl	fw_ep	syscall	sys
 src-tl/node/rpc_http.tl	rhl_req	call_unchecked	regions

@@ -172,6 +172,9 @@ var vg_m_mpb: [u8; 24] = " dup/bad ";
 var vg_m_rpc: [u8; 8] = " rpc ";
 var vg_m_ok: [u8; 8] = " ok";
 var vg_m_fail: [u8; 8] = " fail";
+var vg_m_ring: [u8; 16] = " rpc_ring ";
+var vg_m_rfile: [u8; 8] = " file ";
+var vg_m_ranon: [u8; 16] = " anonymous";
 var vg_m_mp: [u8; 56] = " mempool live/in/seen/strike/bad/old/full/refused ";
 // Build deadline (node/propose.tl vt_build_ms): what executed by then is
 // sealed, so a proposal leaves well inside its view.
@@ -1775,6 +1778,17 @@ fn node_start(gen: u64) -> u64 {
                 vga_puts(bufaddr(vg_m_ok), 8);
             } else {
                 vga_puts(bufaddr(vg_m_fail), 8);
+            }
+            put(10);
+            // the block ring's size and backing (node/rpc.tl rs_fmap)
+            vga_puts(bufaddr(vg_m_node), 16);
+            vga_puts(bufaddr(vg_m_ring), 16);
+            put_num(rs_cap);
+            if rs_fback == 1 {
+                vga_puts(bufaddr(vg_m_rfile), 8);
+                vga_puts(bufaddr(rs_fpath), 4112);
+            } else {
+                vga_puts(bufaddr(vg_m_ranon), 16);
             }
             put(10);
             flush();

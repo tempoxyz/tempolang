@@ -175,3 +175,9 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
 @halts("halt primitive: stops the process") fn px_exit(code: u64) -> ! { return rt_fatal(code); }
 
 @deterministic;
+
+// No RPC here: the journal's path names no block ring file (node/rpc.tl
+// rs_fset in the full validator).
+@total @span(base, n) fn rs_fset(base: u64, n: u64) -> u64 {
+    return 0;
+}

@@ -22,7 +22,7 @@ KEEP=1 W=$W/run VAL_STATE=full VAL_ENV="TL_FULL_R3=1" STEPS=1 NOFEED=1 TIMEOUT=2
 grep -E '^spv_rpc: ' "$W/run.log" || :
 fail=0
 grep -q '^spv_rpc: FAIL' "$W/run.log" && fail=1
-[ "$(grep -c '^spv_rpc: ok ' "$W/run.log")" = 6 ] || fail=1
+[ "$(grep -c '^spv_rpc: ok ' "$W/run.log")" = 7 ] || fail=1
 if [ $fail = 0 ]; then echo "spv_rpc: all ok"; [ -n "${KEEP:-}" ] || rm -rf "$W"
 else echo "spv_rpc: FAIL (work dir $W)"; fi
 exit $fail

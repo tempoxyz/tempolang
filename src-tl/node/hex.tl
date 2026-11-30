@@ -419,9 +419,15 @@ var nd_lfk: [u64; 8];
 @total @span(m, 128) fn nd_getaff(m: u64) -> u64 {
     return syscall6(204, 0, 128, m, 0, 0, 0);
 }
-@trusted("kill(2) SIGKILL to the worker pid, then wait4(2) for it, its status into the 16-byte st, again while wait4 returns -EINTR") @span(st, 16) fn nd_reap(pid: u64, st: u64) -> u64 {
+// kill(2) SIGKILL to the worker pid, then wait4(2) for it, its status into
+// the 16-byte st, again while wait4 returns -EINTR (typed syscalls).
+@total @span(st, 16) fn nd_reap(pid: u64, st: u64) -> u64 {
     syscall6(62, pid, 9, 0, 0, 0, 0);
-    while syscall6(61, pid, st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+    let r = syscall6(61, pid, st, 0, 0, 0, 0);
+    let k = 0;
+    while r == wsub(0, 4) && k < 1048576 fuel 1048576 {
+        r = syscall6(61, pid, st, 0, 0, 0, 0);
+        k = k + 1;
     }
     return 0;
 }

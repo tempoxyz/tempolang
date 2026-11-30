@@ -13,7 +13,9 @@
 // RPC starts). RS_CAP is 6 GiB, about 720 devnet blocks of 16k transfers
 // (8.5 MiB each: 11 minutes at 1 block/s), so a load run's blocks can be
 // read back after it; the mapping is lazy, so a quiet chain touches only
-// the bytes its blocks take. Blocks are found by number (slot number %
+// the bytes its blocks take. A validator maps it from a file (rs_fset,
+// rs_fmap below), so its pages are reclaimable page cache. Blocks are
+// found by number (slot number %
 // RS_SLOTS) and by hash, txs by hash (open-addressed tables whose hits are
 // checked against the record, so stale entries are harmless; the tx table
 // has rs_txht = rs_cap / 512 cells, at least RS_TXHT, about one per
@@ -68,6 +70,82 @@ var rpc_n_req: u64;
 var rpc_n_err: u64;
 var rpc_n_blocks: u64;
 
+// The ring's backing. A validator (drivers/sx_validator.tl) names a file
+// beside its journal (rs_fset: the journal's path + ".rpcring", in the
+// datadir's run directory, which no state or root check reads), and
+// rpc_init maps the ring's rs_cap bytes from it MAP_SHARED over the start
+// of rs_mem (rs_fmap): its pages are then page cache the kernel writes back
+// and may reclaim, not anonymous memory the cgroup holds until the process
+// exits (at bloat75gf, 150k offered, MEM_CAP=24G the split mempool process
+// held ~8.8 GB, most of it this ring). The file is made at startup,
+// emptying any one a previous run left, and sized (sparse) to rs_cap;
+// nothing on the block path maps or allocates. TL_RPC_RING_FILE=0, no
+// path (the follower, the drivers) or a failed step keeps the ring
+// anonymous, as before. node/val_glue.tl logs the size and backing
+// ("node: rpc_ring <bytes> file <path>" or "... anonymous").
+const RS_FPN = 4096;          // a path's bytes at most (rs_fset)
+var rs_fpath: [u8; 4112];     // the file's path, 0-terminated; empty: anonymous
+var rs_fback: u64;            // 1: rs_mem's first rs_cap bytes map rs_fpath's file
+var rs_fsuf: [u8; 16] = ".rpcring";
+var rs_k_file: [u8; 24] = "TL_RPC_RING_FILE=";
+
+// The ring's file: the path at base (0-terminated within its n bytes, at
+// most RS_FPN) and ".rpcring"; before rpc_init only.
+@total @span(base, n) fn rs_fset(base: u64, n: u64) -> u64 {
+    if n > RS_FPN || rpc_on == 1 {
+        return 0;
+    }
+    let i = 0;
+    while i < n && i < RS_FPN && load8(base + i) != 0 fuel 4096 {
+        rs_fpath[i] = load8(base + i);
+        i = i + 1;
+    }
+    if i == 0 || i == n {
+        rs_fpath[0] = 0;
+        return 0;
+    }
+    let j = 0;
+    while j < 8 fuel 8 {
+        rs_fpath[i + j] = rs_fsuf[j];
+        j = j + 1;
+    }
+    rs_fpath[i + 8] = 0;
+    return 0;
+}
+
+// rs_fpath's file, made empty (O_TRUNC: what a previous run left goes),
+// then with mk 1 sized (sparse) to n bytes and mapped over [at, at + n)
+// (rs_fdmap); with mk 0 only emptied when it exists. 1 when the range maps
+// the file, else 0 with the range still mapped. The ring's seam.
+world rpc_ring_os { disk: rs_fmap, rs_fdmap; }
+@total fn rs_fmap(at: u64, n: u64, mk: u64) -> u64 {
+    if mk != 1 {
+        // O_RDWR | O_TRUNC | O_CLOEXEC
+        let e = syscall6(2, bufaddr(rs_fpath), 524802, 0, 0, 0, 0);
+        if slt(e, 0) == 0 {
+            syscall6(3, e, 0, 0, 0, 0, 0);
+        }
+        return 0;
+    }
+    // O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600
+    let fd = syscall6(2, bufaddr(rs_fpath), 524866, 384, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        return 0;
+    }
+    let ok = 0;
+    if syscall6(77, fd, n, 0, 0, 0, 0) == 0 {
+        ok = rs_fdmap(at, n, fd);
+    }
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    return ok;
+}
+
+@trusted("mmap(2) MAP_SHARED | MAP_FIXED of fd, a file of at least n bytes, over [at, at + n), a range this process mapped read-write (rs_mem's first rs_cap bytes): 1 when the range maps the file; else MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE over it again and 0, so the range stays mapped") fn rs_fdmap(at: u64, n: u64, fd: u64) -> u64 {
+    if syscall6(9, at, n, 3, 17, fd, 0) == at { return 1; }
+    syscall6(9, at, n, 3, 16434, 18446744073709551615, 0);
+    return 0;
+}
+
 // rs_txht = rs_cap / 512 cells, at least RS_TXHT.
 @total fn rs_txht_cells(cap: u64) -> u64 {
     let c = cap / 512;
@@ -90,6 +168,9 @@ var rpc_n_blocks: u64;
     }
     rs_mem = nd_mmap(RS_MAX);
     nd_pool_note(rs_mem, RS_MAX, ND_P_RS_MEM);
+    if rs_fpath[0] != 0 {
+        rs_fback = rs_fmap(rs_mem, rs_cap, imp_env(bufaddr(rs_k_file), 17, 1));
+    }
     rs_ht_key = nd_mmap(RS_HTB);
     rs_ht_num = nd_mmap(RS_HTB);
     rs_txht = rs_txht_cells(rs_cap);
