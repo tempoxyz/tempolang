@@ -21,8 +21,11 @@
 # scripts/run-id.sh, its last "exit=<status> <time>"). Every snapshot
 # written is copied to $D/snaps/snap-<block>.bin, the newest KEEP.
 # env: D (default /data), START, RPC, LIVE_RPC, FOLLOW (default 1),
+#      NET (presto, default: mainnet; moderato: the testnet, its RPC
+#      https://rpc.moderato.tempo.xyz and CHAIN=moderato for tempo-snap.sh),
 #      SENDERS (default 4), JOBS, REQ, SNAP_EVERY (default 250000), EVERY
-#      (default 100000), KEEP (default 4), LIVE_GAP, BATCH (fetch-live.sh)
+#      (default 100000), KEEP (default 4), LIVE_GAP, BATCH (fetch-live.sh),
+#      KEEP_DATADIR=1 keeps tempo-snap.sh's datadir (its KEEP)
 # helpers (no network; tests/node/replaybox):
 #   box-run.sh block <snapshot>               the snapshot's block number
 #   box-run.sh keep <snapshot> <dir> <n>      copy it to <dir>/snap-<block>.bin
@@ -40,7 +43,12 @@ keep) keep "$2" "$3" "$4"; exit 0 ;;
 esac
 LAST=${1:-head}
 D=${D:-/data}; START=${START:-resume}; FOLLOW=${FOLLOW:-1}; KEEP=${KEEP:-4}
-PUB=https://rpc.tempo.xyz
+NET=${NET:-presto}; export NET
+case $NET in
+presto) PUB=https://rpc.tempo.xyz; CHAIN=mainnet ;;
+moderato) PUB=https://rpc.moderato.tempo.xyz; CHAIN=moderato ;;
+*) echo "box-run: unknown NET $NET" >&2; exit 64 ;;
+esac
 rpc() { curl -s -m 30 -X POST -H 'content-type: application/json' --data "$2" "$1"; }
 if [ -z "${RPC:-}" ]; then
   if [ -e "$D/node.log" ]; then
@@ -58,7 +66,7 @@ mkdir -p "$D/snaps"
 sh scripts/run-id.sh "$D/runs.txt" > "$D/A.log"
 cat "$D/A.log" >&2
 if [ "$START" = tempo ] && [ ! -s "$D/snap.bin" ]; then
-  W=$D/tempo-snap sh scripts/node-replay/tempo-snap.sh "$D/tempo-bin" "$D/bin/node_snapconv" "$D/snap.bin" > "$D/tempo-snap.txt" 2> "$D/tempo-snap.log"
+  W=$D/tempo-snap CHAIN=$CHAIN KEEP=${KEEP_DATADIR:-0} sh scripts/node-replay/tempo-snap.sh "$D/tempo-bin" "$D/bin/node_snapconv" "$D/snap.bin" > "$D/tempo-snap.txt" 2> "$D/tempo-snap.log"
 fi
 echo "box-run: rpc $RPC live $LIVE_RPC start $(block "$D/snap.bin" || :) last $LAST $(date +%s)" >&2
 ( while sleep 20; do [ ! -s "$D/snap.bin" ] || keep "$D/snap.bin" "$D/snaps" "$KEEP"; done ) &
