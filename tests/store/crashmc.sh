@@ -12,5 +12,5 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/crashmc.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 { for f in $(sh scripts/list.sh src-tl/tests/crashmc.files); do cat "src-tl/$f"; printf '\n\034'; done; } | "$TL0C" build0 > "$T/crashmc" 2> "$T/err" || { echo "crashmc build FAILED: $(head -c 300 "$T/err")"; exit 1; }
 chmod +x "$T/crashmc"
-[ $# -gt 0 ] || set -- 1 6 2 1 0 3 3 64 3 0 10 1 3
+[ $# -gt 0 ] || set -- 1 6 2 1 0 11 3 64 3 0 10 1 3
 "$T/crashmc" E "$@"

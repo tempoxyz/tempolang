@@ -1,8 +1,8 @@
 #!/bin/sh
 # Datadir v2's crash points enumerated (store/drivers/v2_dst.tl mode E,
 # tests/store/crashmc.sh; docs/DISK_NODE.md "Crash points, enumerated"):
-# every disk op of the default workload on the plain and the given-root
-# (disk3) path, each pending write lost, whole or torn at every sector,
+# every disk op of the default workload on the plain, the given-root
+# (disk3) and the kept-layer (disk3's commit path) paths, each pending write lost, whole or torn at every sector,
 # recovered in a fresh process and checked against the committed prefix.
 # The meter is the crash points checked; the run must pass (exit 0).
 # Ratchet: "Crash points ratchet: crashmc_points >= N".

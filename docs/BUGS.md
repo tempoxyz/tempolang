@@ -607,7 +607,12 @@ flip's fsync), bugrev/crash_ack_nosync (a block acknowledged before its WAL
 record's fdatasync: recovery gives the block before it),
 bugrev/crash_syncer_nosync (the simulated WAL syncer answers without the
 sync: the same), bugrev/crash_lw_stale (a merge's superblock keeps the old
-WAL low water: the recovered store does not reopen). The other recovery
+WAL low water: the recovered store does not reopen); on disk3's kept-layer
+commit path (KINDS 8: v2_keep_root, then v2_finalize_kept with a kept layer
+above), bugrev/crash_kept_wal_layer (the kept finalization's WAL record
+taken from the top kept layer: the recovered store does not open) and
+bugrev/crash_kept_ack_nosync (the acknowledgment before the fdatasync on
+that path: recovery gives the block before it). The other recovery
 bugs above are out of its reach: bugrev/v2_retired_reopen needs forked
 readers pinning generations, bugrev/wal_mend_x14883 and
 bugrev/wal_damage_x15066 bit rot and misdirected writes (the enumerator

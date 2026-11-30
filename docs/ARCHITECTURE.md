@@ -4561,7 +4561,7 @@ and checks the store against the committed prefix, a second crash during
 recovery and the superblock flip protocol. scripts/meter.d/crashmc.sh runs
 the default enumeration in `scripts/meter.sh`; every point must pass.
 
-Crash points ratchet: crashmc_points >= 138 crash points of datadir v2's default workload enumerated and recovered to a committed prefix (scripts/meter.d/crashmc.sh; it only goes up).
+Crash points ratchet: crashmc_points >= 184 crash points of datadir v2's default workload enumerated and recovered to a committed prefix (scripts/meter.d/crashmc.sh; it only goes up).
 
 Two checks need no attribute and run on every program tl0c builds:
 

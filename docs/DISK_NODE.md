@@ -450,7 +450,17 @@ outcome, and checks each recovery against a model.
   (`v2_finalize`) and on disk3's given-root path (`v2_finalize_given` with
   the model's storage roots and bucket records, every merge's summaries
   exported, undone and imported as a forked merger's adoption takes them,
-  `v2_given_settle` after the replay).
+  `v2_given_settle` after the replay). With KINDS bit 8, a third run on
+  disk3's own commit path (node/state_disk3.tl d3_keep and d3_commit1):
+  each block rooted and kept (`v2_keep_root`) over the kept layer below,
+  the bottom kept layer finalized (`v2_finalize_kept`, its WAL record
+  written and synced) once the next block is kept over it, the top kept
+  layer popped after a finalization at b % 4 == 1 (another fork's) and the
+  block run again, a refused keep or b % 7 == 2 dropping every kept layer
+  and finalizing the block from staging (`v2_finalize`), every kept layer
+  finalized at b % 3 == 0 and before the clean close (only then do in-line
+  merges run), and a drop with a kept layer held over a finalized,
+  unmerged one, then a WAL replay that merges it; no meta and no codes.
 - **Crash points**: before every disk op k = 1..K (each write and each fsync,
   numbered by simdisk) and after the last, simdisk (`sd_cm_emit`) sends what a
   power loss there leaves: the durable image and the writes pending since the
@@ -486,8 +496,8 @@ outcome, and checks each recovery against a model.
   default), each lane replaying the workload with its own server, so every
   count is the same whatever LANES is.
 
-The default run (`E 1 6 2 1 0 3 3 64 3 0 10 1 3`: 6 blocks, bucket 2, both
-paths, P <= 3, OMAX 64, 10 sampled outcomes, RJ 3) prints one line,
+The default run (`E 1 6 2 1 0 11 3 64 3 0 10 1 3`: 6 blocks, bucket 2, the
+plain, given-root and kept paths, P <= 3, OMAX 64, 10 sampled outcomes, RJ 3) prints one line,
 `meter: crashmc points X of K checked (exhaustive Y, sampled Z), outcomes O,
 recoveries R, P<=3, T s`; src-tl/tests/crashmc.heavy runs 15 blocks at two
 bucket sizes with P <= 4, OMAX 1024, 48 samples, RJ 64 and the reopen after
@@ -495,7 +505,13 @@ every outcome. tests/bugrev's crash_* cases put back b1dd9c68 (the meta
 chain unset at open) and the crash-related canaries (a merge's flip before
 the pages' fsync, an acknowledgment before the WAL's fdatasync, the
 simulated syncer's answer without the sync, a merge that keeps the old WAL
-low water); each is rejected with its crash point and outcome. Kind 4 (wrap:
+low water), and on the kept path crash_kept_wal_layer (a kept
+finalization's WAL record taken from the top kept layer) and
+crash_kept_ack_nosync (the acknowledgment before the fdatasync); each is
+rejected with its crash point and outcome. v2w_canary 7 (a kept
+finalization keeps the segments above it too) is not: it leaves the
+process's own summaries wrong, never the disk (tests/store/v2_dst.sh mode
+U's reads catch it). Kind 4 (wrap:
 records over half of a 1 MiB WAL ring) is a known failure on main, kept in
 crashmc.run as an expected exit 1: the third record wraps to offset 0 over
 the second, acknowledged and not merged (v2b_log's guard misses at + n ==

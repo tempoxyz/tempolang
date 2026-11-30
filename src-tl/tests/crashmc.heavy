@@ -19,3 +19,7 @@ E 3 15 0 0 0 3 4 1024 64 0 48 1 4
 # outcomes (about 6 minutes on 5 CPUs); bugrev/crash_wal_wrap runs it on the
 # old guard, where it stops at its first failure.
 E 1 4 2 1 0 4 3 64 0 0 6 1 2 3
+# Kind 8 (kept: disk3's commit path, v2_keep_root then v2_finalize_kept
+# with a kept layer above, pops, falls back to staging) at the same sizes.
+E 2 15 2 1 0 8 4 1024 64 0 48 1 4
+E 3 15 0 0 0 8 4 1024 64 0 48 1 4
