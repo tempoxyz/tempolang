@@ -242,10 +242,12 @@ var xgg_k22: [u8; 8] = "fhx";
 // holds what a fresh mapping of its own held (zeroes). xpp_init also hashes
 // two one-byte constants into its 32-byte roots, and xo_jit_init writes
 // its one page of constant code (read+exec after: the front workers and
-// admission, forked after this, run the same bytes from it). Not here:
-// xsv_init (with TL_XE=4 its slabs are MAP_SHARED, which every worker
-// forked after this would then share, and it fills a 1 MiB free list),
-// x4_start (it forks the sealer process at the first hot segment).
+// admission, forked after this, run the same bytes from it). xsv_init's
+// slabs are MAP_SHARED with TL_XE=4 (for the sealer, forked later): the
+// workers forked after this inherit them untouched and never use them (the
+// leader's feed and proposal are their only users), and its free list is
+// no longer written out (xsv_lo). Not here: x4_start (it forks the sealer
+// process at the first hot segment).
 @init fn xe_warm() -> u64 {
     xe_mm();
     xe_recm();
@@ -278,5 +280,6 @@ var xgg_k22: [u8; 8] = "fhx";
     x3_mkm();
     xpp_init();
     xo_jit_init();
+    xsv_init();
     return 0;
 }

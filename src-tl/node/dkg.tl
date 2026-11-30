@@ -136,7 +136,6 @@ var dkg_set_at: u64;     // dkg_set: offset of the first key
     keccak256(dkg_w(0), 32, bufaddr(dkg_ibase));
     bls_init();
     curve_init();
-    ed_setup();
     return 0;
 }
 
@@ -787,6 +786,7 @@ fn dkg_rawload(d: u64, a: u64) -> u64 {
 // OnchainDkgOutcome::decode of extra[0..len]: 0, or 1 on any error.
 @span(extra, len) fn dkg_decode(extra: u64, len: Len) -> u64 {
     dkg_init();
+    ed_setup();
     dkg_cp = 0;
     dkg_cerr = 0;
     dkg_epoch = 0;
@@ -880,6 +880,7 @@ fn dkg_rawload(d: u64, a: u64) -> u64 {
 
 @span(extra, extra_len) fn dkg_boundary_check(number: BlockNum, epoch_len: Len, extra: u64, extra_len: Len) -> DkgRes {
     dkg_init();
+    ed_setup();
     dkg_reason = DkgWhy.None;
     dkg_ran = 0;
     dkg_cap = 0;

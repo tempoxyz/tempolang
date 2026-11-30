@@ -832,23 +832,38 @@ fn dw_listen(port: u64) -> u64 {
 
 // --- slots ------------------------------------------------------------------
 
-// A free slot with its buffers (allocated once) and a fresh RLPx state
-// (keeping its cipher and MAC contexts): its DwFree token, or 0.
+// Every slot's buffers, made once at startup (node/val_glue.tl nd_warm)
+// rather than at a slot's first connection: one mapping each for the
+// DW_MAX input and output buffers and the arena's connection blocks. None
+// is written here (fresh memory is zero), so a slot's pages are touched
+// only when it carries a connection, as before; a process forked after
+// this inherits the untouched private mappings.
+var dw_ready: u64;
+@once fn dw_bufs() -> u64 {
+    if dw_ready == 1 {
+        return 0;
+    }
+    dw_ready = 1;
+    let ib = rt_mmap(DW_MAX * DW_IN);
+    let ob = rt_mmap(DW_MAX * DW_OUT);
+    let cb = rt_alloc(DW_MAX * RX_SIZE);
+    let i = 0;
+    while i < DW_MAX fuel DW_MAX {
+        dw_ib[i] = ib + DW_IN * i;
+        dw_ob[i] = ob + DW_OUT * i;
+        dw_c[i] = cb + RX_SIZE * i;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A free slot (dw_bufs' buffers) with a fresh RLPx state (its cipher and
+// MAC contexts lie in the connection block): its DwFree token, or 0.
 fn dw_slot(now: u64) -> DwFree {
+    dw_bufs();
     let i = 0;
     while i < DW_MAX fuel DW_MAX {
         if dw_st[i] == DwState.Free {
-            if dw_ib[i] == 0 {
-                dw_ib[i] = rt_alloc(DW_IN);
-                dw_ob[i] = rt_alloc(DW_OUT);
-                let nc = rt_alloc(RX_SIZE);
-                dw_c[i] = nc;
-                let k = 0;
-                while k < RX_SIZE fuel RX_SIZE {
-                    mem_st8(nc, RX_SIZE, k, 0);
-                    k = k + 1;
-                }
-            }
             let c = dw_conn(i);
             let k = 0;
             while k < RX_ENC fuel RX_ENC {
@@ -889,9 +904,9 @@ fn dw_slot(now: u64) -> DwFree {
     return 0;
 }
 
-// Slot i's connection: dw_c[i] is 0 or the RX_SIZE-byte block dw_slot
-// made (its only assignment).
-@trusted("dw_c[i] is 0 or the RX_SIZE-byte rt_alloc block dw_slot made (its only assignment); halts on 0 or i >= DW_MAX") @span(return, RX_SIZE) fn dw_conn(i: u64) -> u64 {
+// Slot i's connection: dw_c[i] is 0 or the RX_SIZE-byte block dw_bufs
+// carved (its only assignment).
+@trusted("dw_c[i] is 0 or the RX_SIZE-byte slice i of the DW_MAX * RX_SIZE-byte rt_alloc block dw_bufs made (its only assignment); halts on 0 or i >= DW_MAX") @span(return, RX_SIZE) fn dw_conn(i: u64) -> u64 {
     if i >= DW_MAX {
         rt_fatal(70);
         return 0;
@@ -904,9 +919,9 @@ fn dw_slot(now: u64) -> DwFree {
     return c;
 }
 
-// n bytes at byte off of slot i's input and output buffers (dw_slot made
+// n bytes at byte off of slot i's input and output buffers (dw_bufs made
 // them: dw_ib[i] DW_IN bytes, dw_ob[i] DW_OUT, their only assignments).
-@trusted("dw_ib[i] is 0 or the DW_IN-byte block dw_slot made (its only assignment); i < DW_MAX and off + n <= DW_IN are checked here; halts otherwise") @span(return, n) fn dw_in_at(i: u64, off: u64, n: u64) -> u64 {
+@trusted("dw_ib[i] is 0 or slice i (DW_IN bytes) of the DW_MAX * DW_IN-byte mapping dw_bufs made (its only assignment); i < DW_MAX and off + n <= DW_IN are checked here; halts otherwise") @span(return, n) fn dw_in_at(i: u64, off: u64, n: u64) -> u64 {
     if i >= DW_MAX {
         rt_fatal(70);
         return 0;
@@ -919,7 +934,7 @@ fn dw_slot(now: u64) -> DwFree {
     return b + off;
 }
 
-@trusted("dw_ob[i] is 0 or the DW_OUT-byte block dw_slot made (its only assignment); i < DW_MAX and off + n <= DW_OUT are checked here; halts otherwise") @span(return, n) fn dw_out_at(i: u64, off: u64, n: u64) -> u64 {
+@trusted("dw_ob[i] is 0 or slice i (DW_OUT bytes) of the DW_MAX * DW_OUT-byte mapping dw_bufs made (its only assignment); i < DW_MAX and off + n <= DW_OUT are checked here; halts otherwise") @span(return, n) fn dw_out_at(i: u64, off: u64, n: u64) -> u64 {
     if i >= DW_MAX {
         rt_fatal(70);
         return 0;
