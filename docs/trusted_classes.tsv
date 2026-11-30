@@ -272,7 +272,6 @@ src-tl/exec/statetest.tl	st_codeb	region_global	regions
 src-tl/exec/tempo.tl	tp_ifcode	region_global	regions
 src-tl/exec/tempo.tl	tp_if_precompile_call	hook	regions
 src-tl/exec/tempo.tl	tp_if_account_call	hook	regions
-src-tl/exec/tempo.tl	tp_cfcode	region_global	regions
 src-tl/exec/tempo.tl	tp_sxcode	region_global	regions
 src-tl/exec/tempo.tl	tp_pcw_is	region_param	regions
 src-tl/exec/tempo.tl	tp_cd_get	region_global	regions
