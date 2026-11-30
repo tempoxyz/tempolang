@@ -283,6 +283,23 @@ bugrev/sx_null_after_fin (a deadline's nullify past our finalize: 121);
 and our notarize is one per view, none after our nullify (SvNotar):
 bugrev/sx_notar_twice (a verified proposal notarized by slot: 121).
 
+## Planted voter bugs the model checker rejects (no past bug)
+
+The real consensus/simplex.tl with a plausible bug that compiles, rejected
+by tests/sx_mc (drivers/sx_mc.tl: the explicit-state checker over the real
+voter, refined against proto/simplex.tl; docs/ARCHITECTURE.md, Consensus).
+Each case runs the checker on the changed tree (scripts/sx_mc.sh) and
+wants its rejection: bugrev/sxmc_fin_after_null (sx_fin_after_null's bug
+with the finalize token's nullify check dropped as well, so it compiles: a
+finalize after our nullify, code 12), bugrev/sxmc_notar_twice
+(sx_notar_twice's bug with sx_open_t's check dropped: a second notarize in
+a view, code 1), bugrev/sxmc_fin_uncertified (a finalize vote while
+node_certify is still pending, code 81), bugrev/sxmc_restore_view (a
+restart re-enters the view of its last finalize vote, code 60),
+bugrev/sxmc_null_unjournaled (nullify votes skip the journal, code 80) and
+bugrev/sxmc_any_proposer (a notarize without the leader's vote, which
+safety alone does not catch: code 1).
+
 ## Planted xe ring bugs (no past bug)
 
 xe's cross-core rings (src-tl/xe/xe_ring.tl; docs/TYPESTATE.md, XqBatch)
