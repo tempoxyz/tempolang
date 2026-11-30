@@ -119,7 +119,8 @@ const S_LOAD32 = 54;      // load32(a): the 4 bytes at a, little-endian
 const S_STORE32 = 55;     // store32(a, v): v (below 2^32, else a trap) into the 4 bytes at a; v
 const S_SFENCE = 56;      // sfence(): earlier stores (non-temporal ones too) before later ones; 0
 const S_STORE64_NT = 57;  // store64_nt(a, v): v into the 8 bytes at a past the caches (movnti); v
-const S_NW_LAST = S_STORE64_NT;
+const S_FENCE_SL = 58;    // fence_sl(): no later load passes an earlier store, for ordinary (write-back) memory: lock or [rsp], 0; 0
+const S_NW_LAST = S_FENCE_SL;
 
 const MAX_TOK = 2097152;
 const SYM_CAP = 131072;
@@ -147,7 +148,7 @@ var sym_pool: [u8; POOL_CAP];
 var str_pool: [u8; STR_CAP];
 @capacity(STR_CAP, fatal) var n_str: u64;
 
-var kw_text: [u8; 512] = "const struct var fn let if else while fuel return break continue u64 u8 main exit read write wadd wsub wmul sar slt neg arena_alloc mmap load64 load8 store64 store8 argc argv mprotect call2 syscall6 bufaddr arena_reserve mulhi adc sbb carry rotl rotr not bswap prefetch calldepth vcopy vzero viszero veq mfence pause rdtsc load32 store32 sfence store64_nt ";
+var kw_text: [u8; 512] = "const struct var fn let if else while fuel return break continue u64 u8 main exit read write wadd wsub wmul sar slt neg arena_alloc mmap load64 load8 store64 store8 argc argv mprotect call2 syscall6 bufaddr arena_reserve mulhi adc sbb carry rotl rotr not bswap prefetch calldepth vcopy vzero viszero veq mfence pause rdtsc load32 store32 sfence store64_nt fence_sl ";
 
 // ---- errors ----
 // A compile error writes "tl0c: error <code> line <line>" to stderr and

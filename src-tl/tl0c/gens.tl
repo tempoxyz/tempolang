@@ -1188,7 +1188,7 @@ fn gn_fn_begin(i: u64) -> u64 {
 }
 
 fn gn_io(s: u64) -> u64 {
-    return s == S_READ || s == S_WRITE || s == S_ARENA || s == S_MMAP || s == S_ARGV || s == S_MPROTECT || s == S_CALL2 || s == S_SYSCALL6 || s == S_ARENA_RESERVE || s == S_ADC || s == S_SBB || s == S_MFENCE || s == S_SFENCE || s == S_PAUSE || s == S_RDTSC;
+    return s == S_READ || s == S_WRITE || s == S_ARENA || s == S_MMAP || s == S_ARGV || s == S_MPROTECT || s == S_CALL2 || s == S_SYSCALL6 || s == S_ARENA_RESERVE || s == S_ADC || s == S_SBB || s == S_MFENCE || s == S_SFENCE || s == S_PAUSE || s == S_RDTSC || s == S_FENCE_SL;
 }
 
 // One round of function i's summaries: 1 when one changed.

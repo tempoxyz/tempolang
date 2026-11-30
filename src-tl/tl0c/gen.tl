@@ -7594,7 +7594,7 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
         kind = 2;
     } else if n == S_ADC || n == S_SBB {
         kind = 5;
-    } else if n == S_CARRY || n == S_CALLDEPTH || n == S_MFENCE || n == S_PAUSE || n == S_RDTSC || n == S_SFENCE {
+    } else if n == S_CARRY || n == S_CALLDEPTH || n == S_MFENCE || n == S_PAUSE || n == S_RDTSC || n == S_SFENCE || n == S_FENCE_SL {
         kind = 4;
     } else if n == S_EXIT || n == S_NEG || n == S_ARENA || n == S_MMAP || n == S_LOAD64 || n == S_LOAD8 || n == S_LOAD32 {
         kind = 1;
@@ -8158,6 +8158,16 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
         } else if n == S_MFENCE {
             // mfence; xor eax, eax
             asm_b3(0x0f, 0xae, 0xf0);
+            asm_b2(0x31, 0xc0);
+        } else if n == S_FENCE_SL {
+            // lock or qword [rsp], 0; xor eax, eax: a locked read-modify-
+            // write of the stack's top word (its value unchanged) orders
+            // every earlier load and store before every later one on
+            // write-back memory, as mfence does, at a fraction of its cost
+            // (no wait for the write-combining buffers: non-temporal stores
+            // still take sfence first)
+            asm_b3(0xf0, 0x48, 0x83);
+            asm_b3(0x0c, 0x24, 0x00);
             asm_b2(0x31, 0xc0);
         } else if n == S_PAUSE {
             // pause; xor eax, eax

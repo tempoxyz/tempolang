@@ -1077,7 +1077,16 @@ another process writes (`xo_map` shared memory) is re-read on every trip
 of a spin loop, and a ring index stored after its payload is published
 there: with x86's TSO ordering that is the whole publish protocol
 (`src-tl/xe/xe_sys.tl`); only a later load passing an earlier store needs
-an `mfence`. What a program may rely on is the raw accesses (the load and
+a fence. Single-writer words do not change that: the sleep and wake
+handshakes (a sleeper stores its flag, then re-reads the word; a waker
+stores the word, then reads the flag) each need their store ordered before
+their load on both sides, or both miss the other. `fence_sl()` gives that
+order on ordinary write-back memory with `lock or qword [rsp], 0` (about 9
+cycles on Zen 4 against mfence's 70 or so); `mfence()` stays for code that
+must also order write-combining or non-temporal stores (or takes `sfence()`
+first, as `xq_pub` does). `tests/tl0/fence_sl.tl` runs the
+store-buffering litmus across two processes: without a fence both sides
+read 0 in every run on Zen 4, with `fence_sl()` never. What a program may rely on is the raw accesses (the load and
 store intrinsics, through any address): no pass merges, drops or moves
 one. A global's own reads and writes (a name or an element) are emitted
 the same way today, but a process never shares its globals, so a later
@@ -2390,9 +2399,11 @@ Trusted lines ratchet: trusted_lines <= 8725 function lines of @trusted function
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
-Trusted base ratchet: intrinsics <= 43 (the compiler intrinsics whose contracts the checker assumes: src-tl/tl0c/intrinsics.tl's "// intrinsic NAME" entries once that registry exists, until then tl0c/lex.tl's builtins S_EXIT .. S_NW_LAST; a new intrinsic comes with its spec and differential test there, and raises this with a reason).
+Trusted base ratchet: intrinsics <= 44 (the compiler intrinsics whose contracts the checker assumes: src-tl/tl0c/intrinsics.tl's "// intrinsic NAME" entries once that registry exists, until then tl0c/lex.tl's builtins S_EXIT .. S_NW_LAST; a new intrinsic comes with its spec and differential test there, and raises this with a reason).
 
 Raised from 36 to 43 for the shared-memory intrinsics: mfence(), pause(), rdtsc(), load32(a), store32(a, v), sfence() and store64_nt(a, v). Each is one or two instructions emitted where it is written (no reordering, docs/ARCHITECTURE.md "Every load and store"); load32, store32 and store64_nt are raw sites of width 4, 4 and 8 checked like load64 / store64 (store32 traps on a value of 2^32 or more unless proven below it). Their specs and tests: tests/tl0 fence_pause_rdtsc, load32_store32, store32_trap, store32_checked, sfence_store64_nt and mem_every_access, and tests/safety ok_mem_every_access.
+
+Raised from 43 to 44 for fence_sl(): lock or qword [rsp], 0, the store-before-load order on write-back memory; its test is tests/tl0 fence_sl (the store-buffering litmus over two processes).
 
 Crypto lane ratchet: crypto_trusted <= 132 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
 

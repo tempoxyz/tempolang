@@ -16,7 +16,7 @@
 // calls an
 // intrinsic that writes or does I/O (exit, read, write, arena_alloc,
 // arena_reserve, mmap, mprotect, store64, store8, store32, store64_nt,
-// vcopy, vzero, argv, call2, syscall6, mfence, sfence, pause, rdtsc (a
+// vcopy, vzero, argv, call2, syscall6, mfence, sfence, fence_sl, pause, rdtsc (a
 // fresh value each call),
 // adc and sbb, which set the carry), or calls a function with an effect.
 // Other intrinsics (load64, load8, load32, viszero, veq, wadd, mulhi,
