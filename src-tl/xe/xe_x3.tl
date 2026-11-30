@@ -1395,6 +1395,26 @@ const X3_PFD = 16;
     return xn_spfb(nm, k32, stage);
 }
 
+// x3_ring_need's lookup of the hash a held ring slot holds, ahead: once
+// the ring has come round within the epoch every slot is held and this
+// lookup (one a transaction) reads a seen cell last touched a ring round
+// before. Slot p (mod XE_RN) when held and not empty: its hash's home
+// cells (xe_pf_seen). Hints only.
+@span(mm, XE_BYTES) fn x3_pf_held(mm: u64, p: u64) -> u64 {
+    let pa = p;
+    if pa >= XE_RN {
+        pa = pa - XE_RN;
+    }
+    if pa >= XE_RN || load64(x3_rsl(pa)) != x3_ep {
+        return 0;
+    }
+    let h0 = load64(xe_ring(pa));
+    if h0 != 0 {
+        xe_pf_seen(mm, h0);
+    }
+    return 0;
+}
+
 // x3_ring_need's ring slots read (X3_TFL 1: their keys at X3_TRK).
 fn x3_spf_ring(j: u64, n: u64, nm: u64) -> u64 {
     let a = wadd(j, X3_PFD);
@@ -1488,9 +1508,13 @@ fn x3_ring_need(nc: u64) -> u64 {
     // entry (held, the hash has no cell), 0 nothing
     let q = 0;
     let kb = 0;
+    let r1 = 0;                       // positions with X3_TFL 1 or 2
     let p = p0;
     let j = 0;
     while j < nc && j < PR_MAXTX fuel PR_MAXTX {
+        if wadd(j, X3_PFD) < nc {
+            x3_pf_held(mm, wadd(p, X3_PFD));
+        }
         let x = x3_tsp(j);
         store64(x + X3_TPOS, p);
         let fl = 0;
@@ -1505,6 +1529,9 @@ fn x3_ring_need(nc: u64) -> u64 {
             hd_u64_32(x + X3_TPRE + 32, HD_SEEN);
         }
         store64(x + X3_TFL, fl);
+        if fl != 0 {
+            r1 = wadd(r1, 1);
+        }
         x3_rkp[j] = 0;
         x3_okp[j] = 0;
         if fl != 0 && kb < XE_KB {
@@ -1573,12 +1600,19 @@ fn x3_ring_need(nc: u64) -> u64 {
     // looked for; the kernel table's cell prefetched), the held slots'
     // entries; then each hash read with no cell (X3_TFL 3: its seen entry
     // due, its key hashed for round 2). Each read offers the slot's record
-    // handle (x3_hdl) and keeps the record it found.
+    // handle (x3_hdl) and keeps the record it found. With no position
+    // marked (r1 0: every slot held, its hash empty or with a cell, as
+    // once the ring has come round within the epoch) this pass and the
+    // next are skipped: they would only test each position's X3_TFL.
     let rd = 0;
     let n2 = 0;
     let m2 = 0;
+    let n1 = nc;
+    if r1 == 0 {
+        n1 = 0;
+    }
     let j1 = 0;
-    while j1 < nc && j1 < PR_MAXTX fuel PR_MAXTX {
+    while j1 < n1 && j1 < PR_MAXTX fuel PR_MAXTX {
         x3_spf_ring(j1, nc, nm);
         x3_spf_tok(j1, nc, nm, 2);
         let x1 = x3_tsp(j1);
@@ -1615,7 +1649,7 @@ fn x3_ring_need(nc: u64) -> u64 {
         j1 = j1 + 1;
     }
     let j4 = 0;
-    while j4 < nc && j4 < PR_MAXTX fuel PR_MAXTX {
+    while j4 < n1 && j4 < PR_MAXTX fuel PR_MAXTX {
         let x4 = x3_tsp(j4);
         let p4 = load64(x4 + X3_TPOS);
         if load64(x4 + X3_TFL) == 4 && p4 < XE_RN {
