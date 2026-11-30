@@ -2501,6 +2501,19 @@ var imp_px_bld: u64;
 var imp_px_div: [u64; 16];  // committer: worker w left the committer's state
 var imp_px_dall: u64;       // committer: every worker did (a dead worker)
 var imp_px_bad: u64;        // committer: a worker of this block stopped short
+// Workers over disk3's record table (node/state_disk3_par.tl state_pw_*,
+// docs/engine/disk3.md section 14): each reads the block's parent as a
+// forked reader through a hand L makes standing at the parent. Per-block
+// workers are armed before worker 0 forks and claim right after their own
+// forks (imp_px_start, imp_px_spawn); the persistent ones (node/vpx.tl)
+// take a hand per block (imp_pw_post) instead of the write-set mirror.
+const PX_D3H_OFF = 2048;          // the persistent workers' hand: generation, then its id, at imp_px_slots() + PX_D3H_OFF
+var imp_pw_res: u64;        // 1 once the store's workers were reserved (imp_pw_init)
+var imp_px_d3: u64;         // 1: this block's per-block workers read through hand imp_px_d3h
+var imp_px_d3h: u64;        // the hand (per-block workers), or the one posted to the persistent workers (0 none)
+var imp_px_d3n: u64;        // per-block workers armed for it
+var imp_pw_ct: [u64; 8];    // 0 hands made, 1 refused, 2 arms refused, 3 hands posted to persistent workers, 4 generations released with no hand
+var imp_pw_lbl: [u8; 48] = " par_d3= par_d3_ref= par_d3_arm= par_d3_rel=";
 var imp_px_ndiv: u64;       // workers that left (summed over blocks)
 var imp_px_ht: u64;         // worker: sender table of the assignment
 var imp_px_cnt: [u64; 16];  // worker: txs assigned per worker
@@ -2775,6 +2788,7 @@ const WM_IDLE_MS = 50;
         return 0;
     }
     let g0 = load64(bx);
+    imp_pw_release(g0);
     if imp_wm_idle(g0, WM_IDLE_MS) == 0 {
         imp_wm_miss = wadd(imp_wm_miss, 1);
         return 0;
@@ -3016,6 +3030,97 @@ var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec 
     return load64(bx + 1024 + 32 * w + 8 * k);
 }
 
+// The store's workers reserved once its record table is open (disk3 sets
+// if_par_veto at its open: node/state_disk3.tl sb_store_load), from
+// imp_px_init or, when the store opens after it, the store's loader; fewer
+// reserved than TL_PAR asks: that many workers.
+fn imp_pw_init() -> u64 {
+    if imp_px_w == 0 || imp_pw_res == 1 || if_par_veto == 0 || imp_px_role != 0 {
+        return 0;
+    }
+    imp_pw_res = 1;
+    let r = state_pw_reserve(imp_px_w);
+    let k = 1;
+    while k < PX_MAXW fuel PX_MAXW {
+        if k == r && k < imp_px_w {
+            imp_px_w = k;        // fewer reserved than asked: that many workers
+        }
+        k = k + 1;
+    }
+    return r;
+}
+
+// 1 when no TL_PAR worker may read this block's state: a trace captures its
+// reads, or the backend keeps every read in this process (if_par_veto) and
+// reserved no workers (disk3 without state_pw_*'s slots).
+fn imp_pw_veto() -> u64 {
+    if if_par_veto == 0 {
+        return 0;
+    }
+    if if_par_trace == 1 || imp_px_w == 0 {
+        return 1;
+    }
+    if state_pw_on() == 1 {
+        return 0;
+    }
+    return 1;
+}
+
+// The hand id h for generation g into the persistent workers' words (the
+// generation last: a worker reads it, the id, and the generation again).
+fn imp_pw_put(g: u64, h: u64) -> u64 {
+    let s = imp_px_slots();
+    store64(s + PX_D3H_OFF + 8, h);
+    store64(s + PX_D3H_OFF, g);
+    return 0;
+}
+
+// Before generation g's successor is handed (node/vpx.tl vpx_hand,
+// imp_wm_hand): a block of generation g that never reached its import has
+// its workers waiting for a hand; none, so they leave it.
+fn imp_pw_release(g: u64) -> u64 {
+    if imp_px_mem == 0 || if_par_veto == 0 || g == 0 {
+        return 0;
+    }
+    if load64(imp_px_slots() + PX_D3H_OFF) < g {
+        imp_pw_put(g, 0);
+        imp_pw_ct[4] = wadd(imp_pw_ct[4], 1);
+    }
+    return 0;
+}
+
+// A block the persistent workers were handed (node/vpx.tl over disk3), at
+// its import with L standing at its parent and nothing of it written yet:
+// the hand of that position posted under the block's generation
+// (imp_px_start then runs the block alone when it was refused).
+fn imp_pw_post() -> u64 {
+    imp_px_d3h = 0;
+    if imp_px_on != 1 || imp_px_pool != 1 || imp_px_role != 0 || if_par_veto == 0 {
+        return 0;
+    }
+    let g = 0;
+    if imp_build == 1 {
+        if imp_wm_pend == 0 {
+            return 0;
+        }
+        g = imp_wm_g;
+    } else {
+        if imp_px_pub == 0 || mem_eq(bufaddr(imp_hash), bufaddr(imp_px_pdig), 32) == 0 {
+            return 0;
+        }
+        g = imp_px_pgen;
+    }
+    let h = state_pw_hand();
+    imp_pw_ct[0] = wadd(imp_pw_ct[0], 1);
+    imp_pw_ct[3] = wadd(imp_pw_ct[3], 1);
+    if h == 0 {
+        imp_pw_ct[1] = wadd(imp_pw_ct[1], 1);
+    }
+    imp_pw_put(g, h);
+    imp_px_d3h = h;
+    return h;
+}
+
 @total fn imp_px_summary() -> u64 {
     if imp_px_w == 0 {
         return 0;
@@ -3073,6 +3178,16 @@ var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec 
     put_num(imp_px_n1self);
     imp_px_put(mem_sl(bufaddr(imp_px_lbl9), 16, 0, 8), 8);
     put_num(imp_px_cgn);
+    if imp_pw_res == 1 {
+        imp_px_put(mem_sl(bufaddr(imp_pw_lbl), 48, 0, 8), 8);
+        put_num(imp_pw_ct[0]);
+        imp_px_put(mem_sl(bufaddr(imp_pw_lbl), 48, 8, 12), 12);
+        put_num(imp_pw_ct[1]);
+        imp_px_put(mem_sl(bufaddr(imp_pw_lbl), 48, 20, 12), 12);
+        put_num(imp_pw_ct[2]);
+        imp_px_put(mem_sl(bufaddr(imp_pw_lbl), 48, 32, 12), 12);
+        put_num(imp_pw_ct[4]);
+    }
     if imp_px_tim != 0 {
         imp_px_put(mem_sl(bufaddr(imp_px_lbl5), 64, 0, 13), 13);
         put_num(imp_px_tm);
@@ -4544,6 +4659,7 @@ fn imp_px_init() -> u64 {
         imp_px_kmem = nd_mmap_shared(PX_KMSZ);
         nd_pool_note(imp_px_kmem, PX_KMSZ, ND_P_IMP_PX_KMEM);
     }
+    imp_pw_init();
     return 0;
 }
 
@@ -5741,6 +5857,11 @@ var imp_pd_canary: u64;
         }
         it = it + 1;
     }
+    if imp_px_d3 == 1 {
+        // over disk3: this worker's reader slot, armed by the committer
+        // before worker 0 forked, claimed once its own forks are done
+        state_pw_claim(lo, imp_px_d3h);
+    }
     imp_px_child(lo, txs, n, env);
     return 0;
 }
@@ -5760,6 +5881,11 @@ var imp_pd_canary: u64;
             return 0;
         } else {
             imp_px_pub = 0;
+        }
+        if if_par_veto == 1 && imp_px_d3h == 0 {
+            // over disk3 the hand was refused (imp_pw_post): alone
+            imp_px_nk = 0;
+            return 0;
         }
         imp_px_nk = imp_px_wcap();
         imp_px_wfold();
@@ -5798,6 +5924,30 @@ var imp_pd_canary: u64;
         imp_px_unk[w] = 0;
         w = w + 1;
     }
+    imp_px_d3 = 0;
+    imp_px_d3h = 0;
+    imp_px_d3n = 0;
+    if if_par_veto == 1 {
+        // disk3 (imp_pw_veto let the workers run): the parent handed, and
+        // every worker armed on it before worker 0 forks the rest
+        let h = state_pw_hand();
+        imp_pw_ct[0] = wadd(imp_pw_ct[0], 1);
+        if h == 0 {
+            imp_pw_ct[1] = wadd(imp_pw_ct[1], 1);
+            return 0;
+        }
+        imp_px_d3 = 1;
+        imp_px_d3h = h;
+        let ka = 0;
+        while ka < nw fuel PX_MAXW {
+            if state_pw_arm(h, ka) == 0 {
+                imp_pw_ct[2] = wadd(imp_pw_ct[2], 1);
+                return 0;
+            }
+            ka = ka + 1;
+            imp_px_d3n = ka;
+        }
+    }
     st_q_turn();                 // the block's new slot entries go in a small table
     state_fork_skip(1);
     exec_fork_wipe(1);
@@ -5811,6 +5961,9 @@ var imp_pd_canary: u64;
         imp_px_proc(109, pid, pid);    // setpgid, also done by worker 0 itself
         imp_px_pg = pid;
         px_set(0, pid);
+        if imp_px_d3 == 1 {
+            state_pw_pid(0, pid);
+        }
         w = 1;
         while w < nw fuel PX_MAXW {
             imp_px_unk[w] = 1;
@@ -5882,6 +6035,9 @@ var imp_pd_canary: u64;
                 p = 0;
             }
             px_set(a, p);
+            if imp_px_d3 == 1 && p != 0 {
+                state_pw_pid(a, p);
+            }
         }
     }
     if imp_px_unk[w] == 1 {
@@ -5960,6 +6116,16 @@ var imp_pd_canary: u64;
         }
         w = w + 1;
     }
+    // disk3: every armed worker is gone (killed and reaped above, or never
+    // forked): its reader slot free for the next block's
+    let ka = 0;
+    while ka < imp_px_d3n && ka < PX_MAXW fuel PX_MAXW {
+        state_pw_reaped(ka);
+        ka = ka + 1;
+    }
+    imp_px_d3 = 0;
+    imp_px_d3h = 0;
+    imp_px_d3n = 0;
     imp_px_nk = 0;
     exec_par_begin(0);
     return 0;
@@ -6500,7 +6666,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         skipping = 1;
     }
     imp_b_cut = n;
-    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && if_par_veto == 0 {
+    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && imp_pw_veto() == 0 {
         imp_px_on = 1;
         // A persistent worker (imp_px_role) takes the block as handed:
         // whoever handed it (vpx_hand, imp_wm_hand) found it not hot with
@@ -6636,6 +6802,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     if imp_st_begin(num, proot) != IfRes.Ok {
         return ImpErr.UnavState;
     }
+    imp_pw_post();               // the persistent workers' hand over disk3 (node/vpx.tl)
     // apply_pre_execution_changes: from T14 the beneficiary of a block with
     // a consensus context must be its proposer's fee recipient, then from
     // T15 a boundary block's DKG outcome must match ValidatorConfigV2; both
@@ -6687,13 +6854,13 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         // state its copy of the verifier's left it at; the caller drops
         // the open block
         imp_px_on = 0;
-        if if_par_veto == 1 {
+        if imp_pw_veto() == 1 {
             return ImpErr.UnavPxw + 1;
         }
         imp_px_child(imp_px_role - 1, txs, n, env);
         return ImpErr.UnavPxw;
     }
-    if imp_px_on == 1 && (if_par_veto == 1 || imp_px_start(txs, n, env) == 0) {
+    if imp_px_on == 1 && (imp_pw_veto() == 1 || imp_px_start(txs, n, env) == 0) {
         imp_px_stop();
         imp_px_on = 0;
         let se = imp_px_senders(blk);

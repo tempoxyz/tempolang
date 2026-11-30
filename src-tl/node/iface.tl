@@ -107,6 +107,7 @@ var if_rtail: u64;
 var if_root_here: u64; // 1: state roots only in this process (STATE_FILES=full with TL_FULL_R3=1: r3's producer, store/state_r3.tl): no build child
 unitless if_root_here "a 0/1 switch: state roots only in this process, not a root";
 var if_par_veto: u64;  // 1: every node read must happen in this process (trace capture; disk3's one-writer table): no workers, no build child
+var if_par_trace: u64; // 1: a trace captures this block's reads (node/rpc_trace_state.tl): no workers, whatever the backend lets fork
 
 
 // fn exec_genesis_fork(hf) -> status

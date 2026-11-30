@@ -133,9 +133,13 @@ session D3wKid {
 session D3wBlk {
     -> D3wBlk by d3w_begin;
     D3wBlk -> by d3w_end;
+    D3wBlk -> by d3w_bpark;
+    -> D3wBlk by d3w_bunpark;
+    parks d3w_pwb;
 }
 
 var d3w_tok: [u64; 32];
+var d3w_pwb: [u64; 2];             // a persistent worker's block between the glue's begin and end (state_pw_begin), 0 none
 // The file's words, in two arrays rather than scalar globals (tl0c's
 // modified-globals summary indexes up to 2,048 stored scalars per program,
 // and the disk3 validator is at that cap; only the two span globals below
@@ -918,6 +922,128 @@ fn d3w_held(h: u64) -> u64 {
         return 0;
     }
     return 1;
+}
+
+
+// --- the glue's calls (node/import.tl, node/vpx.tl; W8) ------------------------------------
+// node/state_full.tl and node/state_store.tl answer each with 0 (no
+// verifier workers there). Indices are the glue's worker numbers; a token
+// is parked (pid 0) as soon as it is armed, so L holds every worker's
+// token across the one fork that makes them (node/import.tl imp_px_start
+// forks worker 0, which forks the rest), and each worker takes its own out
+// of its copy of d3w_tok at its claim.
+
+
+// L, at the store's open or the first block that may run workers: up to n
+// workers reserved (d3w_reserve, once); the count.
+fn state_pw_reserve(n: u64) -> u64 {
+    if n == 0 {
+        return d3w_v[0];
+    }
+    return d3w_reserve(n);
+}
+
+// 1 in L with workers reserved, and in a claimed worker; else 0.
+fn state_pw_on() -> u64 {
+    if d3w_v[7] == 1 {
+        return 1;
+    }
+    return d3w_ok();
+}
+
+// L, standing at the block's parent with the block open on it: a hand (0:
+// refused, the block runs alone).
+fn state_pw_hand() -> u64 {
+    return d3w_hand(d3c_tip());
+}
+
+// L, before the fork: worker k armed for hand h (h 0: a persistent worker)
+// and parked with no pid yet; 1, or 0 when refused.
+fn state_pw_arm(h: u64, k: u64) -> u64 {
+    if h == 0 {
+        let a0 = d3w_arm0(k);
+        if a0 == 0 {
+            return 0;
+        }
+        d3w_park(a0, 0);
+        return 1;
+    }
+    let a = d3w_arm(h, k);
+    if a == 0 {
+        return 0;
+    }
+    d3w_park(a, 0);
+    return 1;
+}
+
+// L: worker k's pid once known (the kill rule's).
+fn state_pw_pid(k: u64, pid: u64) -> u64 {
+    if k < D3W_MAXW && d3w_c != 0 && d3w_tok[k] != 0 {
+        d3w_ww(k, 3, pid);
+    }
+    return 0;
+}
+
+// Worker k, right after its fork (after any fork it makes itself): its
+// slot claimed, with hand h's base (h 0: a persistent worker, no base until
+// state_pw_begin). Exits 81, 83 or 84 as d3w_claim does.
+fn state_pw_claim(k: u64, h: u64) -> u64 {
+    if k >= D3W_MAXW {
+        exit(D3W_X_BAD);
+    }
+    let a = d3w_unpark(k);
+    if a == 0 {
+        exit(D3W_X_BAD);
+    }
+    if h == 0 {
+        return d3w_claim0(a);
+    }
+    return d3w_claim(a, h);
+}
+
+// L: worker k is gone (or never forked): its slot free.
+fn state_pw_reaped(k: u64) -> u64 {
+    return d3w_reaped(k);
+}
+
+// A persistent worker, per block: the hand the glue posted (id) taken and
+// a block opened on its base; 1, or 0 (its share dropped).
+fn state_pw_begin(id: u64) -> u64 {
+    if d3w_pwb[0] != 0 {
+        exit(D3W_X_BAD);
+    }
+    let h = d3w_hand_of(id);
+    if h == 0 {
+        return 0;
+    }
+    let b = d3w_begin(h);
+    if b == 0 {
+        return 0;
+    }
+    d3w_bpark(b);
+    return 1;
+}
+
+// The glue's block parked between state_pw_begin and state_pw_end.
+fn d3w_bpark(b: D3wBlk) -> u64 {
+    d3w_pwb[0] = b;
+    return 0;
+}
+
+fn d3w_bunpark() -> D3wBlk {
+    let b = d3w_pwb[0];
+    d3w_pwb[0] = 0;
+    return b;
+}
+
+// Its block's records written: the overlay dropped, the view unpinned; 1
+// when the hand held to here, else 0 (the records are void).
+fn state_pw_end() -> u64 {
+    let b = d3w_bunpark();
+    if b == 0 {
+        return 0;
+    }
+    return d3w_end(b);
 }
 
 unitless d3w_cr.off "an offset in the workers control page, kept u64: callers pass D3W_C_* consts and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
