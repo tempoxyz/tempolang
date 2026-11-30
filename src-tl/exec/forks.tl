@@ -188,12 +188,12 @@ var fk_rt_ready: u64;
         fk_rt_ready = 1;
         let id = 0;
         while id < FK_NRT fuel FK_NRT {
+            // an id past ZR_MAX keeps no buffer: fk_runtime halts on it first
             let n = zr_len(id);
-            if n > ZR_MAX {
-                rt_fatal(99); return 0;
+            if n <= ZR_MAX {
+                fk_rt_buf[id] = fk_alloc8(n);
+                fk_rt_hb[id] = rt_alloc(32);
             }
-            fk_rt_buf[id] = fk_alloc8(n);
-            fk_rt_hb[id] = rt_alloc(32);
             id = id + 1;
         }
     }
