@@ -13,6 +13,8 @@ tree = sys.argv[1]
 bps = float(sys.argv[2]) if len(sys.argv) > 2 else None
 skip = float(os.environ.get('SKIP', '10'))
 snaps = [json.loads(l) for l in open(tree) if l.strip()]
+# only the samples that saw the node (psamp.py keeps writing after it exits)
+snaps = [s for s in snaps if s.get('p')]
 if not snaps:
     sys.exit('faults: no samples in ' + tree)
 main = snaps[-1]['main']
