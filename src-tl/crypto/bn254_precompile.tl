@@ -50,8 +50,7 @@ fn bnp_load(inp: u64, n: u64, s: u64, m: u64) -> u64 {
 }
 
 // G1 point at bnp_buf[o..o+64) into Jacobian slot j; 0 when invalid.
-@trusted("call into crypto (bn254.tl's Fp decode of bnp_buf[o..o+64), o <= 128, slot copies and curve check)")
-@slots(bnf, j) @pre(o <= 128)
+@slots(bnf, j) @pre(o <= 128 && j < BN_NS6)
 fn bnp_g1(o: u64, j: u64) -> u64 {
     let a = bufaddr(bnp_buf);
     if bn_fp_from_be(BNP_P, a + o) == 0 || bn_fp_from_be(BNP_P + 1, a + o + 32) == 0 {
@@ -70,7 +69,6 @@ fn bnp_g1(o: u64, j: u64) -> u64 {
 }
 
 // The affine coordinates of slot j, big-endian, at out (left zero for infinity).
-@trusted("call into crypto (bn254.tl's bn_pt_affine and bn_fp_to_be writing the 64 bytes at out)")
 @slots(bnf, j) @span(out, 64)
 fn bnp_affine_be(j: u64, out: u64) -> u64 {
     if bn_pt_is_inf(j) == 1 {
@@ -133,7 +131,6 @@ fn bn254_mul_precompile(inp: u64, n: u64, out: u64) -> u64 {
 
 // The G2 point at bnp_buf[64..192) checked and, with the G1 point in slot
 // BNP_J1 (BNP_P), added to the pairing product; 0 when invalid.
-@trusted("call into crypto (bn254.tl's Fp decode of bnp_buf[64..192), G2 curve and subgroup checks and bn_pair_add)")
 fn bnp_pair_one() -> u64 {
     let a = bufaddr(bnp_buf);
     // Fp2 is encoded (imaginary, real)
@@ -151,7 +148,7 @@ fn bnp_pair_one() -> u64 {
         bn2_copy(BNP_J2, BNP_Q);
         bn2_copy(BNP_J2 + 2, BNP_Q + 2);
         bn2_copy(BNP_J2 + 4, BM_ONE2);
-        bn_pt_mul(BNP_J3, BNP_J2, bn_rbytes, 32);
+        bn_pt_mul(BNP_J3, BNP_J2, bufaddr(bn_rbuf), 32);
         if bn_pt_is_inf(BNP_J3) == 0 {
             return 0;
         }

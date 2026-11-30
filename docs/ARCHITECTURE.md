@@ -1893,17 +1893,17 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 97.9% of src-tl function lines.
 
-Trusted ratchet: trusted <= 1101 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 1091 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 9011 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 8639 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
 Trusted base ratchet: intrinsics <= 36 (the compiler intrinsics whose contracts the checker assumes: src-tl/tl0c/intrinsics.tl's "// intrinsic NAME" entries once that registry exists, until then tl0c/lex.tl's builtins S_EXIT .. S_NW_LAST; a new intrinsic comes with its spec and differential test there, and raises this with a reason).
 
-Crypto lane ratchet: crypto_trusted <= 132 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+Crypto lane ratchet: crypto_trusted <= 122 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
 
-Crypto lines ratchet: crypto_trusted_lines <= 2575 function lines of @trusted functions in src-tl/crypto.
+Crypto lines ratchet: crypto_trusted_lines <= 2219 function lines of @trusted functions in src-tl/crypto.
 
 Ratchet: constant time >= 589 secret-handling functions in the crypto, consensus and transport programs, each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
@@ -2307,7 +2307,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/verify.tl` | `cwx_h2c_q` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwv_nsp` | cwv_ns is 0 or the 256-byte mapping cwv_init made (its only assignment); halts on 0 |
 | `src-tl/consensus/verify.tl` | `cwv_nsk` | namespace k is inside the 256-byte cwv_nsp mapping at 64 k (k <= 3); halts unless n == cwv_nslen[k] and n <= 64 |
-| `src-tl/consensus/verify.tl` | `cwv_dstp` | h2c_dstpop is 0 or the 64-byte arena_alloc of h2c init (its only assignment), which holds the 43-byte DST; halts on 0 |
+| `src-tl/consensus/verify.tl` | `cwv_dstp` | h2c_dstpop is 0 or the address of the 43-byte bls_dst_pop that h2c_init stores (its only assignment); halts on 0 |
 | `src-tl/consensus/verify.tl` | `cwv_h2cb` | h2c_buf is 0 or the 1024-byte arena_alloc of h2c's init (its only assignment); halts on 0 |
 | `src-tl/consensus/verify.tl` | `cwv_bptr_of` | cwv_bptr[k] and cwv_blen[k] are set together from cw_cbuf and cw_clen (cwv_batch_add), a span cw_decode_cert got; halts unless n is cwv_blen[k] |
 | `src-tl/consensus/verify.tl` | `cwv_getrandom` | getrandom(2) into cwv_dg; a halting check keeps it inside |
@@ -2316,16 +2316,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/aes_ctr.tl` | `ax_iv8` | byte i < 16 of the caller's 16-byte IV, or 0 when iv is 0 |
 | `src-tl/crypto/blake2f.tl` | `b2f_rounds` | b2f_sg[s + 15] with s a multiple of 16 below 160 (wraps at 160), entries < 16 index b2f_m; r < 2^32 rounds |
 | `src-tl/crypto/bls12381_curve.tl` | `curve_init` | calls bj_init, the run-once JIT emitter |
-| `src-tl/crypto/bls12381_curve.tl` | `g1_in_subgroup` | a is p itself or its normalized copy at T_SG, chosen at run time |
-| `src-tl/crypto/bls12381_curve.tl` | `g2_in_subgroup` | a is p itself or its normalized copy at T_SG, chosen at run time |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_g1_flush` | q is a Straus table entry or its negation at EM_NEG, chosen per digit |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_g2_flush` | q is a Straus table entry or its negation at EM_NEG, chosen per digit |
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_take` | point and bucket slots decoded from op, halted unless the bucket b < 704 with its 3g slots inside EM_BK's 2112 and xs, ys < BFP_NS2; em_bop holds only ops that passed |
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_den` | point slot decoded from an em_bop op, which em_take bounds (bucket < 704 inside EM_BK, xs, ys < BFP_NS2) before storing it |
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_apply` | point slots decoded from em_bop ops, which em_take bounds (bucket < 704 inside EM_BK, xs, ys < BFP_NS2) before storing them |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_batch` | products base em_abase is EM_A1 or EM_A2, set by em_pip at run time |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_reduce` | q is a bucket or its projective copy at EM_TP + 10, chosen per bucket state |
-| `src-tl/crypto/bls12381_h2c.tl` | `h2c_init` | init: h2c_buf is h2c_b's address; one arena_alloc buffer (arena_alloc halts when the arena is full), 43 DST bytes into h2c_dstpop's 64 |
 | `src-tl/crypto/bls12381_jit.tl` | `bj_b` | stores one byte at bj_pos in the JIT page bj_code (the BJ_PAGE-byte page bj_init maps); bj_pos is that page's fill counter, @capacity(BJ_PAGE, trusted) |
 | `src-tl/crypto/bls12381_jit.tl` | `bj_prot` | mprotect(2) of bj_code, the BJ_PAGE-byte page bj_init mapped with rt_mmap |
 | `src-tl/crypto/bls12381_jit.tl` | `ct_fp_mul` | dispatches to JIT-generated code through call2 on fe slots |
@@ -2349,9 +2342,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/bls12381_jit.tl` | `ct_g2_lookup` | dispatches to JIT-generated code through call2 on fe slots |
 | `src-tl/crypto/bls12381_pairing.tl` | `miller_multi` | a pair's line table tb comes from bl_lb (BL_GEN or a BL_CACHE entry), set at run time |
 | `src-tl/crypto/bn254_jit.tl` | `bnj_protect` | mprotect(2) of the BNJ_PAGE-byte page p (bnj_code, rt_mmap's mapping of BNJ_PAGE bytes) to prot 5 (read + exec) or 3 (read + write): the page stays mapped, so its span holds; bnj_b writes it only between a prot 3 and the next prot 5, and bnj_init's prot 5 is the last |
-| `src-tl/crypto/bn254_precompile.tl` | `bnp_g1` | call into crypto (bn254.tl's Fp decode of bnp_buf[o..o+64), o <= 128, slot copies and curve check) |
-| `src-tl/crypto/bn254_precompile.tl` | `bnp_affine_be` | call into crypto (bn254.tl's bn_pt_affine and bn_fp_to_be writing the 64 bytes at out) |
-| `src-tl/crypto/bn254_precompile.tl` | `bnp_pair_one` | call into crypto (bn254.tl's Fp decode of bnp_buf[64..192), G2 curve and subgroup checks and bn_pair_add) |
 | `src-tl/crypto/chacha20poly1305.tl` | `ct_cc_jcall` | calls chacha_jit.tl's generated ChaCha20 code (cp_jit_cc, cj_cc_build): reads the control block c (cp_jctl) and the 256 ng bytes at its src and writes the 256 ng bytes at its dst |
 | `src-tl/crypto/chacha20poly1305.tl` | `ct_py_jcall` | calls chacha_jit.tl's generated Poly1305 code (cp_jit_py, cj_py_build): updates the accumulator in c (cp_jpc) and reads the 16 nb bytes at the address in its word 6 |
 | `src-tl/crypto/chacha20poly1305.tl` | `ct_cc16_jcall` | calls chacha_jit.tl's generated 16-block ChaCha20 code (cp_jit_cc16, cj_cc16_build): reads the control block c (cp_jctl) and the 1024 n16 bytes at its src and writes the 1024 n16 bytes at its dst |

@@ -327,7 +327,7 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
 const CWV_H2CB = 1024;
 
 // The 43-byte proof-of-possession DST (crypto/bls12381_h2c.tl).
-@trusted("h2c_dstpop is 0 or the 64-byte arena_alloc of h2c init (its only assignment), which holds the 43-byte DST; halts on 0") @span(return, 43) fn cwv_dstp() -> u64 {
+@trusted("h2c_dstpop is 0 or the address of the 43-byte bls_dst_pop that h2c_init stores (its only assignment); halts on 0") @span(return, 43) fn cwv_dstp() -> u64 {
     if h2c_dstpop == 0 {
         rt_fatal(70);
         return 0;

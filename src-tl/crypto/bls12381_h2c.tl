@@ -75,7 +75,6 @@ fn h2c_load_k(d: u64, k: u64) -> u64 {
     return 0;
 }
 
-@trusted("init: h2c_buf is h2c_b's address; one arena_alloc buffer (arena_alloc halts when the arena is full), 43 DST bytes into h2c_dstpop's 64")
 fn h2c_init() -> u64 {
     let i = 0;
     while i < HK_COUNT fuel 64 {
@@ -96,17 +95,12 @@ fn h2c_init() -> u64 {
     ct_fp_add(H_K8N, H_K8N, H_K8N);
     ct_fp_neg(H_K8N, H_K8N);
     h2c_buf = bufaddr(h2c_b);
-    h2c_dstpop = arena_alloc(64);
+    h2c_dstpop = bufaddr(bls_dst_pop);
     sha256_init();
     sha256_update(h2c_buf, 64);
     i = 0;
     while i < 8 fuel 8 {
         h2c_mid[i] = s2h[i];
-        i = i + 1;
-    }
-    i = 0;
-    while i < 43 fuel 43 {
-        store8(h2c_dstpop + i, bls_dst_pop[i]);
         i = i + 1;
     }
     h2c_ready = 1;
