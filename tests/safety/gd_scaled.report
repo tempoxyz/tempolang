@@ -1,10 +1,10 @@
-fn halt line 22 cost 4 traps 1 unproven 0 raw 0 @total
-fn r64 line 27 cost 10 traps 3 unproven 0 raw 0 @total
-fn w64 line 34 cost 11 traps 3 unproven 0 raw 0 @total
+fn halt line 22 cost 4 traps 1 unproven 0 raw 0 halts 1 @total
+fn r64 line 27 cost 10 traps 3 unproven 0 raw 0 halts 1 @total
+fn w64 line 34 cost 11 traps 3 unproven 0 raw 0 halts 1 @total
 fn find32 line 43 cost 180388626437 traps 10 unproven 0 raw 0 @total @pre
 fn ins16 line 62 cost 184683593733 traps 9 unproven 0 raw 0 @total @pre
 fn mirror line 78 cost 15 traps 4 unproven 0 raw 0 @total @pre
-fn halted line 84 cost 22 traps 6 unproven 0 raw 0 @total @pre
+fn halted line 84 cost 22 traps 6 unproven 0 raw 0 halts 1 @total @pre
 fn row line 93 cost 120259084265 traps 7 unproven 0 raw 0 @total @pre
 fn unmasked line 104 cost 15 traps 3 unproven 0 raw 0 @total @pre
 fn narrow line 110 cost 15 traps 3 unproven 0 raw 0 @total @pre
@@ -40,4 +40,9 @@ site 150 kind 19
 site 150 kind 16
 site 150 kind 19
 summary fns 13 bounded 13 recursive 0 unbounded 0 bound_attr 0 total_attr 12 traps 98 unproven 28 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 0 inferred 0 dropped 0
+halt 23
+halt 29
+halt 36
+halt 86
+halts 4 fns 4
 region: 2 raw sites and 4 additions proven, 27 call sites checked, 0 functions with requirements, 15 of 27 span arguments proven
