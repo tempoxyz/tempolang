@@ -331,7 +331,9 @@ def cmd_fund(url, addrs_file, amount, tokens, minimum, out=None):
     # address of ADDRS_FILE holding less than MINIMUM pathUSD gets one Tempo
     # transaction from the dev genesis issuer (txgen's mnemonic index 0, the
     # key load.sh gives the Rust node's --faucet.private-key) minting AMOUNT
-    # of each token to it, as the Rust faucet's transaction does (expiring
+    # of each token to it, as the Rust faucet's transaction does, but one
+    # transaction per token (a 4-call transaction is over xe's 512-byte
+    # proposal limit, docs/engine/xe_intake.md) (expiring
     # nonce: nonce key 2^256-1, nonce 0, valid before now + 25 s, so the
     # issuer's protocol nonce, which setup reads, is untouched), in address
     # order: every node gets the same funding calls.
@@ -354,9 +356,9 @@ def cmd_fund(url, addrs_file, amount, tokens, minimum, out=None):
     base = int(must(url, "eth_getBlockByNumber", ["latest", False]).get("baseFeePerGas") or "0x0", 16)
     n0 = 0
     sent = []
-    for k, x in enumerate(short):
-        calls = [[t_, b"", bytes.fromhex("40c10f19") + bytes(12) + bytes.fromhex(x[2:]) + amount.to_bytes(32, "big")] for t_ in toks]
-        items = [i2b(cid), i2b(1), i2b(2 * base + 1), i2b(313256 * len(toks)), calls, [], i2b(2 ** 256 - 1), b"",
+    for k, (x, t_) in enumerate((x, t_) for x in short for t_ in toks):
+        calls = [[t_, b"", bytes.fromhex("40c10f19") + bytes(12) + bytes.fromhex(x[2:]) + amount.to_bytes(32, "big")]]
+        items = [i2b(cid), i2b(1), i2b(2 * base + 1), i2b(313256), calls, [], i2b(2 ** 256 - 1), b"",
                  i2b(int(time.time()) + 25), b"", toks[0], b"", [], b""]
         items = sign(items, key)
         r, e = rpc(url, "eth_sendRawTransaction", ["0x" + encode(items).hex()])
@@ -369,7 +371,7 @@ def cmd_fund(url, addrs_file, amount, tokens, minimum, out=None):
         time.sleep(0.5)
         with cf.ThreadPoolExecutor(32) as ex:
             still = [x for x, b in zip(still, ex.map(bal, still)) if b < minimum]
-    rep_ = {"from": frm, "addresses": len(addrs), "funded": len(short), "base_fee": base,
+    rep_ = {"from": frm, "addresses": len(addrs), "funded": len(short), "txs": len(sent), "base_fee": base,
             "still_short": len(still), "secs": round(time.time() - t0, 1)}
     if out:
         json.dump(rep_, open(out, "w"))
