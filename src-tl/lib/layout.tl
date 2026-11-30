@@ -74,6 +74,10 @@ const LY_PIPE = 9;             // pipelined verifier forks (drivers/node_follow.
 const LY_BSW = 10;             // the block-store writer, 0 or 1 (net/bstore.tl; TL_BS_W)
 const LY_NP = 11;
 
+// memory budgets (ly_budget, ly_mem_use), MiB
+const LY_M_D3TAB = 0;          // disk3's record table (node/state_disk3.tl; TL_V3_RT_MIB)
+const LY_NM = 1;
+
 var ly_done: u64;              // 1 once probed
 var ly_am: [u8; 128];          // the allowed CPUs
 var ly_pm: [u8; 128];          // the pool's CPUs: allowed less the reserved cores
@@ -93,6 +97,7 @@ var ly_rcore: [u64; 4];        // its core
 var ly_nr: u64;                // cores reserved
 var ly_l3l: u64;               // the leader's L3
 var ly_act: [u64; 11];         // a pool's count as used, plus 1 (0: not started)
+var ly_mact: [u64; 1];         // a memory budget as used (MiB), plus 1 (0: not set)
 
 // ---- probing ---------------------------------------------------------------
 
@@ -703,6 +708,46 @@ fn ly_slots(need: u64, b: u64, lo: u64, hi: u64) -> u64 {
     return s;
 }
 
+// MiB of the memory cgroup's limit (memory.max, this cgroup's or an
+// ancestor's, the smallest, when below the RAM), 0 when none limits it.
+fn ly_cgmib() -> u64 {
+    ly_probe();
+    if ly_cg == 1 {
+        return ly_mem;
+    }
+    return 0;
+}
+
+// Memory budget b's default, MiB:
+//   d3tab  disk3's record table (its entries and indexes, shared memory
+//          charged to the cgroup): 8192, or under a memory cgroup a sixth
+//          of its limit when that is less, at least 1024 (4096 at a 24 GiB
+//          cap), so it leaves room for r3's workers, the other processes
+//          and the page cache (docs/REAL_STATE.md: at 8192 the cold-heavy
+//          load filled it beside r3 until the cgroup killed the node)
+fn ly_budget(b: u64) -> u64 {
+    if b == LY_M_D3TAB {
+        let c = ly_cgmib();
+        let d = 8192;
+        if c > 0 && c / 6 < d {
+            d = c / 6;
+            if d < 1024 {
+                d = 1024;
+            }
+        }
+        return d;
+    }
+    return 0;
+}
+
+// Budget b is v MiB (its env or ly_budget): v, kept for the startup line.
+@total fn ly_mem_use(b: u64, v: u64) -> u64 {
+    if b < LY_NM {
+        ly_mact[b] = wadd(v, 1);
+    }
+    return v;
+}
+
 // Pool p runs v workers (its env or ly_count): v, kept for the startup line.
 @total fn ly_use(p: u64, v: u64) -> u64 {
     if p < LY_NP {
@@ -852,7 +897,7 @@ fn ly_pin(r: u64) -> u64 {
 
 var ly_ob: [u8; 512];
 var ly_on: u64;
-var ly_k: [u8; 136] = "layout: cpus= cores= l3= quota= mem= leader= adm= seal= pool= front= adms= r3= r3d3= v2root= v2imp= par= vsw= rcw= pipe= bsw=";
+var ly_k: [u8; 144] = "layout: cpus= cores= l3= quota= mem= leader= adm= seal= pool= front= adms= r3= r3d3= v2root= v2imp= par= vsw= rcw= pipe= bsw= d3tab=";
 
 @total fn ly_oc(c: u64) -> u64 {
     if ly_on < 511 {
@@ -880,7 +925,7 @@ var ly_k: [u8; 136] = "layout: cpus= cores= l3= quota= mem= leader= adm= seal= p
 @total fn ly_label(i: u64) -> u64 {
     let w = 0;
     let j = 0;
-    while j < 136 && ly_k[j] != 0 fuel 136 {
+    while j < 144 && ly_k[j] != 0 fuel 144 {
         let c = ly_k[j];
         if w == i {
             ly_oc(c);
@@ -939,6 +984,18 @@ fn ly_opool(p: u64) -> u64 {
     return 0;
 }
 
+// Budget b as used, else its default starred, then M.
+fn ly_obud(b: u64) -> u64 {
+    if b < LY_NM && ly_mact[b] != 0 {
+        ly_onum(wsub(ly_mact[b], 1));
+    } else {
+        ly_onum(ly_budget(b));
+        ly_oc('*');
+    }
+    ly_oc('M');
+    return 0;
+}
+
 // The startup line, on stderr: what the probe found, the reserved hot
 // cores, the pool's CPUs and every pool's count (starred: the default of a
 // pool not started here).
@@ -982,6 +1039,8 @@ fn ly_report_to(fd: u64) -> u64 {
         ly_opool(p);
         p = p + 1;
     }
+    ly_label(9 + LY_NP);
+    ly_obud(LY_M_D3TAB);
     ly_oc(10);
     syscall6(1, fd, bufaddr(ly_ob), ly_on, 0, 0, 0);
     return 0;
