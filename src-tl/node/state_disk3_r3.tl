@@ -129,6 +129,7 @@ var d3s_m_wbg: [u8; 48] = "state_disk3: r3 warm-up in the background\n";
 var d3s_m_wbd: [u8; 48] = "state_disk3: r3 warm-up done (background) ms ";
 var d3s_m_wm: [u8; 40] = "state_disk3: r3 warm-up done ms ";
 var d3s_m_on: [u8; 40] = "state_disk3: r3 roots, workers ";
+var d3s_m_mib: [u8; 24] = " restart MiB a worker ";
 var d3s_m_err: [u8; 40] = "\nstate_disk3: r3 failed, error ";
 var d3s_m_fin: [u8; 64] = "\nstate_disk3: r3's root differs from the sealed one at block ";
 // counters
@@ -338,6 +339,29 @@ fn d3s_stop() -> u64 {
     return 0;
 }
 
+// TL_D3_R3_MIB's default, a worker's budget: 1536, or three fifths of the
+// memory the process has (cg MiB: its memory cgroup's limit or the
+// machine's RAM, the smaller, lib/layout.tl ly_mib) shared by the nw
+// workers when that is less (at least 256). With layout's worker count (at
+// most a quarter of it over 1536) it is 1536; it binds when TL_D3_R3_W asks
+// for more workers than the memory holds. At a 10 GiB cap the cold-heavy
+// load ran with no OOM at 1536 to 2560 a worker and was killed at 3072
+// (docs/engine/r3_bound.md).
+fn d3s_mib_def(cg: u64, nw: u64) -> u64 {
+    let dv = wmul(nw, 5);
+    if cg == 0 || dv == 0 {
+        return 1536;
+    }
+    let m = wmul(cg, 3) / dv;
+    if m >= 1536 {
+        return 1536;
+    }
+    if m < 256 {
+        return 256;
+    }
+    return m;
+}
+
 // At store open (sb_store_load): r3 on unless TL_D3_R3=0 (finalization takes
 // r3's root and keeps layers since aff31a7e: docs/engine/disk3.md 4).
 fn d3s_start() -> u64 {
@@ -356,7 +380,7 @@ fn d3s_start() -> u64 {
     ly_use(LY_R3D3, d3s_nw);
     d3s_flush = d3s_env(bufaddr(d3s_k_fl), 15, n, 4096);
     d3s_epoch = d3s_env(bufaddr(d3s_k_ep), 15, n, 256);
-    d3s_mib = d3s_env(bufaddr(d3s_k_mib), 13, n, 1536);
+    d3s_mib = d3s_env(bufaddr(d3s_k_mib), 13, n, d3s_mib_def(ly_mib(), d3s_nw));
     d3s_xu = d3s_env(bufaddr(d3s_k_xu), 12, n, 0);
     d3s_xcan = d3s_env(bufaddr(d3s_k_xcan), 12, n, 0);
     // the test builds' canary knobs (tests/d3_canary.tl; a no-op in a node:
@@ -376,6 +400,8 @@ fn d3s_start() -> u64 {
     d3s_go();
     d3_say(bufaddr(d3s_m_on), 40);
     put_num(d3s_nw);
+    d3_say(bufaddr(d3s_m_mib), 24);
+    put_num(d3s_mib);
     put(10);
     return 0;
 }
