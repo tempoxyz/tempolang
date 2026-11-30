@@ -104,6 +104,7 @@ fn cws_coef_load(j: u64) -> u64 {
 // Projective G2 point p compressed into 96 bytes at out.
 @slots(fe, p)
 @span(out, 96) fn cws_g2_out(p: u64, out: u64) -> u64 {
+    // ct-declassify: the points it compresses are public keys (ours is the public polynomial at our index)
     let inf = cwx_ct_g2_to_affine(CWS_AFF, p);
     cwx_g2_compress(CWS_RAW, CWS_AFF, inf);
     cws_raw_bytes(CWS_RAW, out, 48);
@@ -147,6 +148,7 @@ fn cws_coef_load(j: u64) -> u64 {
     return 1;
 }
 
+// ct-secret: sk
 @span(sk, 32) fn cws_set_share(sk: u64) -> u64 {
     cwv_load(CWS_SK, sk, 32);
     cws_have_sk = 1;
@@ -154,6 +156,7 @@ fn cws_coef_load(j: u64) -> u64 {
 }
 
 // Our share's public key sk * G2 into out (96 bytes).
+// ct-public-out: out
 @span(out, 96) fn cws_my_pk(out: u64) -> u64 {
     cwx_ct_g2_from_affine(CWS_TMP, S_G2GEN);
     cwx_ct_g2_mul(CWS_ACC, CWS_TMP, CWS_SK);
@@ -161,6 +164,7 @@ fn cws_coef_load(j: u64) -> u64 {
     return 0;
 }
 
+// ct-public-out: out
 @span(msg, mlen, out, 48) fn cws_sign(k: u64, msg: u64, mlen: u64, out: u64) -> u64 {
     if cws_have_sk == 0 {
         return 0;
@@ -173,6 +177,7 @@ fn cws_coef_load(j: u64) -> u64 {
     cwv_hash(k, msg, mlen);
     cwx_ct_g1_from_affine(CWS_G1, H_T + 32);
     cwx_ct_g1_mul(CWS_G1B, CWS_G1, CWS_SK);
+    // ct-declassify: the partial signature's affine point and infinity flag: the vote publishes them
     let inf = cwx_ct_g1_to_affine(CWS_G1A, CWS_G1B);
     cwx_g1_compress(CWS_G1R, CWS_G1A, inf);
     cws_raw_bytes(CWS_G1R, out, 48);

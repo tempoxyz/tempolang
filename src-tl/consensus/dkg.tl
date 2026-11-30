@@ -269,6 +269,7 @@ fn dk_hexval(c: u64) -> u64 {
     if dk_r == 0 { rt_fatal(70); return 0; }
     return dk_r;
 }
+// ct-secret: return
 @trusted("dk_share is 0 or the 32-byte mapping dk_init made (its only assignment); halts on 0") @span(return, 32) fn dk_share_m() -> u64 {
     if dk_share == 0 { rt_fatal(70); return 0; }
     return dk_share;
@@ -281,6 +282,7 @@ fn dk_hexval(c: u64) -> u64 {
     if dk_pub == 0 { rt_fatal(70); return 0; }
     return dk_pub;
 }
+// ct-secret: return
 @trusted("dk_priv is 0 or the DK_32N-byte mapping dk_init made (its only assignment); halts on 0") @span(return, DK_32N) fn dk_priv_m() -> u64 {
     if dk_priv == 0 { rt_fatal(70); return 0; }
     return dk_priv;
@@ -355,6 +357,7 @@ fn dk_quorum(n: u64) -> u64 {
 // Projective G2 point p compressed into out (96 bytes).
 @slots(fe, p) @span(out, 96)
 fn dk_g2_out(p: u64, out: u64) -> u64 {
+    // ct-declassify: the points it compresses are published (commitments and public keys)
     let inf = cwx_ct_g2_to_affine(DK_AFF, p);
     cwx_g2_compress(DK_RAW, DK_AFF, inf);
     cws_raw_bytes(DK_RAW, out, 48);
@@ -721,11 +724,13 @@ fn dk_persist(d: u64) -> u64 {
 }
 
 // A dealing (commitment c, n bytes; scalar s) from dealer d: 1 accepted.
+// ct-secret: s
 @pre(d < DK_MAXD) @span(c, n, s, 32)
 fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
     if n > DK_PUBCAP {
         return 0;
     }
+    // ct-declassify: the share's validity: the dealer learns it from our ack or its absence
     if dk_scalar_ok(s) == 0 {
         return 0;
     }
@@ -1160,6 +1165,7 @@ var dk_dmsg: u64;
 var dk_n_dacks: u64;
 var dk_n_dackbad: u64;
 
+// ct-secret: return
 @trusted("dk_dpoly is 0 or the DK_32N-byte mapping dk_deal_start made (its only assignment); halts on 0") @span(return, DK_32N) fn dk_dpoly_m() -> u64 {
     if dk_dpoly == 0 { rt_fatal(70); return 0; }
     return dk_dpoly;
@@ -1168,6 +1174,7 @@ var dk_n_dackbad: u64;
     if dk_dcom == 0 { rt_fatal(70); return 0; }
     return dk_dcom;
 }
+// ct-secret: return
 @trusted("dk_dpriv is 0 or the DK_32N-byte mapping dk_deal_start made (its only assignment); halts on 0") @span(return, DK_32N) fn dk_dpriv_m() -> u64 {
     if dk_dpriv == 0 { rt_fatal(70); return 0; }
     return dk_dpriv;
@@ -1240,6 +1247,7 @@ var dk_n_dackbad: u64;
     return 0;
 }
 
+// ct-secret: share
 @span(share, 32) fn dk_deal_start(hs: u64, share: u64) -> u64 {
     dk_d_on = 0;
     let q = dk_q;
@@ -1328,6 +1336,7 @@ fn dk_deal_msg(j: u64) -> u64 {
     let cn = dk_dcomn;
     mem_st8(dk_dmsg_m(), DK_MSGN, 0, 0);
     ep_cpy(dk_dmsg_m() + 1, dk_dcom_m(), cn);
+    // ct-declassify: player j's share goes to j alone, sealed by the transport (ChaCha20-Poly1305 under the session key)
     ep_cpy(dk_dmsg_m() + 1 + cn, dk_dpriv_m() + 32 * j, 32);
     return 1 + cn + 32;
 }
@@ -1403,6 +1412,7 @@ fn dk_deal_msg(j: u64) -> u64 {
                 p = p + 65;
             } else {
                 ep_put8(out, DK_LOGCAP, p, 1);
+                // ct-declassify: a reveal: the log publishes the share of a player that did not acknowledge, as the protocol does
                 ep_cpy(mem_sl(out, DK_LOGCAP, p + 1, 32), dk_dpriv_m() + 32 * j, 32);
                 p = p + 33;
             }
