@@ -696,6 +696,25 @@ if [ -f tests/bugrev/run.sh ]; then
   esac
 fi
 took bugrev
+
+# The bench harness's refusals (tests/harness/guards.sh, docs/BUGS.md's
+# harness rows): a leader that roots inline, a verifier that is the
+# producer's build or root engine, tx/s from a chain that did not verify
+if want harness/guards; then
+  sh tests/harness/guards.sh > "$T/guards" 2>&1 || :
+  while IFS= read -r l; do
+    case $l in "PASS "*) ok "${l#PASS }" ;; "FAIL "*) n=${l#FAIL }; bad "${n%%:*}" "${n#*: }" ;; esac
+  done < "$T/guards"
+  grep -q '^PASS ' "$T/guards" || bad harness/guards "$(tail -n 2 "$T/guards" | tr '
+' ' ' | cut -c1-200)"
+fi
+took guards
+
+# The tree's own files (scripts/lint-tree.sh): long docs end with their end
+# line (a rewrite from a cut-off copy fails), no merge conflict markers
+if want lint/tree; then
+  if sh scripts/lint-tree.sh > "$T/lint_tree" 2>&1; then ok "lint/tree (doc ends, merge markers)"; else bad lint/tree "$(grep -v ': ok$' "$T/lint_tree" | head -3 | tr '\n' ' ' | cut -c1-300)"; fi
+fi
 fi
 
 # HOOK: translation validation of gen0's modules (scripts/tv0.sh,

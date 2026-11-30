@@ -195,6 +195,12 @@ devp2p_lines() {
 }
 
 run_node() {
+  # a bundle whose validator roots inline (bin/ROOT mpt_mem: packed
+  # without FULL_R3=1) cannot honour TL_FULL_R3=1: refuse it rather than
+  # run a leader that silently roots on its own thread
+  if [ "${TL_FULL_R3:-}" = 1 ] && [ -f "$H/bin/ROOT" ] && [ "$(cat "$H/bin/ROOT")" != r3 ]; then
+    die "TL_FULL_R3=1, but this bundle roots inline (bin/ROOT: $(cat "$H/bin/ROOT"); pack.sh without FULL_R3=1): repack it with FULL_R3=1, or unset TL_FULL_R3"
+  fi
   local datadir= sk_file= share_file= cport= cmetrics= http=0 haddr=127.0.0.1 hport=8545
   local ws=0 wport= metrics= faucet=0 fkey= famount= fadds=() chain=
   local p2port= p2key= tpeers= devp2p=${TL_DEVP2P:-}

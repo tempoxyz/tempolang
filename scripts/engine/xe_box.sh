@@ -26,12 +26,30 @@
 #                                                          block executed and its roots checked:
 #                                                          all_ok, or the first bad block and its
 #                                                          code; run does it after each load
+#   bash scripts/engine/xe_box.sh guard-run BUNDLE [VAR=value ...]
+#   bash scripts/engine/xe_box.sh guard-verify PRODUCER ENGINE VERIFIER
+#                                                          the checks run and verify make first (below)
 # env: SD (/data/storage), DS (bloat1gf), TPS (150000), DURATION (60), MEM_CAP (24G:
 # the scoreboard's; a larger cap is a diagnostic row), VERIFY (1: run verifies
 # its load's chain; 0 skips), VERIFY_BUNDLE (the STATE_FILES=full bundle that
 # imports it, packed into $SD/bundle-verify-full when absent), FWPD_MAX_KB
 # (32768: a front worker keeps only its buffers' touched pages; huge pages on
-# its per-connection buffers once took 300 MB each).
+# its per-connection buffers once took 300 MB each), ROOT_INLINE, VERIFY_SELF
+# (below).
+# What a row may claim (each refused by default, docs/BUGS.md's harness rows):
+# - run's leader roots as the bench does: the bundle links r3 (pack.sh's
+#   root=r3) and the run sets TL_FULL_R3=1; a bundle packed without
+#   FULL_R3=1 roots inline on the leader. ROOT_INLINE=1 measures that on
+#   purpose, and the row says root_inline=1.
+# - verify's verifier is not the producer: another build (the ELF's hash)
+#   rooting with the other engine (mpt_mem for an r3 producer, so a bug in
+#   r3 cannot root both chains the same wrong way), and it replays as many
+#   blocks as the run finalized (> 0). VERIFY_SELF=1 runs a self-check
+#   anyway, and the row says import_self=1. The verifier is still
+#   tempolang's own executor: a cross-implementation check is Rust tempo's.
+# - show prints a row's tx/s as tps=N only when its chain imported all_ok
+#   with an independent verifier and an r3 leader; otherwise
+#   tps=UNVERIFIED:N (or SELF:N, INLINE:N).
 # run's results: $SD/results/TAG.jsonl and TAG.load.tempolang@mem.out, the
 # psamp snapshots ($SD/results/TAG.tree.jsonl, for loadprof/breakdown.py) and
 # the node log's path in $SD/results/TAG.logname.
@@ -39,7 +57,40 @@ set -u
 R=$(cd "$(dirname "$0")/../.." && pwd); cd "$R"
 export SD=${SD:-/data/storage}
 DS=${DS:-bloat1gf}
-cmd=${1:?usage: xe_box.sh setup|gate|pack|run|d3run|show|verify}; shift
+cmd=${1:?usage: xe_box.sh setup|gate|pack|run|d3run|show|verify|guard-run|guard-verify}; shift
+# a bundle's "tempolang-bundle" stub line (scripts/harness/pack.sh): KEY's value
+bmeta() { head -c 4096 "$1" 2> /dev/null | sed -n "s/^# tempolang-bundle:.* $2=\([^ ]*\).*/\1/p" | head -1; }
+# rguard BUNDLE [VAR=value ...]: the engine run's leader roots with (r3, or
+# mpt_mem with ROOT_INLINE=1), else refuse
+rguard() {
+  b=$1; shift
+  r=$(bmeta "$b" root)
+  fr=${TL_FULL_R3:-}
+  for a in "$@"; do case $a in TL_FULL_R3=*) fr=${a#*=} ;; esac; done
+  [ -n "$r" ] || { echo "xe_box: refused: $b has no tempolang-bundle line (packed before pack.sh said its root engine): repack it (xe_box.sh pack)" >&2; return 1; }
+  if [ "$r" = r3 ] && [ "$fr" = 1 ]; then echo r3; return 0; fi
+  if [ "${ROOT_INLINE:-0}" = 1 ]; then echo mpt_mem; return 0; fi
+  if [ "$r" != r3 ]; then
+    echo "xe_box: refused: $b roots inline on the leader (root=$r: packed without FULL_R3=1); repack with xe_box.sh pack, or ROOT_INLINE=1 to measure inline roots on purpose" >&2
+  else
+    echo "xe_box: refused: the run does not set TL_FULL_R3=1, so $b's leader roots inline; pass TL_FULL_R3=1, or ROOT_INLINE=1 to measure inline roots on purpose" >&2
+  fi
+  return 1
+}
+# vguard PRODUCER_ELF PRODUCER_ENGINE VERIFIER_ELF VERIFIER_ENGINE: 0 when
+# the verifier is another build with another root engine, 2 for a
+# self-check VERIFY_SELF=1 asked for, else 1
+vguard() {
+  why=
+  if [ -z "$1" ] || [ -z "$3" ]; then why="a bundle without its tempolang-bundle line (producer elf ${1:-unknown}, verifier ${3:-unknown})"
+  elif [ "$1" = "$3" ]; then why="the verifier is the producer's own build (elf $1)"
+  elif [ "$2" = "$4" ]; then why="the verifier roots with the producer's engine ($4)"
+  fi
+  [ -n "$why" ] || return 0
+  if [ "${VERIFY_SELF:-0}" = 1 ]; then echo "xe_box: verify: self-check, not a verification: $why" >&2; return 2; fi
+  echo "xe_box: verify: refused: $why; verify with another build and root engine (the default VERIFY_BUNDLE), or VERIFY_SELF=1 for a row marked import_self=1" >&2
+  return 1
+}
 case $cmd in
 setup)
   for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo performance > "$g"; done
@@ -55,9 +106,27 @@ gate)
   sleep 3; turbostat --quiet --show CPU,Busy%,Bzy_MHz,PkgWatt --num_iterations 1 --interval 3 2>&1 | head -10
   kill $pids ;;
 pack)
-  out=${1:?pack OUT}; mkdir -p "$(dirname "$out")"; TL_SYMS=1 sh scripts/harness/pack.sh "$out" ;;
+  # xe's bundles root through r3 (FULL_R3=1), as the bench runs them; a
+  # bundle without it roots inline on the leader, which run refuses
+  out=${1:?pack OUT}; mkdir -p "$(dirname "$out")"
+  if [ "${STATE_FILES:-}" = xe ] || [ "${STATE_FILES:-}" = full ]; then export FULL_R3=${FULL_R3:-1}; fi
+  TL_SYMS=1 sh scripts/harness/pack.sh "$out" ;;
+guard-run)
+  rguard "$@" ;;
+guard-verify)
+  # PRODUCER: a bundle and its leader's engine (r3 or mpt_mem); VERIFIER: a
+  # bundle; prints the TL_FULL_R3 the verifier runs with, or refuses
+  pb=${1:?guard-verify PRODUCER ENGINE VERIFIER}; pe=${2:?}; vb=${3:?}
+  vf=0; [ "$pe" = r3 ] || vf=1; ve=mpt_mem; [ "$vf" = 1 ] && [ "$(bmeta "$vb" root)" = r3 ] && ve=r3
+  vguard "$(bmeta "$pb" elf)" "$pe" "$(bmeta "$vb" elf)" "$ve"; rc=$?
+  [ $rc = 1 ] || echo "TL_FULL_R3=$vf"
+  exit $rc ;;
 run)
   tag=${1:?run TAG BUNDLE}; bundle=${2:?run TAG BUNDLE}; shift 2
+  eng=$(rguard "$bundle" "$@") || exit 1
+  mkdir -p "$SD/results"; rm -f "$SD/results/$tag.jsonl"
+  echo "elf=$(bmeta "$bundle" elf) engine=$eng bundle=$bundle" > "$SD/results/$tag.producer"
+  [ "$eng" = r3 ] || echo '{"metric":"root_inline","value":1}' >> "$SD/results/$tag.jsonl"
   export DS TL_FRONT_MEM=$bundle CPUS=0-7 MEM_CAP=${MEM_CAP:-24G} COLD=1 DURATION=${DURATION:-60} TXGEN_PIPES=4 TXGEN_CPUS=8-23,32-47 PROFILE=0 PHASES=cold
   # the imported datadir every run copies; a failed import can leave it empty
   imp="$SD/dd/tempolang@mem-$DS"
@@ -82,6 +151,9 @@ run)
   [ "$fwfail" = 0 ] && [ "$vr" = 0 ] ;;
 d3run)
   tag=${1:?d3run TAG BUNDLE}; bundle=${2:?d3run TAG BUNDLE}; shift 2
+  # disk3 roots through r3 whatever TL_FULL_R3 says
+  mkdir -p "$SD/results"; rm -f "$SD/results/$tag.jsonl"
+  echo "elf=$(bmeta "$bundle" elf) engine=r3 bundle=$bundle" > "$SD/results/$tag.producer"
   export DS TL_FRONT_DISK3=$bundle CPUS=0-7 MEM_CAP=${MEM_CAP:-24G} COLD=1 DURATION=${DURATION:-60} PROFILE=0 PHASES=${PHASES:-cold}
   export TXGEN_PIPES=${TXGEN_PIPES:-4} TXGEN_CPUS=${TXGEN_CPUS:-8-23}
   # the datadir v2 import every run copies (stage100.sh's tempolang@disk3)
@@ -106,7 +178,8 @@ verify)
   st=$SD/results/$tag.store
   [ -s "$st" ] || { echo "xe_box: verify $tag: no block store ($st: load.sh's LOAD_STORE)" >&2; exit 1; }
   full=${VERIFY_BUNDLE:-$SD/bundle-verify-full}
-  [ -x "$full" ] || STATE_FILES=full sh scripts/harness/pack.sh "$full" > "$SD/results/$tag.verify.pack" 2>&1 ||
+  # the default verifier, repacked when it predates pack.sh's bundle line
+  { [ -x "$full" ] && [ -n "$(bmeta "$full" elf)" ]; } || [ -n "${VERIFY_BUNDLE:-}" ] || FULL_R3=1 STATE_FILES=full sh scripts/harness/pack.sh "$full" > "$SD/results/$tag.verify.pack" 2>&1 ||
     { echo "xe_box: verify $tag: packing the full bundle failed ($SD/results/$tag.verify.pack)" >&2; exit 1; }
   # the run's last finalized block (its node log's F lines)
   log=$(cat "$SD/results/$tag.logname" 2> /dev/null)
@@ -125,6 +198,15 @@ verify)
     imp=$SD/dd/tempolang@disk3-$DS; full=${VERIFY_BUNDLE:-$SD/bundle/tl-disk3}
   fi
   [ -n "$(ls -A "$imp" 2> /dev/null)" ] || { echo "xe_box: verify $tag: no imported datadir $imp" >&2; exit 1; }
+  # the verifier is not the producer: another build, the other root engine
+  # (mpt_mem for an r3 producer: TL_FULL_R3=0), else refused (VERIFY_SELF=1:
+  # a self-check, its row import_self=1)
+  pel=; pen=
+  [ ! -f "$SD/results/$tag.producer" ] || read -r pel pen _ < "$SD/results/$tag.producer"
+  pel=${pel#elf=}; pen=${pen#engine=}
+  if [ "${VERIFY_STATE:-full}" = disk3 ]; then vfr=; ven=r3
+  else vfr=0; ven=mpt_mem; [ "$pen" = r3 ] || { vfr=1; [ "$(bmeta "$full" root)" != r3 ] || ven=r3; }; fi
+  self=0; vguard "$pel" "$pen" "$(bmeta "$full" elf)" "$ven" || { [ $? = 2 ] && self=1; } || exit 1
   rm -rf "$vd"; cp -a "$imp" "$vd"
   "$full" regenesis --chain "$nd/genesis.json" --datadir "$vd" --sync-validator-config-v2 > "$vo.regenesis" 2>&1 ||
     { echo "xe_box: verify $tag: regenesis failed ($vo.regenesis)" >&2; rm -rf "$vd"; exit 1; }
@@ -143,7 +225,7 @@ verify)
   rm -rf "$vo.vs"; mkdir -p "$vo.vs"; cp "$st" "$vo.vs/journal.blocks"
   t0=$(date +%s)
   grep -v '^H ' "$in" > "$vo.in"
-  "$bin" "$port" "$sk" - "$g" 60 "$vo.vs/journal" < "$vo.in" > "$vo.out" 2> "$vo.err" & p=$!
+  env ${vfr:+TL_FULL_R3=$vfr} "$bin" "$port" "$sk" - "$g" 60 "$vo.vs/journal" < "$vo.in" > "$vo.out" 2> "$vo.err" & p=$!
   # until it caught up (the replay's end) or exited, VERIFY_TIMEOUT (7200) s at most
   end=$(( $(date +%s) + ${VERIFY_TIMEOUT:-7200} ))
   while ! grep -q '^node: caught up to ' "$vo.out" && kill -0 $p 2> /dev/null && [ "$(date +%s)" -lt $end ]; do sleep 1; done
@@ -156,7 +238,7 @@ verify)
   bad=0; code=0; why=
   if [ -n "$m" ] && [ "$m" -ge "$n" ] && [ -z "$stop" ] && grep -q "^node: from the block store $m blocks 1\.\.$m\$" "$vo.out" &&
      { [ "$m" != "$n" ] || [ "$mh" = "${h#0x}" ]; }; then
-    ok=1; echo "xe_box: verify $tag: replayed blocks 1..$m (the run finalized $n), every root checked: all_ok ($(( $(date +%s) - t0 )) s)"
+    ok=1; echo "xe_box: verify $tag: replayed blocks 1..$m (the run finalized $n), every root checked, $ven roots against the producer's $pen: all_ok ($(( $(date +%s) - t0 )) s)$([ $self = 1 ] && echo ', a self-check (VERIFY_SELF=1), not a verification')"
   else
     ok=0
     if [ -n "$stop" ]; then bad=${stop% *}; code=${stop#* }
@@ -166,12 +248,21 @@ verify)
     echo "xe_box: verify $tag: FAIL: the replay of 1..$n stopped at block $bad (code $code$([ -n "$die" ] && echo ", validator exit $die")${why:+, $why}; caught up to ${m:-none}): $vo.out $vo.err"
   fi
   printf '{"metric":"import_ok","value":%s}\n{"metric":"import_first_bad","value":%s}\n{"metric":"import_code","value":%s}\n{"metric":"import_blocks","value":%s}\n' "$ok" "$bad" "$code" "${m:-0}" >> "$SD/results/$tag.jsonl"
+  echo "{\"metric\":\"import_self\",\"value\":$self}" >> "$SD/results/$tag.jsonl"
   [ "$ok" = 1 ] ;;
 show)
   for t in "$@"; do
     printf '%s' "$t"
-    for m in tps block_p50_ms block_p99_ms blocks import_ok import_first_bad fw_private_dirty_max_kb; do
-      printf ' %s=%s' $m "$(grep -ho "\"metric\":\"$m\",\"value\":[0-9.]*" "$SD/results/$t.jsonl" 2> /dev/null | head -1 | sed 's/.*://')"
+    mv_() { grep -ho "\"metric\":\"$1\",\"value\":[0-9.]*" "$SD/results/$t.jsonl" 2> /dev/null | head -1 | sed 's/.*://'; }
+    # tx/s counts only for a chain an independent verifier imported all_ok
+    # from an r3 leader
+    v=$(mv_ tps); lab=
+    [ "$(mv_ import_ok)" = 1 ] || lab=UNVERIFIED
+    [ "$(mv_ import_self)" != 1 ] || lab=${lab:-SELF}
+    [ "$(mv_ root_inline)" != 1 ] || lab=${lab:-INLINE}
+    printf ' tps=%s' "${lab:+$lab:}$v"
+    for m in block_p50_ms block_p99_ms blocks import_ok import_first_bad import_self fw_private_dirty_max_kb; do
+      printf ' %s=%s' $m "$(mv_ $m)"
     done
     awk '$2 ~ /^load\.(oom|peak_rss_bytes|cgroup_peak_bytes)$/ { printf " %s=%s", substr($2, 6), $5 }' $SD/results/$t.load.tempolang@*.out 2> /dev/null
     echo

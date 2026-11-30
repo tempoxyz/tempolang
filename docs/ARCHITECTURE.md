@@ -1877,8 +1877,8 @@ cell loads and stores check too.
 
 The meter, `scripts/meter.sh` (`tlc meter0` per file), counts function
 lines (first attribute or `fn` to the closing brace) of every tl0 file
-under src-tl/ but src-tl/tests/ and src-tl/bench*/. CI's core job runs it
-with `--check`: it fails if the checked share drops below the ratchet line
+under src-tl/ but src-tl/tests/ and src-tl/bench*/. scripts/test.sh's core
+group runs it (test `meter`) with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table. The meter only lexes, so a counted
 file must be in a build CI runs, where tlc checks it: in every mode but
@@ -1890,15 +1890,19 @@ comment line, by its path, the end of its path after a variable
 (`node/pc*.tl`). A hand-run driver gets a src-tl/tests/NAME.files list (a
 `.run` of comments only builds it without running it).
 
-Ratchet: checked >= 96.6% of src-tl function lines.
+Ratchet: checked >= 97.9% of src-tl function lines.
 
-Trusted ratchet: trusted <= 1103 functions and <= 9011 function lines under src-tl (scripts/meter.sh --check; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 1103 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+
+Trusted lines ratchet: trusted_lines <= 9011 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
 Trusted base ratchet: intrinsics <= 36 (the compiler intrinsics whose contracts the checker assumes: src-tl/tl0c/intrinsics.tl's "// intrinsic NAME" entries once that registry exists, until then tl0c/lex.tl's builtins S_EXIT .. S_NW_LAST; a new intrinsic comes with its spec and differential test there, and raises this with a reason).
 
-Crypto lane ratchet: trusted <= 132 functions and src-tl/crypto <= 2575 function lines (scripts/meter.sh --check: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+Crypto lane ratchet: crypto_trusted <= 132 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+
+Crypto lines ratchet: crypto_trusted_lines <= 2575 function lines of @trusted functions in src-tl/crypto.
 
 Ratchet: constant time >= 589 secret-handling functions in the crypto, consensus and transport programs, each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
@@ -1970,7 +1974,7 @@ executions.
 
 Ratchet: legacy files <= 0 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
-Speed-gate ratchet: xe/ functions with @insns or @cost >= 276 (src-tl/xe/*.tl:
+Speed-gate ratchet: speed_gates >= 276 xe/ functions with @insns or @cost (src-tl/xe/*.tl:
 functions whose instruction count tl0c bounds on every build, lane 1's
 tl0c/cost.tl, so a change that grows one past its budget does not compile;
 docs/TYPES_LEDGER.md, "proofs to speed"; set when the leader's per-transaction
@@ -1981,6 +1985,23 @@ functions of `@deterministic` files and functions; docs/HILLCLIMB.md,
 "Implemented: determinism"; set when consensus/, proto/, net/ but
 p2p_fetch.tl, node/mempool.tl, world/sim.tl and drivers/vopr.tl were
 marked).
+
+Class meters. Every meter but checked, legacy and trusted is a file of its
+own, `scripts/meter.d/NAME.sh` (determinism is `det.sh`), so a class adds
+its meter without editing meter.sh or another class's lines. A plugin reads
+`$METER_DIR/raw` (tlc meter0's output for every metered file) and
+`$METER_DIR/files` if it needs them, prints any detail lines, and one
+summary line `meter NAME VALUE UNIT [NOTE]` (VALUE a whole number). Its
+ratchet is one line in this file, in the feature's own section:
+`<Words> ratchet: NAME >= N ...` (or `<= N` for a count that only falls).
+`--check` fails a meter past its ratchet, a meter with no ratchet line, a
+ratchet line no plugin prints, and a plugin that fails or prints no summary
+line. meter.sh ends with one `meters:` block, a line a meter: its value,
+its ratchet, ok or FAIL ("ok, can move to N" when the ratchet trails it).
+
+Corpus ratchet: bugrev >= 153 cases (tests/bugrev/*.rev: past bugs put back into the real tree, each refused by the build or a named test; docs/BUGS.md; scripts/meter.d/corpus.sh).
+
+Corpus ratchet: corpus_open <= 76 rows (docs/TYPES_LEDGER.md's target corpus rows with no regression yet: no bugrev or harness case that puts the bug back and shows it refused; it only falls).
 
 Raised to 93.8% when gen.tl, tv.tl and their drivers were retired (370,914 of 395,188 function lines, 93.85%). Raised to 87.4% when crypto/bls12381_jit.tl and its bench driver drivers/bls_bench.tl dropped @legacy (304,370 of 348,203 function lines, 87.41%). Raised to 86.4% when crypto/bn254_jit.tl dropped @legacy (299,336 of
 346,179 function lines, 86.47%).
@@ -11028,3 +11049,5 @@ tempo/1 on by default. The hosted Hand cannot reach their p2p ports
 `scripts/node-replay/tempo-snap.sh` for a snapshot, then
 `START=<snapshot> scripts/node-follow/p2p.sh <presto genesis> <bootnodes>`.
 
+
+<!-- end: docs/ARCHITECTURE.md -->
