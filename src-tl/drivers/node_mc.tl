@@ -513,6 +513,12 @@ var pp_c_call: u64;
 var pp_n_hx: u64;
 fn pp_init() -> u64 { return 0; }
 fn pp_flush() -> u64 { return 0; }
+// TL_PIPE_NET (node/pipe.tl ppn_*, node/pipe_net.tl): off here, so the
+// proposal with peers is pipe_glue's old path
+var ppn_on: u64;
+@span(parent, 32, out, 32) fn ppn_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    return 0;
+}
 fn pp_pend_ms() -> u64 { return 0; }
 fn pp_pend_full() -> u64 { return 0; }
 @span(return, n) fn pp_xbytes(n: u64) -> u64 {
