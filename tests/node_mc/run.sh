@@ -6,7 +6,7 @@
 # node_mc's output, its exit status. Used by tests/bugrev/mc_*.rev.
 # usage: sh tests/node_mc/run.sh <tl0c> [parts: 1 P1, 2 P3, 4 strict] [depth]
 set -u
-T=${1:-seed/tlc}; P=${2:-3}; D=${3:-5}
+T=${1:-seed/tlc}; P=${2:-7}; D=${3:-5}
 case $T in /*) ;; *) T=$PWD/$T ;; esac
 W=$(mktemp -d "${TMPDIR:-/tmp}/nodemc.XXXXXX")
 for nm in cons_fuzz node_mc; do

@@ -7,3 +7,4 @@ v2_palloc flush
 v2m_abort v2wd_wait
 v2f_check v2f_say_bad
 v2f_checkv v2f_say_bad
+ppc_stop ppc_say_fail

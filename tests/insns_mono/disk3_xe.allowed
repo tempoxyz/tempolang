@@ -9,3 +9,4 @@ xq_badrole xq_puts
 xq_set_role xq_puts
 v2f_check v2f_say_bad
 v2f_checkv v2f_say_bad
+ppc_stop ppc_say_fail
