@@ -15,7 +15,7 @@ var t_old_fail: u64;
 var t_new_fail: u64;
 var t_z: [u8; 32];
 
-fn np_use(c: u64) -> u64 {
+fn np_use(c: u64) -> PcStatus {
     return PcStatus.Ok;
 }
 
@@ -23,23 +23,23 @@ fn np_input_cost(n: u64) -> u64 {
     return 0;
 }
 
-fn np_nosel() -> u64 {
-    return 99;
+fn np_nosel() -> PcStatus {
+    return PcStatus(99);
 }
 
-fn np_rev_empty() -> u64 {
-    return 98;
+fn np_rev_empty() -> PcStatus {
+    return PcStatus(98);
 }
 
-fn np_uns(why: u64) -> u64 {
-    return 96;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus(96);
 }
 
-fn np_mut() -> u64 {
+fn np_mut() -> PcStatus {
     return PcStatus.Ok;
 }
 
-fn np_rev(sel: u64) -> u64 {
+fn np_rev(sel: u64) -> PcStatus {
     return PcStatus.Rev;
 }
 
@@ -72,8 +72,8 @@ fn np_o() -> u64 {
     return bufaddr(t_out);
 }
 
-fn t_rest(c20: u64, inp: u64, n: u64, sel: u64) -> u64 {
-    return 94;
+fn t_rest(c20: u64, inp: u64, n: u64, sel: u64) -> PcStatus {
+    return PcStatus(94);
 }
 
 // The low byte of word v.
@@ -83,20 +83,20 @@ fn t_lo(v: u64) -> u64 {
     return load8(b + 31);
 }
 
-fn t_old(v: u64) -> u64 {
+fn t_old(v: u64) -> PcStatus {
     t_event(10, bufaddr(t_caller), bufaddr(t_z));
     t_old_v = t_lo(v);
     if t_old_fail {
-        return 81;
+        return PcStatus(81);
     }
     return PcStatus.Ok;
 }
 
-fn t_new(v: u64) -> u64 {
+fn t_new(v: u64) -> PcStatus {
     t_event(11, bufaddr(t_caller), bufaddr(t_z));
     t_new_v = t_lo(v);
     if t_new_fail {
-        return 82;
+        return PcStatus(82);
     }
     return PcStatus.Ok;
 }

@@ -4,26 +4,26 @@ var t_factory_calls: u64;
 var t_scalar_calls: u64;
 var t_reverts: u64;
 
-fn np_use(c: u64) -> u64 { return PcStatus.Ok; }
+fn np_use(c: u64) -> PcStatus { return PcStatus.Ok; }
 fn np_input_cost(n: u64) -> u64 { return 0; }
-fn np_nosel() -> u64 { return 99; }
-fn np_rev_empty() -> u64 { return 98; }
-fn np_unknown_sel(sel: u64) -> u64 { return 97; }
-fn np_uns(why: u64) -> u64 { return 96; }
+fn np_nosel() -> PcStatus { return PcStatus(99); }
+fn np_rev_empty() -> PcStatus { return PcStatus(98); }
+fn np_unknown_sel(sel: u64) -> PcStatus { return PcStatus(97); }
+fn np_uns(why: u64) -> PcStatus { return PcStatus(96); }
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 { return 1; }
 fn np_be(p: u64, n: u64) -> u64 { return 0; }
-@total fn np_rev(sel: u64) -> u64 {
+@total fn np_rev(sel: u64) -> PcStatus {
     if t_reverts < 1000000 {
         t_reverts = t_reverts + 1;
     }
-    return 95;
+    return PcStatus(95);
 }
 
 // Ordinary source helper, no @trusted annotation or new primitive. Like
 // np_is_tip20, inspect ALL twelve prefix bytes before np_acct_code; the
 // remaining eight bytes identify the token. Serialize before touching
 // the result or calling account IO: k0 may alias the getter destination.
-fn t_factory(k0: u64) -> u64 {
+fn t_factory(k0: u64) -> PcStatus {
     t_factory_calls = t_factory_calls + 1;
     let p = arena_alloc(32);
     w_to_be(p, 0, k0);

@@ -16,7 +16,7 @@ var t_h_fail: u64;
 var t_lg: [u64; 32];
 var t_nl: u64;
 
-fn np_use(c: u64) -> u64 {
+fn np_use(c: u64) -> PcStatus {
     return PcStatus.Ok;
 }
 
@@ -24,27 +24,27 @@ fn np_input_cost(n: u64) -> u64 {
     return 0;
 }
 
-fn np_nosel() -> u64 {
-    return 99;
+fn np_nosel() -> PcStatus {
+    return PcStatus(99);
 }
 
-fn np_rev_empty() -> u64 {
-    return 98;
+fn np_rev_empty() -> PcStatus {
+    return PcStatus(98);
 }
 
-fn np_unknown_sel(sel: u64) -> u64 {
-    return 97;
+fn np_unknown_sel(sel: u64) -> PcStatus {
+    return PcStatus(97);
 }
 
-fn np_uns(why: u64) -> u64 {
-    return 96;
+fn np_uns(why: u64) -> PcStatus {
+    return PcStatus(96);
 }
 
-fn np_mut() -> u64 {
+fn np_mut() -> PcStatus {
     return PcStatus.Ok;
 }
 
-fn np_rev(sel: u64) -> u64 {
+fn np_rev(sel: u64) -> PcStatus {
     return PcStatus.Rev;
 }
 
@@ -86,9 +86,9 @@ fn hd_put64be(p: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
+fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> PcStatus {
     if t_nl >= 16 {
-        return 95;
+        return PcStatus(95);
     }
     t_lg[2 * t_nl] = ntop;
     t_lg[2 * t_nl + 1] = load8(data + 31);
@@ -103,11 +103,11 @@ fn t_lo(v: u64) -> u64 {
     return load8(b + 31);
 }
 
-fn t_h(v: u64) -> u64 {
+fn t_h(v: u64) -> PcStatus {
     t_event(10, bufaddr(t_z), bufaddr(t_z));
     t_h_v = t_lo(v);
     if t_h_fail {
-        return 81;
+        return PcStatus(81);
     }
     return PcStatus.Ok;
 }
