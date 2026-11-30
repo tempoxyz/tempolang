@@ -12,6 +12,10 @@ xe/xe_st.tl
 xe/xe_cold_mem.tl
 xe/xe_ring.tl
 xe/xe_topo.tl
+# TL_XE=4's stage framework: what the leader publishes per block, the
+# stages' done words, the key-hash split (docs/engine/xe_shard_exec.md,
+# "Stage interface")
+xe/xe_stage.tl
 xe/xe_fe.tl
 # r3's provider over the in-memory store (xe/xe_r3p_mem.tl) links with r3
 # itself and its caller, store/state_r3.tl, in a STATE_FILES=full build
