@@ -298,6 +298,10 @@ build0 < tests/safety/ok_cap_trap.tl
 check0 < tests/safety/ok_cap_trap.tl => tests/safety/ok_cap_trap.report
 build0 < tests/safety/ok_cap_call_cond.tl
 check0 < tests/safety/ok_cap_call_cond.tl => tests/safety/ok_cap_call_cond.report
+!1 build0 < tests/safety/reject_cap_many.tl => tests/safety/reject_cap_many.out
+!1 check0 < tests/safety/reject_cap_many.tl => tests/safety/reject_cap_many.report
+build0 < tests/safety/ok_cap_many.tl
+check0 < tests/safety/ok_cap_many.tl => tests/safety/ok_cap_many.report
 build0 < tests/safety/ok_cap_silent.tl
 check0 < tests/safety/ok_cap_silent.tl => tests/safety/ok_cap_silent.report
 build0 < tests/safety/ok_cap_unchecked.tl
