@@ -58,6 +58,15 @@ var d3k_s_pre: u64;
 var d3k_s_bms: u64;
 var d3k_s_fork: u64;
 var d3k_s_take: u64;
+// and the children's own reads (node/state_disk3_rd.tl d3r_stat: reads,
+// store reads, the epoch cache's answers), minor faults since the fork
+// (val_glue vg_minflt), claim us (d3c_stat 16) and transactions
+var d3k_s_tx: u64;
+var d3k_s_rd: u64;
+var d3k_s_ms: u64;
+var d3k_s_ch: u64;
+var d3k_s_flt: u64;
+var d3k_s_clm: u64;
 
 fn d3k_enabled() -> u64 {
     if d3k_on == 0 {
@@ -77,7 +86,7 @@ fn d3k_enabled() -> u64 {
 // child was made (refused or the fork failed: the build runs here).
 fn ovl_kid_fork(d32: u64) -> u64 {
     let t0 = r3s_now();
-    if d3k_enabled() == 0 || ovl_open(d32) != IF_OK {
+    if d3k_enabled() == 0 || ovl_open(d32) != IfRes.Ok {
         d3k_n_ref = wadd(d3k_n_ref, 1);
         return 18446744073709551615;
     }
@@ -138,7 +147,7 @@ session Build {
 // transactions root (pr_root), receipts root and bloom (imp_rq_roots); the
 // block with a zero state root, its receipts and its write set into pr_fx's
 // mapping at pr_fx_child's offsets. 1 when written, else 0.
-@grant(decode) fn d3k_build(b: Selected, view: View) -> u64 {
+@after(pr_fee_own) @grant(decode) fn d3k_build(b: Selected, view: View) -> u64 {
     let h = pr_fxm();
     if imp_rq_buf == 0 {
         imp_rq_buf = nd_mmap(IMP_RQ_CAP);
@@ -147,7 +156,6 @@ session Build {
     imp_b_defer = 1;
     let e = pr_build(ts, view);
     imp_b_defer = 0;
-    imp_sb_n = 0;
     if e != 0 || pr_skipped > 0 {
         return 0;
     }
@@ -155,6 +163,28 @@ session Build {
         return 0;
     }
     hd_zero(bufaddr(pr_sr), 32);
+    // the build's work per transaction, kept as pr_end (and node/pipe.tl
+    // pp_xbuild) keeps it: the validator takes it back (pr_fx_est, header
+    // 192..208), so the next selection's cap (pr_selcap) fits the deadline
+    // rather than staying PR_COLD
+    let ms = wsub(imp_now_ms(), pr_t0);
+    let nsel = pr_nsel;
+    if nsel > 0 {
+        if nsel >= PR_EST_MIN || (pr_selcap > 0 && pr_selcap < PR_COLD && nsel * 8 >= pr_selcap * 7) {
+            let xs = wmul(pr_ms_exec, 1000000) / nsel;
+            let zs = 0;
+            if ms > wadd(pr_ms_sel, pr_ms_exec) {
+                zs = wmul(wsub(ms, wadd(pr_ms_sel, pr_ms_exec)), 1000000) / nsel;
+            }
+            if pr_xns == 0 {
+                pr_xns = xs;
+                pr_zns = zs;
+            } else {
+                pr_xns = wadd(wmul(pr_xns, 3), xs) / 4;
+                pr_zns = wadd(wmul(pr_zns, 3), zs) / 4;
+            }
+        }
+    }
     pr_gas = imp_b_gas;
     let len = pr_block(ts, view, bufaddr(pr_sr), bufaddr(pr_txroot), bufaddr(pr_rr), bufaddr(pr_bl), pr_gas);
     if len == 0 || len > PR_FX_RAW || len > PR_CAP {
@@ -191,6 +221,9 @@ session Build {
     store64(h + 168, 0);
     store64(h + 176, 0);
     store64(h + 184, 0);
+    store64(h + 344, 0);                           // no TL_PAR workers here
+    store64(h + 352, 0);
+    store64(h + 360, 0);
     store64(h + 192, pr_xns);
     store64(h + 200, pr_zns);
     store64(h + 208, pr_mns);
@@ -202,6 +235,13 @@ session Build {
     // its base preload (d3c_claim), for the validator's counters (440:
     // past pr_fx_child's header words)
     store64(h + 440, d3c_stat(9) / 1000);
+    // its reads and faults (448..488), for the reader-side numbers
+    store64(h + 448, pr_nsel);
+    store64(h + 456, d3r_stat(0));
+    store64(h + 464, d3r_stat(1));
+    store64(h + 472, d3r_stat(5));
+    store64(h + 480, vg_minflt());
+    store64(h + 488, d3c_stat(16) / 1000);
     // its receipts (the build's, staged by imp_execute) after the write set,
     // and their end (pr_fx_ee: the next child pre-faults that much)
     let e = (w + 7) / 8 * 8;
@@ -252,7 +292,7 @@ session Build {
     pr_init();
     state_abort();
     let ok = 0;
-    if ovl_open(parent) == IF_OK && bk_state_begin_block(num, 0) == IF_OK && ovl_load(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, wn), wn) == IF_OK && state_root(bufaddr(d3k_sr)) == IF_OK {
+    if ovl_open(parent) == IfRes.Ok && bk_state_begin_block(num, 0) == IfRes.Ok && ovl_load(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, wn), wn) == IfRes.Ok && state_root(bufaddr(d3k_sr)) == IfRes.Ok {
         let pb = mem_sl(pr_bufm(), PR_CAP, 0, len);
         mem_copy(pb, mem_sl(h, PR_FX_SZ, PR_FX_HDR, len), len);
         let dl = dec_lazy;
@@ -263,11 +303,18 @@ session Build {
             if sp >= pb && wsub(sp, pb) <= wsub(len, 32) && imp_u(hdr, I_NUMBER) == num {
                 mem_copy(mem_sl(pb, len, wsub(sp, pb), 32), bufaddr(d3k_sr), 32);
                 if vt_decode(pb, len) == 0 && imp_header_alone(fld(0, 0)) == 0 && vt_find(bufaddr(imp_hash)) >= VT_N {
+                    let hd = fld(0, 0);
+                    let gl = imp_u(hd, I_GAS_LIMIT);
+                    let gu = imp_u(hd, I_GAS_USED);
+                    let bf = imp_u(hd, I_BASE_FEE);
                     mem_copy(h + 136, bufaddr(imp_hash), 32);
                     mem_copy(mem_sl(h, PR_FX_SZ, PR_FX_HDR, len), pb, len);
                     vt_node_keep(h + 136, h + PR_FX_HDR, len, num, load64(h + 328), parent);
                     let s = vt_find(h + 136);
-                    if s < VT_N && mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 1 && ovl_seal(h + 136) == IF_OK {
+                    if s < VT_N && mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 1 && ovl_seal(h + 136) == IfRes.Ok {
+                        // its parent record from the header just decoded, as
+                        // pr_seal keeps one: its finalization decodes nothing
+                        vt_ad_built(h + 136, bufaddr(d3k_sr), num, load64(h + 328), gl, gu, bf);
                         vt_mark_ok(s);
                         vt_code[s] = 0;
                         vt_n_self = wadd(vt_n_self, 1);
@@ -290,6 +337,12 @@ session Build {
     d3k_s_pre = wadd(d3k_s_pre, load64(h + 440));
     d3k_s_bms = wadd(d3k_s_bms, load64(h + 64));
     d3k_s_take = wadd(d3k_s_take, wsub(imp_now_us(), t0));
+    d3k_s_tx = wadd(d3k_s_tx, load64(h + 448));
+    d3k_s_rd = wadd(d3k_s_rd, load64(h + 456));
+    d3k_s_ms = wadd(d3k_s_ms, load64(h + 464));
+    d3k_s_ch = wadd(d3k_s_ch, load64(h + 472));
+    d3k_s_flt = wadd(d3k_s_flt, load64(h + 480));
+    d3k_s_clm = wadd(d3k_s_clm, load64(h + 488));
     return 1;
 }
 
@@ -337,8 +390,27 @@ fn ovl_kid_early() -> u64 {
 
 // Counters: 0 forked, 1 refused, 2 taken, 3 takes failed, 4 loaded early;
 // sums over the taken: 5 base preload ms, 6 build ms; 7 the validator's
-// fork ms, 8 its take ms.
+// fork ms, 8 its take ms; 9 transactions, 10 reads, 11 store reads, 12
+// epoch-cache answers, 13 minor faults, 14 claim ms.
 @total fn ovl_kid_stat(i: u64) -> u64 {
+    if i == 9 {
+        return d3k_s_tx;
+    }
+    if i == 10 {
+        return d3k_s_rd;
+    }
+    if i == 11 {
+        return d3k_s_ms;
+    }
+    if i == 12 {
+        return d3k_s_ch;
+    }
+    if i == 13 {
+        return d3k_s_flt;
+    }
+    if i == 14 {
+        return d3k_s_clm / 1000;
+    }
     if i == 0 {
         return d3k_n_fork;
     }

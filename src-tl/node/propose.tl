@@ -3770,7 +3770,7 @@ fn pr_fx_reap(st: u64) -> u64 {
     nd_prefault(mem_sl(h, PR_FX_SZ, 0, PR_FX_HDR), PR_FX_HDR, 0);
     nd_prefault(mem_sl(h, PR_FX_SZ, PR_FX_HDR, eb), eb, 0);
     nd_prefault(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, ee), ee, 0);
-    if if_par_veto != 0 { return ovl_kid_child(h, parent, view, ts_ms); }   // disk3: a forked reader, its root deferred
+    if if_par_veto != 0 { ovl_kid_child(h, parent, view, ts_ms); }   // disk3: a forked reader, its root deferred (it exits)
     let st = 3;
     let pb = imp_px_blocks;
     let pp = imp_px_rep;
