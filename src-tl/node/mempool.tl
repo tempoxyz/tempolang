@@ -25,7 +25,12 @@
 // Both lookups are hash tables keyed by a hash's first 8 bytes (linear
 // probing, deletion by backward shift): mp_ix maps live entries to their
 // slot, mp_incx holds the included ring's keys. Before, each lookup walked
-// the whole ring (6% of a validator's samples at 800 tx/s).
+// the whole ring (6% of a validator's samples at 800 tx/s). A key's home is
+// SipHash-1-3 of it under mp_hk, 64 random bits drawn once at mp_init (the
+// world's rand; tl0c/det.tl's @keyed): keys whose low bits agree (their low
+// bits were the home before) no longer share one probe chain. Only the
+// @keyed functions read mp_hk or walk the tables, so no result depends on
+// the key (tests/node/keyed).
 
 const MP_N = 131072;              // a power of two (mp_slot); 18 s of a 7,000 tx/s feed
 const MP_NONE = 18446744073709551615;
@@ -57,8 +62,9 @@ var mp_tail: u64;
 var mp_live: u64;
 var mp_inc: [u64; MP_INC];        // first 8 hash bytes of included txs
 var mp_inc_n: u64;
-var mp_ix: [u64; MP_IXN];         // live entries: slot + 1, 0 empty
-var mp_incx: [u64; MP_INCXN];     // included keys, 0 empty
+var mp_hk: u64;                   // the tables' key (nd_random64 at mp_init)
+@keyed(mp_hk) var mp_ix: [u64; MP_IXN];         // live entries: slot + 1, 0 empty
+@keyed(mp_hk) var mp_incx: [u64; MP_INCXN];     // included keys, 0 empty
 var mp_lb: u64;
 var mp_ll: u64;
 var mp_skip: u64;                 // dropping the rest of an overlong line
@@ -94,13 +100,13 @@ var mp_n_compact: u64;            // entries moved to the tail
 var mp_cmp_k: [u8; 16] = "TL_MP_COMPACT=";
 var mp_cmp_on: u64;               // 0 not read yet, 1 off, 2 on
 
-// The table index a key starts its probe at (keys are hash bytes: their
-// low bits are as good as any).
-@pre(n >= 1) @total fn mp_home(k: u64, n: u64) -> u64 {
-    return (k ^ (k >> 29)) & (n - 1);
+// The table index a key starts its probe at: keyed, so it is not a fixed
+// function of the key's bytes.
+@keyed(mp_hk) @pre(n >= 1) @total fn mp_home(k: u64, n: u64) -> u64 {
+    return nd_khome(mp_hk, k, n);
 }
 
-fn mp_ix_put(s: u64) -> u64 {
+@keyed(mp_hk) fn mp_ix_put(s: u64) -> u64 {
     let i = mp_home(mp_h64[s], MP_IXN) & (MP_IXN - 1);
     let n = 0;
     while n < MP_IXN && mp_ix[i] != 0 fuel MP_IXN {
@@ -117,7 +123,7 @@ fn mp_ix_put(s: u64) -> u64 {
 // Removes table cell i, shifting back the cells after it that probed past it.
 // (i0 < MP_IXN: mp_ix_del's probe index, so the masks below keep every
 // index as it was.)
-fn mp_ix_hole(i0: u64) -> u64 {
+@keyed(mp_hk) fn mp_ix_hole(i0: u64) -> u64 {
     let i = i0 & (MP_IXN - 1);
     let j = i;
     let n = 0;
@@ -149,7 +155,7 @@ fn mp_ix_hole(i0: u64) -> u64 {
     return 0;
 }
 
-fn mp_ix_del(s: u64) -> u64 {
+@keyed(mp_hk) fn mp_ix_del(s: u64) -> u64 {
     if s >= MP_N {
         rt_fatal(99);
         return 0;
@@ -171,7 +177,7 @@ fn mp_ix_del(s: u64) -> u64 {
 }
 
 // The included set: key k (nonzero) present, 1.
-@total fn mp_incx_has(k: u64) -> u64 {
+@keyed(mp_hk) @total fn mp_incx_has(k: u64) -> u64 {
     let i = mp_home(k, MP_INCXN) & (MP_INCXN - 1);
     let n = 0;
     while n < MP_INCXN && mp_incx[i] != 0 fuel MP_INCXN {
@@ -187,7 +193,7 @@ fn mp_ix_del(s: u64) -> u64 {
     return 0;
 }
 
-fn mp_incx_put(k: u64) -> u64 {
+@keyed(mp_hk) fn mp_incx_put(k: u64) -> u64 {
     let i = mp_home(k, MP_INCXN) & (MP_INCXN - 1);
     let n = 0;
     while n < MP_INCXN && mp_incx[i] != 0 fuel MP_INCXN {
@@ -207,7 +213,7 @@ fn mp_incx_put(k: u64) -> u64 {
 
 // Removes mp_incx cell i0 (< MP_INCXN), shifting back the cells after it
 // that probed past it.
-fn mp_incx_hole(i0: u64) -> u64 {
+@keyed(mp_hk) fn mp_incx_hole(i0: u64) -> u64 {
     let i = i0 & (MP_INCXN - 1);
     let j = i;
     let n = 0;
@@ -234,7 +240,7 @@ fn mp_incx_hole(i0: u64) -> u64 {
     return 0;
 }
 
-fn mp_incx_del(k: u64) -> u64 {
+@keyed(mp_hk) fn mp_incx_del(k: u64) -> u64 {
     let i = mp_home(k, MP_INCXN) & (MP_INCXN - 1);
     let n = 0;
     while n < MP_INCXN && mp_incx[i] != 0 fuel MP_INCXN {
@@ -254,6 +260,7 @@ fn mp_incx_del(k: u64) -> u64 {
     if mp_ready == 1 {
         return 0;
     }
+    mp_hk = nd_random64();
     mp_h = nd_alloc(MP_N * 32);
     mp_lb = nd_alloc(MP_LB);
     mp_tx = nd_alloc(MP_MAXTX);
@@ -406,7 +413,7 @@ fn mp_compact() -> u64 {
 }
 
 // The live entry with hash h32, or MP_NONE.
-@span(h32, 32) fn mp_find(h32: u64) -> u64 {
+@keyed(mp_hk) @span(h32, 32) fn mp_find(h32: u64) -> u64 {
     let k = mp_key(h32);
     let i = mp_home(k, MP_IXN) & (MP_IXN - 1);
     let n = 0;
@@ -545,6 +552,10 @@ fn mp_add(p: u64, n: u64) -> u64 {
     }
     return 1;
 }
+
+// The mempool's world seam (tl0c/det.tl): its feed, the trace clock and the
+// sender cache's environment switch.
+world mempool_os { disk: mp_sys_open, mp_read_lb; clock: mp_tr_us; env: sc_sys_open, sc_sys_read, sc_sys_close; }
 
 // clock_gettime(2) CLOCK_REALTIME into the 16-byte global mp_trts, in
 // microseconds (checked: tl0c/safety.tl sf_sys_ok).
@@ -1190,3 +1201,5 @@ fn sc_put(h32: u64, sender20: u64, kc: u64, ot: u64, kid20: u64) -> u64 {
     vt_n_sc_hit = wadd(vt_n_sc_hit, 1);
     return e;
 }
+
+@deterministic;

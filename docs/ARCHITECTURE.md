@@ -2855,7 +2855,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/propose.tl` | `pr_x_begin_block` | the state backend's state_begin_block of slot s's block number with no parent root pointer (0, which the backends read as the zero root) |
 | `src-tl/node/rlp.tl` | `enc_at` | wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP |
 | `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
-| `src-tl/node/rpc_filter.tl` | `flt_getrandom` | getrandom(2) of 16 bytes into flt_rnd, a 16-byte global |
 | `src-tl/node/rpc_fw.tl` | `fw_rlimit` | getrlimit(2) (op 97) or setrlimit(2) (op 160) of RLIMIT_NOFILE with the 16-byte rlimit buffer fw_rl: the kernel touches no other memory |
 | `src-tl/node/rpc_fw.tl` | `fw_ep` | epoll_wait(2) of at most n 12-byte events into ev (op 0), else epoll_ctl(2) of fd with the 12-byte event at ev (n >= 1): the kernel touches no other memory |
 | `src-tl/node/rpc_http.tl` | `rhl_req` | node/rpc_workers.tl's rwp_req, @span(p, pn): p is 0 with pn 0 when only the head was read, else the request body's clen bytes inside rh_buf |

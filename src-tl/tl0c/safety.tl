@@ -5127,6 +5127,10 @@ fn sf_sys_ok(base: u64) -> u64 {
         let f = sf_ash[base + 1];
         return sf_asl[base + 1] == f && (f & 18446744073709517568) == 0 && sf_ash[base + 2] == 0 && sf_ash[base + 3] == 0 && sf_ash[base + 4] == 0 && sf_ash[base + 5] == 0;
     }
+    // getrandom(2) of (b, n, flags): n bytes at b (tl0c/det.tl's rand seams)
+    if v == 318 {
+        return rg_span_ok(base + 1, base + 2, 0) || rg_subspan_ok(base + 1, base + 2);
+    }
     return 0;
 }
 

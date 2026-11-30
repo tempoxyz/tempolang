@@ -321,3 +321,76 @@ var nd_pp: [u8; 64];          // 1 once val_glue.tl printed the entry
     }
     return 0;
 }
+
+
+// ---- keyed hashing (tl0c/det.tl's @keyed tables) ----
+
+// SipHash-1-3 (Rust's std hasher) of the one 8-byte message m, little-endian,
+// under the key (k0, k1): the home of a key in a keyed table, so the layout
+// is not a fixed function of the key's own bits (the mempool's and the RPC
+// pool's indexes used a transaction hash's low bits, so keys with equal low
+// bits shared one probe chain). tests/node/keyed checks it against the
+// reference's vectors.
+@total fn nd_sip13(k0: u64, k1: u64, m: u64) -> u64 {
+    let v0 = k0 ^ 0x736f6d6570736575;
+    let v1 = k1 ^ 0x646f72616e646f6d;
+    let v2 = k0 ^ 0x6c7967656e657261;
+    let v3 = k1 ^ 0x7465646279746573;
+    let b = 576460752303423488;       // the length 8 in the last block's top byte
+    let blk = 0;
+    while blk < 2 fuel 2 {
+        let x = m;
+        if blk == 1 {
+            x = b;
+        }
+        v3 = v3 ^ x;
+        v0 = wadd(v0, v1); v1 = rotl(v1, 13); v1 = v1 ^ v0; v0 = rotl(v0, 32);
+        v2 = wadd(v2, v3); v3 = rotl(v3, 16); v3 = v3 ^ v2;
+        v0 = wadd(v0, v3); v3 = rotl(v3, 21); v3 = v3 ^ v0;
+        v2 = wadd(v2, v1); v1 = rotl(v1, 17); v1 = v1 ^ v2; v2 = rotl(v2, 32);
+        v0 = v0 ^ x;
+        blk = blk + 1;
+    }
+    v2 = v2 ^ 255;
+    let r = 0;
+    while r < 3 fuel 3 {
+        v0 = wadd(v0, v1); v1 = rotl(v1, 13); v1 = v1 ^ v0; v0 = rotl(v0, 32);
+        v2 = wadd(v2, v3); v3 = rotl(v3, 16); v3 = v3 ^ v2;
+        v0 = wadd(v0, v3); v3 = rotl(v3, 21); v3 = v3 ^ v0;
+        v2 = wadd(v2, v1); v1 = rotl(v1, 17); v1 = v1 ^ v2; v2 = rotl(v2, 32);
+        r = r + 1;
+    }
+    return v0 ^ v1 ^ v2 ^ v3;
+}
+
+// A keyed table's home for key k under table key hk (n a power of two):
+// SipHash-1-3 with (hk, hk ^ a constant) as its key.
+@pre(n >= 1) @total fn nd_khome(hk: u64, k: u64, n: u64) -> u64 {
+    return nd_sip13(hk, hk ^ 0x9e3779b97f4a7c15, k) & (n - 1);
+}
+
+// 64 random bits from getrandom(2), once per keyed table at its init (the
+// node's rand seam: the simulation world derives them from its seed).
+var nd_rb: [u8; 8];
+@total fn nd_random64() -> u64 {
+    let it = 0;
+    while it < 64 fuel 64 {
+        let r = syscall6(318, bufaddr(nd_rb), 8, 0, 0, 0, 0);
+        if r == 8 {
+            return load64(bufaddr(nd_rb));
+        }
+        it = it + 1;
+    }
+    rt_fatal(97);
+    return 0;
+}
+
+// The node's world seam (tl0c/det.tl): stdout and stdin (as world/os.tl's,
+// repeated so every node build has them), its process model (forked
+// workers over shared memory) and its randomness.
+world node_os {
+    out: flush;
+    env: read_all;
+    spawn: nd_fork, nd_shm, nd_mmap_shared, nd_getpid, nd_getppid, nd_yield, nd_getaff, nd_reap;
+    rand: nd_random64;
+}

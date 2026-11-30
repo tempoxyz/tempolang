@@ -427,6 +427,10 @@ check0 < tests/safety/ok_span_ret_slot.tl => tests/safety/ok_span_ret_slot.repor
 !1 check0 < tests/safety/reject_sys_rusage.tl => tests/safety/reject_sys_rusage.report
 !1 build0 < tests/safety/reject_sys_poll.tl => tests/safety/reject_sys_poll.out
 !1 check0 < tests/safety/reject_sys_poll.tl => tests/safety/reject_sys_poll.report
+!1 build0 < tests/safety/reject_sys_random_short.tl => tests/safety/reject_sys_random_short.out
+!1 check0 < tests/safety/reject_sys_random_short.tl => tests/safety/reject_sys_random_short.report
+build0 < tests/safety/ok_sys_random.tl
+check0 < tests/safety/ok_sys_random.tl => tests/safety/ok_sys_random.report
 !1 build0 < tests/safety/reject_sys_var.tl => tests/safety/reject_sys_var.out
 !1 check0 < tests/safety/reject_sys_var.tl => tests/safety/reject_sys_var.report
 build0 < tests/safety/ok_sys_typed.tl

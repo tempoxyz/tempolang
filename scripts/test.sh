@@ -744,7 +744,7 @@ fi
 # refuses a wrong beneficiary or an unregistered proposer, and each
 # proposer path (the default propose, the selector and sealer, xe's kernel
 # and xe's pipeline) seals its ValidatorConfigV2 fee recipient (benef); the built-in fork schedules equal Rust's pinned chainspecs (fork_schedule).
-for g in abi_boundary adm_fast benef ca chan check0 devnet difffuzz dkg fee fetch_blocks fetch_live fetch_witness fin fork_schedule ip_fmt_hex utf8_step keychain launcher loadgen_accounting mempool mixnet mixnet_follow par parx_recovery paths replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc witness_fix pc pc/dex pc/p384 pcvec; do
+for g in abi_boundary adm_fast benef ca chan check0 devnet difffuzz dkg fee fetch_blocks fetch_live fetch_witness fin fork_schedule ip_fmt_hex utf8_step keychain launcher loadgen_accounting mempool keyed mixnet mixnet_follow par parx_recovery paths replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc witness_fix pc pc/dex pc/p384 pcvec; do
   case $g in
     fetch_blocks) set -- sh tests/node/fetch_blocks/run.sh --compiler "$TL0C" --out "$T/fetch-blocks" --phase all ;;
     fetch_live) set -- sh tests/node/fetch_live/run.sh "$TL0C" ;;
