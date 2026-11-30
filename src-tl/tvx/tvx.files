@@ -32,4 +32,5 @@ tvx/path.tl
 tvx/x86s.tl
 tvx/src.tl
 tvx/check.tl
+tvx/intr.tl
 drivers/tvx.tl
