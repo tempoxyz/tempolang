@@ -380,6 +380,9 @@ fn tvc_fn(i: u64) -> u64 {
     tvc_full = 0;
     tvc_assumed = 0;
     tvc_paths = 0;
+    // a path skipped as 304 or 305 below: the rest are still checked, so
+    // a definite failure on another path is reported, not skipped
+    let pend = 0;
     let q = 0;
     while q < TVC_MAXP fuel TVC_MAXP {
         tvp_path_begin();
@@ -409,27 +412,37 @@ fn tvc_fn(i: u64) -> u64 {
                 // a body check on a value read from memory, which x86
                 // passes on the checker's bounds of stored values (infer.tl
                 // var and array bounds) that tvx does not import yet
-                tvc_why = 305;
-                return 1;
-            }
-            if tvc_ok[1] == TVO_TRAP && tvs_tforked != 0 {
+                if pend == 0 {
+                    pend = 305;
+                }
+            } else if tvc_ok[1] == TVO_TRAP && tvs_tforked != 0 {
                 // x86 has no test for a body check that no proof note
                 // covers: gen dropped it on its own bound facts (t0_ub,
                 // bound marks, hoisting), which tvx does not re-derive
-                tvc_why = 304;
+                if pend == 0 {
+                    pend = 304;
+                }
+            } else {
+                tvc_why = v;
+                return 2;
+            }
+        } else {
+            tvc_assumed = wadd(tvc_assumed, tvs_nassume);
+            tvc_paths = wadd(tvc_paths, 1);
+        }
+        if tvp_next() == 0 {
+            if pend != 0 {
+                tvc_why = pend;
                 return 1;
             }
-            tvc_why = v;
-            return 2;
-        }
-        tvc_assumed = wadd(tvc_assumed, tvs_nassume);
-        tvc_paths = wadd(tvc_paths, 1);
-        if tvp_next() == 0 {
             return 0;
         }
         q = q + 1;
     }
     tvc_why = 303;
+    if pend != 0 {
+        tvc_why = pend;
+    }
     return 1;
 }
 
