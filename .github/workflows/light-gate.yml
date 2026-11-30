@@ -16,9 +16,13 @@ permissions:
 # One run a branch (a pull request's head, or main): a newer push cancels
 # the run before it, so a main run finishes for the latest commit rather
 # than waiting behind older ones and timing out.
+# One run per branch. A pull request's newer push cancels its running run.
+# On main, which gets a push every few minutes, the running run finishes
+# (about 5 minutes) and a newer push only replaces the run waiting behind
+# it, so main reports a result for the latest commit at each start.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
