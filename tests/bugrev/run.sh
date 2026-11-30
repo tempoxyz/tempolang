@@ -70,8 +70,11 @@
 #
 # usage: tests/bugrev/run.sh [NAME...]   env: TL0C (default seed/tlc), ONLY
 # (run the cases whose "bugrev/NAME" contains it), KEEP=1 (keep the work
-# directory). Prints PASS bugrev/NAME (...) or FAIL bugrev/NAME: why; exits
-# 1 when any case fails.
+# directory), SHARD=i/n (only every n-th case, the i-th, counting from 1, of
+# the names in C-locale order: shards are disjoint and together every case;
+# bugrev/table runs in shard 1 only), LIST=1 (print the selected names, one
+# a line, and run nothing). Prints PASS bugrev/NAME (...) or FAIL
+# bugrev/NAME: why; exits 1 when any case fails.
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 TL0C=${TL0C:-$ROOT/seed/tlc}
@@ -272,9 +275,32 @@ report() {
 # Each case's work directory goes as soon as it finishes (unless KEEP=1), so
 # the disk holds JOBS copies of the tree at most, not one per case.
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)}
+# SHARD=i/n keeps the names whose place in C-locale order is i, i + n,
+# i + 2n, ... (the light CI gate runs n shards as parallel jobs).
+keep=
+case ${SHARD:-} in
+  '') ;;
+  *[!0-9/]*|*/*/*|/*|*/) fail shard "SHARD=$SHARD: want i/n, 1 <= i <= n"; fails=1; exit 1 ;;
+  */*)
+    si=${SHARD%/*} sn=${SHARD#*/}
+    if [ "$sn" -lt 1 ] || [ "$si" -lt 1 ] || [ "$si" -gt "$sn" ]; then fail shard "SHARD=$SHARD: want i/n, 1 <= i <= n"; fails=1; exit 1; fi
+    keep=$(for n in $names; do echo "$n"; done | LC_ALL=C sort | awk -v i="$si" -v n="$sn" '(NR - 1) % n == i - 1') ;;
+  *) fail shard "SHARD=$SHARD: want i/n, 1 <= i <= n"; fails=1; exit 1 ;;
+esac
 for n in $names; do
+  if [ -n "${SHARD:-}" ]; then
+    case "
+$keep
+" in *"
+$n
+"*) ;; *) continue ;; esac
+  fi
   case "bugrev/$n" in *"${ONLY:-}"*) sel="$sel $n" ;; esac
 done
+if [ -n "${LIST:-}" ]; then
+  for n in $sel; do echo "$n"; done
+  reported=1; exit 0
+fi
 running=0
 for n in $sel; do
   { one "$n"; [ -n "${KEEP:-}" ] || rm -rf "$T/$n"; } > "$T/$n.res" 2>&1 &
@@ -284,7 +310,7 @@ done
 wait
 report
 
-if [ $# -eq 0 ]; then
+if [ $# -eq 0 ] && case ${SHARD:-} in ''|1/*) true ;; *) false ;; esac; then
   case "bugrev/table" in *"${ONLY:-}"*)
     miss=
     for n in $names; do grep -q "bugrev/$n\b" "$ROOT/docs/BUGS.md" || miss="$miss $n(no row)"; done

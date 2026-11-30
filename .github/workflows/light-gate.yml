@@ -1,0 +1,61 @@
+name: Light gate
+
+# A light, non-blocking check: the meters' and scorecard's ratchets, the
+# tree lint and the bugrev cases (tests/bugrev/run.sh, in shards). No branch
+# rule requires it; the full suite (bash scripts/test.sh) still runs locally
+# before a merge.
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: meter, scorecard, lint-tree
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@8efd99019fb561c683944543d254b30f9da07ca6 # 2026-11-30T06-59-06Z-8efd9901
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: meter
+        run: sh scripts/meter.sh --check
+      - name: scorecard
+        run: sh scripts/scorecard.sh --check
+      - name: lint-tree
+        run: sh scripts/lint-tree.sh
+
+  bugrev:
+    name: bugrev ${{ matrix.shard }}/3
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@8efd99019fb561c683944543d254b30f9da07ca6 # 2026-11-30T06-59-06Z-8efd9901
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: bugrev
+        env:
+          SHARD: ${{ matrix.shard }}/3
+        run: sh tests/bugrev/run.sh

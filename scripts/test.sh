@@ -696,16 +696,29 @@ took mutants
 # compile rule yet, a test must catch it).
 # run.sh filters the cases by ONLY itself (bugrev/NAME).
 if [ -f tests/bugrev/run.sh ]; then
-  TL0C="$TL0C" ONLY="${ONLY:-}" sh tests/bugrev/run.sh > "$T/bugrev" 2>&1
+  SHARD= LIST= TL0C="$TL0C" ONLY="${ONLY:-}" sh tests/bugrev/run.sh > "$T/bugrev" 2>&1
   while IFS= read -r l; do
     case $l in "PASS "*) ok "${l#PASS }" ;; "FAIL "*) n=${l#FAIL }; bad "${n%%:*}" "${n#*: }" ;; esac
   done < "$T/bugrev"
-  # No line at all is a failure only when ONLY did not filter the cases out.
-  case ${ONLY:-bugrev} in *bugrev*)
-    grep -q '^\(PASS\|FAIL\) ' "$T/bugrev" || bad bugrev "$(tail -n 2 "$T/bugrev" | tr '\n' ' ' | cut -c1-200)" ;;
-  esac
+  # No line at all is a failure only when ONLY left some case to run (so
+  # ONLY=bugrev/shards, which names no case, is not one).
+  if [ -n "$(SHARD= LIST=1 ONLY="${ONLY:-}" sh tests/bugrev/run.sh)" ]; then
+    grep -q '^\(PASS\|FAIL\) ' "$T/bugrev" || bad bugrev "$(tail -n 2 "$T/bugrev" | tr '\n' ' ' | cut -c1-200)"
+  fi
 fi
 took bugrev
+# Its shards (the light CI gate, .github/workflows/light-gate.yml, runs
+# several) are disjoint and together every case, for 2, 3 and 4 shards.
+if [ -f tests/bugrev/run.sh ] && want bugrev/shards; then
+  LIST=1 SHARD= ONLY= sh tests/bugrev/run.sh | sort > "$T/bsh.all"
+  r=""
+  for n in 2 3 4; do
+    i=0; : > "$T/bsh.$n"
+    while [ $i -lt $n ]; do i=$((i + 1)); LIST=1 SHARD=$i/$n ONLY= sh tests/bugrev/run.sh >> "$T/bsh.$n"; done
+    sort "$T/bsh.$n" | cmp -s - "$T/bsh.all" || r="$r $n"
+  done
+  if [ -s "$T/bsh.all" ] && [ -z "$r" ]; then ok "bugrev/shards ($(wc -l < "$T/bsh.all") cases in 2, 3 and 4 shards)"; else bad bugrev/shards "the shards of$r are not every case once"; fi
+fi
 
 # The bench harness's refusals (tests/harness/guards.sh, docs/BUGS.md's
 # harness rows): a leader that roots inline, a verifier that is the
