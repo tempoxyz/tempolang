@@ -6,7 +6,7 @@
 // execution behind xe_exec_run, seal from the kept raw bytes, finalization
 // by refs) with no speculative child (vg_spec 0, as node/pipe_glue.tl's
 // lone path); more validators keep the old path (node/propose.tl
-// vt_node_propose) unless TL_XE_MULTI=1 (xe_pipe.tl xpp_multi: then every
+// vt_node_propose) with TL_XE_MULTI=0 (default on: xe_pipe.tl xpp_multi, every
 // validator proposes through xe when it leads, with no speculative child,
 // and adds stale=, held= and fnote= to its XP lines), as does a proposal whose
 // execution failed whole (its
@@ -104,7 +104,7 @@ fn xgg_full_after(ok: u64) -> u64 {
     return 0;
 }
 
-// TL_XE_MULTI=1 on a validator of several: the speculative child off for
+// TL_XE_MULTI (default on) on a validator of several: the speculative child off for
 // good (it builds through the old path, which xe's proposals replace) and
 // a child an earlier view's verification forked killed (node/propose.tl
 // pr_fx_reap).
@@ -123,6 +123,7 @@ var xgg_k22: [u8; 8] = "fhx";
 @budget(stage=xe_glue, us_tx=0.3, ratchet=5.0, field=P.wait_us-P.b*1000, per=P.t)
 @span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     let nv = vd_n;
+    xpp_nv = nv;                    // xpp_multi_on's count (xe_pipe.tl)
     if nv > 1 {
         pr_cls_skip = 0;             // peers' blocks' verification takes the classified senders (node/voter.tl)
         if xpp_multi_on() == 0 {
@@ -181,6 +182,7 @@ var xgg_k22: [u8; 8] = "fhx";
     vg_kv(bufaddr(xgg_k22), 8, xpp_n_fhx);
     xe_summary();                   // the kernel's counters (src-tl/xe/xe_nb.tl; nothing with TL_XE off)
     x3_summary();                   // TL_XE=3's (src-tl/xe/xe_x3.tl)
+    x3v_summary();                  // TL_XE_VERIFY=1's (src-tl/xe/xe_x3v.tl)
     xfp_summary();                  // the general segment's footprints (src-tl/xe/xe_fp.tl)
     xn_lreads();                    // store reads on L over disk3 (src-tl/xe/xe_nst_d3.tl)
     put(10);

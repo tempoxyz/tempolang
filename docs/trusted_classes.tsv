@@ -859,6 +859,7 @@ src-tl/store/drivers/r3_bench.tl	b_now	syscall	sys
 src-tl/store/drivers/r3_bench.tl	b_nap	syscall	sys
 src-tl/store/drivers/r3_bmj_dst.tl	bj_argv	argv	sys
 src-tl/store/drivers/r3_bmj_dst.tl	bj_guard	syscall	sys
+src-tl/store/drivers/r3_cold_bench.tl	cb_argv	argv	sys
 src-tl/store/drivers/r3_dst.tl	d_argv	argv	sys
 src-tl/store/drivers/r3_fork.tl	f_argv	argv	sys
 src-tl/store/drivers/r3_lines.tl	l_argv	argv	sys
@@ -1003,6 +1004,7 @@ src-tl/store/v2_wal_file.tl	v2wd_pdeath	syscall	sys
 src-tl/store/v2_wal_file.tl	v2wd_exit	syscall	sys
 src-tl/store/v2_wal_file.tl	v2wd_shm	syscall	sys
 src-tl/store/v2_wal_file.tl	v2wd_nap	syscall	sys
+src-tl/store/v3_r3p.tl	v3p_khash	call_unchecked	regions
 src-tl/store/v3_rt.tl	v3t_wof	syscall	sys
 src-tl/store/v3_rt.tl	v3t_wp	region_global	regions
 src-tl/store/v3_rt.tl	v3t_shm	syscall	sys

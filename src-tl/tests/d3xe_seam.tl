@@ -32,9 +32,7 @@ fn dz_xk(k: u64) -> u64 {
 }
 
 fn dz_init() -> u64 {
-    // 8192 kids, 512 a class (xe_st.tl's kid classes): the driver's 40
-    // accounts share 12 slots, so a slot's class holds 40 keys a slot and
-    // the classes are uneven
+    // 8192 kids: the driver's 40 accounts and their slots, with room
     if xs_plan(8192, 1048576) != 0 || xm_open(XO_POP) != 0 || xs_open(8192, 1048576) != 0 {
         return pf_halt(DX_E);
     }

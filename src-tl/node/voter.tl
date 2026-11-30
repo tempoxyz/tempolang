@@ -1059,7 +1059,9 @@ fn vt_ctx_ok() -> u64 {
     }
     vt_mempool_hints(hdr);
     q = vt_nv(9, q);
+    xe_vfy_begin(hdr);           // TL_XE_VERIFY: the block's leading hot run on xe's kernel (src-tl/xe/xe_x3v.tl; a no-op without xe)
     e = imp_execute(0);
+    xe_vfy_end(e);               // and xe's cache then reflects the block (or is dropped)
     q = vt_nv(10, q);
     if e != 0 {
         return e;

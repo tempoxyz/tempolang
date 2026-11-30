@@ -143,9 +143,10 @@ var xpp_tmp: [u8; XPP_REFB];
 var xpp_wd: [u8; 32];
 var xpp_kw: [u8; 32];
 
-// TL_XE_MULTI=1 (read once; default 0): xe's pipeline on a validator of a
-// network of several (the glue, xe_glue.tl, proposes through xg_propose
-// whatever vd_n says; without it more validators keep the old path). A
+// TL_XE_MULTI (read once; default on, TL_XE_MULTI=0 off): xe's pipeline on
+// a validator of a network of several (the glue, xe_glue.tl, proposes
+// through xg_propose whatever vd_n says; with TL_XE_MULTI=0 more validators
+// keep the old path). A
 // leader's block holds transactions the others' blocks may include first,
 // so with it:
 //   - xe_sel_take skips a ref whose transaction left the consensus
@@ -156,18 +157,23 @@ var xpp_kw: [u8; 32];
 //     it is verified, voter.tl vt_mempool_hints): back to the queue's head
 //     after the selection, counted in held= (it is proposed again if that
 //     ancestor is nullified). Records with no mempool entry (xe intake's
-//     hot ones) are taken as before (xe_src.tl xe_src_gone);
+//     hot ones) are taken as before unless TL_XE_GOSSIP=1 sent them to
+//     peers (then freed once a finalized block included them: xe_src.tl
+//     xe_src_gone);
 //   - each finalized block's digest (node/voter.tl, xe_fin_note) marks our
 //     sealed block of that digest final, so xe_fin_poll frees it even when
 //     the finalized tip is a peer's block above it (its walk from the tip
 //     reaches only our consecutive blocks), counted in fnote=.
 // A follower verifies a peer's block through node/voter.tl vt_node_verify
-// (the generic import, every root checked) and TL_XE=3's cache is checked
-// against each proposal's parent (xe_x3.tl x3_hot: dropped when it is not
-// the block the cache reflects), so a peer's block never reaches the cache.
+// (the generic import, every root checked; with TL_XE_VERIFY=1 its leading
+// hot run on the kernel, xe_x3v.tl, after which the cache reflects that
+// block), and TL_XE=3's cache is checked against each proposal's parent
+// (xe_x3.tl x3_hot: dropped when it is not the block the cache reflects).
 var xpp_kmulti: [u8; 16] = "TL_XE_MULTI=";
 var xpp_multi: u64;                  // 0 unread, 1 off, 2 on
 var xpp_n_fhx: u64;                  // finalizations whose hashes xe_fin_hx took from the records
+var xpp_multi_x: u64;                // 1: TL_XE_MULTI=1 set (on whatever the validator count)
+var xpp_nv: u64;                     // the validator count at the glue's last proposal (vd_n)
 var xfn_fz: [u64; XFN_N];            // 1: finalized (xe_fin_note), freed at the next xe_fin_poll
 var xpp_held: [u8; XPP_REFB];        // the selection's held refs (u32), back to the head after it
 var xpp_one: [u8; 8];                // one ref (u32) for xe_src_fin
@@ -491,15 +497,21 @@ session XeBlock {
     XeSealed -> by xe_fin_keep;
 }
 
-// 1 with TL_XE_MULTI=1 (xpp_multi above), else 0.
+// 1 on a validator of several (xpp_nv, the glue's) unless TL_XE_MULTI=0,
+// and with TL_XE_MULTI=1 whatever the count; else 0, so a lone validator's
+// pipeline is the one it had before the default (no stale=, held= or fnote=
+// bookkeeping) unless TL_XE_MULTI=1 asks for it.
 fn xpp_multi_on() -> u64 {
     if xpp_multi == 0 {
         xpp_multi = 1;
-        if imp_env(bufaddr(xpp_kmulti), 12, 0) != 0 {
+        if imp_env(bufaddr(xpp_kmulti), 12, 1) != 0 {
             xpp_multi = 2;
         }
+        if imp_env(bufaddr(xpp_kmulti), 12, 0) != 0 {
+            xpp_multi_x = 1;
+        }
     }
-    if xpp_multi == 2 {
+    if xpp_multi == 2 && (xpp_nv > 1 || xpp_multi_x == 1) {
         return 1;
     }
     return 0;
@@ -960,6 +972,13 @@ fn xpp_txroot() -> u64 {
             if reached == 2 && imp_b_defer == 0 {
                 vt_rx_save(out, 3);
             }
+            // our own block, valid without a second execution: its roots
+            // are this execution's, as on the old path (node/propose.tl
+            // pr_seal; vt_self_check=1 verifies it as a peer's) and in
+            // Rust tempo, whose consensus records its own proposal as
+            // verified without calling verify and whose build returns the
+            // payload builder's executed block with no new_payload of it;
+            // the other validators verify it
             vt_mark_ok(s);
             vt_code[s] = 0;
             vt_n_self = wadd(vt_n_self, 1);
@@ -1223,8 +1242,19 @@ fn xfn_back(i: u64) -> u64 {
 
 // A block on parent at view, timestamp ts_ms, through xe's pipeline: 1
 // with its digest at out, else 0 (vt_propose_code; xpp_xfail 1 when its
-// execution failed whole, its refs back to the queue).
+// execution failed whole, its refs back to the queue). While it runs
+// (xpp_busy), the blocks it imports itself (its ancestors, a round's
+// re-execution, a seal verified as a peer's) take the generic import, not
+// TL_XE_VERIFY's (xe_x3v.tl): x3's cells and arenas are this proposal's.
+var xpp_busy: u64;
 @run @span(parent, 32, out, 32) fn xg_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
+    xpp_busy = 1;
+    let r = xg_propose1(parent, view, ts_ms, out);
+    xpp_busy = 0;
+    return r;
+}
+
+@span(parent, 32, out, 32) fn xg_propose1(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     vt_init();
     pr_init();
     xsv_init();

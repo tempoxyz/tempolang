@@ -24,7 +24,21 @@
 //     an extension) is answered from the bucket's leaves instead, so the
 //     provider never rewrites a summary;
 //   - d > D (or a trie without buckets): the leaves under the prefix (one:
-//     LEAF; more: LEAVES, at most R3_LVCAP, else their NODE built here).
+//     LEAF; more: their NODE built here, the branch at their lcp and its
+//     hash, so r3 keeps one node for them instead of every leaf).
+// Below a trie's bucket depth (d > D) a forked worker keeps the leaves it
+// read (v3p_cread: every leaf under the questions' parent prefix, the whole
+// bucket for a reveal at D) and their references once made, until a
+// question names another prefix, so a reveal's 16 questions, and the next
+// level's, read and decode the pages once instead of once each. Its view is
+// its fork's and never moves, so the leaves it keeps are the ones it would
+// read again. A first write into a bucket of ~390 leaves (a 100 GiB state's
+// 420M leaves per token at D = 5) then costs one read and the bucket's
+// hashes in the worker, while the block executes, and leaves r3 a branch and
+// 15 lazy children, rather than every leaf inserted into r3 and hashed at
+// the close (docs/engine/r3.md "Cold buckets").
+// v3p_pmode (tests and A/B; the node's TL_D3_R3_PROV): bit 0 no bucket kept,
+// bit 1 LEAVES answers again (r3 inserts and hashes every leaf).
 
 @deterministic;
 
@@ -39,12 +53,42 @@ var v3p_qd: u64;
 var v3p_qown: [u8; 32];
 var v3p_qkey: [u8; 32];
 var v3p_sum: [u8; 80];            // a summary built from leaves (V2_SE)
-var v3p_canary: u64;              // tests: 1 a NODE answer's hash is off by a bit, 2 no reader epoch held, 3 the layers read under given roots, 4 (node/state_disk3_r3.tl) no layer streamed at a restart
+var v3p_canary: u64;              // tests: 1 a NODE answer's hash is off by a bit, 2 no reader epoch held, 3 the layers read under given roots, 4 (node/state_disk3_r3.tl) no layer streamed at a restart, 5 (src-tl/tests/d3_canary.tl) a bucket record off by one, 6 a kept leaf's hashed reference off by a bit
 // counters (this process): summaries, leaf reads, leaves listed, builds
 var v3p_n_sum: u64;
 var v3p_n_lv: u64;
 var v3p_n_leaves: u64;
 var v3p_n_build: u64;
+// the bucket this worker keeps (below its trie's depth: v3p_cread)
+const V3P_CCAP = 8192;            // leaves kept at most (a bucket of more is read as before)
+const V3P_CB = 1572864;           // V3P_CCAP * V2_LR
+const V3P_MISS = 18446744073709551615;
+var v3p_cbuf: [u8; 1572864];
+var v3p_cn: u64;                  // its leaves
+var v3p_rok: [u8; 8192];          // 1: kept leaf i's reference is in v3p_lref
+var v3p_cv: u64;                  // 1: v3p_cbuf holds every leaf under prefix v3p_cpre of v3p_cl nibbles of trie (v3p_cst, v3p_cown)
+var v3p_cst: u64;
+var v3p_cl: u64;
+var v3p_cpre: u64;
+var v3p_cown: [u8; 32];
+var v3p_pmode: u64;
+var v3p_n_fill: u64;              // buckets read into it
+var v3p_n_hit: u64;               // questions it answered without a read
+var v3p_clo: u64;                 // v3p_cread's answer: the kept leaves [v3p_clo, v3p_chi)
+var v3p_chi: u64;
+// The kept leaves' references (v3p_crefs), each at the depth it hangs in
+// the base trie: len @0 | ref 33 @1, made for the leaves a question names
+// (their nodes hashed in one keccak256_many call) and kept with them.
+const V3P_RE = 40;
+const V3P_RB = 327680;            // V3P_CCAP * V3P_RE
+const V3P_MS = 256;               // a leaf node to hash
+const V3P_HMB = 2097152;           // V3P_CCAP * V3P_MS
+const V3P_HKB = 65536;             // V3P_CCAP words
+var v3p_lref: [u8; 327680];
+var v3p_msg: [u8; 2097152];
+var v3p_ks: [u8; 65536];
+var v3p_kl: [u8; 65536];
+var v3p_kd: [u8; 65536];
 
 // In a forked worker: its reader slot held (once), so the pages and layers
 // of its view stay. The inline engine reads the node's own view.
@@ -76,9 +120,354 @@ fn v3p_hold() -> u64 {
     return 0;
 }
 
+// Kept leaf i (masked: callers keep i below V3P_CCAP).
+@span(return, V2_LR) fn v3p_cp(i: u64) -> u64 {
+    return mpt_sl(bufaddr(v3p_cbuf), V3P_CB, (i & (V3P_CCAP - 1)) * V2_LR, V2_LR);
+}
+
+// Leaf l's key against key's, on their first d nibbles: 0 below, 1 equal,
+// 2 above.
+@span(l, 32, key, 32) fn v3p_pcmp(l: u64, key: u64, d: u64) -> u64 {
+    let c = pf_lcpn(l, key);
+    if c >= d || c >= 64 {
+        return 1;
+    }
+    if pf_nib(l, c) < pf_nib(key, c) {
+        return 0;
+    }
+    return 2;
+}
+
+// The first kept leaf whose first d nibbles are at least key's (sel 0), or
+// above them (sel 1).
+@span(key, 32) fn v3p_cbound(key: u64, d: u64, sel: u64) -> u64 {
+    let lo = 0;
+    let hi = v3p_cn;
+    let it = 0;
+    while lo < hi && hi <= V3P_CCAP && it < 64 fuel 64 {
+        it = it + 1;
+        let mid = wadd(lo, wsub(hi, lo) / 2);
+        let c = v3p_pcmp(v3p_cp(mid), key, d);
+        if c == 0 || (c == 1 && sel == 1) {
+            lo = wadd(mid, 1);
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+// Below a trie's bucket depth D (0: a trie without buckets), in a forked
+// worker: the leaves under the first d nibbles of key, as the range
+// [v3p_clo, v3p_chi) of the kept leaves (read first when the kept ones are
+// not every leaf under a prefix of key's of at most d nibbles), their count;
+// V3P_MISS when the question is not below D, this process keeps none
+// (inline, v3p_pmode bit 0) or the leaves to keep are more than V3P_CCAP.
+// What is read is every leaf under key's first max(D, d - 1) nibbles (at
+// most 15): a reveal's 16 questions at depth d share those, so the first
+// write under a bucket reads the bucket once, and a later one elsewhere in
+// it reads only its part.
+@span(owner, 32, key, 32) fn v3p_cread(st: u64, owner: u64, key: u64, d: u64) -> u64 {
+    if (v3p_pmode & 1) != 0 || r3_isw != 1 || r3_inline == 1 {
+        return V3P_MISS;
+    }
+    let t = 0;
+    if st == 1 {
+        t = v2_trie_find(owner);
+    }
+    let dt = 0;
+    if t != V2_NONE {
+        dt = v2_tr_d(v2_trp(t));
+    }
+    if dt > V2_DMAX || d <= dt || d > 64 {
+        return V3P_MISS;
+    }
+    let hit = 0;
+    if v3p_cv == 1 && v3p_cst == st && v3p_cl <= d && v3p_cl <= 15 && v3p_cpre == v3p_pre(key, v3p_cl) && v2_eq32(bufaddr(v3p_cown), owner) == 1 {
+        hit = 1;
+    }
+    if hit == 0 {
+        v3p_cv = 0;
+        let cl = d - 1;
+        if cl < dt {
+            cl = dt;
+        }
+        if cl > 15 {
+            cl = 15;
+        }
+        let b = v3p_pre(key, cl);
+        if t != V2_NONE && dt >= 1 && v2_s_cnt(v2_sp(t, dt, v3p_pre(key, dt))) > 16 * V3P_CCAP {
+            return V3P_MISS;
+        }
+        let x = V2Idx.Fs;
+        if st == 0 {
+            x = V2Idx.Fa;
+        }
+        let n = v2_read_leaves(x, owner, v2_lo8(b, cl), v2_hi8(b, cl), 0);
+        v3p_n_lv = wadd(v3p_n_lv, 1);
+        if n > V3P_CCAP {
+            return V3P_MISS;
+        }
+        let i = 0;
+        while i < n && i < V3P_CCAP fuel V3P_CCAP {
+            rlp_copy_from(v3p_cp(i), V2_LR, 0, v2_lrp(0, i), V2_LR, 0, V2_LR);
+            v3p_rok[i] = 0;
+            i = i + 1;
+        }
+        v3p_cn = n;
+        v3p_cst = st;
+        v3p_cl = cl;
+        v3p_cpre = b;
+        v2_cp32(bufaddr(v3p_cown), owner);
+        v3p_cv = 1;
+        v3p_n_fill = wadd(v3p_n_fill, 1);
+    } else {
+        v3p_n_hit = wadd(v3p_n_hit, 1);
+    }
+    let lo = v3p_cbound(key, d, 0);
+    let hi = v3p_cbound(key, d, 1);
+    if hi < lo {
+        return V3P_MISS;
+    }
+    v3p_clo = lo;
+    v3p_chi = hi;
+    return hi - lo;
+}
+
+// v3p_cread's leaves into v2's leaf array 0: their count.
+fn v3p_ccopy() -> u64 {
+    let m = 0;
+    let j = v3p_clo;
+    while j < v3p_chi && j < V3P_CCAP && m < V3P_CCAP fuel V3P_CCAP {
+        rlp_copy_from(v2_lrp(0, m), V2_LR, 0, v3p_cp(j), V2_LR, 0, V2_LR);
+        m = m + 1;
+        j = j + 1;
+    }
+    return m;
+}
+
+@span(return, V3P_RE) fn v3p_rp(i: u64) -> u64 {
+    return mpt_sl(bufaddr(v3p_lref), V3P_RB, (i & (V3P_CCAP - 1)) * V3P_RE, V3P_RE);
+}
+
+@trusted("keccak256_many over v3p_ks, v3p_kl and v3p_kd (V3P_CCAP words each), whose first cnt <= V3P_CCAP words v3p_crefs set: messages inside v3p_msg, 32-byte digests inside v3p_lref") fn v3p_khash(cnt: u64) -> u64 {
+    if cnt > V3P_CCAP {
+        return 1;
+    }
+    keccak256_many(cnt, bufaddr(v3p_ks), bufaddr(v3p_kl), bufaddr(v3p_kd));
+    return 0;
+}
+
+// Leaf lr's node at depth d (< 64), as store/v2_root.tl's v2r_leaf_msg
+// writes it, into message slot i: its offset in the slot in the low 32
+// bits and its length above (0 when it cannot: the caller answers as
+// before).
+@span(lr, V2_LR) fn v3p_leaf_msg(lr: u64, d: u64, i: u64) -> u64 {
+    if d > 63 || i >= V3P_CCAP {
+        return 0;
+    }
+    let vl = pf_r64(lr, V2_LR, 32);
+    if vl > V2_VMAX {
+        return 0;
+    }
+    let m = mpt_sl(bufaddr(v3p_msg), V3P_HMB, i * V3P_MS, V3P_MS);
+    let n = 64 - d;
+    let hl = n / 2 + 1;
+    let o = 3;
+    if hl > 1 {
+        store8(m + o, 0x80 + hl);
+        o = o + 1;
+    }
+    let kb = d / 2;
+    if d % 2 == 1 {
+        store8(m + o, 0x30 | (load8(lr + kb) & 15));
+        kb = kb + 1;
+    } else {
+        store8(m + o, 0x20);
+    }
+    o = o + 1;
+    while kb < 32 && o < 40 fuel 32 {
+        store8(m + o, load8(lr + kb));
+        o = o + 1;
+        kb = kb + 1;
+    }
+    if vl == 1 && load8(lr + 40) < 0x80 {
+        store8(m + o, load8(lr + 40));
+        o = o + 1;
+    } else {
+        if vl < 56 {
+            store8(m + o, 0x80 + vl);
+            o = o + 1;
+        } else {
+            store8(m + o, 0xb8);
+            store8(m + o + 1, vl);
+            o = o + 2;
+        }
+        let q = 0;
+        while q < vl && o < 250 fuel 152 {
+            store8(m + o, load8(lr + 40 + q));
+            o = o + 1;
+            q = q + 1;
+        }
+    }
+    if o > 255 || o < 4 {
+        return 0;
+    }
+    let pl = o - 3;
+    let s = 2;
+    if pl < 56 {
+        store8(m + 2, 0xc0 + pl);
+    } else {
+        store8(m + 1, 0xf8);
+        store8(m + 2, pl);
+        s = 1;
+    }
+    return s | ((o - s) << 32);
+}
+
+// The references of kept leaves [lo, hi) that have none yet: leaf i hangs
+// at depth 1 + its longest common prefix with a neighbour (the kept leaves
+// are every leaf under their prefix, and a leaf outside it shares fewer
+// nibbles with any of them), its node inline under 32 bytes, else hashed
+// with the others at once. 0, or 1 when one cannot be made here (the
+// caller answers as before).
+fn v3p_crefs(lo: u64, hi: u64) -> u64 {
+    let n = v3p_cn;
+    if n < 2 || n > V3P_CCAP || hi > n {
+        return 1;
+    }
+    let k = 0;
+    let q0 = V3P_CCAP;
+    let i = lo;
+    while i < hi && i < V3P_CCAP fuel V3P_CCAP {
+        if v3p_rok[i] == 0 {
+            let l = v3p_cp(i);
+            let c = 0;
+            if i > 0 {
+                c = pf_lcpn(v3p_cp(i - 1), l);
+            }
+            if i + 1 < n {
+                let c2 = pf_lcpn(l, v3p_cp(i + 1));
+                if c2 > c {
+                    c = c2;
+                }
+            }
+            if c >= 63 {
+                return 1;
+            }
+            let e = v3p_leaf_msg(l, c + 1, i);
+            let at = e & 0xFFFFFFFF;
+            let ln = e >> 32;
+            if at > 2 || ln > 253 || ln < 2 {
+                return 1;
+            }
+            let msg = mpt_sl(bufaddr(v3p_msg), V3P_HMB, i * V3P_MS + at, ln);
+            let rp = v3p_rp(i);
+            if ln < 32 {
+                store8(rp, ln);
+                rlp_copy_from(rp, V3P_RE, 1, msg, ln, 0, ln);
+            } else {
+                store8(rp, 33);
+                store8(rp + 1, 0xa0);
+                if k >= V3P_CCAP {
+                    return 1;
+                }
+                if q0 == V3P_CCAP {
+                    q0 = i;
+                }
+                store64(mpt_sl(bufaddr(v3p_ks), V3P_HKB, 8 * k, 8), msg);
+                store64(mpt_sl(bufaddr(v3p_kl), V3P_HKB, 8 * k, 8), ln);
+                store64(mpt_sl(bufaddr(v3p_kd), V3P_HKB, 8 * k, 8), rp + 2);
+                k = k + 1;
+            }
+            v3p_rok[i] = 1;
+        }
+        i = i + 1;
+    }
+    if k > 0 {
+        if v3p_khash(k) != 0 {
+            return 1;
+        }
+        if v3p_canary == 6 && q0 < V3P_CCAP {
+            // tests: a hashed leaf reference off by a bit
+            let rq = v3p_rp(q0);
+            pf_w8(rq, V3P_RE, 5, pf_r8(rq, V3P_RE, 5) ^ 1);
+        }
+    }
+    return 0;
+}
+
+// The summary of kept leaves [lo, hi) (two or more, every leaf under their
+// first d nibbles) at depth d, as store/v2.tl's v2_build makes it from the
+// same leaves, with each single leaf's reference from v3p_crefs: 0, or 1
+// when the leaves are not such (the caller answers as before).
+@rec(66) @span(out, V2_SE) fn v3p_build(r: u64, lo: u64, hi: u64, d: u64, out: u64) -> u64 {
+    pf_zero(out, V2_SE);
+    if r == 0 || hi <= lo || hi - lo < 2 || hi > v3p_cn {
+        return 1;
+    }
+    let l0 = v3p_cp(lo);
+    let lcp = pf_lcpn(l0, v3p_cp(hi - 1));
+    if lcp >= 63 || lcp < d {
+        return 1;
+    }
+    let pn = 0;
+    let i = lo;
+    let c = 0;
+    while c < 16 fuel 16 {
+        let j = i;
+        while j < hi && pf_nib(v3p_cp(j), lcp) == c fuel V3P_CCAP {
+            j = j + 1;
+        }
+        let cr = v2_cr(lcp);
+        if j == i {
+            store8(cr, 0x80);
+            pn = v2_pay_add(lcp, pn, cr, 1);
+        } else if wsub(j, i) == 1 {
+            let rp = v3p_rp(i);
+            let rl = load8(rp);
+            if rl > 33 || rl == 0 {
+                return 1;
+            }
+            rlp_copy_from(cr, 33, 0, rp, V3P_RE, 1, rl);
+            pn = v2_pay_add(lcp, pn, cr, rl);
+        } else {
+            let cs = v2_bs(lcp + 1);
+            if v3p_build(r - 1, i, j, lcp + 1, cs) != 0 {
+                return 1;
+            }
+            let rl2 = v2_sref(cs, lcp + 1, cr, 0);
+            pn = v2_pay_add(lcp, pn, cr, rl2);
+        }
+        i = j;
+        c = c + 1;
+    }
+    let cr2 = v2_cr(lcp);
+    store8(cr2, 0x80);
+    pn = v2_pay_add(lcp, pn, cr2, 1);
+    v2_branch_hash(lcp, pn, out);
+    v2_cp32(mpt_sl(out, V2_SE, 32, 32), l0);
+    store8(out + 64, V2Kind.Node);
+    store8(out + 65, lcp);
+    store8(out + 66, 1);
+    pf_w32(out, V2_SE, 68, wsub(hi, lo) & 0xFFFFFFFF);
+    return 0;
+}
+
 // The leaves under the first d nibbles of key into v2's leaf array 0: their
 // count (also v3p_n, remembered for r3p_leaves).
 @span(owner, 32, key, 32) fn v3p_read(st: u64, owner: u64, key: u64, d: u64) -> u64 {
+    let nc0 = v3p_cread(st, owner, key, d);
+    if nc0 != V3P_MISS {
+        let nc = v3p_ccopy();
+        v3p_n = nc;
+        v3p_ok = 1;
+        v3p_qst = st;
+        v3p_qd = d;
+        v2_cp32(bufaddr(v3p_qown), owner);
+        v2_cp32(bufaddr(v3p_qkey), key);
+        return nc;
+    }
     let x = V2Idx.Fs;
     if st == 0 {
         x = V2Idx.Fa;
@@ -147,6 +536,27 @@ fn v3p_hold() -> u64 {
 
 // The answer from the leaves under the prefix.
 @span(owner, 32, key, 32, out, R3_SB) fn v3p_from_leaves(st: u64, owner: u64, key: u64, d: u64, out: u64) -> u64 {
+    if (v3p_pmode & 2) == 0 {
+        // below a bucket this worker keeps: the answer from its leaves and
+        // their references, nothing copied
+        let nc = v3p_cread(st, owner, key, d);
+        if nc != V3P_MISS {
+            v3p_ok = 0;
+            if nc == 0 {
+                return R3Sum.Empty;
+            }
+            if nc == 1 {
+                return v3p_leaf_out(v3p_cp(v3p_clo), out);
+            }
+            if v3p_crefs(v3p_clo, v3p_chi) == 0 {
+                let sb = bufaddr(v3p_sum);
+                if v3p_build(66, v3p_clo, v3p_chi, d, sb) == 0 {
+                    v3p_n_build = wadd(v3p_n_build, 1);
+                    return v3p_node_out(mpt_sl(sb, V2_SE, 32, 32), v2_s_lcp(sb), mpt_sl(sb, V2_SE, 0, 32), out);
+                }
+            }
+        }
+    }
     let n = v3p_read(st, owner, key, d);
     if n == 0 {
         return R3Sum.Empty;
@@ -154,10 +564,11 @@ fn v3p_hold() -> u64 {
     if n == 1 {
         return v3p_leaf_out(v2_lrp(0, 0), out);
     }
-    if n <= R3_LVCAP {
+    if n <= R3_LVCAP && (v3p_pmode & 2) != 0 {
         return R3Sum.Leaves;
     }
-    // too many to list: their branch, built here
+    // their branch, built here (r3 keeps one node for them: a stub, or no
+    // node at all when it is a lazy child)
     v3p_ok = 0;
     let s = bufaddr(v3p_sum);
     v2_build(66, 0, 0, n, d, s);
@@ -314,7 +725,8 @@ fn v3p_hold() -> u64 {
 }
 
 // Counters of this process: 0 summaries answered, 1 leaf reads, 2 leaves
-// listed, 3 branches built from leaves.
+// listed, 3 branches built from leaves, 4 buckets kept (v3p_cread), 5
+// questions the kept bucket answered.
 @total fn v3p_stat(i: u64) -> u64 {
     if i == 0 {
         return v3p_n_sum;
@@ -324,6 +736,12 @@ fn v3p_hold() -> u64 {
     }
     if i == 2 {
         return v3p_n_leaves;
+    }
+    if i == 4 {
+        return v3p_n_fill;
+    }
+    if i == 5 {
+        return v3p_n_hit;
     }
     return v3p_n_build;
 }

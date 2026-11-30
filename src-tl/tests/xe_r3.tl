@@ -6,7 +6,7 @@
 //
 // Random blocks over 40 addresses and 256 raw slots (64 of them ground so
 // their hashed slots share the first three nibbles: deep branches under one
-// nibble, one kid class): slot writes (new values, zero deletes,
+// nibble): slot writes (new values, zero deletes,
 // same-value writes), new accounts with their first slots, account changes
 // (nonce, balance, cc), deleted accounts, some re-created in the same block
 // with new storage. Each key's final value of the block goes into xe's
@@ -29,16 +29,17 @@
 // seed (src-tl/tests/xe_r3.run compares them with one file): the blocks,
 // the writes, the roots that matched and a hash of every root. CANARY 15
 // (r3_config: a worker drops its last entry of each WSR) must fail. In
-// MODE 0 about half the slot entries carry their trie nibble in word 0
-// (XS_W_NIB_SHIFT, nibble + 1; the rest none, routed by kid & 15), set here
-// before each post (xr_carry) from a hash of the entry's index, so the
-// draws stay MODE 1's. CANARY 40 (this test's, not r3's): block 3's first
-// carried nibble is wrong, which r3 must stop with R3Err.Ws.
+// MODE 0 every slot entry carries its trie nibble in word 0
+// (XS_W_NIB_SHIFT, nibble + 1), put there by the emitter (xw_put, the
+// shards' xw_se_set) from the sealed key table: checked here before each
+// post (xr_carry, fail 13), and no entry left uncarried. CANARY 40 (this
+// test's, not r3's): block 3's first entry of the half picked by a hash
+// of its index gets a wrong nibble, which r3 must stop with R3_E_WS.
 
 const XR_NA = 40;
 const XR_NS = 256;
 const XR_NK = 10240;      // XR_NA * XR_NS
-const XR_KCAP = 131072;   // 8192 kids a class: the ground slots' class holds 64 x 40 keys
+const XR_KCAP = 131072;   // kids: every key (10240 slots, 40 accounts) with room
 const XR_WCAP = 65536;
 const XR_SLCAP = 4096;
 const XR_LMAX = 8192;     // a block's slot entries at most
@@ -480,8 +481,10 @@ fn xr_shard(s: u64, q: u64) -> u64 {
     return 0;
 }
 
-// Slot entries [a, b) of block n: about half carry their hashed slot's
-// first nibble (+ 1, at XS_W_NIB_SHIFT), picked by a hash of the index.
+// Slot entries [a, b) of block n: each carries its hashed slot's first
+// nibble (+ 1, at XS_W_NIB_SHIFT) from its emitter (fail 13 otherwise);
+// CANARY 40 replaces block 3's first one of the half a hash of the index
+// picks with a wrong one.
 fn xr_carry(n: u64, a: u64, b: u64) -> u64 {
     let i = a;
     let j = 0;
@@ -489,13 +492,16 @@ fn xr_carry(n: u64, a: u64, b: u64) -> u64 {
         j = j + 1;
         let e = xw_ent(i);
         let kk = load64(e);
-        if ((kk >> 32) & 255) == XsKind.Slot && (wmul(i, 11400714819323198485) >> 63) == 1 {
+        if ((kk >> 32) & 255) == XsKind.Slot {
             let nb = (load8(xk_hslot(kk & 4294967295)) >> 4) + 1;
-            if xr_badnib == 1 && n == 3 {
+            if (kk >> XS_W_NIB_SHIFT) != nb {
+                xr_fail(13, n, i);
+            }
+            if xr_badnib == 1 && n == 3 && (wmul(i, 11400714819323198485) >> 63) == 1 {
                 nb = nb % 16 + 1;
                 xr_badnib = 0;
+                store64(e, (kk & 1099511627775) | (nb << XS_W_NIB_SHIFT));
             }
-            store64(e, kk | (nb << XS_W_NIB_SHIFT));
         }
         i = wadd(i, 1);
     }

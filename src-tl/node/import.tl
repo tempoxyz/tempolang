@@ -6450,6 +6450,9 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     if imp_build == 1 && imp_b_defer == 0 && imp_px_on == 0 && imp_rq_on == 0 && imp_wm_cur == 0 && imp_wm_pend == 0 && imp_wb_tx == 0 {
         xok = 1;                 // the plain build: xe may run admitted transactions
     }
+    if imp_build == 0 && imp_px_on == 0 && imp_rq_on == 0 && imp_wm_cur == 0 && imp_wm_pend == 0 && imp_wb_tx == 0 {
+        xok = 2;                 // the plain verify branch: a peer's block's leading hot run (TL_XE_VERIFY, src-tl/xe/xe_x3v.tl)
+    }
     let kk = xe_block_begin(pool_v(txs), n, env, xok);   // the receipt's index (k less the skipped), after xe's hot segment's (TL_XE=3)
     let seen_sys = 0;
     let ran = 0;
@@ -6461,7 +6464,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         }
         lt0 = imp_px_clkc();
     }
-    k = 0;
+    k = xe_hot_skip();           // the block's leading transactions xe wrote already (verifying through xe; 0 elsewhere)
     let it = 0;
     while k < n && it < IMP_MAX_TX fuel IMP_MAX_TX {
         it = it + 1;
@@ -6580,7 +6583,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
             return e;
         }
         if imp_keep == 1 {
-            imp_keep_tx(wadd(k, xe_hot_base()));
+            imp_keep_tx(wsub(wadd(k, xe_hot_base()), xe_hot_skip()));
         }
         kk = wadd(kk, 1);
         k = k + 1;

@@ -35,6 +35,11 @@ cmp -s "$out/cttbad.txt" "$here/cttbad.expected" || { diff "$out/cttbad.txt" "$h
 # the killed ones clean
 "$out/ctx86" tests/crypto/ctlint/ctsbad.files > "$out/ctsbad.txt" 2>&1 && { echo "cttaint: ctsbad passed"; exit 1; }
 cmp -s "$out/ctsbad.txt" "$here/ctsbad.expected" || { diff "$out/ctsbad.txt" "$here/ctsbad.expected"; echo "cttaint: FAIL (ctsbad)"; exit 1; }
+# the @slots regions' planted reads (a read before the overwrite, one slot
+# or limb of a region overwritten, one if arm only, a region's part): each
+# caught, the regions overwritten through slot parameters clean
+"$out/ctx86" tests/crypto/ctlint/ctslot.files > "$out/ctslot.txt" 2>&1 && { echo "cttaint: ctslot passed"; exit 1; }
+cmp -s "$out/ctslot.txt" "$here/ctslot.expected" || { diff "$out/ctslot.txt" "$here/ctslot.expected"; echo "cttaint: FAIL (ctslot)"; exit 1; }
 nx=0 tn=0 ts=0 tx=0 te=0 tr=0 tu=0
 # one program's summary line into the totals
 tally() {
@@ -97,7 +102,7 @@ EOF
   done
 fi
 echo "ctx86: x86bad caught (4 planted); $nx programs' ct_ code branches only to the trap and loop exits, 0 unattributed jumps in the $n19 of crypto_ctx86.run"
-echo "cttaint: cttbad caught (10 planted), ctsbad (5 planted); $nx programs ($n19 of crypto_ctx86.run, the node's validator, validator_xe and follower): $tn functions handle a secret, $ts proven constant time at source, $tx at x86, $((te + tr)) escapes (declassify + trusted + reset)"
+echo "cttaint: cttbad caught (10 planted), ctsbad (5 planted), ctslot (5 planted); $nx programs ($n19 of crypto_ctx86.run, the node's validator, validator_xe and follower): $tn functions handle a secret, $ts proven constant time at source, $tx at x86, $((te + tr)) escapes (declassify + trusted + reset)"
 # the ratchet (docs/ARCHITECTURE.md): the functions the declared secrets
 # reach in these programs, every one proven at source and at x86
 want=$(sed -n 's/^Ratchet: constant time >= \([0-9]*\) secret-handling functions.*/\1/p' "$root/docs/ARCHITECTURE.md")

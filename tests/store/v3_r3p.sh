@@ -55,12 +55,18 @@ while [ "$s" -le "$SEEDS" ]; do
         one "file R=$r seed $s bucket $b" "$T/file" $s 20 "$BLOCKS" $b $r "$T/state.v2" 0
         one "file R=$r seed $s bucket $b restarts" "$T/file" $s 20 "$BLOCKS" $b $r "$T/state.v2" $(( s % 5 + 3 ))
     done
+    # the provider as before its kept buckets (v3p_pmode 3: no bucket kept,
+    # the leaves themselves below a bucket) and with each part alone
+    for o in 1 2 3; do
+        one "file R=2 seed $s bucket 4 provider off $o" "$T/file" $s 20 "$BLOCKS" 4 2 "$T/state.v2" 0 0 0 $o
+    done
     s=$((s + 1))
 done
 echo "$LAST"
 # canary 1 (a wrong NODE hash) inline and forked; canary 2 (no reader
-# epoch) with forked workers over a file
-for c in "1 sim 0 0" "1 file 2 F" "2 file 2 F"; do
+# epoch) and 6 (a kept leaf's hashed reference off by a bit) with forked
+# workers over a file
+for c in "1 sim 0 0" "1 file 2 F" "2 file 2 F" "6 file 2 F"; do
     set -- $c
     caught=0
     s=1
