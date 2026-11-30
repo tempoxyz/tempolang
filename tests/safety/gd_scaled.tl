@@ -19,19 +19,19 @@
 
 var buf: [u8; 512];
 
-@total fn halt() -> u64 {
+@halts("stops the process") fn halt() -> ! {
     exit(7);
     return 0;
 }
 
-@total @span(p, n) fn r64(p: u64, n: u64, i: u64) -> u64 {
+@halts("stops the process") @span(p, n) fn r64(p: u64, n: u64, i: u64) -> u64 {
     if i > n || n - i < 8 {
         return halt();
     }
     return load64(p + i);
 }
 
-@total @span(p, n) fn w64(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("stops the process") @span(p, n) fn w64(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i > n || n - i < 8 {
         return halt();
     }
