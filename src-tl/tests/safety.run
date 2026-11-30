@@ -373,6 +373,20 @@ check0 < tests/safety/ok_span_global.tl => tests/safety/ok_span_global.report
 !1 check0 < tests/safety/reject_span_cap_madvise.tl => tests/safety/reject_span_cap_madvise.report
 build0 < tests/safety/ok_span_global_cap.tl
 check0 < tests/safety/ok_span_global_cap.tl => tests/safety/ok_span_global_cap.report
+!1 build0 < tests/safety/reject_span_global_halt_live.tl => tests/safety/reject_span_global_halt_live.out
+!1 check0 < tests/safety/reject_span_global_halt_live.tl => tests/safety/reject_span_global_halt_live.report
+!1 build0 < tests/safety/reject_span_global_fold_past.tl => tests/safety/reject_span_global_fold_past.out
+!1 check0 < tests/safety/reject_span_global_fold_past.tl => tests/safety/reject_span_global_fold_past.report
+!1 build0 < tests/safety/reject_span_global_decl_short.tl => tests/safety/reject_span_global_decl_short.out
+!1 check0 < tests/safety/reject_span_global_decl_short.tl => tests/safety/reject_span_global_decl_short.report
+!1 build0 < tests/safety/reject_span_global_decl_trusted.tl => tests/safety/reject_span_global_decl_trusted.out
+!1 check0 < tests/safety/reject_span_global_decl_trusted.tl => tests/safety/reject_span_global_decl_trusted.report
+!1 build0 < tests/safety/reject_span_global_decl_zero.tl => tests/safety/reject_span_global_decl_zero.out
+!1 check0 < tests/safety/reject_span_global_decl_zero.tl => tests/safety/reject_span_global_decl_zero.report
+build0 < tests/safety/ok_span_global_fold.tl
+check0 < tests/safety/ok_span_global_fold.tl => tests/safety/ok_span_global_fold.report
+build0 < tests/safety/ok_span_global_decl.tl
+check0 < tests/safety/ok_span_global_decl.tl => tests/safety/ok_span_global_decl.report
 # Word spans checked: under @span(p, n * K) the word p + i * K' (K' <= K)
 # with i < n is inside, and a getter's @span(return, n * K) keeps K at the
 # call; a word past the scale, i <= n, or a 4n-byte getter result given to
@@ -774,6 +788,12 @@ check0 < tests/safety/pv_taint_global.tl => tests/safety/pv_taint_global.report
 build0 sums < tests/safety/pv_taint_global.tl => tests/safety/pv_taint_global.sums
 check0 < tests/safety/pv_taint_global_free.tl => tests/safety/pv_taint_global_free.report
 build0 sums < tests/safety/pv_taint_global_free.tl => tests/safety/pv_taint_global_free.sums
+check0 < tests/safety/pv_taint_global_per.tl => tests/safety/pv_taint_global_per.report
+build0 sums < tests/safety/pv_taint_global_per.tl => tests/safety/pv_taint_global_per.sums
+check0 < tests/safety/pv_taint_global_copy.tl => tests/safety/pv_taint_global_copy.report
+build0 sums < tests/safety/pv_taint_global_copy.tl => tests/safety/pv_taint_global_copy.sums
+check0 < tests/safety/pv_taint_global_decl.tl => tests/safety/pv_taint_global_decl.report
+build0 sums < tests/safety/pv_taint_global_decl.tl => tests/safety/pv_taint_global_decl.sums
 check0 < tests/safety/pv_taint_ret.tl => tests/safety/pv_taint_ret.report
 build0 sums < tests/safety/pv_taint_ret.tl => tests/safety/pv_taint_ret.sums
 # A function still marked keeps the wider rules' marks at its callees

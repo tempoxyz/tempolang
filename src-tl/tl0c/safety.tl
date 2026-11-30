@@ -472,6 +472,27 @@ var sf_pvta: [u8; SF_FN];
 var sf_pvua: [u8; SF_FN];
 var sf_pvga: [u8; SF_FN];
 var sf_pvgf: [u8; SF_FN];
+// Rule 5 per span global (sf_pv_taint): the uses of a span global's span,
+// (function, global), and the assignments that may store a region resting
+// on some function's facts, (function, global, kind, j): kind 1 "g =
+// F(...)" (j F's index), kind 2 a declared span global's store proven by
+// the storing function's own facts (rg_gstore), kind 3 "g = h;" (j h's
+// symbol). A global is unsound once one of its assignments may be
+// (sf_gun), and only the functions that used that global's span are
+// marked. Past either list's capacity the rule falls back to one flag for
+// every span global (sf_pgov), as before.
+const SF_PGN = 131072;
+const SF_PAN = 32768;
+var sf_pgu_f: [u64; SF_PGN];
+var sf_pgu_g: [u64; SF_PGN];
+var sf_npgu: u64;
+var sf_pa_f: [u64; SF_PAN];
+var sf_pa_g: [u64; SF_PAN];
+var sf_pa_k: [u64; SF_PAN];
+var sf_pa_j: [u64; SF_PAN];
+var sf_npa: u64;
+var sf_pgov: u64;
+var sf_gun: [u8; SYM_CAP];
 var sf_pvrg: [u8; MAX_TOK];
 var sf_npvr: u64;
 var sf_npvc: u64;
@@ -956,6 +977,10 @@ fn sf_attrs() -> u64 {
         if want == S_FN && sf_pa == 0 && sf_prf == 0 && sf_pon == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && sf_proot == 0 && rg_pspan == 0 && sf_psl == 0 && bg_n == bg_p0 && ic_pending() == 0 && (gn_want(j) != 0 || tn_want(j) != 0) {
             want = sf_tv(j);
         }
+        // @span(K) alone may come before a var (tl0c/region.tl rg_gspans).
+        if want == S_FN && rg_pspan != 0 && sf_pa == 0 && sf_pon == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && sf_proot == 0 && sf_psl == 0 && bg_n == bg_p0 && ic_pending() == 0 && es_pe == 0 && es_pm == 0 && sf_pc2 == 0 && sf_iskw(j, S_VAR) {
+            want = S_VAR;
+        }
         // @slots alone may also come before a const (tl0c/own.tl).
         let lone = sf_psl != 0 && sf_pa == 0 && sf_prf == 0 && sf_pon == 0 && rg_pspan == 0 && sf_proot == 0 && cy_pn == 0 && sf_pr == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && bg_n == bg_p0 && ic_pending() == 0 && es_pe == 0 && es_pm == 0;
         if !(sf_tk(j) == TK_IDENT && sf_tv(j) == want) && !(lone && sf_iskw(j, S_CONST)) {
@@ -976,6 +1001,8 @@ fn sf_attrs() -> u64 {
     }
     sf_vrng[name] = sf_pr;
     sf_pr = 0;
+    rg_vsp[name] = rg_pspan;
+    rg_pspan = 0;
     cy_attr_var(name);
     dt_attr_var(name);
     mm_attr_var(name);
@@ -3904,11 +3931,40 @@ fn sf_alloc_report() -> u64 {
 }
 
 // A real walk of sf_cur used a span global's span.
-@total fn sf_pv_gs() -> u64 {
+@total fn sf_pv_gs(g: u64) -> u64 {
     if sf_quiet || sf_infer || sf_cur >= SF_FN {
         return 0;
     }
     sf_pvgs[sf_cur] = 1;
+    let n = sf_npgu;
+    if n > 0 && n <= SF_PGN {
+        if sf_pgu_f[n - 1] == sf_cur && sf_pgu_g[n - 1] == g {
+            return 0;
+        }
+    }
+    if n >= SF_PGN {
+        sf_pgov = 1;
+        return 0;
+    }
+    sf_pgu_f[n] = sf_cur;
+    sf_pgu_g[n] = g;
+    sf_npgu = n + 1;
+    return 0;
+}
+
+// An assignment of span global g that may store an unsound region (rule 5
+// per global, sf_pv_taint): function f, kind k, j (F's index or h's symbol).
+@total fn sf_pa_add(f: u64, g: u64, k: u64, j: u64) -> u64 {
+    let n = sf_npa;
+    if n >= SF_PAN {
+        sf_pgov = 1;
+        return 0;
+    }
+    sf_pa_f[n] = f;
+    sf_pa_g[n] = g;
+    sf_pa_k[n] = k;
+    sf_pa_j[n] = j;
+    sf_npa = n + 1;
     return 0;
 }
 
@@ -4234,7 +4290,19 @@ fn sf_pv_gsa() -> u64 {
                 }
                 if rg_gsp[s] != 0 && sf_fi[f] != 0 {
                     sf_pvga[i] = 1;
-                    sf_pvgf[sf_fn_of(f)] = 1;
+                    let j = sf_fn_of(f);
+                    sf_pvgf[j] = 1;
+                    sf_pa_add(i, s, 1, j);
+                }
+            }
+            if t > 0 && t + 3 < MAX_TOK && sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && !sf_iskw(t - 1, S_LET) && sf_tk(t + 2) == TK_IDENT && sf_isp(t + 3, P_SEMI) {
+                let s = sf_ts(t);
+                let h = sf_ts(t + 2);
+                if s >= SYM_CAP || h >= SYM_CAP {
+                    fail_at(1, 0);
+                }
+                if rg_gsp[s] != 0 && rg_gsp[h] != 0 {
+                    sf_pa_add(i, s, 3, h);
                 }
             }
             t = t + 1;
@@ -4291,9 +4359,43 @@ fn sf_pv_taint() -> u64 {
     let r = 0;
     while ch && r < SF_PV_ROUNDS fuel SF_PV_ROUNDS {
         ch = 0;
+        if sf_pgov == 0 && sf_npa <= SF_PAN && sf_npgu <= SF_PGN {
+            // rule 5 per span global
+            let a = 0;
+            while a < sf_npa fuel SF_PAN {
+                let f = sf_pa_f[a];
+                let g = sf_pa_g[a];
+                let k = sf_pa_k[a];
+                let j = sf_pa_j[a];
+                let un = 0;
+                if k == 1 && f < SF_FN && j < SF_FN {
+                    un = sf_pvtr[f] != 0 || sf_pvta[j] != 0;
+                } else if k == 2 && f < SF_FN {
+                    un = sf_pvtr[f] != 0;
+                } else if k == 3 && j < SYM_CAP {
+                    un = sf_gun[j] != 0;
+                }
+                if un && g < SYM_CAP && sf_gun[g] == 0 {
+                    sf_gun[g] = 1;
+                    ch = 1;
+                }
+                a = a + 1;
+            }
+            let u = 0;
+            while u < sf_npgu fuel SF_PGN {
+                let f = sf_pgu_f[u];
+                let g = sf_pgu_g[u];
+                if f < SF_FN && g < SYM_CAP && sf_gun[g] != 0 && sf_pvta[f] == 0 {
+                    sf_pvta[f] = 1;
+                    sf_pvtr[f] = 1;
+                    ch = 1;
+                }
+                u = u + 1;
+            }
+        }
         i = 0;
         while i < n_fl fuel SF_FN {
-            if gs == 0 && ((sf_pvga[i] && sf_pvtr[i]) || (sf_pvgf[i] && sf_pvta[i])) {
+            if gs == 0 && sf_pgov != 0 && ((sf_pvga[i] && sf_pvtr[i]) || (sf_pvgf[i] && sf_pvta[i])) {
                 gs = 1;
                 ch = 1;
             }
@@ -6623,7 +6725,13 @@ fn sf_call(n: u64) -> u64 {
             sf_cy_keep(cm);
         }
         sf_raw(line);
-    } else if n == S_READ || n == S_WRITE || n == S_ARGV || n == S_MPROTECT || n == S_ARENA || n == S_MMAP || n == S_ARENA_RESERVE {
+    } else if n == S_ARENA || n == S_MMAP {
+        // An allocation intrinsic: its contract is the bytes asked for,
+        // fresh, mapped and below 2^47, or a halt when the arena or the
+        // address space is exhausted (fail-stop, never a wrong address),
+        // so the site is proven by the contract, as exit's is.
+        sf_sitek(1, line, 12);
+    } else if n == S_READ || n == S_WRITE || n == S_ARGV || n == S_MPROTECT || n == S_ARENA_RESERVE {
         sf_sitek((n == S_READ || n == S_WRITE) && na == 4 && sf_rw_ok(rwb, base, rwx), line, 12);
     }
     // Word facts (tl0c/ensures.tl).
@@ -6647,7 +6755,8 @@ fn sf_call(n: u64) -> u64 {
     if n == S_SYSCALL6 {
         rg_mmt = 0;
     }
-    if n == S_ARENA {
+    if n == S_ARENA || n == S_MMAP {
+        // arena_alloc(n) and mmap(n): n fresh bytes (or a halt)
         if base >= SF_ARGS {
             fail_at(1, 0);
         }
@@ -7253,7 +7362,9 @@ fn sf_stmt() -> u64 {
             if s0 >= MAX_TOK {
                 fail_at(1, 0);
             }
-            rg_return(tok_line[s0], sf_dvx);
+            // a return after a statement that leaves (sf_dead) is never
+            // reached: it proves nothing and needs nothing
+            rg_return(tok_line[s0], sf_dvx, sf_dead);
             if sf_dvx == 0 && sf_dead == 0 {
                 sf_cretr = 1;
             }
@@ -7380,6 +7491,9 @@ fn sf_stmt() -> u64 {
             } else {
                 sf_viol(71, line);
             }
+        }
+        if k == SFK_NAME && tv != SF_NONE {
+            rg_gstore(tv, line, sf_cadd(eqt, 1));
         }
         if gs != SF_NONE {
             let lo = sf_rlo;
