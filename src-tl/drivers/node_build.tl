@@ -1285,7 +1285,7 @@ fn nbk_fill(k: u64) -> u64 {
 }
 
 // The sealer process: never returns.
-fn nbk_sealer(bms: u64, ts0: u64) -> u64 {
+@grant(build) fn nbk_sealer(bms: u64, ts0: u64) -> u64 {
     imp_pdeath(nbk_ppid);               // PR_SET_PDEATHSIG, SIGKILL
     let h = nbs_m();
     imp_b_defer = 0;

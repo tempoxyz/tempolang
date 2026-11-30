@@ -2680,7 +2680,7 @@ var pr_rt_n: u64;
 // transaction that does not import and, after the deadline, the rest:
 // 0 with pr_sel the transactions that executed and the roots in pr_*,
 // else the import code.
-@run(report) @after(pr_fee_own) @grant(decode) @roots(report) fn pr_build(ts: u64, view: u64) -> u64 {
+@run(report) @after(pr_fee_own) @effect(build) @grant(decode) @roots(report) fn pr_build(ts: u64, view: u64) -> u64 {
     pr_skipped = 0;
     let len = pr_block(ts, view, bufaddr(pr_zero), bufaddr(pr_eroot), bufaddr(pr_eroot), bufaddr(pr_zero), 0);
     let e = vt_decode(pr_buf, len);
@@ -2796,7 +2796,7 @@ var pr_rt_n: u64;
 // The fallback: executes the block of pr_sel in build mode until it
 // imports, leaving out each transaction that does not, each time executing
 // again. 0 with the roots in pr_*, else the import code (the state rewound).
-@after(pr_fee_own) @grant(decode) fn pr_build_retry(ts: u64, view: u64, n: u64) -> u64 {
+@after(pr_fee_own) @effect(build) @grant(decode) fn pr_build_retry(ts: u64, view: u64, n: u64) -> u64 {
     let tries = 0;
     while tries < PR_FUEL fuel PR_FUEL {
         let e = pr_root(ts, view);
@@ -2858,7 +2858,7 @@ var pr_rt_n: u64;
 // the full state, the open block becomes its overlay), and vt_node_verify
 // of it checks the consensus context only. Else it is verified as a
 // peer's.
-@after(pr_fee_own) @grant(decode) @span(parent, 32, out, 32) fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
+@after(pr_fee_own) @effect(build) @grant(decode) @span(parent, 32, out, 32) fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
     let len = pr_block(ts, view, bufaddr(pr_sr), bufaddr(pr_txroot), bufaddr(pr_rr), bufaddr(pr_bl), pr_gas);
     if pr_skipped == 0 && vt_self_check == 0 && vt_decode(pr_buf, len) == 0 {
         let hdr = fld(0, 0);
@@ -2909,7 +2909,7 @@ var pr_rt_n: u64;
 }
 
 // pr_seal, its time added to PR_G_SEAL.
-@after(pr_fee_own) @span(parent, 32, out, 32) fn pr_seal_t(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
+@after(pr_fee_own) @effect(build) @span(parent, 32, out, 32) fn pr_seal_t(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
     let t = imp_now_us();
     let v = pr_seal(parent, ts, view, out);
     pr_stg[PR_G_SEAL] = wadd(pr_stg[PR_G_SEAL], wsub(imp_now_us(), t));
@@ -3032,7 +3032,13 @@ fn pr_lead_first(ts_ms: u64) -> u64 {
 // selection pr_begin makes (a Selected, 0 when it failed) is executed and
 // sealed by pr_end exactly once, and only once checked non-zero, so no
 // build seals a failed or previous selection, and none is left half done.
-// val_glue adds its wrappers as the same steps.
+// val_glue adds its wrappers as the same steps. The execution and the seal
+// themselves (pr_build, pr_build_retry, pr_seal, pr_seal_t) are
+// @effect(build): granted to the steps that take a Selected (pr_end,
+// pipe.tl pp_xbuild), the pipeline's provisional seal (pp_xseal, from a
+// BlockPipe Executed) and the offline builder's pipelined executor and
+// sealer (pr_pipe_build, node_build's nbk_sealer), which execute a
+// selection made elsewhere, so no other path executes or seals a block.
 session Build {
     -> Selected by pr_begin;
     Selected -> by pr_end;
@@ -3213,7 +3219,7 @@ fn pr_dk_fix() -> u64 {
 // mempool slots' bytes and senders, pr_hs 1) built on parent and sealed as
 // pr_end seals its selection, without selecting. 1 with the digest
 // at out, else 0 (vt_propose_code set).
-@span(parent, 32, out, 32) fn pr_pipe_build(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+@grant(build) @span(parent, 32, out, 32) fn pr_pipe_build(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vt_init();
     pr_init();
     pr_t0 = imp_now_ms();
@@ -3291,7 +3297,7 @@ fn pr_dk_fix() -> u64 {
 }
 
 // The second half: execute the selection, seal it (digest at out). 1, else 0.
-@after(pr_fee_own) @span(parent, 32, out, 32) fn pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 {
+@after(pr_fee_own) @grant(build) @span(parent, 32, out, 32) fn pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 {
     let ts = pr_b_ts;
     pb_open(view, ts); let e = pr_build(ts, view);   // TL_BP=1: its parts go out as it executes (node/pr_bp.tl)
     // A struck tx may have held back another at its nonce (a replacement):
