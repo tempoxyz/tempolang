@@ -102,6 +102,30 @@ copy-on-write after the startup forks. Ranked by expected faults per block:
 | copy-on-write of the leader's globals and arena after the startup forks (and after each r3 restart) | consensus | up to ~24.6k after the r3 fork | fork long-lived helpers before the leader warms state; DONTFORK per-block scratch | this lane |
 | the bump arena itself (arena_alloc: one 16 GiB private map, MADV_HUGEPAGE, never populated) | all | as used | prefault the used prefix before the forks | this lane |
 
+Waiting on a bench box A/B (none could be had: every m4-metal-large in
+FRA/FRA2 taken or out of stock), each built on main 685de82f with the
+xe and full validators building:
+
+- wip/static-alloc-prefault (8 commits): the RPC store's hash tables
+  (292 MiB), the resolver's 64 block slots (512 MiB) and the first 16 MiB
+  of each vt_rx entry populated before the forks and MADV_WIPEONFORK
+  (TL_RPC_POP_MIB=N also populates the ring's first N MiB); xe's ring and
+  expiries, x3's per-slot tables (shared) and the leader's per-proposal
+  scratch populated at xe_init, and admission's seam caches populated in
+  its own process. Hand fault counts (getrusage around each site, 4 KiB
+  pages, 14-17k-tx blocks): rpc_after_block 47,758 and 31,128 per block
+  before, 4,516 then 188 after; rv_store 894 and 1,259 before, 0 after;
+  vt_rx_save 1,314 and 1,803 before, 0 after; admission 1,171 faults over
+  a 34,500-tx burst before, 142 after; xe's ring and expiries 338 pages
+  first touched during the load before, none after. The audit's RPC ring
+  estimate was high: stored transfers are 407-421 B, not 557, and the
+  ring cannot shrink (load_sum.py reads every block of the phase back).
+- wip/static-alloc-pc-words (9 commits): gen0's program words and node
+  scratch, and the hand-written precompiles' fixed buffers, as static
+  arrays instead of first-use allocations: static_alloc 232 to 142 on
+  the base it was measured on, 20 fewer @trusted functions, text -21.6 KB
+  (the RW segment's memory size +330 MB of untouched BSS).
+
 ## Zero @trusted: the trusted base
 
 Goal: 0 @trusted functions and 0 @legacy files under src-tl. What stays
