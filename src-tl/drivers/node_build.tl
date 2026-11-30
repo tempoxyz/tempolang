@@ -45,9 +45,10 @@
 // seal, from propose.tl's per-stage timers) and vt_node_finalized (fin:
 // commit, the mempool drops what the block included). Prints one
 //   nb blk=<n> txs= gas= admit_us= post_us= prop_us= cls_us= lres_us=
-//      merge_us= exec_us= root_us= seal_us= fin_us= live= cap=
-//   (live: the mempool's entries after the block; cap: the selection's
-//   cap it was built with, propose.tl pr_selcap)
+//      merge_us= exec_us= root_us= seal_us= fin_us= live= pflt= fflt= cap=
+//   (live: the mempool's entries after the block; pflt, fflt: this
+//   process's minor faults in the proposal and in finalization; cap: the
+//   selection's cap it was built with, propose.tl pr_selcap)
 // line per block and a summary
 //   RESULT blocks= txs= gas= built= all_built= total_us= tx_per_s=
 //      mgas_per_s= admit_tx_s= select_tx_s= exec_tx_s= root_tx_s=
@@ -63,8 +64,8 @@
 // to pr_buf, so it is a span global of PR_CAP bytes (xe's XPP_CAP)
 var nb_blk: u64;
 var nb_blk_n: u64;
-const NB_WN = 512;
-var nb_w: [u8; NB_WN] = "admit_us post_us prop_us cls_us lres_us merge_us exec_us root_us seal_us fin_us live blocks txs gas built all_built total_us tx_per_s mgas_per_s admit_tx_s select_tx_s exec_tx_s root_tx_s seal_tx_s fin_tx_s prop_other_us p50_txs max_txs rcw_hit skip cut left wait_us fill_us dump_us e_wait_us s_wait_us apply_tx_s fill_tx_s dump_tx_s pipe s_busy_us sealer k_apply_tx_s k_root_tx_s k_rroot_tx_s k_txr_tx_s k_seal_tx_s k_fin_tx_s k_wait_us k_busy_us e_kwait_us k_slow k_retry k_bad k_reorg k_dead lwalk ";
+const NB_WN = 640;
+var nb_w: [u8; NB_WN] = "admit_us post_us prop_us cls_us lres_us merge_us exec_us root_us seal_us fin_us live blocks txs gas built all_built total_us tx_per_s mgas_per_s admit_tx_s select_tx_s exec_tx_s root_tx_s seal_tx_s fin_tx_s prop_other_us p50_txs max_txs rcw_hit skip cut left wait_us fill_us dump_us e_wait_us s_wait_us apply_tx_s fill_tx_s dump_tx_s pipe s_busy_us sealer k_apply_tx_s k_root_tx_s k_rroot_tx_s k_txr_tx_s k_seal_tx_s k_fin_tx_s k_wait_us k_busy_us e_kwait_us k_slow k_retry k_bad k_reorg k_dead lwalk pflt fflt ";
 var nb_clk: [u8; 16];       // clock_gettime's timespec
 var nb_e_nonce: [u8; 64];   // 8
 var nb_e_ts: u64;
@@ -266,6 +267,43 @@ fn nb_sat(a: u64, b: u64) -> u64 {
 }
 
 // " <word k of nb_w>=<v>".
+// This process's minor faults so far: field 10 (minflt) of /proc/self/stat
+// (sys.tl sys_read_file), for the nb line's pflt= and fflt= (the faults
+// in the proposal and in finalization).
+var nb_statp: [u8; 16] = "/proc/self/stat";
+var nb_statb: [u8; 1024];
+fn nb_minflt() -> u64 {
+    let n = sys_read_file(bufaddr(nb_statp), bufaddr(nb_statb), 1024);
+    if n > 1024 {
+        return 0;
+    }
+    let i = 0;
+    let at = 0;
+    while i < n fuel 1024 {
+        if nb_statb[i] == ')' {
+            at = i + 1;
+        }
+        i = i + 1;
+    }
+    let f = 0;
+    while at < n && f < 8 fuel 1024 {
+        if nb_statb[at] == ' ' {
+            f = f + 1;
+        }
+        at = at + 1;
+    }
+    let v = 0;
+    while at < n fuel 1024 {
+        let c = nb_statb[at];
+        if c < '0' || c > '9' {
+            break;
+        }
+        v = wadd(wmul(v, 10), c - '0');
+        at = at + 1;
+    }
+    return v;
+}
+
 fn nb_kw(k: u64, v: u64) -> u64 {
     put(' ');
     let i = 0;
@@ -2015,6 +2053,7 @@ fn main() -> u64 {
         }
         let tb = nb_us();
         rcw_dispatch();
+        let fc = nb_minflt();
         let tc = nb_us();
         if mp_live == 0 {
             break;
@@ -2043,6 +2082,7 @@ fn main() -> u64 {
         let pr = nb_propose(bh, num, ts, out);
         vt_extra_n = 0;
         let td = nb_us();
+        let fd = nb_minflt();
         let k = pr_nsel;
         let len = pr_p;
         if pr != 1 {
@@ -2072,9 +2112,11 @@ fn main() -> u64 {
             }
             put('\n');
         }
+        let fe = nb_minflt();
         let te = nb_us();
         vt_node_finalized(out, 0, num, 0, 0);
         let tf = nb_us();
+        let ff = nb_minflt();
         if mem_eq(bufaddr(vt_tip), out, 32) == 0 {
             bad = wadd(bad, 1);
         } else {
@@ -2124,6 +2166,8 @@ fn main() -> u64 {
             nb_kw(9, wsub(tf, te));
             nb_kw(10, mp_live);
             nb_usf(0, pr_us_exec);
+            nb_kw(58, wsub(fd, fc));
+            nb_kw(59, wsub(ff, fe));
             nb_kv('c', 'a', 'p', pr_selcap);
             if ins == 1 {
                 nb_ins_kv(pr_ins_exec);
