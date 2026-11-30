@@ -5,12 +5,15 @@
 # free pages (the free list at the forked merge's fork) and flipped the same
 # superblock, so the pages the new workers read were not the store's and
 # runs stopped with exit 73 (r3's root not the sealed one), 74 or 116.
-# d3x_r3_settle adopts a merge in flight first (v2m_poll(1)), then forks
+# d3x_r3_settle adopts a merge in flight first (d3x_mwait, which polls
+# v2m_poll(1), since f2860ab6), then forks
 # and adopts one of the layers left, as the stager's own merges are; the
-# edit puts back the in-line merge without the adoption.
+# edit puts back the in-line merge without the adoption. The race is timing-
+# dependent: on a loaded 5-core host it was caught in 3 of 4 runs (exit 116
+# on seed 1).
 class=out-of-order-state
 fix="W1 review of W2's r3 restart under the stager (never landed)"
 file=node/state_disk3_stx.tl
-edit='s/    d3x_rc\(v2m_poll\(1\), 9\);\n    if v2l_fcount\(\) != 0 \{\n        if v2wd_can_fork\(\) == 0 \{/    if v2l_fcount() != 0 {\n        if v2wd_can_fork() == 1 {/'
+edit='s/    let t0 = r3s_now\(\);\n    d3x_mwait\(\);\n    let t1 = r3s_now\(\);\n    let k = v2l_fcount\(\);\n    if v2l_fcount\(\) != 0 \{\n        if v2wd_can_fork\(\) == 0 \{/    let t0 = r3s_now();\n    let t1 = r3s_now();\n    let k = v2l_fcount();\n    if v2l_fcount() != 0 {\n        if v2wd_can_fork() == 1 {/'
 test='XREST_ONLY=1 bash tests/node/state_disk3/run.sh 1 300'
 want='FAIL stager restart R=2 TL_D3_MERGE_K=1'
