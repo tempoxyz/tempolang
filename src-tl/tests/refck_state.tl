@@ -21,7 +21,8 @@
 //     staged writes, kept layers, r3's rings)
 //   and these must equal rs_'s reads of the same position and rr_'s root
 //   of its state; first the head's reads lazily (ovl_home_lazy from where
-//   the step left the state, the same reads, then ovl_settle and
+//   the step left the state, the same reads, each slot first through
+//   bk_state_head_sload, which does not put the head back, then ovl_settle and
 //   state_root: node/state_full.tl's lazy head, which disk3 has not). Inside a block every op is a sub-step: after each, the
 //   same reads at the open block (and with flag 32 its root).
 //
@@ -67,7 +68,7 @@
 // env=: the process runs itself again with these variables first in its
 // environment (the backends read their knobs from /proc/self/environ).
 //
-// canary: 1..9 the backend's own (rk_engine_canary: a wrong backend);
+// canary: 1..10 the backend's own (rk_engine_canary: a wrong backend);
 // 101 abs reads overlays without positioning (a wrong abs), 102 and 103
 // the reference's (rs_canary 1, 2: a wrong reference that only reads, not
 // roots, see). Each must be rejected.
@@ -169,7 +170,7 @@ var rk_m_differs: [u8; 16] = " differs: ";
 var rk_m_engine: [u8; 16] = ": engine ";
 var rk_m_ref: [u8; 16] = " reference ";
 var rk_m_trail: [u8; 32] = "refck_state: trail:";
-var rk_m_names: [u8; 256] = "root|nonce|balance|code hash|exists|has_storage|commitment|code|slot|begin_block|ovl_seal|ovl_open|ovl_commit|ovl_drop|state_commit|write|revert|ovl_has|worker|";
+var rk_m_names: [u8; 256] = "root|nonce|balance|code hash|exists|has_storage|commitment|code|slot|begin_block|ovl_seal|ovl_open|ovl_commit|ovl_drop|state_commit|write|revert|ovl_has|worker|head_sload|";
 var rk_m_steps: [u8; 64] = "seal|abort|commit|drop|kcommit|";
 var rk_m_ops: [u8; 64] = "sstore|set_account|set_code|set_cc|destroy|checkpoint|revert|";
 
@@ -678,6 +679,31 @@ var rk_m_ops: [u8; 64] = "sstore|set_account|set_code|set_cc|destroy|checkpoint|
     return 0;
 }
 
+// The lazy head's slots through the backend's read of the committed head
+// alone (node/state_full.tl bk_state_head_sload: a slot an applied overlay
+// wrote read from that overlay's records, the head not put back), before
+// any read puts it back: each one it answers must be the reference's.
+@trusted("refinement checker: test-only driver code") fn rk_cmp_head() -> u64 {
+    let e = bufaddr(rk_e);
+    let s = bufaddr(rk_s);
+    let a = 0;
+    while a < rk_na fuel 9 {
+        let ad = rk_ad(a);
+        let sl = 0;
+        while sl < rk_ns fuel 4 {
+            if bk_state_head_sload(ad, rk_sl(sl), e + 96) == 1 {
+                rs_sload(ad, rk_sl(sl), s + 96);
+                if rk_eqn(e + 96, s + 96, 32) == 0 {
+                    rk_fail(19, a, sl, e + 96, s + 96, 32);
+                }
+            }
+            sl = sl + 1;
+        }
+        a = a + 1;
+    }
+    return 0;
+}
+
 // The relation on the whole state: the head and every sealed overlay.
 @trusted("refinement checker: test-only driver code") fn rk_check_all() -> u64 {
     rk_nchecks = wadd(rk_nchecks, 1);
@@ -689,6 +715,7 @@ var rk_m_ops: [u8; 64] = "sstore|set_account|set_code|set_cc|destroy|checkpoint|
     rk_where = 0;
     rk_ok(ovl_home_lazy(), 11);
     rs_ovl_home();
+    rk_cmp_head();
     rk_cmp_reads();
     rk_ok(ovl_settle(), 11);
     rk_cmp_root();

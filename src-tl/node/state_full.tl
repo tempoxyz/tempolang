@@ -105,6 +105,8 @@ var sf_open_par: u64;
 var sf_hb: [u8; 32];          // the committed head's digest
 var sf_set_key: u64;          // capture set: record pointers
 var sf_set_ep: u64;           // capture set: epoch of each cell
+var sf_set_ri: u64;           // capture set: an ovl_seal cell's record, its offset in the overlay + 1 (0: none kept, the same before and after; sf_lz_head_s)
+var sf_set_lq: u64;           // the cell sf_set_add filled last (its byte offset in each mapping)
 // The capture set is two buffers of SF_SET cells, the second at cell
 // SF_SET of each mapping, taken in turn by each new epoch (sf_set_epoch):
 // the one before the current epoch's stays whole, so the lazy head's
@@ -163,6 +165,7 @@ unitless bk_home_due "a 0/1 switch: the head's state is lazy, not a count";
 var sf_n_lazy: u64;           // lazy homes that left records applied (stats)
 var sf_n_settle: u64;         // of the reads while lazy, those that positioned the head
 var sf_n_lzskip: u64;         // and those whose key no lazy record holds
+var sf_n_lzhead: u64;         // reads of the head's value answered from the lazy records (bk_state_head_sload)
 
 // Record i of the pool; past SF_POOL halts (92) like the filing that fills it.
 @halts("unreviewed") @span(return, SF_REC) fn sf_rec(i: u64) -> u64 {
@@ -197,6 +200,8 @@ var sf_n_lzskip: u64;         // and those whose key no lazy record holds
     nd_pool_note(sf_set_key, SF_SET2_B, ND_P_SF_SET_KEY);
     sf_set_ep = nd_mmap(SF_SET2_B);
     nd_pool_note(sf_set_ep, SF_SET2_B, ND_P_SF_SET_EP);
+    sf_set_ri = nd_mmap(SF_SET2_B);
+    nd_pool_note(sf_set_ri, SF_SET2_B, ND_P_SF_SET_RI);
     sf_sb_ov[0] = SF_NONE;
     sf_sb_ov[1] = SF_NONE;
     // only the committer's bk_state_commit and ovl_seal touch the capture
@@ -204,6 +209,7 @@ var sf_n_lzskip: u64;         // and those whose key no lazy record holds
     // writable (no copy-on-write fault per random cell)
     mm_fork_add(sf_set_key, SF_SET2_B);
     mm_fork_add(sf_set_ep, SF_SET2_B);
+    mm_fork_add(sf_set_ri, SF_SET2_B);
     sf_gen = 1;
     sf_ready = 1;
     return 0;
@@ -609,6 +615,7 @@ fn sf_set_add(e: u64) -> u64 {
         if load64(sf_set_ep + q) != sf_epoch {
             store64(sf_set_ep + q, sf_epoch);
             store64(sf_set_key + q, e);
+            sf_set_lq = q;
             return 1;
         }
         if load64(sf_set_key + q) == e {
@@ -647,6 +654,7 @@ fn sf_set_add(e: u64) -> u64 {
         let jr = st_jent(j);
         let e = load64(jr + 8);
         if sf_set_add(e) == 1 {
+            let pn = sf_pn;
             // sf_rec halts (92) past the pool
             let r = sf_rec(sf_pn);
             let kind = load64(jr);
@@ -674,6 +682,14 @@ fn sf_set_add(e: u64) -> u64 {
                 if st_eq(r + 32, r + 144, 32) == 0 {
                     sf_pn = wadd(sf_pn, 1);
                 }
+            }
+            // the cell names the record kept for e (sf_lz_head_s), 0 none
+            let ri = 0;
+            if sf_pn != pn {
+                ri = wadd(wsub(pn, rs), 1);
+            }
+            if sf_set_ri != 0 {
+                store64(sf_set_ri + (sf_set_lq & (SF_SET2_B - 8)), ri);
             }
         }
         j = j + 1;
@@ -1103,6 +1119,121 @@ fn sf_lz_clean(e: u64) -> u64 {
         }
     }
     return ovl_settle();
+}
+
+// Buffer b's cell holding record pointer e in its newest epoch
+// (sf_set_has's probe, read only): its byte offset + 8, 0 when e is not
+// there, 1 when the probe cannot tell (a full probe, or no capture set).
+@pre(b < SF_SETS) fn sf_set_at(b: u64, e: u64) -> u64 {
+    if sf_set_key == 0 || sf_set_ep == 0 {
+        return 1;
+    }
+    let m = sf_sb_m[b] & (SF_SET - 1);
+    let ep = sf_sb_ep[b];
+    let c = SF_SET * b;
+    let h = (wmul(e >> 3, 0x9E3779B97F4A7C15) >> 40) & m;
+    let n = 0;
+    while n <= m fuel SF_SET {
+        let q = 8 * ((c + h) & (SF_SET2 - 1));
+        if load64(sf_set_ep + q) != ep {
+            return 0;
+        }
+        if load64(sf_set_key + q) == e {
+            return q + 8;
+        }
+        h = (h + 1) & m;
+        n = n + 1;
+    }
+    return 1;
+}
+
+// The record an ovl_seal cell (byte offset q) names: its offset in the
+// overlay + 1, 0 none.
+fn sf_set_rk(q: u64) -> u64 {
+    if sf_set_ri == 0 {
+        return 0;
+    }
+    return load64(sf_set_ri + (q & (SF_SET2_B - 8)));
+}
+
+// The committed head's value of slot record e while the head is lazy,
+// from the applied overlays' records instead of putting the head back:
+// the lowest overlay on sf_path that changed e kept a record of it whose
+// side before is the head's value (sf_path[0]'s parent is the head, and
+// every overlay below it left e as the head had it). 2 with that value in
+// out32; 1 when no applied overlay changed e (the table holds the head's
+// value); 0 when it cannot tell (an overlay's capture set is no longer
+// whole, as sf_lz_clean, or a cell names no slot record of e).
+@span(out32, 32) fn sf_lz_head_s(e: u64, out32: u64) -> u64 {
+    if sf_depth > SF_SETS || sf_set_key == 0 || sf_set_ep == 0 || sf_set_ri == 0 {
+        return 0;
+    }
+    let d = 0;
+    while d < sf_depth && d < SF_SETS fuel SF_SETS {
+        let o = sf_path[d];
+        let b = 0;
+        if sf_sb_ov[0] != o || sf_ov_ep[o] == 0 || sf_sb_ep[0] != sf_ov_ep[o] {
+            b = 1;
+            if sf_sb_ov[1] != o || sf_ov_ep[o] == 0 || sf_sb_ep[1] != sf_ov_ep[o] {
+                return 0;
+            }
+        }
+        let q = sf_set_at(b, e);
+        if q == 1 {
+            return 0;
+        }
+        if q >= 8 {
+            let k = sf_set_rk(q - 8);
+            if k != 0 {
+                if k > sf_ov_rn[o] {
+                    return 0;
+                }
+                let r = sf_rec(wadd(sf_ov_rs[o], k - 1));
+                if load64(r) != 2 || load64(r + 8) != e {
+                    return 0;
+                }
+                if tsf_peek() == 1 {
+                    st_cp32(out32, r + 144);
+                } else {
+                    st_cp32(out32, r + 32);
+                }
+                return 2;
+            }
+        }
+        d = d + 1;
+    }
+    return 1;
+}
+
+// For a reader of the committed head alone (xe's balance refresh,
+// xe/xe_seam_node.tl xsn_bal_read_k), state_sload's value without putting
+// the head back: while the head is lazy and an applied overlay wrote the
+// slot (where bk_state_home_s would position it), the head's value from
+// that overlay's record (sf_lz_head_s) into out32. 1 when answered; 0 when
+// the caller reads it with state_sload (the head is not lazy, the slot has
+// no record, no lazy record holds it, or sf_lz_head_s cannot tell).
+@span(addr20, 20, slot32, 32, out32, 32) fn bk_state_head_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
+    if sf_lazy == 0 || tsf_lazy() == 1 || st_fetch != 0 {
+        return 0;
+    }
+    let a = st_aget(addr20);
+    if a == 0 {
+        return 0;
+    }
+    let s = st_sget(st_ar(a), slot32);
+    if s == 0 || sf_lz_clean(s) == 1 {
+        return 0;
+    }
+    let v = sf_lz_head_s(s, out32);
+    if v == 0 {
+        return 0;
+    }
+    st_want = 0;
+    if v == 1 {
+        st_cp32(out32, st_sr(s) + ST_S_VAL);
+    }
+    sf_n_lzhead = wadd(sf_n_lzhead, 1);
+    return 1;
 }
 
 // ---- history ----

@@ -4,7 +4,9 @@
 // into a node: the first line marks it test-only (scripts/testonly.sh).
 //   sf_canary  set by the driver: 1 a seal loses a record; 2 a drop leaves
 //              the dropped writes applied; 3 a read of the lazy head never
-//              puts it back; 4 a lazy read tests only the top overlay
+//              puts it back; 4 a lazy read tests only the top overlay;
+//              5 a read of the head through the lazy records takes the
+//              side after (sf_lz_head_s)
 @trusted("test-only canaries: the overlay bugs the state_full drivers set");
 
 var sf_canary: u64;
@@ -32,6 +34,13 @@ fn tsf_lazy() -> u64 {
 
 fn tsf_top() -> u64 {
     if sf_canary == 4 {
+        return 1;
+    }
+    return 0;
+}
+
+fn tsf_peek() -> u64 {
+    if sf_canary == 5 {
         return 1;
     }
     return 0;

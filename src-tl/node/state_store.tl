@@ -1489,6 +1489,7 @@ fn ovl_home_lazy() -> u64 { return IfRes.Ok; }
 var bk_home_due: u64;              // node/state_full.tl's lazy head: never here
 @total @span(addr20, 20) fn bk_state_home_a(addr20: u64, whole: u64) -> u64 { return 0; }
 @total @span(addr20, 20, slot32, 32) fn bk_state_home_s(addr20: u64, slot32: u64) -> u64 { return 0; }
+@total @span(addr20, 20, slot32, 32, out32, 32) fn bk_state_head_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { return 0; }
 fn ovl_head(d32: u64) -> u64 { return IfRes.Ok; }
 fn ovl_open(d32: u64) -> u64 { return IfRes.Invalid; }
 fn ovl_seal(d32: u64) -> u64 { return IfRes.Invalid; }

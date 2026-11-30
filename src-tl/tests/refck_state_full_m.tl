@@ -35,7 +35,9 @@ var rkf_b: [u8; 64];
 // record; a drop leaves the dropped writes applied), 3..7 store/state.tl's
 // st_canary 1..5 (4: a destroy keeps the storage), 8 sf_canary 3 (a read
 // of the lazy head never puts it back), 9 sf_canary 4 (a read of the lazy
-// head tests only the top overlay's records, not the one below it).
+// head tests only the top overlay's records, not the one below it), 10
+// sf_canary 5 (a read of the head through the lazy records takes their
+// side after: bk_state_head_sload).
 @trusted("refinement checker: test-only driver code") fn rk_engine_canary(c: u64) -> u64 {
     if c == 1 || c == 2 {
         sf_canary = c;
@@ -45,6 +47,8 @@ var rkf_b: [u8; 64];
         sf_canary = 3;
     } else if c == 9 {
         sf_canary = 4;
+    } else if c == 10 {
+        sf_canary = 5;
     }
     return 0;
 }
