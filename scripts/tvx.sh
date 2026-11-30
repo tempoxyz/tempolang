@@ -61,6 +61,10 @@ OUT="${TL_TVX_OUT:-target/tvx}"
 case $OUT in /*) ;; *) OUT=$ROOT/$OUT ;; esac
 JOBS="${JOBS:-2}"
 MUTANTS="${MUTANTS:-50}"
+# loop-path-mismatch skips (check.tl's 307: the sides part outside the loop
+# proof, an unexplained mismatch never counted as validated) allowed per
+# validator: the count when loops landed; it only falls
+MISMATCH_MAX="${MISMATCH_MAX:-7}"
 S=src-tl
 mkdir -p "$OUT/in" "$OUT/res" "$OUT/bin" "$OUT/mut" "$OUT/tmp"
 
@@ -187,6 +191,9 @@ for v in $VARS; do
     set -- $sm
     tv=$((tv + $1)); tn=$((tn + $2)); ts=$((ts + $3)); ta=$((ta + $4)); tk=$((tk + $5)); tf=$((tf + $6)); tp=$((tp + $7))
     echo "$v: $(grep '^tvx: [0-9]*/[0-9]* functions validated' "$r" | tail -n 1 | sed 's/^tvx: //')"
+    mm=$(grep -c '^tvx: [A-Za-z0-9_]* skip loop-path-mismatch' "$r")
+    echo "$v: $mm loop-path-mismatch skips (at most $MISMATCH_MAX): $(sed -n 's/^tvx: \([A-Za-z0-9_]*\) skip loop-path-mismatch.*/\1/p' "$r" | tr '\n' ' ')"
+    if [ "$mm" -gt "$MISMATCH_MAX" ]; then bad=$((bad + 1)); echo "FAIL $v: $mm loop-path-mismatch skips, more than $MISMATCH_MAX"; fi
     if [ "$6" != 0 ] || [ "$code" != 0 ]; then
         bad=$((bad + 1)); echo "FAIL $v: $6 functions fail validation (exit $code; $r)"
         grep '^tvx: .* FAIL' "$r" | head -n 20 | sed 's/^/  /'

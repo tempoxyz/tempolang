@@ -1,4 +1,4 @@
-// tvx: sum skip
+// tvx: sum ok
 // tvx: main ok
 // A loop: outside tvx's first fragment (loops are validated by induction
 // in the next one).

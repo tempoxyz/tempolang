@@ -407,8 +407,9 @@ fn tvc_fn(i: u64) -> u64 {
     tvc_full = 0;
     tvc_assumed = 0;
     tvc_paths = 0;
-    // a path skipped as 304 or 305 below: the rest are still checked, so
-    // a definite failure on another path is reported, not skipped
+    // a path skipped as 304, 305, 306 or 307 below: the rest are still
+    // checked, so a definite failure on another path is reported, not
+    // skipped
     let pend = 0;
     let q = 0;
     while q < TVC_MAXP fuel TVC_MAXP {
@@ -439,25 +440,25 @@ fn tvc_fn(i: u64) -> u64 {
                 // past a loop head (tvx/loop.tl): a check x86 has no test
                 // for (a u8 store's or an index's, which gen dropped on its
                 // own bound facts), as 304
-                tvc_why = 304;
-                return 1;
-            }
-            if (tvc_ok[1] == TVO_LFAIL && tvc_ov[1] == 4) || (v == TVF_EFF && tvl_nact != 0 && tvc_ok[0] != TVO_LOOP) {
+                if pend == 0 {
+                    pend = 304;
+                }
+            } else if (tvc_ok[1] == TVO_LFAIL && tvc_ov[1] == 4) || (v == TVF_EFF && tvl_nact != 0 && tvc_ok[0] != TVO_LOOP) {
                 // the sides part outside the loop proof: before x86 reached
                 // a loop the source reached (v1 never judged such a path:
                 // it stopped at the while), or in effects on a path that
                 // left its loops; reported for diagnosis, not a proof of a
                 // miscompile
-                tvc_why = 307;
-                return 1;
-            }
-            if tvl_soft != 0 {
+                if pend == 0 {
+                    pend = 307;
+                }
+            } else if tvl_soft != 0 {
                 // the loop invariant was a guess (tvx/loop.tl): a failure
                 // to prove, not a miscompile shown
-                tvc_why = 306;
-                return 1;
-            }
-            if tvc_ok[1] == TVO_TRAP && tvs_tglob != 0 && tvc_ok[0] != TVO_TRAP {
+                if pend == 0 {
+                    pend = 306;
+                }
+            } else if tvc_ok[1] == TVO_TRAP && tvs_tglob != 0 && tvc_ok[0] != TVO_TRAP {
                 // a body check on a value read from memory, which x86
                 // passes on the checker's bounds of stored values (infer.tl
                 // var and array bounds) that tvx does not import yet

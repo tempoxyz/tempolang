@@ -32,6 +32,7 @@ tvx/term.tl
 tvx/path.tl
 tvx/x86s.tl
 tvx/src.tl
+tvx/loop.tl
 tvx/check.tl
 tvx/intr.tl
 tvx/eq.tl
