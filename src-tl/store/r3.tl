@@ -195,7 +195,7 @@ enum R3Rec {
     Stop,
     Warm,                // owner @16: reveal its storage trie ahead (r3_warm)
     Wsr,                 // off @8 | n @16 | mark @24: entries [off, off + n) of the attached write set (r3_wsr)
-    Evict,               // close e @8 | next close nb @16 | idle closes k @24 | view @32 (r3_evict)
+    Evict,               // close e @8 | next close nb @16 | idle closes k @24 | view @32 | depth d @40 (r3_evict)
     Prof,                // close nb @8 (r3_prof)
 }
 
@@ -292,6 +292,8 @@ const R3_C_GONE = 736;
 const R3_C_FOOT = 744;    // the worker's pool footprint in units (r3_foot), as of its last close (r3_wstat 23)
 const R3_C_EVN = 752;     // storage tries this worker evicted (r3_wstat 24)
 const R3_C_EVF = 760;     // evictions the provider's view refused (r3_wstat 25)
+const R3_C_EVS = 768;     // subtrees inside tries this worker made stubs (r3_wstat 26)
+const R3_C_EVU = 776;     // the units they freed (r3_wstat 27)
 var r3_remote: u64;       // producer: 1 while its workers are another process's children
 var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 
@@ -714,8 +716,9 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 
 // A branch's last-write close (the epoch r3_cur of the last block that
 // wrote below it): its node's last word (a 3..6-unit branch's references
-// end before it), set by r3_mark on every write's path and by r3_new for a
-// branch a write made; 0 for one revealed and never written since. Every
+// end before it), set by r3_mark on every write's path and when a write
+// makes a branch (r3_new, r3_new_branch2: a split's); 0 for one revealed
+// from the provider and never written since. Every
 // write below a branch marks it, so it is also the subtree's last write.
 @total fn r3_blw_at(id: u64) -> u64 {
     let u = r3_units(id);
@@ -815,6 +818,8 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
     let id = r3_alloc(3);
     r3_s(id, 0, R3Kind.Branch | 256 | R3_H_RP | (R3_NONE << 16) | (3 << 12));
     r3_nk[R3Kind.Branch] = wadd(r3_nk[R3Kind.Branch], 1);
+    // made by a write: written now (its last-write close, r3_blw_at)
+    r3_s(id, 47, r3_cur);
     r3_kset(id);
     r3_hset(id, 24, 255, b);
     r3_setchild(id, x, cx);
@@ -3995,6 +4000,7 @@ var r3_nevf: u64;             // evictions the provider refused
     let nb = pf_r64(bufaddr(r3_rec), 256, 16);
     let k = pf_r64(bufaddr(r3_rec), 256, 24);
     let view = pf_r64(bufaddr(r3_rec), 256, 32);
+    let dd = pf_r64(bufaddr(r3_rec), 256, 40);
     // the walkers started on records ahead hold nodes this may free
     let s = 0;
     while s < R3_LA fuel 16 {
@@ -4032,7 +4038,7 @@ var r3_nevf: u64;             // evictions the provider refused
         j = j + 1;
     }
     if n == 0 {
-        return 0;
+        return r3_evict_sub(lim, dd);
     }
     // marked, so one pass over the bucket map finds their cells
     let m = 0;
@@ -4064,6 +4070,118 @@ var r3_nevf: u64;             // evictions the provider refused
     }
     r3_nev = wadd(r3_nev, n);
     r3_shw(1024 * (r3_w & 15) + R3_C_EVN, r3_nev);
+    return r3_evict_sub(lim, dd);
+}
+
+// ---- eviction inside a trie: cold subtrees made stubs ----
+// In every storage trie this worker holds, each branch at nibble depth d or
+// more that is clean (hashed: no dirty bit, no dirty children, no repack
+// pending), whose subtree was not written since epoch lim (its last-write
+// close, r3_blw_at, is lim or older; 0, revealed and never written, is
+// older than any) and whose reference is made, is made a stub in place: its
+// header's depth, reference length and rdepth, its sample key and its own
+// reference kept (what a stub from the provider holds), the subtree freed.
+// The parent's packed reference to it is unchanged. The next walk that
+// reaches it reveals it from the provider's view (r3_reveal), which holds
+// it as of its last write (the caller's contract: the view holds every
+// block up to the close of lim). Not below a candidate: candidates are
+// disjoint. Canary 25: the last-write close is ignored, so a subtree
+// written after the view's close is made a stub and comes back stale.
+const R3_ESCAP = 1048576;
+var r3_esn: [u64; 1048576];   // candidates: the branch
+var r3_esl: [u64; 1048576];   // and the pool word that holds it
+var r3_nevs: u64;             // subtrees made stubs
+var r3_nevu: u64;             // units they freed
+
+@halts("unreviewed") fn r3_evict_sub(lim: u64, d: u64) -> u64 {
+    if d == 0 || d > 63 {
+        return 0;
+    }
+    let nc = 0;
+    let j = 0;
+    while j < R3_DCAP && nc < R3_ESCAP fuel 2097152 {
+        let rb = r3_dir[j];
+        if rb >= 16 && rb < R3_PU - 16 {
+            // a DFS from its slots: (node, the word holding it)
+            let sp = 0;
+            let i = 0;
+            while i < 16 fuel 16 {
+                let ch = r3_child(rb, i);
+                if ch >= 16 && ch < R3_PU - 16 && sp < R3_SCAP {
+                    r3_stn[sp] = ch;
+                    r3_std[sp] = wadd(wadd(rb << 4, R3_W_KID), i);
+                    sp = sp + 1;
+                }
+                i = i + 1;
+            }
+            let it = 0;
+            while sp > 0 && sp <= R3_SCAP && nc < R3_ESCAP && it < 1099511627776 fuel 1099511627776 {
+                it = it + 1;
+                sp = sp - 1;
+                let n = r3_stn[sp];
+                let loc = r3_std[sp];
+                if r3_kind(n) == R3Kind.Branch {
+                    let take = 0;
+                    let h = r3_g(n, 0);
+                    let b = (h >> 24) & 255;
+                    let rl = (h >> 32) & 255;
+                    if b >= d && (h & 768) == 0 && r3_g(n, R3_W_MASK) == 0 && rl >= 1 && rl <= 33 {
+                        let wi = r3_blw_at(n);
+                        let lw = 0;
+                        if wi != 0 {
+                            lw = r3_g(n, wi);
+                        }
+                        if lw <= lim || r3_canary == 25 {
+                            take = 1;
+                        }
+                    }
+                    if take == 1 {
+                        r3_esn[nc] = n;
+                        r3_esl[nc] = loc;
+                        nc = nc + 1;
+                    } else {
+                        let c = 0;
+                        while c < 16 fuel 16 {
+                            let x = r3_child(n, c);
+                            if x >= 16 && x < R3_PU - 16 && sp < R3_SCAP - 1 {
+                                r3_stn[sp] = x;
+                                r3_std[sp] = wadd(wadd(n << 4, R3_W_KID), c);
+                                sp = sp + 1;
+                            }
+                            c = c + 1;
+                        }
+                    }
+                }
+            }
+        }
+        j = j + 1;
+    }
+    let m = 0;
+    let fu = 0;
+    while m < nc && m < R3_ESCAP fuel 1048576 {
+        let n = r3_esn[m];
+        let loc = r3_esl[m];
+        if r3_wget(loc) == n {
+            let u0 = r3_live;
+            let s = r3_new(R3Kind.Stub);
+            let w = 1;
+            while w < 10 fuel 9 {
+                r3_s(s, w, r3_g(n, w));
+                w = w + 1;
+            }
+            r3_hset(s, 16, 255, r3_rdepth(n));
+            r3_hset(s, 24, 255, r3_b(n));
+            r3_hset(s, 32, 255, r3_rlen(n));
+            r3_wset(loc, s);
+            r3_free_tree(n);
+            fu = wadd(fu, wsub(u0, r3_live));
+        }
+        m = m + 1;
+    }
+    r3_nevs = wadd(r3_nevs, nc);
+    r3_nevu = wadd(r3_nevu, fu);
+    r3_shw(1024 * (r3_w & 15) + R3_C_EVS, r3_nevs);
+    r3_shw(1024 * (r3_w & 15) + R3_C_EVU, r3_nevu);
     return 0;
 }
 
@@ -5988,7 +6106,7 @@ var r3_ahset: u64;
 // of the next close (e < nb). The caller's contract: the view holds every
 // block up to close e on the path r3 stands on, so an owner untouched since
 // then reads back as r3 holds it.
-@total fn r3_evict(p: R3Prod, e: R3Close, nb: R3Close, k: u64, view: u64) -> u64 {
+@total fn r3_evict(p: R3Prod, e: R3Close, nb: R3Close, k: u64, view: u64, d: u64) -> u64 {
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let at = r3_slot_at(w);
@@ -5998,6 +6116,7 @@ var r3_ahset: u64;
         pf_w64(sh, R3_SHB, at + 16, nb);
         pf_w64(sh, R3_SHB, at + 24, k);
         pf_w64(sh, R3_SHB, at + 32, view);
+        pf_w64(sh, R3_SHB, at + 40, d);
         r3_publish(w, 1);
         w = w + 1;
     }
@@ -6435,7 +6554,7 @@ var r3_stat_every: u64;
 // its live nodes by kind at the last close (leaves, branches, stubs, long
 // leaves, root blocks), k 22 its lazy children.
 @total fn r3_wstat(w: u64, k: u64) -> u64 {
-    if w >= R3_WMAX || k > 25 {
+    if w >= R3_WMAX || k > 27 {
         return 0;
     }
     if k == 23 {
@@ -6446,6 +6565,12 @@ var r3_stat_every: u64;
     }
     if k == 25 {
         return r3_shr(1024 * w + R3_C_EVF);
+    }
+    if k == 26 {
+        return r3_shr(1024 * w + R3_C_EVS);
+    }
+    if k == 27 {
+        return r3_shr(1024 * w + R3_C_EVU);
     }
     if k > 16 {
         return r3_shr(1024 * w + 576 + ((k - 16) << 3));

@@ -399,7 +399,9 @@ xrest_one() { # tag env...
 # TL_D3_R3_EVALL=1 (at every generation the stager publishes) and merges
 # after every block (TL_D3_MERGE_K=1), so each worker moves its view to the
 # newest generation and frees the storage tries untouched since the close of
-# the block its pages hold, many times a run: at 1, 2 and 4 workers every
+# the block its pages hold, and (TL_D3_R3_EVD=2) makes stubs of cold clean
+# subtrees at nibble depth 2 or more inside the tries it keeps, many times
+# a run: at 1, 2 and 4 workers every
 # G, E, R and C line alike, evictions asked, tries freed and none refused.
 # Canary TL_D3_R3_EVCAN=1 (the newest close named instead of the
 # generation's) must be caught. EVICT_ONLY=1: only these.
@@ -410,13 +412,13 @@ evict_one() { # tag env...
   rx=0
   env TL_D3_R3=1 TL_D3_STX=1 TL_D3_R3_EVICT=1 TL_D3_R3_EVALL=1 TL_D3_MERGE_K=1 "$@" "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
   el=$(grep '^state_disk3: r3 evictions ' "$W/x.out" | tail -1 || :)
-  en=$(echo "$el" | awk '{print $4}'); et=$(echo "$el" | awk '{print $6}'); ef=$(echo "$el" | awk '{print $8}')
+  en=$(echo "$el" | awk '{print $4}'); et=$(echo "$el" | awk '{print $6}'); ef=$(echo "$el" | awk '{print $8}'); es=$(echo "$el" | awk '{print $10}')
 }
 evict_runs() {
   for R in 1 2 4; do
     for s in 1 2; do
-      evict_one "stager eviction R=$R" TL_D3_R3_W=$R
-      if [ "$rx" = 0 ] && [ "${en:-0}" -ge 1 ] && [ "${et:-0}" -ge 1 ] && [ "${ef:-1}" = 0 ]; then cmp_runs "stager eviction R=$R seed $s ($en evictions, $et tries freed)" "$W/f.out" "$W/x.out"
+      evict_one "stager eviction R=$R" TL_D3_R3_W=$R TL_D3_R3_EVD=2
+      if [ "$rx" = 0 ] && [ "${en:-0}" -ge 1 ] && [ "${et:-0}" -ge 1 ] && [ "${es:-0}" -ge 1 ] && [ "${ef:-1}" = 0 ]; then cmp_runs "stager eviction R=$R seed $s ($en evictions, $et tries and $es subtrees freed)" "$W/f.out" "$W/x.out"
       else bad "stager eviction R=$R seed $s: exit $rx evictions ${en:-none} tries ${et:-none} refused ${ef:-none} $(grep -m1 'state_disk3: r3 failed' "$W/x.out" || :)"; fi
     done
   done
