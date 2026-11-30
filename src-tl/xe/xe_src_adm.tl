@@ -9,7 +9,9 @@
 // A ref is admission's pool slot: its record and raw bytes (at most
 // XAD_RAWC) lie in admission's pool slab (xe_mem's region XM_R_RECS,
 // shared, mapped before the workers fork), read in place by xe_src_rec and
-// xe_src_raw, nothing copied on the way to a block. Admitted refs arrive on the ready ring (u32 refs,
+// xe_src_raw, nothing copied on the way to a block; a general record's
+// bytes over XAD_RAWC lie in the cell of xe_src.tl's big store its raw_ref
+// names (xe_in.tl xin_mfeed). Admitted refs arrive on the ready ring (u32 refs,
 // xin_rqid); xsa_feed, which the pipeline calls before each selection
 // (xe_src_v0_feed), finds what admission's step (xsa_pump, from the
 // intake step) moved onto the leader's own queue. Requeues and retries stay on that queue (a

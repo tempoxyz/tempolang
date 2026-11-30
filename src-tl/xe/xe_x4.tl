@@ -1027,7 +1027,7 @@ fn x4_zgen(typ: u64, st: u64, cum: u64, lo: u64, ll: u64, o: u64) -> u64 {
                 let rec = xe_src_rec(rf);
                 let rl = xr_raw_len(rec);
                 let typ = 256;
-                if rl > 0 && rl <= XSV_RAWC {
+                if rl > 0 && rl <= XBG_MAX {
                     let b0 = load8(xe_src_raw(rf, rl));
                     if b0 < 128 {
                         typ = b0;
@@ -1055,7 +1055,7 @@ fn x4_zgen(typ: u64, st: u64, cum: u64, lo: u64, ll: u64, o: u64) -> u64 {
                 let rf2 = load64(x4_ref(j)) & X3_U32;
                 let rec2 = xe_src_rec(rf2);
                 let rl2 = xr_raw_len(rec2);
-                if rl2 == 0 || rl2 > XSV_RAWC {
+                if rl2 == 0 || rl2 > XBG_MAX {
                     e = X4_E_SHAPE;
                 } else {
                     xsl_val(j, xe_src_raw(rf2, rl2), rl2);
