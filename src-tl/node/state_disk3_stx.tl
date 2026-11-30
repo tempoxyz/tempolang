@@ -96,8 +96,80 @@ const D3X_WDN = 208;               // r3 workers the stager reaped with a nonzer
 const D3X_WDPID = 216;             // the last of them
 const D3X_WDST = 224;              // its wait status
 const D3X_R3UNR = 200;             // old workers still unreaped at a fork, summed (stager; tests want 0)
+// the stager's timings (A0 of docs/EXEC_ENGINE.md idea 6; the "stx" line
+// and, with TL_D3X_LOG=1, its "X" lines)
+const D3X_ADN = 232;               // merges adopted before an entry, timed
+const D3X_ADNS = 240;              // their ns
+const D3X_ADMAX = 248;             // the longest
+const D3X_ADIN = 256;              // merges adopted inside a finalization (untimed)
+const D3X_MGN = 264;               // merge children reaped
+const D3X_MGNS = 272;              // their ns, fork to exit (exit as the stager saw it)
+const D3X_MGWB = 280;              // their bytes written (/proc/<pid>/io write_bytes)
+const D3X_MGMAX = 288;             // the longest
+const D3X_STN = 296;               // restarts settled (d3x_r3_settle)
+const D3X_STNS = 304;              // their ns
+const D3X_STMAX = 312;             // the longest
+const D3X_GAPMAX = 320;            // the longest finalization to finalization while entries waited
+const D3X_MGCPU = 328;             // merge children's user + system ms
+const D3X_R3G = 336;               // TL_D3X_SETTLE=stream: the generation the new workers forked over (stager)
+const D3X_R3HELD = 344;            // and the restarts whose view the validator holds (validator)
 
 var d3x_on: u64;                   // 1: the stager owns the store (validator, mempool process); 2 in the stager
+// TL_D3X_LOG=1: the stager prints an "X" line per entry it finalizes, per
+// merge child it reaps and per restart it settles, and the mempool process
+// one per pin that waited 10 ms or more (each line one write)
+var d3x_k_log: [u8; 16] = "TL_D3X_LOG=";
+var d3x_log: u64;
+// TL_D3X_SETTLE=stream: a restart under the stager forks the new workers
+// over the store's pages as they are, and the validator streams the
+// finalized layers above them (v3p_catchup) before the entries; merge (the
+// default) merges every layer into the pages first (d3x_r3_settle)
+var d3x_k_settle: [u8; 16] = "TL_D3X_SETTLE=s";
+var d3x_stream: u64;
+// the merge child the stager watches (d3x_mwatch): its pid, fork time,
+// exit time as seen, 1 once seen gone, its bytes written and CPU ms
+var d3x_mpid: u64;
+var d3x_mt0: u64;
+var d3x_mend: u64;
+var d3x_mz: u64;
+var d3x_mwb: u64;
+var d3x_mcpu: u64;
+var d3x_mk: u64;
+var d3x_nfork: u64;                // v2m_stat(0) and (1) as the stager last saw them
+var d3x_nadopt: u64;
+var d3x_adtimed: u64;              // 1: the adoption d3x_mnote sees was timed (d3x_adopt_pre)
+var d3x_adt: u64;                  // ns of the entry's timed adoption
+var d3x_tdone: u64;                // ns at the last finalization
+var d3x_bl: u64;                   // 1: an entry waited when it ended
+var d3x_q: u64;                    // the entry the stager is at
+var d3x_pb: [u8; 1024];            // a /proc file read
+var d3x_pwn: u64;                  // the mempool process: pins that waited, their ns
+var d3x_pwns: u64;
+var d3x_m_x: [u8; 8] = "X n=";
+var d3x_m_xm: [u8; 16] = "X merge n=";
+var d3x_m_xs: [u8; 16] = "X settle q=";
+var d3x_m_xp: [u8; 16] = "X pinwait ev=";
+var d3x_m_q: [u8; 8] = " q=";
+var d3x_m_lag: [u8; 8] = " lag=";
+var d3x_m_fin: [u8; 16] = " fin_us=";
+var d3x_m_gap: [u8; 16] = " gap_us=";
+var d3x_m_ad: [u8; 16] = " ad_us=";
+var d3x_m_wt: [u8; 8] = " w=";
+var d3x_m_k: [u8; 8] = " k=";
+var d3x_m_dur: [u8; 16] = " dur_ms=";
+var d3x_m_wb: [u8; 8] = " wb=";
+var d3x_m_cpu: [u8; 16] = " cpu_ms=";
+var d3x_m_ex1: [u8; 16] = " exact=";
+var d3x_m_wms: [u8; 16] = " wait_ms=";
+var d3x_m_mms: [u8; 16] = " merge_ms=";
+var d3x_m_mode: [u8; 8] = " mode=";
+var d3x_m_ms: [u8; 8] = " ms=";
+var d3x_proc: [u8; 8] = "/proc/";
+var d3x_pst: [u8; 8] = "/stat";
+var d3x_pio: [u8; 8] = "/io";
+var d3x_pwbk: [u8; 16] = "write_bytes: ";
+var d3x_dg: [u8; 24];
+var d3x_vw: [u8; 48];
 var d3x_key: [u8; 16] = "TL_D3_STX=";
 // TL_D3X_SLOW (tests): the stager sleeps this many ms before each entry it
 // takes, so entries wait in the ring when r3 restarts (a catch-up streams
@@ -1248,6 +1320,355 @@ fn d3x_kid_bump() -> u64 {
     return d3x_cw(D3X_CUTLO, 0);
 }
 
+// --- the stager's timings ---------------------------------------------------------------
+
+// "/proc/<pid>/stat" (kind 0) or "/proc/<pid>/io" (1) into d3_cgp, read
+// into d3x_pb: the bytes read (0: no such process).
+fn d3x_pread(pid: u64, kind: u64) -> u64 {
+    let i = 0;
+    while i < 6 fuel 6 {
+        d3_cgp[i] = d3x_proc[i];
+        i = i + 1;
+    }
+    let n = 0;
+    let v = pid;
+    while n < 20 fuel 20 {
+        d3x_dg[n] = '0' + v % 10;
+        v = v / 10;
+        n = n + 1;
+        if v == 0 {
+            break;
+        }
+    }
+    let j = 0;
+    while j < n && j < 20 fuel 20 {
+        let x = wsub(wsub(n, 1), j);
+        if x < 24 {
+            d3_cgp[6 + j] = d3x_dg[x];
+        }
+        j = j + 1;
+    }
+    let o = 6 + n;
+    let k = 0;
+    if kind == 0 {
+        while k < 5 && o + k < 64 fuel 5 {
+            d3_cgp[o + k] = d3x_pst[k];
+            k = k + 1;
+        }
+    } else {
+        while k < 3 && o + k < 64 fuel 3 {
+            d3_cgp[o + k] = d3x_pio[k];
+            k = k + 1;
+        }
+    }
+    if o + k < 64 {
+        d3_cgp[o + k] = 0;
+    }
+    return d3_slurp(mpt_sl(bufaddr(d3x_pb), 1024, 0, 1024), 1023);
+}
+
+// The decimal number in d3x_pb at at (m bytes read).
+fn d3x_pnum(at: u64, m: u64) -> u64 {
+    let v = 0;
+    let q = at;
+    let t = 0;
+    while t < 19 fuel 19 {
+        if q >= m || q >= 1024 {
+            return v;
+        }
+        let c = d3x_pb[q];
+        if c < '0' || c > '9' {
+            return v;
+        }
+        v = wadd(wmul(v, 10), c - '0');
+        q = q + 1;
+        t = t + 1;
+    }
+    return v;
+}
+
+// The stager: the merge child it watches read once more: its CPU ms
+// (/proc/<pid>/stat's utime and stime, 100 ticks a second), its bytes
+// written (/proc/<pid>/io's write_bytes: counted as it dirties pages, so
+// the last read before it exits holds nearly all), and once it is a
+// zombie (or gone) the time it was seen ended; a zombie's counts are
+// final (exact=1 on its line).
+fn d3x_mwatch() -> u64 {
+    if d3x_on != 2 || d3x_mpid == 0 || d3x_mz == 1 {
+        return 0;
+    }
+    let n = d3x_pread(d3x_mpid, 0);
+    let now = r3s_now();
+    if n == 0 || n > 1023 {
+        d3x_mz = 1;
+        d3x_mend = now;
+        return 0;
+    }
+    let rp = 0;
+    let i = 0;
+    while i < n && i < 1024 fuel 1024 {
+        if d3x_pb[i] == ')' {
+            rp = i;
+        }
+        i = i + 1;
+    }
+    let st = 0;
+    if rp + 2 < n && rp + 2 < 1024 {
+        st = d3x_pb[rp + 2];
+    }
+    // fields 14 and 15 (the state is field 3)
+    let f = 3;
+    let ut = 0;
+    let stt = 0;
+    i = rp + 2;
+    while i < n && i < 1024 && f <= 15 fuel 1024 {
+        let c = d3x_pb[i];
+        if c == ' ' {
+            f = f + 1;
+        } else if c >= '0' && c <= '9' && ut < 1000000000000 && stt < 1000000000000 {
+            if f == 14 {
+                ut = ut * 10 + (c - '0');
+            }
+            if f == 15 {
+                stt = stt * 10 + (c - '0');
+            }
+        }
+        i = i + 1;
+    }
+    d3x_mcpu = wmul(wadd(ut, stt), 10);
+    let m = d3x_pread(d3x_mpid, 1);
+    i = 0;
+    let prev = 10;
+    while i < m && i < 1000 fuel 1000 {
+        if prev == 10 {
+            let k = 0;
+            let ok = 1;
+            while k < 13 && ok == 1 fuel 13 {
+                if i + k >= m || i + k >= 1024 || d3x_pb[i + k] != d3x_pwbk[k] {
+                    ok = 0;
+                }
+                k = k + 1;
+            }
+            if ok == 1 {
+                d3x_mwb = d3x_pnum(i + 13, m);
+            }
+        }
+        prev = d3x_pb[i];
+        i = i + 1;
+    }
+    if st == 'Z' || st == 'X' {
+        d3x_mz = 1;
+        d3x_mend = now;
+    }
+    return 0;
+}
+
+fn d3x_cadd(off: u64, v: u64) -> u64 {
+    return d3x_cw(off, wadd(d3x_cr(off), v));
+}
+
+fn d3x_cmax(off: u64, v: u64) -> u64 {
+    if v > d3x_cr(off) {
+        d3x_cw(off, v);
+    }
+    return 0;
+}
+
+fn d3x_wall() -> u64 {
+    return r3s_clock(0) / 1000000;
+}
+
+// The stager, after a store call that may have forked or adopted a merge
+// (v2m_stat 0 and 1 moved): an adoption reaped the watched child (its line,
+// counted), a fork starts watching the new one.
+fn d3x_mnote() -> u64 {
+    if d3x_on != 2 {
+        return 0;
+    }
+    let now = r3s_now();
+    let a = v2m_stat(1);
+    if a != d3x_nadopt {
+        d3x_nadopt = a;
+        if d3x_adtimed == 0 {
+            d3x_cadd(D3X_ADIN, 1);
+        }
+        d3x_adtimed = 0;
+        if d3x_mpid != 0 {
+            let end = d3x_mend;
+            let ex = 1;
+            if d3x_mz == 0 {
+                end = now;
+                ex = 0;
+            }
+            let dur = wsub(end, d3x_mt0);
+            d3x_cadd(D3X_MGN, 1);
+            d3x_cadd(D3X_MGNS, dur);
+            d3x_cadd(D3X_MGWB, d3x_mwb);
+            d3x_cadd(D3X_MGCPU, d3x_mcpu);
+            d3x_cmax(D3X_MGMAX, dur);
+            if d3x_log == 1 {
+                d3_say(bufaddr(d3x_m_xm), 16);
+                put_num(d3x_cr(D3X_DBLK));
+                d3_say(bufaddr(d3x_m_k), 8);
+                put_num(d3x_mk);
+                d3_say(bufaddr(d3x_m_dur), 16);
+                put_num(dur / 1000000);
+                d3_say(bufaddr(d3x_m_wb), 8);
+                put_num(d3x_mwb);
+                d3_say(bufaddr(d3x_m_cpu), 16);
+                put_num(d3x_mcpu);
+                d3_say(bufaddr(d3x_m_ex1), 16);
+                put_num(ex);
+                d3_say(bufaddr(d3x_m_wt), 8);
+                put_num(d3x_wall());
+                put(10);
+                flush();
+            }
+            d3x_mpid = 0;
+        }
+    }
+    let f = v2m_stat(0);
+    if f != d3x_nfork {
+        d3x_nfork = f;
+        d3x_mpid = v2m_pid;
+        d3x_mt0 = now;
+        d3x_mend = 0;
+        d3x_mz = 0;
+        d3x_mwb = 0;
+        d3x_mcpu = 0;
+        d3x_mk = v2m_kfork;
+    }
+    return 0;
+}
+
+// The stager, before an entry: a merge child seen ended is adopted here,
+// timed (v2m_after would adopt it at the end of this entry's
+// finalization; the order of entries and adoptions is the same).
+fn d3x_adopt_pre() -> u64 {
+    d3x_adt = 0;
+    d3x_mwatch();
+    if d3x_mpid == 0 || d3x_mz == 0 || v2m_busy != 1 {
+        return 0;
+    }
+    let t = r3s_now();
+    d3x_rc(v2m_poll(0), 9);
+    if v2m_stat(1) != d3x_nadopt {
+        let dt = wsub(r3s_now(), t);
+        d3x_adt = dt;
+        d3x_cadd(D3X_ADN, 1);
+        d3x_cadd(D3X_ADNS, dt);
+        d3x_cmax(D3X_ADMAX, dt);
+        d3x_adtimed = 1;
+    }
+    return d3x_mnote();
+}
+
+// The stager: the merge in flight waited for (watched, so its line has
+// its counts) and adopted.
+fn d3x_mwait() -> u64 {
+    let it = 0;
+    while v2m_busy == 1 && it < 100000000 fuel 100000000 {
+        d3x_mwatch();
+        if d3x_mz == 1 || d3x_mpid == 0 {
+            d3x_rc(v2m_poll(1), 9);
+        } else {
+            v2wd_nap(1000);
+        }
+        it = it + 1;
+    }
+    d3x_adtimed = 1;
+    return d3x_mnote();
+}
+
+// The stager, after entry q: its "X" line (TL_D3X_LOG=1) and the longest
+// gap between finalizations while entries waited.
+fn d3x_eline(q: u64, block: u64, t0: u64) -> u64 {
+    let now = r3s_now();
+    let gap = wsub(now, d3x_tdone);
+    if d3x_bl == 1 && d3x_tdone != 0 {
+        d3x_cmax(D3X_GAPMAX, gap);
+    }
+    let lag = wsub(d3x_cr(D3X_PUT), wadd(q, 1));
+    d3x_bl = 0;
+    if lag > 0 {
+        d3x_bl = 1;
+    }
+    if d3x_log == 1 {
+        d3_say(bufaddr(d3x_m_x), 8);
+        put_num(block);
+        d3_say(bufaddr(d3x_m_q), 8);
+        put_num(q);
+        d3_say(bufaddr(d3x_m_lag), 8);
+        put_num(lag);
+        d3_say(bufaddr(d3x_m_fin), 16);
+        put_num(wsub(now, t0) / 1000);
+        d3_say(bufaddr(d3x_m_gap), 16);
+        if d3x_tdone == 0 {
+            gap = 0;
+        }
+        put_num(gap / 1000);
+        d3_say(bufaddr(d3x_m_ad), 16);
+        put_num(d3x_adt / 1000);
+        d3_say(bufaddr(d3x_m_wt), 8);
+        put_num(d3x_wall());
+        put(10);
+        flush();
+    }
+    d3x_tdone = now;
+    return 0;
+}
+
+// The stager's "X settle" line.
+fn d3x_sline(q: u64, wns: u64, mns: u64, k: u64) -> u64 {
+    if d3x_log != 1 {
+        return 0;
+    }
+    d3_say(bufaddr(d3x_m_xs), 16);
+    put_num(q);
+    d3_say(bufaddr(d3x_m_wms), 16);
+    put_num(wns / 1000000);
+    d3_say(bufaddr(d3x_m_mms), 16);
+    put_num(mns / 1000000);
+    d3_say(bufaddr(d3x_m_k), 8);
+    put_num(k);
+    d3_say(bufaddr(d3x_m_mode), 8);
+    put_num(d3x_stream);
+    d3_say(bufaddr(d3x_m_wt), 8);
+    put_num(d3x_wall());
+    put(10);
+    return flush();
+}
+
+// The value of env key (kn bytes, its '=' and the value's first bytes
+// included) present: 1, else 0.
+@span(key, 16) fn d3x_env_has(key: u64, kn: u64) -> u64 {
+    let n = d3_env_read();
+    if n > D3_ENVB || kn > 16 {
+        return 0;
+    }
+    let i = 0;
+    let prev = 0;
+    while i < n && i < D3_ENVB fuel 131073 {
+        if prev == 0 {
+            let k = 0;
+            let ok = 1;
+            while k < kn && ok == 1 fuel 17 {
+                let q = i + k;
+                if q >= n || q >= D3_ENVB || d3_envb[q] != load8(key + k) {
+                    ok = 0;
+                }
+                k = k + 1;
+            }
+            if ok == 1 {
+                return 1;
+            }
+        }
+        prev = d3_envb[i];
+        i = i + 1;
+    }
+    return 0;
+}
+
 // --- r3 restarted under the stager ----------------------------------------------------
 
 // The validator, r3's rings reset (store/r3.tl r3_rings_reset): the stager
@@ -1331,20 +1752,52 @@ fn d3x_ro_fill() -> u64 {
 // of every layer left, forked and adopted as the stager's own merges are
 // (in-line on the simulated device). 0, or the stager fails.
 fn d3x_r3_settle() -> u64 {
-    d3x_rc(v2m_poll(1), 9);
+    let t0 = r3s_now();
+    d3x_mwait();
+    let t1 = r3s_now();
+    let k = v2l_fcount();
     if v2l_fcount() != 0 {
         if v2wd_can_fork() == 0 {
             d3x_rc(v2m_merge(), 9);
         } else {
             d3x_rc(v2m_start(), 9);
-            d3x_rc(v2m_poll(1), 9);
+            d3x_mnote();
+            d3x_mwait();
         }
     }
     d3x_sx_pub();
     if v2l_fcount() != 0 {
         return d3x_fail(97);
     }
+    let t2 = r3s_now();
+    d3x_cadd(D3X_STN, 1);
+    d3x_cadd(D3X_STNS, wsub(t2, t0));
+    d3x_cmax(D3X_STMAX, wsub(t2, t0));
+    d3x_sline(d3x_q, wsub(t1, t0), wsub(t2, t1), k);
     return 0;
+}
+
+// The validator, TL_D3X_SETTLE=stream, after the stager's ack: its view
+// moved to the stager's store as the stager forked the workers (the
+// stager waits for HELD before it takes another entry or adopts: every
+// entry before P finalized, generation R3G), held (its reader slot pins
+// those layers and pages), then the finalized layers above the pages
+// streamed into r3 (store/v3_r3p.tl v3p_catchup, as a restart without the
+// stager does). The records streamed, or D3X_NONE when the view is not
+// that store. TL_D3S_XCAN=4 (the canary) streams the newest layer not.
+fn d3x_r3_layers() -> u64 {
+    d3x_advance();
+    v2e_view(bufaddr(d3x_vw));
+    if v2_gen != d3x_cr(D3X_R3G) || v2l_count() != v2l_fcount() || pf_r64(bufaddr(d3x_vw), 48, 40) != d3x_cr(D3X_DBLK) {
+        return D3X_NONE;
+    }
+    d3x_cw(D3X_R3HELD, d3x_cr(D3X_R3REQ));
+    r3s_wake(d3x_cwp(D3X_R3HELD));
+    let n = v2l_fcount();
+    if d3s_xcan == 4 && n > 0 {
+        n = n - 1;
+    }
+    return v3p_catchup(n);
 }
 
 // The stager, at entry q (every entry before it finalized): r3's workers
@@ -1384,7 +1837,17 @@ fn d3x_r3_fork(q: u64) -> u64 {
         }
         w = w + 1;
     }
-    d3x_r3_settle();
+    let t0 = r3s_now();
+    let k = v2l_fcount();
+    if d3x_stream == 1 {
+        // the workers over the pages as they are: the validator streams
+        // the layers above them (d3x_r3_layers); a merge in flight goes on
+        // (it writes only pages no superblock names, and the workers'
+        // slots pin this generation's)
+        d3x_cw(D3X_R3G, v2_gen);
+    } else {
+        d3x_r3_settle();
+    }
     w = 0;
     while w < nw && w < 16 fuel 16 {
         let ns = v2e_reserve_gen();
@@ -1411,6 +1874,22 @@ fn d3x_r3_fork(q: u64) -> u64 {
     d3x_cw(D3X_R3P, q);
     d3x_cw(D3X_R3ACK, req);
     r3s_wake(d3x_cwp(D3X_R3ACK));
+    if d3x_stream == 1 {
+        // nothing taken or adopted until the validator holds this store
+        let t = 0;
+        while d3x_cr(D3X_R3HELD) != req && t < 600000 fuel 600000 {
+            r3s_wait(d3x_cwp(D3X_R3HELD), d3x_cr(D3X_R3HELD), 1000000);
+            t = t + 1;
+        }
+        if d3x_cr(D3X_R3HELD) != req {
+            return d3x_fail(97);
+        }
+        let t2 = r3s_now();
+        d3x_cadd(D3X_STN, 1);
+        d3x_cadd(D3X_STNS, wsub(t2, t0));
+        d3x_cmax(D3X_STMAX, wsub(t2, t0));
+        d3x_sline(q, wsub(t2, t0), 0, k);
+    }
     return 0;
 }
 
@@ -1436,6 +1915,8 @@ fn d3x_rc(rc: u64, tag: u64) -> u64 {
 // Entry q staged and finalized.
 fn d3x_apply(q: u64) -> u64 {
     let t0 = r3s_now();
+    d3x_q = q;
+    d3x_adopt_pre();
     let pos = d3x_er(q, 0);
     let h = bufaddr(d3x_hd);
     d3x_get_at(pos, h, D3X_HB, 0, D3X_HB);
@@ -1507,11 +1988,13 @@ fn d3x_apply(q: u64) -> u64 {
     }
     d3x_rc(rc, 6);
     d3x_sx_pub();
+    d3x_mnote();
     v2_root(d3x_croot());
     d3x_cw(D3X_DBLK, v2_block());
     d3x_cw(D3X_LOADS, v2g_stat(11));
     d3x_cw(D3X_DONE, ep);
     d3x_cw(D3X_NS, wadd(d3x_cr(D3X_NS), wsub(r3s_now(), t0)));
+    d3x_eline(q, block, t0);
     return 0;
 }
 
@@ -1528,9 +2011,13 @@ fn d3x_child(ppid: u64) -> ! {
         r3_pid[w] = 0;
         w = w + 1;
     }
+    d3x_nfork = v2m_stat(0);
+    d3x_nadopt = v2m_stat(1);
+    d3x_mpid = 0;
     let q = d3x_cr(D3X_TAKEN);
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
+        d3x_mwatch();
         r3_reap_forked();
         d3x_cw(D3X_WDN, r3_reaped(0));
         d3x_cw(D3X_WDPID, r3_reaped(1));
@@ -1569,6 +2056,8 @@ fn d3x_open() -> u64 {
     }
     d3x_slow = d3_env_num(bufaddr(d3x_k_slow), 12, 0, 0);
     d3x_ro_on = d3_env_num(bufaddr(d3x_k_ro), 10, 1, 0);
+    d3x_log = d3_env_num(bufaddr(d3x_k_log), 11, 0, 0);
+    d3x_stream = d3x_env_has(bufaddr(d3x_k_settle), 15);
     if d3x_slow > 1000 {
         d3x_slow = 1000;
     }
@@ -1668,6 +2157,10 @@ fn d3x_pin_wait(ev: u64) -> u64 {
     if d3x_on != 1 {
         return 0;
     }
+    if d3x_cr(D3X_DONE) >= ev {
+        return 0;
+    }
+    let t0 = r3s_now();
     let it = 0;
     while d3x_cr(D3X_DONE) < ev && it < 100000000 fuel 100000000 {
         v2wd_nap(20);
@@ -1675,6 +2168,19 @@ fn d3x_pin_wait(ev: u64) -> u64 {
     }
     if d3x_cr(D3X_DONE) < ev {
         exit(98);
+    }
+    let dt = wsub(r3s_now(), t0);
+    d3x_pwn = wadd(d3x_pwn, 1);
+    d3x_pwns = wadd(d3x_pwns, dt);
+    if d3x_log == 1 && dt >= 10000000 {
+        d3_say(bufaddr(d3x_m_xp), 16);
+        put_num(ev);
+        d3_say(bufaddr(d3x_m_ms), 8);
+        put_num(dt / 1000000);
+        d3_say(bufaddr(d3x_m_wt), 8);
+        put_num(d3x_wall());
+        put(10);
+        flush();
     }
     return 0;
 }
@@ -1705,7 +2211,12 @@ fn d3x_miss_ok(ev: u64) -> u64 {
 // records the stager handed, 11 entries taken, 12 r3 restarts it forked, 13
 // records their catch-ups streamed, 14 old workers left unreaped at a fork,
 // 15 ring bytes given back, 16 ring bytes not taken yet (the head past the
-// oldest entry still needed).
+// oldest entry still needed), 17 views moved at a block's begin, 18-21 view
+// advances (sd2r_stat), 22 merges adopted before an entry and timed, 23
+// their ms, 24 the longest, 25 merges adopted inside a finalization, 26
+// merge children reaped, 27 their ms fork to exit, 28 the longest, 29 their
+// MiB written, 30 their CPU ms, 31 restarts settled, 32 their ms, 33 the
+// longest, 34 the longest gap between finalizations while entries waited.
 fn d3x_stat(i: u64) -> u64 {
     if i == 0 {
         return d3x_on;
@@ -1765,14 +2276,55 @@ fn d3x_stat(i: u64) -> u64 {
         // every view advance, their us, those a read made, their us
         return sd2r_stat(i - 18);
     }
+    if i == 22 {
+        return d3x_cr(D3X_ADN);
+    }
+    if i == 23 {
+        return d3x_cr(D3X_ADNS) / 1000000;
+    }
+    if i == 24 {
+        return d3x_cr(D3X_ADMAX) / 1000000;
+    }
+    if i == 25 {
+        return d3x_cr(D3X_ADIN);
+    }
+    if i == 26 {
+        return d3x_cr(D3X_MGN);
+    }
+    if i == 27 {
+        return d3x_cr(D3X_MGNS) / 1000000;
+    }
+    if i == 28 {
+        return d3x_cr(D3X_MGMAX) / 1000000;
+    }
+    if i == 29 {
+        return d3x_cr(D3X_MGWB) / 1048576;
+    }
+    if i == 30 {
+        return d3x_cr(D3X_MGCPU);
+    }
+    if i == 31 {
+        return d3x_cr(D3X_STN);
+    }
+    if i == 32 {
+        return d3x_cr(D3X_STNS) / 1000000;
+    }
+    if i == 33 {
+        return d3x_cr(D3X_STMAX) / 1000000;
+    }
+    if i == 34 {
+        return d3x_cr(D3X_GAPMAX) / 1000000;
+    }
     return d3x_cr(D3X_TAKEN);
 }
 
 // "stx built= kpub= fpub= cut= drains= advances= waits= bytes= stms= rec=
-// taken= xrest= xcat= unreaped= punched= padv= views= viewus= radv= radvus="
+// taken= xrest= xcat= unreaped= punched= padv= views= viewus= radv= radvus=
+// adopts= adms= admax= adin= merges= mergems= mergemax= mergemb= mergecpu=
+// settles= settlems= settlemax= gapmax="
 // (tests: tests/node/state_disk3/run.sh reads it; state_disk3_r3.tl
 // d3s_report prints it after r3's line).
-var d3x_words: [u8; 192] = "stx built=| kpub=| fpub=| cut=| drains=| advances=| waits=| bytes=| stms=| rec=| taken=| xrest=| xcat=| unreaped=| punched=| padv=| views=| viewus=| radv=| radvus=|";
+var d3x_words: [u8; 304] = "stx built=| kpub=| fpub=| cut=| drains=| advances=| waits=| bytes=| stms=| rec=| taken=| xrest=| xcat=| unreaped=| punched=| padv=| views=| viewus=| radv=| radvus=| adopts=| adms=| admax=| adin=| merges=| mergems=| mergemax=| mergemb=| mergecpu=| settles=| settlems=| settlemax=| gapmax=|";
 
 fn d3x_report() -> u64 {
     if d3x_on != 1 {
@@ -1780,12 +2332,12 @@ fn d3x_report() -> u64 {
     }
     let k = 0;
     let i = 0;
-    while k < 20 fuel 20 {
-        while i < 192 && d3x_words[i] != '|' fuel 192 {
+    while k < 33 fuel 33 {
+        while i < 304 && d3x_words[i] != '|' fuel 304 {
             put(d3x_words[i]);
             i = i + 1;
         }
-        if i < 192 {
+        if i < 304 {
             i = i + 1;
         }
         let si = k + 1;
