@@ -1010,12 +1010,13 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   entries and its budget, the stager ring's bytes not taken yet, and given back so far, the entries the
   latest eviction pass walked past pinned (v3t_stat 12 and 13) and the idle passes skipped (14). Then "state_disk3 L: commits= pre_us=
   build_us= reclaim_us= c1_us= hf_us= x_us= commit_us= views= view_us= sxi= sxf= sxb= ld0_us= ldm_us= ldi_us=
-  sxpub= sxskip= hfb= hfk= hfr=": the validator's us so far in `d3x_pre`, `d3x_build`, `d3x_reclaim`,
+  sxpub= sxskip= hfb= hfk= hfr= minflt= majflt=": the validator's us so far in `d3x_pre`, `d3x_build`, `d3x_reclaim`,
   `d3s_commit1`, `d3hf_step` and `d3_commit_to` (its idle included), its view advances and their us,
   the shared index's installs, loads without a bank and banks refused, `v2_rd_load`'s us in its reset,
   meta chain and indexes, the banks published and generations skipped, and the feeder's buffers adopted,
-  indices skipped as resident and entries inserted: divided by a load's included transactions, each
-  stage's us/tx on L.
+  indices skipped as resident and entries inserted, and the validator process's minor and major page
+  faults so far (/proc/<pid>/stat fields 10 and 12, `d3x_pfld`): divided by a load's included
+  transactions, each stage's us/tx on L, and over commits= its faults a block.
 - **Timings** (A0 of docs/EXEC_ENGINE.md idea 6; no behaviour change but the one below). The stager watches
   each merge child it forks (`d3x_mwatch`, each turn of its loop and before each entry: /proc/<pid>/stat for its
   state and CPU, /proc/<pid>/io for write_bytes, counted as the child dirties pages, final once it is a zombie) and
