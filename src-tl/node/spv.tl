@@ -100,6 +100,17 @@ fn spv_start() -> u64 {
     }
     spv_sb = nd_mmap(SPV_SB);
     nd_pool_note(spv_sb, SPV_SB, ND_P_SPV_SB);
+    // The state ring takes every finalized block's records (node/
+    // state_disk3_rd.tl d3m_put, from vt_committed's spv_post_block) and
+    // wraps only after its SPV_M2 bytes, so each page of its first lap was a
+    // fault on the consensus thread's finalization, through a whole
+    // benchmark (~4,800 a validator in 25 s of tests/node/tlnet/
+    // verify_net.sh's load, the most of any site). Its pages are faulted in
+    // here, once (node/hex.tl nd_prefault), before the mempool process
+    // forks; the ring holds them after its first lap anyway. The kernel
+    // copies no page tables of a shared mapping at fork, so spv_child
+    // pre-faults its own view of the ring as well.
+    nd_prefault(spv_m2, SPV_M2, 1);
     spv_eh = nd_alloc(SPV_EH);
     ovl_mirror_init();
     flush();
@@ -435,6 +446,7 @@ fn spv_child_line(busy: u64, rep: u64) -> u64 {
 // armed: its death signal, made after the fork (#518)
 fn spv_child(armed: PdArmed) -> u64 {
     spv_role = 2;
+    nd_prefault(spv_m2, SPV_M2, 0);     // the ring it replays, mapped in this process (spv_start)
     st_fork_rd = wmul(st_fork_rd, 3);   // a reader of the disk store (node/state_disk2_rd.tl)
     store64(spv_ctlp() + SPV_C_PID, nd_getpid());
     ovl_mirror(0, 0, 0, 0, 0);
