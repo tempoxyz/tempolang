@@ -771,6 +771,7 @@ const BS_W_ERR = 192;      // a write failed (writer)
 const BS_W_STOP = 256;     // drain and exit (producer)
 const BS_W_N = 320;        // records written (writer)
 const BS_W_NS = 328;       // ns the writer spent summing and writing (writer)
+const BS_W_WAKE = 384;     // puts and the stop (producer; the writer's futex word: each changes it)
 
 var bs_wc: u64;            // the control page (shared, 4096 bytes) or 0
 var bs_wr: u64;            // the ring (shared, BS_WRN bytes) or 0
@@ -996,7 +997,9 @@ fn bs_wroom(hd: u64, n: u64) -> u64 {
     hd = wadd(hd, need);
     bs_whead = hd;
     bs_wcw(BS_W_HEAD, hd);
-    bs_futex(BS_W_HEAD, 1, 0);
+    // then the writer's futex word, which HEAD's store precedes
+    bs_wcw(BS_W_WAKE, wadd(bs_wcr(BS_W_WAKE), 1));
+    bs_futex(BS_W_WAKE, 1, 0);
     return 1;
 }
 
@@ -1025,12 +1028,15 @@ fn bs_wsee(end: u64) -> u64 {
     let it = 0;
     while it < 1099511627776 fuel 1099511627776 {
         it = it + 1;
+        // BS_W_WAKE before HEAD and STOP: a put or the stop after these
+        // reads changes it, so the wait below returns at once
+        let g = bs_wcr(BS_W_WAKE);
         let hd = bs_wcr(BS_W_HEAD);
         if hd == tail {
             if bs_wcr(BS_W_STOP) == 1 || bs_sysc(110, 0, 0) != ppid {
                 return 0;
             }
-            bs_futex(BS_W_HEAD, 0, hd & 4294967295);
+            bs_futex(BS_W_WAKE, 0, g & 4294967295);
         } else {
             let pos = tail % BS_WRN;
             let at = bs_wat(pos);
@@ -1091,6 +1097,7 @@ fn bs_wstart() -> u64 {
     bs_wcw(BS_W_STOP, 0);
     bs_wcw(BS_W_N, 0);
     bs_wcw(BS_W_NS, 0);
+    bs_wcw(BS_W_WAKE, 0);
     bs_whead = 0;
     // LOCK_EX | LOCK_NB: bs_open waited for any other holder
     if bs_flock(bs_fd, 6) != 0 {
@@ -1128,8 +1135,12 @@ fn bs_wstop() -> u64 {
     }
     if bs_wmine() == 1 {
         bs_wsee(bs_size);
+        // STOP, then the writer's futex word: a writer that read STOP 0
+        // and is about to wait does not sleep out its 1 ms (tests/conc
+        // bs_stop)
         bs_wcw(BS_W_STOP, 1);
-        bs_futex(BS_W_HEAD, 1, 0);
+        bs_wcw(BS_W_WAKE, wadd(bs_wcr(BS_W_WAKE), 1));
+        bs_futex(BS_W_WAKE, 1, 0);
         bs_sysc(61, bs_wpid, 0);
         if bs_fd != 0 {
             bs_flock(bs_fd, 8);

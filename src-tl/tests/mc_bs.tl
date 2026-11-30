@@ -1,7 +1,7 @@
 // mc_bs: the block store's forked writer (src-tl/net/bstore.tl, "the forked
 // writer") under the model checker (src-tl/tests/mc.tl). tests/conc/bs.files
 // links the whole real file, instrumented, with the control-word helpers
-// (bs_wcr / bs_wcw / bs_futex on BS_W_HEAD) and the ring entry's 16-byte
+// (bs_wcr / bs_wcw / bs_futex on BS_W_WAKE) and the ring entry's 16-byte
 // head (bs_put64 / bs_get64 at s, s + 8, at, at + 8) written as the loads,
 // stores and futex calls they are at their callers' lines, and bs_wstart's
 // fork left to mc (the writer is participant 1).
