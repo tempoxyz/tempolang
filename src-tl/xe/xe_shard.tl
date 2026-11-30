@@ -1,0 +1,471 @@
+// xe_shard.tl: TL_XE_SHARD=P (2 to 8; off by default) under TL_XE=3 and
+// TL_XE=4: the hot segment's candidates run on P shards by sender instead
+// of the leader's serial kernel loop. Prefix xsd_.
+//
+// The shards are xe_par.tl's pool (src-tl/xe/xe_pool.tl, docs/engine/
+// xe_parallel.md): P - 1 processes forked once and the leader L itself as
+// shard 0. A round (xe_par.tl xy_par) checks its positions against
+// xe_parallel.md's conservative conditions and the deferral hook
+// (xe_shfb.tl), then applies them as per-shard commutative deltas: each
+// account's debits and credits by its owner shard (a recipient another
+// shard owns gets the amount as a credit message), the fee manager's
+// balance and collected fees as the shards' fee sums merged in shard order
+// by L, the ring slots and seen entries by the hashes' owners (evictions
+// before inserts), the ring pointer once. xe_x3.tl x3_hot drives the
+// rounds (x3_sh_round): a round over the remaining candidates whose gas
+// limits fit in what is left of the block; when a position is flagged, the
+// positions before it run again as a round of their own (a flagged round
+// writes nothing), the flagged one runs serially through xe_tx1 as TL_XE=3
+// runs it, and the rest start a new round. So the hot segment, its result
+// cells and the arenas are what the serial loop leaves, and receipts,
+// logs, bloom and gas follow from them as before.
+//
+// What the shards read and write, all shared and mapped before their fork:
+// the kernel's state (xe_nb.tl xe_mm maps it shared when TL_XE_SHARD is
+// set), the round's records (L copies each
+// position's first XSD_RECB bytes, every field the round reads, into a
+// staging slab here: the records' own slab, admission's or the feed's, is
+// mapped after the node's startup), the refs (0 .. n - 1 into the staging
+// slab, written once), the result cells (copied into x3's after the
+// round), and the pool's own arenas and debit and credit columns
+// (xe_par.tl). The pool forks at the node's startup, before any other fork
+// (xe_glue.tl xe_warm: the process is small then), or, in a build with no
+// such startup (the offline builder), at its first hot segment; at the
+// first round L pins each shard to a CPU in its own L3 (lib/layout.tl: the
+// free cores first, then their SMT siblings; never another L3, so no
+// barrier crosses a CCD), and runs with fewer shards when that L3 has too
+// few CPUs.
+
+@deterministic;
+
+const XSD_PMAX = 8;
+const XSD_NMAX = 4096;             // positions a round, at most (a longer segment takes several)
+const XSD_REFB = 16384;            // XSD_NMAX * 4: the refs (u32)
+const XSD_RESB = 32768;            // XSD_NMAX * XE_RES: a round's result cells
+const XSD_STGB = 1048576;          // XSD_NMAX * XR_SZ: the staged records
+const XSD_RECW = 20;               // words staged a record: XR_IDX .. XR_REPLAY + 32 (xe_par.tl xy_txa's fields)
+const XSD_SPIN = 200000;           // TSC ticks a shard polls before sleeping
+
+var xsd_k1: [u8; 16] = "TL_XE_SHARD=";
+var xsd_rd: u64;                   // 1 once the knob was read
+@range(8) var xsd_p: u64;          // shards (0: off)
+@range(8) var xsd_np: u64;         // the pool's processes (L included)
+var xsd_up: u64;                   // 0 not started, 1 the pool runs, 2 it could not start
+var xsd_pinned: u64;               // 1 once the first round placed the shards
+var xsd_bad: u64;                  // 1 when no CPU of L's L3 was free for a shard: the serial kernel
+var xsd_refs: [u8; 16384];         // the refs 0 .. XSD_NMAX - 1, written before the fork (each shard its copy)
+var xsd_res_p: u64;                // the round's result cells (shared)
+var xsd_stg_p: u64;                // the staged records (shared)
+var xsd_res0: [u8; 32768];         // what the getters give before xsd_start mapped them (never used: xsd_ready)
+var xsd_stg0: [u8; 1048576];
+var xsd_dg: [u8; 32];              // xy_par's digest words (unused)
+var xsd_skip: u64;                 // x3_sh_round: candidates below this run serially (this block)
+var xsd_hi: u64;                   // x3_hot: candidates below this a round ran (this block)
+var xsd_fl: u64;                   // flagged rounds this block
+// the last proposal's (l) and the run's (n) counters
+var xsd_l_rnd: u64;                // rounds that ran
+var xsd_l_def: u64;                // positions the leader's serial kernel ran (deferred, or no round)
+var xsd_l_ptx: u64;                // positions run on the shards
+var xsd_l_us: u64;                 // us of the rounds (xy_par's calls)
+var xsd_l_tk: u64;                 // TSC ticks of the same
+var xsd_l_bar: u64;                // ticks the leader waited at the rounds' barriers
+var xsd_l_atk: u64;                // ticks of route and phase A (to the second barrier)
+var xsd_l_mtk: u64;                // ticks of the merge check, decision and apply
+var xsd_l_fbus: u64;               // us of the serial kernel's positions
+var xsd_l_sus: u64;                // us staging the rounds' records
+var xsd_n_rnd: u64;
+var xsd_n_def: u64;
+var xsd_n_ptx: u64;
+var xsd_n_us: u64;
+var xsd_n_tk: u64;
+var xsd_n_bar: u64;
+var xsd_n_atk: u64;
+var xsd_n_mtk: u64;
+var xsd_n_fbus: u64;
+var xsd_n_sus: u64;
+var xsd_cpu: [u64; 8];             // shard s's CPU (s >= 1)
+var xsd_l_sok: u64;                // the serial kernel's positions that succeeded
+var xsd_n_sok: u64;
+var xsd_n_fr: [u64; 16];           // flags by reason (xe_par.tl XY_F_*), the run's
+
+// P, or 0 when off (TL_XE_SHARD unset, or outside 2..8).
+fn xsd_on() -> u64 {
+    if xsd_rd == 0 {
+        xsd_rd = 1;
+        let p = xe_getenv(bufaddr(xsd_k1), 12);
+        if p >= 2 && p <= XSD_PMAX {
+            xsd_p = p;
+        }
+    }
+    return xsd_p;
+}
+
+@span(return, XSD_REFB) fn xsd_refm() -> u64 {
+    return bufaddr(xsd_refs);
+}
+
+// The shared buffers xsd_start mapped (before it, unshared stand-ins that
+// no round uses).
+@span(return, XSD_RESB) fn xsd_resm() -> u64 {
+    if xsd_res_p == 0 {
+        return bufaddr(xsd_res0);
+    }
+    return xsd_res_p;
+}
+
+@span(return, XSD_STGB) fn xsd_stgm() -> u64 {
+    if xsd_stg_p == 0 {
+        return bufaddr(xsd_stg0);
+    }
+    return xsd_stg_p;
+}
+
+// Result cell q of the round.
+@pre(q < 32768) fn xsd_cell(q: u64) -> u64 {
+    return load64(mem_sl(xsd_resm(), XSD_RESB, XE_RES * q, XE_RES));
+}
+
+// Position q's record staged: the fields a round reads.
+@span(r, XR_SZ) @pre(q < 32768) fn xsd_stage(q: u64, r: u64) -> u64 {
+    let d = mem_sl(xsd_stgm(), XSD_STGB, XR_SZ * q, XR_SZ);
+    let w = 0;
+    while w < XSD_RECW fuel XSD_RECW {
+        store64(d + 8 * w, load64(r + 8 * w));
+        w = w + 1;
+    }
+    return 0;
+}
+
+// The pool, once, before anything maps xe's arenas (xe_init, and at the
+// node's startup xsd_warm first): the arenas mapped shared (xe_nb.tl
+// xe_mm then keeps them), the shared buffers, then P - 1 shards forked
+// (each on CPU s until the first round places it).
+@once fn xsd_start() -> u64 {
+    if xsd_up != 0 {
+        return xsd_up;
+    }
+    xsd_up = 2;
+    let p = xsd_on();
+    if p < 2 || p > XSD_PMAX || xe_m != 0 {
+        return 2;
+    }
+    xsd_res_p = nd_map(XSD_RESB, 1);
+    xsd_stg_p = nd_map(XSD_STGB, 1);
+    if xsd_res_p == 0 || xsd_stg_p == 0 {
+        return 2;
+    }
+    xe_m = nd_map(XE_BYTES, 1);
+    if xe_m == 0 {
+        return 2;                    // (xe_mm maps the arenas privately: the serial kernel)
+    }
+    nd_pool_note(xe_m, XE_BYTES, ND_P_XE_M);
+    let refs = xsd_refm();
+    let q = 0;
+    while q < XSD_NMAX fuel XSD_NMAX {
+        let a = mem_sl(refs, XSD_REFB, 4 * q, 4);
+        store8(a, q & 255);
+        store8(a + 1, (q >> 8) & 255);
+        store8(a + 2, (q >> 16) & 255);
+        store8(a + 3, 0);
+        q = q + 1;
+    }
+    if tcx_shd() == 1 {
+        xsh_k_all = 1;               // CANARIES=1 builds: every position deferred (xe_shfb.tl)
+    }
+    xy_k_node = 1;
+    xy_k_amask = 0;
+    flush();                         // nothing buffered is printed twice
+    if xy_open(xe_mm(), p, XSD_SPIN) != 0 {
+        return 2;
+    }
+    xsd_np = p;
+    xsd_up = 1;
+    return 1;
+}
+
+// Startup (xe_glue.tl xe_warm, first, before any other fork): the pool
+// when TL_XE_SHARD is set.
+fn xsd_warm() -> u64 {
+    if xsd_on() != 0 {
+        xsd_start();
+    }
+    return 0;
+}
+
+// The first round: each shard onto a CPU of L's L3 whose core no hot role
+// holds (the free cores first, then their SMT siblings), or, with no hot
+// roles (a small machine: everything floats), onto the allowed CPUs after
+// the first. The shards a round uses: P, or fewer when L's L3 has too few
+// such CPUs.
+fn xsd_place() -> u64 {
+    xsd_pinned = 1;
+    let lc = ly_hot_cpu(LY_R_LEADER);
+    let got = 0;
+    if lc == LY_NONE {
+        let s = 1;
+        while s < xsd_np && s < XSD_PMAX fuel XSD_PMAX {
+            if ly_n > 0 && ly_n <= LY_CMAX {
+                xsd_cpu[s] = ly_cpu[s % ly_n];
+                got = got + 1;
+            }
+            s = s + 1;
+        }
+    } else {
+        let l3 = ly_l3(lc);
+        let pass = 0;
+        while pass < 2 fuel 2 {
+            let k = 0;
+            while k < ly_n && k < LY_CMAX && got + 1 < xsd_np fuel 1024 {
+                let first = ly_first_of_core(k);
+                if ly_l3v[k] == l3 && ly_core_held(ly_core[k]) == 0 && ((pass == 0 && first == 1) || (pass == 1 && first == 0)) {
+                    let s = got + 1;
+                    if s < XSD_PMAX {
+                        xsd_cpu[s] = ly_cpu[k];
+                        got = got + 1;
+                    }
+                }
+                k = k + 1;
+            }
+            pass = pass + 1;
+        }
+    }
+    let s = 1;
+    while s <= got && s < XSD_PMAX && s < XH_PMAX fuel XSD_PMAX {
+        ly_rm_one(xsd_cpu[s]);
+        ly_aff(1, xh_pids[s]);
+        s = s + 1;
+    }
+    let p = got + 1;
+    if p > xsd_np {
+        p = xsd_np;
+    }
+    if p < 2 {
+        xsd_bad = 1;
+        return 0;
+    }
+    xsd_p = p;
+    put('x'); put('e'); put('_'); put('s'); put('h'); put('a'); put('r'); put('d'); put(':'); put(' '); put('p'); put('=');
+    put_num(p);
+    put(' '); put('p'); put('o'); put('o'); put('l'); put('=');
+    put_num(xsd_np);
+    put(' '); put('l'); put('e'); put('a'); put('d'); put('e'); put('r'); put('=');
+    if lc == LY_NONE {
+        put('-');
+    } else {
+        put_num(lc);
+    }
+    put(' '); put('c'); put('p'); put('u'); put('s'); put('=');
+    let t = 1;
+    while t < p && t < XSD_PMAX fuel XSD_PMAX {
+        if t > 1 {
+            put(',');
+        }
+        put_num(xsd_cpu[t]);
+        t = t + 1;
+    }
+    put('\n');
+    return p;
+}
+
+// 1 when the shards can take a round (the pool started, placed).
+fn xsd_ready() -> u64 {
+    if xsd_on() == 0 {
+        return 0;
+    }
+    if xsd_up == 0 {
+        xsd_start();
+    }
+    if xsd_up != 1 {
+        return 0;
+    }
+    if xsd_pinned == 0 {
+        xsd_place();
+    }
+    if xsd_bad == 1 {
+        return 0;
+    }
+    return 1;
+}
+
+// A new proposal's hot segment: the per-block state and counters.
+fn xsd_block() -> u64 {
+    xsd_skip = 0;
+    xsd_hi = 0;
+    xsd_fl = 0;
+    xsd_l_rnd = 0;
+    xsd_l_def = 0;
+    xsd_l_ptx = 0;
+    xsd_l_us = 0;
+    xsd_l_tk = 0;
+    xsd_l_bar = 0;
+    xsd_l_atk = 0;
+    xsd_l_mtk = 0;
+    xsd_l_fbus = 0;
+    xsd_l_sus = 0;
+    xsd_l_sok = 0;
+    return 0;
+}
+
+// A position the leader's serial kernel ran (ok 1: a plain success), in us.
+fn xsd_serial(ok: u64, us: u64) -> u64 {
+    xsd_l_def = wadd(xsd_l_def, 1);
+    xsd_l_fbus = wadd(xsd_l_fbus, us);
+    if ok == 1 {
+        xsd_l_sok = wadd(xsd_l_sok, 1);
+    }
+    return 0;
+}
+
+// One round over the first n staged positions, results to the round's
+// cells (xsd_cell). xy_par's answer: 0 ran, else 1 + the first flag.
+fn xsd_round(n: u64) -> u64 {
+    if n == 0 || n > XSD_NMAX || xsd_up != 1 {
+        return 1;
+    }
+    let b0 = xh_waited(0);
+    let u0 = imp_now_us();
+    let t0 = xo_tsc();
+    let f = xy_par(xsd_stgm(), XSD_NMAX, xsd_refm(), n, xsd_resm(), 0, bufaddr(xsd_dg), xsd_p);
+    let t1 = xo_tsc();
+    let u1 = imp_now_us();
+    xsd_l_rnd = wadd(xsd_l_rnd, 1);
+    xsd_l_us = wadd(xsd_l_us, wsub(u1, u0));
+    xsd_l_tk = wadd(xsd_l_tk, wsub(t1, t0));
+    xsd_l_bar = wadd(xsd_l_bar, wsub(xh_waited(0), b0));
+    xsd_l_atk = wadd(xsd_l_atk, wsub(xy_t[1], xy_t[0]));
+    xsd_l_mtk = wadd(xsd_l_mtk, wsub(xy_t[4], xy_t[1]));
+    if f == 0 {
+        xsd_l_ptx = wadd(xsd_l_ptx, n);
+    } else {
+        let r = 0;
+        while r < 16 fuel 16 {
+            xsd_n_fr[r] = wadd(xsd_n_fr[r], xy_fr[r]);
+            r = r + 1;
+        }
+    }
+    return f;
+}
+
+// us of t ticks at the rounds' measured rate.
+@total fn xsd_us(t: u64, us: u64, tk: u64) -> u64 {
+    if tk == 0 || us >= 4294967296 {
+        return 0;
+    }
+    let d = tk / (us + 1);
+    if d >= 4294967296 {
+        return 0;
+    }
+    return t / (d + 1);
+}
+
+// The proposal's counters into the run's (x3_hot's end).
+fn xsd_done() -> u64 {
+    xsd_n_rnd = wadd(xsd_n_rnd, xsd_l_rnd);
+    xsd_n_def = wadd(xsd_n_def, xsd_l_def);
+    xsd_n_ptx = wadd(xsd_n_ptx, xsd_l_ptx);
+    xsd_n_us = wadd(xsd_n_us, xsd_l_us);
+    xsd_n_tk = wadd(xsd_n_tk, xsd_l_tk);
+    xsd_n_bar = wadd(xsd_n_bar, xsd_l_bar);
+    xsd_n_atk = wadd(xsd_n_atk, xsd_l_atk);
+    xsd_n_mtk = wadd(xsd_n_mtk, xsd_l_mtk);
+    xsd_n_fbus = wadd(xsd_n_fbus, xsd_l_fbus);
+    xsd_n_sus = wadd(xsd_n_sus, xsd_l_sus);
+    xsd_n_sok = wadd(xsd_n_sok, xsd_l_sok);
+    return 0;
+}
+
+fn xsd_kv(k: u64, v: u64) -> u64 {
+    put(' '); put('x'); put('s'); put('h'); put('_');
+    if k == 0 { put('p'); }
+    if k == 1 { put('d'); put('e'); put('f'); }
+    if k == 2 { put('t'); put('x'); }
+    if k == 3 { put('r'); put('n'); put('d'); }
+    if k == 4 { put('b'); put('a'); put('r'); put('_'); put('u'); put('s'); }
+    if k == 5 { put('a'); put('_'); put('u'); put('s'); }
+    if k == 6 { put('m'); put('e'); put('r'); put('g'); put('e'); put('_'); put('u'); put('s'); }
+    if k == 7 { put('f'); put('b'); put('_'); put('u'); put('s'); }
+    if k == 8 { put('r'); put('n'); put('d'); put('_'); put('u'); put('s'); }
+    if k == 9 { put('s'); put('t'); put('g'); put('_'); put('u'); put('s'); }
+    if k == 10 { put('n'); put('s'); put('_'); put('t'); put('x'); }
+    if k == 11 { put('d'); put('e'); put('f'); put('_'); put('o'); put('k'); }
+    put('=');
+    put_num(v);
+    return 0;
+}
+
+// The XP line's (t 0, the last proposal) or the RESULT line's (t 1, the
+// run) fields: shards a round uses, positions the leader's serial kernel
+// ran (deferred by the shards, or no round could take them), positions the
+// shards ran, rounds, then us: the leader's waits at the rounds' barriers,
+// route and phase A, the merge (check, decision, apply), the serial
+// kernel's positions, the rounds in all, staging their records; the
+// rounds' ns a position the shards ran, and the serial kernel's positions
+// that succeeded; on the RESULT line, xsh_why: the shards' flags by
+// reason (xe_par.tl XY_F_*) over the flagged rounds.
+fn xsd_print(t: u64) -> u64 {
+    if xsd_on() == 0 {
+        return 0;
+    }
+    let rnd = xsd_l_rnd;
+    let def = xsd_l_def;
+    let ptx = xsd_l_ptx;
+    let us = xsd_l_us;
+    let tk = xsd_l_tk;
+    let bar = xsd_l_bar;
+    let atk = xsd_l_atk;
+    let mtk = xsd_l_mtk;
+    let fb = xsd_l_fbus;
+    let sus = xsd_l_sus;
+    let sok = xsd_l_sok;
+    if t == 1 {
+        sok = xsd_n_sok;
+        rnd = xsd_n_rnd;
+        def = xsd_n_def;
+        ptx = xsd_n_ptx;
+        us = xsd_n_us;
+        tk = xsd_n_tk;
+        bar = xsd_n_bar;
+        atk = xsd_n_atk;
+        mtk = xsd_n_mtk;
+        fb = xsd_n_fbus;
+        sus = xsd_n_sus;
+    }
+    let p = 0;
+    if xsd_up == 1 {
+        p = xsd_p;
+    }
+    xsd_kv(0, p);
+    xsd_kv(1, def);
+    xsd_kv(2, ptx);
+    xsd_kv(3, rnd);
+    xsd_kv(4, xsd_us(bar, us, tk));
+    xsd_kv(5, xsd_us(atk, us, tk));
+    xsd_kv(6, xsd_us(mtk, us, tk));
+    xsd_kv(7, fb);
+    xsd_kv(8, us);
+    xsd_kv(9, sus);
+    xsd_kv(10, xe_per(us, 1000, ptx));
+    xsd_kv(11, sok);
+    if t == 1 {
+        // " xsh_why=<XY_F_* reason>:<count>,...": why the shards deferred
+        put(' '); put('x'); put('s'); put('h'); put('_'); put('w'); put('h'); put('y'); put('=');
+        let any = 0;
+        let r = 0;
+        while r < 16 fuel 16 {
+            if xsd_n_fr[r] != 0 {
+                if any == 1 {
+                    put(',');
+                }
+                put_num(r);
+                put(':');
+                put_num(xsd_n_fr[r]);
+                any = 1;
+            }
+            r = r + 1;
+        }
+        if any == 0 {
+            put('-');
+        }
+    }
+    return 0;
+}

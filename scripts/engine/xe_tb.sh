@@ -104,7 +104,7 @@ par() {
     PF="src-tl/rt.tl src-tl/sys.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_mem.tl src-tl/xe/xe_rec.tl"
     PT="src-tl/xe/xe_pool.tl"
     # shellcheck disable=SC2086
-    sh scripts/build0.sh -o "$T/xpb21" $PF $K $PT src-tl/xe/xe_par.tl src-tl/xe/drivers/xe_parbench.tl || { echo "xe_tb par build FAILED"; exit 1; }
+    sh scripts/build0.sh -o "$T/xpb21" $PF $K $PT src-tl/xe/xe_shfb.tl src-tl/xe/xe_par.tl src-tl/xe/drivers/xe_parbench.tl || { echo "xe_tb par build FAILED"; exit 1; }
     pbig=0
     for a in $PACCTS; do [ "$a" -ge 2097150 ] && pbig=1; done
     if [ "$pbig" = 1 ]; then
@@ -114,7 +114,7 @@ par() {
         [ "$(grep -cE '^const XY_(DCOL = 536870912|DCB = 2147483648);' "$T/xe_par24.tl")" = 2 ] ||
             { echo "xe_tb: xe_par.tl's debit/credit constants changed: update the 2^24 layout"; exit 1; }
         # shellcheck disable=SC2086
-        sh scripts/build0.sh -o "$T/xpb24" $PF "$T/xe_kern24.tl" $PT "$T/xe_par24.tl" src-tl/xe/drivers/xe_parbench.tl || { echo "xe_tb par build (2^24 layout) FAILED"; exit 1; }
+        sh scripts/build0.sh -o "$T/xpb24" $PF "$T/xe_kern24.tl" $PT src-tl/xe/xe_shfb.tl "$T/xe_par24.tl" src-tl/xe/drivers/xe_parbench.tl || { echo "xe_tb par build (2^24 layout) FAILED"; exit 1; }
     fi
     if [ "$HUGE" = 1 ]; then
         need=${HUGEPAGES:-700}

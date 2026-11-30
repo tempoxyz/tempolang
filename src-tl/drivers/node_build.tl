@@ -519,9 +519,24 @@ fn nb_gen_synth() -> u64 {
 var nb_ek13: [u8; 16] = "TL_NB_NOACCT=";
 var nb_noacct: u64;          // TL_NB_NOACCT
 var nb_noacct_rd: u64;       // 1 once read
+var nb_ek14: [u8; 16] = "TL_NB_LOWBAL=";
+var nb_lowk: u64;            // TL_NB_LOWBAL: every k-th funded account gets nb_low (0: none)
+var nb_nfund: u64;           // accounts funded so far
+var nb_low: [u8; 32];        // 13,000 units: one fee at the default gas limit and max fee (12,000), little more
 
 // F: balances[addr] of both tokens as alloc slots (printed as S lines for
 // the chain's check).
+// The balance a funded account gets in each token: 2^100, or with
+// TL_NB_LOWBAL=k (a test knob, tests/node/xe_x3's low input) 13,000 units
+// for every k-th account, so its transactions pass or fail on the credits
+// other transactions of the block give it first (TL_XE_SHARD's deferrals).
+@span(return, 32) fn nb_fund_bal() -> u64 {
+    if nb_lowk != 0 && nb_nfund % nb_lowk == 1 {
+        return bufaddr(nb_low);
+    }
+    return bufaddr(nb_big);
+}
+
 @span(a20, 20) fn nb_fund(a20: u64) -> u64 {
     // nonce 1: an account that sent before (a first transaction pays for
     // the new account, 250k gas, which a devnet's warm senders do not).
@@ -530,13 +545,17 @@ var nb_noacct_rd: u64;       // 1 once read
     // its senders and recipients from
     if nb_noacct_rd == 0 {
         nb_noacct = imp_env(bufaddr(nb_ek13), 13, 0);
+        nb_lowk = imp_env(bufaddr(nb_ek14), 13, 0);
+        nb_low[30] = 50;             // 0x32c8: 13,000
+        nb_low[31] = 200;
         nb_noacct_rd = 1;
     }
     let z = bufaddr(nb_zero);
     let k = bufaddr(nb_k);
     let t0 = bufaddr(nb_tok0);
     let t1 = bufaddr(nb_tok1);
-    let big = bufaddr(nb_big);
+    nb_nfund = wadd(nb_nfund, 1);
+    let big = nb_fund_bal();
     if nb_noacct != 1 {
         prestate_account(a20, z, 1, z, 0);
     }

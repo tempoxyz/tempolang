@@ -247,6 +247,7 @@ var xgg_k22: [u8; 8] = "fhx";
 // no longer written out (xsv_lo). Not here: x4_start (it forks the sealer
 // process at the first hot segment).
 @init fn xe_warm() -> u64 {
+    xsd_warm();                     // TL_XE_SHARD: the arenas mapped shared and the shard pool forked now, the process still small (src-tl/xe/xe_shard.tl)
     xe_mm();
     xe_recm();
     xe_tsm();

@@ -35,6 +35,12 @@ xe/xe_fp.tl
 # the serial kernel in the offline builder (X-M1, docs/engine/xe_m1.md): on
 # with TL_XE=1 in a STATE_FILES=xe build of scripts/node-build/build.sh
 xe/xe_kern.tl
+# TL_XE_SHARD=P: the hot segment on P shards by sender (xe_shard.tl): the
+# shard pool, the deferral hook and the sharded kernel (docs/engine/
+# xe_parallel.md)
+xe/xe_pool.tl
+xe/xe_shfb.tl
+xe/xe_par.tl
 xe/xe_idx.tl
 xe/xe_nst_c.tl
 xe/xe_nst.tl
@@ -42,6 +48,7 @@ xe/xe_nb.tl
 xe/xe_shadow.tl
 xe/xe_src.tl
 xe/xe_pipe.tl
+xe/xe_shard.tl
 # TL_XE=3: the pipeline's hot segment on the kernel over the slab's refs
 # (docs/engine/xe_x3.md)
 xe/xe_x3.tl

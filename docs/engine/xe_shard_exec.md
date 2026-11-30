@@ -576,3 +576,48 @@ while emit feeds r3 and a shared hot-key store: every state.tl reader of a hot k
 exec and its nonce lane, the RPC, proofs, memory images) needs a redirect, and store/state_r3.tl's catch-up
 for proofs would find r3's root and the tries apart (exit 76). (c) state.tl's writes batched on L: still L's
 CPU.
+
+## 9. TL_XE_SHARD: the hot segment's kernel on shards by sender (built, off by default)
+
+TL_XE_SHARD=P (2 to 8) under TL_XE=3 or 4 runs the hot segment's candidates on P shards instead of
+x3_hot's serial kernel loop (src-tl/xe/xe_shard.tl, src-tl/xe/xe_x3.tl x3_sh_round), with xe_par.tl's
+conservative rounds (docs/engine/xe_parallel.md): L is shard 0, P - 1 processes are forked once, at the
+node's startup (xe_glue.tl xe_warm, before every other fork), and pinned at the first round to the free
+cores of L's L3, then their SMT siblings (lib/layout.tl), never another L3; with too few such CPUs a round
+uses fewer shards.
+
+- **Ownership and deltas.** An account belongs to shard idx % P. A shard runs its senders' transactions in
+  block order against the committed balance less the sender's own earlier debits (credits never counted),
+  so every debit of an account is its owner's; a credit to an account another shard owns is a message to
+  that shard. Each shard applies its accounts' debits and credits once, the fee manager's balance and the
+  collected fees are the shards' fee sums merged in shard order by L, the ring slots and seen entries are
+  the hashes' owners' (evictions before inserts), the ring pointer is set once.
+- **Rounds and deferral.** A round takes every remaining candidate whose gas limits together fit in what
+  is left of the block (so the serial loop's gas cut cannot fall inside it). A position the shards cannot
+  prove (the hot shape, the fee or the transfer above the bound, a balance reaching 0, a replay or ring
+  hash live or written earlier in the block, or the deferral hook src-tl/xe/xe_shfb.tl xsh_fb_need) is
+  flagged, its sender stops, and nothing is written: the positions before the first flag then run again as
+  a round of their own, the flagged one runs on L's serial kernel (xe_tx1, exactly as TL_XE=3 runs it:
+  success, revert undone, or the general segment), and the rest start a new round. A deferred transaction
+  that fails moves every later ring slot (position j marks ring_ptr + j only when every earlier one
+  marked), which is why the rounds restart after it rather than finishing the block first.
+- **Records.** L copies each position's first 160 bytes (every field a round reads) into a shared staging
+  slab: the records' own slab (admission's region, the feed's) is mapped after the node's startup, when
+  the shards already run.
+- **Results.** The hot segment, its result cells and the arenas are what the serial loop leaves, so
+  receipts, logs, bloom and gas (x3's tail, or TL_XE=4's sealer) are unchanged byte for byte.
+
+Counters (the XP line per proposal, the builder's RESULT line for the run): xsh_p (shards a round uses),
+xsh_tx (positions the shards ran), xsh_def (positions L's serial kernel ran), xsh_def_ok (of those, plain
+successes), xsh_rnd (rounds), xsh_bar_us (L's waits at the rounds' barriers), xsh_a_us (route and phase
+A), xsh_merge_us (merge check, decision, apply), xsh_fb_us (the serial kernel's positions), xsh_rnd_us,
+xsh_stg_us (staging), xsh_ns_tx (rounds' ns a position the shards ran); RESULT adds xsh_why, the flags by
+reason (xe_par.tl XY_F_*).
+
+Tests (tests/node/xe_x3/run.sh, every input): P 2, 4 and 6 (and 3 and 8 on txg, mix, low, evf and rpl)
+give TL_XE=3's chain byte for byte, as do TL_XE=4 and arrival order with P=4; the always-defer canary
+(TL_XE_SHARD_CANARY=1, CANARIES=1 builds only) gives the same chain with every position deferred; txg
+defers nothing; the low input (TL_NB_LOWBAL=3: every third account holds one fee and a little more)
+defers positions that then succeed on the serial kernel (funded by an earlier credit) and positions that
+fail there (funded only by a later credit), and its chain, built with TL_XE_SHARD=4, is imported by the
+full validator with every root checked (so is shtxg's, P=6).

@@ -71,6 +71,12 @@
 #          4 of txg's chain (drivers/node_build_xe.tl TL_NB_SEENK=4), a hash
 #          no ring slot holds: no token (x3_gclean=0), so that transaction,
 #          a replay from genesis, is refused (x3_why 56 > 0)
+#   low    txg with every third account holding 13,000 units of each token
+#          (TL_NB_LOWBAL=3: one fee and a little more), so transactions
+#          pass or fail on the credits earlier transactions of the block
+#          give their senders; built with TL_XE_SHARD=4, so the validator
+#          imports the sharded chain itself
+#   shtxg  txg built with TL_XE_SHARD=6, the validator importing that chain
 #   r3, r3mix  txg and mix on a builder whose state roots go through r3
 #          (FULL_R3=1, store/state_r3.tl, on with TL_FULL_R3=1; TL_XE3_R3E_N=7: the hot
 #          segment's writes stream to r3 every 7 writes, xe_x3.tl
@@ -94,6 +100,20 @@
 # claimed without the load) changes the chain; on mix, the same with the sealer 3 ms late on every
 # request (TL_XE4_LAG=3000: a block's FIN post reaches it before its HOT
 # is read), in both orders.
+# TL_XE_SHARD=P (src-tl/xe/xe_shard.tl: the hot segment's candidates on P
+# shards by sender, xe_par.tl's rounds; a position the shards cannot prove
+# deferred to the leader's serial kernel) on every input, P 2, 4 and 6 (and
+# 3 and 8 on txg, mix, low, evf and rpl): its chain byte for byte
+# TL_XE=3's; TL_XE=4 with P=4 the same, TL_XE3_ARRIVAL=1 with P=4 the
+# arrival-order chain; the shards ran transactions (xsh_tx > 0) wherever
+# the kernel did; with the always-defer canary (TL_XE_SHARD_CANARY=1 in
+# this CANARIES=1 build: every position deferred) the chain is still
+# TL_XE=3's and the shards ran nothing; on txg no position is deferred
+# (xsh_def=0: no conflict); on low positions are deferred, some of them
+# succeed on the serial kernel (funded by a credit earlier in the block,
+# which the shards' bound does not count) and some fail there (funded only
+# by a credit later in the block, as TL_XE=3 fails them). Each arm prints
+# the shards' RESULT fields (xsh_*).
 # Canaries, each must change the mix chain in both orders: TL_XE3_CANARY=1
 # (the general segment's refresh skipped) and TL_XE_CANARY=1 (one balance
 # the kernel writes one higher); rpl's, gcl's and gpf's in both orders:
@@ -125,8 +145,8 @@ gsn_gen() {
   [ -n "$sk" ] || return 1
   gzip -dc tests/node/val_full/genesis.json.gz | jq --arg k "$sk" '.alloc["0x4e4f4e4345000000000000000000000000000000"].storage = {($k): "0x10000000000"}' > "$W/genesis-seen.json"
 }
-for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm rpl gcl gpf gsn r3 r3mix}; do
-  acc=800; per=2; txg=1; mix=1; zmix=; decoy=0; gl=4000000000; ring=0; live=0; noacct=0; accts=; bms=500; feed=0; rpl=; r3=0; cold=0
+for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm rpl gcl gpf gsn low shtxg r3 r3mix}; do
+  acc=800; per=2; txg=1; mix=1; zmix=; decoy=0; gl=4000000000; ring=0; live=0; noacct=0; accts=; bms=500; feed=0; rpl=; r3=0; cold=0; low=0; shb=
   gen=tests/node/val_full/genesis.json.gz; check=1
   case $inp in
     txg) ;;
@@ -145,11 +165,15 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
     gcl) acc=2000; per=4; bms=2000; feed=1500; decoy=3; rpl="40 900" ;;
     gpf) acc=2000; per=4; bms=2000; feed=1500; decoy=3; rpl="40 900"; cold=8 ;;
     gsn) gen=$W/genesis-seen.json; [ -s "$gen" ] || gsn_gen || { f "gsn: no seen key for its genesis"; continue; } ;;
+    low) low=3; shb=4 ;;
+    shtxg) shb=6 ;;
     r3) r3=1 ;;
     r3mix) acc=600; per=3; txg=0; mix="1 1 1 1 30 1"; r3=1 ;;
     *) f "unknown input $inp"; continue ;;
   esac
-  export NB_MAXTX=150 NB_DECOY=$decoy TL_NB_RING=$ring TL_NB_RING_LIVE=$live TL_NB_NOACCT=$noacct TL_XE3_COLD=$cold
+  export NB_MAXTX=150 NB_DECOY=$decoy TL_NB_RING=$ring TL_NB_RING_LIVE=$live TL_NB_NOACCT=$noacct TL_XE3_COLD=$cold TL_NB_LOWBAL=$low
+  # the builder's own TL_XE_SHARD (low, shtxg): the validator imports the sharded chain
+  if [ -n "$shb" ]; then export TL_XE_SHARD=$shb; else unset TL_XE_SHARD; fi
   if [ -n "$accts" ]; then export TL_XE_ACCTS=$accts; else unset TL_XE_ACCTS; fi
   # r3: the builder linked with r3's roots (its own binary: bench.sh's
   # -r3), the validator on its mpt_mem roots
@@ -200,6 +224,7 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
     [ "$gc" = 0 ] || f "$inp: x3_gclean=$gc on a genesis holding NonceManager storage (want 0)"
   fi
   echo "xe_x3: $inp: x3_gclean=$gc x3_cov=$(kv x3_cov "$r") x3_esk=$(kv x3_esk "$r")"
+  unset TL_XE_SHARD
   nb=$(ls -td "$W"/bin-*/ | head -1)nb-xe-xepipe$sfx
   in=$(echo "$out" | sed -n 's/^bench: input //p' | tail -1)
   [ -s "$in" ] || { f "$inp: no input"; continue; }
@@ -220,8 +245,10 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
   # the ring loaded once and exact: no fill read where no cache drop happened
   x4r=$(grep '^RESULT blocks=' "$W/$inp.q4" | head -1)
   # (only with the clean-genesis token: a genesis holding NonceManager
-  # storage may hold a seen entry no slot holds, gsn's)
-  if [ "$decoy" = 0 ] && [ "$ring" = 0 ] && [ "$inp" != gsn ]; then
+  # storage may hold a seen entry no slot holds, gsn's; low: its failing
+  # transactions run in the general segment, whose ring slots the next
+  # block's fill reads)
+  if [ "$decoy" = 0 ] && [ "$ring" = 0 ] && [ "$inp" != gsn ] && [ "$low" = 0 ]; then
     [ "$(kv x4_cov "$x4r")" -gt 0 ] && [ "$(kv x3_rfill_n "$x4r")" = 0 ] && echo "xe_x3: $inp: TL_XE=4: ring covered (x4_cov=$(kv x4_cov "$x4r") x4_load_us=$(kv x4_load_us "$x4r"), no fill read)" || f "$inp: TL_XE=4: ring not covered (x4_cov=$(kv x4_cov "$x4r") x3_rfill_n=$(kv x3_rfill_n "$x4r"))"
   fi
   TL_XE=4 TL_XE4_TXR=1 TL_XE3_ARRIVAL=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.qb" || f "$inp: TL_XE=4 arrival-order chain run failed"
@@ -249,6 +276,32 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
     [ "$(kv x3_hot "$r")" -gt "$(kv x3_hot "$ra")" ] || f "$inp: hot first ran $(kv x3_hot "$r") hot, arrival order $(kv x3_hot "$ra")"
     v=$(kv x3_ring "$ra"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: arrival order x3_ring=$v (want > 0)"
   fi
+  # TL_XE_SHARD: the chain TL_XE=3's for every P, in both orders and under TL_XE=4
+  shp="2 4 6"
+  case $inp in txg|mix|low|evf|rpl) shp="2 3 4 6 8" ;; esac
+  for P in $shp; do
+    TL_XE=3 TL_XE_SHARD=$P "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" > "$W/$inp.s4" 2> /dev/null || f "$inp: TL_XE_SHARD=$P chain run failed"
+    grep '^[ASBR] ' "$W/$inp.s4" > "$W/$inp.s" || :
+    sr=$(grep '^RESULT blocks=' "$W/$inp.s4" | head -1)
+    shk="xsh_p=$(kv xsh_p "$sr") xsh_tx=$(kv xsh_tx "$sr") xsh_def=$(kv xsh_def "$sr") xsh_def_ok=$(kv xsh_def_ok "$sr") xsh_rnd=$(kv xsh_rnd "$sr") xsh_bar_us=$(kv xsh_bar_us "$sr") xsh_a_us=$(kv xsh_a_us "$sr") xsh_merge_us=$(kv xsh_merge_us "$sr") xsh_fb_us=$(kv xsh_fb_us "$sr") xsh_ns_tx=$(kv xsh_ns_tx "$sr") xsh_why=$(kv xsh_why "$sr")"
+    if cmp -s "$W/$inp.p" "$W/$inp.s"; then echo "xe_x3: $inp: TL_XE_SHARD=$P: chain identical to TL_XE=3's ($shk)"; else f "$inp: TL_XE_SHARD=$P: the chain differs from TL_XE=3's: $(cmp "$W/$inp.p" "$W/$inp.s" 2>&1 | head -1) ($shk)"; fi
+    [ "$(kv xsh_p "$sr")" = "$P" ] || f "$inp: TL_XE_SHARD=$P: the shards did not run (xsh_p=$(kv xsh_p "$sr"))"
+    v=$(kv xsh_tx "$sr"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: TL_XE_SHARD=$P: the shards ran no transaction (xsh_tx=$v)"
+    case $inp in
+      txg) [ "$(kv xsh_def "$sr")" = 0 ] || f "$inp: TL_XE_SHARD=$P: a conflict-free input deferred $(kv xsh_def "$sr") positions" ;;
+      low) d=$(kv xsh_def "$sr"); dk=$(kv xsh_def_ok "$sr")
+           [ -n "$d" ] && [ -n "$dk" ] && [ "$dk" -gt 0 ] && [ "$d" -gt "$dk" ] || f "$inp: TL_XE_SHARD=$P: want deferred positions that succeed and that fail on the serial kernel (xsh_def=$d xsh_def_ok=$dk)" ;;
+    esac
+  done
+  TL_XE=4 TL_XE4_TXR=1 TL_XE_SHARD=4 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.s" || f "$inp: TL_XE=4 TL_XE_SHARD=4 chain run failed"
+  cmp -s "$W/$inp.p" "$W/$inp.s" && echo "xe_x3: $inp: TL_XE=4 TL_XE_SHARD=4: chain identical" || f "$inp: TL_XE=4 TL_XE_SHARD=4: the chain differs from TL_XE=3's"
+  TL_XE=3 TL_XE3_ARRIVAL=1 TL_XE_SHARD=4 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.s" || f "$inp: TL_XE_SHARD=4 arrival-order chain run failed"
+  cmp -s "$W/$inp.b" "$W/$inp.s" && echo "xe_x3: $inp: TL_XE_SHARD=4 arrival order: chain identical" || f "$inp: TL_XE_SHARD=4 arrival order: the chain differs"
+  # the always-defer canary: every position on the serial kernel, the chain unchanged
+  TL_XE=3 TL_XE_SHARD=4 TL_XE_SHARD_CANARY=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" > "$W/$inp.s4" 2> /dev/null || f "$inp: TL_XE_SHARD_CANARY=1 chain run failed"
+  grep '^[ASBR] ' "$W/$inp.s4" > "$W/$inp.s" || :
+  sr=$(grep '^RESULT blocks=' "$W/$inp.s4" | head -1)
+  if cmp -s "$W/$inp.p" "$W/$inp.s" && [ "$(kv xsh_tx "$sr")" = 0 ] && [ "$(kv xsh_def "$sr")" -gt 0 ]; then echo "xe_x3: $inp: TL_XE_SHARD_CANARY=1 (every position deferred): chain identical (xsh_def=$(kv xsh_def "$sr") xsh_tx=0)"; else f "$inp: TL_XE_SHARD_CANARY=1: want TL_XE=3's chain with every position deferred (xsh_tx=$(kv xsh_tx "$sr") xsh_def=$(kv xsh_def "$sr"))"; fi
   cans=
   case $inp in mix) cans="TL_XE3_CANARY=1 TL_XE_CANARY=1" ;; rpl|gcl|gpf) cans="TL_XE3_CANARY=2" ;; gsn) cans="TL_XE3_CANARY=3" ;; esac
   if [ -n "$cans" ]; then
