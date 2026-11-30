@@ -21,9 +21,10 @@
 //                        of 0, 1, 2, 17, 129, 300, 2000 and N transactions
 //   xe_seal 3 SEED       the canary: a value byte changed after the
 //                        reference, a status flipped in xe_seal's inputs,
-//                        a transferWithMemo put as a transfer and a fee
-//                        token column changed must all be caught (exit 1
-//                        when they are)
+//                        a transferWithMemo put as a transfer, a fee
+//                        token column changed and a memo's calldata offset
+//                        one byte short must all be caught (exit 1 when
+//                        they are)
 //   xe_seal 4 N SEED R M the microbenchmark: N hot transactions (M percent
 //                        transferWithMemo, default 55; a 190-byte transfer,
 //                        a 222-byte memo transfer, 2,000 accounts), xsl_block cold, then
@@ -604,6 +605,11 @@ var xr_bh: [u8; 32];
         let mp = 0;
         xt_mo[k] = 0;
         if mo {
+            // the selector transferWithMemo's calldata starts with (xe_seal.tl xsl_memo_at)
+            store8(xt_p(off + cd, 1), 0x95);
+            store8(xt_p(off + cd + 1, 1), 0x77);
+            store8(xt_p(off + cd + 2, 1), 0x7d);
+            store8(xt_p(off + cd + 3, 1), 0x59);
             mp = xt_p(off + cd + 68, 32);
             xt_mo[k] = 1;
         }
@@ -753,11 +759,26 @@ fn xt_mode2(big: u64) -> u64 {
         xt_check(300);
         c4 = xt_bad > b2;
     }
+    // a memo's calldata offset one byte short in xe_seal's inputs (the
+    // flags' offset, as admission's mask once cleared its bit 16): refused
+    // (xsl_memo_at finds no selector there), never a receipt with a wrong memo
+    xt_mkblock(300, XT_NA, 0, 55);
+    let u = 0;
+    while u < 300 && (xt_mo[u] == 0 || xt_gen[u] == 1) fuel 300 {
+        u = u + 1;
+    }
+    let c5 = 0;
+    if u < 300 {
+        let rec = xt_p(XT_RECB + XR_SZ * u, XR_SZ);
+        store64(rec + XR_COLF, load64(rec + XR_COLF) - (1 << (32 + XR_CD_SHIFT)));
+        let e5 = xsl_block(300, bufaddr(xt_out));
+        c5 = e5 != 0;             // refused (XSL_E_PUT)
+    }
     put('x'); put('e'); put('_'); put('s'); put('e'); put('a'); put('l'); put(' ');
     put('c'); put('a'); put('n'); put('a'); put('r'); put('y'); put(' ');
-    put_num(c1); put(' '); put_num(c2); put(' '); put_num(c3); put(' '); put_num(c4); put(10);
+    put_num(c1); put(' '); put_num(c2); put(' '); put_num(c3); put(' '); put_num(c4); put(' '); put_num(c5); put(10);
     flush();
-    if c1 && c2 && c3 && c4 {
+    if c1 && c2 && c3 && c4 && c5 {
         exit(1);
     }
     return 0;

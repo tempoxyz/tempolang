@@ -769,6 +769,30 @@ fn xsl_vhlen(t: u64, i: u64, vl: u64) -> u64 {
     return 0;
 }
 
+// transferWithMemo's memo in record r's raw bytes (n bytes at raw): its
+// offset there (the calldata's offset in r's flags, XR_CD_SHIFT, + 68), or
+// 0 when r is not a transferWithMemo or its calldata (100 bytes) does not
+// lie inside the raw bytes with the selector 0x95777d59 first. Every hot
+// receipt encoder (xe_x3.tl x3_tail, xe_x4.tl x4_zhot, xsl_prep for
+// xsl_block) reads the memo through it, and the leader runs an admitted
+// memo transfer hot only when it answers (xe_x3.tl x3_adm), so a wrong
+// offset is never a wrong receipt.
+@span(r, XR_SZ, raw, n) fn xsl_memo_at(r: u64, raw: u64, n: u64) -> u64 {
+    let f = xr_flags(r);
+    if ((f >> XR_K_SHIFT) & 15) != XR_K_MEMO {
+        return 0;
+    }
+    let cd = (f >> XR_CD_SHIFT) & 4095;
+    if n < 100 || cd > n - 100 {
+        return 0;
+    }
+    let s = mpt_sl(raw, n, cd, 4);
+    if load8(s) != 0x95 || load8(s + 1) != 0x77 || load8(s + 2) != 0x7d || load8(s + 3) != 0x59 {
+        return 0;
+    }
+    return cd + 68;
+}
+
 // ---- the hot receipt encoder ----
 //
 // One encoder for every hot receipt Tempo's xe builds (xsl_block's here,
@@ -1785,6 +1809,16 @@ fn xsl_prep(n: u64) -> u64 {
                 xsl_bflush();
             }
             let r0 = xsl_rec(k);
+            // a memo's offset in the raw bytes (xsl_memo_at): its
+            // calldata inside them, the selector first, else refused
+            if ((xr_flags(r0) >> XR_K_SHIFT) & 15) == XR_K_MEMO {
+                let tl = xsl_tl[k];
+                let mo = xsl_memo_at(r0, xsl_tsrc(k, tl), tl);
+                if mo == 0 {
+                    return XSL_E_PUT;
+                }
+                xsl_mo[k] = mo;
+            }
             xsl_mt[k] = xsl_bhit(mpt_sl(r0, XR_SZ, XR_TOKEN, 20), 3);
             xsl_ms[k] = xsl_bhit(mpt_sl(r0, XR_SZ, XR_SENDER, 20), 4);
             xsl_mr[k] = xsl_bhit(mpt_sl(r0, XR_SZ, XR_TO, 20), 4);
@@ -1906,18 +1940,14 @@ fn xsl_val(k: u64, p: u64, l: u64) -> u64 {
 // succeeded, 0: it reverted), gas used (below 2^32) and fee (token units;
 // 0 at a zero price: no fee log). The bytes stay mapped and unchanged
 // until xsl_block returns. 0, else XSL_E_PUT (refused, and the next
-// xsl_block fails): a kind other than transfer and transferWithMemo, or a
-// memo's calldata (100 bytes) past the raw bytes.
+// xsl_block fails): a kind other than transfer and transferWithMemo; a
+// memo xsl_memo_at refuses (its calldata past the raw bytes or
+// without the selector first) fails xsl_block (XSL_E_PUT).
 // Budget: the static bound today; target 30 (est.): a transaction's inputs
 // recorded.
 @insns(85) @span(rec, XR_SZ) fn xsl_put(k: u64, raw: u64, rl: u64, rec: u64, st: u64, gas: Gas, fee: u64) -> u64 {
-    let f = xr_flags(rec);
-    let kind = (f >> XR_K_SHIFT) & 15;
-    let cd = (f >> XR_CD_SHIFT) & 0xfff;
-    let mo = 0;
-    if kind == XR_K_MEMO && cd <= rl && rl - cd >= 100 {
-        mo = cd + 68;
-    } else if kind != XR_K_TRANSFER {
+    let kind = (xr_flags(rec) >> XR_K_SHIFT) & 15;
+    if kind != XR_K_MEMO && kind != XR_K_TRANSFER {
         xsl_bad = 1;
         return XSL_E_PUT;
     }
@@ -1925,7 +1955,7 @@ fn xsl_val(k: u64, p: u64, l: u64) -> u64 {
         xsl_bad = 1;
         return XSL_E_PUT;
     }
-    xsl_mo[k] = mo;
+    xsl_mo[k] = 0;                // a memo's offset: xsl_prep (xsl_memo_at)
     xsl_qp[k] = 0;
     xsl_ql[k] = 0;
     xsl_rp[k] = rec;

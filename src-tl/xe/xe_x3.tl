@@ -453,14 +453,22 @@ var x3_sadm: [u64; 256];           // 1: admission completed the record (x3_adm)
 // recovery and hashes; admission's indexes and columns (its account
 // index's, xe_aix.tl, and xe_adm_tcol's) are the kernel's (xe_idx.tl
 // xi_ax), so they are kept, unless xi_init ran before the index opened
-// (then xi's are mapped as for the v0 feed).
-@span(x, XR_SZ) fn x3_adm(x: u64) -> u64 {
+// (then xi's are mapped as for the v0 feed). A transferWithMemo's memo
+// must be where its flags say (xe_seal.tl xsl_memo_at, in raw ref's bytes), else
+// x3_prep walks it again.
+@span(x, XR_SZ) fn x3_adm(x: u64, ref: u64) -> u64 {
     if XSV_ADM == 1 {
         if xin_src_on() == 1 {
             let f = xr_flags(x);
             let kind = (f >> XR_K_SHIFT) & 15;
-            if (f & 7) == 7 && (kind == XR_K_TRANSFER || kind == XR_K_MEMO) {
+            if (f & 7) == 7 && kind == XR_K_TRANSFER {
                 return 1;
+            }
+            if (f & 7) == 7 && kind == XR_K_MEMO {
+                let n = xr_raw_len(x);
+                if n <= XSV_RAWC && xsl_memo_at(x, x3_sraw(ref, n), n) != 0 {
+                    return 1;
+                }
             }
         }
     }
@@ -682,7 +690,7 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
         x3_sadm[c] = 0;
         let x = x3_srec(ref);
         let why = 0;
-        if x3_adm(x) == 1 {
+        if x3_adm(x, ref) == 1 {
             x3_sadm[c] = 1;
         } else {
             let mk = x3_mark(x);
@@ -3263,43 +3271,46 @@ fn x3_r3_tick(n: u64) -> u64 {
     let fa = mem_sl(xi_trec(ftk), XT_REC, 12, 20);
     let fee = xe_res_fee(xe_mm(), r, cw);
     let fl = xr_flags(r);
+    // one exit for a receipt the encoder refused or a memo not in place
+    // (x3_adm and x3_prep's walk run a memo transfer hot only with it)
+    let e = 0;
+    let out = 0;
     if ((fl >> XR_K_SHIFT) & 15) == XR_K_MEMO {
-        let cd = (fl >> XR_CD_SHIFT) & 4095;
         let n = xr_raw_len(r);
-        if n > XSV_RAWC || cd > n || n - cd < 100 {
-            rt_fatal(98);
-            return 0;
+        let mo = 0;
+        if n <= XSV_RAWC {
+            mo = xsl_memo_at(r, x3_sraw(ref, n), n);
         }
-        let memo = mem_sl(x3_sraw(ref, n), n, cd + 68, 32);
-        let md = x3_s(X3_SK2);
-        keccak256(memo, 32, md);
-        let b2 = xe_rt2m();
-        let q2 = mem_sl(b2, XE_RT2, 8, XE_RT2 - 8);
-        rlp_copy_s(mem_sl(q2, XE_RT2 - 8, 3, 256), xe_bltp(tok, ftk, 1, fm), 256);
-        if xsl_htail(q2, XE_RT2 - 8, XSL_H_OK | XSL_H_MEMO | XSL_H_FEE, (x3_rtw >> 1) & 1, ms, mr, xe_bl3(md), r, ta, memo, fa, fee) == 0 {
-            rt_fatal(98);
-            return 0;
+        if mo != 0 && n <= XSV_RAWC {
+            let memo = mem_sl(x3_sraw(ref, n), n, mo, 32);
+            let md = x3_s(X3_SK2);
+            keccak256(memo, 32, md);
+            let b2 = xe_rt2m();
+            let q2 = mem_sl(b2, XE_RT2, 8, XE_RT2 - 8);
+            rlp_copy_s(mem_sl(q2, XE_RT2 - 8, 3, 256), xe_bltp(tok, ftk, 1, fm), 256);
+            e = xsl_htail(q2, XE_RT2 - 8, XSL_H_OK | XSL_H_MEMO | XSL_H_FEE, (x3_rtw >> 1) & 1, ms, mr, xe_bl3(md), r, ta, memo, fa, fee);
+            x3_rtw = x3_rtw | 2;
+            if_logs = b2 + 267;
+            if_logs_len = XE_RT2 - 267;
+            out = b2;
         }
-        x3_rtw = x3_rtw | 2;
-        if_success = 1;
-        if_gas_used = cw >> 8;
-        if_logs = b2 + 267;
-        if_logs_len = XE_RT2 - 267;
-        return b2;
+    } else {
+        let b = xe_rtm();
+        let q = mem_sl(b, XE_RT, 8, XE_RT - 8);
+        rlp_copy_s(mem_sl(q, XE_RT - 8, 3, 256), xe_bltp(tok, ftk, 0, fm), 256);
+        e = xsl_htail(q, XE_RT - 8, XSL_H_OK | XSL_H_FEE, x3_rtw & 1, ms, mr, 0, r, ta, x3_s(X3_SK2), fa, fee);
+        x3_rtw = x3_rtw | 1;
+        if_logs = b + 267;
+        if_logs_len = XE_RT - 267;
+        out = b;
     }
-    let b = xe_rtm();
-    let q = mem_sl(b, XE_RT, 8, XE_RT - 8);
-    rlp_copy_s(mem_sl(q, XE_RT - 8, 3, 256), xe_bltp(tok, ftk, 0, fm), 256);
-    if xsl_htail(q, XE_RT - 8, XSL_H_OK | XSL_H_FEE, x3_rtw & 1, ms, mr, 0, r, ta, x3_s(X3_SK2), fa, fee) == 0 {
+    if e == 0 {
         rt_fatal(98);
         return 0;
     }
-    x3_rtw = x3_rtw | 1;
     if_success = 1;
     if_gas_used = cw >> 8;
-    if_logs = b + 267;
-    if_logs_len = XE_RT - 267;
-    return b;
+    return out;
 }
 
 // node/import.tl imp_execute1 (xe_nb.tl xe_block_begin with TL_XE=3),
