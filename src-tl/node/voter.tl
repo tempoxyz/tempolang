@@ -1285,6 +1285,10 @@ fn vt_ctx_ok() -> u64 {
     if e != 0 {
         return e;
     }
+    // a body imp_body passed has its tx root checked (imp_tx_root_checked)
+    if imp_tx_root_checked != 1 {
+        return ImpErr.TxRoot;
+    }
     vt_mempool_hints(hdr);
     q = vt_nv(9, q);
     xe_vfy_begin(hdr);           // TL_XE_VERIFY: the block's leading hot run on xe's kernel (src-tl/xe/xe_x3v.tl; a no-op without xe)

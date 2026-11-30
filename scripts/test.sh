@@ -941,6 +941,13 @@ if [ -f tests/node/run.sh ] && grp node && want node && nwant node; then
   if TL0C="$TL0C" sh tests/node/run.sh tests/crypto/tlc.sh > "$T/node.log" 2>&1; then ok "node ($(tail -n 1 "$T/node.log"))"; else bad node "$(tail -n 3 "$T/node.log" | tr '\n' ' ')"; fi
   took node
 fi
+# The body check fails closed (tests/node/body_trie/run.sh): with a trie
+# backend whose every call returns IF_UNAVAILABLE, no block passes imp_body
+# with its transactions root unchecked; those blocks are refused (tx_root).
+if [ -f tests/node/body_trie/run.sh ] && grp node && want body_trie; then
+  if TL0C="$TL0C" sh tests/node/body_trie/run.sh tests/crypto/tlc.sh > "$T/body_trie.log" 2>&1; then ok "body_trie ($(tail -n 2 "$T/body_trie.log" | head -n 1 | cut -c12-200))"; else bad body_trie "$(grep FAIL "$T/body_trie.log" | head -n 2 | tr '\n' ' ')"; fi
+  took body_trie
+fi
 
 # The node's groups (tests/node/<group>/run.sh): chain vectors per area, a
 # T15 devnet from genesis through the live follower (devnet), the
