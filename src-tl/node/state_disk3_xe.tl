@@ -115,7 +115,7 @@ var d3e_hs: [u8; 32];
 var d3e_c32: [u8; 32];
 var d3e_kempty: [u8; 32];
 var d3e_z: [u8; 32];
-var d3e_cput: [u64; 524288];       // the stager: codes it put (by the code cache's entry)
+var d3e_cput: [u64; 524289];       // the stager: codes it put (by the code cache's entry, 1..D3_CMAX)
 var d3e_sdel: [u64; 4096];         // the stager: kids a range destroyed
 var d3e_sdn: u64;
 var d3e_canary: u64;               // TL_D3E_CAN: 1 the stager stages a slot from the next kid's key; 2 xc_undo leaves r3's streamed mark at its range; 3 a forked reader trusts an xe-owned entry; 4 xc_undo of a range no pending block holds (a rejected block) streams none of its old values; 5 d3_fv_take inserts a reader's answer without the epoch rule; 6 (tests/d3xe_seam.tl) a committed block's kid freed in the block before
@@ -703,7 +703,7 @@ fn xc_block(o: XsOwn, off: u64, n: u64) -> u64 {
     if off < d3e_rmax {
         // a pending block's range re-applied (a fork switch, off the hot
         // path): r3 stands on that block after it
-        let x = d3e_of_range(off);
+        let x = d3e_of_range(off, n);
         if x < D3E_OV {
             d3e_r3pos = x;
         }
@@ -739,11 +739,14 @@ fn d3e_gfind(kid: u64, off: u64, end: u64) -> u64 {
     return D3E_NONE;
 }
 
-// The pending block whose range starts at off, or D3E_NONE.
-fn d3e_of_range(off: u64) -> u64 {
+// The pending block whose range is [off, off + n), or D3E_NONE. Its start
+// alone does not name it: an empty block's range starts where the next
+// block's does (d3_block_ws takes n 0). Two empty blocks at one start
+// still match the first; a caller that knows the block passes its slot.
+fn d3e_of_range(off: u64, n: u64) -> u64 {
     let x = 0;
     while x < D3E_OV fuel D3E_OV {
-        if d3e_st[x] == 1 && d3e_off[x] == off {
+        if d3e_st[x] == 1 && d3e_off[x] == off && d3e_n[x] == n {
             return x;
         }
         x = x + 1;
@@ -778,7 +781,7 @@ fn xc_undo(o: XsOwn, off: u64, n: u64) -> u64 {
     d3e_rbn2 = 0;
     // a pending block's range, or one never registered (a block L closed,
     // rooted and rejected)
-    let x = d3e_of_range(off);
+    let x = d3e_of_range(off, n);
     let j = n;
     if d3e_canary == 4 && x == D3E_NONE {
         j = 0;
@@ -1828,7 +1831,7 @@ fn d3e_stx_acct(i: u64, end: u64, kid: u64) -> u64 {
         return 0;
     }
     let c = d3_cfind(ch);
-    if c == 0 || c >= 524288 {
+    if c == 0 || c > D3_CMAX {
         return 0;
     }
     let ce = d3_ce(c);
