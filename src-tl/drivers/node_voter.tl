@@ -534,7 +534,7 @@ fn kv(k: u64, v: u64) -> u64 {
 // and back at its own 1. Prints nothing; main's "clock" line counts them.
 @span(b, 32) fn vo_ahead(b: u64) -> u64 {
     let s = vt_find(b);
-    if s >= VT_N || vt_st[s] != VT_VALID {
+    if s >= VT_N || vt_st[s] != VtSt.Valid {
         return 0;
     }
     n_atry = wadd(n_atry, 1);
