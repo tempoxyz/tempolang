@@ -431,7 +431,7 @@ fn rpt_traces() -> u64 {
 
 // ---- stateDiff -----------------------------------------------------------------------
 
-@total fn rpt_delta1(key: u64) -> u64 {
+@cstr(key, 4096) @total fn rpt_delta1(key: u64) -> u64 {
     rj_obj();
     rj_key(key);
     return 0;
@@ -1029,7 +1029,7 @@ fn rpt_block_nf(i: u64) -> u64 {
 
 // The address list of key k of the filter o[0..n] into list (256 at most):
 // its count, 0 when absent or null, RS_NONE when malformed.
-@span(o, n, list, RPT_LB) fn rpt_addr_list(o: u64, n: u64, k: u64, list: u64) -> u64 {
+@cstr(k, 65536) @span(o, n, list, RPT_LB) fn rpt_addr_list(o: u64, n: u64, k: u64, list: u64) -> u64 {
     if rq_get(o, n, k) == 0 {
         return 0;
     }
@@ -1069,7 +1069,7 @@ var rk_toBlock2: [u8; 8] = "toBlock";
 
 // Key k of the filter o[0..n] as a quantity or decimal number (rq_bad set),
 // def when absent.
-@span(o, n) fn rpt_filter_num(o: u64, n: u64, k: u64, def: u64) -> u64 {
+@cstr(k, 65536) @span(o, n) fn rpt_filter_num(o: u64, n: u64, k: u64, def: u64) -> u64 {
     if rq_get(o, n, k) != 1 {
         return def;
     }
@@ -1089,7 +1089,7 @@ var rk_toBlock2: [u8; 8] = "toBlock";
 
 // Key k of the filter o[0..n] as a block (rpc_sel_tag: rpc_sel_num, rpc_bad
 // set): 1 when present.
-@span(o, n) fn rpt_filter_block(o: u64, n: u64, k: u64) -> u64 {
+@cstr(k, 65536) @span(o, n) fn rpt_filter_block(o: u64, n: u64, k: u64) -> u64 {
     if rq_get(o, n, k) != 1 {
         return 0;
     }

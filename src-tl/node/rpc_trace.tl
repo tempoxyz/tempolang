@@ -187,7 +187,7 @@ var rm_tracer_cfg: [u8; 24] = "invalid tracer config";
 }
 
 // Key k of the object o[0..n] as a config flag (trq_flag), 0 when absent.
-@span(o, n) fn trq_flag_at(o: u64, n: u64, k: u64) -> u64 {
+@cstr(k, 65536) @span(o, n) fn trq_flag_at(o: u64, n: u64, k: u64) -> u64 {
     if rq_get(o, n, k) != 1 {
         return 0;
     }
@@ -956,7 +956,7 @@ fn trf_4byte() -> u64 {
             q = 24;
         }
         store8(b + 11 + q, 0);
-        rj_key(b);
+        rj_keyn(b, 11 + q);
         rj_num(c);
         i = i + c;
         it = it + 1;
@@ -1159,7 +1159,7 @@ fn trf_slots(j: u64, changed: u64) -> u64 {
         i = i + 1;
     }
     store8(b + 66, 0);
-    return rj_key(b);
+    return rj_keyn(b, 66);
 }
 
 @span(a, 20) fn trf_addr_key(a: u64) -> u64 {
@@ -1173,7 +1173,7 @@ fn trf_slots(j: u64, changed: u64) -> u64 {
         i = i + 1;
     }
     store8(b + 42, 0);
-    return rj_key(b);
+    return rj_keyn(b, 42);
 }
 
 // The 20 address bytes of account j.

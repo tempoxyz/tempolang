@@ -90,7 +90,7 @@ var rj_buf: u64;                // the first buffer (rpc_writer swaps rj)
 }
 
 // A NUL-terminated literal, raw.
-@trusted("raw loads of a NUL-terminated literal in the program image") fn rj_lit(s: u64) -> u64 {
+@total @cstr(s, 4096) fn rj_lit(s: u64) -> u64 {
     let i = 0;
     while load8(s + i) != 0 fuel 4096 {
         rj_b(load8(s + i));
@@ -139,12 +139,30 @@ var rj_buf: u64;                // the first buffer (rpc_writer swaps rj)
 }
 
 // "k": (k a NUL-terminated literal).
-@total fn rj_key(k: u64) -> u64 {
+@total @cstr(k, 4096) fn rj_key(k: u64) -> u64 {
     if rj_need == 1 {
         rj_b(',');
     }
     rj_b('"');
     rj_lit(k);
+    rj_b('"');
+    rj_b(':');
+    rj_afterkey = 1;
+    rj_need = 1;
+    return 0;
+}
+
+// "k": with the n bytes at k as the key (a key built at run time).
+@total @span(k, n) @pre(n <= 4096) fn rj_keyn(k: u64, n: u64) -> u64 {
+    if rj_need == 1 {
+        rj_b(',');
+    }
+    rj_b('"');
+    let i = 0;
+    while i < n fuel 4096 {
+        rj_b(load8(k + i));
+        i = i + 1;
+    }
     rj_b('"');
     rj_b(':');
     rj_afterkey = 1;
@@ -308,7 +326,7 @@ var rj_lfalse: [u8; 8] = "false";
 }
 
 // A string value from a NUL-terminated literal.
-@total fn rj_strz(s: u64) -> u64 {
+@total @cstr(s, 4096) fn rj_strz(s: u64) -> u64 {
     rj_pre();
     rj_b('"');
     rj_lit(s);
@@ -501,26 +519,31 @@ var rj_lfalse: [u8; 8] = "false";
     return rq_at(p, r);
 }
 
-// Whether b[o..o+l] equals the NUL-terminated literal s (0 when o..o+l is
-// not inside b[0..n] or l > 65536).
-@trusted("raw loads of the NUL-terminated literal s, stopping at its NUL, and of b[o + i] for o + i < o + l <= n (checked here)") @span(b, n) fn rq_eq_at(b: u64, n: u64, o: u64, l: u64, s: u64) -> u64 {
-    if o > n || l > n - o || l > 65536 {
-        return 0;
-    }
+// Whether a[0..l] equals the NUL-terminated literal s: the loop walks s
+// to its 0 (a C-string cursor), comparing while i < l.
+@total @span(a, l) @cstr(s, 65536) fn rq_eq_s(a: u64, l: u64, s: u64) -> u64 {
     let i = 0;
-    while i < l fuel 65536 {
-        let c = load8(s + i);
-        if c == 0 || c != load8(b + o + i) {
+    while load8(s + i) != 0 fuel 65536 {
+        if i >= l || load8(s + i) != load8(a + i) {
             return 0;
         }
         i = i + 1;
     }
-    return load8(s + l) == 0;
+    return i == l;
+}
+
+// Whether b[o..o+l] equals the NUL-terminated literal s (0 when o..o+l is
+// not inside b[0..n] or l > 65536).
+@cstr(s, 65536) @span(b, n) fn rq_eq_at(b: u64, n: u64, o: u64, l: u64, s: u64) -> u64 {
+    if o > n || l > n - o || l > 65536 {
+        return 0;
+    }
+    return rq_eq_s(b + o, l, s);
 }
 
 // Whether the span a..a+n equals the NUL-terminated literal s.
-@span(a, n) @pre(n <= 65536) fn rq_eq(a: u64, n: u64, s: u64) -> u64 {
-    return rq_eq_at(a, n, 0, n, s);
+@cstr(s, 65536) @span(a, n) @pre(n <= 65536) fn rq_eq(a: u64, n: u64, s: u64) -> u64 {
+    return rq_eq_s(a, n, s);
 }
 
 // In the object spanning o..oe, the value of key k (a literal): sets
@@ -531,7 +554,7 @@ var rj_lfalse: [u8; 8] = "false";
 var rq_vo: u64;
 var rq_vn: u64;
 var rq_voff: u64;
-@span(b, n) @pre(n <= 268435456) fn rq_get_i(b: u64, n: u64, k: u64) -> u64 {
+@cstr(k, 65536) @span(b, n) @pre(n <= 268435456) fn rq_get_i(b: u64, n: u64, k: u64) -> u64 {
     let p = rq_ws_i(b, n, 0);
     if p >= n || load8(b + p) != '{' {
         return 0;
@@ -581,7 +604,7 @@ var rq_voff: u64;
 }
 
 // rq_get(o, n, k): rq_get_i over the object at o[0..n].
-@span(o, n) fn rq_get(o: u64, n: u64, k: u64) -> u64 {
+@cstr(k, 65536) @span(o, n) fn rq_get(o: u64, n: u64, k: u64) -> u64 {
     if n == 0 {
         return 0;
     }
@@ -784,7 +807,7 @@ var rq_qb: [u8; 40];
 }
 
 // Whether the raw value a..a+n is the JSON string of the literal s.
-@span(a, n) @pre(n <= 268435456) fn rq_is_str(a: u64, n: u64, s: u64) -> u64 {
+@cstr(s, 65536) @span(a, n) @pre(n <= 268435456) fn rq_is_str(a: u64, n: u64, s: u64) -> u64 {
     if n < 2 {
         return 0;
     }

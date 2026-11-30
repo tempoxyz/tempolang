@@ -2770,9 +2770,9 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 715 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 713 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 6380 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 6358 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -2782,7 +2782,7 @@ Raised from 36 to 43 for the shared-memory intrinsics: mfence(), pause(), rdtsc(
 
 Raised from 43 to 44 for fence_sl(): lock or qword [rsp], 0, the store-before-load order on write-back memory; its test is tests/tl0 fence_sl (the store-buffering litmus over two processes).
 
-Crypto lane ratchet: crypto_trusted <= 105 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+Crypto lane ratchet: crypto_trusted <= 103 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
 
 Crypto lines ratchet: crypto_trusted_lines <= 1966 function lines of @trusted functions in src-tl/crypto.
 
@@ -3755,9 +3755,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_fw.tl` | `fw_rlimit` | getrlimit(2) (op 97) or setrlimit(2) (op 160) of RLIMIT_NOFILE with the 16-byte rlimit buffer fw_rl: the kernel touches no other memory |
 | `src-tl/node/rpc_fw.tl` | `fw_ep` | epoll_wait(2) of at most n 12-byte events into ev (op 0), else epoll_ctl(2) of fd with the 12-byte event at ev (n >= 1): the kernel touches no other memory |
 | `src-tl/node/rpc_http.tl` | `rhl_req` | node/rpc_workers.tl's rwp_req, @span(p, pn): p is 0 with pn 0 when only the head was read, else the request body's clen bytes inside rh_buf |
-| `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |
 | `src-tl/node/rpc_json.tl` | `rq_at` | b + i for an index i of the caller's span b (no wrap) |
-| `src-tl/node/rpc_json.tl` | `rq_eq_at` | raw loads of the NUL-terminated literal s, stopping at its NUL, and of b[o + i] for o + i < o + l <= n (checked here) |
 | `src-tl/node/rpc_pool.tl` | `pl_rawn` | entry i's raw bytes: its PL_MAXIN-byte slot of pl_bigm (PL_N * PL_MAXIN bytes; pl_put refuses a longer one) when longer than PL_SMALL, else its PL_SMALL-byte slot of pl_raw (PL_N * PL_SMALL bytes); both mapped together with pl_raw (pl_maps); n == pl_len[i] and i < PL_N are checked here |
 | `src-tl/node/rpc_trace.tl` | `trf_code` | words w, w + 1 of an account record (14/15 pre, 16/17 post) are the code address and length exec/trace.tl's tr_state_pre/tr_state_post took from state.tl's code (if_code, if_code_len), mapped while the trace is written; halts unless n is that length |
 | `src-tl/node/snap.tl` | `sn_tab` | sn_reg's calls only: t is st_atab, st_stab or st_ctab, which st_init maps for 8 * c bytes (c its cell count st_acap, st_scap or st_ccap; st_fmap halts unless it maps them) and nothing unmaps; halts on 0 or n past 8 * c |

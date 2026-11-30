@@ -659,7 +659,7 @@ const RPC_EDATA_CAP = 16777216;
     if rpc_emsg == 0 || en > 4096 {
         return 0;
     }
-    return rq_eq(mem_sl(rpc_emsg, 4096, 0, en), en, rm_inv);
+    return rq_eq(mem_sl(rpc_emsg, 4096, 0, en), en, rm_inv_k);
 }
 
 @total @span(a, n) fn rpc_fail_buf(neg: u64, code: u64, a: u64, n: u64) -> u64 {
@@ -706,6 +706,8 @@ const RPC_EDATA_CAP = 16777216;
 }
 
 var rm_inv: [u8; 16] = "Invalid params";
+// The same text as a C-string key (rq_eq), which nothing else names.
+var rm_inv_k: [u8; 16] = "Invalid params";
 var rm_nometh: [u8; 24] = "Method not found";
 var rm_invreq: [u8; 24] = "Invalid request";
 var rm_parse: [u8; 16] = "Parse error";

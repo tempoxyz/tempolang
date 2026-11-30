@@ -385,7 +385,7 @@ var rc_m_both: [u8; 72] = "both gasPrice and (maxFeePerGas or maxPriorityFeePerG
 var rc_m_dboth: [u8; 64] = "both \"data\" and \"input\" are set and not equal";
 
 // The value of key k in o[0..n] when present and not null (rq_voff / rq_vn).
-@span(o, n) fn rc_get(o: u64, n: u64, k: u64) -> u64 {
+@cstr(k, 65536) @span(o, n) fn rc_get(o: u64, n: u64, k: u64) -> u64 {
     if rq_get(o, n, k) == 0 {
         return 0;
     }
@@ -396,7 +396,7 @@ var rc_m_dboth: [u8; 64] = "both \"data\" and \"input\" are set and not equal";
 }
 
 // A quantity at key k as a word at dst: 0 absent, 1 present, 2 malformed.
-@span(o, n, dst, 32) fn rc_word_opt(o: u64, n: u64, k: u64, dst: u64) -> u64 {
+@cstr(k, 65536) @span(o, n, dst, 32) fn rc_word_opt(o: u64, n: u64, k: u64, dst: u64) -> u64 {
     hd_zero(dst, 32);
     if rc_get(o, n, k) == 0 {
         return 0;

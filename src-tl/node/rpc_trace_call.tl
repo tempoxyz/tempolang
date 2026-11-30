@@ -179,7 +179,7 @@ var rm_trc_idxty: [u8; 64] = "invalid type: integer `";
 var rm_trc_idxty2: [u8; 64] = "`, expected a 8 byte hex string at line 1 column ";
 // Whether the object o[0..n] has key k with a value other than null (its
 // span left in rq_vo / rq_vn / rq_voff).
-@span(o, n) fn trc_has(o: u64, n: u64, k: u64) -> u64 {
+@cstr(k, 65536) @span(o, n) fn trc_has(o: u64, n: u64, k: u64) -> u64 {
     if rq_get(o, n, k) != 1 {
         return 0;
     }
