@@ -402,7 +402,7 @@ fn st_load_tx(tx: u64) -> u64 {
     let ty = 0;
     st_txw(tx, K_GASPRICE, TX_GASPRICE);
     let al = j_at(j_get(tx, K_ACCESS), st_d);
-    if j_kind(al) == J_ARR {
+    if j_kind(al) == JNode.Arr {
         ty = 1;
         let n = j_len(al);
         if n > J_STEPS { rt_fatal(99); return 0; }
@@ -733,12 +733,12 @@ fn st_check_hex(root: u64) -> u64 {
     let v = 0;
     while v <= J_NODE_CAP fuel 16777217 {
         let k = j_kind(n);
-        if k == J_OBJ || k == J_ARR {
+        if k == JNode.Obj || k == JNode.Arr {
             if sp >= ST_DEPTH { rt_fatal(99); return 0; }
             st_stk_n[sp] = n;
             st_stk_i[sp] = 0;
             sp = sp + 1;
-        } else if k == J_STR {
+        } else if k == JNode.Str {
             let l = j_len(n);
             if l >= 2 {
                 if span_ld8(j_sptr(n, 0, l), l, 0) == '0' && span_ld8(j_sptr(n, 0, l), l, 1) == 'x' {
@@ -759,7 +759,7 @@ fn st_check_hex(root: u64) -> u64 {
             let i = st_stk_i[sp - 1];
             if i < j_len(t) {
                 st_stk_i[sp - 1] = wadd(i, 1);
-                if j_kind(t) == J_OBJ {
+                if j_kind(t) == JNode.Obj {
                     n = j_val(t, i);
                 } else {
                     n = j_at(t, i);
@@ -955,4 +955,3 @@ fn st_jstr(n: u64) -> u64 {
 }
 
 unitless st_check_hex.root "a node index of the parsed JSON tree (its top object), not a state root";
-@kinds("compares J_ kinds as numbers: those families are not enums yet");

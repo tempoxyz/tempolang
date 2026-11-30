@@ -209,7 +209,7 @@ fn tc_call(pid: u64, dirty: u64, gas: Gas, expected: u64, no_counter: u64) -> u6
     tc_id = tc_id + 1; tc_cases = tc_cases + 1; tc_input(pid, dirty);
     let snap = jr_n; let saved = cf_gas; let before_logs = lg_count();
     let r = tempo_precompile_call(tc_tok, tc_caller, tc_zero, tc_p, 36, gas, tc_env);
-    tc_want(r, IF_OK); tc_want(cf_gas, saved); tc_want(if_pc_gas <= gas, 1);
+    tc_want(r, IfRes.Ok); tc_want(cf_gas, saved); tc_want(if_pc_gas <= gas, 1);
     if expected != 3 { tc_want(if_pc_success, expected); }
     if expected == 2 {
         tc_policy(gas_tempo, pid, 0); tc_want(lg_count(), before_logs);

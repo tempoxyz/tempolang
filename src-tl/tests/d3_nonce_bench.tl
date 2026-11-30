@@ -15,9 +15,15 @@
 //   "B <blocks> K <txs> exec_ns_per_tx <n> exec_minflt_per_block <n>
 //    commit_us_per_block <n> commit_minflt_per_block <n> sum <checksum>"
 // then the backend's nonce line (node/state_disk3_hot.tl).
-const IF_OK = 0;
-const IF_UNAVAILABLE = 1;
-const IF_INVALID = 2;
+// The node/iface.tl seam's results (a state backend, the precompile
+// dispatch): node/iface.tl declares them, and a program that links a
+// stub in its place declares the same enum.
+enum IfRes {
+    Ok,
+    Unavailable,
+    Invalid,
+    NotPrecompile,
+}
 var if_nonce: u64;
 var if_rec: u64;
 var if_code: u64;
@@ -289,10 +295,10 @@ fn main() -> u64 {
     let s = 0;
     while s < blocks && s < 1000000 fuel 1000000 {
         let num = s + 1;
-        if ovl_open(0) != IF_OK {
+        if ovl_open(0) != IfRes.Ok {
             exit(4);
         }
-        if state_begin_block(num, head) != IF_OK {
+        if state_begin_block(num, head) != IfRes.Ok {
             exit(5);
         }
         let f0 = nb_minflt();
@@ -307,10 +313,10 @@ fn main() -> u64 {
         state_root(r);
         st_cp32(dig, r);
         store64(dig, num);
-        if ovl_seal(dig) != IF_OK {
+        if ovl_seal(dig) != IfRes.Ok {
             exit(6);
         }
-        if ovl_commit(dig) != IF_OK {
+        if ovl_commit(dig) != IfRes.Ok {
             exit(7);
         }
         st_cp32(head, r);
@@ -353,4 +359,3 @@ fn main() -> u64 {
     d3h_log(0);
     return 0;
 }
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");

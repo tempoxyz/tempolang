@@ -17,6 +17,15 @@
 #   3. 5 from senders the genesis does not fund: refused for their balance;
 #   4. 5 whose valid_before passed: refused;
 #   5. 5 not valid yet (valid_after an hour ahead): refused;
+#   5b. once those landed, NM (8) hot transferWithMemo from senders of step 1
+#      (their balances known to admission: admitted at the first verdict,
+#      no refusal code before), half with the calldata at an even offset of
+#      the raw bytes (a 1-byte priority fee), then half at an odd one: the
+#      offsets walked from each one's RLP ($2.cdo: offset, selector, data
+#      length, memo; both parities required), and once they landed each
+#      receipt's TransferWithMemo memo topic checked against the 32 bytes at
+#      offset + 68 ($2.memo: "<checked> <odd> <even> <bad>", the bad in
+#      $2.memobad);
 #   6. once every admitted one landed, the first 5 again: refused as included;
 # while a poller checks that every block eth_blockNumber reports is readable at
 # once with a receipt for each of its transactions ($2.rpc: checks failures);
@@ -32,9 +41,9 @@
 # take at most 300), so the repeats after inclusion stay in their window;
 # the script stops at once when the validator (pid $5) exits, and its
 # poller ends with it (a trap), so nothing keeps polling the port.
-# usage: in_send.sh <rpc port> <prefix> <node_keys> <node_load> [validator pid]   env: N (40), NG (30)
+# usage: in_send.sh <rpc port> <prefix> <node_keys> <node_load> [validator pid]   env: N (40), NG (30), NM (8)
 set -u
-PORT=$1; PFX=$2; KEYS=$3; LOAD=$4; VPID=${5:-}; N=${N:-40}; NG=${NG:-30}
+PORT=$1; PFX=$2; KEYS=$3; LOAD=$4; VPID=${5:-}; N=${N:-40}; NG=${NG:-30}; NM=${NM:-8}
 REQ=${IN_REQ_S:-600}; STALL=${IN_STALL:-180}; VB=${IN_VB:-270}
 P0=0x20c0000000000000000000000000000000000000; P1=0x20c0000000000000000000000000000000000001
 NOW=$(date +%s); T0=$NOW
@@ -56,8 +65,9 @@ sign() { # sign <out> <count> <the C line past the count> <keys file> [a Z line:
 "$KEYS" 300 40 | awk '{ $4 = 1; print }' > "$PFX.k3"
 # C <chain> <max fee> <gas> <now> <count> <first> <valid secs> <w1559> <wproto> <w2d> <wfresh> <wexp> <wfee>
 #   <token> <fee token> <wkey> <wsponsor> [<wexpfee> [<valid after> <prio> <value>]]
-# the hot ones half transfer, half transferWithMemo (Z: seed 7, weights 1 1 0 0): their
-# sizes vary, so the memo calldata sits at odd and even offsets of the raw bytes
+# the hot ones half transfer, half transferWithMemo (Z: seed 7, weights 1 1 0 0); every
+# field ahead of kind 8's calldata has a fixed size here, so a transfer's calldata
+# starts at byte 50 of the raw bytes and a memo's at 51 (step 5b covers both parities)
 sign "$PFX.tx1" "$N" "0 $VB 0 0 0 0 0 0 $P1 $P0 0 0 1" "$PFX.k1" "Z 7 1 1 0 0 0 0"
 sign "$PFX.tx2" "$NG" "1000 3600 1 1 1 1 0 1 $P1 $P0 0 1" "$PFX.k3"
 sign "$PFX.tx3" 5 "0 $VB 0 0 0 0 0 0 $P1 $P0 0 0 1" "$PFX.k2"
@@ -128,20 +138,67 @@ while read -r t; do send "$t"; done < "$PFX.tx4"
 while read -r t; do send "$t"; done < "$PFX.tx5"
 # every admitted transaction's receipt, waiting while they keep landing (the
 # count in $PFX.landed)
-grep -o '"result":"0x[0-9a-f]*"' "$PFX.ans" | cut -d'"' -f4 > "$PFX.hashes"
-total=$(wc -l < "$PFX.hashes"); got=0; last=-1; tp=$(date +%s)
-while :; do
-  gone "while its transactions landed"
-  got=0
-  while read -r h; do
-    case $(rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getTransactionReceipt\",\"params\":[\"$h\"]}") in *'"blockNumber"'*) got=$((got + 1)) ;; esac
-  done < "$PFX.hashes"
-  [ "$got" -lt "$total" ] || break
-  if [ "$got" -gt "$last" ]; then last=$got; tp=$(date +%s); fi
-  if [ $(( $(date +%s) - tp )) -ge "$STALL" ]; then err "landing: $got of $total landed, none more in $STALL s"; break; fi
-  sleep 1
-done
-echo "$got" > "$PFX.landed"
+land() {
+  grep -o '"result":"0x[0-9a-f]*"' "$PFX.ans" | cut -d'"' -f4 > "$PFX.hashes"
+  total=$(wc -l < "$PFX.hashes"); got=0; last=-1; tp=$(date +%s)
+  while :; do
+    gone "while its transactions landed"
+    got=0
+    while read -r h; do
+      case $(rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getTransactionReceipt\",\"params\":[\"$h\"]}") in *'"blockNumber"'*) got=$((got + 1)) ;; esac
+    done < "$PFX.hashes"
+    [ "$got" -lt "$total" ] || break
+    if [ "$got" -gt "$last" ]; then last=$got; tp=$(date +%s); fi
+    if [ $(( $(date +%s) - tp )) -ge "$STALL" ]; then err "landing: $got of $total landed, none more in $STALL s"; break; fi
+    sleep 1
+  done
+  echo "$got" > "$PFX.landed"
+}
+land
+# 5b: hot transferWithMemo from step 1's first senders (global indexes 200..:
+# senders 0.., their balances known to admission since their step 1 ones
+# landed), signed now; the first half with a priority fee of 1 (a 1-byte
+# item: the calldata at an even offset), the rest with the max fee (a 6-byte
+# item: odd). (The leg's first one may still wait for its sender's balance,
+# then carries the refusal code a verdict must drop: the odd ones come after.)
+NOW=$(date +%s)
+sign "$PFX.tx7a" $((NM / 2)) "200 $VB 0 0 0 0 0 0 $P1 $P0 0 0 1 0 2 0" "$PFX.k1" "Z 7 0 1 0 0 0 0"
+sign "$PFX.tx7b" $((NM - NM / 2)) "$((200 + NM / 2)) $VB 0 0 0 0 0 0 $P1 $P0 0 0 1" "$PFX.k1" "Z 7 0 1 0 0 0 0"
+NOW=$T0
+cat "$PFX.tx7a" "$PFX.tx7b" > "$PFX.tx7"
+# each one's calldata walked from its RLP (0x76, the list, chain id, priority
+# fee, max fee, gas, the calls' list, the call's list, to, value, then the
+# data): "<offset> <selector> <data bytes> <the 32 bytes at offset + 68>"
+awk 'function b(i) { return (index(X, substr(h, 2 * i + 1, 1)) - 1) * 16 + index(X, substr(h, 2 * i + 2, 1)) - 1 }
+function be(i, n,   v, j) { v = 0; for (j = 0; j < n; j++) v = v * 256 + b(i + j); return v }
+function item(p,   x, l) { x = b(p); if (x < 128) { D = p; L = 1 } else if (x <= 183) { D = p + 1; L = 1 + x - 128 } else { l = x - 183; D = p + 1 + l; L = 1 + l + be(p + 1, l) } }
+function list(p,   x) { x = b(p); return x <= 247 ? p + 1 : p + 1 + x - 247 }
+BEGIN { X = "0123456789abcdef" }
+{ h = tolower(substr($1, 3)); if (b(0) != 118) { print "-1 - 0 -"; next }
+  p = list(1); for (k = 0; k < 4; k++) { item(p); p += L }
+  p = list(list(p)); item(p); p += L; item(p); p += L; item(p)
+  print D, substr(h, 2 * D + 1, 8), L - (D - p), substr(h, 2 * (D + 68) + 1, 64) }' "$PFX.tx7" > "$PFX.cdo"
+odd=$(awk '$2 == "95777d59" && $3 == 100 && $1 % 2 == 1' "$PFX.cdo" | wc -l)
+even=$(awk '$2 == "95777d59" && $3 == 100 && $1 % 2 == 0' "$PFX.cdo" | wc -l)
+[ "$((odd + even))" = "$NM" ] && [ "$odd" -ge 1 ] && [ "$even" -ge 1 ] || err "the memo leg's calldata: $odd at odd offsets, $even at even ones, of $NM transferWithMemo ($(cut -d' ' -f1-3 "$PFX.cdo" | tr '\n' ','))"
+s7=$i
+while read -r t; do send "$t"; done < "$PFX.tx7"
+land
+# their receipts: success, and the TransferWithMemo memo topic the raw bytes'
+: > "$PFX.memobad"
+mc=0; mb=0; j=0
+while read -r off sel dl memo; do
+  j=$((j + 1))
+  h=$(sed -n "$((s7 + j))p" "$PFX.ans" | grep -o '"result":"0x[0-9a-f]*"' | cut -d'"' -f4)
+  mc=$((mc + 1))
+  if [ -z "$h" ]; then mb=$((mb + 1)); echo "memo $j (offset $off): not admitted" >> "$PFX.memobad"; continue; fi
+  r=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"eth_getTransactionReceipt\",\"params\":[\"$h\"]}")
+  case $(echo "$r" | jq -r --arg m "0x$memo" '.result.status == "0x1" and ([.result.logs[]?.topics[]?] | index($m) != null)' 2> /dev/null) in
+  true) ;;
+  *) mb=$((mb + 1)); echo "memo $j (offset $off) $h: want 0x$memo, receipt topics $(echo "$r" | jq -c '[.result.status, [.result.logs[]?.topics[3]?]]' 2> /dev/null)" >> "$PFX.memobad" ;;
+  esac
+done < "$PFX.cdo"
+echo "$mc $odd $even $mb" > "$PFX.memo"
 # the first 5 again, now that they landed: refused as included in both runs,
 # while still in their valid_before window
 left=$((T0 + VB - $(date +%s)))

@@ -40,9 +40,8 @@ JITCK_LAST=1
 # STATE_FILES=full: the in-memory node links r3's roots by default
 # (sources.sh FULL_R3=1: store/state_r3.tl), on at run time only with
 # TL_FULL_R3=1 (default 0 since 9dfdcc94: inline mpt_mem roots, until the
-# node fits 24G with r3); FULL_R3=0 links the seam's stub (store/state_r3_none.tl)
-# and no r3 code, as scripts/engine/xe_box.sh verify's verifier of an r3 run
-# is built. xe and disk3 builds are unchanged.
+# node fits 24G with r3); FULL_R3=0 links the seam's stub (store/state_r3_none.tl).
+# xe and disk3 builds are unchanged.
 if [ "$STATE_FILES" = full ]; then export FULL_R3="${FULL_R3:-1}"; fi
 . "$S/node/sources.sh" > /dev/null
 # STATE_FILES=xe: xe's intake owns the mempool role (src-tl/xe/xe_in.tl), so

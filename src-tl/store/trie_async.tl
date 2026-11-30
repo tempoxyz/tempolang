@@ -274,8 +274,8 @@ fn ta_await() -> u64 {
     }
     if ta_buf == 0 {
         // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, then MADV_HUGEPAGE and MADV_POPULATE_WRITE (node/hex.tl ND_HUGE): the ring the verifier reads
-        ta_buf = syscall6(9, 0, TA_CAP, 3, 0x4021, wsub(0, 1), 0);
-        if slt(ta_buf, 0) == 1 { ta_buf = 0; return 1; }
+        let b = syscall6(9, 0, TA_CAP, 3, 0x4021, wsub(0, 1), 0);
+        if slt(b, 0) == 1 { return 1; } ta_buf = b;
         syscall6(28, ta_buf, TA_CAP, 14, 0, 0, 0);
         syscall6(28, ta_buf, TA_CAP, 23, 0, 0, 0);
         ta_tmp = arena_alloc(384);

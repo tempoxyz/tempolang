@@ -411,7 +411,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
     // transaction, typed as statetest.tl's st_load_tx types it
     let ty = 0;
     let al = j_at(j_get(tx, K_ACCESS), st_d);
-    if j_kind(al) == J_ARR {
+    if j_kind(al) == JNode.Arr {
         ty = 1;
     }
     if j_get(tx, K_MAXFEE) != 0 {
@@ -465,7 +465,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
         dp_put_bytes(dp_hexb(data, dl), dl);
     }
     put('\n');
-    if ty >= 1 && j_kind(al) == J_ARR {
+    if ty >= 1 && j_kind(al) == JNode.Arr {
         let na = j_len(al);
         if na > J_STEPS { rt_fatal(99); return 0; }
         let a = 0;
@@ -1140,4 +1140,4 @@ fn dp_at(q: u64, j: u64) -> u64 {
     store64(a + o, v);
     return 0;
 }
-@kinds("compares DP_, J_ kinds as numbers: those families are not enums yet");
+@kinds("compares DP_ kinds as numbers: those families are not enums yet");

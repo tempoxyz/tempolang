@@ -87,8 +87,8 @@ var zc_evb: [u8; 8192];                 // event data / hashing buffer (ZC_EVN)
 var zc_evtb: [u8; 128];                 // event topics (4 words)
 var zc_strb: [u8; 96];                  // name, symbol, currency (3 x 32), lengths in zc_sl
 var zc_sl: [u64; 3];
-var zc_scr: u64;                        // sort records and flags (zc_scrb, ZC_SCRN bytes)
-var zc_lz: u64;                         // rpcUrl's lossy copy (zc_lzb, ZC_LZN bytes)
+var zc_scrm: [u8; ZC_SCRN];             // sort records and flags (zc_scrb)
+var zc_lzm: [u8; ZC_LZN];               // rpcUrl's lossy copy (zc_lzb)
 // decoded lists: input offset of the first element word (counts are locals)
 var zc_al: u64;
 var zc_gw: u64;
@@ -132,30 +132,14 @@ const ZC_T_CREATED = 5;
     return 0;
 }
 
-// The sort records and flags, mapped on first use (pages only as touched).
-@once @span(return, ZC_SCRN) fn zc_scrb() -> u64 {
-    if zc_scr != 0 {
-        return zc_scr;
-    }
-    zc_scr = nd_mmap(ZC_SCRN);
-    if zc_scr != 0 {
-        return zc_scr;
-    }
-    // unreachable: nd_mmap halts rather than return 0
-    return nd_mmap(ZC_SCRN);
+// The sort records and flags (bss: pages only as touched).
+@total @span(return, ZC_SCRN) fn zc_scrb() -> u64 {
+    return bufaddr(zc_scrm);
 }
 
-// rpcUrl's from_utf8_lossy copy, mapped on first use.
-@once @span(return, ZC_LZN) fn zc_lzb() -> u64 {
-    if zc_lz != 0 {
-        return zc_lz;
-    }
-    zc_lz = nd_mmap(ZC_LZN);
-    if zc_lz != 0 {
-        return zc_lz;
-    }
-    // unreachable: nd_mmap halts rather than return 0
-    return nd_mmap(ZC_LZN);
+// rpcUrl's from_utf8_lossy copy (bss).
+@total @span(return, ZC_LZN) fn zc_lzb() -> u64 {
+    return bufaddr(zc_lzm);
 }
 
 @total @span(return, 32) @pre(k <= 23) fn zc_wd(k: u64) -> u64 {

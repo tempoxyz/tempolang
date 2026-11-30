@@ -282,7 +282,7 @@ all of it; nothing in it allocates, faults a page or walks the pool after `xe_ad
 
 | Function | Contract |
 |---|---|
-| `xe_adm_init(mem)` | once: the pool lives in the caller's `XAD_MEMB` (96 MiB) bytes (shared memory when the kernel or sealer reads it from another process): 2^17 records of 256 B, then 512 raw bytes per slot; faults in admission's own tables |
+| `xe_adm_init(mem, memn, cap)` | once: the pool of cap slots (chosen at startup, below) lives in the caller's memn bytes, cap * XAD_SLOTB of them (shared memory when the kernel or sealer reads it from another process): cap records of 256 B, then 512 raw bytes per slot; faults in admission's own tables |
 | `xe_adm_head(now, base_fee, gas_cap)` | the head's facts; before the first call every record is refused `XAD_R_HEAD` |
 | `xe_adm_batch(recs, n, raw, rawn, out)` | n contiguous XR records at recs (each one's raw bytes at raw + raw_ref, within rawn); writes each verdict into its record's flags (bit 2 admitted, bits 8-15 a refusal code) and the admitted refs, in arrival order, to out (u32 each) and to the ready queue; returns how many were admitted. `xe_adm_one(r, raw, rawn)` is one record |
 | `xe_adm_pop(out, max)` | up to max refs (u32 each): requeued ones first, in the order requeued, then arrival order |
@@ -341,7 +341,7 @@ to 50,000 transactions (duplicates of pending and finalized ones, replay hashes 
 every refusal) against a reference model of the pending set, debits, balances and seen values: every verdict,
 the refs xe_adm_batch returns, the pop order with requeues, each pooled record and its raw bytes, the pool's
 count and every sender's debit after each round, and both tables empty and probe-reachable at the end; one
-run fills the pool to 2^17 and drains it. tests/xe/adm.sh (GROUP=xe) checks that six mutants (no backward
+run fills the pool to its cap (2^18 by default, and a run at 150,001) and drains it. tests/xe/adm.sh (GROUP=xe) checks that six mutants (no backward
 shift, a 301 s window, no debit release, a wrong ready order, policy tokens kept hot, a floor fee) fail it, and runs the bench driver.
 
 Bench: scripts/engine/xe_adm_bench.sh (src-tl/drivers/xe_adm_bench.tl): txgen's tip20 shape from K senders,
@@ -357,7 +357,7 @@ of its home (an insert takes only such a cell; a removal's backward shift only m
 probe run of 16 cells with no free cell is refused as a full pool (XAD_R_FULL, counted: `xe_adm_count(16)`); a
 backward shift walks at most XAD_SCAP = 16 cells, else leaves a tombstone (counted: `xe_adm_count(17)`) that
 probes pass over and inserts reuse. With keccak replay hashes at load <= 1/4 neither happens in practice
-(simulated: no displacement of 12 or more over 2^17 inserts into 2^19 cells); the property test's full run,
+(simulated: no displacement of 12 or more over 2^17 inserts into 2^19 cells; the homes in use are the power of two at least 4 * cap, so the load stays at most 1/4); the property test's full run,
 whose replay hashes come in pairs sharing their first word (so pairs share a home), sees two such refusals,
 which its model takes back, and its lowered-caps run (`xe_adm_test_cap`, src-tl/tests/xe_adm.run) forces both
 paths. Bounds now: xad_pfind 1,239, xad_pdel 1,454, xad_dfind 431, xad_dsub 1,794, xad_free 3,329 (target 200
@@ -495,7 +495,7 @@ flowchart LR
   xe_src_adm.tl and xe_src.tl's in xe_src.tl's place.
 - Start (spv_start, xin_start): xe's allocator planned and opened (the account index, admission's pool slab
   XM_R_RECS, the workers' xe_fe staging), one ring (4096 XR entries) and one 16 MiB arena per front worker, the
-  ready ring and the fin ring (2^17 u32 refs each), then the workers forked. Roles (xq_set_role): XIN_RA (2) the
+  ready ring and the fin ring (u32 refs, the power of two at least the pool's slots each), then the workers forked. Roles (xq_set_role): XIN_RA (2) the
   consensus process, XIN_RF + s (16 + s) front worker s. Every shared word has one writer.
 - Worker: a complete keep-alive eth_send... request goes to xe_fe_stage first; a staged record of the hot shape is
   queued on its connection as an xe request (its position in the worker's ring), anything else goes today's path at
@@ -512,7 +512,7 @@ flowchart LR
   in/adm/rdy/fin/pool`.
 - Answers, per connection in order with its other requests: admitted, xe_fe's answer (rpc_one's bytes); XAD_R_DUP,
   {"code":-32000,"message":"already known"}; XAD_R_FULL, {"code":-32003,"message":"txpool is full"}; and while
-  admission's pool holds XIN_FULL (2^17 - 4096) refs or more, "txpool is full" at once, before staging, with no hold
+  admission's pool holds xin_full_at() (the pool's slots - 4096) refs or more, "txpool is full" at once, before staging, with no hold
   loop. Any other refusal (the balance, the window, a bad signature, ...) sends that request on today's path from
   there, so its answer is pl_admit's whatever it says.
 - General tier: everything that is not xe_fe's hot shape (EIP-1559 transactions, 0x76 ones on protocol or 2D
@@ -597,12 +597,21 @@ flowchart LR
   ring holds unreleased entries (two shared words a ring, no clock read otherwise), 64 empty passes spinning,
   then 50 us timed naps (1 ms once idle for ~2,048 passes, so an idle node's admission wakes 1,000 times a
   second).
-- **Two admissions, one slab.** Admission's process admits the hot records into pool slots 0 .. XAD_POOL -
-  XIN_GEN (114,688) and footprint slots below XIN_FPA (8,192); the consensus process keeps the top XIN_GEN
+- **Two admissions, one slab.** Admission's process admits the hot records into pool slots 0 .. the pool's slots -
+  XIN_GEN (xin_alo) and footprint slots below XIN_FPA (8,192); the consensus process keeps the top XIN_GEN
   (16,384) slots and the other footprint slots for the general records it pools from its mempool (xin_mfeed,
   xe_adm_put), queues them on the leader's queue itself and frees them itself (xe_adm.tl xe_adm_part: each
   process's xe_adm hands out only its slots). The workers' "txpool is full" bound reads admission's pooled count
-  with the leader's slots counted full, so XIN_FULL keeps its meaning.
+  with the leader's slots counted full, so xin_full_at() keeps its meaning.
+- **The pool's size, at startup.** xe_seam_node.tl xe_adm_size picks the slots once, before xm_open and any fork,
+  and logs them ("node: xe pool slots=N by=floor|rate|memory|TL_XE_POOL rate= memory_max= slab_mb="):
+  TL_XE_POOL=<slots> when set (at least 65,536); else 2 s of TL_XE_POOL_RATE (default 200,000 tx/s, so 400,000),
+  at most what 2% of the cgroup's memory.max buys at XAD_SLOTCOST (1,280) bytes a slot, at least 2^18 (also when
+  memory.max is unlimited or unreadable), at most XAD_PMAX (2^19). The shared slab (768 B a slot) and the rings
+  are mapped at that size and prefaulted by xm_open; the private per-slot tables are sized for XAD_PMAX and only
+  the part the pool uses is touched (xin_pop_tables). Per 2^17 slots: 96 MiB of slab and 1 MiB of rings shared;
+  8 MiB pending and 16 MiB debit cells and 7 MiB of per-slot tables in admission's process; 3.25 MiB of the
+  leader's (xe_src_adm.tl).
 - **The account index and the token columns.** TL_XE=3's x3 takes admission's account indexes and token columns
   as the kernel's (xe_idx.tl xi_ax). The index has one writer, admission's process: the consensus process
   indexes the fee manager in xin_init before the fork and names admission's process as the writer
@@ -610,15 +619,15 @@ flowchart LR
   generic path. Admission's process takes no token column past the fixed two (pathUSD 0, AlphaUSD 1;
   xe_adm.tl xe_adm_tfix), so the columns the leader's x3 numbers in its own process never clash with a
   record's; a hot transfer of another token is admitted as the general tier.
-- **Reads without the state** (src-tl/xe/xe_seam_node.tl, xsn_ap): three caches in shared memory, each written by
-  the leader only under a sequence word that readers check before and after (a torn read is retried, then taken as
-  unknown):
-  - seen: at each seal (xe_pipe.tl xe_fin_keep -> xe_src.tl xe_src_sealed -> xsa_sealed) the leader puts the seen
-    key and valid_before of every admitted transaction in the block (2^19 buckets of three cells, 32 MiB; a full
-    bucket overwrites its soonest-expiring cell, counted), and takes a cell back when the block's refs return to
-    the queue (xsa_requeue). So a repeat after inclusion is answered "already included" from the cache, whether
-    its original is still pending (XAD_R_DUP, xin_dup) or freed. The kernel's x3 seen table is not used: it is a
-    cache filled per block, where a missing cell says nothing.
+- **Reads without the state** (src-tl/xe/xe_seam_node.tl, xsn_ap): caches in shared memory, each with one writer
+  under a sequence word that readers check before and after (a torn read is retried, then taken as unknown):
+  - seen: admission's process is its one writer. The leader sends a finalized block's refs back on the fin ring
+    with bit 31 set (XIN_FINC; a dropped ref without), and admission, as it frees such a ref (xe_in.tl xin_fins),
+    puts its seen key and valid_before (2^19 buckets of three cells, 32 MiB; a full bucket overwrites its
+    soonest-expiring cell, counted). Until then its pending cell refuses a repeat (XAD_R_DUP: "already known"),
+    from then on the seen value does ("already included"), with nothing between; a block that dies leaves nothing
+    to take back. The leader writes no seen value. The kernel's x3 seen table is not used: it is a cache filled
+    per block, where a missing cell says nothing.
   - balances: one 64-byte cell per account index of admission's index (TL_XE_ACCTS, 8 MiB at 131,072): the code
     check and pathUSD balance xsn_bal_read gives, and the head number it was read at. A cell is filled when
     admission asks (the request ring, 16,384 entries of 32 bytes, an ask repeated at most every 20 ms) and read

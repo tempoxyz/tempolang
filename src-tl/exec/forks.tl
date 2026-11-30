@@ -125,7 +125,7 @@ fn fk_init() -> u64 {
 // code 0xef, nonce and balance kept; with slot = 1 also slot fk_k := fk_v.
 // Returns 1 when it deployed.
 fn fk_deploy(slot: u64) -> u64 {
-    if fk_if_account(fk_a, fk_bal, fk_ch) != IF_OK {
+    if fk_if_account(fk_a, fk_bal, fk_ch) != IfRes.Ok {
         return 0;
     }
     if fk_empty(fk_ch) == 0 {
@@ -176,6 +176,39 @@ fn fk_hexbyte(h: u64, l: u64) -> u64 {
 const FK_NRT = 8;
 var fk_rt_code: [u64; FK_NRT];
 var fk_rt_hash: [CodeHash; FK_NRT];
+var fk_rt_buf: [u64; FK_NRT];     // runtime id's decode buffer (fk_rt_alloc)
+var fk_rt_hb: [u64; FK_NRT];      // and its 32-byte code hash
+var fk_rt_ready: u64;
+
+// The runtimes' buffers, on first use or at startup (node/handler.tl
+// hd_static_init): arena blocks, untouched until fk_runtime decodes into
+// them, which stays on first use (the block that installs the runtimes).
+@once fn fk_rt_alloc() -> u64 {
+    if fk_rt_ready == 0 {
+        fk_rt_ready = 1;
+        let id = 0;
+        while id < FK_NRT fuel FK_NRT {
+            // an id past ZR_MAX keeps no buffer: fk_runtime halts on it first
+            let n = zr_len(id);
+            if n <= ZR_MAX {
+                fk_rt_buf[id] = fk_alloc8(n);
+                fk_rt_hb[id] = rt_alloc(32);
+            }
+            id = id + 1;
+        }
+    }
+    return 0;
+}
+
+@trusted("fk_rt_buf[id] is 0 or fk_alloc8(zr_len(id)) from fk_rt_alloc (its only assignment); halts unless n == zr_len(id) and the buffer is there") @span(return, n) fn fk_rt_bufp(id: u64, n: u64) -> u64 {
+    if id >= FK_NRT || n != zr_len(id) || fk_rt_buf[id] == 0 { rt_fatal(99); return 0; }
+    return fk_rt_buf[id];
+}
+
+@trusted("fk_rt_hb[id] is 0 or rt_alloc(32) from fk_rt_alloc (its only assignment); halts on 0") @span(return, 32) fn fk_rt_hbp(id: u64) -> u64 {
+    if id >= FK_NRT || fk_rt_hb[id] == 0 { rt_fatal(99); return 0; }
+    return fk_rt_hb[id];
+}
 
 // Byte i of runtime id's code, from its hex.
 fn fk_rt_byte(id: u64, i: u64) -> u64 {
@@ -186,12 +219,13 @@ fn fk_rt_byte(id: u64, i: u64) -> u64 {
 }
 
 @pre(id < FK_NRT) fn fk_runtime(id: u64) -> u64 {
+    fk_rt_alloc();
     if fk_rt_code[id] == 0 {
         let n = zr_len(id);
         if n > ZR_MAX {
             rt_fatal(99); return 0;
         }
-        let c = fk_alloc8(n);
+        let c = fk_rt_bufp(id, n);
         let i = 0;
         while i < n fuel ZR_MAX {
             let b = fk_rt_byte(id, i);
@@ -201,7 +235,7 @@ fn fk_rt_byte(id: u64, i: u64) -> u64 {
             span_st8(c, n, i, b);
             i = i + 1;
         }
-        let h = rt_alloc(32);
+        let h = fk_rt_hbp(id);
         keccak256(c, n, h);
         fk_rt_hash[id] = h;
         fk_rt_code[id] = c;
@@ -216,7 +250,7 @@ fn fk_rt_byte(id: u64, i: u64) -> u64 {
     let n = zr_len(id);
     let code = fk_runtime(id);
     let h = fk_rt_hash[id];
-    if fk_if_account(fk_a, fk_bal, fk_ch) != IF_OK {
+    if fk_if_account(fk_a, fk_bal, fk_ch) != IfRes.Ok {
         return 0;
     }
     if fk_eq32(fk_ch, h) == 1 {
@@ -307,4 +341,3 @@ fn tempo_fork_markers(fork: Fork, genesis: Fork) -> u64 {
     return 0;
 }
 unitless fk_if_set_code.code_len "the code's byte length; kept u64: seed/tlc inlines this small helper and binds a literal or const argument as an immediate only for a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

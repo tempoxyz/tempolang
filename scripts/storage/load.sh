@@ -379,7 +379,7 @@ for phase in ${PHASES:-cold warm}; do
   i=0; pids=
   if [ -n "$TXGEN_SSH" ]; then
     _k=0; while [ $_k -lt $((2 * TXGEN_PIPES)) ]; do slot_spec $_k > /dev/null; _k=$((_k + 1)); done
-    ssh -o BatchMode=yes "$TXGEN_SSH" "mkdir -p '$out' && rm -rf '$out/bar'" && tar -C "$out" -cf - --exclude=./node --exclude='./blocks-*' . |
+    ssh -o BatchMode=yes "$TXGEN_SSH" "mkdir -p '$out' && rm -rf '$out/bar'" && tar -C "$out" -cf - --exclude=./node --exclude='./blocks-*' --exclude='./cpu-*' . |
       ssh -o BatchMode=yes "$TXGEN_SSH" "tar -C '$out' -xf -" || sb_die "load: copying $out to $TXGEN_SSH failed"
   fi
   while [ $i -lt "$TXGEN_PIPES" ]; do
@@ -461,5 +461,12 @@ sb_emit $ax "$impl" "$ds" txgen_remote "$_tr" bool
 sb_emit $ax "$impl" "$ds" node_exit "$NODE_EXIT" 1
 sb_emit $ax "$impl" "$ds" peak_rss_bytes "$SB_PEAK_RSS" B
 sb_emit $ax "$impl" "$ds" cgroup_peak_bytes "$SB_CG_PEAK" B
+# the cgroup's memory.max (MEM_CAP; "max" when uncapped: null) and its
+# memory.events high, max and oom counts (scripts/storage/lib.sh sb_collect)
+case $SB_CG_MAX in *[!0-9]*) SB_CG_MAX= ;; esac
+sb_emit $ax "$impl" "$ds" cgroup_mem_max_bytes "$SB_CG_MAX" B
+sb_emit $ax "$impl" "$ds" cgroup_high_events "$SB_CG_HIGHEV" 1
+sb_emit $ax "$impl" "$ds" cgroup_max_events "$SB_CG_MAXEV" 1
+sb_emit $ax "$impl" "$ds" cgroup_oom_events "$SB_CG_OOMEV" 1
 sb_emit $ax "$impl" "$ds" cpu_ms_life "$SB_CPU_MS" ms
 rm -rf "$dd"

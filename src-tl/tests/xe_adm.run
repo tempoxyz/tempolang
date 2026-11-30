@@ -1,9 +1,12 @@
-# seed n [full]: random streams against the reference model (src-tl/drivers/xe_adm_test.tl)
+# seed n [full [cap]]: random streams against the reference model (src-tl/drivers/xe_adm_test.tl)
 1 50000
 2 50000
 3 50000
 4 20000
-# the pool filled to XA_POOL (refusal 10), then drained
+# the pool (CAP: 262144 by default) filled (refusal 10), then drained
 7 300000 1
 # probe and shift caps lowered, homes narrowed: full probe runs and tombstones (xat_caps)
 8 20000 2
+# a pool of a size chosen at run time (CAP, not a power of two): a model stream, then filled and drained
+5 50000 0 150001
+7 200000 1 150001

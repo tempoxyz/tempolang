@@ -5,11 +5,12 @@
 # disk3 with D3_XE=1) and the follower, each run with
 # TL_NODE_LIST so it writes its list and compiles nothing. The builds
 # refuse such a file themselves; the ratchet in docs/ARCHITECTURE.md
-# ("Testonly ratchet") keeps the count at 0. A detail line also counts the
-# canary knobs (env keys ending CANARY= or CAN=) still read by files the
-# node builds link, which stay in the node until they move behind a seam
-# (no ratchet; canaries chosen by a mode's value, such as TL_D3H_FEED=9,
-# have no key of their own and are not counted).
+# ("Testonly ratchet") keeps the count at 0. meter testonly_canaries counts
+# the canary knobs (env keys ending CANARY= or CAN=, not SCAN=) still named
+# by files the node builds link, which stay in the node until they move
+# behind a seam ("Canaries ratchet": it only falls; canary values of a knob
+# that is not a canary's, such as TL_D3H_FEED=9, have no key of their own
+# and are not counted).
 set -eu
 . scripts/testonly.sh
 W=$(mktemp -d "${METER_DIR:-${TMPDIR:-/tmp}}/testonly.XXXXXX")
@@ -40,7 +41,8 @@ for l in "$W"/*.list; do
 done
 sort -u "$W"/*.list | grep '\.tl$' > "$W/all"
 can=$(xargs grep -ho '"TL_[A-Z0-9_]*CAN\(ARY\)\{0,1\}="' < "$W/all" | sort -u | grep -v "SCAN=" | tr -d '"' | tr '\n' ' ')
-echo "testonly env_canary_keys $(echo $can | wc -w | tr -d ' ') ($can)"
+echo "testonly canary keys: ${can:-none}"
 N=$(sort -u "$W/bad" | wc -l | tr -d ' ')
 sort -u "$W/bad" | sed 's/^/testonly linked /'
 echo "meter testonly_linked $N files test-only files linked into node builds"
+echo "meter testonly_canaries $(echo $can | wc -w | tr -d ' ') keys canary env keys read by files the node builds link"

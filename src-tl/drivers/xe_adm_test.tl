@@ -1,8 +1,10 @@
 // xe_adm_test.tl: property test of xe's admission (src-tl/xe/xe_adm.tl)
 // against a reference model written here, tests/xe/run.sh.
 //
-//   xe_adm_test SEED N FULL
+//   xe_adm_test SEED N FULL [CAP]
 //
+// CAP: the pool's slots (xe_adm_init's cap, XAD_PMIN0 .. XAT_CAPMAX;
+// default XAT_CAPMAX, any value, not only a power of two).
 // One process plays the producer (batches of XR records and their raw
 // bytes), admission (xe_adm_batch) and the leader (xe_adm_pop,
 // xe_adm_requeue, xe_adm_fin, xe_adm_head). N random transactions from
@@ -18,7 +20,7 @@
 // fields and raw bytes, the pool's count and every sender's pending debit
 // after each round; at the end everything is finalized and both tables
 // must be empty with every cell reachable. FULL 1 also fills the pool to
-// XAD_POOL (refusal 10) and drains it; FULL 2 runs the tables with lowered
+// CAP (refusal 10) and drains it; FULL 2 runs the tables with lowered
 // probe and shift caps (xat_caps). 128-bit fee arithmetic is checked
 // against its defining inequality first. Prints
 //   xe_adm seed= n= admitted= refused= popped= requeued= fin= codes= bad= ok=
@@ -31,6 +33,8 @@ const XAT_RNONE = 31;         // recipient 0x30 31 has none (XR_NOIDX: as if the
 const XAT_RM = 1048575;       // rids (replay ids) below 2^20
 const XAT_D = 1000000000000;
 const XAT_B = 256;            // records per batch (XAD_BMAX)
+const XAT_CAPMAX = 262144;    // the pool's slots at most (the model's arrays)
+const XAT_MEMB = XAT_CAPMAX * XAD_SLOTB;
 const XAT_RAWN = 200000;      // the batch's raw bytes
 
 var xat_x: u64;
@@ -60,7 +64,7 @@ var xat_out: [u8; 1200];      // xe_adm_batch's refs (u32 each)
 var xat_recs: [u8; 76800];    // a batch's records (XAT_B)
 var xat_raw: [u8; 200000];    // their raw bytes
 var xat_rc: u64;              // the raw bytes' cursor
-var xat_mem: [u8; 100663296]; // the pool's memory (XAD_MEMB)
+var xat_mem: [u8; XAT_MEMB];  // the pool's memory (CAP * XAD_SLOTB of it)
 var xat_now: u64;
 var xat_base: u64;
 var xat_cap: u64;
@@ -256,7 +260,7 @@ fn xat_expect(rid: u64, s: u64, shape: u64, va: u64, vb: u64, gl: u64, ig: u64, 
     if xat_bal[si] < wadd(xat_deb[si], need) {
         return XadRej.Bal;
     }
-    if xat_np >= XAD_POOL || xat_np >= 262144 {
+    if xat_np >= xe_adm_cap() || xat_np >= 262144 {
         return XadRej.Full;
     }
     xat_deb[si] = wadd(xat_deb[si], need);
@@ -496,7 +500,7 @@ fn xat_pop(k: u64) -> u64 {
             xat_fail(5);
         }
         let len = xr_raw_len(d);
-        if load64(d + XR_RAW) != XAD_SLABB + XAD_RAWC * ref || len > XAD_RAWC {
+        if load64(d + XR_RAW) != xe_adm_rawb() + XAD_RAWC * ref || ref >= xe_adm_cap() || len > XAD_RAWC {
             xat_fail(6);
         } else {
             let raw = xe_adm_raw(ref);
@@ -568,11 +572,11 @@ fn xat_finalize(k: u64, junk: u64) -> u64 {
     }
     let m = i;
     if junk == 1 {
-        xad_st32(buf, 262144, m, XAD_POOL + 5);
+        xad_st32(buf, 262144, m, xe_adm_cap() + 5);
         if m != 0 {
             xad_st32(buf, 262144, m + 1, xad_ld32(buf, 262144, 0));
         } else {
-            xad_st32(buf, 262144, m + 1, XAD_POOL + 6);
+            xad_st32(buf, 262144, m + 1, xe_adm_cap() + 6);
         }
         m = m + 2;
     }
@@ -815,6 +819,10 @@ fn main() -> u64 {
     let seed = xat_num(1, 1);
     let n = xat_num(2, 20000);
     let full = xat_num(3, 0);
+    let cap = xat_num(4, XAT_CAPMAX);
+    if cap < XAD_PMIN0 || cap > XAT_CAPMAX {
+        cap = XAT_CAPMAX;
+    }
     xat_x = wadd(xat_mix(seed), 1);
     // a verdict keeps the calldata's offset (odd and even) and drops a stale code
     let fo = 0;
@@ -851,7 +859,10 @@ fn main() -> u64 {
         xat_fail(21);
         return 1;
     }
-    xe_adm_init(bufaddr(xat_mem));
+    if xe_adm_init(bufaddr(xat_mem), XAT_MEMB, cap) != 0 || xe_adm_cap() != cap {
+        xat_fail(22);
+        return 1;
+    }
     xat_tcol[0] = 1;
     xat_tcol[1] = 2;
     xat_ntk = 2;
@@ -937,7 +948,7 @@ fn main() -> u64 {
     if np != 0 || xad_aud_deb != 0 || xad_aud_bad != 0 || xe_adm_pooled() != 0 {
         xat_fail(15);
     }
-    if full == 1 && (xat_full != XAD_POOL || xat_codes[XadRej.Full] == 0) {
+    if full == 1 && (xat_full != cap || xat_codes[XadRej.Full] == 0) {
         xat_fail(16);
     }
     // the token columns: pathUSD 0, AlphaUSD 1, then two of 3..6 first come,

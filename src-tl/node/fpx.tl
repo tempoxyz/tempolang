@@ -401,12 +401,12 @@ fn fpx_w_commit(wn: u64) -> u64 {
     if wn > FPX_BUF {
         return 1;
     }
-    if state_begin_block(load64(fpx_ehm() + 80), 0) != IF_OK {
+    if state_begin_block(load64(fpx_ehm() + 80), 0) != IfRes.Ok {
         return 1;
     }
     let r = ovl_ws_apply(fpx_bufm(), wn);
     state_par_settle();
-    if r != IF_OK {
+    if r != IfRes.Ok {
         return 1;
     }
     return 0;
@@ -531,4 +531,3 @@ fn fpx_w_exec(w: u64) -> u64 {
     }
     return 0;
 }
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

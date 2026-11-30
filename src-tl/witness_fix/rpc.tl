@@ -56,12 +56,12 @@ var wf_storage_value: u64;
 var wf_attempts: u64;
 var wf_retry_ms: u64;
 fn wf_jtext(s: u64) -> u64 {
-    if j_kind(s) != J_STR { wf_die(1); }
+    if j_kind(s) != JNode.Str { wf_die(1); }
     let n = j_len(s);
     return wf_dup(j_sptr(s, 0, n), n);
 }
 fn wf_unique(obj: u64) -> u64 {
-    if j_kind(obj) != J_OBJ { wf_die(1); }
+    if j_kind(obj) != JNode.Obj { wf_die(1); }
     let m = j_len(obj);
     if m > WF_SLOTS { return wf_die(3); }
     let i = 0;
@@ -87,7 +87,7 @@ fn wf_jhex(s: u64, digits: u64) -> u64 {
     wf_hex(wadd(p, 2), n - 2); return p;
 }
 fn wf_nodes(a: u64) -> u64 {
-    if j_kind(a) != J_ARR || j_len(a) > WF_SLOTS { wf_die(1); }
+    if j_kind(a) != JNode.Arr || j_len(a) > WF_SLOTS { wf_die(1); }
     let i = 0;
     let m = j_len(a);
     while i < m && i < WF_SLOTS fuel WF_SLOTS { wf_jhex(j_at(a, i), 0); i = i + 1; }
@@ -129,12 +129,12 @@ fn wf_schema(lo: u64, hi: u64) -> u64 {
         wf_unique(root);
         if !j_str_eq(j_get_buf(root, bufaddr(wf_s0_rpc), 7), bufaddr(wf_s1_rpc), 3) || j_num(j_get_buf(root, bufaddr(wf_s2_rpc), 2)) != 1 { wf_die(1); }
         let err = j_get_buf(root, bufaddr(wf_s3_rpc), 5);
-        if err != 0 && j_kind(err) != J_NULL { wf_die(1); }
+        if err != 0 && j_kind(err) != JNode.Null { wf_die(1); }
         wf_jhex(j_get_buf(root, bufaddr(wf_s4_rpc), 6), 64); return 0;
     }
     if hi < lo || hi > WF_ITEMS { return wf_die(1); }
     let count = j_len(root);
-    if j_kind(root) != J_ARR || count != hi - lo { wf_die(1); }
+    if j_kind(root) != JNode.Arr || count != hi - lo { wf_die(1); }
     let i = lo;
     while i < hi fuel WF_ITEMS { wf_response[i] = 0; i = i + 1; }
     i = 0;
@@ -145,13 +145,13 @@ fn wf_schema(lo: u64, hi: u64) -> u64 {
         if id < lo || id >= hi { wf_die(1); }
         if wf_response[id] != 0 { wf_die(1); }
         let err = j_get_buf(r, bufaddr(wf_s8_rpc), 5);
-        if err != 0 && j_kind(err) != J_NULL { wf_die(1); }
+        if err != 0 && j_kind(err) != JNode.Null { wf_die(1); }
         let result = j_get_buf(r, bufaddr(wf_s9_rpc), 6); wf_unique(result);
         let address = wf_addr(wf_jtext(j_get_buf(result, bufaddr(wf_s10_rpc), 7)));
         if !wf_eq(address, wf_ra[id]) { wf_die(1); }
         wf_nodes(j_get_buf(result, bufaddr(wf_s11_rpc), 12));
         let storage = j_get_buf(result, bufaddr(wf_s12_rpc), 12);
-        if j_kind(storage) != J_ARR { wf_die(1); }
+        if j_kind(storage) != JNode.Arr { wf_die(1); }
         let want = 0; let s = 0;
         while s < wf_sn && s < WF_SLOTS fuel WF_SLOTS { if wf_sr[s] == id { want = wadd(want, 1); } s = s + 1; }
         let sl = j_len(storage);
@@ -242,4 +242,3 @@ fn wf_word(s: u64) -> u64 {
     wf_n = 0; wf_bytes(bufaddr(wf_word_scratch), 64); return wf_save();
 }
 
-@kinds("outside the node: compares its J_ kinds as numbers");

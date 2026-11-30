@@ -17,7 +17,19 @@
 # of 27.6 GB mapped). With the data segment (18.8 GB, r3_pw's 16 GiB pool
 # counted whole) that is over 24 GiB: the configuration cannot be proven
 # to fit, the slot entries the largest input term; the rest of the bound
-# is finite but far above the cap.
+# is finite but far above the cap. r3's node pool (r3_pw, claimed by its
+# bump r3_top) counts at r3_units' range, 2^27 units of 128 bytes (17.2
+# GB, then the largest term): no run measured X2's r3 pool.
+# The same configuration's process tree (TREE=1, "mem tree" lines): the
+# cgroup holds main's process and its forked children, each of which may
+# write its copy of the parent's private pages: the data segment (2.1 GB
+# without r3_pw) and the private maps' input terms per child, r3's claimed
+# pool among them at its resident form (128 bytes a unit of r3_units: a
+# child writes only what its bump bounds), so the tree's fixed parts and
+# input terms are over the cap (xe_d3_75g_tree: over, r3_units in the
+# copy-on-write form); what leaves the tree without a bound beside that is
+# listed ("tree why": forks whose count has no bound, child blocks that
+# can leave).
 # usage: tests/mem/run.sh   ($TL0C: the compiler, default seed/tlc)
 set -u
 TL0C=${TL0C:-$PWD/seed/tlc}
@@ -38,7 +50,10 @@ if [ $c = 3 ] || [ $c = 0 ] || { [ $c = 1 ] && grep -q '^over: the bound is ' "$
 export C0_OUT=$T/xd3
 STATE_FILES=xe XE_COLD=disk3 sh scripts/node-devnet/build-validator.sh "$PWD/tests/node/check0/run.sh" "$T/b3" > /dev/null 2>&1
 "$TL0C" mem0 < "$T/xd3.tl" > "$T/xd3.mem" 2>&1 || :
-sh scripts/mem-config.sh "$T/xd3.mem" $cap TL_V3_RT_MIB=4096 rpc_ring=6442450944 > "$T/75" 2>&1
+sh scripts/mem-config.sh "$T/xd3.mem" $cap TL_V3_RT_MIB=4096 rpc_ring=6442450944 r3_units=134217728 > "$T/75" 2>&1
 c=$?
-if [ $c = 1 ] && grep -q '^fill v3t_sslab 8120176639 ' "$T/75" && grep -q '^over: .*largest: maps v3t_smaxn' "$T/75"; then echo "PASS mem/xe_d3_75g ($(grep '^fill v3t_sslab' "$T/75"); $(grep '^over' "$T/75"))"; else echo "FAIL mem/xe_d3_75g: exit $c: $(tail -n 1 "$T/75")"; f=1; fi
+if [ $c = 1 ] && grep -q '^fill v3t_sslab 8120176639 ' "$T/75" && grep -Eq '^over: .*largest: maps (v3t_smaxn|r3_units)' "$T/75"; then echo "PASS mem/xe_d3_75g ($(grep '^fill v3t_sslab' "$T/75"); $(grep '^over' "$T/75"))"; else echo "FAIL mem/xe_d3_75g: exit $c: $(tail -n 1 "$T/75")"; f=1; fi
+TREE=1 sh scripts/mem-config.sh "$T/xd3.mem" $cap TL_V3_RT_MIB=4096 rpc_ring=6442450944 r3_units=134217728 > "$T/75t" 2>&1
+c=$?
+if [ $c = 1 ] && grep -q "^over: the tree's input terms" "$T/75t" && grep -q '^mem tree cow form maps .* 128 \* r3_units' "$T/xd3.mem" && ! grep -q '^tree cow data .*r3_pw' "$T/75t"; then echo "PASS mem/xe_d3_75g_tree ($(grep -c '^tree child ' "$T/75t") forked children, $(grep -c '^tree why ' "$T/75t") causes without a bound; $(grep '^over' "$T/75t" | cut -c1-200))"; else echo "FAIL mem/xe_d3_75g_tree: exit $c: $(tail -n 1 "$T/75t")"; f=1; fi
 exit $f

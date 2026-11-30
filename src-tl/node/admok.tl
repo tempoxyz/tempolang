@@ -68,7 +68,7 @@ var ak_t: [u8; 32];                // ak_put20's scratch cell
     if jp == 0 || ak_w(0) != jp || ak_w(1) != jp {
         return 0;
     }
-    if ak_w(3) != IF_OK || ak_w(RCW_C_HF / 8) != ak_hf1 {
+    if ak_w(3) != IfRes.Ok || ak_w(RCW_C_HF / 8) != ak_hf1 {
         return 0;
     }
     let h = mp_hash_of(s);
@@ -164,4 +164,3 @@ var ak_t: [u8; 32];                // ak_put20's scratch cell
     }
     return ak_fill(s);
 }
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

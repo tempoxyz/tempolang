@@ -21,6 +21,8 @@
 !1 build0 < tests/gens/reject_write_ptr.tl => tests/gens/reject_write_ptr.out
 !1 build0 < tests/gens/reject_write_wide.tl => tests/gens/reject_write_wide.out
 !1 build0 < tests/gens/reject_pure_wide.tl => tests/gens/reject_pure_wide.out
+!1 build0 < tests/gens/reject_pure_store32.tl => tests/gens/reject_pure_store32.out
+!1 build0 < tests/gens/reject_pure_rdtsc.tl => tests/gens/reject_pure_rdtsc.out
 build0 < tests/gens/ok_cache.tl
 build0 < tests/gens/ok_fresh.tl
 build0 < tests/gens/ok_memo.tl

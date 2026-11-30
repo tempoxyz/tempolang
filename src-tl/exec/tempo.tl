@@ -12,7 +12,7 @@
 // stubs from tempo_iface_stub.tl, the node build from iface.tl):
 //   tempo_precompile_call(addr20, caller20, value32, inp, in_len, gas, env)
 //   tempo_account_call(account20, inp, in_len, gas, env)     (0xef shim, T14+)
-// both answering IF_OK / IF_UNAVAILABLE / IF_NOT_PRECOMPILE with if_pc_*.
+// both answering IfRes.Ok / IfRes.Unavailable / IfRes.NotPrecompile with if_pc_*.
 
 @deterministic;
 
@@ -53,7 +53,7 @@ var tp_ccd: [u8; 65536];  // the slot's commitment was written (tp_cc_set) since
 var tp_cc_bad: u64;       // the node could not give a loaded account's commitment (state_config_commitment's
                           // status, sticky until tempo_cc_reset): the embedder makes the block unavailable
 var tp_caller: u64;       // 1 + account slot of the caller for a top-level precompile call, else 0
-var tp_unsup: u64;        // count of seam calls answered IF_UNAVAILABLE
+var tp_unsup: u64;        // count of seam calls answered IfRes.Unavailable
 var tp_miss: u64;         // 1: state.tl misses load from state_* (node adapter)
 @range(140737488355328) var tp_mb: u64;           // 128 scratch bytes for the miss hooks
 // Lazy-load retries (SPF zone EVM; other ifaces never set tp_load_failed):
@@ -189,8 +189,8 @@ fn tempo_set_registered(addr_w: u64, on: u64) -> u64 {
 }
 
 // The code tp_if_code fetched: if_code holds if_code_len bytes after it
-// returned IF_OK (the state interface's contract, set together).
-@trusted("if_code holds if_code_len bytes once tp_if_code returned IF_OK (the interface sets them together); halts unless n == if_code_len and if_code != 0") @span(return, n) fn tp_ifcode(n: u64) -> u64 {
+// returned IfRes.Ok (the state interface's contract, set together).
+@trusted("if_code holds if_code_len bytes once tp_if_code returned IfRes.Ok (the interface sets them together); halts unless n == if_code_len and if_code != 0") @span(return, n) fn tp_ifcode(n: u64) -> u64 {
     if n != if_code_len || if_code == 0 { rt_fatal(99); return 0; }
     return if_code;
 }
@@ -346,7 +346,7 @@ fn tp_cc_set(i: u64, h32: u64) -> u64 {
 // Slot i's registration from the node's config commitment (addr20, the
 // account's 20 bytes): before T14 no account has one, so the node is not
 // asked. The commitment is the account extension of Tempo's state
-// (node/iface.tl state_config_commitment); a status other than IF_OK
+// (node/iface.tl state_config_commitment); a status other than IfRes.Ok
 // leaves the account unregistered and sets tp_cc_bad.
 @span(addr20, 20) @halts("unreviewed") fn tp_cc_load(i: u64, addr20: u64) -> u64 {
     if i >= SX_MAXA {
@@ -362,7 +362,7 @@ fn tp_cc_set(i: u64, h32: u64) -> u64 {
     if px_rec == 1 {
         px_r_cc(addr20, st, c);
     }
-    if st != IF_OK {
+    if st != IfRes.Ok {
         if tp_cc_bad == 0 {
             tp_cc_bad = st;
         }
@@ -604,7 +604,7 @@ fn tp_op_ef() -> u64 {
     }
     let a20 = tp_addr20(acct_addr(s), 0);
     let r = tp_if_account_call(a20, cf_data, cf_dlen, cf_gas, tp_env_rec());
-    if r != IF_OK {
+    if r != IfRes.Ok {
         tp_unsup = wadd(tp_unsup, 1);
         evm_unsupported = 33;
         return EvStatus.Err;
@@ -809,7 +809,7 @@ fn tp_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> EvStatus {
     ev_r_out = 0;
     ev_r_len = 0;
     ev_r_gas = 0;
-    if r != IF_OK {
+    if r != IfRes.Ok {
         tp_unsup = wadd(tp_unsup, 1);
         evm_unsupported = 34;
         return EvStatus.Err;
@@ -1015,10 +1015,16 @@ const TP_PW_MAX = 8194;          // caller, first target, access list (TZ_MAXAL)
 @capacity(TP_PW_MAX, drop) var tp_pw_n: u64;
 var tp_pw_on: u64;
 
-fn tp_pw_reset() -> u64 {
+// The list, on first use or at startup (node/handler.tl hd_static_init).
+fn tp_pw_alloc() -> u64 {
     if tp_pw == 0 {
         tp_pw = rt_alloc(32 * TP_PW_MAX);
     }
+    return 0;
+}
+
+fn tp_pw_reset() -> u64 {
+    tp_pw_alloc();
     tp_pw_n = 0;
     tp_pw_on = 1;
     return 0;
@@ -1308,10 +1314,26 @@ fn px_room(n: u64) -> u64 {
     return 0;
 }
 
-@span(buf, cap) fn px_begin(buf: u64, cap: u64) -> u64 {
+// px_begin's entry flags and window tables, on first use or at startup
+// (node/handler.tl hd_static_init).
+fn px_ef_alloc() -> u64 {
     if px_ef == 0 {
         px_ef = rt_alloc(8 * SX_MAXS);
     }
+    return 0;
+}
+
+fn px_dt_alloc() -> u64 {
+    if px_dt == 0 {
+        px_dt = rt_alloc(PX_DROW * PX_DMAX + 64);
+        px_pt = rt_alloc(PX_PROW * PX_PMAX + 96);
+        px_ut = rt_alloc(PX_UROW * PX_UMAX + 32);
+    }
+    return 0;
+}
+
+@span(buf, cap) fn px_begin(buf: u64, cap: u64) -> u64 {
+    px_ef_alloc();
     if buf >= TP_PTR_MAX {
         rt_fatal(99); return 0;
     }
@@ -1326,11 +1348,7 @@ fn px_room(n: u64) -> u64 {
     px_nd = 0;
     px_np = 0;
     px_nu = 0;
-    if px_dt == 0 {
-        px_dt = rt_alloc(PX_DROW * PX_DMAX + 64);
-        px_pt = rt_alloc(PX_PROW * PX_PMAX + 96);
-        px_ut = rt_alloc(PX_UROW * PX_UMAX + 32);
-    }
+    px_dt_alloc();
     tp_wbb_alloc();
     tp_pcw_on = 0;
     px_rec = 1;
@@ -1369,7 +1387,7 @@ fn px_end() -> u64 {
                 rt_fatal(99); return 0;
             }
             let f = span_ld64(px_efg(), SX_MAXS, se);
-            if (f >> 3) == px_ser && (f & 3) == 1 && px_famt == 0 && span_ld64(a, 19, 9) == IF_OK {
+            if (f >> 3) == px_ser && (f & 3) == 1 && px_famt == 0 && span_ld64(a, 19, 9) == IfRes.Ok {
                 if px_np != 0 && px_prow(a + 16, a + 40) != 0 {
                     if (f & 4) != 0 && px_pneed(a + 16, a + 40, a + 80, a + 120) == 1 {
                         span_st64(a, 19, 14, 3);
@@ -1887,7 +1905,7 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
         px_whead(PxKind.WDestroy, a20, 32);
     }
     if px_div == 1 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     px_wnote(a20, 1);
     return tp_if_destroy(a20);
@@ -1899,7 +1917,7 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
         px_b(code, n);
     }
     if px_div == 1 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     px_wnote(a20, 0);
     return tp_if_set_code(a20, code, n);
@@ -1913,7 +1931,7 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
         px_u(0);                 // hint (node/handler.tl px_hints)
     }
     if px_div == 1 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     px_wnote(a20, 0);
     return tp_if_set_account(a20, nonce, bal32, ch32);
@@ -1924,7 +1942,7 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
         px_b(h32, 32);
     }
     if px_div == 1 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     px_wnote(a20, 2);
     return tp_if_set_cc(a20, h32);
@@ -1937,7 +1955,7 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
         px_u(0);                 // hint (node/handler.tl px_hints)
     }
     if px_div == 1 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     px_wnotek(a20, k32);
     return tp_if_sstore(a20, k32, v32);
@@ -2060,16 +2078,19 @@ fn px_whas(h: u64) -> u64 {
 }
 
 // Starts (on 1) or ends (0) the committer's notes for one block.
-fn px_wbegin(on: u64) -> u64 {
+// The table and its used list, on first use or at startup (node/handler.tl
+// hd_static_init). arena_alloc's bytes are zeroed, so the table starts empty
+// without a pass over its 1 MiB.
+fn px_ws_alloc() -> u64 {
     if px_ws == 0 {
         px_ws = rt_alloc(8 * PX_WSN);
         px_wsl = rt_alloc(8 * PX_WSMAX);
-        let z = 0;
-        while z < PX_WSN fuel PX_WSN {
-            span_st64(px_wsg(), PX_WSN, z, 0);
-            z = z + 1;
-        }
     }
+    return 0;
+}
+
+fn px_wbegin(on: u64) -> u64 {
+    px_ws_alloc();
     let j = 0;
     while j < px_wsu fuel PX_WSMAX {
         let x = span_ld64(px_wslg(), PX_WSMAX, j);
@@ -2165,6 +2186,13 @@ var px_hm_h1: u64;
 // entry. With tp_miss on (node_adapter.tl), they fill it from the node's
 // state_account / state_code / state_sload, unjournaled, as pre-tx state.
 // An account with nonce 0, balance 0 and no code stays not live (EIP-161).
+// Code longer than the initcode limit (evm.tl EV_PAC_CODEMAX: only a
+// genesis allocation holds it) copied to the state heap for this
+// transaction, outside the lazy load's budget.
+@event("code past the initcode limit: genesis allocations only") @span(d, n, s, n) fn tp_code_far(d: u64, s: u64, n: u64) -> u64 {
+    return sx_bytes_copy(d, s, n);
+}
+
 @halts("unreviewed") fn tp_miss_acct(i: u64) -> u64 {
     if i >= SX_MAXA {
         rt_fatal(99); return 0;
@@ -2189,7 +2217,7 @@ var px_hm_h1: u64;
         px_r_acct(b + 12, st, b + 32, b + 64);
     }
     tp_apend[i] = tp_load_failed;
-    if st != IF_OK {
+    if st != IfRes.Ok {
         return 0;
     }
     let bw = sx_bal + 32 * i;
@@ -2198,7 +2226,7 @@ var px_hm_h1: u64;
     let empty = tp_empty_hash_at(b + 64);
     tp_cmiss[i] = 0;
     tp_load_failed = 0;
-    if empty == 0 && tp_if_code(b + 64) == IF_OK && if_code_len != 0 {
+    if empty == 0 && tp_if_code(b + 64) == IfRes.Ok && if_code_len != 0 {
         // the analysed copy kept by code hash (evm.tl ev_pac_get), else a
         // copy on the state heap for this transaction
         let h32 = mem_sl(tp_mbb(), 128, 64, 32);
@@ -2206,8 +2234,13 @@ var px_hm_h1: u64;
         let code = tp_ifcode(cl);
         let c = ev_pac_get(h32, code, cl);
         if c == 0 {
-            c = sx_halloc(if_code_len);
-            sx_bytes_copy(c, if_code, if_code_len);
+            let d = sx_halloc(cl);
+            if cl <= EV_PAC_CODEMAX {
+                sx_bytes_copy(d, code, cl);
+            } else {
+                tp_code_far(d, code, cl);
+            }
+            c = d;
         }
         sx_code[i] = c;
         sx_clen[i] = if_code_len;
@@ -2438,7 +2471,7 @@ fn tp_miss_slot_post(e: u64, st: u64) -> u64 {
         px_r_slot(e, b + 12, b + 32, st, b + 64);
     }
     tp_spend[e] = tp_load_failed;
-    if st != IF_OK {
+    if st != IfRes.Ok {
         return 0;
     }
     w_load_be32(a + 40, b + 64);
@@ -2675,8 +2708,8 @@ fn tp_write_back() -> u64 {
         // a tx that deleted an account (or a full scan): the block's
         // earlier writes go first, then this tx's as without batching
         tp_wb_sort();
-        if tp_bat_flush() == IF_UNAVAILABLE {
-            return IF_UNAVAILABLE;
+        if tp_bat_flush() == IfRes.Unavailable {
+            return IfRes.Unavailable;
         }
     }
     let nsto = ne;
@@ -2684,11 +2717,11 @@ fn tp_write_back() -> u64 {
         nsto = tp_wb_full_ns();
     }
     tp_wb_alloc();      // a full scan (lists 0) reads neither list, but passes them
-    if tp_wb_run(lists, na, tp_wlg(), nsto, tp_elg(), 0, 1) == IF_UNAVAILABLE {
-        return IF_UNAVAILABLE;
+    if tp_wb_run(lists, na, tp_wlg(), nsto, tp_elg(), 0, 1) == IfRes.Unavailable {
+        return IfRes.Unavailable;
     }
     tp_cache_bound();
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // tp_write_back's batched case (tp_bat with the dirty lists, nothing
@@ -2811,8 +2844,8 @@ fn tp_bat_ent(e: u64) -> u64 {
             rt_fatal(99); return 0;
         }
         if acct_gone(i) == 1 {
-            if px_destroy(tp_addr20(acct_addr(i), 0)) == IF_UNAVAILABLE {
-                return IF_UNAVAILABLE;
+            if px_destroy(tp_addr20(acct_addr(i), 0)) == IfRes.Unavailable {
+                return IfRes.Unavailable;
             }
             acct_clear_gone(i);
             tp_chv[i] = 0;
@@ -2847,8 +2880,8 @@ fn tp_bat_ent(e: u64) -> u64 {
             } else {
                 keccak256(acct_code(i), acct_code_len(i), ch);
                 let cl = acct_code_len(i);
-                if px_set_code(a20, tp_sxcode(i, cl), cl) == IF_UNAVAILABLE {
-                    return IF_UNAVAILABLE;
+                if px_set_code(a20, tp_sxcode(i, cl), cl) == IfRes.Unavailable {
+                    return IfRes.Unavailable;
                 }
                 tp_chh_alloc();
                 ev_move(tp_chh + 32 * i, ch, 32);
@@ -2885,9 +2918,9 @@ fn tp_bat_ent(e: u64) -> u64 {
             if px_rec == 1 {
                 px_r_cc(ac20, st, cur);
             }
-            if st != IF_OK || w_eq(cur, tp_cc_ptr(i)) == 0 {
-                if px_set_cc(ac20, tp_cc_ptr(i)) == IF_UNAVAILABLE {
-                    return IF_UNAVAILABLE;
+            if st != IfRes.Ok || w_eq(cur, tp_cc_ptr(i)) == 0 {
+                if px_set_cc(ac20, tp_cc_ptr(i)) == IfRes.Unavailable {
+                    return IfRes.Unavailable;
                 }
             }
         }
@@ -2933,7 +2966,7 @@ fn tp_bat_ent(e: u64) -> u64 {
             if_shint = 0;
         }
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // ---- new slots' trie keys, hashed ahead (tp_hk) ---------------------------
@@ -3082,12 +3115,8 @@ const TP_BEOB = 16777216;   // 32 * SX_MAXS
 }
 
 
-@bound(64) fn tp_bat_begin(on: u64) -> u64 {
-    tp_bat_reset();
-    tp_bat = 0;
-    if on == 0 {
-        return 0;
-    }
+// The batch's lists, on first use or at startup (node/handler.tl hd_static_init).
+fn tp_bat_alloc() -> u64 {
     if tp_ba == 0 {
         tp_ba = rt_alloc(8 * SX_MAXA);
         tp_bam = rt_alloc(8 * SX_MAXA);
@@ -3095,6 +3124,16 @@ const TP_BEOB = 16777216;   // 32 * SX_MAXS
         tp_bem = rt_alloc(8 * SX_MAXS);
         tp_beo = rt_alloc(32 * SX_MAXS);
     }
+    return 0;
+}
+
+@bound(64) fn tp_bat_begin(on: u64) -> u64 {
+    tp_bat_reset();
+    tp_bat = 0;
+    if on == 0 {
+        return 0;
+    }
+    tp_bat_alloc();
     tp_bat = 1;
     return 0;
 }
@@ -3110,7 +3149,7 @@ fn tp_bat_reset() -> u64 {
 // The block's last flush; later write-backs (exec_block_end's) run per tx.
 fn tp_bat_end() -> u64 {
     if tp_bat == 0 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     let r = tp_bat_flush();
     tp_bat = 0;
@@ -3156,7 +3195,7 @@ fn tp_bat_end() -> u64 {
 
 fn tp_bat_flush() -> u64 {
     if tp_bat == 0 || (tp_ban == 0 && tp_ben == 0) {
-        return IF_OK;
+        return IfRes.Ok;
     }
     sx_sort(tp_bag(), tp_ban);
     sx_sort(tp_beg(), tp_ben);
@@ -3189,12 +3228,12 @@ fn tp_bat_flush() -> u64 {
 // tp_cache_bound, with the block's writes flushed before a cache reset.
 fn tp_bat_bound() -> u64 {
     if sx_over_half() == 1 {
-        if tp_bat_flush() == IF_UNAVAILABLE {
-            return IF_UNAVAILABLE;
+        if tp_bat_flush() == IfRes.Unavailable {
+            return IfRes.Unavailable;
         }
     }
     tp_cache_bound();
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // state.tl's cache lives for a block (node_adapter exec_block_begin resets
@@ -3215,4 +3254,3 @@ fn tp_bat_bound() -> u64 {
     return 0;
 }
 unitless tp_hk_off "a 0/1 flag (the backend takes no hash offers), not an offset";
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

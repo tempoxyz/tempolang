@@ -83,7 +83,7 @@ for inp in ${XE_M1_INPUTS:-txg exp mix memo memx t15 noacct evt evf evm}; do
   export TL_NB_RING=$ring TL_NB_RING_LIVE=$live TL_NB_NOACCT=$noacct
   out=$(W=$W ACCOUNTS=${ACCOUNTS:-2000} PER=4 FEED=1500 VALID=25 BMS=$bms GENESIS=$gen MIX="$mix" TXG=$txg ZMIX="$zmix" XE=1 CHECK=1 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { f "$inp: bench failed: $(echo "$out" | tail -3)"; continue; }
   echo "$out" | grep '^RESULT check' | sed "s/^/xe_m1: $inp: /"
-  echo "$out" | grep -q '^RESULT check all_ok=1' || f "$inp: the validator did not import the xe chain"
+  echo "$out" | grep -q '^RESULT check all_ok=1 .* checker_r3=0$' || f "$inp: the validator (mpt_mem roots, checker_r3=0) did not import the xe chain"
   nb=$B/nb-xe; in=$(echo "$out" | sed -n 's/^bench: input //p' | tail -1)
   [ -s "$in" ] || { f "$inp: no input"; continue; }
   r=$(TL_XE=1 "$nb" $bms 1500 0 0 0 0 0 1 0 < "$in" 2> /dev/null | grep '^RESULT') || { f "$inp: TL_XE=1 builder failed"; continue; }

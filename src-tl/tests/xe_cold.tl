@@ -11,9 +11,15 @@
 //
 //   xe_cold mode [seed] [blocks] [ops]
 
-const IF_OK = 0;
-const IF_UNAVAILABLE = 1;
-const IF_INVALID = 2;
+// The node/iface.tl seam's results (a state backend, the precompile
+// dispatch): node/iface.tl declares them, and a program that links a
+// stub in its place declares the same enum.
+enum IfRes {
+    Ok,
+    Unavailable,
+    Invalid,
+    NotPrecompile,
+}
 var if_nonce: u64;
 var if_rec: u64;
 var if_code: u64;
@@ -226,11 +232,11 @@ fn xd_acc() -> u64 {
     xc_fill(o, kb, XsKind.Acc, bufaddr(xc_o));
     xw_put(w, kb, XsKind.Acc, bufaddr(xc_v), bufaddr(xc_o));
     let cnt = xw_end(w);
-    if xc_block(o, off, cnt) != IF_OK {
+    if xc_block(o, off, cnt) != IfRes.Ok {
         xd_fail(22, 1);
     }
     state_root(bufaddr(xd_r1));
-    if xc_undo(o, off, cnt) != IF_OK {
+    if xc_undo(o, off, cnt) != IfRes.Ok {
         xd_fail(23, 1);
     }
     state_root(bufaddr(xc_root));
@@ -331,19 +337,19 @@ fn main() -> u64 {
             let o = xs_own(2);
             let off = xw_off();
             let cnt = wsub(xw_head(), off);
-            if xc_block(o, off, cnt) != IF_OK {
+            if xc_block(o, off, cnt) != IfRes.Ok {
                 xd_fail(2, b);
             }
             state_root(bufaddr(xc_root));
             if b % 3 == 0 {
-                if xc_undo(o, off, cnt) != IF_OK {
+                if xc_undo(o, off, cnt) != IfRes.Ok {
                     xd_fail(3, b);
                 }
                 state_root(bufaddr(xc_r));
                 if xd_eq(bufaddr(xc_r), bufaddr(xc_prev)) == 0 {
                     xd_fail(4, b);
                 }
-                if xc_block(o, off, cnt) != IF_OK {
+                if xc_block(o, off, cnt) != IfRes.Ok {
                     xd_fail(5, b);
                 }
                 state_root(bufaddr(xc_r));
@@ -381,4 +387,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");

@@ -17,7 +17,7 @@
     if h != 0 {
         state_hint_set(h);
     }
-    if state_sload(a20, k32, out32) != IF_OK {
+    if state_sload(a20, k32, out32) != IfRes.Ok {
         return 0;
     }
     return 1;
@@ -56,7 +56,7 @@ var xn_lrec: u64;
     if h != 0 {
         state_hint_set(h);
     }
-    if state_sstore(a20, k32, v32) != IF_OK {
+    if state_sstore(a20, k32, v32) != IfRes.Ok {
         return 0;
     }
     return if_rec;
@@ -65,7 +65,7 @@ var xn_lrec: u64;
 // xn_wr of a slot whose trie key t32 = keccak256(k32) is given (the record
 // a new slot makes takes it instead of hashing k32), with no handle.
 @span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_h(a20: u64, k32: u64, t32: u64, v32: u64) -> u64 {
-    if bk_state_sstore_h(a20, k32, v32, t32) != IF_OK {
+    if bk_state_sstore_h(a20, k32, v32, t32) != IfRes.Ok {
         return 0;
     }
     return if_rec;
@@ -241,4 +241,3 @@ fn xn_jacct(i: u64) -> u64 {
 fn xn_root_early() -> u64 {
     return sr3_early();
 }
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

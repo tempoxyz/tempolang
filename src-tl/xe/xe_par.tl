@@ -92,7 +92,7 @@
 
 const XY_PMAX = 16;
 const XY_NMAX = 32768;            // transactions in a block, at most
-const XY_NSMAX = 131072;          // records a slab, at most (admission's pool, XAD_POOL)
+const XY_NSMAX = 524288;          // records a slab, at most (admission's pool at its largest, xe_adm.tl XAD_PMAX)
 const XY_ARB = 6291456;           // a shard's arena: header page, chunks, a slack page
 const XY_HDRB = 4096;
 const XY_CHB = 4096;              // a chunk: count, next chunk + 1, then entries

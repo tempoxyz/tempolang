@@ -26,7 +26,7 @@ canary() {
 canary noshift '0,/        if d >= g {/s//        if g == 0 {/'
 canary window 's/    if vb - now > XAD_EXPIRY {/    if vb - now > XAD_EXPIRY + 1 {/'
 canary nodebit 's/    xad_dsub(dk, xad_nlo\[ref\], xad_nhi\[ref\]);/    xad_dsub(dk, 0, 0);/'
-canary order 's/    xad_rdq\[xad_rt \& XAD_PMK\] = ref;/    xad_rdq[xad_rt \& XAD_PMK] = ref ^ 1;/'
+canary order 's/    xad_rdq\[xad_rt \& xad_qmk \& XAD_PMK\] = ref;/    xad_rdq[xad_rt \& xad_qmk \& XAD_PMK] = ref ^ 1;/'
 canary hot 's/    if hot == 0 {/    if 1 == 0 {/'
 canary colfirst 's/    xad_ntk = n + 1;/    xad_ntk = n;/'
 canary colnone 's/            hot = 0;                        \/\/ no kernel column: the general tier/            hot = 1;/'
