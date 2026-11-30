@@ -2482,11 +2482,11 @@ Units rule ratchet: units_untyped <= 0 declarations (those with neither a unit n
 
 Fork ratchet: raw_forks <= 0 under src-tl (scripts/meter.d/kinds.sh: a comparison or cast of a Fork or Hardfork outside exec/gas.tl and its gate functions; tl0c rejects them as error 161, and the meter keeps the files no build reaches at 0 too).
 
-Kinds ratchet: raw_kinds <= 130 in node/, exec/, store/, xe/, net/, consensus/ (scripts/meter.d/kinds.sh: == or != with a const of a kind family; it only goes down as families become enums).
+Kinds ratchet: raw_kinds <= 78 in node/, exec/, store/, xe/, net/, consensus/ (scripts/meter.d/kinds.sh: == or != with a const of a kind family; it only goes down as families become enums).
 
-Enum share ratchet: enum_share >= 961 tenths of a percent of the kind comparisons there on enums (it only goes up).
+Enum share ratchet: enum_share >= 976 tenths of a percent of the kind comparisons there on enums (it only goes up).
 
-Kinds escape ratchet: kinds_escapes <= 15 files under those directories marked @kinds("why") (it only goes down).
+Kinds escape ratchet: kinds_escapes <= 10 files under those directories marked @kinds("why") (it only goes down).
 
 Schedule ratchet: builtin_scheds <= 6 calls of imp_sched_builtin outside node/import.tl (scripts/meter.d/kinds.sh: each runs a chain id's built-in fork schedule on purpose; it only goes down).
 

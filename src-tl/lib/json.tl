@@ -29,19 +29,21 @@ const JS_DEPTH = 512;
 const JS_PMAX = 268435472;    // JS_CAP + 16: offsets a lookahead may form
 const JS_SMAX = 268435452;    // JS_CAP - 4: longest decoded string
 
-const JS_EOF = 0;
-const JS_LBRACE = 1;
-const JS_RBRACE = 2;
-const JS_LBRACK = 3;
-const JS_RBRACK = 4;
-const JS_COLON = 5;
-const JS_COMMA = 6;
-const JS_STR = 7;
-const JS_NUM = 8;
-const JS_TRUE = 9;
-const JS_FALSE = 10;
-const JS_NULL = 11;
-const JS_ERR = 12;
+enum JsTok {
+    Eof,
+    LBrace,
+    RBrace,
+    LBrack,
+    RBrack,
+    Colon,
+    Comma,
+    Str,
+    Num,
+    True,
+    False,
+    Null,
+    Err,
+}
 
 @range(140737488355328) var js_in: u64;     // input bytes (mmap'd, JS_CAP)
 @range(JS_CAP) var js_len: u64;
@@ -300,7 +302,7 @@ fn js_lex_str() -> u64 {
     js_s = s;
     js_e = i;
     js_pos = i + 1;
-    js_tok = JS_STR;
+    js_tok = JsTok.Str;
     return 0;
 }
 
@@ -348,7 +350,7 @@ fn js_lex_num() -> u64 {
     js_s = js_pos;
     js_e = i;
     js_pos = i;
-    js_tok = JS_NUM;
+    js_tok = JsTok.Num;
     return 0;
 }
 
@@ -399,27 +401,27 @@ fn js_next() -> u64 {
     if p >= js_len {
         js_s = p;
         js_e = p;
-        js_tok = JS_EOF;
+        js_tok = JsTok.Eof;
         return 0;
     }
     let c = span_ld8(js_ib(), JS_CAP, p);
     if c == '{' {
-        return js_punct(JS_LBRACE);
+        return js_punct(JsTok.LBrace);
     }
     if c == '}' {
-        return js_punct(JS_RBRACE);
+        return js_punct(JsTok.RBrace);
     }
     if c == '[' {
-        return js_punct(JS_LBRACK);
+        return js_punct(JsTok.LBrack);
     }
     if c == ']' {
-        return js_punct(JS_RBRACK);
+        return js_punct(JsTok.RBrack);
     }
     if c == ':' {
-        return js_punct(JS_COLON);
+        return js_punct(JsTok.Colon);
     }
     if c == ',' {
-        return js_punct(JS_COMMA);
+        return js_punct(JsTok.Comma);
     }
     if c == 34 {
         return js_lex_str();
@@ -428,15 +430,15 @@ fn js_next() -> u64 {
         return js_lex_num();
     }
     if c == 't' {
-        return js_lex_lit(JS_TRUE, 4, 't', 'r', 'u', 'e', 0);
+        return js_lex_lit(JsTok.True, 4, 't', 'r', 'u', 'e', 0);
     }
     if c == 'f' {
-        return js_lex_lit(JS_FALSE, 5, 'f', 'a', 'l', 's', 'e');
+        return js_lex_lit(JsTok.False, 5, 'f', 'a', 'l', 's', 'e');
     }
     if c == 'n' {
-        return js_lex_lit(JS_NULL, 4, 'n', 'u', 'l', 'l', 0);
+        return js_lex_lit(JsTok.Null, 4, 'n', 'u', 'l', 'l', 0);
     }
-    js_tok = JS_ERR;
+    js_tok = JsTok.Err;
     js_fail();
     return 0;
 }
@@ -562,7 +564,7 @@ fn js_str() -> u64 {
 // 1 if the current string token decodes to the n (<= 8) bytes packed
 // little-endian in w.
 @pre(n <= 8) fn js_str_is(n: u64, w: u64) -> u64 {
-    if js_tok != JS_STR {
+    if js_tok != JsTok.Str {
         return 0;
     }
     if js_esc == 0 && js_e != js_s + n {
@@ -587,7 +589,7 @@ fn js_str() -> u64 {
     return a | (b << 8) | (c << 16) | (d << 24) | (e << 32) | (f << 40) | (g << 48) | (h << 56);
 }
 
-// The frames js_skip_value has open: JS_LBRACK or JS_LBRACE, one per level.
+// The frames js_skip_value has open: JsTok.LBrack or JsTok.LBrace, one per level.
 var js_fk: [u8; 520];
 
 // Skips the whole value starting at the current token: the walk of the
@@ -604,28 +606,28 @@ fn js_skip_value() -> u64 {
         }
         let t = js_tok;
         let done = 0;
-        if t == JS_STR || t == JS_NUM || t == JS_TRUE || t == JS_FALSE || t == JS_NULL {
+        if t == JsTok.Str || t == JsTok.Num || t == JsTok.True || t == JsTok.False || t == JsTok.Null {
             js_next();
             done = 1;
-        } else if t == JS_LBRACK {
+        } else if t == JsTok.LBrack {
             js_next();
-            if js_tok == JS_RBRACK {
+            if js_tok == JsTok.RBrack {
                 js_next();
                 done = 1;
             } else {
-                js_fk[d] = JS_LBRACK;
+                js_fk[d] = JsTok.LBrack;
                 d = d + 1;
             }
-        } else if t == JS_LBRACE {
+        } else if t == JsTok.LBrace {
             js_next();
-            if js_tok == JS_RBRACE {
+            if js_tok == JsTok.RBrace {
                 js_next();
                 done = 1;
             } else {
-                js_fk[d] = JS_LBRACE;
+                js_fk[d] = JsTok.LBrace;
                 d = d + 1;
-                js_want(JS_STR);
-                js_want(JS_COLON);
+                js_want(JsTok.Str);
+                js_want(JsTok.Colon);
             }
         } else {
             js_fail_at(js_t0);
@@ -642,18 +644,18 @@ fn js_skip_value() -> u64 {
                 js_fail_at(js_t0);
             }
             let pk = js_fk[d - 1];
-            if js_tok == JS_COMMA {
+            if js_tok == JsTok.Comma {
                 js_next();
-                if pk == JS_LBRACE {
-                    js_want(JS_STR);
-                    js_want(JS_COLON);
+                if pk == JsTok.LBrace {
+                    js_want(JsTok.Str);
+                    js_want(JsTok.Colon);
                 }
                 done = 0;
             } else {
-                if pk == JS_LBRACE {
-                    js_want(JS_RBRACE);
+                if pk == JsTok.LBrace {
+                    js_want(JsTok.RBrace);
                 } else {
-                    js_want(JS_RBRACK);
+                    js_want(JsTok.RBrack);
                 }
                 d = d - 1;
             }
@@ -664,7 +666,7 @@ fn js_skip_value() -> u64 {
 
 // Requires the end of input after the top-level value.
 fn js_end() -> u64 {
-    return js_want(JS_EOF);
+    return js_want(JsTok.Eof);
 }
 
 // Prints the raw bytes s..e of the input.
@@ -842,7 +844,7 @@ fn js_has_0x(n: u64) -> u64 {
 // The current string token as bytes in hex: a 0x-prefixed string is hex
 // (odd length left-padded), any other string is its own bytes.
 fn js_put_data() -> u64 {
-    if js_tok != JS_STR {
+    if js_tok != JsTok.Str {
         js_fail_at(js_t0);
     }
     let n = js_str();
@@ -855,7 +857,7 @@ fn js_put_data() -> u64 {
 // The current string token as hex digits (0x optional), left-padded to pad
 // digits (pad > 0) or minimal (pad = 0).
 @pre(pad <= JS_CAP) fn js_put_hexfield(pad: u64) -> u64 {
-    if js_tok != JS_STR {
+    if js_tok != JsTok.Str {
         js_fail_at(js_t0);
     }
     let n = js_str();
@@ -885,7 +887,7 @@ fn js_raw_to_scratch() -> u64 {
 // leading chars with off, e.g. 1 for RLPTests' "#123") as minimal
 // big-endian hex, '-' for zero.
 @pre(off <= 2) fn js_put_quantity(off: u64) -> u64 {
-    if js_tok == JS_NUM {
+    if js_tok == JsTok.Num {
         let n = js_raw_to_scratch();
         if n > JS_SMAX {
             js_fail();
@@ -893,7 +895,7 @@ fn js_raw_to_scratch() -> u64 {
         js_dec(0, n);
         return js_put_num();
     }
-    if js_tok != JS_STR {
+    if js_tok != JsTok.Str {
         js_fail_at(js_t0);
     }
     let n = js_str();
@@ -910,7 +912,7 @@ fn js_raw_to_scratch() -> u64 {
 // The current string token as hex digits (0x optional) kept whole: no
 // leading bytes dropped, an odd count left-padded, '-' when empty.
 fn js_put_hexstr() -> u64 {
-    if js_tok != JS_STR {
+    if js_tok != JsTok.Str {
         js_fail_at(js_t0);
     }
     let n = js_str();
@@ -939,25 +941,27 @@ const JS_NONE = 18446744073709551615;
 // exit 1) into a node table and returns the root node. Node 0 is "none", so a
 // lookup that finds nothing returns 0. Every node is 4 words in the arena:
 //   kind (J_x), a, b, c
-//   J_OBJ: a = pair count, b = children (2 words per pair: key node, value node)
-//   J_ARR: a = element count, b = children (1 word per element)
-//   J_STR: a, b = input offsets of the bytes between the quotes (escapes are
+//   JNode.Obj: a = pair count, b = children (2 words per pair: key node, value node)
+//   JNode.Arr: a = element count, b = children (1 word per element)
+//   JNode.Str: a, b = input offsets of the bytes between the quotes (escapes are
 //          kept as written: the test files hold none in the fields we read),
 //          c = 0 (j_hex_bytes caches in its private table j_hexc)
-//   J_NUM: a, b = input offsets of the number's text
-//   J_TRUE, J_FALSE, J_NULL: no payload
+//   JNode.Num: a, b = input offsets of the number's text
+//   JNode.True, JNode.False, JNode.Null: no payload
 // Keys are matched against byte buffers: j_get_buf(obj, buf, n), or a
 // registered name: j_name_add(buf, n) -> k once, then j_get(obj, k).
 // Table overflow prints "error json <what> at <offset>" and exits 2; a
 // non-hex string where hex is wanted prints "error hex ..." and exits 2.
 
-const J_OBJ = 1;
-const J_ARR = 2;
-const J_STR = 3;
-const J_NUM = 4;
-const J_TRUE = 5;
-const J_FALSE = 6;
-const J_NULL = 7;
+enum JNode {
+    Obj = 1,
+    Arr,
+    Str,
+    Num,
+    True,
+    False,
+    Null,
+}
 
 const J_STEPS = 268435456;       // fuel for loops over the input
 const J_NODE_CAP = 16777216;     // nodes
@@ -1141,7 +1145,7 @@ fn j_pop_to(base: u64) -> u64 {
     return at;
 }
 
-// The containers j_value has open: kind (J_OBJ or J_ARR) and the j_sp of
+// The containers j_value has open: kind (JNode.Obj or JNode.Arr) and the j_sp of
 // their first child, one per level.
 const J_FRAMES = 513;
 var j_fk: [u8; J_FRAMES];
@@ -1155,20 +1159,20 @@ fn j_close(kind: u64, base: u64) -> u64 {
     }
     let n = j_sp - base;
     let arr = j_pop_to(base);
-    if kind == J_OBJ {
+    if kind == JNode.Obj {
         n = n / 2;
     }
     return j_new(kind, n, arr);
 }
 
-// An object member's key and colon, pushed as a J_STR node.
+// An object member's key and colon, pushed as a JNode.Str node.
 fn j_key_start() -> u64 {
-    if js_tok != JS_STR {
+    if js_tok != JsTok.Str {
         js_fail_at(js_t0);
     }
-    j_push(j_new(J_STR, js_s, js_e));
+    j_push(j_new(JNode.Str, js_s, js_e));
     js_next();
-    js_want(JS_COLON);
+    js_want(JsTok.Colon);
     return 0;
 }
 
@@ -1188,28 +1192,28 @@ fn j_value() -> u64 {
         }
         let t = js_tok;
         let id = 0;
-        if t == JS_STR {
-            id = j_new(J_STR, js_s, js_e);
-        } else if t == JS_NUM {
-            id = j_new(J_NUM, js_s, js_e);
-        } else if t == JS_TRUE {
-            id = j_new(J_TRUE, 0, 0);
-        } else if t == JS_FALSE {
-            id = j_new(J_FALSE, 0, 0);
-        } else if t == JS_NULL {
-            id = j_new(J_NULL, 0, 0);
+        if t == JsTok.Str {
+            id = j_new(JNode.Str, js_s, js_e);
+        } else if t == JsTok.Num {
+            id = j_new(JNode.Num, js_s, js_e);
+        } else if t == JsTok.True {
+            id = j_new(JNode.True, 0, 0);
+        } else if t == JsTok.False {
+            id = j_new(JNode.False, 0, 0);
+        } else if t == JsTok.Null {
+            id = j_new(JNode.Null, 0, 0);
         }
         if id != 0 {
             js_next();
         } else {
-            if t != JS_LBRACE && t != JS_LBRACK {
+            if t != JsTok.LBrace && t != JsTok.LBrack {
                 js_fail_at(js_t0);
             }
-            let kind = J_OBJ;
-            let close = JS_RBRACE;
-            if t == JS_LBRACK {
-                kind = J_ARR;
-                close = JS_RBRACK;
+            let kind = JNode.Obj;
+            let close = JsTok.RBrace;
+            if t == JsTok.LBrack {
+                kind = JNode.Arr;
+                close = JsTok.RBrack;
             }
             js_next();
             let base = j_sp;
@@ -1220,7 +1224,7 @@ fn j_value() -> u64 {
                 j_fk[d] = kind & 255;
                 j_fb[d] = base;
                 d = d + 1;
-                if kind == J_OBJ {
+                if kind == JNode.Obj {
                     j_key_start();
                 }
             }
@@ -1239,17 +1243,17 @@ fn j_value() -> u64 {
             }
             j_push(id);
             let pk = j_fk[d - 1];
-            if js_tok == JS_COMMA {
+            if js_tok == JsTok.Comma {
                 js_next();
-                if pk == J_OBJ {
+                if pk == JNode.Obj {
                     j_key_start();
                 }
                 id = 0;
             } else {
-                if pk == J_OBJ {
-                    js_want(JS_RBRACE);
+                if pk == JNode.Obj {
+                    js_want(JsTok.RBrace);
                 } else {
-                    js_want(JS_RBRACK);
+                    js_want(JsTok.RBrack);
                 }
                 d = d - 1;
                 id = j_close(pk, j_fb[d]);
@@ -1286,14 +1290,14 @@ fn j_kind(n: u64) -> u64 {
 // stack, so the guards never fire.)
 fn j_len(n: u64) -> u64 {
     let k = j_kind(n);
-    if k == J_OBJ || k == J_ARR {
+    if k == JNode.Obj || k == JNode.Arr {
         let c = span_ld64(j_node(n), 4, 1);
         if c > J_STACK_CAP {
             j_fail(JE_NODE, n);
         }
         return c;
     }
-    if k == J_STR {
+    if k == JNode.Str {
         let p = j_node(n);
         let s = span_ld64(p, 4, 1);
         let e = span_ld64(p, 4, 2);
@@ -1312,11 +1316,11 @@ fn j_len(n: u64) -> u64 {
 fn j_kid(id: u64, i: u64) -> u64 {
     let k = j_kind(id);
     let c = span_ld64(j_node(id), 4, 1);
-    if (k != J_ARR && k != J_OBJ) || c > J_STACK_CAP {
+    if (k != JNode.Arr && k != JNode.Obj) || c > J_STACK_CAP {
         return rt_fatal(2);
     }
     let w = c;
-    if k == J_OBJ {
+    if k == JNode.Obj {
         w = 2 * c;
     }
     if i >= w {
@@ -1341,7 +1345,7 @@ fn j_kid(id: u64, i: u64) -> u64 {
 }
 
 fn j_at(arr: u64, i: u64) -> u64 {
-    if j_kind(arr) != J_ARR {
+    if j_kind(arr) != JNode.Arr {
         return 0;
     }
     let p = j_node(arr);
@@ -1354,7 +1358,7 @@ fn j_at(arr: u64, i: u64) -> u64 {
 
 // Word q of object obj's children (2 per pair: key, value), 0 past them.
 fn j_pair(obj: u64, i: u64, f: u64) -> u64 {
-    if j_kind(obj) != J_OBJ {
+    if j_kind(obj) != JNode.Obj {
         return 0;
     }
     let p = j_node(obj);
@@ -1389,7 +1393,7 @@ fn j_start(n: u64) -> u64 {
 
 // 1 when string node s holds exactly buf[0..n].
 @span(buf, n) fn j_str_eq(s: u64, buf: u64, n: u64) -> u64 {
-    if j_kind(s) != J_STR {
+    if j_kind(s) != JNode.Str {
         return 0;
     }
     let l = j_len(s);
@@ -1408,7 +1412,7 @@ fn j_start(n: u64) -> u64 {
 }
 
 @total @span(buf, n) fn j_get_buf(obj: u64, buf: u64, n: u64) -> u64 {
-    if j_kind(obj) != J_OBJ {
+    if j_kind(obj) != JNode.Obj {
         return 0;
     }
     let m = j_len(obj);
@@ -1454,7 +1458,7 @@ fn j_start(n: u64) -> u64 {
 // Decimal value of a non-negative integer number node (at most 32 digits,
 // failing on a value of 2^64 or more).
 fn j_num(n: u64) -> u64 {
-    if j_kind(n) != J_NUM {
+    if j_kind(n) != JNode.Num {
         j_fail(JE_NUMBER, n);
     }
     let p = j_node(n);
@@ -1490,7 +1494,7 @@ fn j_num(n: u64) -> u64 {
 
 // Number of hex digits of a "0x.." string node (fails on anything else).
 fn j_hex_digits(n: u64) -> u64 {
-    if j_kind(n) != J_STR {
+    if j_kind(n) != JNode.Str {
         j_fail(JE_HEX, n);
     }
     let l = j_len(n);
@@ -1596,4 +1600,4 @@ fn j_put_str(s: u64) -> u64 {
     }
     return 0;
 }
-@kinds("outside the node: compares its JE_, JS_, J_ kinds as numbers");
+@kinds("outside the node: compares its JE_ kinds as numbers");

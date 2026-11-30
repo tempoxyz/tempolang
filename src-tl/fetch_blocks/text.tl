@@ -124,7 +124,7 @@ fn fb_shellnum(p: u64) -> u64 {
 // Decode strings through shared RFC8259 lexer, not j_put_str's raw escapes.
 // One cache slot per JSON node, reset only for the nodes in the prior parse.
 fn fb_string(n: u64) -> u64 {
-    if j_kind(n) != J_STR || n >= J_NODE_CAP || fb_cache == 0 { wf_die(1); }
+    if j_kind(n) != JNode.Str || n >= J_NODE_CAP || fb_cache == 0 { wf_die(1); }
     let p = load64(fb_cache + n * 8); if p != 0 { return p; }
     let at = j_start(n); if at == 0 { wf_die(1); }
     js_seek(at - 1); let size = js_str();
@@ -139,11 +139,11 @@ var fb_null: [u8; 5] = "null";
 var fb_true: [u8; 5] = "true";
 var fb_false: [u8; 6] = "false";
 fn fb_scalar(n: u64) -> u64 {
-    if n == 0 || j_kind(n) == J_NULL { return fb_dup(bufaddr(fb_null), 4); }
-    if j_kind(n) == J_STR { return fb_string(n); }
-    if j_kind(n) == J_TRUE { return fb_dup(bufaddr(fb_true), 4); }
-    if j_kind(n) == J_FALSE { return fb_dup(bufaddr(fb_false), 5); }
-    if j_kind(n) != J_NUM { wf_die(1); }
+    if n == 0 || j_kind(n) == JNode.Null { return fb_dup(bufaddr(fb_null), 4); }
+    if j_kind(n) == JNode.Str { return fb_string(n); }
+    if j_kind(n) == JNode.True { return fb_dup(bufaddr(fb_true), 4); }
+    if j_kind(n) == JNode.False { return fb_dup(bufaddr(fb_false), 5); }
+    if j_kind(n) != JNode.Num { wf_die(1); }
     let p = j_node(n); let s = span_ld64(p, 4, 1); let e = span_ld64(p, 4, 2);
     if e < s || e > JS_CAP { wf_die(1); }
     let len = e - s;
@@ -155,7 +155,7 @@ fn fb_scalar(n: u64) -> u64 {
     let i = 0; let result = 0; let m = j_len(obj);
     if m > J_STEPS { wf_die(1); }
     while i < m fuel J_STEPS {
-        if j_kind(obj) != J_OBJ { return 0; }
+        if j_kind(obj) != JNode.Obj { return 0; }
         if fb_cmpn(fb_string(j_key(obj, i)), name, n, 0) == 0 { result = j_val(obj, i); }
         i = i + 1;
     }
@@ -167,7 +167,7 @@ fn fb_get(obj: u64, name: u64) -> u64 {
 }
 // n's scalar, or the n bytes at value (copied) when n is absent, null or false.
 @span(value, vn) @pre(vn <= WF_CAP) fn fb_default(n: u64, value: u64, vn: u64) -> u64 {
-    if n == 0 || j_kind(n) == J_NULL || j_kind(n) == J_FALSE { return fb_dup(value, vn); }
+    if n == 0 || j_kind(n) == JNode.Null || j_kind(n) == JNode.False { return fb_dup(value, vn); }
     return fb_scalar(n);
 }
 fn fb_pad(p: u64) -> u64 {
@@ -229,7 +229,7 @@ var fb_new: [u64; FB_ENTRIES];
 var fb_root: u64;
 
 fn fb_member(obj: u64, key: u64) -> u64 {
-    if j_kind(obj) != J_OBJ { return 0; }
+    if j_kind(obj) != JNode.Obj { return 0; }
     let i = 0; let m = j_len(obj);
     if m > J_STEPS { wf_die(1); }
     while i < m fuel J_STEPS {
@@ -247,7 +247,7 @@ fn fb_created(diff: u64) -> u64 {
         let pre = fb_getn(r, bufaddr(fb_k_pre), 3); let post = fb_getn(r, bufaddr(fb_k_post), 4);
         let k = 0; let pm = j_len(post);
         if pm > J_STEPS { wf_die(1); }
-        while j_kind(post) == J_OBJ && k < pm fuel J_STEPS {
+        while j_kind(post) == JNode.Obj && k < pm fuel J_STEPS {
             let key = fb_string(j_key(post, k));
             if !fb_member(pre, key) {
                 if fb_new_n >= FB_ENTRIES { return wf_die(3); }
@@ -289,11 +289,11 @@ fn fb_merge(traces: u64) -> u64 {
     while i < m fuel J_STEPS {
         let r = fb_getn(j_at(traces, i), bufaddr(fb_k_result), 6); let k = 0; let rm = j_len(r);
         if rm > J_STEPS { wf_die(1); }
-        while j_kind(r) == J_OBJ && k < rm fuel J_STEPS {
+        while j_kind(r) == JNode.Obj && k < rm fuel J_STEPS {
             let key = fb_string(j_key(r, k)); let value = fb_get(r, key); let owner = fb_account(key, value);
             let storage = fb_getn(value, bufaddr(fb_k_storage), 7); let s = 0; let sm = j_len(storage);
             if sm > J_STEPS { wf_die(1); }
-            while j_kind(storage) == J_OBJ && s < sm fuel J_STEPS {
+            while j_kind(storage) == JNode.Obj && s < sm fuel J_STEPS {
                 let key = fb_string(j_key(storage, s));
                 fb_slot(owner, key, fb_scalar(fb_get(storage, key)));
                 s = s + 1;
@@ -330,7 +330,7 @@ fn fb_emit_state() -> u64 {
 // Stable numeric id sorting, matching jq sort_by(.id) before fixed chunks.
 fn fb_sort(root: u64) -> u64 {
     let m = j_len(root);
-    if j_kind(root) != J_ARR || m > FB_ITEMS { return wf_die(1); }
+    if j_kind(root) != JNode.Arr || m > FB_ITEMS { return wf_die(1); }
     let i = 0;
     while i < m && i < FB_ITEMS fuel FB_ITEMS {
         let r = j_at(root, i); let id = j_num(fb_getn(r, bufaddr(fb_k_id), 2));
@@ -355,7 +355,7 @@ fn fb_emit(k: u64) -> u64 {
         if tm > J_STEPS { wf_die(1); }
         while t < tm fuel J_STEPS {
             let tx = j_at(txs, t); fb_c('T'); fb_space();
-            if j_kind(tx) == J_OBJ {
+            if j_kind(tx) == JNode.Obj {
                 fb_text(fb_scalar(fb_getn(tx, bufaddr(fb_k_hash), 4))); fb_c(10); fb_c('F'); fb_space();
                 fb_text(fb_scalar(fb_getn(tx, bufaddr(fb_k_from), 4)));
             } else { fb_text(fb_scalar(tx)); }
@@ -368,4 +368,3 @@ fn fb_emit(k: u64) -> u64 {
     }
     return 0;
 }
-@kinds("outside the node: compares its J_ kinds as numbers");
