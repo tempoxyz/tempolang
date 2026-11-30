@@ -480,6 +480,10 @@ fn tx_direct_secp(t: u64) -> u64 {
     return 0;
 }
 
+// KeyId: tx_keyid's verdict that out20 holds the signing access key's id
+// (1), which only tx_keyid makes (115 elsewhere); 0 is unknown.
+sealed KeyId = tx_keyid;
+
 // keyId of Tempo tx t's keychain signature (KeychainSignature::key_id) into
 // out20: the access key that signed the signing hash (V1) or
 // keccak256(0x04 || hash || user) (V2): recovered for secp256k1, the address
@@ -487,7 +491,7 @@ fn tx_direct_secp(t: u64) -> u64 {
 // account (V2 only). 1 when known; 0 for any other tx or signature.
 var tk_h: [u8; 32];     // the signing hash
 var tk_h2: [u8; 32];    // the V2 hash
-@grant(decode) @span(out20, 20) fn tx_keyid(t: u64, out20: u64) -> u64 {
+@grant(decode) @span(out20, 20) fn tx_keyid(t: u64, out20: u64) -> KeyId {
     if TxType(pool_o(t)) != TxType.Tempo {
         return 0;
     }

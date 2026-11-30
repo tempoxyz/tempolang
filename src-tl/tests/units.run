@@ -10,6 +10,7 @@
 !1 build0 < tests/units/reject_cert_unverified.tl => tests/units/reject_cert_unverified.out
 !1 build0 < tests/units/reject_body_catchup.tl => tests/units/reject_body_catchup.out
 !1 build0 < tests/units/reject_chain_fee.tl => tests/units/reject_chain_fee.out
+!1 build0 < tests/units/reject_keyid_forged.tl => tests/units/reject_keyid_forged.out
 !1 build0 < tests/units/reject_fee_args.tl => tests/units/reject_fee_args.out
 !1 build0 < tests/units/reject_intr_nonce_early.tl => tests/units/reject_intr_nonce_early.out
 !1 build0 < tests/units/reject_intr_total_unchecked.tl => tests/units/reject_intr_total_unchecked.out

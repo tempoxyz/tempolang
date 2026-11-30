@@ -105,7 +105,7 @@ var rx_buf: [u8; 96];
 // keyId of the transaction's own keychain signature (tx_keyid in sighash.tl,
 // which the caller runs before rpc_tx_json) and whether it is known.
 var rx_kid: [u8; 20];
-var rx_kid_ok: u64;
+var rx_kid_ok: KeyId;
 
 // Pool field f's bytes as a hex string, and as a quantity.
 fn rpc_span(f: u64) -> u64 {
