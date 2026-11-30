@@ -574,6 +574,13 @@ fn rg_rok() -> u64 {
             return 1;
         }
     }
+    // "return x + y;" inside x's span, y + n within it (rg_win_at).
+    let s0 = rg_rs0;
+    if k == 1 && s0 < MAX_TOK - 4 && tok_kind[s0] == TK_IDENT && sf_isp(s0 + 1, P_PLUS) && tok_kind[s0 + 2] == TK_IDENT && sf_isp(s0 + 3, P_SEMI) {
+        if rg_win_at(tok_val[s0], tok_val[s0 + 2], n) {
+            return 1;
+        }
+    }
     // Scaled ("n * k"): n's upper bound times k.
     let h = sf_vhi[n];
     if h > SF_ADDR_TOP {
@@ -583,9 +590,57 @@ fn rg_rok() -> u64 {
     return hk <= SF_ADDR_TOP && rg_has(rg_xk, rg_xv, rg_xr, hk);
 }
 
+// The first token of the return expression rg_return checks.
+var rg_rs0: u64;
+
+// x + y has l bytes mapped: x is the base of a span of length m (a scaled
+// one has more) and y + l <= m is known (safety.tl sf_win: a guard
+// "l > m - y" that failed, or "l <= m - y" that held), y and l locals of
+// this function. rg_win_ok (an argument "x + y" for a length "l") and
+// rg_rok ("return x + y;" for @span(return, l)) read it: the window
+// helpers' "if o > cap || n > cap - o { halt } ... p + o".
+fn rg_win_at(x: u64, y: u64, l: u64) -> u64 {
+    if x >= SYM_CAP || !rg_local(y) || !rg_local(l) {
+        return 0;
+    }
+    rg_name(x);
+    let k = rg_xk;
+    let v = rg_xv;
+    let r = rg_xr;
+    rg_none();
+    if k != RG_SPAN || v != 0 {
+        return 0;
+    }
+    return sf_win(y, l, rg_sn(r));
+}
+
+// The argument pair "x + y" (at a) and "l" (at b), as rg_win_at.
+fn rg_win_ok(a: u64, b: u64) -> u64 {
+    if a >= SF_ARGS || b >= SF_ARGS {
+        fail_at(1, 0);
+    }
+    let ta = rg_at[a];
+    let tb = rg_at[b];
+    if ta >= MAX_TOK - 4 || tb >= MAX_TOK - 2 {
+        return 0;
+    }
+    if tok_kind[ta] != TK_IDENT || !sf_isp(ta + 1, P_PLUS) || tok_kind[ta + 2] != TK_IDENT || !(sf_isp(ta + 3, P_COMMA) || sf_isp(ta + 3, P_RP)) {
+        return 0;
+    }
+    if tok_kind[tb] != TK_IDENT || !(sf_isp(tb + 1, P_COMMA) || sf_isp(tb + 1, P_RP)) {
+        return 0;
+    }
+    return rg_win_at(tok_val[ta], tok_val[ta + 2], tok_val[tb]);
+}
+
 // "return <expr>;" at line just walked, its form in rg_x* (dv: the
 // expression is a call that never returns).
 fn rg_return(line: u64, dv: u64) -> u64 {
+    // Past a statement that leaves (an exit, a call that never returns):
+    // unreachable, so it returns nothing ("rt_fatal(E); return 0;").
+    if sf_dead != 0 {
+        return 0;
+    }
     if rg_xk == RG_AVAIL {
         rg_rmin = sf_min(rg_rmin, rg_xv);
     } else if rg_xk == RG_SPAN {
@@ -1499,6 +1554,9 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
                 ok = rg_span_ok(base + pk, base + sc, 0);
                 if ok == 0 {
                     ok = rg_subspan_ok(base + pk, base + sc);
+                }
+                if ok == 0 {
+                    ok = rg_win_ok(base + pk, base + sc);
                 }
             } else if lk == 2 && sc < na {
                 if base >= SF_ARGS || pk >= SF_ARGS || sc >= SF_ARGS {

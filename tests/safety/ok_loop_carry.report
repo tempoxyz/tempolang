@@ -1,0 +1,4 @@
+fn eqb line 6 cost 356 traps 9 unproven 0 raw 0 @total @pre
+fn main line 19 cost 1082 traps 15 unproven 0 raw 0 @total
+summary fns 2 bounded 2 recursive 0 unbounded 0 bound_attr 0 total_attr 2 traps 24 unproven 0 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 0 inferred 0 dropped 0
+region: 5 raw sites and 5 additions proven, 6 call sites checked, 0 functions with requirements, 6 of 6 span arguments proven

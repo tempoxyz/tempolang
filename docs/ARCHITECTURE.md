@@ -1817,6 +1817,44 @@ bz_arena_alloc) carry `@span(return, n)`. `tests/safety/ok_span_ret.tl`
 invariants (`@range` on node counters) and spans in place of the
 32-byte-cell `@trusted` word primitives.
 
+Byte loops and windows (`tl0c/safety.tl` sf_inc_multi, sf_rel_carry,
+sf_win; `tl0c/region.tl` rg_win_at, rg_return), on by default for every
+function. Four gaps kept byte helpers `@trusted`. (1) A loop's fuel was
+proven only for one step `x = x + K;` a pass, ahead of every continue;
+px_eqb and hd_eq step i by 8 in a word branch that continues, then by 1.
+Now every assignment to x in the body may be such a step (K >= 1, a
+statement of its block, no `let x`), when one is a statement of the body
+itself and each continue of the loop follows a step earlier in a block
+that encloses it: every pass to the end or to a continue steps x up by the
+least K at least, so the fuel bound is the same ceil((hi(T) - lo) / K) (the
+fuel caps of the loop walk and cost.tl's trips still need one step a pass).
+(2) An if one branch of which always leaves (return, continue, break, a
+call that never returns) used to drop every relation on what that branch
+assigns; now a local only the leaving branch assigns keeps the relations
+it had before the if (re-keyed to its new version after the havoc), so
+`i < n` from the loop head still covers the byte loads after
+`if ... { i = i + 8; continue; }`. (3) A guard `n > cap - o` that failed
+(or `n <= cap - o` that held, or `cap - o < n` that failed) with cap a
+local keeps the window fact o + n <= cap beside the fit: a call passing
+`x + o` for an n-byte span, or `return x + o;` for `@span(return, n)`,
+is proven when x is the base of a span of length cap (rlp_copy_from,
+mem_sl, cw_win). (4) A `return` past a statement that leaves (`rt_fatal(E);
+return 0;`) is unreachable and no longer an unproven span return. Pinned
+by tests/safety/ok_loop_steps.tl (px_eqb's loop, a window copy, two window
+returns, exit 42) and reject_loop_steps_skip (the step in a sibling block of
+the continue), reject_loop_steps_reset (`i = 0; continue;`),
+reject_loop_steps_inner (the only step inside an inner loop),
+reject_carry_falls (a branch that may fall through), reject_carry_else (the
+else branch leaves, the stepping then branch goes on), reject_win_other (a
+window checked against the other span), reject_win_moved (the offset moved
+after the guard), reject_win_flip (`m - off > len`) and reject_dead_ret (a
+call that returns before `return 0`), each 65. With every `@trusted` outside
+tl0c stripped, the follower proves 53 more functions and the xe validator
+102 more (unproven sites 3,438 to 3,273 and 4,250 to 3,957); `@trusted` comes
+off xb_ps (its pass-through callers declare `@span`), mem_sl, nfin_sl,
+vpx_sl, mpt_sl, pc_sub, rlp_copy_from and cw_win. check0 over the follower's
+source takes the same time (6.4 to 7.0 s before and after, run to run).
+
 #### Typed syscalls
 
 A `syscall6` is a raw site unless its number (a literal, or a const the
