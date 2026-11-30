@@ -894,6 +894,9 @@ fn tvx86_put_hex(v: u64, d: u64) -> u64 {
 
 // The bytes of code p.. up to n of them (to lim), as hex pairs.
 fn tvx86_put_bytes(p: u64, n: u64, lim: u64) -> u64 {
+    if p >= ASM_CAP {
+        return 0;
+    }
     let i = 0;
     while i < n && i < 16 fuel 16 {
         let q = p + i;
