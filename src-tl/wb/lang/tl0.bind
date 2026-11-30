@@ -69,3 +69,7 @@ Exp.Var: ref $1 val|type
 // for V in A..B { S }: V is declared for the loop's body only.
 Stmt.For: let l = new cur; decl $1 val in l; scope $5 l
 Stmt.ForTo: let l = new cur; decl $1 val in l; scope $5 l
+
+// use lines name files of the build, not declarations: nothing binds.
+Item.Use: skip *
+Item.UseMany: skip *

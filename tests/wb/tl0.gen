@@ -81,6 +81,8 @@ l 1048650 ^=
 l 1048651 <<=
 l 1048652 >>=
 l 1048653 ..=
+l 1048654 use w
+l 1048655 ::
 p Program.Program o0 l0 a0
 p File.File o0 l0 a0
 p Item.ModAttr o0 l0 a0
@@ -191,3 +193,5 @@ p Stmt.XorAssign o0 l0 a0
 p Stmt.ShlAssign o0 l0 a0
 p Stmt.ShrAssign o0 l0 a0
 p Stmt.ForTo o0 l0 a0
+p Item.Use o0 l0 a0
+p Item.UseMany o0 l0 a0
