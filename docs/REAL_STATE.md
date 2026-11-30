@@ -398,6 +398,31 @@ Box: m4-metal-large LON (FRA and FRA2 out of stock), EPYC 9254, 4,059 MHz all-co
 
 One encode and decode costs (13,342 - 39) / 1,000 = **13.3 us a block** of ~28 general txs (~0.48 us a general tx, the header's keccak included). That is 0.0005 us per landed tx: 0.013% of the exe window (~100 ms a block, 3.4-3.6 us/tx), and ~0.0007 of L's 7.0-7.5 us/tx by the CPU delta. The whole stretch from `x3_hot`'s end to the import (`xpp_fp`, assembly, decode and hints: x3_asm_us) is 39-41 us a block (0.0014 us/tx). Feeding `imp_execute` raw spans would need a second, decode-free entry into node/import.tl, for at most that saving.
 
+## Review finding: one hot receipt encoder for x3, x4 and xe_seal (A/B, 2026-11-30)
+
+**Run.** m4-metal-large LON (EPYC 9254), 4,060 MHz all-core on CPUs 0-7 (xe_box.sh gate before every run). Both arms
+built on the box from the same tree (main 47b1a659), differing only by the encoder change (wip/xe-rv-rcpt 67b003e9:
+x3_tail, x4_zhot and xsl_block's receipts through xe_seal.tl xsl_hhead/xsl_hbase/xsl_htail, before the warm path).
+Bundles `FULL_R3=1 STATE_FILES=xe`, scripts/engine/xe_box.sh run with MEM_CAP=24G TL_XE_SRC=1 TL_RPCW=8 TL_XE=3
+TL_FULL_R3=1 TL_FULL_R3_W=4 TL_PAR=0 TL_WARM_BUILD=0 TL_BS_W=1, tip20 at 150k offered, bloat1gf, order a1 b1 b2 a2 a3 b3.
+Every chain replayed by a STATE_FILES=full validator, every root checked (xe_box.sh verify). Landed tx/s from the P
+lines of the busy phase, L's CPU from psamp (breakdown.py serial_us_tx), L's receipts per transaction from the XP
+lines' x3_rcpt_ns weighted by n over blocks of 1,000+ transactions.
+
+| arm | load.sh tx/s | landed (P) tx/s | L serial_us_tx | x3_rcpt_ns | import |
+|---|---|---|---|---|---|
+| A (main) | 105,215 / 102,662 / 112,429 | 109,484 / 106,683 / 116,030 | 7.21 / 6.97 / 7.43 | 287.8 / 297.5 / 298.6 | all_ok 3/3 (342, 327, 366 blocks) |
+| B (one encoder, cold) | 117,201 / 111,312 / 111,594 | 121,021 / 114,952 / 115,257 | 7.06 / 7.48 / 7.48 | 326.8 / 338.4 / 319.2 | all_ok 3/3 (357, 363, 365 blocks) |
+
+- Throughput moves with the run, not the arm (A spans 102.7-112.4k); the one cost that follows the arm is L's
+  receipts: medians 297.5 -> 326.8 ns/tx (+29 ns/tx, about 0.4% of L's ~7.2 us/tx), the shared encoder writing whole
+  logs where x3_tail filled a template.
+- The landed change adds xsl_htail's warm path (warm 1: only the per-transaction fields into a buffer that holds a
+  tail of the same shape, as x3_tail's template did), which x3_tail uses after its first receipt of each shape.
+  Its box rows (a4 c1 c2 ...) were cut off when the box was deleted at 06:47 UTC for the quota and are not reported;
+  an interleaved offline builder run on a shared-vCPU Hand (scripts/node-build/bench.sh TXG=1, 80k hot transactions,
+  A C C A A C C A) gave x3_rcpt_ns medians 388 (main) and 374 (warm), inside that host's noise.
+
 ## xe milestone X-M3b (688a339e) on the bench: import-verified (2026-11-29)
 
 *Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*
