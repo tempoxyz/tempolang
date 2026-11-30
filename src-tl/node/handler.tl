@@ -3044,7 +3044,11 @@ sealed IntrOk = hd_intr_ok;
                     let fs = HD_FTT_NO;
                     if ft != 0 {
                         // node/handler_ft.tl: the one call, its 68 bytes
-                        fs = hd_ftt_call(ft, t, si, hd_cdata_at(0, 68), remaining, env, now);
+                        // (transfer) or 100 (transferWithMemo)
+                        let ftl = hd_clen[0];
+                        if ftl >= 68 && ftl <= 100 {
+                            fs = hd_ftt_call(ft, t, si, hd_cdata_at(0, ftl), ftl, remaining, env, now);
+                        }
                     }
                     if fs == HD_FTT_NO {
                         st = ev_precompile(t, d, dl, remaining);

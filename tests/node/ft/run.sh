@@ -5,7 +5,9 @@
 #  1. the offline builder bench (scripts/node-build/bench.sh, lanes on) over
 #     txgen's tip20 shape (0x76 transfers on expiring nonces) and a mix of
 #     every bench kind and txgen's tip20 shape as the scoreboard signs it
-#     (TXG=1: the fee token named), its chain then imported from genesis by a validator
+#     (TXG=1: the fee token named), the same with every call
+#     transferWithMemo and with transfers, memos, mints and burns
+#     interleaved (ZMIX), its chain then imported from genesis by a validator
 #     built with HD_FT=0 (the generic path only), which executes every block
 #     and checks its state root: "RESULT check all_ok=1";
 #  2. tests/node/difffuzz/run.sh (random streams: transfers, fee tokens,
@@ -23,11 +25,21 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 W=$T/bb; mkdir -p "$W"
 SRC=$(cat src-tl/drivers/node_build.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl | sha256sum | cut -c1-12)
 B=$W/bin-$SRC; mkdir -p "$B"
-HD_FT=0 sh scripts/node-devnet/build-validator.sh "$TL0C" "$B/val" > /dev/null
+# bench.sh's CHECK imports with $BENCH_BIN/val-mm (built without r3), and
+# builds it only when missing: the generic-path validator goes there first,
+# so the importer runs without the lanes (before, it went to $B/val, which
+# bench.sh no longer reads, and the import ran the lanes too)
+HD_FT=0 FULL_R3=0 sh scripts/node-devnet/build-validator.sh "$TL0C" "$B/val-mm" > /dev/null
+export BENCH_BIN=$B
 fail=0
-for mix in "0 0 0 0 1" "1 1 1 1 4 1" txg; do
-  txg=0; [ "$mix" = txg ] && txg=1
-  out=$(W=$W ACCOUNTS=${ACCOUNTS:-2000} PER=4 FEED=1500 VALID=25 MIX="$mix" TXG=$txg CHECK=1 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { echo "ft: bench failed (MIX $mix): $out" >&2; fail=1; continue; }
+for mix in "0 0 0 0 1" "1 1 1 1 4 1" txg txgmemo txgmix; do
+  txg=0; zmix=
+  case $mix in
+    txg) txg=1 ;;
+    txgmemo) txg=1; zmix="0 1 0 0" ;;   # every call transferWithMemo: the memo lane
+    txgmix) txg=1; zmix="2 2 1 1" ;;    # transfers, memos, mints and burns interleaved
+  esac
+  out=$(W=$W ACCOUNTS=${ACCOUNTS:-2000} PER=4 FEED=1500 VALID=25 MIX="$mix" TXG=$txg ZMIX="$zmix" CHECK=1 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { echo "ft: bench failed (MIX $mix): $out" >&2; fail=1; continue; }
   echo "$out" | grep '^RESULT check' | sed "s/^/ft: MIX $mix: /"
   echo "$out" | grep -q '^RESULT check all_ok=1' || fail=1
 done

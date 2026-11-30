@@ -47,17 +47,33 @@ var hd_ft_b: u64;
 //    path and a same-transaction key authorization set it);
 //  - the payer is the sender (no fee payer);
 //  - one call, to a TIP-20 (the 12-byte 0x20c0 prefix, np_is_tip20), with
-//    68 bytes of calldata starting with transfer's selector 0xa9059cbb
-//    (hd_calls_of's records, written at hd_aa's start and by nothing else
-//    the transaction runs).
+//    68 bytes of calldata starting with transfer's selector 0xa9059cbb, or
+//    100 starting with transferWithMemo's 0x95777d59 (hd_calls_of's
+//    records, written at hd_aa's start and by nothing else the transaction
+//    runs).
 // Anything else runs the generic path from the start, as before.
 sealed FtTx = hd_ft_admit;
+
+// 1 for the calls a lane runs: transfer (0xa9059cbb, 68 bytes of calldata)
+// and transferWithMemo (0x95777d59, 100 bytes).
+@total fn hd_ft_shape(n: u64, sel: u64) -> u64 {
+    if n == 68 && sel == 0xa9059cbb {
+        return 1;
+    }
+    if n == 100 && sel == 0x95777d59 {
+        return 1;
+    }
+    return 0;
+}
 
 fn hd_ft_admit(sender20: u64, keychain: u64, has_ka: u64, expiring: u64) -> FtTx {
     if HD_FT != 1 || px_rec != 0 || hd_rpc != 0 || tempo_before(Fork.T12) || expiring != 1 || keychain != 0 || has_ka != 0 {
         return 0;
     }
-    if hd_ncalls != 1 || hd_cto[0] == 0 || hd_ctol[0] != 20 || hd_clen[0] != 68 || hd_is_tip20(hd_cto_at(0)) == 0 || hd_get32be(hd_cdata_at(0, 4)) != 0xa9059cbb {
+    if hd_ncalls != 1 || hd_cto[0] == 0 || hd_ctol[0] != 20 || hd_is_tip20(hd_cto_at(0)) == 0 {
+        return 0;
+    }
+    if hd_ft_shape(hd_clen[0], hd_get32be(hd_cdata_at(0, 4))) == 0 {
         return 0;
     }
     if hd_eq(hd_fpay(), sender20, 20) == 0 {
@@ -1098,7 +1114,11 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
 
 // ---- the TIP-20 transfer call ---------------------------------------------
 // hd_aa's one call transfer(to, amount) into a TIP-20 token (selector
-// 0xa9059cbb, 68 bytes of calldata), as ev_precompile runs it: exec/
+// 0xa9059cbb, 68 bytes of calldata), or transferWithMemo(to, amount, memo)
+// (0x95777d59, 100 bytes: the input cost of 4 words, the Transfer event then
+// TransferWithMemo(from, to, amount, memo) with 4 topics, and no return
+// data, as node/pc_lg_tip20_node.tl's 0x95777d59 entry and node/
+// pc_tip20.tl np_t20_xfer_tail leave them), as ev_precompile runs it: exec/
 // tempo.tl tp_precompile, node/pc.tl tempo_precompile_call and np_dispatch,
 // the TIP-20 module (node/pc_lg_tip20_node.tl tlg_tip20_node_abi: the input
 // cost, np_t20_pre's is_initialized, np_abi_ok, np_mut, then node/
@@ -1133,8 +1153,9 @@ const HD_FTT_NO = 99;
 // 76), the amount (96..128), the two new balances (128..160, 160..192), the
 // keychain's account and slot words (192..224, 224..256), the Transfer
 // event's topics (256..352) and data (352..384), the recipient word
-// (384..416) and a slot word's copy (416..448).
-const HD_FTT_BYTES = 512;
+// (384..416), a slot word's copy (416..448) and the TransferWithMemo
+// event's topics (448..576).
+const HD_FTT_BYTES = 640;
 var hd_ftt_b: u64;
 var hd_ftt_k: u64;       // 1: the constants are written
 var hd_ftt_rf: u64;      // hd_ftt_sg's refund
@@ -1269,13 +1290,13 @@ fn hd_ftt_sld(e: u64) -> u64 {
     return 0;
 }
 
-// The admitted transaction's one call (ft: transfer's selector, 68 bytes of
-// calldata d, into a TIP-20, T12+, no TL_PAR record, RPC simulation or
+// The admitted transaction's one call (ft: transfer's selector and 68 bytes
+// of calldata d, or transferWithMemo's and 100 (n), into a TIP-20, T12+, no TL_PAR record, RPC simulation or
 // access key) of sender si into account t (hd_acct of the call's address)
 // with gas (env and now: hd_aa's block env and timestamp): the frame status
 // with ev_r_* set as ev_precompile leaves them, or HD_FTT_NO with nothing
 // done.
-@grant(rawstate) @effect(txstate) @span(d, 68) @pre(t < SX_MAXA && si < SX_MAXA) fn hd_ftt_call(ft: FtTx, t: u64, si: u64, d: u64, gas: Gas, env: u64, now: u64) -> u64 {
+@grant(rawstate) @effect(txstate) @span(d, n) @pre(t < SX_MAXA && si < SX_MAXA && n >= 68 && n <= 100) fn hd_ftt_call(ft: FtTx, t: u64, si: u64, d: u64, n: u64, gas: Gas, env: u64, now: u64) -> u64 {
     // ---- the context, from what is at hand
     if tr_on != 0 || ev_pc_static != 0 || ev_pc_delegate != 0 || np_inited != 1 {
         return HD_FTT_NO;
@@ -1335,8 +1356,14 @@ fn hd_ftt_sld(e: u64) -> u64 {
     let warm = gp(GP_WARM);
     let marg = wadd(gp(GP_COLD_SLOAD), wadd(gp(GP_SSTORE_STIPEND), 1));
     // ---- the slots, loaded in the generic order, the gas counted as it goes
-    // the input (T11+: 30 a word, 3 words) and is_initialized's account read
-    let u = wadd(90, warm);
+    // the input (T11+: 30 a word, 3 words; transferWithMemo's 4) and
+    // is_initialized's account read
+    let memo = 0;
+    if n == 100 {
+        memo = 1;
+    }
+    let ic = np_input_cost(n);
+    let u = wadd(ic, warm);
     if sx_warm[t] == 0 {
         u = wadd(u, wsub(gp(GP_COLD_ACCOUNT), warm));
     }
@@ -1460,8 +1487,12 @@ fn hd_ftt_sld(e: u64) -> u64 {
         return HD_FTT_NO;                    // 0 -> x: a TIP-1060 credit
     }
     u = wadd(u, hd_ftt_sg(et, nt));
-    // Transfer(from, to, amount): 3 topics, 32 data bytes
+    // Transfer(from, to, amount): 3 topics, 32 data bytes; then
+    // TransferWithMemo(from, to, amount, memo): 4 topics, 32 data bytes
     u = wadd(u, 1756);
+    if memo == 1 {
+        u = wadd(u, 2131);
+    }
     if g0 < wadd(u, wadd(gp(GP_SSTORE_STIPEND), 1)) {
         return HD_FTT_NO;
     }
@@ -1473,10 +1504,10 @@ fn hd_ftt_sld(e: u64) -> u64 {
     np_abi_bad = 0;
     np_t20_a = np_t20_acct(a20);
     np_t20_c = np_t20_acct(c20);
-    np_t20_ops[0] = wadd(np_t20_ops[0], 1);
+    np_t20_ops[memo * 2] = wadd(np_t20_ops[memo * 2], 1);
     let saved = cf_gas;
     cf_gas = g0;
-    hd_ftt_use(90);
+    hd_ftt_use(ic);
     hd_ftt_use(warm);
     if sx_warm_acct(t) == 1 {
         hd_ftt_use(wsub(gp(GP_COLD_ACCOUNT), warm));
@@ -1501,19 +1532,38 @@ fn hd_ftt_sld(e: u64) -> u64 {
     hd_copy(tp + 76, to20, 20);
     w_to_be(b + 352, 0, amt);
     hd_lg_add(a20, 3, tp, b + 352, 32);
+    if memo == 1 {
+        hd_ftt_use(2131);
+        let tm = b + 448;
+        hd_copy(tm, bufaddr(np_topb) + 32 * NP_T_MEMO, 32);
+        hd_zero(tm + 32, 64);
+        hd_copy(tm + 44, c20, 20);
+        hd_copy(tm + 76, to20, 20);
+        if n >= 100 {
+            hd_copy(tm + 96, d + 68, 32);
+        }
+        hd_lg_add(a20, 4, tm, b + 352, 32);
+    }
     np_flag = 0;
     np_rv = 0;
     gd_pend = 0;
-    let o = np_o();
-    hd_u64_32(o, 1);
-    np_out_len = 32;
     let left = cf_gas;
     cf_gas = saved;
     ev_r_gas = left;
-    ev_r_len = 32;
-    let ro = ev_alloc_nz(32);
-    hd_u64_32(ro, 1);
-    ev_r_out = ro;
+    if memo == 1 {
+        // transferWithMemo returns nothing (np_out_len 0, np_o untouched)
+        np_out_len = 0;
+        ev_r_len = 0;
+        ev_r_out = ev_alloc_nz(0);
+    } else {
+        let o = np_o();
+        hd_u64_32(o, 1);
+        np_out_len = 32;
+        ev_r_len = 32;
+        let ro = ev_alloc_nz(32);
+        hd_u64_32(ro, 1);
+        ev_r_out = ro;
+    }
     hd_ftt_n = wadd(hd_ftt_n, 1);
     hd_ft_count(3);
     return EvStatus.Ok;
