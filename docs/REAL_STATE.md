@@ -284,6 +284,44 @@ On box A's root RAID1 (resyncing), before the move to a spare disk, the 10,000-a
 
 Reading: the kernel's own prefetch stays (TigerBeetle's prefetch phase costs 1.5-2.4x in the kernel at the same instructions, and in TL_XE=3 nothing better than the rounds' spread, +2.2% for whole blocks); one core executes the hot shape at 6.3-11.8M tx/s, while sharding it buys 1.7-2.45x for 2.8-5.7x the core time; TigerBeetle's whole single-threaded replica costs 1.9-3.3 us of CPU a transfer on the same CPU. docs/engine/xe_tigerbeetle.md has the analysis and the projection.
 
+## Stager timings and the streamed settle: A0 and A1 of docs/EXEC_ENGINE.md idea 6, 977fc18c + the timing change (2026-11-30)
+
+One m4-metal-large (clock gate passed: 8 busy cores at 4,050 MHz), stage100, CPUS=0-7, MEM_CAP=24G, COLD=1. Bundles
+built from 977fc18c with the stager timing change applied (default behaviour unchanged, TL_D3X_LOG=1 for the X
+lines). 150k rows: TPS=150000 TXGEN_PIPES=4 TXGEN_CPUS=8-23 LOAD_ACCOUNTS=1250 --max-pending 0, DURATION=90 per
+phase. Cold-heavy: WORKLOAD=cold PHASES=cold LOAD_ACCOUNTS=1000 DURATION=300 at 50k offered. N=1 per cell (the box
+was shared; xe over disk3 at 75 GiB and the N=2-3 repeats were not run). The X columns cover the node's whole log
+(setup, funding and every phase); tx/s and block p99 are the phase's.
+
+**A0 (default disk3 and xe over disk3):**
+
+| run | tx/s cold / warm | block p99 ms cold / warm | merges, longest | merge KB written per tx | adoption ms p50 / max | longest finalize gap while entries waited | pin waits of 10 ms+ |
+|---|---|---|---|---|---|---|---|
+| disk3, bloat10gf 150k | 49,481 / 49,190 | 372 / 697 | 67, 8.8 s | 1.75 | 110 / 276 | 6.6 s | 0 |
+| disk3, bloat75gf 150k | 46,841 / 46,317 | 527 / 802 | 58, 24.2 s | 1.9 | 501 / 780 | 22.2 s | 0 |
+| xe over disk3, bloat10gf 150k | 61,080 / 61,494 | 456 / 760 | 87, 13.7 s | 1.07 | 117 / 304 | 12.9 s | 0 |
+| disk3, cold-heavy (bloat10gf) | 9,605 | 568 | 34, 9.1 s | 12.6 | 226 / 419 | 0.8 s | 0 |
+
+- The cold-heavy run's 7 r3 restarts settled (`d3x_r3_settle`: the merge in flight waited for, then every layer
+  merged in-line) in 2.8-7.7 s (p50 5.7 s), and their blocks rooted in 4.0-9.5 s (52 s of root time in all).
+- The long gaps at 150k are `v2m_after`'s stall wait on a merge still running, not adoption.
+- d3x_pin_wait never waited (the split mempool process's rd line: waits=0, pinwait_ms=0).
+
+**A1, TL_D3X_SETTLE=stream against merge (fails; merge stays the default):**
+
+| run | settle | tx/s cold (warm) | r3 restarts | restart block root p50 / max | restart root sum | block p99 ms |
+|---|---|---|---|---|---|---|
+| cold-heavy, bloat10gf | merge | 9,605 | 7 | 7.3 s / 9.5 s | 52 s | 568 |
+| | stream | 8,406 (-12%) | 8 | 8.2 s / 11.3 s | 64 s | 7,126 |
+| bloat75gf 150k, TL_D3_R3_MIB=512 | merge | 2,187 (2,025) | 48 | 2.0 s / 4.7 s | 103 s | 2,243 |
+| | stream | 442 (543) | 80 | 2.1 s / 2.3 s | 150 s | 2,211 |
+
+- Streaming cuts the settle (cold-heavy 2.8-7.7 s to 0.05-0.39 s; 75 GiB 0.8-4.0 s to 0.003-0.63 s) but not the
+  restart block's root: what is left is the catch-up and the new workers' rewarm.
+- At 512 MiB the catch-up puts up to K finalized layers (14-49 at the restarts) into fresh pools, which pass the
+  budget at once: r3 restarts every block and merges stop finishing (9 against 50).
+- Neither mode gets a restart block's root under 1 s; that needs r3 bounded without restarts.
+
 ## xe over disk3 at its defaults (TL_XE_SRC=0 TL_V3_PF=4), main 68ca7088: 10 and 75 GiB, cold-heavy, TL_RPCW=6, the chain's import (2026-11-30)
 
 *Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees; xe over disk3 on the dataset and phases given below. Not a node-vs-node comparison: xe has not run with peers.*

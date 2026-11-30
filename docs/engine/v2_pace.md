@@ -13,6 +13,48 @@ list), finalizing nothing meanwhile, and every forked reader reloads the whole i
 grow with the store and with the write rate: 0.4-0.5 s of adoption at 10 GiB, 0.6-1.3 s at 75 GiB, merges of
 2-10 s at 75 GiB, 10-25x more bytes per merge at 1M tx/s (est.).
 
+## What A0 measured (docs/REAL_STATE.md, "Stager timings and the streamed settle", N=1 per cell)
+
+At 150k the stager's longest finalize-to-finalize gap while entries waited is 22.2 s on bloat75gf and 6.6 s on
+bloat10gf, and the longest merge child runs 24.2 s and 8.8 s: `v2m_after` waits for a merge that is still running
+once the finalized layers reach 4K (the stall wait), and at 75 GiB that merge is slow. Adoption itself is 500 ms p50
+and 780 ms max at 75 GiB, 110 ms and 276 ms at 10 GiB. Merges write 1.75-1.9 KB per transaction at 150k and
+12.6 KB under the cold-heavy load. So the paced merge (bounded work per block) matters more than step 1, which
+removes only the adoption; step 1 is still the cheaper change and comes first only if a run shows adoptions on the
+critical path. Until then, the stall wait is the target: build the paced merge's beat first.
+
+## Step 1: adoption by handoff (TL_V2M_HANDOFF, no format change)
+
+Most of an adoption is re-reading what the child already had: `v2m_parse` reads and checks every index chunk
+(`v2_pget`, `v2x_load_chunk`), marks every data page each entry names (`v2_mark`), and `v2m_free` walks every
+page to rebuild the free list. That is O(store), not O(merge). Skipping the chunks a merge left alone would not
+help: at 10 GiB the index is about 2.6M pages in about 21k chunks of 126 entries, at 75 GiB about 20M pages in
+160k chunks *(calc: state bytes / 4 KiB / 126)*, and a 32-block merge rewrites pages under nearly every chunk.
+
+So the child hands its result over instead of the stager reading it back:
+
+- The index's directory and chunk buffers (`v2x_dir`, `v2x_cb`) become two MAP_SHARED generations mapped at
+  open, before any fork. The stager and its readers use generation g % 2; the child writes g + 1 into the other
+  one (its copy-on-write view of g is its input). The other buffer is free once no reader slot holds g - 1, the
+  epoch rule `v2e_min` already applies to pages.
+- The child also writes, in a shared word block, the pages it allocated from the free list and the pages it
+  retired (with the generation that retires them). The stager allocates no page between fork and adoption, so
+  the new free list is the old one less the allocated pages, plus the retired pages whose tag is below emin. (To check first, as a halt in the prototype: `v2_np` and
+  `v2_nfl` unchanged between `v2m_start` and `v2m_adopt`.)
+- `v2m_adopt` then checks the superblock (as today), checks each changed chunk's checksum against the directory
+  the child wrote (the chunks it marked dirty, not all of them), flips the generation word and applies the free-list
+  delta: O(pages the merge wrote). Readers' `v2e_advance` flips the same word instead of reloading the index.
+- Recovery and the format do not change: the superblock, the meta chain and the chunks on disk are what they are
+  today, and a restart parses them as now.
+- Tests: tests/store/v2_dst.sh with TL_V2M_HANDOFF=1 alike to 0 (same roots, same free-list size at each adoption,
+  compared in a debug line); canaries, each caught: a child that leaves one allocated page off its list (the page
+  is handed out twice; the next merge's checksum check fails), a reader that flips to g + 1 before the stager
+  adopts.
+
+This removes the adoption stall (0.4-0.5 s at 10 GiB, 0.6-1.3 s at 75 GiB; the X lines' ad_us measure it per
+adoption) without pacing the merge. The paced merge below then bounds the merge's own cost per block, and with
+slices the handoff carries only the flipped slices' runs.
+
 ## Design
 
 **Bar and beats.** A bar is K finalized blocks (v2w_kk, 32); each finalization is a beat. The key space splits into
@@ -73,7 +115,7 @@ entries of slices whose mark is below that layer's block (`v3p_catchup` with a s
 
 ## Knobs
 
-TL_V2M_PACE=1 (default 0: today's all-at-once merge), TL_V2M_SLICES (32). With PACE=0 the manifest still has one
+TL_V2M_HANDOFF=1 (step 1, default 0), TL_V2M_PACE=1 (default 0: today's all-at-once merge), TL_V2M_SLICES (32). With PACE=0 the manifest still has one
 slice (the whole index), so the format is one format.
 
 ## Tests (before the box)

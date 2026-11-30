@@ -608,7 +608,12 @@ LSM itself stays rejected for disk3's layout (ENGINE.md section 3: 20-30x write 
   - Where: cold-heavy, and 150k at 75 with TL_D3_R3_MIB lowered to 512 to force restarts.
   - Metrics: restart-block root p50 and max, the sum of restart root time, cold and warm tx/s, block p99.
   - Pass: every restart block's root under 1 s, tx/s not lower.
-- **A2, paced merge (TL_V2M_PACE=1 vs 0, S=32).**
+  - Result (Nov 30, docs/REAL_STATE.md "Stager timings and the streamed settle"): fails. Streaming cuts the settle to
+    0.05-0.39 s but not the restart's root (cold-heavy 8,406 against 9,605 tx/s; at 75 GiB with 512 MiB the streamed
+    layers push the fresh workers past the budget and r3 restarts every block). Merge stays the default; the restart
+    itself is the cost.
+- **A2, paced merge (TL_V2M_PACE=1 vs 0, S=32).** Spec: docs/engine/v2_pace.md, with a first step that needs no
+  format change (the merge child hands its index and free-list delta over; TL_V2M_HANDOFF).
   - Where: 50k and 150k at 10 and 75, and cold-heavy.
   - Metrics: tx/s, block p50 and p99, RPC polls over 200 ms summed per phase, adoption ms p99, bytes written per transaction, the merge's CPU.
   - Pass: at 75, block p99 within 1.5x of p50 and no polls over 500 ms; at 10, tx/s within 1% of base or better.
