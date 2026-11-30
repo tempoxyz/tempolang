@@ -48,13 +48,13 @@ esac
 export STATE_FILES
 if [ -z "$ELF" ]; then
   ELF=$W/sx_validator_full
-  (cd "$R" && PIPE_PROPOSE=${PIPE_PROPOSE:-0} TL_SYMS=1 sh scripts/node-devnet/build-validator.sh seed/tlc "$ELF")
+  (cd "$R" && PIPE_PROPOSE=${PIPE_PROPOSE:-1} TL_SYMS=1 sh scripts/node-devnet/build-validator.sh seed/tlc "$ELF")
 fi
 # OUT.syms: the validator's syms (its @budget lines), which
 # scripts/storage/buildbench.sh hands scripts/engine/budget.py (--syms)
 [ ! -f "$ELF.syms" ] || cp "$ELF.syms" "$OUT.syms"
 cp "$ELF" "$B/bin/sx_validator_full"
-[ "${PIPE_PROPOSE:-0}" != 1 ] || echo 1 > "$B/bin/PIPE"
+[ "${PIPE_PROPOSE:-1}" != 1 ] || echo 1 > "$B/bin/PIPE"
 [ "$XE_D3" != 1 ] || echo 1 > "$B/bin/XE_D3"
 # The bundle's root engine (bin/ROOT, and the stub's "tempolang-bundle"
 # line with the ELF's hash): r3 when the validator links store/state_r3.tl
