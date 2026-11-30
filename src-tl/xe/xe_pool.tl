@@ -179,6 +179,7 @@ fn xh_until(off: Off, want: u64, slp: u64, sv: u64) -> u64 {
             x = xh_rd(off);
             if x < want {
                 xo_wait(xh_word(off), x, XH_SLEEP_NS);
+                xh_alive(slp, sv);
             }
             xh_wr(slp, 0);
         }
@@ -349,6 +350,22 @@ fn xh_stop(o: XhOwn) -> u64 {
             xh_pids[s] = 0;
         }
         s = s + 1;
+    }
+    return 0;
+}
+
+// L, back from a nap on worker sv - 1's done word (slp is L's asleep flag,
+// sv 1 + the shard: xh_gather's wait): a worker that exited halts L, whose
+// gather would otherwise wait on that done word for good (a round's step is
+// never skipped silently; the other workers die with L, PDEATHSIG). A
+// worker exits only after L posts the stop, which no gather follows.
+fn xh_alive(slp: u64, sv: u64) -> u64 {
+    if slp != XH_C_LSLP || sv < 2 || sv > XH_PMAX {
+        return 0;
+    }
+    let pid = xh_pids[sv - 1];
+    if pid != 0 && xo_wait4(pid, 1) == pid {
+        exit(XH_HALT);
     }
     return 0;
 }

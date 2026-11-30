@@ -42,12 +42,14 @@ xh_pool_skip xh 4 pool 2 1 2 1 1
 xh_until_nofence xh_nf_until 4 pool 2 1 1 2 1
 !deadlock xh_wake_nofence xh_nf_wake 1 pool 1 1 1 1 1
 !deadlock xh_mark_nofence xh_nf_mark 1 pool 2 1 1 2 1
-# not a planted bug: the pool has no liveness check of its shards, so a
-# worker that dies mid-round leaves L waiting on its done word for good
-# (TOUT 0: blocked; TOUT 2: L's 200 us naps time out and it sleeps again,
-# forever). A fix (L halting on a dead shard) turns these into !crash.
-!deadlock xh_worker_death xh 1 pool 1 1 1 1 0 0 0 1
-!depth xh_worker_death_naps xh 1 pool 1 1 1 1 0 0 2 1
+# fixed: a worker that dies mid-round halts L (XH_HALT, the crash these
+# expect): xh_alive polls the worker with wait4 each time one of L's
+# gather naps on its done word ends (it waited on that word for good:
+# TOUT 0 blocked, TOUT 2 napping forever). The nap's timeout is what
+# notices, so TOUT 1 (a wait times out when nothing else can move) or 2
+!crash xh_worker_death xh 1 pool 1 1 1 1 0 0 1 1
+!crash xh_worker_death_naps xh 1 pool 1 1 1 1 0 0 2 1
+!crash xh_worker_death_w2 xh 1 pool 2 1 1 2 1 0 1 2
 # xe_par (src-tl/xe/xe_par.tl) on the pool, one block of three transfers:
 # blk NP P W MUT PB RUNS TOUT NB (src-tl/tests/mc_xy.tl): the result
 # equals the serial kernel's (or the flag and the state before), is the

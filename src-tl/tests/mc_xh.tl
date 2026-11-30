@@ -20,8 +20,13 @@
 //       out, so a lost wake deadlocks. The round's argument word 0 is r
 //       (check 4).
 //   mc_xh pool W R K A PB RUNS TOUT D   the same with worker D (1..W) dying
-//       (mc_die) as it reaches its first step: nothing in the pool notices
-//       (the leader's gather waits for its done word for good).
+//       (mc_die) as it reaches its first step: the leader, back from a nap
+//       in its gather (a futex timeout: TOUT 1 or more), finds it exited
+//       (xh_alive's wait4 poll) and halts.
+//
+// Shim (tests/conc/xh.files): xh_alive's wait4(pid, WNOHANG) of a worker
+// reads the participant's state (the checker forks the workers; xh_pids
+// stays 0).
 
 var mh_w: u64;
 var mh_r: u64;
@@ -45,6 +50,18 @@ var mh_arg: [u8; 16];
     mh_chk = xo_map(4096, XO_POP);
     mc_data(mh_chk, 4096);
     return 0;
+}
+
+// A reaped exit orders everything worker s did before the reaper's next
+// step (its vector clock joins L's), as wait4 does: 1 once it died.
+@trusted("mc harness: xh_alive's wait4(worker, WNOHANG): 1 once worker s's participant died") fn mch_reaped(s: u64) -> u64 {
+    if s == 0 || s >= MC_MAXP || mc_alive(s) == 1 {
+        return 0;
+    }
+    if mc_me != 0 {
+        mc_join(mc_me - 1, MC_PB0 + MC_PBW * s + PS_VC);
+    }
+    return 1;
 }
 
 @trusted("mc harness") fn mch_np() -> u64 {
