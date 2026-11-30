@@ -756,6 +756,11 @@ const IMP_BM_N = 262144;
 const IMP_BM_BYTES = 10485760;  // 40 * IMP_BM_N
 var imp_bm: u64;
 var imp_bh: [u8; 32];           // imp_bloom_add's keccak
+// 1: imp_bloom_add hashes without the imp_bm cache. Set by a forked
+// process that may lack the parent's imp_bm mapping (xe/xe_x4.tl's sealer:
+// a mapping the kernel merged into a neighbour of FKS_MIN bytes or more is
+// advised MADV_DONTFORK with it, store/fork_skip.tl).
+var imp_bm_skip: u64;
 
 // mmap'd: zero pages until an entry is written (m = 0 is empty)
 @total @once fn imp_bm_once() -> u64 {
@@ -786,7 +791,7 @@ var imp_bh: [u8; 32];           // imp_bloom_add's keccak
     let k3 = 0;
     let o = 0;
     let c = 0;
-    if (n == 20 || n == 32) && n >= 20 {
+    if (n == 20 || n == 32) && n >= 20 && imp_bm_skip == 0 {
         imp_bm_once();
         k0 = load64(a);
         k1 = load64(a + 8);
