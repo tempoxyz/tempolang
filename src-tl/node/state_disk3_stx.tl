@@ -121,6 +121,10 @@ const D3X_R3HELD = 344;            // and the restarts whose view the validator 
 const D3X_GSEQ = 352;
 const D3X_GEN = 360;               // the generation + 1 (0: none yet)
 const D3X_GCL = 368;               // the close + 1 of its pages' block (0: not known)
+// The stager's bell: every publish and restart request bumps it, and the
+// stager reads it before it looks at R3REQ and PUT and sleeps on it, so a
+// request wakes a stager asleep for an entry (validator)
+const D3X_BELL = 376;
 
 var d3x_on: u64;                   // 1: the stager owns the store (validator, mempool process); 2 in the stager
 // TL_D3X_LOG=1: the stager prints an "X" line per entry it finalizes, per
@@ -1241,7 +1245,8 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
     v3t_cp32(bufaddr(d3x_hroot), 32, 0, root, 32, 0);
     d3x_put = wadd(q, 1);
     d3x_cw(D3X_PUT, d3x_put);
-    r3s_wake(d3x_cwp(D3X_PUT));
+    d3x_cw(D3X_BELL, wadd(d3x_cr(D3X_BELL), 1));
+    r3s_wake(d3x_cwp(D3X_BELL));
     return 0;
 }
 
@@ -1718,7 +1723,8 @@ fn d3x_r3_request(nw: u64, fl: u64) -> u64 {
     d3x_cw(D3X_R3ARG, nw);
     d3x_cw(D3X_R3FL, fl);
     d3x_cw(D3X_R3REQ, n);
-    r3s_wake(d3x_cwp(D3X_PUT));
+    d3x_cw(D3X_BELL, wadd(d3x_cr(D3X_BELL), 1));
+    r3s_wake(d3x_cwp(D3X_BELL));
     let it = 0;
     while d3x_cr(D3X_R3ACK) != n && it < 600000 fuel 600000 {
         d3x_check();
@@ -2501,6 +2507,9 @@ fn d3x_child(ppid: u64) -> ! {
         if d3x_slow > 0 && q < d3x_cr(D3X_PUT) {
             r3s_wait(d3x_cwp(D3X_ERR), d3x_cr(D3X_ERR), wmul(d3x_slow, 1000000));
         }
+        // the bell before the words it rings for: a publish or a request
+        // after this read changes it, so the wait below returns at once
+        let b = d3x_cr(D3X_BELL);
         if d3x_cr(D3X_R3REQ) > d3x_cr(D3X_R3ACK) {
             d3x_r3_fork(q);
         }
@@ -2511,7 +2520,7 @@ fn d3x_child(ppid: u64) -> ! {
             d3x_cw(D3X_TAKEN, q);
             r3s_wake(d3x_cwp(D3X_TAKEN));
         } else {
-            r3s_wait(d3x_cwp(D3X_PUT), p, 100000000);
+            r3s_wait(d3x_cwp(D3X_BELL), b, 100000000);
         }
         it = it + 1;
     }

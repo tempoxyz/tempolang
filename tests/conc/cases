@@ -227,21 +227,20 @@ xsl_dies2 xseal 2 2 2 1 0 1 2
 !deadlock xsl_nowake xseal_nowake 1 2 2 1
 # disk3's stager and r3's restart under it (src-tl/tests/mc_d3x.tl over the
 # real functions of node/state_disk3_stx.tl and store/v2_merge.tl):
-# NE RQ DR K CF PB RUNS TOUT. The stager's loop and d3x_r3_request lean on
-# their 100 ms and 1 ms naps (a lost wake each, below), so the cases on the
-# real code run with the backstop (TOUT 1)
+# NE RQ DR K CF PB RUNS TOUT. d3x_r3_request leans on its 1 ms nap (a lost
+# wake, below), so the cases on the real code run with the backstop (TOUT 1)
 d3x_restart d3x 5 2 2 0 1 1 1 0 1
 d3x_restart_idle d3x 5 2 2 1 1 1 1 0 1
 d3x_restart2 d3x 5 3 5 1 1 1 1 0 1
 d3x_inline d3x 5 2 2 0 1 0 1 0 1
 d3x_k2 d3x 5 3 2 1 2 1 1 0 1
 # without the backstop: d3x_r3_request reads ACK again for its wait (the
-# answer between the two reads is slept through), and the stager loop
-# checks R3REQ, then sleeps on PUT, which the request does not change
+# answer between the two reads is slept through)
 !deadlock d3x_ack_lost d3x 3 2 1 0 1 1 1 0 0
-!deadlock d3x_req_lost d3x_m_ackfix 3 2 2 1 1 1 1 0 0
-# both waits fixed (tests/conc/d3x_m_fix.files: ACK read once a wait, the stager
-# asleep on a bell PUT and R3REQ both ring): no backstop needed
+# its fix (tests/conc/d3x_m_fix.files: ACK read once a wait): no backstop
+# needed. d3x_req_woken: a request while the stager looks at R3REQ, which
+# was lost while it slept on PUT, rings the bell it sleeps on
+d3x_req_woken d3x_m_fix 3 2 2 1 1 1 1 0 0
 d3x_fixed d3x_m_fix 5 2 3 1 1 1 1 0 0
 d3x_fixed_busy d3x_m_fix 5 2 2 0 1 1 1 0 0
 # the corpus bug d3x_r3_merge_inflight (check 9: a merge in line beside the
