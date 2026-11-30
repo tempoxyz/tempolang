@@ -431,6 +431,7 @@ run_node() {
   # node/pipe.tl unless TL_PIPE says otherwise (TL_PIPE=0: the same binary
   # on the default path)
   if [ -f "$H/bin/PIPE" ] && [ -z "${TL_PIPE:-}" ]; then export TL_PIPE=1; fi
+  if [ -f "$H/bin/PIPE" ] && [ -z "${TL_PIPE_NET:-}" ]; then export TL_PIPE_NET=1; fi
   echo "tempo: shmem_enabled $(cat "$thp" 2> /dev/null)" >&2
   exec "${argv[@]}" < "$input"
 }
