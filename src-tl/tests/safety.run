@@ -541,6 +541,12 @@ build0 < tests/safety/ok_once_call_first.tl
 check0 < tests/safety/ok_once_call_first.tl => tests/safety/ok_once_call_first.report
 build0 < tests/safety/ok_run_mmap.tl
 check0 < tests/safety/ok_run_mmap.tl => tests/safety/ok_run_mmap.report
+build0 < tests/safety/ok_run_report.tl
+check0 < tests/safety/ok_run_report.tl => tests/safety/ok_run_report.report
+build0 < tests/safety/ok_run_warm.tl
+check0 < tests/safety/ok_run_warm.tl => tests/safety/ok_run_warm.report
+!1 build0 < tests/safety/reject_run_report_word.tl => tests/safety/reject_run_report_word.out
+!1 check0 < tests/safety/reject_run_report_word.tl => tests/safety/reject_run_report_word.report
 !1 build0 < tests/safety/reject_once_else.tl => tests/safety/reject_once_else.out
 !1 check0 < tests/safety/reject_once_else.tl => tests/safety/reject_once_else.report
 !1 build0 < tests/safety/reject_once_guard2.tl => tests/safety/reject_once_guard2.out
