@@ -79,6 +79,11 @@ flowchart LR
   follows a chain with no RPC: blocks over devp2p eth/68 and finalization
   certificates over tempo/1 from tempo or tl nodes, every block executed and
   every certificate verified (docs/ARCHITECTURE.md, Sync from peers).
+- **Language workbench** (src-tl/wb, docs/WORKBENCH.md): tl0's syntax,
+  name binding and Rust-style forms as definitions (a .syn, a .bind and a
+  .ds file) that one engine turns into a lexer, parser, printer and
+  resolver; checked against tl0c on every file and program of src-tl
+  (tests/wb), with tl0c's front end still the one that builds.
 
 ## How it fits together
 
