@@ -299,17 +299,16 @@ attach attach 4 0 2 2 0 0 1
 # fv N MID PB RUNS TOUT
 fv_pair fv 2 3 0 2 0 1
 fv_mid fv 2 3 1 2 0 1
-# d3_fv_stop stores the stop flag and wakes the head word, which it leaves
-# as it is: a reader that read the flag 0 and is about to wait sleeps until
-# its 2 ms timeout (fv_pair and fv_mid pass only with that backstop)
-!deadlock fv_stop_lost fv 1 3 0 2 0 0
+# every post and d3_fv_stop change the reader's futex word (D3E_FVC
+# 192), which d3_fv_loop reads before the stop flag and the head:
+# no wake is lost with the 2 ms timeout off (it was: the stop woke the head
+# word without changing it, so a reader that read the flag 0 and was about
+# to wait slept until the timeout)
+fv_stop fv 1 3 0 2 0 0
+fv_stop_mid fv 2 3 1 2 0 0
+fv_stop_n4 fv 2 4 1 2 0 0
 # the request ring of 2: posts wait for answers taken, slots reused
 fv_wrap fv_m_wrap 2 3 1 2 0 1
-# a proposed fix (tests/conc/fv_m_fix.files): every post and the stop change
-# the reader's futex word; no timeout needed
-fvfix_pair fv_m_fix 2 3 0 2 0 0
-fvfix_mid fv_m_fix 2 3 1 2 0 0
-fvfix_n4 fv_m_fix 2 4 1 2 0 0
 # the block store's forked writer (src-tl/tests/mc_bs.tl over net/bstore.tl):
 # bs N BL MID PB RUNS TOUT
 bs_pair bs 4 3 8 0 2 0 1
