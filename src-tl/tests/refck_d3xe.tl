@@ -1621,12 +1621,29 @@ var xsd_txt: [u8; 256] = "TL_D3_STX=1|TL_D3_R3=1|TL_D3_R3_WARM=0|REFCK_D3XE_X=1|
     return 0;
 }
 
+var xsd_sfs: [u8; 128];
+
+// 1 when /dev/shm has 1 GiB free (statfs(2): f_bsize @8, f_bavail @32):
+// a long run's datadir outgrows a small one.
+@trusted("raw syscall: statfs(2) of /dev/shm into its own 128-byte xsd_sfs") fn xsd_shm_ok() -> u64 {
+    let b = bufaddr(xsd_sfs);
+    if syscall6(137, bufaddr(xsd_shm), b, 0, 0, 0, 0) != 0 {
+        return 0;
+    }
+    let bs = load64(b + 8);
+    let av = load64(b + 32);
+    if bs == 0 || av < 1073741824 / bs {
+        return 0;
+    }
+    return 1;
+}
+
 // A fresh empty datadir v2 (slot preimages kept), opened as the node's F
-// line.
+// line: in /dev/shm when it has room, else /tmp.
 @trusted("raw syscall: access(2) of /dev/shm; the datadir path built in its own 4096-byte xsd_path") fn xsd_setup() -> u64 {
     let p = bufaddr(xsd_path);
     let q = p;
-    if syscall6(21, bufaddr(xsd_shm), 0, 0, 0, 0, 0) == 0 {
+    if syscall6(21, bufaddr(xsd_shm), 0, 0, 0, 0, 0) == 0 && xsd_shm_ok() == 1 {
         let i = 0;
         while i < 8 fuel 8 {
             store8(q, xsd_shm[i]);
