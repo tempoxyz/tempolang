@@ -3490,12 +3490,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/resolver.tl` | `rv_bf_digg` | rv_bf_dig is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_msgs` | rv_m and rv_mn are set only in rv_decode, from its @span(m, n) parameters, so rv_m maps rv_mn bytes; m == rv_m and n == rv_mn are checked |
 | `src-tl/net/resolver.tl` | `rv_np_send` | node hook: np_send of net/peers.tl or the driver |
-| `src-tl/net/resolver.tl` | `rv_sy_alloc` | arena allocation of the catch-up window's buffers on first use |
 | `src-tl/net/resolver.tl` | `rv_sy_bufg` | rv_sy_buf is 0 or the RV_SY_BUFN-byte arena block rv_sy_alloc made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_sy_digg` | rv_sy_dig is 0 or the RV_SY_DIGN-byte arena block rv_sy_alloc made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_sy_tipg` | rv_sy_tip is 0 or the 32-byte arena block rv_sy_alloc made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_sy_hbg` | rv_sy_hb is 0 or the 32-byte arena block rv_sy_alloc made (its only assignment); halts on 0 |
-| `src-tl/net/resolver.tl` | `rv_dv_alloc` | arena allocation of the deferred finalizations on first use |
 | `src-tl/net/resolver.tl` | `rv_dv_bufg` | rv_dv_buf is 0 or the RV_DV_BUFN-byte arena block rv_dv_alloc made (its only assignment); halts on 0 |
 | `src-tl/net/rlpx.tl` | `rx_ax` | call into crypto/aes_ctr.tl: an AES-256 context under a 32-byte key |
 | `src-tl/net/rlpx.tl` | `rx_ecb` | call into crypto/aes_ctr.tl: one AES block, 16 bytes in and out |
@@ -3561,7 +3559,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/mempool.tl` | `mp_txp` | mp_tx is 0 or the MP_MAXTX-byte arena block mp_init allocated (its only assignment; the arena never frees); halts on 0 |
 | `src-tl/node/mempool.tl` | `mp_key` | load64 of the caller's hash: every caller passes a 32-byte hash (mp_hh, a slot's mp_h entry, a driver's or RPC request's hash buffer), as callers pass mem_eq its buffers |
 | `src-tl/node/mempool.tl` | `sc_sys_open` | open(2) of the 0-terminated global path sc_envp, read-only (a raw syscall) |
-| `src-tl/node/mempool.tl` | `sc_slot` | sc_tab is 0 or the SC_N * SC_SZ-byte arena block sc_enabled allocated (its only assignment; callers call sc_enabled first), halts on 0; the entry index is masked below SC_N; reads the first 8 bytes of the caller's 32-byte hash h32 (mp_key) |
+| `src-tl/node/mempool.tl` | `sc_slot` | sc_tab is 0 or the SC_N * SC_SZ-byte arena block sc_tab_buf allocated (its only assignment; callers call sc_enabled first), halts on 0; the entry index is masked below SC_N; reads the first 8 bytes of the caller's 32-byte hash h32 (mp_key) |
 | `src-tl/node/pc.tl` | `np_c20` | arena_alloc(32) maps 32 fresh bytes (it halts when full); stores at offsets 0..3 |
 | `src-tl/node/pc.tl` | `np_c32` | arena_alloc(32) maps 32 fresh bytes (it halts when full); four 8-byte stores at offsets 0..24 |
 | `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers check np_need(n, i + 1) first, so the input holds its 32 bytes |
@@ -3616,7 +3614,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/voter.tl` | `vtx_hint_flag` | imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): stores v at byte 0 of hint k; halts on 0, on k >= IMP_MAX_TX and on v > 255 |
 | `src-tl/node/voter.tl` | `vtx_hint_from` | imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): bytes 1..21 of hint k, its sender; halts on 0 and on k >= IMP_MAX_TX |
 | `src-tl/node/voter.tl` | `vtx_sc_from` | e is a nonzero sc_get result (node/mempool.tl): an SC_SZ-byte entry of the sender cache sc_tab, whose bytes 32..52 hold the sender; halts on 0 |
-| `src-tl/node/voter.tl` | `vtx_rxm` | vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init and vt_rx_save, to nd_mmap(VT_RXCAP) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e] |
+| `src-tl/node/voter.tl` | `vtx_rxm` | vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init, to nd_mmap(VT_RXCAP) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e] |
 | `src-tl/node/vpx.tl` | `vpx_ctlp` | vpx_ctl is 0 or the 4096-byte shared control page vpx_init maps with nd_shm (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_logp` | vpx_log is 0 or the VPX_LOG-byte shared ring vpx_init maps with nd_shm (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_payp` | vpx_pay is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0 |
@@ -3987,7 +3985,7 @@ left out; the run-phase reach is 6,067 functions in the full build and
 6,728 in the xe build (5,050 and 5,519 from the consensus handlers alone at
 47b1a659). docs/TYPES_LEDGER.md lists them by file and lane.
 
-Static allocation ratchet: static_alloc <= 101 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
+Static allocation ratchet: static_alloc <= 72 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
 

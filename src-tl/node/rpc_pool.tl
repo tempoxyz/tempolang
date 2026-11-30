@@ -351,10 +351,17 @@ const PL_HB = 8388608;             // PL_HN x 8
 var pl_envsave: u64;
 var pl_env_n: u64;                 // rpc_n_blocks + 1 and rs_head + 1 when pl_env was read
 var pl_env_h: u64;
-@once fn pl_head_env() -> u64 {
+// pl_head_env's saved env, on first use (made at startup by
+// node/val_glue.tl nd_warm).
+@total fn pl_envsave_buf() -> u64 {
     if pl_envsave == 0 {
         pl_envsave = nd_alloc(BE_SIZE);
     }
+    return 0;
+}
+
+fn pl_head_env() -> u64 {
+    pl_envsave_buf();
     let s = rs_slot(rs_head);
     if rs_have == 0 || s == RS_NONE {
         return 1;
@@ -786,11 +793,18 @@ var pl_ch: u64;                    // 32
 // the Rust pool validates with state reads and no EVM; TL_POOL_EXEC=1 runs
 // the whole transaction as before. IfRes.Ok, IfRes.Invalid (pl_txerr / pl_inv) or
 // IfRes.Unavailable.
-fn pl_exec(t: u64, a20: u64) -> u64 {
+// pl_exec's account words, on first use (node/val_glue.tl nd_warm makes
+// them at startup).
+@total fn pl_exec_bufs() -> u64 {
     if pl_bal == 0 {
         pl_bal = nd_alloc(32);
         pl_ch = nd_alloc(32);
     }
+    return 0;
+}
+
+fn pl_exec(t: u64, a20: u64) -> u64 {
+    pl_exec_bufs();
     pl_txerr = TxErr.None;
     pl_inv = 0;
     // the common 0x76 shape: accepted without the block when node/adm_fast.tl can tell
@@ -2874,10 +2888,17 @@ var pl_zero: [u8; 32];
     if pl_tmp == 0 { exit(99); }
     return pl_tmp;
 }
-@once fn pl_pending_form(at: u64, keep_gp: u64) -> u64 {
+// pl_pending_form's scratch, mapped on first use (at startup by
+// node/val_glue.tl nd_warm).
+@total fn pl_tmp_buf() -> u64 {
     if pl_tmp == 0 {
         pl_tmp = nd_mmap(RJ_CAP); nd_pool_note(pl_tmp, RJ_CAP, ND_P_PL_TMP);
     }
+    return 0;
+}
+
+fn pl_pending_form(at: u64, keep_gp: u64) -> u64 {
+    pl_tmp_buf();
     let t = pl_tmpp();
     let b = rj_mem();
     let e = rj_n;

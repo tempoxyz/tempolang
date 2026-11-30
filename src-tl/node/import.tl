@@ -4219,10 +4219,15 @@ var pxs_wb: u64;
     if pxs_wb == 0 { exit(95); }
     return pxs_wb;
 }
-@total @span(snd, 8) fn imp_pxs_why(t: u64, snd: u64) -> u64 {
+// pxs_wb, mapped on first use (at startup by node/val_glue.tl nd_warm).
+@total fn pxs_wb_map() -> u64 {
     if pxs_wb == 0 {
         pxs_wb = nd_mmap(64);
     }
+    return 0;
+}
+@total @span(snd, 8) fn imp_pxs_why(t: u64, snd: u64) -> u64 {
+    pxs_wb_map();
     let b = pxs_wbm();
     imp_px_keys(t, b);
     put(80); put(88); put(84); put(32);

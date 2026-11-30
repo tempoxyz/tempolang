@@ -63,10 +63,17 @@ var rpc_np: u64;
 // Copies the params array a[0..n] into rq_buf (mapping it the first time),
 // its elements' offsets and lengths into rpc_po/rpc_pl and their count into
 // rpc_np: 1, or 0 when malformed, past 64 elements or past RQ_CAP bytes.
-@span(a, n) fn rpc_params(a: u64, n: u64) -> u64 {
+// rpc_params' copy of the params, mapped on first use (at startup by
+// node/val_glue.tl nd_warm).
+@total fn rq_buf_map() -> u64 {
     if rq_buf == 0 {
         rq_buf = nd_mmap(RQ_CAP);
     }
+    return 0;
+}
+
+@span(a, n) fn rpc_params(a: u64, n: u64) -> u64 {
+    rq_buf_map();
     if n > RQ_CAP || rq_buf == 0 {
         return 0;
     }

@@ -1129,6 +1129,15 @@ fn sc_env() -> u64 {
     return 1;
 }
 
+// The sender cache's table on first use (reserved at startup by
+// node/val_glue.tl nd_warm; untouched unless the cache is on).
+@total fn sc_tab_buf() -> u64 {
+    if sc_tab == 0 {
+        sc_tab = nd_alloc(SC_N * SC_SZ);
+    }
+    return 0;
+}
+
 fn sc_enabled() -> u64 {
     if sc_on == 0 {
         sc_on = 1;
@@ -1139,13 +1148,11 @@ fn sc_enabled() -> u64 {
     if sc_on != 2 {
         return 0;
     }
-    if sc_tab == 0 {
-        sc_tab = nd_alloc(SC_N * SC_SZ);
-    }
+    sc_tab_buf();
     return 1;
 }
 
-@trusted("sc_tab is 0 or the SC_N * SC_SZ-byte arena block sc_enabled allocated (its only assignment; callers call sc_enabled first), halts on 0; the entry index is masked below SC_N; reads the first 8 bytes of the caller's 32-byte hash h32 (mp_key)") @span(return, SC_SZ) fn sc_slot(h32: u64) -> u64 {
+@trusted("sc_tab is 0 or the SC_N * SC_SZ-byte arena block sc_tab_buf allocated (its only assignment; callers call sc_enabled first), halts on 0; the entry index is masked below SC_N; reads the first 8 bytes of the caller's 32-byte hash h32 (mp_key)") @span(return, SC_SZ) fn sc_slot(h32: u64) -> u64 {
     if sc_tab == 0 { rt_fatal(99); return 0; }
     return sc_tab + (mp_key(h32) & (SC_N - 1)) * SC_SZ;
 }
