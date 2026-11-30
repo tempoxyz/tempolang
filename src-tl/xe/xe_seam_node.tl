@@ -338,7 +338,8 @@ fn xe_adm_open() -> u64 {
     let n = xsn_pn;
     let b = xm_len(XM_R_RECS);
     if xe_adm_init(xm_at(XM_R_RECS, b), b, n) != 0 {
-        exit(XAD_HALT);
+        // left unready: the pool's first access halts (xe_adm.tl xad_at)
+        return 1;
     }
     return xe_adm_fp_init();
 }
