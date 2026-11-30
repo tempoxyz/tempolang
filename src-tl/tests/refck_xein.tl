@@ -1429,7 +1429,7 @@ var rfxi_o: u64;                // the writer's position in its buffer
     xin_role_f(0);
     xe_adm_open();
     xe_adm_tfix();
-    if xe_adm_part(0, XIN_ALO, 0, XIN_FPA) != 0 || xsn_ap_on() != 0 {
+    if xe_adm_part(0, xin_alo, 0, XIN_FPA) != 0 || xsn_ap_on() != 0 {
         rfxi_fail(20, 0, 1, 0);
         return 1;
     }
