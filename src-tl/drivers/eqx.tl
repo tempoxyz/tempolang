@@ -23,6 +23,29 @@ fn eqx_argv(k: u64) -> u64 {
     return argv(k, eqx_arg, 0, 511);
 }
 
+// Symbol s's name (check.tl prints skip reasons with it; drivers/tvx.tl
+// has the same).
+fn tvx_put_sym(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        return 0;
+    }
+    let a = sym_start[s];
+    let n = sym_len[s];
+    if a >= POOL_CAP || n > POOL_CAP - a {
+        return 0;
+    }
+    let i = 0;
+    while i < n && i < 4096 fuel 4096 {
+        let j = a + i;
+        if j >= POOL_CAP {
+            return 0;
+        }
+        put(sym_pool[j]);
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn eqx_rd(fd: u64, off: u64) -> u64 {
     if off > MAX_SRC {
         return 0;
@@ -202,7 +225,8 @@ fn main() -> u64 {
         eqx_lit(2);
         put_num(tve_npaths);
         eqx_lit(3);
-        put('3');
+        // the lemmas the proof used
+        put_num((tve_ul1 != 0) + (tve_ul2 != 0) + (tve_ul3 != 0));
         eqx_lit(4);
     } else {
         eqx_lit(5);
