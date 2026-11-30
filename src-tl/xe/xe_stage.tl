@@ -348,8 +348,12 @@ fn xsg_drop(e: u64, to: u64) -> u64 {
             return 0;
         }
         if it > xsg_spin {
-            let w = xsg_line(k, 0) + XSG_L_DONE;
-            xo_wait(w, load64(w), 1000000);
+            // the laggard's done word, slept on with the value just read
+            let w = xsg_lagw(k, e);
+            let d = load64(w);
+            if d < e {
+                xo_wait(w, d, 1000000);
+            }
         }
         it = it + 1;
     }
@@ -389,3 +393,28 @@ fn xsg_drop(e: u64, to: u64) -> u64 {
 }
 unitless xsg_crd.off "a byte offset into the control region, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
 unitless xsg_cwr.off "a byte offset into the control region, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+
+// The done word of the first registered process of stage k (of every
+// running stage when k is XSG_NS) that has not finished epoch e: the word a
+// wait for e sleeps on, with the value it read there (the futex compares
+// it, so a done store after that read ends the sleep at once). The posted
+// word when none lags: every wait is for an epoch at or below the last one
+// posted, so the caller's check of the value skips the sleep.
+@span(return, 8) fn xsg_lagw(k: u64, e: u64) -> u64 {
+    let j = 0;
+    while j < XSG_NS fuel XSG_NS {
+        if k == j || k == XSG_NS {
+            let np = xsg_crd(XSG_C_NP + 8 * j);
+            let p = 0;
+            while p < np && p < XSG_NP fuel XSG_NP {
+                let w = mem_sl(xsg_line(j, p), 128, XSG_L_DONE, 8);
+                if load64(w) < e {
+                    return w;
+                }
+                p = p + 1;
+            }
+        }
+        j = j + 1;
+    }
+    return mem_sl(xsg_m(), XSG_REGB, XSG_C_POST, 8);
+}
