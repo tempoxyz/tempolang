@@ -2273,7 +2273,7 @@ Crypto lines ratchet: crypto_trusted_lines <= 2575 function lines of @trusted fu
 
 Ratchet: constant time >= 1571 secret-handling functions in the crypto, consensus and transport programs and the node's validator, validator_xe and follower programs, each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
-Ratchet: x86 unattributed jumps <= 7 in the validator's whole program, 0 in the 19 programs (tests/crypto/ctlint/run.sh: a conditional jump of a secret-handling function whose target no cost event names, not an if, loop, && or || of its source, is a ctx86 violation; the 7 are the memo hit tests gens.tl's gn_emit_memo puts at the entry of hd_ftg_ring and hd_ftg_vt, which cttaint marks; it only goes down).
+Ratchet: x86 unattributed jumps <= 0 in the validator's whole program, 0 in the 21 programs (tests/crypto/ctlint/run.sh: a conditional jump of a secret-handling function whose target no cost event names, not an if, loop, && or || of its source, is a ctx86 violation; the 7 memo hit tests gens.tl puts at the entry of hd_ftg_ring and hd_ftg_vt left the secret-handling set once cttaint followed the hash state per call tree; it only goes down).
 
 #### Constant time by default
 
