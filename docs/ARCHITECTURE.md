@@ -3345,7 +3345,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/evm.tl` | `ev_pushw` | stack push: ev_run checked the stack height against ev_tab, so cf_sp < 1024 and the slot is in the frame's stack |
 | `src-tl/exec/evm.tl` | `ev_pac_get` | ev_pac_init maps the cache arena, key table and entry bitmap; passes them, the caller's 32-byte code hash and its n-byte code (both declared spans) |
 | `src-tl/exec/evm.tl` | `ev_pac_hit` | raw loads of ev_pac_ent's bit for word (code - ev_pac) / 8 (< EV_PAC_BYTES / 8, so inside its EV_PAC_ENTB bytes, mapped with ev_pac) and of the length word 16 bytes before code, only for an 8-aligned code inside ev_pac |
-| `src-tl/exec/evm.tl` | `ev_run` | dispatch entry: cf_code - 8 and cf_jd have 8 + (cf_clen + 47) / 8 * 8 bytes each (ev_an_size), cf_stk - EV_SLO has EV_STKB (ev_frame_enter) |
+| `src-tl/exec/evm.tl` | `ev_run` | dispatch entry: cf_code - 8 and cf_jd have 8 + (cf_clen + 47) / 8 * 8 bytes each and the block table after the map 8 + 8 times as many (ev_an_size), cf_stk - EV_SLO has EV_STKB (ev_frame_enter) |
 | `src-tl/exec/evm.tl` | `ev_slot` | stack slot address at cf_sp: ev_run checked the stack height against ev_tab, so cf_sp < 1024 |
 | `src-tl/exec/forks.tl` | `fk_ap` | fk_a is 0 or the 32-byte block fk_init made (its only assignment); halts on 0 |
 | `src-tl/exec/forks.tl` | `fk_vp` | fk_v is 0 or the 32-byte block fk_init made (its only assignment); halts on 0 |
@@ -3357,7 +3357,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/forks.tl` | `fk_alloc8` | arena_alloc halts when the arena is full; the n + 8 bytes hold the first n |
 | `src-tl/exec/forks.tl` | `fk_rt_bufp` | fk_rt_buf[id] is 0 or fk_alloc8(zr_len(id)) from fk_rt_alloc (its only assignment); halts unless n == zr_len(id) and the buffer is there |
 | `src-tl/exec/forks.tl` | `fk_rt_hbp` | fk_rt_hb[id] is 0 or rt_alloc(32) from fk_rt_alloc (its only assignment); halts on 0 |
-| `src-tl/exec/hash.tl` | `w_keccak` | raw stores of the 32-byte digest into the WORD at d |
+| `src-tl/exec/hash.tl` | `w_keccak` | raw stores of the 32-byte digest into the WORD at d; passes buf + off as the 64 input bytes when n is 64 |
 | `src-tl/exec/logs.tl` | `lg_h` | lg_heap is 0 or the LG_HEAP-byte mapping lg_init made (its only assignment); halts on 0 |
 | `src-tl/exec/logs.tl` | `lg_t` | lg_tab is 0 or the LG_TABB-byte mapping lg_init made (its only assignment); halts on 0 |
 | `src-tl/exec/logs.tl` | `lg_cp` | passes out + off and lg_h() + h, n bytes each, inside the checked ranges: off + n <= cap and h + n <= LG_HEAP |
