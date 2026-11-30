@@ -179,6 +179,13 @@ xn_pool xtopo 4 p 2 1 1 0 0 1
 xn_pool_central xtopo 4 p 2 1 1 0 1 1
 xn_pool_b2 xtopo 2 p 2 2 1 0 0 0
 xn_pool_b3_poll xtopo 2 p 2 3 1 1 0 0
+# fixed: L's stop right after it posts its last block, before the join
+# (NOJOIN 1), is refused (xn_stop 1) until L joined it; it posted the stop
+# over the block, so a shard that had not begun it met the stop's
+# generation and halted (crash), or L read the block's results before the
+# shards wrote them
+xn_pool_stop_nojoin xtopo 4 p 2 1 1 0 0 1 0 0 0 1
+xn_pool_stop_nojoin_b2 xtopo 2 p 2 2 1 0 0 0 0 0 0 1
 # the start gate (READY, GO), the stop and the supervisor (L and a cold role)
 xn_topo xtopo 4 t 2 0 0 0 0 2
 xn_topo_die_z xtopo 2 t 2 0 0 0 0 1 0 0 1
