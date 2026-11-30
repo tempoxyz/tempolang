@@ -980,7 +980,7 @@ var tvx86_ready: u64;
 var tvx86_mono: u64;          // tvx86_fpos increases
 var tvx86_ninsn: u64;         // instructions run (all paths)
 
-var tvx86_names: [u8; 512] = "insn\0loop\0call2\0syscall\0vector\0sys\0flags\0stack\0jump\0rtcall\0div\0steps\0narrow\0entry\0full\0\0\0\0\0callee-saved\0rsp\0end\0ud2\0";
+var tvx86_names: [u8; 512] = "insn\0loop\0call2\0syscall\0vector\0sys\0flags\0stack\0jump\0rtcall\0div\0steps\0narrow\0entry\0full\0shift-count\0\0\0\0callee-saved\0rsp\0end\0ud2\0";
 
 // Put the name of reason code c.
 fn tvx86_rname(c: u64) -> u64 {
@@ -1039,12 +1039,62 @@ fn tvx86_entry(i: u64) -> u64 {
     return tvx86_lpos(fn_label[s]);
 }
 
+// TVX86_TRACE=k in the environment: trace function k's runs (k = index + 1).
+var tvx86_trace: u64;
+var tvx86_tron: u64;
+var tvx86_env: [u8; 65536];
+var tvx86_env_p: [u8; 24] = "/proc/self/environ";
+var tvx86_env_k: [u8; 16] = "TVX86_TRACE=";
+
+fn tvx86_read_env() -> u64 {
+    let fd = sys_open(bufaddr(tvx86_env_p), 0, 0);
+    if fd >= 0x8000000000000000 {
+        return 0;
+    }
+    let n = read(fd, tvx86_env, 0, 65535);
+    sys_close(fd);
+    if n > 65535 {
+        return 0;
+    }
+    let i = 0;
+    while i + 12 < n && i < 65500 fuel 65536 {
+        if i == 0 || tvx86_env[i - 1] == 0 {
+            let k = 0;
+            while k < 12 && tvx86_env[i + k] == tvx86_env_k[k] fuel 12 {
+                k = k + 1;
+            }
+            if k == 12 {
+                let j = i + 12;
+                let v = 0;
+                let w = 0;
+                while w < 12 fuel 12 {
+                    if j >= n || j >= 65535 {
+                        break;
+                    }
+                    let d = tvx86_env[j];
+                    if d < '0' || d > '9' || v >= 100000000 {
+                        break;
+                    }
+                    v = v * 10 + (d - '0');
+                    j = j + 1;
+                    w = w + 1;
+                }
+                tvx86_trace = v;
+                return 0;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // The entry table, once per compile.
 fn tvx86_init() -> u64 {
     if tvx86_ready != 0 {
         return 0;
     }
     tvx86_ready = 1;
+    tvx86_read_env();
     tvx86_mono = 1;
     let i = 0;
     let last = 0;
@@ -1471,6 +1521,37 @@ fn tvx86_cond(cc: u64) -> u64 {
     return TVX86_NOP;
 }
 
+// ---- obligations: predicates the path must make false by its end ----
+
+const TVX86_NOB = 256;
+var tvx86_ob: [u64; TVX86_NOB];
+var tvx86_nob: u64;
+const TVX86_R_OBLIG = 16;     // a shift count the path never bounded by 63
+
+fn tvx86_oblige(p: u64) -> u64 {
+    let n = tvx86_nob;
+    if n >= TVX86_NOB {
+        return tvx86_skip(TVX86_R_FULL);
+    }
+    tvx86_ob[n] = p;
+    tvx86_nob = n + 1;
+    return 0;
+}
+
+// After both sides ran a path: 0 when every obligation the x86 side left
+// is false on it, else TVX86_R_OBLIG (the x86 code is not shown to
+// compute what the source does on this path).
+fn tvx86_post() -> u64 {
+    let i = 0;
+    while i < tvx86_nob && i < TVX86_NOB fuel TVX86_NOB {
+        if tvp_known(tvx86_ob[i]) != 0 {
+            return TVX86_R_OBLIG;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // ---- instructions ----
 
 // An ALU op (add or adc sbb and sub xor cmp test) of the decoded
@@ -1621,12 +1702,21 @@ fn tvx86_shift_ex() -> u64 {
             if sz != 8 {
                 return tvx86_skip(TVX86_R_NARROW);
             }
-            // x86 masks the count to 6 bits: one case for a count the
-            // mask leaves alone
-            if tvp_decide(tvt_ult(tvt_k(63), c)) != 0 {
+            // x86 masks the count to 6 bits. tl0c leaves out the count
+            // check only where the checker proved count <= 63, which the
+            // source side assumes or decides: rather than fork here
+            // (before the source could assume it), take the count as it
+            // is and leave an obligation, count <= 63, that the path must
+            // establish by its end (tvx86_post).
+            let big = tvt_ult(tvt_k(63), c);
+            let kn = tvp_known(big);
+            if kn == 1 {
                 cnt = tvt_and(c, tvt_k(63));
             } else {
                 cnt = c;
+                if kn == 2 {
+                    tvx86_oblige(big);
+                }
             }
             undef = 1;
         }
@@ -2041,6 +2131,18 @@ fn tvx86_run(i: u64) -> u64 {
     }
     tvx86_lim = b;
     tvx86_gen = wadd(tvx86_gen, 1);
+    tvx86_nob = 0;
+    tvx86_tron = 0;
+    if tvx86_trace != 0 && tvx86_trace == i + 1 {
+        tvx86_tron = 1;
+        put('x');
+        put('8');
+        put('6');
+        put(' ');
+        tvx86_put_sym(fl_sym[i]);
+        put('
+');
+    }
     let np = tvc_fn_np(i);
     tvx86_np = np;
     // the entry state: arguments 1..3 in rax, rcx, rdx (the last in rax),
@@ -2089,6 +2191,29 @@ fn tvx86_run(i: u64) -> u64 {
         tvx86_next = pc + l;
         tvx86_ninsn = wadd(tvx86_ninsn, 1);
         tvx86_step(pc, a, b);
+        if tvx86_tron != 0 {
+            put(' ');
+            put(' ');
+            tvx86_put_hex(wsub(pc, a), 4);
+            put(':');
+            put(' ');
+            tvx86_put_bytes(pc, l, b);
+            put(' ');
+            put('r');
+            put('a');
+            put('x');
+            put('=');
+            put_num(tvx86_r[0]);
+            put(' ');
+            put('c');
+            put('f');
+            put('=');
+            put_num(tvx86_fcfk);
+            put('/');
+            put_num(tvx86_fk);
+            put('
+');
+        }
         pc = tvx86_next;
     }
     if tvc_done(TVC_X86) {
