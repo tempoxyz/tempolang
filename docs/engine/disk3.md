@@ -58,7 +58,10 @@ V2 datadir tool imports for disk3 too.
   version carries a wipe (`v3t_nwipe`).
 - **Seal** keeps the open slot; **drop** unlinks a slot's versions and its descendants'; **commit**
   (`v3t_commit1`, a child of the head) collapses its versions into the committed values, re-parents its
-  children to the head and drops every other subtree of the head.
+  children to the head and drops every other subtree of the head. Slot versions are collapsed, unlinked
+  and freed in one walk, the next version's entry asked for ahead and an account's storage mark written
+  once per run of its slots (TL_D3_CFUSE=0: the two walks before; xe over disk3 on the bench box, 150k
+  offered at 10 GiB, N=3: `d3s_commit1` 0.38 -> 0.20 us/tx on L).
 - **Eviction**: CLOCK over clean entries only (no version; an account no slot entry names), between
   blocks, down to TL_V3_RT_MIB (default 8192 MiB, or under a memory cgroup a sixth of its memory.max
   when less, at least 1024: 4096 at MEM_CAP=24G, read at open from /proc/self/cgroup, node/state_disk3.tl
@@ -755,6 +758,13 @@ ring, 40 blocks of 2,000 marks, N=3 interleaved, populate on in both): execution
 per mark; ring and seen misses answered on the hot path 80,000 -> 6,000 (the first blocks, before the
 first window), 79,024 of each inserted between blocks.
 
+**TL_D3HF_KEEP=1** (off by default): an adoption sets the referenced bit of each window entry it finds or
+inserts (`v3t_sref`), and the window counts as resident across evictions and syncs until the slot hand
+has moved half the slab's high-water mark since (CLOCK drops an entry only a lap after its bit was set;
+`v3t_stat` 12 and 13), so an adoption after an eviction probes only what is new. A wrong guess only sends
+a miss to the store. Neutral at 10 GiB, where nothing is evicted (bench box, N=3: `d3hf_step` 0.37 us/tx
+on L either way, 94% of each adoption's indices already skipped); not yet measured at 75 GiB.
+
 **Adoptions skip what the last one left resident, and warm the rest** (d3probe, 2026-11-28). A window is
 three times the last block's advance plus 1,024 indices, so each index was adopted about three times, and
 every adoption probed both its slots again (a hit: two dependent misses; the feeder's inserts were 4.2% of
@@ -956,11 +966,44 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   ~16% more admitted, a1b957b5 survives with 49.2k cold / 46.5k warm). Tests: tests/node/state_disk3/run.sh
   runs the stager with merges every block at TL_D3X_WARM=1, 2 and 0, alike, each warmer printing its line
   "state_disk3: merge read-ahead pages P batches B ms T skip S naps N".
+- **The ring resident** (TL_D3X_RING=N MiB, 64..1024, default 512; 0: given back as above): the ring
+  wraps at N MiB of its mapping, populated whole at the open before anything forks and never given back,
+  so `d3x_reclaim` does nothing and entry writes fault no page; N MiB of shared memory stay resident. Bench
+  box (xe over disk3, 150k offered, bloat10gf, N=3 interleaved, this lane's knobs against none):
+  `d3x_build` 1.01 -> 0.20 us/tx on L, `d3x_reclaim` 0.24 -> 0.
+- **The shared index** (TL_V2_SHX, default 1; store/v2.tl `v2sx_*`): a view advance to a new generation
+  reloaded both page indexes on the validator's thread (`v2_rd_load`: every chunk page read, checked and
+  copied, ~30 ms a generation at 10 GiB). The stager loads the same chunks at its adoption and copies its
+  directory and chunk buffers into one of three banks of shared memory mapped before its fork
+  (`d3x_sx_pub` after `v2_finalize_given` and `d3x_r3_settle`); a reader moving to that generation
+  points `v2x_dir` and `v2x_cb` at the bank (`v2sx_install`) after checking every directory record (both
+  keys, page id, checksum) against the meta chain it parsed itself, and a generation with no bank loads
+  as before. A bank is rewritten only when its generation is below every pinned reader slot's but r3's
+  workers' (`d3x_sx_min`; those the stager forks read through its own index, those forked at the open
+  predate the banks): a reader pins a generation before it installs its bank, a forked child inherits
+  its parent's pointers with a slot pinned at that generation or older, pins only grow, and a bank is
+  written whole before its state word names it, so no process reads a bank being rewritten. An advance
+  an adoption asks for (`d3x_pre`, `d3x_tick`, `sd2r_begin`) waits up to 250 ms for the stager to have
+  handled the newest generation (`v2sx_view_ready`), so it takes the bank. Memory: three banks of the
+  index's size (~80 MB each at 10 GiB). Bench box (xe over disk3, 150k offered, bloat10gf, the same
+  binary with TL_V2_SHX=0 and 1, N=1 and N=2): `d3x_pre` 0.68 -> 0.53 and 0.46 us/tx on L, the indexes'
+  share of `v2_rd_load` 1.07 s -> 0.61-0.64 s a minute, with 12 of ~31 generations taken from a bank:
+  the split mempool process (TL_D3R_LAG=1) keeps its slot's pin generations behind the validator's, so
+  every bank is soon at or above it and the stager skips the rest (sxskip). Beside the index a view
+  advance pays the meta chain's parse (~28 ms at 10 GiB) and the layers' union and pins (~35 ms): see
+  the memory line's ldm_us and view_us.
 - **Memory line**: every TL_D3_MEM idle passes between blocks (default 64; 0 none) "state_disk3 mem:
   r3 MiB s max m table MiB t budget MiB b ring MiB r freed MiB f pinned p skipped k": r3's workers'
   trie nodes in use (r3_wstat 7, 128 bytes a unit) summed and the largest worker's, the record table's
   entries and its budget, the stager ring's bytes not taken yet, and given back so far, the entries the
-  latest eviction pass walked past pinned (v3t_stat 12 and 13) and the idle passes skipped (14).
+  latest eviction pass walked past pinned (v3t_stat 12 and 13) and the idle passes skipped (14). Then "state_disk3 L: commits= pre_us=
+  build_us= reclaim_us= c1_us= hf_us= x_us= commit_us= views= view_us= sxi= sxf= sxb= ld0_us= ldm_us= ldi_us=
+  sxpub= sxskip= hfb= hfk= hfr=": the validator's us so far in `d3x_pre`, `d3x_build`, `d3x_reclaim`,
+  `d3s_commit1`, `d3hf_step` and `d3_commit_to` (its idle included), its view advances and their us,
+  the shared index's installs, loads without a bank and banks refused, `v2_rd_load`'s us in its reset,
+  meta chain and indexes, the banks published and generations skipped, and the feeder's buffers adopted,
+  indices skipped as resident and entries inserted: divided by a load's included transactions, each
+  stage's us/tx on L.
 - Counters: the line "stx built= kpub= fpub= cut= drains= advances= waits= bytes= stms= rec= taken=
   xrest= xcat= unreaped= punched= padv= views= viewus= radv= radvus=" after r3's (`d3s_report`):
   padv the views moved at a block's begin (`d3x_pre`), views and viewus every view advance and the us
