@@ -477,7 +477,7 @@ show)
     elif [ "$(mv_ root_inline)" = 1 ]; then lab=INLINE
     elif [ $rok = 0 ]; then lab=TL_ONLY; fi
     printf ' tps=%s' "${lab:+$lab:}$v"
-    for m in block_p50_ms block_p99_ms blocks verify_n rust_import_ok rust_blocks rust_first_bad import_ok import_first_bad import_self import_chain_ok fw_private_dirty_max_kb gate_mhz; do
+    for m in block_p50_ms block_p99_ms blocks cpu_us_tx cpu_cores verify_n rust_import_ok rust_blocks rust_first_bad import_ok import_first_bad import_self import_chain_ok fw_private_dirty_max_kb gate_mhz; do
       printf ' %s=%s' $m "$(mv_ $m)"
     done
     [ "$(mv_ valid)" != 0 ] || printf ' INVALID(clock)'
