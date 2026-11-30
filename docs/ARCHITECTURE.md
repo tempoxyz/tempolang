@@ -1902,6 +1902,12 @@ Crypto lane ratchet: trusted <= 133 functions and src-tl/crypto <= 2575 function
 
 Ratchet: legacy files <= 0 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
+Speed-gate ratchet: xe/ functions with @insns or @cost >= 276 (src-tl/xe/*.tl:
+functions whose instruction count tl0c bounds on every build, lane 1's
+tl0c/cost.tl, so a change that grows one past its budget does not compile;
+docs/TYPES_LEDGER.md, "proofs to speed"; set when the leader's per-transaction
+helpers, xe_tx1 and xe_batch were budgeted).
+
 Determinism ratchet: deterministic >= 24021 function lines (tl0c/det.tl:
 functions of `@deterministic` files and functions; docs/HILLCLIMB.md,
 "Implemented: determinism"; set when consensus/, proto/, net/ but
