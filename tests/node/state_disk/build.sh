@@ -90,9 +90,13 @@ fn d_pipe_stat() -> u64 {
 }
 EOF
   # the canaries tests/node/state_disk3 runs (TL_D3_R3_CANARY, TL_D3_R3_PCAN,
-  # TL_V3_PF=9): src-tl/tests/d3_canary.tl in place of the node's no-op seam
-  SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |; s| $S/node/state_disk3_canary_none.tl | $S/tests/d3_canary.tl |")
+  # TL_V3_PF=9, TL_D3P_CANARY, TL_D3C_CAN, TL_D3W_CAN, TL_D3X_PCAN,
+  # TL_D3S_XCAN, TL_D3H_HKCAN, TL_D3H_CHECK=2, TL_D3H_FEED=9; with D3_XE=1
+  # TL_D3E_CAN): src-tl/tests/d3_canary.tl (and d3xe_canary.tl) in place of
+  # the node's no-op seams
+  SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |; s| $S/node/state_disk3_canary_none.tl | $S/tests/d3_canary.tl |; s| $S/node/state_disk3_xe_canary_none.tl | $S/tests/d3xe_canary.tl |")
   case " $SF " in *" $S/tests/d3_canary.tl "*) ;; *) echo "state_disk/build.sh: no node/state_disk3_canary_none.tl in sources.sh's disk3 list" >&2; exit 1;; esac
+  if [ "${D3_XE:-}" = 1 ]; then case " $SF " in *" $S/tests/d3xe_canary.tl "*) ;; *) echo "state_disk/build.sh: no node/state_disk3_xe_canary_none.tl in sources.sh's D3_XE=1 list" >&2; exit 1;; esac; fi
   # (the JIT keccak for r3, the roots of TL_D3_R3=1)
   # the front: node/state_api.tl's forwarders, and with TL_V3_PF=1 a
   # prefetch before every block of keys the workload reads

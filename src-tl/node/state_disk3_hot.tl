@@ -129,7 +129,7 @@ var d3h_w: [u8; 32];
 var d3h_v: [u8; 32];
 var d3h_hkv: u64;                   // 1: d3h_hk is keccak of d3h_raw2, the slot d3h_answer was last asked
 var d3h_raw2: [u8; 32];
-var d3h_check: u64;                 // 1 (tests, TL_D3H_CHECK=1): every answer read from the store too; a difference halts (75); 2 also the canary (d3h_noted)
+var d3h_check: u64;                 // 1 (tests, TL_D3H_CHECK=1): every answer read from the store too; a difference halts (75); 2 in the test builds also a canary (tests/d3_canary.tl d3t_h_noted)
 var d3h_cmp: [u8; 32];
 var d3h_m7: [u8; 48] = "state_disk3: nonce answer differs, path ";
 
@@ -633,10 +633,10 @@ var d3h_mrh: [u8; 48] = "state_disk3: ring hint differs ";
 
 // 1 when slot32 is the seen slot the handler noted at its entry
 // (node/handler.tl hd_seen_note; zero entries never match), else 0. The
-// canary (TL_D3H_CHECK=2, tests/node/state_disk3) takes every slot as
-// noted, which the check must catch.
+// test builds' canary (tests/d3_canary.tl d3t_h_noted) takes every slot
+// as noted, which the check must catch.
 @span(slot32, 32) fn d3h_noted(slot32: u64) -> u64 {
-    if d3h_check == 2 {
+    if d3t_h_noted() == 1 {
         return 1;
     }
     if v3t_zero(slot32) == 1 {
@@ -648,14 +648,11 @@ var d3h_mrh: [u8; 48] = "state_disk3: ring hint differs ";
 
 // Check mode (TL_D3H_CHECK): a hinted hashed key (d3h_answer1) is
 // st_keccak256 of the slot's bytes, else halts (75). The canary
-// (TL_D3H_HKCAN=1, tests/node/state_disk3) corrupts each first, which the
+// (the test builds', tests/d3_canary.tl d3t_h_hk) corrupts each first, which the
 // check must catch.
-var d3h_hkcan: u64;
 var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
 @span(slot32, 32, hk, 32) fn d3h_hk_chk(slot32: u64, hk: u64) -> u64 {
-    if d3h_hkcan == 1 {
-        store8(hk, load8(hk) ^ 1);
-    }
+    d3t_h_hk(hk);
     let x = bufaddr(d3h_cmp);
     st_keccak256(slot32, 32, x);
     return d3h_same(x, hk, bufaddr(d3h_mhk), 0);
@@ -1070,8 +1067,8 @@ fn d3h_commit(x: u64) -> u64 {
 // syncs; its h is stored with the hashes it computed from it and compared
 // with the table's at insertion, so a torn or old read only skips a seen
 // entry. TL_D3H_CHECK=1 recomputes every hash and reads every value from
-// the store too (75 on a difference). TL_D3H_FEED=0: no feeder; 9: the
-// canary, every 7th ring index's hashed key off by a bit.
+// the store too (75 on a difference). TL_D3H_FEED=0: no feeder; 9 in the
+// test builds: the canary (tests/d3_canary.tl d3t_h_feed).
 const D3HF_N = 65536;               // ring indices one request covers at most
 const D3HF_TE = 192;                // 0 i + 1 | 32 ring raw | 64 its keccak | 96 h | 128 seen raw | 160 its keccak
 const D3HF_BB = 12582912;           // a buffer: D3HF_N * D3HF_TE
@@ -1080,7 +1077,7 @@ const D3HF_M = 25169920;            // a 4096-byte header and two buffers
 // 24 stop (node) | 64 the last request done (feeder)
 
 var d3hf_mem: u64;
-var d3hf_on: u64;                   // the node uses the feeder unless 0 (TL_D3H_FEED, default 1; 9 the canary)
+var d3hf_on: u64;                   // the node uses the feeder unless 0 (TL_D3H_FEED, default 1; 9 in the test builds also a canary, tests/d3_canary.tl d3t_h_feed)
 var d3hf_seq: u64;                  // the node's last request
 var d3hf_p: u64;                    // its first index and count
 var d3hf_n: u64;
@@ -1156,10 +1153,8 @@ fn d3hf_fill(b: u64, p: u64, n: u64) -> u64 {
         let rr = mpt_sl(t, D3HF_TE, 32, 32);
         d3h_rslot(i, rr);
         st_keccak256(rr, 32, mpt_sl(t, D3HF_TE, 64, 32));
-        if d3hf_on == 9 && (i % 7) == 3 {
-            // the canary (TL_D3H_FEED=9): a hashed key off by a bit
-            pf_w8(t, D3HF_TE, 64, pf_r8(t, D3HF_TE, 64) ^ 1);
-        }
+        // the test builds' canary: a hashed key off by a bit
+        d3t_h_feed(t, i);
         let h = mpt_sl(t, D3HF_TE, 96, 32);
         v3t_cp32(h, 32, 0, d3h_rv(i), 32, 0);
         if v3t_zero(h) == 1 {

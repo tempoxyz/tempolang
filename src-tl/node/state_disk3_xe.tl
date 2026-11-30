@@ -119,10 +119,10 @@ var d3e_z: [u8; 32];
 var d3e_cput: [u64; 524288];       // the stager: codes it put (by the code cache's entry)
 var d3e_sdel: [u64; 4096];         // the stager: kids a range destroyed
 var d3e_sdn: u64;
-var d3e_canary: u64;               // TL_D3E_CAN: 1 the stager stages a slot from the next kid's key; 2 xc_undo leaves r3's streamed mark at its range; 3 a forked reader trusts an xe-owned entry; 4 xc_undo of a range no pending block holds (a rejected block) streams none of its old values; 5 d3_fv_take inserts a reader's answer without the epoch rule; 6 (tests/d3xe_seam.tl) a committed block's kid freed in the block before; 7 an r3 restart streams none of the pending blocks below r3's position
+// The seam's canaries live in the test builds only (tests/d3xe_canary.tl
+// d3t_e_*; node/state_disk3_xe_canary_none.tl here).
 var d3e_evall: u64;                // TL_D3E_EVALL=1 (tests): d3_xe_idle evicts every entry eviction may drop
 var d3e_k_evall: [u8; 16] = "TL_D3E_EVALL=";
-var d3e_k_can: [u8; 16] = "TL_D3E_CAN=";
 // counters
 var d3e_n_fill: u64;
 var d3e_n_filled: u64;
@@ -181,7 +181,7 @@ fn d3_xe_attach() -> u64 {
     }
     d3e_xa = mpt_block(D3E_XA, 1);
     st_keccak256(bufaddr(d3e_z), 0, bufaddr(d3e_kempty));
-    d3e_canary = d3s_env(bufaddr(d3e_k_can), 11, d3_env_read(), 0);
+    d3t_e_env();
     d3e_evall = d3s_env(bufaddr(d3e_k_evall), 13, d3_env_read(), 0);
     d3e_fvchk = d3s_env(bufaddr(d3e_k_fvchk), 13, d3_env_read(), 0);
     d3e_ready = 1;
@@ -495,23 +495,10 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
         if v3t_rdheld() == 0 {
             return d3_nord();
         }
-        if d3e_canary == 3 {
-            // canary 3: a forked reader trusts a resident entry's value,
-            // xe-owned or not (an xe-owned entry is stale)
-            if acct == 1 {
-                let e3 = v3t_afind(xk_addr(kid));
-                if e3 != 0 {
-                    let b3 = bufaddr(d3e_b);
-                    v3t_aget(e3, b3);
-                    rlp_copy_from(q, D3E_FE, 0, b3, 112, 0, 112);
-                    return 0;
-                }
-            } else {
-                let s3 = v3t_sfind(xk_addr(kid), xk_slot(kid));
-                if s3 != 0 {
-                    return v3t_sget(s3, mpt_sl(q, D3E_FE, 0, 32));
-                }
-            }
+        // the test builds' canary: a resident entry trusted (its answer + 1)
+        let c3 = d3t_e_read(kid, q, acct);
+        if c3 != 0 {
+            return wsub(c3, 1);
         }
         if acct == 1 {
             return d3r_cacct(xk_addr(kid), mpt_sl(q, D3E_FE, 0, 128));
@@ -791,9 +778,7 @@ fn d3e_of_range(off: Off) -> u64 {
     // rooted and rejected)
     let x = d3e_of_range(off);
     let j = n;
-    if d3e_canary == 4 && x == D3E_NONE {
-        j = 0;
-    }
+    j = d3t_e_undo(j, x);
     let g = 0;
     while j > 0 && g < D3E_WMAX fuel D3E_WMAX {
         let i = j - 1;
@@ -842,13 +827,8 @@ fn d3e_of_range(off: Off) -> u64 {
     // there is re-applied with nothing streamed)
     d3e_r3hw = 0;
     d3e_r3part = 0;
-    if d3e_canary == 2 {
-        // the first version's bug: the undone range's start left as the
-        // mark of a block streamed in part
-        d3e_r3part = 1;
-        d3e_r3lo = off;
-        d3e_r3hw = off;
-    }
+    // the test builds' canary: the range's start left as a part mark
+    d3t_e_mark(off);
     return IfRes.Ok;
 }
 
@@ -1366,7 +1346,7 @@ fn d3e_xcatch(p: R3Prod, off: Off, n: Len) -> u64 {
 // the entries, or D3E_NONE when their parents do not lead to the head or a
 // range is wider than the ring (the caller fails on it).
 fn d3e_xpath(p: R3Prod) -> u64 {
-    if d3e_on != 1 || d3e_r3pos >= D3E_OV || d3e_canary == 7 {
+    if d3e_on != 1 || d3e_r3pos >= D3E_OV || d3t_e_xpath() == 1 {
         return 0;
     }
     let k = 0;
@@ -1519,7 +1499,7 @@ fn d3_fv_open() -> u64 {
 // answer, slot 1 a slot's) is the key's committed value now, the key not
 // being resident (see above).
 fn d3e_fv_ok(ev: u64, slot: u64) -> u64 {
-    if d3e_canary == 5 {
+    if d3t_e_fv() == 1 {
         return 1;
     }
     let need = v3t_epoch;
@@ -1859,10 +1839,8 @@ fn d3e_stx_stage(off: Off, n: Len, num: BlockNum) -> u64 {
         let j = wadd(off, k2);
         if xw_kind(j) == XsKind.Slot {
             let sk = xw_kid(j);
-            if d3e_canary == 1 && (k2 % 5) == 0 && wadd(sk, 1) < xs_kcap {
-                // the canary: a key reused before the block was finalized
-                sk = wadd(sk, 1);
-            }
+            // the test builds' canary: the next kid's key
+            sk = d3t_e_sk(sk, k2);
             let rc3 = v2_put_slot_hh(xk_addr(sk), xk_hown(sk), xk_slot(sk), xk_hslot(sk), xw_val(j));
             if rc3 != 0 {
                 return rc3;

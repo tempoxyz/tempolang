@@ -346,7 +346,7 @@ fn dz_redo(x: u64) -> u64 {
 }
 
 @span(d32, 32) fn dz_commit(d32: u64) -> u64 {
-    if d3e_canary == 6 {
+    if d3t_ecan == 6 {
         dz_can6(d32);
     }
     return d3_commit(d32);
