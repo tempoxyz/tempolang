@@ -795,6 +795,8 @@ const GV_PASSES = 22;
         }
         data_size = end;
     }
+    // TL_COV: the coverage map (san.tl)
+    ts_cov_layout();
     return 0;
 }
 
@@ -818,7 +820,12 @@ const GV_PASSES = 22;
     if sz <= GV_SMALL && end > GV_SMALL_OFF {
         t0_lim(24);
     }
-    data_size = end;
+    // TL_ASAN: a poisoned redzone after each global (san.tl)
+    let ez = end + ts_grz();
+    if ez > T0_MAX_DATA {
+        t0_fail(25);
+    }
+    data_size = ez;
     t0_at_line = 0;
     if init != 0 {
         // init is a string token's index + 1.

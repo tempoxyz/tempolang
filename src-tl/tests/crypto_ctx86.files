@@ -8,6 +8,7 @@ tl0c/parse.tl
 x86dec.tl
 tl0c/target_zen4.tl
 tl0c/gen.tl
+tl0c/san.tl
 tl0c/safety.tl
 tl0c/intrinsics.tl
 tl0c/region.tl

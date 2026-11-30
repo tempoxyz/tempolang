@@ -2743,6 +2743,10 @@ const T0_AM_LIM = 0x7fff0000;
 // by t0_am_xend), is of the form above (t0_am_b, t0_am_i, t0_am_s,
 // t0_am_x, t0_am_xt, t0_am_c, t0_am_e).
 @total fn t0_am_at(t: u64, end: u64) -> u64 {
+    if t0_asan {
+        // TL_ASAN: each raw access has its address in rax to check
+        return 0;
+    }
     let n = 0;
     let d1 = 0;
     let s1 = 0;
@@ -4094,6 +4098,9 @@ var t0_nc: u64;
 @total fn t0_ad_take() -> u64 {
     let al = asm_len;
     t0_ad_r = 0;
+    if t0_asan {
+        return 0;
+    }
     if asm_bound_at == al + 1 {
         return 0;
     }
@@ -5400,7 +5407,7 @@ var r3_u: u64;
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
-    if (s == S_LOAD64 || s == S_LOAD8) && fn_def[s] == 0 && gen_local(s) == 0 {
+    if (s == S_LOAD64 || s == S_LOAD8) && fn_def[s] == 0 && gen_local(s) == 0 && t0_asan == 0 {
         if tok_kind[t + 1] != TK_P || tok_val[t + 1] != P_LP {
             return 0;
         }
@@ -7824,6 +7831,11 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
     if o0 > 0x7fffff00 {
         fail_at(1, 0);
     }
+    // TL_ASAN: both ranges checked (san.tl; o0 is 0 there)
+    ts_chk(b0, w, n == S_VCOPY || n == S_VZERO);
+    if two {
+        ts_chk(b1, w, 0);
+    }
     let c = TZ_WIDE_BYTES;
     let l = 1;
     if w < TZ_WIDE_BYTES {
@@ -8192,6 +8204,7 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
             asm_call(l_mmap);
         } else if n == S_LOAD64 {
             let dv = t0_ad_take();
+            ts_chk(0, 8, 0);
             let at = asm_len;
             if dv != 0 {
                 let ab = 0;
@@ -8211,6 +8224,7 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
         } else if n == S_LOAD32 {
             // mov eax, [rax] (zero-extends)
             let dv = t0_ad_take();
+            ts_chk(0, 4, 0);
             if dv != 0 {
                 t0_ad_emit(4, dv - 1);
             } else {
@@ -8255,6 +8269,7 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
             asm_mov_imm(RAX, 0);
         } else {
             let dv = t0_ad_take();
+            ts_chk(0, 1, 0);
             let at = asm_len;
             if dv != 0 {
                 let ab = 0;
@@ -8324,6 +8339,7 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
             }
         } else if n == S_STORE64_NT {
             // movnti [rax], rcx; mov rax, rcx
+            ts_chk(0, 8, 1);
             if sdisp != 0 {
                 t0_ad_emit(6, sdisp - 1);
             } else {
@@ -8341,6 +8357,7 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
                 asm_b2(0xea, 0x20);
                 asm_jcc(CC_NE, t0_g_trap);
             }
+            ts_chk(0, 4, 1);
             if sdisp != 0 {
                 t0_ad_emit(5, sdisp - 1);
             } else {
@@ -8350,6 +8367,7 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
             t0_sv_end = asm_len;
         } else if n == S_STORE64 {
             // mov [rax], rcx; mov rax, rcx (xchg rax, rcx is 3 uops)
+            ts_chk(0, 8, 1);
             if sdisp != 0 {
                 t0_ad_emit(2, sdisp - 1);
             } else {
@@ -8365,6 +8383,7 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
                 asm_u32(255);
                 asm_jcc(ASM_CC_A, t0_g_trap);
             }
+            ts_chk(0, 1, 1);
             if sdisp != 0 {
                 t0_ad_emit(3, sdisp - 1);
             } else {
@@ -8836,6 +8855,7 @@ var t0_kf_at: u64;    // the rest of its condition (after &&)
     let s0 = bm_n;
     t0_cond_marks(c0, c1);
     let s1 = bm_n;
+    ts_site();
     gen_block(dep - 1);
     let ex = t0_exit;
     t0_bm_join(s0, s1);
@@ -8846,15 +8866,20 @@ var t0_kf_at: u64;    // the rest of its condition (after &&)
         // past the else (with no else, or a then block that always
         // exits, nothing follows to jump over)
         asm_jmp(end);
+    } else if ex == 0 && t0_cov && t0_ct_fn() == 0 {
+        // coverage: the if's false edge gets a counter of its own, so the
+        // then block jumps past it (san.tl)
+        asm_jmp(end);
     }
     asm_bind(f);
     ic_ev(IC_ARM, 0);
+    ts_site();
     // a join (with no jump before it, the then block's last code is right
     // before it): no peephole looks back past it
     t0_cc_end = 0;
     t0_ub_end = 0;
     t0_ea_end = 0;
-    if mh && ex && tk_is_kw(S_ELSE) == 0 {
+    if mh && ex && tk_is_kw(S_ELSE) == 0 && t0_cov == 0 {
         let wa = t0_mw_next(c0, tp);
         if wa != 0 {
             t0_mw_at = asm_len;
@@ -9108,6 +9133,7 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     if ct == 0 {
         ic_ev(IC_LOOP, c0);
     }
+    ts_site();
     if counted == 0 {
         t0_loc_fuel(fd);
     }
@@ -9153,6 +9179,7 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     ic_ev(IC_POOL, 0);
     rc_loop_close(lt0);
     asm_bind(end);
+    ts_site();
     bm_n = s0;
     t0_exit = 0;
     let ns = n_slots;
@@ -9794,6 +9821,8 @@ fn gen_func(i: u64) -> u64 {
     let a_len = asm_len;
     let a_labels = asm_n_labels;
     let a_fix = asm_n_fixups;
+    // each pass numbers the function's coverage counters alike (san.tl)
+    let cm = ts_mark();
     rc_mode = 1;
     rc_t = 1;
     rc_nlp = 0;
@@ -9808,6 +9837,7 @@ fn gen_func(i: u64) -> u64 {
     t0_leaf = 0;
     t0_ilx = 0;
     t0_ilh = 0;
+    ts_reset(cm);
     gen_func_body(i);
     let slots = max_slots;
     t0_leaf = t0_ncall == 0;
@@ -9840,6 +9870,7 @@ fn gen_func(i: u64) -> u64 {
         rc_lr = 1;
         rc_t = 1;
         ic_fn(i, 1);
+        ts_reset(cm);
         gen_func_body(i);
         ic_fn(i, 0);
         if max_slots != slots {
@@ -9869,6 +9900,7 @@ fn gen_func(i: u64) -> u64 {
         // ic_fn starts the function's cost events again here: the dropped
         // attempt's events fall outside its range
         ic_fn(i, 1);
+        ts_reset(cm);
         gen_func_body(i);
         ic_fn(i, 0);
         if max_slots != slots {
@@ -10029,6 +10061,7 @@ fn gen_func_body(i: u64) -> u64 {
     g_ret = asm_label();
     let frame_at = asm_prologue();
     t0_depth_guard();
+    ts_site();
     n_loc = 0;
     il_lb = 0;
     il_lvl = 0;
@@ -10138,6 +10171,10 @@ fn gen_func_body(i: u64) -> u64 {
     tp = bt;
     // unique spans' kept loads (tl0c/modes.tl): their hidden locals first
     md_cse_begin(i);
+    if t0_asan {
+        // every raw load goes through its own check (san.tl)
+        md_cse_n = 0;
+    }
     gen_block(T0_DEPTH256);
     md_cse_n = 0;
     asm_mov_imm(RAX, 0);
@@ -10286,6 +10323,9 @@ fn gen_program() -> u64 {
     l_arena = asm_label();
     l_mmap = asm_label();
     l_argv = asm_label();
+    ts_l_chk = asm_label();
+    ts_l_fast = asm_label();
+    ts_l_arena = asm_label();
     // TL_TEXT_PAD: NOPs at the entry point, before _start's code, so the
     // whole program moves by that many bytes (they run once).
     t0_pad(t0_lay_get(T0_LAY_PAD, 0));
@@ -10309,6 +10349,8 @@ fn gen_program() -> u64 {
         asm_u32(28);
         asm_syscall();
     }
+    // TL_ASAN: the shadow and the globals' redzones (san.tl)
+    ts_start();
     if cy_used {
         // The carry register starts at 0: xor r11d, r11d.
         asm_b3(0x45, 0x31, 0xdb);
@@ -10317,9 +10359,23 @@ fn gen_program() -> u64 {
     t0_cpu_l = asm_label();
     asm_call(t0_cpu_l);         // the AVX2 check, or a lone ret
     asm_start(fn_label[S_MAIN], t0_g_trap);
+    // TL_ASAN: arena_alloc's calls go to its wrapper, which calls the
+    // real one at a label of its own (san.tl)
+    let raw = 0;
+    if t0_asan && rt_used {
+        let w = ts_l_arena;
+        ts_l_arena = l_arena;
+        l_arena = w;
+        raw = w;
+    }
     if rt_used {
         gen_runtime();
     }
+    ts_runtime(raw);
+    if raw != 0 {
+        l_arena = ts_l_arena;
+    }
+    ts_cov_init();
     il_scan();
     t0_depth_free();
     let i = 0;

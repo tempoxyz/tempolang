@@ -3112,6 +3112,9 @@ fn tlc_lay_val(n: u64, l: u64) -> u64 {
 // is TL_ALIGN_FN=, TL_ALIGN_LOOP=, TL_TEXT_PAD= or TL_COLD= its value is set (exit 2
 // when gen does not take it) and 1, else 0.
 fn tlc_lay_entry(n: u64) -> u64 {
+    if tlc_san_entry(n) {
+        return 1;
+    }
     let k = T0_LAY_N;
     let l = 0;
     if tlc_lay_pre(n, 0, 12) {
@@ -3134,6 +3137,39 @@ fn tlc_lay_entry(n: u64) -> u64 {
     if v == U64_ALL || t0_lay_set(k, v) == 0 {
         write(2, tlc_lay_m, 0, 115);
         rt_fatal(2);
+    }
+    return 1;
+}
+
+// TL_COV=1 and TL_ASAN=1 (tl0c/san.tl): coverage counters and ASan checks
+// in the ELF, for fuzzing.
+var tlc_san_s: [u8; 24] = "TL_COV=1\0TL_ASAN=1\0";
+fn tlc_san_entry(n: u64) -> u64 {
+    if n == 8 && tlc_san_pre(0, 8) {
+        ts_set(1, 0);
+        return 1;
+    }
+    if n == 9 && tlc_san_pre(9, 9) {
+        ts_set(0, 1);
+        return 1;
+    }
+    if n == 9 && tlc_san_pre(9, 8) && tlc_env_e[8] == '2' {
+        ts_set(0, 2);
+        return 1;
+    }
+    return 0;
+}
+
+fn tlc_san_pre(o: u64, l: u64) -> u64 {
+    if l > 16 || o > 16 {
+        return 0;
+    }
+    let i = 0;
+    while i < l fuel 16 {
+        if tlc_env_e[i] != tlc_san_s[o + i] {
+            return 0;
+        }
+        i = i + 1;
     }
     return 1;
 }

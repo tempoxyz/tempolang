@@ -1,0 +1,24 @@
+[package]
+name = "tl-fuzz"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "LibAFL coverage-guided fuzzer driver for tempolang (tl0) fuzz harnesses (src-tl/fuzz/fz_rt.tl)"
+
+# Its own workspace: nothing else in the repository depends on LibAFL.
+[workspace]
+
+[[bin]]
+name = "tl-fuzz"
+path = "src/main.rs"
+
+[dependencies]
+libafl = { version = "=0.16.1", features = ["tui_monitor"] }
+libafl_bolts = "=0.16.1"
+clap = { version = "4", features = ["derive"] }
+libc = "0.2"
+nix = { version = "0.31", features = ["signal"] }
+
+[profile.release]
+opt-level = 3
+debug = false
