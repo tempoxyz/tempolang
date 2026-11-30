@@ -247,6 +247,9 @@ fn dw_mul(a: u64, b: u64) -> u64 {
 // --- leaves: syscalls and calls into unchecked files (rlpx.tl's rt_alloc
 // allocates the rest) -----------------------------------------------------
 
+// The world seam of discovery's UDP and TCP sockets (tl0c/det.tl).
+world dpeers_net { net: dw_sys_recv, dw_sys_send, dw_sys_opt, dw_sys_socket, dw_sys_bind, dw_sys_listen, dw_sys_connect, dw_sys_soerr, dw_sys_accept, dw_sys_poll; }
+
 @trusted("recvfrom(2) of at most n bytes into buf, MSG_DONTWAIT") fn dw_sys_recv(fd: u64, buf: u64, n: u64) -> u64 {
     return syscall6(45, fd, buf, n, DW_DW, 0, 0);
 }
@@ -294,6 +297,10 @@ fn dw_mul(a: u64, b: u64) -> u64 {
 @total fn dw_write_key(fd: u64) -> u64 {
     return sys_write_all(fd, bufaddr(dw_kb), 64);
 }
+
+// The program's hooks into the node (the pool and its blocks): the host
+// seam (tl0c/det.tl), as node/val_glue.tl's voter hooks are.
+world dpeers_host { host: dw_have, dw_get, dw_tx, dw_live, dw_block; }
 
 @trusted("the program's hook node_dw_have: 1 when the pool holds hash h") fn dw_have(h: u64) -> u64 {
     return node_dw_have(h);
@@ -2514,3 +2521,5 @@ fn dw_poll(now: u64) -> u64 {
     return 0;
 }
 
+
+@deterministic;

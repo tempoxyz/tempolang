@@ -300,3 +300,5 @@ fn fi_passed(i: u64, head: u64, htime: u64) -> u64 {
     }
     return FI_INCOMPAT;
 }
+
+@deterministic;

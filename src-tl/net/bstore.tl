@@ -420,6 +420,9 @@ fn bs_prune() -> u64 {
 
 // --- file ------------------------------------------------------------------------
 
+// The world seam of the block store's file (tl0c/det.tl).
+world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_sys_trunc; }
+
 @span(dst, n) fn bs_pread(dst: u64, n: u64, off: u64) -> u64 {
     let k = 0;
     let it = 0;
@@ -742,6 +745,10 @@ var bs_wwaits: u64;        // producer: naps for room in the ring
 var bs_wsees: u64;         // producer: naps in bs_read for a record not yet written
 var bs_wts: [u8; 16];
 var bs_wst: [u8; 8];       // wait4's status (unused)
+
+// The forked writer's seams (tl0c/det.tl): its process, shared memory and
+// futex calls, its lock, and its naps and clock.
+world bstore_writer { spawn: bs_sysc, bs_shm, bs_fx; disk: bs_flock; clock: bs_nap, bs_clock; }
 
 // Scalar syscalls tl0c proves (docs/ARCHITECTURE.md, "Typed syscalls"):
 // fork 57, wait4 61 (status into bs_wst, no rusage), getpid 39, getppid
@@ -1115,3 +1122,5 @@ fn bs_wstat(i: u64) -> u64 {
     }
     return bs_wcr(BS_W_NS) / 1000000;
 }
+
+@deterministic;

@@ -15,6 +15,9 @@
 var jm_state: u64;
 var jm_fd: u64;
 var jm_env_path: [u8; 24] = "/proc/self/environ";
+// The world seam of the JIT map (tl0c/det.tl): the environment switch and
+// the perf map file.
+world jit { env: jm_env_read; disk: jm_open, jm_open_line, jm_write_line; }
 var jm_key: [u8; 16] = "TL_PERFMAP=";
 var jm_tmp: [u8; 16] = "/tmp/perf-";
 var jm_ext: [u8; 8] = ".map";

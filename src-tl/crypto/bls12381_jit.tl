@@ -2006,6 +2006,11 @@ fn bj_entry(n: u64, r: u64) -> u64 {
     return f;
 }
 
+// The world seam of the BLS JIT (tl0c/det.tl): the CPU's features, and the
+// dispatchers into generated code that are not @trusted (the generated
+// code is a function of its inputs; call2 hides it from the call graph).
+world bls_jit { env: bj_cpuid7_ebx; jit: g1_mul_x2_jac, ml_dbl, ml_add, g2_mul_absx_jac, h2c_mul_jac; }
+
 // bj_code's BJ_PAGE bytes become read+exec (prot 5) or read+write (3).
 @trusted("mprotect(2) of bj_code, the BJ_PAGE-byte page bj_init mapped with rt_mmap")
 fn bj_prot(prot: u64) -> u64 {

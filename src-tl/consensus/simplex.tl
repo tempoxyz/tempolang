@@ -2212,3 +2212,5 @@ fn sx_compact(i: u64, v0: u64) -> u64 {
     }
     return w;
 }
+
+@deterministic;

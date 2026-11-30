@@ -551,6 +551,9 @@ fn mc_put_trace() -> u64 {
     return 0;
 }
 
+// The world seam of the model-checking drivers' arguments (tl0c/det.tl).
+world mc_args { env: mc_arg; }
+
 // Decimal command-line argument i of a model-checking driver, dflt when
 // absent (read through sys.tl's sys_argv_raw); anything else (or an
 // overflow) halts.
@@ -576,3 +579,5 @@ fn mc_arg(i: u64, dflt: u64) -> u64 {
     }
     return v;
 }
+
+@deterministic;

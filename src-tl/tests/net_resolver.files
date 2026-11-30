@@ -1,4 +1,4 @@
-rt.tl
+rt.tl world/os.tl
 lib/mem.tl
 sys.tl
 crypto/sha256.tl

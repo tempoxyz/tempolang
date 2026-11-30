@@ -1,4 +1,4 @@
-rt.tl
+rt.tl world/os.tl
 lib/mem.tl
 sys.tl
 crypto/blake3.tl

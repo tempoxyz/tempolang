@@ -25,7 +25,7 @@ export STATE_FILES=full
 . "$S/node/sources.sh" > /dev/null
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
-HEAD="$S/rt.tl $S/sys.tl $S/node/hex.tl"
+HEAD="$S/rt.tl $S/world/os.tl $S/sys.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 NODE="$CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/node/mempool.tl $S/node/voter.tl $S/node/propose.tl $S/node/admok.tl $S/node/pr_lane.tl $S/node/enc_bnd.tl $S/node/pr_hx.tl $S/node/pr_held.tl $S/node/vt_cert_none.tl $S/node/val_rpc_none.tl"
 NET=""

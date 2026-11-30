@@ -216,3 +216,5 @@ fn cws_vote(out: u64, kind: VoteKind, epoch: u64, view: u64, parent: u64, dig: u
     cws_sign(3, rm, rl, ss);
     return cw_encode_vote(out, kind, epoch, view, parent, dig, me, vs, ss);
 }
+
+@deterministic;

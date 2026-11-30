@@ -21,7 +21,7 @@ NODE=
 cleanup() { [ -z "$NODE" ] || kill "$NODE" 2>/dev/null || :; rm -rf "$W"; }
 trap cleanup EXIT INT TERM
 TL0C=${TL0C:-$ROOT/seed/tlc}
-for f in rt.tl lib/mem.tl sys.tl rlp.tl crypto/sha256.tl crypto/hmac_sha256.tl crypto/aes.tl \
+for f in rt.tl world/os.tl lib/mem.tl sys.tl rlp.tl crypto/sha256.tl crypto/hmac_sha256.tl crypto/aes.tl \
   crypto/aes_ctr.tl crypto/keccak.tl crypto/keccak_f.tl crypto/keccak_stream.tl \
   crypto/secp256k1.tl crypto/secp256k1_sign.tl crypto/secp256k1_ecdh.tl net/sock.tl net/args.tl net/ecies.tl \
   net/rlpx.tl net/snappy.tl net/forkid.tl net/devp2p.tl net/rlpx_dial.tl; do

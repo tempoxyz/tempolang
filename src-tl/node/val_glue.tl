@@ -1499,6 +1499,18 @@ fn vg_cj_line(mode: u64) -> u64 {
 var vg_k_np: [u8; 16] = "TL_NETPROF=";
 var vg_m_np: [u8; 32] = "node: netprof on clock_ns=";
 
+// The voter's host world in the full node (tl0c/det.tl): consensus/ is
+// deterministic up to these hooks and consensus/vcfg.tl's state read (the
+// simulation runs it against its own hooks, drivers/vopr.tl); the node
+// behind them is not yet a root (it forks workers over shared memory,
+// madvises, yields and reads its environment).
+world node_host {
+    host: node_start, node_block, node_verify, node_certify, node_propose, node_finalized,
+          node_peer_addr, node_active, node_sync, node_sync_later, node_sync_commit,
+          vc_sload;
+}
+
+
 fn node_start(gen: u64) -> u64 {
     // the history ring's MiB (node/state_full.tl sfh_init; 0: its default)
     nd_sfh_mb = imp_env(bufaddr(vg_k_sfh), 10, 0);

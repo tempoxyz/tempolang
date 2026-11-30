@@ -636,3 +636,5 @@ fn ns_vfeed(b: u64) -> u64 {
     }
     return ns_open1(c, mem_at(rec, n, 20), n - 20, out);
 }
+
+@deterministic;

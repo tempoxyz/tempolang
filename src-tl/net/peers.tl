@@ -76,6 +76,9 @@ var np_oh: [u64; NP_MAX];
 var np_ot: [u64; NP_MAX];
 var np_oprog: [u64; NP_MAX];
 var np_keys: u64;
+// The world seam of the peer sockets (tl0c/det.tl).
+world peers { net: np_connect, np_nodelay, np_nonblock, np_peername, np_pollfds, np_recv, np_sendto, np_xdrain; }
+
 @range(16) var np_n: u64;
 var np_me: u64;
 var np_sk: u64;
@@ -1304,7 +1307,7 @@ fn np_poll(ms: u64) -> u64 {
         if rev != 0 {
             let x = np_pidx[q];
             if x == U64_ALL - 1 {
-                syscall6(0, wsub(np_xfd, 1), bufaddr(np_xbuf), 8, 0, 0, 0);
+                np_xdrain();
             } else if x == U64_ALL {
                 np_accept();
             } else if x >= NP_MAX {
@@ -1341,6 +1344,12 @@ fn np_poll(ms: u64) -> u64 {
 var np_tx: u64;
 var np_xfd: u64;              // an eventfd + 1 np_poll also waits on (0: none)
 var np_xbuf: [u8; 8];
+
+// Drains np_xfd's count (read(2) of its 8 bytes into np_xbuf): a net seam.
+fn np_xdrain() -> u64 {
+    syscall6(0, wsub(np_xfd, 1), bufaddr(np_xbuf), 8, 0, 0, 0);
+    return 0;
+}
 
 // Allocated by npv_init, so the send paths a @run handler reaches never
 // allocate.
@@ -1453,3 +1462,5 @@ fn np_connected() -> u64 {
     return c;
 }
 
+
+@deterministic;

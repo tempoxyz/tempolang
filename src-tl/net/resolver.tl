@@ -3103,3 +3103,5 @@ fn rv_dv_pop(k: u64) -> u64 {
     rv_dv_tail = mem_add(rv_dv_tail, k);
     return 0;
 }
+
+@deterministic;

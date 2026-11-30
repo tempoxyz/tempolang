@@ -29,6 +29,13 @@ var sk_ts: [u8; 16];
 var sk_pfd: [u8; 8];
 var sk_one: [u8; 8];
 
+// The world seam of the plain sockets (tl0c/det.tl).
+world sock {
+    clock: sk_now_ms, sk_now_us, sk_sleep_ms;
+    rand: sk_random;
+    net: sk_connect, sk_listen, sk_accept, sk_read_exact, sk_write_all, sk_wait;
+}
+
 @total fn sk_sockaddr(ip: u64, port: u64) -> u64 {
     let i = 0;
     while i < 16 fuel 16 {
@@ -164,3 +171,5 @@ fn sk_now_ms() -> u64 { return sk_now_us() / 1000; }
     syscall6(SK_NANOSLEEP, bufaddr(sk_ts), 0, 0, 0, 0, 0);
     return 0;
 }
+
+@deterministic;

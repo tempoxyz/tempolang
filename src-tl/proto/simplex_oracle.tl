@@ -631,3 +631,5 @@ fn or_main(seeds: u64, views: u64, base: u64, cfg: u64) -> u64 {
     return 0;
 }
 
+
+@deterministic;

@@ -227,3 +227,5 @@ fn ei_kdf() -> u64 {
     ei_ctr(cx, out, m);
     return m;
 }
+
+@deterministic;

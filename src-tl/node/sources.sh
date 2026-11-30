@@ -275,5 +275,5 @@ FINS=""
 if [ "${FIN:-0}" = 1 ]; then
   case " $CRYPTO $EXEC " in *"/sha256.tl "*) ;; *) FINS="$C/sha256.tl";; esac
   case " $EXEC " in *"/bls12381_pairing.tl "*) ;; *) for b in $FIN_BLS; do case " $CRYPTO $FINS " in *"/$b.tl "*) ;; *) FINS="$FINS $C/$b.tl";; esac; done;; esac
-  FINS="$FINS $S/consensus/vote.tl $S/consensus/codec.tl $S/consensus/verify.tl $S/node/fin.tl"
+  FINS="$FINS $S/world/os.tl $S/consensus/vote.tl $S/consensus/codec.tl $S/consensus/verify.tl $S/node/fin.tl"
 fi

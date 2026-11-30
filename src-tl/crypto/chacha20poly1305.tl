@@ -204,6 +204,10 @@ fn cp_jinit() -> u64 {
     return 0;
 }
 
+// The world seam of the generated code (tl0c/det.tl): the two calls into
+// it, one kernel each.
+world chacha_jit { jit: ct_cc_jcall, ct_py_jcall; }
+
 // The generated code, the only calls into it, one kernel each:
 // ct_cc_jcall runs the ChaCha20 kernel (cp_jit_cc) on the control block c
 // (cp_jctl), ng groups of four blocks; ct_py_jcall runs the Poly1305 kernel
