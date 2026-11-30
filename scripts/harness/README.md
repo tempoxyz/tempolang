@@ -17,7 +17,7 @@ tempolang one:
   `D/tempolang/FORMAT` is v2; new datadirs are v2 in a disk3 bundle
   (pack.sh's default) and from the repository, v0 in a STATE_FILES=full
   bundle (the script's header has the details).
-- `pack.sh OUT [ELF]`: packs (STATE_FILES=disk3 by default, or full, or xe; STATE_FILES=xe XE_COLD=disk3 packs xe over disk3 as a v2 bundle marked bin/XE_D3, which the front runs with TL_XE=3 TL_XE_SRC=1 TL_V3_PF=1 TL_PAR=0 TL_WARM_BUILD=0 unless set) the front, the backend, genesis.sh, forks.sh and
+- `pack.sh OUT [ELF]`: packs (STATE_FILES=disk3 by default, or full, or xe; STATE_FILES=xe XE_COLD=disk3 packs xe over disk3 as a v2 bundle marked bin/XE_D3, which the front runs with TL_XE=3 TL_XE_SRC=0 TL_V3_PF=4 TL_PAR=0 TL_WARM_BUILD=0 unless set) the front, the backend, genesis.sh, forks.sh and
   the static validator ELF into ONE self-extracting `tempo` file, for upload
   to `s3://.../tempolang/<sha>/tempo`. On first run it unpacks next to itself,
   or else under `$HOME/.cache` or `$TMPDIR`. The host needs bash, coreutils,

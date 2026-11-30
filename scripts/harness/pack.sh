@@ -22,7 +22,7 @@
 # section 7), built STATE_FILES=xe XE_COLD=disk3 (or the given ELF) and packed
 # as a v2 bundle (disk3's datadir tool, bin/DATADIR_V2) marked bin/XE_D3, so
 # the front runs it with xe's defaults (scripts/harness/tempo: TL_XE=3
-# TL_XE_SRC=1 TL_V3_PF=1 TL_PAR=0 TL_WARM_BUILD=0).
+# TL_XE_SRC=0 TL_V3_PF=4 TL_PAR=0 TL_WARM_BUILD=0).
 # PIPE_PROPOSE=1 builds the pipelined validator
 # (node/pipe.tl; build-validator.sh) and marks the bundle (bin/PIPE), so the
 # front runs it with TL_PIPE=1 unless TL_PIPE is set; with an ELF given,

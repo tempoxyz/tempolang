@@ -861,12 +861,24 @@ fi
 # T14 and T15 at genesis) with TL_XE=3's hot segment, whose blocks and
 # transactions over its RPC must be the same JSON as REF's (RPC_CMP=1,
 # tests/node/pipe_devnet/rpc_cmp.sh: from and feePayer of the hot and the
-# general segment's transactions included).
+# general segment's transactions included). Then the bundle's default
+# (scripts/harness/tempo: TL_XE=3 TL_XE_SRC=0 TL_V3_PF=4) with every answer
+# disk3's nonce-ring tables give x3's ring and seen reads checked against
+# the store (TL_D3H_CHECK=1, exit 75 on a difference): the tables are built
+# from the store at open, so they hold the ring only after step 4's restart
+# (a small record table, TL_V3_RT_MIB=32, prints their counters at each
+# sync), whose run must show answers.
 if [ -f tests/node/pipe_devnet/run.sh ] && grp xe && want xe_d3 && command -v python3 > /dev/null; then
   xd=0
   VAL_STATE=xe_d3 STEPS="1 2" bash tests/node/pipe_devnet/run.sh > "$T/xe_d3.log" 2>&1 || xd=1
   T15=1 VAL_STATE=xe_d3 VAL_ENV=TL_XE=3 RPC_CMP=1 STEPS="1 2" bash tests/node/pipe_devnet/run.sh > "$T/xe_d3_t15.log" 2>&1 || xd=1
-  if [ $xd = 0 ]; then ok "xe_d3 ($(cat "$T/xe_d3.log" "$T/xe_d3_t15.log" | grep -c '^ok ') checks)"; else bad xe_d3 "$(grep -h FAIL "$T/xe_d3.log" "$T/xe_d3_t15.log" | head -n 3 | tr '\n' ' ')"; fi
+  rm -rf "$T/xe_d3h"
+  KEEP=1 W="$T/xe_d3h" VAL_STATE=xe_d3 VAL_ENV="TL_XE=3 TL_XE_SRC=0 TL_V3_PF=4 TL_D3H_CHECK=1 TL_V3_RT_MIB=32 TL_D3H_WAIT=1" STEPS="1 2 4" bash tests/node/pipe_devnet/run.sh > "$T/xe_d3h.log" 2>&1 || xd=1
+  # the restarted validator's last counters: its ring, seen and absent answers
+  ha=$(grep -h 'answers ring/seen/absent' "$T/xe_d3h/kill.out" 2> /dev/null | tail -n 1 | sed -n 's|.*answers ring/seen/absent \([0-9]*\) \([0-9]*\) \([0-9]*\).*|\1 \2 \3|p')
+  if [ -z "$ha" ] || [ "$ha" = "0 0 0" ]; then xd=1; echo "FAIL xe_d3h: no nonce-ring answers checked after the restart (${ha:-none})" >> "$T/xe_d3h.log"; fi
+  if [ $xd = 0 ]; then ok "xe_d3 ($(cat "$T/xe_d3.log" "$T/xe_d3_t15.log" "$T/xe_d3h.log" | grep -c '^ok ') checks; nonce-ring answers checked, ring/seen/absent $ha)"; else bad xe_d3 "$(grep -h FAIL "$T/xe_d3.log" "$T/xe_d3_t15.log" "$T/xe_d3h.log" | head -n 3 | tr '\n' ' ')"; fi
+  rm -rf "$T/xe_d3h"
   took xe_d3
 fi
 

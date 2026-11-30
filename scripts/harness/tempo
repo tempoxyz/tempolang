@@ -56,7 +56,7 @@
 #   TL_RPC_HOLD, TL_POOL_PENDING  default to 58000 and 120000 for a v2 bundle, 48000 and 56000 with --trusted-peers (the RPC's
 #                             hold and the pool's pending cap past what the pipeline has in flight)
 #   TL_V2_PREWRITE            defaults to 1 for a v2 bundle: a fresh WAL pre-written
-#   TL_XE, TL_XE_SRC, TL_V3_PF, TL_PAR, TL_WARM_BUILD  default to 3, 1, 1, 0 and 0 for an xe-over-disk3
+#   TL_XE, TL_XE_SRC, TL_V3_PF, TL_PAR, TL_WARM_BUILD  default to 3, 0, 4, 0 and 0 for an xe-over-disk3
 #                             bundle (bin/XE_D3: pack.sh STATE_FILES=xe XE_COLD=disk3)
 #   TL_SHMEM_THP              advise (the default) or 0: any call that may (the
 #                             harness's setup steps run as root) sets the host's
@@ -325,17 +325,20 @@ run_node() {
   # appending into fallocated ones (docs/engine/microbench.md); tests keep
   # the binary's default 0 (no 1 GiB write per fresh datadir)
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_V2_PREWRITE:-}" ]; then export TL_V2_PREWRITE=1; fi
-  # an xe-over-disk3 bundle (bin/XE_D3) runs xe's measured configuration
-  # unless the environment says otherwise: x3 on the kernel (TL_XE=3), xe's
-  # own intake taking the RPC's transactions (TL_XE_SRC=1: no mempool
-  # process), disk3's prefetch feeding x3 (TL_V3_PF=1), no TL_PAR workers or
-  # warm builds. Bench box, bloat10gf cold, 150k offered, N=3 against disk3's
-  # default: 37,020 -> 39,955 included tx/s, 131.9 -> 91.5 CPU us/tx
-  # (docs/REAL_STATE.md, "xe over disk3 with xe's own intake").
+  # an xe-over-disk3 bundle (bin/XE_D3) runs x3 in disk3's validator
+  # unless the environment says otherwise: x3 on the kernel (TL_XE=3) with
+  # disk3's own intake and split mempool process (TL_XE_SRC=0; xe's intake,
+  # TL_XE_SRC=1, is not the default), L's block prefetch without the
+  # admission prefetch (TL_V3_PF=4: the mempool process's prefetch scanned
+  # the delta layers), no TL_PAR workers or warm builds. x3's ring and seen
+  # reads are answered from the nonce ring's tables (8f4f3866). Bench box,
+  # bloat10gf cold, N=3 against disk3's default: 150k offered 41,754 ->
+  # 50,325 included tx/s, 50k 40,038 -> 41,868 (docs/REAL_STATE.md, "Where
+  # xe over disk3 beats disk3").
   if [ -f "$H/bin/XE_D3" ]; then
     [ -n "${TL_XE:-}" ] || export TL_XE=3
-    [ -n "${TL_XE_SRC:-}" ] || export TL_XE_SRC=1
-    [ -n "${TL_V3_PF:-}" ] || export TL_V3_PF=1
+    [ -n "${TL_XE_SRC:-}" ] || export TL_XE_SRC=0
+    [ -n "${TL_V3_PF:-}" ] || export TL_V3_PF=4
     [ -n "${TL_PAR:-}" ] || export TL_PAR=0
     [ -n "${TL_WARM_BUILD:-}" ] || export TL_WARM_BUILD=0
   fi
