@@ -347,10 +347,11 @@ fn d3s_start() -> u64 {
     if d3s_on != 1 {
         return 0;
     }
-    d3s_nw = d3s_env(bufaddr(d3s_k_w), 11, n, 4);
+    d3s_nw = d3s_env(bufaddr(d3s_k_w), 11, n, ly_count(LY_R3D3));
     if d3s_nw > R3_WMAX {
         d3s_nw = R3_WMAX;
     }
+    ly_use(LY_R3D3, d3s_nw);
     d3s_flush = d3s_env(bufaddr(d3s_k_fl), 15, n, 4096);
     d3s_epoch = d3s_env(bufaddr(d3s_k_ep), 15, n, 256);
     d3s_mib = d3s_env(bufaddr(d3s_k_mib), 13, n, 1536);

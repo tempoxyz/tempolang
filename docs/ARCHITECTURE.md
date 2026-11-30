@@ -1904,9 +1904,9 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 97.9% of src-tl function lines.
 
-Trusted ratchet: trusted <= 1100 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 1099 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 8990 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 8935 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -2790,6 +2790,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/lib/json.tl` | `j_kbuf` | j_name_add stores only buffers its @span proves to map n bytes; k < J_NAMES and l == j_klen[k] checked |
 | `src-tl/lib/json.tl` | `j_hex_word` | raw stores of a 32-byte word cell from at most 64 hex digits |
 | `src-tl/lib/json.tl` | `j_hex_bytes` | decodes into an arena buffer of j_hex_len bytes; the cache j_hexc (J_NODE_CAP * 16 bytes, private) holds (buffer, length) per node id < J_NODE_CAP, filled only here, and a cached buffer is returned only when its length equals j_hex_len(n); raw loads of the node's digits |
+| `src-tl/lib/layout.tl` | `ly_aff` | raw syscalls: sched_getaffinity(2) or sched_setaffinity(2) of process pid with one of its own 128-byte global masks, ly_rm, ly_pm or ly_lm |
 | `src-tl/lib/mem.tl` | `mem_alloc64` | arena allocation at init |
 | `src-tl/lib/mem.tl` | `mem_alloc8` | arena allocation at init |
 | `src-tl/lib/mem.tl` | `mem_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
@@ -2932,7 +2933,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/import.tl` | `imp_pdeath` | prctl(2) PR_SET_PDEATHSIG, getppid(2) and exit_group(2): no memory arguments |
 | `src-tl/node/import.tl` | `imp_st_begin` | node/iface.tl's state_begin_block: number, and 0 (no parent root: deferred) or the parent's 32-byte state root, which the backends take though its span names 32 bytes |
 | `src-tl/node/import.tl` | `cr_open` | open(2) of the NUL-terminated name in its own 16-byte cr_fn (tl-crit.bin), O_WRONLY   O_CREAT   O_TRUNC, mode 0644: the fd or a negative errno |
-| `src-tl/node/import.tl` | `imp_rc_pin` | sched_getaffinity(2) and sched_setaffinity(2) of process pid with the 128-byte mask imp_rc_m |
 | `src-tl/node/mempool.tl` | `mp_sys_open` | open(2) of the caller's 0-terminated path, O_RDONLY   O_NONBLOCK (a raw syscall; the kernel reads the path and fails on a bad pointer) |
 | `src-tl/node/mempool.tl` | `mp_raw_of` | mp_raw[s] is 0 or maps mp_cap[s] bytes: every assignment sets both (mp_add: an arena block of that size; rcw_one: the job's len bytes; node_build's nbk_fill/nbp_fill: an entry's len bytes, checked inside the NBP_SEL-byte selection; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s] |
 | `src-tl/node/mempool.tl` | `mp_hash_of` | mp_h is 0 or the MP_N * 32-byte arena block mp_init allocated (its only assignment); halts on 0 and on s >= MP_N |
@@ -3183,7 +3183,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_import.tl` | `v2i_spool_open` | raw syscalls: open(path, O_RDWR   O_CREAT   O_TRUNC   O_CLOEXEC, 0600) of the NUL-terminated path in its 4096-byte span, then unlink(path): an anonymous spool file; the fd, or halts |
 | `src-tl/store/v2_import.tl` | `v2i_pread1` | raw syscall: pread64(fd) of at most n bytes at off into the n-byte span dst |
 | `src-tl/store/v2_import.tl` | `v2i_pwrite1` | raw syscall: pwrite64(fd) of at most n bytes of the n-byte span src at off |
-| `src-tl/store/v2_import.tl` | `v2i_ncpu` | raw syscall: sched_getaffinity(0, 64, mask) into its own 64-byte v2i_hdr; the number of CPUs this process may run on (at least 1) |
 | `src-tl/store/v2_import.tl` | `v2i_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte v2i_ms |
 | `src-tl/store/v2_import.tl` | `v2i_hash` | keccak256_many over the caller arrays v2i_srcs, v2i_lens and v2i_dsts (V2I_CH words each, v2i_wbufs mapped them), whose cnt <= V2I_CH entries name 32-byte slots and digests inside v2i_run |
 | `src-tl/store/v2_root.tl` | `v2r_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |

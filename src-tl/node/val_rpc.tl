@@ -39,8 +39,8 @@
 //                         found (node/val_glue.tl's intake queue).
 //   vr_poll_until(end)    vr_poll for at most until the clock passes end
 //                         (us): node/val_glue.tl node_intake.
-// With TL_RPCW=<k> in the environment (default VR_FR_K, VR_FR_KD over a
-// disk store; 0: none) k front worker
+// With TL_RPCW=<k> in the environment (default the pool's CPUs, lib/
+// layout.tl; 0: none) k front worker
 // processes (node/rpc_workers.tl rfr_*) own the listener: they read the
 // HTTP, parse the JSON and decode, hash and recover the sender of each
 // eth_sendRawTransaction call, and post the calls on their rings; vr_poll
@@ -119,20 +119,15 @@ fn vr_listen(port: u64) -> u64 {
 // Front workers by default (node/rpc_fw.tl): event-loop processes, each
 // owning many connections and never waiting on admission; their calls reach
 // the validator's thread through their rings (vr_fr_drain, between its
-// network polls). Over a disk store 4 (TL_RPCW, FW_MAX at most). The
+// network polls). As many as the pool's CPUs, 2 to FW_MAX (lib/layout.tl
+// ly_count; TL_RPCW overrides). The
 // blocking workers before held one request each until it was admitted, so
 // a disk store needed 32 of them (cold 1,548 -> 2,011 tx/s against 6 on the
 // 10 GiB real-state load, docs/REAL_STATE.md "Intake: 32 front workers",
 // 2026-11-23). The store is open by now (st_fetch).
-const VR_FR_K = 2;
-const VR_FR_KD = 4;
 var vr_fr_pend: u64;
 fn vr_fr_go() -> u64 {
-    let d = VR_FR_K;
-    if st_fetch != 0 {
-        d = VR_FR_KD;
-    }
-    vr_fr_k = imp_env(bufaddr(vr_k_rpcw), 8, d);
+    vr_fr_k = ly_use(LY_FRONT, imp_env(bufaddr(vr_k_rpcw), 8, ly_count(LY_FRONT)));
     if vr_fr_pend == 1 && spv_env() != 1 {
         vr_fr_n = rfr_start(vr_fr_k);
     }

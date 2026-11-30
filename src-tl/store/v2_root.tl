@@ -84,7 +84,6 @@ const V2R_LVB = 2048;             // branches by level: 65 counts, then ids
 const V2R_LVSZ = 264192;          // V2R_LVB + 4 * V2R_CH
 const V2R_NONE = 18446744073709551615;
 const V2R_HALT = 89;
-const V2R_DEF = 8;                // root workers without TL_V2_ROOTW (bloat10gf loads: 8 > 4 > 1)
 const V2R_ENVB = 131072;
 
 var v2r_ready: u64;
@@ -387,7 +386,13 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
     v2r_o = v2r_po;
     v2r_h = v2r_ph;
     if v2r_r == 0 {
-        v2r_r = v2r_envv(0, V2R_DEF, 1, V2R_WMAX);
+        // without TL_V2_ROOTW one per CPU, 1 to 16 (lib/layout.tl; bloat10gf
+        // loads at 8 CPUs: 8 > 4 > 1)
+        let d = ly_count(LY_V2ROOT);
+        if d > V2R_WMAX {
+            d = V2R_WMAX;
+        }
+        v2r_r = ly_use(LY_V2ROOT, v2r_envv(0, d, 1, V2R_WMAX));
     }
     if v2r_ahen == 0 {
         v2r_ahen = 1 + v2r_envv(1, 1, 0, 1);

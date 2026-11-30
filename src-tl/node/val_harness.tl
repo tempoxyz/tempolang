@@ -580,6 +580,7 @@ fn vh_go() -> u64 {
     vh_fork_idle(1);
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
+        ly_child();
         vh_serve();
     }
     vh_fork_idle(0);

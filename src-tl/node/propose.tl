@@ -2232,7 +2232,7 @@ fn rcw_start(n: u64) -> u64 {
 // dies): its pid, 0 when the fork failed.
 fn rcw_fork(i: u64) -> RcLive {
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
-    if pid == 0 { rcw_worker(i, imp_pdeath(pr_ppid)); }
+    if pid == 0 { ly_child(); rcw_worker(i, imp_pdeath(pr_ppid)); }
     if pid > 18446744073709547520 { return 0; }
     return pid;
 }
@@ -3661,7 +3661,7 @@ fn pr_fx_reap(st: u64) -> u64 {
 @span(parent, 32) fn pr_fx_spawn(parent: u64, view: u64, ts_ms: u64) -> FxLive {
     pr_ppid = nd_getpid();
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
-    if pid == 0 { pr_fx_child(parent, view, ts_ms, imp_pdeath(pr_ppid)); }
+    if pid == 0 { ly_child(); pr_fx_child(parent, view, ts_ms, imp_pdeath(pr_ppid)); }
     if pid > 18446744073709547520 { return 0; }
     return pid;
 }

@@ -381,7 +381,14 @@ fn xin_want() -> u64 {
 // xin_start to fork them after xe's rings; else vr_listen's as without it.
 fn xin_listen() -> u64 {
     if xin_want() == 1 {
-        vr_fr_k = imp_env(bufaddr(vr_k_rpcw), 8, wadd(VR_FR_K, wmul(VR_FR_KD - VR_FR_K, st_fetch)));  // st_fetch: 0 or 1
+        // the leader (this process) and admission's process take a core
+        // each on one L3 (lib/layout.tl) before the front workers are
+        // counted on the rest
+        ly_hot(LY_R_LEADER);
+        if imp_env(bufaddr(xin_k_ap), 15, 1) != 0 {
+            ly_hot(LY_R_ADM);
+        }
+        vr_fr_k = ly_use(LY_FRONT, imp_env(bufaddr(vr_k_rpcw), 8, ly_count(LY_FRONT)));
         vr_fr_pend = 0;
         return 0;
     }
@@ -404,9 +411,14 @@ fn xin_start() -> u64 {
             // after the workers: it wakes them (their eventfds and ring
             // header), and it reads no state either
             xin_afork();
+            ly_use(LY_ADM, 1);
         }
         vh_fork_idle(0);
     }
+    // the leader on its own core from now on (lib/layout.tl; nothing when
+    // there are too few cores): every worker forked later narrows itself
+    // to the pool's CPUs (ly_child)
+    ly_pin(LY_R_LEADER);
     xin_role_a();
     return 0;
 }
@@ -438,14 +450,15 @@ fn xin_afork() -> u64 {
 }
 
 // Admission's process after its fork: it dies with the consensus process,
-// pins itself (TL_XE_ADM_CPU=c: CPU c; else role A's CPU in xe_topo.tl's
-// table, XE_TOPO or its default, folded onto the CPUs this process may
-// use), builds its own generated code (as a front worker does: it forks
+// pins itself (TL_XE_ADM_CPU=c: CPU c; else the core lib/layout.tl
+// reserved for it beside the leader's; with too few cores for one, role
+// A's CPU in xe_topo.tl's table, XE_TOPO or its default, folded onto the
+// CPUs this process may use), builds its own generated code (as a front worker does: it forks
 // before the node sets its up), takes its role, its pool slots, the
 // leader's caches for its seams, and runs.
 fn xin_achild(pp: u64) -> u64 {
     xo_pdeath(pp);
-    let c = imp_env(bufaddr(xin_k_cpu), 14, 1048576);
+    let c = imp_env(bufaddr(xin_k_cpu), 14, ly_hot_cpu(LY_R_ADM));
     if c < 1024 {
         if xo_pin(c) == 0 {
             xin_acpu = c + 1;

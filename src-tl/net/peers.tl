@@ -2010,6 +2010,7 @@ fn np_nq_start() -> u64 {
     let me = np_qsys(39, 0);
     let pid = np_qsys(56, 0);
     if pid == 0 {
+        ly_child();
         return nq_run(me);
     }
     if sk_bad(pid) {

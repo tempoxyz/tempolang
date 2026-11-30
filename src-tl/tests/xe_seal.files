@@ -10,6 +10,7 @@ rlp.tl
 store/mpt.tl
 node/hex.tl
 lib/mem.tl
+lib/layout.tl
 node/rlp.tl
 xe/xe_rec.tl
 xe/xe_sys.tl

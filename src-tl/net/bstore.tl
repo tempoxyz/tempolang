@@ -1064,6 +1064,7 @@ fn bs_wstart() -> u64 {
     let me = bs_sysc(39, 0, 0);
     let pid = bs_sysc(57, 0, 0);
     if pid == 0 {
+        ly_child();
         bs_sysc(231, bs_wloop(me), 0);
         return 0;
     }

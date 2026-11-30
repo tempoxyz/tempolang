@@ -24,7 +24,7 @@ OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 BLS=""
 for f in bls12381_consts bls12381_h2c_consts bls12381_fp bls12381_fpmul jit_map bls12381_jit bls12381_tower bls12381_curve bls12381_codec bls12381_pairing bls12381_h2c bls12381_fr; do BLS="$BLS $C/$f.tl"; done
-"$TLC" build0 $S/rt.tl $S/node/hex.tl $C/keccak.tl $C/keccak_f.tl $C/sha256.tl $C/sha512.tl $C/ed25519.tl $BLS $S/rlp.tl $S/lib/mem.tl $S/node/iface.tl $S/node/dkg.tl $S/sys.tl $S/drivers/node_dkg.tl -o "$OUT/dkg" > /dev/null
+"$TLC" build0 $S/rt.tl $S/node/hex.tl $C/keccak.tl $C/keccak_f.tl $C/sha256.tl $C/sha512.tl $C/ed25519.tl $BLS $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/iface.tl $S/node/dkg.tl $S/sys.tl $S/drivers/node_dkg.tl -o "$OUT/dkg" > /dev/null
 if [ -n "${KEEP:-}" ]; then cp "$OUT/dkg" "$KEEP/dkg"; fi
 for gz in $D/*.txt.gz; do gzip -dc "$gz"; done > "$OUT/real.txt"
 B=presto_48859199
@@ -61,7 +61,7 @@ SL='$1=="S"&&substr($3,3)=='
 # do not apply to a T13 block), and the header and state mutations reject
 # with dkg_outcome before any tx runs.
 . "$S/node/sources.sh" > /dev/null
-"$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/drivers/node_import.tl -o "$OUT/import" > /dev/null
+"$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/drivers/node_import.tl -o "$OUT/import" > /dev/null
 gzip -dc $D/import/$B.txt.gz > "$OUT/imp.txt"
 X=$(awk '$1=="E"{print substr($2,3)}' "$OUT/base.txt")
 LAST=$(echo "$X" | sed 's/.*\(..\)$/\1/')

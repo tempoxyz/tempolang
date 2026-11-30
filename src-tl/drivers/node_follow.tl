@@ -863,7 +863,7 @@ fn pipe_line() -> u64 {
     pipe_plen = n;
     pipe_jobs = get_dec();
     if pipe_jobs == 0 {
-        pipe_jobs = 4;
+        pipe_jobs = ly_count(LY_PIPE);   // half the CPUs (lib/layout.tl)
     }
     if pipe_every < 2 {
         pipe_every = 0;

@@ -55,9 +55,10 @@
 //            node/propose.tl builds in this process.
 // Knobs (read once, by sr3_cfg from node/state_full.tl's sf_init):
 // TL_FULL_R3 (default 0; 1: on), TL_FULL_R3_W (workers; 0: inline, in this
-// process at each close; default SR3_WDEF, which node/sources.sh generates
-// at build time: 4 in an xe build, STATE_FILES=xe, 2 in a STATE_FILES=full
-// one), TL_FULL_R3_FLUSH (writes per worker between
+// process at each close; default half the CPUs, no more than the cgroup's
+// memory holds at SR3_WMIB MiB each, lib/layout.tl ly_r3, SR3_WMIB generated
+// by node/sources.sh: 6144 in an xe build, 12288 in a STATE_FILES=full one,
+// so 4 and 2 at 8 CPUs and 24G), TL_FULL_R3_FLUSH (writes per worker between
 // hash-ahead passes, default 4096), TL_FULL_R3_STATS (r3's "r3:" timing
 // line every that many roots, 0 none), TL_FULL_R3_MAXMB (the workers'
 // resident nodes, MiB in all, that restart them: sr3_cap; default 8192, 0
@@ -110,6 +111,7 @@ var sr3_k_w: [u8; 16] = "TL_FULL_R3_W=";
 var sr3_k_fl: [u8; 24] = "TL_FULL_R3_FLUSH=";
 var sr3_k_st: [u8; 24] = "TL_FULL_R3_STATS=";
 var sr3_k_mx: [u8; 24] = "TL_FULL_R3_MAXMB=";
+var sr3_k_onl: [u8; 24] = "TL_FULL_R3_ONL=";
 var sr3_m_on: [u8; 40] = "state_full: r3 roots, workers ";
 var sr3_m_err: [u8; 40] = "\nstate_full: r3 failed, error ";
 var sr3_m_cur: [u8; 64] = "\nstate_full: the tries' root differs from r3's\n";
@@ -217,13 +219,19 @@ var sr3_prt: [u8; 32];             // its root, once read
     if sr3_getenv(bufaddr(sr3_k_on), 11, 0) != 1 {
         return 0;
     }
-    sr3_nw = sr3_getenv(bufaddr(sr3_k_w), 13, SR3_WDEF);
+    sr3_nw = sr3_getenv(bufaddr(sr3_k_w), 13, ly_r3(SR3_WMIB));
     if sr3_nw > R3_WMAX {
         sr3_nw = R3_WMAX;
     }
+    ly_use(LY_R3, sr3_nw);
     sr3_flush = sr3_getenv(bufaddr(sr3_k_fl), 17, 4096);
     r3_stat_every = sr3_getenv(bufaddr(sr3_k_st), 17, 0);
     sr3_maxu = wmul(sr3_getenv(bufaddr(sr3_k_mx), 17, 8192), 8192);
+    // the workers on the pool's CPUs and the leader's core (lib/layout.tl):
+    // at a block's close the leader waits for them, and on the pool's CPUs
+    // alone they queued behind the front workers (bench box, 8 CPUs: root
+    // wait 1.55 -> 1.10 us/tx); TL_FULL_R3_ONL=0 keeps them off it
+    r3_onl = sr3_getenv(bufaddr(sr3_k_onl), 15, 1);
     sr3_pa = mpt_block(ST_D_B, 1);
     sr3_ps = mpt_block(ST_D_B, 1);
     sr3_pid = r3s_getpid();

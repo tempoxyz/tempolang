@@ -241,6 +241,7 @@ fn x4_fork_skip(on: u64) -> u64 {
     x4_fork_skip(1);
     let pid = xo_fork();
     if pid == 0 {
+        ly_child();          // off the pinned leader's core (lib/layout.tl)
         x4_zmain(me);
         xo_exit(0);
         return 0;
