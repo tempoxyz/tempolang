@@ -92,11 +92,12 @@ const XIN_RQN = 16384;         // the request ring's entries (xe_seam_node.tl XS
 const XIN_C_HEAD = 512;        // control page: the leader's head facts: seq @512, timestamp @520, gas limit @528, number @536
 const XIN_C_A = 2560;          // admission's process's counters (its own lines): 16 words
 const XIN_C_AR = 2688;         // and its refusals by code: 16 words
-const XIN_C_NAP = 4088;        // a word nobody writes: admission's process sleeps on it (a timed wait)
+const XIN_C_S = 2048;          // control page: admission shard j's own line @2048 + 64 j: asleep @0
+const XIN_C_WK = 2816;         // shard j's wake word @2816 + 64 j (a futex: every waker writes it, a value of its own)
+const XIN_C_FS = 3328;         // the leader's line: its fills on shard j's asks @3328 + 8 j (a count)
 const XIN_ASPIN = 64;          // passes that found nothing before it sleeps
-const XIN_ANAP = 50000;        // its sleep (ns): the longest a published record waits for it when busy lately
-const XIN_AIDLE = 2048;        // passes in a row with nothing after which it sleeps XIN_ANAPL instead
-const XIN_ANAPL = 1000000;     // (an idle node's admission wakes 1,000 times a second, not 20,000)
+const XIN_ABS = 2000000;       // its sleep's backstop (ns): a lost wake costs at most this
+const XIN_W_LEAD = 64;         // wakers' ids (a wake word's top byte): the leader; front worker s is 1 + s
 const XIN_R_FWD = 15;          // a verdict of xe_in's: today's path decided this transaction before
 const XIN_FWN = 65536;         // admission's process: transactions it sent today's path (direct-mapped)
 const XIN_FWM = 65535;
@@ -116,6 +117,12 @@ var xin_k_ap: [u8; 16] = "TL_XE_ADM_PROC=";
 var xin_k_cpu: [u8; 16] = "TL_XE_ADM_CPU=";
 var xin_ahd: [u64; 4];         // admission's process: the head facts it took (seq, timestamp, gas limit, number)
 var xin_aidle: u64;            // passes in a row that found nothing
+var xin_aj: u64;               // admission's process: its shard (0 .. xin_ak - 1)
+var xin_bh: [u64; 16];         // its rings waiting for a balance: worker s's ring head + 1 when it waited, 0 not waiting
+var xin_bfs: u64;              // the leader's fill count when they waited, and at this pass's start
+var xin_pfs: u64;
+var xin_wkn: u64;              // this process's wakes written (the low bits of its wake word values)
+var xin_n_wk: u64;
 var xin_n_wait: u64;           // records that waited for a balance, sent today's path again (XIN_R_FWD), passes, sleeps
 var xin_n_fwd: u64;
 var xin_n_pass: u64;
@@ -480,8 +487,8 @@ fn xin_achild(pp: u64) -> u64 {
 }
 
 // Admission's process: passes until the consensus process is gone
-// (PR_SET_PDEATHSIG); after XIN_ASPIN passes that found nothing, each
-// further one waits XIN_ANAP first.
+// (PR_SET_PDEATHSIG); after XIN_ASPIN passes that found nothing, it sleeps
+// until woken (xin_asleep).
 fn xin_aloop() -> u64 {
     let k = 0;
     while k < XQ_FUEL fuel XQ_FUEL {
@@ -489,13 +496,7 @@ fn xin_aloop() -> u64 {
         if n == 0 {
             xin_aidle = wadd(xin_aidle, 1);
             if xin_aidle > XIN_ASPIN {
-                // idle a while (XIN_AIDLE passes, ~0.1 s): longer naps
-                let ns = XIN_ANAP;
-                if xin_aidle > XIN_AIDLE {
-                    ns = XIN_ANAPL;
-                }
-                xin_n_nap = wadd(xin_n_nap, 1);
-                xo_wait(mem_sl(xin_ctlp(), 4096, XIN_C_NAP, 8), 0, ns);
+                xin_asleep();
             }
         } else {
             xin_aidle = 0;
@@ -504,6 +505,60 @@ fn xin_aloop() -> u64 {
     }
     exit(0);
     return 0;
+}
+
+// Admission's process, idle: asleep on its wake word until a front worker
+// publishes records on one of its rings (xin_fw_flush), the leader sends
+// fins or fills its asks (xin_lfill, xe_src_adm.tl xsa_flush), or the
+// backstop (XIN_ABS) passes. The wake word's value is read before the
+// asleep word is set, and the asleep word is set, fenced, before the rings
+// are looked at again (xin_apend); a waker publishes, fences, then reads
+// the asleep word and, when set, writes the wake word (a value of its own:
+// its id in the top byte, its own count below) and wakes. So either this
+// side sees the new entries or the waker sees it asleep and changes the
+// word, which the futex wait compares: no wake is lost but to the
+// backstop. Rings waiting for a balance (xin_bh) are tried again after.
+fn xin_asleep() -> u64 {
+    let c = xin_ctlp();
+    let j = xin_aj & 7;
+    let w = mem_sl(c, 4096, XIN_C_WK + 64 * j, 8);
+    let fl = mem_sl(c, 4096, XIN_C_S + 64 * j, 8);
+    let seen = load64(w);
+    store64(fl, 1);
+    xo_fence();
+    if xin_apend() == 0 {
+        xin_n_nap = wadd(xin_n_nap, 1);
+        xo_wait(w, seen, XIN_ABS);
+    }
+    store64(fl, 0);
+    let s = 0;
+    while s < 16 fuel 16 {
+        xin_bh[s] = 0;
+        s = s + 1;
+    }
+    return 0;
+}
+
+// Wake admission shard j if it sleeps (xin_asleep): after a fence, its
+// asleep word; when set, its wake word written with a value of this
+// waker's own (who in the top byte, its count of wakes below, so two wakers
+// never write the value the sleeper read) and one futex wake. 1 when it
+// woke it.
+fn xin_kick(j: u64, who: u64) -> u64 {
+    if xin_aon != 1 || j >= 8 {
+        return 0;
+    }
+    xo_fence();
+    let c = xin_ctlp();
+    if load64(mem_sl(c, 4096, XIN_C_S + 64 * j, 8)) == 0 {
+        return 0;
+    }
+    xin_wkn = wadd(xin_wkn, 1);
+    let w = mem_sl(c, 4096, XIN_C_WK + 64 * j, 8);
+    store64(w, ((who & 255) << 24) | (xin_wkn & 16777215));
+    xo_wake(w, 1);
+    xin_n_wk = wadd(xin_n_wk, 1);
+    return 1;
 }
 
 @insns(23)
@@ -529,6 +584,9 @@ fn xin_role_a() -> u64 {
         if xe_adm_part(XIN_ALO, XAD_POOL, XIN_FPA, XFP_NS) != 0 {
             rt_fatal(97);
         }
+        // the fence's page mapped now (xo_fence maps it on first use): the
+        // leader's wakes (xin_kick) then never map
+        xo_fence();
     }
     xin_f0 = xo_faults();
     xin_fs = xin_f0;
@@ -778,6 +836,8 @@ fn xin_fw_flush() -> u64 {
     }
     xq_pub(p, f, m);
     xin_n_pub = wadd(xin_n_pub, m);
+    // admission's own process woken when it sleeps (xin_asleep)
+    xin_kick(0, 1 + xin_s);
     xe_fe_reset();
     // this worker's page faults since its role started, for admission's
     // stats line (one writer per line of the control page)
@@ -785,6 +845,12 @@ fn xin_fw_flush() -> u64 {
     xin_fx = wadd(xin_fx, wsub(f1, f0));
     store64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * (xin_s & 15), 8), wsub(f1, xin_f0));
     store64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * (xin_s & 15) + 8, 8), xin_fx);
+    if xin_aon == 1 {
+        // node/rpc_fw.tl writes the publish eventfd after a flush that
+        // published: nobody polls it with admission in its own process
+        // (xin_afork), which xin_kick woke instead, so no write
+        return 0;
+    }
     return m;
 }
 
@@ -1224,6 +1290,14 @@ fn xin_drain1(s: u64) -> u64 {
         }
         xsn_unk = 0;
     }
+    // admission's process: a ring that waits is not tried again until it
+    // has more records or the leader filled asks (xin_apend)
+    if wt == 1 {
+        xin_bh[s] = wadd(xq_stat(xin_q[s], 6), 1);
+        xin_bfs = xin_pfs;
+    } else {
+        xin_bh[s] = 0;
+    }
     xin_n_in = wadd(xin_n_in, j);
     xq_rel(c, f, j);
     xin_fps(k);
@@ -1566,8 +1640,9 @@ fn xin_astep() -> u64 {
     }
     xin_n_pass = wadd(xin_n_pass, 1);
     xin_ahead();
+    xin_pfs = load64(mem_sl(xin_ctlp(), 4096, XIN_C_FS + 8 * (xin_aj & 7), 8));
     if xin_apend() == 0 {
-        if (xin_n_pass & 1023) == 0 {
+        if (xin_n_pass & 255) == 0 {
             xin_apub();
         }
         return 0;
@@ -1590,19 +1665,33 @@ fn xin_astep() -> u64 {
     return total;
 }
 
-// Admission's process: 1 when a worker's ring or the fin ring holds
-// entries it has not released (two shared words a ring, no clock read).
-@total fn xin_apend() -> u64 {
+// Admission's process: 1 when it has work: the fin ring or a worker's ring
+// holds entries it has not released (two shared words a ring, no clock
+// read), but a ring whose first record waits for a balance only once more
+// records came or the leader filled asks since (its fill count), or
+// admitted refs wait for room on the ready ring.
+fn xin_apend() -> u64 {
     if wsub(xq_stat(xin_fq, 6), xq_stat(xin_fq, 7)) != 0 {
         return 1;
     }
+    let bl = 0;
     let s = 0;
     while s < xin_k && s < 16 fuel 16 {
         let q = xin_q[s];
-        if wsub(xq_stat(q, 6), xq_stat(q, 7)) != 0 {
-            return 1;
+        let h = xq_stat(q, 6);
+        if wsub(h, xq_stat(q, 7)) != 0 {
+            if xin_bh[s] != wadd(h, 1) {
+                return 1;
+            }
+            bl = 1;
         }
         s = s + 1;
+    }
+    if bl == 1 && load64(mem_sl(xin_ctlp(), 4096, XIN_C_FS + 8 * (xin_aj & 7), 8)) != xin_bfs {
+        return 1;
+    }
+    if wadd(wsub(xad_rt, xad_rh), wsub(xad_lt, xad_lh)) != 0 {
+        return 1;
     }
     return 0;
 }
@@ -1805,6 +1894,11 @@ fn xin_lfill() -> u64 {
         j = j + 1;
     }
     xq_rel(c, f, n);
+    // admission's process told (a ring of its may wait for these cells):
+    // the count, then a wake if it sleeps
+    let fs = mem_sl(xin_ctlp(), 4096, XIN_C_FS, 8);
+    store64(fs, wadd(load64(fs), 1));
+    xin_kick(0, XIN_W_LEAD);
     return n;
 }
 

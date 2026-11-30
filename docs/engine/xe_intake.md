@@ -589,8 +589,14 @@ flowchart LR
   worker rings' and arenas' consumer ends, the ready ring's producer end, the fin ring's consumer end and the
   request ring's producer end; the consensus process (XIN_RA) the others. Its loop (xin_aloop): a pass when a
   ring holds unreleased entries (two shared words a ring, no clock read otherwise), 64 empty passes spinning,
-  then 50 us timed naps (1 ms once idle for ~2,048 passes, so an idle node's admission wakes 1,000 times a
-  second).
+  then asleep on its wake word (xin_asleep: a futex word on the control page) until a front worker publishes
+  records on its ring (xin_fw_flush), the leader sends fins (xsa_flush) or fills its asks (xin_lfill), with a
+  2 ms backstop (XIN_ABS). The sleeper reads the word, sets its asleep word, fences and looks at its rings
+  again before the futex wait; a waker publishes, fences, reads the asleep word and only when it is set
+  writes the wake word (a value of its own: its id in the top byte, its count of wakes below, so two wakers
+  never write the value the sleeper read) and wakes it, so no wake is lost but to the backstop. A ring whose
+  first record waits for a balance is not passed over again until it has more records or the leader's fill
+  count moved. The workers no longer write the publish eventfd (nobody polls it in this setting).
 - **Two admissions, one slab.** Admission's process admits the hot records into pool slots 0 .. XAD_POOL -
   XIN_GEN (114,688) and footprint slots below XIN_FPA (8,192); the consensus process keeps the top XIN_GEN
   (16,384) slots and the other footprint slots for the general records it pools from its mempool (xin_mfeed,
