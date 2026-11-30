@@ -800,7 +800,7 @@ fn tlg_fee_manager_node_distribute_fees(a: u64) -> u64 {
 
 var tlg_fee_manager_node_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1184) fn tlg_fee_manager_node_ws() -> u64 {
+@once @span(return, 1184) fn tlg_fee_manager_node_ws() -> u64 {
     if tlg_fee_manager_node_w == 0 {
         tlg_fee_manager_node_w = arena_alloc(1184);
         lr_zero(tlg_fee_manager_node_w);

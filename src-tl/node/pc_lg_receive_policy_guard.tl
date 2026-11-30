@@ -314,7 +314,7 @@ fn tlg_receive_policy_guard_balance_of(a: u64) -> u64 {
 
 var tlg_receive_policy_guard_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1184) fn tlg_receive_policy_guard_ws() -> u64 {
+@once @span(return, 1184) fn tlg_receive_policy_guard_ws() -> u64 {
     if tlg_receive_policy_guard_w == 0 {
         tlg_receive_policy_guard_w = arena_alloc(1184);
         lr_zero(tlg_receive_policy_guard_w);

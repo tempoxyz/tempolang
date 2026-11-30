@@ -26,7 +26,7 @@ fn tlg_current_committee_set_committee_members(a: u64) -> u64 {
 
 var tlg_current_committee_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1056) fn tlg_current_committee_ws() -> u64 {
+@once @span(return, 1056) fn tlg_current_committee_ws() -> u64 {
     if tlg_current_committee_w == 0 {
         tlg_current_committee_w = arena_alloc(1056);
         lr_zero(tlg_current_committee_w);

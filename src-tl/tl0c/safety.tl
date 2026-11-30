@@ -5532,6 +5532,9 @@ fn sf_call(n: u64) -> u64 {
         // end, so an arena address is below SF_ADDR_TOP (2^47): a var with
         // @range(140737488355328) can hold one, and base + k * i proves.
         // mmap itself is hint-less and its stub traps on an error return.
+        // Neither returns 0 (the intrinsics' contract: a mapped block, or a
+        // halt), so a pointer set from one is known nonzero.
+        sf_rlo = 1;
         sf_rhi = SF_ADDR_TOP;
     }
     if n == S_SYSCALL6 {
@@ -6536,6 +6539,12 @@ fn sf_ij_push(s: u64, e: u64) -> u64 {
         q = q + 1;
         if sf_tk(t) == TK_IDENT && t > 0 {
             let x = sf_ts(t);
+            if sf_loc[x] == 0 && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && !sf_iskw(t - 1, S_LET) && sf_gscalar(x) {
+                // A scalar global the if assigns is tracked from here, so
+                // the join keeps what each branch leaves in it (a lazy
+                // init "if g == 0 { g = alloc(K); }" leaves g nonzero).
+                sf_gtrack(x);
+            }
             if sf_loc[x] != 0 && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && !sf_iskw(t - 1, S_LET) {
                 let i = b;
                 while i < sf_ijn && sf_ijx[i] != x fuel SF_IJ {

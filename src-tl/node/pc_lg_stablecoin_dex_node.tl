@@ -1125,7 +1125,7 @@ var tlg_stablecoin_dex_node_rv: [u8; 32];
 
 var tlg_stablecoin_dex_node_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1216) fn tlg_stablecoin_dex_node_ws() -> u64 {
+@once @span(return, 1216) fn tlg_stablecoin_dex_node_ws() -> u64 {
     if tlg_stablecoin_dex_node_w == 0 {
         tlg_stablecoin_dex_node_w = arena_alloc(1216);
         lr_zero(tlg_stablecoin_dex_node_w);

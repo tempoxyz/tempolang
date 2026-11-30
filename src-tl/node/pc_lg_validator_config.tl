@@ -398,7 +398,7 @@ fn tlg_validator_config_validators_of(a: u64) -> u64 {
 
 var tlg_validator_config_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1152) fn tlg_validator_config_ws() -> u64 {
+@once @span(return, 1152) fn tlg_validator_config_ws() -> u64 {
     if tlg_validator_config_w == 0 {
         tlg_validator_config_w = arena_alloc(1152);
         lr_zero(tlg_validator_config_w);

@@ -1621,8 +1621,9 @@ fn g0_ckswap() -> u64 {
     if g0_hasrvl() {
         g0_lvf(2);
     }
-    // var P_w: u64;  @once @trusted(..) @span(return, N) fn P_ws() -> u64 { if P_w == 0 { P_w = arena_alloc(N); lr_zero(P_w); } return P_w; }
-    // (@once: a first-use initializer, so @run code may reach it)
+    // var P_w: u64;  @once @span(return, N) fn P_ws() -> u64 { if P_w == 0 { P_w = arena_alloc(N); lr_zero(P_w); } return P_w; }
+    // (@once: a first-use initializer, so @run code may reach it; checked:
+    // P_w is a span global of N bytes, nonzero past the if)
     g0_f(33);
     g0_pre();
     g0_f(34);
@@ -1634,11 +1635,20 @@ fn g0_ckswap() -> u64 {
     put('c');
     put('e');
     put(' ');
-    g0_f(64);
-    put('"');
-    g0_f(65);
-    put('"');
-    g0_f(66);
+    put('@');
+    put('s');
+    put('p');
+    put('a');
+    put('n');
+    put('(');
+    put('r');
+    put('e');
+    put('t');
+    put('u');
+    put('r');
+    put('n');
+    put(',');
+    put(' ');
     put_num(g0_mul(32, g0_max));
     g0_f(58);
     put(' ');

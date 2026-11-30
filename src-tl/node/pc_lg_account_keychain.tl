@@ -2073,7 +2073,7 @@ fn tlg_account_keychain_get_remaining_limit(a: u64) -> u64 {
 
 var tlg_account_keychain_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1344) fn tlg_account_keychain_ws() -> u64 {
+@once @span(return, 1344) fn tlg_account_keychain_ws() -> u64 {
     if tlg_account_keychain_w == 0 {
         tlg_account_keychain_w = arena_alloc(1344);
         lr_zero(tlg_account_keychain_w);

@@ -3062,7 +3062,7 @@ fn tlg_tip403_registry_compound_policy_data(a: u64) -> u64 {
 
 var tlg_tip403_registry_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1216) fn tlg_tip403_registry_ws() -> u64 {
+@once @span(return, 1216) fn tlg_tip403_registry_ws() -> u64 {
     if tlg_tip403_registry_w == 0 {
         tlg_tip403_registry_w = arena_alloc(1216);
         lr_zero(tlg_tip403_registry_w);

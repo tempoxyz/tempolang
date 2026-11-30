@@ -224,7 +224,7 @@ fn tlg_address_registry_is_implicitly_approved(a: u64) -> u64 {
 
 var tlg_address_registry_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1120) fn tlg_address_registry_ws() -> u64 {
+@once @span(return, 1120) fn tlg_address_registry_ws() -> u64 {
     if tlg_address_registry_w == 0 {
         tlg_address_registry_w = arena_alloc(1120);
         lr_zero(tlg_address_registry_w);

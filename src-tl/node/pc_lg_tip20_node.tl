@@ -816,7 +816,7 @@ fn tlg_tip20_node_set_next_quote(a: u64) -> u64 {
 
 var tlg_tip20_node_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1312) fn tlg_tip20_node_ws() -> u64 {
+@once @span(return, 1312) fn tlg_tip20_node_ws() -> u64 {
     if tlg_tip20_node_w == 0 {
         tlg_tip20_node_w = arena_alloc(1312);
         lr_zero(tlg_tip20_node_w);

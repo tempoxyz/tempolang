@@ -171,7 +171,7 @@ fn tlg_storage_credits_sstore_create(a: u64) -> u64 {
 
 var tlg_storage_credits_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1184) fn tlg_storage_credits_ws() -> u64 {
+@once @span(return, 1184) fn tlg_storage_credits_ws() -> u64 {
     if tlg_storage_credits_w == 0 {
         tlg_storage_credits_w = arena_alloc(1184);
         lr_zero(tlg_storage_credits_w);
