@@ -610,15 +610,15 @@ flowchart LR
   generic path. Admission's process takes no token column past the fixed two (pathUSD 0, AlphaUSD 1;
   xe_adm.tl xe_adm_tfix), so the columns the leader's x3 numbers in its own process never clash with a
   record's; a hot transfer of another token is admitted as the general tier.
-- **Reads without the state** (src-tl/xe/xe_seam_node.tl, xsn_ap): three caches in shared memory, each written by
-  the leader only under a sequence word that readers check before and after (a torn read is retried, then taken as
-  unknown):
-  - seen: at each seal (xe_pipe.tl xe_fin_keep -> xe_src.tl xe_src_sealed -> xsa_sealed) the leader puts the seen
-    key and valid_before of every admitted transaction in the block (2^19 buckets of three cells, 32 MiB; a full
-    bucket overwrites its soonest-expiring cell, counted), and takes a cell back when the block's refs return to
-    the queue (xsa_requeue). So a repeat after inclusion is answered "already included" from the cache, whether
-    its original is still pending (XAD_R_DUP, xin_dup) or freed. The kernel's x3 seen table is not used: it is a
-    cache filled per block, where a missing cell says nothing.
+- **Reads without the state** (src-tl/xe/xe_seam_node.tl, xsn_ap): caches in shared memory, each with one writer
+  under a sequence word that readers check before and after (a torn read is retried, then taken as unknown):
+  - seen: admission's process is its one writer. The leader sends a finalized block's refs back on the fin ring
+    with bit 31 set (XIN_FINC; a dropped ref without), and admission, as it frees such a ref (xe_in.tl xin_fins),
+    puts its seen key and valid_before (2^19 buckets of three cells, 32 MiB; a full bucket overwrites its
+    soonest-expiring cell, counted). Until then its pending cell refuses a repeat (XAD_R_DUP: "already known"),
+    from then on the seen value does ("already included"), with nothing between; a block that dies leaves nothing
+    to take back. The leader writes no seen value. The kernel's x3 seen table is not used: it is a cache filled
+    per block, where a missing cell says nothing.
   - balances: one 64-byte cell per account index of admission's index (TL_XE_ACCTS, 8 MiB at 131,072): the code
     check and pathUSD balance xsn_bal_read gives, and the head number it was read at. A cell is filled when
     admission asks (the request ring, 16,384 entries of 32 bytes, an ask repeated at most every 20 ms) and read

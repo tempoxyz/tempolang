@@ -301,6 +301,18 @@ var xi_wpid: u64;      // with xi_ax: the process that may insert into the accou
     return 1;
 }
 
+// With xi_ax: account i's balances[addr] slot (its record's XA_BKEY) when
+// its record is filled, else 0 (the caller hashes it).
+fn xi_bkey(i: u64) -> u64 {
+    if xi_ax != 1 || xi_okm == 0 || i >= XI_MAX {
+        return 0;
+    }
+    if load8(xi_okp(i)) == 0 {
+        return 0;
+    }
+    return xi_rec(i) + XA_BKEY;
+}
+
 // With xi_ax: the index of the address at a20 from the account index,
 // inserted when new (by the process that opened it only); XI_NONE when it
 // has none, it is past the cap, or its probe run is full (XAI_SLOW: the

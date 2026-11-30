@@ -30,10 +30,11 @@
 // XIN_GEN slots): they skip the ready ring (xsa_lpush onto the queue) and are
 // freed here when xsa_flush meets them (xin_lfree), while admission's refs
 // take both rings as above, each one's sender's balance refreshed for
-// admission before it goes back (xin_lref); a sealed block's admitted
-// transactions publish their seen values (xsa_sealed), taken back when the
-// block's refs return to the queue (xsa_back). xsa_live counts admission's
-// refs only then.
+// admission before it goes back (xin_lref). A finalized ref goes back with
+// XIN_FINC set in its fin ring word (a dropped one without): admission's
+// process then puts its transaction's seen value in its own seen table as
+// it frees the ref (xe_in.tl xin_fins), so the leader writes no seen value
+// and takes none back. xsa_live counts admission's refs only then.
 
 @deterministic;
 
@@ -47,7 +48,7 @@ var xsa_try: [u8; 131072];     // retries so far
 var xsa_q: [u64; 131072];      // the leader's queue (a ring of refs)
 var xsa_qh: u64;
 var xsa_qt: u64;
-var xsa_pr: [u64; 131072];     // refs for the fin ring not yet sent (a ring)
+var xsa_pr: [u64; 131072];     // fin ring words not yet sent (a ring): a ref, | XIN_FINC when finalized
 var xsa_ph: u64;
 var xsa_pt: u64;
 var xsa_mp: [u64; 131072];     // a general record's mempool ring position + 1 (xe_in.tl xin_mfeed), 0 none
@@ -88,14 +89,15 @@ fn xsa_flush() -> u64 {
     let i = 0;
     let j = 0;
     while i < n && j < m && i < XSA_N fuel XSA_N {
-        let r = xsa_pr[wadd(ph, i) & XSA_NM];
+        let w = xsa_pr[wadd(ph, i) & XSA_NM];
+        let r = w & XSA_NM;
         i = i + 1;
         if xin_lown(r) == 1 {
             xin_lfree(r);
             xsa_n_lout = wadd(xsa_n_lout, 1);
         } else {
             xin_lref(r);
-            xe_st32(xq_slot(p, f, j, 4), r);
+            xe_st32(xq_slot(p, f, j, 4), w);
             j = j + 1;
         }
     }
@@ -105,9 +107,9 @@ fn xsa_flush() -> u64 {
     return j;
 }
 
-// A popped ref back to admission (finalized or dropped).
-@insns(37)
-fn xsa_give(r: u64) -> u64 {
+// A popped ref back to admission: finalized (fin 1) or dropped (0).
+@insns(41)
+fn xsa_give(r: u64, fin: u64) -> u64 {
     if r >= XSA_N || xsa_st[r] != XSA_OUT {
         return 0;
     }
@@ -117,7 +119,7 @@ fn xsa_give(r: u64) -> u64 {
     xsa_st[r] = 0;
     xsa_try[r] = 0;
     xsa_mp[r] = 0;
-    xsa_pr[xsa_pt & XSA_NM] = r;
+    xsa_pr[xsa_pt & XSA_NM] = r | ((fin & 1) << 31);   // XIN_FINC
     xsa_pt = wadd(xsa_pt, 1);
     return 1;
 }
@@ -133,20 +135,6 @@ fn xsa_lpush(r: u64) -> u64 {
         return 1;
     }
     return 0;
-}
-
-// A ref going back to the queue (xe_src.tl xe_src_requeue): with
-// admission in its own process, its seen value taken back (xe_in.tl
-// xin_lback; its block was not finalized).
-fn xsa_back(r: u64) -> u64 {
-    return xin_lback(r);
-}
-
-// A sealed block's refs (xe_src.tl xe_src_sealed, from xe_pipe.tl
-// xe_fin_keep): admission's own process reads their seen values
-// (xe_in.tl xin_lsealed).
-@span(refs, n * 4) fn xsa_sealed(refs: u64, n: u64) -> u64 {
-    return xin_lsealed(refs, n);
 }
 
 // Admission's step (xe_in.tl xin_drain, from node/val_glue.tl node_intake):
@@ -213,7 +201,7 @@ fn xsa_requeue(r: u64) -> u64 {
 
 fn xsa_drop(r: u64) -> u64 {
     xsa_unpool(r);
-    return xsa_give(r);
+    return xsa_give(r, 0);
 }
 
 // A general record xin_mfeed took from the mempool at ring position q.
@@ -254,12 +242,12 @@ fn xsa_retry(r: u64) -> u64 {
     return xsa_push(r);
 }
 
-@insns(26 + 82 * n)
+@insns(26 + 86 * n)
 @span(refs, n * 4) fn xsa_fin(refs: u64, n: u64) -> u64 {
     let i = 0;
     let k = 0;
     while i < n fuel XSA_N {
-        k = wadd(k, xsa_give(xe_ld32(refs + i * 4)));
+        k = wadd(k, xsa_give(xe_ld32(refs + i * 4), 1));
         i = i + 1;
     }
     return k;
