@@ -653,13 +653,22 @@ flowchart LR
     again for every sender whose transaction the leader finalized, before that ref goes back on the fin ring
     (xsa_flush -> xin_lref): admission frees a pending debit only after the cell shows the block that spent it
     (a cell that shows it earlier counts the debit twice, which only refuses more, as before). A cell older than
-    256 heads, never filled or torn is not known: the record waits in its ring (the records behind it with it;
-    their senders are asked in the same pass, so one leader step fills them all) and is decided once the cell is
-    filled, a step of the leader rather than every answer waiting for one. A sender with no index yet (admission
-    indexes a sender only once it pays, section 5) has a cell by address instead, asked for and waited on the same
-    way (8,192 buckets of 4 cells, 2 MiB; a fill takes the address's cell, else its bucket's oldest), which also
-    stands in for a just-indexed sender's cell until the leader fills that one. A sender the index cannot take
-    (full, or in its stash) has no cell: today's path answers it.
+    256 heads, never filled or torn is not known: the record is parked (xin_park: copied with its raw bytes
+    into a table of 4,096, its ring entry and arena bytes released with the run, the entry's verdict
+    XadRej.Wait, 16, which its worker takes as not decided yet), and the records behind it go on. Every 0.1 ms
+    while records are parked, admission walks them in arrival order (xin_wretry) and decides each whose cell
+    the leader filled since, writing the verdict into its ring entry and waking its worker; a record whose
+    sender (one of 16,384 buckets by address) has a parked record is parked behind it, so a sender's records
+    are still decided in arrival order. The worker sets a decided request held behind a parked record (its
+    own, or its connection's first request's) aside and answers it when that verdict comes, so other
+    connections' answers go on meanwhile; one connection's answers stay in request order, and the worker
+    frees ring positions in order, so a parked record still holds its ring's room until it is decided. With
+    the table full a record waits in its ring as before (the records behind it with it; their senders are
+    asked in the same pass, so one leader step fills them all). A sender with no index yet (admission
+    indexes a sender only once it pays, section 5) has a cell by address instead, asked for and waited on (or
+    parked) the same way (8,192 buckets of 4 cells, 2 MiB; a fill takes the address's cell, else its bucket's
+    oldest), which also stands in for a just-indexed sender's cell until the leader fills that one. A sender
+    the index cannot take (full, or in its stash) has no cell: today's path answers it.
   - token policies: up to 8 tokens (512 bytes), each added on admission's ask and read again at every new head
     number; a token not there yet is not hot (the general tier: admitted all the same, the answer unchanged).
   - the head's facts (timestamp, gas limit, number, base fee) on the control page under a sequence word; until the leader
@@ -672,11 +681,12 @@ flowchart LR
 - **Leader's step** (xin_lstep, node_intake's hook): the facts, admission's asks filled from the state, the
   mempool's general records pooled and queued, admission's ready refs onto the queue and the finalized ones back
   (each sender refreshed first), the stats line. The stats line keeps its fields (in/adm/rdy/fin from admission's
-  process, pool both, fp both) and adds ` ap cpu/wait/fwd/ask/askd/fill/ref/tok/sp/sd/ev/sx/pass/nap/flt`
-  (admission's CPU + 1, record-passes spent waiting for a balance, repeats sent today's path again, asks and asks
-  dropped, the leader's fills on asks, refreshes at finalization and token reads, seen cells put, taken back and
-  overwritten early, records sent today's path for a seen value the cache could not know, admission's passes,
-  naps and page faults) and, in both settings, ` abusy_us`: admission's
+  process, pool both, fp both) and adds ` ap cpu/wait/fwd/ask/askd/fill/ref/tok/sp/sd/ev/sx/pass/nap/flt/park`
+  (admission's CPU + 1, record-passes a ring spent waiting for a balance with the parked table full, repeats sent
+  today's path again, asks and asks dropped, the leader's fills on asks, refreshes at finalization and token
+  reads, seen cells put, taken back and overwritten early, records sent today's path for a seen value the cache
+  could not know, admission's passes, naps and page faults, records parked for a balance) and, in both settings,
+  ` abusy_us`: admission's
   time in passes that had records or fins.
 - **One copy of the state.** in.sh's check holds: admission's process maps no state; on the test's devnet its PSS
   is ~110 MB (its tables, its share of the slab and caches) against the consensus process's ~530 MB.
