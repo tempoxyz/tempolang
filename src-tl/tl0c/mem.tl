@@ -61,7 +61,11 @@
 // @trusted function (counted: trusted_sys), call2 targets (generated code,
 // counted: call2), MAP_FIXED replacing pages already mapped, the kernel's
 // own memory (page tables, sockets, pipes); fork (counted: forks): a child
-// is its own process, whose copy-on-write pages count in it. Pages a
+// is its own process, whose copy-on-write pages count in it, and the
+// process tree (mm_tree, at the end of this file) sums the parent and its
+// children. An if with an else, a fallback chain and an attempt unmapped
+// before its fallback count their larger path (mm_frame_open,
+// mm_unmap_at). Pages a
 // program touches inside a mapping are not seen: the mapping's size bounds
 // them, unless the mapping carries @mem_fill (the resident bound, at the
 // end of this file).
@@ -71,8 +75,8 @@ const MM_V = 25;                 // a form: 0 constant, 1..16 inputs, 17..24 par
 const MM_P0 = 17;
 const MM_K = 3;                  // kinds: 0 arena, 1 anonymous mappings, 2 file mappings
 const MM_FX = 4915200;           // SF_FN * MM_K * MM_V
-const MM_W = 96;                 // scratch forms
-const MM_X = 4917600;            // MM_FX + MM_W * MM_V
+const MM_W = 227;                // scratch forms
+const MM_X = 4920875;            // MM_FX + MM_W * MM_V
 const MM_LD = 64;                // nested loops in one function
 const MM_STACK = 8388608;        // the main thread's stack: RLIMIT_STACK's default
 const MM_TOP = 8;                // sites the report names
@@ -2405,6 +2409,14 @@ fn mm_site(f: u64, t: u64) -> u64 {
                     k = 2;
                 }
             }
+            if fl != SF_NONE && (fl & 1) != 0 {
+                // MAP_SHARED: the private walk (mm_tpriv) counts it as the
+                // tree's once, in the process that maps it
+                mm_shd[f] = 1;
+                if mm_pv != 0 {
+                    k = 2;
+                }
+            }
         }
         s = mm_argtok(lp, li + 1);
         mm_arg(f, s, mm_ae, MM_WE);
@@ -2592,14 +2604,15 @@ fn mm_take(f: u64, t: u64, dest: u64, l0: u64, m: u64) -> u64 {
                 mm_noparam(c, f);
             }
             if mm_mode == 0 && dest == 1 && mm_rm[f] {
-                if kk == 1 {
+                mm_hwo[f] = 1;
+                if kk == 1 && mm_pv == 0 {
                     mm_res_take(t, c, m);
                 }
                 mm_addk(mm_wb(MM_WO + kk), c, m);
                 if kk != 0 && mm_isinf(c) && mm_ub_once == 0 && t < T0_U64_MAX {
                     mm_ub_once = t + 1;
                 }
-            } else if mm_mode == 0 && dest == 2 {
+            } else if mm_mode == 0 && dest == 2 && mm_pv == 0 {
                 let cc = mm_cc;
                 let v = 0;
                 while v < MM_V fuel MM_V {
@@ -2758,6 +2771,10 @@ fn mm_fn(f: u64) -> u64 {
     let cend = 0;
     let cl = 0;
     let c0 = mm_nch;
+    if mm_mode == 2 || mm_pv != 0 {
+        // the tree's walks: the children pass one registered
+        c0 = 0;
+    }
     // early-return blocks (mode 0, not main): the one being walked ends at
     // ebend; ebtop: it starts outside every loop
     let ebend = 0;
@@ -2767,6 +2784,9 @@ fn mm_fn(f: u64) -> u64 {
     let lend = 0;
     let ll = 0;
     mm_eb = 0;
+    mm_nfr = 0;
+    mm_nux = 0;
+    mm_ucp = 0;
     if mm_mode == 0 {
         let k = 0;
         while k < MM_K fuel MM_K {
@@ -2781,6 +2801,12 @@ fn mm_fn(f: u64) -> u64 {
         }
         if t == os && oe > os {
             ol = mm_nl;
+        }
+        if mm_nfr > 0 {
+            mm_frame_close(f, t);
+        }
+        if mm_mode == 0 && sf_iskw(t, S_IF) {
+            mm_frame_open(f, t, e);
         }
         if gend != 0 && t > gend {
             gend = 0;
@@ -2876,7 +2902,7 @@ fn mm_fn(f: u64) -> u64 {
                     gend = mm_gend;
                 }
             }
-            if mm_mode == 0 && cend == 0 {
+            if mm_mode == 0 && cend == 0 && mm_pv == 0 {
                 let lb = mm_child_at(f, t);
                 if lb != SF_NONE && mm_nch < MM_NC {
                     let c = mm_nch;
@@ -2890,13 +2916,19 @@ fn mm_fn(f: u64) -> u64 {
                     mm_cn[c] = tn;
                     mm_cu[c] = 0;
                     mm_cf[c] = f;
+                    mm_ct[c] = t;
                     mm_nch = c + 1;
                 } else if lb != SF_NONE {
                     mm_nch = MM_NC;
                 }
             }
-            if mm_site(f, t) {
-                if mm_verb != 0 && mm_mode == 0 {
+            if mm_mode == 0 && cend == 0 && in_once == 0 && gend == 0 && lend == 0 && ebend == 0 && mm_nl == 0 && mm_nfr == 0 && sf_tv(t) == S_SYSCALL6 {
+                mm_unmap_at(f, t);
+            }
+            if mm_mode == 2 {
+                mm_tcall(f, t, in_once, gend != 0, gl, ol, ll);
+            } else if mm_site(f, t) {
+                if mm_verb != 0 && mm_mode == 0 && mm_pv == 0 {
                     if cend != 0 {
                         mm_vsite(f, t, 2, cl);
                     } else if in_once {
@@ -2921,6 +2953,9 @@ fn mm_fn(f: u64) -> u64 {
                     mm_take(f, t, 1, mm_nl, 1);
                 } else {
                     mm_take(f, t, 0, ll, 1);
+                    if mm_mode == 0 && lend == 0 && ebend == 0 && mm_nl == 0 && mm_nfr == 0 {
+                        mm_unmap_note(f, t);
+                    }
                 }
                 // mode 1: the callee's calls from main
                 let n = sf_tv(t);
@@ -2953,6 +2988,9 @@ fn mm_fn(f: u64) -> u64 {
         t = t + 1;
     }
     if mm_mode == 0 {
+        mm_frame_close(f, SF_INF);
+        mm_nfr = 0;
+        mm_unmap_fin(f);
         // a call: the most of the paths through a top-level early-return
         // block, and the rest with the largest block inside a loop
         mm_eb = 0;
@@ -2964,7 +3002,7 @@ fn mm_fn(f: u64) -> u64 {
             k = k + 1;
         }
         mm_st[f] = 2;
-        if mm_verb != 0 {
+        if mm_verb != 0 && mm_pv == 0 {
             mm_vfn(f);
         }
     }
@@ -4429,6 +4467,7 @@ fn tl0c_mem0() -> u64 {
     let v0 = sf_nv;
     mm_check();
     mm_report();
+    mm_tree();
     let v = v0;
     let bad = 0;
     while v < sf_nv && v < SF_VIO fuel SF_VIO {
@@ -4957,3 +4996,1465 @@ fn mm_res_report() -> u64 {
     return 0;
 }
 @halts("the compiler: a bad program or a full table stops it with its error code");
+
+// ---- the process tree ----
+//
+// A memory cgroup charges the whole process tree: main's process and every
+// child it forks, each child's pages its own allocations plus the pages of
+// its parent's it writes (copy-on-write). tlc mem0's "mem tree" lines bound
+// the tree: the parent's resident bound ("mem resident", else "mem bound")
+// plus, per forked child main reaches ("mem child"), how many of it the
+// tree can hold times its process's private pages. The count is the calls
+// of the forking function in the whole tree (mm_tm: over the call graph,
+// callers first, times the loops around each call, a cycle that reaches a
+// fork without one; a once region or first-use block counts once only in a
+// function no child block reaches, since each process has its own flags)
+// times the loops around the fork. A child's private pages: its block's
+// own allocations, the stack, the arena (at most its mapping), the data
+// segment and the parent's private anonymous mappings, which bound what it
+// can write of the parent's; MAP_SHARED mappings (shared memory, memfds)
+// are counted once, in the parent (mm_tpriv walks the program again with
+// them out). What leaves the tree without a bound, named by "mem tree why":
+// a child block that can leave (fall out, return or break out of it: the
+// child then runs the parent's code after it, its forks included), a fork
+// with no child block ("X = F(...); if X == 0 {"), and a fork with no
+// bound on its count. A fork through a @trusted syscall6 whose number is no
+// const is not seen (trusted_sys).
+//
+//     mem tree T parent P children N causes K
+//     mem tree cow data D stack S maps M largest G B ...
+//     mem tree cow form maps C + K * input ...   (the private maps' form)
+//     mem tree child line L fn F x N arena A maps M each E
+//     mem tree why line L fn F leaves|count|fork
+//     mem tree form C + K * input ...            (the whole tree's form)
+var mm_pv: u64;                  // 1: the private walk (MAP_SHARED out)
+var mm_tm: [u64; SF_FN];         // a function's calls in the whole tree
+var mm_tdn: [u8; SF_FN];         // walked in this round (mode 2)
+var mm_tinf: [u8; SF_FN];        // reached by a call back up the order: no count
+var mm_fkr: [u8; SF_FN];         // it reaches a fork
+var mm_fkp: [u64; SF_FN];        // a wrapper whose forks test parameter p - 1
+var mm_fkm: [u64; SF_FN];        // the numbers those tests take (bit nr - 56)
+var mm_fkd: [u8; SF_FN];         // it forks outside a child block of its own: its callers' call is the fork
+var mm_fkx: [u8; SF_FN];         // and it also calls what reaches a fork
+var mm_tch: [u8; SF_FN];         // a child block reaches it
+var mm_shd: [u8; SF_FN];         // it maps MAP_SHARED, or (mm_tpriv) calls what does
+var mm_hwo: [u8; SF_FN];         // it adds to the once forms
+var mm_cm: [u64; MM_NC];         // a child's count in the tree
+var mm_ct: [u64; MM_NC];         // the fork call's token
+var mm_coa: [u64; MM_NC];        // a child's own arena bytes (numeric)
+var mm_com: [u64; MM_NC];        // and mappings
+const MM_NU = 32;
+var mm_ut: [u64; MM_NU];         // a cause's token
+var mm_uk: [u64; MM_NU];         // 1 leaves, 2 count, 3 fork
+var mm_uf: [u64; MM_NU];         // its function
+var mm_nu: u64;
+var mm_nu2: u64;                 // causes, counted past MM_NU
+var mm_fjk: u64;
+const MM_WTP = 96;               // scratch: the private maps' total form
+const MM_WTS = 97;               // the parent's whole form
+const MM_WTB = 98;               // the tree's form
+const MM_WTC = 99;               // a child's process form
+const MM_WTO = 226;              // the once forms' mappings, as pass one counted them
+var mm_ttx: [u8; 224] = "mem tree \0 parent \0 children \0 causes \0mem tree cow data \0 stack \0 maps \0 largest\0mem tree cow form maps \0mem tree child line \0 fn \0 x \0 arena \0 each \0mem tree why line \0 leaves\0 count\0 fork\0mem tree form \0mem t \0";
+
+@total fn mm_tputw(w: u64) -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < w && i < 224 fuel 224 {
+        if mm_ttx[i] == 0 {
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    while i < 224 && mm_ttx[i] != 0 fuel 224 {
+        put(mm_ttx[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Whether the direct fork at t is "return syscall6(...)": the function
+// hands the fork's value to its caller, whose call is the fork.
+@total fn mm_fkret(t: u64) -> u64 {
+    if t == 0 || t >= MAX_TOK {
+        return 0;
+    }
+    return sf_iskw(t - 1, S_RETURN);
+}
+
+// The parameter of f, + 1, that an "if P == K {" or "if P == K && ... {"
+// (no "||" in it) around token t tests, P never assigned in f (mm_fjk:
+// K), or 0.
+fn mm_fkif(f: u64, t: u64) -> u64 {
+    if f >= SF_FN {
+        fail_at(1, 0);
+    }
+    let i = sf_bs[f];
+    let e = sf_be[f];
+    if i == 0 || e > MAX_TOK - 6 || t >= e {
+        return 0;
+    }
+    while i < t fuel MAX_TOK {
+        if sf_iskw(i, S_IF) && sf_tk(i + 1) == TK_IDENT && sf_isp(i + 2, P_EQEQ) && sf_tk(i + 3) == TK_NUM && (sf_isp(i + 4, P_LB) || sf_isp(i + 4, P_ANDAND)) {
+            let lb = mm_body(i, e);
+            if lb != SF_NONE && lb < t && t < sf_match(lb) {
+                let p = sf_tv(i + 1);
+                let j = ic_lin_pidx(ic_lin_ft(f), p);
+                let ok = j != SF_NONE && j < IC_NP;
+                let q = i + 4;
+                while ok && q < lb fuel MAX_TOK {
+                    if sf_isp(q, P_OROR) {
+                        ok = 0;
+                    }
+                    q = q + 1;
+                }
+                let a = sf_bs[f];
+                while ok && a < e fuel MAX_TOK {
+                    if sf_tk(a) == TK_IDENT && sf_tv(a) == p && sf_isp(a + 1, P_EQ) {
+                        ok = 0;
+                    }
+                    a = a + 1;
+                }
+                if ok && j < IC_NP {
+                    mm_fjk = sf_tv(i + 3);
+                    return j + 1;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// mm_fkp and mm_fkm: a wrapper whose every fork is "return syscall6(...)"
+// under an "if P == K" on one parameter (K from 56 to 58: a call passing
+// another literal there does not fork); mm_fkr: what reaches a fork.
+fn mm_fkprep() -> u64 {
+    let i = 0;
+    while i < n_fl && i < SF_FN fuel SF_FN {
+        mm_fkr[i] = mm_forkf[i];
+        mm_fkp[i] = 0;
+        mm_fkm[i] = 0;
+        mm_fkd[i] = 0;
+        mm_fkx[i] = 0;
+        let t = sf_bs[i];
+        let e = sf_be[i];
+        if mm_forkf[i] != 0 && t != 0 && e <= MAX_TOK - 2 {
+            let p = 0;
+            let ok = 1;
+            let m = 0;
+            let nf = 0;
+            while t < e fuel MAX_TOK {
+                if t > 0 && sf_tk(t) == TK_IDENT && sf_tv(t) == S_SYSCALL6 && sf_isp(t + 1, P_LP) && mm_isalloc(i, t) == 2 {
+                    // a fork whose child runs on in i (no child block, or
+                    // one that can leave) hands it to i's callers, when it is
+                    // i's one fork and outside its loops
+                    let lb = mm_child_at(i, t);
+                    if lb == SF_NONE || mm_cleave(i, lb, mm_che) {
+                        mm_fkd[i] = 1;
+                        if mm_inloop(i, t) {
+                            mm_fkx[i] = 1;
+                        }
+                    }
+                    nf = sf_sadd(nf, 1);
+                    let j = 0;
+                    if mm_fkret(t) {
+                        j = mm_fkif(i, t);
+                    }
+                    if j == 0 || (p != 0 && j != p) || mm_fjk < 56 || mm_fjk > 58 {
+                        ok = 0;
+                    } else {
+                        p = j;
+                        m = m | (1 << (mm_fjk - 56));
+                    }
+                }
+                t = t + 1;
+            }
+            if ok && p != 0 {
+                mm_fkp[i] = p;
+                mm_fkm[i] = m;
+            }
+            if mm_fkd[i] != 0 && nf > 1 {
+                mm_fkx[i] = 1;
+            }
+        }
+        i = i + 1;
+    }
+    let ch = 1;
+    let it = 0;
+    while ch && it < SF_FN fuel SF_FN {
+        ch = 0;
+        it = it + 1;
+        let k = 0;
+        while k < sf_nord && k < SF_FN fuel SF_FN {
+            let x = sf_ord[k];
+            if x >= SF_FN {
+                fail_at(1, 0);
+            }
+            if mm_fkr[x] == 0 {
+                let a = sf_ef[x];
+                let ee = sf_eend(x);
+                while a < ee && mm_fkr[x] == 0 fuel SF_MAXE {
+                    let y = sf_edge[a];
+                    if y >= SF_FN {
+                        fail_at(1, 0);
+                    }
+                    if mm_fkr[y] != 0 {
+                        mm_fkr[x] = 1;
+                        ch = 1;
+                    }
+                    a = a + 1;
+                }
+            }
+            k = k + 1;
+        }
+    }
+    // a wrapper that also calls what reaches a fork: its child would run
+    // those calls too, uncounted
+    let x = 0;
+    while x < n_fl && x < SF_FN fuel SF_FN {
+        if mm_fkd[x] != 0 {
+            let a = sf_ef[x];
+            let ee = sf_eend(x);
+            while a < ee fuel SF_MAXE {
+                let y = sf_edge[a];
+                if y >= SF_FN {
+                    fail_at(1, 0);
+                }
+                if mm_fkr[y] != 0 {
+                    mm_fkx[x] = 1;
+                }
+                a = a + 1;
+            }
+        }
+        x = x + 1;
+    }
+    return 0;
+}
+
+// mm_tch: what the child blocks of the children main reaches call, and
+// what that reaches (sf_stk as the queue).
+fn mm_tchprep() -> u64 {
+    let i = 0;
+    while i < n_fl && i < SF_FN fuel SF_FN {
+        mm_tch[i] = 0;
+        i = i + 1;
+    }
+    let nq = 0;
+    let c = 0;
+    while c < mm_nch && c < MM_NC fuel MM_NC {
+        let f = mm_cf[c];
+        if f < SF_FN && mm_rm[f] != 0 {
+            let t = mm_cb[c];
+            let e = mm_ce[c];
+            if e > MAX_TOK - 2 {
+                fail_at(1, 0);
+            }
+            while t < e fuel MAX_TOK {
+                if t > 0 && sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_LP) && !sf_isp(t - 1, P_DOT) && sf_user(sf_tv(t)) {
+                    let g = sf_fn_of(sf_tv(t));
+                    if g >= SF_FN {
+                        fail_at(1, 0);
+                    }
+                    if mm_tch[g] == 0 {
+                        mm_tch[g] = 1;
+                        if nq >= SF_FN {
+                            fail_at(1, 0);
+                        }
+                        sf_stk[nq] = g;
+                        nq = nq + 1;
+                    }
+                }
+                t = t + 1;
+            }
+        }
+        c = c + 1;
+    }
+    let h = 0;
+    while h < nq && h < SF_FN fuel SF_FN {
+        let x = sf_stk[h];
+        h = h + 1;
+        if x >= SF_FN {
+            fail_at(1, 0);
+        }
+        let a = sf_ef[x];
+        let ee = sf_eend(x);
+        while a < ee fuel SF_MAXE {
+            let y = sf_edge[a];
+            if y >= SF_FN {
+                fail_at(1, 0);
+            }
+            if mm_tch[y] == 0 {
+                mm_tch[y] = 1;
+                if nq >= SF_FN {
+                    fail_at(1, 0);
+                }
+                sf_stk[nq] = y;
+                nq = nq + 1;
+            }
+            a = a + 1;
+        }
+    }
+    return 0;
+}
+
+// A cause that leaves the tree without a bound: kind k at token t in f.
+@total fn mm_tcause(t: u64, f: u64, k: u64) -> u64 {
+    mm_nu2 = sf_sadd(mm_nu2, 1);
+    let n = mm_nu;
+    if n >= MM_NU {
+        return 0;
+    }
+    mm_ut[n] = t;
+    mm_uk[n] = k;
+    mm_uf[n] = f;
+    mm_nu = n + 1;
+    return 0;
+}
+
+// Mode 2 (mm_tmul), the call or fork at t in f: the callee's calls in the
+// tree, and a fork's count (its child's, or a cause). io: t is in a once
+// region (loops from ol), gd: in a first-use block (from gl), ll: the loop
+// depth of a block that runs once per call.
+fn mm_tcall(f: u64, t: u64, io: u64, gd: u64, gl: u64, ol: u64, ll: u64) -> u64 {
+    if f >= SF_FN || t >= MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
+    let n = sf_tv(t);
+    let g = SF_NONE;
+    let fk = 0;
+    let dk = 0;
+    if n == S_SYSCALL6 {
+        if mm_isalloc(f, t) != 2 {
+            return 0;
+        }
+        // a fork whose child runs on in f (no child block, or one that can
+        // leave) hands it to the callers (their call is the fork), unless f
+        // forks again after it (mm_fkx): a cause
+        let lb = mm_child_at(f, t);
+        if lb != SF_NONE && mm_cleave(f, lb, mm_che) == 0 {
+            fk = 1;
+        } else if mm_fkx[f] != 0 {
+            dk = 3;
+            if lb != SF_NONE {
+                dk = 1;
+            }
+        }
+    } else if sf_user(n) {
+        g = sf_fn_of(n);
+        if g >= SF_FN {
+            fail_at(1, 0);
+        }
+        if mm_fkr[g] == 0 {
+            return 0;
+        }
+        // (a wrapper that forks again after it is a cause of its own)
+        if mm_fkd[g] != 0 && mm_fkx[g] == 0 {
+            fk = 1;
+            let p = mm_fkp[g];
+            if p != 0 {
+                let v = mm_argc(f, t + 1, p - 1, 0);
+                if v != SF_NONE && (v < 56 || v > 58 || ((mm_fkm[g] >> (v - 56)) & 1) == 0) {
+                    fk = 0;
+                }
+            }
+        }
+    } else {
+        return 0;
+    }
+    let c = mm_tm[f];
+    if (io || gd) && mm_tch[f] == 0 {
+        c = 1;
+        if io {
+            mm_trips(ol);
+        } else {
+            mm_trips(gl);
+        }
+    } else {
+        mm_trips(ll);
+    }
+    let tn = mm_tn;
+    if mm_tp != 0 {
+        tn = SF_INF;
+    }
+    let m = sf_smul(c, tn);
+    if g < SF_FN {
+        if mm_tdn[g] != 0 {
+            mm_tinf[g] = 1;
+        }
+        mm_tm[g] = sf_sadd(mm_tm[g], m);
+    }
+    if dk != 0 && m != 0 {
+        mm_tcause(t, f, dk);
+        return 0;
+    }
+    if fk == 0 || m == 0 {
+        return 0;
+    }
+    let lb = mm_child_at(f, t);
+    let ch = 0;
+    while lb != SF_NONE && ch < mm_nch && ch < MM_NC fuel MM_NC {
+        if mm_cb[ch] == lb {
+            mm_cm[ch] = sf_sadd(mm_cm[ch], m);
+            return 0;
+        }
+        ch = ch + 1;
+    }
+    mm_tcause(t, f, 3);
+    return 0;
+}
+
+// mm_tm and mm_cm: two rounds over the functions that reach a fork, callers
+// first; a call back up the order (a cycle) marks its callee, which the
+// second round takes as unbounded, and with it all it reaches.
+fn mm_tmul() -> u64 {
+    mm_fkprep();
+    mm_tchprep();
+    let i = 0;
+    while i < n_fl && i < SF_FN fuel SF_FN {
+        mm_tinf[i] = 0;
+        i = i + 1;
+    }
+    let rd = 0;
+    while rd < 2 fuel 2 {
+        let j = 0;
+        while j < n_fl && j < SF_FN fuel SF_FN {
+            mm_tm[j] = 0;
+            mm_tdn[j] = 0;
+            j = j + 1;
+        }
+        let c = 0;
+        while c < MM_NC fuel MM_NC {
+            mm_cm[c] = 0;
+            c = c + 1;
+        }
+        mm_nu = 0;
+        mm_nu2 = 0;
+        mm_tm[mm_main] = 1;
+        mm_mode = 2;
+        let r = sf_nord;
+        if r > SF_FN {
+            fail_at(1, 0);
+        }
+        while r > 0 fuel SF_FN {
+            r = r - 1;
+            let x = sf_ord[r];
+            if x >= SF_FN {
+                fail_at(1, 0);
+            }
+            if mm_rm[x] != 0 && mm_fkr[x] != 0 {
+                if mm_tinf[x] != 0 {
+                    mm_tm[x] = SF_INF;
+                }
+                mm_tdn[x] = 1;
+                if mm_tm[x] != 0 {
+                    mm_fn(x);
+                }
+                if mm_verb != 0 && rd == 1 {
+                    // tlc mem0 v: "mem t FN N [cycle]", the calls in the tree
+                    mm_tputw(19);
+                    sf_put_name(sf_fs(x));
+                    put(' ');
+                    mm_putv(mm_tm[x]);
+                    if mm_tinf[x] != 0 {
+                        mm_putw(26);
+                    }
+                    put('
+');
+                }
+            }
+        }
+        rd = rd + 1;
+    }
+    mm_mode = 0;
+    return 0;
+}
+
+// Whether the call at t never returns: exit(...), syscall6(60 or 231,
+// ...), or a function cost.tl proves never returns (ic_nr_call), followed
+// by ";".
+fn mm_nrcall(f: u64, t: u64) -> u64 {
+    if t >= MAX_TOK - 2 || sf_tk(t) != TK_IDENT || !sf_isp(t + 1, P_LP) {
+        return 0;
+    }
+    if ic_nr_call(t) || cy_dies_at(t) {
+        return 1;
+    }
+    if sf_tv(t) != S_SYSCALL6 {
+        return 0;
+    }
+    let m = sf_match(t + 1);
+    if m >= MAX_TOK - 1 || !sf_isp(m + 1, P_SEMI) {
+        return 0;
+    }
+    let nr = mm_argc(f, t + 1, 0, 0);
+    return nr == 60 || nr == 231;
+}
+
+// Whether the statement before the one at j (after lb) is a call that never
+// returns.
+fn mm_nrprev(f: u64, j: u64, lb: u64) -> u64 {
+    if j < 2 || j <= lb + 1 || j >= MAX_TOK || !sf_isp(j - 1, P_SEMI) {
+        return 0;
+    }
+    let k = j - 2;
+    let n = 0;
+    while k > lb && n < 4096 fuel 4096 {
+        n = n + 1;
+        if sf_isp(k, P_SEMI) || sf_isp(k, P_LB) || sf_isp(k, P_RB) {
+            return mm_nrcall(f, k + 1);
+        }
+        k = k - 1;
+    }
+    return 0;
+}
+
+// Whether token t of f is inside one of f's loops.
+fn mm_inloop(f: u64, t: u64) -> u64 {
+    if f >= SF_FN {
+        fail_at(1, 0);
+    }
+    let i = sf_bs[f];
+    let e = sf_be[f];
+    if i == 0 || e > MAX_TOK - 2 {
+        return 1;
+    }
+    while i < t && i < e fuel MAX_TOK {
+        if sf_iskw(i, S_WHILE) {
+            let lb = mm_body(i, e);
+            if lb != SF_NONE && lb < t && t < sf_match(lb) {
+                return 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Whether the child block lb (its "{") in f can leave: unless a top-level
+// statement of it never returns (mm_nrcall, or "return" of such a call)
+// and no "return" before it (but "return" of such a call), and no "break"
+// or "continue" outside a loop of the block's own, leaves it.
+var mm_cle: [u64; MM_LD];
+fn mm_cleave(f: u64, lb: u64, rb: u64) -> u64 {
+    if lb >= MAX_TOK - 1 || rb <= lb + 1 || rb >= MAX_TOK {
+        return 1;
+    }
+    // a block "{ ... }", or (mm_child_at's parent-returns form) the rest
+    // of the block holding the fork, from lb to the "}" at rb
+    let j = lb;
+    if sf_isp(lb, P_LB) && sf_match(lb) == rb {
+        j = lb + 1;
+    }
+    let d = 0;
+    let st = 1;
+    let nl = 0;
+    while j < rb fuel MAX_TOK {
+        while nl > 0 && nl <= MM_LD && mm_cle[nl - 1] < j fuel MM_LD {
+            nl = nl - 1;
+        }
+        if sf_iskw(j, S_WHILE) {
+            let b = mm_body(j, rb);
+            if b == SF_NONE || nl >= MM_LD {
+                return 1;
+            }
+            mm_cle[nl] = sf_match(b);
+            nl = nl + 1;
+        }
+        if (sf_iskw(j, S_BREAK) || sf_iskw(j, S_CONTINUE)) && nl == 0 {
+            return 1;
+        }
+        if sf_iskw(j, S_RETURN) {
+            // main's return ends the process; a return right after a call
+            // that never returns is not reached
+            if f != mm_main && mm_nrcall(f, j + 1) == 0 && mm_nrprev(f, j, lb) == 0 {
+                return 1;
+            }
+            if d == 0 {
+                return 0;
+            }
+        } else if st != 0 && d == 0 && mm_nrcall(f, j) != 0 {
+            return 0;
+        }
+        st = 0;
+        if sf_isp(j, P_LB) {
+            d = sf_sadd(d, 1);
+        } else if sf_isp(j, P_RB) {
+            if d > 0 {
+                d = d - 1;
+            }
+            st = d == 0;
+        } else if sf_isp(j, P_SEMI) {
+            st = d == 0;
+        }
+        j = j + 1;
+    }
+    return 1;
+}
+
+// The private walk: every function's forms again, MAP_SHARED mappings out
+// (mm_site counts them as files), into MM_WTP: main's private anonymous
+// mappings, the bound on what a child can write of its parent's. Only the
+// forms change: children, claims and counters stay pass one's.
+fn mm_tpriv() -> u64 {
+    let s0 = mm_nsite;
+    let s1 = mm_ntsys;
+    let s2 = mm_nc2;
+    let s3 = mm_nfork;
+    let u0 = mm_ub_once;
+    let k = 0;
+    while k < MM_K fuel MM_K {
+        mm_zero(mm_wb(MM_WO + k));
+        mm_zero(mm_wb(MM_WR + k));
+        k = k + 1;
+    }
+    // what reaches a MAP_SHARED mapping: only those, what adds to the
+    // once forms and main change (the rest keep pass one's forms)
+    let ch = 1;
+    let it = 0;
+    while ch && it < SF_FN fuel SF_FN {
+        ch = 0;
+        it = it + 1;
+        let q = 0;
+        while q < sf_nord && q < SF_FN fuel SF_FN {
+            let x = sf_ord[q];
+            if x >= SF_FN {
+                fail_at(1, 0);
+            }
+            if mm_shd[x] == 0 {
+                let a = sf_ef[x];
+                let ee = sf_eend(x);
+                while a < ee && mm_shd[x] == 0 fuel SF_MAXE {
+                    let y = sf_edge[a];
+                    if y >= SF_FN {
+                        fail_at(1, 0);
+                    }
+                    if mm_shd[y] != 0 {
+                        mm_shd[x] = 1;
+                        ch = 1;
+                    }
+                    a = a + 1;
+                }
+            }
+            q = q + 1;
+        }
+    }
+    let i = 0;
+    while i < n_fl && i < SF_FN fuel SF_FN {
+        if mm_shd[i] != 0 || mm_hwo[i] != 0 || i == mm_main {
+            mm_st[i] = 0;
+        }
+        i = i + 1;
+    }
+    mm_pv = 1;
+    mm_mode = 0;
+    let q = 0;
+    while q < sf_nord && q < SF_FN fuel SF_FN {
+        let x = sf_ord[q];
+        if x >= SF_FN {
+            fail_at(1, 0);
+        }
+        if mm_st[x] == 0 {
+            mm_fn(x);
+        }
+        q = q + 1;
+    }
+    mm_pv = 0;
+    mm_nsite = s0;
+    mm_ntsys = s1;
+    mm_nc2 = s2;
+    mm_nfork = s3;
+    mm_ub_once = u0;
+    let b = mm_wb(MM_WTP);
+    mm_copy(b, mm_fb(mm_main, 1));
+    mm_addk(b, mm_wb(MM_WO + 1), 1);
+    mm_noparam(b, SF_NONE);
+    mm_noparam(mm_wb(MM_WR + 1), SF_NONE);
+    mm_addk(b, mm_wb(MM_WR + 1), 1);
+    return 0;
+}
+
+// The data segment's largest globals, for the copy-on-write line.
+// 1 when the global sym is an array whose @mem_fill claim holds: a child's
+// copy of it is its resident form, not its size.
+fn mm_tclaimed(sym: u64) -> u64 {
+    let k = 0;
+    while k < mm_nrc && k < MM_RC fuel MM_RC {
+        if mm_rcg[k] == sym && mm_rca[k] != 0 && mm_rcok[k] == 1 {
+            return 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn mm_tbig() -> u64 {
+    let b1 = 0;
+    let b2 = 0;
+    let n = 0;
+    while n < 3 fuel 3 {
+        let best = MAX_VR;
+        let bv = 0;
+        let i = 0;
+        while i < n_vr && i < MAX_VR fuel MAX_VR {
+            let sz = ty_size(vr_ty[i]);
+            if mm_tclaimed(vr_sym[i]) != 0 {
+                sz = 0;
+            }
+            if sz > bv && i + 1 != b1 && i + 1 != b2 {
+                best = i;
+                bv = sz;
+            }
+            i = i + 1;
+        }
+        if best >= MAX_VR || bv < 1048576 {
+            return 0;
+        }
+        if n == 0 {
+            b1 = best + 1;
+            mm_tputw(7);
+        } else {
+            b2 = best + 1;
+        }
+        put(' ');
+        sf_put_name(vr_sym[best]);
+        put(' ');
+        put_num(bv);
+        n = n + 1;
+    }
+    return 0;
+}
+
+// tlc mem0's tree lines (after mm_report; forms and the walk's scratch are
+// pass one's until mm_tpriv).
+fn mm_tree() -> u64 {
+    if mm_on == 0 {
+        return 0;
+    }
+    // the parent: its resident bound's form when it has claims
+    let pb = mm_wb(MM_WTS);
+    if mm_nrc > 0 {
+        mm_copy(pb, mm_wb(MM_WRT));
+    } else {
+        mm_copy(pb, mm_wb(MM_WT + 1));
+    }
+    // the data segment: without the claimed arrays when the resident form
+    // holds them (their resident forms are in its maps)
+    let dsz = data_size;
+    if mm_nrc > 0 && mm_rda != 0 && data_size >= mm_rda {
+        dsz = data_size - mm_rda;
+    }
+    let fx = sf_sadd(dsz, asm_len);
+    fx = sf_sadd(fx, MM_STACK);
+    fx = sf_sadd(fx, mm_arena);
+    mm_put(pb, 0, sf_sadd(mm_at(pb, 0), fx));
+    // the children's own bytes, and what their fork's wrapper allocates
+    let c = 0;
+    while c < mm_nch && c < MM_NC fuel MM_NC {
+        let f = mm_cf[c];
+        mm_coa[c] = 0;
+        mm_com[c] = 0;
+        if f < SF_FN {
+            let k = 0;
+            while k < 2 fuel 2 {
+                let b = mm_wb(MM_WTC);
+                mm_zero(b);
+                let v = 0;
+                while v < MM_V fuel MM_V {
+                    let x = mm_cxat(c, k, v);
+                    if x >= 4800 {
+                        fail_at(1, 0);
+                    }
+                    mm_put(b, v, mm_cx[x]);
+                    v = v + 1;
+                }
+                mm_noparam(b, f);
+                let o = mm_num(b, SF_NONE);
+                let t = mm_ct[c];
+                if t < MAX_TOK && sf_user(sf_tv(t)) {
+                    let g = sf_fn_of(sf_tv(t));
+                    if g >= SF_FN {
+                        fail_at(1, 0);
+                    }
+                    o = sf_sadd(o, mm_num(mm_fb(g, k), g));
+                }
+                if k == 0 {
+                    mm_coa[c] = o;
+                } else {
+                    mm_com[c] = o;
+                }
+                k = k + 1;
+            }
+        }
+        c = c + 1;
+    }
+    // what runs once a process (the once forms: @once regions, first-use
+    // blocks, transient mappings) runs again in a child that reaches it:
+    // each child counts all of it when a child block reaches one
+    let woa = mm_num(mm_wb(MM_WO), SF_NONE);
+    mm_copy(mm_wb(MM_WTO), mm_wb(MM_WO + 1));
+    mm_tmul();
+    let ow = 0;
+    let fi = 0;
+    while fi < n_fl && fi < SF_FN fuel SF_FN {
+        if mm_tch[fi] != 0 && mm_hwo[fi] != 0 {
+            ow = 1;
+        }
+        fi = fi + 1;
+    }
+    if ow != 0 {
+        c = 0;
+        while c < mm_nch && c < MM_NC fuel MM_NC {
+            mm_coa[c] = sf_sadd(mm_coa[c], woa);
+            c = c + 1;
+        }
+    }
+    // a child through a wrapper whose own fork's child runs on in it: that
+    // child block's own bytes too
+    c = 0;
+    while c < mm_nch && c < MM_NC fuel MM_NC {
+        let t = mm_ct[c];
+        if t < MAX_TOK && sf_user(sf_tv(t)) {
+            let g = sf_fn_of(sf_tv(t));
+            if g >= SF_FN {
+                fail_at(1, 0);
+            }
+            let c2 = 0;
+            while mm_fkd[g] != 0 && c2 < mm_nch && c2 < MM_NC fuel MM_NC {
+                if mm_cf[c2] == g && c2 != c {
+                    mm_coa[c] = sf_sadd(mm_coa[c], mm_coa[c2]);
+                    mm_com[c] = sf_sadd(mm_com[c], mm_com[c2]);
+                }
+                c2 = c2 + 1;
+            }
+        }
+        c = c + 1;
+    }
+    mm_tpriv();
+    let p = mm_wb(MM_WTP);
+    if ow != 0 {
+        // the once forms' mappings, shared ones too (a child maps its own)
+        mm_addk(p, mm_wb(MM_WTO), 1);
+    }
+    let tb = mm_wb(MM_WTB);
+    mm_copy(tb, pb);
+    // a claimed global array (@mem_fill): a child writes only pages its
+    // counter bounds, as the parent does (it runs the same code from the
+    // counter's value at the fork), so its copy is the claim's resident
+    // form, a private term, and the rest of the data segment is whole
+    let ri = 0;
+    while ri < mm_nrc && ri < MM_RC && ri < MM_W - MM_WRC fuel MM_RC {
+        if mm_rca[ri] != 0 && mm_rcok[ri] == 1 {
+            mm_addk(p, mm_wb(MM_WRC + ri), 1);
+        }
+        ri = ri + 1;
+    }
+    let cw = sf_sadd(dsz, MM_STACK);
+    let nch = 0;
+    c = 0;
+    while c < mm_nch && c < MM_NC fuel MM_NC {
+        let f = mm_cf[c];
+        if f < SF_FN && mm_rm[f] != 0 && mm_cm[c] != 0 {
+            if mm_cm[c] >= SF_INF {
+                mm_tcause(mm_cb[c], f, 2);
+            } else if mm_cleave(f, mm_cb[c], mm_ce[c]) {
+                mm_tcause(mm_cb[c], f, 1);
+            }
+            let ec = mm_wb(MM_WTC);
+            mm_copy(ec, p);
+            let ar = sf_sadd(mm_arena, mm_coa[c]);
+            if ar > T0_ARENA_SIZE {
+                ar = T0_ARENA_SIZE;
+            }
+            let x = sf_sadd(cw, ar);
+            x = sf_sadd(x, mm_com[c]);
+            mm_put(ec, 0, sf_sadd(mm_at(ec, 0), x));
+            mm_addk(tb, ec, mm_cm[c]);
+            nch = sf_sadd(nch, mm_cm[c]);
+        }
+        c = c + 1;
+    }
+    if mm_nu2 != 0 {
+        mm_put(tb, 0, SF_INF);
+    }
+    // the lines
+    mm_tputw(0);
+    mm_putv(mm_num(tb, SF_NONE));
+    mm_tputw(1);
+    mm_putv(mm_num(pb, SF_NONE));
+    mm_tputw(2);
+    mm_putv(nch);
+    mm_tputw(3);
+    put_num(mm_nu2);
+    put('\n');
+    if nch != 0 {
+        mm_tputw(4);
+        put_num(dsz);
+        mm_tputw(5);
+        put_num(MM_STACK);
+        mm_tputw(6);
+        mm_putv(mm_num(p, SF_NONE));
+        mm_tbig();
+        put('\n');
+    }
+    if nch != 0 && mm_isc(p) == 0 {
+        mm_tputw(8);
+        mm_putform(p);
+        put('\n');
+    }
+    c = 0;
+    while c < mm_nch && c < MM_NC fuel MM_NC {
+        let f = mm_cf[c];
+        if f < SF_FN && mm_rm[f] != 0 && mm_cm[c] != 0 {
+            let ar = sf_sadd(mm_arena, mm_coa[c]);
+            if ar > T0_ARENA_SIZE {
+                ar = T0_ARENA_SIZE;
+            }
+            let ec = mm_wb(MM_WTC);
+            mm_copy(ec, p);
+            let x = sf_sadd(cw, ar);
+            x = sf_sadd(x, mm_com[c]);
+            mm_put(ec, 0, sf_sadd(mm_at(ec, 0), x));
+            mm_tputw(9);
+            let ct = mm_cb[c];
+            if ct < MAX_TOK {
+                put_num(sf_tl(ct));
+            }
+            mm_tputw(10);
+            sf_put_name(sf_fs(f));
+            mm_tputw(11);
+            mm_putv(mm_cm[c]);
+            mm_tputw(12);
+            put_num(ar);
+            mm_tputw(6);
+            mm_putv(mm_com[c]);
+            mm_tputw(13);
+            mm_putv(mm_num(ec, SF_NONE));
+            put('\n');
+        }
+        c = c + 1;
+    }
+    let u = 0;
+    while u < mm_nu && u < MM_NU fuel MM_NU {
+        mm_tputw(14);
+        let ut = mm_ut[u];
+        if ut < MAX_TOK {
+            put_num(sf_tl(ut));
+        }
+        mm_tputw(10);
+        let uf = mm_uf[u];
+        if uf < SF_FN {
+            sf_put_name(sf_fs(uf));
+        }
+        let uk = mm_uk[u];
+        if uk >= 1 && uk <= 3 {
+            mm_tputw(14 + uk);
+        }
+        put('\n');
+        u = u + 1;
+    }
+    mm_tputw(18);
+    mm_putform(tb);
+    put('\n');
+    return 0;
+}
+
+
+// ---- exclusive paths (mm_fn, mode 0): if/else arms, fallback chains and
+// an attempt unmapped before its fallback ----
+//
+// What one call allocates along its paths, not their sum: an if with an
+// else counts its larger arm (each slot the larger coefficient: with
+// inputs nonnegative, a bound of either), each time it runs; a fallback
+// chain, "if C1 { ATTEMPT } if p == 0 [&& ...] { ATTEMPT } ... if p == 0
+// { LAST }" (consecutive statements, p a local), counts its largest arm:
+// an arm but the last allocates once, and keeps its result in p (nonzero:
+// the later arms do not run) or failed, nothing mapped ("p = A(...);", or
+// "let q = A(...);" and "p = q;" under "if q < N {", "if slt(q, 0) == 0
+// {" or "if F(q) == 0 {" with F's body "return r >= N;", N at least 2^64 -
+// 4096: an errno); and a mapping "let x = MAP(...);" that "syscall6(11, x,
+// n, ...)" unmaps whole in the same block (at its top level, or as the
+// first statement of "if slt(x, 0) == 0 {"), outside loops: what follows
+// the unmapping counts without it, the function's forms the larger of the
+// two (store/state.tl st_mapat: its fixed-address attempt and the mmap
+// fallback count as one mapping).
+const MM_FR = 16;                // open frames
+const MM_FA = 8;                 // a frame's arms
+const MM_WF = 112;               // frame r: its start's forms (MM_WF + 6 r), its arms' largest (+ 3)
+const MM_WFT = 208;              // scratch: an arm's forms
+const MM_WUC = 211;              // the forms where the unmapping is
+const MM_WUS = 214;              // the mappings "let x = MAP" (4, 3 forms each)
+var mm_fra: [u64; 128];          // MM_FR * MM_FA: a frame's arms' last tokens
+var mm_frn: [u64; MM_FR];
+var mm_fri: [u64; MM_FR];
+var mm_nfr: u64;
+var mm_ux: [u64; 4];             // the mapping's local
+var mm_uxt: [u64; 4];            // its site's token
+var mm_nux: u64;
+var mm_ucp: u64;                 // 1 + the unmapped mapping's index
+
+// d = a - b, slot by slot (a >= b: b is a prefix of a's sums; no bound
+// stays none).
+@total fn mm_subin(d: u64, a: u64, b: u64) -> u64 {
+    let k = 0;
+    while k < MM_V fuel MM_V {
+        let x = mm_at(a, k);
+        let y = mm_at(b, k);
+        if x >= SF_INF {
+            mm_put(d, k, SF_INF);
+        } else if x >= y {
+            mm_put(d, k, x - y);
+        } else {
+            mm_put(d, k, 0);
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// The last token of the else (and else if) chain after the "}" at rb, or
+// SF_NONE when no else follows.
+fn mm_else_end(rb: u64, e: u64) -> u64 {
+    let r = rb;
+    let n = 0;
+    while n < 64 fuel 64 {
+        n = n + 1;
+        if r >= MAX_TOK - 3 || r + 2 >= e || !sf_iskw(r + 1, S_ELSE) {
+            if r == rb {
+                return SF_NONE;
+            }
+            return r;
+        }
+        if sf_isp(r + 2, P_LB) {
+            return sf_match(r + 2);
+        }
+        if !sf_iskw(r + 2, S_IF) {
+            return SF_NONE;
+        }
+        let lb = mm_body(r + 2, e);
+        if lb == SF_NONE {
+            return SF_NONE;
+        }
+        r = sf_match(lb);
+    }
+    return SF_NONE;
+}
+
+// Whether the statement at t is "if p == 0 {" or "if p == 0 && ... {"
+// (no "||" before its body) with no else after it.
+fn mm_ifz(t: u64, e: u64, p: u64) -> u64 {
+    if t >= MAX_TOK - 6 {
+        return 0;
+    }
+    if t + 4 >= e || !sf_iskw(t, S_IF) || sf_tk(t + 1) != TK_IDENT || sf_tv(t + 1) != p || !sf_isp(t + 2, P_EQEQ) || sf_tk(t + 3) != TK_NUM || sf_tv(t + 3) != 0 {
+        return 0;
+    }
+    if !sf_isp(t + 4, P_LB) && !sf_isp(t + 4, P_ANDAND) {
+        return 0;
+    }
+    let lb = mm_body(t, e);
+    if lb == SF_NONE || lb >= MAX_TOK - 1 {
+        return 0;
+    }
+    let j = t + 4;
+    while j < lb fuel MAX_TOK {
+        if sf_isp(j, P_OROR) {
+            return 0;
+        }
+        j = j + 1;
+    }
+    return mm_else_end(sf_match(lb), e) == SF_NONE;
+}
+
+// Whether the if at i tests q for a mapping that did not fail: "if q < N
+// {", "if slt(q, 0) == 0 {" or "if F(q) == 0 {", F's body "return r >= N;"
+// or "return r > N;" (N at least 2^64 - 4097).
+fn mm_good(i: u64, q: u64) -> u64 {
+    if i >= MAX_TOK - 12 || !sf_iskw(i, S_IF) {
+        return 0;
+    }
+    if sf_tk(i + 1) == TK_IDENT && sf_tv(i + 1) == q && sf_isp(i + 2, P_LT) && sf_tk(i + 3) == TK_NUM && sf_tv(i + 3) >= 18446744073709547520 && sf_isp(i + 4, P_LB) {
+        return 1;
+    }
+    if sf_tk(i + 1) == TK_IDENT && sf_tv(i + 1) == S_SLT && sf_isp(i + 2, P_LP) && sf_tk(i + 3) == TK_IDENT && sf_tv(i + 3) == q && sf_isp(i + 4, P_COMMA) && sf_tk(i + 5) == TK_NUM && sf_tv(i + 5) == 0 && sf_isp(i + 6, P_RP) && sf_isp(i + 7, P_EQEQ) && sf_tk(i + 8) == TK_NUM && sf_tv(i + 8) == 0 && sf_isp(i + 9, P_LB) {
+        return 1;
+    }
+    if sf_tk(i + 1) == TK_IDENT && sf_user(sf_tv(i + 1)) && sf_isp(i + 2, P_LP) && sf_tk(i + 3) == TK_IDENT && sf_tv(i + 3) == q && sf_isp(i + 4, P_RP) && sf_isp(i + 5, P_EQEQ) && sf_tk(i + 6) == TK_NUM && sf_tv(i + 6) == 0 && sf_isp(i + 7, P_LB) {
+        let g = sf_fn_of(sf_tv(i + 1));
+        if g >= SF_FN {
+            fail_at(1, 0);
+        }
+        let b = sf_bs[g];
+        let e = sf_be[g];
+        if b == 0 || e > MAX_TOK - 2 || e <= b {
+            return 0;
+        }
+        // the body's tokens, past its "{": return r >= N ; (or >)
+        let j = b;
+        if sf_isp(j, P_LB) {
+            j = j + 1;
+        }
+        if j + 5 > e || j >= MAX_TOK - 6 || !sf_iskw(j, S_RETURN) || sf_tk(j + 1) != TK_IDENT || sf_tk(j + 3) != TK_NUM || !sf_isp(j + 4, P_SEMI) {
+            return 0;
+        }
+        if ic_lin_pidx(ic_lin_ft(g), sf_tv(j + 1)) == SF_NONE {
+            return 0;
+        }
+        if sf_isp(j + 2, P_GE) && sf_tv(j + 3) >= 18446744073709547520 {
+            return 1;
+        }
+        if sf_isp(j + 2, P_GT) && sf_tv(j + 3) >= 18446744073709547519 {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Whether the arm [s, rb] of a fallback chain on p allocates once and
+// keeps its result in p or failed: one allocation (an allocation
+// intrinsic, or a call of what can allocate), one assignment to p, "p =
+// A(...);" of it, or "let q = A(...);" and "p = q;" at the top level of an
+// if that mm_good proves q did not fail.
+fn mm_attempt(f: u64, s: u64, rb: u64, p: u64) -> u64 {
+    if f >= SF_FN || rb >= MAX_TOK - 2 {
+        return 0;
+    }
+    let a = SF_NONE;
+    let pa = SF_NONE;
+    let j = s;
+    while j <= rb fuel MAX_TOK {
+        if j > 0 && sf_tk(j) == TK_IDENT && sf_isp(j + 1, P_LP) && !sf_isp(j - 1, P_DOT) {
+            let n = sf_tv(j);
+            let al = 0;
+            if sf_user(n) {
+                let g = sf_fn_of(n);
+                if g >= SF_FN {
+                    fail_at(1, 0);
+                }
+                al = mm_may[g] != 0;
+            } else {
+                al = mm_isalloc(f, j) == 1;
+            }
+            if al {
+                if a != SF_NONE {
+                    return 0;
+                }
+                a = j;
+            }
+        }
+        if j > 0 && sf_tk(j) == TK_IDENT && sf_tv(j) == p && sf_isp(j + 1, P_EQ) && !sf_isp(j - 1, P_DOT) {
+            if pa != SF_NONE {
+                return 0;
+            }
+            pa = j;
+        }
+        j = j + 1;
+    }
+    if a == SF_NONE || pa == SF_NONE || a < 3 || pa >= MAX_TOK - 4 {
+        return 0;
+    }
+    if a == pa + 2 {
+        return 1;
+    }
+    // let q = A(...); ... if GOOD(q) { ... p = q; ... }
+    if !sf_isp(a - 1, P_EQ) || sf_tk(a - 2) != TK_IDENT || !sf_iskw(a - 3, S_LET) {
+        return 0;
+    }
+    let q = sf_tv(a - 2);
+    if mm_letdef(f, q) != a || sf_tk(pa + 2) != TK_IDENT || sf_tv(pa + 2) != q || !sf_isp(pa + 3, P_SEMI) {
+        return 0;
+    }
+    // the if whose block holds p = q at its top level
+    let i = s;
+    while i < pa fuel MAX_TOK {
+        if sf_iskw(i, S_IF) {
+            let lb = mm_body(i, rb + 1);
+            if lb != SF_NONE && lb < pa && pa < sf_match(lb) && mm_good(i, q) {
+                let d = 0;
+                let k = lb + 1;
+                while k < pa fuel MAX_TOK {
+                    if sf_isp(k, P_LB) {
+                        d = sf_sadd(d, 1);
+                    } else if sf_isp(k, P_RB) && d > 0 {
+                        d = d - 1;
+                    }
+                    k = k + 1;
+                }
+                if d == 0 && (sf_isp(pa - 1, P_SEMI) || sf_isp(pa - 1, P_LB) || sf_isp(pa - 1, P_RB)) {
+                    return 1;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Open a frame at the if at t in f (mode 0): an if with an else (arms: its
+// block, the else chain) or a fallback chain (arms: its statements). 1
+// when one opened.
+fn mm_frame_open(f: u64, t: u64, e: u64) -> u64 {
+    let r = mm_nfr;
+    if f >= SF_FN || r >= MM_FR || !sf_iskw(t, S_IF) {
+        return 0;
+    }
+    // a chain's later arm is its frame's, not a frame of its own
+    if r > 0 {
+        let q = r - 1;
+        let i = mm_fri[q];
+        if i > 0 && i < MM_FA {
+            let x = q * MM_FA + i - 1;
+            if x >= 128 {
+                fail_at(1, 0);
+            }
+            if mm_fra[x] + 1 == t {
+                return 0;
+            }
+        }
+    }
+    let lb = mm_body(t, e);
+    if lb == SF_NONE {
+        return 0;
+    }
+    let rb = sf_match(lb);
+    let b = r * MM_FA;
+    if b + MM_FA > 128 {
+        fail_at(1, 0);
+    }
+    let ee = mm_else_end(rb, e);
+    let n = 0;
+    if ee != SF_NONE {
+        mm_fra[b] = rb;
+        mm_fra[b + 1] = ee;
+        n = 2;
+    } else if t > 0 && !sf_iskw(t - 1, S_ELSE) && rb < MAX_TOK - 6 && sf_iskw(rb + 1, S_IF) && sf_tk(rb + 2) == TK_IDENT {
+        // a chain starts at a statement, not at an else's if (its next
+        // statement would follow the whole if, both of its paths)
+        let p = sf_tv(rb + 2);
+        if !mm_ifz(rb + 1, e, p) || !mm_haslet(f, p) || !mm_attempt(f, t, rb, p) {
+            return 0;
+        }
+        mm_fra[b] = rb;
+        n = 1;
+        let s = rb + 1;
+        let go = 1;
+        while go && n < MM_FA fuel MM_FA {
+            let l2 = mm_body(s, e);
+            if l2 == SF_NONE {
+                return 0;
+            }
+            let r2 = sf_match(l2);
+            mm_fra[b + n] = r2;
+            n = n + 1;
+            go = 0;
+            if r2 < MAX_TOK - 6 && mm_ifz(r2 + 1, e, p) && mm_attempt(f, s, r2, p) {
+                s = r2 + 1;
+                go = 1;
+            }
+        }
+    } else {
+        return 0;
+    }
+    mm_frn[r] = n;
+    mm_fri[r] = 0;
+    let k = 0;
+    while k < MM_K fuel MM_K {
+        mm_copy(mm_wb(MM_WF + 6 * r + k), mm_fb(f, k));
+        mm_zero(mm_wb(MM_WF + 6 * r + 3 + k));
+        k = k + 1;
+    }
+    mm_nfr = r + 1;
+    return 1;
+}
+
+// Close the arms that ended before token t (all, at the function's end:
+// t SF_INF): an arm's forms into its frame's largest, the function's back
+// to the frame's start; after the last, the start plus the largest.
+fn mm_frame_close(f: u64, t: u64) -> u64 {
+    if f >= SF_FN {
+        fail_at(1, 0);
+    }
+    let n = 0;
+    while mm_nfr > 0 && n < 256 fuel 256 {
+        n = n + 1;
+        let r = mm_nfr - 1;
+        if r >= MM_FR {
+            fail_at(1, 0);
+        }
+        let i = mm_fri[r];
+        if i >= MM_FA {
+            fail_at(1, 0);
+        }
+        let x = r * MM_FA + i;
+        if x >= 128 {
+            fail_at(1, 0);
+        }
+        if mm_fra[x] >= t {
+            return 0;
+        }
+        let k = 0;
+        while k < MM_K fuel MM_K {
+            let s0 = mm_wb(MM_WF + 6 * r + k);
+            let m = mm_wb(MM_WF + 6 * r + 3 + k);
+            mm_subin(mm_wb(MM_WFT), mm_fb(f, k), s0);
+            mm_maxin(m, mm_wb(MM_WFT));
+            mm_copy(mm_fb(f, k), s0);
+            k = k + 1;
+        }
+        mm_fri[r] = i + 1;
+        if i + 1 >= mm_frn[r] {
+            let kk = 0;
+            while kk < MM_K fuel MM_K {
+                mm_addk(mm_fb(f, kk), mm_wb(MM_WF + 6 * r + 3 + kk), 1);
+                kk = kk + 1;
+            }
+            mm_nfr = r;
+        }
+    }
+    return 0;
+}
+
+// A mapping "let x = MAP(...);" taken into f's forms outside loops and
+// frames: remembered, with its forms, for an unmapping.
+fn mm_unmap_note(f: u64, t: u64) -> u64 {
+    let n = mm_nux;
+    if n >= 4 || t < 3 || t >= MAX_TOK {
+        return 0;
+    }
+    if !(sf_tv(t) == S_MMAP || sf_tv(t) == S_SYSCALL6) || !sf_isp(t - 1, P_EQ) || sf_tk(t - 2) != TK_IDENT || !sf_iskw(t - 3, S_LET) {
+        return 0;
+    }
+    if sf_tv(t) == S_SYSCALL6 && mm_argc(f, t + 1, 0, 0) != 9 {
+        return 0;
+    }
+    mm_ux[n] = sf_tv(t - 2);
+    mm_uxt[n] = t;
+    let k = 0;
+    while k < MM_K fuel MM_K {
+        mm_copy(mm_wb(MM_WUS + 3 * n + k), mm_wb(MM_WS + k));
+        k = k + 1;
+    }
+    mm_nux = n + 1;
+    return 1;
+}
+
+// "syscall6(11, x, n, ...)" at t in f (mode 0, outside loops and frames):
+// x's remembered mapping unmapped whole, in its block: the checkpoint.
+fn mm_unmap_at(f: u64, t: u64) -> u64 {
+    if f >= SF_FN || mm_ucp != 0 || t < 11 || t >= MAX_TOK - 2 || sf_tv(t) != S_SYSCALL6 || !sf_isp(t + 1, P_LP) {
+        return 0;
+    }
+    if mm_argc(f, t + 1, 0, 0) != 11 {
+        return 0;
+    }
+    let xs = mm_argtok(t + 1, 1);
+    if xs == SF_NONE || xs + 1 != mm_ae || sf_tk(xs) != TK_IDENT {
+        return 0;
+    }
+    let x = sf_tv(xs);
+    let u = 0;
+    let at = 4;
+    while u < mm_nux && u < 4 fuel 4 {
+        if mm_ux[u] == x {
+            at = u;
+        }
+        u = u + 1;
+    }
+    if at >= 4 {
+        return 0;
+    }
+    let st = mm_uxt[at];
+    if st >= t || mm_letdef(f, x) != st {
+        return 0;
+    }
+    // in the mapping's block: its depth never below the let's on the way
+    let d = 0;
+    let j = st;
+    while j < t fuel MAX_TOK {
+        if sf_isp(j, P_LB) {
+            d = sf_sadd(d, 1);
+        } else if sf_isp(j, P_RB) {
+            if d == 0 {
+                return 0;
+            }
+            d = d - 1;
+        }
+        j = j + 1;
+    }
+    if d == 1 {
+        // the first statement of "if slt(x, 0) == 0 {", that if with no else
+        let i = t - 10;
+        if !sf_isp(t - 1, P_LB) || !sf_iskw(i, S_IF) || sf_tv(i + 1) != S_SLT || !sf_isp(i + 2, P_LP) || sf_tk(i + 3) != TK_IDENT || sf_tv(i + 3) != x || !sf_isp(i + 4, P_COMMA) || sf_tk(i + 5) != TK_NUM || sf_tv(i + 5) != 0 || !sf_isp(i + 6, P_RP) || !sf_isp(i + 7, P_EQEQ) || sf_tk(i + 8) != TK_NUM || sf_tv(i + 8) != 0 {
+            return 0;
+        }
+        if sf_iskw(sf_match(t - 1) + 1, S_ELSE) {
+            return 0;
+        }
+    } else if d != 0 || !(sf_isp(t - 1, P_SEMI) || sf_isp(t - 1, P_LB) || sf_isp(t - 1, P_RB)) {
+        return 0;
+    }
+    // the length: the mapping's own, its form plus the page
+    let ls = mm_argtok(t + 1, 2);
+    if ls == SF_NONE {
+        return 0;
+    }
+    mm_arg(f, ls, mm_ae, MM_WE);
+    let lf = mm_wb(MM_WE);
+    mm_put(lf, 0, sf_sadd(mm_at(lf, 0), 4095));
+    let kk = 0;
+    let hit = 0;
+    while kk < MM_K fuel MM_K {
+        let sb = mm_wb(MM_WUS + 3 * at + kk);
+        if mm_isinf(sb) {
+            return 0;
+        }
+        let same = 1;
+        let z = 1;
+        let v = 0;
+        while v < MM_V fuel MM_V {
+            if mm_at(sb, v) != mm_at(lf, v) {
+                same = 0;
+            }
+            if mm_at(sb, v) != 0 {
+                z = 0;
+            }
+            v = v + 1;
+        }
+        if same && kk != 0 {
+            hit = sf_sadd(hit, 1);
+        } else if z == 0 {
+            return 0;
+        }
+        kk = kk + 1;
+    }
+    if hit != 1 {
+        return 0;
+    }
+    let k = 0;
+    while k < MM_K fuel MM_K {
+        mm_copy(mm_wb(MM_WUC + k), mm_fb(f, k));
+        k = k + 1;
+    }
+    mm_ucp = at + 1;
+    return 1;
+}
+
+// At the function's end: its forms the larger of those at the unmapping
+// and the rest without the mapping.
+fn mm_unmap_fin(f: u64) -> u64 {
+    if mm_ucp == 0 || mm_ucp > 4 {
+        return 0;
+    }
+    let at = mm_ucp - 1;
+    let k = 0;
+    while k < MM_K fuel MM_K {
+        let b = mm_fb(f, k);
+        mm_subin(mm_wb(MM_WFT), b, mm_wb(MM_WUS + 3 * at + k));
+        mm_copy(b, mm_wb(MM_WUC + k));
+        mm_maxin(b, mm_wb(MM_WFT));
+        k = k + 1;
+    }
+    mm_ucp = 0;
+    return 0;
+}
+

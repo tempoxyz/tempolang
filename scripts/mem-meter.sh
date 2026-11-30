@@ -16,6 +16,14 @@
 #                               "mem resident R": the node builds' fixed
 #                               mappings with a resident bound (@mem_fill
 #                               claims that hold, "mem fill ... form" lines)
+#                               and "mem tree programs N bounded B" and
+#                               "mem tree builds 5 bounded B causes C": the
+#                               process tree's bound ("mem tree": the parent
+#                               and its forked children, copy-on-write
+#                               pages included) finite, and the node builds'
+#                               "mem tree why" causes (a fork with no bound
+#                               on its count, a child block that can leave,
+#                               a fork with no child block)
 # $TL0C: the compiler (default seed/tlc); MEM_JOBS: parallel jobs (4).
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -48,14 +56,18 @@ for fl in src-tl/tests/*.files; do
 done > "$T/progs"
 xargs -P "$j" -I{} sh -c '"$1" mem0 < "$2/p_$3.tl" > "$2/p_$3.mem" 2>&1 || :' _ "$tlc" "$T" {} < "$T/progs"
 wait
-np=0; nb=0
+np=0; nb=0; tp=0; tb=0
 while read -r nm; do
   grep -q '^mem total ' "$T/p_$nm.mem" || continue
   np=$((np + 1))
   grep -q '^mem total unbounded' "$T/p_$nm.mem" || nb=$((nb + 1))
+  grep -q '^mem tree ' "$T/p_$nm.mem" || continue
+  tp=$((tp + 1))
+  grep -q '^mem tree form unbounded' "$T/p_$nm.mem" || tb=$((tb + 1))
 done < "$T/progs"
 echo "mem programs $np bounded $nb"
-bb=0; mc=0; nk=0; rs=0
+echo "mem tree programs $tp bounded $tb"
+bb=0; mc=0; nk=0; rs=0; tbb=0; tc=0
 for b in follow follow_full validator validator_xe validator_disk3; do
   f=$T/n_$b.mem
   tot=$(sed -n 's/^mem total \([^ ]*\).*/\1/p' "$f")
@@ -67,9 +79,14 @@ for b in follow follow_full validator validator_xe validator_disk3; do
   nk=$((nk + k))
   r=$(grep -c '^mem fill .* form ' "$f" || :)
   rs=$((rs + r))
-  echo "mem build $b total $tot mapping_causes $c children $k"
+  tt=$(sed -n 's/^mem tree form \([^ ]*\).*/\1/p' "$f")
+  w=$(grep -c '^mem tree why line ' "$f" || :)
+  [ -n "$tt" ] && [ "$tt" != unbounded ] && tbb=$((tbb + 1))
+  tc=$((tc + w))
+  echo "mem build $b total $tot mapping_causes $c children $k tree ${tt:-none} tree_causes $w"
 done
 echo "mem builds 5 bounded $bb mapping_causes $mc children $nk"
+echo "mem tree builds 5 bounded $tbb causes $tc"
 ne=$(grep -rlE '@mem_(once|grow)\(' src-tl --include='*.tl' | grep -v '^src-tl/tests/\|^src-tl/tl0c/' | xargs -r grep -ohE '@mem_(once|grow)\(' | wc -l)
 echo "mem escapes $ne"
 echo "mem resident $rs"

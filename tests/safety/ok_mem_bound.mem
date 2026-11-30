@@ -5,3 +5,5 @@ mem form maps 1056766 + 8 * cap
 mem total 9585698 + 8 * cap
 mem site line 30 bytes 8392703 kind maps
 mem site line 33 bytes 69751 kind arena
+mem tree 17974306 parent 17974306 children 0 causes 0
+mem tree form 9585698 + 8 * cap

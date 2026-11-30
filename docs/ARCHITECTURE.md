@@ -1691,10 +1691,32 @@ Trusted, and so outside the bound: `syscall6` with a number that is no
 const in a `@trusted` function (counted, `trusted_sys`), `call2` targets
 (counted), MAP_FIXED over a mapping already counted, the kernel's own
 memory (page tables, sockets, pipe buffers), page cache, and what a forked
-child writes of its parent's pages (copy-on-write: in the child). A mapping
-tried at a fixed address with a fallback mapping counts twice
-(store/state.tl's st_mapat). tests/safety ok_mem_bound, reject_mem_over
+child writes of its parent's pages (copy-on-write: in the child; the process
+tree below counts them). tests/safety ok_mem_bound, reject_mem_over
 and reject_mem_unbounded pin the rules.
+
+Exclusive paths (phase 3, default on, mm_frame_open in tl0c/mem.tl): what
+one call allocates along its paths, not their sum. An if with an else
+counts its larger arm, slot by slot (with inputs nonnegative, a bound of
+either), each time it runs; a fallback chain, consecutive statements "if
+C1 { ATTEMPT } if p == 0 [&& ...] { ATTEMPT } ... if p == 0 { LAST }" on
+a local p, counts its largest arm when every arm but the last allocates
+once and keeps its result in p or failed (`p = A(...);`, or `let q =
+A(...);` and `p = q;` under `if q < N`, `if slt(q, 0) == 0` or `if F(q) ==
+0` with F's body `return r >= N;`, N an errno's least: nothing stays mapped
+when p stays 0); and a mapping `let x = MAP(...);` that `syscall6(11, x,
+n, ...)` unmaps whole in its block, outside loops (at the block's top
+level, or first under `if slt(x, 0) == 0 {`), leaves what follows the
+unmapping counted without it, the function's forms the larger of the two.
+store/state.tl's st_mapat (a fixed-address attempt, the misplaced mapping
+unmapped, then the mmap fallback) now counts one mapping: the validator's
+`mem total` went from 320.1250 to 168.1250 bytes a slot (616.1250 to
+312.1250 an account, 96 to 48 a code, 2 to 1 a code byte, its constant
+6.58e14 to 6.30e14), and xe/xe_sys.tl's xo_map (1 GiB pages, else 2 MiB,
+else plain, each on p == 0) one of its three. tests/safety ok_mem_paths
+pins the three (each a one-mapping @mem_budget that the sum is over);
+reject_mem_paths keeps an attempt that maps twice and an unmapping shorter
+than its mapping out (212).
 
 Resident bounds. A mapping's touched pages, not its size, are what the
 memory cgroup charges: disk3's slabs are mapped at their maximum (34.4 GiB
@@ -1741,8 +1763,7 @@ term; the rest of the bound is finite (phase 2) but far above the cap. Not seen:
 segment's untouched pages (counted whole), the other fixed mappings
 without a claim (the version slabs and journal, capped by constants; the
 RPC store's rs_mem, mapped at RS_MAX while rs_cap, the rpc_ring input,
-sizes only its tables), and a forked child's
-own pages (each process is bounded alone). tests/safety ok_mem_fill and
+sizes only its tables). tests/safety ok_mem_fill and
 reject_mem_fill pin the rule.
 
 Phase 2 (finite node bounds). `mem total C + K * input ...` is the whole
@@ -1837,6 +1858,61 @@ file cannot be mapped, sn_map_ro reads it into an anonymous mapping of
 that size (a term of the follower's bound, not 2^47 bytes). tests/safety
 ok_mem_phase3 and reject_mem_transient (a return between the mapping and
 its unmap: 212) pin the rules.
+Process tree (phase 3, default on, tl0c/mem.tl mm_tree). A memory cgroup
+charges main's process and every child it forks, each child's pages its
+own allocations plus its copies of the parent's pages it writes, so a
+per-process bound does not bound the cgroup (the 75 GiB 150k warm phase's
+OOM under MEM_CAP=24G summed about 19 children). `tlc mem0` prints
+
+    mem tree T parent P children N causes K
+    mem tree cow data D stack S maps M largest G B ...   (a child's copy of the parent's)
+    mem tree cow form maps C + K * input ...
+    mem tree child line L fn F x N arena A maps M each E
+    mem tree why line L fn F leaves|count|fork
+    mem tree form C + K * input ...                      (the whole tree)
+
+The tree is the parent's resident bound (`mem resident`, else `mem total`)
+plus, per child main reaches, its count times its process's private
+pages: its block's own arena and mappings (with what its fork's wrapper
+maps), the stack, the arena (at most its mapping), the data segment and
+the parent's private anonymous mappings, the bound on what it can write
+of the parent's, and, when a child block reaches a once region (an @once
+region, a first-use block, a transient mapping: each process has its own
+flags), the whole once forms again, the child's own. MAP_SHARED mappings
+(shared memory, memfds) count once, in the parent: mm_tpriv walks again
+the functions that reach one, with them out, for the private forms. A child's count is the calls of the
+forking function in the whole tree (callers first over the call graph,
+times the loops around each call; a call back up the order, a cycle, has
+no count; a once region or first-use block counts once only in a function
+no child block reaches, since each process has its own flags) times the
+loops around the fork. A fork outside a child block hands its child to
+its caller, whose call is the fork (node/hex.tl nd_fork); a wrapper whose
+forks are all `return syscall6(57, ...)` under `if nr == 57` is no fork
+when called with another literal there (bs_sysc(61, ...), wait4). Left
+without a bound, each named by a why line: a child block that can leave
+(fall out, return or break out of it: the child then runs the parent's
+code after it, forks included; a block that ends in exit, a call that
+never returns or `return` of one does not: cost.tl ic_nr_call, capck.tl
+cy_dies_at), a fork with no child block, and a fork whose count has no
+bound. A fork through a `@trusted` syscall6 whose number is no const is
+not seen (trusted_sys). The count is of forks over a run, not of children
+live at once: reaping (wait4) is not followed, so a fork in the run phase
+counts its run loop's trips. `TREE=1 scripts/mem-config.sh` evaluates the
+tree at a configuration (per child its count times its private pages at
+those values, the parent at its bound, then fits, over or unproven with
+the largest term and the causes named). tests/mem/run.sh's
+xe_d3_75g_tree evaluates X2's 75 GiB 150k cell under MEM_CAP=24G: over on
+its fixed parts and input terms alone (the parent's 36.1 GB at r3_units'
+range; every child adds its copy of the 2.1 GB data segment and its
+private maps' input terms); 14 forks with no bound on their count or whose child can leave
+are listed beside it. A claimed global array (@mem_fill on BSS) is
+neither in the parent's data segment nor copied whole by a child: the
+child runs the same code from the counter's value at the fork, so the
+pages it writes are within the claim's resident form, a private term per
+child ("mem tree cow form maps"; r3_pw: 128 bytes a unit of r3_units, not
+16 GiB). tests/safety ok_mem_tree (four workers in a loop of
+4, one through nd_fork, wait4 through a multiplexing wrapper: finite) and
+ok_mem_tree_why (each cause) pin the rules.
 
 Two more default-on pieces, and the claims they allow:
 
@@ -1893,6 +1969,10 @@ Memory ratchet: mem_node_bounded >= 5 builds (of the node builds, follower lite 
 Memory ratchet: mem_escapes <= 6 annotations (@mem_once and @mem_grow in src-tl outside the tests: fpx_init and pax_init, and the four arena regrowths 215 found; it only falls).
 
 Memory ratchet: mem_resident >= 11 mappings (the node builds' fixed mappings counted at their fill counter's capacity: @mem_fill claims that hold, "mem fill ... form" lines; disk3's v3t_aslab, v3t_sslab, v3t_aix and v3t_six at the first count; 11 with phase 3's r3_pw (a global array, in the validator and disk3) and rs_mem (in all five); it only rises).
+
+Memory ratchet: mem_tree_bounded >= 108 programs (of the test driver programs, those whose process-tree bound, "mem tree form": the parent and every forked child's count times its private pages, is finite; 108 of 135 at the first count, phase 3; it only rises).
+
+Memory ratchet: mem_tree_causes <= 59 causes (the "mem tree why" lines of the five node builds: forks whose count has no bound, child blocks that can leave, forks with no child block; 59 at the first count, 10 to 14 a build; it only falls).
 
 #### Checks on by default
 

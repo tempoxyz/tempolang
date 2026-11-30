@@ -985,3 +985,26 @@ mem0 < tests/safety/ok_mem_orzero.tl => tests/safety/ok_mem_orzero.mem
 check0 < tests/safety/ok_mem_orzero.tl => tests/safety/ok_mem_orzero.report
 !1 mem0 < tests/safety/reject_mem_orzero.tl => tests/safety/reject_mem_orzero.mem
 !1 check0 < tests/safety/reject_mem_orzero.tl => tests/safety/reject_mem_orzero.report
+# The process tree (tl0c/mem.tl mm_tree): "mem tree" lines, the parent and
+# each forked child's count times its private pages, MAP_SHARED counted
+# once (ok_mem_tree: finite), and what leaves it without a bound
+# (ok_mem_tree_why: a child block that leaves, a fork with no child block,
+# a count with no bound). Exclusive paths: an if/else, a fallback chain and
+# an attempt unmapped before its fallback count their larger path
+# (ok_mem_paths); a leaking attempt and a short unmapping do not (212).
+build0 < tests/safety/ok_mem_tree.tl
+mem0 < tests/safety/ok_mem_tree.tl => tests/safety/ok_mem_tree.mem
+check0 < tests/safety/ok_mem_tree.tl => tests/safety/ok_mem_tree.report
+build0 < tests/safety/ok_mem_tree_why.tl
+mem0 < tests/safety/ok_mem_tree_why.tl => tests/safety/ok_mem_tree_why.mem
+check0 < tests/safety/ok_mem_tree_why.tl => tests/safety/ok_mem_tree_why.report
+# A claimed global array in the tree: the parent and each child count it
+# at its resident form, not its size (ok_mem_tree_fill).
+build0 < tests/safety/ok_mem_tree_fill.tl
+mem0 < tests/safety/ok_mem_tree_fill.tl => tests/safety/ok_mem_tree_fill.mem
+check0 < tests/safety/ok_mem_tree_fill.tl => tests/safety/ok_mem_tree_fill.report
+build0 < tests/safety/ok_mem_paths.tl
+mem0 < tests/safety/ok_mem_paths.tl => tests/safety/ok_mem_paths.mem
+check0 < tests/safety/ok_mem_paths.tl => tests/safety/ok_mem_paths.report
+!1 mem0 < tests/safety/reject_mem_paths.tl => tests/safety/reject_mem_paths.mem
+!1 check0 < tests/safety/reject_mem_paths.tl => tests/safety/reject_mem_paths.report
