@@ -161,7 +161,7 @@ var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
 const SF_WBUF = 400;     // sf_words's bytes
-var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined untrusted mem_input mem_budget halts mem_fill mem_once mem_grow cell unspecced ";
+var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined untrusted mem_input mem_budget halts mem_fill mem_once mem_grow cell unspecced span0 ";
 // @modifies_assumed("reason") per function symbol, and the pending one: the
 // function's call2 sites run generated code assumed to store no tl0 global
 // (tests/jit_stores checks the generated code; scripts/scorecard.sh counts
@@ -607,7 +607,8 @@ var sf_usl: [u64; SF_US];
 
 // The attribute word symbol s spells: 1 init .. 6 consensus .. 10 trusted,
 // 11 legacy .. 30 jit, 31 modifies_assumed, 32 deterministic .. 36 sorts,
-// 37 mode .. 40 ghost, 41 refines, 42 unrefined, 43 untrusted, or 0.
+// 37 mode .. 40 ghost, 41 refines, 42 unrefined, 43 untrusted .. 51
+// unspecced, 52 span0, or 0.
 @total fn sf_word_of(s: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
@@ -661,6 +662,7 @@ fn sf_attrs() -> u64 {
     sf_prun = 0;
     sf_pc2 = 0;
     sf_prf = 0;
+    rg_psp0 = 0;
     cy_pn = 0;
     gn_reset_p();
     dt_reset_p();
@@ -804,6 +806,17 @@ fn sf_attrs() -> u64 {
                 fail_at(1, 0);
             }
             rg_pspan = tq + 1;
+            tp = sf_match(tp) + 1;
+        } else if w == 52 {
+            // @span0(p, K, ...): tl0c/region.tl rg_spans0.
+            if tk_is_p(P_LP) == 0 {
+                t0_fail(60);
+            }
+            let tq = tp;
+            if tq >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            rg_psp0 = tq + 1;
             tp = sf_match(tp) + 1;
         } else if w == 18 {
             sf_pon = 1;
@@ -1000,6 +1013,11 @@ fn sf_attrs() -> u64 {
         }
         // @slots alone may also come before a const (tl0c/own.tl).
         let lone = sf_psl != 0 && sf_pa == 0 && sf_prf == 0 && sf_pon == 0 && rg_pspan == 0 && sf_proot == 0 && cy_pn == 0 && sf_pr == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && bg_n == bg_p0 && ic_pending() == 0 && es_pe == 0 && es_pm == 0;
+        // @span0 only before a fn.
+        if rg_psp0 != 0 && want != S_FN {
+            tp = j;
+            t0_fail(60);
+        }
         if !(sf_tk(j) == TK_IDENT && sf_tv(j) == want) && !(lone && sf_iskw(j, S_CONST)) {
             tp = j;
             t0_fail(60);
@@ -1049,6 +1067,8 @@ fn sf_attrs() -> u64 {
     sf_pret[name] = sf_ppre;
     rg_spn[name] = rg_pspan;
     rg_pspan = 0;
+    rg_sp0[name] = rg_psp0;
+    rg_psp0 = 0;
     sf_trs[name] = sf_ptr;
     sf_once[name] = sf_pon;
     sf_pon = 0;
@@ -4017,6 +4037,10 @@ fn sf_alloc_report() -> u64 {
             return 1;
         }
         k = k + 1;
+    }
+    // A @span0 (each call proves 0 or the bytes, rg_span0_call).
+    if rg_sp0[sf_fs(i)] != 0 {
+        return 1;
     }
     // Its @span's pairs, as rg_span_call walks them.
     let t = rg_spn[sf_fs(i)];
@@ -9180,6 +9204,7 @@ fn sf_walk(i: u64) -> u64 {
     }
     let bs = tp;
     rg_spans(i, s, line);
+    rg_spans0(i, s, line);
     let bs = tp;
     if sf_pret[s] != 0 {
         // @pre holds on entry (each caller proves it, or counts the site).

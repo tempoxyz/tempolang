@@ -118,6 +118,13 @@ var rg_nspc: u64;
 // @span(...)'s first token per function name (0: none), while parsing.
 var rg_spn: [u64; SYM_CAP];
 var rg_pspan: u64;
+// @span0(...)'s first token per function name (0: none), the pending one
+// while parsing, and per symbol the epoch in which it is a @span0
+// parameter of the walked function (rg_z0ep) with its byte count (rg_z0k).
+var rg_sp0: [u64; SYM_CAP];
+var rg_psp0: u64;
+var rg_z0ep: [u64; SYM_CAP];
+var rg_z0k: [u64; SYM_CAP];
 var rg_nadd: u64;
 var rg_ncall: u64;
 
@@ -496,6 +503,14 @@ var rg_fcd: [u64; SYM_CAP];
         return 0;
     }
     if sf_loc[n] != 0 {
+        if rg_z0ep[n] == rg_ep && rg_ep != 0 && sf_vlo[n] != 0 && rg_stable(n) {
+            // A @span0 parameter the interval prover knows nonzero: its
+            // K bytes (rg_spans0).
+            rg_xk = RG_AVAIL;
+            rg_xv = rg_z0k[n];
+            rg_xl = 0;
+            return 0;
+        }
         if rg_fep[n] == rg_ep && rg_ep != 0 && !(rg_fcd[n] == rg_ep && sf_vhi[n] >= SF_ADDR_TOP) {
             rg_xk = rg_fk[n];
             rg_xv = rg_fv[n];
@@ -949,6 +964,7 @@ fn rg_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
         k = k + 1;
     }
     rg_span_call(j, base, na, line);
+    rg_span0_call(j, base, na, line);
     return 0;
 }
 
@@ -1265,6 +1281,132 @@ var rg_sw: u64;
         }
         t = t + st;
         c = c + 1;
+    }
+    return 0;
+}
+
+// After function i's (name s) parameters: its @span0(p, K, ...) pairs.
+// Parameter p is 0 or the base of K mapped bytes (an optional buffer):
+// p has no form, so no site rests on it and no requirement is inferred
+// from it, and where the interval prover knows p nonzero (a guard p != 0,
+// or p == 0 failing) its value has K bytes (rg_name). K is a constant
+// expression of one token, or "N * K"; p is a parameter the body never
+// assigns (a moved one, a second pair for p or a @span of p is 60).
+@total fn rg_spans0(i: u64, s: u64, line: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let t = rg_sp0[s];
+    if t == 0 {
+        return 0;
+    }
+    let e = sf_match(t - 1);
+    let c = 0;
+    while c < MAX_TOK && t < e fuel MAX_TOK {
+        if t >= MAX_TOK - 8 {
+            fail_at(1, 0);
+        }
+        let p = tok_val[t];
+        let pk = SF_NONE;
+        if tok_kind[t] == TK_IDENT {
+            pk = rg_pof(i, p);
+        }
+        if pk == SF_NONE || sf_isp(t + 1, P_COMMA) == 0 {
+            sf_viol(60, line);
+            return 0;
+        }
+        if p >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        let lk = rg_slen(i, t + 2);
+        let sw = rg_sw;
+        if lk != 1 || rg_sc == 0 || rg_sc > SF_ADDR_TOP || !(sf_isp(t + 2 + sw, P_COMMA) || t + 2 + sw == e) {
+            sf_viol(60, line);
+            return 0;
+        }
+        if rg_sep[p] != rg_ep || rg_cnt[p] != 0 || rg_z0ep[p] == rg_ep || (rg_fep[p] == rg_ep && rg_fk[p] != RG_PARAM) {
+            sf_viol(60, line);
+            return 0;
+        }
+        rg_z0ep[p] = rg_ep;
+        rg_z0k[p] = rg_sc;
+        rg_fep[p] = 0;
+        t = t + sw + 3;
+        c = c + 1;
+    }
+    return 0;
+}
+
+// Whether the argument at stack index a is 0 or the base of q mapped
+// bytes: known 0 (its interval is [0, 0]), q bytes by its form, or the
+// caller's own stable @span0 parameter of at least q bytes passed on
+// whole (it is 0 or those bytes on every call, rg_span0_call).
+fn rg_span0_ok(a: u64, q: u64) -> u64 {
+    if a >= SF_ARGS {
+        fail_at(1, 0);
+    }
+    if sf_ash[a] == 0 {
+        return 1;
+    }
+    let ta = rg_at[a];
+    if ta < MAX_TOK - 1 && tok_kind[ta] == TK_IDENT && (sf_isp(ta + 1, P_COMMA) || sf_isp(ta + 1, P_RP)) {
+        let x = tok_val[ta];
+        if x < SYM_CAP && rg_z0ep[x] == rg_ep && rg_ep != 0 && rg_stable(x) && rg_z0k[x] >= q {
+            return 1;
+        }
+    }
+    if q > SF_ADDR_TOP {
+        return 0;
+    }
+    return rg_has(rg_ak[a], rg_av[a], rg_ar[a], q);
+}
+
+// A call of function j: each @span0 its declaration names (a site of
+// kind 19, as a @span argument).
+fn rg_span0_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
+    if j >= MAX_FN {
+        fail_at(1, 0);
+    }
+    let y = fl_sym[j];
+    if y >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let t = rg_sp0[y];
+    if t == 0 {
+        return 0;
+    }
+    let e = sf_match(t - 1);
+    let g = 0;
+    while g < MAX_TOK && t < MAX_TOK - 8 && t + 2 < e fuel MAX_TOK {
+        g = g + 1;
+        let pk = rg_pof(j, tok_val[t]);
+        let lk = rg_slen(j, t + 2);
+        let sc = rg_sc;
+        let sw = rg_sw;
+        let ok = 0;
+        if pk != SF_NONE && pk < na && lk == 1 {
+            if base >= SF_ARGS || pk >= SF_ARGS - base {
+                fail_at(1, 0);
+            }
+            ok = rg_span0_ok(base + pk, sc);
+        }
+        if sf_quiet == 0 && sf_infer == 0 {
+            let ic3 = rg_ncall;
+            let ns = rg_nspc;
+            let nk = rg_nspan;
+            if ic3 >= T0_U64_MAX || ns >= T0_U64_MAX || nk >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            rg_ncall = ic3 + 1;
+            rg_nspc = ns + 1;
+            if ok {
+                rg_nspan = nk + 1;
+            }
+        }
+        sf_pv_ur(j, ok);
+        sf_pv_us(j, ok);
+        sf_sitek(ok, line, 19);
+        t = t + sw + 3;
     }
     return 0;
 }

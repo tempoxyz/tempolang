@@ -348,6 +348,32 @@ check0 < tests/safety/ok_region.tl => tests/safety/ok_region.report
 !1 check0 < tests/safety/reject_span_base.tl => tests/safety/reject_span_base.report
 build0 < tests/safety/ok_span.tl
 check0 < tests/safety/ok_span.tl => tests/safety/ok_span.report
+!1 build0 < tests/safety/reject_span0_noguard.tl => tests/safety/reject_span0_noguard.out
+!1 check0 < tests/safety/reject_span0_noguard.tl => tests/safety/reject_span0_noguard.report
+!1 build0 < tests/safety/reject_span0_short.tl => tests/safety/reject_span0_short.out
+!1 check0 < tests/safety/reject_span0_short.tl => tests/safety/reject_span0_short.report
+!1 build0 < tests/safety/reject_span0_past.tl => tests/safety/reject_span0_past.out
+!1 check0 < tests/safety/reject_span0_past.tl => tests/safety/reject_span0_past.report
+!1 build0 < tests/safety/reject_span0_nonzero.tl => tests/safety/reject_span0_nonzero.out
+!1 check0 < tests/safety/reject_span0_nonzero.tl => tests/safety/reject_span0_nonzero.report
+!1 build0 < tests/safety/reject_span0_narrow.tl => tests/safety/reject_span0_narrow.out
+!1 check0 < tests/safety/reject_span0_narrow.tl => tests/safety/reject_span0_narrow.report
+!1 build0 < tests/safety/reject_span0_tospan.tl => tests/safety/reject_span0_tospan.out
+!1 check0 < tests/safety/reject_span0_tospan.tl => tests/safety/reject_span0_tospan.report
+!1 build0 < tests/safety/reject_span0_wrap.tl => tests/safety/reject_span0_wrap.out
+!1 check0 < tests/safety/reject_span0_wrap.tl => tests/safety/reject_span0_wrap.report
+!1 build0 < tests/safety/reject_span0_alias.tl => tests/safety/reject_span0_alias.out
+!1 check0 < tests/safety/reject_span0_alias.tl => tests/safety/reject_span0_alias.report
+!1 build0 < tests/safety/reject_span0_guard_other.tl => tests/safety/reject_span0_guard_other.out
+!1 check0 < tests/safety/reject_span0_guard_other.tl => tests/safety/reject_span0_guard_other.report
+!1 build0 < tests/safety/reject_span0_moved_copy.tl => tests/safety/reject_span0_moved_copy.out
+!1 check0 < tests/safety/reject_span0_moved_copy.tl => tests/safety/reject_span0_moved_copy.report
+!1 build0 < tests/safety/reject_span0_trusted_fwd.tl => tests/safety/reject_span0_trusted_fwd.out
+!1 check0 < tests/safety/reject_span0_trusted_fwd.tl => tests/safety/reject_span0_trusted_fwd.report
+!1 build0 < tests/safety/reject_span0_moved.tl => tests/safety/reject_span0_moved.out
+!1 check0 < tests/safety/reject_span0_moved.tl => tests/safety/reject_span0_moved.report
+build0 < tests/safety/ok_span0.tl
+check0 < tests/safety/ok_span0.tl => tests/safety/ok_span0.report
 # Scaled span lengths (@span(p, n * 8)): a word accessor's caller passing n
 # for a buffer of n bytes, not 8n, is 65; 8n bytes and a scaled span passed
 # on with the same n prove it.

@@ -2351,6 +2351,36 @@ with q only 8 bytes in, 65) pin it, with reject_span_sub_lo, reject_span_sub_twi
 reject_span_sub_hi, reject_avail_sub_hi and reject_span_stale_lo (each kills a mutant of
 the bound arithmetic or a call result's stale lower bound).
 
+Optional buffers (`@span0(p, K)`, tl0c/region.tl rg_spans0 and
+rg_span0_call). An API that takes a buffer or 0 (an IV that defaults to
+zeros, a point that defaults to the generator) cannot say so with
+`@span`: every call would have to prove K bytes, and the callers that pass 0
+fail. `@span0(p, K)` before a fn (several pairs: `@span0(a, 16, b, 64)`; K a number
+or const, or one scaled "N * K") says parameter p is 0 or the base of K
+mapped bytes. In the body p has no form of its own, so no site rests on it
+and no requirement on p is inferred; where the interval prover knows p
+nonzero (after `if p == 0 { return ...; }`, inside `if p != 0` or the else of
+`p == 0`), p's value has K bytes (RG_AVAIL K), and a let copied from it
+there keeps them. p is a parameter the body never assigns: a moved one, a
+second pair for p, or p also under `@span` is error 60. Every direct call
+proves the argument is 0 (its interval is [0, 0]: a literal or a value
+known 0), or K bytes by its form (a global array, an arena block, a span
+of at least K, a guarded `@span0` of at least K), or the caller's own stable
+`@span0` parameter of at least K bytes passed on whole; otherwise the call is
+an unproven site (kind 19, 65 in checked code), as for `@span`, and an
+unproven call (in a `@trusted` caller too) marks the callee's region facts as
+not holding (sf_pv_ur, sf_pv_rgc), so their traps stay. It is a checker fact:
+the machine code is the same except for the sums its region proves.
+`tests/safety/ok_span0.tl` (the three guard shapes, a copy after the guard, a
+`@span` callee in the else, pass-through to the same and a smaller K, a
+`@span` proving a `@span0`, exit 0) and reject_span0_{noguard,short,past,
+nonzero,narrow,tospan,wrap,alias,guard_other,moved_copy,trusted_fwd}.tl
+(each 65: no guard, an 8-byte array for 16, p + 16, a nonzero literal, an
+8-byte `@span0` passed on as 16, an unguarded pass to a `@span`, p - 1 and an
+unbounded p + i, a copy taken before the guard, a guard on another value,
+a copy moved past the bytes, a `@trusted` forwarder's callers) and
+reject_span0_moved.tl (60) pin it.
+
 Scaled span lengths. A length may be scaled by a number or const K from
 1 to 2^16: `@span(p, n * 8)` says p has 8n bytes, the contract of a word
 accessor whose `@pre(i < n)` indexes 8-byte words (a single-token length
