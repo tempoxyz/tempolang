@@ -616,13 +616,17 @@ fn af_take() -> u64 {
     return f;
 }
 
+// AfOk: the fast lane's acceptance (af_admit's 1), which only af_admit
+// makes (115 elsewhere); 0 is unknown, and pl_exec then opens the block.
+sealed AfOk = af_admit;
+
 // Admission of decoded tx t from a20 at the head env (pl_exec's caller ran
 // pl_head_env, whose key is kn, kh; xmode is TL_POOL_EXEC): 1 accepted
 // (pl_exec accepts it), 0 unknown. A front worker's entry (af_take) stands
 // in for af_shape, for af_hchk when its stamp is this head's, and for the
 // replay hash and its seen slot when its sender is a20.
 @ensures(result <= 1)
-@grant(decode) @span(a20, 20, env, BE_SIZE) fn af_admit(t: u64, a20: u64, env: u64, xmode: u64, kn: u64, kh: u64) -> u64 {
+@grant(decode) @span(a20, 20, env, BE_SIZE) fn af_admit(t: u64, a20: u64, env: u64, xmode: u64, kn: u64, kh: u64) -> AfOk {
     if af_on == 0 || xmode != 0 {
         return 0;
     }
