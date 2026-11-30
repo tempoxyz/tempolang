@@ -35,6 +35,9 @@ canary fee 's/        return (lo + XAD_FEEDIV - 1) \/ XAD_FEEDIV;/        return
 canary noix 's/    if noix == 0 {/    if 1 == 1 {/'
 # the lowered caps' run (xat_caps): a capped shift that clears its last cell instead of leaving a tombstone
 canary notomb '0,/        xad_pt\[2 \* i + 1\] = XAD_TOMB;/s//        xad_pt[2 * i + 1] = 0;/' '8 20000 2'
+# a slot given back twice (and a ref past the pool) not counted (xad_free's xe_adm_dgive)
+canary nodgive 's/        xad_n_dgive = wadd(xad_n_dgive, 1);//'
+canary nodbad 's/        xad_n_dbad = wadd(xad_n_dbad, 1);//'
 # the bench driver
 if sh $TLC build0 $L src-tl/xe/xe_adm.tl src-tl/drivers/xe_adm_bench.tl -o "$T/bench" > "$T/bench.log" 2>&1 && "$T/bench" 20000 256 100 4000 1 > "$T/bench.out" 2>&1; then
   echo "bench ok: $(cat "$T/bench.out")"

@@ -27,7 +27,9 @@
 #  - the xe run took them through xe: its XP lines' transactions (xe's
 #    pipeline, fed only by admission) cover them;
 #  - the general records' footprints admission kept are interned on the
-#    leader (xfp_n on the XP lines equals admission's fp count, > 0).
+#    leader (xfp_n on the XP lines equals admission's fp count, > 0);
+#  - no pool slot was given back twice (dgive 0 on the xe and xe3 runs'
+#    last stats lines).
 # Deterministic on a slow, loaded host: each run takes its own free ports
 # (VPORT, VRPC, XPORT, XRPC, FPORT, FRPC from a free base), pipe_devnet's
 # waits are IN_TIMEOUT (600) s, in_send.sh's waits follow progress, a killed
@@ -150,6 +152,13 @@ for t in xe xe3; do
   s=$(cat "$W/$t/lone.out" "$W/$t/lone.err" 2> /dev/null | grep 'node: xin in/adm' | tail -n 1 || :)
   r7=$(echo "$s" | sed -n 's|.* refused.* 7:\([0-9]*\).*|\1|p')
   [ "${r7:-0}" -ge "$U" ] && echo "xe_in: $t: $U underpriced, refused for their fee (7:${r7:-0}) and answered as pl_admit: ok" || { echo "xe_in: FAIL $t: $U underpriced, admission refused ${r7:-0} for their fee (want $U): $s"; fail=1; }
+done
+# no pool slot given back twice (xe_adm.tl xad_free, its stats line's last
+# field: dgive <count>, admission's process's and the leader's)
+for t in xe xe3; do
+  s=$(cat "$W/$t/lone.out" "$W/$t/lone.err" 2> /dev/null | grep 'node: xin in/adm' | tail -n 1 || :)
+  dg=$(echo "$s" | sed -n 's|.* dgive \([0-9][0-9]*\)$|\1|p')
+  [ "${dg:-x}" = 0 ] && echo "xe_in: $t: no pool slot given back twice (dgive 0): ok" || { echo "xe_in: FAIL $t: pool slots given back twice: dgive ${dg:-missing}: $s"; fail=1; }
 done
 adm=$(echo "$xst" | sed -n 's|.*fin/pool \([0-9]*\)/\([0-9]*\)/.*|\2|p')
 # admission's own process with the small seen cache: cells were overwritten

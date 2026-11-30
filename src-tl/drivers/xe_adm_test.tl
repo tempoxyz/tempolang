@@ -84,6 +84,8 @@ var xat_a: [u8; 32];          // an address
 var xat_tcol: [u64; 8];       // the model's token columns by token (last byte 0..6), + 1 (0: none)
 var xat_ntk: u64;             // columns taken (pathUSD and AlphaUSD from the start)
 var xat_nrun: u64;            // admission's probe-run refusals the model took back (xat_unadmit)
+var xat_dg: u64;              // refs the model gave back while free (xe_adm_dgive(0)) and past the pool (1)
+var xat_db: u64;
 var xat_nocol: u64;
 var xat_noix: u64;            // pooled transactions with no account index (the general tier)           // pooled transactions of a hot token past the columns (general tier)
 
@@ -564,7 +566,8 @@ fn xat_requeue(k: u64) -> u64 {
 
 // The leader finalizes up to k in-flight refs (the newest first); with
 // junk 1 the list also names a free slot and a ref past the pool, which
-// xe_adm_fin skips.
+// xe_adm_fin skips and counts (xe_adm_dgive: a slot given back twice, a ref
+// past the pool), as it counts the already freed ref dropped after it.
 fn xat_finalize(k: u64, junk: u64) -> u64 {
     let n = k;
     if n > xat_nf {
@@ -582,21 +585,39 @@ fn xat_finalize(k: u64, junk: u64) -> u64 {
         i = i + 1;
     }
     let m = i;
+    let dg = 0;
+    let db = 0;
     if junk == 1 {
         xad_st32(buf, 262144, m, xe_adm_cap() + 5);
+        db = 1;
         if m != 0 {
             xad_st32(buf, 262144, m + 1, xad_ld32(buf, 262144, 0));
+            dg = 1;
         } else {
             xad_st32(buf, 262144, m + 1, xe_adm_cap() + 6);
+            db = 2;
         }
         m = m + 2;
     }
+    let g0 = xe_adm_dgive(0);
+    let b0 = xe_adm_dgive(1);
     if xe_adm_fin(buf, m) != i {
         xat_fail(8);
     }
-    if i != 0 && xe_adm_drop(xad_ld32(buf, 262144, 0)) != 1 {
-        xat_fail(22);               // already freed: not pooled
+    if xe_adm_dgive(0) != wadd(g0, dg) || xe_adm_dgive(1) != wadd(b0, db) {
+        xat_fail(50);               // the junk refs counted, each once
     }
+    if i != 0 {
+        if xe_adm_drop(xad_ld32(buf, 262144, 0)) != 1 {
+            xat_fail(22);           // already freed: not pooled
+        }
+        dg = wadd(dg, 1);
+        if xe_adm_dgive(0) != wadd(g0, dg) || xe_adm_dgive(1) != wadd(b0, db) {
+            xat_fail(51);           // given back twice: counted once more
+        }
+    }
+    xat_dg = wadd(xat_dg, dg);
+    xat_db = wadd(xat_db, db);
     xat_fin = wadd(xat_fin, i);
     return i;
 }
@@ -1113,6 +1134,10 @@ fn main() -> u64 {
     let np = xe_adm_audit();
     if np != 0 || xad_aud_deb != 0 || xad_aud_bad != 0 || xe_adm_pooled() != 0 {
         xat_fail(15);
+    }
+    // no ref given back while free but the model's
+    if xe_adm_dgive(0) != xat_dg || xe_adm_dgive(1) != xat_db {
+        xat_fail(52);
     }
     if full == 1 && (xat_full != cap || xat_codes[XadRej.Full] == 0) {
         xat_fail(16);
