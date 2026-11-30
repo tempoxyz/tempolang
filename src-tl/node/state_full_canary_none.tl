@@ -18,3 +18,13 @@ fn tsf_seal() -> u64 {
 fn tsf_drop() -> u64 {
     return 0;
 }
+
+// 1 (sf_canary 3): a read of the lazy head never puts it back (bk_state_home_a/_s)
+fn tsf_lazy() -> u64 {
+    return 0;
+}
+
+// 1 (sf_canary 4): a lazy read tests only the top applied overlay's records (sf_lz_clean)
+fn tsf_top() -> u64 {
+    return 0;
+}

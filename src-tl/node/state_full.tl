@@ -35,6 +35,9 @@
 //               ovl_home()         drop the open block and position the
 //                                  state at the committed head (readers of
 //                                  the committed state between candidates)
+//               ovl_home_lazy()    ovl_home, the positioning left to the
+//                                  next ovl_* call or to the first reader
+//                                  of the head (the lazy head, below)
 //               ovl_has(d32)       1 when overlay d32 is kept
 //               ovl_nth(i)         the digest of overlay slot i (0: free),
 //                                  i < ovl_max()
@@ -121,6 +124,32 @@ var sf_ov_first: [BlockNum; SF_OV_MAX]; // and the first block its records cover
 var sf_tpos: u64;
 var sf_tgen: u64;
 var sf_n_tclean: u64;         // positionings that kept the root (stats)
+// The lazy head (ovl_home_lazy, the voter's rewind after a block this node
+// built and sealed: node/voter.tl vt_rewind_lazy): the state is the
+// committed head's, but the tables are left where they are, at the sealed
+// overlays on sf_path, instead of writing every record of those blocks
+// back to its value before. The next positioning starts from there
+// (sf_position writes only the difference), so the proposal or the
+// finalization on the block just sealed writes none of its records again.
+// sf_lazy (and bk_home_due, which node/state_api.tl's readers test) says
+// the head is due: ovl_settle positions the state at it before anything
+// reads it outside a block: an account or slot read (bk_state_home_a /
+// bk_state_home_s, which skip it when the key is not among the records of
+// the one overlay above the head, sf_lz_clean), a block begun on the head
+// (bk_state_begin_block), the history (sfh_goto) and the head's roots and
+// tries (node/rpc_proof_full.tl pf_ready). ovl_open, ovl_home and
+// ovl_commit position eagerly and end it. tests/refck_state.tl reads the
+// head lazily after every step (its canary 8: a reader that never settles).
+var sf_lazy: u64;
+// sf_lazy for node/state_api.tl's readers (every backend declares it; only
+// this one sets it)
+var bk_home_due: u64;
+unitless bk_home_due "a 0/1 switch: the head's state is lazy, not a count";
+var sf_lz_ov: u64;            // the overlay the last ovl_seal made
+var sf_lz_ep: u64;            // and the capture set's epoch it left (sf_epoch)
+var sf_n_lazy: u64;           // lazy homes that left records applied (stats)
+var sf_n_settle: u64;         // of the reads while lazy, those that positioned the head
+var sf_n_lzskip: u64;         // and those whose key no lazy record holds
 
 // Record i of the pool; past SF_POOL halts (92) like the filing that fills it.
 @halts("unreviewed") @span(return, SF_REC) fn sf_rec(i: u64) -> u64 {
@@ -275,6 +304,9 @@ var sf_stacked: u64;          // blocks stacked on an open one (stats)
 
 @refines(rs_begin, rk_check_all) fn bk_state_begin_block(number: BlockNum, parent_root32_in: StateRoot) -> u64 {
     sf_init();
+    if st_in_block == 0 && sf_open == 0 {
+        ovl_settle();               // a block on the committed head: at it
+    }
     sf_exec_full();
     // block 1 over a state-bloat dump: block 0's header root names the
     // bloated state (sf_parent_root, "state-bloat dump" below)
@@ -514,6 +546,7 @@ fn sf_undirty() -> u64 {
             return IfRes.Invalid;
         }
     }
+    sf_lazy_set(0);
     sf_position(x);
     sf_open = 1;
     sf_open_par = x;
@@ -643,6 +676,8 @@ fn sf_set_add(e: u64) -> u64 {
     sf_path[dp] = slot;
     sf_depth = dp + 1;
     sf_open = 0;
+    sf_lz_ov = slot;
+    sf_lz_ep = sf_epoch;
     // without a root the tries stay where they were (sf_tpos, still live)
     if tok == 1 { sf_tpos = slot + 2; sf_tgen = st_tgen; }
     if sf_ml != 0 && sf_mlbuf != 0 {
@@ -744,6 +779,7 @@ fn sf_under(i: u64, x: u64) -> u64 {
     if x >= SF_OV_MAX || st_in_block == 1 {
         return IfRes.Invalid;
     }
+    sf_lazy_set(0);
     sf_position(x);
     if st_fetch == 1 {
         // the disk store (node/state_disk2.tl): the path is final
@@ -902,8 +938,117 @@ fn sf_compact() -> u64 {
         bk_state_abort();
     }
     sf_open = 0;
+    sf_lazy_set(0);
     sf_position(SF_NONE);
     return IfRes.Ok;
+}
+
+// ovl_home without the positioning: the head is due (sf_lazy) while sealed
+// overlays stay applied; with none applied it is ovl_home.
+fn ovl_home_lazy() -> u64 {
+    sf_init();
+    if sf_depth == 0 {
+        return ovl_home();
+    }
+    if sf_gen == 1 && sf_gen_n > 0 {
+        st_load_done(0);
+        sf_gen = 0;
+    }
+    if st_in_block == 1 {
+        bk_state_abort();
+    }
+    sf_open = 0;
+    sf_lazy_set(1);
+    sf_n_lazy = wadd(sf_n_lazy, 1);
+    return IfRes.Ok;
+}
+
+@total fn sf_lazy_set(v: u64) -> u64 {
+    sf_lazy = v;
+    bk_home_due = v;
+    return 0;
+}
+
+// The head positioned when it is due (sf_lazy): every reader of the
+// committed state outside a block calls this (or node/state_api.tl's
+// readers bk_state_home_a / bk_state_home_s) first.
+fn ovl_settle() -> u64 {
+    if sf_lazy == 0 {
+        bk_home_due = 0;
+        return IfRes.Ok;
+    }
+    sf_lazy_set(0);
+    if sf_open == 1 || st_in_block == 1 {
+        // never: ovl_open and a block's begin end the lazy head
+        return IfRes.Ok;
+    }
+    sf_n_settle = wadd(sf_n_settle, 1);
+    sf_position(SF_NONE);
+    return IfRes.Ok;
+}
+
+// 1 when table record e (an account or slot record pointer) holds the
+// head's value though the head is lazy: one overlay is applied, the one
+// the last ovl_seal made, and its capture set (still the current epoch)
+// does not hold e, so no record of it wrote e. 0 when it may not.
+fn sf_lz_clean(e: u64) -> u64 {
+    if sf_depth != 1 || sf_path[0] != sf_lz_ov || sf_epoch != sf_lz_ep || sf_set_key == 0 || sf_set_ep == 0 {
+        return 0;
+    }
+    let m = sf_set_m;
+    let h = (wmul(e >> 3, 0x9E3779B97F4A7C15) >> 40) & m;
+    let n = 0;
+    while n <= m fuel SF_SET {
+        let q = 8 * h;
+        if load64(sf_set_ep + q) != sf_epoch {
+            return 1;
+        }
+        if load64(sf_set_key + q) == e {
+            return 0;
+        }
+        h = (h + 1) & m;
+        n = n + 1;
+    }
+    return 0;
+}
+
+// node/state_api.tl's account readers while the head is lazy: addr20's
+// account at the head (whole 1: its storage too, bk_state_has_storage).
+// An account with no record, or whose record the lazy overlay did not
+// write, reads the same as at the head (records are never removed: a
+// destroy clears one); else the head is positioned.
+@span(addr20, 20) fn bk_state_home_a(addr20: u64, whole: u64) -> u64 {
+    if sf_lazy == 0 || tsf_lazy() == 1 {
+        return 0;
+    }
+    if whole == 0 && sf_depth == 1 && st_fetch == 0 {
+        let a = st_aget(addr20);
+        if a == 0 || sf_lz_clean(a) == 1 {
+            sf_n_lzskip = wadd(sf_n_lzskip, 1);
+            return 0;
+        }
+    }
+    return ovl_settle();
+}
+
+// The slot reader's (state_sload): as bk_state_home_a for slot slot32's
+// record of addr20's account.
+@span(addr20, 20, slot32, 32) fn bk_state_home_s(addr20: u64, slot32: u64) -> u64 {
+    if sf_lazy == 0 || tsf_lazy() == 1 {
+        return 0;
+    }
+    if sf_depth == 1 && st_fetch == 0 {
+        let a = st_aget(addr20);
+        let s = 0;
+        if a != 0 {
+            s = st_sget(st_ar(a), slot32);
+        }
+        if a == 0 || s == 0 || sf_lz_clean(s) == 1 {
+            sf_n_lzskip = wadd(sf_n_lzskip, 1);
+            return 0;
+        }
+    }
+    return ovl_settle();
 }
 
 // ---- history ----
@@ -1121,6 +1266,7 @@ fn sf_store_block() -> u64 {
 // overwritten or never filed). sfh_home() goes back.
 @must fn sfh_goto(b: u64) -> u64 {
     sf_init();
+    ovl_settle();
     if sfh_top == 0 || sfh_pos == 1 || st_in_block == 1 || sf_depth != 0 || b >= sfh_top - 1 {
         return 1;
     }
