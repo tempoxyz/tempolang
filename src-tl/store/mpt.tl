@@ -205,7 +205,7 @@ var mpt_lk: u64;
 }
 
 // base[off..off + k) of the n-byte span base (halts unless inside it).
-@trusted("base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes") @span(base, n, return, k) fn mpt_sl(base: u64, n: u64, off: u64, k: u64) -> u64 {
+@span(base, n, return, k) fn mpt_sl(base: u64, n: u64, off: u64, k: u64) -> u64 {
     if off > n || k > n - off {
         exit(74);
     }

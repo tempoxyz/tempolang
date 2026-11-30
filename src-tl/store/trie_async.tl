@@ -962,7 +962,7 @@ fn pv_wait_all(off: u64, want: u64) -> u64 {
 }
 
 // The value encoding of slot record s at v; its length (0: deleted).
-@trusted("rlp encoding of a slot record value into a caller buffer of 33 bytes") fn pv_slot_val(s: u64, v: u64) -> u64 {
+@span(s, 72, v, 33) fn pv_slot_val(s: u64, v: u64) -> u64 {
     let w = rlp_put_uint_be_s(v, 33, 0, s + ST_S_VAL, 32);
     if w == 1 && load8(v) == 0x80 {
         w = 0;
