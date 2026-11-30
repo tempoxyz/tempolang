@@ -2104,7 +2104,7 @@ no trap and no halt:
   net/, consensus/, proto/, crypto/, lib/ and world/ (a peer's block,
   message or transaction reaches them): a new halt there fails it unless
   another goes, and the ratchet only goes down. `--halts` runs that part
-  alone (seconds, for tests/bugrev).
+  alone (seconds, for tests/bugrev). A bugrev case that puts one halt back checks its own function with `--halts-in FILE:FN MAX` (more than MAX halt sites fails), so it stays exact when the ratchet has slack from halts removed elsewhere.
 
 Landing it: the 612 functions in input-facing files that said `@total`
 and halt now say `@halts("unreviewed")` (`@halts` blocks parameter inference
