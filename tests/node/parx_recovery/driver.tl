@@ -111,7 +111,7 @@ fn pr_later(rec: u64) -> u64 {
 
 fn main() -> u64 {
     tempo_schemas();
-    imp_init(1337);                 // runner removes all inherited TL_* switches
+    imp_init(imp_sched_builtin(1337));   // runner removes all inherited TL_* switches
     pr_mem = nd_mmap_shared(65536);
     pr_addr = arena_alloc(32);
     pr_x = arena_alloc(32);
