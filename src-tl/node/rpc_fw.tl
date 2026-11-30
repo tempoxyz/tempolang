@@ -479,7 +479,7 @@ fn fw_sender(t: u64, i: u64) -> u64 {
     if rc != IfRes.Ok {
         return 0;
     }
-    af_wpre(t, e);
+    af_wpre(t, e, rc);
     if srq_n > pos && pos < 256 {
         fw_qi[pos] = wadd(i, 1);
         if srq_full() == 1 {

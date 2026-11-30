@@ -375,11 +375,19 @@ fn sh_rs_empty(t: u64) -> u64 {
     return 0;
 }
 
+// A sender recovery's verdict (docs/TYPESTATE.md): recover_sender's code,
+// valid when it is IfRes.Ok (its sender is in out20, or queued to the
+// batched recovery under srq_arm), so a step that takes a SenderOk runs
+// only past "rc != IfRes.Ok { ...; return ...; }" (or "rc != 0") on
+// recover_sender's own result (116 without it; 115 for a code made anywhere
+// else). Erased: the steps take it as a ghost.
+sealed SenderOk = recover_sender == IfRes.Ok;
+
 // Sender of tx slot t into out20. For a keychain signature the sender is its
 // user_address (written even while verification is unavailable); the access
 // key signs the hash itself (V1) or keccak256(0x04 || hash || user) (V2).
 // The access key id goes to sh_buf + 64.
-@grant(decode) @span(out20, 20) fn recover_sender(t: u64, out20: u64) -> u64 {
+@grant(decode) @span(out20, 20) fn recover_sender(t: u64, out20: u64) -> SenderOk {
     if dec_txl(t) != 0 {
         return 2;                // kept as its bytes (codec.tl dec_lazy), not decoding
     }

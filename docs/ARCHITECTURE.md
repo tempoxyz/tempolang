@@ -1312,6 +1312,7 @@ annotations is identical to the node built without them.
     unit AuthRole = np_auth_role; // a value only np_auth_role makes, never invalid
     unit PdArmed = imp_pdeath until fork; // minted, and stale past a fork
     sealed Tip20Addr = np_is_tip20(a20); // a value predicate p proved of a name
+    sealed SenderOk = recover_sender == IfRes.Ok; // valid when it is Ok (0), not non-zero
 
 Each expression gets a unit (plain u64 for unannotated code and literals,
 which mix with every unit, so annotations can be added a signature at a
@@ -1349,7 +1350,21 @@ as its caller proved it. A
 parameter of a sealed type counts as checked on entry, since every call
 had to pass a checked name, so a callee passes it on without testing it
 again; an assignment to it drops that (ok_sealed_param,
-reject_sealed_param_reassigned). Struct
+reject_sealed_param_reassigned). A sealed type with a valid value (`sealed N = f == K;`, K a number or a
+const such as an enum's Ok) is for a validator that returns an error code
+whose success is 0 or Ok, where the plain form's rule (0 is invalid) is
+backwards: a name X of it is checked under `if X == K {`, in the else of
+`if X != K {` and past that if when its then block leaves (a number or a
+const of K's value counts as K); the plain form's zero test is not its
+check (past `if X == 0 { return; }` an X of K = 0 is the failure: 116), and
+115 is as for `sealed N = f;`. The guard is the comparison such code
+already makes (`if rc != IfRes.Ok { return ...; }`), so the type costs no
+byte, and a ghost parameter of it carries the verdict to the steps that
+need it with nothing passed at run time (tests/units ok_sealed_okv,
+reject_sealed_okv_zero: the plain form's check admits the failures;
+reject_sealed_okv_unchecked; reject_sealed_okv_forged). Applied: node/sighash.tl
+`sealed SenderOk = recover_sender == IfRes.Ok;`, taken as a ghost by the
+front worker's admission (node/adm_fast.tl af_wpre; bugrev/fw_sender_unchecked). Struct
 fields are not tracked (the tree has one struct); node records are words
 at offsets, typed by `field K: U;` ("Domain units by default" below), or
 `pv`/`fld` arrays typed at their accessors. The pass runs from
@@ -1616,7 +1631,7 @@ holds each rule's reject_X and the ok_X shapes (run from
 src-tl/tests/units.run). `tlc check0` ends with "sessions: ..." when the
 program declares one.
 
-Lifecycle ratchet: lifecycle >= 71 functions typed of docs/lifecycle.list
+Lifecycle ratchet: lifecycle >= 73 functions typed of docs/lifecycle.list
 (scripts/meter.d/lifecycle.sh; docs/TYPESTATE.md, "Lifecycle coverage": a
 step of the transaction and block path that a session or a sealed or minted
 declaration names, or whose signature takes or returns a session state, a

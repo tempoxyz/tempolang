@@ -32,6 +32,9 @@
 !1 build0 < tests/units/reject_r3prod_fork.tl => tests/units/reject_r3prod_fork.out
 !1 build0 < tests/units/reject_fuel_range.tl => tests/units/reject_fuel_range.out
 !1 build0 < tests/units/reject_admok_unchecked.tl => tests/units/reject_admok_unchecked.out
+!1 build0 < tests/units/reject_sealed_okv_zero.tl => tests/units/reject_sealed_okv_zero.out
+!1 build0 < tests/units/reject_sealed_okv_unchecked.tl => tests/units/reject_sealed_okv_unchecked.out
+!1 build0 < tests/units/reject_sealed_okv_forged.tl => tests/units/reject_sealed_okv_forged.out
 !1 build0 < tests/units/reject_wrap_eq.tl => tests/units/reject_wrap_eq.out
 !1 build0 < tests/units/reject_wrap_ne_else.tl => tests/units/reject_wrap_ne_else.out
 !1 build0 < tests/units/reject_wrap_full.tl => tests/units/reject_wrap_full.out
@@ -54,6 +57,7 @@ build0 < tests/units/ok_pd_fork.tl
 build0 < tests/units/ok_r3prod_fork.tl
 build0 < tests/units/ok_fuel_range.tl
 build0 < tests/units/ok_admok_ring.tl
+build0 < tests/units/ok_sealed_okv.tl
 check0 < tests/units/ok_admok_ring.tl => tests/units/ok_admok_ring.report
 build0 < tests/units/ok_wrap_eq.tl
 build0 < tests/units/ok_field.tl

@@ -30,6 +30,7 @@ src-tl/node/handler_ft.tl hd_ftf_post tx
 src-tl/node/mempool.tl mp_add tx
 src-tl/node/rpc_pool.tl pl_admit tx
 src-tl/node/adm_fast.tl af_admit tx
+src-tl/node/adm_fast.tl af_wpre tx
 src-tl/node/admok.tl ak_ok tx
 src-tl/node/admok.tl ak_take tx
 src-tl/node/admok.tl ak_fill tx
