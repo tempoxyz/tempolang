@@ -1426,6 +1426,25 @@ fn vg_vx_line(num: u64) -> u64 {
 // TL_WARM_BUILD=0 keeps builds off the workers, TL_PAR=0 turns them off.
 var vg_cpu: [u8; 128];
 fn vg_par_default() -> u64 {
+    let nc = vg_ncpu();
+    if nc == 0 {
+        return 0;
+    }
+    let w = nc / 4;
+    if w < 2 {
+        w = 0;
+    }
+    imp_px_dflt = w;
+    imp_wm_dflt = 1;
+    return 0;
+}
+
+// The machine, for sizing the node's pools (a small local reader until
+// W10's shared CPU / topology / cgroup helper lands, which takes these
+// over): the CPUs this process may run on (sched_getaffinity), and cgroup
+// v2's cpu.max (as CPUs) and memory.max (bytes) for the cgroup
+// /proc/self/cgroup's "0::" line names. Read once, in node_start.
+fn vg_ncpu() -> u64 {
     let nb = nd_getaff(bufaddr(vg_cpu));
     if slt(nb, 1) == 1 || nb > 128 {
         return 0;
@@ -1436,13 +1455,148 @@ fn vg_par_default() -> u64 {
         nc = wadd(nc, (vg_cpu[i / 8] >> (i % 8)) & 1);
         i = i + 1;
     }
-    let w = nc / 4;
-    if w < 2 {
-        w = 0;
+    return nc;
+}
+
+var vg_cgp: [u8; 4096];            // a path (NUL-terminated)
+var vg_cgb: [u8; 4096];            // a file read
+var vg_cgself: [u8; 24] = "/proc/self/cgroup";
+var vg_cgroot: [u8; 16] = "/sys/fs/cgroup";
+var vg_cgcpu: [u8; 16] = "/cpu.max";
+var vg_cgmem: [u8; 16] = "/memory.max";
+
+// The file name (nl bytes, at most 16) of this process's cgroup v2
+// directory into vg_cgb: the bytes read, U64_ALL when there is none or it
+// cannot be read.
+@span(name, 16) fn vg_cg_read(name: u64, nl: u64) -> u64 {
+    if nl > 16 {
+        return U64_ALL;
     }
-    imp_px_dflt = w;
-    imp_wm_dflt = 1;
-    return 0;
+    let i = 0;
+    while i < 17 fuel 17 {
+        vg_cgp[i] = vg_cgself[i];
+        i = i + 1;
+    }
+    vg_cgp[17] = 0;
+    let n = sys_read_file(bufaddr(vg_cgp), bufaddr(vg_cgb), 4095);
+    if n > 4095 {
+        return U64_ALL;
+    }
+    let st = 0;
+    let j = 0;
+    let nl0 = 1;
+    while j < n && j < 4093 fuel 4096 {
+        if nl0 == 1 && vg_cgb[j] == '0' && vg_cgb[j + 1] == ':' && vg_cgb[j + 2] == ':' {
+            st = j + 3;
+            break;
+        }
+        nl0 = 0;
+        if vg_cgb[j] == 10 {
+            nl0 = 1;
+        }
+        j = j + 1;
+    }
+    if st == 0 {
+        return U64_ALL;
+    }
+    let w = 0;
+    while w < 14 fuel 14 {
+        vg_cgp[w] = vg_cgroot[w];
+        w = w + 1;
+    }
+    let q = st;
+    while q < n && q < 4095 && w < 4000 fuel 4096 {
+        let c = vg_cgb[q];
+        if c == 10 {
+            break;
+        }
+        vg_cgp[w] = c;
+        w = w + 1;
+        q = q + 1;
+    }
+    let k = 0;
+    while k < nl && w < 4080 fuel 16 {
+        vg_cgp[w] = mem_ld8(name, 16, k);
+        w = w + 1;
+        k = k + 1;
+    }
+    if w >= 4096 {
+        return U64_ALL;
+    }
+    vg_cgp[w] = 0;
+    let m = sys_read_file(bufaddr(vg_cgp), bufaddr(vg_cgb), 4095);
+    if m > 4095 {
+        return U64_ALL;
+    }
+    return m;
+}
+
+// The decimal number at byte *at of vg_cgb's n bytes; vg_cg_at past it.
+var vg_cg_at: u64;
+fn vg_cg_num(n: u64, at: u64) -> u64 {
+    let v = 0;
+    let i = at;
+    while i < n && i < 4095 fuel 4096 {
+        let c = vg_cgb[i];
+        if c < '0' || c > '9' {
+            break;
+        }
+        v = wadd(wmul(v, 10), c - '0');
+        i = i + 1;
+    }
+    vg_cg_at = i;
+    return v;
+}
+
+// cgroup v2's cpu.max as CPUs (quota over period, rounded up); 0 when it
+// is "max" or there is none.
+fn vg_cg_cpus() -> u64 {
+    let n = vg_cg_read(bufaddr(vg_cgcpu), 8);
+    if n > 4095 || n == 0 || vg_cgb[0] < '0' || vg_cgb[0] > '9' {
+        return 0;
+    }
+    let q = vg_cg_num(n, 0);
+    let p = vg_cg_num(n, wadd(vg_cg_at, 1));
+    if p == 0 {
+        return 0;
+    }
+    return wadd(q, p - 1) / p;
+}
+
+// cgroup v2's memory.max in bytes; 0 when it is "max" or there is none.
+fn vg_cg_mem() -> u64 {
+    let n = vg_cg_read(bufaddr(vg_cgmem), 11);
+    if n > 4095 || n == 0 || vg_cgb[0] < '0' || vg_cgb[0] > '9' {
+        return 0;
+    }
+    return vg_cg_num(n, 0);
+}
+
+// The senders TL_NSEND starts (docs/engine/sender.md, "Sizing"): one per
+// VG_NS_K CPUs the node may use (a, affinity or cpu.max, whichever is
+// fewer) beyond the VG_NS_RES kept for the consensus thread, the leader
+// and the sealer, at least 1 and at most m (its members other than
+// itself) and NQ_SMAX. A sender's seal and write cost a member ~0.12 us/tx
+// (AWS, 0.37 us/tx for 3), so one sender carries every member at today's
+// rates; more only split a broadcast's serial seals across processes,
+// and VG_NS_K keeps them to a quarter of the spare CPUs at most.
+const VG_NS_RES = 3;
+const VG_NS_K = 4;
+fn vg_ns_size(a: u64, m: u64) -> u64 {
+    let s = 1;
+    if a > VG_NS_RES {
+        s = (a - VG_NS_RES) / VG_NS_K;
+    }
+    if s < 1 {
+        s = 1;
+    }
+    if s > m {
+        s = m;
+    }
+    if s > NQ_SMAX {
+        s = NQ_SMAX;
+    }
+    return s;
 }
 
 // TL_BS_W=1: the block store's checksums and writes on a forked writer
@@ -1516,12 +1670,22 @@ fn vg_cj_line(mode: u64) -> u64 {
 // one clock read's cost on this machine, each timed span holding about one.
 var vg_k_np: [u8; 16] = "TL_NETPROF=";
 var vg_m_np: [u8; 32] = "node: netprof on clock_ns=";
-// TL_NSEND=1: a sender process seals and writes every peer's records
-// (net/peers.tl np_nq_start; docs/engine/sender.md), cloned in node_start
-// after the cipher's generated code and TL_NETPROF so it has both, and
-// before the mempool process forks. "node: nsend 1" when it runs.
+// TL_NSEND: sender processes seal and write every peer's records
+// (net/peers.tl np_nq_start; docs/engine/sender.md), on by default when
+// the node has peers at start (TL_NSEND=0 turns them off; a node without
+// one starts none), as many as vg_ns_size gives (TL_NSEND_N=<n> sets
+// it). Cloned in node_start after the cipher's generated code and
+// TL_NETPROF so they have both, and before the mempool process forks.
+// Every peer's buffers are faulted in first (np_static), their size from
+// memory.max (np_ocap_for). "node: nsend <senders> cpus <n> members <m>
+// buf <bytes>", senders 0 when none run.
 var vg_k_ns: [u8; 16] = "TL_NSEND=";
+var vg_k_nsn: [u8; 16] = "TL_NSEND_N=";
 var vg_m_ns: [u8; 16] = "node: nsend ";
+var vg_m_ns1: [u8; 8] = " cpus ";
+var vg_m_ns2: [u8; 16] = " members ";
+var vg_m_ns3: [u8; 8] = " buf ";
+var vg_m_nsx: [u8; 72] = "node: memory.max leaves no room for the peers' buffers; MiB, needed: ";
 
 // The voter's host world in the full node (tl0c/det.tl): consensus/ is
 // deterministic up to these hooks and consensus/vcfg.tl's state read (the
@@ -1534,6 +1698,65 @@ world node_host {
           vc_sload;
 }
 
+
+// node_start's peers' buffers and senders (vg_k_ns above).
+fn vg_nsend() -> u64 {
+    let mx = vg_cg_mem();
+    let cap = np_ocap_for(mx);
+    if np_static(cap) == 0 {
+        vga_puts(bufaddr(vg_m_nsx), 72);
+        put_num(mx / 1048576);
+        put(32);
+        // half of memory.max holds the ring, the receive buffers and the
+        // outbound ones at NP_OFLOOR each
+        put_num((NQ_SHB + NP_RALL + NP_MAX * NP_OFLOOR) / 524288);
+        put(10);
+        flush();
+        exit(76);
+    }
+    let m = 0;
+    let i = 0;
+    while i < np_n && i < NP_MAX fuel NP_MAX {
+        if i != np_me {
+            m = wadd(m, 1);
+        }
+        i = i + 1;
+    }
+    let a = vg_ncpu();
+    let qc = vg_cg_cpus();
+    if qc != 0 && (a == 0 || qc < a) {
+        a = qc;
+    }
+    let s = 0;
+    if m > 0 && imp_env(bufaddr(vg_k_ns), 9, 1) != 0 {
+        s = imp_env(bufaddr(vg_k_nsn), 11, 0);
+        if s == 0 {
+            s = vg_ns_size(a, m);
+        }
+        if s > NQ_SMAX {
+            s = NQ_SMAX;
+        }
+    }
+    let q = 0;
+    if s > 0 {
+        q = np_nq_start(s);
+    }
+    if q == 0 {
+        // this process seals: the outbound buffers are its
+        np_static_ob();
+    }
+    vga_puts(bufaddr(vg_m_ns), 16);
+    put_num(q);
+    vga_puts(bufaddr(vg_m_ns1), 8);
+    put_num(a);
+    vga_puts(bufaddr(vg_m_ns2), 16);
+    put_num(m);
+    vga_puts(bufaddr(vg_m_ns3), 8);
+    put_num(np_ocap);
+    put(10);
+    flush();
+    return q;
+}
 
 fn node_start(gen: u64) -> u64 {
     // the history ring's MiB (node/state_full.tl sfh_init; 0: its default)
@@ -1557,13 +1780,7 @@ fn node_start(gen: u64) -> u64 {
         put(10);
         flush();
     }
-    if imp_env(bufaddr(vg_k_ns), 9, 0) == 1 {
-        let q = np_nq_start();
-        vga_puts(bufaddr(vg_m_ns), 16);
-        put_num(q);
-        put(10);
-        flush();
-    }
+    vg_nsend();
     raw = nd_alloc(RAW_CAP);
     vg_rawa = raw;
     bh = bufaddr(vga_bh);
@@ -1877,7 +2094,7 @@ fn vg_gossip_line() -> u64 {
 }
 
 // Budget: today's static bound, ratchets down (np_send_framed to every member).
-@insns(143618270501)
+@insns(136357691957)
 @total @span(p, n) fn vg_gossip_send(p: u64, n: u64) -> u64 {
     let k = 0;
     if vg_g_all == 1 {
@@ -3242,7 +3459,7 @@ fn vgb_bp_start(epoch: u64, view: u64) -> u64 {
 // Sends the part being filled (final: with digest d and the stream's
 // count) to the gossip peers; 1 sent.
 // Budget: today's static bound, ratchets down (one block part to the gossip peers).
-@insns(143619645923)
+@insns(136359067379)
 @span(d, 32) fn vgb_bp_flush(fin: u64, d: u64) -> u64 {
     let fl = 0;
     if fin == 1 {

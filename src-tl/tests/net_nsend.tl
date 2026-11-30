@@ -1,9 +1,13 @@
-// net/peers.tl's sender (TL_NSEND, np_nq_start): one process clones the
-// sender and three members dial it over loopback (their side written here
-// step by step, each decrypting its own records with its own state). Each
-// member checks every message it gets: its sequence number, channel,
+// net/peers.tl's senders (TL_NSEND, np_nq_start): one process clones the
+// senders and three members dial it over loopback (their side written
+// here step by step, each decrypting its own records with its own state).
+// Each member checks every message it gets: its sequence number, channel,
 // epoch (muxed channels) and bytes, and that its sequence numbers only go
-// up (the sender keeps each member's order).
+// up (one sender owns each member and keeps its order). It runs twice,
+// each in a process of its own: with one sender and the full outbound
+// buffer (NP_OCAP), then with two senders (member 2 on sender 0, members 1
+// and 3 on sender 1) and the least buffer memory.max may give
+// (NP_OFLOOR); each run prints "senders N" before its checks.
 //   handover the members connect and get 3,000 messages sent inline (no
 //            sender yet), then np_nq_start hands their connections over
 //            mid-stream (TAKE with each state's current counter);
@@ -13,17 +17,24 @@
 //            broadcast, to one member and to all but one, 2-300,000 bytes
 //            (the ring wraps): every member gets every message meant for
 //            it, in order;
-//   ring     the sender stopped (SIGSTOP) while 300 frames of 256 KiB go
+//   ring     sender 0 stopped (SIGSTOP) while 300 frames of 256 KiB go
 //            out: the full ring refuses some (counted, a drop per member)
-//            and every frame it took arrives, in order, once the sender
-//            runs again;
-//   reader   a member that stops reading: the sender drops what its
+//            while the members of the other sender get every frame it
+//            took, and those of the stopped one get them all, in order,
+//            once it runs again;
+//   reader   a member that stops reading: its sender drops what its
 //            outbound buffer cannot take (counted), the others get all, it
 //            stays connected, and what it gets later is still in order;
-//   cut      a member closes its socket mid-stream: it is dropped, the
-//            others get every message, in order;
-//   redial   it dials again with a fresh handshake: the new connection's
-//            state reaches the sender (TAKE) and it gets every message
+//   wrap     a member that stops reading while 100 KB messages to it
+//            alone fill its outbound buffer: records go to the buffer's
+//            start below the bytes still queued (the senders count wraps),
+//            and once it reads again the writes cross the wrap: every
+//            message arrives in order or was counted as a drop;
+//   cut      a member closes its socket mid-stream (with two senders, a
+//            member of each): dropped, the others get every message, in
+//            order;
+//   redial   they dial again with a fresh handshake: the new connection's
+//            state reaches its sender (TAKE) and it gets every message
 //            from then on, decrypted from counter 0.
 // A 240 s alarm (the parent's wait) turns a blocked loop into a failure.
 
@@ -310,6 +321,8 @@ fn tq_dial(k: u64, sk: u64, lpk: u64) -> u64 {
 }
 
 var tq_m_handover: [u8; 8] = "handover";
+var tq_m_wrap: [u8; 8] = "wrap";
+var tq_m_snd: [u8; 8] = "senders";
 var tq_m_frame: [u8; 8] = "frame";
 var tq_m_order: [u8; 8] = "order";
 var tq_m_ring: [u8; 8] = "ring";
@@ -336,10 +349,18 @@ fn tq_listen() -> u64 {
 var tq_st: [u8; 8];
 var tq_ts: [u8; 16];
 fn main() -> u64 {
+    if tq_run(1) != 0 {
+        return 1;
+    }
+    return tq_run(2);
+}
+
+// tq_main(ns) in a process of its own, 240 s at most: its status.
+fn tq_run(ns: u64) -> u64 {
     flush();
     let pid = syscall6(SYS_FORK, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
-        return tq_main();
+        exit(tq_main(ns));
     }
     store64(bufaddr(tq_ts), 0);
     store64(bufaddr(tq_ts) + 8, 100000000);
@@ -418,8 +439,44 @@ fn tq_one(m: u64, s: u64, n: u64, only: u64) -> u64 {
     return mask;
 }
 
+// Members k (1..3) whose sender, of ns, is not sender 0.
+fn tq_other(ns: u64) -> u64 {
+    let mask = 0;
+    let k = 1;
+    while k < TQ_K && ns > 0 fuel TQ_K {
+        if k % ns != 0 {
+            mask = mask | (1 << k);
+        }
+        k = k + 1;
+    }
+    return mask;
+}
+
+// Drains the members in mask until each has want[k] (tq_want) or ms pass.
+var tq_want: [u64; TQ_K];
+fn tq_settlew(mask: u64, ms: u64) -> u64 {
+    let w1 = 0;
+    let w2 = 0;
+    let w3 = 0;
+    if ((mask >> 1) & 1) == 1 {
+        w1 = tq_want[1];
+    }
+    if ((mask >> 2) & 1) == 1 {
+        w2 = tq_want[2];
+    }
+    if ((mask >> 3) & 1) == 1 {
+        w3 = tq_want[3];
+    }
+    return tq_settle(mask, w1, w2, w3, ms);
+}
+
 @trusted("test driver: loopback members and raw buffers")
-fn tq_main() -> u64 {
+fn tq_main(ns: u64) -> u64 {
+    tq_word(bufaddr(tq_m_snd));
+    put(32);
+    put(48 + ns);
+    put(10);
+    flush();
     let sks = rt_alloc(4 * 32);
     let keys = rt_alloc(32 * NP_MAX);
     let i = 0;
@@ -438,6 +495,15 @@ fn tq_main() -> u64 {
     tq_pt = rt_alloc(TQ_RB);
     let m = rt_alloc(TQ_MSGN);
     npv_init(sks, bufaddr(tq_ns), 8, keys, 4, 0);
+    // every member's buffers present now: the full outbound buffer with
+    // one sender, the floor (a largest record) with two
+    let cap = NP_OCAP;
+    if ns > 1 {
+        cap = NP_OFLOOR;
+    }
+    if np_static(cap) != 1 || np_ocap_for(0) != NP_OCAP || np_ocap_for(1048576) != 0 {
+        return 1;
+    }
     np_lfd = tq_listen();
     if np_lfd == U64_ALL {
         return 1;
@@ -467,7 +533,9 @@ fn tq_main() -> u64 {
         tq_drains(14);
         s = s + 1;
     }
-    if np_nq_start() != 1 {
+    // nothing queued here at the hand-over (np_nq_start drops a member
+    // with bytes still queued: they cannot move to a sender)
+    if tq_settle(14, tq_sent[1], tq_sent[2], tq_sent[3], 60000) != 1 || np_nq_start(ns) != ns || np_nq_stat(14) != ns {
         return 1;
     }
     let ok = tq_settle(14, tq_sent[1], tq_sent[2], tq_sent[3], 60000);
@@ -526,10 +594,15 @@ fn tq_main() -> u64 {
     tq_dnum(np_nq_stat(7));
     tq_dnum(np_nq_stat(8));
     tq_dnum(np_nq_stat(9));
+    tq_dnum(np_nq_stat(4));
+    tq_dnum(np_nq_stat(10));
+    tq_dnum(np_nq_stat(15));
     tq_dend();
 
-    // ring: the sender stopped, the ring fills
-    syscall6(62, np_qpid, 19, 0, 0, 0, 0);
+    // ring: sender 0 stopped, the ring fills; the other sender's members
+    // get every frame the ring took meanwhile
+    let om = tq_other(ns);
+    syscall6(62, np_qpids[0], 19, 0, 0, 0, 0);
     let f0 = np_nq_stat(10);
     let took = 0;
     while s < 23300 fuel 300 {
@@ -540,14 +613,29 @@ fn tq_main() -> u64 {
             tq_sent[2] = tq_sent[2] + 1;
             tq_sent[3] = tq_sent[3] + 1;
         }
+        // the other sender's members read on meanwhile
+        if om != 0 {
+            tq_drains(om);
+        }
         s = s + 1;
     }
     let refused = np_nq_stat(10) - f0;
-    syscall6(62, np_qpid, 18, 0, 0, 0, 0);
+    tq_want[1] = tq_sent[1];
+    tq_want[2] = tq_sent[2];
+    tq_want[3] = tq_sent[3];
+    let oth = 1;
+    if om != 0 {
+        oth = tq_settlew(om, 60000);
+    }
+    syscall6(62, np_qpids[0], 18, 0, 0, 0, 0);
     ok = tq_settle(14, tq_sent[1], tq_sent[2], tq_sent[3], 60000);
-    tq_report(bufaddr(tq_m_ring), ok == 1 && took > 100 && refused > 0 && refused + took == 300 && tq_bad[1] == 0 && tq_bad[2] == 0 && tq_bad[3] == 0 && np_nq_stat(11) >= 3 * refused);
+    tq_report(bufaddr(tq_m_ring), ok == 1 && oth == 1 && took > 100 && refused > 0 && refused + took == 300 && tq_bad[1] == 0 && tq_bad[2] == 0 && tq_bad[3] == 0 && np_nq_stat(11) >= 3 * refused);
     tq_dnum(took);
     tq_dnum(refused);
+    tq_dnum(oth);
+    tq_dnum(ok);
+    tq_dnum(tq_bad[1] + tq_bad[2] + tq_bad[3]);
+    tq_dnum(np_nq_stat(11));
     tq_dend();
 
     // reader: member 3 stops reading
@@ -571,63 +659,156 @@ fn tq_main() -> u64 {
     tq_dend();
     tq_sent[3] = tq_got[3];
 
-    // cut: member 2 closes its socket mid-stream
-    let g1 = tq_got[1];
-    let g3 = tq_got[3];
-    let w1 = 0;
-    let w3 = 0;
+    // wrap: member 1 stops reading while 100 KB messages to it alone fill
+    // its outbound buffer, then reads them all
+    let wr0 = np_nq_stat(15);
+    let qd0 = np_nq_stat(4);
+    let g1w = tq_got[1];
+    let sw = 0;
+    let n1 = 0;
+    while n1 < 400 && np_nq_stat(15) == wr0 fuel 400 {
+        tq_fill(m, s, 6, 100000);
+        if np_send(1, 6, 0, m, 100000) == 1 {
+            sw = sw + 1;
+        }
+        s = s + 1;
+        n1 = n1 + 1;
+        // the others keep reading (pings), member 1 not
+        tq_drains(12);
+        sk_sleep_ms(2);
+    }
+    // a few more past the wrap: they go below the queued bytes
+    let n2 = 0;
+    while n2 < 4 fuel 4 {
+        tq_fill(m, s, 6, 100000);
+        if np_send(1, 6, 0, m, 100000) == 1 {
+            sw = sw + 1;
+        }
+        s = s + 1;
+        n2 = n2 + 1;
+    }
+    let wraps = np_nq_stat(15) - wr0;
+    // member 1 reads again until what it was sent arrived or was dropped
+    let t0w = sk_now_ms();
+    let wq = 0;
+    while sk_now_ms() < t0w + 60000 fuel 100000000 {
+        tq_drains(14);
+        wq = np_nq_stat(4) - qd0;
+        if tq_got[1] - g1w + wq >= sw {
+            break;
+        }
+    }
+    tq_settle(14, 0, 0, 0, 200);
+    let gw = tq_got[1] - g1w;
+    tq_report(bufaddr(tq_m_wrap), wraps > 0 && tq_bad[1] == 0 && gw > 0 && gw <= sw && gw + wq >= sw && np_fd[1] != U64_ALL);
+    tq_dnum(sw);
+    tq_dnum(gw);
+    tq_dnum(wq);
+    tq_dnum(wraps);
+    tq_dend();
+    tq_sent[1] = tq_got[1];
+    tq_sent[2] = tq_got[2];
+    tq_sent[3] = tq_got[3];
+
+    // cut: member 2 (and with two senders member 3, one on each) closes
+    // its socket mid-stream
+    let cm = 4;
+    if ns > 1 {
+        cm = 12;
+    }
+    let lm = 14 ^ cm;
+    let k2 = 1;
+    while k2 < TQ_K fuel TQ_K {
+        tq_want[k2] = tq_got[k2];
+        k2 = k2 + 1;
+    }
     while s < 25400 fuel 2000 {
         if s == 24000 {
-            sys_close(tq_fd[2]);
-            tq_fd[2] = U64_ALL;
+            k2 = 1;
+            while k2 < TQ_K fuel TQ_K {
+                if ((cm >> k2) & 1) == 1 {
+                    sys_close(tq_fd[k2]);
+                    tq_fd[k2] = U64_ALL;
+                }
+                k2 = k2 + 1;
+            }
         }
         let mk = tq_one(m, s, tq_size(s), 0);
-        if ((mk >> 1) & 1) == 1 {
-            w1 = w1 + 1;
+        k2 = 1;
+        while k2 < TQ_K fuel TQ_K {
+            if ((lm >> k2) & 1) == 1 && ((mk >> k2) & 1) == 1 {
+                tq_want[k2] = tq_want[k2] + 1;
+            }
+            k2 = k2 + 1;
         }
-        if ((mk >> 3) & 1) == 1 {
-            w3 = w3 + 1;
-        }
-        tq_drains(10);
+        tq_drains(lm);
         s = s + 1;
     }
-    ok = tq_settle(10, g1 + w1, 0, g3 + w3, 60000);
+    ok = tq_settlew(lm, 60000);
     let t = 0;
-    while np_fd[2] != U64_ALL && t < 1000 fuel 1000 {
+    while (np_fd[2] != U64_ALL || (cm == 12 && np_fd[3] != U64_ALL)) && t < 1000 fuel 1000 {
         np_poll(5);
         t = t + 1;
     }
-    tq_report(bufaddr(tq_m_cut), ok == 1 && np_fd[2] == U64_ALL && tq_bad[1] == 0 && tq_bad[3] == 0 && tq_got[1] == g1 + w1 && tq_got[3] == g3 + w3);
+    let lok = 1;
+    k2 = 1;
+    while k2 < TQ_K fuel TQ_K {
+        if ((lm >> k2) & 1) == 1 && (tq_got[k2] != tq_want[k2] || tq_bad[k2] != 0) {
+            lok = 0;
+        }
+        if ((cm >> k2) & 1) == 1 && np_fd[k2] != U64_ALL {
+            lok = 0;
+        }
+        k2 = k2 + 1;
+    }
+    tq_report(bufaddr(tq_m_cut), ok == 1 && lok == 1);
 
-    // redial: member 2 again, a fresh handshake
-    ok = tq_dial(2, sks + 64, keys);
-    let g2 = tq_got[2];
-    g1 = tq_got[1];
-    g3 = tq_got[3];
-    let w2 = 0;
-    w1 = 0;
-    w3 = 0;
+    // redial: each cut member again, a fresh handshake
+    ok = 1;
+    k2 = 1;
+    while k2 < TQ_K fuel TQ_K {
+        if ((cm >> k2) & 1) == 1 && tq_dial(k2, sks + 32 * k2, keys) != 1 {
+            ok = 0;
+        }
+        k2 = k2 + 1;
+    }
+    k2 = 1;
+    while k2 < TQ_K fuel TQ_K {
+        tq_want[k2] = tq_got[k2];
+        k2 = k2 + 1;
+    }
+    let wc = 0;
     while s < 27400 fuel 2000 {
         let mk = tq_one(m, s, tq_size(s), 0);
-        if ((mk >> 1) & 1) == 1 {
-            w1 = w1 + 1;
-        }
-        if ((mk >> 2) & 1) == 1 {
-            w2 = w2 + 1;
-        }
-        if ((mk >> 3) & 1) == 1 {
-            w3 = w3 + 1;
+        k2 = 1;
+        while k2 < TQ_K fuel TQ_K {
+            if ((mk >> k2) & 1) == 1 {
+                tq_want[k2] = tq_want[k2] + 1;
+                if k2 == 2 {
+                    wc = wc + 1;
+                }
+            }
+            k2 = k2 + 1;
         }
         tq_drains(14);
         s = s + 1;
     }
-    let ok2 = tq_settle(14, g1 + w1, g2 + w2, g3 + w3, 60000);
-    tq_report(bufaddr(tq_m_redial), ok == 1 && ok2 == 1 && np_connected() == 3 && w2 > 1000 && tq_got[2] == g2 + w2 && tq_bad[2] == 0 && tq_got[1] == g1 + w1 && tq_got[3] == g3 + w3);
+    let ok2 = tq_settlew(14, 60000);
+    let rok = 1;
+    k2 = 1;
+    while k2 < TQ_K fuel TQ_K {
+        if tq_got[k2] != tq_want[k2] || tq_bad[k2] != 0 {
+            rok = 0;
+        }
+        k2 = k2 + 1;
+    }
+    tq_report(bufaddr(tq_m_redial), ok == 1 && ok2 == 1 && rok == 1 && np_connected() == 3 && wc > 1000);
     tq_dnum(np_nq_stat(4));
     tq_dnum(np_nq_stat(6));
     tq_dnum(np_nq_stat(7));
     tq_dnum(np_nq_stat(8));
     tq_dnum(np_nq_stat(9));
+    tq_dnum(np_nq_stat(13));
     tq_dend();
     return tq_fail != 0;
 }
