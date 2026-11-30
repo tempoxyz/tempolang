@@ -92,7 +92,7 @@ Each lane verifies its findings against the code, fixes the real ones (smallest 
 | Account index fills | SHARD | fixed: 7077120c (a sender is indexed only once admission admits it) |
 | Base fee 0 in admission | SHARD | fixed: 2db88bb5 (admission compares the max fee with the head's base fee) |
 | The seen cache against the 300 s window | SHARD | fixed: 577300f1 (a repeat whose seen cell was overwritten goes to today's path) |
-| The ring stall in admission | SHARD | fixed: 04a058ab (a record whose sender's balance is not published is parked; the ring goes on). 150k, TL_RPCW=8, Rust-replay verified: fix 135,988 / 135,674 / 135,053, main 135,573 / 132,668 / 136,506; ring-wide waits 52k-161k passes to 0 |
+| The ring stall in admission | SHARD | fixed: 04a058ab (a record whose sender's balance is not published is parked; the ring goes on). 150k offered, TL_RPCW=8, 4,060 MHz, every chain Rust-replayed and imported by the full validator. On bfae3922: fix 135,988 / 135,674, main 135,573 / 132,668 / 136,506. On 5a5c864a: fix 135,053 / 134,690, main 135,397. Ring-wide waits 52k-161k passes to 0 |
 | The pool reads the root cgroup's memory.max, not the node's | SHARD | fixed: f19fcbd5 (the node's own cgroup; default stays 2^18) |
 | The hot path covers two tokens only | SHARD | pending: needs the realistic mix (headline milestone (b)) |
 | Admission shards | SHARD | pending: not a bound below ~500k |
