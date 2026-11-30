@@ -76,9 +76,11 @@ and a getppid check (below).
                                                sockets take it (poll POLLOUT)
 
 - **Map** (np_qmap, at npv_init, MAP_SHARED | MAP_NORESERVE, NP_SHALL =
-  577 MiB of address space): NQ_HDR (8 KiB) of header words, the 64 MiB
-  ring, then NP_MAX outbound buffers (NP_OCAP each) and NP_MAX receive
-  buffers (NP_RCAP each). Header: the head (bytes published; producer),
+  625 MiB of address space): NQ_HDR (8 KiB) of header words, the 64 MiB
+  ring, then NP_MAX outbound buffers (NP_OCAP each), NP_MAX receive
+  buffers (NP_RCAP each) and, at the next page (NP_XOFF), the consensus
+  process's scratch slot (NP_XALL, 48 MiB: np_buf, npv_out and np_tx,
+  NP_RCAP each a page apart; Static allocation below). Header: the head (bytes published; producer),
   one dead word per member (the generation of the connection its sender
   gave up), and per sender s a block at 4096 + 256 s: its cursor (bytes
   it consumed), its sleep word, its ready word and its counters. Each word
@@ -212,6 +214,39 @@ Nothing the network uses is allocated or first faulted after start-up:
   mapping, so each process touches what it uses itself. The buffers are
   shared, not private, so a fork of the consensus process after start-up
   (the mempool process, builders) makes none of their pages copy-on-write.
+- The consensus process's per-message scratch is in the shared map too:
+  np_buf (each record's plaintext, ns_open1's output in np_read), npv_out
+  and np_tx (np_build's payload and framed message, used without senders,
+  and the inline pings) are its scratch slot (np_xsl; npv_init's only
+  assignments of them, so they stay span globals), instead of three
+  mem_alloc8 blocks, and node/val_glue.tl vg_nsend faults the slot in at
+  start (node/hex.tl nd_prefault, MADV_POPULATE_WRITE) in that process,
+  before any fork. A fork write-protects every private page of the parent,
+  so a private buffer written after it takes one copy-on-write fault per
+  4 KiB page however it was pre-faulted: a block's record (~3.4 MB, ~850
+  pages) took ~850 in np_read after every fork of a validator. Only the
+  consensus process writes the slot: the senders seal from the ring into
+  their members' outbound buffers and never frame, open or build, and no
+  child of the consensus process reads or sends (the ring and the receive
+  buffers were shared already on that understanding). Small fixed buffers
+  stay private (net/stream.tl ns_tmp and ns_hdr, the cipher states np_c
+  of 4,608 bytes per member, the poll set): a page or two each after a
+  fork.
+- Not moved here: the resolver's block store (net/resolver.tl rv_sbuf: RV_NS
+  = 64 slots of RV_BMAX = 8 MiB, which rv_store copies every block received
+  or proposed into, on the validator's thread) is a private arena block,
+  so a fork write-protects it and each block's copy then faults per page
+  (~850 for a 3.4 MB block). A shared mapping (net/bstore.tl bs_shm,
+  NORESERVE) removes that: measured below with that variant. It belongs to
+  the block store's work and is left to it.
+- Not moved (private, written per block, outside net/): node/val_glue.tl
+  vga_bp_rx (18 MiB, TL_BP=1 and 2: the streamed parts' transactions as
+  received), vga_bp_tx (2 MiB, the part going out), vga_iqa (16 MiB, the
+  intake queue of channel 6 batches) and vga_seen (2 MiB): the speculative
+  build child (node/propose.tl pr_fx_child) runs the proposal path in a
+  fork, and which of them it writes is not established here; a shared
+  copy written there would change the validator's, so they need that
+  checked (or per-process slots) first.
 - Size: np_ocap_for(the memory layout found: memory.max of the cgroup or any
   ancestor, or the RAM, the smaller; lib/layout.tl ly_mib). The prefaulted
   network memory is the ring
@@ -255,7 +290,12 @@ queue or the full ring, members dropped as stuck, members a sender gave
 up, frames the full ring refused, the senders' sleeps, lost wake-ups, and
 the wake-ups the consensus thread sent) and " nsend_senders/faults/wraps"
 (the senders, their minor page faults since start-up, their outbound
-buffers' wraps). With TL_NETPROF the netprof part adds " nsend_us
+buffers' wraps). With TL_NETPROF the netprof part adds " netflt rd/seal
+<r>/<s>" (minor faults, /proc/self/stat's minflt: <r> over np_poll's
+np_read calls in the consensus process, <s> over the senders' batches of
+ring entries, the seals, summed; <s> is 0 without senders, whose seal runs
+inside np_send_framed's budget), " netflt_store <n>" (drivers/
+sx_validator.tl vd_on_block: over rv_store's copy of each block) and " nsend_us
 seal/wr/enq" and " nsend_n seal/wr/enq" (the senders' seal and write
 buckets summed, their own copies of NP_PF_SEAL and NP_PF_WR, and the
 consensus thread's NP_PF_ENQ: framing into the ring) and " nsend_sealed";
@@ -291,6 +331,12 @@ exclusive buckets.
   next POLLOUT); np_enqueue's site is gone with it. vg_nsend's stop at
   start (exit 76, the memory leaves no room) is the one new site:
   4,615 on main -> 4,614 here.
+
+- The shared scratch (the change after the above): no
+  @insns budget changes (the fault reads sit in np_poll, nq_run and
+  vd_on_block, under no budget; np_send_framed, np_seal_at,
+  vg_gossip_send and vgb_bp_flush keep theirs), @trusted unchanged, no new halt site, static_alloc unchanged (npv_init
+  is start-up), no @legacy.
 
 ## Tests
 
@@ -339,6 +385,30 @@ Hosted Hand (4 CPUs, shared, five validators): indicative only.
   processes took 20-27k minor faults in the same 26 s and their mempool
   processes ~48k: page faults outside the network buffers, which this
   change does not touch.)
+
+- Page faults per block, the scratch slot shared (the block store's rows
+  are from a variant that also shared it, not in this change)
+  (TL_NETPROF's netflt counters; base: the same counters on the change
+  before; per block of the tip, five validators, one run each unless
+  given):
+  - bp.sh (SPEC unset: a forked child per speculative build, ~28 blocks
+    of up to ~3,000 transactions): np_read 11.6 and 11.6 (two runs) -> 0.7,
+    0.7, 0.6 and 0.7; with NONCES=12000 (larger blocks) 42.3 -> 0.9.
+  - bp.sh SPEC=0 (no fork): 4.9 and 5.0 -> 0.0 (the base's are np_buf's
+    first touches, ~137 pages a node).
+  - verify_net.sh (disk3, no build child): 5.9 and 6.2 -> 0.4.
+  - The senders' batches: 0.26-0.30 a block in both (their start-up's
+    first writes; none in a steady state).
+  - The block store: its first lap is first touches either way (~20 a
+    block over 28 blocks); past it (bp.sh with CHUNK=60 FEED_MS=1000
+    NONCES=6000: 149 blocks, the stat lines from tip 77 to 149) 6.5-7.1
+    -> 2.5-3.3 a block (a slot's larger block still touches new pages),
+    np_read 2.9-3.8 -> 0.4-0.9 there.
+  - The vx line's flt= (the whole process, per verified block) stays at
+    ~820-890 on both: on this host's blocks the network's share is small
+    next to what the node faults elsewhere (~650 a block with SPEC=0 and
+    empty blocks). A 3.4 MB block is ~850 pages of np_buf and ~850 of the
+    store per fork: AWS shows that share.
 
 Earlier (one sender, TL_NSEND=1, before this change), AWS (4 x
 c6id.8xlarge, 4 runs): the consensus thread's network time 0.8 -> ~0.4

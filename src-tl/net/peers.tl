@@ -46,8 +46,12 @@
 //   progress for NP_STUCK_MS is dropped.
 // Memory is fixed: npv_init maps every member's receive and outbound
 // buffer once, NP_MAX of each, in one shared mapping (np_qmap, with the
-// senders' ring), and np_static faults them in at start, so nothing is
-// allocated or first faulted per connection, message or block.
+// senders' ring and this process's scratch slot: np_buf, npv_out, np_tx),
+// and np_static (and node/val_glue.tl vg_nsend, the slot) faults them in at
+// start, so nothing is allocated or first faulted per connection, message
+// or block, and a fork of this process after start-up (a speculative build,
+// the mempool process) leaves none of their pages copy-on-write: a private
+// page written after a fork takes a fault, a shared one does not.
 //   Outbound buffers are circular: a record that does not fit after the
 //   queued bytes goes to the buffer's start when it fits below them
 //   (np_ow marks the wrap), so queued bytes never move.
@@ -77,12 +81,19 @@ const NP_RECX = 36;
 const NP_OFLOOR = 16781312;
 // the shared map (np_qmap): the senders' header and ring (NQ_SHB bytes),
 // then NP_MAX outbound buffers of NP_OCAP (NP_OALL) at NP_OOFF, then NP_MAX
-// receive buffers of NP_RCAP (NP_RALL) at NP_ROFF
+// receive buffers of NP_RCAP (NP_RALL) at NP_ROFF, then, at the next page
+// (NP_XOFF), the consensus process's scratch slot (NP_XALL): np_buf,
+// npv_out and np_tx, NP_RCAP each, a page apart (NP_XSTEP: NP_RCAP a page
+// up). Only that process writes the slot: the senders seal from the ring
+// into their members' outbound buffers and never frame, open or build.
 const NP_OALL = 269484032;
 const NP_RALL = 268436480;
 const NP_OOFF = 67117056;
 const NP_ROFF = 336601088;
-const NP_SHALL = 605037568;
+const NP_XOFF = 605040640;
+const NP_XSTEP = 16781312;
+const NP_XALL = 50343936;
+const NP_SHALL = 655384576;
 const NP_EAGAIN = 18446744073709551605;
 const NP_EINTR = 18446744073709551612;
 // MSG_DONTWAIT, MSG_DONTWAIT | MSG_NOSIGNAL
@@ -223,6 +234,8 @@ var np_pf_mkl: u64;            // np_pf_leaf then
 var np_pf_t0: u64;             // when TL_NETPROF turned on (us)
 var np_pf_cns: u64;            // one sk_now_us call, ns (np_pf_start's measure)
 var np_pf_tip: u64;            // the node's tip height (node/val_glue.tl node_idle)
+var np_pf_frd: u64;            // minor faults over np_poll's np_read calls (this process)
+var np_pf_fsl: u64;            // a sender's minor faults over its batches (nq_one's seals; np_nq_stat 16 sums them)
 
 // keys maps NP_KEYB bytes (NP_MAX member keys; the caller may append keys
 // past n later, np_grow).
@@ -238,13 +251,16 @@ var np_pf_tip: u64;            // the node's tip height (node/val_glue.tl node_i
     }
     np_me = me;
     np_lfd = U64_ALL;
-    if np_tx == 0 {
-        np_tx = mem_alloc8(NP_RCAP);
-    }
-    // every member's buffers and the senders' ring: mapped once, faulted
-    // in by np_static (and each sender, np_nq_start)
+    // every member's buffers, the senders' ring and this process's scratch
+    // slot: mapped once, faulted in by np_static (and each sender,
+    // np_nq_start; the slot, node/val_glue.tl vg_nsend)
     if np_sh == 0 {
         np_sh = np_qmap();
+    }
+    if np_tx == 0 {
+        np_buf = np_xsl(0);
+        npv_out = np_xsl(1);
+        np_tx = np_xsl(2);
     }
     if np_ocap == 0 {
         np_ocap = NP_OCAP;
@@ -269,10 +285,20 @@ var np_pf_tip: u64;            // the node's tip height (node/val_glue.tl node_i
     if np_hc == 0 {
         np_hc = mem_alloc8(NP_HCB);
         np_hb = mem_alloc8(NP_HBB);
-        np_buf = mem_alloc8(NP_RCAP);
-        npv_out = mem_alloc8(NP_RCAP);
     }
     return 0;
+}
+
+// Buffer k of the scratch slot (0 np_buf, 1 npv_out, 2 np_tx: npv_init's
+// only assignments of them).
+@span(return, NP_RCAP) @pre(k < 3) fn np_xsl(k: u64) -> u64 {
+    return mem_sl(np_qsh(), NP_SHALL, NP_XOFF + k * NP_XSTEP, NP_RCAP);
+}
+
+// The whole scratch slot, for its pre-fault at start (node/val_glue.tl
+// vg_nsend: node/hex.tl nd_prefault, in this process, before any fork).
+@span(return, NP_XALL) fn np_xslot() -> u64 {
+    return mem_sl(np_qsh(), NP_SHALL, NP_XOFF, NP_XALL);
 }
 
 // Getters for the mappings npv_init and np_take make (each global's only
@@ -1491,8 +1517,19 @@ fn np_poll(ms: Millis) -> u64 {
                     }
                 }
                 // POLLIN, POLLERR, POLLHUP: the read tells
-                if np_fd[x] != U64_ALL && (rev & 25) != 0 && np_read(x) == 1 {
-                    return 1;
+                if np_fd[x] != U64_ALL && (rev & 25) != 0 {
+                    let rd = 0;
+                    if np_pf_on == 1 {
+                        // TL_NETPROF: the read's minor faults (np_pf_frd)
+                        let f0 = np_minflt();
+                        rd = np_read(x);
+                        np_pf_frd = wadd(np_pf_frd, wsub(np_minflt(), f0));
+                    } else {
+                        rd = np_read(x);
+                    }
+                    if rd == 1 {
+                        return 1;
+                    }
                 }
             }
         }
@@ -1713,7 +1750,7 @@ const NQ_STAIL = 0;     //   ring bytes it consumed
 const NQ_SSLEEP = 64;   //   1 while it may sleep
 const NQ_SREADY = 96;   //   1 once its start-up is done (np_nq_start waits for it)
 const NQ_SST = 128;     //   its counters (np_nq_stat), k at + 8 k, k < NQ_SNK
-const NQ_SNK = 12;
+const NQ_SNK = 13;
 // entry kinds
 const NQ_K_FRAME = 1;
 const NQ_K_TAKE = 2;
@@ -1846,10 +1883,14 @@ fn nq_sum(k: u64) -> u64 {
 // wr_us, 3 wr_n, 4 queue drops, 5 stuck, 6 given up, 7 records sealed, 8
 // sleeps, 9 lost wake-ups; 10, 11 and 12 this process's ring-full frames,
 // drops and wake-ups sent; 13 the senders' minor page faults since their
-// start-up, 14 the senders, 15 their outbound buffers' wraps.
+// start-up, 14 the senders, 15 their outbound buffers' wraps, 16 (TL_NETPROF)
+// their minor page faults over their batches (the entries read and sealed).
 fn np_nq_stat(k: u64) -> u64 {
-    if np_nq == 0 || k >= 16 {
+    if np_nq == 0 || k >= 17 {
         return 0;
+    }
+    if k == 16 {
+        return nq_sum(12);
     }
     if k == 12 {
         return np_qkicks;
@@ -2591,6 +2632,7 @@ fn nq_export() -> u64 {
     nq_w(b + 72, np_qlost);
     nq_w(b + 80, np_qflt);
     nq_w(b + 88, np_owraps);
+    nq_w(b + 96, np_pf_fsl);
     return 0;
 }
 
@@ -2650,10 +2692,18 @@ fn nq_export() -> u64 {
         if head != tail {
             let b = 0;
             np_qhit = 0;
+            // TL_NETPROF: the batch's minor faults (np_pf_fsl)
+            let f0 = 0;
+            if np_pf_on == 1 {
+                f0 = np_minflt();
+            }
             while head != tail && b < NQ_BATCH fuel NQ_BATCH {
                 tail = nq_one(tail);
                 nq_w(tw, tail);
                 b = b + 1;
+            }
+            if np_pf_on == 1 {
+                np_pf_fsl = wadd(np_pf_fsl, wsub(np_minflt(), f0));
             }
             if pend == 1 && np_qhit == 1 {
                 np_qlost = mem_inc(np_qlost);

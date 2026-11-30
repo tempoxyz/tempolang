@@ -226,6 +226,9 @@ var vd_m_np_w: [u8; 8] = " at_ms ";
 var vd_m_nq_u: [u8; 32] = " nsend_us seal/wr/enq ";
 var vd_m_nq_n: [u8; 32] = " nsend_n seal/wr/enq ";
 var vd_m_nq_s: [u8; 16] = " nsend_sealed ";
+var vd_m_np_f: [u8; 16] = " netflt rd/seal ";
+var vd_m_np_fs: [u8; 16] = " netflt_store ";
+var vd_pf_fst: u64;
 // TL_NSEND (net/peers.tl np_nq_stat), on every stat line: frames dropped
 // (a member's full outbound buffer in the sender, or the full ring here),
 // members dropped as stuck, members the sender gave up (stuck or a failed
@@ -306,6 +309,14 @@ fn vd_np_stats() -> u64 {
     na_enum(np_sent);
     na_eputs(bufaddr(vd_m_np_w), 8);
     na_enum(now / 1000);
+    // minor faults: this process's np_read calls, the senders' batches
+    // (net/peers.tl np_pf_frd, np_nq_stat 16; 0 without senders)
+    na_eputs(bufaddr(vd_m_np_f), 16);
+    na_enum(np_pf_frd);
+    na_eput(47);
+    na_enum(np_nq_stat(16));
+    na_eputs(bufaddr(vd_m_np_fs), 14);
+    na_enum(vd_pf_fst);
     if np_nq == 1 {
         na_eputs(bufaddr(vd_m_nq_u), 32);
         na_enum(np_nq_stat(0));
@@ -2028,7 +2039,14 @@ fn vd_dv_tick(max: u64) -> u64 {
         return 0;
     }
     rv_have(sb_digs(e));
-    rv_store(sb_digs(e), b, n);
+    if np_pf_on == 1 {
+        // TL_NETPROF: the block store's copy's minor faults (vd_pf_fst)
+        let f0 = np_minflt();
+        rv_store(sb_digs(e), b, n);
+        vd_pf_fst = wadd(vd_pf_fst, wsub(np_minflt(), f0));
+    } else {
+        rv_store(sb_digs(e), b, n);
+    }
     sb_next = wadd(sb_next, 1);
     vd_blocks = wadd(vd_blocks, 1);
     vd_block_epoch(e, now, b, n);
