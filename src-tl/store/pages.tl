@@ -966,6 +966,103 @@ var pf_ab: [u8; 32];
     return n;
 }
 
+// Look hk up in FA page pg (kind and checksum already checked): 1 and its
+// record at out (PF_AR bytes, as pf_fa_decode_v makes it), 0 when absent
+// (out untouched), PF_BAD when an entry it walked is malformed. As
+// pf_fs_find's scan, it walks the entries in order and stops at hk or at
+// the first key past it, and it rebuilds no key: m is how many leading
+// bytes the last key walked shares with hk (every key walked is below hk),
+// so an entry that shares more than m bytes with the key before it is
+// below hk too and only its size is read; one that shares at most m has
+// its stored suffix compared with hk's. Only the record found is decoded.
+@span(pg, psz, hk, 32, out, PF_AR) fn pf_fa_find(pg: u64, psz: u64, hk: u64, out: u64) -> u64 {
+    if pf_psz_ok(psz) == 0 || pf_r8(pg, psz, 0) != PageKind.Fa {
+        return PF_BAD;
+    }
+    let n = pf_n(pg, psz);
+    let end = pf_end(pg, psz);
+    if end < PF_HDR || 2 * n > psz || end > wsub(psz, 2 * n) {
+        return PF_BAD;
+    }
+    let pos = PF_HDR;
+    let m = 0;
+    let i = 0;
+    while i < n && i < PF_PMAX fuel PF_PFUEL {
+        if pf_r16(pg, psz, wsub(psz, 2 * (i + 1))) != pos || pos >= end {
+            return PF_BAD;
+        }
+        let sp = pf_r8(pg, psz, pos);
+        if sp > 31 || end - pos < 33 - sp || (i == 0 && sp != 0) {
+            return PF_BAD;
+        }
+        if sp <= m {
+            // the key's first sp bytes are hk's: compare the rest
+            let j = sp;
+            let c = 1;
+            while j < 32 fuel 32 {
+                let a = pf_r8(pg, psz, wadd(pos, wsub(wadd(j, 1), sp)));
+                let b = pf_r8(hk, 32, j);
+                if a != b {
+                    c = 0;
+                    if a > b {
+                        c = 2;
+                    }
+                    break;
+                }
+                j = j + 1;
+            }
+            if c == 1 {
+                // pf_fa_ent takes the key's prefix from pf_dp
+                rlp_copy_from(bufaddr(pf_dp), 32, 0, hk, 32, 0, 32);
+                if pf_fa_ent(pg, psz, pos, end, out) == PF_BAD {
+                    return PF_BAD;
+                }
+                return 1;
+            }
+            if c == 2 {
+                return 0;
+            }
+            m = j;
+        }
+        // the entry's size, with pf_fa_ent's bounds
+        let o = wadd(pos, wsub(33, sp));
+        let k = 0;
+        let more = 1;
+        while more == 1 && k < 10 fuel 10 {
+            if o >= end {
+                return PF_BAD;
+            }
+            if pf_r8(pg, psz, o) < 128 {
+                more = 0;
+            }
+            o = wadd(o, 1);
+            k = k + 1;
+        }
+        if more == 1 || o >= end {
+            return PF_BAD;
+        }
+        let bl = pf_r8(pg, psz, o);
+        if bl > 32 || wsub(wsub(end, o), 1) < bl {
+            return PF_BAD;
+        }
+        o = wadd(o, wadd(1, bl));
+        if o >= end {
+            return PF_BAD;
+        }
+        let fl = pf_r8(pg, psz, o);
+        if fl > 15 {
+            return PF_BAD;
+        }
+        o = wadd(o, 1 + 32 * ((fl & 1) + ((fl >> 1) & 1) + ((fl >> 2) & 1)) + 20 * ((fl >> 3) & 1));
+        if o > end {
+            return PF_BAD;
+        }
+        pos = o;
+        i = i + 1;
+    }
+    return 0;
+}
+
 // --- index ----------------------------------------------------------------------
 
 // key8 of a 32-byte owner and 32-byte key: owner[0..4) key[0..4), big-endian.
