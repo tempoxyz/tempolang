@@ -202,11 +202,18 @@ fn ra_lt(x: u64, y: u64, kind: u64) -> u64 {
     return al_aat(x);
 }
 
-fn ra_sorted() -> u64 {
+// ra_sorted's index arrays, mapped on first use (at startup by
+// node/val_glue.tl nd_warm).
+@total fn ra_bufs() -> u64 {
     if ra_ai == 0 {
         ra_ai = nd_mmap(RA_AIB);
         ra_ki = nd_mmap(RA_KIB);
     }
+    return 0;
+}
+
+fn ra_sorted() -> u64 {
+    ra_bufs();
     let na = al_an;
     let nk = al_kn;
     if na > AL_AMAX || nk > AL_KMAX {

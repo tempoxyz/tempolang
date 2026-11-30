@@ -137,7 +137,7 @@ var rc_freq: u64;               // 32: InsufficientFeeTokenBalance fee
 var rc_fhave: u64;              // 32: and balance
 
 // (rc_et_init's error table is parsed on first use, by rc_fail_revert.)
-@total fn rc_init() -> u64 {
+@total @once fn rc_init() -> u64 {
     if rc_inited == 1 {
         return 0;
     }
