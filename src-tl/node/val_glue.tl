@@ -1516,6 +1516,12 @@ fn vg_cj_line(mode: u64) -> u64 {
 // one clock read's cost on this machine, each timed span holding about one.
 var vg_k_np: [u8; 16] = "TL_NETPROF=";
 var vg_m_np: [u8; 32] = "node: netprof on clock_ns=";
+// TL_NSEND=1: a sender process seals and writes every peer's records
+// (net/peers.tl np_nq_start; docs/engine/sender.md), cloned in node_start
+// after the cipher's generated code and TL_NETPROF so it has both, and
+// before the mempool process forks. "node: nsend 1" when it runs.
+var vg_k_ns: [u8; 16] = "TL_NSEND=";
+var vg_m_ns: [u8; 16] = "node: nsend ";
 
 // The voter's host world in the full node (tl0c/det.tl): consensus/ is
 // deterministic up to these hooks and consensus/vcfg.tl's state read (the
@@ -1544,6 +1550,13 @@ fn node_start(gen: u64) -> u64 {
         let cns = np_pf_start();
         vga_puts(bufaddr(vg_m_np), 32);
         put_num(cns);
+        put(10);
+        flush();
+    }
+    if imp_env(bufaddr(vg_k_ns), 9, 0) == 1 {
+        let q = np_nq_start();
+        vga_puts(bufaddr(vg_m_ns), 16);
+        put_num(q);
         put(10);
         flush();
     }

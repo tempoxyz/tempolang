@@ -59,7 +59,9 @@
 #      tl-validator-full.sh STREAM), TL_BP (block parts on channel 6 to
 #      those gossip peers, node/val_glue.tl vg_bp_*: 1 sends them as the
 #      build executes (node/pr_bp.tl), 2 each finished proposal's parts
-#      before its block, tl-validator-full.sh BP), TL_OVERLAP (1: their speculative
+#      before its block, tl-validator-full.sh BP), TL_NSEND (1: each tl
+#      validator's sends sealed and written by its sender process, net/peers.tl
+#      np_nq_start; the wire is the same), TL_OVERLAP (1: their speculative
 #      builds stream their selection while they execute and peers fork on
 #      the rebuilt block, tl-validator-full.sh OVERLAP), TL_DEVP2P (1, the default: each
 #      full-state tl validator speaks devp2p eth/68 on its slot's execution
@@ -131,7 +133,7 @@ for d in $SLOTS; do
     [ -n "$RPC0" ] || { RPC0=http://127.0.0.1:$((p + 5)); WS0=ws://127.0.0.1:$((p + 6)); };;
   tl)
     if [ "$TL_VAL" = stub ]; then c="exec sh $D/tl-validator.sh $d $G $W/$nm.journal"
-    else gk=$(gkeys "$d"); dp=$(dpeers "$d"); c="exec env ${TL_PAR:+TL_PAR=$TL_PAR} ${TL_VPX:+TL_VPX=$TL_VPX} ${TL_HTTP:+HTTP=$((p + 5))} ${TL_RPC_RING:+RPC_RING=$TL_RPC_RING} ${gk:+GOSSIP=$gk} ${TL_STREAM:+STREAM=$TL_STREAM} ${TL_OVERLAP:+OVERLAP=$TL_OVERLAP} ${TL_BP:+BP=$TL_BP} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${TL_MEMPOOL:+MEMPOOL=$TL_MEMPOOL} ${TL_MEMPOOL_PRE:+MEMPOOL_PRE=$TL_MEMPOOL_PRE} ${RECW:+RECW=$RECW} ${SPEC:+SPEC=$SPEC} ${BUILD_MS:+BUILD_MS=$BUILD_MS} ${TL_BLOCK_MS:+BLOCK_MS=$TL_BLOCK_MS} RPC=$TRPC BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
+    else gk=$(gkeys "$d"); dp=$(dpeers "$d"); c="exec env ${TL_PAR:+TL_PAR=$TL_PAR} ${TL_VPX:+TL_VPX=$TL_VPX} ${TL_HTTP:+HTTP=$((p + 5))} ${TL_RPC_RING:+RPC_RING=$TL_RPC_RING} ${gk:+GOSSIP=$gk} ${TL_STREAM:+STREAM=$TL_STREAM} ${TL_OVERLAP:+OVERLAP=$TL_OVERLAP} ${TL_BP:+BP=$TL_BP} ${TL_NSEND:+TL_NSEND=$TL_NSEND} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${TL_MEMPOOL:+MEMPOOL=$TL_MEMPOOL} ${TL_MEMPOOL_PRE:+MEMPOOL_PRE=$TL_MEMPOOL_PRE} ${RECW:+RECW=$RECW} ${SPEC:+SPEC=$SPEC} ${BUILD_MS:+BUILD_MS=$BUILD_MS} ${TL_BLOCK_MS:+BLOCK_MS=$TL_BLOCK_MS} RPC=$TRPC BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
     "$N" add "$nm" tl-validator validator - "$p" - "$c" > /dev/null
     if [ -n "${TL_HTTP:-}" ] && [ "$TL_VAL" != stub ]; then echo "http://127.0.0.1:$((p + 5))" > "$MIXNET/run/$nm/http"; else rm -f "$MIXNET/run/$nm/http"; fi;;
   tlfull)
