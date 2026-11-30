@@ -652,7 +652,7 @@ bugrev/sx_set_nonce_plus1 (exec/state.tl's journaled setter sx_set_nonce
 stores n + 1) and bugrev/acct_set_nonce_index (acct_set_nonce stores at
 account 0, not i), against their `@ensures(sx_nonce[i] == n && result ==
 0)`: 130 at the return.
-conserved, so only transfer's ensures catches it, error[ensures]). The
+The
 exec journal's atomic-revert specs (exec/state.tl) have three:
 bugrev/jr_push_no_bump (jr_push writes the entry but no longer moves jr_n
 past it, so the next push overwrites it, against
@@ -666,6 +666,16 @@ jr_revert's `@modifies` does not list: 131 at the store). A revert loop
 that stops one entry early has no case: the walk cannot prove
 `jr_n == snap` at jr_revert's returns (docs/PROPERTIES.md, tl0
 properties).
+Copies, ratchets and global-to-global copies (class wrong-state-write):
+bugrev/jr_push_copy_kept (exec/state.tl's jr_push stores its copy j of
+jr_n back instead of j + 1, against `@ensures(jr_n == old(jr_n) + 1 when
+result != 0)`), bugrev/build_retry_gas_kept (node/propose.tl's
+pr_build_retry returns 0 without copying imp_b_gas into pr_gas, against
+`@ensures(pr_gas == imp_b_gas when result == 0)`) and
+bugrev/lane_max_lowered (node/import.tl's imp_lanes_end ratchets the
+largest non-payment lane gas to half the block's figure, against
+`@ensures(imp_lane_np_gas_max >= old(imp_lane_np_gas_max))`): 130 at the
+return.
 
 ## Planted bugs (tests/oracle/mutants.txt)
 

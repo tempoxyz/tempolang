@@ -2882,6 +2882,7 @@ var pr_rt_n: u64;
 // The fallback: executes the block of pr_sel in build mode until it
 // imports, leaving out each transaction that does not, each time executing
 // again. 0 with the roots in pr_*, else the import code (the state rewound).
+@ensures(pr_gas == imp_b_gas when result == 0)
 @after(pr_fee_own) @effect(build) @grant(decode) fn pr_build_retry(ts: Millis, view: View, n: u64) -> u64 {
     let tries = 0;
     while tries < PR_FUEL fuel PR_FUEL {

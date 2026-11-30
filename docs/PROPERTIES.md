@@ -253,6 +253,22 @@ a number or const).
   are narrowed to the clause, a relation between a global and an argument
   is kept, and a global the clause keeps (`g == old(g)`) keeps the
   caller's facts across the call.
+- Paths, copies and joins: a return past a statement that leaves on the
+  same path (`exit`, or a call of a function declared `-> !`, as in
+  `rt_fatal(99); return 0;`) is not reached and owes no clause. After
+  `let j = g;` (or `j = g;`) with no store to g since, j == g is kept as two
+  relations, so `g = j + 1;` keeps the exact change `g == old(g) + 1` and a
+  comparison on j narrows g; `g1 = g2;` keeps `g1 == g2` while neither is
+  stored again or clobbered by a call (the callee's `@modifies` or the
+  program's store map decides), and an if condition `g1 == g2` (an atom of
+  its `&&`) gives it in the branch. `g = v;` where `g <= v` is known (the
+  max ratchet `if v > g { g = v; }`) keeps `g >= old(g)`, and at an if's
+  end a global keeps `g >= old(g)`, `g <= old(g)` or its exact change when
+  every branch that reaches the end had it. The else path starts from the
+  state before the then block: nothing the then block learned (an exact
+  change, a copy, an open when-clause) reaches it, which closes a false
+  proof where an else branch's return took the then block's
+  `g = g + 1;` as its own.
 - Array elements (cell terms): `g[x]` is element x of an array global g
   of integers (any unit) at the return, x a parameter (its value on entry),
   a number or a const; `old(g[x])`, `old(g[x]) + K` and `old(g[x]) - K` are
@@ -287,14 +303,23 @@ a number or const).
 Tests: tests/safety/ok_ensures, ok_ensures_delta, ok_ensures_cell,
 reject_ensures_cell_{value,index,after,call,term} and
 reject_{ensures_path,ensures_old,ensures_delta,ensures_term,modifies,modifies_addr},
+ok_ensures_{dead,copy,ratchet,gcopy} and
+reject_ensures_{dead,copy,copy_stale,ratchet,gcopy,else},
 tests/tl0/ensures and ensures_reject. On the node: np_lg_init
 (`np_lg_kn == 0`, and a `@modifies` of the glue state it sets) and np_lg_mint
 in node/pc_tip20.tl, and rpc_pool.tl's pl_free_slot, pl_put and pl_remove
 counters, and exec/state.tl's nonce accessors (acct_nonce: `result ==
-sx_nonce[i]`, acct_set_nonce and sx_set_nonce: `sx_nonce[i] == n`);
-bugrev/lg_mint_rw_owed (130), bugrev/lg_init_hidden_store (131),
-bugrev/sx_set_nonce_plus1 and bugrev/acct_set_nonce_index (130) put
-plausible bugs back into them.
+sx_nonce[i]`, acct_set_nonce and sx_set_nonce: `sx_nonce[i] == n`); exec/state.tl's jr_push (`jr_n == old(jr_n) + 1 when
+result != 0`, through its copy `let j = jr_n;`) and sx_tx_begin
+(`result == 0 && jr_n == 0 && sx_refund == 0`, its `rt_fatal(99); return 0;`
+paths unreached), node/propose.tl's pr_build_retry (`pr_gas == imp_b_gas
+when result == 0`), node/import.tl's imp_lanes_end (`imp_lane_np_gas_max >=
+old(imp_lane_np_gas_max)`, the max ratchet) and imp_hf_at
+(`imp_hf_c_gen == imp_hf_gen`: the cache hit's condition and the fill's
+copy); bugrev/lg_mint_rw_owed (130), bugrev/lg_init_hidden_store (131),
+bugrev/sx_set_nonce_plus1, bugrev/acct_set_nonce_index,
+bugrev/jr_push_copy_kept, bugrev/build_retry_gas_kept and
+bugrev/lane_max_lowered (130) put plausible bugs back into them.
 
 Gas and fork state on the node path (each proven on every validator
 build, modular per function, from the walk's intervals and relations; none
