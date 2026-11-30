@@ -940,7 +940,7 @@ fn tvs_span(f: u64, inl: u64, cb: u64) -> u64 {
             tvs_stop(TSR_CALL);
             return 0;
         }
-        if tvs_eqx != 0 && s < SYM_CAP && tvs_eqw[s] != 0 && nk == 3 - tvs_eqw[s] && cb < TVS_CAV - 1 {
+        if tvs_eqx != 0 && s < SYM_CAP && tvs_eqw[s] != 0 && wadd(nk, tvs_eqw[s]) == 3 && cb < TVS_CAV - 1 {
             tvs_cn = cb;
             let wa = tvt_havoc(3, tvs_cav[cb]);
             if tvs_eqw[s] == 2 {
