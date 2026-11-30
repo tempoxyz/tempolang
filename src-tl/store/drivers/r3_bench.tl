@@ -3,7 +3,7 @@
 // ring update (ring[ptr]) and a delete (seen[old], W transactions back),
 // plus BAL balance writes into T token tries, and 3 fee writes a block.
 //
-//   r3_bench R TXS BLOCKS RING WINDOW BLOAT HOLDERS FLUSH SEED [LAG [PACE [AHK [NOHOT [WS [ADV [ADVP [ADVK [ADVW [ADVD [ADVO [SPLIT [SPMIN]]]]]]]]]]]]]
+//   r3_bench R TXS BLOCKS RING WINDOW BLOAT HOLDERS FLUSH SEED [LAG [PACE [AHK [NOHOT [0 [ADV [ADVP [ADVK [ADVW [ADVD [ADVO [SPLIT [SPMIN]]]]]]]]]]]]]
 //
 // R workers (0: inline). The nonce trie is filled first (RING ring slots
 // and WINDOW seen entries, in unmeasured blocks of 262,144 writes). The
@@ -22,20 +22,8 @@
 // arrive in a node, so close-to-root is the work left at the close rather
 // than a backlog. cpu_us_tx is the workers' process CPU (not wall) per
 // transaction. AHK: the hash-ahead depth cutoff (r3_config_ahead). NOHOT 1:
-// hash-ahead passes hash hot leaves too (r3_config_hot). WS 1: the
-// measured blocks' writes go into an xe-style write set instead of SLOT
-// records (store/r3.tl "write-set ranges"): a 40-byte entry per write (kid
-// | kind 0 << 32, the value) in a ring and, for a key's first write, its
-// 128-byte key-table row (hashed owner, hashed slot: the bench's keys are
-// already hashed), as xe's leader interns it; a WSR every B_WSN entries
-// and at the close (the fill stays on SLOT records: the same tries). Kids
-// come from 16 class counters (kid & 15 = the slot's first nibble, as
-// xe_st.tl interns), a new one for every nonce write (xe would reuse a
-// ring position's or a seen key's kid; r3 reads only the row) and one per
-// hot balance, given before the measured blocks; the table and the ring
-// are faulted in at the start, as xe_st.tl's xs_shm does. exec_ns_tx is
-// then the producer's cost of the write set and WSR posts, cpu_us_tx the
-// workers' cost of reading it in place; compare with WS 0.
+// hash-ahead passes hash hot leaves too (r3_config_hot). Argument 14 must
+// be 0 (it was WS, the write-set range feed: removed as dead code).
 //
 // Skewed keys (ADV > 0): ADV percent of the measured transactions are a
 // sender's own contract's transactions: its nonce writes, then ADVW
@@ -133,9 +121,6 @@ var b_cpl: u64;            // the workers' CPU at the last block's root
         i = i + 1;
     }
     b_v32(bufaddr(b_val), x);
-    if b_wsm == 1 {
-        return b_ws_put(0, bufaddr(b_adv), bufaddr(b_key), bufaddr(b_val), 1);
-    }
     r3_slot_sp(r3_prod(0), bufaddr(b_adv), bufaddr(b_key), bufaddr(b_val));
     return 0;
 }
@@ -143,73 +128,7 @@ var b_cpl: u64;            // the workers' CPU at the last block's root
 @total fn b_aslot(j: u64, dec: u64, x: u64) -> u64 {
     b_askey(bufaddr(b_key), j, dec);
     b_v32(bufaddr(b_val), x);
-    if b_wsm == 1 {
-        return b_ws_put(0, bufaddr(b_adv), bufaddr(b_key), bufaddr(b_val), 1);
-    }
     r3_slot_sp(r3_prod(0), bufaddr(b_adv), bufaddr(b_key), bufaddr(b_val));
-    return 0;
-}
-
-// ---- WS 1: the write set (r3_ws_attach, r3_wsr) ----
-const B_WSCAP = 1048576;   // ring entries
-const B_WSN = 4096;        // entries a WSR
-var b_wsm: u64;            // WS, once the measured blocks start
-var b_wh: u64;             // the ring's head
-var b_wp: u64;             // its first entry not posted
-var b_wm: u64;             // measured transactions (TXS * BLOCKS): the kid spaces' size
-var b_i0: u64;             // the first measured transaction
-var b_wbad: u64;           // waits for the ring (ranges not done)
-var b_cn: [u64; 16];       // each class's next kid index
-var b_kcap: u64;
-var b_bk: [u64; 4194304];  // the hot balances' kids, BT x HOLDERS
-
-// A new kid for hashed slot key: its class's next.
-@span(key, 32) fn b_newkid(key: u64) -> u64 {
-    let c = pf_r8(key, 32, 0) >> 4;
-    let j = b_cn[c];
-    if j >= (b_kcap >> 4) {
-        return pf_halt(77);
-    }
-    b_cn[c] = j + 1;
-    return (j << 4) | c;
-}
-
-// Post the pending entries as one WSR.
-@total fn b_ws_flush() -> u64 {
-    if b_wh == b_wp {
-        return 0;
-    }
-    r3_wsr(r3_prod(0), b_wp, wsub(b_wh, b_wp));
-    b_wp = b_wh;
-    return 0;
-}
-
-// The write of key (own, key) = val as a write-set entry; row 1: a new
-// kid, its key-table row written (the key's intern), else kid as given.
-@span(own, 32, key, 32, val, 32) fn b_ws_put(kid0: u64, own: u64, key: u64, val: u64, row: u64) -> u64 {
-    let kid = kid0;
-    if row == 1 {
-        kid = b_newkid(key);
-        let ke = r3_kte(kid);
-        rlp_copy_from(ke, 128, 0, own, 32, 0, 32);
-        rlp_copy_from(ke, 128, 32, key, 32, 0, 32);
-    }
-    // never past a range a worker has not finished
-    if b_wh >= B_WSCAP && r3_ws_done(wsub(wadd(b_wh, 1), B_WSCAP)) == 0 {
-        b_ws_flush();
-        b_wbad = wadd(b_wbad, 1);
-        let it = 0;
-        while r3_ws_done(wsub(wadd(b_wh, 1), B_WSCAP)) == 0 && it < 1099511627776 fuel 1099511627776 {
-            it = it + 1;
-        }
-    }
-    let e = r3_wse(b_wh);
-    pf_w64(e, 40, 0, kid);
-    rlp_copy_from(e, 40, 8, val, 32, 0, 32);
-    b_wh = wadd(b_wh, 1);
-    if wsub(b_wh, b_wp) >= B_WSN {
-        b_ws_flush();
-    }
     return 0;
 }
 
@@ -419,9 +338,6 @@ var b_lvk: [u8; 32];
     if ring == 0 {
         return 0;
     }
-    if b_wsm == 1 {
-        return b_nonce_ws(i, ring, window);
-    }
     b_k32(bufaddr(b_key), 1, i);
     b_v32(bufaddr(b_val), i);
     r3_slot_sp(r3_prod(0), bufaddr(b_non), bufaddr(b_key), bufaddr(b_val));
@@ -435,52 +351,10 @@ var b_lvk: [u8; 32];
     return 0;
 }
 
-// The same writes into the write set (WS 1), each with a new kid and row.
-@total fn b_nonce_ws(i: u64, ring: u64, window: u64) -> u64 {
-    if ring == 0 {
-        return 0;
-    }
-    b_k32(bufaddr(b_key), 1, i);
-    b_v32(bufaddr(b_val), i);
-    b_ws_put(0, bufaddr(b_non), bufaddr(b_key), bufaddr(b_val), 1);
-    b_k32(bufaddr(b_key), 2, i % ring);
-    b_k32(bufaddr(b_val), 3, i);
-    b_ws_put(0, bufaddr(b_non), bufaddr(b_key), bufaddr(b_val), 1);
-    if i >= window {
-        b_k32(bufaddr(b_key), 1, i - window);
-        b_ws_put(0, bufaddr(b_non), bufaddr(b_key), bufaddr(b_zero), 1);
-    }
-    return 0;
-}
-
 @total fn b_balance(t: u64, h: u64, x: u64) -> u64 {
     b_k32(bufaddr(b_key), 10 + t, h);
     b_v32(bufaddr(b_val), x);
-    if b_wsm == 1 {
-        // interned before the measured blocks (b_ws_rows)
-        return b_ws_put(b_bk[((t % BT) << 20) | (h % 1048576)], b_tk(t), bufaddr(b_key), bufaddr(b_val), 0);
-    }
     r3_slot_sp(r3_prod(0), b_tk(t), bufaddr(b_key), bufaddr(b_val));
-    return 0;
-}
-
-// The balances' key-table rows, written once before the measured blocks
-// (xe interns the hot balances ahead).
-@total fn b_ws_rows(holders: u64) -> u64 {
-    let h = 0;
-    while h < holders && h < 1048576 fuel 1048576 {
-        let t = 0;
-        while t < BT fuel 4 {
-            b_k32(bufaddr(b_key), 10 + t, h);
-            let kid = b_newkid(bufaddr(b_key));
-            b_bk[((t % BT) << 20) | (h % 1048576)] = kid;
-            let ke = r3_kte(kid);
-            rlp_copy_from(ke, 128, 0, b_tk(t), 32, 0, 32);
-            rlp_copy_from(ke, 128, 32, bufaddr(b_key), 32, 0, 32);
-            t = t + 1;
-        }
-        h = h + 1;
-    }
     return 0;
 }
 
@@ -584,7 +458,6 @@ var b_nts: [u8; 16];
         rec = wmul(wsub(r3_wstat(w, 15), b_svw[((w & 15) << 4) | 15]), 1000) / ntx;
     }
     b_kv('r', 'e', 'c', rec);
-    put(' '); put('s'); put('k'); put('i'); put('p'); put('='); put_num(r3_wstat(w, 16));
     put(10);
     return 0;
 }
@@ -644,7 +517,10 @@ fn main() -> u64 {
     if ring == 0 || holders == 0 || blocks > 4000 {
         return 2;
     }
-    let wsmode = b_num(14, 0) & 1;
+    // argument 14 was WS (the write-set range feed, removed)
+    if b_num(14, 0) != 0 {
+        return 2;
+    }
     let adv = b_num(15, 0);
     b_ap = b_num(16, 1);
     b_ak = b_num(17, 10000);
@@ -664,30 +540,6 @@ fn main() -> u64 {
     r3_config_split(spl, b_num(22, 4096));
     if adv > 100 || b_ap > 40 || b_ak == 0 || b_ak > 16777216 || advw > 64 {
         return 2;
-    }
-    if wsmode == 1 {
-        // the write set before r3_start (its workers inherit it): a kid per
-        // write of the measured blocks and per hot balance, with room for
-        // uneven classes (the keys are uniform), faulted in now
-        if txs > 16777216 || holders > 1048576 {
-            return 2;
-        }
-        b_wm = wmul(txs, blocks);
-        let need = wadd(wmul(2, wadd(wadd(wmul(wadd(3, advw), b_wm), wmul(BT, holders)), wmul(4, blocks))), 4096);
-        let sh = 4;
-        while sh < 28 && (1 << sh) < need fuel 32 {
-            sh = sh + 1;
-        }
-        b_kcap = 1 << sh;
-        b_cn[0] = 1;
-        let wsb = r3s_shm(40 * B_WSCAP);
-        r3s_populate(wsb, 40 * B_WSCAP);
-        let ktn = wmul(128, b_kcap);
-        let ktb = r3s_shm(ktn);
-        r3s_populate(ktb, ktn);
-        if b_kcap < need || r3_ws_attach(wsb, B_WSCAP, ktb, b_kcap) != 0 {
-            return 2;
-        }
     }
     let t = 0;
     while t < BT fuel 4 {
@@ -813,11 +665,6 @@ fn main() -> u64 {
         bn = wadd(bn, 1);
     }
     let fill_ns = wsub(b_now(), tf);
-    if wsmode == 1 {
-        b_ws_rows(holders);
-        b_i0 = i;
-        b_wsm = 1;
-    }
     // measured blocks
     let s0 = 0;
     while s0 < 16 fuel 16 {
@@ -884,15 +731,8 @@ fn main() -> u64 {
         while f < 3 fuel 3 {
             b_k32(bufaddr(b_key), 300, f);
             b_v32(bufaddr(b_val), wadd(n, f));
-            if b_wsm == 1 {
-                b_ws_put(0, bufaddr(b_fee), bufaddr(b_key), bufaddr(b_val), 1);
-            } else {
-                r3_slot_sp(r3_prod(0), bufaddr(b_fee), bufaddr(b_key), bufaddr(b_val));
-            }
+            r3_slot_sp(r3_prod(0), bufaddr(b_fee), bufaddr(b_key), bufaddr(b_val));
             f = f + 1;
-        }
-        if b_wsm == 1 {
-            b_ws_flush();
         }
         wb = wadd(wb, 3);
         let tc = b_now();
@@ -1012,9 +852,7 @@ fn main() -> u64 {
     put_num(pss);
     b_word(31);
     b_put_ms(b_milli(wmul_k(rcs), ntx));
-    put(' '); put('w'); put('s'); put('='); put_num(wsmode);
-    put(' '); put('w'); put('s'); put('_'); put('w'); put('a'); put('i'); put('t'); put('s'); put('='); put_num(b_wbad);
-    // the last root's first 8 bytes: WS 0 and 1 must agree
+    // the last root's first 8 bytes
     put(' '); put('r'); put('o'); put('o'); put('t'); put('8'); put('='); put_num(pf_r64(bufaddr(b_root), 32, 0));
     // the workers' CPU skew: the busiest one's CPU over the mean (x1000),
     // and its CPU per transaction; the writes per transaction (x1000)

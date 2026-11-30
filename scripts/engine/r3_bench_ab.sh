@@ -1,10 +1,9 @@
 #!/bin/sh
-# r3's write-set feed against its base on the scoreboard's workload
+# r3 against its base on the scoreboard's workload
 # (store/drivers/r3_bench.tl): r3_bench from BASE (a git ref, default
-# origin/main) with SLOT records, and from this checkout with SLOT
-# records (WS 0) and through the write set (WS 1, store/r3.tl WSR
-# records), the same seed and arguments, N rounds interleaved after one
-# discarded warm-up run of each. Results count only from the bench box
+# origin/main) and from this checkout, both with SLOT records, the same
+# seed and arguments, N rounds interleaved after one discarded warm-up run
+# of each. Results count only from the bench box
 # (m4-metal-large, governor performance), N >= 3.
 #
 #   sh scripts/engine/r3_bench_ab.sh [BASE [N]]
@@ -14,8 +13,7 @@
 # (16384), PACE (400), AHK (4), SEED (1), CPUS (taskset list). Each run
 # prints its per-worker lines (this checkout's binary only: ns per
 # transaction of apply, hash-ahead, phase 1, barrier, phase 2, root and
-# process CPU, records per 1000 transactions, entries skipped by kind)
-# and its summary line; then per config the median and range of
+# process CPU, records per 1000 transactions) and its summary line; then per config the median and range of
 # root_ms_med, cpu_us_tx, exec_ns_tx and the workers' apply, ahead,
 # phase1, phase2 and total us per transaction.
 set -u
@@ -39,10 +37,10 @@ run() { # run BIN WS
     $pin "$1" ${R:-8} ${TXS:-40000} ${BLOCKS:-10} ${RING:-3000000} ${WINDOW:-1000000} ${BLOAT:-0} ${HOLDERS:-2000} ${FLUSH:-16384} ${SEED:-1} 0 ${PACE:-400} ${AHK:-4} 0 "$2"
 }
 run "$T/r3b_base" 0 > /dev/null
-run "$T/r3b_head" 1 > /dev/null
+run "$T/r3b_head" 0 > /dev/null
 i=1
 while [ "$i" -le "$N" ]; do
-    for cfg in base:0 head:0 head:1; do
+    for cfg in base:0 head:0; do
         bin=${cfg%:*}
         ws=${cfg#*:}
         out=$(run "$T/r3b_$bin" "$ws")
@@ -53,7 +51,7 @@ while [ "$i" -le "$N" ]; do
     done
     i=$((i + 1))
 done
-for cfg in base:0 head:0 head:1; do
+for cfg in base:0 head:0; do
     bin=${cfg%:*}
     ws=${cfg#*:}
     awk -v cfg="$bin ws=$ws" '

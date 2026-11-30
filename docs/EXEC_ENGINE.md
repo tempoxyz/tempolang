@@ -531,15 +531,15 @@ Every root is computed off the serial chain and is identical to the reference (r
 ```mermaid
 flowchart LR
   S[shards] -- slices --> L[L: xw_take]
-  L -- "WSR {off, n} per worker per slice" --> R[r3 workers x R]
-  R -. "kid -> keccak'd keys, key table" .-> KT[(key table)]
+  L -- "r3_slot / r3_acct / r3_delacct per final entry" --> R[r3 workers x R]
+  L -. "kid -> keccak'd keys" .-> KT[(key table)]
   R -. reveal .-> P[(provider: xe_r3p_mem over the cold tier's tries)]
   L -- "r3_close N; sealer record {N, ws range, XR refs, results}" --> SE[sealer: xe_seal tx root, receipts root, bloom]
   R -- root N --> SE
   L -- block N+1 at once --> L
 ```
 
-- **Feed** (src-tl/xe/xe_r3.tl, store/r3.tl R3_R_WSR): r3's workers read xe's write-set ring in place. A slot entry carries its r3 trie key's first nibble in word 0 (xe_st.tl XS_W_NIB_SHIFT, read from the sealed key table by its emitter), so a worker keeps only its own entries by word 0 alone and reads the key table's hashed keys for those: nobody hashes a key twice and L posts one record per worker per taken slice instead of 5.75 128-byte records per transaction. Account groups and removals go out as r3_acct/r3_delacct ahead of the range. A range is reused only after xr3_done(end) (every worker past it) and the block's commit.
+- **Feed** (over disk3: node/state_disk3_xe.tl `d3_r3_range` for final slices, `xc_block` for the rest of a range): L posts each write-set entry to r3 as a record by the key table's hashed keys, slots as `r3_slot`, account groups as `r3_acct`, removals as `r3_delacct`. r3's zero-copy write-set feed (WSR records, src-tl/xe/xe_r3.tl) was removed as dead code with no production caller; a fresh zero-copy feed, if ever wanted, would be built against the state_disk3_xe.tl seam (`d3_r3_range`, `xc_block`) with the commitment handled.
 - **Provider** (src-tl/xe/xe_r3p_mem.tl): r3 reveals untouched subtries from the cold tier's own mpt_mem tries, whose node pool the forked workers share (a MAP_SHARED memfd: store/state_r3.tl sr3_share; a generation word stops a worker whose base was written under it), so xe keeps no second trie.
 - **Pipeline**: L closes block N in r3 and hands the sealer one record; block N+1 executes at once; the sealer builds the transactions root, receipts root and bloom from the XR refs and kernel results (src-tl/xe/xe_seal.tl: ordered tries built bottom-up with 8-way keccak, hot receipts for transfer and transferWithMemo straight-line), then waits r3_root(N) and seals. Nothing on L.
 - **The in-memory node today** (store/state_r3.tl): the STATE_FILES=full validator builds with FULL_R3=1 and runs its state root through r3 only with TL_FULL_R3=1 (2 workers; the default is 0, inline mpt_mem roots, since 9dfdcc94: r3 at 2 workers peaked above the 24G cap). A bench states its root mode: scripts/engine/xe_box.sh run refuses a leader that roots inline unless ROOT_INLINE=1, and scripts/node-build/bench.sh sets the builder's TL_FULL_R3 from FULL_R3. On the bench box (load.sh bloat1gf 150k offered, MEM_CAP=24G, N=3) 2 workers gave 37,490 tx/s median against 31,799 (+17.9%) and a serial root of 1.5-3.0 us/tx against 6.9-10.5; 4 workers reached 40,009 once but were OOM-killed in 3 of 4 runs (docs/REAL_STATE.md, "In-memory node: state roots through r3").
@@ -550,7 +550,7 @@ Measured on the bench box (m4-metal-large FRA2, EPYC 9254, governor performance,
 |---|---|---|---|
 | r3 worker CPU, r3_slot path, no bloat (r3_bench R=8, 40k tx per 400 ms block, flush 16,384) | 5.98 (5.98-6.03) us/tx | 6.09 (6.07-6.22) | main vs 83d3c6ab (landed as cab70c33..24ac032e) |
 | same, 10 GiB shape | 7.10 (7.07-7.11) | 7.04 (7.03-7.12) | same |
-| r3 worker CPU fed by WSR (no bloat / 10 GiB) | | 6.62 (6.61-6.63) / 7.52 (7.52-7.61); apply +0.6 / +0.5 us/tx (key-table rows) | same |
+| r3 worker CPU fed by WSR (no bloat / 10 GiB; the WSR feed since removed) | | 6.62 (6.61-6.63) / 7.52 (7.52-7.61); apply +0.6 / +0.5 us/tx (key-table rows) | same |
 | close-to-root (no bloat / 10 GiB), r3_slot / WSR | 16.3 / 19.3 ms | 16.1 / 19.4 and 16.5 / 19.5 ms | same |
 | r3 worker CPU with wip/roots-cpu (512-message hash chunks, span reads, word-wise values, generated branch encoder), no bloat / 10 GiB | 6.01 / 7.04 us/tx | 5.56 / 6.53 (-7.5% / -7.4%) | main vs wip/roots-cpu (landed as 12adf299..fb767eb3) |
 | r3 worker CPU on a 4,060 MHz box after the leaf, batch and memory changes and the compiler's codegen work, no bloat / 10 GiB; then compiler guard folding (cdb82b8e vs 2bb4cb10, r3 sources identical) | 3.43 / 3.98 us/tx | 3.39 / 3.95 (-1.2% / -0.8%); close-to-root 10.1-10.9 / 11.8-12.3 ms | cdb82b8e vs 2bb4cb10, N=3 interleaved, roots identical |

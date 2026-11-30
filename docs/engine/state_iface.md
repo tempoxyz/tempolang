@@ -371,7 +371,7 @@ xe's own verify path still needs:
 | a kid per balance cell; shards' slices as kid entries with old values; the verify driver (block to records, segment split, fill pass, root compare, the reject path) | xe |
 | node verification routed to xe under `D3_XE=1` | W8 with xe |
 | `d3_block_ws` by a digest index (today a scan of the 1,040 pending slots, 372,646 instructions); `d3_fill_ahead` fed by a forked reader so L reads no device; the reject path in tests/node/state_disk3/xe.sh | W1 |
-| the seam streaming through xe_r3.tl (`xr3_part` / `xr3_block`) instead of an `r3_slot` per entry | W1 with W2 |
+| a zero-copy r3 feed instead of an `r3_slot` per entry (xe_r3.tl's WSR feed was removed as dead code with no production caller; a fresh zero-copy feed, if ever wanted, would be built against the state_disk3_xe.tl seam (`d3_r3_range`, `xc_block`) with the commitment handled) | W1 with W2 |
 
 The verifier-worker path is what W7's verify profile asks for: TL_PAR's veto is why disk3 verifies
 sequentially today (verify execution 14.8 us/tx against the builder's 11.1 on the AWS matrix).

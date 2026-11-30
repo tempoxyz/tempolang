@@ -252,7 +252,7 @@ fn xm_attach_all() -> u64 {
 
 // Budgets: the meter's own code per block (getrusage's kernel side is not
 // counted), once per block, not per transaction. The largest bound over
-// the builds that link it (xe_r3's addresses its globals with longer code).
+// the builds that link it (some address its globals with longer code).
 @insns(47) @total fn xm_fault_begin() -> u64 {
     xm_f0 = xo_faults();
     return 0;
