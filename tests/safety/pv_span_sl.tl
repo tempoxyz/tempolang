@@ -13,19 +13,19 @@ var buf: [u8; 64];
     return wadd(wmul(x, 7), 1);
 }
 
-@total fn halt() -> u64 {
+@halts("stops the process") fn halt() -> ! {
     exit(3);
     return 0;
 }
 
-@total @span(p, 64, return, n) fn win(p: u64, n: u64) -> u64 {
+@halts("a window past 64 bytes") @span(p, 64, return, n) fn win(p: u64, n: u64) -> u64 {
     if n > 64 {
         return halt();
     }
     return p;
 }
 
-@total @span(p, 64, return, n) fn win_u(p: u64, n: u64) -> u64 {
+@halts("a window past 64 bytes") @span(p, 64, return, n) fn win_u(p: u64, n: u64) -> u64 {
     if n > 64 {
         return halt();
     }
