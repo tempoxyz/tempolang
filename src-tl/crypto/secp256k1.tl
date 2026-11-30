@@ -5614,6 +5614,7 @@ var k6_gw: u64;
 // additions of 2G, each stored Jacobian (X at e, Z at e + 1, Y at e + 2,
 // the running product of the Zs at e + 3), then every entry is made affine
 // with one inversion (Montgomery's trick) and beta x, -y filled in.
+// ct-public-fn: the generator table, multiples of the public G, in the field slots ECDH also uses
 fn k6_gbig() -> u64 {
     sk_init();
     if k6_gw == K6_GWB {
