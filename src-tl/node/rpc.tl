@@ -197,11 +197,69 @@ var rs_pn_save: u64;
     return root;
 }
 
-// Tx hash of tx slot t into out32 (keccak of its EIP-2718 bytes).
-@grant(decode) @total fn rs_tx_hash(t: u64, out32: u64) -> u64 {
+// The decoded block's transaction hashes when its seal or verification
+// kept none (node/val_rpc.tl rs_hx_has): keccak256_many over the bytes each
+// transaction came as (dec_tx_raw; its EIP-2718 encoding when it has none),
+// RS_HXB at a time, into rs_hx (transaction k's at rs_hxp(k)). It replaced a
+// re-encode and a keccak256 per transaction (docs/REAL_STATE.md, "xe leader
+// at ~105k": 0.95 us/tx of L at finalize).
+const RS_HXB = 256;                 // a keccak256_many batch
+const RS_HXBYTES = 2097152;         // IMP_MAX_TX * 32
+var rs_hx: [u8; RS_HXBYTES];
+var rs_hx_src: [u8; 2048];          // RS_HXB words each: keccak256_many's arrays
+var rs_hx_len: [u8; 2048];
+var rs_hx_dst: [u8; 2048];
+
+// Transaction k's hash in rs_hx.
+@span(return, 32) @pre(k < IMP_MAX_TX) fn rs_hxp(k: u64) -> u64 {
+    return mem_sl(bufaddr(rs_hx), RS_HXBYTES, 32 * k, 32);
+}
+
+@pre(m <= RS_HXB) fn rs_hx_flush(m: u64) -> u64 {
+    if m > 0 {
+        keccak256_many(m, bufaddr(rs_hx_src), bufaddr(rs_hx_len), bufaddr(rs_hx_dst));
+    }
+    return 0;
+}
+
+// The n transactions from pool slot base on, hashed into rs_hx.
+@grant(decode) fn rs_txh(base: u64, n: u64) -> u64 {
+    if n > IMP_MAX_TX {
+        rt_fatal(99);                   // the caller checked it
+        return 0;
+    }
+    let m = 0;                          // entries waiting for keccak256_many
     enc_init();
-    enc_tx_2718(t);
-    keccak256(wb, wp, out32);
+    let k = 0;
+    while k < n && k < IMP_MAX_TX fuel IMP_MAX_TX {
+        if m >= RS_HXB || wp >= ENC_CAP / 2 {
+            // a full batch, or the encodings' buffer half full (a
+            // transaction is far below ENC_CAP / 2): hash and start again
+            rs_hx_flush(m);
+            m = 0;
+            enc_init();
+        }
+        let q = wadd(base, k);
+        let r = dec_tx_raw(q);          // the bytes it came as, else its encoding
+        if r < POOL {
+            let rn = pool_l(r);
+            mem_st64(bufaddr(rs_hx_src), RS_HXB, m, pool_span(r, rn));
+            mem_st64(bufaddr(rs_hx_len), RS_HXB, m, rn);
+        } else {
+            let o = wp;
+            enc_tx_2718(q);
+            if wp < o {
+                rt_fatal(99);           // the writers only append
+                return 0;
+            }
+            mem_st64(bufaddr(rs_hx_src), RS_HXB, m, wb + o);
+            mem_st64(bufaddr(rs_hx_len), RS_HXB, m, wp - o);
+        }
+        mem_st64(bufaddr(rs_hx_dst), RS_HXB, m, rs_hxp(k));
+        m = m + 1;
+        k = k + 1;
+    }
+    rs_hx_flush(m);
     return 0;
 }
 
@@ -300,14 +358,13 @@ var rs_pn_save: u64;
     if certlen > 0 {
         mem_copy(mem_sl(rec, total, lgo + logs_n, certlen), cert, certlen);
     }
-    // decode again over the stored copy so spans point into the record
-    rs_pool_release();
-    rs_pool_mark();
-    root = rs_decode(raw2, n);
-    txs = fld(root, B_TXS);
-    if txs >= POOL {
-        rs_pool_release();
-        return 0; // never: the stored copy decodes as the block did
+    // the block decoded once: its slots point into p, which the caller
+    // keeps for the call, and nothing below keeps a span past it. The
+    // transactions' hashes: those its seal or verification kept (rs_hx_has:
+    // node/val_rpc.tl, the pool's for this digest), else hashed here once
+    let kept = rs_hx_has(rec + 32, ntx);
+    if kept == 0 {
+        rs_txh(pv[txs], ntx);
     }
     let k = 0;
     while k < ntx && k < IMP_MAX_TX fuel IMP_MAX_TX {
@@ -321,7 +378,11 @@ var rs_pn_save: u64;
             store8(e + i, 0);
             i = i + 1;
         }
-        rs_tx_hash(t, e + 32);
+        if kept == 1 {
+            rs_hx_at(k, e + 32);
+        } else {
+            mem_copy(e + 32, rs_hxp(k), 32);
+        }
         if rc != 0 && imp_kept != 0 {
             // the follower recovered the senders while executing
             let kr = mem_sl(imp_kept, IMP_MAX_TX * 32, k * 32, 32);

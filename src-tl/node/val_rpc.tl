@@ -403,6 +403,28 @@ fn vr_poll_until(end: u64) -> u64 {
     return rpc_after_block(raw, n, raw, 0);
 }
 
+// node/rpc.tl rpc_after_block: 1 when the pool's mp_hx holds the n
+// transaction hashes of block d32 (its seal's: node/pr_hx.tl pr_hx_seal,
+// xe/xe_pipe.tl xe_seal_keep, node/pipe.tl pp_hx_arm; or its verification's
+// or finalization's, node/mempool.tl mp_txh), so the RPC store copies them
+// (rs_hx_at) instead of hashing every transaction again.
+@span(d32, 32) fn rs_hx_has(d32: u64, n: u64) -> u64 {
+    if mp_hx_ok == 1 && mp_hx_n == n && n <= MP_HXN && mem_eq(bufaddr(mp_hx_d), d32, 32) == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// Transaction k's kept hash (rs_hx_has said 1 for its block) into out32.
+@span(out32, 32) fn rs_hx_at(k: u64, out32: u64) -> u64 {
+    if k >= mp_hx_n || k >= MP_HXN {
+        rt_fatal(99);                   // rs_hx_has checked the count
+        return 0;
+    }
+    mem_copy(out32, mp_hxp(k), 32);
+    return 0;
+}
+
 // 1 when each committed block's receipts must come from its own
 // execution on the committed state (node/voter.tl vt_fin_ovl).
 @total fn vt_wants_receipts() -> u64 {
