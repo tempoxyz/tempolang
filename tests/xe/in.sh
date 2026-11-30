@@ -46,14 +46,18 @@ build() { # build <state> <out>
 }
 [ -n "${VAL:-}" ] || { VAL=$W/val_xe; build xe "$VAL"; }
 [ -n "${REF:-}" ] || { REF=$W/val_full; build full "$REF"; }
-# a free port base: six consecutive ports nothing listens on (ss), from a
-# spot that differs run to run
+# a free port base: six consecutive ports no TCP socket holds (any state,
+# /proc/net/tcp and tcp6: a TIME_WAIT one blocks a listener's bind too),
+# below the ephemeral range (the runs' own curl calls take ports there), from
+# a spot that differs run to run
 freebase() {
-  local b n=0
-  b=$(( 20000 + (($$ * 7919 + 10#$(date +%s%N | cut -c10-15)) % 3000) * 10 ))
+  local b n=0 lim
+  lim=$(cut -f1 /proc/sys/net/ipv4/ip_local_port_range 2> /dev/null || :)
+  lim=$(( ${lim:-32768} - 10 )); [ "$lim" -ge 20100 ] || lim=50000
+  b=$(( 20000 + (($$ * 7919 + 10#$(date +%s%N | cut -c10-15)) % ((lim - 20000) / 10)) * 10 ))
   while [ $n -lt 300 ]; do
-    if ! ss -Htln 2> /dev/null | awk '{ print $4 }' | sed 's/.*://' | grep -qx "$b\|$((b + 1))\|$((b + 2))\|$((b + 3))\|$((b + 4))\|$((b + 5))"; then echo "$b"; return; fi
-    b=$((b + 10)); [ $b -lt 50000 ] || b=20000; n=$((n + 1))
+    if ! awk 'NR > 1 && $2 ~ /:/ { split($2, a, ":"); v = 0; for (i = 1; i <= 4; i++) v = v * 16 + index("0123456789ABCDEF", substr(a[2], i, 1)) - 1; print v }' /proc/net/tcp /proc/net/tcp6 2> /dev/null | grep -qx "$b\|$((b + 1))\|$((b + 2))\|$((b + 3))\|$((b + 4))\|$((b + 5))"; then echo "$b"; return; fi
+    b=$((b + 10)); [ $b -lt "$lim" ] || b=20000; n=$((n + 1))
   done
   echo "$b"
 }
