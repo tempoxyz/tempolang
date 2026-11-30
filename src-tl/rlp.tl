@@ -259,8 +259,10 @@ var rlp_bad_code: u64;
 }
 
 // src[i..i + n] to buf[o..o + n]: buf is a cap-byte span and src an sn-byte
-// span, and both ranges are checked against them (halts otherwise).
-@trusted("copies src[i..i + n] to buf[o..o + n]: buf and src are spans of cap and sn bytes, and o + n <= cap and i + n <= sn are checked (halts otherwise)") @span(buf, cap, src, sn) fn rlp_copy_from(buf: u64, cap: u64, o: u64, src: u64, sn: u64, i: u64, n: u64) -> u64 {
+// span, and both ranges are checked against them (halts otherwise). The
+// failed guards leave o + n <= cap and i + n <= sn, which prove rlp_copy's
+// two n-byte spans (fit-guard sub-spans, tl0c/region.tl rg_fitspan_ok).
+@span(buf, cap, src, sn) fn rlp_copy_from(buf: u64, cap: u64, o: u64, src: u64, sn: u64, i: u64, n: u64) -> u64 {
     if o > cap || n > cap - o || i > sn || n > sn - i {
         return rlp_bad();
     }

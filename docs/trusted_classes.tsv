@@ -541,7 +541,6 @@ src-tl/proto/simplex_sym.tl	sy_sp	region_global	regions
 src-tl/rlp.tl	rlp_at	region_param	regions
 src-tl/rlp.tl	rlp_uint	byte_loop	crypto
 src-tl/rlp.tl	rlp_bad	other	regions
-src-tl/rlp.tl	rlp_copy_from	byte_loop	crypto
 src-tl/rlp.tl	rlp_check	region_param	regions
 src-tl/rt.tl	rt_mmap	syscall	sys
 src-tl/rt.tl	rt_call2	jit_cpu	sys
