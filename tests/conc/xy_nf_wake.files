@@ -15,6 +15,6 @@ edit xe/xe_par.tl s/XO_PRIV \| XO_HUGETLB \| XO_POP/XO_PRIV/g
 edit xe/xe_par.tl s/xo_map\(XY_ARB \* np, XO_HUGETLB \| XO_POP\)/xo_map(XY_ARB * np, XO_NOTHP)/
 edit xe/xe_par.tl s/xo_map\(XY_DCB, XO_HUGETLB\)/xo_map(XY_DCB, XO_NOTHP)/
 edit xe/xe_par.tl s/xo_map\(XY_SLB \* np, 0\)/xo_map(XY_SLB * np, XO_NOTHP)/
-edit xe/xe_pool.tl s/(fn xh_wake_sh\(off: u64\) -> u64 \{\n)    xo_fence\(\);\n/$1\n/
+edit xe/xe_pool.tl s/(fn xh_wake_sh\(off: Off\) -> u64 \{\n)    xo_fence\(\);\n/$1\n/
 tests/mc.tl
 tests/mc_xy.tl

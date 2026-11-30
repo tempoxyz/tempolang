@@ -16,6 +16,7 @@
 //       words have one writer each, and with TOUT 0 no futex wait times out,
 //       so a lost wake deadlocks.
 
+unit R3Close;                  // store/r3.tl's (state_disk3_xe.tl's kept vars name it; r3.tl is not linked)
 var mf_n: u64;
 var mf_mid: u64;
 var mf_taken: u64;

@@ -11,7 +11,7 @@
 // harness's accesses print as harness:LINE, LINE that line), calling the
 // real imp_px_pub, imp_px_beat, imp_px_bar and pax_bar. Every transaction
 // is one bad-signature legacy transaction, so imp_px_exec ends in its own
-// sender recovery (IF_UNAVAILABLE) whatever record a worker published,
+// sender recovery (IfRes.Unavailable) whatever record a worker published,
 // never in exec_tx: the wait and its give-ups are what is checked.
 //
 // Deaths: mc_die (a worker dies), mch_kill (the committer's imp_px_stop
@@ -273,7 +273,7 @@ var mx_pids: u64;
     let k = 0;
     while k < mx_n fuel 64 {
         let r = imp_px_exec(k, mx_tx, imp_env);
-        if r != IF_UNAVAILABLE {
+        if r != IfRes.Unavailable {
             mc_fail(10, k, r);
         }
         let st = mc_ld64(0, ipx_h(k));
@@ -390,7 +390,7 @@ const MX_GK = 2;                     // the window transaction the committer wai
     px_set(0, MX_FPID + 1);
     px_set(1, MX_FPID + 2);
     let r = imp_px_exec(0, mx_tx, imp_env);
-    if r != IF_UNAVAILABLE {
+    if r != IfRes.Unavailable {
         mc_fail(30, r, 0);
     }
     let h = imp_pa_hdr + PX_HDR * MX_GK;
@@ -500,7 +500,7 @@ var mx_raw: [u8; 16];
         let k = 0;
         while k < mx_n fuel 64 {
             let r = imp_px_exec(k, mx_tx, imp_env);
-            if r != IF_UNAVAILABLE {
+            if r != IfRes.Unavailable {
                 mc_fail(10, k, r);
             }
             k = k + 1;
@@ -596,7 +596,7 @@ var mx_raw: [u8; 16];
 // ---- imp_px_bar ----
 
 @trusted("mc harness: the run root's setup of the sharded commit's barrier words (imp_px_kmem)") fn mx_bar_setup() -> u64 {
-    imp_px_kmem = nd_mmap_shared(8192);
+    imp_px_kmem = nd_mmap_shared(PX_KMSZ);
     imp_px_w = mx_nw;
     mc_shared(imp_px_kmem + 256, 8 * PX_MAXW);
     mc_shared(imp_px_kmem + 512, 8 * PX_MAXW);
@@ -694,11 +694,11 @@ var mx_raw: [u8; 16];
 }
 
 // One bad-signature legacy transaction (tests/node/parx_recovery's): its
-// sender recovery fails, so imp_px_exec returns IF_UNAVAILABLE before
+// sender recovery fails, so imp_px_exec returns IfRes.Unavailable before
 // exec_tx whatever its wait found.
 @trusted("mc harness: node state for imp_px_exec: imp_init, then a decoded transaction in the pool") fn mx_node() -> u64 {
     tempo_schemas();
-    imp_init(1337);
+    imp_init(imp_sched_builtin(1337));
     let enc = arena_alloc(16);
     store8(enc, 201);                // RLP c9: nine empty legacy fields
     let i = 1;
@@ -787,3 +787,5 @@ fn main() -> u64 {
 
 // the follower build's generated sf_exec.tl (node/sources.sh)
 fn sf_exec_full() -> u64 { return 0; }
+
+@kinds("a test harness: compares the model checker's MP_ kinds as numbers");

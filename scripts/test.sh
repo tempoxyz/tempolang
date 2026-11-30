@@ -765,7 +765,7 @@ fi
 # functions the passing cases reach) current.
 if grp conc && want conc; then
   cov=; [ -n "${ONLY:-}" ] || cov=1
-  TL0C="$TL0C" COV=$cov ONLY="${ONLY:-}" sh tests/conc/run.sh > "$T/conc" 2>&1
+  TL0C="$TL0C" COV=$cov CONC_ONLY="${ONLY:-}" sh tests/conc/run.sh > "$T/conc" 2>&1
   while IFS= read -r l; do
     case $l in "PASS "*) ok "${l#PASS }" ;; "FAIL "*) n=${l#FAIL }; bad "${n%%:*}" "${n#*: }" ;; esac
   done < "$T/conc"

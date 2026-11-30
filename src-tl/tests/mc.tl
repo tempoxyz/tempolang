@@ -112,6 +112,8 @@ const MP_BLOCKED = 2;
 const MP_DONE = 3;
 const MP_DEAD = 4;                  // ended by mc_die (a death the harness injects)
 
+@kinds("a test harness: the model checker compares its MP_, MS_ and event kinds as numbers");
+
 // statuses
 const MS_IDLE = 0;
 const MS_RUN = 1;
@@ -247,7 +249,7 @@ var mc_nap: [u8; 16];
     return syscall6(62, pid, 9, 0, 0, 0, 0);
 }
 
-@trusted("raw syscall: exit_group(code), stdout flushed first") fn mc_exit_now(code: u64) -> u64 {
+@trusted("raw syscall: exit_group(code), stdout flushed first") fn mc_exit_now(code: u64) -> ! {
     flush();
     syscall6(231, code, 0, 0, 0, 0, 0);
     return 0;
@@ -892,8 +894,13 @@ var mc_sonly: u64;                  // 1: only loads of synchronization words co
     return mc_raw_st(a, v, wd);
 }
 
-@trusted("mc: hook") fn mc_ld64(line: u64, a: u64) -> u64 { return mc_ld(line, a, 8); }
-@trusted("mc: hook") fn mc_ld8(line: u64, a: u64) -> u64 { return mc_ld(line, a, 1); }
+// The load hooks return their value through a load (mc_ldw), as the load
+// they replace does: tl0c/taint.tl follows no load, so a protocol loop
+// bounded by a loaded word is checked as the real one is (error 211
+// otherwise, through mc's own argument-sized globals).
+var mc_ldw: [u8; 8];
+@trusted("mc: hook") fn mc_ld64(line: u64, a: u64) -> u64 { store64(bufaddr(mc_ldw), mc_ld(line, a, 8)); return load64(bufaddr(mc_ldw)); }
+@trusted("mc: hook") fn mc_ld8(line: u64, a: u64) -> u64 { store64(bufaddr(mc_ldw), mc_ld(line, a, 1)); return load64(bufaddr(mc_ldw)); }
 @trusted("mc: hook") fn mc_st64(line: u64, a: u64, v: u64) -> u64 { return mc_st(line, a, v, 8); }
 @trusted("mc: hook") fn mc_st8(line: u64, a: u64, v: u64) -> u64 { return mc_st(line, a, v & 255, 1); }
 
@@ -1115,7 +1122,7 @@ var mc_clock: u64;
 
 // Participant p of the run: wait to be scheduled, run the harness's body,
 // end.
-@trusted("mc: harness bookkeeping") fn mc_part(p: u64) -> u64 {
+@trusted("mc: harness bookkeeping") fn mc_part(p: u64) -> ! {
     mc_me = p + 1;
     pws(p, PS_VC + p, 1);
     pws(p, PS_KIND, ME_START);
@@ -1156,7 +1163,7 @@ var mc_clock: u64;
 
 // The run root: the harness's setup, the participants forked, the first
 // choice made; then wait until the run ends or a participant dies.
-@trusted("mc: harness bookkeeping") fn mc_root() -> u64 {
+@trusted("mc: harness bookkeeping") fn mc_root() -> ! {
     mc_reset();
     mch_setup();
     let n = mch_np();

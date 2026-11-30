@@ -100,7 +100,7 @@ const MT_PID0 = 1000000;    // the pid xn_start's fork shim gives role r: MT_PID
 // xn_exit's exit (XnChild's drain, which never returns): the code into the
 // harness page for the supervisor (check 5 when it is not 0), then the
 // participant ends as mc_part ends it.
-@trusted("mc harness: xn_exit's exit: the code into the harness page, then the participant's end (mc_part's), then the exit") fn mch_exit(code: u64) -> u64 {
+@trusted("mc harness: xn_exit's exit: the code into the harness page, then the participant's end (mc_part's), then the exit") fn mch_exit(code: u64) -> ! {
     mt_end(code);
     return xo_exit(code);
 }
@@ -312,13 +312,13 @@ var mt_spec2: [u8; 16] = "L:0 S:1,2";
     return 0;
 }
 
-@trusted("mc harness: shard k on the real xe_topo code") fn mt_shard(k: u64) -> u64 {
+@trusted("mc harness: shard k on the real xe_topo code") fn mt_shard(k: u64) -> ! {
     let r = xn_child(2 + k);
     let me = xn_me(2);
     return mt_shard1(me, k, xq_btok(xn_pool_bar(), 400));
 }
 
-@trusted("mc harness: shard k's blocks on the real xe_topo code (b: its barrier token)") fn mt_shard1(me: XnMe, k: u64, b: XqB) -> u64 {
+@trusted("mc harness: shard k's blocks on the real xe_topo code (b: its barrier token)") fn mt_shard1(me: XnMe, k: u64, b: XqB) -> ! {
     let got = 0;
     let it = 0;
     while it < 100 fuel 100 {
@@ -455,3 +455,5 @@ fn main() -> u64 {
     }
     return r;
 }
+
+@kinds("a test harness: compares the model checker's MP_ kinds as numbers");

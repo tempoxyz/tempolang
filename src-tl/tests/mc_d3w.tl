@@ -31,6 +31,7 @@
 // (d3w_held, d3w_live) must then refuse what it read (a seqlock's reads).
 
 const D3X_AB = 32;                  // the stager's ring (state_disk3_stx.tl's, shrunk)
+@trusted("mc harness: the stager's ring's size (state_disk3_stx.tl d3x_ringb), D3X_AB here") fn d3x_ringb() -> u64 { return D3X_AB; }
 const D3X_HMAX = 144;
 const D3X_CUTLO = 152;
 const MW_MB = 0;                    // the worker's mailbox (a hand id)

@@ -3,6 +3,7 @@
 # the follower build's files (scripts/node-follow/build.sh, STATE_FILES=full)
 # with the harness in place of its driver
 rt.tl
+lib/layout.tl
 node/hex.tl
 crypto/keccak.tl
 crypto/keccak_f.tl
@@ -69,6 +70,8 @@ node/pc_zone.tl
 store/mpt_mem.tl
 store/state.tl
 store/state_r3_none.tl
+node/canary_none.tl
+node/state_full_canary_none.tl
 node/state_full.tl
 node/store_load_stub.tl
 exec/span.tl
@@ -111,6 +114,7 @@ exec/evm.tl
 exec/alist.tl
 exec/trace.tl
 exec/tx.tl
+exec/tempo_canary_none.tl
 exec/tempo.tl
 exec/zone_runtimes.tl
 exec/forks.tl

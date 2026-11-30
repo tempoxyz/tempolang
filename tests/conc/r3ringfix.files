@@ -1,6 +1,7 @@
 # r3fix (tests/conc/r3fix.files) with rings of 4 records.
 rt.tl
 store/lines.tl
+lib/layout.tl
 crypto/keccak.tl
 crypto/keccak_f.tl
 crypto/jit_map.tl
@@ -21,7 +22,7 @@ tests/mc_r3.tl
 # copies, so the hooks see them
 edit rlp.tl s/vcopy\(dst \+ i, src \+ i, 32\);/store64(dst + i, load64(src + i)); store64(dst + i + 8, load64(src + i + 8)); store64(dst + i + 16, load64(src + i + 16)); store64(dst + i + 24, load64(src + i + 24));/
 # a worker leaving on a STOP exits: in a run that is its end (mch_exit)
-edit store/r3_sys.tl s/(\@total fn r3s_exit\(code: u64\) -> u64 \{\n    )exit\(code\);/$1mch_exit(code); exit(code);/
+edit store/r3_sys.tl s/(\@halts\("halt primitive: stops the process"\) fn r3s_exit\(code: u64\) -> ! \{\n    )exit\(code\);/$1mch_exit(code); exit(code);/
 # the instrumented load8 returns a u64: the region checker's byte range
 # (pf_r16 and the like build words from bytes) comes back with a mask
 edit store/pages.tl s/\bload8\(((?:[^()]++|\((?1)\))*)\)/(load8($1) & 255)/g

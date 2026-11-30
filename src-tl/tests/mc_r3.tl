@@ -169,15 +169,15 @@ var mr_out: [u8; 32];
 // run that is the participant's end (tests/conc/r3.files routes r3s_exit
 // here); any other code is a crash.
 @trusted("mc harness: a participant's exit(0) as its end, as mc_part ends one") fn mch_exit(code: u64) -> u64 {
-    if mc_me == 0 || code != 0 {
-        return 0;
+    if mc_me != 0 && code == 0 {
+        let p = mc_me - 1;
+        mc_ev(p, ME_EXIT, 0, 0, 0);
+        pws(p, PS_STATE, MP_DONE);
+        mc_sched(p);
+        mc_me = 0;
+        mc_exit_now(0);
     }
-    let p = mc_me - 1;
-    mc_ev(p, ME_EXIT, 0, 0, 0);
-    pws(p, PS_STATE, MP_DONE);
-    mc_sched(p);
-    mc_me = 0;
-    return mc_exit_now(0);
+    return 0;
 }
 
 @trusted("mc harness: the run root's setup with the real r3 code: the rings reset for R workers another process runs, then the regions") fn mch_setup() -> u64 {

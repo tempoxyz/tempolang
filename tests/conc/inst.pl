@@ -11,7 +11,8 @@
 # jumps, so spin budgets run out. A statement that calls a futex wrapper
 # (r3s_wait, r3s_wake, imp_px_futex, bs_futex, bs_fx) gets mc_cov(LINE); in
 # front of it, so the line counts as reached (tests/conc/covered.txt).
-# Instruction budgets (@insns) go: the hooks are not the code they model.
+# Instruction budgets (@insns) go: the hooks are not the code they model,
+# and so do @deterministic marks (the hooks are mc's futex and fork calls).
 use strict;
 use warnings;
 my ($fid, $file) = @ARGV;
@@ -22,6 +23,10 @@ while (my $l = <$in>) {
     $n++;
     my $id = $fid * 100000 + $n;
     if ($l !~ m{^\s*//}) {
+        # determinism roots would reach mc's own futex and fork calls
+        # through the hooks: a protocol file under mc is not one
+        $l =~ s/^\@deterministic;[ \t]*$//;
+        $l =~ s/\@deterministic[ \t]+(?=(?:\@\S.*?\s)?fn\s)//g;
         $l =~ s/\@insns\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)[ \t]*//g;
         $l =~ s/\bload64\(/mc_ld64($id, /g;
         $l =~ s/\bstore64\(/mc_st64($id, /g;

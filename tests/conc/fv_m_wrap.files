@@ -9,4 +9,4 @@ edit node/state_disk3_xe.tl my %k=map{$_,1}qw(d3e_fvcp d3e_fvap d3e_fvq_at d3_fv
 edit node/state_disk3_xe.tl s/const D3E_FVN = 16384;/const D3E_FVN = 2;/
 edit node/state_disk3_xe.tl s/\bpf_r64\(([^,()]+(?:\(\))?), [^,]+, /load64($1 + /g
 edit node/state_disk3_xe.tl s/\bpf_w64\(([^,()]+(?:\(\))?), [^,]+, /store64($1 + /g
-edit node/state_disk3_xe.tl s/let o = v3t_own\(D3E_O_FV\);/let o = 0;/
+edit node/state_disk3_xe.tl s/let o = v3t_own\(D3Site\.Fv\);/let o = 0;/

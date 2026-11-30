@@ -3,6 +3,7 @@
 rt.tl
 world/os.tl
 lib/mem.tl
+lib/layout.tl
 sys.tl
 net/sock.tl
 store/lines.tl

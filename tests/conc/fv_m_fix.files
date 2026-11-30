@@ -15,4 +15,4 @@ edit node/state_disk3_xe.tl s/(fn d3_fv_loop\(\) -> u64 \{\n(?:.*\n){2}\s*let c 
 edit node/state_disk3_xe.tl s/xo_wait\(mpt_sl\(c, D3E_FVC, 0, 8\), h, 2000000\);/xo_wait(mpt_sl(c, D3E_FVC, 192, 8), g, 2000000);/
 edit node/state_disk3_xe.tl s/\bpf_r64\(([^,()]+(?:\(\))?), [^,]+, /load64($1 + /g
 edit node/state_disk3_xe.tl s/\bpf_w64\(([^,()]+(?:\(\))?), [^,]+, /store64($1 + /g
-edit node/state_disk3_xe.tl s/let o = v3t_own\(D3E_O_FV\);/let o = 0;/
+edit node/state_disk3_xe.tl s/let o = v3t_own\(D3Site\.Fv\);/let o = 0;/

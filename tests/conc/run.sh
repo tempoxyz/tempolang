@@ -14,7 +14,7 @@
 # deviations that hash to it) and run at once. A failure prints the run's
 # last events with file:line (the harness's own accesses are harness:0).
 #
-#   tests/conc/run.sh [NAME...]     env: TL0C (default seed/tlc), ONLY,
+#   tests/conc/run.sh [NAME...]     env: TL0C (default seed/tlc), CONC_ONLY,
 #                                   JOBS (default nproc), COV=1 (the futex
 #                                   functions the passing cases reached,
 #                                   compared with tests/conc/covered.txt;
@@ -62,7 +62,8 @@ build() {
         [ "$(wc -l < "$T/$h.$fid.i")" = "$(wc -l < "$T/$h.$fid.tl")" ] || { echo "conc: $h: inst.pl moved lines of $f"; return 1; }
         cat "$T/$h.$fid.i" >> "$T/$h.src"
         echo "$fid $f" >> "$T/$h.map" ;;
-      *) cat "$ROOT/src-tl/$f" >> "$T/$h.src" || return 1 ;;
+      # the other files' determinism roots would reach the hooks too
+      *) perl -pe 's/^\@deterministic;[ \t]*$//; s/\@deterministic[ \t]+(?=(?:\@\S.*?\s)?fn\s)//g' "$ROOT/src-tl/$f" >> "$T/$h.src" || return 1 ;;
     esac
     printf '\n\034' >> "$T/$h.src"
   done < "$lst"
@@ -128,7 +129,7 @@ while read -r a rest; do
   case $a in ''|'#'*) continue ;; esac
   kind=ok
   case $a in '!'*) kind=${a#!}; a=${rest%% *}; rest=${rest#* } ;; esac
-  case "conc/$a" in *"${ONLY:-}"*) ;; *) continue ;; esac
+  case "conc/$a" in *"${CONC_ONLY:-}"*) ;; *) continue ;; esac
   if [ $# -gt 0 ]; then case " $* " in *" $a "*) ;; *) continue ;; esac; fi
   echo "$a $kind $rest" >> "$T/sel"
 done < "$C/cases"
