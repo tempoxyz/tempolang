@@ -172,7 +172,7 @@ L: per-block XP/P lines over the whole run.
 **Run.** m4-metal-large FRA (EPYC 9254, server sv_ewOM5GjbnNp8E), 4,059-4,060 MHz all-core on CPUs 0-7 by
 xe_box.sh gate before each run (the first two runs' gates were not recorded), txgen on the same box
 (TXGEN_CPUS=8-23,32-47). Bundles `FULL_R3=1 STATE_FILES=xe`: main dc9da2e0 against the two commits on it
-(hash once: 2fd13409; hash once and read lazily: 6cb0d587, landed squashed). xe_box.sh run with MEM_CAP=24G
+(hash once: 2fd13409; hash once and read lazily: 6cb0d587; landed squashed as 2735524c). xe_box.sh run with MEM_CAP=24G
 TL_XE_SRC=1 TL_RPCW=8 TL_XE=3 TL_FULL_R3=1 TL_FULL_R3_W=4 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_BS_W=1
 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 (admission in its own process, the default), rounds rotating the arm
 order, N=3 each. Every chain replayed by a STATE_FILES=full validator, every root checked: all_ok in all 16 runs.
