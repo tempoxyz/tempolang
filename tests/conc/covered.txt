@@ -24,6 +24,8 @@ store/r3.tl:r3_close_end
 store/r3.tl:r3_close_p1
 store/r3.tl:r3_close_p2
 store/r3.tl:r3_idle_sleep
+store/r3.tl:r3_pf_rec
+store/r3.tl:r3_pf_run
 store/r3.tl:r3_slot_wait
 store/r3.tl:r3_stop
 store/r3.tl:r3_tail_set

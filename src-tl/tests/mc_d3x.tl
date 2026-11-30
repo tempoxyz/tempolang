@@ -109,7 +109,7 @@ fn v2m_or_free() -> u64 {
 }
 const V2L_LCAP = 4096;
 const R3_C_SLOT = 728;
-const R3_SHB = 1795192832;
+const R3_SHB = 1811970048;  // store/r3.tl R3_SHB (R3_POFF + 16 * R3_PAB)
 const MD_SBGEN = 0;
 const MD_SBLO = 8;
 const MD_SBN = 16;

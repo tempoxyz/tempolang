@@ -141,7 +141,8 @@ v3_fork v3 4 f 1 0 2 0 2
 # store/pages.tl and rlp.tl; src-tl/tests/mc_r3.tl):
 #   MODE R NA NS B SPIN PB RUNS TOUT SW SHOW NOORACLE
 # MODE 0 a producer and R workers, 1 plus a forked copy of the producer, 2
-# the copy calls r3_prod, 3 a warm-up first. No wait of r3 leans on its
+# the copy calls r3_prod, 3 a warm-up first, 4 a proof batch after the
+# last block (r3_pf_run; the workers' r3_pf_rec). No wait of r3 leans on its
 # futex timeouts: the workers' sleeps on an empty ring and the producer's
 # on a full one have their wakes (r3_idle_sleep, r3_wake_w, r3_wake_all,
 # r3_slot_wait, r3_tail_set), so its cases run with TOUT 0: a lost wake
@@ -152,6 +153,11 @@ r3_r2 r3 4 0 2 0 0 1 1 1 0 0 1
 r3_r2_acct r3 4 0 2 2 1 1 1 1 0 0 1
 r3_fork_copy r3 4 1 1 1 1 1 1 1 0 0 1
 r3_warm r3 2 3 1 1 0 1 1 1 0 0 1
+# a proof of account 0 after the last close: the PROOF records, each
+# worker's answer area published by its R3_C_PFD word (check 5: the proof
+# hashes to r3_root's root)
+r3_proof r3 4 4 1 1 0 1 1 1 0 0 1
+r3_proof_r2 r3 4 4 2 1 0 1 1 1 0 0 1
 # the real code without timeouts: r3_stop's wait for C_GONE, which the
 # worker wakes, r3_wait_all's and r3_wait_p3's, which sleep on the value
 # their check read, and r3_warm_wait's, on a worker's warm-ups-done word

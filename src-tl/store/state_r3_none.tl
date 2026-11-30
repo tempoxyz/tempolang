@@ -74,3 +74,29 @@ fn sr3_post() -> u64 {
 @total fn sr3_pool_w() -> u64 {
     return 0;
 }
+
+// Proofs: the tries answer (state_r3.tl's sr3_pf_*; mode 0, so the rest is
+// never called).
+@total fn sr3_pf_mode() -> u64 {
+    return 0;
+}
+
+fn sr3_pf_begin() -> u64 {
+    return 0;
+}
+
+@span(addr20, 20, key32, 32) fn sr3_pf_add(st: u64, addr20: u64, key32: u64) -> u64 {
+    return 1;
+}
+
+fn sr3_pf_run() -> u64 {
+    return 1;
+}
+
+@span(want32, 32, out, cap) fn sr3_pf_get(i: u64, want32: u64, out: u64, cap: u64) -> u64 {
+    return 1;
+}
+
+@span(out32, 32) fn sr3_pf_sroot(out32: u64) -> u64 {
+    return 0;
+}

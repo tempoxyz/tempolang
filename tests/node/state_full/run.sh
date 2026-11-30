@@ -35,6 +35,19 @@
 #     Canary 7 (a mutant of store/state_r3.tl: the tries' catch-up writes
 #     the shared pool without stopping r3's workers) must stop the run with
 #     the provider's error (the pool's generation word moved).
+#     Proofs from r3's workers (the driver's argument 7: every 5 steps;
+#     store/state_r3.tl sr3_pf_*, docs/engine/r3.md "Proofs"): at an
+#     overlay's parent, mid-block in the pipeline with a root posted,
+#     between a post and its take, and at the state before the stacked
+#     blocks through the history, every eth_getProof answer (accounts of
+#     the genesis, new and absent ones, genesis slots, written and unwritten
+#     keys) against the nodes on its key's path in the tries caught up
+#     (sr3_mm_cur, node/rpc_proof_full.tl's pf_walk) byte for byte, with the
+#     account's storage root: at 2, 4 and 1 workers (hash-ahead every 3
+#     writes), with restarts for the memory cap, plain and deferred,
+#     presto and moderato; every answer from r3 (not_trie=0). Canary 8, a
+#     mutant of store/r3.tl (r3_canary 29: a path cut after a branch),
+#     must be caught (an M Q line).
 #     drivers/node_state_cc_full.tl: TIP-1108 config commitments in the
 #     account leaves (roots against alloy-trie's, incremental and
 #     state_root_full), the journal and overlay switches.
@@ -111,6 +124,32 @@ for seed in 4 5 6; do
     echo "presto_genesis inline seed $seed: exit $rc, $(grep -v '^state_full' "$OUT/dlog" | head -n 3 | tr '\n' ' ')"; fail=1
   fi
 done
+# proofs from r3's workers against the tries' walks (argument 7)
+for v in presto_genesis moderato_genesis; do
+  cfgs='TL_FULL_R3=1|TL_FULL_R3=1 TL_FULL_R3_W=4|TL_FULL_R3=1 TL_FULL_R3_MAXMB=1|TL_FULL_R3=1 TL_FULL_R3_W=1 TL_FULL_R3_FLUSH=3'
+  n=300
+  if [ $v = moderato_genesis ]; then cfgs='TL_FULL_R3=1'; n=100; fi
+  oifs=$IFS; IFS='|'
+  for cfg in $cfgs; do
+    IFS=$oifs
+    for d in 0 1; do
+      rc=0
+      env $cfg "$OUT/sf" $n 3 0 50 $d 0 5 < "$OUT/$v.txt" > "$OUT/plog" 2>&1 || rc=$?
+      grep '^state_full proofs' "$OUT/plog" | sed "s|^|$v $cfg defer=$d: |"
+      { [ $rc = 0 ] && grep -q 'mismatches=0 ' "$OUT/plog" && grep -q '^state_full proofs checks=[1-9][0-9]* historical=1 unreached=0 compared=[1-9][0-9]* from_r3=[1-9][0-9]* not_trie=0$' "$OUT/plog"; } || { echo "$v proofs $cfg defer=$d: exit $rc, $(grep -a -m 3 '^M \|mismatches' "$OUT/plog" | tr '\n' ' ')"; fail=1; }
+    done
+  done
+done
+mkdir -p "$OUT/m8"
+perl -0pe 's/r3_canary == 29 &&/1 == 1 &&/' "$T/r3.tl" > "$OUT/m8/r3.tl"
+if cmp -s "$T/r3.tl" "$OUT/m8/r3.tl"; then echo "canary 8: mutant not applied"; fail=1; else
+  MSF=$(echo " $SF " | sed "s| $T/r3.tl | $OUT/m8/r3.tl |")
+  if "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $MSF \
+    $S/node/state_full.tl $S/node/state_api.tl $S/sys.tl $S/drivers/node_state_full.tl -o "$OUT/m8/sf" > /dev/null; then
+    TL_FULL_R3=1 "$OUT/m8/sf" 300 1 0 50 0 0 5 < "$OUT/presto_genesis.txt" > "$OUT/m8/log" 2>&1 || true
+    if grep -q '^M Q ' "$OUT/m8/log"; then echo "presto_genesis: canary 8 caught (a cut proof path)"; else echo "presto_genesis: canary 8 NOT caught: $(head -n 3 "$OUT/m8/log" | tr '\n' ' ')"; fail=1; fi
+  else echo "canary 8: build failed"; fail=1; fi
+fi
 # the deferred root's canaries: mutants of store/state_r3.tl
 SR3="$T/state_r3.tl"
 mutant() {

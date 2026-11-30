@@ -1,19 +1,44 @@
 // node/rpc_proof.tl's seam (pf_*) over the full state (node/state_full.tl
-// on store/state.tl): the account trie (st_atrie) and each account's storage
-// trie (its record's ST_A_SNODE) are mpt_mem.tl tries that state_root keeps
-// in step with the tables (with r3's roots, TL_FULL_R3=1, sr3_mm_cur brings
-// them up to the root: store/state_r3.tl), so a proof is the encoding of every node on the
-// key's path, read off the tries as they stand at the head. Every account
+// on store/state.tl). A proof is the encoding of every node on the key's
+// path, root first, read from one of two places:
+//   - the mpt_mem tries (the account trie st_atrie, each account's storage
+//     trie at its record's ST_A_SNODE), which state_root keeps at the root
+//     when it roots through them (r3 off, or not started yet; an inline r3,
+//     a test setting, catches them up with sr3_mm_cur as before);
+//   - with r3's roots (TL_FULL_R3=1, store/state_r3.tl), r3's workers: the
+//     tries stay at r3's base there, so the request goes to the workers,
+//     which answer from their resident tries (sr3_pf_*; store/r3.tl
+//     r3_pf_*, docs/engine/r3.md "Proofs") with nothing stopped. Each
+//     answer's root node must hash to the root this request expects (the
+//     state root, or the storage root in the account's leaf); one that does
+//     not is counted (state_r3.tl sr3_stat 15) and the request falls back to
+//     the tries caught up to the root (sr3_mm_cur, the old way).
+// The batch of a request: the account and its storage keys, up to r3's
+// batch size (store/r3.tl R3_PFQ), so one eth_getProof is one round trip
+// to the workers (and one more per batch of keys past it). Every account
 // and slot is known: nothing answers unavailable. An older block's proofs
-// come from the same tries with the state positioned at that block
-// (state_full.tl's history: the records of every block since then written
-// back to their values before, state_root, and forward again after).
+// come from the state positioned at that block (state_full.tl's history:
+// the records of every block since then written back to their values
+// before, state_root, and forward again after), the same way: with r3 that
+// state_root closes a root of the restored records, and the proof follows
+// it. A process forked after r3 started (node/rpc_workers.tl's read
+// workers) has neither tries at the root nor r3's handle: pf_ready answers
+// unavailable with rpc_main_need set, and the worker hands the request to
+// the process that roots (rwp_req).
 
 @deterministic;
 
 var pf_nib: [u8; 64];      // 64 nibbles of the hashed key
-var pf_h: [u8; 64];        // scratch
+var pf_h: [u8; 32];        // scratch
 var pf_head_root: [u8; 32]; // the head's root (pf_ready)
+var pf_root: [u8; 32];     // the root of the state the proofs read (the head's, or pf_goto's block's)
+var pf_r3: u64;            // 1: this request's nodes from r3's workers (store/state_r3.tl sr3_pf_*)
+var pf_r3i: u64;           // the batch's first storage key (pf_keys)
+var pf_r3n: u64;           // its storage keys
+var pf_r3a: u64;           // 1: its request 0 is the account
+var pf_r3sr: [u8; 32];     // the account's storage root (its leaf in r3's account trie)
+var pf_r3oa: [u8; 65536];  // the account's nodes (sr3_pf_get's layout)
+var pf_r3o: [u8; 65536];   // a slot's nodes
 
 // A process that cannot take r3's roots (sr3_here 0: the split validator's
 // mempool process, node/spv.tl, forked after r3 started with TL_FULL_R3=1)
@@ -23,25 +48,34 @@ var pf_head_root: [u8; 32]; // the head's root (pf_ready)
 // consensus process went on finalizing. Such a request answers unavailable
 // (node/rpc.tl rh_goto: "historical state unavailable") instead.
 fn pf_ready() -> u64 {
-    if sr3_here() == 0 {
+    pf_r3 = 0;
+    if sr3_pf_mode() == 2 {
+        // a read worker forked off r3's producer: the producer answers
+        rpc_main_need = 1;
         return 1;
     }
     // the head positioned first when it is due (state_full.tl ovl_settle:
     // the tries and tables are read here directly)
     ovl_settle();
     // a no-op after a block's own state_root; after an eth_call's abort it
-    // replays the restored records (same values) into the tries
+    // roots the restored records (same values)
     if state_root(bufaddr(pf_h)) != IfRes.Ok {
         return 1;
     }
-    // r3's roots (store/state_r3.tl): the tries brought up to this root
-    sr3_mm_cur();
+    if sr3_pf_mode() == 1 {
+        pf_r3 = 1;
+    } else {
+        // the tries: at the root already, but for an inline r3's
+        // (store/state_r3.tl sr3_mm_cur catches them up)
+        sr3_mm_cur();
+    }
     st_cp32(bufaddr(pf_head_root), bufaddr(pf_h));
+    st_cp32(bufaddr(pf_root), bufaddr(pf_h));
     return 0;
 }
 
 // Positions the state at block b, whose header names state root root32:
-// 0 done (the tries are b's), 1 unavailable (the history does not reach
+// 0 done (the state is b's), 1 unavailable (the history does not reach
 // it, or the root differs; the state is back at the head).
 @span(root32, 32) fn pf_goto(b: u64, root32: StateRoot) -> u64 {
     if sr3_here() == 0 || sfh_goto(b) != 0 {
@@ -51,7 +85,10 @@ fn pf_ready() -> u64 {
         pf_home();
         return 1;
     }
-    sr3_mm_cur();
+    if pf_r3 == 0 {
+        sr3_mm_cur();
+    }
+    st_cp32(bufaddr(pf_root), bufaddr(pf_h));
     return 0;
 }
 
@@ -83,10 +120,99 @@ fn pf_oldest() -> u64 {
     return a;
 }
 
+// r3's answers stand no more: the rest of the request reads the tries,
+// caught up to the root (state_r3.tl sr3_mm_cur). An answer that is not
+// the trie's is an engine bug: said once (the tests look for the line).
+var pf_m_off: [u8; 64] = "\nrpc_proof: an r3 answer was not the trie's\n";
+var pf_n_off: u64;
+unitless pf_n_off "a count of the requests that turned r3's answers off, not an offset";
+unitless pf_r3_off "0 always: it turns r3's answers off, not an offset";
+fn pf_r3_off() -> u64 {
+    pf_r3 = 0;
+    if pf_n_off == 0 && sr3_stat(15) != 0 {
+        flush();
+        let i = 0;
+        while i < 64 && pf_m_off[i] != 0 fuel 64 {
+            put(pf_m_off[i]);
+            i = i + 1;
+        }
+        flush();
+    }
+    pf_n_off = wadd(pf_n_off, 1);
+    sr3_mm_cur();
+    return 0;
+}
+
+// A batch from storage key k0 on (pf_keys), with the account first when
+// acct is 1 (its keys only when it exists): 0 answered, 1 not.
+@span(addr20, 20) fn pf_r3_batch(addr20: u64, k0: u64, acct: u64) -> u64 {
+    sr3_pf_begin();
+    pf_r3i = k0;
+    pf_r3a = acct;
+    pf_r3n = 0;
+    if acct == 1 {
+        sr3_pf_add(0, addr20, bufaddr(pf_root));
+    }
+    if pf_rec(addr20) != 0 {
+        let k = k0;
+        while k < pf_nk && k < PF_MAXK fuel PF_MAXK {
+            if sr3_pf_add(1, addr20, pf_keyp(k)) != 0 {
+                break;
+            }
+            k = k + 1;
+        }
+        pf_r3n = wsub(k, k0);
+    }
+    return sr3_pf_run();
+}
+
+// The account's proof from r3 into pf_r3oa and its storage root into
+// pf_r3sr (with the request's first keys batched behind it): 0, or 1 when
+// r3's answer is not the state's (the caller reads the tries instead).
+@span(addr20, 20) fn pf_r3_acct(addr20: u64, ex: u64) -> u64 {
+    if pf_r3_batch(addr20, 0, 1) != 0 {
+        return 1;
+    }
+    if sr3_pf_get(0, bufaddr(pf_root), bufaddr(pf_r3oa), 65536) != 0 {
+        return 1;
+    }
+    if sr3_pf_sroot(bufaddr(pf_r3sr)) != ex {
+        return 1;
+    }
+    return 0;
+}
+
+// The nodes of an sr3_pf_get answer as hex strings (rj_hex).
+@span(o, 65536) fn pf_r3_emit(o: u64) -> u64 {
+    let n = load64(mem_sl(o, 65536, 0, 8));
+    let p = 8;
+    let k = 0;
+    while k < n && k < 130 fuel 130 {
+        if p > 65536 - 8 {
+            return 1;
+        }
+        let l = load64(mem_sl(o, 65536, p, 8));
+        if l == 0 || l > 640 || p > 65536 - 8 - l {
+            return 1;
+        }
+        rj_hex(mem_sl(o, 65536, p + 8, l), l);
+        p = wadd(wadd(p, 8), (l + 7) & 18446744073709551608);
+        k = k + 1;
+    }
+    return 0;
+}
+
 // 1 exists (fields into pf_nonce, pf_bal, pf_ch, pf_sroot), 0 absent (all
 // zero, as reth answers an absent account).
 @unspecced("pf_nonce is the nonce word of an account record: no term names a stored record") @span(addr20, 20) fn pf_account(addr20: u64) -> u64 {
     let a = pf_rec(addr20);
+    let ex = 0;
+    if a != 0 {
+        ex = 1;
+    }
+    if pf_r3 == 1 && pf_r3_acct(addr20, ex) != 0 {
+        pf_r3_off();
+    }
     if a == 0 {
         pf_nonce = 0;
         st_zero32(bufaddr(pf_bal));
@@ -98,6 +224,10 @@ fn pf_oldest() -> u64 {
     pf_nonce = load64(mem_sl(r, ST_A_SIZE, ST_A_NONCE, 8));
     st_cp32(bufaddr(pf_bal), mem_sl(r, ST_A_SIZE, ST_A_BAL, 32));
     st_cp32(bufaddr(pf_ch), mem_sl(r, ST_A_SIZE, ST_A_CH, 32));
+    if pf_r3 == 1 {
+        st_cp32(bufaddr(pf_sroot), bufaddr(pf_r3sr));
+        return 1;
+    }
     let save = mm_root_node;
     mm_root_node = load64(mem_sl(r, ST_A_SIZE, ST_A_SNODE, 8));
     mm_root(bufaddr(pf_sroot));
@@ -149,6 +279,9 @@ fn pf_oldest() -> u64 {
 }
 
 @span(addr20, 20) fn pf_acct_nodes(addr20: u64) -> u64 {
+    if pf_r3 == 1 {
+        return pf_r3_emit(bufaddr(pf_r3oa));
+    }
     return pf_walk(st_atrie, addr20, 20);
 }
 
@@ -159,10 +292,45 @@ fn pf_oldest() -> u64 {
     return 0;
 }
 
+// Storage key key32's nodes from r3 into pf_r3o: 0, or 1 when r3's answer
+// is not the trie's. pf_answer asks for its keys in order (pf_keyp), so
+// each batch serves the keys after the last.
+@span(addr20, 20, key32, 32) fn pf_r3_slot(addr20: u64, key32: u64) -> u64 {
+    let base = bufaddr(pf_keys);
+    let j = PF_MAXK;
+    let off = wsub(key32, base);
+    if key32 >= base && off < 32768 && off % 32 == 0 {
+        j = off / 32;
+    }
+    if j >= PF_MAXK || pf_keyp(j) != key32 {
+        return 1;
+    }
+    if j < pf_r3i || wsub(j, pf_r3i) >= pf_r3n {
+        if pf_r3_batch(addr20, j, 0) != 0 {
+            return 1;
+        }
+    }
+    let rc = sr3_pf_get(wadd(pf_r3a, wsub(j, pf_r3i)), bufaddr(pf_sroot), bufaddr(pf_r3o), 65536);
+    if rc == 2 {
+        // no room in that batch: a new one from this key
+        if pf_r3_batch(addr20, j, 0) != 0 {
+            return 1;
+        }
+        rc = sr3_pf_get(0, bufaddr(pf_sroot), bufaddr(pf_r3o), 65536);
+    }
+    return rc;
+}
+
 @span(addr20, 20, key32, 32) fn pf_slot_nodes(addr20: u64, key32: u64) -> u64 {
     let a = pf_rec(addr20);
     if a == 0 {
         return 0;
+    }
+    if pf_r3 == 1 {
+        if pf_r3_slot(addr20, key32) == 0 {
+            return pf_r3_emit(bufaddr(pf_r3o));
+        }
+        pf_r3_off();
     }
     return pf_walk(load64(mem_sl(st_ar(a), ST_A_SIZE, ST_A_SNODE, 8)), key32, 32);
 }

@@ -33,6 +33,11 @@
 // MODE 3: before block 1 the producer posts a warm-up (r3_warm) of
 // account 0's storage trie and waits for it (r3_warm_wait: check 4, it
 // must say done); the workers run it in their idle time (r3_warm_step).
+// MODE 4: after the last block's root the producer posts a proof batch
+// (r3_pf_add, r3_pf_run: a PROOF record in every ring, each worker's
+// answer area published by its R3_C_PFD word) of account 0's path, and
+// reads it (r3_pf_get, check 5: it answers, its root node hashes to the
+// root r3_root gave, and the account is in it).
 //
 // NOORACLE 1: no inline oracle (check 1 off; nondet still compares the
 // runs' roots), for a planted bug the inline engine trips on too.
@@ -67,6 +72,7 @@ var mr_s: [u8; 32];
 var mr_v: [u8; 32];
 var mr_z: [u8; 32];
 var mr_out: [u8; 32];
+var mr_pf: [u8; 4096];              // MODE 4: the proof r3_pf_get returns
 
 // First bytes of the keys: account i's picks its account worker, slot j's
 // its storage worker (nibble n goes to worker (n * R) >> 4).
@@ -205,6 +211,13 @@ var mr_out: [u8; 32];
         w = w + 1;
     }
     mc_data(sh + R3_AOFF, 4096);
+    // the proof answer areas (MODE 4): each worker's, published by its
+    // R3_C_PFD word
+    let w2 = 0;
+    while w2 < mr_r && w2 < 8 fuel 8 {
+        mc_data(sh + R3_POFF + R3_PAB * w2, 8192);
+        w2 = w2 + 1;
+    }
     mc_data(sh + R3_OOFF, 4096);
     return 0;
 }
@@ -249,6 +262,31 @@ var mr_out: [u8; 32];
             k = k + 1;
         }
         b = b + 1;
+    }
+    if mr_mode == 4 {
+        // a proof of account 0 at the last close (check 5)
+        r3_pf_reset();
+        mr_akey(0);
+        r3_pf_add(0, bufaddr(mr_z), bufaddr(mr_a));
+        let pe = r3_pf_run(p);
+        if pe != 0 {
+            mc_fail(5, 0, pe);
+        }
+        let pg = r3_pf_get(0, bufaddr(mr_pf), 4096);
+        if pg != 0 {
+            mc_fail(5, 1, pg);
+        }
+        let q = 0;
+        while q < 4 fuel 4 {
+            if load64(bufaddr(r3_pf_rh) + 8 * q) != load64(bufaddr(mr_out) + 8 * q) {
+                mc_fail(5, 2, q);
+            }
+            q = q + 1;
+        }
+        if r3_pf_vl == 0 {
+            mc_fail(5, 3, 0);
+        }
+        h = wadd(wmul(h, 31), r3_pf_vl);
     }
     r3_stop(p);
     mc_result(h);

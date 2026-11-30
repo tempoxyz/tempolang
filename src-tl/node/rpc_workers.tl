@@ -194,7 +194,9 @@ var rfr_shed: u64;           // 1: the request's calls are refused (node/rpc_fw.
 // With p 0 (a read worker, its head read): rwp_handoff's result when it
 // asks for a WebSocket, else 0. Else its body p..p+pn: in a read worker
 // handed to the follower (rwp_handoff's result) when it calls a method only
-// the follower serves (rwp_main_only); else answered into rj and 0.
+// the follower serves (rwp_main_only) or one the worker found it cannot
+// answer (rpc_main_need: a proof or an older block's state with r3's
+// roots, node/rpc_proof_full.tl); else answered into rj and 0.
 // rwp_req's head-only case (p 0): rwp_handoff's result when the head asks
 // for a WebSocket, else 0.
 fn rwp_head(fd: u64, n: u64, hlen: u64) -> u64 {
@@ -214,7 +216,14 @@ fn rwp_head(fd: u64, n: u64, hlen: u64) -> u64 {
     if rwp_role == 1 && rwp_main_only(p, pn) == 1 {
         return rwp_handoff(fd, n);
     }
+    rpc_main_need = 0;
     rpc_handle(p, pn);
+    if rwp_role == 1 && rpc_main_need == 1 {
+        // a proof or an older block's state with r3's roots (pf_ready):
+        // the follower answers it, the worker's answer is dropped
+        rpc_main_need = 0;
+        return rwp_handoff(fd, n);
+    }
     return 0;
 }
 

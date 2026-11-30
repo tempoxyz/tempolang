@@ -29,19 +29,27 @@
 //            the root is of the tables as they stand, as with mpt_mem, and
 //            no rewind needs r3's help. A wipe and re-create needs no
 //            r3_delacct: the destroy zeroed and marked every slot.
-//   tries    mpt_mem stays at r3's base. Every record r3 took since the
-//            tries were last brought up to date is listed (ST_A_MPEND /
-//            ST_S_MPEND marks, the catch-up lists); sr3_mm_cur, which the
-//            readers of the tries call right after a root
-//            (node/rpc_proof_full.tl's proofs, node/snap.tl's memory
-//            images), inserts them (as st_sync inserts the dirty ones), so the tries
-//            are the root's again, and checks their root against r3's
-//            (exit 76). Past SR3_PMAX records, or with the pool three
-//            quarters full, it rebuilds the tries from the tables
-//            (st_compact) and restarts forked workers over them. The
-//            pool is shared with the workers (sr3_share), so the catch-up
-//            stops them first; every write to the tries moves the pool's
-//            generation (sr3_pool_w), which their provider checks.
+//   tries    mpt_mem stays at r3's base (the workers' provider reads it
+//            there, shared). Every record r3 took since the tries were
+//            last brought up to date is listed (ST_A_MPEND / ST_S_MPEND
+//            marks, the catch-up lists); sr3_mm_cur, which a reader of
+//            the tries calls right after a root (node/snap.tl's memory
+//            images, which hold the pool; the memory cap's restart,
+//            sr3_cap; an inline engine's proofs), stops the workers,
+//            inserts them (as st_sync inserts the dirty ones) on this
+//            thread, so the tries are the root's again, checks their root
+//            against r3's (exit 76) and forks the workers again. Past
+//            SR3_PMAX records, or with the pool three quarters full, it
+//            rebuilds the tries from the tables (st_compact) instead.
+//            The pool is shared with the workers (sr3_share); every write
+//            to the tries moves the pool's generation (sr3_pool_w), which
+//            their provider checks.
+//            Proofs (eth_getProof, at the head and at an older block:
+//            node/rpc_proof_full.tl) do not read the tries: r3's workers
+//            answer them from their resident tries with nothing stopped
+//            (sr3_pf_*, below), and an older block's state calls (eth_call
+//            and the reads at a block) only need its root, which r3
+//            gives.
 //   rebase   a load (st_load_done, st_img_take) replaces the tables
 //            without marks: r3 stops, and a later root starts it again.
 //            An inline engine keeps its tries in this process and cannot
@@ -106,6 +114,7 @@ enum Sr3Site {
     Slot,                // its slots
     Close,               // sr3_root's close
     Stop,                // sr3_stop
+    Proof,               // sr3_pf_run's proof requests
 }
 
 var sr3_envpath: [u8; 32] = "/proc/self/environ";
@@ -1015,12 +1024,151 @@ fn sr3_mm_root() -> u64 {
     return 0;
 }
 
+// ---- proofs from r3's tries (node/rpc_proof_full.tl's eth_getProof) ----
+// With r3 running, the mpt_mem tries stay at r3's base, so a proof does not
+// read them (that took sr3_mm_cur: every worker stopped, the tries caught
+// up on this thread, the workers forked again cold). The workers answer it
+// from their resident tries (store/r3.tl r3_pf_*: a request record in
+// every ring after the latest close, the nodes on the key's path, revealed
+// from the provider where never revealed), and nothing stops. The
+// historical positioning (node/state_full.tl sfh_goto) streams the
+// restored records and roots them like any root, so a proof at an older
+// block is the same request at that close.
+//   sr3_pf_mode()          who answers: 0 the mpt_mem tries (r3 off or not
+//                          started: they are the state's; or an inline
+//                          engine: sr3_mm_cur catches them up, as before),
+//                          1 r3's workers (this process is r3's producer),
+//                          2 neither (a process forked after r3 started, a
+//                          read worker: the producer must answer)
+//   sr3_pf_begin()         a batch, the tables rooted first (a posted root
+//                          read, the dirty records streamed and closed)
+//   sr3_pf_add(st, a, k)   the account a (st 0) or its slot k (st 1): 0, or
+//                          1 when the batch is full
+//   sr3_pf_run()           posted and answered: 0 (1: not mode 1)
+//   sr3_pf_get(i, want, o) request i's nodes into o (r3_pf_get's layout),
+//                          its root node's hash checked against want (the
+//                          state root, or the account's storage root): 0, 1
+//                          when the answer is not that trie's (counted; the
+//                          caller falls back to the tries, sr3_mm_cur), 2
+//                          when it had no room (run again from it)
+//   sr3_pf_sroot(out32)    the storage root in the account leaf of the last
+//                          get (an account's): 1, or 0 when it is absent
+var sr3_pfo: [u8; 32];             // a request's hashed owner
+var sr3_pfk: [u8; 32];             // and key
+var sr3_n_pf: u64;                 // proofs answered from r3's tries
+var sr3_n_pfbad: u64;              // answers that were not the trie's
+var sr3_n_pfrun: u64;              // batches
+
+fn sr3_pf_mode() -> u64 {
+    if st_r3 == 0 {
+        return 0;
+    }
+    if sr3_up == 0 {
+        if sr3_here() == 1 {
+            return 0;
+        }
+        return 2;
+    }
+    if sr3_inl == 1 {
+        return 0;
+    }
+    if r3_isprod() == 1 {
+        return 1;
+    }
+    return 2;
+}
+
+fn sr3_pf_begin() -> u64 {
+    if st_root_ok != 1 || st_dan != 0 || st_dsn != 0 {
+        sr3_root();
+    }
+    return r3_pf_reset();
+}
+
+@span(addr20, 20, key32, 32) fn sr3_pf_add(st: u64, addr20: u64, key32: u64) -> u64 {
+    st_keccak256(addr20, 20, bufaddr(sr3_pfo));
+    let i = 0;
+    if st == 0 {
+        i = r3_pf_add(0, bufaddr(sr3_pfo), bufaddr(sr3_pfo));
+    } else {
+        st_keccak256(key32, 32, bufaddr(sr3_pfk));
+        i = r3_pf_add(1, bufaddr(sr3_pfo), bufaddr(sr3_pfk));
+    }
+    if i >= R3_PFQ {
+        return 1;
+    }
+    return 0;
+}
+
+fn sr3_pf_run() -> u64 {
+    if sr3_pf_mode() != 1 {
+        return 1;
+    }
+    let e = r3_pf_run(r3_prod(Sr3Site.Proof));
+    if e != 0 {
+        // no answers: the caller reads the tries (rpc_proof_full.tl
+        // pf_r3_off), whose catch-up stops the workers and reports e
+        sr3_n_pfbad = wadd(sr3_n_pfbad, 1);
+        return 1;
+    }
+    sr3_n_pfrun = wadd(sr3_n_pfrun, 1);
+    return 0;
+}
+
+@span(want32, 32, out, cap) fn sr3_pf_get(i: u64, want32: u64, out: u64, cap: u64) -> u64 {
+    let r = r3_pf_get(i, out, cap);
+    if r == 2 {
+        return 2;
+    }
+    if r != 0 || st_eq(bufaddr(r3_pf_rh), want32, 32) == 0 {
+        sr3_n_pfbad = wadd(sr3_n_pfbad, 1);
+        return 1;
+    }
+    sr3_n_pf = wadd(sr3_n_pf, 1);
+    return 0;
+}
+
+// The account leaf's fields: RLP [nonce, balance, storage root, code hash
+// (, cc)]: the third item's 32 bytes.
+@span(out32, 32) fn sr3_pf_sroot(out32: u64) -> u64 {
+    let vl = r3_pf_vl;
+    if vl < 70 || vl > 192 {
+        st_zero32(out32);
+        return 0;
+    }
+    let h = r3_pf_v[0];
+    let o = 1;
+    if h >= 0xf8 {
+        o = 1 + (h - 0xf7);
+    }
+    let k = 0;
+    while k < 2 && o < 192 fuel 2 {
+        let x = r3_pf_v[o];
+        if x < 0x80 {
+            o = o + 1;
+        } else if x <= 0xb7 {
+            o = o + 1 + (x - 0x80);
+        } else {
+            st_zero32(out32);
+            return 0;
+        }
+        k = k + 1;
+    }
+    if o > vl - 33 || o > 192 - 33 || r3_pf_v[o] != 0xa0 {
+        st_zero32(out32);
+        return 0;
+    }
+    rlp_copy_from(out32, 32, 0, bufaddr(r3_pf_v), 192, o + 1, 32);
+    return 1;
+}
+
 // Counters for the node's lines: 0 roots, 1 accounts, 2 deletes, 3 slots
 // streamed, 4 streaming us, 5 root wait us, 6 catch-ups, 7 rebuilds,
 // 8 starts, 9 1 while r3 runs, 10 mappings the last start left out of the
 // workers (sr3_fork_skip), 11 restarts for the memory cap (sr3_cap), 12
 // bytes copied into the shared pool (sr3_share), 13 roots posted and read
-// later (sr3_post).
+// later (sr3_post), 14 proofs answered from r3's tries (sr3_pf_get), 15
+// answers that were not the trie's (the caller fell back to the tries).
 @total fn sr3_stat(k: u64) -> u64 {
     if k == 0 { return sr3_n_roots; }
     if k == 1 { return sr3_n_acct; }
@@ -1036,5 +1184,7 @@ fn sr3_mm_root() -> u64 {
     if k == 11 { return sr3_n_cap; }
     if k == 12 { return sr3_n_share; }
     if k == 13 { return sr3_n_post; }
+    if k == 14 { return sr3_n_pf; }
+    if k == 15 { return sr3_n_pfbad; }
     return 0;
 }
