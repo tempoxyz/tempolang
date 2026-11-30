@@ -10726,7 +10726,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | xe_pool's control page (xe/xe_pool.tl) | mc_xh | no lost wake (the wakers' fences carry it; the waiter's is redundant), one writer, step payload race-free, a dead worker halts L | bugrev/xh_wake_nofence, xh_mark_nofence; found and fixed: L waited forever on a worker that died |
 | xe_par's sharded block (xe/xe_par.tl over xe_pool and xe_kern's seen table) | mc_xy | data-race freedom under the barriers' happens-before; the block's result (return, result cells, digest, state, seen cells) the same in every schedule; equal to xe_ser_block's (seen compared logically) or the flag with the state unchanged | bugrev/xy_def1_early (race), xy_insert_first (differs from serial); tests/xe_par's 3 mutants |
 | xe_topo's shard pool, start gate, stop and supervisor (xe/xe_topo.tl) | mc_xtopo | xn_wait1/xn_post's Dekker pair loses no wake, every role dying handled, one writer | bugrev/xn_post_fence |
-| xe_stage's waits, close and seal posts (xe/xe_stage.tl, no caller yet) | mc_xstage | no lost wake, no slot reused early; the close and seal posts (SEAL 1) race-free beside the stages, one writer | xsg_done without its wake; found and fixed: xsg_wait_done's sleep on a stale read of the word, xsg_wait_free's on a word no stage wakes, a slot reused after a drop |
+| xe_stage's waits, close and seal posts (xe/xe_stage.tl, no caller yet) | mc_xstage | no lost wake, no slot reused early; the close and seal posts (SEAL 1) race-free beside the stages, one writer, a dead stage process halts L | xsg_done without its wake; found and fixed: xsg_wait_done's sleep on a stale read of the word, xsg_wait_free's on a word no stage wakes, a slot reused after a drop, xsg_wait_done's wait for good on a stage that died |
 | xe_seal's root helper (xe/xe_seal.tl) | mc_xseal | no lost wake, the answer ordered after the root, a dead helper survived | bugrev/xsl_answer_early |
 | TL_XE=4's sealer Z: L's posts (HOT, early or late FIN, a refused proposal) and waits, Z's loop and its answer (xe/xe_x4.tl; the receipts' bytes and trie are stubs) | mc_x4 | no lost wake with timeouts off, payload and answer race-free, one writer per word, the root and bloom L takes those of its own inputs, a dead Z halts L (through its timeouts) | 5 planted: either wake removed, the answer before the serve, the sequence number before the op word (a wrong root), x4_hot's wait for the last answer removed (a race) |
 | r3's rings, close session (p1, barrier, p2, p3), root handoff, warm-up, stop and write-set ranges (WSR, MODE 4) (store/r3.tl) | mc_r3 | roots equal the inline engine's in every schedule, records and exports race-free, one producer; a WSR's mark published once its entries are applied | bugrev/r3_fork_mc (r3fork); 8 planted orders (2 on the WSR: the head before the record, no mark); fixed, with timeouts off: a full ring's wait, which only the worker's 1 ms nap timeout ended (r3_ring_nap), r3_stop's C_GONE wait (r3_stop_gone), r3_wait_all's and r3_wait_p3's re-read (r3_bar_wake, r3_p3_wake), r3_warm_wait's missing waker (r3_warm_wake) |
@@ -10770,7 +10770,11 @@ drop was at or past its epoch, so a drop of epoch 2 back to 1 let
 epoch 3 take epoch 1's slot before every stage read it; it frees one
 early only for an epoch the drop abandoned. xe_pool's leader waited
 forever on a worker that died; after each nap of its gather it polls
-that worker with wait4 and halts (XH_HALT) on its exit (xh_alive). The
+that worker with wait4 and halts (XH_HALT) on its exit (xh_alive).
+xsg_wait_done had no such poll, so a stage process that died left L (and
+any stage waiting on it) waiting for good; after each nap it polls the
+stage processes (xsg_alive, as xsg_wait_free does) and halts L
+(XSG_HALT). The
 fv reader's and the block-store writer's stop woke their word without
 changing it, so a sleeper that read the flag 0 slept out its timeout,
 2 ms and 1 ms; every post, put and stop changes the sleeper's futex
