@@ -1582,6 +1582,13 @@ world node_host {
     rv_dv_alloc();
     pr_fee_buf();
     sc_tab_buf();
+    // the DKG check's constants (node/dkg.tl; the BLS code it needs is
+    // built by main's cwv_init in every run), the SHA-NI probe exec_init's
+    // pc_jit_init runs in every run (crypto/x86_jit.tl), and the devp2p
+    // slots' buffers, mapped untouched (net/dpeers.tl)
+    dkg_init();
+    xjn_have();
+    dw_bufs();
     return 0;
 }
 
