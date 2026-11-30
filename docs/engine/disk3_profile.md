@@ -657,3 +657,47 @@ the seen slot's read through d3rs_try 14.4, af_sender 4.9, af_facts 2.3), ~1.9 u
   quarters. The hold's threshold and hysteresis were tuned with admission at ~20 us/tx; the next
   step is to retune them (or hold on the ready count, TL_RPC_HOLD_READY) with the fast path on,
   then rerun this A/B.
+
+**Rebased on 442d389c, hold retuned, AWS (W4, 2026-11-30).** The wip commit a6001a61 (the T14
+fast path over 442d389c) against 442d389c itself. Bench box (m4-metal-large FRA2 at 4.15 GHz,
+same setup, rotated N=3; hold time, pending subpool and block fill from each run's node log):
+
+| offered | arm | included tx/s | mempool us/tx | node us/tx | RPC hold, % of the load | pending mean |
+|---|---|---|---|---|---|---|
+| 150k | new | 39,729, 41,168, 39,854 (mean 40,250) | 8.5, 8.5, 9.0 | 78.7, 79.7, 80.9 | 69, 66, 69 | 48.9k-52.1k |
+| 150k | base | 40,801, 38,782, 40,415 (mean 40,000) | 19.3, 19.6, 19.6 | 87.6, 88.8, 88.4 | 34, 37, 36 | 43.8k-45.8k |
+| 50k | new | 40,618, 38,258, 38,639 (mean 39,171) | 16.0, 16.0, 15.9 | 88.0, 87.8, 84.8 | 14, 18, 18 | 37.3k-39.1k |
+| 50k | base | 40,130, 38,831, 38,551 (mean 39,171) | 21.4, 20.2, 21.0 | 92.6, 89.6, 92.7 | 13, 15, 16 | 37.0k-39.6k |
+
+Orders: 150k new base base new new base, 50k base new new base base new. On this base the
+fast path is neutral at both loads (adjacent 150k pairs -2.6%, +6.2%, -1.4%): the hold still
+engages about twice as long with it, but the pool stays at the hold either way, blocks fill
+the same (12.5k-13.6k a block, 299-314 ms apart) and the earlier -3.5% does not reproduce.
+Holds tried with the fast path on, one 150k run each against new 39,206 / base 39,447:
+TL_RPC_HOLD_READY=24000 32,004 (the pending subpool falls to 27k and blocks shrink);
+TL_RPC_HOLD_READY=36000 33,003 (the pool reaches its 64,512-entry cap and refuses);
+TL_RPC_HOLD=90000 with TL_POOL_PENDING_MB=128 36,998 (the same cap, 126k offered, mostly
+refused). The lone node's 58,000 stays.
+
+AWS (scripts/netbench/aws.sh's workflow, 4 x c6id.8xlarge, T14, tip20, txgen --max-pending 0
+--signing-workers 16, tps 50,000, networked hold 48,000 in both arms; the off arm is the same
+commit with TL_ADM_FAST=0 as the harness default, wip/w4-af-aws-off 6488f739), both orders,
+runs 46326024383 (off first) and 46326064778 (on first):
+
+| run | arm | included tx/s | sent, all accepted | inclusion p50 / p99 | RPC p99 | interval p50 | held s (v0-v3) |
+|---|---|---|---|---|---|---|---|
+| off first | off | 27,370 | 27,642/s | 1.21 / 3.34 s | 92 ms | 355 ms | 0, 0, 1.1, 0.7 |
+| off first | on | 27,327 (-0.2%) | 27,486/s | 0.92 / 2.66 s | 81 ms | 336 ms | 1.4, 2.2, 3.4, 3.2 |
+| on first | on | 27,883 | 28,476/s | 1.45 / 3.15 s | 309 ms | 443 ms | 3.9, 6.4, 7.3, 7.0 |
+| on first | off | 28,158 (+1.0% for off) | 28,900/s | 1.70 / 4.05 s | 341 ms | 467 ms | 1.1, 2.3, 3.9, 2.5 |
+
+Included tx/s does not move (the later phase wins either way); inclusion latency falls 15-24%
+at p50 and 20-22% at p99 with the fast path. Each validator accepted 7.3-7.9k RPC sends a
+second (659-711k a phase, none refused) and the hold held for at most 7 s of a phase, so the
+RPC is not where it stops. The mempool process is busy the whole phase in both arms (CPU 103-
+132 s, admission 67-76 s a phase): the fast path admits a new transaction in 49.6-50.6 us
+against 64.9-67.1 us, but with intake no longer behind, fewer peers' copies arrive after their
+block (committed copies dropped before admission 179-314k against 611-739k a validator), so it
+admits 1.48-1.55M peers' transactions a phase against 1.02-1.05M, and the time it saved goes
+there. Admission's rate is not the networked cap at this offered load; the fast path stays on
+wip/w4-admfast.
