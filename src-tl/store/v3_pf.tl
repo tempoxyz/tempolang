@@ -24,7 +24,9 @@
 // into a per-process direct-mapped cache of the last 8,192 verified pages
 // (v2_pget); the ring reads buffered too (IORING_OP_READ), so a batch also
 // warms the OS page cache. v3p_warm 1 puts the pages it read into v2's
-// cache as v2_pget would.
+// cache as v2_pget would; hits and fills go through v2.tl's v2_pc_hit and
+// v2_pc_fill (a hit needs the page id's reuse stamp unchanged since its
+// fill), the one rule v2_pget follows too.
 //
 // store/v3_r3p.tl (r3's provider) shares the prefix and links into the same
 // builds: this file's v3p_nk, v3p_slotk, v3p_rdpages, v3p_pfstat and
@@ -422,11 +424,8 @@ fn v3p_rdpages() -> u64 {
         let p = v3p_ppp(j);
         let pid = pf_r64(p, V3P_PE, 0);
         let st = V3P_PG_IO;
-        if v3p_nopc == 0 && v2_pc != 0 {
-            let s = pid & (V2_PCN - 1);
-            if v2_pc_tag(s) == ((pid << 32) | pf_r64(p, V3P_PE, 8)) && pf_r8(v2_pcp(s), 4096, 0) == pf_r64(p, V3P_PE, 16) {
-                st = V3P_PG_PC;
-            }
+        if v3p_nopc == 0 && v2_pc_hit(pid, pf_r64(p, V3P_PE, 8), pf_r64(p, V3P_PE, 16)) != V2_NONE {
+            st = V3P_PG_PC;
         }
         pf_w64(p, V3P_PE, 32, st);
         if st == V3P_PG_IO {
@@ -473,10 +472,8 @@ fn v3p_rdpages() -> u64 {
             v3p_bad = wadd(v3p_bad, 1);
             v2_corrupt(2);
         } else {
-            if st3 == V3P_PG_IO && v3p_warm == 1 && v2_pc != 0 {
-                let s3 = pid3 & (V2_PCN - 1);
-                rlp_copy_from(v2_pcp(s3), 4096, 0, pg, 4096, 0, 4096);
-                v2_pc_set(s3, (pid3 << 32) | cs3);
+            if st3 == V3P_PG_IO && v3p_warm == 1 {
+                v2_pc_fill(pid3, cs3, pg);
             }
             if st3 == V3P_PG_PC {
                 pf_w64(p3, V3P_PE, 32, V3P_PG_OK + 16);
