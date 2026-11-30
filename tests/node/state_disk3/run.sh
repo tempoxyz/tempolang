@@ -432,6 +432,8 @@ xrest_runs() {
 # it (idle-own: banks published, none skipped; idle: counted only), busy
 # alike too, and canary 3 (the mempool process installs banks all the
 # same) caught by its miss check (exit) or a differing run.
+# TL_V3_RT_POP=2 populates the account and slot slabs to their budgets at
+# the open: alike, and the L line's pop_mib= past TL_V3_RT_POP=1's.
 ltv() { grep '^state_disk3 L: ' "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
 sxv() { grep '^v2sx ' "$1" | tail -1 | tr ' ' '
 ' | sed -n "s/^$2=//p"; }
@@ -467,6 +469,20 @@ for c in 0 1 2 off idle idle-own own own3; do
   own3) if [ "$rx" != 0 ] || [ "$same" = 0 ]; then ok "shared index canary 3 caught: exit $rx alike $same"; else bad "shared index canary 3 not caught: $t"; fi ;;
   esac
 done
+# TL_V3_RT_POP=2 at a 512 MiB budget: the account and slot slabs present
+# to their budgets at the open (pop_mib= on the L line well past the
+# windows TL_V3_RT_POP=1 keeps), the runs alike
+pm=""
+for pp in 1 2; do
+  cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+  rx=0
+  env TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_V3_RT_MIB=512 TL_V3_RT_POP=$pp TL_D3_MEM=8 "$W/s3" "$STEPS" 1 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+  same=0; diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null && same=1
+  pm="$pm $rx/$same/$(ltv "$W/x.out" pop_mib)"
+done
+set -- $pm
+p1=$(echo "$1" | cut -d/ -f3); p2=$(echo "$2" | cut -d/ -f3)
+if [ "$1" = "0/1/$p1" ] && [ "$2" = "0/1/$p2" ] && [ "$p2" -ge $((p1 + 300)) ] 2> /dev/null; then ok "record table populated to its budget: pop_mib $p1 -> $p2, alike"; else bad "record table populated to its budget: exit/alike/pop_mib$pm"; fi
 }
 if [ -n "${SX_ONLY:-}" ]; then
   sx_runs

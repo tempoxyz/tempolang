@@ -405,6 +405,7 @@ var v3t_popfb: u64;                 // populates done by touching (no MADV_POPUL
 // storage mark under each slot (before 2026-11-30); default 1, one walk
 var v3t_cnofuse: u64;
 var v3t_nopop: u64;                 // tests: 1 populates nothing (the faults as before)
+var v3t_popall: u64;                // 1: v3t_init populates the account and slot slabs to their budgets
 
 // Bytes [from, to) of region p (n bytes) present, page-rounded and
 // clipped to the region: 0, or 1 when nothing was asked.
@@ -573,7 +574,39 @@ fn v3t_pop_init() -> u64 {
     v3t_populate(mpt_sl(v3t_ast, V3T_STB, 0, V3T_STB), V3T_STB, 0, V3T_STB);
     v3t_populate(mpt_sl(v3t_sst, V3T_STB, 0, V3T_STB), V3T_STB, 0, V3T_STB);
     v3t_populate(mpt_sl(v3t_jslab, V3T_JSLAB, 0, V3T_JSLAB), V3T_JSLAB, 0, V3T_JPOP);
+    if v3t_popall == 1 && v3t_aslab != 0 && v3t_sslab != 0 {
+        v3t_pop_a = v3t_pop_budget(mpt_sl(v3t_aslab, V3T_ASLAB, 0, V3T_ASLAB), V3T_ASLAB, wmul(v3t_abud, V3T_AE), v3t_pop_a);
+        v3t_pop_s = v3t_pop_budget(mpt_sl(v3t_sslab, V3T_SSLAB, 0, V3T_SSLAB), V3T_SSLAB, wmul(v3t_sbud, V3T_SE), v3t_pop_s);
+    }
     return v3t_ahead();
+}
+
+// One slab's first want bytes (clipped to it) present now: the bytes
+// v3t_ahead may count as present, have when they were not all made
+// present here (no MADV_POPULATE_WRITE: the touch loop's pages are capped
+// at V3T_PGMAX, so v3t_ahead tops the rest up as before).
+@span(p, n) fn v3t_pop_budget(p: u64, n: u64, want: u64, have: u64) -> u64 {
+    let to = want;
+    if to > n {
+        to = n;
+    }
+    if to <= have {
+        return have;
+    }
+    let fb = v3t_popfb;
+    if v3t_populate(p, n, 0, to) != 0 || v3t_popfb != fb {
+        return have;
+    }
+    return to;
+}
+
+// TL_V3_RT_POP=2 (the node, before v3t_init): the account and slot slabs
+// populated to their budgets at the open (within the budget the table is
+// evicted back to), so the windows v3t_ahead keeps ahead are not paid
+// between blocks until the table outgrows its budget.
+fn v3t_set_popall() -> u64 {
+    v3t_popall = 1;
+    return 0;
 }
 
 // Slab bytes kept present ahead of each slab's allocation: slots (the
@@ -3522,6 +3555,9 @@ fn v3t_rd_lag_need(ev: u64, slot: u64) -> u64 {
     }
     if i == 13 {
         return v3t_shw;
+    }
+    if i == 14 {
+        return v3t_npop;
     }
     return v3t_nwipe;
 }

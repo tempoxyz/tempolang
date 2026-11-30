@@ -86,7 +86,11 @@ V2 datadir tool imports for disk3 too.
   MADV_POPULATE_WRITE (Linux 5.14; on an older kernel one word per page is written with its own value),
   and `v3t_ahead` keeps each slab a window ahead of its high-water mark present (64 MiB of slot entries,
   16 MiB of accounts and of each version slab; topped up when less than half a window is left), at
-  `v3t_init` and between blocks (`d3_idle`). TL_V3_RT_POP=0 turns it off (A/B). Hand smoke
+  `v3t_init` and between blocks (`d3_idle`). TL_V3_RT_POP=0 turns it off (A/B). TL_V3_RT_POP=2 (default 1,
+  until a box A/B) also populates the account and slot slabs to their budgets at the open, `v3t_pop_budget`
+  (at the default budget most of the 10 GiB: the bytes the table is evicted back to anyway), so the
+  windows are not topped up between blocks, on L, until the table outgrows its budget; the L line's
+  pop_mib= counts the MiB populated so far. Hand smoke
   (tests/node/state_disk3/nonce_bench.sh, 100k-hash ring, 40 blocks of 2,000 marks, default budget, N=3
   interleaved): the validator's minor faults during the marks 3,973 per block -> 2, execution 22.1-31.0
   -> 16.1-16.2 µs per mark (the marks read seen[new] from the store here: no side table).
@@ -1010,12 +1014,13 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   entries and its budget, the stager ring's bytes not taken yet, and given back so far, the entries the
   latest eviction pass walked past pinned (v3t_stat 12 and 13) and the idle passes skipped (14). Then "state_disk3 L: commits= pre_us=
   build_us= reclaim_us= c1_us= hf_us= x_us= commit_us= views= view_us= sxi= sxf= sxb= ld0_us= ldm_us= ldi_us=
-  sxpub= sxskip= hfb= hfk= hfr= minflt= majflt=": the validator's us so far in `d3x_pre`, `d3x_build`, `d3x_reclaim`,
+  sxpub= sxskip= hfb= hfk= hfr= minflt= majflt= pop_mib=": the validator's us so far in `d3x_pre`, `d3x_build`, `d3x_reclaim`,
   `d3s_commit1`, `d3hf_step` and `d3_commit_to` (its idle included), its view advances and their us,
   the shared index's installs, loads without a bank and banks refused, `v2_rd_load`'s us in its reset,
   meta chain and indexes, the banks published and generations skipped, and the feeder's buffers adopted,
   indices skipped as resident and entries inserted, and the validator process's minor and major page
-  faults so far (/proc/<pid>/stat fields 10 and 12, `d3x_pfld`): divided by a load's included
+  faults so far (/proc/<pid>/stat fields 10 and 12, `d3x_pfld`) and the record table's MiB populated
+  (`v3t_populate`): divided by a load's included
   transactions, each stage's us/tx on L, and over commits= its faults a block.
 - **Timings** (A0 of docs/EXEC_ENGINE.md idea 6; no behaviour change but the one below). The stager watches
   each merge child it forks (`d3x_mwatch`, each turn of its loop and before each entry: /proc/<pid>/stat for its
