@@ -92,6 +92,13 @@ fn dz96(a: u64, b: u64) -> u64 {
     return (b - a) % 96 != 0;
 }
 
+fn dz96i(i: u64) -> u64 {
+    if i >= 1000 {
+        return 0;
+    }
+    return (i * 96) % 96 == 0;
+}
+
 @trusted("test: drives the rest") fn main() -> u64 {
     let n = argc();
     let s = 0;
@@ -111,6 +118,7 @@ fn dz96(a: u64, b: u64) -> u64 {
     s = wadd(s, c2(n, n));
     s = wadd(s, pf(n));
     s = wadd(s, dz96(n, 5));
+    s = wadd(s, dz96i(n));
     return s;
 }
 @legacy;
