@@ -213,6 +213,20 @@ invariant skipped_u8: skipped <= 255;
 invariant entry_u64[k: u64]: active_indices[k] <= 18446744073709551615;
 invariant active_idx_u64[k: u64]: v_active_idx[k] <= 18446744073709551615;
 invariant active_count_u32: active_count <= 4294967295;
+
+// Ledger properties (docs/PROPERTIES.md) on the program the node's module
+// is generated from. validator_config_v2.tl's active_slots (sum(v_live) ==
+// active_count) has no counterpart here (no live flag per record: the
+// active list is active_indices, and add_validator's push and
+// migrate_validator's record write are host steps), so what is stated is
+// what the generated ops keep: the record count never shrinks, the active
+// count never grows and stays within the record count, an initialized
+// config stays initialized, and a registered public key stays registered.
+invariant count_mono: old(validator_count) <= validator_count;
+invariant active_down: active_count <= old(active_count);
+invariant active_bound: active_count <= validator_count;
+invariant init_once: is_init >= 1 when old(is_init) >= 1;
+invariant pubkey_once[k: bytes32]: pubkey_to_index[k] >= 1 when old(pubkey_to_index[k]) >= 1;
 // active_idx keyed by 1-based record index (node slot .. base 1): the
 // record whose index the active list holds, written by field writes alone
 state v_active_at: map[u64] u256;
