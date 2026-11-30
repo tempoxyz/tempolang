@@ -239,6 +239,7 @@ var x3_l_fus: u64;                 // us: fill (the records' completion and the 
 var x3_l_kus: u64;
 var x3_l_eus: u64;
 var x3_l_rus: u64;                 // us: emit's receipts (in x3_l_eus)
+var x3_rtw: u64;                   // bit 0: xe_rt holds a tail x3_tail encoded, bit 1: xe_rt2 (xsl_htail's warm path)
 var x3_l_xus: u64;                 // us: the execution's rest (x3_done): exe less fill, kernel, emit and roots
 var x3_l_rfus: u64;                // us: the ring and seen fills (x3_ring_need) and drops (x3_drop) of this proposal
 var x3_l_rfn: u64;                 // the node reads they made (ring slots, seen entries)
@@ -2647,11 +2648,13 @@ fn x3_put_nonce(h: u64) -> u64 {
     return 0;
 }
 
-// Hot transaction i's receipt tail (xe_nb.tl xe_take's layouts: in xe_rt
-// the bloom, Transfer(from, to, amount) by the token, Transfer(payer, fee
-// manager, fee) by the fee token; transferWithMemo's in xe_rt2 with
-// TransferWithMemo(from, to, memo; amount) by the token between them, its
-// memo the 32 bytes at the calldata's offset + 68 of the raw bytes) and
+// Hot transaction i's receipt tail in xe_rt (transferWithMemo's in
+// xe_rt2), from xe_seal.tl's hot receipt encoder (xsl_htail, the bytes the
+// TL_XE=4 sealer's x4_zhot and xsl_block's receipts have): the bloom, its
+// fixed bits xe_bltp's copy, then Transfer(from, to, amount) by the token,
+// TransferWithMemo(from, to, amount, memo) by the token for
+// transferWithMemo (its memo the 32 bytes at the calldata's offset + 68 of
+// the raw bytes), Transfer(payer, fee manager, fee) by the fee token; and
 // exec's outputs (if_success, if_gas_used, if_logs) for the RPC's kept
 // receipt. The tail's address: an 8-byte length, then the bytes.
 @pre(i < PR_MAXTX) fn x3_tail(i: u64) -> u64 {
@@ -2667,11 +2670,10 @@ fn x3_put_nonce(h: u64) -> u64 {
         rt_fatal(98);
         return 0;
     }
-    let sr = xi_rec(si);
-    let tr = xi_rec(ti);
-    let fr = xi_rec(fm);
-    let kr = xi_trec(tok);
-    let fk = xi_trec(ftk);
+    let ms = load64(xi_rec(si) + XA_BLOOM);
+    let mr = load64(xi_rec(ti) + XA_BLOOM);
+    let ta = mem_sl(xi_trec(tok), XT_REC, 12, 20);
+    let fa = mem_sl(xi_trec(ftk), XT_REC, 12, 20);
     let fee = xe_res_fee(xe_mm(), r, cw);
     let fl = xr_flags(r);
     if ((fl >> XR_K_SHIFT) & 15) == XR_K_MEMO {
@@ -2685,27 +2687,13 @@ fn x3_put_nonce(h: u64) -> u64 {
         let md = x3_s(X3_SK2);
         keccak256(memo, 32, md);
         let b2 = xe_rt2m();
-        let bl2 = b2 + 11;
-        rlp_copy_s(bl2, xe_bltp(tok, ftk, 1, fm), 256);
-        hd_bl_bits(bl2, load64(sr + XA_BLOOM));
-        hd_bl_bits(bl2, load64(tr + XA_BLOOM));
-        hd_bl_bits(bl2, xe_bl3(md));
-        let p2 = b2 + 270;
-        xe_cp20(p2 + 3, kr + 12);
-        xe_cp32(p2 + 59, sr);
-        xe_cp32(p2 + 92, tr);
-        xe_put128(p2 + 125, load64(r + XR_AMT), load64(r + XR_AMT + 8));
-        let m2 = b2 + 427;
-        xe_cp20(m2 + 3, kr + 12);
-        xe_cp32(m2 + 59, sr);
-        xe_cp32(m2 + 92, tr);
-        xe_cp32(m2 + 125, memo);
-        xe_put128(m2 + 158, load64(r + XR_AMT), load64(r + XR_AMT + 8));
-        let q2 = b2 + 617;
-        xe_cp20(q2 + 3, fk + 12);
-        xe_cp32(q2 + 59, sr);
-        xe_cp32(q2 + 92, fr);
-        xe_put128(q2 + 125, fee, 0);
+        let q2 = mem_sl(b2, XE_RT2, 8, XE_RT2 - 8);
+        rlp_copy_s(mem_sl(q2, XE_RT2 - 8, 3, 256), xe_bltp(tok, ftk, 1, fm), 256);
+        if xsl_htail(q2, XE_RT2 - 8, XSL_H_OK | XSL_H_MEMO | XSL_H_FEE, (x3_rtw >> 1) & 1, ms, mr, xe_bl3(md), r, ta, memo, fa, fee) == 0 {
+            rt_fatal(98);
+            return 0;
+        }
+        x3_rtw = x3_rtw | 2;
         if_success = 1;
         if_gas_used = cw >> 8;
         if_logs = b2 + 267;
@@ -2713,20 +2701,13 @@ fn x3_put_nonce(h: u64) -> u64 {
         return b2;
     }
     let b = xe_rtm();
-    let bl = b + 11;
-    rlp_copy_s(bl, xe_bltp(tok, ftk, 0, fm), 256);
-    hd_bl_bits(bl, load64(sr + XA_BLOOM));
-    hd_bl_bits(bl, load64(tr + XA_BLOOM));
-    let p = b + 270;
-    xe_cp20(p + 3, kr + 12);
-    xe_cp32(p + 59, sr);
-    xe_cp32(p + 92, tr);
-    xe_put128(p + 125, load64(r + XR_AMT), load64(r + XR_AMT + 8));
-    let q = b + 427;
-    xe_cp20(q + 3, fk + 12);
-    xe_cp32(q + 59, sr);
-    xe_cp32(q + 92, fr);
-    xe_put128(q + 125, fee, 0);
+    let q = mem_sl(b, XE_RT, 8, XE_RT - 8);
+    rlp_copy_s(mem_sl(q, XE_RT - 8, 3, 256), xe_bltp(tok, ftk, 0, fm), 256);
+    if xsl_htail(q, XE_RT - 8, XSL_H_OK | XSL_H_FEE, x3_rtw & 1, ms, mr, 0, r, ta, x3_s(X3_SK2), fa, fee) == 0 {
+        rt_fatal(98);
+        return 0;
+    }
+    x3_rtw = x3_rtw | 1;
     if_success = 1;
     if_gas_used = cw >> 8;
     if_logs = b + 267;
@@ -2802,6 +2783,9 @@ fn x3_put_nonce(h: u64) -> u64 {
         x3_l_eus = wadd(x3_l_eus, wsub(t3, t0));
         x3_l_rus = wadd(x3_l_rus, wsub(t3, t1));
         return h;
+    }
+    if xsl_ready == 0 {
+        xsl_init();                  // x3_tail's encoder's constants (xe_seal.tl)
     }
     let bl = imp_bloom_m();
     let b = xe_rtm();

@@ -860,7 +860,7 @@ fn xpp_txroot() -> u64 {
         return 0;
     }
     if xsl_ready == 0 {
-        xsl_init(bufaddr(xpp_zero));     // the fee token only feeds xsl_block's receipts
+        xsl_init();
     }
     let k = 0;
     while k < n fuel PR_MAXTX {
