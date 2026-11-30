@@ -489,6 +489,37 @@ fn x3_init() -> u64 {
     let s = x3_sbm();
     hd_zero(s, X3_SB);
     hd_u64_32(mem_sl(s, X3_SB, X3_SKP, 32), HD_RING_PTR);
+    x3_prefault();
+    return 0;
+}
+
+// The tables x3 writes by ring slot (x3_rsl, x3_hdl) and the held-slot
+// list (x3_hold) faulted in at x3_init, before the first proposal's
+// segment: their writes follow the ring pointer, one new page every 512
+// (x3_rsl), 256 (x3_hdl) and 1,024 (x3_hold) transactions until it has gone
+// round all XE_RN slots (about 100 blocks of 30,000), after which every page
+// of them is written anyway. They are mapped shared (nd_mmap_shared), so no
+// process forked later (r3's workers start at the first root in a block,
+// after this) makes these pages copy-on-write: this process keeps writing
+// them without a fault, and no child holds a copy.
+var x3_pfd: u64;                   // 1 once x3_prefault ran
+@once fn x3_prefault() -> u64 {
+    if x3_pfd != 0 {
+        return 0;
+    }
+    x3_pfd = 1;
+    if x3_rsm_p == 0 {
+        x3_rsm_p = nd_mmap_shared(X3_RSB);
+    }
+    if x3_hdm_p == 0 {
+        x3_hdm_p = nd_mmap_shared(X3_HDB);
+    }
+    if x3_hlm_p == 0 {
+        x3_hlm_p = nd_mmap_shared(X3_HLB);
+    }
+    xo_populate(x3_rsm(), X3_RSB);
+    xo_populate(x3_hdm(), X3_HDB);
+    xo_populate(x3_hlm(), X3_HLB);
     return 0;
 }
 
