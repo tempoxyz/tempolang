@@ -32,6 +32,11 @@
 #  5. older-block proofs: after 2, eth_getProof at every height 0..9 from
 #     the tl validator (its history filed by ovl_commit) equals the
 #     follower's over the same blocks (filed by state_commit), all results.
+#     The same with the validator on r3's roots (FULL_R3=1 build,
+#     TL_FULL_R3=1): its proofs come from r3's workers (store/state_r3.tl
+#     sr3_pf_*; every one: r3_proofs=180 r3_proofs_bad=0 in its summary,
+#     40 accounts and 140 slots; the older blocks through the history's
+#     restored records rooted by r3) and must equal the follower's too.
 #  6. own blocks' hashes kept at the seal (node/pr_hx.tl): in mode o every
 #     finalization takes its transactions out of the pool by the hashes
 #     pr_seal kept (hx_keep=9 hx_hit=9), and with TL_FIN_HX=0 (none kept,
@@ -46,6 +51,7 @@ TLC=$1
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 sh scripts/node-witness/build-valrpc.sh "$TLC" "$OUT/vr"
+FULL_R3=1 sh scripts/node-witness/build-valrpc.sh "$TLC" "$OUT/vr3"
 STATE_FILES=full sh scripts/node-follow/build.sh "$TLC" "$OUT/nf" > /dev/null
 fail=0
 check() { if [ "$2" = ok ]; then echo "$1: ok"; else echo "$1: FAIL $3"; fail=1; fi; }
@@ -128,6 +134,12 @@ np=$(grep -c '"result"' "$OUT/pv.tl" || true)
 echo "older-block proofs: $np results of 40, follower's $(grep -c '"result"' "$OUT/pf.tl" || true)"
 if [ "$np" = 40 ] && cmp -s "$OUT/pv.tl" "$OUT/pf.tl"; then r=ok; else r=bad; fi
 check "eth_getProof at every height: the validator's history equals the follower's" $r ""
+TL_FULL_R3=1 "$OUT/vr3" o < "$OUT/po.in" > "$OUT/pv3.log" 2>&1 || true
+grep '^rpc ' "$OUT/pv3.log" | grep '"id":5[0-9][0-9],' > "$OUT/pv3.tl" || true
+P3=$(grep '^valrpc ' "$OUT/pv3.log" | grep -o ' r3_proofs=[0-9]* r3_proofs_bad=[0-9]*' || true)
+echo "older-block proofs from r3's workers: $(grep -c '"result"' "$OUT/pv3.tl" || true) results of 40,$P3"
+if [ "$P3" = " r3_proofs=180 r3_proofs_bad=0" ] && cmp -s "$OUT/pv3.tl" "$OUT/pf.tl"; then r=ok; else r=bad; fi
+check "eth_getProof at every height from r3's workers equals the follower's" $r ""
 # 6
 TL_FIN_HX=0 "$OUT/vr" o < "$OUT/pool.in" > "$OUT/o0.log"
 TL_FIN_HX=2 "$OUT/vr" o < "$OUT/pool.in" > "$OUT/o2.log"

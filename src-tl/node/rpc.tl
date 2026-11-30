@@ -1596,6 +1596,11 @@ fn rh_nf() -> u64 {
 // each request (rh_home). Anything the history does not reach answers
 // "historical state unavailable", as before.
 var rh_on: u64;
+// 1 once a request needs the process that roots the state: a read worker
+// forked off r3's producer cannot position or prove its copy
+// (node/rpc_proof_full.tl pf_ready sets it), so node/rpc_workers.tl's
+// rwp_req hands the request to that process instead of answering it.
+var rpc_main_need: u64;
 var rh_env: [u8; 256];          // the head's env, put back by rh_home
 var rh_hf: u64;
 var rpc_n_hist: u64;            // requests answered at an older block (stats)

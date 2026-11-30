@@ -1501,6 +1501,294 @@ var d_mask: u64;           // argument 9: the operations allowed (bits, below; 0
     return 0;
 }
 
+// ---- proofs (PF 1: store/r3.tl r3_pf_*) ----
+// After each root, a batch of proofs: accounts (existing, deleted, a key
+// one nibble off an existing one, a random key) and slots of a few
+// existing accounts (live, deleted, near misses, random), each against
+// mpt_mem's nodes on the same key's path in the model's trie from scratch
+// (as node/rpc_proof_full.tl's pf_walk reads them), byte for byte, with
+// the root node's hash and the leaf's value.
+var d_pf: u64;             // PF
+var d_pfn: u64;            // proofs checked
+var d_pfbad: u64;          // proofs that differ
+var d_pf1: u64;            // storage tries of one leaf proven
+var d_pfm: u64;            // proofs whose answer had no room (asked again)
+var d_pfr: [u8; 65536];    // r3's answer
+var d_pfw: [u8; 65536];    // mpt_mem's walk
+var d_pfk: [u8; 8192];     // the batch's keys
+var d_pfa: [u64; 256];     // each one's account (DNONE: no account)
+var d_pfs: [u64; 256];     // its trie: 0 accounts, 1 the account's storage
+@range(256) var d_pfq: u64;
+var d_pfz: [u8; 32];
+
+// mpt_mem's nodes on key32's path in the trie at node n into d_pfw, laid
+// out as r3_pf_get's (the count, then each node's length and bytes).
+@span(key32, 32) fn d_pf_walk(n: u64, key32: u64) -> u64 {
+    d_nibs(key32);
+    let o = 8;
+    let cnt = 0;
+    let d = 0;
+    let it = 0;
+    while n != 0 && it < 130 fuel 130 {
+        it = it + 1;
+        if mm_bound(n) > 4096 {
+            return pf_halt(75);
+        }
+        let el = mm_enc(n, bufaddr(d_tmp), 4096);
+        if el > 640 || o > 65536 - 656 {
+            return pf_halt(75);
+        }
+        pf_w64(bufaddr(d_pfw), 65536, o, el);
+        rlp_copy_from(bufaddr(d_pfw), 65536, o + 8, bufaddr(d_tmp), 4096, 0, el);
+        o = o + 8 + ((el + 7) & 18446744073709551608);
+        cnt = wadd(cnt, 1);
+        let t = mm_w(n, 0);
+        if t == MM_BRANCH {
+            if d >= 64 {
+                break;
+            }
+            n = mm_w(n, MM_CH + d_nib[d]);
+            d = d + 1;
+        } else if t == MM_EXT {
+            let pl = mm_w(n, MM_PL);
+            if d > 64 || pl > 64 - d {
+                break;
+            }
+            let pa = mm_at(mm_w(n, MM_PA), pl);
+            let j = 0;
+            let same = 1;
+            while j < pl && j < 64 fuel 64 {
+                let q = wadd(d, j);
+                if q >= 64 || load8(pa + j) != d_nib[q] {
+                    same = 0;
+                }
+                j = j + 1;
+            }
+            if same == 0 {
+                break;
+            }
+            d = d + pl;
+            n = mm_w(n, MM_XC);
+        } else {
+            break;
+        }
+    }
+    pf_w64(bufaddr(d_pfw), 65536, 0, cnt);
+    return o;
+}
+
+// 1 when r3's answer d_pfr has the walk's nodes, byte for byte.
+@total fn d_pf_same() -> u64 {
+    let n = pf_r64(bufaddr(d_pfr), 65536, 0);
+    if n != pf_r64(bufaddr(d_pfw), 65536, 0) || n > 130 {
+        return 0;
+    }
+    let o = 8;
+    let k = 0;
+    while k < n && k < 130 fuel 130 {
+        if o > 65536 - 656 {
+            return 0;
+        }
+        let l = pf_r64(bufaddr(d_pfr), 65536, o);
+        if l != pf_r64(bufaddr(d_pfw), 65536, o) || l == 0 || l > 640 {
+            return 0;
+        }
+        let j = 0;
+        while j < l && j < 640 fuel 640 {
+            if pf_r8(bufaddr(d_pfr), 65536, o + 8 + j) != pf_r8(bufaddr(d_pfw), 65536, o + 8 + j) {
+                return 0;
+            }
+            j = j + 1;
+        }
+        o = o + 8 + ((l + 7) & 18446744073709551608);
+        k = k + 1;
+    }
+    return 1;
+}
+
+@span(return, 32) fn d_pfkp(i: u64) -> u64 {
+    return mpt_sl(bufaddr(d_pfk), 8192, 32 * (i % 256), 32);
+}
+
+// Request q: key p of account a's storage (st 1) or the account trie (st 0).
+@span(p, 32) fn d_pf_req(st: u64, a: u64, p: u64) -> u64 {
+    let q = d_pfq;
+    if q >= 255 {
+        return 0;
+    }
+    d_cp(d_pfkp(q), p);
+    d_pfa[q] = a;
+    d_pfs[q] = st;
+    if st == 0 {
+        r3_pf_add(0, bufaddr(d_pfz), p);
+    } else {
+        r3_pf_add(1, d_k(a), p);
+    }
+    d_pfq = q + 1;
+    return 0;
+}
+
+// Request q's answer against the model's trie, built in mm (its root
+// node mm_root_node, its root want32): the nodes, the root and the value.
+@span(want32, 32) fn d_pf_one(q: u64, want32: u64) -> u64 {
+    let rc = r3_pf_get(q, bufaddr(d_pfr), 65536);
+    if rc == 2 {
+        d_pfm = wadd(d_pfm, 1);
+        return 0;
+    }
+    d_pfn = wadd(d_pfn, 1);
+    let bad = 0;
+    if rc != 0 {
+        bad = 1;
+    } else {
+        d_pf_walk(mm_root_node, d_pfkp(q));
+        if d_pf_same() == 0 || pf_cmp(bufaddr(r3_pf_rh), want32) != 1 {
+            bad = 1;
+        }
+        // the value: the account's leaf, or the slot's RLP
+        let a = d_pfa[q];
+        if d_pfs[q] == 0 {
+            // the account whose key it is (a near miss may be another's)
+            a = DNONE;
+            let j = 0;
+            while j < d_na && j < DA fuel 1024 {
+                if pf_cmp(d_k(j), d_pfkp(q)) == 1 {
+                    a = j;
+                }
+                j = j + 1;
+            }
+        }
+        let vl = 0;
+        if a != DNONE && d_pfs[q] == 0 && d_ae[a % DA] == 1 {
+            vl = d_acct_rlp(a, d_sr(a), d_an[a % DA], d_bal(a), d_code(a), d_cc(a));
+        } else if a != DNONE && d_pfs[q] == 1 {
+            let s = d_find(a, d_pfkp(q));
+            if s != DNONE && d_isz(d_svp(s)) == 0 {
+                vl = rlp_put_uint_be_s(bufaddr(d_tmp), 4096, 0, d_svp(s), 32);
+            }
+        }
+        if vl != r3_pf_vl || vl > 192 {
+            bad = 1;
+        } else {
+            let j = 0;
+            while j < vl && j < 192 fuel 192 {
+                if r3_pf_v[j] != pf_r8(bufaddr(d_tmp), 4096, j) {
+                    bad = 1;
+                }
+                j = j + 1;
+            }
+        }
+    }
+    if bad == 1 {
+        d_pfbad = wadd(d_pfbad, 1);
+        if d_pfbad < 6 {
+            put('X'); put(' '); put_num(q); put(' '); put_num(d_pfs[q]); put(' '); put_num(rc); put(' ');
+            put_num(d_pf_same()); put(' '); put_num(pf_cmp(bufaddr(r3_pf_rh), want32)); put(' '); put_num(r3_pf_vl);
+            put(' '); put_num(pf_r64(bufaddr(d_pfr), 65536, 0)); put(' '); put_num(pf_r64(bufaddr(d_pfw), 65536, 0));
+            put(' '); put_num(d_pfa[q]); put(' '); put('y'); put_num(r3_pf_why);
+            put(10);
+            let o = 8;
+            let k = 0;
+            while k < 3 fuel 3 {
+                let l = pf_r64(bufaddr(d_pfr), 65536, o);
+                let l2 = pf_r64(bufaddr(d_pfw), 65536, o);
+                put('r'); put_num(l); put(' '); put('w'); put_num(l2); put(10);
+                if l > 640 { break; }
+                o = wadd(wadd(o, 8), (l + 7) & 18446744073709551608);
+                k = k + 1;
+            }
+            flush();
+        }
+    }
+    return bad;
+}
+
+// A random account index (0 when there are none).
+fn d_pick_a() -> u64 {
+    let n = d_na;
+    if n == 0 {
+        return 0;
+    }
+    return d_r() % n;
+}
+
+// A batch of proofs right after root bn (read): 0, or a worker's error.
+fn d_proofs(bn: u64) -> u64 {
+    r3_pf_reset();
+    d_pfq = 0;
+    let t = 0;
+    while t < 6 fuel 6 {
+        let a = d_pick_a();
+        d_pf_req(0, a, d_k(a));
+        t = t + 1;
+    }
+    // absent: one nibble off an existing key (a deep miss), and random
+    let a1 = d_pick_a();
+    d_cp(bufaddr(d_key), d_k(a1));
+    pf_w8(bufaddr(d_key), 32, 31, pf_r8(bufaddr(d_key), 32, 31) ^ 1);
+    d_pf_req(0, DNONE, bufaddr(d_key));
+    d_rand(bufaddr(d_key), 0);
+    d_pf_req(0, DNONE, bufaddr(d_key));
+    // storage of up to 4 existing accounts
+    let u = 0;
+    while u < 4 fuel 4 {
+        let a = d_pick_a();
+        if d_ae[a % DA] == 1 {
+            let e = d_ah[a % DA];
+            let k = 0;
+            let it = 0;
+            while e != 0 && k < 6 && it < DS fuel 262144 {
+                let s = e - 1;
+                if d_r() % 3 == 0 {
+                    d_pf_req(1, a, d_skp(s));
+                    k = k + 1;
+                    if d_r() % 2 == 0 {
+                        d_cp(bufaddr(d_key), d_skp(s));
+                        pf_w8(bufaddr(d_key), 32, 31, pf_r8(bufaddr(d_key), 32, 31) ^ 16);
+                        d_pf_req(1, a, bufaddr(d_key));
+                    }
+                }
+                e = d_sn[s % DS];
+                it = it + 1;
+            }
+            d_rand(bufaddr(d_key), 0);
+            d_pf_req(1, a, bufaddr(d_key));
+        }
+        u = u + 1;
+    }
+    let e2 = r3_pf_run(r3_prod(0));
+    if e2 != 0 {
+        return e2;
+    }
+    // the account trie's proofs against the model's (its root: block bn's)
+    d_ref_root(bufaddr(d_root));
+    let q = 0;
+    while q < d_pfq && q < 256 fuel 256 {
+        if d_pfs[q] == 0 {
+            d_pf_one(q, bufaddr(d_root));
+        }
+        q = q + 1;
+    }
+    // each storage trie's (built once for its run of requests)
+    q = 0;
+    let cur = DNONE;
+    while q < d_pfq && q < 256 fuel 256 {
+        if d_pfs[q] == 1 {
+            let a2 = d_pfa[q];
+            if a2 != cur {
+                d_ref_sroot(a2);
+                cur = a2;
+                if mm_root_node != 0 && mm_w(mm_root_node, 0) == MM_LEAF {
+                    d_pf1 = wadd(d_pf1, 1);
+                }
+            }
+            d_pf_one(q, d_sr(a2));
+        }
+        q = q + 1;
+    }
+    return 0;
+}
+
 fn main() -> u64 {
     let seed = d_num(1, 1);
     let blocks = d_num(2, 20);
@@ -1544,6 +1832,7 @@ fn main() -> u64 {
         d_akl = 62;
     }
     d_wrap = d_num(14, 0);
+    d_pf = d_num(15, 0);
     let nb = 40 + d_r() % 80;
     if d_wrap != 0 {
         nb = 8 + nb % 16;
@@ -1644,6 +1933,15 @@ fn main() -> u64 {
             } else {
                 ok = wadd(ok, 1);
             }
+            // proofs right after the root (the rings end at its close)
+            if d_pf != 0 && lag == 0 {
+                let ep = d_proofs(wadd(bn, rd));
+                if ep != 0 {
+                    r3_kill_all(r3_prod(0));
+                    d_print(seed, r, blocks, total, ok, wadd(bad, 1), n, ep);
+                    return 3;
+                }
+            }
         }
         n = n + 1;
     }
@@ -1675,7 +1973,7 @@ fn main() -> u64 {
     let hs = r3_wstat(0, 5);
     r3_stop(r3_prod(0));
     d_print(seed, r, blocks, total, ok, bad, first, hs);
-    if bad != 0 {
+    if bad != 0 || d_pfbad != 0 {
         return 1;
     }
     return 0;
@@ -1739,6 +2037,12 @@ fn d_print(seed: u64, r: u64, blocks: u64, total: u64, ok: u64, bad: u64, first:
         put(' '); put('w'); put('s'); put('b'); put('a'); put('d'); put('='); put_num(d_wsbad);
         put(' '); put('w'); put('s'); put('s'); put('k'); put('i'); put('p'); put('='); put_num(d_wsnoise);
         put(' '); put('w'); put('s'); put('c'); put('a'); put('r'); put('='); put_num(d_wcar);
+    }
+    if d_pf != 0 {
+        put(' '); put('p'); put('f'); put('='); put_num(d_pfn);
+        put(' '); put('p'); put('f'); put('b'); put('a'); put('d'); put('='); put_num(d_pfbad);
+        put(' '); put('p'); put('f'); put('1'); put('='); put_num(d_pf1);
+        put(' '); put('p'); put('f'); put('m'); put('='); put_num(d_pfm);
     }
     if d_wrap != 0 {
         put(' '); put('w'); put('h'); put('o'); put('t'); put('='); put_num(d_wnh);

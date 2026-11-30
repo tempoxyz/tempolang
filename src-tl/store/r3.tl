@@ -171,7 +171,10 @@ const R3_BOFF = 553676800; // R3_SOFF + 32 * R3_SRB
 const R3_BKE = 296;
 const R3_BKCAP = 131072;
 const R3_BKB = 38797376;   // 64 + R3_BKCAP * R3_BKE
-const R3_SHB = 1795192832; // R3_BOFF + 32 * R3_BKB
+// proof answers (r3_pf_*): worker w's area at R3_POFF + w * R3_PAB
+const R3_POFF = 1795192832; // R3_BOFF + 32 * R3_BKB
+const R3_PAB = 1048576;
+const R3_SHB = 1811970048; // R3_POFF + 16 * R3_PAB
 // The last offsets of a word and of a 128-byte record in the R3_SHB span.
 const R3_SHB_W = R3_SHB - 8;
 const R3_SHB_REC = R3_SHB - 128;
@@ -185,6 +188,7 @@ const R3_R_CLOSE = 5;
 const R3_R_STOP = 6;
 const R3_R_WARM = 7;      // owner @16: reveal its storage trie ahead (r3_warm)
 const R3_R_WSR = 8;       // off @8 | n @16 | mark @24: entries [off, off + n) of the attached write set (r3_wsr)
+const R3_R_PROOF = 9;     // a key's path asked for (r3_pf_rec): st, sum, last, request @8 | owner @16 | key @48 | batch @80
 
 // account flags (root block w7)
 const R3_A_PUT = 1;
@@ -273,6 +277,7 @@ var r3_ppid: u64;         // the producer's pid (r3_prod's message)
 const R3_C_PID = 720;
 const R3_C_SLOT = 728;
 const R3_C_GONE = 736;
+const R3_C_PFD = 768;     // the last proof batch a worker answered (r3_pf_rec)
 var r3_remote: u64;       // producer: 1 while its workers are another process's children
 var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 
@@ -4753,6 +4758,9 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
         } else if kind == R3_R_WARM {
             r3_warm_add();
             tail = tail + 1;
+        } else if kind == R3_R_PROOF {
+            r3_pf_rec();
+            tail = tail + 1;
         } else if kind == R3_R_CLOSE {
             let bn = pf_r64(bufaddr(r3_rec), 256, 8);
             tail = tail + 1;
@@ -5495,6 +5503,677 @@ var r3_wq_post: u64;       // warm-ups posted since the workers started
         w = w + 1;
     }
     return 1;
+}
+
+// ---- proofs: a key's path from the resident tries (eth_getProof) ----
+// A proof is every node on a key's path, root first (EIP-1186). The
+// workers hold those nodes: their branches carry their children's
+// references inline, the leaves their values, and a part never revealed
+// (a stub, a lazy child, a slot never loaded) is revealed from the
+// provider on the way, as a write's walk would, which changes no root
+// (r3_reveal, the warm-up). So a proof is a request record, PROOF, in
+// every ring right after a close: the producer posts a batch of them
+// (r3_pf_add, r3_pf_run) and reads the answers (r3_pf_get), and neither
+// the tries the provider reads nor the workers stop for it.
+//   worker   for a PROOF of key k in trie t (the account trie, or owner o's
+//            storage trie; a scratch root block, freed after, for an owner
+//            the worker never held): with sum set, each of its slots of t loaded
+//            (r3_need_slot); when k's first nibble is its own, k's path
+//            revealed (r3_get) and marked (r3_pf_mark); t's dirty nodes
+//            hashed (r3_collect_rb, as the close does: right after a
+//            close, only what the loads and reveals made), its
+//            touched-slot bits kept as they were (the next close exports
+//            nothing more); then into its answer area: with sum, a SUM
+//            entry (per own slot: its kind, its reference at depth 1 and
+//            its node at depth 0, r3_summary's message), and when the
+//            nibble is its own a PATH entry (the nodes from depth 1 down:
+//            an extension, a branch, ..., a leaf; and the leaf's value
+//            when its key is k). The batch's last record publishes the
+//            area (control word R3_C_PFD: the batch's sequence).
+//   producer the root node from the 16 slot summaries (r3_combine's
+//            message, not hashed there: no slot is the empty trie, one
+//            slot that slot's node at depth 0, which stands for the path's
+//            first node when that is the slot's leaf or extension), then
+//            the path. r3_pf_rh is the root node's hash, which the caller
+//            checks against the root it knows (store/state_r3.tl: r3's
+//            root at the close, and for a storage trie the storage root in
+//            the account's leaf).
+// The answer is of the tries with every record before the PROOF applied:
+// the caller posts it right after a close whose root it read, so every
+// worker is past that close's phase 2 and nothing else is in the rings.
+// Answer area of worker w at R3_POFF + w * R3_PAB: bytes used @0 (from 64),
+// the first request it had no room for + 1 @8 (0: none), entries from @64:
+// a word type | request << 8 | payload bytes << 32, the payload (padded to
+// 8). SUM (1): per own slot n, a word n | kind << 8 | reference length <<
+// 16 | message length << 32, the reference (40 bytes), the message at depth
+// 0 (padded). PATH (2): a word flags (1: the first node is the slot's leaf
+// or extension, 2: the leaf is k's, 4: the walk met what a close leaves
+// nowhere: an unrevealed or unhashed node) | nodes << 16 | value length <<
+// 32, then each node (its length, its bytes padded), then the value.
+const R3_PFE = 65536;      // one entry's scratch
+const R3_PFQ = 256;        // requests in a batch at most
+var r3_pfm: [u8; 640];     // a node's message
+var r3_pfe: [u8; 65536];   // the entry being made
+var r3_pfo: u64;           // the area's next byte (a worker)
+var r3_pfx: u64;           // the first request it had no room for + 1
+var r3_pfbad: u64;         // r3_pf_node was out of room (the entry's flag 4)
+var r3_n_pf: u64;          // PROOF records answered (stats)
+
+// Node message r3_pfm[s .. s + n) appended to the entry at e: the new end.
+@total fn r3_pf_node(e: u64, s: u64, n: u64) -> u64 {
+    if n == 0 || n > 640 || s > 640 - n || e > R3_PFE - 656 {
+        r3_pfbad = 1;
+        return e;
+    }
+    pf_w64(bufaddr(r3_pfe), R3_PFE, e, n);
+    rlp_copy_from(bufaddr(r3_pfe), R3_PFE, e + 8, bufaddr(r3_pfm), 640, s, n);
+    return e + 8 + ((n + 7) & 18446744073709551608);
+}
+
+// The entry r3_pfe[0 .. e) (type t, request idx) into this worker's area,
+// or its request noted as the first it had no room for.
+@total fn r3_pf_emit(t: u64, idx: u64, e: u64) -> u64 {
+    if e < 8 || e > R3_PFE {
+        return r3_halt(R3_HALT + 58);
+    }
+    pf_w64(bufaddr(r3_pfe), R3_PFE, 0, t | ((idx & 65535) << 8) | ((e - 8) << 32));
+    let o = r3_pfo;
+    if r3_pfx != 0 || o < 64 || o > R3_PAB || R3_PAB - o < e {
+        if r3_pfx == 0 {
+            r3_pfx = wadd(idx, 1);
+        }
+        return 0;
+    }
+    rlp_copy_from(r3_sh(), R3_SHB, R3_POFF + R3_PAB * (r3_w & 15) + o, bufaddr(r3_pfe), R3_PFE, 0, e);
+    r3_pfo = o + e;
+    return 0;
+}
+
+// The SUM entry of request idx: rb's slots in mine.
+@total fn r3_pf_sum(rb: u64, mine: u64, idx: u64) -> u64 {
+    let e = 8;
+    let n = 0;
+    while n < 16 fuel 16 {
+        if ((mine >> n) & 1) == 1 && e <= R3_PFE - 704 {
+            let c = r3_child(rb, n);
+            let kind = R3_EMPTY;
+            let rl = 0;
+            let ml = 0;
+            if c == R3_LZ || (c != 0 && r3_crl(rb, n) == 0) {
+                kind = 9;
+            } else if c != 0 {
+                kind = R3_NODE;
+                if r3_isleaf(c) == 1 {
+                    kind = R3_LEAF;
+                }
+                rl = r3_putcref(bufaddr(r3_pfe), R3_PFE, e + 8, rb, n);
+                let s = 0;
+                if kind == R3_LEAF {
+                    s = r3_leaf_msg(bufaddr(r3_pfm), 640, 0, c, 0);
+                } else {
+                    s = r3_ext_msg(bufaddr(r3_pfm), 640, 0, c, 0);
+                }
+                ml = r3_ml1;
+                if ml > 640 || s > 640 - ml {
+                    return r3_halt(R3_HALT + 58);
+                }
+                rlp_copy_from(bufaddr(r3_pfe), R3_PFE, e + 48, bufaddr(r3_pfm), 640, s, ml);
+            }
+            pf_w64(bufaddr(r3_pfe), R3_PFE, e, n | (kind << 8) | (rl << 16) | (ml << 32));
+            e = e + 48 + ((ml + 7) & 18446744073709551608);
+        }
+        n = n + 1;
+    }
+    return r3_pf_emit(1, idx, e);
+}
+
+// 1 when branch c's references are packed and made for every child it has
+// (repacked first when a walk changed its children), else 0.
+@total fn r3_pf_refs(c: u64) -> u64 {
+    if (r3_g(c, 0) & R3_H_RP) != 0 {
+        r3_repack(c);
+    }
+    let i = 0;
+    while i < 16 fuel 16 {
+        if r3_child(c, i) != 0 && r3_crl(c, i) == 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// Key r3_kw's path in rb marked (each branch's bit for its child on the
+// path, the root block's for its slot), so the pass after a reveal hashes
+// what the reveal made (a reveal marks only the new branch's children, a
+// write's walk the rest; a proof makes no write).
+@total fn r3_pf_mark(rb: u64) -> u64 {
+    let n0 = r3_knib(0);
+    r3_markc(rb, n0);
+    let c = r3_child(rb, n0);
+    let it = 0;
+    while c != 0 && c != R3_LZ && it < 70 fuel 70 {
+        it = it + 1;
+        if r3_kind(c) != R3_K_BRANCH {
+            break;
+        }
+        let b = r3_b(c);
+        if b >= 64 || r3_lcpk(c) < b {
+            break;
+        }
+        let i = r3_knib(b);
+        r3_markc(c, i);
+        c = r3_child(c, i);
+    }
+    return 0;
+}
+
+// The PATH entry of request idx: key r3_kw's nodes in rb from slot n0 on.
+@total fn r3_pf_path(rb: u64, n0: u64, idx: u64) -> u64 {
+    r3_pfbad = 0;
+    let loc = r3_cloc(rb, n0 & 15);
+    let d = 1;
+    let e = 16;
+    let fl = 0;
+    let cnt = 0;
+    let lf = 0;
+    let it = 0;
+    while it < 70 fuel 70 {
+        it = it + 1;
+        let c = r3_wget(loc);
+        if c == 0 {
+            break;
+        }
+        if c == R3_LZ {
+            fl = fl | 4;
+            break;
+        }
+        let k = r3_kind(c);
+        if k == R3_K_LEAF || k == R3_K_LONG {
+            let s = r3_leaf_msg(bufaddr(r3_pfm), 640, 0, c, d);
+            e = r3_pf_node(e, s, r3_ml1);
+            if cnt == 0 {
+                fl = fl | 1;
+            }
+            cnt = wadd(cnt, 1);
+            if r3_keq(c) == 1 {
+                fl = fl | 2;
+                lf = c;
+            }
+            break;
+        }
+        let b = r3_b(c);
+        if (k != R3_K_BRANCH && k != R3_K_STUB) || b < d || b >= 64 {
+            fl = fl | 4;
+            break;
+        }
+        if b > d {
+            // the extension over nibbles [d, b): the path's last node when
+            // the key leaves it
+            if r3_rlen(c) == 0 {
+                fl = fl | 4;
+                break;
+            }
+            let s2 = r3_ext_msg(bufaddr(r3_pfm), 640, 0, c, d);
+            e = r3_pf_node(e, s2, r3_ml1);
+            if cnt == 0 {
+                fl = fl | 1;
+            }
+            cnt = wadd(cnt, 1);
+            if r3_lcpk(c) < b {
+                break;
+            }
+        }
+        if k == R3_K_STUB || r3_pf_refs(c) == 0 {
+            fl = fl | 4;
+            break;
+        }
+        let s3 = r3_branch_msg(bufaddr(r3_pfm), 640, 0, c);
+        e = r3_pf_node(e, s3, r3_ml1);
+        cnt = wadd(cnt, 1);
+        if r3_canary == 23 && r3_knib(b) == 0 {
+            break;
+        }
+        loc = r3_cloc(c, r3_knib(b));
+        d = b + 1;
+    }
+    let vl = 0;
+    if lf != 0 && e <= R3_PFE - 192 {
+        vl = r3_vlen(lf);
+        if vl > R3_VMAX {
+            return r3_halt(R3_HALT + 58);
+        }
+        rlp_copy_from(bufaddr(r3_pfe), R3_PFE, e, r3_pool(), R3_PB, r3_bo(lf, R3_B_VAL), vl);
+        e = e + ((vl + 7) & 18446744073709551608);
+    }
+    if r3_pfbad == 1 {
+        fl = fl | 4;
+    }
+    pf_w64(bufaddr(r3_pfe), R3_PFE, 8, fl | ((cnt & 65535) << 16) | (vl << 32));
+    return r3_pf_emit(2, idx, e);
+}
+
+// The root block of owner r3_ow when this worker holds one, else 0 (no
+// root block made: r3_owner_slow's walk of the directory, to its end).
+@total fn r3_pf_owner() -> u64 {
+    let i = r3_dhash();
+    let l = 0;
+    while l < R3_DCAP && r3_dir[i] != 0 fuel 2097152 {
+        if r3_oeq(r3_dir[i]) == 1 {
+            return r3_dir[i];
+        }
+        i = (i + 1) & (R3_DCAP - 1);
+        l = l + 1;
+    }
+    return 0;
+}
+
+// A PROOF record in r3_rec: kind @0 | st (bit 0), sum (bit 1), last (bit
+// 2), its request << 8 @8 | owner @16 | key @48 | the batch's sequence @80.
+@total fn r3_pf_rec() -> u64 {
+    let aux = pf_r64(bufaddr(r3_rec), 256, 8);
+    let idx = (aux >> 8) & 65535;
+    if idx == 0 {
+        r3_pfo = 64;
+        r3_pfx = 0;
+    }
+    let rb = 1;
+    let tmp = 0;
+    if (aux & 1) == 1 {
+        r3_kload(mpt_sl(bufaddr(r3_rec), 256, 16, 32), 1);
+        rb = r3_pf_owner();
+        if rb == 0 {
+            // an owner this worker never held (so not written, wiped or
+            // re-created since the start: its trie is the base's): a
+            // scratch root block, freed after the answer (r3_cache_load's
+            // way), so proofs grow neither the directory nor the pool
+            rb = r3_new(R3_K_ROOT);
+            let j = 0;
+            while j < 4 fuel 4 {
+                r3_s(rb, 1 + j, r3_ow[j]);
+                j = j + 1;
+            }
+            r3_hset(rb, 8, 1, 0);
+            tmp = 1;
+        }
+    }
+    r3_kload(mpt_sl(bufaddr(r3_rec), 256, 48, 32), 0);
+    let mine = r3_mine();
+    let n0 = r3_knib(0);
+    let own = (mine >> n0) & 1;
+    let sum = (aux >> 1) & 1;
+    let xm = r3_g(rb, R3_W_XM);
+    if sum == 1 {
+        let n = 0;
+        while n < 16 fuel 16 {
+            if ((mine >> n) & 1) == 1 {
+                r3_need_slot(rb, n);
+            }
+            n = n + 1;
+        }
+    }
+    if own == 1 {
+        r3_get(rb);
+        r3_pf_mark(rb);
+    }
+    if r3_g(rb, R3_W_MASK) != 0 {
+        r3_collect_rb(rb);
+        r3_run_jobs();
+    }
+    r3_s(rb, R3_W_XM, xm);
+    if sum == 1 {
+        r3_pf_sum(rb, mine, idx);
+    }
+    if own == 1 {
+        r3_pf_path(rb, n0, idx);
+    }
+    if tmp == 1 {
+        let n2 = 0;
+        while n2 < 16 fuel 16 {
+            r3_free_tree(r3_child(rb, n2));
+            n2 = n2 + 1;
+        }
+        r3_free(rb);
+    }
+    r3_n_pf = wadd(r3_n_pf, 1);
+    if ((aux >> 2) & 1) == 1 {
+        let ao = R3_POFF + R3_PAB * (r3_w & 15);
+        r3_shw(ao, r3_pfo);
+        r3_shw(ao + 8, r3_pfx);
+        let cw = 1024 * (r3_w & 15) + R3_C_PFD;
+        r3_shw(cw, pf_r64(bufaddr(r3_rec), 256, 80));
+        r3s_wake(mpt_sl(r3_sh(), R3_SHB, cw, 8));
+    }
+    return 0;
+}
+
+// ---- proofs: the producer ----
+var r3_pfq_n: u64;                 // requests in the batch
+var r3_pfq_st: [u64; 256];         // each one's trie: 0 accounts, 1 a storage trie
+var r3_pfq_o: [u8; 8192];          // its owner (32 bytes each)
+var r3_pfq_k: [u8; 8192];          // its key
+var r3_pfq_si: [u64; 256];         // the request whose SUM entries hold its trie's slots
+var r3_pfq_pp: [u64; 256];         // its PATH entry's shared offset + 1 (0: none)
+var r3_pfq_sp: [u64; 4096];        // per worker and request: its SUM entry's shared offset + 1
+var r3_pf_ans: u64;                // requests below this one are answered
+var r3_pf_seq: u64;                // batches posted
+var r3_pfr: [u8; 640];             // the root node
+var r3_pf_rh: [u8; 32];            // its hash (r3_pf_get)
+var r3_pf_vl: u64;                 // the leaf's value length (0: the key is absent)
+var r3_pf_v: [u8; 192];            // its value
+var r3_pfs_k: [u64; 16];           // r3_pf_get: each slot's kind, reference length and offset, message length and offset
+var r3_pfs_rl: [u64; 16];
+var r3_pfs_ro: [u64; 16];
+var r3_pfs_ml: [u64; 16];
+var r3_pfs_mo: [u64; 16];
+
+// 1 when request j's owner is owner32.
+@span(owner32, 32) fn r3_pf_same(j: u64, owner32: u64) -> u64 {
+    let q = 0;
+    while q < 4 fuel 4 {
+        if pf_r64(bufaddr(r3_pfq_o), 8192, 32 * j + 8 * q) != load64(owner32 + 8 * q) {
+            return 0;
+        }
+        q = q + 1;
+    }
+    return 1;
+}
+
+// An empty batch.
+@total fn r3_pf_reset() -> u64 {
+    r3_pfq_n = 0;
+    r3_pf_ans = 0;
+    return 0;
+}
+
+// Request: the path of key32 (hashed) in the account trie (st 0) or in
+// owner32's storage trie (st 1, owner32 hashed): its index, or R3_PFQ when
+// the batch is full. Requests of one trie go together (a request naming
+// another trie than the one before it asks for the slots again).
+@span(owner32, 32, key32, 32) fn r3_pf_add(st: u64, owner32: u64, key32: u64) -> u64 {
+    let i = r3_pfq_n;
+    if i >= R3_PFQ {
+        return R3_PFQ;
+    }
+    r3_pfq_st[i] = st & 1;
+    rlp_copy_from(bufaddr(r3_pfq_o), 8192, 32 * i, owner32, 32, 0, 32);
+    rlp_copy_from(bufaddr(r3_pfq_k), 8192, 32 * i, key32, 32, 0, 32);
+    let si = i;
+    if i > 0 && r3_pfq_st[i - 1] == (st & 1) && ((st & 1) == 0 || r3_pf_same(i - 1, owner32) == 1) {
+        si = r3_pfq_si[i - 1];
+    }
+    r3_pfq_si[i] = si;
+    r3_pfq_n = i + 1;
+    return i;
+}
+
+// Every request of the batch posted to every worker, their answers waited
+// for and indexed: 0, or a worker's error. Requests from r3_pf_ans on had
+// no room (r3_pf_get answers 2): ask them again in a new batch.
+@total fn r3_pf_run(p: R3Prod) -> u64 {
+    let n = r3_pfq_n;
+    if n == 0 || n > R3_PFQ {
+        return 0;
+    }
+    r3_pf_seq = wadd(r3_pf_seq, 1);
+    let seq = r3_pf_seq;
+    let w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        let i = 0;
+        while i < n && i < R3_PFQ fuel 256 {
+            let at = r3_slot_at(w);
+            let sh = r3_sh();
+            let aux = r3_pfq_st[i] | (i << 8);
+            if r3_pfq_si[i] == i {
+                aux = aux | 2;
+            }
+            if i + 1 == n {
+                aux = aux | 4;
+            }
+            pf_w64(sh, R3_SHB, at, R3_R_PROOF);
+            pf_w64(sh, R3_SHB, at + 8, aux);
+            rlp_copy_from(sh, R3_SHB, at + 16, bufaddr(r3_pfq_o), 8192, 32 * i, 32);
+            rlp_copy_from(sh, R3_SHB, at + 48, bufaddr(r3_pfq_k), 8192, 32 * i, 32);
+            pf_w64(sh, R3_SHB, at + 80, seq);
+            r3_publish(w, 1);
+            i = i + 1;
+        }
+        r3s_wake(mpt_sl(r3_sh(), R3_SHB, 1024 * w, 8));
+        w = w + 1;
+    }
+    if r3_inline == 1 {
+        r3_isw = 1;
+        r3_drain();
+        r3_isw = 0;
+    }
+    let e = r3_wait_all(R3_C_PFD, seq);
+    if e != 0 {
+        return e;
+    }
+    // the answers indexed
+    let i2 = 0;
+    while i2 < n && i2 < R3_PFQ fuel 256 {
+        r3_pfq_pp[i2] = 0;
+        i2 = i2 + 1;
+    }
+    let ans = n;
+    w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        let ao = R3_POFF + R3_PAB * w;
+        let j = 0;
+        while j < n && j < R3_PFQ fuel 256 {
+            r3_pfq_sp[(w << 8) + j] = 0;
+            j = j + 1;
+        }
+        let x = pf_r64(r3_sh(), R3_SHB, ao + 8);
+        if x != 0 && wsub(x, 1) < ans {
+            ans = wsub(x, 1);
+        }
+        let used = pf_r64(r3_sh(), R3_SHB, ao);
+        if used > R3_PAB {
+            used = R3_PAB;
+        }
+        let o = 64;
+        let it = 0;
+        while wadd(o, 8) <= used && it < R3_PAB fuel 1048576 {
+            it = it + 1;
+            let h = pf_r64(r3_sh(), R3_SHB, wadd(ao, o));
+            let t = h & 255;
+            let q = (h >> 8) & 65535;
+            let pl = h >> 32;
+            if pl > R3_PAB || q >= n {
+                return R3_E_SEQ;
+            }
+            if t == 1 {
+                r3_pfq_sp[(w << 8) + q] = wadd(wadd(ao, o), 1);
+            } else if t == 2 {
+                r3_pfq_pp[q] = wadd(wadd(ao, o), 1);
+            }
+            o = wadd(wadd(o, 8), (pl + 7) & 18446744073709551608);
+        }
+        w = w + 1;
+    }
+    r3_pf_ans = ans;
+    return 0;
+}
+
+var r3_pf_why: u64;                // the last r3_pf_get that answered 1: where (diagnostics)
+@total fn r3_pf_no(why: u64) -> u64 {
+    r3_pf_why = why;
+    return 1;
+}
+
+// Request i's proof into out[0 .. cap): the node count @0, then each node
+// as its length (8 bytes) and its bytes (padded to 8); r3_pf_rh the root
+// node's hash (the empty trie's root when it has none), r3_pf_vl and
+// r3_pf_v the leaf's value when key i is in the trie (vl 0: absent).
+// 0, 1 when the answers disagree (a slot missing or met twice, a path where
+// its slot is empty or none where it is not, a walk that met an unrevealed
+// or unhashed node) or out is too small, 2 when request i had no room
+// (r3_pf_ans): ask again.
+@span(out, cap) fn r3_pf_get(i: u64, out: u64, cap: u64) -> u64 {
+    if i >= r3_pfq_n || i >= R3_PFQ || cap < 8 {
+        return r3_pf_no(1);
+    }
+    if i >= r3_pf_ans {
+        return 2;
+    }
+    r3_pf_vl = 0;
+    let si = r3_pfq_si[i];
+    if si >= R3_PFQ {
+        return r3_pf_no(2);
+    }
+    // the 16 slots, each from its worker's SUM entry of request si
+    let n = 0;
+    while n < 16 fuel 16 {
+        r3_pfs_k[n] = 255;
+        n = n + 1;
+    }
+    let w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        let sp = r3_pfq_sp[(w << 8) + si];
+        if sp == 0 || sp > R3_SHB_W {
+            return r3_pf_no(3);
+        }
+        let h = pf_r64(r3_sh(), R3_SHB, wsub(sp, 1));
+        let end = wadd(wadd(sp, 7), h >> 32);
+        let o = wadd(sp, 7);
+        let it = 0;
+        while wadd(o, 48) <= end && end <= R3_SHB_W && it < 16 fuel 16 {
+            it = it + 1;
+            let x = pf_r64(r3_sh(), R3_SHB, o);
+            let sn = x & 15;
+            let ml = (x >> 32) & 1023;
+            if r3_pfs_k[sn] != 255 || r3_wof(sn) != w || ((x >> 8) & 255) > 2 || ml > 640 {
+                return r3_pf_no(4);
+            }
+            r3_pfs_k[sn] = (x >> 8) & 255;
+            r3_pfs_rl[sn] = (x >> 16) & 255;
+            r3_pfs_ro[sn] = wadd(o, 8);
+            r3_pfs_ml[sn] = ml;
+            r3_pfs_mo[sn] = wadd(o, 48);
+            o = wadd(wadd(o, 48), (ml + 7) & 18446744073709551608);
+        }
+        w = w + 1;
+    }
+    let cnt = 0;
+    let one = 0;
+    n = 0;
+    while n < 16 fuel 16 {
+        if r3_pfs_k[n] == 255 {
+            return r3_pf_no(5);
+        }
+        if r3_pfs_k[n] != R3_EMPTY {
+            cnt = wadd(cnt, 1);
+            one = n;
+            if r3_pfs_rl[n] == 0 || r3_pfs_rl[n] > 33 || r3_pfs_ml[n] == 0 {
+                return r3_pf_no(6);
+            }
+        }
+        n = n + 1;
+    }
+    // the path: nodes exactly when its slot is not empty
+    let n0 = pf_r8(bufaddr(r3_pfq_k), 8192, 32 * i) >> 4;
+    let pp = r3_pfq_pp[i];
+    if pp == 0 || pp > R3_SHB_W - 16 {
+        return r3_pf_no(7);
+    }
+    let pe = 0;
+    if ((pf_r64(r3_sh(), R3_SHB, wadd(pp, 7)) >> 16) & 65535) == 0 {
+        pe = 1;
+    }
+    let se = 0;
+    if r3_pfs_k[n0 & 15] == R3_EMPTY {
+        se = 1;
+    }
+    if pe != se {
+        return r3_pf_no(7);
+    }
+    if cnt == 0 {
+        pf_w8(bufaddr(r3_pfr), 640, 0, 0x80);
+        st_keccak256(bufaddr(r3_pfr), 1, bufaddr(r3_pf_rh));
+        pf_w64(out, cap, 0, 0);
+        return 0;
+    }
+    // the root node
+    let rs = 0;
+    let rn = 0;
+    if cnt == 1 {
+        rn = r3_pfs_ml[one];
+        rlp_copy_from(bufaddr(r3_pfr), 640, 0, r3_sh(), R3_SHB, r3_pfs_mo[one], rn);
+    } else {
+        let o2 = 8;
+        n = 0;
+        while n < 16 && o2 < 600 fuel 16 {
+            if r3_pfs_k[n] == R3_EMPTY {
+                pf_w8(bufaddr(r3_pfr), 640, o2, 0x80);
+                o2 = wadd(o2, 1);
+            } else {
+                let rl = r3_pfs_rl[n];
+                rlp_copy_from(bufaddr(r3_pfr), 640, o2, r3_sh(), R3_SHB, r3_pfs_ro[n], rl);
+                o2 = wadd(o2, rl);
+            }
+            n = n + 1;
+        }
+        pf_w8(bufaddr(r3_pfr), 640, o2, 0x80);
+        o2 = wadd(o2, 1);
+        rs = r3_wrap(bufaddr(r3_pfr), 640, 8, wsub(o2, 8));
+        rn = wsub(o2, rs);
+    }
+    let oo = 8;
+    if rn == 0 || rn > 640 || rs > 640 - rn || wadd(oo + 8, rn) > cap {
+        return r3_pf_no(8);
+    }
+    let rlen = rn;
+    st_keccak256(mpt_sl(bufaddr(r3_pfr), 640, rs, rlen), rlen, bufaddr(r3_pf_rh));
+    pf_w64(out, cap, oo, rn);
+    rlp_copy_from(out, cap, oo + 8, bufaddr(r3_pfr), 640, rs, rn);
+    oo = wadd(oo + 8, (rn + 7) & 18446744073709551608);
+    let nodes = 1;
+    // the path (the slot's own node at depth 0 stands for the first one
+    // when that is the slot's leaf or extension and the slot is the only one)
+    if se == 0 {
+        let h2 = pf_r64(r3_sh(), R3_SHB, wsub(pp, 1));
+        let end2 = wadd(wadd(pp, 7), h2 >> 32);
+        let fw = pf_r64(r3_sh(), R3_SHB, wadd(pp, 7));
+        let fl = fw & 65535;
+        let pc = (fw >> 16) & 65535;
+        let vl = fw >> 32;
+        if (fl & 4) != 0 || pc == 0 || pc > 70 || vl > R3_VMAX || end2 > R3_SHB_W {
+            return r3_pf_no(9);
+        }
+        let o3 = wadd(pp, 15);
+        let k = 0;
+        while k < pc && k < 70 fuel 70 {
+            if wadd(o3, 8) > end2 {
+                return r3_pf_no(10);
+            }
+            let ln = pf_r64(r3_sh(), R3_SHB, o3);
+            if ln == 0 || ln > 640 || wadd(wadd(o3, 8), ln) > end2 {
+                return r3_pf_no(11);
+            }
+            if k > 0 || cnt > 1 || (fl & 1) == 0 {
+                if wadd(wadd(oo, 8), ln) > cap {
+                    return r3_pf_no(12);
+                }
+                pf_w64(out, cap, oo, ln);
+                rlp_copy_from(out, cap, wadd(oo, 8), r3_sh(), R3_SHB, wadd(o3, 8), ln);
+                oo = wadd(wadd(oo, 8), (ln + 7) & 18446744073709551608);
+                nodes = wadd(nodes, 1);
+            }
+            o3 = wadd(wadd(o3, 8), (ln + 7) & 18446744073709551608);
+            k = k + 1;
+        }
+        if (fl & 2) != 0 {
+            if vl == 0 || wadd(o3, vl) > end2 {
+                return r3_pf_no(13);
+            }
+            rlp_copy_from(bufaddr(r3_pf_v), 192, 0, r3_sh(), R3_SHB, o3, vl);
+            r3_pf_vl = vl;
+        }
+    }
+    pf_w64(out, cap, 0, nodes);
+    return 0;
 }
 
 // Block bn's writes end (blocks close in order, from any first number).

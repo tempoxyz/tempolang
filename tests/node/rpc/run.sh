@@ -148,6 +148,25 @@ for fx in presto_40m moderato_43m presto_fin devnet_dev presto_wit presto_wit2; 
   done
   echo "$fx: memo $(wc -l < "$OUT/k0") answers, $(cmp -s "$OUT/k0" "$OUT/k1" && echo identical || echo DIFFERENT)" >> "$OUT/actual"
 done
+# r3's roots in the full-state follower (a FULL_R3=1 build run with
+# TL_FULL_R3=1, store/state_r3.tl): devnet_dev's requests against the Rust
+# node's, so its eth_getProof at the head and at older blocks from r3's
+# workers (sr3_pf_*) and its reads and calls at older blocks rooted by r3;
+# no answer of r3's may fail its root check (node/rpc_proof_full.tl's
+# "rpc_proof:" line). Over HTTP from read workers below.
+STATE_FILES=full FULL_R3=1 sh scripts/node-follow/build.sh "$TLC" "$OUT/follow_r3" > /dev/null
+fx=devnet_dev
+: > "$OUT/q"; : > "$OUT/ref"
+for x in "" more_ proof_ trace_ hist_; do
+  if [ -f "$D/$fx/${x}requests.jsonl.gz" ]; then
+    gzip -dc "$D/$fx/${x}requests.jsonl.gz" >> "$OUT/q"
+    gzip -dc "$D/$fx/${x}rust.jsonl.gz" >> "$OUT/ref"
+  fi
+done
+{ echo "H 0"; echo "Q 1000000 0"; gzip -dc "$D/$fx/stream.txt.gz"; sed 's/^/J /' "$OUT/q"; } | TL_FULL_R3=1 "$OUT/follow_r3" > "$OUT/r3log" 2>&1
+grep -a '^rpc ' "$OUT/r3log" | cut -c5- > "$OUT/r3tl"
+MAX=3 sh scripts/node-rpc/compare.sh "$OUT/q" "$OUT/ref" "$OUT/r3tl" 2>> "$OUT/mis" | grep -E 'eth_getProof|eth_getBalance|eth_call |rpc parity' | sed "s|^|r3 $fx: |" >> "$OUT/actual" || true
+echo "r3 $fx: r3 roots $(grep -ac '^state_full: r3 roots' "$OUT/r3log"), answers not the trie's $(grep -ac '^rpc_proof: ' "$OUT/r3log")" >> "$OUT/actual"
 # The witness fixtures without upstream's nodes (witness_only, with the
 # proof_miss lines printed) and with forged ones (every M node's last byte
 # changed: its hash no longer matches, so it must never be served)
@@ -313,6 +332,17 @@ i=0; until [ "$(rpcw_head)" = "$last" ] || [ $i -gt 600 ]; do sleep 0.1; i=$((i 
 sed 's/^/q /' "$OUT/q" | "$OUT/rpc_bench" "$P" 1 "$(wc -l < "$OUT/q")" 0 1 > "$OUT/wtl" || :
 touch "$OUT/wdone"; wait
 MAX=3 sh scripts/node-rpc/compare.sh "$OUT/q" "$OUT/ref" "$OUT/wtl" 2>> "$OUT/mis" | grep 'rpc parity' | sed "s|^|workers $fx: |" >> "$OUT/actual" || true
+# the same from r3's roots: a read worker forked off r3's producer hands
+# every proof and older block's request to the follower (rpc_main_need;
+# before, it reached r3's stop and exited 100 unanswered)
+rm -f "$OUT/wdone"
+{ echo "H $P 0 0 4"; echo "Q 1000000 0"; gzip -dc "$D/$fx/stream.txt.gz"
+  while [ ! -e "$OUT/wdone" ]; do sleep 0.1; done; } | TL_FULL_R3=1 "$OUT/follow_r3" > "$OUT/wlog" 2>&1 &
+i=0; until [ "$(rpcw_head)" = "$last" ] || [ $i -gt 600 ]; do sleep 0.1; i=$((i + 1)); done
+sed 's/^/q /' "$OUT/q" | "$OUT/rpc_bench" "$P" 1 "$(wc -l < "$OUT/q")" 0 1 > "$OUT/wtl" || :
+touch "$OUT/wdone"; wait
+MAX=3 sh scripts/node-rpc/compare.sh "$OUT/q" "$OUT/ref" "$OUT/wtl" 2>> "$OUT/mis" | grep 'rpc parity' | sed "s|^|workers r3 $fx: |" >> "$OUT/actual" || true
+echo "workers r3 $fx: publishes outside r3's producer $(grep -ac 'publish outside the producer' "$OUT/wlog"), answers not the trie's $(grep -ac '^rpc_proof: ' "$OUT/wlog")" >> "$OUT/actual"
 rm -f "$OUT/wdone"
 { echo "H $P 0 0 4"; echo "Q 1000000 0"
   gzip -dc "$D/$fx/stream.txt.gz" | awk '{ print } $1 == "R" { fflush(); system("sleep 0.01") }'

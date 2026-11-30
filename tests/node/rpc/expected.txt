@@ -186,6 +186,11 @@ presto_wit2: eth_getProof 60/60
 presto_wit2: rpc parity 60/60
 presto_wit2: cache 0 answers, identical
 presto_wit2: memo 120 answers, identical
+r3 devnet_dev: eth_call 865/865
+r3 devnet_dev: eth_getBalance 356/356
+r3 devnet_dev: eth_getProof 1612/1612
+r3 devnet_dev: rpc parity 11969/11969
+r3 devnet_dev: r3 roots 1, answers not the trie's 0
 presto_wit_witness_only: eth_getProof 12/21 proof_miss=9
 presto_wit_forged: eth_getProof 12/21 proof_miss=9
 presto_wit2_witness_only: eth_getProof 27/60 proof_miss=33
@@ -317,4 +322,6 @@ code_moderato_43m_40960: debug_traceBlockByNumber traced 19/19, unavailable 2/2,
 code_moderato_43m_40960: trace_block traced 10/10, unavailable 1/1, older 0
 code_moderato_43m_40960: trace_replayBlockTransactions traced 9/9, unavailable 1/1, older 0
 workers devnet_dev: rpc parity 11969/11969
+workers r3 devnet_dev: rpc parity 11969/11969
+workers r3 devnet_dev: publishes outside r3's producer 0, answers not the trie's 0
 workers devnet_dev import: 4000 answered
