@@ -27,8 +27,8 @@
 # every failure says why (in_send.sh's .hookerr lines among them).
 # usage: bash tests/xe/in.sh   env: VAL (an xe validator ELF), REF (a
 #        STATE_FILES=full one; both built when unset), N (40), NG (30), W (work dir),
-#        XE_ENV (more environment for the xe validator: TL_XE_ADM_PROC=1
-#        runs admission in a process of its own)
+#        XE_ENV (more environment for the xe validator: TL_XE_ADM_PROC=0
+#        keeps admission in the consensus process)
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd -P)
 cd "$R"

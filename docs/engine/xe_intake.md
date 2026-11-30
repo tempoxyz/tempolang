@@ -535,7 +535,7 @@ flowchart LR
   eth_getBlockByNumber, eth_getTransactionReceipt, ...) reaches the consensus process through their rings and is
   answered between its steps from its own RPC store, which files a finalized block's header, transactions and
   receipt data (node/rpc.tl) before it moves the head eth_blockNumber reports, in the same process. So a reported
-  block is readable at once, with its receipts; tests/xe/in.sh checks it while transactions arrive and land. The two rings are the seam admission's own process takes (TL_XE_ADM_PROC=1, section 8), its state
+  block is readable at once, with its receipts; tests/xe/in.sh checks it while transactions arrive and land. The two rings are the seam admission's own process takes (the default, section 8), its state
   reads served from caches the leader publishes.
 
 Run: build with `STATE_FILES=xe sh scripts/node-devnet/build-validator.sh seed/tlc <out>` and start it as any
@@ -566,13 +566,13 @@ Not yet: transactions over 512 bytes reach the mempool but no block while the in
 transaction that reaches the mempool by gossip as well as admission by the RPC is pooled twice (the second copy
 fails at execution and is dropped after XSV_TRIES blocks).
 
-## 8. Admission in a process of its own (TL_XE_ADM_PROC=1)
+## 8. Admission in a process of its own (the default; TL_XE_ADM_PROC=0 turns it off)
 
 With the intake of section 7, a front worker answers a request only once admission decided it, and admission ran
 in the consensus process between the leader's steps: an answer waited for the leader's next intake step, up to a
 whole build (100-300 ms), so one sender pipe was answered at the leader's pace (bench box, one txgen pipe at 50k
-offered: xe's intake was offered ~34.2k against ~41.2k for disk3's default). TL_XE_ADM_PROC=1 (default off until
-measured on the box; src-tl/xe/xe_in.tl) moves admission into a process of its own, so an answer waits for
+offered: xe's intake was offered ~34.2k against ~41.2k for disk3's default). Admission's own process (the default since
+it was measured on the box, below; TL_XE_ADM_PROC=0 keeps the old path; src-tl/xe/xe_in.tl) moves admission into a process of its own, so an answer waits for
 admission alone. The node's state stays in the consensus process only: admission's process holds none and reads
 what the leader publishes.
 
@@ -633,7 +633,7 @@ flowchart LR
     number; a token not there yet is not hot (the general tier: admitted all the same, the answer unchanged).
   - the head's facts (timestamp, gas limit, number) on the control page under a sequence word; until the leader
     published them every record is refused XAD_R_HEAD and goes today's path, as before the first drain.
-- **Answers.** Byte for byte the full node's (tests/xe/in.sh with XE_ENV=TL_XE_ADM_PROC=1): admitted, "already
+- **Answers.** Byte for byte the full node's (tests/xe/in.sh, the default): admitted, "already
   known", "txpool is full" and "already included" as in section 7, every other refusal on today's path. A
   transaction admission sent to today's path is remembered (65,536 direct-mapped cells of replay key and
   valid_before) and sent there again when repeated (XIN_R_FWD, 15), so a transaction pl_admit took into the
