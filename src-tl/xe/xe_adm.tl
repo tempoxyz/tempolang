@@ -16,7 +16,12 @@
 //       sender or recipient with no index (the index full, or xe_aix's
 //       XAI_SLOW: an address in its stash) is admitted as the general tier
 //       (no hot bit or kind, no columns, XR_NOIDX), its debits keyed by its
-//       address (xad_dkey).
+//       address (xad_dkey). The checks find the sender's index (xai_find,
+//       xe_adm_bal gets XR_NOIDX for a new one); a new sender is inserted
+//       only once its transaction passed every check, and only with a
+//       committed balance above 0, and a recipient only for a sender with
+//       an index, so refused and unfunded senders never fill the index
+//       (which never frees an index).
 // An admitted record is copied once into the pool (xe_adm_init's cap slots:
 // cap records of 256 bytes, then XAD_RAWC raw bytes per slot; the pooled
 // record's raw_ref is the raw bytes' offset in the pool's memory) and its slot ref (u32) written,
@@ -871,12 +876,12 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     if xe_adm_seen(r + XR_SEEN) > now {
         return xad_refuse(r, XadRej.Seen);
     }
-    // (e) the sender's index (none: the general tier, debits by address)
-    let si = xe_adm_idx(r + XR_SENDER);
+    // (e) the sender's index if it has one: a new sender takes one only
+    // once admitted (below), so refused senders never fill the index
+    let si = xai_find(r + XR_SENDER);
     let noix = 0;
     if si >= XAD_NOIX {
         si = XR_NOIDX;
-        noix = 1;
     }
     // (d) balance: committed - pending >= fee (+ amount for pathUSD)
     let nlo = xad_fee(gl, mf);
@@ -926,11 +931,32 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     if xad_nf == 0 {
         return xad_refuse(r, XadRej.Full);
     }
+    // a new sender's index, now that it pays: none for a committed balance
+    // of 0 (a transaction that costs it nothing is the general tier)
+    if si == XR_NOIDX {
+        if blo != 0 || bhi != 0 {
+            si = xe_adm_idx(r + XR_SENDER);
+        }
+        if si >= XAD_NOIX {
+            si = XR_NOIDX;
+            noix = 1;
+        } else {
+            dk = xad_dkey(r + XR_SENDER, si);   // its debits by index from now on (a new index: none yet)
+            df = xad_dfind(dk);
+            dc = df & XAD_DTM;
+        }
+    }
     if pc >= XAD_PRUN || df >= XAD_DT {
         xad_n_run = wadd(xad_n_run, 1);
         return xad_refuse(r, XadRej.Full);     // a probe run with no free cell: counted, as a full pool
     }
-    let ri = xe_adm_idx(r + XR_TO);
+    // the recipient's index (the kernel's column) only for a sender with one
+    let ri = XR_NOIDX;
+    if noix == 0 {
+        ri = xe_adm_idx(r + XR_TO);
+    } else {
+        ri = xai_find(r + XR_TO);
+    }
     if ri >= XAD_NOIX {
         ri = XR_NOIDX;
         noix = 1;
