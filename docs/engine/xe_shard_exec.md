@@ -503,10 +503,11 @@ first stop needing it on L's hot path.
    first hot segment (x3_ring_sync over it, oldest first; 1.64-1.67 s on the bench box, counted in x3_once_us, a
    one-time cost kept out of the per-transaction cost the selection learns); over disk3 (xn_pf_on) the reads stay
    on demand until the ring has come round. A drop (a new epoch) falls back to the on-demand reads until every
-   slot is held again, and x3 drops at any hot segment whose parent is not the last block it sealed with one (a
-   block with no hot segment, an empty one among them, a block another validator built, a fork switch), so the
-   gain holds for a validator that keeps leading with hot blocks, as the lone validator below; a multi-validator
-   node needs x3 to carry its arenas across those blocks first. state.tl still takes the hot segment's writes
+   slot is held again. x3 follows every block on the one it reflects, a block with no hot segment (an empty one
+   among them) and a block another validator built included (docs/engine/xe_x3.md, x3_keep), and drops only when a
+   proposal's parent is not the block it reflects (a fork switch, a decoy, a failed proposal), so the gain holds
+   for a validator of several too (tests/xe/multi.sh with TL_XE=4: no drop, x4_cov > 0 on all four). state.tl
+   still takes the hot segment's writes
    from L, so the general segment, the RPC, the overlays and finalize read it as before. Measured below: L's CPU
    6.68 -> 6.33 us/tx at TL_XE=4.
 2. **Next (stage 3): the write set out of L.** The hot segment's final values go out as xe_st.tl write-set
