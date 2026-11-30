@@ -483,6 +483,9 @@ var vg_m_node: [u8; 16] = "node:";
 // reaches the voter, so the case ends there, counted; anywhere else a stop
 // is a violation.
 var nm_mdie: [u8; 64] = "nodemc: P3 violated: the node stopped (vd_die) with code ";
+// The stub is the harness's world seam (tl0c/det.tl): node/pipe_cand.tl is
+// @deterministic and reaches vd_die, which reports and exits here.
+world node_mc_os { out: vd_die; }
 fn vd_die(code: u64) -> u64 {
     if nm_failop != 0 {
         nm_add(4, 1);
