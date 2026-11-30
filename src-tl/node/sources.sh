@@ -176,8 +176,8 @@ if [ "${STATE_FILES:-}" = disk3 ]; then
 fi
 if [ "${STATE_FILES:-}" = full ]; then
   STATE_FILES="$T/mpt_mem.tl $T/state.tl"
-  # FULL_R3=1: state.tl's roots through r3 unless the node runs with
-  # TL_FULL_R3=0 (store/state_r3.tl): the engine, its provider over
+  # FULL_R3=1: r3 linked, state.tl's roots through it when the node runs
+  # with TL_FULL_R3=1 (store/state_r3.tl; default 0): the engine, its provider over
   # state.tl's tries (xe/xe_r3p_mem.tl) and the caller; r3 needs the JIT
   # keccak (crypto/keccak_jit.tl: CRYPTO above, or the build line's own).
   # Without it the seam's stub, which keeps the tries' roots. The

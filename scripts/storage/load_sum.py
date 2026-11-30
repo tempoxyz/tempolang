@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # The load axis's per-phase summary (scripts/storage/load.sh): the blocks after
 # head <lo> up to the node's head now, read over its RPC, written to <out>.jsonl
-# (number, timestamp_ms, txs, gas), then over the blocks after the first 5
+# (number, timestamp_ms, txs, gas, hash: scripts/engine/xe_chain_check.py ties
+# them to the chain a validator replayed), then over the blocks after the first 5
 # (bench-e2e.nu's warmup) up to the last one with a transaction (txgen stops
 # early when one of its transactions misses inclusion): tps and mgas_s (the
 # kept blocks after the first, over the first-to-last kept timestamp span),
@@ -23,7 +24,7 @@ with open(out + ".jsonl", "w") as f:
         b = rpc("eth_getBlockByNumber", [hex(n), False])
         ms = b.get("timestampMillisPart")
         r = {"number": n, "timestamp_ms": int(b["timestamp"], 16) * 1000 + (int(ms, 16) if ms else 0),
-             "txs": len(b.get("transactions") or []), "gas": int(b["gasUsed"], 16)}
+             "txs": len(b.get("transactions") or []), "gas": int(b["gasUsed"], 16), "hash": b.get("hash")}
         bl.append(r); f.write(json.dumps(r) + "\n")
 k = bl
 if os.environ.get("LOAD_TRIM_IDLE") == "1":

@@ -215,8 +215,8 @@ var sr3_prt: [u8; 32];             // its root, once read
     return d;
 }
 
-// The knobs, once (node/state_full.tl sf_init, before any root): st_r3 1
-// unless TL_FULL_R3 is set to another number than 1. Returns st_r3.
+// The knobs, once (node/state_full.tl sf_init, before any root): st_r3 0
+// unless TL_FULL_R3 is set to 1. Returns st_r3.
 @once fn sr3_cfg() -> u64 {
     if sr3_cfgd == 1 {
         return st_r3;
