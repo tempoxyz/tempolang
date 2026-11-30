@@ -1443,7 +1443,7 @@ fn v2w_read_copy(at: u64, seq: u64) -> u64 {
 
 // Every whole record after the superblock's block replayed as a layer:
 // 0, or 4 (a whole record that does not follow: corrupt).
-fn v2w_recover() -> u64 {
+@after(v2_open) fn v2w_recover() -> u64 {
     v2w_tail = 0;
     let pos = v2_wal_lw;
     let seq = v2_wal_seq;

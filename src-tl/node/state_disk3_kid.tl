@@ -254,7 +254,7 @@ var d3c_n_fns: u64;                // ns folding
 // stager forks: the child's reader slot reserved and its pin dropped (a
 // reserved slot pins the generation it was reserved at: d3c_arm pins it
 // again for each child), the op buffer mapped (the block path maps nothing).
-fn d3c_open() -> u64 {
+@after(d3_open) fn d3c_open() -> u64 {
     d3t_c_env();
     if d3c_xb == 0 {
         d3c_xb = mpt_block(D3C_XB, 1);
