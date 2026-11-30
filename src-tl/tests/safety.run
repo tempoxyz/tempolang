@@ -469,6 +469,26 @@ check0 < tests/safety/ok_span_down.tl => tests/safety/ok_span_down.report
 !1 check0 < tests/safety/reject_span_fit_scaled.tl => tests/safety/reject_span_fit_scaled.report
 build0 < tests/safety/ok_span_fit.tl
 check0 < tests/safety/ok_span_fit.tl => tests/safety/ok_span_fit.report
+!1 build0 < tests/safety/reject_span_low_wrap.tl => tests/safety/reject_span_low_wrap.out
+!1 check0 < tests/safety/reject_span_low_wrap.tl => tests/safety/reject_span_low_wrap.report
+!1 build0 < tests/safety/reject_span_low_under.tl => tests/safety/reject_span_low_under.out
+!1 check0 < tests/safety/reject_span_low_under.tl => tests/safety/reject_span_low_under.report
+!1 build0 < tests/safety/reject_span_low_wide.tl => tests/safety/reject_span_low_wide.out
+!1 check0 < tests/safety/reject_span_low_wide.tl => tests/safety/reject_span_low_wide.report
+!1 build0 < tests/safety/reject_span_low_other.tl => tests/safety/reject_span_low_other.out
+!1 check0 < tests/safety/reject_span_low_other.tl => tests/safety/reject_span_low_other.report
+!1 build0 < tests/safety/reject_span_low_moved.tl => tests/safety/reject_span_low_moved.out
+!1 check0 < tests/safety/reject_span_low_moved.tl => tests/safety/reject_span_low_moved.report
+!1 build0 < tests/safety/reject_span_low_exit.tl => tests/safety/reject_span_low_exit.out
+!1 check0 < tests/safety/reject_span_low_exit.tl => tests/safety/reject_span_low_exit.report
+!1 build0 < tests/safety/reject_span_low_scaled.tl => tests/safety/reject_span_low_scaled.out
+!1 check0 < tests/safety/reject_span_low_scaled.tl => tests/safety/reject_span_low_scaled.report
+!1 build0 < tests/safety/reject_span_low_var.tl => tests/safety/reject_span_low_var.out
+!1 check0 < tests/safety/reject_span_low_var.tl => tests/safety/reject_span_low_var.report
+!1 build0 < tests/safety/reject_span_low_paren.tl => tests/safety/reject_span_low_paren.out
+!1 check0 < tests/safety/reject_span_low_paren.tl => tests/safety/reject_span_low_paren.report
+build0 < tests/safety/ok_span_low.tl
+check0 < tests/safety/ok_span_low.tl => tests/safety/ok_span_low.report
 !1 build0 < tests/safety/reject_cstr_written.tl => tests/safety/reject_cstr_written.out
 !1 check0 < tests/safety/reject_cstr_written.tl => tests/safety/reject_cstr_written.report
 !1 build0 < tests/safety/reject_cstr_full.tl => tests/safety/reject_cstr_full.out

@@ -6179,6 +6179,10 @@ fn sf_expr(min: u64) -> u64 {
     let fv = rg_xv;
     let fl = rg_xl;
     let fr = rg_xr;
+    // The left operand's relational span fact (rg_xd), only when the
+    // previous operator of this loop was the + that made it.
+    let fd = 0;
+    let fdl = 0;
     let steps = 0;
     while steps < MAX_TOK fuel MAX_TOK {
         steps = steps + 1;
@@ -6257,6 +6261,12 @@ fn sf_expr(min: u64) -> u64 {
                 }
             } else if op == P_PLUS && rk != RG_NONE {
                 rg_add(rk, rg_xv, rg_xl, rg_xr, alo, ahi, ls, 1);
+            } else if op == P_MINUS && fd != 0 && rg_sub_rel(fd, fdl, sf_rlo, sf_rhi) {
+                // A span base plus a local known at most its length, minus
+                // at most that local's lower bound (a lower-bound span).
+                if alo < sf_rhi {
+                    sf_rgok = rg_sub_ok();
+                }
             } else if op == P_MINUS && (fk == RG_SPAN || fk == RG_AVAIL) {
                 // A region address minus at most its offset's lower bound.
                 if rg_sub(fk, fv, fl, fr, sf_rlo, sf_rhi) && alo < sf_rhi {
@@ -6278,6 +6288,8 @@ fn sf_expr(min: u64) -> u64 {
         fv = rg_xv;
         fl = rg_xl;
         fr = rg_xr;
+        fd = rg_xd;
+        fdl = rg_xdl;
         k = SFK_VAL;
     }
     rg_xk = fk;

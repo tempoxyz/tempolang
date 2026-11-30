@@ -54,6 +54,13 @@ var rg_xr: u64;
 // RG_SPAN only: the offset is at least rg_xl (rg_xl <= rg_xv), so a - c
 // with c <= rg_xl stays at or above the span base.
 var rg_xl: u64;
+// Set only by rg_add's relational span case (a span base plus an offset
+// local b with b + d <= n known): the address has at least rg_xd - 1
+// bytes left (0: nothing known), and its offset from the span's base is
+// at least rg_xdl. safety.tl's sf_expr_d reads it for the very next
+// operator of the same expression (rg_sub_rel) and nowhere else.
+var rg_xd: u64;
+var rg_xdl: u64;
 // Per symbol, valid while rg_sep[s] == rg_ep: assignments + lets in the
 // current function, parameter index + 1; a stable local's form while
 // rg_fep[s] == rg_ep.
@@ -174,6 +181,8 @@ var rg_ncall: u64;
     rg_xv = 0;
     rg_xl = 0;
     rg_xr = 0;
+    rg_xd = 0;
+    rg_xdl = 0;
     return 0;
 }
 
@@ -791,6 +800,12 @@ var rg_mk: u64;
             let d = sf_rel_max(bs, n);
             if d > 0 && d <= SF_ADDR_TOP {
                 let dk = (d - 1) * ks;
+                if dk >= lv && ll <= lv && ll <= SF_ADDR_TOP && blo <= bhi && blo <= SF_ADDR_TOP {
+                    // Kept for a lower-bound span offset (rg_sub_rel):
+                    // dk - lv bytes left, the offset at least ll + blo.
+                    rg_xd = dk - lv + 1;
+                    rg_xdl = ll + blo;
+                }
                 if dk > lv {
                     rg_xk = RG_AVAIL;
                     rg_xv = dk - lv;
@@ -849,6 +864,27 @@ var rg_mk: u64;
         return 1;
     }
     return 0;
+}
+
+// a - c right after a + whose rg_add kept a relational span fact (d: its
+// rg_xd, dl: its rg_xdl), c in [blo, bhi]: a lower-bound span offset. The
+// address p + o (o the offset from the span's base p, at least dl) has at
+// least d - 1 bytes left; with c <= dl the difference stays at or above p
+// and has c (so at least blo) more bytes left: the shape "src + i - 8"
+// under "i <= n" with i >= 8 reads 8 bytes of an n-byte span. Sets rg_x*
+// to that RG_AVAIL form and returns 1, else returns 0 with no form.
+@total fn rg_sub_rel(d: u64, dl: u64, blo: u64, bhi: u64) -> u64 {
+    rg_none();
+    if d == 0 || d > SF_ADDR_TOP || dl > SF_ADDR_TOP || blo > bhi || bhi > dl {
+        return 0;
+    }
+    if blo > SF_ADDR_TOP {
+        return 0;
+    }
+    rg_xk = RG_AVAIL;
+    rg_xv = d - 1 + blo;
+    rg_xl = dl - bhi;
+    return 1;
 }
 
 // After rg_sub returned 1, for a - the interval prover could not prove.
