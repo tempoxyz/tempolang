@@ -1792,6 +1792,27 @@ held at 2,500 MHz was rejected), two runs per arm alternating:
   decides the mix.
 - Rust still stalls (block p99 7.6-8.8 s); disk3's p99 stays near 530 ms.
 
+### X2 at 386fc444: xe over disk3 (TL_XE_SRC=0 TL_V3_PF=4) vs disk3, UNVERIFIED (2026-11-29)
+
+**Unverified and partial.** No chain check ran: the disk3 replayer (scripts/engine/xe_box.sh d3run, verify with VERIFY_STATE=disk3) landed after these runs, and the verified rerun (X2b) will use it. Bundles at main 386fc444 (past the r3 fix 1812e072): `STATE_FILES=xe XE_COLD=disk3` (its defaults TL_XE_SRC=0 TL_V3_PF=4 TL_PAR=0 TL_WARM_BUILD=0, no TL_* set) and `STATE_FILES=disk3`, alternating on the same box. Two m4-metal-large boxes in AMS (EPYC 9254, performance governor, loopback NOTRACK, clock gate before every 150k run: cores 0-7 4,050-4,071 MHz). Both phases, DURATION=90, MEM_CAP=24G, COLD=1. 50k: CPUS=0-7, one txgen pipeline, LOAD_ACCOUNTS=2000, N=3. 150k: W4's txgen (TXGEN_PIPES=8, LOAD_ACCOUNTS=625 each, `--max-pending 0`), node CPUS=0-7 (TXGEN_CPUS=8-23,32-47) or 0-15 (TXGEN_CPUS=16-23,32-47). The 150k cells are cut short: a harness bug repeated each 150k load three times back to back, and the boxes' 2 h ran out; the 16-core row has one 75 GiB run and none at 10 GiB. Rust's rows are M2f's (Rust does not use r3; 8 cores only).
+
+| Cell (cold / warm tx/s) | xe over disk3 | disk3 | Rust (M2f) |
+|---|---|---|---|
+| 10 GiB, 50k (N=3) | **40,596 / 40,964** [40,229-40,735] | 40,417 / 40,787 [40,082-40,421] | 22,054 / 22,469 |
+| 75 GiB, 50k (N=3) | **39,211 / 39,949** [39,032-39,251] | 38,516 / 39,050 [38,259-38,745] | 21,276 / 21,692 |
+| 10 GiB, 150k, 8 cores | **59,591 / 44,840 and 59,914 / 47,690** (N=2) | cut off | 18,247 / 18,923 |
+| 75 GiB, 150k, 8 cores | 55,208 / OOM-killed (N=1) | 46,059 / OOM-killed (N=1) | 15,864 / 15,848 |
+| 75 GiB, 150k, 16 cores | 55,037 / OOM-killed (N=1) | | |
+
+| Median | xe over disk3 10 GiB 50k | disk3 10 GiB 50k | xe over disk3 75 GiB 50k | disk3 75 GiB 50k |
+|---|---|---|---|---|
+| Block p50 / p99, cold | 337 / 428 ms | 287 / 428 ms | 341 / 428 ms | 289 / 429 ms |
+| Node CPU per tx | 96 us | 103 us | 101 us | 109 us |
+
+- At 50k both arms take what one pipeline offers (~42k); xe over disk3 leads by 0.4-1.8% at 7-8% less CPU per transaction.
+- At 150k with W4's txgen, xe over disk3 includes 59.6-59.9k cold at 10 GiB (W4 measured 59,023, also unverified), 305 ms block p50; its warm phase falls to 44.8-47.7k, with 43k sends a phase failing in receipt collection after the send.
+- At 75 GiB and 150k every warm phase was OOM-killed at MEM_CAP=24G (xe over disk3 at 8 and 16 cores, disk3 at 8): that cell does not fit 24G at this offered rate.
+
 ### m4-metal-large at 630a535a, disk3 M2f (2026-11-29)
 
 Milestone M2f on main 630a535a. Since M2e:
