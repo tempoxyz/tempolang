@@ -234,6 +234,10 @@ fn x4_fork_skip(on: u64) -> u64 {
     }
     imp_kept = xo_map(IMP_KEPT_REC, 0);
     imp_kept_logs = xo_map(IMP_KEPT_CAP, 0);
+    // no fee payers kept here (node/import.tl imp_kept_fp): Z keeps the hot
+    // transactions' receipts in its own copy, so the RPC store recovers
+    // their fee payers as before
+    imp_kept_fp = 0;
     if imp_keep == 0 {
         x4_kforced = 1;
     }
