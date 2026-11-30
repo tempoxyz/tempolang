@@ -981,6 +981,7 @@ var xs_co_k: [u64; 524288];      // cell: gen << 48 | key + 1 (another gen: empt
 var xs_co_v: [u64; 524288];      // first index | last index << 32
 var xs_co_ix: [u64; 262144];     // the kept entries, in output order
 @range(65535) var xs_co_gen: u64;
+var xs_co_n: u64;                // the last call's n (xw_co_late's bound)
 
 @total fn xs_co_hash(k: u64) -> u64 {
     return xs_mix(xs_mix(0x243F6A8885A308D3, k), xs_co_gen) & XS_CO_MASK;
@@ -1057,8 +1058,10 @@ var xs_co_ix: [u64; 262144];     // the kept entries, in output order
 
 @total fn xw_coalesce(off: Off, n: u64) -> u64 {
     if n > XS_CO_MAXN {
+        xs_co_n = 0;
         return XS_CO_FULL;
     }
+    xs_co_n = n;
     if xs_co_gen >= 65534 {
         let z = 0;
         while z < XS_CO_CAP fuel 524288 {
@@ -1110,6 +1113,35 @@ var xs_co_ix: [u64; 262144];     // the kept entries, in output order
         pass = pass + 1;
     }
     return m;
+}
+
+// After xw_coalesce(off, n): how many of the range's first p entries (the
+// pieces streamed into r3 while the block ran, xr3_part) are not final: a
+// later entry of the same (kid, kind) replaces it, or a later DEL of its
+// address drops it. A piece may carry only keys no later entry of the block
+// writes (the expiring-nonce slices), so this is 0; anything else is a write
+// r3 took that the block's final state does not hold. p past the last call's
+// n counts the rest as not final.
+@total fn xw_co_late(off: Off, p: u64) -> u64 {
+    let c = 0;
+    let r = 0;
+    while r < p && r < XS_CO_MAXN fuel 262144 {
+        if r >= xs_co_n {
+            c = c + 1;
+        } else {
+            let i = wadd(off, r);
+            let kid = xw_kid(i);
+            let kind = xw_kind(i);
+            let f = xs_co_find(off, kid | (kind << 32), kid);
+            if f >= XS_CO_CAP || (xs_co_v[f] >> 32) != r {
+                c = c + 1;
+            } else if kind != XsKind.Del && xs_co_deleted(off, kid, r) != 0 {
+                c = c + 1;
+            }
+        }
+        r = r + 1;
+    }
+    return c;
 }
 
 // The j-th entry xw_coalesce kept: its index from off, and its first

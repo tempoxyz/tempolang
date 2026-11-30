@@ -789,6 +789,7 @@ var xt_qk: [u64; 512];    // block entries: kid
 var xt_qn: [u64; 512];    // kind
 var xt_qa: [u64; 512];    // address index
 var xt_qm: [u64; 512];    // the model's output: entry index | first << 32
+var xt_qf: [u64; 512];    // the model: 1 when entry r is final (kept)
 @pre(u < XT_NU) fn xt_ckid(o: XsOwn, u: u64) -> u64 {
     let a = xt_a(u);
     let kid = xk_intern(o, xt_ap(a), xt_slotp(u), xt_kind(u));
@@ -852,6 +853,7 @@ fn xt_cmodel(n: u64) -> u64 {
                     }
                     q = q + 1;
                 }
+                xt_qf[r] = keep;
                 if keep == 1 && m < 512 {
                     xt_qm[m] = r | (first << 32);
                     m = m + 1;
@@ -879,6 +881,19 @@ fn xt_ccheck(blk: u64, off: u64, n: u64) -> u64 {
             return xt_fail(93, blk, j);
         }
         j = j + 1;
+    }
+    // every prefix as a mid-block piece: xw_co_late counts its entries the
+    // model does not keep
+    let p = 0;
+    let late = 0;
+    while p <= n && p <= 512 fuel 513 {
+        if xw_co_late(off, p) != late {
+            return xt_fail(98, blk, p);
+        }
+        if p < n && p < 512 && xt_qf[p] == 0 {
+            late = late + 1;
+        }
+        p = p + 1;
     }
     return want;
 }
