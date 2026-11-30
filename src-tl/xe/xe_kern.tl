@@ -332,8 +332,11 @@ const XE_MEMO_LOG = 2131;
 // Poisson(a) - 1); a cell is occupied when Q + its arrivals >= 1),
 // 5.0e-3 for k = 8, 1.1e-4 for 16, 9.2e-8 for 32, 1.1e-10 for 48 and
 // 1.6e-13 for 64. At 32, with about three probes a transaction, that is
-// about one transaction in 3.6 million. Hashes ground to one home can
-// still build a longer run, and the tests build them on purpose, so a
+// about one transaction in 3.6 million. xe_seen_kdel's shift reads at most
+// XE_SKD (24) cells past the deleted one: the 24 cells after an occupied
+// cell are all occupied with chance 5.3e-6 in the same model (1.7e-7 for
+// 32), about one transaction in 190,000, which xe_tx1 finishes as below.
+// Hashes ground to one home can still build a longer run, and the tests build them on purpose, so a
 // probe that reaches XE_SK cells never answers anything: xe_tx stops
 // there and its caller, xe_tx1, finishes the transaction exactly, off the
 // budgeted path, counting it in XM_SRUN:
@@ -349,13 +352,17 @@ const XE_MEMO_LOG = 2131;
 // xe_batch) still matches it. tests/xe_kern (xe_kernbench 1, case 21)
 // plants runs longer than XE_SK at a transaction's hashes.
 
-const XE_SK = 32;                 // cells a hot probe reads at most
+const XE_SK = 32;                 // cells a hot lookup or insert reads at most
+const XE_SKD = 24;                // cells xe_seen_kdel's shift reads at most (its comment)
 const XE_SRUN = 18446744073709551615;   // xe_seen_kfind / kput: XE_SK occupied cells, unresolved
 const XE_SP_RETRY = 1;            // XM_SPEND: run it again with the exact cells
 const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 
-// xe_seen_find within XE_SK cells: the cell holding hash h + 1, 0 when
-// absent, or XE_SRUN when the XE_SK cells from its home hold other hashes.
+// xe_seen_find within XE_SK cells: the cell holding hash h + 1; when
+// absent, XE_SCAP + 1 + the empty cell the probe stopped at (where
+// xe_seen_kput would insert it: xe_tx inserts there itself when no shift
+// came near, xe_seen_near); or XE_SRUN when the XE_SK cells from its home
+// hold other hashes.
 // Budget: the static bound rounded up, the largest over the builds that
 // link it (at 49cb677b's compiler: 1,407 in the kernel bench and tests,
 // 2,239 in the node's and the offline builder's: XE_SK cells, ~44-70 each,
@@ -369,7 +376,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
     while n < XE_SK fuel XE_SK {
         let cw = load64(m + XE_SEEN + 8 * i);
         if cw == 0 {
-            return 0;
+            return XE_SCAP + 1 + i;
         }
         if (cw >> 22) == tag {
             let pos = wsub(cw & XE_PMASK, 1);
@@ -383,6 +390,22 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
         n = n + 1;
     }
     return XE_SRUN;
+}
+
+// A lookup that stopped at the empty cell e read cells e - XE_SK + 1 to
+// e at most, and xe_seen_kdel's shift from the deleted cell oldc - 1
+// writes cells oldc - 1 to oldc - 1 + XE_SK - 1 at most: 1 when the two
+// ranges are apart (oldc 0 or past XE_SCAP: nothing deleted), so the cells
+// the lookup read are as it read them: none holds the hash, e is empty,
+// and xe_seen_kput would insert at e, which xe_tx then does itself; else
+// 0 (xe_seen_kput probes again). The ring slot written since names no cell
+// left: its old hash's cell was oldc - 1, outside those cells.
+@total fn xe_seen_near(e: u64, oldc: u64) -> u64 {
+    let d = wsub(oldc, 1);
+    if d >= XE_SCAP || (wsub(e, d) & XE_SMASK) > 2 * XE_SK {
+        return 1;
+    }
+    return 0;
 }
 
 // xe_seen_put within XE_SK cells: 0 when done, or XE_SRUN with nothing
@@ -418,28 +441,35 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
     return XE_SRUN;
 }
 
-// xe_seen_del's first XE_SK steps: 0 when the shift reached the run's
+// xe_seen_del's first XE_SKD steps: 0 when the shift reached the run's
 // empty cell, else where it stopped, (hole + 1) | j << 32, for
 // xe_seen_drun to finish (until then the run is mid-shift: nothing may
-// probe it).
-// Budget: the static bound rounded up (at 49cb677b: 1,250 in the kernel
-// bench, 1,506 in the node's: XE_SK cells, 40-47 each; 2,084 / 2,276
-// before 13034ada). Target ~40 (the run past a cell is ~0.7 cells).
-@insns(1510) @total @span(m, XE_BYTES) @pre(i < XE_SCAP) fn xe_seen_kdel(m: u64, i: u64) -> u64 {
+// probe it). The step has no branch on the cells but the run's end (the
+// one the loop exits on): a shift at a cell's home is the data-dependent
+// branch probes mispredict most, so each step writes the cell to the hole
+// whether or not it moves, and the hole follows it when it does.
+// Budget: the static bound rounded up (1,378 in the node's xe builds,
+// 1,066 in the kernel bench: XE_SKD cells, 45-57 each; 1,504 /
+// 1,088 at XE_SK cells with the branch). Target ~40 (the run past a cell
+// is ~0.7 cells).
+@insns(1400) @total @span(m, XE_BYTES) @pre(i < XE_SCAP) fn xe_seen_kdel(m: u64, i: u64) -> u64 {
     let hole = i;
     let j = (i + 1) & XE_SMASK;
     let n = 0;
-    while n < XE_SK fuel XE_SK {
+    while n < XE_SKD fuel XE_SKD {
         let cw = load64(m + XE_SEEN + 8 * j);
         if cw == 0 {
             store64(m + XE_SEEN + 8 * (hole & XE_SMASK), 0);
             return 0;
         }
+        // the shift without a branch on its data: cw goes to the hole
+        // either way (when it stays, the hole is written again later: by
+        // the next cell that moves, the final 0, or xe_seen_drun), and the
+        // hole moves to j when cw's home is not between the hole and j
         let home = (cw >> 22) & XE_SMASK;
-        if (wsub(j, home) & XE_SMASK) >= (wsub(j, hole) & XE_SMASK) {
-            store64(m + XE_SEEN + 8 * (hole & XE_SMASK), cw);
-            hole = j;
-        }
+        let mv = (wsub(j, home) & XE_SMASK) >= (wsub(j, hole) & XE_SMASK);
+        store64(m + XE_SEEN + 8 * (hole & XE_SMASK), cw);
+        hole = hole ^ ((hole ^ j) & wsub(0, mv));
         j = (j + 1) & XE_SMASK;
         n = n + 1;
     }
@@ -723,13 +753,16 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 // transaction (parts=7 less parts=0 unchanged at 997).
 // target 1,100 (1,005 measured: xe_cg's parts=7 less parts=0); the budget
 // is the static bound rounded up, the largest over the builds that link it
-// (at 49cb677b's compiler: 6,543 in the kernel bench and tests, 9,425 in
-// the node's and the offline builder's, every callee bounded, the largest
-// the probes below; 13,307 / 14,675 before 13034ada's codegen): the
-// straight-line transaction (~1,850, the bound before the seen probes'
-// cap) plus two xe_seen_kfind, one xe_seen_kdel and one xe_seen_kput at
-// XE_SK cells each. A probe past XE_SK cells is xe_tx1's (off this budget).
-@refines(rx_ref_tx, rx_abs) @insns(9450) @halts("unreviewed") @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
+// (9,308-9,312 in the node's xe builds, 6,230 in the kernel bench;
+// 9,410 / 6,227 before xe_seen_kdel's cap of XE_SKD cells; at 49cb677b's
+// compiler 9,425 / 6,543; 13,307 / 14,675 before 13034ada's codegen; every
+// callee bounded, the largest the probes below): the straight-line
+// transaction (~1,850, the bound before the seen probes' cap) plus two
+// xe_seen_kfind and one xe_seen_kput at XE_SK cells each and one
+// xe_seen_kdel at XE_SKD. A probe past them is xe_tx1's (off this budget).
+// The insert usually skips xe_seen_kput's probe: the new hash's lookup
+// already found the empty cell it goes to (xe_seen_near).
+@refines(rx_ref_tx, rx_abs) @insns(9350) @halts("unreviewed") @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
     let mi = m + XE_MISC;
     let parts = load64(mi + XM_PARTS);
     let a0 = load64(r + XR_IDX);
@@ -818,35 +851,38 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
         return wo;
     }
     let ring = m + XE_RING + 32 * ptr;
-    let oldc = 0;                    // the evicted hash's cell + 1
+    let oldc = 0;                    // the evicted hash's cell + 1 (> XE_SCAP: absent)
     let evict = 0;
+    let hc = 0;                      // xe_seen_kfind's (or xe_seen_hint's) answer for the hash
     if (parts & XP_NONCE) != 0 {
         if vb <= now || vb - now > XE_WINDOW {
             st = XeStat.InvTime;
         } else {
-            let hc = xe_seen_kfind(m, h);
-            if hc > XE_SCAP {
+            hc = xe_seen_kfind(m, h);
+            if hc == XE_SRUN {
                 hc = xe_seen_hint(m, XM_SHH);
                 if hc > XE_SCAP {
                     return xe_seen_retry(m, wo);   // nothing written yet: xe_tx1 runs it again
                 }
             }
-            if hc != 0 {
-                if xe_seen_exp(m, hc - 1) > now {
+            let hi = wsub(hc, 1);
+            if hi < XE_SCAP {                // present (else absent: hc > XE_SCAP)
+                if xe_seen_exp(m, hi) > now {
                     st = XeStat.InvReplay;
                 }
             }
             if st == XeStat.Ok && xe_zero32(ring) == 0 {
                 evict = 1;
                 oldc = xe_seen_kfind(m, ring);
-                if oldc > XE_SCAP {
+                if oldc == XE_SRUN {
                     oldc = xe_seen_hint(m, XM_SHR);
                     if oldc > XE_SCAP {
                         return xe_seen_retry(m, wo);
                     }
                 }
-                if oldc != 0 {
-                    if xe_seen_exp(m, oldc - 1) > now {
+                let oi = wsub(oldc, 1);
+                if oi < XE_SCAP {                // present
+                    if xe_seen_exp(m, oi) > now {
                         st = XeStat.InvRing;
                     }
                 }
@@ -995,8 +1031,9 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
             store64(ne + 80, load64(ring + 16));
             store64(ne + 88, load64(ring + 24));
             wo = wo + 32;
-            if oldc != 0 && oldc <= XE_SCAP {
-                dr = xe_seen_kdel(m, oldc - 1);
+            let oi = wsub(oldc, 1);
+            if oi < XE_SCAP {
+                dr = xe_seen_kdel(m, oi);
             }
         }
         store64(ring, load64(h));
@@ -1007,6 +1044,10 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
         // probes left, xe_tx1 finishes before anything probes again
         if dr != 0 {
             xe_seen_defer(m, dr, ptr, vb);
+        } else if hc > XE_SCAP && xe_seen_near((hc - 1) & XE_SMASK, oldc) == 1 {
+            // xe_seen_kput's insert, at the cell the lookup found empty
+            store64(m + XE_SEEN + 8 * ((hc - 1) & XE_SMASK), (load64(h) & 18446744073705357312) | (ptr + 1));
+            store64(m + XE_EXP + 8 * ptr, vb);
         } else if xe_seen_kput(m, h, ptr, vb) != 0 {
             xe_seen_defer(m, 0, ptr, vb);
         }
@@ -1070,10 +1111,10 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 // xe_batch, check XM_SPEND after xe_tx the same way), never through xe_tx
 // alone: until it is done the seen table may be mid-shift.
 // Budget: the static bound rounded up, the largest over the builds that
-// link it (at aca1aa76's compiler: 9,444 in the node's xe build, 6,558 in
-// the kernel bench and tests): xe_tx and the XM_SPEND check, xe_seen_fix
-// an @event (its uncapped probes are not budgeted).
-@insns(9600) @total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx1(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
+// link it (9,339-9,343 in the node's xe builds, 6,257 in the kernel
+// bench; 9,444 / 6,558 at aca1aa76's compiler): xe_tx and the XM_SPEND
+// check, xe_seen_fix an @event (its uncapped probes are not budgeted).
+@insns(9380) @total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx1(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
     let o = xe_tx(m, r, res, w, wo);
     if load64(m + XE_MISC + XM_SPEND) != 0 {
         return xe_seen_fix(m, r, res, w, wo, o);
@@ -1143,20 +1184,21 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 }
 
 // Prefetch what xe_tx will read for the record at r (XR): the three
-// balance cells, the recipient's flags and the seen cell of its hash.
+// balance cells, both accounts' flags and the seen cell of its hash. An
+// index past the kernel's (XeStat.Slow: xe_tx reads none of these)
+// prefetches the cell it masks to, harmlessly.
 @insns(90) @total @span(m, XE_BYTES, r, XR_SZ) fn xe_pf_tx(m: u64, r: u64) -> u64 {
     let a0 = load64(r + XR_IDX);
-    let s = a0 & 4294967295;
-    let t = a0 >> 32;
+    let s = a0 & (XE_MAXA - 1);
+    let t = (a0 >> 32) & (XE_MAXA - 1);
     let a1 = load64(r + XR_COLF);
     let tok = a1 & 3;
     let ftk = (a1 >> 16) & 3;
-    if s < XE_MAXA && t < XE_MAXA {
-        prefetch(m + XE_COLB * ftk + 16 * s);
-        prefetch(m + XE_COLB * tok + 16 * s);
-        prefetch(m + XE_COLB * tok + 16 * t);
-        prefetch(m + XE_FLG + t);
-    }
+    prefetch(m + XE_COLB * ftk + 16 * s);
+    prefetch(m + XE_COLB * tok + 16 * s);
+    prefetch(m + XE_COLB * tok + 16 * t);
+    prefetch(m + XE_FLG + t);
+    prefetch(m + XE_FLG + s);
     // the probe may run into the next line (a home in a line's last cells)
     let c = m + XE_SEEN + 8 * ((load64(r + XR_REPLAY) >> 22) & XE_SMASK);
     prefetch(c);
@@ -1196,10 +1238,11 @@ const XE_PFR_K = 1;
 // their record's three lines 3 * pf ahead (the state prefetch reads lines
 // 0 and 2; 3 * pf measured ahead of 2 * pf on the Hand, interleaved runs).
 // The write set goes to w (XE_WSB bytes). Returns its length.
-// Budget: linear in n, the static bound rounded up (at aca1aa76's
-// compiler: 41 + 9,733 * n in the node's xe build, 41 + 6,825 * n in the
-// kernel bench and tests; xe_seen_fix an @event, as in xe_tx1).
-@insns(50 + 9900 * n) @refines(rx_ref_tx, rx_abs) @halts("unreviewed") @span(m, XE_BYTES, slab, ns * XR_SZ, refs, nr * 4, res, nr * XE_RES, w, XE_WSB) @pre(n <= XE_BATCH && pf <= 64) fn xe_batch(m: u64, slab: u64, ns: u64, refs: u64, nr: u64, i0: u64, n: u64, res: u64, w: u64, pf: u64) -> u64 {
+// Budget: linear in n, the static bound rounded up (41 + 9,623 * n in the
+// node's xe builds, 41 + 6,488 * n in the kernel bench; 41 + 9,733 * n /
+// 41 + 6,825 * n at aca1aa76's compiler; xe_seen_fix an @event, as in
+// xe_tx1).
+@insns(50 + 9650 * n) @refines(rx_ref_tx, rx_abs) @halts("unreviewed") @span(m, XE_BYTES, slab, ns * XR_SZ, refs, nr * 4, res, nr * XE_RES, w, XE_WSB) @pre(n <= XE_BATCH && pf <= 64) fn xe_batch(m: u64, slab: u64, ns: u64, refs: u64, nr: u64, i0: u64, n: u64, res: u64, w: u64, pf: u64) -> u64 {
     let wo = 0;
     if i0 >= nr || n > nr - i0 {
         rt_fatal(98);                    // positions outside the block
