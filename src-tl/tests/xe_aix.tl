@@ -49,7 +49,7 @@ fn xt_num(i: u64, def: u64) -> u64 {
 
 @total fn xt_next() -> u64 {
     xt_rng = wadd(xt_rng, 0x9e3779b97f4a7c15);
-    return xai_mix(xt_rng);
+    return xo_mix(xt_rng);
 }
 
 var xt_words: [u8; 128] = "xe_aix test accounts=| cap=| stashed=| slow=| child_bad=| ok=| FAIL |";

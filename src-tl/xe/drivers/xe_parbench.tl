@@ -434,12 +434,12 @@ fn xpb_bench() -> u64 {
     let h = 0;
     let a = 0;
     while a <= na && a < XE_MAXA fuel XE_MAXA {
-        h = xy_mix(wadd(h, load64(m + 16 * a)));
-        h = xy_mix(wadd(h, load64(m + XE_COLB + 16 * a)));
+        h = xo_mix(wadd(h, load64(m + 16 * a)));
+        h = xo_mix(wadd(h, load64(m + XE_COLB + 16 * a)));
         a = a + 1;
     }
-    h = xy_mix(wadd(h, load64(m + XE_MISC + XM_PTR)));
-    h = xy_mix(wadd(h, load64(m + XE_MISC + XM_COLL)));
+    h = xo_mix(wadd(h, load64(m + XE_MISC + XM_PTR)));
+    h = xo_mix(wadd(h, load64(m + XE_MISC + XM_COLL)));
     return h;
 }
 

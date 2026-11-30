@@ -87,7 +87,7 @@ var mz_i_lg: u64;                 // the state's before the block
 var mz_i_cg: u64;                 // its seen cells around the homes
 
 @trusted("mc harness") fn mz_mix(h: u64, v: u64) -> u64 {
-    return xy_mix(wadd(xy_mix(h), v));
+    return xo_mix(wadd(xo_mix(h), v));
 }
 
 // Hash q's four words (its first word places its home).
@@ -98,9 +98,9 @@ var mz_i_cg: u64;                 // its seen cells around the homes
     mz_home[q] = home;
     let a = bufaddr(mz_h) + 32 * q;
     store64(a, ((wadd(q, 1) * 40503) << 45) | (home << 22) | (wadd(q, 7) * 977));
-    store64(a + 8, xy_mix(q + 11));
-    store64(a + 16, xy_mix(q + 23));
-    store64(a + 24, xy_mix(q + 37));
+    store64(a + 8, xo_mix(q + 11));
+    store64(a + 16, xo_mix(q + 23));
+    store64(a + 24, xo_mix(q + 37));
     return 0;
 }
 
