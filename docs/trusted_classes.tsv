@@ -536,7 +536,6 @@ src-tl/proto/mc_hc.tl	hc_chat	region_global	regions
 src-tl/proto/mc_hc.tl	hc_sp	region_global	regions
 src-tl/proto/simplex_sym.tl	sy_sp	region_global	regions
 src-tl/rlp.tl	rlp_at	region_param	regions
-src-tl/rlp.tl	rlp_uint	byte_loop	crypto
 src-tl/rlp.tl	rlp_bad	other	regions
 src-tl/rlp.tl	rlp_check	region_param	regions
 src-tl/rt.tl	rt_mmap	syscall	sys
