@@ -22,9 +22,9 @@ matches the 10 GiB runs' (9.91, 11.48); each row is a subtree's inclusive time.
 | general segment and import driver (imp_execute beyond x3_hot) | W5 | 1.01 | in exec's 2.0 | |
 | xe pipeline outside the import (xe_hot_put / x3_tail 1.78, key hashing keccak256_many 0.85 in part) | SCHED | 2.48 | 0.3 (selection) | |
 | state reads on L (d3_slot: v3t_sfind 1.0, hot-table answers 0.5, slot hashing 0.3; inside the rows above) | W8 (P stage) / W1 | 1.95 | 0.5 resident, 0 cold | keep every miss off L (ENGINE.md 10.2) |
-| block begin (xe_block_begin: disk3's v2 view advance on L, d3x_pre / sd2r_advance / v2_load_index 1.02) | W1 | 1.79 | 0 | the reader view's index reload belongs off L |
-| seal (xe_seal_block: disk3 seal and keep, d3x_build staging 1.16 incl. 0.6 kernel (madvise, faults); tx and receipts tries 0.63) | W1 (staging), SCHED (tries) | 1.58 | 1.0 build+seal, 0 receipts root | |
-| finalize and commit (vt_fin_ovl: d3_commit_to 1.11: record-table commit 0.40, nonce-ring tables' adopt 0.41-0.72) | W1 | 1.45 | 0.5 | |
+| block begin (xe_block_begin: disk3's v2 view advance on L, d3x_pre / sd2r_advance / v2_load_index 1.02) | W1 | 1.79 | 0 | the reader view's index reload belongs off L; TL_V2_SHX: d3x_pre 0.68 -> 0.46-0.53 by L's timers, banks taken for ~40% of generations (the lagging mempool reader's pin holds the rest); left: the meta chain's parse ~28 ms and the layers' union ~35 ms an advance |
+| seal (xe_seal_block: disk3 seal and keep, d3x_build staging 1.16 incl. 0.6 kernel (madvise, faults); tx and receipts tries 0.63) | W1 (staging), SCHED (tries) | 1.58 | 1.0 build+seal, 0 receipts root | TL_D3X_RING=512 (default): d3x_build 1.01 -> 0.20 and d3x_reclaim 0.24 -> 0 by L's timers |
+| finalize and commit (vt_fin_ovl: d3_commit_to 1.11: record-table commit 0.40, nonce-ring tables' adopt 0.41-0.72) | W1 | 1.45 | 0.5 | d3_commit_to 1.07 -> 0.61 by L's timers: v3t_commit1's one walk (TL_D3_CFUSE) 0.38 -> 0.20, the ring's reclaim gone; the nonce feeder's adopt (d3hf_step) 0.37 either way (TL_D3HF_KEEP neutral at 10 GiB) |
 | consensus thread work on L (sx_report, cct) | W6 | ~0.5 | 0 (own thread at 300k) | |
 | **L total** | | **10.80** (9.91-11.48 at 10 GiB) | **5.1** | |
 
@@ -51,3 +51,10 @@ cap is the senders' answered rate (55-57k offered against 2,000 in-flight slots)
 - 2026-11-30, cce78930: with xe's intake (TL_XE_SRC=1, admission in its own process), the store reads on L fell 0.44 -> 0.001 per transaction (2.6 -> 0.02 µs/tx), build 297 -> 190 ms a block, 62.2k -> 76.5k tx/s at bloat1gf 150k (docs/REAL_STATE.md). The L rows above are for TL_XE_SRC=0 at 68ca7088; a profile of the xe-intake configuration replaces them next.
 
 - 2026-11-30, first table: 68ca7088.
+- 2026-11-30, W1's L store stages (TL_D3X_RING, TL_D3_CFUSE, TL_D3HF_KEEP, TL_V2_SHX): on one m4-metal-large (EPYC 9254, 4,145
+  MHz busy), bloat10gf cold, 150k offered, CPUS=0-7, MEM_CAP=24G, xe over disk3 at the harness defaults, N=3
+  interleaved, the knobs all off against all on: included 55,433 / 56,661 / 56,754 -> 62,027 / 64,948 / 63,050 tx/s
+  (medians +11.3%). L us/tx from the memory line's "state_disk3 L:" (the stage's us over the run's included
+  transactions; not the perf rows above): d3x_build 1.008 -> 0.204, d3x_reclaim 0.239 -> 0, d3s_commit1 0.380 ->
+  0.197, d3hf_step 0.368 -> 0.370, d3_commit_to 1.068 -> 0.609, d3x_pre 0.585 -> 0.563 (two banks; three banks,
+  same binary: 0.683 -> 0.534 and 0.461).
