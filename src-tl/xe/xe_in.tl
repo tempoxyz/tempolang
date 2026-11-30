@@ -129,6 +129,22 @@ var xin_lstep_n: u64;          // its steps
 var xin_lhd: u64;              // the head number it last published
 var xin_rfk: [u64; 4096];      // its refreshes this step: account idx + 1, step
 var xin_rfs: [u64; 4096];
+// TL_XE=3: per admission's ref, its sender's balance the kernel's cache gave
+// as the ref's block was sealed (xin_lsealed): the seal's serial (xe_x3.tl
+// x3_pub_ser, 0 none), the account index, the balance (u128)
+var xin_pvg: [u64; 114688];
+var xin_pvi: [u64; 114688];
+var xin_pvl: [u64; 114688];
+var xin_pvh: [u64; 114688];
+var xin_pvb: [u8; 16];
+var xin_pvr: [u8; 16];
+var xin_tsg: u64;              // xin_lstip's last serial, step and answer
+var xin_sk: [u64; 4096];       // xin_lsealed's balances this seal: account idx + 1, the seal's serial, the balance
+var xin_ss: [u64; 4096];
+var xin_sl: [u64; 4096];
+var xin_sh: [u64; 4096];
+var xin_tss: u64;
+var xin_tsv: u64;
 var xin_tmp4: [u8; 8];
 var xin_tmp16: [u8; 16];
 var xin_fma: [u8; 24];         // the fee manager's address (0xfeec, 18 zero bytes)
@@ -1365,6 +1381,7 @@ fn xin_mfeed() -> u64 {
 var xin_m_st: [u8; 32] = "node: xin in/adm/rdy/fin/pool ";
 var xin_m_ref: [u8; 16] = " refused";
 var xin_m_mp: [u8; 16] = " mp/big/fp ";
+var xin_m_pck: [u8; 16] = "xin_pchk: FAIL ";
 var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
 @insns(79390)
 @total fn xin_stats() -> u64 {
@@ -1873,18 +1890,32 @@ fn xin_lfree(r: u64) -> u64 {
 // The leader, before admission's ref r goes back on the fin ring: its
 // sender's balance cell read again (once a step a sender), so admission
 // never frees the pending debit of a transaction whose block the cell
-// does not show yet.
+// does not show yet. With TL_XE=3 the balance the kernel's cache gave at
+// the seal of the ref's block (xin_lsealed) when that block is the
+// finalized tip (xe_x3.tl x3_ser_tip): the state's value now, with no read.
 fn xin_lref(r: u64) -> u64 {
     if xin_role != 1 || xin_aon != 1 || r >= XIN_ALO {
         return 0;
     }
-    // the sender's index in admission's account index (shared, its one
-    // writer admission's process; a reader here is safe): not the
-    // record's XR_IDX, which TL_XE=3's x3_prep overwrites with its own
-    // index. A sender admission admitted is in the index's cells (one in
-    // its stash has no cell and goes today's path).
     let x = xe_src_rec(r);
-    let si = xai_find(x + XR_SENDER);
+    let g = xin_pvg[r];
+    xin_pvg[r] = 0;
+    let pv = 0;
+    let si = 0;
+    if g != 0 && xin_lstip(g) == 1 {
+        pv = 1;
+        si = xin_pvi[r];
+    } else {
+        if g != 0 {
+            x3_n_rpubs = wadd(x3_n_rpubs, 1);
+        }
+        // the sender's index in admission's account index (shared, its
+        // one writer admission's process; a reader here is safe): not the
+        // record's XR_IDX, which TL_XE=3's x3_prep overwrites with its own
+        // index. A sender admission admitted is in the index's cells (one
+        // in its stash has no cell and goes today's path).
+        si = xai_find(x + XR_SENDER);
+    }
     if si >= XAD_NOIX {
         return 0;
     }
@@ -1894,7 +1925,53 @@ fn xin_lref(r: u64) -> u64 {
     }
     xin_rfk[h] = wadd(si, 1);
     xin_rfs[h] = xin_lstep_n;
+    if pv == 1 {
+        let b = bufaddr(xin_pvb);
+        store64(b, xin_pvl[r]);
+        store64(b + 8, xin_pvh[r]);
+        if x3_pchk == 1 && xin_pchk(si, x + XR_SENDER, b) != 0 {
+            xsn_bal_fill(si, x + XR_SENDER, xin_lhd, 1);   // the state's, counted (x3_pbad)
+            return 1;
+        }
+        xsn_bal_put(si, xin_lhd, 0, b, 1);
+        x3_n_rpub = wadd(x3_n_rpub, 1);
+        return 1;
+    }
     xsn_bal_fill(si, x + XR_SENDER, xin_lhd, 1);
+    return 1;
+}
+
+// The leader: 1 when seal serial g's block is the finalized tip
+// (xe_x3.tl x3_ser_tip), asked once a step a serial.
+fn xin_lstip(g: u64) -> u64 {
+    if xin_tsg != g || xin_tss != xin_lstep_n {
+        xin_tsg = g;
+        xin_tss = xin_lstep_n;
+        xin_tsv = x3_ser_tip(g);
+    }
+    return xin_tsv;
+}
+
+// TL_XE3_PUBCHK=1: the balance xin_lref takes from the cache (at b, for
+// account index si of the sender at a) against the state's read and
+// admission's index: 0 the same; 1 a difference, printed and counted
+// (x3_pbad on the XP line, which the runs that set it require to be 0).
+@span(a, 20, b, 16) fn xin_pchk(si: u64, a: u64, b: u64) -> u64 {
+    let v = bufaddr(xin_pvr);
+    let rc = xsn_bal_read(a, v) & 255;
+    if rc == 0 && load64(v) == load64(b) && load64(v + 8) == load64(b + 8) && xai_find(a) == si {
+        return 0;
+    }
+    na_eputs(bufaddr(xin_m_pck), 16);
+    na_enum(si);
+    na_eput(32);
+    na_enum(rc);
+    na_eput(32);
+    na_enum(load64(v));
+    na_eput(32);
+    na_enum(load64(b));
+    na_eput(10);
+    x3_n_pbad = wadd(x3_n_pbad, 1);
     return 1;
 }
 
@@ -1908,13 +1985,45 @@ fn xin_lref(r: u64) -> u64 {
     if imp_env != 0 {
         now = load64(imp_env_m() + BE_TIMESTAMP);
     }
+    let ps = x3_pub_ser();
+    if xi_ax != 1 {
+        ps = 0;                      // the kernel's indexes are not admission's
+    }
+    let b = bufaddr(xin_pvb);
     let i = 0;
     while i < n && i < XIN_QN fuel XIN_QN {
         let r = xe_ld32(refs + i * 4) & XAD_PMK;
         if r < XIN_ALO {
             let x = xe_src_rec(r);
+            xin_pvg[r] = 0;
             if (xr_flags(x) & XR_F_SENDER) != 0 {
                 xsn_kv_put(XSN_T_SEEN, x + XR_SEEN, load64(x + XR_VB), now);
+                // TL_XE=3: the sender's balance after this block, from the
+                // cache that reflects it, for the refresh once the block is
+                // the finalized tip (xin_lref)
+                // (once a seal a sender: xin_sk's cells by account index)
+                let si = xr_sender_idx(x);
+                let h = si & 4095;
+                if ps == 0 {
+                    x3_n_pubt = wadd(x3_n_pubt, 1);
+                } else if xin_sk[h] == wadd(si, 1) && xin_ss[h] == ps {
+                    xin_pvi[r] = si;
+                    xin_pvl[r] = xin_sl[h];
+                    xin_pvh[r] = xin_sh[h];
+                    xin_pvg[r] = ps;
+                } else if x3_bal_pub(si, x + XR_SENDER, b) == 0 {
+                    xin_sk[h] = wadd(si, 1);
+                    xin_ss[h] = ps;
+                    xin_sl[h] = load64(b);
+                    xin_sh[h] = load64(b + 8);
+                    xin_pvi[r] = si;
+                    xin_pvl[r] = load64(b);
+                    xin_pvh[r] = load64(b + 8);
+                    xin_pvg[r] = ps;
+                    x3_n_pub = wadd(x3_n_pub, 1);
+                } else {
+                    x3_n_pubm = wadd(x3_n_pubm, 1);
+                }
             }
         }
         i = i + 1;

@@ -291,6 +291,7 @@ fn xe_src_retry(r: u64) -> u64 {
 }
 
 @span(refs, n * 4) fn xe_src_fin(refs: u64, n: u64) -> u64 {
+    x3_pub_check(refs, n);               // TL_XE3_PUBCHK=1 (xe_x3.tl)
     if XSV_ADM == 1 {
         if xin_src_on() == 1 {
             return xsa_fin(refs, n);

@@ -647,6 +647,16 @@ fn xsn_ap_on() -> u64 {
     }
     let b = bufaddr(xsn_fb);
     let rc = xsn_bal_read(a, b) & 255;
+    return xsn_bal_put(idx, hd, rc, b, ref);
+}
+
+// The leader: account idx's cell at head number hd: code rc, the balance
+// at b (u128 LE): xsn_bal_fill's read, or (TL_XE=3) the one the kernel's
+// cache gave at finalization (xe_in.tl xin_lref). ref as xsn_bal_fill's.
+@span(b, 16) fn xsn_bal_put(idx: u64, hd: u64, rc: u64, b: u64, ref: u64) -> u64 {
+    if xsn_bal0 == 0 || idx >= xsn_baln {
+        return 0;
+    }
     let c = xsn_balc(idx);
     let s = load64(c);
     store64(c, wadd(s | 1, 0));

@@ -136,6 +136,7 @@ var x3_k1: [u8; 16] = "TL_XE3_CANARY=";
 var x3_k2: [u8; 16] = "TL_XE3_ARRIVAL=";
 var x3_k3: [u8; 16] = "TL_XE3_NOR3E=";
 var x3_k4: [u8; 16] = "TL_XE3_R3E_N=";
+var x3_k5: [u8; 16] = "TL_XE3_PUBCHK=";
 var x3_arr: u64;                   // TL_XE3_ARRIVAL=1: the block in arrival order, the hot segment its leading run
 
 // x3_why's reasons, one per transaction of a block that the kernel did not
@@ -198,6 +199,17 @@ var x3_tag: [u8; 32];
 var x3_live: u64;                  // 1: this proposal keeps the cache (x3_hot to x3_sealed)
 var x3_ser: u64;                   // block serial (dirty marks)
 var x3_fk: Fork;                   // the Tempo fork the cache's facts were read under (a change drops it)
+var x3_pchk: u64;                  // TL_XE3_PUBCHK=1: every balance x3_bal_pub gave admission compared with the state's read (xe_in.tl xin_lref), a difference counted (x3_pbad)
+var x3_n_pub: u64;                 // senders of sealed refs whose post-block balance x3_bal_pub gave (xe_in.tl xin_lsealed: once a seal a sender)
+var x3_n_pubm: u64;                // ... the cell not known to be the state's (none kept)
+var x3_n_pubt: u64;                // ... the cache reflected no seal (none kept)
+var x3_n_rpub: u64;                // admission's refreshes from those balances (xe_in.tl xin_lref: no state read)
+var x3_n_rpubs: u64;               // ... the finalized tip not the ref's block at the refresh (read instead)
+var x3_n_pchk: u64;                // TL_XE3_PUBCHK=1: balances x3_pub_check compared with the state's
+var x3_n_pbad: u64;                // ... and differences found, there or at a refresh (xe_in.tl xin_pchk): must be 0
+var x3_psn: u64;                   // the seals the cache reflected (x3_sealed), numbered from 1
+var x3_pss: [u64; 64];             // the last 64's serials, by serial % 64
+var x3_psd: [u8; 2048];            // ... and digests
 
 // The proposal.
 var x3_m: u64;                     // hot candidates
@@ -483,6 +495,10 @@ fn x3_init() -> u64 {
         x3_r3e = 0;
     }
     x3_r3n = xe_getenv(bufaddr(x3_k4), 13);
+    x3_pchk = 0;
+    if xe_getenv(bufaddr(x3_k5), 14) == 1 {
+        x3_pchk = 1;
+    }
     if x3_r3n == 0 {
         x3_r3n = X3_R3E_N;
     }
@@ -1020,6 +1036,120 @@ fn x3_rm_mask() -> u64 {
         x3_l_inv = wadd(x3_l_inv, 1);
     }
     return 0;
+}
+
+// ---- admission's balance cells ---------------------------------------------------
+
+// The serial of the seal the cache reflects now (x3_sealed's last: from
+// it until the next x3_hot), 0 none (or the canary on).
+fn x3_pub_ser() -> u64 {
+    if xe_mode != 3 || x3_valid != 1 || x3_live != 0 || x3_can != 0 || x3_ep == 0 {
+        return 0;
+    }
+    return x3_psn;
+}
+
+// 1 when seal serial s (x3_pub_ser's) is one of the last 64 and its block
+// is the finalized tip: the state the node reads between proposals
+// (voter.tl vt_rewind_rec leaves the state there; a finalization commits
+// and moves the tip together), so the cache's values at that seal are the
+// state's now.
+fn x3_ser_tip(s: u64) -> u64 {
+    if s == 0 || vt_have_tip != 1 || x3_pss[s & 63] != s {
+        return 0;
+    }
+    return mem_eq(mem_sl(bufaddr(x3_psd), 2048, 32 * (s & 63), 32), bufaddr(vt_tip), 32);
+}
+
+// 1 when the cache is the state the node reads between proposals: the
+// finalized tip's post-state (voter.tl vt_rewind_rec leaves the state
+// there; a finalization commits and moves the tip together), nothing in
+// flight (no x3_hot to x3_sealed open), the canary off.
+fn x3_at_tip() -> u64 {
+    if xe_mode != 3 || x3_valid != 1 || x3_live != 0 || x3_can != 0 || x3_ep == 0 || vt_have_tip != 1 {
+        return 0;
+    }
+    return mem_eq(bufaddr(x3_tag), bufaddr(vt_tip), 32);
+}
+
+// While the cache reflects a block (x3_at_tip, x3_pub_ser): account i's
+// (with xi_ax the account index's) pathUSD balance after that block into
+// out as xe_seam_node.tl xsn_bal_read reads it from that block's state,
+// from the kernel's column 0 cell when that cell is the state's: the
+// account the one at a20, its facts and pathUSD cell filled
+// this epoch and kept since (the hot segment's writes, x3_inv's refresh of
+// the general segment's), no code (XF_SLOW clear: x3_acc's and
+// x3_facts_sync's rule), under 2^128 (XF_WIDE clear), not a fixed account
+// or the fee manager. 0 (the read's code: no code), else XE_U64 (read
+// it).
+@span(a20, 20, out, 16) fn x3_bal_pub(i: u64, a20: u64, out: u64) -> u64 {
+    if i >= XI_MAX || i >= xi_cap() || i == xi_fm {
+        return XE_U64;
+    }
+    if xi_ax == 1 && load8(xi_okp(i)) == 0 {
+        return XE_U64;
+    }
+    let r = xi_rec(i);
+    let a = x3_ar(i);
+    if (load64(r + XA_SFL) & 255) != 0 || load64(r + 12) != load64(a20) || load64(r + 20) != load64(a20 + 8) || load64(r + 24) != load64(a20 + 12) {
+        return XE_U64;
+    }
+    let tr = xi_trec(0);
+    if load64(a + X3_AFE) != x3_ep || load64(a + X3_ABE) != x3_ep || (load8(xe_flg(i)) & (XF_SLOW | XF_WIDE)) != 0 || load64(tr + XT_USED) != 1 || hd_eqs(tr + 12, xi_fixa(XFA_PATH) + 12, 20) != 1 {
+        return XE_U64;
+    }
+    let c = xe_cell(0, i);
+    store64(out, load64(c));
+    store64(out + 8, load64(c + 8));
+    return 0;
+}
+
+// TL_XE3_PUBCHK=1, as a finalized block's refs go back (xe_src.tl
+// xe_src_fin; the offline builder's too): while the cache shows the
+// finalized tip, each sender's balance x3_bal_pub gives against the
+// state's read (xe_seam_node.tl xsn_bal_read): a difference is printed
+// and counted (x3_pbad, which must stay 0). The ones compared.
+@span(refs, n * 4) fn x3_pub_check(refs: u64, n: u64) -> u64 {
+    if x3_pchk != 1 || x3_at_tip() != 1 {
+        return 0;
+    }
+    xsn_init();
+    let b = mem_sl(x3_sbm(), X3_SB, X3_SV, 16);
+    let v = mem_sl(x3_sbm(), X3_SB, X3_SV + 16, 16);
+    let k = 0;
+    let j = 0;
+    while j < n fuel 131072 {
+        let x = xe_src_rec(xe_ld32(refs + j * 4));
+        j = j + 1;
+        if (xr_flags(x) & XR_F_SENDER) != 0 {
+            let i = x3_find(x + XR_SENDER);
+            if x3_bal_pub(i, x + XR_SENDER, b) == 0 {
+                let rc = xsn_bal_read(x + XR_SENDER, v) & 255;
+                if rc != 0 || load64(v) != load64(b) || load64(v + 8) != load64(b + 8) {
+                    put('x');
+                    put('3');
+                    put('_');
+                    put('p');
+                    put('c');
+                    put('h');
+                    put('k');
+                    put(' ');
+                    put_num(i);
+                    put(' ');
+                    put_num(rc);
+                    put(' ');
+                    put_num(load64(v));
+                    put(' ');
+                    put_num(load64(b));
+                    put('\n');
+                    x3_n_pbad = wadd(x3_n_pbad, 1);
+                }
+                k = wadd(k, 1);
+                x3_n_pchk = wadd(x3_n_pchk, 1);
+            }
+        }
+    }
+    return k;
 }
 
 // ---- prefetch ----------------------------------------------------------------
@@ -2976,6 +3106,10 @@ fn x3_done(exe: u64) -> u64 {
     if x3_live == 1 && ok == 1 {
         mem_copy(bufaddr(x3_tag), out, 32);
         x3_valid = 1;
+        x3_psn = wadd(x3_psn, 1);
+        let s = x3_psn & 63;
+        x3_pss[s] = x3_psn;
+        mem_copy(mem_sl(bufaddr(x3_psd), 2048, 32 * s, 32), out, 32);
     }
     if xe_mode == 3 && ok == 1 {
         x3_l_gen = wsub(xpp_n, x3_base());
@@ -2992,7 +3126,7 @@ fn x3_done(exe: u64) -> u64 {
 
 // ---- counters ----------------------------------------------------------------------
 
-var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us ";
+var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us x3_pub x3_pubm x3_pubt x3_rpub x3_rpubs x3_pchk x3_pbad ";
 
 // Word k of x3_w, then "=" v.
 fn x3_kv(k: u64, v: u64) -> u64 {
@@ -3057,6 +3191,13 @@ fn x3_summary() -> u64 {
     x3_kv(24, x3_l_r3s);
     x3_kv(25, x3_l_r3w);
     x3_kv(26, pr_stg[PR_G_ROOT]);
+    x3_kv(27, x3_n_pub);
+    x3_kv(28, x3_n_pubm);
+    x3_kv(29, x3_n_pubt);
+    x3_kv(30, x3_n_rpub);
+    x3_kv(31, x3_n_rpubs);
+    x3_kv(32, x3_n_pchk);
+    x3_kv(33, x3_n_pbad);
     x3_wprint(0);
     x4_print(0);
     return 0;
@@ -3126,6 +3267,8 @@ fn x3_result() -> u64 {
     x3_kv(18, xpp_xns);
     x3_kv(19, xpp_xs_max);
     x3_kv(20, x3_n_rfn);
+    x3_kv(32, x3_n_pchk);
+    x3_kv(33, x3_n_pbad);
     x3_wprint(1);
     x4_print(1);
     return 0;
