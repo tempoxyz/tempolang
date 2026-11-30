@@ -3100,7 +3100,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/aes_ctr.tl` | `ax_new` | a new AX_SIZE-byte context in the arena; arena_alloc halts when the arena is full |
 | `src-tl/crypto/aes_ctr.tl` | `ax_iv8` | byte i < 16 of the caller's 16-byte IV, or 0 when iv is 0 |
 | `src-tl/crypto/blake2f.tl` | `b2f_rounds` | b2f_sg[s + 15] with s a multiple of 16 below 160 (wraps at 160), entries < 16 index b2f_m; r < 2^32 rounds |
-| `src-tl/crypto/bls12381_curve.tl` | `curve_init` | calls bj_init, the run-once JIT emitter |
 | `src-tl/crypto/bls12381_curve.tl` | `g1_in_subgroup` | a is p itself or its normalized copy at T_SG, chosen at run time |
 | `src-tl/crypto/bls12381_curve.tl` | `g2_in_subgroup` | a is p itself or its normalized copy at T_SG, chosen at run time |
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_g1_flush` | q is a Straus table entry or its negation at EM_NEG, chosen per digit |
