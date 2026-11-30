@@ -41,7 +41,7 @@ fn ax_load(ctx: u64) -> u64 {
     return 0;
 }
 
-@trusted("a new AX_SIZE-byte context in the arena; arena_alloc halts when the arena is full") fn ax_new(key: u64, n: u64, iv: u64) -> u64 {
+@span(key, n) fn ax_new(key: u64, n: u64, iv: u64) -> u64 {
     return ax_init(arena_alloc(AX_SIZE), key, n, iv);
 }
 
