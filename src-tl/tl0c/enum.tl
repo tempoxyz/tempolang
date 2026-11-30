@@ -49,7 +49,9 @@
 //       marked @kinds("why");
 //  161  a gated enum compared, matched or cast outside its file and its
 //       gate functions (below);
-//  162  a malformed @expand function or call (below).
+//  162  a malformed @expand function or call (below);
+//  163  a call of an @expand function marked @needs(g) in a function that
+//       does not call g itself (the chainspec's schedule needs its reader).
 //
 // A variant declared "V folded" is a value another state also runs as (the
 // node's Genesis hardfork runs as Fork.T0 with gas_genesis set), so a
@@ -72,7 +74,7 @@ const EN_MAXM = 1024;
 const EN_LIT = 4294967295;
 const EN_NONE = 18446744073709551615;
 
-var en_text: [u8; 64] = "enum match names count priv _ __en folded expand gate kinds ";
+var en_text: [u8; 72] = "enum match names count priv _ __en folded expand gate kinds needs ";
 var en_nbuf: [u8; 512];
 var en_sym_enum: u64;           // symbol + 1, 0 when the source never spells it
 var en_sym_match: u64;
@@ -407,29 +409,29 @@ var en_msg: [u8; 640] = "match on | misses |expected |, found |a number or plain
 
 // The symbol of en_text's word k, + 1; with always 0, only when the source
 // spelled it (it was interned before), else 0.
-@total fn en_word(k: u64, always: u64) -> u64 {
+@total fn en_word(k: u72, always: u72) -> u72 {
     let p = 0;
     let j = 0;
     if k >= 16 {
         fail_at(1, 0);
     }
     while j < k fuel 16 {
-        while p < 64 && en_text[p] != ' ' fuel 64 {
+        while p < 72 && en_text[p] != ' ' fuel 72 {
             p = p + 1;
         }
         // Every word of en_text ends with a space.
-        if p >= 64 {
+        if p >= 72 {
             fail_at(1, 0);
         }
         p = p + 1;
         j = j + 1;
     }
     let n = 0;
-    if p >= 64 {
+    if p >= 72 {
         fail_at(1, 0);
     }
     let q = p;
-    while n < 64 && q < 64 && en_text[q] != ' ' fuel 64 {
+    while n < 72 && q < 72 && en_text[q] != ' ' fuel 72 {
         en_nbuf[n] = en_text[q];
         n = n + 1;
         q = q + 1;
@@ -772,7 +774,7 @@ const EN_MAXR = 4096;
 const EN_MAXXP = 4096;
 const EN_MAXXA = 16;
 
-var en_msg2: [u8; 1024] = " is a kind (family | from |, | consts, line |): make it an enum or mark the file @kinds(reason)|@kinds needs a reason| is gated: compare it through its predicates (declared line |)|malformed @expand function: fn f(params) -> T { return expr; }|an @expand argument used twice is a name, a number or a variant|an @expand call has the wrong number of arguments|an @expand body calls an @expand function, or calls nest too deep|";
+var en_msg2: [u8; 1024] = " is a kind (family | from |, | consts, line |): make it an enum or mark the file @kinds(reason)|@kinds needs a reason| is gated: compare it through its predicates (declared line |)|malformed @expand function: fn f(params) -> T { return expr; }|an @expand argument used twice is a name, a number or a variant|an @expand call has the wrong number of arguments|an @expand body calls an @expand function, or calls nest too deep| needs a call of | in each function that calls it|";
 
 var en_fam: [u64; SYM_CAP];     // a kind family's const: its family + 1
 var en_fmsym: [u64; EN_MAXF];   // the family's first const
@@ -810,6 +812,11 @@ var en_rps: [u64; EN_MAXRP];    // the ) of each open cast of a primary, innermo
 @capacity(EN_MAXRP, fatal) var en_nrps: u64;
 var en_sym_gate: u64;
 var en_sym_kinds: u64;
+var en_sym_needs: u64;
+var en_npend: u64;              // pass 1: the @needs(f) before the next @expand, f + 1
+var en_xneed: [u64; SYM_CAP];   // an @expand function's @needs(f): f + 1
+var en_fb0: u64;                // the function being rewritten: its fn and its body's }
+var en_fb1: u64;
 var en_famon: u64;              // 1: kind families are checked in this program
 
 // Message k of en_msg2.
@@ -1240,6 +1247,7 @@ var en_famon: u64;              // 1: kind families are checked in this program
     }
     en_xb[f] = s + 1;
     en_xe[f] = e;
+    en_xneed[f] = en_npend;
     en_xp[f] = first;
     en_xn[f] = np;
     return 0;
@@ -1281,6 +1289,19 @@ var en_famon: u64;              // 1: kind families are checked in this program
             } else if v == P_OROR && d == 0 {
                 return 1;
             }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Whether the function being rewritten calls g (an identifier g followed
+// by '(' in its body).
+@total fn en_called_here(g: u64) -> u64 {
+    let k = en_fb0;
+    while k < en_fb1 && k + 1 < MAX_TOK fuel MAX_TOK {
+        if tok_kind[k] == TK_IDENT && tok_val[k] == g && en_p(k + 1, P_LP) {
+            return 1;
         }
         k = k + 1;
     }
@@ -1356,6 +1377,15 @@ var en_famon: u64;              // 1: kind families are checked in this program
     }
     if k != np {
         en_xfail(10, line);
+    }
+    let nd = en_xneed[f];
+    if nd != 0 && en_called_here(nd - 1) == 0 {
+        en_err(163, line);
+        en_sym(f);
+        en_m2(12);
+        en_sym(nd - 1);
+        en_m2(13);
+        en_end();
     }
     en_lnov = line;
     en_inx = 1;
@@ -1693,8 +1723,21 @@ fn en_ty_at(i: u64) -> u64 {
             if depth > 0 {
                 depth = depth - 1;
             }
+        } else if depth == 0 && en_p(i, P_AT) && en_isid(i + 1, en_sym_needs) && en_p(i + 2, P_LP) {
+            if i + 6 >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            if tok_kind[i + 3] != TK_IDENT || en_p(i + 4, P_RP) == 0 || en_p(i + 5, P_AT) == 0 || en_isid(i + 6, en_sym_expand) == 0 {
+                en_xfail(8, tok_line[i]);
+            }
+            let nd = tok_val[i + 3];
+            if nd >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            en_npend = nd + 1;
         } else if depth == 0 && en_p(i, P_AT) && en_isid(i + 1, en_sym_expand) {
             en_scan_expand(i + 2);
+            en_npend = 0;
         } else if depth == 0 && en_p(i, P_AT) && en_isid(i + 1, en_sym_kinds) && en_p(i + 2, P_LP) {
             if i + 5 >= MAX_TOK {
                 fail_at(1, 0);
@@ -2649,6 +2692,18 @@ fn en_check(i: u64) -> u64 {
         return 0;
     }
     let c = en_close(i + 2);
+    // the body: the first { after the parameters, to its }
+    en_fb0 = i;
+    en_fb1 = i;
+    let lb = c + 1;
+    let q = 0;
+    while q < 16 && lb < MAX_TOK && en_p(lb, P_LB) == 0 && tok_kind[lb] != TK_EOF fuel 16 {
+        lb = lb + 1;
+        q = q + 1;
+    }
+    if lb < MAX_TOK && en_p(lb, P_LB) {
+        en_fb1 = en_close(lb);
+    }
     let j = i + 3;
     // Each parameter moves j forward.
     let it = 0;
@@ -2698,6 +2753,9 @@ fn en_rewrite() -> u64 {
             if en_p(i, P_SEMI) {
                 i = i + 1;
             }
+            h = 1;
+        } else if depth == 0 && en_p(i, P_AT) && en_isid(i + 1, en_sym_needs) && en_p(i + 2, P_LP) {
+            i = en_close(i + 2) + 1;
             h = 1;
         } else if depth == 0 {
             if en_isid(i, en_sym_enum) && un_tk(i + 1) == TK_IDENT {
@@ -2775,6 +2833,7 @@ fn t0_enum() -> u64 {
     en_sym_enum = en_word(0, 0);
     en_sym_expand = en_word(8, 0);
     en_sym_kinds = en_word(10, 0);
+    en_sym_needs = en_word(11, 0);
     if en_sym_enum == 0 && en_sym_expand == 0 && en_sym_kinds == 0 {
         return 0;
     }

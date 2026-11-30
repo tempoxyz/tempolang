@@ -51,7 +51,11 @@ fn main() -> u64 {
         } else if tag == 'C' {
             chain = get_dec();
         } else if tag == 'B' {
-            imp_init(chain);
+            if imp_cfg_any == 0 {
+                imp_init(imp_sched_builtin(chain));   // no V lines: the chain id's built-in schedule (1337 when no C line)
+            } else {
+                imp_init(imp_sched_spec(chain));
+            }
             vt_init();
             get_dec(); get_hex(bufaddr(fc_bhb), 64); get_dec();
             prestate_reset();

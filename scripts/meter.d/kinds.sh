@@ -92,6 +92,7 @@ END {
                     }
                 }
             }
+            if (f != "src-tl/node/import.tl") { t = s; while (match(t, /imp_sched_builtin\(/)) { nbs++; t = substr(t, RSTART + RLENGTH) } }
             if (innt) {
                 t = s
                 while (match(t, /(tempo_at|tempo_before|tempo_on|fork_at|fork_before|fork_after|fork_is|fork_isnt|hf_at|hf_before|hf_after|hf_is|hf_isnt)\(/)) { pred++; t = substr(t, RSTART + RLENGTH) }
@@ -112,6 +113,7 @@ END {
     printf "meter raw_kinds %d == or != with a kind family const in node, exec, store, xe, net, consensus\n", raw
     printf "meter enum_share %d tenths of a percent of kind comparisons on enums (%d of %d)\n", (typed + raw) ? int(1000 * typed / (typed + raw)) : 0, typed, typed + raw
     printf "meter kinds_escapes %d files in the node directories marked @kinds\n", esc
+    printf "meter builtin_scheds %d calls of imp_sched_builtin outside node/import.tl\n", nbs
 }' $(cat "$T/all") 2> "$T/err" > "$T/out"
 cat "$T/out"
 grep '^rawfork ' "$T/err" >&2 || :

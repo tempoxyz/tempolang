@@ -1119,7 +1119,7 @@ fn main() -> u64 {
             nfin_chain = chain;
         } else if tag == 'B' {
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             num = get_dec();
@@ -1166,7 +1166,7 @@ fn main() -> u64 {
         } else if tag == 'G' {
             // G <nonce> <timestamp> <gas limit> <base fee> <extra> <mix> <coinbase>
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             get_hex(bufaddr(pa), 64);
@@ -1194,7 +1194,7 @@ fn main() -> u64 {
             sum_every = SUMMARY_EVERY;
         } else if tag == 'R' {
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             let n = get_hex(bufaddr(rc_raw), RAW_CAP);
@@ -1217,7 +1217,7 @@ fn main() -> u64 {
             // (snapshot_root=ok) or the run stops (exit 9). The next R line
             // is the snapshot block's child.
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             snap_get_path(1);

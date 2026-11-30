@@ -239,9 +239,15 @@ fn sb_load() -> u64 {
         }
         if tag == 'C' {
             chain = get_dec();
+        } else if tag == 'V' {
+            // the genesis chainspec's fork lines (node/genesis.sh): dropping
+            // them ran the chain id's built-in schedule (ba7b200d's class)
+            if imp_v_line() != 0 {
+                exit(41);
+            }
         } else if tag == 'B' {
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 vt_init();
                 inited = 1;
             }

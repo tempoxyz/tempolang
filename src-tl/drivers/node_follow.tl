@@ -2927,7 +2927,7 @@ fn main() -> u64 {
             nfin_chain = chain;
         } else if tag == 'B' {
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             num = get_dec();
@@ -2978,7 +2978,7 @@ fn main() -> u64 {
         } else if tag == 'G' {
             // G <nonce> <timestamp> <gas limit> <base fee> <extra> <mix> <coinbase>
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             get_hex(bufaddr(pa), 64);
@@ -3045,7 +3045,7 @@ fn main() -> u64 {
             // drivers/node_senders.tl (scripts/node-replay/run.sh SENDERS=n);
             // 21 bytes per tx, used for this block only (import.tl imp_hint).
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             if tag == 'N' {
@@ -3076,7 +3076,7 @@ fn main() -> u64 {
             // Y <path>: every block of a file of concatenated block RLPs
             // (the file tempo import reads), each as an R line alone
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             if yf_import() != 0 {
@@ -3108,7 +3108,7 @@ fn main() -> u64 {
             // in a few hundred milliseconds (split 1: every region read
             // into memory instead of the slot slab and node pool mapped).
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             snap_get_path(1);
@@ -3129,7 +3129,7 @@ fn main() -> u64 {
             // state layout); right after a U line, or between blocks.
             // Prints image_fail and goes on when it cannot be written.
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             snap_get_path(1);
@@ -3142,7 +3142,7 @@ fn main() -> u64 {
             // Y line's blocks, the EOF summary and exit. The parent goes
             // on with the next line and waits for every chunk at EOF.
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             par_fork();

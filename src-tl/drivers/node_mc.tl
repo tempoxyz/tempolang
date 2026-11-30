@@ -559,7 +559,7 @@ var nm_num: u64;
             chain = get_dec();
         } else if tag == 'B' {
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_builtin(chain));   // the model checker runs the chain id's built-in schedule
                 vt_init();
                 inited = 1;
             }
