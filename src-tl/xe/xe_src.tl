@@ -75,8 +75,15 @@ var xsv_n_snd: u64;                  // v0: senders the feed found
         return 0;
     }
     xsv_ready_once = 1;
-    xsv_slab = nd_mmap(XSV_SLAB);
-    xsv_rawa = nd_mmap(XSV_RAWB);
+    if xe_getenv(bufaddr(xe_k1), 6) == 4 {
+        // TL_XE=4: shared, so the sealer process forked later (src-tl/xe/xe_x4.tl)
+        // reads the records and raw bytes the feed writes after its fork
+        xsv_slab = xo_map(XSV_SLAB, 0);
+        xsv_rawa = xo_map(XSV_RAWB, 0);
+    } else {
+        xsv_slab = nd_mmap(XSV_SLAB);
+        xsv_rawa = nd_mmap(XSV_RAWB);
+    }
     nd_pool_note(xsv_rawa, XSV_RAWB, ND_P_XSV_RAWA);
     let i = 0;
     while i < XSV_N fuel XSV_N {

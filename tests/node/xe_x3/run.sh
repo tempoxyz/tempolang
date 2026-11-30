@@ -60,6 +60,16 @@
 # candidates can reach (x3_rfill_n <= 3 a transaction the kernel ran or
 # refused, or that was not hot: x3_hot plus x3_why's counts, plus 2 a ring
 # slot the general segment wrote): no fill of the whole ring.
+# TL_XE=4 (src-tl/xe/xe_x4.tl, docs/engine/xe_shard_exec.md: the hot
+# segment's receipts, bloom and receipts root built by a forked sealer, not
+# the leader) on every input: its chain byte for byte TL_XE=3's, in both
+# orders (so the validator's import of TL_XE=3's chain covers it), the
+# sealer's transactions root equal to the seal's (TL_XE4_TXR=1: the run
+# halts otherwise), the sealer used (x4_blk > 0), and on txg and mix the
+# canary TL_XE4_CANARY=1 (the sealer's first hot receipt one gas higher)
+# changes the chain; on mix, the same with the sealer 3 ms late on every
+# request (TL_XE4_LAG=3000: a block's FIN post reaches it before its HOT
+# is read), in both orders.
 # Canaries, each must change the mix chain in both orders: TL_XE3_CANARY=1
 # (the general segment's refresh skipped) and TL_XE_CANARY=1 (one balance
 # the kernel writes one higher); and rpl's in both orders: TL_XE3_CANARY=2
@@ -140,6 +150,26 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
   if cmp -s "$W/$inp.a" "$W/$inp.b"; then echo "xe_x3: $inp: arrival order: chains identical ($(grep -c '^B ' "$W/$inp.a") blocks)"; else f "$inp: the TL_XE=3 TL_XE3_ARRIVAL=1 chain differs: $(cmp "$W/$inp.a" "$W/$inp.b" 2>&1 | head -1)"; fi
   if [ "$(kv x3_gen "$r")" = 0 ]; then
     cmp -s "$W/$inp.a" "$W/$inp.p" && echo "xe_x3: $inp: every transaction hot: chains identical" || f "$inp: every transaction hot, yet the TL_XE=3 chain differs"
+  fi
+  # TL_XE=4: the sealer's receipts; the chain is TL_XE=3's in both orders
+  TL_XE=4 TL_XE4_TXR=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" > "$W/$inp.q4" 2> /dev/null || f "$inp: TL_XE=4 chain run failed"
+  grep '^[ASBR] ' "$W/$inp.q4" > "$W/$inp.q" || :
+  x4b=$(grep '^RESULT blocks=' "$W/$inp.q4" | head -1 | tr ' ' '\n' | sed -n 's/^x4_blk=//p')
+  if cmp -s "$W/$inp.p" "$W/$inp.q"; then echo "xe_x3: $inp: TL_XE=4: chain identical to TL_XE=3's (x4_blk=$x4b)"; else f "$inp: the TL_XE=4 chain differs from TL_XE=3's: $(cmp "$W/$inp.p" "$W/$inp.q" 2>&1 | head -1)"; fi
+  [ -n "$x4b" ] && [ "$x4b" -gt 0 ] || f "$inp: TL_XE=4: the sealer sealed no block (x4_blk=$x4b)"
+  TL_XE=4 TL_XE4_TXR=1 TL_XE3_ARRIVAL=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.qb" || f "$inp: TL_XE=4 arrival-order chain run failed"
+  cmp -s "$W/$inp.b" "$W/$inp.qb" && echo "xe_x3: $inp: TL_XE=4 arrival order: chain identical" || f "$inp: the TL_XE=4 arrival-order chain differs"
+  case $inp in
+    txg|mix)
+      TL_XE=4 TL_XE4_CANARY=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.qc" || :
+      if cmp -s "$W/$inp.p" "$W/$inp.qc"; then f "$inp: the canary TL_XE4_CANARY=1 did not change the chain"; else echo "xe_x3: $inp: canary TL_XE4_CANARY=1 caught"; fi ;;
+  esac
+  if [ "$inp" = mix ]; then
+    # the sealer 3 ms late on every request: blocks' FIN posts reach it before their HOT is read
+    TL_XE=4 TL_XE4_TXR=1 TL_XE4_LAG=3000 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.ql" || f "$inp: TL_XE=4 TL_XE4_LAG chain run failed"
+    cmp -s "$W/$inp.p" "$W/$inp.ql" && echo "xe_x3: $inp: TL_XE=4 with a late sealer: chain identical" || f "$inp: TL_XE=4 with a late sealer: the chain differs"
+    TL_XE=4 TL_XE4_TXR=1 TL_XE4_LAG=3000 TL_XE3_ARRIVAL=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.ql" || f "$inp: TL_XE=4 TL_XE4_LAG arrival-order chain run failed"
+    cmp -s "$W/$inp.b" "$W/$inp.ql" && echo "xe_x3: $inp: TL_XE=4 with a late sealer, arrival order: chain identical" || f "$inp: TL_XE=4 with a late sealer, arrival order: the chain differs"
   fi
   if [ "$inp" = mix ] || [ "$inp" = t15mix ]; then
     ra=$(TL_XE=3 TL_XE3_ARRIVAL=1 "$nb" $bms $feed 0 0 0 0 0 1 0 < "$in" 2> /dev/null | grep '^RESULT blocks=')

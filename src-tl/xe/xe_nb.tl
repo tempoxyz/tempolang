@@ -66,6 +66,7 @@ const XB_MTOPIC = 320; // the TransferWithMemo topic
 var xe_k1: [u8; 8] = "TL_XE=";
 var xe_k2: [u8; 16] = "TL_XE_CANARY=";
 var xe_mode: u64;      // TL_XE: 0 off, 1 on, 2 shadow
+var xe_x4: u64;        // TL_XE=4: TL_XE=3 (xe_mode 3) with the hot segment's receipts and receipts root off the leader (src-tl/xe/xe_x4.tl)
 var xe_can: u64;       // TL_XE_CANARY=1: 1
 var xe_canz: u64;      // TL_XE_CANARY=2: 1, no evicted seen entry zeroed
 var xe_ready: u64;
@@ -358,6 +359,10 @@ fn xe_init() -> u64 {
     }
     xe_ready = 1;
     xe_mode = xe_getenv(bufaddr(xe_k1), 6);
+    if xe_mode == 4 {
+        xe_mode = 3;
+        xe_x4 = 1;
+    }
     xe_can = 0;
     xe_canz = 0;
     let cv = xe_getenv(bufaddr(xe_k2), 13);
@@ -1658,6 +1663,9 @@ fn xe_leave() -> u64 {
         xe_wrote = 0;
     }
     xe_in = 0;
+    if xe_x4 == 1 {
+        x4_leave();                  // TL_XE=4: the block's end to the sealer as soon as its receipts are kept (src-tl/xe/xe_x4.tl)
+    }
     return 0;
 }
 

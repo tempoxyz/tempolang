@@ -2276,6 +2276,15 @@ fn x3_keys(h: u64) -> u64 {
         x3_n_blk = wadd(x3_n_blk, 1);
     }
     x3_n_fill = wadd(x3_n_fill, x3_l_fill);
+    if xe_x4 == 1 {
+        // TL_XE=4: the hot segment's receipts to the sealer (xe_x4.tl)
+        let t4 = imp_now_us();
+        x4_hot(h, xpp_n);
+        x3_l_t2 = imp_now_us();
+        x3_l_rus = wsub(wsub(x3_l_t2, t4), x4_l_once);
+        x3_l_once = wadd(x3_l_once, x4_l_once);    // the sealer's fork, once: not learned
+        x3_u_once = wadd(x3_u_once, x4_l_once);
+    }
     return h;
 }
 
@@ -2704,6 +2713,15 @@ fn x3_put_nonce(h: u64) -> u64 {
     x3_jm = xn_jmark();
     x3_jset = 1;
     let t1 = imp_now_us();
+    if xe_x4 == 1 && x4_on == 1 {
+        // TL_XE=4: no receipt on L: the sealer builds them (xe_x4.tl)
+        x4_put(h);
+        x3_hb = h;
+        let t3 = imp_now_us();
+        x3_l_eus = wadd(x3_l_eus, wsub(t3, t0));
+        x3_l_rus = wadd(x3_l_rus, wsub(t3, t1));
+        return h;
+    }
     let bl = imp_bloom_m();
     let b = xe_rtm();
     let b2 = xe_rt2m();
@@ -2850,7 +2868,9 @@ fn x3_after(ok: u64) -> u64 {
     if ok == 1 && x3_live == 1 && x3_jset == 1 {
         x3_senders();
     }
+    let t4 = x4_fin(ok);             // TL_XE=4: the general receipts to the sealer
     x3_after1(ok);
+    x4_take(t4);                     // TL_XE=4: the sealer's receipts root and bloom into the import's
     x3_l_afus = wsub(imp_now_us(), t0);
     return 0;
 }
@@ -2866,7 +2886,7 @@ fn x3_after(ok: u64) -> u64 {
 fn x3_senders() -> u64 {
     let h = x3_h;
     let n = xpp_n;
-    if imp_keep == 0 || h == 0 || h > n || n > PR_MAXTX {
+    if imp_keep == 0 || x4_kforced == 1 || h == 0 || h > n || n > PR_MAXTX {
         return 0;
     }
     let m = imp_senders_m();
@@ -2950,6 +2970,7 @@ fn x3_done(exe: u64) -> u64 {
 
 // The proposal sealed (ok 1, digest out) or not.
 @span(out, 32) fn x3_sealed(ok: u64, out: u64) -> u64 {
+    x4_sealed(ok, bufaddr(xpp_txr));  // TL_XE4_TXR=1: the sealer's transactions root is the seal's
     if x3_live == 1 && ok == 1 {
         mem_copy(bufaddr(x3_tag), out, 32);
         x3_valid = 1;
@@ -3035,6 +3056,7 @@ fn x3_summary() -> u64 {
     x3_kv(25, x3_l_r3w);
     x3_kv(26, pr_stg[PR_G_ROOT]);
     x3_wprint(0);
+    x4_print(0);
     return 0;
 }
 
@@ -3103,5 +3125,6 @@ fn x3_result() -> u64 {
     x3_kv(19, xpp_xs_max);
     x3_kv(20, x3_n_rfn);
     x3_wprint(1);
+    x4_print(1);
     return 0;
 }
