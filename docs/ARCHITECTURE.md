@@ -3134,7 +3134,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/epoch.tl` | `ep_hpar` | ep_h_b / ep_h_n are assigned only in ep_hdr: zeroed at its start, set to its b / n only at its successful end, after ep_h_parent (field 0, rd_len 32) was set by that same call; b maps n bytes by ep_hdr's @span(b, n) and stays mapped (the arena never frees); halts unless ep_h_b != 0 and ep_h_parent..+32 lies inside ep_h_b..+ep_h_n |
 | `src-tl/consensus/epoch.tl` | `ep_rename` | rename(2) syscall |
 | `src-tl/consensus/epoch.tl` | `ep_readall` | open(2)/read(2) syscalls into the caller's buffer s..s+cap |
-| `src-tl/consensus/outcome.tl` | `oc_kp_of` | oc_kp[i] is 0 or an oc_kc[i]-byte mapping (oc_keep sets the two together) and oc_kn[i] <= oc_kc[i]; halts unless i < OC_NK, oc_kp[i] != 0 and n <= oc_kc[i] |
+| `src-tl/consensus/outcome.tl` | `oc_kp_of` | oc_kb is 0 or the OC_KB-byte mapping oc_init made (its only assignment), slot i its OC_LCAP bytes at OC_LCAP * i; halts unless i < OC_NK, oc_kb != 0 and n <= OC_LCAP |
 | `src-tl/consensus/outcome.tl` | `ocx_g2_set_inf` | call into crypto (bls12381): d is an fe slot index, which its @slots checks, not an address |
 | `src-tl/consensus/sign.tl` | `cws_coef_of` | cws_coef / cws_cn are set only by cws_poly from its @span(coef, n) with n == 96 * t (callers keep it mapped); halts unless n is cws_cn and 96 * cws_t |
 | `src-tl/consensus/sign.tl` | `cws_m` | cws_msg is 0 or the 256-byte mapping made here (its only assignment) |
@@ -3533,10 +3533,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/dpeers.tl` | `dw_cpw` | halts unless word i (bytes 8i..8i+8) lies inside the n-byte spans dst and src |
 | `src-tl/net/dpeers.tl` | `dw_gp_at` | dw_gp maps dw_gn bytes (dw_get / dw_block recorded the hook's length); gn == dw_gn and a..a+n inside it are checked here; halts otherwise |
 | `src-tl/net/dpeers.tl` | `dw_bld_at` | dw_bld maps DW_BLDN bytes (its declaration); off + n <= DW_BLDN is checked here; halts otherwise |
-| `src-tl/net/dpeers.tl` | `dw_conn` | dw_c[i] is 0 or the RX_SIZE-byte rt_alloc block dw_slot made (its only assignment); halts on 0 or i >= DW_MAX |
-| `src-tl/net/dpeers.tl` | `dw_in_at` | dw_ib[i] is 0 or the DW_IN-byte block dw_slot made (its only assignment); i < DW_MAX and off + n <= DW_IN are checked here; halts otherwise |
-| `src-tl/net/dpeers.tl` | `dw_out_at` | dw_ob[i] is 0 or the DW_OUT-byte block dw_slot made (its only assignment); i < DW_MAX and off + n <= DW_OUT are checked here; halts otherwise |
-| `src-tl/net/ecies.tl` | `ei_ctx` | call into crypto/aes_ctr.tl: the AES-128-CTR context under ei_k |
+| `src-tl/net/dpeers.tl` | `dw_conn` | dw_c[i] is 0 or the RX_SIZE-byte slice i of the DW_MAX * RX_SIZE-byte rt_alloc block dw_bufs made (its only assignment); halts on 0 or i >= DW_MAX |
+| `src-tl/net/dpeers.tl` | `dw_in_at` | dw_ib[i] is 0 or slice i (DW_IN bytes) of the DW_MAX * DW_IN-byte mapping dw_bufs made (its only assignment); i < DW_MAX and off + n <= DW_IN are checked here; halts otherwise |
+| `src-tl/net/dpeers.tl` | `dw_out_at` | dw_ob[i] is 0 or slice i (DW_OUT bytes) of the DW_MAX * DW_OUT-byte mapping dw_bufs made (its only assignment); i < DW_MAX and off + n <= DW_OUT are checked here; halts otherwise |
+| `src-tl/net/ecies.tl` | `ei_ctx` | call into crypto/aes_ctr.tl: the AES-128-CTR context under ei_k, in ei_cx (AX_SIZE = 1056 bytes) |
 | `src-tl/net/ecies.tl` | `ei_ctr` | call into crypto/aes_ctr.tl: CTR keystream over n caller bytes |
 | `src-tl/net/ecies.tl` | `ei_mul` | call into crypto/secp256k1_ecdh.tl: the constant-time ladder |
 | `src-tl/net/p2p_fetch.tl` | `pf_cg` | pf_c is 0 or the RX_SIZE-byte block pf_session got from rx_blk (pf_dial, its only assignment); halts on 0 |
@@ -3552,9 +3552,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/peers.tl` | `np_qmap` | raw syscall: mmap(NULL, NP_SHALL, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE), halting when it fails: the result maps NP_SHALL bytes, shared with the processes cloned or forked after it |
 | `src-tl/net/resolver.tl` | `rv_txg` | rv_tx is 0 or rv_txb + RV_HEAD, the last RV_TXN bytes of the RV_TXBN-byte block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_msgs` | rv_m and rv_mn are set only in rv_decode, from its @span(m, n) parameters, so rv_m maps rv_mn bytes; m == rv_m and n == rv_mn are checked |
-| `src-tl/net/rlpx.tl` | `rx_ax` | call into crypto/aes_ctr.tl: an AES-256 context under a 32-byte key |
+| `src-tl/net/rlpx.tl` | `rx_ax` | call into crypto/aes_ctr.tl: ax_init of the AX_SIZE-byte context x (rx_derive passes a connection's RX_XENC, RX_XDEC or RX_XMAC) under a 32-byte key |
 | `src-tl/net/rlpx.tl` | `rx_ecb` | call into crypto/aes_ctr.tl: one AES block, 16 bytes in and out |
-| `src-tl/net/rlpx.tl` | `rx_kx` | call into crypto/keccak_stream.tl: a new or reset state |
+| `src-tl/net/rlpx.tl` | `rx_kx` | call into crypto/keccak_stream.tl: kx_init of the KX_SIZE-byte state k (rx_derive passes a connection's RX_XKA or RX_XKB) |
 | `src-tl/net/rlpx.tl` | `rx_kxu` | call into crypto/keccak_stream.tl: absorb n caller bytes |
 | `src-tl/net/rlpx.tl` | `rx_kxd` | call into crypto/keccak_stream.tl: the 32-byte digest |
 | `src-tl/net/rlpx_dial.tl` | `dl_arg` | argv: copies argument i into dl_fk, at most max bytes (max < 4096) |
