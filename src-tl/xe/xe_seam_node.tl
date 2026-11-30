@@ -215,6 +215,7 @@ var xsn_miss: u64;
 var xsn_pn: u64;
 var xsn_pwhy: u64;
 var xsn_prate: u64;            // the rate it was sized for (tx/s)
+var xsn_prv: u64;              // the target rate xe_adm_size used (for xe_in.tl's log line)
 var xsn_pmem: u64;             // memory.max (bytes; 0: unlimited or unreadable)
 var xsn_k_pool: [u8; 16] = "TL_XE_POOL=";
 var xsn_k_prate: [u8; 24] = "TL_XE_POOL_RATE=";
@@ -312,26 +313,7 @@ fn xe_adm_size() -> u64 {
     }
     xsn_pn = n;
     xsn_pwhy = why;
-    na_eputs(bufaddr(xsn_m_pool), 20);
-    na_enum(n);
-    na_eputs(bufaddr(xsn_m_by), 4);
-    if why == XSN_PW_RATE {
-        na_eputs(bufaddr(xsn_m_w1), 4);
-    } else if why == XSN_PW_MEM {
-        na_eputs(bufaddr(xsn_m_w2), 6);
-    } else if why == XSN_PW_ENV {
-        na_eputs(bufaddr(xsn_m_w3), 10);
-    } else {
-        na_eputs(bufaddr(xsn_m_w0), 5);
-    }
-    na_eputs(bufaddr(xsn_m_rate), 6);
-    na_enum(rate);
-    na_eputs(bufaddr(xsn_m_mem), 12);
-    na_enum(xsn_pmem);
-    na_eputs(bufaddr(xsn_m_mb), 9);
-    na_enum(n * XAD_SLOTB / 1048576);
-    na_eput(10);
-    na_eflush();
+    xsn_prv = rate;
     return n;
 }
 
