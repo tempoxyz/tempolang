@@ -16,6 +16,8 @@ node/state_disk3_stx.tl:d3x_wait1
 node/state_disk3_xe.tl:d3_fv_loop
 node/state_disk3_xe.tl:d3_fv_post
 node/state_disk3_xe.tl:d3_fv_stop
+node/voter.tl:vs_wake
+node/voter.tl:vs_worker
 store/r3.tl:r3_close
 store/r3.tl:r3_close_end
 store/r3.tl:r3_close_p1

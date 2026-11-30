@@ -1,0 +1,32 @@
+# tests/conc/voter.files with a planted bug: vs_post publishes the job's
+# position before it writes the job's bytes, length, code and hash
+rt.tl
+store/lines.tl
+!node/voter.tl
+!node/rlp.tl
+!lib/mem.tl
+!node/import.tl
+tests/mc.tl
+tests/mc_voter.tl
+# the real vs_* functions of node/voter.tl at their own lines (with the ring's
+# const and var lines), node/rlp.tl's mem_copy, lib/mem.tl's mem_sl and
+# mem_eq and node/import.tl's imp_px_futex; the rest of each file blanked
+edit node/voter.tl my %k=map{$_,1}qw(vs_job vs_wakew vs_worker vs_one vs_post vs_wake vs_take); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^(?:const|var) (?:VS_|vs_|vt_n_vsw_)/)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
+edit node/rlp.tl my %k=map{$_,1}qw(mem_copy); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^\$^/)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
+edit lib/mem.tl my %k=map{$_,1}qw(mem_bad mem_sl mem_eq); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^const MEM_BAD /)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
+edit node/import.tl my %k=map{$_,1}qw(imp_px_futex); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^var imp_px_fts:/)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
+# shims: a ring of 4 jobs (VS_N; VS_RING its bytes and the wake word's page),
+# the mid-block wake every MID posts (mvs_midw; 32 by default, the node's),
+# the worker's PdArmed a plain word (the harness forks no imp_pdeath), its
+# exit the participant's end (mch_exit), and it leaves instead of sleeping
+# once its next position is past every one the poster posted (mvs_end: the
+# poster's count, set before its last block's wake, unbounded until then;
+# checked after the worker read the count, so a worker that leaves would
+# have slept with no job to come, and one that sleeps is woken by that wake)
+edit node/voter.tl s/const VS_N = \d+;/const VS_N = 4;/
+edit node/voter.tl s/const VS_RING = \d+; /const VS_RING = 8192; /
+edit node/voter.tl s/if vs_p % 32 == 0 \{/if mvs_midw(vs_p) == 1 {/
+edit node/voter.tl s/fn vs_worker\(w: u64, n: u64, armed: PdArmed\)/fn vs_worker(w: u64, n: u64, armed: u64)/
+edit node/voter.tl s/(            )(imp_px_futex\(vs_wakew\(\), 0, g, 50000000\);)/$1mvs_end(p); $2/
+edit node/voter.tl s/syscall6\(60, 0, 0, 0, 0, 0, 0\);/mch_exit(0);/g
+edit node/voter.tl s/(    let it = mem_sl\(j, VS_JOB, VS_ITEM, VS_JOB - VS_ITEM\);)/    store64(j, wadd(p, 1)); $1/
