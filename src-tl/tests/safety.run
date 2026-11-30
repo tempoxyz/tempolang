@@ -743,6 +743,10 @@ check0 < tests/safety/pv_taint_global_free.tl => tests/safety/pv_taint_global_fr
 build0 sums < tests/safety/pv_taint_global_free.tl => tests/safety/pv_taint_global_free.sums
 check0 < tests/safety/pv_taint_ret.tl => tests/safety/pv_taint_ret.report
 build0 sums < tests/safety/pv_taint_ret.tl => tests/safety/pv_taint_ret.sums
+# A function still marked keeps the wider rules' marks at its callees
+# (pv_taint_same: per-function sums as before the narrower rules).
+check0 < tests/safety/pv_taint_same.tl => tests/safety/pv_taint_same.report
+build0 sums < tests/safety/pv_taint_same.tl => tests/safety/pv_taint_same.sums
 # Accessor guards (tl0c/safety.tl sf_gd_call): "guards proven P kept K",
 # the inlined accessors' halting ifs the checker proved false at the call.
 check0 < tests/safety/gd_sums.tl => tests/safety/gd_sums.report
