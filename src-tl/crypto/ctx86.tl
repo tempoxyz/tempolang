@@ -84,10 +84,10 @@ fn cx_read_lst(fd: u64, m: u64) -> u64 {
     return read(fd, cx_list, m, 65535 - m);
 }
 
-// argv 1 into cx_arg[0..511]: its length.
-@trusted("copies argv 1 into cx_arg[0..511]")
-fn cx_argv1() -> u64 {
-    return argv(1, cx_arg, 0, 511);
+// argv k into cx_arg[0..511]: its length.
+@trusted("copies argv k into cx_arg[0..511]")
+fn cx_argv(k: u64) -> u64 {
+    return argv(k, cx_arg, 0, 511);
 }
 
 @total
@@ -150,7 +150,7 @@ fn cx_add_file(off: u64, n: u64) -> u64 {
 
 // Read the build list named by argv 1 and concatenate its files into src.
 fn cx_read_list() -> u64 {
-    let n = cx_argv1();
+    let n = cx_argv(1);
     if n > 511 {
         rt_fatal(2);
     }

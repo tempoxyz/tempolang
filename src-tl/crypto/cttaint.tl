@@ -2236,15 +2236,27 @@ fn tt_kpart(g: u64, u: u64, b: u64, f: u64) -> u64 {
 var tt_m_op: [u8; 32] = "cttaint opens: ";
 var tt_dbgg: u64;
 
-@trusted("copies argv 4 into tt_dbg[0..127]")
-fn tt_argv4() -> u64 {
-    return argv(4, tt_dbg, 0, 127);
+// argv k into tt_dbg (through ctx86's cx_arg, then argv 1 back there):
+// its length, or 0 past 120 bytes.
+fn tt_argvk(k: u64) -> u64 {
+    let n = cx_argv(k);
+    if n > 120 {
+        cx_argv(1);
+        return 0;
+    }
+    let i = 0;
+    while i < n && i < 128 fuel 128 {
+        tt_dbg[i] = cx_arg[i];
+        i = i + 1;
+    }
+    cx_argv(1);
+    return n;
 }
 
 // ctx86 LIST -v FN G: G's symbol + 1 (the functions that read it before a
 // kill are listed).
 fn tt_dbg_sym() -> u64 {
-    let n = tt_argv4();
+    let n = tt_argvk(4);
     if n == 0 || n > 120 {
         return 0;
     }
@@ -4563,15 +4575,11 @@ fn tt_list_scratch() -> u64 {
 var tt_dbg: [u8; 128];
 var tt_m_dl: [u8; 32] = "cttaint scratch view: ";
 
-@trusted("copies argv 3 into tt_dbg[0..127]")
-fn tt_argv3() -> u64 {
-    return argv(3, tt_dbg, 0, 127);
-}
 
 // ctx86 LIST -v FN: function FN's scratch locals and their S and P sets in
 // its summary.
 fn tt_dump_fn() -> u64 {
-    let n = tt_argv3();
+    let n = tt_argvk(3);
     if n == 0 || n > 120 {
         return 0;
     }

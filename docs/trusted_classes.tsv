@@ -162,7 +162,7 @@ src-tl/crypto/chacha20poly1305.tl	ct_py_jcall	jit_cpu	crypto
 src-tl/crypto/chacha20poly1305.tl	ct_cc16_jcall	jit_cpu	crypto
 src-tl/crypto/chacha20poly1305.tl	ct_pz_jcall	jit_cpu	crypto
 src-tl/crypto/ctx86.tl	cx_open	syscall	crypto
-src-tl/crypto/ctx86.tl	cx_argv1	argv	crypto
+src-tl/crypto/ctx86.tl	cx_argv	argv	crypto
 src-tl/crypto/drivers/bls_bench.tl	bb_argv	argv	crypto
 src-tl/crypto/drivers/keccak_many.tl	km_guard	syscall	crypto
 src-tl/crypto/hooks.tl	srq_flush	region_param	crypto
