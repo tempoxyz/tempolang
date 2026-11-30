@@ -90,7 +90,7 @@ const XIN_GEN = 16384;         // with it: the pool slots the consensus process 
 const XIN_FPA = 8192;          // and the footprint slots admission's process takes (the rest are the consensus process's)
 const XIN_ALO = 114688;        // XAD_POOL - XIN_GEN: refs below are admission's process's
 const XIN_RQN = 16384;         // the request ring's entries (xe_seam_node.tl XSN_RQE bytes each)
-const XIN_C_HEAD = 512;        // control page: the leader's head facts: seq @512, timestamp @520, gas limit @528, number @536
+const XIN_C_HEAD = 512;        // control page: the leader's head facts: seq @512, timestamp @520, gas limit @528, number @536, per-tx gas cap @544
 const XIN_C_A = 2560;          // admission's process's counters (its own lines): 16 words
 const XIN_C_AR = 2688;         // and its refusals by code: 16 words
 const XIN_C_NAP = 4088;        // a word nobody writes: admission's process sleeps on it (a timed wait)
@@ -1062,7 +1062,7 @@ fn xin_drain() -> u64 {
     if imp_env != 0 {
         ts = load64(imp_env_m() + BE_TIMESTAMP);
     }
-    xe_adm_head(ts, 0, gl);
+    xe_adm_head(ts, 0, xin_gcap(gl, gp(GP_TX_GAS_CAP)));
     let total = 0;
     let s = 0;
     while s < xin_k && s < 16 fuel 16 {
@@ -1608,6 +1608,17 @@ fn xin_astep() -> u64 {
     return 0;
 }
 
+// The gas limit admission caps a transaction's at, at a head of block gas
+// limit gl and per-transaction gas cap cap (gp(GP_TX_GAS_CAP), 0: none):
+// the lower of the two, as af_hchk refuses gl > glh || (gcap != 0 &&
+// gl > gcap).
+@total fn xin_gcap(gl: u64, cap: u64) -> u64 {
+    if cap != 0 && cap < gl {
+        return cap;
+    }
+    return gl;
+}
+
 // Admission's process: the head facts the leader published (xin_lhead),
 // taken when they changed. 1 when they did.
 @refines(rfxi_ref_admit, rfxi_abs_intake) fn xin_ahead() -> u64 {
@@ -1619,6 +1630,7 @@ fn xin_astep() -> u64 {
     let ts = load64(c + XIN_C_HEAD + 8);
     let gl = load64(c + XIN_C_HEAD + 16);
     let num = load64(c + XIN_C_HEAD + 24);
+    let cap = load64(c + XIN_C_HEAD + 32);
     if load64(c + XIN_C_HEAD) != v {
         return 0;
     }
@@ -1626,7 +1638,7 @@ fn xin_astep() -> u64 {
     xin_ahd[1] = ts;
     xin_ahd[2] = gl;
     xin_ahd[3] = num;
-    xe_adm_head(ts, 0, gl);
+    xe_adm_head(ts, 0, xin_gcap(gl, cap));
     xsn_hd = num;
     return 1;
 }
@@ -1753,15 +1765,20 @@ fn xin_lstep() -> u64 {
     }
     let ts = load64(imp_env_m() + BE_TIMESTAMP);
     let num = load64(imp_env_m() + BE_NUMBER);
+    // the fork's per-transaction gas cap from the head's gas table (0:
+    // none), as af_facts takes it for af_hchk: admission's process has no
+    // table of its own
+    let cap = gp(GP_TX_GAS_CAP);
     let c = xin_ctlp();
     let v = load64(c + XIN_C_HEAD);
-    if v != 0 && load64(c + XIN_C_HEAD + 8) == ts && load64(c + XIN_C_HEAD + 16) == gl && load64(c + XIN_C_HEAD + 24) == num {
+    if v != 0 && load64(c + XIN_C_HEAD + 8) == ts && load64(c + XIN_C_HEAD + 16) == gl && load64(c + XIN_C_HEAD + 24) == num && load64(c + XIN_C_HEAD + 32) == cap {
         return 0;
     }
     store64(c + XIN_C_HEAD, wadd(v | 1, 0));
     store64(c + XIN_C_HEAD + 8, ts);
     store64(c + XIN_C_HEAD + 16, gl);
     store64(c + XIN_C_HEAD + 24, num);
+    store64(c + XIN_C_HEAD + 32, cap);
     store64(c + XIN_C_HEAD, wadd(v | 1, 1));
     if v == 0 {
         // the two tokens admission's columns fix (pathUSD, AlphaUSD) in the

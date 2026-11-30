@@ -18,8 +18,9 @@ r 1 2000 30
 !1 x 5 c 2
 !1 x 6 c 3
 !1 x 5 c 4
-# known divergence, pinned until admission takes the fork's per-transaction
-# gas cap: a hot transaction with a gas limit of 30,000,001 (under the block's
-# 500,000,000) is admitted (xin_ahead's xe_adm_head(ts, 0, gl) caps at the
-# block's gas limit only) where the node's pl_admit (af_hchk) refuses it
-!1 x 6 cap
+# the fork's per-transaction gas cap: a hot transaction with a gas limit of
+# 30,000,001 (under the block's 500,000,000) is refused by admission
+# (xin_ahead caps at the lower of the block's gas limit and the
+# gp(GP_TX_GAS_CAP) xin_lhead published), as the node's pl_admit (af_hchk)
+# refuses it
+x 6 cap
