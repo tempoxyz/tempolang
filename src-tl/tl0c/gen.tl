@@ -356,6 +356,26 @@ var rc_cs: u64;
 var rc_lps: [u64; RC_LP];
 var rc_lpe: [u64; RC_LP];
 @capacity(RC_LP, drop) var rc_nlp: u64;
+// Leaves that save nothing (t0_nsv): a depth-free function with no call
+// in its body (the checks' call graph), not main, compiles before every
+// other function and keeps the registers it uses unsaved; t0_clob (by
+// symbol) is that set as a mask, so each call of it keeps a caller's value
+// out of those registers across the call (rc_assign: a range crossing it
+// avoids them) or, with the whole-function allocation, saves the ones in
+// use around the call. rc_cp_mask is the next call point's mask.
+var t0_nsv: [u8; MAX_FN];
+var t0_nsvs: [u8; SYM_CAP];
+// planned nosave (by symbol): compiled first, not yet known to be a leaf
+var t0_nsvp: [u8; SYM_CAP];
+var t0_clob: [u64; SYM_CAP];
+var t0_nsv_cur: u64;
+var rc_cp_mask: u64;
+var rc_cpm: [u64; 65536];
+// The registers rc_assign or rc_assign1 gave out (rc_used[0..rc_nu0]); the
+// rest of rc_used are only saved: a nosave leaf this function calls keeps
+// them, and this function's own callers expect them kept.
+var rc_nu0: u64;
+
 // rc_assign's candidates, hottest first, and the register each got (+ 1).
 var rc_cand: [u64; RC_CAND];
 @capacity(RC_CAND, drop) var rc_ncand: u64;
@@ -1175,6 +1195,7 @@ var t0_vol: u64;
     rc_cpt[n] = 2 * a - 1;
     rc_cpe[n] = 2 * b - 1;
     rc_cpk[n] = kind;
+    rc_cpm[n] = rc_cp_mask;
     rc_cpw[n] = 1 << sh;
     rc_ncp = n + 1;
     return 0;
@@ -1328,6 +1349,138 @@ var t0_vol: u64;
     return 0;
 }
 
+// Around a call of the nosave leaf n (save 1 before it, 0 after): with the
+// whole-function allocation (no live ranges), push or pop each register in
+// use that the leaf keeps.
+@total fn t0_nsv_wrap(save: u64, n: u64) -> u64 {
+    if rc_mode != 0 {
+        return 0;
+    }
+    let m = t0_nsv_mask(n);
+    if m == 0 {
+        return 0;
+    }
+    if rc_lr != 0 {
+        // the live ranges in m that cross this call (at rc_t's odd step)
+        let t = rc_t;
+        if t == 0 || t >= RC_SEQ {
+            fail_at(1, 0);
+        }
+        let tc = 2 * t - 1;
+        let lm = 0;
+        let c = 0;
+        while c < rc_ncand && c < RC_CAND fuel RC_CAND {
+            let g = rc_cand[c];
+            if g >= RC_RG {
+                fail_at(1, 0);
+            }
+            let rr = rc_rr[g];
+            if rr != 0 && rr <= 16 && rc_rs[g] < tc && tc <= rc_re[g] {
+                lm = lm | (1 << (rr - 1));
+            }
+            c = c + 1;
+        }
+        lm = lm & m;
+        let r = 0;
+        while r < 16 fuel 16 {
+            let x = r;
+            if save == 0 {
+                x = 15 - r;
+            }
+            if ((lm >> x) & 1) != 0 {
+                asm_rex(0, 0, x);
+                if save {
+                    asm_byte(0x50 | (x & 7));
+                } else {
+                    asm_byte(0x58 | (x & 7));
+                }
+            }
+            r = r + 1;
+        }
+        return 0;
+    }
+    let nu = rc_nu0;
+    if nu > RC_NREG {
+        fail_at(1, 0);
+    }
+    let j = 0;
+    while j < nu fuel RC_NREG {
+        // pops in the reverse order
+        let u = j;
+        if save == 0 {
+            let j1 = j + 1;
+            if j1 > nu {
+                fail_at(1, 0);
+            }
+            u = nu - j1;
+        }
+        if u >= 16 {
+            fail_at(1, 0);
+        }
+        let r = rc_used[u];
+        if r < 16 && ((m >> r) & 1) != 0 {
+            asm_rex(0, 0, r);
+            if save {
+                asm_byte(0x50 | (r & 7));
+            } else {
+                asm_byte(0x58 | (r & 7));
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// After the allocation: rc_used takes each register a call point's mask
+// names that it lacks (saved and restored, not given out).
+@total fn rc_add_clob() -> u64 {
+    rc_nu0 = rc_nused;
+    let m = 0;
+    let i = 0;
+    while i < rc_ncp && i < RC_CP fuel RC_CP {
+        m = m | rc_cpm[i];
+        i = i + 1;
+    }
+    let r = 0;
+    while r < 16 && m != 0 fuel 16 {
+        if ((m >> r) & 1) != 0 {
+            let seen = 0;
+            let u = 0;
+            while u < rc_nused && u < RC_NREG fuel RC_NREG {
+                if rc_used[u] == r {
+                    seen = 1;
+                }
+                u = u + 1;
+            }
+            let nu = rc_nused;
+            if seen == 0 && nu < RC_NREG {
+                rc_used[nu] = r;
+                rc_nused = nu + 1;
+            }
+        }
+        r = r + 1;
+    }
+    return 0;
+}
+
+// The mask a call of n notes (t0_clob for a nosave leaf, else 0).
+@total fn t0_nsv_mask(n: u64) -> u64 {
+    if n >= SYM_CAP {
+        return 0;
+    }
+    if t0_nsvs[n] != 0 {
+        return t0_clob[n];
+    }
+    if t0_nsvp[n] != 0 {
+        // not compiled yet: it may keep any saved register
+        return T0_SAVED_MASK;
+    }
+    return 0;
+}
+
+// rbx, r8, r9, r11, r12-r15
+const T0_SAVED_MASK = 64264;
+
 // Whether rsi or rdi may hold a counter over a to b: 0 no, else 1 + the
 // weighted calls it crosses.
 @total fn rc_si_cost(a: u64, b: u64) -> u64 {
@@ -1351,9 +1504,46 @@ var t0_vol: u64;
     return w;
 }
 
+@total fn rc_order_leaf(j: u64) -> u64 {
+    let k = j;
+    if cy_used == 0 {
+        if j == 0 {
+            return 11;
+        }
+        k = j - 1;
+    }
+    if k == 0 {
+        return 9;
+    }
+    if k == 1 {
+        return 8;
+    }
+    if k == 2 {
+        return 15;
+    }
+    if k == 3 {
+        return 14;
+    }
+    if k == 4 {
+        return 13;
+    }
+    if k == 5 {
+        return 12;
+    }
+    if k == 6 {
+        return 3;
+    }
+    return 16;
+}
+
 // Saved register j (0..) of the allocation order, or 16 past it: rbx,
 // r12-r15, r8, r9, r11 (not while r11 holds the carry).
 @total fn rc_order(j: u64) -> u64 {
+    if t0_nsv_cur != 0 {
+        // a nosave leaf takes from the other end, the registers its callers
+        // reach last
+        return rc_order_leaf(j);
+    }
     if j == 0 {
         return 3;
     }
@@ -1494,6 +1684,18 @@ var t0_vol: u64;
             }
             q = q + 1;
         }
+        // the registers a nosave leaf it crosses a call of keeps: taken
+        // only when nothing else is free (then pushed and popped around
+        // the call, t0_nsv_wrap)
+        let clob = 0;
+        let ci = 0;
+        while ci < rc_ncp && ci < RC_CP fuel RC_CP {
+            let ct = rc_cpt[ci];
+            if rc_cpm[ci] != 0 && a < ct && ct <= b {
+                clob = clob | rc_cpm[ci];
+            }
+            ci = ci + 1;
+        }
         // rsi or rdi when they cost nothing, else a saved register, else
         // rsi or rdi when the calls they cross weigh under a quarter
         let sc = rc_si_cost(a, b);
@@ -1505,6 +1707,18 @@ var t0_vol: u64;
         } else {
             let j = 0;
             while j < 16 fuel 16 {
+                let r1 = rc_order(j);
+                if r1 >= 16 {
+                    break;
+                }
+                if (busy & (1 << r1)) == 0 && (clob & (1 << r1)) == 0 {
+                    r = r1;
+                    break;
+                }
+                j = j + 1;
+            }
+            j = 0;
+            while r == 16 && j < 16 fuel 16 {
                 let r1 = rc_order(j);
                 if r1 >= 16 {
                     break;
@@ -6970,12 +7184,16 @@ const T0_RA_MAX = 3;
     t0_ncall = 1;
     let nr = rc_noret(n);
     if nr == 0 {
+        rc_cp_mask = t0_nsv_mask(n);
         rc_cp_note(1, rc_t, rc_t);
+        rc_cp_mask = 0;
         rc_wrap(1, rc_t);
+        t0_nsv_wrap(1, n);
     }
     asm_call(fn_label[n]);
     ic_evt(IC_CALL, n, at);
     if nr == 0 {
+        t0_nsv_wrap(0, n);
         rc_wrap(0, rc_t);
     }
     if il_lvl != 0 {
@@ -8108,14 +8326,22 @@ var t0_vz_end: u64;
         }
         t0_ncall = 1;
         let nr = rc_noret(n);
+        rc_cp_mask = t0_nsv_mask(n);
         if nr == 0 && na == 0 {
             rc_cp_note(1, rc_t, rc_t);
             rc_wrap(1, rc_t);
         } else if nr == 0 {
             rc_cp_note(2, rc_t, rc_t);
         }
+        rc_cp_mask = 0;
+        if nr == 0 {
+            t0_nsv_wrap(1, n);
+        }
         asm_call_args(fn_label[n], na);
         ic_evt(IC_CALL, n, at);
+        if nr == 0 {
+            t0_nsv_wrap(0, n);
+        }
         if nr == 0 && na == 0 {
             rc_wrap(0, rc_t);
         }
@@ -9324,6 +9550,10 @@ fn gen_func(i: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
+    t0_nsv_cur = 0;
+    if i < MAX_FN {
+        t0_nsv_cur = t0_nsv[i];
+    }
     // its entry aligned (TL_ALIGN_FN): between functions, where nothing
     // falls through, outside both functions' cost ranges (ic_fn)
     t0_align(t0_lay_get(T0_LAY_FN, TZ_ALIGN_FN_DEFAULT));
@@ -9359,6 +9589,10 @@ fn gen_func(i: u64) -> u64 {
     gen_func_body(i);
     let slots = max_slots;
     t0_leaf = t0_ncall == 0;
+    if t0_ncall != 0 {
+        // a call after all: it saves what it uses (its callers expect so)
+        t0_nsv_cur = 0;
+    }
     t0_ilh = 1;
     t0_rewind(a_len);
     asm_n_labels = a_labels;
@@ -9385,6 +9619,7 @@ fn gen_func(i: u64) -> u64 {
     rc_save_base = slots;
     if bad1 == 0 {
         rc_assign();
+        rc_add_clob();
         rc_lr = 1;
         rc_t = 1;
         ic_fn(i, 1);
@@ -9414,6 +9649,7 @@ fn gen_func(i: u64) -> u64 {
             q = q + 1;
         }
         rc_assign1();
+        rc_add_clob();
         // ic_fn starts the function's cost events again here: the dropped
         // attempt's events fall outside its range
         ic_fn(i, 1);
@@ -9423,6 +9659,22 @@ fn gen_func(i: u64) -> u64 {
             t0_fail(45);
         }
     }
+    if t0_nsv_cur != 0 {
+        let m = 0;
+        let u = 0;
+        while u < rc_nused && u < RC_NREG fuel RC_NREG {
+            let r = rc_used[u];
+            if r < 16 {
+                m = m | (1 << r);
+            }
+            u = u + 1;
+        }
+        t0_clob[s] = m;
+        t0_nsvs[s] = 1;
+    }
+    // compiled now: a planned one that turned out to call saves as usual
+    t0_nsvp[s] = 0;
+    t0_nsv_cur = 0;
     t0_leaf = 0;
     t0_ilh = 0;
     t0_ilx = 0;
@@ -9650,7 +9902,7 @@ fn gen_func_body(i: u64) -> u64 {
         fail_at(1, 0);
     }
     let j = 0;
-    while j < rc_nused fuel 16 {
+    while j < rc_nused && t0_nsv_cur == 0 fuel 16 {
         rc_frame_reg(1, rc_used[j], asm_neg32(8 * (base + 1 + j)));
         j = j + 1;
     }
@@ -9694,7 +9946,7 @@ fn gen_func_body(i: u64) -> u64 {
     // a generation's ender empties its memos and caches (tl0c/gens.tl)
     gn_emit_clear(s);
     j = 0;
-    while j < rc_nused fuel 16 {
+    while j < rc_nused && t0_nsv_cur == 0 fuel 16 {
         rc_frame_reg(0, rc_used[j], asm_neg32(8 * (base + 1 + j)));
         j = j + 1;
     }
@@ -9868,9 +10120,31 @@ fn gen_program() -> u64 {
     }
     il_scan();
     t0_depth_free();
+    // nosave leaves first (above), then the rest in source order
     let i = 0;
-    while i < n_fl fuel MAX_FN {
-        gen_func(i);
+    while i < n_fl && i < MAX_FN fuel MAX_FN {
+        t0_nsv[i] = 0;
+        let s = fl_sym[i];
+        // (arguments in registers only: a call that pushes them cannot push
+        // the registers it saves after them)
+        if s < SYM_CAP && s != S_MAIN && i < SF_FN && t0_dfree[i] != 0 && sf_en[i] == 0 && fn_np[s] <= T0_RA_MAX {
+            t0_nsv[i] = 1;
+            t0_nsvp[s] = 1;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < n_fl && i < MAX_FN fuel MAX_FN {
+        if t0_nsv[i] != 0 {
+            gen_func(i);
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < n_fl && i < MAX_FN fuel MAX_FN {
+        if t0_nsv[i] == 0 {
+            gen_func(i);
+        }
         i = i + 1;
     }
     asm_finish();
