@@ -2279,8 +2279,14 @@ var vt_rxh: [u8; 24];
         if mp_on == 1 {
             mp_tr_num = vt_num[c];
             mp_hx_for(d);
-            if mp_seen_kept() == 0 && vt_decode(vt_raw[c], vt_len[c]) == 0 {
-                mp_seen(0);
+            if mp_seen_kept() == 0 {
+                if xe_fin_hx(d) == 1 {
+                    // xe's sealed block: its hashes from its records
+                    mp_hx_for(d);
+                    mp_seen_kept();
+                } else if vt_decode(vt_raw[c], vt_len[c]) == 0 {
+                    mp_seen(0);
+                }
             }
         }
         xe_fin_note(d);              // xe's sealed blocks (src-tl/xe/xe_pipe.tl; a no-op without xe)

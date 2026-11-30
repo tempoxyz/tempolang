@@ -167,6 +167,7 @@ var xpp_kw: [u8; 32];
 // the block the cache reflects), so a peer's block never reaches the cache.
 var xpp_kmulti: [u8; 16] = "TL_XE_MULTI=";
 var xpp_multi: u64;                  // 0 unread, 1 off, 2 on
+var xpp_n_fhx: u64;                  // finalizations whose hashes xe_fin_hx took from the records
 var xfn_fz: [u64; XFN_N];            // 1: finalized (xe_fin_note), freed at the next xe_fin_poll
 var xpp_held: [u8; XPP_REFB];        // the selection's held refs (u32), back to the head after it
 var xpp_one: [u8; 8];                // one ref (u32) for xe_src_fin
@@ -885,6 +886,42 @@ fn xpp_txroot() -> u64 {
     mp_hx_ok = 1;
     vt_n_hxkeep = wadd(vt_n_hxkeep, 1);
     return 0;
+}
+
+// node/voter.tl vt_fin_ovl, when the pool's kept hashes are another
+// block's (the next block's seal, xe_seal_keep, replaced them before this
+// one finalized): our sealed block with digest d32 gets them back from its
+// records (xe_fin_keep's refs, which stay ours until xe_fin_poll frees
+// them), each its XR_HASH, the hash the front worker took of the bytes the
+// block holds (xe_fe.tl), as xe_seal_keep took them; 1 when kept, else 0
+// (not ours, no longer kept, or not kept by TL_FIN_HX).
+@span(d32, 32) fn xe_fin_hx(d32: u64) -> u64 {
+    let i = xfn_find(d32);
+    if i >= XFN_N || xfn_on[i] == 0 {
+        return 0;
+    }
+    let mode = imp_env(bufaddr(pr_hx_k), 10, 1);
+    let n = xfn_cnt[i];
+    if mode == 0 || mp_on == 0 || mp_h == 0 || n > PR_MAXTX || n > MP_HXN {
+        return 0;
+    }
+    mp_hx_ok = 0;
+    let o = xfn_off[i];
+    let k = 0;
+    while k < n && k < MP_HXN fuel PR_MAXTX {
+        let r = xe_ld32(bufaddr(xfn_refs) + (wadd(o, k) % XFN_RN) * 4);
+        let x = xe_src_rec(r);
+        mem_copy(mp_hxp(k), x + XR_HASH, 32);
+        k = k + 1;
+    }
+    if mode == 2 && n > 1 {
+        mem_copy(mp_hxp(1), mp_hxp(0), 32);
+    }
+    mp_hx_n = n;
+    mem_copy(bufaddr(mp_hx_d), d32, 32);
+    mp_hx_ok = 1;
+    xpp_n_fhx = wadd(xpp_n_fhx, 1);
+    return 1;
 }
 
 // Seal: 1 with the digest at out, the block kept as a verified candidate
