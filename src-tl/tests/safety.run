@@ -726,6 +726,27 @@ check0 < tests/safety/pv_sums.tl => tests/safety/pv_sums.report
 build0 sums < tests/safety/pv_sums.tl => tests/safety/pv_sums.sums
 check0 < tests/safety/pv_span_cut.tl => tests/safety/pv_span_cut.report
 build0 sums < tests/safety/pv_span_cut.tl => tests/safety/pv_span_cut.sums
+# Taint (tl0c/safety.tl sf_pv_taint): the functions whose region-proven
+# sums keep their trap because a region contract some call did not prove
+# may break their facts: a callee with a contract on its parameters
+# (pv_taint_callee), a caller of a function that gives results a region
+# (pv_taint_caller), users of a span global (pv_taint_global); not a
+# callee with only a @span(return, ...) (pv_taint_ret), nor span global
+# users when nothing marked assigns it (pv_taint_global_free).
+check0 < tests/safety/pv_taint_callee.tl => tests/safety/pv_taint_callee.report
+build0 sums < tests/safety/pv_taint_callee.tl => tests/safety/pv_taint_callee.sums
+check0 < tests/safety/pv_taint_caller.tl => tests/safety/pv_taint_caller.report
+build0 sums < tests/safety/pv_taint_caller.tl => tests/safety/pv_taint_caller.sums
+check0 < tests/safety/pv_taint_global.tl => tests/safety/pv_taint_global.report
+build0 sums < tests/safety/pv_taint_global.tl => tests/safety/pv_taint_global.sums
+check0 < tests/safety/pv_taint_global_free.tl => tests/safety/pv_taint_global_free.report
+build0 sums < tests/safety/pv_taint_global_free.tl => tests/safety/pv_taint_global_free.sums
+check0 < tests/safety/pv_taint_ret.tl => tests/safety/pv_taint_ret.report
+build0 sums < tests/safety/pv_taint_ret.tl => tests/safety/pv_taint_ret.sums
+# A function still marked keeps the wider rules' marks at its callees
+# (pv_taint_same: per-function sums as before the narrower rules).
+check0 < tests/safety/pv_taint_same.tl => tests/safety/pv_taint_same.report
+build0 sums < tests/safety/pv_taint_same.tl => tests/safety/pv_taint_same.sums
 # Accessor guards (tl0c/safety.tl sf_gd_call): "guards proven P kept K",
 # the inlined accessors' halting ifs the checker proved false at the call.
 check0 < tests/safety/gd_sums.tl => tests/safety/gd_sums.report
