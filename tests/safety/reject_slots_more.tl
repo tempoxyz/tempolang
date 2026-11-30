@@ -1,10 +1,10 @@
 // Slot arguments that bypass the regions (src-tl/tl0c/own.tl), each its own
 // violation: R + a const past R's slots (98), a literal passed on by a
 // function with its own slot parameters (99), a local shadowed in a closed
-// block (the outer binding is a raw slot: 99), and a let chain deeper than
-// the check follows (100).
+// block (the outer binding is a raw slot: 99), and a let chain longer than
+// the bindings the check follows (OW_V, 32: 100).
 // Expected: tl0c: error 98 line 29 (EH_R0 + EH_N, EH_N = R's 4 slots);
-// check0 also lists 99 at lines 30 and 40 and 100 at line 50
+// check0 also lists 99 at lines 30 and 40 and 100 at line 74
 var k6v: [u64; 256];
 
 // secp256k1.tl: the point temporaries, scratch inside each caller's calls.
@@ -47,7 +47,31 @@ fn ladder(c: u64) -> u64 {
     let y7 = y6;
     let y8 = y7;
     let y9 = y8;
-    k6_copy(y9, EH_R1);
+    let y10 = y9;
+    let y11 = y10;
+    let y12 = y11;
+    let y13 = y12;
+    let y14 = y13;
+    let y15 = y14;
+    let y16 = y15;
+    let y17 = y16;
+    let y18 = y17;
+    let y19 = y18;
+    let y20 = y19;
+    let y21 = y20;
+    let y22 = y21;
+    let y23 = y22;
+    let y24 = y23;
+    let y25 = y24;
+    let y26 = y25;
+    let y27 = y26;
+    let y28 = y27;
+    let y29 = y28;
+    let y30 = y29;
+    let y31 = y30;
+    let y32 = y31;
+    let y33 = y32;
+    k6_copy(y33, EH_R1);
     return 0;
 }
 

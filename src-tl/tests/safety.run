@@ -523,6 +523,8 @@ build0 < tests/safety/ok_slots.tl
 check0 < tests/safety/ok_slots.tl => tests/safety/ok_slots.report
 !1 build0 < tests/safety/reject_slots_more.tl => tests/safety/reject_slots_more.out
 !1 check0 < tests/safety/reject_slots_more.tl => tests/safety/reject_slots_more.report
+!1 build0 < tests/safety/reject_slots_assign.tl => tests/safety/reject_slots_assign.out
+!1 check0 < tests/safety/reject_slots_assign.tl => tests/safety/reject_slots_assign.report
 !1 build0 < tests/safety/reject_slots_attr.tl => tests/safety/reject_slots_attr.out
 !1 check0 < tests/safety/reject_slots_attr.tl => tests/safety/reject_slots_attr.report
 !1 build0 < tests/safety/reject_slots_fnattr.tl => tests/safety/reject_slots_fnattr.out
@@ -531,6 +533,8 @@ check0 < tests/safety/ok_slots.tl => tests/safety/ok_slots.report
 !1 check0 < tests/safety/reject_slots_param65.tl => tests/safety/reject_slots_param65.report
 build0 < tests/safety/ok_slots_more.tl
 check0 < tests/safety/ok_slots_more.tl => tests/safety/ok_slots_more.report
+build0 < tests/safety/ok_slots_assign.tl
+check0 < tests/safety/ok_slots_assign.tl => tests/safety/ok_slots_assign.report
 !1 build0 < tests/safety/reject_run_const_shadow.tl => tests/safety/reject_run_const_shadow.out
 !1 check0 < tests/safety/reject_run_const_shadow.tl => tests/safety/reject_run_const_shadow.report
 !1 build0 < tests/safety/reject_run_const_param.tl => tests/safety/reject_run_const_param.out

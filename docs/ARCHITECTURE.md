@@ -3638,9 +3638,35 @@ Two checks need no attribute and run on every program tl0c builds:
   slots as parts of the temporaries) and the 38 functions taking k6v slots
   (ct_k6_*, k6_*, kj_* and the ladder's) carry `@slots`: the validator
   build checks every slot argument it can follow: a region, `R + K`,
-  `R + ` any expression, the caller's own slot parameter, or a local let
-  once from one of these; any other is 100 outside `@trusted` functions,
-  where it is counted (`tests/safety/reject_slots_follow.tl`).
+  `R + ` any expression, the caller's own slot parameter, or a local or
+  slot parameter (alone or `+` anything) whose every value is one of
+  these; any other is 100 outside `@trusted` functions, where it is
+  counted (`tests/safety/reject_slots_follow.tl`). A local's values are
+  its let's initializer and the value of every assignment of its name in
+  the body (any binding of that name, a superset), a slot parameter's are
+  its callers' argument and every assignment of it in the body; own.tl's
+  `ow_ok` follows them as a worklist (at most 64 values and 32 bindings,
+  else 100), a binding met again adding nothing, so `r = r + 1` keeps r's
+  other values. This follows a slot chosen at run time between regions,
+  such as a point that is the parameter or its normalized copy
+  (bls12381_curve.tl's subgroup checks), a Straus table entry or its
+  negation, or a bucket or its projective copy (bls12381_eip2537.tl), on
+  by default for every function. It rejects a later assignment of a raw
+  slot (99) or of a value with no region (100) on any path, an assignment
+  after the call that reaches it through a loop, a slot parameter given a
+  raw slot in its body (before, a slot parameter was taken as checked
+  even when the body assigned it), an inner binding of the same name
+  whose value flows out through another local, and a value built from
+  the local itself with no region below it
+  (`tests/safety/reject_slots_assign.tl`, one violation each;
+  `ok_slots_assign.tl`; `reject_slots_more.tl`'s 33-binding chain is
+  past the limit). On the validator build it checks 6,244 slot arguments
+  and counts 96 in `@trusted` functions (main: 6,222 and 118); `tlc
+  check0` on the follower build takes 9.2-12.1 s with it and 9.0-12.4 s
+  without it (shared Hand, three runs each: within noise); the follower
+  and validator ELFs are byte-identical. Functions that lose `@trusted`
+  with it change their machine code (their callees' contracts are then
+  proven at every call), so they leave separately after a bench A/B.
   `@slots(A, p, B, q) fn` takes slots of two arrays. Declared arrays:
   k6v and skf (secp256k1, ECDSA signing SG_* 430..504, ECDH EH_SK
   505..507), bn254's bnf and bls12381's fe, with their callers in
