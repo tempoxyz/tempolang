@@ -10559,7 +10559,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | xe_topo's shard pool, start gate, stop and supervisor (xe/xe_topo.tl) | mc_xtopo | xn_wait1/xn_post's Dekker pair loses no wake, every role dying handled, one writer | bugrev/xn_post_fence |
 | xe_stage's waits (xe/xe_stage.tl, no caller yet) | mc_xstage | with the proposed fix: no lost wake, no slot reused early | today: two waits woken only by their 1 ms timeout and a slot reused after a drop (must-fail cases) |
 | xe_seal's root helper (xe/xe_seal.tl) | mc_xseal | no lost wake, the answer ordered after the root, a dead helper survived | bugrev/xsl_answer_early |
-| r3's rings, close session (p1, barrier, p2, p3), root handoff, warm-up and stop (store/r3.tl) | mc_r3 | roots equal the inline engine's in every schedule, records and exports race-free, one producer | bugrev/r3_fork_mc (r3fork); 6 planted orders; 4 waits woken only by their timeout today (r3fix.files carries the fix) |
+| r3's rings, close session (p1, barrier, p2, p3), root handoff, warm-up and stop (store/r3.tl) | mc_r3 | roots equal the inline engine's in every schedule, records and exports race-free, one producer | bugrev/r3_fork_mc (r3fork); 6 planted orders; 3 waits woken only by their timeout today (r3fix.files carries the fix); r3_stop's C_GONE wait, fixed (r3_stop_gone, timeouts off) |
 | disk3's record table: one writer, forked readers (store/v3_rt.tl) | mc_v3 | every value a reader takes is the committed state at its pinned epoch; one writer; a forked child stays off the write paths | bugrev/mc_v3_miss_store_ahead (d3rd), mc_v3_fork_fill (d3fill), mc_v3_own_write (d3write); 8 reader canaries, 3 publication-order mutants |
 | disk3's stager and r3's restart under it (node/state_disk3_stx.tl, store/v2_merge.tl) | mc_d3x | never two flips from one base generation, at most one merge at a time, every finalized entry in the pages at the new workers' fork | bugrev/d3x_r3_merge_inflight_mc (r3bound); 2 waits woken only by their timeout today |
 | disk3's verifier workers (node/state_disk3_par.tl) | mc_d3w | a kept base holds exactly the hand's bytes; a kept block read no commit made after its hand | 7 planted check removals |
@@ -10568,9 +10568,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | disk2's root workers and attach (retired; models from git history) | mc_model_v2r, mc_model_attach | own regions: results are f(own jobs); bump-and-flip: a reader's copy is whole | bugrev/sealer_shared_regions_mc, attach_inplace_mc |
 
 Findings (each a must-fail case today with the fix's variant passing with
-timeouts off; fixes land separately): r3_stop sleeps out a 1 ms timeout on
-almost every stop of stager-forked workers (C_GONE is stored without a
-wake); r3_warm_wait has no waker (1 ms a check); r3_wait_all and
+timeouts off; fixes land separately): r3_warm_wait has no waker (1 ms a check); r3_wait_all and
 r3_wait_p3 sleep on a second read of their word (a store between the check
 and that read is slept through until the 0.2 ms timeout); the stager loop
 checks R3REQ, then sleeps on PUT, which a restart request does not change
@@ -10585,7 +10583,9 @@ costs one PX_NAP_NS nap (by design; a hardware litmus saw none in 1.7M
 naps); xe_pool's leader waits forever on a worker that died (xe_par is
 linked only by tests and a bench). Redundant: xq_sleep's, xh_until's and
 xn_wait1's waiter-side fences (the futex syscall drains the store buffer
-before it compares the word).
+before it compares the word). Fixed: r3_stop slept out a 1 ms timeout on
+almost every stop of stager-forked workers (C_GONE was stored without a
+wake; the worker now wakes it, and r3_stop_gone passes with timeouts off).
 
 The rule, on by default: every function under src-tl (but src-tl/tests)
 that makes a futex call (tests/conc/futex_fns.sh: xo_wait, xo_wake, a raw

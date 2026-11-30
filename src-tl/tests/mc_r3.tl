@@ -40,10 +40,10 @@
 // of synchronization words count as a spin here (mc_spin_sync_only): a
 // worker copying records and exports is not a spinner.
 //
-// TOUT 0 lets no futex wait time out: a wake that is lost deadlocks. r3
-// leans on its timeouts in four places, each a planted case on the real
-// code (tests/conc/cases): r3_stop waits for a worker's C_GONE, which the
-// worker sets without a wake (1 ms naps); r3_wait_all and r3_wait_p3 check
+// TOUT 0 lets no futex wait time out: a wake that is lost deadlocks
+// (r3_stop's wait for a worker's C_GONE, which the worker wakes, needs no
+// timeout: r3_stop_gone). r3 leans on its timeouts in three places, each a
+// planted case on the real code (tests/conc/cases): r3_wait_all and r3_wait_p3 check
 // their word, then sleep on a second read of it, so a store between the
 // two is slept through (0.2 ms); r3_warm_wait sleeps on worker 0's
 // warm-ups-done word, which nobody wakes (1 ms); r3_slot, r3_acct and
