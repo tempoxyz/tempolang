@@ -6313,17 +6313,19 @@ fn node_sync(tip: u64, now: u64) -> u64 {
     return snap_write(ep_len);
 }
 
+// The state files' root (node/state_full.tl, node/state_disk3.tl) into the
+// 32 bytes at out32: 1, 0 when none was loaded.
+@span(out32, 32) fn vgl_sf_bl_root(out32: u64) -> u64 {
+    if sf_bl_has() == 0 {
+        return 0;
+    }
+    st_cp32(out32, sf_bl_root32());
+    return 1;
+}
+
 // The legacy files val_glue calls into (each @legacy, not checked yet): one
 // forwarder each, so the glue itself is checked and the trust is counted here.
 
-@trusted("the state backend's sf_bl_root (node/state_full.tl, node/state_disk3.tl) is 0 or its 32-byte bloated root (bufaddr of a 32-byte global): the state files' root into the 32 bytes at out32, 0 when none was loaded") fn vgl_sf_bl_root(out32: u64) -> u64 {
-    let r = sf_bl_root();
-    if r == 0 {
-        return 0;
-    }
-    st_cp32(out32, r);
-    return 1;
-}
 // node/propose.tl's build session, through these wrappers.
 session Build {
     -> Selected by vgl_pr_begin;
