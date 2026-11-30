@@ -32,8 +32,10 @@
 //   ep_save(path, pn, epoch, boundary, hs, share, outcome, n) / ep_load(path)
 //                             the state file: epoch, the boundary digest,
 //                             the share for the epoch (or none) and the
-//                             outcome bytes, written to path.tmp and
-//                             renamed; ep_load fills ep_s_*
+//                             outcome bytes, written to path.tmp,
+//                             fsynced, renamed over path and the
+//                             directory fsynced (ep_publish); 0 when a
+//                             step failed; ep_load fills ep_s_*
 //   ep_path(b, bn, t, tn, e) "base.<tag><e>" in the arena
 
 const EP_MAXSET = 64;
@@ -590,7 +592,7 @@ fn ep_set(buf: u64, bn: Len, lo: u64) -> u64 {
 
 // rename(2) of a to b.
 // The world seam of the epoch store (tl0c/det.tl).
-world epoch_disk { disk: ep_rename, ep_readall; }
+world epoch_disk { disk: ep_rename, ep_readall, ep_fsync; }
 
 @trusted("rename(2) syscall") fn ep_rename(a: u64, b: u64) -> u64 {
     return syscall6(82, a, b, 0, 0, 0, 0);
@@ -616,6 +618,32 @@ world epoch_disk { disk: ep_rename, ep_readall; }
 }
 
 const EP_SBUF = 33024;    // EP_SCAP + 256: ep_sbuf's bytes
+
+// fsync(2) of fd (a file or a directory): the raw result.
+@total fn ep_fsync(fd: u64) -> u64 {
+    return syscall6(74, fd, 0, 0, 0, 0, 0);
+}
+
+// Renames tmp, whose bytes ep_fsync made durable, over path, then fsyncs
+// the directory dir that holds both, so the rename is durable too: after
+// a crash at any point path holds the whole old state or the whole new
+// one. 1 when every step succeeded.
+@after(ep_fsync) fn ep_publish(tmp: u64, path: u64, dir: u64) -> u64 {
+    if ep_rename(tmp, path) != 0 {
+        return 0;
+    }
+    // O_RDONLY|O_DIRECTORY
+    let dfd = sys_open(dir, 65536, 0);
+    if sk_bad(dfd) {
+        return 0;
+    }
+    let r = ep_fsync(dfd);
+    sys_close(dfd);
+    if sk_bad(r) {
+        return 0;
+    }
+    return 1;
+}
 
 // State file: "TLEPOCH" 0, epoch, boundary 32, has share, share 32,
 // outcome length, outcome, sha256 of everything before it (32).
@@ -651,15 +679,24 @@ const EP_SBUF = 33024;    // EP_SCAP + 256: ep_sbuf's bytes
     if tl > 4096 {
         return 0;
     }
+    // PATH.tmp, and the directory part of PATH ("." when none)
     let tn = tl + 8;
     let tmp = mem_alloc8(tn);
-    if tmp >= EP_AMAX {
+    let dn = tl + 2;
+    let dir = mem_alloc8(dn);
+    if tmp >= EP_AMAX || dir >= EP_AMAX {
         rt_fatal(70);
         return 0;
     }
+    let sl = U64_ALL;
     let j = 0;
     while j < tl fuel 4096 {
-        ep_put8(tmp, tn, j, ep_get8(path, pn, j));
+        let c = ep_get8(path, pn, j);
+        ep_put8(tmp, tn, j, c);
+        ep_put8(dir, dn, j, c);
+        if c == 47 {
+            sl = j;
+        }
         j = j + 1;
     }
     ep_put8(tmp, tn, tl, 46);
@@ -667,13 +704,40 @@ const EP_SBUF = 33024;    // EP_SCAP + 256: ep_sbuf's bytes
     ep_put8(tmp, tn, tl + 2, 109);
     ep_put8(tmp, tn, tl + 3, 112);
     ep_put8(tmp, tn, tl + 4, 0);
-    if sys_write_file(tmp, s, k) != 0 {
+    if sl == U64_ALL {
+        ep_put8(dir, dn, 0, 46);
+        ep_put8(dir, dn, 1, 0);
+    } else if sl == 0 {
+        ep_put8(dir, dn, 1, 0);
+    } else {
+        ep_put8(dir, dn, sl, 0);
+    }
+    // O_WRONLY|O_CREAT|O_TRUNC; the bytes durable before the rename
+    let fd = sys_open(tmp, 577, 420);
+    if sk_bad(fd) {
         return 0;
     }
-    if ep_rename(tmp, path) != 0 {
+    let w = 0;
+    let it = 0;
+    while w < k && it < EP_SBUF fuel EP_SBUF {
+        it = it + 1;
+        let r = sys_write_part(fd, s, w, k);
+        if sk_bad(r) || r == 0 || r > k - w {
+            sys_close(fd);
+            return 0;
+        }
+        w = w + r;
+    }
+    if w < k {
+        sys_close(fd);
         return 0;
     }
-    return 1;
+    if sk_bad(ep_fsync(fd)) {
+        sys_close(fd);
+        return 0;
+    }
+    sys_close(fd);
+    return ep_publish(tmp, path, dir);
 }
 
 fn ep_load(path: u64) -> u64 {

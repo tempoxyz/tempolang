@@ -866,11 +866,6 @@ var jr_fd: u64;
     return 0;
 }
 
-// fsync(2) of a directory's fd.
-@total fn vd_fsync(fd: u64) -> u64 {
-    return syscall6(74, fd, 0, 0, 0, 0, 0);
-}
-
 // PATH.tmp (path is NUL-terminated) into vd_jtmp, and the directory part of
 // PATH ("." when none) into vd_jdir.
 var vd_jtmp: [u8; 4104];
@@ -936,7 +931,7 @@ fn jr_compact() -> u64 {
     }
     // O_RDONLY|O_DIRECTORY, fsync: the rename itself is durable
     let dfd = sys_open(bufaddr(vd_jdir), 65536, 0);
-    if sk_bad(dfd) || sk_bad(vd_fsync(dfd)) {
+    if sk_bad(dfd) || sk_bad(ep_fsync(dfd)) {
         vd_die(44);
     }
     sys_close(dfd);
