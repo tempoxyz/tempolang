@@ -880,14 +880,23 @@ var np_sv_dg: u64;
 }
 
 
-var np_zf_addr: u64;
+var np_zf_addr: u64;      // np_zfa_at() once np_zf_a ran
+var np_zf_ok: u64;        // 1 once np_zf_a ran
+var np_zfab: [u8; 32];    // the account 0x5af2 00.. (20), then zeros
 var np_zfb: [u8; 32];     // a copy of np_zf_addr's 32 bytes (np_zf_a), for checked readers
 
+@total @span(return, 32) fn np_zfa_at() -> u64 {
+    return bufaddr(np_zfab);
+}
+
 @once @total fn np_zf_a() -> u64 {
-    if np_zf_addr == 0 {
-        np_zf_addr = np_c20(0x5af20000);
+    if np_zf_ok == 0 {
+        np_zf_ok = 1;
+        let za = np_zfa_at();
+        store8(za, 0x5a);
+        store8(za + 1, 0xf2);
+        np_zf_addr = np_zfa_at();
         let zb = bufaddr(np_zfb);             // the same 20 bytes: 5a f2, then zeros
-        hd_zero(zb, 32);
         store8(zb, 0x5a);
         store8(zb + 1, 0xf2);
     }
@@ -982,7 +991,12 @@ var tf_tr: [u8; 32];     // RoleMembershipUpdated's topic
 var tf_tpb: [u8; 128];   // an event's topics
 var tf_t_created: u64;
 var tf_t_role: u64;
-var tf_a: u64;           // factory address
+var tf_a: u64;           // factory address: bufaddr(tf_fab)
+var tf_fab: [u8; 32];    // 0x20fc 00.. (20), then zeros
+
+@total @span(return, 32) fn tf_fa_at() -> u64 {
+    return bufaddr(tf_fab);
+}
 
 @once @total fn tf_init() -> u64 {
     if tf_inited == 1 {
@@ -994,39 +1008,28 @@ var tf_a: u64;           // factory address
     np_put32(bufaddr(tf_tr), 0x4811f35680ba814b, 0xed6b0b926a2949c8, 0xa1000f4f2443cfe9, 0x978745d46a251aec);
     tf_t_created = bufaddr(tf_tc);
     tf_t_role = bufaddr(tf_tr);
-    tf_a = np_c20(0x20fc0000);
+    let fa = tf_fa_at();
+    store8(fa, 0x20);
+    store8(fa + 1, 0xfc);
+    tf_a = tf_fa_at();
+    nd_pool_note(bufaddr(tf_lbb), TF_LBC, ND_P_TF_LP);
     return 0;
 }
 
-// The event data buffer, TF_MAXL bytes (np_emit's most), mapped on first use.
-var tf_dp: u64;
-@once @total @span(return, TF_MAXL) fn tf_db() -> u64 {
-    if tf_dp != 0 {
-        return tf_dp;
-    }
-    tf_dp = nd_mmap(TF_MAXL);
-    if tf_dp != 0 {
-        return tf_dp;
-    }
-    // unreachable: nd_mmap halts rather than return 0
-    return nd_mmap(TF_MAXL);
+// The event data buffer, TF_MAXL bytes (np_emit's most), static (bss: only
+// the pages written are backed).
+var tf_dbb: [u8; TF_MAXL];
+@total @span(return, TF_MAXL) fn tf_db() -> u64 {
+    return bufaddr(tf_dbb);
 }
 
 // The lossy string slots: TF_MAXL bytes for each string argument i < 8,
-// mapped on first use (only the pages a decode writes are backed).
+// static (bss: only the pages a decode writes are backed; tf_init notes the
+// pool).
 const TF_LBC = 134217728;
-var tf_lp: u64;
-@once @total @span(return, TF_LBC) fn tf_lb() -> u64 {
-    if tf_lp != 0 {
-        return tf_lp;
-    }
-    tf_lp = nd_mmap(TF_LBC);
-    nd_pool_note(tf_lp, TF_LBC, ND_P_TF_LP);
-    if tf_lp != 0 {
-        return tf_lp;
-    }
-    // unreachable: nd_mmap halts rather than return 0
-    return nd_mmap(TF_LBC);
+var tf_lbb: [u8; TF_LBC];
+@total @span(return, TF_LBC) fn tf_lb() -> u64 {
+    return bufaddr(tf_lbb);
 }
 
 @total @span(return, TF_MAXL) @pre(i < 8) fn tf_slot(i: u64) -> u64 {

@@ -56,6 +56,7 @@ var kc_t_admin: u64;     // AdminKeyAuthorized(address,address)
 var kc_t_limit: u64;     // SpendingLimitUpdated(address,address,address,uint256)
 var kc_t_wit: u64;       // KeyAuthorizationWitness(address,bytes32)
 var kc_t_burn: u64;      // KeyAuthorizationWitnessBurned(address,bytes32)
+var kc_tb: [u8; 192];    // the six topics above, 32 bytes each
 var kc_len: u64;         // array length of the last kc_arr
 var kc_ka_lw: u64;       // decoded authorizeKey: words per limit (2 legacy, 3 TokenLimit)
 var kc_ka_calls: u64;    //   number of allowedCalls
@@ -70,13 +71,24 @@ var kc_ka_loff: u64;     //   limits (length word): its offset in the input, or 
     }
     kc_inited = 1;
     kc_b = bufaddr(kc_b_buf);
-    kc_t_revoked = np_c32(0x14ce4f0c8c129364, 0x36b733974fb13d10, 0xfc13e8c41c06dc8e, 0x19d82001c93d7989);
-    kc_t_auth = np_c32(0x7c46af0758d3eca5, 0xe8195833bff1e515, 0x3f6249fc0f2968a8, 0x78fd28544315a03c);
-    kc_t_admin = np_c32(0x493bc0240c1da6c7, 0x92754dc5247d39ed, 0x76c71c99a43e1677, 0x7538687f8d05e88e);
-    kc_t_limit = np_c32(0x2ed96330c6ac81a9, 0x996d367bd5d4a227, 0xc02b9b3ca4c2b077, 0xcb943abc6342d00d);
-    kc_t_wit = np_c32(0x1f09d8956d18ea18, 0x5372a3f7f40aca24, 0xbb45f303920c37c5, 0xf0605f4871da41f6);
-    kc_t_burn = np_c32(0x90c05384a0773712, 0xc636a71fde10916a, 0xbfd2af82c26066b3, 0x3f082119b47786c2);
+    np_put32(bufaddr(kc_tb), 0x14ce4f0c8c129364, 0x36b733974fb13d10, 0xfc13e8c41c06dc8e, 0x19d82001c93d7989);
+    np_put32(bufaddr(kc_tb) + 32, 0x7c46af0758d3eca5, 0xe8195833bff1e515, 0x3f6249fc0f2968a8, 0x78fd28544315a03c);
+    np_put32(bufaddr(kc_tb) + 64, 0x493bc0240c1da6c7, 0x92754dc5247d39ed, 0x76c71c99a43e1677, 0x7538687f8d05e88e);
+    np_put32(bufaddr(kc_tb) + 96, 0x2ed96330c6ac81a9, 0x996d367bd5d4a227, 0xc02b9b3ca4c2b077, 0xcb943abc6342d00d);
+    np_put32(bufaddr(kc_tb) + 128, 0x1f09d8956d18ea18, 0x5372a3f7f40aca24, 0xbb45f303920c37c5, 0xf0605f4871da41f6);
+    np_put32(bufaddr(kc_tb) + 160, 0x90c05384a0773712, 0xc636a71fde10916a, 0xbfd2af82c26066b3, 0x3f082119b47786c2);
+    kc_t_revoked = kc_tat(0);
+    kc_t_auth = kc_tat(1);
+    kc_t_admin = kc_tat(2);
+    kc_t_limit = kc_tat(3);
+    kc_t_wit = kc_tat(4);
+    kc_t_burn = kc_tat(5);
     return 0;
+}
+
+// Topic k of kc_tb (a span return, so the kc_t_ globals are span globals).
+@total @span(return, 32) @pre(k < 6) fn kc_tat(k: u64) -> u64 {
+    return bufaddr(kc_tb) + 32 * k;
 }
 
 @total @span(return, 32) @pre(k <= 23) fn kc_w(k: u64) -> u64 {
@@ -451,15 +463,22 @@ const KC_MAXN = 4294967296;
     return c;
 }
 
-var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
+var kc_efh: u64;         // kc_efh_at() once kc_efh_once ran
+var kc_efh_ok: u64;      // 1 once kc_efh_once ran
+var kc_efhb: [u8; 33];   // keccak256([0xef]) (32), then the preimage byte
 
-// kc_efh and the buffers made with it, on first use.
+@total @span(return, 33) fn kc_efh_at() -> u64 {
+    return bufaddr(kc_efhb);
+}
+
+// kc_efh, hashed on first use.
 @total @once fn kc_efh_once() -> u64 {
-    if kc_efh == 0 {
-        kc_efh = nd_alloc(33);
-        if kc_efh == 0 { exit(99); }   // nd_alloc halts rather than return 0
-        store8(kc_efh + 32, 0xef);
-        keccak256(kc_efh + 32, 1, kc_efh);
+    if kc_efh_ok == 0 {
+        kc_efh_ok = 1;
+        let h = kc_efh_at();
+        store8(h + 32, 0xef);
+        keccak256(h + 32, 1, h);
+        kc_efh = kc_efh_at();
     }
     return 0;
 }
