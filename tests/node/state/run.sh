@@ -21,14 +21,13 @@ T=${STORE_DIR:-$S/store}
 REF="$T/mpt.tl $T/state_root.tl"
 if [ -f "$T/keccak.tl" ]; then REF="$T/keccak.tl $REF"; fi
 HEAD="$S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl"
-# state_store.tl types nonces with exec/abi.tl's unit.
-printf 'unit Nonce;\n' > "$OUT/units.tl"
+# state_store.tl's units (Nonce, StateRoot, ...) are rt.tl's, in HEAD.
 bad=0
 ST="$S/node/iface.tl $S/node/witness.tl $S/node/state_store.tl $S/node/state_api.tl"
-"$TLC" build0 $HEAD $CRYPTO $REF "$OUT/units.tl" $ST $S/drivers/node_state_destroy.tl -o "$OUT/sd" > /dev/null
+"$TLC" build0 $HEAD $CRYPTO $REF $ST $S/drivers/node_state_destroy.tl -o "$OUT/sd" > /dev/null
 "$OUT/sd" < /dev/null || { echo "state_destroy exited $?"; bad=1; }
-"$TLC" build0 $HEAD $CRYPTO $REF "$OUT/units.tl" $ST $S/drivers/node_state_cc.tl -o "$OUT/cc" > /dev/null
+"$TLC" build0 $HEAD $CRYPTO $REF $ST $S/drivers/node_state_cc.tl -o "$OUT/cc" > /dev/null
 "$OUT/cc" < /dev/null || { echo "cc exited $?"; bad=1; }
-"$TLC" build0 $HEAD $CRYPTO $REF "$OUT/units.tl" $S/node/iface.tl $S/node/witness.tl $S/node/state_store.tl $S/node/state_api.tl $S/drivers/node_state_slots.tl -o "$OUT/slots" > /dev/null
+"$TLC" build0 $HEAD $CRYPTO $REF $S/node/iface.tl $S/node/witness.tl $S/node/state_store.tl $S/node/state_api.tl $S/drivers/node_state_slots.tl -o "$OUT/slots" > /dev/null
 timeout 20 "$OUT/slots" < /dev/null || { echo "slots exited $? (124: over the 20 s timeout)"; bad=1; }
 exit $bad
