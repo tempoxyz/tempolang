@@ -22,6 +22,7 @@ var st_fixp: u64;
 var mm_pool: u64;
 var sf_bl_n: u64;                  // the store's dump entries (stats)
 var sf_bl_seal: u64;
+var sf_ws_code: u64;               // state_full.tl's (the offline builder's selector sets it): no write-set mirror here
 var st_kempty: u64;                // keccak("")'s address (store/state.tl's; node/state_disk3.tl sets it)
 
 @total @span(d, 32, s, 32) fn st_cp32(d: u64, s: u64) -> u64 {

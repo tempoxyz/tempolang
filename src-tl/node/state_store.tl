@@ -1524,3 +1524,16 @@ fn st_q_step(n: u64) -> u64 {
 @total fn bk_state_far_take() -> u64 {
     return 0;
 }
+
+// TL_PAR's workers over disk3's record table (node/state_disk3_par.tl
+// state_pw_*): none here.
+@total fn state_pw_reserve(n: u64) -> u64 { return 0; }
+@total fn state_pw_on() -> u64 { return 0; }
+@total fn state_pw_hand() -> u64 { return 0; }
+@total fn state_pw_arm(h: u64, k: u64) -> u64 { return 0; }
+@total fn state_pw_pid(k: u64, pid: u64) -> u64 { return 0; }
+@total fn state_pw_claim(k: u64, h: u64) -> u64 { return 0; }
+@total fn state_pw_reaped(k: u64) -> u64 { return 0; }
+@total fn state_pw_stat(i: u64) -> u64 { return 0; }
+@total fn state_pw_begin(id: u64) -> u64 { return 0; }
+@total fn state_pw_end() -> u64 { return 0; }

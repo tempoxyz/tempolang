@@ -674,6 +674,9 @@ fn vg_state_file() -> u64 {
     let p = vg_path_at();
     let t0 = sk_now_ms();
     let e = prestate_load_file(p);
+    if e == 0 {
+        imp_pw_init();               // TL_PAR's workers over disk3's store, when imp_px_init came first (node/import.tl)
+    }
     vga_puts(bufaddr(vg_m_node), 16);
     vga_puts(bufaddr(vg_m_sf), 16);
     vga_puts(p, 4096);

@@ -990,8 +990,10 @@ fn state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
         tc_begin(number);
     }
     if_par_veto = 0;
+    if_par_trace = 0;
     if tc_on == 1 || trs_mode != 0 {
         if_par_veto = 1;
+        if_par_trace = 1;
     }
     let r = bk_state_begin_block(number, parent_root32);
     if pax_wl == 1 {

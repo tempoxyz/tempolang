@@ -7929,7 +7929,8 @@ src-tl/exec/tempo.tl px_*); without TL_PAR nothing changes.
 - The summary gains par_blocks, par_rep (records replayed), par_run
   (transactions the committer ran itself), par_wait_us, par_commit_us and
   par_local_us, the split timers par_wr, par_wx, par_cr and par_cw
-  (below), and par_skip / par_chk (record reads skipped / checked).
+  (below), par_skip / par_chk (record reads skipped / checked) and par_cg
+  (refused records that made their contract hot: contract groups below).
   TL_PAR_CANARY=1 replays every record without checking its reads;
   TL_PAR_CANARY=2 prints why a record was refused; TL_PAR_CANARY=3 checks
   every read (no skipping).
@@ -7977,6 +7978,43 @@ transactions the committer ran itself went from 30,741 (round robin,
 TL_PAR_AFF=0) to 8,043, and the records replayed from 8,226 to 30,924,
 with every blk line identical to the sequential run (all_ok=751; loaded
 Hand, no timings claimed).
+
+Contract groups (TL_PAR_CG=1, the default; node/import.tl imp_px_cg_*):
+sender affinity keeps a sender's chain on one worker, but a contract whose
+every transaction reads what the one before it wrote (an ERC-4626 vault's
+share supply and assets) still sent every record after the first back to
+the committer, which ran those transactions itself, one after the other.
+The committer now notes the contract of each refused record (the last call
+target of the transaction that is not a TIP-20 token or a precompile-style
+address, as a 64-bit fingerprint) in a 16-entry table; from the next block
+on, every transaction to such a contract goes to one worker (the one with
+the fewest transactions when its first came), and so does every lane that
+holds one (each worker computes the same assignment before it runs
+anything, imp_px_cg_lanes), so the chain runs in order on that worker and
+its records replay. Expiring-nonce transactions of a hot contract go there
+even when their sender's other transactions are on another worker (no
+nonce chain to keep). Forked workers inherit the committer's table; a
+hand to the persistent workers (vpx_hand, fpx_hand, imp_wm_hand) carries
+the table of the process that hands it after the hints (PX_CGB bytes), so
+all workers of a block group by the same contracts. A fingerprint
+collision only groups transactions; every record is still checked. The
+summary's par_cg counts the notes. On public-mix-shaped blocks (txgen's
+public-mix preset as rendered for the GCP multi-region bench, 80,000
+transactions: memos 40%, transfers 25%, mpp channel opens 15%, vault
+deposits and withdrawals 10%, zone deposits and withdrawals 9%; the
+offline builder, 3,800 a block, blocks 6 to 21, TL_PAR=3 TL_WARM_BUILD=1,
+TL_PAR_TIME=2 thread times; shared 4-CPU Hand): records rerun on the
+committer 6,589 -> 636 of 60,651 (10.9% -> 1.05%), committer serial CPU
+(par_ser_us) 2.78-3.30 s -> 0.78-0.89 s, the busiest worker (par_wmax_us)
+1.6-2.0 s -> 2.35-2.66 s against 3.0 s sequential execution; H lines
+identical in every run. That busiest worker is the vault's chain: one
+strategy vault takes every vault transaction, 68% of the workload's
+execution instructions (TL_TXINS: 4.65M a deposit, 4.02M a withdrawal,
+against 53k a transferWithMemo), and a worker runs a transaction 1.31x
+slower than the sequential import (TL_PAR=1: 3.98 s of worker CPU for
+3.05 s), so in-block parallelism holds such a block to about 1.2x
+(0.68 x 1.31 of it on one worker) until the vault's transactions or the
+worker's per-transaction overhead get cheaper.
 
 A block whose non-system transactions are mostly expiring-nonce ones
 (past TL_PAR_HOT percent, default 50) or that holds only system

@@ -2059,6 +2059,25 @@ fn main() -> u64 {
         } else if tag == 'I' {
             get_hex(pa, 64);
             nb_issuer(pa);
+        } else if tag == 'D' {
+            // STATE_FILES=disk3: the datadir v2 store holding the alloc
+            // (after the A, S and F lines, which only root it; before the
+            // first X line), as the validator's F line opens it
+            skip_sp();
+            let dp = nd_alloc(4096);
+            let dn = 0;
+            let dk = ip;
+            while dk < in_len && dk < IN_CAP && inb[dk] != ' ' && inb[dk] != 10 && dn < 4095 fuel 4096 {
+                store8(dp + dn, inb[dk]);
+                dn = dn + 1;
+                dk = dk + 1;
+            }
+            ip = dk;
+            store8(dp + dn, 0);
+            if prestate_load_file(dp) != 0 {
+                px_exit(63);
+            }
+            imp_pw_init();               // TL_PAR's workers over the store (node/import.tl)
         } else if tag == 'X' {
             if anchored == 0 {
                 if inited == 0 {
