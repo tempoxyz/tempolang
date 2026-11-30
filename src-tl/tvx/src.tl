@@ -1012,6 +1012,10 @@ fn tvs_span(f: u64, inl: u64, cb: u64) -> u64 {
         tvs_wantp(P_RP);
         return v;
     }
+    // system intrinsics, call2, prefetch (tvx/intr.tl)
+    if tvi_src(dep - 1, s, lp) {
+        return tvi_res;
+    }
     let ok = s == S_EXIT || s == S_WADD || s == S_WSUB || s == S_WMUL || s == S_SAR || s == S_SLT || s == S_NEG || s == S_NOT || s == S_ROTL || s == S_ROTR || s == S_BSWAP || s == S_MULHI || s == S_LOAD8 || s == S_LOAD32 || s == S_LOAD64 || s == S_STORE8 || s == S_STORE32 || s == S_STORE64 || (tvs_eqx != 0 && s == S_VISZERO);
     if ok == 0 {
         tvs_isym = s;
