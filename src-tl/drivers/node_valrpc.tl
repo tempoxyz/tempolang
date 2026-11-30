@@ -394,7 +394,7 @@ fn main() -> u64 {
             if_epoch_len = el;
         } else if tag == 'B' {
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 vt_init();
                 inited = 1;
             }

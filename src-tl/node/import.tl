@@ -214,7 +214,26 @@ var imp_gas_sum: Gas;
 @halts("unreviewed") @span(return, 32) fn imp_bal_m() -> u64 { if imp_bal == 0 { exit(95); } return imp_bal; }
 @halts("unreviewed") @span(return, 32) fn imp_ehash_m() -> u64 { if imp_ehash == 0 { exit(95); } return imp_ehash; }
 
-fn imp_init(chain: u64) -> u64 {
+// A chain id as imp_init takes it, with where its fork schedule comes from.
+// imp_init installs the schedule of the input's V lines when it had any (the
+// genesis chainspec: node/genesis.sh, scripts/node-devnet/follow.sh), else
+// the chain id's built-in one: mainnet 4217 and Moderato 42431 as
+// crates/hardfork has them, generate-localnet's 1337 with every fork through
+// T13 at genesis, and mainnet's for any other id. SchedChain is gated (161)
+// and has no variants, so a value is made only by its two makers here:
+// imp_sched_spec, which needs the function that calls it to read the input's
+// V lines itself (imp_v_line; error 163 otherwise, so a driver that drops a
+// V line's forks, as the validator did in ba7b200d, does not compile), and
+// imp_sched_builtin, the one audited way to run a built-in schedule on
+// purpose (a model checker, a refinement test, a driver whose input has no
+// chainspec). Both expand to the chain id itself: no code at run time.
+enum SchedChain gate() {
+}
+
+@needs(imp_v_line) @expand fn imp_sched_spec(chain: u64) -> SchedChain { return SchedChain(chain); }
+@expand fn imp_sched_builtin(chain: u64) -> SchedChain { return SchedChain(chain); }
+
+fn imp_init(chain: SchedChain) -> u64 {
     imp_chain = chain;
     exec_start();                // one-time exec start-up (idempotent)
     imp_px_init();               // TL_PAR workers (in-block parallel execution)
@@ -247,7 +266,7 @@ fn imp_init(chain: u64) -> u64 {
     keccak256(t, 1, imp_er_m());
     // crates/hardfork/src/constants.rs activation timestamps (tempo v1.19.0;
     // tests/node/fork_schedule pins them, so drift fails there).
-    if chain == 42431 {
+    if chain == SchedChain(42431) {
         imp_hf_ts[1] = 1770303600;
         imp_hf_ts[2] = 1770303600;
         imp_hf_ts[3] = 1771858800;
@@ -267,7 +286,7 @@ fn imp_init(chain: u64) -> u64 {
         imp_hf_ts[17] = 1793286000;
         imp_hf_ts[18] = 1795532400;   // T14 (Nov 24th 2026 15:00 UTC)
         imp_hf_ts[19] = HF_NEVER;     // T15: not scheduled on Moderato
-    } else if chain == 1337 {
+    } else if chain == SchedChain(1337) {
         // generate-localnet --hardfork T13 (scripts/node-devnet): every fork
         // through T13 active at genesis, later ones unscheduled.
         let f = 1;

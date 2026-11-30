@@ -1592,7 +1592,7 @@ fn node_start(gen: u64) -> u64 {
             flush();
         } else if tag == 'B' {
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 vt_init();
                 vpx_init();
                 nfin_chain = chain;
@@ -1609,7 +1609,7 @@ fn node_start(gen: u64) -> u64 {
             vg_rpc_anchor();
         } else if tag == 'E' {
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 vt_init();
                 vpx_init();
                 nfin_chain = chain;

@@ -527,7 +527,7 @@ fn main() -> u64 {
             chain = get_dec();
         } else if tag == 'B' {
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             num = get_dec();
@@ -567,7 +567,7 @@ fn main() -> u64 {
         } else if tag == 'G' {
             // G <nonce> <timestamp> <gas limit> <base fee> <extra> <mix> <coinbase>
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             get_hex(bufaddr(pa), 64);
@@ -585,7 +585,7 @@ fn main() -> u64 {
             // any V lines) as "V <ordinal> <timestamp>", scheduled forks only
             // (src-tl/node/forks.sh's form; tests/node/fork_schedule)
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             let pf = 1;
@@ -599,7 +599,7 @@ fn main() -> u64 {
         } else if tag == 'K' {
             // K <fork ordinal> <timestamp>: schedule a fork (tests only)
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             let kf = get_dec();

@@ -1420,7 +1420,7 @@ var rfxi_o: u64;                // the writer's position in its buffer
     rpc_init();
     // the node's import state, as the validator has it before its intake
     // starts (imp_env all zero: no head yet)
-    imp_init(RFXI_CHAIN);
+    imp_init(imp_sched_builtin(RFXI_CHAIN));   // the devnet's built-in schedule (1337: every fork through T13)
     if xin_init(1) != 1 {
         rfxi_fail(20, 0, 0, 1);
         return 1;

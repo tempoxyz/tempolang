@@ -2426,6 +2426,8 @@ Enum share ratchet: enum_share >= 893 tenths of a percent of the kind comparison
 
 Kinds escape ratchet: kinds_escapes <= 55 files under those directories marked @kinds("why") (it only goes down).
 
+Schedule ratchet: builtin_scheds <= 6 calls of imp_sched_builtin outside node/import.tl (scripts/meter.d/kinds.sh: each runs a chain id's built-in fork schedule on purpose; it only goes down).
+
 Class meters. Every meter but checked, legacy and trusted is a file of its
 own, `scripts/meter.d/NAME.sh` (determinism is `det.sh`), so a class adds
 its meter without editing meter.sh or another class's lines. A plugin reads
@@ -3935,6 +3937,30 @@ on, so no block ran differently, but the two kinds are now distinct
 (`tests/tl0/enum_gate_ordinal.tl`). 425 gates go through the predicates and
 no raw fork comparison remains, from 372 (the Fork ratchet). The follower's and
 validator's ELFs are byte-identical: the predicates are `@expand`.
+
+The fork schedule's origin is a type too. imp_init takes a `SchedChain`
+(node/import.tl), a gated enum with no variants, so only its two makers there
+can produce one: `imp_sched_spec(chain)`, which carries `@needs(imp_v_line)`
+(error 163 unless the function that calls it reads the input's V lines
+itself), and `imp_sched_builtin(chain)`, the one audited way to run a chain
+id's built-in schedule on purpose. Both are `@expand` and expand to the chain id,
+so the five ELFs are byte-identical. ba7b200d's own code (node_start reading
+V lines with imp_v_gas) now stops at its imp_init with 163
+(bugrev/vline_forks_dropped; the 90 on imp_v_gas stays behind it). Two drivers
+that ignored V lines and ran the built-in schedule (drivers/node_snapconv.tl,
+drivers/sync_bench.tl) read them now (bugrev/snapconv_vlines_dropped,
+sync_bench_vlines_dropped). The drivers that default to chain 1337
+(engine_admit, node_build, rpc_front_check, refck_x3) call imp_sched_builtin
+explicitly when their input has no V lines, and the model checker and
+refck_xein call it outright: 6 calls, counted by the Schedule ratchet. What
+is left at run time: imp_init still falls back to the chain id's built-in
+schedule when an imp_sched_spec caller's input carries no V lines (the
+follower on mainnet and Moderato, by design; an unknown chain id still gets
+mainnet's). Refusing that is a change to imp_init's code, so it waits on a
+bench A/B.
+
+`@needs(g) @expand fn f(..)`: a call of f is error 163 unless the function it
+is in also calls g (tests/tl0/enum_needs_*.tl).
 
 `@expand fn p(a: A) -> T { return expr; }` is a predicate the enum pass
 expands in place: each call becomes `(expr)` with the parameters replaced
