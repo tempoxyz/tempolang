@@ -326,11 +326,8 @@ fn tvs_apply(p: u64, a: u64, b: u64, t: u64) -> u64 {
         return tvt_mul(a, b);
     }
     if p == P_SLASH || p == P_PCT {
-        let k = tvt_kval(b);
-        if tvt_isk(b) && k != 0 && (k & (k - 1)) != 0 && tvs_eqx == 0 {
-            tvs_stop(TSR_DIV);
-            return 0;
-        }
+        // a constant divisor: tl0c's multiply sequences meet UDIV through
+        // tvx/intr.tl's rewrites
         if tvs_trap(tvt_eq(b, tvt_k(0)), t) {
             return 0;
         }
