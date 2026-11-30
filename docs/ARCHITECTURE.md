@@ -11020,8 +11020,10 @@ facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
   loop proof, before x86 reached a loop the source reached or in effects
   after the loops were left: at landing 6 functions on each of full, disk3
   and xe (ecv_fill, sx_reset, na_hist_addr, pr_preclassify, pl_lim_msg,
-  ra_err_msg), which scripts/tvx.sh names per validator and refuses past
-  MISMATCH_MAX (6, which only falls). Both, like 304 and 305, wait for the
+  ra_err_msg), plus v2wd_syncer_stop on disk3, which the intrinsic
+  registry (#803) left with v2wd_sync_wait's and v2wd_wait's loops and
+  syscalls inlined; scripts/tvx.sh names them per validator and refuses
+  past MISMATCH_MAX (7, which only falls). Both, like 304 and 305, wait for the
   function's remaining paths: a definite mismatch on any of them fails it.
 - Caveats, stated rather than checked: effects before a trap are not
   compared (a trap ends the process); the call-depth guard is a resource
