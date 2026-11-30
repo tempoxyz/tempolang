@@ -104,6 +104,9 @@
 #     pointer skipped: the check is what keeps those records right).
 # Exits 1 on any failure.
 set -eu
+# canaries and injected faults (TL_*CAN*, ...) are on in these runs: a
+# node refuses them without this (node/import.tl imp_test_gate)
+export TL_TEST_MODE=1
 TLC=$1
 export TL_VPX=0                  # 1 to 6: the per-block forks (8 the persistent workers)
 OUT=$(mktemp -d)

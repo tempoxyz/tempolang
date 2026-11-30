@@ -79,6 +79,9 @@
 # env: W (a work dir to keep; default temporary), X3_ONLY (the inputs to run,
 #      default all, in the order above)
 set -eu
+# canaries and injected faults (TL_*CAN*, ...) are on in these runs: a
+# node refuses them without this (node/import.tl imp_test_gate)
+export TL_TEST_MODE=1
 TLC=$1
 TL0C=${TL0C:-$TLC}
 export TL0C

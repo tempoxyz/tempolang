@@ -1536,6 +1536,8 @@ world node_host {
 
 
 fn node_start(gen: u64) -> u64 {
+    // no canary or injected fault outside the tests (node/import.tl)
+    imp_test_gate();
     // the history ring's MiB (node/state_full.tl sfh_init; 0: its default)
     nd_sfh_mb = imp_env(bufaddr(vg_k_sfh), 10, 0);
     if imp_env(bufaddr(vg_bsw_k), 8, 0) == 1 {

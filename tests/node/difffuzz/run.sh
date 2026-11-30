@@ -43,6 +43,9 @@
 # unchecked) must diverge on the first seed, so the comparison bites.
 # Prints one line per diverging seed and a summary; exits 1 on any.
 set -eu
+# canaries and injected faults (TL_*CAN*, ...) are on in these runs: a
+# node refuses them without this (node/import.tl imp_test_gate)
+export TL_TEST_MODE=1
 TLC=$1
 H=${TL_HEAVY:-}
 SEEDS=${SEEDS:-$([ -n "$H" ] && echo 48 || echo 6)}

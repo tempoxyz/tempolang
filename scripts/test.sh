@@ -33,6 +33,9 @@
 #              scripts/weights/, and of store's checks (tests/store/run.sh)
 #   BUILD_JOBS=n  parallel builds (default: the CPU count)
 set -u
+# canaries and injected faults (TL_*CAN*, ...) are on in these runs: a
+# node refuses them without this (node/import.tl imp_test_gate)
+export TL_TEST_MODE=1
 cd "$(dirname "$0")/.."
 # No core dumps: many tests end in an intended trap (SIGILL), and GitHub's
 # runners pipe cores to systemd-coredump with ulimit -c unlimited, which
@@ -824,8 +827,8 @@ fi
 # beneficiary rule: the follower checks every block of the T15 devnet and
 # refuses a wrong beneficiary or an unregistered proposer, and each
 # proposer path (the default propose, the selector and sealer, xe's kernel
-# and xe's pipeline) seals its ValidatorConfigV2 fee recipient (benef); the built-in fork schedules equal Rust's pinned chainspecs (fork_schedule).
-for g in abi_boundary adm_fast benef ca chan check0 devnet difffuzz dkg fee fetch_blocks fetch_live fetch_witness fin fork_schedule ip_fmt_hex utf8_step keychain launcher load_offer loadgen_accounting mempool keyed mixnet mixnet_follow par parx_recovery paths replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc witness_fix pc pc/dex pc/p384 pcvec; do
+# and xe's pipeline) seals its ValidatorConfigV2 fee recipient (benef); the built-in fork schedules equal Rust's pinned chainspecs (fork_schedule); a node refuses canaries and injected faults without TL_TEST_MODE=1, and the gate's table lists every TL_*CAN* knob (test_gate).
+for g in abi_boundary adm_fast benef ca chan check0 devnet difffuzz dkg fee fetch_blocks fetch_live fetch_witness fin fork_schedule ip_fmt_hex utf8_step keychain launcher load_offer loadgen_accounting mempool keyed mixnet mixnet_follow par parx_recovery paths replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full test_gate val_rpc witness_fix pc pc/dex pc/p384 pcvec; do
   case $g in
     fetch_blocks) set -- sh tests/node/fetch_blocks/run.sh --compiler "$TL0C" --out "$T/fetch-blocks" --phase all ;;
     fetch_live) set -- sh tests/node/fetch_live/run.sh "$TL0C" ;;

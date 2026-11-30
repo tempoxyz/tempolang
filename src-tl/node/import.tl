@@ -4304,6 +4304,142 @@ var imp_envn: u64;
     return imp_px_getenv(imp_envm(), n, key, klen, def);
 }
 
+// ---- test knobs: canaries and injected faults ------------------------------
+// Knobs that make a node deliberately wrong or failing, so a test sees it
+// caught: the canaries (TL_*CAN*, and TL_PAR_TRUST 2 or 3, TL_V3_PF 9,
+// TL_D3H_FEED 9, TL_D3H_CHECK 2, TL_FIN_HX 2, TL_NOCOW 2, TL_CRIT 2) and the
+// injected faults (TL_PAR_NOFORK, TL_BP_CUT, TL_BP_SPDROP, TL_PIPE_REFUSE).
+// A node (node/val_glue.tl node_start, drivers/node_follow.tl main) with
+// any of them on refuses to start unless TL_TEST_MODE=1, which the test
+// harnesses export: it prints each knob it found and exits 2. The modules
+// read their knobs as before, so a canary's branch stays one load of a
+// word that is 0 in a node. imp_tk_tab: each entry is the name with its
+// '=', then the rule it is on by (n: nonzero, t: at least 2, 2: exactly 2,
+// 9: exactly 9), then '|'. tests/node/test_gate.sh checks the table lists
+// every TL_*CAN* knob the node's sources read.
+const IMP_TKB = 640;
+var imp_tk_tab: [u8; 640] = "TL_PAR_CANARY=n|TL_VPX_CANARY=n|TL_WM_CANARY=n|TL_WBCANARY=n|TL_D3H_HKCAN=n|TL_D3C_CAN=n|TL_D3W_CAN=n|TL_D3P_CANARY=n|TL_D3_R3_CANARY=n|TL_D3_R3_PCAN=n|TL_D3S_XCAN=n|TL_D3X_PCAN=n|TL_D3E_CAN=n|TL_XE_CANARY=n|TL_XE3_CANARY=n|TL_XE4_CANARY=n|TL_V2_CANARY=n|TL_PAR_TRUST=t|TL_V3_PF=9|TL_D3H_FEED=9|TL_D3H_CHECK=2|TL_FIN_HX=2|TL_NOCOW=2|TL_CRIT=2|TL_PAR_NOFORK=n|TL_BP_CUT=n|TL_BP_SPDROP=n|TL_PIPE_REFUSE=n|";
+var imp_tk_kt: [u8; 16] = "TL_TEST_MODE=";
+var imp_tk_m1: [u8; 32] = "node: test knob ";
+var imp_tk_m2: [u8; 96] = "node: test knobs are for tests only: not starting (TL_TEST_MODE=1 allows them)";
+var imp_tk_ob: [u8; 256];
+var imp_tk_on: u64;
+
+@total fn imp_tk_c(c: u64) -> u64 {
+    let n = imp_tk_on;
+    if n < 256 {
+        imp_tk_ob[n] = c & 255;
+        imp_tk_on = n + 1;
+    }
+    return 0;
+}
+
+@total fn imp_tk_flush() -> u64 {
+    let n = imp_tk_on;
+    if n > 0 && n <= 256 {
+        syscall6(1, 2, mpt_sl(bufaddr(imp_tk_ob), 256, 0, n), n, 0, 0, 0);
+    }
+    imp_tk_on = 0;
+    return 0;
+}
+
+// Byte k of imp_tk_tab (0 past it).
+@total fn imp_tk_at(k: u64) -> u64 {
+    if k < IMP_TKB {
+        return imp_tk_tab[k];
+    }
+    return 0;
+}
+
+// 1 when value v of a knob with rule r is on.
+@total fn imp_tk_on_by(r: u64, v: u64) -> u64 {
+    if r == 'n' && v != 0 {
+        return 1;
+    }
+    if r == 't' && v >= 2 {
+        return 1;
+    }
+    if r == '2' && v == 2 {
+        return 1;
+    }
+    if r == '9' && v == 9 {
+        return 1;
+    }
+    return 0;
+}
+
+// The knobs of imp_tk_tab that are on: their count. Without
+// TL_TEST_MODE=1 any of them stops the process (exit 2) with one line each.
+fn imp_test_gate() -> u64 {
+    let tm = imp_env(bufaddr(imp_tk_kt), 13, 0);
+    let on = 0;
+    let st = 0;
+    let i = 0;
+    while i < IMP_TKB fuel 640 {
+        let c = imp_tk_at(i);
+        if c == 0 {
+            break;
+        }
+        if c == '|' && i > st && wsub(i, st) >= 3 {
+            // the name and its '=' at st..i - 1, the rule at i - 1
+            let kl = wsub(wsub(i, 1), st);
+            let v = imp_env(mpt_sl(bufaddr(imp_tk_tab), IMP_TKB, st, kl), kl, 0);
+            if imp_tk_on_by(imp_tk_at(wsub(i, 1)), v) == 1 {
+                on = wadd(on, 1);
+                if tm != 1 {
+                    let j = 0;
+                    while j < 16 fuel 16 {
+                        imp_tk_c(imp_tk_m1[j]);
+                        j = j + 1;
+                    }
+                    j = st;
+                    while j < wsub(i, 1) && j < IMP_TKB fuel 640 {
+                        imp_tk_c(imp_tk_at(j));
+                        j = j + 1;
+                    }
+                    imp_tk_num(v);
+                    imp_tk_c(10);
+                    imp_tk_flush();
+                }
+            }
+            st = wadd(i, 1);
+        }
+        i = i + 1;
+    }
+    if on > 0 && tm != 1 {
+        let k = 0;
+        while k < 96 fuel 96 {
+            let c2 = imp_tk_m2[k];
+            if c2 == 0 {
+                break;
+            }
+            imp_tk_c(c2);
+            k = k + 1;
+        }
+        imp_tk_c(10);
+        imp_tk_flush();
+        exit(2);
+    }
+    return on;
+}
+
+// v in decimal into the gate's line.
+@total fn imp_tk_num(v: u64) -> u64 {
+    let d = 1;
+    let j = 0;
+    while j < 19 && d <= v / 10 fuel 19 {
+        d = wmul(d, 10);
+        j = j + 1;
+    }
+    j = 0;
+    while d > 0 && j < 20 fuel 20 {
+        imp_tk_c(48 + (v / d) % 10);
+        d = d / 10;
+        j = j + 1;
+    }
+    return 0;
+}
+
 // The sender loop's queued recoveries (imp_execute1): tx imp_sq_k[i] at
 // queue position imp_sq_p[i]. Recovers them (crypto/hooks.tl srq_flush);
 // 0, or E_SENDER for the first that failed (imp_bad_tx).

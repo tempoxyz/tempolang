@@ -6,6 +6,9 @@
 # signing, sockets or worker processes are needed by this gate. Keep new-out
 # for the source adapters, complete chains, diagnostic output and verdicts.
 set -eu
+# canaries and injected faults (TL_*CAN*, ...) are on in these runs: a
+# node refuses them without this (node/import.tl imp_test_gate)
+export TL_TEST_MODE=1
 # Clean runtime knobs in memory before any build or native child. Preserve the
 # outer environment otherwise, especially SHIPPY_REMOTE, RUSTC_WRAPPER and
 # CARGO_BUILD_RUSTC_WRAPPER byte-for-byte, including their absence. No wrapper

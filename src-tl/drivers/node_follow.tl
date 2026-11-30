@@ -2887,6 +2887,8 @@ fn par_wait() -> u64 {
 }
 
 fn main() -> u64 {
+    // no canary or injected fault outside the tests (node/import.tl)
+    imp_test_gate();
     hash_use_jit();                  // crypto/hash_jit.tl: generated keccak and sha256
     tempo_schemas();
     sum_every = SUMMARY_EVERY;

@@ -59,6 +59,9 @@
 #      (the consensus ports are the localnet's 8200..8600: one run per host,
 #      tests/node/tlnet/lock.sh)
 set -eu
+# canaries and injected faults (TL_*CAN*, ...) are on in these runs: a
+# node refuses them without this (node/import.tl imp_test_gate)
+export TL_TEST_MODE=1
 TLC=$1
 D=$(pwd)/tests/node/tlnet
 S=$(pwd)/src-tl

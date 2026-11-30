@@ -14,6 +14,9 @@
 # first value; 2: a bucket summary drops a leaf) must change the root.
 # Usage: sh tests/store/v2_import.sh [PAIRS]   (pairs per big-owner block)
 set -u
+# canaries and injected faults (TL_*CAN*, ...) are on in these runs: a
+# node refuses them without this (node/import.tl imp_test_gate)
+export TL_TEST_MODE=1
 cd "$(dirname "$0")/../.."
 R=$(pwd)
 PAIRS=${1:-60000}

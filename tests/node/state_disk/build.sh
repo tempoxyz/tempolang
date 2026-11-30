@@ -8,6 +8,9 @@
 # DRIVER=file links that driver in place of drivers/node_state_disk.tl, XSHIM=file
 # before it (full mode: with store/pages.tl's byte helpers, which the driver reads): drivers/node_state_xe.tl with tests/d3xe_full.tl or, D3_XE=1, tests/d3xe_seam.tl)
 set -eu
+# canaries and injected faults (TL_*CAN*, ...) are on in these runs: a
+# node refuses them without this (node/import.tl imp_test_gate)
+export TL_TEST_MODE=1
 cd "$(dirname "$0")/../../.."
 MODE=$1
 OUT=$2

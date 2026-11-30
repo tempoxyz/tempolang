@@ -37,6 +37,9 @@
 # usage: tests/node/pipe/run.sh <tlc>   (a stdin build0 like seed/tlc)
 # env: PIPE_ONLY (run only the scenarios whose name contains it)
 set -eu
+# canaries and injected faults (TL_*CAN*, ...) are on in these runs: a
+# node refuses them without this (node/import.tl imp_test_gate)
+export TL_TEST_MODE=1
 TL0C=$1
 export TL0C
 W=$(mktemp -d)

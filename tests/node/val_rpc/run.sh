@@ -42,6 +42,9 @@
 #     a pool that differs after some finalization (block 8, 4 txs).
 # usage: tests/node/val_rpc/run.sh <tlc>   (from the repository root)
 set -eu
+# canaries and injected faults (TL_*CAN*, ...) are on in these runs: a
+# node refuses them without this (node/import.tl imp_test_gate)
+export TL_TEST_MODE=1
 TLC=$1
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT

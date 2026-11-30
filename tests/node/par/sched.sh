@@ -34,6 +34,9 @@
 #     schedule, keep the import right.
 # Exits 1 on any failure.
 set -eu
+# canaries and injected faults (TL_*CAN*, ...) are on in these runs: a
+# node refuses them without this (node/import.tl imp_test_gate)
+export TL_TEST_MODE=1
 TLC=$1
 export TL0C="${TL0C:-$TLC}"
 OUT=$(mktemp -d)

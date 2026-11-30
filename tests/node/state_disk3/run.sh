@@ -57,6 +57,9 @@
 # these.
 # Usage: bash tests/node/state_disk3/run.sh [seeds (default 4)] [steps (default 400)]
 set -euo pipefail
+# canaries and injected faults (TL_*CAN*, ...) are on in these runs: a
+# node refuses them without this (node/import.tl imp_test_gate)
+export TL_TEST_MODE=1
 cd "$(dirname "$0")/../../.."
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT

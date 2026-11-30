@@ -57,6 +57,9 @@
 # env: SEED (default 1), NRAND (random transactions, default 1500),
 #      CANARY (0: skip the canaries), RINGS (0: skip adm_fast's runs)
 set -eu
+# canaries and injected faults (TL_*CAN*, ...) are on in these runs: a
+# node refuses them without this (node/import.tl imp_test_gate)
+export TL_TEST_MODE=1
 FAST="T12 T13 T14 T15"    # the forks node/adm_fast.tl serves
 CF=T14; CW=T15            # the canaries' forks: the newest it serves, another
 TLC=$1
