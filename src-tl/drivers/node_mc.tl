@@ -486,7 +486,7 @@ var nm_mdie: [u8; 64] = "nodemc: P3 violated: the node stopped (vd_die) with cod
 // The stub is the harness's world seam (tl0c/det.tl): node/pipe_cand.tl is
 // @deterministic and reaches vd_die, which reports and exits here.
 world node_mc_os { out: vd_die; }
-fn vd_die(code: u64) -> u64 {
+fn vd_die(code: u64) -> ! {
     if nm_failop != 0 {
         nm_add(4, 1);
         nm_exit(0);

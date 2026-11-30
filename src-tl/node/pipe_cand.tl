@@ -147,7 +147,7 @@ fn ppc_say_fail(code: u64) -> u64 {
 
 // A failure that leaves JOURNAL.cand's contents unknown (see the header):
 // the validator stops.
-fn ppc_stop(code: u64) -> u64 {
+fn ppc_stop(code: u64) -> ! {
     ppc_say_fail(code);
     vd_die(65);
     return 0;
