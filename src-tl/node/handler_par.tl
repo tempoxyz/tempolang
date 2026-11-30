@@ -1,5 +1,7 @@
 // In-block parallel execution (TL_PAR): moved out of handler.tl, checked.
 
+@deterministic;
+
 
 
 var px_t: u64;        // committer scratch: 4 words, 16 additive keys (a20, slot, gain)

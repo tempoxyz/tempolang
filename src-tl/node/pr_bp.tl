@@ -88,6 +88,8 @@
 // is the one it read before, and its records only up to an end read while
 // that run's state stood.
 
+@deterministic;
+
 const PB_STEP = 64;                // imp_bp_k's stride (transactions)
 const PB_TXS = 512;                // emit after this many transactions ...
 const PB_MS = 10;                  // ... or this many ms

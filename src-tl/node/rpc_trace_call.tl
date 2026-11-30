@@ -14,6 +14,8 @@
 // as eth_call); one the history does not reach answers "historical state
 // unavailable", an unknown one reth's not-found error.
 
+@deterministic;
+
 var rn_dtCall: [u8; 16] = "debug_traceCall";
 var rn_trCall: [u8; 16] = "trace_call";
 

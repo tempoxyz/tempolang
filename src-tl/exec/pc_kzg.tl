@@ -4,6 +4,8 @@
 // [tau]G2 - z G2) as e(C - y G1, G2) * e(-proof, [tau]G2 - z G2) == 1, through crypto's pairing_check_multi.
 // Output: FIELD_ELEMENTS_PER_BLOB (4096) and BLS_MODULUS, 32 bytes each.
 
+@deterministic;
+
 // [tau]G2 = g2_monomial[1] of the KZG ceremony (c-kzg-4844 trusted_setup.txt)
 // and the G1 generator, compressed.
 var pck_tau_hex: [u8; 192] = "b5bfd7dd8cdeb128843bc287230af38926187075cbfbefa81009a2ce615ac53d2914e5870cb452d2afaaab24f3499f72185cbfee53492714734429b7b38608e23926c911cceceac9a36851477ba4c60b087041de621000edc98edada20c1def2";

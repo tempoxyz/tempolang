@@ -88,6 +88,8 @@
 // (condition 5: the kernel checks each transaction's own limit; the builder
 // checks the sum).
 
+@deterministic;
+
 const XY_PMAX = 16;
 const XY_NMAX = 32768;            // transactions in a block, at most
 const XY_NSMAX = 131072;          // records a slab, at most (admission's pool, XAD_POOL)

@@ -18,6 +18,8 @@
 // this process may use), TL_V2_BUCKET (leaves per bucket; default 512),
 // TL_V2_CANARY (store/v2_import.tl's canaries, for tests).
 
+@deterministic;
+
 const ENG_MMAX = 256;
 const V2E_ENVB = 65536;
 
@@ -32,6 +34,9 @@ var v2e_h: [u8; 32];
 var v2e_bulk: u64;
 var v2e_t0: u64;
 var v2e_m_raw: [u8; 80] = "datadir v2: this datadir keeps no slot preimages (TL_V2_PREIMAGES=1)\n";
+
+// The environment (tuning knobs read through v2e_getenv).
+world v2_eng_os { env: v2e_env_read; }
 
 @trusted("raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own V2E_ENVB-byte v2e_env, close; the bytes read") fn v2e_env_read() -> u64 {
     let fd = syscall6(2, bufaddr(v2e_envpath), 0, 0, 0, 0, 0);

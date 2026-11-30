@@ -14,6 +14,8 @@
 // vt_decode, enc_tx_2718, tx_sigenc or tx_sighash there is error 90.
 // node/propose.tl's pr_classify calls ak_admit and links the entry after.
 // Linked after node/propose.tl in every build that links it.
+@deterministic;
+
 sealed AdmOk = ak_ok(s);
 
 var ak_rec: [u8; 448];             // RCW_HDR bytes: the private copy of one job's header

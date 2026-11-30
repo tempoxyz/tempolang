@@ -15,6 +15,8 @@
 // on offsets into zv_doc: every cursor and every parsed field is an offset
 // @range(ZV_MAX_DOC), and every slice passed on is bounded against it.
 
+@deterministic;
+
 const ZV_BASE_GAS = 40000;
 const ZV_SIG_GAS = 150000;
 const ZV_MAX_DOC = 24576;

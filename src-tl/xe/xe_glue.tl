@@ -32,6 +32,8 @@
 // selection), lres_us (the finalization poll), root_us and seal_us are
 // xe's too (xe_pipe.tl, and the @budget lines there).
 
+@deterministic;
+
 var xgg_k1: [u8; 8] = "n";
 var xgg_k2: [u8; 8] = "sel_us";
 var xgg_k3: [u8; 8] = "exe_us";

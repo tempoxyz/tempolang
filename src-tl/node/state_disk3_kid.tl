@@ -57,6 +57,8 @@
 //
 // Checked.
 
+@deterministic;
+
 const D3C_XB = 134217728;          // the export's op buffer (private, inherited by the child)
 const D3C_PN = 1040;               // path slots at most (the table's overlay slots)
 const D3C_OB = 192;                // an op's scratch (node/state_disk3_stx.tl D3X_OB)

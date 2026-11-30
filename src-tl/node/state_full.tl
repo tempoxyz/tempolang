@@ -68,6 +68,8 @@
 // Build (sources.sh STATE_FILES): store mpt_mem.tl, state.tl, then this
 // file.
 
+@deterministic;
+
 const SF_NONE = 18446744073709551615;
 const SF_OV_MAX = 1024;
 const SF_REC = 240;           // kind, rec, before (nonce, exists, balance 32, code hash 32, commitment 32), after (same)
@@ -1535,7 +1537,7 @@ fn ovl_mirror_commits(on: u64) -> u64 {
 // The open block's write set from its journal (each record's first entry
 // holds its value before the block), changed values only, as op 5; a
 // changed code hash carries its code (sf_ml_code).
-fn sf_ml_commit() -> u64 {
+@nondeterministic("logs the committed block's write set to the TL_PAR mirror and mempool streams only in the process that opened them (an inline getpid compare); the write set itself comes from the block") fn sf_ml_commit() -> u64 {
     let r1 = 0;
     if sf_ml != 0 && sf_mlc == 1 && sf_mlbad == 0 && syscall6(39, 0, 0, 0, 0, 0, 0) == sf_mlpid {
         r1 = 1;
@@ -1737,7 +1739,7 @@ var sf_m2why: u64;            // which check set sf_m2bad
 @total fn ovl_mirror2_bad() -> u64 { return sf_m2bad + 2 * sf_m2why; }
 @total fn ovl_mirror2_n() -> u64 { return sf_m2n; }
 
-@total fn sf_m2on() -> u64 {
+@nondeterministic("whether the mempool stream is on in this process: an inline getpid compare, so a forked child never writes the parent's stream") @total fn sf_m2on() -> u64 {
     if sf_m2 == 0 || sf_m2bad == 1 {
         return 0;
     }
@@ -1918,6 +1920,9 @@ fn sf_al_seal() -> u64 {
 
 // CLOCK_MONOTONIC in ms.
 var sf_tsb: [u8; 16];
+// the world seam: thin syscall wrappers a simulation world replaces
+world state_full_os { clock: sf_ms; disk: sf_bl_read, sf_sys_open, sf_sys_stat, sf_unmap; }
+
 fn sf_ms() -> u64 {
     let ts = bufaddr(sf_tsb);
     syscall6(228, 1, ts, 0, 0, 0, 0);
@@ -2048,7 +2053,7 @@ var sf_bl_magic: [u8; 8] = "TEMPOSB";
 // magic, version or flags, a block of 0 pairs, an empty file; then an
 // account that is no genesis account. 0, or an SB_E_ code; on an error the
 // caller stops the node (the state is partly loaded).
-fn prestate_bloat_file(path: u64) -> u64 {
+@nondeterministic("loads the genesis state-bloat dump from its file and closes the fd inline: the loaded state depends only on the file's bytes") fn prestate_bloat_file(path: u64) -> u64 {
     if prestate_bloat_begin() != 0 {
         return SB_E_SEALED;
     }
@@ -2198,7 +2203,7 @@ fn sf_file_size(path: u64) -> u64 {
 // format (sb_store_load: 0 ok, else its own error code, SB_E_FORMAT from
 // the stub when the build has no store_load.tl). Either way block 0 keeps
 // the alloc-only root (the alias above). 0, or the error.
-fn prestate_load_file(path: u64) -> u64 {
+@nondeterministic("opens the genesis state file to read its magic, closes the fd inline, and loads it by its format: depends only on the file's bytes") fn prestate_load_file(path: u64) -> u64 {
     let fd = sf_sys_open(path);
     if slt(fd, 0) == 1 {
         return SB_E_OPEN;

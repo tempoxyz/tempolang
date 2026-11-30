@@ -12,6 +12,8 @@
 // balance via acct_balance, acct_set_code, sto_set), env_set for every ENV_x,
 // tx_set / tx_set_data / access list / blob hashes, tx_set_fork, tx_run.
 
+@deterministic;
+
 var st_pool: [u8; 640] = "pre|post|env|transaction|balance|nonce|code|storage|state|indexes|data|gas|value|expectException|currentCoinbase|currentNumber|currentTimestamp|currentGasLimit|currentBaseFee|currentRandom|currentDifficulty|currentExcessBlobGas|sender|to|gasLimit|gasPrice|maxFeePerGas|maxPriorityFeePerGas|accessLists|address|storageKeys|blobVersionedHashes|maxFeePerBlobGas|authorizationList|Cancun|Prague|Osaka|count|hash|logs|chainId|v|yParity|r|s|";
 
 const K_PRE = 0;
@@ -777,7 +779,7 @@ fn st_check_hex(root: u64) -> u64 {
     return 0;
 }
 
-fn st_main() -> u64 {
+@nondeterministic("the statetest command's entry: reads argc to choose the fork and the count mode; the cases it runs come from stdin and every function it calls is checked") fn st_main() -> u64 {
     exec_init();
     er_init();
     j_init();
@@ -901,6 +903,11 @@ fn st_main() -> u64 {
     if i >= n / 8 { rt_fatal(99); return 0; }
     store64(p + i * 8, v);
     return 0;
+}
+
+// The command line (tl0c/det.tl): argv's one reader.
+world statetest_os {
+    env: st_argv_raw;
 }
 
 @trusted("argv builtin: argv[i] into the 64-byte st_arg, at most 64 bytes") fn st_argv_raw(i: u64) -> u64 {

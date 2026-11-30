@@ -47,6 +47,8 @@
 //
 // Exits: 75 a table accessor outside the mapping.
 
+@deterministic;
+
 const D3H_CAP = 3000000;            // ring capacity (T11; 300,000 before, within it)
 const D3H_QB = 201326592;           // seen table: 4,194,304 cells of V2Q_E (48)
 const D3H_RB = 96000000;            // ring values: D3H_CAP * 32
@@ -126,6 +128,9 @@ fn d3h_zero() -> u64 {
     syscall6(231, code, 0, 0, 0, 0, 0);
     return 0;
 }
+
+// the world seam: thin syscall wrappers a simulation world replaces
+world state_disk3_hot_os { spawn: d3h_nice, d3h_wait; }
 
 @trusted("raw syscall: setpriority(PRIO_PROCESS, this process, 10): the builder yields the cores to the node; no memory argument") fn d3h_nice() -> u64 {
     syscall6(141, 0, 0, 10, 0, 0, 0);

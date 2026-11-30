@@ -69,6 +69,8 @@
 // numbers (state.tl appends them; a load, which renumbers, halts an inline
 // engine: state_r3.tl sr3_rebase).
 
+@deterministic;
+
 const XPM_IXCAP = 268435456;      // index cells (2 GiB of BSS, touched as used)
 const XPM_IXLOW = 1099511627775;  // a cell's low 40 bits: entry number + 1
 const XPM_DCAP = 16777216;        // index entries at most (accounts with a storage trie)

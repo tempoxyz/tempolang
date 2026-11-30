@@ -33,6 +33,8 @@
 // links it into every STATE_FILES=full build (xe's in-memory builds among
 // them, with or without FULL_R3=1) and every disk3 one.
 
+@deterministic;
+
 const FKS_MAPB = 4194304;          // /proc/self/maps bytes read
 const FKS_NR = 4096;               // mappings listed at most
 const FKS_MIN = 16777216;          // smaller mappings fork with the child

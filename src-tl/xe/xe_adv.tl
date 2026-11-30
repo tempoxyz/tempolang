@@ -30,6 +30,8 @@
 // what it always did) gives half the XA_EXPIRED transactions a second
 // defect, so the order of hd_aa's checks shows.
 
+@deterministic;
+
 const XA_PLAIN = 0;
 const XA_HOTSND = 1;
 const XA_SELF = 2;

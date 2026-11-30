@@ -45,6 +45,8 @@
 //
 // Checked.
 
+@deterministic;
+
 var d3p_on: u64;                   // 1: TL_PIPE=1 at the store's open
 var d3p_blk: u64;                  // the deferred block + 1 (0: none)
 var d3p_x: u64;                    // its overlay slot

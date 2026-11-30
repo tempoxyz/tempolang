@@ -52,6 +52,8 @@
 // u64 (0 or the block's transaction count), the raw block padded to 8, the
 // hints (21 bytes a transaction).
 
+@deterministic;
+
 const VPX_LOG = 536870912;       // mirror ring bytes (shared, touched as used)
 const VPX_BUF = 268435456;       // an entry's payload scratch
 const VPX_WAIT_MS = 400;         // the block handed before must be done by then
@@ -159,6 +161,8 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
 @trusted("arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init)") fn vpx_alloc(n: u64) -> u64 { return arena_alloc(n); }
 @total fn vpx_exit(c: u64) -> u64 { return syscall6(60, c, 0, 0, 0, 0, 0); }
 
+// World seam (tl0c/det.tl): the sleep.
+world vpx_os { clock: vpx_nap; }
 // nanosleep(2) of us microseconds (callers pass 50), its timespec the
 // 16-byte vpx_ts (checked: tl0c/safety.tl sf_sys_ok).
 @total fn vpx_nap(us: u64) -> u64 {

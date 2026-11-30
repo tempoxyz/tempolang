@@ -663,6 +663,11 @@ const JB_SZ = 22272;             // JB_WORDS * 8
     return 0;
 }
 
+// The diagnostic halt (tl0c/det.tl): writes its message to stderr and exits.
+world jit_bound_os {
+    out: jb_halt;
+}
+
 // Writes the message to stderr and halts (exit 22).
 @span(b, JB_SZ) fn jb_halt(b: u64) -> u64 {
     jb_pc(b, 10);

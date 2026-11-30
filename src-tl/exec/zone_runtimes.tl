@@ -3,6 +3,8 @@
 // (portal implementation, verifier, messenger) as hex, for forks.tl.
 // Prefix zr_.
 
+@deterministic;
+
 const ZR_PORTAL_T10 = 0;
 const ZR_VERIFIER_T10 = 1;
 const ZR_MESSENGER_T10 = 2;

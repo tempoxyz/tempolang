@@ -31,6 +31,8 @@
 // Values are u64 well below 2^62 (xr_add checks every sum). Nothing here
 // hashes: a replay hash is a small integer id (0: an empty ring slot).
 
+@deterministic;
+
 const XR_BAD = 71;                   // rt_fatal: a model invariant broke
 const XR_VMAX = 1152921504606846976; // 2^60: no balance, fee or gas reaches it
 

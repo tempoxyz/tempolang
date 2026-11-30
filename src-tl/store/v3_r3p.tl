@@ -26,6 +26,8 @@
 //   - d > D (or a trie without buckets): the leaves under the prefix (one:
 //     LEAF; more: LEAVES, at most R3_LVCAP, else their NODE built here).
 
+@deterministic;
+
 const V3P_LVB = 917504;           // R3_LVCAP * R3_LE
 
 var v3p_slot: [u64; 16];          // the workers' reader slots (v2e_reserve's id + 1)

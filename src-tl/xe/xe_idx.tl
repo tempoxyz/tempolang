@@ -27,6 +27,8 @@
 // inserts into it from here: a forked process that meets a new address
 // gets XI_NONE (the generic path).
 
+@deterministic;
+
 const XI_MAX = 1048576;          // accounts the index holds (below the kernel's XE_MAXA)
 const XI_NONE = 1048576;         // no index: the table is full
 const XI_REC = 256;              // bytes an account

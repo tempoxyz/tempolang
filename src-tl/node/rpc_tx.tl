@@ -34,6 +34,8 @@
 // Needs codec.tl, tempo.tl, sig.tl and rpc_json.tl;
 // the caller sets rx_kid_ok = tx_keyid(t, rx_kid) (sighash.tl) first.
 
+@deterministic;
+
 var rx_k_type: [u8; 8] = "type";
 var rx_k_chainid: [u8; 8] = "chainId";
 var rx_k_nonce: [u8; 8] = "nonce";

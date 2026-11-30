@@ -55,6 +55,8 @@
 //     (notarized and voted, not finalized: TL_PIPE_TS ahead of the clock
 //     keeps h's certification waiting)
 
+@deterministic;
+
 const PPC_HDR = 64;
 const PPC_MAGIC = 3550048448483970132;   // "TLPCAND1" little-endian
 const PPC_BMAX = 8388608;                // net/bstore.tl BS_BMAX (node/propose.tl PR_CAP)
@@ -83,6 +85,8 @@ var ppc_die_p: u64;                      // TL_PIPE_DIE_AT
 var ppc_k_dh: [u8; 16] = "TL_PIPE_DIE=";
 var ppc_k_dp: [u8; 16] = "TL_PIPE_DIE_AT=";
 
+// World seam (tl0c/det.tl): the process group's kill.
+world pipe_cand_os { spawn: ppc_kill_group; }
 @trusted("kill(2): SIGKILL of the caller's process group (pid 0); no memory argument") fn ppc_kill_group() -> u64 {
     return syscall6(62, 0, 9, 0, 0, 0, 0);
 }

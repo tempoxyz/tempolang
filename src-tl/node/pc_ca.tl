@@ -16,6 +16,8 @@
 // through the journal (state.tl J_CODE, tempo.tl tp_cc_set), so a revert of
 // the call or the transaction undoes them.
 
+@deterministic;
+
 const CA_E_INVALID_ACCOUNT = 0x6d187b28;     // InvalidAccount()
 const CA_E_INVALID_CONFIG = 0x35be3ac8;      // InvalidConfig()
 const CA_E_THRESHOLD = 0xaabd5a09;           // InvalidThreshold()

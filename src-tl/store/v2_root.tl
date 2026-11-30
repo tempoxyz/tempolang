@@ -54,6 +54,8 @@
 // The raw syscalls are the @trusted leaves below (rows in
 // ARCHITECTURE.md's trusted table).
 
+@deterministic;
+
 const V2R_WMAX = 16;
 const V2R_JE = 128;               // job: kind @0 | x @8 | d @16 | b @24 | lf @32 | ln @40 | rf @48 | rn @56 | w @64 | wiped @72 | owner 32 @96
 const V2R_JCAP = 4456448;         // V2_SSCAP + V2_SACAP
@@ -183,6 +185,10 @@ var v2r_key4: [u8; 16] = "TL_V2_SEAL2=";
 }
 
 // --- raw leaves ----------------------------------------------------------------
+
+// The root workers' OS seam: fork, shared memory, socketpairs and their
+// messages, the environment (TL_V2_* knobs) and the clock (timings only).
+world v2_root_os { spawn: v2r_shm, v2r_fork, v2r_pdeath, v2r_getpid, v2r_reap, v2r_pair, v2r_close, v2r_wmsg, v2r_rmsg; env: v2r_env_read; clock: v2r_ns; }
 
 @trusted("raw syscall: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it") @span(return, n) fn v2r_shm(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);

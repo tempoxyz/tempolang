@@ -4,6 +4,8 @@
 // 0, so state_root roots through the mpt_mem tries, sr3_root is never
 // reached, and this process always roots.
 
+@deterministic;
+
 fn sr3_root() -> u64 {
     exit(88);
     return 0;

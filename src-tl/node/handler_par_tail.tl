@@ -3,6 +3,8 @@
 // its n bytes (each walk takes @span(rec, n)): an entry's kind word and its
 // fixed fields only once they lie inside, the next entry at px_rnext.
 
+@deterministic;
+
 const PX_RMAX = 140737488355328;   // 2^47: records lie below it (the arena and mmap)
 const PX_NMAX = 1099511627776;     // 2^40: a record's length is below it
 const PX_EMAX = 141836999983104;   // PX_RMAX + PX_NMAX: an entry of a record lies below it
@@ -91,6 +93,8 @@ const PX_EMAX = 141836999983104;   // PX_RMAX + PX_NMAX: an entry of a record li
 
 var px_lr: u64;               // the last exec_par_run's exec_tx status
 
+// World seam (tl0c/det.tl): the TL_PAR_TIME clock read (timings only).
+world handler_par_tail_os { clock: px_now; }
 fn px_now() -> u64 {
     if px_tim == 0 {
         return 0;

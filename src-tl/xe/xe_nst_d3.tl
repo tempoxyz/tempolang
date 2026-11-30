@@ -32,6 +32,8 @@
 //
 // Checked.
 
+@deterministic;
+
 // A successful write on a backend that keeps no record handles.
 const XN_NOREC = 18446744073709551615;
 

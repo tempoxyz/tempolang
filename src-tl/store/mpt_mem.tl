@@ -31,6 +31,8 @@
 // mapping's last MM_NB bytes (mm_alloc), so every node has MM_NB bytes
 // mapped, a leaf's too.
 
+@deterministic;
+
 const MM_LEAF = 1;
 const MM_EXT = 2;
 const MM_BRANCH = 3;
@@ -128,6 +130,12 @@ var mm_cow_pd: u64;    // path copying: pool pages below this one are populated
     }
     return mm_at(p, n);
 }
+
+// The node pool's system calls: mm_os_init maps the pool (anonymous mmap,
+// MADV_HUGEPAGE, mprotect of the stub page) and mm_madv is madvise with
+// advice that keeps contents (hints, populate, DONTFORK/DOFORK around
+// forks); both are the syscalls with argument checks only.
+world mpt_mem_os { spawn: mm_os_init, mm_madv; }
 
 // The pool's mapping and the prefetch stubs' page (startup, once): maps
 // n bytes (MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, at mm_fix_at when

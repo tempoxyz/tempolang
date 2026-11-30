@@ -22,6 +22,8 @@
 // checks, and FEE_CHARGE (nothing collected, no balance check); the nonce is
 // the sender's own. An eth_call with no fee (gas price 0) runs with base fee 0.
 
+@deterministic;
+
 const RC_GASCAP = 50000000;     // reth RPC_DEFAULT_GAS_CAP (--rpc.gascap)
 const RC_DCAP = 16777216;       // call data bytes
 const RC_OUTCAP = 16777216;     // return data bytes

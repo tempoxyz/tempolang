@@ -33,6 +33,8 @@
 // Build after rt.tl, crypto/keccak*.tl, rlp.tl, store/mpt.tl,
 // store/state_root.tl and the engine (store/eng.tl and its deps).
 
+@deterministic;
+
 const DD_FORMAT = 2;
 const DD_META_LEN = 104;
 const DD_IN_CAP = 1073741824;
@@ -185,6 +187,10 @@ fn dd_ch(p: u64) -> u64 {
     }
     return v;
 }
+
+// The datadir tool's OS seam: the monotonic clock (timings only), stderr
+// messages before exit, and stdin reads.
+world datadir_os { clock: dd_now_ms; out: dd_emsg, dd_enl, dd_ehex, dd_fail_num; disk: dd_sys_read; }
 
 @trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte dd_ts") fn dd_now_ms() -> u64 {
     syscall6(228, 1, bufaddr(dd_ts), 0, 0, 0, 0);

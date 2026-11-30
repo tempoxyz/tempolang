@@ -2,6 +2,8 @@
 // needs STATE_FILES=full): a P, U or I line is refused (exit 8, past the parallel
 // workers' drain: PxWorker).
 
+@deterministic;
+
 fn snap_get_path(load: u64) -> u64 {
     return px_exit(8);
 }

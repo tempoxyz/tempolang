@@ -2,6 +2,8 @@
 // whole input in one buffer, space-separated tokens, hex decoding, and a
 // buffered stdout. Prefix mv_.
 
+@deterministic;
+
 const MV_IN = 33554432;
 const MV_OB = 4096;
 var mv_in: [u8; MV_IN];
@@ -198,6 +200,9 @@ var mv_arg: [u8; 64];
     }
     return o;
 }
+
+// Program arguments.
+world lines_os { env: mv_argv, mv_argnum; }
 
 // Program argument i (at most 60 bytes) into mv_arg; its length.
 @trusted("the argv intrinsic: at most 60 bytes of argument i into the 64-byte mv_arg; its length") fn mv_argv(i: u64) -> u64 {

@@ -116,6 +116,8 @@
 //                   "snapshot <number> ... root=".
 // A "node:" stats line goes to stderr at most every 10 s, on finalizations.
 
+@deterministic;
+
 var vg_lpk: [u8; 32];
 var vg_pfin: u64;            // 32: a finalized digest not yet applied
 var vga_pfin: [u8; 32];      // the 32 bytes vg_pfin points at (node_start)
@@ -1452,6 +1454,7 @@ world node_host {
     host: node_start, node_block, node_verify, node_certify, node_propose, node_finalized,
           node_peer_addr, node_active, node_sync, node_sync_later, node_sync_commit,
           vc_sload;
+    clock: vga_nap, vg_cpu_ms;
 }
 
 

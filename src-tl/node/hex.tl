@@ -1,5 +1,7 @@
 // Hex helpers for node drivers (input lines of hex, output of hashes).
 
+@deterministic;
+
 @total fn hex_val(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
         return c - '0';
@@ -459,6 +461,6 @@ var nd_rb: [u8; 8];
 world node_os {
     out: flush;
     env: read_all;
-    spawn: nd_fork, nd_shm, nd_mmap_shared, nd_getpid, nd_getppid, nd_yield, nd_getaff, nd_reap;
+    spawn: nd_fork, nd_shm, nd_mmap_shared, nd_map, nd_getpid, nd_getppid, nd_yield, nd_getaff, nd_reap;
     rand: nd_random64;
 }

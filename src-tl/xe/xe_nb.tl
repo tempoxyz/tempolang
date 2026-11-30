@@ -22,6 +22,8 @@
 // in every run and TL_XE_CANARY=2 leaves out the write-back's zeroing
 // of evicted seen entries, so a chain comparison must fail.
 
+@deterministic;
+
 const XE_RUNMAX = 4096;          // transactions a run
 const XE_RECB = 1081344;         // XE_RUNMAX * XR_SZ (the run's records), then XE_RUNMAX result cells
 const XE_RESO = 1048576;         // XE_RUNMAX * XR_SZ: the result cells

@@ -12,6 +12,8 @@
 // it from node_adapter.tl. The caller decides whether absence is
 // authoritative (node_adapter's na_full_state). Prefix fk_.
 
+@deterministic;
+
 @range(140737488355328) var fk_a: u64;        // addr20 (32 bytes)
 @range(140737488355328) var fk_bal: u64;      // 32
 @range(140737488355328) var fk_ch: u64;       // code hash, 32

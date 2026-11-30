@@ -15,6 +15,8 @@
 // Byte arguments are arena addresses (big-endian 32-byte words). Accounts
 // may come in any order; a later listing of the same address wins.
 
+@deterministic;
+
 var sr_ready: u64;
 var sr_buf: [u8; 4096];
 var sr_mark: u64;

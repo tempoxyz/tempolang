@@ -23,6 +23,8 @@
 // Each returns IF_OK, or the backend's IF_UNAVAILABLE / IF_INVALID.
 // Roots and commits stay the caller's (state_root, the backend's commit).
 
+@deterministic;
+
 var xc_n: [u64; 4];
 var xc_bal: [u8; 32];
 var xc_ch: [u8; 32];

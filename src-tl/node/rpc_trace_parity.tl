@@ -12,6 +12,8 @@
 // frame's children, a 0x76 batch runs under an all-zero root, and the root's
 // gasUsed is its frame's (before refunds).
 
+@deterministic;
+
 var rn_trTx: [u8; 24] = "trace_transaction";
 var rn_trGet: [u8; 16] = "trace_get";
 var rn_trBlock: [u8; 16] = "trace_block";

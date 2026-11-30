@@ -11,6 +11,8 @@
 // HD_FT = 0 builds the generic path only: node/sources.sh writes that copy
 // of this file when HD_FT=0 is set, which tests/node/ft/run.sh uses to
 // check blocks the lanes built against an importer without them.
+@deterministic;
+
 const HD_FT = 1;
 
 // 256 bytes of scratch: a mapping preimage (0..64), its digest (64..96), a

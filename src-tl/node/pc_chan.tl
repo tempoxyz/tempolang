@@ -19,6 +19,8 @@
 // account word (persistent), TransientState at the same key (transient:
 // limbs [mode, budget, 0, pending_refunds]).
 
+@deterministic;
+
 const CH_GRACE = 900;
 const CH_E_NOT_FOUND = 0x1e07dd94;
 const CH_E_NOT_PAYER = 0x1435e357;

@@ -44,6 +44,8 @@
 //                        prefetched XAI_PF ahead; XAI_SLOW entries as above
 //   xai_pf(a)            prefetch a's home line (one stage ahead)
 
+@deterministic;
+
 const XAI_CE = 32;
 const XAI_NONE = 4294967295;
 const XAI_SLOW = 4294967294;      // the probe ran XAI_PCAP occupied cells: ask the stash
@@ -59,12 +61,17 @@ const XAI_OVF = 4096;             // stash entries (32 bytes each, after a 64-by
 const XAI_SB = 131136;            // the stash's bytes: 64 + XAI_OVF * XAI_CE
 const XAI_RB = 1024;              // a run: XAI_PCAP cells from a home
 
-var xai_t: u64;                   // the cells: XM_R_AIX, XAI_CE * (xai_cap + XAI_PCAP) bytes, then the stash
-var xai_s: u64;                   // the stash: count u64 @0 (the writer's, shared), entries from 64
+@keyed(xai_k0) var xai_t: u64;                   // the cells: XM_R_AIX, XAI_CE * (xai_cap + XAI_PCAP) bytes, then the stash
+@keyed(xai_k0) var xai_s: u64;                   // the stash: count u64 @0 (the writer's, shared), entries from 64
 @range(67108864) var xai_cap: u64;
 @range(4294967295) var xai_maxa: u64;
 @range(4294967295) var xai_n: u64;          // accounts assigned (the writer's)
 @range(32) var xai_pc: u64;                 // the probe cap in use: XAI_PCAP (tests lower it)
+// The cells and the stash are @keyed(xai_k0) (tl0c/det.tl): xai_home reads
+// the keys; every walk of the cells is a probe through xai_run / xai_sat, and
+// no loop names the tables. xai_k1 and xai_k2 are read only there too, but
+// the rule checks one key a table. Which addresses go to the stash (an
+// XAI_SLOW answer) depends on the seed xai_init is given.
 var xai_k0: u64;                  // hash keys
 var xai_k1: u64;
 var xai_k2: u64;
@@ -143,7 +150,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 // full mix rounds were 68). tests/xe_aix's ground addresses spread as with
 // the mix rounds (a cap of 4 stashes 424-493 of 28,000 over five seeds,
 // against 441-490).
-@insns(39) @total @span(a, 20) fn xai_home(a: u64) -> u64 {
+@keyed(xai_k0) @insns(39) @total @span(a, 20) fn xai_home(a: u64) -> u64 {
     let h = wmul(load64(a) ^ xai_k0, 0x9E3779B97F4A7C15) ^ wmul(load64(a + 8) ^ xai_k1, 0xC2B2AE3D27D4EB4F) ^ wmul(load64(a + 12) ^ xai_k2, 0x165667B19E3779F9);
     return h ^ (h >> 29) ^ (h >> 47);
 }

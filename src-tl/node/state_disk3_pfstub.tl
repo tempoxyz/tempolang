@@ -3,6 +3,8 @@
 // node/state_disk3_pftx.tl (where the handler and node/import.tl link) has
 // no block and no transaction fields to derive keys from.
 
+@deterministic;
+
 // No block to read ahead (drivers call node/state_disk3_pfb.tl's
 // d3_prefetch themselves, src-tl/tests/d3pf_front.tl).
 @total fn d3pf_block() -> u64 {

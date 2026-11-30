@@ -49,6 +49,8 @@
 // Names are prefixed p384_ / P384_ / s384_ / S384_ (plus sha384) so the file
 // concatenates with rt.tl and the rest of the node.
 
+@deterministic;
+
 // Constant slots.
 const P384_P = 0;
 const P384_N = 1;

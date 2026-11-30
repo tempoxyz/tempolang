@@ -52,6 +52,8 @@
 //   tx_run() -> 0 when applied, else a TXERR_x (the tx is invalid; the
 //   state is left as it was before tx_run)
 
+@deterministic;
+
 // Units (tl0c/units.tl): u64 quantities that mixing is a compile error
 // for (Gas + Timestamp, a BlockNum where a Nonce goes, ...). Plain u64
 // still mixes with each; Wei amounts are 256-bit words, not u64.

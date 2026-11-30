@@ -41,6 +41,8 @@
 // segments above it too, 8 a batch with a wipe kept, 9 a WAL file that
 // names another datadir accepted.
 
+@deterministic;
+
 const V2W_MAGIC = 0x314C41573256544C;
 const V2W_HDR = 512;
 const V2W_AE = 176;

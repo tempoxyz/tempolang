@@ -5,6 +5,8 @@
 // secp256k1_recover, sha256, p256_verify, webauthn_verify, p256_address).
 // Answers 0 ok, 1 unavailable (a crypto hook is a stub), 2 invalid.
 
+@deterministic;
+
 const AUTH_MAGIC = 0x05;
 var ah_kc: [u8; 53];  // the V2 keychain preimage 0x04 || hash || user
 var ah_h: [u8; 32];   // the signature hash

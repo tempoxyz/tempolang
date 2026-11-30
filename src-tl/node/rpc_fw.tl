@@ -31,6 +31,8 @@
 // epoll_wait 232 (fw_ep); recvfrom 45, sendto 44, accept 43, setsockopt
 // 54, poll 7, write 1, close 3, clock_gettime 228 typed. Names fw_.
 
+@deterministic;
+
 // The ring (shared, mapped by rfr_start before the clones): 128 bytes per
 // slot (RWP_MAX; the last is the hold word), then RFR_N entries of RFR_ES
 // bytes per worker. A worker's header: posted at +0, requests held +8, calls
@@ -84,6 +86,9 @@ var fw_efd: [u64; 16];       // and its eventfd + 1
 // with entries out: its asleep word).
 var fw_one: [u8; 8];
 var fw_xone: [u8; 8];
+// the world seam: thin syscall wrappers a simulation world replaces
+world rpc_fw_os { clock: fw_now_us; net: fw_ep, rfr_wake; env: fw_rlimit; }
+
 @total fn rfr_wake(s: u64) -> u64 {
     if s >= FW_MAX || fw_efd[s] == 0 {
         return 0;
@@ -103,7 +108,7 @@ var fw_xone: [u8; 8];
 // waking every 2 ms) for up to rfr_hold_ms, so a client's requests wait at
 // the RPC, then answers every call "txpool is full" (-32003) before its hex
 // is decoded or a sender recovered. Counted in the worker's header.
-@total fn rfr_hold_set(v: u64) -> u64 {
+@nondeterministic("sets the RPC front workers' shared hold word and wakes them through their eventfds: transaction intake backpressure, timing-dependent by design and outside block execution") @total fn rfr_hold_set(v: u64) -> u64 {
     if fw_ring == 0 {
         return 0;
     }
@@ -137,7 +142,7 @@ var fw_xone: [u8; 8];
 
 // The ring, mapped once before the workers fork (node/rpc_workers.tl
 // rfr_start).
-fn fw_map() -> u64 {
+@nondeterministic("creates the xe eventfd and maps the RPC front workers' shared request ring before they fork: RPC serving only, not block results") fn fw_map() -> u64 {
     if FW_XE == 1 && np_xfd == 0 {
         // xe: the eventfd the workers write after publishing records, which
         // the consensus process polls with its network (net/peers.tl np_poll)
@@ -490,7 +495,7 @@ fn fw_sender(t: u64, i: u64) -> u64 {
 // ---- connections -----------------------------------------------------------
 
 // Closes connection c; its pending requests' entries are abandoned.
-fn fw_close(c: u64) -> u64 {
+@nondeterministic("closes an RPC client's socket and abandons its pending requests: client connections are outside consensus") fn fw_close(c: u64) -> u64 {
     let fd1 = fw_cg(c, FC_FD);
     if fd1 == 0 || c >= FW_CN {
         return 0;
@@ -538,7 +543,7 @@ fn fw_close(c: u64) -> u64 {
 
 // A connection fd (accepted, or handed back by the validator) into a slot
 // and this worker's set, once: edge-triggered, TCP_NODELAY.
-fn fw_adopt(fd: u64) -> u64 {
+@nondeterministic("takes an accepted RPC client socket into a front worker's slot and epoll set (setsockopt, close on failure): RPC serving only") fn fw_adopt(fd: u64) -> u64 {
     if fw_fn == 0 || fw_fn > FW_CN {
         syscall6(3, fd, 0, 0, 0, 0, 0);
         return 0;
@@ -575,7 +580,7 @@ fn fw_adopt(fd: u64) -> u64 {
 
 // What the shared set holds: new connections on a listener (fewer when this
 // worker holds more than the others) and connections the validator kept.
-fn fw_take() -> u64 {
+@nondeterministic("accepts RPC client connections from the shared listener set, balanced by the other workers' connection counts: depends on clients and worker timing") fn fw_take() -> u64 {
     let n = fw_ep(wsub(rwp_ep, 1), 0, 0, bufaddr(fw_sev), 16, 0);
     if sk_bad(n) || n > 16 {
         return 0;
@@ -618,7 +623,7 @@ fn fw_take() -> u64 {
 // The unsent answer bytes of c written without waiting (wait 0), or waiting
 // up to 5 s at a time for room (wait 1); a failed connection is closed. 1
 // when all were written.
-fn fw_send(c: u64, wait: u64) -> u64 {
+@nondeterministic("writes a connection's queued RPC answer bytes (send, poll for room, close on failure): output to RPC clients") fn fw_send(c: u64, wait: u64) -> u64 {
     let ob = fw_obuf(c);
     let fd1 = fw_cg(c, FC_FD);
     let oh = fw_cg(c, FC_OH);
@@ -665,7 +670,7 @@ fn fw_send(c: u64, wait: u64) -> u64 {
 // n bytes at src to connection c after its unsent ones: into its answer
 // buffer (sent at the loop's end), else (they do not fit) after the buffer
 // was written, waiting; 1 when the connection failed.
-@span(src, n) fn fw_put(c: u64, src: u64, n: u64) -> u64 {
+@nondeterministic("queues RPC answer bytes for a client, or writes them at once when they do not fit (send, poll): output to RPC clients") @span(src, n) fn fw_put(c: u64, src: u64, n: u64) -> u64 {
     let ob = fw_obuf(c);
     let fd1 = fw_cg(c, FC_FD);
     let oh = fw_cg(c, FC_OH);
@@ -1327,7 +1332,7 @@ fn fw_rgot(c: u64, r: u64) -> u64 {
 }
 
 // Bytes on connection c read (once, or to its end after a hang-up).
-fn fw_read(c: u64) -> u64 {
+@nondeterministic("reads RPC request bytes from a client socket (recvfrom) into its buffer for the parser: input from clients") fn fw_read(c: u64) -> u64 {
     let b = fw_ibuf(c);
     let k = 0;
     while k < 64 && fw_rwant(c) == 1 fuel 64 {
@@ -1513,7 +1518,7 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
 }
 
 // One loop: wait, take what is ready, stage, post, answer, send.
-@run(report) @span(h, 128) fn fw_loop(h: u64) -> u64 {
+@nondeterministic("the RPC front worker's event loop: epoll wait, the monotonic clock for its hold and flush timers, the parent check and the eventfd wake; serves clients, outside block results") @run(report) @span(h, 128) fn fw_loop(h: u64) -> u64 {
     let tmo = 50;
     if fw_cur != fw_cons || fw_held == 1 || fw_hn > 0 || fw_actn > 0 {
         tmo = 2;

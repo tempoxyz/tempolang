@@ -1,6 +1,8 @@
 // Asynchronous state root stubs for follower builds without the full state
 // (store/trie_async.tl needs store/state.tl): an A line is refused (exit 8).
 
+@deterministic;
+
 var ta_on: u64;
 var ta_canary: u64;
 var ta_shipped: u64;

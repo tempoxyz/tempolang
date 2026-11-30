@@ -2,6 +2,8 @@
 // the lines src-tl/node/fetch.sh writes ("B <number> <hash> <ntx>",
 // "T <tx hash>", "R <raw block hex>"), plus numbered output words.
 
+@deterministic;
+
 const IN_CAP = 268435456;
 var inb: [u8; IN_CAP];
 var in_len: u64;

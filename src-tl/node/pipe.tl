@@ -72,6 +72,8 @@
 // function (pp_xbegin, pp_xbuild, pp_post, pp_attach, pp_seal, pp_done),
 // checked by scripts/engine/budget.py: docs/engine/budgets.md.
 
+@deterministic;
+
 const PP_REAL = 0;                 // pp_exec: on a real parent
 const PP_PROV = 1;                 // pp_exec: on the pending block's provisional digest
 const PP_E_SKIP = 1;               // pp_xbuild: a transaction was struck (rewound)

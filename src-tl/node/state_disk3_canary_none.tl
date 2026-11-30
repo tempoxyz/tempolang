@@ -7,6 +7,8 @@
 // must catch into those paths. Linked ahead of the callers, so each call
 // inlines to nothing (docs/ARCHITECTURE.md, "Test-only code").
 
+@deterministic;
+
 // r3's start (d3s_start): the knobs, from the environment d3_env_read left
 fn d3t_env(n: u64) -> u64 {
     return 0;

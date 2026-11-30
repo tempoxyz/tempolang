@@ -72,6 +72,8 @@
 // page (xin_ctl, a version word odd while written), with admission's
 // pooled count at offset 40.
 
+@deterministic;
+
 const XIN_N = 4096;            // ring entries per worker (XR records)
 const XIN_NM = 4095;
 const XIN_AB = 16777216;       // arena bytes per worker

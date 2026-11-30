@@ -15,6 +15,8 @@
 // rebalanceSwap (after the validator-token pull) and distributeFees turn
 // TIP-1060 credit minting off for the rest of the call (pc.tl np_nomint).
 
+@deterministic;
+
 const FE_E_INVALID_TOKEN = 0xc1ab6dc1;
 const FE_E_INVALID_CURRENCY = 0xf5993428;
 const FE_E_IDENTICAL = 0xbd969eb0;

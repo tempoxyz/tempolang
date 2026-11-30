@@ -26,6 +26,8 @@
 // at most VC_STRCAP bytes: calldata bounds them, and 8 MiB of calldata is
 // past the 30M transaction gas cap.
 
+@deterministic;
+
 const VC_E_UNAUTH = 0x82b42900;      // Unauthorized()
 const VC_E_EXISTS = 0x8d09a73e;      // ValidatorAlreadyExists()
 const VC_E_NOT_FOUND = 0x580e542f;   // ValidatorNotFound()

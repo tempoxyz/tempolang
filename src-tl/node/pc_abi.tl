@@ -59,6 +59,8 @@
 // selector, so a typo shows up as a selector no handler knows, and files
 // it under (gid, selector).
 
+@deterministic;
+
 const PA_TIP20 = 1;       // 0x20c0.. tokens: ITIP20 + IRolesAuth
 const PA_FACTORY = 2;     // 0x20fc..
 const PA_TIP403 = 3;      // 0x403c..

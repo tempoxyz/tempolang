@@ -45,6 +45,8 @@
 // setsockopt 54, bind 49, listen 50, accept 43, poll 7, read 0, write 1,
 // close 3, pipe2 293, fork 57, clock_gettime 228. Names vh_.
 
+@deterministic;
+
 var vh_k_fund: [u8; 24] = "tempo_fundAddress";
 var vh_k_dclr: [u8; 24] = "debug_clearTxpool";
 var vh_k_aclr: [u8; 24] = "admin_clearTxpool";
@@ -192,6 +194,8 @@ var vh_mfd: [u64; 2];
 var vh_sa: [u8; 16];
 var vh_one: [u8; 8];
 
+// The benchmark harness's world seam (tl0c/det.tl): the metrics listeners, the counters pipe's write and its read in the metrics process.
+world val_harness_os { net: vh_listen, vh_drain; out: vh_fin; }
 fn vh_listen(a: u64, port: u64) -> u64 {
     let fd = syscall6(41, 2, 1, 0, 0, 0, 0);
     if fd > 4294967295 {
@@ -495,7 +499,7 @@ fn vh_drain() -> u64 {
 
 // The metrics process: answers each connection on the listeners and closes
 // it; exits when the pipe ends. Never returns.
-fn vh_serve() -> u64 {
+@nondeterministic("the forked metrics process's loop: polls the listeners and the counters pipe, accepts and answers Prometheus scrapes; answers depend on clients, never on block results") fn vh_serve() -> u64 {
     syscall6(3, wsub(vh_wfd, 1), 0, 0, 0, 0, 0);
     while 1 == 1 fuel 18446744073709551615 {
         let np = 0;
@@ -566,7 +570,7 @@ fn vh_fork_idle(on: u64) -> u64 {
 
 // Before the mempool process forks (node/val_glue.tl, before spv_start,
 // after the RPC's front workers): the metrics process when X or Y listens.
-fn vh_go() -> u64 {
+@nondeterministic("creates the counters pipe (pipe2) and forks the metrics process: process setup outside block results") fn vh_go() -> u64 {
     if vh_mfd[0] == 0 && vh_mfd[1] == 0 {
         return 0;
     }
@@ -779,7 +783,7 @@ var vh_ret: u64;           // vh_fund's answer when it made one
 
 // The signed mint transaction for vh_to in vh_e: its length, 0 when
 // signing failed.
-fn vh_mint_tx(base_fee: u64) -> u64 {
+@nondeterministic("reads the wall clock for the faucet transaction's valid-before time (now + 25 s): a transaction this node submits to its pool, not a block result") fn vh_mint_tx(base_fee: u64) -> u64 {
     // mint(address,uint256)
     vh_cd[0] = 0x40;
     vh_cd[1] = 0xc1;

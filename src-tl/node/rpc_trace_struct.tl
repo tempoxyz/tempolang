@@ -10,6 +10,8 @@
 // not zero)}]}. A 0x76 batch runs under a root without steps (tempo's
 // handler), so its log is empty and failed is true, as reth answers.
 
+@deterministic;
+
 var rk_failed: [u8; 8] = "failed";
 var rk_returnValue: [u8; 16] = "returnValue";
 var rk_structLogs: [u8; 16] = "structLogs";

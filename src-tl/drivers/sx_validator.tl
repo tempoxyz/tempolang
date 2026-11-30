@@ -1325,6 +1325,8 @@ fn vd_seed_drain(now: u64) -> u64 {
 // once we hold the view's notarization); val_glue adds the rest.
 var vd_tr: u64;
 var vd_trts: [u8; 16];
+// The driver's world seam (tl0c/det.tl): its clock read.
+world sx_validator_os { clock: vd_clock; }
 @total @span(ts, 16) fn vd_clock(ts: u64) -> u64 {
     return syscall6(228, 0, ts, 0, 0, 0, 0);
 }

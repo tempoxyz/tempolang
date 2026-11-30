@@ -48,6 +48,8 @@
 // never published, a run released twice or read after its release does not
 // compile (124, 123).
 
+@deterministic;
+
 const XQ_HALT = 94;
 const XQ_MAX = 1024;              // regions per process tree
 const XQ_HDR = 4096;              // entries start one page in

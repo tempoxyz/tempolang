@@ -5,6 +5,8 @@
 // division is Knuth's algorithm D over 32-bit digits (Hacker's Delight
 // divmnu), shared by DIV, MOD, ADDMOD (257-bit) and MULMOD (512-bit).
 
+@deterministic;
+
 const W_M32 = 4294967295;
 const W_B32 = 4294967296;
 const W_ONES = 18446744073709551615;

@@ -51,6 +51,8 @@
 //
 // Checked.
 
+@deterministic;
+
 const D3E_FE = 128;                // d3_fill_ahead's answer per key: v3t_rd_a's layout (exists @0 | nonce @8 | balance @16 | code hash @48 | cc @80) or a slot's value @0
 const D3E_OV = 1040;               // pending blocks
 const D3E_NONE = 18446744073709551615;

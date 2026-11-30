@@ -62,6 +62,8 @@
 //
 // The layout of every buffer is below; r3_sys.tl holds the syscalls.
 
+@deterministic;
+
 const R3_HALT = 87;
 const R3_WMAX = 16;
 

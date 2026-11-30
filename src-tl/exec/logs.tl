@@ -31,6 +31,8 @@
 // live in an mmap'd heap: per log
 //   jpos, ntop, dlen (3 words), addr (20 bytes), topics (32 * ntop), data.
 
+@deterministic;
+
 const LG_J = 64;              // journal kind (state.tl's J_x stop at 11)
 const LG_MAX = 1048576;       // logs per transaction
 const LG_HEAP = 1073741824;   // record bytes (mmap'd, touched on use)

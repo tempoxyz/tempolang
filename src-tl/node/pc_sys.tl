@@ -14,6 +14,8 @@
 // Packed fields sit lowest-order first: byte offset o of a slot is
 // big-endian index 31 - o.
 
+@deterministic;
+
 // The registry's AuthRole for is_authorized_as. Callers pass the role they
 // mean at every fork: the registry asks every role as Transfer before T2
 // (examples/precompiles/tip403_registry.tl, #674).

@@ -5,6 +5,8 @@
 // on a loaded limb (or a carry) changes no value: it gives the checker the
 // bound.
 
+@deterministic;
+
 const PCM_LIMBS = 4100;     // per operand (16 KiB)
 const PCM_F2 = 2 * PCM_LIMBS + 1;
 const PCM_F4 = 4 * PCM_LIMBS;

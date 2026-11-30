@@ -61,6 +61,8 @@
 // Exits: 74 an r3 call failed (a worker died or halted), 73 a root r3 gave
 // differs from v2's for the same finalized block, 95 the capture is full.
 
+@deterministic;
+
 const D3S_CAP = 16777216;          // captured entries (an abort's or a revert's)
 const D3S_SLOT = 9223372036854775808; // bit 63: a slot entry
 const D3S_RB = 4611686018427387904;   // bit 62: an account to rebuild

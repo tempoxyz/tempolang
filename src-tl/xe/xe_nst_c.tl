@@ -5,6 +5,8 @@
 //
 // Checked.
 
+@deterministic;
+
 // The record of slot k32 of a20, 0 when there is none yet.
 @span(a20, 20, k32, 32) fn xn_find(a20: u64, k32: u64) -> u64 {
     return state_hint_find(a20, k32);

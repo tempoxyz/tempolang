@@ -69,6 +69,8 @@
 // recovered, sender, timing), then a PAX_WREG region per worker for its
 // records. Two staging buffers (blocks, then their slots) and two logs are
 // mappings of their own.
+@deterministic;
+
 const PAX_MAXW = 64;
 const PAX_CAP = 1048576;
 const PAX_HDR0 = 20480;      // the control page, then the transactions-root words (import.tl IMP_PA_TROOT, 2 x IMP_PA_TRB)
@@ -2778,6 +2780,13 @@ fn pax_summary() -> u64 {
 }
 
 // ---- system calls and the node's unchecked code ----
+
+// The OS seam of the parallel importer (tl0c/det.tl): thin syscall wrappers.
+world par_ahead_os {
+    env: pax_read;
+    spawn: pax_affine, pax_affine_pid, pax_clonep, pax_kill;
+    clock: pax_nap;
+}
 
 @trusted("open, read of at most 511 bytes into pax_rd and close of the sysfs path in pax_path: the bytes read, 0 when unreadable") fn pax_read() -> u64 {
     let fd = syscall6(2, bufaddr(pax_path), 0, 0, 0, 0, 0);

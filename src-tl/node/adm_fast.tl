@@ -79,6 +79,8 @@
 // computes all of it itself, so its verdict is the same either way. A
 // worker never answers: every verdict is still pl_admit's.
 
+@deterministic;
+
 const AF_MAXCD = 65536;       // calldata bytes the fast path counts
 const AF_EXPIRY = 300;        // the nonce precompile's MAX_EXPIRY_SECS (T11+)
 const AF_RING_CAP = 3000000;  // its ring capacity (T11+)

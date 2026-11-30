@@ -44,6 +44,8 @@
 // is hash indexed, so admission and a block's classification cost the same
 // with 100,000 entries pooled as with ten. Names pl_.
 
+@deterministic;
+
 const PL_N = 131072;               // a power of two: the store, past both subpools' caps
 const PL_SMALL = 1024;             // raw bytes kept in an entry's own slot
 const PL_NONE = 18446744073709551615;

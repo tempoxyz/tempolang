@@ -22,6 +22,8 @@
 // the inspector's depth-0 frame hook, so its answers list the sender, the
 // calls' destinations and precompiles like any other address.
 
+@deterministic;
+
 var rn_createAccessList: [u8; 24] = "eth_createAccessList";
 var rk_ra_al: [u8; 16] = "accessList";
 var rk_ra_addr: [u8; 8] = "address";

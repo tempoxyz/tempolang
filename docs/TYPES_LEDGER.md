@@ -42,7 +42,7 @@ and corpus_open (corpus.sh).
 | - | domain units (gas, amounts, block number, nonce, time, offset vs length, slot, hash vs root) | in progress | | | | |
 | - | validated tokens and typestate across the tx and block lifecycle, the r3 root pipeline, store open/flush | in progress | | | | |
 | - | enums and exhaustive match for kinds; forks as types | in progress | | | | |
-| - | determinism by default in node/, exec/, store/, xe/ | in progress | | | | |
+| - | determinism by default in node/, exec/, store/, xe/ (every file there carries `@deterministic;` or `@nondeterministic("why");`, the meter enforces it; escapes per function, counted) | a syscall, clock, randomness, environment, process or shared-memory call, address arithmetic or indirect call reaching consensus code other than through a declared world seam (200-205, 209); keyed-table iteration order outside folds (206-208) | none: no fixed corpus bug is of these classes on its line (the nondeterminism fixes were fork and shared-memory races, which the rule sees only at the fork, now seams or escapes; see HILLCLIMB.md "Default on") | 0: annotation-only, the validator (7 configurations), follower, offline builder and 151 programs byte-identical | deterministic 25,372 -> 210,584 function lines (5.8% -> 48.1%); node 0.8% -> 96.6%, exec 0 -> 75.3% (98.4% without drivers/), store 0 -> 64.3% (95.3%), xe 0 -> 85.5% (99.1%); escapes: 51 functions, 4,225 lines with net/p2p_fetch.tl; 0 unmarked files | COMMIT |
 | - | zero @trusted: regions and ownership for shared memory, arenas and mmap results (trusted base; classes below) | in progress | | | 1,106 @trusted functions, 8,878 lines; ratchet a5a99cf2 | a5a99cf2 |
 | - | state-transition specs in the node path (nonce monotonicity, supply conservation) | in progress | | | | |
 | 2 | static instruction budgets (@insns) on the xe leader's per-transaction functions as perf regression gates (proofs to speed, below) | a hot function grown past its budget (a build that adds work to a per-transaction helper does not compile) | none: no corpus bug of the class yet | 0: follower, full, xe, xe over disk3 and disk3 validator ELFs byte-identical with and without (main 1dfb654f) | speed gates 249 -> 276 of 1,261 xe/ functions; ratchet ARCHITECTURE.md "Speed-gate ratchet" | (this change) |
@@ -229,6 +229,68 @@ unless marked est.), for the owning lanes:
   decode and keccaks (est. ~1.7, off the serial thread).
 - Clock reads are raw clock_gettime syscalls (imp_now_us, sk_now_us, r3s_clock: 72 ns against 21 ns through the
   vDSO), ~23-60 per block plus 2 per store miss on disk3.
+
+## Determinism facts for parallel execution
+
+What the determinism rule proves about the execution functions (tl0c/det.tl
+roots in node/, exec/, xe/; reach over direct calls, stopping at seams and
+escapes; scripts/det-facts.py lists it for any program and function).
+"Deterministic in X" means: the function and everything it reaches read no
+clock, randomness, environment, process state or address bits, make no
+indirect call outside a `@trusted` jit kernel, and walk no keyed table in
+layout order, so its results are a function of X alone.
+
+| function | reach | deterministic in | seams it reaches (none feed a result) |
+|---|---|---|---|
+| xe/xe_kern.tl `xe_tx` (one admitted TIP-20 transfer), `xe_tx1`, `xe_batch` | 19, 24, 28 functions | its four `@span` arguments only: the state mapping m (XE_BYTES), the record r (XR_SZ), the result res (XE_RES) and the write set w (XE_WSB); no global is read or written and no seam, escape or call2 is reached | none |
+| node/handler.tl `hd_exec_tx` (a transaction on the generic path) | 2,958 functions | tx, env and the state globals it reads (state.tl's tables, the overlay) | profiling (exec/aot_prof.tl ap_now, ap_sys, ap_env_read), the perf map (crypto/jit_map.tl), memory hints (mm_madv), stdout (flush), the BLS jit kernels (functions of their arguments) |
+| exec/evm.tl `ev_run` | 2,567 functions | the frame and state globals | the same as hd_exec_tx |
+| node/import.tl `imp_execute1` (block import) | 3,527 functions | the block and state, up to its TL_PAR escapes | the above plus import timing (imp_now_us, cr_now), madvise and futex seams; escapes: imp_px_exec, imp_px_start, imp_px_stop, imp_px_drop, imp_px_child_aff, st_par_hash, st_compact_par (the parallel paths: their results are checked by exec_par_commit, not by this rule) |
+
+For the proofs-to-speed lane: two `xe_tx` calls whose r, res and w are
+disjoint and whose cells of m are disjoint (the accounts and tokens their
+records name) cannot affect each other through anything else, so a
+schedule that proves those cells disjoint needs no run-time conflict check
+for determinism; the cells of m an `xe_tx` touches are what w records. The
+generic path (`hd_exec_tx`) is deterministic but its footprint is the
+state globals, so it needs a footprint before it can run in parallel.
+
+### Found while making determinism the default (for the perf lanes)
+
+Read while classifying every seam and escape; none fixed here (this change
+moves no statement):
+
+- Raw clock_gettime syscalls (not the vDSO) on the block path, mostly for
+  stats: store/v2_root.tl v2r_ns around every hash batch and twice back to
+  back in v2r_part_r; store/trie_async.tl ta_write_all and ta_room, two
+  reads per pipe write; store/state_r3.tl around every stream and root
+  wait; node/import.tl imp_px_exec several per transaction even with
+  timings off.
+- A getpid syscall per call to detect a fork: store/uring.tl ur_ready per
+  batch read, store/v2_wal_file.tl per sync request, node/state_full.tl
+  sf_ml_commit and sf_m2on per block. A pid cached at fork or a
+  wipe-on-fork page (as r3 and v3_rt use) removes them.
+- /proc/self/environ is read and parsed separately by about 19 files
+  (exec/aot_prof.tl maps 1 MiB for it and crypto/secp256k1_jit.tl 256 KiB,
+  neither unmapped); one snapshot at start would do.
+- node/rpc_workers.tl rwp_fresh forks a new generation of RPC workers every
+  block (a socketpair each, a reap, three clock reads) on the follower's
+  block path; node/rpc_http.tl rh_serve sets two socket timeouts per
+  request rather than per connection; node/rpc_fw.tl fw_put and fw_send
+  poll up to 5 s for one slow client inside the front worker's loop, which
+  stalls every connection on that worker.
+- node/import.tl imp_px_lanes and imp_px_child_aff spin on a sibling's
+  sender header (load8(h + 52) == 0) with no dead-worker check, so a worker
+  that dies before publishing leaves the others spinning until the
+  committer's timeout; ten inline sched_yield calls there and in fpx.tl and
+  propose.tl could use node/hex.tl's nd_yield seam (most of this change's
+  escapes would then be seams).
+- Poll loops of a 0.2 ms nanosleep and a clock read, up to 1e8 iterations,
+  where a futex wait on the child's word would do: node/propose.tl
+  pr_fx_take and the rcw job word, node/val_glue.tl's same pattern.
+- Hard-coded and inconsistent worker counts: node/fpx.tl loops bounded by
+  64 while PX_MAXW is 16; store/v2_root.tl V2R_DEF = 8, store/state.tl
+  ST_PAR_MAX = 64, store/trie_async.tl PV_MAXW = 64.
 
 ## Target corpus
 

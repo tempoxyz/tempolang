@@ -57,6 +57,8 @@
 // corruption: v2_bad is set and, with v2_failstop (the default), the
 // process exits 94 rather than read a wrong state.
 
+@deterministic;
+
 const V2_HALT = 93;
 const V2_CORRUPT = 94;
 const V2_FMT = 2;

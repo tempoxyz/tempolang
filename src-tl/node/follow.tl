@@ -7,6 +7,8 @@
 // so fol_line() reads only until the next complete line is buffered and
 // compacts consumed input so a run of any length fits in inb.
 
+@deterministic;
+
 var fol_eof: u64;
 var fol_scan: u64;   // inb[ip..fol_scan] holds no newline
 var fol_ts: [u8; 16]; // struct timespec
@@ -18,6 +20,8 @@ var fol_ncap: u64;   // lines dropped that way (cap_full CAP_INPUT)
     return 0;
 }
 
+// The follower's world seam (tl0c/det.tl): its clock read.
+world follow_os { clock: fol_now_us; }
 // Wall clock in microseconds (clock_gettime(CLOCK_REALTIME), syscall 228).
 @total fn fol_now_us() -> u64 {
     syscall6(228, 0, bufaddr(fol_ts), 0, 0, 0, 0);

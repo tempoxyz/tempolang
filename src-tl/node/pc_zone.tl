@@ -11,6 +11,8 @@
 // Calldata is read through the input's span (inp, n): offsets into it, and
 // sub-spans by mem_sl, which halts where a raw read would have run past it.
 
+@deterministic;
+
 // The calls tlg_zone_factory_abi (pc_lg_zone_factory.tl, generated from
 // examples/precompiles/zone_factory.tl) leaves here, after it charged the
 // input and checked the selector's arguments: createZone and zones().

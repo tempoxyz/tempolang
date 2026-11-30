@@ -11,6 +11,8 @@
 // (state_begin_block's parent root is 0 or 32 bytes, which a span cannot
 // state: none).
 
+@deterministic;
+
 fn state_begin_block(number: u64, parent_root32: u64) -> u64 { return bk_state_begin_block(number, parent_root32); }
 fn state_commit() -> u64 { return bk_state_commit(); }
 fn state_abort() -> u64 { return bk_state_abort(); }

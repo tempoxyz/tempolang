@@ -29,6 +29,8 @@
 // (staging it into a ring entry, or answering it from the validator's
 // result). Names rfr_.
 
+@deterministic;
+
 const RWP_MAX = 64;
 const RWP_ONESHOT = 1073741825;  // EPOLLIN | EPOLLONESHOT
 const RWP_HOLD = 1;              // ms a worker waits on a kept connection
@@ -204,6 +206,9 @@ var rfr_shed: u64;           // 1: the request's calls are refused (node/rpc_fw.
     return 0;
 }
 
+// the world seam: thin syscall wrappers a simulation world replaces
+world rpc_workers_os { net: rwp_recvnum, rwp_ready, rwp_ctl; }
+
 // A worker's hand-off (rwp_handoff, node/rpc_fw.tl fw_hand): its fd's
 // number (the file table is shared) and its byte count, 16 bytes; the fd
 // + 1 (0: none), the count in rwp_len.
@@ -224,7 +229,7 @@ var rfr_shed: u64;           // 1: the request's calls are refused (node/rpc_fw.
 }
 
 // The follower: a handed-off request on a worker's socket, served here.
-fn rwp_recv(s: u64) -> u64 {
+@nondeterministic("reads a request a read worker handed to the follower over their socket and serves it on the client's fd: RPC serving") fn rwp_recv(s: u64) -> u64 {
     if s >= RWP_MAX || rwp_sock[s] == 0 {
         return 0;
     }
@@ -306,7 +311,7 @@ fn rwp_poll_done(p: u64) -> u64 {
 
 // The follower: workers that exited, their sockets closed (a hand-off
 // they sent before exiting is served first).
-fn rwp_reap() -> u64 {
+@nondeterministic("reaps exited RPC workers (wait4), serves their last hand-offs and closes their sockets: worker lifecycle, outside block results") fn rwp_reap() -> u64 {
     let s = 0;
     while s < RWP_MAX fuel RWP_MAX {
         if rwp_pid[s] != 0 {
@@ -373,7 +378,7 @@ const RWP_LIVE = 8192;      // rwp_live's mapping (rwp_fresh)
 // In a worker: requests on connection c (armed 1: a kept connection the
 // set already holds) while it is held; a kept one then goes back to the
 // set for any worker.
-fn rwp_one(c: u64, armed: u64) -> u64 {
+@nondeterministic("serves an RPC client connection in a read worker, polling for its next request while held, then re-arms or closes it: depends on clients") fn rwp_one(c: u64, armed: u64) -> u64 {
     let r = rh_serve_all(c);
     let t = 0;
     while r == 4 && rwp_hold == 1 && t < RWP_SPIN && rwp_old() == 0 && rwp_idle() == 1 fuel RWP_SPIN {
@@ -411,7 +416,7 @@ fn rwp_one(c: u64, armed: u64) -> u64 {
 // idle connection while every other client waits.
 // armed: its death signal (imp_pdeath: it dies with the follower, at once
 // when the follower died before the prctl), made after the clone (#518)
-fn rwp_child(armed: PdArmed) -> u64 {
+@nondeterministic("an RPC read worker's loop: epoll wait on the shared listener set, accept, the parent check: serves clients") fn rwp_child(armed: PdArmed) -> u64 {
     n_out = 0;
     rwp_role = 1;
     let lfd = wsub(rh_lfd, 1);
@@ -460,7 +465,7 @@ var rwp_gens: u64;
 var rwp_warm_ns: u64;
 var rwp_fork_ns: u64;
 var rwp_fork_max: u64;
-fn rwp_fresh() -> u64 {
+@nondeterministic("forks a fresh generation of RPC workers (socketpair, epoll, eventfd, clone, sched_getaffinity for the core count) and times it with the clock for metrics: RPC serving, outside block results") fn rwp_fresh() -> u64 {
     if rwp_n == 0 || rh_lfd == 0 || (rwp_front == 0 && rwp_gen == wadd(rpc_n_blocks, 1)) || (rwp_front == 1 && rwp_gen != 0) {
         return 0;
     }

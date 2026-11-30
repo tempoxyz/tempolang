@@ -21,6 +21,8 @@
 // are read in place through witness.tl's wt_mem; the account and slot
 // leaves are written with rlp.tl's span writers.
 
+@deterministic;
+
 const SV_MAXA = 1048576;
 const SV_MAXS = 4194304;
 const SV_MAXJ = 4194304;

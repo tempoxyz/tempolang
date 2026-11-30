@@ -85,6 +85,8 @@
 // and bloom), then xsl_block(n, out). xsl_val and xsl_root are the ordered
 // trie alone over (address, length) values.
 
+@deterministic;
+
 const XSL_HALT = 94;
 const XSL_MAXN = 131072;          // entries a trie, at most (2^17)
 const XSL_MAXND = 393216;         // nodes: n leaves, at most n - 1 branches and n - 1 extensions

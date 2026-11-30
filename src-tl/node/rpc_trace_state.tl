@@ -40,6 +40,8 @@
 // state build alike, without touching the backend. A read the records lack
 // sets trs_miss (the replay is unavailable) and answers IF_UNAVAILABLE.
 
+@deterministic;
+
 const TC_RATIO = 4;             // capture ring bytes at most, per block ring byte
 const TC_MAX = 4294967296;      // and at most this many bytes
 const TC_STAGE = 33554432;      // one block's records while it imports (and a replay's)

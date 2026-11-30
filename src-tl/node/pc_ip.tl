@@ -19,6 +19,8 @@
 // U+FFFD). Inputs are at most VC_STRCAP (8 MiB) bytes, inside every loop's
 // fuel.
 
+@deterministic;
+
 const IP_FAIL = 0xffffffffffffffff;
 
 var ip_inited: u64;

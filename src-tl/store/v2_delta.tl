@@ -38,6 +38,8 @@
 // pending block | 48 oldest live id | 56 next id | 1024 + 16 i: reader slot
 // i's layer pin (id + 1) | its pid | 8192 + 8 l: layer l's id.
 
+@deterministic;
+
 const V2L_LCAP = 4096;            // layers
 const V2L_TE = 128;
 const V2L_TB = 524288;            // V2L_LCAP * V2L_TE
@@ -120,6 +122,9 @@ var v2l_rscan: u64;               // 1: a reader that keeps no union (v2l_rd_sca
 }
 
 // --- the shared regions ----------------------------------------------------------
+
+// The layer index's shared regions, process ids and page release.
+world v2_delta_os { spawn: v2l_shm, v2l_getpid, v2l_alive; disk: v2l_punch_raw; }
 
 // The index's regions ask for huge pages, as v3t_shm's do: fork(2) copies no
 // page tables of shared memory, so every forked reader (the mempool process,

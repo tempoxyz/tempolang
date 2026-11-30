@@ -32,6 +32,8 @@
 // offsets of a real file, forced fallback, end-of-file short reads, and
 // injected EAGAIN, EINTR and short completions: ur_fault_pct).
 
+@deterministic;
+
 const UR_N = 256;
 const UR_MASK = 255;
 const UR_CQ_N = 512;
@@ -119,6 +121,11 @@ var ur_n_pread: u64;
 var ur_n_eof: u64;
 var ur_n_stale: u64;
 var ur_n_faults: u64;
+
+// io_uring disk reads: the setup, enter and ring mappings, pread and close
+// are the syscalls with argument handling only; ur_env_read reads
+// /proc/self/environ; ur_ready compares getpid with the ring's owner.
+world uring_os { disk: ur_sys_setup, ur_sys_enter, ur_map_ring, ur_map_sqes, ur_sys_pread, ur_close; env: ur_env_read; spawn: ur_ready; }
 
 // ---- raw syscalls and the shared ring words ----
 
@@ -353,7 +360,7 @@ fn ur_try_setup(fl: u64) -> u64 {
 }
 
 // 1 when the ring is up in this process (set up on the first call).
-fn ur_on() -> u64 {
+@nondeterministic("sets up this process's io_uring (getpid, close inline) after reading the environment and the kernel's ring layout; it only picks how pages are read, the bytes read are the same with pread") fn ur_on() -> u64 {
     let pid = syscall6(39, 0, 0, 0, 0, 0, 0);
     if ur_state != 0 && ur_pid == pid {
         return ur_state & 1;

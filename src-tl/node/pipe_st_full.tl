@@ -15,6 +15,8 @@
 // Two cells (num % 2): the pipeline defers a block only after it attached
 // or dropped the one before.
 
+@deterministic;
+
 var ppf_ready: u64;
 var ppf_root: [u8; 64];
 var ppf_num: [u64; 2];             // number + 1 of the root each cell keeps, 0 none

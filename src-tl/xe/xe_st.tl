@@ -55,6 +55,8 @@
 // entry of that owner in the block: the owner's own entries go first in a
 // block's range.
 
+@deterministic;
+
 const XS_HALT = 93;
 
 const XS_KE = 128;
@@ -135,6 +137,11 @@ var xs_m_own: [u8; 40] = "\nxe_st: owner call outside the owner: ";
 // The shared regions are xe_mem's (src-tl/xe/xe_mem.tl): xs_plan plans
 // them, xm_open maps and prefaults them before any fork, xs_open takes
 // them. A process forked later attaches (xm_attach) before its hot loop.
+
+// The OS seam of the state interface (tl0c/det.tl): thin syscall wrappers.
+world xe_st_os {
+    spawn: xs_pmap, xs_wof, xs_getpid;
+}
 
 // n private bytes (the owner's own queues), faulted in now.
 @trusted("mmap(2) MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE of n bytes; halts when it fails, so the result maps n zeroed bytes") @span(return, n) fn xs_pmap(n: u64) -> u64 {

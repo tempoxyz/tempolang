@@ -2,6 +2,8 @@
 // state: every prefix of every trie is empty. For benchmarks that build
 // their tries through the engine from nothing.
 
+@deterministic;
+
 @span(owner, 32, key, 32, out, 288) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> u64 {
     return 0;
 }

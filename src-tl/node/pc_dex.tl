@@ -28,6 +28,8 @@
 // Amounts are 256-bit words (word.tl w_*, little-endian limbs); order IDs are
 // u64 (an ID or link above 2^64 answers NP_UNS).
 
+@deterministic;
+
 const DX_BOOKS = 0;
 const DX_ORDERS = 1;
 const DX_BAL = 2;
