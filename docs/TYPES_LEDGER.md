@@ -42,12 +42,16 @@ and corpus_open (corpus.sh).
 
 CI: the light gate (.github/workflows/light-gate.yml, non-blocking) runs
 `meter.sh --check`, `scorecard.sh --check` and `lint-tree.sh` in one job
-and bugrev in six shards on every push to main and every pull request. Its
-first main run (cf8f0d41, ubuntu-latest): checks 4m53s, bugrev 1/6 2m00s,
-2/6 2m57s, 3/6 6m37s, 4/6 3m07s, 5/6 2m16s, 6/6 18m47s. The long shard is
-the one holding bugrev/d3h_owner_wipe, which runs the whole disk3 state
-suite (`tests/node/state_disk3/run.sh 1 300`); more shards do not shorten
-it. That run's meter failed on main itself (halts_input 4615 > 4614).
+and bugrev in six shards on every push to main and every pull request; a
+newer push to the same branch cancels the run before it. The shards split
+the cases by measured time (tests/bugrev/weights.txt; each case's
+"time bugrev/NAME Ns" line, with free disk, memory and processes before
+and after it), keep the big state suites one per shard, and run a solo
+case (bugrev/d3_vpx_churn: five disk3 validators) alone after the
+shard's four lanes. Main at fc1e2ff0 (ubuntu-latest): checks 5m02s,
+bugrev 1/6 4m23s, 2/6 4m08s, 3/6 3m22s, 4/6 4m51s, 5/6 3m44s, 6/6 2m42s
+(the first main run, cf8f0d41, took 18m47s in its longest shard).
+bugrev/d3_vpx_churn took 37s alone and bugrev/d3h_owner_wipe 28s.
 
 ## Ledger
 
