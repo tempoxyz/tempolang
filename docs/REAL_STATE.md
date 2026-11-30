@@ -2971,6 +2971,22 @@ The load A/B again, now that intake is no longer the cap (admission prefetch off
 - Per-stage us/tx on the pipelined serial thread (scripts/engine/budget.py, full blocks after block 20; 150k / 50k): execute 16.83 / 13.54, select 4.50 / 3.44 (lane merge 3.74 / 2.77), finalize 2.75 / 2.25 (commit 1.88 / 1.54), attach 1.19 / 0.80 (all of it the keep into the stager: r3's wait is 0), broadcast 0.80 / 0.78, done 0.41, post 0.17, seal 0.13, glue 0.19. Total of stages 26.96 / 21.55. Every stage is within its ratchet.
 - What the pipeline saves on this config is small: r3's root wait (0 here; 5.6% of the plain thread in docs/engine/disk3_profile.md) and the seal (0.13). It pays the keep at attach (1.2 us/tx) and executes on a provisionally sealed overlay. The serial step is execution plus selection plus finalize, which no pipeline overlap removes on one thread. So pipelined disk3 stays off by default: pack.sh unchanged.
 
+
+## Pipelined disk3 at 150k offered, and the deferred root with peers (TL_PIPE_NET): both lose (2026-11-30)
+
+docs/engine/disk3.md section 10.1 has the method and the full tables. An m4-metal-large bench box (EPYC 9254,
+FRA, server sv_ogXka9rlX0JdB, 48 busy loops 3,572 MHz), main 807f595c, bloat10gf, 150k offered with
+TXGEN_PIPES=4 LOAD_ACCOUNTS=1250 --max-pending 0 (the disk3 M2c high-offered method), rotated, N=3:
+
+- **disk3 pipelined (TL_PIPE=1) -12.2% cold, -13.5% warm, no overlap**: 46,972 -> 41,234 cold
+  (worst d3 46,560 > best d3pp 41,658), 48,351 -> 41,807 warm. Root on the leader's path 20.6 -> 14.6 ms a
+  block, of it the attach's wait 17.1 ms (the stager keep); interval 309 -> 316 ms mean; txgen offered
+  ~51k -> ~43k.
+- **AWS, 4 validators, TL_PIPE_NET=1 (wip/w3-pipe-net) against TL_PIPE=1, both orders: -13.1% and -12.0%**
+  (32,576 -> 28,320 and 32,190 -> 28,314 tx/s; runs 46436808394, 46436835811). N's root wait falls to
+  ~3 ms and the proposer's roots halve (11.6-12.0 -> 6.0 ms), but the vote waits for the next block's
+  whole build (~280 ms p50), so pa_ms rises 384-409 -> 442-471 ms. Not landed.
+
 ## Method
 
 - Host: dev-georgios (32 cores, 62 GB RAM, NVMe md RAID). It is shared: other

@@ -1934,6 +1934,30 @@ var imp_ins_r0: u64;
 
 // The build's roots (imp_px_exec): their start's clock (us), and their time
 // (us) with imp_b_root_ins their instructions.
+// TL_TXINS=1 (a measurement knob, with the builder's instruction counter):
+// one "TI <tx> <result> <success> <gas used> <instructions>" line a
+// sequentially executed tx, its exec_tx alone.
+var imp_ti: u64;            // 0 unread, 1 off, 2 on
+var imp_ti_k: [u8; 16] = "TL_TXINS=";
+@total fn imp_ti_t0() -> u64 {
+    if imp_ti == 0 {
+        imp_ti = 1 + (imp_env(bufaddr(imp_ti_k), 9, 0) == 1);
+    }
+    if imp_ti != 2 {
+        return 0;
+    }
+    return imp_ins_now();
+}
+
+@total fn imp_ti_line(k: u64, s: u64, t0: u64) -> u64 {
+    if imp_ti != 2 {
+        return 0;
+    }
+    let d = wsub(imp_ins_now(), t0);
+    put(84); put(73); put(32); put_num(k); put(32); put_num(s); put(32); put_num(if_success); put(32); put_num(if_gas_used); put(32); put_num(d); put(10);
+    return 0;
+}
+
 @total fn imp_root_t0() -> u64 {
     imp_ins_r0 = imp_ins_now();
     return imp_now_us();
@@ -6549,7 +6573,9 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
             } else {
                 s = xe_run_tx(k, t, env);         // src-tl/xe: XE_PASS unless the xe kernel ran it
                 if s == XE_PASS {
+                    let ti0 = imp_ti_t0();
                     s = exec_tx(t, imp_sender_at(k), env);
+                    imp_ti_line(k, s, ti0);
                     xe_after(k, s);
                 }
             }

@@ -860,6 +860,92 @@ streamed (section 4), so deferring its root costs one close:
   canaries TL_D3P_CANARY=1, the keep staged with the open block shown, and 2, a root off by a bit) and
   tests/node/pipe_devnet with VAL_STATE=disk3 VAL_ENV="TL_PIPE=1 TL_D3_R3=1".
 
+### 10.1 One deferred-root path (TL_PIPE against TL_XE_DEFER), and more than one validator
+
+Two deferred roots were built, both off by default: this section's TL_PIPE (node/pipe.tl over the
+pp_st_* interface, on main) and xe's TL_XE_DEFER (src-tl/xe/xe_dfr.tl over node/pipe_st_r3.tl, on the
+branch wip/xe-defer, not landed).
+
+| | TL_PIPE (node/pipe.tl) | TL_XE_DEFER (xe_dfr.tl) |
+|---|---|---|
+| What is deferred | block N's state root: posted where build mode roots it (pp_st_defer), taken at the next call (pp_st_attach) | the same, through sr3_post / sr3_take (pipe_st_r3.tl's pp_st_*) |
+| Where the wait goes | under N + 1's selection and execution on N's provisional post-state; what is left is pp_attach's wait (PP wait_us) | the same; what is left is the XP line's dfr_wait_us |
+| Stores | disk3 over r3 (d3p_, above), full's test fake | the in-memory state with r3 only; over disk3 it stays sequential (xn_dfr_ok 0) |
+| Provisional digest | d' (zero state root); the candidate slot and overlay renamed to d at the real seal (pp_st_rename) | the same, plus xe's kept receipts, finalization keep and x3 cache tag |
+| BLOCKHASH / EIP-2935 | N's ring cell empty while N + 1 runs on d'; a read of N's hash (tp_bh_guard) executes N + 1 again on d; N + 1's history slot rewritten d' -> d | the same (xdf_again, the xn slot rewrite) |
+| Parent hash | N + 1's parent check skipped on d' (imp_b_preal holds the real parent) | the same (imp_b_xdr bit 2) |
+| Drops, reorgs | a pending block on another parent, or one that no longer fits the call's extra data, is dropped (pp_st_drop, overlay, candidate) and the call builds at once | the same; the dropped block's refs go back to xe's queue |
+| Restarts | provisional blocks are never sent, journaled or finalized: a kill loses the pending block only, and the pipeline defers again after a restart (tests/node/pipe) | the same |
+| How peers verify | unchanged: every block sent is sealed with its real root and is the sequential path's byte for byte | unchanged |
+| More than one validator | none on main: with vd_n > 1 every view goes to vt_node_propose (TL_PIPE_NET below was built and measured, not landed) | none: lone validator only; its glue sends vd_n > 1 to vt_node_propose, which since dc2b0850 (TL_XE_MULTI on) is no longer xe's multi-validator path |
+| Typestate, refinement | BlockPipe tokens (docs/TYPESTATE.md), @refines on the deferred steps, @budget per stage | none |
+| Tests | tests/node/pipe (byte-identical chains, BH=1/2, decoys, refusals, restarts), state_disk3's PIPE_ONLY runs, pipe_devnet, tlnet pipe_spec | tests/node/xe_dfr (offline builder, byte-identical chains) |
+
+**The pick: TL_PIPE.** It is the one on main, the one that runs over disk3 (the engine's cold tier), and
+the one with typestate, refinement and devnet tests. xe_dfr.tl is a second copy of pp_propose's sequence
+written against xe's builder; its store half (node/pipe_st_r3.tl) is already the pp_st_* interface, so xe
+should reach the deferred root by sending its seal through node/pipe.tl's steps over that interface, not
+by landing its own copy.
+
+Since dc2b0850 a STATE_FILES=xe validator of several proposes through xe's pipeline (TL_XE_MULTI, on by
+default) and verifies peer blocks through the x3 kernel (TL_XE_VERIFY=1). That path seals every block with
+its real root inline (no sr3_post on main), and wip/xe-defer, written before it, hands any vd_n > 1 view
+to vt_node_propose, so it needs a rebase that keeps the deferral off there. With peers xe meets the same
+limit as TL_PIPE_NET below: the leader sends only blocks sealed with their real root, so the overlap left
+is in the next leader's verification, and on one thread it costs the vote.
+
+**Measured, lone validator at 150k offered** (2026-11-30): an m4-metal-large bench box (EPYC 9254, FRA,
+server sv_ogXka9rlX0JdB, governor performance, 48 busy loops 3,572 MHz), main 807f595c (TL_PIPE unchanged
+since ced475a6), bloat10gf, CPUS=0-7 MEM_CAP=24G COLD=1, TXGEN_CPUS=8-23 TXGEN_PIPES=4 LOAD_ACCOUNTS=1250
+--max-pending 0, scripts/storage/run.sh load, rotated, N=3: STATE_FILES=disk3 (d3) against the same tree
+with PIPE_PROPOSE=1 (d3pp, TL_PIPE=1).
+
+| 150k offered, N=3 | d3 | d3pp (TL_PIPE=1) |
+|---|---|---|
+| Included tx/s, cold | 46,560, 46,729, 47,628 (46,972) | 40,738, 41,658, 41,307 (41,234): **-12.2%** |
+| Included tx/s, warm | 48,794, 47,610, 48,650 (48,351) | 41,365, 42,283, 41,774 (41,807): **-13.5%** |
+| txgen offered (RPC answered), cold | 50.6-51.1k | 42.9-43.5k |
+| Block interval (P lines, mean) / p50 | 308-310 / 278-280 ms | 315-318 / 316-321 ms |
+| Cadence wait (pace_ms, mean) | 248-260 ms | 238-251 ms |
+| Root on the leader's path, per block | root_us 20.1-21.0 ms | root_us 14.5-14.6 ms, of it the attach's wait (PP wait_us) 17.1-17.2 ms |
+| Node CPU, both phases | 828-833 s | 776-781 s |
+
+The pipeline takes ~6 ms a block off the root (20.6 -> 14.6 ms), but the attach still waits ~17 ms, most
+of it the keep into the stager (d3s_keep, above), and the node answers fewer sends (offered 43k against
+51k), so it includes 12-13% less: the same direction as 3676ce55's -4% at 150k, larger now that plain
+disk3 runs ~47k. TL_PIPE stays off by default.
+
+**More than one validator (TL_PIPE_NET, branch wip/w3-pipe-net, not landed).** Votes are on the digest, so
+a leader still sends only blocks sealed with their real root; the overlap left is the next block's
+execution with this block's root, on the validator that builds the next view's block. TL_PIPE_NET=1 did
+that: such a validator verified a peer's block N with its state root posted, not compared (node/import.tl
+imp_v_post), sealed N under its own digest, selected and executed N + 1 on it (pp_exec PP_REAL: N's hash
+is known, so no BLOCKHASH re-execution and no history slot to rewrite), then took N's root, compared it with
+the header and only then gave its verdict, so its vote; the next view's proposal on N took N + 1's root
+and sealed it with that view's context. tests/node/tlnet/pipe_spec.sh NET=1 passed on full and disk3
+(finalized, digests agree, every transfer, every proposal verified, blocks built in verifications and
+proposed, no root unequal), and a canary build (every compared root unequal) refused every such block
+(PN ok=0, X code 27).
+
+On AWS (4 validators, us-east-1, bloat 10 GiB, tip20 at 50k with --max-pending 0, both orders; arms:
+fd4ce594 = pipelined bundles with TL_PIPE=1, f4344bbf = the same with TL_PIPE_NET=1; runs 46436808394 A
+first, 46436835811 B first; scripts/netbench/breakdown.py):
+
+| | A (TL_PIPE=1) | B (TL_PIPE_NET=1) |
+|---|---|---|
+| Included tx/s, A first / B first | 32,576 / 32,190 | 28,320 / 28,314 (**-13.1% / -12.0%**) |
+| Interval p50 / mean (ms) | 376 / 400, 398 / 417 | 516 / 475, 426 / 444 |
+| Parent arrival to the next build (pa_ms, mean) | 384, 409 | 471, 442 |
+| Proposer's roots (P line, mean) | 11.6, 12.0 ms | 6.0, 6.0 ms |
+| Verifications with N + 1 built ahead (per validator) | - | 48-59, ~2/3 of them proposed, 0 unequal |
+| In those: N + 1's selection and execution before the vote (p50) / N's root wait after it (p50) | - | 244-287 ms / 2.5-3.3 ms |
+
+It removes what it was built to remove (N's root wait falls to ~3 ms, the proposer's roots halve), and
+loses 12-13%: the vote for N waits for N + 1's whole build (~280 ms at the build deadline) to save ~12 ms
+of root, and the consensus thread is busy that long. On disk3 the build runs on the validator's thread
+(the one-writer table), so the next block cannot run beside the compare and the vote; the overlap needs
+the build off that thread (section 12's forked build child) or the root off it, not a reordering on it.
+
 ## 11. The stager (TL_D3_STX=1 with TL_D3_R3=1, W1 d3v2)
 
 **On by default in v2 bundles** (scripts/harness/tempo sets TL_D3_STX=1 when unset; the binary's default

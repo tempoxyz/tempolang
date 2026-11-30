@@ -23,7 +23,10 @@
 //            ring, xsn_ask) and again for each sender whose transaction the
 //            leader finalized, before it gives the ref back. A cell never
 //            filled, torn or older than XSN_BAGE heads is not known:
-//            xe_adm_bal says so in xsn_unk and the caller waits
+//            xe_adm_bal says so in xsn_unk and the caller waits. A sender
+//            with no index yet (admission indexes it only once it pays)
+//            has a cell by address instead (XSN_NB buckets of XSN_NW,
+//            asked for with XsnRk.New), the same until it has an index
 //   mempool  the hashes of the transactions today's path took into the
 //            mempool (the leader's xin_mfeed, kept XSN_MPT seconds): one
 //            admission meets is sent today's path again, as the in-process
@@ -109,7 +112,19 @@ var xsn_miss: u64;
 // own process: the seen table's (finalized transactions it admitted).
 @span(slot, 32) fn xe_adm_seen(slot: u64) -> u64 {
     if xsn_ap == 1 {
-        return xsn_kv_get(XSN_T_SEEN, slot);
+        // the cache holds no cell for the key, but its bucket overwrote a
+        // cell whose valid_before is at or past this record's (xad_vb, the
+        // record's own: a repeat's seen value is its valid_before), so the
+        // record may repeat an included transaction whose cell is gone: not
+        // known (xsn_sunk 1; xe_in.tl xin_dup sends it today's path, whose
+        // pl_admit reads the committed seen value)
+        let v = xsn_kv_get(XSN_T_SEEN, slot);
+        xsn_sunk = 0;
+        if xsn_kv_wm != 0 && xad_vb <= xsn_kv_wm {
+            xsn_sunk = 1;
+            return 18446744073709551615;
+        }
+        return v;
     }
     if xsn_ready == 0 {
         return 18446744073709551615;
@@ -226,13 +241,16 @@ var xsn_miss: u64;
 // its slots and why (XsnPw).
 var xsn_pn: u64;
 var xsn_pwhy: XsnPw;
-var xsn_prate: u64;            // the rate it was sized for (tx/s)
+var xsn_prate: u64;            // the rate it was sized for (tx/s; 0: TL_XE_POOL_RATE not set)
 var xsn_prv: u64;              // the target rate xe_adm_size used (for xe_in.tl's log line)
 var xsn_pmem: u64;             // memory.max (bytes; 0: unlimited or unreadable)
 var xsn_k_pool: [u8; 16] = "TL_XE_POOL=";
 var xsn_k_prate: [u8; 24] = "TL_XE_POOL_RATE=";
-var xsn_cgp: [u8; 32] = "/sys/fs/cgroup/memory.max";
+var xsn_cgp: [u8; 32] = "/sys/fs/cgroup/memory.max";   // the cgroup root's (also the mount's prefix, 14 bytes, and suffix)
 var xsn_cgb: [u8; 64];
+var xsn_cgs: [u8; 24] = "/proc/self/cgroup";
+var xsn_cgl: [u8; 4096];       // /proc/self/cgroup's lines
+var xsn_cgq: [u8; 512];        // this process's cgroup's memory.max path, NUL-ended
 var xsn_m_pool: [u8; 32] = "node: xe pool slots=";
 var xsn_m_by: [u8; 8] = " by=";
 var xsn_m_w0: [u8; 8] = "floor";
@@ -243,23 +261,22 @@ var xsn_m_rate: [u8; 16] = " rate=";
 var xsn_m_mem: [u8; 24] = " memory_max=";
 var xsn_m_mb: [u8; 16] = " slab_mb=";
 const XSN_PSECS = 2;           // seconds of the target rate the pool holds
-const XSN_PRATE = 200000;      // the target rate (tx/s) without TL_XE_POOL_RATE
 const XSN_PMEMDIV = 50;        // the pool spends at most 1/50 (2%) of memory.max
 const XSN_POMIN = 65536;       // TL_XE_POOL at least (room for the leader's general slots and a worker's ring)
 enum XsnPw {
-    Floor, // the floor (XAD_PMIN), also when memory.max is unlimited or unreadable
-    Rate, // XSN_PSECS of the target rate
+    Floor, // the floor (XAD_PMIN): the default without TL_XE_POOL_RATE, also when memory.max is unlimited or unreadable
+    Rate, // XSN_PSECS of TL_XE_POOL_RATE
     Mem, // capped by memory.max
     Env, // TL_XE_POOL
 }
 
-// This cgroup's memory.max in bytes (cgroup v2), 0 when unlimited ("max")
-// or unreadable.
-fn xsn_memmax() -> u64 {
+// The memory.max file at path p (NUL-ended) in bytes, 0 when unlimited
+// ("max"), 2^64 - 1 when it is unreadable.
+fn xsn_mm_read(p: u64) -> u64 {
     let b = bufaddr(xsn_cgb);
-    let n = sys_read_file(bufaddr(xsn_cgp), b, 64);
+    let n = sys_read_file(p, b, 64);
     if n == 18446744073709551615 || n == 0 || n > 63 {
-        return 0;
+        return 18446744073709551615;
     }
     let v = 0;
     let i = 0;
@@ -274,24 +291,95 @@ fn xsn_memmax() -> u64 {
         v = v * 10 + (c - '0');
         i = i + 1;
     }
-    if i == 0 {
+    return v;
+}
+
+// This process's cgroup's memory.max path into xsn_cgq: /sys/fs/cgroup,
+// the path of /proc/self/cgroup's cgroup v2 line ("0::<path>"), then
+// /memory.max. 1, or 0 when there is none to read (no such line, the root
+// cgroup "/", or a path that does not fit).
+fn xsn_cgpath() -> u64 {
+    let n = sys_read_file(bufaddr(xsn_cgs), bufaddr(xsn_cgl), 4095);
+    if n == 18446744073709551615 || n == 0 || n > 4095 {
+        return 0;
+    }
+    // the v2 line: "0::" at a line's start
+    let s = 0;
+    let i = 0;
+    while i + 3 < n && i < 4092 fuel 4096 {
+        if (i == 0 || xsn_cgl[i - 1] == 10) && xsn_cgl[i] == '0' && xsn_cgl[i + 1] == ':' && xsn_cgl[i + 2] == ':' {
+            s = i + 3;
+            break;
+        }
+        i = i + 1;
+    }
+    let b = s;                 // the path's first byte
+    if b == 0 || b >= n || b > 4094 || xsn_cgl[b] != '/' {
+        return 0;
+    }
+    let q = b;
+    while q < n && q < 4095 && xsn_cgl[q] != 10 fuel 4096 {
+        q = q + 1;
+    }
+    let m = wsub(q, b);        // the path's bytes
+    // the root cgroup's is the root file; the path's room: 14 + it + 11 + NUL
+    if m < 2 || m > 480 {
+        return 0;
+    }
+    let k = 0;
+    while k < 14 fuel 14 {
+        xsn_cgq[k] = xsn_cgp[k];
+        k = k + 1;
+    }
+    let j = 0;
+    while j < m && j < 480 && b + j < 4095 fuel 4096 {
+        xsn_cgq[(14 + j) & 511] = xsn_cgl[(b + j) & 4095];
+        j = j + 1;
+    }
+    k = 14 + j;
+    let t = 14;
+    while t < 25 && k < 510 fuel 11 {
+        xsn_cgq[k & 511] = xsn_cgp[t & 31];
+        k = k + 1;
+        t = t + 1;
+    }
+    xsn_cgq[k & 511] = 0;
+    return 1;
+}
+
+// This process's cgroup's memory.max in bytes (cgroup v2): its own
+// cgroup's file, which /proc/self/cgroup names; when that is unlimited
+// ("max") or unreadable, the cgroup root's; 0 when that is unlimited or
+// unreadable too.
+fn xsn_memmax() -> u64 {
+    let v = 18446744073709551615;
+    if xsn_cgpath() == 1 {
+        v = xsn_mm_read(bufaddr(xsn_cgq));
+    }
+    if v == 0 || v == 18446744073709551615 {
+        v = xsn_mm_read(bufaddr(xsn_cgp));
+    }
+    if v == 18446744073709551615 {
         return 0;
     }
     return v;
 }
 
-// The pool's slots: TL_XE_POOL when set (XSN_POMIN .. XAD_PMAX); else
-// XSN_PSECS seconds of TL_XE_POOL_RATE (default XSN_PRATE tx/s), at most
+// The pool's slots: TL_XE_POOL when set (XSN_POMIN .. XAD_PMAX); else,
+// when TL_XE_POOL_RATE is set, XSN_PSECS seconds of that rate, at most
 // what 1/XSN_PMEMDIV of the cgroup's memory.max buys at XAD_SLOTCOST bytes
 // a slot (shared slab and rings, admission's and the leader's private
-// tables), at least XAD_PMIN (also when memory.max is unlimited or
-// unreadable), at most XAD_PMAX. Once; logged.
+// tables), at least XAD_PMIN; else XAD_PMIN (the default, also when
+// memory.max is unlimited or unreadable); at most XAD_PMAX. Once; logged.
 fn xe_adm_size() -> u64 {
     if xsn_pn != 0 {
         return xsn_pn;
     }
     let want = imp_env(bufaddr(xsn_k_pool), 11, 0);
-    let rate = imp_env(bufaddr(xsn_k_prate), 16, XSN_PRATE);
+    // a rate only when TL_XE_POOL_RATE sets one: without it the floor
+    // (larger pools measured no tx/s or memory difference at 150k-200k
+    // offered)
+    let rate = imp_env(bufaddr(xsn_k_prate), 16, 0);
     if rate > 1000000000 {
         rate = 1000000000;
     }
@@ -305,7 +393,7 @@ fn xe_adm_size() -> u64 {
             n = XSN_POMIN;
         }
         why = XsnPw.Env;
-    } else if xsn_pmem != 0 {
+    } else if rate != 0 && xsn_pmem != 0 {
         let r = XSN_PSECS * rate;
         let m = xsn_pmem / XSN_PMEMDIV / XAD_SLOTCOST;
         if r > XAD_PMIN || m > XAD_PMIN {
@@ -504,7 +592,8 @@ var xsn_ps: [u8; 32];          // the slot queued
 
 // ---- admission in a process of its own (the header's caches) ----
 
-const XSN_SB = 524288;         // seen buckets, 64 bytes each: seq, then 3 cells of key and valid_before
+const XSN_SB = 524288;         // seen buckets, 64 bytes each: seq, then 3 cells of key and valid_before, then
+                               // the latest valid_before of a cell of another key the bucket overwrote (@56)
 const XSN_SBM = 524287;
 const XSN_SEENB = 33554432;    // XSN_SB * 64
 const XSN_T_SEEN = 0;          // key tables (xsn_kv): the seen values of sealed blocks' admitted transactions
@@ -514,8 +603,14 @@ const XSN_BAGE = 256;          // heads a balance cell stays known for
 const XSN_TOKN = 8;            // tokens the leader keeps a policy for
 const XSN_TOKB = 512;          // the token table: seq @0, count @8, entries @64 + 32 i (words 0..8, 8..16, 12..20, verdict + 1)
 const XSN_RQE = 32;            // a request: kind | idx << 8 @0, the address @8
-const XSN_RK_BAL = 1;
-const XSN_RK_TOK = 2;
+enum XsnRk {
+    Bal = 1, // account idx's balance cell
+    Tok, // a token's transfer policy
+    New, // a balance by address, for a sender with no account index yet
+}
+const XSN_NB = 8192;           // new senders' balance cells: XSN_NB buckets of XSN_NW cells (64 bytes)
+const XSN_NW = 4;
+const XSN_NBB = 2097152;       // their bytes: XSN_NB * XSN_NW * 64
 const XSN_RQN = 1024;          // admission's asks remembered (a direct-mapped table)
 const XSN_RQMS = 20;           // an ask repeated at most this often (ms)
 
@@ -524,6 +619,8 @@ var xsn_seen0: u64;            // the caches' shared mappings (xe_in.tl maps the
 var xsn_mp0: u64;              // the mempool's transactions (xsn_kv table XSN_T_MP)
 var xsn_bal0: u64;
 var xsn_baln: u64;             // balance cells: admission's account cap
+var xsn_new0: u64;             // new senders' balance cells (by address)
+var xsn_nst: u64;              // the leader: their fill stamp
 var xsn_tok0: u64;
 var xsn_rq: u64;               // the request ring (admission -> the leader, XSN_RQE bytes an entry)
 var xsn_hd: u64;               // admission: the head number it checks against
@@ -540,21 +637,32 @@ var xsn_n_tok: u64;
 var xsn_n_put: u64;            // this process's key table cells put, taken back
 var xsn_n_del: u64;
 var xsn_n_ev: u64;             // seen cells overwritten before their expiry
+var xsn_sbm: u64;              // the seen table's bucket mask (XSN_SBM; TL_XE_SEEN_SB, a test's, fewer)
+var xsn_kv_wm: u64;            // xsn_kv_get: its bucket's @56 word when the key has no cell, else 0 (2^64 - 1: torn)
+var xsn_sunk: u64;             // admission: 1 when xe_adm_seen could not know the record's seen value
+var xsn_n_sx: u64;             // admission: records it sent today's path for that (xe_in.tl xin_dup)
 
 // xe_in.tl, before its forks (once): the caches mapped shared (seen
 // XSN_SEENB bytes, cap balance cells of 64 bytes, the XSN_TOKB-byte token
 // table), and the request ring's id. 0, or 1 when mapped already. cap is
-// admission's account cap (a power of two, at most 2^25).
+// admission's account cap (a power of two, at most 2^25). sb: the seen
+// table's buckets, XSN_SB unless a power of two below it (a test's small
+// cache, TL_XE_SEEN_SB).
 var xsn_mapped: u64;
-@once fn xsn_ap_map(cap: u64, rq: u64) -> u64 {
+@once fn xsn_ap_map(cap: u64, rq: u64, sb: u64) -> u64 {
     if xsn_mapped == 1 {
         return 1;
     }
     xsn_mapped = 1;
+    xsn_sbm = XSN_SBM;
+    if sb != 0 && sb < XSN_SB && (sb & (sb - 1)) == 0 {
+        xsn_sbm = sb - 1;
+    }
     xsn_baln = cap & 67108863;
     xsn_seen0 = xo_map(XSN_SEENB, XO_POP);
     xsn_mp0 = xo_map(XSN_SEENB, XO_POP);
     xsn_bal0 = xo_map(64 * xsn_baln, XO_POP);
+    xsn_new0 = xo_map(XSN_NBB, XO_POP);
     xsn_tok0 = xo_map(XSN_TOKB, XO_POP);
     xsn_rq = rq;
     return 0;
@@ -562,7 +670,7 @@ var xsn_mapped: u64;
 
 // Admission's process, after its fork: the seams read the caches.
 fn xsn_ap_on() -> u64 {
-    if xsn_seen0 == 0 || xsn_bal0 == 0 || xsn_tok0 == 0 {
+    if xsn_seen0 == 0 || xsn_bal0 == 0 || xsn_new0 == 0 || xsn_tok0 == 0 {
         return 1;
     }
     xsn_ap = 1;
@@ -581,7 +689,7 @@ fn xsn_ap_on() -> u64 {
     if xsn_seen0 == 0 {
         rt_fatal(97);
     }
-    return mem_sl(xsn_seen0, XSN_SEENB, 64 * (i & XSN_SBM), 64);
+    return mem_sl(xsn_seen0, XSN_SEENB, 64 * (i & xsn_sbm & XSN_SBM), 64);
 }
 
 // 1 when key table t is mapped (the leader's writes skip it otherwise).
@@ -608,25 +716,34 @@ fn xsn_ap_on() -> u64 {
 
 // Admission: key table t's value for the 32-byte key at slot (a seen slot,
 // a transaction hash), 0 when it has none (or a read kept tearing:
-// advisory).
+// advisory). xsn_kv_wm: when the key has no cell, the latest valid_before
+// of a cell of another key its bucket overwrote (0: none), so a key with
+// no cell whose valid_before is at most that may have had one; 2^64 - 1
+// when the read kept tearing.
 @span(slot, 32) fn xsn_kv_get(t: u64, slot: u64) -> u64 {
     let k = load64(slot) | 1;   // the key (never 0: 0 marks an empty cell)
     let b = xsn_kvb(t, k >> 40);
+    xsn_kv_wm = 18446744073709551615;
     let t = 0;
     while t < 4 fuel 4 {
         let s1 = load64(b);
         if (s1 & 1) == 0 {
             let v = 0;
+            let w = load64(b + 56);
             if load64(b + 8) == k {
                 v = load64(b + 16);
+                w = 0;
             }
             if load64(b + 24) == k {
                 v = load64(b + 32);
+                w = 0;
             }
             if load64(b + 40) == k {
                 v = load64(b + 48);
+                w = 0;
             }
             if load64(b) == s1 {
+                xsn_kv_wm = w;
                 return v;
             }
         }
@@ -637,7 +754,9 @@ fn xsn_ap_on() -> u64 {
 
 // Table t's one writer (XSN_T_SEEN admission's process, XSN_T_MP the
 // leader): its value for slot's key = vb, in its bucket (the key's cell,
-// else an empty or expired one at now, else the one expiring first).
+// else an empty or expired one at now, else the one expiring first). A
+// cell of another key it overwrites raises the bucket's @56 word to that
+// cell's valid_before (xsn_kv_get's xsn_kv_wm).
 @span(slot, 32) fn xsn_kv_put(t: u64, slot: u64, vb: u64, now: u64) -> u64 {
     if xsn_kv_on(t) == 0 {
         return 0;
@@ -673,6 +792,9 @@ fn xsn_ap_on() -> u64 {
     let s = load64(b);
     store64(b, wadd(s | 1, 0));
     let e2 = mem_sl(b, 64, 8 + 16 * c, 16);
+    if load64(e2) != k && load64(e2 + 8) > load64(b + 56) {
+        store64(b + 56, load64(e2 + 8));
+    }
     store64(e2, k);
     store64(e2 + 8, vb);
     store64(b, wadd(s | 1, 1));
@@ -707,7 +829,7 @@ fn xsn_ap_on() -> u64 {
 // token's policy at a), unless the same was asked within XSN_RQMS.
 @span(a, 20) fn xsn_ask(kind: u64, idx: u64, a: u64) -> u64 {
     let key = kind | (idx << 8);
-    if kind == XSN_RK_TOK {
+    if kind != XsnRk.Bal {
         key = kind | ((load64(a) ^ load64(a + 8) ^ load64(a + 12)) << 8);
     }
     let h = wmul(key, 0x9E3779B97F4A7C15) >> 54;
@@ -728,7 +850,7 @@ fn xsn_ap_on() -> u64 {
     }
     let d = xq_slot(p, f, 0, XSN_RQE);
     store64(d, key);
-    if kind == XSN_RK_BAL {
+    if kind == XsnRk.Bal {
         store64(d, kind | (idx << 8));
     }
     mem_copy(d + 8, a, 20);
@@ -741,14 +863,108 @@ fn xsn_ap_on() -> u64 {
     return 1;
 }
 
+// A new sender's balance cell (by address): bucket b's cell w, 64 bytes:
+// seq @0, head number + 1 @8, code | fill stamp << 8 @16, lo @24, hi @32,
+// the address @40..60. The leader writes them, admission reads.
+// Before the table is mapped (never, after xsn_ap_map): a zeroed spare
+// cell, which reads as not known.
+var xsn_newz: [u8; 64];
+@span(return, 64) fn xsn_newc(b: u64, w: u64) -> u64 {
+    if xsn_new0 == 0 {
+        return bufaddr(xsn_newz);
+    }
+    return mem_sl(xsn_new0, XSN_NBB, 64 * (XSN_NW * (b & (XSN_NB - 1)) + (w & (XSN_NW - 1))), 64);
+}
+
+// Admission: the cell by address of a sender with no index yet, when it
+// is known (filled for a, not torn, read within XSN_BAGE heads): its code,
+// the balance into out; else 256.
+@span(a, 20, out, 16) fn xsn_new_get(a: u64, out: u64) -> u64 {
+    let b = xai_home(a) >> 40;
+    let w = 0;
+    while w < XSN_NW fuel 4 {
+        let c = xsn_newc(b, w);
+        let s1 = load64(c);
+        let hd = load64(c + 8);
+        let rc = load64(c + 16) & 255;
+        let lo = load64(c + 24);
+        let hi = load64(c + 32);
+        if s1 != 0 && (s1 & 1) == 0 && hd != 0 && wadd(hd, XSN_BAGE) > xsn_hd && load64(c + 40) == load64(a) && load64(c + 48) == load64(a + 8) && load64(c + 52) == load64(a + 12) && load64(c) == s1 {
+            store64(out, lo);
+            store64(out + 8, hi);
+            return rc;
+        }
+        w = w + 1;
+    }
+    return 256;
+}
+
+// The leader: the cell by address of a (admission's ask for a sender with
+// no index yet) from the state at head number hd: a's cell in its bucket,
+// else the one filled longest ago.
+@span(a, 20) fn xsn_new_fill(a: u64, hd: u64) -> u64 {
+    if xsn_new0 == 0 {
+        return 0;
+    }
+    let b = xai_home(a) >> 40;
+    let v = 0;
+    let old = 18446744073709551615;
+    let hit = 0;
+    let w = 0;
+    while w < XSN_NW fuel 4 {
+        let c = xsn_newc(b, w);
+        if hit == 0 && load64(c + 40) == load64(a) && load64(c + 48) == load64(a + 8) && load64(c + 52) == load64(a + 12) {
+            v = w;
+            hit = 1;
+        }
+        if hit == 0 && (load64(c + 16) >> 8) < old {
+            v = w;
+            old = load64(c + 16) >> 8;
+        }
+        w = w + 1;
+    }
+    let fb = bufaddr(xsn_fb);
+    let rc = xsn_bal_read(a, fb) & 255;
+    xsn_nst = wadd(xsn_nst, 1);
+    let c = xsn_newc(b, v);
+    let s = load64(c);
+    store64(c, wadd(s | 1, 0));
+    store64(c + 8, wadd(hd, 1));
+    store64(c + 16, rc | (xsn_nst << 8));
+    store64(c + 24, load64(fb));
+    store64(c + 32, load64(fb + 8));
+    store64(c + 40, load64(a));
+    store64(c + 48, load64(a + 8));
+    store64(c + 52, load64(a + 12));
+    store64(c, wadd(s | 1, 1));
+    xsn_n_fill = wadd(xsn_n_fill, 1);
+    return 0;
+}
+
 // Admission's xe_adm_bal: account idx's cell when it is known (filled, not
 // torn, and read within XSN_BAGE heads): its code, the balance into out;
 // else xsn_unk = 1, an ask, and XadRej.Acct (the caller waits). A sender
-// with no index has no cell: XadRej.Acct, today's path answers it.
+// with no index yet (admission inserts one only once it pays, xe_adm.tl)
+// has its cell by address instead (asked for, and waited on, the same
+// way), which also stands in for a just-indexed sender's cell by index
+// until the leader fills that one. A sender the index cannot take (full,
+// or in its stash) has no cell: XadRej.Acct, today's path answers it.
 @span(a, 20, out, 16) fn xsn_bal_get(a: u64, idx: u64, out: u64) -> u64 {
     store64(out, 0);
     store64(out + 8, 0);
-    if idx >= XR_NOIDX || idx >= xsn_baln {
+    if idx >= XR_NOIDX {
+        if xai_count() >= xai_maxa || xai_find(a) != XAI_NONE {
+            return XadRej.Acct;
+        }
+        let nr = xsn_new_get(a, out);
+        if nr < 256 {
+            return nr;
+        }
+        xsn_unk = 1;
+        xsn_ask(XsnRk.New, 0, a);
+        return XadRej.Acct;
+    }
+    if idx >= xsn_baln {
         return XadRej.Acct;
     }
     let c = xsn_balc(idx);
@@ -762,8 +978,12 @@ fn xsn_ap_on() -> u64 {
         store64(out + 8, hi);
         return rc & 255;
     }
+    xsn_ask(XsnRk.Bal, idx, a);
+    let nr = xsn_new_get(a, out);
+    if nr < 256 {
+        return nr;
+    }
     xsn_unk = 1;
-    xsn_ask(XSN_RK_BAL, idx, a);
     return XadRej.Acct;
 }
 
@@ -817,7 +1037,7 @@ fn xsn_ap_on() -> u64 {
                 if v != 0 {
                     return wsub(v, 1) & 1;
                 }
-                xsn_ask(XSN_RK_TOK, 0, t);
+                xsn_ask(XsnRk.Tok, 0, t);
                 return 0;
             }
         }
@@ -890,8 +1110,10 @@ fn xsn_tok_refresh() -> u64 {
 }
 
 // The caches' counters (the stats line): 0 asks, 1 asks dropped, 2 fills,
-// 3 refreshes, 4 token reads, 5 seen puts, 6 seen takebacks, 7 evictions.
+// 3 refreshes, 4 token reads, 5 seen puts, 6 seen takebacks, 7 evictions,
+// 8 records whose seen value was not known (sent today's path).
 @total fn xsn_count(k: u64) -> u64 {
+    if k == 8 { return xsn_n_sx; }
     if k == 0 { return xsn_n_ask; }
     if k == 1 { return xsn_n_askd; }
     if k == 2 { return xsn_n_fill; }

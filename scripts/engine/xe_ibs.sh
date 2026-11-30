@@ -24,7 +24,10 @@
 # 4): echo -1 | sudo tee /proc/sys/kernel/perf_event_paranoid
 # env: TL0C (default seed/tlc), ACCTS ("20000 1000000"), PARTS ("7 0"), NT
 #      (transactions, 1000000), PF (prefetch distance, 8), PERIOD (IBS op
-#      period, 100000), CPU (2), TOP (40), PERF (perf binary, default perf)
+#      period, 100000), CPU (2), TOP (40), PERF (perf binary, default perf),
+#      HUGE (1: 2 MiB pages as xe_kern.sh and layout-ab.sh run the bench,
+#      reserving HUGEPAGES (180) with sudo -n when fewer are free; 0: 4 KiB
+#      pages, whose TLB misses and L2 hits the timed runs don't have)
 set -eu
 cd "$(dirname "$0")/../.."
 OUT=${1:-target/xe_ibs}
@@ -38,6 +41,16 @@ PERIOD=${PERIOD:-100000}
 CPU=${CPU:-2}
 TOP=${TOP:-40}
 PERF=${PERF:-perf}
+HUGE=${HUGE:-1}
+if [ "$HUGE" = 1 ]; then
+  need=${HUGEPAGES:-180}
+  free=$(awk '/HugePages_Free/ { print $2 }' /proc/meminfo)
+  free=${free:-0}
+  if [ "$free" -lt "$need" ]; then
+    old=$(cat /proc/sys/vm/nr_hugepages 2>/dev/null || echo 0)
+    sudo -n sysctl -q -w vm.nr_hugepages=$((old + need - free)) > /dev/null 2>&1 || true
+  fi
+fi
 K="src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_rec.tl src-tl/xe/xe_kern.tl src-tl/xe/drivers/xe_kernbench.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl"
 TL0C=$TL0C sh scripts/build0.sh -o "$OUT/xkb" $K
 for f in $K; do cat "$f"; printf '\n\034'; done | "$TL0C" build0 syms | sort > "$OUT/xkb.syms"
@@ -46,7 +59,7 @@ EV=cycles:u,instructions:u,de_no_dispatch_per_slot.no_ops_from_frontend,de_no_di
 for A in $ACCTS; do
   for P in $PARTS; do
     tag=$A-$P
-    run="$OUT/xkb 0 $NT $A $PF $P 0 1 1"
+    run="$OUT/xkb 0 $NT $A $PF $P $HUGE 1 1"
     taskset -c "$CPU" $PERF stat -x, -e "$EV" $run 2> "$OUT/$tag.stat" > /dev/null
     sudo -n taskset -c "$CPU" $PERF record -q -e ibs_op/cnt_ctl=1/ -c "$PERIOD" -d -W -o "$OUT/$tag.ibs.data" -- $run > /dev/null 2>&1
     sudo -n $PERF script -i "$OUT/$tag.ibs.data" -F ip,weight,data_src 2> /dev/null > "$OUT/$tag.ibs.txt" || true

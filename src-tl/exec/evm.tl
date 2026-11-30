@@ -34,6 +34,7 @@ var ev_inited: u64;
 @range(140737488355328) var ev_fh: u64;
 @range(8589934592) var ev_ftop: u64;   // <= EV_FH
 var ev_in: [u8; 256];
+var ev_swt: [u8; 32];  // SWAP's scratch word (ev_loop)
 var ev_out: [u8; 256];
 var ev_save: [u64; 22660];
 @range(140737488355328) var ev_vals: u64;       // per-depth CALLVALUE words
@@ -1262,27 +1263,16 @@ fn ev_pac_init() -> u64 {
                     let sd = sp;
                     if op < 0x90 {
                         let sdu = itop - ((op - 0x7f) << 5);
-                        store64(itop, load64(sdu));
-                        store64(itop + 8, load64(sdu + 8));
-                        store64(itop + 16, load64(sdu + 16));
-                        store64(itop + 24, load64(sdu + 24));
+                        vcopy(itop, sdu, 32);
                         sd = sp + 1;
                         cf_sp = sd;
                     } else {
                         let wa = itop - 32;
                         let wb = itop - ((op - 0x8e) << 5);
-                        let x0 = load64(wa);
-                        let x1 = load64(wa + 8);
-                        let x2 = load64(wa + 16);
-                        let x3 = load64(wa + 24);
-                        store64(wa, load64(wb));
-                        store64(wa + 8, load64(wb + 8));
-                        store64(wa + 16, load64(wb + 16));
-                        store64(wa + 24, load64(wb + 24));
-                        store64(wb, x0);
-                        store64(wb + 8, x1);
-                        store64(wb + 16, x2);
-                        store64(wb + 24, x3);
+                        let wt = bufaddr(ev_swt);
+                        vcopy(wt, wa, 32);
+                        vcopy(wa, wb, 32);
+                        vcopy(wb, wt, 32);
                     }
                     cf_pc = ip + 1;
                     let fd = load8(jd + ip);
@@ -1417,20 +1407,14 @@ fn ev_pac_init() -> u64 {
                 }
                 if nb == 0 {
                     store64(itop, 0);
-                    store64(itop + 8, 0);
-                    store64(itop + 16, 0);
-                    store64(itop + 24, 0);
+                    vzero(itop + 8, 24);
                 } else if nb == 1 {
                     store64(itop, load8(code + ip + 1));
-                    store64(itop + 8, 0);
-                    store64(itop + 16, 0);
-                    store64(itop + 24, 0);
+                    vzero(itop + 8, 24);
                 } else if nb <= 8 {
                     // the immediate's bytes are the top nb of the 8 after the op
                     store64(itop, w_bswap(load64(code + ip + 1)) >> (64 - 8 * nb));
-                    store64(itop + 8, 0);
-                    store64(itop + 16, 0);
-                    store64(itop + 24, 0);
+                    vzero(itop + 8, 24);
                 } else {
                     w_push_be(itop, code + p2, nb);
                 }
@@ -1480,10 +1464,7 @@ fn ev_pac_init() -> u64 {
             }
             if op < 0x90 {
                 let sdo = top - ((op - 0x7f) << 5);
-                store64(top, load64(sdo));
-                store64(top + 8, load64(sdo + 8));
-                store64(top + 16, load64(sdo + 16));
-                store64(top + 24, load64(sdo + 24));
+                vcopy(top, sdo, 32);
                 cf_sp = sp + 1;
                 cf_pc = pc + 1;
                 continue;
@@ -1491,18 +1472,10 @@ fn ev_pac_init() -> u64 {
             if op < 0xa0 {
                 let oa = top - 32;
                 let ob = top - ((op - 0x8e) << 5);
-                let y0 = load64(oa);
-                let y1 = load64(oa + 8);
-                let y2 = load64(oa + 16);
-                let y3 = load64(oa + 24);
-                store64(oa, load64(ob));
-                store64(oa + 8, load64(ob + 8));
-                store64(oa + 16, load64(ob + 16));
-                store64(oa + 24, load64(ob + 24));
-                store64(ob, y0);
-                store64(ob + 8, y1);
-                store64(ob + 16, y2);
-                store64(ob + 24, y3);
+                let ot = bufaddr(ev_swt);
+                vcopy(ot, oa, 32);
+                vcopy(oa, ob, 32);
+                vcopy(ob, ot, 32);
                 cf_pc = pc + 1;
                 continue;
             }

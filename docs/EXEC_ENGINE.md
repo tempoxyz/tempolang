@@ -28,6 +28,7 @@ Rules for every row (the lead's decisions, 2026-11-30):
 
 - **The r3 fix.** Every bench binary is built at or after 1812e072, which fixed a wrong state root in r3: a leaf's 8-bit block tag aliased every 256 blocks, so long-lived r3 workers missed dirty leaves. xe and the full node share r3, so a run on an older binary does not count, verified or not.
 - **Verified against Rust tempo.** From da80e1c2 (#808) xe_box.sh verify's default verifier is Rust tempo's block-by-block replay (scripts/verify/rust_replay.sh): every block the run finalized, every header, root, gas and receipts check (rust_import_ok=1, rust_blocks equal to the finalized height). It is the strongest form, and every row from here on uses it. Each row's verify cell names its verifier: Rust replay, or, for the older rows, tempolang's full validator with r3 not linked.
+- **What a row carries** (xe_box.sh from 943cb1d4 on): gate_mhz, the node's env, the cgroup's memory.events, and INVALID(mem) or INVALID(clock) when the run hit the memory cap or failed the clock gate. Verified rows use xe_box.sh at 943cb1d4 or later.
 - **The verifier never runs r3.** It computes every root on its own (store/mpt_mem.tl). A row counts as clean when its verify bundle's commit is after 9dfdcc94 and TL_FULL_R3 reached the verifier only as an xe_box.sh run argument (not exported, not a prefix); missing logs alone do not disqualify such a row. From now on every verified run keeps its verify logs, and once IFACE's fix lands uses the r3-free verifier, which pins r3 off and fails on r3's log line, and carries its import_roots field (the root check on every block).
 
 - **The clock.** A run whose xe_box.sh gate reports below 3,900 MHz all-core on the node's CPUs is INVALID; xe_box.sh records the MHz with the row.
@@ -52,7 +53,7 @@ Two headline milestones stand beside the tx/s ones; a tx/s row is a lone validat
 
 | Headline milestone | What passes it | Owner | Status |
 |---|---|---|---|
-| (a) multi-validator xe | n=4 validators with live followers: gossip on, followers verify with xe's own verify path, TL_XE_MULTI the default; every follower's roots identical; landed tx/s reported at the same offer as the lone validator's | IFACE, CONS | not started on the scoreboard: xe has run only as a lone validator |
+| (a) multi-validator xe | n=4 validators with live followers: gossip on, followers verify with xe's own verify path, TL_XE_MULTI the default; every follower's roots identical; landed tx/s reported at the same offer as the lone validator's | IFACE, CONS | code on main: dc2b0850e (follower xe verify, hot-transaction gossip, TL_XE_MULTI on by default); the networked n=4 row is not run yet, so every row is still a lone validator's |
 | (b) a realistic mix | a load with many tokens, fee tokens other than pathUSD, sponsored (fee-payer) transactions and a spread of sizes, against the same verify; landed tx/s reported beside tip20's | LAT50 builds the mix | load not built yet |
 
 What the budget is at 500k and 1M:
@@ -75,7 +76,7 @@ Each lane verifies its findings against the code, fixes the real ones (smallest 
 | The consensus thread spin-polls and intake sits on L (medium, perf) | CONS | rejected: at aca1aa76 L never polls with timeout 0 (702 polls in 3 s, all 1 ms); node_intake is 2.2% of L (~0.2 us/tx); the eventfd wake exists. Rows 102,449 at 150k, 108,402 at 200k |
 | Check the pace first in the main loop (low, perf) | CONS | rejected: the check costs ~0.001 us/tx; the node_due wake lost on the box, 107,966 against 106,314 median (-1.5%, N=3, every B row under every A row): proposing sooner makes smaller blocks |
 | Cut blocks when full (TL_XE_FULL=1) | CONS | rejected: -5.1% at 150k, -3.6% at 200k (verified, 386fc4446); default off |
-| Followers on xe (high, bench validity) | CONS | pending (headline milestone (a)): TL_XE_MULTI=1 (4 validators, identical roots) is on main since 759b727b; the follower verify path, x3 kept across peers' blocks, hot-record gossip and the default are in progress; the networked n=4 row is next |
+| Followers on xe (high, bench validity) | CONS | fixed in code: dc2b0850e (follower xe verify, hot-transaction gossip, TL_XE_MULTI by default); the networked n=4 row is pending. Earlier: TL_XE_MULTI=1 (4 validators, identical roots) is on main since 759b727b; the follower verify path, x3 kept across peers' blocks, hot-record gossip and the default are in progress; the networked n=4 row is next |
 | Finalize decodes the block once (directive 3) | CONS, ADMIT | pending: rpc_after_block is 30-32% of L; branch cons/finalize-decode-once (2d414179, b6cb8145) takes finalize -22% us/tx locally; the box A/B waits on quota and the split with ADMIT |
 | Auto-saturate pools (directive 1) | CONS, TPC, SHARD | pending: r3's default of 4 workers equals the best manual setting on 8 CPUs; TL_RPCW is TPC and SHARD's |
 | Static allocation on L (directive 2) | ALLOC, CONS | pending: ALLOC's 8a841cde; faults per block on L measured with the finalize A/B |
@@ -83,11 +84,11 @@ Each lane verifies its findings against the code, fixes the real ones (smallest 
 | Block parts (short-id v2 design) and the speculative build | CONS | kept |
 | Admission's flag mask cleared the calldata offset's low bit: hot transferWithMemo receipts had the wrong memo (correctness) | SHARD | fixed: 6abe7071 |
 | Refusals at 100k offered: the admission pool's size | SHARD | fixed: auto-sized from the box (467c04e0, 6a35aa33..21c5230e). At 100k offered, 94.1-95.7k landed with 43-125k refusals became 95.9-96.4k with 0; at 150k within noise, blocks 27.3k -> 31.1k transactions |
-| Account index fills | SHARD | pending: branch wip/aix-fix |
-| Base fee 0 in admission | SHARD | pending: branch wip/adm-fee |
-| The seen cache against the 300 s window | SHARD | pending: branch wip/seen-win |
-| The ring stall in admission | SHARD | pending: branch wip/adm-wait |
-| The pool reads the root cgroup's memory.max, not the node's | SHARD | pending |
+| Account index fills | SHARD | fixed: 7077120c (a sender is indexed only once admission admits it) |
+| Base fee 0 in admission | SHARD | fixed: 2db88bb5 (admission compares the max fee with the head's base fee) |
+| The seen cache against the 300 s window | SHARD | fixed: 577300f1 (a repeat whose seen cell was overwritten goes to today's path) |
+| The ring stall in admission | SHARD | pending: wip/review-land2 4b96e877, its A/B running |
+| The pool reads the root cgroup's memory.max, not the node's | SHARD | fixed: f19fcbd5 (the node's own cgroup; default stays 2^18) |
 | The hot path covers two tokens only | SHARD | pending: needs the realistic mix (headline milestone (b)) |
 | Admission shards | SHARD | pending: not a bound below ~500k |
 

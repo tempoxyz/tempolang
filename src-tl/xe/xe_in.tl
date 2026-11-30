@@ -92,7 +92,7 @@ const XIN_RAP = 3;             // admission's own process's role (TL_XE_ADM_PROC
 const XIN_GEN = 16384;         // with it: the pool slots the consensus process keeps for general records (the top ones)
 const XIN_FPA = 8192;          // and the footprint slots admission's process takes (the rest are the consensus process's)
 const XIN_RQN = 16384;         // the request ring's entries (xe_seam_node.tl XSN_RQE bytes each)
-const XIN_C_HEAD = 512;        // control page: the leader's head facts: seq @512, timestamp @520, gas limit @528, number @536, per-tx gas cap @544
+const XIN_C_HEAD = 512;        // control page: the leader's head facts: seq @512, timestamp @520, gas limit @528, number @536, per-tx gas cap @544, base fee @552
 const XIN_C_A = 2560;          // admission's process's counters (its own lines): 16 words
 const XIN_C_AR = 2688;         // and its refusals by code: 16 words
 const XIN_C_NAP = 4088;        // a word nobody writes: admission's process sleeps on it (a timed wait)
@@ -104,6 +104,7 @@ const XIN_FWN = 65536;         // admission's process: transactions it sent toda
 const XIN_FWM = 65535;
 const XIN_FINC = 2147483648;   // a fin ring word's bit 31: its ref was finalized (included), else dropped (refs < 2^19, XAD_PMAX)
 const XIN_C_AS = 2816;         // control page: admission's process's seen cells put, overwritten early (2 words)
+const XIN_C_SX = 2832;         // and the records it sent today's path for a seen value it could not know
 
 var xin_on: u64;               // 1: the rings exist (xin_init ran)
 var xin_k: u64;                // workers with rings
@@ -124,6 +125,7 @@ var xin_apid: u64;             // its pid (the consensus process's)
 var xin_rqq: u64;              // the request ring (admission -> the leader)
 var xin_k_ap: [u8; 16] = "TL_XE_ADM_PROC=";
 var xin_k_cpu: [u8; 16] = "TL_XE_ADM_CPU=";
+var xin_k_sb: [u8; 16] = "TL_XE_SEEN_SB=";   // a test's: the seen cache's buckets (xe_seam_node.tl xsn_ap_map)
 var xin_ahd: [u64; 4];         // admission's process: the head facts it took (seq, timestamp, gas limit, number)
 var xin_aidle: u64;            // passes in a row that found nothing
 var xin_n_wait: u64;           // records that waited for a balance, sent today's path again (XadRej.Fwd), passes, sleeps
@@ -367,7 +369,7 @@ fn xin_init(k: u64) -> u64 {
         if xin_rqq == XQ_NONE {
             return 0;
         }
-        if xsn_ap_map(acap, xin_rqq) != 0 {
+        if xsn_ap_map(acap, xin_rqq, imp_env(bufaddr(xin_k_sb), 14, 0)) != 0 {
             return 0;
         }
         // the fee manager indexed now, while this process still writes the
@@ -1131,12 +1133,16 @@ fn xin_drain() -> u64 {
     if gl == 0 {
         gl = 18446744073709551615;
     }
-    // the head's timestamp (s), as pl_admit's window and expiry checks
+    // the head's timestamp (s), as pl_admit's window and expiry checks, and
+    // its base fee, pl_admit's line between pending and queued (pl_resub):
+    // a transaction below it goes today's path, which queues it
     let ts = 0;
+    let bf = 0;
     if imp_env != 0 {
         ts = load64(imp_env_m() + BE_TIMESTAMP);
+        bf = load64(imp_env_m() + BE_BASE_FEE);
     }
-    xe_adm_head(ts, 0, xin_gcap(gl, gp(GP_TX_GAS_CAP)));
+    xe_adm_head(ts, bf, xin_gcap(gl, gp(GP_TX_GAS_CAP)));
     let total = 0;
     let s = 0;
     while s < xin_k && s < 16 fuel 16 {
@@ -1308,10 +1314,11 @@ fn xin_ready() -> u64 {
         while i < n && i < 255 fuel 255 {
             let r2 = xq_at(c, f, i, XR_SZ);
             if (xr_flags(r2) & (XR_F_HOT | XR_F_SENDER)) == (XR_F_HOT | XR_F_SENDER) {
-                let si = xe_adm_idx(r2 + XR_SENDER);
-                if si < XAD_NOIX {
-                    xe_adm_bal(r2 + XR_SENDER, si, bufaddr(xin_tmp16));
+                let si = xai_find(r2 + XR_SENDER);
+                if si >= XAD_NOIX {
+                    si = XR_NOIDX;          // none yet: asked by address (xe_seam_node.tl xsn_bal_get)
                 }
+                xe_adm_bal(r2 + XR_SENDER, si, bufaddr(xin_tmp16));
             }
             i = i + 1;
         }
@@ -1341,21 +1348,30 @@ fn xin_ready() -> u64 {
 // is pl_admit's: "expiring nonce transaction already included", ...).
 // A transaction the head shows included (seen), in its window, is answered
 // at once with pl_admit's replay error (XadRej.Incl: "expiring nonce
-// transaction already included"), as pl_fail_expiring words it.
+// transaction already included"), as pl_fail_expiring words it. In
+// admission's own process a seen value its cache cannot know (the key's
+// cell may have been overwritten: xe_seam_node.tl xsn_sunk) is today's
+// path's to decide (XadRej.Seen kept), and a pending one stays "already
+// known".
 @span(r, XR_SZ) fn xin_dup(r: u64) -> u64 {
     let code = (xr_flags(r) >> 8) & 255;
     let now = xad_now;
     let vb = load64(r + XR_VB);
     if code == XadRej.Seen {
+        if xsn_sunk == 1 {
+            xsn_n_sx = wadd(xsn_n_sx, 1);
+            return 0;
+        }
         xad_refuse(r, XadRej.Incl);   // in its window: xe_adm_one checked that first
         return 0;
     }
     if code != XadRej.Dup {
         return 0;
     }
+    xad_vb = vb;
     if vb <= now || vb - now > XAD_EXPIRY {
         xad_refuse(r, XadRej.Seen);   // today's path: pl_admit's expiry errors
-    } else if xe_adm_seen(r + XR_SEEN) > now {
+    } else if xe_adm_seen(r + XR_SEEN) > now && xsn_sunk == 0 {
         xad_refuse(r, XadRej.Incl);
     }
     return 0;
@@ -1574,8 +1590,9 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
         // sent today's path again, asks (dropped), the leader's fills on
         // asks, refreshes at finalization, token reads, key table cells
         // put (admission's seen values, the leader's mempool hashes), taken
-        // back, overwritten early (both), its passes, sleeps, page faults
-        na_eputs(bufaddr(xin_m_ap), 61);
+        // back, overwritten early (both), records sent today's path for a
+        // seen value the cache could not know, its passes, sleeps, page faults
+        na_eputs(bufaddr(xin_m_ap), 64);
         na_enum(xin_sv(1, 12, 0));
         na_eput(47);
         na_enum(xin_sv(1, 6, 0));
@@ -1598,6 +1615,8 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
         na_eput(47);
         na_enum(wadd(xsn_count(7), load64(mem_sl(xin_ctlp(), 4096, XIN_C_AS + 8, 8))));
         na_eput(47);
+        na_enum(load64(mem_sl(xin_ctlp(), 4096, XIN_C_SX, 8)));
+        na_eput(47);
         na_enum(xin_sv(1, 10, 0));
         na_eput(47);
         na_enum(xin_sv(1, 11, 0));
@@ -1613,7 +1632,7 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
 }
 
 var xin_m_ab: [u8; 16] = " abusy_us ";
-var xin_m_ap: [u8; 64] = " ap cpu/wait/fwd/ask/askd/fill/ref/tok/sp/sd/ev/pass/nap/flt ";
+var xin_m_ap: [u8; 72] = " ap cpu/wait/fwd/ask/askd/fill/ref/tok/sp/sd/ev/sx/pass/nap/flt ";
 
 // The stats line's counter i: admission's process's (its control page
 // words) when ap is 1, else v.
@@ -1724,6 +1743,7 @@ fn xin_astep() -> u64 {
     let gl = load64(c + XIN_C_HEAD + 16);
     let num = load64(c + XIN_C_HEAD + 24);
     let cap = load64(c + XIN_C_HEAD + 32);
+    let bf = load64(c + XIN_C_HEAD + 40);
     if load64(c + XIN_C_HEAD) != v {
         return 0;
     }
@@ -1731,7 +1751,7 @@ fn xin_astep() -> u64 {
     xin_ahd[1] = ts;
     xin_ahd[2] = gl;
     xin_ahd[3] = num;
-    xe_adm_head(ts, 0, xin_gcap(gl, cap));
+    xe_adm_head(ts, bf, xin_gcap(gl, cap));
     xsn_hd = num;
     return 1;
 }
@@ -1757,6 +1777,7 @@ fn xin_apub() -> u64 {
     store64(c + XIN_C_A + 112, xin_abusy);
     store64(c + XIN_C_AS, xsn_count(5));
     store64(c + XIN_C_AS + 8, xsn_count(7));
+    store64(mem_sl(c, 4096, XIN_C_SX, 8), xsn_count(8));
     if (xin_n_pass & 1023) == 0 {
         store64(c + XIN_C_A + 104, wsub(xo_faults(), xin_f0));
     }
@@ -1849,8 +1870,8 @@ fn xin_apub() -> u64 {
 }
 
 // The leader: its head's facts on the control page (timestamp, gas limit,
-// number) when they changed, and the token policies read again at a new
-// number.
+// number, per-transaction gas cap, base fee: pl_admit's pending line)
+// when they changed, and the token policies read again at a new number.
 @refines(rfxi_ref_admit, rfxi_abs_intake) fn xin_lhead() -> u64 {
     if imp_env == 0 {
         return 0;
@@ -1865,9 +1886,10 @@ fn xin_apub() -> u64 {
     // none), as af_facts takes it for af_hchk: admission's process has no
     // table of its own
     let cap = gp(GP_TX_GAS_CAP);
+    let bf = load64(imp_env_m() + BE_BASE_FEE);
     let c = xin_ctlp();
     let v = load64(c + XIN_C_HEAD);
-    if v != 0 && load64(c + XIN_C_HEAD + 8) == ts && load64(c + XIN_C_HEAD + 16) == gl && load64(c + XIN_C_HEAD + 24) == num && load64(c + XIN_C_HEAD + 32) == cap {
+    if v != 0 && load64(c + XIN_C_HEAD + 8) == ts && load64(c + XIN_C_HEAD + 16) == gl && load64(c + XIN_C_HEAD + 24) == num && load64(c + XIN_C_HEAD + 32) == cap && load64(c + XIN_C_HEAD + 40) == bf {
         return 0;
     }
     store64(c + XIN_C_HEAD, wadd(v | 1, 0));
@@ -1875,6 +1897,7 @@ fn xin_apub() -> u64 {
     store64(c + XIN_C_HEAD + 16, gl);
     store64(c + XIN_C_HEAD + 24, num);
     store64(c + XIN_C_HEAD + 32, cap);
+    store64(c + XIN_C_HEAD + 40, bf);
     store64(c + XIN_C_HEAD, wadd(v | 1, 1));
     if v == 0 {
         // the two tokens admission's columns fix (pathUSD, AlphaUSD) in the
@@ -1911,9 +1934,11 @@ fn xin_lfill() -> u64 {
         let e = xq_at(c, f, j, XSN_RQE);
         let w = load64(e);
         let a = mem_sl(e, XSN_RQE, 8, 20);
-        if (w & 255) == XSN_RK_BAL {
+        if (w & 255) == XsnRk.Bal {
             xsn_bal_fill(w >> 8, a, xin_lhd, 0, 0);
-        } else if (w & 255) == XSN_RK_TOK {
+        } else if (w & 255) == XsnRk.New {
+            xsn_new_fill(a, xin_lhd);
+        } else if (w & 255) == XsnRk.Tok {
             xsn_tok_add(a);
         }
         j = j + 1;
