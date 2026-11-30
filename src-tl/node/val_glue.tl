@@ -5252,6 +5252,7 @@ var vg_k_pace: [u8; 8] = "pace_ms";
 var vg_k_hs: [u8; 8] = "hs_ms";
 var vg_k_pa: [u8; 8] = "pa_ms";
 var vg_k_fin: [u8; 8] = "fin_us";
+var vg_k_dr: [u8; 8] = "dr";
 var vg_pa_ms: u64;
 
 @budget(stage=broadcast, us_tx=0.2, ratchet=1.3, field=P.send_us, per=P.t)
@@ -5336,6 +5337,10 @@ var vg_pa_ms: u64;
     sx_participant_pk(vd_me, vgc_v32(VT_N + 1));
     vt_build_ms = vg_build_ms;
     vt_sel_ms = vg_sel_ms;
+    // the mempool process's ready transactions into the builder's mempool
+    // before it selects (node/spv.tl spv_drain; TL_SPLITVAL's consensus
+    // process only)
+    spv_drain();
     let sbr = 2;
     if what == 0 && vd_n > 1 && vd_n <= VG_SB_NMAX && vd_me < vd_n && (vg_g_all == 1 || vg_g_n > 0) && vg_sb_cfg() == 1 {
         sbr = vg_sb_lead(parent, view, ts_ms);
@@ -5496,6 +5501,9 @@ var vg_pa_ms: u64;
     }
     vg_kv(bufaddr(vg_k_wait), 8, wu);
     vg_kv(bufaddr(vg_k_send), 8, su);
+    if spv_role == 1 {
+        vg_kv(bufaddr(vg_k_dr), 8, spv_l_drain);
+    }
     if what == 1 {
         vg_kv(bufaddr(vg_k_oc), 8, ocu);
     }
