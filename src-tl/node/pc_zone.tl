@@ -673,10 +673,10 @@ var zc_r: u64;
 @span(caller20, 20, inp, n) fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
     zc_init();
     // decode CreateZoneParams
-    if np_need(n, 1) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 {
+    if np_need(n, 1) == 0 || hd_iszero(np_arg(inp, n, 0), 24) == 0 {
         return np_rev_empty();
     }
-    let toff = np_be(np_arg(inp, 0) + 24, 8);
+    let toff = np_be(np_arg(inp, n, 0) + 24, 8);
     if toff > n {
         return np_rev_empty();
     }

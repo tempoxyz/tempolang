@@ -3244,21 +3244,21 @@ fn dx_cancel(sender20: u64, id: u64) -> u64 {
 // Each returns 1.
 
 // uint128 argument i into w.
-@total fn dx_arg_u128(w: u64, inp: u64, i: u64) -> u64 {
-    w_from_be(w, np_arg(inp, i), 16, 16);
+@total @span(inp, n) fn dx_arg_u128(w: u64, inp: u64, n: u64, i: u64) -> u64 {
+    w_from_be(w, np_arg(inp, n, i), 16, 16);
     return 1;
 }
 
 // int16 argument i as a biased tick into dx_u.
-@total fn dx_arg_i16(inp: u64, i: u64) -> u64 {
-    let p = np_arg(inp, i);
+@total @span(inp, n) fn dx_arg_i16(inp: u64, n: u64, i: u64) -> u64 {
+    let p = np_arg(inp, n, i);
     dx_u = ((load8(p + 30) << 8) | load8(p + 31)) ^ 0x8000;
     return 1;
 }
 
 // bool argument i into dx_has: any nonzero word is true.
-@total fn dx_arg_bool(inp: u64, i: u64) -> u64 {
-    dx_has = hd_iszero(np_arg(inp, i), 32) == 0;
+@total @span(inp, n) fn dx_arg_bool(inp: u64, n: u64, i: u64) -> u64 {
+    dx_has = hd_iszero(np_arg(inp, n, i), 32) == 0;
     return 1;
 }
 
@@ -3295,7 +3295,7 @@ var dx_rest_sel: u64;
     return NP_OK;
 }
 
-fn np_dex_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+@span(inp, n) fn np_dex_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     dx_init();
     dx_hp = 0;
     dx_cd_n = 0;
@@ -3308,24 +3308,24 @@ fn np_dex_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         if np_need(n, 4) == 0 {
             return np_rev_empty();
         }
-        dx_arg_u128(a0, inp, 2);
-        dx_arg_u128(a1, inp, 3);
+        dx_arg_u128(a0, inp, n, 2);
+        dx_arg_u128(a1, inp, n, 3);
         r = dx_preserve();
         if r != NP_OK {
             return r;
         }
         if sel == 0xf8856c0f {
-            return dx_swap_in(caller20, np_arg_addr(inp, 0), np_arg_addr(inp, 1), a0, a1);
+            return dx_swap_in(caller20, np_arg_addr(inp, n, 0), np_arg_addr(inp, n, 1), a0, a1);
         }
-        return dx_swap_out(caller20, np_arg_addr(inp, 0), np_arg_addr(inp, 1), a0, a1);
+        return dx_swap_out(caller20, np_arg_addr(inp, n, 0), np_arg_addr(inp, n, 1), a0, a1);
     }
     if sel == 0xe7c98f1a || sel == 0x1576fa0e {
         // quoteSwapExactAmountIn / Out(tokenIn, tokenOut, amount)
         if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
-        dx_arg_u128(a0, inp, 2);
-        return dx_quote(np_arg_addr(inp, 0), np_arg_addr(inp, 1), a0, sel == 0xe7c98f1a);
+        dx_arg_u128(a0, inp, n, 2);
+        return dx_quote(np_arg_addr(inp, n, 0), np_arg_addr(inp, n, 1), a0, sel == 0xe7c98f1a);
     }
     if sel == 0x63813125 || sel == 0x922828f1 {
         // place(token, amount, isBid, tick) / placeFlip(..., flipTick)
@@ -3333,21 +3333,21 @@ fn np_dex_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         if np_need(n, 4 + fl) == 0 {
             return np_rev_empty();
         }
-        dx_arg_u128(a0, inp, 1);
-        dx_arg_bool(inp, 2);
+        dx_arg_u128(a0, inp, n, 1);
+        dx_arg_bool(inp, n, 2);
         let is_bid = dx_has;
-        dx_arg_i16(inp, 3);
+        dx_arg_i16(inp, n, 3);
         let tb = dx_u;
         let ftb = 32768;
         if fl {
-            dx_arg_i16(inp, 4);
+            dx_arg_i16(inp, n, 4);
             ftb = dx_u;
         }
         r = dx_preserve();
         if r != NP_OK {
             return r;
         }
-        r = dx_place(caller20, np_arg_addr(inp, 0), a0, is_bid, tb, fl, ftb, 0);
+        r = dx_place(caller20, np_arg_addr(inp, n, 0), a0, is_bid, tb, fl, ftb, 0);
         if r != NP_OK {
             return r;
         }
@@ -3359,7 +3359,7 @@ fn np_dex_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        dx_arg_u128(a0, inp, 0);
+        dx_arg_u128(a0, inp, n, 0);
         r = dx_preserve();
         if r != NP_OK {
             return r;
@@ -3453,14 +3453,14 @@ fn dx_cancel_stale(id: u64) -> u64 {
 }
 
 // Views and entry points not in np_dex's main list; NP_NOTPC when sel is none.
-fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+@span(inp, n) fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     let a0 = dx_w();
     if sel == 0x928b0e7f {
         // cancelStaleOrder(orderId)
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        dx_arg_u128(a0, inp, 0);
+        dx_arg_u128(a0, inp, n, 0);
         let r = dx_preserve();
         if r != NP_OK {
             return r;

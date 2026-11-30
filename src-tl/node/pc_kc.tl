@@ -821,7 +821,7 @@ var kc_evd: [u8; 64];    //   and data
         }
         // before T11 the low byte; above 3 it is __Invalid, which reverts
         // InvalidSignatureType at try_from in kc_authorize
-        let sigty = load8(np_arg(inp, 1) + 31);
+        let sigty = load8(np_arg(inp, n, 1) + 31);
         if gas_tempo >= Fork.T11 && sigty > 3 {
             return np_rev_empty();              // strict enum decoding
         }
@@ -829,8 +829,8 @@ var kc_evd: [u8; 64];    //   and data
         let enforce = 0;
         let is_admin = 0;
         if sel == 0x54063a55 {
-            expiry = np_be(np_arg(inp, 2) + 24, 8);
-            enforce = kc_boolw(np_arg(inp, 3));
+            expiry = np_be(np_arg(inp, n, 2) + 24, 8);
+            enforce = kc_boolw(np_arg(inp, n, 3));
             // the limits array at the offset in word 4 of the head at 4
             let lim = kc_arr(inp, n, 4, 128, 2);
             if lim == KC_NOF {
@@ -869,14 +869,14 @@ var kc_evd: [u8; 64];    //   and data
         if r != NP_OK {
             return r;
         }
-        return kc_authorize(caller20, np_arg_addr(inp, 0), inp, n, sigty, expiry, enforce, is_admin);
+        return kc_authorize(caller20, np_arg_addr(inp, n, 0), inp, n, sigty, expiry, enforce, is_admin);
     }
     if sel == 0x0163e7ec {
         // getAllowedCalls(address account, address keyId)
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        return kc_get_allowed(np_arg_addr(inp, 0), np_arg_addr(inp, 1));
+        return kc_get_allowed(np_arg_addr(inp, n, 0), np_arg_addr(inp, n, 1));
     }
     if sel == 0xf5456703 {
         // setAllowedCalls(address keyId, CallScope[] scopes)
@@ -891,7 +891,7 @@ var kc_evd: [u8; 64];    //   and data
         if r != NP_OK {
             return r;
         }
-        return kc_set_allowed(caller20, np_arg_addr(inp, 0), inp, n, lo);
+        return kc_set_allowed(caller20, np_arg_addr(inp, n, 0), inp, n, lo);
     }
     // removeAllowedCalls(address keyId, address target)
     if np_need(n, 2) == 0 {
@@ -901,7 +901,7 @@ var kc_evd: [u8; 64];    //   and data
     if r != NP_OK {
         return r;
     }
-    return kc_remove_allowed(caller20, np_arg_addr(inp, 0), np_arg_addr(inp, 1));
+    return kc_remove_allowed(caller20, np_arg_addr(inp, n, 0), np_arg_addr(inp, n, 1));
 }
 
 // ---- call scopes (TIP-1011: replace_allowed_calls, set_allowed_calls) ------

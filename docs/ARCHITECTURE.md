@@ -2826,7 +2826,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/mempool.tl` | `sc_slot` | sc_tab is 0 or the SC_N * SC_SZ-byte arena block sc_enabled allocated (its only assignment; callers call sc_enabled first), halts on 0; the entry index is masked below SC_N; reads the first 8 bytes of the caller's 32-byte hash h32 (mp_key) |
 | `src-tl/node/pc.tl` | `np_c20` | arena_alloc(32) maps 32 fresh bytes (it halts when full); stores at offsets 0..3 |
 | `src-tl/node/pc.tl` | `np_c32` | arena_alloc(32) maps 32 fresh bytes (it halts when full); four 8-byte stores at offsets 0..24 |
-| `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers check np_need(n, i + 1) first, so the input holds its 32 bytes |
 | `src-tl/node/pc_dex.tl` | `dx_alloc` | bump allocation inside dx_heap; halts (exit 93) past DX_HEAP |
 | `src-tl/node/pc_fee.tl` | `fe_bw` | word k of fe_b, its init: nd_alloc(1024); k <= 28; before the init fe_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_guard.tl` | `gd_bw` | word k of gd_b, gd_init: arena_alloc(1024); k <= 15; before the init gd_b is 0 and the word is below 64 KiB, so a use faults |

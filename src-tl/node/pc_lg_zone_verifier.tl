@@ -203,7 +203,7 @@ var tlg_zone_verifier_in_attested: u64;
             return np_rev_empty();
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 24, 8);
+        w_from_be(a + 32, np_arg(inp, n, 0), 24, 8);
         lr_set(a + 64, 0, 0, 0, 0);
         lr_set(a + 96, 0, 0, 0, 0);
         r = np_zv_host(a);

@@ -2244,7 +2244,7 @@ fn tlg_validator_config_v2_node_pstore() -> u64 {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
         tlg_validator_config_v2_node_m = 1;
         tlg_validator_config_v2_node_err = NP_OK;
         let e = tlg_validator_config_v2_node_transfer_ownership(a);
@@ -2275,7 +2275,7 @@ fn tlg_validator_config_v2_node_pstore() -> u64 {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 24, 8);
+        w_from_be(a + 32, np_arg(inp, n, 0), 24, 8);
         tlg_validator_config_v2_node_m = 1;
         tlg_validator_config_v2_node_err = NP_OK;
         let e = tlg_validator_config_v2_node_set_epoch(a);
@@ -2301,7 +2301,7 @@ fn tlg_validator_config_v2_node_pstore() -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 24, 8);
+        w_from_be(a, np_arg(inp, n, 0), 24, 8);
         tlg_validator_config_v2_node_m = 1;
         tlg_validator_config_v2_node_err = NP_OK;
         let e = tlg_validator_config_v2_node_validator_by_index(a);
@@ -2322,7 +2322,7 @@ fn tlg_validator_config_v2_node_pstore() -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         tlg_validator_config_v2_node_m = 1;
         tlg_validator_config_v2_node_err = NP_OK;
         let e = tlg_validator_config_v2_node_validator_by_address(a);
@@ -2343,7 +2343,7 @@ fn tlg_validator_config_v2_node_pstore() -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 0, 32);
+        w_from_be(a, np_arg(inp, n, 0), 0, 32);
         tlg_validator_config_v2_node_m = 1;
         tlg_validator_config_v2_node_err = NP_OK;
         let e = tlg_validator_config_v2_node_validator_by_public_key(a);
@@ -2369,8 +2369,8 @@ fn tlg_validator_config_v2_node_pstore() -> u64 {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 24, 8);
-        w_from_be(a + 64, np_arg(inp, 1), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 0), 24, 8);
+        w_from_be(a + 64, np_arg(inp, n, 1), 12, 20);
         tlg_validator_config_v2_node_m = 1;
         tlg_validator_config_v2_node_err = NP_OK;
         let e = tlg_validator_config_v2_node_transfer_validator_ownership(a);
@@ -2401,8 +2401,8 @@ fn tlg_validator_config_v2_node_pstore() -> u64 {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 24, 8);
-        w_from_be(a + 64, np_arg(inp, 1), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 0), 24, 8);
+        w_from_be(a + 64, np_arg(inp, n, 1), 12, 20);
         tlg_validator_config_v2_node_m = 1;
         tlg_validator_config_v2_node_err = NP_OK;
         let e = tlg_validator_config_v2_node_set_fee_recipient(a);
@@ -2433,7 +2433,7 @@ fn tlg_validator_config_v2_node_pstore() -> u64 {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 24, 8);
+        w_from_be(a + 32, np_arg(inp, n, 0), 24, 8);
         lr_set(a + 64, 0xffffffffffffff01, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
         lr_set(a + 96, 0xffffffffffffff03, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
         tlg_validator_config_v2_node_hk = 1;
@@ -2468,8 +2468,8 @@ fn tlg_validator_config_v2_node_pstore() -> u64 {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 24, 8);
-        w_from_be(a + 64, np_arg(inp, 1), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 24, 8);
+        w_from_be(a + 64, np_arg(inp, n, 1), 0, 32);
         lr_set(a + 96, 0xffffffffffffff01, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
         lr_set(a + 128, 0xffffffffffffff03, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
         r = v2_sig_arg(a + 160);
@@ -2508,11 +2508,11 @@ fn tlg_validator_config_v2_node_pstore() -> u64 {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 1), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 1), 0, 32);
         lr_set(a + 96, 0xffffffffffffff01, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
         lr_set(a + 128, 0xffffffffffffff03, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
-        w_from_be(a + 160, np_arg(inp, 4), 12, 20);
+        w_from_be(a + 160, np_arg(inp, n, 4), 12, 20);
         r = v2_sig_arg(a + 192);
         if r != NP_OK {
             return r;
@@ -2548,7 +2548,7 @@ fn tlg_validator_config_v2_node_pstore() -> u64 {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 24, 8);
+        w_from_be(a + 32, np_arg(inp, n, 0), 24, 8);
         tlg_validator_config_v2_node_hk = 16;
         tlg_validator_config_v2_node_vf = 1;
         tlg_validator_config_v2_node_m = 1;
@@ -2615,7 +2615,7 @@ fn tlg_validator_config_v2_node_pstore() -> u64 {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 24, 8);
+        w_from_be(a + 32, np_arg(inp, n, 0), 24, 8);
         tlg_validator_config_v2_node_hk = 32;
         tlg_validator_config_v2_node_pf = 2;
         tlg_validator_config_v2_node_m = 1;

@@ -123,7 +123,7 @@ fi
 # checks against the reference)
 if "$T/gen0" "$D/recsa.tl" tlrs > "$T/recsa.mod.tl" && grep -q 'var tlrs_sa: \[u8; 64\];' "$T/recsa.mod.tl" &&
    grep -q 'np_need(n, 5) == 0 || vc_str_arg(inp, n, 3, 0, bufaddr(tlrs_sa) + 0) == 0 || vc_str_arg(inp, n, 4, 1, bufaddr(tlrs_sa) + 16) == 0' "$T/recsa.mod.tl" &&
-   grep -q 'lr_set(a + 160, np_abi_bool(inp, 2), 0, 0, 0);' "$T/recsa.mod.tl" && grep -q 'return lr_set(d, vc_ip_bad(k0), 0, 0, 0);' "$T/recsa.mod.tl" &&
+   grep -q 'lr_set(a + 160, np_abi_bool(inp, n, 2), 0, 0, 0);' "$T/recsa.mod.tl" && grep -q 'return lr_set(d, vc_ip_bad(k0), 0, 0, 0);' "$T/recsa.mod.tl" &&
    grep -q 'if hd_eq(b + 96, b + 288, 32) == 0 && tlrs_rsa(b + 96, b + 288) == 0 {' "$T/recsa.mod.tl" &&
    grep -q 'return vc_rev_inbound();' "$T/recsa.mod.tl" && grep -q 'return vc_rev_outbound();' "$T/recsa.mod.tl"; then
   echo "PASS gen0 recsa: a record op's string arguments, host reverts and calldata words by declaration"

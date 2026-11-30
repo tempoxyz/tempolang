@@ -53,7 +53,7 @@ fn np_need(n: u64, k: u64) -> u64 {
     return 0;
 }
 
-fn np_arg(inp: u64, i: u64) -> u64 {
+fn np_arg(inp: u64, n: u64, i: u64) -> u64 {
     return inp + 4 + 32 * i;
 }
 

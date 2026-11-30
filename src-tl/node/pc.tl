@@ -702,9 +702,21 @@ unit Packed;
 
 // ---- ABI arguments ---------------------------------------------------------
 
-// Argument i (32 bytes) of calldata inp.
-@trusted("address of ABI word i of the call input: callers check np_need(n, i + 1) first, so the input holds its 32 bytes") @span(return, 32) fn np_arg(inp: u64, i: u64) -> u64 {
-    return inp + 4 + 32 * i;
+// Argument i (32 bytes) of the call input inp[0..n], its selector first.
+// Every caller checks np_need(n, i + 1) first, which reverts a shorter
+// input before the word is read, so the word lies inside the input and
+// the halt below is never reached.
+var np_arg_z: [u8; 32];
+
+@total @span(inp, n, return, 32) fn np_arg(inp: u64, n: u64, i: u64) -> u64 {
+    if i < 134217728 {                  // 32 * i stays below 2^32
+        let o = 4 + 32 * i;
+        if o + 32 <= n {
+            return inp + o;
+        }
+    }
+    rt_fatal(99);                       // unreachable: callers check np_need(n, i + 1)
+    return bufaddr(np_arg_z);
 }
 
 // Argument words decode laxly here at every fork: an address is its low 20
@@ -715,8 +727,8 @@ unit Packed;
 // own signatures, before it reads an argument. An entry never checks a
 // word's high bytes itself, so it cannot check them at the wrong fork
 // (#88, #99, #100, #101, #102).
-@total @span(return, 20) fn np_arg_addr(inp: u64, i: u64) -> u64 {
-    return np_arg(inp, i) + 12;
+@total @span(inp, n, return, 20) fn np_arg_addr(inp: u64, n: u64, i: u64) -> u64 {
+    return np_arg(inp, n, i) + 12;
 }
 
 // ---- the seam --------------------------------------------------------------

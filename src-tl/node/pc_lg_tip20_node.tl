@@ -1413,7 +1413,7 @@ var tlg_tip20_node_in_policy_id: u64;
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_balance_of(a);
@@ -1430,8 +1430,8 @@ var tlg_tip20_node_in_policy_id: u64;
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_allowance_of(a);
@@ -1547,7 +1547,7 @@ var tlg_tip20_node_in_policy_id: u64;
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_nonces(a);
@@ -1564,8 +1564,8 @@ var tlg_tip20_node_in_policy_id: u64;
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 0, 32);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 0, 32);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_has_role(a);
@@ -1582,7 +1582,7 @@ var tlg_tip20_node_in_policy_id: u64;
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 0, 32);
+        w_from_be(a, np_arg(inp, n, 0), 0, 32);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_get_role_admin(a);
@@ -1714,7 +1714,7 @@ var tlg_tip20_node_in_policy_id: u64;
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_user_reward_info(a);
@@ -1735,7 +1735,7 @@ var tlg_tip20_node_in_policy_id: u64;
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_get_pending_rewards(a);
@@ -1757,8 +1757,8 @@ var tlg_tip20_node_in_policy_id: u64;
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 1), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 1), 0, 32);
         tlg_tip20_node_hk = 3;
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
@@ -1806,8 +1806,8 @@ var tlg_tip20_node_in_policy_id: u64;
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 1), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 1), 0, 32);
         lr_set(a + 96, 0, 0, 0, 0);
         lr_set(a + 128, 0, 0, 0, 0);
         tlg_tip20_node_m = 1;
@@ -1835,9 +1835,9 @@ var tlg_tip20_node_in_policy_id: u64;
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 1), 0, 32);
-        w_from_be(a + 96, np_arg(inp, 2), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 1), 0, 32);
+        w_from_be(a + 96, np_arg(inp, n, 2), 0, 32);
         lr_set(a + 128, 1, 0, 0, 0);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
@@ -1862,9 +1862,9 @@ var tlg_tip20_node_in_policy_id: u64;
         if r != NP_OK {
             return r;
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 2), 0, 32);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 2), 0, 32);
         lr_set(a + 96, 0, 0, 0, 0);
         lr_set(a + 128, 2, 0, 0, 0);
         tlg_tip20_node_m = 1;
@@ -1891,10 +1891,10 @@ var tlg_tip20_node_in_policy_id: u64;
         if r != NP_OK {
             return r;
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 2), 0, 32);
-        w_from_be(a + 96, np_arg(inp, 3), 0, 32);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 2), 0, 32);
+        w_from_be(a + 96, np_arg(inp, n, 3), 0, 32);
         lr_set(a + 128, 3, 0, 0, 0);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
@@ -1921,8 +1921,8 @@ var tlg_tip20_node_in_policy_id: u64;
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 1), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 1), 0, 32);
         lr_set(a + 96, 0, 0, 0, 0);
         lr_set(a + 128, 0, 0, 0, 0);
         tlg_tip20_node_m = 1;
@@ -1949,9 +1949,9 @@ var tlg_tip20_node_in_policy_id: u64;
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 1), 0, 32);
-        w_from_be(a + 96, np_arg(inp, 2), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 1), 0, 32);
+        w_from_be(a + 96, np_arg(inp, n, 2), 0, 32);
         lr_set(a + 128, 1, 0, 0, 0);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
@@ -1977,7 +1977,7 @@ var tlg_tip20_node_in_policy_id: u64;
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 0, 32);
         lr_set(a + 64, 0, 0, 0, 0);
         lr_set(a + 96, 0, 0, 0, 0);
         tlg_tip20_node_m = 1;
@@ -2004,8 +2004,8 @@ var tlg_tip20_node_in_policy_id: u64;
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 0, 32);
-        w_from_be(a + 64, np_arg(inp, 1), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 0, 32);
+        w_from_be(a + 64, np_arg(inp, n, 1), 0, 32);
         lr_set(a + 96, 1, 0, 0, 0);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
@@ -2031,8 +2031,8 @@ var tlg_tip20_node_in_policy_id: u64;
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 1), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 1), 0, 32);
         lr_set(a + 96, 0, 0, 0, 0);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
@@ -2061,8 +2061,8 @@ var tlg_tip20_node_in_policy_id: u64;
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 1), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 1), 0, 32);
         lr_set(a + 96, 1, 0, 0, 0);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
@@ -2088,8 +2088,8 @@ var tlg_tip20_node_in_policy_id: u64;
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 0, 32);
-        w_from_be(a + 64, np_arg(inp, 1), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 0), 0, 32);
+        w_from_be(a + 64, np_arg(inp, n, 1), 12, 20);
         lr_set(a + 96, 1, 0, 0, 0);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
@@ -2115,8 +2115,8 @@ var tlg_tip20_node_in_policy_id: u64;
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 0, 32);
-        w_from_be(a + 64, np_arg(inp, 1), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 0), 0, 32);
+        w_from_be(a + 64, np_arg(inp, n, 1), 12, 20);
         lr_set(a + 96, 0, 0, 0, 0);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
@@ -2142,7 +2142,7 @@ var tlg_tip20_node_in_policy_id: u64;
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 0, 32);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_renounce_role(a);
@@ -2167,8 +2167,8 @@ var tlg_tip20_node_in_policy_id: u64;
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 0, 32);
-        w_from_be(a + 64, np_arg(inp, 1), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 0, 32);
+        w_from_be(a + 64, np_arg(inp, n, 1), 0, 32);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_set_role_admin(a);
@@ -2241,7 +2241,7 @@ var tlg_tip20_node_in_policy_id: u64;
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 0, 32);
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
         let e = tlg_tip20_node_set_supply_cap(a);
@@ -2266,7 +2266,7 @@ var tlg_tip20_node_in_policy_id: u64;
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 24, 8);
+        w_from_be(a + 32, np_arg(inp, n, 0), 24, 8);
         tlg_tip20_node_hk = 4;
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;
@@ -2293,7 +2293,7 @@ var tlg_tip20_node_in_policy_id: u64;
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
         tlg_tip20_node_hk = 8;
         tlg_tip20_node_m = 1;
         tlg_tip20_node_err = NP_OK;

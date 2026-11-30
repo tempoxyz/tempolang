@@ -425,8 +425,8 @@ fn tlg_nonce_do_check_and_mark_expiring_nonce(x0: u64, x1: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 0, 32);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 0, 32);
         tlg_nonce_m = 1;
         tlg_nonce_err = NP_OK;
         let e = tlg_nonce_get_nonce(a);

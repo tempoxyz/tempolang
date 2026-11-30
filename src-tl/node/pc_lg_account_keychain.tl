@@ -2741,8 +2741,8 @@ fn tlg_account_keychain_pforget(s: u64, k0: u64, k1: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
         tlg_account_keychain_m = 1;
         tlg_account_keychain_err = NP_OK;
         let e = tlg_account_keychain_get_key(a);
@@ -2777,9 +2777,9 @@ fn tlg_account_keychain_pforget(s: u64, k0: u64, k1: u64) -> u64 {
         if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 2), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 2), 12, 20);
         r = np_kc_host_rl(a);
         if r != NP_OK {
             return r;
@@ -2815,9 +2815,9 @@ fn tlg_account_keychain_pforget(s: u64, k0: u64, k1: u64) -> u64 {
         if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 2), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 2), 12, 20);
         r = np_kc_host_rl(a);
         if r != NP_OK {
             return r;
@@ -2854,8 +2854,8 @@ fn tlg_account_keychain_pforget(s: u64, k0: u64, k1: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
         r = np_kc_host(a);
         if r != NP_OK {
             return r;
@@ -2915,8 +2915,8 @@ fn tlg_account_keychain_pforget(s: u64, k0: u64, k1: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 0, 32);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 0, 32);
         tlg_account_keychain_m = 1;
         tlg_account_keychain_err = NP_OK;
         let e = tlg_account_keychain_is_key_authorization_witness_burned(a);
@@ -2947,7 +2947,7 @@ fn tlg_account_keychain_pforget(s: u64, k0: u64, k1: u64) -> u64 {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
         r = np_kc_host(a);
         if r != NP_OK {
             return r;
@@ -2990,7 +2990,7 @@ fn tlg_account_keychain_pforget(s: u64, k0: u64, k1: u64) -> u64 {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 0, 32);
         r = np_kc_host(a);
         if r != NP_OK {
             return r;
@@ -3030,9 +3030,9 @@ fn tlg_account_keychain_pforget(s: u64, k0: u64, k1: u64) -> u64 {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 96, np_arg(inp, 1), 12, 20);
-        w_from_be(a + 128, np_arg(inp, 2), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 96, np_arg(inp, n, 1), 12, 20);
+        w_from_be(a + 128, np_arg(inp, n, 2), 0, 32);
         r = np_kc_host_limit(a);
         if r != NP_OK {
             return r;

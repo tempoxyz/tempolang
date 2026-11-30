@@ -3919,8 +3919,8 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 24, 8);
-        w_from_be(a + 64, np_arg(inp, 1), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 0), 24, 8);
+        w_from_be(a + 64, np_arg(inp, n, 1), 12, 20);
         tlg_tip403_registry_m = 1;
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_set_policy_admin(a);
@@ -3950,9 +3950,9 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 24, 8);
-        w_from_be(a + 64, np_arg(inp, 1), 12, 20);
-        lr_set(a + 96, np_abi_bool(inp, 2), 0, 0, 0);
+        w_from_be(a + 32, np_arg(inp, n, 0), 24, 8);
+        w_from_be(a + 64, np_arg(inp, n, 1), 12, 20);
+        lr_set(a + 96, np_abi_bool(inp, n, 2), 0, 0, 0);
         tlg_tip403_registry_m = 1;
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_modify_policy_whitelist(a);
@@ -3982,9 +3982,9 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 24, 8);
-        w_from_be(a + 64, np_arg(inp, 1), 12, 20);
-        lr_set(a + 96, np_abi_bool(inp, 2), 0, 0, 0);
+        w_from_be(a + 32, np_arg(inp, n, 0), 24, 8);
+        w_from_be(a + 64, np_arg(inp, n, 1), 12, 20);
+        lr_set(a + 96, np_abi_bool(inp, n, 2), 0, 0, 0);
         tlg_tip403_registry_m = 1;
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_modify_policy_blacklist(a);
@@ -4028,7 +4028,7 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 24, 8);
+        w_from_be(a, np_arg(inp, n, 0), 24, 8);
         tlg_tip403_registry_m = 1;
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_policy_exists(a);
@@ -4048,7 +4048,7 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 24, 8);
+        w_from_be(a, np_arg(inp, n, 0), 24, 8);
         tlg_tip403_registry_m = 1;
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_policy_data(a);
@@ -4074,7 +4074,7 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 24, 8);
+        w_from_be(a, np_arg(inp, n, 0), 24, 8);
         tlg_tip403_registry_m = 1;
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_compound_policy_data(a);
@@ -4105,8 +4105,8 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 1), 31, 1);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 1), 31, 1);
         tlg_tip403_registry_m = 1;
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_create_policy(a);
@@ -4135,8 +4135,8 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 1), 31, 1);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 1), 31, 1);
         tlg_tip403_registry_aj[3] = 2;
         tlg_tip403_registry_an[3] = tlg_tip403_registry_alen(2);
         // unreachable: a longer array needs more calldata than a block buys
@@ -4172,9 +4172,9 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 24, 8);
-        w_from_be(a + 64, np_arg(inp, 1), 24, 8);
-        w_from_be(a + 96, np_arg(inp, 2), 24, 8);
+        w_from_be(a + 32, np_arg(inp, n, 0), 24, 8);
+        w_from_be(a + 64, np_arg(inp, n, 1), 24, 8);
+        w_from_be(a + 96, np_arg(inp, n, 2), 24, 8);
         tlg_tip403_registry_m = 1;
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_create_compound_policy(a);
@@ -4201,9 +4201,9 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
         if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 2), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 2), 12, 20);
         tlg_tip403_registry_m = 1;
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_check_receive_policy(a);
@@ -4260,7 +4260,7 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         r = np_403_tip20(a);
         if r != NP_OK {
             return r;
@@ -4295,9 +4295,9 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 24, 8);
-        w_from_be(a + 64, np_arg(inp, 1), 24, 8);
-        w_from_be(a + 96, np_arg(inp, 2), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 0), 24, 8);
+        w_from_be(a + 64, np_arg(inp, n, 1), 24, 8);
+        w_from_be(a + 96, np_arg(inp, n, 2), 12, 20);
         r = np_403_recv_host(a);
         if r != NP_OK {
             return r;
@@ -4329,7 +4329,7 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         tlg_tip403_registry_m = 1;
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_receive_policy(a);
@@ -4361,8 +4361,8 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 24, 8);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 24, 8);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
         lr_set(a + 64, 4, 0, 0, 0);
         tlg_tip403_registry_m = 1;
         tlg_tip403_registry_err = NP_OK;
@@ -4386,8 +4386,8 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 24, 8);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 24, 8);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
         lr_set(a + 64, 1, 0, 0, 0);
         tlg_tip403_registry_m = 1;
         tlg_tip403_registry_err = NP_OK;
@@ -4411,8 +4411,8 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 24, 8);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 24, 8);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
         lr_set(a + 64, 2, 0, 0, 0);
         tlg_tip403_registry_m = 1;
         tlg_tip403_registry_err = NP_OK;
@@ -4436,8 +4436,8 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 24, 8);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 24, 8);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
         lr_set(a + 64, 3, 0, 0, 0);
         tlg_tip403_registry_m = 1;
         tlg_tip403_registry_err = NP_OK;

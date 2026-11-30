@@ -25,7 +25,7 @@
 //       strict (canonical offsets, zero padding, no gaps; T11+), validate
 //       (type_check of every value word, UTF-8 strings; T11+ and the account
 //       shim) and trail (trailing bytes allowed after a strict encoding; T12+).
-//   np_abi_bool(inp, i)   word i != 0 (bool before T11)
+//   np_abi_bool(inp, n, i) word i != 0 (bool before T11)
 //   np_abi_utf8(p, len)   1 when p[0..len) is valid UTF-8 (core::str::from_utf8)
 //
 // The three precompile regimes (dispatch.rs):
@@ -1077,8 +1077,8 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
 
 // A bool argument word as alloy decodes it before T11 (any nonzero word);
 // from T11 np_abi_ok has already required 0 or 1.
-@total fn np_abi_bool(inp: u64, i: u64) -> u64 {
-    return hd_iszero(np_arg(inp, i), 32) == 0;
+@total @span(inp, n) fn np_abi_bool(inp: u64, n: u64, i: u64) -> u64 {
+    return hd_iszero(np_arg(inp, n, i), 32) == 0;
 }
 
 // One step of core::str::lossy's Utf8Chunks over p[i..len): the index after

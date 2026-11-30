@@ -1319,7 +1319,7 @@ fn tlg_validator_config_pflush() -> u64 {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
         tlg_validator_config_m = 1;
         tlg_validator_config_err = NP_OK;
         let e = tlg_validator_config_change_owner(a);
@@ -1346,7 +1346,7 @@ fn tlg_validator_config_pflush() -> u64 {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 24, 8);
+        w_from_be(a + 32, np_arg(inp, n, 0), 24, 8);
         tlg_validator_config_m = 1;
         tlg_validator_config_err = NP_OK;
         let e = tlg_validator_config_set_next_full_dkg_ceremony(a);
@@ -1373,8 +1373,8 @@ fn tlg_validator_config_pflush() -> u64 {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 1), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 1), 0, 32);
         tlg_validator_config_rp = 1;
         tlg_validator_config_m = 1;
         tlg_validator_config_err = NP_OK;
@@ -1405,8 +1405,8 @@ fn tlg_validator_config_pflush() -> u64 {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 24, 8);
-        w_from_be(a + 64, np_arg(inp, 1), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 24, 8);
+        w_from_be(a + 64, np_arg(inp, n, 1), 0, 32);
         tlg_validator_config_m = 1;
         tlg_validator_config_err = NP_OK;
         let e = tlg_validator_config_change_validator_status_by_index(a);
@@ -1428,7 +1428,7 @@ fn tlg_validator_config_pflush() -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         tlg_validator_config_m = 1;
         tlg_validator_config_err = NP_OK;
         let e = tlg_validator_config_validators_of(a);
@@ -1454,11 +1454,11 @@ fn tlg_validator_config_pflush() -> u64 {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 1), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 1), 0, 32);
         lr_set(a + 96, 0xffffffffffffff01, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
         lr_set(a + 128, 0xffffffffffffff03, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
-        lr_set(a + 160, np_abi_bool(inp, 2), 0, 0, 0);
+        lr_set(a + 160, np_abi_bool(inp, n, 2), 0, 0, 0);
         tlg_validator_config_m = 1;
         tlg_validator_config_err = NP_OK;
         let e = tlg_validator_config_add_validator(a);
@@ -1485,8 +1485,8 @@ fn tlg_validator_config_pflush() -> u64 {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 1), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 1), 0, 32);
         lr_set(a + 96, 0xffffffffffffff01, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
         lr_set(a + 128, 0xffffffffffffff03, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
         tlg_validator_config_rp = 1;
@@ -1552,7 +1552,7 @@ fn tlg_validator_config_pflush() -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        if hd_iszero(np_arg(inp, 0), 24) == 0 {
+        if hd_iszero(np_arg(inp, n, 0), 24) == 0 {
             // an index past u64: Panic(0x32), as the reference's bounds check
             np_rev(0x4e487b71);
             hd_zero(np_o() + 4, 32);
@@ -1560,7 +1560,7 @@ fn tlg_validator_config_pflush() -> u64 {
             np_out_len = 36;
             return NP_REV;
         }
-        w_set64(a, np_be(np_arg(inp, 0) + 24, 8));
+        w_set64(a, np_be(np_arg(inp, n, 0) + 24, 8));
         hd_u64_32(a + 32, 1);
         r = np_sload(tlg_validator_config_acct(), a + 32, o);
         if r != NP_OK {
@@ -1574,7 +1574,7 @@ fn tlg_validator_config_pflush() -> u64 {
             np_out_len = 36;
             return NP_REV;
         }
-        if np_be(np_arg(inp, 0) + 24, 8) >= np_be(o + 24, 8) {
+        if np_be(np_arg(inp, n, 0) + 24, 8) >= np_be(o + 24, 8) {
             // past the length: Panic(0x32), as the reference's bounds check
             np_rev(0x4e487b71);
             hd_zero(np_o() + 4, 32);
