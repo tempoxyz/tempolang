@@ -151,6 +151,11 @@ var mt_sym: [u64; SF_FN];
 var mt_tot: [u8; SF_FN];
 var mt_tr: [u64; SF_FN];
 var mt_det: [u8; SF_FN];        // @deterministic (tl0c/det.tl)
+// @refines(REF, ABS): REF's token + 1 and ABS's (0: none); @unrefined:
+// its reason's token + 1 (scripts/meter.sh's refinement lines)
+var mt_rf: [u64; SF_FN];
+var mt_ra: [u64; SF_FN];
+var mt_ru: [u64; SF_FN];
 @capacity(SF_FN, fatal) var mt_n: u64;
 var mt_w: [u8; 16] = "meter0";
 
@@ -200,6 +205,14 @@ var mt_w: [u8; 16] = "meter0";
     return 0;
 }
 
+// An identifier token's name.
+@total fn mt_tok_sym(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    return mt_sym_put(un_tv(t));
+}
+
 @total fn mt_sym_put(s: u64) -> u64 {
     let k = 0;
     if s >= SYM_CAP {
@@ -226,6 +239,8 @@ var mt_w: [u8; 16] = "meter0";
 //     C <checked lines> T <trusted lines> L <legacy lines>
 //     t <function> <reason>      each @trusted function not @total
 //     m <reason>                 a @trusted("reason"); module
+//     r <function> <REF> <ABS>   each @refines(REF, ABS) ("-" without ABS)
+//     u <function> <reason>      each @unrefined("reason")
 //
 // where a function's lines run from its first attribute (or fn) to its
 // closing brace; lines outside functions are not counted.
@@ -242,6 +257,9 @@ fn tl0c_meter0() -> u64 {
     let ptr = 0;
     let prs = 0;
     let pdet = 0;
+    let prf = 0;
+    let pra = 0;
+    let pru = 0;
     let dmode = 0;
     mt_n = 0;
     // Each pass consumes a token and the EOF token is below MAX_TOK, so
@@ -272,6 +290,17 @@ fn tl0c_meter0() -> u64 {
                     }
                     if w == 10 && un_tk(t + 1) == TK_STR {
                         prs = t + 2;
+                    }
+                    // @refines(REF[, ABS]), @unrefined("reason"): the
+                    // build (safety.tl) checks their shape
+                    if w == 41 && un_tk(t + 1) == TK_IDENT {
+                        prf = t + 2;
+                        if t + 3 < MAX_TOK && sf_isp(t + 2, P_COMMA) && un_tk(t + 3) == TK_IDENT {
+                            pra = t + 4;
+                        }
+                    }
+                    if w == 42 && un_tk(t + 1) == TK_STR {
+                        pru = t + 2;
                     }
                     t = sf_match(t) + 1;
                 }
@@ -325,6 +354,12 @@ fn tl0c_meter0() -> u64 {
             mt_tot[mt_n] = ptot != 0;
             mt_det[mt_n] = pdet == 1;
             pdet = 0;
+            mt_rf[mt_n] = prf;
+            mt_ra[mt_n] = pra;
+            mt_ru[mt_n] = pru;
+            prf = 0;
+            pra = 0;
+            pru = 0;
             mt_tr[mt_n] = 0;
             if ptr {
                 // prs is a token index.
@@ -366,6 +401,9 @@ fn tl0c_meter0() -> u64 {
                 // were not a function's.
                 pl = 0;
                 pdet = 0;
+                prf = 0;
+                pra = 0;
+                pru = 0;
             }
             t = t + 1;
         }
@@ -429,6 +467,35 @@ fn tl0c_meter0() -> u64 {
             mt_sym_put(mt_sym[i]);
             put(' ');
             mt_str(r - 1);
+            put(10);
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < mt_n fuel SF_FN {
+        let f = mt_rf[i];
+        let u = mt_ru[i];
+        if f != 0 {
+            put('r');
+            put(' ');
+            mt_sym_put(mt_sym[i]);
+            put(' ');
+            mt_tok_sym(f - 1);
+            put(' ');
+            let a = mt_ra[i];
+            if a == 0 {
+                put('-');
+            } else {
+                mt_tok_sym(a - 1);
+            }
+            put(10);
+        }
+        if u != 0 {
+            put('u');
+            put(' ');
+            mt_sym_put(mt_sym[i]);
+            put(' ');
+            mt_str(u);
             put(10);
         }
         i = i + 1;

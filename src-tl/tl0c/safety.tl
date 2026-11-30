@@ -150,7 +150,7 @@ var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
 const SF_WBUF = 320;     // sf_words's bytes
-var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost ";
+var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined ";
 // @modifies_assumed("reason") per function symbol, and the pending one: the
 // function's call2 sites run generated code assumed to store no tl0 global
 // (tests/jit_stores checks the generated code; scripts/scorecard.sh counts
@@ -163,6 +163,9 @@ var sf_pc2: u64;
 // report, 0 none: not a root).
 var sf_root: [u8; SYM_CAP];
 var sf_proot: u64;
+// A pending @refines(REF, ABS) or @unrefined("reason") (1), while pass 1
+// reads an item's attributes: only a function may carry one.
+var sf_prf: u64;
 var sf_rmk: [u8; SF_FN];
 var sf_rtxt: [u8; 96] = " @roots\0 @roots(report)\0 root\0roots dispatchers \0 roots \0 bound \0 nested \0 unbound \0 finite \0";
 // @rec(N) per function, @pre's "(" token + 1, @range(N) + 1 per var, and
@@ -541,6 +544,7 @@ fn sf_attrs() -> u64 {
     sf_psl = 0;
     sf_proot = 0;
     sf_pc2 = 0;
+    sf_prf = 0;
     cy_pn = 0;
     gn_reset_p();
     dt_reset_p();
@@ -728,10 +732,58 @@ fn sf_attrs() -> u64 {
         } else if w >= 37 && w <= 40 {
             // @mode(...), @atomic, @zero_alloc, @ghost(...): tl0c/modes.tl
             md_attr(w - 37);
+        } else if w == 41 || w == 42 {
+            // @refines(REF, ABS): the function is an engine step that
+            // refines the reference step REF under the abstraction ABS
+            // (abs(step(s)) == REF(abs(s))); @unrefined("reason"): an
+            // engine step with no refinement proof, and why. Neither
+            // changes the code: the refinement checkers
+            // (src-tl/tests/refck_*.tl) discharge each @refines, and
+            // scripts/meter.sh (docs/ARCHITECTURE.md, "Refinement")
+            // counts them and requires one of the two on every engine step
+            // function in its scope.
+            if eat_p(P_LP) == 0 {
+                t0_fail(60);
+            }
+            if w == 41 {
+                if sf_tk(tp) != TK_IDENT {
+                    t0_fail(60);
+                }
+                let tq = tp;
+                if tq >= MAX_TOK {
+                    fail_at(1, 0);
+                }
+                tp = tq + 1;
+                if eat_p(P_COMMA) {
+                    if sf_tk(tp) != TK_IDENT {
+                        t0_fail(60);
+                    }
+                    let tq = tp;
+                    if tq >= MAX_TOK {
+                        fail_at(1, 0);
+                    }
+                    tp = tq + 1;
+                }
+            } else {
+                if sf_tk(tp) != TK_STR {
+                    t0_fail(60);
+                }
+                let tq = tp;
+                if tq >= MAX_TOK {
+                    fail_at(1, 0);
+                }
+                tp = tq + 1;
+            }
+            want_p(P_RP);
+            // one of the two, not both
+            if ((seen >> 41) & 3) == 3 {
+                t0_fail(60);
+            }
+            sf_prf = 1;
         }
     }
     if any && tk_is_p(P_SEMI) {
-        if es_pe != 0 || es_pm != 0 {
+        if es_pe != 0 || es_pm != 0 || sf_prf != 0 {
             t0_fail(60);
         }
         bg_not_fn();
@@ -759,21 +811,21 @@ fn sf_attrs() -> u64 {
                 t0_fail(60);
             }
             want = S_VAR;
-            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_n != bg_p0 || sf_proot != 0 || ic_pending() || gn_ppure != 0 || es_pe != 0 || es_pm != 0 || sf_pc2 != 0 {
+            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_n != bg_p0 || sf_proot != 0 || ic_pending() || gn_ppure != 0 || es_pe != 0 || es_pm != 0 || sf_pc2 != 0 || sf_prf != 0 {
                 tp = j;
                 t0_fail(60);
             }
         }
         // @keyed(K) alone may come before a var (tl0c/det.tl).
-        if want == S_FN && dt_var_only() && sf_pa == 0 && sf_pon == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && sf_proot == 0 && rg_pspan == 0 && sf_psl == 0 && bg_n == bg_p0 && ic_pending() == 0 && es_pe == 0 && es_pm == 0 && sf_iskw(j, S_VAR) {
+        if want == S_FN && dt_var_only() && sf_pa == 0 && sf_prf == 0 && sf_pon == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && sf_proot == 0 && rg_pspan == 0 && sf_psl == 0 && bg_n == bg_p0 && ic_pending() == 0 && es_pe == 0 && es_pm == 0 && sf_iskw(j, S_VAR) {
             want = S_VAR;
         }
         // @stage alone may come before a var or a const (tl0c/gens.tl).
-        if want == S_FN && sf_pa == 0 && sf_pon == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && sf_proot == 0 && rg_pspan == 0 && sf_psl == 0 && bg_n == bg_p0 && ic_pending() == 0 && gn_want(j) != 0 {
+        if want == S_FN && sf_pa == 0 && sf_prf == 0 && sf_pon == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && sf_proot == 0 && rg_pspan == 0 && sf_psl == 0 && bg_n == bg_p0 && ic_pending() == 0 && gn_want(j) != 0 {
             want = sf_tv(j);
         }
         // @slots alone may also come before a const (tl0c/own.tl).
-        let lone = sf_psl != 0 && sf_pa == 0 && sf_pon == 0 && rg_pspan == 0 && sf_proot == 0 && cy_pn == 0 && sf_pr == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && bg_n == bg_p0 && ic_pending() == 0 && es_pe == 0 && es_pm == 0;
+        let lone = sf_psl != 0 && sf_pa == 0 && sf_prf == 0 && sf_pon == 0 && rg_pspan == 0 && sf_proot == 0 && cy_pn == 0 && sf_pr == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && bg_n == bg_p0 && ic_pending() == 0 && es_pe == 0 && es_pm == 0;
         if !(sf_tk(j) == TK_IDENT && sf_tv(j) == want) && !(lone && sf_iskw(j, S_CONST)) {
             tp = j;
             t0_fail(60);
