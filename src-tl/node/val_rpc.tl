@@ -332,6 +332,10 @@ fn vr_poll() -> u64 {
     }
     vr_hold_tick();
     let t0 = imp_now_us();
+    if FW_XE == 1 {
+        // xe's store-side stats line (src-tl/xe/xe_fin.tl)
+        xfw_drain();
+    }
     let k = wadd(vr_fr_drain(0), rh_serve_ready(16));
     vr_rpc_us = wadd(vr_rpc_us, wsub(imp_now_us(), t0));
     vr_n_req = wadd(vr_n_req, k);
@@ -356,6 +360,9 @@ fn vr_poll_until(end: u64) -> u64 {
         return 0;
     }
     vr_hold_tick();
+    if FW_XE == 1 {
+        xfw_drain();
+    }
     let t0 = imp_now_us();
     let k = 0;
     let more = 0;
@@ -400,6 +407,9 @@ fn vr_poll_until(end: u64) -> u64 {
     if spv_role == 1 {
         return spv_post_block(raw, n, 0);
     }
+    if FW_XE == 1 {
+        xfh_clear();
+    }
     return rpc_after_block(raw, n, raw, 0);
 }
 
@@ -419,6 +429,11 @@ fn vr_poll_until(end: u64) -> u64 {
         return spv_post_block(raw, n, 1);
     }
     vr_n_blk = wadd(vr_n_blk, 1);
+    if FW_XE == 1 {
+        // xe's own block's transaction hashes from its records, for the
+        // store (src-tl/xe/xe_fin.tl)
+        xfh_load(mem_sl(bufaddr(vt_dig), VT_N * 32, s * 32, 32), vt_num[s]);
+    }
     return rpc_after_block(raw, n, raw, 0);
 }
 
