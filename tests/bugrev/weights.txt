@@ -1,14 +1,15 @@
 # Per-case weights for tests/bugrev/run.sh's SHARD=i/n split: NAME seconds,
 # each case's wall time on a GitHub ubuntu-latest runner (4 cores, four
 # cases at once), from the light gate's "time bugrev/NAME Ns" lines. A case
-# not listed weighs run.sh's WDEF.
+# not listed weighs run.sh's WDEF. "mem" marks a case that runs a big state
+# suite: the shards keep those apart (run.sh's spread).
 stale_read_677 191
 policy_pad_672 181
-d3x_r3_zombie 133
-counter_read_670 122
-d3_warm_bg_key 105
-d3_has_storage_top 93
-d3_vpx_churn 65
+d3x_r3_zombie 133 mem
+counter_read_670 122 mem
+d3_warm_bg_key 105 mem
+d3_has_storage_top 93 mem
+d3_vpx_churn 65 mem
 recipient_read_674 62
 v3t_miss_store_ahead 46
 xe_reject_undo_tip 45
@@ -201,4 +202,4 @@ fetch_retry_exit_669 1
 dw_live_unchecked 1
 dw_eth_unlive 1
 drv_fuel_nounit 1
-d3h_owner_wipe 400
+d3h_owner_wipe 1100 mem
