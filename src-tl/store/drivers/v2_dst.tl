@@ -2393,7 +2393,10 @@ fn vd_kill(seed: u64, blocks: u64, pre: u64) -> u64 {
 // KINDS: 1 the plain path (v2_finalize), 2 the given-root path (disk3's:
 // v2_finalize_given with the model's storage roots and bucket records, every
 // in-line merge's summaries exported, undone and imported as the forked
-// merger's adoption takes them), 3 both (the default).
+// merger's adoption takes them), 3 both (the default); 4 the wrap
+// (vd_cm_big); 8 disk3's kept-layer commit path (vd_cm_kloop:
+// v2_keep_root, v2_finalize_kept with a kept layer above, a pop of the top
+// kept layer, a fall back to v2_finalize from staging).
 // The server, forked before any store code ran (vd_cm_serve), takes each
 // crash point and enumerates the outcomes of its pending writes (simdisk
 // sd_sel): each lost, landed whole, or torn at a sector boundary (its first
@@ -2466,6 +2469,8 @@ var vd_cm_omax: u64;
 var vd_cm_rj: u64;
 var vd_cm_sm: u64;
 var vd_cm_stop: u64;
+var vd_cm_kept: u64;            // kind 8 (kept): disk3's kept-layer commit path (vd_cm_kloop)
+var vd_cm_krf: u64;             // its keeps refused (finalized from staging instead)
 var vd_cm_big: u64;             // kind 4 (wrap): blocks of every account and VD_CMBS slots each, records of over half the WAL ring
 var vd_cm_ns: u64;              // the slots per owner the workload writes and the reads check
 var vd_cm_from: u64;            // crash points from this block's finalization on (0, 1: all)
@@ -2705,7 +2710,7 @@ fn vd_cm_block() -> u64 {
                 vd_put_slot(a, vd_below(VD_CMNS) % VD_NS);
                 j = j + 1;
             }
-        } else if w < 33 && vd_ncode < 64 {
+        } else if w < 33 && vd_ncode < 64 && vd_cm_kept == 0 {
             let c = vd_code(vd_ncode);
             let len = 1 + vd_below(250) % 250;
             store64(c, len);
@@ -2792,7 +2797,7 @@ fn vd_cm_reads() -> u64 {
 
 // --- failure reports ---
 
-var vd_cm_wd: [u8; 1152] = "create|finalize|close|open|settle|replay|end|open failed|damage reported|recovered a block outside the range|root differs|meta differs|reads differ|probe root differs|clean close failed|reopen failed|reopen differs|recovery process died|second recovery process died|crashmc FAIL point k=| op=write off=| len=| op=fsync| op=after-the-last| kind=|given|plain| phase=| blocks |..| pending=| outcome=| then recovery lost power at its op | with its writes lost| with its writes whole|: | (got |crashmc kinds=| blocks=| bucket=| lanes=| P=| omax=| samples=| rj=| points=| of=| exhaustive=| sampled=| outcomes=| recovery_crashes=| recoveries=| most_pending=| most_pending_exhaustive=| first_failing_point=| fail=|meter: crashmc points | of | checked (exhaustive |, sampled |), outcomes |, recoveries |, P<=|, | s|crash point process died (wait status)| reopens=|crashmc points by phase:|wrap|flip protocol: a superblock written with a generation other than the durable one's + 1|flip protocol: the durable superblock's own slot written|flip protocol: a page the durable superblock names written before the flip| flip_checks=|";
+var vd_cm_wd: [u8; 1152] = "create|finalize|close|open|settle|replay|end|open failed|damage reported|recovered a block outside the range|root differs|meta differs|reads differ|probe root differs|clean close failed|reopen failed|reopen differs|recovery process died|second recovery process died|crashmc FAIL point k=| op=write off=| len=| op=fsync| op=after-the-last| kind=|given|plain| phase=| blocks |..| pending=| outcome=| then recovery lost power at its op | with its writes lost| with its writes whole|: | (got |crashmc kinds=| blocks=| bucket=| lanes=| P=| omax=| samples=| rj=| points=| of=| exhaustive=| sampled=| outcomes=| recovery_crashes=| recoveries=| most_pending=| most_pending_exhaustive=| first_failing_point=| fail=|meter: crashmc points | of | checked (exhaustive |, sampled |), outcomes |, recoveries |, P<=|, | s|crash point process died (wait status)| reopens=|crashmc points by phase:|wrap|flip protocol: a superblock written with a generation other than the durable one's + 1|flip protocol: the durable superblock's own slot written|flip protocol: a page the durable superblock names written before the flip| flip_checks=|kept|";
 
 fn vd_cm_word(k: u64) -> u64 {
     let i = 0;
@@ -2831,6 +2836,8 @@ fn vd_cm_fail(r: u64, got: u64) -> u64 {
         vd_cm_word(25);
     } else if vd_cm_kind == 4 {
         vd_cm_word(68);
+    } else if vd_cm_kind == 8 {
+        vd_cm_word(73);
     } else {
         vd_cm_word(26);
     }
@@ -3479,6 +3486,145 @@ fn vd_cm_model(b: u64) -> u64 {
     return 0;
 }
 
+// Kind 8 (kept): disk3's own commit path (node/state_disk3.tl d3_keep and
+// d3_commit1). Each block's batch is rooted over the kept layer below and
+// kept (v2_keep_root); the bottom kept layer is finalized
+// (v2_finalize_kept: its WAL record written and synced) once the next
+// block is kept over it, so every such record is written beside a layer
+// that is not final. At b % 4 == 1 the top kept layer, kept over the one
+// just finalized, is popped (v2_unfin_pop: d3_commit1's kept layers of
+// another fork) and the block run again. A keep
+// refused (a wipe of an owner with a trie), or b % 7 == 2, drops every kept
+// layer and finalizes the block from staging over the model's whole state
+// (v2_finalize: d3_commit1's other-fork path). At b % 3 == 0 and before the
+// clean close at BLOCKS / 2 every kept layer is finalized, the last with
+// none above it (only then do in-line merges run); at BLOCKS / 2 + 2 a
+// drop with a kept layer held over a finalized one not merged, and a WAL
+// replay (the kept block never acknowledged, lost). No meta and no codes (the kept path carries
+// neither through the model). Returns the last acknowledged block.
+fn vd_cm_ktop() -> u64 {
+    if vd_kn == 0 || vd_kn > VD_KMAX {
+        return vd_restore();
+    }
+    return vd_kget(vd_kn - 1);
+}
+
+// The bottom kept layer finalized: the model's committed state is its.
+fn vd_cm_kfin1(acked: u64) -> u64 {
+    let fb = vd_kblk[0];
+    vd_cm_phase_set(2, acked, fb);
+    let rc = v2_finalize_kept(fb);
+    vd_ok(rc == 0, 92);
+    vd_kget(0);
+    vd_save();
+    let i = 1;
+    while i < vd_kn && i < VD_KMAX fuel VD_KMAX {
+        vd_cp(vd_kslot(i - 1), vd_kslot(i), VD_KS);
+        vd_kblk[i - 1] = vd_kblk[i];
+        i = i + 1;
+    }
+    if vd_kn > 0 {
+        vd_kn = vd_kn - 1;
+    }
+    vd_ok(v2_unfin() == vd_kn, 93);
+    vd_ok(v2_block() == fb, 94);
+    return fb;
+}
+
+fn vd_cm_kloop(blocks: u64) -> u64 {
+    vd_kn = 0;
+    let root = bufaddr(vd_tmp) + 2048;
+    let want = bufaddr(vd_tmp) + 2080;
+    let acked = 0;
+    let b = 1;
+    while b <= blocks && b < VD_CMB fuel VD_CMB {
+        let tries = 0;
+        let again = 1;
+        while again == 1 && tries < 2 fuel 2 {
+            again = 0;
+            let fall = 0;
+            vd_cm_ktop();
+            vd_cm_block();
+            if b % 5 == 3 && tries == 0 {
+                // an aborted block
+                v2_root_pending(root);
+                v2_abort();
+                vd_cm_ktop();
+                vd_cm_block();
+            }
+            vd_ref_root(want);
+            vd_ok(v2_root_pending(root) == 0, 31);
+            vd_ok(vd_eq(root, want, 32), 32);
+            vd_cm_model(b);
+            if b % 7 == 2 || vd_kn >= VD_KMAX {
+                fall = 1;
+            } else if v2_keep_root(b) != 0 {
+                fall = 1;
+                vd_cm_krf = wadd(vd_cm_krf, 1);
+            } else {
+                vd_kput(vd_kn);
+                vd_kblk[vd_kn] = b;
+                vd_kn = vd_kn + 1;
+                vd_ok(v2_unfin() == vd_kn, 95);
+            }
+            if fall == 1 {
+                v2_abort();
+                v2_unfin_drop();
+                vd_kn = 0;
+                vd_kstage_all();
+                vd_cm_phase_set(2, acked, b);
+                vd_ok(vd_commit(b) == 0, 37);
+                vd_save();
+                acked = b;
+            }
+            let f1 = 0;
+            while vd_kn >= 2 && f1 < VD_KMAX fuel VD_KMAX {
+                acked = vd_cm_kfin1(acked);
+                f1 = f1 + 1;
+            }
+            if b % 4 == 1 && tries == 0 && fall == 0 && vd_kn >= 1 && vd_kn <= VD_KMAX && vd_kblk[(vd_kn + VD_KMAX - 1) % VD_KMAX] == b {
+                // the top kept layer, kept over the one just finalized, is
+                // another fork's: popped, the block run again
+                vd_ok(v2_unfin_pop() == 0, 96);
+                vd_kn = vd_kn - 1;
+                again = 1;
+            }
+            tries = tries + 1;
+        }
+        if (b % 3 == 0 && b != blocks / 2 + 2) || b == blocks / 2 || b == blocks {
+            let f2 = 0;
+            while vd_kn > 0 && f2 < VD_KMAX fuel VD_KMAX {
+                acked = vd_cm_kfin1(acked);
+                f2 = f2 + 1;
+            }
+        }
+        if b == blocks / 2 {
+            vd_cm_phase_set(3, acked, acked);
+            vd_ok(v2w_close() == 0, 41);
+            vd_cm_phase_set(4, acked, acked);
+            vd_ok(v2w_open(bufaddr(vd_path)) == 0, 38);
+        }
+        if b == blocks / 2 + 2 {
+            // a drop with the kept layers held, and a WAL replay that
+            // merges what was finalized since the reopen
+            vd_cm_phase_set(6, acked, acked);
+            v2w_drop();
+            v2w_config(1, 1073741824, 0);
+            vd_ok(v2w_open(bufaddr(vd_path)) == 0, 38);
+            v2w_config(2, 1073741824, 0);
+            vd_kn = 0;
+            vd_restore();
+        }
+        b = b + 1;
+    }
+    let f3 = 0;
+    while vd_kn > 0 && f3 < VD_KMAX fuel VD_KMAX {
+        acked = vd_cm_kfin1(acked);
+        f3 = f3 + 1;
+    }
+    return acked;
+}
+
 // The workload: simdisk sends the lane's crash points to its server as
 // the disk ops come (sd_cm_emit), the model of each block before it.
 fn vd_cm_work(blocks: u64) -> u64 {
@@ -3496,6 +3642,10 @@ fn vd_cm_work(blocks: u64) -> u64 {
     let want = bufaddr(vd_tmp) + 2080;
     let acked = 0;
     let b = 1;
+    if vd_cm_kept == 1 {
+        acked = vd_cm_kloop(blocks);
+        b = VD_CMB;
+    }
     while b <= blocks && b < VD_CMB fuel VD_CMB {
         vd_restore();
         vd_cm_block();
@@ -3674,14 +3824,18 @@ fn vd_cm_main(seed: u64, blocks: u64, bucket: u64, pre: u64) -> u64 {
     let fails = 0;
     let firstk = 0;
     let kx = 0;
-    while kx < 3 fuel 3 {
+    while kx < 4 fuel 4 {
         let kd = 1 << kx;
         if (kinds & kd) != 0 {
             vd_cm_kind = kd;
             vd_given = 0;
             v2g_xk = 0;
             vd_cm_big = 0;
+            vd_cm_kept = 0;
             vd_cm_ns = VD_CMNS;
+            if kd == 8 {
+                vd_cm_kept = 1;
+            }
             if kd == 2 {
                 vd_given = 1;
                 v2g_xk = 1;
