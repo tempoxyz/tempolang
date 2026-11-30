@@ -6,5 +6,5 @@
 # change, with the figure and where it was measured.
 #
 # input budget  figure  measured
-expiring 44230 43363 main + later-defined @total callees inlined, hosted Hand, AMD EPYC, Nov 30 2026 (main 321c28ad0: 43803 on the bench box, branch 43361)
-txg 46990 46069 main + later-defined @total callees inlined, hosted Hand, AMD EPYC, Nov 30 2026 (main 321c28ad0: 46519 on the bench box, branch 46067)
+expiring 44046 43182 main + span-length entry check and narrower taint of unbacked region facts, hosted Hand, AMD EPYC, Nov 30 2026 (main 2ec3a3c74: 43363)
+txg 46801 45883 main + span-length entry check and narrower taint of unbacked region facts, hosted Hand, AMD EPYC, Nov 30 2026 (main 2ec3a3c74: 46069)
