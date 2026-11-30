@@ -571,6 +571,9 @@ if [ -x "$T/t_modes" ]; then
     code=$?
     if [ $code = 0 ]; then ok "tests/modes run ${f##*/}"; else bad "tests/modes run ${f##*/}" "exit $code: $(head -c 200 "$T/modes_ok.err")"; fi
   done
+  # ghost erasure: ok_ghost.tl and ghost_plain.tl (it without its ghosts)
+  # compile to the same bytes
+  if "$T/t_modes" build0 < tests/modes/ok_ghost.tl > "$T/modes_g1" 2> /dev/null && "$T/t_modes" build0 < tests/modes/ghost_plain.tl > "$T/modes_g2" 2> /dev/null && cmp -s "$T/modes_g1" "$T/modes_g2"; then ok "tests/modes ghost erasure"; else bad "tests/modes ghost erasure" "ok_ghost.tl and ghost_plain.tl differ"; fi
 fi
 
 # tests/sugar (docs/HILLCLIMB.md, "Implemented: sugar"): each X_sugar.tl
