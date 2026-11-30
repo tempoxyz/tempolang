@@ -160,6 +160,7 @@ var d3x_n_punched: u64;            // bytes given back
 var d3x_lastn: u64;                // the last entry built's bytes (the window covers two)
 var d3x_kpunch: [u8; 16] = "TL_D3X_PUNCH=";
 var d3x_kpcan: [u8; 16] = "TL_D3X_PCAN=";
+var d3x_kwarm: [u8; 16] = "TL_D3X_WARM=";
 var d3x_lim: u64;                  // the write end published last (D3X_HMAX's value)
 var d3x_ca: u64;                   // d3x_build: the account entry checked last (0: none)
 var d3x_cx: u64;                   // and whether it exists at the current position
@@ -1358,11 +1359,375 @@ fn d3x_apply(q: u64) -> u64 {
         d3s_agree(rc, block);
     }
     d3x_rc(rc, 6);
+    // a merge forked by this finalize: its pages read ahead
+    d3xw_after();
     v2_root(d3x_croot());
     d3x_cw(D3X_DBLK, v2_block());
     d3x_cw(D3X_LOADS, v2g_stat(11));
     d3x_cw(D3X_DONE, ep);
     d3x_cw(D3X_NS, wadd(d3x_cr(D3X_NS), wsub(r3s_now(), t0)));
+    return 0;
+}
+
+// --- the merge's pages read ahead (TL_D3X_WARM) ----------------------------------------
+// A merge reads every FS page its layers' slots route to (its root over the
+// pages, then the copy-on-write rewrite: store/v2.tl v2_pget), one
+// synchronous 4 KiB pread each. Its pages are copied on write, so the next
+// merge reads the pages this one wrote: where the page cache cannot keep
+// them from one merge to the next (bloat75gf under the 24 GiB cgroup, the
+// warm phase), every merge read ~3.5 GB that way and took ~22 s against 1-2
+// s, the stager waited for it and the block path for the stager. So when a
+// finalize forks a merge (v2m_stat(0) moved) the stager forks a warmer: it
+// routes every slot of the layers that merge takes (the bottom v2m_kfork)
+// to its FS index position through the index both hold (the generation
+// adopted at the fork, v2_route as v2_rewrite routes) and reads each page
+// once in io_uring batches of D3XW_B (v2d_read_batch on a ring of its own),
+// so the merge finds them in the page cache. TL_D3X_WARM=1 (the default)
+// marks the positions in a bitmap and sweeps it in index order, the order
+// the merge rewrites them, at most D3XW_WIN pages ahead of the merge's own
+// reads (d3xw_sweep); 2 reads every page at once in layer order, which
+// under the 24 GiB cgroup (~1 GB of page cache left in the warm phase)
+// evicted the first pages before the merge reached them: its merges still
+// took ~22 s, 57% of it waiting on reads. It reads into its own buffer and
+// keeps nothing, writes no shared word and holds no reader slot: a page
+// reused under it, or a layer dropped by the adoption (it stops after the
+// batch that sees the adoptions count move), costs only a read. One warmer
+// at a time, reaped by its pid (d3xw_reap); TL_D3X_WARM=0 forks none. It
+// prints "state_disk3: merge read-ahead pages P batches B ms T skip S naps
+// N" when it ends (S: positions the merge had passed, N: 0.5 ms naps ahead
+// of it).
+const D3XW_B = 256;
+const D3XW_AB = 1048576;           // D3XW_B pages
+const D3XW_SEEN = 65536;
+const D3XW_WIN = 65536;            // mode 1: pages read ahead of the merge at most (256 MiB)
+const D3XW_BMAX = 134217728;       // mode 1: the bitmap's bytes at most (2^30 positions)
+var d3xw_on: u64;
+var d3xw_pid: u64;                 // the warmer running (0: none)
+var d3xw_forks: u64;               // v2m_stat(0) at the last look
+var d3xw_n: u64;                   // warmers forked
+var d3xw_offs: [u8; 2048];      // D3XW_B page offsets
+var d3xw_area: [u8; 1048576];
+var d3xw_seen: [u64; 65536];       // direct-mapped: page id + 1 of a page read
+var d3xw_m: [u8; 40] = "state_disk3: merge read-ahead pages ";
+var d3xw_m1: [u8; 16] = " batches ";
+var d3xw_m2: [u8; 8] = " ms ";
+
+// After a finalize in the stager: a warmer for the merge it forked.
+fn d3xw_after() -> u64 {
+    if d3xw_on == 0 || d3x_on != 2 {
+        return 0;
+    }
+    let f = v2m_stat(0);
+    if f == d3xw_forks {
+        return 0;
+    }
+    d3xw_forks = f;
+    if d3xw_pid != 0 || v2m_busy != 1 {
+        return 0;
+    }
+    d3xw_mpid = v2m_pid;
+    flush();
+    let me = v2wd_getpid();
+    let pid = v2wd_fork();
+    if pid == 0 {
+        d3xw_run(me);
+        r3s_exit(0);
+        return 0;
+    }
+    d3xw_pid = pid;
+    d3xw_n = wadd(d3xw_n, 1);
+    return 0;
+}
+
+// The stager's loop: the warmer reaped once it ended.
+fn d3xw_reap() -> u64 {
+    if d3xw_pid == 0 {
+        return 0;
+    }
+    if v2wd_wait(d3xw_pid, 1) != V2WD_RUN {
+        d3xw_pid = 0;
+    }
+    return 0;
+}
+
+// The warmer's n queued page offsets read (their bytes dropped).
+fn d3xw_read(n: u64) -> u64 {
+    if n == 0 || n > D3XW_B {
+        return 0;
+    }
+    v2d_read_batch(bufaddr(d3xw_offs), bufaddr(d3xw_area), D3XW_AB, n);
+    return n;
+}
+
+// The warmer's state (one warmer per process: these are its own words).
+var d3xw_np: u64;                  // pages read
+var d3xw_nb: u64;                  // batches
+@capacity(D3XW_B, drop) var d3xw_q: u64; // offsets queued in d3xw_offs (full: read as a batch)
+var d3xw_stop: u64;                // 1: an adoption moved, the merge is over
+var d3xw_ad0: u64;                 // v2e_adoptions() at the fork
+var d3xw_bm: u64;                  // mode 1: the positions' bitmap (D3XW_BMAX bytes mapped), 0 none
+var d3xw_bmb: u64;                 // its bytes in use (8 per 64 positions)
+var d3xw_npos: u64;                // positions it covers
+var d3xw_mpid: u64;                // the merge's pid (its read syscalls pace the sweep)
+var d3xw_nskip: u64;               // positions the merge had passed
+var d3xw_nwait: u64;               // naps while a window ahead
+var d3xw_io: [u8; 4096];
+var d3xw_pio: [u8; 8] = "/proc/";
+var d3xw_kio: [u8; 8] = "syscr: ";
+var d3xw_m3: [u8; 8] = " skip ";
+var d3xw_m4: [u8; 8] = " naps ";
+
+// Page pid queued for reading; a full queue is read as one batch, and an
+// adoption seen after it stops the warmer.
+fn d3xw_queue(pid: u64) -> u64 {
+    if pid < 2 || d3xw_q >= D3XW_B {
+        return 0;
+    }
+    pf_w64(bufaddr(d3xw_offs), 2048, d3xw_q * 8, wmul(pid, 4096));
+    d3xw_q = d3xw_q + 1;
+    if d3xw_q == D3XW_B {
+        d3xw_np = wadd(d3xw_np, d3xw_read(d3xw_q));
+        d3xw_nb = wadd(d3xw_nb, 1);
+        d3xw_q = 0;
+        if v2e_adoptions() != d3xw_ad0 {
+            d3xw_stop = 1;
+        }
+    }
+    return 0;
+}
+
+// Index position pos of V2Idx.Fs, which a slot of the merge's layers routes
+// to: mode 1 marks it in the bitmap (the sweep reads it in index order),
+// mode 2 queues its page now (layer order, a direct-mapped filter against
+// repeats).
+fn d3xw_pos(pos: u64) -> u64 {
+    if d3xw_bm != 0 {
+        let o = pos / 64 * 8;
+        if pos < d3xw_npos && o <= D3XW_BMAX - 8 {
+            pf_w64(d3xw_bm, D3XW_BMAX, o, pf_r64(d3xw_bm, D3XW_BMAX, o) | (1 << (pos % 64)));
+        }
+        return 0;
+    }
+    let pid = v2x_pid(v2x_at(V2Idx.Fs, pos));
+    let h = pid & (D3XW_SEEN - 1);
+    if pid >= 2 && d3xw_seen[h] != wadd(pid, 1) {
+        d3xw_seen[h] = wadd(pid, 1);
+        d3xw_queue(pid);
+    }
+    return 0;
+}
+
+// Every slot of the layers the merge takes (the bottom v2m_kfork), routed
+// to its FS index position once per run of equal positions.
+fn d3xw_scan() -> u64 {
+    let nl = v2m_kfork;
+    if nl > v2l_fcount() {
+        nl = v2l_fcount();
+    }
+    let lastk = 0;
+    let have = 0;
+    let first = V2X_NONE;
+    let lastpos = V2X_NONE;
+    let l = 0;
+    while l < nl && d3xw_stop == 0 && l < V2L_LCAP fuel V2L_LCAP {
+        let ns = v2l_ns(l);
+        let s = 0;
+        while s < ns && d3xw_stop == 0 && s < V2_SSCAP fuel V2_SSCAP {
+            let r = v2l_se(l, s);
+            let k1 = v2_k8(mpt_sl(r, V2_SSE, 0, 8));
+            if have == 0 || k1 != lastk {
+                first = v2_first(V2Idx.Fs, k1);
+                lastk = k1;
+                have = 1;
+                lastpos = V2X_NONE;
+            }
+            if first != V2X_NONE {
+                let pos = v2_route(V2Idx.Fs, k1, v2_k8(mpt_sl(r, V2_SSE, 32, 8)), first);
+                if pos != lastpos {
+                    lastpos = pos;
+                    d3xw_pos(pos);
+                }
+            }
+            s = s + 1;
+        }
+        l = l + 1;
+    }
+    return 0;
+}
+
+// The merge's read syscalls so far (/proc/<pid>/io's syscr), or V2X_NONE
+// when that cannot be read (the merge ended, or no procfs).
+fn d3xw_syscr() -> u64 {
+    if d3xw_mpid == 0 {
+        return V2X_NONE;
+    }
+    let i = 0;
+    while i < 6 fuel 6 {
+        d3_cgp[i] = d3xw_pio[i];
+        i = i + 1;
+    }
+    // the pid's decimal digits, most significant first
+    let d = 1;
+    let it = 0;
+    while d <= d3xw_mpid / 10 && it < 20 fuel 20 {
+        d = d * 10;
+        it = it + 1;
+    }
+    let v = d3xw_mpid;
+    let j = 6;
+    it = 0;
+    while d > 0 && j < 40 && it < 21 fuel 21 {
+        d3_cgp[j] = '0' + v / d % 10;
+        j = j + 1;
+        d = d / 10;
+        it = it + 1;
+    }
+    d3_cgp[j] = '/';
+    d3_cgp[j + 1] = 'i';
+    d3_cgp[j + 2] = 'o';
+    d3_cgp[j + 3] = 0;
+    let n = d3_slurp(mpt_sl(bufaddr(d3xw_io), 4096, 0, 4095), 4095);
+    if n > 4095 {
+        return V2X_NONE;
+    }
+    let k = 0;
+    while k + 7 < n && k < 4088 fuel 4096 {
+        let ok = 1;
+        let q = 0;
+        while q < 7 && ok == 1 fuel 7 {
+            if d3xw_io[k + q] != d3xw_kio[q] {
+                ok = 0;
+            }
+            q = q + 1;
+        }
+        if ok == 1 {
+            let x = 0;
+            let e = k + 7;
+            while e < n && e < 4095 fuel 4096 {
+                let c = d3xw_io[e];
+                if c < '0' || c > '9' {
+                    break;
+                }
+                x = wadd(wmul(x, 10), wsub(c, '0'));
+                e = e + 1;
+            }
+            return x;
+        }
+        k = k + 1;
+    }
+    return V2X_NONE;
+}
+
+// Word w of the bitmap (0 past it, or with none).
+fn d3xw_word(w: u64) -> u64 {
+    if d3xw_bm == 0 || w > D3XW_BMAX / 8 - 1 {
+        return 0;
+    }
+    return pf_r64(d3xw_bm, D3XW_BMAX, w * 8);
+}
+
+// Mode 1's sweep: the marked positions in index order, the order the
+// merge rewrites them (owners and keys ascending), each page queued at
+// most D3XW_WIN pages ahead of the merge's reads so far (its syscr since
+// the sweep began: one pread per page it reads, the page cache's or the
+// device's) and skipped once the merge passed it. Where the page cache
+// cannot hold a whole merge's pages, reading them all at once (mode 2)
+// loses the first to the last before the merge gets to them.
+fn d3xw_sweep() -> u64 {
+    let s0 = d3xw_syscr();
+    let pace = 1;
+    if s0 == V2X_NONE {
+        pace = 0;
+    }
+    let done = 0;                  // the merge's reads since s0
+    let r = 0;                     // positions taken so far
+    let nw = d3xw_bmb / 8;
+    if nw > D3XW_BMAX / 8 {
+        nw = D3XW_BMAX / 8;
+    }
+    let w = 0;
+    while w < nw && d3xw_stop == 0 fuel 16777216 {
+        let word = d3xw_word(w);
+        let b = 0;
+        while word != 0 && b < 64 && d3xw_stop == 0 fuel 64 {
+            if (word >> b) & 1 == 1 {
+                if pace == 1 && r % D3XW_B == 0 {
+                    let c = d3xw_syscr();
+                    if c == V2X_NONE {
+                        d3xw_stop = 1;
+                    } else {
+                        done = wsub(c, s0);
+                    }
+                    let it = 0;
+                    while d3xw_stop == 0 && r > wadd(done, D3XW_WIN) && it < 1000000 fuel 1000000 {
+                        v2wd_nap(500);
+                        d3xw_nwait = wadd(d3xw_nwait, 1);
+                        c = d3xw_syscr();
+                        if c == V2X_NONE || v2e_adoptions() != d3xw_ad0 {
+                            d3xw_stop = 1;
+                        } else {
+                            done = wsub(c, s0);
+                        }
+                        it = it + 1;
+                    }
+                }
+                if d3xw_stop == 0 {
+                    if pace == 1 && wadd(r, D3XW_B) < done {
+                        d3xw_nskip = wadd(d3xw_nskip, 1);
+                    } else {
+                        d3xw_queue(v2x_pid(v2x_at(V2Idx.Fs, wadd(wmul(w, 64), b))));
+                    }
+                }
+                r = wadd(r, 1);
+            }
+            b = b + 1;
+        }
+        w = w + 1;
+    }
+    return 0;
+}
+
+// The warmer (a forked child of the stager; it dies with it).
+fn d3xw_run(ppid: u64) -> u64 {
+    v2wd_pdeath(ppid);
+    let t0 = r3s_now();
+    d3xw_ad0 = v2e_adoptions();
+    d3xw_np = 0;
+    d3xw_nb = 0;
+    d3xw_q = 0;
+    d3xw_stop = 0;
+    d3xw_nskip = 0;
+    d3xw_nwait = 0;
+    d3xw_bm = 0;
+    v2d_batch_open();
+    if d3xw_on == 1 {
+        d3xw_npos = wmul(v2x_nchunks(V2Idx.Fs), 256);
+        d3xw_bmb = wadd(d3xw_npos, 63) / 64 * 8;
+        if d3xw_bmb > 0 && d3xw_bmb <= D3XW_BMAX {
+            // untouched pages cost nothing: the sweep reads them as zeros
+            d3xw_bm = mpt_block(D3XW_BMAX, 1);
+        }
+    }
+    d3xw_scan();
+    if d3xw_bm != 0 {
+        d3xw_sweep();
+    }
+    if d3xw_q > 0 && d3xw_stop == 0 {
+        d3xw_np = wadd(d3xw_np, d3xw_read(d3xw_q));
+        d3xw_nb = wadd(d3xw_nb, 1);
+    }
+    d3_say(bufaddr(d3xw_m), 40);
+    put_num(d3xw_np);
+    d3_say(bufaddr(d3xw_m1), 16);
+    put_num(d3xw_nb);
+    d3_say(bufaddr(d3xw_m2), 8);
+    put_num(wsub(r3s_now(), t0) / 1000000);
+    d3_say(bufaddr(d3xw_m3), 8);
+    put_num(d3xw_nskip);
+    d3_say(bufaddr(d3xw_m4), 8);
+    put_num(d3xw_nwait);
+    put(10);
+    flush();
     return 0;
 }
 
@@ -1383,6 +1748,7 @@ fn d3x_child(ppid: u64) -> ! {
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
         r3_reap_forked();
+        d3xw_reap();
         d3x_cw(D3X_WDN, r3_reaped(0));
         d3x_cw(D3X_WDPID, r3_reaped(1));
         d3x_cw(D3X_WDST, r3_reaped(2));
@@ -1463,12 +1829,12 @@ fn d3x_open() -> u64 {
     }
     d3x_punch = d3_env_num(bufaddr(d3x_kpunch), 13, 67108864, 0);
     d3x_pcan = d3_env_num(bufaddr(d3x_kpcan), 12, 0, 0);
+    d3xw_on = d3_env_num(bufaddr(d3x_kwarm), 12, 1, 0);
     flush();
     let me = d3_getpid();
     let pid = r3s_fork();
     if pid == 0 {
         d3x_child(me);
-        r3s_exit(0);
     }
     if pid >= 9223372036854775808 {
         v2e_release(slot);

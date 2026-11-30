@@ -915,6 +915,29 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   the 2 GiB ring was resident whole after its first lap (shared memory counts against the memory
   cgroup); the ring is 1 GiB now, resident only for the entries not taken yet and the window, and the
   "stx" line counts the bytes given back (punched=).
+- **The merge's pages read ahead** (`d3xw_*`, TL_D3X_WARM, default 1; 0 off). When a finalize forks a
+  merge the stager forks a warmer: it routes every slot of the layers the merge takes to its FS index
+  position (as v2_rewrite routes), marks them in a bitmap and reads them in index order, the order the
+  merge rewrites them, in io_uring batches of 256, at most 65,536 pages (256 MiB) ahead of the merge's own
+  read syscalls (/proc/<merge>/io syscr) and skipping pages the merge passed. It reads into its own buffer,
+  writes no shared word and holds no reader slot; it stops after the batch that sees an adoption. Mode 2
+  reads every page at once in layer order (a direct-mapped filter against repeats). Why: in the 75 GiB warm
+  phase under MEM_CAP=24G the cgroup's anon (~15 GB) and shared memory (~9 GB) leave 0.3-2 GB of page
+  cache, so each merge re-reads the ~175k pages (~700 MB) its predecessor wrote, one synchronous 4 KiB
+  pread at a time. The block path does not read them (the validator's main thread: 0 major faults, ~20 B/tx
+  read), but a slow merge makes v2m_after hold the stager (its layer bounds), entries wait in the ring and the
+  block path's seal waits for it (seal 1.5 -> 7.5 us/tx, single stalls of ~16 s). Mode 2 read each page ~4
+  times (the filter misses) and evicted the first before the merge reached them: its merges still took ~22 s,
+  57% in D state. Box A/B (m4-metal-large, EPYC 9254 at 4.15 GHz, performance governor, bloat75gf, disk3,
+  MEM_CAP=24G, CPUS=0-7, 150k offered, TXGEN_PIPES=4, TXGEN_CPUS=8-23, 90 s phases, N=3 interleaved, main at
+  3ba84243): off 44,453 / 45,790 / 44,420 cold and 43,663 / 43,708 / 42,974 warm tx/s; on 44,517 / 45,045 /
+  44,618 cold and 44,655 / 44,776 / 44,562 warm. Medians: cold +0.4%, warm +2.3% (every on run above every off
+  run). The warm phase's merges: median 6.4-6.5 s, 38-41% of samples in D state, off; 3.1 s, 6-10%, on. Device
+  reads 1,041-1,184 B/tx warm off, 701-1,503 on. xe over disk3 at the same settings is OOM-killed in the warm
+  phase on main with or without it (exit 137); the bisect points at 3847246d (admission's fast path from T14:
+  ~16% more admitted, a1b957b5 survives with 49.2k cold / 46.5k warm). Tests: tests/node/state_disk3/run.sh
+  runs the stager with merges every block at TL_D3X_WARM=1, 2 and 0, alike, each warmer printing its line
+  "state_disk3: merge read-ahead pages P batches B ms T skip S naps N".
 - **Memory line**: every TL_D3_MEM idle passes between blocks (default 64; 0 none) "state_disk3 mem:
   r3 MiB s max m table MiB t budget MiB b ring MiB r freed MiB f": r3's workers' trie nodes in use
   (r3_wstat 7, 128 bytes a unit) summed and the largest worker's, the record table's entries and its

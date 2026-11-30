@@ -861,6 +861,22 @@ for e in "TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_MERGE_K=32 TL_V2_RECHECK=1 TL_
     else bad "stager $e seed $s: exit $rx $(grep -m1 'state_disk3' "$W/x.out")"; fi
   done
 done
+# the merge's pages read ahead (TL_D3X_WARM, node/state_disk3_stx.tl d3xw_*)
+# with merges every block: in index order, paced by the merge's own reads (1,
+# the default), every page at once in layer order (2), none (0). Alike, every
+# run with a warmer has one that read pages, and none prints with 0.
+for wm in 1 2 0; do
+  "$W/sf" "$STEPS" 1 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
+  cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+  rx=0
+  TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_D3_MERGE_K=1 TL_D3X_WARM=$wm "$W/s3" "$STEPS" 1 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+  nw=$(grep -c '^state_disk3: merge read-ahead pages [1-9]' "$W/x.out" || :)
+  na=$(grep -c '^state_disk3: merge read-ahead pages' "$W/x.out" || :)
+  if [ "$wm" = 0 ]; then [ "${na:-0}" = 0 ] || rx="$rx ($na warmers with TL_D3X_WARM=0)"
+  else [ "${nw:-0}" -ge 1 ] || rx="$rx (no warmer read a page)"; fi
+  if [ "$rx" = 0 ]; then cmp_runs "stager TL_D3X_WARM=$wm ($na warmers, $nw read pages)" "$W/f.out" "$W/x.out"
+  else bad "stager TL_D3X_WARM=$wm: exit $rx $(grep -m1 'state_disk3' "$W/x.out")"; fi
+done
 xrest_runs
 # workers that live long after a restart (a budget of 1,500 units: a restart
 # every ~40 closes) over 4x the steps at 4 workers: alike, at least two
