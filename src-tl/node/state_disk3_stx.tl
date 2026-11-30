@@ -156,6 +156,7 @@ var d3x_n_punched: u64;            // bytes given back
 var d3x_lastn: u64;                // the last entry built's bytes (the window covers two)
 var d3x_kpunch: [u8; 16] = "TL_D3X_PUNCH=";
 var d3x_kpcan: [u8; 16] = "TL_D3X_PCAN=";
+var d3x_kwarm: [u8; 16] = "TL_D3X_WARM=";
 var d3x_lim: u64;                  // the write end published last (D3X_HMAX's value)
 var d3x_ca: u64;                   // d3x_build: the account entry checked last (0: none)
 var d3x_cx: u64;                   // and whether it exists at the current position
@@ -1356,11 +1357,163 @@ fn d3x_apply(q: u64) -> u64 {
         d3s_agree(rc, block);
     }
     d3x_rc(rc, 6);
+    // a merge forked by this finalize: its pages read ahead
+    d3xw_after();
     v2_root(d3x_croot());
     d3x_cw(D3X_DBLK, v2_block());
     d3x_cw(D3X_LOADS, v2g_stat(11));
     d3x_cw(D3X_DONE, ep);
     d3x_cw(D3X_NS, wadd(d3x_cr(D3X_NS), wsub(r3s_now(), t0)));
+    return 0;
+}
+
+// --- the merge's pages read ahead (TL_D3X_WARM) ----------------------------------------
+// A merge reads every FS page its layers' slots route to (its root over the
+// pages, then the copy-on-write rewrite: store/v2.tl v2_pget), one
+// synchronous 4 KiB pread each. Its pages are copied on write, so the next
+// merge reads the pages this one wrote: where the page cache cannot keep
+// them from one merge to the next (bloat75gf under the 24 GiB cgroup, the
+// warm phase), every merge read ~3.5 GB that way and took ~22 s against 1-2
+// s, the stager waited for it and the block path for the stager. So when a
+// finalize forks a merge (v2m_stat(0) moved) the stager forks a warmer: it
+// routes every slot of the layers that merge takes (the bottom v2m_kfork)
+// to its FS page through the index both hold (the generation adopted at the
+// fork, v2_route as v2_rewrite routes) and reads each page once in io_uring
+// batches of D3XW_B (v2d_read_batch on a ring of its own), so the merge
+// finds them in the page cache. It reads into its own buffer and keeps
+// nothing, writes no shared word and holds no reader slot: a page reused
+// under it, or a layer dropped by the adoption (it stops after the batch
+// that sees the adoptions count move), costs only a read. One warmer at a
+// time, reaped by its pid (d3xw_reap); TL_D3X_WARM=0 forks none. It prints
+// "state_disk3: merge read-ahead pages P batches B ms T" when it ends.
+const D3XW_B = 256;
+const D3XW_AB = 1048576;           // D3XW_B pages
+const D3XW_SEEN = 65536;
+var d3xw_on: u64;
+var d3xw_pid: u64;                 // the warmer running (0: none)
+var d3xw_forks: u64;               // v2m_stat(0) at the last look
+var d3xw_n: u64;                   // warmers forked
+var d3xw_offs: [u8; 2048];      // D3XW_B page offsets
+var d3xw_area: [u8; 1048576];
+var d3xw_seen: [u64; 65536];       // direct-mapped: page id + 1 of a page read
+var d3xw_m: [u8; 40] = "state_disk3: merge read-ahead pages ";
+var d3xw_m1: [u8; 16] = " batches ";
+var d3xw_m2: [u8; 8] = " ms ";
+
+// After a finalize in the stager: a warmer for the merge it forked.
+fn d3xw_after() -> u64 {
+    if d3xw_on == 0 || d3x_on != 2 {
+        return 0;
+    }
+    let f = v2m_stat(0);
+    if f == d3xw_forks {
+        return 0;
+    }
+    d3xw_forks = f;
+    if d3xw_pid != 0 || v2m_busy != 1 {
+        return 0;
+    }
+    flush();
+    let me = v2wd_getpid();
+    let pid = v2wd_fork();
+    if pid == 0 {
+        d3xw_run(me);
+        r3s_exit(0);
+        return 0;
+    }
+    d3xw_pid = pid;
+    d3xw_n = wadd(d3xw_n, 1);
+    return 0;
+}
+
+// The stager's loop: the warmer reaped once it ended.
+fn d3xw_reap() -> u64 {
+    if d3xw_pid == 0 {
+        return 0;
+    }
+    if v2wd_wait(d3xw_pid, 1) != V2WD_RUN {
+        d3xw_pid = 0;
+    }
+    return 0;
+}
+
+// The warmer's n queued page offsets read (their bytes dropped).
+fn d3xw_read(n: u64) -> u64 {
+    if n == 0 || n > D3XW_B {
+        return 0;
+    }
+    v2d_read_batch(bufaddr(d3xw_offs), bufaddr(d3xw_area), D3XW_AB, n);
+    return n;
+}
+
+// The warmer (a forked child of the stager; it dies with it).
+fn d3xw_run(ppid: u64) -> u64 {
+    v2wd_pdeath(ppid);
+    let t0 = r3s_now();
+    let ad0 = v2e_adoptions();
+    v2d_batch_open();
+    let nl = v2m_kfork;
+    if nl > v2l_fcount() {
+        nl = v2l_fcount();
+    }
+    let np = 0;
+    let nb = 0;
+    let m = 0;
+    let lastk = 0;
+    let have = 0;
+    let first = V2X_NONE;
+    let lastpos = V2X_NONE;
+    let stop = 0;
+    let l = 0;
+    while l < nl && stop == 0 && l < V2L_LCAP fuel V2L_LCAP {
+        let ns = v2l_ns(l);
+        let s = 0;
+        while s < ns && stop == 0 && s < V2_SSCAP fuel V2_SSCAP {
+            let r = v2l_se(l, s);
+            let k1 = v2_k8(mpt_sl(r, V2_SSE, 0, 8));
+            if have == 0 || k1 != lastk {
+                first = v2_first(V2X_FS, k1);
+                lastk = k1;
+                have = 1;
+                lastpos = V2X_NONE;
+            }
+            if first != V2X_NONE {
+                let pos = v2_route(V2X_FS, k1, v2_k8(mpt_sl(r, V2_SSE, 32, 8)), first);
+                if pos != lastpos {
+                    lastpos = pos;
+                    let pid = v2x_pid(v2x_at(V2X_FS, pos));
+                    let h = pid & (D3XW_SEEN - 1);
+                    if pid >= 2 && d3xw_seen[h] != wadd(pid, 1) && m < D3XW_B {
+                        d3xw_seen[h] = wadd(pid, 1);
+                        pf_w64(bufaddr(d3xw_offs), 2048, m * 8, wmul(pid, 4096));
+                        m = m + 1;
+                        if m == D3XW_B {
+                            np = wadd(np, d3xw_read(m));
+                            nb = wadd(nb, 1);
+                            m = 0;
+                            if v2e_adoptions() != ad0 {
+                                stop = 1;
+                            }
+                        }
+                    }
+                }
+            }
+            s = s + 1;
+        }
+        l = l + 1;
+    }
+    if m > 0 && stop == 0 {
+        np = wadd(np, d3xw_read(m));
+        nb = wadd(nb, 1);
+    }
+    d3_say(bufaddr(d3xw_m), 40);
+    put_num(np);
+    d3_say(bufaddr(d3xw_m1), 16);
+    put_num(nb);
+    d3_say(bufaddr(d3xw_m2), 8);
+    put_num(wsub(r3s_now(), t0) / 1000000);
+    put(10);
+    flush();
     return 0;
 }
 
@@ -1381,6 +1534,7 @@ fn d3x_child(ppid: u64) -> u64 {
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
         r3_reap_forked();
+        d3xw_reap();
         d3x_cw(D3X_WDN, r3_reaped(0));
         d3x_cw(D3X_WDPID, r3_reaped(1));
         d3x_cw(D3X_WDST, r3_reaped(2));
@@ -1461,6 +1615,7 @@ fn d3x_open() -> u64 {
     }
     d3x_punch = d3_env_num(bufaddr(d3x_kpunch), 13, 67108864, 0);
     d3x_pcan = d3_env_num(bufaddr(d3x_kpcan), 12, 0, 0);
+    d3xw_on = d3_env_num(bufaddr(d3x_kwarm), 12, 1, 0);
     flush();
     let me = d3_getpid();
     let pid = r3s_fork();
