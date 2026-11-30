@@ -8352,6 +8352,72 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
 // The token of the step sf_inc_ok last accepted.
 var sf_inc_at: u64;
 
+// Fuel caps for a sum of steps: K1 + K2 + ... when every assignment of x
+// in the body bs..be is a statement "x = x + Ki;" (Ki >= 1 a number or
+// const) outside the body's nested loops, at any if depth and before or
+// after a continue, and the body declares no x; else 0. A step under an if
+// or behind a continue may not run, which only lowers x, so each pass
+// through the body adds at most the sum, and the head sees at most fuel + 1
+// passes. Needs the token index (sf_tt_ok); a global the walk tracks
+// qualifies as in sf_inc_ok, only when no call in the body can store it.
+fn sf_gain_ok(x: u64, bs: u64, be: u64) -> u64 {
+    if x >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if sf_tt_ok == 0 || bs >= be || be >= t0_n_tok || be >= MAX_TOK - 8 {
+        return 0;
+    }
+    if sf_loc[x] == 3 && sf_has_call(bs, be) && sf_gkept(x, bs, be) == 0 {
+        return 0;
+    }
+    let k = sf_ix_lb(SF_IX_ASG, x, bs);
+    let ke = sf_ix_end(SF_IX_ASG, x);
+    let sum = 0;
+    while k < ke && k < MAX_TOK fuel MAX_TOK {
+        let t = sf_ix_at(SF_IX_ASG, k);
+        if t > be {
+            return sum;
+        }
+        if t <= be {
+            if t == 0 || t >= MAX_TOK - 8 {
+                fail_at(1, 0);
+            }
+            if sf_iskw(t - 1, S_LET) {
+                return 0;
+            }
+            if !(sf_isp(t - 1, P_SEMI) || sf_isp(t - 1, P_LB) || sf_isp(t - 1, P_RB)) || !sf_isp(t + 1, P_EQ) || sf_tk(t + 2) != TK_IDENT || sf_tv(t + 2) != x || !sf_isp(t + 3, P_PLUS) || !sf_isp(t + 5, P_SEMI) {
+                return 0;
+            }
+            let kv = 0;
+            if sf_tk(t + 4) == TK_NUM {
+                kv = sf_tv(t + 4);
+            } else if sf_tk(t + 4) == TK_IDENT && cn_def[sf_ts(t + 4)] {
+                kv = cn_val[sf_ts(t + 4)];
+            }
+            if kv == 0 || kv > T0_U64_MAX - sum {
+                return 0;
+            }
+            // A step inside a nested loop runs many times per pass.
+            let w = sf_find_kw(bs + 1, S_WHILE);
+            let q = 0;
+            while w < t && q < MAX_TOK fuel MAX_TOK {
+                let fk = sf_find_kw(w, S_FUEL);
+                if fk >= MAX_TOK - 2 || w >= MAX_TOK - 1 {
+                    return 0;
+                }
+                if t < sf_match(fk + 2) {
+                    return 0;
+                }
+                w = sf_find_kw(w + 1, S_WHILE);
+                q = q + 1;
+            }
+            sum = sum + kv;
+        }
+        k = k + 1;
+    }
+    return sum;
+}
+
 // K when the body bs..be assigns x exactly once, as a top-level
 // "x = x + K;" ("x = x - K;" when dn) with K >= 1 a number or const, ahead
 // of every continue, and declares no x; else 0. Sets sf_inc_at to the step's token. A global the walk tracks (sf_loc 3) qualifies only
@@ -8460,9 +8526,11 @@ fn sf_inc_ok(x: u64, bs: u64, be: u64, dn: u64) -> u64 {
 
 // A high bound hi that moved, widened: the least T - 1 or T >= hi over
 // the thresholds T, the numbers and consts of the loop condition (tokens
-// cs..ce) and those a comparison of the body (to be) takes, else the
-// type's top.
-fn sf_lw_up(hi: u64, cs: u64, ce: u64, be: u64) -> u64 {
+// cs..ce), its fuel (token ce + 1), those a <, <=, > or >= of the body (to
+// be) takes and those an == or != compares x itself with ("x == K",
+// "K != x"), else the type's top. A threshold is only a candidate: the walk
+// keeps it only when the body's end lies inside it.
+fn sf_lw_up(hi: u64, cs: u64, ce: u64, be: u64, x: u64) -> u64 {
     let best = T0_U64_MAX;
     let t = cs;
     if be > MAX_TOK - 1 || cs == 0 {
@@ -8474,7 +8542,7 @@ fn sf_lw_up(hi: u64, cs: u64, ce: u64, be: u64) -> u64 {
         if t == 0 {
             fail_at(1, 0);
         }
-        let cmp = t < ce || sf_isp(t - 1, P_LT) || sf_isp(t - 1, P_LE) || sf_isp(t - 1, P_GT) || sf_isp(t - 1, P_GE) || sf_isp(t + 1, P_LT) || sf_isp(t + 1, P_LE) || sf_isp(t + 1, P_GT) || sf_isp(t + 1, P_GE);
+        let cmp = t < ce || (t > ce && t - ce == 1) || sf_isp(t - 1, P_LT) || sf_isp(t - 1, P_LE) || sf_isp(t - 1, P_GT) || sf_isp(t - 1, P_GE) || sf_isp(t + 1, P_LT) || sf_isp(t + 1, P_LE) || sf_isp(t + 1, P_GT) || sf_isp(t + 1, P_GE) || ((sf_isp(t - 1, P_EQEQ) || sf_isp(t - 1, P_NE)) && t >= 2 && sf_tk(t - 2) == TK_IDENT && sf_tv(t - 2) == x) || ((sf_isp(t + 1, P_EQEQ) || sf_isp(t + 1, P_NE)) && sf_tk(t + 2) == TK_IDENT && sf_tv(t + 2) == x);
         if cmp == 0 {
             // not a threshold
         } else if sf_tk(t) == TK_NUM {
@@ -8588,10 +8656,10 @@ fn sf_lw_move(b: u64, k: u64, cs: u64, ce: u64, be: u64) -> u64 {
                 let c = sf_ijcap[i];
                 if hi > sf_ijhi[i] && c == SF_NONE {
                     moved = 1;
-                    sf_ijhi[i] = sf_lw_up(hi, cs, ce, be);
+                    sf_ijhi[i] = sf_lw_up(hi, cs, ce, be, x);
                 } else if hi > sf_ijhi[i] && sf_ijhi[i] < c {
                     moved = 1;
-                    sf_ijhi[i] = sf_min(sf_lw_up(hi, cs, ce, be), c);
+                    sf_ijhi[i] = sf_min(sf_lw_up(hi, cs, ce, be, x), c);
                 }
             }
         }
@@ -8620,7 +8688,9 @@ fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64, fv: u6
     }
     // Fuel caps: a local the body steps up only by one top-level
     // "x = x + K;" passes the head at most fv + 1 times, so it stays at
-    // most its entry high + K * fv there, wherever the walk would widen it.
+    // most its entry high + K * fv there, wherever the walk would widen it;
+    // one the body only steps up, by steps that may not run, sums their K
+    // (sf_gain_ok).
     if bs == 0 || be >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -8631,6 +8701,9 @@ fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64, fv: u6
         let cx = sf_ijx[ci];
         if cx != 0 {
             let kk = sf_inc_ok(cx, bs, be, 0);
+            if kk == 0 {
+                kk = sf_gain_ok(cx, bs, be);
+            }
             let eh = sf_ijhi[ci];
             if kk != 0 && fv <= (T0_U64_MAX - eh) / kk {
                 if fv > T0_U64_MAX / kk {

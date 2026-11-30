@@ -2,7 +2,9 @@
 // Fuel caps: a loop that steps n by one top-level "n = n + 1;" passes its
 // head at most fuel + 1 times, so n stays at most 80 there. digits_ok's
 // d81[n] is proven; digits_short's d80[n] is not (n may be 80 when the
-// body runs off the end of its fuel), and neither is a step written twice.
+// body runs off the end of its fuel). A step written twice adds both
+// (sf_gain_ok): digits_twice's n stays at most 2 * 40 = 80, so its d81[n]
+// is proven too.
 var d81: [u8; 81];
 var d80: [u8; 80];
 
