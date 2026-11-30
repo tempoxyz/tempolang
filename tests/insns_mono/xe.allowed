@@ -1,5 +1,6 @@
 j_fail j_put_msg
 js_fail_at flush
+xfw_alive na_eputs
 xin_lalive na_eputs
 xq_badrole xq_puts
 xq_set_role xq_puts
