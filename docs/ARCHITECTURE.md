@@ -3596,6 +3596,12 @@ node/val_glue.tl's node_finalized, which needs the whole validator:
 node_mc does not check it (132 does), nor JOURNAL.blocks' durability
 against the state (vg_commit).
 
+scripts/meter.d/sxmc.sh runs the default suite in `scripts/meter.sh` and
+prints the coverage rows refined; the run must pass (no violation, every
+mutant caught, the lint clean).
+
+Consensus model ratchet: sxmc_transitions >= 12 of the voter's 14 transitions exercised and refined against proto/simplex.tl by sx_mc's default suite (scripts/meter.d/sxmc.sh; it only goes up).
+
 Two checks need no attribute and run on every program tl0c builds:
 
 - **Pure results** (`src-tl/tl0c/pure.tl`, error 95): a function with no
