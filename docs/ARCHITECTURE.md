@@ -9529,8 +9529,8 @@ scripts/meter.sh --check fails on a step function with neither, on an
 differs from the source.
 
 Refinement scope: src-tl/node/state_disk3 src-tl/node/pipe_st src-tl/store/r3.tl src-tl/xe/
-Refinement steps: bk_state_begin_block bk_state_commit bk_state_abort bk_state_set_account bk_state_sstore bk_state_destroy bk_state_set_code bk_state_set_config_commitment state_checkpoint state_revert state_root ovl_open ovl_seal ovl_drop ovl_commit ovl_home pp_st_defer pp_st_ready pp_st_attach pp_st_drop pp_st_rename r3_acct r3_delacct r3_slot r3_wsr r3_close r3_root xc_put xc_block xc_undo xr3_block xr3_part d3_block_ws xin_pub_facts xin_take_facts xe_fe_stage xin_fw_flush xin_drain1 xe_adm_one xin_ahead xin_lhead xe_batch xe_tx xe_close xe_par_block
-Refinement ratchet: refines >= 52 engine step functions (scripts/meter.sh --check; it only goes up).
+Refinement steps: bk_state_begin_block bk_state_commit bk_state_abort bk_state_set_account bk_state_sstore bk_state_destroy bk_state_set_code bk_state_set_config_commitment state_checkpoint state_revert state_root ovl_open ovl_seal ovl_drop ovl_commit ovl_home pp_st_defer pp_st_ready pp_st_attach pp_st_drop pp_st_rename r3_acct r3_delacct r3_slot r3_wsr r3_close r3_root xc_put xc_block xc_undo xr3_block xr3_part d3_block_ws xin_pub_facts xin_take_facts xe_fe_stage xin_fw_flush xin_drain1 xe_adm_one xin_ahead xin_lhead xe_batch xe_tx xe_close xe_par_block x3_hot x3_undo x3_order x3_after
+Refinement ratchet: refines >= 56 engine step functions (scripts/meter.sh --check; it only goes up).
 Refinement unbounded ratchet: refines_unbounded >= 3 functions whose checker proves the relation for every depth (a checker with "// proof: unbounded" in its header; scripts/meter.sh --check).
 
 The checkers, their bounds and what they found (wall times on a shared
@@ -9547,6 +9547,7 @@ lines are tested only):
 | refck_xecold | xc_put, xc_block, xc_undo; xr3_block, xr3_part and r3_wsr | xck_abs: the cold tier's fill of every account kid's ABAL/ANONCE/ACH/ACC and every slot kid, exists, state_root; xck_r3: r3's root of the same ranges | every sequence of at most D block steps (a range of an account group, removal, DEL, ACC, slot write; undo; re-apply): D=2 over 223 ops (37,684 steps), D=3 over 67 and 119 ops (935,130), D=2 over 477; gap family to 513 closes, undo/redo to 8 deep (heavy D=3 over 223 ops, 7.1 M steps) | 47 s | xc_acc_after_removal (cc292429) |
 | refck_xein | xin_pub_facts, xin_take_facts, xe_fe_stage, xin_fw_flush, xin_drain1, xe_adm_one, xin_ahead, xin_lhead | rfxi_abs_intake: the facts page, the worker's taken facts, every staged, ring and pooled record and admission's verdicts | every order of 7 intake steps (428,125 sequences) over 13 transactions; 600 blocks (ring wrap) (heavy depth 8, 7,000 blocks) | 17 s | xe_gas_table_early (8208c413) |
 | refck_xekern | xe_batch, xe_tx, xe_close, xe_par_block | rx_abs: the kernel arena (balance columns, ring window, seen through its own lookup and its probe runs, collected fees, pending spends drained) into xe_ref's abstract state | 8,640 single-transaction letters from 3 roots; every sequence of up to 4 steps over 23 letters (877,680); every block of up to 3 of 13 hot letters on 5 pool configurations, K 1/2/4 (84,195) (heavy D=5 20.2 M, N=4 1.4 M) | 16 s | xe_kern_vb_order (4c319762), xe_kern_gascap_order (ec354f25) |
+| refck_x3 (TL_XE=3) | x3_hot, x3_undo, x3_order, x3_after (the hot segment by the kernel, the general segment by the import, the undo of a reverted hot transaction, the order of protocol nonces, the senders the RPC serves) | rx3_abs: the node state through its read calls (state_root, nonces, balances, user tokens, the nonce ring window and every signed hash's seen entry), the RPC's kept receipts, senders and logs of the block and of a decoy, and the kernel arenas as a cache that must equal the node state | the reference is a forked process importing the same block bytes through the generic path (xe_mode 0) from the same pre-state; every sequence of D=2 blocks of up to 2 transactions over 7 kinds (hot, memo, reverting, unpayable, protocol nonce, AlphaUSD fee, a v 27/28 re-send) with decoy proposals (4,290 steps), D=3 N=1, D=1 N=3, a ring that has come round, a gas cut inside the hot segment; 200- and 60-block families (heavy D=3 N=2 278,915 steps, D=4 N=1) | 41 s | xe_x3_rpc_sender (79be48d5), xe_x3_journal_epoch (the xe_x3.md step 4 journal-epoch bug) |
 
 The `@refines` functions (scripts/meter.sh --check compares this table with
 the source):
@@ -9625,6 +9626,10 @@ the source):
 | `src-tl/xe/xe_par.tl` | `xe_par_block` | `rx_ref_block` | `rx_abs` |
 | `src-tl/xe/xe_r3.tl` | `xr3_part` | `xck_ref` | `xck_r3` |
 | `src-tl/xe/xe_r3.tl` | `xr3_block` | `xck_ref` | `xck_r3` |
+| `src-tl/xe/xe_x3.tl` | `x3_undo` | `rx3_ref` | `rx3_abs` |
+| `src-tl/xe/xe_x3.tl` | `x3_hot` | `rx3_ref` | `rx3_abs` |
+| `src-tl/xe/xe_x3.tl` | `x3_order` | `rx3_ref` | `rx3_abs` |
+| `src-tl/xe/xe_x3.tl` | `x3_after` | `rx3_ref` | `rx3_abs` |
 <!-- refines:end -->
 
 ### Node scorecard

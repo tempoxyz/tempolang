@@ -1797,7 +1797,7 @@ fn x3_blk(ts: u64) -> u64 {
 // (at most now: the kernel refuses to evict a live one; a hash with no
 // cell then has one that is not live, which reads the same). 1, else 0
 // (the cache must be dropped).
-@span(r, XR_SZ, c, XE_RES, w, XE_WSB, x, X3_TS) fn x3_undo(r: u64, c: u64, w: u64, x: u64) -> u64 {
+@refines(rx3_ref, rx3_abs) @span(r, XR_SZ, c, XE_RES, w, XE_WSB, x, X3_TS) fn x3_undo(r: u64, c: u64, w: u64, x: u64) -> u64 {
     let mm = xe_mm();
     let e0 = load64(w);
     let p = e0 >> 32;
@@ -1925,7 +1925,7 @@ fn x3_keys(h: u64) -> u64 {
 // cut ends the block there, its rest back to the queue's head), and the
 // next import armed to write it. Nothing with TL_XE other than 3.
 // budget: fill 300 ns/tx with a warm cache, kernel 250 ns/tx (5 shared vCPUs, direction only)
-@span(parent, 32) fn x3_hot(parent: u64, ts_ms: u64) -> u64 {
+@refines(rx3_ref, rx3_abs) @span(parent, 32) fn x3_hot(parent: u64, ts_ms: u64) -> u64 {
     x3_h = 0;
     x3_m = 0;
     x3_cut = 0;
@@ -2292,7 +2292,7 @@ fn x3_keys(h: u64) -> u64 {
 // whose x3_rsn is 0 (the kernel ran them, in that order: x3_cand) first,
 // then the others in selection order, each counted in x3_why; after a gas
 // cut (x3_cut) the others go back to the queue's head instead, last first.
-fn x3_order(n: u64) -> u64 {
+@refines(rx3_ref, rx3_abs) fn x3_order(n: u64) -> u64 {
     let h = x3_h;
     if n > PR_MAXTX || h > n {
         rt_fatal(98);
@@ -2863,7 +2863,7 @@ fn x3_inv() -> u64 {
 // follows the general segment's ring slots and loses every account it
 // wrote; then it is the parent's post-state plus this block's, valid once
 // the block is sealed (x3_sealed).
-fn x3_after(ok: u64) -> u64 {
+@refines(rx3_ref, rx3_abs) fn x3_after(ok: u64) -> u64 {
     let t0 = imp_now_us();
     if ok == 1 && x3_live == 1 && x3_jset == 1 {
         x3_senders();
