@@ -22,7 +22,8 @@ r 3 3000 3 3 2 4 63 64 6
 # canaries: node/state_full.tl's sf_canary 1 (a seal loses a record), 2
 # (a drop leaves the dropped writes applied) and 3 (8 here: a read of the
 # lazy head never puts it back), 4 (9 here: a lazy read tests only the top
-# overlay of two); store/state.tl's st_canary 4
+# overlay of two), 5 (10 here: bk_state_head_sload reads the lazy records'
+# side after); store/state.tl's st_canary 4
 # (a destroy keeps the storage: 6 here); abs reading overlays unpositioned
 # (101); the reference's own (102: an sstore of zero to an absent account
 # makes nothing; 103: an absent account's code hash reads zero, which no
@@ -31,6 +32,7 @@ r 3 3000 3 3 2 4 63 64 6
 !1 x 2 1 1 1 2 63 13 0 2 2
 !1 x 2 1 1 1 2 63 13 0 2 8
 !1 x 2 1 1 1 2 63 13 0 2 9
+!1 x 2 1 1 1 2 63 13 0 2 10
 !1 x 2 1 1 1 2 31 13 0 2 6
 !1 x 2 1 1 1 2 63 13 0 2 101
 !1 x 2 1 1 1 2 63 13 0 2 102

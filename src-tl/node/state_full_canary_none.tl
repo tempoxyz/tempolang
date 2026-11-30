@@ -28,3 +28,9 @@ fn tsf_lazy() -> u64 {
 fn tsf_top() -> u64 {
     return 0;
 }
+
+// 1 (sf_canary 5): a read of the head through the lazy records takes the
+// side after, not before (sf_lz_head_s)
+fn tsf_peek() -> u64 {
+    return 0;
+}

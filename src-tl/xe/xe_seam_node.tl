@@ -182,8 +182,18 @@ var xsn_miss: u64;
         keccak256(mb, 64, sl);
     }
     let v = bufaddr(xsn_v);
-    if tp_if_sload(bufaddr(xsn_path), sl, v) != IfRes.Ok {
-        return XadRej.Acct;
+    // the committed head's value: while the head is lazy (a sealed block
+    // left applied, node/state_full.tl ovl_home_lazy) from the applied
+    // overlay that wrote the slot, which a finalized sender's usually
+    // did, rather than putting the whole head back (bk_state_home_s)
+    let hv = 0;
+    if bk_home_due != 0 {
+        hv = bk_state_head_sload(bufaddr(xsn_path), sl, v);
+    }
+    if hv == 0 {
+        if tp_if_sload(bufaddr(xsn_path), sl, v) != IfRes.Ok {
+            return XadRej.Acct;
+        }
     }
     if xsn_be8(v) != 0 || xsn_be8(v + 8) != 0 {
         store64(out, 18446744073709551615);
