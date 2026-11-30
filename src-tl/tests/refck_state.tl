@@ -20,7 +20,9 @@
 //     universe, and state_root (which forces whatever the backend defers:
 //     staged writes, kept layers, r3's rings)
 //   and these must equal rs_'s reads of the same position and rr_'s root
-//   of its state. Inside a block every op is a sub-step: after each, the
+//   of its state; first the head's reads lazily (ovl_home_lazy from where
+//   the step left the state, the same reads, then ovl_settle and
+//   state_root: node/state_full.tl's lazy head, which disk3 has not). Inside a block every op is a sub-step: after each, the
 //   same reads at the open block (and with flag 32 its root).
 //
 // Steps (the alphabet):
@@ -680,6 +682,16 @@ var rk_m_ops: [u8; 64] = "sstore|set_account|set_code|set_cc|destroy|checkpoint|
 @trusted("refinement checker: test-only driver code") fn rk_check_all() -> u64 {
     rk_nchecks = wadd(rk_nchecks, 1);
     rk_opi = 0;
+    // the head read lazily: ovl_home_lazy from wherever the step left
+    // the state, the head's reads through state_* (which put the head
+    // back only when a read's key is among the records left applied),
+    // then ovl_settle and its root
+    rk_where = 0;
+    rk_ok(ovl_home_lazy(), 11);
+    rs_ovl_home();
+    rk_cmp_reads();
+    rk_ok(ovl_settle(), 11);
+    rk_cmp_root();
     let x = 0;
     while x <= RS_OV fuel 257 {
         if x == 0 || rs_ov_live[x - 1] == 1 {

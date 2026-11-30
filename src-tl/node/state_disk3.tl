@@ -2072,6 +2072,14 @@ fn d3_slot_of(d32: u64) -> u64 {
     return IfRes.Ok;
 }
 
+// No lazy head here (node/state_full.tl's ovl_home_lazy): home at once,
+// and nothing for node/state_api.tl's readers to settle.
+var bk_home_due: u64;
+fn ovl_home_lazy() -> u64 { return ovl_home(); }
+@total fn ovl_settle() -> u64 { return IfRes.Ok; }
+@total @span(addr20, 20) fn bk_state_home_a(addr20: u64, whole: u64) -> u64 { return 0; }
+@total @span(addr20, 20, slot32, 32) fn bk_state_home_s(addr20: u64, slot32: u64) -> u64 { return 0; }
+
 @total fn ovl_on() -> u64 { return 1; }
 @total fn ovl_max() -> u64 { return D3_OV; }
 

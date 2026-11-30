@@ -26,6 +26,9 @@ fn pf_ready() -> u64 {
     if sr3_here() == 0 {
         return 1;
     }
+    // the head positioned first when it is due (state_full.tl ovl_settle:
+    // the tries and tables are read here directly)
+    ovl_settle();
     // a no-op after a block's own state_root; after an eth_call's abort it
     // replays the restored records (same values) into the tries
     if state_root(bufaddr(pf_h)) != IfRes.Ok {

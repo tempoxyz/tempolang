@@ -33,12 +33,15 @@ var rkf_b: [u8; 64];
 
 // Engine canaries: 1, 2 node/state_full.tl's sf_canary (a seal loses a
 // record; a drop leaves the dropped writes applied), 3..7 store/state.tl's
-// st_canary 1..5 (4: a destroy keeps the storage).
+// st_canary 1..5 (4: a destroy keeps the storage), 8 sf_canary 3 (a read
+// of the lazy head never puts it back).
 @trusted("refinement checker: test-only driver code") fn rk_engine_canary(c: u64) -> u64 {
     if c == 1 || c == 2 {
         sf_canary = c;
     } else if c >= 3 && c <= 7 {
         st_canary = c - 2;
+    } else if c == 8 {
+        sf_canary = 3;
     }
     return 0;
 }
