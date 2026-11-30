@@ -5747,9 +5747,45 @@ fn sf_span1(a: u64) -> u64 {
     return 0;
 }
 
+// A holding disjunction of equalities on one local, tokens s..e: each
+// disjunct is the three tokens "x == K" with the same local x and K one
+// number or name (no call in between can change x), so x lies in the join
+// of the Ks' intervals (v == 27 || v == 28: v in [27, 28]). Any other
+// disjunction gives nothing (tests/safety ok_or_eq, reject_or_eq).
+fn sf_or_eq(s: u64, e: u64) -> u64 {
+    if e >= MAX_TOK || s >= MAX_TOK || e < s + 7 {
+        return 0;
+    }
+    if sf_tk(s) != TK_IDENT {
+        return 0;
+    }
+    let x = tok_val[s];
+    let lo = T0_U64_MAX;
+    let hi = 0;
+    let t = s;
+    while t < e && t < MAX_TOK - 3 fuel MAX_TOK {
+        if sf_tk(t) != TK_IDENT || tok_val[t] != x || !sf_isp(t + 1, P_EQEQ) || t + 3 > e {
+            return 0;
+        }
+        if t + 3 < e && !sf_isp(t + 3, P_OROR) {
+            return 0;
+        }
+        sf_term(t + 2);
+        lo = sf_min(lo, sf_rlo);
+        hi = sf_max(hi, sf_rhi);
+        t = t + 4;
+    }
+    if t != e + 1 || sf_term(s) == 0 {
+        return 0;
+    }
+    sf_constrain(x, P_GE, lo, lo);
+    return sf_constrain(x, P_LE, hi, hi);
+}
+
 // Assume the condition in tokens s..e holds (pos) or fails: a holding
 // conjunction gives each conjunct, a failing disjunction each negated
-// disjunct; anything else gives nothing.
+// disjunct; a holding disjunction only sf_or_eq's; anything else gives
+// nothing.
 fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
     return sf_assume_d(ASM_MAX_DEPTH, s, e, pos);
 }
@@ -5800,7 +5836,8 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
         }
     }
     if pos && has_or {
-        return 0;
+        // Only x == K1 || x == K2 ... says something (sf_or_eq).
+        return sf_or_eq(s, e);
     }
     let sep = P_ANDAND;
     if pos == 0 {

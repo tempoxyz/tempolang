@@ -164,6 +164,10 @@ check0 < tests/safety/ok_loop_join.tl => tests/safety/ok_loop_join.report
 !1 check0 < tests/safety/reject_loop_join.tl => tests/safety/reject_loop_join.report
 build0 < tests/safety/ok_loop_down.tl
 check0 < tests/safety/ok_loop_down.tl => tests/safety/ok_loop_down.report
+!1 build0 < tests/safety/reject_or_eq.tl => tests/safety/reject_or_eq.out
+!1 check0 < tests/safety/reject_or_eq.tl => tests/safety/reject_or_eq.report
+build0 < tests/safety/ok_or_eq.tl
+check0 < tests/safety/ok_or_eq.tl => tests/safety/ok_or_eq.report
 build0 < tests/safety/ok_cap_shadow.tl
 check0 < tests/safety/ok_cap_shadow.tl => tests/safety/ok_cap_shadow.report
 !1 build0 < tests/safety/reject_loop_down.tl => tests/safety/reject_loop_down.out
