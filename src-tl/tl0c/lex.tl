@@ -833,7 +833,9 @@ const DW_MAX = 16;
 const DW_MUTCK = 17;
 const DW_BREAK = 18;
 const DW_IF = 19;
-var ds0_w: [u8; 256] = "for in mut fn let while continue return gen unit const struct var fuel u64 u8 MAX mut_checked break if ";
+const DW_USE = 20;
+const DW_STD = 21;
+var ds0_w: [u8; 256] = "for in mut fn let while continue return gen unit const struct var fuel u64 u8 MAX mut_checked break if use std ";
 var ds0_wo: [u64; 32];
 var ds0_wl: [u64; 32];
 
@@ -841,7 +843,7 @@ var ds0_wl: [u64; 32];
 var ds0_lt: [u8; 256] = "let \0 = \0; while \0 < \0 <= \0 fuel \0 + 1; \0if \0 == 0 { return 0; }\0 == 0 { return; }\0(\0)\0@\0;\0u64\018446744073709551615\0255\0 \0=\0";
 
 // The sugar errors' messages (ds0_fail).
-var ds0_msg: [u8; 1024] = "for: write for NAME in A..B { or for NAME in A..=B {\0for: the bound is not a constant (a literal, a const or u64::MAX); write for NAME in A..B fuel N\0?: the function's result is neither u64 (or a unit) nor nothing\0?: only at the end of a let, an assignment or an expression statement\0assignment to a let that is not mut (#![mut_checked])\0attribute: write #[name], #[name(..)], #![name] or #![name(..)]\0a lifetime 'G only in unit U<'G>, T<'G>, gen 'G or an attribute's arguments\0T<'G>: T is not a unit of generation G\0compound assignment: the place is a name or an element, with no call\0only u64::MAX and u8::MAX\0";
+var ds0_msg: [u8; 1024] = "for: write for NAME in A..B { or for NAME in A..=B {\0for: the bound is not a constant (a literal, a const or u64::MAX); write for NAME in A..B fuel N\0?: the function's result is neither u64 (or a unit) nor nothing\0?: only at the end of a let, an assignment or an expression statement\0assignment to a let that is not mut (#![mut_checked])\0attribute: write #[name], #[name(..)], #![name] or #![name(..)]\0a lifetime 'G only in unit U<'G>, T<'G>, gen 'G or an attribute's arguments\0T<'G>: T is not a unit of generation G\0compound assignment: the place is a name or an element, with no call\0only u64::MAX and u8::MAX\0use: write use std::NAME; or use std::{A, B}; at item level\0";
 
 var ds0_m: [u64; MAX_TOK];        // a bracket's partner + 1, 0 none
 var ds0_out: [u8; MAX_SRC];
@@ -2284,6 +2286,54 @@ var ds0_eok: u64;
 }
 
 // Token t of the main pass (prev: the token before it, or DS_NONE); returns the next.
+// use std::NAME; or use std::{A, B}; at item level: the build tooling
+// (scripts/std.sh) links the modules it names, so the line itself is dropped,
+// its newlines kept. Returns the token after its ';', or 0 when t does not
+// start a use of std (an identifier named use is left alone).
+@total fn ds0_use(t: u64) -> u64 {
+    if !ds0_is(wadd(t, 1), DW_STD) || !ds0_p2(wadd(t, 2), ':', ':') {
+        return 0;
+    }
+    let e = wadd(t, 3);
+    if ds0_p(e, '{') {
+        e = wadd(e, 1);
+        let it = 0;
+        while it < 64 fuel 64 {
+            it = it + 1;
+            if ds0_k(e) != DS_ID {
+                ds0_fail(185, ds0_ln(t), 10);
+            }
+            e = wadd(e, 1);
+            if ds0_p(e, '}') {
+                break;
+            }
+            if !ds0_p(e, ',') {
+                ds0_fail(185, ds0_ln(t), 10);
+            }
+            e = wadd(e, 1);
+        }
+        if !ds0_p(e, '}') {
+            ds0_fail(185, ds0_ln(t), 10);
+        }
+    } else if ds0_k(e) != DS_ID {
+        ds0_fail(185, ds0_ln(t), 10);
+    }
+    e = wadd(e, 1);
+    if !ds0_p(e, ';') {
+        ds0_fail(185, ds0_ln(t), 10);
+    }
+    let i = 0;
+    while i < 140 fuel 140 {
+        let q = wadd(t, i);
+        if q > e {
+            break;
+        }
+        ds0_drop(q);
+        i = i + 1;
+    }
+    return wadd(e, 1);
+}
+
 @total fn ds0_tok(t: u64, prev: u64) -> u64 {
     let k = ds0_k(t);
     let line = ds0_ln(t);
@@ -2405,6 +2455,12 @@ var ds0_eok: u64;
         return r;
     }
     if k == DS_ID {
+        if ds0_dep == 0 && ds0_is(t, DW_USE) {
+            let u = ds0_use(t);
+            if u != 0 {
+                return u;
+            }
+        }
         if ds0_dep == 0 && ds0_is(t, DW_FN) {
             ds0_fn(t);
         }
