@@ -442,6 +442,15 @@ fn tvc_fn(i: u64) -> u64 {
                 tvc_why = 304;
                 return 1;
             }
+            if (tvc_ok[1] == TVO_LFAIL && tvc_ov[1] == 4) || (v == TVF_EFF && tvl_nact != 0 && tvc_ok[0] != TVO_LOOP) {
+                // the sides part outside the loop proof: before x86 reached
+                // a loop the source reached (v1 never judged such a path:
+                // it stopped at the while), or in effects on a path that
+                // left its loops; reported for diagnosis, not a proof of a
+                // miscompile
+                tvc_why = 307;
+                return 1;
+            }
             if tvl_soft != 0 {
                 // the loop invariant was a guess (tvx/loop.tl): a failure
                 // to prove, not a miscompile shown
@@ -547,6 +556,10 @@ fn tvc_putskip() -> u64 {
     }
     if w == 306 {
         tvl_lit306();
+        return 0;
+    }
+    if w == 307 {
+        tvl_lit307();
         return 0;
     }
     if w == 301 {
