@@ -992,6 +992,18 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   every bank is soon at or above it and the stager skips the rest (sxskip). Beside the index a view
   advance pays the meta chain's parse (~28 ms at 10 GiB) and the layers' union and pins (~35 ms): see
   the memory line's ldm_us and view_us.
+  **TL_D3R_SXOWN=1** (default 0, until a box A/B): the slot the node reserves for the split mempool
+  process at the open is pinned at the open's generation until that process makes its first state call,
+  and later at whatever generation it last moved to, so an idle mempool process holds every bank. With
+  the knob (`d3_sxown`, read at the reservation, before the stager and the mempool process fork, so
+  both see it) that process installs no bank (`v2sx_refuse`: each generation it moves to loads into its
+  own directory and buffers, as before the banks), an index it inherited from the node that is a bank's
+  is loaded again in `d3r_start` before any read (nothing in it read the store before), and the stager
+  leaves its slot out of the bank rule (`d3x_sx_min`). Its miss path checks it holds no bank
+  (`d3r_miss_ok`, exit 98). Tests (tests/node/state_disk3/run.sh sx_runs, SX_ONLY=1): with the mempool
+  process idle (no split prefetch) the banks were published for 3 of ~62 adoptions (skip=59); with the
+  knob 62 were published, none skipped, 56 installed by the validator, runs alike; busy alike too; canary
+  TL_V2SX_CAN=3 (the mempool process installs banks all the same) caught by the miss check.
 - **Memory line**: every TL_D3_MEM idle passes between blocks (default 64; 0 none) "state_disk3 mem:
   r3 MiB s max m table MiB t budget MiB b ring MiB r freed MiB f pinned p skipped k": r3's workers'
   trie nodes in use (r3_wstat 7, 128 bytes a unit) summed and the largest worker's, the record table's

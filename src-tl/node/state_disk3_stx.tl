@@ -652,9 +652,12 @@ fn d3x_drain() -> u64 {
 // validator forked at the open did before the banks were mapped, so they
 // hold no bank, and their pins stay at their fork's generation until r3
 // restarts (counting them, the banks would stay full: store/v2.tl
-// v2sx_publish). Every other slot is the validator's or a process it
-// forked, which inherits its index at a generation its slot holds or a
-// newer one.
+// v2sx_publish). Nor the split mempool process's with TL_D3R_SXOWN=1
+// (d3_sxown, set before this process forked): it installs no bank and
+// loads its own index before its first read (node/state_disk3_rd.tl
+// d3r_start), and while idle it holds the generation its slot was reserved
+// at. Every other slot is the validator's or a process it forked, which
+// inherits its index at a generation its slot holds or a newer one.
 fn d3x_sx_min(g: u64) -> u64 {
     if v2e_tab == 0 {
         return g;
@@ -671,6 +674,9 @@ fn d3x_sx_min(g: u64) -> u64 {
                 r3w = 1;
             }
             w = w + 1;
+        }
+        if d3_sxown == 1 && i + 1 == d3_rslot {
+            r3w = 1;
         }
         if r3w == 0 && pf_r64(sp, 16, 8) == 1 && e != 0 && e - 1 < m {
             m = e - 1;
