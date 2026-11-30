@@ -140,12 +140,14 @@ where() {
 stale() {
   lit=$(perl -e '$_ = shift; my $f = shift; s/^s(.)//s or exit; my $d = $1; my ($pat) = split /(?<!\\)\Q$d\E/, $_, 2;
     my $cur = do { local $/; open my $h, "<", $f or exit; <$h> };
-    my @l = map { my $x = $_; $x =~ s/(?<!\\)[()]//g; $x =~ s/\\(.)/$1/g; $x =~ s/^\s+|\s+$//g; $x } split /\\n/, $pat;
+    my @l = map { my $x = $_; $x =~ s/\(\?:|\(\?<?[=!]//g; $x =~ s/(?<!\\)\{\d+(,\d*)?\}//g; $x =~ s/(?<!\\)[()*+?|]//g; $x =~ s/(?<!\\)\.//g; $x =~ s/\\(.)/$1/g; $x =~ s/^\s+|\s+$//g; $x } split /\\n/, $pat;
     my @gone = grep { length && index($cur, $_) < 0 } @l;
     my ($b) = sort { length($b) <=> length($a) } @gone; print $b // ""' "$1" "$ROOT/$2" 2> /dev/null)
   c=
   [ -z "$lit" ] || c=$(git -C "$ROOT" log -1 -S"$lit" --format='%h %s' -- "$2" 2> /dev/null)
   [ -n "$c" ] || c=$(git -C "$ROOT" log -1 --format='%h %s' -- "$2" 2> /dev/null)
+  # a shallow clone (CI's checkout) has no history to search
+  [ "$(git -C "$ROOT" rev-parse --is-shallow-repository 2> /dev/null)" != true ] || c="an unknown commit (shallow clone: fetch the history to name it)"
   echo "edit did not apply to $2: $([ -n "$lit" ] && echo "'$(printf '%s' "$lit" | cut -c1-60)' is gone, ")last changed by ${c:-an unknown commit}; re-point the case's edit= to the current code"
 }
 

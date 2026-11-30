@@ -1789,6 +1789,18 @@ fn d3x_ro_fill() -> u64 {
 // (the free list at its fork) and flip the same superblock. Then one merge
 // of every layer left, forked and adopted as the stager's own merges are
 // (in-line on the simulated device). 0, or the stager fails.
+// The restart's own merge, in-line or forked, only after the merge in
+// flight is adopted (d3x_mwait): both take the free pages and flip the
+// superblock, so a second merge started while one runs hands the new
+// workers pages that are not the store's (exit 73, 74 or 116 before).
+@after(d3x_mwait) fn d3x_merge_now() -> u64 {
+    return v2m_merge();
+}
+
+@after(d3x_mwait) fn d3x_merge_fork() -> u64 {
+    return v2m_start();
+}
+
 fn d3x_r3_settle() -> u64 {
     let t0 = r3s_now();
     d3x_mwait();
@@ -1796,9 +1808,9 @@ fn d3x_r3_settle() -> u64 {
     let k = v2l_fcount();
     if v2l_fcount() != 0 {
         if v2wd_can_fork() == 0 {
-            d3x_rc(v2m_merge(), 9);
+            d3x_rc(d3x_merge_now(), 9);
         } else {
-            d3x_rc(v2m_start(), 9);
+            d3x_rc(d3x_merge_fork(), 9);
             d3x_mnote();
             d3x_mwait();
         }
