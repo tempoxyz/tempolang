@@ -236,7 +236,7 @@ execution merges its shards' writes into one write set per block before the seam
    table at a pinned epoch. An xe-owned entry is a miss for them, answered by the store at that epoch (section 2's rule,
    canaries 12 and 13). Fork switches undo through xc_undo (section 5).
 6. **Build and knob.** node/sources.sh links node/state_disk3_xe.tl (D3_XE=1) into STATE_FILES=xe XE_COLD=disk3, in
-   place of state_disk3_xestub.tl. At run time TL_XE_D3P2=1 turns phase 2 on; TL_XE_D3P2=0, the default until its
+   place of state_disk3_xestub.tl (its xc_fill takes the place of xe/xe_cold_mem.tl's, which no node path calls; D3_XE=0 keeps the stub). At run time TL_XE_D3P2=1 turns phase 2 on; TL_XE_D3P2=0, the default until its
    box A/B wins, keeps phase 1 (bk_state on L). One switch moves both tiers: no key ever has two writers.
 
 **Ownership.**
@@ -249,6 +249,7 @@ execution merges its shards' writes into one write set per block before the seam
 | the ring and seen fill: the nonce tables' dump into xe's ring and seen arenas off L (xn_ring_dump_req / xn_ring_dump_get in xe_nst_d3.tl, 0 elsewhere) | W14 | node/state_disk3_hot.tl's d3hf_*, a new xe file, those two accessors |
 | the commit split: L's d3_commit keeps its bookkeeping, v3t_xe_commit and the destroys' wipes; d3x_build_xe and d3x_publish move into the finalize stage, which publishes to the stager and acknowledges durability (D3X_DBLK >= N); r3's roots ring (d3e_xa) shared, mapped before the forks | W12 with ADMIT | node/state_disk3_xe.tl's d3_commit, node/state_disk3_stx.tl |
 | the stager taking the range (section 4) | W1b | node/state_disk3_stx.tl |
+| the nonce tables' sync from the block's write-set range: xe-owned ring and seen keys get no record-table version, so d3h_sync takes their committed values from the range (else the tables, the mempool process's seen answers and W14's dump go stale) | W14 | node/state_disk3_hot.tl |
 | the finalize stage it hooks into | ADMIT / ALLOC (xe) | |
 
 **Checks, before the knob is on by default.**
@@ -258,6 +259,7 @@ execution merges its shards' writes into one write set per block before the seam
   (step 4) and the canaries: a stale xe-owned value taken by a forked reader, a write that skipped the write set, and a
   release below the watermark. Each must be caught.
 - TL_XE_PF_STRICT=1 runs show no store read on L.
+- d3e_stx_stage refuses a range with a Slot entry before a later DEL of its account, or entries out of section 3's order (code 95), and a canary that skips xw_coalesce is caught (W1b's check, carried by W8 with the seam): without xw_coalesce its two passes would leave storage under a deleted account.
 - Box A/B, N=3 interleaved at 10 and 75 GiB, 150k offered, against TL_XE_D3P2=0 and against xe in memory at the same commit,
   with L's µs/tx per stage. Every chain is replayed (the disk3 replayer, and the full validator once the importers' block 0
   agrees).

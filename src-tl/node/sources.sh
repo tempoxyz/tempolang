@@ -141,6 +141,15 @@ if [ "${STATE_FILES:-}" = xe ]; then
   if [ "${XE_COLD:-}" = disk3 ]; then
     XE_FILES=$(echo " $XE_FILES " | sed "s| $S/xe/xe_nst.tl | $S/xe/xe_nst_d3.tl |")
     STATE_FILES=disk3
+    # the seam (node/state_disk3_xe.tl, docs/engine/state_iface.md section 7.1)
+    # linked by default (D3_XE=0 links the stub); inert until phase 2 attaches
+    # it (TL_XE_D3P2): xe's own files (xe_sys, xe_mem, xe_ring, xe_st) come
+    # from XE_FILES, not again below
+    D3_XE=${D3_XE:-1}
+    D3_XE_IN_XE=1
+    # whose xc_fill takes xe_cold_mem.tl's place (section 7's phase 1 copy,
+    # which no node path calls)
+    if [ "$D3_XE" = 1 ]; then XE_FILES=$(echo " $XE_FILES " | sed "s| $S/xe/xe_cold_mem.tl | |"); fi
   else
     STATE_FILES=full
   fi
@@ -174,7 +183,8 @@ if [ "${STATE_FILES:-}" = disk3 ]; then
   # D3_SHADOW=1: the shadow measurement (node/state_disk3_sh.tl, TL_D3_SHADOW);
   # without it the no-op entries (node/state_disk3_sh_none.tl)
   if [ "${D3_SHADOW:-}" = 1 ]; then D3SH=$S/node/state_disk3_sh.tl; else D3SH=$S/node/state_disk3_sh_none.tl; fi
-  if [ "${D3_XE:-}" = 1 ]; then D3XE="$S/xe/xe_sys.tl $S/xe/xe_mem.tl $S/xe/xe_ring.tl $S/xe/xe_st.tl $S/node/state_disk3_dix.tl $S/node/state_disk3_xe_canary_none.tl $S/node/state_disk3_xe.tl"; else D3XE=$S/node/state_disk3_xestub.tl; fi
+  if [ "${D3_XE:-}" = 1 ] && [ "${D3_XE_IN_XE:-}" = 1 ]; then D3XE="$S/node/state_disk3_dix.tl $S/node/state_disk3_xe_canary_none.tl $S/node/state_disk3_xe.tl"
+  elif [ "${D3_XE:-}" = 1 ]; then D3XE="$S/xe/xe_sys.tl $S/xe/xe_mem.tl $S/xe/xe_ring.tl $S/xe/xe_st.tl $S/node/state_disk3_dix.tl $S/node/state_disk3_xe_canary_none.tl $S/node/state_disk3_xe.tl"; else D3XE=$S/node/state_disk3_xestub.tl; fi
   if [ -f "$X/node_adapter.tl" ] && grep -q '^var na_full_state' "$X/node_adapter.tl"; then
     echo 'fn sf_exec_full() -> u64 { na_full_state = 1; return 0; }' > "$SD3/sf_exec.tl"
   else
