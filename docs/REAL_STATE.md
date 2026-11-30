@@ -18,6 +18,56 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe milestone: the row of record at f5c1d1db8 (TL_XE_FULL=2): 150k on-box, 200k and 250k two-box, Rust-replayed (2026-11-30)
+
+**xe includes 139,478 tx/s at 250k asked (6.45x Rust tempo, 2.64x the in-memory node), 135,692 at 200k and 125,872 at 150k; Rust tempo 1.19.0 replayed every tempolang chain, block by block.**
+Main f5c1d1db8 (TL_XE_FULL=2 is xe's default there; not passed). One m4-metal-large node box in AMS (EPYC 9254,
+performance governor, loopback NOTRACK), clock gate before every run (xe_box.sh gate_mhz 4,060 on cores 0-7 in every
+tempolang run, all valid). xe_box.sh's method: bloat1gf, txgen tip20, `--max-pending 0`, node CPUS=0-7, MEM_CAP=24G
+(memory.max 25.77 GB), COLD=1, cold phase **30 s** (X-M4 used 60 s; 30 s lets every run's Rust replay fit the box's
+lifetime). Three rounds per offer rotating the arm order, 20 s apart; every load first, then every chain verified.
+
+- **150k**: txgen on the node's box (TXGEN_PIPES=4, TXGEN_CPUS=8-23,32-47).
+- **200k and 250k**: txgen on a second m4-metal-large in the same region (load.sh TXGEN_SSH, TXGEN_CPUS=0-31;
+  txgen_remote=1 in every row), because one box's txgen tops out near 150k.
+- **xe**: STATE_FILES=xe FULL_R3=1 bundle (xe_box.sh pack); TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0
+  TL_XE_ACCTS=262144 TL_RPCW=8 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 (admission process, 4 r3 workers: defaults).
+- **in-memory node**: STATE_FILES=full FULL_R3=1 bundle at the same commit, TL_FULL_R3=1 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000.
+- **Rust tempo** 1.19.0, same load.
+- **Verifier**: xe_box.sh verify on every tempolang chain: Rust tempo's block-by-block replay (rust_replay.sh) of
+  every block the run finalized (rust_import_ok=1, rust_blocks = the finalized height), then a STATE_FILES=full
+  bundle packed with FULL_R3=0 (mpt_mem roots, not the producer's r3) replaying the same store (import_ok=1,
+  import_self=0). 18 of 18 chains pass both.
+
+CPU per transaction is the node's CPU over its lifetime divided by the transactions it included (startup and drain
+included). Non-reclaimable: the peak of anon + shmem + kernel - slab_reclaimable in the node's cgroup's memory.stat,
+sampled every 0.5 s. memory.events high / max / oom were 0 / 0 / 0 in all 27 runs.
+
+| 250k asked (two-box) | Included tx/s (3 runs) | Median | Offered | Block p50 / p99 | CPU / tx | cgroup peak | Non-reclaimable | Chain import |
+|---|---|---|---|---|---|---|---|---|
+| **xe** | 139,478 / 139,527 / 136,960 | **139,478** | 188.6-194.3k | 201-206 / 434-447 ms | 48 us | 22.1-22.2 GB | 19.5 GB | Rust all_ok 3/3 |
+| in-memory node | 52,852 / 51,966 / 53,049 | **52,852** | 57.7-58.1k | 357-361 / 431-452 ms | 76 us | 23.1 GB | 20.4 GB | Rust all_ok 3/3 |
+| Rust tempo | 21,626 / 21,599 / 22,006 | **21,626** | 23.6-23.9k | 291-294 / 476 ms | 338-341 us | 12.6-12.7 GB | 9.0-9.3 GB | |
+
+| 200k asked (two-box) | Included tx/s (3 runs) | Median | Offered | Block p50 / p99 | CPU / tx | cgroup peak | Non-reclaimable | Chain import |
+|---|---|---|---|---|---|---|---|---|
+| **xe** | 135,692 / 136,627 / 134,631 | **135,692** (6.23x Rust, 2.56x in-memory) | 176.0-177.5k | 204-216 / 428-446 ms | 48-49 us | 22.1 GB | 19.4-19.5 GB | Rust all_ok 3/3 |
+| in-memory node | 53,341 / 52,225 / 53,073 | **53,073** | 58.0-59.0k | 360-362 / 433-445 ms | 76-77 us | 23.1 GB | 20.4-20.5 GB | Rust all_ok 3/3 |
+| Rust tempo | 22,073 / 21,687 / 21,786 | **21,786** | 23.6-23.8k | 291-294 / 475-476 ms | 338-342 us | 12.4-12.5 GB | 8.8-9.1 GB | |
+
+| 150k asked (on-box) | Included tx/s (3 runs) | Median | Offered | Block p50 / p99 | CPU / tx | cgroup peak | Non-reclaimable | Chain import |
+|---|---|---|---|---|---|---|---|---|
+| **xe** | 128,417 / 125,872 / 124,843 | **125,872** (5.80x Rust, 2.46x in-memory) | 146.1-147.1k | 228-230 / 428-437 ms | 52-53 us | 21.8-21.9 GB | 19.2-19.3 GB | Rust all_ok 3/3 |
+| in-memory node | 51,095 / 50,416 / 51,448 | **51,095** | 55.3-57.2k | 354-356 / 440-463 ms | 82-83 us | 23.0 GB | 20.3-20.4 GB | Rust all_ok 3/3 |
+| Rust tempo | 21,720 / 21,291 / 21,832 | **21,720** | 23.8-24.2k | 289-290 / 475 ms | 338-344 us | 12.6-12.7 GB | 9.1-9.3 GB | |
+
+- xe is node-bound at every offer: the generator could not hand it the full ask (146k, 177k and 191k reached it) and
+  xe still refused 0.27-0.40M (150k), 0.87-0.94M (200k) and 1.20-1.31M (250k) sends. From 200k to 250k it gains 2.8%.
+- The in-memory node and Rust took everything they were sent; their own RPC intake paced the offer (~57k and ~24k).
+- Against X-M4 (29a20b37, 60 s cold, 104,642 at 150k on-box) xe gains +20% at 150k at 15% less CPU per
+  transaction (52-53 against 62-63 us); the cold phase differs (30 against 60 s), so the comparison is indicative.
+- xe is a lone-validator mode (multi-validator networks take TL_XE_MULTI's follower path).
+
 ## xe over disk3: the store-off-L landing by its knobs on one binary (main bfae3922), and three disk3 knobs (2026-11-30)
 
 **On one binary, the landing's knobs (stager ring resident, fused commit walk, the index banks) take L's page faults from 0.294 to 0.009 a transaction and L from 10.10 to 9.08 us/tx, and included tx/s from 85,469 to 93,182 (+9.0%, N=3). TL_D3X_RING=1024, TL_V3_RT_POP=2 and TL_D3R_SXOWN=1 are within noise (+0.9%, +0.3%, +1.3%); no default changed.**
