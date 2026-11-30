@@ -46,7 +46,7 @@
 @deterministic;
 
 const XM_HALT = 86;
-const XM_RMAX = 32;
+const XM_RMAX = 48;
 const XM_MAXB = 549755813888;     // 512 GiB: the largest plan
 const XM_LOCK = 64;               // xm_open option: mlock the mapping (with XO_* bits)
 
@@ -68,10 +68,11 @@ const XM_R_FE = 13;     // the front workers' staging, XFE_STB each (xe_fe.tl, F
 const XM_R_FP = 14;     // general-tier footprints: a count column, then 1 KiB entry slots (IFACE)
 const XM_R_STG = 15;    // TL_XE=4's stage region (xe_stage.tl, SCHED)
 const XM_R_RING = 16;   // rings between stages: 16 .. 31 (TPC)
+const XM_R_GTIP = 32;   // the general tier's tip cells, 128 B per kid (xe_gw_d3.tl); 33 .. 47 free, claimed through ALLOC
 
-var xm_roff: [u64; 32];           // region offsets in the mapping
-var xm_rlen: [u64; 32];           // region bytes as planned (0: not planned)
-var xm_rnode: [u64; 32];          // preferred NUMA node + 1 (0: none)
+var xm_roff: [u64; 48];           // region offsets in the mapping
+var xm_rlen: [u64; 48];           // region bytes as planned (0: not planned)
+var xm_rnode: [u64; 48];          // preferred NUMA node + 1 (0: none)
 @range(549755813888) var xm_total: u64;   // the plan's end (bytes)
 var xm_base: u64;                 // the mapping (0: not open); set once by xm_open
 @range(549755813888) var xm_size: u64;    // its bytes: xm_total rounded up to 2 MiB
