@@ -90,7 +90,7 @@ x86_elf    rt.tl elf.tl drivers/x86_elf.tl
 x86_exe    rt.tl x86.tl elf.tl drivers/x86_exe.tl
 interp     rt.tl u256.tl num.tl lex.tl parse.tl interp.tl drivers/interp.tl drivers/interp_main.tl
 dst        rt.tl sys.tl u256.tl num.tl lex.tl parse.tl interp.tl errs.tl prover.tl lin.tl aara.tl costw.tl gen0.tl dst/rng.tl dst/store.tl dst/native_g0.tl dst/modes.tl dst/steer2.tl dst/main.tl dst/stdin.tl
-tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl x86dec.tl tl0c/target_zen4.tl tl0c/gen.tl tl0c/safety.tl tl0c/region.tl tl0c/units.tl tl0c/session.tl tl0c/gens.tl tl0c/capck.tl tl0c/effects.tl tl0c/cost.tl tl0c/det.tl tl0c/after.tl tl0c/ensures.tl tl0c/pure.tl tl0c/own.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
+tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl x86dec.tl tl0c/target_zen4.tl tl0c/gen.tl tl0c/safety.tl tl0c/region.tl tl0c/units.tl tl0c/session.tl tl0c/gens.tl tl0c/modes.tl tl0c/capck.tl tl0c/effects.tl tl0c/cost.tl tl0c/det.tl tl0c/after.tl tl0c/ensures.tl tl0c/pure.tl tl0c/own.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
 progs      rt.tl tests/lib/progs.tl sys.tl drivers/progs.tl
 u256       rt.tl u256.tl ../tests/drivers/u256_limbs.tl
 parse_tables rt.tl u256.tl lex.tl parse.tl drivers/parse_tables.tl
@@ -559,6 +559,17 @@ if [ -x "$T/t_gens" ]; then
     "$T/t_gens" build0 < "$f" > "$T/gens_ok" 2> "$T/gens_ok.err" && chmod +x "$T/gens_ok" && "$T/gens_ok"
     code=$?
     if [ $code = 0 ]; then ok "tests/gens run ${f##*/}"; else bad "tests/gens run ${f##*/}" "exit $code: $(head -c 200 "$T/gens_ok.err")"; fi
+  done
+fi
+# tests/modes (src-tl/tl0c/modes.tl): each ok_X.tl, built by the drivers' tlc
+# (t_modes), runs to exit 0: a unique parameter's kept loads, an erased
+# ghost or a refinement's dropped check that the compiler got wrong shows
+# here, not only a build.
+if [ -x "$T/t_modes" ]; then
+  for f in tests/modes/ok_*.tl; do
+    "$T/t_modes" build0 < "$f" > "$T/modes_ok" 2> "$T/modes_ok.err" && chmod +x "$T/modes_ok" && "$T/modes_ok"
+    code=$?
+    if [ $code = 0 ]; then ok "tests/modes run ${f##*/}"; else bad "tests/modes run ${f##*/}" "exit $code: $(head -c 200 "$T/modes_ok.err")"; fi
   done
 fi
 

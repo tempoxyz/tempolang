@@ -149,8 +149,8 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-const SF_WBUF = 288;     // sf_words's bytes
-var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts ";
+const SF_WBUF = 320;     // sf_words's bytes
+var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ";
 // @modifies_assumed("reason") per function symbol, and the pending one: the
 // function's call2 sites run generated code assumed to store no tl0 global
 // (tests/jit_stores checks the generated code; scripts/scorecard.sh counts
@@ -725,6 +725,9 @@ fn sf_attrs() -> u64 {
             // @deterministic, @nondeterministic("r"), @commutative,
             // @keyed(K), @sorts: tl0c/det.tl
             dt_attr(w);
+        } else if w >= 37 && w <= 39 {
+            // @mode(...), @atomic, @zero_alloc: tl0c/modes.tl
+            md_attr(w - 37);
         }
     }
     if any && tk_is_p(P_SEMI) {
@@ -8033,6 +8036,9 @@ fn sf_check() -> u64 {
     // generations and stages (tl0c/gens.tl), before the units pass reads
     // which calls may reach an ender
     gn_check();
+    // modes: locality, contention, uniqueness, zero_alloc, ghosts and
+    // refinements (tl0c/modes.tl)
+    md_check();
     sf_passes();
     return 0;
 }
@@ -8542,6 +8548,7 @@ fn sf_report() -> u64 {
     bg_report();
     dt_report();
     gn_report();
+    md_report();
     af_report();
     es_report();
     sf_roots_report();

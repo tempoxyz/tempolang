@@ -893,8 +893,11 @@ fn decls() -> u64 {
         if len == 0 {
             len = dt_item_at(t);
         }
+        if len == 0 {
+            len = md_item_at(t);
+        }
         if len != 0 {
-            if len > 8 && ses_item_at(t) == 0 && gn_item_at(t) == 0 && dt_item_at(t) == 0 {
+            if len > 8 && ses_item_at(t) == 0 && gn_item_at(t) == 0 && dt_item_at(t) == 0 && md_item_at(t) == 0 {
                 fail_at(1, 0);
             }
             tp = t + len;

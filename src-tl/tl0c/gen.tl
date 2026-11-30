@@ -6705,6 +6705,23 @@ var t0_vz_end: u64;
     if dep == 0 {
         t0_fail(48);
     }
+    // a load through a unique span kept in its hidden local, and what may
+    // write it (tl0c/modes.tl md_cse_*)
+    let ck = 0;
+    if md_cse_n != 0 && il_lvl == 0 {
+        if n == S_LOAD64 {
+            ck = md_cse_key(tp);
+            if ck != 0 && md_cse_hit(ck - 1, asm_bound_at, asm_len) {
+                tp = md_cse_end();
+                t0_loc_load(md_cse_disp(ck - 1));
+                return 0;
+            }
+        } else {
+            md_cse_call(n, tp);
+        }
+    } else if md_cse_n != 0 {
+        md_cse_all();
+    }
     if n >= SYM_CAP {
         fail_at(1, 0);
     }
@@ -6963,6 +6980,10 @@ var t0_vz_end: u64;
             } else {
                 asm_load_rax_mrax();
                 t0_lt_note(at, 1, 0, 16, 0, 0);
+            }
+            if ck != 0 {
+                t0_loc_store(md_cse_disp(ck - 1));
+                md_cse_kept(ck - 1, asm_len);
             }
         } else if n == S_NOT {
             // not rax
@@ -7927,6 +7948,10 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     let k = gen_expr(dep - 1, 1);
     t0_void = 0;
     if eat_p(P_EQ) {
+        // a store to anything but a local may write a unique span's bytes
+        if md_cse_n != 0 && (k != T0_K_NAME || gen_local(r_sym) == 0) {
+            md_cse_all();
+        }
         // A target starts with its name: the checker finds assignments by
         // the tokens x = and g[k] =, so (x) = E or (g)[k] = E would change a
         // place where it does not look (a fuel or index proof would still
@@ -8777,7 +8802,10 @@ fn gen_func_body(i: u64) -> u64 {
     let bt = tp;
     t0_pre_entry(T0_DEPTH256, i, MAX_TOK);
     tp = bt;
+    // unique spans' kept loads (tl0c/modes.tl): their hidden locals first
+    md_cse_begin(i);
     gen_block(T0_DEPTH256);
+    md_cse_n = 0;
     asm_mov_imm(RAX, 0);
     asm_bind(g_ret);
     ic_ev(IC_EPI, 0);

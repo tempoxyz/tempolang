@@ -354,6 +354,7 @@ fn gn_decl(t: u64) -> u64 {
 
 // parse.tl decls, after un_scan: the gen items (at the top level).
 fn gn_scan() -> u64 {
+    md_scan();
     gn_words();
     if gn_w[GW_GEN] == 0 {
         return 0;
@@ -437,6 +438,7 @@ fn gn_attr(k: u64) -> u64 {
 }
 
 fn gn_reset_p() -> u64 {
+    md_reset_p();
     gn_ppure = 0;
     gn_pstage = 0;
     gn_pcache = 0;
@@ -446,6 +448,9 @@ fn gn_reset_p() -> u64 {
 // Whether a pending @stage with no function attribute may stand before the
 // keyword at j (var or const).
 fn gn_want(j: u64) -> u64 {
+    if md_want(j) {
+        return 1;
+    }
     if gn_pstage == 0 || gn_ppure != 0 {
         return 0;
     }
@@ -470,6 +475,7 @@ fn gn_stage1() -> u64 {
 }
 
 fn gn_attr_var(name: u64) -> u64 {
+    md_attr_var(name);
     if gn_ppure != 0 {
         t0_fail(60);
     }
@@ -489,6 +495,7 @@ fn gn_attr_var(name: u64) -> u64 {
 }
 
 fn gn_attr_const(name: u64) -> u64 {
+    md_attr_const(name);
     if gn_pcache != 0 || gn_ppure != 0 {
         t0_fail(60);
     }
@@ -504,6 +511,7 @@ fn gn_attr_const(name: u64) -> u64 {
 }
 
 fn gn_attr_fn(name: u64) -> u64 {
+    md_attr_fn(name);
     if gn_pcache != 0 {
         t0_fail(60);
     }
@@ -636,6 +644,9 @@ fn gn_params(i: u64) -> u64 {
 // every slot is a disp32.
 fn gn_layout() -> u64 {
     gn_mrdy = 1;
+    // declared modes (tl0c/modes.tl), before code: the code generator
+    // reads unique parameters, refinements and ghosts
+    md_layout();
     if gn_npure == 0 && gn_nstaged == 0 {
         return 0;
     }
@@ -1786,176 +1797,7 @@ fn gn_pure(i: u64) -> u64 {
     return 0;
 }
 
-// ---- stages (156) ----
-
-fn gn_join(a: u64, b: u64) -> u64 {
-    if a > b {
-        return a;
-    }
-    return b;
-}
-
-// The stage of the expression tokens [a, b): the latest stage of what it
-// names (a call to a function with a declared result stage is that stage).
-fn gn_estage(a: u64, b: u64) -> u64 {
-    let st = 0;
-    let t = a;
-    let it = 0;
-    while it < MAX_TOK && t < b && t < MAX_TOK fuel MAX_TOK {
-        it = it + 1;
-        let k = un_tk(t);
-        if k == TK_NUM || k == TK_STR {
-            st = gn_join(st, 1);
-        } else if k == TK_IDENT && (t == 0 || un_tp(t - 1, P_DOT) == 0) {
-            let s = un_tv(t);
-            if s >= SYM_CAP {
-                fail_at(1, 0);
-            }
-            if un_tp(t + 1, P_LP) && sf_user(s) && gn_rst[s] != 0 {
-                st = gn_join(st, gn_rst[s]);
-                t = sf_match(t + 1) + 1;
-                continue;
-            }
-            if gn_isl[s] {
-                st = gn_join(st, gn_ls[s]);
-            } else if cn_def[s] {
-                st = gn_join(st, 1);
-            } else if gv_def[s] {
-                st = gn_join(st, gn_vstage[s]);
-            }
-        }
-        t = t + 1;
-    }
-    return st;
-}
-
-fn gn_stage_fail(v: u64, d: u64, line: u64) -> u64 {
-    if gn_nsites >= MAX_TOK {
-        fail_at(1, 0);
-    }
-    gn_nsites = gn_nsites + 1;
-    if v != 0 && d != 0 && v > d {
-        sf_viol(156, line);
-    }
-    return 0;
-}
-
-// Function i's stage flows: locals joined over their assignments (to a
-// fixed point), then every sink with a declared stage.
-fn gn_stages(i: u64) -> u64 {
-    if i >= MAX_FN {
-        fail_at(1, 0);
-    }
-    let s = fl_sym[i];
-    if s >= SYM_CAP {
-        fail_at(1, 0);
-    }
-    gn_marklocals(i);
-    let np = gn_params(i);
-    let b = gn_pstb[s];
-    let k = 0;
-    while k < np && k < 256 fuel 256 {
-        if b != 0 {
-            let y = gn_psym[k];
-            let q = b - 1 + k;
-            if y >= SYM_CAP || b > 1048576 || q >= 1048576 {
-                fail_at(1, 0);
-            }
-            gn_ls[y] = gn_psv[q];
-        }
-        k = k + 1;
-    }
-    let bs = sf_bs[i];
-    let be = sf_be[i];
-    let ch = 1;
-    let round = 0;
-    while ch && round < 16 fuel 16 {
-        ch = 0;
-        round = round + 1;
-        let t = bs;
-        while t < be fuel MAX_TOK {
-            let n = SYM_CAP;
-            let e0 = 0;
-            let v = SYM_CAP;
-            if un_tk(t) == TK_IDENT {
-                v = un_tv(t);
-                if v >= SYM_CAP {
-                    fail_at(1, 0);
-                }
-            }
-            if v == S_LET {
-                n = un_tv(t + 1);
-                let q = sf_find_p(t, P_EQ);
-                if q >= MAX_TOK {
-                    fail_at(1, 0);
-                }
-                e0 = q + 1;
-            } else if v < SYM_CAP && gn_assign_eq(t) == t + 1 && gn_isl[v] {
-                n = v;
-                e0 = t + 2;
-            }
-            if n < SYM_CAP {
-                let st = gn_estage(e0, gn_arg_end(e0, be));
-                if st > 7 {
-                    fail_at(1, 0);
-                }
-                if st > gn_ls[n] {
-                    gn_ls[n] = st;
-                    ch = 1;
-                }
-            }
-            t = t + 1;
-        }
-    }
-    let rs = gn_rst[s];
-    let t = bs;
-    while t < be fuel MAX_TOK {
-        if un_tk(t) == TK_IDENT {
-            let c = un_tv(t);
-            if c >= SYM_CAP {
-                fail_at(1, 0);
-            }
-            let line = tok_line[t];
-            if un_tp(t + 1, P_LP) && sf_user(c) && gn_fstage[c] != 0 {
-                let r = sf_match(t + 1);
-                let cb = gn_pstb[c];
-                let j = t + 2;
-                let a = 0;
-                while j < r && a < 4096 fuel 4096 {
-                    let e = gn_arg_end(j, r);
-                    if e >= MAX_TOK {
-                        fail_at(1, 0);
-                    }
-                    if a < fn_np[c] && cb != 0 {
-                        let q = cb - 1 + a;
-                        if cb > 1048576 || q >= 1048576 {
-                            fail_at(1, 0);
-                        }
-                        let d = gn_psv[q];
-                        if d != 0 {
-                            gn_stage_fail(gn_estage(j, e), d, line);
-                        }
-                    }
-                    j = e + 1;
-                    a = a + 1;
-                }
-            } else if c == S_RETURN && rs != 0 {
-                gn_stage_fail(gn_estage(t + 1, gn_arg_end(t + 1, be)), rs, line);
-            } else {
-                let eq = gn_assign_eq(t);
-                if eq != 0 && gn_isl[c] == 0 && gv_def[c] && gn_vstage[c] != 0 {
-                    let v = gn_estage(eq + 1, gn_arg_end(eq + 1, be));
-                    if eq != t + 1 {
-                        v = gn_join(v, gn_estage(t + 2, eq - 1));
-                    }
-                    gn_stage_fail(v, gn_vstage[c], line);
-                }
-            }
-        }
-        t = t + 1;
-    }
-    return 0;
-}
+// ---- stages (156): tl0c/modes.tl md_stage_flow, the stage axis ----
 
 // From sf_check (tl0c/safety.tl), after the call graph and before the
 // units pass: the summaries, then 150 to 153, 156 and 157.
@@ -1998,7 +1840,8 @@ fn gn_check() -> u64 {
             gn_pure(i);
         }
         if gn_nstaged != 0 {
-            gn_stages(i);
+            // the stage axis of tl0c/modes.tl (156)
+            md_stage_flow(i);
         }
         i = i + 1;
     }
