@@ -50,7 +50,7 @@ fn prestate_load_file(path: u64) -> u64 {
 
 // No write-set mirror (node/iface_state_stub.tl's); ovl_dump and ovl_load
 // are the build child's (node/state_disk3_kid.tl).
-@total fn ovl_ws_apply(p: u64, n: u64) -> u64 { return IF_INVALID; }
+@total fn ovl_ws_apply(p: u64, n: u64) -> u64 { return IfRes.Invalid; }
 @total fn ovl_mirror(base: u64, cap: u64, w: u64, a: u64, nw: u64) -> u64 { return 0; }
 @total fn ovl_mirror_bad() -> u64 { return 1; }
 @total fn ovl_mirror_init() -> u64 { return 0; }

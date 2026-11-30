@@ -1,5 +1,5 @@
 // State seam DST, genesis check and perf driver for src-tl/store/state.tl.
-// Declares the iface globals state.tl needs (IF_OK, IF_INVALID, if_nonce,
+// Declares the iface globals state.tl needs (IfRes.Ok, IfRes.Invalid, if_nonce,
 // if_code, if_code_len) so it builds without node/iface.tl.
 //
 //   state_dst dst [blocks] [maxops] [seed] [canary]
@@ -14,7 +14,7 @@
 //     both equal sr_* recomputed over the model. canary 1..4 sets st_canary.
 //   state_dst slab
 //     tiny slabs (st_config): writes past a full account, slot or code slab
-//     get IF_UNAVAILABLE and change nothing; the rest keeps working.
+//     get IfRes.Unavailable and change nothing; the rest keeps working.
 //   state_dst genesis < lines   (A/K/R lines of drivers/genesis_vec.tl)
 //     loads the accounts through state_*, compares state_root and
 //     state_root_full with R.
@@ -23,9 +23,15 @@
 //     followed by state_root and commit (full=1: state_root_full instead).
 // Prints one summary line; exit 0 iff no mismatch.
 
-const IF_OK = 0;
-const IF_UNAVAILABLE = 1;
-const IF_INVALID = 2;
+// The node/iface.tl seam's results (a state backend, the precompile
+// dispatch): node/iface.tl declares them, and a program that links a
+// stub in its place declares the same enum.
+enum IfRes {
+    Ok,
+    Unavailable,
+    Invalid,
+    NotPrecompile,
+}
 var if_nonce: Nonce;
 var if_rec: u64;          // node/iface.tl's, which store/state.tl writes
 var if_code: u64;
@@ -306,7 +312,7 @@ fn sd_rebuild(n: u64) -> u64 {
         let c = 0;
         while c < SD_NC fuel SD_NC {
             if sd_codeset[c] == 1 && st_eq(r + 48, sd_codehp(c), 32) == 1 {
-                if bk_state_code(r + 48) != IF_OK || if_code_len != sd_codel[c] || if_code_len > 128 {
+                if bk_state_code(r + 48) != IfRes.Ok || if_code_len != sd_codel[c] || if_code_len > 128 {
                     sd_mismatch(19);
                 } else {
                     let cl = if_code_len;
@@ -466,7 +472,7 @@ fn sd_dst() -> u64 {
     while blk < blocks && blk < ST_LIST_MAX fuel ST_LIST_MAX {
         sd_block = blk;
         state_root(prev);
-        if st_begin_one(blk + 1, prev) != IF_OK {
+        if st_begin_one(blk + 1, prev) != IfRes.Ok {
             sd_mismatch(16);
         }
         if qmode == 1 {
@@ -780,7 +786,7 @@ fn sd_slab() -> u64 {
     while i < 10 fuel 10 {
         st_zero32(a);
         store8(a, 1 + i);
-        if bk_state_set_account(a, 1, v, bufaddr(st_keb)) == IF_UNAVAILABLE {
+        if bk_state_set_account(a, 1, v, bufaddr(st_keb)) == IfRes.Unavailable {
             unav = wadd(unav, 1);
         }
         i = i + 1;
@@ -802,7 +808,7 @@ fn sd_slab() -> u64 {
     while i < 20 fuel 20 {
         st_zero32(k);
         store8(k + 31, i);
-        if bk_state_sstore(a, k, v) == IF_UNAVAILABLE {
+        if bk_state_sstore(a, k, v) == IfRes.Unavailable {
             unav = wadd(unav, 1);
         }
         i = i + 1;
@@ -819,13 +825,13 @@ fn sd_slab() -> u64 {
     // code: 40 + 24 bytes fit, then the byte slab is full
     let c = bufaddr(sd_tb) + 1024;
     sd_rand(c, 128);
-    if bk_state_set_code(a, st_sl(c, 128, 0, 40), 40) != IF_OK || bk_state_set_code(a, st_sl(c, 128, 1, 24), 24) != IF_OK {
+    if bk_state_set_code(a, st_sl(c, 128, 0, 40), 40) != IfRes.Ok || bk_state_set_code(a, st_sl(c, 128, 1, 24), 24) != IfRes.Ok {
         sd_mismatch(25);
     }
     let r1 = bk_state_set_code(a, st_sl(c, 128, 2, 8), 8);
     bk_state_account(a, k, k + 32);
     st_keccak256(st_sl(c, 128, 1, 24), 24, k + 64);
-    if r1 != IF_UNAVAILABLE || st_eq(k + 32, k + 64, 32) == 0 {
+    if r1 != IfRes.Unavailable || st_eq(k + 32, k + 64, 32) == 0 {
         sd_mismatch(25);
     }
     // the state still works: root, commit, root = full root
@@ -871,4 +877,3 @@ fn main() -> u64 {
     }
     return sd_dst();
 }
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");

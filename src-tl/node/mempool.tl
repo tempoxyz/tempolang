@@ -51,6 +51,7 @@ enum MpState {
 var mp_ready: u64;
 var mp_fd: u64;                   // 0: no source
 var mp_on: u64;                   // 1: blocks are watched (mp_open, mp_enable)
+const MP_SLOT = 512;               // a slot's own buffer (mp_init's slab)
 var mp_raw: [u64; MP_N];
 var mp_cap: [u64; MP_N];
 var mp_len: [Len; MP_N];
@@ -267,7 +268,32 @@ var mp_cmp_on: u64;               // 0 not read yet, 1 off, 2 on
     mp_lb = nd_alloc(MP_LB);
     mp_tx = nd_alloc(MP_MAXTX);
     mp_hh = nd_alloc(32);
+    // every slot's buffer from one slab, at MP_SLOT bytes (a transfer's
+    // ~250 fit), so mp_add allocates only for a larger transaction
+    let slab = nd_alloc(MP_N * MP_SLOT);
+    mp_slab = slab;
+    let s = 0;
+    while s < MP_N fuel MP_N {
+        mp_raw[s] = wadd(slab, s * MP_SLOT);
+        mp_cap[s] = MP_SLOT;
+        s = s + 1;
+    }
     mp_ready = 1;
+    return 0;
+}
+
+// The slot buffers' pages faulted in now (the validator, before its
+// clock: node/val_glue.tl), not one first touch at a time as arrivals
+// first fill them: the ring cycles through every slot within its first
+// MP_N arrivals anyway, so the resident memory is the same.
+var mp_slab: u64;
+fn mp_touch() -> u64 {
+    mp_init();
+    let pg = 0;
+    while pg < 16384 fuel 16384 {    // MP_N * MP_SLOT / 4096
+        store8(mp_raw_of((pg * 4096) / MP_SLOT, MP_SLOT), 0);
+        pg = pg + 1;
+    }
     return 0;
 }
 
@@ -465,7 +491,7 @@ fn mp_unseen(h32: u64) -> u64 {
 }
 
 // Adds n raw bytes at p. 1 added, 0 refused (counted).
-@mem_grow("mp_raw[s] regrows to n + 64 bytes in the arena, which keeps every outgrown buffer: less than doubling (215), left for the block-path allocation work") fn mp_add(p: u64, n: u64) -> u64 {
+@mem_grow("mp_raw[s] regrows to n + 64 bytes in the arena, which keeps every outgrown buffer: less than doubling (215), left for the block-path allocation work") @run(report) fn mp_add(p: u64, n: u64) -> u64 {
     mp_init();
     let hh = mp_hhp();
     if n == 0 || n > MP_MAXTX {

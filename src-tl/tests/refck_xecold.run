@@ -31,7 +31,7 @@
 !1 0 2 5
 !1 0 2 6
 # strict refusal (not a canary: an open finding): xc_undo of a range with a
-# DEL returns IF_INVALID after it has put back the old values of every
+# DEL returns IfRes.Invalid after it has put back the old values of every
 # entry after the DEL, so a refused undo changes the store. The default
 # runs count it (ref_dirty=); 7 rejects it. When xc_undo refuses without
 # writing, this line fails: make it a plain run.

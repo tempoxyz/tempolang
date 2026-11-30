@@ -5,7 +5,7 @@
 // d3xe_seam.tl for disk3 with D3_XE=1); tests/node/state_disk3/xe.sh diffs
 // the runs.
 //
-//   node_state_xe <steps> <seed> <store> [trace] [bench rounds]
+//   node_state_xe <steps> <seed> <store> [trace] [bench rounds] [store check every (commits; default 1)]
 //
 // Keys: 40 accounts (the store dump's three with storage first) and 12
 // slots of each. The driver plays xe: it keeps every key's value in each
@@ -44,9 +44,15 @@
 //
 // Checked.
 
-const IF_OK = 0;
-const IF_UNAVAILABLE = 1;
-const IF_INVALID = 2;
+// The node/iface.tl seam's results (a state backend, the precompile
+// dispatch): node/iface.tl declares them, and a program that links a
+// stub in its place declares the same enum.
+enum IfRes {
+    Ok,
+    Unavailable,
+    Invalid,
+    NotPrecompile,
+}
 var if_nonce: u64;
 var if_rec: u64;
 var if_code: u64;
@@ -1041,9 +1047,14 @@ fn dx_commit(y: u64) -> u64 {
     dx_commits = wadd(dx_commits, 1);
     dx_ncommit = dx_num[c];
     dx_line('C', bufaddr(dx_head_root));
-    // xe mode: the stager's store at the head (it took every block)
+    // xe mode: the stager's store at the head (it took every block), every
+    // dx_wevery-th commit (the others leave the stager's entries waiting)
     let r = bufaddr(dx_rr);
-    if dz_store_root(r) == 0 && dx_eq32(r, bufaddr(dx_head_root)) == 0 {
+    let we = dx_wevery;
+    if we == 0 {
+        we = 1;
+    }
+    if (dx_commits % we) == 0 && dz_store_root(r) == 0 && dx_eq32(r, bufaddr(dx_head_root)) == 0 {
         dx_bad(87, 0);
     }
     // xe mode, every 4th commit: a forked reader reads every key at the
@@ -1054,6 +1065,7 @@ fn dx_commit(y: u64) -> u64 {
     return 0;
 }
 
+var dx_wevery: u64;              // argument 6: the stager's store checked every this many commits (default 1)
 var dx_rdn: u64;                 // forked-reader checks run
 var dx_rdheld: u64;              // keys xe held (marked entries) at those checks
 var dx_rdstale: u64;             // of those, written since xe loaded them (stale entries)
@@ -1278,6 +1290,7 @@ fn main() -> u64 {
     dx_rng = wadd(wmul(dx_argn(2, 1), 2654435761), 12345);
     dx_rng2 = wadd(dx_argn(2, 1), 77);
     dx_trace = dx_argn(4, 0);
+    dx_wevery = dx_argn(6, 1);
     st_keccak256(bufaddr(dx_zero), 0, bufaddr(dx_che));
     let i = 0;
     while i < DX_MB fuel 40 {

@@ -3110,9 +3110,16 @@ fn v2_sk8(kind: u64, s: u64) -> u64 {
         // a given-roots merge takes r3's record of the bucket (store/v2_root.tl
         // v2f_get), or rebuilds it and checks the record (v2f_chk)
         let fe = v2f_get(t, d, b);
+        let smp = 0;
         if fe != V2_NONE && v2f_chk == 0 {
+            smp = v2f_samp(t, b);
+        }
+        if fe != V2_NONE && v2f_chk == 0 && smp == 0 {
             v2f_install(t, d, b, fe);
         } else {
+            if smp == 1 {
+                v2f_nsamp = wadd(v2f_nsamp, 1);
+            }
             let na = v2_read_leaves(x, owner, v2_lo8(b, d), v2_hi8(b, d), 0);
             let nc = 0;
             if kind == 0 {

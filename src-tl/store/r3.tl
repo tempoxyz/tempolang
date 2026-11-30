@@ -3794,7 +3794,13 @@ var r3_blk_q: u64;        // the block whose close runs (for its exports' tag)
         if r3_shr(so + 16) != wadd(bn, 1) || r3_shr(so + 8) != 0 {
             return R3_SR_NONE;
         }
-        tot = wadd(tot, r3_shr(so));
+        let c = r3_shr(so);
+        // the count read under the tag too: rewritten since, the records
+        // are gone
+        if r3_shr(so + 16) != wadd(bn, 1) {
+            return R3_SR_NONE;
+        }
+        tot = wadd(tot, c);
         w = w + 1;
     }
     return tot;
@@ -3810,6 +3816,9 @@ var r3_blk_q: u64;        // the block whose close runs (for its exports' tag)
         let so = r3_soff(w, bn & 1);
         r3_tag_is(so + 16, bn);
         let n = r3_shr(so);
+        // the count under the tag as well: a worker skipped by a count
+        // rewritten since would map k to another record
+        r3_tag_is(so + 16, bn);
         if rem < n && rem < R3_SRCAP {
             let rec = mpt_sl(r3_sh(), R3_SHB, wadd(so, 64 + R3_SRE * rem), R3_SRE);
             rlp_copy_from(owner32, 32, 0, rec, R3_SRE, 0, 32);
@@ -4149,7 +4158,11 @@ var r3_bkrec: [u8; 296];
         if r3_shr(bo + 16) != wadd(bn, 1) || r3_shr(bo + 8) != 0 {
             return R3_SR_NONE;
         }
-        tot = wadd(tot, r3_shr(bo));
+        let c = r3_shr(bo);
+        if r3_shr(bo + 16) != wadd(bn, 1) {
+            return R3_SR_NONE;
+        }
+        tot = wadd(tot, c);
         w = w + 1;
     }
     return tot;
@@ -4163,6 +4176,7 @@ var r3_bkrec: [u8; 296];
         let bo = r3_boff(w, bn & 1);
         r3_tag_is(bo + 16, bn);
         let n = r3_shr(bo);
+        r3_tag_is(bo + 16, bn);
         if rem < n && rem < R3_BKCAP {
             rlp_copy_from(out, 296, 0, r3_sh(), R3_SHB, wadd(bo, 64 + R3_BKE * rem), R3_BKE);
             r3_tag_is(bo + 16, bn);
@@ -5745,19 +5759,22 @@ var r3_stat_every: u64;
     }
     w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
-        if r3_remote == 1 {
-            // another process's worker: until it left on the STOP (or is
-            // gone), at most about 10 s, then killed
-            let t = 0;
-            while r3_wdead(w) == 0 && t < 10000 fuel 10000 {
-                r3s_wait(mpt_sl(r3_sh(), R3_SHB, 1024 * w + R3_C_GONE, 8), 0, 1000000);
-                t = t + 1;
-            }
-            if r3_wdead(w) == 0 {
+        // until the worker left on the STOP (or is gone), at most about
+        // 10 s, then killed: a worker waiting on one that died (a halt)
+        // never reads its STOP
+        let t = 0;
+        while r3_wdead(w) == 0 && t < 10000 fuel 10000 {
+            r3s_wait(mpt_sl(r3_sh(), R3_SHB, 1024 * w + R3_C_GONE, 8), 0, 1000000);
+            t = t + 1;
+        }
+        if r3_wdead(w) == 0 {
+            if r3_remote == 1 {
+                // another process's worker
                 r3s_kill(r3_shr(1024 * w + R3_C_PID), 9);
+            } else if r3_pid[w] != 0 {
+                r3s_kill(r3_pid[w], 9);
+                r3s_reap(r3_pid[w], 0);
             }
-        } else {
-            r3s_reap(r3_pid[w], 0);
         }
         w = w + 1;
     }

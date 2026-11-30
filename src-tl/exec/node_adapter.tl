@@ -178,7 +178,7 @@ fn na_span(d: u64, f: u64) -> u64 {
     na_eip2935(env);
     na_bh_note(env);
     na_fork_markers();
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // ---- tl-exec build seams (tempo_iface_stub.tl's, answered for the node) ----
@@ -221,7 +221,7 @@ fn tempo_blockhash(d: u64, n: u64) -> u64 {
         let k = na_hist_key(na_tw(6), n);
         let v = na_tw(7);
         na_zero32(v);
-        if tp_if_sload(a, k, v) == IF_OK && na_iszero32(v) == 0 {
+        if tp_if_sload(a, k, v) == IfRes.Ok && na_iszero32(v) == 0 {
             w_from_be(d, v, 0, 32);
             return 1;
         }
@@ -260,7 +260,7 @@ fn na_eip2935(env: u64) -> u64 {
     if na_full_state == 1 {
         let bal = na_tw(3);
         let ch = na_tw(4);
-        if fk_if_account(a, bal, ch) == IF_OK {
+        if fk_if_account(a, bal, ch) == IfRes.Ok {
             if tp_empty_hash_at(ch) == 1 {
                 return 0;
             }
@@ -290,8 +290,8 @@ fn na_fork_markers() -> u64 {
 // players) from the OnchainDkgOutcome in the header's extra data.
 @span(env, TPE_SIZE) fn exec_block_end(env: u64) -> u64 {
     // the block's batched write-back first (tempo.tl tp_bat_end)
-    if na_bat_end() != IF_OK {
-        return IF_UNAVAILABLE;
+    if na_bat_end() != IfRes.Ok {
+        return IfRes.Unavailable;
     }
     return na_committee(env);
 }
@@ -360,7 +360,7 @@ var na_cerr: u64;
 
 @span(env, TPE_SIZE) fn na_committee(env: u64) -> u64 {
     if fork_before(tz_tempo, Fork.T8) {
-        return IF_OK;
+        return IfRes.Ok;
     }
     let el = if_epoch_len;
     if el == 0 {
@@ -371,7 +371,7 @@ var na_cerr: u64;
         return na_bad();           // n + 1 overflows
     }
     if (n + 1) % el != 0 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     // OnchainDkgOutcome: UInt epoch, Output (32-byte summary, sharing: mode
     // byte (v0), u32 total, UInt coefficient count, 96 bytes each; then the
@@ -397,12 +397,12 @@ var na_cerr: u64;
     }
     na_cp = q + 96 * c;
     if na_cerr != 0 || na_cp > na_ce {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     na_keyset(a, len);
     let np = na_keyset(a, len);
     if na_cerr != 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let r = na_cp;
     if np >= 4294967296 {
@@ -431,7 +431,7 @@ var na_cerr: u64;
 // Loads addr (word) from the node state into state.tl unless already there.
 @total fn na_load(aw: u64) -> u64 {
     sx_slot(aw);                     // tp_miss_acct loads it on first sight
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // Field positions per type: nonce, gas price / max fee, max priority, gas
@@ -440,7 +440,7 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     let ty = TxType(na_o(tx));
     let s = na_v(tx);
     if ty == TxType.Tempo {
-        return IF_UNAVAILABLE;       // 0x76 batches: tp_aa_intrinsic exists, the call loop does not
+        return IfRes.Unavailable;       // 0x76 batches: tp_aa_intrinsic exists, the call loop does not
     }
     let fn_ = 0;
     let fgp = 1;
@@ -552,14 +552,14 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     na_load(ev_env + 32 * ENV_COINBASE);
     let r = tx_run();
     if evm_unsupported != 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     na_txerr = r;
     if r != TxErr.None {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     if tz_vonly == 1 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     if_success = tz_status == EvStatus.Ok;
     if_gas_used = tz_gas_used;
@@ -579,4 +579,3 @@ fn na_bat_end() -> u64 {
 fn na_write_back() -> u64 {
     return tp_write_back();
 }
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

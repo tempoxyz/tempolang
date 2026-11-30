@@ -38,7 +38,7 @@
 // writes go to a scratch overlay that later reads see, so the block can be
 // re-executed over the state its import saw, on the sparse and the full
 // state build alike, without touching the backend. A read the records lack
-// sets trs_miss (the replay is unavailable) and answers IF_UNAVAILABLE.
+// sets trs_miss (the replay is unavailable) and answers IfRes.Unavailable.
 
 @deterministic;
 
@@ -861,7 +861,7 @@ fn trs_load(number: BlockNum) -> u64 {
 }
 
 // The replay record of a key (k32: a slot's, else ignored), made (zeroed,
-// status IF_OK) when create; 0 when absent.
+// status IfRes.Ok) when create; 0 when absent.
 @span(a20, 20, k32, 32) @pre(kind <= 7) fn trs_get(kind: u64, a20: u64, k32: u64, create: u64) -> u64 {
     let h = 0;
     if kind == TrsKind.Slot {
@@ -900,7 +900,7 @@ fn trs_load(number: BlockNum) -> u64 {
 
 @total fn trs_missed() -> u64 {
     trs_miss = 1;
-    return IF_UNAVAILABLE;
+    return IfRes.Unavailable;
 }
 
 // 1 when addr20 was destroyed during the replay.
@@ -1031,7 +1031,7 @@ fn state_abort() -> u64 {
                 if_nonce = 0;
                 hd_zero(bal32, 32);
                 mem_copy(codehash32, imp_ehash, 32);
-                return IF_OK;
+                return IfRes.Ok;
             }
             let fr = trs_fb_find(TrsKind.Acct, addr20, bufaddr(tc_z32));
             if fr == 1 {
@@ -1072,7 +1072,7 @@ fn state_abort() -> u64 {
             return trs_missed();
         }
         let q = trs_rec(r);
-        store64(q + 8, IF_OK);
+        store64(q + 8, IfRes.Ok);
         store64(q + 16, nonce);
         mem_copy(q + 88, bal32, 32);
         mem_copy(q + 56, codehash32, 32);
@@ -1080,7 +1080,7 @@ fn state_abort() -> u64 {
         if x != 0 {
             store64(trs_rec(x) + 16, 1);
         }
-        return IF_OK;
+        return IfRes.Ok;
     }
     if tc_on == 1 {
         tc_first(trs_hash(TrsKind.Acct, addr20));
@@ -1100,7 +1100,7 @@ fn state_abort() -> u64 {
         if r == 0 {
             if trs_is_wiped(addr20) == 1 {
                 hd_zero(out32, 32);
-                return IF_OK;
+                return IfRes.Ok;
             }
             let fr = trs_fb_find(TrsKind.Slot, addr20, slot32);
             if fr == 1 {
@@ -1136,9 +1136,9 @@ fn state_abort() -> u64 {
             return trs_missed();
         }
         let q = trs_rec(r);
-        store64(q + 8, IF_OK);
+        store64(q + 8, IfRes.Ok);
         mem_copy(q + 88, val32, 32);
-        return IF_OK;
+        return IfRes.Ok;
     }
     if tc_on == 1 {
         tc_first(trs_hash_k(TrsKind.Slot, addr20, slot32));
@@ -1165,8 +1165,8 @@ fn state_abort() -> u64 {
         }
         if live == 0 {
             // code by hash never changes: the backend's when it has it
-            if trs_fb == 1 && na_full_state == 1 && bk_state_code(codehash32) == IF_OK {
-                return IF_OK;
+            if trs_fb == 1 && na_full_state == 1 && bk_state_code(codehash32) == IfRes.Ok {
+                return IfRes.Ok;
             }
             if_code = 0;
             if_code_len = 0;
@@ -1180,14 +1180,14 @@ fn state_abort() -> u64 {
         }
         if_code = tc_hp(o1 - 1, n);
         if_code_len = n;
-        return IF_OK;
+        return IfRes.Ok;
     }
     let st = bk_state_code(codehash32);
-    if tc_on == 1 && st == IF_OK && tc_first(trs_hash_k(TrsKind.Code, bufaddr(tc_z32), codehash32)) == 1 {
+    if tc_on == 1 && st == IfRes.Ok && tc_first(trs_hash_k(TrsKind.Code, bufaddr(tc_z32), codehash32)) == 1 {
         if tc_code_ref(codehash32, if_code, if_code_len) == 0 {
             tc_over = 1;
         } else {
-            let x = tc_rec(TrsKind.Code, IF_OK, bufaddr(tc_z32));
+            let x = tc_rec(TrsKind.Code, IfRes.Ok, bufaddr(tc_z32));
             if x == 0 {
                 tc_code_unref(codehash32);
             } else {
@@ -1201,11 +1201,11 @@ fn state_abort() -> u64 {
 @span(addr20, 20, code, code_len) fn state_set_code(addr20: u64, code: u64, code_len: Len) -> u64 {
     if trs_mode == 2 {
         if trs_tmp == 0 {
-            return IF_OK;
+            return IfRes.Ok;
         }
         keccak256(code, code_len, trs_tmp);
         if trs_tmp == 0 {
-            return IF_OK;
+            return IfRes.Ok;
         }
         let e = tc_code_find(trs_tmp);
         let n = tc_tmpn;
@@ -1217,7 +1217,7 @@ fn state_abort() -> u64 {
                 }
             }
         }
-        return IF_OK;
+        return IfRes.Ok;
     }
     let r = bk_state_set_code(addr20, code, code_len);
     if pax_wl == 1 {
@@ -1233,7 +1233,7 @@ fn state_abort() -> u64 {
         if r == 0 {
             if trs_is_wiped(addr20) == 1 {
                 hd_zero(out32, 32);
-                return IF_OK;
+                return IfRes.Ok;
             }
             let fr = trs_fb_find(TrsKind.Cc, addr20, bufaddr(tc_z32));
             if fr == 1 {
@@ -1267,9 +1267,9 @@ fn state_abort() -> u64 {
             return trs_missed();
         }
         let q = trs_rec(r);
-        store64(q + 8, IF_OK);
+        store64(q + 8, IfRes.Ok);
         mem_copy(q + 88, h32, 32);
-        return IF_OK;
+        return IfRes.Ok;
     }
     if tc_on == 1 {
         tc_first(trs_hash(TrsKind.Cc, addr20));
@@ -1303,7 +1303,7 @@ fn state_abort() -> u64 {
     }
     let v = bk_state_exists(addr20);
     if tc_on == 1 && tc_first(trs_hash(TrsKind.Exists, addr20)) == 1 {
-        let x = tc_rec(TrsKind.Exists, IF_OK, addr20);
+        let x = tc_rec(TrsKind.Exists, IfRes.Ok, addr20);
         if x != 0 {
             store64(tc_srec(x) + 16, v);
         }
@@ -1365,7 +1365,7 @@ fn state_abort() -> u64 {
     }
     let v = bk_state_has_storage(addr20);
     if tc_on == 1 && tc_first(trs_hash(TrsKind.HasSt, addr20)) == 1 {
-        let x = tc_rec(TrsKind.HasSt, IF_OK, addr20);
+        let x = tc_rec(TrsKind.HasSt, IfRes.Ok, addr20);
         if x != 0 {
             store64(tc_srec(x) + 16, v);
         }
@@ -1380,7 +1380,7 @@ fn state_abort() -> u64 {
         let r = trs_get(TrsKind.Acct, addr20, bufaddr(tc_z32), 1);
         if r != 0 {
             let q = trs_rec(r);
-            store64(q + 8, IF_OK);
+            store64(q + 8, IfRes.Ok);
             store64(q + 16, 0);
             hd_zero(q + 88, 32);
             mem_copy(q + 56, imp_ehash, 32);
@@ -1388,14 +1388,14 @@ fn state_abort() -> u64 {
         r = trs_get(TrsKind.Cc, addr20, bufaddr(tc_z32), 1);
         if r != 0 {
             let q2 = trs_rec(r);
-            store64(q2 + 8, IF_OK);
+            store64(q2 + 8, IfRes.Ok);
             hd_zero(q2 + 88, 32);
         }
         r = trs_get(TrsKind.Exists, addr20, bufaddr(tc_z32), 1);
         if r != 0 {
             store64(trs_rec(r) + 16, 0);
         }
-        return IF_OK;
+        return IfRes.Ok;
     }
     if tc_on == 1 {
         tc_first(trs_hash(TrsKind.Acct, addr20));
@@ -1410,4 +1410,3 @@ fn state_abort() -> u64 {
     }
     return r2;
 }
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

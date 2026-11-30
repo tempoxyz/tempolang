@@ -112,6 +112,7 @@ var d3s_mib: u64;
 var d3s_k_xu: [u8; 16] = "TL_D3_R3_XU=";
 var d3s_xu: u64;                   // tests: the budget in live units instead (0: TL_D3_R3_MIB's)
 var d3s_n_xrest: u64;              // restarts forked by the stager
+var d3s_n_xdefer: u64;             // idles past the budget whose restart waited (xe's seam: node/state_disk3_xe.tl d3e_xrs)
 var d3s_n_xcatch: u64;             // records the catch-ups streamed
 var d3s_xo: [u8; 192];             // a catch-up op
 var d3s_xh: [u8; 128];             // its entry's header
@@ -128,6 +129,7 @@ var d3s_m_wbg: [u8; 48] = "state_disk3: r3 warm-up in the background\n";
 var d3s_m_wbd: [u8; 48] = "state_disk3: r3 warm-up done (background) ms ";
 var d3s_m_wm: [u8; 40] = "state_disk3: r3 warm-up done ms ";
 var d3s_m_on: [u8; 40] = "state_disk3: r3 roots, workers ";
+var d3s_m_mib: [u8; 24] = " restart MiB a worker ";
 var d3s_m_err: [u8; 40] = "\nstate_disk3: r3 failed, error ";
 var d3s_m_fin: [u8; 64] = "\nstate_disk3: r3's root differs from the sealed one at block ";
 // counters
@@ -337,6 +339,29 @@ fn d3s_stop() -> u64 {
     return 0;
 }
 
+// TL_D3_R3_MIB's default, a worker's budget: 1536, or three fifths of the
+// memory the process has (cg MiB: its memory cgroup's limit or the
+// machine's RAM, the smaller, lib/layout.tl ly_mib) shared by the nw
+// workers when that is less (at least 256). With layout's worker count (at
+// most a quarter of it over 1536) it is 1536; it binds when TL_D3_R3_W asks
+// for more workers than the memory holds. At a 10 GiB cap the cold-heavy
+// load ran with no OOM at 1536 to 2560 a worker and was killed at 3072
+// (docs/engine/r3_bound.md).
+fn d3s_mib_def(cg: u64, nw: u64) -> u64 {
+    let dv = wmul(nw, 5);
+    if cg == 0 || dv == 0 {
+        return 1536;
+    }
+    let m = wmul(cg, 3) / dv;
+    if m >= 1536 {
+        return 1536;
+    }
+    if m < 256 {
+        return 256;
+    }
+    return m;
+}
+
 // At store open (sb_store_load): r3 on unless TL_D3_R3=0 (finalization takes
 // r3's root and keeps layers since aff31a7e: docs/engine/disk3.md 4).
 fn d3s_start() -> u64 {
@@ -355,7 +380,7 @@ fn d3s_start() -> u64 {
     ly_use(LY_R3D3, d3s_nw);
     d3s_flush = d3s_env(bufaddr(d3s_k_fl), 15, n, 4096);
     d3s_epoch = d3s_env(bufaddr(d3s_k_ep), 15, n, 256);
-    d3s_mib = d3s_env(bufaddr(d3s_k_mib), 13, n, 1536);
+    d3s_mib = d3s_env(bufaddr(d3s_k_mib), 13, n, d3s_mib_def(ly_mib(), d3s_nw));
     d3s_xu = d3s_env(bufaddr(d3s_k_xu), 12, n, 0);
     d3s_xcan = d3s_env(bufaddr(d3s_k_xcan), 12, n, 0);
     // the test builds' canary knobs (tests/d3_canary.tl; a no-op in a node:
@@ -375,6 +400,8 @@ fn d3s_start() -> u64 {
     d3s_go();
     d3_say(bufaddr(d3s_m_on), 40);
     put_num(d3s_nw);
+    d3_say(bufaddr(d3s_m_mib), 24);
+    put_num(d3s_mib);
     put(10);
     return 0;
 }
@@ -840,8 +867,9 @@ fn d3s_over() -> u64 {
     return 0;
 }
 
-// 1 when no published entry the stager has not taken is an xe block (its
-// writes are in xe's ring, which a catch-up does not read).
+// 1 when no published entry the stager has not taken is an xe block: xe's
+// seam restarts r3 itself between blocks (node/state_disk3_xe.tl d3e_xrs),
+// where it knows which of its pending blocks r3 holds above the head.
 fn d3s_xe_free() -> u64 {
     let q0 = d3x_cr(D3X_TAKEN);
     let h = bufaddr(d3s_xh);
@@ -857,12 +885,14 @@ fn d3s_xe_free() -> u64 {
 }
 
 // The published entries [a, b) streamed into r3 as its records: account
-// deletes and puts, slots by hashed key (codes are not r3's).
+// deletes and puts, slots by hashed key (codes are not r3's); an xe
+// block's from xe's ring (node/state_disk3_xe.tl d3e_xcatch).
 fn d3s_xcatch(a: u64, b: u64) -> u64 {
     let p = r3_prod(D3sProd.Xcatch);
     let h = bufaddr(d3s_xh);
     let o = bufaddr(d3s_xo);
     let m = 0;
+    let bad = 0;
     let k = 0;
     while k < 1024 && wadd(a, k) < b fuel 1024 {
         let q = wadd(a, k);
@@ -876,7 +906,8 @@ fn d3s_xcatch(a: u64, b: u64) -> u64 {
             let kind = pf_r64(o, 192, 0);
             let n = pf_r64(o, 192, 8);
             if n < 16 || n > 192 {
-                return d3s_fail(D3S_E_XOP);
+                bad = 1;
+                break;
             }
             d3x_get_at(wadd(at, 16), o, 192, 16, n - 16);
             if d3s_xcan == 1 {
@@ -895,7 +926,21 @@ fn d3s_xcatch(a: u64, b: u64) -> u64 {
             at = wadd(at, n);
             i = i + 1;
         }
+        if bad == 0 && (pf_r64(h, 128, 48) & D3X_FXE) != 0 && d3s_xcan != 1 {
+            let c = d3e_xcatch(p, pf_r64(h, 128, 96), pf_r64(h, 128, 104));
+            if c == 18446744073709551615 {
+                bad = 1;
+            } else {
+                m = wadd(m, c);
+            }
+        }
+        if bad == 1 {
+            break;
+        }
         k = k + 1;
+    }
+    if bad == 1 {
+        return d3s_fail(D3S_E_XOP);
     }
     d3s_n_xcatch = wadd(d3s_n_xcatch, m);
     return m;
@@ -907,57 +952,80 @@ fn d3s_xcatch(a: u64, b: u64) -> u64 {
 // the error line must name their signal.
 var d3s_xcan: u64;
 // a restart under the stager that failed (the error line's number; exit 74):
-// a catch-up entry's op of a size no op has, r3_rings_reset refused, no ack
-// from the stager
+// a catch-up entry's op of a size no op has (or an xe block's range wider
+// than xe's ring), r3_rings_reset refused, no ack from the stager, xe's
+// pending blocks below r3's position not on a path to the head
 const D3S_E_XOP = 120;
 const D3S_E_XRESET = 121;
 const D3S_E_XACK = 122;
+const D3S_E_XPATH = 123;
 var d3s_k_xcan: [u8; 16] = "TL_D3S_XCAN=";
 
 // r3 restarted under the stager between blocks: the workers stopped, the
 // rings reset, the stager forks the new ones over its store (every layer
 // merged into its pages, so they read the pages alone at entry P), and
-// the published entries from P stream in; the kept slots and the path
-// stream at the next sync, as after any restart.
+// the published entries from P stream in, then xe's pending blocks below
+// r3's position (node/state_disk3_xe.tl d3e_xpath); the kept slots and the
+// path stream at the next sync, as after any restart.
 fn d3s_xrestart() -> u64 {
     r3_stop(r3_prod(D3sProd.Stop));
+    // the first step that failed (one exit for them all)
+    let e = 0;
     if r3_rings_reset(d3s_nw, d3s_flush) != 0 {
-        return d3s_fail(D3S_E_XRESET);
+        e = D3S_E_XRESET;
     }
-    // the slots the validator reserved at open: the stager releases them
-    let w = 0;
-    while w < 16 fuel 16 {
-        if v3p_slot[w] != 0 {
-            r3_shw(1024 * w + R3_C_SLOT, v3p_slot[w]);
-            v3p_slot[w] = 0;
+    let pq = D3X_NONE;
+    if e == 0 {
+        // the slots the validator reserved at open: the stager releases them
+        let w = 0;
+        while w < 16 fuel 16 {
+            if v3p_slot[w] != 0 {
+                r3_shw(1024 * w + R3_C_SLOT, v3p_slot[w]);
+                v3p_slot[w] = 0;
+            }
+            w = w + 1;
         }
-        w = w + 1;
+        pq = d3x_r3_request(d3s_nw, d3s_flush);
+        if pq == D3X_NONE {
+            e = D3S_E_XACK;
+        }
     }
-    let pq = d3x_r3_request(d3s_nw, d3s_flush);
-    if pq == D3X_NONE {
-        return d3s_fail(D3S_E_XACK);
+    if e == 0 {
+        if d3s_xcan == 2 {
+            pq = wadd(pq, 1);
+        }
+        d3s_up = 1;
+        // r3 holds nothing above the entries: the next sync streams the
+        // whole kept path (as d3s_pins resets it for a restart over the
+        // pages)
+        d3s_np = 0;
+        d3s_top = V3T_NONE;
+        d3s_fins = 0;
+        d3s_xcatch(pq, d3x_put);
+        let xp = d3e_xpath(r3_prod(D3sProd.Xcatch));
+        if xp == 18446744073709551615 {
+            e = D3S_E_XPATH;
+        } else {
+            d3s_n_xcatch = wadd(d3s_n_xcatch, xp);
+        }
     }
-    if d3s_xcan == 2 {
-        pq = wadd(pq, 1);
+    if e != 0 {
+        return d3s_fail(e);
     }
-    d3s_up = 1;
-    // r3 holds nothing above the entries: the next sync streams the whole
-    // kept path (as d3s_pins resets it for a restart over the pages)
-    d3s_np = 0;
-    d3s_top = V3T_NONE;
-    d3s_fins = 0;
-    d3s_xcatch(pq, d3x_put);
     d3s_warm(0);
     d3s_n_xrest = wadd(d3s_n_xrest, 1);
     d3s_n_restart = wadd(d3s_n_restart, 1);
     // one line a restart (its number, the close it follows, the entries
-    // caught up), for the merges' history in a node log
+    // caught up, the idles past the budget whose restart waited so far: xe's
+    // seam, d3e_xrs), for the merges' history in a node log
     d3_say(bufaddr(d3s_m_xr), 32);
     put_num(d3s_n_xrest);
     put(32);
     put_num(d3s_bn);
     put(32);
     put_num(wsub(d3x_put, pq));
+    put(32);
+    put_num(d3s_n_xdefer);
     put(10);
     flush();
     return 0;

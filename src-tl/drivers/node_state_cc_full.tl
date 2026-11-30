@@ -10,9 +10,15 @@
 // last byte flipped). Build (tests/node/state_full/run.sh): as
 // drivers/node_state_full.tl. Prints a summary line; exits 1 on any failure.
 
-const IF_OK = 0;
-const IF_UNAVAILABLE = 1;
-const IF_INVALID = 2;
+// The node/iface.tl seam's results (a state backend, the precompile
+// dispatch): node/iface.tl declares them, and a program that links a
+// stub in its place declares the same enum.
+enum IfRes {
+    Ok,
+    Unavailable,
+    Invalid,
+    NotPrecompile,
+}
 var if_nonce: u64;
 var if_rec: u64;          // node/iface.tl's, which store/state.tl writes
 var if_code: u64;
@@ -95,30 +101,30 @@ fn ovl_drop_open() -> u64 {
 }
 
 fn ck_cc(id: u64, k: u64, j: u64) -> u64 {
-    ck(id, state_config_commitment(cf_a(k), bufaddr(cf_got)), IF_OK);
+    ck(id, state_config_commitment(cf_a(k), bufaddr(cf_got)), IfRes.Ok);
     ck(id + 1, st_eq(bufaddr(cf_got), cf_hh(j), 32), 1);
     return 0;
 }
 
 // Incremental root and state_root_full both equal gold root g.
 fn ck_root(id: u64, g: u64) -> u64 {
-    ck(id, state_root(bufaddr(cf_got)), IF_OK);
+    ck(id, state_root(bufaddr(cf_got)), IfRes.Ok);
     ck(id + 1, st_eq(bufaddr(cf_got), cf_g(g), 32), 1);
-    ck(id + 2, state_root_full(bufaddr(cf_got)), IF_OK);
+    ck(id + 2, state_root_full(bufaddr(cf_got)), IfRes.Ok);
     ck(id + 3, st_eq(bufaddr(cf_got), cf_g(g), 32), 1);
     return 0;
 }
 
 fn cf_blocks() -> u64 {
     ovl_head(cf_d(0));
-    ck(1, ovl_open(cf_d(0)), IF_OK);
+    ck(1, ovl_open(cf_d(0)), IfRes.Ok);
     // the empty state's root as the parent (0 would skip the check)
     state_root(bufaddr(cf_got));
-    ck(2, state_begin_block(1, bufaddr(cf_got)), IF_OK);
+    ck(2, state_begin_block(1, bufaddr(cf_got)), IfRes.Ok);
     state_set_account(cf_a(FA), 1, cf_word(0, 100), bufaddr(cf_ech));
     state_set_code(cf_a(FA), bufaddr(cf_one), 1);
     state_sstore(cf_a(FA), cf_word(1, 1), cf_word(2, 5));
-    ck(3, state_set_config_commitment(cf_a(FA), cf_hh(1)), IF_OK);
+    ck(3, state_set_config_commitment(cf_a(FA), cf_hh(1)), IfRes.Ok);
     state_set_account(cf_a(FB), 0, cf_word(0, 50), bufaddr(cf_ech));
     state_set_account(cf_a(FC), 2, cf_word(0, 10), bufaddr(cf_ech));
     state_set_code(cf_a(FC), bufaddr(cf_one), 1);
@@ -128,12 +134,12 @@ fn cf_blocks() -> u64 {
     ck_cc(6, FB, 0);
     ck_cc(8, FC, 2);
     ck_root(10, 0);
-    ck(14, ovl_seal(cf_d(1)), IF_OK);
-    ck(15, ovl_commit(cf_d(1)), IF_OK);
+    ck(14, ovl_seal(cf_d(1)), IfRes.Ok);
+    ck(15, ovl_commit(cf_d(1)), IfRes.Ok);
 
     // candidate 2 on P: F1
-    ck(20, ovl_open(cf_d(1)), IF_OK);
-    ck(21, state_begin_block(2, cf_g(0)), IF_OK);
+    ck(20, ovl_open(cf_d(1)), IfRes.Ok);
+    ck(21, state_begin_block(2, cf_g(0)), IfRes.Ok);
     state_set_account(cf_a(FA), 1, cf_word(0, 70), bufaddr(cf_ef));
     ck_cc(22, FA, 1);                            // an account write keeps it
     state_set_code(cf_a(FB), bufaddr(cf_one), 1);
@@ -146,11 +152,11 @@ fn cf_blocks() -> u64 {
     state_destroy(cf_a(FC));
     ck_cc(28, FB, 3);
     ck_root(30, 3);
-    ck(34, ovl_seal(cf_d(2)), IF_OK);
+    ck(34, ovl_seal(cf_d(2)), IfRes.Ok);
 
     // candidate 3 on P: the commitments come back, then PMUT
-    ck(40, ovl_open(cf_d(1)), IF_OK);
-    ck(41, state_begin_block(2, cf_g(0)), IF_OK);
+    ck(40, ovl_open(cf_d(1)), IfRes.Ok);
+    ck(41, state_begin_block(2, cf_g(0)), IfRes.Ok);
     ck_cc(42, FA, 1);
     ck_cc(44, FB, 0);
     ck_cc(46, FC, 2);
@@ -160,17 +166,17 @@ fn cf_blocks() -> u64 {
     state_revert(cp2);
     ck_root(52, 0);
     state_set_config_commitment(cf_a(FA), cf_hh(4));
-    ck(56, ovl_seal(cf_d(3)), IF_OK);
+    ck(56, ovl_seal(cf_d(3)), IfRes.Ok);
 
     // back on candidate 2, then 3
-    ck(60, ovl_open(cf_d(2)), IF_OK);
-    ck(61, state_begin_block(3, cf_g(3)), IF_OK);
+    ck(60, ovl_open(cf_d(2)), IfRes.Ok);
+    ck(61, state_begin_block(3, cf_g(3)), IfRes.Ok);
     ck_cc(62, FA, 1);
     ck_cc(64, FB, 3);
     ck_cc(66, FC, 0);
     ck_root(68, 3);
-    ck(72, ovl_open(cf_d(3)), IF_OK);
-    ck(73, state_begin_block(3, cf_g(2)), IF_OK);
+    ck(72, ovl_open(cf_d(3)), IfRes.Ok);
+    ck(73, state_begin_block(3, cf_g(2)), IfRes.Ok);
     ck_cc(74, FA, 4);
     ck_cc(76, FB, 0);
     ck_root(78, 2);

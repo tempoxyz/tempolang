@@ -23,9 +23,15 @@
 //
 // Checked.
 
-const IF_OK = 0;
-const IF_UNAVAILABLE = 1;
-const IF_INVALID = 2;
+// The node/iface.tl seam's results (a state backend, the precompile
+// dispatch): node/iface.tl declares them, and a program that links a
+// stub in its place declares the same enum.
+enum IfRes {
+    Ok,
+    Unavailable,
+    Invalid,
+    NotPrecompile,
+}
 var if_nonce: u64;
 var if_rec: u64;
 var if_shint: u64;               // node/iface.tl's slot-entry hint, which the backends set
@@ -213,19 +219,19 @@ fn xnj_ops(step: u64) -> u64 {
             if xnj_eq32(v0, v) == 1 {
                 chg = 0;
             }
-            if state_sstore(a, k, v) == IF_OK && chg == 1 {
+            if state_sstore(a, k, v) == IfRes.Ok && chg == 1 {
                 xnj_note(2, a, k);
             }
         } else if r < 13 {
             hd_copy(a, xnj_ap(xnj_below(XNJ_NA)), 20);
             xnj_val(v);
-            if state_set_account(a, xnj_below(9), v, bufaddr(xnj_kempty)) == IF_OK {
+            if state_set_account(a, xnj_below(9), v, bufaddr(xnj_kempty)) == IfRes.Ok {
                 xnj_note(1, a, k);
             }
         } else if r == 13 {
             hd_copy(a, xnj_ap(wadd(xnj_below(wsub(XNJ_NA, 8)), 8)), 20);
             // (a destroy of a missing account writes nothing)
-            if state_exists(a) != 0 && state_destroy(a) == IF_OK {
+            if state_exists(a) != 0 && state_destroy(a) == IfRes.Ok {
                 xnj_note(3, a, k);
             }
         } else if r < 16 {
@@ -410,7 +416,7 @@ fn main() -> u64 {
     let b = 1;
     while b <= blocks && b < 1000000 fuel 1000000 {
         ovl_head(d);
-        if ovl_open(d) != IF_OK || state_begin_block(b, root) != IF_OK {
+        if ovl_open(d) != IfRes.Ok || state_begin_block(b, root) != IfRes.Ok {
             return pf_halt(4);
         }
         xnj_wn = 0;
@@ -421,7 +427,7 @@ fn main() -> u64 {
         pf_zero(d, 32);
         pf_w64(d, 32, 0, b);
         pf_w64(d, 32, 8, 0x4A4E);
-        if ovl_seal(d) != IF_OK || ovl_commit(d) != IF_OK {
+        if ovl_seal(d) != IfRes.Ok || ovl_commit(d) != IfRes.Ok {
             return pf_halt(5);
         }
         xnj_line(b, root);
@@ -438,4 +444,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");

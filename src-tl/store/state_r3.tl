@@ -117,6 +117,7 @@ var sr3_k_st: [u8; 24] = "TL_FULL_R3_STATS=";
 var sr3_k_mx: [u8; 24] = "TL_FULL_R3_MAXMB=";
 var sr3_k_onl: [u8; 24] = "TL_FULL_R3_ONL=";
 var sr3_m_on: [u8; 40] = "state_full: r3 roots, workers ";
+var sr3_m_cap: [u8; 16] = " restart MiB ";
 var sr3_m_err: [u8; 40] = "\nstate_full: r3 failed, error ";
 var sr3_m_cur: [u8; 64] = "\nstate_full: the tries' root differs from r3's\n";
 
@@ -235,7 +236,7 @@ world state_r3_os { env: sr3_slurp; spawn: sr3_memfd, sr3_mapsh; disk: sr3_pwrit
     ly_use(LY_R3, sr3_nw);
     sr3_flush = sr3_getenv(bufaddr(sr3_k_fl), 17, 4096);
     r3_stat_every = sr3_getenv(bufaddr(sr3_k_st), 17, 0);
-    sr3_maxu = wmul(sr3_getenv(bufaddr(sr3_k_mx), 17, 8192), 8192);
+    sr3_maxu = wmul(sr3_getenv(bufaddr(sr3_k_mx), 17, sr3_maxmb_def(ly_mib())), 8192);
     // the workers on the pool's CPUs and the leader's core (lib/layout.tl):
     // at a block's close the leader waits for them, and on the pool's CPUs
     // alone they queued behind the front workers (bench box, 8 CPUs: root
@@ -512,6 +513,8 @@ fn sr3_go() -> u64 {
         flush();
         sr3_say(bufaddr(sr3_m_on), 40);
         put_num(sr3_nw);
+        sr3_say(bufaddr(sr3_m_cap), 16);
+        put_num(sr3_maxu / 8192);
         put(10);
         flush();
     }
@@ -803,10 +806,23 @@ fn sr3_root() -> u64 {
     return 0;
 }
 
+// TL_FULL_R3_MAXMB's default: 8192, or a quarter of the memory the process
+// has (cg MiB: its memory cgroup's limit or the machine's RAM, the smaller,
+// lib/layout.tl ly_mib) when that is less, at least 1024.
+fn sr3_maxmb_def(cg: u64) -> u64 {
+    if cg == 0 || cg / 4 >= 8192 {
+        return 8192;
+    }
+    if cg / 4 < 1024 {
+        return 1024;
+    }
+    return cg / 4;
+}
+
 // r3's workers keep every node they revealed or made (no eviction:
 // docs/engine/r3.md), so random writes into a large state grow them for as
 // long as they live. Past sr3_maxu units in all (TL_FULL_R3_MAXMB, default
-// 8192 MiB) they start again over the tries brought up to this root
+// 8192 MiB, less under a memory cgroup: sr3_maxmb_def) they start again over the tries brought up to this root
 // (sr3_mm_cur: the catch-up, which costs this thread what mpt_mem's roots
 // of those records would have), so their memory stays bounded. Not inline.
 fn sr3_cap() -> u64 {

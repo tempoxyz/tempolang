@@ -841,7 +841,7 @@ fn vg_gen_line() -> u64 {
 fn vg_gen_synth(gen: u64) -> u64 {
     vg_state_files_root();
     // the alloc's root: without the state files (F lines) block 1 runs on
-    if state_genesis_root(bufaddr(vg_e_root)) != IF_OK {
+    if state_genesis_root(bufaddr(vg_e_root)) != IfRes.Ok {
         vd_die(62);
     }
     let req = nd_alloc(32);
@@ -1753,6 +1753,8 @@ fn node_start(gen: u64) -> u64 {
         put_num(nv);
         put(10);
     }
+    // the mempool's slot buffers faulted in before the clock (node/mempool.tl mp_touch)
+    mp_touch();
     flush();
     // the machine, the cores held for the leader (and admission) and every
     // pool's count: one line (lib/layout.tl)
@@ -4559,7 +4561,7 @@ var vg_m_oeq: [u8; 8] = "O ";
 // consensus/vcfg.tl reads the validator config through the node's state.
 @span(slot32, 32, out32, 32) fn vc_sload(slot32: u64, out32: u64) -> u64 {
     vg_ep_init();
-    if vgl_state_sload(bufaddr(vg_va), slot32, out32) != IF_OK {
+    if vgl_state_sload(bufaddr(vg_va), slot32, out32) != IfRes.Ok {
         let i = 0;
         while i < 32 fuel 32 {
             mem_st8(out32, 32, i, 0);
@@ -5222,4 +5224,3 @@ unitless vga_nap.ts "the address of a 16-byte struct timespec for nanosleep(2), 
 unitless vg_bp_view "returns bp_cur's bit set of ended streams (bit 0, bit 1), not a view";
 unitless node_propose.view "the consensus view as simplex hands it, left plain: it goes on to View parameters and to vg_spec_want's VgView (a view as the low part of an epoch's position), and no unit turns one into the other";
 unitless vgb_bp_env.ts_ms "the proposal's ms timestamp, left plain: the body turns it into seconds (ts_ms / 1000) for imp_next_base_fee's Timestamp, a conversion no unit rule expresses";
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

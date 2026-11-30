@@ -37,20 +37,20 @@
 
 @deterministic;
 
-const XSA_N = 131072;          // refs: admission's pool slots (XAD_POOL)
-const XSA_NM = 131071;
+const XSA_N = XAD_PMAX;        // refs: admission's pool slots, at most (xe_adm_cap() of them in use)
+const XSA_NM = XAD_PMK;
 const XSA_OUT = 2;             // popped (in a block being built or sealed)
 const XSA_READY = 1;           // on the leader's queue
 
-var xsa_st: [u8; 131072];      // 0 admission's, XSA_READY, XSA_OUT
-var xsa_try: [u8; 131072];     // retries so far
-var xsa_q: [u64; 131072];      // the leader's queue (a ring of refs)
+var xsa_st: [u8; XSA_N];       // 0 admission's, XSA_READY, XSA_OUT
+var xsa_try: [u8; XSA_N];      // retries so far
+var xsa_q: [u64; XSA_N];       // the leader's queue (a ring of refs, xe_adm_qmk() its mask)
 var xsa_qh: u64;
 var xsa_qt: u64;
-var xsa_pr: [u64; 131072];     // refs for the fin ring not yet sent (a ring)
+var xsa_pr: [u64; XSA_N];      // refs for the fin ring not yet sent (a ring, xe_adm_qmk() its mask)
 var xsa_ph: u64;
 var xsa_pt: u64;
-var xsa_mp: [u64; 131072];     // a general record's mempool ring position + 1 (xe_in.tl xin_mfeed), 0 none
+var xsa_mp: [u64; XSA_N];      // a general record's mempool ring position + 1 (xe_in.tl xin_mfeed), 0 none
 var xsa_n_in: u64;             // refs taken from the ready ring, sent back
 var xsa_n_out: u64;
 var xsa_n_lin: u64;            // the consensus process's own refs queued, freed (TL_XE_ADM_PROC=1)
@@ -59,10 +59,10 @@ var xsa_n_lout: u64;
 // A held ref onto the queue's tail (XSA_READY).
 @insns(31)
 fn xsa_push(r: u64) -> u64 {
-    if r >= XSA_N || wsub(xsa_qt, xsa_qh) >= XSA_N {
+    if r >= XSA_N || wsub(xsa_qt, xsa_qh) > xad_qmk {
         return 0;
     }
-    xsa_q[xsa_qt & XSA_NM] = r;
+    xsa_q[xsa_qt & xad_qmk & XSA_NM] = r;
     xsa_qt = wadd(xsa_qt, 1);
     xsa_st[r] = XSA_READY;
     return 1;
@@ -88,7 +88,7 @@ fn xsa_flush() -> u64 {
     let i = 0;
     let j = 0;
     while i < n && j < m && i < XSA_N fuel XSA_N {
-        let r = xsa_pr[wadd(ph, i) & XSA_NM];
+        let r = xsa_pr[wadd(ph, i) & xad_qmk & XSA_NM];
         i = i + 1;
         if xin_lown(r) == 1 {
             xin_lfree(r);
@@ -111,13 +111,13 @@ fn xsa_give(r: u64) -> u64 {
     if r >= XSA_N || xsa_st[r] != XSA_OUT {
         return 0;
     }
-    if wsub(xsa_pt, xsa_ph) >= XSA_N {
-        return 0;                   // never: at most XSA_N refs exist
+    if wsub(xsa_pt, xsa_ph) > xad_qmk {
+        return 0;                   // never: at most xe_adm_cap() refs exist
     }
     xsa_st[r] = 0;
     xsa_try[r] = 0;
     xsa_mp[r] = 0;
-    xsa_pr[xsa_pt & XSA_NM] = r;
+    xsa_pr[xsa_pt & xad_qmk & XSA_NM] = r;
     xsa_pt = wadd(xsa_pt, 1);
     return 1;
 }
@@ -189,7 +189,7 @@ fn xsa_pump() -> u64 {
     let c = 0;
     while c < XSA_N && n < max && xsa_qh != xsa_qt fuel XSA_N {
         c = c + 1;
-        let r = xsa_q[xsa_qh & XSA_NM];
+        let r = xsa_q[xsa_qh & xad_qmk & XSA_NM];
         xsa_qh = wadd(xsa_qh, 1);
         if r < XSA_N && xsa_st[r] == XSA_READY {
             xsa_st[r] = XSA_OUT;
@@ -202,11 +202,11 @@ fn xsa_pump() -> u64 {
 
 @insns(33)
 fn xsa_requeue(r: u64) -> u64 {
-    if r >= XSA_N || xsa_st[r] != XSA_OUT || wsub(xsa_qt, xsa_qh) >= XSA_N {
+    if r >= XSA_N || xsa_st[r] != XSA_OUT || wsub(xsa_qt, xsa_qh) > xad_qmk {
         return 0;
     }
     xsa_qh = wsub(xsa_qh, 1);
-    xsa_q[xsa_qh & XSA_NM] = r;
+    xsa_q[xsa_qh & xad_qmk & XSA_NM] = r;
     xsa_st[r] = XSA_READY;
     return 1;
 }

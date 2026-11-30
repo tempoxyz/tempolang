@@ -212,7 +212,7 @@ EOF
   canary fee_payer $CF base 'pool_p(fld(s, T_FEE_PAYER)) != 0 || ' ''
   canary keychain_sig $CF base 'sg_type != SigType.Secp || sg_prim != SigType.Secp || sg_user != 0' 'sg_prim != SigType.Secp'
   canary fork_t11 T11 base 'fk < Fork.T12' 'fk < Fork.T11'
-  canary paused $CF paused 'hd_u64_32(sl, 12);\n    if tp_if_sload(pa, sl, v) != IF_OK || hd_iszero(v, 32) == 0 {' 'hd_u64_32(sl, 12);\n    if tp_if_sload(pa, sl, v) != IF_OK {'
+  canary paused $CF paused 'hd_u64_32(sl, 12);\n    if tp_if_sload(pa, sl, v) != IfRes.Ok || hd_iszero(v, 32) == 0 {' 'hd_u64_32(sl, 12);\n    if tp_if_sload(pa, sl, v) != IfRes.Ok {'
   canary policy $CF blacklist 'if np_be(v + 24, 8) != 1 {' 'if np_be(v + 24, 8) == 0 {'
   canary validator_token $CF vtoken 'if hd_iszero(v, 32) == 0 && af_is_path(v + 12) == 0 {' 'if hd_iszero(v, 32) == 0 && af_is_path(v + 12) == 2 {'
   canary currency $CF eur 'load8(v + 31) != 6 || load8(v) != 0x55 || load8(v + 1) != 0x53 || load8(v + 2) != 0x44' 'load8(v + 31) != 6'

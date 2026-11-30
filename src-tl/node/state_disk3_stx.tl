@@ -1589,6 +1589,9 @@ fn d3x_stat(i: u64) -> u64 {
     if i == 17 {
         return d3x_n_padv;
     }
+    if i == 22 {
+        return d3s_n_xdefer;
+    }
     if i >= 18 && i <= 21 {
         // every view advance, their us, those a read made, their us
         return sd2r_stat(i - 18);
@@ -1597,10 +1600,11 @@ fn d3x_stat(i: u64) -> u64 {
 }
 
 // "stx built= kpub= fpub= cut= drains= advances= waits= bytes= stms= rec=
-// taken= xrest= xcat= unreaped= punched= padv= views= viewus= radv= radvus="
+// taken= xrest= xcat= unreaped= punched= padv= views= viewus= radv= radvus=
+// xdefer="
 // (tests: tests/node/state_disk3/run.sh reads it; state_disk3_r3.tl
 // d3s_report prints it after r3's line).
-var d3x_words: [u8; 192] = "stx built=| kpub=| fpub=| cut=| drains=| advances=| waits=| bytes=| stms=| rec=| taken=| xrest=| xcat=| unreaped=| punched=| padv=| views=| viewus=| radv=| radvus=|";
+var d3x_words: [u8; 192] = "stx built=| kpub=| fpub=| cut=| drains=| advances=| waits=| bytes=| stms=| rec=| taken=| xrest=| xcat=| unreaped=| punched=| padv=| views=| viewus=| radv=| radvus=| xdefer=|";
 
 fn d3x_report() -> u64 {
     if d3x_on != 1 {
@@ -1608,7 +1612,7 @@ fn d3x_report() -> u64 {
     }
     let k = 0;
     let i = 0;
-    while k < 20 fuel 20 {
+    while k < 21 fuel 21 {
         while i < 192 && d3x_words[i] != '|' fuel 192 {
             put(d3x_words[i]);
             i = i + 1;

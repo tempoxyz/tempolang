@@ -1,7 +1,7 @@
 // r3_dst.tl: the r3 root engine (store/r3.tl) against store/mpt_mem.tl's
 // root of a model, from scratch, every block.
 //
-//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [WS [WRAP]]]]]]
+//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [WS [WRAP [RESTART [HOT]]]]]]]]
 //
 // A random base state (accounts, some with large storage; keys random or
 // clustered under long shared prefixes, down to the last nibble, so tries
@@ -50,6 +50,16 @@
 // leaf's 8-bit close number has come round; run 600 blocks or more. CANARY
 // 22 (store/r3.tl: a leaf's count goes on from its close number alone) must
 // fail. Prints " whot= wgap=" (the groups' hot closes and closes GAP later).
+// RESTART K: every K blocks r3 stops and starts again (r3_respawn) over a
+// base frozen afresh from the model (a restart over the store at the
+// current state, as disk3's and the in-memory node's restarts are), so the
+// workers re-reveal what they held; needs LAG 0 and WS 0. HOT P: P% of the
+// operations on an account or entry pick it from a hot set (the first 8
+// accounts, the first 256 entries) instead of all of them, so a few keys
+// are written every block beside the cold rest. Prints " restarts=".
+// CANARY 90 (with RESTART): a restart keeps the old base (as eviction over
+// a view pinned at the workers' fork would read written prefixes at their
+// old content): a root must differ.
 
 const DA = 1024;          // accounts
 const DS = 262144;        // slot entries
@@ -74,6 +84,8 @@ var d_sn: [u64; 262144];  // next entry + 1
 var d_sdead: [u64; 262144]; // 1: off its account's list (wiped)
 @range(262144) var d_ns: u64;
 var d_akl: u64;           // account key shape
+var d_hotp: u64;          // HOT: percent of picks from the hot set
+var d_nrs: u64;           // RESTART: restarts made
 
 // the base (the provider's): copies at the start, sorted
 var b_ak: [u8; 32768];
@@ -1386,6 +1398,9 @@ var d_mask: u64;           // argument 9: the operations allowed (bits, below; 0
         return 0;
     }
     let a2 = d_r() % d_na;
+    if d_hotp > 0 && d_r() % 100 < d_hotp {
+        a2 = d_r() % d_na % 8;
+    }
     if d_hot[a2 % DA] == 1 {
         return 0;
     }
@@ -1402,6 +1417,9 @@ var d_mask: u64;           // argument 9: the operations allowed (bits, below; 0
     if k < 50 && d_ns > 0 {
         // an existing entry of a live account: overwrite, same value, or delete
         let s2 = d_r() % d_ns;
+        if d_hotp > 0 && d_r() % 100 < d_hotp {
+            s2 = d_r() % d_ns % 256;
+        }
         if d_ae[d_sa[s2 % DS] % DA] == 0 || d_sdead[s2 % DS] == 1 || d_hot[d_sa[s2 % DS] % DA] == 1 {
             return 0;
         }
@@ -1544,6 +1562,13 @@ fn main() -> u64 {
         d_akl = 62;
     }
     d_wrap = d_num(14, 0);
+    let rsk = d_num(15, 0);
+    d_hotp = d_num(16, 0);
+    if rsk != 0 && (lag != 0 || d_ws != 0) {
+        put_num(97);
+        flush();
+        return 2;
+    }
     let nb = 40 + d_r() % 80;
     if d_wrap != 0 {
         nb = 8 + nb % 16;
@@ -1553,7 +1578,11 @@ fn main() -> u64 {
         d_wsetup();
     }
     b_freeze();
-    r3_config(canary, 0);
+    // CANARY 90 (this driver's): a restart keeps the old base, so the new
+    // workers reveal written prefixes at their old content
+    if canary != 90 {
+        r3_config(canary, 0);
+    }
     let inl = 0;
     if r == 0 {
         inl = 1;
@@ -1578,6 +1607,20 @@ fn main() -> u64 {
     let bn = 1000;
     let n = 0;
     while n < blocks && n < 100000 fuel 100000 {
+        if rsk != 0 && n > 0 && n % rsk == 0 {
+            // a restart over the state now: the base frozen again, the
+            // workers started over it with nothing resident
+            r3_stop(r3_prod(0));
+            if canary != 90 {
+                b_freeze();
+            }
+            if r3_respawn(r, inl, flush) != 0 {
+                put_num(99);
+                flush();
+                return 2;
+            }
+            d_nrs = wadd(d_nrs, 1);
+        }
         let m = d_r() % (ops % 1000000 + 1);
         if n == 0 {
             m = 0;
@@ -1739,6 +1782,9 @@ fn d_print(seed: u64, r: u64, blocks: u64, total: u64, ok: u64, bad: u64, first:
         put(' '); put('w'); put('s'); put('b'); put('a'); put('d'); put('='); put_num(d_wsbad);
         put(' '); put('w'); put('s'); put('s'); put('k'); put('i'); put('p'); put('='); put_num(d_wsnoise);
         put(' '); put('w'); put('s'); put('c'); put('a'); put('r'); put('='); put_num(d_wcar);
+    }
+    if d_nrs != 0 {
+        put(' '); put('r'); put('e'); put('s'); put('t'); put('a'); put('r'); put('t'); put('s'); put('='); put_num(d_nrs);
     }
     if d_wrap != 0 {
         put(' '); put('w'); put('h'); put('o'); put('t'); put('='); put_num(d_wnh);

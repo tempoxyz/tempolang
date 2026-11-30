@@ -124,11 +124,13 @@ var xgg_k22: [u8; 8] = "fhx";
 @span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     let nv = vd_n;
     if nv > 1 {
+        pr_cls_skip = 0;             // peers' blocks' verification takes the classified senders (node/voter.tl)
         if xpp_multi_on() == 0 {
             return vt_node_propose(parent, view, ts_ms, out);
         }
         xgg_nospec_multi(nv);
     } else {
+        pr_cls_skip = 1;             // xe takes senders only: no classification (node/propose.tl pr_cls_skip)
         xgg_nospec(nv);
     }
     xgg_full_init();

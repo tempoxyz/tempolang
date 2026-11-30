@@ -103,6 +103,9 @@ var d3e_dln: u64;
 var d3e_r3hw: u64;                 // the ring streamed up to (this block)
 var d3e_r3part: u64;               // 1: d3_r3_range streamed part of the open block
 var d3e_r3lo: u64;                 // where that block starts
+var d3e_r3x: u64;                  // 1: r3 holds a range no pending block holds (streamed, not registered or undone yet)
+var d3e_xrbn: u64;                 // r3's next close at the last restart (d3e_xrs)
+var d3e_xp: [u64; 1040];           // d3e_xpath: the pending blocks from r3's position up
 var d3e_rb: [u64; 4096];           // xc_undo: accounts to rebuild
 var d3e_rbn2: u64;
 // scratch
@@ -116,7 +119,7 @@ var d3e_z: [u8; 32];
 var d3e_cput: [u64; 524288];       // the stager: codes it put (by the code cache's entry)
 var d3e_sdel: [u64; 4096];         // the stager: kids a range destroyed
 var d3e_sdn: u64;
-var d3e_canary: u64;               // TL_D3E_CAN: 1 the stager stages a slot from the next kid's key; 2 xc_undo leaves r3's streamed mark at its range; 3 a forked reader trusts an xe-owned entry; 4 xc_undo of a range no pending block holds (a rejected block) streams none of its old values; 5 d3_fv_take inserts a reader's answer without the epoch rule; 6 (tests/d3xe_seam.tl) a committed block's kid freed in the block before
+var d3e_canary: u64;               // TL_D3E_CAN: 1 the stager stages a slot from the next kid's key; 2 xc_undo leaves r3's streamed mark at its range; 3 a forked reader trusts an xe-owned entry; 4 xc_undo of a range no pending block holds (a rejected block) streams none of its old values; 5 d3_fv_take inserts a reader's answer without the epoch rule; 6 (tests/d3xe_seam.tl) a committed block's kid freed in the block before; 7 an r3 restart streams none of the pending blocks below r3's position
 var d3e_evall: u64;                // TL_D3E_EVALL=1 (tests): d3_xe_idle evicts every entry eviction may drop
 var d3e_k_evall: [u8; 16] = "TL_D3E_EVALL=";
 var d3e_k_can: [u8; 16] = "TL_D3E_CAN=";
@@ -417,7 +420,7 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
     d3e_owner_x(3);
     xs_cp32(out32, bufaddr(d3e_z));
     if (k == XsKind.Slot) != (d3e_isacct(kid) == 0) || k > XsKind.Acc {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     let e = d3e_hold(d3e_rt_own(D3Site.Fill), kid);
     d3e_n_filled = wadd(d3e_n_filled, 1);
@@ -427,7 +430,7 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
     let b = bufaddr(d3e_b);
     d3e_rt_aget(e, b);
     if v3t_r(b, 112, 0) == 0 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     if k == XsKind.ABal {
         xs_cp32(out32, mpt_sl(b, 112, 16, 32));
@@ -438,7 +441,7 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
     } else {
         xs_cp32(out32, mpt_sl(b, 112, 80, 32));
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // Account key kid handed back with its final committed state (exists 0:
@@ -598,7 +601,9 @@ fn d3e_dl_note(i: u64) -> u64 {
 }
 
 // The entry or account group at ring index i (inside [i, end)) streamed into
-// r3 at its value (old 0) or old value (old 1): the entries it took.
+// r3 at its value (old 0) or old value (old 1), or at its value with its
+// destroys not noted again (old 2: a restart's catch-up, d3e_xcatch): the
+// entries it took.
 // The per-entry cost of d3_r3_range, xc_block and xc_undo (each n times
 // this, plus its own loop: unbounded until linear budgets; xc_undo's rebuilds
 // of destroyed accounts read the store). Budget: today's static bound;
@@ -612,9 +617,11 @@ fn d3e_r3_one(p: R3Prod, i: u64, end: u64, old: u64) -> u64 {
         return 1;
     }
     if k == XsKind.Del {
-        if old == 0 {
+        if old != 1 {
             d3e_r3_del(p, xk_hown(kid));
-            d3e_dl_note(i);
+            if old == 0 {
+                d3e_dl_note(i);
+            }
         } else if d3e_rbn2 < 4096 {
             // undone: rebuilt once the range's old values are in
             d3e_rb[d3e_rbn2] = kid;
@@ -666,6 +673,7 @@ fn d3_r3_range(off: Off, n: Len) -> u64 {
     if d3e_r3part == 0 {
         d3e_r3part = 1;
         d3e_r3lo = off;
+        d3e_r3x = 1;
     }
     return d3e_r3_stream(off, n);
 }
@@ -698,13 +706,18 @@ fn d3e_r3_stream(off: Off, n: Len) -> u64 {
     if n > xs_wcap {
         return d3e_bad(19);
     }
+    // a new range until it is registered (d3_block_ws) or undone
+    let x = D3E_NONE;
     if off < d3e_rmax {
         // a pending block's range re-applied (a fork switch, off the hot
         // path): r3 stands on that block after it
-        let x = d3e_of_range(off);
+        x = d3e_of_range(off);
         if x < D3E_OV {
             d3e_r3pos = x;
         }
+    }
+    if x >= D3E_OV {
+        d3e_r3x = 1;
     }
     // what d3_r3_range streamed of this block: a prefix from its start
     let from = off;
@@ -720,7 +733,7 @@ fn d3e_r3_stream(off: Off, n: Len) -> u64 {
     }
     d3e_r3part = 0;
     d3e_r3hw = wadd(off, n);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The ring index of account kid's group in [off, end), or D3E_NONE.
@@ -767,7 +780,7 @@ fn d3e_of_range(off: Off) -> u64 {
     while k < n fuel D3E_WMAX {
         let i = wadd(off, k);
         if xw_kind(i) == XsKind.Del && d3e_gfind(xw_kid(i), off, end) == D3E_NONE {
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
         k = k + 1;
     }
@@ -802,6 +815,9 @@ fn d3e_of_range(off: Off) -> u64 {
         return d3e_bad(20);
     }
     d3e_r3pos = tip;
+    if x >= D3E_OV {
+        d3e_r3x = 0;
+    }
     let r = 0;
     while r < d3e_rbn2 && r < 4096 fuel 4096 {
         let kid = d3e_rb[r];
@@ -833,7 +849,7 @@ fn d3e_of_range(off: Off) -> u64 {
         d3e_r3lo = off;
         d3e_r3hw = off;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The parent of range x (a pending block's, or D3E_NONE: a range never
@@ -1117,6 +1133,7 @@ fn d3e_free(x: u64) -> u64 {
     d3e_bn[x] = bn;
     d3e_lok = 0;
     d3e_r3pos = x;
+    d3e_r3x = 0;
     if wadd(off, n) > d3e_rmax {
         d3e_rmax = wadd(off, n);
     }
@@ -1292,11 +1309,89 @@ fn d3_xe_committed() -> BlockNum {
 // eviction may drop).
 fn d3_xe_idle() -> u64 {
     d3e_owner(24);
+    d3e_xrs();
     d3_idle();
     if d3e_evall == 1 {
         d3_xe_evict_all();
     }
     return 0;
+}
+
+// L, between blocks: r3 restarted under the stager once a worker's resident
+// tries pass the budget (node/state_disk3_r3.tl d3s_over, d3s_xrestart),
+// when r3 stands on the committed head or a pending block (d3e_r3pos) with
+// nothing else streamed, and every close rooted (a restart forgets r3's
+// roots); else the restart waits for the next idle (counted). The workers'
+// sizes are as of their last close, so none since the last restart: none.
+fn d3e_xrs() -> u64 {
+    if d3x_on != 1 || d3s_up != 1 || d3s_bn == d3e_xrbn || d3s_over() == 0 {
+        return 0;
+    }
+    let ok = 1;
+    if d3e_r3part != 0 || d3e_r3x != 0 || d3e_r3pos == D3E_NONE {
+        ok = 0;
+    }
+    if d3s_bn > 0 && d3e_rbn[wsub(d3s_bn, 1) % D3E_RR] != d3s_bn {
+        ok = 0;
+    }
+    if ok == 0 {
+        d3s_n_xdefer = wadd(d3s_n_xdefer, 1);
+        return 0;
+    }
+    d3s_xrestart();
+    d3e_xrbn = d3s_bn;
+    return 1;
+}
+
+// A restart's catch-up (d3s_xcatch): xe block entry [off, off + n) of the
+// ring, which the new workers' pages lack, streamed in at its values (its
+// destroys were noted when it ran): the entries, or D3E_NONE (nothing
+// streamed) for a range wider than the ring, which the caller fails on.
+fn d3e_xcatch(p: R3Prod, off: Off, n: Len) -> u64 {
+    if n > xs_wcap {
+        return D3E_NONE;
+    }
+    let end = wadd(off, n);
+    let i = off;
+    let g = 0;
+    while i < end && g < D3E_WMAX fuel D3E_WMAX {
+        i = wadd(i, d3e_r3_one(p, i, end, 2));
+        g = g + 1;
+    }
+    return n;
+}
+
+// After a restart's catch-up (r3 at the committed head): the pending blocks
+// from the head up to where r3 stood (d3e_r3pos) streamed in, oldest first:
+// the entries, or D3E_NONE when their parents do not lead to the head or a
+// range is wider than the ring (the caller fails on it).
+fn d3e_xpath(p: R3Prod) -> u64 {
+    if d3e_on != 1 || d3e_r3pos >= D3E_OV || d3e_canary == 7 {
+        return 0;
+    }
+    let k = 0;
+    let x = d3e_r3pos;
+    while x < D3E_OV && k < D3E_OV fuel D3E_OV {
+        d3e_xp[k] = x;
+        k = k + 1;
+        x = d3e_par[x];
+    }
+    if x != D3E_NONE {
+        return D3E_NONE;
+    }
+    let m = 0;
+    while k > 0 fuel D3E_OV {
+        k = k - 1;
+        let y = d3e_xp[k];
+        if y < D3E_OV {
+            let c = d3e_xcatch(p, d3e_off[y], d3e_n[y]);
+            if c == D3E_NONE {
+                return D3E_NONE;
+            }
+            m = wadd(m, c);
+        }
+    }
+    return m;
 }
 
 // L (tests and the fill bench): every entry eviction may drop evicted now

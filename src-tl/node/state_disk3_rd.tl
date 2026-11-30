@@ -1144,7 +1144,7 @@ fn d3r_begin_block(number: BlockNum) -> u64 {
         d3r_pin();
         d3r_inblk = 1;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 fn d3r_abort() -> u64 {
@@ -1152,7 +1152,7 @@ fn d3r_abort() -> u64 {
         d3r_clear();
         d3r_inblk = 0;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20, bal32, 32, codehash32, 32) fn d3r_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
@@ -1162,12 +1162,12 @@ fn d3r_abort() -> u64 {
         if_nonce = 0;
         v3t_z32(bal32, 32, 0);
         v3t_cp32(codehash32, 32, 0, bufaddr(d3_kempty), 32, 0);
-        return IF_OK;
+        return IfRes.Ok;
     }
     if_nonce = v3t_r(o, 128, 8);
     v3t_cp32(bal32, 32, 0, o, 128, 16);
     v3t_cp32(codehash32, 32, 0, o, 128, 48);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20, out32, 32) fn d3r_config_commitment(addr20: u64, out32: u64) -> u64 {
@@ -1177,7 +1177,7 @@ fn d3r_abort() -> u64 {
         return v3t_z32(out32, 32, 0);
     }
     v3t_cp32(out32, 32, 0, o, 128, 80);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20) fn d3r_exists(addr20: u64) -> u64 {
@@ -1188,7 +1188,7 @@ fn d3r_abort() -> u64 {
 
 @span(addr20, 20, slot32, 32, out32, 32) fn d3r_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     d3r_sget(addr20, slot32, out32);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // EIP-7610 as bk_state_has_storage, over the overlay and the committed
@@ -1250,22 +1250,22 @@ fn d3r_abort() -> u64 {
 
 @span(addr20, 20, bal32, 32, codehash32, 32) fn d3r_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     if d3r_need_block() == 1 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let o = bufaddr(d3r_out);
     d3r_aget(addr20, o);
     d3r_aput(addr20, 1, nonce, bal32, codehash32, mpt_sl(o, 128, 80, 32));
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20, slot32, 32, val32, 32) fn d3r_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     if d3r_need_block() == 1 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let cur = bufaddr(d3r_sv);
     d3r_sget(addr20, slot32, cur);
     if d3r_exists(addr20) == 1 && v3t_eq32(cur, 32, 0, val32, 32, 0) == 1 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     d3r_touch(addr20);
     let r = d3r_sfind(addr20, slot32, 1);
@@ -1275,33 +1275,33 @@ fn d3r_abort() -> u64 {
     v3t_w(p, D3R_SE, 56, 3);
     v3t_w(p, D3R_SE, 64, d3r_wp);
     v3t_cp32(p, D3R_SE, 72, val32, 32, 0);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20) fn d3r_destroy(addr20: u64) -> u64 {
     if d3r_need_block() == 1 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if d3r_exists(addr20) == 0 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     let z = bufaddr(d3r_sv2);
     v3t_z32(z, 32, 0);
     let r = d3r_aput(addr20, 0, 0, z, bufaddr(d3_kempty), z);
     d3r_wp = wadd(d3r_wp, 1);
     v3t_w(d3r_a(r), D3R_AE, 144, d3r_wp);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20, h32, 32) fn d3r_set_config_commitment(addr20: u64, h32: u64) -> u64 {
     if d3r_need_block() == 1 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     d3r_touch(addr20);
     let o = bufaddr(d3r_out);
     d3r_aget(addr20, o);
     d3r_aput(addr20, 1, v3t_r(o, 128, 8), mpt_sl(o, 128, 16, 32), mpt_sl(o, 128, 48, 32), h32);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // --- codes ------------------------------------------------------------------------
@@ -1341,7 +1341,7 @@ fn d3r_abort() -> u64 {
 
 @span(addr20, 20, code, code_len) fn d3r_set_code(addr20: u64, code: u64, code_len: Len) -> u64 {
     if d3r_need_block() == 1 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if code_len > D3R_CODE_CAP {
         return d3_die(96);
@@ -1366,7 +1366,7 @@ fn d3r_abort() -> u64 {
     let o = bufaddr(d3r_out);
     d3r_aget(addr20, o);
     d3r_aput(addr20, 1, v3t_r(o, 128, 8), mpt_sl(o, 128, 16, 32), ch, mpt_sl(o, 128, 80, 32));
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The code with hash: the node's cache (shared; an entry is written before
@@ -1376,13 +1376,13 @@ fn d3r_abort() -> u64 {
     if v3t_eq32(codehash32, 32, 0, bufaddr(d3_kempty), 32, 0) == 1 {
         if_code = bufaddr(d3_kempty);
         if_code_len = 0;
-        return IF_OK;
+        return IfRes.Ok;
     }
     let c = d3_cfind(codehash32);
     if c != 0 {
         if_code = d3_cptr(c);
         if_code_len = v3t_r(d3_ce(c), D3_CE, 40);
-        return IF_OK;
+        return IfRes.Ok;
     }
     let m = d3r_cfind(codehash32);
     if m != 0 {
@@ -1390,18 +1390,18 @@ fn d3r_abort() -> u64 {
         let len = v3t_r(e, D3R_CE, 40);
         if_code = d3r_cbytes(v3t_r(e, D3R_CE, 32), len);
         if_code_len = len;
-        return IF_OK;
+        return IfRes.Ok;
     }
     let dst = d3r_rbuf();
     let n = sd2r_code(codehash32, dst, D3R_CODE_CAP);
     if n == 0 || n > D3R_CODE_CAP + 1 {
         if_code = 0;
         if_code_len = 0;
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     if_code = dst;
     if_code_len = n - 1;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // --- checkpoints ---------------------------------------------------------------------
@@ -1412,13 +1412,13 @@ fn d3r_abort() -> u64 {
 
 fn d3r_revert(cp: u64) -> u64 {
     if d3r_inblk == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if cp > d3r_jn {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     d3r_undo_to(cp);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // --- the split mempool process's stream, in the node --------------------------------

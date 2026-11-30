@@ -316,7 +316,7 @@ fn kv(k: u64, v: u64) -> u64 {
             while k < ntx && k < 65536 fuel 65536 {
                 let t = wadd(tx0, k);
                 let t1 = wadd(t, 1);
-                if k + 1 < ntx && vo_acct(t) == 1 && vo_acct(t1) == 1 && recover_sender(t, bufaddr(sa)) == IF_OK && recover_sender(t1, bufaddr(sb)) == IF_OK && mem_eq(bufaddr(sa), bufaddr(sb), 20) == 1 {
+                if k + 1 < ntx && vo_acct(t) == 1 && vo_acct(t1) == 1 && recover_sender(t, bufaddr(sa)) == IfRes.Ok && recover_sender(t1, bufaddr(sb)) == IfRes.Ok && mem_eq(bufaddr(sa), bufaddr(sb), 20) == 1 {
                     // the next nonce first: parked until this one is taken
                     enc_init();
                     enc_tx_2718(t1);
@@ -705,4 +705,3 @@ fn main() -> u64 {
     return 0;
 }
 
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");

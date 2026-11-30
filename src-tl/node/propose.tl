@@ -977,7 +977,7 @@ fn pr_cls_nhead(t: u64, s: u64, hf: Hardfork, h32: u64) -> u64 {
     } else {
         sch = sc_get(mp_hash_of(s));
         if sch != 0 {
-            rs = IF_OK;
+            rs = IfRes.Ok;
             mem_copy(pr_from_at(s), vtx_sc_from(sch), 20);
         } else {
             let dfr = 0;
@@ -1003,11 +1003,11 @@ fn pr_cls_nhead(t: u64, s: u64, hf: Hardfork, h32: u64) -> u64 {
         }
     }
     rcw_jp[s] = 0;
-    if rs != IF_OK && rs != IF_UNAVAILABLE {
+    if rs != IfRes.Ok && rs != IfRes.Unavailable {
         mp_reject(s);                // no valid signature: never imports
         return 0;
     }
-    if rs == IF_OK {
+    if rs == IfRes.Ok {
         pr_hs[s] = 1;
         // a keychain signature: its access key (recover_sender left it in
         // sh_buf + 64) and its inner signature type
@@ -1084,7 +1084,7 @@ fn pr_dresolve(hf: Hardfork) -> u64 {
         let s = pr_dq_s[i];
         let qp = pr_dq_p[i];
         if s >= MP_N || qp >= 256 { rt_fatal(97); return 0; }
-        if srq_rc[qp] != IF_OK {
+        if srq_rc[qp] != IfRes.Ok {
             mp_reject(s);
         } else {
             // pr_fee_class took the sender as the fee payer before it was
@@ -1497,12 +1497,12 @@ fn pr_lres(l: u64) -> u64 {
         let k = pr_lkey_at(l);
         let kd = PrNonce(load64(k + 24));
         if kd == PrNonce.Acct {
-            if tp_if_account(k, bufaddr(pr_acct), mem_sl(bufaddr(pr_acct), 64, 32, 32)) == IF_OK {
+            if tp_if_account(k, bufaddr(pr_acct), mem_sl(bufaddr(pr_acct), 64, 32, 32)) == IfRes.Ok {
                 pr_lst[l] = if_nonce;
             }
         } else {
             hd_nonce_slot(bufaddr(pr_k), k, k + 32);
-            if tp_if_sload(pr_anon(), bufaddr(pr_k), bufaddr(pr_v)) == IF_OK && hd_iszero(bufaddr(pr_v), 24) == 1 {
+            if tp_if_sload(pr_anon(), bufaddr(pr_k), bufaddr(pr_v)) == IfRes.Ok && hd_iszero(bufaddr(pr_v), 24) == 1 {
                 pr_lst[l] = hd_be64(bufaddr(pr_v));
             }
         }
@@ -1613,7 +1613,7 @@ fn pr_covers(tok20: u64, holder20: u64, w: u64) -> u64 {
     let c = pr_cc_find(tok20, holder20);
     if load64(pr_cck_at(c) + 40) != pr_ccgen {
         prl_slot(bufaddr(pr_k), holder20);    // node/pr_lane.tl: the worker's slot
-        if tp_if_sload(tok20, bufaddr(pr_k), bufaddr(pr_v)) != IF_OK {
+        if tp_if_sload(tok20, bufaddr(pr_k), bufaddr(pr_v)) != IfRes.Ok {
             return 1;
         }
         mem_copy(pr_cck_at(c), tok20, 20);
@@ -1653,7 +1653,7 @@ fn pr_cc_find(tok20: u64, holder20: u64) -> u64 {
 fn pr_usd(tok20: u64) -> u64 {
     hd_zero(bufaddr(pr_k), 32);
     store8(bufaddr(pr_k) + 31, HD_T20_CURRENCY);
-    if tp_if_sload(tok20, bufaddr(pr_k), bufaddr(pr_v)) != IF_OK {
+    if tp_if_sload(tok20, bufaddr(pr_k), bufaddr(pr_v)) != IfRes.Ok {
         return 0;
     }
     if load8(bufaddr(pr_v)) != 0x55 || load8(bufaddr(pr_v) + 1) != 0x53 || load8(bufaddr(pr_v) + 2) != 0x44 || load8(bufaddr(pr_v) + 31) != 6 {
@@ -1679,7 +1679,7 @@ fn pr_usd(tok20: u64) -> u64 {
         return pr_covers(bufaddr(pr_tok), payer, w);
     }
     hd_map(bufaddr(pr_k), payer, 20, HD_FM_USER);
-    if tp_if_sload(hd_afm(), bufaddr(pr_k), bufaddr(pr_v)) != IF_OK {
+    if tp_if_sload(hd_afm(), bufaddr(pr_k), bufaddr(pr_v)) != IfRes.Ok {
         pr_tok_ok = 0;
         return 1;
     }
@@ -1720,7 +1720,7 @@ fn pr_usd(tok20: u64) -> u64 {
     if k == PrKey.Key {
         hd_map(bufaddr(pr_k), snd, 20, HD_KC_KEYS);
         hd_map2(bufaddr(pr_k), kid, 20, bufaddr(pr_k));
-        if tp_if_sload(hd_akc(), bufaddr(pr_k), bufaddr(pr_v)) != IF_OK {
+        if tp_if_sload(hd_akc(), bufaddr(pr_k), bufaddr(pr_v)) != IfRes.Ok {
             return 1;
         }
         if load8(bufaddr(pr_v) + 21) != 0 {
@@ -1776,14 +1776,14 @@ fn pr_usd(tok20: u64) -> u64 {
     keccak256(pr_xbuf, 40, bufaddr(pr_k));
     hd_map(bufaddr(pr_k), bufaddr(pr_k), 32, HD_KC_LIMITS);
     hd_map2(bufaddr(pr_k), bufaddr(pr_tok), 20, bufaddr(pr_k));
-    if tp_if_sload(hd_akc(), bufaddr(pr_k), bufaddr(pr_v)) != IF_OK {
+    if tp_if_sload(hd_akc(), bufaddr(pr_k), bufaddr(pr_v)) != IfRes.Ok {
         return 1;
     }
     w_from_be(bufaddr(pr_bw), bufaddr(pr_v), 0, 32);
     if hf_at(pr_shf, Hardfork.T3) {
         let rmax = hd_is_max32(bufaddr(pr_v));
         hd_add32(bufaddr(pr_k), bufaddr(pr_k), 1);
-        if tp_if_sload(hd_akc(), bufaddr(pr_k), bufaddr(pr_v)) != IF_OK {
+        if tp_if_sload(hd_akc(), bufaddr(pr_k), bufaddr(pr_v)) != IfRes.Ok {
             return 1;
         }
         if hd_iszero(bufaddr(pr_v) + 8, 8) == 0 {
@@ -1811,7 +1811,7 @@ fn pr_usd(tok20: u64) -> u64 {
 @pre(s < MP_N) fn pr_seen(s: u64) -> u64 {
     if mh_held(s) == 1 { return 1; }   // an unfinalized ancestor's: node/pr_held.tl
     hd_seen_at(bufaddr(pr_k), pr_xh_at(s), pr_xs_at(s), mp_hash_of(s), pr_xs != 0);
-    if tp_if_sload(pr_anon(), bufaddr(pr_k), bufaddr(pr_v)) != IF_OK {
+    if tp_if_sload(pr_anon(), bufaddr(pr_k), bufaddr(pr_v)) != IfRes.Ok {
         return 0;
     }
     let v = hd_be64(bufaddr(pr_v));
@@ -1945,7 +1945,8 @@ fn pr_usd(tok20: u64) -> u64 {
 // 24 recover_sender's code, 32 sender (20), 56 keychain user flag, 57
 // inner signature type, 58 1 when the sender came with the job (the
 // validator's sender cache: not a 0x76 one, the worker only classifies
-// it), 64 access key id (20), 96 hash (32), then
+// it), 59 1 when the worker only recovers the sender (pr_cls_skip: no
+// rcw_cls), 64 access key id (20), 96 hash (32), then
 // rcw_cls's: 128 the fork + 1 it classified under (0: not classified), 136
 // gas limit, 144 max fee per gas (saturated), 152 is_payment, 160 nonce,
 // 168 nonce check (PR_N_*), 176 fee check (PR_F_*), 184 its token (20),
@@ -1969,6 +1970,15 @@ const RCW_A_H = 288;
 const RCW_A_ON = 320;
 const RCW_A_XS = 384;
 var vt_n_rcw_cls: u64;             // classifications that took a worker's
+// 1 while this validator proposes through xe's pipeline (xe/xe_glue.tl,
+// a lone validator), which takes only an entry's sender from the mempool
+// (xe/xe_src.tl xsv_v0_sender: the sender cache's, else a worker's): no
+// entry is classified ahead of a build (pr_preclassify), a worker gets no
+// job whose sender the cache holds, and recovers the others without
+// classifying them (rcw_cls). 0 (every other build and validator): as
+// before. A proposal through the old path (a whole execution failed)
+// classifies in its own selection (pr_select).
+var pr_cls_skip: u64;
 const RCW_MAXW = 16;
 const RCW_WAIT_MS = 100;           // a job older than this is not waited for
 var rcw_n: u64;                    // workers (0: none)
@@ -2046,9 +2056,6 @@ world propose_os {
 // in order.
 var rcw_bpos: [u64; 256];          // batch job k: its queue position + 1, 0 recovered at once
 @run(report) fn rcw_worker(w: u64, armed: PdArmed) -> u64 {
-    if imp_p_hash == 0 {
-        imp_p_hash = nd_alloc(32);            // forked before imp_init
-    }
     let nb = pr_x_sigbatch();
     if nb == 0 {
         nb = 1;
@@ -2097,8 +2104,9 @@ var rcw_bpos: [u64; 256];          // batch job k: its queue position + 1, 0 rec
             let bp = rcw_bpos[k];
             if bp > 256 { rt_fatal(97); return 0; }
             if bp != 0 {
-                store64(jk + 24, srq_rc[bp - 1]); if prl_late(jk) == 1 { rcw_one(jk); }   // node/pr_lane.tl
+                store64(jk + 24, srq_rc[bp - 1]); if load8(jk + 59) == 0 && prl_late(jk) == 1 { rcw_one(jk); }   // node/pr_lane.tl
             }
+            store8(jk + 59, 0);              // clear for the job's next poster (not all set it)
             store64(jk + 8, wadd(q, 1));
             k = k + 1;
             q = wadd(q, rcw_n);
@@ -2135,16 +2143,16 @@ var rcw_bpos: [u64; 256];          // batch job k: its queue position + 1, 0 rec
     let t = vt_decode_tx(pr_buf, pr_p);
     if t != 0 {
         if load8(j + 58) == 1 {
-            rc = IF_OK;              // the sender came with the job (a 0x76 one's not through a keychain)
+            rc = IfRes.Ok;              // the sender came with the job (a 0x76 one's not through a keychain)
         } else {
             rc = recover_sender(t, j + 32);
-            if TxType(pool_o(t)) == TxType.Tempo && rc == IF_OK && sg_user != 0 {
+            if TxType(pool_o(t)) == TxType.Tempo && rc == IfRes.Ok && sg_user != 0 {
                 store8(j + 56, 1);
                 store8(j + 57, sg_prim & 255);   // (an SG_* type)
                 mem_copy(j + 64, sh_buf + 64, 20);
             }
         }
-        if rc == IF_OK {
+        if rc == IfRes.Ok && load8(j + 59) == 0 {
             rcw_cls(t, j, len);
         }
     }
@@ -2221,6 +2229,9 @@ fn rcw_start(n: u64) -> u64 {
         n = RCW_MAXW;
     }
     pr_init();
+    if imp_p_hash == 0 {
+        imp_p_hash = nd_alloc(32);   // the workers' (forked before imp_init), here rather than in each worker's loop
+    }
     rcw_base = nd_mmap_shared(RCW_RING);
     nd_pool_note(rcw_base, RCW_RING, ND_P_RCW_BASE);    // halts when the mapping fails
     rcw_n = n;
@@ -2253,7 +2264,7 @@ fn rcw_fork(i: u64) -> RcLive {
 }
 
 // Posts the mempool's new entries to the workers.
-fn rcw_dispatch() -> u64 {
+@run(report) fn rcw_dispatch() -> u64 {
     if rcw_n == 0 || rcw_ro == 1 {
         return 0;
     }
@@ -2282,7 +2293,7 @@ fn rcw_dispatch() -> u64 {
             ce = e;
             kc = load8(e + 52);
         }
-        if ce != 0 && load8(mp_raw_of(s, 1)) == 0x76 && kc != 0 {
+        if ce != 0 && (pr_cls_skip == 1 || (load8(mp_raw_of(s, 1)) == 0x76 && kc != 0)) {
             vt_n_rcw_cached = wadd(vt_n_rcw_cached, 1);
         } else if mp_st[s] == MpState.New && mp_len[s] <= RCW_PAY && rcw_state(s) == 0 {
             let p = rcw_post;
@@ -2295,6 +2306,7 @@ fn rcw_dispatch() -> u64 {
             let n = mp_len[s];
             mem_copy(j + RCW_HDR, mp_raw_of(s, n), n);
             store64(j + 16, n);
+            store8(j + 59, pr_cls_skip & 1);
             mem_copy(j + 96, mp_hash_of(s), 32);
             if ce != 0 {
                 mem_copy(j + 32, ce + 32, 20);
@@ -2381,6 +2393,10 @@ var pr_pcq: u64;                   // ring position classified up to
 var vt_n_preclass: u64;            // entries classified ahead of a build
 fn pr_preclassify(ts_ms: u64, max_ms: Millis) -> u64 {
     if mp_live == 0 {
+        return 0;
+    }
+    if pr_cls_skip == 1 {
+        rcw_dispatch();              // xe's proposals: senders only (pr_cls_skip)
         return 0;
     }
     pr_init();
@@ -2660,12 +2676,12 @@ fn pr_root(ts: Millis, view: View) -> u64 {
     pr_rt_n = PR_MAXTX + 1;
     let r = trie_begin();
     let k = 0;
-    while r == IF_OK && k < pr_nsel && k < PR_MAXTX fuel PR_MAXTX {
+    while r == IfRes.Ok && k < pr_nsel && k < PR_MAXTX fuel PR_MAXTX {
         pr_rt_sel[k] = pr_sel[k];
         r = vt_root_put(k, pr_sel[k]);
         k = k + 1;
     }
-    if r != IF_OK || trie_root(bufaddr(pr_txroot)) != IF_OK {
+    if r != IfRes.Ok || trie_root(bufaddr(pr_txroot)) != IfRes.Ok {
         return ImpErr.UnavTrie;
     }
     pr_rt_n = pr_nsel;
@@ -2789,12 +2805,12 @@ var pr_rt_n: u64;
             } else {
                 let k = pr_lkey_at(l);
                 if load64(k + 24) == PrNonce.Acct {
-                    if tp_if_account(k, bufaddr(pr_acct), mem_sl(bufaddr(pr_acct), 64, 32, 32)) == IF_OK {
+                    if tp_if_account(k, bufaddr(pr_acct), mem_sl(bufaddr(pr_acct), 64, 32, 32)) == IfRes.Ok {
                         st = if_nonce;
                     }
                 } else {
                     hd_nonce_slot(bufaddr(pr_k), k, k + 32);
-                    if hd_a_nonce != 0 && tp_if_sload(pr_anon(), bufaddr(pr_k), bufaddr(pr_v)) == IF_OK && hd_iszero(bufaddr(pr_v), 24) == 1 {
+                    if hd_a_nonce != 0 && tp_if_sload(pr_anon(), bufaddr(pr_k), bufaddr(pr_v)) == IfRes.Ok && hd_iszero(bufaddr(pr_v), 24) == 1 {
                         st = hd_be64(bufaddr(pr_v));
                     }
                 }
@@ -3234,7 +3250,7 @@ fn pr_dk_fix() -> u64 {
     store8(k + 30, x >> 8);
     store8(k + 31, x & 255);
     let real = mem_sl(d, PR_DK_SZ, PR_DK_H + 32 * (p % 256), 32);
-    if tp_if_sload(a, k, v) == IF_OK && mem_eq(v, imp_p_hash_m(), 32) == 1 {
+    if tp_if_sload(a, k, v) == IfRes.Ok && mem_eq(v, imp_p_hash_m(), 32) == 1 {
         tp_if_sstore(a, k, real);
     }
     pr_dk_sync();
@@ -3755,7 +3771,7 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
     let h = pr_fxm();
     let ok = 0;
     let wn = mem_ld64(h, PR_FX_SZ / 8, 3);      // the write set's length (a bad one: not loaded)
-    if vtx_ovl_open(at) == IF_OK && pr_x_begin_block(s) == IF_OK && wn <= PR_FX_SZ - PR_FX_HDR - PR_FX_RAW && ovl_load(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, wn), wn) == IF_OK && vtx_ovl_seal(mem_sl(h, PR_FX_SZ, 136, 32)) == IF_OK { ok = 1; }
+    if vtx_ovl_open(at) == IfRes.Ok && pr_x_begin_block(s) == IfRes.Ok && wn <= PR_FX_SZ - PR_FX_HDR - PR_FX_RAW && ovl_load(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, wn), wn) == IfRes.Ok && vtx_ovl_seal(mem_sl(h, PR_FX_SZ, 136, 32)) == IfRes.Ok { ok = 1; }
     vt_rewind();
     if ok == 0 { vt_n_spec_lost = wadd(vt_n_spec_lost, 1); return 0; }
     vt_mark_ok(s);
@@ -3892,4 +3908,3 @@ unitless pr_spec_classify.ts "milliseconds, divided by 1000 inline into imp_hf_a
 unitless pr_block_decode.gas "gas used, kept u64: this one-line forwarder is inlined where callers pass the literal 0, and tl0c binds a literal argument as an immediate only for a parameter spelled u64 (a unit here changes the ELF)";
 unitless pr_block.gas "gas used, kept u64: this one-line forwarder is inlined where callers pass the literal 0, and tl0c binds a literal argument as an immediate only for a parameter spelled u64 (a unit here changes the ELF)";
 unitless pr_fee_own.ts_ms "milliseconds, kept plain: its copy ts goes to imp_hf_at's Timestamp divided by 1000, and typing it would need a typed let, which stops tl0c inlining this function (an ELF change)";
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

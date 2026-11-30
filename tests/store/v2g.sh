@@ -108,5 +108,29 @@ if [ $caught -eq 0 ]; then
 else
     echo "v2g bucket-record canary caught at seed $caught"
 fi
+# the node's default check (NODEF 1: every 16th merge rebuilds every dirty
+# bucket, the merges between a sample of 1 in 16): the records run passes,
+# and the record canary 1000 is still caught (exit 119)
+rm -f "$T/state.v2" "$T/state.v2.wal" "$T/wal.v2"
+out=$(run timeout 600 "$T/file" 1 8 60 4 "$T/state.v2" 1 2 5 0 0 400 0 0 1 2>&1)
+case "$(echo "$out" | tail -n 1)" in
+    *" fail=0") echo "v2g bucket records, the node's default check: passed" ;;
+    *) echo "v2g FAIL bucket records with the node's default check: $(echo "$out" | tail -n 1)"; fail=1 ;;
+esac
+caught=0
+s=1
+while [ $s -le 6 ] && [ $caught -eq 0 ]; do
+    rm -f "$T/state.v2" "$T/state.v2.wal" "$T/wal.v2"
+    rc=0
+    run timeout 600 "$T/file" $s 8 60 4 "$T/state.v2" 1 2 0 1000 0 400 0 0 1 > /dev/null 2>&1 || rc=$?
+    [ $rc -eq 119 ] && caught=$s
+    s=$((s + 1))
+done
+if [ $caught -eq 0 ]; then
+    echo "v2g FAIL canary (a wrong bucket record) not caught by the node's default check"
+    fail=1
+else
+    echo "v2g bucket-record canary caught by the node's default check at seed $caught"
+fi
 [ $fail -eq 0 ] && echo "v2g: all passed"
 exit $fail

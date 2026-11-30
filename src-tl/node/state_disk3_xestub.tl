@@ -12,3 +12,13 @@ fn d3e_stx_stage(off: Off, n: Len, num: BlockNum) -> u64 {
 @total fn d3_xe_on() -> u64 {
     return 0;
 }
+
+// A restart's catch-up of an xe block entry, and the pending blocks after
+// it: none without xe.
+fn d3e_xcatch(p: R3Prod, off: Off, n: Len) -> u64 {
+    return 0;
+}
+
+fn d3e_xpath(p: R3Prod) -> u64 {
+    return 0;
+}

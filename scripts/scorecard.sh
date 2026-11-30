@@ -401,11 +401,11 @@ done > "$T/ren.raw"
 cut -f2 "$T/ren.raw" | resolve > "$T/ren.src"
 paste "$T/ren.raw" "$T/ren.src" | awk -F '\t' '!s[$1 "\t" $4]++ { print $1 "\t" $4 "\t" $3 }' | sort > "$T/dup_renames"
 # (c) one body under several names: the normalized body (above), the same
-# in more than one function. Constant stubs ({ return 0; }) and pure
+# in more than one function. Constant stubs ({ return 0; }, { return E.V; }) and pure
 # forwarders ({ return f($1, $2); }) are not compared (forwarders count
 # on their own).
 awk -F '\t' '{ b = $6
-  if (b ~ /^ \{ return [^ ]+ ; \}$/ || b ~ /^ \{ return [A-Za-z_][A-Za-z0-9_]* \( (\$[0-9]+( , \$[0-9]+)*)? \) ; \}$/) next
+  if (b ~ /^ \{ return [^ ]+ ; \}$/ || b ~ /^ \{ return [A-Za-z_][A-Za-z0-9_]* \. [A-Za-z_][A-Za-z0-9_]* ; \}$/ || b ~ /^ \{ return [A-Za-z_][A-Za-z0-9_]* \( (\$[0-9]+( , \$[0-9]+)*)? \) ; \}$/) next
   k = $5 "#" b; c[k]++; w[k] = w[k] " " $1 ":" $2 }
   END { for (k in c) if (c[k] > 1) print c[k] w[k] }' "$T/fns" | sort -k1,1nr -k2 > "$T/dup_bodies"
 { echo "dup_names $(wc -l < "$T/dup_names")"

@@ -129,6 +129,7 @@ fn vr_listen(port: u64) -> u64 {
 // 2026-11-23). The store is open by now (st_fetch).
 var vr_fr_pend: u64;
 fn vr_fr_go() -> u64 {
+    pl_init();                       // the RPC pool's buffers before the first admission (static allocation)
     vr_fr_k = ly_use(LY_FRONT, imp_env(bufaddr(vr_k_rpcw), 8, ly_count(LY_FRONT)));
     if vr_fr_pend == 1 && spv_env() != 1 {
         vr_fr_n = rfr_start(vr_fr_k);
@@ -244,8 +245,7 @@ var vr_fr_s: u64;                  // vr_fr_e is rfr_ent(vr_fr_s, vr_fr_d)
 var vr_fr_d: u64;
 fn vr_fr_one(s: u64, d: u64) -> u64 {
     let e = rfr_ent(s, d);
-    pl_init();
-    let n = load64(e);
+    let n = load64(e);           // (the pool is up: vr_fr_go and the mempool process start it, node/spv.tl)
     mem_copy(pl_buf, e + RFR_EBYTES, n);
     rpc_eneg = 0;
     rpc_ecode = 0;
@@ -277,7 +277,7 @@ fn vr_fr_one(s: u64, d: u64) -> u64 {
     return 0;
 }
 
-fn vr_fr_drain(end: u64) -> u64 {
+@run fn vr_fr_drain(end: u64) -> u64 {
     if vr_fr_n == 0 {
         return 0;
     }
@@ -599,7 +599,7 @@ fn pl_rec_batch() -> u64 {
         if (load64(e + 8) & 1) == 1 && mem_eq(e + 16, h32, 32) == 1 {
             mem_copy(out20, e + 48, 20);
             vr_n_fr_rec = wadd(vr_n_fr_rec, 1);
-            return IF_OK;
+            return IfRes.Ok;
         }
         return 99;
     }
@@ -650,7 +650,7 @@ fn pl_rec_batch() -> u64 {
 
 // A peer's transaction from the intake queue with the sender its pool
 // recovered (node/val_glue.tl, channel 6 batches of version 2): pl_admit
-// takes it (IF_OK) instead of recovering, else 99. It is the pool's alone:
+// takes it (IfRes.Ok) instead of recovering, else 99. It is the pool's alone:
 // it never reaches the builder's sender cache, and the recovery job posted
 // for the transaction (vr_claim_jp, linked to its mempool entry) gives the
 // builder the sender it recovers itself, before the block takes it.
@@ -667,18 +667,18 @@ var vr_n_claim: u64;
         vr_rec_jp = vr_claim_jp;
     }
     vr_n_claim = wadd(vr_n_claim, 1);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The builder's sender cache (node/mempool.tl sc_*) for pl_admit: the
-// sender it holds for hash h32 into out20 (IF_OK), else 99; and a sender
+// sender it holds for hash h32 into out20 (IfRes.Ok), else 99; and a sender
 // pl_admit found for decoded tx t (with the keychain fields recover_sender
 // left, for a 0x76 one), kept for the mempool entry's classification.
 @span(h32, 32, out20, 20) fn pl_sc_take(h32: u64, out20: u64) -> u64 {
     if sc_take20(h32, out20) == 0 {
         return 99;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 fn pl_sc_note(t: u64, h32: u64, from20: u64) -> u64 {
@@ -928,7 +928,7 @@ var spv_rn: u64;
 // (type 1: flags u64 (1 gossip and announce it, 2 the sender cache entry
 // follows, 4 the pool's sender, 8 announce it only), hash 32, sender 20 (+4), sender cache
 // entry 80, its length u64, then its bytes).
-@span(p, n, h32, 32) fn spv_sink(p: u64, n: u64, h32: u64) -> u64 {
+@span(p, n, h32, 32) @run fn spv_sink(p: u64, n: u64, h32: u64) -> u64 {
     let rh = bufaddr(spv_rh);
     let f = 0;
     if pl_sink_new == 1 && pl_sink_peer == 0 {
@@ -1027,7 +1027,7 @@ var spv_rn: u64;
 
 // State op 6 in the mempool process: the block given to the RPC with its
 // receipts, as vt_committed gives it.
-@span(q, SPV_OB) fn spv_take_block(q: u64) -> u64 {
+@span(q, SPV_OB) @run fn spv_take_block(q: u64) -> u64 {
     let n = load64(q);
     let kn = load64(q + 16);
     let used = load64(q + 24);

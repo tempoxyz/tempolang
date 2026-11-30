@@ -959,6 +959,17 @@ if [ -f tests/node/val_full/run.sh ] && grp val_full && want val_full; then
   took val_full
 fi
 
+# The split full validator's RPC with r3's roots (tests/node/spv_rpc/run.sh:
+# tests/node/pipe_devnet, TL_FULL_R3=1): a proof and calls at an older block
+# answered (unavailable in the mempool process, which cannot take r3's
+# roots, instead of halting it), eth_blockNumber within a second after
+# them, and the node stopping when its mempool process dies.
+if [ -f tests/node/spv_rpc/run.sh ] && grp val_full && want spv_rpc && command -v python3 > /dev/null; then
+  if bash tests/node/spv_rpc/run.sh > "$T/spv_rpc.log" 2>&1; then ok "spv_rpc ($(grep -c '^spv_rpc: ok ' "$T/spv_rpc.log") checks)"; else bad spv_rpc "$(grep FAIL "$T/spv_rpc.log" | head -n 3 | tr '
+' ' ')"; fi
+  took spv_rpc
+fi
+
 # In-block parallel execution (tests/node/par/run.sh): TL_PAR=2 and 3 import
 # the mixed devnet run with the same blk lines as the sequential import, the
 # unchecked canary breaks the chain, and tests/node/run.sh passes under TL_PAR.
