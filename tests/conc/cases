@@ -192,13 +192,14 @@ xn_full_die_l xtopo 2 f 2 1 1 0 0 0 0 0 2
 !deadlock xn_died_nokill xtopo_nokill 1 t 2 0 0 0 0 0 0 0 2
 #
 # xe_stage (src-tl/xe/xe_stage.tl, src-tl/tests/mc_xstage.tl): E NP0 DROP PB RUNS TOUT
-# found, not planted (the cases flip once xe_stage's waits are fixed):
-# xsg_wait_free sleeps on L's own posted word, which no stage wakes, so
-# only its 1 ms timeout ends the wait (TOUT 1 passes, TOUT 0 deadlocks);
+# found, not planted (the case flips once xe_stage's slot reuse is fixed):
 # xsg_wait_free frees epoch 1's slot after a drop of epoch 2 back to 1
 # (C_DROP >= old)
 xsg_backstop xstage 4 3 1 0 1 0 1
-!deadlock xsg_wait_free_lost xstage 1 3 1 0 0
+# fixed: xsg_wait_free sleeps on the laggard's done word (xsg_lagw), which
+# its xsg_done wakes (it slept on L's own posted word, which no stage
+# wakes, so only its 1 ms timeout ended the wait); TOUT 0
+xsg_wait_free xstage 1 3 1 0 0
 # fixed: xsg_wait_done sleeps on the first laggard's done word only while
 # the value it read there is below the epoch (xsg_lagw); it slept on
 # whatever process 0's word held after its check, so a done store between

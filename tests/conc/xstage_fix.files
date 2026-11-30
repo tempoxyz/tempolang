@@ -1,6 +1,5 @@
-# xe_stage with the fix proposed for its waits (xsg_wait_free sleeps on the
-# laggard's done word, xsg_lagw, and frees a slot only for a dropped epoch;
-# xsg_wait_done's own fix is in xe_stage.tl):
+# xe_stage with the fix proposed for its slot reuse (xsg_wait_free frees a
+# slot only for a dropped epoch; the waits' own fixes are in xe_stage.tl):
 # src-tl/tests/mc_xstage.tl
 rt.tl
 store/lines.tl
@@ -11,4 +10,3 @@ tests/mc.tl
 tests/mc_xstage.tl
 edit xe/xe_stage.tl s/const XSG_NB = 8; /const XSG_NB = 2; /
 edit xe/xe_stage.tl s/if xsg_all_done\(old\) == 1 \|\| xsg_crd\(XSG_C_DROP\) >= old \{/if xsg_all_done(old) == 1 || (xsg_crd(XSG_C_DROP) >= old && xsg_crd(XSG_C_DROPTO) < old) {/
-edit xe/xe_stage.tl s/xo_wait\(mem_sl\(xsg_m\(\), XSG_REGB, XSG_C_POST, 8\), xsg_crd\(XSG_C_POST\), 1000000\);/let w = xsg_lagw(XSG_NS, old); let d = load64(w); if d < old { xo_wait(w, d, 1000000); }/

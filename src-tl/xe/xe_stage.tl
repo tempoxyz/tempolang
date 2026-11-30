@@ -260,7 +260,11 @@ fn xsg_wait_free(e: u64) -> u64 {
             return it;
         }
         if it > xsg_spin {
-            xo_wait(mem_sl(xsg_m(), XSG_REGB, XSG_C_POST, 8), xsg_crd(XSG_C_POST), 1000000);
+            let w = xsg_lagw(XSG_NS, old);
+            let d = load64(w);
+            if d < old {
+                xo_wait(w, d, 1000000);
+            }
             if it % 256 == 0 {
                 xsg_alive();
             }
