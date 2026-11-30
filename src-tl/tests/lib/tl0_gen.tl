@@ -38,7 +38,7 @@
 // i64, u32 and i32 edges (or one off them).
 
 const TG_NCAP = 65536;
-const TG_PCAP = 2097152;
+const TG_PCAP = 4194304;
 const TG_OCAP = 65536;
 const TG_MAXF = 8;
 const TG_MAXL = 20;
