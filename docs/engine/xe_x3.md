@@ -196,6 +196,22 @@ pointer read from the node; nothing else is read. Correctness first; the
 counter says how often. A drop costs microseconds to tens of ms, no longer
 a ring fill.
 
+The cache follows every block it can, so that parent is almost always the
+last block: a proposal with no hot segment (every position general, or an
+empty block) on the block the cache reflects keeps it (xe_x3.tl x3_keep0:
+live with a segment of 0, so the import's xe_hot_put marks the journal,
+x3_after follows the block's ring slots and refreshes every account its
+journal shows written, x3_sealed tags it), and so does a peer's block
+imported on it without TL_XE_VERIFY, and under TL_XE=4 (xe_x3v.tl
+x3v_keep, the same through the import's plain verify branch; xe_vfy_end
+tags it, and a catch-up that stops part way leaves the cache invalid).
+x3_keep= on the XP and RESULT lines counts those blocks. Measured on the
+Hand (tests/xe/multi.sh, four xe validators rotating leaders, about 100
+blocks): proposals' drops 12 / 13 / 14 / 17 per validator on main, 0 with
+the cache following the others' blocks (kept 70-83 each), every chain
+identical and REF's import all ok; with TL_XE=4 the ring stays exact on
+every validator (x4_cov 114-288, no drop).
+
 ## The ring and the seen table
 
 NonceManager keeps ring (3,000,000 slots of replay hashes; ring_ptr the
