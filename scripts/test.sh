@@ -785,6 +785,18 @@ if [ -f scripts/tv0.sh ] && grp tv && want tv0; then
   fi
   took tv0
 fi
+# HOOK: translation validation of tl0c's x86 (scripts/tvx.sh, src-tl/tvx:
+# every function of the full, disk3 and xe validators against its source
+# tokens, tests/tvx's expected results, jcc mutants of the disk3
+# validator's code and planted tl0c miscompiles each refuted).
+if [ -f scripts/tvx.sh ] && [ -f src-tl/tvx/tvx.files ] && grp tv && want tvx; then
+  if TL0C="$TL0C" JOBS="$BUILD_JOBS" sh scripts/tvx.sh > "$T/tvx" 2>&1; then
+    ok "tvx ($(grep '^tvx: [0-9]*/[0-9]* functions of the validators' "$T/tvx" | sed 's/^tvx: //; s/ functions of the validators validated/ validated/'); $(grep '^tvx mutants refuted' "$T/tvx" | sed 's/ (.*//'); $(tail -n 1 "$T/tvx"))"
+  else
+    bad tvx "$(grep '^FAIL' "$T/tvx" | head -n 3 | tr '\n' ' ') $(tail -n 2 "$T/tvx" | tr '\n' ' ')"
+  fi
+  took tvx
+fi
 
 # HOOK: the tl-ledger language tests (scripts/lang2-test.sh: tests/lang2
 # against tests/golden-tl/lang2; FEES=1 adds the long fees programs).
