@@ -416,6 +416,12 @@ fn tp_op_millis() -> u64 {
         return 0;
     }
     let ci = sx_slot(tp_cred);
+    // The balance read loads the credits account and warms it (EIP-2929),
+    // as the reference's backends do: the opcode hook's load_account
+    // (crates/evm/src/instructions.rs:59, evm2 account.warm()) and the
+    // precompile provider's sload_journal (storage/evm.rs:144). A later CALL
+    // to 0x1060 in the transaction then pays the warm 100, not 2600.
+    sx_warm_acct(ci);
     let key = tp_tw(2);
     w_copy(key, acct_addr(owner));   // StorageCredits::slot(owner) = left-padded address
     let e1 = sx_sfind(0, ci, key, 1);
