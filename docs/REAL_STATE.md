@@ -2463,6 +2463,7 @@ The load A/B again, now that intake is no longer the cap (admission prefetch off
   same image without changing the governor. Compare rows across boxes or
   governors with that in mind; each row's Rust column, on the same box, is
   the matched reference.
+- Loopback conntrack (engine decision, 2026-11-29): conntrack/nftables on loopback costs ~1.9 us/tx in the front workers alone, so every bench arm (disk3, xe, xe over disk3, in-memory, Rust) runs with raw-table NOTRACK on lo (`iptables -t raw -A PREROUTING -i lo -j NOTRACK`, `-A OUTPUT -o lo -j NOTRACK`), set before the first run and recorded with the box's clock files. The bench boxes have done this since bench box 28 (public-mix at a3b1e341, 2026-11-28), and scripts/engine/xe_box.sh's setup always has. Earlier bench-box rows (M2d and before) and rows from stage100.sh or bench-box loads run elsewhere had conntrack on.
 - Per-transaction CPU budget (from 2026-11-27): every bench-box
   scoreboard runs `python3 -I scripts/bench-box/budget.py <results.jsonl>`,
   which derives node CPU per included transaction per load run (load.cpu_ms
