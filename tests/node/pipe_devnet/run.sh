@@ -652,6 +652,17 @@ if has 4; then
       # restart restored from JOURNAL.cand has its P line in the first log
       if drained $n "$((TOTAL - k_inc))" "$VRPC" "$((k_h + 1))" "$W/kill.out1"; then ok "restart: every transfer included by height $(fin_h "$W/$n.out")"; else bad "restart: not drained"; fi
       pipe_after "$W/kill.out1" "$W/$n.out"
+      # TL_XE=3 and 4: the restarted process's first proposal with
+      # transactions ran the hot segment (x3_hot > 0, or x3_why counting why
+      # each candidate did not), not the general path alone because TL_XE
+      # was read only at its first import (x3_hot's "x3_why=-": none looked at)
+      if echo " $VAL_ENV " | grep -q ' TL_XE=[34] '; then
+        x1=$(awk '$1 == "XP" { n = -1; h = 0; w = ""; for (i = 4; i <= NF; i++) { if ($i ~ /^n=/) n = substr($i, 3) + 0; if ($i ~ /^x3_hot=/) h = substr($i, 8) + 0; if ($i ~ /^x3_why=/) w = substr($i, 8) } if (n > 0) { print $3, n, h, w; exit } }' "$W/$n.out")
+        read -r xb xn xh xw <<< "$x1"
+        if [ -z "$x1" ]; then echo "  (restart: no proposal with transactions: its first proposal's hot segment not checked)"
+        elif [ "$xh" -gt 0 ] || [ "$xw" != - ]; then ok "restart: the first proposal with transactions (block $xb, n=$xn) ran the hot segment: x3_hot=$xh x3_why=$xw"
+        else bad "restart: the first proposal with transactions (block $xb, n=$xn) skipped the hot segment: x3_hot=$xh x3_why=$xw"; fi
+      fi
       stop $n
       # its RPC holds the blocks since the restart only: the chain is REF's
       # replay of its block store, and the heights above the restart are
