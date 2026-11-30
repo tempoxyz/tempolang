@@ -1703,7 +1703,7 @@ fn st_begin_any(number: u64) -> u64 {
     return IF_OK;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
+@refines(rs_set_account, rk_check_all) @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -1759,7 +1759,7 @@ fn st_begin_any(number: u64) -> u64 {
     return IF_OK;
 }
 
-@span(addr20, 20, slot32, 32, val32, 32) fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
+@refines(rs_sstore, rk_check_all) @span(addr20, 20, slot32, 32, val32, 32) fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -1890,7 +1890,7 @@ fn st_begin_any(number: u64) -> u64 {
     return 1;
 }
 
-@span(addr20, 20, code, code_len) fn bk_state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+@refines(rs_set_code, rk_check_all) @span(addr20, 20, code, code_len) fn bk_state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -1955,7 +1955,7 @@ fn st_begin_any(number: u64) -> u64 {
     return IF_OK;
 }
 
-@span(addr20, 20, h32, 32) fn bk_state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
+@refines(rs_set_cc, rk_check_all) @span(addr20, 20, h32, 32) fn bk_state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -1986,7 +1986,7 @@ fn st_begin_any(number: u64) -> u64 {
 
 // SELFDESTRUCT: remove addr20's account and all of its storage (see the
 // header). A missing account is left alone.
-@span(addr20, 20) fn bk_state_destroy(addr20: u64) -> u64 {
+@refines(rs_destroy, rk_check_all) @span(addr20, 20) fn bk_state_destroy(addr20: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -2034,12 +2034,12 @@ fn st_begin_any(number: u64) -> u64 {
     return bk_state_destroy(addr20);
 }
 
-@total fn state_checkpoint() -> u64 {
+@refines(rs_checkpoint, rk_check_all) @total fn state_checkpoint() -> u64 {
     st_jep = wadd(st_jep, 1);
     return st_jn;
 }
 
-fn state_revert(cp: u64) -> u64 {
+@refines(rs_revert, rk_check_all) fn state_revert(cp: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -2074,7 +2074,7 @@ fn state_root_pre() -> u64 {
     return 0;
 }
 
-@span(out32, 32) fn state_root(out32: u64) -> u64 {
+@refines(rs_root, rk_check_all) @span(out32, 32) fn state_root(out32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -2128,7 +2128,7 @@ fn st_commit_one() -> u64 {
     return IF_OK;
 }
 
-fn bk_state_abort() -> u64 {
+@refines(rs_abort, rk_check_all) fn bk_state_abort() -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }

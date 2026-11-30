@@ -1196,7 +1196,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
 
 // --- the iface: writes --------------------------------------------------------------
 
-@unrefined("no refinement checker drives it yet") @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 {
+@refines(rs_set_account, rk_check_all) @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_set_account(addr20, nonce, bal32, codehash32);
@@ -1211,7 +1211,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     return d3s_aput(e, 1, nonce, bal32, codehash32, mpt_sl(b, 112, 80, 32));
 }
 
-@unrefined("no refinement checker drives it yet") @span(addr20, 20, slot32, 32, val32, 32) fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
+@refines(rs_sstore, rk_check_all) @span(addr20, 20, slot32, 32, val32, 32) fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_sstore(addr20, slot32, val32);
@@ -1255,7 +1255,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     return mem_eq(d3_cbytes(v3t_r(d3_ce(c), D3_CE, 32), code_len), code, code_len);
 }
 
-@unrefined("no refinement checker drives it yet") @span(addr20, 20, code, code_len) fn bk_state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+@refines(rs_set_code, rk_check_all) @span(addr20, 20, code, code_len) fn bk_state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_set_code(addr20, code, code_len);
@@ -1283,7 +1283,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     return d3s_aput(e, 1, v3t_r(b, 112, 8), mpt_sl(b, 112, 16, 32), ch, mpt_sl(b, 112, 80, 32));
 }
 
-@unrefined("no refinement checker drives it yet") @span(addr20, 20, h32, 32) fn bk_state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
+@refines(rs_set_cc, rk_check_all) @span(addr20, 20, h32, 32) fn bk_state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_set_config_commitment(addr20, h32);
@@ -1299,7 +1299,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     return d3s_aput(e, 1, v3t_r(b, 112, 8), mpt_sl(b, 112, 16, 32), mpt_sl(b, 112, 48, 32), h32);
 }
 
-@unrefined("no refinement checker drives it yet") @span(addr20, 20) fn bk_state_destroy(addr20: u64) -> u64 {
+@refines(rs_destroy, rk_check_all) @span(addr20, 20) fn bk_state_destroy(addr20: u64) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_destroy(addr20);
@@ -1315,14 +1315,14 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     return d3s_akill(e, bufaddr(d3_kempty));
 }
 
-@unrefined("no refinement checker drives it yet") fn state_checkpoint() -> u64 {
+@refines(rs_checkpoint, rk_check_all) fn state_checkpoint() -> u64 {
     if d3_rd() == 1 {
         return d3r_checkpoint();
     }
     return v3t_checkpoint();
 }
 
-@unrefined("no refinement checker drives it yet") fn state_revert(cp: u64) -> u64 {
+@refines(rs_revert, rk_check_all) fn state_revert(cp: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_revert(cp);
     }
@@ -1554,7 +1554,7 @@ fn d3_pre_ok(x: u64) -> u64 {
     return 1;
 }
 
-@unrefined("no refinement checker drives it yet") @span(out32, 32) fn state_root(out32: u64) -> u64 {
+@refines(rs_root, rk_check_all) @span(out32, 32) fn state_root(out32: u64) -> u64 {
     if d3_rd() == 1 {
         // the split mempool process roots nothing
         v3t_z32(out32, 32, 0);
@@ -1587,7 +1587,7 @@ fn d3_pre_ok(x: u64) -> u64 {
     return v3t_eq32(r, 32, 0, want32, 32, 0);
 }
 
-@unrefined("no refinement checker drives it yet") fn bk_state_begin_block(number: u64, parent_root32_in: u64) -> u64 {
+@refines(rs_begin, rk_check_all) fn bk_state_begin_block(number: u64, parent_root32_in: u64) -> u64 {
     // no write-back hint crosses a block boundary (d3_slot_hinted)
     if_shint = 0;
     let r = d3_begin(number, parent_root32_in);
@@ -1660,7 +1660,7 @@ fn d3_root_at_tip() -> u64 {
     return 0;
 }
 
-@unrefined("no refinement checker drives it yet") fn bk_state_abort() -> u64 {
+@refines(rs_abort, rk_check_all) fn bk_state_abort() -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_abort();
@@ -1896,7 +1896,7 @@ fn d3_evict_idle() -> u64 {
     return 0;
 }
 
-@unrefined("no refinement checker drives it yet") fn bk_state_commit() -> u64 {
+@refines(rs_commit, rk_check_all) fn bk_state_commit() -> u64 {
     d3_init();
     d3_owner();
     if d3_inblk == 0 {
@@ -1935,7 +1935,7 @@ fn d3_slot_of(d32: u64) -> u64 {
     return x;
 }
 
-@unrefined("no refinement checker drives it yet") fn ovl_open(d32: u64) -> u64 {
+@refines(rs_ovl_open, rk_check_all) fn ovl_open(d32: u64) -> u64 {
     d3_init();
     d3_owner();
     d3_gen_seal();
@@ -1953,7 +1953,7 @@ fn d3_slot_of(d32: u64) -> u64 {
     return IF_OK;
 }
 
-@unrefined("no refinement checker drives it yet") @span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
+@refines(rs_ovl_seal, rk_check_all) @span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
     d3_init();
     if d3c_kid == 1 || d3w_v[7] == 1 {
         // the forked build child or a verifier worker: its block keeps the
@@ -1972,7 +1972,7 @@ fn d3_slot_of(d32: u64) -> u64 {
     return IF_OK;
 }
 
-@unrefined("no refinement checker drives it yet") fn ovl_drop(d32: u64) -> u64 {
+@refines(rs_ovl_drop, rk_check_all) fn ovl_drop(d32: u64) -> u64 {
     d3_init();
     if d32 == 0 {
         if d3_inblk == 1 {
@@ -2002,7 +2002,7 @@ fn d3_slot_of(d32: u64) -> u64 {
     return IF_OK;
 }
 
-@unrefined("no refinement checker drives it yet") fn ovl_commit(d32: u64) -> u64 {
+@refines(rs_ovl_commit, rk_check_all) fn ovl_commit(d32: u64) -> u64 {
     d3_init();
     d3_owner();
     let x = d3_find(d3_raw(d32, 32));
@@ -2017,7 +2017,7 @@ fn d3_slot_of(d32: u64) -> u64 {
     return IF_OK;
 }
 
-@unrefined("no refinement checker drives it yet") fn ovl_home() -> u64 {
+@refines(rs_ovl_home, rk_check_all) fn ovl_home() -> u64 {
     d3_init();
     d3_gen_seal();
     if d3_inblk == 1 {

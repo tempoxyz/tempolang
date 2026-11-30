@@ -531,7 +531,7 @@ var rk_m_rel: [u8; 16] = "release";
 // abs(engine) against map c: every account's existence and fields, every
 // slot, the store's root. The mismatches (quiet 1), else the first one
 // rejects.
-@trusted("refinement checker: indexes below the scope") fn rk_abs(c: u64, ph: u64, quiet: u64) -> u64 {
+@trusted("refinement checker: indexes below the scope") fn xck_abs(c: u64, ph: u64, quiet: u64) -> u64 {
     rk_dec(c);
     let bad = 0;
     let a = 0;
@@ -794,7 +794,7 @@ var rk_m_rel: [u8; 16] = "release";
 
 // r3 takes range g (xr3_block, r3_close, r3_root): its root must be rr_'s
 // of map c.
-@trusted("refinement checker: range g") fn rk_r3(g: u64, c: u64, ph: u64) -> u64 {
+@trusted("refinement checker: range g") fn xck_r3(g: u64, c: u64, ph: u64) -> u64 {
     let p = r3_prod(25);
     let n = rk_gc[g];
     if rk_can == 5 && ph == PH_APPLY && n > 0 {
@@ -878,7 +878,7 @@ var rk_m_rel: [u8; 16] = "release";
 // apply there (U: no pending range, or the newest one wiped storage
 // without a DEL; Re: no undone range). U of a range with a DEL is a refusal
 // step: the state stays.
-@trusted("refinement checker: stacks below RK_PM") fn rk_valid(o: u64) -> u64 {
+@trusted("refinement checker: stacks below RK_PM") fn xck_ref(o: u64) -> u64 {
     if o < rk_nsig {
         rk_opdec(o);
         return rk_refapply(rk_code);
@@ -905,7 +905,7 @@ var rk_m_rel: [u8; 16] = "release";
 @trusted("refinement checker: stacks below RK_PM") fn rk_apply(o: u64, post: u64) -> u64 {
     rk_opdec(o);
     let g = rk_emit(post);
-    rk_r3(g, post, PH_APPLY);
+    xck_r3(g, post, PH_APPLY);
     let n = rk_gc[g];
     if rk_can == 1 && n > 0 {
         n = n - 1;
@@ -914,7 +914,7 @@ var rk_m_rel: [u8; 16] = "release";
     if xc_block(ow, rk_goff[g], n) != IF_OK {
         rk_fail(PH_APPLY, bufaddr(rk_m_xcb), g);
     }
-    rk_abs(post, PH_APPLY, 0);
+    xck_abs(post, PH_APPLY, 0);
     rk_pend[rk_np] = g;
     rk_np = rk_np + 1;
     rk_nr = 0;
@@ -935,7 +935,7 @@ var rk_m_rel: [u8; 16] = "release";
         if r == IF_OK {
             rk_fail(PH_REFUSE, bufaddr(rk_m_ref), g);
         }
-        if rk_abs(rk_code, PH_REFUSE, 1) != 0 {
+        if xck_abs(rk_code, PH_REFUSE, 1) != 0 {
             rk_nrefdirty = rk_nrefdirty + 1;
             if rk_can == 7 {
                 rk_fail(PH_REFUSE, bufaddr(rk_m_part), g);
@@ -944,7 +944,7 @@ var rk_m_rel: [u8; 16] = "release";
         if state_revert(cp) != IF_OK {
             rk_fail(PH_REFUSE, bufaddr(rk_m_jr), cp);
         }
-        rk_abs(rk_code, PH_REFUSE, 0);
+        xck_abs(rk_code, PH_REFUSE, 0);
         rk_nref = rk_nref + 1;
         return 0;
     }
@@ -958,9 +958,9 @@ var rk_m_rel: [u8; 16] = "release";
         rk_fail(PH_UNDO, bufaddr(rk_m_xcu), g);
     }
     let pre = rk_gpre[g];
-    rk_abs(pre, PH_UNDO, 0);
+    xck_abs(pre, PH_UNDO, 0);
     let d = rk_diff(rk_code, pre);
-    rk_r3(d, pre, PH_UNDO);
+    xck_r3(d, pre, PH_UNDO);
     rk_np = rk_np - 1;
     rk_redo[rk_nr] = g;
     rk_nr = rk_nr + 1;
@@ -973,12 +973,12 @@ var rk_m_rel: [u8; 16] = "release";
     let g = rk_redo[rk_nr - 1];
     rk_remat(g);
     let post = rk_gpost[g];
-    rk_r3(g, post, PH_REDO);
+    xck_r3(g, post, PH_REDO);
     let ow = xs_own(28);
     if xc_block(ow, rk_goff[g], rk_gc[g]) != IF_OK {
         rk_fail(PH_REDO, bufaddr(rk_m_xcb), g);
     }
-    rk_abs(post, PH_REDO, 0);
+    xck_abs(post, PH_REDO, 0);
     rk_nr = rk_nr - 1;
     rk_pend[rk_np] = g;
     rk_np = rk_np + 1;
@@ -1048,13 +1048,13 @@ var rk_m_rel: [u8; 16] = "release";
     // r3 last: its reverse block then ends where the next range starts
     if rk_code != rk_fc[d] {
         let g = rk_diff(rk_code, rk_fc[d]);
-        rk_r3(g, rk_fc[d], PH_BACK);
+        xck_r3(g, rk_fc[d], PH_BACK);
         rk_pn = rk_fpn[d];
         rk_gn = rk_fgn[d];
     }
     rk_code = rk_fc[d];
     rk_tail();
-    rk_abs(rk_code, PH_BACK, 0);
+    xck_abs(rk_code, PH_BACK, 0);
     rk_nback = rk_nback + 1;
     return 0;
 }
@@ -1078,7 +1078,7 @@ var rk_m_rel: [u8; 16] = "release";
             continue;
         }
         let o = rk_fop[d];
-        let post = rk_valid(o);
+        let post = xck_ref(o);
         if post == RK_BAD {
             rk_fop[d] = o + 1;
             continue;
@@ -1165,7 +1165,7 @@ var rk_m_rel: [u8; 16] = "release";
 
 // One step in its own store block; 1 when o does not apply here.
 @trusted("refinement checker driver") fn rk_do(o: u64) -> u64 {
-    let post = rk_valid(o);
+    let post = xck_ref(o);
     if post == RK_BAD {
         return 1;
     }
@@ -1357,12 +1357,12 @@ var rk_gap: [u64; 12];
     let gc = rk_enc();
     st_begin_any(0);
     let g = rk_diff(0, gc);
-    rk_r3(g, gc, PH_GEN);
+    xck_r3(g, gc, PH_GEN);
     let ow = xs_own(31);
     if xc_block(ow, rk_goff[g], rk_gc[g]) != IF_OK {
         rk_fail(PH_GEN, bufaddr(rk_m_xcb), g);
     }
-    rk_abs(gc, PH_GEN, 0);
+    xck_abs(gc, PH_GEN, 0);
     st_commit_one();
     rk_code = gc;
     rk_pn = 0;

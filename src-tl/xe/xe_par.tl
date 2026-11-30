@@ -1822,7 +1822,7 @@ fn xy_wfaults(p: u64) -> u64 {
 // them). 0 when it ran (state, result cells, the write set when ws != 0,
 // the digest words at dg), else 1 + the first flagged position, with the
 // state untouched (the caller runs xe_ser_block or defers it).
-@span(slab, ns * XR_SZ, refs, n * 4, res, n * XE_RES, dg, 32) fn xe_par_block(slab: u64, ns: u64, refs: u64, n: u64, res: u64, ws: u64, dg: u64) -> u64 {
+@refines(rx_ref_block, rx_abs) @span(slab, ns * XR_SZ, refs, n * 4, res, n * XE_RES, dg, 32) fn xe_par_block(slab: u64, ns: u64, refs: u64, n: u64, res: u64, ws: u64, dg: u64) -> u64 {
     return xy_par(slab, ns, refs, n, res, ws, dg, xy_np);
 }
 

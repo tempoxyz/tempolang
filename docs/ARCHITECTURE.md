@@ -9336,8 +9336,20 @@ scripts/meter.sh --check fails on a step function with neither, on an
 differs from the source.
 
 Refinement scope: src-tl/node/state_disk3 src-tl/node/pipe_st src-tl/store/r3.tl src-tl/xe/
-Refinement steps: bk_state_begin_block bk_state_commit bk_state_abort bk_state_set_account bk_state_sstore bk_state_destroy bk_state_set_code bk_state_set_config_commitment state_checkpoint state_revert state_root ovl_open ovl_seal ovl_drop ovl_commit ovl_home pp_st_defer pp_st_ready pp_st_attach pp_st_drop pp_st_rename r3_acct r3_delacct r3_slot r3_wsr r3_close r3_root xc_put xc_block xc_undo xr3_block xr3_part d3_block_ws xin_pub_facts xin_take_facts xe_fe_stage xin_fw_flush xin_drain1 xe_adm_one xin_ahead xin_lhead
-Refinement ratchet: refines >= 8 engine step functions (scripts/meter.sh --check; it only goes up).
+Refinement steps: bk_state_begin_block bk_state_commit bk_state_abort bk_state_set_account bk_state_sstore bk_state_destroy bk_state_set_code bk_state_set_config_commitment state_checkpoint state_revert state_root ovl_open ovl_seal ovl_drop ovl_commit ovl_home pp_st_defer pp_st_ready pp_st_attach pp_st_drop pp_st_rename r3_acct r3_delacct r3_slot r3_wsr r3_close r3_root xc_put xc_block xc_undo xr3_block xr3_part d3_block_ws xin_pub_facts xin_take_facts xe_fe_stage xin_fw_flush xin_drain1 xe_adm_one xin_ahead xin_lhead xe_batch xe_tx xe_close xe_par_block
+Refinement ratchet: refines >= 39 engine step functions (scripts/meter.sh --check; it only goes up).
+
+The checkers, their bounds and what they found (wall times on a shared
+4-core Hand; every bound is exhaustive within the stated universe, random
+lines are tested only):
+
+| checker | engine steps | ABS (the engine's whole state read back) | bound (.run; .heavy) | .run time | corpus (bugrev) |
+|---|---|---|---|---|---|
+| refck_state (full, disk3) | the state backend: begin, commit, abort, checkpoint, revert, root, overlays, every write as a sub-step | rk_check_all: every universe account field, exists, has_storage, commitment, code and slot through the node's read calls at the head and at every sealed overlay, plus state_root (which forces staged writes, kept layers, r3) | every sequence of at most D steps (seal, abort, commit, drop, kcommit on any live parent, up to 6 overlays), blocks of up to L ops over NA x NS x NV with set_account, set_code, commitment, destroy, checkpoint/revert: D=2 L=1 2x2x3, D=3 L=1, D=2 L=2, D=1 L=3; disk3 at r3 inline, 1 and 4 workers, TL_D3_R3=0, TL_V3_RT_MIB=1 (heavy D=3, D=4 sstore) | full 10 s, disk3 54 s | refck_d3_has_storage_top |
+| refck_r3 | r3_slot, r3_acct, r3_delacct, r3_close, r3_root | r3k_abs: inline, every universe key read back through r3's own walk (the provider's base where the engine holds none), the root and every storage-root record; forked workers, the root and the records | every sequence of D blocks of 0..K writes over 6 accounts and 5 slot keys sharing up to 63 nibbles, values 0, inline, 32-byte and 0x80: U0 K2 D2 (17,689 sequences), U1 K1 D2 inline and at R=1, U2 K1 D2 at R=4 lagged, U0 K3 D1, U2 K2 D1 at R=4; wrap family every gap 1..600 closes (heavy: U2 K2 D2 117,649, U1 K1 D3 50,653, 96 wrap runs) | 71 s | r3_hot_close_wrap (1812e072) |
+| refck_xecold | xc_put, xc_block, xc_undo; xr3_block, xr3_part and r3_wsr | xck_abs: the cold tier's fill of every account kid's ABAL/ANONCE/ACH/ACC and every slot kid, exists, state_root; xck_r3: r3's root of the same ranges | every sequence of at most D block steps (a range of an account group, removal, DEL, ACC, slot write; undo; re-apply): D=2 over 223 ops (37,684 steps), D=3 over 67 and 119 ops (935,130), D=2 over 477; gap family to 513 closes, undo/redo to 8 deep (heavy D=3 over 223 ops, 7.1 M steps) | 47 s | xc_acc_after_removal (cc292429) |
+| refck_xein | xin_pub_facts, xin_take_facts, xe_fe_stage, xin_fw_flush, xin_drain1, xe_adm_one, xin_ahead, xin_lhead | rfxi_abs_intake: the facts page, the worker's taken facts, every staged, ring and pooled record and admission's verdicts | every order of 7 intake steps (428,125 sequences) over 13 transactions; 600 blocks (ring wrap) (heavy depth 8, 7,000 blocks) | 17 s | xe_gas_table_early (8208c413) |
+| refck_xekern | xe_batch, xe_tx, xe_close, xe_par_block | rx_abs: the kernel arena (balance columns, ring window, seen through its own lookup and its probe runs, collected fees, pending spends drained) into xe_ref's abstract state | 8,640 single-transaction letters from 3 roots; every sequence of up to 4 steps over 23 letters (877,680); every block of up to 3 of 13 hot letters on 5 pool configurations, K 1/2/4 (84,195) (heavy D=5 20.2 M, N=4 1.4 M) | 16 s | xe_kern_vb_order (4c319762), xe_kern_gascap_order (ec354f25) |
 
 The `@refines` functions (scripts/meter.sh --check compares this table with
 the source):
@@ -9345,7 +9357,48 @@ the source):
 | file | function | REF | ABS |
 |---|---|---|---|
 <!-- refines:begin -->
+| `src-tl/node/state_disk3.tl` | `bk_state_set_account` | `rs_set_account` | `rk_check_all` |
+| `src-tl/node/state_disk3.tl` | `bk_state_sstore` | `rs_sstore` | `rk_check_all` |
+| `src-tl/node/state_disk3.tl` | `bk_state_set_code` | `rs_set_code` | `rk_check_all` |
+| `src-tl/node/state_disk3.tl` | `bk_state_set_config_commitment` | `rs_set_cc` | `rk_check_all` |
+| `src-tl/node/state_disk3.tl` | `bk_state_destroy` | `rs_destroy` | `rk_check_all` |
+| `src-tl/node/state_disk3.tl` | `state_checkpoint` | `rs_checkpoint` | `rk_check_all` |
+| `src-tl/node/state_disk3.tl` | `state_revert` | `rs_revert` | `rk_check_all` |
+| `src-tl/node/state_disk3.tl` | `state_root` | `rs_root` | `rk_check_all` |
+| `src-tl/node/state_disk3.tl` | `bk_state_begin_block` | `rs_begin` | `rk_check_all` |
+| `src-tl/node/state_disk3.tl` | `bk_state_abort` | `rs_abort` | `rk_check_all` |
+| `src-tl/node/state_disk3.tl` | `bk_state_commit` | `rs_commit` | `rk_check_all` |
+| `src-tl/node/state_disk3.tl` | `ovl_open` | `rs_ovl_open` | `rk_check_all` |
+| `src-tl/node/state_disk3.tl` | `ovl_seal` | `rs_ovl_seal` | `rk_check_all` |
+| `src-tl/node/state_disk3.tl` | `ovl_drop` | `rs_ovl_drop` | `rk_check_all` |
+| `src-tl/node/state_disk3.tl` | `ovl_commit` | `rs_ovl_commit` | `rk_check_all` |
+| `src-tl/node/state_disk3.tl` | `ovl_home` | `rs_ovl_home` | `rk_check_all` |
+| `src-tl/node/state_full.tl` | `bk_state_begin_block` | `rs_begin` | `rk_check_all` |
+| `src-tl/node/state_full.tl` | `ovl_open` | `rs_ovl_open` | `rk_check_all` |
+| `src-tl/node/state_full.tl` | `ovl_seal` | `rs_ovl_seal` | `rk_check_all` |
+| `src-tl/node/state_full.tl` | `ovl_drop` | `rs_ovl_drop` | `rk_check_all` |
+| `src-tl/node/state_full.tl` | `ovl_commit` | `rs_ovl_commit` | `rk_check_all` |
+| `src-tl/node/state_full.tl` | `ovl_home` | `rs_ovl_home` | `rk_check_all` |
+| `src-tl/node/state_full.tl` | `bk_state_commit` | `rs_commit` | `rk_check_all` |
+| `src-tl/store/r3.tl` | `r3_slot` | `r3k_ref_step` | `r3k_abs` |
+| `src-tl/store/r3.tl` | `r3_acct` | `r3k_ref_step` | `r3k_abs` |
+| `src-tl/store/r3.tl` | `r3_delacct` | `r3k_ref_step` | `r3k_abs` |
+| `src-tl/store/r3.tl` | `r3_wsr` | `xck_ref` | `xck_r3` |
+| `src-tl/store/r3.tl` | `r3_close` | `r3k_ref_step` | `r3k_abs` |
+| `src-tl/store/r3.tl` | `r3_root` | `r3k_ref_step` | `r3k_abs` |
+| `src-tl/store/state.tl` | `bk_state_set_account` | `rs_set_account` | `rk_check_all` |
+| `src-tl/store/state.tl` | `bk_state_sstore` | `rs_sstore` | `rk_check_all` |
+| `src-tl/store/state.tl` | `bk_state_set_code` | `rs_set_code` | `rk_check_all` |
+| `src-tl/store/state.tl` | `bk_state_set_config_commitment` | `rs_set_cc` | `rk_check_all` |
+| `src-tl/store/state.tl` | `bk_state_destroy` | `rs_destroy` | `rk_check_all` |
+| `src-tl/store/state.tl` | `state_checkpoint` | `rs_checkpoint` | `rk_check_all` |
+| `src-tl/store/state.tl` | `state_revert` | `rs_revert` | `rk_check_all` |
+| `src-tl/store/state.tl` | `state_root` | `rs_root` | `rk_check_all` |
+| `src-tl/store/state.tl` | `bk_state_abort` | `rs_abort` | `rk_check_all` |
 | `src-tl/xe/xe_adm.tl` | `xe_adm_one` | `rfxi_ref_admit` | `rfxi_abs_intake` |
+| `src-tl/xe/xe_cold_mem.tl` | `xc_put` | `xck_ref` | `xck_abs` |
+| `src-tl/xe/xe_cold_mem.tl` | `xc_block` | `xck_ref` | `xck_abs` |
+| `src-tl/xe/xe_cold_mem.tl` | `xc_undo` | `xck_ref` | `xck_abs` |
 | `src-tl/xe/xe_fe.tl` | `xe_fe_stage` | `rfxi_refview` | `rfxi_abs_intake` |
 | `src-tl/xe/xe_in.tl` | `xin_pub_facts` | `rfxi_ref_facts` | `rfxi_abs_intake` |
 | `src-tl/xe/xe_in.tl` | `xin_take_facts` | `rfxi_ref_facts` | `rfxi_abs_intake` |
@@ -9353,6 +9406,12 @@ the source):
 | `src-tl/xe/xe_in.tl` | `xin_drain1` | `rfxi_ref_admit` | `rfxi_abs_intake` |
 | `src-tl/xe/xe_in.tl` | `xin_ahead` | `rfxi_ref_admit` | `rfxi_abs_intake` |
 | `src-tl/xe/xe_in.tl` | `xin_lhead` | `rfxi_ref_admit` | `rfxi_abs_intake` |
+| `src-tl/xe/xe_kern.tl` | `xe_tx` | `rx_ref_tx` | `rx_abs` |
+| `src-tl/xe/xe_kern.tl` | `xe_batch` | `rx_ref_tx` | `rx_abs` |
+| `src-tl/xe/xe_kern.tl` | `xe_close` | `rx_ref_close` | `rx_abs` |
+| `src-tl/xe/xe_par.tl` | `xe_par_block` | `rx_ref_block` | `rx_abs` |
+| `src-tl/xe/xe_r3.tl` | `xr3_part` | `xck_ref` | `xck_r3` |
+| `src-tl/xe/xe_r3.tl` | `xr3_block` | `xck_ref` | `xck_r3` |
 <!-- refines:end -->
 
 ### Node scorecard

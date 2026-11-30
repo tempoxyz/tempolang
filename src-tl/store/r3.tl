@@ -5213,7 +5213,7 @@ var r3_ahset: u64;
 
 // A storage write: owner and slot the 32-byte hashed keys, val the 32-byte
 // big-endian value (zero deletes).
-@unrefined("no refinement checker drives it yet") @span(owner, 32, slot, 32, val, 32) fn r3_slot(p: R3Prod, owner: u64, slot: u64, val: u64) -> u64 {
+@refines(r3k_ref_step, r3k_abs) @span(owner, 32, slot, 32, val, 32) fn r3_slot(p: R3Prod, owner: u64, slot: u64, val: u64) -> u64 {
     let w = r3_wof(pf_r8(slot, 32, 0) >> 4);
     let at = r3_slot_at(w);
     let sh = r3_sh();
@@ -5226,7 +5226,7 @@ var r3_ahset: u64;
 
 // An account's fields (the storage root is the engine's): addr its hashed
 // key, nonce, balance (32 bytes BE), codehash, cc (32 bytes; zero: none).
-@unrefined("no refinement checker drives it yet") @span(addr, 32, bal, 32, code, 32, cc, 32) fn r3_acct(p: R3Prod, addr: u64, nonce: u64, bal: u64, code: u64, cc: u64) -> u64 {
+@refines(r3k_ref_step, r3k_abs) @span(addr, 32, bal, 32, code, 32, cc, 32) fn r3_acct(p: R3Prod, addr: u64, nonce: u64, bal: u64, code: u64, cc: u64) -> u64 {
     let w = r3_wof(pf_r8(addr, 32, 0) >> 4);
     let at = r3_slot_at(w);
     let sh = r3_sh();
@@ -5245,7 +5245,7 @@ var r3_ahset: u64;
 
 // The account is gone: its leaf and its storage (a later r3_acct makes it
 // again, with empty storage).
-@unrefined("no refinement checker drives it yet") @span(addr, 32) fn r3_delacct(p: R3Prod, addr: u64) -> u64 {
+@refines(r3k_ref_step, r3k_abs) @span(addr, 32) fn r3_delacct(p: R3Prod, addr: u64) -> u64 {
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let at = r3_slot_at(w);
@@ -5306,7 +5306,7 @@ var r3_ahset: u64;
 // key table's hashed owner and slot and the entry's value would; the
 // producer posts the range's other kinds itself (r3_acct, r3_delacct)
 // before it. Mark: off + n (r3_ws_done). 0, or 1 as r3_wsr_w.
-@unrefined("no refinement checker drives it yet") @total fn r3_wsr(p: R3Prod, off: u64, n: u64) -> u64 {
+@refines(xck_ref, xck_r3) @total fn r3_wsr(p: R3Prod, off: u64, n: u64) -> u64 {
     if r3_wsb == 0 || n > r3_wscap {
         return 1;
     }
@@ -5498,7 +5498,7 @@ var r3_wq_post: u64;       // warm-ups posted since the workers started
 }
 
 // Block bn's writes end (blocks close in order, from any first number).
-@unrefined("no refinement checker drives it yet") @total fn r3_close(p: R3Prod, bn: u64) -> u64 {
+@refines(r3k_ref_step, r3k_abs) @total fn r3_close(p: R3Prod, bn: u64) -> u64 {
     r3p_tc[bn & 63] = r3s_now();
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
@@ -5592,7 +5592,7 @@ var r3_stat_every: u64;
 }
 
 // Root of block bn into out (32 bytes): 0, or an error (a worker's).
-@unrefined("no refinement checker drives it yet") @span(out, 32) fn r3_root(bn: u64, out: u64) -> u64 {
+@refines(r3k_ref_step, r3k_abs) @span(out, 32) fn r3_root(bn: u64, out: u64) -> u64 {
     let t0 = r3s_now();
     let e = r3_wait_p3(wadd(bn, 1));
     if e != 0 {

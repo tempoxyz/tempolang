@@ -901,7 +901,7 @@ var p_sr: [u8; 40960];
 // REF: the reference's block step ends: the block's writes are already
 // applied to the abstract map (op_slot, op_upd, op_cc, op_del), and its
 // root is computed from scratch (refck_root.tl), kept by bn % 64.
-@total fn rk_ref_step(bn: u64) -> u64 {
+@total fn r3k_ref_step(bn: u64) -> u64 {
     return ref_root(mpt_sl(bufaddr(z_exp), 2048, 32 * (bn % 64), 32));
 }
 
@@ -910,7 +910,7 @@ var p_sr: [u8; 40960];
 // inline only, the forked workers' tries are in their processes) and
 // compared with the reference's: 0 equal, 1 a mismatch (printed). The
 // root and the storage-root records are the rest of abs (close_check1).
-@total fn rk_abs(bn: u64) -> u64 {
+@total fn r3k_abs(bn: u64) -> u64 {
     g_bn = bn;
     if g_inline == 1 {
         if check_accts() != 0 || check_slots() != 0 {
@@ -923,8 +923,8 @@ var p_sr: [u8; 40960];
 @total fn close_check1(bn: u64, rd: u64) -> u64 {
     r3_close(r3_prod(0), bn);
     g_closes = wadd(g_closes, 1);
-    rk_ref_step(bn);
-    if rk_abs(bn) != 0 {
+    r3k_ref_step(bn);
+    if r3k_abs(bn) != 0 {
         return 1;
     }
     if rd == NONE {

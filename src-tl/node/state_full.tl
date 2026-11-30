@@ -271,7 +271,7 @@ var sf_stacked: u64;          // blocks stacked on an open one (stats)
     return p;
 }
 
-fn bk_state_begin_block(number: u64, parent_root32_in: u64) -> u64 {
+@refines(rs_begin, rk_check_all) fn bk_state_begin_block(number: u64, parent_root32_in: u64) -> u64 {
     sf_init();
     sf_exec_full();
     // block 1 over a state-bloat dump: block 0's header root names the
@@ -495,7 +495,7 @@ fn sf_undirty() -> u64 {
     return IF_OK;
 }
 
-fn ovl_open(d32: u64) -> u64 {
+@refines(rs_ovl_open, rk_check_all) fn ovl_open(d32: u64) -> u64 {
     sf_init();
     if sf_gen == 1 && sf_gen_n > 0 {
         st_load_done(0);
@@ -563,7 +563,7 @@ fn sf_set_add(e: u64) -> u64 {
     return 0;
 }
 
-@span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
+@refines(rs_ovl_seal, rk_check_all) @span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
     sf_init();
     if sf_open == 0 || st_in_block == 0 || sf_find(d32) != SF_NONE {
         return IF_INVALID;
@@ -687,7 +687,7 @@ fn sf_under(i: u64, x: u64) -> u64 {
     return 0;
 }
 
-fn ovl_drop(d32: u64) -> u64 {
+@refines(rs_ovl_drop, rk_check_all) fn ovl_drop(d32: u64) -> u64 {
     sf_init();
     if d32 == 0 {
         if st_in_block == 1 {
@@ -735,7 +735,7 @@ fn ovl_drop(d32: u64) -> u64 {
     return IF_OK;
 }
 
-@span(d32, 32) fn ovl_commit(d32: u64) -> u64 {
+@refines(rs_ovl_commit, rk_check_all) @span(d32, 32) fn ovl_commit(d32: u64) -> u64 {
     sf_init();
     let x = sf_find(d32);
     if x >= SF_OV_MAX || st_in_block == 1 {
@@ -889,7 +889,7 @@ fn sf_compact() -> u64 {
     return bufaddr(sf_ov_dg) + 32 * i;
 }
 
-fn ovl_home() -> u64 {
+@refines(rs_ovl_home, rk_check_all) fn ovl_home() -> u64 {
     sf_init();
     if sf_gen == 1 && sf_gen_n > 0 {
         st_load_done(0);
@@ -1096,7 +1096,7 @@ fn sf_store_block() -> u64 {
     return st_back(ST_BK_BLOCK, 0, 0, 0);
 }
 
-fn bk_state_commit() -> u64 {
+@refines(rs_commit, rk_check_all) fn bk_state_commit() -> u64 {
     sf_init();
     if st_in_block == 1 && sf_gen == 0 && if_nohist == 0 {
         sfh_file_journal();      // only node/rpc_proof_full.tl reads it

@@ -717,7 +717,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 // straight-line transaction (~1,850, the bound before the seen probes'
 // cap) plus two xe_seen_kfind, one xe_seen_kdel and one xe_seen_kput at
 // XE_SK cells each. A probe past XE_SK cells is xe_tx1's (off this budget).
-@insns(9450) @total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
+@refines(rx_ref_tx, rx_abs) @insns(9450) @total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
     let mi = m + XE_MISC;
     let parts = load64(mi + XM_PARTS);
     let a0 = load64(r + XR_IDX);
@@ -1176,7 +1176,7 @@ const XE_PFR_K = 1;
 // their record's three lines 3 * pf ahead (the state prefetch reads lines
 // 0 and 2; 3 * pf measured ahead of 2 * pf on the Hand, interleaved runs).
 // The write set goes to w (XE_WSB bytes). Returns its length.
-@total @span(m, XE_BYTES, slab, ns * XR_SZ, refs, nr * 4, res, nr * XE_RES, w, XE_WSB) @pre(n <= XE_BATCH && pf <= 64) fn xe_batch(m: u64, slab: u64, ns: u64, refs: u64, nr: u64, i0: u64, n: u64, res: u64, w: u64, pf: u64) -> u64 {
+@refines(rx_ref_tx, rx_abs) @total @span(m, XE_BYTES, slab, ns * XR_SZ, refs, nr * 4, res, nr * XE_RES, w, XE_WSB) @pre(n <= XE_BATCH && pf <= 64) fn xe_batch(m: u64, slab: u64, ns: u64, refs: u64, nr: u64, i0: u64, n: u64, res: u64, w: u64, pf: u64) -> u64 {
     let wo = 0;
     if i0 >= nr || n > nr - i0 {
         rt_fatal(98);                    // positions outside the block
@@ -1239,7 +1239,7 @@ const XE_PFR_K = 1;
 // 2 * XE_NTOK + 1 entries); returns the new offset.
 // measured ~200 (static bound 369 in the node's build at 49cb677b, 321 in
 // the kernel bench; 532 before 13034ada)
-@insns(375) @total @span(m, XE_BYTES, w, XE_WSB) @pre(wo <= XE_WSL_CL) fn xe_close(m: u64, w: u64, wo: u64) -> u64 {
+@refines(rx_ref_close, rx_abs) @insns(375) @total @span(m, XE_BYTES, w, XE_WSB) @pre(wo <= XE_WSL_CL) fn xe_close(m: u64, w: u64, wo: u64) -> u64 {
     let mi = m + XE_MISC;
     let fm = load64(mi + XM_FM);
     let o = wo;

@@ -110,7 +110,7 @@ var xc_ch: [u8; 32];
 // Write the value (old: 0, the entry's value; 1, its old value) of ring
 // entry i, or of the account group at i (ABAL, ANONCE, ACH of one kid),
 // to the backend. The entries it took (3 for a group), 0 when refused.
-@unrefined("no refinement checker drives it yet") @total fn xc_put(i: u64, old: u64) -> u64 {
+@refines(xck_ref, xck_abs) @total fn xc_put(i: u64, old: u64) -> u64 {
     let kid = xw_kid(i);
     let k = xw_kind(i);
     let v = xc_vp(i, old);
@@ -164,7 +164,7 @@ var xc_ch: [u8; 32];
     return 3;
 }
 
-@unrefined("no refinement checker drives it yet") @total fn xc_block(o: XsOwn, off: u64, n: u64) -> u64 {
+@refines(xck_ref, xck_abs) @total fn xc_block(o: XsOwn, off: u64, n: u64) -> u64 {
     let i = 0;
     let g = 0;
     while i < n && g < 268435456 fuel 268435456 {
@@ -181,7 +181,7 @@ var xc_ch: [u8; 32];
 }
 
 // The range's old values, groups whole, from the last entry back.
-@unrefined("no refinement checker drives it yet") @total fn xc_undo(o: XsOwn, off: u64, n: u64) -> u64 {
+@refines(xck_ref, xck_abs) @total fn xc_undo(o: XsOwn, off: u64, n: u64) -> u64 {
     let j = n;
     let g = 0;
     while j > 0 && g < 268435456 fuel 268435456 {
