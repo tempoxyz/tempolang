@@ -40,6 +40,8 @@
 // participant's word (bar catches the early pass). Prints one summary line;
 // exit 0 iff no mismatch.
 
+use std::mem;
+
 const XU_FUEL = 1099511627776;
 var xu_bad: u64;
 var xu_st: [u8; 8];
@@ -905,7 +907,7 @@ fn xu_pair1(n: u64, cap: u64, esz: u64, bmax: u64, polls: u64, opt: u64, try: u6
         xu_consume(q, n, bmax, esz, polls, 77, res);
         xo_exit(0);
     }
-    if xo_bad(pid) == 1 {
+    if sk_bad(pid) == 1 {
         return xu_fail(42, 0, 0);
     }
     let t0 = xo_now();
@@ -1017,7 +1019,7 @@ fn xu_stack(d: u64) -> u64 {
         store64(res + 8, 1);
         xo_exit(0);
     }
-    if xo_bad(pid) == 1 {
+    if sk_bad(pid) == 1 {
         return xu_fail(52, 0, 0);
     }
     let st = xu_wait(pid);

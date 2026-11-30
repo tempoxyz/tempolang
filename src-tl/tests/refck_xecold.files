@@ -17,8 +17,10 @@ store/kv_rng.tl
 store/state.tl
 store/state_r3_none.tl
 store/r3_sys.tl
+std/bytes.tl
 store/r3.tl
 store/r3_nostore.tl
+lib/mem.tl
 xe/xe_sys.tl
 xe/xe_mem.tl
 xe/xe_ring.tl

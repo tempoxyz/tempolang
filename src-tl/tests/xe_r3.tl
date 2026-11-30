@@ -36,6 +36,8 @@
 // test's, not r3's): block 3's first entry of the half picked by a hash
 // of its index gets a wrong nibble, which r3 must stop with R3_E_WS.
 
+use std::bytes;
+
 const XR_NA = 40;
 const XR_NS = 256;
 const XR_NK = 10240;      // XR_NA * XR_NS
@@ -106,7 +108,7 @@ fn xr_fail(what: u64, a: u64, b: u64) -> u64 {
 @span(return, 32) fn xr_svp(k: u64) -> u64 { return bufaddr(xr_sv) + 32 * (k % XR_NK); }
 @span(return, 32) fn xr_expp(n: u64) -> u64 { return bufaddr(xr_exp) + 32 * (n % 64); }
 
-@span(d, 32, s, 32) fn xr_cp(d: u64, s: u64) -> u64 { return xs_cp32(d, s); }
+@span(d, 32, s, 32) fn xr_cp(d: u64, s: u64) -> u64 { return std_bytes_cp32(d, s); }
 
 @span(p, 32) fn xr_isz(p: u64) -> u64 {
     if load64(p) == 0 && load64(p + 8) == 0 && load64(p + 16) == 0 && load64(p + 24) == 0 {
@@ -146,7 +148,7 @@ fn xr_fail(what: u64, a: u64, b: u64) -> u64 {
 
 // The word holding v in its low 8 bytes (big-endian).
 @span(p, 32) fn xr_word(p: u64, v: u64) -> u64 {
-    xs_zero32(p);
+    std_bytes_zero32(p);
     store64(p + 24, bswap(v));
     return 0;
 }
@@ -289,7 +291,7 @@ fn xr_slot_write(n: u64, k: u64) -> u64 {
     }
     let x = xr_below(8);
     if x == 0 {
-        xs_zero32(xr_svp(k2));
+        std_bytes_zero32(xr_svp(k2));
     } else if x != 1 {
         xr_rval(xr_svp(k2));
     }
@@ -306,7 +308,7 @@ fn xr_fresh(a: u64) -> u64 {
     xr_an[a2] = xr_below(1000);
     xr_rval(xr_bal(a2));
     xr_rand(xr_code(a2));
-    xs_zero32(xr_cc(a2));
+    std_bytes_zero32(xr_cc(a2));
     if xr_below(4) == 0 {
         xr_rand(xr_cc(a2));
     }
@@ -327,7 +329,7 @@ fn xr_fresh(a: u64) -> u64 {
 @total fn xr_wipe(a: u64) -> u64 {
     let s = 0;
     while s < XR_NS fuel 256 {
-        xs_zero32(xr_svp((a % XR_NA) * XR_NS + s));
+        std_bytes_zero32(xr_svp((a % XR_NA) * XR_NS + s));
         s = s + 1;
     }
     return 0;
@@ -380,7 +382,7 @@ fn xr_op(n: u64) -> u64 {
                 xr_rval(xr_bal(a));
             }
             if xr_below(4) == 0 {
-                xs_zero32(xr_cc(a));
+                std_bytes_zero32(xr_cc(a));
                 if xr_below(2) == 0 {
                     xr_rand(xr_cc(a));
                 }

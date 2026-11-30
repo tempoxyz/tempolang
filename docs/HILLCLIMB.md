@@ -3339,10 +3339,27 @@ every API and each module's contract.
   node_pc_p384, xe_intake; net/p2p_fetch.tl, store/datadir.tl,
   store/drivers/r3_lines.tl) onto std_hex_val, and the four drivers' copies
   of sk_bad (loadgen, loadsink, rpc_bench, ws_client) onto std::mem's:
-  reimplementations 380 -> 224 lines. The node's 32-byte helpers (st_cp32,
-  xs_cp32, ...: 25 copies) and the engine copies of the hex digit
-  (webauthn, json, xe_fe) stay until their builds, which concatenate files
-  outside these fronts, link std.
+  reimplementations 380 -> 224 lines. Then the engine's fixed-width helpers:
+  16 copies of the 32- and 20-byte copy, zero and zero test (store v2_cp32,
+  v2_zero32, v3t_cp20, r3_cp32; node prl_cp32, prl_cp20; xe xs_cp32,
+  xs_cp20, xs_zero32, xsl_cp32, xsl_bzero32, xe_cp32, xe_cp20, xe_w32z,
+  xe_zero32, xc_z32) onto std::bytes and xe_sys.tl's xo_bad onto std::mem's
+  sk_bad, with their callers: reimplementations 224 -> 70 lines. For those
+  builds the validator's concatenation (scripts/node-devnet/build-validator.sh:
+  the modules after rt.tl, sys.tl and node/hex.tl), scripts/test.sh's
+  builds, tests/node/check0 and sync_bench, bugrev's list builds,
+  scripts/engine/xe_cg.sh and the scorecard's follower list resolve std too.
+  Left as they are, each for a reason: store/state.tl's st_cp32, st_zero32
+  and st_is_zero32, node/handler_par.tl's px_z32 and store/v3_rt.tl's
+  v3t_zero (vector forms, vcopy, vzero and viszero, with st_cp32's overlap
+  test: std::bytes has none of them, so these stay until it does, and the
+  disk3 stub's st_cp32 with them); xe_fe.tl's hex digit;
+  crypto/webauthn.tl's and lib/json.tl's hex digit (linked by builds that
+  concatenate files themselves: the launcher's content-keyed source list,
+  the EVM drivers), node/pc_lg.tl's lr_zero and oracle/live.tl's lv_wzero
+  (called by gen0's generated modules, which must regenerate byte for
+  byte), oracle/replay.tl's rp_wcopy (the oracle's builds join files
+  without the separator) and witness_fix's wfb_digit (a pinned source list).
 - Tests: tests/std/run.sh (core group of scripts/test.sh): 11 unit tests
   (one per module and the MODULES names), 5 halts (a bad index or header
   stops with the module's code), 2 rejects (@must, error 64; a short

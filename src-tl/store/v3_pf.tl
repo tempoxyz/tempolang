@@ -45,6 +45,8 @@
 // Checked: every buffer is a span global of constant size (v3p_init,
 // mapped NORESERVE), read through accessors that halt outside it.
 
+use std::bytes;
+
 @deterministic;
 
 const V3P_CAP = 16384;            // keys per batch
@@ -558,7 +560,7 @@ fn v3p_finish(i: u64) -> u64 {
     let f = pf_fs_find(pg, 4096, mpt_sl(e, V3P_KE, 128, 32), val);
     if f == PF_BAD {
         v2_corrupt(2);
-        v2_zero32(val);
+        std_bytes_zero32(val);
         v3p_st_or(i, V3P_BAD);
         return 0;
     }
@@ -611,7 +613,7 @@ fn v3p_run() -> u64 {
 // Key i as v2_slot answers it: 1 or 0, the value at out (zero when absent).
 @span(out, 32) fn v3p_out_slot(i: u64, out: u64) -> u64 {
     if v3p_status(i) & V3P_PRESENT == 0 {
-        v2_zero32(out);
+        std_bytes_zero32(out);
         return 0;
     }
     rlp_copy_from(out, 32, 0, v3p_valp(i), 136, 0, 32);

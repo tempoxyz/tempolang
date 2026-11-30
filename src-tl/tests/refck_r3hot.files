@@ -11,6 +11,7 @@ rlp.tl
 store/mpt.tl
 store/pages.tl
 store/r3_sys.tl
+std/bytes.tl
 store/r3.tl
 store/r3_nostore.tl
 tests/refck_r3hot.tl

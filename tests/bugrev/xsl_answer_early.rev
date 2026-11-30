@@ -7,6 +7,6 @@
 class=out-of-order-state
 fix="this change (tests/conc: xe_seal's helper under the model checker)"
 file=xe/xe_seal.tl
-edit='s/(\n            )xsl_cp32\(sh \+ XSL_S_ROOT, bufaddr\(xsl_hroot\)\);(\n            store64\(sh \+ XSL_S_ERR, e\);\n            )store64\(sh \+ XSL_S_DONE, r\);/$1store64(sh + XSL_S_DONE, r);$2xsl_cp32(sh + XSL_S_ROOT, bufaddr(xsl_hroot));/'
+edit='s/(\n            )std_bytes_cp32\(sh \+ XSL_S_ROOT, bufaddr\(xsl_hroot\)\);(\n            store64\(sh \+ XSL_S_ERR, e\);\n            )store64\(sh \+ XSL_S_DONE, r\);/$1store64(sh + XSL_S_DONE, r);$2std_bytes_cp32(sh + XSL_S_ROOT, bufaddr(xsl_hroot));/'
 test='sh tests/conc/run.sh xsl_pair'
-want='mc: error race xe/xe_seal.tl:[0-9]+ '
+want='mc: error race (xe/xe_seal.tl|std/bytes.tl):[0-9]+ '
