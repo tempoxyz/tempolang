@@ -23,7 +23,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/hold.sh, tests/xe/exp.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/fin.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/cdprop.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/hold.sh, tests/xe/exp.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/fin.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc, xe_x4),
 #              val_full (and par), sync_bench, fin_follow, conc (the
@@ -1552,6 +1552,18 @@ fi
 if [ -f tests/xe/refck_x3.sh ] && { grp xe || grp drivers; } && want refck_x3; then
   if TL0C="$TL0C" sh tests/xe/refck_x3.sh > "$T/refck_x3.log" 2>&1; then ok "refck_x3 ($(grep -c '^ok ' "$T/refck_x3.log") runs)"; else bad refck_x3 "$(grep '^FAIL' "$T/refck_x3.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took refck_x3
+fi
+
+# The hot record's calldata offset (tests/xe/cdprop.sh: src-tl/tests/
+# xe_cdprop.tl over the STATE_FILES=xe validator's own source): random 0x76
+# transfer and transferWithMemo transactions over every RLP length class;
+# the offset the front worker packs, kept through admission's verdicts, is
+# the input's by a walk of its own and by the node's codec, and the memo,
+# recipient and amount read through it are the decoded input's; two
+# canaries.
+if [ -f tests/xe/cdprop.sh ] && { grp xe || grp drivers; } && want xe_cdprop; then
+  if TL0C="$TL0C" sh tests/xe/cdprop.sh > "$T/xe_cdprop.log" 2>&1; then ok "xe_cdprop ($(grep -c '^ok ' "$T/xe_cdprop.log") checks)"; else bad xe_cdprop "$(grep 'FAIL' "$T/xe_cdprop.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_cdprop
 fi
 
 # General-tier footprints (tests/xe/fp.sh: admission's footprint slots

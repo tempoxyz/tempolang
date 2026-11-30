@@ -33,6 +33,8 @@ canary colnone 's/            hot = 0;                        \/\/ no kernel col
 canary fee 's/        return (lo + XAD_FEEDIV - 1) \/ XAD_FEEDIV;/        return lo \/ XAD_FEEDIV;/'
 # a transaction with no account index (XAI_SLOW, XR_NOIDX) kept hot
 canary noix 's/    if noix == 0 {/    if 1 == 1 {/'
+# a verdict's mask that clears the calldata offset's low bit (bit 16): xe_adm_test's odd offsets
+canary cdkeep 's/^const XAD_FLKEEP = 4294902011;/const XAD_FLKEEP = 4294901755;/'
 # the lowered caps' run (xat_caps): a capped shift that clears its last cell instead of leaving a tombstone
 canary notomb '0,/        xad_pt\[2 \* i + 1\] = XAD_TOMB;/s//        xad_pt[2 * i + 1] = 0;/' '8 20000 2'
 # a slot given back twice (and a ref past the pool) not counted (xad_free's xe_adm_dgive)
