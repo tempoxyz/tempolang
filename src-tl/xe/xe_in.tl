@@ -690,6 +690,28 @@ fn xin_role_f(s: u64) -> u64 {
 
 // ---- the head's facts (admission writes, the workers read) ----
 
+// The head's base intrinsic gas, gp(GP_TX), as a GasReady: 0 until the gas
+// table is set (exec/gas.tl gas_set_fork; every schedule sets it). Only
+// this function makes one (115), and the facts' base-gas store
+// (xin_facts_gas) takes one only once its 0 is ruled out (116): a worker
+// stages with the published facts, and a record staged with a zero base
+// gas carries only the expiring nonce's part of its intrinsic gas, which
+// TL_XE=3's kernel trusts and charges (the block's gas sum then differs
+// from an import's: ImpErr.GasSum).
+sealed GasReady = xin_gas_ready;
+fn xin_gas_ready() -> GasReady {
+    return gp(GP_TX);
+}
+
+// The base gas into admission's control slot c (its third word, between
+// the sequence word's odd and even stores): a GasReady, so the facts never
+// carry a base gas from before the gas table was set.
+unitless xin_facts_gas "a store into the facts slot: its result is a status (0), not gas";
+@span(c, 4096) fn xin_facts_gas(c: u64, gtx: GasReady) -> u64 {
+    store64(c + 16, gtx);
+    return 0;
+}
+
 // Admission: the chain id and gas constants of its head env.
 @insns(104)
 @refines(rfxi_ref_facts, rfxi_abs_intake) fn xin_pub_facts() -> u64 {
@@ -698,7 +720,7 @@ fn xin_role_f(s: u64) -> u64 {
     }
     let c = xin_ctlp();
     let chain = load64(imp_env_m() + BE_CHAIN_ID);
-    let gtx = gp(GP_TX);
+    let gtx = xin_gas_ready();
     let gz = gp(GP_TX_DATA_ZERO);
     let gf = gp(GP_TX_FLOOR_PER_TOKEN);
     // nothing until the head's gas table is set as well as its chain id: a
@@ -713,7 +735,7 @@ fn xin_role_f(s: u64) -> u64 {
     let v = load64(c);
     store64(c, wadd(v, 1) | 1);
     store64(c + 8, chain);
-    store64(c + 16, gtx);
+    xin_facts_gas(c, gtx);
     store64(c + 24, gz);
     store64(c + 32, gf);
     store64(c, wadd(v | 1, 1));
