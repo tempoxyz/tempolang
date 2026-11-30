@@ -582,6 +582,11 @@ fits when the gas used so far already passes the limit: 130), bugrev/lanes_secti
 back in the Start section: 130), bugrev/ev_use_wrap (ev_use charges with
 wsub past the gas left: 130) and bugrev/hf_at_schedule_write (imp_hf_at
 writes the fork schedule it only reads: 131).
+Cell terms (array elements in `@ensures`, class wrong-state-write):
+bugrev/sx_set_nonce_plus1 (exec/state.tl's journaled setter sx_set_nonce
+stores n + 1) and bugrev/acct_set_nonce_index (acct_set_nonce stores at
+account 0, not i), against their `@ensures(sx_nonce[i] == n && result ==
+0)`: 130 at the return.
 
 ## Planted bugs (tests/oracle/mutants.txt)
 

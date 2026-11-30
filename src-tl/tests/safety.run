@@ -735,6 +735,19 @@ build0 < tests/safety/ok_ensures_word_old.tl
 !1 check0 < tests/safety/reject_ensures_word_old.tl => tests/safety/reject_ensures_word_old.report
 !1 build0 < tests/safety/reject_ensures_word_old_use.tl => tests/safety/reject_ensures_word_old_use.out
 !1 check0 < tests/safety/reject_ensures_word_old_use.tl => tests/safety/reject_ensures_word_old_use.report
+# @ensures on array elements (g[x], old(g[x]) +/- K): cell facts.
+check0 < tests/safety/ok_ensures_cell.tl => tests/safety/ok_ensures_cell.report
+build0 < tests/safety/ok_ensures_cell.tl
+!1 build0 < tests/safety/reject_ensures_cell_value.tl => tests/safety/reject_ensures_cell_value.out
+!1 check0 < tests/safety/reject_ensures_cell_value.tl => tests/safety/reject_ensures_cell_value.report
+!1 build0 < tests/safety/reject_ensures_cell_index.tl => tests/safety/reject_ensures_cell_index.out
+!1 check0 < tests/safety/reject_ensures_cell_index.tl => tests/safety/reject_ensures_cell_index.report
+!1 build0 < tests/safety/reject_ensures_cell_after.tl => tests/safety/reject_ensures_cell_after.out
+!1 check0 < tests/safety/reject_ensures_cell_after.tl => tests/safety/reject_ensures_cell_after.report
+!1 build0 < tests/safety/reject_ensures_cell_call.tl => tests/safety/reject_ensures_cell_call.out
+!1 check0 < tests/safety/reject_ensures_cell_call.tl => tests/safety/reject_ensures_cell_call.report
+!1 build0 < tests/safety/reject_ensures_cell_term.tl => tests/safety/reject_ensures_cell_term.out
+!1 check0 < tests/safety/reject_ensures_cell_term.tl => tests/safety/reject_ensures_cell_term.report
 # Proven sums (tl0c/safety.tl sf_pv_final): tlc build0 sums lists the +
 # sums compiled without their jb trap; pv_span_cut.tl is pv_sums.tl with
 # sum8's @span cut, whose p + i keeps its trap.

@@ -5736,6 +5736,7 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
             sf_rhi = sf_min(sf_rhi, sf_prng - 1);
         }
         sf_rhi = sf_min(sf_rhi, in_place_hi());
+        es_cread();
     }
     return 0;
 }
@@ -6067,6 +6068,7 @@ fn sf_unary() -> u64 {
                 ps = sf_psym;
             }
             let rt = in_root(k);
+            let wasn = k == SFK_NAME;
             let n = 0;
             let e = TY_U64;
             if t >= MAX_TY {
@@ -6089,7 +6091,13 @@ fn sf_unary() -> u64 {
             sf_prng = rg;
             in_set_root(rt);
             sf_psym = ps;
+            // "G[I]" read: its cell fact (tl0c/ensures.tl es_cread).
+            es_pcel = SF_NONE;
+            if wasn {
+                es_pcel = c_tp;
+            }
         } else if eat_p(P_DOT) {
+            es_pcel = SF_NONE;
             let t = sf_place_ty(k);
             let f = p_ident();
             let ft = TY_U64;
@@ -7261,6 +7269,9 @@ fn sf_stmt() -> u64 {
                 let rs = SF_NONE;
                 if sf_tk(s0) == TK_IDENT && sf_isp(sf_cadd(s0, 1), P_SEMI) && sf_loc[sf_ts(s0)] != 0 {
                     rs = sf_ts(s0);
+                } else if sf_tk(s0) == TK_IDENT {
+                    // "return G[I];": the element's cell fact.
+                    rs = es_crs(s0);
                 }
                 es_ret(tok_line[s0], sf_rlo, sf_rhi, rs);
             }
@@ -7384,6 +7395,10 @@ fn sf_stmt() -> u64 {
             }
             sf_ver[gs] = c_ver + 1;
             es_assigned(gs, s0, c_ver);
+        }
+        if k == SFK_PLACE {
+            // "G[I] = v;": the element's cell fact (tl0c/ensures.tl).
+            es_cstore(s0, eqt, sf_csub(tp, 1), sf_rlo, sf_rhi);
         }
         in_store(rt, sf_rhi);
         es_mstore(k == SFK_PLACE, eqt, tv);

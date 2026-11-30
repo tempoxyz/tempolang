@@ -749,11 +749,11 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
     return sx_balp() + 32 * i;
 }
 
-@total @pre(i < SX_MAXA) fn acct_nonce(i: u64) -> Nonce {
+@total @pre(i < SX_MAXA) @ensures(result == sx_nonce[i] && sx_nonce[i] == old(sx_nonce[i])) @modifies() fn acct_nonce(i: u64) -> Nonce {
     return sx_nonce[i];
 }
 
-@total @pre(i < SX_MAXA) fn acct_set_nonce(i: u64, n: Nonce) -> u64 {
+@total @pre(i < SX_MAXA) @ensures(sx_nonce[i] == n && result == 0) @modifies(sx_nonce) fn acct_set_nonce(i: u64, n: Nonce) -> u64 {
     sx_nonce[i] = n;
     return 0;
 }
@@ -1296,7 +1296,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return 0;
 }
 
-@total @pre(i < SX_MAXA) fn sx_set_nonce(i: u64, n: Nonce) -> u64 {
+@total @pre(i < SX_MAXA) @ensures(sx_nonce[i] == n && result == 0) fn sx_set_nonce(i: u64, n: Nonce) -> u64 {
     jr_push(JrKind.Nonce, i, sx_nonce[i]);
     sx_nonce[i] = n;
     return 0;
