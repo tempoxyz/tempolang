@@ -14,7 +14,11 @@
 #    the admitted ones' results, "already known" for the repeats, and the
 #    balance and valid_before refusals (xe sends those on today's path, so
 #    their messages are pl_admit's);
-#  - every admitted transaction landed in a block in both runs (receipts);
+#  - every admitted transaction landed in a block in both runs (receipts),
+#    but the underpriced hot ones (max fee below the base fee): pl_admit
+#    queues them in both runs (the same answers), and in the xe runs
+#    admission refused each of them (XAD_R_FEE, 7 on its stats line), so
+#    none went to xe's ready queue;
 #  - the xe run took them through xe: its XP lines' transactions (xe's
 #    pipeline, fed only by admission) cover them;
 #  - the general records' footprints admission kept are interned on the
@@ -34,7 +38,7 @@ R=$(cd "$(dirname "$0")/../.." && pwd -P)
 cd "$R"
 W=${W:-$(mktemp -d "${TMPDIR:-/tmp}/xe_in.XXXXXX")}
 mkdir -p "$W"
-N=${N:-40}; NG=${NG:-30}; export N NG
+N=${N:-40}; NG=${NG:-30}; U=${U:-2}; export N NG U
 fail=0
 build() { # build <state> <out>
   STATE_FILES=$1 sh scripts/node-devnet/build-validator.sh seed/tlc "$2" > "$2.log" 2>&1 || { tail -n 5 "$2.log"; echo "xe_in: FAIL build $1"; exit 1; }
@@ -79,10 +83,12 @@ run xe3 "$VAL" "1 2" "TL_XE_SRC=1 TL_XE=3 TL_FULL_R3=1"
 grep -q 'REF imported its rpc chain' "$W/xe.log" && echo "xe_in: xe: $(grep -o 'REF imported its rpc chain[^(]*' "$W/xe.log" | head -1): ok" || { echo "xe_in: FAIL xe: REF did not import its chain"; fail=1; }
 a1=$W/xe/lone.ans; a0=$W/full/lone.ans
 n1=$(wc -l < "$a1" 2> /dev/null || echo 0); n0=$(wc -l < "$a0" 2> /dev/null || echo 0)
-[ "$n1" = $((N + NG + 30)) ] && [ "$n0" = "$n1" ] || { echo "xe_in: FAIL answers: $n1 and $n0 of $((N + NG + 30))"; fail=1; }
+[ "$n1" = $((N + NG + 30 + U)) ] && [ "$n0" = "$n1" ] || { echo "xe_in: FAIL answers: $n1 and $n0 of $((N + NG + 30 + U))"; fail=1; }
+# the underpriced ones' lines (in_send.sh's .under) left out of the count
+noun() { awk -v l="$(tr '\n' ' ' < "$W/full/lone.under" 2> /dev/null)" 'BEGIN { n = split(l, x, " "); for (j = 1; j <= n; j++) u[x[j]] = 1 } !(FNR in u)' "$1"; }
 # the admitted: N hot and the general ones pl_admit takes in the full run
 # (some of the mix's 2D nonces are refused there, the same in both runs)
-A=$(grep -c '"result":"0x' "$a0" || :)
+A=$(noun "$a0" | grep -c '"result":"0x' || :)
 [ "$A" -gt "$N" ] && echo "xe_in: the full run admitted $A ($N hot, $((A - N)) of $NG general): ok" || { echo "xe_in: FAIL the full run admitted $A, no general one"; fail=1; }
 # each run's transaction hashes in its answers replaced by their line, and
 # its times (valid_before, the head's) by T
@@ -104,7 +110,7 @@ amb() { awk -v l="$(tr '\n' ' ' < "$W/amb")" 'BEGIN { n = split(l, x, " "); for 
 norm "$a1" | amb > "$W/xe.norm" 2> /dev/null || :; norm "$a0" | amb > "$W/full.norm" 2> /dev/null || :
 if [ "$n1" -gt 0 ] && cmp -s "$W/xe.norm" "$W/full.norm"; then echo "xe_in: answers: ok ($n1, byte for byte but the hashes)"
 else echo "xe_in: FAIL answers differ: $(diff "$W/xe.norm" "$W/full.norm" | head -4 | tr '\n' ' ')"; fail=1; fi
-ok1=$(grep -c '"result":"0x' "$a1" || :); kn=$(grep -c 'already known' "$a1" || :)
+ok1=$(noun "$a1" | grep -c '"result":"0x' || :); kn=$(grep -c 'already known' "$a1" || :)
 [ "$ok1" = "$A" ] && [ "$kn" -ge 0 ] && echo "xe_in: $ok1 admitted, $kn already known ($namb repeats timing-dependent): ok" || { echo "xe_in: FAIL admitted $ok1 known $kn ($namb timing-dependent)"; fail=1; }
 # the classes of refusal, each the same in both runs (compared above): the
 # repeats after their originals landed ("already included"), the expired and
@@ -121,6 +127,16 @@ done
 # admission's stats line: node: xin in/adm/rdy/fin/pool <drained>/<admitted>/<to the leader>/<freed>/<pooled> refused <code>:<n> ...
 xst=$(cat "$W/xe/lone.out" "$W/xe/lone.err" 2> /dev/null | grep 'node: xin in/adm' | tail -n 1 || :)
 echo "xe_in: xe: admission's last stats line: ${xst:-none}"
+# the underpriced ones: the same answer in both runs as pl_admit gives
+# (compared above, with the rest), and refused by admission for their fee in
+# each xe run (XAD_R_FEE, 7:<count> among the refusals), never pooled hot
+nu=$(wc -l < "$W/full/lone.under" 2> /dev/null || echo 0)
+[ "$nu" = "$U" ] && [ "$(wc -l < "$W/xe/lone.under" 2> /dev/null || echo 0)" = "$U" ] || { echo "xe_in: FAIL underpriced: $nu sent of $U"; fail=1; }
+for t in xe xe3; do
+  s=$(cat "$W/$t/lone.out" "$W/$t/lone.err" 2> /dev/null | grep 'node: xin in/adm' | tail -n 1 || :)
+  r7=$(echo "$s" | sed -n 's|.* refused.* 7:\([0-9]*\).*|\1|p')
+  [ "${r7:-0}" -ge "$U" ] && echo "xe_in: $t: $U underpriced, refused for their fee (7:${r7:-0}) and answered as pl_admit: ok" || { echo "xe_in: FAIL $t: $U underpriced, admission refused ${r7:-0} for their fee (want $U): $s"; fail=1; }
+done
 adm=$(echo "$xst" | sed -n 's|.*fin/pool \([0-9]*\)/\([0-9]*\)/.*|\2|p')
 xp=$(awk '$1 == "XP" { for (i = 4; i <= NF; i++) if ($i ~ /^n=/) s += substr($i, 3) } END { print s + 0 }' "$W/xe/lone.out" 2> /dev/null || echo 0)
 [ "$xp" -ge "$A" ] && echo "xe_in: xe's pipeline proposed $xp (admitted ${adm:-?} hot by the stats line, $((A - N)) general): ok" || { echo "xe_in: FAIL xe's pipeline proposed $xp, admitted ${adm:-?} (want $A)"; fail=1; }

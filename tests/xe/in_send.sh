@@ -17,6 +17,12 @@
 #   3. 5 from senders the genesis does not fund: refused for their balance;
 #   4. 5 whose valid_before passed: refused;
 #   5. 5 not valid yet (valid_after an hour ahead): refused;
+#   5b. U hot transfers from funded senders whose max fee (0.1 gwei) is
+#      below every base fee the chain takes (T7's floor is 0.6 gwei):
+#      pl_admit takes them into its queued subpool (their hash as the
+#      result), and admission refuses them (XAD_R_FEE) to today's path, so
+#      none reaches xe's ready queue; their ids in $2.under, their hashes
+#      left out of the landing wait (they never land);
 #   6. once every admitted one landed, the first 5 again: refused as included;
 # while a poller checks that every block eth_blockNumber reports is readable at
 # once with a receipt for each of its transactions ($2.rpc: checks failures);
@@ -32,9 +38,9 @@
 # take at most 300), so the repeats after inclusion stay in their window;
 # the script stops at once when the validator (pid $5) exits, and its
 # poller ends with it (a trap), so nothing keeps polling the port.
-# usage: in_send.sh <rpc port> <prefix> <node_keys> <node_load> [validator pid]   env: N (40), NG (30)
+# usage: in_send.sh <rpc port> <prefix> <node_keys> <node_load> [validator pid]   env: N (40), NG (30), U (2)
 set -u
-PORT=$1; PFX=$2; KEYS=$3; LOAD=$4; VPID=${5:-}; N=${N:-40}; NG=${NG:-30}
+PORT=$1; PFX=$2; KEYS=$3; LOAD=$4; VPID=${5:-}; N=${N:-40}; NG=${NG:-30}; U=${U:-2}
 REQ=${IN_REQ_S:-600}; STALL=${IN_STALL:-180}; VB=${IN_VB:-270}
 P0=0x20c0000000000000000000000000000000000000; P1=0x20c0000000000000000000000000000000000001
 NOW=$(date +%s); T0=$NOW
@@ -47,8 +53,8 @@ trap 'err "terminated"; exit 1' INT TERM HUP
 # 1 while the validator runs (always 1 without its pid)
 alive() { [ -z "$VPID" ] || kill -0 "$VPID" 2> /dev/null; }
 gone() { alive && return 1; err "the validator (pid $VPID) exited $1"; exit 1; }
-sign() { # sign <out> <count> <the C line past the count> <keys file>
-  { echo "C 1337 40000000000 300000 $NOW $2 $3"; cat "$4"; } | "$LOAD" | awk '$1 == "X" { print $4 }' > "$1"
+sign() { # sign <out> <count> <the C line past the count> <keys file>   env: MF (max fee, 40 gwei)
+  { echo "C 1337 ${MF:-40000000000} 300000 $NOW $2 $3"; cat "$4"; } | "$LOAD" | awk '$1 == "X" { print $4 }' > "$1"
   [ "$(wc -l < "$1")" = "$2" ] || { err "node_load signed $(wc -l < "$1") of $2 for $1"; exit 1; }
 }
 "$KEYS" 0 200 | awk '{ $4 = 1; print }' > "$PFX.k1"
@@ -61,7 +67,9 @@ sign "$PFX.tx2" "$NG" "1000 3600 1 1 1 1 0 1 $P1 $P0 0 1" "$PFX.k3"
 sign "$PFX.tx3" 5 "0 $VB 0 0 0 0 0 0 $P1 $P0 0 0 1" "$PFX.k2"
 NOW=$((T0 - 600)); sign "$PFX.tx4" 5 "0 $VB 0 0 0 0 0 0 $P1 $P0 0 0 1" "$PFX.k1"; NOW=$T0
 sign "$PFX.tx5" 5 "2000 $VB 0 0 0 0 0 0 $P1 $P0 0 0 1 $((NOW + 3600)) 0 0" "$PFX.k1"
+MF=100000000 sign "$PFX.tx7" "$U" "180 $VB 0 0 0 0 0 0 $P1 $P0 0 0 1" "$PFX.k1"
 : > "$PFX.dups"
+: > "$PFX.under"
 : > "$PFX.ans"
 rpc() { curl -s -m 30 -X POST -H 'content-type: application/json' --data "$1" "http://127.0.0.1:$PORT" 2> /dev/null || :; }
 # a JSON-RPC answer's result: 1 null, 0 not null, 2 no answer at all
@@ -124,9 +132,11 @@ while read -r t; do send "$t"; done < "$PFX.tx2"
 while read -r t; do send "$t"; done < "$PFX.tx3"
 while read -r t; do send "$t"; done < "$PFX.tx4"
 while read -r t; do send "$t"; done < "$PFX.tx5"
-# every admitted transaction's receipt, waiting while they keep landing (the
-# count in $PFX.landed)
-grep -o '"result":"0x[0-9a-f]*"' "$PFX.ans" | cut -d'"' -f4 > "$PFX.hashes"
+while read -r t; do send "$t"; echo "$i" >> "$PFX.under"; done < "$PFX.tx7"
+# every admitted transaction's receipt but the underpriced ones', waiting
+# while they keep landing (the count in $PFX.landed)
+awk -v l="$(tr '\n' ' ' < "$PFX.under")" 'BEGIN { n = split(l, x, " "); for (j = 1; j <= n; j++) u[x[j]] = 1 } !(FNR in u)' "$PFX.ans" \
+  | grep -o '"result":"0x[0-9a-f]*"' | cut -d'"' -f4 > "$PFX.hashes"
 total=$(wc -l < "$PFX.hashes"); got=0; last=-1; tp=$(date +%s)
 while :; do
   gone "while its transactions landed"

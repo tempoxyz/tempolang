@@ -507,8 +507,10 @@ flowchart LR
   refs (xe_adm_fin), drains every worker's ring, up to 255 records a worker a pass, admits them in place in
   contiguous runs with xe_adm_batch over the arena (each record's verdict written into its flags), releases them
   with their arena bytes, wakes the worker through its eventfd (the workers share the consensus process's file
-  table), and puts admission's ready queue onto the ready ring. The head's facts (wall-clock seconds, base fee 0 as
-  pl_exec's admission uses, the head env's gas limit) are set first. A stats line once a second: `node: xin
+  table), and puts admission's ready queue onto the ready ring. The head's facts (wall-clock seconds, the head env's
+  base fee, the head env's gas limit) are set first: a hot transaction whose max fee is below the base fee is
+  refused (XAD_R_FEE) and goes today's path, where pl_admit queues it (its pending line, pl_resub), rather than onto
+  the ready queue, where the kernel would strike it (XE_INV_PRICE) until dropped. A stats line once a second: `node: xin
   in/adm/rdy/fin/pool`.
 - Answers, per connection in order with its other requests: admitted, xe_fe's answer (rpc_one's bytes); XAD_R_DUP,
   {"code":-32000,"message":"already known"}; XAD_R_FULL, {"code":-32003,"message":"txpool is full"}; and while
@@ -631,7 +633,7 @@ flowchart LR
     index full or in its stash) has no cell: today's path answers it.
   - token policies: up to 8 tokens (512 bytes), each added on admission's ask and read again at every new head
     number; a token not there yet is not hot (the general tier: admitted all the same, the answer unchanged).
-  - the head's facts (timestamp, gas limit, number) on the control page under a sequence word; until the leader
+  - the head's facts (timestamp, gas limit, number, base fee) on the control page under a sequence word; until the leader
     published them every record is refused XAD_R_HEAD and goes today's path, as before the first drain.
 - **Answers.** Byte for byte the full node's (tests/xe/in.sh, the default): admitted, "already
   known", "txpool is full" and "already included" as in section 7, every other refusal on today's path. A
