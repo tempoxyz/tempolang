@@ -12,10 +12,11 @@
 #   build=   validator (scripts/node-devnet/build-validator.sh, the node that
 #            runs), validator_pipe (the same with PIPE_PROPOSE=1: the
 #            pipelined propose's files), validator_xe (STATE_FILES=xe: xe's
-#            files and glue), follow (scripts/node-follow/build.sh: the live
-#            follower), files:NAME (src-tl/tests/NAME.files, in order) or
-#            list:PATH (a list of repo-relative paths, such as
-#            src-tl/witness_fix/sources.list)
+#            files and glue), validator_disk3 (STATE_FILES=disk3: the
+#            datadir node over r3 and the v2 store), follow
+#            (scripts/node-follow/build.sh: the live follower), files:NAME
+#            (src-tl/tests/NAME.files, in order) or list:PATH (a list of
+#            repo-relative paths, such as src-tl/witness_fix/sources.list)
 #   expect=  the tl0c error number: the first "tl0c: error N line L" must
 #            have N = expect
 #   at=      an extended regex the program's line L must match (the line the
@@ -98,6 +99,8 @@ compile() {
       (cd "$1" && PIPE_PROPOSE=1 KEEP_SRC="$3.src" sh "$ROOT/scripts/node-devnet/build-validator.sh" "$TL0C" "$3") > "$3.log" 2>&1 ;;
     validator_xe)
       (cd "$1" && STATE_FILES=xe KEEP_SRC="$3.src" sh "$ROOT/scripts/node-devnet/build-validator.sh" "$TL0C" "$3") > "$3.log" 2>&1 ;;
+    validator_disk3)
+      (cd "$1" && STATE_FILES=disk3 KEEP_SRC="$3.src" sh "$ROOT/scripts/node-devnet/build-validator.sh" "$TL0C" "$3") > "$3.log" 2>&1 ;;
     follow)
       (cd "$1" && KEEP_SRC="$3.src" TL0C="$TL0C" sh "$ROOT/scripts/node-follow/build.sh" "$ROOT/tests/crypto/tlc.sh" "$3") > "$3.log" 2>&1 ;;
     files:*)
