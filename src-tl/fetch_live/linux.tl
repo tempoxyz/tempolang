@@ -281,7 +281,10 @@ fn fl_stop() -> u64 {
 // duped. The explicit timeout is a safety bound, not a proof of helper work.
 fn fl_run(input: u64, output: u64, errors: u64, ms: u64) -> u64 {
     if fl_pid != 0 { return fl_die(71); }
-    let exe = fl_resolve(fl_av[0]); if exe == 0 { return 127; }
+    // A helper missing from PATH (jq on a fresh box) would otherwise end the
+    // run with exit 1 and no output at all: say which one.
+    let exe = fl_resolve(fl_av[0]);
+    if exe == 0 { fl_text(2, bufaddr(fls_noexe_pre)); fl_text(2, fl_av[0]); fl_text(2, bufaddr(fls_noexe_end)); return 127; }
     let infd = U64_ALL; let outfd = U64_ALL; let errfd = U64_ALL;
     if input != 0 { infd = fl_fd(sys_open(input, 524288, 0)); }
     if output != 0 { outfd = fl_fd(sys_open(output, 524865, 384)); }

@@ -134,3 +134,5 @@ var fls_parent_end: [u8; 23] = ": waiting for the RPC\n";
 var fls_reorg_pre: [u8; 17] = "fetch: reorg at ";
 var fls_reorg_mid: [u8; 19] = ", re-sending from ";
 var fls_sleep: [u8; 6] = "sleep";
+var fls_noexe_pre: [u8; 8] = "fetch: ";
+var fls_noexe_end: [u8; 21] = ": not found in PATH\n";
