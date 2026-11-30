@@ -253,6 +253,8 @@ var xad_n_put: u64;            // general records pooled by xe_adm_put
 var xad_n_fin: u64;
 var xad_n_rq: u64;
 var xad_n_ref: [u64; 16];      // refusals by code
+var xad_n_dgive: u64;          // xad_free of a ref in the pool not pooled (a slot given back twice)
+var xad_n_dbad: u64;           // xad_free of a ref past the pool
 var xad_fpon: u64;             // 1 once xe_adm_fp_init found region XM_R_FP
 var xad_fps: [u64; 16384];     // free footprint slots (a stack of XFP_NS)
 @range(16384) var xad_nfp: u64;
@@ -1064,14 +1066,18 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
 }
 
 // Frees pool slot ref (included in a finalized block, or dropped): its
-// pending cell, its debit and the slot. 0, or 1 when ref was not pooled.
+// pending cell, its debit and the slot. 0, or 1 when ref was not pooled
+// (counted: a ref past the pool in xad_n_dbad, one in it given back while
+// free in xad_n_dgive, xe_adm_dgive).
 @insns(3329)
 fn xad_free(ref: u64) -> u64 {
     if ref >= xad_pn || ref >= XAD_PMAX {
+        xad_n_dbad = wadd(xad_n_dbad, 1);
         return 1;
     }
     let dk = xad_live[ref];
     if dk == 0 {
+        xad_n_dgive = wadd(xad_n_dgive, 1);
         return 1;
     }
     let d = xad_rec(ref);
@@ -1565,6 +1571,16 @@ fn xe_adm_part(lo: u64, hi: u64, flo: u64, fhi: u64) -> u64 {
     xad_n_in = wsub(xad_n_in, 1);
     xad_n_ref[code & 15] = wsub(xad_n_ref[code & 15], 1);
     return 0;
+}
+
+// Refs given back that were not pooled (xad_free): ones in the pool
+// already free, a slot given back twice (0), ones past the pool (1).
+@insns(11)
+@total fn xe_adm_dgive(k: u64) -> u64 {
+    if k == 0 {
+        return xad_n_dgive;
+    }
+    return xad_n_dbad;
 }
 
 @insns(25)

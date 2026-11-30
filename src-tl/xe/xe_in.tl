@@ -106,6 +106,7 @@ const XIN_FWM = 65535;
 const XIN_FINC = 2147483648;   // a fin ring word's bit 31: its ref was finalized (included), else dropped (refs < 2^19, XAD_PMAX)
 const XIN_C_AS = 2816;         // control page: admission's process's seen cells put, overwritten early (2 words)
 const XIN_C_SX = 2832;         // and the records it sent today's path for a seen value it could not know
+const XIN_C_DG = 2840;         // and its pool slots given back twice (xe_adm_dgive)
 const XIN_WN = 4096;           // admission's process: records parked waiting for a balance (a copy each, with its raw bytes)
 const XIN_WNM = 4095;
 const XIN_WRB = 1048576;       // XIN_WN * XR_SZ
@@ -1819,6 +1820,10 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
     na_enum(xin_n_big);
     na_eput(47);
     na_enum(xin_n_fp);
+    // pool slots given back twice (xe_adm_dgive: 0 unless a ref is freed
+    // twice), last so the fields before keep their places
+    na_eputs(bufaddr(xin_m_dg), 7);
+    na_enum(xe_adm_dgive(0));
     na_eput(10);
     na_eflush();
     return 0;
@@ -1933,12 +1938,21 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
     // admission's time in passes that had work (us)
     na_eputs(bufaddr(xin_m_ab), 10);
     na_enum(xin_sv(ap, 14, xin_abusy) / 1000);
+    // pool slots given back twice: the leader's own (its general records')
+    // and admission's process's (its control page word), last
+    let dg = xe_adm_dgive(0);
+    if ap == 1 {
+        dg = wadd(dg, load64(mem_sl(xin_ctlp(), 4096, XIN_C_DG, 8)));
+    }
+    na_eputs(bufaddr(xin_m_dg), 7);
+    na_enum(dg);
     na_eput(10);
     na_eflush();
     return 0;
 }
 
 var xin_m_ab: [u8; 16] = " abusy_us ";
+var xin_m_dg: [u8; 8] = " dgive ";
 var xin_m_ap: [u8; 72] = " ap cpu/wait/fwd/ask/askd/fill/ref/tok/sp/sd/ev/sx/pass/nap/flt/park ";
 
 // The stats line's counter i: admission's process's (its control page
@@ -2087,6 +2101,7 @@ fn xin_apub() -> u64 {
     store64(c + XIN_C_AS, xsn_count(5));
     store64(c + XIN_C_AS + 8, xsn_count(7));
     store64(mem_sl(c, 4096, XIN_C_SX, 8), xsn_count(8));
+    store64(mem_sl(c, 4096, XIN_C_DG, 8), xe_adm_dgive(0));
     store64(c + XIN_C_A + 120, xin_n_park);
     if (xin_n_pass & 1023) == 0 {
         store64(c + XIN_C_A + 104, wsub(xo_faults(), xin_f0));

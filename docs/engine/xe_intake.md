@@ -687,7 +687,9 @@ flowchart LR
   reads, seen cells put, taken back and overwritten early, records sent today's path for a seen value the cache
   could not know, admission's passes, naps and page faults, records parked for a balance) and, in both settings,
   ` abusy_us`: admission's
-  time in passes that had records or fins.
+  time in passes that had records or fins. Both stats lines end with ` dgive`: pool slots given back while
+  free (xe_adm.tl xad_free of a ref not pooled, a slot given back twice; xe_adm_dgive), admission's process's and
+  the leader's, 0 in in.sh's runs.
 - **One copy of the state.** in.sh's check holds: admission's process maps no state; on the test's devnet its PSS
   is ~110 MB (its tables, its share of the slab and caches) against the consensus process's ~530 MB.
 
