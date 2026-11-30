@@ -44,11 +44,16 @@ const LZ_ENC = 9223372036854775808;  // bit 63 of the stored length: encoded
 const LZ_LEN = 9223372036854775807;  // the length bits
 const LZ_NONE = 18446744073709551615;
 const LZ_VS = 64;            // without TL_RPC_LZ_CHECK, one list in LZ_VS checks its round trip
+const LZ_DBM = 33558528;     // the dictionary's mapping: LZ_DB, then a page whose first word is the published count
 const LZ_TXWB = 1048576;     // lz_txw: IMP_MAX_TX (65536) entries of 16 bytes
 
-var lz_dict: u64;            // LZ_DB
+var lz_dict: u64;            // LZ_DBM
 var lz_ix: u64;              // LZ_HTB
 var lz_n: u64;               // values in the dictionary
+var lz_nw: u64;              // 1: lz_dict is shared and the first word of its last page holds
+                             // lz_n as published: xe's filer process appends (TL_XE_FIN_W=1,
+                             // src-tl/xe/xe_fin.tl), every reader takes it
+var lz_noenc: u64;           // 1: this process never encodes (xe's filer is the dictionary's writer)
 var lz_scr: u64;             // LZ_SCRB: rs_logs' decoded list
 var lz_chk: u64;             // LZ_SCRB: lz_enc's round trip
 var lz_eb: u64;              // LZ_SCRB: lz_enc's output
@@ -133,6 +138,37 @@ var lz_pfe: [u64; 8];        // per list (k & 7) its recipient's index cell + 1 
     return 0;
 }
 
+// The dictionary's values as readers see them: the shared count when the
+// filer process appends (lz_nw), else lz_n.
+@total fn lz_cnt() -> u64 {
+    if lz_nw == 0 || lz_dict == 0 {
+        return lz_n;
+    }
+    let v = load64(mem_sl(lz_dict, LZ_DBM, LZ_DB, 8));
+    if lz_n > v {
+        v = lz_n;                   // the writer's own values, not yet published
+    }
+    if v > LZ_DCAP {
+        return LZ_DCAP;
+    }
+    return v;
+}
+
+// The values the writer appended made visible to the other processes
+// (lz_nw): the count stored after every value's bytes, so a reader that
+// sees the count sees the values (x86 keeps stores in order; xe's filer
+// fences before it, src-tl/xe/xe_fin.tl xfw_file). Once a record's lists
+// are encoded (the filer, before it publishes the record; lz_pend_apply,
+// before it rewrites one), not once a value.
+fn lz_publish() -> u64 {
+    if lz_nw == 0 || lz_dict == 0 {
+        return 0;
+    }
+    // the first word of the dictionary's last page
+    store64(mem_sl(lz_dict, LZ_DBM, LZ_DB, 8), lz_n);
+    return 0;
+}
+
 // lz_v's id: found, else added while the dictionary has room; LZ_NONE
 // when neither.
 @total fn lz_find() -> u64 {
@@ -149,14 +185,14 @@ var lz_pfe: [u64; 8];        // per list (k & 7) its recipient's index cell + 1 
                 return LZ_NONE;
             }
             let id = lz_n;
-            mem_copy(mem_sl(lz_dict, LZ_DB, id * 32, 32), lz_vp(), 32);
+            mem_copy(mem_sl(lz_dict, LZ_DBM, id * 32, 32), lz_vp(), 32);
             store64(mem_sl(lz_ix, LZ_HTB, e * 8, 8), id + 1);
-            lz_n = id + 1;
+            lz_n = id + 1;          // published by lz_publish
             return id;
         }
         let id = c - 1;
         if id < LZ_DCAP {
-            if mem_eq(mem_sl(lz_dict, LZ_DB, id * 32, 32), lz_vp(), 32) == 1 {
+            if mem_eq(mem_sl(lz_dict, LZ_DBM, id * 32, 32), lz_vp(), 32) == 1 {
                 return id;
             }
         }
@@ -167,11 +203,11 @@ var lz_pfe: [u64; 8];        // per list (k & 7) its recipient's index cell + 1 
 
 // Dictionary value id (32 bytes; halts past the dictionary).
 @total @span(return, 32) fn lz_val(id: u64) -> u64 {
-    if lz_dict == 0 || id >= lz_n || id >= LZ_DCAP {
-        lz_bad = 1;                 // never: the decoder checks id < lz_n first
+    if lz_dict == 0 || id >= lz_cnt() || id >= LZ_DCAP {
+        lz_bad = 1;                 // never: the decoder checks id < lz_cnt() first
         return lz_vp();
     }
-    return mem_sl(lz_dict, LZ_DB, id * 32, 32);
+    return mem_sl(lz_dict, LZ_DBM, id * 32, 32);
 }
 
 // lz_v = the 20 bytes at a, left-padded.
@@ -683,7 +719,7 @@ var lz_dry: u64;             // 1: count lz_wp, write nothing
     lz_wb(148);                 // a 20-byte string
     if (h & 8) != 0 {
         let id = lz_getv();
-        if id >= lz_n {
+        if id >= lz_cnt() {
             lz_bad = 1;
             return 0;
         }
@@ -707,7 +743,7 @@ var lz_dry: u64;             // 1: count lz_wp, write nothing
             lz_wn(s20, 20);
         } else {
             let id = lz_getv();
-            if id >= lz_n {
+            if id >= lz_cnt() {
                 lz_bad = 1;
                 return 0;
             }
@@ -912,6 +948,9 @@ var lz_n_left: u64;
 
 // Marks slot s (block num) pending (node/rpc.tl, after storing it raw).
 @total fn lz_pend_set(s: u64, num: u64) -> u64 {
+    if lz_noenc == 1 {
+        return 0;                   // xe's filer encodes (its lists stay raw here)
+    }
     lz_pend_on = 1;
     lz_pend_s = s;
     lz_pend_num = wadd(num, 1);
@@ -941,7 +980,13 @@ fn lz_pend_step(budget: u64) -> u64 {
         lz_pend_on = 0;             // dropped by a reorg: nothing to rewrite
         return 0;
     }
-    let ntx = load64(rs_rec(s) + 8);
+    let l = rs_len[s];
+    let rec = rs_at(s, 0, l);
+    if l < RS_HDR {
+        lz_pend_on = 0;
+        return 0;
+    }
+    let ntx = load64(rec + 8);
     if ntx > IMP_MAX_TX {
         lz_pend_on = 0;
         return 0;
@@ -959,21 +1004,46 @@ fn lz_pend_step(budget: u64) -> u64 {
 
 // Stages up to budget more lists of slot s's ntx-tx record, from tx
 // lz_pend_k on (lz_pend_u bytes staged so far): 1 while some remain, 0 once
-// all are staged, 2 never (no list grows, so they fit as the kept ones did).
+// all are staged, 2 never (a list outside the record, or no room: no list
+// grows, so they fit as the kept ones did). The leader's lz_pend_step and
+// the encoder process (lzw_loop) stage a stored record through it.
 fn lz_stage_run(s: u64, ntx: u64, budget: u64) -> u64 {
-    if ntx > IMP_MAX_TX || lz_stage == 0 || lz_txw == 0 || lz_eb == 0 {
+    if s >= RS_SLOTS || ntx > IMP_MAX_TX || lz_stage == 0 || lz_txw == 0 || lz_eb == 0 {
         return 2;
     }
-    let k = lz_pend_k;
-    let u = lz_pend_u;
+    let l = rs_len[s];
+    let rec = rs_at(s, 0, l);
+    let k = lz_rec_enc(rec, l, ntx, lz_pend_k, lz_pend_u, budget);
+    if k == LZ_NONE {
+        return 2;
+    }
+    lz_pend_k = k;
+    lz_pend_u = lz_rec_u;
+    if k < ntx {
+        return 1;
+    }
+    return 0;
+}
+
+// The record at rec (l bytes, ntx txs, its lists raw): up to budget of its
+// lists from tx k on encoded into lz_stage (u bytes staged so far; lz_rec_u
+// after), each tx's staged offset and length word in lz_txw. The next tx,
+// or LZ_NONE when a list lies outside the record or would not fit (never).
+// lz_stage_run's, and xe's filer process's (src-tl/xe/xe_fin.tl), which
+// encodes a whole record before the leader stores it.
+var lz_rec_u: u64;
+@span(rec, l) fn lz_rec_enc(rec: u64, l: u64, ntx: u64, k0: u64, u0: u64, budget: u64) -> u64 {
+    let k = k0;
+    let u = u0;
     let c = 0;
     while k < ntx && c < budget && k < IMP_MAX_TX && c < IMP_MAX_TX fuel IMP_MAX_TX {
         let kf = k + LZ_PF2;
-        if kf < ntx && kf < IMP_MAX_TX {
-            let ef = rs_at(s, RS_HDR + kf * RS_TX, RS_TX);
+        if kf < ntx && kf < IMP_MAX_TX && RS_HDR + kf * RS_TX + RS_TX <= l {
+            let ef = mem_sl(rec, l, RS_HDR + kf * RS_TX, RS_TX);
             let nf = load64(ef + 120) & LZ_LEN;
-            if nf == 317 {
-                lz_pf_cell(kf, rs_at(s, load64(ef + 112), nf), nf);
+            let lf = load64(ef + 112);
+            if nf == 317 && lf <= l && nf <= l - lf {
+                lz_pf_cell(kf, mem_sl(rec, l, lf, nf), nf);
             } else {
                 lz_pfe[kf & 7] = 0;
             }
@@ -981,9 +1051,16 @@ fn lz_stage_run(s: u64, ntx: u64, budget: u64) -> u64 {
         if k + LZ_PF1 < ntx {
             lz_pf_ent(k + LZ_PF1);
         }
-        let e = rs_at(s, RS_HDR + k * RS_TX, RS_TX);
+        if RS_HDR + k * RS_TX + RS_TX > l {
+            return LZ_NONE;
+        }
+        let e = mem_sl(rec, l, RS_HDR + k * RS_TX, RS_TX);
         let n = load64(e + 120) & LZ_LEN;
-        let src = rs_at(s, load64(e + 112), n);
+        let lo = load64(e + 112);
+        if lo > l || n > l - lo {
+            return LZ_NONE;
+        }
+        let src = mem_sl(rec, l, lo, n);
         let w = n;
         let m = LZ_NONE;
         if n > 0 && n <= LZ_SCR {
@@ -996,7 +1073,7 @@ fn lz_stage_run(s: u64, ntx: u64, budget: u64) -> u64 {
             lz_enc_b = wadd(lz_enc_b, m);
         } else {
             if u > IMP_KEPT_CAP || n > IMP_KEPT_CAP - u || lz_stage == 0 {
-                return 2;
+                return LZ_NONE;         // never: no list grows, so they fit as the kept ones did
             }
             mem_copy(mem_sl(lz_stage, IMP_KEPT_CAP, u, n), src, n);
             u = u + n;
@@ -1007,7 +1084,7 @@ fn lz_stage_run(s: u64, ntx: u64, budget: u64) -> u64 {
         }
         lz_raw_b = wadd(lz_raw_b, n);
         if lz_txw == 0 {
-            return 2;
+            return LZ_NONE;
         }
         let tw = mem_sl(lz_txw, LZ_TXWB, wmul(k, 16), 16);
         store64(tw, wsub(u, w & LZ_LEN));
@@ -1015,12 +1092,8 @@ fn lz_stage_run(s: u64, ntx: u64, budget: u64) -> u64 {
         k = k + 1;
         c = c + 1;
     }
-    lz_pend_k = k;
-    lz_pend_u = u;
-    if k < ntx {
-        return 1;
-    }
-    return 0;
+    lz_rec_u = u;
+    return k;
 }
 
 // Rewrites slot s's record (ntx txs) with the u staged bytes of lists,
@@ -1030,14 +1103,36 @@ fn lz_pend_apply(s: u64, ntx: u64, u: u64) -> u64 {
         return 0;
     }
     let l = rs_len[s];
-    let h = rs_rec(s);
-    let lgo = wadd(RS_HDR + ntx * RS_TX, load64(h + 16));
-    let co = load64(h + 64);        // the certificate: after the raw lists
-    let cl = load64(h + 72);
-    let rec = rs_at(s, 0, l);
-    if wadd(rs_off[s], l) != rs_head_off || lgo > co || co > l || cl > l - co || u > co - lgo || u > IMP_KEPT_CAP {
+    if wadd(rs_off[s], l) != rs_head_off {
         lz_n_left = wadd(lz_n_left, 1);
-        return 0;                   // no longer the newest record (or never: its layout)
+        return 0;                   // no longer the newest record
+    }
+    lz_publish();
+    let nl = lz_rec_put(rs_at(s, 0, l), l, ntx, u);
+    if nl == 0 {
+        lz_n_left = wadd(lz_n_left, 1);
+        return 0;                   // never: its layout
+    }
+    rs_len[s] = nl;
+    rs_head_off = wadd(rs_off[s], nl);
+    lz_n_pend = wadd(lz_n_pend, 1);
+    return 0;
+}
+
+// The record at rec (l bytes, ntx txs, its lists raw) rewritten with the u
+// bytes lz_rec_enc staged: the staged lists over the raw ones, the
+// certificate moved down after them, each tx's offset and length word,
+// the certificate's offset; its new length, 0 when its layout does not
+// hold them (never).
+@span(rec, l) fn lz_rec_put(rec: u64, l: u64, ntx: u64, u: u64) -> u64 {
+    if ntx > IMP_MAX_TX || l < RS_HDR || lz_stage == 0 || lz_txw == 0 {
+        return 0;
+    }
+    let lgo = wadd(RS_HDR + ntx * RS_TX, load64(rec + 16));
+    let co = load64(rec + 64);      // the certificate: after the raw lists
+    let cl = load64(rec + 72);
+    if lgo > co || co > l || cl > l - co || u > co - lgo || u > IMP_KEPT_CAP {
+        return 0;
     }
     mem_copy(mem_sl(rec, l, lgo, u), mem_sl(lz_stage, IMP_KEPT_CAP, 0, u), u);
     if cl > 0 {
@@ -1045,17 +1140,16 @@ fn lz_pend_apply(s: u64, ntx: u64, u: u64) -> u64 {
     }
     let k = 0;
     while k < ntx && k < IMP_MAX_TX fuel IMP_MAX_TX {
+        if RS_HDR + k * RS_TX + RS_TX > l {
+            return 0;
+        }
         let e = mem_sl(rec, l, RS_HDR + k * RS_TX, RS_TX);
         store64(e + 112, wadd(lgo, lz_toff(k)));
         store64(e + 120, lz_tlen(k));
         k = k + 1;
     }
-    let nl = wadd(wadd(lgo, u), cl);
-    store64(rs_rec(s) + 64, wadd(lgo, u));
-    rs_len[s] = nl;
-    rs_head_off = wadd(rs_off[s], nl);
-    lz_n_pend = wadd(lz_n_pend, 1);
-    return 0;
+    store64(rec + 64, wadd(lgo, u));
+    return wadd(wadd(lgo, u), cl);
 }
 
 // The pending block's remaining lists, at once (before the next block is
