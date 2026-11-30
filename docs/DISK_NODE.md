@@ -489,7 +489,7 @@ outcome, and checks each recovery against a model.
 The default run (`E 1 6 2 1 0 3 3 64 3 0 10 1 3`: 6 blocks, bucket 2, both
 paths, P <= 3, OMAX 64, 10 sampled outcomes, RJ 3) prints one line,
 `meter: crashmc points X of K checked (exhaustive Y, sampled Z), outcomes O,
-recoveries R, P<=3, T s`; src-tl/tests/crashmc.heavy runs 16 blocks at two
+recoveries R, P<=3, T s`; src-tl/tests/crashmc.heavy runs 15 blocks at two
 bucket sizes with P <= 4, OMAX 1024, 48 samples, RJ 64 and the reopen after
 every outcome. tests/bugrev's crash_* cases put back b1dd9c68 (the meta
 chain unset at open) and the crash-related canaries (a merge's flip before
