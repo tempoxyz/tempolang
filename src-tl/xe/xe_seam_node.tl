@@ -112,7 +112,19 @@ var xsn_miss: u64;
 // own process: the seen table's (finalized transactions it admitted).
 @span(slot, 32) fn xe_adm_seen(slot: u64) -> u64 {
     if xsn_ap == 1 {
-        return xsn_kv_get(XSN_T_SEEN, slot);
+        // the cache holds no cell for the key, but its bucket overwrote a
+        // cell whose valid_before is at or past this record's (xad_vb, the
+        // record's own: a repeat's seen value is its valid_before), so the
+        // record may repeat an included transaction whose cell is gone: not
+        // known (xsn_sunk 1; xe_in.tl xin_dup sends it today's path, whose
+        // pl_admit reads the committed seen value)
+        let v = xsn_kv_get(XSN_T_SEEN, slot);
+        xsn_sunk = 0;
+        if xsn_kv_wm != 0 && xad_vb <= xsn_kv_wm {
+            xsn_sunk = 1;
+            return 18446744073709551615;
+        }
+        return v;
     }
     if xsn_ready == 0 {
         return 18446744073709551615;
@@ -507,7 +519,8 @@ var xsn_ps: [u8; 32];          // the slot queued
 
 // ---- admission in a process of its own (the header's caches) ----
 
-const XSN_SB = 524288;         // seen buckets, 64 bytes each: seq, then 3 cells of key and valid_before
+const XSN_SB = 524288;         // seen buckets, 64 bytes each: seq, then 3 cells of key and valid_before, then
+                               // the latest valid_before of a cell of another key the bucket overwrote (@56)
 const XSN_SBM = 524287;
 const XSN_SEENB = 33554432;    // XSN_SB * 64
 const XSN_T_SEEN = 0;          // key tables (xsn_kv): the seen values of sealed blocks' admitted transactions
@@ -551,17 +564,27 @@ var xsn_n_tok: u64;
 var xsn_n_put: u64;            // this process's key table cells put, taken back
 var xsn_n_del: u64;
 var xsn_n_ev: u64;             // seen cells overwritten before their expiry
+var xsn_sbm: u64;              // the seen table's bucket mask (XSN_SBM; TL_XE_SEEN_SB, a test's, fewer)
+var xsn_kv_wm: u64;            // xsn_kv_get: its bucket's @56 word when the key has no cell, else 0 (2^64 - 1: torn)
+var xsn_sunk: u64;             // admission: 1 when xe_adm_seen could not know the record's seen value
+var xsn_n_sx: u64;             // admission: records it sent today's path for that (xe_in.tl xin_dup)
 
 // xe_in.tl, before its forks (once): the caches mapped shared (seen
 // XSN_SEENB bytes, cap balance cells of 64 bytes, the XSN_TOKB-byte token
 // table), and the request ring's id. 0, or 1 when mapped already. cap is
-// admission's account cap (a power of two, at most 2^25).
+// admission's account cap (a power of two, at most 2^25). sb: the seen
+// table's buckets, XSN_SB unless a power of two below it (a test's small
+// cache, TL_XE_SEEN_SB).
 var xsn_mapped: u64;
-@once fn xsn_ap_map(cap: u64, rq: u64) -> u64 {
+@once fn xsn_ap_map(cap: u64, rq: u64, sb: u64) -> u64 {
     if xsn_mapped == 1 {
         return 1;
     }
     xsn_mapped = 1;
+    xsn_sbm = XSN_SBM;
+    if sb != 0 && sb < XSN_SB && (sb & (sb - 1)) == 0 {
+        xsn_sbm = sb - 1;
+    }
     xsn_baln = cap & 67108863;
     xsn_seen0 = xo_map(XSN_SEENB, XO_POP);
     xsn_mp0 = xo_map(XSN_SEENB, XO_POP);
@@ -593,7 +616,7 @@ fn xsn_ap_on() -> u64 {
     if xsn_seen0 == 0 {
         rt_fatal(97);
     }
-    return mem_sl(xsn_seen0, XSN_SEENB, 64 * (i & XSN_SBM), 64);
+    return mem_sl(xsn_seen0, XSN_SEENB, 64 * (i & xsn_sbm & XSN_SBM), 64);
 }
 
 // 1 when key table t is mapped (the leader's writes skip it otherwise).
@@ -620,25 +643,34 @@ fn xsn_ap_on() -> u64 {
 
 // Admission: key table t's value for the 32-byte key at slot (a seen slot,
 // a transaction hash), 0 when it has none (or a read kept tearing:
-// advisory).
+// advisory). xsn_kv_wm: when the key has no cell, the latest valid_before
+// of a cell of another key its bucket overwrote (0: none), so a key with
+// no cell whose valid_before is at most that may have had one; 2^64 - 1
+// when the read kept tearing.
 @span(slot, 32) fn xsn_kv_get(t: u64, slot: u64) -> u64 {
     let k = load64(slot) | 1;   // the key (never 0: 0 marks an empty cell)
     let b = xsn_kvb(t, k >> 40);
+    xsn_kv_wm = 18446744073709551615;
     let t = 0;
     while t < 4 fuel 4 {
         let s1 = load64(b);
         if (s1 & 1) == 0 {
             let v = 0;
+            let w = load64(b + 56);
             if load64(b + 8) == k {
                 v = load64(b + 16);
+                w = 0;
             }
             if load64(b + 24) == k {
                 v = load64(b + 32);
+                w = 0;
             }
             if load64(b + 40) == k {
                 v = load64(b + 48);
+                w = 0;
             }
             if load64(b) == s1 {
+                xsn_kv_wm = w;
                 return v;
             }
         }
@@ -649,7 +681,9 @@ fn xsn_ap_on() -> u64 {
 
 // Table t's one writer (XSN_T_SEEN admission's process, XSN_T_MP the
 // leader): its value for slot's key = vb, in its bucket (the key's cell,
-// else an empty or expired one at now, else the one expiring first).
+// else an empty or expired one at now, else the one expiring first). A
+// cell of another key it overwrites raises the bucket's @56 word to that
+// cell's valid_before (xsn_kv_get's xsn_kv_wm).
 @span(slot, 32) fn xsn_kv_put(t: u64, slot: u64, vb: u64, now: u64) -> u64 {
     if xsn_kv_on(t) == 0 {
         return 0;
@@ -685,6 +719,9 @@ fn xsn_ap_on() -> u64 {
     let s = load64(b);
     store64(b, wadd(s | 1, 0));
     let e2 = mem_sl(b, 64, 8 + 16 * c, 16);
+    if load64(e2) != k && load64(e2 + 8) > load64(b + 56) {
+        store64(b + 56, load64(e2 + 8));
+    }
     store64(e2, k);
     store64(e2 + 8, vb);
     store64(b, wadd(s | 1, 1));
@@ -997,8 +1034,10 @@ fn xsn_tok_refresh() -> u64 {
 }
 
 // The caches' counters (the stats line): 0 asks, 1 asks dropped, 2 fills,
-// 3 refreshes, 4 token reads, 5 seen puts, 6 seen takebacks, 7 evictions.
+// 3 refreshes, 4 token reads, 5 seen puts, 6 seen takebacks, 7 evictions,
+// 8 records whose seen value was not known (sent today's path).
 @total fn xsn_count(k: u64) -> u64 {
+    if k == 8 { return xsn_n_sx; }
     if k == 0 { return xsn_n_ask; }
     if k == 1 { return xsn_n_askd; }
     if k == 2 { return xsn_n_fill; }
