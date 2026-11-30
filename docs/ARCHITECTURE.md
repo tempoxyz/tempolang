@@ -10923,27 +10923,27 @@ facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
 
   | validator | validated / functions | strict | assumed | skipped | failed | paths | run time |
   |---|---|---|---|---|---|---|---|
-  | full | 4171 / 8355 | 2365 | 1806 | 4184 | 0 | 53867 | 35.0 s |
-  | disk3 | 4925 / 9647 (51.0%) | 2787 | 2138 | 4722 | 0 | 68222 | 33.1 s |
-  | xe | 4551 / 9010 | 2562 | 1989 | 4459 | 0 | 56534 | 33.8 s |
+  | full | 4173 / 8355 | 2366 | 1807 | 4182 | 0 | 53872 | 35.0 s |
+  | disk3 | 4927 / 9647 (51.0%) | 2788 | 2139 | 4720 | 0 | 68227 | 33.1 s |
+  | xe | 4553 / 9010 | 2563 | 1990 | 4457 | 0 | 56539 | 33.8 s |
 
-  Top skip reasons (full / disk3 / xe): a while loop (src-while) 2733 /
-  3052 / 2827; syscall6 396 / 525 / 440; arena_alloc 209 / 208 / 263;
+  Top skip reasons (full / disk3 / xe): a while loop (src-while) 2731 /
+  3050 / 2825; syscall6 396 / 525 / 440; arena_alloc 209 / 208 / 263;
   vcopy 189 / 191 / 190; viszero 138 / 139 / 138; vzero 109 / 123 / 110;
   mmap 100 / 116 / 154; division by a constant (src-div-const) 85 / 100 /
-  90. jcc mutants: 49/49 refuted (every 479th of the 23988 sites in
-  validated disk3 functions, of 167759; 23 sites jump to their
-  fall-through; 1 more equivalent, no path reaching it, in m_call; 0
-  skipped). Planted tl0c edits: 4/4 refuted (179f9a92 on pv_index_trap
+  90. jcc mutants: 50/50 refuted (every 479th of the 23991 sites in
+  validated disk3 functions, of 167568; 23 sites jump to their
+  fall-through, left out; 0 skipped; on earlier heads one or two more
+  were equivalent, no path reaching them, in m_call and lg_addr). Planted tl0c edits: 4/4 refuted (179f9a92 on pv_index_trap
   and pv_trusted_chain_trap, 00520437 on pv_trusted_spanlen_trap and
   pv_trusted_spanlen_const_trap: each "FAIL outcome x86=1 src=2 on path
-  0"). Building tvx: 2.2 s (tlc 2.9 s); the whole gate 359 s (validators 2 at a time, then 50 mutants). Run times vary by about 15% between runs on the shared Hand.
+  0"). Building tvx: 2.2 s (tlc 2.9 s); the whole gate 348 s (validators 2 at a time, then 50 mutants). Run times vary by about 15% between runs on the shared Hand.
 - Meter (scripts/meter.d/tvx.sh, reusing the gate's kept output when the
   input's and tvx's sha256 match): tvx, the disk3 validator's functions
   validated (strict and assumed); tvx_strict, those with no fact assumed;
   tvx_share, the validated share in tenths of a percent.
 
-Translation validation ratchet: tvx >= 4900 functions of the disk3 validator validated (4925 and 4926 of 9647 at the first measured runs, rounded down: main's own edits move the count by a few, as when a callee starts to reach arena_alloc; it only rises)
+Translation validation ratchet: tvx >= 4900 functions of the disk3 validator validated (4925 to 4927 of 9647 at the first measured runs, rounded down: main's own edits move the count by a few, as when a callee starts to reach arena_alloc; it only rises)
 Translation validation strict ratchet: tvx_strict >= 2780 functions validated with no checker fact assumed (2787 to 2791 at the first measured runs, rounded down; it only rises)
 Translation validation share ratchet: tvx_share >= 500 tenths of a percent of the disk3 validator's functions (510 at the first measured runs, rounded down; it only rises)
 
