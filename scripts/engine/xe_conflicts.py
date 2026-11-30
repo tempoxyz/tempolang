@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The bench workload's conflict graph per block, from a recorded chain.
 
-  python3 -I scripts/engine/xe_conflicts.py RPC_URL FIRST LAST [--json OUT]
+  python3 -I scripts/engine/xe_conflicts.py RPC_URL FIRST LAST [--json OUT] [--traces DIR]
 
 RPC_URL is a node serving the chain with its debug API (tempolang's
 debug_traceBlockByNumber, node/rpc_trace.tl, or Rust tempo's): the replaying
@@ -9,7 +9,15 @@ validator xe_box.sh verify or tests/node/pipe_devnet start. Every block from
 FIRST to LAST is read with its transactions and traced twice with
 prestateTracer: plain (every account, balance, nonce, code and storage slot a
 transaction touched) and diffMode (what it wrote). A state key is
-(address, field) for balance, nonce and code, or (address, slot).
+(address, field) for balance, nonce and code, or (address, slot). A key is
+written only when diffMode's post value differs from its pre value: pre
+lists every field of an account the transaction changed, post only the
+fields that changed, so a field in pre and not in post is unchanged. A slot
+in pre's storage and not in post's was cleared (written, when nonzero). An
+account in pre and not in post at all is counted (pre_only) but its fields
+are not taken as written. --traces DIR keeps each block's block and traces
+(DIR/N.json.gz) and reads them from there when present, so a range can be
+classified again without the node.
 
 Per block, and summed over the range:
   shared     transactions that write a key another transaction of the block
@@ -18,9 +26,10 @@ Per block, and summed over the range:
   keys       the shared keys, most transactions first, each labelled by what
              it is: a slot is matched against the balances-style mapping slot
              keccak(holder || i), i < 16, of the transaction's sender, its
-             transfer recipients and the block's beneficiary; a key that
-             matches none is global (a contract's counter, total supply, a fee
-             accumulator)
+             transfer recipients, the block's beneficiary and the fee manager;
+             a slot of the fee manager is feemanager.slot (fee accrual), of the
+             nonce precompile nonce.slot (a sender's 2D nonce); a key that
+             matches none is global (a contract's counter, total supply)
   component  the largest connected component of the conflict graph
              (transactions joined by a key one writes and another touches),
              as transactions and as a share of the block
@@ -29,11 +38,14 @@ Per block, and summed over the range:
              transaction of another shard writes, before and after the
              commutative keys (below) are taken out
   commutative  the keys a sharded engine would keep as per-shard deltas,
-             merged at block end: global keys and the beneficiary's own keys
-             written by more than one transaction (fee accrual, total supply,
-             the fee recipient's balance)
+             merged at block end: global keys, the beneficiary's and the fee
+             manager's own keys and the fee manager's slots written by more
+             than one transaction (fee accrual, total supply, the fee
+             recipient's and the fee manager's token balances)
+  writes     written keys per transaction and distinct written keys per
+             block (the write set's size before and after coalescing)
 """
-import hashlib, json, sys, urllib.request
+import gzip, hashlib, json, os, sys, urllib.request
 
 # keccak-256 (Ethereum's), pure Python
 RC = [0x0000000000000001, 0x0000000000008082, 0x800000000000808A, 0x8000000080008000,
@@ -92,6 +104,10 @@ def norm(a):
     return a.lower()
 
 
+FEE_MANAGER = '0xfeec' + '0' * 36
+NONCE = '0x4e4f4e4345' + '0' * 30
+
+
 def slot_hex(s):
     return '0x' + s[2:].rjust(64, '0').lower()
 
@@ -107,6 +123,48 @@ def keys_of(state):
         for s in (acct.get('storage') or {}):
             ks.add((a, slot_hex(s)))
     return ks
+
+
+def _hv(x):
+    """a trace value (hex string, number or None) as an int, for comparison"""
+    if x is None:
+        return None
+    if isinstance(x, int):
+        return x
+    x = str(x)
+    if x in ('', '0x'):
+        return 0
+    return int(x, 16) if x.startswith('0x') else int(x)
+
+
+def writes_of(r):
+    """diffMode {pre, post} -> (written keys, accounts in pre only)"""
+    pre, post = r.get('pre') or {}, r.get('post') or {}
+    w, pre_only = set(), 0
+    for addr in set(pre) | set(post):
+        a = norm(addr)
+        p = pre.get(addr) or {}
+        q = post.get(addr)
+        ps = p.get('storage') or {}
+        if q is None:
+            pre_only += 1
+            for sl, v in ps.items():
+                if _hv(v):
+                    w.add((a, slot_hex(sl)))
+            continue
+        for f in ('balance', 'nonce'):
+            if f in q and _hv(q[f]) != _hv(p.get(f)):
+                w.add((a, f))
+        if 'code' in q and (q['code'] or '0x') != (p.get('code') or '0x'):
+            w.add((a, 'code'))
+        qs = q.get('storage') or {}
+        for sl, v in qs.items():
+            if _hv(v) != _hv(ps.get(sl)):
+                w.add((a, slot_hex(sl)))
+        for sl, v in ps.items():
+            if sl not in qs and _hv(v):
+                w.add((a, slot_hex(sl)))
+    return w, pre_only
 
 
 SEL_TRANSFER = ('a9059cbb', '95777d59', '23b872dd')   # transfer, transferWithMemo, transferFrom
@@ -162,31 +220,54 @@ def label(key, holders, beneficiary):
             if h == addr:
                 return '%s.%s' % (who, f)
         return 'account.' + f
-    for holder, who in [(beneficiary, 'beneficiary')] + holders:
+    if addr == FEE_MANAGER:
+        return 'feemanager.slot'
+    if addr == NONCE:
+        return 'nonce.slot'
+    for holder, who in [(beneficiary, 'beneficiary'), (FEE_MANAGER, 'feemanager')] + holders:
         for i in range(16):
             if map_slot(holder, i) == f:
                 return 'map[%s][%d]' % (who, i)
     return 'global'
 
 
-def block_stats(n):
+TRACES = None
+
+
+def fetch(n):
+    """block n with its plain and diffMode traces, from TRACES when kept there"""
+    f = os.path.join(TRACES, '%d.json.gz' % n) if TRACES else None
+    if f and os.path.exists(f):
+        with gzip.open(f, 'rt') as h:
+            d = json.load(h)
+        return d['block'], d['pre'], d['dif']
     blk = rpc('eth_getBlockByNumber', [hex(n), True])
+    pre = dif = []
+    if blk['transactions']:
+        opt = lambda d: {'tracer': 'prestateTracer', 'tracerConfig': {'diffMode': d}}
+        pre = rpc('debug_traceBlockByNumber', [hex(n), opt(False)])
+        dif = rpc('debug_traceBlockByNumber', [hex(n), opt(True)])
+    if f:
+        os.makedirs(TRACES, exist_ok=True)
+        with gzip.open(f + '.tmp', 'wt') as h:
+            json.dump({'block': blk, 'pre': pre, 'dif': dif}, h)
+        os.replace(f + '.tmp', f)
+    return blk, pre, dif
+
+
+def block_stats(n):
+    blk, pre, dif = fetch(n)
     txs = blk['transactions']
     if not txs:
         return None
     beneficiary = norm(blk.get('miner') or blk.get('beneficiary') or '0x0')
-    opt = lambda d: {'tracer': 'prestateTracer', 'tracerConfig': {'diffMode': d}}
-    pre = rpc('debug_traceBlockByNumber', [hex(n), opt(False)])
-    dif = rpc('debug_traceBlockByNumber', [hex(n), opt(True)])
     T = len(txs)
     touch = [keys_of(p['result']) for p in pre]
-    write = []
+    write, pre_only = [], 0
     for d in dif:
-        r = d['result']
-        # what diffMode lists in post was written; a key only in pre was
-        # cleared (a storage slot set to zero, an account removed): written too
-        w = keys_of(r.get('post')) | (keys_of(r.get('pre')) - keys_of(r.get('post')))
+        w, po = writes_of(d['result'])
         write.append(w)
+        pre_only += po
     for i in range(T):
         touch[i] |= write[i]
     senders = [norm(t['from']) for t in txs]
@@ -217,7 +298,8 @@ def block_stats(n):
             hs.append((senders[i], 'sender'))
             hs += [(r, 'recipient') for r in rcp[i]]
         labels[k] = label(k, hs, beneficiary)
-    commut = {k for k in shared_w if labels[k] == 'global' or labels[k].startswith('beneficiary') or labels[k].startswith('map[beneficiary]')}
+    commut = {k for k in shared_w if labels[k] in ('global', 'feemanager.slot') or labels[k].startswith('beneficiary')
+              or labels[k].startswith('map[beneficiary]') or labels[k].startswith('map[feemanager]')}
     # components over conflict keys
     def comp(keys):
         uf = UF(T)
@@ -264,14 +346,16 @@ def block_stats(n):
         shard[P] = res
     top = sorted(conflict_keys, key=lambda k: -tcount[k])[:12]
     return {'block': n, 'txs': T, 'ww': ww, 'any': anyc, 'largest': big, 'largest_after_commutative': big_c,
-            'shards': shard, 'commutative_keys': len(commut),
+            'shards': shard, 'commutative_keys': len(commut), 'pre_only': pre_only,
+            'writes': sum(len(w) for w in write), 'distinct_writes': len(wcount),
             'top_keys': [{'key': '%s:%s' % k, 'label': labels[k], 'writers': wcount.get(k, 0), 'touchers': tcount[k],
                           'commutative': k in commut} for k in top]}
 
 
 def main():
-    global URL
+    global URL, TRACES
     URL, a, b = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+    TRACES = sys.argv[sys.argv.index('--traces') + 1] if '--traces' in sys.argv else None
     jo = sys.argv[sys.argv.index('--json') + 1] if '--json' in sys.argv else None
     rows = []
     for n in range(a, b + 1):
@@ -281,9 +365,11 @@ def main():
         rows.append(s)
         T = s['txs']
         print('block %d txs %d: write-write %.1f%% any-conflict %.1f%% largest component %d (%.1f%%; %d after commutative) '
-              'cross-shard P2/4/6/8 %s' % (n, T, 100 * s['ww'] / T, 100 * s['any'] / T, s['largest'], 100 * s['largest'] / T,
-                                           s['largest_after_commutative'],
-                                           ' '.join('%.1f%%->%.1f%%' % (100 * s['shards'][P][0] / T, 100 * s['shards'][P][1] / T) for P in (2, 4, 6, 8))))
+              'cross-shard P2/4/6/8 %s; writes %.2f/tx, %d distinct; pre_only %d' % (
+                  n, T, 100 * s['ww'] / T, 100 * s['any'] / T, s['largest'], 100 * s['largest'] / T,
+                  s['largest_after_commutative'],
+                  ' '.join('%.1f%%->%.1f%%' % (100 * s['shards'][P][0] / T, 100 * s['shards'][P][1] / T) for P in (2, 4, 6, 8)),
+                  s['writes'] / T, s['distinct_writes'], s['pre_only']))
         sys.stdout.flush()
     if not rows:
         print('no blocks with transactions in %d..%d' % (a, b))
@@ -293,16 +379,18 @@ def main():
           'after commutative %.1f%%' % (len(rows), T, 100 * sum(r['ww'] for r in rows) / T, 100 * sum(r['any'] for r in rows) / T,
                                         sorted(100 * r['largest'] / r['txs'] for r in rows)[len(rows) // 2],
                                         sorted(100 * r['largest_after_commutative'] / r['txs'] for r in rows)[len(rows) // 2]))
+    print('writes: %.2f keys/tx, %.2f distinct keys/tx after coalescing per block; %d accounts in a diff pre only' % (
+        sum(r['writes'] for r in rows) / T, sum(r['distinct_writes'] for r in rows) / T, sum(r['pre_only'] for r in rows)))
     for P in (2, 4, 6, 8):
         print('shards P=%d: cross-shard conflicting %.2f%% before, %.2f%% after commutative deltas' % (
             P, 100 * sum(r['shards'][P][0] for r in rows) / T, 100 * sum(r['shards'][P][1] for r in rows) / T))
     agg = {}
     for r in rows:
         for k in r['top_keys']:
-            e = agg.setdefault(k['label'] + ' ' + k['key'][:20], [0, 0, k['commutative']])
+            e = agg.setdefault(k['label'] + ' ' + k['key'], [0, 0, k['commutative']])
             e[0] += k['touchers']
             e[1] += k['writers']
-    print('hottest keys (touchers, writers over the range; label, address prefix):')
+    print('hottest keys (touchers, writers over the range; label, key):')
     for name, (t, w, c) in sorted(agg.items(), key=lambda x: -x[1][0])[:10]:
         print('  %8d %8d %s%s' % (t, w, name, ' (commutative)' if c else ''))
     if jo:

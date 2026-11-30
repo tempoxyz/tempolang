@@ -10,7 +10,8 @@
 #       TAG    an xe_box.sh run: $SD/results/TAG.store
 #       FIRST  first block (default 1), LAST last (default the chain's tip)
 # Writes $SD/results/TAG.cg/ (the replay, its datadir dd/, conflicts.txt,
-# conflicts.json). Env: SD (/data/storage), DS (bloat1gf), RETH
+# conflicts.json, traces/: each block's traces, kept so the range can be
+# classified again offline: xe_conflicts.py - FIRST LAST --traces DIR). Env: SD (/data/storage), DS (bloat1gf), RETH
 # ($SD/bin/tempo-reth), PORT (18745: the RPC; PORT+10, +11, +20 are taken
 # too), CG_KEEP (0: dd/ deleted at the end; 1 keeps it).
 set -u
@@ -34,7 +35,10 @@ import socket, sys
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(64); held = []
 while True: c, _ = s.accept(); held.append(c)' $((P + 20)) & up=$!
-setsid "$RETH" node --chain "$gen" --datadir "$out/dd" \
+# rust_replay.sh imports a chain whose block 1 links over the init alloc on
+# $out/merged.json: the follower's chain spec must be that one too
+spec=$gen; [ -s "$out/merged.json" ] && spec=$out/merged.json
+setsid "$RETH" node --chain "$spec" --datadir "$out/dd" \
   --http --http.addr 127.0.0.1 --http.port $P --http.api eth,debug \
   --disable-discovery --max-outbound-peers 0 --max-inbound-peers 0 \
   --port $((P + 10)) --authrpc.port $((P + 11)) \
@@ -45,7 +49,7 @@ i=0; while [ -z "$(bn)" ] && [ $i -lt 120 ]; do sleep 1; i=$((i + 1)); done
 tip=$(bn)
 [ -n "$tip" ] || { echo "xe_conflicts: tempo-reth's RPC did not come up ($out/node.log)" >&2; stop; exit 1; }
 [ -n "$last" ] || last=$((tip))
-python3 -I scripts/engine/xe_conflicts.py http://127.0.0.1:$P "$first" "$last" --json "$out/conflicts.json" | tee "$out/conflicts.txt"
+python3 -I scripts/engine/xe_conflicts.py http://127.0.0.1:$P "$first" "$last" --json "$out/conflicts.json" --traces "$out/traces" | tee "$out/conflicts.txt"
 rc=${PIPESTATUS[0]}
 stop
 [ "${CG_KEEP:-0}" = 1 ] || rm -rf "$out/dd"
