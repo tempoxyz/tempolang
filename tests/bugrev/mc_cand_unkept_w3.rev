@@ -5,6 +5,6 @@
 class=out-of-order-state
 fix="w3/restart (fix(node): keep our proposals in JOURNAL.cand before the vote)"
 file=node/pipe_glue.tl
-edit='s/    \/\/ durable before the voter journals its notarize vote for it\n    ppc_keep\(out\);\n    return ppc_voted\(\);/    return 1;/'
+edit='s/    let k = ppc_keep\(out\);\n    if k != 1 \{\n        return 0;\n    \}\n    return ppc_voted\(k\);\n\}/    return 1;\n}/'
 test='sh tests/node_mc/run.sh "$TL0C" 2'
 want='nodemc: P3 violated: path 2 .*the journal voted for p1 [0-9a-f]+, the restarted node does not hold it verified'

@@ -4522,13 +4522,17 @@ synced bytes, those plus a prefix of what was written since, cut at every
 header byte and the body's first, middle and last bytes, or the page
 cache: 855 states), a fresh node replays the finalized blocks (taken as
 durable) and makes its first propose call: every block the journal voted
-for above the tip is held and VT_VALID. Two findings fail it on main and
-are counted as known (`node_mc 5 0 6`, strict, exits 1 until they are
-fixed): in all 21 runs where an open, write or fdatasync of JOURNAL.cand
-fails, pipe_glue still hands the proposal to the voter unkept; and the
-file's directory is never fsynced after O_CREAT, so in 24 of the 54
-states where a power loss drops the file a block the journal voted for is
-gone. bugrev/mc_certify_pending_119, mc_certify_unverified_119,
+for above the tip is held and VT_VALID. Two findings failed it on
+afc5ab0e (`node_mc 5 0 6`, strict, exited 1 with 45 violations): in all
+21 runs where an open, write or fdatasync of JOURNAL.cand failed,
+pipe_glue still handed the proposal to the voter unkept; and the file's
+directory was never fsynced after O_CREAT, so in 24 of the 54 states
+where a power loss dropped the file a block the journal voted for was
+gone. Both are fixed (ppc_keep's PpcKept with ppc_voted's `@pre(k == 1)`:
+a failed write declines the proposal, a failed open, fdatasync or cut
+stops the node, vd_die 65, which node_mc's stub ends the case at; ppc_init
+fsyncs the directory before any record), and strict is the default run
+(`node_mc 5 0 7`: io unkept 0, dir lost 0). bugrev/mc_certify_pending_119, mc_certify_unverified_119,
 mc_sync_base_192, mc_cand_unkept_w3 and mc_cand_nosync_w3 put the bugs
 back in forms the type rules do not see (an empty held arm, a held arm
 that returns 1, a run failed through rv_sy_accept and rv_sy_unapplied, a
@@ -7745,7 +7749,11 @@ pipeline's zero cadence made the window wide; the non-pipelined node's
 the glue returns, pipelined or not, is first appended to JOURNAL.cand and
 fdatasync'd (node/pipe_cand.tl ppc_keep; ppc_voted, the glue's return of a
 proposal, is `@after(ppc_keep)`, so returning one unkept is 132:
-bugrev/cand_unkept_pipe), and the first propose call after a start feeds
+bugrev/cand_unkept_pipe; it takes ppc_keep's PpcKept with `@pre(k == 1)`,
+so a keep that failed is declined, code 96, not voted: 72 for a glue that
+does not check it, bugrev/cand_keep_unchecked; a failed fdatasync or cut
+of JOURNAL.cand stops the validator, 65, as the vote journal's does, and
+the file's directory is fsync'd once at the open), and the first propose call after a start feeds
 the blocks kept there above the committed tip to the node and verifies
 them on their parents (ppc_init: node_block, vt_node_certify), then
 declines once (code 97) so the voter asks again with the parent known.

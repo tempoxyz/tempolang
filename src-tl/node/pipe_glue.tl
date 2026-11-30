@@ -31,7 +31,8 @@
 // root_us the root wait, seal_us the real seal).
 // Every proposal it returns, pipelined or not, is first kept in
 // JOURNAL.cand (node/pipe_cand.tl ppc_keep, fdatasync'd: the voter journals
-// its notarize vote for it once this returns), and the first call after a
+// its notarize vote for it once this returns; one that could not be kept
+// is declined, 0 with vt_propose_code 96), and the first call after a
 // start restores the blocks kept there above the committed tip (ppc_init),
 // so a restart never holds a notarize vote for a block it cannot serve.
 
@@ -145,8 +146,11 @@ var ppg_k23: [u8; 8] = "full";
         if pp_xpropose(parent, view, ts_ms, out) != 1 {
             return 0;
         }
-        ppc_keep(out);
-        return ppc_voted();
+        let k = ppc_keep(out);
+        if k != 1 {
+            return 0;
+        }
+        return ppc_voted(k);
     }
     // the node input's cadence, kept for ppg_cadence
     if ppg_have == 0 {
@@ -161,8 +165,11 @@ var ppg_k23: [u8; 8] = "full";
         if pp_xpropose(parent, view, ts_ms, out) != 1 {
             return 0;
         }
-        ppc_keep(out);
-        return ppc_voted();
+        let k = ppc_keep(out);
+        if k != 1 {
+            return 0;
+        }
+        return ppc_voted(k);
     }
     ppg_nospec(nv);
     // our own DKG dealer log (node/val_glue.tl node_propose, vg_can_log:
@@ -215,7 +222,11 @@ var ppg_k23: [u8; 8] = "full";
     vg_kv(bufaddr(ppg_k21), 8, pp_n_hx);
     vg_kv(bufaddr(ppg_k22), 8, mp_n_hxhit);
     put(10);
-    // durable before the voter journals its notarize vote for it
-    ppc_keep(out);
-    return ppc_voted();
+    // durable before the voter journals its notarize vote for it; a
+    // proposal not kept is declined (vt_propose_code PPC_E_UNKEPT)
+    let k = ppc_keep(out);
+    if k != 1 {
+        return 0;
+    }
+    return ppc_voted(k);
 }

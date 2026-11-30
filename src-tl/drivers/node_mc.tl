@@ -49,11 +49,14 @@
 // first propose call (ppc_init restores JOURNAL.cand): every block the
 // journal voted for above the tip must then be held and verified.
 //
-// Known findings, counted and printed as "nodemc: known: ..." (failures
-// only with parts 4): a write, fdatasync or open of JOURNAL.cand that
-// fails (EIO) still hands the proposal to the voter unkept (io); the
-// file's directory is never fsynced after O_CREAT, so a power loss can
-// lose the whole file (dir: a crash state with no file).
+// Two findings that main had, still counted as "nodemc: known: ..." if
+// they come back (failures with parts 4, the default run's): a write,
+// fdatasync or open of JOURNAL.cand that fails (EIO) handing the proposal
+// to the voter unkept (io), and the file's directory never fsynced after
+// O_CREAT, so a power loss can lose the whole file (dir: a crash state
+// with no file). Fixed: ppc_keep's PpcKept declines a proposal not kept,
+// a failed open or fdatasync stops the validator (vd_die, below), and
+// ppc_init fsyncs the directory before the first record.
 //
 // Prints "nodemc: ..." (the counts) and "meter: nodemc properties P of 4
 // checked, crash points X, cases Y, T s" (P4, the F line after the commit,
@@ -474,6 +477,27 @@ const BS_FNV0 = 14695981039346656037;
 
 // --- what pipe_cand and pipe_glue take from the validator (stubs) --------------------
 var vg_m_node: [u8; 16] = "node:";
+// drivers/sx_validator.tl's vd_die: the validator stops. In an I/O failure
+// case (p3_io) that is what pipe_cand does when JOURNAL.cand's contents
+// are unknown (a failed open, fdatasync or cut): the proposal never
+// reaches the voter, so the case ends there, counted; anywhere else a stop
+// is a violation.
+var nm_mdie: [u8; 64] = "nodemc: P3 violated: the node stopped (vd_die) with code ";
+// The stub is the harness's world seam (tl0c/det.tl): node/pipe_cand.tl is
+// @deterministic and reaches vd_die, which reports and exits here.
+world node_mc_os { out: vd_die; }
+fn vd_die(code: u64) -> ! {
+    if nm_failop != 0 {
+        nm_add(4, 1);
+        nm_exit(0);
+    }
+    nm_s(bufaddr(nm_mdie), 64);
+    nm_n(code);
+    nm_c(10);
+    nm_vio(0, 6, 2);
+    nm_exit(250);
+    return 0;
+}
 fn vga_puts(s: u64, n: u64) -> u64 { return 0; }
 const VD_JCAP = 4096;
 var vd_jbuf: [u8; 4096] = "/nodemc/JOURNAL";
