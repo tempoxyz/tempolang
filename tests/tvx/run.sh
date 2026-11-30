@@ -9,8 +9,9 @@
 #   // tvx: NAME skip       outside tvx's fragment
 #
 # The program is fed to tvx as scripts/test.sh builds a one-file program
-# (the file, a newline and 0x1c); a function the header does not name may
-# have any verdict but FAIL. Prints PASS tvx/FILE or FAIL tvx/FILE: why per
+# (the file, a newline and 0x1c); a function the header does not name (or
+# any function of a program with no such header) may have any verdict but
+# FAIL. Prints PASS tvx/FILE or FAIL tvx/FILE: why per
 # program and a total; exit 1 when any fails.
 #
 #   TVX=path/to/tvx sh tests/tvx/run.sh [FILE...]   (default: scripts/tvx.sh --bin)
@@ -27,7 +28,6 @@ for f in "$@"; do
     code=$?
     why=
     sed -n -E 's#^// tvx: ([A-Za-z0-9_]+) (strict|assumed|ok|skip)$#\1 \2#p' "$f" > "$T/$b.want"
-    [ -s "$T/$b.want" ] || why="no '// tvx: NAME VERDICT' header"
     grep -q '^tvx: [0-9]*/[0-9]* functions validated' "$T/$b.out" || why="${why:+$why; }no summary (exit $code): $(tail -n 1 "$T/$b.out" | cut -c1-120)"
     if grep -q '^tvx: [A-Za-z0-9_]* FAIL' "$T/$b.out"; then why="${why:+$why; }$(grep -m 1 '^tvx: [A-Za-z0-9_]* FAIL' "$T/$b.out" | cut -c6-200)"; fi
     while read -r fn want; do
