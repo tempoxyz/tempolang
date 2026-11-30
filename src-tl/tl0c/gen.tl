@@ -5921,8 +5921,8 @@ var t0_mw_tp: u64;
 // Whether n's place in the source lets the function being compiled inline
 // it: n comes before it (il_cur), or n comes after it and this is a call
 // in the function's own body (not in an inlined one), and n is @total
-// (not @trusted) and on no cycle of the call graph, so the @insns walk
-// (tl0c/cost.tl) bounds it as the code it is. Inside an inlined
+// (not @trusted), on no cycle of the call graph and has no @insns, @cost
+// or @event (tl0c/cost.tl bounds its calls by those). Inside an inlined
 // body il_cur is that body's function, and only functions before it are
 // inlined there, so il_cur falls with every level past the first and
 // inlining cannot recurse.
@@ -5937,7 +5937,11 @@ var t0_mw_tp: u64;
     if f1 <= il_cur {
         return 1;
     }
-    // later: a @total function on no cycle of the call graph (sf_cyc)
+    // later: a @total function on no cycle of the call graph (sf_cyc),
+    // with no @insns, @cost or @event of its own (its calls keep those)
+    if ic_bud[n] != 0 || ic_cst[n] != 0 || ic_evf[n] != 0 {
+        return 0;
+    }
     return il_lvl == 0 && f1 > il_cur + 1 && (sf_attr[n] & (SF_A_TOTAL | SF_A_TRUSTED)) == SF_A_TOTAL && sf_fi[n] == f1 && sf_cyc[f1 - 1] == 0;
 }
 
