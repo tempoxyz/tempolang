@@ -537,6 +537,10 @@ check0 < tests/safety/ok_slots.tl => tests/safety/ok_slots.report
 !1 check0 < tests/safety/reject_slots_param65.tl => tests/safety/reject_slots_param65.report
 build0 < tests/safety/ok_slots_more.tl
 check0 < tests/safety/ok_slots_more.tl => tests/safety/ok_slots_more.report
+!1 build0 < tests/safety/reject_slots_select.tl => tests/safety/reject_slots_select.out
+!1 check0 < tests/safety/reject_slots_select.tl => tests/safety/reject_slots_select.report
+build0 < tests/safety/ok_slots_select.tl
+check0 < tests/safety/ok_slots_select.tl => tests/safety/ok_slots_select.report
 !1 build0 < tests/safety/reject_run_const_shadow.tl => tests/safety/reject_run_const_shadow.out
 !1 check0 < tests/safety/reject_run_const_shadow.tl => tests/safety/reject_run_const_shadow.report
 !1 build0 < tests/safety/reject_run_const_param.tl => tests/safety/reject_run_const_param.out
