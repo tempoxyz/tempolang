@@ -856,10 +856,50 @@ fn mm_accum(f: u64, v: u64) -> u64 {
         }
         if mm_haslet(f, v) {
             let ac = mm_accum(f, v);
-            if ac >= SF_INF {
+            if ac < SF_INF {
+                mm_put(b, 0, ac);
+                return 1;
+            }
+            // a local with several assignments "let v = E;" and "v = E;"
+            // (no other declaration, no element store): it holds one of
+            // their values, so at most the largest of their forms, slot
+            // by slot (a form of v itself has none: the depth runs out)
+            if dep < 3 || w + 3 >= MM_W - 2 || f >= SF_FN {
                 return 0;
             }
-            mm_put(b, 0, ac);
+            let r = mm_wb(w + 1);
+            mm_zero(r);
+            let any = 0;
+            let j = sf_bs[f];
+            let je = sf_be[f];
+            if j == 0 || je > MAX_TOK - 3 {
+                return 0;
+            }
+            while j < je fuel MAX_TOK {
+                if sf_tk(j) == TK_IDENT && sf_tv(j) == v && !sf_isp(j - 1, P_DOT) {
+                    if sf_isp(j + 1, P_COLON) || sf_isp(j + 1, P_LS) {
+                        return 0;
+                    }
+                    if sf_isp(j + 1, P_EQ) {
+                        let de = mm_stmt_end(j + 2);
+                        if de == SF_NONE || de <= j + 2 {
+                            return 0;
+                        }
+                        if mm_lin(dep - 1, np, f, j + 2, de, w + 2) == 0 {
+                            return 0;
+                        }
+                        mm_maxin(r, mm_wb(w + 2));
+                        any = 1;
+                    } else if sf_iskw(j - 1, S_LET) {
+                        return 0;
+                    }
+                }
+                j = j + 1;
+            }
+            if any == 0 {
+                return 0;
+            }
+            mm_addk(b, r, 1);
             return 1;
         }
         if gv_def[v] == 0 {
@@ -1175,7 +1215,11 @@ fn mm_isalloc(f: u64, t: u64) -> u64 {
 
 // The child block after a fork call at t in f ("X = F(...)" or "let X =
 // F(...)", then "if X == 0 {" before X is assigned again): its "{", or
-// SF_NONE.
+// SF_NONE; mm_che its last token. Or the parent's block "if X != 0 {
+// ... return ...; }" at the fork's depth (no break or continue in it):
+// the child is the rest of the block holding the fork, from the token
+// after that block to the "}" that closes it (node_follow.tl par_fork).
+var mm_che: u64;
 fn mm_child_at(f: u64, t: u64) -> u64 {
     if f >= SF_FN || t < 3 || t >= MAX_TOK - 1 {
         return SF_NONE;
@@ -1200,12 +1244,45 @@ fn mm_child_at(f: u64, t: u64) -> u64 {
     if e > MAX_TOK - 5 || j >= e {
         return SF_NONE;
     }
+    let d = 0;
+    let left = 0;
     while j < e fuel MAX_TOK {
         if sf_tk(j) == TK_IDENT && sf_tv(j) == x && sf_isp(j + 1, P_EQ) {
             return SF_NONE;
         }
         if sf_iskw(j, S_IF) && sf_tk(j + 1) == TK_IDENT && sf_tv(j + 1) == x && sf_isp(j + 2, P_EQEQ) && sf_tk(j + 3) == TK_NUM && sf_tv(j + 3) == 0 && sf_isp(j + 4, P_LB) {
+            mm_che = sf_match(j + 4);
             return j + 4;
+        }
+        if d == 0 && left == 0 && sf_iskw(j, S_IF) && sf_tk(j + 1) == TK_IDENT && sf_tv(j + 1) == x && sf_isp(j + 2, P_NE) && sf_tk(j + 3) == TK_NUM && sf_tv(j + 3) == 0 && sf_isp(j + 4, P_LB) && mm_ereturn(j + 4) {
+            let s = sf_match(j + 4) + 1;
+            let k = s;
+            let kd = 0;
+            while k <= e && k < MAX_TOK fuel MAX_TOK {
+                if sf_isp(k, P_LB) {
+                    kd = sf_sadd(kd, 1);
+                } else if sf_isp(k, P_RB) {
+                    if kd == 0 {
+                        if k <= s || sf_iskw(s, S_ELSE) {
+                            return SF_NONE;
+                        }
+                        mm_che = k;
+                        return s;
+                    }
+                    kd = kd - 1;
+                }
+                k = k + 1;
+            }
+            return SF_NONE;
+        }
+        if sf_isp(j, P_LB) {
+            d = sf_sadd(d, 1);
+        } else if sf_isp(j, P_RB) {
+            if d == 0 {
+                left = 1;
+            } else {
+                d = d - 1;
+            }
         }
         j = j + 1;
     }
@@ -2778,7 +2855,7 @@ fn mm_fn(f: u64) -> u64 {
                 if lb != SF_NONE && mm_nch < MM_NC {
                     let c = mm_nch;
                     mm_cb[c] = lb;
-                    mm_ce[c] = sf_match(lb);
+                    mm_ce[c] = mm_che;
                     mm_trips(0);
                     let tn = mm_tn;
                     if mm_tp != 0 {
@@ -2800,6 +2877,8 @@ fn mm_fn(f: u64) -> u64 {
                         mm_vsite(f, t, 1, ol);
                     } else if gend != 0 {
                         mm_vsite(f, t, 1, gl);
+                    } else if mm_trt[t] != 0 {
+                        mm_vsite(f, t, 1, mm_nl);
                     } else {
                         mm_vsite(f, t, 0, ll);
                     }
@@ -2812,6 +2891,8 @@ fn mm_fn(f: u64) -> u64 {
                     mm_take(f, t, 1, ol, 1);
                 } else if gend != 0 {
                     mm_take(f, t, 1, gl, gm);
+                } else if mm_trt[t] != 0 {
+                    mm_take(f, t, 1, mm_nl, 1);
                 } else {
                     mm_take(f, t, 0, ll, 1);
                 }
@@ -2829,6 +2910,9 @@ fn mm_fn(f: u64) -> u64 {
                         if in_once {
                             mm_trips(ol);
                         }
+                    } else if mm_trt[t] != 0 {
+                        c = 1;
+                        mm_trips(mm_nl);
                     } else {
                         mm_trips(ll);
                     }
@@ -2857,6 +2941,308 @@ fn mm_fn(f: u64) -> u64 {
         if mm_verb != 0 {
             mm_vfn(f);
         }
+    }
+    return 0;
+}
+
+// ---- transient mappings ----
+// "let x = A(...);" in f, A a mapping intrinsic (mmap(N), syscall6(9, a,
+// N, ...)) or a wrapper that maps one region and returns it (mm_mwrap),
+// and later in the same block, with no return, break or continue and no
+// assignment to x or N between, "U(x, N);" where U unmaps its arguments
+// (syscall6(11, x, N, ...) or mm_unmapper): the mapping is gone before f
+// returns (or its loop goes round), so at most one of it is live at a
+// time and it counts once in the process (mm_trt: the call's token).
+var mm_trt: [u8; MAX_TOK];
+var mm_ntr: u64;
+
+// The size argument's first token of the mapping intrinsic call at t
+// (mmap's first, syscall6(9, ...)'s third), mm_ae its end; else SF_NONE.
+fn mm_szarg(t: u64) -> u64 {
+    if t >= MAX_TOK - 1 {
+        return SF_NONE;
+    }
+    let v = sf_tv(t);
+    if v == S_MMAP {
+        return mm_argtok(t + 1, 0);
+    }
+    if v == S_SYSCALL6 {
+        return mm_argtok(t + 1, 2);
+    }
+    return SF_NONE;
+}
+
+// Whether parameter-like name v is assigned in function g ("v =").
+fn mm_assigned(g: u64, v: u64) -> u64 {
+    if g >= SF_FN {
+        fail_at(1, 0);
+    }
+    let j = sf_bs[g];
+    let e = sf_be[g];
+    if j == 0 || e > MAX_TOK - 2 {
+        return 1;
+    }
+    while j < e fuel MAX_TOK {
+        if sf_tk(j) == TK_IDENT && sf_tv(j) == v && sf_isp(j + 1, P_EQ) {
+            return 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Whether user function g maps one region of its first parameter's bytes
+// and returns it: one mapping intrinsic (not arena_alloc) in "return
+// A(...)" or "let m = A(...)" (m assigned nowhere else) with that size,
+// the parameter never assigned, no fork and no call that can reach an
+// allocation (mm_may), every return "return A(...)", "return m;" or a
+// literal (a literal only in a @trusted wrapper: its mapping failed).
+fn mm_mwrap(g: u64) -> u64 {
+    if g >= SF_FN {
+        fail_at(1, 0);
+    }
+    let t = sf_bs[g];
+    let e = sf_be[g];
+    if t == 0 || e > MAX_TOK - 4 || t >= e || mm_forkf[g] != 0 {
+        return 0;
+    }
+    let site = SF_NONE;
+    let m = SF_NONE;
+    let p0 = SF_NONE;
+    let j = t;
+    while j < e fuel MAX_TOK {
+        if j > 3 && sf_tk(j) == TK_IDENT && sf_isp(j + 1, P_LP) && !sf_isp(j - 1, P_DOT) {
+            let n = sf_tv(j);
+            if sf_user(n) {
+                let h = sf_fn_of(n);
+                if h >= SF_FN {
+                    fail_at(1, 0);
+                }
+                if mm_may[h] != 0 || mm_forkf[h] != 0 {
+                    return 0;
+                }
+            } else {
+                let a = mm_isalloc(g, j);
+                if a == 2 {
+                    return 0;
+                }
+                if a == 1 {
+                    if site != SF_NONE || n == S_ARENA {
+                        return 0;
+                    }
+                    site = j;
+                    if sf_iskw(j - 3, S_LET) && sf_tk(j - 2) == TK_IDENT && sf_isp(j - 1, P_EQ) {
+                        m = sf_tv(j - 2);
+                    } else if !sf_iskw(j - 1, S_RETURN) {
+                        return 0;
+                    }
+                    let s = mm_szarg(j);
+                    if s == SF_NONE || s >= MAX_TOK - 1 || mm_ae != s + 1 || sf_tk(s) != TK_IDENT {
+                        return 0;
+                    }
+                    p0 = sf_tv(s);
+                    if ic_lin_pidx(ic_lin_ft(g), p0) != 0 {
+                        return 0;
+                    }
+                }
+            }
+        }
+        j = j + 1;
+    }
+    if site == SF_NONE || mm_assigned(g, p0) {
+        return 0;
+    }
+    if m != SF_NONE && mm_letdef(g, m) == SF_NONE {
+        return 0;
+    }
+    let fs = sf_fs(g);
+    let tr = (sf_attr[fs] & SF_A_TRUSTED) != 0 || sf_trs[fs] != 0;
+    j = t;
+    while j < e fuel MAX_TOK {
+        if sf_iskw(j, S_RETURN) {
+            let x = j + 1;
+            let lit = sf_tk(x) == TK_NUM && sf_isp(x + 1, P_SEMI);
+            let ok = x == site || (lit && tr) || (m != SF_NONE && sf_tk(x) == TK_IDENT && sf_tv(x) == m && sf_isp(x + 1, P_SEMI));
+            if !ok {
+                return 0;
+            }
+        }
+        j = j + 1;
+    }
+    return 1;
+}
+
+// Whether user function u unmaps its first parameter's mapping of its
+// second parameter's bytes: "syscall6(11, p0, p1, ...)" at its body's top
+// level, neither parameter assigned.
+fn mm_unmapper(u: u64) -> u64 {
+    if u >= SF_FN {
+        fail_at(1, 0);
+    }
+    let j = sf_bs[u];
+    let e = sf_be[u];
+    if j == 0 || e > MAX_TOK - 8 || j >= e {
+        return 0;
+    }
+    let ft = ic_lin_ft(u);
+    j = j + 1;
+    let d = 0;
+    while j < e fuel MAX_TOK {
+        if sf_isp(j, P_LB) {
+            d = sf_sadd(d, 1);
+        } else if sf_isp(j, P_RB) {
+            if d > 0 {
+                d = d - 1;
+            }
+        } else if d == 0 && sf_tk(j) == TK_IDENT && sf_tv(j) == S_SYSCALL6 && sf_isp(j + 1, P_LP) && sf_tk(j + 2) == TK_NUM && sf_tv(j + 2) == 11 && sf_isp(j + 3, P_COMMA) && sf_tk(j + 4) == TK_IDENT && sf_isp(j + 5, P_COMMA) && sf_tk(j + 6) == TK_IDENT && sf_isp(j + 7, P_COMMA) {
+            let a = sf_tv(j + 4);
+            let b = sf_tv(j + 6);
+            if ic_lin_pidx(ft, a) == 0 && ic_lin_pidx(ft, b) == 1 && !mm_assigned(u, a) && !mm_assigned(u, b) {
+                return 1;
+            }
+            return 0;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Whether the let at t (the mapping's call) in f, of local x with size
+// token sz, is unmapped later in its block (mm_trt's rule).
+fn mm_trfree(f: u64, t: u64, x: u64, sz: u64, sze: u64) -> u64 {
+    if f >= SF_FN || t >= MAX_TOK - 2 || sze > MAX_TOK || sz >= sze || sze - sz > 16 {
+        return 0;
+    }
+    let e = sf_be[f];
+    let j = sf_match(t + 1);
+    if j <= t || e > MAX_TOK - 8 || j >= e || !sf_isp(j + 1, P_SEMI) {
+        return 0;
+    }
+    j = j + 2;
+    let d = 0;
+    // the end of the outermost loop begun after the let that holds j (a
+    // break or continue inside it stays inside the let's block)
+    let le = 0;
+    while j < e fuel MAX_TOK {
+        if le != 0 && j > le {
+            le = 0;
+        }
+        if sf_iskw(j, S_WHILE) && le == 0 {
+            let lb = mm_body(j, e);
+            if lb == SF_NONE {
+                return 0;
+            }
+            le = sf_match(lb);
+        }
+        if sf_isp(j, P_LB) {
+            d = sf_sadd(d, 1);
+        } else if sf_isp(j, P_RB) {
+            if d == 0 {
+                return 0;
+            }
+            d = d - 1;
+        } else if sf_iskw(j, S_RETURN) || ((sf_iskw(j, S_BREAK) || sf_iskw(j, S_CONTINUE)) && le == 0) {
+            return 0;
+        } else if sf_tk(j) == TK_IDENT && sf_isp(j + 1, P_EQ) && (sf_tv(j) == x || mm_toks_name(sz, sze, sf_tv(j))) {
+            return 0;
+        } else if d == 0 && sf_tk(j) == TK_IDENT && sf_isp(j + 1, P_LP) && (sf_isp(j - 1, P_SEMI) || sf_isp(j - 1, P_LB) || sf_isp(j - 1, P_RB)) {
+            let n = sf_tv(j);
+            let k0 = SF_NONE;
+            if n == S_SYSCALL6 && sf_tk(j + 2) == TK_NUM && sf_tv(j + 2) == 11 && sf_isp(j + 3, P_COMMA) {
+                k0 = 1;
+            } else if sf_user(n) {
+                let u = sf_fn_of(n);
+                if u >= SF_FN {
+                    fail_at(1, 0);
+                }
+                if mm_unmapper(u) {
+                    k0 = 0;
+                }
+            }
+            if k0 != SF_NONE {
+                let a = mm_argtok(j + 1, k0);
+                let ae = mm_ae;
+                let b = mm_argtok(j + 1, k0 + 1);
+                let be = mm_ae;
+                if a != SF_NONE && b != SF_NONE && ae == a + 1 && sf_tk(a) == TK_IDENT && sf_tv(a) == x && mm_toks_eq(b, be, sz, sze) {
+                    return 1;
+                }
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Whether tokens [a, ae) and [b, be) are the same (at most 16).
+fn mm_toks_eq(a: u64, ae: u64, b: u64, be: u64) -> u64 {
+    if ae <= a || be <= b || ae > MAX_TOK || be > MAX_TOK {
+        return 0;
+    }
+    let n = ae - a;
+    if n != be - b || n > 16 {
+        return 0;
+    }
+    let k = 0;
+    while k < n fuel 16 {
+        if sf_tk(a + k) != sf_tk(b + k) || sf_tv(a + k) != sf_tv(b + k) {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+// Whether name v is one of the tokens [a, ae) (at most 16).
+fn mm_toks_name(a: u64, ae: u64, v: u64) -> u64 {
+    if ae <= a || ae > MAX_TOK {
+        return 1;
+    }
+    let n = ae - a;
+    if n > 16 {
+        return 1;
+    }
+    let k = 0;
+    while k < n fuel 16 {
+        if sf_tk(a + k) == TK_IDENT && sf_tv(a + k) == v {
+            return 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn mm_trscan() -> u64 {
+    let i = 0;
+    while i < n_fl && i < SF_FN fuel SF_FN {
+        let t = sf_bs[i];
+        let e = sf_be[i];
+        if t == 0 || e > MAX_TOK - 2 {
+            e = 0;
+        }
+        while t < e fuel MAX_TOK {
+            if t > 3 && sf_iskw(t - 3, S_LET) && sf_tk(t - 2) == TK_IDENT && sf_isp(t - 1, P_EQ) && sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_LP) {
+                let n = sf_tv(t);
+                let s = SF_NONE;
+                if sf_user(n) {
+                    let g = sf_fn_of(n);
+                    if g >= SF_FN {
+                        fail_at(1, 0);
+                    }
+                    if mm_mwrap(g) {
+                        s = mm_argtok(t + 1, 0);
+                    }
+                } else if n != S_ARENA && mm_isalloc(i, t) == 1 {
+                    s = mm_szarg(t);
+                }
+                if s != SF_NONE && mm_trfree(i, t, sf_tv(t - 2), s, mm_ae) {
+                    mm_trt[t] = 1;
+                    mm_ntr = sf_sadd(mm_ntr, 1);
+                }
+            }
+            t = t + 1;
+        }
+        i = i + 1;
     }
     return 0;
 }
@@ -3267,6 +3653,7 @@ fn mm_check() -> u64 {
     mm_gscan();
     mm_main = mf - 1;
     mm_prep();
+    mm_trscan();
     mm_regrow_check();
     let w = 0;
     while w < MM_W fuel MM_W {

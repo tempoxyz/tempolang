@@ -963,3 +963,13 @@ check0 < tests/safety/ok_mem_rules.tl => tests/safety/ok_mem_rules.report
 build0 < tests/safety/ok_mem_every_access.tl
 check0 < tests/safety/ok_mem_every_access.tl => tests/safety/ok_mem_every_access.report
 build0 insns < tests/safety/ok_mem_every_access.tl => tests/safety/ok_mem_every_access.insns
+# Phase 3's default-on rules (a fork whose parent returns leaves the rest
+# of the block to the child; a local with several assignments counts at
+# their largest form; a mapping unmapped in its own block counts once):
+# a finite bound under main's budget that runs; 212 when a return can
+# leave the mapping mapped.
+build0 < tests/safety/ok_mem_phase3.tl
+mem0 < tests/safety/ok_mem_phase3.tl => tests/safety/ok_mem_phase3.mem
+check0 < tests/safety/ok_mem_phase3.tl => tests/safety/ok_mem_phase3.report
+!1 mem0 < tests/safety/reject_mem_transient.tl => tests/safety/reject_mem_transient.mem
+!1 check0 < tests/safety/reject_mem_transient.tl => tests/safety/reject_mem_transient.report
