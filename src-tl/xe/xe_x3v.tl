@@ -81,6 +81,26 @@ var x3v_n_fall: u64;
 var x3v_u: u64;
 var x3v_w: [u8; 64] = "xv_blk xv_hot xv_gen xv_keep xv_drop xv_bad xv_fall xv_us ";
 
+// node/voter.tl vt_node_block: 1 when a peer block's transactions are kept
+// as their bytes at its arrival (codec.tl dec_lazy 1): with xe's verify on,
+// unless TL_XE_VEAGER=1 (the whole decode at arrival, as before; read
+// once). The kernel copies its hot run's raw bytes (x3v_put) and the
+// generic rest decodes where it runs.
+var x3v_lz: u64;                   // 0 unread, 1 off, 2 on
+var x3v_k2: [u8; 16] = "TL_XE_VEAGER=";
+fn xe_vfy_lazy() -> u64 {
+    if x3v_lz == 0 {
+        x3v_lz = 1;
+        if x3v_enabled() == 1 && xe_getenv(bufaddr(x3v_k2), 13) != 1 {
+            x3v_lz = 2;
+        }
+    }
+    if x3v_lz == 2 {
+        return 1;
+    }
+    return 0;
+}
+
 // 1 when TL_XE_VERIFY=1 (read once).
 fn x3v_enabled() -> u64 {
     if x3v_on == 0 {
