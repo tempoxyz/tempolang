@@ -1753,8 +1753,6 @@ fn node_start(gen: u64) -> u64 {
         put_num(nv);
         put(10);
     }
-    // the mempool's slot buffers faulted in before the clock (node/mempool.tl mp_touch)
-    mp_touch();
     flush();
     // the machine, the cores held for the leader (and admission) and every
     // pool's count: one line (lib/layout.tl)
