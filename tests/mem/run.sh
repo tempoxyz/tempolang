@@ -8,6 +8,15 @@
 # past the cap, and the bound's input terms say so (over). bloat1gf (B = 1
 # GiB) ran: its input terms fit (unproven: the rest of the bound has no
 # finite value yet).
+# xe over disk3 (STATE_FILES=xe XE_COLD=disk3) at bloat75gf 150k under
+# MEM_CAP=24G, whose warm phase was OOM-killed (docs/REAL_STATE.md, X2 at
+# 386fc444): TL_V3_RT_MIB is a sixth of the cgroup, 4096, and the table's
+# four @mem_fill mappings count at their capacities from it (8.1 GB of
+# slot entries, 1.4 GB of account entries, 0.6 GB of index cells: 10.15 GB
+# of 27.6 GB mapped). With the data segment (18.8 GB, r3_pw's 16 GiB pool
+# counted whole) that is over 24 GiB: the configuration cannot be proven
+# to fit, the slot entries the largest input term; the rest of the bound
+# has no finite value (the RPC front's serving loops and others).
 # usage: tests/mem/run.sh   ($TL0C: the compiler, default seed/tlc)
 set -u
 TL0C=${TL0C:-$PWD/seed/tlc}
@@ -25,4 +34,10 @@ d=$((16777216 + 1073741824 / 64 + 1073741824 / 640))
 sh scripts/mem-config.sh "$T/xe.mem" $cap accounts=4194304 slots=$d codes=262144 code_bytes=1073741824 > "$T/1" 2>&1
 c=$?
 if [ $c = 3 ] || [ $c = 0 ]; then echo "PASS mem/bloat1gf ($(tail -n 1 "$T/1"))"; else echo "FAIL mem/bloat1gf: exit $c: $(tail -n 1 "$T/1")"; f=1; fi
+export C0_OUT=$T/xd3
+STATE_FILES=xe XE_COLD=disk3 sh scripts/node-devnet/build-validator.sh "$PWD/tests/node/check0/run.sh" "$T/b3" > /dev/null 2>&1
+"$TL0C" mem0 < "$T/xd3.tl" > "$T/xd3.mem" 2>&1 || :
+sh scripts/mem-config.sh "$T/xd3.mem" $cap TL_V3_RT_MIB=4096 > "$T/75" 2>&1
+c=$?
+if [ $c = 1 ] && grep -q '^fill v3t_sslab 8120176639 ' "$T/75" && grep -q '^over: .*largest: maps v3t_smaxn' "$T/75"; then echo "PASS mem/xe_d3_75g ($(grep '^fill v3t_sslab' "$T/75"); $(grep '^over' "$T/75"))"; else echo "FAIL mem/xe_d3_75g: exit $c: $(tail -n 1 "$T/75")"; f=1; fi
 exit $f

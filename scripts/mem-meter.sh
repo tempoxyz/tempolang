@@ -6,9 +6,12 @@
 # process bound is finite; a node build also counts the sites that leave
 # its mappings without a bound ("mem why ... maps" lines: an allocation
 # with no proven size or count, a call into a cycle that maps).
-#   scripts/mem-meter.sh        prints "mem programs N bounded B" and
+#   scripts/mem-meter.sh        prints "mem programs N bounded B",
 #                               "mem builds N bounded B mapping_causes C"
-#                               with a line per build
+#                               with a line per build, and "mem resident
+#                               R": the node builds' fixed mappings with a
+#                               resident bound (@mem_fill claims that hold,
+#                               "mem fill ... form" lines)
 # $TL0C: the compiler (default seed/tlc); MEM_JOBS: parallel jobs (4).
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -48,7 +51,7 @@ while read -r nm; do
   grep -q '^mem bound unbounded ' "$T/p_$nm.mem" || nb=$((nb + 1))
 done < "$T/progs"
 echo "mem programs $np bounded $nb"
-bb=0; mc=0
+bb=0; mc=0; rs=0
 for b in follow follow_full validator validator_xe validator_disk3; do
   f=$T/n_$b.mem
   bound=$(sed -n 's/^mem bound \([^ ]*\) .*/\1/p' "$f")
@@ -56,6 +59,9 @@ for b in follow follow_full validator validator_xe validator_disk3; do
   [ -n "$bound" ] || { echo "mem build $b FAIL: no mem0 report: $(head -c 200 "$f")"; continue; }
   [ "$bound" = unbounded ] || bb=$((bb + 1))
   mc=$((mc + c))
+  r=$(grep -c '^mem fill .* form ' "$f" || :)
+  rs=$((rs + r))
   echo "mem build $b bound $bound mapping_causes $c"
 done
 echo "mem builds 5 bounded $bb mapping_causes $mc"
+echo "mem resident $rs"

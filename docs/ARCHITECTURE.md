@@ -1603,13 +1603,60 @@ const in a `@trusted` function (counted, `trusted_sys`), `call2` targets
 memory (page tables, sockets, pipe buffers), page cache, and what a forked
 child writes of its parent's pages (copy-on-write: in the child). A mapping
 tried at a fixed address with a fallback mapping counts twice
-(store/state.tl's st_mapat). Touched pages of a fixed mapping are not
-seen: a table that grows inside its mapping (disk2's eviction gated off,
-disk3's slabs past their budget) is bounded only by the mapping's size.
-tests/safety ok_mem_bound, reject_mem_over and reject_mem_unbounded pin
-the rules.
+(store/state.tl's st_mapat). tests/safety ok_mem_bound, reject_mem_over
+and reject_mem_unbounded pin the rules.
+
+Resident bounds. A mapping's touched pages, not its size, are what the
+memory cgroup charges: disk3's slabs are mapped at their maximum (34.4 GiB
+of shared memory for the record table) and touched up to the entries
+handed out. `@mem_fill(C, K, W, "reason") var g` claims that the fixed
+mapping in g is touched at most `C * K + W` bytes: entries of K bytes
+handed out by the fill counter C and a window of W past them (pages
+populated ahead), or cells below a capacity C. tlc mem0 then prints
+
+    mem resident R maps M                      (the bound, each claimed mapping at min(size, C * K + W))
+    mem resident form maps C + K * input ...
+    mem fill G line L mapped S resident R by C [cap line L2] form F
+
+and main's `@mem_budget` checks the resident bound (the mapped one when
+nothing is claimed; another function's budget stays one call's mapped
+bytes). What the claim trusts is in its reason: that every index the
+program uses with g, read back from memory or not, is one C handed out
+(the escape; mem_resident counts the claims that hold). What it checks
+(error 214 where it fails): g has one assignment in the program, a
+mapping counted once in the process (an @once region or first-use
+block); C is an `@mem_input` (a capacity), or a fill counter whose every
+assignment is `C = C + 1;` in a function that reaches g, each held by a
+guard before it: `if N >= CAP { ... return ...; }` at the function's top
+level, N incremented there, when the increment is in the else of
+`if E != 0` (a free list: entries are reused before C grows, so C stays
+under the live count's capacity), else `if C >= CAP { ... return ...; }`
+in its own block; and CAP's form names an input, a capacity derived from
+a budget rather than the mapping's own size (214 on the guard's line
+otherwise). store/v3_rt.tl claims its two entry slabs (v3t_ahw / v3t_shw,
+held by v3t_anew / v3t_snew under v3t_amaxn / v3t_smaxn) and two indexes
+(v3t_acap / v3t_scap cells), its four capacities `@mem_input`s from
+v3t_init's TL_V3_RT_MIB; `scripts/mem-config.sh ... TL_V3_RT_MIB=N`
+derives them. bugrev/d3_fill_unheld puts the disk2 record-budget bug back
+(the slot table held only by its slab's size, so a skipped eviction grows
+its touched pages to 20 GiB) and 214 stops it on v3t_snew's guard; a
+skipped eviction alone (disk2's gate) is not a memory bug in disk3: the
+fill stays under v3t_smaxn and the table halts full (exit 95). At a 24
+GiB cgroup (TL_V3_RT_MIB 4096) the four count 10.15 GB of their 27.6 GB
+mapped; tests/mem/run.sh's xe_d3_75g evaluates xe over disk3 at the
+bloat75gf 150k cell whose warm phase was OOM-killed: with the data
+segment (18.8 GB, r3_pw's 16 GiB pool counted whole) the input terms are
+over 24 GiB, so it cannot be proven to fit, the slot entries the largest
+term; the rest of the bound has no finite value yet. Not seen: the data
+segment's untouched pages (counted whole), the other fixed mappings
+without a claim (the version slabs and journal, capped by constants; the
+RPC store's rs_mem, whose rs_cap is no input yet), and a forked child's
+own pages (each process is bounded alone). tests/safety ok_mem_fill and
+reject_mem_fill pin the rule.
 
 Memory ratchet: mem_bounded >= 103 programs (scripts/meter.d/mem.sh through scripts/mem-meter.sh: of the 133 test driver programs, src-tl/tests/*.files, those whose whole process bound tlc mem0 proves finite; it only rises; the 102 -> 100 dip after #787 was three refinement drivers that stopped building without the canary no-op stubs, fixed in 23d5c368).
+
+Memory ratchet: mem_resident >= 4 mappings (the node builds' fixed mappings counted at their fill counter's capacity: @mem_fill claims that hold, "mem fill ... form" lines; disk3's v3t_aslab, v3t_sslab, v3t_aix and v3t_six at the first count; it only rises).
 
 Memory ratchet: mem_node_causes <= 45 sites (the sites that leave a node build's mappings without a bound: the follower lite 7 and full 8, the validator full 2, xe 26 and disk3 2 at the first count, the validator's and disk3's two in the RPC front's serving loops; it only falls as bounds land).
 
