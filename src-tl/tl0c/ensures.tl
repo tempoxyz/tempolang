@@ -239,7 +239,7 @@ var es_cbad: u64;
 const ES_CP = 16;
 var es_cpa: [u64; ES_CP];
 var es_cpb: [u64; ES_CP];
-@capacity(ES_CP, drop) var es_ncp: u64;
+var es_ncp: u64;           // pairs in use (at most ES_CP)
 var es_cpn: u64;
 // The walked function's clause symbols (es_snap), and per open if (es_if_save,
 // up to ES_IFD deep) their versions and es_gev, es_lev, es_dv, es_dm,
@@ -3129,8 +3129,10 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
     es_cpa[q] = a;
     es_cpb[q] = b;
     es_cpn = q + 1;
-    if es_ncp < ES_CP {
-        es_ncp = es_ncp + 1;
+    // The pairs in use: the most slots written (no @capacity counter, so
+    // the program's counters keep their write bits, capck.tl cy_after).
+    if q + 1 > es_ncp {
+        es_ncp = q + 1;
     }
     return 0;
 }
