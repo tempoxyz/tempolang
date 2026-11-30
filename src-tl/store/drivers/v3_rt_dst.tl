@@ -1020,7 +1020,7 @@ fn rd_aput(i: u64) -> u64 {
     return v3t_aput(v3t_own(0), e, 1, rd_mg(wadd(b, 1)), rd_bbp(0), rd_bbp(32), rd_bbp(64));
 }
 
-fn rd_akill(i: u64) -> u64 {
+@pre(i < RD_NA) fn rd_akill(i: u64) -> u64 {
     if rd_xe == 1 && rd_xany(i) == 1 {
         return 0;
     }
@@ -1331,10 +1331,7 @@ fn rd_xsq_set(q: u64, v: u64) -> u64 {
 }
 
 // 1 when account i or a slot of it is marked.
-fn rd_xany(i: u64) -> u64 {
-    if i >= RD_NA {
-        return pf_halt(RD_E_IDX);
-    }
+@pre(i < RD_NA) fn rd_xany(i: u64) -> u64 {
     if rd_xa[i] == 1 {
         return 1;
     }
@@ -1646,7 +1643,8 @@ fn rd_xe_say(id: u64, v: u64) -> u64 {
 fn rd_step1() -> u64 {
     if rd_open != RD_NONE {
         let r = rd_below(100);
-        let i = rd_below(RD_NA);
+        // below RD_NA (rd_below's answer); the remainder says so to the checker
+        let i = rd_below(RD_NA) % RD_NA;
         if r < 24 {
             rd_aput(i);
         } else if r < 28 {
