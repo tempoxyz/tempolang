@@ -961,13 +961,16 @@ const D3S_E_XOP = 120;
 const D3S_E_XRESET = 121;
 const D3S_E_XACK = 122;
 const D3S_E_XPATH = 123;
+const D3S_E_XVIEW = 124;           // TL_D3X_SETTLE=stream: the validator's view is not the store the workers forked over
 
 // r3 restarted under the stager between blocks: the workers stopped, the
 // rings reset, the stager forks the new ones over its store (every layer
-// merged into its pages, so they read the pages alone at entry P), and
-// the published entries from P stream in, then xe's pending blocks below
-// r3's position (node/state_disk3_xe.tl d3e_xpath); the kept slots and the
-// path stream at the next sync, as after any restart.
+// merged into its pages, so they read the pages alone at entry P; with
+// TL_D3X_SETTLE=stream over the pages as they are, and the finalized
+// layers above them stream in first), and the published entries from P
+// stream in, then xe's pending blocks below r3's position
+// (node/state_disk3_xe.tl d3e_xpath); the kept slots and the path stream
+// at the next sync, as after any restart.
 fn d3s_xrestart() -> u64 {
     r3_stop(r3_prod(D3sProd.Stop));
     // the first step that failed (one exit for them all)
@@ -1001,6 +1004,19 @@ fn d3s_xrestart() -> u64 {
         d3s_np = 0;
         d3s_top = V3T_NONE;
         d3s_fins = 0;
+        if d3x_stream == 1 {
+            // the workers read the pages as the stager had them: its
+            // finalized layers above them first (node/state_disk3_stx.tl
+            // d3x_r3_layers)
+            let lm = d3x_r3_layers();
+            if lm == D3X_NONE {
+                e = D3S_E_XVIEW;
+            } else {
+                d3s_n_xcatch = wadd(d3s_n_xcatch, lm);
+            }
+        }
+    }
+    if e == 0 {
         d3s_xcatch(pq, d3x_put);
         let xp = d3e_xpath(r3_prod(D3sProd.Xcatch));
         if xp == 18446744073709551615 {

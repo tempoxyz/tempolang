@@ -98,7 +98,8 @@ fn d3t_stx_bk(at: u64, got: u64) -> u64 {
 //                    to the head
 //   TL_D3S_XCAN=K    r3's catch-up under the stager: 1 it streams no record,
 //                    2 it starts one entry late, 3 r3's own region read-only
-//                    in the workers the stager forks
+//                    in the workers the stager forks, 4 with
+//                    TL_D3X_SETTLE=stream one finalized layer too few
 //   TL_D3H_HKCAN=1   node/state_disk3_hot.tl: every hinted hashed key off by
 //                    a bit before its check
 //   TL_D3H_CHECK=2   check mode, every slot taken as noted (d3h_noted; the
@@ -271,6 +272,13 @@ fn d3t_s_pq(pq: u64) -> u64 {
         return wadd(pq, 1);
     }
     return pq;
+}
+
+fn d3t_s_layers(n: u64) -> u64 {
+    if d3t_xcan == 4 && n > 0 {
+        return n - 1;
+    }
+    return n;
 }
 
 fn d3t_h_env() -> u64 {

@@ -148,6 +148,12 @@ fn d3t_s_pq(pq: u64) -> u64 {
     return pq;
 }
 
+// node/state_disk3_stx.tl: the finalized layers a stream restart streams
+// (d3x_r3_layers, TL_D3X_SETTLE=stream)
+fn d3t_s_layers(n: u64) -> u64 {
+    return n;
+}
+
 // node/state_disk3.tl and state_disk3_hot.tl: the knob read at the store's
 // open (sb_store_load)
 fn d3t_h_env() -> u64 {
