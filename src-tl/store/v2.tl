@@ -5395,7 +5395,11 @@ fn v2_rd_load(g: u64) -> u64 {
     let ss = v2_soft;
     let wid = v2_wal_id;
     v2sx_own();
+    // a reader's view of the layers and their union kept across the reset
+    // (store/v2_delta.tl v2l_view_keep): the advance that follows shifts it
+    v2l_view_keep();
     v2_reset();
+    v2l_view_back();
     v2_soft = 1;
     v2_wal_id = wid;
     v2_gen = g;

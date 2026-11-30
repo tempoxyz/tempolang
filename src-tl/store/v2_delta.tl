@@ -414,6 +414,31 @@ fn v2l_view_set(n: u64, fin: u64) -> u64 {
         v2l_vadds = wadd(v2l_vadds, 1);
         return 0;
     }
+    // a merge folded the view's oldest layers into the pages: the union
+    // without them (v2lu_shift), then the appended ones merged in
+    let m = v2l_view_shift(n);
+    if m != V2_NONE && v2lu_noshift == 0 {
+        let keep = wsub(v2l_n, m);
+        if keep > V2L_LCAP {
+            return v2l_halt(V2L_HALT);
+        }
+        let l2 = 0;
+        while l2 < keep && l2 < V2L_LCAP fuel V2L_LCAP {
+            v2l_set_id(l2, v2l_cr(V2L_IDS + 8 * l2));
+            l2 = l2 + 1;
+        }
+        v2l_n = keep;
+        v2lu_shift(m);
+        let a2 = keep;
+        while a2 < n && a2 < V2L_LCAP fuel V2L_LCAP {
+            v2l_set_id(a2, v2l_cr(V2L_IDS + 8 * a2));
+            v2l_n = a2 + 1;
+            v2lu_add(a2);
+            a2 = a2 + 1;
+        }
+        v2l_vshifts = wadd(v2l_vshifts, 1);
+        return v2lu_check();
+    }
     let l = 0;
     while l < n && l < V2L_LCAP fuel V2L_LCAP {
         v2l_set_id(l, v2l_cr(V2L_IDS + 8 * l));
@@ -424,6 +449,91 @@ fn v2l_view_set(n: u64, fin: u64) -> u64 {
     return 0;
 }
 var v2l_vadds: u64;               // views a reader took by merging only the appended layers
+var v2l_vshifts: u64;             // and by dropping the oldest ones first (v2lu_shift)
+var v2lu_noshift: u64;            // 1: a view that dropped layers rebuilds the union (as before v2lu_shift)
+var v2lu_vcheck: u64;             // 1: each shifted union checked against a rebuild (tests; v2lu_check)
+
+// A reader's view of the layers kept across its reload of the pages
+// (store/v2.tl v2_rd_load: v2_reset drops it), so the view that follows
+// an adoption shifts the union (v2lu_shift) rather than merging every
+// live layer into an empty one. The references name this process's own
+// positions (v2l_ids, which v2_reset leaves), and no entry of a layer the
+// new view lacks is read again. Not in the process that owns the shared
+// regions, nor with no union (v2l_rd_scan) or v2lu_noshift.
+var v2l_sv_on: u64;
+var v2l_sv_n: u64;
+var v2l_sv_fin: u64;
+var v2l_sv_na: u64;
+var v2l_sv_ns: u64;
+var v2l_sv_st: u64;
+fn v2l_view_keep() -> u64 {
+    v2l_sv_on = 0;
+    if v2l_mine() == 1 || v2l_rscan == 1 || v2lu_noshift == 1 || v2lu_ready == 0 {
+        return 0;
+    }
+    v2l_sv_n = v2l_n;
+    v2l_sv_fin = v2l_fin;
+    v2l_sv_na = v2lu_na;
+    v2l_sv_ns = v2lu_ns;
+    v2l_sv_st = v2lu_stale;
+    v2l_sv_on = 1;
+    return 1;
+}
+
+// After the reload's v2_reset: the view v2l_view_keep kept, back. 1 when
+// it was.
+fn v2l_view_back() -> u64 {
+    if v2l_sv_on == 0 {
+        return 0;
+    }
+    v2l_sv_on = 0;
+    let n = v2l_sv_n;
+    let f = v2l_sv_fin;
+    let na = v2l_sv_na;
+    let ns = v2l_sv_ns;
+    if n > V2L_LCAP || f > n || na > V2LU_CAP || ns > V2LU_CAP {
+        return 0;
+    }
+    v2l_n = n;
+    v2l_fin = f;
+    v2lu_na = na;
+    v2lu_ns = ns;
+    v2lu_stale = 0;
+    if v2l_sv_st != 0 {
+        v2lu_stale = 1;
+    }
+    return 1;
+}
+
+// The published view's first n layers against this process's (its union
+// fresh): the count of this view's oldest layers the new one lacks when the
+// new one is the rest of this view, in order, with layers appended above,
+// else V2_NONE. Ids rise with the position.
+fn v2l_view_shift(n: u64) -> u64 {
+    if v2lu_stale == 1 || v2l_n == 0 || v2l_n > V2L_LCAP || n > V2L_LCAP {
+        return V2_NONE;
+    }
+    if n == 0 {
+        // every layer folded
+        return v2l_n;
+    }
+    let f = v2l_cr(V2L_IDS);
+    let m = 0;
+    while m < v2l_n && m < V2L_LCAP && v2l_id(m) < f fuel V2L_LCAP {
+        m = m + 1;
+    }
+    if m == 0 || wsub(v2l_n, m) > n {
+        return V2_NONE;
+    }
+    let u = 0;
+    while u < V2L_LCAP && wadd(m, u) < v2l_n fuel V2L_LCAP {
+        if v2l_id(wadd(m, u)) != v2l_cr(V2L_IDS + 8 * u) {
+            return V2_NONE;
+        }
+        u = u + 1;
+    }
+    return m;
+}
 
 // A reader whose reads of the layers are few (node/state_disk3_rd.tl: the
 // split mempool process misses the record table a few dozen times a block)
@@ -1578,7 +1688,8 @@ fn v2l_it_accts() -> u64 {
 // pages, are hidden: a wipe drops them from the slot union). Each append
 // merges its layer in (v2lu_add: a gallop per layer entry, the union's runs
 // between them copied in bulk); a
-// drop (an adoption) or a pop rebuilds it from the layers that are left. A
+// pop rebuilds it from the layers that are left, and a reader's view that
+// lost its oldest layers to a merge drops their references (v2lu_shift). A
 // lookup (v2l_acct, v2l_slot, v2l_leaves) is then one binary search, not one
 // per layer.
 
@@ -1894,6 +2005,117 @@ fn v2lu_add(l: u64) -> u64 {
     return 0;
 }
 
+// The union after the view lost its oldest m layers (a merge folded them
+// into the pages; the positions already the new view's: what was layer
+// m + p is p). A key whose newest entry was in a folded layer leaves it
+// (the pages hold it now); every other reference moves down by m. An
+// account's wipe bit stays only when a live layer at or below its entry
+// wiped the owner (a wipe folded into the pages no longer hides anything
+// above them). A slot hidden by a wipe was hidden by a newer layer's, which
+// is live too, so the slots only lose the folded layers' references. The
+// union is a function of the live layers, so this is what v2lu_rebuild
+// makes (v2lu_check), in one pass over the references instead of a merge
+// of every live layer.
+fn v2lu_shift(m: u64) -> u64 {
+    v2lu_init();
+    let sb = v2lu_ac;
+    let db = 1 - sb;
+    let k = 0;
+    let i = 0;
+    while i < v2lu_na && i < V2LU_CAP fuel V2LU_CAP {
+        let r = v2lu_rd(sb, i);
+        let l = (r >> 32) & 0xFFFF;
+        if l >= m {
+            let j = r & 0xFFFFFFFF;
+            let nr = ((l - m) << 32) | j;
+            if (r & V2LU_W) != 0 && v2lu_wipes(l - m, j) == 1 {
+                nr = nr | V2LU_W;
+            }
+            v2lu_wr(db, k, nr);
+            k = wadd(k, 1);
+        }
+        i = i + 1;
+    }
+    if k > V2LU_CAP {
+        return v2l_halt(V2L_HALT + 1);
+    }
+    v2lu_ac = db;
+    v2lu_na = k;
+    let ssb = 2 + v2lu_sc;
+    let sdb = 3 - v2lu_sc;
+    k = 0;
+    i = 0;
+    while i < v2lu_ns && i < V2LU_CAP fuel V2LU_CAP {
+        let r2 = v2lu_rd(ssb, i);
+        let l3 = (r2 >> 32) & 0xFFFF;
+        if l3 >= m {
+            v2lu_wr(sdb, k, ((l3 - m) << 32) | (r2 & 0xFFFFFFFF));
+            k = wadd(k, 1);
+        }
+        i = i + 1;
+    }
+    if k > V2LU_CAP {
+        return v2l_halt(V2L_HALT + 1);
+    }
+    v2lu_sc = 1 - v2lu_sc;
+    v2lu_ns = k;
+    v2lu_shifts = wadd(v2lu_shifts, 1);
+    return 0;
+}
+var v2lu_shifts: u64;
+
+// 1 when a live layer at or below position l wiped the owner of layer l's
+// account entry j (v2lu_add's rule: the entry's own wipe, or one an older
+// entry of the key carried).
+fn v2lu_wipes(l: u64, j: u64) -> u64 {
+    let e = v2l_ae(l, j);
+    if (pf_r64(e, V2L_AE, 208) & V2_OP_WIPE) != 0 && v2l_canary != 2 {
+        return 1;
+    }
+    let key = mpt_sl(e, V2L_AE, 0, 32);
+    let p = 0;
+    while p < l && p < V2L_LCAP fuel V2L_LCAP {
+        let x = v2l_afind(p, key);
+        if x != V2_NONE && (pf_r64(v2l_ae(p, x), V2L_AE, 208) & V2_OP_WIPE) != 0 && v2l_canary != 2 {
+            return 1;
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+// A digest of the union's references (both arrays, in order).
+fn v2lu_digest() -> u64 {
+    let h = wadd(v2lu_na, wmul(v2lu_ns, 1000003));
+    let i = 0;
+    while i < v2lu_na && i < V2LU_CAP fuel V2LU_CAP {
+        h = wadd(wmul(h, 1099511628211), wadd(v2lu_rd(v2lu_ac, i), i));
+        i = i + 1;
+    }
+    i = 0;
+    while i < v2lu_ns && i < V2LU_CAP fuel V2LU_CAP {
+        h = wadd(wmul(h, 1099511628211), wadd(v2lu_rd(2 + v2lu_sc, i), i));
+        i = i + 1;
+    }
+    return h;
+}
+
+// Tests (v2lu_vcheck): the union a shift made against a rebuild from the
+// live layers; exit V2L_HALT + 4 when they differ. 0.
+fn v2lu_check() -> u64 {
+    if v2lu_vcheck != 1 {
+        return 0;
+    }
+    let d = v2lu_digest();
+    v2lu_rebuild();
+    if v2lu_digest() != d {
+        return v2l_halt(V2L_HALT + 4);
+    }
+    v2lu_checks = wadd(v2lu_checks, 1);
+    return 0;
+}
+var v2lu_checks: u64;
+
 // The union rebuilt from the live layers.
 fn v2lu_rebuild() -> u64 {
     v2lu_stale = 0;
@@ -1966,7 +2188,8 @@ fn v2lu_rebuild() -> u64 {
     return 0;
 }
 
-// Counters: 0 merges into the union, 1 rebuilds, 2 accounts, 3 slots.
+// Counters: 0 merges into the union, 1 rebuilds, 2 accounts, 3 slots, 4
+// shifts (v2lu_shift), 5 shifts checked (v2lu_check).
 @total fn v2lu_stat(i: u64) -> u64 {
     if i == 0 {
         return v2lu_adds;
@@ -1976,6 +2199,12 @@ fn v2lu_rebuild() -> u64 {
     }
     if i == 2 {
         return v2lu_na;
+    }
+    if i == 4 {
+        return v2lu_shifts;
+    }
+    if i == 5 {
+        return v2lu_checks;
     }
     return v2lu_ns;
 }

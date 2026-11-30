@@ -213,7 +213,7 @@ var d3_m_mem7: [u8; 16] = " skipped ";
 // d3_commit_to (the commit, d3_idle included)
 var d3_lns: [u64; 8];
 var d3_m_lt: [u8; 128] = "state_disk3 L: commits=| pre_us=| build_us=| reclaim_us=| c1_us=| hf_us=| x_us=| commit_us=|";
-var d3_m_lt2: [u8; 128] = " views=| view_us=| sxi=| sxf=| sxb=| ld0_us=| ldm_us=| ldi_us=| sxpub=| sxskip=| hfb=| hfk=| hfr=| minflt=| majflt=| pop_mib=|";
+var d3_m_lt2: [u8; 160] = " views=| view_us=| sxi=| sxf=| sxb=| ld0_us=| ldm_us=| ldi_us=| sxpub=| sxskip=| hfb=| hfk=| hfr=| minflt=| majflt=| pop_mib=| ush=| uchk=| urb=|";
 var d3_m_mem5: [u8; 16] = " budget MiB ";
 // the stager's counters on the node's log after the mem line (its
 // "stx built=" line, node/state_disk3_stx.tl d3x_report)
@@ -397,15 +397,17 @@ fn d3_ltline() -> u64 {
     // the view advances (state_disk2_rd.tl), the shared index's counters
     // (store/v2.tl v2sx_stat), the nonce feeder's, and this process's minor
     // and major faults so far (/proc/<pid>/stat fields 10 and 12: over
-    // commits=, the faults a block), and the record table's MiB populated
+    // commits=, the faults a block), the record table's MiB populated, and
+    // the layers' union's shifts, those checked and its rebuilds
+    // (store/v2_delta.tl v2lu_stat 4, 5, 1)
     k = 0;
     i = 0;
-    while k < 16 fuel 16 {
-        while i < 128 && d3_m_lt2[i] != '|' fuel 128 {
+    while k < 19 fuel 19 {
+        while i < 160 && d3_m_lt2[i] != '|' fuel 160 {
             put(d3_m_lt2[i]);
             i = i + 1;
         }
-        if i < 128 {
+        if i < 160 {
             i = i + 1;
         }
         let v = 0;
@@ -427,8 +429,14 @@ fn d3_ltline() -> u64 {
             v = d3x_pfld(d3_getpid(), 10);
         } else if k == 14 {
             v = d3x_pfld(d3_getpid(), 12);
-        } else {
+        } else if k == 15 {
             v = v3t_stat(15) / 1048576;
+        } else if k == 16 {
+            v = v2lu_stat(4);
+        } else if k == 17 {
+            v = v2lu_stat(5);
+        } else {
+            v = v2lu_stat(1);
         }
         put_num(v);
         k = k + 1;
