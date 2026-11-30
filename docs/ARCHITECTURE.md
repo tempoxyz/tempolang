@@ -1438,6 +1438,85 @@ sealed type or a minted unit; 44 of 87 when the meter landed). It only goes
 up as steps get their tokens; a listed function missing from its file fails
 the meter.
 
+#### Memory bounds
+
+`tlc mem0` (`src-tl/tl0c/mem.tl`, after check0's passes) proves an upper
+bound on the memory of a program's process and prints it, for every
+program with a `main`, with no annotation:
+
+    mem bound B data D text T stack S arena A maps M files F sites N trusted_sys N call2 N forks N
+    mem init I arena A maps M files F          (main outside its loops, and what runs once)
+    mem form maps C + K * input ...            (when the bound names an input)
+    mem why line L fn F maps xN G=...          (a site that leaves the bound without one)
+    mem site line L bytes N kind K             (the largest sites from main)
+
+The bound is the RW segment (`data_size`: every global, exact from the
+layout), the code, the stack (the 8 MiB default RLIMIT_STACK, trusted),
+the arena (`arena_alloc`'s bump allocator over one mapping of
+`T0_ARENA_SIZE`, 16 GiB: what is allocated from it, at most that) and the
+anonymous mappings (`mmap(n)`, `syscall6(9, ...)` with MAP_ANONYMOUS or
+shared, a page each for rounding); file mappings (page cache) print beside
+it. It is computed bottom-up over the call graph (`sf_ord`): per function,
+the bytes one call allocates, a linear form `C + K * input + P * param`
+with fixed-point coefficients (16 bits of fraction):
+
+- a site's size is its argument's form (literals, consts, `@mem_input`
+  globals, parameters the body never assigns, a local with one `let`, a
+  global with one assignment in the program, `+ * / <<` by consts, `wadd`,
+  `wmul`), else the argument's proven upper bound (`ic_ahi`, safety.tl's
+  real walk), else none;
+- it counts its size times the trips of the loops around it (`ic_trip`,
+  else the loop's fuel: exhausted fuel traps; a trip bound linear in a
+  parameter, `ic_ltp`, where the numeric one is only a large fuel); a call
+  counts the callee's form with the arguments' forms in place of its
+  parameters; a block that ends in `return` and holds no `break` or
+  `continue` runs once per call (the larger of its path and the rest
+  counts, not their sum); a call into a cycle that can reach an allocation
+  has no bound;
+- what runs once in the program counts once: an `@once` region (rule 73
+  proves it), a first-use function inferred without `@once` (its body opens
+  with `if ... || G != 0 || ... { return ...; }` or `G == 1`, and its first
+  statement that calls anything sets G to an allocation, a call that never
+  returns 0, or 1, where every assignment to G in the program does the
+  same), a first-use block `if G == 0 { G = <allocation> }` (once per
+  element for `g[k]`) and a high-water mark that only moves to a constant
+  (`if K > cap[e] { ...; cap[e] = K; }`, every store of cap a constant at
+  least K: once per element);
+- main's loops are its run phase, the rest its init phase; a forked child's
+  block (`X = fork(); if X == 0 { ... }`) is its own process and not counted
+  in the parent's.
+
+`@mem_input("NAME") var g` makes the bound keep g as a variable (an input
+that sizes memory: store/state.tl's table capacities), read at its
+`@range` for the number. `@mem_budget(N)` on main states the process's
+budget, on another function the bytes one call allocates: check0 and mem0
+fail with 212 at the largest site (followed into callees that are not
+`@trusted`) when the bound is above N, 213 at a site without a bound.
+node/state_disk3.tl's `d3_idle` (between blocks: the record table back to
+its budget) carries `@mem_budget(0)`: bugrev/d3_evict_grow puts the disk2
+eviction bug's class back as an idle pass that maps a new slab instead of
+evicting, and 212 stops it on that line. `scripts/mem-config.sh` evaluates
+a build's input terms at a configuration against a cap: tests/mem/run.sh
+shows xe in memory at bloat10gf (201,326,592 slots from the 10 GiB dump)
+over 24 GiB with the slot slab its largest term, as REAL_STATE.md's
+start-up OOM found, and bloat1gf within it.
+
+Trusted, and so outside the bound: `syscall6` with a number that is no
+const in a `@trusted` function (counted, `trusted_sys`), `call2` targets
+(counted), MAP_FIXED over a mapping already counted, the kernel's own
+memory (page tables, sockets, pipe buffers), page cache, and what a forked
+child writes of its parent's pages (copy-on-write: in the child). A mapping
+tried at a fixed address with a fallback mapping counts twice
+(store/state.tl's st_mapat). Touched pages of a fixed mapping are not
+seen: a table that grows inside its mapping (disk2's eviction gated off,
+disk3's slabs past their budget) is bounded only by the mapping's size.
+tests/safety ok_mem_bound, reject_mem_over and reject_mem_unbounded pin
+the rules.
+
+Memory ratchet: mem_bounded >= 102 programs (scripts/meter.d/mem.sh through scripts/mem-meter.sh: of the 131 test driver programs, src-tl/tests/*.files, those whose whole process bound tlc mem0 proves finite; it only rises).
+
+Memory ratchet: mem_node_causes <= 45 sites (the sites that leave a node build's mappings without a bound: the follower lite 7 and full 8, the validator full 2, xe 26 and disk3 2 at the first count, the validator's and disk3's two in the RPC front's serving loops; it only falls as bounds land).
+
 #### Checks on by default
 
 tl0 is becoming one language, tl, whose checker proves what tl-ledger
