@@ -54,7 +54,9 @@ if [ $g = 1 ]; then
 fi
 # WL_FUND=signed (workload.sh, fixture presets): fund as txgen fund would,
 # with signed mints instead of the node's faucet (workload.py fund)
-if [ "${1:-}" = fund ] && [ "${WL_FUND:-}" = signed ]; then
+# (fund --help passes through: helpers.nu asks it to pick txgen fund over its
+# own per-address faucet calls)
+if [ "${1:-}" = fund ] && [ "${WL_FUND:-}" = signed ] && [ -n "$spec" ]; then
   af=$(mktemp); "$WL_TXGEN" addresses -s "$spec" -f plain > "$af" || exit 1
   uv run -q --no-project --with eth-account==0.13.7 --with 'eth-hash[pycryptodome]' python3 -I "$WL_R/scripts/verify/workload.py" fund \
     "$rpc" "$af" "${WL_FUND_AMOUNT:-1000000000000}" "$WL_TOKENS" 1000000000 "${WL_FUND_OUT:-}"
