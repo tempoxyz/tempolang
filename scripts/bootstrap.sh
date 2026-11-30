@@ -27,7 +27,7 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 # the seed is built in the default code layout (tlc build0 reads these)
-unset TL_ALIGN_FN TL_ALIGN_LOOP TL_TEXT_PAD
+unset TL_ALIGN_FN TL_ALIGN_LOOP TL_TEXT_PAD TL_COLD
 work=${BOOTSTRAP_DIR:-$root/target/bootstrap}
 mkdir -p "$work"
 files=$(sed 's|^|src-tl/|' seed/FILES)

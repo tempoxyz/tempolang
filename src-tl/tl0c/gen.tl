@@ -111,9 +111,10 @@ var t0_lay: [u64; 4];
 }
 
 // ---- cold blocks (TL_COLD, target_zen4.tl "code layout") ----
-// With TL_COLD=1 an if with no else whose then block always exits and
-// starts with a call statement (xe_tx's "xe_slow(m, res, 7); return wo;",
-// a refusal's or a fatal's report) is a cold block: gen_if emits it in
+// By default (TZ_COLD_DEFAULT; TL_COLD=0 turns it off) an if with no else
+// whose then block always exits and starts with a call statement (xe_tx's
+// "xe_slow(m, res, 7); return wo;", a refusal's or a fatal's report) is a
+// cold block: gen_if emits it in
 // place as always and notes it here, and t0_cold_move, after ic_check (so
 // every bound is the inline code's), moves its code past the program's
 // end. The condition's last jump, which skipped the block, flips to jump
@@ -8824,7 +8825,7 @@ var t0_kf_at: u64;    // the rest of its condition (after &&)
     }
     // a cold block's condition ends in one jcc to f (TL_COLD)
     let cj = 0;
-    if kf == 0 && mh == 0 && rc_mode == 0 && t0_lay_get(T0_LAY_COLD, 0) != 0 {
+    if kf == 0 && mh == 0 && rc_mode == 0 && t0_lay_get(T0_LAY_COLD, TZ_COLD_DEFAULT) != 0 {
         cj = t0_cold_jcc(f);
     }
     let cb0 = asm_len;
