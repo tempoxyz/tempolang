@@ -16,7 +16,9 @@
 //         16  u64 gas_limit | 24 u64 valid_before | 32 u64 max_fee_per_gas
 //         40  u64 max_priority_fee_per_gas | 48 u128 amount
 // line 1  64  u64 pos (the producer's ring position) | 72 u32 raw_len | 76 u32 intrinsic gas
-//         80  u64 raw_ref (the raw EIP-2718 bytes' offset in the producer's raw arena)
+//         80  u64 raw_ref (the raw EIP-2718 bytes' offset in the producer's raw arena;
+//             XR_RAW_BIG + a cell's index for bytes over the arena's cell: xe_src.tl's
+//             big store)
 //         88  u64 valid_after | 96 tx hash (32)
 // line 2 128  replay hash (32) | 160 seen slot (32)
 // line 3 192  sender (20) | 212 recipient (20) | 232 token (20)
@@ -52,6 +54,7 @@ field XR_POS: Off;
 const XR_LEN = 72;           // u32 raw_len, u32 intrinsic gas
 const XR_RAW = 80;
 field XR_RAW: Off;
+const XR_RAW_BIG = 4611686018427387904;   // raw_ref at or above (2^62): XR_RAW_BIG + a cell of xe_src.tl's big store holds the raw bytes
 const XR_VA = 88;
 field XR_VA: Timestamp;
 const XR_HASH = 96;

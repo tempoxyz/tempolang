@@ -242,13 +242,28 @@ fn xpp_b(v: u64) -> u64 {
     if n < 56 {
         return 1;
     }
-    let k = 1;
-    let t = n >> 8;
-    while t > 0 && k < 8 fuel 8 {
-        k = k + 1;
-        t = t >> 8;
+    if n < 256 {
+        return 2;
     }
-    return 1 + k;
+    if n < 65536 {
+        return 3;
+    }
+    if n < 16777216 {
+        return 4;
+    }
+    if n < 4294967296 {
+        return 5;
+    }
+    if n < 1099511627776 {
+        return 6;
+    }
+    if n < 281474976710656 {
+        return 7;
+    }
+    if n < 72057594037927936 {
+        return 8;
+    }
+    return 9;
 }
 
 fn xpp_hdr(base: u64, n: u64) -> u64 {
@@ -425,25 +440,42 @@ fn xpp_extra() -> u64 {
 @insns(220) fn xpp_item_len(r: u64) -> Len {
     let x = xe_src_rec(r);
     let n = xr_raw_len(x);
-    if n == 0 || n > XSV_RAWC {
+    if n == 0 || n > XBG_MAX {
         rt_fatal(70);
         return 0;
     }
-    let raw = xe_src_raw(r, n);
+    let raw = xe_src_rawx(r, x, n);
     if load8(raw) >= 0xc0 || (n == 1 && load8(raw) < 0x80) {
         return n;
     }
     return xpp_hlen_of(n) + n;
 }
 
+// 0 when written; for a raw over its source's cell its length, nothing
+// written (xpp_item_big writes it: its copy is up to XBG_MAX bytes, past
+// this budget's).
 @insns(9800) fn xpp_item(r: u64) -> u64 {
     let x = xe_src_rec(r);
     let n = xr_raw_len(x);
+    // 1 .. XBG_MAX: xpp_block's xpp_item_len halted on any other length
+    // for the same refs
     if n == 0 || n > XSV_RAWC {
-        rt_fatal(70);
+        return n;
+    }
+    let raw = xe_src_rawc(r, n);
+    if load8(raw) >= 0xc0 {
+        return xpp_put(raw, n);
+    }
+    return xpp_str(raw, n);
+}
+
+// Ref r's raw of n bytes over its source's cell (xpp_item's answer; the
+// big store's cell checks n against its size).
+fn xpp_item_big(r: u64, n: u64) -> u64 {
+    if n <= XSV_RAWC {
         return 0;
     }
-    let raw = xe_src_raw(r, n);
+    let raw = xe_src_rawx(r, xe_src_rec(r), n);
     if load8(raw) >= 0xc0 {
         return xpp_put(raw, n);
     }
@@ -487,7 +519,11 @@ fn xpp_extra() -> u64 {
     xpp_hdr(0xc0, t);
     k = xpp_bo;
     while k < n fuel PR_MAXTX {
-        xpp_item(xe_ld32(bufaddr(xpp_refs) + k * 4));
+        let rf = xe_ld32(bufaddr(xpp_refs) + k * 4);
+        let bn = xpp_item(rf);
+        if bn != 0 {
+            xpp_item_big(rf, bn);
+        }
         k = k + 1;
     }
     xpp_b(0xc0);                     // ommers
@@ -618,6 +654,16 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
         sum = wadd(sum, load64(x + XR_GAS));
         bytes = wadd(bytes, wadd(xr_raw_len(x), 4));
         n = n + 1;
+    }
+    // a transaction over its source's cell (up to XBG_MAX bytes, xe_src.tl's
+    // big store) may take the block's bytes past the budget the check
+    // before each pop leaves room for: the last one back to the queue's
+    // head (before the held ones, popped earlier), the next block's first
+    if bytes > budget && n > 1 {
+        n = n - 1;
+        let x0 = xe_src_rec(xe_ld32(bufaddr(xpp_refs) + n * 4));
+        bytes = wsub(bytes, wadd(xr_raw_len(x0), 4));
+        xe_src_requeue(xe_ld32(bufaddr(xpp_refs) + n * 4));
     }
     // the held ones back to the queue's head, in their order
     let k = nh;
