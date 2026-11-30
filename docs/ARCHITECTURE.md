@@ -1993,7 +1993,7 @@ its meter without editing meter.sh or another class's lines. A plugin reads
 `$METER_DIR/files` if it needs them, prints any detail lines, and one
 summary line `meter NAME VALUE UNIT [NOTE]` (VALUE a whole number). Its
 ratchet is one line in this file, in the feature's own section:
-`<Word> ratchet: NAME >= N ...` (or `<= N` for a count that only falls).
+`<Words> ratchet: NAME >= N ...` (or `<= N` for a count that only falls).
 `--check` fails a meter past its ratchet, a meter with no ratchet line, a
 ratchet line no plugin prints, and a plugin that fails or prints no summary
 line. meter.sh ends with one `meters:` block, a line a meter: its value,
