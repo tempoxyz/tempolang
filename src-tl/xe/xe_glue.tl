@@ -111,6 +111,7 @@ fn xgg_full_after(ok: u64) -> u64 {
 var xgg_k19: [u8; 8] = "stale";
 var xgg_k20: [u8; 8] = "held";
 var xgg_k21: [u8; 8] = "fnote";
+var xgg_k22: [u8; 8] = "fhx";
 @pre(n > 1) fn xgg_nospec_multi(n: u64) -> u64 {
     if vg_spec != 0 {
         vg_spec = 0;
@@ -175,6 +176,7 @@ var xgg_k21: [u8; 8] = "fnote";
         vg_kv(bufaddr(xgg_k20), 8, xpp_l_held);
         vg_kv(bufaddr(xgg_k21), 8, xpp_n_fnote);
     }
+    vg_kv(bufaddr(xgg_k22), 8, xpp_n_fhx);
     xe_summary();                   // the kernel's counters (src-tl/xe/xe_nb.tl; nothing with TL_XE off)
     x3_summary();                   // TL_XE=3's (src-tl/xe/xe_x3.tl)
     xfp_summary();                  // the general segment's footprints (src-tl/xe/xe_fp.tl)
