@@ -28,9 +28,10 @@
 //   x3_sealed      with TL_XE4_TXR=1 Z computes the transactions root too,
 //                  and it must equal the seal's (xpp_txr): Z reads the same
 //                  raw bytes.
-// Z's receipts are byte for byte those xe_x3.tl's x3_tail and node/
-// import.tl's imp_receipt_tail put (0x76 || rlp([1, cumulative gas, bloom,
-// logs]), the logs Transfer(sender, recipient, amount) by the token, for
+// Z's hot receipts come from the encoder x3_tail uses (xe_seal.tl
+// xsl_hhead, xsl_hbase, xsl_htail), so they are byte for byte those x3_tail
+// and node/import.tl's imp_receipt_tail put (0x76 || rlp([1, cumulative
+// gas, bloom, logs]), the logs Transfer(sender, recipient, amount) by the token, for
 // transferWithMemo TransferWithMemo(sender, recipient, memo; amount), and
 // Transfer(sender, fee manager, fee) by the fee token), the general ones
 // those imp_receipt_enc puts from their kept log lists; the root is
@@ -74,7 +75,6 @@ const X4_C_TXR = 176;              // L: 1: the transactions root too (TL_XE4_TX
 const X4_C_USED = 192;             // L: imp_kept_used after the block (with X4_OP_FIN)
 const X4_C_LAG = 200;              // L: TL_XE4_LAG: us Z waits before reading each request (tests: a FIN posted before Z read its HOT)
 const X4_C_NAP = 208;              // Z: the word its lag waits on (never written)
-const X4_C_FM = 224;               // L: the fee manager's address (20 bytes)
 const X4_C_TOK = 256;              // L: token column c's address, the 20 bytes at + 32 c (XE_NTOK columns)
 const X4_C_ERR = 512;              // Z: 0, else what failed (X4_E_*)
 const X4_C_ZNS = 520;              // Z: ns its answer took
@@ -113,7 +113,6 @@ var x4_tk: u64;                    // L: 1 when this proposal took Z's answer (x
 var x4_kforced: u64;               // L: 1 when x4_start turned imp_keep on (no RPC: x3_senders has nobody to keep senders for)
 var x4_txr: u64;                   // TL_XE4_TXR
 var x4_ready: u64;
-var x4_zero: [u8; 32];
 var x4_w: [u8; 32];                // Z: a topic word's scratch (pad32 of an address)
 var x4_k1: [u8; 16] = "TL_XE4_TXR=";
 var x4_k3: [u8; 16] = "TL_XE4_LAG=";
@@ -127,8 +126,6 @@ var x4_zvl: [u64; 32768];          // and length
 var x4_zhbl: [u8; 256];            // the hot receipts' bloom
 var x4_tad: [u8; 128];             // the token columns' addresses its bits are for (32 a column)
 var x4_tbits: [u64; 4];            // token column c's bits as a log address
-var x4_fmbits: u64;                // the fee manager's bits as a topic word
-var x4_fmad: [u8; 32];
 // counters: the last proposal's, then totals (L)
 var x4_l_wus: u64;                 // us L waited for Z
 var x4_l_once: u64;                // us of x4_start (Z's fork) in this proposal: a one-time cost (x3_once_us)
@@ -372,9 +369,6 @@ fn x4_hot(h: u64, n: u64) -> u64 {
     x4_wr(X4_C_TXR, x4_txr);
     x4_wr(X4_C_LAG, x4_lag);
     x4_wr(X4_C_USED, off);
-    if xi_fm < XI_MAX {
-        x4_put20(X4_C_FM, mem_sl(xi_rec(xi_fm), XI_REC, 12, 20));
-    }
     let t = 0;
     while t < XE_NTOK fuel XE_NTOK {
         x4_put20(X4_C_TOK + 32 * t, mem_sl(xi_trec(t), XT_REC, 12, 20));
@@ -693,8 +687,8 @@ fn x4_print(t: u64) -> u64 {
     return m;
 }
 
-// The block facts' bits: each token column's address (as a log address) and
-// the fee manager's (as a topic word), hashed again only when they change.
+// The block facts' bits: each token column's address (as a log address),
+// hashed again only when it changes.
 fn x4_zfacts() -> u64 {
     let t = 0;
     while t < XE_NTOK fuel XE_NTOK {
@@ -705,17 +699,6 @@ fn x4_zfacts() -> u64 {
             x4_tbits[t] = xsl_bits1(mem_sl(a, 32, 0, 20), 20);
         }
         t = t + 1;
-    }
-    let f = x4_c32(X4_C_FM);
-    if x4_fmbits == 0 || xe_eq32(f, bufaddr(x4_fmad)) == 0 {
-        xe_cp32(bufaddr(x4_fmad), f);
-        let w = bufaddr(x4_w);
-        store64(w, 0);
-        store64(w + 8, 0);
-        store64(w + 16, 0);
-        store64(w + 24, 0);
-        xe_cp20(w + 12, f);
-        x4_fmbits = xsl_bits1(w, 32);
     }
     return 0;
 }
@@ -804,63 +787,45 @@ fn x4_zfacts() -> u64 {
     if tcx_x4() == 1 && k == 0 {
         cw = wadd(cw, 1);
     }
-    let cl = 1;
-    if cw >= 128 {
-        cl = 1 + x4_blen(cw);
+    // xe_seal.tl's hot receipt encoder: head, bloom base, tail
+    let sh = XSL_H_OK | XSL_H_FEE;
+    if ism == 1 {
+        sh = sh | XSL_H_MEMO;
     }
-    let len = 267 + cl + ll;
-    if o > X4_VB || len > X4_VB - o {
+    let tl = xsl_tlen(sh);
+    let len = xsl_hlen(sh, cw);
+    if o > X4_VB || len > X4_VB - o || tl != ll + 262 {
         return 0;
     }
     let v = mem_sl(x4_vbm(), X4_VB, o, len);
-    let pay = len - 4;
-    let h4 = mem_sl(v, len, 0, 5);
-    store8(h4, 0x76);
-    store8(h4 + 1, 0xf9);
-    store8(h4 + 2, (pay >> 8) & 255);
-    store8(h4 + 3, pay & 255);
-    store8(h4 + 4, 1);
-    x4_rlpu(mem_sl(v, len, 5, 9), cw);
-    let ql = 262 + ll;
-    let q = mem_sl(v, len, 5 + cl, ql);
-    let bh = mem_sl(q, ql, 0, 3);
-    store8(bh, 0xb9);
-    store8(bh + 1, 1);
-    store8(bh + 2, 0);
-    let bl = mem_sl(q, ql, 3, 256);
-    xsl_bzero(bl);
+    let hl = xsl_hhead(v, len, sh, cw);
+    if hl + tl != len {
+        return 0;
+    }
+    let q = mem_sl(v, len, hl, tl);
+    let bl = mem_sl(q, tl, 3, 256);
+    xsl_hbase(bl, sh, x4_tbits[tok], x4_tbits[ftk]);
     let snd = mem_sl(r, XR_SZ, XR_SENDER, 20);
     let rcp = mem_sl(r, XR_SZ, XR_TO, 20);
     let sb = x4_abits(xr_sender_idx(r), snd);
     let rb = x4_abits(xr_recip_idx(r), rcp);
-    xsl_bits4(bl, x4_tbits[tok], xsl_m_t, sb, rb);
-    if ism == 1 {
-        xsl_bits(bl, xsl_m_mt);
-        xsl_bits(bl, xsl_bits1(mem_sl(xe_src_raw(rf, rl), rl, cd + 68, 32), 32));
-    }
-    xsl_bits4(bl, x4_tbits[ftk], xsl_m_t, sb, x4_fmbits);
-    xsl_bor(bufaddr(x4_zhbl), bl);
-    let lh = mem_sl(q, ql, 259, 3);
-    store8(lh, 0xf9);
-    store8(lh + 1, (ll >> 8) & 255);
-    store8(lh + 2, ll & 255);
     let ta = mem_sl(x4_c32(X4_C_TOK + 32 * tok), 32, 0, 20);
     let fa = mem_sl(x4_c32(X4_C_TOK + 32 * ftk), 32, 0, 20);
-    let fm = mem_sl(x4_c32(X4_C_FM), 32, 0, 20);
-    let hi = load64(r + XR_AMT + 8);
-    let lo = load64(r + XR_AMT);
-    let p = 262;
-    xsl_log(mem_sl(q, ql, p, XSL_LOG), ta, snd, rcp, hi, lo);
-    p = p + XSL_LOG;
+    let e = 0;
     if ism == 1 {
-        xsl_mlog(mem_sl(q, ql, p, XSL_MLOG), ta, snd, rcp, mem_sl(xe_src_raw(rf, rl), rl, cd + 68, 32), hi, lo);
-        p = p + XSL_MLOG;
+        let memo = mem_sl(xe_src_raw(rf, rl), rl, cd + 68, 32);
+        e = xsl_htail(q, tl, sh, 0, sb, rb, xsl_bits1(memo, 32), r, ta, memo, fa, fee);
+    } else {
+        e = xsl_htail(q, tl, sh, 0, sb, rb, 0, r, ta, bufaddr(x4_w), fa, fee);
     }
-    xsl_log(mem_sl(q, ql, p, XSL_LOG), fa, snd, fm, 0, fee);
+    if e != tl {
+        return 0;
+    }
+    xsl_bor(bufaddr(x4_zhbl), bl);
     // the kept log list (its header and logs) for the RPC
     let kl = ll + 3;
     if koff <= IMP_KEPT_CAP && kl <= IMP_KEPT_CAP - koff {
-        xsl_vcopy(mem_sl(imp_kept_logs_m(), IMP_KEPT_CAP, koff, kl), mem_sl(q, ql, 259, kl), kl);
+        xsl_vcopy(mem_sl(imp_kept_logs_m(), IMP_KEPT_CAP, koff, kl), mem_sl(q, tl, 259, kl), kl);
     }
     return len;
 }
@@ -1068,7 +1033,7 @@ fn x4_zmain(ppid: u64) -> u64 {
     // mappings): Z's blooms hash without it
     imp_bm_skip = 1;
     keccak_use_jit();
-    xsl_init(bufaddr(x4_zero));
+    xsl_init();
     if x4_vb == 0 {
         x4_vb = xo_map(X4_VB, XO_PRIV);
     }
