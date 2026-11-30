@@ -13,7 +13,8 @@
 //
 // usage: node_mc [depth [workers [parts [cons_fuzz DIR]]]] < tests/node_mc/chain3.txt
 //   (blocks 0..2 of tests/node/val_full's devnet, genesis alloc first);
-//   parts: 1 P1, 2 P3, 4 strict (the known findings below fail the run)
+//   parts: 1 P1, 2 P3, 4 strict (the known findings below fail the run),
+//   8 P4 (default 11: P1, P3, P4)
 //
 // P1 (#119) certify: over every sequence of at most depth (default 5) hook
 // calls from {block arrives, node_verify, node_certify} x {b1, b2 (child of
@@ -58,10 +59,13 @@
 // a failed open or fdatasync stops the validator (vd_die, below), and
 // ppc_init fsyncs the directory before the first record.
 //
+// P4 (#159) the F line only after the durable commit: node/val_fin.tl's
+// node_finalized over every held set x verified x one or two finalizations
+// (the P4 section below).
+//
 // Prints "nodemc: ..." (the counts) and "meter: nodemc properties P of 4
-// checked, crash points X, cases Y, T s" (P4, the F line after the commit,
-// is node/val_glue.tl's and needs the whole validator: never checked here)
-// and exits 1 after a line "nodemc: P<n> violated: ..." at a violation.
+// checked, crash points X, cases Y, T s" and exits 1 after a line
+// "nodemc: P<n> violated: ..." at a violation.
 
 const NM_MAXW = 64;
 const NM_RAW = 1048576;
@@ -70,6 +74,7 @@ const NM_WFD = 900;               // the seam's write descriptor
 const NM_RFD = 901;               // its read one
 const NM_DFD = 902;               // a directory opened (O_DIRECTORY)
 const NM_RB = 512;                // a result record's bytes
+const NM_NC = 18;                 // counters
 
 // --- output: the checker's own lines go to the saved stdout -----------------------
 var nm_out: u64;                  // the saved stdout (dup); the node's output goes to /dev/null
@@ -203,21 +208,22 @@ fn nm_ms() -> u64 {
 // Counters: 0 P2's state (1 held, 2 failed, 3 not run), 1 answers, 2 crash
 // states, 3 restarts, 4 io cases, 5 io unkept, 6 P3 violations, 7 P1
 // sequences, 8 crash points, 9 P1 violations, 10 P2 cases, 11 P2 refusals,
-// 12 known findings, 13 P2 violations, 14 dir states, 15 dir lost.
+// 12 known findings, 13 P2 violations, 14 dir states, 15 dir lost, 16 P4
+// cases, 17 P4 violations.
 var nm_wfd: u64;                  // the pipe's write end, inherited by every process
-var nm_cnt: [u64; 16];
+var nm_cnt: [u64; NM_NC];
 var nm_rb: [u8; 512];
 var nm_strict: u64;               // parts & 4: the known findings are violations
 
 fn nm_add(k: u64, v: u64) -> u64 {
-    if k < 16 {
+    if k < NM_NC {
         nm_cnt[k] = wadd(nm_cnt[k], v);
     }
     return 0;
 }
 fn nm_fresh() -> u64 {
     let k = 0;
-    while k < 16 fuel 16 {
+    while k < NM_NC fuel NM_NC {
         nm_cnt[k] = 0;
         k = k + 1;
     }
@@ -226,7 +232,7 @@ fn nm_fresh() -> u64 {
 fn nm_flushcnt() -> u64 {
     let any = 0;
     let k = 0;
-    while k < 16 fuel 16 {
+    while k < NM_NC fuel NM_NC {
         if nm_cnt[k] != 0 {
             any = 1;
         }
@@ -238,7 +244,7 @@ fn nm_flushcnt() -> u64 {
     let r = bufaddr(nm_rb);
     mem_st64(r, 64, 0, 1);
     k = 0;
-    while k < 16 fuel 16 {
+    while k < NM_NC fuel NM_NC {
         mem_st64(r, 64, k + 1, nm_cnt[k]);
         k = k + 1;
     }
@@ -272,7 +278,7 @@ fn nm_vio(key: u64, cls: u64, kind: u64) -> u64 {
 
 // The first process: every record until every writer is gone.
 var nm_rd: [u8; 65536];
-var nm_tot: [u64; 16];
+var nm_tot: [u64; NM_NC];
 var nm_best: [u8; 512];           // the least violation (kind 2)
 var nm_bestk: u64;
 var nm_bestn: u64;
@@ -288,7 +294,7 @@ var nm_n3: u64;                   // known findings
     let kind = mem_ld64(r, 64, 0);
     if kind == 1 {
         let k = 0;
-        while k < 16 fuel 16 {
+        while k < NM_NC fuel NM_NC {
             nm_tot[k] = wadd(nm_tot[k], mem_ld64(r, 64, k + 1));
             k = k + 1;
         }
@@ -300,7 +306,7 @@ var nm_n3: u64;                   // known findings
     if n > NM_RB - 32 {
         n = NM_RB - 32;
     }
-    if cls < 16 {
+    if cls < NM_NC {
         nm_tot[cls] = wadd(nm_tot[cls], 1);
     }
     if kind == 2 {
@@ -446,8 +452,11 @@ fn bs_sys_trunc(fd: u64, off: u64) -> u64 {
 }
 // net/bstore.tl's bs_durable (the block store drained and fdatasync'd),
 // which pipe_cand's ppc_drop is @after: the model assumes finalized blocks
-// durable (P3's caveat), so it has nothing to do here.
+// durable (P3's caveat), so it has nothing to do there; in a P4 case
+// (node/val_fin.tl vg_commit) it marks the blocks stored so far durable at
+// the node's output position (p4_durable).
 fn bs_durable() -> u64 {
+    p4_durable();
     return 0;
 }
 fn sk_read_exact(fd: u64, buf: u64, n: u64, ms: u64) -> u64 {
@@ -1355,6 +1364,387 @@ fn p3_worker(w: u64, nw: u64) -> u64 {
     return 0;
 }
 
+// --- P4 (#159): the F line only after the durable commit ---------------------------
+// node/val_fin.tl's node_finalized and vg_commit, the real ones, over the
+// stubs below for the validator around them (the simplex state, the block
+// store, the stats and the fetcher). The node's stdout goes to a pipe, so
+// the bytes it printed are read back; the block store's bs_put records the
+// output position (the bytes written plus those put but not yet flushed) at
+// which each height was stored, and bs_durable the one at which the stored
+// heights became durable. Every case runs in a process forked from the
+// pristine node: blocks arrive (a subset of b1, b2 on b1, x1), are verified
+// or not, then one or two node_finalized calls (b1, b2 or x1). After each, the
+// F line it printed is read: a line that says " n=<h>" must name the voter's
+// committed tip h, and every height it committed (above the tip before the
+// call, up to h) must be in the block store, stored and made durable
+// (bs_durable) before the line's first byte: a height stored after it is
+// the commit running inside the line (#159), whose output then lands in it;
+// a restart after the line resumes from the block store (vg_store_replay),
+// which then holds the height. bs_durable returning is taken as durable
+// (net/bstore.tl's own writer and fdatasync are outside this); ' *' (our finalize) and the leader's count are not
+// exercised (no simplex state: sxv_slot finds no slot).
+const P4_NC = 192;                // cases: 8 held sets x verified x 3 x (none + 3)
+const P4_BS = 8;                  // block store records per case
+var vd_fin: u64;
+var vd_fin_mine: u64;
+var vd_tr: u64;
+fn vd_tr_ev(ev: u64, view: u64, a: u64) -> u64 { return 0; }
+fn vg_dl_run() -> u64 { return 0; }
+fn sk_now_ms() -> Millis { return 0; }
+const U64_ALL = 18446744073709551615;     // sys.tl's
+// consensus/vote.tl's (a certificate's tag)
+enum VoteKind {
+    Notarize,
+    Nullify,
+    Finalize,
+}
+fn vg_wall() -> u64 { return 0; }
+fn vg_stats(force: u64) -> u64 { return 0; }
+@span(d, 32) fn vg_want_missing(d: u64, at: u64) -> u64 { return 0; }
+const VG_PRECLASS_MS = 40;
+var vga_pfin: [u8; 32];
+var vg_pfin_on: u64;
+var vg_pfin_epoch: Epoch;
+var vg_pfin_view: View;
+var vg_fin_ok: u64;
+var vg_fin_pend: u64;
+var vg_fin_bad: u64;
+var vg_n_stored: u64;
+var vg_k_fin: [u8; 8] = "fin_us";
+var vg_va: [u8; 32];
+@span(d, 32) fn vpx_want(d: u64, early: u64) -> u64 { return 0; }
+@span(b, n) fn vg_keep_block(b: u64, n: u64, d: u64) -> u64 { return 0; }
+fn rv_bf_stored(h: u64) -> u64 { return 0; }
+@span(digest, 32, cert, certlen) fn vgc_cert(digest: u64, cert: u64, certlen: u64) -> u64 { return 0; }
+@span(cert, n) fn dw_fin(cert: u64, n: u64) -> u64 { return 0; }
+fn vh_fin(height: BlockNum, led: u64) -> u64 { return 0; }
+const SX_NI = 4;
+const SX_W = 64;
+@range(3) var sx_inst: u64;
+@range(16) var sxv_n: [u64; SX_NI];
+var sx_me: [u64; SX_NI];
+var sx_now: [u64; SX_NI];
+@range(32) var sv_myfin: [u64; 256];
+fn sxv_slot(v: u64) -> u64 { return SX_W * SX_NI; }
+fn sx_leader(v: u64) -> u64 { return 0; }
+var p4_hexd: [u8; 16] = "0123456789abcdef";
+@span(a, n) fn vd_puthex(a: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n && i < 64 fuel 64 {
+        let b = mem_ld8(a, n, i);
+        put(p4_hexd[(b >> 4) & 15]);
+        put(p4_hexd[b & 15]);
+        i = i + 1;
+    }
+    return 0;
+}
+// val_glue.tl's vgc_v32: slot k's digest, the tip's (k == VT_N); the
+// leader's key (VT_N + 1) is not read here.
+@span(return, 32) fn vgc_v32(k: u64) -> u64 {
+    if k == VT_N {
+        return bufaddr(vt_tip);
+    }
+    if k > VT_N {
+        rt_fatal(70);
+    }
+    return mem_sl(bufaddr(vt_dig), VT_N * 32, k * 32, 32);
+}
+
+// The block store: heights and the output position each was stored at.
+var p4_bh: [u64; P4_BS];
+var p4_bp: [u64; P4_BS];
+var p4_bd: [u64; P4_BS];          // the position bs_durable made it durable at (U64_ALL: not yet)
+@capacity(P4_BS, drop) var p4_nb: u64;
+var p4_fd: u64;                   // the pipe's read end (the node's stdout its write end)
+var p4_pfd: [u8; 8];
+var p4_cap: [u8; 65536];          // what the node wrote so far
+var p4_capn: u64;
+
+// The pipe's bytes so far into p4_cap (its read end does not block).
+fn p4_drain() -> u64 {
+    let have = p4_capn;
+    let it = 0;
+    while it < 64 && have < 65536 fuel 64 {
+        it = it + 1;
+        let room = 65536 - have;
+        let p = mem_sl(bufaddr(p4_cap), 65536, have, room);
+        let r = syscall6(0, p4_fd, p, room, 0, 0, 0);
+        if r == 0 || r > room {
+            break;
+        }
+        have = have + r;
+    }
+    p4_capn = have;
+    return 0;
+}
+// The node's output position: the bytes it wrote plus those put since.
+fn p4_pos() -> u64 {
+    p4_drain();
+    return wadd(p4_capn, n_out);
+}
+fn bs_by_height(h: BlockNum) -> u64 {
+    let i = 0;
+    while i < p4_nb && i < P4_BS fuel P4_BS {
+        if p4_bh[i] == h {
+            return i;
+        }
+        i = i + 1;
+    }
+    return U64_ALL;
+}
+// The determinism world (tl0c/det.tl): node/val_fin.tl is @deterministic
+// and reaches the store through this seam, which reads the node's output.
+world node_mc_store { disk: bs_put, bs_durable; }
+@span(d, 32, c, cl, b, bl) fn bs_put(h: u64, d: u64, c: u64, cl: u64, b: u64, bl: u64) -> u64 {
+    if p4_nb >= P4_BS || bs_by_height(h) != U64_ALL {
+        return 0;
+    }
+    p4_bh[p4_nb] = h;
+    p4_bp[p4_nb] = p4_pos();
+    p4_bd[p4_nb] = U64_ALL;
+    p4_nb = p4_nb + 1;
+    return 1;
+}
+
+// bs_durable in a P4 case: every record not yet durable is, from here.
+fn p4_durable() -> u64 {
+    if p4_fd == 0 {
+        return 0;
+    }
+    let pos = p4_pos();
+    let i = 0;
+    while i < p4_nb && i < P4_BS fuel P4_BS {
+        if p4_bd[i] == U64_ALL {
+            p4_bd[i] = pos;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+var p4_ob: [u8; 4096];
+var p4_cert: [u8; 8];              // no certificate (certlen 0)
+var p4_m1: [u8; 64] = "nodemc: P4 violated: case ";
+var p4_m2: [u8; 64] = " (held ";
+var p4_m3: [u8; 64] = ", finalized ";
+var p4_m4: [u8; 64] = "): the F line ";
+var p4_w1: [u8; 64] = "says n= but the voter's tip is ";
+var p4_w2: [u8; 64] = "printed before height ";
+var p4_w3: [u8; 64] = " reached the block store (the commit ran inside the line)";
+var p4_w4: [u8; 64] = "says n= but the block store lacks height ";
+var p4_w5: [u8; 64] = "is missing";
+var p4_w6: [u8; 64] = " was durable (bs_durable)";
+var p4_mt: [u8; 64] = "nodemc: P4 trapped (signal ";
+
+// The violation's head: the case and what it did.
+fn p4_head(c: u64, held: u64, ver: u64, f1: u64, f2: u64) -> u64 {
+    nm_s(bufaddr(p4_m1), 64);
+    nm_n(c);
+    nm_s(bufaddr(p4_m2), 64);
+    let k = 0;
+    while k < 3 fuel 3 {
+        if (held & nm_bit(k)) != 0 {
+            nm_c(p1_nm[k]);
+        }
+        k = k + 1;
+    }
+    if ver == 1 {
+        nm_c(32);
+        nm_c(118);
+    }
+    nm_s(bufaddr(p4_m3), 64);
+    nm_c(p1_nm[f1 % 3]);
+    if f2 != 0 {
+        nm_c(32);
+        nm_c(p1_nm[wsub(f2, 1) % 3]);
+    }
+    nm_s(bufaddr(p4_m4), 64);
+    return 0;
+}
+
+// node_finalized of block k in view; 0, or 1 after a violation.
+fn p4_fin(c: u64, held: u64, ver: u64, f1: u64, f2: u64, k: u64, view: u64) -> u64 {
+    let tip0 = 0;
+    if vt_have_tip == 1 {
+        tip0 = vt_tip_num;
+    }
+    let start = p4_pos();
+    node_finalized(nm_d32(k), 0, view, bufaddr(p4_cert), 0);
+    flush();
+    let end = p4_pos();
+    let n = 0;
+    if end >= start && end - start <= 4096 {
+        n = end - start;
+    }
+    if n <= 4096 && start <= 61440 {
+        let m = n;
+        mem_copy(mem_sl(bufaddr(p4_ob), 4096, 0, m), mem_sl(bufaddr(p4_cap), 65536, start, m), m);
+    } else {
+        n = 0;
+    }
+    // the F line: at a line's start
+    let ls = U64_ALL;
+    let i = 0;
+    let prev = 10;
+    while i < n && i < 4095 fuel 4096 {
+        let ch = p4_ob[i];
+        if prev == 10 && ch == 70 && p4_ob[i + 1] == 32 {
+            ls = i;
+            break;
+        }
+        prev = ch;
+        i = i + 1;
+    }
+    if ls == U64_ALL {
+        p4_head(c, held, ver, f1, f2);
+        nm_s(bufaddr(p4_w5), 64);
+        nm_c(10);
+        nm_vio(c, 17, 2);
+        return 1;
+    }
+    // " n=<h>" in it
+    let h = U64_ALL;
+    i = ls;
+    while i < n && i < 4093 fuel 4096 {
+        let ch = p4_ob[i];
+        if ch == 10 {
+            break;
+        }
+        if ch == 32 && p4_ob[i + 1] == 110 && p4_ob[i + 2] == 61 {
+            h = 0;
+            let j = i + 3;
+            let g = 0;
+            while j < n && j < 4096 && g < 24 fuel 24 {
+                let dc = p4_ob[j];
+                if dc < 48 || dc > 57 {
+                    break;
+                }
+                h = wadd(wmul(h, 10), dc - 48);
+                j = j + 1;
+                g = g + 1;
+            }
+            break;
+        }
+        i = i + 1;
+    }
+    if h == U64_ALL {
+        return 0;
+    }
+    if vt_have_tip == 0 || vt_tip_num != h || mem_eq(bufaddr(vt_tip), nm_d32(k), 32) == 0 {
+        p4_head(c, held, ver, f1, f2);
+        nm_s(bufaddr(p4_w1), 64);
+        nm_n(vt_tip_num);
+        nm_c(10);
+        nm_vio(c, 17, 2);
+        return 1;
+    }
+    let at = wadd(start, ls);
+    let q = 0;
+    while q < P4_BS fuel P4_BS {
+        let g = wadd(tip0, q + 1);
+        if g > h {
+            break;
+        }
+        let e = bs_by_height(g);
+        if e >= P4_BS {
+            p4_head(c, held, ver, f1, f2);
+            nm_s(bufaddr(p4_w4), 64);
+            nm_n(g);
+            nm_c(10);
+            nm_vio(c, 17, 2);
+            return 1;
+        }
+        if p4_bp[e] > at {
+            p4_head(c, held, ver, f1, f2);
+            nm_s(bufaddr(p4_w2), 64);
+            nm_n(g);
+            nm_s(bufaddr(p4_w3), 64);
+            nm_c(10);
+            nm_vio(c, 17, 2);
+            return 1;
+        }
+        if p4_bd[e] > at {
+            p4_head(c, held, ver, f1, f2);
+            nm_s(bufaddr(p4_w2), 64);
+            nm_n(g);
+            nm_s(bufaddr(p4_w6), 64);
+            nm_c(10);
+            nm_vio(c, 17, 2);
+            return 1;
+        }
+        q = q + 1;
+    }
+    return 0;
+}
+
+// Case c: held = c % 8 (b1, b2, x1), verified (c / 8) % 2, the first
+// finalization (c / 16) % 3, the second (c / 48): none, or block - 1.
+fn p4_case(c: u64) -> u64 {
+    let held = c % 8;
+    let ver = (c / 8) % 2;
+    let f1 = (c / 16) % 3;
+    let f2 = (c / 48) % 4;
+    // stdout to a pipe (O_NONBLOCK), read back by p4_drain
+    if syscall6(293, bufaddr(p4_pfd), 2048, 0, 0, 0, 0) != 0 {
+        return 9;
+    }
+    let pf = mem_ld64(bufaddr(p4_pfd), 1, 0);
+    p4_fd = pf & 4294967295;
+    flush();
+    syscall6(33, pf >> 32, 1, 0, 0, 0, 0);
+    let k = 0;
+    while k < 3 fuel 3 {
+        if (held & nm_bit(k)) != 0 {
+            vt_node_block(nm_d32(k), nm_raw[k], nm_len[k]);
+        }
+        k = k + 1;
+    }
+    if ver == 1 {
+        k = 0;
+        while k < 3 fuel 3 {
+            if (held & nm_bit(k)) != 0 {
+                vt_node_verify(nm_par(k), nm_d32(k));
+            }
+            k = k + 1;
+        }
+    }
+    if p4_fin(c, held, ver, f1, f2, f1, 1) != 0 {
+        return 1;
+    }
+    if f2 != 0 && p4_fin(c, held, ver, f1, f2, wsub(f2, 1) % 3, 2) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// The cases c with c % nw == w, each in a child of this pristine process.
+fn p4_worker(w: u64, nw: u64) -> u64 {
+    let c = 0;
+    while c < P4_NC fuel P4_NC {
+        if nw != 0 && c % nw == w {
+            let pid = nd_fork();
+            if pid == 0 {
+                nm_fresh();
+                nm_add(16, 1);
+                nm_exit(p4_case(c));
+            }
+            let r = nm_wait(pid);
+            if r >= 200 {
+                nm_s(bufaddr(p4_mt), 64);
+                nm_n(r - 200);
+                nm_c(41);
+                nm_c(32);
+                nm_n(c);
+                nm_c(10);
+                nm_vio(c, 17, 2);
+            }
+        }
+        c = c + 1;
+    }
+    return 0;
+}
+
+
 // --- P2: cons_fuzz's part D, from its output ---------------------------------------
 // Argument 4 names the output of a cons_fuzz run (stdout, stderr after it
 // or not): tests run node_mc after cons_fuzz, so $B/t_cons_fuzz.out holds
@@ -1493,6 +1883,7 @@ var nm_m14: [u8; 64] = " refused ";
 var nm_m15: [u8; 64] = " dir_states ";
 var nm_m16: [u8; 64] = " dir_lost ";
 var nm_m17: [u8; 64] = " known ";
+var nm_m18: [u8; 64] = " P4 cases ";
 var nm_pid: [u64; 64];
 var nm_parts: u64;
 var nm_mpfd: [u8; 8];
@@ -1521,7 +1912,7 @@ fn main() -> u64 {
     if nw > NM_MAXW {
         nw = NM_MAXW;
     }
-    nm_parts = 3;
+    nm_parts = 11;
     if argc() > 3 {
         nm_parts = na_num(3);
     }
@@ -1546,6 +1937,9 @@ fn main() -> u64 {
             nm_fresh();
             if (nm_parts & 2) != 0 {
                 p3_worker(w, nw);
+            }
+            if (nm_parts & 8) != 0 {
+                p4_worker(w, nw);
             }
             if (nm_parts & 1) != 0 {
                 p1_worker(w, nw);
@@ -1585,6 +1979,9 @@ fn main() -> u64 {
     if nm_tot[0] == 1 {
         props = wadd(props, 1);
     }
+    if fails == 0 && (nm_parts & 8) != 0 && nm_tot[17] == 0 && nm_tot[16] == P4_NC {
+        props = wadd(props, 1);
+    }
     if nm_bestn > 0 && nm_bestn <= 481 {
         syscall6(1, nm_out, bufaddr(nm_best), nm_bestn - 1, 0, 0, 0);
     }
@@ -1606,6 +2003,8 @@ fn main() -> u64 {
     nm_n(nm_tot[2]);
     nm_s(bufaddr(nm_m8b), 64);
     nm_n(rs);
+    nm_s(bufaddr(nm_m18), 64);
+    nm_n(nm_tot[16]);
     nm_s(bufaddr(nm_m13), 64);
     nm_n(nm_tot[10]);
     nm_s(bufaddr(nm_m14), 64);

@@ -208,3 +208,5 @@ dw_live_unchecked 1
 dw_eth_unlive 1
 drv_fuel_nounit 1
 d3h_owner_wipe 60 mem
+mc_fline_commit_159 20
+mc_commit_unsynced 20

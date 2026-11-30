@@ -5,7 +5,8 @@
 # P2 the catch-up run commits only on a passing finalization and refuses only
 # failing ones (#192, cons_fuzz part D), P3 every block the journal voted for
 # is held after a restart at every crash point (the W3 restart), P4 the F
-# line after the durable commit (#159, not checked yet). The meter is the
+# line after the durable commit (#159, node/val_fin.tl's node_finalized
+# over a block-store seam). The meter is the
 # properties checked; the run must pass. The note gives the known findings
 # on main that strict mode (parts 4) still fails. Ratchet: "Node consensus
 # ratchet: nodemc_properties >= N".

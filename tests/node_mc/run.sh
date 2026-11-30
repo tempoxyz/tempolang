@@ -4,9 +4,9 @@
 # then node_mc's check over its output (src-tl/drivers/node_mc.tl: P1
 # certify, P2 from that output, P3 proposals durable at every crash point);
 # node_mc's output, its exit status. Used by tests/bugrev/mc_*.rev.
-# usage: sh tests/node_mc/run.sh <tl0c> [parts: 1 P1, 2 P3, 4 strict] [depth]
+# usage: sh tests/node_mc/run.sh <tl0c> [parts: 1 P1, 2 P3, 4 strict, 8 P4] [depth]
 set -u
-T=${1:-seed/tlc}; P=${2:-7}; D=${3:-5}
+T=${1:-seed/tlc}; P=${2:-15}; D=${3:-5}
 case $T in /*) ;; *) T=$PWD/$T ;; esac
 W=$(mktemp -d "${TMPDIR:-/tmp}/nodemc.XXXXXX")
 for nm in cons_fuzz node_mc; do

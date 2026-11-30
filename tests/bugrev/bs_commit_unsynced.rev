@@ -9,7 +9,7 @@
 # vg_fin_state, is @after(bs_durable), so a commit before the sync is 132.
 class=out-of-order-state
 fix="planted: node/val_glue.tl vg_commit"
-file=node/val_glue.tl
+file=node/val_fin.tl
 edit='s/    let dr = bs_durable\(\);\n    if sk_bad\(dr\) \{\n        vd_die\(66\);\n    \}\n    vg_fin_state/    vg_fin_state/'
 build=validator
 expect=132
