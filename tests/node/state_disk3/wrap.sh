@@ -8,6 +8,17 @@
 #          between two syncs (TL_D3_EVK=4), so the ring comes round between
 #          them: every answer the store's (TL_D3H_CHECK=1, exit 75), laps
 #          synced whole, no walk that misses the pointer (drift 0).
+#   ringidx  ring slots read ahead of the pointer with their index offered,
+#          as xe's ring fill reads them (xe/xe_nst_d3.tl xn_ring_rd: the
+#          driver's ahead, marks and hint arguments), a block's reads more
+#          than a lap of the small ring above, and across the T11 ring's
+#          own wrap at 3,000,000 (nonce_dump.py's START: the ring and the
+#          pointer placed just below it), with the index offered and
+#          without it (the tables' prediction past the feeder's window),
+#          the feeder off and on, a 1 MiB budget: every answer the store's
+#          and every offered index the slot's (TL_D3H_CHECK=1, exit 75),
+#          misses answered at the offered index (hinted), and the canary
+#          (the next index offered) caught.
 #   r3     r3's bucket records ring (node/state_disk3_r3.tl d3s_bk_keep)
 #          made a few records long (TL_D3S_BKR) under the pipelined phase's
 #          kept slots: it fills exactly and wraps (bkfull, bkwrap), and every
@@ -20,14 +31,14 @@
 #   hmax   the stager's ring write end (node/state_disk3_stx.tl D3X_HMAX)
 #          under the pipelined phase's cuts: it never moves back (d3x_cw
 #          halts on one that would, 95).
-# Usage: bash tests/node/state_disk3/wrap.sh [nonce|r3|codes|hmax ...] (default
-# all). SF, S3, DT2: built binaries to reuse (tests/node/state_disk3/run.sh
+# Usage: bash tests/node/state_disk3/wrap.sh [nonce|ringidx|r3|codes|hmax ...]
+# (default all). SF, S3, DT2: built binaries to reuse (tests/node/state_disk3/run.sh
 # passes its own), else built here.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
-SECS=${*:-nonce r3 codes hmax}
+SECS=${*:-nonce ringidx r3 codes hmax}
 PASS=0
 FAIL=0
 ok() { echo "ok   $1"; PASS=$((PASS + 1)); }
@@ -74,6 +85,52 @@ nonce)
       cmp_runs "nonce wrap seed $s (feeder $fd: ring of 64 came round $laps times between syncs, $ar ring answers)" "$W/f.out" "$W/h.out"
     else bad "nonce wrap seed $s: exit full=$rf disk3=$rh laps=${laps:-} drift=${drift:-}: $(grep -m1 'nonce answer differs\|hinted\|feeder differs' "$W/h.out" || :) $nl"; fi
   done ;;
+ringidx)
+  # runs: tag dump store "driver arguments" seed env...; driver arguments:
+  # print 1, nonce 1, 400 ring slots, no pipe, kills, stray roots, then
+  # wrap, ahead, marks, hint
+  [ -f "$W/h.v2" ] || {
+    cp "$W/d1.bin" "$W/d2.bin"
+    python3 -I tests/node/state_disk3/nonce_dump.py "$W/d2.bin" 400 3
+    TL_V2_BUCKET=16 "$DT2" import "$W/h.v2" "$W/d2.bin" < "$W/g.lines" > /dev/null
+  }
+  cp "$W/d1.bin" "$W/d3.bin"
+  python3 -I tests/node/state_disk3/nonce_dump.py "$W/d3.bin" 400 4 1 2999800
+  TL_V2_BUCKET=16 "$DT2" import "$W/t.v2" "$W/d3.bin" < "$W/g.lines" > /dev/null
+  ri_run() {
+    local t=$1 d=$2 v=$3 a=$4 s=$5; shift 5
+    cp --sparse=always "$v" "$W/i.v2"; rm -f "$W/i.v2.wal"
+    rf=0; rh=0
+    # shellcheck disable=SC2086
+    "$SF" 600 "$s" 0 16 "$d" $a < "$W/g.lines" > "$W/f.out" || rf=$?
+    # shellcheck disable=SC2086
+    env TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$@" "$S3" 600 "$s" 0 16 "$W/i.v2" $a < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+    nl=$(grep '^state_disk3: nonce ring ' "$W/h.out" | tail -n 1 || :)
+    nw=$(sed -n 's/^N //p' "$W/h.out")
+    hn=$(echo "$nl" | sed -n 's/.* hinted \([0-9]*\).*/\1/p')
+    ar=$(echo "$nl" | sed -n 's/.* answers ring\/seen\/absent \([0-9]*\) .*/\1/p')
+    case $a in *" 2") want="${ar:-0} -ge 1 -a ${hn:-1} -eq 0";; *) want="${hn:-0} -ge 1";; esac
+    # the reads went past the ring's last index (to ring[0])
+    want="$want -a ${nw:-0} -ge 1"
+    # shellcheck disable=SC2086
+    if [ "$rf/$rh" = 0/0 ] && [ $want ]; then cmp_runs "ringidx $t seed $s ($ar ring answers, $hn at the offered index, $nw reads past the last index)" "$W/f.out" "$W/h.out"
+    else bad "ringidx $t seed $s: exit full=$rf disk3=$rh wrapped=${nw:-} hinted=${hn:-} ring=${ar:-}: $(grep -m1 'nonce answer differs\|ring hint differs\|hinted key\|feeder differs' "$W/h.out" || :) $nl"; fi
+  }
+  # a ring of 64 wrapping as a pre-T11 one (41 marks a block, 81 slots read
+  # from the pointer: more than a lap), several blocks between syncs
+  ri_run "ring of 64, index offered, feeder off" "$W/d2.bin" "$W/h.v2" "1 1 400 0 0 0 64 40 0 0" 1 TL_D3H_CAP0=64 TL_D3_EVK=4 TL_D3H_FEED=0
+  ri_run "ring of 64, index offered, feeder on" "$W/d2.bin" "$W/h.v2" "1 1 400 0 0 0 64 40 0 0" 3 TL_D3H_CAP0=64 TL_D3_EVK=4 TL_D3H_FEED=1
+  # the T11 ring across 3,000,000: 40 marks a block and 60 slots past them,
+  # the pointer from 2,999,800 past the wrap in the sixth block
+  ri_run "across 3,000,000, index offered, feeder on" "$W/d3.bin" "$W/t.v2" "1 1 400 0 0 0 3000000 60 40 0" 1 TL_D3H_FEED=1
+  ri_run "across 3,000,000, index offered, feeder off" "$W/d3.bin" "$W/t.v2" "1 1 400 0 0 0 3000000 60 40 0" 2 TL_D3H_FEED=0
+  ri_run "across 3,000,000, no index, feeder on" "$W/d3.bin" "$W/t.v2" "1 1 400 0 0 0 3000000 60 40 2" 3 TL_D3H_FEED=1
+  # the canary: the next index offered with each slot
+  cp --sparse=always "$W/t.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+  rh=0
+  TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 TL_D3H_FEED=0 "$S3" 600 1 0 16 "$W/i.v2" 1 1 400 0 0 0 3000000 60 40 1 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+  if [ "$rh" = 75 ] && grep -q '^state_disk3: ring hint differs' "$W/h.out"; then ok "ringidx canary (the next index offered) caught: $(grep -m1 '^state_disk3: ring hint differs' "$W/h.out")"
+  else bad "ringidx canary (the next index offered) not caught: exit $rh $(grep -m1 'nonce answer differs' "$W/h.out" || :)"; fi ;;
 r3)
   [ -f "$W/a.v2" ] || TL_V2_PREIMAGES=1 TL_V2_BUCKET=16 "$DT2" import "$W/a.v2" "$W/d1.bin" < "$W/g.lines" > /dev/null
   # the placement against a model of the kept chain (src-tl/tests/

@@ -113,7 +113,7 @@ var d3h_hs: u64;
 var d3h_ha: u64;
 var d3h_hn: u64;                    // of them: a new hash's, noted (d3h_noted)
 var d3h_fall: u64;
-var d3h_n_rhint: u64;              // ring misses answered at the fast lane's pointer (d3h_ring_at)
+var d3h_n_rhint: u64;              // ring misses answered at an offered index (d3h_ring_at)
 var d3h_ms: Millis;
 var d3h_syncs: u64;
 var d3h_why: u64;
@@ -513,6 +513,17 @@ fn d3h_open() -> u64 {
     return 1;
 }
 
+// Check mode (TL_D3H_CHECK): an index offered with a ring slot
+// (hd_ringh) is the one whose raw slot it is, else halts (75); a wrong one
+// would answer another slot's value, which a check of values alone misses
+// when both hold the same hash (zero in a ring that has not come round).
+var d3h_mrh: [u8; 48] = "state_disk3: ring hint differs ";
+@span(raw, 32) fn d3h_hint_chk(raw: u64, i: u64) -> u64 {
+    let x = bufaddr(d3h_cmp);
+    d3h_rslot(i, x);
+    return d3h_same(x, raw, bufaddr(d3h_mrh), wadd(i, 1));
+}
+
 // The ring index of raw slot raw, when it is ring[the predicted pointer]
 // or ring[the pointer as the position sees it]; else D3H_CAP. A pointer
 // the feeder's window covers (d3hf_covers: ring[p] was made resident
@@ -523,7 +534,12 @@ fn d3h_open() -> u64 {
     // (node/handler_ft.tl hd_ftn_mark: raw is hd_ringk, which it hashed
     // from hd_ringh - 1): within a block the pointer has moved past the
     // one the record table holds and the feeder's window
+    // (and xe's ring fill, xe/xe_nst_d3.tl xn_ring_rd, the same way). The
+    // index is taken as offered: check mode hashes it again
     if hd_ringh != 0 && hd_ringh <= D3H_CAP && v3t_eq32(raw, 32, 0, bufaddr(hd_ringk), 32, 0) == 1 {
+        if d3h_check != 0 {
+            d3h_hint_chk(raw, hd_ringh - 1);
+        }
         d3h_n_rhint = wadd(d3h_n_rhint, 1);
         d3h_ev = 0;
         return hd_ringh - 1;
@@ -642,8 +658,18 @@ var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
     }
     let x = bufaddr(d3h_cmp);
     st_keccak256(slot32, 32, x);
-    if v3t_eq32(x, 32, 0, hk, 32, 0) == 0 {
-        d3h_puts(bufaddr(d3h_mhk), 48);
+    return d3h_same(x, hk, bufaddr(d3h_mhk), 0);
+}
+
+// Check mode: x and y the same 32 bytes, else message m (48 bytes) and,
+// when n is not 0, the number n - 1, and a halt (75). The checks of a
+// hashed key (d3h_hk_chk) and of an offered ring index (d3h_hint_chk).
+@span(x, 32, y, 32, m, 48) fn d3h_same(x: u64, y: u64, m: u64, n: u64) -> u64 {
+    if v3t_eq32(x, 32, 0, y, 32, 0) == 0 {
+        d3h_puts(m, 48);
+        if n != 0 {
+            put_num(n - 1);
+        }
         put(10);
         flush();
         exit(75);
@@ -1456,6 +1482,7 @@ var d3h_m9: [u8; 16] = " new ";
 var d3h_m10: [u8; 16] = " kept ";
 var d3h_m11: [u8; 16] = " laps ";
 var d3h_m12: [u8; 16] = " drift ";
+var d3h_m13: [u8; 16] = " hinted ";
 
 @total @span(p, n) fn d3h_puts(p: u64, n: u64) -> u64 {
     let i = 0;
@@ -1474,7 +1501,8 @@ var d3h_m12: [u8; 16] = " drift ";
 // ring/seen/absent <r> <s> <a> to store <f> fed ring/seen/refused/bufs
 // <r> <s> <x> <b> new <a of them noted> kept <indices adoptions
 // skipped> laps <pre-T11 laps synced whole> drift <rebuilds for a walk
-// that would not end at the pointer>[ off <why>]"
+// that would not end at the pointer> hinted <ring misses found at an
+// offered index>[ off <why>]"
 fn d3h_log(n: u64) -> u64 {
     d3h_puts(bufaddr(d3h_m0), 48);
     put_num(n);
@@ -1508,6 +1536,8 @@ fn d3h_log(n: u64) -> u64 {
     put_num(d3h_nlap);
     d3h_puts(bufaddr(d3h_m12), 16);
     put_num(d3h_ndrift);
+    d3h_puts(bufaddr(d3h_m13), 16);
+    put_num(d3h_n_rhint);
     if d3h_st == 2 {
         d3h_puts(bufaddr(d3h_m6), 16);
         put_num(d3h_why);

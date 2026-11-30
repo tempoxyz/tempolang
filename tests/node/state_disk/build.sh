@@ -49,6 +49,7 @@ fn pp_st_drop(block: u64) -> u64 { if pp_fk_blk == wadd(block, 1) { pp_fk_blk = 
 fn d_pipe_kill() -> u64 { return 0; }
 fn d_pipe_stat() -> u64 { return 0; }
 fn d_seen_note(k32: u64) -> u64 { return 0; }
+@span(a20, 20, k32, 32, out32, 32) fn d_ring_rd(h: u64, a20: u64, k32: u64, out32: u64) -> u64 { return state_sload(a20, k32, out32); }
 fn d_kid(step: u64) -> u64 { return 0; }
 fn d_kid_end(step: u64) -> u64 { return 0; }
 PPEOF
@@ -73,6 +74,7 @@ fn imp_env(key: u64, klen: u64, def: u64) -> u64 { return def; }
 var sf_canary: u64;
 var d_hkb: [u8; 32];
 @span(k32, 32) fn d_seen_note(k32: u64) -> u64 { let s = mem_sl(bufaddr(hd_snk), 2097152, 32 * (load64(k32 + 24) & 65535), 32); let i = 0; while i < 32 fuel 32 { store8(s + i, load8(k32 + i)); i = i + 1; } st_keccak256(k32, 32, bufaddr(d_hkb)); st_hk_hint(k32, bufaddr(d_hkb)); return 0; }
+@span(a20, 20, k32, 32, out32, 32) fn d_ring_rd(h: u64, a20: u64, k32: u64, out32: u64) -> u64 { if h == 0 { return state_sload(a20, k32, out32); } st_cp32(bufaddr(hd_ringk), k32); hd_ringh = h; let r = state_sload(a20, k32, out32); hd_ringh = 0; return r; }
 fn sf_stats_applied() -> u64 { return 0; }
 fn sf_stats_records() -> u64 { return 0; }
 fn state_root_full(out32: u64) -> u64 { return IfRes.Unavailable; }

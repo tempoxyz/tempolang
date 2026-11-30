@@ -36,6 +36,18 @@
 //     w * 5 / 8 + 1 marks per block (fewer than w: one block never laps
 //     the ring; several between two syncs do). 0 (the default): one mark,
 //     the pointer never wraps.
+//   [ahead] [marks] [hint] (arguments 13-15): ahead k > 0 reads, before a
+//     nonce op's marks, ring[p] to ring[p + marks + k - 1] (the pointer
+//     wrapping at the wrap argument, else at 3,000,000), as xe's ring fill
+//     reads a whole block's ring slots ahead of the pointer (xe/xe_x3.tl
+//     x3_ring_need, past the nonce feeder's window); hint 0 offers each
+//     read its index as xe's does (the build's d_ring_rd: disk3 sets
+//     node/handler_ft.tl's hd_ringh/hd_ringk around it, xe/xe_nst_d3.tl
+//     xn_ring_rd), 1 the next index instead (the canary: check mode must
+//     stop at it), 2 none (the tables' own prediction). marks m > 0: m
+//     marks a block in place of the wrap argument's rule. 0 (the default):
+//     nothing more is read or drawn. With print 1, an "N <reads that went
+//     past the ring's last index>" line at the end.
 // Same summary line and exit status as node_state_full.
 // The node/iface.tl seam's results (a state backend, the precompile
 // dispatch): node/iface.tl declares them, and a program that links a
@@ -91,6 +103,10 @@ var d_sr: [u8; 32];
 var d_nonce: u64;         // 1: d_nonce_op in a quarter of the blocks
 var d_nk: u64;            // ring slots the dump holds (the pointer's start)
 var d_nwrap: u64;         // argument 12: the pointer wraps at it (0: never)
+var d_nahead: u64;        // argument 13: ring slots read past a nonce op's marks (0: none)
+var d_nmarks: u64;        // argument 14: marks a nonce op makes (0: the wrap argument's rule)
+var d_nhint: u64;         // argument 15: 0 the index offered, 1 the next one (canary), 2 none
+var d_nrw: u64;           // ahead reads that went past the ring's last index to ring[0]
 var d_naddr: [u8; 32] = "NONCE";
 var d_nb: [u8; 512];
 var d_pipe: u64;          // argument 9: the pipeline phase pipelined (d_pipe_phase)
@@ -524,6 +540,12 @@ fn d_nonce_op(step: u64) -> u64 {
     if d_nwrap > 0 {
         m = wadd(wmul(d_nwrap, 5) / 8, 1);
     }
+    if d_nmarks > 0 {
+        m = d_nmarks;
+    }
+    if d_nahead > 0 {
+        d_nonce_ahead(p, wadd(m, d_nahead));
+    }
     let r = 0;
     while r < m && r < 65536 fuel 65536 {
         let h = b + 64;
@@ -560,6 +582,48 @@ fn d_nonce_op(step: u64) -> u64 {
     }
     d_be(b + 288, p);
     state_sstore(n, s3, b + 288);
+    return 0;
+}
+
+// The ring's capacity as the driver wraps the pointer (the wrap argument,
+// else the T11 ring's 3,000,000).
+fn d_ncap() -> u64 {
+    if d_nwrap > 0 {
+        return d_nwrap;
+    }
+    return 3000000;
+}
+
+// ring[p] to ring[p + k - 1] read into the checksum, each with an index
+// offered (argument 15) as xe's ring fill offers its own.
+fn d_nonce_ahead(p0: u64, k: u64) -> u64 {
+    let b = bufaddr(d_nb);
+    let n = bufaddr(d_naddr);
+    let cap = d_ncap();
+    let i = p0;
+    let j = 0;
+    while j < k && j < 65536 fuel 65536 {
+        if i >= cap {
+            i = 0;
+            d_nrw = wadd(d_nrw, 1);
+        }
+        d_be(b + 320, i);
+        d_nslot(b + 320, 2, b + 352);
+        let h = wadd(i, 1);
+        if d_nhint == 1 {
+            // the canary: the next index, its raw slot not this one's
+            h = wadd(i, 2);
+            if h > cap {
+                h = 1;
+            }
+        } else if d_nhint >= 2 {
+            h = 0;
+        }
+        d_ring_rd(h, n, b + 352, b + 448);
+        d_fold(b + 448, 32);
+        i = wadd(i, 1);
+        j = j + 1;
+    }
     return 0;
 }
 
@@ -702,6 +766,9 @@ fn main() -> u64 {
     d_nokill = d_arg_num(10, 0);
     d_stray = d_arg_num(11, 0);
     d_nwrap = d_arg_num(12, 0);
+    d_nahead = d_arg_num(13, 0);
+    d_nmarks = d_arg_num(14, 0);
+    d_nhint = d_arg_num(15, 0);
     d_addrs = rt_alloc(D_ADDRB);
     d_gs = rt_alloc(D_GSB);
     prestate_reset();
@@ -1056,6 +1123,14 @@ fn main() -> u64 {
     d_commit_print(wadd(steps, 4));
     d_check(bufaddr(d_head_root), 'K', 0);
     let t4 = d_now_us();
+    // "N <reads past the ring's last index>" (the ahead argument)
+    if d_print == 1 && d_nahead > 0 {
+        put('N');
+        put(' ');
+        put_num(d_nrw);
+        put('
+');
+    }
     put_w(0);
     put_num(ga);
     put_w(1);

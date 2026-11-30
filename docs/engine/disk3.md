@@ -736,8 +736,16 @@ table's value is the finalized one, the miss answer's rule), filled with its has
 the feeder the tuples and its done word, and the node reads a buffer only after done and before its next
 request, which takes the other buffer. The feeder's racy read of h only skips a seen entry (it is
 compared with the table's at insertion). `d3h_ring_at` answers "not ring[p]" without a keccak when the
-window the last adoption made resident covers the pointer (`d3hf_covers`), and a miss answered here
-hands its computed hashed key to the fill (`d3h_hk_of`). TL_D3H_CHECK=1 recomputes every tuple's hashes
+window the last adoption made resident covers the pointer (`d3hf_covers`; past the window it predicts the next
+index after the last one answered, else the window's end), and a miss answered here hands its computed
+hashed key to the fill (`d3h_hk_of`). A reader that knows a ring slot's index offers it (`hd_ringh` = index + 1,
+`hd_ringk` its raw slot): the fast lane's mark (node/handler_ft.tl) and xe's ring fill (xe/xe_nst_d3.tl
+`xn_ring_rd`), both T12+ only, so their indices are the T11 ring's; the index is taken as offered
+(the callers hash the slot from it) and TL_D3H_CHECK hashes it again (75, "ring hint differs"); the log
+line's "hinted" counts those answers. tests/node/state_disk3/wrap.sh ringidx reads ring slots ahead of the
+pointer with their index offered, as xe's fill does: more than a lap of a 64-slot pre-T11 ring a block,
+and across the T11 ring's wrap at 3,000,000 (`nonce_dump.py` START), alike with full mode, the canary (the
+next index offered) caught. TL_D3H_CHECK=1 recomputes every tuple's hashes
 and reads every value it inserts from the store (75 on a difference); TL_D3H_FEED=0 turns it off, 9 is
 its canary (every 7th index's hashed key off by a bit: the check mode stops); `d3hf_step` adopts a
 finished builder itself, and TL_D3H_WAIT=1 (tests, benches) adopts it at open; the log line adds "fed
