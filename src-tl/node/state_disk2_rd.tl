@@ -75,13 +75,35 @@ fn sd2r_start(slot: u64) -> u64 {
 // moves its view on once the node adopted a merge since its last move.
 fn sd2r_begin() -> u64 {
     if sd2r_on == 1 {
-        if v2e_adoptions() != sd2r_adopt {
+        if v2e_adoptions() != sd2r_adopt && sd2r_ready() == 1 {
             let n0 = sd2r_ns_adv;
             sd2r_advance();
             sd2r_n_radv = wadd(sd2r_n_radv, 1);
             sd2r_ns_radv = wadd(sd2r_ns_radv, wsub(sd2r_ns_adv, n0));
         }
         v2_rd_clear();
+    }
+    return 0;
+}
+
+// 1 when a read may move the view on now (store/v2.tl's shared index: the
+// owner handled the newest generation, it is off, or SD2R_SXW ns passed
+// since the first read that waited); 0 keeps the view, pinned, a while.
+const SD2R_SXW = 250000000;
+var sd2r_sxt0: u64;
+fn sd2r_ready() -> u64 {
+    if v2sx_view_ready() == 1 {
+        sd2r_sxt0 = 0;
+        return 1;
+    }
+    let now = r3s_now();
+    if sd2r_sxt0 == 0 {
+        sd2r_sxt0 = now;
+        return 0;
+    }
+    if wsub(now, sd2r_sxt0) > SD2R_SXW {
+        sd2r_sxt0 = 0;
+        return 1;
     }
     return 0;
 }
