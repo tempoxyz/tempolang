@@ -101,6 +101,7 @@ const PS_BT = 7;
 const PS_PID = 8;
 const PS_SPIN = 9;                  // scheduling points since this participant last stored
 const PS_YIELD = 10;                // it yielded (sched_yield, a nap) at its last point
+const PS_KILLED = 11;               // another participant killed it (mc_kill_part)
 const PS_VC = 16;
 const PS_BUF = 64;                  // MC_BUFN entries of 16 words: addr, val, width, line, vc[8]
 const PS_BUFW = 16;
@@ -617,11 +618,34 @@ var mc_nap: [u8; 16];
     return 0;
 }
 
+// 1 when participant me ended itself (its own exit or mc_die set its
+// state before this mc_sched): it leaves the scheduler and exits. One
+// another participant killed (mc_kill_part) is DEAD too, but its process
+// may still be on its way into the baton wait (it handed the baton to its
+// killer a moment before): it parks instead, so it never runs again.
+@trusted("mc: harness bookkeeping") fn mc_ended(me: u64) -> u64 {
+    let s = pw(me, PS_STATE);
+    if (s == MCP_DONE || s == MCP_DEAD) && pw(me, PS_KILLED) == 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// Participant q killed by the running one (a harness's SIGKILL): it never
+// runs again; its buffer is left as it is (the caller drops it for a death
+// that loses its stores). PS_KILLED first, so q's own look at its state
+// never takes the kill for its own end.
+@trusted("mc: harness bookkeeping") fn mc_kill_part(q: u64) -> u64 {
+    pws(q, PS_KILLED, 1);
+    pws(q, PS_STATE, MCP_DEAD);
+    return 0;
+}
+
 @trusted("mc: harness bookkeeping") fn mc_stop(me: u64) -> u64 {
     if me == MC_NONE {
         return 0;
     }
-    if pw(me, PS_STATE) == MCP_DONE || pw(me, PS_STATE) == MCP_DEAD {
+    if mc_ended(me) == 1 {
         return 0;
     }
     return mc_park();
@@ -740,7 +764,7 @@ var mc_nap: [u8; 16];
             if me == MC_NONE {
                 return 0;
             }
-            if pw(me, PS_STATE) == MCP_DONE || pw(me, PS_STATE) == MCP_DEAD {
+            if mc_ended(me) == 1 {
                 return 0;
             }
             // wait for the baton

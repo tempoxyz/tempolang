@@ -91,7 +91,7 @@ const MT_PID0 = 1000000;    // the pid xn_start's fork shim gives role r: MT_PID
     let q = mt_part(pid - MT_PID0);
     if mc_alive(q) == 1 {
         pws(q, PS_BH, pw(q, PS_BT));
-        pws(q, PS_STATE, MCP_DEAD);
+        mc_kill_part(q);
         mc_ev(q, ME_EXIT, 2, 0, 0);
     }
     return 0;

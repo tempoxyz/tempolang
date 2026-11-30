@@ -150,7 +150,7 @@ var mx_pids: u64;
 // never runs again; stores already in its buffer still reach memory.
 @trusted("mc harness: marks participant q dead in the MC page's process blocks") fn mch_kill(q: u64) -> u64 {
     if q < MC_MAXP && q < mc_np() && mc_alive(q) == 1 {
-        pws(q, PS_STATE, MCP_DEAD);
+        mc_kill_part(q);
         mc_ev(mc_me - 1, ME_EXIT, 2, q, 0);
     }
     return 0;

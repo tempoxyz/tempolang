@@ -10548,7 +10548,8 @@ on a payload, deadlocks or gives a result that depends on the schedule, so
   preemptions (CHESS's bound: a switch away from an agent that could go
   on), depth first, replaying each prefix in a fresh fork; several explorers
   split a case's schedules by their first deviation. A participant can be
-  made to die at a chosen point (mc_die), so a protocol's recovery from a
+  made to die at a chosen point (mc_die), or be killed by another
+  (mc_kill_part, a harness's SIGKILL), so a protocol's recovery from a
   dead sibling is explored too.
 - A run fails on a deadlock (no agent can move and a participant has not
   finished: with futex timeouts off, a lost wake is one; the report names
