@@ -1809,6 +1809,7 @@ fn node_start(gen: u64) -> u64 {
         put_num(nv);
         put(10);
     }
+    vt_prefault();                   // the block buffers, after the forks (voter.tl)
     flush();
     vg_inrun = 1;
     return 0;

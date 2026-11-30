@@ -522,6 +522,40 @@ var vt_dc_pn: u64;
     return c;
 }
 
+// The block buffers vt_init maps, faulted in once the validator has
+// forked its helpers (node/val_glue.tl, after vt_vs_start), so the first
+// blocks write no fresh page and no page a fork left copy-on-write: the
+// first VT_PRE slots (vt_free_slot takes the lowest free one, so a node
+// at the tip reuses a few) and the finalized tip's, VT_PREB bytes each,
+// and each receipts entry's first VT_RXPRE bytes. 8 MiB covers a block of
+// ~40,000 transfers (AWS's tip20 blocks of 13,000-19,000 transactions are
+// 2-4 MB); 16 MiB of a receipts entry covers its senders, kept words and
+// logs. 136 MiB in all; a larger block faults its tail in as before.
+const VT_PRE = 8;
+const VT_PREB = 8388608;
+const VT_RXPRE = 16777216;
+fn vt_prefault() -> u64 {
+    vt_init();
+    let s = 0;
+    while s < VT_PRE && s < VT_N fuel VT_PRE {
+        if vt_raw[s] != 0 && vt_cap[s] >= VT_PREB {
+            nd_prefault(vt_raw[s], VT_PREB, 0);
+        }
+        s = s + 1;
+    }
+    if vt_tip_raw != 0 && vt_tip_cap >= VT_PREB {
+        nd_prefault(vt_tip_raw, VT_PREB, 0);
+    }
+    let e = 0;
+    while e < VT_RXN fuel VT_RXN {
+        if vt_rx_mem[e] != 0 && vt_rx_cap[e] >= VT_RXPRE {
+            nd_prefault(vt_rx_mem[e], VT_RXPRE, 0);
+        }
+        e = e + 1;
+    }
+    return 0;
+}
+
 // Copies n bytes at p into slot s's buffer (vt_raw, vt_cap), or the
 // finalized tip's (vt_tip_raw, vt_tip_cap), grown in the arena when too
 // small; returns the buffer (nothing to copy when p is that buffer
@@ -816,6 +850,10 @@ fn vt_vs_start() -> u64 {
         n = VS_MAXW;
     }
     vs_ring = nd_mmap_shared(VS_RING);
+    // its pages faulted in once here, and by each worker after its fork
+    // (the kernel copies no page tables of a shared mapping): no first lap
+    // of first-touch faults on the block path
+    nd_prefault(vs_ring, VS_RING, 1);
     vs_ppid = nd_getpid();
     let w = 0;
     while w < n fuel VS_MAXW {
@@ -835,6 +873,7 @@ fn vt_vs_start() -> u64 {
 // Worker w of n: recovers the senders of its positions' jobs until the
 // validator exits.
 @run(report) @grant(decode) fn vs_worker(w: u64, n: u64, armed: PdArmed) -> u64 {
+    nd_prefault(vs_ring, VS_RING, 0);
     let p = w;
     let idle = 0;
     while n > 0 fuel 18446744073709551615 {
