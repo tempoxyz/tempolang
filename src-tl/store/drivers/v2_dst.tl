@@ -1600,18 +1600,18 @@ fn vd_reader_fork() -> u64 {
     return 0;
 }
 
-var vd_mwords: [u8; 128] = "v2_dst merges forks=| adopts=| stalls=| retired=| readers=| checked=| fresh=| pending=| imports=|";
+var vd_mwords: [u8; 192] = "v2_dst merges forks=| adopts=| stalls=| retired=| readers=| checked=| fresh=| pending=| imports=| delta=| whole=| reread=| chunks=| rebuilt=|";
 
 fn vd_mword(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 128 && w < k fuel 128 {
+    while i < 192 && w < k fuel 192 {
         if vd_mwords[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 128 && vd_mwords[i] != '|' && vd_mwords[i] != 0 fuel 128 {
+    while i < 192 && vd_mwords[i] != '|' && vd_mwords[i] != 0 fuel 192 {
         put(vd_mwords[i]);
         i = i + 1;
     }
@@ -1665,6 +1665,16 @@ fn vd_mstats() -> u64 {
     put_num(vd_pchk);
     vd_mword(8);
     put_num(wadd(v2k_stat(1), v2k_stat(9)));
+    vd_mword(9);
+    put_num(v2m_stat(5));
+    vd_mword(10);
+    put_num(v2m_stat(6));
+    vd_mword(11);
+    put_num(v2m_stat(7));
+    vd_mword(12);
+    put_num(v2m_stat(8));
+    vd_mword(13);
+    put_num(v2m_stat(11));
     put(10);
     flush();
     return 0;
@@ -2444,6 +2454,8 @@ fn main() -> u64 {
         v2k_canary = 2;          // store/v2_wal.tl: the waiting layer rooted with it in view (mode p)
     } else if can == 61 {
         v2k_canary = 4;          // store/v2_wal.tl: attach rewrites the waiting layer's entries in place (mode p)
+    } else if can == 62 {
+        v2m_dxcan = 1;           // store/v2_merge.tl: the merger's delta omits a page it freed (file runs: v2m_dx_verify, exit 121)
     } else if can >= 30 {
         v2e_canary = can - 29;
     } else if can > 20 {
@@ -2453,6 +2465,10 @@ fn main() -> u64 {
     } else {
         v2_canary = can;
     }
+    // every delta adoption checked against its superblock whole, every
+    // index after each op list checked whole (store/v2_index.tl)
+    v2m_dxchk = 1;
+    v2x_check = 1;
     let rw = vd_arg(7, 1);
     v2r_use_ref(vd_arg(9, 0), vd_arg(8, 0));
     vd_orc = vd_arg(11, 0);

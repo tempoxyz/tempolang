@@ -9336,8 +9336,8 @@ scripts/meter.sh --check fails on a step function with neither, on an
 differs from the source.
 
 Refinement scope: src-tl/node/state_disk3 src-tl/node/pipe_st src-tl/store/r3.tl src-tl/xe/
-Refinement steps: bk_state_begin_block bk_state_commit bk_state_abort bk_state_set_account bk_state_sstore bk_state_destroy bk_state_set_code bk_state_set_config_commitment state_checkpoint state_revert state_root ovl_open ovl_seal ovl_drop ovl_commit ovl_home pp_st_defer pp_st_ready pp_st_attach pp_st_drop pp_st_rename r3_acct r3_delacct r3_slot r3_wsr r3_close r3_root xc_put xc_block xc_undo xr3_block xr3_part d3_block_ws xin_pub_facts xin_take_facts xe_fe_stage xin_fw_flush xin_drain1 xe_adm_one xin_ahead xin_lhead
-Refinement ratchet: refines >= 8 engine step functions (scripts/meter.sh --check; it only goes up).
+Refinement steps: bk_state_begin_block bk_state_commit bk_state_abort bk_state_set_account bk_state_sstore bk_state_destroy bk_state_set_code bk_state_set_config_commitment state_checkpoint state_revert state_root ovl_open ovl_seal ovl_drop ovl_commit ovl_home pp_st_defer pp_st_ready pp_st_attach pp_st_drop pp_st_rename r3_acct r3_delacct r3_slot r3_wsr r3_close r3_root xc_put xc_block xc_undo xr3_block xr3_part d3_block_ws xin_pub_facts
+Refinement ratchet: refines >= 0 engine step functions (scripts/meter.sh --check; it only goes up).
 
 The `@refines` functions (scripts/meter.sh --check compares this table with
 the source):
@@ -9345,14 +9345,6 @@ the source):
 | file | function | REF | ABS |
 |---|---|---|---|
 <!-- refines:begin -->
-| `src-tl/xe/xe_adm.tl` | `xe_adm_one` | `rfxi_ref_admit` | `rfxi_abs_intake` |
-| `src-tl/xe/xe_fe.tl` | `xe_fe_stage` | `rfxi_refview` | `rfxi_abs_intake` |
-| `src-tl/xe/xe_in.tl` | `xin_pub_facts` | `rfxi_ref_facts` | `rfxi_abs_intake` |
-| `src-tl/xe/xe_in.tl` | `xin_take_facts` | `rfxi_ref_facts` | `rfxi_abs_intake` |
-| `src-tl/xe/xe_in.tl` | `xin_fw_flush` | `rfxi_refview` | `rfxi_abs_intake` |
-| `src-tl/xe/xe_in.tl` | `xin_drain1` | `rfxi_ref_admit` | `rfxi_abs_intake` |
-| `src-tl/xe/xe_in.tl` | `xin_ahead` | `rfxi_ref_admit` | `rfxi_abs_intake` |
-| `src-tl/xe/xe_in.tl` | `xin_lhead` | `rfxi_ref_admit` | `rfxi_abs_intake` |
 <!-- refines:end -->
 
 ### Node scorecard

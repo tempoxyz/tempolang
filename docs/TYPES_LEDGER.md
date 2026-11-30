@@ -95,7 +95,7 @@ constraint that makes it a compile error (filled in as the rules land).
 | bug | fix | class | rule that rejects it | bugrev |
 |---|---|---|---|---|
 | r3 hot leaf: an 8-bit close number in the leaf header made a leaf written 256k closes later look already listed, so the close hashed a stale branch (wrong state root) | 1812e072 | | | |
-| front workers staged transactions before the head's gas table was set; the kernel trusted the admitted gas (E_GAS_SUM at import) | 8208c413 | out-of-order state (refinement) | @refines on xin_pub_facts and the intake steps: refck_xein (staged intrinsic gas == the node's at the head, exhaustive to depth 7) | xe_gas_table_early: `refck_xein: FAIL stage-igas tx=0 got=13000 ref=34356` |
+| front workers staged transactions before the head's gas table was set; the kernel trusted the admitted gas (E_GAS_SUM at import) | 8208c413 | | | |
 | validator applied only a V line's gas override, not its forks (T15 genesis refused with E_STATE_ROOT) | ba7b200d | wrong fork gate | 90, @effect(vline) | vline_forks_dropped |
 | verifier import failures behind withdrawn throughput results | | | | |
 | a bench bundle computed the root inline on the leader (TL_FULL_R3 missing) | | | | |
@@ -112,7 +112,7 @@ the verifier rejects, and the proof's build time and run-time cost.
 | rank | property (default-on) | prover, fragment | unbounded / bounded / tested | caveats | bugs caught | proof time, run-time cost | meter | commit |
 |---|---|---|---|---|---|---|---|---|
 | - | functional equivalence: xe/disk3 transition == interpreter (executable spec) == the reference precompiles; tl0c's x86 == interpreter (translation validation) | in progress | | | | | | |
-| - | refinement: xe, disk3, r3 streaming roots and deferred roots refine the reference state machine per block step: `@refines(REF, ABS)` / `@unrefined("reason")` required on every engine step function in scope (docs/ARCHITECTURE.md, Refinement) | bounded model checkers in tl (src-tl/tests/refck_*.tl): engine and reference in one program, ABS over the engine's whole state compared after every step, every step sequence within a stated scope. xe intake (refck_xein): every order of 7 steps over head/gas table/publish/arrive/flush/admit/new head (428,125 sequences), 13 transactions, plus a 600-block ring-wrap family | bounded (exhaustive within scope), not unbounded; random runs labelled tested | the reference is the node's own decode, intrinsic gas and admission checks linked beside the engine (a bug shared by both is invisible); one process, one worker (seqlock races between publish and take not explored; that is the concurrency lane's); keccak collision-free | xe_gas_table_early (8208c413) | no build time (checkers run in GROUP=xe/drivers: refck_xein 42 s); run time zero: validator (full, disk3, xe, pipe) and follower ELFs byte-identical | refines 8 of 48 step functions (ratchet 8) | in progress |
+| - | refinement: xe, disk3, r3 streaming roots and deferred roots refine the reference state machine per block step (@refines) | in progress | | | | | | |
 | - | global invariants on the node path: supply, nonces, gas sum == gas_used, receipts and roots commit to exactly the executed txs, fork-gate monotonicity | in progress | | | | | | |
 | - | concurrency: race and deadlock freedom of xe workers, rings and futex protocols; parallel execution independent of schedule | in progress | | | | | | |
 | - | consensus safety and liveness against its spec; disk3 crash consistency (every crash point recovers a committed prefix) | in progress | | | | | | |

@@ -4171,6 +4171,7 @@ fn v2_write_ix() -> u64 {
                 v2_pfree_later(old);
                 let pid = v2_pnew(pg);
                 v2x_set_written(x, ci, pid, pf_r32(pg, 4096, 12));
+                v2x_xrec_wr(pid, pf_r32(pg, 4096, 12));
             }
             ci = ci + 1;
         }
@@ -4487,6 +4488,7 @@ fn v2_commit_data(tries: u64) -> u64 {
     if i != v2_nso {
         return v2_halt(V2_HALT + 16);
     }
+    v2x_xrec_ops();
     v2x_ops_apply();
     // FA: the accounts whose leaf changes
     v2x_ops_begin(V2X_FA);
@@ -4495,6 +4497,7 @@ fn v2_commit_data(tries: u64) -> u64 {
     if v2_fa_rewrite(zero) != 0 {
         return 2;
     }
+    v2x_xrec_ops();
     v2x_ops_apply();
     v2_undo_keep();
     if tries == 1 {

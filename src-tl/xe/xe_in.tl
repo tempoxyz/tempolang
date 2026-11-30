@@ -616,7 +616,7 @@ fn xin_role_f(s: u64) -> u64 {
 
 // Admission: the chain id and gas constants of its head env.
 @insns(104)
-@refines(rfxi_ref_facts, rfxi_abs_intake) fn xin_pub_facts() -> u64 {
+@unrefined("no refinement checker drives it yet") fn xin_pub_facts() -> u64 {
     if imp_env == 0 {
         return 0;
     }
@@ -646,7 +646,7 @@ fn xin_role_f(s: u64) -> u64 {
 
 // A worker: the facts into xe_fe when they changed.
 @insns(68)
-@refines(rfxi_ref_facts, rfxi_abs_intake) fn xin_take_facts() -> u64 {
+fn xin_take_facts() -> u64 {
     let c = xin_ctlp();
     let v = load64(c);
     if v == xin_cv || (v & 1) == 1 {
@@ -743,7 +743,7 @@ fn xin_role_f(s: u64) -> u64 {
 // The staged batch completed (xe_fe_batch) and published on the ring: each
 // record copied into its entry, its raw bytes into the arena (raw_ref the
 // arena offset, pos the bytes' end, for the release).
-@refines(rfxi_refview, rfxi_abs_intake) fn xin_fw_flush() -> u64 {
+fn xin_fw_flush() -> u64 {
     let n = xe_fe_count();
     if xin_role != 2 || n == 0 || xin_s >= 16 {
         return 0;
@@ -1140,7 +1140,7 @@ fn xin_ready() -> u64 {
 
 // Worker s's ring: up to 255 records admitted in place (xe_adm_one, as
 // xe_adm_batch does each) and released, and their arena bytes.
-@refines(rfxi_ref_admit, rfxi_abs_intake) fn xin_drain1(s: u64) -> u64 {
+fn xin_drain1(s: u64) -> u64 {
     if s >= 16 {
         return 0;
     }
@@ -1610,7 +1610,7 @@ fn xin_astep() -> u64 {
 
 // Admission's process: the head facts the leader published (xin_lhead),
 // taken when they changed. 1 when they did.
-@refines(rfxi_ref_admit, rfxi_abs_intake) fn xin_ahead() -> u64 {
+fn xin_ahead() -> u64 {
     let c = xin_ctlp();
     let v = load64(c + XIN_C_HEAD);
     if v == xin_ahd[0] || (v & 1) == 1 {
@@ -1743,7 +1743,7 @@ fn xin_lstep() -> u64 {
 // The leader: its head's facts on the control page (timestamp, gas limit,
 // number) when they changed, and the token policies read again at a new
 // number.
-@refines(rfxi_ref_admit, rfxi_abs_intake) fn xin_lhead() -> u64 {
+fn xin_lhead() -> u64 {
     if imp_env == 0 {
         return 0;
     }

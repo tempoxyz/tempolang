@@ -848,11 +848,22 @@ to the model. tests/node/state_disk2/run.sh runs the node over it.
   newer layers and reading through its old index, whose pages the child
   never writes. At a later block boundary, once the child has exited with
   status 0, the node adopts the new superblock (`v2m_adopt`): it reloads
-  the index, the codes and the meta chain, takes the TT page ids of every
+  the codes and the meta chain, takes the TT page ids of every
   trie it still has as of the fork (TT dirty flags are cleared at the fork,
   so a page changed since is rewritten by the next merge; tries made,
   rebuilt or deepened since get every TT page rewritten), drops the merged
-  layers and recomputes the free list. A finalize waits for a running merge
+  layers and makes the free list from the child's delta: the child leaves
+  in a shared map (mapped before the fork) the free list's length at its
+  flip and every page its commit stopped naming, so the node cuts the
+  fork's free list, frees or retires those pages, and reads again only the
+  index chunks whose page changed, keeping every other chunk's buffer (no
+  page of the file scanned, no page it names marked). An export missing or
+  not matching the fork falls back to the whole read (every chunk read,
+  every named page marked, the file's pages scanned), as a reopen always
+  does; the tests check each delta adoption against that whole read
+  (`v2m_dx_verify`, tests/store/v2_dx.sh). TT pages the new superblock
+  names under a trie the node no longer holds are queued as pages the next
+  commit stops naming, so the next merge frees them. A finalize waits for a running merge
   only past 4 `v2w_k` layers, the whole budget or half the ring
   (`v2m_stat(2)` counts those stalls). Before it forks, every root-ahead
   round (§4.3) is answered (`v2r_ah_wait`): a round planned over an index
