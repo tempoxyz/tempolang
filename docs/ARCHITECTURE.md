@@ -10848,7 +10848,7 @@ on its own:
 
    Decision: gen.tl and tv.tl are deleted together (step 4 with this step);
    tv0 is built and gated first, so per-op validation covers gen0's modules
-   before tv.tl goes. Group tv runs tv0 and tvx (below).
+   before tv.tl goes. Group tv runs tv0, tvx and eqx (below).
 
 ### tvx: translation validation of tl0c's x86
 
@@ -10964,6 +10964,34 @@ facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
   input's and tvx's sha256 match): tvx, the disk3 validator's functions
   validated (strict and assumed); tvx_strict, those with no fact assumed;
   tvx_share, the validated share in tenths of a percent.
+- eqx (src-tl/tvx/eq.tl, src-tl/drivers/eqx.tl, build list
+  src-tl/tvx/eqx.files; tests/eqx/run.sh, in group tv after tvx):
+  equivalence of a fast path with its reference on tvx's source executor,
+  over the xe validator's exact build0 input. It proves hd_spend == xe_spend
+  (node/handler.tl, xe/xe_kern.tl) for every gas and price in u64, with no
+  bound: whenever xe_spend is not XE_U64, the word hd_spend writes is
+  (xe_spend, 0, 0, 0) on each of its branches, and on hd_spend's u64
+  branches xe_spend is not XE_U64 (93 paths; lemmas: the division bound,
+  the product limbs and the quotient bound, each proven by hand and spot
+  checked on 337 boundary cases every run). It also proves hd_ftt_sg ==
+  np_sstore's dynamic part (12 paths) and hd_ftt_sg == xe_sst_gas at the T7+
+  table (64 paths) for every (original, current, new) value class of the
+  SSTORE gas and refund. Method: both functions run on one shared path with
+  shared unknowns (xe_spend's price is the very load hd_spend reads), every
+  helper inlined except w_mul, w_add and w_div, which are taken at their
+  u256 contracts; hd_spend's effect log is replayed on eqx's own word
+  memory and the results compared as hash-consed terms. A path is refuted
+  only by folding its own facts or by a stated lemma. Caveats: w_mul, w_add
+  and w_div are exact u256 product, sum and quotient by contract (their
+  loop bodies are not executed); d, price, the scratch words and the
+  globals are disjoint memory; checker facts are assumed (768, 90 and 448
+  over the three targets, nearly all bounds on hd_w loads); paths where
+  hd_tw exits because hd_w is unset are excluded (hd_spend writes nothing
+  there); the result is about the tl0 source semantics as src.tl models
+  them, not the x86 (tvx's part). Gate: the three targets hold and 18/18
+  planted edits (a guard, rounding term, constant, refund or value class
+  per statement) are each refuted on their target with a path. Cost:
+  8 s for the three proofs, 177 s for the whole harness (the input made, eqx built, 18 mutants); no run-time cost.
 
 Translation validation ratchet: tvx >= 4900 functions of the disk3 validator validated (4925 to 4927 of 9647 at the first measured runs, rounded down: main's own edits move the count by a few, as when a callee starts to reach arena_alloc; it only rises)
 Translation validation strict ratchet: tvx_strict >= 2780 functions validated with no checker fact assumed (2787 to 2791 at the first measured runs, rounded down; it only rises)

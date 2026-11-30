@@ -59,6 +59,18 @@ var tvs_tforked: u64;
 var tvs_xnl: u64;
 // the trap that ended the run was a body check on a value loaded from memory
 var tvs_tglob: u64;
+// eqx mode (src-tl/tvx/eq.tl sets it): every call is inlined except to
+// symbols with tvs_eqo[s] != 0, constant divisors are exact UDIV terms,
+// viszero(a, n) for a constant n in 8..64, n % 8 == 0, is
+// BOOL(EQ(OR of its 8-byte loads)), and a u64 global's load is bounded by
+// the checker's invariant of it (sf_ghi: its @range, its stores).
+var tvs_eqx: u64;
+var tvs_eqo: [u8; SYM_CAP];
+// eqx word predicates: a call to s with tvs_eqw[s] == 1 (w_eq(a, b)) or 2
+// (w_is_zero(a)) is BOOL(EQ(W(a) - W(b))) or BOOL(EQ(W(a))), W(x) the
+// opaque word unknown at address term x (tvt_havoc(3, x)): the word
+// contracts as predicates over shared word unknowns.
+var tvs_eqw: [u8; SYM_CAP];
 
 @total fn tvs_kind(t: u64) -> u64 {
     if t >= MAX_TOK {
@@ -315,7 +327,7 @@ fn tvs_apply(p: u64, a: u64, b: u64, t: u64) -> u64 {
     }
     if p == P_SLASH || p == P_PCT {
         let k = tvt_kval(b);
-        if tvt_isk(b) && k != 0 && (k & (k - 1)) != 0 {
+        if tvt_isk(b) && k != 0 && (k & (k - 1)) != 0 && tvs_eqx == 0 {
             tvs_stop(TSR_DIV);
             return 0;
         }
@@ -540,6 +552,11 @@ var tvs_esz: u64;
         if ty == TY_U64 {
             let gv = tvc_load(TVC_SRC, tvt_k(gv_addr[s]), 8);
             tvs_glnote(s, gv);
+            if tvs_eqx != 0 && tvt_isk(gv) == 0 {
+                // the checker's invariant of the global (@range, stores)
+                tvp_bound(gv, 0, sf_ghi(s));
+                tvs_nassume = wadd(tvs_nassume, 1);
+            }
             return gv;
         }
         if ty == TY_U8 {
@@ -620,6 +637,9 @@ fn tvs_bufaddr() -> u64 {
 // Was the call whose first argument token is at inlined (an IC_INL event
 // of this function names it)?
 fn tvs_inlined(s: u64, at: u64) -> u64 {
+    if tvs_eqx != 0 {
+        return s < SYM_CAP && tvs_eqo[s] == 0;
+    }
     let i = tvs_fn;
     if i >= MAX_FN {
         return 0;
@@ -920,6 +940,14 @@ fn tvs_span(f: u64, inl: u64, cb: u64) -> u64 {
             tvs_stop(TSR_CALL);
             return 0;
         }
+        if tvs_eqx != 0 && s < SYM_CAP && tvs_eqw[s] != 0 && wadd(nk, tvs_eqw[s]) == 3 && cb < TVS_CAV - 1 {
+            tvs_cn = cb;
+            let wa = tvt_havoc(3, tvs_cav[cb]);
+            if tvs_eqw[s] == 2 {
+                return tvt_bool(tvt_eq(wa, tvt_k(0)));
+            }
+            return tvt_bool(tvt_eq(wa, tvt_havoc(3, tvs_cav[cb + 1])));
+        }
         if inl == 0 {
             // the arguments, pushed only now (nested calls pushed theirs)
             let j = 0;
@@ -987,7 +1015,7 @@ fn tvs_span(f: u64, inl: u64, cb: u64) -> u64 {
         tvs_wantp(P_RP);
         return v;
     }
-    let ok = s == S_EXIT || s == S_WADD || s == S_WSUB || s == S_WMUL || s == S_SAR || s == S_SLT || s == S_NEG || s == S_NOT || s == S_ROTL || s == S_ROTR || s == S_BSWAP || s == S_MULHI || s == S_LOAD8 || s == S_LOAD32 || s == S_LOAD64 || s == S_STORE8 || s == S_STORE32 || s == S_STORE64;
+    let ok = s == S_EXIT || s == S_WADD || s == S_WSUB || s == S_WMUL || s == S_SAR || s == S_SLT || s == S_NEG || s == S_NOT || s == S_ROTL || s == S_ROTR || s == S_BSWAP || s == S_MULHI || s == S_LOAD8 || s == S_LOAD32 || s == S_LOAD64 || s == S_STORE8 || s == S_STORE32 || s == S_STORE64 || (tvs_eqx != 0 && s == S_VISZERO);
     if ok == 0 {
         tvs_isym = s;
         tvs_stop(TSR_INTR);
@@ -1023,6 +1051,21 @@ fn tvs_span(f: u64, inl: u64, cb: u64) -> u64 {
         if s == S_LOAD64 {
             return tvc_load(TVC_SRC, a, 8);
         }
+    }
+    if n == 2 && s == S_VISZERO {
+        let vn = tvt_kval(b);
+        if tvt_isk(b) == 0 || vn < 8 || vn > 64 || (vn & 7) != 0 {
+            tvs_isym = s;
+            tvs_stop(TSR_INTR);
+            return 0;
+        }
+        let acc = tvc_load(TVC_SRC, a, 8);
+        let j = 8;
+        while j < vn fuel 8 {
+            acc = tvt_or(acc, tvc_load(TVC_SRC, tvt_add(a, tvt_k(j)), 8));
+            j = j + 8;
+        }
+        return tvt_bool(tvt_eq(acc, tvt_k(0)));
     }
     if n == 2 {
         if s == S_WADD {
