@@ -5,12 +5,12 @@
   of w_lt_s.
 
   The loop runs four times at most (fuel 4), from the top limb down; one
-  lemma (iter) covers an iteration at any limb k: the two loads, the carry
-  checks of their address arithmetic (never taken under the @span
-  contract), the compare and its three ends (return 1, return 0, next limb
-  or, at k = 0, the loop's end). The run is the prologue, four iter
-  applications and one epilogue (epi), with the value lt4: the first limb
-  pair that differs decides, else 0.
+  lemma (iter) covers an iteration at any limb k: the two scaled-index
+  loads, the compare and its three ends (return 1, return 0, next limb or,
+  at k = 0, the loop's end). The run is the prologue, the two @span entry
+  checks (each span ends below 2^47, never trapping under the contract),
+  four iter applications and one epilogue (epi), with the value lt4: the
+  first limb pair that differs decides, else 0.
 -/
 import Tl0.X86Clz
 import Tl0.X86Gen.w_lt_s
@@ -31,12 +31,11 @@ theorem st_cmpRz (r r2 : Reg) (next : Nat) (s : MState) :
       s'.zf = decide (s.regs r - s.regs r2 = 0) :=
   ⟨_, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-theorem st_addRM (r b : Reg) (d : Word) (next : Nat) (s : MState) :
-    ∃ s', step (.aluRM .add r (.mem b d)) next s = some s' ∧ s'.rip = next ∧
-      (∀ x, s'.regs x = if x = r then s.regs r + s.mem.read64 (s.regs b + d).toNat else s.regs x) ∧
-      s'.mem = s.mem ∧
-      s'.cf = decide (2 ^ 64 ≤ (s.regs r).toNat + (s.mem.read64 (s.regs b + d).toNat).toNat) :=
-  ⟨_, rfl, rfl, fun _ => rfl, rfl, rfl⟩
+theorem st_loadx (r b x : Reg) (sh : Nat) (d : Word) (next : Nat) (s : MState) :
+    ∃ s', step (.movRM r (.memx b x sh d)) next s = some s' ∧ s'.rip = next ∧
+      (∀ y, s'.regs y = if y = r then s.mem.read64 (s.regs b + s.regs x * BitVec.ofNat 64 (2 ^ sh) + d).toNat
+        else s.regs y) ∧ s'.mem = s.mem :=
+  ⟨_, rfl, rfl, fun _ => rfl, rfl⟩
 
 /-! ## Values -/
 
@@ -55,23 +54,16 @@ theorem sub1 (k : Nat) (hk : k < 4) : BitVec.ofNat 64 (k + 1) - 0x00000000000000
   | 2, _ => rfl
   | 3, _ => rfl
 
-theorem shl3 (k : Nat) (hk : k < 4) : shiftR .shl (BitVec.ofNat 64 k) (3 % 64) = BitVec.ofNat 64 (8 * k) := by
-  match k, hk with
-  | 0, _ => rfl
-  | 1, _ => rfl
-  | 2, _ => rfl
-  | 3, _ => rfl
-
-theorem addr (a : Word) (k : Nat) (hk : k < 4) (ha : a.toNat + 32 < 18446744073709551616) :
-    (BitVec.ofNat 64 (8 * k) + a).toNat = a.toNat + 8 * k := by
-  rw [BitVec.toNat_add, BitVec.toNat_ofNat]
-  simp only [Nat.reducePow]
+theorem addrx (a : Word) (k : Nat) (hk : k < 4) (ha : a.toNat + 32 < 18446744073709551616) :
+    (a + BitVec.ofNat 64 k * BitVec.ofNat 64 (2 ^ 3) + 0x0000000000000000#64).toNat = a.toNat + 8 * k := by
+  rw [BitVec.add_zero, BitVec.toNat_add, BitVec.toNat_mul, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
+  simp only [Nat.reducePow, Nat.reduceMod]
   omega
 
-theorem nocarry (a : Word) (k : Nat) (hk : k < 4) (ha : a.toNat + 32 < 18446744073709551616) :
-    decide (2 ^ 64 ≤ (BitVec.ofNat 64 (8 * k)).toNat + a.toNat) = false := by
-  rw [BitVec.toNat_ofNat]
-  simp only [Nat.reducePow, decide_eq_false_iff_not]
+/-- An entry check's compare: a span that ends below 2^47 starts below 2^47 - 32. -/
+theorem below (a : Word) (h : a.toNat + 32 < 2 ^ 47) :
+    decide (a.toNat < (0x00007fffffffffe0#64 : Word).toNat) = true := by
+  simp only [decide_eq_true_eq, BitVec.toNat_ofNat, Nat.reducePow, Nat.reduceMod] at h ⊢
   omega
 
 theorem ofNat_ne (k : Nat) (hk : k < 4) (h : k ≠ 0) : ¬ (BitVec.ofNat 64 k - 0x0000000000000000#64 = 0) := by
@@ -82,43 +74,47 @@ theorem ofNat_ne (k : Nat) (hk : k < 4) (h : k ≠ 0) : ¬ (BitVec.ofNat 64 k - 
 
 /-! ## The machine -/
 
-def code : Code := [(4199471, Tl0.X86.Insn.push (Tl0.X86.Operand.reg 5), 1),
- (4199472, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 5) 4, 3),
- (4199475, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.sub) (Tl0.X86.Operand.reg 4) 0x0000000000000040#64, 7),
- (4199482, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 0xffffffffffffffd8#64) 3, 7),
- (4199489, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 0xffffffffffffffc8#64) 0, 7),
- (4199496, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 0xffffffffffffffd0#64) 1, 7),
- (4199503, Tl0.X86.Insn.movImm 6 0x0000000000000004#64, 5),
- (4199508, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 6) 0x0000000000000000#64, 7),
- (4199515, Tl0.X86.Insn.jcc (Tl0.X86.Cond.be) 104, 6),
- (4199521, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.sub) (Tl0.X86.Operand.reg 6) 0x0000000000000001#64, 7),
- (4199528, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 0) 6, 3),
- (4199531, Tl0.X86.Insn.shiftI (Tl0.X86.ShiftOp.shl) (Tl0.X86.Operand.reg 0) 3, 4),
- (4199535, Tl0.X86.Insn.aluRM (Tl0.X86.AluOp.add) 0 (Tl0.X86.Operand.mem 5 0xffffffffffffffd0#64), 7),
- (4199542, Tl0.X86.Insn.jcc (Tl0.X86.Cond.b) (-5005), 6),
- (4199548, Tl0.X86.Insn.movRM 3 (Tl0.X86.Operand.mem 0 0x0000000000000000#64), 3),
- (4199551, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 0) 6, 3),
- (4199554, Tl0.X86.Insn.shiftI (Tl0.X86.ShiftOp.shl) (Tl0.X86.Operand.reg 0) 3, 4),
- (4199558, Tl0.X86.Insn.aluRM (Tl0.X86.AluOp.add) 0 (Tl0.X86.Operand.mem 5 0xffffffffffffffc8#64), 7),
- (4199565, Tl0.X86.Insn.jcc (Tl0.X86.Cond.b) (-5028), 6),
- (4199571, Tl0.X86.Insn.movRM 7 (Tl0.X86.Operand.mem 0 0x0000000000000000#64), 3),
- (4199574, Tl0.X86.Insn.aluMR (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 3) 7, 3),
- (4199577, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ae) 10, 6),
- (4199583, Tl0.X86.Insn.movImm 0 0x0000000000000001#64, 5),
- (4199588, Tl0.X86.Insn.jmp 47, 5),
- (4199593, Tl0.X86.Insn.aluMR (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 3) 7, 3),
- (4199596, Tl0.X86.Insn.jcc (Tl0.X86.Cond.be) 10, 6),
- (4199602, Tl0.X86.Insn.movImm 0 0x0000000000000000#64, 5),
- (4199607, Tl0.X86.Insn.jmp 28, 5),
- (4199612, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 6) 0x0000000000000000#64, 7),
- (4199619, Tl0.X86.Insn.jcc (Tl0.X86.Cond.a) (-104), 6),
- (4199625, Tl0.X86.Insn.movImm 0 0x0000000000000000#64, 5),
- (4199630, Tl0.X86.Insn.jmp 5, 5),
- (4199635, Tl0.X86.Insn.movImm 0 0x0000000000000000#64, 5),
- (4199640, Tl0.X86.Insn.movRM 3 (Tl0.X86.Operand.mem 5 0xffffffffffffffd8#64), 7),
- (4199647, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 4) 5, 3),
- (4199650, Tl0.X86.Insn.pop 5, 1),
- (4199651, Tl0.X86.Insn.ret, 1)]
+def code : Code := [(4199491, Tl0.X86.Insn.push (Tl0.X86.Operand.reg 5), 1),
+ (4199492, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 5) 4, 3),
+ (4199495, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.sub) (Tl0.X86.Operand.reg 4) 0x0000000000000040#64, 7),
+ (4199502, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 0xffffffffffffffd8#64) 3, 7),
+ (4199509, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 0xffffffffffffffc8#64) 0, 7),
+ (4199516, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 0xffffffffffffffd0#64) 1, 7),
+ (4199523, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0xffffffffffffffd0#64), 7),
+ (4199530, Tl0.X86.Insn.movImm 1 0x00007fffffffffe0#64, 10),
+ (4199540, Tl0.X86.Insn.aluMR (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 0) 1, 3),
+ (4199543, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ae) (-5006), 6),
+ (4199549, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0xffffffffffffffc8#64), 7),
+ (4199556, Tl0.X86.Insn.movImm 1 0x00007fffffffffe0#64, 10),
+ (4199566, Tl0.X86.Insn.aluMR (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 0) 1, 3),
+ (4199569, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ae) (-5032), 6),
+ (4199575, Tl0.X86.Insn.movImm 6 0x0000000000000004#64, 5),
+ (4199580, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 6) 0x0000000000000000#64, 7),
+ (4199587, Tl0.X86.Insn.jcc (Tl0.X86.Cond.be) 86, 6),
+ (4199593, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.sub) (Tl0.X86.Operand.reg 6) 0x0000000000000001#64, 7),
+ (4199600, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0xffffffffffffffd0#64), 7),
+ (4199607, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.memx 0 6 3 0x0000000000000000#64), 4),
+ (4199611, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 3) 0, 3),
+ (4199614, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0xffffffffffffffc8#64), 7),
+ (4199621, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.memx 0 6 3 0x0000000000000000#64), 4),
+ (4199625, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 7) 0, 3),
+ (4199628, Tl0.X86.Insn.aluMR (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 3) 7, 3),
+ (4199631, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ae) 10, 6),
+ (4199637, Tl0.X86.Insn.movImm 0 0x0000000000000001#64, 5),
+ (4199642, Tl0.X86.Insn.jmp 47, 5),
+ (4199647, Tl0.X86.Insn.aluMR (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 3) 7, 3),
+ (4199650, Tl0.X86.Insn.jcc (Tl0.X86.Cond.be) 10, 6),
+ (4199656, Tl0.X86.Insn.movImm 0 0x0000000000000000#64, 5),
+ (4199661, Tl0.X86.Insn.jmp 28, 5),
+ (4199666, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 6) 0x0000000000000000#64, 7),
+ (4199673, Tl0.X86.Insn.jcc (Tl0.X86.Cond.a) (-86), 6),
+ (4199679, Tl0.X86.Insn.movImm 0 0x0000000000000000#64, 5),
+ (4199684, Tl0.X86.Insn.jmp 5, 5),
+ (4199689, Tl0.X86.Insn.movImm 0 0x0000000000000000#64, 5),
+ (4199694, Tl0.X86.Insn.movRM 3 (Tl0.X86.Operand.mem 5 0xffffffffffffffd8#64), 7),
+ (4199701, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 4) 5, 3),
+ (4199704, Tl0.X86.Insn.pop 5, 1),
+ (4199705, Tl0.X86.Insn.ret, 1)]
 
 set_option maxRecDepth 100000 in
 theorem decode_eq : decodeAll [Gen.w_lt_s.seg] = some code := by decide
@@ -129,138 +125,117 @@ abbrev Fr (s : MState) (G : Reg → Word) : Prop := ∀ r, r ≠ 0 → r ≠ 3 �
 set_option maxHeartbeats 8000000 in
 /-- One iteration at limb k, from the body's first instruction. -/
 theorem iter {Q : MState → Prop} (M : Mem) (G : Reg → Word) (a b : Word) (k : Nat) (hk : k < 4)
-    (s : MState) (hrip : s.rip = 4199521) (hsi : s.regs 6 = BitVec.ofNat 64 (k + 1)) (hM : s.mem = M)
+    (s : MState) (hrip : s.rip = 4199593) (hsi : s.regs 6 = BitVec.ofNat 64 (k + 1)) (hM : s.mem = M)
     (hG : Fr s G)
     (ha : M.read64 (G 5 + 0xffffffffffffffd0#64).toNat = a)
     (hb : M.read64 (G 5 + 0xffffffffffffffc8#64).toNat = b)
     (hav : a.toNat + 32 < 18446744073709551616) (hbv : b.toNat + 32 < 18446744073709551616)
     (kret : (M.read64 (a.toNat + 8 * k) ≠ M.read64 (b.toNat + 8 * k) ∨ k = 0) → ∀ s' : MState,
-      s'.rip = 4199640 → s'.regs 0 = cmpv (M.read64 (a.toNat + 8 * k)) (M.read64 (b.toNat + 8 * k)) →
+      s'.rip = 4199694 → s'.regs 0 = cmpv (M.read64 (a.toNat + 8 * k)) (M.read64 (b.toNat + 8 * k)) →
       Fr s' G → s'.mem = M → Reach code s' Q)
     (knext : M.read64 (a.toNat + 8 * k) = M.read64 (b.toNat + 8 * k) → k ≠ 0 → ∀ s' : MState,
-      s'.rip = 4199521 → s'.regs 6 = BitVec.ofNat 64 k → Fr s' G → s'.mem = M → Reach code s' Q) :
+      s'.rip = 4199593 → s'.regs 6 = BitVec.ofNat 64 k → Fr s' G → s'.mem = M → Reach code s' Q) :
     Reach code s Q := by
   have h5 : s.regs 5 = G 5 := hG 5 (by decide) (by decide) (by decide) (by decide)
   -- sub rsi, 1
   refine go _ (by rw [hrip]; rfl) (st_subI 6 _ _ s) ?_
   rintro s1 ⟨r1, g1, m1⟩
   have e6 : s1.regs 6 = BitVec.ofNat 64 k := by rw [g1, if_pos rfl, hsi]; exact sub1 k hk
-  -- the first limb's address and load
-  refine go _ (by rw [show s1.rip = 4199528 by omega]; rfl) (st_movRR 0 6 _ s1) ?_
+  have e15 : s1.regs 5 = G 5 := by rw [g1, if_neg (by decide), h5]
+  have m1' : s1.mem = M := by rw [m1, hM]
+  -- the first limb: a, then its limb k
+  refine go _ (by rw [show s1.rip = 4199600 by omega]; rfl) (st_load 0 5 _ _ s1) ?_
   rintro s2 ⟨r2, g2, m2⟩
-  refine go _ (by rw [show s2.rip = 4199531 by omega]; rfl) (st_shiftI .shl 0 3 _ s2 (by decide)) ?_
+  have e20 : s2.regs 0 = a := by rw [g2, if_pos rfl, m1', e15, ha]
+  refine go _ (by rw [show s2.rip = 4199607 by omega]; rfl) (st_loadx 0 0 6 3 _ _ s2) ?_
   rintro s3 ⟨r3, g3, m3⟩
-  have e0 : s3.regs 0 = BitVec.ofNat 64 (8 * k) := by
-    rw [g3, if_pos rfl, g2, if_pos rfl, e6]; exact shl3 k hk
-  have e35 : s3.regs 5 = G 5 := by
-    rw [g3, if_neg (by decide), g2, if_neg (by decide), g1, if_neg (by decide), h5]
-  have m3' : s3.mem = M := by rw [m3, m2, m1, hM]
-  refine go _ (by rw [show s3.rip = 4199535 by omega]; rfl) (st_addRM 0 5 _ _ s3) ?_
-  rintro s4 ⟨r4, g4, m4, f4⟩
-  have hc4 : s4.cf = false := by rw [f4, e0, m3', e35, ha]; exact nocarry a k hk hav
-  have e40 : (s4.regs 0).toNat = a.toNat + 8 * k := by
-    rw [g4, if_pos rfl, e0, m3', e35, ha]; exact addr a k hk hav
-  refine go _ (by rw [show s4.rip = 4199542 by omega]; rfl) (st_jcc .b _ _ s4) ?_
+  have eX0 : s3.regs 0 = M.read64 (a.toNat + 8 * k) := by
+    rw [g3, if_pos rfl, e20, g2, if_neg (by decide), e6, m2, m1', addrx a k hk hav]
+  refine go _ (by rw [show s3.rip = 4199611 by omega]; rfl) (st_movRR 3 0 _ s3) ?_
+  rintro s4 ⟨r4, g4, m4⟩
+  have e45 : s4.regs 5 = G 5 := by
+    rw [g4, if_neg (by decide), g3, if_neg (by decide), g2, if_neg (by decide), e15]
+  have e46 : s4.regs 6 = BitVec.ofNat 64 k := by
+    rw [g4, if_neg (by decide), g3, if_neg (by decide), g2, if_neg (by decide), e6]
+  have m4' : s4.mem = M := by rw [m4, m3, m2, m1']
+  -- the second limb: b, then its limb k
+  refine go _ (by rw [show s4.rip = 4199614 by omega]; rfl) (st_load 0 5 _ _ s4) ?_
   rintro s5 ⟨r5, g5, m5⟩
-  have q5 : s5.rip = 4199548 := by
-    rw [r5, show X86.cond s4 .b = false from hc4]; simp only [Bool.false_eq_true, ite_false]; omega
-  refine go _ (by rw [q5]; rfl) (st_load 3 0 _ _ s5) ?_
+  have e50 : s5.regs 0 = b := by rw [g5, if_pos rfl, m4', e45, hb]
+  refine go _ (by rw [show s5.rip = 4199621 by omega]; rfl) (st_loadx 0 0 6 3 _ _ s5) ?_
   rintro s6 ⟨r6, g6, m6⟩
-  have eX : s6.regs 3 = M.read64 (a.toNat + 8 * k) := by
-    rw [g6, if_pos rfl, BitVec.add_zero, g5, e40, m5, m4, m3']
-  -- the second limb's address and load
-  refine go _ (by rw [show s6.rip = 4199551 by omega]; rfl) (st_movRR 0 6 _ s6) ?_
-  rintro s7 ⟨r7, g7, m7⟩
-  refine go _ (by rw [show s7.rip = 4199554 by omega]; rfl) (st_shiftI .shl 0 3 _ s7 (by decide)) ?_
-  rintro s8 ⟨r8, g8, m8⟩
-  have e60 : s6.regs 6 = BitVec.ofNat 64 k := by
-    rw [g6, if_neg (by decide), g5, g4, if_neg (by decide), g3, if_neg (by decide), g2, if_neg (by decide), e6]
-  have e0' : s8.regs 0 = BitVec.ofNat 64 (8 * k) := by
-    rw [g8, if_pos rfl, g7, if_pos rfl, e60]; exact shl3 k hk
-  have e85 : s8.regs 5 = G 5 := by
-    rw [g8, if_neg (by decide), g7, if_neg (by decide), g6, if_neg (by decide), g5, g4, if_neg (by decide), e35]
-  have m8' : s8.mem = M := by rw [m8, m7, m6, m5, m4, m3']
-  refine go _ (by rw [show s8.rip = 4199558 by omega]; rfl) (st_addRM 0 5 _ _ s8) ?_
-  rintro s9 ⟨r9, g9, m9, f9⟩
-  have hc9 : s9.cf = false := by rw [f9, e0', m8', e85, hb]; exact nocarry b k hk hbv
-  have e90 : (s9.regs 0).toNat = b.toNat + 8 * k := by
-    rw [g9, if_pos rfl, e0', m8', e85, hb]; exact addr b k hk hbv
-  refine go _ (by rw [show s9.rip = 4199565 by omega]; rfl) (st_jcc .b _ _ s9) ?_
-  rintro s10 ⟨r10, g10, m10⟩
-  have q10 : s10.rip = 4199571 := by
-    rw [r10, show X86.cond s9 .b = false from hc9]; simp only [Bool.false_eq_true, ite_false]; omega
-  refine go _ (by rw [q10]; rfl) (st_load 7 0 _ _ s10) ?_
+  have eY0 : s6.regs 0 = M.read64 (b.toNat + 8 * k) := by
+    rw [g6, if_pos rfl, e50, g5, if_neg (by decide), e46, m5, m4', addrx b k hk hbv]
+  refine go _ (by rw [show s6.rip = 4199625 by omega]; rfl) (st_movRR 7 0 _ s6) ?_
   rintro s11 ⟨r11, g11, m11⟩
-  have eY : s11.regs 7 = M.read64 (b.toNat + 8 * k) := by
-    rw [g11, if_pos rfl, BitVec.add_zero, g10, e90, m10, m9, m8']
+  have eY : s11.regs 7 = M.read64 (b.toNat + 8 * k) := by rw [g11, if_pos rfl, eY0]
   have eX' : s11.regs 3 = M.read64 (a.toNat + 8 * k) := by
-    rw [g11, if_neg (by decide), g10, g9, if_neg (by decide), g8, if_neg (by decide), g7, if_neg (by decide), eX]
+    rw [g11, if_neg (by decide), g6, if_neg (by decide), g5, if_neg (by decide), g4, if_pos rfl, eX0]
   have e116 : s11.regs 6 = BitVec.ofNat 64 k := by
-    rw [g11, if_neg (by decide), g10, g9, if_neg (by decide), g8, if_neg (by decide), g7, if_neg (by decide), e60]
+    rw [g11, if_neg (by decide), g6, if_neg (by decide), g5, if_neg (by decide), e46]
   have fr11 : Fr s11 G := by
     intro r h0 h3 h6 h7
-    rw [g11, if_neg h7, g10, g9, if_neg h0, g8, if_neg h0, g7, if_neg h0, g6, if_neg h3, g5, g4, if_neg h0, g3,
-      if_neg h0, g2, if_neg h0, g1, if_neg h6]
+    rw [g11, if_neg h7, g6, if_neg h0, g5, if_neg h0, g4, if_neg h3, g3, if_neg h0, g2, if_neg h0, g1, if_neg h6]
     exact hG r h0 h3 h6 h7
-  have m11' : s11.mem = M := by rw [m11, m10, m9, m8']
+  have m11' : s11.mem = M := by rw [m11, m6, m5, m4']
   -- cmp rbx, rdi; jae
-  refine go _ (by rw [show s11.rip = 4199574 by omega]; rfl) (st_cmpRz 3 7 _ s11) ?_
+  refine go _ (by rw [show s11.rip = 4199628 by omega]; rfl) (st_cmpRz 3 7 _ s11) ?_
   rintro s12 ⟨r12, g12, m12, f12, z12⟩
   rw [eX', eY] at f12 z12
-  refine go _ (by rw [show s12.rip = 4199577 by omega]; rfl) (st_jcc .ae _ _ s12) ?_
+  refine go _ (by rw [show s12.rip = 4199631 by omega]; rfl) (st_jcc .ae _ _ s12) ?_
   rintro s13 ⟨r13, g13, m13⟩
   have fr13 : Fr s13 G := by intro r h0 h3 h6 h7; rw [g13, g12]; exact fr11 r h0 h3 h6 h7
   have m13' : s13.mem = M := by rw [m13, m12, m11']
   by_cases hlt : (M.read64 (a.toNat + 8 * k)).toNat < (M.read64 (b.toNat + 8 * k)).toNat
   · -- below: return 1
-    have q13 : s13.rip = 4199583 := by
+    have q13 : s13.rip = 4199637 := by
       rw [r13]; simp only [X86.cond, f12, hlt, decide_true, Bool.not_true, Bool.false_eq_true, ite_false]; omega
     refine go _ (by rw [q13]; rfl) (st_movImm 0 _ _ s13) ?_
     rintro s14 ⟨r14, g14, m14⟩
-    refine go _ (by rw [show s14.rip = 4199588 by omega]; rfl) (st_jmp _ _ s14) ?_
+    refine go _ (by rw [show s14.rip = 4199642 by omega]; rfl) (st_jmp _ _ s14) ?_
     rintro s15 ⟨r15, g15, m15⟩
     refine kret (Or.inl (fun h => by rw [h] at hlt; omega)) s15 ?_ ?_ ?_ ?_
     · rw [r15, r14, q13]; rfl
     · rw [g15, g14, if_pos rfl]; simp only [cmpv, hlt, ite_true]
     · intro r h0 h3 h6 h7; rw [g15, g14, if_neg h0]; exact fr13 r h0 h3 h6 h7
     · rw [m15, m14, m13']
-  · have q13 : s13.rip = 4199593 := by
+  · have q13 : s13.rip = 4199647 := by
       rw [r13]; simp only [X86.cond, f12, hlt, decide_false, Bool.not_false, ite_true, jumpTo]; omega
     refine go _ (by rw [q13]; rfl) (st_cmpRz 3 7 _ s13) ?_
     rintro s14 ⟨r14, g14, m14, f14, z14⟩
     have e3 : s13.regs 3 = M.read64 (a.toNat + 8 * k) := by rw [g13, g12, eX']
     have e7 : s13.regs 7 = M.read64 (b.toNat + 8 * k) := by rw [g13, g12, eY]
     rw [e3, e7] at f14 z14
-    refine go _ (by rw [show s14.rip = 4199596 by omega]; rfl) (st_jcc .be _ _ s14) ?_
+    refine go _ (by rw [show s14.rip = 4199650 by omega]; rfl) (st_jcc .be _ _ s14) ?_
     rintro s15 ⟨r15, g15, m15⟩
     have fr15 : Fr s15 G := by intro r h0 h3 h6 h7; rw [g15, g14]; exact fr13 r h0 h3 h6 h7
     have m15' : s15.mem = M := by rw [m15, m14, m13']
     by_cases heq : M.read64 (a.toNat + 8 * k) = M.read64 (b.toNat + 8 * k)
     · -- equal: on to the next limb, or the loop's end
-      have q15 : s15.rip = 4199612 := by
+      have q15 : s15.rip = 4199666 := by
         rw [r15]; simp [X86.cond, f14, z14, heq, jumpTo]; omega
       refine go _ (by rw [q15]; rfl) (st_cmpIz 6 _ _ s15) ?_
       rintro s16 ⟨r16, g16, m16, f16, z16⟩
       have e6' : s15.regs 6 = BitVec.ofNat 64 k := by rw [g15, g14, g13, g12, e116]
       rw [e6'] at f16 z16
-      refine go _ (by rw [show s16.rip = 4199619 by omega]; rfl) (st_jcc .a _ _ s16) ?_
+      refine go _ (by rw [show s16.rip = 4199673 by omega]; rfl) (st_jcc .a _ _ s16) ?_
       rintro s17 ⟨r17, g17, m17⟩
       have fr17 : Fr s17 G := by intro r h0 h3 h6 h7; rw [g17, g16]; exact fr15 r h0 h3 h6 h7
       have m17' : s17.mem = M := by rw [m17, m16, m15']
       by_cases hk0 : k = 0
       · subst hk0
-        have q17 : s17.rip = 4199625 := by
+        have q17 : s17.rip = 4199679 := by
           rw [r17]; simp only [X86.cond, f16, z16]; simp; omega
         refine go _ (by rw [q17]; rfl) (st_movImm 0 _ _ s17) ?_
         rintro s18 ⟨r18, g18, m18⟩
-        refine go _ (by rw [show s18.rip = 4199630 by omega]; rfl) (st_jmp _ _ s18) ?_
+        refine go _ (by rw [show s18.rip = 4199684 by omega]; rfl) (st_jmp _ _ s18) ?_
         rintro s19 ⟨r19, g19, m19⟩
         refine kret (Or.inr rfl) s19 ?_ ?_ ?_ ?_
         · rw [r19, r18, q17]; rfl
         · rw [g19, g18, if_pos rfl]; simp only [cmpv, hlt, ite_false]
         · intro r h0 h3 h6 h7; rw [g19, g18, if_neg h0]; exact fr17 r h0 h3 h6 h7
         · rw [m19, m18, m17']
-      · have q17 : s17.rip = 4199521 := by
+      · have q17 : s17.rip = 4199593 := by
           rw [r17]
           have hz : decide (BitVec.ofNat 64 k - 0x0000000000000000#64 = 0) = false := decide_eq_false (ofNat_ne k hk hk0)
           simp only [X86.cond, f16, z16, hz, Bool.not_false, Bool.and_true, jumpTo]
@@ -269,14 +244,14 @@ theorem iter {Q : MState → Prop} (M : Mem) (G : Reg → Word) (a b : Word) (k 
         refine knext heq hk0 s17 q17 ?_ fr17 m17'
         rw [g17, g16, e6']
     · -- above: return 0
-      have q15 : s15.rip = 4199602 := by
+      have q15 : s15.rip = 4199656 := by
         have hz : decide (M.read64 (a.toNat + 8 * k) - M.read64 (b.toNat + 8 * k) = 0) = false := by
           apply decide_eq_false; intro h; exact heq (by bv_omega)
         rw [r15]; simp only [X86.cond, f14, z14, hlt, hz, decide_false, Bool.or_false, Bool.false_eq_true,
           ite_false]; omega
       refine go _ (by rw [q15]; rfl) (st_movImm 0 _ _ s15) ?_
       rintro s16 ⟨r16, g16, m16⟩
-      refine go _ (by rw [show s16.rip = 4199607 by omega]; rfl) (st_jmp _ _ s16) ?_
+      refine go _ (by rw [show s16.rip = 4199661 by omega]; rfl) (st_jmp _ _ s16) ?_
       rintro s17 ⟨r17, g17, m17⟩
       refine kret (Or.inl heq) s17 ?_ ?_ ?_ ?_
       · rw [r17, r16, q15]; rfl
@@ -384,16 +359,18 @@ theorem src (s : State) (a b : Word) (hd : s.depth + 1 ≤ maxDepth)
 
 set_option maxHeartbeats 16000000 in
 theorem run (ms : MState) (sp ra : Nat) (a b : Word)
-    (hrip : ms.rip = 4199471) (hsp : ms.regs rsp = BitVec.ofNat 64 sp)
+    (hrip : ms.rip = 4199491) (hsp : ms.regs rsp = BitVec.ofNat 64 sp)
     (hsp1 : 72 ≤ sp) (hsp2 : sp + 24 < 2 ^ 64) (hra2 : ra < 2 ^ 64)
     (hra : ms.mem.read64 sp = BitVec.ofNat 64 ra) (hxa : ms.regs rcx = a) (hxb : ms.regs rax = b)
-    (hav : a.toNat + 32 < 18446744073709551616) (hbv : b.toNat + 32 < 18446744073709551616)
+    (hwa : a.toNat + 32 < 2 ^ 47) (hwb : b.toNat + 32 < 2 ^ 47)
     (hda : a.toNat + 32 ≤ sp - 72 ∨ sp + 24 ≤ a.toNat) (hdb : b.toNat + 32 ≤ sp - 72 ∨ sp + 24 ≤ b.toNat) :
     Reach code ms (fun ms' => ms'.rip = ra ∧
       ms'.regs rax = lt4 (fun k => ms.mem.read64 (a.toNat + 8 * k)) (fun k => ms.mem.read64 (b.toNat + 8 * k)) ∧
       ms'.regs rsp = ms.regs rsp + 8 ∧
       (∀ r, r ≠ rax → r ≠ rcx → r ≠ rsi → r ≠ rdi → r ≠ rsp → ms'.regs r = ms.regs r) ∧
       ∀ y, ¬ (sp - 72 ≤ y ∧ y < sp) → ms'.mem y = ms.mem y) := by
+  have hav : a.toNat + 32 < 18446744073709551616 := by omega
+  have hbv : b.toNat + 32 < 18446744073709551616 := by omega
   have hA : (ms.regs rsp - 8).toNat = sp - 8 := by rw [hsp]; bv_omega
   have h28 : (ms.regs rsp - 8 + 0xffffffffffffffd8#64).toNat = sp - 48 := by rw [hsp]; bv_omega
   have h38 : (ms.regs rsp - 8 + 0xffffffffffffffc8#64).toNat = sp - 64 := by rw [hsp]; bv_omega
@@ -402,43 +379,82 @@ theorem run (ms : MState) (sp ra : Nat) (a b : Word)
   -- the prologue
   refine go _ (by rw [hrip]; rfl) (st_push 5 _ ms) ?_
   rintro s1 ⟨r1, g1, m1⟩
-  refine go _ (by rw [show s1.rip = 4199472 by omega]; rfl) (st_movRR 5 4 _ s1) ?_
+  refine go _ (by rw [show s1.rip = 4199492 by omega]; rfl) (st_movRR 5 4 _ s1) ?_
   rintro s2 ⟨r2, g2, m2⟩
-  refine go _ (by rw [show s2.rip = 4199475 by omega]; rfl) (st_subI 4 _ _ s2) ?_
+  refine go _ (by rw [show s2.rip = 4199495 by omega]; rfl) (st_subI 4 _ _ s2) ?_
   rintro s3 ⟨r3, g3, m3⟩
   have k5 : s3.regs 5 = ms.regs rsp - 8 := by
     rw [g3, if_neg (by decide), g2, if_pos rfl, g1, if_pos rfl]
   have kreg : ∀ r, r ≠ 4 → r ≠ 5 → s3.regs r = ms.regs r := by
     intro r h4 h5; rw [g3, if_neg h4, g2, if_neg h5, g1, if_neg h4]
-  refine go _ (by rw [show s3.rip = 4199482 by omega]; rfl) (st_store 5 _ 3 _ s3) ?_
+  refine go _ (by rw [show s3.rip = 4199502 by omega]; rfl) (st_store 5 _ 3 _ s3) ?_
   rintro s4 ⟨r4, g4, m4⟩
-  refine go _ (by rw [show s4.rip = 4199489 by omega]; rfl) (st_store 5 _ 0 _ s4) ?_
+  refine go _ (by rw [show s4.rip = 4199509 by omega]; rfl) (st_store 5 _ 0 _ s4) ?_
   rintro s5 ⟨r5, g5, m5⟩
-  refine go _ (by rw [show s5.rip = 4199496 by omega]; rfl) (st_store 5 _ 1 _ s5) ?_
+  refine go _ (by rw [show s5.rip = 4199516 by omega]; rfl) (st_store 5 _ 1 _ s5) ?_
   rintro s6 ⟨r6, g6, m6⟩
-  refine go _ (by rw [show s6.rip = 4199503 by omega]; rfl) (st_movImm 6 _ _ s6) ?_
-  rintro s7 ⟨r7, g7, m7⟩
-  refine go _ (by rw [show s7.rip = 4199508 by omega]; rfl) (st_cmpIz 6 _ _ s7) ?_
-  rintro s8 ⟨r8, g8, m8, f8, z8⟩
-  refine go _ (by rw [show s8.rip = 4199515 by omega]; rfl) (st_jcc .be _ _ s8) ?_
-  rintro s9 ⟨r9, g9, m9⟩
-  have e76 : s7.regs 6 = 0x0000000000000004#64 := by rw [g7, if_pos rfl]
-  have q9 : s9.rip = 4199521 := by
-    rw [r9]; simp only [X86.cond, f8, z8, g7]; simp; omega
   -- the frame the loop keeps
   let M : Mem := (((ms.mem.write64 (sp - 8) (ms.regs rbp)).write64 (sp - 48) (ms.regs rbx)).write64 (sp - 64) b).write64
     (sp - 56) a
-  have hM : s9.mem = M := by
-    rw [m9, m8, m7, m6, g5, g4, m5, g4, m4, m3, m2, m1, hA, k5, h28, h38, h30, kreg 3 (by decide) (by decide),
+  have hM6 : s6.mem = M := by
+    rw [m6, g5, g4, m5, g4, m4, m3, m2, m1, hA, k5, h28, h38, h30, kreg 3 (by decide) (by decide),
       kreg 0 (by decide) (by decide), kreg 1 (by decide) (by decide), hxa, hxb]
+  have G56 : s6.regs 5 = ms.regs rsp - 8 := by rw [g6, g5, g4, k5]
+  have ha6 : M.read64 (s6.regs 5 + 0xffffffffffffffd0#64).toNat = a := by
+    rw [G56, h30]; exact Mem.read64_write64_same _ _ _
+  have hb6 : M.read64 (s6.regs 5 + 0xffffffffffffffc8#64).toNat = b := by
+    rw [G56, h38, rd_far _ _ _ _ (by omega)]; exact Mem.read64_write64_same _ _ _
+  -- the entry checks: a's span, then b's, ends below 2^47 (cmp; jae trap, not taken)
+  refine go _ (by rw [show s6.rip = 4199523 by omega]; rfl) (st_load 0 5 _ _ s6) ?_
+  rintro c1 ⟨rc1, gc1, nc1⟩
+  refine go _ (by rw [show c1.rip = 4199530 by omega]; rfl) (st_movImm 1 _ _ c1) ?_
+  rintro c2 ⟨rc2, gc2, nc2⟩
+  refine go _ (by rw [show c2.rip = 4199540 by omega]; rfl) (st_cmpRz 0 1 _ c2) ?_
+  rintro c3 ⟨rc3, gc3, nc3, fc3, zc3⟩
+  refine go _ (by rw [show c3.rip = 4199543 by omega]; rfl) (st_jcc .ae _ _ c3) ?_
+  rintro c4 ⟨rc4, gc4, nc4⟩
+  have qc4 : c4.rip = 4199549 := by
+    have v0 : c2.regs 0 = a := by rw [gc2, if_neg (by decide), gc1, if_pos rfl, hM6, ha6]
+    have v1 : c2.regs 1 = 0x00007fffffffffe0#64 := by rw [gc2, if_pos rfl]
+    have hc : c3.cf = true := by rw [fc3, v0, v1]; exact below a hwa
+    rw [rc4, show X86.cond c3 .ae = false by simp only [X86.cond, hc, Bool.not_true]]
+    simp only [Bool.false_eq_true, ite_false]; omega
+  refine go _ (by rw [qc4]; rfl) (st_load 0 5 _ _ c4) ?_
+  rintro c5 ⟨rc5, gc5, nc5⟩
+  refine go _ (by rw [show c5.rip = 4199556 by omega]; rfl) (st_movImm 1 _ _ c5) ?_
+  rintro c6 ⟨rc6, gc6, nc6⟩
+  refine go _ (by rw [show c6.rip = 4199566 by omega]; rfl) (st_cmpRz 0 1 _ c6) ?_
+  rintro c7 ⟨rc7, gc7, nc7, fc7, zc7⟩
+  refine go _ (by rw [show c7.rip = 4199569 by omega]; rfl) (st_jcc .ae _ _ c7) ?_
+  rintro c8 ⟨rc8, gc8, nc8⟩
+  have qc8 : c8.rip = 4199575 := by
+    have v0 : c6.regs 0 = b := by
+      rw [gc6, if_neg (by decide), gc5, if_pos rfl, nc4, nc3, nc2, nc1, hM6, gc4, gc3, gc2, if_neg (by decide),
+        gc1, if_neg (by decide), hb6]
+    have v1 : c6.regs 1 = 0x00007fffffffffe0#64 := by rw [gc6, if_pos rfl]
+    have hc : c7.cf = true := by rw [fc7, v0, v1]; exact below b hwb
+    rw [rc8, show X86.cond c7 .ae = false by simp only [X86.cond, hc, Bool.not_true]]
+    simp only [Bool.false_eq_true, ite_false]; omega
+  -- the loop's entry
+  refine go _ (by rw [qc8]; rfl) (st_movImm 6 _ _ c8) ?_
+  rintro s7 ⟨r7, g7, m7⟩
+  refine go _ (by rw [show s7.rip = 4199580 by omega]; rfl) (st_cmpIz 6 _ _ s7) ?_
+  rintro s8 ⟨r8, g8, m8, f8, z8⟩
+  refine go _ (by rw [show s8.rip = 4199587 by omega]; rfl) (st_jcc .be _ _ s8) ?_
+  rintro s9 ⟨r9, g9, m9⟩
+  have e76 : s7.regs 6 = 0x0000000000000004#64 := by rw [g7, if_pos rfl]
+  have q9 : s9.rip = 4199593 := by
+    rw [r9]; simp only [X86.cond, f8, z8, g7]; simp; omega
+  have hM : s9.mem = M := by rw [m9, m8, m7, nc8, nc7, nc6, nc5, nc4, nc3, nc2, nc1, hM6]
+  have Gr : ∀ r, r ≠ 0 → r ≠ 1 → r ≠ 4 → r ≠ 5 → r ≠ 6 → s9.regs r = ms.regs r := by
+    intro r h0 h1 h4 h5 h6
+    rw [g9, g8, g7, if_neg h6, gc8, gc7, gc6, if_neg h1, gc5, if_neg h0, gc4, gc3, gc2, if_neg h1, gc1, if_neg h0,
+      g6, g5, g4, kreg r h4 h5]
   have G5 : s9.regs 5 = ms.regs rsp - 8 := by
-    rw [g9, g8, g7, if_neg (by decide), g6, g5, g4, k5]
-  have Gr : ∀ r, r ≠ 4 → r ≠ 5 → r ≠ 6 → s9.regs r = ms.regs r := by
-    intro r h4 h5 h6; rw [g9, g8, g7, if_neg h6, g6, g5, g4, kreg r h4 h5]
-  have ha9 : M.read64 (s9.regs 5 + 0xffffffffffffffd0#64).toNat = a := by
-    rw [G5, h30]; exact Mem.read64_write64_same _ _ _
-  have hb9 : M.read64 (s9.regs 5 + 0xffffffffffffffc8#64).toNat = b := by
-    rw [G5, h38, rd_far _ _ _ _ (by omega)]; exact Mem.read64_write64_same _ _ _
+    rw [g9, g8, g7, if_neg (by decide), gc8, gc7, gc6, if_neg (by decide), gc5, if_neg (by decide), gc4, gc3, gc2,
+      if_neg (by decide), gc1, if_neg (by decide), G56]
+  have ha9 : M.read64 (s9.regs 5 + 0xffffffffffffffd0#64).toNat = a := by rw [G5, ← G56]; exact ha6
+  have hb9 : M.read64 (s9.regs 5 + 0xffffffffffffffc8#64).toNat = b := by rw [G5, ← G56]; exact hb6
   have hXM : ∀ k, k < 4 → M.read64 (a.toNat + 8 * k) = ms.mem.read64 (a.toNat + 8 * k) := by
     intro k hk
     rw [rd_far _ _ _ _ (by omega), rd_far _ _ _ _ (by omega), rd_far _ _ _ _ (by omega), rd_far _ _ _ _ (by omega)]
@@ -446,7 +462,7 @@ theorem run (ms : MState) (sp ra : Nat) (a b : Word)
     intro k hk
     rw [rd_far _ _ _ _ (by omega), rd_far _ _ _ _ (by omega), rd_far _ _ _ _ (by omega), rd_far _ _ _ _ (by omega)]
   -- the epilogue, from any of the returns
-  have epi : ∀ t : MState, t.rip = 4199640 → Fr t s9.regs → t.mem = M →
+  have epi : ∀ t : MState, t.rip = 4199694 → Fr t s9.regs → t.mem = M →
       t.regs 0 = lt4 (fun k => ms.mem.read64 (a.toNat + 8 * k)) (fun k => ms.mem.read64 (b.toNat + 8 * k)) →
       Reach code t (fun ms' => ms'.rip = ra ∧
         ms'.regs rax = lt4 (fun k => ms.mem.read64 (a.toNat + 8 * k)) (fun k => ms.mem.read64 (b.toNat + 8 * k)) ∧
@@ -458,11 +474,11 @@ theorem run (ms : MState) (sp ra : Nat) (a b : Word)
       rw [hfr 5 (by decide) (by decide) (by decide) (by decide), G5]
     refine go _ (by rw [ht]; rfl) (st_load 3 5 _ _ t) ?_
     rintro e1 ⟨u1, f1, l1⟩
-    refine go _ (by rw [show e1.rip = 4199647 by omega]; rfl) (st_movRR 4 5 _ e1) ?_
+    refine go _ (by rw [show e1.rip = 4199701 by omega]; rfl) (st_movRR 4 5 _ e1) ?_
     rintro e2 ⟨u2, f2, l2⟩
-    refine go _ (by rw [show e2.rip = 4199650 by omega]; rfl) (st_pop 5 _ e2) ?_
+    refine go _ (by rw [show e2.rip = 4199704 by omega]; rfl) (st_pop 5 _ e2) ?_
     rintro e3 ⟨u3, f3, l3⟩
-    refine go _ (by rw [show e3.rip = 4199651 by omega]; rfl) (st_ret _ e3) ?_
+    refine go _ (by rw [show e3.rip = 4199705 by omega]; rfl) (st_ret _ e3) ?_
     rintro e4 ⟨u4, f4, l4⟩
     have e2sp : e2.regs rsp = ms.regs rsp - 8 := by
       rw [f2, if_pos rfl, f1, if_neg (by decide), t5]
@@ -491,7 +507,7 @@ theorem run (ms : MState) (sp ra : Nat) (a b : Word)
       · rw [f3, if_neg h5, if_neg h4, f2, if_neg h4]
         by_cases h3 : r = 3
         · subst h3; exact rbx'
-        · rw [f1, if_neg h3, hfr r h0 h3 h6 h7, Gr r h4 h5 h6]
+        · rw [f1, if_neg h3, hfr r h0 h3 h6 h7, Gr r h0 h1 h4 h5 h6]
     · intro y hy
       rw [l4, e3m]; simp only [M]
       rw [w_far _ _ _ _ (by omega), w_far _ _ _ _ (by omega), w_far _ _ _ _ (by omega), w_far _ _ _ _ (by omega)]
@@ -539,7 +555,7 @@ theorem refines : Gen.w_lt_s.obligation E1 := by
   have hA := hspan (0, 32) (by simp) (by simp)
   have hB := hspan (1, 32) (by simp) (by simp)
   simp only [List.getElem_cons_zero, List.getElem_cons_succ, Nat.reducePow] at hA hB
-  have hsrc := src s a b (by omega) hA.2 hB.2 hA.1 hB.1
+  have hsrc := src s a b (by omega) (by omega) (by omega) hA.1 hB.1
   refine ⟨⟨_, _, 60, hsrc⟩, ?_⟩
   intro v s'' hev' ms ra hstart hent hmem hra2 _ hst
   obtain ⟨rfl, rfl⟩ := EvC.det ⟨60, hsrc⟩ hev'
@@ -556,7 +572,7 @@ theorem refines : Gen.w_lt_s.obligation E1 := by
   rw [if_pos (by omega)] at h0
   have hxa : ms.regs rcx = a := by have := h0 0 (by simp); simp [argReg] at this; exact this
   have hxb : ms.regs rax = b := by have := h0 1 (by simp); simp [argReg] at this; exact this
-  have hrip : ms.rip = 4199471 := by
+  have hrip : ms.rip = 4199491 := by
     simp only [List.head?_cons, Option.map_some, Option.some.injEq, Gen.w_lt_s.seg] at hstart
     exact hstart.symm
   obtain ⟨n, ms', hex, hrip', hrax, hrsp, hregs, hmem'⟩ :=
