@@ -3204,7 +3204,7 @@ var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec 
     }
     return 0;
 }
-var imp_px_env: [u8; 24] = "/proc/self/environ";
+var imp_px_env: [u8; 4096] = "/proc/self/environ";   // 4096: the open contract reads PATH_MAX bytes at a path
 var imp_px_k1: [u8; 8] = "TL_PAR=";
 var imp_px_k2: [u8; 16] = "TL_PAR_MIN=";
 var imp_px_k4: [u8; 16] = "TL_PAR_AFF=";
@@ -4433,13 +4433,18 @@ var imp_envn: u64;
     if imp_envb == 0 { exit(95); }
     return imp_envb;
 }
-@trusted("open(2), read(2) and close(2) of /proc/self/environ (the NUL-terminated path imp_px_env) into the IMP_ENVCAP-byte span b: its length, at most IMP_ENVCAP") @span(b, IMP_ENVCAP) fn imp_env_read(b: u64) -> u64 {
+// open(2), read(2) and close(2) of /proc/self/environ (the NUL-terminated
+// path imp_px_env) into the IMP_ENVCAP-byte span b: its length, at most
+// IMP_ENVCAP.
+@span(b, IMP_ENVCAP) fn imp_env_read(b: u64) -> u64 {
     let n = 0;
     let fd = syscall6(2, bufaddr(imp_px_env), 0, 0, 0, 0, 0);
     if slt(fd, 0) == 0 {
-        while n < IMP_ENVCAP fuel 1024 {
+        let it = 0;
+        while n < IMP_ENVCAP && it < 1024 fuel 1024 {
+            it = it + 1;
             let r = syscall6(0, fd, b + n, IMP_ENVCAP - n, 0, 0, 0);
-            if slt(r, 1) == 1 {
+            if slt(r, 1) == 1 || r > IMP_ENVCAP - n {
                 break;
             }
             n = n + r;

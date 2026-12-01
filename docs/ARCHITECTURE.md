@@ -3015,9 +3015,9 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 596 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 581 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 5273 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 5210 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -3836,15 +3836,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/lib/mem.tl` | `mem_at` | address inside a span; @pre and a halting check keep i within it |
 | `src-tl/mixnet_follow/follow.tl` | `mf_sys_abi` | execve(2) (nr 59: path the executable, a and b the 0-terminated mf_av and mf_env tables) or access(2), chdir(2), unlink(2) (nr 21, 80, 87) of path: every string passed is NUL-terminated (a literal, an argv copy or an mf_pool string mf_len measured) |
 | `src-tl/net/args.tl` | `na_arg` | argv: copies argument i into na_a[0..4095) |
-| `src-tl/net/args.tl` | `na_write` | write(2) of na_e[0..n), n <= 4096 |
 | `src-tl/net/bstore.tl` | `bs_tld` | bs_tab halts unless word i is inside word table k (a bs_open mem_alloc64 span of its length) |
 | `src-tl/net/bstore.tl` | `bs_tst` | bs_tab halts unless word i is inside word table k (a bs_open mem_alloc64 span of its length) |
 | `src-tl/net/bstore.tl` | `bs_ed` | entry e's 32 bytes in bs_edig, the 32*bs_cap-byte mem_alloc8 span bs_open made when it set bs_cap (its only assignment); halts unless e < bs_cap |
 | `src-tl/net/bstore.tl` | `bs_sys_open` | open(2) syscall |
-| `src-tl/net/conn.tl` | `nc_g_out` | nc_out is 0 or the rt_alloc(nc_cap) block nc_room made (its only assignment), nc_cap >= 65536; halts on 0 |
+| `src-tl/net/conn.tl` | `nc_g_out` | nc_out is 0 or the rt_alloc(nc_cap) block nc_room made (its only assignment, made with nc_cap's), nc_cap >= 65536; halts on 0 and unless n <= nc_cap |
 | `src-tl/net/devp2p.tl` | `dw_in_msg` | dp_msg maps dp_n bytes (dp_take set both to the frame or dp_tmp); a..a+n inside it is checked here; halts otherwise |
-| `src-tl/net/dpeers.tl` | `dw_sys_recv` | recvfrom(2) of at most n bytes into buf, MSG_DONTWAIT |
-| `src-tl/net/dpeers.tl` | `dw_sys_send` | sendto(2) of n bytes from buf, MSG_DONTWAIT   MSG_NOSIGNAL |
 | `src-tl/net/dpeers.tl` | `dw_sys_accept` | accept4(2) SOCK_NONBLOCK, the peer's address into dw_aaddr/dw_alen |
 | `src-tl/net/dpeers.tl` | `dw_block_n` | node_dw_block's hash 0 asks by number: it reads no hash bytes |
 | `src-tl/net/dpeers.tl` | `dw_cpw` | halts unless word i (bytes 8i..8i+8) lies inside the n-byte spans dst and src |
@@ -3853,15 +3850,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/dpeers.tl` | `dw_conn` | dw_c[i] is 0 or the RX_SIZE-byte slice i of the DW_MAX * RX_SIZE-byte rt_alloc block dw_bufs made (its only assignment); halts on 0 or i >= DW_MAX |
 | `src-tl/net/dpeers.tl` | `dw_in_at` | dw_ib[i] is 0 or slice i (DW_IN bytes) of the DW_MAX * DW_IN-byte mapping dw_bufs made (its only assignment); i < DW_MAX and off + n <= DW_IN are checked here; halts otherwise |
 | `src-tl/net/dpeers.tl` | `dw_out_at` | dw_ob[i] is 0 or slice i (DW_OUT bytes) of the DW_MAX * DW_OUT-byte mapping dw_bufs made (its only assignment); i < DW_MAX and off + n <= DW_OUT are checked here; halts otherwise |
-| `src-tl/net/ecies.tl` | `ei_ctx` | call into crypto/aes_ctr.tl: the AES-128-CTR context under ei_k, in ei_cx (AX_SIZE = 1056 bytes) |
 | `src-tl/net/ecies.tl` | `ei_ctr` | call into crypto/aes_ctr.tl: CTR keystream over n caller bytes |
 | `src-tl/net/ecies.tl` | `ei_mul` | call into crypto/secp256k1_ecdh.tl: the constant-time ladder |
 | `src-tl/net/p2p_fetch.tl` | `pf_arg_fk` | argv: copies argument i into pf_fk[0..4095), its length |
 | `src-tl/net/p2p_fetch.tl` | `pf_arg_pa` | argv: copies argument i into pf_pa[0..4095), its length |
 | `src-tl/net/peers.tl` | `np_g_c` | np_c[i] is 0 or the NS_BYTES-byte mem_alloc8 block npv_init made (its only assignment); halts on 0 |
 | `src-tl/net/peers.tl` | `np_key` | np_keys is 0 or npv_init's keys, which npv_init's @span(keys, NP_KEYB) proves maps NP_KEYB bytes (its only assignment); i < np_n <= NP_MAX is checked, so its 32 bytes at 32 * i lie inside; halts otherwise |
-| `src-tl/net/peers.tl` | `np_recv` | recvfrom(2) MSG_DONTWAIT into the caller's buffer buf..buf+n |
-| `src-tl/net/peers.tl` | `np_sendto` | sendto(2) MSG_DONTWAIT   MSG_NOSIGNAL from the caller's buffer buf..buf+n |
 | `src-tl/net/peers.tl` | `np_peername` | getpeername(2) into np_sa (16 bytes, length in np_salen) |
 | `src-tl/net/resolver.tl` | `rv_msgs` | rv_m and rv_mn are set only in rv_decode, from its @span(m, n) parameters, so rv_m maps rv_mn bytes; m == rv_m and n == rv_mn are checked |
 | `src-tl/net/rlpx.tl` | `rx_ax` | call into crypto/aes_ctr.tl: ax_init of the AX_SIZE-byte context x (rx_derive passes a connection's RX_XENC, RX_XDEC or RX_XMAC) under a 32-byte key |
@@ -3870,8 +3864,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/rlpx.tl` | `rx_kxu` | call into crypto/keccak_stream.tl: absorb n caller bytes |
 | `src-tl/net/rlpx.tl` | `rx_kxd` | call into crypto/keccak_stream.tl: the 32-byte digest |
 | `src-tl/net/rlpx_dial.tl` | `dl_arg` | argv: copies argument i into dl_fk, at most max bytes (max < 4096) |
-| `src-tl/net/sock.tl` | `sk_write_all` | sendto(2) loop from the caller's buffer buf..buf+n |
-| `src-tl/net/sock.tl` | `sk_read_exact` | read(2) loop into the caller's buffer buf..buf+n |
 | `src-tl/net/sock.tl` | `sk_random` | getrandom(2) loop into the caller's buffer buf..buf+n |
 | `src-tl/net/stream.tl` | `ns_tr_new` | call into crypto (transcript.tl) |
 | `src-tl/net/stream.tl` | `ns_tr_fork` | call into crypto (transcript.tl) |
@@ -3903,7 +3895,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/import.tl` | `imp_rt_put` | rt is imp_rt_pick's: imp_px_rt (imp_px_bloom's record) or if_rtail (node/handler.tl), each a u64 length then that many bytes, the bloom string (259 bytes) first |
 | `src-tl/node/import.tl` | `imp_rq_roots` | walks the cnt entries imp_rq_put staged at p (type, status, cumulative gas, log list length, the list padded to 8), which its callers (node/pipe.tl, drivers/node_build.tl, store/trie_async.tl) keep inside the buffer the entries were staged or copied to; root32 and bloom are their 32- and 256-byte outputs |
 | `src-tl/node/import.tl` | `imp_pa_at` | imp_pa_tab is 0 or exec/par_ahead.tl's pax_tab, the nd_shm map of PAX_REG0 + pax_w * PAX_WREG bytes pax_init makes (never unmapped): its control page, headers and the record regions whose offsets and lengths the headers hold; halts on 0 and on an offset or length past 2^40 |
-| `src-tl/node/import.tl` | `imp_env_read` | open(2), read(2) and close(2) of /proc/self/environ (the NUL-terminated path imp_px_env) into the IMP_ENVCAP-byte span b: its length, at most IMP_ENVCAP |
 | `src-tl/node/mempool.tl` | `mp_sys_open` | open(2) of the caller's 0-terminated path, O_RDONLY   O_NONBLOCK (a raw syscall; the kernel reads the path and fails on a bad pointer) |
 | `src-tl/node/mempool.tl` | `mp_raw_of` | mp_raw[s] is 0 or maps mp_cap[s] bytes: every assignment sets both (mp_init: slot s's MP_SLOT bytes of its slab; mp_add: slot s's buffer of mp_cap[s] = 512 << k bytes at mp_rb[k] + s * mp_cap[s], inside class k's MP_N such buffers (class 0 the slab, the others mp_init's mappings); rcw_one: the job's len bytes; node_build's nbk_fill/nbp_fill: an entry's len bytes, checked inside the NBP_SEL-byte selection; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s] |
 | `src-tl/node/mempool.tl` | `mp_key` | load64 of the caller's hash: every caller passes a 32-byte hash (mp_hh, a slot's mp_h entry, a driver's or RPC request's hash buffer), as callers pass mem_eq its buffers |

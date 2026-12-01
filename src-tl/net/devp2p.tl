@@ -78,10 +78,10 @@ var dp_hs: [u8; 1024];
 
 @span(c, RX_SIZE, rnd, RX_RND) fn dp_dial(c: u64, fd: u64, rnd: u64) -> DpErr {
     let n = rx_auth(c, rnd, 200);
-    if n == 0 {
+    if n == 0 || n > RX_PKT {
         return DpErr.Hs;
     }
-    if sk_write_all(fd, rx_at(c, RX_AUTH), n) != 0 {
+    if sk_write_all(fd, c + RX_AUTH, n) != 0 {
         return DpErr.Io;
     }
     let b = bufaddr(dp_hs);
@@ -89,11 +89,11 @@ var dp_hs: [u8; 1024];
         return DpErr.Io;
     }
     let sz = (dp_hs[0] << 8) | dp_hs[1];
-    let pn = sz + 2;
-    if pn > RX_PKT {
+    if sz > RX_PKT - 2 {
         return DpErr.Hs;
     }
-    if sk_read_exact(fd, mem_at(b, RX_PKT, 2), sz, DP_HS_MS) != 0 {
+    let pn = sz + 2;
+    if sk_read_exact(fd, b + 2, sz, DP_HS_MS) != 0 {
         return DpErr.Io;
     }
     if rx_read_ack(c, dp_hs, pn) != RxErr.None {
@@ -135,8 +135,13 @@ var dp_ib: [u8; 16];
         rt_fatal(70);
         return DpErr.None;
     }
-    let f = rx_seal(c, t, k, dp_outb(), DP_OUT);
-    if sk_write_all(fd, dp_out, f) != 0 {
+    let ob = dp_outb();
+    let f = rx_seal(c, t, k, ob, DP_OUT);
+    if f > DP_OUT {
+        // rx_seal writes at most its DP_OUT
+        return DpErr.Io;
+    }
+    if sk_write_all(fd, ob, f) != 0 {
         return DpErr.Io;
     }
     return DpErr.None;
@@ -224,7 +229,11 @@ var dp_ib: [u8; 16];
         return DpErr.Big;
     }
     let bl = rx_body_len(size);
-    if sk_read_exact(fd, dp_in, bl, DP_HS_MS) != 0 {
+    if bl > DP_IN {
+        // DP_CAP + 32 at most
+        return DpErr.Big;
+    }
+    if sk_read_exact(fd, dp_inb(), bl, DP_HS_MS) != 0 {
         return DpErr.Io;
     }
     if rx_open_body(c, ib, size, DP_IN) != 0 {

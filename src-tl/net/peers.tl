@@ -604,15 +604,17 @@ fn np_listen(port: u64) -> u64 {
 
 // recv / send without blocking: the bytes moved, 0 when the socket has
 // none / takes none now, U64_ALL when the peer closed or failed.
-@trusted("recvfrom(2) MSG_DONTWAIT into the caller's buffer buf..buf+n") fn np_recv(fd: u64, buf: u64, n: u64) -> u64 {
+// recvfrom(2) MSG_DONTWAIT into the caller's buffer buf..buf+n.
+@span(buf, n) fn np_recv(fd: u64, buf: u64, n: u64) -> u64 {
     return syscall6(45, fd, buf, n, NP_DW, 0, 0);
 }
 
-@trusted("sendto(2) MSG_DONTWAIT | MSG_NOSIGNAL from the caller's buffer buf..buf+n") fn np_sendto(fd: u64, buf: u64, n: u64) -> u64 {
+// sendto(2) MSG_DONTWAIT | MSG_NOSIGNAL from the caller's buffer buf..buf+n.
+@span(buf, n) fn np_sendto(fd: u64, buf: u64, n: u64) -> u64 {
     return syscall6(44, fd, buf, n, NP_DWNS, 0, 0);
 }
 
-fn np_rd(fd: u64, buf: u64, n: u64) -> u64 {
+@span(buf, n) fn np_rd(fd: u64, buf: u64, n: u64) -> u64 {
     let r = np_recv(fd, buf, n);
     if r == NP_EAGAIN || r == NP_EINTR {
         return 0;
@@ -623,7 +625,7 @@ fn np_rd(fd: u64, buf: u64, n: u64) -> u64 {
     return r;
 }
 
-fn np_wr(fd: u64, buf: u64, n: u64) -> u64 {
+@span(buf, n) fn np_wr(fd: u64, buf: u64, n: u64) -> u64 {
     let r = np_sendto(fd, buf, n);
     if r == NP_EAGAIN || r == NP_EINTR {
         return 0;
@@ -805,12 +807,14 @@ fn np_accept() -> u64 {
     let want = np_hwant(np_hst[p]);
     let w1 = want + 1;
     let h = np_hn[p];
-    if h > w1 {
-        // the old want + 1 - np_hn[p] underflowed (trapped)
+    if h > w1 || w1 > 160 {
+        // the old want + 1 - np_hn[p] underflowed (trapped); want + 1 fits
+        // the slot's 160 bytes
         rt_fatal(70);
         return 0;
     }
-    let r = np_rd(fd, np_hbuf(p, h), w1 - h);
+    let hb = np_hslot(p);
+    let r = np_rd(fd, hb + h, w1 - h);
     if r == U64_ALL {
         return np_hreject(p);
     }
@@ -850,10 +854,12 @@ fn np_accept() -> u64 {
         if ns_listen_start(c, np_ns, np_nsn, peer, hs + 1, np_hsa) != NsErr.None {
             return np_hreject(p);
         }
-        let sb = mem_at(sa, 320, NS_SYNACK);
         let k = np_hframe(np_hsa);
+        if k > 320 - NS_SYNACK {
+            return np_hreject(p);
+        }
         // a fresh socket's buffer takes the 138 bytes at once
-        if np_wr(fd, sb, k) != k {
+        if np_wr(fd, sa + NS_SYNACK, k) != k {
             return np_hreject(p);
         }
         np_hst[p] = 2;
@@ -967,7 +973,8 @@ fn np_hexpire(now: u64) -> u64 {
         if h == e {
             break;
         }
-        let r = np_wr(np_fd[i], mem_at(np_g_ob(i), NP_OCAP, h), e - h);
+        let ob = np_g_ob(i);
+        let r = np_wr(np_fd[i], ob + h, e - h);
         if r == U64_ALL {
             np_drop(i);
             return 0;
@@ -1339,7 +1346,7 @@ fn np_total(fl: u64) -> u64 {
     if np_pf_on == 1 {
         tr = sk_now_us();
     }
-    let r = np_rd(np_fd[i], mem_at(b, NP_RCAP, rn), total - rn);
+    let r = np_rd(np_fd[i], b + rn, total - rn);
     if np_pf_on == 1 {
         np_pf_add(NP_PF_RD, tr);
     }
@@ -3476,7 +3483,7 @@ fn nr_room(sz: u64) -> u64 {
         if np_pf_on == 1 {
             tr = sk_now_us();
         }
-        let r = np_rd(np_fd[i], mem_at(b, NP_RCAP, rn), total - rn);
+        let r = np_rd(np_fd[i], b + rn, total - rn);
         if np_pf_on == 1 {
             np_pf_add(NP_PF_RD, tr);
         }

@@ -94,14 +94,20 @@ world sock {
 
 // sendto(fd, buf, n, MSG_NOSIGNAL): a peer that closed or reset gives
 // EPIPE here (the caller drops it) instead of SIGPIPE killing the process.
-@trusted("sendto(2) loop from the caller's buffer buf..buf+n") fn sk_write_all(fd: u64, buf: u64, n: u64) -> u64 {
+// sendto(2) loop from the caller's buffer buf..buf+n.
+@span(buf, n) fn sk_write_all(fd: u64, buf: u64, n: u64) -> u64 {
     let k = 0;
-    while k < n fuel 4294967296 {
+    let it = 0;
+    while k < n && it < 1048576 fuel 1048576 {
+        it = it + 1;
         let r = syscall6(44, fd, buf + k, n - k, 16384, 0, 0);
-        if sk_bad(r) || r == 0 {
+        if sk_bad(r) || r == 0 || r > n - k {
             return 1;
         }
         k = k + r;
+    }
+    if k < n {
+        return 1;
     }
     return 0;
 }
@@ -126,9 +132,12 @@ world sock {
     return 1;
 }
 
-@blocks(ms) @trusted("read(2) loop into the caller's buffer buf..buf+n") fn sk_read_exact(fd: u64, buf: u64, n: u64, ms: u64) -> u64 {
+// read(2) loop into the caller's buffer buf..buf+n.
+@blocks(ms) @span(buf, n) fn sk_read_exact(fd: u64, buf: u64, n: u64, ms: u64) -> u64 {
     let k = 0;
-    while k < n fuel 4294967296 {
+    let it = 0;
+    while k < n && it < 1048576 fuel 1048576 {
+        it = it + 1;
         let w = sk_wait(fd, ms);
         if w == 0 {
             return 2;
@@ -137,10 +146,13 @@ world sock {
             return 1;
         }
         let r = syscall6(SYS_READ, fd, buf + k, n - k, 0, 0, 0);
-        if sk_bad(r) || r == 0 {
+        if sk_bad(r) || r == 0 || r > n - k {
             return 1;
         }
         k = k + r;
+    }
+    if k < n {
+        return 1;
     }
     return 0;
 }

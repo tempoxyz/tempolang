@@ -54,7 +54,7 @@ fn nc_recv_frame(fd: u64, want: u64) -> NsErr {
     ns_vreset();
     let i = 0;
     while i < 5 fuel 5 {
-        if sk_read_exact(fd, mem_at(bufaddr(nc_buf), 512, i), 1, nc_hs()) != 0 {
+        if sk_read_exact(fd, bufaddr(nc_buf) + i, 1, nc_hs()) != 0 {
             return NsErr.Io;
         }
         let r = ns_vfeed(nc_buf[i]);
@@ -168,8 +168,8 @@ fn nc_room(n: u64) -> u64 {
 
 // The record buffer: at least NC_OMIN bytes (nc_room's smallest cap).
 const NC_OMIN = 65536;
-@trusted("nc_out is 0 or the rt_alloc(nc_cap) block nc_room made (its only assignment), nc_cap >= 65536; halts on 0") @span(return, NC_OMIN) fn nc_g_out() -> u64 {
-    if nc_out == 0 {
+@trusted("nc_out is 0 or the rt_alloc(nc_cap) block nc_room made (its only assignment, made with nc_cap's), nc_cap >= 65536; halts on 0 and unless n <= nc_cap") @span(return, n) fn nc_g_out(n: u64) -> u64 {
+    if nc_out == 0 || n > nc_cap {
         rt_fatal(70);
         return 0;
     }
@@ -182,8 +182,8 @@ const NC_OMIN = 65536;
         return NsErr.Io;
     }
     nc_room(mem_add(n, 64));
-    let k = ns_seal(c, msg, n, nc_g_out());
-    if sk_write_all(fd, nc_out, k) != 0 {
+    let k = ns_seal(c, msg, n, nc_g_out(NC_OMIN));
+    if sk_write_all(fd, nc_g_out(k), k) != 0 {
         return NsErr.Io;
     }
     return NsErr.None;
@@ -211,7 +211,7 @@ const NC_OMIN = 65536;
         let i = 0;
         let done = 0;
         while i < 5 && done == 0 fuel 5 {
-            if sk_read_exact(fd, mem_at(hdr, 32, i), 1, NC_HS_MS) != 0 {
+            if sk_read_exact(fd, bufaddr(nc_hdr) + i, 1, NC_HS_MS) != 0 {
                 return NS_FAIL;
             }
             let r = ns_vfeed(nc_hdr[i]);
@@ -242,7 +242,8 @@ const NC_OMIN = 65536;
         return NS_FAIL;
     }
     nc_room(mem_add(n16, 64));
-    if sk_read_exact(fd, nc_out, n16, NC_HS_MS) != 0 {
+    let nb = n16;
+    if sk_read_exact(fd, nc_g_out(nb), nb, NC_HS_MS) != 0 {
         return NS_FAIL;
     }
     return ns_open_body(c, nc_out, n16, out);

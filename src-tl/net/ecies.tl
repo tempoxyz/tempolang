@@ -38,7 +38,8 @@ var ei_cx: [u8; 1056];       // the one AES-CTR context ECIES reuses (AX_SIZE by
 
 // --- crypto calls (crypto/*.tl is not checked) -------------------------------
 
-@trusted("call into crypto/aes_ctr.tl: the AES-128-CTR context under ei_k, in ei_cx (AX_SIZE = 1056 bytes)") @span0(iv, 16) fn ei_ctx(iv: u64) -> u64 {
+// The AES-128-CTR context under ei_k, in ei_cx (AX_SIZE = 1056 bytes).
+@span0(iv, 16) fn ei_ctx(iv: u64) -> u64 {
     return ax_init(bufaddr(ei_cx), bufaddr(ei_k), 16, iv);
 }
 

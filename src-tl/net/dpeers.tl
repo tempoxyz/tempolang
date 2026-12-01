@@ -258,11 +258,13 @@ fn dw_mul(a: u64, b: u64) -> u64 {
 // The world seam of discovery's UDP and TCP sockets (tl0c/det.tl).
 world dpeers_net { net: dw_sys_recv, dw_sys_send, dw_sys_opt, dw_sys_socket, dw_sys_bind, dw_sys_listen, dw_sys_connect, dw_sys_soerr, dw_sys_accept, dw_sys_poll; }
 
-@trusted("recvfrom(2) of at most n bytes into buf, MSG_DONTWAIT") fn dw_sys_recv(fd: u64, buf: u64, n: u64) -> u64 {
+// recvfrom(2) of at most n bytes into buf, MSG_DONTWAIT.
+@span(buf, n) fn dw_sys_recv(fd: u64, buf: u64, n: u64) -> u64 {
     return syscall6(45, fd, buf, n, DW_DW, 0, 0);
 }
 
-@trusted("sendto(2) of n bytes from buf, MSG_DONTWAIT | MSG_NOSIGNAL") fn dw_sys_send(fd: u64, buf: u64, n: u64) -> u64 {
+// sendto(2) of n bytes from buf, MSG_DONTWAIT | MSG_NOSIGNAL.
+@span(buf, n) fn dw_sys_send(fd: u64, buf: u64, n: u64) -> u64 {
     return syscall6(44, fd, buf, n, DW_DWNS, 0, 0);
 }
 
@@ -790,7 +792,7 @@ fn dw_key() -> u64 {
 
 // --- sockets ----------------------------------------------------------------
 
-fn dw_rd(fd: u64, buf: u64, n: u64) -> u64 {
+@span(buf, n) fn dw_rd(fd: u64, buf: u64, n: u64) -> u64 {
     let r = dw_sys_recv(fd, buf, n);
     if r == DW_EAGAIN || r == DW_EINTR {
         return 0;
@@ -801,7 +803,7 @@ fn dw_rd(fd: u64, buf: u64, n: u64) -> u64 {
     return r;
 }
 
-fn dw_wr(fd: u64, buf: u64, n: u64) -> u64 {
+@span(buf, n) fn dw_wr(fd: u64, buf: u64, n: u64) -> u64 {
     let r = dw_sys_send(fd, buf, n);
     if r == DW_EAGAIN || r == DW_EINTR {
         return 0;
@@ -1101,7 +1103,9 @@ fn dw_end_live(t: DwLive) -> u64 {
         if oh >= ot {
             break;
         }
-        let w = dw_wr(dw_fd[i], mem_at(ob, DW_OUT, oh), ot - oh);
+        let wn = ot - oh;
+        let wp = dw_out_at(i, oh, wn);
+        let w = dw_wr(dw_fd[i], wp, wn);
         if w == U64_ALL {
             dw_close(i);
             return 1;
@@ -2129,7 +2133,9 @@ fn dw_read_status() -> u64 {
         if inn >= DW_IN {
             break;
         }
-        let r = dw_rd(dw_fd[i], mem_at(ib, DW_IN, inn), DW_IN - inn);
+        let rn = DW_IN - inn;
+        let rp = dw_in_at(i, inn, rn);
+        let r = dw_rd(dw_fd[i], rp, rn);
         if r == U64_ALL {
             dw_close(i);
             return 1;

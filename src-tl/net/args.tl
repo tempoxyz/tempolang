@@ -177,7 +177,11 @@ fn na_ip(i: u64) -> u64 {
     return (ip << 8) | part;
 }
 
-@trusted("write(2) of na_e[0..n), n <= 4096") fn na_write(n: u64) -> u64 {
+// write(2) of na_e[0..n); nothing for n past its 4096 bytes.
+@total fn na_write(n: u64) -> u64 {
+    if n > 4096 {
+        return 0;
+    }
     write(2, na_e, 0, n);
     return 0;
 }
