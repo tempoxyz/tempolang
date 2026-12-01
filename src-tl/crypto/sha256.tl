@@ -47,7 +47,7 @@ var s2w: [u64; 64];
 var s2blk: [u8; 64];
 var s2out: [u8; 32];
 // ct-public: buffer fill, length, setup flag and the SHA-NI code (public)
-var s2_fill: u64;
+@range(63) var s2_fill: u64;
 // ct-public: total
 var s2_total: u64;
 // ct-public: ready
@@ -657,8 +657,9 @@ fn ct_sha256_block() -> u64 {
 
 // ct-entry
 // ct-public: addr len
-@trusted("streams len caller bytes at addr through s2blk; s2_fill < 64 between calls (sha256_init zeroes it, each call leaves it below 64)") fn sha256_update(addr: u64, len: u64) -> u64 {
-    s2_total = s2_total + len;
+@trusted("streams len caller bytes at addr through s2blk; no @span on addr yet: the top-up copy needs s2_fill + i <= 64 and i <= len for i = min(64 - s2_fill, len), and the tail len - i < 64, relations the span proofs do not keep; stores s2_fill only below 64 (its @range)") fn sha256_update(addr: u64, len: u64) -> u64 {
+    // ct-declassify: the total length is public (mod 2^64, as the spec's length)
+    s2_total = wadd(s2_total, len);
     let blk = bufaddr(s2blk);
     let i = 0;
     if s2_fill != 0 {
@@ -668,8 +669,9 @@ fn ct_sha256_block() -> u64 {
             i = len;
         }
         sha256_copy(blk + s2_fill, addr, i);
-        s2_fill = s2_fill + i;
-        if s2_fill < 64 {
+        let f = s2_fill + i;
+        if f < 64 {
+            s2_fill = f;
             return 0;
         }
         sha256_blocks(blk, 1);
@@ -680,7 +682,7 @@ fn ct_sha256_block() -> u64 {
     sha256_blocks(addr + i, nb);
     i = i + 64 * nb;
     sha256_copy(blk, addr + i, len - i);
-    s2_fill = len - i;
+    s2_fill = (len - i) & 63;             // len - i < 64 here
     return 0;
 }
 
@@ -692,15 +694,15 @@ fn ct_sha256_block() -> u64 {
 }
 
 // ct-entry
-@trusted("pads s2blk from s2_fill < 64 (kept by sha256_init and sha256_update) and writes s2out") fn sha256_final() -> u64 {
+@total fn sha256_final() -> u64 {
     let blk = bufaddr(s2blk);
-    store8(blk + s2_fill, 0x80);
-    let z = s2_fill + 1;
-    while (z & 7) != 0 fuel 8 {
-        store8(blk + z, 0);
-        z = z + 1;
-    }
-    while z < 64 fuel 8 {
+    // 0x80 after the s2_fill message bytes, the rest of its word zeroed
+    let f = s2_fill;
+    let q = f & 56;
+    let sh = (f & 7) * 8;
+    store64(blk + q, (load64(blk + q) & ((1 << sh) - 1)) | (0x80 << sh));
+    let z = q + 8;
+    while z < 57 fuel 8 {
         store64(blk + z, 0);
         z = z + 8;
     }
@@ -713,7 +715,7 @@ fn ct_sha256_block() -> u64 {
         }
     }
     // the bit length, big-endian: byte-reverse both halves, swap them
-    let bits = sha256_bswap2(s2_total * 8);
+    let bits = sha256_bswap2(wmul(s2_total, 8));
     store64(blk + 56, ((bits & S2_M32) << 32) | (bits >> 32));
     sha256_blocks(blk, 1);
     let out = bufaddr(s2out);
