@@ -3568,10 +3568,7 @@ const V2_MRB = 872415232;         // V2_MRCAP * PF_AR
         if v2_padd(x, pg, i) == 1 {
             i = i + 1;
         } else {
-            if i == start {
-                return v2_halt(V2_HALT + 13);
-            }
-            // the last fence at or before i
+            // the last fence at or before i (none when i == start)
             let cut = i;
             let it2 = 0;
             while cut > start && v2_samek8(x, cut - 1, cut) == 1 && it2 < V2_MRCAP fuel V2_MRCAP {
@@ -3579,7 +3576,13 @@ const V2_MRB = 872415232;         // V2_MRCAP * PF_AR
                 it2 = it2 + 1;
             }
             if cut == start {
-                return v2_halt(V2_HALT + 14);
+                // a record that fits no empty page (13), else no fence to
+                // cut at (14)
+                let h = 14;
+                if i == start {
+                    h = 13;
+                }
+                return v2_halt(V2_HALT + h);
             }
             if cut < i {
                 v2_pinit(x, pg, owner, mode);
@@ -4030,23 +4033,18 @@ const V2NR_WCAP = 8192;           // records the encoder window holds
 const V2NR_SN = 24;               // per-merge counters (v2nr_st)
 const V2NR_SB = 4096;
 // per-merge counters: run rewrites, old positions, source pages read from
-// the device, page cache hits, pages taken from A, fallbacks, pages
-// written, records written, bytes used, B pages, B overflows, A pages
-// verified, ns of the run rewrites, the owner on the old path (wiped, a new
-// run), the generation the merge flips to, ns of the FS rewrite (every
-// owner), (16: the merge's ns, store/v2_merge.tl), pages kept
+// the device, page cache hits, (4, 5 unused), pages written, records
+// written, bytes used (header and directory included), (9-11 unused), ns
+// of the run rewrites, the owner on the old path (wiped, a new run), the
+// generation the merge flips to, ns of the FS rewrite (every owner), (16:
+// the merge's ns, store/v2_merge.tl), pages kept, runs rewritten whole
 const V2NR_S_RUNS = 0;
 const V2NR_S_OLDP = 1;
 const V2NR_S_PR = 2;
 const V2NR_S_PH = 3;
-const V2NR_S_SRCA = 4;
-const V2NR_S_FB = 5;
 const V2NR_S_PW = 6;
 const V2NR_S_RECS = 7;
 const V2NR_S_USED = 8;
-const V2NR_S_BPW = 9;
-const V2NR_S_BOVF = 10;
-const V2NR_S_VER = 11;
 const V2NR_S_NS = 12;
 const V2NR_S_OLD = 13;
 const V2NR_S_GEN = 14;
@@ -4060,7 +4058,6 @@ var v2nr_can: u64;                // a canary (tests, v2nr_canary: 4)
 var v2nr_log: u64;                // TL_D3X_LOG: an "X mstat" line per merge (store/v2_merge.tl)
 @span(256) var v2nr_st: u64;      // 256 bytes shared with the merge child (0: v2nr_sl)
 var v2nr_sl: [u64; 32];
-var v2nr_seen: u64;               // this commit's rewrites of the run owner (whole or on the old path; 0: left alone)
 var v2nr_m: u64;                  // records in the encoder window (v2_mr[0, m))
 var v2nr_pre: u64;                // the encoder's page mode
 var v2nr_k1: u64;
@@ -4069,22 +4066,26 @@ var v2nr_kc: [u8; 24] = "TL_V2_NRUN_CHECK=";
 var v2nr_kl: [u8; 24] = "TL_D3X_LOG=";
 var v2nr_kn: [u8; 24] = "TL_V2_NRUN=";
 
-// The run's owner (hashed) and mode (0 or 1), before the open; the
-// switches from the environment.
+// The run's owner (hashed) and mode (0 off; any value >= 1 is on, kept
+// as 1), before the open; the switches from the environment.
 @span(own, 32) fn v2nr_config(own: u64, mode: u64) -> u64 {
-    if mode != 1 {
+    if mode == 0 {
         v2nr_mode = 0;
         return 0;
     }
+    let m = mode;
+    if m > 1 {
+        m = 1;
+    }
     v2_cp32(bufaddr(v2nr_own), own);
-    v2nr_mode = mode;
+    v2nr_mode = m;
     v2nr_chk = v2r_envk(bufaddr(v2nr_kc), 17, 0, 0, 1);
     v2nr_log = v2r_envk(bufaddr(v2nr_kl), 11, 0, 0, 1);
     return 0;
 }
 
-// Tests (the drivers' TL_V2NR_CAN): canary c (1-4, see v2nr_adopt,
-// v2nr_src_ok, v2nr_bput and v2_rewrite_run), 0 none.
+// Tests (the drivers' TL_V2NR_CAN): canary 4 (v2_rewrite_run: the second
+// rewritten position's Replace dropped), anything else none.
 fn v2nr_canary(c: u64) -> u64 {
     v2nr_can = 0;
     if c <= 4 {
@@ -4093,9 +4094,10 @@ fn v2nr_canary(c: u64) -> u64 {
     return 0;
 }
 
-// TL_V2_NRUN from the environment (0 or 1; the drivers' switch).
+// TL_V2_NRUN from the environment (the drivers' switch: 0 off, any value
+// >= 1 on; v2nr_config keeps it as 1).
 fn v2nr_env_mode() -> u64 {
-    return v2r_envk(bufaddr(v2nr_kn), 11, 0, 0, 1);
+    return v2r_envk(bufaddr(v2nr_kn), 11, 0, 0, 100000000);
 }
 
 // 1 when haddr hk is the configured run owner (TL_V2_NRUN >= 1).
@@ -4149,7 +4151,6 @@ fn v2nr_begin() -> u64 {
         v2nr_sset(k, 0);
         k = k + 1;
     }
-    v2nr_seen = 0;
     v2nr_t0 = v2r_ns();
     return 0;
 }
@@ -4219,12 +4220,23 @@ fn v2nr_flush(n: u64) -> u64 {
 
 // Record r (hslot, value, preimage: 96 bytes) onto the run's open page;
 // a full page is cut at its last fence and written, the records after
-// the cut carried to the next.
+// the cut carried to the next. A broken encoder invariant halts with
+// v2_encode's codes: V2_HALT + 13 when the window is past V2NR_WCAP, a
+// record fits no empty page or records no longer fit a fresh page, + 14
+// when the full page has no fence to cut at.
 @span(r, 96) fn v2nr_add(r: u64) -> u64 {
+    let h = v2nr_put(r);
+    if h != 0 {
+        return v2_halt(V2_HALT + h);
+    }
+    return 0;
+}
+
+// v2nr_add's work: 0, or the halt code (13, 14) of a broken invariant.
+@span(r, 96) fn v2nr_put(r: u64) -> u64 {
     let m = v2nr_m;
     if m >= V2NR_WCAP {
-        v2_corrupt(2);
-        return 0;
+        return 13;
     }
     let w = v2_mrs(m);
     rlp_copy_from(w, 96, 0, r, 96, 0, 96);
@@ -4237,8 +4249,7 @@ fn v2nr_flush(n: u64) -> u64 {
         return 0;
     }
     if m == 0 {
-        v2_corrupt(2);
-        return 0;
+        return 13;
     }
     // the last fence at or before m
     let cut = m;
@@ -4248,16 +4259,14 @@ fn v2nr_flush(n: u64) -> u64 {
         it = it + 1;
     }
     if cut == 0 {
-        v2_corrupt(2);
-        return 0;
+        return 14;
     }
     if cut < m {
         v2_pinit(V2Idx.Fs, pg, bufaddr(v2nr_own), v2nr_pre);
         let q = 0;
         while q < cut && q < V2NR_WCAP fuel V2NR_WCAP {
             if v2_padd(V2Idx.Fs, pg, q) == 0 {
-                v2_corrupt(2);
-                return 0;
+                return 13;
             }
             q = q + 1;
         }
@@ -4274,8 +4283,7 @@ fn v2nr_flush(n: u64) -> u64 {
     let q3 = 0;
     while q3 < t && q3 < V2NR_WCAP fuel V2NR_WCAP {
         if v2_padd(V2Idx.Fs, pg, q3) == 0 {
-            v2_corrupt(2);
-            return 0;
+            return 13;
         }
         q3 = q3 + 1;
     }
@@ -4300,14 +4308,12 @@ fn v2nr_staged(s: u64) -> u64 {
     let first = v2_first(V2Idx.Fs, k1);
     if first == V2X_NONE {
         // a new run: the old path
-        v2nr_seen = wadd(v2nr_seen, 1);
         v2nr_sadd(V2NR_S_OLD, 1);
         return v2_rewrite(V2Idx.Fs, owner, 0, i, j);
     }
     let t0 = v2r_ns();
     let r0 = v2_reads;
     let h0 = v2_pc_hits;
-    v2nr_seen = wadd(v2nr_seen, 1);
     v2nr_pre = PF_FS_BIS;
     if (v2_flags & 1) != 0 {
         v2nr_pre = v2nr_pre | PF_FS_PRE;
@@ -4426,6 +4432,11 @@ fn v2nr_staged(s: u64) -> u64 {
     if v2nr_m > 0 {
         v2nr_flush(v2nr_m);
         v2nr_m = 0;
+    }
+    // a page that failed its check-back (TL_V2_NRUN_CHECK) or a source page
+    // that failed its checks, under v2_soft (the DST): the commit stops (2)
+    if v2_bad != 0 {
+        return 2;
     }
     v2nr_sadd(V2NR_S_RUNS, 1);
     v2nr_sadd(V2NR_S_OLDP, np);
@@ -5062,7 +5073,6 @@ fn v2_commit_data(tries: u64) -> u64 {
                 }
             } else {
                 if wiped == 1 && v2_nrun_owner(hk) == 1 {
-                    v2nr_seen = wadd(v2nr_seen, 1);
                     v2nr_sadd(V2NR_S_OLD, 1);
                 }
                 if v2_rewrite(V2Idx.Fs, hk, wiped, i, j) != 0 {

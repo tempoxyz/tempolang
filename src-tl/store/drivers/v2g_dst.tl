@@ -771,8 +771,6 @@ fn g_kept_pop() -> u64 {
     return 0;
 }
 
-// Dropped without a close and opened again: the last finalized block and
-// its root, the model back there.
 // TL_V2_NRUN (store/v2.tl v2nr_): the run owner, before each create and
 // open, is the owner with the most slots in the model (owner 0 when none
 // has any).
@@ -805,16 +803,16 @@ fn g_nrun_pick() -> u64 {
 }
 
 // The run's totals with TL_V2_NRUN (store/v2_merge.tl v2nr_stat): runs,
-// pages from A, fallbacks, pages written, B pages, swaps, carries,
-// invalidations, in-line merges on the file, merges.
-var g_nw: [u8; 160] = "v2g_dst nrun runs=| srca=| fb=| pr=| pw=| bpw=| bovf=| swaps=| carries=| inval=| inline=| merges=|";
+// source pages read from the device, pages written, in-line merges,
+// merges.
+var g_nw: [u8; 160] = "v2g_dst nrun runs=| pr=| pw=| inline=| merges=|";
 fn g_nstats() -> u64 {
     if v2nr_mode == 0 {
         return 0;
     }
     let i = 0;
     let k = 0;
-    while k < 12 fuel 12 {
+    while k < 5 fuel 5 {
         while i < 160 && g_nw[i] != '|' fuel 160 {
             put(g_nw[i]);
             i = i + 1;
@@ -824,19 +822,11 @@ fn g_nstats() -> u64 {
         }
         let x = 0;
         if k == 1 {
-            x = 4;
-        } else if k == 2 {
-            x = 5;
-        } else if k == 3 {
             x = 2;
-        } else if k == 4 {
+        } else if k == 2 {
             x = 6;
-        } else if k == 5 {
-            x = 9;
-        } else if k == 6 {
-            x = 10;
-        } else if k > 6 {
-            x = k + 17;
+        } else if k > 2 {
+            x = k + 24;
         }
         put_num(v2nr_stat(x));
         k = k + 1;
@@ -846,6 +836,8 @@ fn g_nstats() -> u64 {
     return 0;
 }
 
+// Dropped without a close and opened again: the last finalized block and
+// its root, the model back there.
 fn g_reopen() -> u64 {
     if g_src == 1 {
         g_r3_stop();

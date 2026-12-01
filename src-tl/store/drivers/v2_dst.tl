@@ -975,14 +975,14 @@ fn vd_nrun_pick() -> u64 {
 }
 
 // The run's totals (store/v2_merge.tl v2nr_stat) with TL_V2_NRUN.
-var vd_nwords: [u8; 240] = "v2_dst nrun runs=| oldp=| pr=| ph=| srca=| fb=| pw=| recs=| used=| bpw=| bovf=| ver=| old=| swaps=| carries=| inval=| inline=| merges=|";
+var vd_nwords: [u8; 240] = "v2_dst nrun runs=| oldp=| pr=| ph=| pw=| recs=| used=| old=| inline=| merges=|";
 fn vd_nstats() -> u64 {
     if v2nr_mode == 0 {
         return 0;
     }
     let i = 0;
     let k = 0;
-    while k < 18 fuel 18 {
+    while k < 10 fuel 10 {
         while i < 240 && vd_nwords[i] != '|' fuel 240 {
             put(vd_nwords[i]);
             i = i + 1;
@@ -990,12 +990,14 @@ fn vd_nstats() -> u64 {
         if i < 240 {
             i = i + 1;
         }
-        // the counters 0-11 and 13 (store/v2.tl V2NR_S_*), then 24-28
+        // the counters 0-3, 6-8 and 13 (store/v2.tl V2NR_S_*), then 27-28
         let x = k;
-        if k == 12 {
+        if k >= 4 && k < 7 {
+            x = k + 2;
+        } else if k == 7 {
             x = 13;
-        } else if k > 12 {
-            x = k + 11;
+        } else if k > 7 {
+            x = k + 19;
         }
         put_num(v2nr_stat(x));
         k = k + 1;

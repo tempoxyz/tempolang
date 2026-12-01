@@ -1267,12 +1267,14 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   changes. With TL_D3X_LOG=1 each adopted merge's X mstat line (below) ends with nr_ fields, and an
   in-line merge, which has no adoption, prints that line with k=0, the counters' words 0 and its nr_
   fields: the run's rewrites, old positions, source pages read from the device and from the page cache, pages and records
-  written, fill (permille of 4,048 bytes), the rewrite's, the FS rewrite's and the whole merge's ms
-  (the resident buffers' fields read 0 until TL_V2_NRUN=2).
+  written, fill (the bytes the pages use, header and directory included, in permille of their 4,096 bytes), the
+  rewrite's ms, the owner's rewrites on the old path (wiped, a new run), the FS rewrite's and the whole merge's ms,
+  the in-line merges so far, pages kept and runs rewritten whole. A broken encoder invariant in the run rewrite
+  halts with the old encoder's codes (106, 107); a page that fails TL_V2_NRUN_CHECK is corruption (94).
 
   | Switch | Default | What |
   |---|---|---|
-  | TL_V2_NRUN | 1 | 1: the Nonce owner's run rewritten whole and packed; 0 the per-page rewrite |
+  | TL_V2_NRUN | 1 | 1 (any value >= 1): the Nonce owner's run rewritten whole and packed; 0 the per-page rewrite |
   | TL_V2_NRUN_CHECK | 0 | 1: every page the run rewrite writes decoded back and compared with its records (a difference is corruption, exit 94) |
   | TL_V2NR_CAN | 0 | tests: 4 one old position's Replace dropped |
 
@@ -1304,7 +1306,7 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   tests/node/state_disk3/run.sh `nrun_runs` (NRUN_ONLY=1) runs the nonce workload in-line and under the
   stager, destroys too, at 0 and 1 with merges every block and every 32, TL_V2_RECHECK=1 and
   TL_D3H_CHECK=1: every G/E/R/C line as full mode's and the precompile's db state alike across the arms,
-  and arm 1 killed and reopened. Not yet measured on a bench box: off until an A/B.
+  and arm 1 killed and reopened.
 - **Memory line**: every TL_D3_MEM idle passes between blocks (default 64; 0 none) "state_disk3 mem:
   r3 MiB s max m table MiB t budget MiB b ring MiB r freed MiB f pinned p skipped k": r3's workers'
   trie nodes in use (r3_wstat 7, 128 bytes a unit) summed and the largest worker's, the record table's

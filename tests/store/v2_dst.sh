@@ -280,16 +280,10 @@ for c in 4; do
     while [ $s -le 40 ] && [ $caught = 0 ]; do
         out=$(run env TL_V2_NRUN=1 TL_V2NR_CAN=$c "$T/v2_dst" G $s 120 2 0 2>&1); rc=$?
         last=$(echo "$out" | tail -n 1)
-        if [ $c = 1 ]; then
-            na=$(echo "$out" | sed -n 's/^v2_dst nrun .* srca=\([0-9]*\) fb=\([0-9]*\).*/\1 \2/p')
-            case "$last" in *" fail=0") [ "$(echo "$na" | cut -d' ' -f1)" = 0 ] && [ "$(echo "$na" | cut -d' ' -f2)" -gt 0 ] && caught=$s ;; esac
-        else
-            case "$last" in *" fail=0") [ $rc -eq 0 ] || { caught=$s; code=$rc; } ;; *) caught=$s; code=$rc ;; esac
-        fi
+        case "$last" in *" fail=0") [ $rc -eq 0 ] || { caught=$s; code=$rc; } ;; *) caught=$s; code=$rc ;; esac
         s=$((s + 1))
     done
     if [ $caught = 0 ]; then echo "v2_dst nrun canary $c NOT caught in 40 seeds"; fail=1
-    elif [ $c = 2 ] && [ $code != 94 ]; then echo "v2_dst nrun canary 2 caught (seed $caught) with exit $code, not 94"; fail=1
     else echo "v2_dst nrun canary $c caught (seed $caught, exit $code)"; fi
 done
 # 45: given-roots merges make and deepen no trie (simdisk: in-line merges;
