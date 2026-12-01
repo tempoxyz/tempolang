@@ -1025,6 +1025,17 @@ misses, fallbacks and the rest) go on the per-merge "X mstat" line under
 TL_D3X_LOG=1 (store/v2_merge.tl v2oc_say; docs/engine/disk3.md section 11
 lists its fields).
 
+Readahead advice (TL_V2_FADV=1, default 0; store/v2.tl v2_fadv_open,
+store/v2_file.tl v2d_fadv_fd): right after v2_create or v2_open opens the
+datadir file, posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM) on it, so the
+kernel reads a page without its readahead window (every v2 read is a
+4 KiB page the index names). The advice belongs to the open file
+description: the forked merger, readers, warmer and root workers inherit
+the descriptor and read under it; nothing else opens state.v2. The
+simulated disk takes it as a no-op. Tests: tests/store/v2_dst.sh (every
+mode alike off and on), tests/store/v2_kill.sh (mode D on a file, and
+under strace one fadvise64 RANDOM per open, none with it off).
+
 ### 9.4 One root per block, as built (§4.1)
 
 node/state_disk2.tl and node/state_disk2_kept.tl keep every sealed block's

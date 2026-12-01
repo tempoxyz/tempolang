@@ -357,5 +357,27 @@ while [ $s -le 40 ] && [ $caught = 0 ]; do
     s=$((s + 1))
 done
 if [ $caught = 0 ]; then echo "v2_dst canary 8 (mrb) NOT caught in 40 seeds"; fail=1; else echo "v2_dst canary 8 (mrb) caught (seed $caught)"; fi
+# Readahead advice (TL_V2_FADV=1, store/v2.tl v2_fadv_open: POSIX_FADV_RANDOM
+# on the datadir file after each open; the simulated disk takes it as a
+# no-op): every mode's whole output alike with it off and on, and the
+# driver's fadv line shows advices given and none refused. The whole
+# script also runs with TL_V2_FADV set in the environment.
+fr=0
+fg=0
+fb=0
+for m in d c x D C X U V u G H I w p P; do
+    for s in 1 2; do
+        p=$((s % 2))
+        ref=$(run env -u TL_V2_FADV "$T/v2_dst" $m $s $BLOCKS 2 $p 2>&1)
+        out=$(run env TL_V2_FADV=1 "$T/v2_dst" $m $s $BLOCKS 2 $p 2>&1)
+        fr=$((fr + 1))
+        v=$(echo "$out" | sed -n 's/^v2_dst fadv given=\([0-9]*\) refused=\([0-9]*\)$/\1 \2/p' | tail -n 1)
+        set -- ${v:-0 0}
+        fg=$((fg + $1)); fb=$((fb + $2))
+        [ "$(echo "$out" | grep -v '^v2_dst fadv ')" = "$ref" ] || { echo "v2_dst FAIL fadv $m seed $s pre $p: output differs from TL_V2_FADV=0"; fail=1; }
+    done
+done
+echo "v2_dst fadv runs=$fr given=$fg refused=$fb"
+[ $fg -ge $fr ] && [ $fb -eq 0 ] || { echo "v2_dst FAIL fadv: an open without its advice, or advices refused"; fail=1; }
 [ $fail -eq 0 ] && echo "v2_dst PASS"
 exit $fail

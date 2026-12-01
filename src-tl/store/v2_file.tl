@@ -18,7 +18,7 @@ var v2d_path: [u8; 4096];
 
 // The datadir file's syscalls (store/v2_sim.tl defines the same functions
 // over the simulated disk).
-world v2_file_os { disk: v2d_open_fd, v2d_grow_fd, v2d_pread1, v2d_pwrite1, v2d_sync, v2d_drop_fd, v2d_close; }
+world v2_file_os { disk: v2d_open_fd, v2d_fadv_fd, v2d_grow_fd, v2d_pread1, v2d_pwrite1, v2d_sync, v2d_drop_fd, v2d_close; }
 
 // 0 opened with data, 1 opened empty (new), 6 locked, 7 cannot open (or
 // missing, without create).
@@ -84,6 +84,20 @@ world v2_file_os { disk: v2d_open_fd, v2d_grow_fd, v2d_pread1, v2d_pwrite1, v2d_
         i = i + 1;
     }
     return 7;
+}
+
+// posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM) on the open datadir file
+// (fadvise64, no memory; TL_V2_FADV, store/v2.tl v2_fadv_open): the store
+// reads its pages one at a time where the index says, so the kernel's
+// readahead would only bring pages no read asks for. The advice belongs
+// to the open file description, so every forked child that inherits the
+// descriptor (merger, readers, warmer, root workers) reads under it too.
+// 0, 1 when no file is open, or the kernel's -errno.
+@total fn v2d_fadv_fd() -> u64 {
+    if v2d_isopen == 0 {
+        return 1;
+    }
+    return syscall6(221, v2d_fd, 0, 0, 1, 0, 0);
 }
 
 @total fn v2d_size() -> u64 {

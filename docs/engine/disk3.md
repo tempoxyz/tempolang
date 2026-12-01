@@ -1192,6 +1192,11 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   mode's whole output alike off, on with the page cache emptied before each write, and with every 7th
   entry left out; hits, misses and no fallback in the stats; canary 8, the ring serving the next entry's
   page with the checks off, caught).
+- **No readahead on the datadir file** (TL_V2_FADV=1, default 0 until a box A/B; docs/DISK_NODE.md 9.3):
+  POSIX_FADV_RANDOM on state.v2's descriptor after each open, before anything forks, so the merge's reads
+  (batched or not), the warmer's and the readers' bring only the 4 KiB pages they ask for instead of the
+  device's readahead window (read_ahead_kb on an md array can be 2 MiB). The stager's children inherit it
+  with the descriptor. scripts/engine/mio_ab.sh's RA_KB=n arm word sets the devices' readahead instead.
 - **The ring resident** (TL_D3X_RING=N MiB, 64..1024, default the record budget's MiB / 16 within 512..1024:
   640 at 10 GiB; 0: given back as above). One block's entries and the kept chain must fit in it
   (`d3x_room` exits 95 when they cannot), so a node whose blocks carry many more transactions than the

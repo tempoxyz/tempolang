@@ -5167,6 +5167,47 @@ fn v2_reset() -> u64 {
     return 0;
 }
 
+// TL_V2_FADV=1 (default 0, read once per process): right after the datadir
+// file opens (v2_create, v2_open), posix_fadvise(POSIX_FADV_RANDOM) on it
+// (store/v2_file.tl v2d_fadv_fd), so a page read brings no readahead with
+// it. Forked children share the open file description and its advice.
+var v2_fadv: u64;                 // 0 unread, else 1 + on
+var v2_fadvn: u64;                // advices given (this process)
+var v2_fadvbad: u64;              // of those, refused by the kernel
+
+fn v2_fadv_on() -> u64 {
+    if v2_fadv == 0 {
+        v2_fadv = 1 + v2r_envv(8, 0, 0, 1);
+    }
+    if v2_fadv == 2 {
+        return 1;
+    }
+    return 0;
+}
+
+// The advice on the file v2d_open just opened, when TL_V2_FADV is on.
+fn v2_fadv_open() -> u64 {
+    if v2_fadv_on() == 0 {
+        return 0;
+    }
+    v2_fadvn = wadd(v2_fadvn, 1);
+    if v2d_fadv_fd() != 0 {
+        v2_fadvbad = wadd(v2_fadvbad, 1);
+    }
+    return 0;
+}
+
+// TL_V2_FADV's counters: 0 advices given, 1 of those refused, else 0.
+@total fn v2_fadv_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v2_fadvn;
+    }
+    if i == 1 {
+        return v2_fadvbad;
+    }
+    return 0;
+}
+
 // A fresh, empty datadir at path (flags 1: keep slot preimages), committed
 // at block 0 with the empty root: 0, or 6/7 as v2d_open.
 @span(path, 4096) fn v2_create(path: u64, flags: u64) -> u64 {
@@ -5179,6 +5220,7 @@ fn v2_reset() -> u64 {
     if rc > 1 {
         return rc;
     }
+    v2_fadv_open();
     v2_reset();
     v2_flags = flags & 1;
     // flags 2: a bulk import follows; the datadir does not open (5) until
@@ -5547,6 +5589,7 @@ fn v2_free_map() -> u64 {
     if rc > 1 {
         return rc;
     }
+    v2_fadv_open();
     // the delta layers' shared regions, before anything forks
     v2l_init();
     v2_reset();
