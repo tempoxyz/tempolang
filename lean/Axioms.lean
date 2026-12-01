@@ -114,3 +114,8 @@ import Tl0
 #print axioms Tl0.X86.Clz.Nlz32.run
 #print axioms Tl0.X86.Clz.Nlz32.refines
 #print axioms Tl0.X86.Clz.Nlz32.decode_eq
+#print axioms Tl0.X86.Cmp.iter
+#print axioms Tl0.X86.Cmp.src
+#print axioms Tl0.X86.Cmp.run
+#print axioms Tl0.X86.Cmp.refines
+#print axioms Tl0.X86.Cmp.decode_eq
