@@ -193,7 +193,15 @@ var v3t_slim: u64;
 var v3t_kq_b: [u64; 114];
 var v3t_kq_p: [u64; 114];
 var v3t_kq_l: [u64; 114];
-var v3t_mvo: u64;                        // 1: a fill moved cells, the move sequence odd until v3t_ix_put
+// The index move (docs/engine/disk3_states.md machine 59): Odd from a
+// chain's first move until the put that ends it (readers retry on an odd
+// v3t_evseq); a put of an overflow cell never happens while Odd.
+machine V3tMove {
+    Even, Odd;
+    Even -> Odd;
+    Odd -> Even;
+}
+var v3t_mvo: V3tMove;                        // 1: a fill moved cells, the move sequence odd until v3t_ix_put
 var v3t_n_mvc: u64;                      // fills that moved cells
 var v3t_n_mvs: u64;                      // cells moved
 var v3t_n_b2: u64;                       // keys placed in their other bucket
@@ -3029,8 +3037,8 @@ fn v3t_ix_move(o: V3Own, six: u64, b1: u64, b2: u64, ok1: u64, ok2: u64, bm: u64
 // key takes: the result. Every key stays in some cell all along; the move
 // sequence is odd from here until v3t_ix_put.
 fn v3t_ix_chain(o: V3Own, six: u64, k: u64, ci: u64, fc: u64) -> u64 {
-    if v3t_mvo == 0 {
-        v3t_mvo = 1;
+    if v3t_mvo == V3tMove.Even {
+        v3t_mvo = V3tMove.Odd;
         v3t_evmark(o);
         if v3t_garm != 0 {
             v3t_pt(8);
@@ -3092,7 +3100,7 @@ fn v3t_ix_put(o: V3Own, six: u64, ci: u64, h: u64, e: u64) -> u64 {
     // an overflow cell (V3T_STBIT, v3t_st_slot) takes no move, a bucket's
     // cell a lane
     let ov = (ci >> 63) & 1;
-    if e == 0 || e > V3T_IDX || (ov == 1 && v3t_mvo != 0) || (ov == 0 && ln == 0) {
+    if e == 0 || e > V3T_IDX || (ov == 1 && v3t_mvo != V3tMove.Even) || (ov == 0 && ln == 0) {
         return v3t_halt(V3T_HALT);
     }
     if ov == 1 {
@@ -3121,11 +3129,11 @@ fn v3t_ix_put(o: V3Own, six: u64, ci: u64, h: u64, e: u64) -> u64 {
         return v3t_halt(V3T_HALT);
     }
     v3t_ixg = wadd(v3t_ixg, 2);
-    if v3t_mvo == 1 {
+    if v3t_mvo == V3tMove.Odd {
         if v3t_garm != 0 {
             v3t_pt(8);
         }
-        v3t_mvo = 0;
+        v3t_mvo = V3tMove.Even;
         v3t_evmark(o);
     }
     return 0;
