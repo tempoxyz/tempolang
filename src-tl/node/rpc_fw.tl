@@ -152,7 +152,7 @@ world rpc_fw_os { clock: fw_now_us; net: fw_ep, rfr_wake; env: fw_rlimit; }
         }
     }
     if fw_ring == 0 {
-        fw_ring = nd_mmap_shared(FW_RING);
+        fw_ring = nd_mmap_sparse(FW_RING);
         nd_pool_note(fw_ring, FW_RING, ND_P_FW_RING);
     }
     fw_nofile();
