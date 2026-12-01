@@ -42,13 +42,24 @@ world follow_os { clock: fol_now_us; }
     return wadd(wmul(load64(bufaddr(fol_ts)), 1000000), load64(bufaddr(fol_ts) + 8) / 1000);
 }
 
+// Drops the buffered input: the line it was in is skipped to its end, as
+// an oversized one is (its block never imports; the next block re-anchors).
+fn fol_drop() -> u64 {
+    ip = 0;
+    in_len = 0;
+    fol_scan = 0;
+    fol_skip = FolSkip.Skipping;
+    return 0;
+}
+
 // Moves inb[ip..in_len] to the front (fol_line calls it with ip <= fol_scan
-// <= in_len <= IN_CAP).
-@halts("unreviewed") fn fol_compact() -> u64 {
+// <= in_len <= IN_CAP); the buffered input dropped (fol_drop) when the
+// positions are not in that order.
+fn fol_compact() -> u64 {
     let m = in_len;
     let p = ip;
     if m > IN_CAP || p > m || fol_scan < p {
-        exit(5);
+        return fol_drop();
     }
     let j = p;
     while j < m && j >= p fuel IN_CAP {
@@ -70,7 +81,8 @@ fn fol_line() -> u64 {
         it = it + 1;
         let m = in_len;
         if m > IN_CAP {
-            exit(5);
+            fol_drop();
+            m = 0;
         }
         if fol_skip == FolSkip.Skipping {
             // Drop input up to the end of the oversized line.
@@ -121,7 +133,8 @@ fn fol_line() -> u64 {
             fol_compact();
             m = in_len;
             if m > IN_CAP {
-                exit(5);
+                fol_drop();
+                m = 0;
             }
         }
         if m == IN_CAP && fol_skip == FolSkip.Reading {
