@@ -228,7 +228,14 @@ var v3t_ov_na: [u64; 1040];
 var v3t_ov_ns: [u64; 1040];
 var v3t_ov_nw: [u64; 1040];              // its versions with a wipe mark
 var v3t_on: [u64; 1040];                 // 1: on the current path
-var v3t_mark: [u64; 1040];               // v3t_drop's and v3t_commit1's marks
+// v3t_drop's and v3t_commit1's marks: each walk sets every slot's to Keep,
+// then marks the ones it frees.
+machine V3tMark {
+    Keep, Drop;
+    * -> Keep;
+    Keep -> Drop;
+}
+var v3t_mark: [V3tMark; 1040];
 var v3t_open: u64;                       // the open slot, V3T_NONE when none
 var v3t_tip: u64;                        // the sealed slot the state stands on (V3T_NONE: the head)
 // counters
@@ -241,7 +248,15 @@ var v3t_n_ev_skip: u64;                  // passes skipped: nothing changed sinc
 var v3t_n_xorel: u64;                    // xe marks cleared (v3t_xo_end)
 var v3t_n_wscan: u64;
 var v3t_n_xo: u64;                       // entries xe-owned now (v3t_xo_*)
-var v3t_rd_xo: u64;                      // a forked reader: 1 when a probe since v3t_rd_xo_clear met an xe-owned entry
+// A forked reader: whether a probe since v3t_rd_xo_clear met an xe-owned
+// entry (each probe that meets one says so again).
+machine V3tRdXo {
+    Clean, Met;
+    Clean -> Met;
+    Met -> Met;
+    * -> Clean;
+}
+var v3t_rd_xo: V3tRdXo;
 var v3t_canary: u64;                     // tests only: 11 eviction drops an xe-owned entry, 12 a reader trusts one, 13 a lagging reader answers one from a lagging view; 1 a read ignores the wipe, 2 a revert keeps created versions, 3 eviction drops a dirty entry, 4 a reader ignores the seqlock, 5 a reader trusts every miss, 6 a batched probe loses a group's first key, 7 a lagging reader ignores eviction's limit, 8 the move sequence, 9 a lagging slot read ignores the last wipe, 10 a fill trusts a stale miss (another key's, or index cells changed since), 14 a lagging reader probes while the move sequence is odd, 15 a fill's move keeps its cell's bucket flag and spill count, 20 a commit leaves a slot made non-zero out of its account's count (v3t_anz), 18 a wipe scans every slot entry, 19 an xe mark leaves its account's count known
 // The last miss (v3t_sfind / v3t_afind, in the probing process's private
 // memory): the key a probe did not find, its hash, its home's header and
@@ -256,13 +271,21 @@ var v3t_canary: u64;                     // tests only: 11 eviction drops an xe-
 // read and its write-back, the memo's lines were as cold as the index's,
 // store/drivers/v3_rt_bench.tl's wb.)
 var v3t_ixg: u64;                        // index cells written (fills, deletes)
-var v3t_sm_ok: u64;                      // 1: the last slot miss below holds
+// The last miss recorded below: Holds from a probe's miss until a fill
+// takes it or the probe finds the key in the overflow (Gone). Every miss
+// records again, every fill clears, whatever the last left.
+machine V3tMiss {
+    Gone, Holds;
+    * -> Holds;
+    * -> Gone;
+}
+var v3t_sm_ok: V3tMiss;                  // the last slot miss
 var v3t_sm_h: u64;
 var v3t_sm_hd: u64;                      // the home's header
 var v3t_sm_tc: u64;                      // the home's cell of the key's tag (0: none)
 var v3t_sm_g: u64;
 var v3t_sm_k: [u8; 52];                  // its key: addr20 | slot32
-var v3t_am_ok: u64;
+var v3t_am_ok: V3tMiss;                  // the last account miss
 var v3t_am_h: u64;
 var v3t_am_hd: u64;
 var v3t_am_tc: u64;
@@ -281,7 +304,14 @@ var v3t_slow: u64;                       // tests only: spins inside each change
 var v3t_slowx: u64;
 var v3t_gate: u64;                       // tests only (0 in the node): a 4096-byte page shared before fork, v3t_park's handshake
 var v3t_garm: u64;                       // tests only: the park points this process parks at (v3t_pt): 1 its next v3t_spin, 2 a reader's entry copy, 4 a lagging reader's wait for an even move sequence, 8 a fill's move chain (the sequence just odd, and after the key's write)
-var v3t_grole: u64;                      // tests only: v3t_park's side, 0 the owner, 1 a forked reader
+// Tests only: v3t_park's side, the owner or a forked reader (a reader's
+// child sets it at its entry, with whatever the parent held).
+machine V3tRole {
+    Owner, Reader;
+    Owner -> Reader;
+    Reader -> Reader;
+}
+var v3t_grole: V3tRole;
 var v3t_ts: [u8; 16];                    // v3t_rd_nap's timespec
 var v3t_seed: u64;                       // the index hash's seed (store/seed.tl st_seed64, at v3t_init; header word 40)
 var v3t_k0: u64;                         // the index hash's keys (odd multipliers, v3t_keys)
@@ -419,7 +449,14 @@ var v3t_popfb: u64;                 // populates done by touching (no MADV_POPUL
 // storage mark under each slot (before 2026-11-30); default 1, one walk
 var v3t_cnofuse: u64;
 var v3t_nopop: u64;                 // tests: 1 populates nothing (the faults as before)
-var v3t_popall: u64;                // 1: v3t_init populates the account and slot slabs to their budgets
+// Whether v3t_init populates the account and slot slabs to their budgets
+// (TL_V3_RT_POP=2: v3t_set_popall, before the init, from either state).
+machine V3tPop {
+    Lazy, All;
+    Lazy -> All;
+    All -> All;
+}
+var v3t_popall: V3tPop;
 
 // Bytes [from, to) of region p (n bytes) present, page-rounded and
 // clipped to the region: 0, or 1 when nothing was asked.
@@ -589,7 +626,7 @@ fn v3t_pop_init() -> u64 {
     v3t_populate(mpt_sl(v3t_ast, V3T_STB, 0, V3T_STB), V3T_STB, 0, V3T_STB);
     v3t_populate(mpt_sl(v3t_sst, V3T_STB, 0, V3T_STB), V3T_STB, 0, V3T_STB);
     v3t_populate(mpt_sl(v3t_jslab, V3T_JSLAB, 0, V3T_JSLAB), V3T_JSLAB, 0, V3T_JPOP);
-    if v3t_popall == 1 && v3t_aslab != 0 && v3t_sslab != 0 {
+    if v3t_popall == V3tPop.All && v3t_aslab != 0 && v3t_sslab != 0 {
         v3t_pop_a = v3t_pop_budget(mpt_sl(v3t_aslab, V3T_ASLAB, 0, V3T_ASLAB), V3T_ASLAB, wmul(v3t_abud, V3T_AE), v3t_pop_a);
         v3t_pop_s = v3t_pop_budget(mpt_sl(v3t_sslab, V3T_SSLAB, 0, V3T_SSLAB), V3T_SSLAB, wmul(v3t_sbud, V3T_SE), v3t_pop_s);
     }
@@ -620,7 +657,7 @@ fn v3t_pop_init() -> u64 {
 // evicted back to), so the windows v3t_ahead keeps ahead are not paid
 // between blocks until the table outgrows its budget.
 fn v3t_set_popall() -> u64 {
-    v3t_popall = 1;
+    v3t_popall = V3tPop.All;
     return 0;
 }
 
@@ -849,7 +886,7 @@ fn v3t_ahead() -> u64 {
 // each last parked at. Each word has one writer: its side.
 @total fn v3t_park(site: u64) -> u64 {
     let g = v3t_gatep();
-    if v3t_grole == 0 {
+    if v3t_grole == V3tRole.Owner {
         let a = wadd(v3t_r(g, 4096, 0), 1);
         v3t_w(g, 4096, 32, site);
         v3t_w(g, 4096, 0, a);
@@ -881,7 +918,7 @@ fn v3t_ahead() -> u64 {
 // Tests only: this side is done; the other never waits for it again.
 @total fn v3t_gate_done() -> u64 {
     let g = v3t_gatep();
-    if v3t_grole == 0 {
+    if v3t_grole == V3tRole.Owner {
         return v3t_w(g, 4096, 16, 1);
     }
     return v3t_w(g, 4096, 24, 1);
@@ -1149,7 +1186,7 @@ fn v3t_mcell(six: u64, h: u64, hd: u64, tc: u64) -> u64 {
         }
     }
     // a miss in both buckets: what its fill needs (v3t_mcell)
-    v3t_am_ok = 1;
+    v3t_am_ok = V3tMiss.Holds;
     v3t_am_h = h;
     v3t_am_hd = load64(px);
     v3t_am_tc = c;
@@ -1159,7 +1196,7 @@ fn v3t_mcell(six: u64, h: u64, hd: u64, tc: u64) -> u64 {
         // a fill both of whose buckets were refused (v3t_st_slot)
         let fo = v3t_afind_st(h, a0, a1, a2);
         if fo != 0 {
-            v3t_am_ok = 0;
+            v3t_am_ok = V3tMiss.Gone;
         }
         return fo;
     }
@@ -1201,10 +1238,10 @@ fn v3t_mcell(six: u64, h: u64, hd: u64, tc: u64) -> u64 {
 // changed since: addr is still absent and the home's header the probe
 // read (v3t_am_hd) still the same.
 @span(addr, 20) fn v3t_amiss_holds(addr: u64, h: u64) -> u64 {
-    if v3t_canary == 10 && v3t_am_ok == 1 {
+    if v3t_canary == 10 && v3t_am_ok == V3tMiss.Holds {
         return 1;
     }
-    if v3t_am_ok != 1 || v3t_am_g != v3t_ixg || v3t_am_h != h {
+    if v3t_am_ok != V3tMiss.Holds || v3t_am_g != v3t_ixg || v3t_am_h != h {
         return 0;
     }
     let k = bufaddr(v3t_am_k);
@@ -1261,7 +1298,7 @@ fn v3t_anew(o: V3Own) -> u64 {
     if cell == V3T_NONE {
         cell = v3t_ix_slot(o, 0, h);
     }
-    v3t_am_ok = 0;
+    v3t_am_ok = V3tMiss.Gone;
     let e = v3t_anew(o);
     let p = v3t_a(e);
     let w0 = v3t_r(p, V3T_AE, 0);
@@ -1437,7 +1474,7 @@ fn v3t_snz_mv(o: V3Own, a: u64, was: u64, now: u64) -> u64 {
             }
         }
     }
-    v3t_sm_ok = 1;
+    v3t_sm_ok = V3tMiss.Holds;
     v3t_sm_h = h;
     v3t_sm_hd = load64(px);
     v3t_sm_tc = c;
@@ -1453,7 +1490,7 @@ fn v3t_snz_mv(o: V3Own, a: u64, was: u64, now: u64) -> u64 {
     if v3t_sst_n != 0 && v3t_canary != 16 {
         let fo = v3t_sfind_st(h, a0, a1, a2, s0, s1, s2, s3);
         if fo != 0 {
-            v3t_sm_ok = 0;
+            v3t_sm_ok = V3tMiss.Gone;
         }
         return fo;
     }
@@ -1677,10 +1714,10 @@ fn v3t_ha_at(h: u64) -> u64 {
 // 1 when the last slot miss was (addr, slot) (hash h) and no index cell
 // changed since (v3t_amiss_holds' rule).
 @span(addr, 20, slot, 32) fn v3t_smiss_holds(addr: u64, slot: u64, h: u64) -> u64 {
-    if v3t_canary == 10 && v3t_sm_ok == 1 {
+    if v3t_canary == 10 && v3t_sm_ok == V3tMiss.Holds {
         return 1;
     }
-    if v3t_sm_ok != 1 || v3t_sm_g != v3t_ixg || v3t_sm_h != h {
+    if v3t_sm_ok != V3tMiss.Holds || v3t_sm_g != v3t_ixg || v3t_sm_h != h {
         return 0;
     }
     let k = bufaddr(v3t_sm_k);
@@ -1799,7 +1836,7 @@ fn v3t_cell_put(o: V3Own, six: u64, cell: u64, c: u64) -> u64 {
     }
     let h = v3t_shash(addr, slot);
     let cell = v3t_scell(o, addr, slot, h);
-    v3t_sm_ok = 0;
+    v3t_sm_ok = V3tMiss.Gone;
     let e = v3t_snew(o);
     let p = v3t_s(e);
     let w0 = v3t_r(p, V3T_SE, 0);
@@ -2525,15 +2562,15 @@ fn v3t_drop(o: V3Own, x: u64) -> u64 {
     }
     let i = 0;
     while i < V3T_OV fuel V3T_OV {
-        v3t_mark[i] = 0;
+        v3t_mark[i] = V3tMark.Keep;
         if v3t_ov_st[i] == 2 && v3t_under(i, x) == 1 {
-            v3t_mark[i] = 1;
+            v3t_mark[i] = V3tMark.Drop;
         }
         i = i + 1;
     }
     i = 0;
     while i < V3T_OV fuel V3T_OV {
-        if v3t_mark[i] == 1 {
+        if v3t_mark[i] == V3tMark.Drop {
             v3t_free_slot(o, i);
         }
         i = i + 1;
@@ -2559,15 +2596,15 @@ fn v3t_commit1(o: V3Own, x: u64) -> u64 {
     // forks of x first (they are off the path)
     let i = 0;
     while i < V3T_OV fuel V3T_OV {
-        v3t_mark[i] = 0;
+        v3t_mark[i] = V3tMark.Keep;
         if v3t_ov_st[i] == 2 && v3t_under(i, x) == 0 {
-            v3t_mark[i] = 1;
+            v3t_mark[i] = V3tMark.Drop;
         }
         i = i + 1;
     }
     i = 0;
     while i < V3T_OV fuel V3T_OV {
-        if v3t_mark[i] == 1 {
+        if v3t_mark[i] == V3tMark.Drop {
             v3t_free_slot(o, i);
         }
         i = i + 1;
@@ -3715,7 +3752,7 @@ fn v3t_xe_commit(o: V3Own) -> u64 {
 // A forked reader: no xe-owned entry met from here on (before a probe whose
 // miss a lagging view may answer: v3t_rd_lag_need).
 @total fn v3t_rd_xo_clear() -> u64 {
-    v3t_rd_xo = 0;
+    v3t_rd_xo = V3tRdXo.Clean;
     return 0;
 }
 
@@ -4039,7 +4076,7 @@ fn v3t_rd_miss_ok(ev: u64) -> u64 {
     }
     if (w1 & V3T_XO) != 0 && v3t_canary != 12 {
         // xe holds its value: the store's at the pinned epoch
-        v3t_rd_xo = 1;
+        v3t_rd_xo = V3tRdXo.Met;
         return 0;
     }
     if v3t_garm != 0 {
@@ -4118,7 +4155,7 @@ fn v3t_rd_miss_ok(ev: u64) -> u64 {
         return 255;
     }
     if (w1 & V3T_XO) != 0 && v3t_canary != 12 {
-        v3t_rd_xo = 1;
+        v3t_rd_xo = V3tRdXo.Met;
         return 0;
     }
     v3t_cp32(out32, 32, 0, p, V3T_SE, 128);
@@ -4218,7 +4255,7 @@ fn v3t_rd_lag_need(ev: u64, slot: u64) -> u64 {
             need = w;
         }
     }
-    if v3t_rd_xo == 1 && v3t_canary != 13 {
+    if v3t_rd_xo == V3tRdXo.Met && v3t_canary != 13 {
         // a probe met an xe-owned entry: xe's writes are in no entry, so
         // only the view at ev itself answers it
         need = ev;
