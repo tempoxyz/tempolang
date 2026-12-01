@@ -29,7 +29,8 @@
 #              val_full (and par), sync_bench, fin_follow, conc (the
 #              model checker's cases, tests/conc/run.sh); tlnet, bloat, rpconly,
 #              lean, ledger (lean/Invariants: axioms, spec ASTs, the
-#              ledger semantics against tlc run) and tl0tv (tl0c's machine code against tl0's semantics,
+#              ledger semantics against tlc run), tuner (tests/tuner/run.sh: the tuner harness driver)
+#              and tl0tv (tl0c's machine code against tl0's semantics,
 #              scripts/tl0tv.sh) run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
 #              and CI gives them their own job)
@@ -1281,6 +1282,19 @@ if [ -f scripts/ledger-axioms.sh ] && case ",${GROUP:-}," in *,ledger,*) true ;;
     bad ledger_diff "$(grep -E '^DIVERGE|diverged' "$T/ledger-diff.log" | head -n 4 | tr '\n' ' ')"
   fi
   took ledger
+fi
+
+# The tuner harness driver (src-tl/drivers/tuner_harness.tl, docs/FUZZ.md):
+# pinned requests from tuner's generated seeds give the receipts and state
+# roots tempo's own harness gave, and its canaries bite (tests/tuner/run.sh).
+# Only when GROUP names tuner.
+if [ -f tests/tuner/run.sh ] && case ",${GROUP:-}," in *,tuner,*) true ;; *) false ;; esac && want tuner; then
+  if sh tests/tuner/run.sh "$ROOT/tests/crypto/tlc.sh" > "$T/tuner.log" 2>&1; then
+    ok "tuner ($(tail -n 1 "$T/tuner.log" | sed 's/^tuner: //'))"
+  else
+    bad tuner "$(head -n 4 "$T/tuner.log" | tr '\n' ' ')"
+  fi
+  took tuner
 fi
 
 # A network of tempolang validators only (tests/node/tlnet/run.sh): 5 of 7
