@@ -847,6 +847,14 @@ fn d3x_head_block() -> u64 {
     return d3x_hblk;
 }
 
+// L at an xe commit: the committed head's block and root, as the store will
+// hold them once the publisher's entry for it is finalized (with a finalize
+// stage publishing, L's own record of the head).
+@span(root, 32) fn d3x_head_note(num: BlockNum, root: StateRoot) -> u64 {
+    d3x_hblk = num;
+    return v3t_cp32(bufaddr(d3x_hroot), 32, 0, root, 32, 0);
+}
+
 // The store's own root (every entry finalized first): tests.
 @span(out32, 32) fn d3x_store_root(out32: u64) -> u64 {
     d3x_drain();

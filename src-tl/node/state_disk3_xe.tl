@@ -63,6 +63,17 @@ const D3E_DL = 65536;              // destroys noted (ring indexes)
 const D3E_WMAX = 268435456;        // XS_CAPMAX
 // v3t_own sites: D3Site.Fill..D3Site.Evall (node/state_disk3.tl)
 const D3E_P_RANGE = 9;             // r3_prod sites
+// Commit records (d3_commit -> d3_fin_publish): a shared ring L writes at
+// each commit and the stager's publisher (D3XPub: L, or xe's finalize
+// stage once handed off) turns into the stager's entries in order. Header:
+// records written @0 (L), records published @8 (the publisher), r3's roots
+// ring head d3e_xh @16 (L). A record (D3E_CE bytes): block @0 | ws off @8 |
+// ws n @16 | storage roots at @24, bytes @32 | records at @40, bytes @48 |
+// epoch @56 | root @64.
+const D3E_CN = 128;
+const D3E_CE = 128;
+const D3E_CH = 64;
+const D3E_CB = 16448;              // D3E_CH + D3E_CN * D3E_CE
 
 var d3e_on: u64;
 var d3e_ready: u64;
@@ -112,6 +123,7 @@ var d3e_rbo: [u64; 1024];
 var d3e_rbk: [u64; 1024];
 var d3e_xa: u64;                   // D3E_XA, shared with the processes forked after d3_xe_attach (xe's finalize stage reads a commit's storage roots and records from it)
 var d3e_xh: u64;
+var d3e_cq: u64;                   // the commit records (D3E_CB, shared, mapped at d3_xe_attach)
 // destroys the r3 stream met (ring indexes), for the commits
 var d3e_dl: [u64; 65536];           // ring indexes past the last commit's range
 var d3e_dln: u64;
@@ -195,6 +207,7 @@ fn d3_xe_attach() -> u64 {
         return 0;
     }
     d3e_xa = r3s_shm(D3E_XA);
+    d3e_cq = r3s_shm(D3E_CB);
     st_keccak256(bufaddr(d3e_z), 0, bufaddr(d3e_kempty));
     d3t_e_env();
     d3e_evall = d3s_env(bufaddr(d3e_k_evall), 13, d3_env_read(), 0);
@@ -1283,18 +1296,41 @@ fn d3e_wipes(o: V3Own, off: Off, n: Len) -> u64 {
     let wipes = d3e_wipes(o, d3e_off[x], d3e_n[x]);
     let bn = d3e_bn[x];
     let r = bn % D3E_RR;
+    let ok = 1;
     if d3e_rbn[r] != wadd(bn, 1) || d3e_rsn[r] == D3E_NONE || wadd(d3e_rso[r], D3E_XA) < d3e_xh {
-        return d3e_bad(14);
+        ok = 0;
     }
     let root = mpt_sl(bufaddr(d3e_rroot), 32768, r * 32, 32);
-    let srn = d3e_rsn[r];
-    let bkn = d3e_rbk[r];
-    let srs = d3e_xat(d3e_rso[r], srn);
-    let bk = d3e_xat(d3e_rbo[r], bkn);
     v3t_store_ahead(v3t_own(D3Site.Store));
-    let xp = d3x_pub(5);
-    let q = d3x_build_xe(xp, d3e_num[x], d3e_off[x], d3e_n[x], srs, srn, bk, bkn, root);
-    d3x_publish(xp, q, wadd(v3t_epoch, 1), root);
+    // the block's commit record, for the stager's publisher (O(1) on L)
+    let seq = d3e_cq_r(0);
+    if wsub(seq, d3e_cq_r(8)) >= D3E_CN {
+        // the publisher is D3E_CN commits behind: wait for it
+        d3e_cq_room(seq);
+    }
+    let c = d3e_cq_at(seq);
+    pf_w64(c, D3E_CE, 0, d3e_num[x]);
+    pf_w64(c, D3E_CE, 8, d3e_off[x]);
+    pf_w64(c, D3E_CE, 16, d3e_n[x]);
+    pf_w64(c, D3E_CE, 24, d3e_rso[r]);
+    pf_w64(c, D3E_CE, 32, d3e_rsn[r]);
+    pf_w64(c, D3E_CE, 40, d3e_rbo[r]);
+    pf_w64(c, D3E_CE, 48, d3e_rbk[r]);
+    pf_w64(c, D3E_CE, 56, wadd(v3t_epoch, 1));
+    v3t_cp32(c, D3E_CE, 64, root, 32, 0);
+    d3e_cq_w(16, d3e_xh);
+    // the record before the count that names it
+    if ok == 1 {
+        d3e_cq_w(0, wadd(seq, 1));
+        d3x_head_note(d3e_num[x], root);
+        if d3x_ispub() == 1 && d3_fin_publish(d3x_pub(5)) == D3E_NONE {
+            // no finalize stage: this process publishes it now
+            ok = 0;
+        }
+    }
+    if ok == 0 {
+        return d3e_bad(14);
+    }
     v3t_xe_commit(o);
     let i = 0;
     while i < D3E_OV fuel D3E_OV {
@@ -1321,10 +1357,80 @@ fn d3e_wipes(o: V3Own, off: Off, n: Len) -> u64 {
     d3e_n_commit = wadd(d3e_n_commit, 1);
     if wipes != 0 {
         // a destroy changes slots the table never read: the view at the
-        // committed head before any read after it
+        // committed head before any read after it, once its entry is
+        // published (by the finalize stage, when it publishes)
+        d3e_cq_wait(wadd(seq, 1));
         d3x_sync();
     }
     return 0;
+}
+
+// The stager's publisher (L, or xe's finalize stage F after d3x_pub_claim):
+// every commit record written and not published yet, oldest first, built
+// into the stager's ring and published (d3x_build_xe, d3x_publish, the
+// bell's publisher half). Records exist only for committed blocks (L writes
+// one at d3_commit, in chain order, never for a dropped block), so nothing
+// dropped is published. The count published, or D3E_NONE when r3's roots
+// ring came round over a record's bytes (the caller stops the node).
+fn d3_fin_publish(p: D3XPub) -> u64 {
+    let k = 0;
+    while d3e_cq_r(8) < d3e_cq_r(0) && k < D3E_CN fuel D3E_CN {
+        let seq = d3e_cq_r(8);
+        let c = d3e_cq_at(seq);
+        let srn = pf_r64(c, D3E_CE, 32);
+        let bkn = pf_r64(c, D3E_CE, 48);
+        // r3's roots ring has not come round over this record's bytes
+        if wadd(pf_r64(c, D3E_CE, 24), D3E_XA) < d3e_cq_r(16) || wadd(pf_r64(c, D3E_CE, 40), D3E_XA) < d3e_cq_r(16) {
+            return D3E_NONE;
+        }
+        let srs = d3e_xat(pf_r64(c, D3E_CE, 24), srn);
+        let bk = d3e_xat(pf_r64(c, D3E_CE, 40), bkn);
+        let root = mpt_sl(c, D3E_CE, 64, 32);
+        let q = d3x_build_xe(p, pf_r64(c, D3E_CE, 0), pf_r64(c, D3E_CE, 8), pf_r64(c, D3E_CE, 16), srs, srn, bk, bkn, root);
+        d3x_publish(p, q, pf_r64(c, D3E_CE, 56), root);
+        d3e_cq_w(8, wadd(seq, 1));
+        r3s_wake(d3e_cq_wp());
+        k = k + 1;
+    }
+    return k;
+}
+
+// The commit records' words and records (mapped once, at d3e_init).
+@span(return, D3E_CB) fn d3e_cqb() -> u64 {
+    d3e_init();
+    return d3e_cq;
+}
+
+fn d3e_cq_r(off: u64) -> u64 {
+    return pf_r64(d3e_cqb(), D3E_CB, off);
+}
+
+fn d3e_cq_w(off: u64, v: u64) -> u64 {
+    return pf_w64(d3e_cqb(), D3E_CB, off, v);
+}
+
+@span(return, 8) fn d3e_cq_wp() -> u64 {
+    return mpt_sl(d3e_cqb(), D3E_CB, 8, 8);
+}
+
+@span(return, D3E_CE) fn d3e_cq_at(seq: u64) -> u64 {
+    return mpt_sl(d3e_cqb(), D3E_CB, wadd(D3E_CH, wmul(seq % D3E_CN, D3E_CE)), D3E_CE);
+}
+
+// L: until the publisher has published records below n (the stager alive).
+fn d3e_cq_wait(n: u64) -> u64 {
+    let it = 0;
+    while d3e_cq_r(8) < n && it < 1000000000 fuel 1000000000 {
+        d3x_check();
+        r3s_wait(d3e_cq_wp(), d3e_cq_r(8), 1000000);
+        it = it + 1;
+    }
+    return 0;
+}
+
+// L: room for record seq (the publisher D3E_CN behind).
+fn d3e_cq_room(seq: u64) -> u64 {
+    return d3e_cq_wait(wadd(wsub(seq, D3E_CN), 1));
 }
 
 // The watermark xe publishes (xs_set_committed): the newest block the
