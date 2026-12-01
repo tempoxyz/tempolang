@@ -100,7 +100,14 @@ var v2l_appends: u64;
 var v2l_canary: u64;              // 1: v2l_leaves merges the layers one by one;
                                   // 2: the union forgets wipes (must be caught)
 var v2l_hits: u64;
-var v2l_veiled: u64;              // 1: the top layer is hidden (v2l_veil)
+// The top layer: shown, or hidden (v2l_veil) until v2l_unveil; each
+// halts when called in the other's state.
+machine V2lTop {
+    Shown, Veiled;
+    Shown -> Veiled;
+    Veiled -> Shown;
+}
+var v2l_veiled: V2lTop;
 var v2l_rscan: u64;               // 1: a reader that keeps no union (v2l_rd_scan)
 
 @halts("halt primitive: stops the process") fn v2l_halt(code: u64) -> ! {
@@ -278,7 +285,7 @@ fn v2l_minpin() -> u64 {
 
 // The node's view, published under the seqlock.
 fn v2l_publish() -> u64 {
-    if v2l_ctl == 0 || v2l_mine() == 0 || v2l_veiled == 1 {
+    if v2l_ctl == 0 || v2l_mine() == 0 || v2l_veiled == V2lTop.Veiled {
         return 0;
     }
     let sq = v2l_cr(0);
@@ -652,21 +659,21 @@ fn v2l_promote() -> u64 {
 // when that happened while it was hidden.
 
 fn v2l_veil() -> u64 {
-    if v2l_veiled == 1 || v2l_n == 0 || v2l_n <= v2l_fin {
+    if v2l_veiled == V2lTop.Veiled || v2l_n == 0 || v2l_n <= v2l_fin {
         return v2l_halt(V2L_HALT + 3);
     }
     v2l_n = v2l_n - 1;
     v2lu_stale = 1;
     v2l_it_drop();
-    v2l_veiled = 1;
+    v2l_veiled = V2lTop.Veiled;
     return 0;
 }
 
 fn v2l_unveil() -> u64 {
-    if v2l_veiled == 0 || v2l_n >= V2L_LCAP {
+    if v2l_veiled == V2lTop.Shown || v2l_n >= V2L_LCAP {
         return v2l_halt(V2L_HALT + 3);
     }
-    v2l_veiled = 0;
+    v2l_veiled = V2lTop.Shown;
     v2l_n = v2l_n + 1;
     v2l_it_drop();
     if v2lu_stale == 0 {
@@ -1986,7 +1993,7 @@ fn v2lu_rebuild() -> u64 {
 // process forked now may search its copy (node/state_disk2_rd.tl
 // sd2r_keep) without rebuilding it.
 @total fn v2lu_is_fresh() -> u64 {
-    if v2lu_ready == 1 && v2lu_stale == 0 && v2l_rscan == 0 && v2l_veiled == 0 && v2l_off == 0 {
+    if v2lu_ready == 1 && v2lu_stale == 0 && v2l_rscan == 0 && v2l_veiled == V2lTop.Shown && v2l_off == 0 {
         return 1;
     }
     return 0;
