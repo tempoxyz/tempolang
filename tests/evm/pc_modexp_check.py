@@ -33,6 +33,26 @@ for _ in range(300):
     if rng.random() < 0.2 and ms: m |= 1 << (8 * ms - 1)
     if rng.random() < 0.1 and ms: m = rng.getrandbits(8 * ms) >> rng.randrange(8 * ms)
     case(bs, es, ms, b, e, m, trunc=rng.choice([None, None, None, rng.randrange(0, 96 + bs + es + ms + 1)]))
+# odd moduli of at most 32 bytes (pc_modexp.tl's Montgomery path): random,
+# near 2^256, tiny, the secp256k1 and bn254 primes, square roots mod p
+SP = 2**256 - 2**32 - 977
+BN = 21888242871839275222246405745257275088696311157297809655110867216835330880583
+for _ in range(int(os.environ.get('PC_FAST', '1200'))):
+    ms = rng.choice([1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 24, 31, 32])
+    m = rng.getrandbits(8 * ms) | 1
+    r = rng.random()
+    if r < 0.15: m |= 1 << (8 * ms - 1)
+    elif r < 0.25: m = (1 << (8 * ms)) - rng.choice([1, 3, 5, 2**31 + 1])
+    elif r < 0.3: m = rng.choice([1, 3, 5, 7, 2**64 + 1, 2**128 - 159]) % (1 << (8 * ms)) | 1
+    elif r < 0.4 and ms == 32: m = rng.choice([SP, BN, 2**256 - 1, 2**255 + 1])
+    m = m % (1 << (8 * ms)) | 1
+    bs = rng.choice([0, 1, 8, 31, 32, 33, 64, 100])
+    es = rng.choice([0, 1, 2, 3, 8, 16, 31, 32, 33, 64])
+    b = rng.getrandbits(8 * bs); e = rng.getrandbits(8 * es)
+    if rng.random() < 0.1: b = m - 1 if bs >= ms else b
+    if rng.random() < 0.1 and es: e = (1 << (8 * es)) - 1
+    if rng.random() < 0.1 and es == 32 and ms == 32: m, e = SP, (SP + 1) // 4
+    case(bs, es, ms, b, e, m, trunc=rng.choice([None] * 9 + [rng.randrange(0, 96 + bs + es + ms + 1)]))
 # EIP-198 vectors
 cases.append((bytes.fromhex('0000000000000000000000000000000000000000000000000000000000000001' '0000000000000000000000000000000000000000000000000000000000000020' '0000000000000000000000000000000000000000000000000000000000000020' '03' 'fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e' 'fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f'), 10**9))
 cases.append((bytes.fromhex('0000000000000000000000000000000000000000000000000000000000000000' '0000000000000000000000000000000000000000000000000000000000000020' '0000000000000000000000000000000000000000000000000000000000000020' 'fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e' 'fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f'), 10**9))
