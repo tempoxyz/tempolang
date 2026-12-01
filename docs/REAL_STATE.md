@@ -20,6 +20,48 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe over disk3 at 10 and 75 GiB, D3_XE=1 against D3_XE=0, the baseline before TL_XE_D3P2 (main aac906bf3, 2026-12-01)
+
+**xe over disk3 includes 97,653 tx/s at 10 GiB and 95,422 at 75 GiB (150k offered, medians of 3), every chain replayed by Rust tempo 1.19.0; the seam's link (D3_XE=1, #978's default) costs nothing measurable against the stub (D3_XE=0: 98,161). xe in memory cannot run either size at 24G.**
+Main aac906bf3: #978's seam commits (61d5d9af7, 6965434c2, 27e60ee95) linked but inert, since nothing attaches the seam
+until phase 2 (TL_XE_D3P2, not yet built). All arms built at that one commit. One m4-metal-large per size in AMS
+(EPYC 9254, msr loaded, xe_box.sh's clock gate 4,060-4,061 MHz on cores 0-7 in every run, all valid). xe_box.sh
+d3run (over disk3) and run (in memory), txgen on the node's box (TXGEN_CPUS=8-23,32-47, 4 pipes), 150k offered,
+CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s, N=3 interleaved, every load before every check.
+
+- **d3x1**: pack.sh STATE_FILES=xe XE_COLD=disk3 (D3_XE=1, the default since #978) with TL_XE_SRC=1. **d3x0**: the
+  same with D3_XE=0 (the stub). **xem**: xe in memory (xe_box.sh pack STATE_FILES=xe) with 42657e2d2's arguments.
+- **Knobs that differ from the 09dcae73 row (xd1, 88,347)**: TL_XE_FULL=2 (xe's default since f5c1d1db8), TXGEN_CPUS
+  8-23,32-47 (the default now; 8-23 then), the disk3 view's lean parse and scans (on with xe intake: TL_V2_RDLEAN,
+  TL_D3X_VSCAN), D3_XE=1, and every commit between; FULL_R3 and syms as pack.sh's defaults in both. Not an A/B.
+- **10 GiB verify**: stock Rust 1.19.0 replayed all 6 over-disk3 chains block by block (rust_import_ok=1, 214-217
+  blocks each); disk3's own validator replayed each again through xe_box.sh's fixed d3run path (1707ab778), a
+  self-check (VERIFY_SELF=1, import_self=1).
+- **75 GiB verify**: Rust 1.19.0 + rr_patch 1a29b37a9babbef6 (RR_INCR=1) on a base marked base_trie_ok=root by
+  check-base --root (520939f92: the stored trie's root equals the dump import's, 256 sampled leaves, 0 bad), on a
+  second box (the two-box method: the same bloat75gf regenerated there, its dump's sha256 188029a5... equal to the
+  load box's; the chains moved with copy_files). 3 of 3 all_ok (214-215 blocks, 3.09-3.14M txs, 884-898 s each).
+  The load box's node logs were not kept, so the replays cover every stored block without the finalized-hash
+  cross-check; there is no tempolang second check at 75 GiB.
+- **Memory** (de9119278's rule): every over-disk3 run valid, memory.events high/max/oom/oom_kill 0/0/0/0,
+  workingset_refault_file 0. Every xem run was OOM-killed (exit 137): INVALID(mem: oom=1, anon+shmem 99.3% of the cap
+  at 10 GiB, 92.3% at 75 GiB).
+- Main's restart canary TL_D3S_XCAN=1 is red at this commit (a fix is in progress); it does not touch these
+  throughput rows.
+
+| 150k offered | Included tx/s (3 runs) | Median | Offered | Block p50 / p99 | CPU / tx | Cores | anon+shmem / file peak | Chain import |
+|---|---|---|---|---|---|---|---|---|
+| **10 GiB d3x1** | 97,669 / 97,354 / 97,653 | **97,653** | 143.5-147.5k | 277-279 / 435-463 ms | 63.5-64.7 us | 6.2-6.3 | 10.7-10.9 / 13.1-13.2 GiB | Rust all_ok 3/3 |
+| 10 GiB d3x0 | 99,428 / 97,172 / 98,161 | **98,161** | 143.2-146.3k | 274-280 / 444-461 ms | 63.4-64.8 us | 6.3 | 10.8-10.9 / 13.1-13.2 GiB | Rust all_ok 3/3 |
+| 10 GiB xem | OOM-killed 3/3 | - | | | | | 23.8 GiB (99.3%) | |
+| **75 GiB d3x1** | 95,779 / 94,703 / 95,422 | **95,422** | 139.7-143.4k | 278-279 / 441-471 ms | 65.1-66.2 us | 6.2-6.3 | 13.1-13.2 / 14.5 GiB | Rust + rr_patch all_ok 3/3 |
+| 75 GiB xem | OOM-killed 3/3 | - | | | | | 22.2 GiB (92.3%) | |
+
+- d3x1 against d3x0 at 10 GiB: -0.5% (97,653 against 98,161), inside the 2% node-level noise: the linked seam is inert.
+- From 10 to 75 GiB xe over disk3 keeps 97.7% of its rate (95,422 against 97,653), anon+shmem +2.3 GiB.
+- All over-disk3 arms are node-bound: 1.05-1.26M sends refused per run.
+- Against 09dcae73's verified xd1 (88,347 at 10 GiB): +10.5%, with the knobs above changed; not an A/B.
+
 ## disk3 and xe over disk3: the Nonce owner's run rewritten whole and packed (TL_V2_NRUN=1, default since 90a9cfd), N=3 (2026-12-01)
 
 *Scope: lone validator, tip20 hot shape at 150k offered, bloat75gf, 90 s cold and warm phases. Not a node-vs-node comparison.*
@@ -83,6 +125,7 @@ TXGEN_CPUS=0-47 on the txgen box), bloat1gf, tip20 hot, node CPUS=0-7, MEM_CAP=2
 - TL_XE=4 spends less leader time per transaction (4.51 against 4.61) yet includes 5.7% less; its runs took 4% less
   offer (252-254k against 264-266k) at the same refusal count.
 - The in-memory node and Rust took everything they were sent; their own intake paced the offer.
+- **TL_PIPE check (2026-12-01)**: scripts/harness/tempo turns TL_PIPE on for a bundle packed with PIPE_PROPOSE=1 when TL_PIPE is unset. This row's bundles were packed without it (pack.sh's default, no bin/PIPE), and its xe node logs carry no PP lines: the row ran unpipelined as stated.
 
 ## xe in memory on small machines: hot cores counted from the CPU quota (lib/layout.tl, 92c47eb0), Rust-replayed (2026-12-01)
 
