@@ -86,7 +86,27 @@ fn d3x_nput() -> u64 {
     return d3x_put;
 }
 
+// store/v2_index.tl's switch type, which the kept vars of store/v2_merge.tl
+// name (the harness does not link v2_index.tl)
+enum V2On {
+    Off,
+    On,
+}
 const V2WD_RUN = 18446744073709551615;
+// the merger's delta (store/v2_merge.tl v2m_dx*): the model has none (its
+// v2m_dx stays 0), so v2m_start's header write never runs
+fn v2m_dxhw(off: u64, w: u64) -> u64 {
+    return 0;
+}
+// the adoption's clock (store/v2_root.tl v2r_ns): the model times nothing
+fn v2r_ns() -> u64 {
+    return 0;
+}
+// the adoption's orphaned pages (store/v2_merge.tl v2m_or_free): the
+// model's adoption (v2m_adopt below) leaves none
+fn v2m_or_free() -> u64 {
+    return 0;
+}
 const V2L_LCAP = 4096;
 const R3_C_SLOT = 728;
 const R3_SHB = 1795192832;
@@ -107,6 +127,8 @@ var r3_pid: [u64; 16];
 var d3s_xcan: u64;
 var v2_gen: u64;
 var v2_npf: u64;
+var v2_nfl: u64;                  // store/v2.tl: the free list and page count v2m_start notes for the delta (unused by the model)
+var v2_np: u64;
 var v2g_jx: u64;
 var v2g_on: u64;
 var v2w_size: u64;
