@@ -47,12 +47,24 @@ const XSD_RECW = 20;               // words staged a record: XR_IDX .. XR_REPLAY
 const XSD_SPIN = 200000;           // TSC ticks a shard polls before sleeping
 
 var xsd_k1: [u8; 16] = "TL_XE_SHARD=";
-var xsd_rd: u64;                   // 1 once the knob was read
+enum XsdKnob {
+    Unread,
+    Read,
+}
+var xsd_rd: XsdKnob;               // Read once the knob was read
 @range(8) var xsd_p: u64;          // shards (0: off)
 @range(8) var xsd_np: u64;         // the pool's processes (L included)
 var xsd_up: u64;                   // 0 not started, 1 the pool runs, 2 it could not start
-var xsd_pinned: u64;               // 1 once the first round placed the shards
-var xsd_bad: u64;                  // 1 when no CPU of L's L3 was free for a shard: the serial kernel
+enum XsdPin {
+    Unplaced,
+    Placed, // the first round placed the shards
+}
+var xsd_pinned: XsdPin;
+enum XsdCpus {
+    Free,
+    NoneFree, // no CPU of L's L3 was free for a shard: the serial kernel
+}
+var xsd_bad: XsdCpus;              // NoneFree when no CPU of L's L3 was free for a shard: the serial kernel
 var xsd_refs: [u8; 16384];         // the refs 0 .. XSD_NMAX - 1, written before the fork (each shard its copy)
 var xsd_res_p: u64;                // the round's result cells (shared)
 var xsd_stg_p: u64;                // the staged records (shared)
@@ -90,8 +102,8 @@ var xsd_n_fr: [u64; 16];           // flags by reason (xe_par.tl XY_F_*), the ru
 
 // P, or 0 when off (TL_XE_SHARD unset, or outside 2..8).
 fn xsd_on() -> u64 {
-    if xsd_rd == 0 {
-        xsd_rd = 1;
+    if xsd_rd == XsdKnob.Unread {
+        xsd_rd = XsdKnob.Read;
         let p = xe_getenv(bufaddr(xsd_k1), 12);
         if p >= 2 && p <= XSD_PMAX {
             xsd_p = p;
@@ -168,9 +180,9 @@ fn xsd_on() -> u64 {
         q = q + 1;
     }
     if tcx_shd() == 1 {
-        xsh_k_all = 1;               // CANARIES=1 builds: every position deferred (xe_shfb.tl)
+        xsh_k_all = XshDefer.All;               // CANARIES=1 builds: every position deferred (xe_shfb.tl)
     }
-    xy_k_node = 1;
+    xy_k_node = XyPlace.Node;
     xy_k_amask = 0;
     flush();                         // nothing buffered is printed twice
     if xy_open(xe_mm(), p, XSD_SPIN) != 0 {
@@ -195,7 +207,7 @@ fn xsd_warm() -> u64 {
 // the first. The shards a round uses: P, or fewer when L's L3 has too few
 // such CPUs.
 fn xsd_place() -> u64 {
-    xsd_pinned = 1;
+    xsd_pinned = XsdPin.Placed;
     let lc = ly_hot_cpu(LY_R_LEADER);
     let got = 0;
     if lc == LY_NONE {
@@ -237,7 +249,7 @@ fn xsd_place() -> u64 {
         p = xsd_np;
     }
     if p < 2 {
-        xsd_bad = 1;
+        xsd_bad = XsdCpus.NoneFree;
         return 0;
     }
     xsd_p = p;
@@ -272,10 +284,10 @@ fn xsd_ready() -> u64 {
     if xsd_up != 1 {
         return 0;
     }
-    if xsd_pinned == 0 {
+    if xsd_pinned == XsdPin.Unplaced {
         xsd_place();
     }
-    if xsd_bad == 1 {
+    if xsd_bad == XsdCpus.NoneFree {
         return 0;
     }
     return 1;

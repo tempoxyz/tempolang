@@ -226,7 +226,11 @@ var xy_k_marg: u64;               // seen-op deferral margin in cells (0 in prod
 var xy_k_amask: u64;              // xe_mem regions a worker attaches (bit id; 0: every planned one)
 var xy_wflt: u64;                 // the workers' page faults in the last xe_par_block
 var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 inserts before evictions, 3 no sender zero rule
-var xy_k_node: u64;               // 1 (a node's pool, xe_shard.tl): the leader keeps its own placement, the debit/credit columns on plain pages
+enum XyPlace {
+    Own, // the pool places every process, the debit/credit columns as it maps them
+    Node, // a node's pool (xe_shard.tl): the leader keeps its own placement, the columns on plain pages
+}
+var xy_k_node: XyPlace;           // Node (a node's pool, xe_shard.tl): the leader keeps its own placement, the debit/credit columns on plain pages
 
 // ---- memory ----
 
@@ -1606,7 +1610,7 @@ fn xy_open(m: u64, np: u64, spin: u64) -> u64 {
     } else {
         xy_reg = xo_map(XY_ARB * np, XO_HUGETLB | XO_POP);
         xy_wsr = xo_map(XY_SLB * np, 0);
-        if xy_k_node == 0 {
+        if xy_k_node == XyPlace.Own {
             xy_dc = xo_map(XY_DCB, XO_HUGETLB);
         } else {
             xy_dc = xo_map(XY_DCB, 0);       // sparse: the node's huge pages stay for its tables
@@ -1638,7 +1642,7 @@ fn xy_open(m: u64, np: u64, spin: u64) -> u64 {
     if cz != 0 && cz <= 1024 {
         c0 = cz - 1;
     }
-    if xy_k_node == 0 {
+    if xy_k_node == XyPlace.Own {
         xo_pin(c0);
     }
     return 0;
