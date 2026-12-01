@@ -1286,6 +1286,7 @@ fn xy_ph_m(o: XhOwn) -> u64 {
         return 0;
     }
     let ar = xy_arena(d);
+    let tw = xsh_mtwice();           // the credit canary (xe_shfb.tl)
     let s = 0;
     while s < xy_p && s < XY_PMAX fuel XY_PMAX {
         let sa = xy_arena(s);
@@ -1331,6 +1332,13 @@ fn xy_ph_m(o: XhOwn) -> u64 {
                 if xy_add128(cp + 16, load64(a + 16), load64(a + 24)) != 0 {
                     store64(cp + 16, XE_U64);    // saturated: the overflow check below flags it
                     store64(cp + 24, XE_U64);
+                }
+                if tw == 1 {
+                    tw = 0;                      // the credit canary: once more
+                    if xy_add128(cp + 16, load64(a + 16), load64(a + 24)) != 0 {
+                        store64(cp + 16, XE_U64);
+                        store64(cp + 24, XE_U64);
+                    }
                 }
                 e = e + 1;
             }
@@ -1826,6 +1834,7 @@ fn xy_prefix(o: XhOwn, lim: u64) -> u64 {
         }
         k = k + 1;
     }
+    let tw2 = xsh_mtwice();
     let s = 0;
     while s < xy_p && s < XY_PMAX fuel XY_PMAX {
         let sa = xy_arena(s);
@@ -1851,6 +1860,13 @@ fn xy_prefix(o: XhOwn, lim: u64) -> u64 {
                     if xy_add128(cp2 + 16, load64(a + 16), load64(a + 24)) != 0 {
                         store64(cp2 + 16, XE_U64);   // saturated, as phase M (never: it flags an overflow)
                         store64(cp2 + 24, XE_U64);
+                    }
+                    if tw2 == 1 {
+                        tw2 = 0;                     // the credit canary, as phase M
+                        if xy_add128(cp2 + 16, load64(a + 16), load64(a + 24)) != 0 {
+                            store64(cp2 + 16, XE_U64);
+                            store64(cp2 + 24, XE_U64);
+                        }
                     }
                 }
                 e2 = e2 + 1;

@@ -242,8 +242,11 @@ const XSD_ASLB = 134217728;         // XAD_PMAX * XR_SZ: every slot's record
     if tcx_shd() == 1 {
         xsh_k_all = XshDefer.All;               // CANARIES=1 builds: every position deferred (xe_shfb.tl)
     }
-    if tcx_shmerge() == 1 {
-        xsh_k_mdrop = XshMerge.DropLast;             // CANARIES=1 builds: the merge drops the last shard's credits (xe_shfb.tl)
+    let shc = tcx_shcredit();        // CANARIES=1 builds: the credit canaries (xe_shfb.tl)
+    if shc == 1 {
+        xsh_k_mdrop = XshMerge.DropLast;
+    } else if shc == 2 {
+        xsh_k_mdrop = XshMerge.TwiceFirst;
     }
     xy_k_node = XyPlace.Node;
     xy_k_amask = 1 << XM_R_RECS;     // (a pool forked after xm_open: xsd_fork) the workers' page tables over admission's records only

@@ -238,11 +238,14 @@ adv_run() {
       esac
     done
   done
-  # the merge canary (TL_XESH_CANARY=1: the last shard's credits dropped):
-  # on jlti tx_j's credit to s comes from s's other shard
+  # the credit canaries (TL_XESH_CANARY=1: the last shard's credits dropped;
+  # 2: a shard's first credit applied twice): on jlti tx_j's credit to s
+  # comes from s's other shard
   if [ "$ai" = jlti ]; then
-    adv_rc "$ai" sc TL_XE=3 TL_XE_SHARD=2 TL_XESH_CANARY=1
-    if cmp -s "$W/$ai.p" "$W/$ai.sc"; then f "$ai: the merge canary TL_XESH_CANARY=1 did not change the chain"; else echo "xe_x3: $ai: TL_XE_SHARD=2: merge canary TL_XESH_CANARY=1 caught"; fi
+    for cv in 1 2; do
+      adv_rc "$ai" sc$cv TL_XE=3 TL_XE_SHARD=2 TL_XESH_CANARY=$cv
+      if cmp -s "$W/$ai.p" "$W/$ai.sc$cv"; then f "$ai: the credit canary TL_XESH_CANARY=$cv did not change the chain"; else echo "xe_x3: $ai: TL_XE_SHARD=2: credit canary TL_XESH_CANARY=$cv caught"; fi
+    done
   fi
   adv_rc "$ai" q4 TL_XE=4 TL_XE4_TXR=1 TL_XE_SHARD=4
   cmp -s "$W/$ai.p" "$W/$ai.q4" && cmp -s "$W/$ai.p.r" "$W/$ai.q4.r" && echo "xe_x3: $ai: TL_XE=4 TL_XE_SHARD=4: chain and named receipts identical" || f "$ai: TL_XE=4 TL_XE_SHARD=4: the chain or the named receipts differ"
