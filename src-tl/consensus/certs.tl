@@ -97,13 +97,7 @@ fn cct_inc(x: u64) -> u64 {
     cct_ident = ident;
     cct_t = t;
     cct_epoch = epoch;
-    if cct_buf == 0 {
-        cct_buf = mem_alloc8(CT_BUFN);
-        cct_seed = mem_alloc8(CT_SEEDN);
-        cct_out = mem_alloc8(256);
-        cct_sig = mem_alloc8(96);
-        cct_qbuf = mem_alloc8(CT_QBN);
-    }
+    cct_mem();
     let e = 0;
     while e < CT_W fuel CT_W {
         cct_view[e] = 0;
@@ -113,29 +107,42 @@ fn cct_inc(x: u64) -> u64 {
     return 0;
 }
 
-// The mappings cct_init made (their only assignments, together, sizes fixed).
+// The arena buffers, mapped once (their only assignments): each getter
+// calls cct_mem first, so its global is nonzero (once-set globals).
+@once fn cct_mem() -> u64 {
+    if cct_buf == 0 {
+        cct_buf = mem_alloc8(CT_BUFN);
+        cct_seed = mem_alloc8(CT_SEEDN);
+        cct_out = mem_alloc8(256);
+        cct_sig = mem_alloc8(96);
+        cct_qbuf = mem_alloc8(CT_QBN);
+    }
+    return 0;
+}
+
+// The mappings cct_init made (sizes fixed).
 @span(return, 96) fn cct_identp() -> u64 {
     if cct_ident == 0 { rt_fatal(70); return 0; }
     return cct_ident;
 }
 @span(return, CT_BUFN) fn cct_bufp() -> u64 {
-    if cct_buf == 0 { rt_fatal(70); exit(70); }
+    cct_mem();
     return cct_buf;
 }
 @span(return, CT_SEEDN) fn cct_seedp() -> u64 {
-    if cct_seed == 0 { rt_fatal(70); exit(70); }
+    cct_mem();
     return cct_seed;
 }
 @span(return, 256) fn cct_outp() -> u64 {
-    if cct_out == 0 { rt_fatal(70); exit(70); }
+    cct_mem();
     return cct_out;
 }
 @span(return, 96) fn cct_sigp() -> u64 {
-    if cct_sig == 0 { rt_fatal(70); exit(70); }
+    cct_mem();
     return cct_sig;
 }
 @span(return, CT_QBN) fn cct_qbufp() -> u64 {
-    if cct_qbuf == 0 { rt_fatal(70); exit(70); }
+    cct_mem();
     return cct_qbuf;
 }
 

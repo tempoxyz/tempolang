@@ -250,7 +250,7 @@ fn dk_hexval(c: u64) -> u64 {
     return dk_tr;
 }
 @span(return, 32) fn dk_dsum_m() -> u64 {
-    if dk_dsum == 0 { rt_fatal(70); return 0; }
+    dk_dbufs();
     return dk_dsum;
 }
 @span(return, 64) fn dk_tmp_m() -> u64 {
@@ -1174,26 +1174,40 @@ var dk_dmsg: u64;
 var dk_n_dacks: u64;
 var dk_n_dackbad: u64;
 
+// The dealer's buffers, mapped once (their only assignments): each getter
+// calls dk_dbufs first, so its global is nonzero (once-set globals).
+@once fn dk_dbufs() -> u64 {
+    if dk_dpoly == 0 {
+        dk_dpoly = mem_alloc8(DK_32N);
+        dk_dcom = mem_alloc8(DK_PUBCAP);
+        dk_dpriv = mem_alloc8(DK_32N);
+        dk_dack = mem_alloc8(DK_64N);
+        dk_dsum = mem_alloc8(32);
+        dk_dmsg = mem_alloc8(DK_MSGN);
+    }
+    return 0;
+}
+
 // ct-secret: return
 @span(return, DK_32N) fn dk_dpoly_m() -> u64 {
-    if dk_dpoly == 0 { rt_fatal(70); return 0; }
+    dk_dbufs();
     return dk_dpoly;
 }
 @span(return, DK_PUBCAP) fn dk_dcom_m() -> u64 {
-    if dk_dcom == 0 { rt_fatal(70); return 0; }
+    dk_dbufs();
     return dk_dcom;
 }
 // ct-secret: return
 @span(return, DK_32N) fn dk_dpriv_m() -> u64 {
-    if dk_dpriv == 0 { rt_fatal(70); return 0; }
+    dk_dbufs();
     return dk_dpriv;
 }
 @span(return, DK_64N) fn dk_dack_m() -> u64 {
-    if dk_dack == 0 { rt_fatal(70); return 0; }
+    dk_dbufs();
     return dk_dack;
 }
 @span(return, DK_MSGN) fn dk_dmsg_m() -> u64 {
-    if dk_dmsg == 0 { rt_fatal(70); return 0; }
+    dk_dbufs();
     return dk_dmsg;
 }
 
@@ -1273,14 +1287,7 @@ var dk_n_dackbad: u64;
         rt_fatal(70);
         return 0;
     }
-    if dk_dpoly == 0 {
-        dk_dpoly = mem_alloc8(DK_32N);
-        dk_dcom = mem_alloc8(DK_PUBCAP);
-        dk_dpriv = mem_alloc8(DK_32N);
-        dk_dack = mem_alloc8(DK_64N);
-        dk_dsum = mem_alloc8(32);
-        dk_dmsg = mem_alloc8(DK_MSGN);
-    }
+    dk_dbufs();
     let i = 0;
     while i < q fuel DK_MAXD {
         if i == 0 && dk_full == 0 {

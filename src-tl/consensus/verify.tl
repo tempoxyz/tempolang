@@ -237,7 +237,7 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
         cwx_curve_init();
         cwx_pairing_init();
         cwx_h2c_init();
-        cwv_ns = mem_alloc8(256);
+        cwv_ns_alloc();
         cwv_ready = 1;
     }
     // the cached hashes are under the namespaces being replaced
@@ -249,12 +249,18 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
     return 0;
 }
 
+// The namespaces' 256 bytes, mapped once (its only assignment): cwv_nsp
+// calls cwv_ns_alloc first, so cwv_ns is nonzero (once-set globals).
+@once fn cwv_ns_alloc() -> u64 {
+    if cwv_ns == 0 {
+        cwv_ns = mem_alloc8(256);
+    }
+    return 0;
+}
+
 // The four 64-byte namespaces (ns || suffix k at 64 k).
 @span(return, 256) fn cwv_nsp() -> u64 {
-    if cwv_ns == 0 {
-        rt_fatal(70);
-        return 0;
-    }
+    cwv_ns_alloc();
     return cwv_ns;
 }
 
