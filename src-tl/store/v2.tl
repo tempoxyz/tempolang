@@ -4145,6 +4145,15 @@ fn v2_patch_checks(on: u64) -> u64 {
     return 0;
 }
 
+// The packed whole-run owner (TL_V2_NRUN, the nonce run lane): 1 when haddr
+// (32 bytes) is the run owner its merge rewrites from a resident buffer.
+// A stub returning 0 until that lane lands its definition under this name;
+// the batched reads leave that owner out of their sequence (its reads, if
+// any, fall back to v2_pget as misses).
+@total @span(haddr, 32) fn v2_nrun_owner(haddr: u64) -> u64 {
+    return 0;
+}
+
 // TL_V2_MRB: the pages v2_rewrite(x, owner, wiped, i, j) will read, in its
 // order, appended to the sequence: its routing without the reads.
 @span(owner, 32) fn v2_mrb_seq_owner(x: V2Idx, owner: u64, wiped: u64, i: u64, j: u64) -> u64 {
@@ -4197,7 +4206,7 @@ fn v2_mrb_seq_fs() -> u64 {
         if (pf_r64(sa, V2_SAE, 64) & V2_OP_WIPE) != 0 {
             wiped = 1;
         }
-        if j > i || wiped == 1 {
+        if (j > i || wiped == 1) && v2_nrun_owner(hk) == 0 {
             v2_mrb_seq_owner(V2Idx.Fs, hk, wiped, i, j);
         }
         i = j;
