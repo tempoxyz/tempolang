@@ -125,6 +125,9 @@ field XY_H_NDEF: Len;
 const XY_H_FEE = 1088;            // + 16 t: fees charged in token t (u128)
 const XY_H_FJ = 1152;             // + 8 t: first j + 1 paying in token t
 const XY_H_RC = 1216;             // + 8 r: flags for reason r
+const XY_H_FAR = 1344;            // the first phase A flag's reason
+const XY_H_FMR = 1352;            // the first merge flag's reason
+const XY_H_NSK = 1360;            // positions phase A skipped: a stopped sender's later ones
 
 // flag reasons
 const XY_F_STATIC = 1;            // the kernel would not run it here (XeStat.Slow's cases)
@@ -231,6 +234,11 @@ var xy_wh: [u64; 128];            //   first chunk + 1
 var xy_nj: u64;                   // this shard's positions in the round (xy_ph_a, for xy_prefix)
 @range(12582912) var xy_wso: u64;
 var xy_fa: u64;                   // first phase A flag (j + 1)
+var xy_far: u64;                  // its reason (XY_F_*)
+var xy_fmr: u64;                  // the first merge flag's reason
+var xy_nsk: u64;                  // positions skipped for a stopped sender this round
+var xy_lfr: u64;                  // L: the round's first flag's reason (xy_lead_decide), 0 none
+var xy_lsk: u64;                  // L: the round's skipped positions over every shard
 var xy_nstop: u64;                // 1 once a sender of this shard stopped
 var xy_novf: u64;                 // 1 once a credit sum overflowed
 var xy_rc: [u64; 16];             // flags by reason
@@ -672,6 +680,7 @@ var xy_applied: u64;              // L: positions the last xy_par applied (n, th
 @total fn xy_flag_a(j: u64, why: u64) -> u64 {
     if j < XY_NMAX && (xy_fa == 0 || j + 1 < xy_fa) {
         xy_fa = j + 1;
+        xy_far = why;
     }
     if why < XY_NF {
         xy_rc[why] = wadd(xy_rc[why], 1);
@@ -685,11 +694,28 @@ var xy_applied: u64;              // L: positions the last xy_par applied (n, th
     }
     if xy_fm == 0 || j + 1 < xy_fm {
         xy_fm = j + 1;
+        xy_fmr = why;
     }
     if why < XY_NF {
         xy_rc[why] = wadd(xy_rc[why], 1);
     }
     return why;
+}
+
+// The last flagged round's first flag by class: 0 shape (XY_F_STATIC,
+// XY_F_INV), 1 balance (FEE, AMT), 2 zero balance (ZSND, ZRCV), 3 hash or
+// ring (REPLAY, RING, DUP, EVINS), 4 the rest (OVF, FEEOVF, the hook).
+var xy_fcls: [u8; 24] = "4001123324334444";     // by reason XY_F_*: its class, a digit
+fn xy_fclass() -> u64 {
+    let w = xy_lfr;
+    if w >= 16 {
+        return 4;
+    }
+    let c = xy_fcls[w];
+    if c < '0' {
+        return 4;
+    }
+    return c - '0';
 }
 
 // ---- phase A: one transaction ----
@@ -1077,6 +1103,9 @@ fn xy_begin(o: XhOwn) -> u64 {
     xy_pnok = 0;
     xy_fa = 0;
     xy_fm = 0;
+    xy_far = 0;
+    xy_fmr = 0;
+    xy_nsk = 0;
     xy_wso = 0;
     return 0;
 }
@@ -1176,6 +1205,8 @@ fn xy_ph_a(o: XhOwn) -> u64 {
             } else if xy_pfx == 1 {
                 store64(pv + XY_PV_JL + 8 * q, j | XY_JPASS);    // passed (xy_prefix)
             }
+        } else {
+            xy_nsk = wadd(xy_nsk, 1);    // a stopped sender's later position
         }
         q = q + 1;
     }
@@ -1184,6 +1215,8 @@ fn xy_ph_a(o: XhOwn) -> u64 {
     xy_pub(ar, XY_K_INS);
     xy_pub(ar, XY_K_EVI);
     store64(ar + XY_H_FA, xy_fa);
+    store64(ar + XY_H_FAR, xy_far);
+    store64(ar + XY_H_NSK, xy_nsk);
     store64(ar + XY_H_GAS, xy_pgas);
     store64(ar + XY_H_DG, xy_pdg);
     store64(ar + XY_H_NOK, xy_pnok);
@@ -1372,6 +1405,7 @@ fn xy_ph_m(o: XhOwn) -> u64 {
         se = se + 1;
     }
     store64(ar + XY_H_FM, xy_fm);
+    store64(ar + XY_H_FMR, xy_fmr);
     let r = 0;
     while r < XY_NF fuel XY_NF {
         store64(ar + XY_H_RC + 8 * r, xy_rc[r]);
@@ -2058,18 +2092,25 @@ fn xy_close() -> u64 {
 // the fee totals' overflow; 0 or j + 1.
 @span(m, XE_BYTES) fn xy_lead_decide(m: u64) -> u64 {
     let f = 0;
+    let fr = 0;
+    let sk = 0;
     let s = 0;
     while s < xy_p && s < XY_PMAX fuel XY_PMAX {
         let a = xy_hrd(s, XY_H_FA);
         if a != 0 && (f == 0 || a < f) {
             f = a;
+            fr = xy_hrd(s, XY_H_FAR);
         }
         let fmj = xy_hrd(s, XY_H_FM);
         if fmj != 0 && (f == 0 || fmj < f) {
             f = fmj;
+            fr = xy_hrd(s, XY_H_FMR);
         }
+        sk = wadd(sk, xy_hrd(s, XY_H_NSK));
         s = s + 1;
     }
+    xy_lfr = fr;
+    xy_lsk = sk;
     let fm = load64(m + XE_MISC + XM_FM);
     let t = 0;
     while t < XE_NTOK fuel XE_NTOK {
@@ -2099,6 +2140,7 @@ fn xy_close() -> u64 {
             ovf = ovf | carry();
             if ovf != 0 && fj != 0 && (f == 0 || fj < f) {
                 f = fj;
+                xy_lfr = XY_F_FEEOVF;
             }
         }
         t = t + 1;

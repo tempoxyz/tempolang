@@ -435,14 +435,19 @@ for inp in ${X3_ONLY:-jgti jlti txg mix memo decoy empty empmix cut t15 t15mix c
     TL_XE=3 TL_XE_SHARD=$P "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" > "$W/$inp.s4" 2> /dev/null || f "$inp: TL_XE_SHARD=$P chain run failed"
     grep '^[ASBR] ' "$W/$inp.s4" > "$W/$inp.s" || :
     sr=$(grep '^RESULT blocks=' "$W/$inp.s4" | head -1)
-    shk="xsh_p=$(kv xsh_p "$sr") xsh_tx=$(kv xsh_tx "$sr") xsh_def=$(kv xsh_def "$sr") xsh_def_ok=$(kv xsh_def_ok "$sr") xsh_rnd=$(kv xsh_rnd "$sr") xsh_bar_us=$(kv xsh_bar_us "$sr") xsh_a_us=$(kv xsh_a_us "$sr") xsh_merge_us=$(kv xsh_merge_us "$sr") xsh_fb_us=$(kv xsh_fb_us "$sr") xsh_ns_tx=$(kv xsh_ns_tx "$sr") xsh_why=$(kv xsh_why "$sr")"
+    shk="xsh_p=$(kv xsh_p "$sr") xsh_tx=$(kv xsh_tx "$sr") xsh_def=$(kv xsh_def "$sr") xsh_def_ok=$(kv xsh_def_ok "$sr") xsh_rnd=$(kv xsh_rnd "$sr") xsh_pfx=$(kv xsh_pfx "$sr") xsh_pre=$(kv xsh_pre "$sr") xsh_bar_us=$(kv xsh_bar_us "$sr") xsh_a_us=$(kv xsh_a_us "$sr") xsh_merge_us=$(kv xsh_merge_us "$sr") xsh_fb_us=$(kv xsh_fb_us "$sr") xsh_ns_tx=$(kv xsh_ns_tx "$sr") xsh_skip=$(kv xsh_skip "$sr") defers shape/bal/zero/hash/other=$(kv xsh_d_shape "$sr")/$(kv xsh_d_bal "$sr")/$(kv xsh_d_zero "$sr")/$(kv xsh_d_hash "$sr")/$(kv xsh_d_other "$sr") xsh_sticky=$(kv xsh_sticky "$sr") xsh_cap=$(kv xsh_cap "$sr") xsh_why=$(kv xsh_why "$sr")"
     if cmp -s "$W/$inp.p" "$W/$inp.s"; then echo "xe_x3: $inp: TL_XE_SHARD=$P: chain identical to TL_XE=3's ($shk)"; else f "$inp: TL_XE_SHARD=$P: the chain differs from TL_XE=3's: $(cmp "$W/$inp.p" "$W/$inp.s" 2>&1 | head -1) ($shk)"; fi
     [ "$(kv xsh_p "$sr")" = "$P" ] || f "$inp: TL_XE_SHARD=$P: the shards did not run (xsh_p=$(kv xsh_p "$sr"))"
     v=$(kv xsh_tx "$sr"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: TL_XE_SHARD=$P: the shards ran no transaction (xsh_tx=$v)"
     case $inp in
       txg) [ "$(kv xsh_def "$sr")" = 0 ] || f "$inp: TL_XE_SHARD=$P: a conflict-free input deferred $(kv xsh_def "$sr") positions" ;;
       low) d=$(kv xsh_def "$sr"); dk=$(kv xsh_def_ok "$sr")
-           [ -n "$d" ] && [ -n "$dk" ] && [ "$dk" -gt 0 ] && [ "$d" -gt "$dk" ] || f "$inp: TL_XE_SHARD=$P: want deferred positions that succeed and that fail on the serial kernel (xsh_def=$d xsh_def_ok=$dk)" ;;
+           [ -n "$d" ] && [ -n "$dk" ] && [ "$dk" -gt 0 ] && [ "$d" -gt "$dk" ] || f "$inp: TL_XE_SHARD=$P: want deferred positions that succeed and that fail on the serial kernel (xsh_def=$d xsh_def_ok=$dk)"
+           # a block flagging every few positions reaches the flag cap
+           # (xe_shard.tl xsd_cap, 8 a block): its rest on the serial kernel,
+           # the chain still TL_XE=3's (above)
+           v=$(kv xsh_cap "$sr"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: TL_XE_SHARD=$P: no block reached the flag cap (xsh_cap=$v)"
+           v=$(kv xsh_d_bal "$sr"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: TL_XE_SHARD=$P: no deferral counted for the balance (xsh_d_bal=$v)" ;;
     esac
   done
   TL_XE=4 TL_XE4_TXR=1 TL_XE_SHARD=4 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.s" || f "$inp: TL_XE=4 TL_XE_SHARD=4 chain run failed"
