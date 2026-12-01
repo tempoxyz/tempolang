@@ -1,0 +1,12 @@
+# The verify path keeping xe's cache without the check that it was not
+# kept already: x3v_hot's guard on x3_live dropped, so a second keep
+# (Live -> Live, a proposal's cache between its x3_hot and x3_sealed) is
+# accepted. x3_live is a machine (X3Live: Off -> Live, any -> Off), so the
+# keep is 262 (docs/STATE_MACHINES_PIPELINE.md, 3).
+class=out-of-order-state
+fix="machine X3Live, 2026-12-01"
+file=xe/xe_x3v.tl
+edit='s/if ok == 0 \|\| x3_live == X3Live\.Live \{/if ok == 0 {/'
+build=validator_xe
+expect=262
+at='x3_live = X3Live\.Live;'

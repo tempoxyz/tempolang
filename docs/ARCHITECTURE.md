@@ -1782,7 +1782,7 @@ each `parks T;` line inside a `session NAME { ... }` item, and state.sh
 leaves out every T those rows name. tests/units/meter_state.tl pins
 meter0's rows.
 
-State ratchet: implicit_state <= 716 places (scripts/meter.d/state.sh; 728 at the first count, 676 of them two-valued flags; it only goes down as places become machines).
+State ratchet: implicit_state <= 708 places (scripts/meter.d/state.sh; 728 at the first count, 676 of them two-valued flags; it only goes down as places become machines). Lowered from 716 (713 counted) when np_hst, rv_bf_st, vt_ds, x3_live and x3_jset became machines (NpHs, RvBf, VtDs, X3Live, X3Jset; docs/STATE_MACHINES_PIPELINE.md, "Machines landed").
 
 #### Memory bounds
 

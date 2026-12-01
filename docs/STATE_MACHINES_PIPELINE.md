@@ -28,28 +28,27 @@ place typed by a machine holds only its variants (261), is moved only along a
 declared edge (262, flow-sensitive), is read only by `==`, `!=` or `match`
 (263), and a function can require a state at its call (`@state(place, M.A)`,
 264). Checks are erased, so a conversion is byte-identical. Each machine below
-is written in that syntax so it can be dropped in once machine.tl is on main.
-Until then the conversions use what exists (sealed verdicts, ghost
-parameters, `@after`), and the rest stays guarded by the DST and run-time
-checks this document names.
+is written in that syntax. machine.tl is on main: the conversions landed so
+far are listed under "Machines landed", and the rest stays guarded by the
+DST and run-time checks this document names.
 
 ## Summary
 
 | # | machine | where | owner | status |
 |---|---|---|---|---|
-| 1 | follower block import | drivers/node_follow.tl do_block, node/import.tl | fol | implicit: `imp_exec_reached` cursor, verdict triples, the commit/abort range rule |
+| 1 | follower block import | drivers/node_follow.tl do_block, node/import.tl | fol | **cursor `machine ImpReach`** (imp_exec_reached); verdict triples and the commit/abort range rule implicit |
 | 2 | sender hints and facts | node/import.tl imp_hint*, node/handler.tl hd_hx_fill | fol, voter, worker | **`@after(recover_sender)` on hd_hx_fill**; the hint hand-off implicit |
-| 3 | xe verify cache | xe/xe_x3.tl, xe/xe_x3v.tl | L, voter | **order explicit (`@after`: x3_arm_on, x3_sealed, xe_vfy_end)**; x3_live/x3_arm/x3_jset/x3_valid still flags |
+| 3 | xe verify cache | xe/xe_x3.tl, xe/xe_x3v.tl | L, voter | **order explicit (`@after`: x3_arm_on, x3_sealed, xe_vfy_end); `machine X3Live`, `X3Arm`, `X3Jset`**; x3_valid still a flag |
 | 4 | consensus certification | consensus/simplex.tl sv_certify | cons | implicit (0/1/2/3 table) |
 | 5 | proposal verification | consensus/simplex.tl sp_ver | cons | implicit (0/1/2/3 table) |
 | 6 | finalization report | consensus/simplex.tl sv_rep, sx_reported | cons | implicit (order by convention) |
 | 7 | view certificates | consensus/simplex.tl sv_cnotar, sv_cnull, sv_cfin | cons | implicit (write-once by guard) |
-| 8 | voter deferred seal | node/voter.tl vt_ds | voter | implicit |
+| 8 | voter deferred seal | node/voter.tl vt_ds | voter | **`machine VtDs`** |
 | 9 | verify context check | node/voter.tl vt_ctx_on | voter | implicit (set/clear pair) |
 | 10 | speculative build | node/val_glue.tl vg_spec, vg_sp_pend | voter, build | implicit |
 | 11 | pending finalization | node/val_glue.tl vg_pfin_on, vg_sy_later | voter | implicit |
 | 12 | validator run phase | val_glue.tl vg_anchored, vg_inrun; sx_validator.tl vd_was_player, vd_gone | voter, cons | implicit (monotone flags) |
-| 13 | backfill request | net/resolver.tl rv_bf_st | net | implicit (0..3) |
+| 13 | backfill request | net/resolver.tl rv_bf_st | net | **`machine RvBf`** |
 | 14 | mempool entry | node/mempool.tl mp_st (enum MpState) and side arrays | voter, build, worker | enum values only; transitions unchecked |
 | 15 | deferred state root | node/import.tl imp_root_deferred, imp_root_every | fol, worker | DefRoot covers the bad path only |
 | 16 | pipelined root (TL_PIPE) | node/state_disk3_pipe.tl d3p_*, node/pipe_st_full.tl ppf_num | voter, build | implicit (blk, have, stale) |
@@ -317,26 +316,54 @@ Per transaction, PX_HDR (0 pending, 1 record, 2 run here, 3 sender failed) is
 published through shared memory: machine.tl v1 has no shared mapping words,
 so it stays a DST and run-time property.
 
+## Machines landed
+
+Each conversion keeps the place a u64 and its states the old numbers.
+Where tl0c could not follow the code as it was, a guard was added (the
+code column), so the ELFs changed and the change was measured with an A/B.
+
+| machine | place | edges as declared | code | bugrev |
+|---|---|---|---|---|
+| ImpReach | node/import.tl imp_exec_reached | None -> Senders -> Executed -> Rooted, * -> None | the Executed and Rooted steps are guarded (state_begin_block's and the execution's calls may store it as far as tl0c sees); copies go through imp_reach_word, restores through imp_reach_set (val_rpc.tl's shared copy, voter.tl's receipts ring and re-execution) | machine_imp_reach_skip |
+| NpHs | net/peers.tl np_hst (a pending peer slot's handshake stage) | Key -> Syn -> Ack, * -> Key | np_hwant inlined (it took the stage as a copy: 263) | machine_np_hs_skip_syn |
+| RvBf | net/resolver.tl rv_bf_st | as section 13, plus Want -> Want (the scan's loop) | Sent only from Want (rv_send's calls may store it); `@state(rv_bf_st, RvBf.Sent \| RvBf.Checked)` on rv_bf_fail | machine_rv_bf_store_sent |
+| VtDs | node/voter.tl vt_ds | None -> Open -> None | vt_at opens a block only with none open | machine_vt_ds_reopen |
+| X3Live | xe/xe_x3.tl x3_live | Off -> Live, * -> Off | x3v_hot keeps only an unkept cache; `@state(x3_live, X3Live.Off)` on x3_keep0 and x3v_begin | machine_x3_live_rekeep |
+| X3Arm | xe/xe_x3.tl x3_arm | Off -> Armed, Armed -> Armed (a retried execution), * -> Off | x3_arm_on branches on x3_live (it was a copy: 263) | machine_x3_arm_copy (261: every edge is legal) |
+| X3Jset | xe/xe_x3.tl x3_jset | Off -> Set, * -> Off | xe_hot_put marks once | machine_x3_jset_twice |
+
+Not converted: the verdict words (hdr_v .. state_v in do_block) are values,
+computed with arithmetic and passed to verdict(), not a place's state.
+SxCert (sv_certify) and SxVer (sp_ver): the node hooks (sx_node_certify,
+sx_node_verify) reach simplex's slot stores in tl0c's call graph, so the
+verdict stored after a hook may follow any state, which is 262 for every
+edge the tables above leave out. The fix is a guard after the hook, a
+behaviour choice for consensus that is left to its owner.
+
 ## Fusion candidates
 
 Where adjacent transitions touch the same record separately (each walk is a
 candidate to fuse once its machine is explicit):
 
-1. **Decode and sender lookup.** imp_body's imp_list_root re-encodes every
-   transaction for the tx root, then imp_execute1's sender loop decodes the
-   same records again (dec_txl_leg for imp_is_system) and recover_sender
-   re-encodes the signing payload; hd_hx_fill parses the signature again. One
-   walk can serve the root and the senders. On the validator, the mempool
-   already holds the hash (mp_hh_pre) and, for classified entries, the sender
-   (vt_mempool_hints), but the walks over the tx list (vt_rw_early,
-   vt_mempool_hints) are two.
-2. **Verify execution and root.** The root compare sits in imp_execute1's tail
-   after the execution, and the voter's deferred seal (8) runs it again at the
-   next hook; the TL_PIPE store's settle (16) collects it separately.
-3. **Seal and vote.** pp_propose's provisional seal, pp_st_attach, the real
-   seal, the digest rename and the candidate append (pipe_cand.tl) each copy
-   the header and digest; sx_try_notarize verifies and votes, then the round
-   asks certify for the same digest, a second vt_find.
+1. **Decode and sender lookup: mostly done.** imp_body's imp_list_root
+   still re-encodes every transaction for the tx root, but the sender loop
+   no longer decodes the records again: a block's transactions stay their
+   bytes (FieldKind.TxL, node/codec.tl dec_lazy) until dec_txl reads one,
+   and the senders come recovered from the Y sender workers (ys_take) or
+   the voter's mempool hints, so imp_execute1 recovers only those missing.
+   What is left is the tx root's walk and hd_hx_fill's second parse of a
+   signature recover_sender read.
+2. **Verify execution and root: not on the default path.** The default
+   validator compares the state root once, in imp_execute1's tail; the
+   deferred seal (8) saves the receipts and seals the overlay at the next
+   hook without computing a root again. The second collection is the
+   TL_PIPE store's settle (16), only in PIPE_PROPOSE=1 builds run with
+   TL_PIPE=1.
+3. **Seal and vote: under 1 us a block.** pp_propose's provisional seal,
+   pp_st_attach, the real seal, the digest rename and the candidate append
+   each copy the header and digest, and the round's certify does a second
+   vt_find for the digest sx_try_notarize verified: per-block copies and
+   one lookup, under 1 us together, so fusing them buys nothing measurable.
 
 ## Compiler gaps
 

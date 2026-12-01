@@ -1,0 +1,12 @@
+# x3_arm_on arming from a copy of x3_live (x3_arm = x3_live, the old
+# flag form): the arm follows whatever number the cache's flag holds, with
+# no check that it is one of X3Arm's states. Every edge of X3Arm is legal
+# as tl0c sees the code (a retried execution arms again), so its rule is
+# 261 (a store of another place's state) rather than 262.
+class=out-of-order-state
+fix="machine X3Arm, 2026-12-01"
+file=xe/xe_x3.tl
+edit='s/    if x3_live == X3Live\.Live \{\n        x3_arm = X3Arm\.Armed;\n    \} else \{\n        x3_arm = X3Arm\.Off;\n    \}\n/    x3_arm = x3_live;\n/'
+build=validator_xe
+expect=261
+at='x3_arm = x3_live;'

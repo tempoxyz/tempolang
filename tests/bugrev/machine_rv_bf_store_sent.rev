@@ -1,0 +1,12 @@
+# The resolver's backfill marked Sent after storing a response (Checked)
+# instead of going back to Idle: rv_bf_tick would then wait out a request
+# that was never sent. rv_bf_st is a machine (RvBf: Idle -> Want, Want ->
+# Sent | Idle, Sent -> Want | Checked, Checked -> Idle | Want), so
+# Checked -> Sent is 262 (docs/STATE_MACHINES_PIPELINE.md, 13).
+class=out-of-order-state
+fix="machine RvBf, 2026-12-01"
+file=net/resolver.tl
+edit='s/(    rv_bf_st = RvBf\.)Idle;(\n    rv_bf_cur = mem_sub\(rv_bf_h, 1\);\n    if ok == 1)/$1Sent;$2/'
+build=validator
+expect=262
+at='rv_bf_st = RvBf\.Sent;'

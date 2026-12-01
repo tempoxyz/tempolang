@@ -832,4 +832,19 @@ bugrev/cbt_keccak_before_charge (KECCAK256 hashes before its charge: 218)
 and bugrev/cbt_sha256_before_charge (the sha256 precompile hashes before
 pc_pay: 218).
 
+## Planted illegal transitions in the pipeline's machines (no past bug)
+
+The validator pipeline's places typed by tl0c machines
+(docs/STATE_MACHINES_PIPELINE.md, "Machines landed") have no fixed bug of
+their own; these cases put an illegal step into the real files:
+bugrev/machine_imp_reach_skip (imp_execute1's sender mark stored as
+Executed from None: 262), bugrev/machine_np_hs_skip_syn (a pending peer
+slot from Key straight to Ack: 262), bugrev/machine_rv_bf_store_sent (the
+backfill marked Sent after storing a response: 262),
+bugrev/machine_vt_ds_reopen (vt_settle leaving the deferred block Open:
+262), bugrev/machine_x3_live_rekeep (x3v_hot keeping a cache already
+kept: 262), bugrev/machine_x3_jset_twice (xe_hot_put marking the journal
+twice: 262) and bugrev/machine_x3_arm_copy (x3_arm_on arming from a copy of
+x3_live: 261, since every X3Arm edge is legal as tl0c sees the code).
+
 <!-- end: docs/BUGS.md; add new rows and sections above this line -->
