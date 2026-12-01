@@ -1,0 +1,15 @@
+# Planted (no past bug; a test gap found in review): store/v2.tl v2_encode
+# cuts a full page at its last strict fence, never between two keys that
+# share their first 8 bytes (the FS index finds a slot's page by the first
+# key's k8, v2x_find), and nothing reached the cut while every slot hash in
+# the DST was a real keccak (no two share 8 bytes). With the fence ignored
+# the page is cut where it fills, a k8 group spans two pages, and a later
+# read of a key of the group on the first page goes to the second and
+# misses. tests/store/v2_dst.sh's TL_V2_DST_K8 runs (groups of slot hashes
+# with a shared 8-byte prefix) catch it: the read check (18).
+class=wrong-state-write
+fix="test(store): slot hashes with a shared k8 in the v2 DST (TL_V2_DST_K8)"
+file=store/v2.tl
+edit='s/while cut > start && v2_samek8\(x, cut - 1, cut\) == 1 &&/while cut > start && 0 == 1 &&/'
+test='TL_V2_DST_K8=8 TL_V2_NRUN=0 ONE="d 1 60 2 1" sh tests/store/v2_dst.sh'
+want='v2_dst d 1 60 2 1: FAIL 18'

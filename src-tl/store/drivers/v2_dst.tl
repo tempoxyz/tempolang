@@ -118,6 +118,8 @@
 //     v2f_canary 1: records count before their block is final and past
 //     the merge's newest block, exit 116) and 51 (v2f_canary 2: a record
 //     of another depth kept, exit 116).
+// TL_V2_DST_K8=G (2 to 64; not with root-ahead): slot hashes in groups of
+// G that share their first 8 bytes (vd_hkeys), every mode.
 // The last line: "v2_dst mode=M seed= blocks= roots= reads= crashes=
 // detected= fail=", exit status 0 when fail=0.
 
@@ -443,7 +445,7 @@ fn vd_ok(c: u64, tag: u64) -> u64 {
             store8(v + 31, 1);
         }
     }
-    vd_ok(v2_put_slot(vd_ad(a), vd_rw(s), v) == 0, 2);
+    vd_ok(v2_put_slot_hh(vd_ad(a), vd_ha(a), vd_rw(s), vd_hr(s), v) == 0, 2);
     if vd_ahead == 1 {
         // root-ahead (store/v2_root.tl): noted at once, planned every 8
         v2r_ah_note(1 + a * VD_NS + s, vd_ad(a), vd_rw(s), v);
@@ -795,7 +797,7 @@ fn vd_check_reads() -> u64 {
         let live = 0;
         while s < VD_NS fuel VD_NS {
             let v = bufaddr(vd_tmp) + 2400;
-            let g = v2_slot(vd_ad(a), vd_rw(s), v);
+            let g = v2_slot_hh(vd_ha(a), vd_hr(s), v);
             vd_reads = wadd(vd_reads, 1);
             let mv = vd_slot(a, s);
             if load64(m) == 0 {
@@ -1429,7 +1431,7 @@ fn vd_digest_store() -> u64 {
             h = vd_mix32(h, dst + 104);
             let s = 0;
             while s < VD_NS fuel VD_NS {
-                v2_slot(vd_ad(a), vd_rw(s), v);
+                v2_slot_hh(vd_ha(a), vd_hr(s), v);
                 h = vd_mix32(h, v);
                 vd_reads = wadd(vd_reads, 1);
                 s = s + 1;
@@ -1813,7 +1815,7 @@ fn vd_kstage_all() -> u64 {
             while s < VD_NS fuel VD_NS {
                 let v = vd_slot(a, s);
                 if vd_z(v, 32) == 0 {
-                    vd_ok(v2_put_slot(addr, vd_rw(s), v) == 0, 62);
+                    vd_ok(v2_put_slot_hh(addr, vd_ha(a), vd_rw(s), vd_hr(s), v) == 0, 62);
                 }
                 s = s + 1;
             }
@@ -2324,7 +2326,7 @@ fn vd_check_reads_top() -> u64 {
         let s = 0;
         while s < VD_NS fuel VD_NS {
             let v = bufaddr(vd_tmp) + 2400;
-            v2_slot(vd_ad(a), vd_rw(s), v);
+            v2_slot_hh(vd_ha(a), vd_hr(s), v);
             vd_reads = wadd(vd_reads, 1);
             if load64(m) == 1 {
                 vd_ok(vd_eq(v, vd_slot(a, s), 32), 79);
@@ -2749,7 +2751,7 @@ fn vd_cm_probe(store: u64) -> u64 {
             store8(v + 30, 90);
             store8(v + 31, s);
             if store == 1 {
-                vd_ok(v2_put_slot(vd_ad(own), vd_rw(s), v) == 0, 200);
+                vd_ok(v2_put_slot_hh(vd_ad(own), vd_ha(own), vd_rw(s), vd_hr(s), v) == 0, 200);
             } else {
                 vd_cp(vd_slot(own, s), v, 32);
             }
@@ -2853,7 +2855,7 @@ fn vd_cm_reads() -> u64 {
         let live = 0;
         while s < vd_cm_ns && s < VD_NS fuel VD_NS {
             let v = bufaddr(vd_tmp) + 2400;
-            let g = v2_slot(vd_ad(a), vd_rw(s), v);
+            let g = v2_slot_hh(vd_ha(a), vd_hr(s), v);
             vd_reads = wadd(vd_reads, 1);
             let mv = vd_slot(a, s);
             if load64(m) == 0 {
@@ -3947,13 +3949,7 @@ fn vd_cm_main(seed: u64, blocks: u64, bucket: u64, pre: u64) -> u64 {
         st_keccak256(vd_ad(i), 20, vd_ha(i));
         i = i + 1;
     }
-    i = 0;
-    while i < VD_NS fuel VD_NS {
-        store8(vd_rw(i) + 30, i >> 8);
-        store8(vd_rw(i) + 31, i & 255);
-        st_keccak256(vd_rw(i), 32, vd_hr(i));
-        i = i + 1;
-    }
+    vd_hkeys(1);
     sd_init(VD_CMDEV, seed);
     sd_faults = 1;
     let K = 0;
@@ -4152,6 +4148,39 @@ fn vd_cm_main(seed: u64, blocks: u64, bucket: u64, pre: u64) -> u64 {
     return 0;
 }
 
+// The raw slot keys (slot s: s big-endian) and their hashes. With
+// TL_V2_DST_K8=G (2 to 64) every G consecutive slots' hashes share the
+// first 8 bytes of the group's first one (the rest each its own keccak),
+// so a page boundary can fall inside a k8 group and only the encoders'
+// strict fences (store/v2.tl v2_encode, v2nr_put) keep a group on one
+// page; real keccaks never share 8 bytes. The driver stages and reads
+// slots by these hashes (v2_put_slot_hh, v2_slot_hh). k 0: plain keccaks.
+var vd_k8key: [u8; 16] = "TL_V2_DST_K8=";
+var vd_k8g: u64;
+fn vd_hkeys(k: u64) -> u64 {
+    vd_k8g = 0;
+    if k != 0 {
+        vd_k8g = v2nr_envk(bufaddr(vd_k8key), 13, 0, 0, 64);
+    }
+    let g = vd_k8g;
+    let first = 0;
+    let i = 0;
+    while i < VD_NS fuel VD_NS {
+        store8(vd_rw(i) + 30, i >> 8);
+        store8(vd_rw(i) + 31, i & 255);
+        st_keccak256(vd_rw(i), 32, vd_hr(i));
+        if g >= 2 {
+            if i % g == 0 {
+                first = i;
+            } else if first < VD_NS {
+                store64(vd_hr(i), load64(vd_hr(first)));
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // The argv intrinsic into vd_path: at most max bytes of argument i.
 @trusted("the argv intrinsic: at most max bytes of argument i into the 4096-byte vd_path (every caller passes max <= 4000); its length") fn vd_argv(i: u64, max: u64) -> u64 {
     return argv(i, vd_path, 0, max);
@@ -4290,13 +4319,7 @@ fn main() -> u64 {
             st_keccak256(vd_ad(i0), 20, vd_ha(i0));
             i0 = i0 + 1;
         }
-        i0 = 0;
-        while i0 < VD_NS fuel VD_NS {
-            store8(vd_rw(i0) + 30, i0 >> 8);
-            store8(vd_rw(i0) + 31, i0 & 255);
-            st_keccak256(vd_rw(i0), 32, vd_hr(i0));
-            i0 = i0 + 1;
-        }
+        vd_hkeys(1);
         v2r_config(1, 0);
         return vd_kill(seed, blocks, pre);
     }
@@ -4393,13 +4416,12 @@ fn main() -> u64 {
         st_keccak256(vd_ad(i), 20, vd_ha(i));
         i = i + 1;
     }
-    i = 0;
-    while i < VD_NS fuel VD_NS {
-        store8(vd_rw(i) + 30, i >> 8);
-        store8(vd_rw(i) + 31, i & 255);
-        st_keccak256(vd_rw(i), 32, vd_hr(i));
-        i = i + 1;
+    // (root-ahead's notes hash the raw keys themselves: no shared k8)
+    let k8 = 1;
+    if vd_ahead == 1 || mode == 'A' || mode == 'Y' {
+        k8 = 0;
     }
+    vd_hkeys(k8);
     vd_save();
     if kmode != 0 && pmode == 1 {
         vd_pipe_run(seed, blocks, kmode - 1);

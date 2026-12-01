@@ -2048,13 +2048,26 @@ var v2q_xmax: u64;
 }
 
 @span(addr, 20, slot, 32, out, 32) fn v2_slot(addr: u64, slot: u64, out: u64) -> u64 {
+    st_keccak256(addr, 20, bufaddr(v2_hk));
+    st_keccak256(slot, 32, bufaddr(v2_key));
+    return v2_slot_k(out);
+}
+
+// v2_slot with hk = keccak(addr) and hs = keccak(slot) given (as
+// v2_put_slot_hh takes them).
+@span(hk, 32, hs, 32, out, 32) fn v2_slot_hh(hk: u64, hs: u64, out: u64) -> u64 {
+    v2_cp32(bufaddr(v2_hk), hk);
+    v2_cp32(bufaddr(v2_key), hs);
+    return v2_slot_k(out);
+}
+
+// v2_slot's read of owner v2_hk's slot v2_key (both hashed).
+@span(out, 32) fn v2_slot_k(out: u64) -> u64 {
     v2_zero32(out);
     if v2_isopen == 0 {
         return 0;
     }
     let hk = bufaddr(v2_hk);
-    st_keccak256(addr, 20, hk);
-    st_keccak256(slot, 32, bufaddr(v2_key));
     if v2l_on() == 1 && v2l_slot(hk, bufaddr(v2_key), out) == 1 {
         return 1 - v2_z32(out);
     }

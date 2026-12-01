@@ -273,6 +273,36 @@ while [ $o -le 64 ]; do
     o=$((o + 1))
 done
 echo "v2_dst nrun runs=$nr"
+# Shared 8-byte key prefixes (the driver's TL_V2_DST_K8=G: every G slots'
+# hashes share their first 8 bytes, which real keccaks never do, so a page
+# boundary can fall inside a k8 group): only the encoders' strict fences
+# (store/v2.tl v2_encode and the owner run's v2nr_put) keep a group on one
+# page, or a later read of a key of the group misses. Every mode at seeds
+# 1..SEEDS (groups of 8, 16 and 3; buckets 2 and 0; with and without
+# preimages), with the run off and packed (TL_V2_NRUN 0 and 1,
+# TL_V2_NRUN_CHECK=1). tests/bugrev's v2_fence_cut and v2nr_fence_cut drop
+# each encoder's fence.
+k8=0
+for n in 0 1; do
+    for m in d c x D C X U V u G H I w p P; do
+        s=1
+        while [ $s -le $SEEDS ]; do
+            g=8
+            case $((s % 3)) in 2) g=16 ;; 0) g=3 ;; esac
+            b=$((2 * (s % 2)))
+            p=$(((s / 2) % 2))
+            out=$(run env TL_V2_DST_K8=$g TL_V2_NRUN=$n TL_V2_NRUN_CHECK=1 "$T/v2_dst" $m $s $BLOCKS $b $p 2>&1); rc=$?
+            last=$(echo "$out" | tail -n 1)
+            k8=$((k8 + 1))
+            case "$last" in
+                *" fail=0") [ $rc -eq 0 ] || { echo "v2_dst FAIL k8 $g nrun $n $m seed $s bucket $b pre $p rc=$rc: $last"; fail=1; } ;;
+                *) echo "v2_dst FAIL k8 $g nrun $n $m seed $s bucket $b pre $p rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+            esac
+            s=$((s + 1))
+        done
+    done
+done
+echo "v2_dst shared-k8 runs=$k8"
 # the owner run's canary (TL_V2NR_CAN=4, mode G): one old position's
 # Replace dropped (the index's checks or the state comparison)
 for c in 4; do

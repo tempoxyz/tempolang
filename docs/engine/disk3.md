@@ -1303,6 +1303,8 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
 
   Tests: tests/store/v2_dst.sh, v2g.sh and v2_kill.sh run their drivers at TL_V2_NRUN=1 (the run owner:
   the driver's owner with the most slots), canary 4 caught by the index checks or the state comparison;
+  v2_dst.sh's TL_V2_DST_K8 runs (slot hashes in groups that share their first 8 bytes, at NRUN 0 and 1)
+  reach both encoders' strict-fence cut (bugrev/v2_fence_cut, bugrev/v2nr_fence_cut);
   tests/node/state_disk3/run.sh `nrun_runs` (NRUN_ONLY=1) runs the nonce workload in-line and under the
   stager, destroys too, at 0 and 1 with merges every block and every 32, TL_V2_RECHECK=1 and
   TL_D3H_CHECK=1: every G/E/R/C line as full mode's and the precompile's db state alike across the arms,

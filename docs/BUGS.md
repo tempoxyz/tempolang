@@ -386,6 +386,15 @@ v2_open read the superblock: 132), bugrev/d3c_open_unopened (the build
 child's reader slot reserved before the open: 132) and
 bugrev/d3x_open_early (the stager forked before that slot: 132).
 
+Datadir v2's encoders cut a full FS page at its last strict fence, never
+between two slots whose hashes share their first 8 bytes (the index finds a
+slot's page by the first key's k8), a cut no real keccak reaches; the
+v2 DST's TL_V2_DST_K8 runs give groups of slot hashes a shared 8-byte
+prefix, and these cases drop the fence: bugrev/v2_fence_cut (v2_encode)
+and bugrev/v2nr_fence_cut (the owner run's v2nr_put, TL_V2_NRUN=1), each a
+k8 group split across two pages, so a later read of the group misses (the
+DST's read check, 18).
+
 A certificate from the network is counted and forwarded (consensus/certs.tl
 cct_got) only after cwv_cert verified it: bugrev/cct_got_unverified moves
 the forward ahead of the check in drivers/sx_validator.tl: 132.
