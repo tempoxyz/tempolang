@@ -814,6 +814,32 @@ there), at 210c45a7 on an FRA box with its own load (393 blocks, 8,239,661
 transactions, Rust 1.19.0 all_ok): 198,450 to 232,574 tx/s (+17%), the
 between-blocks stage 1.60 to 0.99 us a transaction.
 
+**The follower's receipts root by the ordered trie** (Dec 1 2026,
+node/import.tl imp_execute's verify branch). A verified block's receipts
+root was mpt's trie_root over the open trie (a sort of the keys, a walk,
+every leaf encoded again); the build has taken it with xe_rroot since
+b4ee0d49 (xe_seal.tl's ordered trie over the same entries, keys rlp(0..n-1)).
+The verify branch now takes it the same way, mpt's trie_root still for
+anything else (one entry, keys not from 0, no xe). state_root_pre runs first
+as before, so r3's workers root the state meanwhile.
+
+Same box, same load (the leader, built from the commits before this one, included 126,478 tx/s, 406
+blocks, 7,866,684 transactions, Rust tempo 1.19.0 replaying all 406 with
+every check passing), its store replayed by xe_verify_box.sh (ARMS=xe_vfy_r3,
+N=1 a call) into the bundle before and after, interleaved, every replay
+all_ok:
+
+| arm | before: import tx/s | after: import tx/s | median gain |
+|---|---|---|---|
+| xe_vfy_r3 | 233,121 / 230,660 / 233,190 (**233,121**) | 237,241 / 239,984 / 244,763 (**239,984**) | +2.9% |
+
+The receipts root went from 0.61 to 0.36 us a transaction (st_rroot 4,755 /
+4,834 / 4,767 ms to 2,811 / 2,803 / 2,788 ms); about half of that comes back
+as the wait for r3's state root (st_sroot 2,553-2,793 ms to 3,534-3,884 ms),
+which the receipts root used to hide. What is left is the leaves' keccak and
+that wait, which only overlapping the next block removes.
+
+
 Local check (dev run on the shared Hand, direction only): tests/xe/multi.sh
 GOSSIP=1's store replayed (34,000 transactions, 249 blocks, same tip
 digest), x3_prep's time 389 ms -> 38 ms and the catch-up's mp_hints 0 ->

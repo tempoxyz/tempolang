@@ -6792,8 +6792,12 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         if imp_root_every <= 1 || imp_u(hdr, I_NUMBER) % imp_root_every == 0 {
             state_root_pre();
         }
-        if trie_root(imp_root_m()) != IfRes.Ok {
-            return ImpErr.UnavTrie;
+        // the receipts root as the build takes it: xe's ordered trie over
+        // the open trie's entries (xe/xe_pipe.tl xe_rroot), else mpt's
+        if xe_rroot(imp_root_m()) == 0 {
+            if trie_root(imp_root_m()) != IfRes.Ok {
+                return ImpErr.UnavTrie;
+            }
         }
         if mem_eq(imp_root_m(), pool_span(fld(inner, I_RECEIPTS_ROOT), 32), 32) == 0 {
             return ImpErr.ReceiptsRoot;
