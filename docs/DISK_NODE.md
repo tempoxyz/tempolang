@@ -1117,7 +1117,24 @@ its own view only.
   and the summaries above them (store/v2.tl `v2_rd_index_only`): its reads
   go through the index, the pages and the layers, never the tries. A
   reader that roots reloads every TT page too, as an open does (about 1.1 s
-  on bloat10gf). The pending layer is
+  on bloat10gf). With **TL_V2_RDCH=1** (default 0; store/v2.tl `v2rc_*`)
+  the reload reads again only the chunks a merge rewrote: chunks are
+  copy-on-write (a changed chunk gets a new page id), so a chunk whose
+  directory record (both keys, page id, checksum) the new generation names
+  unchanged keeps its buffer. The two directories are matched by key, not
+  position (a merge walk), so splits, inserts and removed chunks need no
+  fallback. Sound because the reader pins the new generation only when it
+  lets go of the old one, and a page the old one names is freed only once
+  every pinned reader holds a later generation: a page id both name is the
+  same unwritten page. A full load (counted) when the old index is not
+  usable (a failed load, a dirty or unwritten chunk, a record out of
+  range); a reader whose index was a shared bank's (disk3, docs/engine/disk3.md
+  "The shared index") copies that bank's matching chunks and checks the
+  bank's state word after the copy (a full load, counted, when the bank was
+  rewritten meanwhile). TL_V2_RDCH=2 also compares every kept chunk with
+  its page: a difference is counted (v2rc_stat 9) and fails the load. The meta chain is still
+  read and parsed whole: the merger writes it whole each generation, every
+  page new. The pending layer is
   not called from node/state_disk2.tl yet: build-path's sealer
   (node/sealer2.tl) will publish it and hand the kept layer back
   (`sd2_keep_from`).
@@ -1129,7 +1146,14 @@ adoptions and check a digest of every account and slot against the one
 the node published for the view's newest block. When a view names a
 pending layer, its slot entries must equal that block's final layer. At
 least one advancing reader must match across an adoption, and at least
-one pending layer must be checked. Canary 23 (the node ignores pins) and
+one pending layer must be checked. The same readers run again with
+TL_V2_RDCH=1 and 2, alike, and canary 7 (a changed chunk kept as it was)
+is caught. tests/store/v2_rdch.sh does it at scale (many chunks, few
+rewritten per merge; store/drivers/v2_rdch.tl): a reader checking a
+digest of every slot after each advance, alike with the switch off and
+on, with shared banks and with every other generation's bank, and canary
+7 caught by the digest (and by TL_V2_RDCH=2's comparison).
+Canary 23 (the node ignores pins) and
 canary 30 (an advance keeps the old generation's index) are caught at
 seed 1. tests/store/v2_dst.sh's modes, including the kept-root ones, give
 the same results as before.

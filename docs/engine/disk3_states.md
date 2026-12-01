@@ -528,7 +528,7 @@ parent:  reap ─> v2e_release ─> Free           L under S: d3x_drain ─> d3x
 
 ### 14. Reader-process mode (sd2r)
 
-- **Encoding**: sd2r_on, sd2r_slot_id, sd2r_adopt, sd2r_sxt0, v2_bad, v2_soft and v2_rd_idx (d2rd:25-140; store/v2.tl:5021-5040).
+- **Encoding**: sd2r_on, sd2r_slot_id, sd2r_adopt, sd2r_sxt0, v2_bad, v2_soft and v2_rd_idx (d2rd:25-140; store/v2.tl:5025-5054).
 - **States**: Owner (off), Current (sd2r_adopt == v2e_adoptions()), Behind, and Behind with a deferral running (sd2r_sxt0 != 0).
 - **Transitions** (run by the reader):
   - sd2r_start (d2rd:65), from d3r_start (rd:442), d3h_child (hot:382), d3x_open (stx:2631, on L) and the disk2 paths.
@@ -537,22 +537,23 @@ parent:  reap ─> v2e_release ─> Free           L under S: d3x_drain ─> d3x
   - sd2r_retry (d2rd:128) retries up to 8 times, then exits 98.
 - **Invariants**:
   - "No reads before the start" is checked only by d3_rd.
-  - "No roots, exports or merges after v2_rd_index_only" is a comment (v2.tl:5029).
+  - "No roots, exports or merges after v2_rd_index_only" is a comment (v2.tl:5035).
   - sd2r_start has no guard of its own against a second start.
 - **Typing**: RdView: -> Cur by sd2r_start, with the advance and the reads as uses. That makes the read-before-start bug a compile error. Behind and Current are a shared counter, so they stay runtime.
 
 ### 15. Reader index generation
 
-- **Encoding**: v2e_rgen (V2_NONE when stale), v2_gen, and v2sx_in (the index is in a shared bank).
-- **States**: Loaded(g) in a private index; Loaded(g) in a bank; Stale.
+- **Encoding**: v2e_rgen (V2_NONE when stale), v2_gen, and v2sx_in (the index is in a shared bank). With TL_V2_RDCH (v2.tl v2rc_*): v2rc_own (V2rcOwn: Kept, or Stale when the private index is not v2_gen's), v2rc_bk and v2rc_bkw (the bank installed and its state word then), v2rc_src (what v2rc_save found to keep from: 0 nothing, 1 the private index, 2 the bank).
+- **States**: Loaded(g) in a private index; Loaded(g) in a bank; Stale. With TL_V2_RDCH a private Loaded(g) is kept from (its unchanged chunks reused by the next load), or not (v2rc_own Stale).
 - **Transitions**:
-  - v2_rd_load (v2.tl:5385-5425) resets, then installs a bank (v2sx_install), or calls v2_load_index (v2.tl:4787) when v2_rd_idx = 1, or else v2_load_pages.
+  - v2_rd_load (v2.tl:5738-5785) saves the directory it leaves (v2rc_save, TL_V2_RDCH only), resets, then installs a bank (v2sx_install), or calls v2rc_index when v2_rd_idx = 1, or else v2rc_index and v2_load_tts. v2rc_index is v2_load_index (v2.tl:4787) with the switch off; on, it keeps the private chunks (or copies the old bank's) whose record is unchanged and reads the rest, and v2rc_after records what the next load may keep from.
   - A failure leaves the index Stale (merge:427).
   - d3r_start forces Stale under TL_D3R_SXOWN (rd:444).
   - d3c_unpin_slot saves and restores v2e_rgen (kid:559-564).
 - **Invariants**:
   - The epoch is pinned before the load (merge:422, then :425).
-  - The superblock's generation is checked again (v2.tl:5391), and the sequence number after the load (merge:436).
+  - The superblock's generation is checked again (v2.tl:5746), and the sequence number after the load (merge:436).
+  - TL_V2_RDCH: a chunk is kept only on an exact record match (both keys, page id and checksum) with a clean, written old record; a bank's chunks are copied only while the bank's state word still names the generation installed (checked after the copy, else a full load). Checked by tests/store/v2_rdch.sh, v2_kill.sh and v2g.sh (TL_V2_RDCH=2 compares every kept chunk with its page) and v2_canary 7.
   - A bank is overwritten only below v2e_min or d3x_sx_min.
   - Canaries v2e_canary = 1 and v2sx_canary 1-3.
 - **Typing**: these are value states, a load that proves its generation. They stay under DST.

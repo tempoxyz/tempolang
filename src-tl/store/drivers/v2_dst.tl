@@ -1371,7 +1371,10 @@ fn vd_reader_adv(slot: u64, ppid: u64) -> u64 {
             v2wd_nap(2000);
             w = w + 1;
         }
-        if v2e_advance(slot) != 0 {
+        let r0 = v2_stat(0);
+        let ar = v2e_advance(slot);
+        vd_advrd = wadd(vd_advrd, wsub(v2_stat(0), r0));
+        if ar != 0 {
             bad = 3;
         } else {
             if v2_gen != g0 {
@@ -1409,6 +1412,11 @@ fn vd_reader_adv(slot: u64, ppid: u64) -> u64 {
         k = k + 1;
     }
     store64(vd_digb() + 40000 + 8 * (slot % 64), pc);
+    vd_rdch_line(gens);
+    if v2rc_stat(9) != 0 {
+        // TL_V2_RDCH=2 found a kept chunk unlike its page
+        bad = 1;
+    }
     v2e_unpin(p);
     if bad != 0 {
         return v2wd_exit(bad);
@@ -1417,6 +1425,39 @@ fn vd_reader_adv(slot: u64, ppid: u64) -> u64 {
         return v2wd_exit(4);
     }
     return v2wd_exit(0);
+}
+
+// An advancing reader's index loads (store/v2.tl v2rc_stat, TL_V2_RDCH):
+// "v2_rdch reader gens= advreads= loads= kept= copied= read= full= fail=
+// chunks=", the pages its advances read first (meta chain, index chunks,
+// and TT pages for a reader that roots), printed by the reader itself (its
+// output buffer is empty: the node flushes before the fork).
+var vd_advrd: u64;
+var vd_rdw: [u8; 96] = "v2_rdch reader gens=| advreads=| loads=| kept=| copied=| read=| full=| fail=| chunks=|";
+
+fn vd_rdch_line(gens: u64) -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < 9 fuel 9 {
+        while i < 96 && vd_rdw[i] != '|' && vd_rdw[i] != 0 fuel 96 {
+            put(vd_rdw[i]);
+            i = i + 1;
+        }
+        if i < 96 {
+            i = i + 1;
+        }
+        if k == 0 {
+            put_num(gens);
+        } else if k == 1 {
+            put_num(vd_advrd);
+        } else {
+            put_num(v2rc_stat(k - 2));
+        }
+        k = k + 1;
+    }
+    put(10);
+    flush();
+    return 0;
 }
 
 // In a forked reader: its view is the store and the model at the fork;

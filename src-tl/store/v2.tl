@@ -257,6 +257,10 @@ var v2_rehash: Len;
         return 0;
     }
     v2x_init();
+    // TL_V2_RDCH's saved directory and kept-buffer bits, before anything forks
+    if v2rc_on() == 1 {
+        v2rc_mk();
+    }
     v2_lv = mpt_block(V2_LVB, 1);
     v2_tr = mpt_block(V2_TRB, 1);
     v2_tso = mpt_block(262144, 1);
@@ -5663,6 +5667,12 @@ fn v2_load_pages() -> u64 {
     if rc != 0 {
         return rc;
     }
+    return v2_load_tts();
+}
+
+// The TT pages the meta names, read and checked (the index loaded); the
+// summaries above each trie's buckets rebuilt.
+fn v2_load_tts() -> u64 {
     let t = 0;
     while t < v2_ntr && t < V2_TCAP fuel V2_TCAP {
         let r = v2_trp(t);
@@ -5945,6 +5955,7 @@ var v2sx_pg: [u64; 3];           // the owner: each bank's generation (V2_NONE: 
 var v2sx_pdir: u64;              // this process's own directory and buffers (v2x_init's)
 var v2sx_pcb: u64;
 var v2sx_in: u64;                // 1: v2x_dir and v2x_cb are a bank's
+var v2sx_cur: u64;               // the bank installed last
 var v2sx_ninst: u64;             // a reader's installs, loads without a bank, banks refused
 var v2sx_nfall: u64;
 var v2sx_nbad: u64;
@@ -6190,6 +6201,7 @@ fn v2sx_install(g: u64) -> u64 {
         x = x + 1;
     }
     let p = v2sx_bank(b);
+    v2sx_cur = b;
     v2x_cbhw = nb;
     v2x_nfree = 0;
     v2x_dir = mpt_sl(p, V2SX_BB, 0, V2X_DIRB);
@@ -6249,6 +6261,391 @@ fn v2sx_stat(i: u64) -> u64 {
     return v2sx_hr(536) / 1000;
 }
 
+// --- a reader's changed chunks (TL_V2_RDCH, default 0) -----------------------------
+// A view advance to a new generation G' (v2_rd_load) reads, checks and
+// copies every chunk page of both indexes. Chunks are copy-on-write: a
+// merge writes a chunk it changed at a new page id and keeps every other
+// chunk's page id, checksum and first key. So with TL_V2_RDCH=1 a reader
+// whose own directory and buffers hold generation G keeps each chunk whose
+// directory record (both keys, page id and checksum) G' names unchanged,
+// and reads, checks and copies only the others. Records are matched by
+// key, not by position (both directories are in key order), so inserts,
+// splits and removed chunks shift nothing: a merge walk over the two.
+// Sound because the reader's slot held G (or older) until it pinned G'
+// (store/v2_merge.tl v2e_advance: the pin moves just before the load;
+// v2rc_pin_was checks it held, else a full load), and a page G names is
+// retired with the generation that last named it and freed only once
+// every pinned reader holds a later one: a page id both name is the same,
+// unwritten page. Its buffer was checked against that record when it was
+// loaded, so every record of G' is checked: kept by an exact match, or read
+// and checked. A full load (counted) when the old index is unusable: a
+// load failed, a chunk is dirty or unwritten, or a record is out of range.
+// A reader whose index is a bank's (v2sx_install) copies the bank's
+// chunks for the records that match (its pin moved, so the bank may be
+// rewritten meanwhile: the bank's state word must still name the
+// generation installed after the copy, else a full load, counted; the
+// owner clears it before it rewrites a bank, x86 TSO keeps both sides'
+// order). TL_V2_RDCH=2 also reads every kept chunk's page and counts it
+// (v2rc_stat 9) and fails the load (corrupt: the retry loads whole) unless
+// it equals the kept buffer; 7 (tests, as v2_canary
+// 7): each load keeps one changed chunk of the slot index as it was (must
+// be caught).
+const V2RC_BMB = 131072;          // V2X_CBCAP / 8: old buffers kept
+var v2rc_mode: u64;               // TL_V2_RDCH + 1 once read (0: not read)
+var v2rc_old: u64;                // V2X_DIRB: the directory the reader leaves
+var v2rc_bm: u64;                 // V2RC_BMB
+var v2rc_onc: [u64; 2];           // its chunks per index
+var v2rc_ohw: u64;                // its buffers' high water
+var v2rc_src: u64;                // 0 none (full load), 1 own buffers, 2 a bank's
+enum V2rcOwn {
+    Kept,                         // the own index is v2_gen's: the next load may keep from it
+    Stale,                        // it is not (the last load failed, or a bank holds the index)
+}
+var v2rc_own: V2rcOwn;
+var v2rc_held: u64;               // 1: the advance's slot pinned the index's generation or older until now
+var v2rc_bk: u64;                 // the bank installed, its state word then (0: none)
+var v2rc_bkw: u64;
+var v2rc_nld: u64;                // loads that kept chunks
+var v2rc_nkeep: u64;              // chunks kept, copied from a bank, read
+var v2rc_ncopy: u64;
+var v2rc_nread: u64;
+var v2rc_nfull: u64;              // full loads: no usable old index
+var v2rc_nfail: u64;              // full loads after the bank moved or a buffer named twice
+var v2rc_ntot: u64;               // chunks of every generation loaded (a full load's reads)
+var v2rc_ns: u64;
+var v2rc_nmis: u64;               // TL_V2_RDCH=2: kept chunks that differed from their page
+
+// 1 when on (TL_V2_RDCH read once; inherited by forks).
+fn v2rc_on() -> u64 {
+    if v2rc_mode == 0 {
+        v2rc_mode = wadd(v2r_envv(6, 0, 0, 9), 1);
+    }
+    if v2rc_mode >= 2 {
+        return 1;
+    }
+    return 0;
+}
+
+// Saved record ci of index x; out of range (callers keep x < 2 and ci
+// below the saved count, so never), a zero record no record matches.
+var v2rc_z: [u8; 48];
+@span(return, V2X_DE) fn v2rc_de(x: u64, ci: u64) -> u64 {
+    if v2rc_old == 0 || x > 1 || ci >= V2X_DCAP {
+        return mpt_sl(bufaddr(v2rc_z), V2X_DE, 0, V2X_DE);
+    }
+    return mpt_sl(v2rc_old, V2X_DIRB, (x * V2X_DCAP + ci) * V2X_DE, V2X_DE);
+}
+
+// Old buffer b kept already (1 out of range: never kept twice).
+fn v2rc_bit(b: u64) -> u64 {
+    if v2rc_bm == 0 || b >= V2X_CBCAP {
+        return 1;
+    }
+    return (pf_r8(v2rc_bm, V2RC_BMB, b / 8) >> (b % 8)) & 1;
+}
+
+fn v2rc_bset(b: u64) -> u64 {
+    if v2rc_bm == 0 || b >= V2X_CBCAP {
+        return 0;
+    }
+    let i = b / 8;
+    return pf_w8(v2rc_bm, V2RC_BMB, i, pf_r8(v2rc_bm, V2RC_BMB, i) | (1 << (b % 8)));
+}
+
+// The saved directory and the kept buffers' bits: mapped once, from v2_setup's
+// @once region (with TL_V2_RDCH on), before anything forks.
+fn v2rc_mk() -> u64 {
+    v2rc_old = mpt_block(V2X_DIRB, 1);
+    v2rc_bm = mpt_block(V2RC_BMB, 1);
+    return 0;
+}
+
+// A reader's advance, about to pin a new generation over the slot epoch
+// word w (generation + 1, 0 unpinned) while its index is generation rg's
+// (store/v2_merge.tl v2e_advance_lim, v2e_advance_gen): 1 in v2rc_held
+// when the slot pinned rg or older until now, so nothing rg names was
+// freed since the index was loaded and a page id both generations name is
+// one unwritten page. A slot unpinned between views (a persistent
+// verifier worker's, node/state_disk3_par.tl d3w_unpin) holds 0: its next
+// load is a full one.
+fn v2rc_pin_was(w: u64, rg: u64) -> u64 {
+    v2rc_held = 0;
+    if w != 0 && rg != V2_NONE && w - 1 <= rg {
+        v2rc_held = 1;
+    }
+    return 0;
+}
+
+// Before v2_rd_load resets: the directory it leaves saved, when it can be
+// kept from (v2rc_src): its pin held (v2rc_pin_was) and every record
+// clean and in range.
+fn v2rc_save() -> u64 {
+    v2rc_src = 0;
+    if v2rc_on() == 0 {
+        return 0;
+    }
+    if v2rc_old == 0 || v2rc_bm == 0 {
+        return 0;
+    }
+    let held = v2rc_held;
+    v2rc_held = 0;
+    if held == 0 {
+        return 0;
+    }
+    let src = 1;
+    if v2sx_in == 1 {
+        src = 2;
+        if v2rc_bkw == 0 || v2rc_bk >= V2SX_NB || v2sx_hr(64 * v2rc_bk) != v2rc_bkw {
+            return 0;
+        }
+    } else if v2rc_own == V2rcOwn.Stale {
+        return 0;
+    }
+    let x = 0;
+    while x < 2 fuel 2 {
+        let nc = v2x_nchunks(x);
+        let ci = 0;
+        while ci < nc && ci < V2X_DCAP fuel V2X_DCAP {
+            let s = v2x_de(x, ci);
+            let n = v2x_dn(s);
+            if pf_r32(s, V2X_DE, 36) != 0 || pf_r32(s, V2X_DE, 24) < 2 || n == 0 || n > V2X_ICAP || pf_r64(s, V2X_DE, 16) >= v2x_cbhw {
+                return 0;
+            }
+            v2x_dcp(v2rc_de(x, ci), s);
+            ci = ci + 1;
+        }
+        v2rc_onc[x] = nc;
+        x = x + 1;
+    }
+    v2rc_ohw = v2x_cbhw;
+    v2rc_src = src;
+    return 0;
+}
+
+// Record a (new) and b (old) name the same chunk page.
+@span(a, V2X_DE, b, V2X_DE) fn v2rc_same(a: u64, b: u64) -> u64 {
+    if pf_r64(a, V2X_DE, 0) == pf_r64(b, V2X_DE, 0) && pf_r64(a, V2X_DE, 8) == pf_r64(b, V2X_DE, 8) && pf_r64(a, V2X_DE, 24) == pf_r64(b, V2X_DE, 24) {
+        return 1;
+    }
+    return 0;
+}
+
+// Both indexes as v2_load_index loads them: 0, or 2.
+fn v2rc_full() -> u64 {
+    v2x_cbhw = 0;
+    v2x_nfree = 0;
+    return v2_load_index();
+}
+
+// The index chunks of the generation v2_parse just read (its records in
+// v2x_dir): v2_load_index when off, else only the changed ones read
+// (see above). 0, or 2.
+fn v2rc_index() -> u64 {
+    if v2rc_on() == 0 {
+        return v2_load_index();
+    }
+    let t0 = v2r_ns();
+    let src = v2rc_src;
+    v2rc_src = 0;
+    v2rc_ntot = wadd(v2rc_ntot, wadd(v2x_nchunks(0), v2x_nchunks(1)));
+    if src == 0 {
+        v2rc_nfull = wadd(v2rc_nfull, 1);
+        let rc0 = v2rc_full();
+        v2rc_ns = wadd(v2rc_ns, wsub(v2r_ns(), t0));
+        return rc0;
+    }
+    let ohw = v2rc_ohw;
+    if src == 1 {
+        if ohw > V2X_CBCAP || v2rc_bm == 0 {
+            v2rc_nfail = wadd(v2rc_nfail, 1);
+            return v2rc_full();
+        }
+        pf_zero(v2rc_bm, V2RC_BMB);
+    }
+    v2x_cbhw = 0;
+    v2x_nfree = 0;
+    let can = 0;
+    if v2_canary == 7 || v2rc_mode == 8 {
+        can = 1;
+    }
+    let fail = 0;
+    let keep = 0;
+    let copy = 0;
+    let x = 0;
+    while x < 2 && fail == 0 fuel 2 {
+        let nc = v2x_nchunks(x);
+        let on = v2rc_onc[x];
+        let j = 0;
+        let ci = 0;
+        while ci < nc && ci < V2X_DCAP && fail == 0 fuel V2X_DCAP {
+            let d = v2x_de(x, ci);
+            let k1 = pf_r64(d, V2X_DE, 0);
+            let k2 = pf_r64(d, V2X_DE, 8);
+            // the old records before this one's key
+            while j < on && j < V2X_DCAP fuel V2X_DCAP {
+                let o = v2rc_de(x, j);
+                if v2x_le(k1, k2, pf_r64(o, V2X_DE, 0), pf_r64(o, V2X_DE, 8)) == 1 {
+                    break;
+                }
+                j = j + 1;
+            }
+            if j < on {
+                let o2 = v2rc_de(x, j);
+                let same = v2rc_same(d, o2);
+                if same == 0 && can == 1 && x == 1 && src == 1 && pf_r64(o2, V2X_DE, 0) == k1 && pf_r64(o2, V2X_DE, 8) == k2 {
+                    // canary: a changed chunk of the slot index kept as it was
+                    same = 1;
+                    can = 0;
+                }
+                if same == 1 {
+                    let b = pf_r64(o2, V2X_DE, 16);
+                    if src == 1 {
+                        if b >= ohw || v2rc_bit(b) == 1 {
+                            fail = 1;
+                        } else {
+                            v2rc_bset(b);
+                            pf_w64(d, V2X_DE, 16, b);
+                            pf_w32(d, V2X_DE, 32, v2x_dn(o2));
+                            pf_w32(d, V2X_DE, 36, 0);
+                            keep = wadd(keep, 1);
+                        }
+                    } else if b >= ohw || b >= V2X_CBCAP || v2x_load_chunk(x, ci, v2sx_buf(v2rc_bk, b)) != 0 {
+                        fail = 1;
+                    } else {
+                        copy = wadd(copy, 1);
+                    }
+                    j = j + 1;
+                }
+            }
+            ci = ci + 1;
+        }
+        x = x + 1;
+    }
+    if fail == 0 && src == 2 && v2sx_hr(64 * v2rc_bk) != v2rc_bkw {
+        fail = 1;
+    }
+    if fail == 1 {
+        v2rc_nfail = wadd(v2rc_nfail, 1);
+        let rc1 = v2rc_full();
+        v2rc_ns = wadd(v2rc_ns, wsub(v2r_ns(), t0));
+        return rc1;
+    }
+    if src == 1 {
+        // the old buffers not kept are free, the lowest handed out first
+        if ohw > V2X_CBCAP {
+            return v2rc_full();
+        }
+        v2x_cbhw = ohw;
+        let b2 = ohw;
+        while b2 > 0 fuel V2X_CBCAP {
+            b2 = b2 - 1;
+            if v2rc_bit(b2) == 0 {
+                v2x_bfree(b2);
+            }
+        }
+    }
+    // the chunks not kept, read and checked
+    let rd = 0;
+    x = 0;
+    while x < 2 fuel 2 {
+        let nc2 = v2x_nchunks(x);
+        let c2 = 0;
+        while c2 < nc2 && c2 < V2X_DCAP fuel V2X_DCAP {
+            let d2 = v2x_de(x, c2);
+            let pg = v2_pgb(4);
+            if v2x_dn(d2) == 0 {
+                if v2_pget(pf_r32(d2, V2X_DE, 24), pf_r32(d2, V2X_DE, 28), PageKind.Ix, pg) == 0 {
+                    return 2;
+                }
+                if v2x_load_chunk(x, c2, pg) != 0 {
+                    v2_corrupt(2);
+                    return 2;
+                }
+                rd = wadd(rd, 1);
+            } else if v2rc_mode == 3 {
+                // every kept chunk against its page
+                if v2_pget(pf_r32(d2, V2X_DE, 24), pf_r32(d2, V2X_DE, 28), PageKind.Ix, pg) == 0 {
+                    return 2;
+                }
+                let q = v2x_buf(pf_r64(d2, V2X_DE, 16));
+                let w = 0;
+                while w < 4096 fuel 512 {
+                    if pf_r64(q, 4096, w) != pf_r64(pg, 4096, w) {
+                        // counted; the load fails (its retry loads whole)
+                        v2rc_nmis = wadd(v2rc_nmis, 1);
+                        v2_corrupt(2);
+                        return 2;
+                    }
+                    w = w + 8;
+                }
+            }
+            c2 = c2 + 1;
+        }
+        x = x + 1;
+    }
+    v2rc_nld = wadd(v2rc_nld, 1);
+    v2rc_nkeep = wadd(v2rc_nkeep, keep);
+    v2rc_ncopy = wadd(v2rc_ncopy, copy);
+    v2rc_nread = wadd(v2rc_nread, rd);
+    v2rc_ns = wadd(v2rc_ns, wsub(v2r_ns(), t0));
+    return 0;
+}
+
+// After v2_rd_load (rc its result): what the next load may keep from.
+fn v2rc_after(g: u64, rc: u64) -> u64 {
+    if v2rc_on() == 0 {
+        return 0;
+    }
+    v2rc_bkw = 0;
+    if rc != 0 {
+        v2rc_own = V2rcOwn.Stale;
+    } else if v2sx_in == 1 {
+        // a bank's: the own buffers hold an older generation
+        v2rc_own = V2rcOwn.Stale;
+        v2rc_bk = v2sx_cur;
+        v2rc_bkw = wadd(g, 1);
+    } else {
+        v2rc_own = V2rcOwn.Kept;
+    }
+    return 0;
+}
+
+// Counters: 0 loads that kept chunks, 1 chunks kept, 2 copied from a
+// bank, 3 read, 4 full loads (no usable old index), 5 full loads after the
+// bank moved or a buffer was named twice, 6 chunks of every generation
+// loaded (what full loads would read), 7 us in the index loads, 8 1 when
+// on, 9 kept chunks that differed from their page (TL_V2_RDCH=2).
+fn v2rc_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v2rc_nld;
+    }
+    if i == 1 {
+        return v2rc_nkeep;
+    }
+    if i == 2 {
+        return v2rc_ncopy;
+    }
+    if i == 3 {
+        return v2rc_nread;
+    }
+    if i == 4 {
+        return v2rc_nfull;
+    }
+    if i == 5 {
+        return v2rc_nfail;
+    }
+    if i == 6 {
+        return v2rc_ntot;
+    }
+    if i == 7 {
+        return v2rc_ns / 1000;
+    }
+    if i == 9 {
+        return v2rc_nmis;
+    }
+    return v2rc_on();
+}
+
 // The view moved to superblock generation g (the one the node adopted:
 // store/v2_merge.tl v2e_advance): its index, meta chain, codes and tries,
 // every layer and the page cache dropped. Corruption is soft while it
@@ -6262,6 +6659,7 @@ fn v2_rd_load(g: u64) -> u64 {
     }
     let ss = v2_soft;
     let wid = v2_wal_id;
+    v2rc_save();
     v2sx_own();
     v2_reset();
     v2_soft = 1;
@@ -6275,10 +6673,13 @@ fn v2_rd_load(g: u64) -> u64 {
     if rc == 0 && v2_rd_idx != 0 {
         // the owner's published index when it has this generation's
         if v2sx_install(g) != 0 {
-            rc = v2_load_index();
+            rc = v2rc_index();
         }
     } else if rc == 0 {
-        rc = v2_load_pages();
+        rc = v2rc_index();
+        if rc == 0 {
+            rc = v2_load_tts();
+        }
     }
     let t3 = v2r_ns();
     v2sx_nsr = wadd(v2sx_nsr, wsub(t1, t0));
@@ -6287,6 +6688,7 @@ fn v2_rd_load(g: u64) -> u64 {
     let bad = v2_bad;
     v2_bad = 0;
     v2_soft = ss;
+    v2rc_after(g, rc | bad);
     if rc != 0 || bad != 0 {
         return 4;
     }
