@@ -613,23 +613,33 @@ Carried over the journal (Gen0/DEX/Carry.lean): the book count fits a u32
 (call_books_bound), books are only added (call_books_mono), and the
 module's ops never raise a DEX balance (call_balance_down).
 
-### tip403_registry (lean/Gen0/T403/, in progress)
+### tip403_registry (lean/Gen0/T403/)
 
-15 of the 19 ops of gen0's tip403_registry module (src-tl/node/pc_lg_tip403_registry.tl)
-refine Ledger.Specs.tip403_registry (Views.lean, Views2.lean, Compound.lean):
-create_policy, create_compound_policy, set_policy_admin,
-modify_policy_whitelist, modify_policy_blacklist, set_receive_policy,
-receive_policy, migrate_transfer_policy_id, set_token_transfer_policy,
-token_policy_id, token_transfer_policy_id, get_policy_id_counter,
-policy_exists, policy_data and compound_policy_data. Its Host has
-account_keychain's bool-cell rules (BoolSt: policy_set, has_receive_policy,
-binding_is_set, auth_out) and contracts for the module's calls out of the
-extract: pforget and pfresh (the node's packed-word cache; the store and
-owned bytes unchanged), ael (an array argument element's address) and
-exec/word.tl's w_from_be (the word becomes the big-endian bytes it reads).
-Left: is_authorized_as, check_receive_policy, and the loop ops
-create_policy_with_accounts and migrate_transfer_policy_ids, then the
-dispatcher.
+All 19 ops of gen0's tip403_registry module (src-tl/node/pc_lg_tip403_registry.tl)
+refine Ledger.Specs.tip403_registry, and so does the dispatcher (Call.lean);
+create_policy_with_accounts is a rollback op (Gen0/T403/Journal.lean). Its
+Host has account_keychain's bool-cell rules (BoolSt: policy_set,
+has_receive_policy, binding_is_set, auth_out) and contracts for the module's
+calls out of the extract: pforget and pfresh (the node's packed-word cache;
+the store and owned bytes unchanged), ael (an array argument element's
+address) and exec/word.tl's w_from_be (the word becomes the big-endian bytes
+it reads). is_authorized_as and check_receive_policy prove their repeated
+policy checks once each (Auth*.lean, Receive*.lean).
+
+The two ops with an array argument, create_policy_with_accounts and
+migrate_transfer_policy_ids (Loops.lean, for-in loops proved with
+sx_while_inv), hold for a host whose array words hold the call's array
+(ArrArg: an[k] is its length, at most 524288, the spec's own bound, and
+each element is the 20 big-endian bytes ael and w_from_be read); gen0's
+loops stop at 524288 elements where the spec's for-in has no limit of its
+own. The extract does not copy var tlg_tip403_registry_an (the proofs take
+its address from the environment).
+
+Carried over the journal (Gen0/T403/Carry.lean): a set binding stays set
+(call_binding_once), the policy counter stays in its bound
+(call_counter_bound) and never goes down (call_counter_mono), a created id
+fits a u64 (call_created_fit), and a created policy's records never change
+(call_records_once).
 
 ### Loops (Gen0/Loop.lean)
 

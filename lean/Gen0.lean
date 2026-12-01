@@ -8,8 +8,8 @@
   spec's ops keep carries over to the dispatcher (Gen0/Carry.lean), supply
   conservation included. Gen0/T20N/ does the same for gen0's tip20_node
   module (src-tl/node/pc_lg_tip20_node.tl), and Gen0/Nonce, Gen0/FMN and
-  Gen0/AK, Gen0/DEX for nonce, fee_manager_node, account_keychain and
-  stablecoin_dex_node. lean/README.md
+  Gen0/AK, Gen0/DEX, Gen0/T403 for nonce, fee_manager_node,
+  account_keychain, stablecoin_dex_node and tip403_registry. lean/README.md
   has the statements and their assumptions.
 -/
 import Gen0.Src
@@ -46,6 +46,4 @@ import Gen0.AK.Carry
 import Gen0.DEX.Src
 import Gen0.DEX.Carry
 import Gen0.T403.Src
-import Gen0.T403.Views
-import Gen0.T403.Views2
-import Gen0.T403.Compound
+import Gen0.T403.Carry
