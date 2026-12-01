@@ -187,6 +187,7 @@ var vt_n_baddig: u64;
 var vt_n_full: u64;
 var vt_n_evict: u64;
 var vt_n_verify: u64;
+var vt_n_ctxdec: u64;            // vt_node_verify's already-executed blocks whose context was checked (vt_decode_hdr)
 var vt_n_valid: u64;
 var vt_n_invalid: u64;
 var vt_n_pending: u64;
@@ -460,6 +461,63 @@ var vt_dec_seq: u64;               // vt_decode calls
     return t;
 }
 
+// The header alone of the n-byte block at p, decoded into pool slot 0 as
+// its own struct (so slot 0 is the TempoHeader: fld(0, H_CTX) its consensus
+// context), its bytes' span kept (vt_dh_p, vt_dh_n: the digest is their
+// keccak, which is imp_seal's: dec_field takes canonical RLP only) and the
+// transaction list's payload found by its header (vt_dh_to, vt_dh_tn),
+// none of the transactions decoded. 0 ok, else an RLP_E_* or
+// ImpErr.UnavCap. A block's body is checked when its import decodes it
+// (vt_decode_kept): the callers are paths that do not need it, the
+// already-executed block's context check (vt_node_verify) and a store
+// replay's block read ahead (vt_node_block_ahead).
+var vt_dh_p: u64;
+var vt_dh_n: u64;
+var vt_dh_to: u64;
+var vt_dh_tn: u64;
+@effect(decode) fn vt_decode_hdr(p: u64, n: u64) -> u64 {
+    vt_dec_seq = wadd(vt_dec_seq, 1);
+    pn = 1;
+    codec_err = 0;
+    cap_full = 0;
+    let q = vt_bytes(p, n);
+    let lim = wadd(q, n);
+    let e = rlp_list(q, lim);
+    if e != 0 {
+        return e;
+    }
+    if rd_end != lim {
+        return RLP_E_LENGTH;
+    }
+    let bend = rd_end;
+    let hp = rd_off;
+    e = rlp_list(hp, bend);
+    if e != 0 {
+        return e;
+    }
+    let hn = wsub(rd_end, hp);
+    let tp = rd_end;
+    e = rlp_list(tp, bend);
+    if e != 0 {
+        return e;
+    }
+    vt_dh_to = rd_off;
+    vt_dh_tn = rd_len;
+    e = dec_field(DEC_DEP, FieldKind.Struct, S_HEADER, 0, mem_sl(q, n, wsub(hp, q), hn), hn);
+    if e != 0 && cap_full != 0 {
+        return ImpErr.UnavCap;
+    }
+    if e != 0 {
+        return e;
+    }
+    if rd_end != wadd(hp, hn) {
+        return RLP_E_LENGTH;
+    }
+    vt_dh_p = hp;
+    vt_dh_n = hn;
+    return 0;
+}
+
 // Mempool entry s as transaction k of a transactions root (node/propose.tl
 // pr_root): its bytes (mempool.tl mp_raw, its EIP-2718 bytes) under key
 // rlp(k) into the trie trie_begin opened; the trie's status. Here, not in
@@ -594,6 +652,126 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
     return r;
 }
 
+// vt_node_block for a block a store replay read ahead (node/val_glue.tl
+// vg_sr_ahead: block h + 1, kept while h imports): its header alone is
+// decoded (vt_decode_hdr: its number, time, parent and digest), its
+// transactions are found by their RLP headers, hashed (keccak256_many,
+// into a bank of vt_vs_hx that vt_vs_hints takes instead of hashing them
+// again) and each posted to the sender workers (vs_post). Its import
+// decodes it once (vt_apply's vt_decode: the full decode vt_node_block
+// made here was lost to the parent's import anyway, 0.32 us a transaction
+// on the bench box). Only without a live pool (a replay: every
+// transaction posted); otherwise, or when its list does not scan, it is
+// vt_node_block's.
+var vt_ah_src: [u8; 2048];         // keccak256_many's arrays: VT_AHB words each
+var vt_ah_len: [u8; 2048];
+var vt_ah_dst: [u8; 2048];
+var vt_ah_sp: [u64; 256];          // and each batch item's bytes (EIP-2718) and length
+var vt_ah_sn: [u64; 256];
+const VT_AHB = 256;
+@grant(decode) @span(digest, 32, bytes, len) fn vt_node_block_ahead(digest: u64, bytes: u64, len: Len) -> u64 {
+    vt_init();
+    if vs_n == 0 || vt_vs_own() == 0 || len > VT_SLOTB || vt_used >= VT_N || (mp_on == 1 && mp_live == 1 && pr_ready == 1) {
+        return vt_node_block(digest, bytes, len);
+    }
+    if vt_find(digest) != VT_NONE {
+        vt_n_block = wadd(vt_n_block, 1);
+        return 0;
+    }
+    let f = vt_free_slot();
+    if f >= VT_N {
+        return vt_node_block(digest, bytes, len);
+    }
+    let b = vt_bytes(vt_keep_slot(f, bytes, len), len);
+    if vt_decode_hdr(b, len) != 0 {
+        return vt_node_block(digest, b, len);
+    }
+    keccak256(mem_sl(b, len, wsub(vt_dh_p, b), vt_dh_n), vt_dh_n, bufaddr(imp_hash));
+    if mem_eq(bufaddr(imp_hash), digest, 32) == 0 {
+        return vt_node_block(digest, b, len);
+    }
+    let t0 = imp_now_us();
+    // the transactions: hashed and posted a batch at a time
+    let bk = vt_vs_w % VT_VSB;
+    vt_vs_w = wadd(vt_vs_w, 1);
+    vt_vs_nb[bk] = 0;
+    vt_vs_hk[bk] = 0;
+    let q = vt_dh_to;
+    let tend = wadd(vt_dh_to, vt_dh_tn);
+    let k = 0;
+    let np = 0;
+    let bad = 0;
+    let it = 0;
+    while q < tend && bad == 0 && it < 257 fuel 257 {     // 256 batches: IMP_MAX_TX
+        it = it + 1;
+        let k0 = k;
+        let m = 0;
+        while q < tend && m < VT_AHB && bad == 0 fuel VT_AHB {
+            if k >= IMP_MAX_TX || q < b || tend > wadd(b, len) {
+                bad = 1;
+                break;
+            }
+            let rem = wsub(tend, q);
+            let qq = mem_sl(b, len, wsub(q, b), rem);
+            if rlp_hdr(qq, wadd(qq, rem)) != 0 {
+                bad = 1;
+                break;
+            }
+            let sp = q;                 // a legacy transaction: its list
+            let sn = wsub(rd_end, q);
+            if rd_list == 0 {
+                sp = rd_off;            // a typed one: its string's payload
+                sn = wsub(rd_end, rd_off);
+            }
+            q = rd_end;
+            vt_ah_sp[m] = sp;
+            vt_ah_sn[m] = sn;
+            mem_st64(bufaddr(vt_ah_src), VT_AHB, m, sp);
+            mem_st64(bufaddr(vt_ah_len), VT_AHB, m, sn);
+            mem_st64(bufaddr(vt_ah_dst), VT_AHB, m, vt_vs_hxp(bk, k));
+            m = m + 1;
+            k = k + 1;
+        }
+        if bad == 1 {
+            break;
+        }
+        if m > 0 {
+            keccak256_many(m, bufaddr(vt_ah_src), bufaddr(vt_ah_len), bufaddr(vt_ah_dst));
+        }
+        let j = 0;
+        while j < m && j < VT_AHB fuel VT_AHB {
+            let kk = wadd(k0, j);
+            vt_vs_jset(bk, kk, 0);
+            let sn = vt_ah_sn[j];
+            if sn > 0 && sn <= VS_MAXB {
+                let sm = sn % (VS_MAXB + 1);    // sn (at most VS_MAXB), bounded for the checker
+                let src = mem_sl(b, len, wsub(vt_ah_sp[j], b), sm);
+                let hp = vt_vs_hxp(bk, kk);
+                let p1 = vs_post(hp, src, sm);
+                vt_vs_jset(bk, kk, p1);
+                if p1 != 0 {
+                    np = wadd(np, 1);
+                }
+            }
+            j = j + 1;
+        }
+    }
+    vs_wake();
+    if bad == 1 || k == 0 {
+        vt_vs_prep = wsub(imp_now_us(), t0);
+        return vt_node_block(digest, b, len);
+    }
+    let r = vt_node_keep(digest, b, len, imp_u(0, I_NUMBER), imp_ms(0), vtx_po(fld(imp_inner(0), I_PARENT)));
+    vt_n_block = wadd(vt_n_block, 1);
+    vt_n_ahead = wadd(vt_n_ahead, 1);
+    mem_copy(mem_sl(bufaddr(vt_vs_d), 128, 32 * bk, 32), bufaddr(imp_hash), 32);
+    vt_vs_nb[bk] = k;
+    vt_vs_hk[bk] = k;
+    vt_vs_np = np;
+    vt_vs_prep = wsub(imp_now_us(), t0);
+    return r;
+}
+
 // At a kept block's arrival (vt_node_block, its decode in pool slot 0):
 // hashes its transactions (mempool.tl mp_txh, kept for its hints and its
 // finalization) and posts each one neither the pool nor the sender cache
@@ -608,6 +786,8 @@ const VT_VSB = 4;
 var vt_vs_jp: [u64; 262144];       // bank b's transaction k at b * IMP_MAX_TX + k: its job's position + 1, 0 none
 var vt_vs_d: [u8; 128];            // the block bank b is for, at 32 b
 var vt_vs_nb: [u64; 4];            // and its transactions (0: none)
+var vt_vs_hk: [u64; 4];            // the transactions whose hashes bank b holds in vt_vs_hx (0: none)
+var vt_vs_hx: [u8; 8388608];       // bank b's transaction k's hash at 32 (b * IMP_MAX_TX + k)
 var vt_vs_w: u64;                  // banks taken (the next one: vt_vs_w % VT_VSB)
 var vt_vs_np: u64;                 // the last block's: jobs posted (node/val_glue.tl's vx line)
 var vt_vs_prep: u64;               // and vt_vs_block's time
@@ -654,6 +834,8 @@ var vt_n_vsw_take: u64;            // senders taken
 var vt_n_vsw_full: u64;            // not posted: the ring's job still with its worker
 var vt_n_vsw_late: u64;            // not taken: not done by the deadline
 var vt_n_vsw_wus: u64;             // time vs_take waited for jobs (us)
+var vt_n_vshx: u64;                // blocks whose hashes came from their bank (vt_vs_hx_use)
+var vt_n_ahead: u64;               // blocks kept ahead with their header alone decoded (vt_node_block_ahead)
 
 // The job at ring position p, and the wake word. Budgets (@insns): today's
 // static bounds, ratchets that only go down (target: the mem_sl call's).
@@ -895,9 +1077,11 @@ fn vt_vs_start() -> u64 {
     if imp_hint_n == n && mem_eq(bufaddr(vt_hint_d), bufaddr(imp_hash), 32) == 1 {
         return 0;               // hinted already
     }
-    mp_hx_for(bufaddr(imp_hash));
-    if mp_txh(0) != n {
-        return 0;
+    if vt_vs_hx_use(bufaddr(imp_hash), n) == 0 {
+        mp_hx_for(bufaddr(imp_hash));
+        if mp_txh(0) != n {
+            return 0;
+        }
     }
     let t0 = vtx_pv(txs);
     let k = 0;
@@ -1037,6 +1221,41 @@ fn vt_vs_jpk(b: u64, k: u64) -> u64 {
     }
     return vt_vs_jp[b * IMP_MAX_TX + k];
 }
+// Sets bank b's job position + 1 for transaction k.
+fn vt_vs_jset(b: u64, k: u64, v: u64) -> u64 {
+    if b >= VT_VSB || k >= IMP_MAX_TX {
+        return 0;               // (never: the callers' k < IMP_MAX_TX, b < VT_VSB)
+    }
+    vt_vs_jp[b * IMP_MAX_TX + k] = v;
+    return 0;
+}
+// Bank b's hash of transaction k (vt_vs_hx); past the banks mem_sl halts.
+@span(return, 32) fn vt_vs_hxp(b: u64, k: u64) -> u64 {
+    let o = 8388608;
+    if b < VT_VSB && k < IMP_MAX_TX {
+        o = 32 * (b * IMP_MAX_TX + k);
+    }
+    return mem_sl(bufaddr(vt_vs_hx), 8388608, o, 32);
+}
+// The hashes of the block with digest d32 and n transactions into mp_hx
+// from the bank that kept them (vt_vs_block's, vt_node_block_ahead's)
+// instead of hashing them again (mempool.tl mp_txh: the bank's block was
+// posted ahead, and mp_hx now holds a later block's): 1 when the bank had
+// them, else 0.
+@span(d32, 32) fn vt_vs_hx_use(d32: u64, n: u64) -> u64 {
+    let b = vt_vs_find(d32, n);
+    if b >= VT_VSB || vt_vs_hk[b] != n || n == 0 || n > MP_HXN {
+        return 0;
+    }
+    let k = 0;
+    while k < n && k < MP_HXN fuel IMP_MAX_TX {
+        mem_copy(mp_hxp(k), vt_vs_hxp(b, k), 32);
+        k = k + 1;
+    }
+    mp_hx_set(d32, n);
+    vt_n_vshx = wadd(vt_n_vshx, 1);
+    return 1;
+}
 fn vt_vs_block() -> u64 {
     if vs_n == 0 || vt_find(bufaddr(imp_hash)) >= VT_N {
         return 0;
@@ -1062,11 +1281,17 @@ fn vt_vs_block() -> u64 {
     let bk = vt_vs_w % VT_VSB;
     vt_vs_w = wadd(vt_vs_w, 1);
     vt_vs_nb[bk] = 0;
+    vt_vs_hk[bk] = 0;
     let o = bk * IMP_MAX_TX;
     mp_hx_for(bufaddr(imp_hash));
     if mp_txh(0) != n {
         rt_fatal(70);       // the same block's transaction list
         return 0;
+    }
+    let hk = 0;
+    while hk < n && hk < MP_HXN fuel IMP_MAX_TX {
+        mem_copy(vt_vs_hxp(bk, hk), mp_hxp(hk), 32);
+        hk = hk + 1;
     }
     let base = vtx_pv(txs);
     let np = 0;
@@ -1094,6 +1319,7 @@ fn vt_vs_block() -> u64 {
     vs_wake();                       // for the rest
     mem_copy(mem_sl(bufaddr(vt_vs_d), 128, 32 * bk, 32), bufaddr(imp_hash), 32);
     vt_vs_nb[bk] = n;
+    vt_vs_hk[bk] = n;
     vt_vs_np = np;
     vt_vs_prep = wsub(imp_now_us(), t0);
     return 0;
@@ -1216,7 +1442,14 @@ fn vt_ctx_ok() -> u64 {
     if vt_ctx_on == 0 {
         return 1;
     }
-    let hdr = fld(0, 0);
+    return vt_ctx_ok_at(fld(0, 0));
+}
+
+// vt_ctx_ok of the TempoHeader in pool slot hdr (vt_decode_hdr's: slot 0).
+fn vt_ctx_ok_at(hdr: u64) -> u64 {
+    if vt_ctx_on == 0 {
+        return 1;
+    }
     if vtx_pl(hdr) < 5 {
         return 0;
     }
@@ -1383,11 +1616,13 @@ fn vt_mp_hints(hdr: u64) -> u64 {
     let hf1 = imp_hf_at(imp_u(hdr, I_TIMESTAMP)) + 1;
     // the transactions' hashes, batched and kept for the finalization's
     // mp_seen (mempool.tl mp_txh)
-    mp_hx_for(bufaddr(imp_hash));
     mh_begin(bufaddr(imp_hash), imp_u(hdr, I_NUMBER));   // its entries marked as found: node/pr_held.tl
-    if mp_txh(0) != n {
-        rt_fatal(70);       // the same block's transaction list
-        return 0;
+    if vt_vs_hx_use(bufaddr(imp_hash), n) == 0 {
+        mp_hx_for(bufaddr(imp_hash));
+        if mp_txh(0) != n {
+            rt_fatal(70);       // the same block's transaction list
+            return 0;
+        }
     }
     let got = 0;
     let m = 0;                // the unhinted, listed in vt_rw_u
@@ -2170,8 +2405,11 @@ fn vt_prune() -> u64 {
     if vt_st[s] == VtSt.Valid || ovl_has(digest) == 1 {
         let ok = 1;
         if vt_ctx_on == 1 {
+            // only the header's context is read: its header decoded alone
+            // (the block decoded whole when it executed)
             ok = 0;
-            if vt_decode(vt_raw[s], vt_len[s]) == 0 && vt_ctx_ok() == 1 {
+            vt_n_ctxdec = wadd(vt_n_ctxdec, 1);
+            if vt_decode_hdr(vt_raw[s], vt_len[s]) == 0 && vt_ctx_ok_at(0) == 1 {
                 ok = 1;
             }
         }

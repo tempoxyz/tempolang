@@ -6262,9 +6262,13 @@ var vg_sr_n: u64;
 var vg_m_sdk: [u8; 40] = " disk state ahead of the block store ";
 
 // The stored block at height h read into buf2 and kept by the voter before
-// its parent imports (vt_node_block, as a block that arrives ahead of its
-// parent): the sender workers recover its senders (voter.tl vt_vs_block)
-// while this thread imports the parent. 1 when kept, else 0.
+// its parent imports (voter.tl vt_node_block_ahead: its header alone
+// decoded, its transactions hashed and posted): the sender workers recover
+// its senders while this thread imports the parent, and the replay's next
+// step imports it from buf2 without reading it again (vg_sr_cl, vg_sr_bl:
+// its record's lengths). 1 when read, else 0.
+var vg_sr_cl: u64;
+var vg_sr_bl: u64;
 var vg_sr_d2: [u8; 32];
 const VG_SR_BUF = 8389696;          // BS_HDR + BS_CMAX + BS_BMAX
 @span(buf2, VG_SR_BUF) fn vg_sr_ahead(h: u64, buf2: u64) -> u64 {
@@ -6272,8 +6276,16 @@ const VG_SR_BUF = 8389696;          // BS_HDR + BS_CMAX + BS_BMAX
     if e == U64_ALL || bs_read(e, buf2, VG_SR_BUF) == 0 {
         return 0;
     }
+    let cl = bs_cl;
+    let bl = bs_bl;
+    if cl > BS_CMAX || bl > BS_BMAX {
+        return 0;               // (never: bs_read checked them)
+    }
+    vg_sr_cl = cl;
+    vg_sr_bl = bl;
     mem_copy(bufaddr(vg_sr_d2), buf2 + 24, 32);
-    vt_node_block(bufaddr(vg_sr_d2), buf2 + BS_HDR + bs_cl, bs_bl);
+    let bp = mem_sl(buf2, VG_SR_BUF, BS_HDR + cl, bl);
+    vt_node_block_ahead(bufaddr(vg_sr_d2), bp, bl);
     return 1;
 }
 
@@ -6292,23 +6304,51 @@ fn vg_store_replay() -> u64 {
         }
         return 0;
     }
-    let buf = nd_alloc(BS_HDR + BS_CMAX + BS_BMAX);
-    let buf2 = nd_alloc(VG_SR_BUF);  // the next block's, read ahead (vg_sr_ahead)
+    // two block buffers: this block's (at side) and the next one's, read
+    // ahead (vg_sr_ahead), which becomes this block's at the next step
+    let bb = nd_alloc(2 * VG_SR_BUF);
+    let side = 0;                // this block's buffer's offset in bb (0 or VG_SR_BUF)
     let from = wadd(vt_tip_num, 1);
     let stop = 0;                // the height a stored block failed at (0: none)
     let stopc = 0;               // and its code
     let stopk = 0;               // 1: the voter kept it (verified, refused or not final)
+    let ah = 0;                  // the height buf2 holds, read ahead (0: none)
     let k = 0;
     while k < 4294967296 fuel 4294967296 {
         k = k + 1;
         let h = wadd(vt_tip_num, 1);
-        let e = bs_by_height(h);
-        if e == U64_ALL || bs_read(e, buf, BS_HDR + BS_CMAX + BS_BMAX) == 0 {
-            break;
+        let cl = 0;
+        let n = 0;
+        if ah != 0 && ah == h {
+            // read ahead: the buffers swap
+            if side == 0 {
+                side = VG_SR_BUF;
+            } else {
+                side = 0;
+            }
         }
-        let cl = bs_cl;
+        let o2 = 0;
+        if side == 0 {
+            o2 = VG_SR_BUF;
+        }
+        let buf = mem_sl(bb, 2 * VG_SR_BUF, side, VG_SR_BUF);
+        let buf2 = mem_sl(bb, 2 * VG_SR_BUF, o2, VG_SR_BUF);
+        if ah != 0 && ah == h {
+            cl = vg_sr_cl;
+            n = vg_sr_bl;
+        } else {
+            let e = bs_by_height(h);
+            if e == U64_ALL || bs_read(e, buf, BS_HDR + BS_CMAX + BS_BMAX) == 0 {
+                break;
+            }
+            cl = bs_cl;
+            n = bs_bl;
+        }
+        ah = 0;
+        if cl > BS_CMAX || n > BS_BMAX {
+            break;              // (never: bs_read checked them)
+        }
         let b = buf + BS_HDR + cl;
-        let n = bs_bl;
         mem_copy(bh, buf + 24, 32);
         let sd = mem_sl(buf, BS_HDR + BS_CMAX + BS_BMAX, 24, 32);
         if h <= sb {
@@ -6318,8 +6358,8 @@ fn vg_store_replay() -> u64 {
             }
         } else {
             vt_node_block(bufaddr(vga_bh), b, n);
-            if vs_n != 0 {
-                vg_sr_ahead(wadd(h, 1), buf2);
+            if vs_n != 0 && vg_sr_ahead(wadd(h, 1), buf2) == 1 {
+                ah = wadd(h, 1);
             }
             vg_commit(sd, 0, h, 0, 0);
         }
@@ -6336,7 +6376,8 @@ fn vg_store_replay() -> u64 {
             break;
         }
         vg_sr_n = wadd(vg_sr_n, 1);
-        vg_input_boundary(mem_sl(buf, BS_HDR + BS_CMAX + BS_BMAX, BS_HDR + cl, n), n);
+        let bn = n;
+        vg_input_boundary(mem_sl(buf, BS_HDR + BS_CMAX + BS_BMAX, BS_HDR + cl, bn), bn);
     }
     if sb > vt_tip_num {
         vga_puts(bufaddr(vg_m_node), 16);
