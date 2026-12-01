@@ -11187,8 +11187,12 @@ lean/Tl0/X86Bit.lean and lean/Tl0/X86Clz.lean do the same for w_pick and
 w_nlz32 (the second by per-instruction and per-block lemmas, so its 32
 paths cost five block applications), which the shift forms (shl, shr, sar
 by an immediate, 1 or cl) in the model make possible.
+lean/Tl0/X86Cmp.lean proves it for w_lt_s, the 256-bit compare: one lemma
+covers an iteration at any limb (both loads, the address carries the
+@span contract rules out, the compare's three ends), so the loop's four
+iterations are four applications of it.
 
-Claims proved ratchet: claims_proved >= 6 rows (scripts/meter.d/claims.sh through scripts/claims.sh --meter: proved rows whose source still has the row's sha256; it only rises)
+Claims proved ratchet: claims_proved >= 7 rows (scripts/meter.d/claims.sh through scripts/claims.sh --meter: proved rows whose source still has the row's sha256; it only rises)
 
 Claims validated ratchet: claims_validated >= 43 functions (word.tl's functions tl0tv validated whose definition and callees are unchanged since, docs/claims/tl0tv.tsv; 43 of 81 at the first count, on a loaded Hand with a 60 s limit; it only rises)
 
