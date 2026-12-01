@@ -3218,7 +3218,9 @@ fn t0_enum() -> u64 {
     // Kind families are checked in programs that declare an enum or an
     // @expand function; one that only spells @kinds (a file it shares with
     // the node, such as x86dec.tl in tlc itself) just drops the attribute.
-    en_famon = en_sym_enum != 0 || en_sym_expand != 0 || mc_n[12] != 0;
+    // A machine alone does not turn them on: a set-once machine in a file
+    // every program shares (rt.tl) leaves their const families as they are.
+    en_famon = en_sym_enum != 0 || en_sym_expand != 0;
     en_sym_match = en_word(1, 0);
     en_sym_names = en_word(2, 1);
     en_sym_count = en_word(3, 1);

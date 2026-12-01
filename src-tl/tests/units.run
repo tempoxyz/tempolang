@@ -145,6 +145,8 @@ build0 < tests/session/ok_ghost_token.tl
 build0 < tests/machine/ok_bytes_flag.tl
 build0 < tests/machine/ok_bytes_machine.tl
 build0 < tests/machine/ok_flag.tl
+build0 < tests/machine/ok_set_once.tl
+build0 < tests/machine/ok_set_once_flag.tl
 build0 < tests/machine/ok_local.tl
 build0 < tests/machine/ok_slots.tl
 build0 < tests/machine/ok_state.tl

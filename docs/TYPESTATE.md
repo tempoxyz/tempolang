@@ -252,6 +252,28 @@ ELF, which scripts/test.sh compares (cmp); so a converted flag is at least
 as fast. A place is a u64: a `[u8; N]` flag table is converted by widening
 it, which changes its layout (or kept as it is until tl0c has u8 enums).
 
+Set-once flags. A 0/1 global set once at init (`inited = 1`) is the
+commonest implicit state and the smallest machine:
+
+    machine Mode {
+        Off, On;
+        Off -> On;
+    }
+    var g: Mode;
+
+It builds to the same bytes as the u64 flag (Off is 0, On is 1;
+tests/machine/ok_set_once.tl and ok_set_once_flag.tl, compared by
+scripts/test.sh): `g = Mode.On` replaces `g = 1`, and a branch
+`if g == Mode.On` replaces `if g == 1`. Without `On -> On;` a set where
+g may already be On is 262, so the init tests the flag first or the
+machine declares the self-edge. A converted flag leaves implicit_state (a
+machine-typed place is not a u64 to scripts/meter.d/state.sh), so the push
+that converts it lowers docs/ARCHITECTURE.md's "State ratchet:
+implicit_state <= N" line by the places converted. A machine does not turn
+on the kind-family check (160) the way an enum does, so one shared
+set-once machine can live in rt.tl (tests/machine/shared_once.tl and
+family_user.tl, built as two files).
+
 Relation to the other types: sessions (120-127) follow tokens and their
 linearity; a machine's place is its own owner, and 263 is its linearity
 (no copy of the state outlives the next store). Units and sealed types

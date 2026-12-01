@@ -691,6 +691,13 @@ if [ -x "$T/t_units" ]; then
     if [ $code = 0 ]; then ok "tests/machine run ${f##*/}"; else bad "tests/machine run ${f##*/}" "exit $code: $(head -c 200 "$T/machine_ok.err")"; fi
   done
   if "$T/t_units" build0 < tests/machine/ok_bytes_machine.tl > "$T/machine_b1" 2> /dev/null && "$T/t_units" build0 < tests/machine/ok_bytes_flag.tl > "$T/machine_b2" 2> /dev/null && cmp -s "$T/machine_b1" "$T/machine_b2"; then ok "tests/machine zero cost"; else bad "tests/machine zero cost" "ok_bytes_machine.tl and ok_bytes_flag.tl differ"; fi
+  if "$T/t_units" build0 < tests/machine/ok_set_once.tl > "$T/machine_s1" 2> /dev/null && "$T/t_units" build0 < tests/machine/ok_set_once_flag.tl > "$T/machine_s2" 2> /dev/null && cmp -s "$T/machine_s1" "$T/machine_s2"; then ok "tests/machine set-once zero cost"; else bad "tests/machine set-once zero cost" "ok_set_once.tl and ok_set_once_flag.tl differ"; fi
+  # a machine in a shared first file (rt.tl's place) leaves the next file's
+  # kind families unchecked: no 160 (tl0c/enum.tl en_famon)
+  { cat tests/machine/shared_once.tl; printf '
+'; cat tests/machine/family_user.tl; printf '
+'; } > "$T/machine_f.src"
+  if "$T/t_units" build0 < "$T/machine_f.src" > "$T/machine_f" 2> "$T/machine_f.err" && chmod +x "$T/machine_f" && "$T/machine_f"; then ok "tests/machine shared machine, no kind families"; else bad "tests/machine shared machine, no kind families" "$(head -c 200 "$T/machine_f.err")"; fi
 fi
 
 # tests/sugar (docs/HILLCLIMB.md, "Implemented: sugar"): each X_sugar.tl
