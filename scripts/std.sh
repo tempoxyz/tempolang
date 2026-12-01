@@ -21,9 +21,15 @@
 # its path under src-tl/ (--prefix '' from src-tl/: std/ring.tl, as
 # scripts/list.sh prints). The files given print as given. A file list with
 # no use line prints unchanged. Exit 2 on an unknown module or a cycle.
+# The modules come from the working directory's src-tl/std when it has one,
+# or from its std when it is itself a src-tl (a copy of the tree being built,
+# as tests/bugrev/run.sh makes and builds from), else from this checkout's;
+# a module the list names by hand is the same file either way.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 S=$root/src-tl
+[ ! -d src-tl/std ] || S=$(cd src-tl && pwd -P)
+[ -d src-tl/std ] || [ ! -d std ] || [ "$(basename "$(pwd -P)")" != src-tl ] || S=$(pwd -P)
 cmd=${1:-}
 [ $# -gt 0 ] && shift
 prefix=

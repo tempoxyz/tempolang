@@ -9,6 +9,8 @@
 // cache off, so every call pays the full scalar multiplication) and
 // repeated-keys (the cache on: the file's 10 keys stay cached).
 
+use std::hex;
+
 var eb_ts: [u8; 16];
 var eb_r: [u64; 7];
 @range(MAX_SRC) var eb_pos: u64;
@@ -19,19 +21,6 @@ fn eb_now() -> u64 {
     }
     let p = bufaddr(eb_ts);
     return wadd(wmul(load64(p), 1000000000), load64(p + 8));
-}
-
-fn eb_hexv(c: u64) -> u64 {
-    if c >= '0' && c <= '9' {
-        return c - '0';
-    }
-    if c >= 'a' && c <= 'f' {
-        return c - 'a' + 10;
-    }
-    if c >= 'A' && c <= 'F' {
-        return c - 'A' + 10;
-    }
-    return 16;
 }
 
 fn eb_skip() -> u64 {
@@ -50,7 +39,7 @@ fn eb_hex(a: u64) -> u64 {
     eb_skip();
     let p = eb_pos;
     let s = p;
-    while p < len && eb_hexv(src[p]) < 16 fuel MAX_SRC {
+    while p < len && std_hex_val(src[p]) < 16 fuel MAX_SRC {
         p = p + 1;
     }
     eb_pos = p;
@@ -73,7 +62,7 @@ fn eb_hex(a: u64) -> u64 {
         let k = s + i;
         if q < 64 && k < len {
             let o = 31 - q / 2;
-            store8(a + o, (load8(a + o) | ((eb_hexv(src[k]) & 15) << (4 * (q % 2)))) & 255);
+            store8(a + o, (load8(a + o) | ((std_hex_val(src[k]) & 15) << (4 * (q % 2)))) & 255);
         }
         i = i + 1;
     }

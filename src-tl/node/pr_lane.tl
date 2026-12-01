@@ -42,6 +42,8 @@
 //    sender first posts its jobs with the sender, j + 58, and was not hit).
 //    The job is decoded again by rcw_one with the sender as the job's.
 
+use std::bytes;
+
 @deterministic;
 
 const PRL_J = 336;                 // a job's bytes 336..368: the fee payer's balance slot (rcw_cls, a 0x76 job)
@@ -95,21 +97,6 @@ fn prl_short(l: u64) -> u64 {
     return 0;
 }
 
-// The 32 (prl_cp32) or 20 (prl_cp20) bytes at s to d: fixed-size copies
-// (hd_copy's loop is bounded only by its n <= 16 MiB).
-@total @span(d, 32, s, 32) fn prl_cp32(d: u64, s: u64) -> u64 {
-    store64(d, load64(s));
-    store64(d + 8, load64(s + 8));
-    store64(d + 16, load64(s + 16));
-    store64(d + 24, load64(s + 24));
-    return 0;
-}
-@total @span(d, 20, s, 20) fn prl_cp20(d: u64, s: u64) -> u64 {
-    store64(d, load64(s));
-    store64(d + 8, load64(s + 8));
-    store64(d + 12, load64(s + 12));
-    return 0;
-}
 // 1 when the 20 bytes at a and b are equal (hd_eqs' loop has no bound).
 @total @span(a, 20, b, 20) fn prl_eq20(a: u64, b: u64) -> u64 {
     return ((load64(a) ^ load64(b)) | (load64(a + 8) ^ load64(b + 8)) | (load64(a + 12) ^ load64(b + 12))) == 0;
@@ -124,8 +111,8 @@ fn prl_short(l: u64) -> u64 {
         return 0;
     }
     let e = mem_sl(bufaddr(prl_tab), PRL_TAB, a * PRL_W, PRL_W);
-    prl_cp32(mem_sl(e, PRL_W, 0, 32), mem_sl(r, RCW_HDR, PRL_J, 32));
-    prl_cp20(mem_sl(e, PRL_W, 32, 20), mem_sl(r, RCW_HDR, RCW_A_PAY, 20));
+    std_bytes_cp32(mem_sl(e, PRL_W, 0, 32), mem_sl(r, RCW_HDR, PRL_J, 32));
+    std_bytes_cp20(mem_sl(e, PRL_W, 32, 20), mem_sl(r, RCW_HDR, RCW_A_PAY, 20));
     mem_st8(e, PRL_W, 52, 1);
     return 0;
 }
@@ -149,7 +136,7 @@ fn prl_short(l: u64) -> u64 {
         let e = mem_sl(bufaddr(prl_tab), PRL_TAB, s * PRL_W, PRL_W);
         if mem_ld8(e, PRL_W, 52) == 1 && prl_eq20(mem_sl(e, PRL_W, 32, 20), holder20) == 1 {
             hd_mkey(hd_bp(), holder20, 20);
-            prl_cp32(out32, mem_sl(e, PRL_W, 0, 32));
+            std_bytes_cp32(out32, mem_sl(e, PRL_W, 0, 32));
             vt_n_prl_bal = wadd(vt_n_prl_bal, 1);
             return 0;
         }

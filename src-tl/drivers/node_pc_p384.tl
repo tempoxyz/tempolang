@@ -19,6 +19,8 @@
 // with the frozen one); "diff0" runs it with the generated code off
 // (node/pc_p384_jit.tl).
 
+use std::hex;
+
 var p384d_pos: u64;
 var p384d_line: u64;
 // The inputs: a V line's e r s x y (0..240), an H line's digest (240..304),
@@ -26,19 +28,6 @@ var p384d_line: u64;
 const P384D_MN = 1048576;
 var p384d_m: [u8; P384D_MN];
 var p384d_lbl: [u8; 40] = "p384 sha384 cases= ok= bad= got exp BAD";
-
-fn p384d_hexv(c: u64) -> u64 {
-    if c >= '0' && c <= '9' {
-        return c - '0';
-    }
-    if c >= 'a' && c <= 'f' {
-        return c - 'a' + 10;
-    }
-    if c >= 'A' && c <= 'F' {
-        return c - 'A' + 10;
-    }
-    return 16;
-}
 
 fn p384d_skip() -> u64 {
     let pos = p384d_pos;
@@ -62,7 +51,7 @@ fn p384d_skip() -> u64 {
     }
     let s = pos;
     let it = 0;
-    while it < MAX_SRC && pos < len && p384d_hexv(src[pos]) < 16 fuel MAX_SRC {
+    while it < MAX_SRC && pos < len && std_hex_val(src[pos]) < 16 fuel MAX_SRC {
         it = it + 1;
         pos = pos + 1;
     }
@@ -85,8 +74,8 @@ fn p384d_skip() -> u64 {
             rt_fatal(70);
             return 0;
         }
-        let hi = p384d_hexv(src[a]) & 15;
-        let lo = p384d_hexv(src[a + 1]) & 15;
+        let hi = std_hex_val(src[a]) & 15;
+        let lo = std_hex_val(src[a + 1]) & 15;
         if i >= cap {
             rt_fatal(70);
             return 0;

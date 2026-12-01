@@ -39,6 +39,8 @@ else
 shift
 out=; files=
 while [ $# -gt 0 ]; do if [ "$1" = -o ]; then out=$2; shift 2; else files="$files $1"; shift; fi; done
+# the std modules the files use (scripts/std.sh), as tests/crypto/tlc.sh links them
+files=$(sh scripts/std.sh expand $files) || exit 2
 for f in $files; do
   case $f in */node/val_rpc_none.tl) f=src-tl/tests/refck_x3_rpc.tl ;; esac
   case $f in

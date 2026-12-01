@@ -1,8 +1,10 @@
 rt.tl
 sys.tl
+lib/mem.tl
 xe/xe_sys.tl
 xe/xe_mem.tl
 xe/xe_rec.tl
+std/bytes.tl
 xe/xe_kern.tl
 xe/xe_pool.tl
 xe/xe_par.tl

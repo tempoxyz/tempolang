@@ -43,34 +43,57 @@ build() {
   [ -f "$lst" ] || { echo "conc: no list $lst"; return 1; }
   : > "$T/$h.src"; : > "$T/$h.map"
   fid=0
+  sfid=$(grep -c '^!' "$lst")
+  # the std modules the list's files use (scripts/std.sh), each as an entry
+  # just before the first file that uses it: instrumented (!) when it is a
+  # std/ file an instrumented file uses, since its loads and stores are that
+  # file's own (a helper moved onto std keeps its accesses under the checker),
+  # else plain
+  bang=$(sed -n 's/^!\([^[:space:]]*\).*/\1/p' "$lst")
+  # shellcheck disable=SC2086
+  bang=$(if [ -n "$bang" ]; then cd "$ROOT/src-tl" && sh "$ROOT/scripts/std.sh" deps --prefix '' $bang; fi)
+  seen=
+  while read -r f rest; do
+    case $f in ''|'#'*|edit) continue ;; esac
+    g=${f#!}
+    for m in $(cd "$ROOT/src-tl" && sh "$ROOT/scripts/std.sh" deps --prefix '' $seen "$g"); do
+      case "$m" in std/*) case " $(echo $bang) " in *" $m "*) m="!$m" ;; esac ;; esac
+      printf '%s\n' "$m"; seen="$seen ${m#!}"
+    done
+    seen="$seen $g"
+    printf '%s\n' "$f"
+  done < "$lst" > "$T/$h.lst"
   while read -r f rest; do
     case $f in ''|'#'*|edit) continue ;; esac
     case $f in
       '!'*)
-        f=${f#!}; fid=$((fid + 1))
-        cp "$ROOT/src-tl/$f" "$T/$h.$fid.tl"
+        # a std/ module takes an id after the list's own instrumented files,
+        # whose ids (and so the harnesses' coverage counts) stay as they were
+        f=${f#!}
+        case $f in std/*) sfid=$((sfid + 1)); id=$sfid ;; *) fid=$((fid + 1)); id=$fid ;; esac
+        cp "$ROOT/src-tl/$f" "$T/$h.$id.tl"
         grep "^edit $f " "$lst" > "$T/$h.edits"
         while read -r _ _ e; do
-          cp "$T/$h.$fid.tl" "$T/$h.prev"
-          perl -0pi -e "$e" "$T/$h.$fid.tl"
+          cp "$T/$h.$id.tl" "$T/$h.prev"
+          perl -0pi -e "$e" "$T/$h.$id.tl"
           # an edit must change the copy, but for a guard ($_ = "message"
           # unless /text/: it replaces the copy when the text is gone)
           # (CONC_LAX=1: it may not apply, for tests/bugrev cases whose own
           # edit of the real file takes the place of the harness's canary)
           case $e in '$_ = "'*) ;; *)
-            if cmp -s "$T/$h.prev" "$T/$h.$fid.tl" && [ "${CONC_LAX:-0}" != 1 ]; then echo "conc: $h: an edit did not apply to $f: $e"; return 1; fi ;;
+            if cmp -s "$T/$h.prev" "$T/$h.$id.tl" && [ "${CONC_LAX:-0}" != 1 ]; then echo "conc: $h: an edit did not apply to $f: $e"; return 1; fi ;;
           esac
         done < "$T/$h.edits"
-        perl "$C/inst.pl" "$fid" "$T/$h.$fid.tl" > "$T/$h.$fid.i" || return 1
+        perl "$C/inst.pl" "$id" "$T/$h.$id.tl" > "$T/$h.$id.i" || return 1
         # the copy keeps every line where it was (reports name the real lines)
-        [ "$(wc -l < "$T/$h.$fid.i")" = "$(wc -l < "$T/$h.$fid.tl")" ] || { echo "conc: $h: inst.pl moved lines of $f"; return 1; }
-        cat "$T/$h.$fid.i" >> "$T/$h.src"
-        echo "$fid $f" >> "$T/$h.map" ;;
+        [ "$(wc -l < "$T/$h.$id.i")" = "$(wc -l < "$T/$h.$id.tl")" ] || { echo "conc: $h: inst.pl moved lines of $f"; return 1; }
+        cat "$T/$h.$id.i" >> "$T/$h.src"
+        echo "$id $f" >> "$T/$h.map" ;;
       # the other files' determinism roots would reach the hooks too
       *) perl -pe 's/^\@deterministic;[ \t]*$//; s/\@deterministic[ \t]+(?=(?:\@\S.*?\s)?fn\s)//g' "$ROOT/src-tl/$f" >> "$T/$h.src" || return 1 ;;
     esac
     printf '\n\034' >> "$T/$h.src"
-  done < "$lst"
+  done < "$T/$h.lst"
   "$TL0C" build0 < "$T/$h.src" > "$T/$h.part" 2> "$T/$h.err" || { echo "conc: $h does not build: $(head -c 300 "$T/$h.err")"; return 1; }
   # a fresh inode for the program: a process that still holds the build's
   # output open for writing (ETXTBSY at exec) holds the old one

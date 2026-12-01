@@ -18,6 +18,8 @@
 //   xe_st [seed] [ops] [mode]
 // Prints one summary line; exit 0 iff no mismatch.
 
+use std::bytes;
+
 const XT_NA = 16;
 const XT_NS = 64;
 const XT_NU = 1040;       // XT_NA * (XT_NS + 1): slot keys, then one account key per address
@@ -152,7 +154,7 @@ var xt_st: [u8; 8];
     if xt_kind(u) == XsKind.Slot {
         keccak256(xt_slotp(u), 32, bufaddr(xt_h));
     } else {
-        xs_zero32(bufaddr(xt_h));
+        std_bytes_zero32(bufaddr(xt_h));
     }
     if xt_eq32(bufaddr(xt_h), xk_hslot(kid)) == 0 {
         return 0;
@@ -394,7 +396,7 @@ fn xt_keys(ops: u64) -> u64 {
 
 // Value word i: bytes 0..23 zero, then i big-endian; and back.
 @span(p, 32) fn xt_word(p: u64, i: u64) -> u64 {
-    xs_zero32(p);
+    std_bytes_zero32(p);
     let k = 0;
     while k < 8 fuel 8 {
         store8(p + 31 - k, (i >> (8 * k)) & 255);
@@ -536,8 +538,8 @@ var xt_fp: [u8; 6144];
 var xt_fk: [u8; 384];
 @span(return, 128) @pre(i < 48) fn xt_fpe(i: u64) -> u64 { return bufaddr(xt_fp) + 128 * i; }
 @span(e, 128) @pre(u < XT_NAS) fn xt_fpset(e: u64, u: u64, f: u64) -> u64 {
-    xs_cp32(e, xt_sp(u % XT_NS));
-    xs_cp20(e + 32, xt_ap(u / XT_NS));
+    std_bytes_cp32(e, xt_sp(u % XT_NS));
+    std_bytes_cp20(e + 32, xt_ap(u / XT_NS));
     store64(e + 56, f);
     return 0;
 }

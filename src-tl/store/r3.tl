@@ -58,6 +58,8 @@
 //
 // The layout of every buffer is below; r3_sys.tl holds the syscalls.
 
+use std::bytes;
+
 @deterministic;
 
 const R3_HALT = 87;
@@ -7614,17 +7616,6 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
     return 0;
 }
 
-// 32 bytes from s to d, four words (the publishes' keys and values: a fixed
-// length, so their bounds are four loads and stores).
-@insns(40)
-@span(d, 32, s, 32) fn r3_cp32(d: u64, s: u64) -> u64 {
-    store64(d, load64(s));
-    store64(d + 8, load64(s + 8));
-    store64(d + 16, load64(s + 16));
-    store64(d + 24, load64(s + 24));
-    return 0;
-}
-
 // A storage write: owner and slot the 32-byte hashed keys, val the 32-byte
 // big-endian value (zero deletes). Routed by the fixed partition only (its
 // per-write cost stays constant: no region lookup here); a producer with
@@ -7653,9 +7644,9 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
     let at = r3_slot_at(w);
     let sh = r3_sh();
     pf_w64(sh, R3_SHB, at, R3Rec.Slot);
-    r3_cp32(mpt_sl(sh, R3_SHB, at + 16, 32), owner);
-    r3_cp32(mpt_sl(sh, R3_SHB, at + 48, 32), slot);
-    r3_cp32(mpt_sl(sh, R3_SHB, at + 80, 32), val);
+    std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 16, 32), owner);
+    std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 48, 32), slot);
+    std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 80, 32), val);
     return r3_publish(w, 1);
 }
 
@@ -7686,13 +7677,13 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
     let sh = r3_sh();
     pf_w64(sh, R3_SHB, at, R3Rec.Acct);
     pf_w64(sh, R3_SHB, at + 8, nonce);
-    r3_cp32(mpt_sl(sh, R3_SHB, at + 16, 32), addr);
-    r3_cp32(mpt_sl(sh, R3_SHB, at + 48, 32), bal);
-    r3_cp32(mpt_sl(sh, R3_SHB, at + 80, 32), code);
+    std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 16, 32), addr);
+    std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 48, 32), bal);
+    std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 80, 32), code);
     r3_head[w] = wadd(r3_head[w], 1);
     let at2 = r3_slot_at(w);
     pf_w64(sh, R3_SHB, at2, R3Rec.Acct2);
-    r3_cp32(mpt_sl(sh, R3_SHB, at2 + 16, 32), cc);
+    std_bytes_cp32(mpt_sl(sh, R3_SHB, at2 + 16, 32), cc);
     r3_head[w] = wsub(r3_head[w], 1);
     return r3_publish(w, 2);
 }
@@ -7705,7 +7696,7 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
         let at = r3_slot_at(w);
         let sh = r3_sh();
         pf_w64(sh, R3_SHB, at, R3Rec.Del);
-        r3_cp32(mpt_sl(sh, R3_SHB, at + 16, 32), addr);
+        std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 16, 32), addr);
         r3_publish0(w, 1);
         w = w + 1;
     }
@@ -7869,7 +7860,7 @@ var r3_wq_steps: u64;      // stats: steps taken
         let at = r3_slot_at(w);
         let sh = r3_sh();
         pf_w64(sh, R3_SHB, at, R3Rec.Warm);
-        r3_cp32(mpt_sl(sh, R3_SHB, at + 16, 32), owner);
+        std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 16, 32), owner);
         r3_publish0(w, 1);
         w = w + 1;
     }

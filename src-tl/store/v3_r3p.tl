@@ -40,6 +40,8 @@
 // v3p_pmode (tests and A/B; the node's TL_D3_R3_PROV): bit 0 no bucket kept,
 // bit 1 LEAVES answers again (r3 inserts and hashes every leaf).
 
+use std::bytes;
+
 @deterministic;
 
 const V3P_LVB = 917504;           // R3_LVCAP * R3_LE
@@ -524,8 +526,8 @@ fn v3p_crefs(lo: u64, hi: u64) -> u64 {
     v3p_ok = V3pAns.Fresh;
     v3p_qst = st;
     v3p_qd = d;
-    v2_cp32(bufaddr(v3p_qown), owner);
-    v2_cp32(bufaddr(v3p_qkey), key);
+    std_bytes_cp32(bufaddr(v3p_qown), owner);
+    std_bytes_cp32(bufaddr(v3p_qkey), key);
     v3p_n_lv = wadd(v3p_n_lv, 1);
     return n;
 }
@@ -536,7 +538,7 @@ fn v3p_crefs(lo: u64, hi: u64) -> u64 {
     if vl > V2_VMAX || vl > R3_VMAX {
         return v2_halt(V2_HALT + 7);
     }
-    v2_cp32(out, l);
+    std_bytes_cp32(out, l);
     pf_w64(out, R3_SB, 88, vl);
     rlp_copy_from(out, R3_SB, 96, l, V2_LR, 40, vl);
     return R3Sum.Leaf;
@@ -549,7 +551,7 @@ fn v3p_crefs(lo: u64, hi: u64) -> u64 {
     if b >= 64 {
         return v2_halt(V2_HALT + 8);
     }
-    v2_cp32(out, sample);
+    std_bytes_cp32(out, sample);
     pf_w64(out, R3_SB, 32, b);
     pf_w64(out, R3_SB, 40, 33);
     pf_w8(out, R3_SB, 48, 0xa0);
@@ -883,7 +885,7 @@ fn v3p_pv_add(t0: u64, m0: u64) -> u64 {
         if vl > V2_VMAX || vl > R3_VMAX {
             return v2_halt(V2_HALT + 7);
         }
-        v2_cp32(out, mpt_sl(s, V2_SE, 32, 32));
+        std_bytes_cp32(out, mpt_sl(s, V2_SE, 32, 32));
         pf_w64(out, R3_SB, 88, vl);
         rlp_copy_from(out, R3_SB, 96, vp, V2_VE, 8, vl);
         return R3Sum.Leaf;
