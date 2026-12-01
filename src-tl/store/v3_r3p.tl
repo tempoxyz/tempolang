@@ -31,9 +31,22 @@
 const V3P_LVB = 917504;           // R3_LVCAP * R3_LE
 
 var v3p_slot: [u64; 16];          // the workers' reader slots (v2e_reserve's id + 1)
-var v3p_held: u64;                // 1: this worker holds its slot
+// This worker's reader slot: not held yet, or held (v3p_hold, once).
+machine V3pSlot {
+    Free, Held;
+    Free -> Held;
+}
+var v3p_held: V3pSlot;
 var v3p_n: u64;                   // the leaves of the last LEAVES answer (in v2's leaf array 0)
-var v3p_ok: u64;                  // 1: they answer v3p_qst / v3p_qown / v3p_qkey / v3p_qd
+// The last LEAVES answer's leaves: stale, or fresh (they answer v3p_qst /
+// v3p_qown / v3p_qkey / v3p_qd; a read for another query replaces them).
+machine V3pAns {
+    Stale, Fresh;
+    Stale -> Fresh;
+    Fresh -> Fresh;
+    * -> Stale;
+}
+var v3p_ok: V3pAns;
 var v3p_qst: u64;
 var v3p_qd: u64;
 var v3p_qown: [u8; 32];
@@ -49,10 +62,10 @@ var v3p_n_build: u64;
 // In a forked worker: its reader slot held (once), so the pages and layers
 // of its view stay. The inline engine reads the node's own view.
 fn v3p_hold() -> u64 {
-    if v3p_held == 1 || r3_inline == 1 || r3_isw == R3Side.Producer || v3p_canary == 2 {
+    if v3p_held == V3pSlot.Held || r3_inline == 1 || r3_isw == R3Side.Producer || v3p_canary == 2 {
         return 0;
     }
-    v3p_held = 1;
+    v3p_held = V3pSlot.Held;
     let w = r3_w;
     if w < 16 && v3p_slot[w] != 0 {
         v2e_hold(v3p_slot[w]);
@@ -106,7 +119,7 @@ fn v3p_hold() -> u64 {
         n = m;
     }
     v3p_n = n;
-    v3p_ok = 1;
+    v3p_ok = V3pAns.Fresh;
     v3p_qst = st;
     v3p_qd = d;
     v2_cp32(bufaddr(v3p_qown), owner);
@@ -158,7 +171,7 @@ fn v3p_hold() -> u64 {
         return R3Sum.Leaves;
     }
     // too many to list: their branch, built here
-    v3p_ok = 0;
+    v3p_ok = V3pAns.Stale;
     let s = bufaddr(v3p_sum);
     v2_build(66, 0, 0, n, d, s);
     v3p_n_build = wadd(v3p_n_build, 1);
@@ -415,7 +428,7 @@ fn v3p_pv_add(t0: u64, m0: u64) -> u64 {
 
 @span(owner, 32, key, 32, out, R3_SB) fn v3p_sum1(st: u64, owner: u64, key: u64, d: u64, out: u64) -> u64 {
     v3p_hold();
-    v3p_ok = 0;
+    v3p_ok = V3pAns.Stale;
     if d == 0 || d > 64 {
         return v2_halt(V2_HALT + 8);
     }
@@ -468,10 +481,10 @@ fn v3p_pv_add(t0: u64, m0: u64) -> u64 {
 @span(owner, 32, key, 32, buf, V3P_LVB) fn v3p_leaves1(st: u64, owner: u64, key: u64, d: u64, buf: u64, cap: u64) -> u64 {
     v3p_hold();
     let n = v3p_n;
-    if v3p_ok == 0 || v3p_qst != st || v3p_qd != d || v2_eq32(bufaddr(v3p_qown), owner) == 0 || v2_eq32(bufaddr(v3p_qkey), key) == 0 {
+    if v3p_ok == V3pAns.Stale || v3p_qst != st || v3p_qd != d || v2_eq32(bufaddr(v3p_qown), owner) == 0 || v2_eq32(bufaddr(v3p_qkey), key) == 0 {
         n = v3p_read(st, owner, key, d);
     }
-    v3p_ok = 0;
+    v3p_ok = V3pAns.Stale;
     if n > cap || n > R3_LVCAP {
         return v2_halt(V2_HALT + 11);
     }
@@ -582,7 +595,7 @@ fn r3p_advance(view: u64) -> u64 {
         return 1;
     }
     // the leaves of the last answer are of the old view
-    v3p_ok = 0;
+    v3p_ok = V3pAns.Stale;
     v3p_n_adv = wadd(v3p_n_adv, 1);
     return 0;
 }
