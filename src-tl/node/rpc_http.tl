@@ -460,6 +460,27 @@ var rh_un_ka: [u8; 96] = "HTTP/1.1 503 Service Unavailable|Content-Type: applica
     return o;
 }
 
+// A response's status line and headers up to Content-Length into rh_hd
+// (ka 1: a kept connection): 503 when rh_unav says so, else 200; returns
+// their bytes.
+fn rh_head(ka: u64) -> u64 {
+    let hd = bufaddr(rh_hd);
+    let un = rh_unav();
+    if un == 1 {
+        rh_n_unav = wadd(rh_n_unav, 1);
+    }
+    if ka == 1 && un == 1 {
+        return rh_crlf(hd, 256, bufaddr(rh_un_ka), 96);
+    }
+    if un == 1 {
+        return rh_crlf(hd, 256, bufaddr(rh_un), 112);
+    }
+    if ka == 1 {
+        return rh_crlf(hd, 256, bufaddr(rh_ok_ka), 80);
+    }
+    return rh_crlf(hd, 256, bufaddr(rh_ok), 96);
+}
+
 fn rh_send_bad(fd: u64) -> u64 {
     let n = rh_crlf(bufaddr(rh_hd), 256, bufaddr(rh_bad_req), 96);
     if n > 256 {
@@ -637,20 +658,7 @@ const RH_MORE = 32768;       // MSG_MORE
         return hm;
     }
     let hd = bufaddr(rh_hd);
-    let h = 0;
-    let un = rh_unav();
-    if un == 1 {
-        rh_n_unav = wadd(rh_n_unav, 1);
-    }
-    if ka == 1 && un == 1 {
-        h = rh_crlf(hd, 256, bufaddr(rh_un_ka), 96);
-    } else if un == 1 {
-        h = rh_crlf(hd, 256, bufaddr(rh_un), 112);
-    } else if ka == 1 {
-        h = rh_crlf(hd, 256, bufaddr(rh_ok_ka), 80);
-    } else {
-        h = rh_crlf(hd, 256, bufaddr(rh_ok), 96);
-    }
+    let h = rh_head(ka);
     // decimal length + CRLF CRLF (at most 20 digits)
     if h > 200 {
         return 1;
