@@ -15,8 +15,20 @@
 
 @deterministic;
 
-var na_inited: u64;
-var na_full_state: u64;    // 1 when the node answers account absence authoritatively (full state or witness):
+// na_init has run (On) or not yet (Off).
+machine NaInit {
+    Off, On;
+    Off -> On;
+}
+var na_inited: NaInit;
+// The node answers account absence authoritatively, full state or witness
+// (Full), or not (Partial).
+machine NaFull {
+    Partial, Full;
+    Partial -> Full;
+    Full -> Full;
+}
+var na_full_state: NaFull;    // 1 when the node answers account absence authoritatively (full state or witness):
                            // enables the EIP-2935 skip and the fork-marker deploys
 var na_genesis_fork: Fork; // Fork of the chain's genesis timestamp, set by the node; 0 (unknown)
                            // counts as pre-T13, so Zone runtime upgrades apply whenever live
@@ -27,10 +39,10 @@ var na_pre: u64;          // accounts preloaded this block (count)
 var na_txerr: TxErr;      // tx.tl's TxErr of the last na_exec_tx that was not includable (None otherwise)
 
 fn na_init() -> u64 {
-    if na_inited == 1 {
+    if na_inited == NaInit.On {
         return 0;
     }
-    na_inited = 1;
+    na_inited = NaInit.On;
     exec_init();                     // every tl-exec one-time allocation (init.tl)
     sx_dl_on();                      // state.tl: per-tx dirty lists
     tx_reset();
@@ -200,7 +212,14 @@ fn na_bh_note(env: u64) -> u64 {
 // The pipelined builder's executor with deferred sealing (node/import.tl
 // imp_b_defer): 1 never answers BLOCKHASH from the history contract's
 // storage, whose slots may hold provisional hashes there.
-var na_bh_nohist: u64;
+// The block has no EIP-2935 history account to read (NoHist) or may have one
+// (Hist).
+machine NaBhHist {
+    Hist, NoHist;
+    * -> Hist;
+    Hist -> NoHist;
+}
+var na_bh_nohist: NaBhHist;
 
 fn na_bh_put(n: u64, h32: u64) -> u64 {
     return if_bh_put(n, h32);
@@ -216,7 +235,7 @@ fn tempo_blockhash(d: u64, n: u64) -> u64 {
         w_from_be(d, h, 0, 32);
         return 1;
     }
-    if na_full_state == 1 && na_bh_nohist == 0 {
+    if na_full_state == NaFull.Full && na_bh_nohist == NaBhHist.Hist {
         let a = na_hist_addr(na_tw(5));
         let k = na_hist_key(na_tw(6), n);
         let v = na_tw(7);
@@ -253,11 +272,11 @@ fn na_eip2935(env: u64) -> u64 {
     let k = na_hist_key(na_tw(2), n - 1);
     // The system call changes nothing when the history contract has no code
     // (alloy-evm apply_blockhashes_contract_call; presto's early blocks).
-    // Only a node with the full state (na_full_state = 1, set by the node
+    // Only a node with the full state (na_full_state = NaFull.Full, set by the node
     // before exec_block_begin) can say the contract is absent; a prestate
     // table answers 'empty' for anything it lacks, so there exec writes and
     // the node reports the root as unavailable.
-    if na_full_state == 1 {
+    if na_full_state == NaFull.Full {
         let bal = na_tw(3);
         let ch = na_tw(4);
         @ignore("an unreadable account is not known empty: the general path below runs") if fk_if_account(a, bal, ch) == IfRes.Ok {
@@ -276,7 +295,7 @@ fn na_eip2935(env: u64) -> u64 {
 // only with na_full_state. The fork is tz_tempo (tx_set_tempo of this
 // block); gas_tempo is only set when the first tx starts.
 fn na_fork_markers() -> u64 {
-    if na_full_state == 0 {
+    if na_full_state == NaFull.Partial {
         return 0;
     }
     tempo_fork_markers(tz_tempo, na_genesis_fork);
@@ -298,7 +317,14 @@ fn na_fork_markers() -> u64 {
 
 var na_cp: u64;                    // na_leb: read position
 var na_ce: u64;                    // na_leb: end
-var na_cerr: u64;
+// The call-data cursor ran out or failed (Err) or is good (Ok).
+machine NaCerr {
+    Ok, Err;
+    Ok -> Err;
+    Err -> Err;
+    * -> Ok;
+}
+var na_cerr: NaCerr;
 
 // Commonware UInt (LEB128) at na_cp of the n-byte buf, below 2^bits.
 @span(buf, n) @pre(bits <= 64) fn na_leb(buf: u64, n: u64, bits: u64) -> u64 {
@@ -309,7 +335,7 @@ var na_cerr: u64;
         let p = na_cp;
         let e = na_ce;
         if p >= e || p >= n {      // na_ce is the extra data's length; never read past buf
-            na_cerr = 1;
+            na_cerr = NaCerr.Err;
             return 0;
         }
         let b = span_ld8(buf, n, p);
@@ -320,7 +346,7 @@ var na_cerr: u64;
         if sh + 7 > bits {
             let r = bits - sh;     // below 7 here; b >> r is 0 from r = 8
             if r < 8 && (b >> r) != 0 {
-                na_cerr = 1;
+                na_cerr = NaCerr.Err;
                 return 0;
             }
         }
@@ -331,7 +357,7 @@ var na_cerr: u64;
         sh = sh + 7;
         i = i + 1;
     }
-    na_cerr = 1;
+    na_cerr = NaCerr.Err;
     return 0;
 }
 
@@ -342,11 +368,11 @@ var na_cerr: u64;
     if n >= 4294967296 || p >= 281474976710656 {
         return na_bad();           // na_leb(_, _, 32) is below 2^32; na_cp stays near the extra data
     }
-    if na_cerr == 0 && p + 32 * n <= na_ce {
+    if na_cerr == NaCerr.Ok && p + 32 * n <= na_ce {
         na_cp = p + 32 * n;
         return n;
     }
-    na_cerr = 1;
+    na_cerr = NaCerr.Err;
     return 0;
 }
 
@@ -384,7 +410,7 @@ var na_cerr: u64;
     let a = na_extra(len);
     na_cp = 0;
     na_ce = len;
-    na_cerr = 0;
+    na_cerr = NaCerr.Ok;
     let epoch = na_leb(a, len, 64);
     let p = na_cp;
     if p > len {
@@ -397,12 +423,12 @@ var na_cerr: u64;
         return na_bad();
     }
     na_cp = q + 96 * c;
-    if na_cerr != 0 || na_cp > na_ce {
+    if na_cerr != NaCerr.Ok || na_cp > na_ce {
         return IfRes.Unavailable;
     }
     na_keyset(a, len);
     let np = na_keyset(a, len);
-    if na_cerr != 0 {
+    if na_cerr != NaCerr.Ok {
         return IfRes.Unavailable;
     }
     let r = na_cp;
@@ -559,7 +585,7 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     if r != TxErr.None {
         return IfRes.Invalid;
     }
-    if tz_vonly == 1 {
+    if tz_vonly == TzVonly.Validate {
         return IfRes.Ok;
     }
     if_success = tz_status == EvStatus.Ok;

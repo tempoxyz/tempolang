@@ -977,7 +977,7 @@ var trs_bnum: u64;              // the replayed block (trs_load)
         b = b + 1;
         u = u + 1;
     }
-    if na_full_state == 0 {
+    if na_full_state == NaFull.Partial {
         return 0;
     }
     return 1;
@@ -994,7 +994,7 @@ fn state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
         if_par_veto = 1;
     }
     let r = bk_state_begin_block(number, parent_root32);
-    if pax_wl == 1 {
+    if pax_wl == PaxWl.Logged {
         pax_lg_begin(r);         // exec/par_ahead.tl's write log
     }
     return r;
@@ -1005,7 +1005,7 @@ fn state_commit() -> u64 {
         tc_commit();
     }
     let r = bk_state_commit();
-    if pax_wl == 1 {
+    if pax_wl == PaxWl.Logged {
         pax_lg_commit();
     }
     return r;
@@ -1017,7 +1017,7 @@ fn state_abort() -> u64 {
     }
     tc_on = 0;
     let r = bk_state_abort();
-    if pax_wl == 1 {
+    if pax_wl == PaxWl.Logged {
         pax_lg_abort();
     }
     return r;
@@ -1087,7 +1087,7 @@ fn state_abort() -> u64 {
         tc_first(trs_hash(TrsKind.Exists, addr20));
     }
     let r2 = bk_state_set_account(addr20, nonce, bal32, codehash32);
-    if pax_wl == 1 {
+    if pax_wl == PaxWl.Logged {
         pax_lg_failed(r2);
         pax_lg_acct(addr20, nonce, bal32, codehash32);
     }
@@ -1144,7 +1144,7 @@ fn state_abort() -> u64 {
         tc_first(trs_hash_k(TrsKind.Slot, addr20, slot32));
     }
     let r2 = bk_state_sstore(addr20, slot32, val32);
-    if pax_wl == 1 {
+    if pax_wl == PaxWl.Logged {
         pax_lg_failed(r2);
         pax_lg_slot(addr20, slot32, val32);
     }
@@ -1165,7 +1165,7 @@ fn state_abort() -> u64 {
         }
         if live == 0 {
             // code by hash never changes: the backend's when it has it
-            if trs_fb == 1 && na_full_state == 1 && bk_state_code(codehash32) == IfRes.Ok {
+            if trs_fb == 1 && na_full_state == NaFull.Full && bk_state_code(codehash32) == IfRes.Ok {
                 return IfRes.Ok;
             }
             if_code = 0;
@@ -1220,7 +1220,7 @@ fn state_abort() -> u64 {
         return IfRes.Ok;
     }
     let r = bk_state_set_code(addr20, code, code_len);
-    if pax_wl == 1 {
+    if pax_wl == PaxWl.Logged {
         pax_lg_failed(r);
         pax_lg_code(addr20, code, code_len);
     }
@@ -1275,7 +1275,7 @@ fn state_abort() -> u64 {
         tc_first(trs_hash(TrsKind.Cc, addr20));
     }
     let r2 = bk_state_set_config_commitment(addr20, h32);
-    if pax_wl == 1 {
+    if pax_wl == PaxWl.Logged {
         pax_lg_failed(r2);
         pax_lg_cc(addr20, h32);
     }
@@ -1404,7 +1404,7 @@ fn state_abort() -> u64 {
         tc_first(trs_hash(TrsKind.HasSt, addr20));
     }
     let r2 = bk_state_destroy(addr20);
-    if pax_wl == 1 {
+    if pax_wl == PaxWl.Logged {
         pax_lg_failed(r2);
         pax_lg_destroy(addr20);
     }

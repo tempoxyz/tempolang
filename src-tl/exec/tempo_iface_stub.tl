@@ -21,18 +21,33 @@ var if_pc_out_len: Len;
 var if_pc_gas: Gas;
 
 // Test hook: tests/evm/tempo drivers point tps_mode at canned answers.
-var tps_mode: u64;        // 0: unavailable; 1: echo input, gas tps_gas; 2: revert
+// Test hook: unavailable (Unavail), echo the input with gas tps_gas (Echo), or
+// revert (Revert).
+machine TpsMode {
+    Unavail, Echo, Revert;
+    * -> Unavail;
+    * -> Echo;
+    * -> Revert;
+}
+var tps_mode: TpsMode;        // 0: unavailable; 1: echo input, gas tps_gas; 2: revert
 var tps_gas: Gas;
 var tps_calls: u64;
-var tps_pre_fail: u64;    // nonzero: tempo_tx_pre rejects the tx (fee collection failed)
+// Test hook: tempo_tx_pre rejects the tx as if fee collection failed (Fail) or
+// passes (Pass).
+machine TpsPre {
+    Pass, Fail;
+    * -> Fail;
+    * -> Pass;
+}
+var tps_pre_fail: TpsPre;    // nonzero: tempo_tx_pre rejects the tx (fee collection failed)
 
 @total fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_len: Len, gas: Gas, env: u64) -> u64 {
     tps_calls = wadd(tps_calls, 1);
-    if tps_mode == 0 {
+    if tps_mode == TpsMode.Unavail {
         return IfRes.Unavailable;
     }
     if_pc_success = 1;
-    if tps_mode == 2 {
+    if tps_mode == TpsMode.Revert {
         if_pc_success = 0;
     }
     if_pc_out = inp;
@@ -78,7 +93,13 @@ const TNS_MAXS = 256;
 const TNS_SE = 72;        // slot: account index, key32, val32
 const TNS_AB = 8192;     // TNS_AE * TNS_MAXA: the account table
 const TNS_SB = 18432;    // TNS_SE * TNS_MAXS: the slot table
-var tns_on: u64;
+// The small in-memory test node state answers (On) or not (Off).
+machine TnsOn {
+    Off, On;
+    * -> On;
+    * -> Off;
+}
+var tns_on: TnsOn;
 @range(140737488355328) var tns_a: u64;
 @capacity(TNS_MAXA, fatal) var tns_na: u64;
 @range(140737488355328) var tns_s: u64;
@@ -242,7 +263,7 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
 }
 
 @unspecced("if_nonce is the nonce word of a stub account record: no term names it") @span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
-    if tns_on == 0 {
+    if tns_on == TnsOn.Off {
         return IfRes.Unavailable;
     }
     let r = tns_rec(addr20);
@@ -257,7 +278,7 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
 }
 
 @span(addr20, 20, slot32, 32, out32, 32) fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
-    if tns_on == 0 {
+    if tns_on == TnsOn.Off {
         return IfRes.Unavailable;
     }
     let i = tns_si(addr20, slot32, 0);
@@ -269,7 +290,7 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
 }
 
 @span(codehash32, 32) fn state_code(codehash32: CodeHash) -> u64 {
-    if tns_on == 0 {
+    if tns_on == TnsOn.Off {
         return IfRes.Unavailable;
     }
     if_code_len = 0;
@@ -287,7 +308,7 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
 }
 
 @span(addr20, 20, bal32, 32, codehash32, 32) fn state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
-    if tns_on == 0 {
+    if tns_on == TnsOn.Off {
         return IfRes.Unavailable;
     }
     let r = tns_rec(addr20);
@@ -303,7 +324,7 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
 }
 
 @span(addr20, 20, code, code_len) fn state_set_code(addr20: u64, code: u64, code_len: Len) -> u64 {
-    if tns_on == 0 {
+    if tns_on == TnsOn.Off {
         return IfRes.Unavailable;
     }
     if code_len > 1048576 {
@@ -327,7 +348,7 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
 }
 
 @span(addr20, 20, slot32, 32, val32, 32) fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
-    if tns_on == 0 {
+    if tns_on == TnsOn.Off {
         return IfRes.Unavailable;
     }
     let i = tns_si(addr20, slot32, 1);
@@ -348,7 +369,7 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
 // block's write set, account and all its storage; no-op when missing. A
 // later state_set_account / state_sstore re-creates it with empty storage.
 @span(addr20, 20) fn state_destroy(addr20: u64) -> u64 {
-    if tns_on == 0 {
+    if tns_on == TnsOn.Off {
         return IfRes.Unavailable;
     }
     tns_destroys = wadd(tns_destroys, 1);
@@ -400,7 +421,7 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
 // node/iface.tl: 1 when addr20 has any non-zero storage slot (storage root
 // != empty root) in parent state + block writes, else 0 (missing too).
 @span(addr20, 20) fn state_has_storage(addr20: u64) -> u64 {
-    if tns_on == 0 {
+    if tns_on == TnsOn.Off {
         return 0;
     }
     let e = tns_find(addr20);
@@ -429,7 +450,7 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
 // tempo_tx_pre: collect the max fee before execution; non-zero = invalid tx
 // (must not write before failing). tempo_tx_post: settle after refunds.
 @total fn tempo_tx_pre(chain: ChainOk, sender: u64, gl: Gas) -> u64 {
-    if tps_pre_fail != 0 {
+    if tps_pre_fail != TpsPre.Pass {
         return 1;
     }
     return 0;

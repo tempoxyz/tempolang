@@ -570,7 +570,7 @@ fn pp_pend_full() -> u64 { return 0; }
 // STATE_FILES=full's generated seam (node/sources.sh): tl-exec runs on the
 // full state, where absent accounts are known absent.
 fn sf_exec_full() -> u64 {
-    na_full_state = 1;
+    na_full_state = NaFull.Full;
     return 0;
 }
 

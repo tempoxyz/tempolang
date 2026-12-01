@@ -1617,7 +1617,7 @@ fn nbp_fill(k: u64) -> u64 {
 @span(bh, 32, out, 32) fn nbp_build(seq: u64, num: u64, ts: u64, bh: u64, out: u64) -> u64 {
     hd_copy(bh, bufaddr(vt_tip), 32);
     let pr = pr_pipe_build(bh, num, ts, out);
-    if pr != 1 && nbk_on == 1 && (if_bh_miss == 1 || tp_bh_hit == 1) {
+    if pr != 1 && nbk_on == 1 && (if_bh_miss == 1 || tp_bh_hit == TpBhHit.Hit) {
         let h = nbs_m();
         let iw = 0;
         while iw < 18446744073709551615 && wadd(load64(h + 8), 1) < num fuel 18446744073709551615 {

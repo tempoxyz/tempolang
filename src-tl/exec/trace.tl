@@ -119,8 +119,20 @@ const TR_SS32 = 72;          // TR_SS - 32
 const TR_STS232 = 136;       // TR_STS2 - 32
 const TR_SE32 = 160;         // SX_SE - 32
 
-var tr_on: u64;
-var tr_ready: u64;
+// Tracing is on (On) or off (Off).
+machine TrOn {
+    Off, On;
+    Off -> On;
+    On -> On;
+    * -> Off;
+}
+var tr_on: TrOn;
+// tr_init has run (On) or not yet (Off).
+machine TrInit {
+    Off, On;
+    Off -> On;
+}
+var tr_ready: TrInit;
 @span(TR_FB) @range(140737488355328) var tr_f: u64;
 @capacity(TR_MAXF, drop) var tr_nf: u64;
 @range(262144) var tr_cur: u64;             // open frame + 1
@@ -128,8 +140,23 @@ var tr_ready: u64;
 var tr_hp: u64;
 @span(TR_LB) @range(140737488355328) var tr_l: u64;
 @capacity(TR_MAXL, drop) var tr_nl: u64;
-var tr_over: u64;            // a table filled up: the trace is incomplete
-var tr_fdrop: u64;           // a frame was dropped: the frame table was full (trf_result answers an error)
+// A table filled up and the trace is incomplete (Over) or whole (Whole).
+machine TrOver {
+    Whole, Over;
+    Whole -> Over;
+    Over -> Over;
+    * -> Whole;
+}
+var tr_over: TrOver;            // a table filled up: the trace is incomplete
+// A frame was dropped because the frame table was full (Dropped) or none was
+// (Kept).
+machine TrFdrop {
+    Kept, Dropped;
+    Kept -> Dropped;
+    Dropped -> Dropped;
+    * -> Kept;
+}
+var tr_fdrop: TrFdrop;           // a frame was dropped: the frame table was full (trf_result answers an error)
 @capacity(TR_MAXF, drop) var tr_skip: u64;   // frames opened past the full table, still open: hooks record nothing
 var tr_tw: u64;              // scratch
 @span(TR_AB) @range(140737488355328) var tr_a: u64;               // account records
@@ -145,10 +172,10 @@ var tr_batch: u64;           // 1: frame 0 is the root a 0x76 batch's calls run 
 }
 
 fn tr_init() -> u64 {
-    if tr_ready == 1 {
+    if tr_ready == TrInit.On {
         return 0;
     }
-    tr_ready = 1;
+    tr_ready = TrInit.On;
     tr_map();
     tr_tw = tr_mmap(4096);
     return 0;
@@ -198,8 +225,8 @@ fn tr_begin() -> u64 {
     tr_cur = 0;
     tr_hp = 0;
     tr_nl = 0;
-    tr_over = 0;
-    tr_fdrop = 0;
+    tr_over = TrOver.Whole;
+    tr_fdrop = TrFdrop.Kept;
     tr_skip = 0;
     tr_na = 0;
     tr_ns = 0;
@@ -244,12 +271,12 @@ fn tr_bytes(p: u64, n: u64) -> u64 {
     }
     // tr_hp + n + 8 > TR_HEAP
     if o > TR_HEAP8 {
-        tr_over = 1;
+        tr_over = TrOver.Over;
         return 0;
     }
     let room = TR_HEAP8 - o;
     if n > room {
-        tr_over = 1;
+        tr_over = TrOver.Over;
         return 0;
     }
     ev_move(tr_heap + o, p, n);
@@ -274,8 +301,8 @@ fn tr_bytes(p: u64, n: u64) -> u64 {
 // (node/rpc_trace.tl trf_result); execution does not depend on it.
 fn tr_enter(kind: TraceKind, from_w: u64, to_w: u64, value_w: u64, inp: u64, n: u64, gas: Gas) -> u64 {
     if tr_nf == TR_MAXF {
-        tr_fdrop = 1;
-        tr_over = 1;
+        tr_fdrop = TrFdrop.Dropped;
+        tr_over = TrOver.Over;
         if tr_skip < TR_MAXF {
             tr_skip = tr_skip + 1;
         }
@@ -449,7 +476,7 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
     if k >= TR_MAXK { rt_fatal(99); return 0; }
     tr_logk = k + 1;
     if tr_nl == TR_MAXL {
-        tr_over = 1;
+        tr_over = TrOver.Over;
         return 0;
     }
     let nl = tr_nl;
@@ -599,7 +626,7 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
     let sn = sto_count();
     while e < sn fuel SX_MAXS {
         if e >= TR_MAXS {
-            tr_over = 1;
+            tr_over = TrOver.Over;
             break;
         }
         span_st64(tr_sm(), TR_SW, e * TR_SSW, span_ld64(tr_ent(e), TR_SEW, 0));
@@ -666,10 +693,16 @@ const TRSF_PEND = 8;         // a cold SLOAD's value still to read
 @span(TR_STB) @range(140737488355328) var tr_st: u64;              // step records
 @span(TR_ST2B) @range(140737488355328) var tr_st2: u64;
 @capacity(TR_MAXST, drop) var tr_nst: u64;
-var tr_st_stack: u64;        // options: record the stack, memory, return data
-var tr_st_mem: u64;
-var tr_st_rd: u64;
-var tr_st_vm: u64;           // record vmTrace effects (pushes, memory written, gas after)
+// A struct log option: recorded (On) or not (Off).
+machine TrOpt {
+    Off, On;
+    * -> On;
+    * -> Off;
+}
+var tr_st_stack: TrOpt;        // options: record the stack, memory, return data
+var tr_st_mem: TrOpt;
+var tr_st_rd: TrOpt;
+var tr_st_vm: TrOpt;           // record vmTrace effects (pushes, memory written, gas after)
 var tr_pend: [u64; 1026];    // per frame depth: its open step + 1
 
 // The step tables, mapped once (their only assignments): at node start
@@ -788,7 +821,7 @@ fn tr_step_end(i: u64, gas: Gas) -> u64 {
         w_to_be(tr_s2p(i, 40), 0, tr_stk(1));
         tr_s2w(i, 0, tr_s2(i, 0) & (0xffffffffffffffff - TRSF_PEND));
     }
-    if tr_st_vm == 1 {
+    if tr_st_vm == TrOpt.On {
         let op = tr_s1(i, 8 / 8);
         if op >= 256 { rt_fatal(99); return 0; }
         let sp = cf_sp;
@@ -903,7 +936,7 @@ fn tr_step(pc: u64, op: u64) -> u64 {
         tr_pend[d] = 0;
     }
     if tr_nst == TR_MAXST {
-        tr_over = 1;
+        tr_over = TrOver.Over;
         return 0;
     }
     let i = tr_nst;
@@ -922,18 +955,18 @@ fn tr_step(pc: u64, op: u64) -> u64 {
     tr_s1w(i, 9, 0);
     tr_s1w(i, 10, 0);
     tr_s1w(i, 11, 0);
-    if tr_st_stack == 1 {
+    if tr_st_stack == TrOpt.On {
         let sp = cf_sp;
         if sp > 1024 { rt_fatal(99); return 0; }
         tr_s1w(i, 6, tr_bytes(cf_stk, 32 * sp));
         tr_s1w(i, 7, sp);
     }
-    if tr_st_mem == 1 {
+    if tr_st_mem == TrOpt.On {
         let msz = tr_msz();
         tr_s1w(i, 8, tr_bytes(cf_mem, msz));
         tr_s1w(i, 9, msz);
     }
-    if tr_st_rd == 1 {
+    if tr_st_rd == TrOpt.On {
         tr_s1w(i, 10, tr_bytes(cf_rd, cf_rdlen));
         tr_s1w(i, 11, cf_rdlen);
     }
@@ -943,7 +976,7 @@ fn tr_step(pc: u64, op: u64) -> u64 {
     tr_s2w(i, 120 / 8, TRS_NONE);
     tr_s2w(i, 136 / 8, 0);
     tr_s2w(i, 160 / 8, 0);
-    if tr_st_vm == 1 {
+    if tr_st_vm == TrOpt.On {
         let ml = tr_mem_range(op);
         tr_s2w(i, 112 / 8, tr_moff);
         tr_s2w(i, 120 / 8, ml);

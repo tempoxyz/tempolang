@@ -2259,14 +2259,14 @@ fn yf_import() -> u64 {
     if pe != 0 && imp_have_parent == 1 && pipe_fork(imp_p_number) == 1 {
         cnt = wsub(pe, imp_p_number % pe);
     }
-    pax_dwant = 0;
+    pax_dwant = PaxDwant.None;
     if ta_on == 1 || (quiet == 1 && pe == 0 && pipe_child == 0) {
-        pax_dwant = 1;
+        pax_dwant = PaxDwant.Wanted;
     }
-    pax_dauto = 0;               // a D line set its own root processes
+    pax_dauto = PaxDauto.Fixed;               // a D line set its own root processes
     pax_dline = 0;
     if ta_on == 0 {
-        pax_dauto = 1;
+        pax_dauto = PaxDauto.Auto;
     } else {
         pax_dline = ta_nw;
     }

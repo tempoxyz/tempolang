@@ -19,7 +19,12 @@ const PCM_NMAX = PCM_LIMBS - 4;     // limbs of a reduced operand at most
 const PCM_NMAX2 = 2 * PCM_NMAX;
 const PCM_NMAX4 = 4 * PCM_NMAX;     // operand bytes at most
 
-var pcm_ready: u64;
+// pcm_init has run (On) or not yet (Off).
+machine PcmInit {
+    Off, On;
+    Off -> On;
+}
+var pcm_ready: PcmInit;
 @range(140737488355328) var pcm_m: u64;     // modulus, n limbs
 @range(140737488355328) var pcm_b: u64;     // base mod m
 @range(140737488355328) var pcm_r: u64;     // accumulator
@@ -29,10 +34,10 @@ var pcm_n: u64;
 var pcm_big: u64;
 
 fn pcm_init() -> u64 {
-    if pcm_ready == 1 {
+    if pcm_ready == PcmInit.On {
         return 0;
     }
-    pcm_ready = 1;
+    pcm_ready = PcmInit.On;
     pcm_m = rt_alloc(8 * PCM_LIMBS);
     pcm_b = rt_alloc(8 * PCM_LIMBS);
     pcm_r = rt_alloc(8 * PCM_LIMBS);

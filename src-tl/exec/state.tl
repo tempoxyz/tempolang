@@ -42,7 +42,12 @@ enum JrKind {
     Log = 64,       // a journaled log (exec/logs.tl): a = its index
 }
 
-var sx_inited: u64;
+// sx_init has run (On) or not yet (Off).
+machine SxInit {
+    Off, On;
+    Off -> On;
+}
+var sx_inited: SxInit;
 @range(140737488355328) var sx_addr: u64;
 @range(140737488355328) var sx_bal: u64;
 @range(140737488355328) var sx_ahash: u64;
@@ -86,8 +91,19 @@ var sx_gen: u64;           // bumped by sx_reset: code addresses are stable with
 // account and each entry it masks (sx_mask_created, and sx_sfind_s for
 // one loaded later). sx_dfull (the first transaction after sx_dl_on) makes
 // the next boundaries scan everything, as do builds without sx_dl_on.
-var sx_lists: u64;
-var sx_dfull: u64;
+// the dirty lists are kept (On) or not (Off).
+machine SxLists {
+    Off, On;
+    Off -> On;
+}
+var sx_lists: SxLists;
+// The dirty lists overflowed (Full) or hold every change (Room).
+machine SxDfull {
+    Room, Full;
+    * -> Full;
+    * -> Room;
+}
+var sx_dfull: SxDfull;
 var sx_dser: u64;
 var sx_dla: u64;
 var sx_dlam: u64;
@@ -135,10 +151,10 @@ gen Sx ends by sx_reset counter sx_gen grows by sx_init, sx_slot, sx_slookup pro
 unit SxEnt@Sx;
 
 fn sx_init() -> u64 {
-    if sx_inited == 1 {
+    if sx_inited == SxInit.On {
         return 0;
     }
-    sx_inited = 1;
+    sx_inited = SxInit.On;
     sx_addr = rt_alloc(32 * SX_MAXA);
     sx_bal = rt_alloc(32 * SX_MAXA);
     sx_ahash = rt_alloc(8 * (SX_AMASK + 1));
@@ -154,7 +170,7 @@ fn sx_init() -> u64 {
 }
 
 fn sx_dl_on() -> u64 {
-    if sx_lists == 1 {
+    if sx_lists == SxLists.On {
         return 0;
     }
     sx_dla = rt_alloc(8 * SX_MAXA);
@@ -168,8 +184,8 @@ fn sx_dl_on() -> u64 {
     sx_dln = 0;
     sx_dlen = 0;
     sx_nln = 0;
-    sx_dfull = 1;
-    sx_lists = 1;
+    sx_dfull = SxDfull.Full;
+    sx_lists = SxLists.On;
     return 0;
 }
 
@@ -216,7 +232,7 @@ fn sx_dl_on() -> u64 {
     sx_dser = wadd(sx_dser, 1);
     sx_dln = 0;
     sx_dlen = 0;
-    sx_dfull = 0;
+    sx_dfull = SxDfull.Room;
     return 0;
 }
 
@@ -620,7 +636,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
     sx_cmask[i] = 0;
     sx_aslot[i] = h;
     sx_ah_set(h, i + 1);
-    if sx_lists == 1 {
+    if sx_lists == SxLists.On {
         sx_nl_add(i);
     }
     tp_miss_acct(i);         // tempo.tl: lazy load from the node state (off in state tests)
@@ -878,7 +894,7 @@ const SX_NEW = 4294967296;
         sx_h_miss_slot(n);   // tempo.tl: lazy load from the node state
         if i < SX_MAXA && sx_cmask[i] == 1 {
             sx_mask_ent(n);
-            if sx_lists == 1 {
+            if sx_lists == SxLists.On {
                 sx_dl_ent(n);
             }
         }
@@ -1189,7 +1205,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     jr_n = 0;
     sx_refund = 0;
     sx_gen = wadd(sx_gen, 1);
-    if sx_lists == 1 {
+    if sx_lists == SxLists.On {
         sx_dl_clear();
         sx_nl_clear();
     }
@@ -1208,7 +1224,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     jr_a[j] = a;
     jr_b[j] = b;
     jr_n = j + 1;
-    if sx_lists == 1 {
+    if sx_lists == SxLists.On {
         if k == JrKind.Sto || k == JrKind.Warms {
             sx_dl_ent(a);
         } else if k != JrKind.Tsto && k != JrKind.Refund {
@@ -1409,7 +1425,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
         let e = e1 - 1;
         if sx_ef(e, 15) == 0 {
             sx_mask_ent(e);
-            if sx_lists == 1 {
+            if sx_lists == SxLists.On {
                 sx_dl_ent(e);
             }
         }
@@ -1525,7 +1541,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 
 @ensures(result == 0 && jr_n == 0 && sx_refund == 0)
 @halts("unreviewed") fn sx_tx_begin() -> u64 {
-    if sx_lists == 1 && sx_dfull == 0 {
+    if sx_lists == SxLists.On && sx_dfull == SxDfull.Room {
         let q = 0;
         let dn = sx_dln;
         while q < dn fuel SX_MAXA {
@@ -1557,7 +1573,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
         sx_refund = 0;
         return 0;
     }
-    if sx_lists == 1 {
+    if sx_lists == SxLists.On {
         sx_dl_clear();
     }
     let i = 0;
@@ -1589,10 +1605,10 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 }
 
 @ensures(result == 0 && jr_n == 0) fn sx_tx_end() -> u64 {
-    if tr_on == 1 {
+    if tr_on == TrOn.On {
         sx_h_tr_pre();               // trace.tl
     }
-    if sx_lists == 1 && sx_dfull == 0 {
+    if sx_lists == SxLists.On && sx_dfull == SxDfull.Room {
         let q = 0;
         while q < sx_dln && q < SX_MAXA fuel SX_MAXA {
             let x = sx_dla_at(q);
@@ -1616,7 +1632,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
         sx_tclear();
         jr_n = 0;
         sx_sidx_due();
-        if tr_on == 1 {
+        if tr_on == TrOn.On {
             sx_h_tr_post();
         }
         return 0;
@@ -1641,7 +1657,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     sx_tclear();
     jr_n = 0;
     sx_sidx_due();
-    if tr_on == 1 {
+    if tr_on == TrOn.On {
         sx_h_tr_post();
     }
     return 0;

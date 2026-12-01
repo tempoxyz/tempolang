@@ -9,13 +9,18 @@
 
 @deterministic;
 
-var ei_ready: u64;
+// exec_init has run (On) or not yet (Off).
+machine EiInit {
+    Off, On;
+    Off -> On;
+}
+var ei_ready: EiInit;
 
 fn exec_init() -> u64 {
-    if ei_ready == 1 {
+    if ei_ready == EiInit.On {
         return 0;
     }
-    ei_ready = 1;
+    ei_ready = EiInit.On;
     ei_crypto_init();
     // tl-exec
     w_init();
@@ -60,7 +65,7 @@ fn ei_evm_init() -> u64 {
 fn ei_jit_init() -> u64 {
     // wasm: no generated code (the precompiles' tl0 paths, pc_jit_mode 2)
     if TL_WASM != 0 {
-        pc_jit_mode = 2;
+        pc_jit_mode = PcJit.Tl0;
     }
     return pc_jit_init();
 }

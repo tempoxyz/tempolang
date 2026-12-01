@@ -195,7 +195,7 @@ if [ "${STATE_FILES:-}" = disk3 ]; then
   if [ "${D3_XE:-}" = 1 ] && [ "${D3_XE_IN_XE:-}" = 1 ]; then D3XE="$S/node/state_disk3_dix.tl $S/node/state_disk3_xe_canary_none.tl $S/node/state_disk3_xe.tl"
   elif [ "${D3_XE:-}" = 1 ]; then D3XE="$S/xe/xe_sys.tl $S/xe/xe_mem.tl $S/xe/xe_ring.tl $S/xe/xe_st.tl $S/node/state_disk3_dix.tl $S/node/state_disk3_xe_canary_none.tl $S/node/state_disk3_xe.tl"; else D3XE=$S/node/state_disk3_xestub.tl; fi
   if [ -f "$X/node_adapter.tl" ] && grep -q '^var na_full_state' "$X/node_adapter.tl"; then
-    echo 'fn sf_exec_full() -> u64 { na_full_state = 1; return 0; }' > "$SD3/sf_exec.tl"
+    echo 'fn sf_exec_full() -> u64 { na_full_state = NaFull.Full; return 0; }' > "$SD3/sf_exec.tl"
   else
     echo 'fn sf_exec_full() -> u64 { return 0; }' > "$SD3/sf_exec.tl"
   fi
@@ -238,7 +238,7 @@ if [ "${STATE_FILES:-}" = full ]; then
   # runs on the full state (na_full_state: absent accounts are known absent)
   # when the exec seam has the flag; a no-op otherwise.
   if [ -f "$X/node_adapter.tl" ] && grep -q '^var na_full_state' "$X/node_adapter.tl"; then
-    echo 'fn sf_exec_full() -> u64 { na_full_state = 1; return 0; }' > "$SD/sf_exec.tl"
+    echo 'fn sf_exec_full() -> u64 { na_full_state = NaFull.Full; return 0; }' > "$SD/sf_exec.tl"
   else
     echo 'fn sf_exec_full() -> u64 { return 0; }' > "$SD/sf_exec.tl"
   fi

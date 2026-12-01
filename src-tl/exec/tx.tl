@@ -16,7 +16,12 @@ const TZ_AUTHB = 3145728;   // 32 * 6 * TZ_MAXAUTH: tz_auth bytes
 const TZ_ALB = 2097152;     // 32 * TZ_MAXAL (= 32 * TZ_MAXKEYS): tz_al, tz_keys bytes
 const TZ_WB = 416;          // 32 * TX_N: tz_w bytes
 
-var tz_inited: u64;
+// tz_init has run (On) or not yet (Off).
+machine TzInit {
+    Off, On;
+    Off -> On;
+}
+var tz_inited: TzInit;
 @span(TZ_WB) @range(140737488355328) var tz_w: u64;          // TX_N words
 @span(TZ_DATACAP) @range(140737488355328) var tz_data: u64;
 @range(16777216) var tz_dlen: u64;       // at most TZ_DATACAP
@@ -37,10 +42,23 @@ var tz_refund: Gas;     // gas refund applied to the last transaction (after the
 // 1: an eth_call / eth_estimateGas simulation (reth prepare_call_env,
 // node/rpc_call.tl): no block gas limit, transaction gas cap, base fee or
 // EIP-3607 sender-code checks.
-var tz_rpc: u64;
+// a simulation that skips the block-only checks (Sim) or a block's tx (Block).
+machine TzRpc {
+    Block, Sim;
+    * -> Block;
+    * -> Sim;
+}
+var tz_rpc: TzRpc;
 // 1: validation only (node/rpc_pool.tl's admission): tx_run returns once
 // every check before the apply passed, without running the transaction.
-var tz_vonly: u64;
+// validate only, without running the calls (Validate), or run (Run).
+machine TzVonly {
+    Run, Validate;
+    Validate -> Validate;
+    * -> Run;
+    Run -> Validate;
+}
+var tz_vonly: TzVonly;
 
 
 // Authorization j's six words (chain, address, nonce, y, r, s).
@@ -67,10 +85,10 @@ var tz_vonly: u64;
 }
 
 fn tz_init() -> u64 {
-    if tz_inited == 1 {
+    if tz_inited == TzInit.On {
         return 0;
     }
-    tz_inited = 1;
+    tz_inited = TzInit.On;
     sx_init();
     ev_init();
     tz_map();
@@ -485,7 +503,7 @@ sealed ChainOk = tz_chain_ok;
 // or EIP-155 legacy tx must name this chain; a pre-EIP-155 legacy tx names
 // none. Simulations (tz_rpc) skip it. 1: it passes, 0: TxErr.Other.
 @total fn tz_chain_ok() -> ChainOk {
-    if tz_rpc == 0 && w_low64(tz_f(TX_HAS_CHAIN)) == 1 && w_eq(tz_f(TX_CHAIN), ev_env + 32 * ENV_CHAINID) == 0 {
+    if tz_rpc == TzRpc.Block && w_low64(tz_f(TX_HAS_CHAIN)) == 1 && w_eq(tz_f(TX_CHAIN), ev_env + 32 * ENV_CHAINID) == 0 {
         return 0;
     }
     return 1;
@@ -526,10 +544,10 @@ fn tx_run() -> TxErr {
         return TxErr.Gaslimit;
     }
     let gl = w_low64(tz_f(TX_GASLIMIT));
-    if tz_rpc == 0 && w_lt(ev_env + 32 * ENV_GASLIMIT, tz_f(TX_GASLIMIT)) {
+    if tz_rpc == TzRpc.Block && w_lt(ev_env + 32 * ENV_GASLIMIT, tz_f(TX_GASLIMIT)) {
         return TxErr.Gaslimit;
     }
-    if tz_rpc == 0 && gp(GP_TX_GAS_CAP) != 0 && gl > gp(GP_TX_GAS_CAP) {
+    if tz_rpc == TzRpc.Block && gp(GP_TX_GAS_CAP) != 0 && gl > gp(GP_TX_GAS_CAP) {
         return TxErr.Gaslimit;
     }
     // fees
@@ -539,7 +557,7 @@ fn tx_run() -> TxErr {
         if w_gt(tz_f(TX_MAX_PRIORITY), tz_f(TX_MAX_FEE)) {
             return TxErr.Fee;
         }
-        if tz_rpc == 0 && w_lt(tz_f(TX_MAX_FEE), basefee) {
+        if tz_rpc == TzRpc.Block && w_lt(tz_f(TX_MAX_FEE), basefee) {
             return TxErr.Fee;
         }
         w_copy(maxfee, tz_f(TX_MAX_FEE));
@@ -550,7 +568,7 @@ fn tx_run() -> TxErr {
             w_copy(ev_price, maxfee);
         }
     } else {
-        if tz_rpc == 0 && w_lt(tz_f(TX_GASPRICE), basefee) {
+        if tz_rpc == TzRpc.Block && w_lt(tz_f(TX_GASPRICE), basefee) {
             return TxErr.Fee;
         }
         w_copy(maxfee, tz_f(TX_GASPRICE));
@@ -572,7 +590,7 @@ fn tx_run() -> TxErr {
     if tempo && tp_root_key_retired(sender) {
         return TxErr.Other;
     }
-    if tz_rpc == 0 && sx_clen[sender] != 0 && ev_delegate(sender) == 0 {
+    if tz_rpc == TzRpc.Block && sx_clen[sender] != 0 && ev_delegate(sender) == 0 {
         return TxErr.SenderCode;
     }
     // intrinsic gas
@@ -687,7 +705,7 @@ fn tx_run() -> TxErr {
     }
 
     // ---- apply ----
-    if tz_vonly == 1 {
+    if tz_vonly == TzVonly.Validate {
         return TxErr.None;
     }
     let v: TxValid = 1;
@@ -719,7 +737,7 @@ fn tx_run() -> TxErr {
     sx_touch_j(sender);
     // EIP-2929 / 3651 warm set
     sx_warm_acct(sender);
-    tp_warming = 1;                  // warm-only: no lazy-load retry (tempo.tl)
+    tp_warming = TpWarm.Warming;                  // warm-only: no lazy-load retry (tempo.tl)
     let cb0 = sx_slot(ev_env + 32 * ENV_COINBASE);
     if cb0 >= SX_MAXA { rt_fatal(99); return TxErr(0); }
     sx_warm_acct(cb0);
@@ -745,7 +763,7 @@ fn tx_run() -> TxErr {
         sx_warm_slot(e - 1);
         k = k + 1;
     }
-    tp_warming = 0;
+    tp_warming = TpWarm.Run;
     // Tempo fee collection seam (evm2 eip1559.rs:86 before_execution): after
     // the nonce bump and warm set, before auths and the frame, inside the tx
     // journal. tempo_tx_pre may fail only before it writes; on failure the
@@ -787,7 +805,7 @@ fn tx_run() -> TxErr {
         }
         let snap = jr_n;
         let pre = tz_is_precompile_addr(tz_f(TX_TO)) || (tempo && tp_is_precompile(tz_f(TX_TO)));
-        if tr_on == 1 {
+        if tr_on == TrOn.On {
             tr_enter(TraceKind.Call, acct_addr(sender), acct_addr(t), value, tz_data, tz_dlen, gas);   // trace.tl
             if pre {
                 tr_mark_pre();
@@ -817,7 +835,7 @@ fn tx_run() -> TxErr {
                 jr_revert(snap);
             }
         }
-        if tr_on == 1 {
+        if tr_on == TrOn.On {
             tr_exit(st, left, ev_r_out, ev_r_len);
         }
     }

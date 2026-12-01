@@ -24,7 +24,12 @@ const PCK = 2000;          // fe slots 2000.. are this file's
 @slots(fe, 12) const PCK_T = 2034;        // temps (12)
 @slots(fe, 4) const PCK_AF = 1996;  // affine temps (4); transient (was 2064, inside TH_SIG)
 
-var pck_ready: u64;
+// pck_init has run (On) or not yet (Off).
+machine PckInit {
+    Off, On;
+    Off -> On;
+}
+var pck_ready: PckInit;
 @range(140737488355328) var pck_tmp: u64;          // arena, 64 bytes
 
 // pck_tmp, the 64-byte scratch pck_x_setup allocates.
@@ -63,10 +68,10 @@ fn pck_lt_r(p: u64, o: u64) -> u64 {
 }
 
 fn pck_init() -> u64 {
-    if pck_ready == 1 {
+    if pck_ready == PckInit.On {
         return 0;
     }
-    pck_ready = 1;
+    pck_ready = PckInit.On;
     pck_x_setup();
     let i = 0;
     while i < 48 fuel 48 {

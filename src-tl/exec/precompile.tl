@@ -28,16 +28,21 @@ unit PcPaid = pc_pay of Unpaid;
 const PC_NOPAY = 18446744073709551615;
 @range(140737488355328) var pc_out: u64;
 var pc_out_len: Len;
-var pc_ready: u64;
+// pc_init has run (On) or not yet (Off).
+machine PcInit {
+    Off, On;
+    Off -> On;
+}
+var pc_ready: PcInit;
 var pc_fork: u64;
 var pc_h: [u64; 8];
 @range(140737488355328) var pc_blk: u64;
 
 fn pc_init() -> u64 {
-    if pc_ready == 1 {
+    if pc_ready == PcInit.On {
         return 0;
     }
-    pc_ready = 1;
+    pc_ready = PcInit.On;
     pc_out = rt_alloc(PC_OUT_CAP);
     pc_blk = rt_alloc(256);
     pc_memo_buf = rt_alloc(PC_MEMO_CAP + 8);
@@ -215,7 +220,7 @@ fn pc_put_len(k: u64, len: Len, nblocks: u64) -> u64 {
 
 // sha256 of the len bytes at p into out.
 @span(p, len, out, 32) fn pc_sha256_at(p: u64, len: u64, out: u64) -> u64 {
-    if pc_jit_mode == 2 {
+    if pc_jit_mode == PcJit.Tl0 {
         return pc_x_sha256_to(p, len, out);
     }
     if len > 2305843009213693951 {

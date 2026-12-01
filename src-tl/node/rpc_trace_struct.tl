@@ -99,9 +99,9 @@ fn trl_opname(op: u64) -> u64 {
 
 // Reads the struct logger's options (param i) into trace.tl's tr_st_*.
 fn trl_parse(i: u64) -> u64 {
-    tr_st_stack = 1;
-    tr_st_mem = 0;
-    tr_st_rd = 0;
+    tr_st_stack = TrOpt.On;
+    tr_st_mem = TrOpt.Off;
+    tr_st_rd = TrOpt.Off;
     trl_nost = 0;
     if i >= rpc_np || i >= 64 {
         return 0;
@@ -114,9 +114,9 @@ fn trl_parse(i: u64) -> u64 {
     if load8(o) != '{' {
         return 0;
     }
-    if trl_opt(o, n, rk_disableStack) == 1 { tr_st_stack = 0; }
-    if trl_opt(o, n, rk_enableMemory) == 1 { tr_st_mem = 1; }
-    if trl_opt(o, n, rk_enableReturnData) == 1 { tr_st_rd = 1; }
+    if trl_opt(o, n, rk_disableStack) == 1 { tr_st_stack = TrOpt.Off; }
+    if trl_opt(o, n, rk_enableMemory) == 1 { tr_st_mem = TrOpt.On; }
+    if trl_opt(o, n, rk_enableReturnData) == 1 { tr_st_rd = TrOpt.On; }
     if trl_opt(o, n, rk_dstorage) == 1 { trl_nost = 1; }
     return 0;
 }
@@ -378,7 +378,7 @@ fn trf_struct() -> u64 {
     // A step table that filled up (TR_MAXST steps) leaves the log cut short:
     // answer the size error, as reth does for a log past
     // --rpc.max-response-size, never a partial log.
-    if tr_over == 1 {
+    if tr_over == TrOver.Over {
         rj_full = 1;
         return 0;
     }
@@ -429,7 +429,7 @@ fn trf_struct() -> u64 {
         if h != Halt.None && h != Halt.Revert {
             trl_error(h);
         }
-        if tr_st_stack == 1 {
+        if tr_st_stack == TrOpt.On {
             rj_key(rk_stack);
             rj_arr();
             let so = tr_s1(i, 6);
@@ -442,12 +442,12 @@ fn trf_struct() -> u64 {
             rj_end_arr();
         }
         let rn = tr_s1(i, 11);
-        if tr_st_rd == 1 && rn > 0 && rn <= TR_HEAP {
+        if tr_st_rd == TrOpt.On && rn > 0 && rn <= TR_HEAP {
             rj_key(rk_returnData);
             rj_hex(trl_heap(tr_s1(i, 10), rn), rn);
         }
         let ml = tr_s1(i, 9);
-        if tr_st_mem == 1 && ml > 0 {
+        if tr_st_mem == TrOpt.On && ml > 0 {
             rj_key(rk_memory);
             rj_arr();
             let mo = tr_s1(i, 8);

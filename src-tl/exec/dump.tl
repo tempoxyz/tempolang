@@ -14,7 +14,7 @@
 // dp_emit_case zeroes the fees of Tempo-fork cases (base fee, gas price, max
 // fees): Tempo charges fees in TIP-20 tokens, which state tests do not set up
 // and the exec build's fee seam (tempo_tx_pre/post) does not settle. Fee mode
-// (dp_fee_mode = 1, "statedump proto FORK fee") keeps them and seeds the
+// (dp_fee_mode = DpFee.Keep, "statedump proto FORK fee") keeps them and seeds the
 // sender's pathUSD balance (dp_emit_fee_bal); diff.sh FEES=1 adds the static
 // genesis (tests/evm/genesis/tempo_fee.txt) and runs the build that links
 // node handler.tl (drivers/diff_fee.tl) instead of drivers/diff_nofee.tl.
@@ -66,15 +66,27 @@ var dp_ll: u64;
 var dp_kw: u64;           // scratch words for dumps
 var dp_vw: [u8; 32];
 @range(140737488355328) var dp_hash: CodeHash;         // 32-byte digest buffer
-var dp_inited: u64;
-var dp_fee_mode: u64;     // 1: keep Tempo-fork fees, seed the pathUSD balance
+// dp_init has run (On) or not yet (Off).
+machine DpInit {
+    Off, On;
+    Off -> On;
+}
+var dp_inited: DpInit;
+// Keep Tempo-fork fees and seed the pathUSD balance (Keep), or drop them
+// (Free).
+machine DpFee {
+    Free, Keep;
+    Free -> Keep;
+    Keep -> Keep;
+}
+var dp_fee_mode: DpFee;     // 1: keep Tempo-fork fees, seed the pathUSD balance
 @range(140737488355328) var dp_txw: u64;          // TX_N words: the protocol's tx fields (fee hook reads them)
 
 fn dp_init() -> u64 {
-    if dp_inited {
+    if dp_inited == DpInit.On {
         return 0;
     }
-    dp_inited = 1;
+    dp_inited = DpInit.On;
     let e = rt_alloc(32 * ENV_N);
     if e >= 140737488355328 { rt_fatal(99); return 0; }
     dp_env = e;
@@ -319,7 +331,10 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
     if fork_len > 64 { rt_fatal(99); return 0; }
     let tx = j_get(test, K_TX);
     let tempo = fork_len > 0 && (st_b(fork_buf, fork_len, 0) == 'T' || st_b(fork_buf, fork_len, 0) == 'G');
-    let free = tempo && dp_fee_mode == 0;
+    let free = 0;
+    if tempo && dp_fee_mode == DpFee.Free {
+        free = 1;
+    }
     dp_puts(DP_CASE);
     put(' ');
     let i = 0;
@@ -511,7 +526,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
             a = a + 1;
         }
     }
-    if tempo && dp_fee_mode == 1 {
+    if tempo && dp_fee_mode == DpFee.Keep {
         dp_emit_fee_bal(j_get(tx, K_SENDER), pre);
     }
     if bh != 0 {

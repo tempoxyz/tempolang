@@ -36,7 +36,7 @@ var hd_ft_b: u64;
 // and hd_ftf_resolve, hd_ftn_mark, hd_ftf_pre, hd_ftt_call and hd_ftf_post
 // each take one, passed only under ft != 0 (116), so no lane runs on a
 // transaction outside it and none checks these conditions again:
-//  - plain block execution: no TL_PAR record (px_rec == 0: px_begin and
+//  - plain block execution: no TL_PAR record (px_rec == PxRec.Off: px_begin and
 //    px_end bracket whole transactions) and no RPC simulation (hd_rpc == 0,
 //    set before hd_aa), so the px_* windows are no-ops;
 //  - fork T12 or later (so T9 for the fee lane, T11 for the nonce window and
@@ -62,7 +62,7 @@ session TxJournal {
 }
 
 fn hd_ft_admit(sender20: u64, keychain: u64, has_ka: u64, expiring: u64) -> FtTx {
-    if HD_FT != 1 || px_rec != 0 || hd_rpc != 0 || tempo_before(Fork.T12) || expiring != 1 || keychain != 0 || has_ka != 0 {
+    if HD_FT != 1 || px_rec != PxRec.Off || hd_rpc != 0 || tempo_before(Fork.T12) || expiring != 1 || keychain != 0 || has_ka != 0 {
         return 0;
     }
     if hd_ncalls != 1 || hd_cto[0] == 0 || hd_ctol[0] != 20 || hd_clen[0] != 68 || hd_is_tip20(hd_cto_at(0)) == 0 || hd_get32be(hd_cdata_at(0, 4)) != 0xa9059cbb {
@@ -164,7 +164,7 @@ fn hd_ftc_drop(c: FtcIx) -> u64 {
 // entry (sx_sfind_s's sx_h_hit_slot: a failed soft load retried, px_touch
 // under TL_PARX); e. A hook is skipped only where its own first test
 // returns at once (exec/tempo.tl tp_hit_acct: tp_apend[i] == 0;
-// tp_hit_slot_pre: px_rec != 1 and tp_spend[e] == 0).
+// tp_hit_slot_pre: px_rec != PxRec.Rec and tp_spend[e] == 0).
 fn hd_ftg_hit(e: SxEnt) -> SxEnt {
     if e >= SX_MAXS {
         rt_fatal(95); return 0;
@@ -176,7 +176,7 @@ fn hd_ftg_hit(e: SxEnt) -> SxEnt {
     if tp_apend[ai] != 0 {
         tp_hit_acct(ai);
     }
-    if px_rec != 0 || tp_spend[e] != 0 {
+    if px_rec != PxRec.Off || tp_spend[e] != 0 {
         sx_h_hit_slot(e);
     }
     return e;
@@ -1285,7 +1285,7 @@ fn hd_ftt_sld(e: u64) -> u64 {
 // done.
 @grant(rawstate) @effect(txstate) @span(d, 68) @pre(t < SX_MAXA && si < SX_MAXA) @ghost(j) fn hd_ftt_call(ft: FtTx, t: u64, si: u64, d: u64, gas: Gas, env: u64, now: u64, j: TxOpen) -> u64 {
     // ---- the context, from what is at hand
-    if tr_on != 0 || ev_pc_static != 0 || ev_pc_delegate != 0 || np_inited != 1 {
+    if tr_on != TrOn.Off || ev_pc_static != 0 || ev_pc_delegate != 0 || np_inited != 1 {
         return HD_FTT_NO;
     }
     let tw = acct_addr(t);
@@ -1713,7 +1713,7 @@ var hd_ftw_l: [u64; 65];
 fn hd_ftw_warm() -> u64 {
     hd_ftw_n = 0;
     let f = tp_pc_fork(FORK_OSAKA);
-    if px_rec != 0 || px_div != 0 || tr_on != 0 || hd_rpc != 0 || sx_lists != 1 || sx_dfull != 0 || tp_pwc_gen != sx_gen || tp_pwc_f != wadd(f, 1) {
+    if px_rec != PxRec.Off || px_div != 0 || tr_on != TrOn.Off || hd_rpc != 0 || sx_lists != SxLists.On || sx_dfull != SxDfull.Room || tp_pwc_gen != sx_gen || tp_pwc_f != wadd(f, 1) {
         return tp_warm_precompiles(FORK_OSAKA);
     }
     let n = tp_pwc_n;
