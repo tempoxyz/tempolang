@@ -477,15 +477,14 @@ vs_noq voter 2 2 1 2 1 0 0 0 0 3 0 0 1
 vs_poster_dead voter 1 1 1 2 2 0 1 0 0 0 0 1
 # a worker dies in its first job: the poster takes nothing it did not store
 vs_worker_dead voter 2 2 1 2 2 0 0 0 0 3 0 2
-# vs_post resets a reused job's done word (store64(j + 8, 0)) before the
-# worker stores it done: two writers of one synchronization word, ordered
-# (the reset follows vs_post's read of the earlier job's done, the worker's
-# store its read of the new position), and redundant (vs_take compares the
-# word with the job's own position, which no earlier job of the slot
-# stored). A finding of this harness; voter_m_fix drops the reset
-!writers vs_done_writers voter 1 1 1 2 2 0 0 1
-vsfix_wrap voter_m_fix 2 1 2 3 2 0 0 1 0 3
-vsfix_two voter_m_fix 2 2 1 2 1 0 0 1 0 3
+# SW 1: one writer per shared word, the done word's included (a finding
+# of this harness, fixed: vs_post reset a reused job's done word before the
+# worker stored it done, a second writer that vs_take, which compares the
+# word with the job's own position, never needed); W divides the ring's 4
+# jobs, so a slot keeps its worker
+vs_done_writers voter 1 1 1 2 2 0 0 1
+vs_done_wrap voter 2 1 2 3 2 0 0 1 0 3
+vs_done_two voter 2 2 1 2 1 0 0 1 0 3
 # planted bugs: vs_wake's FUTEX_WAKE wakes nobody; vs_wake wakes without
 # bumping the count; the worker reads the count after the job's posted word
 # (lost wakes); vs_post publishes the position before the job; the worker
