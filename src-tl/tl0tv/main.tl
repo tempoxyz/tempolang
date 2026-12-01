@@ -19,7 +19,7 @@
 //      bit-blasted (tl0tv/blast.tl) and decided by tl0tv/sat.tl, whose
 //      "unsatisfiable" a reverse unit propagation checker confirms.
 //
-//   tl0tv PREFIX[=] [super|mutate] < program   (as tlc build0 reads it)
+//   tl0tv PREFIX[=] [super|mutate|lean] < program   (as tlc build0 reads it)
 //
 // Prints, as tv0's driver does, one line per function: "tl0tv: NAME ok (S
 // tl0 paths, M x86 paths, Q queries, C conflicts)", "tl0tv: NAME FAIL
@@ -30,7 +30,11 @@
 // then "tl0tv: V/N functions validated (...)". super adds the search of
 // tl0tv/super.tl on each validated function ("tl0tv: NAME super +OFF ...");
 // mutate plants bugs in each validated function ("tl0tv: NAME mutant +OFF
-// refuted" or "SURVIVES"). Exits 1 when a function has a counterexample or a
+// refuted" or "SURVIVES"); lean prints, after each validated function,
+// "tl0tv-lean: NAME POS END TRAP" and its code bytes [POS, END) in decimal,
+// 32 to a "tl0tv-lean: bytes" line, with the trap's code position: the
+// machine side of the Lean statement scripts/tl0tv.sh --lean writes
+// (lean/Tl0/X86.lean's Refines). Exits 1 when a function has a counterexample or a
 // planted bug survives, 2 on a usage error.
 
 const TL0TV_QBUDGET = 200000;
@@ -44,6 +48,8 @@ var tl0tv_super: u64;
 var tl0tv_exact: u64;
 // tl0tv PREFIX mutate: planted bugs in each validated function's code
 var tl0tv_mutate: u64;
+// tl0tv PREFIX lean: each validated function's code bytes for the Lean statement
+var tl0tv_lean: u64;
 // the last check's result: 0 validated, 1 counterexample, 2 unknown, 3 out of scope
 var tl0tv_last: u64;
 var tl0tv_nkill: u64;
@@ -691,6 +697,44 @@ var tl0tv_after: u64;
     return e;
 }
 
+// The code of validated function s, [st, end), for the Lean statement:
+// "tl0tv-lean: NAME POS END TRAP", then its bytes in decimal, 32 a line,
+// each line "tl0tv-lean: bytes B ...", then "tl0tv-lean: end".
+@total fn tl0tv_lean_emit(s: u64, st: u64, end: u64, trap: u64) -> u64 {
+    tl0tv_word('t', 'l', '0', 't');
+    tl0tv_word('v', '-', 'l', 'e');
+    tl0tv_word('a', 'n', ':', ' ');
+    tl0tv_put_sym(s);
+    tl0tv_put(' ');
+    tl0tv_putn(st);
+    tl0tv_put(' ');
+    tl0tv_putn(end);
+    tl0tv_put(' ');
+    tl0tv_putn(trap);
+    let q = st;
+    let k = 0;
+    while q < end && q < ASM_CAP fuel ASM_CAP {
+        if k % 32 == 0 {
+            tl0tv_put('\n');
+            tl0tv_word('t', 'l', '0', 't');
+            tl0tv_word('v', '-', 'l', 'e');
+            tl0tv_word('a', 'n', ':', ' ');
+            tl0tv_word('b', 'y', 't', 'e');
+            tl0tv_put('s');
+        }
+        tl0tv_put(' ');
+        tl0tv_putn(asm_code[q]);
+        q = q + 1;
+        k = k + 1;
+    }
+    tl0tv_put('\n');
+    tl0tv_word('t', 'l', '0', 't');
+    tl0tv_word('v', '-', 'l', 'e');
+    tl0tv_word('a', 'n', ':', ' ');
+    tl0tv_word('e', 'n', 'd', '\n');
+    return 0;
+}
+
 // Planted bugs (the negative control): in function i's code [st, end),
 // each conditional jump but the first (the depth guard) with its
 // condition negated, and each add r/m, r or add r, r/m made a sub; up to 4
@@ -956,6 +1000,9 @@ fn main() -> u64 {
         if load8(m) == 'm' {
             tl0tv_mutate = 1;
         }
+        if load8(m) == 'l' {
+            tl0tv_lean = 1;
+        }
     }
     read_all();
     tl0tv_compile();
@@ -972,6 +1019,10 @@ fn main() -> u64 {
             if tl0tv_after != 0 && s < SYM_CAP {
                 let st = tl0tv_pos(fn_label[s]);
                 tvo_fn(s, st, tl0tv_end(st));
+            }
+            if tl0tv_lean != 0 && tl0tv_last == 0 && s < SYM_CAP {
+                let st = tl0tv_pos(fn_label[s]);
+                tl0tv_lean_emit(s, st, tl0tv_end(st), trap);
             }
             if tl0tv_mutate != 0 && tl0tv_last == 0 && s < SYM_CAP {
                 let st = tl0tv_pos(fn_label[s]);
