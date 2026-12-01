@@ -708,7 +708,7 @@ only values are terms. Tl0/X86Call.lean composes runs across a call
 function's code calls) and DEPTH (its nested source calls), tl0tv.sh --lean
 puts the callees' code in the statement and their frames in K; Tl0/X86Add.lean
 proves the statement for w_add_c_s and the w_store4_s it calls:
-`Tl0.X86.Add.refines` (the executor to the call, Tl0.X86.Word.run for the
+`Tl0.X86.Add.refines`; Tl0/X86Sub.lean and Tl0/X86Neg.lean do w_sub_s and w_neg_s (the executor to the call, Tl0.X86.Word.run for the
 callee, the executor to the return).
 
 What the proof trusts: the Lean kernel; Tl0.Semantics; this model (the
