@@ -129,6 +129,10 @@ fn tt_run(sv: u64, cv: u64, ka: u64, kb: u64, expect_pk: u64) -> u64 {
 }
 
 fn main() -> u64 {
+    // The default handshake timeout (net/conn.tl nc_hs: NC_HS_MS), stored
+    // so the global has a range: the handshake reads' deadlines are then
+    // proven below 2^31 ms (tl0c/tick.tl, 228), as the node's are.
+    nc_hs_ms = 0;
     let ka = rt_alloc(32);
     let kb = rt_alloc(32);
     let pkb = rt_alloc(32);

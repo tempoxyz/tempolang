@@ -20,10 +20,12 @@ fn tl0c_main() -> u64 {
     sf_check();
     sf_pv_final();
     gen_program();
-    // @insns budgets (tl0c/cost.tl) on the code just emitted; not on
+    // @insns budgets (tl0c/cost.tl) on the code just emitted, and the
+    // @tick, @drain, @blocks bounds over it (tl0c/tick.tl); not on
     // instrumented code (san.tl), whose counters and checks are extra
     if t0_cov == 0 && t0_asan == 0 {
         ic_check();
+        qk_check();
     }
     // TL_COLD: the cold blocks past the end (gen.tl t0_cold_move)
     t0_cold_move();

@@ -31,6 +31,9 @@
 
 @deterministic;
 
+// Every blocking wait in this file carries a deadline or sits in a
+// @stage_root (tl0c/tick.tl, error 228).
+@deadlines;
 const RWP_MAX = 64;
 const RWP_ONESHOT = 1073741825;  // EPOLLIN | EPOLLONESHOT
 const RWP_HOLD = 1;              // ms a worker waits on a kept connection

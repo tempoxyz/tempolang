@@ -55,7 +55,7 @@ var cy_wa: [u64; SF_FN];
 var cy_wb: [u64; SF_FN];
 var cy_wo: [u8; SF_FN];
 var cy_ix: [u64; SYM_CAP];
-var cy_words: [u8; 32] = "full fatal drop trusted evict ";
+var cy_words: [u8; 80] = "full fatal drop trusted evict reject drop_newest drop_oldest backpressure ";
 var cy_txt: [u8; 48] = "capacity vars \0 inserts \0 fatal \0 trusted \0";
 
 // The policy word symbol s spells (1 full, 2 fatal, 3 drop, 4 trusted,
@@ -72,14 +72,14 @@ var cy_txt: [u8; 48] = "capacity vars \0 inserts \0 fatal \0 trusted \0";
     let i = 0;
     let w = 1;
     let ws = 0;
-    while i < 32 fuel 32 {
+    while i < 80 fuel 80 {
         let c = cy_words[i];
         if c == 0 {
             return 0;
         }
         if c == ' ' {
             // ws is the word's start, at most i; w counts words, at most i + 1.
-            if ws > i || w > 32 {
+            if ws > i || w > 80 {
                 fail_at(1, 0);
             }
             let wn = i - ws;
@@ -87,7 +87,7 @@ var cy_txt: [u8; 48] = "capacity vars \0 inserts \0 fatal \0 trusted \0";
                 let k = 0;
                 let j = ws;
                 let q = st;
-                while k < wn && j < 32 && q < POOL_CAP && sym_pool[q] == cy_words[j] fuel 32 {
+                while k < wn && j < 80 && q < POOL_CAP && sym_pool[q] == cy_words[j] fuel 80 {
                     k = k + 1;
                     j = j + 1;
                     q = q + 1;
@@ -134,11 +134,16 @@ var cy_txt: [u8; 48] = "capacity vars \0 inserts \0 fatal \0 trusted \0";
     if tok_kind[u] != TK_IDENT {
         t0_fail(60);
     }
-    let p = cy_word(tok_val[u]);
+    // the aliases name policies 1, 3 and 5; backpressure is 6 (tl0c/tick.tl)
+    let p = qk_policy(cy_word(tok_val[u]));
     if p == 0 || v == T0_U64_MAX {
         t0_fail(60);
     }
     tp = u + 1;
+    // a byte budget, tl0c/tick.tl
+    if eat_p(P_COMMA) {
+        qk_attr_qbytes();
+    }
     want_p(P_RP);
     cy_pn = v + 1;
     cy_pp = p;
@@ -329,7 +334,12 @@ var cy_jhi: u64;
         }
         return 0;
     }
-    if hi > c - 1 {
+    // a @bytes counter's increment needs its room guard (tl0c/tick.tl)
+    if qk_bof[x] != 0 {
+        if qk_bstore(x, t, hi, c) == 0 {
+            sf_viol(221, line);
+        }
+    } else if hi > c - 1 {
         sf_viol(73, line);
     }
     // t + 2 and t + 3 are inside the statement "x = ...;".
@@ -353,15 +363,16 @@ var cy_jhi: u64;
     if f >= SYM_CAP {
         fail_at(1, 0);
     }
-    if p == 1 && (sf_attr[f] & SF_A_MUST) == 0 {
-        sf_viol(74, line);
+    // full and backpressure: the caller sees the full result
+    if (p == 1 || p == 6) && (sf_attr[f] & SF_A_MUST) == 0 {
+        sf_viol(qk_code(x, 74), line);
     }
     if p == 5 && cy_evicts(x, sf_bs[i], sf_be[i]) == 0 {
-        sf_viol(74, line);
+        sf_viol(qk_code(x, 74), line);
     }
     if p == 2 {
         if cy_calls_exit(sf_bs[i], sf_be[i]) == 0 {
-            sf_viol(74, line);
+            sf_viol(qk_code(x, 74), line);
         } else if sf_quiet == 0 {
             let n = cy_fat;
             if n >= T0_U64_MAX {
@@ -694,6 +705,8 @@ fn cy_check() -> u64 {
         }
         i = i + 1;
     }
+    // byte budgets and @bytes counters (tl0c/tick.tl)
+    qk_resolve();
     i = 0;
     while i < cy_nv fuel CY_MAX {
         cy_ix[cy_list[i]] = i + 1;

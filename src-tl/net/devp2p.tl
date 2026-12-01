@@ -211,7 +211,7 @@ var dp_ib: [u8; 16];
     return a;
 }
 
-@span(c, RX_SIZE) fn dp_recv(c: u64, fd: u64, ms: Millis) -> DpErr {
+@blocks(ms) @span(c, RX_SIZE) fn dp_recv(c: u64, fd: u64, ms: Millis) -> DpErr {
     dp_bufs();
     let ib = dp_inb();
     let w = sk_wait(fd, ms);

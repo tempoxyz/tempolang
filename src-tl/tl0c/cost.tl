@@ -5097,4 +5097,23 @@ fn tl0c_insns() -> u64 {
     flush();
     return 0;
 }
+
+// For tl0c/tick.tl (@tick roots, @drain loops), read-only: function index
+// i's constant bound (SF_INF and above: none), as ic_check compares it with
+// an @insns budget; and loop condition token t's trip note (ic_trip: the
+// most iterations a real walk proved + 1, 0 never walked, IC_UNB none).
+fn ic_bound(i: u64) -> u64 {
+    if i >= MAX_FN {
+        fail_at(1, 0);
+    }
+    ic_need(i);
+    return ic_ins[i];
+}
+
+@total fn ic_trips(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    return ic_trip[t];
+}
 @halts("the compiler: a bad program or a full table stops it with its error code");

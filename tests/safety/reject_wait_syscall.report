@@ -1,0 +1,9 @@
+fn main_loop line 12 cost 4 traps 1 unproven 0 raw 0 @total
+fn fx_wake line 16 cost 4 traps 1 unproven 0 raw 0 @trusted
+fn fx_wait line 17 cost 5 traps 1 unproven 0 raw 0 @trusted
+fn worker line 19 cost 32 traps 1 unproven 0 raw 0 @total
+fn poll_forever line 32 cost 4 traps 1 unproven 0 raw 0 @total
+fn main line 36 cost 41 traps 2 unproven 0 raw 0 @total
+violation 228 line 33
+summary fns 6 bounded 6 recursive 0 unbounded 0 bound_attr 0 total_attr 4 traps 7 unproven 0 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 1 inferred 0 dropped 0
+queues 0 budgeted 0 over 0 byte_counters 0 ticks 0 drains 0 blocks 0 stage_roots 1 waits 1

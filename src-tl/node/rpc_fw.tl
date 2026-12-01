@@ -199,7 +199,7 @@ fn fw_nofile() -> u64 {
 // -EINVAL for n 0. The wait's count is a constant per call, as the
 // epoll_wait contract proves 12 bytes per event: FW_EV (256) when n is at
 // least that, else 16 when n is, else 1 (its waits pass FW_EV and 16).
-@total @span(ev, n * 12) fn fw_ep(ep: u64, op: u64, fd: u64, ev: u64, n: u64, ms: u64) -> u64 {
+@blocks(ms) @total @span(ev, n * 12) fn fw_ep(ep: u64, op: u64, fd: u64, ev: u64, n: u64, ms: u64) -> u64 {
     if n == 0 {
         return wsub(0, 22);
     }
@@ -294,16 +294,16 @@ var fw_n_pre: u64;           // answers written from them
 var fw_sbn: u64;             // stash bytes used
 var fw_sblive: u64;          // stashed answers not yet written
 var fw_free: [u64; 2048];    // free connection slots
-@capacity(FW_CN, drop) var fw_fn: u64;
+@capacity(FW_CN, drop, 16384) var fw_fn: u64;
 var fw_nconn: u64;
 var fw_act: [u64; 2048];     // connections to step
-@capacity(FW_CN, drop) var fw_actn: u64;
+@capacity(FW_CN, drop, 16384) var fw_actn: u64;
 var fw_dirty: [u64; 2048];   // connections with answer bytes to send
-@capacity(FW_CN, drop) var fw_dn: u64;
+@capacity(FW_CN, drop, 16384) var fw_dn: u64;
 var fw_hc: [u64; 4096];      // staged requests in post order: connection,
 var fw_he: [u64; 4096];      // and the ring position past its entries
 var fw_hh: u64;
-@capacity(RFR_N, drop) var fw_hn: u64;
+@capacity(RFR_N, drop, 131072) var fw_hn: u64;
 var fw_ans: [u8; 4096];      // per ring entry: answered (or abandoned)
 var fw_cur: u64;             // the next ring position to stage
 var fw_cons: u64;            // ring positions below this are free again

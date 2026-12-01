@@ -44,6 +44,10 @@ var ne_p: [u8; 32];
 }
 
 fn main() -> u64 {
+    // The default handshake timeout (net/conn.tl nc_hs: NC_HS_MS), stored
+    // so the global has a range: the handshake reads' deadlines are then
+    // proven below 2^31 ms (tl0c/tick.tl, 228), as the node's are.
+    nc_hs_ms = 0;
     let mode = na_arg(1);
     if mode == 2 && na_a[0] == 112 {
         // pk SK: the ed25519 public key

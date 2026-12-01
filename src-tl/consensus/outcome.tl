@@ -83,7 +83,7 @@ var oc_tmp: u64;
 var oc_e1: u64;
 var oc_e2: u64;
 var oc_last_d: u64;
-@capacity(DK_MAXD, drop) var oc_nsel: u64;
+@capacity(DK_MAXD, drop, 2048) var oc_nsel: u64;
 @range(63) var oc_sel: [u64; DK_MAXD];
 var oc_nrev: [u64; DK_MAXD];
 

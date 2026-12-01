@@ -55,7 +55,7 @@ var cct_sig: u64;
 var cct_ident: u64;
 var cct_t: u64;
 var cct_epoch: Epoch;
-@capacity(CT_Q, drop) var cct_qn: u64;
+@capacity(CT_Q, drop, 512) var cct_qn: u64;
 var cct_qkind: [u64; CT_Q];
 var cct_qview: [View; CT_Q];
 var cct_qpar: [View; CT_Q];

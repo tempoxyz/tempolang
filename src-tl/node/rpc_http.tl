@@ -211,7 +211,7 @@ fn rh_ready(fd: u64) -> u64 {
 // One poll of the listener and the WebSocket connections (and stdin when
 // sin is 1), waiting at most ms (4294967295: no limit); serves what is
 // ready. Bit 0: stdin is readable; bit 1: a connection was served.
-@nondeterministic("one poll of the RPC listeners and client connections, serving what is ready: depends on clients and timing") fn rh_step(sin: u64, ms: Millis) -> u64 {
+@nondeterministic("one poll of the RPC listeners and client connections, serving what is ready: depends on clients and timing") @blocks(ms) fn rh_step(sin: u64, ms: Millis) -> u64 {
     // pollfd { int fd; short events; short revents; }: POLLIN 1
     let fd0 = 0;
     if sin == 0 {
@@ -378,7 +378,7 @@ fn rh_serve_all(fd: u64) -> u64 {
 
 // Serves connections until stdin has input (the caller, drivers/
 // node_follow.tl, forks the head's read workers first: rwp_fresh).
-fn rh_wait() -> u64 {
+@stage_root("the follower's RPC loop: it serves connections until its input has a line, however long that takes") fn rh_wait() -> u64 {
     if rh_lfd == 0 {
         return 0;
     }

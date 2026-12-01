@@ -1180,6 +1180,25 @@ allocation). Their facts change the machine code in one way, proven sums
   function increments by a literal and compares with a bare const but that
   has no `@capacity` is error 76, in build0 and check0: every program
   declares its fill counters.
+- Queues' byte budgets, constant work per tick and deadlines
+  (`src-tl/tl0c/tick.tl`, errors 220-228; docs/HILLCLIMB.md, "Implemented:
+  tick"): `@capacity(N, policy, B)` gives a queue's byte budget, checked
+  against the global arrays it owns (indexed by the counter, or of its file
+  and declared `[T; N]` with its const), 220 over it; `@bytes(q)` counts
+  the heap bytes q's entries own, its increments need a room guard against
+  a const within what the budget leaves (221) and q's policy (222); 223 a
+  malformed one. The policy words take the aliases `reject` (full),
+  `drop_newest` (drop), `drop_oldest` (evict) and `backpressure` (as full).
+  `@tick(B)` on an event loop's turn: its constant `@insns` bound at most
+  B (229; none, 230), and every loop it reaches that takes records out of
+  a `@capacity` queue sits in a `@drain(Q)` function with a proven trip
+  bound at most Q (226, 227); a loop that only reads a counter is a full
+  sweep the bound charges. `@blocks(p)` on a wait names its millisecond
+  timeout parameter (`@blocks` alone: none); a call outside a
+  `@stage_root("reason")` must pass a proven bound below 2^31 ms, its own
+  `@blocks` parameter, or that parameter lowered by `if E < v { v = E;`
+  (228); in a file with `@deadlines;` or a `@blocks` or `@stage_root`
+  function, raw poll, epoll_wait, futex waits and wait4 joins are waits too.
 - Probe tables without a counter (error 128, `sf_pb_*` in
   src-tl/tl0c/safety.tl): a loop `while L < K && T[I] != 0 fuel F` over a
   global table T looks for an empty cell, and it also stops when L reaches K

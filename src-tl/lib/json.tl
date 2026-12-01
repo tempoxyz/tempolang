@@ -981,7 +981,7 @@ var j_kpos: u64;                            // bytes of j_kids used (j_pop_to ke
 @capacity(J_STACK_CAP, fatal) var j_sp: u64;
 var j_kaddr: [u64; J_NAMES];
 var j_klen: [u64; J_NAMES];
-@capacity(J_NAMES, fatal) var j_nk: u64;
+@capacity(J_NAMES, fatal, 8192) var j_nk: u64;
 var j_msgs: [u8; 256] = "unexpected end|unexpected byte|bad string|bad number|bad literal|too deep|too many nodes|input too large|read failed|trailing bytes|not hex|too long|not a node";
 
 const JE_EOF = 0;

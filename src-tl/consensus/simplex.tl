@@ -243,7 +243,7 @@ var sx_ob_parent: [View; SX_OBMAX];
 var sx_ob_re: [u64; SX_OBMAX];
 var sx_ob_dig: u64;
 // Finalized log of the last handler (views; digests are in the slots).
-@capacity(SX_OBMAX, drop) var sx_fin_n: u64;
+@capacity(SX_OBMAX, drop, 4096) var sx_fin_n: u64;
 var sx_fin_view: [View; SX_OBMAX];
 var sx_fin_dig: u64;
 var sx_fin_total: [u64; SX_NI];

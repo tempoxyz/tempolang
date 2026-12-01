@@ -70,6 +70,11 @@ area() {
       # size taint (tl0c/taint.tl): tests/taint's reject and ok programs
       MFILES="src-tl/tl0c/taint.tl"
       PROGS="tlc=@tlc"; TEST=t_taint ;;
+    tick)
+      # queues' byte budgets, @tick, @drain, @blocks (tl0c/tick.tl): the
+      # tick.run rejects and ok programs, the ok ones run
+      MFILES="src-tl/tl0c/tick.tl"
+      PROGS="tlc=@tlc"; TEST=t_tick ;;
     gen0)
       MFILES="src-tl/gen0.tl src-tl/errs.tl"
       PROGS="gen0=rt.tl,sys.tl,u256.tl,num.tl,lex.tl,parse.tl,prover.tl,check.tl,flow.tl,errs.tl,lin.tl,aara.tl,costw.tl,gen0.tl,drivers/gen0.tl tv0=rt.tl,sys.tl,u256.tl,lex.tl,parse.tl,tv0.tl,drivers/tv0.tl dst=@tests:dst"; TEST=t_gen0 ;;
@@ -77,7 +82,7 @@ area() {
       MFILES="src-tl/proto/simplex.tl src-tl/consensus/simplex.tl src-tl/consensus/codec.tl src-tl/consensus/verify.tl"
       PROGS="simplex_codec=@tests:simplex_codec simplex_dst=@tests:simplex_dst simplex_elect=@tests:simplex_elect proto_dst=@tests:proto_dst proto_mc=@tests:proto_mc proto_mc_sym=@tests:proto_mc_sym proto_ext_dst=@tests:proto_ext_dst"
       TEST=t_tltests ;;
-    *) echo "mutate: unknown area $1 (areas: exec fee store tl0c gens modes taint gen0 consensus)" >&2; exit 2 ;;
+    *) echo "mutate: unknown area $1 (areas: exec fee store tl0c gens modes taint tick gen0 consensus)" >&2; exit 2 ;;
   esac
 }
 
@@ -219,6 +224,12 @@ build_prog() { # name list...
     fl=$(awk -v g="$gl" '$1 < g { o = $1; f = $2 } END { print f, g - o }' "$W/build.$name.map")
     file=${fl% *}; ln=${fl#* }
     id=$(awk -F'\t' -v f="$file" -v l="$ln" '$2 == f && $3 <= l && $3 + 0 > best { best = $3 + 0; id = $1 } END { print id }' "$OUT/active.tsv")
+    # MUT_NEAR=1: the sampled site nearest the line, after it too (a loop's
+    # fuel is proven at its head from a step below it, so a dropped
+    # increment fails above its own line)
+    if [ "${MUT_NEAR:-0}" = 1 ]; then
+      id=$(awk -F'\t' -v f="$file" -v l="$ln" '$2 == f { d = $3 - l; if (d < 0) d = 2 * -d + 1; else d = 2 * d; if (best == "" || d < best) { best = d; id = $1 } } END { print id }' "$OUT/active.tsv")
+    fi
     if [ -z "$id" ]; then echo "mutate: build $name: error $en at $file:$ln, no sampled site to drop" >&2; return 1; fi
     echo "mutate: build $name: error $en at $file:$ln, dropping mutant $id" >&2
     drop_site "$id" "compile-error-$en"
@@ -362,6 +373,16 @@ t_taint() {
   runlines taint "$MB/tlc" || return 1
   for f in "$ROOT"/tests/taint/ok_*.tl; do
     timeout 60 "$MB/tlc" build0 < "$f" > "$W/tk.$TLMUT" 2> /dev/null && chmod +x "$W/tk.$TLMUT" && timeout 60 "$W/tk.$TLMUT" || { echo "taint run ${f##*/}"; return 1; }
+  done
+}
+
+t_tick() {
+  local f
+  runlines tick "$MB/tlc" || return 1
+  for f in "$ROOT"/tests/safety/ok_queue_*.tl "$ROOT"/tests/safety/ok_tick*.tl "$ROOT"/tests/safety/ok_wait*.tl; do
+    timeout 60 "$MB/tlc" build0 < "$f" > "$W/tk.$TLMUT" 2> /dev/null && chmod +x "$W/tk.$TLMUT" || { echo "tick build ${f##*/}"; return 1; }
+    timeout 60 "$W/tk.$TLMUT" > /dev/null
+    [ $? = "$(sed -n 's|^// Runs: exit \([0-9]*\)$|\1|p' "$f")" ] || { echo "tick run ${f##*/}"; return 1; }
   done
 }
 
@@ -573,7 +594,7 @@ ledger_report() { # OUT
 
 case ${1:-} in
   sites) shift; sites "$@" ;;
-  areas) for a in exec fee store tl0c gens taint gen0 consensus; do area $a; echo "$a: $MFILES"; done
+  areas) for a in exec fee store tl0c gens taint tick gen0 consensus; do area $a; echo "$a: $MFILES"; done
     echo "ledger: the programs of tests/oracle/traces.txt (scripts/mutate.sh ledger)" ;;
   run)
     AREA=${2:?area}; N=${3:-60}; SEED=${4:-1}
@@ -624,7 +645,7 @@ case ${1:-} in
       build_prog "$name" $list || exit 1
     done
     ROOT=$W
-    export -f t_evm t_tl0c t_gens t_taint t_gen0 t_tltests tl0_progs runlines
+    export -f t_evm t_tl0c t_gens t_taint t_tick t_gen0 t_tltests tl0_progs runlines
     export W MB ROOT PROGS TIMEOUT OUT TEST EXTRA
     TLMUT=0 $TEST > "$OUT/base.log" 2>&1 || { echo "mutate: the unmutated build fails $AREA's tests: $(tail -3 "$OUT/base.log")"; exit 1; }
     runone() {

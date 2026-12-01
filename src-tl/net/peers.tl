@@ -1429,14 +1429,14 @@ fn np_total(fl: u64) -> u64 {
 
 // poll(2) on np_pfd's first k entries; -EINVAL for k above its 25 (its
 // callers stop at 25).
-@total fn np_pollfds(k: u64, wait: u64) -> u64 {
+@blocks(wait) @total fn np_pollfds(k: u64, wait: u64) -> u64 {
     if k > 25 {
         return wsub(0, 22);
     }
     return syscall6(SK_POLL, bufaddr(np_pfd), k, wait, 0, 0, 0);
 }
 
-fn np_poll(ms: Millis) -> u64 {
+@blocks(ms) fn np_poll(ms: Millis) -> u64 {
     let now = sk_now_ms();
     if np_nq == 1 {
         nq_reap();
@@ -1901,7 +1901,7 @@ var np_stb: [u8; 1024];
 // 39, getppid 110, wait4 61 (WNOHANG, status into np_qst), kill 62
 // (SIGKILL, then wait4 without WNOHANG: a's process reaped), sched_yield
 // 24, exit_group 231; any other halts.
-fn np_qsys(nr: u64, a: u64) -> u64 {
+@stage_root("kill 62 reaps the SIGKILLed sender: its wait4 without WNOHANG returns once that process is gone") fn np_qsys(nr: u64, a: u64) -> u64 {
     if nr == 290 {
         return syscall6(290, 0, 2048, 0, 0, 0, 0);
     }
