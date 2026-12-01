@@ -1935,11 +1935,6 @@ fn d3x_ro_fill() -> u64 {
     d3x_ro_add(v2r_srf, V2R_RB);
     d3x_ro_add(v2r_so, V2R_OB);
     d3x_ro_add(v2r_sh, V2R_HB);
-    d3x_ro_add(v2r_xj, V2R_JB);
-    d3x_ro_add(v2r_xl, V2R_LB);
-    d3x_ro_add(v2r_xrf, V2R_RB);
-    d3x_ro_add(v2r_xo, V2R_OB);
-    d3x_ro_add(v2r_xh, V2R_HB);
     d3x_ro_add(v3p_side, V3P_SB);
     d3x_ro_add(v3p_lw, V3P_LWB);
     d3x_ro_add(v3p_lwo, V3P_LOB);

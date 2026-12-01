@@ -1169,7 +1169,7 @@ docs/engine/disk3.md section 10):
 - The sealer roots the layer over the kept chain below it: its view taken
   only below the layer's id (store/v2_merge.tl v2e_advance_lim), the batch
   staged from the layer (v2_stage_layer), rooted with root workers of its
-  own over regions of its own (store/v2_root.tl v2r_own), exported
+  own over regions of its own (store/v2_root.tl v2r_own, deleted since), exported
   (v2_seg_export) and kept in its own tries at once. It never moves past
   the superblock generation it was forked at, and exits on any failure
   (the node forks another after adoptions, finalizations from staging and
