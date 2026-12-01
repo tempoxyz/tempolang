@@ -4084,6 +4084,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_seal.tl` | `xsl_rec` | xsl_rp[k] is the address of an XR_SZ-byte record: xsl_put's contract with its caller, which keeps it mapped and unchanged until xsl_block returns; k < XSL_MAXN is checked (halts otherwise) |
 | `src-tl/xe/xe_shadow.tl` | `xe_sh_logs` | if_logs and if_logs_len are set together by exec_tx (node/handler.tl hd_logs_build: the list in its hd_out buffer, mapped for the block); halts unless n is if_logs_len and if_logs is set |
 | `src-tl/xe/xe_shadow.tl` | `xe_sh_rtail` | if_rtail is node/handler.tl hd_out, whose list if_logs is at if_rtail + 267 (hd_logs_build sets them together); halts unless that holds |
+| `src-tl/xe/xe_shard.tl` | `xsd_aslab` | xad_at returns k bytes of admission's pool memory (its @span(return, k)), halting when the pool holds fewer; k is ns * XR_SZ with ns at most XAD_PMAX (the precondition), so the product does not wrap |
 | `src-tl/xe/xe_st.tl` | `xk_ent` | xs_kt is 0 or the XS_KE * xs_kcap-byte shared region xs_open took from xe_mem's plan (xm_at); kid is checked below xs_kcap (a halt otherwise), so the entry lies inside it; halts on 0 |
 | `src-tl/xe/xe_st.tl` | `xs_icell` | xs_ix is 0 or the 8 * xs_icap-byte shared region xs_open took from xe_mem's plan (xm_at) (xs_icap a power of two); c is masked by xs_icap - 1; halts on 0 |
 | `src-tl/xe/xe_st.tl` | `xs_fqe` | xs_fq is 0 or the 16 * xs_kcap-byte private mapping xs_open made (xs_kcap a power of two); i is masked by xs_kcap - 1; halts on 0 |

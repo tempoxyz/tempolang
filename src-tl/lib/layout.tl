@@ -107,6 +107,9 @@ var ly_l3v: [u64; 1024];       // its L3 id (0 when unknown)
 var ly_rcpu: [u64; 4];         // each hot role's CPU, LY_NONE when none
 var ly_rcore: [u64; 4];        // its core
 var ly_nr: u64;                // cores reserved
+var ly_xcpu: [u64; 8];         // cores set apart for one more pool of hot processes (ly_hot_more: TL_XE_SHARD's shards), a CPU each
+var ly_xcore: [u64; 8];        // their cores
+@range(8) var ly_nx: u64;      // how many
 var ly_l3l: u64;               // the leader's L3
 var ly_act: [u64; 12];         // a pool's count as used, plus 1 (0: not started)
 var ly_mact: [u64; 1];         // a memory budget as used (MiB), plus 1 (0: not set)
@@ -464,7 +467,7 @@ fn ly_probe() -> u64 {
     return 1;
 }
 
-// 1 when a hot role holds core co.
+// 1 when a hot role holds core co (or ly_hot_more set it apart).
 @total fn ly_core_held(co: u64) -> u64 {
     let r = 0;
     while r < LY_RMAX fuel 4 {
@@ -472,6 +475,13 @@ fn ly_probe() -> u64 {
             return 1;
         }
         r = r + 1;
+    }
+    let x = 0;
+    while x < ly_nx && x < 8 fuel 8 {
+        if ly_xcore[x] == co {
+            return 1;
+        }
+        x = x + 1;
     }
     return 0;
 }
@@ -833,6 +843,41 @@ fn ly_hot(r: u64) -> u64 {
     let c = ly_take(r);
     ly_pool_mask();
     return c;
+}
+
+// Sets apart up to n (at most 8) more free cores of the leader's L3, once
+// the leader holds a core, for one more pool of hot processes (xe's
+// TL_XE_SHARD shards with TL_XE_SHARD_CORES=1, xe/xe_shard.tl), in the
+// parent before the workers fork: the pool mask loses them, so every worker
+// forked after this (ly_child) runs elsewhere. Their CPUs are ly_more_cpu's.
+// How many it set apart (0 when the leader has no core or its L3 none free).
+fn ly_hot_more(n: u64) -> u64 {
+    ly_probe();
+    if ly_nx != 0 || ly_rcpu[LY_R_LEADER] == LY_NONE {
+        return ly_nx;
+    }
+    let l = ly_l3l;
+    let got = 0;
+    let k = 0;
+    while k < ly_n && k < LY_CMAX && got < n && got < 8 fuel 1024 {
+        if ly_l3v[k] == l && ly_core_held(ly_core[k]) == 0 && ly_first_of_core(k) == 1 {
+            ly_xcpu[got] = ly_cpu[k];
+            ly_xcore[got] = ly_core[k];
+            got = got + 1;
+            ly_nx = got;
+        }
+        k = k + 1;
+    }
+    ly_pool_mask();
+    return got;
+}
+
+// The i-th core ly_hot_more set apart: its CPU, LY_NONE past them.
+@total fn ly_more_cpu(i: u64) -> u64 {
+    if i >= ly_nx || i >= 8 {
+        return LY_NONE;
+    }
+    return ly_xcpu[i];
 }
 
 // Hot role r's CPU, LY_NONE when it has none.

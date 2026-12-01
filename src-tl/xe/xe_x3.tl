@@ -2581,6 +2581,18 @@ fn x3_sh_round(j: u64, nc: u64, h: u64, left: u64) -> u64 {
     let ts = imp_now_us();
     let n = 0;
     let sum = 0;
+    // the records in place (xsd_dir: the shards hold admission's slab; the
+    // refs are the positions' slots), else staged
+    let dir = 0;
+    let acap = 0;
+    if XSV_ADM == 1 {
+        if xsd_dir == XsdRecs.InPlace && xin_src_on() == 1 {
+            dir = 1;
+            acap = xe_adm_cap();
+        }
+    }
+    let drm = xsd_drefm();
+    let mm0 = xe_mm();
     while n < XSD_NMAX fuel XSD_NMAX {
         let e = wadd(j, n);
         if e >= nc || e >= PR_MAXTX {
@@ -2595,7 +2607,21 @@ fn x3_sh_round(j: u64, nc: u64, h: u64, left: u64) -> u64 {
         if g > left || sum > left - g {
             break;
         }
-        xsd_stage(n, r);
+        if xy_inv_any(mm0, r) == 1 {
+            // the shards would flag it whatever the state: the round ends
+            // before it, and the serial loop runs it (xe_par.tl xy_inv_any)
+            xsd_l_pre = wadd(xsd_l_pre, 1);
+            break;
+        }
+        if dir == 1 {
+            let sl = xpp_ref(pk) & XAD_PMK;
+            if sl >= acap {
+                break;
+            }
+            xe_st32(mem_sl(drm, XSD_REFB, 4 * n, 4), sl);
+        } else {
+            xsd_stage(n, r);
+        }
         sum = sum + g;
         n = n + 1;
     }
@@ -2631,22 +2657,24 @@ fn x3_sh_round(j: u64, nc: u64, h: u64, left: u64) -> u64 {
         q = q + 1;
     }
     xsd_l_sus = wadd(xsd_l_sus, wsub(imp_now_us(), ts));
-    let f = xsd_round(n);
+    let f = xsd_round(n, dir);
     let k = n;
     if f != 0 {
-        // flagged at f - 1: the positions before it again, alone
+        // flagged at f - 1: the round applied the positions before it
+        // (xe_par.tl xy_prefix), or (TL_XE_SHARD_RERUN=1, or a flag at the
+        // first position) they run again, alone
         xsd_fl = wadd(xsd_fl, 1);
         k = f - 1;
         let tries = 0;
-        while k > 0 && tries < 4 fuel 4 {
-            let f2 = xsd_round(k);
+        while k > 0 && xy_applied != k && tries < 4 fuel 4 {
+            let f2 = xsd_round(k, dir);
             if f2 == 0 {
                 break;
             }
             k = f2 - 1;
             tries = tries + 1;
         }
-        if tries >= 4 {
+        if tries >= 4 && xy_applied != k {
             k = 0;
         }
         xsd_skip = wadd(wadd(j, k), 1);
