@@ -10,6 +10,7 @@ x86dec.tl
 tl0c/target_zen4.tl
 tl0c/gen.tl
 tl0c/san.tl
+tl0c/divfact.tl
 tl0c/safety.tl
 tl0c/insize.tl
 tl0c/endck.tl

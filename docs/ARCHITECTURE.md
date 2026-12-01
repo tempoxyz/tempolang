@@ -2720,8 +2720,11 @@ X only steps down. With T the three tokens `K * Q`, Q == R / K known on
 entry and Q not assigned in the body, every trip has X > K * Q and lowers
 X by S from at most R, and R - K * Q <= K - 1, so the loop runs at most
 ceil((K - 1) / S) trips, a bound sf_iters cannot see (its decreasing rule
-takes a one-token T). This is keccak.tl keccak256's tail: `w = rem / 8`
-whole words at `src + off + 8 * i` (i < w), then `j = rem` stepped down
+takes a one-token T). The room's and the trip bound's arithmetic is
+`divfact.tl` dvf_room and dvf_trips, proved in Lean against tl0's
+semantics (lean/Tl0/DivFacts.lean, docs/claims.list row dv_facts), so
+notrap's trusted base leaves that file out. This is keccak.tl keccak256's
+tail: `w = rem / 8` whole words at `src + off + 8 * i` (i < w), then `j = rem` stepped down
 to `8 * w` reading `src + off + j`, and `1 << (8 * (rem - 8 * w))`.
 tests/safety ok_div_tail.tl (a span's words and bytes, and a block
 absorb's tail, exit 17) proves; reject_div_scale (w = n / 4 read as
@@ -11426,11 +11429,11 @@ covers an iteration at any limb (both loads, the address carries the
 @span contract rules out, the compare's three ends), so the loop's four
 iterations are four applications of it.
 
-Claims proved ratchet: claims_proved >= 15 rows (scripts/meter.d/claims.sh through scripts/claims.sh --meter: proved rows whose source still has the row's sha256; it only rises)
+Claims proved ratchet: claims_proved >= 16 rows (scripts/meter.d/claims.sh through scripts/claims.sh --meter: proved rows whose source still has the row's sha256; it only rises)
 
 Claims validated ratchet: claims_validated >= 52 functions (word.tl's functions tl0tv validated whose definition and callees are unchanged since, docs/claims/tl0tv.tsv; 52 of 81 at seed f88953ae with a 60 s limit, with tl0c c7a61f1a's @span entry checks modeled (17 without); it only rises)
 
-Claims trusted base ratchet: claims_tcb_lines <= 62174 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
+Claims trusted base ratchet: claims_tcb_lines <= 62140 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
 
 Raised from 61541 to 62189 on main 54fb8789d: 61541 was measured at #997's own base, and docs/claims.list's rows (unchanged) trust main's current copies of their files, which measure 62189 (scripts/claims.sh --meter), so the meter failed this line on main once #992 landed. Raised from 62189 to 62617 with the input-growth pass ("Input growth" under "Memory bounds"): the 428 lines it adds to tl0c/safety.tl and tl0c/tick.tl, which the checked rows trust. Lowered from 62615 to 62174 when that pass moved to tl0c/insize.tl, which no row trusts: it only prints check0's input reach, the size column and the runalloc lines it ends (sf_alloc_report, with it) and decides no verdict; safety.tl keeps the @input word, its place check (error 60) and one call at each place the report prints.
 

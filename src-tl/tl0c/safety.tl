@@ -5890,7 +5890,7 @@ fn sf_bc_shape(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
 // The least v of a known fact a to b + kind (neither assigned since), else
 // SF_NONE.
 @total fn sf_bc_get(a: u64, b: u64, kind: u64) -> u64 {
-    if a >= SYM_CAP || b >= SYM_CAP || (kind != SF_BC_DIFF && kind != SF_BC_EQ) || kind > SF_BC_EQ {
+    if a >= SYM_CAP || b >= SYM_CAP || (kind != SF_BC_DIFF && kind != SF_BC_EQ && kind != SF_DV) || kind > SF_DV {
         return SF_NONE;
     }
     let best = SF_NONE;
@@ -5931,6 +5931,17 @@ fn sf_bc_shape(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
 // runs at most ceil((K - 1) / S) trips (sf_dc_shape).
 var sf_dvq: u64;
 
+// A number, or a const no local shadows, at token t: its value, else 0.
+@total fn sf_dv_num(t: u64) -> u64 {
+    if sf_tk(t) == TK_NUM {
+        return sf_tv(t);
+    }
+    if sf_tk(t) == TK_IDENT && sf_loc[sf_ts(t)] == 0 && cn_def[sf_ts(t)] {
+        return cn_val[sf_ts(t)];
+    }
+    return 0;
+}
+
 // After "let q = x / K;" (tokens s..e, e the ";").
 @total fn sf_dv_let(q: u64, s: u64, e: u64) -> u64 {
     if s >= MAX_TOK - 4 || e != s + 3 {
@@ -5939,34 +5950,12 @@ var sf_dvq: u64;
     if sf_tk(s) != TK_IDENT || !sf_isp(s + 1, P_SLASH) {
         return 0;
     }
-    let k = 0;
-    if sf_tk(s + 2) == TK_NUM {
-        k = sf_tv(s + 2);
-    } else if sf_tk(s + 2) == TK_IDENT && sf_loc[sf_ts(s + 2)] == 0 && cn_def[sf_ts(s + 2)] {
-        k = cn_val[sf_ts(s + 2)];
-    } else {
-        return 0;
-    }
+    let k = sf_dv_num(s + 2);
     let x = sf_ts(s);
     if k == 0 || k > RG_SMAX || q >= SYM_CAP || q == x || sf_loc[x] != 1 || sf_loc[q] != 1 {
         return 0;
     }
     return sf_bc_add(q, x, SF_DV, k);
-}
-
-// The K of a known q == x / K (neither assigned since), else 0.
-@total fn sf_dv_k(q: u64, x: u64) -> u64 {
-    if q >= SYM_CAP || x >= SYM_CAP {
-        return 0;
-    }
-    let i = 0;
-    while i < sf_nrl fuel SF_REL {
-        if sf_rla[i] == q && sf_rlb[i] == x + SF_DV && sf_rlva[i] == sf_ver[q] && sf_rlvb[i] == sf_ver[x] {
-            return sf_rls[i];
-        }
-        i = i + 1;
-    }
-    return 0;
 }
 
 // The x of a known q == x / k (neither assigned since), else SF_NONE.
@@ -5990,7 +5979,7 @@ var sf_dvq: u64;
 
 // The bytes past offset bk * b of a span of at least n bytes: the most
 // K * d over known q == n / K with bk <= K and b + d <= q, d >= 1
-// (n - bk * b >= K * q - K * b >= K * d), else 0.
+// (n - bk * b >= K * q - K * b >= K * d; divfact.tl dvf_room), else 0.
 @total fn sf_dv_room(b: u64, bk: u64, n: u64) -> u64 {
     if b >= SYM_CAP || n >= SYM_CAP || bk == 0 {
         return 0;
@@ -6000,19 +5989,9 @@ var sf_dvq: u64;
     while i < sf_nrl fuel SF_REL {
         let q = sf_rla[i];
         if sf_rlb[i] == n + SF_DV && q < SYM_CAP && sf_rlva[i] == sf_ver[q] && sf_rlvb[i] == sf_ver[n] {
-            let k = sf_rls[i];
-            if k >= bk && k <= RG_SMAX {
-                let d1 = sf_rel_max(b, q);
-                let d = 0;
-                if d1 > 1 {
-                    d = d1 - 1;
-                }
-                if d >= 1 && d <= SF_ADDR_TOP {
-                    let v = d * k;
-                    if v > best {
-                        best = v;
-                    }
-                }
+            let v = dvf_room(sf_rls[i], bk, sf_rel_max(b, q));
+            if v > best {
+                best = v;
             }
         }
         i = i + 1;
@@ -6067,13 +6046,7 @@ var sf_dvq: u64;
     if sf_tk(t) != TK_IDENT || sf_tv(t) != x || !sf_isp(t + 1, P_EQ) || sf_tk(t + 2) != TK_IDENT || sf_tv(t + 2) != x || !sf_isp(t + 3, P_MINUS) || !sf_isp(t + 5, P_SEMI) {
         return 0;
     }
-    if sf_tk(t + 4) == TK_NUM {
-        return sf_tv(t + 4);
-    }
-    if sf_tk(t + 4) == TK_IDENT && sf_loc[sf_ts(t + 4)] == 0 && cn_def[sf_ts(t + 4)] {
-        return cn_val[sf_ts(t + 4)];
-    }
-    return 0;
+    return sf_dv_num(t + 4);
 }
 
 // ---- down cursors ----
@@ -6084,7 +6057,8 @@ var sf_dvq: u64;
 // three tokens "K * Q" (or "Q * K"), Q == R / K known on entry (sf_dv_let)
 // and Q not assigned in the body, each trip has X > K * Q and lowers X by
 // S from at most R, and R - K * Q <= K - 1, so the loop runs at most
-// ceil((K - 1) / S) trips (sf_dcb; SF_NONE without such a T).
+// ceil((K - 1) / S) trips (sf_dcb, divfact.tl dvf_trips; SF_NONE without
+// such a T).
 var sf_dcb: u64;
 
 fn sf_dc_shape(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
@@ -6111,15 +6085,7 @@ fn sf_dc_shape(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
             let r0 = sf_dv_of(q, k);
             if r0 < SYM_CAP && r0 != x && sf_loc[r0] == 1 && sf_rel(x, r0) && sf_bc_asg(r0, bs, be) == 0 {
                 r = r0;
-                let km = 0;
-                if k >= 1 {
-                    km = k - 1;
-                }
-                let b = km / st;
-                if km % st != 0 {
-                    b = sf_add64(b, 1);
-                }
-                sf_dcb = b;
+                sf_dcb = dvf_trips(k, st);
             }
         }
     }
@@ -7010,7 +6976,7 @@ fn sf_expr(min: u64) -> u64 {
             let dvq = 0;
             if op == P_MINUS && ls != SF_NONE {
                 let dq = rg_mul(rt0, tp);
-                if dq != SF_NONE && dq < SYM_CAP && sf_loc[dq] == 1 && sf_dv_k(dq, ls) == rg_mk {
+                if dq != SF_NONE && dq < SYM_CAP && sf_loc[dq] == 1 && sf_bc_get(dq, ls, SF_DV) == rg_mk {
                     dvq = rg_mk;
                 }
             }

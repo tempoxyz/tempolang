@@ -8,6 +8,7 @@ import Tl0
 #print axioms Tl0.deterministic
 #print axioms Tl0.mono
 #print axioms Tl0.Examples.w_add_c_s_correct
+#print axioms Tl0.DivFacts.div_facts_correct
 #print axioms Tl0.Post.lift_iff_out
 #print axioms Tl0.Post.lift_mono
 #print axioms Tl0.Post.lift_congr
