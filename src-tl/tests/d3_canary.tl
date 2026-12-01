@@ -112,6 +112,10 @@ var d3t_k_w: [u8; 16] = "TL_D3W_CAN=";
 var d3t_k_x: [u8; 16] = "TL_D3X_PCAN=";
 var d3t_k_s: [u8; 16] = "TL_D3S_XCAN=";
 var d3t_k_hk: [u8; 16] = "TL_D3H_HKCAN=";
+// the clean-ring tokens' canaries (node/state_disk3_hot.tl d3h_tokchk,
+// d3h_gen_anchor): minted without the check, or for any genesis
+var d3t_k_tok: [u8; 16] = "TL_D3H_TOKCAN=";
+var d3t_k_gen: [u8; 16] = "TL_D3H_GCAN=";
 var d3t_pcan: u64;
 var d3t_ccan: u64;
 var d3t_wcan: u64;
@@ -325,6 +329,8 @@ fn d3t_s_layers(n: u64) -> u64 {
 
 fn d3t_h_env() -> u64 {
     d3t_hkcan = d3_env_num(bufaddr(d3t_k_hk), 13, 0, 0);
+    d3h_tokcan = d3_env_num(bufaddr(d3t_k_tok), 14, 0, 0);
+    d3h_gcan = d3_env_num(bufaddr(d3t_k_gen), 12, 0, 0);
     return 0;
 }
 

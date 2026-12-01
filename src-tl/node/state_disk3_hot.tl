@@ -175,8 +175,8 @@ var d3h_gtok: u64;                  // 1: the anchored genesis is one pinned cle
 // precompile: presto (mainnet) and moderato (testnet).
 var d3h_gc0: [u8; 64] = "49d7ec7085e77bf5a403d0fcb4cfc42a4084a89dfff60477579c5e09c9e03c54";
 var d3h_gc1: [u8; 64] = "ba49153e6f3996a340f3fe3d69e7c0826b717ae672cb115cf0527cada0b78e9e";
-var d3h_gcan: u64;                  // TL_D3H_GCAN (tests): 1 the genesis token for any genesis (the canary)
-var d3h_tokcan: u64;                // TL_D3H_TOKCAN: 1 (tests) the token without the check
+var d3h_gcan: u64;                  // 1 (the test builds' canary TL_D3H_GCAN, tests/d3_canary.tl d3t_h_env): the genesis token for any genesis
+var d3h_tokcan: u64;                // 1 (the test builds' canary TL_D3H_TOKCAN, tests/d3_canary.tl d3t_h_env): the token without the check
 var d3h_tokun: u64;                 // the check's live slots outside the ring and its seen set (the builder's at hdr 56)
 var d3h_inbld: u64;
 // The check's table and its values: mapped at d3h_init (before any fork,
