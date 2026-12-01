@@ -146,7 +146,13 @@ var xfn_anc: [u64; XFN_N];
 var xfn_refs: [u8; XFN_RB];
 var xfn_rt: u64;                     // the ring's next position
 var xfn_seq: u64;
-var xpp_own: [u64; XSV_N];            // per ref: the id of the sealed block holding it (0 none)
+// per ref: the id of the sealed block holding it (0 none). Sized for every
+// ref a source hands out: admission's pool slots (xe_adm.tl, up to
+// XAD_PMAX: its general records are the top ones, past XSV_N at the default
+// 2^18 slots) as well as the v0 feed's XSV_N; a ref with no cell here would
+// stay out forever, neither freed by xfn_fin nor requeued by xfn_back.
+const XPP_RN = XAD_PMAX;
+var xpp_own: [u64; XPP_RN];
 var xpp_tmp: [u8; XPP_REFB];
 var xpp_wd: [u8; 32];
 var xpp_kw: [u8; 32];
@@ -1140,7 +1146,7 @@ fn xfn_take(i: u64) -> u64 {
     let k = 0;
     while k < n fuel PR_MAXTX {
         let r = xe_ld32(bufaddr(xfn_refs) + (wadd(xfn_off[i], k) % XFN_RN) * 4);
-        if r < XSV_N && xpp_own[r] == id {
+        if r < XPP_RN && xpp_own[r] == id {
             xpp_own[r] = 0;
             if m < PR_MAXTX {
                 xe_st32(bufaddr(xpp_tmp) + m * 4, r);
@@ -1312,7 +1318,7 @@ fn xfn_back(i: u64) -> u64 {
     while k < n fuel PR_MAXTX {
         let r = xe_ld32(bufaddr(xpp_refs) + k * 4);
         xe_st32(bufaddr(xfn_refs) + (wadd(xfn_rt, k) % XFN_RN) * 4, r);
-        if r < XSV_N {
+        if r < XPP_RN {
             xpp_own[r] = id;
         }
         k = k + 1;
