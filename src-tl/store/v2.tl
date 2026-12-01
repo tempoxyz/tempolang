@@ -229,7 +229,7 @@ const V2OC_N = 9;                 // a class: slots | reads | hits | writes | by
 const V2OC_W = 27;                // V2OC_N * 3
 const V2OC_B = 176;               // the shared area: 22 words in v2oc_end's order
 @span(V2OC_B) var v2oc_sh: u64;   // 0, or the shared area
-var v2oc_on: u64;                 // 1 in a forked merge child that counts
+var v2oc_on: u64;                 // the shared area a forked merge child counts into, else 0
 var v2oc_own: [u8; 32];
 var v2oc_c: [u64; 27];
 var v2oc_t: [u64; 12];            // a class's marks: reads | hits | writes | ns
@@ -4569,7 +4569,7 @@ fn v2_commit_data(tries: u64) -> u64 {
     // FS: owners in haddr order (every owner with staged slots has a staged
     // account: v2_put_slot makes one)
     v2x_ops_begin(V2Idx.Fs);
-    if v2oc_on == 1 {
+    if v2oc_on != 0 {
         v2oc_mark(1);
     }
     let i = 0;
@@ -4606,7 +4606,7 @@ fn v2_commit_data(tries: u64) -> u64 {
     if i != v2_nso {
         return v2_halt(V2_HALT + 16);
     }
-    if v2oc_on == 1 {
+    if v2oc_on != 0 {
         v2oc_add(1, i);
     }
     v2x_ops_apply();
@@ -5581,7 +5581,7 @@ fn v2oc_add(c: u64, n: u64) -> u64 {
 
 // 2: owner (hashed) is the watched one, 1: another, 0: not counting.
 @span(owner, 32) fn v2oc_who(owner: u64) -> u64 {
-    if v2oc_on != 1 {
+    if v2oc_on == 0 {
         return 0;
     }
     if v2_eq32(owner, bufaddr(v2oc_own)) == 1 {
@@ -5620,7 +5620,7 @@ fn v2oc_begin() -> u64 {
     if v2oc_sh == 0 {
         return 0;
     }
-    v2oc_on = 1;
+    v2oc_on = v2oc_sh;
     let i = 0;
     while i < V2OC_W fuel 27 {
         v2oc_c[i] = 0;
@@ -5635,7 +5635,7 @@ fn v2oc_begin() -> u64 {
 // ns, given, rebuilt; every owner's owners, then the same; the merge's
 // reads, hits, writes, bytes, ns).
 fn v2oc_end() -> u64 {
-    if v2oc_on != 1 || v2oc_sh == 0 {
+    if v2oc_on == 0 || v2oc_sh == 0 {
         return 0;
     }
     v2oc_add(2, 0);
