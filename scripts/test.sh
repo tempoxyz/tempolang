@@ -23,7 +23,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/hold.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/hold.sh, tests/xe/mix.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc, xe_x4),
 #              val_full (and par), sync_bench, fin_follow, conc (the
@@ -1492,6 +1492,16 @@ fi
 if [ -f tests/xe/gen.sh ] && grp xe && want xe_gen; then
   if bash tests/xe/gen.sh > "$T/xe_gen.log" 2>&1; then ok "xe_gen ($(grep 'freed them all' "$T/xe_gen.log" | cut -c1-200))"; else bad xe_gen "$(grep FAIL "$T/xe_gen.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_gen
+fi
+# A mixed load through xe's intake (tests/xe/mix.sh: a lone xe validator
+# takes 24,000 general and 4,000 hot transactions at once, and general's
+# share of what lands by the last hot one's block is its offered share
+# within 2 points; with TL_XE_GEN=64, general 0x76 transactions expired
+# while they waited in the mempool are never pooled (mexp), none strikes at
+# execution, and the RPC hold's waiting count leaves them out).
+if [ -f tests/xe/mix.sh ] && grp xe && want xe_mix; then
+  if bash tests/xe/mix.sh > "$T/xe_mix.log" 2>&1; then ok "xe_mix ($(grep -h 'share: general\|skipped' "$T/xe_mix.log" | cut -c1-120 | tr '\n' ' ' | cut -c1-240))"; else bad xe_mix "$(grep FAIL "$T/xe_mix.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_mix
 fi
 # the RPC hold under xe's intake (tests/xe/hold.sh: a lone xe validator with
 # TL_XE_SRC=1 and TL_RPC_HOLD=1): a general send while the hold is on is
