@@ -4,7 +4,8 @@
 // or a constant, once the -errno range is ruled out), madvise hints and a
 // zeroing advice over whole pages, prctl(PR_SET_PDEATHSIG), getrusage,
 // rlimits, sched_setaffinity, mbind, mlock, fdatasync, flock, fallocate,
-// fadvise64, setpriority, setpgid, stat, unlink, getsockopt(SO_ERROR) and
+// fadvise64, setpriority, setpgid, stat, unlink, getsockopt(SO_ERROR),
+// getsockname, getpeername, accept and accept4 with an address, and
 // io_uring_setup. These @total functions hold no raw site. Runs: exit 0.
 var word: [u8; 8];
 var ts: [u8; 16];
@@ -17,6 +18,15 @@ var st: [u8; 144];
 var soe: [u8; 4];
 var sol: [u8; 4];
 var urp: [u8; 128];
+var sa: [u8; 128];
+var sal: [u8; 4];
+
+@total fn socks(fd: u64) -> u64 {
+    syscall6(51, fd, bufaddr(sa), bufaddr(sal), 0, 0, 0);
+    syscall6(52, fd, bufaddr(sa), bufaddr(sal), 0, 0, 0);
+    syscall6(43, fd, bufaddr(sa), bufaddr(sal), 0, 0, 0);
+    return syscall6(288, fd, bufaddr(sa), bufaddr(sal), 2048, 0, 0);
+}
 
 @total fn futexes() -> u64 {
     syscall6(202, bufaddr(word), 1, 1, 0, 0, 0);
@@ -79,5 +89,6 @@ fn main() -> u64 {
     process();
     mem(p, 65536);
     files(4294967295);
+    socks(4294967295);
     return 0;
 }

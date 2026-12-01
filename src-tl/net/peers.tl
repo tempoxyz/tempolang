@@ -664,11 +664,11 @@ const NP_IPRATE = 4;
 var np_ipkey: [u64; NP_IPN];
 @range(16000) var np_iptok: [u64; NP_IPN];
 var np_ipt: [u64; NP_IPN];
-var np_sa: [u8; 16];
+var np_sa: [u8; 128];          // getpeername's address (the contract's 128 bytes; *np_salen asks for 16)
 var np_salen: [u8; 8];
 var np_ratelim: u64;
 
-@trusted("getpeername(2) into np_sa (16 bytes, length in np_salen)") fn np_peername(fd: u64) -> u64 {
+fn np_peername(fd: u64) -> u64 {
     store64(bufaddr(np_salen), 16);
     return syscall6(52, fd, bufaddr(np_sa), bufaddr(np_salen), 0, 0, 0);
 }
