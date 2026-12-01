@@ -1,0 +1,3 @@
+# r3_bown through the generated batch loop (r3_bbj) against its own loop
+# over every job sequence of 1..4 (src-tl/tests/equiv_r3_batch.tl).
+=> tests/golden-tl/equiv_r3_batch.out

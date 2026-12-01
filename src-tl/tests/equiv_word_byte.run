@@ -1,0 +1,3 @@
+# w_byte and w_signext against byte-at-a-time references: 113 index
+# words x 25,362 value words (equiv_word_byte.tl).
+=> tests/golden-tl/equiv_word_byte.out

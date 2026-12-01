@@ -1,0 +1,5 @@
+# node/codec.tl dec_field's fast paths == dec_field_strict, exhaustively over
+# the fast kinds and their args, every first byte, 16 second-byte edges and
+# every limit 0..58 (src-tl/tests/equiv_codec_dec.tl; .heavy: every second
+# byte).
+=> tests/golden-tl/equiv_codec_dec.out

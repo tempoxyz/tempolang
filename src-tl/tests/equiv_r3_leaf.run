@@ -1,0 +1,3 @@
+# The generated leaf encoder (store/r3.tl r3_lmj) against r3_leaf_loop over
+# every depth x value length (src-tl/tests/equiv_r3_leaf.tl).
+=> tests/golden-tl/equiv_r3_leaf.out

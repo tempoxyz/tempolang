@@ -1,0 +1,2 @@
+equiv enc_field2: enc_field2 == enc_field over leaf kinds x lengths/values, lists of 0..3, options, txs, trees (591154 cases)
+equiv enc_tx_2718_2: enc_tx_2718_2 == enc_tx_2718 over every tx type x field lists of payload 0..300 and 65530..65540 (936 cases)
