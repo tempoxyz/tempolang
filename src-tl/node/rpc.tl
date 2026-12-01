@@ -188,16 +188,22 @@ world rpc_ring_os { disk: rs_fmap, rs_fdmap; }
     imp_kept_map();                 // node/import.tl (made at startup by nd_warm where it runs)
     imp_kept_logs_map();
     imp_keep = 1;
-    // node/rpc_logz.tl's dictionary, index and buffers
-    lz_dict = nd_mmap(LZ_DB);
-    lz_ix = nd_mmap(LZ_HTB);
+    // node/rpc_logz.tl's dictionary, index and buffers: the dictionary,
+    // its index and the staged lists shared with its encoder process
+    // when the ring is the file's (lzw_want, lzw_start)
+    let lsh = lzw_want();
+    lz_dict = lzw_map(LZ_DB, lsh);
+    lz_ix = lzw_map(LZ_HTB, lsh);
     lz_scr = nd_mmap(LZ_SCRB);
     lz_chk = nd_mmap(LZ_SCRB);
     lz_eb = nd_mmap(LZ_SCRB);
     lz_ib = nd_mmap(LZ_SCRB);
-    lz_stage = nd_mmap(IMP_KEPT_CAP);
-    lz_txw = nd_mmap(LZ_TXWB);
+    lz_stage = lzw_map(IMP_KEPT_CAP, lsh);
+    lz_txw = lzw_map(LZ_TXWB, lsh);
     lz_vall = imp_env(bufaddr(lz_k_chk), 16, 0);
+    if lsh == 1 {
+        lzw_start();
+    }
     rj_init();
     rpc_err_init();
     return 0;

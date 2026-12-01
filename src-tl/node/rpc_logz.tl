@@ -166,9 +166,10 @@ var lz_pfe: [u64; 8];        // per list (k & 7) its recipient's index cell + 1 
 }
 
 // Dictionary value id (32 bytes; halts past the dictionary).
-@halts("unreviewed") @span(return, 32) fn lz_val(id: u64) -> u64 {
+@total @span(return, 32) fn lz_val(id: u64) -> u64 {
     if lz_dict == 0 || id >= lz_n || id >= LZ_DCAP {
-        rt_fatal(99);
+        lz_bad = 1;                 // never: the decoder checks id < lz_n first
+        return lz_vp();
     }
     return mem_sl(lz_dict, LZ_DB, id * 32, 32);
 }
@@ -895,7 +896,9 @@ var rs_lgenc: u64;           // 1: it is lz_scr's decoded copy (at lz_dp)
 // head pulled back to the record's new end. A record is rewritten only
 // while it is the ring's newest (node/rpc.tl finishes a pending block,
 // lz_pend_finish, before it stores the next one), and only bytes the
-// readers no longer reach move: every reader runs on this thread.
+// readers no longer reach move: every reader runs on this thread. A
+// validator whose ring is the file's stages the lists in a forked encoder
+// process instead (lzw_*, below), and this thread only rewrites the record.
 
 const LZ_IDLE_TX = 2048;     // lists a lz_pend_step call encodes at most
 
@@ -914,12 +917,22 @@ var lz_n_left: u64;
     lz_pend_num = wadd(num, 1);
     lz_pend_k = 0;
     lz_pend_u = 0;
+    if lzw_pid == LZW_GONE {
+        lz_pend_on = 0;             // the process given up may still write the dictionary: left raw
+        return 0;
+    }
+    lzw_post(s);
     return 0;
 }
 
 // Encodes up to budget of the pending block's lists; rewrites the record
-// once all are staged. 1 while some remain.
+// once all are staged. 1 while some remain. With the encoder process
+// (lzw_pid set) the block's request is settled first (lzw_take): an idle call
+// leaves it to the process, lz_pend_finish waits for it or takes it back.
 fn lz_pend_step(budget: u64) -> u64 {
+    if lzw_r != 0 && lzw_take(budget) == 1 {
+        return 1;
+    }
     if lz_pend_on == 0 {
         return 0;
     }
@@ -932,6 +945,24 @@ fn lz_pend_step(budget: u64) -> u64 {
     if ntx > IMP_MAX_TX {
         lz_pend_on = 0;
         return 0;
+    }
+    let c = lz_stage_run(s, ntx, budget);
+    if c == 1 {
+        return 1;
+    }
+    lz_pend_on = 0;
+    if c == 0 {
+        lz_pend_apply(s, ntx, lz_pend_u);
+    }
+    return 0;
+}
+
+// Stages up to budget more lists of slot s's ntx-tx record, from tx
+// lz_pend_k on (lz_pend_u bytes staged so far): 1 while some remain, 0 once
+// all are staged, 2 never (no list grows, so they fit as the kept ones did).
+fn lz_stage_run(s: u64, ntx: u64, budget: u64) -> u64 {
+    if ntx > IMP_MAX_TX || lz_stage == 0 || lz_txw == 0 || lz_eb == 0 {
+        return 2;
     }
     let k = lz_pend_k;
     let u = lz_pend_u;
@@ -965,8 +996,7 @@ fn lz_pend_step(budget: u64) -> u64 {
             lz_enc_b = wadd(lz_enc_b, m);
         } else {
             if u > IMP_KEPT_CAP || n > IMP_KEPT_CAP - u || lz_stage == 0 {
-                lz_pend_on = 0;         // never: no list grows, so they fit as the kept ones did
-                return 0;
+                return 2;
             }
             mem_copy(mem_sl(lz_stage, IMP_KEPT_CAP, u, n), src, n);
             u = u + n;
@@ -977,8 +1007,7 @@ fn lz_pend_step(budget: u64) -> u64 {
         }
         lz_raw_b = wadd(lz_raw_b, n);
         if lz_txw == 0 {
-            lz_pend_on = 0;
-            return 0;
+            return 2;
         }
         let tw = mem_sl(lz_txw, LZ_TXWB, wmul(k, 16), 16);
         store64(tw, wsub(u, w & LZ_LEN));
@@ -991,8 +1020,6 @@ fn lz_pend_step(budget: u64) -> u64 {
     if k < ntx {
         return 1;
     }
-    lz_pend_on = 0;
-    lz_pend_apply(s, ntx, u);
     return 0;
 }
 
@@ -1050,4 +1077,244 @@ fn lz_pend_finish() -> u64 {
         return 0;
     }
     return load64(mem_sl(lz_txw, LZ_TXWB, k * 16 + 8, 8));
+}
+
+// ---- the encoder process ------------------------------------------------------------
+//
+// Encoding a block's lists costs about 0.2 us a transfer, and a validator
+// that proposes back to back has no idle time, so lz_pend_finish did it all
+// on the validator's thread at the next block's rpc_after_block. When the
+// ring is the file's (node/rpc.tl rs_fback: MAP_SHARED, so a process
+// forked from this one reads every record it stores), rpc_init maps the
+// dictionary, its index, lz_stage and lz_txw shared and forks one encoder
+// process (lzw_start; TL_RPC_LZW=0: none) before the state loads. Each
+// stored block is a request on the shared control page (lzw_post: the
+// record's ring offset, length and tx count); the process stages its lists
+// as lz_pend_step would (lz_stage_run, the same code, so the same bytes)
+// and publishes the dictionary's count and the staged length, and this
+// thread rewrites the record (lz_pend_apply) at its next idle call or the
+// next block's lz_pend_finish. One side encodes at a time: the dictionary
+// count passes with the request and back with its answer. lz_pend_finish
+// takes a request the process has not started back (CAN, then ACK, each
+// side fencing between its store and its load) and encodes it here,
+// otherwise waits for its answer; a process that does not answer within
+// LZW_WAIT_US is given up and later blocks are encoded here. The process
+// never writes the ring: only this thread moves records, and readers see
+// a record raw until it is rewritten, as before.
+
+const LZW_REQ = 0;           // this thread: the request's number, with
+const LZW_OFF = 8;           //   the record's ring offset,
+const LZW_LEN = 16;          //   its length
+const LZW_NTX = 24;          //   its tx count
+const LZW_SLOT = 112;        //   and its slot
+const LZW_N = 32;            // the dictionary's count (the side that encoded last)
+const LZW_CAN = 40;          // this thread: a request taken back
+const LZW_ACK = 48;          // the process: a request it started
+const LZW_DONE = 56;         // the process: a request answered, with
+const LZW_U = 64;            //   its staged bytes,
+const LZW_ST = 72;           //   1 staged, 0 not (taken back, or never: a list that did not fit)
+const LZW_RAWB = 80;         //   and its lz_raw_b, lz_enc_b, lz_n_raw, lz_n_bad deltas
+const LZW_ENCB = 88;
+const LZW_NRAW = 96;
+const LZW_NBAD = 104;
+const LZW_CB = 4096;
+const LZW_WAIT_US = 2000000;
+
+var lzw_c: u64;              // the control page (nd_shm)
+const LZW_GONE = 18446744073709551615;
+var lzw_pid: u64;            // the process (0: none; LZW_GONE: given up)
+var lzw_r: u64;              // the request out (0: none)
+var lzw_nr: u64;             // requests posted
+var lzw_k: [u8; 16] = "TL_RPC_LZW=";
+
+@total fn lzw_rd(k: u64) -> u64 {
+    if lzw_c == 0 || k > LZW_CB - 8 {
+        return 0;
+    }
+    return load64(mem_sl(lzw_c, LZW_CB, k, 8));
+}
+@total fn lzw_wr(k: u64, v: u64) -> u64 {
+    if lzw_c != 0 && k <= LZW_CB - 8 {
+        store64(mem_sl(lzw_c, LZW_CB, k, 8), v);
+    }
+    return 0;
+}
+@total @span(return, 8) fn lzw_w(k: u64) -> u64 {
+    if lzw_c == 0 || k > LZW_CB - 8 {
+        return mem_sl(bufaddr(lz_v), 32, 0, 8);
+    }
+    return mem_sl(lzw_c, LZW_CB, k, 8);
+}
+
+// 1 when the ring is shared with a fork (rpc_init maps the encoder's
+// buffers shared then, and lzw_start forks it).
+@total fn lzw_want() -> u64 {
+    if rs_fback != 1 || imp_env(bufaddr(lzw_k), 11, 1) == 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// The encoder's buffers: shared (sh 1) or this process's own.
+@total @span(return, n) fn lzw_map(n: u64, sh: u64) -> u64 {
+    if sh == 1 {
+        let m = nd_shm(n);
+        if m != 0 {
+            return m;
+        }
+    }
+    return nd_mmap(n);
+}
+
+// Forks the encoder process (rpc_init, its buffers mapped shared).
+@halts("the forked encoder process exits once its parent is gone") fn lzw_start() -> u64 {
+    if lzw_pid != 0 || lzw_want() == 0 || lz_dict == 0 || lz_stage == 0 || lz_txw == 0 {
+        return 0;
+    }
+    lzw_c = nd_shm(LZW_CB);
+    if lzw_c == 0 {
+        return 0;
+    }
+    flush();
+    let pp = nd_getpid();
+    let pid = nd_fork();
+    if pid == 0 {
+        ly_child();
+        imp_pdeath_lfd(pp);
+        exit(lzw_loop(pp));
+        return 0;
+    }
+    if slt(pid, 1) == 1 {
+        return 0;
+    }
+    lzw_pid = pid;
+    return 0;
+}
+
+// Slot s's block as a request (lz_pend_set).
+@total fn lzw_post(s: u64) -> u64 {
+    if lzw_pid == 0 || lzw_pid == LZW_GONE || lzw_r != 0 || s >= RS_SLOTS || rs_mem == 0 {
+        return 0;
+    }
+    let b = rs_off[s];
+    let l = rs_len[s];
+    if b > rs_cap || l > rs_cap - b || l < RS_HDR || rs_cap > RS_MAX {
+        return 0;
+    }
+    let ntx = wadd(IMP_MAX_TX, 1);
+    if b <= RS_MAX - 16 {
+        ntx = load64(mem_sl(rs_mem, RS_MAX, b + 8, 8));
+    }
+    if ntx > IMP_MAX_TX {
+        return 0;
+    }
+    lzw_nr = wadd(lzw_nr, 1);
+    lzw_wr(LZW_OFF, b);
+    lzw_wr(LZW_LEN, l);
+    lzw_wr(LZW_NTX, ntx);
+    lzw_wr(LZW_SLOT, s);
+    lzw_wr(LZW_N, lz_n);
+    lzw_wr(LZW_REQ, lzw_nr);
+    lzw_r = lzw_nr;
+    imp_px_futex(lzw_w(LZW_REQ), 1, 1, 0);
+    return 0;
+}
+
+// The request out, settled: 1 while the process works on it and the call
+// can wait (budget below IMP_MAX_TX: an idle call); else 0 with lzw_r 0,
+// and lz_pend_on 0 once its answer was applied (left 1 when this thread
+// must encode the block).
+fn lzw_take(budget: u64) -> u64 {
+    let r = lzw_r;
+    if lzw_rd(LZW_DONE) != r {
+        if budget < IMP_MAX_TX {
+            return 1;
+        }
+        lzw_wr(LZW_CAN, r);
+        mfence();
+        if lzw_rd(LZW_ACK) != r {
+            lzw_r = 0;              // not started: it never will (it reads CAN after its ACK)
+            return 0;
+        }
+        let t0 = imp_now_us();
+        let it = 0;
+        while lzw_rd(LZW_DONE) != r && it < 1000000000 fuel 1000000000 {
+            it = it + 1;
+            if wsub(imp_now_us(), t0) > LZW_WAIT_US {
+                lzw_pid = LZW_GONE; // the process stopped answering: no request again
+                lzw_r = 0;
+                lz_pend_on = 0;     // left raw (the process may still write the dictionary)
+                return 0;
+            }
+            let d = lzw_rd(LZW_DONE);
+            if d != r {
+                imp_px_futex(lzw_w(LZW_DONE), 0, d, 1000000);
+            }
+        }
+    }
+    lzw_r = 0;
+    lz_n = lzw_rd(LZW_N);
+    lz_raw_b = wadd(lz_raw_b, lzw_rd(LZW_RAWB));
+    lz_enc_b = wadd(lz_enc_b, lzw_rd(LZW_ENCB));
+    lz_n_raw = wadd(lz_n_raw, lzw_rd(LZW_NRAW));
+    lz_n_bad = wadd(lz_n_bad, lzw_rd(LZW_NBAD));
+    if lzw_rd(LZW_ST) != 1 {
+        lz_pend_k = 0;              // encoded here
+        lz_pend_u = 0;
+        return 0;
+    }
+    let s = lz_pend_s;
+    lz_pend_on = 0;
+    if s < RS_SLOTS && rs_num[s] == lz_pend_num && rs_off[s] == lzw_rd(LZW_OFF) && rs_len[s] == lzw_rd(LZW_LEN) {
+        lz_pend_apply(s, lzw_rd(LZW_NTX), lzw_rd(LZW_U));
+    }
+    return 0;
+}
+
+// The encoder process: each request staged, until its parent is gone.
+@run fn lzw_loop(pp: u64) -> u64 {
+    let seen = 0;
+    let it = 0;
+    while it < 1099511627776 fuel 1099511627776 {
+        it = it + 1;
+        let r = lzw_rd(LZW_REQ);
+        if r == seen {
+            if nd_getppid() != pp {
+                return 0;
+            }
+            imp_px_futex(lzw_w(LZW_REQ), 0, r, 100000000);
+            continue;
+        }
+        seen = r;
+        lzw_wr(LZW_ACK, r);
+        mfence();
+        let st = 0;
+        let rb = lz_raw_b;
+        let eb = lz_enc_b;
+        let nr = lz_n_raw;
+        let nb = lz_n_bad;
+        if lzw_rd(LZW_CAN) != r {
+            lz_n = lzw_rd(LZW_N);
+            lz_pend_k = 0;
+            lz_pend_u = 0;
+            let s = lzw_rd(LZW_SLOT);
+            if s < RS_SLOTS {
+                rs_off[s] = lzw_rd(LZW_OFF);    // this process's copy of the slot: the record's place now
+                rs_len[s] = lzw_rd(LZW_LEN);
+                if lz_stage_run(s, lzw_rd(LZW_NTX), IMP_MAX_TX) == 0 {
+                    st = 1;
+                }
+            }
+            lzw_wr(LZW_N, lz_n);
+        }
+        lzw_wr(LZW_U, lz_pend_u);
+        lzw_wr(LZW_ST, st);
+        lzw_wr(LZW_RAWB, wsub(lz_raw_b, rb));
+        lzw_wr(LZW_ENCB, wsub(lz_enc_b, eb));
+        lzw_wr(LZW_NRAW, wsub(lz_n_raw, nr));
+        lzw_wr(LZW_NBAD, wsub(lz_n_bad, nb));
+        lzw_wr(LZW_DONE, r);
+        imp_px_futex(lzw_w(LZW_DONE), 1, 1, 0);
+    }
+    return 0;
 }
