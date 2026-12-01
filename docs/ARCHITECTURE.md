@@ -2126,7 +2126,7 @@ Memory ratchet: mem_node_causes <= 0 sites (the sites that leave a node build's 
 
 Memory ratchet: mem_node_bounded >= 5 builds (of the node builds, follower lite and full, validator full, xe and disk3, those whose whole bound `mem total` is finite as a form in their inputs: 0 at phase 1, 3 since phase 2, the validator builds; 5 since phase 3; it only rises).
 
-Memory ratchet: mem_escapes <= 6 annotations (@mem_once and @mem_grow in src-tl outside the tests: fpx_init and pax_init, and the four arena regrowths 215 found; it only falls).
+Memory ratchet: mem_escapes <= 2 annotations (@mem_once and @mem_grow in src-tl outside the tests: fpx_init and pax_init, and the four arena regrowths 215 found at the first count; 2 since those four buffers moved to startup reservations (mp_add, pl_put, vg_bd_keep, oc_keep: #930, #946) and lost their @mem_grow; it only falls).
 
 Memory ratchet: mem_resident >= 11 mappings (the node builds' fixed mappings counted at their fill counter's capacity: @mem_fill claims that hold, "mem fill ... form" lines; disk3's v3t_aslab, v3t_sslab, v3t_aix and v3t_six at the first count; 11 with phase 3's r3_pw (a global array, in the validator and disk3) and rs_mem (in all five); it only rises).
 
