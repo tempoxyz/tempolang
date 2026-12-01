@@ -587,6 +587,32 @@ transaction's access key was made with an unrevoked, unexpired key within
 its limit (call_xfer_ok, call_approve_ok), so a revoked or expired key's
 spend is refused (call_xfer_refused, call_approve_refused).
 
+### stablecoin_dex_node (lean/Gen0/DEX/)
+
+All 21 ops of gen0's stablecoin_dex_node module (src-tl/node/pc_lg_stablecoin_dex_node.tl)
+refine Ledger.Specs.stablecoin_dex_node, and so does the dispatcher
+(Call.lean). book_index_for_key, create_pair, set_book_index, get_order and
+get_tick_level are rollback ops (OpPostRB, Gen0/DEX/Journal.lean). The
+module's Host is fee_manager_node's (get, put and the word-library
+contracts lr_mul, lr_div, lr_divc, lr_mulc) plus: lr_hi128 is proved
+(lr_hi128_spec: the u128 bound gen0 checks before a write into one of the
+spec's u128 states, U128St, answering LR_FAULT where the ledger overflows),
+and Host.rv says the store relation does not depend on the 32-byte global
+tlg_stablecoin_dex_node_rv, the value price_to_tick leaves with its revert.
+
+get_tick_level walks a tick level's order list (the spec's walk) with a
+while loop, proved with sx_while_inv (TickLevel.lean). It refines the spec
+where the spec's walk does not stop at its own limits (hwalk): the ledger's
+walk reverts with "walk" after 65536 turns or once the op has journaled 16384
+writes (interp.tl's IT_WALK_FUEL and IT_WALK_JR, Ledger.walkLoop), about
+2,700 to 4,000 orders at 4 to 6 writes a turn, while gen0's loop has no such
+check and runs up to 2^24 turns. call_refines and the carried theorems take
+the same premise for op 19.
+
+Carried over the journal (Gen0/DEX/Carry.lean): the book count fits a u32
+(call_books_bound), books are only added (call_books_mono), and the
+module's ops never raise a DEX balance (call_balance_down).
+
 ### Loops (Gen0/Loop.lean)
 
 wp_loop_inv and sx_while_inv prove a while loop with any fuel from an

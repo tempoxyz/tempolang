@@ -4,7 +4,7 @@
 # file per module: gen0's op functions (src-tl/node/pc_lg_<module>.tl) and
 # the word arithmetic they call (src-tl/node/pc_lg.tl).
 #   sh lean/Gen0/extract.sh [tip20_core] > lean/examples/gen0_tip20_core.tl
-#   sh lean/Gen0/extract.sh tip20_node > lean/examples/gen0_tip20_node.tl   (and nonce, fee_manager_node, account_keychain)
+#   sh lean/Gen0/extract.sh tip20_node > lean/examples/gen0_tip20_node.tl   (and nonce, fee_manager_node, account_keychain, stablecoin_dex_node)
 # Gen0/Src.lean (and each module's Gen0/<NS>/Src.lean) check at build time
 # that every function and constant of the committed copy is still in gen0's
 # output, verbatim; scripts/ledger-axioms.sh checks that the copy is what
@@ -19,7 +19,8 @@ fn() { awk -v n="$2" 'index($0, "fn " n "(") { p = 1 } p { print } p && /^}$/ { 
 # workspace, storage hosts get and put, the dispatcher), its word helpers verbatim, and one-line
 # stubs for the calls out of the extract (the storage hosts and node/pc_lg.tl's lr_mul, lr_div,
 # lr_divc and lr_mulc, which call exec/word.tl, and a module's pforget, which drops a pending packed
-# word from the node's write cache): the proofs read only their contracts.
+# word from the node's write cache): the proofs read only their contracts. A module's rv global
+# (the value a revert leaves) comes with its workspace.
 node_mod() {
   M=src-tl/node/pc_lg_$1.tl
   echo "// gen0's module of examples/precompiles/$2.tl (src-tl/node/pc_lg_$1.tl)"
@@ -62,6 +63,7 @@ tip20_core)
 tip20_node) node_mod tip20_node tip20_node T20N "lr_set lr_copy lr_cmp lr_iszero lr_add lr_sub" "lr_mul lr_div lr_divc" ;;
 nonce) node_mod nonce nonce Nonce "lr_set lr_cmp lr_add lr_sub" "" ;;
 account_keychain) node_mod account_keychain account_keychain AK "lr_set lr_copy lr_cmp lr_iszero lr_bool lr_add lr_sub" "tlg_account_keychain_pforget" ;;
+stablecoin_dex_node) node_mod stablecoin_dex_node stablecoin_dex_node DEX "lr_set lr_copy lr_cmp lr_iszero lr_hi128 lr_add lr_sub" "lr_mul lr_div lr_divc lr_mulc" ;;
 fee_manager_node) node_mod fee_manager_node fee_manager_node FMN "lr_set lr_copy lr_cmp lr_iszero lr_add lr_sub" "lr_mul lr_div lr_divc lr_mulc" ;;
 *) echo "extract: no extract for $m" >&2; exit 2 ;;
 esac
