@@ -30,14 +30,21 @@ if grep -rnE --include='*.lean' '\b(sorry|native_decide|bv_decide)\b' Ledger Inv
   exit 1
 fi
 lake build Invariants > /dev/null
-out=$(lake env lean LedgerAxioms.lean 2>&1)
-n=$(grep -c '^#print axioms' LedgerAxioms.lean)
-seen=$(printf '%s\n' "$out" | grep -cE "^'[^']+' (depends on axioms|does not depend on any axioms)" || :)
-bad=$(printf '%s\n' "$out" | grep -E "depends on axioms" | sed 's/.*depends on axioms: \[//; s/\]$//' | tr ',' '\n' |
-  sed 's/^ *//' | grep -vxE 'propext|Quot.sound|Classical.choice' | sort -u || :)
-if [ "$seen" -ne "$n" ] || [ -n "$bad" ] || printf '%s\n' "$out" | grep -q 'error'; then
-  printf '%s\n' "$out" >&2
-  echo "ledger-axioms: $seen of $n theorems checked; other axioms: ${bad:-none}" >&2
-  exit 1
-fi
-echo "ledger-axioms: $n theorems, axioms only propext, Quot.sound, Classical.choice"
+# LedgerAxioms.lean names the hand-written theorems; Invariants/Clauses/Axioms.lean
+# (scripts/ledger-clauses.sh) the generated clause theorems.
+total=0
+for af in LedgerAxioms.lean Invariants/Clauses/Axioms.lean; do
+  [ -f "$af" ] || continue
+  out=$(lake env lean "$af" 2>&1)
+  n=$(grep -c '^#print axioms' "$af")
+  seen=$(printf '%s\n' "$out" | grep -cE "^'[^']+' (depends on axioms|does not depend on any axioms)" || :)
+  bad=$(printf '%s\n' "$out" | grep -E "depends on axioms" | sed 's/.*depends on axioms: \[//; s/\]$//' | tr ',' '\n' |
+    sed 's/^ *//' | grep -vxE 'propext|Quot.sound|Classical.choice' | sort -u || :)
+  if [ "$seen" -ne "$n" ] || [ -n "$bad" ] || printf '%s\n' "$out" | grep -q 'error'; then
+    printf '%s\n' "$out" >&2
+    echo "ledger-axioms: $af: $seen of $n theorems checked; other axioms: ${bad:-none}" >&2
+    exit 1
+  fi
+  total=$((total + n))
+done
+echo "ledger-axioms: $total theorems, axioms only propext, Quot.sound, Classical.choice"

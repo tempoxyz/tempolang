@@ -2,8 +2,11 @@
   The parser bridge: a tl-ledger spec's source (examples/*.tl) to its
   Ledger.Spec, mechanically. It follows src-tl/parse.tl's grammar for what
   decides an op's run (states and externs in one numbering, consts, ops'
-  parameters and bodies, invariants) and skips what does not (clauses
-  between an op's parameters and its body, guards, node bindings, labels).
+  parameters and bodies, invariants) and skips what does not (guards, node
+  bindings, labels). Between an op's parameters and its body it reads the
+  ensures and modifies clauses into OpClauses (clauses; Ledger/Clause.lean
+  gives them their meaning) and skips the others (completes, reverts, facts);
+  an ensures it cannot state (read(..)) is kept as text among the skipped.
   It reads plain tl-ledger; a spec in the Rust-style sugar is read through
   tlc desugar first (lex.tl's dsl_run, what every tlc command reads).
 
@@ -13,6 +16,7 @@
   differently.
 -/
 import Ledger.Syntax
+import Ledger.Clause
 
 namespace Ledger.Parse
 
@@ -100,6 +104,14 @@ structure PState where
   bvars : List String := []
   /-- the invariant read old(..): a step invariant -/
   usedOld : Bool := false
+  /-- reading a clause: cells inside old(..) are marked (state + OLD) -/
+  clause : Bool := false
+  inOld : Bool := false
+  /-- the current op's clauses, and every op's -/
+  ens : Array Ens := #[]
+  skipped : Array String := #[]
+  mods : Option (List ModCell) := none
+  opcl : Array OpClauses := #[]
   deriving Inhabited
 
 abbrev P := StateT PState (Except String)
@@ -197,6 +209,11 @@ def constDecl : P Unit := do
   | .num v => expectP ";"; modify fun s => { s with consts := s.consts.push (name, v) }
   | _ => fail "const value"
 
+/-- A state index as a clause reads it: shifted by OLD inside old(..). -/
+def shiftSt (st : Nat) : P Nat := do
+  let s ← get
+  return if s.clause && s.inOld then st + OLD else st
+
 mutual
 partial def key : P Expr := do
   expectP "["
@@ -209,7 +226,7 @@ partial def key : P Expr := do
       | none => match ← findConst n with
         | some v => pure (Expr.lit v)
         | none => match ← findState n with
-          | some st => pure (Expr.cell st (.lit 0) (.lit 0))
+          | some st => pure (Expr.cell (← shiftSt st) (.lit 0) (.lit 0))
           | none => fail s!"unknown key {n}"
   expectP "]"
   return k
@@ -218,10 +235,11 @@ partial def key : P Expr := do
 partial def cellRef (n : String) : P Expr := do
   let some st ← findState n | fail s!"unknown state {n}"
   let sd := (← get).states[st]!
-  if sd.d.kind == 0 then return .cell st (.lit 0) (.lit 0)
+  let st' ← shiftSt st
+  if sd.d.kind == 0 then return .cell st' (.lit 0) (.lit 0)
   let k0 ← key
   let k1 ← if sd.d.kind == 2 then key else pure (.lit 0)
-  return .cell st k0 k1
+  return .cell st' k0 k1
 
 partial def term : P Expr := do
   match ← peek with
@@ -229,8 +247,12 @@ partial def term : P Expr := do
   | .p "(" => advance; let e ← expr; expectP ")"; return e
   | .id n =>
     if n == "old" && isP (← peekN 1) "(" then
-      advance; advance; modify fun s => { s with usedOld := true }
-      let e ← expr; expectP ")"; return e
+      advance; advance
+      let o := (← get).inOld
+      modify fun s => { s with usedOld := true, inOld := true }
+      let e ← expr; expectP ")"
+      modify fun s => { s with inOld := o }
+      return e
     if n == "declassify" && isP (← peekN 1) "(" then
       advance; advance; let e ← expr; expectP ")"; return e
     if n == "sum" && isP (← peekN 1) "(" && !(← get).inOp then
@@ -293,8 +315,10 @@ def atom : P Atom := do
         if (← get).states[st]!.d.isBool then
           if neg then advance
           advance; advance; advance
-          modify fun s => { s with usedOld := true }
+          let o := (← get).inOld
+          modify fun s => { s with usedOld := true, inOld := true }
           let c ← cellRef n
+          modify fun s => { s with inOld := o }
           expectP ")"
           return ⟨.eq, c, .lit (if neg then 0 else 1)⟩
   if let some _ ← boolState bt then
@@ -459,6 +483,125 @@ partial def skipClauses : P Unit := do
       else go d
   go 0
 
+def tokText : Tok → String
+  | .id s => s
+  | .num v => toString v
+  | .p s => s
+  | .eof => ""
+
+/-- Where a clause ends: the next clause, a facts block or the body. -/
+def isClauseEnd (t : Tok) : Bool :=
+  t == .eof || isP t "{" || isId t "ensures" || isId t "modifies" || isId t "completes" ||
+    isId t "reverts" || isId t "facts"
+
+/-- x's result, or none (and the state as it was) when x fails. -/
+def attempt {α : Type} (x : P α) : P (Option α) := fun s =>
+  match x s with
+  | .ok (a, s') => .ok (some a, s')
+  | .error _ => .ok (none, s)
+
+/-- Skip to the clause's end; its tokens as text, and whether it says read(. -/
+def skipToEnd : P (String × Bool) := do
+  let mut ws : Array String := #[]
+  let mut d : Int := 0
+  let mut rd := false
+  repeat
+    let t ← peek
+    if d == 0 && isClauseEnd t then break
+    if isP t "(" || isP t "[" then d := d + 1
+    if isP t ")" || isP t "]" then d := d - 1
+    if isId t "read" && isP (← peekN 1) "(" then rd := true
+    ws := ws.push (tokText t)
+    advance
+  let glue (acc : String) (w : String) : String :=
+    if acc.isEmpty then w
+    else if ["[", "]", ")", ",", ";"].contains w || acc.endsWith "[" || acc.endsWith "(" || acc.endsWith "!" then acc ++ w
+    else if w == "(" && (acc.back.isAlphanum || acc.back == '_') then acc ++ w
+    else acc ++ " " ++ w
+  return (ws.foldl glue "", rd)
+
+/-- ensures C [when P] [;]: C and P as atoms (old(..) cells marked), or the
+clause's text among the skipped ones when it says read(..) or does not read. -/
+def ensuresClause : P Unit := do
+  advance
+  let s0 ← get
+  let (txt, rd) ← skipToEnd
+  let endPos := (← get).pos
+  set s0
+  let body : P (List Atom × List Atom) := do
+    modify fun s => { s with clause := true, inOld := false }
+    let g ← cond
+    let w ← if isId (← peek) "when" then do advance; cond else pure []
+    if isP (← peek) ";" then advance
+    if (← get).pos != endPos then fail "ensures: trailing tokens"
+    return (g, w)
+  let r ← if rd then pure none else attempt body
+  modify fun s => { s with pos := endPos, clause := false, inOld := false }
+  match r with
+  | some (g, w) => modify fun s => { s with ens := s.ens.push { goal := g, pre := w, text := txt } }
+  | none => modify fun s => { s with skipped := s.skipped.push txt }
+
+/-- modifies L: its entries (a scalar, a whole map, or a cell). A list the
+bridge does not read leaves the op without a modifies statement. -/
+def modifiesClause : P Unit := do
+  advance
+  let s0 ← get
+  let (txt, _) ← skipToEnd
+  let endPos := (← get).pos
+  set s0
+  let r ← attempt (show P (List ModCell) from do
+      let mut ms : Array ModCell := #[]
+      repeat
+        let n ← expectId
+        let some st ← findState n | fail s!"modifies: unknown state {n}"
+        let sd := (← get).states[st]!
+        if sd.d.kind == 0 then
+          ms := ms.push ⟨st, some (.lit 0), some (.lit 0)⟩
+        else if isP (← peek) "[" then
+          let k0 ← key
+          let k1 ← if sd.d.kind == 2 then (if isP (← peek) "[" then some <$> key else pure none)
+            else pure (some (.lit 0))
+          ms := ms.push ⟨st, some k0, k1⟩
+        else
+          ms := ms.push ⟨st, none, none⟩
+        if isP (← peek) "," then advance else break
+      if isP (← peek) ";" then advance
+      if (← get).pos != endPos then fail "modifies: trailing tokens"
+      return ms.toList)
+  modify fun s => { s with pos := endPos }
+  match r with
+  | some ms => modify fun s => { s with mods := some ((s.mods.getD []) ++ ms) }
+  | none => modify fun s => { s with skipped := s.skipped.push ("modifies " ++ txt), mods := none }
+
+/-- From an op's ')' to its body's '{': ensures and modifies read, the other
+clauses and a facts block skipped. -/
+partial def opClauses : P Unit := do
+  let rec go (d : Int) (badMods : Bool) : P Bool := do
+    let t ← peek
+    if t == .eof then fail "no op body"
+    if d == 0 && isP t "{" then return badMods
+    if d == 0 && isId t "ensures" then ensuresClause; go d badMods
+    else if d == 0 && isId t "modifies" then
+      modifiesClause
+      go d (badMods || (← get).mods.isNone)
+    else if isId t "facts" && isP (← peekN 1) "{" then
+      advance; advance
+      let rec skipB (e : Nat) : P Unit := do
+        match ← next with
+        | .eof => fail "unterminated facts"
+        | .p "{" => skipB (e + 1)
+        | .p "}" => if e == 0 then return () else skipB (e - 1)
+        | _ => skipB e
+      skipB 0
+      go d badMods
+    else
+      advance
+      if isP t "(" || isP t "[" then go (d + 1) badMods
+      else if isP t ")" || isP t "]" then go (d - 1) badMods
+      else go d badMods
+  let bad ← go 0 false
+  if bad then modify fun s => { s with mods := none }
+
 def opDecl : P Unit := do
   expectWord "op"
   let name ← expectId
@@ -470,11 +613,13 @@ def opDecl : P Unit := do
     paramDecl
     first := false
   advance
-  skipClauses
+  modify fun s => { s with ens := #[], skipped := #[], mods := none }
+  opClauses
   let body ← block
   let s ← get
   let ps := s.params.toList.map fun p => ({ name := p.name, ty := p.ty, role := p.role } : Param)
-  set { s with ops := s.ops.push { name, params := ps, body }, inOp := false }
+  let cl : OpClauses := { op := name, ens := s.ens.toList, skipped := s.skipped.toList, mods := s.mods }
+  set { s with ops := s.ops.push { name, params := ps, body }, inOp := false, opcl := s.opcl.push cl }
 
 def bvarDecl : P String := do
   expectP "["
@@ -557,5 +702,11 @@ def spec (src : String) : Except String Spec := do
   let ((), s) ← program.run { toks }
   let name := match toks[1]? with | some (Tok.id n) => n | _ => ""
   return { name, states := s.states.toList.map (·.d), ops := s.ops.toList, invs := s.invs.toList }
+
+/-- Each op's ensures and modifies clauses, in op order. -/
+def clauses (src : String) : Except String (List OpClauses) := do
+  let toks ← lex src
+  let ((), s) ← program.run { toks }
+  return s.opcl.toList
 
 end Ledger.Parse

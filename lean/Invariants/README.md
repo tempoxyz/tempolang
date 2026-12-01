@@ -23,7 +23,11 @@ spec file and that file's sha256.
       Ledger/Kept.lean       the theorems' statements (Kept, kept_*)
       Ledger/Typed.lean      KeptT: on arguments that fit their parameters' types
       Ledger/Contract.lean   per-op contracts: leading requires, keyed frames
+      Ledger/Clause.lean     ensures / modifies clauses as statements; mod_step
       Ledger/Specs/*.lean    each spec's AST, generated, with its sha256
+      Ledger/Clauses/*.lean  each spec's ensures and modifies clauses, generated
+      Invariants/Clauses/*.lean  the clauses the tactics prove, generated
+                             (SUMMARY.tsv: per op, proved and open)
       Invariants/*.lean      the theorems, per spec; Headline.lean; Controls.lean
       Invariants/Policy/Chk.lean  a checker that steps over loops and guards writes by key
       Invariants/Policy/*.lean    TIP-403 registry: ids only grow, records written once
@@ -37,7 +41,8 @@ spec file and that file's sha256.
       LedgerAxioms.lean      #print axioms of every theorem
       LedgerMain.lean        ledgerlean: ast, lean, replay, gen, check
 
-    scripts/ledger-specs.sh [--check]   regenerate (check) the spec ASTs
+    scripts/ledger-specs.sh [--check]   regenerate (check) the spec ASTs and clauses
+    scripts/ledger-clauses.sh [NAME]    regenerate the clause theorems (minutes, many cores)
     scripts/ledger-axioms.sh            axioms allowlist, no sorry, ASTs current
     scripts/ledger-diff.sh [N] [SEED]   Lean semantics vs tlc run on every spec
 
@@ -90,6 +95,31 @@ on a spec's AST by the kernel (decide +kernel), never trusted:
 
 Controls.lean holds the mutation controls (broken specs the checks refuse)
 and non-vacuity runs (states where the premises hold and the ops complete).
+
+## The specs' own clauses
+
+Each op's ensures and modifies clauses are Lean statements too. The parser
+bridge reads them (Ledger/Clauses/NAME.lean, generated beside the AST and
+bound to the same sha256; scripts/ledger-specs.sh --check), and
+Ledger/Clause.lean gives them their meaning as check.tl reads them: an
+ensures C when P holds on every completed run, P read before the op, C
+after it and its old(..) before; a modifies list keeps every cell it does
+not cover. scripts/ledger-clauses.sh states each clause as a theorem
+(Invariants/Clauses/NAME/OP.lean: OP_ens_J and OP_modifies) and keeps the
+ones the existing tactics prove within 60 seconds: ensures by ok_of_wp and
+sym_wp over the op's body, modifies by mod_step, a decided check that every
+write names a covered cell by literal keys or arguments no loop rebinds.
+
+Of 151 ops with clauses in the 21 specs: 332 of 494 stated ensures and 139
+of 146 modifies clauses are proved this way, and 111 ops have every stated
+clause proved. 22 ensures are not stated (read(..) goals: read sets, not
+state). Invariants/Clauses/SUMMARY.tsv lists, per op, what is proved and
+what is open; the open ones are mostly ops with loops (sym_wp has no loop rule), nonlinear arithmetic
+(price and share math that omega does not take) or more paths than 60
+seconds of sym_wp allow, and they stay hand-written contracts (Contract.lean,
+the Keychain and Nonce files) or check.tl's. Clause arithmetic is over the
+naturals (- truncates), so a clause whose u256 arithmetic check.tl would
+treat differently is stated in that weaker or stronger form.
 
 ## From these theorems to the node
 
@@ -148,4 +178,4 @@ transactions and blocks; no single-op ledger semantics states them.
   not all += / -= / a constant. check.tl proves them. (Bounds that follow from a
   parameter's type are proved in Invariants/Typed.lean, on arguments that
   fit their types; every other theorem assumes nothing about arguments.)
-- Steps 1, 3, 4 above in Lean; ROLE-AUTHZ and the per-op ensures clauses.
+- Steps 1, 3, 4 above in Lean; the open ensures clauses (Clauses/SUMMARY.tsv).

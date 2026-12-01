@@ -4,7 +4,8 @@
   `modifies` clauses and as requires; tempo's step checks (an update was
   signed by its account, a migration only of a fresh account, a role holder
   called) are of this kind. These are proved over the semantics, not taken
-  from the clauses (the parser bridge skips clauses):
+  from the clauses (Ledger/Clause.lean states the clauses themselves, and
+  Invariants/Clauses/ proves the ones the tactics reach):
 
   - leading requires (leadReq): the require statements an op starts with,
     before any let, write or branch, hold in the state before the op

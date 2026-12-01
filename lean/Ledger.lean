@@ -10,3 +10,4 @@ import Ledger.LinInv
 import Ledger.Kept
 import Ledger.Typed
 import Ledger.Contract
+import Ledger.Clause
