@@ -261,7 +261,17 @@ fn ut_scribble() -> u64 {
 
 fn ut_stats() -> u64 {
     ut_kv(5, ur_on());
-    ut_kv(6, ur_why);
+    if ur_why == UrWhy.Env {
+        ut_kv(6, 1);
+    } else if ur_why == UrWhy.Forced {
+        ut_kv(6, 2);
+    } else if ur_why == UrWhy.Setup {
+        ut_kv(6, 3);
+    } else if ur_why == UrWhy.Layout {
+        ut_kv(6, 4);
+    } else {
+        ut_kv(6, 0);
+    }
     ut_kv(7, ur_errno);
     ut_kv(23, ur_flags);
     ut_kv(8, ur_n_enter);
