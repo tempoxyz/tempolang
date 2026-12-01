@@ -25,12 +25,12 @@ Of tempo's 47 runtime checks, as their specs state them:
 
 | Status | Checks |
 |---|---|
-| proved for every op (spec-level) | TEMPO-TIP20-SUPPLY-CAP (tip20, tip20_core, tip20_node), TEMPO-TIP20-BALANCE-SUM (as ==, stronger than the check's <=), TEMPO-ACCOUNT-COMMITMENT-KEPT (configurable_once), TEMPO-FEE5 (fees.tl, per token as an equality; Invariants/Fees/Custody.lean), TEMPO-FEE5-STEP (fees.tl, per token, given the driver's exact is_fee_manager flag) |
+| proved for every op (spec-level) | TEMPO-TIP20-SUPPLY-CAP (tip20, tip20_core, tip20_node), TEMPO-TIP20-BALANCE-SUM (as ==, stronger than the check's <=), TEMPO-TIP20-ROLE-AUTHZ (tip20.tl, tip20_role_authz; the node's mint path stays (c)), the state-delta half of TEMPO-TIP20-TRANSFER-EVENTS (tip20.tl, per op exact), TEMPO-ACCOUNT-COMMITMENT-KEPT (configurable_once), TEMPO-FEE5 (fees.tl, per token as an equality; Invariants/Fees/Custody.lean), TEMPO-FEE5-STEP (fees.tl, per token, given the driver's exact is_fee_manager flag) |
 | proved in a weaker or summed form | TEMPO-AMM14 (per pool on fees.tl and fee_manager_node.tl, without the 1000 margin), TEMPO-AMM30 (only its u128 reserve range: fee_manager_node.tl both reserves, fees.tl the validator reserve), TEMPO-DEX10 (internal and escrow totals, no holdings cell in the spec) |
 | proved as per-op contracts (ledger part; the transient words are state, their seeding from the transaction is level c) | TEMPO-ACCOUNT-COMMITMENT-BY-SELF, UPDATE-QUORUM, UPDATE-VERSION (the version; the salt is not ledger state), UPGRADE-ROOT, UPGRADE-FRESH, UPGRADE-CONFIG (version 1; the hash is not ledger state) |
-| level (a) or (b), not proved in Lean | ROLE-AUTHZ, AMM2, AMM3, AMM4, AMM5, AMM30's pool shape, AMM-EXIT, DEX10-STEP, GRANT-AUTHORITY (per-op ensures and keyed forms; check.tl proves the stated clauses) |
+| level (a) or (b), not proved in Lean | AMM2, AMM3, AMM4, AMM5, AMM30's pool shape, AMM-EXIT, DEX10-STEP, GRANT-AUTHORITY (per-op ensures and keyed forms; check.tl proves the stated clauses) |
 | proved per op and over whole runs of the spec (lean/Invariants/Keychain/) | KEYCHAIN-REVOKED-KEY-SPENDS (revoked_once, revoke_permanent), KEYCHAIN-EXPIRED-KEY-SPENDS (expired_never_spends), KEYCHAIN-SPEND-LIMIT per op (xfer_ok, approve_ok: non-periodic exact, periodic within remaining or max; the block sum is level c), and max_u128_row for every op and run (Limits.lean) |
-| level (c): node behaviour | TRANSFER-EVENTS, CLAIM-AUTHORITY, BLOCK-GAS-MONOTONIC and the remaining TEMPO-ACCOUNT-* checks |
+| level (c): node behaviour | TRANSFER-EVENTS (the link to logs), CLAIM-AUTHORITY, BLOCK-GAS-MONOTONIC and the remaining TEMPO-ACCOUNT-* checks |
 
 Nonces: nonce.tl nonce_mono and ptr_bound, tip20.tl's permit nonce_mono and
 receive_policy_guard's nonce_bound and nonce_mono are proved, and so is
@@ -42,6 +42,48 @@ again and a marked (hash, valid_before) never marks again
 
 All of these are about the specs under the Lean semantics; README.md says
 what links them to the node.
+
+TIP-20 per op (Invariants/Tip20/, namespace Invariants.Tip20; examples/tip20.tl, every op, argument and state; 37 theorems):
+
+| Theorem | Clause | What / catalogue |
+|---|---|---|
+| `Invariants.Tip20.tip20_role_authz` | requires of the role-gated ops | TEMPO-TIP20-ROLE-AUTHZ: mint*, burn*, pause, unpause, burn_blocked, burn_at and the admin ops complete only when the caller held the role |
+| `Invariants.Tip20.tip20_supply_up_issuer` | cells of total_supply | whatever op raises the supply had a caller with ISSUER_ROLE |
+| `Invariants.Tip20.tip20_supply_down_burner` | cells of total_supply | whatever op lowers the supply had a caller with ISSUER_ROLE, BURN_BLOCKED_ROLE or BURN_AT_ROLE |
+| `Invariants.Tip20.tip20_paused_frozen` | cells of balance, total_supply | while paused, no op moves a balance or the supply |
+| `Invariants.Tip20.tip20_paused_by_roles` | cells of paused | paused changes only under PAUSE_ROLE or UNPAUSE_ROLE |
+| `Invariants.Tip20.tip20_config_by_admin` | cells of supply_cap, transfer_policy_id, logo_uri, next_quote_token, quote_token | the admin configuration changes only under DEFAULT_ADMIN_ROLE |
+| `Invariants.Tip20.tip20_roles_by_admin` | cells of roles | a role changes only under its admin role, or by its holder renouncing it |
+| `Invariants.Tip20.tip20_role_admins_by_admin` | cells of role_admins | a role admin changes only under the current admin role of that role |
+| `Invariants.Tip20.tip20_nonce_signed` | cells of permit_nonces | a permit nonce moves only under a valid permit signature |
+| `Invariants.Tip20.tip20_allowance_writers` | cells of allowance | only transfer_from*, approve and permit write an allowance |
+| `Invariants.Tip20.tip20_transfer` | op transfer, exact | TEMPO-TIP20-TRANSFER-EVENTS (state delta): when it completes and the state it leaves |
+| `Invariants.Tip20.tip20_transfer_from` | op transfer_from, exact | TEMPO-TIP20-TRANSFER-EVENTS (state delta); an infinite allowance is not spent |
+| `Invariants.Tip20.tip20_approve` | op approve, exact | sets allowance[sender][spender] only |
+| `Invariants.Tip20.tip20_permit` | op permit, exact | nonce + 1 and the allowance, only under a valid signature before the deadline |
+| `Invariants.Tip20.tip20_mint` | op mint, exact | TEMPO-TIP20-TRANSFER-EVENTS (state delta), within the supply cap |
+| `Invariants.Tip20.tip20_burn` | op burn, exact | TEMPO-TIP20-TRANSFER-EVENTS (state delta) |
+| `Invariants.Tip20.tip20_burn_blocked` | op burn_blocked, exact | TEMPO-TIP20-TRANSFER-EVENTS (state delta), only from a blocked, unprotected holder |
+| `Invariants.Tip20.tip20_burn_at` | op burn_at, exact | TEMPO-TIP20-TRANSFER-EVENTS (state delta), only from an unprotected holder |
+| `Invariants.Tip20.tip20_claim_rewards` | op claim_rewards, exact | pays min(reward_balance, the token balance) from the token |
+| `Invariants.Tip20.tip20_pause` | op pause, exact | sets paused, only under PAUSE_ROLE |
+| `Invariants.Tip20.tip20_unpause` | op unpause, exact | clears paused, only under UNPAUSE_ROLE |
+| `Invariants.Tip20.tip20_set_supply_cap` | op set_supply_cap, exact | never below the supply, at most u128::MAX |
+| `Invariants.Tip20.tip20_grant_role` | op grant_role, exact | only under the admin role of the role |
+| `Invariants.Tip20.tip20_revoke_role` | op revoke_role, exact | only under the admin role of the role |
+| `Invariants.Tip20.tip20_renounce_role` | op renounce_role, exact | only a role the caller holds, only for the caller |
+| `Invariants.Tip20.tip20_set_role_admin` | op set_role_admin, exact | only under the current admin role of the role |
+| `Invariants.Tip20.tip20_transfer_with_memo` | op transfer_with_memo | runs exactly as transfer |
+| `Invariants.Tip20.tip20_transfer_from_with_memo` | op transfer_from_with_memo | runs exactly as transfer_from |
+| `Invariants.Tip20.tip20_mint_with_memo` | op mint_with_memo | runs exactly as mint |
+| `Invariants.Tip20.tip20_burn_with_memo` | op burn_with_memo | runs exactly as burn |
+| `Invariants.Tip20.tip20_supply_writers` | cells of total_supply | only mint*, burn*, burn_blocked and burn_at write the supply |
+| `Invariants.Tip20.tip20_balance_writers` | cells of balance | only the transfers, mints, burns and claim_rewards write a balance |
+| `Invariants.Tip20.tip20_supply_exact` | cell total_supply, per op exact | every op moves the supply by exactly its amount (mints up, burns down, others not) |
+| `Invariants.Tip20.tip20_mint_within_cap` | ops mint, mint_with_memo | a completed mint stays within supply_cap and credits exactly its amount |
+| `Invariants.Tip20.tip20_allowance_changes` | cells of allowance, per op exact | an allowance changes only by its owner setting it or its spender spending exactly the amount, never from u256::MAX |
+| `Invariants.Tip20.tip20_allowance_raise_owner` | cells of allowance | only the owner raises an allowance (approve, permit) |
+| `Invariants.Tip20.tip20_infinite_allowance` | cells of allowance | an infinite allowance is never spent |
 
 Headline theorems (Invariants/Headline.lean), in plain terms:
 

@@ -9,6 +9,10 @@ import Invariants.Keychain.Revoke
 import Invariants.Nonce.Replay
 import Invariants.Policy.Registry
 import Invariants.Steps
+import Invariants.Tip20.Authz
+import Invariants.Tip20.Guard
+import Invariants.Tip20.Ops
+import Invariants.Tip20.Supply
 import Invariants.Typed
 import Invariants.account_keychain
 import Invariants.configurable_account

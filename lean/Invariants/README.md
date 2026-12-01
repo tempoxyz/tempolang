@@ -31,6 +31,9 @@ spec file and that file's sha256.
       Invariants/Fees/*.lean      fee manager and fee AMM per token and per pool:
                                   keyed forms (KeyLin), cell bounds (Bounds),
                                   custody, reserves, LP and collected fees
+      Invariants/Tip20/*.lean  TIP-20 per op: guards (Guard), role and pause
+                             authorization (Authz), each op's exact step (Ops),
+                             supply and allowances (Supply)
       LedgerAxioms.lean      #print axioms of every theorem
       LedgerMain.lean        ledgerlean: ast, lean, replay, gen, check
 
