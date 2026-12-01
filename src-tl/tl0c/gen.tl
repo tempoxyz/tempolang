@@ -6463,6 +6463,16 @@ var il_fi: [u64; SYM_CAP];
 var il_asg: [u64; SYM_CAP];
 // Too long to inline, but might be once its constant arguments fold its ifs.
 var il_big: [u8; SYM_CAP];
+// A forwarder: a body of one "return g(...);" of a function with a ghost
+// parameter (il_scan, il_tcan), its g and the token after g's "(".
+var il_fwd: [u8; SYM_CAP];
+var il_fwdg: [u64; SYM_CAP];
+var il_fwdt: [u64; SYM_CAP];
+// The next il_call compiles a forwarder transparently (il_tcan).
+var il_tr: u64;
+// Function i's code was left out of the source order (il_tdefer): put
+// after the last function, and only if a call or an address names it.
+var il_dfr: [u8; MAX_FN];
 var il_on: u64;
 // The first local of the body being compiled, the index of the function
 // whose body it is, and the inline nesting level.
@@ -6815,9 +6825,317 @@ var t0_mw_tp: u64;
         } else if big {
             il_big[s] = 1;
         }
+        il_fwd[s] = 0;
+        if il_on && e >= b2 + 4 && b + 1 < T0_TOK1 && tok_kind[b + 1] == TK_IDENT && tok_val[b + 1] == S_RETURN && il_ghosted(s) && il_fwd_call(b + 2, e - 1, s) {
+            il_fwd[s] = 1;
+        }
         i = i + 1;
     }
     return 0;
+}
+
+// Whether function s has a ghost parameter (tl0c/modes.tl): a forwarder
+// of that kind exists only to carry a type's witness, so compiling its
+// call as the call it forwards to changes nothing else (il_tcan).
+@total fn il_ghosted(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let np = fn_np[s];
+    let k = 0;
+    while k < np && k < 64 fuel 64 {
+        if md_ghost_arg(s, k) {
+            return 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Whether the tokens from c to the block's "}" at rb are one call
+// "g(...);" of a defined function g other than s, its ")" right before
+// the ";" that ends the body.
+@total fn il_fwd_call(c: u64, rb: u64, s: u64) -> u64 {
+    if rb >= MAX_TOK || c + 3 > rb {
+        return 0;
+    }
+    if tok_kind[c] != TK_IDENT || tok_val[c] <= S_CONTINUE || tok_kind[c + 1] != TK_P || tok_val[c + 1] != P_LP {
+        return 0;
+    }
+    let g = tok_val[c];
+    if g >= SYM_CAP || g == s || fn_def[g] == 0 {
+        return 0;
+    }
+    let d = 0;
+    let t = c + 2;
+    while t < rb fuel MAX_TOK {
+        if tok_kind[t] == TK_P {
+            let v = tok_val[t];
+            if v == P_LP {
+                d = d + 1;
+            } else if v == P_RP {
+                if d == 0 {
+                    if s < SYM_CAP {
+                        il_fwdg[s] = g;
+                        il_fwdt[s] = c + 2;
+                    }
+                    return t + 2 == rb && tok_kind[t + 1] == TK_P && tok_val[t + 1] == P_SEMI;
+                }
+                d = d - 1;
+            } else if v == P_LB || v == P_RB || v == P_SEMI {
+                return 0;
+            }
+        }
+        if d >= MAX_TOK {
+            return 0;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// A forwarder n defined after the function being compiled, whose call
+// il_can and il_kcan keep out of line (not @total, or its body's callee
+// too long to inline along with it, gen_call asks them first): its call
+// is compiled in place transparently (il_tr): with no depth guard, no inline level and the
+// caller's il_cur, so the call inside it is compiled as the caller would
+// compile that call itself, and the code is the code of the call it
+// forwards to. The depth then counts the forwarder's frame not at all:
+// fewer levels than the call graph the checker bounded, so no depth trap
+// fires earlier than before. No @trusted, @insns, @cost or @event, no
+// call-graph cycle (so forwarders compiled in place in each other end).
+@total fn il_tcan(n: u64) -> u64 {
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if il_on == 0 || fn_def[n] == 0 || il_fwd[n] == 0 {
+        return 0;
+    }
+    let f1 = il_fi[n];
+    if f1 == 0 || f1 > SF_FN || f1 <= il_cur + 1 {
+        return 0;
+    }
+    if ic_bud[n] != 0 || ic_cst[n] != 0 || ic_evf[n] != 0 || gn_noinline(n) != 0 || gn_memo_on(n) {
+        return 0;
+    }
+    let np = fn_np[n];
+    let sn = il_sn;
+    if np > 64 || sn > IL_STK || sn + np > IL_STK {
+        return 0;
+    }
+    if (sf_attr[n] & SF_A_TRUSTED) != 0 || sf_fi[n] != f1 || sf_cyc[f1 - 1] != 0 {
+        return 0;
+    }
+    // the forwarded call stays a call here too (the caller compiles it
+    // as a call of its own), so the code is that call's and nothing more
+    let g = il_fwdg[n];
+    if g >= SYM_CAP || il_fwd[g] != 0 || fn_def[g] == 0 || il_targs(n) == 0 || il_can(g) {
+        return 0;
+    }
+    // il_kcan reads the forwarded call's arguments: the parameters there
+    // are bound to the caller's locals, never constants (il_targs)
+    let t0 = tp;
+    let ta = il_fwdt[n];
+    if ta == 0 || ta >= MAX_TOK {
+        return 0;
+    }
+    tp = ta;
+    let kc = il_kcan(g);
+    tp = t0;
+    return kc == 0;
+}
+
+// Whether every argument of the call of n at tp (after its "(") binds its
+// parameter with no code of its own in il_call: a ghost's (erased), or a
+// lone local of the caller for a parameter the body never assigns. The forwarded call then reads them
+// where the caller would, and its code is that call's.
+@total fn il_targs(n: u64) -> u64 {
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let np = fn_np[n];
+    if np > 64 {
+        return 0;
+    }
+    let p = tp;
+    let k = 0;
+    while k < np fuel 64 {
+        if p >= T0_TOK1 {
+            return 0;
+        }
+        if md_ghost_arg(n, k) {
+            p = md_arg_skip(p);
+        } else {
+            if tok_kind[p + 1] != TK_P || (tok_val[p + 1] != P_COMMA && tok_val[p + 1] != P_RP) || ((il_asg[n] >> k) & 1) != 0 {
+                return 0;
+            }
+            if tok_kind[p] != TK_IDENT || tok_val[p] <= S_CONTINUE || gen_local(tok_val[p]) == 0 {
+                return 0;
+            }
+            p = p + 1;
+        }
+        if p >= MAX_TOK || tok_kind[p] != TK_P {
+            return 0;
+        }
+        if tok_val[p] == P_COMMA {
+            p = p + 1;
+        } else if tok_val[p] != P_RP || k + 1 != np {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+// Whether function i's code is left out of the source order (il_dfr):
+// a forwarder il_tcan compiles in place at every call, since every token
+// naming it, past its own definition, is a call in a function before it.
+// A call il_tcan still refuses (a full inline stack) names its label, and
+// gen_program then puts its code after the last function.
+@total fn il_tdefer(i: u64) -> u64 {
+    if i >= n_fl || i >= MAX_FN {
+        fail_at(1, 0);
+    }
+    let s = fl_sym[i];
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if il_on == 0 || il_fwd[s] == 0 || s == S_MAIN || fn_def[s] == 0 {
+        return 0;
+    }
+    if ic_bud[s] != 0 || ic_cst[s] != 0 || ic_evf[s] != 0 || gn_noinline(s) != 0 || gn_memo_on(s) {
+        return 0;
+    }
+    if (sf_attr[s] & SF_A_TRUSTED) != 0 || sf_fi[s] != i + 1 || i >= SF_FN || sf_cyc[i] != 0 {
+        return 0;
+    }
+    let d0 = fl_tok[i];
+    if d0 == 0 || d0 >= MAX_TOK {
+        return 0;
+    }
+    let g = il_fwdg[s];
+    if g >= SYM_CAP || il_fwd[g] != 0 || fn_def[g] == 0 {
+        return 0;
+    }
+    let t = 0;
+    let n = 0;
+    // the function each call is in: the last whose "(" comes before it
+    let ci = 0;
+    let c0 = il_cur;
+    let l0 = il_lvl;
+    let ok = 1;
+    while ok && t < T0_TOK1 && tok_kind[t] != TK_EOF fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && tok_val[t] == s && t + 1 != d0 {
+            if t >= d0 || tok_kind[t + 1] != TK_P || tok_val[t + 1] != P_LP {
+                ok = 0;
+            } else {
+                if ci < MAX_FN {
+                    let c = ci + 1;
+                    let stop = 0;
+                    while c < i && stop == 0 fuel MAX_FN {
+                        if fl_tok[c] < t {
+                            ci = c;
+                        } else {
+                            stop = 1;
+                        }
+                        c = c + 1;
+                    }
+                }
+                if ci >= i || ci >= MAX_FN || fl_tok[ci] >= t {
+                    ok = 0;
+                } else {
+                    il_cur = ci;
+                    il_lvl = 0;
+                    n_loops = il_inloop(ci, t);
+                    ok = il_tsite(s, g, t + 2);
+                }
+                n = 1;
+            }
+        }
+        t = t + 1;
+    }
+    il_cur = c0;
+    il_lvl = l0;
+    n_loops = 0;
+    return ok && n != 0;
+}
+
+// Whether token t, in function ci's body, is inside one of its loops.
+@total fn il_inloop(ci: u64, t: u64) -> u64 {
+    if ci >= MAX_FN || t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let w = fl_tok[ci];
+    while w < t fuel MAX_TOK {
+        if tok_kind[w] == TK_IDENT && tok_val[w] == S_WHILE {
+            let lb = t0_find_lb(w);
+            if lb < t && t < t0_block_end(lb) {
+                return 1;
+            }
+        }
+        w = w + 1;
+    }
+    return 0;
+}
+
+// Whether il_tcan takes forwarder s's call at p (after its "("), as far as
+// the tokens tell with il_cur the caller: every argument a ghost's or a
+// lone name of no global, const or function (so the caller's local), the
+// parameter never assigned, and g in that caller a call il_can and
+// il_kcan refuse (n_loops: whether the call is in one of the caller's own
+// loops; inlined into a loop elsewhere, il_tcan may still refuse it, and
+// its label then puts its code after the last function).
+@total fn il_tsite(s: u64, g: u64, p: u64) -> u64 {
+    if s >= SYM_CAP || g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if il_can(g) {
+        return 0;
+    }
+    let t0 = tp;
+    let ta = il_fwdt[s];
+    if ta == 0 || ta >= MAX_TOK {
+        return 0;
+    }
+    tp = ta;
+    let kc = il_kcan(g);
+    tp = t0;
+    if kc {
+        return 0;
+    }
+    let np = fn_np[s];
+    if np > 64 {
+        return 0;
+    }
+    let q = p;
+    let k = 0;
+    while k < np fuel 64 {
+        if q >= T0_TOK1 {
+            return 0;
+        }
+        if md_ghost_arg(s, k) {
+            q = md_arg_skip(q);
+        } else {
+            let v = tok_val[q];
+            if tok_kind[q] != TK_IDENT || v <= S_CONTINUE || v >= SYM_CAP || tok_kind[q + 1] != TK_P || ((il_asg[s] >> k) & 1) != 0 {
+                return 0;
+            }
+            if gv_def[v] != 0 || cn_def[v] != 0 || fn_def[v] != 0 {
+                return 0;
+            }
+            q = q + 1;
+        }
+        if q >= MAX_TOK || tok_kind[q] != TK_P {
+            return 0;
+        }
+        if tok_val[q] == P_COMMA {
+            q = q + 1;
+        } else if tok_val[q] != P_RP || k + 1 != np {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
 }
 
 // Whether the call of n (after its "(") is compiled in place.
@@ -6916,6 +7234,9 @@ fn t0_gd_skip(nt: u64, n: u64, fi: u64) -> u64 {
     if dep == 0 {
         t0_fail(48);
     }
+    // a forwarder compiled transparently (il_tcan)
+    let tr = il_tr;
+    il_tr = 0;
     if n >= SYM_CAP {
         fail_at(1, 0);
     }
@@ -7013,7 +7334,9 @@ fn t0_gd_skip(nt: u64, n: u64, fi: u64) -> u64 {
                 if lv >= ASM_MAX_DEPTH {
                     fail_at(1, 0);
                 }
-                il_guard(lv + 1);
+                if tr == 0 {
+                    il_guard(lv + 1);
+                }
                 guarded = 1;
             }
             let d = gen_slot();
@@ -7043,7 +7366,7 @@ fn t0_gd_skip(nt: u64, n: u64, fi: u64) -> u64 {
     if lv >= ASM_MAX_DEPTH {
         fail_at(1, 0);
     }
-    if guarded == 0 {
+    if guarded == 0 && tr == 0 {
         il_guard(lv + 1);
     }
     let tp0 = tp;
@@ -7056,7 +7379,9 @@ fn t0_gd_skip(nt: u64, n: u64, fi: u64) -> u64 {
     let ex = t0_exit;
     let r0 = t0_nret;
     let vd0 = il_void;
-    il_lvl = lv + 1;
+    if tr == 0 {
+        il_lvl = lv + 1;
+    }
     il_lb = n_loc;
     // the caller's bindings out of force, this body's in
     let kb0 = il_kb;
@@ -7104,7 +7429,9 @@ fn t0_gd_skip(nt: u64, n: u64, fi: u64) -> u64 {
     }
     il_kdo(kn0, il_kn);
     il_sn = st;
-    il_cur = fi;
+    if tr == 0 {
+        il_cur = fi;
+    }
     ic_evt(IC_INL, n, at);
     t0_pre_entry(dep - 1, fi, at);
     tp = t0_find_lb(fl_tok[fi]);
@@ -7940,6 +8267,11 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
     }
     if il_can(n) || il_kcan(n) {
         t0_void = vd;
+        return il_call(dep - 1, n);
+    }
+    if il_tcan(n) {
+        t0_void = vd;
+        il_tr = 1;
         return il_call(dep - 1, n);
     }
     if n == S_VCOPY || n == S_VZERO || n == S_VISZERO || n == S_VEQ {
@@ -10318,6 +10650,22 @@ fn gen_func_body(i: u64) -> u64 {
 }
 
 // Gen::program: _start, the trap, the runtime, every function, fixups.
+// The label bound after the last function in the source order (before the
+// forwarders gen_program puts after it): where that function's range ends.
+var t0_dfr_end: u64;
+
+// Whether a fixup names label l (a call to it, or its address).
+@total fn t0_lab_used(l: u64) -> u64 {
+    let k = 0;
+    while k < asm_n_fixups && k < ASM_MAX_FIXUPS fuel ASM_MAX_FIXUPS {
+        if asm_fix_label[k] == l {
+            return 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
 fn gen_program() -> u64 {
     t0_g_trap = asm_label();
     l_arena = asm_label();
@@ -10379,9 +10727,48 @@ fn gen_program() -> u64 {
     il_scan();
     t0_depth_free();
     let i = 0;
+    let nd = 0;
     while i < n_fl fuel MAX_FN {
-        gen_func(i);
+        if i >= MAX_FN {
+            fail_at(1, 0);
+        }
+        il_dfr[i] = 0;
+        if il_tdefer(i) {
+            il_dfr[i] = 1;
+            nd = nd + 1;
+        } else {
+            gen_func(i);
+        }
         i = i + 1;
+    }
+    // the forwarders left out whose label a call or an address names,
+    // after the last function (one's code may name another's)
+    t0_dfr_end = ASM_MAX_LABELS;
+    if nd != 0 {
+        t0_dfr_end = asm_label();
+        asm_bind(t0_dfr_end);
+    }
+    let more = nd != 0;
+    let rounds = 0;
+    while more && rounds < MAX_FN fuel MAX_FN {
+        more = 0;
+        let j = 0;
+        while j < n_fl fuel MAX_FN {
+            if j >= MAX_FN {
+                fail_at(1, 0);
+            }
+            let sj = fl_sym[j];
+            if sj >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            if il_dfr[j] != 0 && t0_lab_used(fn_label[sj]) {
+                il_dfr[j] = 0;
+                gen_func(j);
+                more = 1;
+            }
+            j = j + 1;
+        }
+        rounds = rounds + 1;
     }
     t0_cpu_check();
     asm_finish();

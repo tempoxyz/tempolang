@@ -1019,6 +1019,22 @@ level is checked before the body, and a real call inside it raises the
 counter by the level, so every trap fires where it did. `tests/tl0/inline*.tl`
 pin argument order, traps inside inlined bodies, nested inlining and the
 depth limit.
+A forwarder with a ghost parameter (a body of one `return g(...);`, the
+wrapper a type-only conversion adds, `tl0c/modes.tl`), defined later than a
+caller the rules above leave calling it, is compiled as the call it
+forwards to (il_tcan) when its arguments there are ghosts or lone locals
+of the caller and that caller would not inline g itself: no depth guard, no
+inline level, the caller's view of g, so the code is the caller's call of
+g, and the depth skips the forwarder's frame (fewer levels than the checker
+bounded, so no trap fires earlier). A forwarder every reference to which is
+such a call (il_tdefer) keeps no code: gen_program leaves it out, and only
+a call it still has to make (a full inline stack, a caller inlined into a
+loop) puts its code after the last function. `tests/tl0/inline_fwd.tl` runs
+both. With that pattern added to consensus/simplex.tl (sx_queue_new
+forwarding to sx_queue with a ghost witness), the validators (full, xe,
+disk3) are byte-identical to main's without it; main's own programs (140
+test lists, the validators, follower and builder) are byte-identical with
+and without the rule.
 
 Globals live in one RW segment at 0x10000000, zeroed but for the initialized
 ones' bytes (`src-tl/tl0c/parse.tl`, layout_vars): the initialized globals
