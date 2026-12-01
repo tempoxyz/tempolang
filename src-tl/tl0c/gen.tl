@@ -9150,12 +9150,115 @@ var t0_kf_at: u64;    // the rest of its condition (after &&)
     return 0;
 }
 
+// After a let t0_lxif took: the token after the next if's "if", whose
+// condition x == 0 (or x != 0) is the let's value, still in rax.
+var t0_lx_at: u64;
+
+// Whether "let n = E;" (t, after its ";") may leave n with no slot: the
+// next statement is "if n == 0 {" or "if n != 0 {", and every other token
+// naming n up to the end of the function being compiled, one at least, is a
+// lone argument of a ghost parameter (erased: tl0c/modes.tl): the let that
+// binds a sealed answer to pass it on as a witness. E's value is then tested
+// where it is, as "if E == 0 {" would test it, and nothing reads n again.
+@total fn t0_lxif(n: u64, t: u64) -> u64 {
+    if n >= SYM_CAP || t >= MAX_TOK - 5 || il_cur >= MAX_FN {
+        return 0;
+    }
+    if tok_kind[t] != TK_IDENT || tok_val[t] != S_IF || tok_kind[t + 1] != TK_IDENT || tok_val[t + 1] != n {
+        return 0;
+    }
+    if tok_kind[t + 2] != TK_P || (tok_val[t + 2] != P_EQEQ && tok_val[t + 2] != P_NE) {
+        return 0;
+    }
+    if tok_kind[t + 3] != TK_NUM || tok_val[t + 3] != 0 || tok_kind[t + 4] != TK_P || tok_val[t + 4] != P_LB {
+        return 0;
+    }
+    let e = t0_block_end(t0_find_lb(fl_tok[il_cur]));
+    if e > MAX_TOK {
+        return 0;
+    }
+    let k = t + 5;
+    let g = 0;
+    while k < e && k < T0_TOK1 fuel MAX_TOK {
+        if tok_kind[k] == TK_IDENT && tok_val[k] == n {
+            if t0_lx_ghost(k) == 0 {
+                return 0;
+            }
+            g = 1;
+        }
+        k = k + 1;
+    }
+    return g;
+}
+
+// Whether the name at k is a whole argument of a call whose parameter there
+// is a ghost (its argument is erased).
+@total fn t0_lx_ghost(k: u64) -> u64 {
+    if k < 2 || k >= T0_TOK1 {
+        return 0;
+    }
+    if tok_kind[k - 1] != TK_P || (tok_val[k - 1] != P_LP && tok_val[k - 1] != P_COMMA) {
+        return 0;
+    }
+    if tok_kind[k + 1] != TK_P || (tok_val[k + 1] != P_COMMA && tok_val[k + 1] != P_RP) {
+        return 0;
+    }
+    // back to the call's "(": its argument index is the commas at depth 0
+    let d = 0;
+    let na = 0;
+    let j = k - 1;
+    let found = 0;
+    let i = 1;
+    while i < k && found == 0 fuel MAX_TOK {
+        j = k - i;
+        if tok_kind[j] == TK_P {
+            let v = tok_val[j];
+            if v == P_RP || v == P_RS {
+                d = d + 1;
+            } else if v == P_LS {
+                if d == 0 {
+                    return 0;
+                }
+                d = d - 1;
+            } else if v == P_LP {
+                if d == 0 {
+                    found = 1;
+                } else {
+                    d = d - 1;
+                }
+            } else if v == P_COMMA && d == 0 {
+                na = na + 1;
+            } else if v == P_SEMI || v == P_LB || v == P_RB {
+                return 0;
+            }
+        }
+        if d >= MAX_TOK || na >= 64 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    if found == 0 || j == 0 || tok_kind[j - 1] != TK_IDENT {
+        return 0;
+    }
+    let c = tok_val[j - 1];
+    if c >= SYM_CAP || fn_def[c] == 0 || na >= fn_np[c] {
+        return 0;
+    }
+    return md_ghost_arg(c, na);
+}
+
 @rec(T0_DEPTH256) fn gen_if(dep: u64) -> u64 {
     if dep == 0 {
         t0_fail(48);
     }
     t0_deep();
-    let kf = t0_kfold(tp);
+    // the condition is a let's value in rax (t0_lxif): cmp rax, 0
+    let lx = t0_lx_at != 0 && t0_lx_at == tp;
+    t0_lx_at = 0;
+    let kf = 0;
+    if lx == 0 {
+        kf = t0_kfold(tp);
+    }
     if kf == 1 || kf == 2 {
         return t0_kif(dep - 1, kf == 2);
     }
@@ -9170,8 +9273,21 @@ var t0_kf_at: u64;    // the rest of its condition (after &&)
         fail_at(1, 0);
     }
     t0_stmt_tp = tp;
-    let mh = kf == 0 && t0_mulhi_if(c0);
-    if mh {
+    let mh = kf == 0 && lx == 0 && t0_mulhi_if(c0);
+    if lx {
+        // the let's value is in rax: x == 0 is false on NE, x != 0 on E
+        if c0 >= MAX_TOK - 4 {
+            fail_at(1, 0);
+        }
+        asm_b2(0x48, 0x3d);
+        asm_u32(0);
+        if tok_val[c0 + 1] == P_EQEQ {
+            asm_jcc(CC_NE, f);
+        } else {
+            asm_jcc(CC_E, f);
+        }
+        tp = c0 + 3;
+    } else if mh {
         // mov rax, a; mov rcx, b; mul rcx; jnc f
         t0_load_simple(c0 + 2, P_COMMA, RAX);
         t0_load_simple(c0 + 4, P_RP, RCX);
@@ -9570,6 +9686,13 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
         gen_value(gen_expr(dep - 1, 1));
         let u = t0_ub_get();
         want_p(P_SEMI);
+        // let x = E; if x == 0 { (or != 0) with x read nowhere else but as
+        // a ghost's argument: no slot, the if tests rax (t0_lx_at)
+        let t1 = tp;
+        if t1 < MAX_TOK - 5 && t0_lxif(n, t1) {
+            t0_lx_at = t1 + 1;
+            return 0;
+        }
         let d = gen_slot();
         t0_loc_store(d);
         gen_push_local(n, d);
