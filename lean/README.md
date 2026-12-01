@@ -344,3 +344,29 @@ sh scripts/ledger-axioms.sh                # axioms, no sorry, spec ASTs at thei
 sh scripts/ledger-diff.sh 300 1            # every spec, both generators, against tlc run
 GROUP=ledger sh scripts/test.sh            # both, as a test (opt-in: needs elan)
 ```
+
+## Machine code: Tl0/X86.lean
+
+A model of the x86-64 subset tl0c emits, over the same Mem: `decodeSeg`
+decodes a code segment's bytes by a linear sweep (refusing every byte
+sequence outside the subset), `exec` runs the decoded instructions, and
+`Refines E f segs Pre K dmax` states that tl0c's code for f refines f's
+semantics: under Pre (for tl0c's @span, `spanPre`) and a depth below dmax
+the source call ends normally, and the code, from any entry state that
+passes the arguments by tl0c's convention (the last of up to three in rax,
+then rcx, rdx; more on the stack) with the source's memory and a stack
+outside every object the source may touch, returns to the caller with the
+source's value, rsp + 8 and every register but rax, rcx, rdx, rsi and rdi
+back, and the source's memory outside its K-byte frame.
+
+`scripts/tl0tv.sh --lean NAME OUT FILE...` writes the statement for a
+function tl0tv validated (Tl0/X86Gen/NAME.lean: its source text, its code
+bytes at the ELF's address, after checking them against the ELF, and the
+obligation); Tl0/X86Word.lean proves it for word.tl's w_store4_s:
+`Tl0.X86.Word.refines`. scripts/audit.sh (docs/CLAIMS.md) checks the
+generated file against the source, the seed and the ELF again.
+
+What the proof trusts: the Lean kernel; Tl0.Semantics; this model (the
+decoder, each instruction form's meaning, the calling convention as
+Refines states it); the processor. Not tl0tv, tl0c or the seed: the bytes
+are the ELF's, and the decoder reads them.

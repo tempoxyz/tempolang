@@ -99,3 +99,8 @@ import Tl0
 #print axioms Tl0.Commute.commute
 #print axioms Tl0.Commute.cellSetup
 #print axioms Tl0.Commute.not_commute_outside_window
+#print axioms Tl0.X86.Word.src
+#print axioms Tl0.X86.Word.run
+#print axioms Tl0.X86.Word.refines
+#print axioms Tl0.X86.Word.decode_eq
+#print axioms Tl0.X86.Word.arena_of_valid
