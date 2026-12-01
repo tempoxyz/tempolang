@@ -1504,6 +1504,13 @@ if [ -f tests/xe/in.sh ] && grp xe && want xe_in_c; then
   if XE_ENV=TL_XE_ADM_PROC=0 bash tests/xe/in.sh > "$T/xe_in_c.log" 2>&1 && grep -q "admission's last stats line" "$T/xe_in_c.log" && ! grep -q "admission's last stats line: .* ap cpu/" "$T/xe_in_c.log"; then ok "xe_in_c ($(tail -n 2 "$T/xe_in_c.log" | head -n 1 | cut -c1-200))"; else bad xe_in_c "$(grep FAIL "$T/xe_in_c.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_in_c
 fi
+# General records past the leader's general slots (tests/xe/gen.sh: a lone
+# STATE_FILES=xe validator with TL_XE_GEN=32 takes 96 EIP-1559 transfers;
+# each lands, and the leader frees every one: its pool back to 0).
+if [ -f tests/xe/gen.sh ] && grp xe && want xe_gen; then
+  if bash tests/xe/gen.sh > "$T/xe_gen.log" 2>&1; then ok "xe_gen ($(grep 'freed them all' "$T/xe_gen.log" | cut -c1-200))"; else bad xe_gen "$(grep FAIL "$T/xe_gen.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_gen
+fi
 
 # Blocks of 30,000+ transactions through xe's intake (tests/xe/big.sh: a
 # lone STATE_FILES=xe validator with TL_XE_SRC=1 takes a burst in one block;
