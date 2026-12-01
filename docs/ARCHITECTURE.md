@@ -2182,7 +2182,7 @@ per-contract allocations), store/state.tl `st_compact_par` and
 reach is 4,611 functions in the follower lite, 4,763 full, 6,234 in the full
 validator, 7,054 in xe and 7,432 in disk3.
 
-Input growth ratchet: input_growth <= 8 functions an @input entry reaches that allocate a size with no constant bound or regrow under @mem_grow (scripts/meter.d/input_growth.sh; it only falls: lower it in the push that bounds one).
+Input growth ratchet: input_growth <= 4 functions an @input entry reaches that allocate a size with no constant bound or regrow under @mem_grow (scripts/meter.d/input_growth.sh; it only falls: lower it in the push that bounds one).
 
 #### Checks on by default
 
@@ -4272,7 +4272,7 @@ left out; the run-phase reach is 6,067 functions in the full build and
 6,728 in the xe build (5,050 and 5,519 from the consensus handlers alone at
 47b1a659). docs/TYPES_LEDGER.md lists them by file and lane.
 
-Static allocation ratchet: static_alloc <= 13 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
+Static allocation ratchet: static_alloc <= 5 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
 

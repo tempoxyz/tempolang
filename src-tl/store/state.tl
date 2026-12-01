@@ -3312,6 +3312,8 @@ fn st_load_done_par(number: BlockNum) -> u64 {
     st_load_open(number);
     st_compact_load();
     st_unshare_slab();
+    // the pool the rebuild mapped over shared with r3's workers again
+    sr3_reshare();
     st_root_ok = 0;
     return 0;
 }
@@ -3549,6 +3551,8 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
     st_nwiped = 0;
     st_in_block = 0;
     st_root_ok = 0;
+    // the pool the image mapped over shared with r3's workers again
+    sr3_reshare();
     return 0;
 }
 
