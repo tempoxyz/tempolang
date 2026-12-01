@@ -171,6 +171,14 @@ r3_ring_nap r3ring 4 0 1 1 3 1 1 1 0 0 1
 !race r3m_headearly r3m_headearly 2 0 1 1 1 1 1 2 0 1 1
 !deadlock r3m_nowake r3m_nowake 2 0 1 1 0 1 1 1 0 0 1
 !crash r3m_ringover r3m_ringover 1 0 1 1 3 1 1 1 0 0 1 0 1
+# MODE 4: the blocks' slots as write-set ranges (r3_wsr, a WSR record per
+# worker), roots equal to the inline engine's r3_slot writes; planted: the
+# head published before the WSR record's words (a race), the workers'
+# marks never published (check 5)
+r3_wsr r3 4 4 2 1 2 1 1 1 0 0 1
+r3_wsr_b2 r3 2 4 1 2 1 2 1 1 0 0 1
+!race r3m_wsr_early r3m_wsrearly 2 4 1 1 2 1 1 2 0 1 1
+!assert r3m_wsr_nomark r3m_wsrnomark 1 4 1 1 2 1 1 1 0 1 1
 
 # xe_topo (src-tl/xe/xe_topo.tl, src-tl/tests/mc_xtopo.tl):
 #   MODE NS B N POLLS KIND PB RUNS TOUT DIE

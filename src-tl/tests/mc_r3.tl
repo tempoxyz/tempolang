@@ -33,6 +33,13 @@
 // MODE 3: before block 1 the producer posts a warm-up (r3_warm) of
 // account 0's storage trie and waits for it (r3_warm_wait: check 4, it
 // must say done); the workers run it in their idle time (r3_warm_step).
+// MODE 4: as 0, but each block's storage slots go to the workers as one
+// write-set range (r3_ws_attach before r3_start; the producer writes the
+// entries and key-table rows, then r3_wsr: one WSR record per worker,
+// r3_wsr_w) after the block's accounts, as xe's leader posts them; the
+// oracle writes the same slots with r3_slot in the same order. Check 5: a
+// worker's mark (r3_ws_done) is not past the range once the block's root
+// is out.
 //
 // NOORACLE 1: no inline oracle (check 1 off; nondet still compares the
 // runs' roots), for a planted bug the inline engine trips on too.
@@ -65,6 +72,12 @@ var mr_s: [u8; 32];
 var mr_v: [u8; 32];
 var mr_z: [u8; 32];
 var mr_out: [u8; 32];
+var mr_ws: u64;                     // MODE 4: the write-set ring (shared, MR_WSCAP entries)
+var mr_kt: u64;                     // MODE 4: the key table (shared, MR_KTCAP rows)
+var mr_wsoff: u64;                  // MODE 4: the next write-set entry
+var mr_inl: u64;                    // 1 in the oracle's child (r3_slot, never a write set)
+const MR_WSCAP = 256;
+const MR_KTCAP = 64;
 
 // First bytes of the keys: account i's picks its account worker, slot j's
 // its storage worker (nibble n goes to worker (n * R) >> 4).
@@ -124,7 +137,7 @@ var mr_out: [u8; 32];
         mr_val(b, i, 0);
         r3_acct(p, bufaddr(mr_a), b + i, bufaddr(mr_v), bufaddr(mr_z), bufaddr(mr_z));
         let j = 0;
-        while j < mr_ns && j < 4 fuel 4 {
+        while mr_mode != 4 && j < mr_ns && j < 4 fuel 4 {
             mr_skey(j);
             mr_val(b, i, j + 1);
             r3_slot(p, bufaddr(mr_a), bufaddr(mr_s), bufaddr(mr_v));
@@ -132,7 +145,52 @@ var mr_out: [u8; 32];
         }
         i = i + 1;
     }
+    if mr_mode == 4 {
+        mr_wsblock(p, b);
+    }
     r3_close(p, b);
+    return 0;
+}
+
+// MODE 4: block b's slots after its accounts: in the oracle by r3_slot, in
+// a run as one write-set range (entries kid | (nibble + 1) << 40 and the
+// value at 8; the key table's row kid the hashed owner and slot), r3_wsr.
+@trusted("mc harness: the producer's write-set range of block b (MODE 4)") fn mr_wsblock(p: R3Prod, b: u64) -> u64 {
+    let off = mr_wsoff;
+    let n = 0;
+    let i = 0;
+    while i < mr_na && i < 8 fuel 8 {
+        mr_akey(i);
+        let j = 0;
+        while j < mr_ns && j < 4 fuel 4 {
+            mr_skey(j);
+            mr_val(b, i, j + 1);
+            if mr_inl == 1 {
+                r3_slot(p, bufaddr(mr_a), bufaddr(mr_s), bufaddr(mr_v));
+            } else {
+                let kid = 4 * i + j;
+                let e = mr_ws + 40 * ((off + n) & (MR_WSCAP - 1));
+                let kt = mr_kt + 128 * kid;
+                let k = 0;
+                while k < 4 fuel 4 {
+                    mc_hst(kt + 8 * k, load64(bufaddr(mr_a) + 8 * k));
+                    mc_hst(kt + 32 + 8 * k, load64(bufaddr(mr_s) + 8 * k));
+                    mc_hst(e + 8 + 8 * k, load64(bufaddr(mr_v) + 8 * k));
+                    k = k + 1;
+                }
+                mc_hst(e, kid | (((mr_s[0] >> 4) + 1) << 40));
+            }
+            n = n + 1;
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    if mr_inl == 0 {
+        if r3_wsr(p, off, n) != 0 {
+            mc_fail(5, b, 0);
+        }
+        mr_wsoff = wadd(off, n);
+    }
     return 0;
 }
 
@@ -142,6 +200,7 @@ var mr_out: [u8; 32];
     mr_exp = r3s_shm(4096);
     let pid = r3s_fork();
     if pid == 0 {
+        mr_inl = 1;
         if r3_start(1, 1, 0) != 0 {
             exit(96);
         }
@@ -204,6 +263,10 @@ var mr_out: [u8; 32];
     }
     mc_data(sh + R3_AOFF, 4096);
     mc_data(sh + R3_OOFF, 4096);
+    if mr_mode == 4 {
+        mc_data(mr_ws, 40 * MR_WSCAP);
+        mc_data(mr_kt, 128 * MR_KTCAP);
+    }
     return 0;
 }
 
@@ -236,6 +299,9 @@ var mr_out: [u8; 32];
         let e = r3_root(b, bufaddr(mr_out));
         if e != 0 {
             mc_fail(2, b, e);
+        }
+        if mr_mode == 4 && r3_ws_done(mr_wsoff) != 1 {
+            mc_fail(5, b, mr_wsoff);
         }
         let k = 0;
         while k < 4 fuel 4 {
@@ -305,6 +371,13 @@ fn main() -> u64 {
     }
     if mv_argnum(12, 0) == 0 {
         mr_oracle();
+    }
+    if mr_mode == 4 {
+        mr_ws = r3s_shm(40 * MR_WSCAP);
+        mr_kt = r3s_shm(128 * MR_KTCAP);
+        if r3_ws_attach(mr_ws, MR_WSCAP, mr_kt, MR_KTCAP) != 0 {
+            return 96;
+        }
     }
     // r3 started and stopped for real (the JIT keccak, the shared mapping)
     if r3_start(mr_r, 0, 0) != 0 {

@@ -30,6 +30,7 @@ store/r3.tl:r3_warm
 store/r3.tl:r3_warm_did
 store/r3.tl:r3_warm_wait
 store/r3.tl:r3_wmain
+store/r3.tl:r3_wsr_w
 xe/xe_pool.tl:xh_mark
 xe/xe_pool.tl:xh_until
 xe/xe_pool.tl:xh_wake_sh
