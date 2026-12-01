@@ -320,8 +320,40 @@ const T_SIG = 14;
     if rd_end != qe {
         return fail(RLP_E_LENGTH, rd_end);
     }
+    if sc == S_TEMPO && dec_tempo_ok(c) == 0 {
+        return fail(RLP_E_CUSTOM, p + q1);
+    }
     rd_end = end;
     return 0;
+}
+
+// TempoTransaction::validate, which tempo's decoder runs on every 0x76
+// transaction (tempo_transaction.rs rlp_decode_fields and decode_calls),
+// over the decoded struct c: 1 when the calls list is not empty, a CREATE
+// is only the first call and not with a non-empty tempo_authorization_list,
+// and valid_before > valid_after when both are set (nonzero), else 0.
+fn dec_tempo_ok(c: u64) -> u64 {
+    let cs = fld(c, 4);
+    let n = pool_l(cs);
+    if n == 0 {
+        return 0;                    // calls list cannot be empty
+    }
+    if pool_p(fld(fld(cs, 0), 0)) == 0 && pool_l(fld(c, T_AUTHS)) != 0 {
+        return 0;                    // no CREATE with an authorization list
+    }
+    let k = 1;                       // each call is a pool slot: n <= POOL
+    while k < n && k < POOL fuel POOL {
+        if pool_p(fld(fld(cs, k), 0)) == 0 {
+            return 0;                // only one CREATE, and it must be first
+        }
+        k = k + 1;
+    }
+    let vb = pool_v(fld(c, 8));
+    let va = pool_v(fld(c, 9));
+    if vb != 0 && va != 0 && vb <= va {
+        return 0;                    // valid_before must be greater than valid_after
+    }
+    return 1;
 }
 
 // Struct slot c's FieldKind.TxB slot (c + 1, which dec_tx's pool_alloc(2) gave it):

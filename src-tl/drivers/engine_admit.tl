@@ -1709,7 +1709,7 @@ fn main() -> u64 {
         mem_copy(bufaddr(pl_from20), bufaddr(ea_z32), 20);
         if t >= POOL || recover_sender(t, bufaddr(pl_from20)) != IfRes.Ok {
             ea_norec[i] = 1;
-            if count != 2 && count != 5 {
+            if count < 2 || count > 5 {
                 ea_bad(3);
             }
         }
