@@ -1024,9 +1024,9 @@ fn state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
     if rpc_on == 1 && trs_mode == TrsMode.Pass {
         tc_begin(number);
     }
-    if_par_veto = 0;
+    if_par_veto = IfParVeto.Off;
     if tc_on == TcOn.Open || trs_mode != TrsMode.Pass {
-        if_par_veto = 1;
+        if_par_veto = IfParVeto.On;
     }
     let r = bk_state_begin_block(number, parent_root32);
     if pax_wl == 1 {

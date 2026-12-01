@@ -139,7 +139,14 @@ var pp_tsstep: u64;                // TL_PIPE_TS=<ms>: the next block's timestam
 var pp_k_on: [u8; 16] = "TL_PIPE=";
 var pp_k_ts: [u8; 16] = "TL_PIPE_TS=";
 var pp_tok: [u64; 1];              // the pending (Posted) block's token, 0 none
-var pp_bhre: u64;                  // c: the next block read the pending block's hash (execute again in e)
+// pp_exec's last run: Clean, or Reread (it read a parent's hash not known yet).
+machine PpBhre {
+    Clean, Reread = 1;
+    * -> Clean;
+    Clean -> Reread;
+    Reread -> Reread;
+}
+var pp_bhre: PpBhre;                  // c: the next block read the pending block's hash (execute again in e)
 var pp_real: [u8; 32];             // imp_b_preal's 32 bytes: a real parent's digest
 var pp_hbuf: [u8; 96];             // pp_xhist: address, slot, value
 
@@ -155,7 +162,13 @@ var pp_rc: [u8; 64];               // receipts root
 var pp_bm: [u8; 512];              // logs bloom
 var pp_gs: [u64; 2];               // gas used
 var pp_rt: [u8; 64];               // its state root (attached)
-var pp_lc: [u64; 2];               // 1: rooted at once (the store did not defer)
+// Per pipeline slot: the store Deferred its root, or it was Rooted at once.
+machine PpRoot {
+    Deferred, Rooted = 1;
+    * -> Deferred;
+    * -> Rooted;
+}
+var pp_lc: [PpRoot; 2];               // 1: rooted at once (the store did not defer)
 var pp_ph: [u8; 64];               // its parent record (node/import.tl imp_p_*)
 var pp_ps: [u8; 64];
 var pp_fr: [u8; 64];               // its beneficiary (vt_fee_recipient, 20 of 32: pr_fee_own's from T14)
@@ -189,7 +202,13 @@ var pp_last_nt: u64;               // the next block's transactions (0: none pen
 var pp_last_full: u64;             // the next block stopped at a size or deadline cap (pp_fl; 0: not, or none pending)
 var pp_n_empty: u64;               // calls with nothing to select (an empty pool), left to vt_node_propose
 var pp_why: u64;                   // why the last call left its block to vt_node_propose (PP_W_*), 0 it did not
-var pp_xok: u64;                   // the caller's extra data (vt_extra) is not an outcome: the pipeline carries it (see above)
+// The caller's extra data is not an outcome: the pipeline carries it (Yes).
+machine PpXok {
+    No, Yes = 1;
+    * -> No;
+    * -> Yes;
+}
+var pp_xok: PpXok;                   // the caller's extra data (vt_extra) is not an outcome: the pipeline carries it (see above)
 // The serial thread's time in the last pp_propose call, by stage (us; the
 // glue's PP line): the selections (pp_xbegin: the parent's state and
 // pr_select), the executions with their transactions and receipts roots
@@ -286,10 +305,10 @@ session Build {
 }
 @after(pr_fee_own) @grant(build) @trusted("node/propose.tl's pr_seal of the open block under node/import.tl's imp_b_defer (@legacy, not checked yet): kept verified with its overlay and the state left at it (pr_fx_kid); 1 when sealed with its overlay, else 0") fn pp_xseal(parent: u64, ts: Millis, view: View, out: u64) -> u64 {
     imp_b_defer = 1;
-    pr_fx_kid = 1;
+    pr_fx_kid = PrFxKid.On;
     pr_skipped = 0;
     let v = pr_seal(parent, ts, view, out);
-    pr_fx_kid = 0;
+    pr_fx_kid = PrFxKid.Off;
     imp_b_defer = 0;
     if v != 1 || ovl_has(out) != 1 {
         return 0;
@@ -502,7 +521,7 @@ fn pp_keep(r: u64, parent: u64) -> u64 {
     mem_copy(bufaddr(pp_rc) + 32 * q, bufaddr(pr_rr), 32);
     mem_copy(bufaddr(pp_bm) + 256 * q, bufaddr(pr_bl), 256);
     pp_gs[q] = pr_gas;
-    pp_lc[q] = 0;
+    pp_lc[q] = PpRoot.Deferred;
     pp_xn[q] = vt_extra_n;
     pp_ms[q] = wsub(imp_now_ms(), pr_t0);
     pp_mss[q] = pr_ms_sel;
@@ -559,7 +578,7 @@ session BlockPipe {
 // rewound (pp_bhre 1 when it read a parent's hash not known yet).
 @span(parent, 32) fn pp_exec(r: u64, parent: u64, view: View, ts: Millis, mode: u64) -> Executed {
     let q = pp_r(r);
-    pp_bhre = 0;
+    pp_bhre = PpBhre.Clean;
     imp_b_preal = 0;
     if mode == PP_PROV && pp_live() == 0 {
         pr_fee_own(ts, 0);         // no block: no beneficiary to resolve (pp_xbegin resolves it on every other path)
@@ -596,7 +615,7 @@ session BlockPipe {
     if e != PpErr.Ok {
         pp_why = wadd(PP_W_BEGIN, e);
         if e == PpErr.Bh {
-            pp_bhre = 1;
+            pp_bhre = PpBhre.Reread;
         }
         return 0;
     }
@@ -651,7 +670,7 @@ fn pp_pend_full() -> u64 {
             vt_rewind();
             return 0;
         }
-        pp_lc[q] = 1;
+        pp_lc[q] = PpRoot.Rooted;
         pp_n_local = wadd(pp_n_local, 1);
     }
     pp_psel(q, 1);
@@ -673,7 +692,7 @@ fn pp_pend_full() -> u64 {
     dec_lazy = dl;
     if sv != 1 {
         pp_c_psl = wadd(pp_c_psl, wsub(imp_now_us(), t2));
-        if pp_lc[q] == 0 {
+        if pp_lc[q] == PpRoot.Deferred {
             pp_st_drop(num);
         }
         state_abort();
@@ -707,7 +726,7 @@ fn pp_attach(p: Posted) -> Attached {
     let q = pp_slot(p + 0);
     let t0 = imp_now_us();
     let e = 0;
-    if pp_lc[q] == 0 {
+    if pp_lc[q] == PpRoot.Deferred {
         // node/pipe_cand.tl's test kill 3, for every store backend: the
         // pending block's root being attached (on disk2 the sealer may
         // still be rooting it)
@@ -844,7 +863,7 @@ fn pp_drop_x(x: Executed) -> u64 {
 fn pp_drop_p(p: Posted) -> u64 {
     let q = pp_slot(p + 0);
     let d = bufaddr(pp_dg) + 32 * q;
-    if pp_lc[q] == 0 {
+    if pp_lc[q] == PpRoot.Deferred {
         pp_st_drop(pp_nm[q]);
     }
     state_abort();
@@ -1026,9 +1045,9 @@ fn pp_flush() -> u64 {
 
 @span(parent, 32, out, 32) fn pp_propose1(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     pp_why = 0;
-    if pp_on == 0 || (vt_extra_n != 0 && pp_xok == 0) || vt_self_check != 0 {
+    if pp_on == 0 || (vt_extra_n != 0 && pp_xok == PpXok.No) || vt_self_check != 0 {
         pp_why = PP_W_OFF;
-        if pp_on == 1 && vt_extra_n != 0 && pp_xok == 0 {
+        if pp_on == 1 && vt_extra_n != 0 && pp_xok == PpXok.No {
             pp_why = PP_W_EXTRA;
         }
         pp_flush();
@@ -1087,7 +1106,7 @@ fn pp_flush() -> u64 {
     pp_bh_chain(parent, pp_nm[q]);
     let b = pp_exec(nq, dq, view, tsn, PP_PROV);
     let reex = 0;
-    if b == 0 && pp_bhre == 1 {
+    if b == 0 && pp_bhre == PpBhre.Reread {
         reex = 1;
     }
     pp_last_pre_ms = wsub(imp_now_ms(), t0);

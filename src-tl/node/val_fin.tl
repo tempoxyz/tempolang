@@ -81,7 +81,7 @@ fn vgc_failed(d: u64) -> u64 {
             let fcl = certlen - 1;
             dw_fin(mem_sl(cert, certlen, 1, fcl), fcl);
         }
-        vg_pfin_on = 0;
+        vg_pfin_on = VgPfin.Off;
         put(' ');
         put('n');
         put('=');
@@ -106,7 +106,7 @@ fn vgc_failed(d: u64) -> u64 {
         // bytes missing (here or an ancestor): fetch and retry on arrival
         vg_fin_pend = wadd(vg_fin_pend, 1);
         mem_copy(bufaddr(vga_pfin), digest, 32);
-        vg_pfin_on = 1;
+        vg_pfin_on = VgPfin.On;
         vg_pfin_epoch = epoch;
         vg_pfin_view = view;
         vg_want_missing(digest, sx_now[0]);

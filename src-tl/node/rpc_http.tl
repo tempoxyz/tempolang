@@ -193,7 +193,7 @@ fn rh_ready(fd: u64) -> u64 {
 
 // Whether the follower's input holds a complete line (or ended).
 @halts("unreviewed") fn rh_line_ready() -> u64 {
-    if fol_eof == 1 {
+    if fol_eof == FolEof.Ended {
         return 1;
     }
     let n = in_len;

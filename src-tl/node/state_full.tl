@@ -90,7 +90,13 @@ const SF_RECS = SF_POOL / SF_REC;  // the records the pool holds
 const SF_ITER = 1099511627776; // 2^40: the bound of loops over a file or a write set
 
 var sf_ready: u64;
-var sf_gen: u64;              // 1 until the genesis alloc is sealed
+// Genesis until the genesis alloc is Sealed.
+machine SfGen {
+    Sealed, Genesis = 1;
+    * -> Sealed;
+    * -> Genesis;
+}
+var sf_gen: SfGen;              // 1 until the genesis alloc is sealed
 var sf_gen_n: u64;            // accounts loaded from it
 var sf_tb: [u8; 256];         // scratch: keys, a root, the clock
 @range(140737488355328) var sf_pool: u64;
@@ -103,7 +109,13 @@ var sf_ov_dg: [u8; 32768];    // 32 per overlay (SF_OV_MAX)
 @range(SF_OV_MAX - 1) var sf_path: [u64; SF_OV_MAX];
 @range(SF_OV_MAX) var sf_depth: u64;
 @range(SF_OV_MAX - 1) var sf_tp: [u64; SF_OV_MAX];
-var sf_open: u64;
+// A block's overlay is Open or Closed.
+machine SfOpen {
+    Closed, Open = 1;
+    * -> Closed;
+    * -> Open;
+}
+var sf_open: SfOpen;
 var sf_open_par: u64;
 var sf_hb: [u8; 32];          // the committed head's digest
 var sf_set_key: u64;          // capture set: record pointers
@@ -213,7 +225,7 @@ var sf_n_lzhead: u64;         // reads of the head's value answered from the laz
     mm_fork_add(sf_set_key, SF_SET2_B);
     mm_fork_add(sf_set_ep, SF_SET2_B);
     mm_fork_add(sf_set_ri, SF_SET2_B);
-    sf_gen = 1;
+    sf_gen = SfGen.Genesis;
     sf_ready = 1;
     return 0;
 }
@@ -222,15 +234,15 @@ var sf_n_lzhead: u64;         // reads of the head's value answered from the laz
 
 fn prestate_reset() -> u64 {
     sf_init();
-    if st_in_block == 1 && sf_open == 0 {
+    if st_in_block == 1 && sf_open == SfOpen.Closed {
         // a block the driver neither committed nor aborted (an unavailable
         // seam after bk_state_begin_block): drop it so the next can open
         bk_state_abort();
     }
-    if sf_gen == 1 && sf_gen_n > 0 {
+    if sf_gen == SfGen.Genesis && sf_gen_n > 0 {
         let t0 = sf_ms();
         st_load_done(0);
-        sf_gen = 0;
+        sf_gen = SfGen.Sealed;
         sf_al_seal();
         sf_bl_seal = wsub(sf_ms(), t0);
         sf_gnm_check();
@@ -435,7 +447,7 @@ fn sf_gx_scan() -> u64 {
 
 @span(addr20, 20, bal32, 32, code, code_len) fn prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: Len) -> u64 {
     sf_init();
-    if sf_gen == 0 {
+    if sf_gen == SfGen.Sealed {
         return 0;
     }
     let hk = bufaddr(sf_tb);
@@ -458,7 +470,7 @@ fn sf_gx_scan() -> u64 {
 
 @span(addr20, 20, key32, 32, val32, 32) fn prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
     sf_init();
-    if sf_gen == 0 {
+    if sf_gen == SfGen.Sealed {
         return 0;
     }
     let a = st_aget(addr20);
@@ -480,7 +492,7 @@ fn sf_gx_scan() -> u64 {
 // lines, tests/node/adm_fast_diff's registered senders).
 @span(addr20, 20, h32, 32) fn prestate_cc(addr20: u64, h32: u64) -> u64 {
     sf_init();
-    if sf_gen == 0 {
+    if sf_gen == SfGen.Sealed {
         return 0;
     }
     let a = st_aget(addr20);
@@ -524,7 +536,7 @@ var sf_stacked: u64;          // blocks stacked on an open one (stats)
 
 @refines(rs_begin, rk_check_all) fn bk_state_begin_block(number: BlockNum, parent_root32_in: StateRoot) -> u64 {
     sf_init();
-    if st_in_block == 0 && sf_open == 0 {
+    if st_in_block == 0 && sf_open == SfOpen.Closed {
         ovl_settle();               // a block on the committed head: at it
     }
     sf_exec_full();
@@ -751,14 +763,14 @@ fn sf_undirty() -> u64 {
 
 @refines(rs_ovl_open, rk_check_all) fn ovl_open(d32: u64) -> u64 {
     sf_init();
-    if sf_gen == 1 && sf_gen_n > 0 {
+    if sf_gen == SfGen.Genesis && sf_gen_n > 0 {
         st_load_done(0);
-        sf_gen = 0;
+        sf_gen = SfGen.Sealed;
     }
     if st_in_block == 1 {
         bk_state_abort();
     }
-    sf_open = 0;
+    sf_open = SfOpen.Closed;
     let x = SF_NONE;
     if d32 != 0 && st_eq(sf_r32(d32), bufaddr(sf_hb), 32) == 0 {
         x = sf_find(sf_r32(d32));
@@ -768,7 +780,7 @@ fn sf_undirty() -> u64 {
     }
     sf_lazy_set(0);
     sf_position(x);
-    sf_open = 1;
+    sf_open = SfOpen.Open;
     sf_open_par = x;
     return IfRes.Ok;
 }
@@ -853,7 +865,7 @@ fn sf_seal_pf(j: u64, jn: u64) -> u64 {
 
 @refines(rs_ovl_seal, rk_check_all) @span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
     sf_init();
-    if sf_open == 0 || st_in_block == 0 || sf_find(d32) != SF_NONE {
+    if sf_open == SfOpen.Closed || st_in_block == 0 || sf_find(d32) != SF_NONE {
         return IfRes.Invalid;
     }
     let slot = 0;
@@ -937,7 +949,7 @@ fn sf_seal_pf(j: u64, jn: u64) -> u64 {
     }
     sf_path[dp] = slot;
     sf_depth = dp + 1;
-    sf_open = 0;
+    sf_open = SfOpen.Closed;
     // this seal's capture set holds every record the overlay has
     sf_ov_ep[slot] = sf_epoch;
     sf_sb_ov[sf_set_b & 1] = slot;
@@ -994,7 +1006,7 @@ fn sf_under(i: u64, x: u64) -> u64 {
         if st_in_block == 1 {
             bk_state_abort();
         }
-        sf_open = 0;
+        sf_open = SfOpen.Closed;
         return IfRes.Ok;
     }
     let dg = sf_r32(d32);
@@ -1193,14 +1205,14 @@ fn sf_compact() -> u64 {
 
 @refines(rs_ovl_home, rk_check_all) fn ovl_home() -> u64 {
     sf_init();
-    if sf_gen == 1 && sf_gen_n > 0 {
+    if sf_gen == SfGen.Genesis && sf_gen_n > 0 {
         st_load_done(0);
-        sf_gen = 0;
+        sf_gen = SfGen.Sealed;
     }
     if st_in_block == 1 {
         bk_state_abort();
     }
-    sf_open = 0;
+    sf_open = SfOpen.Closed;
     sf_lazy_set(0);
     sf_position(SF_NONE);
     return IfRes.Ok;
@@ -1213,14 +1225,14 @@ fn ovl_home_lazy() -> u64 {
     if sf_depth == 0 {
         return ovl_home();
     }
-    if sf_gen == 1 && sf_gen_n > 0 {
+    if sf_gen == SfGen.Genesis && sf_gen_n > 0 {
         st_load_done(0);
-        sf_gen = 0;
+        sf_gen = SfGen.Sealed;
     }
     if st_in_block == 1 {
         bk_state_abort();
     }
-    sf_open = 0;
+    sf_open = SfOpen.Closed;
     sf_lazy_set(1);
     sf_n_lazy = wadd(sf_n_lazy, 1);
     return IfRes.Ok;
@@ -1241,7 +1253,7 @@ fn ovl_settle() -> u64 {
         return IfRes.Ok;
     }
     sf_lazy_set(0);
-    if sf_open == 1 || st_in_block == 1 {
+    if sf_open == SfOpen.Open || st_in_block == 1 {
         // never: ovl_open and a block's begin end the lazy head
         return IfRes.Ok;
     }
@@ -1478,7 +1490,15 @@ var sfh_rn: [u64; SFH_N];
 var sfh_top: u64;              // number + 1 of the last block filed
 @range(SFH_N - 1) var sfh_chain: [u64; SFH_N];    // sfh_goto's cells, newest first
 @capacity(SFH_N, full, 524288) var sfh_cn: u64;
-var sfh_pos: u64;              // 1 while positioned at an older block
+// The history view: at the Home block, or positioned at an Older one.
+machine SfhPos {
+    Home, Older = 1;
+    Home -> Older;
+    Older -> Home;
+    Older -> Older;
+    Home -> Home;
+}
+var sfh_pos: SfhPos;              // 1 while positioned at an older block
 var sfh_blocks: u64;           // blocks filed (stats)
 var sfh_pc: u64;               // store/state.tl st_ahead's chunk of the ring (TL_NOCOW)
 
@@ -1663,7 +1683,7 @@ fn sf_store_block() -> u64 {
 
 @refines(rs_commit, rk_check_all) fn bk_state_commit() -> u64 {
     sf_init();
-    if st_in_block == 1 && sf_gen == 0 && if_nohist == 0 {
+    if st_in_block == 1 && sf_gen == SfGen.Sealed && if_nohist == 0 {
         sfh_file_journal();      // only node/rpc_proof_full.tl reads it
     }
     if st_in_block == 1 && ((sf_ml != 0 && sf_mlc == 1) || sf_m2 != 0) {
@@ -1684,7 +1704,7 @@ fn sf_store_block() -> u64 {
 @must fn sfh_goto(b: u64) -> u64 {
     sf_init();
     ovl_settle();
-    if sfh_top == 0 || sfh_pos == 1 || st_in_block == 1 || sf_depth != 0 || b >= sfh_top - 1 {
+    if sfh_top == 0 || sfh_pos == SfhPos.Older || st_in_block == 1 || sf_depth != 0 || b >= sfh_top - 1 {
         return 1;
     }
     let cur = sfh_top - 1;
@@ -1713,7 +1733,7 @@ fn sf_store_block() -> u64 {
         sfh_apply(sfh_chain[i], 0);
         i = i + 1;
     }
-    sfh_pos = 1;
+    sfh_pos = SfhPos.Older;
     return 0;
 }
 
@@ -1740,7 +1760,7 @@ fn sf_store_block() -> u64 {
 }
 
 fn sfh_home() -> u64 {
-    if sfh_pos == 0 {
+    if sfh_pos == SfhPos.Home {
         return 0;
     }
     let i = sfh_cn;
@@ -1750,7 +1770,7 @@ fn sfh_home() -> u64 {
         sfh_apply(sfh_chain[i], 1);
         j = j + 1;
     }
-    sfh_pos = 0;
+    sfh_pos = SfhPos.Home;
     return 0;
 }
 
@@ -1794,7 +1814,12 @@ const SF_WS_C = 48;              // kind 3 (code; node/fpx.tl's mirror only): it
 const SF_WS_NONE = 18446744073709551615;
 // 1: ovl_dump carries a changed code hash without its code, for a reader
 // that never runs code (drivers/node_build.tl's pipelined selector).
-var sf_ws_code: u64;
+// The write set skips code compares (On: the offline builder's selector).
+machine SfWsCode {
+    Off, On = 1;
+    * -> On;
+}
+var sf_ws_code: SfWsCode;
 
 // Overlay d32's write set at out (cap bytes): its length, SF_WS_NONE when it
 // does not fit or carries a code change.
@@ -1815,7 +1840,7 @@ var sf_ws_code: u64;
         let r = sf_rec(wadd(rs, k));
         let e = load64(r + 8);
         if load64(r) == 1 {
-            if w > cap || cap - w < SF_WS_A || (sf_ws_code == 0 && st_eq(r + 64, r + 176, 32) == 0) {
+            if w > cap || cap - w < SF_WS_A || (sf_ws_code == SfWsCode.Off && st_eq(r + 64, r + 176, 32) == 0) {
                 return SF_WS_NONE;
             }
             sf_ws_acct(st_sl(out, cap, w, SF_WS_A), st_ar(e), load64(r + 128), load64(r + 136), r + 144, r + 176, r + 208);
@@ -1860,7 +1885,7 @@ var sf_ws_code: u64;
 // full slab (the caller drops the open block).
 @span(p, n) fn ovl_load(p: u64, n: u64) -> u64 {
     sf_init();
-    if sf_open == 0 {
+    if sf_open == SfOpen.Closed {
         return IfRes.Invalid;
     }
     return ovl_ws_apply(p, n);
@@ -2109,7 +2134,7 @@ fn ovl_mirror_commits(on: u64) -> u64 {
     let r2 = sf_m2on();
     // a block committed while an overlay is open is not the finalized
     // chain's: the mempool process cannot follow it
-    if r2 == 1 && sf_open == 1 {
+    if r2 == 1 && sf_open == SfOpen.Open {
         sf_m2bad = 1;
         sf_m2why = 5;
         r2 = 0;
@@ -2459,8 +2484,19 @@ enum SbErr {
     Sealed,
     Format,     // not a state-bloat dump (node/val_glue.tl dispatch)
 }
-var sf_al_on: u64;            // 1: a dump was loaded, the alias is on
-var sf_al_sealed: u64;        // 1: sf_al_tb set
+// A dump was loaded and the alias is On.
+machine SfAlOn {
+    Off, On = 1;
+    * -> On;
+}
+var sf_al_on: SfAlOn;            // 1: a dump was loaded, the alias is on
+// sf_al_tb is set (Yes).
+machine SfAlSealed {
+    No, Yes = 1;
+    * -> No;
+    * -> Yes;
+}
+var sf_al_sealed: SfAlSealed;        // 1: sf_al_tb set
 var sf_al_fb: [u8; 32];       // the alloc-only root (block 0's header)
 var sf_al_tb: [u8; 32];       // the bloated root (block 1's parent state)
 var sf_bl_n: u64;             // dump entries read (stats)
@@ -2477,7 +2513,7 @@ var sf_hr: [u8; 32];          // the N line's root (prestate_header_root)
 // Before the genesis load is sealed; 0 ok, 1 when it is sealed already.
 @span(root32, 32) fn prestate_header_root(root32: StateRoot) -> u64 {
     sf_init();
-    if sf_al_sealed == 1 {
+    if sf_al_sealed == SfAlSealed.Yes {
         return 1;
     }
     st_cp32(bufaddr(sf_hr), root32);
@@ -2495,7 +2531,7 @@ var sf_hr: [u8; 32];          // the N line's root (prestate_header_root)
 
 // parent_root32 as the state block number must start from (the alias).
 @span(parent_root32, 32, return, 32) fn sf_parent_root(number: BlockNum, parent_root32: StateRoot) -> u64 {
-    if parent_root32 != 0 && number == 1 && sf_al_sealed == 1 && st_eq(parent_root32, sf_al_from(), 32) == 1 {
+    if parent_root32 != 0 && number == 1 && sf_al_sealed == SfAlSealed.Yes && st_eq(parent_root32, sf_al_from(), 32) == 1 {
         return bufaddr(sf_al_tb);
     }
     return parent_root32;
@@ -2504,7 +2540,7 @@ var sf_hr: [u8; 32];          // the N line's root (prestate_header_root)
 // The state root block 0's header carries: the given header root, else the
 // alloc-only root when a dump was loaded, else the state's.
 @span(out32, 32) fn state_genesis_root(out32: u64) -> u64 {
-    if sf_hr_from == SfHdrRoot.Given || sf_al_on == 1 {
+    if sf_hr_from == SfHdrRoot.Given || sf_al_on == SfAlOn.On {
         st_cp32(out32, sf_al_from());
         return IfRes.Ok;
     }
@@ -2514,9 +2550,9 @@ var sf_hr: [u8; 32];          // the N line's root (prestate_header_root)
 // Keeps the bloated root once the genesis load is sealed (prestate_reset).
 var sf_bl_seal: u64;          // ms the genesis load's seal took (stats)
 fn sf_al_seal() -> u64 {
-    if (sf_al_on == 1 || sf_hr_from == SfHdrRoot.Given) && sf_al_sealed == 0 {
+    if (sf_al_on == SfAlOn.On || sf_hr_from == SfHdrRoot.Given) && sf_al_sealed == SfAlSealed.No {
         state_root(bufaddr(sf_al_tb));
-        sf_al_sealed = 1;
+        sf_al_sealed = SfAlSealed.Yes;
     }
     return 0;
 }
@@ -2533,15 +2569,15 @@ fn sf_ms() -> Millis {
 
 fn prestate_bloat_begin() -> u64 {
     sf_init();
-    if sf_gen == 0 {
+    if sf_gen == SfGen.Sealed {
         return 1;
     }
-    if sf_al_on == 0 {
+    if sf_al_on == SfAlOn.Off {
         // the alloc-only root: the tries over the alloc (small); the seal
         // of the whole load rebuilds them over alloc + dump
         st_load_done(0);
         state_root(bufaddr(sf_al_fb));
-        sf_al_on = 1;
+        sf_al_on = SfAlOn.On;
     }
     return 0;
 }
@@ -2585,7 +2621,7 @@ fn prestate_bloat_begin() -> u64 {
 }
 
 @span(addr20, 20, key32, 32, hkey32, 32, val32, 32) fn prestate_bloat_slot(addr20: u64, key32: u64, hkey32: u64, val32: u64) -> u64 {
-    if sf_gen == 0 {
+    if sf_gen == SfGen.Sealed {
         return SbErr.Sealed;
     }
     let a = st_aget(addr20);
@@ -2771,17 +2807,22 @@ var sf_bl_magic: [u8; 8] = "TEMPOSB";
 // headers, so at most bytes / 64 slots). Explicit sizes (the node input's
 // L line, prestate_config) win; 0 keeps a default.
 const SF_BL_POOL_SLOT = 512;      // trie pool bytes reserved per slot (virtual)
-var sf_cfg_set: u64;
+// prestate_config set the store's sizes.
+machine SfCfg {
+    Unset, Set = 1;
+    * -> Set;
+}
+var sf_cfg_set: SfCfg;
 @total fn prestate_config(accounts: u64, slots: u64, codes: u64, code_bytes: u64, pool: u64) -> u64 {
     st_config(accounts, slots, codes, code_bytes);
     if pool != 0 {
         mm_set_pool(pool);
     }
-    sf_cfg_set = 1;
+    sf_cfg_set = SfCfg.Set;
     return 0;
 }
 @halts("unreviewed") fn prestate_bloat_presize(bytes: u64) -> u64 {
-    if sf_cfg_set == 1 || bytes == 0 {
+    if sf_cfg_set == SfCfg.Set || bytes == 0 {
         return 0;
     }
     if bytes > 1152921504606846976 { exit(99); }   // state files' bytes, far below 2^60
@@ -2828,7 +2869,7 @@ var sf_cfg_set: u64;
 
 // The state files' bloated root: 1 when one was loaded, and its 32 bytes.
 @total fn sf_bl_has() -> u64 {
-    if sf_al_sealed == 0 || sf_al_on == 0 {
+    if sf_al_sealed == SfAlSealed.No || sf_al_on == SfAlOn.Off {
         return 0;
     }
     return 1;

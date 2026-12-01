@@ -55,7 +55,7 @@ var pf_misses: u64;   // proof_miss lines printed
 
 fn pf_ready() -> u64 {
     pf_miss = PfMiss.Ok;
-    if ws_post_ok == 0 || ws_post_gen != ws_gen {
+    if ws_post_ok == WsPost.No || ws_post_gen != ws_gen {
         return 1;
     }
     // the kept trie must be the head block's state: its root equal to the

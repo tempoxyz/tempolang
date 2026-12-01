@@ -1761,7 +1761,7 @@ var vt_n_rwpost: u64;              // jobs posted before the body check
 // static bound, ratchets down.
 @insns(22)
 fn vt_rw_workers() -> u64 {
-    if rcw_base == 0 || rcw_ro == 1 {
+    if rcw_base == 0 || rcw_ro == RcwRo.On {
         return 0;
     }
     return rcw_n;

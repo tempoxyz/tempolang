@@ -124,7 +124,7 @@ fn vr_listen(port: u64) -> u64 {
     // TL_SPLITVAL: the front workers share the fd table of the process
     // that starts them, so the mempool process starts them (node/spv.tl)
     // started by vr_fr_go (vr_listen(1 << 33))
-    vr_fr_pend = 1;
+    vr_fr_pend = VrFrPend.Pending;
     return 0;
 }
 
@@ -137,14 +137,20 @@ fn vr_listen(port: u64) -> u64 {
 // a disk store needed 32 of them (cold 1,548 -> 2,011 tx/s against 6 on the
 // 10 GiB real-state load, docs/REAL_STATE.md "Intake: 32 front workers",
 // 2026-11-23). The store is open by now (st_fetch).
-var vr_fr_pend: u64;
+// The front workers wait for vr_fr_go (Pending).
+machine VrFrPend {
+    Idle, Pending = 1;
+    * -> Idle;
+    * -> Pending;
+}
+var vr_fr_pend: VrFrPend;
 fn vr_fr_go() -> u64 {
     pl_init();                       // the RPC pool's buffers before the first admission (static allocation)
     vr_fr_k = ly_use(LY_FRONT, imp_env(bufaddr(vr_k_rpcw), 8, ly_count(LY_FRONT)));
-    if vr_fr_pend == 1 && spv_env() != 1 {
+    if vr_fr_pend == VrFrPend.Pending && spv_env() != 1 {
         vr_fr_n = rfr_start(vr_fr_k);
     }
-    vr_fr_pend = 0;
+    vr_fr_pend = VrFrPend.Idle;
     return 0;
 }
 
@@ -256,7 +262,7 @@ fn vr_hold_tick() -> u64 {
 // consensus process published them (the takes read first); with no
 // mempool process, the builder's waiting entries here.
 fn vr_wait_cnt() -> u64 {
-    if spv_role == 2 {
+    if spv_role == SpvRole.Mempool {
         let cp = spv_ctlp();
         let tk = mem_ld64(cp, 512, VRH_C_TK / 8);
         let bw = mem_ld64(cp, 512, VRH_C_W / 8);
@@ -278,7 +284,7 @@ var vrh_tk: u64;
 fn vr_wait_pub(tk: u64) -> u64 {
     vrh_tk = tk;
     vrh_bw = vrh_bwait(mp_live, vrh_inf, vrh_seln);
-    if spv_role == 1 {
+    if spv_role == SpvRole.Consensus {
         let cp = spv_ctlp();
         mem_st64(cp, 512, VRH_C_W / 8, vrh_bw);
         mem_st64(cp, 512, VRH_C_TK / 8, tk);
@@ -319,7 +325,7 @@ var vr_m_h2: [u8; 40] = " hold2 back/ms/wait/ring/bw/lag ";
     na_eput(47);
     let bw = vrh_bw;
     let lag = 0;
-    if spv_role == 2 {
+    if spv_role == SpvRole.Mempool {
         let cp = spv_ctlp();
         bw = mem_ld64(cp, 512, VRH_C_W / 8);
         let fin = mem_ld64(cp, 512, VRH_C_FIN / 8);
@@ -538,7 +544,7 @@ fn vr_poll_until(end: u64) -> u64 {
     if vr_on == 0 {
         return 0;
     }
-    if spv_role == 1 {
+    if spv_role == SpvRole.Consensus {
         return spv_post_block(raw, n, 0);
     }
     if FW_XE == 1 {
@@ -591,7 +597,7 @@ var rs_hx_slot: u64;                // mp_hx's slot rs_hx_has found
     }
     let n = vt_len[s];
     let raw = vt_rawb(s, n);
-    if spv_role == 1 {
+    if spv_role == SpvRole.Consensus {
         return spv_post_block(raw, n, 1);
     }
     vr_n_blk = wadd(vr_n_blk, 1);
@@ -611,7 +617,7 @@ var rs_hx_slot: u64;                // mp_hx's slot rs_hx_has found
     if vr_on == 0 {
         return 0;
     }
-    if spv_role == 2 {
+    if spv_role == SpvRole.Mempool {
         return spv_sink(p, n, h32);
     }
     // gossiped and announced once, as it first turns pending, whether the
@@ -676,14 +682,14 @@ var rs_hx_slot: u64;                // mp_hx's slot rs_hx_has found
 // vr_pool_has 1 when held; vr_pool_raw its length (vr_rawp its bytes), 0.
 var vr_rawp: u64;
 @span(h32, 32) fn vr_pool_has(h32: u64) -> u64 {
-    if vr_on == 0 || spv_role == 1 {
+    if vr_on == 0 || spv_role == SpvRole.Consensus {
         return 0;
     }
     return rpool_raw(h32) != 0;
 }
 
 @span(h32, 32) fn vr_pool_raw(h32: u64) -> u64 {
-    if vr_on == 0 || spv_role == 1 {
+    if vr_on == 0 || spv_role == SpvRole.Consensus {
         return 0;
     }
     let n = rpool_raw(h32);
@@ -728,7 +734,7 @@ fn pl_rec_batch() -> u64 {
 // Posts n raw bytes at p (hash h32) as a job: its position + 1, 0 when the
 // ring has no free job.
 @span(p, n, h32, 32) fn pl_rec_post(p: u64, n: u64, h32: u64) -> u64 {
-    if vr_on == 0 || rcw_n == 0 || rcw_ro == 1 || n > RCW_PAY || rwp_role == RwpRole.Worker {
+    if vr_on == 0 || rcw_n == 0 || rcw_ro == RcwRo.On || n > RCW_PAY || rwp_role == RwpRole.Worker {
         return 0;
     }
     let pos = rcw_post;
@@ -864,7 +870,7 @@ fn pl_sc_note(t: u64, h32: u64, from20: u64) -> u64 {
 // rpc_pool.tl then offers its pending entries again after the block.
 var vr_lost: u64;
 fn pl_sink_lost() -> u64 {
-    if spv_role == 2 {
+    if spv_role == SpvRole.Mempool {
         let x = wadd(load64(spv_ctlp() + SPV_C_LOST), spv_n_rdrop);
         if x == vr_lost {
             return 0;
@@ -884,7 +890,7 @@ fn pl_sink_lost() -> u64 {
     if vr_on == 0 {
         return 0;
     }
-    if spv_role == 2 {
+    if spv_role == SpvRole.Mempool {
         if spv_rdy != 0 && spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 2, h32, 32, h32, 0) == 1 {
             vr_n_del = wadd(vr_n_del, 1);
         }
@@ -919,7 +925,14 @@ fn pl_sink_lost() -> u64 {
 //          rpc_after_block, so its reads and its pool's nonces are the
 //          finalized tip's.
 // Records: length u64 (header and payload, padded to 8), type u64, payload.
-var spv_role: u64;            // 0 off, 1 consensus, 2 mempool
+// TL_SPLITVAL: this process is the Consensus or the Mempool side, or Off.
+machine SpvRole {
+    Off, Consensus = 1, Mempool = 2;
+    * -> Off;
+    * -> Consensus;
+    * -> Mempool;
+}
+var spv_role: SpvRole;            // 0 off, 1 consensus, 2 mempool
 var spv_k: [u8; 16] = "TL_SPLITVAL=";
 var spv_dflt: u64;            // TL_SPLITVAL's default: 1 in the full validator
                               // (node/val_glue.tl's H line), 0 where no node/spv.tl forks it;

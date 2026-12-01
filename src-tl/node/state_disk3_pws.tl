@@ -433,10 +433,10 @@ fn d3q_capply() -> u64 {
         pr_kty[s] = load64(r0 + 104);
         pr_kka[s] = load64(r0 + 112);
         pr_kl[s] = kl;
-        pr_bfc[s] = 0;
-        pr_gapc[s] = 0;
-        pr_feec[s] = 0;
-        pr_timec[s] = 0;
+        pr_bfc[s] = PrBfc.No;
+        pr_gapc[s] = PrGapc.No;
+        pr_feec[s] = PrFeec.No;
+        pr_timec[s] = PrTimec.No;
         mem_copy(pr_from_at(s), mem_sl(r0, D3Q_CRH, 128, 20), 20);
         mem_copy(pr_payer_at(s), mem_sl(r0, D3Q_CRH, 152, 20), 20);
         mem_copy(pr_maxw_at(s), mem_sl(r0, D3Q_CRH, 176, 32), 32);
@@ -512,7 +512,7 @@ fn d3q_capply() -> u64 {
 // D3B_RESPAWN times), off the block path, as pr_fork forks it for a
 // speculative build.
 fn d3q_idle() -> u64 {
-    if d3q_ppw != D3qPp.On || if_par_veto == 0 || d3b_enabled() == 0 {
+    if d3q_ppw != D3qPp.On || if_par_veto == IfParVeto.Off || d3b_enabled() == 0 {
         return 0;
     }
     d3q_mdrain();
@@ -744,9 +744,9 @@ session Build {
         pr_lreset(hf);
     }
     let nb = pr_x_sigbatch();
-    pr_dfr_on = 0;
+    pr_dfr_on = PrDfrOn.Off;
     if nb > 1 {
-        pr_dfr_on = 1;
+        pr_dfr_on = PrDfrOn.On;
     }
     let q = mp_head;
     let c = 0;
@@ -767,7 +767,7 @@ session Build {
         c = c + 1;
     }
     pr_dresolve(hf);
-    pr_dfr_on = 0;
+    pr_dfr_on = PrDfrOn.Off;
     pr_pcq = mp_tail;
     return n;
 }
@@ -907,9 +907,9 @@ fn d3q_mdrain() -> u64 {
         }
         rcw_post = load64(g + D3Q_RPOST);
         rcw_n = rn;
-        rcw_ro = 1;
+        rcw_ro = RcwRo.On;
     }
-    mh_on = 1;                                 // node/pr_held.tl's marks are L's: the state answers
+    mh_on = MhOn.Off;                                 // node/pr_held.tl's marks are L's: the state answers
     if d3q_apply() != 0 {
         store64(g + D3Q_WAUS, wsub(imp_now_us(), t0));
         return 8;
@@ -1457,7 +1457,7 @@ var d3q_npost: u64;                   // node/pipe.tl's jobs posted
 // 0 (not posted).
 @span(parent, 32) fn d3q_pp_post(parent: u64, view: View, ts_ms: Millis, prov: u64) -> u64 {
     pr_fx_reap(0);
-    pr_sp_ok = 0;
+    pr_sp_ok = PrSpOk.No;
     let h = pr_fxm();
     pr_fx_gen = wadd(pr_fx_gen, 1);
     store64(h, pr_fx_gen);

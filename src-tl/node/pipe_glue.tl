@@ -177,12 +177,12 @@ var ppg_k24: [u8; 8] = "rmiss";
     // below the epoch's boundary) changes no execution: the pipeline
     // carries it in the header it seals (node/pipe.tl, "Extra data");
     // an outcome or any other extra data stays the old path
-    pp_xok = 0;
+    pp_xok = PpXok.No;
     if vt_extra_n != 0 && vt_extra_n == vd_dlogn && vt_extra == bufaddr(vd_dlog) {
-        pp_xok = 1;
+        pp_xok = PpXok.Yes;
     }
     let r = pp_propose(parent, view, ts_ms, out);
-    pp_xok = 0;
+    pp_xok = PpXok.No;
     if r != 1 {
         return r;
     }

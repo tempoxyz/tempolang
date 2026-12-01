@@ -1670,7 +1670,7 @@ fn d3_begin(number: BlockNum, parent_root32_in: StateRoot) -> u64 {
     d3x_pre();
     // the veto again (sb_store_load): the follower's front
     // (node/rpc_trace_state.tl state_begin_block) clears it before each block
-    if_par_veto = 1;
+    if_par_veto = IfParVeto.On;
     if d3_inblk == 0 {
         if parent_root32_in != 0 {
             let p = d3_parent_root(number, d3_raw(parent_root32_in, 32));
@@ -2441,7 +2441,7 @@ fn sb_store_load(path: u64) -> u64 {
     // Vetoed: every block runs in this process. So does the speculative
     // build (node/propose.tl pr_fork, the node input's "P 2"): its child
     // classified the pool through bk_state_* and halted (92) at every view.
-    if_par_veto = 1;
+    if_par_veto = IfParVeto.On;
     st_fetch = 1;
     // the split mempool process (TL_SPLITVAL=1, node/spv.tl) reads the
     // table and, through this reserved v2 slot, the store

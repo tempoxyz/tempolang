@@ -16,6 +16,6 @@
 class=unbounded-cost
 fix="w3/vfy (fix(disk3): no TL_PAR verify workers between a block's arrival and its verdict)"
 file=node/vpx.tl
-edit='s/ \|\| if_par_veto == 1 \{/ {/g'
+edit='s/ \|\| if_par_veto == IfParVeto.On \{/ {/g'
 test='sh tests/node/tlnet/verify_net.sh "$TL0C"'
 want='disk3 forks no TL_PAR verify worker: FAIL'

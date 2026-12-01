@@ -921,14 +921,14 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
     if st == PcStatus.Oog {
         if_pc_gas = gas;
         if_pc_out_len = 0;
-        if_pc_success = 2;
+        if_pc_success = IfPcSuccess.Halt;
         return IfRes.Ok;
     }
     if_pc_gas = np_gas_used(gas, left);
     if st == PcStatus.Ok {
-        if_pc_success = 1;
+        if_pc_success = IfPcSuccess.Success;
     } else {
-        if_pc_success = 0;
+        if_pc_success = IfPcSuccess.Revert;
     }
     return IfRes.Ok;
 }
@@ -957,14 +957,14 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
     if st == PcStatus.Oog {
         if_pc_gas = gas;
         if_pc_out_len = 0;
-        if_pc_success = 2;
+        if_pc_success = IfPcSuccess.Halt;
         return IfRes.Ok;
     }
     if_pc_gas = np_gas_used(gas, left);
     if st == PcStatus.Ok {
-        if_pc_success = 1;
+        if_pc_success = IfPcSuccess.Success;
     } else {
-        if_pc_success = 0;
+        if_pc_success = IfPcSuccess.Revert;
     }
     return IfRes.Ok;
 }

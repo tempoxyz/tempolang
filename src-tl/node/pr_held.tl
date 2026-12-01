@@ -39,7 +39,16 @@
 
 const MH_D = 64;                   // unfinalized ancestors tracked (deeper ones read state)
 var mh_k: [u8; 16] = "TL_PURGE=";
-var mh_on: u64;                    // 0 not read yet, 1 off, 2 on
+// TL_MH: Unread yet, then Off or On (read once).
+machine MhOn {
+    Unread, Off = 1, On = 2;
+    Unread -> Off;
+    Off -> On;
+    Off -> Off;
+    On -> On;
+    On -> Off;                     // the disk3 build worker turns the marks off (L's)
+}
+var mh_on: MhOn;                    // 0 not read yet, 1 off, 2 on
 var mh_num: [u64; MP_N];           // per pool slot: the last kept block holding it (0 none),
 var mh_dk: [u64; MP_N];            // that block's digest key (first 8 bytes)
 var mh_hk: [u64; MP_N];            // and the slot's hash key (mp_h64) when marked
@@ -55,13 +64,13 @@ var vt_n_mh_mark: u64;             // pool entries marked
 var vt_n_mh_skip: u64;             // selection: entries skipped as an ancestor's, no state read
 
 fn mh_enabled() -> u64 {
-    if mh_on == 0 {
-        mh_on = 1;
+    if mh_on == MhOn.Unread {
+        mh_on = MhOn.Off;
         if mp_env_flag(bufaddr(mh_k), 9) != 0 {
-            mh_on = 2;
+            mh_on = MhOn.On;
         }
     }
-    if mh_on == 2 {
+    if mh_on == MhOn.On {
         return 1;
     }
     return 0;
@@ -159,7 +168,7 @@ fn mh_anc() -> u64 {
 // ancestor of the parent (so its replay hash is seen there), without
 // reading state; 0 to read it.
 fn mh_held(s: u64) -> u64 {
-    if mh_on != 2 || s >= MP_N {
+    if mh_on != MhOn.On || s >= MP_N {
         return 0;
     }
     let n = mh_num[s];

@@ -145,12 +145,24 @@ var pr_ms_exec: u64;               // of it: build execution (imp_execute, ms)
 var pr_us_exec: u64;               // the same in us, the roots apart (imp_b_root_us)
 var pr_ins_exec: u64;              // the last build's execution without its roots, in instructions (node/import.tl imp_ins_now; 0 without the counter)
 var pr_ins_x0: u64;                // the counter at its start
-var pr_fx_kid: u64;                // 1 in the forked child (pr_fx_child)
+// pr_seal runs in a build child or a provisional seal (On): it leaves the state at the block.
+machine PrFxKid {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var pr_fx_kid: PrFxKid;                // 1 in the forked child (pr_fx_child)
 // 1: pr_fx_take's next call loads the overlay of the child's block, which
 // it finds again by the block's digest (pr_fx + 136), never by a slot kept
 // across calls: the slot may have been dropped and reused meanwhile. A
 // flag, so a slot index stored here does not compile.
-@range(1) var pr_fx_ps: u64;
+// The child's overlay load is Pending (left to the next call), or No.
+machine PrFxPs {
+    No, Pending = 1;
+    * -> No;
+    * -> Pending;
+}
+@range(1) var pr_fx_ps: PrFxPs;
 // The build's stages in us (pr_begin zeroes them; a forked child's come
 // back through its header, an inline speculative build's through
 // pr_sp_stg): PR_G_CLS the selection's classification of new arrivals,
@@ -263,13 +275,48 @@ var pr_klim: u64;                  // MP_N * PR_KL * 64
 var pr_mfw: u64;                   // MP_N * 32: max fee per gas (a word)
 var pr_prw: u64;                   // MP_N * 32: max priority fee per gas
 var pr_base: u64;                  // the block's base fee
-var pr_tok_ok: u64;                // 1: pr_fee_ok resolved pr_tok
+// pr_fee_ok resolved pr_tok (Yes) or not.
+machine PrTokOk {
+    No, Yes = 1;
+    * -> No;
+    No -> Yes;
+    Yes -> Yes;
+}
+var pr_tok_ok: PrTokOk;                // 1: pr_fee_ok resolved pr_tok
 var pr_mark: [u64; MP_N];
-var pr_gapc: [u64; MP_N];          // 1: counted in vt_n_build_gap
-var pr_feec: [u64; MP_N];          // 1: counted in vt_n_build_fee
+// Per mempool slot: counted in vt_n_build_gap (Yes, once).
+machine PrGapc {
+    No, Yes = 1;
+    * -> No;
+    No -> Yes;
+    Yes -> Yes;
+}
+var pr_gapc: [PrGapc; MP_N];          // 1: counted in vt_n_build_gap
+// Per mempool slot: counted in vt_n_build_fee (Yes, once).
+machine PrFeec {
+    No, Yes = 1;
+    * -> No;
+    No -> Yes;
+    Yes -> Yes;
+}
+var pr_feec: [PrFeec; MP_N];          // 1: counted in vt_n_build_fee
 var pr_mf: [u64; MP_N];            // max fee per gas (a legacy or 2930 tx's gas price), saturated
-var pr_bfc: [u64; MP_N];           // 1: counted in vt_n_build_basefee
-var pr_timec: [u64; MP_N];         // 1: counted in vt_n_build_time
+// Per mempool slot: counted in vt_n_build_basefee (Yes, once).
+machine PrBfc {
+    No, Yes = 1;
+    * -> No;
+    No -> Yes;
+    Yes -> Yes;
+}
+var pr_bfc: [PrBfc; MP_N];           // 1: counted in vt_n_build_basefee
+// Per mempool slot: counted in vt_n_build_time (Yes, once).
+machine PrTimec {
+    No, Yes = 1;
+    * -> No;
+    No -> Yes;
+    Yes -> Yes;
+}
+var pr_timec: [PrTimec; MP_N];         // 1: counted in vt_n_build_time
 var pr_nxt: [u64; MP_N];           // the next entry parked on its lane
 var pr_bid: u64;                   // selections made
 var pr_out: [u64; MP_N];           // pr_pid when struck while building it
@@ -277,8 +324,20 @@ var pr_pid: u64;                   // proposals built
 // Pipelined selection (pr_pipe_select): 1 while the entry is in a block
 // selected but not confirmed yet; pr_pon 1 while a selection skips those
 // entries, each lane's nonce read past its entries in flight.
-var pr_fly: [u64; MP_N];
-var pr_pon: u64;
+// Per mempool slot: selected for a pipelined block not confirmed yet (On).
+machine PrFly {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var pr_fly: [PrFly; MP_N];
+// A pipelined selection skips the in-flight entries (On) or not.
+machine PrPon {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var pr_pon: PrPon;
 // The persistent nonce lanes (pr_link): lane PR_LOOSE holds the entries
 // with no nonce lane (expiring nonces, no readable nonce) in arrival order;
 // every other lane one sender's account nonce or one (sender, nonce key)
@@ -1001,7 +1060,7 @@ fn pr_cls_nhead(t: u64, s: u64, hf: Hardfork, h32: u64) -> u64 {
     let c = pool_v(t);
     pr_g[s] = imp_tx_gaslim(t);
     pr_mf[s] = pr_tx_maxfee(t);
-    pr_bfc[s] = 0;
+    pr_bfc[s] = PrBfc.No;
     pr_pay[s] = imp_is_payment(t, hf);
     pr_hf[s] = hf1;
     pr_hs[s] = 0;
@@ -1010,9 +1069,9 @@ fn pr_cls_nhead(t: u64, s: u64, hf: Hardfork, h32: u64) -> u64 {
     pr_kc[s] = PrKey.None;
     pr_va[s] = 0;
     pr_vb[s] = 0;
-    pr_gapc[s] = 0;
-    pr_feec[s] = 0;
-    pr_timec[s] = 0;
+    pr_gapc[s] = PrGapc.No;
+    pr_feec[s] = PrFeec.No;
+    pr_timec[s] = PrTimec.No;
     // the sender: a worker's (rcw_worker ran recover_sender on the same
     // bytes), else the sender cache's (mempool.tl sc_get), else recovered
     // here; in a classification pass (pr_dfr_on) a plain secp256k1 one
@@ -1034,7 +1093,7 @@ fn pr_cls_nhead(t: u64, s: u64, hf: Hardfork, h32: u64) -> u64 {
             mem_copy(pr_from_at(s), vtx_sc_from(sch), 20);
         } else {
             let dfr = 0;
-            if pr_dfr_on == 1 && srq_full() == 0 && pr_dqn < 256 {
+            if pr_dfr_on == PrDfrOn.On && srq_full() == 0 && pr_dqn < 256 {
                 dfr = 1;
                 if ty == TxType.Tempo {
                     let nk = fld(c, T_NONCE_KEY);
@@ -1119,7 +1178,13 @@ fn pr_cls_nhead(t: u64, s: u64, hf: Hardfork, h32: u64) -> u64 {
 // The entries a classification pass queued (pr_classify with pr_dfr_on):
 // their senders recovered in one batch (crypto/hooks.tl srq_flush), then
 // each taken as pr_classify takes one, in the order they were classified.
-var pr_dfr_on: u64;
+// A selection defers its signature checks to one batch (On).
+machine PrDfrOn {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var pr_dfr_on: PrDfrOn;
 var pr_dq_s: [u64; 256];
 var pr_dq_p: [u64; 256];
 @capacity(256, drop, 8192) var pr_dqn: u64;
@@ -1497,8 +1562,8 @@ fn pr_hpop() -> u64 {
 
 // Counts entry s parked ahead of its lane's next nonce (once).
 @total fn pr_gap(s: u64) -> u64 {
-    if s < MP_N && pr_gapc[s] == 0 {
-        pr_gapc[s] = 1;
+    if s < MP_N && pr_gapc[s] == PrGapc.No {
+        pr_gapc[s] = PrGapc.Yes;
         vt_n_build_gap = wadd(vt_n_build_gap, 1);
     }
     return 0;
@@ -1511,14 +1576,14 @@ fn pr_gap_lane(l: u64, s: u64) -> u64 {
     if l >= PR_LMAX { rt_fatal(99); return 0; }
     let p = pr_ltl[l];
     let c = 0;
-    while c < MP_N && p < MP_N && p != s && pr_gapc[p] == 0 fuel MP_N {
+    while c < MP_N && p < MP_N && p != s && pr_gapc[p] == PrGapc.No fuel MP_N {
         if pr_live(p) == 1 {
             pr_gap(p);
         }
         p = pr_epv[p];
         c = c + 1;
     }
-    if c == MP_N && p < MP_N && p != s && pr_gapc[p] == 0 { rt_fatal(97); }   // where the old walk ran out of fuel
+    if c == MP_N && p < MP_N && p != s && pr_gapc[p] == PrGapc.No { rt_fatal(97); }   // where the old walk ran out of fuel
     return pr_gap(s);
 }
 
@@ -1617,11 +1682,11 @@ fn pr_lres(l: u64) -> u64 {
     }
     pr_lv[l] = st;
     // a pipelined selection: the lane's entries in flight take its nonces
-    if pr_pon == 1 {
+    if pr_pon == PrPon.On {
         let f = p;
         let c = 0;
         while c < MP_N && f < MP_N && pr_non[f] <= st fuel MP_N {
-            if pr_non[f] == st && pr_fly[f] == 1 {
+            if pr_non[f] == st && pr_fly[f] == PrFly.On {
                 st = wadd(st, 1);
             }
             f = pr_lnext(pr_enx[f]);
@@ -1633,7 +1698,7 @@ fn pr_lres(l: u64) -> u64 {
     let m = 0;
     while m < MP_N && p < MP_N && pr_non[p] < st fuel MP_N {
         let n = pr_lnext(pr_enx[p]);
-        if pr_out[p] != pr_pid && pr_fly[p] == 0 {
+        if pr_out[p] != pr_pid && pr_fly[p] == PrFly.Off {
             vt_n_build_stale = wadd(vt_n_build_stale, 1);
             if pr_nanc == 0 {
                 pr_sdrop(p, 1);
@@ -1662,7 +1727,7 @@ fn pr_lstep(l: u64, s: u64) -> u64 {
     if l >= PR_LMAX || s >= MP_N { rt_fatal(99); return 0; }
     vt_n_lane_steps = wadd(vt_n_lane_steps, 1);
     let ok = 0;
-    if pr_out[s] != pr_pid && pr_mark[s] != pr_bid && pr_fly[s] == 0 {
+    if pr_out[s] != pr_pid && pr_mark[s] != pr_bid && pr_fly[s] == PrFly.Off {
         ok = pr_try(s);
     }
     let n = pr_enx[s];
@@ -1767,7 +1832,7 @@ fn pr_usd(tok20: u64) -> u64 {
 // 1 when entry s's fee payer can pay its max fee (pr_fee_class), as far as
 // the parent state tells; the token it resolved into pr_tok (pr_tok_ok 1).
 @pre(s < MP_N) fn pr_fee_ok(s: u64) -> u64 {
-    pr_tok_ok = 0; prl_for(s);
+    pr_tok_ok = PrTokOk.No; prl_for(s);
     let k = PrFee(pr_fk[s]);
     if k == PrFee.None {
         return 1;
@@ -1775,14 +1840,14 @@ fn pr_usd(tok20: u64) -> u64 {
     let payer = pr_payer_at(s);
     let w = pr_maxw_at(s);
     let tk = pr_ftok_at(s);
-    pr_tok_ok = 1;
+    pr_tok_ok = PrTokOk.Yes;
     if k == PrFee.Fixed {
         mem_copy(bufaddr(pr_tok), tk, 20);
         return pr_covers(bufaddr(pr_tok), payer, w);
     }
     hd_map(bufaddr(pr_k), payer, 20, HD_FM_USER);
     if tp_if_sload(hd_afm(), bufaddr(pr_k), bufaddr(pr_v)) != IfRes.Ok {
-        pr_tok_ok = 0;
+        pr_tok_ok = PrTokOk.No;
         return 1;
     }
     if hd_iszero(bufaddr(pr_v), 32) == 0 {
@@ -1845,7 +1910,7 @@ fn pr_usd(tok20: u64) -> u64 {
         }
         lim = load8(bufaddr(pr_v) + 22);      // enforce_limits
     }
-    if lim == 0 || pr_tok_ok == 0 || mem_eq(pr_payer_at(s), snd, 20) == 0 {
+    if lim == 0 || pr_tok_ok == PrTokOk.No || mem_eq(pr_payer_at(s), snd, 20) == 0 {
         return 1;
     }
     // the fee collected
@@ -1997,8 +2062,8 @@ fn pr_rd_end(k: u64, t: u64) -> u64 {
         }
     }
     if wait == 1 {
-        if pr_timec[s] == 0 {
-            pr_timec[s] = 1;
+        if pr_timec[s] == PrTimec.No {
+            pr_timec[s] = PrTimec.Yes;
             vt_n_build_time = wadd(vt_n_build_time, 1);
         }
         return 0;
@@ -2008,8 +2073,8 @@ fn pr_rd_end(k: u64, t: u64) -> u64 {
     // until the base fee comes down, so it is held, never executed and
     // struck (under load the base fee rises past the max fee of many)
     if pr_mf[s] < pr_base {
-        if pr_bfc[s] == 0 {
-            pr_bfc[s] = 1;
+        if pr_bfc[s] == PrBfc.No {
+            pr_bfc[s] = PrBfc.Yes;
             vt_n_build_basefee = wadd(vt_n_build_basefee, 1);
         }
         return 0;
@@ -2026,8 +2091,8 @@ fn pr_rd_end(k: u64, t: u64) -> u64 {
         pr_rd_end(PR_RD_KEY, rk);
     }
     if fk != 1 {
-        if pr_feec[s] == 0 {
-            pr_feec[s] = 1;
+        if pr_feec[s] == PrFeec.No {
+            pr_feec[s] = PrFeec.Yes;
             vt_n_build_fee = wadd(vt_n_build_fee, 1);
         }
         // a revoked or expired key: for good when the parent is the
@@ -2166,7 +2231,12 @@ var rcw_ts: [u8; 16];              // nanosleep's timespec
 // again: the workers had done the child's job at that position, so the
 // validator's job there never ran, and its done word (the child's) made
 // the slot look finished with the child's transaction's sender.
-var rcw_ro: u64;
+// The recovery ring's posts are read only here (On: the build child).
+machine RcwRo {
+    Off, On = 1;
+    * -> On;
+}
+var rcw_ro: RcwRo;
 var vt_n_rcw_post: u64;            // jobs posted
 var vt_n_rcw_hit: u64;             // classifications that took a worker's sender
 var vt_n_rcw_full: u64;            // entries not posted: no free job
@@ -2410,7 +2480,7 @@ fn rcw_fork(i: u64) -> RcLive {
 
 // Posts the mempool's new entries to the workers.
 @run(report) fn rcw_dispatch() -> u64 {
-    if rcw_n == 0 || rcw_ro == 1 {
+    if rcw_n == 0 || rcw_ro == RcwRo.On {
         return 0;
     }
     // the fork of a block on the tip, for rcw_cls (a block past a fork
@@ -2557,9 +2627,9 @@ fn pr_preclassify(ts_ms: u64, max_ms: Millis) -> u64 {
     let n = 0;
     rcw_dispatch();
     let nb = pr_x_sigbatch();
-    pr_dfr_on = 0;
+    pr_dfr_on = PrDfrOn.Off;
     if nb > 1 {
-        pr_dfr_on = 1;
+        pr_dfr_on = PrDfrOn.On;
     }
     let c = 0;                       // (the ring holds at most MP_N)
     while q < mp_tail && c < MP_N fuel MP_N {
@@ -2584,7 +2654,7 @@ fn pr_preclassify(ts_ms: u64, max_ms: Millis) -> u64 {
         q = q + 1;
     }
     pr_dresolve(hf);
-    pr_dfr_on = 0;
+    pr_dfr_on = PrDfrOn.Off;
     pr_pcq = q;
     vt_n_preclass = wadd(vt_n_preclass, n);
     return n;
@@ -2660,9 +2730,9 @@ fn pr_sel_run(ts_ms: u64, view: View) -> u64 {
     let nc = 0;
     rcw_dispatch();
     let nb = pr_x_sigbatch();
-    pr_dfr_on = 0;
+    pr_dfr_on = PrDfrOn.Off;
     if nb > 1 {
-        pr_dfr_on = 1;
+        pr_dfr_on = PrDfrOn.On;
     }
     let cq = 0;                      // (the ring holds at most MP_N)
     while q < mp_tail && cq < MP_N fuel MP_N {
@@ -2694,7 +2764,7 @@ fn pr_sel_run(ts_ms: u64, view: View) -> u64 {
         }
     }
     pr_dresolve(hf);
-    pr_dfr_on = 0;
+    pr_dfr_on = PrDfrOn.Off;
     pr_pcq = q;
     let su1 = imp_now_us();
     pr_stg[PR_G_CLS] = wadd(pr_stg[PR_G_CLS], wsub(su1, su0));
@@ -2796,7 +2866,7 @@ fn pr_sel_run(ts_ms: u64, view: View) -> u64 {
 // (on the full state from the deepest one kept as an overlay: node/voter.tl
 // vt_at).
 @total fn pr_reapply(n: u64) -> u64 {
-    if pr_fx_kid == 1 && if_par_veto != 0 { return ovl_kid_at(n); }   // disk3's build child stands at its parent
+    if pr_fx_kid == PrFxKid.On && if_par_veto != IfParVeto.Off { return ovl_kid_at(n); }   // disk3's build child stands at its parent
     return vt_at(n, 0, 0);
 }
 
@@ -3100,7 +3170,7 @@ var pr_rt_n: u64;
                 vt_n_self = wadd(vt_n_self, 1);
                 // the state back at the tip by the tip's kept record, no
                 // decode of the tip (the forked child's state ends with it)
-                if pr_fx_kid == 0 { vt_rewind_rec(); }
+                if pr_fx_kid == PrFxKid.Off { vt_rewind_rec(); }
                 return 1;
             }
         }
@@ -3322,15 +3392,15 @@ fn pr_pipe_select(ts_ms: Millis, view: View) -> u64 {
     pr_stg0();
     pr_pid = wadd(pr_pid, 1);
     pr_nanc = 1;
-    pr_pon = 1;
+    pr_pon = PrPon.On;
     pr_select(ts_ms, view);
-    pr_pon = 0;
+    pr_pon = PrPon.Off;
     pr_nanc = 0;
     let k = 0;
     while k < pr_nsel && k < PR_MAXTX fuel PR_MAXTX {
         let s = pr_sel[k];
         if s < MP_N {
-            pr_fly[s] = 1;
+            pr_fly[s] = PrFly.On;
         }
         k = k + 1;
     }
@@ -3611,7 +3681,13 @@ fn pr_dk_fix() -> u64 {
 // proposed stays an unreferenced verified candidate, dropped with its
 // view's siblings at finalization.
 const PR_SP_AGE_MS = 1500;         // a speculative block older than this is built again
-var pr_sp_ok: u64;                 // 1: pr_sp_dig holds a speculative block
+// A speculative block is Kept for vt_node_propose, or No.
+machine PrSpOk {
+    No, Kept = 1;
+    * -> No;
+    * -> Kept;
+}
+var pr_sp_ok: PrSpOk;                 // 1: pr_sp_dig holds a speculative block
 var pr_sp_par: [u8; 32];
 var pr_sp_dig: [u8; 32];
 var pr_sp_view: View;
@@ -3637,7 +3713,7 @@ var pr_ad_bf: GasPrice;
 // The block this validator would propose at view on parent (the glue set
 // the consensus context): kept for vt_node_propose. 1 built, else 0.
 @span(parent, 32) fn pr_sp_build(parent: u64, view: View, ts_ms: Millis) -> u64 {
-    pr_sp_ok = 0;
+    pr_sp_ok = PrSpOk.No;
     pb_sp_begin(view);               // TL_BP=1: its parts go out when we lead view (node/pr_bp.tl)
     let r = pr_propose(parent, view, ts_ms, bufaddr(pr_sp_dig));
     vt_n_propose = wsub(vt_n_propose, 1);     // counted when proposed
@@ -3661,7 +3737,7 @@ var pr_ad_bf: GasPrice;
         pr_sp_stg[g] = pr_stg[g];
         g = g + 1;
     }
-    pr_sp_ok = 1;
+    pr_sp_ok = PrSpOk.Kept;
     vt_n_spec_built = wadd(vt_n_spec_built, 1);
     // counted as proposed only once proposed
     if pr_nsel > 0 {
@@ -3865,7 +3941,7 @@ fn pr_fx_reap(st: u64) -> u64 {
         imp_px_own();                              // TL_PAR: its own workers' mapping
     }
     ovl_mirror(0, 0, 0, 0, 0);                     // its seals are not the verifier's (node/vpx.tl)
-    rcw_ro = 1; pr_fx_kid = 1;                     // the recovery ring's posts are the validator's; pr_seal leaves the state at the block
+    rcw_ro = RcwRo.On; pr_fx_kid = PrFxKid.On;                     // the recovery ring's posts are the validator's; pr_seal leaves the state at the block
     rcw_own(); state_cow_own();                    // and its workers; its trie writes copy the paths it shares
     let h = pr_fxm();
     // the pages it writes, mapped in one call per range: a shared
@@ -3881,7 +3957,7 @@ fn pr_fx_reap(st: u64) -> u64 {
     nd_prefault(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, ee), ee, 0);
     let st = 3;
     let kd = 0;
-    if if_par_veto != 0 { st = ovl_kid_child(h, parent, view, ts_ms); kd = 1; }   // disk3: a forked reader, its root deferred
+    if if_par_veto != IfParVeto.Off { st = ovl_kid_child(h, parent, view, ts_ms); kd = 1; }   // disk3: a forked reader, its root deferred
     let pb = imp_px_blocks;
     let pp = imp_px_rep;
     let pn = imp_px_run;
@@ -3948,7 +4024,7 @@ fn pr_fx_reap(st: u64) -> u64 {
 @span(parent, 32) fn pr_fx_spawn(parent: u64, view: View, ts_ms: Millis) -> FxLive {
     pr_ppid = nd_getpid();
     let kd = 0;
-    if if_par_veto != 0 { kd = ovl_kid_pre(parent); if kd == 0 { return 0; } }   // disk3: armed on parent before the fork (node/state_disk3_fx.tl)
+    if if_par_veto != IfParVeto.Off { kd = ovl_kid_pre(parent); if kd == 0 { return 0; } }   // disk3: armed on parent before the fork (node/state_disk3_fx.tl)
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 { if kd != 0 { ovl_kid_claim(); } ly_child(); pr_fx_child(parent, view, ts_ms, imp_pdeath_lfd(pr_ppid)); }
     if kd != 0 { ovl_kid_post(pid); }
@@ -3969,11 +4045,11 @@ fn pr_fx_reap(st: u64) -> u64 {
 // pr_fx_spawn and pr_pw_park, then a job per block: ovl_pw_post, the take
 // in pr_fx_take; node/state_disk3_fx.tl).
 @span(parent, 32) fn pr_fork(parent: u64, view: View, ts_ms: Millis) -> u64 {
-    pr_fx_reap(0); pr_fx_ps = 0;                    // a new child: no deferred load of the last one's block
-    pr_sp_ok = 0;
+    pr_fx_reap(0); pr_fx_ps = PrFxPs.No;                    // a new child: no deferred load of the last one's block
+    pr_sp_ok = PrSpOk.No;
     // disk3 with neither knob (TL_D3_FX, TL_D3_PW: the default) builds here,
     // as before them (node/state_disk3_fx.tl ovl_kid_on)
-    if ovl_on() == 0 || vt_self_check != 0 || (if_par_veto != 0 && ovl_kid_on() == 0) || if_root_here != 0 {
+    if ovl_on() == 0 || vt_self_check != 0 || (if_par_veto != IfParVeto.Off && ovl_kid_on() == 0) || if_root_here != 0 {
         return pr_sp_build(parent, view, ts_ms);
     }
     if pr_fx == 0 {
@@ -3991,7 +4067,7 @@ fn pr_fx_reap(st: u64) -> u64 {
     store64(h + PR_FX_RX, 0);
     store64(h + 368, 0);
     pr_fx_t0 = imp_now_ms();
-    if if_par_veto != 0 && ovl_pw_on() == 1 {
+    if if_par_veto != IfParVeto.Off && ovl_pw_on() == 1 {
         // disk3's persistent build worker (TL_D3_PW=1, node/state_disk3_fx.tl):
         // the job posted to it counts as the speculative fork
         if ovl_pw_need() == 1 {
@@ -4023,11 +4099,17 @@ fn pr_fx_reap(st: u64) -> u64 {
 // The child's block for vt_node_propose's arguments, its digest at out: 1
 // when it was built and is now a verified candidate, else 0.
 var pr_fx_hs: u64;                 // the taken child's head start: the view's ts less its fork's (ms)
-var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's load waits for the block's broadcast
+// The child's overlay load waits for the block's broadcast (On, val_glue node_propose).
+machine PrFxDd {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var pr_fx_dd: PrFxDd;                 // 1 (val_glue node_propose): the overlay's load waits for the block's broadcast
 // The taken block's overlay from the child's write set (slot s, its parent
 // parent): 1 when it holds it (VtSt.Valid), else 0 (counted as lost).
 @pre(s < VT_N) @span(parent, 32) fn pr_fx_load(s: u64, parent: u64) -> u64 {
-    pr_fx_ps = 0;
+    pr_fx_ps = PrFxPs.No;
     if vt_st[s] == VtSt.Valid { return 1; }
     state_abort();
     let at = parent;
@@ -4069,11 +4151,11 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
 // node_propose makes after it broadcast the block: the peers start their
 // verification without waiting for the load.
 @nondeterministic("takes the speculative build child's proposal when it matches the parent, view and age, waiting for it (0.2 ms nanosleep) until a monotonic-clock deadline: the proposal's contents depend on timing, validators re-execute it") @span(parent, 32, out, 32) fn pr_fx_take(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
-    if pr_fx_ps == 1 {
+    if pr_fx_ps == PrFxPs.Pending {
         let ps = vt_find(pr_fxm() + 136);
         if ps < VT_N && mem_eq(bufaddr(vt_par) + ps * 32, parent, 32) == 1 { return pr_fx_load(ps, parent); }
     }
-    pr_fx_ps = 0;
+    pr_fx_ps = PrFxPs.No;
     let pw = ovl_pw_live();                        // disk3's persistent build worker's job (node/state_disk3_fx.tl)
     if pr_fx_pid[0] == 0 && pw == 0 {
         return 0;
@@ -4118,14 +4200,14 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
     }
     pr_fx_pxc();
     if pw == 1 { if ovl_pw_take(parent) == 0 { vt_n_spec_lost = wadd(vt_n_spec_lost, 1); return 0; } }   // disk3's worker: rooted here
-    else if if_par_veto != 0 && ovl_kid_take(h, parent) == 0 { vt_n_spec_lost = wadd(vt_n_spec_lost, 1); return 0; }   // disk3: rooted here
+    else if if_par_veto != IfParVeto.Off && ovl_kid_take(h, parent) == 0 { vt_n_spec_lost = wadd(vt_n_spec_lost, 1); return 0; }   // disk3: rooted here
     let dig = h + 136;
     let s = pr_fx_keep(dig, parent);
     if s >= VT_N || mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 0 {
         vt_n_spec_lost = wadd(vt_n_spec_lost, 1);
         return 0;
     }
-    if vt_st[s] != VtSt.Valid && pr_fx_dd == 1 { pr_fx_ps = 1; } else if pr_fx_load(s, parent) == 0 { return 0; }
+    if vt_st[s] != VtSt.Valid && pr_fx_dd == PrFxDd.On { pr_fx_ps = PrFxPs.Pending; } else if pr_fx_load(s, parent) == 0 { return 0; }
     // the child's receipts, kept as pr_seal keeps a build's
     vt_rx_take(dig, h, PR_FX_SZ, PR_FX_RX);
     mem_copy(out, dig, 32);
@@ -4166,15 +4248,15 @@ fn pr_fx_took() -> u64 {
 @span(parent, 32, out, 32) fn vt_node_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     if pb_sp_skip(view) == 1 {
         pr_fx_reap(0);               // TL_BP_SPDROP: the speculative block not taken (node/pr_bp.tl)
-        pr_sp_ok = 0;
+        pr_sp_ok = PrSpOk.No;
     }
     if pr_fx_take(parent, view, ts_ms, out) == 1 {
-        pr_sp_ok = 0;
+        pr_sp_ok = PrSpOk.No;
         vt_n_propose = wadd(vt_n_propose, 1);
         return 1;
     }
-    if pr_sp_ok == 1 && view == pr_sp_view && vt_extra_n == 0 && vt_ctx_epoch == pr_sp_epoch && vt_ctx_pview == pr_sp_pview && ts_ms <= wadd(pr_sp_ts, PR_SP_AGE_MS) && mem_eq(parent, bufaddr(pr_sp_par), 32) == 1 {
-        pr_sp_ok = 0;
+    if pr_sp_ok == PrSpOk.Kept && view == pr_sp_view && vt_extra_n == 0 && vt_ctx_epoch == pr_sp_epoch && vt_ctx_pview == pr_sp_pview && ts_ms <= wadd(pr_sp_ts, PR_SP_AGE_MS) && mem_eq(parent, bufaddr(pr_sp_par), 32) == 1 {
+        pr_sp_ok = PrSpOk.No;
         let s = vt_find(bufaddr(pr_sp_dig));
         if s < VT_N && vt_st[s] == VtSt.Valid && mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 1 {
             mem_copy(out, bufaddr(pr_sp_dig), 32);
@@ -4197,7 +4279,7 @@ fn pr_fx_took() -> u64 {
             return 1;
         }
     }
-    pr_sp_ok = 0;
+    pr_sp_ok = PrSpOk.No;
     return pr_propose(parent, view, ts_ms, out);
 }
 

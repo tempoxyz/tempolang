@@ -6,7 +6,13 @@
 @trusted("refinement checker: test-only driver code") fn sf_exec_full() -> u64 { return 0; }
 var if_nohist: u64;
 var if_root_here: u64;
-var if_par_veto: u64;
+// the machine of src-tl/node/iface.tl (if_par_veto)
+machine IfParVeto {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var if_par_veto: IfParVeto;
 
 var rkf_name: [u8; 8] = "full";
 var rkf_b: [u8; 64];

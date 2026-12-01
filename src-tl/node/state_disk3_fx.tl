@@ -450,7 +450,7 @@ fn ovl_kid_early() -> u64 {
         return 0;                              // the pipeline's job (TL_D3_PWE): its next call takes it
     }
     let pw = ovl_pw_live();
-    if if_par_veto == 0 || pr_fx == 0 || (pr_fx_pid[0] == 0 && pw == 0) {
+    if if_par_veto == IfParVeto.Off || pr_fx == 0 || (pr_fx_pid[0] == 0 && pw == 0) {
         return 0;
     }
     let h = pr_fxm();
@@ -475,7 +475,7 @@ fn ovl_kid_early() -> u64 {
         return 0;
     }
     pr_fx_reap(2);
-    pr_sp_ok = 0;
+    pr_sp_ok = PrSpOk.No;
     let tk = 0;
     if pw == 1 {
         tk = d3b_take(mem_sl(h, PR_FX_SZ, 104, 32));
@@ -503,7 +503,7 @@ fn ovl_kid_early() -> u64 {
         pr_sp_stg[g] = mem_ld64(h, PR_FX_SZ / 8, PR_FX_STG / 8 + g);
         g = g + 1;
     }
-    pr_sp_ok = 1;
+    pr_sp_ok = PrSpOk.Kept;
     d3k_n_early = wadd(d3k_n_early, 1);
     return 1;
 }

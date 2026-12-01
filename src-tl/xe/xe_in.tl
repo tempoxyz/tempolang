@@ -457,7 +457,7 @@ fn xin_init(k: u64) -> u64 {
 // no mempool process yet (TL_XE_SRC=0, the default for now: today's intake,
 // and xe's pipeline on xe_src.tl's v0 feed).
 fn xin_want() -> u64 {
-    if vr_on == 1 && spv_role == 0 && imp_env(bufaddr(xin_k_src), 10, 0) == 1 {
+    if vr_on == 1 && spv_role == SpvRole.Off && imp_env(bufaddr(xin_k_src), 10, 0) == 1 {
         return 1;
     }
     return 0;
@@ -476,7 +476,7 @@ fn xin_listen() -> u64 {
             ly_hot(LY_R_ADM);
         }
         vr_fr_k = ly_use(LY_FRONT, imp_env(bufaddr(vr_k_rpcw), 8, ly_count(LY_FRONT)));
-        vr_fr_pend = 0;
+        vr_fr_pend = VrFrPend.Idle;
         return 0;
     }
     return vr_listen(1 << 33);

@@ -6532,7 +6532,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         skipping = 1;
     }
     imp_b_cut = n;
-    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && if_par_veto == 0 {
+    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && if_par_veto == IfParVeto.Off {
         imp_px_on = 1;
         // A persistent worker (imp_px_role) takes the block as handed:
         // whoever handed it (vpx_hand, imp_wm_hand) found it not hot with
@@ -6548,7 +6548,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     if imp_pa_on == 1 {
         imp_pa_n = n;
         imp_px_on = 0;
-        if imp_build == 0 && if_par_veto == 0 && imp_pa_g <= imp_pa_cap && n <= imp_pa_cap - imp_pa_g {
+        if imp_build == 0 && if_par_veto == IfParVeto.Off && imp_pa_g <= imp_pa_cap && n <= imp_pa_cap - imp_pa_g {
             imp_px_on = 2;
         }
     }
@@ -6719,13 +6719,13 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         // state its copy of the verifier's left it at; the caller drops
         // the open block
         imp_px_on = 0;
-        if if_par_veto == 1 {
+        if if_par_veto == IfParVeto.On {
             return ImpErr.UnavPxw + 1;
         }
         imp_px_child(imp_px_role - 1, txs, n, env);
         return ImpErr.UnavPxw;
     }
-    if imp_px_on == 1 && (if_par_veto == 1 || imp_px_start(txs, n, env) == 0) {
+    if imp_px_on == 1 && (if_par_veto == IfParVeto.On || imp_px_start(txs, n, env) == 0) {
         imp_px_stop();
         imp_px_on = 0;
         let se = imp_px_senders(blk);

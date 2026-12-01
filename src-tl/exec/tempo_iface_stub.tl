@@ -15,7 +15,14 @@ enum IfRes {
     NotPrecompile,
 }
 
-var if_pc_success: u64;   // 1 success, 0 revert, 2 halt (exceptional)
+// the machine of src-tl/node/iface.tl (if_pc_success)
+machine IfPcSuccess {
+    Revert, Success = 1, Halt = 2;
+    * -> Revert;
+    * -> Success;
+    * -> Halt;
+}
+var if_pc_success: IfPcSuccess;   // 1 success, 0 revert, 2 halt (exceptional)
 var if_pc_out: u64;
 var if_pc_out_len: Len;
 var if_pc_gas: Gas;
@@ -31,9 +38,9 @@ var tps_pre_fail: u64;    // nonzero: tempo_tx_pre rejects the tx (fee collectio
     if tps_mode == 0 {
         return IfRes.Unavailable;
     }
-    if_pc_success = 1;
+    if_pc_success = IfPcSuccess.Success;
     if tps_mode == 2 {
-        if_pc_success = 0;
+        if_pc_success = IfPcSuccess.Revert;
     }
     if_pc_out = inp;
     if_pc_out_len = in_len;

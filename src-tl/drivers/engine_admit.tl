@@ -1699,7 +1699,7 @@ fn main() -> u64 {
     // the mempool process's sink: the ready ring (node/val_rpc.tl spv_sink)
     spv_ctl = nd_mmap(4096);
     spv_rdy = nd_mmap(SPV_RDY);
-    spv_role = 2;
+    spv_role = SpvRole.Mempool;
     // the senders, recovered once
     let i = 0;
     while i < ea_n && i < EA_MAXN fuel EA_MAXN {

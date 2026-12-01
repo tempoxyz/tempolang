@@ -191,8 +191,8 @@ EOF
     CN=$((CN + 1))
     echo "adm_fast_diff: canary $name caught ($fk $st): $(head -n 1 "$OUT/cn.why" | cut -c1-160)"
   }
-  canary t14_root_key T14 base 'if af_t14 == 1 && (tp_if_cc(a20, v)' 'if af_t14 == 2 && (tp_if_cc(a20, v)'
-  canary t15_root_key T15 base 'if af_t14 == 1 && (tp_if_cc(a20, v)' 'if af_t14 == 2 && (tp_if_cc(a20, v)'
+  canary t14_root_key T14 base 'if af_t14 == AfT14.T14 && (tp_if_cc(a20, v)' 'if af_t14 == AfT14.Pre && (tp_if_cc(a20, v)'
+  canary t15_root_key T15 base 'if af_t14 == AfT14.T14 && (tp_if_cc(a20, v)' 'if af_t14 == AfT14.Pre && (tp_if_cc(a20, v)'
   canary fee_plus_one $CF base '    w_from_be(bw, v, 0, 32);\n' '    w_from_be(bw, v, 0, 32);\n    w_set64(bufaddr(af_rk), 1);\n    w_add(bw, bw, bufaddr(af_rk));\n'
   canary gas_minus_one $CF base 'let need = gtx + tok * gzero + HD_EXP_GAS;' 'let need = gtx + tok * gzero + HD_EXP_GAS - 1;'
   canary floor_minus_one $CF base 'floor = gtx + gfloor * tok;' 'floor = wsub(gtx + gfloor * tok, 1);'

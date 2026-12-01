@@ -102,7 +102,7 @@ fn pf_ready() -> u64 {
 // Back at the head after pf_goto (a no-op otherwise); the head's root must
 // come back, or the state is no longer the chain's.
 fn pf_home() -> u64 {
-    if sfh_pos == 0 {
+    if sfh_pos == SfhPos.Home {
         return 0;
     }
     sfh_home();
