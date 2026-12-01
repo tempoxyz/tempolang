@@ -35,14 +35,25 @@ var d3sh_ready: u64;
 var d3sh_k: u64;                   // TL_D3_SHADOW: every k-th block (0 off)
 var d3sh_kk: [u8; 16] = "TL_D3_SHADOW=";
 var d3sh_pg: u64;                  // D3SH_B bytes, shared (mapped at the store's open)
-var d3sh_kid: u64;                 // 1 in a shadow child
+// The validator, or a shadow child (d3sh_run, after the fork).
+machine D3shSide {
+    Parent, Child;
+    Parent -> Child;
+}
+var d3sh_kid: D3shSide;
 var d3sh_t0: u64;                  // the timed block's start (ns), 0 none
 var d3sh_f0: u64;
 var d3sh_s0: u64;
 var d3sh_x0: u64;
 var d3sh_blk: u64;
 var d3sh_ntx: u64;
-var d3sh_after: u64;               // 1: the timed block ran after its child (A)
+// The timed block: run before its child, or after it (A).
+machine D3shOrder {
+    Before, After;
+    Before -> After;
+    * -> Before;
+}
+var d3sh_after: D3shOrder;
 var d3sh_r0: [u64; 8];             // the child's counters at its block's start
 var d3sh_nref: u64;                // arms refused
 var d3sh_m: [u8; 16] = "state_disk3: sh ";
@@ -111,7 +122,7 @@ fn d3sh_ctr(i: u64) -> u64 {
 // shadowed block first runs in the child (which returns from here into the
 // block's execution), then the validator's own run is timed.
 fn d3sh_begin(number: BlockNum) -> u64 {
-    if d3sh_k == 0 || d3sh_pg == 0 || d3sh_kid == 1 || v3t_isown() == 0 {
+    if d3sh_k == 0 || d3sh_pg == 0 || d3sh_kid == D3shSide.Child || v3t_isown() == 0 {
         return 0;
     }
     // a begin stacked on the timed block's (they share its slot), or a
@@ -120,10 +131,10 @@ fn d3sh_begin(number: BlockNum) -> u64 {
     if d3sh_t0 != 0 || n < D3SH_MINTX {
         return 0;
     }
-    d3sh_after = 0;
+    d3sh_after = D3shOrder.Before;
     if number % d3sh_k == 0 {
         d3sh_run(number, n);
-        if d3sh_kid == 1 {
+        if d3sh_kid == D3shSide.Child {
             return 0;
         }
         // the build's deadline does not count the child's time
@@ -142,6 +153,8 @@ fn d3sh_begin(number: BlockNum) -> u64 {
 }
 
 // The child forked on the block's parent and waited for; 1 when it ran.
+@state(d3sh_kid, D3shSide.Parent)
+@state(d3sh_after, D3shOrder.Before)
 fn d3sh_run(number: BlockNum, n: u64) -> u64 {
     flush();
     let a = d3c_arm(d3c_tip());
@@ -159,7 +172,7 @@ fn d3sh_run(number: BlockNum, n: u64) -> u64 {
         d3c_claim(a);
         let tc1 = r3s_now();
         d3r_begin_block(number);
-        d3sh_kid = 1;
+        d3sh_kid = D3shSide.Child;
         // the claim's parts: the child running, claimed, its block open
         // (from before the fork), and whether its pins waited for the stager
         d3sh_w(18, wsub(tc0, t0));
@@ -226,7 +239,7 @@ fn d3sh_run(number: BlockNum, n: u64) -> u64 {
         }
         put(10);
         flush();
-        d3sh_after = 1;
+        d3sh_after = D3shOrder.After;
     }
     return 1;
 }
@@ -255,7 +268,7 @@ fn d3sh_end() -> u64 {
     let ns = wsub(t1, d3sh_t0);
     let f = wsub(d3sh_faults(), d3sh_f0);
     d3sh_t0 = 0;
-    if d3sh_kid == 1 {
+    if d3sh_kid == D3shSide.Child {
         d3sh_w(5, ns);
         d3sh_w(6, f);
         let i = 0;
@@ -277,7 +290,7 @@ fn d3sh_end() -> u64 {
         return 0;
     }
     let k = 76;
-    if d3sh_after == 1 {
+    if d3sh_after == D3shOrder.After {
         k = 65;
     }
     d3sh_line(k, d3sh_blk, d3sh_ntx, ns);
