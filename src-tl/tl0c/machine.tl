@@ -1120,7 +1120,7 @@ fn mc_tok_out(i: u64) -> u64 {
 // The states the store whose = is at q0 (in a body ending at e) gives a
 // place of machine id: its state's bit, or every state (a value that is
 // not one of them, 261 at the walk).
-@total fn mc_sval(q0: u64, e: u64, id: u64) -> u64 {
+@total fn mc_sset(q0: u64, e: u64, id: u64) -> u64 {
     if q0 < MAX_TOK && q0 + 2 < e && mc_isp(q0 + 2, P_SEMI) {
         let m = mc_bit(mc_var(q0 + 1, id));
         if m != 0 {
@@ -1302,7 +1302,7 @@ fn mc_tok_out(i: u64) -> u64 {
                     w = w | (1 << (pb - 1));
                     let x = mc_cell(i, pb);
                     if x < 2097152 {
-                        mc_st[x] = mc_st[x] | mc_sval(q0, e, id);
+                        mc_st[x] = mc_st[x] | mc_sset(q0, e, id);
                     }
                 }
             }
