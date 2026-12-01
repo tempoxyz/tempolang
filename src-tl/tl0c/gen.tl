@@ -8522,6 +8522,16 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
             t0_ncall = 1;
             // mov rax, r10
             asm_b3(0x4c, 0x89, 0xd0);
+            // inside an inlined body r10 is the caller's: the body runs
+            // il_lvl calls deeper (the depth its call would have had)
+            if il_lvl != 0 {
+                if il_lvl > 127 {
+                    fail_at(1, 0);
+                }
+                // add rax, il_lvl
+                asm_b3(0x48, 0x83, 0xc0);
+                asm_byte(il_lvl);
+            }
         } else if n == S_SFENCE {
             // sfence; xor eax, eax
             asm_b3(0x0f, 0xae, 0xf8);
