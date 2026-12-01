@@ -556,6 +556,7 @@ var pp_c_psl: u64;
 var pp_c_call: u64;
 var pp_n_hx: u64;
 fn pp_init() -> u64 { return 0; }
+@total @span(out, 32) fn d3q_pp_arm(view: u64, out: u64) -> u64 { return 0; }   // node/pipe_d3q.tl's (TL_D3_PWE)
 fn pp_flush() -> u64 { return 0; }
 fn pp_pend_ms() -> u64 { return 0; }
 fn pp_pend_full() -> u64 { return 0; }
