@@ -789,7 +789,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
         xy_touch(pv, te, (tok << 24) | s);
         xy_add128(te, amlo, amhi);
     }
-    @ignore("writes the result record; its return only echoes st") xe_out(xy_cell(j), XeStat.Ok, used);
+    xe_out(xy_cell(j), XeStat.Ok, used);
     if unch == 0 {
         let co = xy_put(ar, xy_owner(t), XY_K_CRED, 32);
         if co > XY_ARB - 48 {

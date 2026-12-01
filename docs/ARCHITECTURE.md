@@ -3228,7 +3228,7 @@ Kinds escape ratchet: kinds_escapes <= 10 files under those directories marked @
 
 Schedule ratchet: builtin_scheds <= 7 calls of imp_sched_builtin outside node/import.tl (scripts/meter.d/kinds.sh: each runs a chain id's built-in fork schedule on purpose, the seventh the model checker's TL_PAR harness, src-tl/tests/mc_px.tl; it only goes down).
 
-Ignore ratchet: result_ignores <= 31 sites (scripts/meter.d/ignores.sh: each `@ignore("why")` escape of tl0c's error-result rule, error 237, "Error results are must-use"; it only goes down).
+Ignore ratchet: result_ignores <= 29 sites (scripts/meter.d/ignores.sh: each `@ignore("why")` escape of tl0c's error-result rule, error 237, "Error results are must-use"; it only goes down).
 
 Class meters. Every meter but checked, legacy and trusted is a file of its
 own, `scripts/meter.d/NAME.sh` (determinism is `det.sh`), so a class adds
@@ -10939,7 +10939,7 @@ What would discharge each class (the feature, not per-function proofs):
 | ignore | handling each error result instead of the escape |
 | mem, cost_assumed, cost_event, uncontended | mem.tl proving fill counters against their capacity; cost.tl trip counts for the remaining loops; a per-event budget; modes.tl proving the owned slices disjoint |
 
-Assumed annotations ratchet: assumed_annotations <= 1402 annotations taken on faith (scripts/meter.d/assumed.sh through scripts/assumed.sh; it only falls: a change that drops one lowers it, and raising it needs a reason here).
+Assumed annotations ratchet: assumed_annotations <= 1400 annotations taken on faith (scripts/meter.d/assumed.sh through scripts/assumed.sh; it only falls: a change that drops one lowers it, and raising it needs a reason here).
 
 ### Storage scorecard
 

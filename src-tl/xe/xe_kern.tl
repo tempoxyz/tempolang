@@ -583,9 +583,9 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 //   18 balances[to] past 2^128
 //   19 the gas left could run out (the generic path meters it)
 //   20 the fee manager's balance or collected_fees past 2^128
-@total @span(res, XE_RES) @pre(gas <= XE_TXCAP) fn xe_out(res: u64, st: XeStat, gas: u64) -> XeStat {
+@total @span(res, XE_RES) @pre(gas <= XE_TXCAP) fn xe_out(res: u64, st: XeStat, gas: u64) -> u64 {
     store64(res, st | (gas << 8));
-    return st;
+    return 0;
 }
 
 // The fee the transaction of record r (XR) with result cell c was charged,
@@ -635,13 +635,15 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 // Status st with nothing written.
 @total @span(m, XE_BYTES, res, XE_RES) @pre(st < XE_NSTAT) fn xe_none(m: u64, res: u64, st: XeStat) -> u64 {
     xe_count(m, st);
-    return xe_out(res, st, 0);
+    xe_out(res, st, 0);
+    return st;
 }
 
 // XeStat.Slow with its case (xe_out's list) in the gas field.
 @total @span(m, XE_BYTES, res, XE_RES) @pre(sub <= 20) fn xe_slow(m: u64, res: u64, sub: u64) -> u64 {
     xe_count(m, XeStat.Slow);
-    return xe_out(res, XeStat.Slow, sub);
+    xe_out(res, XeStat.Slow, sub);
+    return XeStat.Slow;
 }
 
 // The case of xe_tx's first refusal (the record's fields).
@@ -1099,7 +1101,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
         return wo;
     }
     xe_count(m, st);
-    @ignore("writes the result record; its return only echoes st") xe_out(res, st, used);
+    xe_out(res, st, used);
     return wo;
 }
 
