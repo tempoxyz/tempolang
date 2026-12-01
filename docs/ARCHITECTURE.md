@@ -11116,21 +11116,17 @@ on its own:
    gen0 miscompile at once: a let declared in a branch and read after it
    read the word an earlier call or op left (tests/dst/stale.tl); gen0 now
    zeroes such lets at the op's entry (no committed pc_lg module has one).
-   Walks differ by design where the reference runs out of gas: interp.tl
-   reverts a walk past 65,536 links or 16,384 journalled writes with the
-   walk's token, while the module meters every link read (the node charges
-   gas, so a cycle ends the call out of gas first) and stops at 2^24 links.
-   The DST has no gas, so the host applies interp's limit: dst-host.sh puts
-   one call of g0host.tl's gh_walk at the top of each walk loop of the
-   host's copy of the module (gen0's output is unchanged), which ends the
-   op under interp's own condition (the walk's links so far, the op's
-   writes); the host puts the op's writes back, as interp's revert does,
-   and dst/native_g0.tl reports the revert with the walk's token. The
-   host's write log holds interp's whole journal (81,920 writes, where it
-   stopped at 4,096) and its reply lists each written cell once.
-   tests/lang3/walk.tl (cyclic lists) runs in dst.run in all four modes,
-   and tests/dst/walk_jr.tl ends a walk one write either side of the
-   journal limit, so a host limit one off fails the DST.
+   Walks: the reference's walk has no limit of its own (its gas ends it,
+   each link reading metered cells), and gen0's loop stops at 2^24 links,
+   which no transaction's gas reaches; interp.tl's walk takes the same cap
+   and stops there too, journalling each cell once per op so that a long
+   walk never fills its journal. The DST lowers the cap on both sides to
+   dst/native_g0.tl's DN_WALK_CAP (4,096 links): load_gen sets interp's
+   it_walk_cap, and dst-host.sh rewrites the cap in each walk loop's head
+   of the host's copy of the module (gen0's output is unchanged), so a
+   cyclic list ends fast and at the same link. The host's reply lists each
+   written cell once. tests/lang3/walk.tl (cyclic lists) runs in dst.run
+   in all four modes, and a host cap one off fails it.
 3. The gen.tl benches go: tlbench, tests/batch.tl and opbench (with
    scripts/opbench*.sh and its run in scripts/engine/run_box.sh's exec
    step) are deleted.
@@ -11222,8 +11218,8 @@ on its own:
      path: each forked predicate with its outcome.
    - Assumptions, stated rather than checked: a bool cell holds 0 or 1
      (gen0 reads a bool cell as word != 0, as the Rust reference does; interp
-     reads the word); a walk ends within interp's 65,536 links (the
-     module's bound is 2^24; the reference runs out of gas first); an array
+     reads the word); a walk ends within 2^24 links (interp's cap and the
+     module's; the reference runs out of gas first); an array
      argument is no longer than its declared length (the ABI decoder checks
      it). A source local carried from one loop step to the next is an
      unknown on both sides, so a program that needs one fails validation

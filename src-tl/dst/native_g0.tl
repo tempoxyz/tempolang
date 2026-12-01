@@ -10,10 +10,11 @@
 // answers with the outcome and every cell the op wrote, which go into
 // dst/store.tl's store, where the DST compares them with the interpreter.
 // The module's outcome is 0, the 1-based error of errs.tl's table (as gen0
-// numbers it), or LR_FAULT, which no error index equals. A walk the host
-// ended where interp.tl reverts it (DN_WALK + its statement, g0host.tl's
-// GH_WALK) reverts with the walk's token, as interp.tl names that revert:
-// the token joins the error table at its first such revert (dn_walk_e).
+// numbers it), or LR_FAULT, which no error index equals. Walks stop after
+// DN_WALK_CAP links on both sides: load_gen lowers interp.tl's cap to it,
+// and scripts/dst-host.sh the cap at the head of each walk loop of the
+// host's copy of the module (gen0's 2^24), so a cyclic list ends fast and
+// at the same link.
 // Needs rt.tl, sys.tl, u256.tl, parse.tl, errs.tl, gen0.tl and
 // dst/store.tl; runs from the repository root (scripts/dst-host.sh,
 // src-tl and seed/tlc).
@@ -22,7 +23,7 @@ const DST_MAX_OPS = 64;
 const DST_MAX_ERRS = 256;
 const DN_MISS = 4294967294;
 const DN_READY = 8314034186051424256;
-const DN_WALK = 1099511627776;
+const DN_WALK_CAP = 4096;
 const DN_FD_SAVE = 63;
 
 var dst_err_s: [u64; DST_MAX_ERRS];
@@ -30,8 +31,6 @@ var dst_err_e: [u64; DST_MAX_ERRS];
 @range(256) var dst_n_err: u64;
 var dst_argi: [u64; MAX_PARAMS];
 var dn_on: u64;
-// The 1-based error index of the walk token's entry; 0 until a walk reverts.
-var dn_walk_e: u64;
 var dn_pid: u64;
 var dn_wfd: u64;
 var dn_rfd: u64;
@@ -322,7 +321,7 @@ fn load_gen() -> u64 {
         e = e + 1;
     }
     dst_n_err = ne;
-    dn_walk_e = 0;
+    it_walk_cap = DN_WALK_CAP;
     if dn_word() != DN_READY {
         rt_fatal(79);
         return 0;
@@ -381,33 +380,6 @@ fn native_run(op: u64) -> u64 {
         rt_fatal(79);
         return 0;
     }
-    if r >= DN_WALK && r - DN_WALK < MAX_STMTS {
-        return dn_walk_err(r - DN_WALK);
-    }
     return r;
-}
-
-// The error index of the revert a walk past interp.tl's limits makes
-// (statement s, a walk: parse.tl walk_stmt's kind 4 with no array): its
-// token, the walk keyword, added to the table the first time.
-fn dn_walk_err(s: u64) -> u64 {
-    if s >= MAX_STMTS || s >= n_stmts || sk[s] != 4 || s_b[s] != NIL {
-        rt_fatal(2);
-        return 0;
-    }
-    if dn_walk_e != 0 {
-        return dn_walk_e;
-    }
-    let t = s_f[s];
-    let ne = dst_n_err;
-    if t >= MAX_TOKS || ne >= DST_MAX_ERRS {
-        rt_fatal(75);
-        return 0;
-    }
-    dst_err_s[ne] = tk_s[t];
-    dst_err_e[ne] = tk_e[t];
-    dst_n_err = ne + 1;
-    dn_walk_e = ne + 1;
-    return ne + 1;
 }
 @halts("a test or tool: bad input or a failed check stops it");

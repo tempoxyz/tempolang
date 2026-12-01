@@ -46,17 +46,28 @@ const STOP_UNDERFLOW = 3;
 // lang3: a DivV by zero (a checked program never divides by zero).
 const STOP_DIVZERO = 4;
 
-// A walk past IT_WALK_FUEL links, or whose writes would fill the journal (a
-// cycle, which the reference walks until its gas runs out), reverts with the
-// walk's token as its name.
-const IT_WALK_FUEL = 65536;
-const IT_WALK_JR = 16384;
+// A walk runs at most it_walk_cap links (IT_WALK_FUEL unless a driver
+// lowers it), then stops: the cap of gen0's loop. The reference's walk has
+// no limit of its own; its gas ends it, each link reading metered cells,
+// long before 2^24 links. The DST lowers the cap on both of its sides
+// (dst/main.tl DST_WALK_CAP, scripts/dst-host.sh), so a cyclic list ends
+// fast there and at the same link.
+const IT_WALK_FUEL = 16777216;
+// The journal's bound in entries (as many as the table's).
+const IT_JR_MAX = 134217728;
+// IT_JR_MAX * JR_WORDS: the journal's bound in words
+const IT_JR_WORDS = 1744830464;
 
 @range(140737488355328) var tab: u64;
 @range(134217728) var tab_cap: u64;
 @range(134217728) var tab_used: u64;
 @range(140737488355328) var jr: u64;
-@range(81922) var jr_n: u64;
+@range(134217728) var jr_n: u64;
+// The journal's room in entries, and the op's stamp: an entry whose word 0
+// is it_ep was journaled in this op (1 is a used entry without a stamp).
+@range(134217728) var jr_cap: u64;
+var it_ep: u64;
+@range(16777216) var it_walk_cap: u64;
 @range(140737488355328) var vs: u64;
 @range(65537) var vs_n: u64;
 // The journal's and value stack's sizes in bytes, as allocated; the table
@@ -82,11 +93,14 @@ fn interp_init() -> u64 {
     tab_cap = 64;
     tab = ip_alloc(tab_cap * ENT_WORDS * 8);
     tab_used = 0;
-    // Each statement runs at most once per operation, a for loop's or a
-    // walk's body once per element or link: the journal has IT_WALK_JR
-    // entries more, which a walk stops short of (a for loop's arrays are
-    // short), and the value stack never outgrows its size.
-    let jb = (n_stmts + 1 + IT_WALK_JR) * JR_WORDS * 8 + IP_PAD;
+    // The journal holds a cell's first write of an op (jput), and grows
+    // with the op's cells (jr_grow); the value stack never outgrows its
+    // size.
+    let jc = n_stmts + 64;
+    let jb = jc * JR_WORDS * 8 + IP_PAD;
+    jr_cap = jc;
+    it_ep = 1;
+    it_walk_cap = IT_WALK_FUEL;
     let vb = (n_exprs + 1) * 32 + IP_PAD;
     jr = ip_alloc(jb);
     jr_bytes = jb;
@@ -307,6 +321,7 @@ fn st_grow() -> u64 {
             }
             // The new table has room: it holds fewer entries than the old.
             let n = ent(st_ix(load64(e + 8), IS_T2, IS_CUR, 1));
+            store64(n, load64(e));
             j = 0;
             while j < 4 fuel 4 {
                 store64(n + 80 + j * 8, load64(e + 80 + j * 8));
@@ -784,9 +799,34 @@ fn it_eval_cond(a0: u64, n: u64) -> u64 {
     return 1;
 }
 
+// Double the journal's room, keeping its records.
+fn jr_grow() -> u64 {
+    let c = jr_cap;
+    if c > IT_JR_MAX / 2 {
+        fail(K_LIMIT, 0);
+    }
+    let nb = c * 2 * JR_WORDS * 8 + IP_PAD;
+    let nj = ip_alloc(nb);
+    let lim = c * JR_WORDS;
+    let w = 0;
+    while w < lim && w < IT_JR_WORDS fuel IT_JR_WORDS {
+        store64(ip_win(nj, nb, w * 8, 8), load64(ip_win(jr, jr_bytes, w * 8, 8)));
+        w = w + 1;
+    }
+    jr = nj;
+    jr_bytes = nb;
+    jr_cap = c * 2;
+    return 0;
+}
+
+// One journal record: (s, IS_K0, IS_K1) and its old value IS_CUR, which
+// rollback puts back (oracle/native_g0.tl journals a module's writes so).
 fn journal(s: u64) -> u64 {
     let n = jr_n;
-    if n > MAX_STMTS + IT_WALK_JR {
+    if n >= jr_cap {
+        jr_grow();
+    }
+    if n >= IT_JR_MAX {
         fail(K_LIMIT, 0);
     }
     let e = blk_at(IP_JR, n * JR_WORDS * 8);
@@ -802,9 +842,37 @@ fn journal(s: u64) -> u64 {
     return 0;
 }
 
+// state[(s, IS_K0, IS_K1)] = IS_V, an assignment's write, IS_CUR the cell's
+// value before it: journaled (key and old value) on the cell's first write
+// in the op, which rollback puts back; a later write of the cell needs no
+// record, nor does 0 into an absent cell (nothing changes). The entry then
+// carries the op's stamp (st_grow drops one holding 0, whose next nonzero
+// write is journaled again: its record restores the 0 an earlier one
+// follows).
+fn jput(s: u64) -> u64 {
+    let x = st_ix(s, IS_K0, IS_K1, 0);
+    let rec = 1;
+    if x != IP_NOIX {
+        if load64(ent(x)) == it_ep {
+            rec = 0;
+        }
+    } else if u_is_zero(IS_V) {
+        rec = 0;
+    }
+    if rec {
+        journal(s);
+    }
+    st_put(s, IS_K0, IS_K1, IS_V);
+    let y = st_ix(s, IS_K0, IS_K1, 0);
+    if y != IP_NOIX {
+        store64(ent(y), it_ep);
+    }
+    return 0;
+}
+
 fn rollback() -> u64 {
     let fk681 = 0;
-    while fk681 < MAX_STMTS && jr_n > 0 fuel MAX_STMTS {
+    while fk681 < IT_JR_MAX && jr_n > 0 fuel IT_JR_MAX {
         jr_n = jr_n - 1;
         let e = blk_at(IP_JR, jr_n * JR_WORDS * 8);
         let j = 0;
@@ -817,7 +885,7 @@ fn rollback() -> u64 {
         st_put(load64(e), IS_K0, IS_K1, IS_V);
         fk681 = fk681 + 1;
     }
-    if fk681 >= MAX_STMTS {
+    if fk681 >= IT_JR_MAX {
         if jr_n > 0 {
             fail(K_LIMIT, 0);
         }
@@ -927,11 +995,7 @@ fn exec_block(s: u64) -> u64 {
             if s >= MAX_STMTS {
                 fail(K_LIMIT, 0);
             }
-            journal(s_b[s]);
-            if s >= MAX_STMTS {
-                fail(K_LIMIT, 0);
-            }
-            st_put(s_b[s], IS_K0, IS_K1, IS_V);
+            jput(s_b[s]);
         } else if k == 4 && s_b[s] == NIL {
             // a walk (lang3, parse.tl walk_stmt): the cursor (argument s_a)
             // the head cell s_wh's value, then the body and the cursor
@@ -946,7 +1010,7 @@ fn exec_block(s: u64) -> u64 {
             }
             pop(IS_V);
             let n = 0;
-            while n < IT_WALK_FUEL && jr_n < IT_WALK_JR && (limb[IS_V * 4] != 0 || limb[IS_V * 4 + 1] != 0 || limb[IS_V * 4 + 2] != 0 || limb[IS_V * 4 + 3] != 0) fuel IT_WALK_FUEL {
+            while n < it_walk_cap && (limb[IS_V * 4] != 0 || limb[IS_V * 4 + 1] != 0 || limb[IS_V * 4 + 2] != 0 || limb[IS_V * 4 + 3] != 0) fuel IT_WALK_FUEL {
                 let q = 0;
                 while q < 4 fuel 4 {
                     limb[(IS_ARG + ep) * 4 + q] = limb[IS_V * 4 + q];
@@ -968,16 +1032,6 @@ fn exec_block(s: u64) -> u64 {
                 u_zero(IS_K1);
                 st_get(IS_V, s_wn[s], IS_K0, IS_K1);
                 n = n + 1;
-            }
-            if limb[IS_V * 4] != 0 || limb[IS_V * 4 + 1] != 0 || limb[IS_V * 4 + 2] != 0 || limb[IS_V * 4 + 3] != 0 {
-                let t = s_f[s];
-                if t >= MAX_TOKS {
-                    fail(K_LIMIT, 0);
-                }
-                stop = STOP_REVERT;
-                stop_s = tk_s[t];
-                stop_e = tk_e[t];
-                return 0;
             }
         } else if k == 4 {
             // a for loop (lang3): the body once per element of the array
@@ -1063,6 +1117,11 @@ var it_aptr: [u64; MAX_PARAMS];
 // (it_args_ok).
 fn interp_call(op: u64) -> u64 {
     jr_n = 0;
+    // a fresh stamp: no entry is journaled in this op yet
+    it_ep = wadd(it_ep, 1);
+    if it_ep < 2 {
+        it_ep = 2;
+    }
     vs_n = 0;
     stop = STOP_NONE;
     let i = 0;

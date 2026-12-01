@@ -111,12 +111,11 @@ theorem Rk_walk {u : Nat → Bool} {c : Ledger.Ctx} {ep next : Nat} {ns : Bool} 
 
 /-- A walk's turn: the body from c with the cursor bound, then the rest of the walk. -/
 theorem Rk_walk_step {f : Ledger.Ctx → Except Ledger.Stop Ledger.Ctx} {c : Ledger.Ctx} {ep next fuel v : Nat}
-    {Ks : List (Ledger.Ctx → Except Ledger.Stop Ledger.Ctx)} (hv : v ≠ 0) (hj : c.writes < Ledger.walkJournal) :
+    {Ks : List (Ledger.Ctx → Except Ledger.Stop Ledger.Ctx)} (hv : v ≠ 0) :
     Rk c (Ledger.walkLoop f ep next true (fuel + 1) v :: Ks) =
       Rk { c with args := Ledger.upd c.args ep v }
         (f :: (fun c' => Ledger.walkLoop f ep next true fuel (c'.store.get (next, 0, 0)) c') :: Ks) := by
-  have hj' : ¬ Ledger.walkJournal ≤ c.writes := by omega
-  simp only [Rk, Ledger.walkLoop, hv, hj', ite_false, ite_true, bind, Except.bind]
+  simp only [Rk, Ledger.walkLoop, hv, ite_false, bind, Except.bind]
   cases f _ <;> rfl
 
 theorem Rk_walk_stop {f : Ledger.Ctx → Except Ledger.Stop Ledger.Ctx} {c : Ledger.Ctx} {ep next fuel : Nat}
@@ -124,16 +123,11 @@ theorem Rk_walk_stop {f : Ledger.Ctx → Except Ledger.Stop Ledger.Ctx} {c : Led
     Rk c (Ledger.walkLoop f ep next true fuel 0 :: Ks) = Rk c Ks := by
   cases fuel <;> simp only [Rk, Ledger.walkLoop, ite_true]
 
-/-- A walk that stops early: no fuel, or the journal full, with the cursor not 0. -/
-theorem Rk_walk_early {f : Ledger.Ctx → Except Ledger.Stop Ledger.Ctx} {c : Ledger.Ctx} {ep next fuel v : Nat}
-    {Ks : List (Ledger.Ctx → Except Ledger.Stop Ledger.Ctx)} (hv : v ≠ 0)
-    (h : fuel = 0 ∨ Ledger.walkJournal ≤ c.writes) :
-    Rk c (Ledger.walkLoop f ep next true fuel v :: Ks) = .error (.revert "walk") := by
-  rcases fuel with _ | fuel
-  · simp only [Rk, Ledger.walkLoop, hv, ite_false]
-  · rcases h with h | h
-    · omega
-    · simp only [Rk, Ledger.walkLoop, hv, h, ite_false, ite_true]
+/-- A walk out of fuel stops where it is, whatever its cursor (gen0's loop at its cap). -/
+theorem Rk_walk_out {f : Ledger.Ctx → Except Ledger.Stop Ledger.Ctx} {c : Ledger.Ctx} {ep next v : Nat}
+    {Ks : List (Ledger.Ctx → Except Ledger.Stop Ledger.Ctx)} :
+    Rk c (Ledger.walkLoop f ep next true 0 v :: Ks) = Rk c Ks := by
+  simp only [Rk, Ledger.walkLoop]
 
 theorem Rk_ite_t {u : Nat → Bool} {c : Ledger.Ctx} {cs : List Ledger.Atom} {t f L : List Ledger.Stmt}
     {Ks : List (Ledger.Ctx → Except Ledger.Stop Ledger.Ctx)} (hb : Ledger.evalCond c cs = .ok true) :
