@@ -20,12 +20,49 @@ var nbx_k1: [u8; 16] = "TL_NB_SEENK=";
 var nbx_sk: u64;                   // TL_NB_SEENK (read at the first proposal)
 var nbx_np: u64;                   // proposals made
 
+// TL_NB_RCPT=1 (a test knob: tests/node/xe_x3's jgti and jlti inputs): the
+// receipts kept (imp_keep on from the first proposal, as the RPC keeps
+// them), and after each proposal "Q <number> <k> <status> <gas used>
+// <cumulative gas>" for each of its transactions k in block order, so a
+// test reads named transactions' receipts on every path (TL_XE unset, 3, 4,
+// TL_XE_SHARD) and compares them.
+var nbx_k2: [u8; 16] = "TL_NB_RCPT=";
+var nbx_rc: u64;                   // TL_NB_RCPT (read at the first proposal)
+
+fn nbx_rcpt() -> u64 {
+    if imp_keep != 1 || imp_kept_over != 0 || imp_kept_num == 0 {
+        return 0;
+    }
+    let n = imp_kept_n;
+    let k = 0;
+    while k < n && k < IMP_MAX_TX fuel IMP_MAX_TX {
+        let r = imp_kept_m() + k * 32;
+        put('Q'); put(' ');
+        put_num(wsub(imp_kept_num, 1));
+        put(' '); put_num(k);
+        put(' '); put_num(load64(r));
+        put(' '); put_num(load64(r + 16));
+        put(' '); put_num(load64(r + 8));
+        put('
+');
+        k = k + 1;
+    }
+    return 0;
+}
+
 @span(parent, 32, out, 32) fn nb_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if nbx_np == 0 {
         nbx_sk = imp_env(bufaddr(nbx_k1), 12, 0);
+        nbx_rc = imp_env(bufaddr(nbx_k2), 11, 0);
+        if nbx_rc == 1 {
+            imp_keep = 1;
+        }
     }
     let r = xg_propose(parent, view, ts_ms, out);
     nbx_np = wadd(nbx_np, 1);
+    if nbx_rc == 1 && r == 1 {
+        nbx_rcpt();
+    }
     if nbx_sk != 0 && nbx_np == nbx_sk && xe_mode == 3 && x3_h > 0 && x3_h <= PR_MAXTX {
         put('n'); put('b'); put('x'); put(' '); put('s'); put('e'); put('e'); put('n'); put('k'); put(' ');
         nb_hex(x3_rec(x3_h - 1) + XR_SEEN, 32);
