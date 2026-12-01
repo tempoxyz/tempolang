@@ -67,24 +67,29 @@ done
 echo "$LAST"
 # the owner run (store/v2.tl v2nr_, TL_V2_NRUN; the driver's run owner is
 # the owner with the most slots in the model at each create and open):
-# the model and r3 runs again with the run packed (TL_V2_NRUN=1), every
-# page written decoded back
+# the model and r3 runs again with the run packed (1) and resident (2),
+# every page written decoded back and every buffer page compared with
+# the device's; over the file arm 2 must take pages from its buffer
 nr=0
-for n in 1; do
+nra=0
+for n in 1 2; do
     s=1
     while [ "$s" -le "$SEEDS" ]; do
         for b in 2 4; do
             one "nrun $n sim model seed $s bucket $b" env TL_V2_NRUN=$n TL_V2_NRUN_CHECK=1 "$T/sim" $s 8 "$BLOCKS" $b 0 0 0 0 0
-            one "nrun $n file model seed $s bucket $b" env TL_V2_NRUN=$n TL_V2_NRUN_CHECK=1 "$T/file" $s 8 "$BLOCKS" $b "$T/state.v2" 0 0 0 0
+            one "nrun $n file model seed $s bucket $b" env TL_V2_NRUN=$n TL_V2_NRUN_CHECK=1 TL_V2_NRUN_VERIFY=1 "$T/file" $s 8 "$BLOCKS" $b "$T/state.v2" 0 0 0 0
+            [ $n = 2 ] && nra=$((nra + $(echo "$out" | sed -n 's/^v2g_dst nrun .* srca=\([0-9]*\).*/\1/p' | awk '{s+=$1} END {print s+0}')))
             nr=$((nr + 2))
         done
         one "nrun $n file r3 R=2 seed $s restarts" env TL_V2_NRUN=$n TL_V2_NRUN_CHECK=1 "$T/file" $s 8 "$BLOCKS" 4 "$T/state.v2" 1 2 $(( s % 5 + 3 )) 0
+        [ $n = 2 ] && nra=$((nra + $(echo "$out" | sed -n 's/^v2g_dst nrun .* srca=\([0-9]*\).*/\1/p' | awk '{s+=$1} END {print s+0}')))
         one "nrun $n file r3 R=2 seed $s pinned" env TL_V2_NRUN=$n "$T/file" $s 8 "$BLOCKS" 2 "$T/state.v2" 1 2 0 0 0 400 0 1
         nr=$((nr + 2))
         s=$((s + 1))
     done
 done
-echo "v2g nrun runs=$nr"
+echo "v2g nrun runs=$nr buffer pages taken=$nra"
+[ "$nra" -gt 0 ] || { echo "v2g FAIL nrun 2: no page taken from the buffer"; fail=1; }
 # the canary: the 20th finalization's given root off by a bit, model roots over a file
 caught=0
 s=1

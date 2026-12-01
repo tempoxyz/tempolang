@@ -244,17 +244,21 @@ for c in 41 45 46 47; do
     done
     if [ $caught = 0 ]; then echo "v2_kill canary $c NOT caught in 12 seeds"; fail=1; else echo "v2_kill canary $c caught (seed $caught)"; fi
 done
-# The owner run on a file (store/v2.tl v2nr_, TL_V2_NRUN=1: forked merges
-# rewrite the run owner's pages whole and packed): mode K killed (SIGKILL)
-# KILLS / 2 times during those merges and reopened at the last ack or the
-# one after; then D, G and H with every page written decoded back
-# (TL_V2_NRUN_CHECK=1).
+# The owner run on a file (store/v2.tl v2nr_, TL_V2_NRUN=2: forked merges
+# read the run from the shared buffer A and write B, the adoption swaps
+# them): mode K killed (SIGKILL) KILLS / 2 times during resident merges
+# and reopened at the last ack or the one after; then D, G and H at both
+# arms (1, 2) with every page written decoded back and every buffer page
+# compared with the device's (TL_V2_NRUN_CHECK, TL_V2_NRUN_VERIFY); arm 2
+# must take pages from the buffer. Canary 2 (TL_V2NR_CAN=2, a byte of a B
+# page flipped after its seal) must stop the merge child at the next
+# merge's read of it (exit 94).
 rm -rf "$T/n"; mkdir -p "$T/n"
 acked=0
-TL_V2_NRUN=1 "$T/v2k" K $SEED $BLOCKS 2 1 "$T/n/state.v2" 1 1 > /dev/null 2>&1
+TL_V2_NRUN=2 "$T/v2k" K $SEED $BLOCKS 2 1 "$T/n/state.v2" 1 1 > /dev/null 2>&1
 k=1
 while [ $k -le $((KILLS / 2)) ]; do
-    TL_V2_NRUN=1 TL_V2_NRUN_CHECK=1 "$T/v2k" K $SEED $BLOCKS 2 1 "$T/n/state.v2" > "$T/out.n$k" 2>&1 &
+    TL_V2_NRUN=2 TL_V2_NRUN_CHECK=1 "$T/v2k" K $SEED $BLOCKS 2 1 "$T/n/state.v2" > "$T/out.n$k" 2>&1 &
     pid=$!
     ms=$(( (k * 7919 + SEED * 104729) % 600 + 50 ))
     sleep "0.$(printf '%03d' $ms)"
@@ -275,20 +279,22 @@ while [ $k -le $((KILLS / 2)) ]; do
     [ -n "$last" ] && acked=$last
     k=$((k + 1))
 done
-out=$(TL_V2_NRUN=1 TL_V2_NRUN_CHECK=1 "$T/v2k" K $SEED $BLOCKS 2 1 "$T/n/state.v2" 2>&1); rc=$?
+out=$(TL_V2_NRUN=2 TL_V2_NRUN_CHECK=1 "$T/v2k" K $SEED $BLOCKS 2 1 "$T/n/state.v2" 2>&1); rc=$?
 first=$(echo "$out" | head -n 1)
 case "$first" in "open "*" ok") ;; *) echo "v2_kill FAIL nrun last open: $first"; fail=1 ;; esac
 if [ "$rc" -ne 0 ] || [ "$(echo "$out" | tail -n 1)" != done ]; then echo "v2_kill FAIL nrun last run rc=$rc: $(echo "$out" | tail -n 1)"; fail=1; fi
 echo "v2_kill nrun kills=$((KILLS / 2)) last_ack=$acked $(echo "$out" | grep '^v2_dst nrun' | cut -d' ' -f3-)"
 nr=0
-for n in 1; do
+nra=0
+for n in 1 2; do
     s=1
     while [ $s -le $SEEDS ]; do
         for m in D G H; do
             rm -f "$T/f.v2" "$T/f.v2.wal"
-            out=$(env TL_V2_NRUN=$n TL_V2_NRUN_CHECK=1 "$T/v2k" $m $s 150 2 $((s % 2)) 0 1 0 0 "$T/f.v2" 2>&1); rc=$?
+            out=$(env TL_V2_NRUN=$n TL_V2_NRUN_CHECK=1 TL_V2_NRUN_VERIFY=1 "$T/v2k" $m $s 150 2 $((s % 2)) 0 1 0 0 "$T/f.v2" 2>&1); rc=$?
             last=$(echo "$out" | tail -n 1)
             nr=$((nr + 1))
+            [ $n = 2 ] && nra=$((nra + $(echo "$out" | sed -n 's/^v2_dst nrun .* srca=\([0-9]*\).*/\1/p' | awk '{s+=$1} END {print s+0}')))
             case "$last" in
                 *" fail=0") [ $rc -eq 0 ] || { echo "v2_kill FAIL nrun $n $m seed $s rc=$rc: $last"; fail=1; } ;;
                 *) echo "v2_kill FAIL nrun $n $m seed $s rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
@@ -297,6 +303,17 @@ for n in 1; do
         s=$((s + 1))
     done
 done
-echo "v2_kill file nrun runs=$nr"
+echo "v2_kill file nrun runs=$nr buffer pages taken=$nra"
+[ "$SEEDS" -eq 0 ] || [ "$nra" -gt 0 ] || { echo "v2_kill FAIL nrun 2: no page taken from the buffer"; fail=1; }
+s=1; caught=0; code=0
+while [ $s -le 12 ] && [ $caught = 0 ]; do
+    rm -f "$T/f.v2" "$T/f.v2.wal"
+    out=$(env TL_V2_NRUN=2 TL_V2NR_CAN=2 "$T/v2k" G $s 150 2 1 0 1 0 0 "$T/f.v2" 2>&1); rc=$?
+    case "$(echo "$out" | tail -n 1)" in *" fail=0") [ $rc -eq 0 ] || { caught=$s; code=$rc; } ;; *) caught=$s; code=$rc ;; esac
+    s=$((s + 1))
+done
+if [ $caught = 0 ]; then echo "v2_kill nrun canary 2 NOT caught in 12 seeds"; fail=1
+elif [ $code != 94 ]; then echo "v2_kill nrun canary 2 caught (seed $caught) with exit $code, not 94"; fail=1
+else echo "v2_kill nrun canary 2 caught (seed $caught, exit $code)"; fi
 [ $fail -eq 0 ] && echo "v2_kill PASS"
 exit $fail

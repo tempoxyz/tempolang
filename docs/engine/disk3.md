@@ -1225,26 +1225,39 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   more than a page of records is held (V2_MRCAP never binds). When the batch holds fewer staged slots than the
   run has pages, a page no staged slot reaches is kept as it is, so a merge that touches a few pages of
   a big run rewrites only those; with a slot a page or more (a busy owner) every page is cut again, which
-  also packs the split pages an import or the old path left. Pages, the index, the WAL, the superblock,
-  the roots and every reader stay as they were; only how the same sorted records are cut into pages
-  changes. With TL_D3X_LOG=1 each adopted merge's X mstat line (below) ends with nr_ fields, and an
-  in-line merge, which has no adoption, prints that line with k=0, the counters' words 0 and its nr_
-  fields: the run's rewrites, old positions, source pages read from the device and from the page cache, pages and records
-  written, fill (permille of 4,048 bytes), the rewrite's, the FS rewrite's and the whole merge's ms
-  (the resident buffers' fields read 0 until TL_V2_NRUN=2).
+  also packs the split pages an import or the old path left. With TL_V2_NRUN=2 the run is also kept
+  in two shared NORESERVE buffers (A, B; TL_V2_NRUN_MIB each, mapped once at the WAL's open, before
+  anything forks): the merge child streams A instead of the device when A's generation is the fork's and
+  its (pid, cs) list is the index's run, page for page (else it reads the device and counts a fallback),
+  checks each page as `v2_pget` would (kind, checksum, the index's cs; a mismatch is exit 94), and writes
+  each new sealed page and its (pid, cs) into B, B's header last. The merge owner (the stager, or the node
+  without one) swaps them at the adoption once `v2m_adopt` set `v2_gen` and MADV_REMOVEs the old A; a
+  merge that left the run alone keeps A; a wipe or new run of the owner, a run past the buffer and an
+  in-line merge on the file (a restart's settle, a recovery) leave no B, and A is invalidated. A and B are
+  a verified cache of pages the index names: pages, the index, the WAL, the superblock, the roots and
+  every reader stay as they were, and pages are still freed only at the adoption below `v2e_min`. With
+  TL_D3X_LOG=1 each adopted merge's X mstat line (below) ends with nr_ fields, and an in-line merge, which
+  has no adoption, prints that line with k=0, the counters' words 0 and its nr_ fields: the run's rewrites, old
+  positions, source pages read from the device and from the page cache, pages taken from A, fallbacks,
+  pages and records written, fill (permille of 4,048 bytes), B pages and overflows, verified pages, the
+  rewrite's, the FS rewrite's and the whole merge's ms, and the totals' swaps, carries, invalidations
+  and in-line merges.
 
   | Switch | Default | What |
   |---|---|---|
-  | TL_V2_NRUN | 0 | 1: the Nonce owner's run rewritten whole and packed |
+  | TL_V2_NRUN | 0 | 1: the Nonce owner's run rewritten whole and packed; 2: also resident in A/B |
+  | TL_V2_NRUN_MIB | 1024 | each buffer's size (MiB); a run past it falls back and invalidates A |
   | TL_V2_NRUN_CHECK | 0 | 1: every page the run rewrite writes decoded back and compared with its records (a difference is corruption, exit 94) |
-  | TL_V2NR_CAN | 0 | tests: 4 one old position's Replace dropped |
+  | TL_V2_NRUN_VERIFY | 0 | 1: every page taken from A also read from the device and compared byte for byte (a difference is corruption, exit 94) |
+  | TL_V2NR_CAN | 0 | tests: 1 the swap skipped, 2 a B page's byte flipped after its seal, 3 A taken without its generation and (pid, cs) list and kept without a B, 4 one old position's Replace dropped |
 
-  Tests: tests/store/v2_dst.sh, v2g.sh and v2_kill.sh run their drivers at TL_V2_NRUN=1 (the run owner:
-  the driver's owner with the most slots), canary 4 caught by the index checks or the state comparison;
-  tests/node/state_disk3/run.sh `nrun_runs` (NRUN_ONLY=1) runs the nonce workload in-line and under the
-  stager, destroys too, at 0 and 1 with merges every block and every 32, TL_V2_RECHECK=1 and
-  TL_D3H_CHECK=1: every G/E/R/C line as full mode's and the precompile's db state alike across the arms,
-  and arm 1 killed and reopened. Not yet measured on a bench box: off until an A/B.
+  Tests: tests/store/v2_dst.sh, v2g.sh and v2_kill.sh run their drivers at TL_V2_NRUN=1 and 2 (the run
+  owner: the driver's owner with the most slots), the canaries caught (1 by the fallback count, 2 by exit
+  94, 3 by the self-check or the state comparison, 4 by the index checks); tests/node/state_disk3/run.sh
+  `nrun_runs` (NRUN_ONLY=1) runs the nonce workload in-line and under the stager, destroys too, at 0, 1
+  and 2 with merges every block and every 32, TL_V2_RECHECK=1 and TL_D3H_CHECK=1: every G/E/R/C line as
+  full mode's and the precompile's db state alike across the arms, and arm 2 killed and reopened. Not yet
+  measured on a bench box: off until an A/B.
 - **Memory line**: every TL_D3_MEM idle passes between blocks (default 64; 0 none) "state_disk3 mem:
   r3 MiB s max m table MiB t budget MiB b ring MiB r freed MiB f pinned p skipped k": r3's workers'
   trie nodes in use (r3_wstat 7, 128 bytes a unit) summed and the largest worker's, the record table's

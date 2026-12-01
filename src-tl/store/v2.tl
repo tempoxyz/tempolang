@@ -3985,6 +3985,30 @@ fn v2_patch_checks(on: u64) -> u64 {
 // never binds). TL_V2_NRUN_CHECK=1 decodes every page written back and
 // compares it with its records (a difference is corruption, 94).
 //
+// TL_V2_NRUN=2 also keeps the run resident in two shared buffers, A and B
+// (TL_V2_NRUN_MIB each, default 1024; store/v2_merge.tl v2nr_open maps them
+// at the WAL's open, before anything forks). A buffer: a header page (0
+// magic | 8 generation | 16 pages | 24 flags (1: the owner's run unchanged
+// by the merge that wrote it) | 32 owner), then a u64 (pid << 32 | cs) per
+// page from V2NR_TOFF, then the pages in run order from v2nr_poff. A merge
+// that may use them (v2nr_live: a forked merge child, or an in-line merge
+// on the simulated device) streams A instead of reading the device when A
+// is the run it merges over (its generation is v2_gen and its whole (pid,
+// cs) list is the index's), else reads with v2_pget (a fallback), and
+// writes each new sealed page and its (pid, cs) into B, the header last.
+// Each page taken from A gets v2_pget's checks (kind, checksum, the index's
+// cs): a mismatch is corruption (94). TL_V2_NRUN_VERIFY=1 reads every page
+// taken from A from the device too and compares the bytes (a difference
+// is corruption, 94).
+// The merge owner swaps A and B at the adoption (store/v2_merge.tl
+// v2nr_adopt). Only the merge child writes B and only the merge owner
+// swaps; a wipe of the owner, a new run, an in-line merge on a real file
+// or a run past the buffer leaves no B, and the adoption invalidates A.
+// A and B are a cache of pages the index names with the same cs: no page
+// is freed, kept or read by anyone else because of them.
+const V2NR_MAGIC = 5643478720238400002;
+const V2NR_TOFF = 4096;
+const V2NR_BB = 4294967296;        // each buffer's mapping (NORESERVE): TL_V2_NRUN_MIB up to 4096
 const V2NR_WCAP = 8192;           // records the encoder window holds
 const V2NR_SN = 24;               // per-merge counters (v2nr_st)
 const V2NR_SB = 4096;
@@ -4012,32 +4036,48 @@ const V2NR_S_GEN = 14;
 const V2NR_S_FSNS = 15;
 const V2NR_S_KEEP = 17;           // pages no staged slot reached, kept as they were
 const V2NR_S_WHOLE = 18;          // runs rewritten whole (a staged slot a page or more)
-var v2nr_mode: u64;               // TL_V2_NRUN: 0 off, 1 packed rewrite
+var v2nr_mode: u64;               // TL_V2_NRUN: 0 off, 1 packed rewrite, 2 resident buffers too
 var v2nr_own: [u8; 32];           // the run's owner (hashed)
 var v2nr_chk: u64;                // TL_V2_NRUN_CHECK
-var v2nr_can: u64;                // a canary (tests, v2nr_canary: 4)
+var v2nr_ver: u64;                // TL_V2_NRUN_VERIFY
+var v2nr_can: u64;                // a canary (tests, v2nr_canary: 1-4)
 var v2nr_log: u64;                // TL_D3X_LOG: an "X mstat" line per merge (store/v2_merge.tl)
+var v2nr_mib: u64;                // TL_V2_NRUN_MIB
+var v2nr_bufb: u64;               // bytes of each buffer (0: none mapped)
+var v2nr_cap: u64;                // pages each holds
+var v2nr_poff: u64;               // its first page's offset
+@span(V2NR_BB) var v2nr_b0: u64;   // the buffers (0: none mapped)
+@span(V2NR_BB) var v2nr_b1: u64;
+var v2nr_z: [u8; 4096];           // what an accessor answers with no buffer mapped
+var v2nr_ai: u64;                 // 0: b0 is A, 1: b1 is A
+var v2nr_live: u64;               // the generation this merge flips to when it reads A and writes B, else 0
 @span(256) var v2nr_st: u64;      // 256 bytes shared with the merge child (0: v2nr_sl)
 var v2nr_sl: [u64; 32];
 var v2nr_seen: u64;               // this commit's rewrites of the run owner (whole or on the old path; 0: left alone)
 var v2nr_m: u64;                  // records in the encoder window (v2_mr[0, m))
 var v2nr_pre: u64;                // the encoder's page mode
 var v2nr_k1: u64;
+var v2nr_wb: u64;                 // the generation B is written for while the new pages go into it, else 0
+var v2nr_nb: u64;                 // pages in B
 var v2nr_t0: u64;
 var v2nr_kc: [u8; 24] = "TL_V2_NRUN_CHECK=";
+var v2nr_kv: [u8; 24] = "TL_V2_NRUN_VERIFY=";
+var v2nr_km: [u8; 24] = "TL_V2_NRUN_MIB=";
 var v2nr_kl: [u8; 24] = "TL_D3X_LOG=";
 var v2nr_kn: [u8; 24] = "TL_V2_NRUN=";
 
-// The run's owner (hashed) and mode (0 or 1), before the open; the
-// switches from the environment.
+// The run's owner (hashed) and mode (0-2), before the open; the switches
+// from the environment.
 @span(own, 32) fn v2nr_config(own: u64, mode: u64) -> u64 {
-    if mode != 1 {
+    if mode == 0 || mode > 2 {
         v2nr_mode = 0;
         return 0;
     }
     v2_cp32(bufaddr(v2nr_own), own);
     v2nr_mode = mode;
     v2nr_chk = v2r_envk(bufaddr(v2nr_kc), 17, 0, 0, 1);
+    v2nr_ver = v2r_envk(bufaddr(v2nr_kv), 18, 0, 0, 1);
+    v2nr_mib = v2r_envk(bufaddr(v2nr_km), 15, 1024, 1, 4096);
     v2nr_log = v2r_envk(bufaddr(v2nr_kl), 11, 0, 0, 1);
     return 0;
 }
@@ -4052,9 +4092,9 @@ fn v2nr_canary(c: u64) -> u64 {
     return 0;
 }
 
-// TL_V2_NRUN from the environment (0 or 1; the drivers' switch).
+// TL_V2_NRUN from the environment (0-2; the drivers' switch).
 fn v2nr_env_mode() -> u64 {
-    return v2r_envk(bufaddr(v2nr_kn), 11, 0, 0, 1);
+    return v2r_envk(bufaddr(v2nr_kn), 11, 0, 0, 2);
 }
 
 // 1 when haddr hk is the configured run owner (TL_V2_NRUN >= 1).
@@ -4063,6 +4103,112 @@ fn v2nr_env_mode() -> u64 {
         return 0;
     }
     return v2_eq32(hk, bufaddr(v2nr_own));
+}
+
+// The buffers (store/v2_merge.tl v2nr_open): b0 and b1, n bytes of each
+// used.
+@span(b0, V2NR_BB, b1, V2NR_BB) fn v2nr_set_bufs(b0: u64, b1: u64, n: u64) -> u64 {
+    if n < 65536 || n > V2NR_BB {
+        return 0;
+    }
+    v2nr_b0 = b0;
+    v2nr_b1 = b1;
+    v2nr_bufb = n;
+    v2nr_cap = wsub(n, 8192) / 4104;
+    v2nr_poff = wadd(V2NR_TOFF, wmul(wadd(wmul(v2nr_cap, 8), 4095) / 4096, 4096));
+    v2nr_ai = 0;
+    return 0;
+}
+
+// 1 when buffer w (0: A, 1: B) is b0.
+fn v2nr_is0(w: u64) -> u64 {
+    if ((w ^ v2nr_ai) & 1) == 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// Buffer w's word at o (0 with none mapped).
+fn v2nr_hr(w: u64, o: u64) -> u64 {
+    if v2nr_bufb == 0 || o > wsub(v2nr_bufb, 8) {
+        return 0;
+    }
+    if v2nr_is0(w) == 1 {
+        if v2nr_b0 == 0 {
+            return 0;
+        }
+        return pf_r64(v2nr_b0, V2NR_BB, o);
+    }
+    if v2nr_b1 == 0 {
+        return 0;
+    }
+    return pf_r64(v2nr_b1, V2NR_BB, o);
+}
+
+fn v2nr_hw(w: u64, o: u64, v: u64) -> u64 {
+    if v2nr_bufb == 0 || o > wsub(v2nr_bufb, 8) {
+        return 0;
+    }
+    if v2nr_is0(w) == 1 {
+        if v2nr_b0 == 0 {
+            return 0;
+        }
+        return pf_w64(v2nr_b0, V2NR_BB, o, v);
+    }
+    if v2nr_b1 == 0 {
+        return 0;
+    }
+    return pf_w64(v2nr_b1, V2NR_BB, o, v);
+}
+
+// Buffer w's owner field (v2nr_z with none mapped).
+@span(return, 32) fn v2nr_ownp(w: u64) -> u64 {
+    if v2nr_bufb == 0 {
+        return bufaddr(v2nr_z);
+    }
+    if v2nr_is0(w) == 1 && v2nr_b0 != 0 {
+        return mpt_sl(v2nr_b0, V2NR_BB, 32, 32);
+    }
+    if v2nr_b1 == 0 {
+        return bufaddr(v2nr_z);
+    }
+    return mpt_sl(v2nr_b1, V2NR_BB, 32, 32);
+}
+
+// 1 when buffer w holds a run of the configured owner (its magic and owner).
+fn v2nr_valid(w: u64) -> u64 {
+    if v2nr_bufb == 0 || v2nr_hr(w, 0) != V2NR_MAGIC {
+        return 0;
+    }
+    return v2_eq32(v2nr_ownp(w), bufaddr(v2nr_own));
+}
+
+// Buffer w's tag of page i (pid << 32 | cs; 0 past its pages).
+fn v2nr_tag(w: u64, i: u64) -> u64 {
+    if i >= v2nr_cap {
+        return 0;
+    }
+    return v2nr_hr(w, wadd(V2NR_TOFF, wmul(i, 8)));
+}
+
+// Buffer w's page i (v2nr_z past its pages or with none mapped).
+@span(return, 4096) fn v2nr_pg(w: u64, i: u64) -> u64 {
+    if v2nr_bufb == 0 || i >= v2nr_cap {
+        return bufaddr(v2nr_z);
+    }
+    let o = wadd(v2nr_poff, wmul(i, 4096));
+    if v2nr_is0(w) == 1 && v2nr_b0 != 0 {
+        return mpt_sl(v2nr_b0, V2NR_BB, o, 4096);
+    }
+    if v2nr_b1 == 0 {
+        return bufaddr(v2nr_z);
+    }
+    return mpt_sl(v2nr_b1, V2NR_BB, o, 4096);
+}
+
+// Buffer w invalid (its magic cleared).
+fn v2nr_inval(w: u64) -> u64 {
+    return v2nr_hw(w, 0, 0);
 }
 
 // The per-merge counters (in v2nr_st, shared with the merge owner, when
@@ -4098,7 +4244,7 @@ fn v2nr_sadd(k: u64, n: u64) -> u64 {
     return 0;
 }
 
-// A commit's start (v2_commit_data): counters from zero.
+// A commit's start (v2_commit_data): counters from zero, B invalid.
 fn v2nr_begin() -> u64 {
     if v2nr_mode == 0 {
         return 0;
@@ -4110,10 +4256,15 @@ fn v2nr_begin() -> u64 {
     }
     v2nr_seen = 0;
     v2nr_t0 = v2r_ns();
+    if v2nr_mode == 2 && v2nr_live != 0 {
+        v2nr_inval(1);
+        v2nr_hw(1, 16, 0);
+    }
     return 0;
 }
 
-// After the FS rewrite: the counters' generation and time.
+// After the FS rewrite: an owner the commit left alone is carried (B's
+// header says so: A stays the run), and the counters' generation.
 fn v2nr_end() -> u64 {
     if v2nr_mode == 0 {
         return 0;
@@ -4121,11 +4272,92 @@ fn v2nr_end() -> u64 {
     let g = wadd(v2_gen, 1);
     v2nr_sadd(V2NR_S_GEN, g);
     v2nr_sadd(V2NR_S_FSNS, wsub(v2r_ns(), v2nr_t0));
+    if v2nr_mode == 2 && v2nr_live != 0 && v2nr_seen == 0 && v2nr_bufb != 0 {
+        v2_cp32(v2nr_ownp(1), bufaddr(v2nr_own));
+        v2nr_hw(1, 8, g);
+        v2nr_hw(1, 16, 0);
+        v2nr_hw(1, 24, 1);
+        v2nr_hw(1, 0, V2NR_MAGIC);
+    }
     return 0;
 }
 
+// 1 when A is the owner's run at the index (positions from first, k1): its
+// generation the store's and its (pid, cs) list the index's, page for page.
+fn v2nr_src_ok(first: u64, k1: u64) -> u64 {
+    if v2nr_valid(0) == 0 {
+        return 0;
+    }
+    if v2nr_can == 3 {
+        // canary: A taken without its generation or (pid, cs) list
+        return 1;
+    }
+    if v2nr_hr(0, 8) != v2_gen {
+        return 0;
+    }
+    let n = v2nr_hr(0, 16);
+    if n > v2nr_cap {
+        return 0;
+    }
+    let c = 0;
+    let pos = first;
+    let it = 0;
+    while pos != V2X_NONE && it < 4294967296 fuel 4294967296 {
+        it = it + 1;
+        let e = v2x_at(V2Idx.Fs, pos);
+        if v2x_k1(e) != k1 {
+            break;
+        }
+        if c >= n || v2nr_tag(0, c) != ((v2x_pid(e) << 32) | v2x_cs(e)) {
+            return 0;
+        }
+        c = wadd(c, 1);
+        pos = v2x_next(V2Idx.Fs, pos);
+    }
+    if c != n {
+        return 0;
+    }
+    return 1;
+}
+
+// A's page i (the index names pid, cs) into dst with v2_pget's checks: 1,
+// or 0 (v2_corrupt). TL_V2_NRUN_VERIFY: the device's bytes compared too.
+@span(dst, 4096) fn v2nr_from_a(i: u64, pid: u64, cs: u64, dst: u64) -> u64 {
+    if i >= v2nr_hr(0, 16) || i >= v2nr_cap {
+        v2_corrupt(2);
+        return 0;
+    }
+    rlp_copy_from(dst, 4096, 0, v2nr_pg(0, i), 4096, 0, 4096);
+    if pf_page_ok(dst, 4096, PageKind.Fs) == 0 {
+        v2_corrupt(2);
+        return 0;
+    }
+    if v2nr_can != 3 && pf_r32(dst, 4096, 12) != cs {
+        v2_corrupt(2);
+        return 0;
+    }
+    if v2nr_ver == 1 {
+        let q = v2_pgb(9);
+        if v2_pread(pid, q) != 0 {
+            v2_corrupt(2);
+            return 0;
+        }
+        let k = 0;
+        while k < 4096 fuel 512 {
+            if pf_r64(q, 4096, k) != pf_r64(dst, 4096, k) {
+                v2_corrupt(2);
+                return 0;
+            }
+            k = k + 8;
+        }
+        v2nr_sadd(V2NR_S_VER, 1);
+    }
+    v2nr_sadd(V2NR_S_SRCA, 1);
+    return 1;
+}
+
 // The open page (v2_pgb(1)) of the window's first n records written: an
-// entry of the open op, checked back (TL_V2_NRUN_CHECK).
+// entry of the open op, into B, checked back (TL_V2_NRUN_CHECK).
 fn v2nr_flush(n: u64) -> u64 {
     let pg = v2_pgb(1);
     let k2 = v2_k8(v2_mrs(0));
@@ -4136,9 +4368,32 @@ fn v2nr_flush(n: u64) -> u64 {
     v2nr_sadd(V2NR_S_PW, 1);
     v2nr_sadd(V2NR_S_RECS, n);
     v2nr_sadd(V2NR_S_USED, used);
+    if v2nr_wb != 0 {
+        v2nr_bput(pg, pid, cs);
+    }
     if v2nr_chk == 1 {
         v2nr_check(pg, n);
     }
+    return 0;
+}
+
+// The run's next page pg (pid, cs) into B; past the buffer, no B (the
+// adoption invalidates A).
+@span(pg, 4096) fn v2nr_bput(pg: u64, pid: u64, cs: u64) -> u64 {
+    if v2nr_nb >= v2nr_cap {
+        v2nr_wb = 0;
+        v2nr_sadd(V2NR_S_BOVF, 1);
+        return 0;
+    }
+    let d = v2nr_pg(1, v2nr_nb);
+    rlp_copy_from(d, 4096, 0, pg, 4096, 0, 4096);
+    if v2nr_can == 2 && v2nr_nb == 1 {
+        // canary: a byte of a page in B flipped after its seal
+        pf_w8(d, 4096, 100, pf_r8(d, 4096, 100) ^ 1);
+    }
+    v2nr_hw(1, wadd(V2NR_TOFF, wmul(v2nr_nb, 8)), (pid << 32) | cs);
+    v2nr_nb = wadd(v2nr_nb, 1);
+    v2nr_sadd(V2NR_S_BPW, 1);
     return 0;
 }
 
@@ -4258,7 +4513,7 @@ fn v2nr_staged(s: u64) -> u64 {
     let k1 = v2_k8(owner);
     let first = v2_first(V2Idx.Fs, k1);
     if first == V2X_NONE {
-        // a new run: the old path
+        // a new run: the old path (no B: the adoption invalidates A)
         v2nr_seen = wadd(v2nr_seen, 1);
         v2nr_sadd(V2NR_S_OLD, 1);
         return v2_rewrite(V2Idx.Fs, owner, 0, i, j);
@@ -4267,6 +4522,16 @@ fn v2nr_staged(s: u64) -> u64 {
     let r0 = v2_reads;
     let h0 = v2_pc_hits;
     v2nr_seen = wadd(v2nr_seen, 1);
+    let usea = 0;
+    v2nr_wb = 0;
+    v2nr_nb = 0;
+    if v2nr_mode == 2 && v2nr_live != 0 && v2nr_bufb != 0 {
+        usea = v2nr_src_ok(first, k1);
+        if usea == 0 {
+            v2nr_sadd(V2NR_S_FB, 1);
+        }
+        v2nr_wb = wadd(v2_gen, 1);
+    }
     v2nr_pre = PF_FS_BIS;
     if (v2_flags & 1) != 0 {
         v2nr_pre = v2nr_pre | PF_FS_PRE;
@@ -4331,6 +4596,17 @@ fn v2nr_staged(s: u64) -> u64 {
                 v2nr_m = 0;
                 v2_pinit(V2Idx.Fs, v2_pgb(1), owner, v2nr_pre);
             }
+            if v2nr_wb != 0 {
+                // B holds the whole run: the page as it is
+                if usea == 1 {
+                    if v2nr_from_a(np, pid, cs, src) == 0 {
+                        return 2;
+                    }
+                } else if v2_pget(pid, cs, PageKind.Fs, src) == 0 {
+                    return 2;
+                }
+                v2nr_bput(src, pid, cs);
+            }
             v2nr_sadd(V2NR_S_KEEP, 1);
             np = wadd(np, 1);
             pos = nx;
@@ -4341,7 +4617,11 @@ fn v2nr_staged(s: u64) -> u64 {
                 v2_pfree_later(pid);
             }
             nrw = wadd(nrw, 1);
-            if v2_pget(pid, cs, PageKind.Fs, src) == 0 {
+            if usea == 1 {
+                if v2nr_from_a(np, pid, cs, src) == 0 {
+                    return 2;
+                }
+            } else if v2_pget(pid, cs, PageKind.Fs, src) == 0 {
                 return 2;
             }
             let d = v2_decode(V2Idx.Fs, src, owner);
@@ -4385,6 +4665,14 @@ fn v2nr_staged(s: u64) -> u64 {
     if v2nr_m > 0 {
         v2nr_flush(v2nr_m);
         v2nr_m = 0;
+    }
+    if v2nr_wb != 0 {
+        // B's header last: the generation this commit flips to
+        v2_cp32(v2nr_ownp(1), bufaddr(v2nr_own));
+        v2nr_hw(1, 8, v2nr_wb);
+        v2nr_hw(1, 16, v2nr_nb);
+        v2nr_hw(1, 24, 0);
+        v2nr_hw(1, 0, V2NR_MAGIC);
     }
     v2nr_sadd(V2NR_S_RUNS, 1);
     v2nr_sadd(V2NR_S_OLDP, np);

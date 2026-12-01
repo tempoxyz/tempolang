@@ -59,7 +59,7 @@
 # past their wrap with small sizes, at the end.
 # The shared index's banks (store/v2.tl v2sx_*): see sx_runs. SX_ONLY=1:
 # only these.
-# The Nonce precompile's storage as one packed run (TL_V2_NRUN 0, 1):
+# The Nonce precompile's storage as one packed run (TL_V2_NRUN 0, 1, 2):
 # see nrun_runs. NRUN_ONLY=1: only these.
 # DESTROYS_ONLY="2 4": only the nonce runs with destroys of the
 # precompile, for those seeds (see destroy_runs).
@@ -603,15 +603,15 @@ fi
 # TL_V2_NRUN; docs/engine/disk3.md 11): over a store with slot preimages
 # whose precompile holds the ring (hp.v2), the nonce workload in-line
 # (seed 1) and under the stager (seed 3, and seed 2's destroys of the
-# precompile) with the run off (0) and packed (1), each merging every
-# block and every 32 (TL_D3_MERGE_K), every merge rebuilding its dirty
-# buckets from the pages (TL_V2_RECHECK=1), every page written decoded
-# back (TL_V2_NRUN_CHECK=1) and every nonce answer checked
+# precompile) with the run off (0), packed (1) and resident (2), each
+# merging every block and every 32 (TL_D3_MERGE_K), every merge rebuilding
+# its dirty buckets from the pages (TL_V2_RECHECK=1), every page written
+# decoded back (TL_V2_NRUN_CHECK=1) and every nonce answer checked
 # (TL_D3H_CHECK=1): every G, E, R and C line as full mode's, and the
-# store's state afterwards (db state of the precompile) the same in both
-# arms though their pages differ; arm 1 must rewrite runs (the X mstat
-# lines, TL_D3X_LOG=1). Then arm 1 killed (SIGKILL) and reopened: it
-# starts at a commit and passes.
+# store's state afterwards (db state of the precompile) the same in the
+# three arms though their pages differ; arm 1 must rewrite runs and arm 2
+# take pages from its buffer (the X mstat lines, TL_D3X_LOG=1). Then arm 2
+# killed (SIGKILL) and reopened: it starts at a commit and passes.
 # NRUN_ONLY=1: only these.
 NA=0x4e4f4e4345000000000000000000000000000000
 nrun_runs() {
@@ -623,7 +623,7 @@ nrun_runs() {
     "$W/sf" "$NS" "$s" 0 16 "$W/d3.bin" 1 "$m" 400 < "$W/g.lines" > "$W/f.out" || bad "nrun seed $s: full run exit $?"
     X=""; [ "$st" = 1 ] && X="TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1"
     for K in 1 32; do
-      for N in 0 1; do
+      for N in 0 1 2; do
         cp --sparse=always "$W/hp.v2" "$W/r$N.v2"; rm -f "$W/r$N.v2.wal"
         rh=0
         # shellcheck disable=SC2086
@@ -632,24 +632,26 @@ nrun_runs() {
         if [ "$rh" = 0 ]; then cmp_runs "$t" "$W/f.out" "$W/r$N.out"; else bad "$t: exit $rh: $(grep -m1 'state_disk3' "$W/r$N.out")"; fi
         "$W/dt2" db-state "$W/r$N.v2" "$NA" 1000000 > "$W/r$N.json" 2>&1 || bad "$t: db state exit $?"
       done
-      if cmp -s "$W/r0.json" "$W/r1.json"; then ok "nrun seed $s mode $m merge every $K: db state of the precompile alike in arms 0 and 1 ($(wc -c < "$W/r0.json") bytes)"
+      if cmp -s "$W/r0.json" "$W/r1.json" && cmp -s "$W/r0.json" "$W/r2.json"; then ok "nrun seed $s mode $m merge every $K: db state of the precompile alike in arms 0, 1 and 2 ($(wc -c < "$W/r0.json") bytes)"
       else bad "nrun seed $s mode $m merge every $K: db state differs between arms"; fi
       w1=$(grep '^X mstat' "$W/r1.out" | sed -n 's/.* nr_runs=\([0-9]*\).*/\1/p' | awk '{s+=$1} END {print s+0}')
-      if [ "$w1" -ge 1 ]; then ok "nrun seed $s merge every $K: arm 1 rewrote $w1 runs"
-      else bad "nrun seed $s merge every $K: arm 1 rewrote no run"; fi
+      a2=$(grep '^X mstat' "$W/r2.out" | sed -n 's/.* nr_srca=\([0-9]*\).*/\1/p' | awk '{s+=$1} END {print s+0}')
+      f2=$(grep '^X mstat' "$W/r2.out" | sed -n 's/.* nr_fb=\([0-9]*\).*/\1/p' | awk '{s+=$1} END {print s+0}')
+      if [ "$w1" -ge 1 ] && [ "$a2" -ge 1 ]; then ok "nrun seed $s merge every $K: arm 1 rewrote $w1 runs, arm 2 took $a2 pages from its buffer ($f2 fallbacks)"
+      else bad "nrun seed $s merge every $K: arm 1 runs $w1, arm 2 buffer pages $a2"; fi
     done
   done
   "$W/sf" "$STEPS" 2 0 16 "$W/d3.bin" 1 < "$W/g.lines" > "$W/f.out" || :
   for ms in 300 900; do
-    cp --sparse=always "$W/hp.v2" "$W/r1.v2"; rm -f "$W/r1.v2.wal"
-    TL_V2_NRUN=1 TL_D3_MERGE_K=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 "$W/s3" "$STEPS" 2 0 16 "$W/r1.v2" 1 < "$W/g.lines" > /dev/null 2>&1 & kp=$!
+    cp --sparse=always "$W/hp.v2" "$W/r2.v2"; rm -f "$W/r2.v2.wal"
+    TL_V2_NRUN=2 TL_D3_MERGE_K=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 "$W/s3" "$STEPS" 2 0 16 "$W/r2.v2" 1 < "$W/g.lines" > /dev/null 2>&1 & kp=$!
     sleep "0.$(printf '%03d' "$ms")"; kill -9 "$kp" 2>/dev/null || :; wait "$kp" 2>/dev/null || :
     rk=0
-    TL_V2_NRUN=1 TL_V2_NRUN_CHECK=1 TL_D3_MERGE_K=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 "$W/s3" "$STEPS" 99 0 16 "$W/r1.v2" 1 < "$W/g.lines" > "$W/k.out" 2>&1 || rk=$?
+    TL_V2_NRUN=2 TL_V2_NRUN_CHECK=1 TL_D3_MERGE_K=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 "$W/s3" "$STEPS" 99 0 16 "$W/r2.v2" 1 < "$W/g.lines" > "$W/k.out" 2>&1 || rk=$?
     g=$(sed -n 's/^G //p' "$W/k.out")
     if [ "$rk" = 0 ] && [ -n "$g" ] && { [ "$g" = "$(sed -n 's/^G //p' "$W/f.out")" ] || grep -q "^C [0-9]* $g\$" "$W/f.out" || grep -q "^R [Zz] [0-9]* $g " "$W/f.out"; }; then
-      ok "nrun 1: killed at $ms ms, reopened at a commit and passes"
-    else bad "nrun 1: killed at $ms ms, reopen exit $rk root $g: $(head -c 200 "$W/k.out" | tr '\n' ' ')"; fi
+      ok "nrun 2: killed at $ms ms, reopened at a commit and passes"
+    else bad "nrun 2: killed at $ms ms, reopen exit $rk root $g: $(head -c 200 "$W/k.out" | tr '\n' ' ')"; fi
   done
 }
 if [ -n "${NRUN_ONLY:-}" ]; then

@@ -163,7 +163,7 @@ fn v2m_done(f: Flipped) -> u64 {
     v2_abort();
     v2l_reset();
     v2m_merges = wadd(v2m_merges, 1);
-    // an in-line merge: the owner run's counters (v2nr_inl_done)
+    // an in-line merge: the owner run's buffers (v2nr_inl_done)
     return v2nr_inl_done();
 }
 
@@ -173,7 +173,7 @@ fn v2m_merge() -> u64 {
     if v2l_fcount() == 0 {
         return 0;
     }
-    v2nr_mt0 = v2r_ns();
+    v2nr_inl_begin();
     if v2g_on == 1 {
         // given finalizations (store/v2_wal.tl): every merge, in-line ones
         // too (a close's, v2m_start's), drops the wiped owners' tries
@@ -624,8 +624,10 @@ fn v2m_child(ppid: u64) -> ! {
     v2_seg_clear();
     // per-owner counters for the forking process (store/v2.tl V2OC_N)
     v2oc_begin();
-    // the owner run's counters (store/v2.tl v2nr_): this child's merge
+    // the owner run's buffers (store/v2.tl v2nr_): this child reads A and
+    // writes B
     v2nr_kid = ppid;
+    v2nr_live = wadd(v2_gen, 1);
     let t0 = v2r_ns();
     let rc = 0;
     if v2g_jx == 1 {
@@ -1154,7 +1156,7 @@ fn v2m_parse() -> u64 {
     v2_wal_lw = pf_r64(sb, 4096, 120);
     v2_wal_seq = pf_r64(sb, 4096, 128);
     v2_npf = 0;
-    // the owner run's counters (store/v2.tl v2nr_)
+    // the owner run's buffers swapped (store/v2.tl v2nr_)
     v2nr_adopt(g, 0);
     v2l_drop(v2m_kfork);
     v2l_publish();
@@ -1377,7 +1379,7 @@ fn v2m_merge_g(child: u64) -> u64 {
         return 0;
     }
     if child == 0 {
-        v2nr_mt0 = v2r_ns();
+        v2nr_inl_begin();
     }
     v2g_flat_begin();
     let fb = v2f_fb;
@@ -1774,11 +1776,18 @@ fn v2e_reserve_gen() -> u64 {
 
 unitless v2e_view "writes the engine's counters into out (a snapshot) and returns 0; not a consensus view";
 
-// --- the owner run's counters (store/v2.tl v2nr_, TL_V2_NRUN) --------------------
+// --- the owner run's buffers (store/v2.tl v2nr_, TL_V2_NRUN) ---------------------
 // The merge owner (the node, or disk3's stager) maps the run's shared
-// counters once at the WAL's open, before anything forks (v2nr_open); a
-// merge child (v2nr_kid) writes them, and each merge's counters, summed
-// at the adoption (v2nr_adopt), go on the adoption's X mstat line
+// counters and, with TL_V2_NRUN=2, its buffers A and B once at the WAL's
+// open, before anything forks (v2nr_open). A merge child (v2nr_kid) reads A
+// and writes B (v2nr_live); an in-line merge does too on the simulated
+// device (one process), and not on a real file (a restart's or a
+// recovery's in-line merge: A is invalidated after it, and the next forked
+// merge falls back to the device and refills B). At the adoption, after
+// v2m_adopt set v2_gen, the owner swaps them when B is the new
+// generation's run (v2nr_adopt), keeps A when the merge left the run alone
+// (B says so), else invalidates A; the buffer given back is MADV_REMOVEd (store/v2_delta.tl v2l_punch_raw).
+// Each merge's counters, summed here, go on the adoption's X mstat line
 // (v2oc_say: its nr_ fields) with TL_D3X_LOG=1; an in-line merge, which
 // has no adoption, prints the same line (v2oc_line) with k=0 and the
 // counters' words 0.
@@ -1789,7 +1798,9 @@ var v2nr_pv: [u64; 24];
 var v2nr_lb: [u8; 256] = " nr_runs= nr_oldp= nr_pr= nr_ph= nr_srca= nr_fb= nr_pw= nr_recs= nr_fill_pm= nr_bpw= nr_bovf= nr_ver= nr_ms= nr_old= fs_ms= merge_ms= nr_swaps= nr_carry= nr_inval= nr_inline= nr_keep= nr_whole=";
 const V2NR_S_MNS = 16;
 
-// At the WAL's open, before anything forks: the counters' page mapped once.
+// At the WAL's open, before anything forks: the counters' page and the
+// buffers (TL_V2_NRUN=2: V2NR_BB each, TL_V2_NRUN_MIB of each used)
+// mapped once, both invalid.
 fn v2nr_open() -> u64 {
     if v2nr_mode == 0 {
         return 0;
@@ -1797,7 +1808,49 @@ fn v2nr_open() -> u64 {
     if v2nr_st == 0 {
         v2nr_set_st(v2wd_shm(4096));
     }
+    if v2nr_mode == 2 && v2nr_bufb == 0 {
+        // V2NR_BB each (a bounded mapping), TL_V2_NRUN_MIB of it used
+        let n = wmul(v2nr_mib, 1048576);
+        if n > V2NR_BB {
+            n = V2NR_BB;
+        }
+        let b0 = v2wd_shm(V2NR_BB);
+        let b1 = v2wd_shm(V2NR_BB);
+        v2nr_set_bufs(b0, b1, n);
+    }
+    v2nr_inval(0);
+    v2nr_inval(1);
+    v2nr_live = 0;
     return 0;
+}
+
+// An in-line merge's start (not in a merge child): it uses the buffers
+// only on the simulated device.
+fn v2nr_inl_begin() -> u64 {
+    if v2nr_mode == 0 || v2nr_kid != 0 {
+        return 0;
+    }
+    v2nr_live = 0;
+    if v2wd_can_fork() == 0 {
+        v2nr_live = wadd(v2_gen, 1);
+    }
+    v2nr_mt0 = v2r_ns();
+    return 0;
+}
+
+// Buffer w invalid and its memory given back.
+fn v2nr_drop(w: u64) -> u64 {
+    v2nr_inval(w);
+    if v2nr_bufb == 0 {
+        return 0;
+    }
+    if v2nr_is0(w) == 1 && v2nr_b0 != 0 {
+        return v2l_punch_raw(v2nr_b0, V2NR_BB);
+    }
+    if v2nr_b1 == 0 {
+        return 0;
+    }
+    return v2l_punch_raw(v2nr_b1, V2NR_BB);
 }
 
 // An in-line merge's end (v2m_done, not in a merge child).
@@ -1806,7 +1859,17 @@ fn v2nr_inl_done() -> u64 {
         return 0;
     }
     v2nr_sset(V2NR_S_MNS, wsub(v2r_ns(), v2nr_mt0));
-    return v2nr_adopt(v2_gen, 1);
+    if v2nr_live != 0 {
+        v2nr_live = 0;
+        return v2nr_adopt(v2_gen, 1);
+    }
+    if v2nr_mode == 2 && v2nr_bufb != 0 {
+        v2nr_drop(0);
+        v2nr_inval(1);
+    }
+    v2nr_cum[27] = wadd(v2nr_cum[27], 1);
+    v2nr_take();
+    return v2nr_report(v2_gen, 1);
 }
 
 // The merge's counters into the totals.
@@ -1822,13 +1885,41 @@ fn v2nr_take() -> u64 {
     return 0;
 }
 
-// The merge owner, once generation g is adopted (v2m_adopt, or after an
-// in-line merge: inl 1): the merge's counters.
+// The merge owner, once generation g is adopted (v2m_adopt, or an in-line
+// merge on the simulated device): B swapped in when it is g's run, A kept
+// when the merge left the run alone, else A invalid (inl 1: in-line).
 fn v2nr_adopt(g: u64, inl: u64) -> u64 {
     if v2nr_mode == 0 {
         return 0;
     }
     v2nr_take();
+    if v2nr_mode == 2 && v2nr_bufb != 0 {
+        if v2nr_valid(1) == 1 && v2nr_hr(1, 8) == g {
+            if v2nr_hr(1, 24) == 1 {
+                // the run unchanged by the merge: A, if it was the run
+                // the merge forked over, is still it
+                if v2nr_valid(0) == 1 && v2nr_hr(0, 8) == wsub(g, 1) {
+                    v2nr_hw(0, 8, g);
+                    v2nr_cum[25] = wadd(v2nr_cum[25], 1);
+                }
+                v2nr_inval(1);
+            } else if v2nr_can == 1 {
+                // canary: the swap skipped (the next merge falls back)
+                v2nr_drop(1);
+            } else {
+                v2nr_ai = 1 - (v2nr_ai & 1);
+                v2nr_drop(1);
+                v2nr_cum[24] = wadd(v2nr_cum[24], 1);
+            }
+        } else if v2nr_can == 3 && v2nr_valid(0) == 1 {
+            // canary: A kept as the new generation's without a B
+            v2nr_hw(0, 8, g);
+        } else {
+            v2nr_drop(0);
+            v2nr_inval(1);
+            v2nr_cum[26] = wadd(v2nr_cum[26], 1);
+        }
+    }
     return v2nr_report(g, inl);
 }
 
