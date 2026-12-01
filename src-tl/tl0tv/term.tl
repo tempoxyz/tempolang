@@ -8,13 +8,12 @@
 // set of rewrites, each an identity of 64-bit arithmetic (listed at
 // tvt_mk2); what they leave goes to the bit-blaster (tl0tv/blast.tl).
 //
-// Booleans are terms whose value is 0 or 1 (tvt_ub <= 1): EQ, ULT, SLT
-// and the and, or, xor and ite of booleans. Every term records an upper
-// bound of its value (ub) and a mask of the bits that may be 1 (mb), both
-// computed from its operands alone, so they hold for every input; the
-// rewrites that use them (a sum that cannot carry, a product whose high
-// half is 0, a mask that keeps every bit that may be set) are sound for
-// the same reason.
+// Booleans are terms whose value is 0 or 1 (tvt_ub <= 1): EQ, ULT, SLT and the
+// and, or, xor and ite of booleans. Every term records an upper bound of its
+// value (ub) and a mask of the bits that may be 1 (mb), both computed from its
+// operands alone, so they hold for every input; the rewrites that use them (a
+// sum that cannot carry, a product whose high half is 0, a mask that keeps
+// every bit that may be set) are sound for the same reason.
 //
 // Terms are created after their operands, so a forward pass over the
 // indexes evaluates every term (tvt_eval_all) once the inputs have values.
@@ -403,9 +402,8 @@ var tvt_cval: [u64; 96];
     return tvt_isk(t) && tvt_v(t) == 1;
 }
 
-// ---- the rewrites ----
-// Each is an identity over 64-bit values (k, k1, k2 constants, b a
-// boolean, x, y, p, q any terms):
+// ---- the rewrites ---- Each is an identity over 64-bit values (k, k1, k2
+// constants, b a boolean, x, y, p, q any terms):
 //   commutative operators: the constant second, else the lower index first
 //   x + 0 = x;  (x + k1) + k2 = x + (k1 + k2);  x - k = x + (0 - k);  x - x = 0
 //   x * 0 = 0;  x * 1 = x;  x * 2^k = x << k
@@ -737,9 +735,8 @@ var tvt_cval: [u64; 96];
     return tvt_xor(tvt_ult(a, b), tvt_k(1));
 }
 
-// ---- evaluation ----
-// tvt_val[t] for every term t below tvt_n, once the caller has set the
-// value of every VAR and load term in tvt_val.
+// ---- evaluation ---- tvt_val[t] for every term t below tvt_n, once the caller
+// has set the value of every VAR and load term in tvt_val.
 var tvt_val: [u64; TVT_CAP];
 
 @total fn tvt_eval_all() -> u64 {
@@ -846,8 +843,4 @@ var tvt_opn: [u8; 128] = "? k v ld64 ld8 + - * mulh / % & | ^ << >> sar rotl bsw
     }
     put(')');
     return 0;
-}
-
-@total fn tvt_print(t: u64) -> u64 {
-    return tvt_print_d(4, t);
 }

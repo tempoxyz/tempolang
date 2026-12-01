@@ -711,17 +711,26 @@ proves the statement for w_add_c_s and the w_store4_s it calls:
 `Tl0.X86.Add.refines`; Tl0/X86Sub.lean and Tl0/X86Neg.lean do w_sub_s and w_neg_s (the executor to the call, Tl0.X86.Word.run for the
 callee, the executor to the return).
 
-At seed 1e7302a7 (tl0c c7a61f1a: a checked function whose @span a call
-leaves unproven checks the region's end on entry) tl0c's code for
-w_store4_s, w_lt_s, w_load_be32_s, w_store_be32_s, w_add_c_s, w_sub_s and
-w_neg_s changed, and tl0tv no longer validates them: it finds inputs where
-the new entry check traps and tl0's semantics returns. Their statements
-(Tl0/X86Gen/NAME.lean) and proofs (X86Word, X86Cmp, X86Proof/w_load_be32_s,
-X86Proof/w_store_be32_s, X86Add, X86Sub, X86Neg) are about the code of the
-seed each statement records, so they are out of docs/claims.list until
-tl0tv validates the new code and the statements are regenerated and
-re-proved. w_ld, w_st, w_pick, w_nlz32 and w_bswap kept their code (the
-last three moved, and their proofs moved with them) and keep their rows.
+Since tl0c c7a61f1a a checked function whose @span some call leaves
+unproven checks on entry that each span's region ends below 2^47 (gen.tl
+t0_span_entry: for a constant length m, p >= 2^47 - m traps; for n * K, n
+above 2^47 / K, a carry or an end at 2^47 traps), and its code for the
+span's addresses keeps no carry checks. The contract the statements take,
+Tl0.X86.spanPre, says the same: each span is n bytes the source may touch
+whose region ends below 2^47, what the checker proves at every checked call
+(mapped memory lies below 2^47) and what the entry check tests. Under it no
+entry check's jae is taken, so the proofs of w_store4_s, w_lt_s,
+w_load_be32_s, w_store_be32_s, w_add_c_s, w_sub_s and w_neg_s on the new
+code are the old ones with that prefix and without the carry branches.
+
+The semantics (Tl0.Semantics, Tl0.WP) does not run entry checks, the
+@span's as the @pre's (Parse.lean): a call there keeps its callee's
+contract, as a checked caller proves it. tl0c compiles the check only where
+some call leaves the contract unproven (safety.tl sf_pv_sck), which this
+semantics cannot see and tl0tv can (it links tl0c): tl0tv assumes the
+function's own spans as spanPre does, and at a call traps where the
+callee's compiled check would. A run that breaks a contract is outside
+every statement here, so the two agree on everything a statement says.
 
 What the proof trusts: the Lean kernel; Tl0.Semantics; this model (the
 decoder, each instruction form's meaning, the calling convention as

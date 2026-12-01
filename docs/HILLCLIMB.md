@@ -2663,6 +2663,7 @@ exec/word.tl, seed/tlc, TIME=30, JOBS=2:
 | 86c7c3ab (the wide forms modeled, on its own) | 81 | 56 | 0 | 0 | 25 | 67 / 67 |
 | 11d2d420 (both: pruning and the wide forms) | 81 | 61 | 0 | 0 | 20 | 67 / 67 |
 | bdb8b9ea (+ loop cuts; span region ends) | 81 | 62 | 0 | 0 | 19 | 130 / 130 |
+| e79350db + PR 992 (seed f88953ae, @span entry checks modeled; JOBS=16) | 81 | 52 | 0 | 0 | 29 | 106 / 106 (word and std) |
 
 The same 46 functions validate on each of the first three bases, including
 after main moved cold blocks out of line (782045e1), and the solver's own

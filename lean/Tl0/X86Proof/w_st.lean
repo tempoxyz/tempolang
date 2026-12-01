@@ -114,7 +114,8 @@ theorem refines : Gen.w_st.obligation E := by
   | [d, i, v], _ =>
   have hv := hspan (0, 32) (by simp) (by simp)
   dsimp only [List.getElem_cons_zero] at hv
-  obtain ⟨hval, hw⟩ := hv
+  obtain ⟨hval, hw47⟩ := hv
+  have hw : d.toNat + 32 < 2 ^ 64 := by omega
   have hi : i.toNat < 4 := by simpa using hpi
   have harena := arena_of_valid rfl s d.toNat 32 (by decide) hval
   obtain ⟨c, s', hev, hc, hm⟩ := src s d i v harena.1 harena.2.1 harena.2.2 hw hi (by omega)
