@@ -168,10 +168,13 @@ fn xsd_on() -> u64 {
     return xsd_drefs_p;
 }
 
-// Admission's records, the first ns (xe_adm.tl: the pool's memory starts
-// with its slots' records).
-@trusted("xad_at returns k bytes of admission's pool memory (its @span(return, k)), halting when the pool holds fewer; k is ns * XR_SZ with ns at most XAD_PMAX (the precondition), so the product does not wrap") @span(return, ns * XR_SZ) @pre(ns <= XAD_PMAX) fn xsd_aslab(ns: u64) -> u64 {
-    return xad_at(0, ns * XR_SZ);
+// Admission's record slab: the region's first XAD_PMAX records (xe_adm.tl:
+// the pool's memory starts with its slots' records, and a node's pool of
+// XAD_PMIN slots or more holds at least that many bytes; xsd_fork reads in
+// place only then), so every slot a round names lies inside.
+const XSD_ASLB = 134217728;         // XAD_PMAX * XR_SZ: every slot's record
+@span(return, XSD_ASLB) fn xsd_aslab() -> u64 {
+    return xm_at(XM_R_RECS, XSD_ASLB);
 }
 
 // Result cell q of the round.
@@ -269,7 +272,7 @@ fn xsd_fork() -> u64 {
     if xsd_open(xsd_p) != 1 {
         return 0;
     }
-    if XSV_ADM == 1 && xm_len(XM_R_RECS) != 0 && xe_getenv(bufaddr(xsd_k4), 18) != 1 {
+    if XSV_ADM == 1 && xm_len(XM_R_RECS) >= XSD_ASLB && xe_getenv(bufaddr(xsd_k4), 18) != 1 {
         xsd_dir = XsdRecs.InPlace;
     }
     return 1;
@@ -450,7 +453,7 @@ fn xsd_round(n: u64, dir: u64) -> u64 {
         if ns == 0 || ns > XAD_PMAX {
             return 1;
         }
-        f = xy_par(xsd_aslab(ns), ns, xsd_drefm(), n, xsd_resm(), 0, bufaddr(xsd_dg), xsd_p);
+        f = xy_par(xsd_aslab(), XAD_PMAX, xsd_drefm(), n, xsd_resm(), 0, bufaddr(xsd_dg), xsd_p);
     } else {
         f = xy_par(xsd_stgm(), XSD_NMAX, xsd_refm(), n, xsd_resm(), 0, bufaddr(xsd_dg), xsd_p);
     }
