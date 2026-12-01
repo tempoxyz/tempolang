@@ -13,6 +13,9 @@ fn node_start(gen: u64) -> u64 {
     return 0;
 }
 
+// No sealer to start (src-tl/xe/xe_x4.tl x4_warm; xe_none.tl's without xe).
+@init @total fn x4_warm() -> u64 { return 0; }
+
 // Nothing refuses the start (val_glue.tl's: an xe build's TL_XE).
 fn node_refuse() -> u64 {
     return 0;
