@@ -418,12 +418,21 @@ fn v2e_take(slot: u64) -> Pinned {
 }
 
 // In a reader that holds slot until it dies (the node clears a pin whose
-// process is gone): 1 when the slot was reserved for it, else 0.
+// process is gone): 1 when the slot was reserved for it, else 0 with
+// nothing changed (docs/engine/disk3_states.md machine 13: Reserved ->
+// Held only; a slot not reserved (state word 0), with no epoch, or whose
+// layer pin another process holds is refused, so two readers never share
+// one slot and a released slot is never taken again).
 fn v2e_hold(slot: u64) -> u64 {
     if slot == 0 || slot > V2E_SLOTS {
         return 0;
     }
-    if pf_r64(v2e_sp(slot - 1), 16, 0) == 0 {
+    let s = v2e_sp(slot - 1);
+    if pf_r64(s, 16, 0) == 0 || pf_r64(s, 16, 8) != 1 {
+        return 0;
+    }
+    let pp = v2l_pin_pid(slot - 1);
+    if pp != 0 && pp != v2l_getpid() {
         return 0;
     }
     v2l_pin_set(slot - 1, v2l_pin(slot - 1), v2l_getpid());

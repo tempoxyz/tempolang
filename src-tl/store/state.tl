@@ -3124,9 +3124,15 @@ fn st_back(op: StBack, x: u64, y: u64, z: u64)-> ! {
 // Back to an empty state, reusing every slab and table (a store reopened
 // in the same process, as the crash DST does after each power loss):
 // clears only the table cells the records use.
+// Its precondition (docs/engine/disk3_states.md machine 31): no block open,
+// since an open block's records are what the reset unlinks; 1 with nothing
+// reset when one is.
 fn st_tab_reset() -> u64 {
     if st_ready == 0 {
         return st_init();
+    }
+    if st_in_block != 0 {
+        return 1;
     }
     st_q_flush();
     if st_atab == 0 || st_stab == 0 || st_ctab == 0 {
