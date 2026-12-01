@@ -22,3 +22,6 @@ import Tl0.X86Add
 import Tl0.WordSubAst
 import Tl0.X86Gen.w_sub_s
 import Tl0.X86Sub
+import Tl0.WordNegAst
+import Tl0.X86Gen.w_neg_s
+import Tl0.X86Neg

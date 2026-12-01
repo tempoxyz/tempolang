@@ -135,6 +135,20 @@ sha: 739e8d952ef544b700cc813754617deb32917fa904398db9bef43ce434fa914d
 measure: sh scripts/claims.sh --slice src-tl/exec/word.tl w_store4 w_store4_s w_sub w_sub_s | cut -c1-16 | sed 's/^/source sha256 /'
 reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
 
+id: w_neg_s_x86
+claim: tl0c's x86-64 code for exec/word.tl's w_neg_s, with the w_store4_s it calls, refines its tl0 semantics under its @span contract: it returns 0 with the four limbs of 0 - a stored, rsp and the callee-saved registers back, nothing else written outside its frame and its callee's
+scope: the 297 bytes seed/tlc emits for w_neg_s and the 135 of w_store4_s in their program (rt.tl, word.tl, tests/tl0tv/word_main.tl), against src-tl/exec/word.tl w_neg_s and the w_store4, w_store4_s it calls
+status: proved
+trusts: the Lean kernel and its three axioms; tl0's Lean semantics; the x86-64 model and decoder (lean/Tl0/X86.lean); that the bytes are the ELF's (scripts/audit.sh rebuilds the program with seed/tlc and compares each segment); the processor. Not the symbolic executor (lean/Tl0/X86Sym.lean): its soundness is proved
+tcb: lean/Tl0/Semantics.lean lean/Tl0/Syntax.lean lean/Tl0/Parse.lean lean/Tl0/X86.lean
+theorem: Tl0.X86.Neg.refines
+about: src-tl/exec/word.tl:w_neg_s,w_store4,w_store4_s,w_neg
+copy: lean/examples/word_neg.tl
+gen: lean/Tl0/X86Gen/w_neg_s.lean
+sha: 44549e4fbf8026d77289131de0b7f777cf4352a33cdd9c940289bee745a4217f
+measure: sh scripts/claims.sh --slice src-tl/exec/word.tl w_store4 w_store4_s w_neg w_neg_s | cut -c1-16 | sed 's/^/source sha256 /'
+reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
+
 id: lean_det
 claim: tl0's Lean semantics is deterministic: a program has at most one outcome
 scope: lean/Tl0/Semantics.lean (the theorem is in lean/Tl0/Determinism.lean)

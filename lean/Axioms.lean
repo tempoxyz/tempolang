@@ -116,3 +116,7 @@ import Tl0
 #print axioms Tl0.X86.Sub.run
 #print axioms Tl0.X86.Sub.decode_eq
 #print axioms Tl0.X86.Sub.refines
+#print axioms Tl0.X86.Neg.src
+#print axioms Tl0.X86.Neg.run
+#print axioms Tl0.X86.Neg.decode_eq
+#print axioms Tl0.X86.Neg.refines
