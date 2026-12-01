@@ -37,9 +37,10 @@ var vb_sum: u64;
 var vb_hist: [u64; 40];
 var vb_cj: [u64; 4096];             // mode 11's keys
 
-@trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte vb_ts; nanoseconds") fn vb_now() -> u64 {
+// clock_gettime(CLOCK_MONOTONIC) into its own 16-byte vb_ts: nanoseconds.
+@total fn vb_now() -> u64 {
     syscall6(228, 1, bufaddr(vb_ts), 0, 0, 0, 0);
-    return load64(bufaddr(vb_ts)) * 1000000000 + load64(bufaddr(vb_ts) + 8);
+    return wadd(wmul(load64(bufaddr(vb_ts)), 1000000000), load64(bufaddr(vb_ts) + 8));
 }
 
 @trusted("the argv intrinsic: at most 60 bytes of argument i into the 64-byte vb_arg; its length") fn vb_argv(i: u64) -> u64 {

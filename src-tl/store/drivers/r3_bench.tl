@@ -299,9 +299,10 @@ var b_lvk: [u8; 32];
 
 // ---- the run ----
 
-@trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte b_ts; nanoseconds") fn b_now() -> u64 {
+// clock_gettime(CLOCK_MONOTONIC) into its own 16-byte b_ts: nanoseconds.
+@total fn b_now() -> u64 {
     syscall6(228, 1, bufaddr(b_ts), 0, 0, 0, 0);
-    return load64(bufaddr(b_ts)) * 1000000000 + load64(bufaddr(b_ts) + 8);
+    return wadd(wmul(load64(bufaddr(b_ts)), 1000000000), load64(bufaddr(b_ts) + 8));
 }
 
 // The nonce writes of transaction i: seen[new] = expiry, ring[ptr] = new,

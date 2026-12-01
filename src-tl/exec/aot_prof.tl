@@ -68,9 +68,10 @@ fn ap_enter(depth: u64) -> u64 {
     return 0;
 }
 
-@trusted("clock_gettime(2) into the 16-byte ap_ts, read as seconds and nanoseconds") fn ap_now() -> u64 {
+// clock_gettime(CLOCK_MONOTONIC) into the 16-byte ap_ts: nanoseconds.
+@total fn ap_now() -> u64 {
     syscall6(228, 1, bufaddr(ap_ts), 0, 0, 0, 0);
-    return load64(bufaddr(ap_ts)) * 1000000000 + load64(bufaddr(ap_ts) + 8);
+    return wadd(wmul(load64(bufaddr(ap_ts)), 1000000000), load64(bufaddr(ap_ts) + 8));
 }
 
 fn ap_leave(depth: u64, code: u64, clen: u64, gin: Gas, left: Gas) -> u64 {

@@ -186,7 +186,6 @@ src-tl/drivers/node_state_disk.tl	d_code	region_global	regions
 src-tl/drivers/ws_client.tl	wc_argv1	argv	sys
 src-tl/drivers/xe_intake.tl	xit_argv	argv	sys
 src-tl/dst/rng.tl	dst_argv	argv	sys
-src-tl/exec/aot_prof.tl	ap_now	syscall	sys
 src-tl/exec/aot_prof.tl	ap_env_read	syscall	sys
 src-tl/exec/aot_prof.tl	ap_sys	syscall	sys
 src-tl/exec/blocktest.tl	bt_depp	region_global	regions
@@ -439,7 +438,6 @@ src-tl/net/rlpx.tl	rx_kxd	call_unchecked	regions
 src-tl/net/rlpx_dial.tl	dl_arg	argv	sys
 src-tl/net/sock.tl	sk_write_all	syscall	sys
 src-tl/net/sock.tl	sk_read_exact	syscall	sys
-src-tl/net/sock.tl	sk_now_us	syscall	sys
 src-tl/net/sock.tl	sk_random	syscall	sys
 src-tl/net/stream.tl	ns_tr_new	call_unchecked	regions
 src-tl/net/stream.tl	ns_tr_fork	call_unchecked	regions
@@ -470,7 +468,6 @@ src-tl/node/hex.tl	nd_prefault	syscall	sys
 src-tl/node/import.tl	imp_logs_of	region_global	regions
 src-tl/node/import.tl	imp_rt_put	region_param	regions
 src-tl/node/import.tl	imp_rq_roots	region_param	regions
-src-tl/node/import.tl	imp_now_us	syscall	sys
 src-tl/node/import.tl	imp_pa_at	region_global	regions
 src-tl/node/import.tl	imp_env_read	syscall	sys
 src-tl/node/import.tl	cr_open	syscall	sys
@@ -513,7 +510,6 @@ src-tl/node/voter.tl	vt_rawb	region_global	regions
 src-tl/node/voter.tl	vtx_ovl_has	call_unchecked	regions
 src-tl/node/voter.tl	vtx_ovl_seal	call_unchecked	regions
 src-tl/node/voter.tl	vtx_ovl_commit	call_unchecked	regions
-src-tl/node/voter.tl	vt_now_ms	syscall	sys
 src-tl/node/voter.tl	vt_bytes	region_param	regions
 src-tl/node/voter.tl	vtx_sc_from	region_param	regions
 src-tl/node/voter.tl	vtx_rxm	region_global	regions
@@ -545,7 +541,6 @@ src-tl/store/datadir.tl	dd_reserve	arena_alloc	regions
 src-tl/store/drivers/datadir_tool.tl	dt_argv	argv	sys
 src-tl/store/drivers/genesis_vec.tl	gv_argv1	argv	sys
 src-tl/store/drivers/r3_bench.tl	b_argv	argv	sys
-src-tl/store/drivers/r3_bench.tl	b_now	syscall	sys
 src-tl/store/drivers/r3_bmj_dst.tl	bj_argv	argv	sys
 src-tl/store/drivers/r3_bmj_dst.tl	bj_guard	syscall	sys
 src-tl/store/drivers/r3_dst.tl	d_argv	argv	sys
@@ -558,13 +553,10 @@ src-tl/store/drivers/uring_test.tl	ut_argv	argv	sys
 src-tl/store/drivers/v2_dst.tl	vd_digb	region_global	regions
 src-tl/store/drivers/v2_dst.tl	vd_argv	argv	sys
 src-tl/store/drivers/v2_given_bench.tl	gb_argv	argv	sys
-src-tl/store/drivers/v2_given_bench.tl	gb_now	syscall	sys
-src-tl/store/drivers/v2_root_bench.tl	vb_now	syscall	sys
 src-tl/store/drivers/v2_root_bench.tl	vb_argv	argv	sys
 src-tl/store/drivers/v2g_dst.tl	g_argv	argv	sys
 src-tl/store/drivers/v3_pf_dst.tl	pd_argv	argv	sys
 src-tl/store/drivers/v3_r3p_dst.tl	rp_argv	argv	sys
-src-tl/store/drivers/v3_rt_bench.tl	vb_now	syscall	sys
 src-tl/store/drivers/v3_rt_bench.tl	vb_argv	argv	sys
 src-tl/store/drivers/v3_rt_fork.tl	f_argv	argv	sys
 src-tl/store/lines.tl	mv_argv	argv	sys
@@ -620,8 +612,6 @@ src-tl/store/trie_async.tl	pv_verify	region_global	regions
 src-tl/store/trie_async.tl	pv_stats	region_global	regions
 src-tl/store/trie_async_stub.tl	ta_start	other	regions
 src-tl/store/uring.tl	ur_sys_enter	syscall	sys
-src-tl/store/uring.tl	ur_map_ring	syscall	sys
-src-tl/store/uring.tl	ur_map_sqes	syscall	sys
 src-tl/store/uring.tl	ur_ld32	region_global	regions
 src-tl/store/uring.tl	ur_st32	region_global	regions
 src-tl/store/uring.tl	ur_cqe_ud	region_global	regions
@@ -630,15 +620,11 @@ src-tl/store/uring.tl	ur_sys_pread	syscall	sys
 src-tl/store/uring.tl	ur_zero_tail	region_param	regions
 src-tl/store/uring.tl	ur_scribble	region_param	regions
 src-tl/store/uring.tl	ur_env_read	syscall	sys
-src-tl/store/v2_delta.tl	v2l_shm	syscall	sys
 src-tl/store/v2_eng.tl	v2e_env_read	syscall	sys
 src-tl/store/v2_eng.tl	v2e_cc_in	region_param	regions
 src-tl/store/v2_file.tl	v2d_open_fd	syscall	sys
-src-tl/store/v2_import.tl	v2i_shm	syscall	sys
-src-tl/store/v2_import.tl	v2i_now	syscall	sys
 src-tl/store/v2_root.tl	v2r_env_read	syscall	sys
 src-tl/store/v2_wal_file.tl	v2wd_open_fd	syscall	sys
-src-tl/store/v2_wal_file.tl	v2wd_shm	syscall	sys
 src-tl/sys.tl	sys_open	syscall	sys
 src-tl/sys.tl	sys_argv_raw	argv	sys
 src-tl/sys.tl	sys_execve	syscall	sys
@@ -690,9 +676,6 @@ src-tl/xe/xe_st.tl	xs_ctlp	region_global	regions
 src-tl/xe/xe_sys.tl	xo_map	syscall	sys
 src-tl/xe/xe_sys.tl	xo_unmap	syscall	sys
 src-tl/xe/xe_sys.tl	xo_reap	syscall	sys
-src-tl/xe/xe_sys.tl	xo_now	syscall	sys
-src-tl/xe/xe_sys.tl	xo_cpu	syscall	sys
-src-tl/xe/xe_sys.tl	xo_wof	syscall	sys
 src-tl/xe/xe_sys.tl	xo_environ	syscall	sys
 src-tl/xe/xe_sys.tl	xo_readf	syscall	sys
 src-tl/exec/forks.tl	fk_rt_bufp	region_global	regions

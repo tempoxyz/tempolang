@@ -2804,7 +2804,9 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4822 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
+Halt ratchet: halts_input <= 4829 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
+
+Raised from 4822 to 4829 when the fresh-mmap leaves left @trusted (their failure test became the plain comparison with the -errno range the registry reads): the 7 halts they always had count now (v2l_shm, v2i_shm, v2wd_shm, ur_map_ring and ur_map_sqes halt when the mmap fails, xo_wof when the mmap or its MADV_WIPEONFORK fails); no halt was added, and each says @halts("reason").
 
 Raised from 4817 to 4822 when store/v2_import.tl's syscall leaves left @trusted: the halts they always had count now (v2i_fork and v2i_spool_open halt when fork or the spool file's open fails, v2i_pipe when pipe2 fails or its slot is out of range, v2i_pdeath when the parent already died); no halt was added, and each says @halts("reason").
 
@@ -3498,7 +3500,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/ws_client.tl` | `wc_argv1` | argv: copies command-line argument 1 into the 16-byte wc_arg, at most 16 bytes |
 | `src-tl/drivers/xe_intake.tl` | `xit_argv` | argv: copies command-line argument i (at most 23 bytes) into the 24-byte xit_arg |
 | `src-tl/dst/rng.tl` | `dst_argv` | calls the argv builtin, which writes at most 64 bytes into dst_abuf ([u8; 64]) |
-| `src-tl/exec/aot_prof.tl` | `ap_now` | clock_gettime(2) into the 16-byte ap_ts, read as seconds and nanoseconds |
 | `src-tl/exec/aot_prof.tl` | `ap_env_read` | open, read and close of /proc/self/environ into the 1 MiB ap_eb, at most 1048000 bytes |
 | `src-tl/exec/aot_prof.tl` | `ap_sys` | open, write of ap_ln[0..ap_ll) (ap_ll <= 255) and close of the profile file |
 | `src-tl/exec/blocktest.tl` | `bt_depp` | bt_dep is 0 or the BT_QBUF-byte mmap bt_main made (its only assignment); halts on 0 |
@@ -3692,6 +3693,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/fetch_live/linux.tl` | `fl_len` | NUL scan of a string this program built or was given: a static literal, an fl_alloc copy, an argv or /proc/self/environ record, each NUL-terminated within FL_STR bytes; halts (70) past FL_STR |
 | `src-tl/fetch_live/linux.tl` | `fl_sp` | p is NUL-terminated with n = fl_len(p) bytes before its NUL (fl_len's contract), so [p, p + n] is mapped; halts (70) unless n < FL_STR |
 | `src-tl/fetch_live/linux.tl` | `fl_sys` | Linux x86-64 syscalls on scalar arguments, NUL-terminated paths and static buffers: stat 4 (144-byte fl_st), munmap 11 (a whole rt_mmap mapping), rt_sigaction 13 (32-byte fl_action), rt_sigprocmask 14 (8-byte fl_mask), access 21, execve 59 (0-terminated fl_av and fl_env), fcntl 72, mkdir 83, rmdir 84, unlink 87, setpgid 109, getpgid 121, waitid 247 (128-byte fl_info), signalfd4 289 (8-byte fl_mask), getrandom 318 (8-byte fl_random) |
+| `src-tl/fuzz/abi_deps.tl` | `np_arg` | address of ABI word i of the call input (copy of node/pc.tl's) |
 | `src-tl/interp.tl` | `ip_win` | t is the base of n mapped bytes: an ip_alloc block of the size kept beside it (tab_cap, tab_old_bytes, jr_bytes, vs_bytes) or the array words it_arr_set's caller passed; off <= n and k <= n - off are checked (halts otherwise), so t + off maps k bytes |
 | `src-tl/launcher/linux.tl` | `lp_sp` | launcher C strings: p is a NUL-terminated launcher string (literal global, lp_copy/lp_cat/lp_dec arena copy, sys_argv buffer, lp_env_decode entry, or a suffix of one) and n is at most its length plus its NUL |
 | `src-tl/launcher/linux.tl` | `lp_sys` | Linux x86-64 syscalls from a fixed list (any other number halts): scalar ioctl 16, fcntl 72, flock 73, fsync 74, umask 95, setpgid 109, setsid 112, getpgid 121, socketpair 53 and getrandom 318 into static buffers; stat 4, access 21, chdir 80, rename 82, mkdir 83, rmdir 84, unlink 87 and execve 59 on NUL-terminated launcher paths (lp_sp's strings) with the 0-terminated lp_av/lp_env tables; rt_sigaction 13, rt_sigprocmask 14, signalfd4 289 and waitid 247 on buffers whose spans the calling wrapper proves; raw kernel result |
@@ -3753,7 +3755,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/rlpx_dial.tl` | `dl_arg` | argv: copies argument i into dl_fk, at most max bytes (max < 4096) |
 | `src-tl/net/sock.tl` | `sk_write_all` | sendto(2) loop from the caller's buffer buf..buf+n |
 | `src-tl/net/sock.tl` | `sk_read_exact` | read(2) loop into the caller's buffer buf..buf+n |
-| `src-tl/net/sock.tl` | `sk_now_us` | clock_gettime(2) syscall into sk_ts |
 | `src-tl/net/sock.tl` | `sk_random` | getrandom(2) loop into the caller's buffer buf..buf+n |
 | `src-tl/net/stream.tl` | `ns_tr_new` | call into crypto (transcript.tl) |
 | `src-tl/net/stream.tl` | `ns_tr_fork` | call into crypto (transcript.tl) |
@@ -3784,7 +3785,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/import.tl` | `imp_logs_of` | if_logs and if_logs_len are set together by the handler (its log list, mapped for the block) or imp_receipt_put (imp_nologs, 1 byte); halts unless n is if_logs_len and if_logs is set |
 | `src-tl/node/import.tl` | `imp_rt_put` | rt is imp_rt_pick's: imp_px_rt (imp_px_bloom's record) or if_rtail (node/handler.tl), each a u64 length then that many bytes, the bloom string (259 bytes) first |
 | `src-tl/node/import.tl` | `imp_rq_roots` | walks the cnt entries imp_rq_put staged at p (type, status, cumulative gas, log list length, the list padded to 8), which its callers (node/pipe.tl, drivers/node_build.tl, store/trie_async.tl) keep inside the buffer the entries were staged or copied to; root32 and bloom are their 32- and 256-byte outputs |
-| `src-tl/node/import.tl` | `imp_now_us` | clock_gettime(2) (CLOCK_MONOTONIC) into imp_clk, the 16-byte arena block imp_init allocates (the arena never frees), read back as us |
 | `src-tl/node/import.tl` | `imp_pa_at` | imp_pa_tab is 0 or exec/par_ahead.tl's pax_tab, the nd_shm map of PAX_REG0 + pax_w * PAX_WREG bytes pax_init makes (never unmapped): its control page, headers and the record regions whose offsets and lengths the headers hold; halts on 0 and on an offset or length past 2^40 |
 | `src-tl/node/import.tl` | `imp_env_read` | open(2), read(2) and close(2) of /proc/self/environ (the NUL-terminated path imp_px_env) into the IMP_ENVCAP-byte span b: its length, at most IMP_ENVCAP |
 | `src-tl/node/import.tl` | `cr_open` | open(2) of the NUL-terminated name in its own 16-byte cr_fn (tl-crit.bin), O_WRONLY   O_CREAT   O_TRUNC, mode 0644: the fd or a negative errno |
@@ -3827,7 +3827,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/voter.tl` | `vtx_ovl_has` | the state backend's ovl_has for node/vpx.tl and node/pipe.tl: d32 is 32 bytes (vpx_vdig, vpx_vpar and pp_dg slot digests, which carry no span) |
 | `src-tl/node/voter.tl` | `vtx_ovl_seal` | the state backend's ovl_seal for node/vpx.tl: d32 is 32 bytes (a vpx_at entry digest) |
 | `src-tl/node/voter.tl` | `vtx_ovl_commit` | the state backend's ovl_commit for node/vpx.tl: d32 is 32 bytes (a vpx_at entry digest) |
-| `src-tl/node/voter.tl` | `vt_now_ms` | clock_gettime(2) (CLOCK_REALTIME) into vt_ts, the 16-byte arena block vt_init allocates (its only assignment; the arena never frees), read back as ms (seconds * 1000 does not wrap for 584 million years); halts on 0 |
 | `src-tl/node/voter.tl` | `vt_bytes` | p is vt_raw[s] / vt_tip_raw with n = vt_len[s] / vt_tip_len (vt_keep_slot sized them), vt_raw[s] with n at most vt_cap[s] (vt_node_block, after vt_keep_slot sized it to n) or a caller's received message of n bytes; halts if [p, p + n) wraps |
 | `src-tl/node/voter.tl` | `vtx_sc_from` | e is a nonzero sc_get result (node/mempool.tl): an SC_SZ-byte entry of the sender cache sc_tab, whose bytes 32..52 hold the sender; halts on 0 |
 | `src-tl/node/voter.tl` | `vtx_rxm` | vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init, to nd_mmap(VT_RXCAP) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e] |
@@ -3859,7 +3858,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/drivers/datadir_tool.tl` | `dt_argv` | argv builtin: argument i into the 4200-byte dt_av, at most 4095 bytes; its length |
 | `src-tl/store/drivers/genesis_vec.tl` | `gv_argv1` | argv: copies argument 1 into gv_arg[0..80) |
 | `src-tl/store/drivers/r3_bench.tl` | `b_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte b_arg; its length |
-| `src-tl/store/drivers/r3_bench.tl` | `b_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte b_ts; nanoseconds |
 | `src-tl/store/drivers/r3_bmj_dst.tl` | `bj_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte bj_arg; its length |
 | `src-tl/store/drivers/r3_bmj_dst.tl` | `bj_guard` | mmap(2) of 128 KiB (mmap halts when it fails) and mprotect(2) PROT_NONE of its upper 64 KiB: the lower BJ_PG bytes stay mapped |
 | `src-tl/store/drivers/r3_dst.tl` | `d_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte d_arg; its length |
@@ -3872,13 +3870,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/drivers/v2_dst.tl` | `vd_digb` | vd_dig is v2wd_shm(65536) whenever this runs: vd_reader_fork maps it before forking the readers that read it, and the node's callers check vd_dig != 0 first |
 | `src-tl/store/drivers/v2_dst.tl` | `vd_argv` | the argv intrinsic: at most max bytes of argument i into the 4096-byte vd_path (every caller passes max <= 4000); its length |
 | `src-tl/store/drivers/v2_given_bench.tl` | `gb_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte gb_arg; its length |
-| `src-tl/store/drivers/v2_given_bench.tl` | `gb_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte gb_ts; nanoseconds |
-| `src-tl/store/drivers/v2_root_bench.tl` | `vb_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte vb_ts; microseconds |
 | `src-tl/store/drivers/v2_root_bench.tl` | `vb_argv` | the argv intrinsic: at most cap <= 4000 bytes of argument i into the 4096-byte vb_arg; its length |
 | `src-tl/store/drivers/v2g_dst.tl` | `g_argv` | argv(i) into its own 4096-byte g_path, at most 4000 bytes |
 | `src-tl/store/drivers/v3_pf_dst.tl` | `pd_argv` | argv(i) into its own 4096-byte pd_path, at most 4000 bytes |
 | `src-tl/store/drivers/v3_r3p_dst.tl` | `rp_argv` | argv(i) into its own 4096-byte rp_path, at most 4000 bytes |
-| `src-tl/store/drivers/v3_rt_bench.tl` | `vb_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte vb_ts; nanoseconds |
 | `src-tl/store/drivers/v3_rt_bench.tl` | `vb_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte vb_arg; its length |
 | `src-tl/store/drivers/v3_rt_fork.tl` | `f_argv` | the argv intrinsic: at most 28 bytes of argument i into the 32-byte f_arg; its length |
 | `src-tl/store/lines.tl` | `mv_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte mv_arg; its length |
@@ -3934,8 +3929,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/trie_async.tl` | `pv_stats` | shared-page stores of the verifier's timing |
 | `src-tl/store/trie_async_stub.tl` | `ta_start` | stub: a follower build without the full state refuses an A line and halts (exit 8) |
 | `src-tl/store/uring.tl` | `ur_sys_enter` | raw syscall: io_uring_enter(fd, to_submit, min_complete, flags) with no signal mask; the kernel reads the SQEs this file wrote, reads or writes the buffers they name (ur_push: a caller page of UR_PAGE bytes; ur_sk_push: its checked span, only inside this call) and writes CQEs into the ring mapping |
-| `src-tl/store/uring.tl` | `ur_map_ring` | raw syscall: mmap(MAP_SHARED, read and write) of the ring fd's SQ and CQ rings at offset 0; halts unless it maps n bytes |
-| `src-tl/store/uring.tl` | `ur_map_sqes` | raw syscall: mmap(MAP_SHARED, read and write) of the ring fd's 256 SQEs of 64 bytes at IORING_OFF_SQES; halts unless it maps them |
 | `src-tl/store/uring.tl` | `ur_ld32` | ur_ring is 0 or ur_map_ring's ur_rlen bytes; off % 4 == 0 and off + 8 <= ur_rlen checked; halts otherwise |
 | `src-tl/store/uring.tl` | `ur_st32` | ur_ring is 0 or ur_map_ring's ur_rlen bytes; off % 4 == 0 and off + 8 <= ur_rlen checked, so the aligned word holding the u32 lies inside; halts otherwise; no kernel write races it (DEFER_TASKRUN) |
 | `src-tl/store/uring.tl` | `ur_cqe_ud` | ur_ring holds UR_CQ_N CQEs of 16 bytes at ur_cqes_off, checked against ur_rlen; the index is masked; halts if the ring is unmapped |
@@ -3944,19 +3937,17 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/uring.tl` | `ur_zero_tail` | stores into bytes k to UR_PAGE of the caller's buffer p, k <= UR_PAGE checked; ur_get_batch's contract is that every bufs[i] has UR_PAGE bytes |
 | `src-tl/store/uring.tl` | `ur_scribble` | stores into bytes k to UR_PAGE of the caller's buffer p, k <= UR_PAGE checked; ur_get_batch's contract is that every bufs[i] has UR_PAGE bytes |
 | `src-tl/store/uring.tl` | `ur_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own UR_ENVB-byte ur_envb, close; returns the bytes read |
-| `src-tl/store/v2_delta.tl` | `v2l_shm` | raw syscalls: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it; then, for n of 2 MiB or more, madvise(p, n, MADV_HUGEPAGE) of that mapping, its result ignored |
 | `src-tl/store/v2_eng.tl` | `v2e_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own V2E_ENVB-byte v2e_env, close; the bytes read |
 | `src-tl/store/v2_eng.tl` | `v2e_cc_in` | cc is 0 or a caller's 32-byte TIP-1108 commitment (eng_put_account's contract, as eng.tl's eng_bulk_cc) |
 | `src-tl/store/v2_file.tl` | `v2d_open_fd` | raw syscalls: open(O_RDWR   O_CLOEXEC, with O_CREAT when create is 1) of v2d_path, which v2d_open NUL-terminates within its 4096 bytes; flock(LOCK_EX   LOCK_NB), retried 50 times 20 ms apart (nanosleep on its own 16-byte v2d_ts) while another process holds it; fstat into its own 256-byte v2d_st (st_size at +48); close on failure |
-| `src-tl/store/v2_import.tl` | `v2i_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |
-| `src-tl/store/v2_import.tl` | `v2i_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte v2i_ms |
 | `src-tl/store/v2_root.tl` | `v2r_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own V2R_ENVB-byte v2r_envb, close; returns the bytes read |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_open_fd` | raw syscalls: open(O_RDWR   O_CLOEXEC, with O_CREAT when create is 1) of v2wd_path, which v2wd_open NUL-terminates within its 4096 bytes; fstat into its own 256-byte v2wd_st (st_size at +48); close on failure |
-| `src-tl/store/v2_wal_file.tl` | `v2wd_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts (78) when it fails, so the result maps n bytes shared with the processes forked after it |
 | `src-tl/sys.tl` | `sys_open` | syscall: open(2), retried on EINTR |
 | `src-tl/sys.tl` | `sys_argv_raw` | copies argument i into sys_arg[0..4095] (4096 bytes): its length |
 | `src-tl/sys.tl` | `sys_execve` | execve(2): av is a 0-terminated array of NUL-terminated string addresses the caller built, av[0] the path; sys_envp is the saved 0-terminated envp |
 | `src-tl/tl0c/parse.tl` | `t0_depth_now` | the runtime's call-depth counter: r10, which every prologue and epilogue keeps |
+| `src-tl/tl0c/san.tl` | `ts_gline` | debug output: b + k stays below POOL_CAP by the loop guard |
+| `src-tl/tl0c/san.tl` | `ts_nosan` | name compare: i + j < 40 and b + j < POOL_CAP by the guards above |
 | `src-tl/witness_fix/process.tl` | `wf_sys` | raw syscall gate: poll with no descriptors (a sleep), setpgid, kill, prctl, lseek, fcntl, fchmod, fsync and madvise(MADV_DONTNEED) take integers or the caller's own capture block; read takes at most WF_CAP bytes into that block; waitid, fstat, rt_sigaction, rt_sigprocmask, signalfd4 and getdents64 get fixed private buffers of their size here; memfd_create, unlink and rename read NUL-terminated strings, execve also 0-terminated argv/envp tables, the caller built; any other number exits 4 |
 | `src-tl/xe/drivers/xe_aixbench.tl` | `xb_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte xb_arg; its length |
 | `src-tl/xe/drivers/xe_aixbench.tl` | `xb_ad` | p maps 20 * n bytes (the caller's xo_map of that size) and i < n is checked, so the 20 bytes at p + 20 i are mapped; halts otherwise |
@@ -4006,9 +3997,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_sys.tl` | `xo_unmap` | raw syscall: munmap(a, len) of a mapping xo_map made with this n, len rounded to 2 MiB or 1 GiB as xo_map rounded it when got says hugetlb; the caller drops its span |
 | `src-tl/xe/xe_sys.tl` | `xo_madv` | raw syscall: madvise(a, n, how) on the caller's n-byte span at a, how DONTNEED 4 (pages read back as zeros), DONTFORK 10 or DOFORK 11 (only what a later fork inherits); no bytes outside the span |
 | `src-tl/xe/xe_sys.tl` | `xo_reap` | raw syscall: wait4(pid, NULL, 0, NULL): no buffers; the pid reaped or a negative errno |
-| `src-tl/xe/xe_sys.tl` | `xo_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte xo_ts; nanoseconds |
-| `src-tl/xe/xe_sys.tl` | `xo_cpu` | raw syscall: clock_gettime(CLOCK_PROCESS_CPUTIME_ID) into its own 16-byte xo_cs; this process's CPU time in nanoseconds |
-| `src-tl/xe/xe_sys.tl` | `xo_wof` | raw syscalls: mmap(NULL, 4096, PROT_READ   PROT_WRITE, MAP_PRIVATE   MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero |
 | `src-tl/xe/xe_sys.tl` | `xo_environ` | raw syscalls: open(2) of the NUL-terminated path in its own xo_envp read-only, read(2) into the caller's cap bytes at b (its declared span), close(2) |
 | `src-tl/xe/xe_sys.tl` | `xo_readf` | raw syscalls: open(2) of the path in its own 128-byte xo_path read-only (xo_path_put keeps byte 127 NUL), read(2) of at most 63 bytes into its own 64-byte xo_fbuf, close(2) |
 <!-- trusted:end -->

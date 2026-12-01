@@ -423,9 +423,11 @@ const V2WD_RUN = 18446744073709551615;
     return 0;
 }
 
-@trusted("raw syscall: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE); halts (78) when it fails, so the result maps n bytes shared with the processes forked after it") @span(return, n) fn v2wd_shm(n: u64) -> u64 {
+// mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS |
+// MAP_NORESERVE): n bytes shared with the processes forked after it.
+@halts("start-up: halts (78) when the shared mmap fails") @span(return, n) fn v2wd_shm(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-    if slt(p, 0) == 1 || p == 0 {
+    if p > 18446744073709547520 || p == 0 {
         exit(78);
     }
     return p;

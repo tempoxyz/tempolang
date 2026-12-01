@@ -170,7 +170,7 @@ var vt_tip_cap: u64;
 var vt_tip_len: Len;
 var vt_tip_num: BlockNum;
 var vt_tip_ms: Millis;         // its header's timestamp (ms)
-var vt_ts: u64;             // 16: timespec
+var vt_ts: [u8; 16];        // clock_gettime(2)'s timespec
 var vt_h: [u8; 32];              // 32 scratch
 
 // Expected consensus context of the block being verified, set by the
@@ -325,7 +325,6 @@ const VT_SLOTB = 134217728;     // a block's bytes at most (node/vectors.tl RAW_
     if vt_ready == 1 {
         return 0;
     }
-    vt_ts = nd_alloc(16);
     let s = 0;
     while s < VT_N fuel VT_N {
         if vt_cap[s] < VT_SLOTB {
@@ -352,10 +351,10 @@ const VT_SLOTB = 134217728;     // a block's bytes at most (node/vectors.tl RAW_
 
 // The voter's world seam (tl0c/det.tl): its wall clock.
 world voter_os { clock: vt_now_ms; }
-@trusted("clock_gettime(2) (CLOCK_REALTIME) into vt_ts, the 16-byte arena block vt_init allocates (its only assignment; the arena never frees), read back as ms (seconds * 1000 does not wrap for 584 million years); halts on 0") fn vt_now_ms() -> Millis {
-    if vt_ts == 0 { rt_fatal(70); return 0; }
-    syscall6(228, 0, vt_ts, 0, 0, 0, 0);
-    return load64(vt_ts) * 1000 + load64(vt_ts + 8) / 1000000;
+// clock_gettime(CLOCK_REALTIME) into the 16-byte vt_ts, read back as ms.
+@total fn vt_now_ms() -> Millis {
+    syscall6(228, 0, bufaddr(vt_ts), 0, 0, 0, 0);
+    return wadd(wmul(load64(bufaddr(vt_ts)), 1000), load64(bufaddr(vt_ts) + 8) / 1000000);
 }
 
 @total @span(d32, 32) fn vt_find(d32: u64) -> u64 {
@@ -2379,5 +2378,4 @@ var vt_rxh: [u8; 24];
     return 0;
 }
 
-unitless vt_ts "the address of a 16-byte struct timespec for clock_gettime(2), not a timestamp";
 unitless vtx_rxm.off "a byte offset in a saved receipt block, kept u64: callers pass 0 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
