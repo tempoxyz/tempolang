@@ -5,6 +5,10 @@
   hosts' one-line stubs, appears verbatim in src-tl/node/pc_lg_tip20_core.tl
   or src-tl/node/pc_lg.tl. A change to gen0's tip20_core output or to the
   word arithmetic fails this file until the extract and the proofs follow.
+  Lake does not rebuild this file when only those sources change (it does
+  not track include_str), so scripts/ledger-axioms.sh rechecks it, and
+  Gen0/Ast.lean's guard, on every run, after comparing the committed extract
+  with what extract.sh takes from the sources now.
 -/
 namespace Gen0
 
@@ -33,8 +37,9 @@ def srcBlocks (s : String) : List String := Id.run do
 /-- b occurs in s. -/
 def occursIn (b s : String) : Bool := (s.splitOn b).length > 1
 
--- 26 constants, the workspace and 11 functions (lr_set, lr_cmp, lr_add, lr_sub, ws and the six ops).
-#guard (srcBlocks srcExample).length == 38
+-- 26 constants, the workspace and 12 functions (lr_set, lr_cmp, lr_add, lr_sub, ws, the six ops and
+-- the dispatcher).
+#guard (srcBlocks srcExample).length == 39
 #guard (srcBlocks srcExample).all fun b => occursIn b srcModule || occursIn b srcLib
 
 end Gen0

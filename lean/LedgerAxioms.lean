@@ -243,3 +243,11 @@ import Gen0
 #print axioms Gen0.mint_refines
 #print axioms Gen0.burn_refines
 #print axioms Gen0.transfer_from_refines
+#print axioms Gen0.approve_run
+#print axioms Gen0.set_supply_cap_run
+#print axioms Gen0.approve_refines
+#print axioms Gen0.set_supply_cap_refines
+#print axioms Gen0.sx_ret_call
+#print axioms Gen0.OpPost_mono
+#print axioms Gen0.ops_none
+#print axioms Gen0.call_refines

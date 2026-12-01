@@ -3,11 +3,15 @@
 # (lean/Gen0/) from the node's sources, verbatim, into one core-subset
 # file: gen0's tip20_core op functions (src-tl/node/pc_lg_tip20_core.tl)
 # and the word arithmetic they call (src-tl/node/pc_lg.tl).
-#   sh lean/Gen0/extract.sh > lean/examples/gen0_tip20_core.tl
+#   sh lean/Gen0/extract.sh [tip20_core] > lean/examples/gen0_tip20_core.tl
 # Gen0/Src.lean checks at build time that every function and constant of the
 # committed copy is still in gen0's output, verbatim.
 set -eu
 cd "$(dirname "$0")/../.."
+case "${1:-tip20_core}" in
+tip20_core) ;;
+*) echo "extract: no extract for $1" >&2; exit 2 ;;
+esac
 M=src-tl/node/pc_lg_tip20_core.tl
 L=src-tl/node/pc_lg.tl
 # fn FILE NAME: the function NAME, from its first line to its closing brace.
@@ -24,4 +28,4 @@ echo "fn tlg_tip20_core_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 { return 0;
 echo "fn tlg_tip20_core_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 { return 0; }"
 for f in lr_set lr_cmp lr_add lr_sub; do fn "$L" $f; done
 fn "$M" tlg_tip20_core_ws
-for f in transfer mint burn approve transfer_from set_supply_cap; do fn "$M" tlg_tip20_core_$f; done
+for f in transfer mint burn approve transfer_from set_supply_cap call; do fn "$M" tlg_tip20_core_$f; done

@@ -6,7 +6,12 @@
 # decided checks use decide +kernel, which the kernel itself evaluates), no
 # source under lean/Ledger or lean/Invariants may say sorry, native_decide or
 # bv_decide, and every spec AST must be the parser bridge's output for the
-# source at its recorded sha256 (scripts/ledger-specs.sh --check).
+# source at its recorded sha256 (scripts/ledger-specs.sh --check). gen0's
+# refinement proofs (lean/Gen0/) must still be about gen0's output: each
+# committed extract (lean/examples/gen0_*.tl) is what lean/Gen0/extract.sh
+# takes from src-tl/node now, and the Gen0 modules that read sources through
+# include_str are rechecked on every run, since Lake does not rebuild them
+# when only those sources change.
 #
 #   scripts/ledger-axioms.sh
 #
@@ -24,12 +29,22 @@ tail -n +2 "$root/lean/Invariants/MANIFEST.tsv" | while IFS="$(printf '\t')" rea
   rec=$(sed -n "s/^def $name.sha256 : String := \"\(.*\)\"$/\1/p" "$root/lean/Ledger/Specs/$name.lean")
   [ "$got" = "$want" ] && [ "$rec" = "$want" ] || { echo "ledger-axioms: $thm: $spec sha256 $got, manifest $want, AST $rec" >&2; exit 1; }
 done
+for ex in "$root"/lean/examples/gen0_*.tl; do
+  m=$(basename "$ex" .tl); m=${m#gen0_}
+  sh "$root/lean/Gen0/extract.sh" "$m" | cmp -s - "$ex" || {
+    echo "ledger-axioms: lean/examples/gen0_$m.tl is not what lean/Gen0/extract.sh $m takes from src-tl/node: gen0's output changed; regenerate the extract and its Ast and follow in the proofs" >&2
+    exit 1
+  }
+done
 cd "$root/lean"
-if grep -rnE --include='*.lean' '\b(sorry|native_decide|bv_decide)\b' Ledger Invariants Ledger.lean Invariants.lean LedgerMain.lean LedgerAxioms.lean; then
+if grep -rnE --include='*.lean' '\b(sorry|native_decide|bv_decide)\b' Ledger Invariants Gen0 Ledger.lean Invariants.lean Gen0.lean LedgerMain.lean LedgerAxioms.lean; then
   echo "ledger-axioms: sorry, native_decide or bv_decide in the sources" >&2
   exit 1
 fi
 lake build Invariants > /dev/null
+for f in $(grep -l 'include_str' Gen0/*.lean); do
+  out=$(lake env lean "$f" 2>&1) || { printf '%s\n' "$out" >&2; echo "ledger-axioms: lean/$f fails against the sources it reads" >&2; exit 1; }
+done
 # LedgerAxioms.lean names the hand-written theorems; Invariants/Clauses/Axioms.lean
 # (scripts/ledger-clauses.sh) the generated clause theorems.
 total=0

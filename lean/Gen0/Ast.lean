@@ -789,9 +789,38 @@ def g0_tlg_tip20_core_set_supply_cap : Fn :=
                          [Tl0.Expr.num 0x0000000000000003#64, Tl0.Expr.var "w", Tl0.Expr.var "w", Tl0.Expr.var "a"]),
                      Tl0.Stmt.ret (some (Tl0.Expr.num 0x0000000000000000#64))] }
 
+def g0_tlg_tip20_core_call : Fn :=
+{ name := "tlg_tip20_core_call",
+            params := ["op", "a"],
+            body := [Tl0.Stmt.ite
+                       (Tl0.Expr.bin (Tl0.BinOp.eq) (Tl0.Expr.var "op") (Tl0.Expr.num 0x0000000000000000#64))
+                       [Tl0.Stmt.ret (some (Tl0.Expr.call "tlg_tip20_core_transfer" [Tl0.Expr.var "a"]))]
+                       [],
+                     Tl0.Stmt.ite
+                       (Tl0.Expr.bin (Tl0.BinOp.eq) (Tl0.Expr.var "op") (Tl0.Expr.num 0x0000000000000001#64))
+                       [Tl0.Stmt.ret (some (Tl0.Expr.call "tlg_tip20_core_mint" [Tl0.Expr.var "a"]))]
+                       [],
+                     Tl0.Stmt.ite
+                       (Tl0.Expr.bin (Tl0.BinOp.eq) (Tl0.Expr.var "op") (Tl0.Expr.num 0x0000000000000002#64))
+                       [Tl0.Stmt.ret (some (Tl0.Expr.call "tlg_tip20_core_burn" [Tl0.Expr.var "a"]))]
+                       [],
+                     Tl0.Stmt.ite
+                       (Tl0.Expr.bin (Tl0.BinOp.eq) (Tl0.Expr.var "op") (Tl0.Expr.num 0x0000000000000003#64))
+                       [Tl0.Stmt.ret (some (Tl0.Expr.call "tlg_tip20_core_approve" [Tl0.Expr.var "a"]))]
+                       [],
+                     Tl0.Stmt.ite
+                       (Tl0.Expr.bin (Tl0.BinOp.eq) (Tl0.Expr.var "op") (Tl0.Expr.num 0x0000000000000004#64))
+                       [Tl0.Stmt.ret (some (Tl0.Expr.call "tlg_tip20_core_transfer_from" [Tl0.Expr.var "a"]))]
+                       [],
+                     Tl0.Stmt.ite
+                       (Tl0.Expr.bin (Tl0.BinOp.eq) (Tl0.Expr.var "op") (Tl0.Expr.num 0x0000000000000005#64))
+                       [Tl0.Stmt.ret (some (Tl0.Expr.call "tlg_tip20_core_set_supply_cap" [Tl0.Expr.var "a"]))]
+                       [],
+                     Tl0.Stmt.ret (some (Tl0.Expr.num 0x00000000ffffffff#64))] }
+
 def gen0Prog : Program :=
   { globals := [{ name := "tlg_tip20_core_wb", ty := Tl0.Ty.array (Tl0.Scalar.u8) 1152 }],
-    fns := [g0_tlg_tip20_core_get, g0_tlg_tip20_core_put, g0_lr_set, g0_lr_cmp, g0_lr_add, g0_lr_sub, g0_tlg_tip20_core_ws, g0_tlg_tip20_core_transfer, g0_tlg_tip20_core_mint, g0_tlg_tip20_core_burn, g0_tlg_tip20_core_approve, g0_tlg_tip20_core_transfer_from, g0_tlg_tip20_core_set_supply_cap] }
+    fns := [g0_tlg_tip20_core_get, g0_tlg_tip20_core_put, g0_lr_set, g0_lr_cmp, g0_lr_add, g0_lr_sub, g0_tlg_tip20_core_ws, g0_tlg_tip20_core_transfer, g0_tlg_tip20_core_mint, g0_tlg_tip20_core_burn, g0_tlg_tip20_core_approve, g0_tlg_tip20_core_transfer_from, g0_tlg_tip20_core_set_supply_cap, g0_tlg_tip20_core_call] }
 
 #guard (match Parse.program (include_str "../examples/gen0_tip20_core.tl") with
   | .ok p => p == gen0Prog | .error _ => false)

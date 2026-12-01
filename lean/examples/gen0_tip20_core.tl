@@ -254,3 +254,24 @@ fn tlg_tip20_core_set_supply_cap(a: u64) -> u64 {
     tlg_tip20_core_put(3, w, w, a);
     return 0;
 }
+@span(a, 256) fn tlg_tip20_core_call(op: u64, a: u64) -> u64 {
+    if op == 0 {
+        return tlg_tip20_core_transfer(a);
+    }
+    if op == 1 {
+        return tlg_tip20_core_mint(a);
+    }
+    if op == 2 {
+        return tlg_tip20_core_burn(a);
+    }
+    if op == 3 {
+        return tlg_tip20_core_approve(a);
+    }
+    if op == 4 {
+        return tlg_tip20_core_transfer_from(a);
+    }
+    if op == 5 {
+        return tlg_tip20_core_set_supply_cap(a);
+    }
+    return LR_FAULT;
+}

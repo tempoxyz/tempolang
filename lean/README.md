@@ -369,9 +369,9 @@ GROUP=ledger sh scripts/test.sh            # both, as a test (opt-in: needs elan
 
 gen0 compiles a tl-ledger spec to the tl0 module the node links
 (src-tl/node/pc_lg_*.tl). lean/Gen0/ proves, for tip20_core, that the tl0
-functions gen0 emits for transfer, mint, burn and transfer_from refine the
-ledger ops they come from: from any state, the call returns normally,
-changes only memory and the carry, and
+functions gen0 emits for every op (transfer, mint, burn, approve,
+transfer_from, set_supply_cap) refine the ledger ops they come from: from
+any state, the call returns normally, changes only memory and the carry, and
 
 - when the ledger op completes, returns 0 and leaves the store the op
   leaves;
@@ -381,6 +381,12 @@ changes only memory and the carry, and
   was;
 - when it faults (overflow, underflow), returns LR_FAULT, and the caller
   rolls the op back as it does for any fault.
+
+The dispatcher tlg_tip20_core_call(op, a) refines the ledger's run of the
+spec's op number op (Gen0/Call.lean, call_refines: gen0's O_ constants follow
+the spec's order); for op >= 6 it returns LR_FAULT and changes nothing. Its
+span is 256 bytes of arguments, so its hosts' contract is over that span, and
+a host for a span meets every narrower op's contract (Host.mono).
 
 The tl0 side is the functions as gen0 writes them, extracted verbatim from
 src-tl/node/pc_lg_tip20_core.tl and src-tl/node/pc_lg.tl by
@@ -412,9 +418,20 @@ the data segment and disjoint, the workspace's first word (the zero key) is
   Gen0/Mint.lean        mint_refines
   Gen0/Burn.lean        burn_refines
   Gen0/TransferFrom.lean transfer_from_refines
+  Gen0/Approve.lean     approve_refines, set_supply_cap_refines (ModC: the whole module)
+  Gen0/Call.lean        call_refines: the dispatcher (sx_ret_call, Host.mono)
 ```
 
 `lake build Gen0` checks them, and that every function and constant of
 examples/gen0_tip20_core.tl is still in gen0's output verbatim
 (Gen0/Src.lean); Invariants imports Gen0, so scripts/ledger-axioms.sh builds
 them and checks their axioms (LedgerAxioms.lean) with the invariants'.
+
+Lake does not track the files include_str reads, so a warm build passes
+Gen0/Src.lean's and Gen0/Ast.lean's guards after a change to the node's
+sources alone. scripts/ledger-axioms.sh therefore checks the drift itself on
+every run: each lean/examples/gen0_*.tl must equal what lean/Gen0/extract.sh
+takes from src-tl/node now (one token changed in a proved function of
+pc_lg_tip20_core.tl fails here), and every Gen0 module that reads a file
+through include_str is elaborated again (so an extract regenerated without
+its Ast fails on Gen0/Ast.lean's guard).

@@ -1,7 +1,8 @@
 /-
   gen0's tl0 output for tip20_core (src-tl/node/pc_lg_tip20_core.tl, with
   node/pc_lg.tl's word arithmetic) refines the tl-ledger ops it was generated
-  from: transfer, mint, burn and transfer_from, over the ledger semantics
+  from: transfer, mint, burn, approve, transfer_from, set_supply_cap and the
+  dispatcher tlg_tip20_core_call, over the ledger semantics
   (Ledger.Semantics) and tl0's wp semantics (Tl0.WP), for every storage host
   that meets the get / put contracts (Gen0/Host.lean). lean/README.md has the
   statement and its assumptions.
@@ -17,3 +18,5 @@ import Gen0.Transfer
 import Gen0.Mint
 import Gen0.Burn
 import Gen0.TransferFrom
+import Gen0.Approve
+import Gen0.Call
