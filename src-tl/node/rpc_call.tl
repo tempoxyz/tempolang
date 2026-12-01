@@ -1151,7 +1151,7 @@ fn rc_open() -> u64 {
 
 fn rc_close() -> u64 {
     hd_rpc = 0;
-    tz_rpc = 0;
+    tz_rpc = TzRpc.Block;
     ro_end();
     if rc_many == RcMany.Many {
         if rc_keep == RcKeep.Revert {
@@ -1207,7 +1207,7 @@ var rc_tr: u64;
     }
     hd_rpc = 1;
     hd_inv_last = 0;
-    tz_rpc = 1;
+    tz_rpc = TzRpc.Sim;
     rc_save_q = if_txquiet;
     if_txquiet = 1;
     ev_halt_set = 0;
@@ -1228,7 +1228,7 @@ var rc_tr: u64;
         // a read the build does not hold (witness build): no answer
         r = IfRes.Unavailable;
     }
-    tr_on = 0;
+    tr_on = TrOn.Off;
     ev_trace = et;
     if rc_tr == 1 && r == IfRes.Ok {
         rc_tr_done(t);

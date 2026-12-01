@@ -605,9 +605,9 @@ fn ev_cold_acct_skip(k: u64, pre: u64) -> u64 {
     if cf_gas < gp(GP_WARM) {
         return 1;
     }
-    tp_warming = 1;
+    tp_warming = TpWarm.Warming;
     let e = sx_sfind(0, cf_self, key, 0);
-    tp_warming = 0;
+    tp_warming = TpWarm.Run;
     if e > SX_MAXS {
         rt_fatal(99); return 0;
     }
@@ -747,7 +747,7 @@ fn ev_is_precompile_w(a: u64) -> u64 {
         ev_tab_ver = ev_add(gas_ver, 1);
     }
     ev_analyze(code, clen);
-    if ev_trace == 3 && tr_st_vm == 1 {
+    if ev_trace == 3 && tr_st_vm == TrOpt.On {
         tr_frame_code(code, clen);   // trace.tl: vmTrace's code
     }
     cf_code = ev_an_code;
@@ -795,7 +795,7 @@ fn ev_is_precompile_w(a: u64) -> u64 {
             ev_halt_gas = cf_gas;
             ev_halt_sp = cf_sp;
         }
-        if tr_on == 1 {
+        if tr_on == TrOn.On {
             let h = cf_sp;
             let stk = cf_stk;
             if h > 1024 || stk >= 140737488355328 {
@@ -3062,7 +3062,7 @@ fn ev_call_out(st: EvStatus, ooff: u64, osz: Paid) -> u64 {
     let send = ec_send;
     let inp = ev_mwin(ioff, isz);
     if cf_depth >= EV_MAXDEPTH || r < 5 || (has_value && nz && ev_bal_lt(cf_self, vw)) {
-        if tr_on == 1 {
+        if tr_on == TrOn.On {
             // revm's inspector sees the call, then its result without a frame
             ev_tr_call(op, target, vw, inp, isz, send);
             if cf_depth >= EV_MAXDEPTH || r < 5 {
@@ -3082,7 +3082,7 @@ fn ev_call_out(st: EvStatus, ooff: u64, osz: Paid) -> u64 {
     let value = vw;
     let stat = cf_static;
     let pre = ev_is_precompile(target);
-    if tr_on == 1 {
+    if tr_on == TrOn.On {
         ev_tr_call(op, target, vw, inp, isz, send);
         if pre {
             tr_mark_pre();
@@ -3091,7 +3091,7 @@ fn ev_call_out(st: EvStatus, ooff: u64, osz: Paid) -> u64 {
     if op == 0xf1 {
         if sx_live[target] == 0 {
             if pre == 0 && nz == 0 {
-                if tr_on == 1 {
+                if tr_on == TrOn.On {
                     tr_exit(EvStatus.Ok, send, 0, 0);
                 }
                 cf_gas = ev_add(cf_gas, send);
@@ -3135,7 +3135,7 @@ fn ev_call_out(st: EvStatus, ooff: u64, osz: Paid) -> u64 {
     if st != EvStatus.Ok {
         jr_revert(snap);
     }
-    if tr_on == 1 {
+    if tr_on == TrOn.On {
         tr_exit(st, ev_r_gas, ev_r_out, ev_r_len);
     }
     return ev_call_out(st, ooff, osz);
@@ -3223,7 +3223,7 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
         if depth == 0 {
             ev_halt_create = bad;
         }
-        if tr_on == 1 {
+        if tr_on == TrOn.On {
             if bad == 1 {
                 tr_fail(Halt.CodeSizeLimit);
             } else if bad == 2 {
@@ -3247,7 +3247,7 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
 }
 
 @span(value, 32, init, n) @rec(EV_REC) @pre(r >= 6 && sender < SX_MAXA && t < SX_MAXA && depth <= 1025) fn ev_do_create(r: u64, sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> EvStatus {
-    if tr_on == 1 {
+    if tr_on == TrOn.On {
         tr_enter(TraceKind(TraceKind.Create + ev_tr_c2), acct_addr(sender), acct_addr(t), value, init, n, gas);
         let st = ev_do_create1(r - 1, sender, t, value, init, n, gas, depth);
         if st == EvStatus.Ok {
@@ -3265,7 +3265,7 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
     // crates/evm2/src/evm/state/mod.rs:761-767 create_account) checks nonce
     // and code hash, never storage, and the chain follows it.
     if sx_nonce[t] != 0 || sx_clen[t] != 0 || (fork_is(gas_tempo, Fork.None) && sx_has_storage(t)) {
-        if tr_on == 1 {
+        if tr_on == TrOn.On {
             tr_fail(Halt.Collision);
         }
         ev_r_gas = 0;
@@ -3368,7 +3368,7 @@ fn ev_create_pre(op: u64) -> EvStatus {
     let salt = ev_tw(3);
     let init = ev_mwin(off, n);
     if cf_depth >= EV_MAXDEPTH || r < 7 || ev_bal_lt(cf_self, vw) {
-        if tr_on == 1 {
+        if tr_on == TrOn.On {
             // the inspector sees the creation, then its result without a frame
             let g0 = ev_sub(cf_gas, cf_gas / 64);
             let z = ev_tw(5);
@@ -3439,7 +3439,7 @@ fn ev_create_pre(op: u64) -> EvStatus {
         return EvStatus.Err;
     }
     ev_pop(1);
-    if tr_on == 1 {
+    if tr_on == TrOn.On {
         tr_selfdestruct(acct_addr(b), bal);
     }
     sx_make_live(b);

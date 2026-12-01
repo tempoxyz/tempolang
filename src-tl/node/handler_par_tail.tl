@@ -65,7 +65,7 @@ const PX_EMAX = 141836999983104;   // PX_RMAX + PX_NMAX: an entry of a record li
     if n > bc {
         return 0;
     }
-    if n == 0 || r != IfRes.Ok || if_bh_miss != bh || tp_bh_hit != 0 || hd_nunsup != nu || tp_cc_bad != 0 {
+    if n == 0 || r != IfRes.Ok || if_bh_miss != bh || tp_bh_hit != TpBhHit.Miss || hd_nunsup != nu || tp_cc_bad != 0 {
         return 0;
     }
     if px_hon == 1 {

@@ -44,7 +44,15 @@ var p_crash: u64;
 var timeout: u64;
 var down_until: [u64; N];
 var deadline: [u64; N];
-var dfin: [u8; 4400];
+// Per node and block: node j has reported block b finalized (Seen) or not
+// yet (Unseen).
+machine DFin {
+    Unseen, Seen;
+    Unseen -> Seen;
+    Seen -> Seen;
+    * -> Unseen;
+}
+var dfin: [DFin; 4400];
 @range(MAXB) var ghmark: [u64; MAXB];
 var d_viol: u64;
 var d_sent: u64;
@@ -55,7 +63,16 @@ var p_mid: u64;
 var d_fin_height: u64;
 var gst: u64;
 var gst_view: u64;
-var gst_reached: u64;
+// The DST's network: before GST (Before), past GST (Gst), or past GST with
+// every honest node up again (Synced).
+machine GstReach {
+    Before, Gst, Synced;
+    Before -> Gst | Synced;
+    Gst -> Synced | Gst;
+    Synced -> Gst | Synced;
+    * -> Before;
+}
+var gst_reached: GstReach;
 var d_live_fail: u64;
 var d_live_views: u64;
 var d_node_h: [u64; N];
@@ -125,12 +142,12 @@ fn observe_fin(j: u64, b: u64) -> u64 {
     if j >= N || b >= MAXB {
         return 0;
     }
-    kmode = 1;
+    kmode = Kmode.Local;
     kself = j;
-    if dfin[j * MAXB + b] == 1 || finalized(b) == 0 {
+    if dfin[j * MAXB + b] == DFin.Seen || finalized(b) == 0 {
         return 0;
     }
-    dfin[j * MAXB + b] = 1;
+    dfin[j * MAXB + b] = DFin.Seen;
     if b_height[b] > d_node_h[j] {
         d_node_h[j] = b_height[b];
     }
@@ -143,7 +160,7 @@ fn observe_fin(j: u64, b: u64) -> u64 {
         }
         i = i + 1;
     }
-    kmode = 1;
+    kmode = Kmode.Local;
     kself = j;
     if b_height[b] > d_fin_height {
         d_fin_height = b_height[b];
@@ -289,7 +306,7 @@ fn drive(j: u64) -> u64 {
     }
     let k = 0;
     while k < 64 fuel 64 {
-        kmode = 1;
+        kmode = Kmode.Local;
         kself = j;
         let a = pick(j);
         if a == NONE {
@@ -381,7 +398,7 @@ fn relay_view(j: u64, w: u64) -> u64 {
     if j >= N || w > VMAX {
         return 0;
     }
-    kmode = 1;
+    kmode = Kmode.Local;
     kself = j;
     if w >= 1 {
         let i = 0;
@@ -426,7 +443,7 @@ fn on_timer(j: u64) -> u64 {
     if v > mv {
         return 0;
     }
-    kmode = 1;
+    kmode = Kmode.Local;
     kself = j;
     if node_enabled(j, K_NULL, v) == 1 {
         step_node(j, act_id(j, K_NULL, v));
@@ -536,7 +553,7 @@ fn all_done() -> u64 {
 fn check_progress() -> u64 {
     d_live_fail = 0;
     d_live_views = 0;
-    if gst_reached != 2 {
+    if gst_reached != GstReach.Synced {
         return 0;
     }
     let gv = gst_view;
@@ -589,7 +606,7 @@ fn enter_gst() -> u64 {
     p_drop = 0;
     p_crash = 0;
     p_mid = 0;
-    gst_reached = 1;
+    gst_reached = GstReach.Gst;
     return 0;
 }
 
@@ -602,7 +619,7 @@ fn mark_gst_view() -> u64 {
         }
         j = j + 1;
     }
-    gst_reached = 2;
+    gst_reached = GstReach.Synced;
     gst_view = 0;
     j = 0;
     while j < H fuel H {
@@ -638,7 +655,7 @@ fn dst_run(seed: u64, views: u64, m: u64, max_steps: u64) -> u64 {
     }
     x = 0;
     while x < 4400 fuel 4400 {
-        dfin[x] = 0;
+        dfin[x] = DFin.Unseen;
         x = x + 1;
     }
     x = 0;
@@ -677,7 +694,7 @@ fn dst_run(seed: u64, views: u64, m: u64, max_steps: u64) -> u64 {
         gst = below(max_steps / 4);
     }
     gst_view = 0;
-    gst_reached = 0;
+    gst_reached = GstReach.Before;
     if gst == 0 {
         enter_gst();
     }
@@ -695,7 +712,7 @@ fn dst_run(seed: u64, views: u64, m: u64, max_steps: u64) -> u64 {
         if step == gst && gst != 0 {
             enter_gst();
         }
-        if gst_reached == 1 {
+        if gst_reached == GstReach.Gst {
             mark_gst_view();
         }
         j = 0;
@@ -709,7 +726,7 @@ fn dst_run(seed: u64, views: u64, m: u64, max_steps: u64) -> u64 {
             crash(below(H));
         }
         let e = below(100);
-        if gst_reached != 0 {
+        if gst_reached != GstReach.Before {
             // After GST the network is synchronous: a message is delivered
             // at its due time (within max_delay of its send), before time
             // moves on; the byzantine node acts when nothing is due.
@@ -747,7 +764,7 @@ fn dst_run(seed: u64, views: u64, m: u64, max_steps: u64) -> u64 {
         step = step + 1;
     }
     check_progress();
-    kmode = 0;
+    kmode = Kmode.Omni;
     if proto_check() != 0 {
         d_viol = 1;
     }

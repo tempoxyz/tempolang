@@ -392,7 +392,7 @@ fn ra_err_msg(k: RcOutcome, gl: u64) -> u64 {
     rc_create_addr(if_nonce);
     ra_has_first = RaFirst.None;
     if rc_aa == RcAa.Aa {
-        al_pre = 0;
+        al_pre = AlPre.Listed;
     } else {
         let d = ra_dest();
         al_exclude(bufaddr(rc_from));
@@ -431,7 +431,7 @@ fn ra_err_msg(k: RcOutcome, gl: u64) -> u64 {
         }
         i = i + 1;
     }
-    if al_full == 1 {
+    if al_full == AlFull.Full {
         return rpc_fail(1, 32000, rm_ra_big, 32);
     }
     ra_sorted();

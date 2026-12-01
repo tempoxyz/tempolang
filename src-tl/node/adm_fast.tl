@@ -213,15 +213,15 @@ const AF_PUB = 62;
 // The pl_exec flags before exec_tx (moved from node/rpc_pool.tl): no
 // simulation, validation only unless TL_POOL_EXEC=1 (xmode), the halt and
 // return state cleared.
-@ensures(result == 0 && hd_rpc == 0 && tz_rpc == 0 && hd_inv_last == 0 && ev_halt_set == 0 && ev_halt_create == 0 && ev_r_out == 0 && ev_r_len == 0 && na_txerr == TxErr.None && hd_fc_last == 0)
+@ensures(result == 0 && hd_rpc == 0 && tz_rpc == TzRpc.Block && hd_inv_last == 0 && ev_halt_set == 0 && ev_halt_create == 0 && ev_r_out == 0 && ev_r_len == 0 && na_txerr == TxErr.None && hd_fc_last == 0)
 @modifies(hd_rpc, tz_rpc, hd_inv_last, hd_vonly, tz_vonly, ev_halt_set, ev_halt_create, ev_r_out, ev_r_len, na_txerr, hd_fc_last)
 fn af_pre(xmode: u64) -> u64 {
     hd_rpc = 0;
-    tz_rpc = 0;
+    tz_rpc = TzRpc.Block;
     hd_inv_last = 0;
     if xmode == 0 {
         hd_vonly = 1;
-        tz_vonly = 1;
+        tz_vonly = TzVonly.Validate;
     }
     ev_halt_set = 0;
     ev_halt_create = 0;
