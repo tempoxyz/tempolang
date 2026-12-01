@@ -287,12 +287,14 @@ fn tn_part_a() -> u64 {
             // the commits in order: V1 td pkl pkd epkd tl epkl ss; V0 td pkl epkd pkd tl epkl ss
             let td = mem_get_be64(cs);
             let pkl = cs + 32;
-            let pkd = cs + 64;
-            let epkd = cs + 96;
+            let po = 64;                 // pkd's and epkd's offsets in cs
+            let eo = 96;
             if sv == 0 {
-                epkd = cs + 64;
-                pkd = cs + 96;
+                eo = 64;
+                po = 96;
             }
+            let pkd = cs + po;
+            let epkd = cs + eo;
             let tl = mem_get_be64(cs + 128);
             store64(c + NS_SV, sv);
             store64(c + NS_CV, cv);
