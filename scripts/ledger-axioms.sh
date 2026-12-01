@@ -38,6 +38,10 @@ for ex in "$root"/lean/examples/gen0_*.tl; do
     exit 1
   }
 done
+sh "$root/lean/Glue/extract-validate.sh" | cmp -s - "$root/lean/examples/glue_validate.tl" || {
+  echo "ledger-axioms: lean/examples/glue_validate.tl is not what lean/Glue/extract-validate.sh takes from src-tl/node: regenerate the extract and its Ast and follow in the proofs" >&2
+  exit 1
+}
 sh "$root/lean/Glue/extract.sh" | cmp -s - "$root/lean/examples/glue_consume.tl" || {
   echo "ledger-axioms: lean/examples/glue_consume.tl is not what lean/Glue/extract.sh takes from src-tl: regenerate it and its Ast and follow in the proofs" >&2
   exit 1

@@ -178,13 +178,32 @@ Assumed: the refines theorems' hypotheses (the extract is gen0's output,
 checked at build time; the storage hosts meet their get/put contracts;
 the arguments lie in the data segment apart from the workspace; a depth
 bound) and tl0's Lean semantics, (4) as above. Not covered: the node's
-hand-written glue around the calls (pc_tip20.tl np_t20_xfer_em, whose
-validate_transfer checks what tip20.tl states as paused, policy and
-recipient clauses; np_t20_consume, the allowance spend; np_t20_move and
+hand-written glue around the calls in full (pc_tip20.tl np_t20_xfer_em;
+np_t20_consume, the allowance spend, of which Glue/ proves the word
+helpers it runs, w_from_be's 32-byte path, w_lt and w_gt, so far; np_t20_move and
 gen0's wrapper tlg_tip20_core_do_transfer, which decodes the 20/20/32-byte
 big-endian inputs and encodes the revert), the keychain hooks, the
 Transfer and Approval events, and tl0c's x86-64 for these functions.
 CATALOGUE.md lists each clause with its two theorems.
+
+validate_transfer's checks, which is where the node enforces tip20.tl's
+paused, invalid_recipient, may_send, may_receive and reserved_recipient
+clauses, are proved from their source in Glue/ (extracts bound verbatim to
+pc_tip20.tl, pc.tl, pc_guard.tl and pc_lg_tip403_registry.tl by #guard and
+by scripts/ledger-axioms.sh): Glue.V.vpol_spec (np_t20_vpol returns Ok
+exactly when the token is not paused, the recipient is valid and both
+policy checks pass, else the spec's revert of the first failing check, in
+the spec's order; at every fork), Glue.V.valid_to_spec and
+Glue.V.inbound_spec (the reserved-recipient revert; from T6). Assumed, as
+host contracts (Glue.V.Hosts, PolHosts): the paused word, the TIP-403
+policy id and is_authorized_as reads related to the store's cells, the
+byte tests, no virtual recipient (np_rv = 0), and that the receive-policy
+host sets the escrow flag. Differences from tip20.tl the proofs make
+explicit: before T6 the node makes no reserved-recipient check (tip20.tl
+models T12+); a T3+ virtual recipient is resolved before the paused check;
+a TIP-1028 receive-policy block escrows the transfer (Ok, gd_pend = 1)
+instead of reverting. Composing these with np_t20_consume and np_t20_move
+into one theorem about np_t20_transfer is open.
 
 Level (c) invariants (CATALOGUE.md: events, signatures, receipts, markers,
 cross-transaction authority, block gas) are about node behaviour across
