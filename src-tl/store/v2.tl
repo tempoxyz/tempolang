@@ -5418,7 +5418,7 @@ fn v2_reset() -> u64 {
 
 // TL_V2_FADV=1 (default 0, read once per process): right after the datadir
 // file opens (v2_create, v2_open), posix_fadvise(POSIX_FADV_RANDOM) on it
-// (store/v2_file.tl v2d_fadv_fd), so a page read brings no readahead with
+// (store/v2_file.tl v2d_open_fd, v2d_rand), so a page read brings no readahead with
 // it. Forked children share the open file description and its advice.
 var v2_fadv: u64;                 // 0 unread, else 1 + on
 var v2_fadvn: u64;                // advices given (this process)
@@ -5434,13 +5434,20 @@ fn v2_fadv_on() -> u64 {
     return 0;
 }
 
-// The advice on the file v2d_open just opened, when TL_V2_FADV is on.
+// Before v2d_open: whether it advises the file it opens (TL_V2_FADV).
+fn v2_fadv_prep() -> u64 {
+    v2d_rand = v2_fadv_on();
+    v2d_rand_rc = 0;
+    return 0;
+}
+
+// After v2d_open: the advice it gave counted, when TL_V2_FADV is on.
 fn v2_fadv_open() -> u64 {
     if v2_fadv_on() == 0 {
         return 0;
     }
     v2_fadvn = wadd(v2_fadvn, 1);
-    if v2d_fadv_fd() != 0 {
+    if v2d_rand_rc != 0 {
         v2_fadvbad = wadd(v2_fadvbad, 1);
     }
     return 0;
@@ -5465,6 +5472,7 @@ fn v2_fadv_open() -> u64 {
     if v2_isopen == 1 {
         return 6;
     }
+    v2_fadv_prep();
     let rc = v2d_open(path, 1);
     if rc > 1 {
         return rc;
@@ -5834,6 +5842,7 @@ fn v2_free_map() -> u64 {
     if v2_isopen == 1 {
         return 6;
     }
+    v2_fadv_prep();
     let rc = v2d_open(path, 0);
     if rc == 1 {
         v2d_close();
