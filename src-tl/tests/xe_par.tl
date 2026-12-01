@@ -1475,6 +1475,12 @@ fn main() -> u64 {
     xpt_resp = xo_map(XPT_MAXN * XE_RES, XO_POP);
     xpt_rng = 0x5eed1234;
     xy_k_mut = mut;
+    // every state a round runs on, registered before the pool forks
+    let ks = 0;
+    while ks < XPT_NS fuel XPT_NS {
+        xy_add(xpt_s(ks));
+        ks = ks + 1;
+    }
     if xy_open(xpt_s(1), 8, 20000) != 0 {
         return 3;
     }
