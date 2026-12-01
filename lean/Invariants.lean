@@ -3,6 +3,7 @@ import Invariants.Headline
 import Invariants.Keychain.Limits
 import Invariants.Keychain.Revoke
 import Invariants.Nonce.Replay
+import Invariants.Policy.Registry
 import Invariants.Steps
 import Invariants.Typed
 import Invariants.account_keychain

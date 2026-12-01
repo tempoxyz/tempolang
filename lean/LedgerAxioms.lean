@@ -129,3 +129,8 @@ import Invariants
 #print axioms Ledger.Run.reach_trans
 #print axioms Invariants.Keychain.max_u128_row
 #print axioms Invariants.Keychain.max_u128_reach
+#print axioms Invariants.Policy.tip403_registry_counter_bound
+#print axioms Invariants.Policy.tip403_registry_created_fit
+#print axioms Invariants.Policy.tip403_registry_counter_mono
+#print axioms Invariants.Policy.tip403_registry_records_once
+#print axioms Invariants.Policy.tip403_registry_type_forever

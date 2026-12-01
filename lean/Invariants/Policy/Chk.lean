@@ -19,11 +19,12 @@
              op's starting value of a scalar item of the form);
       down:  the same, or the write does not raise the cell (-=, or the new
              value at most the current one);
-      once:  the cell is 0 when written.
+      once:  the cell is 0 when written;
+      anti:  the write does not raise the cell.
     Frozen then holds between an op's start and end: cells of a fresh
     state keyed below a threshold keep their value, cells of a down state
     keyed below one do not rise, and cells of a once state holding a
-    nonzero value keep it.
+    nonzero value keep it, and cells of an anti state do not rise.
 
   chkX_sound proves all of it for every path; opX_sound for whole ops.
 -/
@@ -240,6 +241,7 @@ inductive Mode where
   | fresh
   | down
   | once
+  | anti
   deriving DecidableEq, Repr
 
 /-- A threshold: a literal, or symbol j, the op's starting value of item j of the form. -/
@@ -267,10 +269,11 @@ def Frozen (L : Lin) (G : List (Nat × Mode)) (thr : List T) (s0 s : Store) : Pr
   ∀ st m a b, (st, m) ∈ G →
     (m = .fresh → Below L thr s0 a → s.get (st, a, b) = s0.get (st, a, b)) ∧
     (m = .down → Below L thr s0 a → s.get (st, a, b) ≤ s0.get (st, a, b)) ∧
-    (m = .once → 1 ≤ s0.get (st, a, b) → s.get (st, a, b) = s0.get (st, a, b))
+    (m = .once → 1 ≤ s0.get (st, a, b) → s.get (st, a, b) = s0.get (st, a, b)) ∧
+    (m = .anti → s.get (st, a, b) ≤ s0.get (st, a, b))
 
 theorem Frozen.refl (L : Lin) (G : List (Nat × Mode)) (thr : List T) (s : Store) : Frozen L G thr s s :=
-  fun _ _ _ _ _ => ⟨fun _ _ => rfl, fun _ _ => Nat.le_refl _, fun _ _ => rfl⟩
+  fun _ _ _ _ _ => ⟨fun _ _ => rfl, fun _ _ => Nat.le_refl _, fun _ _ => rfl, fun _ => Nat.le_refl _⟩
 
 theorem Frozen.congr {L G thr s0 s s'} (h : Frozen L G thr s0 s)
     (he : ∀ st a b, st ∈ G.map (·.1) → s'.get (st, a, b) = s.get (st, a, b)) : Frozen L G thr s0 s' := by
@@ -292,6 +295,7 @@ def guardOk (thr : List T) (F : List Form) (k cur tn : T) (aop : AOp) : Mode →
   | .fresh => freshOk thr F k
   | .down => freshOk thr F k || aop == .sub || certLe (diffF tn cur) F
   | .once => certLe (linT cur) F
+  | .anti => aop == .sub || certLe (diffF tn cur) F
 
 def guardsOk (G : List (Nat × Mode)) (thr : List T) (F : List Form) (st : Nat) (k cur tn : T) (aop : AOp) : Bool :=
   G.all fun g => g.1 != st || guardOk thr F k cur tn aop g.2
@@ -327,11 +331,17 @@ def loopOk (L : Lin) (A : Form) (G : List (Nat × Mode)) (s : Stmt) (σ : Sym) :
     σ.delta.all (fun d => tNoArg (elemsS s) d.2) && σ.facts.all (formNoArg (elemsS s)) &&
     formNoArg (elemsS s) A
 
-/-- After a loop: no cached cells, a fresh symbol for every local in H. -/
-def havoc (σ : Sym) (H : List Nat) : Sym :=
+/-- A cached cell survives loop s: s writes none of its state, and neither
+its keys nor its value mention s's element arguments. -/
+def keepC (s : Stmt) (x : (Nat × T × T) × T) : Bool :=
+  okS (avoidTest [x.1.1]) s && tNoArg (elemsS s) x.1.2.1 && tNoArg (elemsS s) x.1.2.2 && tNoArg (elemsS s) x.2
+
+/-- After loop s: the cells it may change dropped from the cache, a fresh
+symbol for every local in H. -/
+def havoc (σ : Sym) (H : List Nat) (s : Stmt) : Sym :=
   { σ with
     locs := fun i => if i ∈ H then .sym (σ.next + H.idxOf i) else .lit 0
-    cache := []
+    cache := σ.cache.filter (keepC s)
     next := σ.next + H.length }
 
 /-! The checker. -/
@@ -364,11 +374,12 @@ def chkX (L : Lin) (A : Form) (le up split : Bool) (G : List (Nat × Mode)) (thr
      else chkX L A le up split G thr ls n (f ++ rest) (elseSym σ cs))
   | ls, n + 1, .forIn ep ap b :: rest, σ =>
     loopOk L A G (.forIn ep ap b) σ &&
-    chkX L A le up split G thr (ls ++ letsS (.forIn ep ap b)) n rest (havoc σ (ls ++ letsS (.forIn ep ap b)))
+    chkX L A le up split G thr (ls ++ letsS (.forIn ep ap b)) n rest
+      (havoc σ (ls ++ letsS (.forIn ep ap b)) (.forIn ep ap b))
   | ls, n + 1, .walk ep hd nx ns b :: rest, σ =>
     loopOk L A G (.walk ep hd nx ns b) σ &&
     chkX L A le up split G thr (ls ++ letsS (.walk ep hd nx ns b)) n rest
-      (havoc σ (ls ++ letsS (.walk ep hd nx ns b)))
+      (havoc σ (ls ++ letsS (.walk ep hd nx ns b)) (.walk ep hd nx ns b))
 
 /-! Soundness. -/
 
@@ -384,8 +395,8 @@ theorem havoc_ok {L : Lin} {k : Int} {A : Form} {G : List (Nat × Mode)} {thr : 
     {ls : List Nat} {σ : Sym} {ρ : Nat → Nat} {c c1 : Ctx} (u : Nat → Bool) (s : Stmt)
     (g : Good L k A s0 σ ρ c) (iv : Inv L G thr s0 ls σ ρ c) (hok : loopOk L A G s σ = true)
     (he : execS u s c = .ok c1) :
-    ∃ ρ', Good L k A s0 (havoc σ (ls ++ letsS s)) ρ' c1 ∧
-      Inv L G thr s0 (ls ++ letsS s) (havoc σ (ls ++ letsS s)) ρ' c1 := by
+    ∃ ρ', Good L k A s0 (havoc σ (ls ++ letsS s) s) ρ' c1 ∧
+      Inv L G thr s0 (ls ++ letsS s) (havoc σ (ls ++ letsS s) s) ρ' c1 := by
   simp only [loopOk, Bool.and_eq_true] at hok
   obtain ⟨⟨⟨⟨hL, hG⟩, hD⟩, hF⟩, hA⟩ := hok
   have la := la_execS u (ls ++ letsS s) (elemsS s) s c c1 (fun i hi => by simp [hi]) (fun i hi => hi) he
@@ -422,8 +433,21 @@ theorem havoc_ok {L : Lin} {k : Int} {A : Form} {G : List (Nat × Mode)} {thr : 
           have hl : (ls ++ letsS s).idxOf i < (ls ++ letsS s).length := List.idxOf_lt_length_iff.mpr hi
           simp only [T.lt, decide_eq_true_eq]; omega
         · rfl
-      cache := fun x hx => by simp [havoc] at hx
-      cacheB := fun x hx => by simp [havoc] at hx
+      cache := fun x hx => by
+        simp only [havoc, List.mem_filter, keepC, Bool.and_eq_true] at hx
+        obtain ⟨hx, ⟨⟨hw, h1⟩, h2⟩, h3⟩ := hx
+        obtain ⟨a, b, ha, hb, hv⟩ := g.cache x hx
+        have hB := g.cacheB x hx
+        have kp := rel_execS (keepRel [x.1.1]) u _ (keep_assign _ u) s c c1 hw he
+        refine ⟨a, b, ?_, ?_, ?_⟩
+        · rw [evalT_args hE _ h1, evalT_agree _ _ agree _ hB.1]; exact ha
+        · rw [evalT_args hE _ h2, evalT_agree _ _ agree _ hB.2.1]; exact hb
+        · rw [evalT_args hE _ h3, evalT_agree _ _ agree _ hB.2.2, kp x.1.1 a b (by simp)]; exact hv
+      cacheB := fun x hx => by
+        simp only [havoc, List.mem_filter] at hx
+        have hB := g.cacheB x hx.1
+        have hn : σ.next ≤ (havoc σ (ls ++ letsS s) s).next := by simp [havoc]
+        exact ⟨T.lt_mono hn _ hB.1, T.lt_mono hn _ hB.2.1, T.lt_mono hn _ hB.2.2⟩
       deltaB := fun d hd => T.lt_mono (by simp [havoc]) _ (g.deltaB d hd)
       deltaE := fun d hd => by
         rw [evalT_args hE _ (hD' d hd), evalT_agree _ _ agree _ (g.deltaB d hd)]; exact g.deltaE d hd
@@ -474,9 +498,9 @@ theorem guard_sound {L : Lin} {G : List (Nat × Mode)} {s0 : Store} {thr : List 
       cases m
       · simp only [guardOk] at hg
         exact ⟨fun _ hb => absurd rfl (freshOk_sound hthr hρ hf hk hg a' hb), (fun h => by cases h),
-          (fun h => by cases h)⟩
+          (fun h => by cases h), (fun h => by cases h)⟩
       · simp only [guardOk, Bool.or_eq_true, beq_iff_eq] at hg
-        refine ⟨(fun h => by cases h), fun _ hb => ?_, (fun h => by cases h)⟩
+        refine ⟨(fun h => by cases h), fun _ hb => ?_, (fun h => by cases h), (fun h => by cases h)⟩
         have old := fr0.2.1 rfl hb
         rcases hg with (hg | hg) | hg
         · exact absurd rfl (freshOk_sound hthr hρ hf hk hg a' hb)
@@ -486,11 +510,20 @@ theorem guard_sound {L : Lin} {G : List (Nat × Mode)} {s0 : Store} {thr : List 
             linT_formVal ρ args _ _ hcur] at h1
           omega
       · simp only [guardOk] at hg
-        refine ⟨(fun h => by cases h), (fun h => by cases h), fun _ h1 => ?_⟩
-        have old := fr0.2.2 rfl h1
+        refine ⟨(fun h => by cases h), (fun h => by cases h), fun _ h1 => ?_, (fun h => by cases h)⟩
+        have old := fr0.2.2.1 rfl h1
         have h2 := certLe_sound ρ args _ F hf hg
         rw [linT_formVal ρ args _ _ hcur] at h2
         omega
+      · simp only [guardOk, Bool.or_eq_true, beq_iff_eq] at hg
+        refine ⟨(fun h => by cases h), (fun h => by cases h), (fun h => by cases h), fun _ => ?_⟩
+        have old := fr0.2.2.2 rfl
+        rcases hg with hg | hg
+        · exact Nat.le_trans (hsub hg) old
+        · have h1 := certLe_sound ρ args _ F hf hg
+          simp only [diffF, formVal_add, formVal_neg, linT_formVal ρ args _ _ hnew,
+            linT_formVal ρ args _ _ hcur] at h1
+          omega
     · rw [if_neg hc]; exact fr0
   · exact (infeasible_false ρ args F hf h).elim
 
