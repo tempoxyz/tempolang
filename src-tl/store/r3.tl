@@ -5466,6 +5466,11 @@ var r3_ahset: u64;
 // Worker w's ring full: wait until its worker frees a record (the inline
 // engine drains its rings itself). A cold path: the rings hold a block's
 // records, and the wait is the workers' time, not this process's work.
+// r3_slot, r3_acct, r3_delacct and r3_evict publish without a wake (a
+// syscall per write), so a worker napping on its head (r3_wmain) would
+// leave the ring full until its 1 ms timeout: the wait wakes it once
+// first (the futex call also drains this process's store of the head, so
+// a worker about to nap reads it and does not sleep).
 @event("ring full: waits for r3's workers (the inline engine drains them)")
 @halts("unreviewed") fn r3_slot_wait(w: u64) -> u64 {
     if w >= R3_WMAX {
@@ -5474,6 +5479,9 @@ var r3_ahset: u64;
     let it = 0;
     while wsub(r3_head[w], r3_ptail[w]) >= R3_RCAP - 2 && it < 1099511627776 fuel 1099511627776 {
         it = it + 1;
+        if it == 1 && r3_inline == 0 {
+            r3s_wake(mpt_sl(r3_sh(), R3_SHB, 1024 * w, 8));
+        }
         if r3_inline == 1 {
             r3_isw = 1;
             r3_drain();

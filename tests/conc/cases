@@ -141,20 +141,15 @@ v3_fork v3 4 f 1 0 2 0 2
 # store/pages.tl and rlp.tl; src-tl/tests/mc_r3.tl):
 #   MODE R NA NS B SPIN PB RUNS TOUT SW SHOW NOORACLE
 # MODE 0 a producer and R workers, 1 plus a forked copy of the producer, 2
-# the copy calls r3_prod, 3 a warm-up first. The real code leans on its
-# futex timeouts for a full ring, so its cases run with TOUT 1 and r3fix
-# (tests/conc/r3fix.files: the fix proposed for it) with TOUT 0.
-r3_r1_pb2 r3 4 0 1 1 1 1 1 2 0 1 1
-r3_r1_b2 r3 4 0 1 1 0 2 1 1 0 1 1
-r3_r2 r3 4 0 2 0 0 1 1 1 0 1 1
-r3_fork_copy r3 4 1 1 1 1 1 1 1 0 1 1
-r3_warm r3 2 3 1 1 0 1 1 1 0 1 1
-r3fix_r1_pb2 r3fix 4 0 1 1 1 1 1 2 0 0 1
-r3fix_r1_b2 r3fix 4 0 1 1 0 2 1 1 0 0 1
-r3fix_r2 r3fix 4 0 2 0 0 1 1 1 0 0 1
-r3fix_r2_acct r3fix 4 0 2 2 1 1 1 1 0 0 1
-r3fix_warm r3fix 2 3 1 1 0 1 1 1 0 0 1
-r3fix_ring r3ringfix 4 0 1 1 3 1 1 1 0 0 1
+# the copy calls r3_prod, 3 a warm-up first. No wait of r3 leans on its
+# futex timeouts (the full ring's was the last: r3_ring_nap), so its cases
+# run with TOUT 0: a lost wake deadlocks.
+r3_r1_pb2 r3 4 0 1 1 1 1 1 2 0 0 1
+r3_r1_b2 r3 4 0 1 1 0 2 1 1 0 0 1
+r3_r2 r3 4 0 2 0 0 1 1 1 0 0 1
+r3_r2_acct r3 4 0 2 2 1 1 1 1 0 0 1
+r3_fork_copy r3 4 1 1 1 1 1 1 1 0 0 1
+r3_warm r3 2 3 1 1 0 1 1 1 0 0 1
 # the real code without timeouts: r3_stop's wait for C_GONE, which the
 # worker wakes, r3_wait_all's and r3_wait_p3's, which sleep on the value
 # their check read, and r3_warm_wait's, on a worker's warm-ups-done word
@@ -163,9 +158,11 @@ r3_stop_gone r3 1 0 1 1 1 1 1 0 0 0 1
 r3_bar_wake r3 2 0 2 1 0 1 1 1 0 0 1
 r3_p3_wake r3 2 0 1 1 1 1 1 1 0 0 1
 r3_warm_wake r3 1 3 1 1 0 1 1 0 0 0 1
-# rings of 4 records: the producer spins on a full ring while the worker
-# naps on a head nobody woke (only its 1 ms timeout ends it)
-!depth r3_ring_nap r3ring 1 0 1 1 3 1 1 1 0 1 1
+# rings of 4 records: the producer waits on a full ring (r3_slot_wait);
+# fixed: its worker napped on a head nobody woke (r3_slot, r3_acct and
+# r3_delacct publish without a wake) until its 1 ms timeout, and the wait
+# now wakes it once
+r3_ring_nap r3ring 4 0 1 1 3 1 1 1 0 0 1
 # r3_prod halts a forked copy of the producer before it publishes (exit 100)
 !crash r3_fork_halt r3 1 2 1 1 0 1 1 0 0 1 1
 # planted bugs (tests/conc/r3m_*.files)
