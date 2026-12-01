@@ -39,7 +39,15 @@ var v2e_path: [u8; 4096];
 var v2e_k: [u8; 32];
 var v2e_v: [u8; 32];
 var v2e_h: [u8; 32];
-var v2e_bulk: u64;
+// The bulk genesis load: off, or loading from a create (eng_bulk_begin's
+// v2_create) until eng_bulk_finish commits it as block 0. A begin does not
+// test it first, so a second begin stores Loading again.
+machine V2eBulk {
+    Off, Loading;
+    Off -> Loading;
+    Loading -> Off | Loading;
+}
+var v2e_bulk: V2eBulk;
 var v2e_t0: u64;
 var v2e_m_raw: [u8; 80] = "datadir v2: this datadir keeps no slot preimages (TL_V2_PREIMAGES=1)\n";
 
@@ -281,12 +289,12 @@ fn eng_bulk_begin(path: u64, expected: u64) -> u64 {
     if rc != 0 {
         return rc;
     }
-    v2e_bulk = 1;
+    v2e_bulk = V2eBulk.Loading;
     return 0;
 }
 
 @total fn eng_bulk_ok() -> u64 {
-    if v2e_bulk == 1 {
+    if v2e_bulk == V2eBulk.Loading {
         return 0;
     }
     return 12;
@@ -296,7 +304,7 @@ fn eng_bulk_begin(path: u64, expected: u64) -> u64 {
 // here, 1 (its non-zero pairs: eng_bulk_entries), or 0 when the engine
 // takes the dump pair by pair (eng.tl). Halts (exit 4) on a failed import.
 fn eng_bulk_dump(fd: u64, size: u64) -> u64 {
-    if v2e_bulk == 0 {
+    if v2e_bulk == V2eBulk.Off {
         exit(4);
     }
     let w = v2e_getenv(bufaddr(v2e_n_w), 14, 0);
@@ -316,7 +324,7 @@ fn eng_bulk_dump(fd: u64, size: u64) -> u64 {
 }
 
 @span(addr, 20, bal, 32, ch, 32) fn eng_bulk_account(addr: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64) -> u64 {
-    if v2e_bulk == 0 {
+    if v2e_bulk == V2eBulk.Off {
         return 12;
     }
     v2e_cc_in(cc);
@@ -325,7 +333,7 @@ fn eng_bulk_dump(fd: u64, size: u64) -> u64 {
 
 // A genesis slot: the larger of its value and the one the dump imported.
 @span(addr, 20, slot, 32, val, 32) fn eng_bulk_slot(addr: u64, slot: u64, val: u64) -> u64 {
-    if v2e_bulk == 0 {
+    if v2e_bulk == V2eBulk.Off {
         return 12;
     }
     let cur = bufaddr(v2e_v);
@@ -338,7 +346,7 @@ fn eng_bulk_dump(fd: u64, size: u64) -> u64 {
 }
 
 @span(hash, 32, p, len) fn eng_bulk_code(hash: CodeHash, p: u64, len: Len) -> u64 {
-    if v2e_bulk == 0 {
+    if v2e_bulk == V2eBulk.Off {
         return 12;
     }
     return v2_put_code(hash, p, len);
@@ -348,7 +356,7 @@ fn eng_bulk_dump(fd: u64, size: u64) -> u64 {
 // root_out: 0, or an engine code (8: imported slots of an address that no
 // genesis account names).
 @span(meta, mlen, root_out, 32) fn eng_bulk_finish(meta: u64, mlen: u64, root_out: StateRoot) -> u64 {
-    if v2e_bulk == 0 {
+    if v2e_bulk == V2eBulk.Off {
         return 12;
     }
     if mlen > ENG_MMAX {
@@ -368,7 +376,7 @@ fn eng_bulk_dump(fd: u64, size: u64) -> u64 {
     if rc != 0 {
         return rc;
     }
-    v2e_bulk = 0;
+    v2e_bulk = V2eBulk.Off;
     v2_root(root_out);
     return 0;
 }
