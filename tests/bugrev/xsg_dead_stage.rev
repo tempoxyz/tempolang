@@ -1,0 +1,14 @@
+# xe_stage.tl xsg_wait_done slept on a laggard stage's done word with no
+# check that the stage process was still there: a stage that exited left L
+# (and any stage waiting on its output) in that wait for good. The fix polls
+# the registered stage processes after each nap (xsg_alive, wait4 WNOHANG)
+# and halts L (XSG_HALT), as xsg_wait_free and xe_pool's gather do; the
+# edit drops that poll, and tests/conc's xsg_stage_death (the roots stage
+# dies, a futex timeout allowed) runs past the depth bound instead of
+# crashing with L's XSG_HALT.
+class=resource-lifecycle
+fix="fix(xe): xsg_wait_done halts L on a stage process that died"
+file=xe/xe_stage.tl
+edit='s/(                xo_wait\(w, d, 1000000\);\n)                xsg_alive\(\);\n/$1/'
+test='sh tests/conc/run.sh xsg_stage_death'
+want='FAIL conc/xsg_stage_death: want mc: error crash, got: mc: error depth'
