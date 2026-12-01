@@ -1132,3 +1132,5 @@ import Glue
 #print axioms Glue.V.wp_eq_call
 #print axioms Glue.V.Abe_congr
 #print axioms Glue.V.A20_write64
+#print axioms Glue.V.nz20_spec
+#print axioms Glue.V.valid_to_spec
