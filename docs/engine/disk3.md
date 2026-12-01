@@ -1076,13 +1076,27 @@ The excess is the stager and merge path, and that is what the pieces below
 target.
 
 Direction: read with O_DIRECT into the store's own cache instead of buffered
-`pread`, and count the merge's cost in bytes written, not pages touched. The
-pieces in flight, each in progress and default off:
+`pread`, and count the merge's cost in bytes written, not pages touched. Where
+the pieces stand:
 
-- batched merge reads (TL_V2_MRB);
-- page join, so the merge writes fewer, fuller pages (TL_V2_JOIN);
-- readers load only the chunks a merge rewrote (TL_V2_RDCH);
-- a packed whole-run rewrite of the nonce precompile's owner (TL_V2_NRUN).
+- a packed whole-run rewrite of the nonce precompile's owner (TL_V2_NRUN) is on
+  by default (1); its rows are in section 11 ("The Nonce owner's run") and
+  [REAL_STATE.md](../REAL_STATE.md). At the landed head (quiet box, N=3, valid
+  under the memory rule): disk3 at 75 GiB went 52,191 -> 64,242 warm tx/s
+  (+23%), cold +2.2%; xe over disk3 at 75 GiB went 41,932 -> 78,769 warm (+88%),
+  cold +13.7%. Rust has not yet replayed these 75 GiB chains; the 10 GiB stock
+  replays (373 and 417 blocks) are all_ok. At 100 GiB with WORKLOAD=disk and
+  LOAD_DROP=1 it has no effect: the ~44 KB per tx of device writes there come
+  from the stager and its merges generally, not from this owner;
+- batched merge reads (TL_V2_MRB) were tried and parked: the read ring missed
+  ~40% and the plan phase is not batched. The stager's merge warmer
+  (TL_D3X_WARM) stays;
+- page join, so the merge writes fewer, fuller pages (TL_V2_JOIN), readers
+  loading only the chunks a merge rewrote (TL_V2_RDCH) and a POSIX_FADV_RANDOM
+  hint on state.v2 (TL_V2_FADV) are in progress, default off and not yet on
+  main. First box rows (100 GiB, 150k tx/s offered, N=3, valid under the memory
+  rule, not yet replayed by Rust): all three together took warm 46,058 -> 57,464
+  tx/s and cut device reads by more than half.
 
 Measured at main a5853e7 on the bench box (bloat75gf, 150k tx/s offered, 90 s
 phases, N=5 interleaved, medians, TL_D3_MERGE_K=32): 56,198 cold and 57,464 warm
