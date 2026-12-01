@@ -248,8 +248,29 @@ so ~110 ms of each interval waited for transactions. At 3fa678cec validator 0, t
 log was kept for these runs, is saturated nowhere in any phase. The runs build 10.9-13.9k
 transactions a block, its link stays under 0.9%, and the run means spread 9% instead of 25%. The previous DEV figure (30,750 vs 17,314, 1.78x, on 32a3346a6) used
 another offer and arms run at different times. The 3fa678cec set ran ~40 minutes after the Rust
-set. These six xe-d3 runs and three Rust runs are not yet Rust-replayed (scripts/netbench/
-aws_replay.sh; the WIRE runs above are).
+set.
+
+**All nine runs replay (2026-12-01): Rust 1.19.0 re-executed both phases of each, block by block,
+all_ok** (scripts/netbench/aws_replay.sh, phases at once, on m4-metal-large boxes; Rust's import root
+equals each snapshot builder's: 0x46c898e6... for the six xe-d3 runs, built by 46105521955, and
+0xc6b48ea6... for the three Rust runs, built by 46110575078). So the 29,851 / 24,340 / 17,145 medians
+above are replayed results; the ratio is still a floor (next paragraph).
+
+| run | arm | baseline-1: blocks (txs) | feature-1: blocks (txs) |
+|---|---|---|---|
+| 46579263888 | xe-d3 3fa678cec | 432 of 432 (2,820,448) | 434 of 434 (2,851,078) |
+| 46579309371 | xe-d3 3fa678cec | 424 of 424 (3,021,332) | 430 of 430 (2,999,255) |
+| 46579354357 | xe-d3 3fa678cec | 447 of 447 (2,681,969) | 441 of 441 (2,645,836) |
+| 46573450126 | xe-d3 322b0144b | 391 of 391 (2,790,344) | 430 of 430 (2,954,271) |
+| 46573450176 | xe-d3 322b0144b | 504 of 504 (2,310,122) | 512 of 512 (2,379,931) |
+| 46573449582 | xe-d3 322b0144b | 467 of 467 (2,218,813) | 496 of 496 (2,388,756) |
+| 46575248301 | Rust 1.19.0 tuned | 368 of 368 (1,877,818) | 365 of 365 (1,776,355) |
+| 46575256646 | Rust 1.19.0 tuned | 351 of 351 (1,741,076) | 368 of 368 (1,856,523) |
+| 46575263117 | Rust 1.19.0 tuned | 342 of 342 (1,737,889) | 348 of 348 (1,744,981) |
+
+Each phase took 16-23 minutes with up to 8 at once on a 377 GB box. 14 at once ran it out of memory
+(the replay's block 1 history indexing over the 170M bloat entries peaks at ~27 GB a phase), so
+aws_replay.sh's RR_PAR=1 wants at most ~4 runs a box.
 
 **The load generator's ceiling.** txgen-tempo generate prepares each transaction on one thread
 (template substitution and encoding), at ~31k/s, with signing_in_flight=1 in its progress lines. The
@@ -262,6 +283,164 @@ tip20's transactions are all 0x76 on expiring nonces, which do not depend on eac
 next step is K bench send processes over K shards of the pregenerated file, each at 1/K of the
 offer. The tempolang rows here stay a floor until a phase leaves sends not included or the mempool
 backs up.
+
+**Sharded sends (2026-12-01).** The test branch's --send-shards K (bench-args, with --pregen;
+tempo-multi-region-benchmark 57ad6fb, 878392c, 1003716 on tempolang-bench-test, the same three on
+verify/aws-tuned-shards for the tuned Rust arm) splits the pregenerated file round-robin into K
+files and runs K bench send processes at once, each at 1/K of --tps and --max-concurrent.
+txgen-report.json is the shards' sum (counters and per-second throughput; blocks and run_stats are
+shard 0's), and each shard's own report is kept. Three things had to hold for the sum to mean
+anything:
+- Only shard 0 warms up. The warmup ends by clearing every validator's pool (debug_clearTxpool) and
+  polling until all four are empty, so with every shard warming up, a late shard's clear dropped
+  what the others had already sent. That cut arm b of a first TL_D3_PW A/B to ~49% inclusion; those
+  three runs are discarded. Shards 1..K-1 now wait for shard 0's "starting measurement" and run the
+  measured duration.
+- Only shard 0 collects receipt metrics. K shards each fetching every block's receipts after the
+  send timed out on a loaded node and failed the phase.
+- The file reaches bench send as a redirect, not through cat: bench send stops at --duration with
+  the file unread, and the cat's SIGPIPE under pipefail had failed run 46588216714 after a complete
+  send.
+
+With the ceiling gone, the offer stops at the nodes' RPC. xe-d3 on 4 x c6id.8xlarge in us-west-2,
+--max-pending 0, TL_NETPROF=1, --tl.vxlog 1 (DEV: one run each, before the warmup fix, so shard
+clears overlapped):
+
+| | offer, shards, max-concurrent | sent (90 s) | included | RPC latency p50 / p95 / mean (ms) | included tx/s (stages window) |
+|---|---|---|---|---|---|
+| 46602482548, b39029d46 | 100k, 4, 4,000 | 3,141,315 / 3,232,594 | 99.1% / 98.8% | 2.5 / 730 / 90 | 35,002 / 36,201 |
+| 46612844702, 40c5040b9 | 160k, 8, 16,000 | 3,212,915 (baseline-1; feature-1 failed in receipt collection) | 93.6% | 16 / 2,040 / 396 | 33,780 |
+
+At 100k offered each shard sent ~8.8k/s, not its 25k: the closed loop of max-concurrent requests
+waits on an RPC whose p95 is ~730 ms (one interval), so the senders, not the generator, now set the
+offer. Four times the concurrency moves the sent rate by 2% and the included rate not at all
+(~34-36k/s), while RPC latency grows 4x and 6.4% of what was sent never lands. That is the node at
+its limit, not the load: the included rate plateaus. stages.py names no saturated resource (links
+0.9%, mempool process 0.31-0.43 cores, consensus thread 0.65-0.73), and the interval is the serial
+path: 598 ms = build 190 + send 1 + propagate 44 + queued 6 + verify 341 + rest 17 at ~20k transactions a block (verify
+57%). Rust 1.19.0 replayed the 160k run's baseline-1 block by block, all 2,202 blocks (3,302,497
+txs), Rust's tip hash equal to the chain's.
+
+## At real overload: xe-d3 against tuned Rust, 160k offered, 2026-12-01
+
+**xe-d3 on main 801c9cb5a includes 34,510 tx/s against tuned Rust 1.19.0's 15,326 (medians of 3
+runs), 2.25x, with both arms overloaded: xe-d3 includes 92.6-94.3% of what it accepted, Rust drops
+87% of the offer at its full txpool.** Neither is network-bound: the busiest link carries under 1% of
+12.5 Gbit/s on every validator. Same harness for both arms: 4 x c6id.8xlarge in us-west-2, bloat 10
+GiB, tip20, 160k offered from 8 send shards over the pregenerated file (MCR 16,000), --max-pending 0,
+90 s phases, 2 phases a run. xe-d3 runs its bundle's defaults plus --tl.vxlog 1 and TL_NETPROF=1;
+Rust runs verify/aws-tuned-shards (verify/aws-tuned plus the three send commits) with
+--consensus.verification-mode deferred --engine.share-execution-cache-with-payload-builder.
+Included tx/s is txgen's: the window's transactions over its 90 s.
+
+| | runs: included tx/s by phase | run means | median | sent, accepted, included (share of sent) |
+|---|---|---|---|---|
+| xe-d3 801c9cb5a | 46624165910: 35,495 / 34,233; 46632004110: 33,315 / 33,517; 46634693131: 35,187 / 33,833 | 34,864, 33,416, 34,510 | **34,510** | 3.20-3.41M sent a phase, all but <60 accepted; 92.6-94.3% included |
+| Rust 1.19.0 tuned | 46627108945: 14,353 / 14,686; 46623752946: 15,480 / 15,440; 46630799620: 15,219 / 15,432 | 14,519, 15,460, 15,326 | **15,326** | 11.4-12.2M sent, 13.0-14.2% accepted (the rest "txpool is full"), 10.6-12.2% included |
+
+A fourth xe-d3 run, 46620209514 (34,682 / 34,117, 92.7% included in baseline-1), is left out of the
+median: its feature-1 failed after the send, in the shards' receipt collection (before 1003716). Rust's included
+rate at this overload is 11% below its 17,145 at 80k offered (above): its pool fills and its RPC
+spends the time refusing. xe-d3's is ~16% above its 29,851 at 80k offered, where the generator capped
+it; from 100k to 160k offered it stays at 34-36k (the sharded sends above), so ~34k is xe-d3's
+included ceiling on this rig.
+
+Per validator (stages.py, the six xe-d3 phases): verify is the largest critical-path term in every
+phase and nothing is saturated:
+
+| xe-d3 phase | interval = build + propagate + verify + rest (ms) | txs a block | consensus thread | mempool process (cores) | link in/out per validator (Mbit/s, busiest share) |
+|---|---|---|---|---|---|
+| 46624165910 baseline-1 | 501 = 157 + 36 + 290 + 18 | 17,759 | 0.67-0.69 | 0.32-0.36 | 108-111 / 105-116 (0.93%) |
+| 46624165910 feature-1 | 523 = 170 + 38 + 295 + 20 | 18,039 | 0.67-0.71 | 0.31-0.34 | 105-111 / 100-117 (0.94%) |
+| 46632004110 baseline-1 | 551 = 175 + 46 + 315 + 17 | 18,459 | 0.64-0.76 | 0.30-0.35 | 101-106 / 98-113 (0.91%) |
+| 46632004110 feature-1 | 542 = 174 + 40 + 299 + 29 | 18,397 | 0.65-0.75 | 0.32-0.34 | 103-113 / 103-116 (0.92%) |
+| 46634693131 baseline-1 | 493 = 156 + 38 + 282 + 17 | 17,418 | 0.67-0.72 | 0.32-0.34 | 109-112 / 105-116 (0.93%) |
+| 46634693131 feature-1 | 506 = 160 + 38 + 297 + 11 | 17,328 | 0.64-0.68 | 0.32-0.33 | 102-105 / 98-107 (0.85%) |
+
+(rest here is send + queued + vote, certificate and cadence.) The answer for the network question:
+at overload a validator moves ~110 Mbit/s each way, under 1% of its link, ~390 bytes a transaction
+(blocks on channel 3, gossip on channel 6, half each), and propagate is 7-8% of the interval. The
+interval is the serial path: the leader's build (~32%) then the next leader's verify (~57%), 16-19 us
+per verified transaction. The way to more included tx/s is verify (and build) off the serial path,
+not the wire.
+
+**Rust 1.19.0 replayed every phase of all six runs, block by block: all_ok**, Rust's tip hash equal to
+the chain's in each. xe-d3: 46624165910 2,264 and 2,271 blocks (3,484,409 and 3,362,882 txs),
+46632004110 2,025 and 2,054 (3,266,900 and 3,326,575), 46634693131 2,022 and 2,016 (3,446,767 and
+3,296,556), and the fourth run's exported phase, 46620209514 baseline-1, 2,295 (3,436,570). Rust:
+46627108945 1,707 and 1,669 (1,552,271 and 1,639,988), 46623752946 1,716 and 1,736 (1,772,597 and
+1,655,588), 46630799620 1,731 and 1,825 (1,617,896 and 1,634,876). These chains are 3-5x longer than
+the 80k runs' (the warmup's blocks are in the export), and every first replay of them reported
+first_bad at the last block, field block_hash, with all blocks accepted: rust_replay.sh's tip-hash
+read opened the datadir under a 1,024 open-file soft limit, and a datadir after ~1,000 blocks holds
+more RocksDB files than that ("Too many open files"), so the read came back empty. rust_replay.sh
+now takes the hard limit and keeps that read's errors in OUT/hdr.err; every row here is from the
+rerun.
+
+## TL_D3_PW A/B: disk3's persistent build worker on AWS, 2026-12-01
+
+**A loss: 26,438 against 32,410 included tx/s (-18.4%, every round), so the worker stays off.**
+Arm a is main at b39029d4671d67b42e41c84f0897574ab7b35624, arm b pipe2/d3fx at
+6ab34f4eb0226a393ac5507fea0c92795d240808 with TL_D3_PW=1 (the speculative build in a persistent
+worker), both disk3 validators. The bench box cannot run this: ab.sh's devnet (scripts/mixnet/up.sh
+and the validator launcher) starts full and xe validators only, and a disk3 validator there exits 89
+with no datadir v2 to open, so the A/B ran on AWS: aws.sh AB=1, IMPL=disk3, 4 x c6id.8xlarge in
+us-west-2, 100k offered over 4 send shards (MCR 4000), --max-pending 0, --tl.vxlog 1, TL_NETPROF=1
+on both arms; runs 46613707824, 46613709935, 46618421239, order alternating; ab_sum.py medians:
+
+| median (rounds) | a: main | b: 6ab34f4eb, TL_D3_PW=1 |
+|---|---|---|
+| included tx/s | 32,410 [32,410, 32,410, 33,068] | 26,438 [26,438, 26,618, 26,334] |
+| sent / included (rounds' range) | 3.01-3.06M / 96.1-96.8% | 2.45-2.51M / 94.0-95.6% |
+| interval (ms) | 442.6 | 532.4 |
+| build / propagate / verify (ms) | 11.6 / 44.6 / 191.6 | 291.9 / 27.5 / 181.6 |
+| txs a block | 14,553 | 16,769 |
+| mempool process (cores) | 0.41 | 0.33 |
+
+On main the leader's build on the critical path is ~12 ms: its speculative build has the block
+ready when the view starts. With the worker the build costs ~290 ms on the path, which lengthens the
+interval by 90 ms. Arm b is also an older base than main, so this measures the branch as it is, not
+the flag alone. scripts/netbench/heights.py splits it per height on the next block's builder: on
+main node_propose waits 5-9 ms for its block (the speculative child is built in the 208-230 ms
+between the parent's verdict and the proposal); with the worker it waits 257-286 ms there, and the
+interval (mean over full blocks) is 468-522 ms against 426-439 ms. Rust 1.19.0 replayed all six phases block by block, all_ok
+(1,365-1,468 blocks, 2.51-3.17M transactions each).
+
+## TL_XE_VERIFY A/B at 0561d0e76 (a replayed block decoded once), bench box, 2026-12-01
+
+**TL_XE_VERIFY=1 wins: 41,060 against 35,680 landed tx/s (+15.1%, every round).** Both arms are
+0561d0e76fb165c7ff12fe1cc6ad3b377426195b; arm b adds TL_XE_VERIFY=1. One m4-metal-large (EPYC 9254,
+AMS), ab.sh landed N=3 interleaved, VAL_STATE=xe, 4 validators, 60k offered, ENV VXLOG=1 TL_XE=3
+TL_XE_MULTI=1 TL_NETPROF=1 TL_STAGES=1. All 6 runs had conflicts=0 and fail=0, and Rust 1.19.0
+replayed all 6 chains block by block, all_ok (479-497 blocks, 2.23-2.58M transactions each). ab.sh paired by round: +4,957 tx/s, 95% interval [3,331, 6,584], +13.8% on the means, win.
+
+| | a: TL_XE_VERIFY off | b: TL_XE_VERIFY=1 |
+|---|---|---|
+| landed tx/s (median of 3) | 35,680 [35,439, 36,355, 35,680] | **41,060** [41,060, 41,293, 39,992] |
+| interval (ms) | 718-744 | 617-633 |
+| build / propagate / verify (ms) | 273-281 / 47 / 376-399 | 271-281 / 34-36 / 292-299 |
+| verify per verified tx (us, v0) | 14.7-15.2 | 11.7-12.2 |
+| txs a block | 25,702-26,330 | 25,105-25,498 |
+
+The win is all verify: the next leader's verify drops ~90 ms a block (15 to 12 us per verified
+transaction) and the interval with it; the leader's build is unchanged. This is the commit before the
+xe swarm's SCHED landA (f465c9523), which changes the hot path, so it is not a number for main after it.
+
+## Box A/Bs that stay off: TL_NRECV and TL_BP_V=2, 2026-12-01
+
+Both stay off by default. TL_NRECV=1 (receiver processes) was noise, +1.2% (51,667 against 51,045,
+the rounds overlap; the section above). Block parts version 2 on 2ed57ee08 (WIRE2's adaptive
+sender) was a loss on the box both ways, N=3 with RR=1, VAL_STATE=xe, ENV VXLOG=1 TL_XE=3
+TL_XE_MULTI=1 TL_XE_VERIFY=1 TL_NETPROF=1 TL_STAGES=1:
+
+| arm b | landed tx/s, a against b (median of 3) | propagate (ms), b against a |
+|---|---|---|
+| TL_BP_V=2 (channel 3 kept) | 52,928 against 50,533 (-4.5%); Rust replay 6 of 6 all_ok | 29.7-32.6 against 26.7-29.2 |
+| TL_BP_V=2 TL_BP_CH3=0 | 52,020 against 49,009 (-5.8%) | 43.8-77.0 against 24.4-29.1 |
+
+The box has no gossip of the kind AWS has (there txgen sends each transaction to one validator, and
+peers learn it only by gossip), so these say nothing for or against the AWS case short ids are for;
+the AWS A/B (WIRE A/B above) was a loss too.
 
 ## Commands
 
@@ -278,3 +457,9 @@ backs up.
     python3 scripts/netbench/ab_sum.py results/ab-wire
     # Rust 1.19.0 replays every phase validator 0 exported (on a box: builds tempo-xtask, makes the bloat once)
     bash scripts/netbench/aws_replay.sh results/ab-wire/r1-ab
+    # at overload: 160k offered from 8 send shards over the pregenerated file, tuned Rust on its own branch
+    GO=1 IMPL=xe-d3 REGIONS=us-west-2 TPS=160000 MCR=16000 RUST_BR=verify/aws-tuned-shards \
+      RUST_ARGS="--consensus.verification-mode deferred --engine.share-execution-cache-with-payload-builder" \
+      TL_ARGS="--tl.vxlog 1" TL_ENV=TL_NETPROF=1 SEND_ARGS="--max-pending 0 --pregen --send-shards 8" sh scripts/netbench/aws.sh
+    # per-height timeline on the next block's builder
+    python3 scripts/netbench/heights.py results/netbench-<utc>/r1-xe-d3
