@@ -28,7 +28,13 @@ const V2E_ENVB = 65536;
 var v2e_env: [u8; 65536];
 var v2e_envpath: [u8; 32] = "/proc/self/environ";
 var v2e_envn: u64;
-var v2e_envdone: u64;
+// set once and never cleared (docs/TYPESTATE.md "Machines")
+machine V2eOnce {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var v2e_envdone: V2eOnce;
 var v2e_path: [u8; 4096];
 var v2e_k: [u8; 32];
 var v2e_v: [u8; 32];
@@ -63,9 +69,9 @@ world v2_eng_os { env: v2e_env_read; }
 // The decimal value of environment variable name (n bytes with its '='),
 // or d when it is absent or not a number.
 @span(name, n) fn v2e_getenv(name: u64, n: u64, d: u64) -> u64 {
-    if v2e_envdone == 0 {
+    if v2e_envdone == V2eOnce.Unset {
         v2e_envn = v2e_env_read();
-        v2e_envdone = 1;
+        v2e_envdone = V2eOnce.Ready;
     }
     let len = v2e_envn;
     if len > V2E_ENVB || n == 0 || n > 64 {
