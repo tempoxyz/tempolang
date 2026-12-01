@@ -670,7 +670,10 @@ flowchart LR
     oldest), which also stands in for a just-indexed sender's cell until the leader fills that one. A sender
     the index cannot take (full, or in its stash) has no cell: today's path answers it.
   - token policies: up to 8 tokens (512 bytes), each added on admission's ask and read again at every new head
-    number; a token not there yet is not hot (the general tier: admitted all the same, the answer unchanged).
+    number, with the kernel's column the leader numbers a hot token by (xe_adm_tcol, x3's xi_tokid), which
+    admission takes for every token past pathUSD and AlphaUSD (xe_seam_node.tl xe_adm_col); a token not there
+    yet is not hot (the general tier: admitted all the same, the answer unchanged), and that answer is not kept
+    for the head, so the token's next record reads the table again.
   - the head's facts (timestamp, gas limit, number, base fee) on the control page under a sequence word; until the leader
     published them every record is refused XAD_R_HEAD and goes today's path, as before the first drain.
 - **Answers.** Byte for byte the full node's (tests/xe/in.sh, the default): admitted, "already

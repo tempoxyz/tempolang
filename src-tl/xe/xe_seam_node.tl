@@ -241,10 +241,17 @@ var xsn_miss: u64;
 }
 
 // The kernel's token column (xe_adm.tl xe_adm_tcol: pathUSD 0, AlphaUSD 1,
-// then the next two distinct tokens, first come; else XR_NOCOL).
-@insns(113)
+// then the next two distinct tokens, first come; else XR_NOCOL). In
+// admission's own process, which numbers only the first two (xe_adm_tfix),
+// a later token's column is the one the leader numbered and published with
+// its policy (xsn_tok_col), so its transfers are admitted hot rather than
+// as the general tier that x3_prep walks again.
 @span(a, 20) fn xe_adm_col(a: u64) -> u64 {
-    return xe_adm_tcol(a);
+    let c = xe_adm_tcol(a);
+    if c >= XAD_NTOK && xsn_ap == 1 {
+        c = xsn_tok_col(a);
+    }
+    return c;
 }
 
 // The pool's size, chosen once at startup (xe_adm_size, from xe_adm_plan):
@@ -445,7 +452,7 @@ fn xe_adm_plan() -> u64 {
 
 // After xm_open (and xai_init), in the admission process: admission over
 // the regions, with xe_adm_plan's slots.
-@insns(5341520)
+@insns(5342429)
 fn xe_adm_open() -> u64 {
     let n = xsn_pn;
     let b = xm_len(XM_R_RECS);
@@ -1023,7 +1030,9 @@ var xsn_newz: [u8; 64];
 }
 
 // Admission's xe_adm_hot: the token's policy from the leader's table; a
-// token not there yet is asked for and not hot (the general tier).
+// token not there yet is asked for and not hot (the general tier): 2, so
+// xad_hotq does not keep that answer for the head and the next record of
+// the token reads the table again once the leader added it.
 @span(t, 20) fn xsn_tok_get(t: u64) -> u64 {
     let p = xsn_tokp();
     let w0 = load64(t);
@@ -1048,7 +1057,7 @@ var xsn_newz: [u8; 64];
                     return wsub(v, 1) & 1;
                 }
                 xsn_ask(XsnRk.Tok, 0, t);
-                return 0;
+                return 2;
             }
         }
         k = k + 1;
@@ -1056,8 +1065,53 @@ var xsn_newz: [u8; 64];
     return 0;
 }
 
-// The leader: token t in the table (its policy read now), when it is not
-// yet and there is room.
+// Admission's own process: the column the leader published for token t
+// (xsn_tok_add), XR_NOCOL when it has none yet (or the read kept tearing).
+@span(t, 20) fn xsn_tok_col(t: u64) -> u64 {
+    let p = xsn_tokp();
+    let w0 = load64(t);
+    let w1 = load64(t + 8);
+    let w2 = load64(t + 12);
+    let k = 0;
+    while k < 4 fuel 4 {
+        let s1 = load64(p);
+        if (s1 & 1) == 0 {
+            let n = load64(p + 8);
+            let v = 0;
+            let i = 0;
+            while i < n && i < XSN_TOKN fuel 8 {
+                let e = mem_sl(p, XSN_TOKB, 64 + 32 * i, 32);
+                if load64(e) == w0 && load64(e + 8) == w1 && load64(e + 16) == w2 {
+                    v = load64(e + 24);
+                }
+                i = i + 1;
+            }
+            if load64(p) == s1 {
+                if v == 0 {
+                    return XR_NOCOL;
+                }
+                return (v >> 8) & 65535;
+            }
+        }
+        k = k + 1;
+    }
+    return XR_NOCOL;
+}
+
+// The leader: token t's entry word, its verdict + 1 (bits 0-1) and the
+// column the leader's own numbering gives it (xe_adm_tcol, x3's xi_tokid
+// under xi_ax) << 8, taken for a hot token only (col: the entry's column so
+// far, XR_NOCOL for none).
+@span(t, 20) fn xsn_tok_word(t: u64, hot: u64, col: u64) -> u64 {
+    let c = col & 65535;
+    if hot == 1 && c == XR_NOCOL {
+        c = xe_adm_tcol(t) & 65535;
+    }
+    return wadd(hot & 1, 1) | (c << 8);
+}
+
+// The leader: token t in the table (its policy read now, its column with
+// it), when it is not yet and there is room.
 @span(t, 20) fn xsn_tok_add(t: u64) -> u64 {
     if xsn_tok0 == 0 {
         return 0;
@@ -1078,7 +1132,7 @@ var xsn_newz: [u8; 64];
         }
         i = i + 1;
     }
-    let v = wadd(xsn_hot_read(t) & 1, 1);
+    let v = xsn_tok_word(t, xsn_hot_read(t) & 1, XR_NOCOL);
     let s = load64(p);
     store64(p, wadd(s | 1, 0));
     let e2 = mem_sl(p, XSN_TOKB, 64 + 32 * n, 32);
@@ -1106,7 +1160,7 @@ fn xsn_tok_refresh() -> u64 {
         store64(a, load64(e));
         store64(a + 8, load64(e + 8));
         store64(a + 12, load64(e + 16));
-        let v = wadd(xsn_hot_read(a) & 1, 1);
+        let v = xsn_tok_word(a, xsn_hot_read(a) & 1, load64(e + 24) >> 8);
         if v != load64(e + 24) {
             let s = load64(p);
             store64(p, wadd(s | 1, 0));
