@@ -49,8 +49,8 @@
 # puts every device's own value back after it (on INT or TERM too); TAG.ra records the values before,
 # during and after, and the runs list the arm's ra_kb (default for arms without the word). A step given ARM arguments keeps them ($SD/mio/arms); a later step
 # without any uses those.
-#   sudo -E bash scripts/engine/mio_ab.sh all 'off:origin/main' 'mrb:origin/main TL_V2_MRB=1' \
-#       'join:origin/wip/x TL_V2_JOIN=1'
+#   sudo -E bash scripts/engine/mio_ab.sh all 'off:origin/main' 'join:origin/main TL_V2_JOIN=1' \
+#       'rdch:origin/main TL_V2_RDCH=1'
 #   sudo -E bash scripts/engine/mio_ab.sh all 'off:origin/main' 'fadv:origin/main TL_V2_FADV=1' \
 #       'ra128:origin/main RA_KB=128'
 #
