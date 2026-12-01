@@ -243,7 +243,7 @@ fn v3p_hold() -> u64 {
         v3p_cst = st;
         v3p_cl = cl;
         v3p_cpre = b;
-        v2_cp32(bufaddr(v3p_cown), owner);
+        std_bytes_cp32(bufaddr(v3p_cown), owner);
         v3p_cv = V3pCache.Held;
         v3p_n_fill = wadd(v3p_n_fill, 1);
     } else {
@@ -474,7 +474,7 @@ fn v3p_crefs(lo: u64, hi: u64) -> u64 {
     store8(cr2, 0x80);
     pn = v2_pay_add(lcp, pn, cr2, 1);
     v2_branch_hash(lcp, pn, out);
-    v2_cp32(mpt_sl(out, V2_SE, 32, 32), l0);
+    std_bytes_cp32(mpt_sl(out, V2_SE, 32, 32), l0);
     store8(out + 64, V2Kind.Node);
     store8(out + 65, lcp);
     store8(out + 66, 1);
@@ -492,8 +492,8 @@ fn v3p_crefs(lo: u64, hi: u64) -> u64 {
         v3p_ok = V3pAns.Fresh;
         v3p_qst = st;
         v3p_qd = d;
-        v2_cp32(bufaddr(v3p_qown), owner);
-        v2_cp32(bufaddr(v3p_qkey), key);
+        std_bytes_cp32(bufaddr(v3p_qown), owner);
+        std_bytes_cp32(bufaddr(v3p_qkey), key);
         return nc;
     }
     let x = V2Idx.Fs;
