@@ -515,7 +515,22 @@ scripts/engine/xe_box.sh d3run, one bundle (pack.sh STATE_FILES=xe XE_COLD=disk3
 | **TL_X3_COV=1 c1 / c2** | 52,767 / 52,528 | 3.20M / 3.20M | **0.75 s (0.235) / 0.71 s (0.222)** | **0.99M (0.31) / 0.95M (0.30)** | 2,995,904 / 2,998,289 | 0.25 s / 0.24 s | **293-300** / 423-427 ms |
 
 The remaining fill is the blocks before coverage holds (the feeder's 46 windows, one a block; coverage from about block 50 on, x3r_cov=1 in 239-240 XP lines) and the slots between the tables' pointer and the tip each window reads on L. A correctness run (w14chk, 30 s, TL_X3_STRICT=1 TL_X3R_CHECK=1 TL_D3H_CHECK=1) read every one of 2,289,664 installed slots back from the node at the tip: all equal (x3r_bad=0), Rust all_ok over 125 blocks. The full validator's replay of these disk3 chains stops at block 1, the known block-0 header gap above.
-## disk3 merge-I/O switches at 100 GiB: all three on, then each alone, bloat100gf at 150k (2026-12-01; UNVERIFIED, no default changes)
+## disk3 merge-I/O switches at 100 GiB on main with TL_V2_NRUN=1 (2026-12-01): the warm gain is gone, defaults stay off
+
+**On main with the packed Nonce run on by default, off's warm tx/s is 57,955 and JOIN, RDCH and FADV together give 57,309, so the +25% below came from the per-page Nonce rewrite that TL_V2_NRUN=1 replaced. The switches still cut device reads ~65% (362 -> 127 B/tx cold) and the stager's warm finalize time 33% (29.5 -> 19.7 s). Cold tx/s is 56,012 against 58,294, within the run spread.** UNVERIFIED: no Rust replay was run. Rows are valid under the memory rule of de9119278 (no OOM, peak anon+shmem 74.4-77.1%). One m4-metal-large in AMS (EPYC 9254, server sv_owPOapy8K0B4x), clock gate 4,059-4,060 MHz. mio_ab.sh, one build at 14a526f7 (main 8c015f9b + the switches), bloat100gf, the same settings as below, N=3 interleaved. Medians, cold / warm:
+
+| metric | off | JOIN+RDCH+FADV |
+|---|---|---|
+| tx/s | 58,294 / 57,955 (warm 50,350-58,734) | 56,012 / 57,309 (warm 46,071-57,559) |
+| seal us/tx | 0.82 / 3.76 | 1.05 / 3.73 |
+| stager warm: finalize s summed, longest entry ms | 29.5, 5,198 | 19.7, 2,248 |
+| merge median ms | 2,981 / 3,288 | 2,952 / 3,298 |
+| merge CPU us/tx (ms a merged layer over the run) | 6.87 / 5.83 (128-133) | 7.01 / 6.16 (125-135) |
+| device read B/tx | 362 / 601 | 127 / 200 |
+| device write B/tx | 2,873 / 2,702 | 2,916 / 2,642 |
+| datadir after the phases (from 64.09 GB) | 81.3-82.0 GB | 81.1-81.6 GB |
+
+## disk3 merge-I/O switches at 100 GiB before TL_V2_NRUN: all three on, then each alone, bloat100gf at 150k (2026-12-01; UNVERIFIED, superseded above)
 
 **With JOIN, RDCH and FADV all on, warm included tx/s rose 46,058 -> 57,464 (+25%; every on run above every off run) and the stager's longest warm entry fell from 11.0 s to 0.55 s. Unverified: no Rust replay was run. These runs predate TL_V2_NRUN=1 (the packed Nonce run, now the default), so both arms rewrote the Nonce owner page by page.** Rows are valid under the memory rule of de9119278: no OOM, peak anon+shmem 74.8-77.6% of MEM_CAP. One m4-metal-large in AMS (EPYC 9254, server sv_dexA0qr88NlQV, performance governor), clock gate 4,060 MHz before every run. scripts/engine/mio_ab.sh, one build at 5d959ef6 (main ad30a07a + the switches), bloat100gf (64.09 GB imported), MEM_CAP=24G, CPUS=0-7, TXGEN_PIPES=4, TXGEN_CPUS=8-23, 90 s cold then 90 s warm, N=3 interleaved, TL_D3X_LOG=1. Medians, cold / warm.
 
