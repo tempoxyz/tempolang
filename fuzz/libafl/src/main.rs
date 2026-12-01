@@ -1,6 +1,6 @@
 //! tl-fuzz: a LibAFL coverage-guided fuzzer for tempolang (tl0) fuzz harnesses.
 //!
-//! The targets are static tl0 ELFs linked with src-tl/fuzz/fz_rt.tl. That
+//! The targets are static tl0 ELFs linked with src-tl/tests/fuzz/fz_rt.tl. That
 //! runtime speaks the AFL++ forkserver protocol (version 1) on fds 198/199,
 //! attaches the coverage map (262144 8-bit NeverZero hit counters) from the
 //! SysV shm id in __AFL_SHM_ID, takes test cases from the SysV shm id in
@@ -72,7 +72,7 @@ type St = StdState<InMemoryOnDiskCorpus<BytesInput>, BytesInput, StdRand, OnDisk
     name = "tl-fuzz",
     version,
     about = "LibAFL coverage-guided fuzzer for tempolang fuzz harnesses",
-    long_about = "Fuzz a tl0 harness (static ELF linked with src-tl/fuzz/fz_rt.tl).\n\n  tl-fuzz [fuzz] --target BIN --out DIR [options]\n  tl-fuzz repro --target BIN FILE...\n\nWithout a subcommand, 'fuzz' is assumed."
+    long_about = "Fuzz a tl0 harness (static ELF linked with src-tl/tests/fuzz/fz_rt.tl).\n\n  tl-fuzz [fuzz] --target BIN --out DIR [options]\n  tl-fuzz repro --target BIN FILE...\n\nWithout a subcommand, 'fuzz' is assumed."
 )]
 struct Cli {
     #[command(subcommand)]

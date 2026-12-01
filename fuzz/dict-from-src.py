@@ -2,7 +2,7 @@
 r"""dict-from-src.py: an AFL dictionary from the sources of a tempolang harness.
 
 Usage:
-    fuzz/dict-from-src.py src-tl/fuzz/hex.files [-o fuzz/dict/hex.dict]
+    fuzz/dict-from-src.py src-tl/tests/fuzz/hex.files [-o fuzz/dict/hex.dict]
                           [--root src-tl] [--max 2000] [--max-str 64]
 
 The .files list names the harness's sources, one per line, relative to

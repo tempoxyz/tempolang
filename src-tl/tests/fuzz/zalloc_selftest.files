@@ -1,0 +1,3 @@
+tests/fuzz/zalloc.tl
+tests/fuzz/fz_rt.tl
+tests/fuzz/zalloc_selftest.tl

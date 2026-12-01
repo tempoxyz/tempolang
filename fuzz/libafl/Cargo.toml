@@ -3,7 +3,7 @@ name = "tl-fuzz"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "LibAFL coverage-guided fuzzer driver for tempolang (tl0) fuzz harnesses (src-tl/fuzz/fz_rt.tl)"
+description = "LibAFL coverage-guided fuzzer driver for tempolang (tl0) fuzz harnesses (src-tl/tests/fuzz/fz_rt.tl)"
 
 # Its own workspace: nothing else in the repository depends on LibAFL.
 [workspace]

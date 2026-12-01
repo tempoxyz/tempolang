@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build a fuzz harness (src-tl/fuzz/NAME.files) in three flavors:
+# Build a fuzz harness (src-tl/tests/fuzz/NAME.files) in three flavors:
 #
 #   scripts/fuzz-build.sh NAME [OUTDIR]     (default OUTDIR target/fuzz)
 #
@@ -7,7 +7,7 @@
 #   OUTDIR/NAME.cov    TL_COV=1: edge counters for the fuzzer (fast)
 #   OUTDIR/NAME.asan   TL_COV=1 TL_ASAN=1: counters and ASan checks (slower,
 #                      catches out-of-bounds raw accesses and, with
-#                      src-tl/fuzz/zalloc.tl, use after free)
+#                      src-tl/tests/fuzz/zalloc.tl, use after free)
 #   OUTDIR/NAME.dict   the AFL dictionary: fuzz/dict/NAME.dict, if any, and
 #                      the constants and strings of the sources
 #                      (fuzz/dict-from-src.py)
@@ -18,7 +18,7 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 name=${1:?usage: scripts/fuzz-build.sh NAME [OUTDIR]}
 out=${2:-$root/target/fuzz}
-list=$root/src-tl/fuzz/$name.files
+list=$root/src-tl/tests/fuzz/$name.files
 [ -f "$list" ] || { echo "fuzz-build: no $list" >&2; exit 2; }
 mkdir -p "$out"
 files=$(sed -e '/^#/d' -e '/^$/d' -e "s|^|$root/src-tl/|" "$list")

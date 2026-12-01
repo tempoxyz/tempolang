@@ -14,7 +14,7 @@
 //     add byte [map + id], 1 ; adc byte [map + id], 0
 // (8-bit hit counts that never wrap back to 0, AFL++'s NeverZero), 16
 // bytes, no register: map is TS_MAP_ADDR, which _start maps and the fuzzing
-// runtime (src-tl/fuzz/fz_rt.tl) replaces with the fuzzer's shared memory
+// runtime (src-tl/tests/fuzz/fz_rt.tl) replaces with the fuzzer's shared memory
 // (shmat SHM_REMAP), so the counters write straight into the fuzzer's map. The counters clobber only the flags, and
 // sit only at statement starts and right after a branch, where the code
 // generator keeps no flags live. ct_ functions (constant time, checked by
@@ -40,7 +40,7 @@
 // for code that frees.
 
 const TS_MAP = 262144;
-// the coverage map: _start maps it (TL_COV); src-tl/fuzz/fz_rt.tl's
+// the coverage map: _start maps it (TL_COV); src-tl/tests/fuzz/fz_rt.tl's
 // FZ_MAP_ADDR, where the fuzzing runtime attaches the fuzzer's map over it
 const TS_MAP_ADDR = 251658240;
 const TS_SHADOW = 17592186044416;
@@ -81,7 +81,8 @@ var ts_l_hex: u64;
 var ts_gmap: u64;
 
 // One line of TL_ASAN=2's map.
-@trusted("debug output: b + k stays below POOL_CAP by the loop guard") fn ts_gline(s: u64, a: u64, sz: u64) -> u64 {
+// One line of TL_ASAN=2's map.
+@total fn ts_gline(s: u64, a: u64, sz: u64) -> u64 {
     err_hex(a);
     err_put(32);
     err_num(sz);
@@ -89,12 +90,14 @@ var ts_gmap: u64;
     if s < SYM_CAP {
         let b = sym_start[s];
         let n = sym_len[s];
-        if b < POOL_CAP && n < 100 {
-            let k = 0;
-            while k < n && b + k < POOL_CAP fuel 100 {
-                err_put(sym_pool[b + k]);
-                k = k + 1;
+        let k = 0;
+        while k < n && k < 100 fuel 100 {
+            let q = b + k;
+            if q >= POOL_CAP {
+                break;
             }
+            err_put(sym_pool[q]);
+            k = k + 1;
         }
     }
     err_put(10);
@@ -137,7 +140,7 @@ var ts_gmap: u64;
 }
 
 // Whether the function being compiled is the fuzzing runtime's (fz_,
-// src-tl/fuzz/fz_rt.tl): its forkserver loop runs in the parent while the
+// src-tl/tests/fuzz/fz_rt.tl): its forkserver loop runs in the parent while the
 // child runs, and its input copy only measures the length, so counters
 // there would be noise the fuzzer reads as coverage.
 @total fn ts_fz_fn() -> u64 {
@@ -212,44 +215,46 @@ var ts_gmap: u64;
 // just before it (crypto/secp256k1_jit.tl kj_word, inlined into kj_find
 // and kj_find_naf), and checks the patterns it wrote before trusting it;
 // under ASan the redzone between them makes it fall back, as it should.
-var ts_nosan_s: [u8; 40] = "kj_word kj_find kj_find_naf ";
+var ts_ns_s: [u8; 16] = "kj_find_naf";
 
-// Whether the function being compiled is one of ts_nosan_s.
-@trusted("name compare: i + j < 40 and b + j < POOL_CAP by the guards above") fn ts_nosan() -> u64 {
+// Whether symbol s is spelled as the first n bytes of ts_ns_s (n <= 11):
+// kj_word is kj_ + "word", checked apart.
+@total fn ts_named(s: u64, n: u64, word: u64) -> u64 {
+    if s >= SYM_CAP || n > 11 || sym_len[s] != n {
+        return 0;
+    }
+    let b = sym_start[s];
+    let k = 0;
+    while k < n && k < 11 fuel 11 {
+        let q = b + k;
+        if q >= POOL_CAP {
+            return 0;
+        }
+        let c = ts_ns_s[k];
+        if word && k == 3 {
+            c = 'w';
+        } else if word && k == 4 {
+            c = 'o';
+        } else if word && k == 5 {
+            c = 'r';
+        } else if word && k == 6 {
+            c = 'd';
+        }
+        if sym_pool[q] != c {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+// Whether the function being compiled is kj_word, kj_find or kj_find_naf.
+@total fn ts_nosan() -> u64 {
     if il_cur >= MAX_FN {
         return 0;
     }
     let s = fl_sym[il_cur];
-    if s >= SYM_CAP {
-        return 0;
-    }
-    let b = sym_start[s];
-    let n = sym_len[s];
-    if b >= POOL_CAP - 64 || n > 32 || n == 0 {
-        return 0;
-    }
-    let i = 0;
-    while i < 28 fuel 40 {
-        // a word starts at i: compare n bytes and the space after them
-        let m = 1;
-        let j = 0;
-        while j < n && j < 32 fuel 32 {
-            if i + j >= 40 || ts_nosan_s[i + j] != sym_pool[b + j] {
-                m = 0;
-                break;
-            }
-            j = j + 1;
-        }
-        if m == 1 && i + n < 40 && ts_nosan_s[i + n] == 32 {
-            return 1;
-        }
-        // the next word
-        while i < 39 && ts_nosan_s[i] != 32 fuel 40 {
-            i = i + 1;
-        }
-        i = i + 1;
-    }
-    return 0;
+    return ts_named(s, 7, 1) || ts_named(s, 7, 0) || ts_named(s, 11, 0);
 }
 
 // ts_check's call on the address in register r: push size (bit 31: a

@@ -1,5 +1,5 @@
 // fs_target: a tiny C stand-in for a tl0 fuzz harness. It mirrors
-// src-tl/fuzz/fz_rt.tl as closely as C allows, so tl-fuzz can be tested
+// src-tl/tests/fuzz/fz_rt.tl as closely as C allows, so tl-fuzz can be tested
 // end to end before instrumented tempolang targets exist:
 //
 //   - AFL++ forkserver protocol version 1 on fds 198 (ctl) / 199 (status):

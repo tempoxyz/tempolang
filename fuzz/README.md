@@ -29,7 +29,7 @@ ASan exemptions (ASan's `no_sanitize_address`) are listed in `san.tl`
 read across a global boundary on purpose (it finds a table through the
 8-byte anchor laid out just before it) and check what they read.
 
-## Runtime and harnesses (`src-tl/fuzz/`)
+## Runtime and harnesses (`src-tl/tests/fuzz/`)
 
 - `fz_rt.tl`: `main`, the AFL++ forkserver protocol v1 over fds 198/199
   (what LibAFL 0.16 and afl-fuzz 4.20+ speak), the coverage map attached
@@ -44,7 +44,7 @@ read across a global boundary on purpose (it finds a table through the
   filled with `0xaa` (Zig's undefined), leak report (`za_leaks`), and
   ASan's manual poisoning (`za_poison` / `za_unpoison`) for pools with their
   own free lists.
-- Harnesses (`NAME.tl` + `NAME.files`, seeds in `fuzz/corpus/NAME`,
+- Harnesses are test code: each function is `@trusted("fuzz harness ...")` (the code under test keeps its own proofs), and the meter skips src-tl/tests. Harnesses (`NAME.tl` + `NAME.files`, seeds in `fuzz/corpus/NAME`,
   dictionaries in `fuzz/dict/NAME.dict`), each checking round trips
   (decode → encode → decode, byte-exact for canonical codecs), the
   structure-aware direction (value → encode → decode) and differentials
