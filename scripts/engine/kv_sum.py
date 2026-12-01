@@ -22,7 +22,7 @@ for f in [R + '.jsonl'] + [os.path.join(sd, 'results', x) for x in os.listdir(sd
     except OSError: pass
 def m(axis, k):
     return met.get((axis, k))
-for k in ('tps', 'txs', 'span_s', 'cpu_us_tx', 'cpu_cores', 'block_p50_ms', 'block_p99_ms', 'blocks', 'offered_tps', 'sent_tps', 'gate_mhz', 'valid'):
+for k in ('tps', 'txs', 'span_s', 'cpu_us_tx', 'cpu_cores', 'block_p50_ms', 'block_p99_ms', 'blocks', 'offered_tps', 'sent_tps', 'gate_mhz', 'gate_why', 'valid'):
     v = m('load_cold', k)
     if v is None: v = m('', k)
     if v is not None: out[k] = v

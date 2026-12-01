@@ -6,7 +6,8 @@
 # as root (sudo -E), on an m4-metal-large box.
 #   sudo -E bash scripts/engine/xe_box.sh setup            governor, loopback NOTRACK,
 #                                                          stage100 prep + the bloat1gf data
-#   bash scripts/engine/xe_box.sh gate                     the all-core clock on CPUS 0-7
+#   bash scripts/engine/xe_box.sh gate                     the all-core clock on CPUS 0-7 (the row's
+#                                                          gate: loads msr; exit 1 without Bzy_MHz)
 #   STATE_FILES=xe bash scripts/engine/xe_box.sh pack OUT   scripts/harness/pack.sh with syms; STATE_FILES
 #                                                          must be xe or full (pack.sh alone builds
 #                                                          disk3), and the bundle's line must say
@@ -104,7 +105,11 @@
 #   block whose hash does not match its stored digest).
 # Every run, run-rust and d3run row also records, before the load, the clock
 # gate (the lowest Bzy_MHz on CPUS 0-7 under a spin load, turbostat: metric
-# gate_mhz; below GATE_MIN, 3900, valid 0 and show says INVALID(clock)) and
+# gate_mhz; below GATE_MIN, 3900, valid 0 and show says INVALID(clock); it
+# loads the msr module first, and a gate turbostat gives no Bzy_MHz for,
+# without root or msr, records no gate_mhz, only valid 0 and gate_why, and
+# show and rescore say INVALID(clock:no Bzy_MHz ...), as for a row with no
+# gate_mhz at all) and
 # the node's effective environment (metric env: every TL_*/FULL_R3 variable
 # set, the VAR=value arguments and the arm's settings as arm_env resolved
 # them, the last of each name winning).
@@ -135,7 +140,7 @@ set -u
 R=$(cd "$(dirname "$0")/../.." && pwd); cd "$R" || exit 1
 export SD=${SD:-/data/storage}
 DS=${DS:-bloat1gf}
-cmd=${1:?usage: xe_box.sh setup|gate|pack|run|run-rust|d3run|show|rescore|verify|guard-run|guard-verify|guard-d3verify}; shift
+cmd=${1:?usage: xe_box.sh setup|gate|pack|run|run-rust|d3run|show|rescore|verify|guard-run|guard-verify|guard-d3verify|guard-gate}; shift
 GATE_MIN=${GATE_MIN:-3900}
 MEM_INVALID_PCT=${MEM_INVALID_PCT:-90}
 # memv TAG: the row's memory fields and its INVALID(mem) verdict (the rule
@@ -177,16 +182,46 @@ memv() {
       else printf " VALID\n"
     }'
 }
-# the clock gate: the lowest Bzy_MHz of CPUS 0-7, each spinning (0 when
-# turbostat cannot read it)
+# gate_parse: turbostat's output (stdin, --show CPU,Bzy_MHz,TSC_MHz): the
+# lowest Bzy_MHz of CPUs 0-7, read by its header's column, or 0 and why: no
+# Bzy_MHz column (turbostat reads it from the APERF/MPERF MSRs: the msr
+# module and root), a CPU of 0-7 without a reading, or every one at exactly
+# TSC_MHz (a stand-in, not a measured clock)
+gate_parse() {
+  awk 'bc == 0 { for (i = 1; i <= NF; i++) { if ($i == "CPU") cc = i; if ($i == "Bzy_MHz") bc = i; if ($i == "TSC_MHz") tc = i }; if (bc && !cc) bc = 0; next }
+    cc && $cc ~ /^[0-7]$/ && $bc ~ /^[0-9.]+$/ && $bc + 0 > 0 { v[$cc] = $bc + 0; if (tc && $tc + 0 != $bc + 0) real = 1 }
+    END {
+      if (!bc) { print "0 no Bzy_MHz (no column: load msr, run as root)"; exit }
+      for (c = 0; c < 8; c++) { if (!(c in v)) { print "0 no Bzy_MHz (CPU " c " has no reading)"; exit }; if (min == "" || v[c] < min) min = v[c] }
+      if (tc && !real) { print "0 no Bzy_MHz (every CPU at TSC_MHz " min ", not a measured clock)"; exit }
+      printf "%d\n", min }'
+}
+# the clock gate: the lowest Bzy_MHz of CPUS 0-7, each spinning: MHZ, or 0
+# and why (gate_parse). Loads msr first (GATE_MSR=0: not), as root or with
+# sudo -n; GATE_TURBOSTAT (turbostat) and GATE_SPIN_S (3: the warm-up; 0
+# spins nothing) are for tests/harness/guards.sh
 gate_mhz() {
-  local pids= c m
-  for c in 0 1 2 3 4 5 6 7; do taskset -c $c sh -c 'while :; do :; done' & pids="$pids $!"; done
-  sleep 3
-  m=$(turbostat --quiet --show CPU,Bzy_MHz --num_iterations 1 --interval 3 2> /dev/null |
-    awk '$1 ~ /^[0-7]$/ && $2 ~ /^[0-9.]+$/ { if (min == "" || $2 + 0 < min) min = $2 + 0 } END { printf "%d", min + 0 }')
-  kill $pids 2> /dev/null; wait $pids 2> /dev/null
-  echo "${m:-0}"
+  local pids= c su= ts=${GATE_TURBOSTAT:-turbostat}
+  [ "$(id -u)" = 0 ] || [ -n "${GATE_TURBOSTAT:-}" ] || su="sudo -n"
+  if [ "${GATE_MSR:-1}" != 0 ] && [ ! -e /dev/cpu/0/msr ]; then $su modprobe msr 2> /dev/null || echo "xe_box: gate: modprobe msr failed" >&2; fi
+  if [ "${GATE_SPIN_S:-3}" != 0 ]; then
+    for c in 0 1 2 3 4 5 6 7; do taskset -c $c sh -c 'while :; do :; done' & pids="$pids $!"; done
+    sleep "${GATE_SPIN_S:-3}"
+  fi
+  $su $ts --quiet --show CPU,Bzy_MHz,TSC_MHz --num_iterations 1 --interval 3 2> /dev/null | gate_parse
+  [ -z "$pids" ] || { kill $pids 2> /dev/null; wait $pids 2> /dev/null; }
+}
+# clockv TAG: the row's clock verdict for show and rescore: INVALID(clock:
+# why) for a row whose gate read no Bzy_MHz (gate_why) or recorded none,
+# INVALID(clock) below GATE_MIN, else nothing
+clockv() {
+  local j=$SD/results/$1.jsonl why mhz v
+  why=$(sed -n 's/.*"metric":"gate_why","value":"\([^"]*\)".*/\1/p' "$j" 2> /dev/null | tail -n 1)
+  mhz=$(grep -ho '"metric":"gate_mhz","value":[0-9.]*' "$j" 2> /dev/null | tail -n 1 | sed 's/.*://')
+  v=$(grep -ho '"metric":"valid","value":[0-9]*' "$j" 2> /dev/null | tail -n 1 | sed 's/.*://')
+  if [ -n "$why" ]; then echo "INVALID(clock:$why)"
+  elif [ -z "$mhz" ] || [ "${mhz%.*}" -le 0 ] 2> /dev/null; then echo "INVALID(clock:no Bzy_MHz recorded)"
+  elif [ "$v" = 0 ] || [ "${mhz%.*}" -lt "$GATE_MIN" ]; then echo "INVALID(clock)"; fi
 }
 # row_pre TAG VAR=value...: the row's clock gate and environment, added to
 # TAG.jsonl now (run, run-rust and d3run start it afresh just before: tag_fresh)
@@ -194,7 +229,16 @@ row_pre() {
   local tag=$1 envs mhz valid=1; shift
   envs=$({ env | grep -E '^(TL_[A-Za-z0-9_]*|FULL_R3)=' | sort; printf '%s\n' "$@"; } |
     awk -F= '{ k = $1; if (!(k in v)) o[++n] = k; v[k] = $0 } END { for (i = 1; i <= n; i++) printf "%s%s", (i > 1 ? " " : ""), v[o[i]] }')
-  mhz=$(gate_mhz); [ "$mhz" -ge "$GATE_MIN" ] || valid=0
+  read -r mhz why < <(gate_mhz)
+  # fail closed: no reading records no gate_mhz, only valid 0 and why
+  if [ "${mhz:-0}" -le 0 ] 2> /dev/null || [ -z "$mhz" ]; then
+    why=${why:-no Bzy_MHz}
+    echo "xe_box: $tag: gate: $why; env: $envs"
+    echo "xe_box: $tag: INVALID(clock): $why" >&2
+    printf '{"metric":"gate_why","value":"%s"}\n{"metric":"valid","value":0}\n{"metric":"env","value":"%s"}\n' "$why" "$envs" >> "$SD/results/$tag.jsonl"
+    return 0
+  fi
+  [ "$mhz" -ge "$GATE_MIN" ] || valid=0
   echo "xe_box: $tag: gate $mhz MHz on CPUS 0-7; env: $envs"
   [ $valid = 1 ] || echo "xe_box: $tag: INVALID: the clock gate read $mhz MHz (at least $GATE_MIN)" >&2
   printf '{"metric":"gate_mhz","value":%s}\n{"metric":"valid","value":%s}\n{"metric":"env","value":"%s"}\n' "$mhz" "$valid" "$envs" >> "$SD/results/$tag.jsonl"
@@ -350,9 +394,13 @@ setup)
   # pack (not root) can write its bundle there
   [ -z "${SUDO_USER:-}" ] || chown "$SUDO_USER:" "$SD" ;;
 gate)
-  pids=; for c in 0 1 2 3 4 5 6 7; do taskset -c $c sh -c 'while :; do :; done' & pids="$pids $!"; done
-  sleep 3; turbostat --quiet --show CPU,Busy%,Bzy_MHz,PkgWatt --num_iterations 1 --interval 3 2>&1 | head -10
-  kill $pids ;;
+  # the row's gate (gate_mhz): the MHz, or exit 1 with why
+  read -r mhz why < <(gate_mhz)
+  if [ "${mhz:-0}" -gt 0 ] 2> /dev/null; then echo "xe_box: gate: $mhz MHz, the lowest Bzy_MHz on CPUS 0-7 (at least $GATE_MIN)"; [ "$mhz" -ge "$GATE_MIN" ]
+  else echo "xe_box: gate: INVALID(clock): ${why:-no Bzy_MHz}" >&2; exit 1; fi ;;
+guard-gate)
+  # TAG: row_pre's gate and env rows alone (tests/harness/guards.sh)
+  mkdir -p "$SD/results"; row_pre "${1:?guard-gate TAG}" ;;
 pack)
   # xe's bundles root through r3 (FULL_R3=1), as the bench runs them; a
   # bundle without it roots inline on the leader, which run refuses
@@ -675,7 +723,9 @@ rescore)
     case $m in *' INVALID(mem:'*) vd=INVALID${m#* INVALID} ;; *' UNSCORED(mem:'*) vd='no samples, rerun' ;; *) vd=VALID ;; esac
     old=$(cat "$SD/results/$t".load.*.out 2> /dev/null | awk '$2 ~ /^load\./ { v[substr($2, 6)] = $5 }
       END { print ((v["oom"] != "" && v["oom"] != 0 && v["oom"] != "false") || v["cgroup_max_events"] + 0 > 0 || v["cgroup_oom_events"] + 0 > 0) ? "INVALID(mem)" : "valid" }')
-    echo "$t rescore: $vd (was $old) ${m% VALID}"
+    # the clock verdict stands beside it (clockv): a rescore never clears it
+    cv=$(clockv "$t")
+    echo "$t rescore: $vd (was $old)${cv:+ $cv} ${m% VALID}"
   done ;;
 show)
   st=0
@@ -700,7 +750,7 @@ show)
     for m in block_p50_ms block_p99_ms blocks cpu_us_tx cpu_cores verify_n rust_import_ok rust_blocks rust_first_bad import_ok import_first_bad import_self import_chain_ok fw_private_dirty_max_kb gate_mhz; do
       printf ' %s=%s' $m "$(mv_ $m)"
     done
-    [ "$(mv_ valid)" != 0 ] || printf ' INVALID(clock)'
+    cv=$(clockv "$t"); [ -z "$cv" ] || printf ' %s' "$cv"
     # the memory fields and the INVALID(mem) verdict (memv); VALID is not printed
     printf ' %s' "$(memv "$t" | sed 's/ VALID$//')"
     # the data device over the cold phase (load.sh's diskio.py): % of the fio

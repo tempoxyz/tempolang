@@ -46,6 +46,13 @@
 #                 VERIFY_SETTLE=0 refuses, naming it); the validator runs
 #                 under env -i (no TL_* from the run), with VERIFY_ENV's
 #                 words, and verify prints the command it ran
+#   clockgate     the clock gate fails closed: turbostat output without a
+#                 Bzy_MHz column (no msr module, not root), with a CPU of
+#                 0-7 missing, or with every CPU at exactly TSC_MHz records
+#                 no gate_mhz and the row is INVALID(clock:no Bzy_MHz ...)
+#                 in show and rescore, and xe_box.sh gate exits 1; a real
+#                 reading records its lowest CPU, and one below GATE_MIN is
+#                 INVALID(clock)
 #
 # usage: sh tests/harness/guards.sh [CASE...]   prints PASS/FAIL harness/CASE
 set -u
@@ -301,6 +308,38 @@ EOF
   grep -q '^TL_GUARD=1$' "$S/bundle/val.env" 2> /dev/null || { ok=0; bad d3verify "VERIFY_ENV did not reach the validator"; }
   grep -qE '^(TL_V2_NRUN|COLD|VERIFY_[A-Z_]*)=' "$S/bundle/val.env" 2> /dev/null && { ok=0; bad d3verify "the run's env reached the validator: $(grep -E '^(TL_V2_NRUN|COLD|VERIFY_)' "$S/bundle/val.env" | tr '\n' ' ')"; }
   [ $ok = 0 ] || pass "d3verify (disk3's verifier, a full one refused, waits for the replay's holder, env -i)"
+fi
+if want clockgate; then
+  ok=1; C=$T/cg; mkdir -p "$C/results"
+  # a fake turbostat printing CG_OUT's file
+  printf '#!/bin/sh\ncat "$CG_OUT"\n' > "$C/ts"; chmod +x "$C/ts"
+  tsrow() { printf 'CPU\t%s\n-\t%s\n' "$1" "$2"; shift 2; c=0; for v; do printf '%s\t%s\n' $c "$v"; c=$((c + 1)); done; }
+  tsrow 'Busy%	TSC_MHz' '99.9	2500' '99.9	2500' '99.9	2500' '99.9	2500' '99.9	2500' '99.9	2500' '99.9	2500' '99.9	2500' '99.9	2500' > "$C/nobzy"
+  tsrow 'Bzy_MHz	TSC_MHz' '2500	2500' '2500	2500' '2500	2500' '2500	2500' '2500	2500' '2500	2500' '2500	2500' '2500	2500' '2500	2500' > "$C/tsc"
+  tsrow 'Bzy_MHz	TSC_MHz' '4060	2900' '4061	2900' '4058	2900' '4062	2900' '4060	2900' '4063	2900' > "$C/short"
+  tsrow 'Bzy_MHz	TSC_MHz' '4060	2900' '4061	2900' '4058	2900' '4062	2900' '4060	2900' '4063	2900' '4049	2900' '4066	2900' '4070	2900' > "$C/good"
+  tsrow 'Bzy_MHz	TSC_MHz' '3500	2900' '3500	2900' '3501	2900' '3502	2900' '3500	2900' '3503	2900' '3499	2900' '3506	2900' '3500	2900' > "$C/slow"
+  cg() { env SD=$C GATE_TURBOSTAT=$C/ts GATE_SPIN_S=0 GATE_MSR=0 CG_OUT=$C/$1 $X guard-gate "$1" > "$T/cg.$1" 2>&1; }
+  for t in nobzy tsc short good slow; do cg $t; done
+  SD=$C $X show nobzy tsc short good slow > "$T/cg.show" 2>&1
+  SD=$C $X rescore nobzy good > "$T/cg.rs" 2>&1
+  cs() { grep "^$1 " "$T/cg.show"; }
+  for t in nobzy tsc short; do
+    grep -q '"metric":"gate_mhz"' "$C/results/$t.jsonl" && { ok=0; bad clockgate "$t: a gate without Bzy_MHz recorded gate_mhz: $(grep gate_mhz "$C/results/$t.jsonl")"; }
+    grep -q '"metric":"valid","value":0' "$C/results/$t.jsonl" || { ok=0; bad clockgate "$t: not valid 0"; }
+    cs $t | grep -q ' INVALID(clock:no Bzy_MHz' || { ok=0; bad clockgate "$t not INVALID(clock:no Bzy_MHz): $(cs $t)"; }
+  done
+  cs nobzy | grep -q 'INVALID(clock:no Bzy_MHz (no column: load msr, run as root))' || { ok=0; bad clockgate "no column's reason: $(cs nobzy)"; }
+  cs tsc | grep -q 'every CPU at TSC_MHz 2500' || { ok=0; bad clockgate "TSC stand-in's reason: $(cs tsc)"; }
+  cs short | grep -q 'CPU 5 has no reading' || { ok=0; bad clockgate "a missing CPU's reason: $(cs short)"; }
+  grep -q '^nobzy rescore: .* INVALID(clock:no Bzy_MHz' "$T/cg.rs" || { ok=0; bad clockgate "rescore dropped the clock verdict: $(grep '^nobzy' "$T/cg.rs")"; }
+  grep -q '^good rescore: .*INVALID(clock' "$T/cg.rs" && { ok=0; bad clockgate "rescore called a good gate INVALID(clock): $(grep '^good' "$T/cg.rs")"; }
+  cs good | grep -q ' gate_mhz=4049 ' || { ok=0; bad clockgate "a real reading's lowest CPU not recorded: $(cs good)"; }
+  cs good | grep -q 'INVALID(clock' && { ok=0; bad clockgate "a 4049 MHz gate INVALID: $(cs good)"; }
+  cs slow | grep -q ' gate_mhz=3499 INVALID(clock) ' || { ok=0; bad clockgate "a gate below GATE_MIN not INVALID(clock): $(cs slow)"; }
+  if env SD=$C GATE_TURBOSTAT=$C/ts GATE_SPIN_S=0 GATE_MSR=0 CG_OUT=$C/nobzy $X gate > "$T/cg.g" 2>&1; then ok=0; bad clockgate "xe_box.sh gate passed without Bzy_MHz"; fi
+  env SD=$C GATE_TURBOSTAT=$C/ts GATE_SPIN_S=0 GATE_MSR=0 CG_OUT=$C/good $X gate > "$T/cg.g2" 2>&1 || { ok=0; bad clockgate "xe_box.sh gate failed a 4049 MHz reading: $(cat "$T/cg.g2")"; }
+  [ $ok = 0 ] || pass "clockgate (no Bzy_MHz column, a missing CPU, a TSC stand-in: INVALID(clock); show, rescore, gate)"
 fi
 if want pack_owner; then
   # root writes anywhere: the case needs a user whose -w can fail

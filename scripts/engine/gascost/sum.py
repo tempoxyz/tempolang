@@ -19,7 +19,7 @@ for tag in sys.argv[2:]:
     try:
         for l in open('%s/results/%s.jsonl' % (sd, tag)):
             r = json.loads(l)
-            if r.get('metric') in ('tps', 'cpu_us_tx', 'mgas_s', 'block_p50_ms', 'block_p99_ms', 'gate_mhz', 'read_b_per_tx', 'cgroup_peak_bytes', 'oom'):
+            if r.get('metric') in ('tps', 'cpu_us_tx', 'mgas_s', 'block_p50_ms', 'block_p99_ms', 'gate_mhz', 'gate_why', 'valid', 'read_b_per_tx', 'cgroup_peak_bytes', 'oom'):
                 o[r['metric']] = r['value']
         log = open('%s/results/%s.logname' % (sd, tag)).read().strip()
     except OSError as e:
