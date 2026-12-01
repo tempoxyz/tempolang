@@ -155,7 +155,14 @@ var d3s_k_wbg: [u8; 16] = "TL_D3_WARM_BG=";
 // is off until an N=3 bench-box A/B on the row config wins.
 var d3s_k_prov: [u8; 16] = "TL_D3_R3_PROV=";
 var d3s_wbg: u64;                  // 1: the open posts the warm-up and does not wait (TL_D3_WARM_BG)
-var d3s_wpend: u64;                // 1: a background warm-up not seen done yet (d3s_warm_poll)
+// A background warm-up: none pending, or posted and not seen done yet
+// (d3s_warm_poll).
+machine D3sWarm {
+    Idle, Pending;
+    Idle -> Pending | Idle;
+    Pending -> Idle | Pending;
+}
+var d3s_wpend: D3sWarm;
 var d3s_wt0: u64;                  // when it was posted (ns)
 var d3s_m_wbg: [u8; 48] = "state_disk3: r3 warm-up in the background\n";
 var d3s_m_wbd: [u8; 48] = "state_disk3: r3 warm-up done (background) ms ";
@@ -296,7 +303,7 @@ fn d3s_warm(wait: u64) -> u64 {
         // the first closes need not wait for it) and d3s_warm_poll says when
         // it finished
         d3s_wt0 = r3s_now();
-        d3s_wpend = 1;
+        d3s_wpend = D3sWarm.Pending;
         d3_say(bufaddr(d3s_m_wbg), 42);
         flush();
         return 0;
@@ -315,13 +322,13 @@ fn d3s_warm(wait: u64) -> u64 {
 // Between blocks (state_disk3.tl d3_idle): a background warm-up's end
 // reported once (its time from the open's post).
 fn d3s_warm_poll() -> u64 {
-    if d3s_wpend != 1 || d3s_up != 1 {
+    if d3s_wpend != D3sWarm.Pending || d3s_up != 1 {
         return 0;
     }
     if r3_warm_done() == 0 {
         return 0;
     }
-    d3s_wpend = 0;
+    d3s_wpend = D3sWarm.Idle;
     d3s_wok = 1;
     d3_say(bufaddr(d3s_m_wbd), 46);
     put_num(wsub(r3s_now(), d3s_wt0) / 1000000);
