@@ -905,7 +905,7 @@ fn snap_load() -> u64 {
     let nc = load64(hd + 96);
     let o = SN_HDR;
     let hk = sn_s() + 32;
-    // with workers the slots' trie keys are hashed in them (st_compact),
+    // with workers the slots' trie keys are hashed in them (st_compact_load),
     // over the slot slab shared while the load runs
     let nohash = 0;
     if sn_par > 1 && st_share_slab() == 0 {
@@ -1004,7 +1004,7 @@ fn snap_load() -> u64 {
     flush();
     st_par_w = sn_par;
     st_par_split = sn_split;
-    st_load_done(num);
+    st_load_done_par(num);
     st_par_w = 0;
     let root = sn_s() + 64;
     state_root(root);

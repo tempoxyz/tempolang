@@ -1375,10 +1375,18 @@ fn st_x_on() -> u64 {
     if st_nocow == 0 || st_ready == 0 || st_xon == 1 {
         return 0;
     }
-    if st_xmem == 0 {
-        st_xmem = mpt_block(ST_X_B, 1);
-    }
+    st_x_map();
     st_xon = 1;
+    return 0;
+}
+
+// The overlay's mapping (ST_X_B bytes, its pages untouched until used),
+// once: at startup (node/state_full.tl st_warm), or at st_x_on's first call
+// (st_xmem is 0 until then; a fresh mapping, as mpt_block's).
+@once fn st_x_map() -> u64 {
+    if st_xmem == 0 {
+        st_xmem = mmap(ST_X_B);
+    }
     return 0;
 }
 
@@ -2527,16 +2535,24 @@ fn st_put_slots(n: u64) -> u64 {
 // Rebuild every trie from the tables in a fresh mpt_mem pool (mpt_mem never
 // frees: replaced values and nodes stay allocated). Safe at any point, also
 // mid-block: the journal holds records, not trie nodes. state_root calls it
-// when the pool is three quarters full. Memory mode only.
+// when the pool is three quarters full. Memory mode only. In this process,
+// one trie after another (a snapshot load's parallel rebuild is
+// st_compact_load's).
 fn st_compact() -> u64 {
-    sr3_pool_w();
-    st_tgen = wadd(st_tgen, 1);
-    let saved = mpt_node_max;
-    mpt_node_max = 1024;
-    mm_reset();
-    st_atrie = 0;
-    st_dan = 0;
-    st_dsn = 0;
+    let saved = st_compact_open();
+    if st_need_hash == 1 {
+        st_hash_range(0, st_sn);
+        st_need_hash = 0;
+    }
+    return st_compact_serial(saved);
+}
+
+// st_compact for a snapshot load (st_load_done_par): with st_par_w > 1
+// workers and the loader's slot counts, the keys hashed and the storage
+// tries built in forked workers (st_compact_par), else (or when they
+// failed) as st_compact.
+fn st_compact_load() -> u64 {
+    let saved = st_compact_open();
     if st_need_hash == 1 {
         if st_par_w < 2 || st_sfd == 0 || st_par_hash(st_par_w) != 0 {
             st_hash_range(0, st_sn);
@@ -2556,9 +2572,28 @@ fn st_compact() -> u64 {
         st_root_ok = 0;
         return 0;
     }
+    return st_compact_serial(saved);
+}
+
+// A rebuild's start: the pool emptied and the tries dropped; the caller's
+// mpt_node_max, which the rebuild sets back.
+fn st_compact_open() -> u64 {
+    sr3_pool_w();
+    st_tgen = wadd(st_tgen, 1);
+    let saved = mpt_node_max;
+    mpt_node_max = 1024;
     mm_reset();
-    // every storage trie first, then all of their dirty nodes hashed as
-    // one flush (8 at a time across tries), then the accounts
+    st_atrie = 0;
+    st_dan = 0;
+    st_dsn = 0;
+    return saved;
+}
+
+// Every trie built in this process: every storage trie first, then all of
+// their dirty nodes hashed as one flush (8 at a time across tries), then
+// the accounts; mpt_node_max back to saved.
+fn st_compact_serial(saved: u64) -> u64 {
+    mm_reset();
     mm_flush_begin();
     let i = 0;
     while i < st_an && i < ST_LIST_MAX fuel ST_LIST_MAX {
@@ -2588,7 +2623,7 @@ fn st_compact() -> u64 {
 
 // --- parallel rebuild (memory mode, a snapshot load) ------------------------
 // st_par_w > 1 workers (set by a loader that gave every account's slot count
-// with st_load_count) make the next st_compact build the storage tries in
+// with st_load_count) make the next st_compact_load build the storage tries in
 // forked processes: the node pool is mapped shared (a memfd) over
 // [mm_pool, mm_pool + the regions) while they run, each worker inserts and
 // hashes its tasks' tries in a region of its own, and the parent then maps
@@ -2855,7 +2890,7 @@ fn st_load_count(a: u64, k: u64) -> u64 {
 
 // 0 done; 1 not done (nothing changed that st_compact does not redo).
 // Once a process (a snapshot load's rebuild): a later call is not done, so
-// st_compact builds serially.
+// st_compact_load builds serially.
 var st_par_ran: u64;
 @once fn st_compact_par() -> u64 {
     if st_par_ran == 1 {
@@ -2995,7 +3030,7 @@ var st_par_ran: u64;
     // the same pages private again: MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE
     st_shm_back(mm_pool, tot, fd);
     if ok == 0 {
-        // the pool past tot is untouched; mm_reset in st_compact starts over
+        // the pool past tot is untouched; mm_reset in st_compact_serial starts over
         mm_hw = wadd(mm_pool, tot);
         st_unmap(tk, tsz);
         return 1;
@@ -3260,8 +3295,29 @@ fn st_tab_reset() -> u64 {
     return load64(st_cr(e) + 32);
 }
 
-// Loading done: block number; memory mode rebuilds every trie.
+// Loading done (a genesis or an overlay's load): block number; memory mode
+// rebuilds every trie, in this process.
 fn st_load_done(number: BlockNum) -> u64 {
+    st_load_open(number);
+    st_compact();
+    st_root_ok = 0;
+    return 0;
+}
+
+// A snapshot's load done (node/snap.tl, drivers/node_snapconv.tl): as
+// st_load_done, the tries rebuilt in st_par_w forked workers when the loader
+// set it (st_compact_load), and the slot slab the load shared with them
+// private again (st_unshare_slab).
+fn st_load_done_par(number: BlockNum) -> u64 {
+    st_load_open(number);
+    st_compact_load();
+    st_unshare_slab();
+    st_root_ok = 0;
+    return 0;
+}
+
+// A load's end before its rebuild: block number, no block open.
+fn st_load_open(number: BlockNum) -> u64 {
     // r3's state is not the loaded one: its posted root read and its
     // workers stopped before the rebuild rewrites the tries they read
     // (store/state_r3.tl); it starts again over the new tries
@@ -3273,9 +3329,6 @@ fn st_load_done(number: BlockNum) -> u64 {
     st_jn = 0;
     st_jep = wadd(st_jep, 1);
     st_in_block = 0;
-    st_compact();
-    st_unshare_slab();
-    st_root_ok = 0;
     return 0;
 }
 
