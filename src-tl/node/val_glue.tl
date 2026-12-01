@@ -232,6 +232,7 @@ var vg_m_rw: [u8; 24] = "recovery workers ";
 var vg_m_rws: [u8; 48] = " workers posted/taken/full/waits ";
 var vg_m_vsw: [u8; 16] = ", verify's ";
 var vg_m_cc: [u8; 16] = " bal_cached ";
+var vg_m_cx: [u8; 16] = " ctx_hdr_only ";  // voter.tl vt_n_ctxdec: executed blocks whose context check decoded the header alone
 // Speculative builds (node/propose.tl pr_sp_build): after a verified block of
 // view v, between messages, the block this validator would propose at
 // v + 1, in a forked child (propose.tl pr_fork; the node input's "P 1"
@@ -468,6 +469,8 @@ var vg_m_npool: [u8; 16] = "node: pool ";
         na_enum(vt_n_sel_wait);
         na_eputs(vg_m_cc, 16);
         na_enum(vt_n_sel_cc);
+        na_eputs(vg_m_cx, 16);
+        na_enum(vt_n_ctxdec);
         na_eputs(vg_m_sp, 24);
         na_enum(vt_n_spec_built);
         na_eput('/');
