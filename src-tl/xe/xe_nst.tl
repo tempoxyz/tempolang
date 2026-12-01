@@ -317,3 +317,11 @@ fn xn_jacct(i: u64) -> u64 {
 fn xn_root_early() -> u64 {
     return sr3_early();
 }
+
+// The block's close on L (xe_x3.tl x3_after, xe_x3v.tl x3v_keep's end): once
+// per executed or verified block, after its writes and before the seal; ok
+// 0 is a refused or failed block. Over store/state.tl nothing streams per
+// block, so it does nothing (xe_nst_d3.tl's ends disk3's write set).
+@total fn xn_block_close(num: BlockNum, ok: u64) -> u64 {
+    return 0;
+}

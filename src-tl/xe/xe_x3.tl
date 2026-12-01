@@ -3553,6 +3553,7 @@ fn x3_inv() -> u64 {
     }
     let t4 = x4_fin(ok);             // TL_XE=4: the general receipts to the sealer
     x3_after1(ok);
+    xn_block_close(wadd(imp_p_number, 1), ok);   // the block's close (xe_nst*.tl): disk3's write set ends here
     x4_take(t4);                     // TL_XE=4: the sealer's receipts root and bloom into the import's
     x3_l_afus = wsub(imp_now_us(), t0);
     return 0;
