@@ -1146,3 +1146,6 @@ import Glue
 #print axioms Glue.sub_limb
 #print axioms Glue.sub_words
 #print axioms Glue.sub_spec
+#print axioms Glue.beN_store_be32
+#print axioms Glue.store_be32_spec
+#print axioms Glue.to_be_spec

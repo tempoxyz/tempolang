@@ -8,3 +8,4 @@ import Glue.Bytes
 import Glue.Words
 import Glue.Arith
 import Glue.Sub
+import Glue.Store
