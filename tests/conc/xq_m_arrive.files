@@ -5,4 +5,4 @@ xe/xe_sys.tl
 !xe/xe_ring.tl
 tests/mc.tl
 tests/mc_xq.tl
-edit xe/xe_ring.tl s/(store64\(r \+ XQ_BP \+ 128 \* i, g\);\n\s*)xo_fence\(\);/$1/
+edit xe/xe_ring.tl s/(store64\(r \+ XQ_BP \+ 128 \* i, g\);\n\s*)fence_sl\(\);/$1/

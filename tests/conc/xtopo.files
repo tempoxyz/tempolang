@@ -1,6 +1,7 @@
 # xe_topo's shard pool, start gate and supervisor under the model checker
 # (src-tl/tests/mc_xtopo.tl)
 rt.tl
+lib/layout.tl
 store/lines.tl
 xe/xe_sys.tl
 xe/xe_mem.tl

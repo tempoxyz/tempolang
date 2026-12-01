@@ -3,11 +3,13 @@
 # into the model checker's hooks (src-tl/tests/mc.tl), each given its line
 # FID * 100000 + LINE, on the same line (so the lines stay the file's own).
 # load64/store64/load8/store8 -> mc_ld64/mc_st64/mc_ld8/mc_st8(LINE, ...);
-# xo_fence()/xo_sfence() -> mc_fence(LINE); xo_wait/xo_wake/xo_ntcpy ->
-# mc_wait/mc_wake/mc_cpy(LINE, ...); xo_pause() -> mc_pause(LINE); raw
+# store64_nt as store64; xo_fence()/xo_sfence() and tl0c's fence_sl(),
+# mfence() and sfence() -> mc_fence(LINE); xo_wait/xo_wake/xo_ntcpy ->
+# mc_wait/mc_wake/mc_cpy(LINE, ...); xo_pause() and pause() ->
+# mc_pause(LINE); raw
 # futex syscalls syscall6(202, a, op, ...) -> mc_futex(LINE, a, op, ...);
 # sched_yield and nanosleep (syscall6(24, ...), syscall6(35, ...)) ->
-# mc_yield(LINE); xo_tsc() and xo_now() -> mc_tsc(LINE), a clock that
+# mc_yield(LINE); xo_tsc(), xo_now() and rdtsc() -> mc_tsc(LINE), a clock that
 # jumps, so spin budgets run out. A statement that calls a futex wrapper
 # (r3s_wait, r3s_wake, imp_px_futex, bs_futex, bs_fx) gets mc_cov(LINE); in
 # front of it, so the line counts as reached (tests/conc/covered.txt).
@@ -32,8 +34,11 @@ while (my $l = <$in>) {
         $l =~ s/\bstore64\(/mc_st64($id, /g;
         $l =~ s/\bload8\(/mc_ld8($id, /g;
         $l =~ s/\bstore8\(/mc_st8($id, /g;
+        $l =~ s/\bstore64_nt\(/mc_st64($id, /g;
         $l =~ s/\bxo_s?fence\(\)/mc_fence($id)/g;
+        $l =~ s/\b(?:fence_sl|mfence|sfence)\(\)/mc_fence($id)/g;
         $l =~ s/\bxo_pause\(\)/mc_pause($id)/g;
+        $l =~ s/\bpause\(\)/mc_pause($id)/g;
         $l =~ s/\bxo_wait\(/mc_wait($id, /g;
         $l =~ s/\bxo_wake\(/mc_wake($id, /g;
         $l =~ s/\bxo_ntcpy\(/mc_cpy($id, /g;
@@ -41,6 +46,7 @@ while (my $l = <$in>) {
         $l =~ s/\bsyscall6\((?:24|35),[^;]*\)/mc_yield($id)/g;
         $l =~ s/\bxo_tsc\(\)/mc_tsc($id)/g;
         $l =~ s/\bxo_now\(\)/mc_tsc($id)/g;
+        $l =~ s/\brdtsc\(\)/mc_tsc($id)/g;
         my $code = $l; $code =~ s{//.*}{};
         if ($code =~ /(?<![a-z_0-9])(?:r3s_wait|r3s_wake|imp_px_futex|bs_futex|bs_fx)\(/ && $code !~ /\bfn\s/ && $prev =~ /[;{}]\s*$/) {
             $l =~ s/^(\s*)/$1mc_cov($id); /;

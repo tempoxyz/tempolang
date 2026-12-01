@@ -11,6 +11,6 @@
 class=resource-lifecycle
 fix="this change (tests/conc: xe_topo under the model checker)"
 file=xe/xe_topo.tl
-edit='s/(    xn_w\(off, v\);\n)    xo_fence\(\);\n/$1/'
+edit='s/(    xn_w\(off, v\);\n)    fence_sl\(\);\n/$1/'
 test='sh tests/conc/run.sh xn_pool'
-want='mc: error deadlock xe/xe_topo.tl:1146'
+want='mc: error deadlock xe/xe_topo.tl:1447'

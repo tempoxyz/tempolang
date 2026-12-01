@@ -1,6 +1,7 @@
 # a planted bug in xe_topo for tests/conc/cases (src-tl/tests/mc_xtopo.tl):
 # xn_died kills no other role
 rt.tl
+lib/layout.tl
 store/lines.tl
 xe/xe_sys.tl
 xe/xe_mem.tl
