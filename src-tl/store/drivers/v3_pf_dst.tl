@@ -478,7 +478,7 @@ fn pd_torn(n: u64) -> u64 {
 fn main() -> u64 {
     // every given-roots merge checks the bucket records it would take
     // (store/v2_root.tl's self-check)
-    v2g_selfcheck = 1;
+    v2g_selfcheck = V2gCheck.Every;
     let seed = pd_arg(1, 1);
     let blocks = pd_arg(2, 40);
     let bucket = pd_arg(3, 2);
