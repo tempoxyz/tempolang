@@ -4,6 +4,7 @@ import Invariants.Fees.Collected
 import Invariants.Fees.Node
 import Invariants.Fees.Reserves
 import Invariants.Headline
+import Invariants.Keychain.Grant
 import Invariants.Keychain.Limits
 import Invariants.Keychain.Revoke
 import Invariants.Nonce.Replay

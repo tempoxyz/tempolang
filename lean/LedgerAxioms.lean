@@ -130,6 +130,16 @@ import Invariants
 #print axioms Ledger.Run.reach_trans
 #print axioms Invariants.Keychain.max_u128_row
 #print axioms Invariants.Keychain.max_u128_reach
+#print axioms Invariants.Keychain.grant_ok_0
+#print axioms Invariants.Keychain.grant_ok_1
+#print axioms Invariants.Keychain.grant_ok_8
+#print axioms Invariants.Keychain.grant_ok_9
+#print axioms Invariants.Keychain.grant_ok_10
+#print axioms Invariants.Keychain.grant_ok_11
+#print axioms Invariants.Keychain.grant_ok_12
+#print axioms Invariants.Keychain.grant_authority
+#print axioms Invariants.Keychain.grant_reach
+#print axioms Invariants.Keychain.grant_runs
 #print axioms Invariants.Policy.tip403_registry_counter_bound
 #print axioms Invariants.Policy.tip403_registry_created_fit
 #print axioms Invariants.Policy.tip403_registry_counter_mono
