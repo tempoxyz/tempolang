@@ -2779,24 +2779,29 @@ add of an immediate made a sub, a cmp's operands swapped ahead of an
 ordered jcc; a swap ahead of je/jne is the same test), and scripts/tl0tv.sh
 plants them in eleven std functions validated through cuts.
 
-exec/word.tl and src-tl/std, seed/tlc, TIME=30, on main 3d4cf5c3:
+exec/word.tl and src-tl/std, seed/tlc, TIME=30 (before: main 3d4cf5c3; after: on 92826e21):
 
 | | word.tl validated | std validated | planted bugs refuted |
 |---|---|---|---|
 | before | 51 / 81 | 32 / 54 | 47 / 47 |
-| after | 53 / 81 (+ w_mulp, w_mulp_s) | 49 / 54 | 53 / 53 word, plus std's |
+| after | 55 / 81 (+ w_mulp, w_mulp_s, w_divcore, w_divcore_s) | 50 / 54 | 117 / 117 (word's list and 11 std functions) |
 
 std: 17 of the 19 loops-past-the-time-limit validate (span fill, copy,
 eq, find8; bitset count, zero; hex encode, decode; sort sift, is_sorted,
 find; table find, zero, put, get, has, len), each in a second or two with
 one cut. Left: std_fmt_bytes, std_fmt_hexbytes (time limit), std_fmt_dec
-and std_fmt_hex (VEX forms), std_sort_u64. Knuth division (w_divcore,
-w_divcore_s, w_udivmod, w_modfin, w_addmod(_s), w_mulmod(_s)) is still out
-of scope: cut mode reaches the outer and inner loops but ends on a
-mismatch no candidate explains (an index such as j = c1 - t that only an
-invariant relating two locals bounds, which the candidates above do not
-state), then the bounded search runs out of time. x86 206 (a push or pop
-whose rsp is not a frame address) in w_mulmod's callee is not modelled yet.
+and std_fmt_hex (VEX forms); std_sort_u64 (out of a table before) validates
+with 4 cuts. Knuth division: w_divcore_s
+and w_divcore validate in 22-28 s with 9 cuts (its outer loop, the
+multiply-subtract and add-back loops inside it, the normalisations and
+w_zerodig's), 12 planted bugs refuted, 4 of them in loop bodies; the
+ranges (indexes such as j = c1 - t at most 63, the divisor vtop at least
+1) are what its inner cuts need. w_udivmod, w_modfin, w_addmod(_s) and
+w_mulmod(_s), which call it, still end cut mode on a mismatch no candidate
+explains (a source trap, such as a subtraction's borrow, where the machine
+reaches a cut), then the bounded search runs out of time. x86 206 (a push
+or pop whose rsp is not a frame address) in w_mulmod's callee is not
+modelled yet.
 
 ## Implemented: AARA on node code
 

@@ -1023,6 +1023,14 @@ var tvc_runs: u64;
                         tvc_lo[x] = tvt_v(tvc_s0[x]);
                     }
                     tvc_var_rng(x, tvc_s0[x]);
+                    // a guess: small, widened by counterexamples in steps
+                    if tvc_rg[x] > 63 {
+                        tvc_rg[x] = 63;
+                    }
+                    // and not 0 (a divisor checked before the loop)
+                    if tvc_lo[x] == 0 && !tvt_isk(tvc_s0[x]) {
+                        tvc_lo[x] = 1;
+                    }
                     k = k + 1;
                 }
                 tvc_lits(c, ps);
