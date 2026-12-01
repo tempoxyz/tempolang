@@ -5,6 +5,7 @@
 -/
 import Invariants
 import Gen0
+import Glue
 
 #print axioms Invariants.tip20_cap_bound
 #print axioms Invariants.tip20_supply_bound
@@ -1121,3 +1122,23 @@ import Gen0
 #print axioms Gen0.T403.call_created_fit
 #print axioms Gen0.T403.call_counter_mono
 #print axioms Gen0.T403.call_records_once
+#print axioms Glue.beN_add
+#print axioms Glue.beN_lt
+#print axioms Glue.bswap64_read64
+#print axioms Glue.be8_eq
+#print axioms Glue.bswap64_bswap64
+#print axioms Glue.be32_eq
+#print axioms Glue.beN_max
+#print axioms Glue.sx_ite_cv
+#print axioms Glue.sx_ite_cv'
+#print axioms Glue.tw_spec
+#print axioms Glue.tb_spec
+#print axioms Glue.store4_spec
+#print axioms Glue.load_be32_spec
+#print axioms Glue.write4_read
+#print axioms Glue.W_load_be32
+#print axioms Glue.from_be32_spec
+#print axioms Glue.lt_limbs
+#print axioms Glue.W_lt_iff
+#print axioms Glue.lt_spec
+#print axioms Glue.gt_spec
